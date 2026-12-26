@@ -59,7 +59,7 @@ namespace Durin
 		ASSERT_TRUE(Producer) << Producer.error();
 		FShaderCode Shader;
 		Shader.Target = MetalShaderTarget;
-		Shader.CodeFormat = EShaderCodeFormat::Msl20Source;
+		Shader.CodeFormat = EShaderCodeFormat::MslSource;
 		Shader.Frequency = EShaderFrequency::Vertex;
 		Shader.BinaryEntryPoint = "VertexMain";
 		constexpr std::string_view Source = "#include <metal_stdlib>\nusing namespace metal;\nvertex float4 VertexMain(uint id [[vertex_id]]) { return float4(float(id), 0, 0, 1); }\n";

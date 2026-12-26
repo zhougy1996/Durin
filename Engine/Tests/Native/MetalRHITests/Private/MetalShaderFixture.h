@@ -16,7 +16,7 @@ namespace Durin
 		FByteView Code;
 		FXxHash128 Hash;
 		FShaderTargetIdentity Target = MetalShaderTarget;
-		EShaderCodeFormat CodeFormat = EShaderCodeFormat::Msl20Source;
+		EShaderCodeFormat CodeFormat = EShaderCodeFormat::MslSource;
 		std::array<uint32, 3> ComputeThreadGroupSize{};
 		const char* EntryPoint = "main";
 		void SetEntryPoint(const char* Entry) { EntryPoint = Entry; }

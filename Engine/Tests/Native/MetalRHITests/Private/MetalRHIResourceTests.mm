@@ -339,7 +339,7 @@ TEST(FMetalRHIBufferTests, DeferredUniformVersionsReachSeparateDispatches)
 					Durin::EShaderFrequency::Compute, Code,
 					Durin::FXxHash128::HashBuffer(Code));
 				ShaderDesc.Target = Durin::MetalShaderTarget;
-				ShaderDesc.CodeFormat = Durin::EShaderCodeFormat::Msl20Source;
+				ShaderDesc.CodeFormat = Durin::EShaderCodeFormat::MslSource;
 				ShaderDesc.ComputeThreadGroupSize = {1, 1, 1};
 				ShaderDesc.SetEntryPoint("writeVersion");
 				ShaderDesc.Bindings = {
@@ -496,23 +496,41 @@ TEST(FMetalRHIViewTests, RejectsUnsupportedShaderViews)
 			.SetFormat(EPixelFormat::R32_UINT);
 		ASSERT_TRUE(Read.GetViewInfo(Buffer.GetReference()));
 		ASSERT_TRUE(Write.GetViewInfo(Buffer.GetReference()));
-		EXPECT_DEATH((void)Commands.CreateShaderResourceView(Buffer.GetReference(), Read),
-			"Metal shader view: formatted buffers are unsupported");
-		EXPECT_DEATH((void)Commands.CreateUnorderedAccessView(Buffer.GetReference(), Write),
-			"Metal shader view: formatted buffers are unsupported");
+		EXPECT_TRUE(GDynamicRHI->RHIIsTypedBufferViewSupported(Buffer, Read));
+		EXPECT_TRUE(GDynamicRHI->RHIIsTypedBufferViewSupported(Buffer, Write));
+		EXPECT_FALSE(GDynamicRHI->RHIIsTypedBufferViewSupported(Buffer, FRHIViewDesc(Read).SetStride(8)));
+		EXPECT_FALSE(GDynamicRHI->RHIIsTypedBufferViewSupported(Buffer, FRHIViewDesc(Read).SetNumElements(17)));
+		EXPECT_FALSE(GDynamicRHI->RHIIsTypedBufferViewSupported(Buffer, FRHIViewDesc(Read).SetFormat(EPixelFormat::RGB32_FLOAT).SetNumElements(1)));
+		const auto Resolved = Read.GetViewInfo(Buffer);
+		ASSERT_TRUE(Resolved);
+		EXPECT_FALSE(FMetalDeviceProfile{}.ResolveTypedBuffer(*Resolved, Buffer->GetSize()));
+		FMetalDeviceProfile Aligned;
+		Aligned.TypedBufferAlignments[size_t(EPixelFormat::R32_UINT)] = 16;
+		const auto Misaligned = FRHIViewDesc(Read).SetOffsetInBytes(4).SetNumElements(1).GetViewInfo(Buffer);
+		ASSERT_TRUE(Misaligned);
+		EXPECT_FALSE(Aligned.ResolveTypedBuffer(*Misaligned, Buffer->GetSize()));
+		const auto Partial = FRHIViewDesc(Read).SetOffsetInBytes(16).SetNumElements(3).GetViewInfo(Buffer);
+		ASSERT_TRUE(Partial);
+		const auto Padded = Aligned.ResolveTypedBuffer(*Partial, 32);
+		ASSERT_TRUE(Padded);
+		EXPECT_EQ(Padded->Width, 3u);
+		EXPECT_EQ(Padded->RowBytes, 16u);
+		EXPECT_FALSE(Aligned.ResolveTypedBuffer(*Partial, 28));
+		ASSERT_TRUE(Commands.CreateShaderResourceView(Buffer, Read));
+		ASSERT_TRUE(Commands.CreateUnorderedAccessView(Buffer, Write));
 
 		const auto Unsupported = [](const FRHITextureCreateDesc& Desc) {
 			ASSERT_TRUE(ValidateTextureCreateDesc(Desc));
 			EXPECT_FALSE(GDynamicRHI->RHIIsTextureSupported(Desc));
 		};
 		Unsupported(FRHITextureCreateDesc::CreateCubeArray("Sampled cubes")
-			.SetExtent(8, 8).SetArraySize(12).SetFormat(EPixelFormat::RGBA8_UNORM)
+			.SetExtent(8, 8).SetArraySize(12).SetFormat(EPixelFormat::RG8_UNORM)
 			.SetFlags(ETextureCreateFlags::ShaderResource));
 		Unsupported(FRHITextureCreateDesc::Create3D("Storage volume")
-			.SetExtent(8, 8).SetDepth(4).SetFormat(EPixelFormat::RGBA8_UNORM)
+			.SetExtent(8, 8).SetDepth(4).SetFormat(EPixelFormat::RG8_UNORM)
 			.SetFlags(ETextureCreateFlags::Storage));
 		Unsupported(FRHITextureCreateDesc::Create2DArray("Storage layers")
-			.SetExtent(8).SetArraySize(4).SetFormat(EPixelFormat::RGBA8_UNORM)
+			.SetExtent(8).SetArraySize(4).SetFormat(EPixelFormat::RG8_UNORM)
 			.SetFlags(ETextureCreateFlags::Storage));
 		for (const auto Format : {EPixelFormat::D24S8, EPixelFormat::D32S8})
 		{
@@ -552,7 +570,7 @@ TEST(FMetalRHIComputeTests, RecordedDispatchWritesStructuredBufferInBothExecutio
 					Durin::EShaderFrequency::Compute, Code,
 					Durin::FXxHash128::HashBuffer(Code));
 				ShaderDesc.Target = Durin::MetalShaderTarget;
-				ShaderDesc.CodeFormat = Durin::EShaderCodeFormat::Msl20Source;
+				ShaderDesc.CodeFormat = Durin::EShaderCodeFormat::MslSource;
 				ShaderDesc.ComputeThreadGroupSize = {4, 1, 1};
 				ShaderDesc.SetEntryPoint("computeMain");
 				ShaderDesc.Bindings.push_back({0, 0,
@@ -658,7 +676,7 @@ TEST(FMetalRHIComputeTests, SparseDynamicArraysSurviveEncoderRestartAndPipelineR
 				auto Desc = Durin::FMetalShaderFixture::Create(Entry,
 					Durin::EShaderFrequency::Compute, Code, Durin::FXxHash128::HashBuffer(Code));
 				Desc.Target = Durin::MetalShaderTarget;
-				Desc.CodeFormat = Durin::EShaderCodeFormat::Msl20Source;
+				Desc.CodeFormat = Durin::EShaderCodeFormat::MslSource;
 				Desc.ComputeThreadGroupSize = {1, 1, 1};
 				Desc.SetEntryPoint(Entry);
 				Desc.Bindings = {
@@ -814,7 +832,7 @@ TEST(FMetalRHIComputeTests, StorageWriteThenSampleUsesNativeTextureAndSamplerVie
 					Durin::EShaderFrequency::Compute, Code,
 					Durin::FXxHash128::HashBuffer(Code));
 				Desc.Target = Durin::MetalShaderTarget;
-				Desc.CodeFormat = Durin::EShaderCodeFormat::Msl20Source;
+				Desc.CodeFormat = Durin::EShaderCodeFormat::MslSource;
 				Desc.ComputeThreadGroupSize = Group;
 				Desc.SetEntryPoint(Entry);
 				Desc.Bindings = std::move(Bindings);
@@ -912,7 +930,7 @@ TEST(FMetalRHIComputeTests, StorageWriteThenSampleUsesNativeTextureAndSamplerVie
 				auto Desc = Durin::FMetalShaderFixture::Create(Entry,
 					Frequency, DrawCode, Durin::FXxHash128::HashBuffer(DrawCode));
 				Desc.Target = Durin::MetalShaderTarget;
-				Desc.CodeFormat = Durin::EShaderCodeFormat::Msl20Source;
+				Desc.CodeFormat = Durin::EShaderCodeFormat::MslSource;
 				Desc.SetEntryPoint(Entry);
 				Desc.Bindings = std::move(Bindings);
 				Desc.RemapIdentity = Durin::ComputeMetalBindingRemapIdentity(
@@ -1614,7 +1632,7 @@ TEST(FMetalRHITextureTests, ProductionFallbackDescriptorsAdmitShaderOnlyUsage)
 				Durin::EShaderFrequency::Compute, Code,
 				Durin::FXxHash128::HashBuffer(Code));
 			ShaderDesc.Target = Durin::MetalShaderTarget;
-			ShaderDesc.CodeFormat = Durin::EShaderCodeFormat::Msl20Source;
+			ShaderDesc.CodeFormat = Durin::EShaderCodeFormat::MslSource;
 			ShaderDesc.ComputeThreadGroupSize = {1, 1, 1};
 			ShaderDesc.SetEntryPoint("sampleCube");
 			ShaderDesc.Bindings = {
@@ -1687,7 +1705,7 @@ TEST(FMetalRHITextureTests, ProductionFallbackDescriptorsAdmitShaderOnlyUsage)
 				Durin::EShaderFrequency::Compute, Code,
 				Durin::FXxHash128::HashBuffer(Code));
 			WriteDesc.Target = Durin::MetalShaderTarget;
-			WriteDesc.CodeFormat = Durin::EShaderCodeFormat::Msl20Source;
+			WriteDesc.CodeFormat = Durin::EShaderCodeFormat::MslSource;
 			WriteDesc.ComputeThreadGroupSize = {1, 1, 1};
 			WriteDesc.SetEntryPoint("writeCubeFace");
 			WriteDesc.Bindings = {
@@ -1808,7 +1826,7 @@ TEST(FMetalRHITextureTests, BC1SrgbCubeUploadsAndReadsBlockRowsAndMipTail)
 				Durin::EShaderFrequency::Compute, Code,
 				Durin::FXxHash128::HashBuffer(Code));
 			ShaderDesc.Target = Durin::MetalShaderTarget;
-			ShaderDesc.CodeFormat = Durin::EShaderCodeFormat::Msl20Source;
+			ShaderDesc.CodeFormat = Durin::EShaderCodeFormat::MslSource;
 			ShaderDesc.ComputeThreadGroupSize = {1, 1, 1};
 			ShaderDesc.SetEntryPoint("sampleBC1");
 			ShaderDesc.Bindings = {
@@ -2012,7 +2030,7 @@ TEST(FMetalRHITextureTests, DepthArrayLayersDrawIndependently)
 				auto ShaderDesc = Durin::FMetalShaderFixture::Create(Entry,
 					Frequency, Code, Durin::FXxHash128::HashBuffer(Code));
 				ShaderDesc.Target = Durin::MetalShaderTarget;
-				ShaderDesc.CodeFormat = Durin::EShaderCodeFormat::Msl20Source;
+				ShaderDesc.CodeFormat = Durin::EShaderCodeFormat::MslSource;
 				ShaderDesc.SetEntryPoint(Entry);
 				ShaderDesc.RemapIdentity = Durin::ComputeMetalBindingRemapIdentity(
 					Frequency, ShaderDesc.Bindings);
@@ -2346,7 +2364,7 @@ TEST(FMetalRHITextureTests, PublishedLimitsAndExactTextureAdmissionAgree)
 			MTL::TextureTypeCube, MTL::PixelFormatRGBA16Float, 1);
 		CheckNative(Cubes.SetArraySize(12), ERHITextureDimensionFlags::TextureCubeArray,
 			MTL::TextureTypeCubeArray, MTL::PixelFormatRGBA8Unorm, 2);
-		Cube.SetFormat(EPixelFormat::RGBA8_UNORM);
+		Cube.SetFormat(EPixelFormat::RGBA32_FLOAT);
 		ASSERT_TRUE(ValidateTextureCreateDesc(Cube));
 		EXPECT_FALSE(GDynamicRHI->RHIIsTextureSupported(Cube));
 	});
@@ -2764,7 +2782,7 @@ TEST(FMetalRHITextureTests, VolumeMipCopiesPreserveDepthSlices)
 				Durin::EShaderFrequency::Compute, ShaderCode,
 				Durin::FXxHash128::HashBuffer(ShaderCode));
 			ShaderDesc.Target = Durin::MetalShaderTarget;
-			ShaderDesc.CodeFormat = Durin::EShaderCodeFormat::Msl20Source;
+			ShaderDesc.CodeFormat = Durin::EShaderCodeFormat::MslSource;
 			ShaderDesc.ComputeThreadGroupSize = {1, 1, 1};
 			ShaderDesc.SetEntryPoint("sampleVolume");
 			ShaderDesc.Bindings = {
@@ -2935,7 +2953,7 @@ TEST(FMetalRHIPipelineTests, CppPipelineOwnersSurvivePoolsAndAsyncCacheTeardown)
 				auto Desc = Durin::FMetalShaderFixture::Create("pool pipeline",
 					Durin::EShaderFrequency::Compute, Code, Durin::FXxHash128::HashBuffer(Code));
 				Desc.Target = Durin::MetalShaderTarget;
-				Desc.CodeFormat = Durin::EShaderCodeFormat::Msl20Source;
+				Desc.CodeFormat = Durin::EShaderCodeFormat::MslSource;
 				Desc.ComputeThreadGroupSize = {1, 1, 1};
 				Desc.RemapIdentity = Durin::ComputeMetalBindingRemapIdentity(
 					Desc.Frequency, Desc.Bindings);
@@ -3037,7 +3055,7 @@ TEST(FMetalRHISubmissionTests, DelayedGPUCompletionRetainsPayloadAndShutdownDrai
 				auto ShaderDesc = Durin::FMetalShaderFixture::Create("delayed payload",
 					Durin::EShaderFrequency::Compute, Code, Durin::FXxHash128::HashBuffer(Code));
 				ShaderDesc.Target = Durin::MetalShaderTarget;
-				ShaderDesc.CodeFormat = Durin::EShaderCodeFormat::Msl20Source;
+				ShaderDesc.CodeFormat = Durin::EShaderCodeFormat::MslSource;
 				ShaderDesc.ComputeThreadGroupSize = {1, 1, 1};
 				ShaderDesc.SetEntryPoint("delayed");
 				ShaderDesc.Bindings = {{0, 0, Durin::ERHIBindingType::BufferUAV, 0, 1}};

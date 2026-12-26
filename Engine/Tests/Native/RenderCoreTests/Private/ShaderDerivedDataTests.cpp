@@ -118,7 +118,7 @@ namespace Durin
 			for (auto& Shader : Output.CompiledShaders)
 			{
 				Shader.Target = MetalShaderTarget;
-				Shader.CodeFormat = EShaderCodeFormat::Msl20Source;
+				Shader.CodeFormat = EShaderCodeFormat::MslSource;
 				Shader.BinaryEntryPoint = "main0";
 				const std::string Source = "#include <metal_stdlib>\nusing namespace metal;\nvoid main0() {}\n";
 				Shader.Code = FSharedByteBuffer::Copy(std::as_bytes(std::span(Source)));
@@ -436,7 +436,7 @@ namespace Durin
 		Options.Frequencies = {EShaderFrequency::Compute};
 		FShaderCode Shader;
 		Shader.Target = MetalShaderTarget;
-		Shader.CodeFormat = EShaderCodeFormat::Msl20Source;
+		Shader.CodeFormat = EShaderCodeFormat::MslSource;
 		Shader.Frequency = EShaderFrequency::Compute;
 		Shader.ComputeThreadGroupSize = {8, 4, 2};
 		Shader.SourceEntryPoint = "ComputeMain";
@@ -522,7 +522,7 @@ namespace Durin
 		WriteU32At(WrongTarget, 16, uint32(EShaderTargetPlatform::MacOS));
 		ExpectRejected(std::move(WrongTarget));
 		Durin::FByteBuffer WrongOutputFormat = Bytes;
-		WriteU32At(WrongOutputFormat, 28, uint32(EShaderCodeFormat::Msl20Source));
+		WriteU32At(WrongOutputFormat, 28, uint32(EShaderCodeFormat::MslSource));
 		ExpectRejected(std::move(WrongOutputFormat));
 		Durin::FByteBuffer Truncated = Bytes;
 		Truncated.pop_back();
@@ -542,7 +542,7 @@ namespace Durin
 			static_cast<uint32>(EShaderFrequency::RayMiss) + 1);
 		ExpectRejected(std::move(BadFrequency));
 		Durin::FByteBuffer BadFormat = Bytes;
-		WriteU32At(BadFormat, 86, uint32(EShaderCodeFormat::Msl20Source));
+		WriteU32At(BadFormat, 86, uint32(EShaderCodeFormat::MslSource));
 		ExpectRejected(std::move(BadFormat));
 		Durin::FByteBuffer BadHash = Bytes;
 		BadHash[125] ^= std::byte{1};
@@ -561,7 +561,7 @@ namespace Durin
 		WrongStage.CompiledShaders[0].Target = MetalShaderTarget;
 		EXPECT_FALSE((Error = ShaderCompiledOutput::Encode(Options, WrongStage, Bytes)));
 		WrongStage = MakeOutput();
-		WrongStage.CompiledShaders[0].CodeFormat = EShaderCodeFormat::Msl20Source;
+		WrongStage.CompiledShaders[0].CodeFormat = EShaderCodeFormat::MslSource;
 		EXPECT_FALSE((Error = ShaderCompiledOutput::Encode(Options, WrongStage, Bytes)));
 	}
 
@@ -720,7 +720,7 @@ namespace Durin
 		ASSERT_EQ(Assembled.CompiledShaders.size(), Product.CompiledShaders.size());
 		for (size_t Index = 0; Index < Product.CompiledShaders.size(); ++Index)
 		{
-			EXPECT_EQ(Assembled.CompiledShaders[Index].CodeFormat, EShaderCodeFormat::Msl20Source);
+			EXPECT_EQ(Assembled.CompiledShaders[Index].CodeFormat, EShaderCodeFormat::MslSource);
 			EXPECT_EQ(ShaderFormat::DecodeMetalMetadata(Assembled.CompiledShaders[Index].Frequency, Assembled.CompiledShaders[Index].PlatformData.GetBytes())->Bindings,
 				ShaderFormat::DecodeMetalMetadata(Product.CompiledShaders[Index].Frequency, Product.CompiledShaders[Index].PlatformData.GetBytes())->Bindings);
 			EXPECT_EQ(ShaderFormat::DecodeMetalMetadata(Assembled.CompiledShaders[Index].Frequency, Assembled.CompiledShaders[Index].PlatformData.GetBytes())->Identity,
@@ -786,7 +786,7 @@ namespace Durin
 			const auto& Actual = Loaded.CompiledShaders[Index];
 			const auto& Expected = Product.CompiledShaders[Index];
 			EXPECT_EQ(Actual.Target, MetalShaderTarget);
-			EXPECT_EQ(Actual.CodeFormat, EShaderCodeFormat::Msl20Source);
+			EXPECT_EQ(Actual.CodeFormat, EShaderCodeFormat::MslSource);
 			EXPECT_EQ(Actual.BinaryEntryPoint, "main0");
 			EXPECT_EQ(Actual.CodeHash, Expected.CodeHash);
 			EXPECT_EQ(ShaderFormat::DecodeMetalMetadata(Actual.Frequency, Actual.PlatformData.GetBytes())->Bindings, ShaderFormat::DecodeMetalMetadata(Expected.Frequency, Expected.PlatformData.GetBytes())->Bindings);
@@ -834,7 +834,7 @@ namespace Durin
 		EXPECT_FALSE(ShaderSharedOutput::ReadErrors(RejectedRequest).empty());
 
 		auto WrongFormat = MakeOutput();
-		WrongFormat.CompiledShaders[0].CodeFormat = EShaderCodeFormat::Msl20Source;
+		WrongFormat.CompiledShaders[0].CodeFormat = EShaderCodeFormat::MslSource;
 		auto RejectedFormat = Testing::WriteShaderOutput(Options, WrongFormat);
 		EXPECT_TRUE(RejectedFormat.GetValues().empty());
 		EXPECT_FALSE(ShaderSharedOutput::ReadErrors(RejectedFormat).empty());

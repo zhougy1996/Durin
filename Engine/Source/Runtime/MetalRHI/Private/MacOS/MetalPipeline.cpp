@@ -299,7 +299,7 @@ namespace Durin
 			auto Text = NS::TransferPtr(NS::String::alloc()->init(SourceText.c_str(), NS::UTF8StringEncoding));
 			if (!Text) RHITerminateOnFailure("native resource creation", "invalid or unsupported creation request");
 			auto Options = NS::TransferPtr(MTL::CompileOptions::alloc()->init());
-			Options->setLanguageVersion(MTL::LanguageVersion2_0);
+			Options->setLanguageVersion(MTL::LanguageVersion2_1);
 			SourceCompileAttempts.fetch_add(1, std::memory_order_relaxed);
 			Library = NS::TransferPtr(Device->newLibrary(Text.get(), Options.get(), &Error));
 			SourceLibraryMicroseconds.fetch_add(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - LibraryBegin).count(), std::memory_order_relaxed);

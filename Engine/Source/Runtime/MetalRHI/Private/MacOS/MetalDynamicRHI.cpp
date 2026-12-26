@@ -353,6 +353,11 @@ namespace Durin
 				}
 				return new FMetalVertexDeclaration(Elements);
 			}
+			auto RHIIsTypedBufferViewSupported(const FRHIBuffer* Buffer, const FRHIViewDesc& Desc) const -> bool override
+			{
+				const auto Info = Desc.GetViewInfo(Buffer);
+				return Device && Info && Profile.ResolveTypedBuffer(*Info, Buffer->GetSize()).has_value();
+			}
 			auto RHIIsTextureSupported(const FRHITextureCreateDesc& Desc) const -> bool override
 			{
 				return Device && Profile.ResolveTexture(Desc).has_value();
@@ -421,13 +426,13 @@ namespace Durin
 			auto RHICreateShaderResourceView(FRHICommandListBase&, FRHIViewableResource* Resource, const FRHIViewDesc& Desc) noexcept -> FShaderResourceViewRHIRef override
 			{
 				const FMetalAutoreleasePool Pool;
-				return new TMetalShaderView<FRHIShaderResourceView>(Resource, Desc);
+				return new TMetalShaderView<FRHIShaderResourceView>(Resource, Desc, Profile);
 			}
 
 			auto RHICreateUnorderedAccessView(FRHICommandListBase&, FRHIViewableResource* Resource, const FRHIViewDesc& Desc) noexcept -> FUnorderedAccessViewRHIRef override
 			{
 				const FMetalAutoreleasePool Pool;
-				return new TMetalShaderView<FRHIUnorderedAccessView>(Resource, Desc);
+				return new TMetalShaderView<FRHIUnorderedAccessView>(Resource, Desc, Profile);
 			}
 
 		private:

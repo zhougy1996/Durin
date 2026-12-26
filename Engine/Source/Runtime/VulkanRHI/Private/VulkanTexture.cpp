@@ -392,6 +392,25 @@ namespace Durin::VulkanRHI
 		return Sampler;
 	}
 
+	static auto SupportsTypedBufferView(const FVulkanDevice& Device, const FRHIViewDesc::FViewInfo& Info) -> bool
+	{
+		if (!Info.IsBuffer() || Info.Buffer.Type != ERHIBufferViewType::Formatted) return false;
+		const auto Format = ToVulkan_PixelFormat(Info.Buffer.Format);
+		if (Format == vk::Format::eUndefined) return false;
+		const auto Feature = Info.IsSRV() ? vk::FormatFeatureFlagBits::eUniformTexelBuffer
+			: vk::FormatFeatureFlagBits::eStorageTexelBuffer;
+		const auto& Limits = Device.GetGpuProperties().limits;
+		return (Device.GetGpu().getFormatProperties(Format).bufferFeatures & Feature)
+			&& Info.Buffer.Offset % Limits.minTexelBufferOffsetAlignment == 0
+			&& Info.Buffer.Size / Info.Stride <= Limits.maxTexelBufferElements;
+	}
+
+	auto FVulkanDynamicRHI::RHIIsTypedBufferViewSupported(const FRHIBuffer* Buffer, const FRHIViewDesc& Desc) const -> bool
+	{
+		const auto Info = Desc.GetViewInfo(Buffer);
+		return Device && Info && SupportsTypedBufferView(*Device, *Info);
+	}
+
 	template<class Role>
 	TVulkanShaderView<Role>::TVulkanShaderView(FRHICommandListBase& RHICmdList, FVulkanDevice& InDevice, FRHIViewableResource* Resource, const FRHIViewDesc& Desc)
 		: Role(Resource, Desc), Device(InDevice)
@@ -399,16 +418,8 @@ namespace Durin::VulkanRHI
 		const auto& Info = this->GetDesc();
 		if (Info.IsBuffer())
 		{
-			if (Info.Buffer.Type == ERHIBufferViewType::Formatted)
-			{
-				const auto Properties = Device.GetGpu().getFormatProperties(ToVulkan_PixelFormat(Info.Buffer.Format));
-				const auto Feature = Info.IsSRV() ? vk::FormatFeatureFlagBits::eUniformTexelBuffer
-					: vk::FormatFeatureFlagBits::eStorageTexelBuffer;
-				const auto& Limits = Device.GetGpuProperties().limits;
-				if (!(Properties.bufferFeatures & Feature) || Info.Buffer.Offset % Limits.minTexelBufferOffsetAlignment
-					|| Info.Buffer.Size / Info.Stride > Limits.maxTexelBufferElements)
-					RHITerminateOnFailure("Vulkan texel view", "unsupported format, offset or range");
-			}
+			if (Info.Buffer.Type == ERHIBufferViewType::Formatted && !SupportsTypedBufferView(Device, Info))
+				RHITerminateOnFailure("Vulkan texel view", "unsupported format, offset or range");
 			BufferView = std::make_unique<FVulkanLinkedView>();
 			BufferView->Desc = Info.Buffer;
 			auto* Buffer = FVulkanBuffer::Cast(this->GetBuffer());

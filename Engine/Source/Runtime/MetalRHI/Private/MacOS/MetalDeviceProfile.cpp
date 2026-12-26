@@ -14,6 +14,8 @@ namespace Durin
 		constexpr uint32 Max2D = 16384;
 		constexpr uint32 MaxVolume = 2048;
 		constexpr uint32 MaxLayers = 2048;
+		// Conservative initial texel-view budget, independent of texture edge limits.
+		constexpr uint32 MaxTypedElements = 16384;
 		constexpr auto Copy = Usage::SourceCopy | Usage::DestinationCopy | Usage::CPUReadback;
 		constexpr auto Sampled = Copy | Usage::ShaderResource;
 		constexpr auto Color = Sampled | Usage::RenderTargetable;
@@ -35,10 +37,10 @@ namespace Durin
 			switch (Dimension)
 			{
 			case DimensionMask::Texture2D: return {MTL::TextureType2D, Color | Usage::Storage | Usage::DepthStencilTargetable};
-			case DimensionMask::Texture2DArray: return {MTL::TextureType2DArray, Sampled | Usage::DepthStencilTargetable};
-			case DimensionMask::Texture3D: return {MTL::TextureType3D, Sampled};
+			case DimensionMask::Texture2DArray: return {MTL::TextureType2DArray, Sampled | Usage::Storage | Usage::DepthStencilTargetable};
+			case DimensionMask::Texture3D: return {MTL::TextureType3D, Sampled | Usage::Storage};
 			case DimensionMask::TextureCube: return {MTL::TextureTypeCube, Color | Usage::Storage};
-			case DimensionMask::TextureCubeArray: return {MTL::TextureTypeCubeArray, Copy};
+			case DimensionMask::TextureCubeArray: return {MTL::TextureTypeCubeArray, Sampled | Usage::Storage};
 			default: return {};
 			}
 		}
@@ -53,12 +55,12 @@ namespace Durin
 		case EPixelFormat::R16_UNORM: return {MTL::PixelFormatR16Unorm, Flat, Sampled};
 		case EPixelFormat::R16_FLOAT: return {MTL::PixelFormatR16Float, Flat, Sampled};
 		case EPixelFormat::R32_FLOAT: return {MTL::PixelFormatR32Float, Flat, Color, true};
-		case EPixelFormat::RGBA8_UNORM: return {MTL::PixelFormatRGBA8Unorm, Shapes, Color, true, Flat};
+		case EPixelFormat::RGBA8_UNORM: return {MTL::PixelFormatRGBA8Unorm, Shapes, Color, true, Shapes};
 		case EPixelFormat::BGRA8_UNORM: return {MTL::PixelFormatBGRA8Unorm, Flat, Color, true};
 		case EPixelFormat::SRGBA8_UNORM: return {MTL::PixelFormatRGBA8Unorm_sRGB, Flat, Color, true};
 		case EPixelFormat::SBGRA8_UNORM: return {MTL::PixelFormatBGRA8Unorm_sRGB, Flat, Color, true};
 		case EPixelFormat::R11G11B10_FLOAT: return {MTL::PixelFormatRG11B10Float, Flat, Color, true};
-		case EPixelFormat::RGBA16_FLOAT: return {MTL::PixelFormatRGBA16Float, Cube, Color, true, Cube};
+		case EPixelFormat::RGBA16_FLOAT: return {MTL::PixelFormatRGBA16Float, Shapes, Color, true, Shapes};
 		case EPixelFormat::RGBA32_FLOAT: return {MTL::PixelFormatRGBA32Float, Cube, Sampled};
 		case EPixelFormat::RG32_UINT: return {MTL::PixelFormatRG32Uint, Flat, Color};
 		case EPixelFormat::D32: return {MTL::PixelFormatDepth32Float, Array, Sampled | Usage::DepthStencilTargetable};
@@ -74,9 +76,41 @@ namespace Durin
 		}
 	}
 
+	// Typed formats have their own eligibility. Integer texels do not imply attachment support.
+	static auto TypedFormat(EPixelFormat Format) -> MTL::PixelFormat
+	{
+		if (Format == EPixelFormat::R32_UINT) return MTL::PixelFormatR32Uint;
+		if (Format == EPixelFormat::R32_SINT) return MTL::PixelFormatR32Sint;
+		return ToMetalPixelFormat(Format);
+	}
+
+	auto FMetalDeviceProfile::ResolveTypedBuffer(const FRHIViewDesc::FViewInfo& Info, uint64 BufferSize) const
+		-> std::expected<FMetalTypedBufferPlan, std::string_view>
+	{
+		const auto& Range = Info.Buffer;
+		if (!Info.IsBuffer() || Range.Type != ERHIBufferViewType::Formatted || Range.Format >= EPixelFormat::Count)
+			return std::unexpected("expected a typed buffer view");
+		const auto Alignment = TypedBufferAlignments[size_t(Range.Format)];
+		if (!Alignment) return std::unexpected("typed buffer format unavailable");
+		if (Range.Offset % Alignment) return std::unexpected("misaligned typed buffer offset");
+		// Only expose complete texels in the resolved range. Never round into an adjacent view.
+		if (!Info.Stride || Info.Stride != GetPixelFormatInfo(Range.Format).BytesPerBlock || !Range.Size
+			|| Range.Size % Info.Stride || Range.Size / Info.Stride > MaxTypedElements)
+			return std::unexpected("invalid typed buffer stride or range");
+		const uint64 RowBytes = ((Range.Size + Alignment - 1) / Alignment) * Alignment;
+		if (Range.Offset > BufferSize || RowBytes > BufferSize - Range.Offset)
+			return std::unexpected("aligned typed buffer row exceeds backing allocation");
+		const auto Usage = Info.IsSRV() ? MTL::TextureUsageShaderRead : MTL::TextureUsageShaderRead | MTL::TextureUsageShaderWrite;
+		return FMetalTypedBufferPlan{TypedFormat(Range.Format), Usage, Range.Offset, Range.Size / Info.Stride, RowBytes};
+	}
+
 	auto FMetalDeviceProfile::Probe(MTL::Device& Device) -> FMetalDeviceProfile
 	{
-		return {.bBC = Device.supportsBCTextureCompression(), .bFloat32Filtering = Device.supports32BitFloatFiltering()};
+		FMetalDeviceProfile Profile{.bBC = Device.supportsBCTextureCompression(), .bFloat32Filtering = Device.supports32BitFloatFiltering()};
+		for (auto Format : {EPixelFormat::R32_UINT, EPixelFormat::R32_SINT, EPixelFormat::R32_FLOAT,
+			EPixelFormat::RGBA8_UNORM, EPixelFormat::RGBA16_FLOAT, EPixelFormat::RGBA32_FLOAT})
+			Profile.TypedBufferAlignments[size_t(Format)] = Device.minimumTextureBufferAlignmentForPixelFormat(TypedFormat(Format));
+		return Profile;
 	}
 
 	static constexpr auto BaseCapabilities() -> FRHICapabilities

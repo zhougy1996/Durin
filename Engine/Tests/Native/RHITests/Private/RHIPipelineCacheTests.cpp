@@ -922,7 +922,7 @@ namespace Durin::RHICommandListTest
 			EXPECT_FALSE(MatchesPipelineShaderIdentity(Shader, Changed));
 			Changed = Key; Changed.Target.SettingsDigest.HashLow ^= 1;
 			EXPECT_FALSE(MatchesPipelineShaderIdentity(Shader, Changed));
-			Changed = Key; Changed.CodeFormat = EShaderCodeFormat::Msl20Source;
+			Changed = Key; Changed.CodeFormat = EShaderCodeFormat::MslSource;
 			EXPECT_FALSE(MatchesPipelineShaderIdentity(Shader, Changed));
 		}
 		auto Code = std::make_shared<FShaderCode>();

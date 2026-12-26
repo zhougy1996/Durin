@@ -515,7 +515,7 @@ namespace Durin
 		auto MakeMetalFixtureArtifact(FShaderCode& Shader) -> void
 		{
 			Shader.Target = MetalShaderTarget;
-			Shader.CodeFormat = EShaderCodeFormat::Msl20Source;
+			Shader.CodeFormat = EShaderCodeFormat::MslSource;
 			const std::string Source = "#include <metal_stdlib>\nusing namespace metal;\nvoid " + Shader.BinaryEntryPoint + "() {}\n";
 			Shader.Code = FSharedByteBuffer::Copy(std::as_bytes(std::span(Source)));
 			Shader.CodeHash = FXxHash128::HashBuffer(Shader.Code);

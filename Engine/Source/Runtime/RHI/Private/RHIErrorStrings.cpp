@@ -125,14 +125,14 @@ namespace Durin
 		case ERHITextureViewError::EmptyRange: return "Texture view mip and layer counts must be nonzero.";
 		case ERHITextureViewError::MipOutOfBounds: return "Texture view mip range exceeds the parent texture.";
 		case ERHITextureViewError::LayerOutOfBounds: return "Texture view layer range exceeds the parent texture.";
-		case ERHITextureViewError::InvalidCubeRange: return "Cube texture views require all six faces of a cube parent.";
+		case ERHITextureViewError::InvalidCubeRange: return "Cube texture views require one aligned set of six cube faces.";
 		case ERHITextureViewError::InvalidVolumeRange: return "Texture3D views require the sole layer of a 3D parent.";
 		case ERHITextureViewError::Invalid2DRange: return "Texture2D views require one layer of a 2D, array, or cube parent.";
-		case ERHITextureViewError::InvalidArrayParent: return "Texture2DArray views require a 2D-array parent.";
+		case ERHITextureViewError::InvalidArrayParent: return "Texture2DArray views require a 2D array, cube or cube array parent.";
 		case ERHITextureViewError::UnsupportedDimension: return "Texture view dimension is unsupported.";
 		case ERHITextureViewError::SampledUsage: return "Sampled texture view requires ShaderResource usage.";
 		case ERHITextureViewError::StorageUsage: return "Storage texture view requires Storage usage.";
-		case ERHITextureViewError::InvalidStorageRange: return "Storage texture views require a single-sampled 2D or 3D color range.";
+		case ERHITextureViewError::InvalidStorageRange: return "Storage texture views require a single-sampled 2D, 2D array or 3D color mip.";
 		case ERHITextureViewError::ColorAttachmentUsage: return "Color attachment view requires render-target or resolve usage.";
 		case ERHITextureViewError::InvalidColorAttachmentRange: return "Color attachment views require one 2D color mip and layer.";
 		case ERHITextureViewError::DepthAttachmentUsage: return "Depth/stencil attachment view requires DepthStencilTargetable usage.";

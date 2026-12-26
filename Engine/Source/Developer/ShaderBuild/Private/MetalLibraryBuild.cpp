@@ -177,7 +177,7 @@ namespace Durin
 					File.write(Source->data(), Source->size());
 					if (!File) return Context.FailExecution("Cannot capture Metal compiler source.");
 				}
-				const auto Compile = RunTool({"metal", "-std=macos-metal2.0", "-mmacosx-version-min=14.0", "-O2",
+				const auto Compile = RunTool({"metal", "-std=macos-metal2.1", "-mmacosx-version-min=14.0", "-O2",
 					"-c", "shader.metal", "-o", "shader.air"}, Scratch, [&Context] { return Context.IsCanceled(); });
 				if (!Compile || Compile->Code) return Context.FailExecution(Compile ? Compile->Text : Compile.error());
 				const auto IntermediateSize = std::filesystem::file_size(Scratch / "shader.air", Error);

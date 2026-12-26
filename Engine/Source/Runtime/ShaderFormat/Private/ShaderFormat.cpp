@@ -163,7 +163,7 @@ namespace Durin::ShaderFormat
 			|| !ValidateLogicalInterface(Frequency, Bindings)) return false;
 		if (Target == VulkanShaderTarget)
 			return Metadata.empty();
-		if (Format == EShaderCodeFormat::Msl20Source)
+		if (Format == EShaderCodeFormat::MslSource)
 		{
 			const std::string_view Source(reinterpret_cast<const char*>(Code.data()), Code.size());
 			if (!Source.contains(EntryPoint)) return false;

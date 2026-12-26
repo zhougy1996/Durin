@@ -1165,6 +1165,11 @@ namespace Durin
 			return Inner->RHICreateVertexDeclaration(Elements);
 		}
 
+		auto RHIIsTypedBufferViewSupported(const FRHIBuffer* Buffer, const FRHIViewDesc& Desc) const -> bool override
+		{
+			return Inner->RHIIsTypedBufferViewSupported(Buffer, Desc);
+		}
+
 		auto RHIIsTextureSupported(const FRHITextureCreateDesc& CreateDesc) const -> bool override
 		{
 			return Inner->RHIIsTextureSupported(CreateDesc);

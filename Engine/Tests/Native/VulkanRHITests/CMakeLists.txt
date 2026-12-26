@@ -79,6 +79,7 @@ durin_add_native_test(VulkanRHIIntegrationTests
 	BACKENDS vulkan
 	PROCESSORS 8
 	TIMEOUT 900
+	${_durin_shader_compiler_options}
 	PRIVATE_SOURCE_OWNER ShaderBuild
 	SOURCES
 		${_vulkan_integration_sources}
@@ -118,6 +119,7 @@ durin_add_native_test(VulkanCreationQualificationTests
 	BACKENDS vulkan
 	PROCESSORS 8
 	TIMEOUT 900
+	${_durin_shader_compiler_options}
 	PRIVATE_SOURCE_OWNER ShaderBuild
 	SOURCES
 		Private/VulkanCreationQualificationTests.cpp

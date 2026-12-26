@@ -37,7 +37,7 @@ namespace Durin
 		Shader.PlatformData = *Metadata;
 		ASSERT_TRUE(ShaderFormat::ValidateShaderCode(Shader));
 		const auto Identity = ShaderFormat::ComputeShaderIdentity(Shader);
-		Shader.CodeFormat = EShaderCodeFormat::Msl20Source;
+		Shader.CodeFormat = EShaderCodeFormat::MslSource;
 		EXPECT_FALSE(ShaderFormat::ValidateShaderCode(Shader));
 		EXPECT_NE(ShaderFormat::ComputeShaderIdentity(Shader), Identity);
 		Shader.CodeFormat = EShaderCodeFormat::MetalLibrary;
@@ -103,7 +103,11 @@ namespace Durin
 		for (auto Type : {ERHIBindingType::TexelBufferSRV, ERHIBindingType::TexelBufferUAV})
 		{
 			Writable[0].Type = Type;
-			EXPECT_FALSE(ShaderFormat::BuildMetalBindingMap(EShaderFrequency::Compute, Writable));
+			const auto Typed = ShaderFormat::BuildMetalBindingMap(EShaderFrequency::Compute, Writable);
+			ASSERT_TRUE(Typed);
+			EXPECT_EQ(Typed->Bindings.front().Type, Type);
+			EXPECT_EQ(Typed->Bindings.front().Slot, 0u);
+			EXPECT_NE(Typed->Identity, UAVMap->Identity);
 		}
 		for (size_t Size = 0; Size < Encoded->size(); ++Size)
 			EXPECT_FALSE(ShaderFormat::DecodeMetalMetadata(EShaderFrequency::Compute, Encoded->GetBytes().first(Size)));
@@ -135,12 +139,12 @@ namespace Durin
 		ASSERT_TRUE(Bytes);
 		const std::string Source = "#include <metal_stdlib>\nkernel void main0() {}\n";
 		const auto Code = std::as_bytes(std::span(Source));
-		EXPECT_TRUE(ShaderFormat::ValidateShaderCodeParts(MetalShaderTarget, EShaderCodeFormat::Msl20Source, 1,
+		EXPECT_TRUE(ShaderFormat::ValidateShaderCodeParts(MetalShaderTarget, EShaderCodeFormat::MslSource, 1,
 			EShaderFrequency::Compute, Code, "main0", Bytes->GetBytes(), Bindings));
 		Bindings[0].ArraySize = 2;
-		EXPECT_FALSE(ShaderFormat::ValidateShaderCodeParts(MetalShaderTarget, EShaderCodeFormat::Msl20Source, 1,
+		EXPECT_FALSE(ShaderFormat::ValidateShaderCodeParts(MetalShaderTarget, EShaderCodeFormat::MslSource, 1,
 			EShaderFrequency::Compute, Code, "main0", Bytes->GetBytes(), Bindings));
-		EXPECT_FALSE(ShaderFormat::ValidateShaderCodeParts(MetalShaderTarget, EShaderCodeFormat::Msl20Source, 99,
+		EXPECT_FALSE(ShaderFormat::ValidateShaderCodeParts(MetalShaderTarget, EShaderCodeFormat::MslSource, 99,
 			EShaderFrequency::Compute, Code, "main0", Bytes->GetBytes(), Bindings));
 	}
 
@@ -170,12 +174,19 @@ namespace Durin
 		CorruptOwner.CodeHash.HashLow ^= 1;
 		const FRHIShaderCreateDesc Corrupt{std::make_shared<const FShaderCode>(std::move(CorruptOwner))};
 		EXPECT_FALSE(ShaderFormat::ValidateShaderCreateDesc(Corrupt));
+		auto LegacySource = MetalShaderTarget;
+		LegacySource.SettingsDigest = FXxHash128::HashBuffer("Durin.ShaderTargetProfile.2.1", 29);
+		EXPECT_FALSE(ShaderFormat::ResolveMetalCompileSettings(LegacySource));
+		auto LegacyLibrary = MetalLibraryShaderTarget;
+		LegacyLibrary.SettingsDigest = FXxHash128::HashBuffer("Durin.ShaderTargetProfile.MetalLibrary.1",
+			sizeof("Durin.ShaderTargetProfile.MetalLibrary.1") - 1);
+		EXPECT_FALSE(ShaderFormat::ResolveMetalCompileSettings(LegacyLibrary));
 		auto UnknownTarget = MetalShaderTarget;
 		UnknownTarget.SettingsDigest.HashHigh ^= 1;
 		EXPECT_FALSE(ShaderFormat::ResolveMetalCompileSettings(UnknownTarget));
 		const auto Settings = ShaderFormat::ResolveMetalCompileSettings(MetalShaderTarget);
 		ASSERT_TRUE(Settings);
-		EXPECT_EQ(Settings->MslLanguageVersion, 200u);
+		EXPECT_EQ(Settings->MslLanguageVersion, 210u);
 	}
 
 	TEST(FShaderFormatTests, RehashedArtifactsStillRejectInvalidLogicalInterfaces)

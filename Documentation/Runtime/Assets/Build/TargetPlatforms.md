@@ -4,7 +4,7 @@ Summary: Resolve explicit tool targets into immutable capabilities while keeping
 
 Modules: Core, RHI, TargetPlatform, Engine, ShaderBuild, TextureCompressor
 
-Last reviewed: 2026-12-06
+Last reviewed: 2026-12-27
 
 ## Identities and dependencies
 
@@ -29,8 +29,8 @@ are validated against the resolved authoring or Cook selection by the material
 compiler. `GetShaderTarget` preserves the authoring selection;
 `GetCookedShaderTarget` selects the distinct MetalLibrary profile for MacOS Game
 Cook and leaves Win64 unchanged. EditorValidation Shader libraries retain MSL.
-The binary profile uses MSL 2.0, minimum macOS 14.0 and offline optimization;
-compiler/SDK provenance belongs to ShaderBuild's product identity, not runtime
+Both profiles use MSL 2.1. The binary profile requires macOS 14.0 and offline optimization.
+Compiler/SDK provenance belongs to ShaderBuild's product identity, not runtime
 device admission. Resolution has no mutable settings wrapper.
 Requests retain resolved values, not a mutable configuration registry. Explicit material target environments use family limits rather than
 the active RHI device's feature/resource limits.

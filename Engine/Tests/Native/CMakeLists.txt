@@ -24,6 +24,16 @@ add_subdirectory(${CMAKE_CURRENT_LIST_DIR}/AssetRegistryTests)
 add_subdirectory(${CMAKE_CURRENT_LIST_DIR}/AssetTests)
 add_subdirectory(${CMAKE_CURRENT_LIST_DIR}/RHITests)
 add_subdirectory(${CMAKE_CURRENT_LIST_DIR}/ShaderFormatTests)
+
+set(_durin_shader_compiler_definitions)
+set(_durin_shader_compiler_options)
+if(APPLE AND DURIN_WITH_EDITOR)
+	# White-box compiler sources must use the producer's backend revision too.
+	list(APPEND _durin_shader_compiler_definitions
+		DURIN_SHADER_SPIRV_CROSS_REVISION="$<TARGET_PROPERTY:ShaderBuild,DURIN_SHADER_SPIRV_CROSS_REVISION>")
+	set(_durin_shader_compiler_options COMPILE_DEFINITIONS ${_durin_shader_compiler_definitions})
+endif()
+
 add_subdirectory(${CMAKE_CURRENT_LIST_DIR}/RenderCoreTests)
 add_subdirectory(${CMAKE_CURRENT_LIST_DIR}/NativeTestIsolationProbeTests)
 if(APPLE AND DURIN_ENABLE_APPLICATION_TESTS)

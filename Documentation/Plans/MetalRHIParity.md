@@ -11,8 +11,9 @@ Completed:
 
 [Stage 1](#stage-1-evidence) is complete on Mac Metal. The
 [optional feature audit](#optional-features-and-transfers) covers descriptor
-fallback and transfer layouts. Stage 2 starts with texture views and
-typed bindings. The remaining Stage 0
+fallback and transfer layouts. [Stage 2](#stage-2-evidence) passed on Mac
+Metal, including [cooked graphics and lifetime checks](#typed-graphics-and-lifetime).
+Stage 3 starts with attachments and graphics state. Remaining Stage 0
 measurements and platform checks stay open. The [first baseline](#stage-0-evidence) covers C1,
 the C2 shadow and Water descriptors, and C9 map dependencies and shared scene
 checks. The [C3–C8 audit](#c3c8-baseline) covers current view, binding,
@@ -109,8 +110,8 @@ and owning document. Recheck against the execution revision.
 | --- | --- | --- |
 | C1 RHI creation | [Capabilities](../Runtime/Rendering/RHI/RHICapabilitiesAndVulkanStartup.md#texture-validity-and-support) previously described null on unsupported creation. Both backends terminate and [creation Stage 5](RHICreationContractTightening.md#stage-5-align-ue-creation-semantics) requires ordinary allocations to succeed. Late discovery crashed Water. | S0 corrected the contract. S1 audit feature admission. Query optional paths before allocation. Distinguish descriptor errors, required allocation failure, alias eligibility before creation and accepted PSO compilation failure. |
 | C2 Device limits | At Stage 0 the snapshot advertised 8192 for 2D and six layers despite broader exact admission. [Stage 1](#stage-1-evidence) aligns the limits. A dimension bit cannot specify filterability, blending or shader writes. | S1 define guaranteed limits versus exact combinations. Replace unrelated constants with device facts or justified conservative bounds. Keep ES3_1 independent of optional features. |
-| C3 Views and volumes | `RHI/Private/RHIResources.cpp` limits storage views to one color mip of 2D or 3D. Volume creation excludes render, resolve, depth and CPU readback. Metal admits selected 2D storage and RGBA16_FLOAT cube storage at creation and rejects cube-array shader views. Check view admission separately. | S2 implement legal volume and array paths first. Extend shared range, validation, hazard and reflection semantics together for array UAVs. Keep unsupported volume usages explicit until a named consumer and both backend tests justify changing them. |
-| C4 Typed buffers | [Resource views](../Runtime/Rendering/RHI/RHIResourceViewsAndTransfers.md) and `MetalTexture.h` exclude formatted bindings. Native view creation alone cannot bind a shader or follow buffer renaming. | S2 migrate reflection, binding plans, alignment checks, backing retention and cooked compatibility together. Preserve structured and raw semantics. |
+| C3 Views and volumes | [Stage 2](#stage-2-evidence) admits single-mip layered color writes and resolves cube faces as physical array layers. Metal supports RGBA8_UNORM and RGBA16_FLOAT sampled and storage arrays and volumes. | Keep attachment and volume usage restrictions separate from shader view support. |
+| C4 Typed buffers | [Resource views](../Runtime/Rendering/RHI/RHIResourceViewsAndTransfers.md) share logical validation. Metal binds native texture buffers and Vulkan checks texel-buffer features. | See [typed graphics and lifetime](#typed-graphics-and-lifetime) for Metal replay and MoltenVK renaming. |
 | C5 Depth and samples | `MetalPipeline.cpp` accepts D32, default multisampling, fill, unit lines and no stencil or depth clamp. `MetalCommandContext.cpp` and texture admission also constrain attachments. RHI already models D24S8, D32S8 and sample masks. | S3 enable complete paths behind actual support. Preserve exact D24S8 identity. Choose D32S8 at feature selection when appropriate. Never reinterpret bytes or silently downgrade samples. |
 | C6 PSO identity | Vulkan and Metal separately compare canonical targets and sample counts. Full layout equality previously confused cascade Load with Clear. | S3 centralize the portable comparison in RHI. Retain format, active targets, resolve presence, read-only depth and sample compatibility. Keep load/store operations in the pass. |
 | C7 Execution | [Compute](../Runtime/Rendering/RHI/SynchronousComputePipelines.md) requires an independent queue for physical AsyncCompute. Metal maps roles to queue zero. Vulkan synchronization2 is API-specific. | S5 preserve logical-to-physical mapping and explicit memory dependencies. S7 gate independent scheduling on actual queues. Never report Vulkan features to enable portable code. |
@@ -234,9 +235,9 @@ selection service remains open. See the separate [source Game check](#standalone
 unsupported optional descriptors before RDG allocation. Ordinary creation
 is terminal on failure. Use the exact query and negative tests in
 [Stage 0 evidence](#stage-0-evidence). For C5–C6 all required targets here
-are single-sample. Multiple-mip D32 fails Metal admission, layered storage
-fails shared view validation and Metal rejects D24S8, D32S8 and the tested
-multisample targets. A PSO mismatch on format, depth access, resolve or
+are single-sample. Metal rejects multiple-mip D32, D24S8, D32S8 and the
+tested multisample targets. [Stage 2](#stage-2-evidence) extends the
+original single-layer storage contract. A PSO mismatch on format, depth access, resolve or
 sample count must fail compatibility. Clear versus Load must remain legal.
 The [C3–C8 tests](#c3c8-baseline) also isolate these boundaries independently
 of map content.
@@ -920,7 +921,7 @@ Metal checks allocation in `MetalDynamicRHI.cpp` and the native view in
 | --- | --- |
 | Cloud density, required sampled 3D | `VolumetricCloud.slang` reads 3D density and writes 2D output. `VolumeMipCopiesPreserveDepthSlices` copies all 32 bytes of RGBA8 mip 1 (2×2×2) and samples both Z centers in threaded replay. Red bytes must be 4 and 180. Passed. |
 | Sky filtering, required per-face writes | `EnvironmentLightingResources.cpp` creates 128² RGBA16_FLOAT cubes with eight mips. `SkyLighting.slang` reads a cube and writes a 2D face. `CapturedAndSpecifiedSourcesMatchEnergyAcrossBackends` passed on Metal and MoltenVK in both replay modes. Face 4/5 center RGB tolerance is 0.01, visible sky tolerance is four sRGB codes and oblique SH9 maximum error must stay below 0.05. |
-| Arrays and volumes, unsupported combinations | `StorageMipDistinguishesVolumeDepthFromArrayLayers` admits one volume mip or a 2D slice and rejects a layered UAV. Metal rejects 3D and 2D-array storage and sampled cube arrays at the texture query. `ArrayLayersCopyAcrossCubeBoundary` covers transfers only. Vulkan rejects cube arrays and has a separate `PublicTexture3DSamplingAndStorageWrites` gate. Keep second-cube shader writes and neighbor checks open for Stage 2. |
+| Arrays and volumes, unsupported combinations | `StorageMipDistinguishesVolumeDepthFromArrayLayers` admits one volume mip or a 2D slice and rejects a layered UAV. Metal rejects 3D and 2D-array storage and sampled cube arrays at the texture query. `ArrayLayersCopyAcrossCubeBoundary` covers transfers only. Vulkan rejects cube arrays and has a separate `PublicTexture3DSamplingAndStorageWrites` gate. See [Stage 2](#stage-2-evidence) for second-cube writes and neighbor checks. |
 
 **C4 — Formatted buffers.** No required renderer use of a typed texel buffer
 was found in the reference workloads. The explicit Vulkan fixtures provide
@@ -932,7 +933,7 @@ the comparison. Preserve structured and raw consumers during Stage 2.
   four-byte stride fail. `TexelBindingsRequireMatchingRoleAndNumericClass`,
   `TexelBindingsPreserveFormatAndRejectUnformattedViews` and
   `ShaderViewRolesSurviveBothPayloadsAndRejectLegacyStorage` passed.
-- Metal is explicitly unsupported. `SlangShaderCompiler.cpp` rejects each
+- The following rejection path applied only at Stage 0. `SlangShaderCompiler.cpp` rejects each
   reflected texel role before MSL translation. `MetalRejectsEachTexelBufferRoleBeforeTranslation`
   identifies the offending input or output. `BuildMetalBindingMap` also
   refuses both roles, so `PrepareMetalBindings` cannot provide a valid plan.
@@ -941,8 +942,8 @@ the comparison. Preserve structured and raw consumers during Stage 2.
 - Vulkan checks format features, offset alignment and element limits in
   `VulkanTexture.cpp`. `FVulkanBuffer::UpdateView` replaces the native view
   and its ID after renaming. Retain the [compute and graphics discard cases](RHIResourceViews.md#vulkan-extension-qualification-at-4879b634b)
-  as historical references. Metal needs equivalent readback and lifetime
-  evidence before enabling either role or publishing new cooked artifacts.
+  as historical references. See [Stage 2](#stage-2-evidence) for current
+  Metal readback and lifetime coverage.
 
 **C5–C8 — Graphics and execution.** These paths reuse the shader bindings
 above. Queue and memory policies have no separate shader permutation.
@@ -1014,7 +1015,7 @@ sky, scene, Water surface and Water zone passed 93 cases with validation on
 and the same 93 off. Boundary queries left Metal's allocated byte count
 unchanged. Small native D32 arrays, R8 volumes, RGBA16 float storage cubes
 and RGBA8 copy cube arrays preserved type, format, depth and layer units.
-RGBA8 storage cubes were rejected. Maximum extents were query-only.
+RGBA8 storage cubes were rejected at Stage 1. Maximum extents were query-only.
 A synthetic profile without float filtering still admitted Water's sampled
 R32 float target. Threaded Release Game with validation on passed
 `CookedWaterBodiesDemoMetalTests` using the existing cooked content.
@@ -1060,19 +1061,84 @@ Native Win64 Vulkan and performance sampling were outside this run.
 Requires Stage 1 and the relevant view migration. Outcome is consistent data
 through allocation, binding, execution, copies, readback and retirement.
 
-- [ ] Cover 2D arrays, cube arrays, 3D sampled and storage mips, individual
-  faces, BC tails and pitched copies. Separate array elements, face slices
-  and volume depth in descriptor resolution. Extend the shared storage range
-  contract for layered writes with matching RDG subresource tracking.
-- [ ] Lower typed SRVs and UAVs through native buffer-backed textures when
-  admitted. Check offset, stride, range, format and device alignment. Carry
-  access and slot identity through reflection, generated MSL, MetalBindingPlan,
-  replay, resource renaming and cooked loading. Reject incompatible artifacts
-  before publication. Test disabled-device fallback explicitly.
-- [ ] Exit on exact integer and byte round trips, tolerance-bound float results,
-  first and last slices of the second cube, untouched neighbor sentinels,
-  nonzero mip and offset, replacement during deferred replay and cancellation.
-  Run MetalShaderQualificationTests and affected shader Cook tests.
+- [x] Cover 2D arrays, cube arrays, 3D sampled and storage mips, individual
+  faces, BC tails and pitched copies. Separate physical layers from volume
+  depth in shared descriptors and RDG tracking.
+- [x] Check typed SRV and UAV format, stride, range and device alignment.
+  Preserve roles and slots through reflection, MSL, binding plans and compute
+  replay. Reject incompatible profiles and test disabled device admission.
+- [x] Verify exact integers, float tolerances, nonzero offsets and mips,
+  second-cube faces, untouched neighbors, deferred view replacement and
+  cancellation. Run shader qualification and Cook tests.
+- [x] Exercise typed graphics bindings and load a typed shader through a
+  packaged Game library. Check physical backing changes on rename-capable
+  backends separately from replacing a caller's view reference.
+
+#### Stage 2 evidence
+
+2026-12-27, Mac arm64 Release. UE 5.8.4 Apple MetalRHI
+`MetalUAV.cpp` uses native buffer-backed texture views. Here RHI resolves
+the logical range and each backend shares one device check between the
+support query and creation. Metal aligns the row within the allocation
+without increasing shader-visible width. The initial limit of 16,384
+texels is a policy cap. A zero format alignment disables the view.
+Structured and raw views retain their buffer slots.
+
+Native texture buffers require MSL 2.1 in SPIRV-Cross. Both source and
+offline profiles changed identity. Rebuild existing Metal cooked libraries.
+`TypedBuffersAndLayeredMipsRoundTripThroughCompiledShaders` ran both
+profiles in inline and threaded modes. It checked R32_UINT at byte 256,
+R32_FLOAT within 1e-5, faces 6–11 at mip 1, the face 5 sentinel, both
+volume slices and untouched buffer bytes. RDG tracks the selected faces
+as a 2D array. Metal writes use ordered copies into fixed backing. The
+test replaces the caller's SRV before replay and drops a recording without
+submission. Physical renaming remains a separate lifetime test.
+
+Editor and Game built all production targets. Editor passed 966 cases
+across 17 targets with validation on and 391 across six targets with it
+off, including Metal headless coverage in both runs. A fresh 16-package
+WaterBodiesDemo Cook passed Release Game loading and rendering with
+threaded validation on and inline validation off. Water exercises the
+new library profile but has no typed shader. Native Win64 Vulkan and
+performance sampling were outside this run.
+
+##### Typed graphics and lifetime
+
+2026-12-27, Apple M4, Mac arm64 Release at `8deda6b1a` plus this test
+and build configuration change. Set `DURIN_TYPED_GRAPHICS_COOK_DIR` to
+the same scratch directory for `MetalTypedGraphicsTests` in Editor and
+then Game. Editor compiles the Slang vertex and fragment stages and writes
+a standalone Game-profile library under `MetalTypedGraphics`. Game links
+without ShaderBuild. Both open the file through `FShaderCookedLibrary`,
+load the feature request, close the library and draw from loaded stages.
+This fixture keeps test shaders out of the product inventory.
+
+The graphics test passed in Editor and Game with RHI validation both on
+and off. Each invocation ran inline and threaded. The validation-on Editor
+run passed 215 cases across eight targets, including shader compilation,
+Cook integration, library decoding and Metal headless regression tests.
+
+- One parameter update binds the R32_UINT SRV to both stages. Three draws
+  use the original value, an ordered update to the same view, then a new
+  parent and view. Pixel bytes are (17,34,0,255), (51,68,1,255) and
+  (85,102,2,255). The fragment UAV writes three matching packed words at
+  byte 256 with a write barrier between passes. All other words retain
+  their sentinel.
+- Cancelling a recording restores both view reference counts. After the
+  caller releases the views, weak native references to the original
+  buffer, SRV texture and UAV texture remain live after replay and before
+  GPU submission.
+  All three clear after shutdown and autorelease pool drain.
+- UE 5.8.4 `FMetalRHIBuffer::SwitchBuffer` updates linked views when the
+  allocation changes. Durin Metal keeps fixed backing. On MoltenVK,
+  `DiscardUpdatesBoundBuffersAndTypedWritesSurviveReadback` and
+  `GraphicsCacheFollowsRenamedTexelBufferAcrossPasses` passed with RHI
+  validation on. These check actual discard renaming. Native Win64 Vulkan
+  remains a separate platform check.
+- The Vulkan test targets compiling Slang sources now share the production
+  SPIRV-Cross revision with the RenderCore tests. Both Vulkan targets built.
+  The [application host](../Development/Build/NativeTests.md#application-hosted-tests)
+  passed both self-tests.
 
 ### Stage 3: Complete attachment and graphics state semantics
 

@@ -40,11 +40,29 @@ namespace Durin::ShaderFormat
 	};
 	SHADERFORMAT_API auto GetMetalFormatWorkCounters() -> FMetalFormatWorkCounters&;
 
-	// Settings profile 2.1 is immutable; new output-affecting settings require a new digest.
+	enum class EMetalBindingSpace : uint8 { Buffer, Texture, Sampler, Invalid };
+
+	constexpr auto MetalBindingSpace(ERHIBindingType Type) -> EMetalBindingSpace
+	{
+		switch (Type)
+		{
+		case ERHIBindingType::UniformBuffer:
+		case ERHIBindingType::BufferSRV:
+		case ERHIBindingType::BufferUAV: return EMetalBindingSpace::Buffer;
+		case ERHIBindingType::Texture:
+		case ERHIBindingType::StorageImage:
+		case ERHIBindingType::TexelBufferSRV:
+		case ERHIBindingType::TexelBufferUAV: return EMetalBindingSpace::Texture;
+		case ERHIBindingType::Sampler: return EMetalBindingSpace::Sampler;
+		default: return EMetalBindingSpace::Invalid;
+		}
+	}
+
+	// Output-affecting changes require new source and library profile digests.
 	struct FMetalCompileSettings
 	{
-		uint32 MslLanguageVersion = 200;
-		// Binary profile 1 is macOS-only and requires macOS 14 or later.
+		uint32 MslLanguageVersion = 210;
+		// Binary profile 2 is macOS-only and requires macOS 14 or later.
 		uint32 MinimumMacOSVersion = 0;
 	};
 	SHADERFORMAT_API auto ResolveMetalCompileSettings(const FShaderTargetIdentity& Target)

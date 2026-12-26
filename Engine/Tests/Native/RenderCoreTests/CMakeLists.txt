@@ -3,14 +3,6 @@ set(_durin_render_core_private_dir
 	"${DURIN_PROJECT_SOURCE_DIR}/Runtime/RenderCore/Private")
 set(_durin_shader_build_private_dir
 	"${DURIN_PROJECT_SOURCE_DIR}/Developer/ShaderBuild/Private")
-set(_durin_shader_compiler_definitions)
-set(_durin_shader_compiler_options)
-if(APPLE AND DURIN_WITH_EDITOR)
-	# White-box compiler sources must use the producer's backend revision too.
-	list(APPEND _durin_shader_compiler_definitions
-		DURIN_SHADER_SPIRV_CROSS_REVISION="$<TARGET_PROPERTY:ShaderBuild,DURIN_SHADER_SPIRV_CROSS_REVISION>")
-	set(_durin_shader_compiler_options COMPILE_DEFINITIONS ${_durin_shader_compiler_definitions})
-endif()
 
 durin_add_native_test(RenderShaderCookedLibraryTests
 	DOMAINS shader

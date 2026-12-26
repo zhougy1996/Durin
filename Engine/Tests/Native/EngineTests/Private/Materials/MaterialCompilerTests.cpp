@@ -752,7 +752,7 @@ TEST(FMaterialProgramCompilerTests, ExplicitTargetDoesNotFollowHostBackend)
 	EXPECT_EQ(First.CompilerIdentity, Second.CompilerIdentity);
 	EXPECT_EQ(First.Dependencies, Second.Dependencies);
 	auto Invalid = VulkanShaderTarget;
-	Invalid.OutputFormat = EShaderCodeFormat::Msl20Source;
+	Invalid.OutputFormat = EShaderCodeFormat::MslSource;
 	EXPECT_FALSE(BuildDefaultMaterialCompilerEnvironment(Second, Invalid));
 }
 

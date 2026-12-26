@@ -62,7 +62,8 @@ and one sample. Each cube consumes six layers. Only the native Metal plan
 converts faces to cubes for the array length.
 
 A shape bit means some descriptions are supported. For example, Metal cube
-arrays currently admit RGBA8 copy uses only. `FMetalDeviceProfile` intersects
+arrays admit RGBA8 and RGBA16 float sampling and storage but exclude
+render attachments. `FMetalDeviceProfile` intersects
 shape and format usages with device support and resolves the same native
 plan for queries and creation. Queries never allocate a texture. Rendering
 to a sampled R32 float texture with explicit loads does not require float

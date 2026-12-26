@@ -11,7 +11,7 @@ namespace Durin
 	{
 		MTL::PixelFormat Native = MTL::PixelFormatInvalid;
 		ERHITextureDimensionFlags Dimensions = ERHITextureDimensionFlags::None;
-		// Storage is qualified per dimension (e.g. RGBA8 admits 2D writes only).
+		// Storage is qualified separately for each dimension.
 		ETextureCreateFlags Usages = ETextureCreateFlags::None;
 		bool bBlendable = false;
 		ERHITextureDimensionFlags StorageDimensions = ERHITextureDimensionFlags::None;
@@ -44,6 +44,15 @@ namespace Durin
 		uint32 Samples;
 	};
 
+	struct FMetalTypedBufferPlan
+	{
+		MTL::PixelFormat Format;
+		MTL::TextureUsage Usage;
+		uint64 Offset;
+		uint64 Width;
+		uint64 RowBytes;
+	};
+
 	// The macOS backend requires Apple family 9. Keep optional device facts separate
 	// from the formats and operations implemented by the command encoders.
 	struct FMetalDeviceProfile
@@ -51,6 +60,10 @@ namespace Durin
 		static constexpr uint32 MaxVertexAttributes = 31;
 		bool bBC = false;
 		bool bFloat32Filtering = false;
+		std::array<uint32, size_t(EPixelFormat::Count)> TypedBufferAlignments{};
+
+		auto ResolveTypedBuffer(const FRHIViewDesc::FViewInfo& Info, uint64 BufferSize) const
+			-> std::expected<FMetalTypedBufferPlan, std::string_view>;
 
 		static auto Probe(MTL::Device& Device) -> FMetalDeviceProfile;
 		auto SupportsLinearFiltering(EPixelFormat Format) const -> bool;

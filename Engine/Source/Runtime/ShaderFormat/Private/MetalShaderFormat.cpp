@@ -47,16 +47,13 @@ namespace Durin
 				|| Binding.Count == 0) return false;
 			uint32* Next = nullptr;
 			uint32 Limit = 0;
-			switch (Binding.Type)
+			switch (ShaderFormat::MetalBindingSpace(Binding.Type))
 			{
-			case ERHIBindingType::UniformBuffer:
-			case ERHIBindingType::BufferSRV:
-			case ERHIBindingType::BufferUAV:
+			case ShaderFormat::EMetalBindingSpace::Buffer:
 				Next = &NextBuffer; Limit = ShaderFormat::MaximumMetalBuffers; break;
-			case ERHIBindingType::Texture:
-			case ERHIBindingType::StorageImage:
+			case ShaderFormat::EMetalBindingSpace::Texture:
 				Next = &NextTexture; Limit = ShaderFormat::MaximumMetalTextures; break;
-			case ERHIBindingType::Sampler:
+			case ShaderFormat::EMetalBindingSpace::Sampler:
 				Next = &NextSampler; Limit = ShaderFormat::MaximumMetalSamplers; break;
 			default: return false;
 			}
@@ -142,16 +139,13 @@ namespace Durin::ShaderFormat
 			}
 			uint32* Next = nullptr;
 			uint32 Limit = 0;
-			switch (Binding.Type)
+			switch (ShaderFormat::MetalBindingSpace(Binding.Type))
 			{
-			case ERHIBindingType::UniformBuffer:
-			case ERHIBindingType::BufferSRV:
-			case ERHIBindingType::BufferUAV:
+			case ShaderFormat::EMetalBindingSpace::Buffer:
 				Next = &NextBuffer; Limit = MaximumMetalBuffers; break;
-			case ERHIBindingType::Texture:
-			case ERHIBindingType::StorageImage:
+			case ShaderFormat::EMetalBindingSpace::Texture:
 				Next = &NextTexture; Limit = MaximumMetalTextures; break;
-			case ERHIBindingType::Sampler:
+			case ShaderFormat::EMetalBindingSpace::Sampler:
 				Next = &NextSampler; Limit = MaximumMetalSamplers; break;
 			default:
 				return std::nullopt;

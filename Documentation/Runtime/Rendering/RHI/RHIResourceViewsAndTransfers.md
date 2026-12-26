@@ -34,25 +34,36 @@ be prepared by independent recorders without submitting their lists.
 Structured buffers use the parent stride. Raw elements occupy four bytes.
 An omitted count selects the entire buffer at offset zero. Explicit ranges
 must be nonempty, divisible by the stride and in bounds. A UAV requires
-unordered access usage. For a Vulkan texel view, give the parent
-`FormattedBuffer` usage and set `FRHIViewDesc::EBufferType::Typed` and
-the pixel format on the SRV or UAV request. An element occupies one texel.
-The device checks the role-specific format feature, offset alignment and
-element limit. Slang reflection distinguishes texel SRVs from UAVs and
-preserves their numeric class. Metal rejects these bindings before MSL
-translation and rejects formatted native shader views. A successful
-`FRHIViewDesc::GetViewInfo` checks the logical range only.
+unordered access usage. For typed views, give the parent `FormattedBuffer`
+usage and set `FRHIViewDesc::EBufferType::Typed` and the pixel format.
+An element occupies one texel. Slang preserves numeric class and SRV/UAV
+access. `FRHIViewDesc::GetViewInfo` checks structural validity. Optional
+paths call `RHIIsTypedBufferViewSupported` with the parent and request
+before creating the view. An unavailable backend returns false.
+
+Vulkan checks role-specific format features, offset alignment and element
+limits. Metal accepts R32_UINT, R32_SINT, R32_FLOAT, RGBA8_UNORM,
+RGBA16_FLOAT and RGBA32_FLOAT subject to device alignment and an initial
+16384-element policy limit. The device's texture buffer alignment applies
+to the offset and native row bytes. Row padding must fit the backing buffer.
+The shader sees only the requested texels. Access tracking uses the exact
+buffer range. Metal binds the buffer-backed texture in the texture slot
+space and retains the view and parent through submission. Normal buffer
+updates are ordered blits to a fixed allocation.
 Counters, append buffers, acceleration structures and bindless handles are
 unavailable.
 
 A sampled view selects one aspect and a valid mip range. Depth is the sampled
-default for depth/stencil. Cube array indices count cubes in the builder and
-physical faces in the resolved range. Use a 2D view for a single face. A
-storage view selects one color mip, default zero, and one logical layer.
-For an array slice or cube face, request a 2D view with one physical slice.
-Layered storage views are unsupported. A 3D mip covers all its depth slices.
-Vulkan admits supported 3D storage formats. Metal admits sampled volumes
-and limits storage views to 2D, including individual RGBA16_FLOAT cube faces.
+default for depth/stencil. Cube and cube-array views take cube indices
+in the builder. The resolved range counts physical faces. A single cube
+view can select one aligned six-face group from a cube array. Use a 2D
+view for one face and a 2D array for consecutive physical layers.
+
+A storage view selects one color mip, default zero. Cube resources default
+to a writable 2D array. RDG lowers one writable face to 2D and tracks
+all layers of a multi-layer write individually. A 3D mip covers all its
+depth slices and has one array layer. Metal supports layered and volume
+storage for RGBA8_UNORM and RGBA16_FLOAT within the exact texture limits.
 Multisampled textures are read-only
 through shader views. Resolve destinations have independent ranges.
 

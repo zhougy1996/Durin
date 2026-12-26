@@ -32,7 +32,7 @@ namespace Durin
 		if (IsShaderView(Parameter.Resource->GetResourceType()))
 		{
 			require(MatchesShaderView(Parameter.Resource, Parameter.Type));
-			return Parameter.Type == ERHIBindingType::Texture
+			return Parameter.Resource->GetResourceType() == ERHIResourceType::ShaderResourceView
 				? static_cast<TMetalShaderView<FRHIShaderResourceView>*>(Parameter.Resource)->GetHandle()
 				: static_cast<TMetalShaderView<FRHIUnorderedAccessView>*>(Parameter.Resource)->GetHandle();
 		}
@@ -1045,8 +1045,7 @@ namespace Durin
 				{
 					const auto& Parameter = ComputeParameters.Get(Operation.ParameterIndex);
 					const uint32 Slot = Operation.NativeSlot;
-					if (IsBufferBinding(Parameter.Type)
-						|| Parameter.Type == ERHIBindingType::UniformBuffer)
+					if (ShaderFormat::MetalBindingSpace(Parameter.Type) == ShaderFormat::EMetalBindingSpace::Buffer)
 					{
 						if (Parameter.Resource->GetResourceType() == ERHIResourceType::UniformBuffer)
 						{
@@ -1061,8 +1060,7 @@ namespace Durin
 						const auto [Handle, Offset] = ResolveBufferBinding(Parameter);
 						Encoder->setBuffer(Handle, Offset, Slot);
 					}
-					else if (Parameter.Type == ERHIBindingType::Texture
-						|| Parameter.Type == ERHIBindingType::StorageImage)
+					else if (ShaderFormat::MetalBindingSpace(Parameter.Type) == ShaderFormat::EMetalBindingSpace::Texture)
 					{
 						auto* Texture = GetShaderTexture(Parameter);
 						Encoder->setTexture(Texture, Slot);
@@ -1278,8 +1276,7 @@ namespace Durin
 					const auto& Parameter = GraphicsParameters.Get(Operation.ParameterIndex);
 					const auto Stage = Operation.Stage;
 					const uint32 Slot = Operation.NativeSlot;
-					if (Parameter.Type == ERHIBindingType::Texture
-						|| Parameter.Type == ERHIBindingType::StorageImage)
+					if (ShaderFormat::MetalBindingSpace(Parameter.Type) == ShaderFormat::EMetalBindingSpace::Texture)
 					{
 						auto* Texture = GetShaderTexture(Parameter);
 						if (Stage == EShaderStageFlags::Vertex)
@@ -1300,8 +1297,7 @@ namespace Durin
 							RenderEncoder->setVertexSamplerState(Sampler->GetHandle(), Slot);
 						else RenderEncoder->setFragmentSamplerState(Sampler->GetHandle(), Slot);
 					}
-					else if (Parameter.Type == ERHIBindingType::UniformBuffer
-						|| IsBufferBinding(Parameter.Type))
+					else if (ShaderFormat::MetalBindingSpace(Parameter.Type) == ShaderFormat::EMetalBindingSpace::Buffer)
 					{
 						if (Parameter.Resource->GetResourceType() == ERHIResourceType::UniformBuffer)
 						{

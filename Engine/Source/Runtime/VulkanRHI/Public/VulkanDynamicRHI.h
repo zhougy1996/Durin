@@ -93,6 +93,7 @@ namespace Durin::VulkanRHI
 		auto RHIGetViewportBackBuffer(FRHIViewport* ViewportRHI) -> FTextureRHIRef override;
 
 		auto RHICreateVertexDeclaration(const FVertexDeclarationElementList& Elements) noexcept -> TRefCountPtr<FRHIVertexDeclaration> override;
+		auto RHIIsTypedBufferViewSupported(const FRHIBuffer* Buffer, const FRHIViewDesc& Desc) const -> bool override;
 		auto RHIIsTextureSupported(const FRHITextureCreateDesc& CreateDesc) const -> bool override;
 		auto RHICreateTexture(FRHICommandListBase& RHICmdList, const FRHITextureCreateDesc& CreateDesc) noexcept -> FTextureRHIRef override;
 		auto RHISupportsTransientAliasing() const -> bool override { return true; }

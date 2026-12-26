@@ -112,29 +112,34 @@ namespace Durin
 		return Native;
 	}
 
+	auto MakeMetalTypedBufferView(MTL::Buffer& Buffer, const FMetalTypedBufferPlan& Plan)
+		-> NS::SharedPtr<MTL::Texture>
+	{
+		const FMetalAutoreleasePool Pool;
+		auto* Native = MTL::TextureDescriptor::textureBufferDescriptor(Plan.Format, Plan.Width,
+			Buffer.resourceOptions(), Plan.Usage);
+		if (!Native) return {};
+		Native->setAllowGPUOptimizedContents(false);
+		return NS::TransferPtr(Buffer.newTexture(Native, Plan.Offset, Plan.RowBytes));
+	}
+
 	auto MakeMetalTextureView(MTL::Texture* Source, const FRHITextureViewDesc& Desc)
 		-> NS::SharedPtr<MTL::Texture>
 	{
 		const FMetalAutoreleasePool Pool;
 		if (!Source || Desc.Range.Aspects == ERHITextureAspect::Stencil
 			|| Source->pixelFormat() != ToMetalPixelFormat(Desc.Format)) return {};
-		MTL::TextureType Type = MTL::TextureType2D;
-		if (Desc.Usage == ERHITextureViewUsage::Storage)
+		// Shared view validation has already qualified access, dimensions and subresources.
+		MTL::TextureType Type;
+		switch (Desc.Dimension)
 		{
-			if (Desc.Dimension != ERHITextureViewDimension::Texture2D) return {};
+		case ERHITextureViewDimension::Texture2D: Type = MTL::TextureType2D; break;
+		case ERHITextureViewDimension::Texture2DArray: Type = MTL::TextureType2DArray; break;
+		case ERHITextureViewDimension::TextureCube: Type = MTL::TextureTypeCube; break;
+		case ERHITextureViewDimension::TextureCubeArray: Type = MTL::TextureTypeCubeArray; break;
+		case ERHITextureViewDimension::Texture3D: Type = MTL::TextureType3D; break;
+		default: return {};
 		}
-		else if (Desc.Usage == ERHITextureViewUsage::Sampled)
-		{
-			switch (Desc.Dimension)
-			{
-			case ERHITextureViewDimension::Texture2D: break;
-			case ERHITextureViewDimension::Texture2DArray: Type = MTL::TextureType2DArray; break;
-			case ERHITextureViewDimension::TextureCube: Type = MTL::TextureTypeCube; break;
-			case ERHITextureViewDimension::Texture3D: Type = MTL::TextureType3D; break;
-			default: return {};
-			}
-		}
-		else return {};
 		// Metal view slices and resolved RHI layers both count individual cube faces.
 		return NS::TransferPtr(Source->newTextureView(Source->pixelFormat(), Type,
 			NS::Range::Make(Desc.Range.FirstMip, Desc.Range.NumMips),

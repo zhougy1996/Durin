@@ -56,16 +56,13 @@ namespace Durin
 				NativeBinding.desc_set = Binding.SetIndex;
 				NativeBinding.binding = Binding.BindingIndex;
 				NativeBinding.count = Binding.Count;
-				switch (Binding.Type)
+				switch (ShaderFormat::MetalBindingSpace(Binding.Type))
 				{
-				case ERHIBindingType::UniformBuffer:
-				case ERHIBindingType::BufferSRV:
-				case ERHIBindingType::BufferUAV:
+				case ShaderFormat::EMetalBindingSpace::Buffer:
 					NativeBinding.msl_buffer = Binding.Slot; break;
-				case ERHIBindingType::Texture:
-				case ERHIBindingType::StorageImage:
+				case ShaderFormat::EMetalBindingSpace::Texture:
 					NativeBinding.msl_texture = Binding.Slot; break;
-				case ERHIBindingType::Sampler:
+				case ShaderFormat::EMetalBindingSpace::Sampler:
 					NativeBinding.msl_sampler = Binding.Slot; break;
 				default:
 					return std::unexpected(std::string("Metal shader binding remap exceeds or conflicts with native slots"));
@@ -108,6 +105,7 @@ namespace Durin
 			|| spvc_compiler_options_set_uint(Options, SPVC_COMPILER_OPTION_MSL_VERSION,
 				SPVC_MAKE_MSL_VERSION(Settings->MslLanguageVersion / 100,
 					(Settings->MslLanguageVersion % 100) / 10, Settings->MslLanguageVersion % 10)) != SPVC_SUCCESS
+			|| spvc_compiler_options_set_bool(Options, SPVC_COMPILER_OPTION_MSL_TEXTURE_BUFFER_NATIVE, SPVC_TRUE) != SPVC_SUCCESS
 			// Common RHI uses Vulkan's positive-height viewport: clip Y=-1 is top.
 			// Metal maps clip Y=+1 to top, so adapt vertex output before rasterization.
 			|| spvc_compiler_options_set_bool(Options, SPVC_COMPILER_OPTION_FLIP_VERTEX_Y,
@@ -156,7 +154,7 @@ namespace Durin
 		Shader.CodeHash = FXxHash128::HashBuffer(Shader.Code);
 		Shader.BinaryEntryPoint = EntryPoint;
 		Shader.Target = MetalShaderTarget;
-		Shader.CodeFormat = EShaderCodeFormat::Msl20Source;
+		Shader.CodeFormat = EShaderCodeFormat::MslSource;
 		return {};
 	#else
 		return std::unexpected(std::string("Failed to translate SPIR-V to Metal shading language"));

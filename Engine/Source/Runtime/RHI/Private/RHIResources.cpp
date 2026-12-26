@@ -1242,8 +1242,13 @@ namespace Durin
 			{
 			case ETextureDimension::Texture2DArray: Dimension = ERHITextureViewDimension::Texture2DArray; break;
 			case ETextureDimension::Texture3D: Dimension = ERHITextureViewDimension::Texture3D; break;
-			case ETextureDimension::TextureCube: Dimension = ERHITextureViewDimension::TextureCube; break;
-			case ETextureDimension::TextureCubeArray: Dimension = ERHITextureViewDimension::TextureCubeArray; break;
+			case ETextureDimension::TextureCube:
+			case ETextureDimension::TextureCubeArray:
+				// Writable cube faces are addressed as physical layers in RWTexture2DArray.
+				Dimension = Usage == ERHITextureViewUsage::Storage ? ERHITextureViewDimension::Texture2DArray
+					: Texture.GetDimension() == ETextureDimension::TextureCube ? ERHITextureViewDimension::TextureCube
+					: ERHITextureViewDimension::TextureCubeArray;
+				break;
 			default: break;
 			}
 		}
@@ -1347,8 +1352,9 @@ namespace Durin
 
 		if (Desc.Dimension == ERHITextureViewDimension::TextureCube)
 		{
-			if (Texture->GetDimension() != ETextureDimension::TextureCube
-				|| Desc.Range.FirstArrayLayer != 0
+			if ((Texture->GetDimension() != ETextureDimension::TextureCube
+					&& Texture->GetDimension() != ETextureDimension::TextureCubeArray)
+				|| Desc.Range.FirstArrayLayer % TextureCubeFaceCount != 0
 				|| Desc.Range.NumArrayLayers != TextureCubeFaceCount)
 				return std::unexpected(ERHITextureViewError::InvalidCubeRange);
 		}
@@ -1377,7 +1383,9 @@ namespace Durin
 		}
 		else if (Desc.Dimension == ERHITextureViewDimension::Texture2DArray)
 		{
-			if (Texture->GetDimension() != ETextureDimension::Texture2DArray)
+			if (Texture->GetDimension() != ETextureDimension::Texture2DArray
+				&& Texture->GetDimension() != ETextureDimension::TextureCube
+				&& Texture->GetDimension() != ETextureDimension::TextureCubeArray)
 				return std::unexpected(ERHITextureViewError::InvalidArrayParent);
 		}
 		else
@@ -1401,6 +1409,7 @@ namespace Durin
 				return std::unexpected(ERHITextureViewError::StorageUsage);
 			if (Texture->GetNumSamples() != 1 || Desc.Range.NumMips != 1
 				|| (Desc.Dimension != ERHITextureViewDimension::Texture2D
+					&& Desc.Dimension != ERHITextureViewDimension::Texture2DArray
 					&& Desc.Dimension != ERHITextureViewDimension::Texture3D)
 				|| Desc.Range.Aspects != ERHITextureAspect::Color)
 				return std::unexpected(ERHITextureViewError::InvalidStorageRange);

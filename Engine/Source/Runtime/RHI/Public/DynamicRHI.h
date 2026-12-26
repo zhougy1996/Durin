@@ -347,6 +347,9 @@ namespace Durin
 		virtual auto RHIGetViewportBackBuffer(FRHIViewport* InViewportRHI) -> TRefCountPtr<FRHITexture> = 0;
 
 		virtual auto RHICreateVertexDeclaration(const FVertexDeclarationElementList& Elements) noexcept -> TRefCountPtr<FRHIVertexDeclaration> = 0;
+		// Optional typed paths must qualify the exact range and access before creating a view.
+		virtual auto RHIIsTypedBufferViewSupported(const FRHIBuffer*, const FRHIViewDesc&) const -> bool { return false; }
+
 		// Checks the exact format and usage contract without allocating a resource.
 		virtual auto RHIIsTextureSupported(const FRHITextureCreateDesc& CreateDesc) const -> bool = 0;
 		// Required-success native creation. Check capability support before calling.

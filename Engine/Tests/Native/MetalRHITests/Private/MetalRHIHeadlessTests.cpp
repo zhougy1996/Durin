@@ -315,6 +315,184 @@ TEST(FMetalRHIHeadlessTests, BinaryComputeWritesStorageInBothExecutionModes)
 	}
 }
 
+TEST(FMetalRHIHeadlessTests, TypedBuffersAndLayeredMipsRoundTripThroughCompiledShaders)
+{
+	using namespace Durin;
+	FScopedEnvironmentVariable Backend("DURIN_RHI_BACKEND", "metal");
+	if (!GIsGameThreadIdInitialized)
+	{
+		GGameThreadId = FPlatformLTS::GetCurrentThreadId();
+		GIsGameThreadIdInitialized = true;
+	}
+	ASSERT_TRUE(FModuleManager::Get().LoadModule("ShaderBuild"));
+	FGeneratedShaderCompileRequest Write;
+	Write.VirtualPath = "/Generated/MetalLayeredWrite";
+	Write.Source = R"(
+		Buffer<uint> InputWords;
+		RWBuffer<uint> OutputWords;
+		RWTexture2DArray<float4> Faces;
+		RWTexture3D<float4> Volume;
+		[shader("compute")] [numthreads(1,1,1)]
+		void WriteMain(uint3 id : SV_DispatchThreadID)
+		{
+			uint i = id.x;
+			OutputWords[i] = InputWords[i] ^ 0x5a5aa5a5u;
+			Faces[uint3(0, 0, i)] = float4(float(i + 1) / 255.0, 0, 0, 1);
+			if (i < 2) Volume[uint3(0, 0, i)] = float4(0.25 + 0.5 * i, 0, 0, 1);
+		})";
+	Write.EntryPoints = {"WriteMain"};
+	Write.Frequencies = {EShaderFrequency::Compute};
+	FGeneratedShaderCompileRequest Read;
+	Read.VirtualPath = "/Generated/MetalLayeredRead";
+	Read.Source = R"(
+		Texture2DArray<float4> Faces;
+		TextureCubeArray<float4> Cubes;
+		SamplerState PointSampler;
+		Texture3D<float4> Volume;
+		RWBuffer<float> Samples;
+		[shader("compute")] [numthreads(1,1,1)]
+		void ReadMain(uint3 id : SV_DispatchThreadID)
+		{
+			uint i = id.x;
+			float3 dir = i == 0 ? float3(1,0,0) : float3(0,0,-1);
+			Samples[i] = Cubes.SampleLevel(PointSampler, float4(dir,0), 0).x + Faces.Load(int4(0, 0, i * 5, 0)).x + Volume.Load(int4(0, 0, i, 0)).x;
+		})";
+	Read.EntryPoints = {"ReadMain"};
+	Read.Frequencies = {EShaderFrequency::Compute};
+	for (const auto& Target : {MetalShaderTarget, MetalLibraryShaderTarget})
+	{
+		Write.Target = Read.Target = Target;
+		const auto Writer = FShaderCompilingManager::Get().CompileGeneratedSync(Write);
+		ASSERT_TRUE(Writer) << FormatShaderCompilerErrors(Writer.Errors);
+		const auto Reader = FShaderCompilingManager::Get().CompileGeneratedSync(Read);
+		ASSERT_TRUE(Reader) << FormatShaderCompilerErrors(Reader.Errors);
+		for (const char* Mode : {"inline", "threaded"})
+		{
+			SCOPED_TRACE(Mode);
+			FScopedEnvironmentVariable Execution("DURIN_RHI_EXECUTION", Mode);
+			Testing::FScopedRHIEnvironment DeviceScope(ERHIInitializationMode::Headless);
+			Testing::RunOnRHIRenderingThreadForTests([&] {
+				auto& Commands = FRHICommandListImmediate::Get();
+				constexpr uint32 Offset = 256;
+				constexpr uint32 First = Offset / sizeof(uint32);
+				std::array<uint32, 2 * First> Words;
+				Words.fill(0x12345678u);
+				for (uint32 i = 0; i < 6; ++i) Words[First + i] = 0xfedc0000u + i;
+				const auto MakeBuffer = [&](const char* Name, EBufferUsageFlags Usage) {
+					auto Desc = FRHIBufferCreateDesc::Create(Name, sizeof(Words), sizeof(uint32),
+						Usage | EBufferUsageFlags::FormattedBuffer | EBufferUsageFlags::KeepCPUAccessible);
+					Desc.InitialData = {.Data = Words.data(), .Size = sizeof(Words)};
+					return GDynamicRHI->RHICreateBuffer(Commands, Desc);
+				};
+				auto Input = MakeBuffer("Input", EBufferUsageFlags::ShaderResource);
+				auto Output = MakeBuffer("Output", EBufferUsageFlags::UnorderedAccess);
+				auto Samples = MakeBuffer("Samples", EBufferUsageFlags::UnorderedAccess);
+				const auto InputDesc = FRHIViewDesc::CreateBufferSRV().SetType(FRHIViewDesc::EBufferType::Typed)
+					.SetOffsetInBytes(Offset).SetNumElements(6).SetFormat(EPixelFormat::R32_UINT);
+				const auto OutputDesc = FRHIViewDesc::CreateBufferUAV().SetType(FRHIViewDesc::EBufferType::Typed)
+					.SetOffsetInBytes(Offset).SetNumElements(6).SetFormat(EPixelFormat::R32_UINT);
+				const auto SampleDesc = FRHIViewDesc(OutputDesc).SetNumElements(2).SetFormat(EPixelFormat::R32_FLOAT);
+				ASSERT_TRUE(GDynamicRHI->RHIIsTypedBufferViewSupported(Input, InputDesc));
+				ASSERT_TRUE(GDynamicRHI->RHIIsTypedBufferViewSupported(Output, OutputDesc));
+				ASSERT_TRUE(GDynamicRHI->RHIIsTypedBufferViewSupported(Samples, SampleDesc));
+				auto InputView = Commands.CreateShaderResourceView(Input, InputDesc);
+				auto OutputView = Commands.CreateUnorderedAccessView(Output, OutputDesc);
+				auto SampleView = Commands.CreateUnorderedAccessView(Samples, SampleDesc);
+				constexpr auto Flags = ETextureCreateFlags::Storage | ETextureCreateFlags::ShaderResource;
+				const auto CubeDesc = FRHITextureCreateDesc::CreateCubeArray("Two cubes").SetExtent(2).SetArraySize(12)
+					.SetNumMips(2).SetFormat(EPixelFormat::RGBA8_UNORM).SetFlags(Flags | ETextureCreateFlags::CPUReadback);
+				const auto VolumeDesc = FRHITextureCreateDesc::Create3D("Two slices").SetExtent(2).SetDepth(4)
+					.SetNumMips(2).SetFormat(EPixelFormat::RGBA16_FLOAT).SetFlags(Flags);
+				ASSERT_TRUE(GDynamicRHI->RHIIsTextureSupported(CubeDesc));
+				ASSERT_TRUE(GDynamicRHI->RHIIsTextureSupported(VolumeDesc));
+				auto Cubes = GDynamicRHI->RHICreateTexture(Commands, CubeDesc);
+				auto Volume = GDynamicRHI->RHICreateTexture(Commands, VolumeDesc);
+				auto CubeArray = Commands.CreateShaderResourceView(Cubes, FRHIViewDesc::CreateTextureSRV().SetMipRange(1, 1).SetArrayRange(1, 1));
+				ASSERT_TRUE(CubeArray);
+				auto Sampler = GDynamicRHI->RHICreateSampler(FRHISamplerDesc::PointClamp());
+				auto FaceWrite = Commands.CreateUnorderedAccessView(Cubes, FRHIViewDesc::CreateTextureUAV().SetMipLevel(1).SetArrayRange(6, 6));
+				auto FaceRead = Commands.CreateShaderResourceView(Cubes, FRHIViewDesc::CreateTextureSRV()
+					.SetDimension(ERHITextureViewDimension::Texture2DArray).SetMipRange(1, 1).SetArrayRange(6, 6));
+				auto VolumeWrite = Commands.CreateUnorderedAccessView(Volume, FRHIViewDesc::CreateTextureUAV().SetMipLevel(1));
+				auto VolumeRead = Commands.CreateShaderResourceView(Volume, FRHIViewDesc::CreateTextureSRV().SetMipRange(1, 1));
+				const auto Dispatch = [](FRHICommandList& List, const FShaderCode& Code, uint32 Count,
+					std::initializer_list<std::pair<std::string_view, FRHIResource*>> Views) {
+					auto Shader = GDynamicRHI->RHICreateShader(MakeShaderCreateDesc(Code));
+					FComputePipelineStateInitializer Init;
+					Init.ComputeShader = Shader;
+					auto Pipeline = GDynamicRHI->RHICreateComputePipelineState("Layered", Init);
+					std::vector<FRHIShaderParameterResource> Parameters;
+					for (const auto& [Name, View] : Views)
+					{
+						const auto& Bindings = Code.Reflection.ResourceBindings;
+						const auto It = std::ranges::find(Bindings, Name, &FShaderResourceBinding::Name);
+						ASSERT_NE(It, Bindings.end());
+						Parameters.push_back({.Resource = View, .SetIndex = It->SetIndex, .BindingIndex = It->BindingIndex, .Type = It->Type});
+					}
+					List.SetComputePipelineState(*Pipeline);
+					List.SetShaderParameters(Shader, Parameters);
+					List.Dispatch(Count, 1, 1);
+				};
+				const std::initializer_list<std::pair<std::string_view, FRHIResource*>> WriteViews{
+					{"InputWords", InputView}, {"OutputWords", OutputView}, {"Faces", FaceWrite}, {"Volume", VolumeWrite}};
+				const auto References = InputView->GetRefCount();
+				{
+					auto Recording = FRHICommandList::CreateRecording();
+					auto& List = Recording.second.Get();
+					List.SwitchPipeline(ERHIPipeline::Graphics);
+					Dispatch(List, Writer.CompiledShaders.front(), 6, WriteViews);
+					EXPECT_GT(InputView->GetRefCount(), References);
+				}
+				EXPECT_EQ(InputView->GetRefCount(), References);
+				const auto Signal = Commands.BeginGPUSubmission({.Queue = GDynamicRHI->RHIGetQueueCapabilities().Graphics});
+				Commands.SwitchPipeline(ERHIPipeline::Graphics);
+				const std::array Sentinel{std::byte{71}, std::byte{82}, std::byte{93}, std::byte{104}};
+				Commands.UpdateTexture2D(Cubes, 1, 5, {0, 0, 0, 0, 1, 1}, 4, std::span(Sentinel));
+				const auto FaceRange = FaceWrite->GetDesc().Texture.Range;
+				const auto VolumeRange = VolumeWrite->GetDesc().Texture.Range;
+				constexpr auto ReadAccess = ERHIAccess::ComputeShaderRead;
+				constexpr auto WriteAccess = ERHIAccess::ComputeShaderReadWrite;
+				Commands.TransitionInternal({Input.GetReference(), ERHIAccess::GraphicsShaderRead, ReadAccess});
+				Commands.TransitionInternal({Output.GetReference(), ERHIAccess::GraphicsShaderReadWrite, WriteAccess});
+				Commands.TransitionInternal({Samples.GetReference(), ERHIAccess::GraphicsShaderReadWrite, WriteAccess});
+				Commands.TransitionInternal({Cubes.GetReference(), FaceRange, ERHIAccess::Discard, WriteAccess});
+				Commands.TransitionInternal({Volume.GetReference(), VolumeRange, ERHIAccess::Discard, WriteAccess});
+				Dispatch(Commands, Writer.CompiledShaders.front(), 6, WriteViews);
+				// A replacement binding must not redirect a dispatch already recorded.
+				auto Replacement = GDynamicRHI->RHICreateBuffer(Commands, FRHIBufferCreateDesc::Create("Replacement",
+					sizeof(Words), 4, EBufferUsageFlags::ShaderResource | EBufferUsageFlags::FormattedBuffer));
+				InputView = Commands.CreateShaderResourceView(Replacement, InputDesc);
+				Input = nullptr;
+				OutputView = nullptr;
+				Commands.TransitionInternal({Cubes.GetReference(), FaceRange, WriteAccess, ReadAccess});
+				Commands.TransitionInternal({Volume.GetReference(), VolumeRange, WriteAccess, ReadAccess});
+				Dispatch(Commands, Reader.CompiledShaders.front(), 2, {{"Faces", FaceRead}, {"Cubes", CubeArray},
+					{"PointSampler", Sampler}, {"Volume", VolumeRead}, {"Samples", SampleView}});
+				Commands.EndGPUSubmission();
+				Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread, ERHISubmitFlags::SubmitToGPU);
+				ASSERT_EQ(GDynamicRHI->RHIWaitForCompletion(Signal, 5'000'000'000), ERHIGPUWaitResult::Complete);
+				const auto* Results = static_cast<const uint32*>(static_cast<FMetalBuffer*>(Output.GetReference())->GetHandle()->contents());
+				for (uint32 i = 0; i < Words.size(); ++i)
+					EXPECT_EQ(Results[i], Words[i] ^ (i >= First && i < First + 6 ? 0x5a5aa5a5u : 0u));
+				const auto* Values = static_cast<const float*>(static_cast<FMetalBuffer*>(Samples.GetReference())->GetHandle()->contents());
+				EXPECT_NEAR(Values[First], 0.25f + 2.f / 255.f, 1.e-5f);
+				EXPECT_NEAR(Values[First + 1], 0.75f + 12.f / 255.f, 1.e-5f);
+				FByteBuffer Neighbor;
+				ASSERT_TRUE(GDynamicRHI->RHIReadTexture2D(Commands, Cubes, 1, 5, Neighbor));
+				EXPECT_TRUE(std::ranges::equal(Neighbor, Sentinel));
+				for (uint32 Face = 6; Face < 12; ++Face)
+				{
+					FByteBuffer Pixel;
+					ASSERT_TRUE(GDynamicRHI->RHIReadTexture2D(Commands, Cubes, 1, Face, Pixel));
+					ASSERT_EQ(Pixel.size(), 4u);
+					EXPECT_EQ(Pixel[0], std::byte(Face - 5));
+					EXPECT_EQ(Pixel[3], std::byte{255});
+				}
+			});
+		}
+	}
+}
+
 TEST(FMetalRHIHeadlessTests, AuthoredHitProxyIdsMatchVulkanThroughProductionRHI)
 {
 	FScopedEnvironmentVariable DefaultBackend("DURIN_RHI_BACKEND", "metal");
@@ -586,7 +764,7 @@ TEST(FMetalRHIHeadlessTests, ShaderCreationValidatesTargetEntryAndNativeBindingM
 			auto Desc = Durin::FMetalShaderFixture::Create(
 				Entry, Frequency, Code, Durin::FXxHash128::HashBuffer(Code));
 			Desc.Target = Durin::MetalShaderTarget;
-			Desc.CodeFormat = Durin::EShaderCodeFormat::Msl20Source;
+			Desc.CodeFormat = Durin::EShaderCodeFormat::MslSource;
 			if (Frequency == Durin::EShaderFrequency::Compute)
 				Desc.ComputeThreadGroupSize = {1, 1, 1};
 			Desc.SetEntryPoint(Entry);
@@ -627,7 +805,7 @@ TEST(FMetalRHIHeadlessTests, ShaderCreationValidatesTargetEntryAndNativeBindingM
 			}
 			Desc.CodeFormat = Durin::EShaderCodeFormat::Spirv15;
 			EXPECT_DEATH((void)(Durin::GDynamicRHI->RHICreateShader(Durin::FinalizeMetalFixture(Desc))), "RHI terminal failure");
-			Desc.CodeFormat = Durin::EShaderCodeFormat::Msl20Source;
+			Desc.CodeFormat = Durin::EShaderCodeFormat::MslSource;
 			Desc.Target = Durin::VulkanShaderTarget;
 			EXPECT_DEATH((void)(Durin::GDynamicRHI->RHICreateShader(Durin::FinalizeMetalFixture(Desc))), "RHI terminal failure");
 			Desc.Target = Durin::MetalShaderTarget;
@@ -640,7 +818,7 @@ TEST(FMetalRHIHeadlessTests, ShaderCreationValidatesTargetEntryAndNativeBindingM
 		auto Invalid = Durin::FMetalShaderFixture::Create("compiler failure",
 			Durin::EShaderFrequency::Compute, InvalidCode, Durin::FXxHash128::HashBuffer(InvalidCode));
 		Invalid.Target = Durin::MetalShaderTarget;
-		Invalid.CodeFormat = Durin::EShaderCodeFormat::Msl20Source;
+		Invalid.CodeFormat = Durin::EShaderCodeFormat::MslSource;
 		Invalid.ComputeThreadGroupSize = {1, 1, 1};
 		Invalid.SetEntryPoint("broken");
 		Invalid.RemapIdentity = Durin::ComputeMetalBindingRemapIdentity(
@@ -658,7 +836,7 @@ TEST(FMetalRHIHeadlessTests, ShaderCreationValidatesTargetEntryAndNativeBindingM
 			auto Desc = Durin::FMetalShaderFixture::Create("source formatting",
 				Durin::EShaderFrequency::Compute, VariantCode, Durin::FXxHash128::HashBuffer(VariantCode));
 			Desc.Target = Durin::MetalShaderTarget;
-			Desc.CodeFormat = Durin::EShaderCodeFormat::Msl20Source;
+			Desc.CodeFormat = Durin::EShaderCodeFormat::MslSource;
 			Desc.ComputeThreadGroupSize = {1, 1, 1};
 			Desc.SetEntryPoint(Short ? "shortMain" : "computeMain");
 			if (!Short) Desc.Bindings.push_back({0, 0, Durin::ERHIBindingType::BufferUAV, 0, 1});
@@ -701,7 +879,7 @@ TEST(FMetalRHIHeadlessTests, RecordedTriangleDrawFillsColorTargetInBothExecution
 				auto Desc = Durin::FMetalShaderFixture::Create(Entry,
 					Frequency, Code, Durin::FXxHash128::HashBuffer(Code));
 				Desc.Target = Durin::MetalShaderTarget;
-				Desc.CodeFormat = Durin::EShaderCodeFormat::Msl20Source;
+				Desc.CodeFormat = Durin::EShaderCodeFormat::MslSource;
 				Desc.SetEntryPoint(Entry);
 				if (Frequency == Durin::EShaderFrequency::Compute)
 				{
@@ -1356,7 +1534,7 @@ TEST(FMetalRHIHeadlessTests, SparseDynamicArraysFanOutAcrossGraphicsStages)
 		auto MakeShader = [&](const char* Entry, Durin::EShaderFrequency Frequency, uint32_t Slot) {
 			auto Desc = Durin::FMetalShaderFixture::Create(Entry, Frequency, Code, Durin::FXxHash128::HashBuffer(Code));
 			Desc.Target = Durin::MetalShaderTarget;
-			Desc.CodeFormat = Durin::EShaderCodeFormat::Msl20Source;
+			Desc.CodeFormat = Durin::EShaderCodeFormat::MslSource;
 			Desc.SetEntryPoint(Entry);
 			Desc.Bindings = {{7, 65000, Durin::ERHIBindingType::UniformBuffer, Slot, 2}};
 			Desc.RemapIdentity = Durin::ComputeMetalBindingRemapIdentity(Frequency, Desc.Bindings);
@@ -1454,7 +1632,7 @@ TEST(FMetalRHIHeadlessTests, D32DepthRejectsFarDraw)
 			auto Desc = Durin::FMetalShaderFixture::Create(Entry,
 				Frequency, Code, Durin::FXxHash128::HashBuffer(Code));
 			Desc.Target = Durin::MetalShaderTarget;
-			Desc.CodeFormat = Durin::EShaderCodeFormat::Msl20Source;
+			Desc.CodeFormat = Durin::EShaderCodeFormat::MslSource;
 			Desc.SetEntryPoint(Entry);
 			Desc.RemapIdentity = Durin::ComputeMetalBindingRemapIdentity(
 				Frequency, Desc.Bindings);

@@ -564,12 +564,6 @@ namespace Durin
 			}
 			if (Options.Target == MetalShaderTarget)
 			{
-				for (const auto& Binding : Output.CompiledShaders[Index].Reflection.ResourceBindings)
-				{
-					if (!IsTexelBufferBinding(Binding.Type)) continue;
-					Output.AddError(std::format("Metal does not support texel buffer '{}'", Binding.Name));
-					return Output;
-				}
 				if (auto Result = TranslateMetalShader(Output.CompiledShaders[Index]); !Result)
 				{
 					Output.AddError(std::move(Result.error()));

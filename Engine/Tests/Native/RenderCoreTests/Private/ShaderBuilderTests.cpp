@@ -230,7 +230,7 @@ float4 VertexMain(uint vertexID : SV_VertexID) : SV_Position
 		ASSERT_TRUE(Metal) << FormatShaderCompilerErrors(Metal.Errors);
 		ASSERT_EQ(Metal.CompiledShaders.size(), 1u);
 		EXPECT_EQ(Metal.CompiledShaders[0].Target, MetalShaderTarget);
-		EXPECT_EQ(Metal.CompiledShaders[0].CodeFormat, EShaderCodeFormat::Msl20Source);
+		EXPECT_EQ(Metal.CompiledShaders[0].CodeFormat, EShaderCodeFormat::MslSource);
 		EXPECT_NE(ShaderFormat::DecodeMetalMetadata(Metal.CompiledShaders[0].Frequency, Metal.CompiledShaders[0].PlatformData.GetBytes())->Identity, FXxHash128{});
 		const auto Vulkan = Builder->GetOrCompile("/ShaderBuilderTests/Simple", MakeCompileOptions());
 		ASSERT_TRUE(Vulkan) << FormatShaderCompilerErrors(Vulkan.Errors);

@@ -585,7 +585,7 @@ void ComputeMain(uint3 id : SV_DispatchThreadID)
 	}
 
 #if defined(__APPLE__)
-	TEST_F(FShaderReflectionTests, MetalRejectsEachTexelBufferRoleBeforeTranslation)
+	TEST_F(FShaderReflectionTests, MetalLowersTexelBuffersToNativeTextureSlots)
 	{
 		constexpr auto Source = R"(
 			Buffer<float4> Colors;
@@ -604,9 +604,23 @@ void ComputeMain(uint3 id : SV_DispatchThreadID)
 			Options.EntryPoints = {Entry};
 			Options.Frequencies = {EShaderFrequency::Compute};
 			const auto Output = Compiler.CompileSource("Texels", "/Unit/Texels.slang", Source, Options);
-			ASSERT_FALSE(Output);
-			const auto Errors = FormatShaderCompilerErrors(Output.Errors);
-			EXPECT_TRUE(Errors.contains(std::format("Metal does not support texel buffer '{}'", Resource))) << Errors;
+			ASSERT_TRUE(Output) << FormatShaderCompilerErrors(Output.Errors);
+			const auto& Shader = Output.CompiledShaders.at(0);
+			const std::string_view MSL(reinterpret_cast<const char*>(Shader.Code.data()), Shader.Code.size());
+			EXPECT_TRUE(MSL.contains("texture_buffer<")) << MSL;
+			const auto Map = ShaderFormat::DecodeMetalMetadata(Shader.Frequency, Shader.PlatformData.GetBytes());
+			ASSERT_TRUE(Map);
+			const auto Role = std::string_view(Resource) == "Colors" ? ERHIBindingType::TexelBufferSRV : ERHIBindingType::TexelBufferUAV;
+			const auto It = std::ranges::find(Map->Bindings, Role, &FMetalShaderBinding::Type);
+			ASSERT_NE(It, Map->Bindings.end());
+			const auto& Reflected = Shader.Reflection.ResourceBindings;
+			const auto Logical = std::ranges::find(Reflected, std::string_view(Resource), &FShaderResourceBinding::Name);
+			ASSERT_NE(Logical, Reflected.end());
+			EXPECT_EQ(It->SetIndex, Logical->SetIndex);
+			EXPECT_EQ(It->BindingIndex, Logical->BindingIndex);
+			EXPECT_EQ(It->Slot, 0u);
+			EXPECT_EQ(Logical->ResourceShape, Role == ERHIBindingType::TexelBufferSRV
+				? EShaderResourceShape::TexelFloat : EShaderResourceShape::TexelUInt);
 		}
 	}
 
@@ -650,7 +664,7 @@ float4 FragmentMain(float4 p : SV_Position) : SV_Target
 		for (const auto& Shader : Output.CompiledShaders)
 		{
 			EXPECT_EQ(Shader.Target, MetalShaderTarget);
-			EXPECT_EQ(Shader.CodeFormat, EShaderCodeFormat::Msl20Source);
+			EXPECT_EQ(Shader.CodeFormat, EShaderCodeFormat::MslSource);
 			EXPECT_EQ(Shader.BinaryEntryPoint, "main0");
 			ASSERT_TRUE(!Shader.Code.IsEmpty());
 			const std::string_view Source(reinterpret_cast<const char*>(Shader.Code.data()),

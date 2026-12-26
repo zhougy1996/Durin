@@ -11,7 +11,7 @@
 namespace Durin
 {
 	enum class EShaderRuntimeBackend : uint32 { Vulkan = 1, Metal = 2 };
-	enum class EShaderCodeFormat : uint32 { Spirv15 = 1, Msl20Source = 2, MetalLibrary = 3 };
+	enum class EShaderCodeFormat : uint32 { Spirv15 = 1, MslSource = 2, MetalLibrary = 3 };
 
 	struct FShaderTargetIdentity
 	{
@@ -28,14 +28,13 @@ namespace Durin
 	inline constexpr FShaderTargetIdentity VulkanShaderTarget{};
 	inline const FShaderTargetIdentity MetalShaderTarget{
 		EShaderTargetPlatform::MacOS, EShaderRuntimeBackend::Metal,
-		EShaderCodeFormat::Spirv15, EShaderCodeFormat::Msl20Source,
-		FXxHash128::HashBuffer("Durin.ShaderTargetProfile.2.1", 29)};
-	// Binary libraries use a distinct immutable profile; the editor source profile
-	// above retains its original identity and serialized meaning.
+		EShaderCodeFormat::Spirv15, EShaderCodeFormat::MslSource,
+		FXxHash128::HashBuffer("Durin.ShaderTargetProfile.MSL21.1", sizeof("Durin.ShaderTargetProfile.MSL21.1") - 1)};
+	// Source and library profiles both include the native texture_buffer lowering contract.
 	inline const FShaderTargetIdentity MetalLibraryShaderTarget{
 		EShaderTargetPlatform::MacOS, EShaderRuntimeBackend::Metal,
 		EShaderCodeFormat::Spirv15, EShaderCodeFormat::MetalLibrary,
-		FXxHash128::HashBuffer("Durin.ShaderTargetProfile.MetalLibrary.1", sizeof("Durin.ShaderTargetProfile.MetalLibrary.1") - 1)};
+		FXxHash128::HashBuffer("Durin.ShaderTargetProfile.MetalLibrary.2", sizeof("Durin.ShaderTargetProfile.MetalLibrary.2") - 1)};
 	inline auto IsMetalShaderTarget(const FShaderTargetIdentity& Target) -> bool
 	{
 		return Target == MetalShaderTarget || Target == MetalLibraryShaderTarget;

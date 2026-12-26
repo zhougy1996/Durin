@@ -121,6 +121,13 @@ namespace Durin
 		EXPECT_EQ(SRV->GetDesc().Texture.Range.NumArrayLayers, 6u);
 		EXPECT_EQ(SRV->GetDesc().Texture.Range.NumMips, 4u);
 		EXPECT_EQ(UAV->GetDesc().Texture.Range.FirstArrayLayer, 7u);
+		const auto Faces = FRHIViewDesc::CreateTextureUAV().SetMipLevel(2).SetArrayRange(6, 6).GetViewInfo(Texture.GetReference());
+		ASSERT_TRUE(Faces);
+		EXPECT_EQ(Faces->Texture.Dimension, ERHITextureViewDimension::Texture2DArray);
+		EXPECT_EQ(Faces->Texture.Range, (FRHITextureSubresourceRange{ERHITextureAspect::Color, 2, 1, 6, 6}));
+		const auto SingleCube = Read.SetDimension(ERHITextureViewDimension::TextureCube).GetViewInfo(Texture.GetReference());
+		ASSERT_TRUE(SingleCube);
+		EXPECT_EQ(SingleCube->Texture.Range, SRV->GetDesc().Texture.Range);
 		EXPECT_EQ(UAV->GetDesc().Texture.Range.NumMips, 1u);
 		EXPECT_FALSE(Read.SetArrayRange(UINT32_MAX, 1).GetViewInfo(Texture.GetReference()));
 		EXPECT_FALSE(Write.SetMipRange(0, 2).GetViewInfo(Texture.GetReference()));
@@ -140,7 +147,10 @@ namespace Durin
 		ASSERT_TRUE(Mip);
 		EXPECT_EQ(Mip->Texture.Dimension, ERHITextureViewDimension::Texture3D);
 		EXPECT_EQ(Mip->Texture.Range, (FRHITextureSubresourceRange{ERHITextureAspect::Color, 1, 1, 0, 1}));
-		EXPECT_FALSE(Write.GetViewInfo(&Array));
+		const auto Layers = Write.SetArrayRange(1, 2).GetViewInfo(&Array);
+		ASSERT_TRUE(Layers);
+		EXPECT_EQ(Layers->Texture.Dimension, ERHITextureViewDimension::Texture2DArray);
+		EXPECT_EQ(Layers->Texture.Range, (FRHITextureSubresourceRange{ERHITextureAspect::Color, 1, 1, 1, 2}));
 		Write.SetArrayRange(3, 1).SetDimension(ERHITextureViewDimension::Texture2D);
 		EXPECT_FALSE(Write.GetViewInfo(&Volume));
 		const auto Layer = Write.GetViewInfo(&Array);

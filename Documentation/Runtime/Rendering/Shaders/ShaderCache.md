@@ -4,7 +4,7 @@ Summary: Define authored ShaderBuild caching and compiler-free cooked Shader del
 
 Modules: Engine, RenderCore, ShaderBuild, DerivedDataCache, RHI
 
-Last reviewed: 2026-12-26
+Last reviewed: 2026-12-27
 
 ShaderBuild owns Slang dependency resolution, compilation, request coalescing,
 dependency manifests, DDC orchestration, and cooked-library production.
@@ -357,8 +357,13 @@ DerivedDataCache dependency, and DurinGame selects neither ShaderBuild nor DDC.
 
 ## Cooked delivery
 
-MacOS Game selects a distinct `MetalLibraryShaderTarget`; authoring and
-EditorValidation preserve the original `Msl20Source` profile. ShaderBuild first
+MacOS Game selects `MetalLibraryShaderTarget`. Authoring and EditorValidation
+use `MslSource`. Both profiles require MSL 2.1 for native `texture_buffer`.
+The source and binary settings digests changed together. Recook content
+from the earlier profiles before loading it. The translator, binding map
+validator and replay share one Metal slot classification. Typed buffer views
+consume texture slots while preserving their logical access and numeric class.
+ShaderBuild first
 reuses the ordinary MSL stage product, then submits an independent
 `Durin.Metal.Library` build action through a continuation. The native action
 keys explicit MSL bytes, immutable binary profile and compiler/SDK version and

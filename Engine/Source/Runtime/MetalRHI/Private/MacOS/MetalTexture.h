@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "Backend/RHICreation.h"
 #include "MetalResourceDescriptors.h"
+#include "MetalBuffer.h"
 #include "MetalAutoreleasePool.h"
 #include "RHIResources.h"
 
@@ -34,14 +35,18 @@ namespace Durin
 	class TMetalShaderView final : public Role
 	{
 	public:
-		TMetalShaderView(FRHIViewableResource* Resource, const FRHIViewDesc& Desc)
+		TMetalShaderView(FRHIViewableResource* Resource, const FRHIViewDesc& Desc, const FMetalDeviceProfile& Profile)
 			: Role(Resource, Desc)
 		{
 			const auto& Info = this->GetDesc();
 			if (Info.IsBuffer())
 			{
-				if (Info.Buffer.Type == ERHIBufferViewType::Formatted)
-					RHITerminateOnFailure("Metal shader view", "formatted buffers are unsupported");
+				if (Info.Buffer.Type != ERHIBufferViewType::Formatted) return;
+				const auto Plan = Profile.ResolveTypedBuffer(Info, this->GetBuffer()->GetSize());
+				if (!Plan) RHITerminateOnFailure("Metal typed buffer", Plan.error().data());
+				auto* Buffer = static_cast<FMetalBuffer*>(this->GetBuffer())->GetHandle();
+				View = MakeMetalTypedBufferView(*Buffer, *Plan);
+				if (!View) RHITerminateOnFailure("Metal typed buffer", "native texture creation failed");
 				return;
 			}
 			View = MakeMetalTextureView(static_cast<FMetalTexture*>(this->GetTexture())->GetHandle(), Info.Texture);

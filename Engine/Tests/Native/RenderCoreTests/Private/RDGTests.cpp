@@ -6652,7 +6652,7 @@ namespace Durin
 		EXPECT_TRUE(Snapshot.CullingDecisions[2].bCulled);
 	}
 
-	TEST_F(FRDGTests, TextureViewHandlesTrackDependenciesByParentMip)
+	TEST_F(FRDGTests, TextureViewHandlesTrackDependenciesByMipAndFaceRange)
 	{
 		struct FWriteParameters
 		{
@@ -6681,49 +6681,57 @@ namespace Durin
 			}
 		};
 
-		FRDGBuilder Graph;
-		Graph.BeginCapture();
-		const auto Physical = MakeGraphTexture("ViewParent", 2);
-		const auto Texture = Graph.CreateTexture(DescribeGraphTexture(*Physical), "ViewParent");
-		const auto Mip0 = WholeColor();
-		auto Mip1 = Mip0;
-		Mip1.FirstMip = 1;
-		const auto WriteMip0 = Graph.CreateUAV(Texture, Mip0);
-		const auto WriteMip1 = Graph.CreateUAV(Texture, Mip1);
-		const auto ReadMip0 = Graph.CreateSRV(Texture, Mip0);
-		ASSERT_TRUE(WriteMip0);
-		ASSERT_TRUE(WriteMip1);
-		ASSERT_TRUE(ReadMip0);
-		EXPECT_NE(WriteMip0, WriteMip1);
+		for (bool bLayered : {false, true})
+		{
+			SCOPED_TRACE(bLayered);
+			FRDGBuilder Graph;
+			Graph.BeginCapture();
+			const auto Physical = bLayered
+				? MakeRefCount<FRHITexture>(FRHITextureCreateDesc::CreateCubeArray("ViewParent").SetExtent(8)
+					.SetFormat(EPixelFormat::RGBA8_UNORM).SetArraySize(12).SetNumMips(2)
+					.SetFlags(ETextureCreateFlags::ShaderResource | ETextureCreateFlags::Storage))
+				: MakeGraphTexture("ViewParent", 2);
+			const auto Texture = Graph.CreateTexture(DescribeGraphTexture(*Physical), "ViewParent");
+			const auto Selected = bLayered ? FRHITextureSubresourceRange{ERHITextureAspect::Color, 1, 1, 6, 6} : WholeColor();
+			const auto Other = bLayered ? FRHITextureSubresourceRange{ERHITextureAspect::Color, 1, 1, 0, 6}
+				: FRHITextureSubresourceRange{ERHITextureAspect::Color, 1, 1, 0, 1};
+			const auto WriteSelected = Graph.CreateUAV(Texture, Selected);
+			const auto WriteOther = Graph.CreateUAV(Texture, Other);
+			const auto ReadSelected = Graph.CreateSRV(Texture, Selected);
+			ASSERT_TRUE(WriteSelected);
+			ASSERT_TRUE(WriteOther);
+			ASSERT_TRUE(ReadSelected);
+			EXPECT_NE(WriteSelected, WriteOther);
 
-		const auto NoGPUCommands = [](FRHICommandListImmediate&, const auto&) {};
-		auto AddWrite = [&](std::string_view Name, FRDGTextureUAVRef Output) {
-			auto Parameters = Graph.AllocParameters<FWriteParameters>();
-			Parameters->Output = Output;
-			return Graph.AddPass(Name, ERDGPassType::Compute, Parameters, NoGPUCommands);
-		};
-		ASSERT_TRUE(AddWrite("WriteMip0", WriteMip0).IsValid());
-		ASSERT_TRUE(AddWrite("WriteMip1", WriteMip1).IsValid());
-		auto Reader = Graph.AllocParameters<FReadParameters>();
-		Reader->Input = ReadMip0;
-		ASSERT_TRUE(Graph.AddPass("ReadMip0", ERDGPassType::Compute,
-			Reader, NoGPUCommands).IsValid());
+			const auto NoGPUCommands = [](FRHICommandListImmediate&, const auto&) {};
+			auto AddWrite = [&](std::string_view Name, FRDGTextureUAVRef Output) {
+				auto Parameters = Graph.AllocParameters<FWriteParameters>();
+				Parameters->Output = Output;
+				return Graph.AddPass(Name, ERDGPassType::Compute, Parameters, NoGPUCommands);
+			};
+			ASSERT_TRUE(AddWrite("WriteSelected", WriteSelected).IsValid());
+			ASSERT_TRUE(AddWrite("WriteOther", WriteOther).IsValid());
+			auto Reader = Graph.AllocParameters<FReadParameters>();
+			Reader->Input = ReadSelected;
+			ASSERT_TRUE(Graph.AddPass("ReadSelected", ERDGPassType::Compute,
+				Reader, NoGPUCommands).IsValid());
 
-		const auto Compiled = FRDGBuilderTestAccessor::Compile(Graph);
-		ASSERT_TRUE(Compiled) << Compiled.error();
-		ASSERT_EQ(Graph.GetPasses().size(), 3u);
-		const auto Snapshot = Graph.Capture();
-		ASSERT_EQ(Snapshot.ResourceLifetimes.size(), 1u);
-		const auto& Dependencies = Snapshot.Dependencies;
-		ASSERT_EQ(Dependencies.size(), 1u);
-		EXPECT_EQ(Graph.GetPasses()[Dependencies[0].BeforePass].Name, "WriteMip0");
-		EXPECT_EQ(Graph.GetPasses()[Dependencies[0].AfterPass].Name, "ReadMip0");
+			const auto Compiled = FRDGBuilderTestAccessor::Compile(Graph);
+			ASSERT_TRUE(Compiled) << Compiled.error();
+			ASSERT_EQ(Graph.GetPasses().size(), 3u);
+			const auto Snapshot = Graph.Capture();
+			ASSERT_EQ(Snapshot.ResourceLifetimes.size(), 1u);
+			const auto& Dependencies = Snapshot.Dependencies;
+			ASSERT_EQ(Dependencies.size(), 1u);
+			EXPECT_EQ(Graph.GetPasses()[Dependencies[0].BeforePass].Name, "WriteSelected");
+			EXPECT_EQ(Graph.GetPasses()[Dependencies[0].AfterPass].Name, "ReadSelected");
 
-		const auto Transitions = Graph.GetPasses()[Dependencies[0].AfterPass].Barriers.GetTextureTransitions();
-		ASSERT_EQ(Transitions.size(), 1u);
-		EXPECT_EQ(Transitions[0].Range, Mip0);
-		EXPECT_EQ(Transitions[0].ExpectedBefore, ERHIAccess::ComputeShaderReadWrite);
-		EXPECT_EQ(Transitions[0].RequiredAfter, ERHIAccess::ComputeShaderRead);
+			const auto Transitions = Graph.GetPasses()[Dependencies[0].AfterPass].Barriers.GetTextureTransitions();
+			ASSERT_EQ(Transitions.size(), 1u);
+			EXPECT_EQ(Transitions[0].Range, Selected);
+			EXPECT_EQ(Transitions[0].ExpectedBefore, ERHIAccess::ComputeShaderReadWrite);
+			EXPECT_EQ(Transitions[0].RequiredAfter, ERHIAccess::ComputeShaderRead);
+		}
 	}
 
 	TEST_F(FScheduledRDGTests, TextureViewsArePreparedOnlyForRetainedPassesAndScopedToEachRecorder)

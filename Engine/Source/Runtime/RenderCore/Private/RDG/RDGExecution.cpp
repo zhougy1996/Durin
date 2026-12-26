@@ -25,13 +25,14 @@ namespace Durin::RDGPrivate
 		const bool Storage = Usage == ERHITextureViewUsage::Storage;
 		auto Request = Storage ? FRHIViewDesc::CreateTextureUAV() : FRHIViewDesc::CreateTextureSRV();
 		auto Dimension = MakeDefaultTextureViewDesc(*Texture, Usage).Dimension;
-		if (Range.NumArrayLayers == 1 && (Storage || Texture->GetDimension() == ETextureDimension::TextureCube
-			|| Texture->GetDimension() == ETextureDimension::TextureCubeArray)
-			&& Texture->GetDimension() != ETextureDimension::Texture3D)
+		const bool Cube = Texture->GetDimension() == ETextureDimension::TextureCube
+			|| Texture->GetDimension() == ETextureDimension::TextureCubeArray;
+		if (Range.NumArrayLayers == 1 && (Storage || Cube) && Dimension != ERHITextureViewDimension::Texture3D)
 			Dimension = ERHITextureViewDimension::Texture2D;
+		else if (Cube && (Range.FirstArrayLayer % TextureCubeFaceCount || Range.NumArrayLayers % TextureCubeFaceCount))
+			Dimension = ERHITextureViewDimension::Texture2DArray;
 		const uint32 Scale = Dimension == ERHITextureViewDimension::TextureCube
 			|| Dimension == ERHITextureViewDimension::TextureCubeArray ? TextureCubeFaceCount : 1;
-		if (Range.FirstArrayLayer % Scale || Range.NumArrayLayers % Scale) return {};
 		Request.SetDimension(Dimension).SetPlane(Range.Aspects).SetMipRange(Range.FirstMip, Range.NumMips)
 			.SetArrayRange(Range.FirstArrayLayer / Scale, Range.NumArrayLayers / Scale);
 		return Cache.GetOrCreateShaderView(Commands, Texture, Request);
