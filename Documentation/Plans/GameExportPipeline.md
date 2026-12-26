@@ -2,12 +2,16 @@
 
 Summary: Establish explicit Game paths, delivery layout and deployment declarations through an engine-owned export service and worker, shared by Editor, DevTool and CI clients.
 
-Last reviewed: 2026-11-15
+Last reviewed: 2026-12-26
 
 Status: Active
 Completed:
 
 ## Current Status
+
+The [macOS export follow-up](#macos-export-follow-up) now includes the packaging
+and relocated Game checks transferred from the plugin plan on 2026-12-26.
+This leaves the Win64 milestone unchanged.
 
 Stages 0-4 are complete for the bounded Win64 source-backend gates described below. Exports
 use the stable Binaries/Config/Content tree, transactional reduced Cook snapshot,
@@ -993,8 +997,8 @@ than cancellation. Keep marker publication a short non-cancellable final step.
 | Default-level/native explicit-load fixture | Sandbox |
 
 [Restart-Based Plugin System](RestartBasedPluginSystem.md) remains authoritative
-for selection, phase order and immutable plugin lifetime; its native macOS gate
-is not closed by this plan. This plan evolves the already implemented Win64
+for selection, phase order and immutable plugin lifetime. This plan owns native
+macOS deployment qualification and evolves the already implemented Win64
 deployment envelope. [Runtime Startup And Scene Activation](RuntimeStartupAndSceneActivation.md)
 owns readiness, scene operations and shutdown; inject configuration through its
 existing bootstrap boundary without creating another startup state machine.
@@ -1228,6 +1232,20 @@ or CI artifacts. A 120-tick migration smoke does not close clean-machine coverag
 If the clean-machine lane is unavailable, record it as an open gate. Native
 macOS staging, Shipping, installers, signing and container-format work remain
 explicitly outside this milestone; do not infer their support from Win64 success.
+
+## macOS Export Follow-up
+
+Open separately from the Win64 milestone. The [plugin plan](RestartBasedPluginSystem.md)
+verified source Editor restart on macOS. Native export still requires Win64 x64
+in `ExportPipeline.cpp` and `NativeDeployment.cpp`.
+
+- [ ] Support macOS Game target receipts and stage a self-contained cooked
+  Game with the selected Runtime plugin libraries, dependencies and content.
+  Exclude disabled plugins and Editor modules.
+- [ ] Relocate the staged output and launch it without the source workspace
+  or build tree. Verify plugin startup order, asset and shader availability,
+  frame progress and clean exit. Record the tested revision, platform,
+  configuration and export and launch receipts.
 
 ## Execution And Handoff
 
