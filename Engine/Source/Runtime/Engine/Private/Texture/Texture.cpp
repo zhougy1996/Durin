@@ -86,7 +86,8 @@ namespace Durin
 	DTexture::DTexture(const FObjectInitializer& ObjectInitializer)
 		: Super(ObjectInitializer)
 	{
-		InitTextureReference();
+		if (IsInGameThread() && GDynamicRHI && IsRenderingThreadRunning() && !IsClassDefaultObject())
+			InitTextureReference();
 #if DURIN_WITH_EDITORONLY_DATA
 		Source.BindOwner(this);
 #endif
@@ -254,42 +255,44 @@ namespace Durin
 		if (CookedLoad) { CookedLoad->Cancel(); CookedLoad.reset(); }
 		CookedPublication = {};
 		FAssetCompilingManager::Get().MarkCompilationAsCanceled(*this);
-		bFinalReleasePending = true;
 		Super::BeginDestroy();
 	}
 
 	void DTexture::BeginFinalReleaseResource()
 	{
-		if (TextureReference.GetTextureReferenceRHI())
-		{
-			ReleaseResource();
-			TextureReference.BeginRelease_GameThread();
-		}
+		CheckGameThread();
+		// Device defaults can retire before GC while their release commands are still queued.
+		const auto Previous = std::exchange(ReferenceState, EReferenceState::FinalReleaseStarted);
+		if (Previous == EReferenceState::FinalReleaseStarted) return;
+
+		ReleaseResource();
+		if (Previous == EReferenceState::Published) TextureReference.BeginRelease_GameThread();
 		// Even assets without an RHI reference can be borrowed by queued material work.
 		if (IsRenderingThreadRunning()) ResourceFence.BeginFence();
 	}
 
 	auto DTexture::IsReadyForFinishDestroy() -> bool
 	{
+		if (!Super::IsReadyForFinishDestroy()) return false;
 		// Purge starts after every BeginDestroy in the batch has ordered its owner releases.
-		if (std::exchange(bFinalReleasePending, false)) BeginFinalReleaseResource();
-		return Super::IsReadyForFinishDestroy() && ResourceFence.IsFenceComplete();
+		BeginFinalReleaseResource();
+		return ResourceFence.IsFenceComplete();
 	}
 
 	auto DTexture::FinishDestroy() -> void
 	{
 		check(HasAnyInternalFlags(EObjectInternalFlags::BeginDestroyed));
+		check(ReferenceState == EReferenceState::FinalReleaseStarted && ResourceFence.IsFenceComplete());
 		check(!RenderResource && !RenderThreadResource && !TextureReference.IsInitialized());
 		Super::FinishDestroy();
 	}
 
 	void DTexture::InitTextureReference()
 	{
-		if (GDynamicRHI && IsRenderingThreadRunning() && IsInGameThread()
-			&& !IsClassDefaultObject())
-		{
-			TextureReference.Init_GameThread();
-		}
+		CheckGameThread();
+		if (ReferenceState != EReferenceState::Uninitialized) return;
+		TextureReference.Init_GameThread();
+		ReferenceState = EReferenceState::Published;
 	}
 
 	void DTexture::InitPendingResource()
@@ -303,7 +306,7 @@ namespace Durin
 		if (!IsInRenderingThread())
 		{
 			CheckGameThread();
-			if (IsPendingKill()) return {};
+			if (IsPendingKill() || ReferenceState != EReferenceState::Published) return {};
 		}
 		return TextureReference.GetTextureReferenceRHI();
 	}
@@ -425,7 +428,8 @@ namespace Durin
 	void DTexture::UpdateResource(FResourceUpdates& Updates)
 	{
 		CheckGameThread();
-		if (IsPendingKill() || !GDynamicRHI || !IsRenderingThreadRunning()) return;
+		if (IsPendingKill() || IsClassDefaultObject() || ReferenceState == EReferenceState::FinalReleaseStarted
+			|| !GDynamicRHI || !IsRenderingThreadRunning()) return;
 		if (!HasPlatformData() && IsAsyncCacheComplete())
 		{
 			DURIN_WARN(
@@ -434,7 +438,6 @@ namespace Durin
 			return;
 		}
 		InitTextureReference();
-		if (!TextureReference.GetTextureReferenceRHI()) return;
 		auto Replacement = CreateResource(&TextureReference);
 		if (!Replacement) return;
 		ReleaseResource();

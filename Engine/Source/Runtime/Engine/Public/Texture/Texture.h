@@ -154,14 +154,17 @@ namespace Durin
 			~FResourceUpdates();
 		};
 		void UpdateResource(FResourceUpdates& Updates);
-		void InitTextureReference();
-		void BeginFinalReleaseResource();
+		ENGINE_API void InitTextureReference();
+		ENGINE_API void BeginFinalReleaseResource();
+		friend struct FTextureLifetimeTestAccess;
 		friend struct FTextureCookTestAccess;
 
 		FTextureReference TextureReference;
 		std::unique_ptr<FTextureResource> RenderResource;
 		FTextureResource* RenderThreadResource = nullptr;
-		bool bFinalReleasePending = false;
+		// Game-thread ownership, independent of render-thread command progress.
+		enum class EReferenceState : uint8 { Uninitialized, Published, FinalReleaseStarted };
+		EReferenceState ReferenceState = EReferenceState::Uninitialized;
 		FRenderCommandFence ResourceFence;
 
 #if DURIN_WITH_EDITORONLY_DATA

@@ -514,6 +514,64 @@ namespace
 	};
 }
 
+namespace Durin
+{
+	struct FTextureLifetimeTestAccess
+	{
+		static void InitWithoutDevice(DTexture& Texture)
+		{
+			Texture.InitTextureReference();
+		}
+
+		static void ReleaseBeforeGC(DTexture& Texture)
+		{
+			Texture.BeginFinalReleaseResource();
+		}
+	};
+}
+
+TEST_F(FTextureResourceLifetimeTests, EarlyShutdownAndGarbageCollectionShareOneReleaseFence)
+{
+	using namespace Durin;
+	FRHITextureReference::DefaultTexture = new FUpdateTestTexture();
+	auto* Texture = NewObject<DTexture2D>();
+	const FObjectKey Key(Texture);
+	std::latch Entered(1), Resume(1), AfterRelease(1), Finish(1);
+	EnqueueRenderCommand("HoldReferenceInit", [&](FRHICommandListImmediate&) {
+		Entered.count_down();
+		Resume.wait();
+	});
+	Entered.wait();
+	FTextureLifetimeTestAccess::InitWithoutDevice(*Texture);
+	auto Consumer = Texture->GetTextureReferenceRHI();
+	EXPECT_TRUE(Consumer);
+	FTextureLifetimeTestAccess::ReleaseBeforeGC(*Texture);
+	EXPECT_FALSE(Texture->GetTextureReferenceRHI());
+	EnqueueRenderCommand("HoldAfterEarlyRelease", [&](FRHICommandListImmediate&) {
+		AfterRelease.count_down();
+		Finish.wait();
+	});
+
+	MarkAsGarbage(Texture);
+	CollectGarbage(EObjectFlags::Standalone, false);
+	FinalizeIncrementalReachabilityAnalysis();
+	UnhashUnreachableObjects(false);
+	EXPECT_EQ(GDObjectArray.Resolve(Key), Texture);
+	EXPECT_FALSE(Texture->IsReadyForFinishDestroy());
+	Resume.count_down();
+	AfterRelease.wait();
+	// No second release or replacement fence may be queued behind the second gate.
+	EXPECT_TRUE(Texture->IsReadyForFinishDestroy());
+	Finish.count_down();
+	EnqueueRenderCommand("CheckRetiredConsumer", [Consumer](FRHICommandListImmediate&) {
+		ASSERT_TRUE(Consumer);
+		EXPECT_TRUE(Consumer->IsDefaultTexture());
+	});
+	FlushRenderingCommands();
+	IncrementalPurgeGarbage(false);
+	EXPECT_EQ(GDObjectArray.Resolve(Key), nullptr);
+}
+
 TEST_F(FTextureResourceLifetimeTests, LateReleasePreservesNewTarget)
 {
 	Durin::FTextureRHIRef Fallback(new FUpdateTestTexture());

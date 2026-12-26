@@ -484,9 +484,11 @@ fence, returning false for a nonexistent resource. CPU caching is queried separa
 through `IsAsyncCacheComplete()`. After initialization completes, callers can read
 the allocation through `FTextureResource::GetTextureRHI_GameThread()`. None of
 these queries advances work.
-There is no combined update-state enum, retained update-error string or independent
-texture teardown flag. Object `BeginDestroyed`/garbage flags own admission and
-destruction checks; editor diagnostics combine resource and cache facts locally.
+Object `BeginDestroyed` and garbage flags close asset admission. The game
+thread tracks ownership of the stable reference separately from CPU caching
+and upload progress. It publishes the handle once and stops handing it out
+as soon as final release starts. Render-thread handle visibility can lag
+behind that decision. Editor diagnostics combine resource and cache facts locally.
 Without a pending load, missing platform data prevents initialization.
 Closed render admission prevents both proxy and real initialization.
 Asset preparation errors retain their existing diagnostics and explicit build
@@ -510,10 +512,13 @@ resource through render-thread deletion. [Material owners](../../Rendering/Mater
 replace or end their own borrows. Scene slots borrow the material proxy.
 They cannot extend texture access beyond ordered material retirement.
 Texture destruction performs no borrower
-search. The first `IsReadyForFinishDestroy()` poll runs after all
+search. For ordinary assets the first `IsReadyForFinishDestroy()` poll runs after all
 `BeginDestroy()` calls in the batch. It orders resource and embedded
 reference release, then fences earlier render commands even if the asset
-never initialized its RHI reference. Subsequent polls reuse that fence.
+never initialized its RHI reference. Device defaults can start final release
+explicitly before GC. That transition is terminal. GC and repeated readiness
+polls reuse the original fence, including while initialization is still queued.
+Previously copied references resolve to the fallback after ordered release.
 Incremental GC can move on to other
 objects. Full purge can wait for the render thread.
 Cancellation routing accepts objects already marked for destruction, since the

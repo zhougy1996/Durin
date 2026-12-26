@@ -60,6 +60,10 @@ check `IsProxy()` before consuming a completed resource.
 The main loop releases default resources and drops the strong pointers
 before object shutdown, while the render queue still accepts work. Tests
 that own a rendering environment perform that cleanup in their fixture.
+`DTexture` records the final release on the game thread before submitting
+commands. Later garbage collection waits on the same fence. The render
+thread may still hold the RHI handle during this interval. Using that
+handle to decide whether to submit another release would race the queue.
 RenderCore caches sampler states by the complete RHI
 description on the render thread and clears the cache before the last
 RHI flush. Shader reload does not invalidate the cache. Material evaluation
