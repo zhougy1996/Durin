@@ -16,6 +16,7 @@ namespace Durin
 	class FAssetEditorToolkit;
 	class FDockProjection;
 	class MButton;
+	class MLabel;
 	class MModalLayer;
 	class MSizeBox;
 	class MWindow;
@@ -66,7 +67,12 @@ namespace Durin::MainFrame
 			FVector2f Size{};
 			float Scale = 0;
 		};
-		auto BuildShell(const Dock::FEnvironment& Env, FAreaHost& Area) -> std::shared_ptr<MWidget>;
+		struct FAreaContent
+		{
+			std::shared_ptr<MWidget> MenuBar;
+			std::shared_ptr<MWidget> Level;
+		};
+		auto BuildAreaContent(const Dock::FEnvironment& Env, FAreaHost& Area) -> FAreaContent;
 		std::vector<FAreaHost> Areas;
 		auto Reserve(const Dock::FBounds& Bounds, const Dock::FEnvironment& Env) -> std::shared_ptr<MWindow>;
 		auto Retire(const std::shared_ptr<MWindow>& Window) -> void;
@@ -88,7 +94,12 @@ namespace Durin::MainFrame
 		std::weak_ptr<IRetainedWorkspace> Workspace;
 		FDockSpawners Spawners;
 		std::vector<std::shared_ptr<FDockSpawners::FRegistration>> Providers;
-		auto ProjectHost(const Dock::FNode& Root, bool Drawer = false) -> std::shared_ptr<FDockProjection>;
+		struct FHostProjection
+		{
+			std::shared_ptr<FDockProjection> View;
+			std::shared_ptr<MLabel> LevelTitle;
+		};
+		auto ProjectHost(const Dock::FNode& Root, bool Drawer = false) -> FHostProjection;
 		auto EditHost(const Dock::FEnvironment& Env, const Dock::FEdit& Edit) -> bool;
 		FDockSettings* HostSettings = nullptr;
 		std::shared_ptr<ContentBrowser::IRetainedBrowser> Browser;
@@ -105,7 +116,8 @@ namespace Durin::MainFrame
 		bool bConsoleDrawer = false;
 		std::shared_ptr<MButton> DockButton;
 		std::shared_ptr<MSizeBox> HostSlot, DrawerSlot;
-		std::shared_ptr<FDockProjection> HostView, DrawerView;
+		FHostProjection HostDock;
+		std::shared_ptr<FDockProjection> DrawerView;
 		std::optional<Dock::FEdit> HostEdit;
 		EDrawerRequest PendingDrawer = EDrawerRequest::None;
 		std::shared_ptr<MSizeBox> LevelSlot;

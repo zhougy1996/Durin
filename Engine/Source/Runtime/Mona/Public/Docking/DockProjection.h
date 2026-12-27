@@ -25,7 +25,7 @@ namespace Durin
 		MONA_API static auto Transfer(std::span<const FTransfer> Areas, const std::function<bool()>& Publish) -> bool;
 
 		MONA_API static auto Create(const Dock::FProfile& Profile, const Dock::FNode& Node,
-			const FResolve& Resolve, FRequest Request, FDrop Drop = {}) -> std::shared_ptr<FDockProjection>;
+			const FResolve& Resolve, FRequest Request, FDrop Drop = {}, const FResolve& MakeTabContent = {}) -> std::shared_ptr<FDockProjection>;
 		// Called outside traversal. Roll back ownership if publishing the new tree fails.
 		MONA_API auto Mount(MSizeBox& Host, FDockProjection* Previous = nullptr,
 			const std::function<bool()>& Publish = {}) -> bool;
@@ -40,7 +40,7 @@ namespace Durin
 			std::shared_ptr<MWidget> Body;
 			std::shared_ptr<MWidget> Tab;
 		};
-		auto Build(const Dock::FProfile& Profile, const Dock::FNode& Node, const FResolve& Resolve)
+		auto Build(const Dock::FProfile& Profile, const Dock::FNode& Node, const FResolve& Resolve, const FResolve& MakeTabContent)
 			-> std::shared_ptr<MWidget>;
 		auto Attach() -> bool;
 		auto Detach() -> void;

@@ -43,6 +43,9 @@ namespace Durin
 				ASSERT_TRUE(Styles.Publish(Theme));
 				EXPECT_FLOAT_EQ(Styles.GetVisuals().Pixels(40.f), 40.f * Scale);
 				const auto Published = Styles.GetSource()->Current;
+				const auto& SelectedTab = Published->Values.Dock.Foreground.Background;
+				EXPECT_EQ(SelectedTab, Published->Values.ToolBar);
+				EXPECT_NE(SelectedTab.Tint, Published->Values.Dock.Well.Tint);
 				ASSERT_TRUE(Styles.Publish(Theme));
 				EXPECT_EQ(Styles.GetSource()->Current, Published);
 			}

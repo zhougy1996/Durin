@@ -14,6 +14,7 @@
 #include "EditorStyle.h"
 #include "Rendering/MonaSurfaceSubmission.h"
 #include "Widgets/MWindow.h"
+#include "Widgets/MControls.h"
 #include "Widgets/MonaWidgetRoot.h"
 #include "Widgets/MWidget.h"
 #include "gtest/gtest.h"
@@ -434,6 +435,33 @@ namespace Durin::MainFrame
 			EXPECT_FALSE(Partial.IsProtected());
 			EXPECT_EQ(Partial.GetLayout().Areas[0].Root, Level.DefaultRoot);
 			EXPECT_EQ(Read(), Saved);
+		}
+
+		TEST_F(FDockProfileTests, RenamingHostTabPreservesFocusAndDockIdentity)
+		{
+			const auto Profile = MakeHostDockProfile();
+			const auto Key = Profile.DefaultRoot.Selected;
+			FMonaWidgetRoot Root;
+			ASSERT_TRUE(Root.SetSurface({800, 600}, 1));
+			auto Host = std::make_shared<MSizeBox>();
+			ASSERT_TRUE(Root.SetContent(Host));
+			auto Title = std::make_shared<MEllipsisLabel>("Sandbox");
+			std::optional<FEdit> Edit;
+			auto View = FDockProjection::Create(Profile, Profile.DefaultRoot,
+				[](const FKey&) { return std::make_shared<MSizeBox>(); },
+				[&](FEdit Request) { Edit = std::move(Request); }, {},
+				[&](const FKey& Tab) { return Tab == Key ? Title : nullptr; });
+			ASSERT_TRUE(View && View->Mount(*Host));
+			Root.Update();
+			ASSERT_TRUE(Title->IsMounted());
+			ASSERT_TRUE(View->Focus(Key));
+			Title->SetText("Updated Level");
+			Root.Update();
+			ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Enter}));
+			Root.Dispatch({EMonaInput::KeyUp, {}, EKey::Enter});
+			ASSERT_TRUE(Edit);
+			EXPECT_EQ(Edit->Action, EAction::Focus);
+			EXPECT_EQ(Edit->Key, Key);
 		}
 
 		TEST_F(FDockProfileTests, BrowserSplitPublishesOnceAndRestoresIndependently)

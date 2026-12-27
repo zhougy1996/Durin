@@ -12,7 +12,7 @@
 
 namespace Durin::MainFrame
 {
-	auto FWorkspaceShell::BuildShell(const Dock::FEnvironment& Env, FAreaHost& Area) -> std::shared_ptr<MWidget>
+	auto FWorkspaceShell::BuildAreaContent(const Dock::FEnvironment& Env, FAreaHost& Area) -> FAreaContent
 	{
 		const auto Weak = weak_from_this();
 		auto Root = std::make_shared<MVerticalBox>();
@@ -133,7 +133,6 @@ namespace Durin::MainFrame
 		Tool(Play, EEditorIcon::Play, EEditorIcon::Stop);
 		Tool(Pause, EEditorIcon::Pause, EEditorIcon::Play);
 		Tool(Step, EEditorIcon::Step);
-		Root->AddChild(Menus);
 		Root->AddChild(Toolbar);
 		Root->AddChild(Area.Slot, FMonaBoxSize::Fill());
 
@@ -146,6 +145,6 @@ namespace Durin::MainFrame
 			for (auto& Button : Buttons) Button->Refresh(Width < 620);
 		};
 		Area.RefreshBars();
-		return Root;
+		return {Menus, Root};
 	}
 }

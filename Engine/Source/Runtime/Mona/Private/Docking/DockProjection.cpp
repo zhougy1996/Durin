@@ -142,17 +142,17 @@ namespace Durin
 	}
 
 	auto FDockProjection::Create(const Dock::FProfile& Profile, const Dock::FNode& Node,
-		const FResolve& Resolve, FRequest Request, FDrop Drop) -> std::shared_ptr<FDockProjection>
+		const FResolve& Resolve, FRequest Request, FDrop Drop, const FResolve& MakeTabContent) -> std::shared_ptr<FDockProjection>
 	{
 		auto View = std::make_shared<FDockProjection>();
 		View->RequestDrop = std::move(Drop);
 		View->RequestEdit = std::move(Request);
-		View->Root = View->Build(Profile, Node, Resolve);
+		View->Root = View->Build(Profile, Node, Resolve, MakeTabContent);
 		return View->Root ? View : nullptr;
 	}
 
 	auto FDockProjection::Build(const Dock::FProfile& Profile, const Dock::FNode& Node,
-		const FResolve& Resolve) -> std::shared_ptr<MWidget>
+		const FResolve& Resolve, const FResolve& MakeTabContent) -> std::shared_ptr<MWidget>
 	{
 		using namespace Dock;
 		const auto Send = [Weak = weak_from_this()](FEdit Edit) {
@@ -162,10 +162,10 @@ namespace Durin
 		if (Node.Kind != EKind::Stack)
 		{
 			if (Node.Children.size() != 2) return {};
-			auto A = Build(Profile, Node.Children[0], Resolve);
+			auto A = Build(Profile, Node.Children[0], Resolve, MakeTabContent);
 			if (!A) return {};
 			const auto First = Slots.back().Key;
-			auto B = Build(Profile, Node.Children[1], Resolve);
+			auto B = Build(Profile, Node.Children[1], Resolve, MakeTabContent);
 			if (!B) return {};
 			const auto Second = Slots.back().Key;
 			const auto Axis = Node.Kind == EKind::Horizontal ? EMonaOrientation::Horizontal : EMonaOrientation::Vertical;
@@ -194,8 +194,9 @@ namespace Durin
 			Tab->Stack = Stack;
 			Tab->Drop = RequestDrop;
 			Tab->Current = [Weak = weak_from_this()] { auto View = Weak.lock(); return View && View->bLive; };
-			Tab->SetContent(std::make_shared<MLabel>(Key.Panel),
-				{.Padding = {7, 1, 7, 1}, .Vertical = EMonaAlign::Center});
+			auto Caption = MakeTabContent ? MakeTabContent(Key) : nullptr;
+			if (!Caption) Caption = std::make_shared<MLabel>(Key.Panel);
+			if (!Tab->SetContent(Caption, {.Padding = {7, 1, 7, 1}, .Vertical = EMonaAlign::Center})) return {};
 			Stack->Tabs.push_back(Tab);
 			if (Tab->bForeground) Selected = Tab;
 			Tabs->AddChild(Tab, {}, {.Padding = {2, 0, 0, 0}});

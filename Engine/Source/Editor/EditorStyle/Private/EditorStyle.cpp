@@ -188,9 +188,9 @@ namespace Durin
 		Dock.Body = FMonaBrush::Solid(Theme.Panel);
 		Dock.Well = FMonaBrush::Solid(Theme.Input);
 		Dock.Tab = Frame(Theme.Input, 0);
-		Dock.Foreground = Frame(Theme.Raised, 0);
+		Dock.Foreground = Frame(Theme.Popup, 0);
 		Dock.Close = EditorIcon(EEditorIcon::Close, Theme.Muted);
-		Dock.Active = FMonaBrush::Solid(Theme.Focus, {0, 2});
+		Dock.Active = FMonaBrush::Solid(Theme.Focus, {0, 1});
 		Dock.Insertion = FMonaBrush::Solid(Theme.Focus, {3, 0});
 		Dock.Preview = FMonaBrush::Rounded((Theme.Focus & 0xffffff) | 0x44000000, Theme.CornerRadius,
 			Theme.FocusWidth, Theme.Focus);
