@@ -15,8 +15,12 @@ from [Stage 7](#stage-7-evidence). The context reuses compute and blit
 encoders within a recording. Full binding submission remains in place.
 The [Stage 7A Release comparison](#stage-7a-release-comparison) confirmed
 repeatable CPU gains for independent compute writes and mixed readbacks.
-Scene-level benefit remains unproven. Final acceptance still requires
-placement retirement follow-up and the platform checks below.
+Scene-level benefit remains unproven. [Stage 7B](#stage-7b-evidence)
+resolved the Release placement retirement race. The
+[Stage 7B Release comparison](#stage-7b-release-comparison) found higher
+measured callback costs in texture-heavy workloads. Browser contention
+limits it to diagnosis. Quiet timing qualification remains open for the
+final ownership policy. The platform checks below also remain open.
 [Stage 6 evidence](#stage-6-evidence) covers binding changes, allocation
 versions and atomic rejection in the native state cache.
 [Stage 5 evidence](#stage-5-evidence) covers encoder boundaries and native
@@ -325,13 +329,13 @@ early recycling or surviving retired allocations.
 #### Stage 4 ownership trace
 
 The macOS SDK's `MTLCommandQueue.h` specifies strong resource references
-for `commandBuffer()`. MetalRHI uses that factory for recorded and standalone
-commands. Switching to unretained references would require a new lifetime audit.
+for `commandBuffer()`. Stage 4 used that factory for all commands.
+[Stage 7B](#stage-7b-evidence) revises the recorded path following a lifetime audit.
 
 | Dependency | Owner through execution and retirement |
 | --- | --- |
 | Command storage and logical RHI objects | Replay moves references into the attached RHI resource owner via `Retain` and `RetainBindings`. The payload keeps each replay segment crossing the recording, including pass attachments, views and pipelines. The translated command list itself can retire. |
-| Encoded handles and staging | The retained command buffer keeps the actual resources encoded for draws, dispatches and blits. Metal buffer discard currently queues a staging blit to stable backing. Ordered copies observe each write. |
+| Encoded handles and staging | Replay owns the wrappers for stable native handles. The submission owns recorded upload staging. Metal buffer discard currently queues a staging blit to stable backing. Ordered copies observe each write. |
 | Uniform versions | Updates replace the allocation. The payload captures the immutable allocation and its resource table at parameter binding. Binding slots borrow that version until reset. |
 | Heap placements | Each placed native object carries its range via `RetainRange`. Replay owns the alias wrappers. A live native handle still prevents recycling after a wrapper is released. |
 | Presentation | The viewport snapshots the back buffer before the copy. The command retains the encoded textures across resize and the completion payload keeps the acquired drawable. |
@@ -475,8 +479,8 @@ evaluated skipping unchanged setters.
   documents for implemented behavior. Remove superseded contracts and tests.
 - [x] Repeat the Release comparison on the final Stage 7A implementation
   with separate controls for compute and blit reuse.
-- [ ] Resolve the intermittent Release placement retirement check and the
-  [Vulkan platform and consumer checks](#stage-2-evidence) before final acceptance.
+- [x] Resolve the intermittent Release placement retirement check.
+- [ ] Complete the [Vulkan platform and consumer checks](#stage-2-evidence) before final acceptance.
 
 Exit when all required platform and consumer results cover the final inputs,
 the mixed-request regression is closed and every retained optimization has
@@ -723,6 +727,183 @@ retirement and completion publication independently of encoder reuse.
 The restored six-target Release suite passed all 91 cases
 (`clean-after.xml`). That pass does not resolve the intermittent failure.
 Tracy was restored to AUTO.
+
+### Stage 7B: Align GPU completion and placement retirement
+
+- [x] Identify which owner survives the resource flush and compare the UE
+  command buffer, payload and deletion boundaries.
+- [x] Separate submission retirement from driver cleanup while preserving
+  the range lease of independently held native handles.
+- [x] Verify gated inline and threaded execution, cancellation, pressure and
+  native handle retention with unchanged retirement deadlines and assertions.
+
+#### Stage 7B evidence
+
+Apple M4, macOS arm64, base `bd8025abc`. Local reports are under
+`Build/MetalArch/7B/`.
+
+**Failure boundary.** In Release with Tracy, validation and diagnostics
+off, 19 of 50 iterations failed. At the post-flush check a temporary probe
+counted 21 live ranges across inline and threaded execution. Each had one
+or two remaining strong references. Both wrapper lifetime witnesses had
+expired in all 21 reports (`trace-native.log`). The native objects carry
+the other references through `RetainRange`. Metal's retained command buffer
+can still own those objects when the completion handler publishes the
+signal. A CPU resource flush cannot order that driver cleanup.
+
+**UE comparison.** UE 5.8.4 `MetalCommandQueue.cpp` defaults to
+`setRetainedReferences(false)` on Mac. `MetalSubmission.cpp` checks the
+work and signal buffers in `ProcessInterruptQueue`. `MetalBuffer.cpp` and
+`MetalRHI.cpp` defer native deletion separately. Durin already has an
+ordered completion callback and replay storage. Reuse them without adding
+a second queue, a wait or an allocator callback.
+
+**Lifetime audit.** The recorded path uses
+`commandBufferWithUnretainedReferences()` when attaching the first replay
+owner. Later segments join the same payload. RHI `Retain` and
+`RetainBindings` cover pass attachments, pipelines, vertex/index and
+indirect buffers, shader resources, views and samplers, copy endpoints
+and both alias occupants. Uniform snapshots own their resource tables.
+Timing intervals own marker and counter storage. Readback leases own copy
+destinations. The payload now also owns temporary buffer and texture
+upload sources. Standalone commands and direct recordings without replay
+storage keep Metal retention. The [ownership trace](#stage-4-ownership-trace)
+reflects this split.
+
+**Verification.** With the probe removed, the original gated placement case
+passed 200/200 Release iterations (`placement-native.log`), covering 400
+inline/threaded handoffs. Each required pressure refusal while blocked,
+output 17 and 29, expiry at the first resource flush after completion and
+immediate reallocation. The test source and timeouts are unchanged.
+Debug with RHI validation, diagnostics and Metal API Validation enabled
+passed another 100/100 iterations (200 handoffs, `debug-placement-native.log`).
+The six Stage 7A targets passed 91/91 in each configuration (`final.xml`
+and `debug-on.xml`), including independent native pins, cancellation and
+submission failure. Release Tracy was restored to AUTO.
+
+#### Stage 7B Release comparison
+
+**Diagnostic only.** Chrome continued submitting Metal work during this
+comparison. The results cannot qualify timing, change thresholds or
+establish a regression.
+The runner logged Chrome Metal activity and excluded whole invocations
+with other detected contention.
+
+**Decision.** Keep Stage 7B for deterministic placement retirement.
+The measurements show no general CPU or GPU gain from changing ownership.
+Keep both encoder reuse paths and full binding submission. Defer dirty
+binding submission. Measure the cost of retiring dedicated texture staging
+before considering any further lifetime changes.
+
+**Controls.** Instrumented `642247832` locally. The ownership pair compares
+the Stage 7A policy (retained command buffer, no payload upload pins) with
+the Stage 7B policy (unretained replay, payload owns recorded uploads).
+Both reuse compute and blit encoders. Within each policy, two more pairs
+disable only compute or only blit reuse, then compare with both enabled.
+This measures the policies in the same binary. The old control shares the
+new payload layout, so it cannot measure the fixed cost of the added vector.
+All variants keep barriers, full binding submission and output checks.
+
+Apple M4, macOS arm64, `MacOS-arm64-Release-DurinEditor`, threaded Metal,
+one CTest job. Tracy, RHI validation, diagnostics and Metal API validation
+off. Use the [Stage 7A workloads](#stage-7a-release-comparison) plus a
+textures-first case with a four-byte buffer write and a four-byte texture
+update in the submission. Each workload starts with matched A/A controls.
+Each comparison uses AB, BA, AB pairs with 30 warm-ups and 120 measured
+iterations per side. Process and Metal client checks ran at one-second intervals.
+
+**Metrics.** CPU encoding starts after command buffer acquisition and
+ends after encoder closure and compute reset. Separately time recording
+creation and `FMetalSubmissionOwners::Release`. The CPU sum adds all three
+per iteration before taking medians. It excludes driver cleanup outside
+the callback, readback processing, queue waits and other frame work. GPU
+time sums Metal execution spans. The cooked scene sums 11 recordings per
+iteration. Compare the median of three run medians in µs. Positive changes
+mean more time. Compare worst paired CPU encoding and GPU p95 increases
+with the largest absolute matched A/A change. Inspect device allocation,
+process heap and per-recording uniform, readback and upload bytes at seal.
+Count staging once under either policy. Samples cannot bound transient
+peaks between observations.
+
+**Ownership with both encoders reused.** Each cell compares retained
+references → replay ownership. Columns 1 and 2 are separate series.
+Wins count lower paired medians across six pairs. Encoder and shader
+setter counts stayed equal.
+
+| Workload | Encode 1 | Encode 2 | CPU sum 1 | CPU sum 2 | GPU 1 | GPU 2 | Encode wins | CPU sum wins |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Independent UAVs | 4.50 → 4.50 | 4.58 → 4.46 | 5.40 → 5.44 | 5.42 → 5.33 | 3.92 → 4.00 | 3.96 → 4.08 | 3 | 4 |
+| PSO switch | 5.88 → 5.88 | 5.96 → 5.88 | 6.69 → 6.79 | 6.79 → 6.71 | 7.00 → 7.04 | 11.92 → 7.06 | 3 | 3 |
+| Layered source | 14.29 → 14.42 | 14.33 → 13.83 | 15.58 → 16.79 | 15.52 → 15.81 | 10.25 → 10.25 | 11.13 → 10.10 | 4 | 0 |
+| Layered library | 14.67 → 14.62 | 14.33 → 13.88 | 15.87 → 16.96 | 15.35 → 15.92 | 11.12 → 11.11 | 11.38 → 10.00 | 5 | 0 |
+| Textures first | 27.58 → 27.23 | 26.79 → 26.12 | 28.46 → 31.25 | 27.69 → 30.27 | 2.25 → 2.25 | 2.21 → 2.17 | 6 | 0 |
+| Buffer first | 26.83 → 26.29 | 26.11 → 26.50 | 27.69 → 30.52 | 26.98 → 30.81 | 3.58 → 2.17 | 2.12 → 2.12 | 3 | 0 |
+| Buffer limit | 6.96 → 6.62 | 6.71 → 6.62 | 7.83 → 7.46 | 7.58 → 7.50 | 2.17 → 2.17 | 3.00 → 3.50 | 5 | 5 |
+| 16×16 round trip | 11.81 → 11.75 | 11.92 → 11.94 | 12.65 → 13.54 | 12.79 → 13.73 | 5.38 → 5.33 | 5.38 → 5.38 | 3 | 0 |
+| Upload + readback | 32.81 → 32.73 | 32.23 → 32.25 | 33.92 → 37.67 | 33.15 → 37.37 | 3.21 → 3.21 | 3.67 → 4.27 | 3 | 0 |
+| Cooked scene | 145.38 → 145.50 | 149.48 → 146.88 | 153.48 → 184.00 | 158.02 → 183.00 | 883.38 → 898.39 | 864.16 → 855.54 | 3 | 0 |
+
+The textures-first encoding median fell in all six pairs. Its CPU sum
+rose in all six. With eight texture readbacks, payload release moved from
+0.125 µs to 3.29 and 3.33 µs. Buffer-only readbacks reuse staging and
+release stayed at 0.167 µs. This is consistent with final native releases
+moving into the callback. The probe cannot attribute individual releases.
+
+The scene's recording creation cost was similar (5.67 → 5.90 and
+5.71 → 5.75 µs). Payload release rose from 2.33 → 30.81 and
+2.46 → 31.17 µs. The measured CPU sum rose 19.9% and 15.8%. Driver
+cleanup under the retained policy falls outside this sum. A frame-time
+comparison needs submit-to-consumer latency and driver CPU traces in a
+quiet run. Keep the placement expiry and independent pin checks intact.
+
+**Effect on reuse.** Each percentage compares fresh encoders → reuse
+within one ownership policy, series 1 / series 2. Negative means less
+CPU encoding time. The last column counts Stage 7B CPU wins out of six.
+
+| Reuse | Workload | Encoders | 7A CPU Δ | 7B CPU Δ | 7B CPU wins |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Compute | Independent UAVs | 4 → 1 | -19.6% / -19.1% | -20.1% / -19.2% | 6 |
+| Compute | PSO switch | 4 → 3 | -3.9% / -5.3% | -4.6% / -4.7% | 6 |
+| Compute | Layered source | 2 → 2 | -1.8% / +0.3% | +1.2% / -1.2% | 3 |
+| Compute | Layered library | 2 → 2 | +4.4% / -1.3% | -0.6% / -0.4% | 3 |
+| Compute | Cooked scene | 5 → 5 | -3.3% / +2.0% | +10.7% / -1.6% | 2 |
+| Blit | Textures first | 9 → 1 | +4.2% / -8.0% | -7.8% / -10.0% | 6 |
+| Blit | Buffer first | 9 → 1 | -7.3% / -8.2% | -6.4% / -5.5% | 6 |
+| Blit | Buffer limit | 8 → 1 | -18.0% / -17.2% | -17.8% / -17.8% | 6 |
+| Blit | 16×16 round trip | 4 → 3 | +0.5% / -1.4% | -3.0% / -1.5% | 6 |
+| Blit | Upload + readback | 11 → 2 | -6.4% / -6.7% | -6.1% / -6.0% | 6 |
+| Blit | Cooked scene | 15 → 14 | +3.6% / -0.8% | -0.8% / -1.0% | 4 |
+
+Independent compute and both mixed orders still save native calls and
+encoding time. The measured CPU sum also fell in all six pairs for each
+of those three workloads under Stage 7B. The old textures-first control
+changed direction between series. No consistent amplification of reuse
+by the ownership policy is established. Barriers leave the scene with
+five compute encoders and only one eligible blit merge.
+
+**Limits.** Independent compute reuse increased worst paired GPU p95
+by 153.2% and 84.0% against matched A/A spreads of 0% and 10.8%.
+The second buffer-first blit comparison reached +537.4% against 3.6%.
+Noise also affected controls. A layered source A/A GPU p95 difference
+reached 5,564.7%. The ownership scene CPU p95 increases were 19.0% and
+16.5% against 23.7% and 14.0%. Treat tails as unresolved. Sampled device
+allocation and uniform, readback and upload peaks were unchanged across
+ownership and Stage 7B reuse pairs. Process heap grew by up to 417,616
+bytes in the layered ownership comparison. The same scale appeared with
+unchanged encoder counts. These snapshots cannot identify its cause.
+
+**Reproduction.** Local `Build/MetalArch/7B/perf/` and `repeat/` each
+contain `raw.csv` (147,600 command buffers including warm-ups), `pairs.csv`
+(192 pairs including A/A), `summary.csv`, native and DevTool logs, XML,
+process checks and `chrome.log`. The headless selections group compute
+and blit separately. Each scene selection runs its own A/A and A/B.
+The repeat reversed headless selection order. Eighteen invocations were
+excluded based on detected contention, independently of timing results. In the local
+probe, `a` and `f` enable both reuse paths under old and final ownership.
+`c` and `b` disable compute or blit reuse under old ownership. `C` and `B`
+do the same under final ownership. The probe patch stays local.
+After reverting it, the Engine tree matched `642247832`. All six Release
+targets passed 91/91 cases (`clean.xml`). Tracy was restored to AUTO.
 
 ## Validation and handoff
 

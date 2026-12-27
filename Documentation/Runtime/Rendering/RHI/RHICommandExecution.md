@@ -1068,10 +1068,18 @@ blit encoder. A timing sample uses a dedicated blit encoder. Presentation
 ends its own copy before scheduling the drawable. Diagnostic groups follow
 encoder changes without forcing a split.
 
+A recording backed by replay storage uses a Metal command buffer with
+unretained references. Each replay segment keeps its attachments, pipelines,
+views, samplers and buffers alive. The submission owns upload staging,
+uniform allocation versions, readback leases and timing samples. Standalone
+commands and direct contexts without replay storage use Metal's retained
+references, including the presentation copy across a viewport resize.
+
 Sealing moves the command buffer and its completion owners into the pending
 batch. Cancellation ends any open encoder and abandons unsubmitted requests.
-On completion Metal releases the captured uniform allocations and readback
-leases before publishing the signal. See [binding lifetime](GraphicsStateAndBindings.md)
+The completion handler resolves readbacks and timing, then drops the
+submission's owners before publishing the GPU signal. Deferred RHI deletion
+can then release the wrappers. See [binding lifetime](GraphicsStateAndBindings.md)
 and [readback limits](RHIResourceViewsAndTransfers.md).
 
 Vulkan can coalesce consecutive scopes on one queue without interrupting

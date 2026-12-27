@@ -468,6 +468,7 @@ namespace Durin
 				auto* Target = static_cast<FMetalBuffer*>(Buffer);
 				auto* Encoder = GetBlitEncoder(*Active->Command.get());
 				Encoder->copyFromBuffer(Staging, 0, Target->GetHandle(), Offset, Data.GetSize());
+				Active->Owners->Uploads.push_back(std::move(StagingOwner));
 				State->Diagnostics->RecordTransfer(true, Data.GetSize());
 				RecordValidationAccess({Target}, ERHIAccess::TransferWrite);
 				if (bImplicitUpload) SealRecording();
@@ -512,7 +513,8 @@ namespace Durin
 					Upload.GetMip(),
 					MTL::Origin::Make(Region.DestX, Region.DestY, Region.DestZ));
 				State->Diagnostics->RecordTransfer(true, ByteCount);
-				if (!Active) CommitStandalone(Command, std::make_shared<FMetalSubmissionOwners>());
+				if (Active) Active->Owners->Uploads.push_back(std::move(StagingOwner));
+				else CommitStandalone(Command, std::make_shared<FMetalSubmissionOwners>());
 			}
 			auto RHIReadTexture2D(FRHITexture* Texture, uint32 MipIndex,
 				uint32 ArraySlice, FByteBuffer& OutData) -> bool override
@@ -703,8 +705,7 @@ namespace Durin
 			void BeginRecording()
 			{
 				requiref(State && !Active, "Metal GPU submissions cannot nest.");
-				Active.emplace(*State);
-				if (StorageOwner) Active->Owners->StorageOwners.push_back(StorageOwner);
+				Active.emplace(*State, StorageOwner);
 			}
 
 			void SealRecording(const FRHIGPUSyncPointRef& Signal = FRHIGPUSyncPoint::Create())

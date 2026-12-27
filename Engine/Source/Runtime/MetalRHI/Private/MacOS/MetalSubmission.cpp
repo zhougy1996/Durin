@@ -13,10 +13,11 @@ namespace Durin
 		, Queue(std::move(InQueue))
 	{}
 
-	auto FMetalSubmissionState::CreateCommandBuffer() const -> NS::SharedPtr<MTL::CommandBuffer>
+	auto FMetalSubmissionState::CreateCommandBuffer(const std::shared_ptr<void>& ReplayOwner) const -> NS::SharedPtr<MTL::CommandBuffer>
 	{
-		// All paths rely on Metal retaining the exact native objects passed to encoders.
-		auto Command = NS::RetainPtr(Queue->commandBuffer());
+		// Metal can release retained handles after the completion handler returns.
+		// Only replay has an independent owner for every encoded RHI resource.
+		auto Command = NS::RetainPtr(ReplayOwner ? Queue->commandBufferWithUnretainedReferences() : Queue->commandBuffer());
 		if (!Command) RHITerminateOnFailure("Metal command queue", "command buffer allocation failed");
 		return Command;
 	}

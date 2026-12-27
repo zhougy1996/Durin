@@ -25,7 +25,7 @@ namespace Durin
 		}
 
 		auto GetPlacement() const -> const std::shared_ptr<FMetalPlacement>& { return Placement; }
-		// Borrowed until encoding. The command buffer retains the encoded handle.
+		// Borrowed from the wrapper held by replay storage.
 		auto GetHandle() const -> MTL::Texture* { return Texture.get(); }
 		auto GetBackendAllocationBytes() const -> uint64 override
 		{ return Texture->allocatedSize(); }

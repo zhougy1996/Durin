@@ -20,7 +20,7 @@ namespace Durin
 	struct FMetalSubmissionState final : IRHICommandSubmission
 	{
 		explicit FMetalSubmissionState(NS::SharedPtr<MTL::CommandQueue> InQueue);
-		auto CreateCommandBuffer() const -> NS::SharedPtr<MTL::CommandBuffer>;
+		auto CreateCommandBuffer(const std::shared_ptr<void>& ReplayOwner = {}) const -> NS::SharedPtr<MTL::CommandBuffer>;
 		void Submit(FBatches Batches) override;
 		std::shared_ptr<FMetalDiagnostics> Diagnostics = std::make_shared<FMetalDiagnostics>();
 		std::shared_ptr<FMetalSharedBuffers> SharedBuffers;
@@ -66,12 +66,14 @@ namespace Durin
 			Drawable.reset();
 			Readbacks.clear();
 			TimingSamples.clear();
+			Uploads.clear();
 			Uniforms.clear();
 			StorageOwners.clear();
 		}
 		std::vector<std::shared_ptr<void>> StorageOwners;
-		// The retained command buffer owns encoded handles. Uniform updates can
-		// replace the resource table, so capture that version once per binding.
+		// Replay owns stable handles. Staging and replaceable uniform versions
+		// have no stable owner in the recorded command list.
+		std::vector<NS::SharedPtr<MTL::Buffer>> Uploads;
 		std::vector<std::shared_ptr<FMetalUniformAllocation>> Uniforms;
 		std::vector<FReadback> Readbacks;
 		std::vector<FTimingSample> TimingSamples;
@@ -80,7 +82,11 @@ namespace Durin
 
 	struct FMetalPendingSubmission final
 	{
-		explicit FMetalPendingSubmission(const FMetalSubmissionState& State) : Command(State.CreateCommandBuffer()) {}
+		FMetalPendingSubmission(const FMetalSubmissionState& State, std::shared_ptr<void> ReplayOwner)
+			: Command(State.CreateCommandBuffer(ReplayOwner))
+		{
+			if (ReplayOwner) Owners->StorageOwners.push_back(std::move(ReplayOwner));
+		}
 		FMetalPendingSubmission(FMetalPendingSubmission&&) = default;
 		auto operator=(FMetalPendingSubmission&&) -> FMetalPendingSubmission& = default;
 		~FMetalPendingSubmission()

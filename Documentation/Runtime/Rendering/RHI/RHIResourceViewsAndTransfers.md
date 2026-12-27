@@ -116,7 +116,10 @@ to live ranges in offset order. First fit uses the native alignment and
 recovers adjacent holes and padding together. A copied block associated
 with each native resource retains the range until Metal releases the last
 handle, including handles retained independently of an RHI wrapper.
-Only the pool edits page lists. The final release needs no pool lock.
+[GPU completion](RHICommandExecution.md#recorded-gpu-submissions) retires
+the submission's references. The range becomes reusable only after deferred
+wrapper destruction and release of all independent native handles. Only
+the pool edits page lists. The final release needs no pool lock.
 
 Reclaim entirely empty pages of either type before refusing growth under
 budget pressure. Otherwise drop a page when two consecutive scans find
