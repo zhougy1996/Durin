@@ -80,7 +80,7 @@ namespace Durin
 	{
 		if (Style == Value) return;
 		Style = Value;
-		Invalidate(EMonaDirty::Paint);
+		Invalidate(EMonaInvalidateWidgetReason::Paint);
 	}
 
 	auto MTableRow::OnPaint(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void
@@ -124,7 +124,7 @@ namespace Durin
 		const auto& Next = LocalFrame ? *LocalFrame : Style;
 		if (Frame == Next) return;
 		Frame = Next;
-		Invalidate(EMonaDirty::Paint);
+		Invalidate(EMonaInvalidateWidgetReason::Paint);
 	}
 
 	auto MBorder::OnPaint(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void
@@ -186,7 +186,7 @@ namespace Durin
 		auto Reply = HandlePress(Event, bPressed, Event.Geometry.Clip.Contains(Event.Position), [&] {
 			Activate(Event.Source);
 		});
-		if (Reply.bHandled) Invalidate(EMonaDirty::Paint);
+		if (Reply.bHandled) Invalidate(EMonaInvalidateWidgetReason::Paint);
 		return Reply;
 	}
 
@@ -202,14 +202,14 @@ namespace Durin
 			const auto Previous = ComputeDesiredSize();
 			Style = Value;
 			Undetermined = Mixed;
-			Invalidate(Previous != ComputeDesiredSize() ? EMonaDirty::MeasureLeaf : EMonaDirty::Paint);
+			Invalidate(Previous != ComputeDesiredSize() ? EMonaInvalidateWidgetReason::MeasureLeaf : EMonaInvalidateWidgetReason::Paint);
 		}
 
 		auto SetAlternate(std::optional<bool> Value) -> void
 		{
 			if (Alternate == Value) return;
 			Alternate = Value;
-			Invalidate(EMonaDirty::Paint);
+			Invalidate(EMonaInvalidateWidgetReason::Paint);
 		}
 
 	private:
@@ -393,7 +393,7 @@ namespace Durin
 				Hint->SetCollapsed(Entry.SubMenu || Entry.Shortcut.empty());
 			}
 			SetEnabled(Entry.bEnabled);
-			Invalidate(EMonaDirty::Paint);
+			Invalidate(EMonaInvalidateWidgetReason::Paint);
 		}
 		std::shared_ptr<MLabel> Label;
 
@@ -410,7 +410,7 @@ namespace Durin
 			if (Mark == Next) return;
 			Mark = Next;
 			SetSlot(Label, {.Rule = EMonaSizeRule::StretchContent}, {.Padding = {.Left = Mark.Size.x + 4}});
-			Invalidate(EMonaDirty::Paint);
+			Invalidate(EMonaInvalidateWidgetReason::Paint);
 		}
 		auto ComputeDesiredSize() const -> FVector2f override
 		{
@@ -478,7 +478,7 @@ namespace Durin
 		ApplyFrame(Value.Button.Frame);
 		if (Style == Value && !GetChildren().empty()) return;
 		Style = Value;
-		Invalidate(EMonaDirty::Paint);
+		Invalidate(EMonaInvalidateWidgetReason::Paint);
 		auto Text = Style.Button.Label;
 		const auto Pad = Text.TakePadding();
 		Caption->SetStyle(Text);
@@ -517,7 +517,7 @@ namespace Durin
 		Style = Value;
 		for (size_t I = 0; I < Options.size(); ++I) Option(I)->Label->SetStyle(Style.Option.Label);
 		if (auto Child = Option(Highlight)->Child()) Child->ApplyStyle(Value);
-		Invalidate(EMonaDirty::Paint);
+		Invalidate(EMonaInvalidateWidgetReason::Paint);
 	}
 
 	auto MMenuAnchor::MMenu::Initialize(const std::shared_ptr<MMenuAnchor>& Anchor) -> void
@@ -571,7 +571,7 @@ namespace Durin
 			if (Options[Highlight].bEnabled) break;
 		}
 		RevealRow(Highlight);
-		Invalidate(EMonaDirty::Paint);
+		Invalidate(EMonaInvalidateWidgetReason::Paint);
 	}
 
 	auto MMenuAnchor::MMenu::Choose(size_t Index, bool Hover) -> void
@@ -588,7 +588,7 @@ namespace Durin
 		{
 			Option(Highlight)->DismissPopup();
 			Highlight = Index;
-			Invalidate(EMonaDirty::Paint);
+			Invalidate(EMonaInvalidateWidgetReason::Paint);
 		}
 		if (auto Model = Entry.SubMenu)
 		{
@@ -779,7 +779,7 @@ namespace Durin
 
 	auto MNumericDrag::ApplyStyle(const FMonaNumericStyle& Value) -> void
 	{
-		if (Frame != Value.Field.Frame || Range != Value.Range) Invalidate(EMonaDirty::Paint);
+		if (Frame != Value.Field.Frame || Range != Value.Range) Invalidate(EMonaInvalidateWidgetReason::Paint);
 		Frame = Value.Field.Frame;
 		Range = Value.Range;
 		auto Text = Value.Field;
@@ -884,7 +884,7 @@ namespace Durin
 	auto MNumericDrag::Finish(bool bAccept) -> void
 	{
 		bEditing = false;
-		Invalidate(EMonaDirty::Paint);
+		Invalidate(EMonaInvalidateWidgetReason::Paint);
 		if (!std::exchange(bChanged, false)) return;
 		const bool bCommit = bAccept && (!Undetermined.empty() || Value != Original);
 		const auto Phase = bCommit ? EMonaEdit::Commit : EMonaEdit::Cancel;
@@ -941,7 +941,7 @@ namespace Durin
 			Proposed = Original = Value;
 			Origin = Event.Position.x;
 			bEditing = true;
-			Invalidate(EMonaDirty::Paint);
+			Invalidate(EMonaInvalidateWidgetReason::Paint);
 			return {.bHandled = true, .bFocus = true, .bCapture = true};
 		}
 		if (bEditing)
@@ -997,7 +997,7 @@ namespace Durin
 	{
 		if (!CanChange()) return;
 		RequestedRow = Index;
-		Invalidate(EMonaDirty::Arrange);
+		Invalidate(EMonaInvalidateWidgetReason::Arrange);
 	}
 
 	auto MScrollBox::ScrollBy(float Delta) -> void
@@ -1008,7 +1008,7 @@ namespace Durin
 		const float Next = std::clamp(Offset + Delta, 0.f, Limit);
 		if (Next == Offset) return;
 		Offset = Next;
-		Invalidate(EMonaDirty::Arrange);
+		Invalidate(EMonaInvalidateWidgetReason::Arrange);
 	}
 
 	auto MScrollBox::ComputeDesiredSize() const -> FVector2f

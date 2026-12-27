@@ -31,7 +31,7 @@ namespace Durin
 		const float Next = std::clamp(Value, 0.f, GetScrollMetrics().MaxOffset());
 		if (Next == Offset) return false;
 		Offset = Next;
-		Invalidate(EMonaDirty::Arrange);
+		Invalidate(EMonaInvalidateWidgetReason::Arrange);
 		return true;
 	}
 
@@ -79,7 +79,7 @@ namespace Durin
 		if (!CanChange()) return;
 		++Generation;
 		bRefresh = true;
-		Invalidate(EMonaDirty::Arrange);
+		Invalidate(EMonaInvalidateWidgetReason::Arrange);
 	}
 
 	auto MTableViewBase::InsertRow(ERowEdge Edge, std::shared_ptr<MWidget> Row) -> bool

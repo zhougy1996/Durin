@@ -16,7 +16,7 @@ namespace Durin
 		{
 			if (Brush == Value) return;
 			Brush = Value;
-			Invalidate(EMonaDirty::Paint);
+			Invalidate(EMonaInvalidateWidgetReason::Paint);
 		}
 		auto OnPaint(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void override
 		{

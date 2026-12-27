@@ -88,7 +88,7 @@ namespace Durin
 			if (Brush == Next) return;
 			const bool Resize = Brush.Size != Next.Size;
 			Brush = Next;
-			Invalidate(Resize ? EMonaDirty::MeasureLeaf : EMonaDirty::Paint);
+			Invalidate(Resize ? EMonaInvalidateWidgetReason::MeasureLeaf : EMonaInvalidateWidgetReason::Paint);
 		}
 		auto ComputeDesiredSize() const -> FVector2f override { return Brush.Size; }
 		auto OnPaint(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void override

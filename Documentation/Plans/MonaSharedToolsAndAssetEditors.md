@@ -2,7 +2,7 @@
 
 Summary: Move existing utility panels, Texture Editor, Static Mesh Editor, settings and remaining simple tool workflows to Mona while preserving toolkit ownership and rollback.
 
-Last reviewed: 2026-12-26
+Last reviewed: 2026-12-27
 
 Status: Active
 Completed:
@@ -10,6 +10,8 @@ Completed:
 ## Current Status
 
 [M4](../Roadmaps/MonaRetainedEditorUI.md#milestones) is active. Stage 0 is next. M3 adopted the [Content Browser](../Editor/Architecture/Assets/ContentBrowser.md#panel-and-presenter-lifetime) in the Windows Mona workspace. The roadmap tracks [deferred M3 qualification](../Roadmaps/MonaRetainedEditorUI.md#deferred-m3-qualification) separately. Keep both browser routes usable. The M2 and M3 deferrals do not change M4 acceptance.
+
+Implementation has advanced ahead of acceptance. Reuse the toolkit host, Texture and Static Mesh work from `e91cd6683` and `2befac523`. The [UX handoff](MonaEditorUXPolish.md#m4-handoff) records partial evidence for Stages 0–4. Complete the entry matrix, Console trace, close paths and legacy budgets now. Keep Console and Activity body migration behind invalidation Stage 6. The footer alone does not establish adoption.
 
 ## Goal
 

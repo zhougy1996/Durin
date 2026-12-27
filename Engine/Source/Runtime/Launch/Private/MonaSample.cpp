@@ -53,14 +53,14 @@ namespace Durin::MonaSample
 				if (Event.Type == EMonaInput::Move)
 				{
 					Value = std::clamp(Event.Position.x / std::max(1.f, Width), 0.f, 1.f);
-					Invalidate(EMonaDirty::Paint);
+					Invalidate(EMonaInvalidateWidgetReason::Paint);
 					return {.bHandled = true};
 				}
 				if (Event.Type == EMonaInput::CaptureLost || Event.Type == EMonaInput::FocusLost
 					|| Event.IsCancel())
 				{
 					Value = *Original;
-					Invalidate(EMonaDirty::Paint);
+					Invalidate(EMonaInvalidateWidgetReason::Paint);
 				}
 				else if (Event.Type != EMonaInput::Up) return {};
 				Original.reset();

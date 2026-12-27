@@ -262,7 +262,16 @@ namespace Durin
 	};
 
 	// MeasureLeaf is for content changes that affect layout only through the leaf's desired size.
-	enum class EMonaDirty { Paint, Layout, Arrange, MeasureLeaf };
+	enum class EMonaInvalidateWidgetReason
+	{
+		Paint, Layout, Arrange, MeasureLeaf, ChildOrder, Visibility, Clipping, Scale, Volatility
+	};
+
+	// Local to one arrangement. Validate widget identity before following a saved index.
+	struct FMonaInvalidationWidgetIndex
+	{
+		size_t Value = SIZE_MAX;
+	};
 
 	class MWidget : public std::enable_shared_from_this<MWidget>
 	{
@@ -351,7 +360,7 @@ namespace Durin
 		virtual auto CanMount() const -> bool { return true; }
 		MONACORE_API auto CanChange() const -> bool;
 		auto GetChildren() const -> const std::vector<std::shared_ptr<MWidget>>& { return Children; }
-		MONACORE_API auto Invalidate(EMonaDirty Reason) -> void;
+		MONACORE_API auto Invalidate(EMonaInvalidateWidgetReason Reason) -> void;
 		// Reorder an exact permutation without detaching surviving interactive subtrees.
 		MONACORE_API auto SetChildOrder(std::vector<std::shared_ptr<MWidget>> Order) -> bool;
 		MONACORE_API virtual auto ComputeDesiredSize() const -> FVector2f;
@@ -374,6 +383,8 @@ namespace Durin
 
 	private:
 		friend class FMonaWidgetRoot;
+		friend class FMonaInvalidationWidgetList;
+		friend class FMonaInvalidationRoot;
 		friend class MPanel;
 		friend class MFixedPanel;
 		friend class MCompoundWidget;
@@ -396,7 +407,7 @@ namespace Durin
 		FPlacementData PlacementData;
 		std::vector<std::shared_ptr<MWidget>> Children;
 		FMonaWidgetRoot* Root = nullptr;
-		size_t ArrangementIndex = SIZE_MAX;
+		FMonaInvalidationWidgetIndex ArrangementIndex;
 		FVector2f Desired{};
 		bool bCollapsed = false;
 		bool bEnabled = true;

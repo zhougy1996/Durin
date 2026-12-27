@@ -180,7 +180,7 @@ namespace Durin
 		}
 		Columns = std::make_shared<const FColumns>(std::move(Value));
 		bDirty = true;
-		Invalidate(EMonaDirty::Layout);
+		Invalidate(EMonaInvalidateWidgetReason::Layout);
 		return true;
 	}
 
@@ -215,7 +215,7 @@ namespace Durin
 		SortedColumn = Id;
 		SortMode = Mode;
 		bDirty = true;
-		Invalidate(EMonaDirty::Layout);
+		Invalidate(EMonaInvalidateWidgetReason::Layout);
 		return true;
 	}
 

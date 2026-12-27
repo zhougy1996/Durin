@@ -2,7 +2,7 @@
 
 #include "CoreMinimal.h"
 
-#include "Widgets/MWidget.h"
+#include "Widgets/MonaInvalidationRoot.h"
 
 namespace Durin
 {
@@ -76,7 +76,8 @@ namespace Durin
 		// TimeSeconds shares the monotonic clock used by Dispatch. DeltaSeconds drives drag scrolling.
 		MONACORE_API auto Update(float DeltaSeconds, std::optional<double> TimeSeconds = {}) -> std::shared_ptr<const FMonaWindowElementList>;
 		// Differential reference. Request before Update, outside traversal or dispatch.
-		auto RequestFullRebuild() -> void { bMeasure = bLayout = bPaint = true; }
+		auto RequestFullRebuild() -> void { Invalidation.RequestFullRebuild(); }
+		auto GetInvalidationFallbackCount() const -> uint64 { return Invalidation.GetFallbackCount(); }
 		auto GetLastPaintStats() const -> FMonaPaintStats { return LastPaint; }
 		// Borrowed until the next update. Composited lists do not share the root's ranges.
 		auto GetPaintRanges(const FMonaWindowElementList& List) const -> std::span<const FMonaWidgetPaintRange>
@@ -96,7 +97,7 @@ namespace Durin
 		};
 		MONACORE_API auto GetToolTipTarget() const -> std::optional<FToolTipTarget>;
 		// Visible entries from the last arrangement, including the root and popup.
-		auto GetArrangedWidgetCount() const -> size_t { return Entries.size(); }
+		auto GetArrangedWidgetCount() const -> size_t { return Invalidation.Widgets.Proxies.size(); }
 		MONACORE_API auto Pick(FVector2f Pixels) -> std::shared_ptr<MWidget>;
 		// Eligible leaf first. The returned snapshot is independent of pointer capture.
 		MONACORE_API auto GetBubblePath(FVector2f Pixels) -> std::vector<FMonaArrangedWidget>;
@@ -125,14 +126,6 @@ namespace Durin
 
 	private:
 		friend class MWidget;
-		struct FEntry
-		{
-			std::weak_ptr<MWidget> Widget;
-			FMonaGeometry Geometry;
-			size_t SubtreeEnd = 0;
-			bool bNeedsPaint = false;
-		};
-
 		auto FlushEdits() -> void;
 		// Leaf first, valid only while the current tree is stable.
 		using FWidgetPath = std::vector<FMonaArrangedWidget>;
@@ -206,8 +199,6 @@ namespace Durin
 		bool bDragOverDirty = false;
 		auto UpdateDrag(float DeltaSeconds) -> void;
 		auto ChangeHover(const FWidgetPath& Next) -> void;
-		auto Measure() -> void;
-		auto Arrange(MWidget& Widget, FMonaGeometry Geometry) -> void;
 		auto Hit(FVector2f Position) const -> std::shared_ptr<MWidget>;
 
 		std::shared_ptr<MWidget> Content;
@@ -246,6 +237,11 @@ namespace Durin
 		uint8 PressedButtons = 0;
 		auto ToolTipInput(const FMonaInput& Event) -> void;
 		std::optional<FVector2f> PointerPixels;
+		auto RequestHoverAndPaint() -> void
+		{
+			bRefreshHover = true;
+			Invalidation.RequestFullPaint();
+		}
 		bool bRefreshHover = false;
 		uint64 FocusVersion = 0;
 		EMonaFocusCause FocusCause = EMonaFocusCause::Direct;
@@ -253,26 +249,28 @@ namespace Durin
 		FWeakWidgetPath Capture;
 		// Track invalidation across deferred detach, reattach and host cancellation.
 		std::weak_ptr<MWidget> Requester;
-		std::vector<FEntry> Entries;
+		FMonaInvalidationRoot Invalidation;
+		// A callback may invalidate its own measurement. Consume once per layout boundary.
+		struct FDeferredInvalidation
+		{
+			std::weak_ptr<MWidget> Widget;
+			EMonaInvalidateWidgetReason Reason;
+		};
+		std::vector<FDeferredInvalidation> DeferredInvalidations;
 		// Cells contain indices in paint order, never widget owners.
 		struct FHitTestGrid
 		{
 			std::vector<std::vector<size_t>> Cells;
 			size_t Columns = 0;
-			auto Rebuild(FVector2f Extent, std::span<const FEntry> Layout) -> void;
+			auto Rebuild(FVector2f Extent, std::span<const FMonaWidgetProxy> Layout) -> void;
 			auto Cell(FVector2f Position) const -> size_t;
 		} HitGrid;
 		std::vector<std::shared_ptr<MWidget>> DynamicParents;
-		std::vector<MWidget*> DirtyLeaves;
 		std::shared_ptr<const FMonaWindowElementList> Snapshot;
 		// Focus requests must be revocable even if the same row is immediately recycled.
 		std::deque<std::variant<std::function<void()>, std::weak_ptr<MWidget>>> Pending;
 		FMonaGeometry Surface;
-		bool bLayout = true;
-		bool bMeasure = true;
 		FMonaPaintStats LastPaint;
-		bool bPaint = true;
-		bool bPartialPaint = false;
 		std::vector<FMonaWidgetPaintRange> PaintRanges;
 		bool bTraversing = false;
 		bool bDispatch = false;

@@ -43,13 +43,13 @@ namespace Durin::ContentBrowser::Private
 		auto ApplyStyle(const FMonaTableRowStyle& Value) -> void override
 		{
 			Style = Value;
-			Invalidate(EMonaDirty::Paint);
+			Invalidate(EMonaInvalidateWidgetReason::Paint);
 		}
 		std::weak_ptr<MWidget> Grid;
 		const FBrowserTileLayout Tile;
 		FMonaTableRowStyle Style;
 		auto OnPaint(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void override;
-		auto OnHoverChanged(bool) -> void override { Invalidate(EMonaDirty::Paint); }
+		auto OnHoverChanged(bool) -> void override { Invalidate(EMonaInvalidateWidgetReason::Paint); }
 		auto GetClipping() const -> EMonaClipping override { return EMonaClipping::ClipToBounds; }
 		std::shared_ptr<MEllipsisLabel> Label, Type;
 		std::shared_ptr<IViewportDisplaySource> Image;

@@ -11,6 +11,8 @@ Completed:
 
 Stage 0 closed at `9375dc91c` (editor code `17f6bffe4`). Stages 1–5 are implemented. I1 passed replay. Primary exit with independent asset windows passed automation and awaits desktop replay. Keep R1 independent and leave M4 adoption open.
 
+Replay against the current renderer, including viewport retirement in `6096b94e8` and widget caching through `b2b9e8256`. Prior desktop timings predate these changes. Keep the menu timing replay, independent-window exit, mixed DPI and asset workflow checks open. [M4](MonaSharedToolsAndAssetEditors.md#current-status) tracks toolkit adoption separately.
+
 ### Stage 4 renderer contract follow-up
 
 Based on `e8c827484`. Compared UE 5.8.2 `FSlateRenderer`, `FSlateNullRenderer`, `FSlateRHIRenderer` and `FSlateApplication::InitializeRenderer`. The [native surface contract](../Runtime/Application/MonaWidgets.md#native-surfaces) covers renderer selection and lifetime.

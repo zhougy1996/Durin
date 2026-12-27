@@ -82,6 +82,7 @@ namespace Durin
 		// then the topmost entry in the same order used for pointer picking.
 		MWidget* Best = nullptr;
 		float BestEdge = 0, BestOverlap = 0;
+		const auto& Entries = Invalidation.Widgets.Proxies;
 		for (auto It = Entries.rbegin(); It != Entries.rend(); ++It)
 		{
 			auto Candidate = It->Widget.lock();

@@ -130,7 +130,7 @@ namespace Durin
 		const bool Resize = Draft && EditStyle.Caret.Size.x != Style.Caret.Size.x;
 		EditStyle = Style;
 		ApplyLabel(Style.Label);
-		Invalidate(Resize ? EMonaDirty::MeasureLeaf : EMonaDirty::Paint);
+		Invalidate(Resize ? EMonaInvalidateWidgetReason::MeasureLeaf : EMonaInvalidateWidgetReason::Paint);
 	}
 
 	auto MTextEntry::BeginText(std::string Initial, bool SelectAll) -> void
@@ -141,7 +141,7 @@ namespace Durin
 		Draft->Current.Caret = Initial.size();
 		Draft->Current.Anchor = SelectAll ? 0 : Initial.size();
 		Draft->Current.Text = std::move(Initial);
-		Invalidate(EMonaDirty::MeasureLeaf);
+		Invalidate(EMonaInvalidateWidgetReason::MeasureLeaf);
 	}
 
 	auto MTextEntry::GetDraft() const -> std::string_view
@@ -154,7 +154,7 @@ namespace Durin
 	auto MTextEntry::CancelText() -> void
 	{
 		Draft.reset();
-		if (CanChange()) Invalidate(EMonaDirty::MeasureLeaf);
+		if (CanChange()) Invalidate(EMonaInvalidateWidgetReason::MeasureLeaf);
 	}
 
 	auto MTextEntry::ComputeDesiredSize() const -> FVector2f
@@ -185,7 +185,7 @@ namespace Durin
 				else
 				{
 					Draft->Invalid = true;
-					Invalidate(EMonaDirty::Paint);
+					Invalidate(EMonaInvalidateWidgetReason::Paint);
 				}
 			}
 			return {.bHandled = true, .bRelease = true};
@@ -204,7 +204,7 @@ namespace Durin
 			const bool Down = Event.Type == EMonaInput::Down;
 			if (Down) State.Anchor = State.Caret;
 			Draft->Selecting = Event.Type != EMonaInput::Up;
-			Invalidate(EMonaDirty::Paint);
+			Invalidate(EMonaInvalidateWidgetReason::Paint);
 			return {.bHandled = true, .bFocus = Down, .bCapture = Down, .bRelease = !Draft->Selecting};
 		}
 		if (Event.Type != EMonaInput::KeyDown && Event.Type != EMonaInput::Character) return {};
@@ -214,9 +214,9 @@ namespace Durin
 		{
 			Draft->Invalid = false;
 			Draft->MeasuredScale = 0;
-			Invalidate(EMonaDirty::MeasureLeaf);
+			Invalidate(EMonaInvalidateWidgetReason::MeasureLeaf);
 		}
-		else Invalidate(EMonaDirty::Paint);
+		else Invalidate(EMonaInvalidateWidgetReason::Paint);
 		return {.bHandled = true};
 	}
 
@@ -274,7 +274,7 @@ namespace Durin
 		if (!CanChange() || bReadOnly == ReadOnly) return;
 		bReadOnly = ReadOnly;
 		if (ReadOnly && IsEditingText()) CancelText();
-		Invalidate(EMonaDirty::Paint);
+		Invalidate(EMonaInvalidateWidgetReason::Paint);
 	}
 
 	auto MEditableText::OnInput(const FMonaInput& Event) -> FMonaReply

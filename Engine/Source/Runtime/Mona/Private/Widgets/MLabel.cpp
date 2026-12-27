@@ -9,7 +9,7 @@ namespace Durin
 		if (!CanChange() || Text == Value) return;
 		Text = std::move(Value);
 		Layout.reset();
-		Invalidate(EMonaDirty::MeasureLeaf);
+		Invalidate(EMonaInvalidateWidgetReason::MeasureLeaf);
 	}
 
 	auto MTextBlock::ApplyLabel(const FMonaLabelStyle& Value) -> void
@@ -19,7 +19,7 @@ namespace Durin
 		const bool bLayout = bFont || Style.Insets() != Value.Insets();
 		if (bFont) Layout.reset();
 		Style = Value;
-		Invalidate(bLayout ? EMonaDirty::Layout : EMonaDirty::Paint);
+		Invalidate(bLayout ? EMonaInvalidateWidgetReason::Layout : EMonaInvalidateWidgetReason::Paint);
 	}
 
 	auto MTextBlock::ComputeDesiredSize() const -> FVector2f
@@ -49,7 +49,7 @@ namespace Durin
 		const float Available = GetArrangedGeometry().GetLocalSize().x - 2 * GetStyle().Insets().x;
 		if (Available <= 0 || Available == Width) return;
 		Width = Available;
-		Invalidate(EMonaDirty::MeasureLeaf);
+		Invalidate(EMonaInvalidateWidgetReason::MeasureLeaf);
 	}
 
 	auto MWrappedLabel::ComputeDesiredSize() const -> FVector2f

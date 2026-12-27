@@ -100,6 +100,6 @@ namespace Durin
 		if (!CanChange() || !Value.IsValid() || Brush == Value) return;
 		const bool Resize = Brush.Size != Value.Size;
 		Brush = std::move(Value);
-		Invalidate(Resize ? EMonaDirty::MeasureLeaf : EMonaDirty::Paint);
+		Invalidate(Resize ? EMonaInvalidateWidgetReason::MeasureLeaf : EMonaInvalidateWidgetReason::Paint);
 	}
 }

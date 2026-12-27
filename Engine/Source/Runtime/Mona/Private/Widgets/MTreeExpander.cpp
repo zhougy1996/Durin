@@ -7,7 +7,7 @@ namespace Durin
 		if (Style == Value) return;
 		const bool Resize = Style.Extent() != Value.Extent();
 		Style = Value;
-		Invalidate(Resize ? EMonaDirty::MeasureLeaf : EMonaDirty::Paint);
+		Invalidate(Resize ? EMonaInvalidateWidgetReason::MeasureLeaf : EMonaInvalidateWidgetReason::Paint);
 	}
 
 	auto MTreeExpander::UpdateChildrenAfterLayout() -> void
@@ -23,8 +23,8 @@ namespace Durin
 		const int32 NewDepth = Node ? Node->Depth : 0;
 		const bool Branch = Node && Node->bHasChildren;
 		const bool Expanded = Branch && Tree->IsItemExpanded(*Id);
-		if (Depth != NewDepth) Invalidate(EMonaDirty::Layout);
-		else if (bBranch != Branch || bExpanded != Expanded) Invalidate(EMonaDirty::Paint);
+		if (Depth != NewDepth) Invalidate(EMonaInvalidateWidgetReason::Layout);
+		else if (bBranch != Branch || bExpanded != Expanded) Invalidate(EMonaInvalidateWidgetReason::Paint);
 		Depth = NewDepth;
 		bBranch = Branch;
 		bExpanded = Expanded;

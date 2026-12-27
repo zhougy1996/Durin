@@ -66,7 +66,7 @@ namespace Durin::ContentBrowser::Private
 		bAsset = Item && Item->IsAsset();
 		Label->SetText(Item ? Item->GetItemName() : "");
 		if (Type) Type->SetText(Item ? ContentBrowserQuery::TypeLabel(*Item) : "");
-		Invalidate(EMonaDirty::Paint);
+		Invalidate(EMonaInvalidateWidgetReason::Paint);
 	}
 
 	auto MBrowserCard::Present(const FContentBrowserThumbnailView& View, bool Selected, bool Active) -> void
@@ -80,7 +80,7 @@ namespace Durin::ContentBrowser::Private
 		Dimensions = Size;
 		bSelected = Selected;
 		bActive = Active;
-		Invalidate(EMonaDirty::Paint);
+		Invalidate(EMonaInvalidateWidgetReason::Paint);
 	}
 
 	auto MBrowserCard::OnPaint(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void

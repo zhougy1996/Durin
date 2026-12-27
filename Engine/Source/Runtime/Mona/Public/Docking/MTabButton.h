@@ -25,7 +25,7 @@ namespace Durin
 			if (Active != Style.Active)
 			{
 				Active = Style.Active;
-				Invalidate(EMonaDirty::Paint);
+				Invalidate(EMonaInvalidateWidgetReason::Paint);
 			}
 		}
 		auto OnPaint(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void override
@@ -51,7 +51,7 @@ namespace Durin
 			if (Icon == Style.Dock.Close) return;
 			const bool Resize = Icon.Size != Style.Dock.Close.Size;
 			Icon = Style.Dock.Close;
-			Invalidate(Resize ? EMonaDirty::MeasureLeaf : EMonaDirty::Paint);
+			Invalidate(Resize ? EMonaInvalidateWidgetReason::MeasureLeaf : EMonaInvalidateWidgetReason::Paint);
 		}
 		auto ComputeDesiredSize() const -> FVector2f override { return Icon.Size + FVector2f(6); }
 		auto OnPaint(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void override

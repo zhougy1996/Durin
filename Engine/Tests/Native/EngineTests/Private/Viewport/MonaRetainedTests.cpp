@@ -104,7 +104,7 @@ namespace
 		mutable int Measures = 0;
 		mutable int Arrangements = 0;
 		mutable int Paints = 0;
-		auto Remeasure() -> void { Invalidate(EMonaDirty::MeasureLeaf); }
+		auto Remeasure() -> void { Invalidate(EMonaInvalidateWidgetReason::MeasureLeaf); }
 
 		auto ComputeDesiredSize() const -> FVector2f override
 		{
@@ -296,7 +296,7 @@ TEST_F(FMonaRetainedTests, GeometryFollowsClippedPathsAndSurvivesInvalidationDur
 		auto OnInput(const FMonaInput& Event) -> FMonaReply override
 		{
 			Local = Event.GetLocalPosition();
-			if (Event.Type == EMonaInput::Move) Invalidate(EMonaDirty::Layout);
+			if (Event.Type == EMonaInput::Move) Invalidate(EMonaInvalidateWidgetReason::Layout);
 			return {.bHandled = Event.Type == EMonaInput::Down, .bCapture = Event.Type == EMonaInput::Down};
 		}
 	};
@@ -1736,6 +1736,197 @@ TEST_F(FMonaRetainedTests, UnchangedLeafSizeReusesArrangementAndTreeEditsDiscard
 	B->Remeasure();
 	Root.SetContent(nullptr);
 	EXPECT_TRUE(Root.Update()->empty());
+}
+
+TEST_F(FMonaRetainedTests, LeafRequestsCoalesceInArrangementOrderAndSurviveInputOnlyLayout)
+{
+	struct FLeaf final : MBox
+	{
+		using MBox::MBox;
+		std::vector<const MWidget*>* Order = nullptr;
+		float Extra = 0;
+		auto Request() -> void { Invalidate(EMonaInvalidateWidgetReason::MeasureLeaf); }
+		auto ComputeDesiredSize() const -> FVector2f override
+		{
+			Order->push_back(this);
+			return MBox::ComputeDesiredSize() + FVector2f{0, Extra};
+		}
+	};
+	std::vector<const MWidget*> Order;
+	auto A = std::make_shared<FLeaf>(FVector2f{40, 20}, 1);
+	auto B = std::make_shared<FLeaf>(FVector2f{40, 20}, 2);
+	A->Order = B->Order = &Order;
+	auto Stack = std::make_shared<MVerticalBox>();
+	ASSERT_TRUE(Stack->AddChild(A));
+	ASSERT_TRUE(Stack->AddChild(B));
+	FMonaWidgetRoot Root;
+	Root.SetContent(Stack);
+	Root.SetSurface({40, 60}, 1);
+	auto Old = Root.Update();
+	Order.clear();
+	B->Request();
+	A->Request();
+	B->Request();
+	EXPECT_EQ(Root.Pick({1, 22}), B);
+	EXPECT_EQ(Order, (std::vector<const MWidget*>{A.get(), B.get()}));
+	EXPECT_EQ(Root.GetSnapshot(), Old);
+	A->Request();
+	Root.Update();
+	EXPECT_EQ(Order.size(), 3u);
+	EXPECT_EQ(Root.GetLastPaintStats().Painted, 2u);
+	EXPECT_EQ(Root.GetInvalidationFallbackCount(), 0u);
+
+	A->Extra = 5;
+	A->Request();
+	B->Request();
+	EXPECT_EQ(Root.Pick({1, 22}), A);
+	EXPECT_EQ(Root.GetInvalidationFallbackCount(), 1u);
+	EXPECT_EQ(Stack->GetCachedDesiredSize(), FVector2f(40, 45));
+	EXPECT_EQ(Root.Update()->back().Bounds.Min.y, 25);
+}
+
+TEST_F(FMonaRetainedTests, OrderedLayoutMatchesFullTraversalAcrossReuseScaleAndVisibility)
+{
+	struct FLeaf final : MBox
+	{
+		using MBox::MBox;
+		auto SupportsKeyboardFocus() const -> bool override { return true; }
+		auto Refresh(EMonaInvalidateWidgetReason Reason) -> void { Invalidate(Reason); }
+	};
+	FMonaWidgetRoot Root;
+	struct FStack final : MVerticalBox { using MWidget::SetChildOrder; };
+	auto Stack = std::make_shared<FStack>();
+	auto A = std::make_shared<FLeaf>(FVector2f{40, 40}, 1);
+	auto B = std::make_shared<FLeaf>(FVector2f{40, 40}, 2);
+	Stack->AddChild(A);
+	Root.SetContent(Stack);
+	Root.SetSurface({80, 90}, 1.25f);
+	Root.Update();
+	ASSERT_TRUE(Root.SetFocus(A));
+	auto Compare = [&] {
+		const auto Current = Root.Update();
+		const auto Size = Stack->GetCachedDesiredSize();
+		const auto Focus = Root.GetFocus();
+		const auto Within = Stack->HasFocusWithin();
+		const auto Path = Root.GetBubblePath({5, 5});
+		const auto Hit = Root.Pick({10, 81});
+		Root.RequestFullRebuild();
+		const auto Full = Root.Update();
+		EXPECT_EQ(Stack->GetCachedDesiredSize(), Size);
+		EXPECT_EQ(Root.GetFocus(), Focus);
+		EXPECT_EQ(Stack->HasFocusWithin(), Within);
+		EXPECT_EQ(Root.Pick({10, 81}), Hit);
+		const auto Reference = Root.GetBubblePath({5, 5});
+		ASSERT_EQ(Reference.size(), Path.size());
+		for (size_t I = 0; I < Path.size(); ++I)
+		{
+			EXPECT_EQ(Reference[I].Widget, Path[I].Widget);
+			EXPECT_EQ(Reference[I].Geometry.Clip, Path[I].Geometry.Clip);
+		}
+		ASSERT_EQ(Current->size(), Full->size());
+		for (size_t I = 0; I < Full->size(); ++I)
+		{
+			EXPECT_EQ(Current->at(I).Bounds, Full->at(I).Bounds);
+			EXPECT_EQ(Current->at(I).Clip, Full->at(I).Clip);
+			EXPECT_EQ(Current->at(I).Color, Full->at(I).Color);
+		}
+	};
+	ASSERT_TRUE(Stack->AddChild(B));
+	Compare();
+	ASSERT_TRUE(Stack->SetChildOrder({B, A}));
+	Compare();
+	EXPECT_EQ(Root.GetFocus(), A);
+	ASSERT_TRUE(A->SetCollapsed(true));
+	Compare();
+	EXPECT_FALSE(Root.GetFocus());
+	EXPECT_FALSE(A->GetArrangedGeometry().IsArranged());
+	A->SetCollapsed(false);
+	Root.SetSurface({80, 90}, 2);
+	Compare();
+	B->Refresh(EMonaInvalidateWidgetReason::MeasureLeaf);
+	ASSERT_TRUE(Stack->RemoveChild(B));
+	ASSERT_TRUE(Stack->AddChild(B));
+	EXPECT_FALSE(B->GetArrangedGeometry().IsArranged());
+	Compare();
+	EXPECT_EQ(Root.GetInvalidationFallbackCount(), 5u);
+	A->Refresh(EMonaInvalidateWidgetReason::Clipping);
+	Compare();
+	B->Refresh(EMonaInvalidateWidgetReason::Volatility);
+	Root.Update();
+	EXPECT_EQ(Root.GetLastPaintStats().Painted, 1u);
+	EXPECT_FALSE(Root.GetLastPaintStats().Full);
+	Compare();
+}
+
+TEST_F(FMonaRetainedTests, MeasurementCanScheduleTheNextPassWithoutReenteringLayout)
+{
+	struct FLeaf final : MBox
+	{
+		using MBox::MBox;
+		mutable int Measures = 0;
+		std::function<void()> Request;
+		auto Refresh() -> void { Invalidate(EMonaInvalidateWidgetReason::MeasureLeaf); }
+		auto ComputeDesiredSize() const -> FVector2f override
+		{
+			if (++Measures < 3) Request();
+			return MBox::ComputeDesiredSize();
+		}
+	};
+	FMonaWidgetRoot Root;
+	auto Leaf = std::make_shared<FLeaf>(FVector2f{20, 20}, 1);
+	Leaf->Request = [&] { Leaf->Refresh(); };
+	Root.SetSurface({40, 40}, 1);
+	Root.SetContent(Leaf);
+	for (int Pass = 1; Pass <= 3; ++Pass)
+	{
+		Root.Update();
+		EXPECT_EQ(Leaf->Measures, Pass);
+	}
+	const auto Last = Root.GetSnapshot();
+	EXPECT_EQ(Root.Update(), Last);
+}
+
+TEST_F(FMonaRetainedTests, PaintTraversalDefersTreeEditsAndKeepsNextPublicationDirty)
+{
+	struct FDeferredBox final : MBox
+	{
+		using MBox::MBox;
+		mutable std::function<void()> Edit;
+		auto OnPaint(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void override
+		{
+			MBox::OnPaint(Out, Bounds, Clip);
+			if (Edit) std::exchange(Edit, {})();
+		}
+	};
+	FMonaWidgetRoot Root;
+	auto Stack = std::make_shared<MVerticalBox>();
+	auto A = std::make_shared<FDeferredBox>(FVector2f{40, 20}, 1);
+	auto B = std::make_shared<FCountingBox>(FVector2f{40, 20}, 2);
+	Stack->AddChild(A);
+	Root.SetContent(Stack);
+	Root.SetSurface({40, 40}, 1);
+	A->Edit = [&] {
+		EXPECT_TRUE(Stack->AddChild(B));
+		EXPECT_FALSE(B->IsMounted());
+	};
+	EXPECT_EQ(Root.Update()->size(), 1u);
+	A->Edit = [&] { B->Remeasure(); };
+	EXPECT_EQ(Root.Update()->size(), 2u);
+	EXPECT_EQ(B->Measures, 1);
+	const auto Next = Root.Update();
+	EXPECT_EQ(B->Measures, 2);
+	EXPECT_EQ(Root.GetLastPaintStats().Painted, 1u);
+	EXPECT_EQ(Root.Update(), Next);
+
+	A->Edit = [&] { B->Remeasure(); };
+	A->SetColor(3);
+	Root.Update();
+	ASSERT_TRUE(Stack->RemoveChild(B));
+	ASSERT_TRUE(Stack->AddChild(B));
+	Root.Update();
+	EXPECT_EQ(B->Measures, 3);
+	const auto Recycled = Root.GetSnapshot();
+	EXPECT_EQ(Root.Update(), Recycled);
 }
 
 TEST_F(FMonaRetainedTests, IdleAndPaintOnlyChangesReuseLayout)

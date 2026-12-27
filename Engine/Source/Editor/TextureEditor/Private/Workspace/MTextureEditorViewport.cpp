@@ -14,14 +14,14 @@ namespace Durin::TextureEditor
 		Size = Extent;
 		Zoom = InZoom;
 		bChecker = Checkerboard;
-		Invalidate(EMonaDirty::Paint);
+		Invalidate(EMonaInvalidateWidgetReason::Paint);
 	}
 
 	auto MTextureEditorViewport::ResetPan() -> void
 	{
 		Pan = {};
 		Last.reset();
-		Invalidate(EMonaDirty::Paint);
+		Invalidate(EMonaInvalidateWidgetReason::Paint);
 	}
 
 	auto MTextureEditorViewport::Scale(FMonaRect Bounds) const -> float
@@ -72,7 +72,7 @@ namespace Durin::TextureEditor
 		{
 			Pan += Event.Position - *Last;
 			Last = Event.Position;
-			Invalidate(EMonaDirty::Paint);
+			Invalidate(EMonaInvalidateWidgetReason::Paint);
 			return {.bHandled = true};
 		}
 		if (Event.Type == EMonaInput::Wheel && Event.Has(EKeyModFlags::Control) && OnZoom)
@@ -80,7 +80,7 @@ namespace Durin::TextureEditor
 			const auto Current = Scale(GetArrangedGeometry().Bounds) * GetSurfaceScale();
 			Zoom = std::clamp(Current * std::pow(1.25f, Event.WheelDelta), 0.01f, 64.f);
 			OnZoom(Zoom);
-			Invalidate(EMonaDirty::Paint);
+			Invalidate(EMonaInvalidateWidgetReason::Paint);
 			return {.bHandled = true};
 		}
 		return {};

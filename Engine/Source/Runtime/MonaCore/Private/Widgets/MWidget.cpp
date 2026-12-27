@@ -27,7 +27,9 @@ namespace Durin
 			if (Owner) Owner->DynamicParents.push_back(shared_from_this());
 		}
 		const auto* Previous = GetStyleSet();
-		ArrangementIndex = SIZE_MAX;
+		if (Root && !Root->DeferredInvalidations.empty())
+			std::erase_if(Root->DeferredInvalidations, [this](const auto& Request) { return Request.Widget.lock().get() == this; });
+		ArrangementIndex = {};
 		Root = Owner;
 		for (const auto& Child : Children) Child->SetRoot(Owner);
 		if (Previous != GetStyleSet()) OnStyleChanged();
@@ -46,11 +48,10 @@ namespace Durin
 
 	auto MWidget::EditChild(EEdit Edit, std::shared_ptr<MWidget> Child, FMonaSlot Slot, FPlacementData Data) -> bool
 	{
-		if (!CanChange()) return false;
 		if (!Slot.IsValid()) return false;
 		if (const auto* Size = std::get_if<FMonaBoxSize>(&Data); Size && !Size->IsValid()) return false;
 		if (const auto* Cell = std::get_if<FMonaGridCell>(&Data); Cell && !Cell->IsValid()) return false;
-		if (Root && Root->bDispatch)
+		if (Root && (Root->bDispatch || Root->bTraversing))
 		{
 			Root->Pending.emplace_back([Self = shared_from_this(), Edit, Child, Slot, Data] { Self->EditChild(Edit, Child, Slot, Data); });
 			return true;
@@ -70,7 +71,7 @@ namespace Durin
 			}
 			Child->ParentSlot = Slot;
 			Child->PlacementData = Data;
-			Invalidate(MeasureAgain ? EMonaDirty::Layout : EMonaDirty::Arrange);
+			Invalidate(MeasureAgain ? EMonaInvalidateWidgetReason::Layout : EMonaInvalidateWidgetReason::Arrange);
 			return true;
 		}
 		if (!Child && Edit != EEdit::Replace) return false;
@@ -108,15 +109,14 @@ namespace Durin
 		else if (Edit != EEdit::Remove && Child)
 			Children.push_back(std::move(Child));
 		OnSlotsChanged();
-		Invalidate(EMonaDirty::Layout);
+		Invalidate(EMonaInvalidateWidgetReason::ChildOrder);
 		if (Root) Root->FlushEdits();
 		return true;
 	}
 
 	auto MWidget::SetChildOrder(std::vector<std::shared_ptr<MWidget>> Order) -> bool
 	{
-		if (!CanChange()) return false;
-		if (Root && Root->bDispatch)
+		if (Root && (Root->bDispatch || Root->bTraversing))
 		{
 			Root->Pending.emplace_back([Self = shared_from_this(), Order = std::move(Order)]() mutable {
 				Self->SetChildOrder(std::move(Order));
@@ -130,14 +130,13 @@ namespace Durin
 			if (!Child || Child->GetParent().get() != this || !Seen.insert(Child.get()).second) return false;
 		Children.swap(Order);
 		OnSlotsChanged();
-		Invalidate(EMonaDirty::Layout);
+		Invalidate(EMonaInvalidateWidgetReason::ChildOrder);
 		return true;
 	}
 
 	auto MWidget::SetEnabled(bool Value) -> bool
 	{
-		if (!CanChange()) return false;
-		if (Root && Root->bDispatch)
+		if (Root && (Root->bDispatch || Root->bTraversing))
 		{
 			Root->Pending.emplace_back([Self = shared_from_this(), Value] { Self->SetEnabled(Value); });
 			return true;
@@ -147,7 +146,7 @@ namespace Durin
 		if (Root)
 		{
 			Root->bRefreshHover = true;
-			Invalidate(EMonaDirty::Paint);
+			Invalidate(EMonaInvalidateWidgetReason::Paint);
 			if (!Value) Root->LoseOwnership(this);
 			Root->FlushEdits();
 		}
@@ -178,8 +177,7 @@ namespace Durin
 
 	auto MWidget::SetCollapsed(bool Value) -> bool
 	{
-		if (!CanChange()) return false;
-		if (Root && Root->bDispatch)
+		if (Root && (Root->bDispatch || Root->bTraversing))
 		{
 			Root->Pending.emplace_back([Self = shared_from_this(), Value] { Self->SetCollapsed(Value); });
 			return true;
@@ -187,45 +185,28 @@ namespace Durin
 		if (Value == bCollapsed) return true;
 		bCollapsed = Value;
 		if (Value && Root) Root->LoseOwnership(this);
-		Invalidate(EMonaDirty::Layout);
+		Invalidate(EMonaInvalidateWidgetReason::Visibility);
 		if (Root) Root->FlushEdits();
 		return true;
 	}
 
 	auto MWidget::CanChange() const -> bool { return !Root || !Root->bTraversing; }
 
-	auto MWidget::Invalidate(EMonaDirty Reason) -> void
+	auto MWidget::Invalidate(EMonaInvalidateWidgetReason Reason) -> void
 	{
-		if (!CanChange() || !Root) return;
-		if (Reason == EMonaDirty::MeasureLeaf && !Root->bMeasure)
+		if (!Root) return;
+		if (Root->bTraversing)
 		{
-			auto& Leaves = Root->DirtyLeaves;
-			if (Leaves.empty() || Leaves.back() != this) Leaves.push_back(this);
-		}
-		if ((Reason == EMonaDirty::Paint || Reason == EMonaDirty::MeasureLeaf)
-			&& !Root->bPaint && GetArrangedGeometry().IsArranged())
-		{
-			Root->Entries[ArrangementIndex].bNeedsPaint = true;
-			Root->bPartialPaint = true;
+			Root->DeferredInvalidations.push_back({weak_from_this(), Reason});
 			return;
 		}
-		if (Reason == EMonaDirty::Layout)
-		{
-			// Virtual rows can change while sibling lists still need this arrangement.
-			// Only the dirty queue borrows raw widget pointers.
-			Root->DirtyLeaves.clear();
-			Root->bMeasure = true;
-		}
-		if (Reason == EMonaDirty::Layout || Reason == EMonaDirty::Arrange) Root->bLayout = true;
-		Root->bPaint = true;
+		Root->Invalidation.Invalidate(Reason, this);
 	}
 
 	auto MWidget::GetArrangedGeometry() const -> FMonaGeometry
 	{
-		if (!Root || ArrangementIndex >= Root->Entries.size()) return {};
-		const auto& Entry = Root->Entries[ArrangementIndex];
-		// A clipped branch can be skipped and its former slot reused by a sibling.
-		return Entry.Widget.lock().get() == this ? Entry.Geometry : FMonaGeometry{};
+		const auto* Proxy = Root ? Root->Invalidation.Widgets.Find(*this) : nullptr;
+		return Proxy ? Proxy->Geometry : FMonaGeometry{};
 	}
 
 	auto MWidget::GetSurfaceScale() const -> float
@@ -296,13 +277,13 @@ namespace Durin
 		if (!CanChange() || Value == Size || Value.x < 0 || Value.y < 0
 			|| !std::isfinite(Value.x) || !std::isfinite(Value.y)) return;
 		Size = Value;
-		Invalidate(EMonaDirty::Layout);
+		Invalidate(EMonaInvalidateWidgetReason::Layout);
 	}
 
 	auto MBox::SetColor(uint32 Value) -> void
 	{
 		if (!CanChange() || Value == Color) return;
 		Color = Value;
-		Invalidate(EMonaDirty::Paint);
+		Invalidate(EMonaInvalidateWidgetReason::Paint);
 	}
 }

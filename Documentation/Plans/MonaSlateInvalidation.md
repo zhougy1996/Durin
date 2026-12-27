@@ -2,14 +2,16 @@
 
 Summary: Align Mona's invalidation, drawing and batching responsibilities and type names with UE Slate while preserving editor and game presentation.
 
-Last reviewed: 2026-12-26
+Last reviewed: 2026-12-27
 
 Status: Active
 Completed:
 
 ## Current Status
 
-Stages 0 through 2 are complete. Stage 3 is next. Whole-list reuse is enabled. See [Stage 2 evidence](#stage-2-evidence) for the timing limits. The [submission contract](../Runtime/Application/MonaWidgets.md#native-surfaces) keeps frame resources outside compiled batches. This is the [shared rendering prerequisite](../Roadmaps/MonaRetainedEditorUI.md#milestones) for [M4 panel migration](MonaSharedToolsAndAssetEditors.md#stage-1-move-console-and-activity-history). M4 inventory and legacy captures can continue. Preserve the Windows default, ImGui rollback, feature freeze and existing M2 and M3 qualification decisions.
+Stages 0 through 3 are complete. Stage 4 is next. Whole-list reuse is enabled. See [Stage 2 evidence](#stage-2-evidence) for the timing limits. The [submission contract](../Runtime/Application/MonaWidgets.md#native-surfaces) keeps frame resources outside compiled batches. This is the [shared rendering prerequisite](../Roadmaps/MonaRetainedEditorUI.md#milestones) for [M4 panel migration](MonaSharedToolsAndAssetEditors.md#stage-1-move-console-and-activity-history). M4 inventory and legacy captures can continue. Preserve the Windows default, ImGui rollback, feature freeze and existing M2 and M3 qualification decisions.
+
+Since Stage 2, `50d25a356` added stable-size FPS repaint and upload reuse, `858398bec` narrowed changed instance uploads, and `b2b9e8256` reused widget geometry across publications. Stage 3 retained these paths. The Stage 2 full-window FPS observation describes that baseline only. Stage 4 still needs differential paint and batch coverage, Stage 5 needs volatile scheduling and Stage 6 needs new paired measurements.
 
 ## Goal
 
@@ -122,9 +124,15 @@ Diagnostics under `Build/MonaInvalidation/d8a085374/<case>/review.csv`. Same exe
 
 ### Stage 3: Introduce an ordered invalidation root
 
-- [ ] Separate invalidation reasons from work flags. Map Paint, Layout, Arrange and MeasureLeaf explicitly, preserving the existing leaf measurement optimization. Handle child order, visibility, clipping, style, scale and volatility. Coalesce repeated requests and defer mutations during traversal.
-- [ ] Maintain parent and subtree ranges in stable traversal order. Revoke stale handles on removal, recycling or reparenting. Compare incremental measurement, arrangement, focus paths and hit grids to full traversal before enabling partial paint.
-- [ ] Exit with insert, reorder, collapse, popup, dock transfer and virtualized row reuse tests. Any unsupported transition must take a counted full rebuild without losing queued updates.
+- [x] Separate invalidation reasons from work flags. Map Paint, Layout, Arrange and MeasureLeaf explicitly, preserving the existing leaf measurement optimization. Handle child order, visibility, clipping, style, scale and volatility. Coalesce repeated requests and defer mutations during traversal.
+- [x] Maintain parent and subtree ranges in stable traversal order. Revoke stale handles on removal, recycling or reparenting. Compare incremental measurement, arrangement, focus paths and hit grids to full traversal before enabling partial paint.
+- [x] Exit with insert, reorder, collapse, popup, dock transfer and virtualized row reuse tests. Any unsupported transition must take a counted full rebuild without losing queued updates.
+
+### Stage 3 evidence
+
+- The [ordered invalidation root](../Runtime/Application/MonaWidgets.md#layout-and-publication) follows the parent and subtree ordering in UE 5.8 WidgetProxy.h:183–185 and uses conservative rebuilds for structural changes as in SlateInvalidationRoot.cpp:274–293. Style metrics keep their existing change-aware callbacks. Volatility is a one-shot paint request here. Recurring work belongs to Stage 5. Engine and Sandbox source and tests have no remaining `EMonaDirty` consumers.
+- [Headless cases](../../Engine/Tests/Native/EngineTests/Private/Viewport/MonaRetainedTests.cpp) compare the retained path to forced traversal for desired size, bounds, clips, focus, bubble paths and picking. They cover interleaved leaf requests, size escalation, insert, reorder, collapse, scale, row reuse and requests raised during measurement and paint. Existing suites exercised popup placement and lifetime, cross-DPI dock transfer with rollback, virtual navigation, style changes and Vulkan readback.
+- Win64 Debug with process-local MSVC `/bigobj`, `b2b9e8256` plus Stage 3. All 11 targets passed in `Build/mona-stage3-final.log` — MonaCoreBoundaryTests, MonaViewportTests, EditorGridVulkanTests, ViewportTests, EditorShellTests, SandboxGameplayTests, ContentBrowserWorkflowTests, EditorHostToolTests, EditorPropertyTests, InputActionTests and EngineViewportHeaderTests. The subsequent material guard in `6ec52d8d4` preserves the editor implementation and fixes game compilation. Editor all and game SandboxGameReceipt, SandboxPluginBuild and EnginePluginBuild passed with that fix. See `Build/mona-stage3-editor-final.log` and `Build/mona-stage3-game-retry.log`. Desktop and timing qualification remain open.
 
 ### Stage 4: Repaint and recompile affected widgets
 

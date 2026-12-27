@@ -139,7 +139,7 @@ namespace Durin
 		if (Width == X && Height == Y) return true;
 		X = Width;
 		Y = Height;
-		Invalidate(EMonaDirty::Layout);
+		Invalidate(EMonaInvalidateWidgetReason::Layout);
 		return true;
 	}
 
@@ -211,7 +211,7 @@ namespace Durin
 			if (!Weight) return true;
 			Tracks.Fill.resize(Index + 1);
 		}
-		if (std::exchange(Tracks.Fill[Index], Weight) != Weight) Invalidate(EMonaDirty::Arrange);
+		if (std::exchange(Tracks.Fill[Index], Weight) != Weight) Invalidate(EMonaInvalidateWidgetReason::Arrange);
 		return true;
 	}
 

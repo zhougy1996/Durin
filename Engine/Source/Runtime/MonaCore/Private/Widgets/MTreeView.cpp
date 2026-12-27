@@ -194,7 +194,7 @@ namespace Durin
 		CancelRowPress();
 		PendingTree = std::move(Items);
 		PendingExpansion = std::move(Restore);
-		Invalidate(EMonaDirty::Arrange);
+		Invalidate(EMonaInvalidateWidgetReason::Arrange);
 		return true;
 	}
 
@@ -281,7 +281,7 @@ namespace Durin
 			&& Current->Excluded.size() == Excluded.size()
 			&& std::ranges::all_of(Excluded, [&](FId Id) { return Current->Excluded.contains(Id.Value); }))
 		{
-			Invalidate(EMonaDirty::Arrange);
+			Invalidate(EMonaInvalidateWidgetReason::Arrange);
 			if (auto Callback = OnItemsProjected) Callback();
 			return false;
 		}

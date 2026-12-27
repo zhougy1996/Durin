@@ -31,7 +31,7 @@ namespace Durin::LevelEditor
 		enum class EPlayState { Editing, Running, Paused };
 		auto SetPlayState(EPlayState State) -> void
 		{
-			if (std::exchange(PlayState, State) != State) Invalidate(EMonaDirty::Paint);
+			if (std::exchange(PlayState, State) != State) Invalidate(EMonaInvalidateWidgetReason::Paint);
 		}
 
 		auto Sample() -> FLevelEditorViewportInput
@@ -84,7 +84,7 @@ namespace Durin::LevelEditor
 			return true;
 		}
 
-		auto OnStyleChanged() -> void override { Invalidate(EMonaDirty::Paint); }
+		auto OnStyleChanged() -> void override { Invalidate(EMonaInvalidateWidgetReason::Paint); }
 		auto OnPaint(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void override
 		{
 			MViewport::OnPaint(Out, Bounds, Clip);

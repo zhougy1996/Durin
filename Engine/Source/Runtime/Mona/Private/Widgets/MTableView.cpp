@@ -31,7 +31,7 @@ namespace Durin
 				if (Style == Value) return;
 				const bool Resize = Value.Thickness != Style.Thickness;
 				Style = Value;
-				Invalidate(Resize ? EMonaDirty::Layout : EMonaDirty::Paint);
+				Invalidate(Resize ? EMonaInvalidateWidgetReason::Layout : EMonaInvalidateWidgetReason::Paint);
 			}
 
 			auto ComputeDesiredSize() const -> FVector2f override { return {Style.Thickness, 0}; }
@@ -108,7 +108,7 @@ namespace Durin
 	{
 		if (!CanChange() || Visibility == Value) return;
 		Visibility = Value;
-		Invalidate(EMonaDirty::Layout);
+		Invalidate(EMonaInvalidateWidgetReason::Layout);
 	}
 
 	auto MTableView::ComputeDesiredSize() const -> FVector2f

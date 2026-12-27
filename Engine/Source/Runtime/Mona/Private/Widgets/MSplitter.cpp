@@ -60,7 +60,7 @@ namespace Durin
 		if (Sizes[Index].Share != Share)
 		{
 			Sizes[Index].Share = Share;
-			Invalidate(EMonaDirty::Arrange);
+			Invalidate(EMonaInvalidateWidgetReason::Arrange);
 		}
 		return true;
 	}
@@ -68,8 +68,8 @@ namespace Durin
 	auto MSplitter::ApplyStyle(const FMonaSplitterStyle& Value) -> void
 	{
 		if (Style == Value) return;
-		const auto Reason = Style.Thickness != Value.Thickness ? EMonaDirty::Layout
-			: Style.HitWidth != Value.HitWidth ? EMonaDirty::Arrange : EMonaDirty::Paint;
+		const auto Reason = Style.Thickness != Value.Thickness ? EMonaInvalidateWidgetReason::Layout
+			: Style.HitWidth != Value.HitWidth ? EMonaInvalidateWidgetReason::Arrange : EMonaInvalidateWidgetReason::Paint;
 		Style = Value;
 		Invalidate(Reason);
 	}
@@ -163,14 +163,14 @@ namespace Durin
 				Offset += double(Layout.Tracks[I].Length) - Layout.Tracks[I].Unconstrained;
 			Drag.emplace(FDrag{Layout, Boundary, Position,
 				*Layout.Tracks[Boundary].Share, *Layout.Tracks[Boundary + 1].Share, Offset});
-			Invalidate(EMonaDirty::Paint);
+			Invalidate(EMonaInvalidateWidgetReason::Paint);
 			return {.bHandled = true, .bCapture = true};
 		}
 		if (!Drag || Drag->Boundary != Boundary) return {};
 		if (Event.Type == EMonaInput::CaptureLost || !std::isfinite(Position))
 		{
 			Drag.reset();
-			Invalidate(EMonaDirty::Arrange);
+			Invalidate(EMonaInvalidateWidgetReason::Arrange);
 			return {.bHandled = true, .bRelease = true};
 		}
 		if (Event.Type != EMonaInput::Move && Event.Type != EMonaInput::Up) return {};
@@ -189,14 +189,14 @@ namespace Durin
 			{
 				Drag->Left = Left;
 				Drag->Right = Right;
-				Invalidate(EMonaDirty::Arrange);
+				Invalidate(EMonaInvalidateWidgetReason::Arrange);
 			}
 			return {.bHandled = true};
 		}
 
 		const bool Changed = Valid && (Left != *A.Share || Right != *B.Share);
 		Drag.reset();
-		Invalidate(EMonaDirty::Arrange);
+		Invalidate(EMonaInvalidateWidgetReason::Arrange);
 		if (Changed)
 		{
 			const size_t Before = Layout.Visible[Boundary], After = Layout.Visible[Boundary + 1];

@@ -54,7 +54,7 @@ namespace Durin
 	{
 		if (!CanChange() || !Source || !Source->FindIndex(Item)) return false;
 		ScrollTarget = Item;
-		Invalidate(EMonaDirty::Arrange);
+		Invalidate(EMonaInvalidateWidgetReason::Arrange);
 		return true;
 	}
 
@@ -132,7 +132,7 @@ namespace Durin
 		if (Changed || PresentationChanged)
 		{
 			++RowInteractionRevision;
-			Invalidate(EMonaDirty::Paint);
+			Invalidate(EMonaInvalidateWidgetReason::Paint);
 		}
 		if (!Changed) return;
 		// The handler can replace itself or publish a new source.
@@ -438,7 +438,7 @@ namespace Durin
 			{
 				SetChildOrder(std::move(Ordered));
 				First = Begin;
-				Invalidate(EMonaDirty::Arrange);
+				Invalidate(EMonaInvalidateWidgetReason::Arrange);
 			}
 			BoundSource = Source;
 			// Keep only surplus table rows after a stable-ID refresh. Preserve LIFO

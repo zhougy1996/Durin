@@ -14,7 +14,7 @@ namespace Durin
 	{
 		if (!CanChange() || DesiredSize == InDesiredSize) return;
 		DesiredSize = InDesiredSize;
-		Invalidate(EMonaDirty::Layout);
+		Invalidate(EMonaInvalidateWidgetReason::Layout);
 	}
 
 	auto MViewport::GetDesiredSize() const -> FVector2f
@@ -29,7 +29,7 @@ namespace Durin
 			&& (InDisplaySource != nullptr || RegisteredTexture == nullptr)) return;
 		ReleaseRegisteredTexture();
 		DisplaySource = InDisplaySource;
-		Invalidate(EMonaDirty::Paint);
+		Invalidate(EMonaInvalidateWidgetReason::Paint);
 	}
 
 	auto MViewport::GetDisplaySource() const -> std::shared_ptr<IViewportDisplaySource>

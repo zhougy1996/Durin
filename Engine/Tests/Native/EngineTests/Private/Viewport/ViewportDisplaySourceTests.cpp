@@ -6634,7 +6634,7 @@ TEST(FMonaSurfaceTests, WidgetRangesSurviveMultipleEditsSkippedPublicationsAndCh
 	struct MStrip final : MLeafWidget
 	{
 		uint32 Count = 1;
-		auto SetCount(uint32 Value) -> void { Count = Value; Invalidate(EMonaDirty::Paint); }
+		auto SetCount(uint32 Value) -> void { Count = Value; Invalidate(EMonaInvalidateWidgetReason::Paint); }
 		auto OnPaint(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void override
 		{
 			for (uint32 I = 0; I < Count; ++I) Out.push_back({Bounds, Clip, 0xff000010 + I});
@@ -6723,7 +6723,7 @@ TEST(FMonaSurfaceTests, UnchangedWidgetFollowsArtworkPromotionToAnAtlas)
 		auto Show(uint8 Color) -> void
 		{
 			Image = FMonaImageData::Create(1, 1, std::array<uint8, 4>{Color, 0, 0, 255});
-			Invalidate(EMonaDirty::Paint);
+			Invalidate(EMonaInvalidateWidgetReason::Paint);
 		}
 		auto OnPaint(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void override
 		{

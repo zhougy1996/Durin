@@ -72,7 +72,7 @@ namespace Durin
 			{
 				if (Style == Next) return;
 				Style = Next;
-				Invalidate(EMonaDirty::Paint);
+				Invalidate(EMonaInvalidateWidgetReason::Paint);
 			}
 			auto OnPaint(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void override
 			{
