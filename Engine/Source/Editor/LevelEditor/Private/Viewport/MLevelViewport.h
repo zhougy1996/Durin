@@ -25,10 +25,16 @@ namespace Durin::LevelEditor
 		};
 		auto TakePlacement(uint64 Generation) -> std::optional<FPlacement>
 		{
-			PlacementGeneration = Generation;
+			if (SceneGeneration != Generation) CancelContextClick();
+			SceneGeneration = Generation;
 			auto Pending = std::exchange(Placement, {});
 			if (PlayState != EPlayState::Editing || !Generation || !Pending || Pending->Generation != Generation) return {};
 			return Pending;
+		}
+
+		auto TakeContextClick() -> std::optional<FVector2f>
+		{
+			return std::exchange(ContextClick, {});
 		}
 
 		enum class EPlayState { Editing, Running, Paused };
@@ -36,6 +42,7 @@ namespace Durin::LevelEditor
 		{
 			if (std::exchange(PlayState, State) == State) return;
 			if (Input.bRightMouseDown) Reset();
+			else CancelContextClick();
 			Invalidate(EMonaInvalidateWidgetReason::Paint);
 		}
 
@@ -62,6 +69,7 @@ namespace Durin::LevelEditor
 		auto Reset() -> void
 		{
 			ReleaseCursor();
+			CancelContextClick();
 			Input = {};
 			Input.bCancel = true;
 			Previous.reset();
@@ -70,7 +78,7 @@ namespace Durin::LevelEditor
 	protected:
 		auto OnDragOver(const FMonaDragDropEvent& Event) -> bool override
 		{
-			if (Placement || PlayState != EPlayState::Editing || !PlacementGeneration || Event.Pointer.bPointerOccluded) return false;
+			if (Placement || PlayState != EPlayState::Editing || !SceneGeneration || Event.Pointer.bPointerOccluded) return false;
 			if (auto Asset = Event.GetOperationAs<FAssetDragDropOp>()) return Asset->IsCurrent();
 			auto Assets = Event.GetOperationAs<FAssetCollectionDragDropOp>();
 			return Assets && Assets->IsCurrent() && !Assets->Paths.empty();
@@ -85,7 +93,7 @@ namespace Durin::LevelEditor
 			else Drop.Paths = Event.GetOperationAs<FAssetCollectionDragDropOp>()->Paths;
 			Drop.Position = Geometry.SurfaceToPixels(Geometry.SurfaceToLocal(Event.Pointer.Position));
 			Drop.Size = Geometry.SurfaceToPixels(Geometry.GetLocalSize());
-			Drop.Generation = PlacementGeneration;
+			Drop.Generation = SceneGeneration;
 			Placement = std::move(Drop);
 			return true;
 		}
@@ -117,13 +125,25 @@ namespace Durin::LevelEditor
 				Input.bAlt = Event.Has(EKeyModFlags::Alt);
 				Input.bSuper = Event.Has(EKeyModFlags::Super);
 			}
+			if (Event.Type == KeyDown || Event.Type == Wheel || Event.Type == Down
+				|| Event.Type == MiddleDown || Event.Type == ContextMenu)
+				CancelContextClick();
 			if (FMonaInput::DefaultSource(Event.Type) == EMonaInputSource::Pointer)
 			{
 				// Virtual motion rotates the camera without moving the picking point.
 				if (CapturedWindow.expired()) Position = Event.Position;
 				bOccluded = Event.bPointerOccluded;
 				if (Event.Type == Move && Previous && HasCapture())
-					Input.MouseDelta += Event.Geometry.SurfaceToPixels(Event.Position - *Previous);
+				{
+					// Hold small involuntary motion until the gesture becomes a drag.
+					const auto Delta = Event.Position - RightPress.value_or(*Previous);
+					constexpr float DragDistance = 3.f;
+					if (!RightPress || Delta.x * Delta.x + Delta.y * Delta.y >= DragDistance * DragDistance)
+					{
+						RightPress.reset();
+						Input.MouseDelta += Event.Geometry.SurfaceToPixels(Delta);
+					}
+				}
 				Previous = Event.Position;
 			}
 			switch (Event.Type)
@@ -136,6 +156,9 @@ namespace Durin::LevelEditor
 				Input.bRightMousePressed = Input.bRightMouseDown = true;
 				if (PlayState == EPlayState::Editing && !Input.bAlt)
 				{
+					if (!Input.bMoveForward && !Input.bMoveBackward && !Input.bMoveLeft
+						&& !Input.bMoveRight && !Input.bMoveUp && !Input.bMoveDown)
+						RightPress = Event.Position;
 					auto Host = Mona::FMonaApplication::FindWidgetWindow(shared_from_this());
 					auto Native = Host ? Host->GetNativeWindow() : nullptr;
 					if (Native && Native->GetCursorMode() == ECursorMode::Free)
@@ -148,6 +171,7 @@ namespace Durin::LevelEditor
 			case MiddleDown: Input.bMiddleMousePressed = Input.bMiddleMouseDown = true; break;
 			case Up: Input.bLeftMouseDown = false; return {.bHandled = true, .bRelease = true};
 			case RightUp:
+				if (HasCapture()) ContextClick = std::exchange(RightPress, {});
 				Input.bRightMouseDown = false;
 				ReleaseCursor();
 				return {.bHandled = true, .bRelease = true};
@@ -178,6 +202,12 @@ namespace Durin::LevelEditor
 		}
 
 	private:
+		auto CancelContextClick() -> void
+		{
+			RightPress.reset();
+			ContextClick.reset();
+		}
+
 		auto ReleaseCursor() -> void
 		{
 			auto Native = CapturedWindow.lock();
@@ -186,8 +216,9 @@ namespace Durin::LevelEditor
 				Native->SetCursorMode(ECursorMode::Free);
 		}
 
+		std::optional<FVector2f> RightPress, ContextClick;
 		std::weak_ptr<FGenericWindow> CapturedWindow;
-		uint64 PlacementGeneration = 0;
+		uint64 SceneGeneration = 0;
 		std::optional<FPlacement> Placement;
 		FLevelEditorViewportInput Input;
 		std::chrono::steady_clock::time_point LastFrame = std::chrono::steady_clock::now();

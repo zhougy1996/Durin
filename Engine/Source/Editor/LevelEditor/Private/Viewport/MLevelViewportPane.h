@@ -5,6 +5,7 @@
 #include "Styling/MonaStyle.h"
 #include "Widgets/MViewport.h"
 #include "Viewport/MLevelViewport.h"
+#include "Viewport/ViewportContextMenu.h"
 #include "Viewport/ViewportStatistics.h"
 #include "Viewport/MBufferVisualizationOverlay.h"
 #include "Viewport/MViewportRenderOptions.h"
@@ -117,6 +118,7 @@ namespace Durin::LevelEditor
 			Summary->SetCollapsed(true);
 			Stack->AddChild(Summary, 1, {.Padding = {4, 4, 4, 4},
 				.Horizontal = EMonaAlign::End, .Vertical = EMonaAlign::Start});
+			Stack->AddChild(ContextMenu.Layer, 2);
 			AddChild(Stack, FMonaBoxSize::Fill());
 			Refresh(false, {});
 		}
@@ -155,6 +157,7 @@ namespace Durin::LevelEditor
 			});
 		}
 
+		FViewportContextMenu ContextMenu;
 		auto GetBuffers() -> MBufferVisualizationOverlay& { return *Buffers; }
 
 		auto SetCamera(std::string Name, float Aspect) -> void

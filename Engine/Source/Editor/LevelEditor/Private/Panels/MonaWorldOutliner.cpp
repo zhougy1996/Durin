@@ -6,7 +6,7 @@
 #include "Engine/Actor.h"
 #include "Engine/Level.h"
 #include "Logging/LogMacros.h"
-#include "Misc/StringHelper.h"
+#include "Panels/ActorMenu.h"
 #include "Panels/WorldOutlinerPresentation.h"
 #include "Panels/WorldOutlinerTreeDragDrop.h"
 #include "Panels/WorldOutlinerTreeSelection.h"
@@ -139,41 +139,15 @@ namespace Durin::LevelEditor
 		std::shared_ptr<MOutlinerRoot> Root;
 		std::shared_ptr<MModalLayer> Menu = std::make_shared<MModalLayer>();
 		FOutlinerActorTargets Targets;
-		std::weak_ptr<MEditableText> TypeSearch;
-		std::vector<std::pair<std::string, std::weak_ptr<MButton>>> TypeButtons;
-
-		auto CancelButton() -> std::shared_ptr<MButton>
-		{
-			return MButton::Create("Cancel", [Weak = weak_from_this()] {
-				if (auto Self = Weak.lock()) Self->Menu->Close();
-			});
-		}
 
 		auto AskDelete(FMonaWorldOutliner& Owner) -> void
 		{
 			Targets = FOutlinerActorTargets::Capture(Owner.Context);
-			const auto& Actors = Targets.Actors;
-			if (Actors.empty() || !Targets.Matches(Owner.Context)) return;
-			auto Box = std::make_shared<MVerticalBox>();
-			Box->AddChild(std::make_shared<MLabel>(std::format("Delete {} actor(s)?", Actors.size()), &FMonaStyles::Heading));
-			auto Names = std::make_shared<MScrollBox>();
-			for (size_t I = 0; I < std::min<size_t>(Actors.size(), 5); ++I)
-				Names->AddChild(std::make_shared<MLabel>(Actors[I].ResolveObjectPtr()->GetActorLabel()));
-			if (Actors.size() > 5) Names->AddChild(std::make_shared<MLabel>(std::format("... and {} more", Actors.size() - 5)));
-			Box->AddChild(Names, FMonaBoxSize::Fill());
-			Box->AddChild(std::make_shared<MLabel>("This action can be undone."));
-			auto Actions = std::make_shared<MHorizontalBox>();
-			auto Cancel = CancelButton();
-			Actions->AddChild(Cancel, FMonaBoxSize::Fill());
-			Actions->AddChild(MButton::Create("Delete", [Weak = weak_from_this(), &Owner] {
+			if (Targets.Actors.empty() || !Targets.Matches(Owner.Context)) return;
+			AskDeleteActors(Menu, Root, Tree, Targets, [Weak = weak_from_this(), &Owner] {
 				if (auto Self = Weak.lock())
-				{
-					Self->Menu->Close();
 					if (auto Set = Owner.Commands.lock()) Set->ConfirmDelete(Owner.Context, Self->Targets);
-				}
-			}), FMonaBoxSize::Fill());
-			Box->AddChild(Actions);
-			Menu->Open(Box, Cancel, Root, Tree);
+			});
 		}
 
 		auto StartRename(FLevelEditorContext& Context, FOutlinerRowKey Item) -> void
@@ -257,7 +231,7 @@ namespace Durin::LevelEditor
 			if (Owner.BeforeSelection && !Owner.BeforeSelection()) return;
 			if (!Current() || !Selection->SelectContext(*Tree, Item) || !Current()) return;
 			Targets = FOutlinerActorTargets::Capture(Context);
-			auto Box = std::make_shared<MTreeMenu>();
+			auto Box = std::make_shared<MActorMenu>();
 			auto Weak = weak_from_this();
 			auto Action = [&](const char* Name, FMonaUICommand Command) {
 				auto Button = Box->MakeEntry(Name, [Weak, &Owner, Command] {
@@ -307,26 +281,11 @@ namespace Durin::LevelEditor
 			}
 			else if (Folder)
 			{
-				Box->AddChild(std::make_shared<MLabel>("Add Actor", &FMonaStyles::Heading));
-				auto Filter = std::make_shared<MEditableText>("", MEditableText::FCommit{});
-				Box->Initial = Filter;
-				TypeSearch = Filter;
-				Box->AddChild(Filter);
-				auto List = std::make_shared<MScrollBox>();
-				TypeButtons.clear();
-				for (const auto& Type : Set->ActorTypes({}))
-				{
-					auto Button = Box->MakeEntry(Type.Label, [Weak, &Owner, Class = Type.Class] {
-						if (auto Self = Weak.lock())
-						{
-							if (auto Commands = Owner.Commands.lock(); Commands && Self->Targets.Matches(Owner.Context))
-								Commands->CreateActor(Owner.Context, Self->Targets.Level, Class);
-						}
-					});
-					TypeButtons.emplace_back(Type.Label, Button);
-					List->AddChild(Button);
-				}
-				Box->AddChild(List, FMonaBoxSize::Fill());
+				Box->AddActorPicker([Weak, &Owner](TObjectKey<DClass> Class) {
+					if (auto Self = Weak.lock())
+						if (auto Commands = Owner.Commands.lock(); Commands && Self->Targets.Matches(Owner.Context))
+							Commands->CreateActor(Owner.Context, Self->Targets.Level, Class);
+				});
 				Box->AddChild(NewFolder);
 				Box->AddChild(Rename);
 				Action("Paste", Set->Paste);
@@ -498,18 +457,8 @@ namespace Durin::LevelEditor
 
 		auto Refresh(FLevelEditorContext& Context, const FLevelEditorCommands& Commands) -> void
 		{
-			if (Menu->IsCollapsed())
-			{
-				Targets = {};
-				TypeButtons.clear();
-			}
+			if (Menu->IsCollapsed()) Targets = {};
 			else if (!Targets.Matches(Context)) Menu->Close();
-			else if (auto Filter = TypeSearch.lock())
-			{
-				const auto Query = Filter->IsEditingText() ? Filter->GetDraft() : std::string_view(Filter->GetText());
-				for (const auto& [Name, Weak] : TypeButtons)
-					if (auto Button = Weak.lock()) Button->SetCollapsed(!StringUtils::ContainsInsensitive(Name, Query));
-			}
 			// Enter and Escape finish a draft. Pointer transfers and native focus loss already chose a destination.
 			if (Search->GetInput()->HasFocus() && !Search->GetInput()->IsEditingText()) Tree->RequestFocus();
 			auto* Level = Context.GetLevel();

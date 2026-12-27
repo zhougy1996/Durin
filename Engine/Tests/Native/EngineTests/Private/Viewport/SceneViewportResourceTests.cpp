@@ -17,6 +17,7 @@
 #include "Widgets/MWindow.h"
 #include "Widgets/MonaWidgetRoot.h"
 #include "Viewport/MLevelViewport.h"
+#include "Viewport/ViewportContextMenu.h"
 #include "Viewport/MLevelViewportPane.h"
 #include "Panels/MRenderingDiagnostics.h"
 #include "Engine/EngineGlobals.h"
@@ -759,6 +760,132 @@ namespace Durin
 		EXPECT_FALSE(Image->Sample().bMoveForward);
 	}
 
+	TEST_F(FSceneViewportResourceTests, RightClickRequiresReleaseWithoutNavigation)
+	{
+		FMonaWidgetRoot Root;
+		auto View = std::make_shared<LevelEditor::MLevelViewport>();
+		ASSERT_TRUE(Root.SetSurface({640, 360}, 2) && Root.SetContent(View));
+		Root.Update();
+		auto Press = [&] { Root.Dispatch({EMonaInput::ContextMenu, {100, 80}}); };
+		auto Release = [&] { Root.Dispatch({EMonaInput::RightUp, {100, 80}}); };
+		Press();
+		EXPECT_FALSE(View->TakeContextClick());
+		Root.Dispatch({EMonaInput::Move, {102, 80}});
+		EXPECT_EQ(View->Sample().MouseDelta, FVector2f(0));
+		Release();
+		EXPECT_EQ(View->TakeContextClick(), FVector2f(50, 40));
+		EXPECT_FALSE(View->TakeContextClick());
+
+		Press();
+		Root.Dispatch({EMonaInput::Move, {102, 80}});
+		Root.Dispatch({EMonaInput::Move, {108, 80}});
+		EXPECT_EQ(View->Sample().MouseDelta, FVector2f(8, 0));
+		Root.Dispatch({EMonaInput::Move, {100, 80}});
+		Release();
+		EXPECT_FALSE(View->TakeContextClick());
+		Press();
+		Root.Dispatch({EMonaInput::Wheel, {100, 80}, EKey::None, 1});
+		Release();
+		EXPECT_FALSE(View->TakeContextClick());
+		Press();
+		Root.Dispatch({EMonaInput::KeyDown, {}, EKey::W});
+		Root.Dispatch({EMonaInput::KeyUp, {}, EKey::W});
+		Release();
+		EXPECT_FALSE(View->TakeContextClick());
+		Root.Dispatch({EMonaInput::ContextMenu, {100, 80}, EKey::None, 0, EKeyModFlags::Alt});
+		Release();
+		EXPECT_FALSE(View->TakeContextClick());
+		Press();
+		Root.LoseCapture();
+		Release();
+		EXPECT_FALSE(View->TakeContextClick());
+		Press();
+		Release();
+		View->TakePlacement(2);
+		EXPECT_FALSE(View->TakeContextClick());
+		View->SetPlayState(LevelEditor::MLevelViewport::EPlayState::Running);
+		Press();
+		Release();
+		EXPECT_FALSE(View->TakeContextClick());
+	}
+
+	TEST_F(FSceneViewportResourceTests, ViewportMenuTargetsPickedActorsAndGuardsStaleCommands)
+	{
+		using namespace LevelEditor;
+		Tests::FActorEditorFixture Fixture;
+		FLevelEditorContext Context;
+		Context.EditorHost = Fixture.GetEditor();
+		Context.SynchronizeActiveWorld();
+		auto* A = Fixture.GetWorld()->SpawnActor<AActor>("First");
+		auto* B = Fixture.GetWorld()->SpawnActor<AActor>("Second");
+		auto& Selection = Context.GetMutableSelectionSet();
+		Selection.SelectActor(A);
+		const AActor* Framed = nullptr;
+		auto Commands = std::make_shared<FLevelEditorCommands>(Context, [&](const AActor* Actor) { Framed = Actor; });
+		FViewportContextMenu Menu;
+		auto View = std::make_shared<MLevelViewport>();
+		auto Stack = std::make_shared<MOverlay>();
+		Stack->AddChild(View);
+		Stack->AddChild(Menu.Layer, 2);
+		FMonaWidgetRoot Root;
+		ASSERT_TRUE(Root.SetSurface({640, 360}, 1) && Root.SetContent(Stack));
+		Root.Update();
+		auto Open = [&](FViewportPickResult Pick) {
+			Menu.Open(Context, Commands, View, {620, 350}, Pick);
+			Root.Update();
+		};
+		auto Key = [&](EKey K) {
+			Root.Dispatch({EMonaInput::KeyDown, {}, K});
+			Root.Dispatch({EMonaInput::KeyUp, {}, K});
+			Root.Update();
+		};
+		Open({EViewportPickStatus::Failed});
+		EXPECT_TRUE(Menu.Layer->IsCollapsed());
+		EXPECT_TRUE(Context.IsActorSelected(A));
+		FViewportPickHit Hit;
+		Hit.Actor = B;
+		Open({EViewportPickStatus::Completed, Hit});
+		ASSERT_FALSE(Menu.Layer->IsCollapsed());
+		EXPECT_EQ(Context.GetPrimarySelectedActor(), B);
+		EXPECT_FALSE(Context.IsActorSelected(A));
+		Key(EKey::Enter);
+		EXPECT_EQ(Framed, B);
+		EXPECT_TRUE(Menu.Layer->IsCollapsed());
+		EXPECT_TRUE(View->HasFocus());
+
+		Selection.ToggleActorSelection(A);
+		Open({EViewportPickStatus::Completed, Hit});
+		EXPECT_EQ(Context.GetSelectedActors().size(), 2u);
+		Selection.SelectActor(A);
+		Framed = nullptr;
+		Key(EKey::Enter);
+		EXPECT_EQ(Framed, nullptr);
+		Open({EViewportPickStatus::Completed, Hit});
+		auto ClickLabel = [&](std::string_view Text) {
+			for (float Y = 4; Y < 360; Y += 6)
+				for (float X = 4; X < 640; X += 12)
+				{
+					auto Label = std::dynamic_pointer_cast<MLabel>(Root.Pick({X, Y}));
+					if (!Label || Label->GetText() != Text) continue;
+					Root.Dispatch({EMonaInput::Down, {X, Y}});
+					Root.Dispatch({EMonaInput::Up, {X, Y}});
+					Root.Update();
+					return true;
+				}
+			return false;
+		};
+		ASSERT_TRUE(ClickLabel("Delete..."));
+		ASSERT_TRUE(ClickLabel("Cancel"));
+		EXPECT_TRUE(Menu.Layer->IsCollapsed());
+		EXPECT_TRUE(Context.IsActorSelected(B));
+		Selection.SelectActor(A);
+		Open({EViewportPickStatus::Completed});
+		EXPECT_TRUE(Context.IsActorSelected(A));
+		EXPECT_TRUE(std::dynamic_pointer_cast<MEditableText>(Root.GetFocus()));
+		Key(EKey::Escape);
+		EXPECT_TRUE(Menu.Layer->IsCollapsed());
+	}
+
 	TEST_F(FSceneViewportResourceTests, AssetDropIsScopedToTheImageSourceAndScene)
 	{
 		FMonaWidgetRoot Root;
@@ -862,11 +989,19 @@ namespace Durin
 		Input->OnWindowFocus(Native, true);
 		Input->OnMouseDown(Native, EMouseButton::Right, Native->Cursor);
 		ASSERT_EQ(Native->GetCursorMode(), ECursorMode::Captured);
+		EXPECT_FALSE(View->TakeContextClick());
+		Input->OnMouseUp(Native, EMouseButton::Right, Native->Cursor);
+		EXPECT_EQ(Native->GetCursorMode(), ECursorMode::Free);
+		EXPECT_EQ(View->TakeContextClick(), FVector2f(30, 40));
+		EXPECT_FALSE(View->TakeContextClick());
+		View->Sample();
+		Input->OnMouseDown(Native, EMouseButton::Right, Native->Cursor);
 		Native->Cursor = {730, -60};
 		Input->OnMouseMove(Native, Native->Cursor);
 		Input->OnMouseWheel(Native, 0, 1);
 		Input->OnMouseUp(Native, EMouseButton::Right, Native->Cursor);
 		const auto Drag = View->Sample();
+		EXPECT_FALSE(View->TakeContextClick());
 		EXPECT_TRUE(Drag.bRightMousePressed && !Drag.bRightMouseDown);
 		EXPECT_EQ(Drag.MousePosition, FVector2f(30, 40));
 		EXPECT_EQ(Drag.MouseDelta, FVector2f(700, -100));
