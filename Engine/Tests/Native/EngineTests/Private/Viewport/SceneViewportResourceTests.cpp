@@ -827,7 +827,11 @@ namespace Durin
 		auto Stack = std::make_shared<MOverlay>();
 		Stack->AddChild(View);
 		Stack->AddChild(Menu.Layer, 2);
+		FEditorStyle Publisher;
+		FEditorTheme Theme;
+		ASSERT_TRUE(Publisher.Publish(Theme));
 		FMonaWidgetRoot Root;
+		Root.SetStyleSource(Publisher.GetSource());
 		ASSERT_TRUE(Root.SetSurface({640, 360}, 1) && Root.SetContent(Stack));
 		Root.Update();
 		auto Open = [&](FViewportPickResult Pick) {
@@ -867,7 +871,16 @@ namespace Durin
 				{
 					auto Label = std::dynamic_pointer_cast<MLabel>(Root.Pick({X, Y}));
 					if (!Label || Label->GetText() != Text) continue;
+					Root.Dispatch({EMonaInput::Move, {X, Y}});
+					const auto Bounds = Label->GetParent()->GetArrangedGeometry().Bounds;
+					auto Painted = [&](uint32 Tint) {
+						return std::ranges::any_of(*Root.Update(), [&](const auto& Element) {
+							return !Element.Text && Element.Bounds == Bounds && Element.Color == Tint;
+						});
+					};
+					EXPECT_TRUE(Painted(Text == "Cancel" ? Theme.Hover : Theme.Selection));
 					Root.Dispatch({EMonaInput::Down, {X, Y}});
+					EXPECT_TRUE(Painted(Theme.Pressed));
 					Root.Dispatch({EMonaInput::Up, {X, Y}});
 					Root.Update();
 					return true;

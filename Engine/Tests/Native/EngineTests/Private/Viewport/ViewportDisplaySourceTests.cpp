@@ -1008,6 +1008,66 @@ TEST(FMonaControls, HierarchyRowsDeferModifiedClicksAndResolveCurrentMenuTargets
 	EXPECT_EQ(Seen.size(), 1u);
 }
 
+TEST(FMonaControls, TreeMenuShowsOneHoveredOrPressedRowOnAStableSurface)
+{
+	using namespace Durin;
+	FMonaStyles Styles;
+	Styles.Tool.Frame.Background = Styles.Tool.Frame.Disabled = FMonaBrush::Solid(0);
+	Styles.Tool.Frame.Hovered = Styles.Border.Hovered;
+	auto Layer = std::make_shared<MModalLayer>();
+	auto Host = std::make_shared<MOverlay>();
+	auto Restore = MButton::Create("Scene", [] {});
+	Host->AddChild(Restore);
+	Host->AddChild(Layer, 1);
+	FMonaWidgetRoot Root;
+	Root.SetStyleSet(FMonaStyleSet::Create(Styles));
+	ASSERT_TRUE(Root.SetSurface({400, 300}, 1));
+	ASSERT_TRUE(Root.SetContent(Host));
+	Root.Update();
+	auto Menu = std::make_shared<MTreeMenu>();
+	auto Copy = Menu->MakeEntry("Copy", [] {});
+	auto Paste = Menu->MakeEntry("Paste", [] {}, false);
+	int Clicks = 0;
+	auto Duplicate = Menu->MakeEntry("Duplicate", [&] { ++Clicks; });
+	for (auto Row : {Copy, Paste, Duplicate}) Menu->AddChild(Row);
+	Menu->Open(Layer, Restore, Restore, {30, 30});
+	Root.Update();
+	auto Count = [&](uint32 Tint) {
+		return std::ranges::count_if(*Root.Update(), [Tint](const auto& Element) {
+			return !Element.Text && Element.Color == Tint;
+		});
+	};
+	auto Center = [](const auto& Row) {
+		const auto Bounds = Row->GetArrangedGeometry().Bounds;
+		return (Bounds.Min + Bounds.Max) * .5f;
+	};
+	const auto Point = Center(Duplicate);
+	Root.Dispatch({EMonaInput::Move, Point});
+	EXPECT_EQ(Count(Styles.Border.Background.Tint), 1);
+	EXPECT_EQ(Count(Styles.Border.Hovered.Tint), 0);
+	EXPECT_EQ(Count(Styles.Tool.Frame.Focus.Tint), 0);
+	EXPECT_EQ(Count(Styles.Menu.Option.Highlight.Tint), 1);
+	Root.Dispatch({EMonaInput::Down, Point});
+	EXPECT_EQ(Count(Styles.Menu.Option.Frame.Pressed.Tint), 1);
+	EXPECT_EQ(Count(Styles.Menu.Option.Highlight.Tint), 0);
+	Root.Dispatch({EMonaInput::Move, Center(Copy)});
+	EXPECT_EQ(Count(Styles.Menu.Option.Frame.Pressed.Tint), 0);
+	Root.Dispatch({EMonaInput::Up, Center(Copy)});
+	EXPECT_EQ(Clicks, 0);
+	Root.Dispatch({EMonaInput::Move, Center(Paste)});
+	EXPECT_EQ(Count(Styles.Menu.Option.Highlight.Tint), 0);
+	Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Up});
+	EXPECT_EQ(Root.GetFocus(), Copy);
+	EXPECT_EQ(Count(Styles.Tool.Frame.Focus.Tint), 1);
+	Root.Dispatch({EMonaInput::Move, Point});
+	EXPECT_EQ(Count(Styles.Tool.Frame.Focus.Tint), 0);
+	EXPECT_EQ(Count(Styles.Menu.Option.Highlight.Tint), 1);
+	Root.Dispatch({EMonaInput::Down, Point});
+	Root.Dispatch({EMonaInput::Up, Point});
+	EXPECT_EQ(Clicks, 1);
+	EXPECT_TRUE(Layer->IsCollapsed());
+}
+
 TEST(FMonaControls, TreeMenuSkipsDisabledCommandsAndRestoresFocus)
 {
 	using namespace Durin;

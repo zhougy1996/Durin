@@ -6,6 +6,15 @@ namespace Durin
 {
 	namespace
 	{
+		// The menu owns a fixed surface. Only its entries respond to hover and focus.
+		class MMenuCard final : public MBorder
+		{
+			auto OnPaint(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void override
+			{
+				FMonaStyleSet::Resolve(GetStyleSet()).Border.Background.Paint(Out, Bounds, Clip);
+			}
+		};
+
 		auto PaintControl(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect Clip,
 			const FMonaFrameStyle& Style, const MWidget& Widget, bool PressedInside) -> void
 		{
@@ -19,7 +28,7 @@ namespace Durin
 		std::optional<FVector2f> Anchor) -> void
 	{
 		if (!Content || !Background || !InitialFocus || !ReturnFocus) return;
-		auto Card = std::make_shared<MBorder>();
+		auto Card = Anchor ? std::make_shared<MMenuCard>() : std::make_shared<MBorder>();
 		if (!Card->SetContent(Content, {.Padding = {8, 8, 8, 8}}) || !ReplaceContent(Card)) return;
 		Position = Anchor;
 		PendingFocus = InitialFocus;

@@ -109,6 +109,8 @@ namespace Durin
 	auto MTreeMenu::Open(const std::shared_ptr<MModalLayer>& Layer, const std::shared_ptr<MWidget>& Background,
 		const std::shared_ptr<MWidget>& Restore, FVector2f Point, float Width) -> void
 	{
+		bKeyboardNavigation = false;
+		OnStyleChanged();
 		auto Size = std::make_shared<MSizeBox>();
 		Size->SetConstraints({.Override = Width}, {.Limits = {0.f, 320.f}});
 		Size->SetContent(shared_from_this());
@@ -119,6 +121,10 @@ namespace Durin
 	auto MTreeMenu::ApplyStyle(const FMonaButtonStyle& Style) -> void
 	{
 		auto Item = Style;
+		const auto& Option = FMonaStyleSet::Resolve(GetStyleSet()).Menu.Option;
+		Item.Frame.Hovered = bKeyboardNavigation ? Item.Frame.Background : Option.Highlight;
+		Item.Frame.Pressed = Option.Frame.Pressed;
+		if (!bKeyboardNavigation) Item.Frame.Focus = {};
 		Item.CaptionAlignment = EMonaAlign::Fill;
 		Item.Label.HorizontalPadding = 10;
 		for (auto& Button : Entries) Button->SetStyle(Item);
@@ -126,9 +132,17 @@ namespace Durin
 
 	auto MTreeMenu::OnInput(const FMonaInput& Event) -> FMonaReply
 	{
-		if (Event.GetNavigation() == EMonaNavigation::Down)
+		// Initial focus supports Enter, but should not mark a second row under the pointer.
+		const auto Navigation = Event.GetNavigation();
+		const bool Keyboard = Navigation != EMonaNavigation::None;
+		if ((Keyboard || Event.Type == EMonaInput::Move) && Keyboard != bKeyboardNavigation)
+		{
+			bKeyboardNavigation = Keyboard;
+			OnStyleChanged();
+		}
+		if (Navigation == EMonaNavigation::Down)
 			return {.bHandled = true, .Navigation = EMonaNavigation::Next};
-		if (Event.GetNavigation() == EMonaNavigation::Up)
+		if (Navigation == EMonaNavigation::Up)
 			return {.bHandled = true, .Navigation = EMonaNavigation::Previous};
 		return {};
 	}

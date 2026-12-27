@@ -43,6 +43,7 @@ namespace Durin
 
 	private:
 		std::weak_ptr<MModalLayer> Host;
+		bool bKeyboardNavigation = false;
 		MONA_API auto ApplyStyle(const FMonaButtonStyle& Style) -> void override;
 		MONA_API auto OnInput(const FMonaInput& Event) -> FMonaReply override;
 	};
