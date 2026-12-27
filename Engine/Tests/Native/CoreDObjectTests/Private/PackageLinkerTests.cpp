@@ -519,25 +519,27 @@ TEST(FPackageLinkerContractTests, CanonicalErrorsRetainNestedRouteAndValue)
 		{.DeclaringType = "Example::Key", .FieldName = "Enabled", .Type = FPropertyTypeName::TryIntern(K::Bool), .Value = {.Bool = true}},
 		{.DeclaringType = "Example::Key", .FieldName = "Numbers",
 			.Type = FPropertyTypeName::TryIntern(K::FixedArray, {}, 2, std::array{FPropertyTypeName::TryIntern(K::I8)}),
-			.Value = {.Elements = {{.Signed = 0}, {.Signed = 128}}}}};
-	Durin::FByteBuffer Output = Bytes({0xaa});
-	const auto Result = Package::BuildCanonicalMapKeyToken(Type, Value, Output);
-	ASSERT_FALSE(Result);
-	EXPECT_EQ(Result.error().Code, E::SignedOutOfRange);
-	EXPECT_EQ(Result.error().Kind, K::I8);
-	EXPECT_EQ(Result.error().SignedValue, 128);
-	EXPECT_EQ(Result.error().ValueRoute, (std::vector<size_t>{1, 1}));
-	EXPECT_EQ(Output, Bytes({0xaa}));
-
-	Value.Properties[1].Value.Elements.pop_back();
+			.Value = {.Bytes = Bytes({0, 0x80})}}};
+	Durin::FByteBuffer Output;
+	ASSERT_TRUE(Package::BuildCanonicalMapKeyToken(Type, Value, Output));
+	const auto Original = Output;
+	Value.Properties[1].Value.Bytes.pop_back();
 	const auto Shape = Package::BuildCanonicalMapKeyToken(Type, Value, Output);
 	ASSERT_FALSE(Shape);
 	EXPECT_EQ(Shape.error().Code, E::FixedArrayShape);
 	EXPECT_EQ(Shape.error().ValueRoute, (std::vector<size_t>{1}));
 	EXPECT_EQ(Shape.error().ActualCount, 1u);
 	EXPECT_EQ(Shape.error().ExpectedCount, 2u);
-	EXPECT_EQ(Output, Bytes({0xaa}));
-	EXPECT_EQ(Result.error().ValueRoute, (std::vector<size_t>{1, 1}));
+	EXPECT_EQ(Output, Original);
+
+	Value.Properties[1].Type = FPropertyTypeName::TryIntern(K::I8);
+	Value.Properties[1].Value = {.Signed = 128};
+	const auto Result = Package::BuildCanonicalMapKeyToken(Type, Value, Output);
+	ASSERT_FALSE(Result);
+	EXPECT_EQ(Result.error().Code, E::SignedOutOfRange);
+	EXPECT_EQ(Result.error().SignedValue, 128);
+	EXPECT_EQ(Result.error().ValueRoute, (std::vector<size_t>{1}));
+	EXPECT_EQ(Output, Original);
 }
 
 TEST(FPackageLinkerContractTests, CanonicalErrorsClassifyScalarAndLayoutFailures)

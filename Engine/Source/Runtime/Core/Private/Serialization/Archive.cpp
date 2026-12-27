@@ -358,15 +358,12 @@ namespace Durin
 			.Buffer = FSharedByteBuffer::Take(std::move(Candidate))};
 	}
 
-	auto FArchive::TryCaptureLogicalPrimitive(EArchiveLogicalPrimitiveKind, const void*) -> bool { return false; }
-	auto FArchive::TryCaptureLogicalText(EArchiveLogicalTextKind, std::string_view) -> bool { return false; }
 	auto FArchive::TryLoadLogicalPrimitive(EArchiveLogicalPrimitiveKind, void*) -> bool { return false; }
 	auto FArchive::TryLoadLogicalText(EArchiveLogicalTextKind, std::string&, uint64) -> bool { return false; }
 
 	auto FArchive::operator<<(bool& Value) -> FArchive&
 	{
 		if (!IsCurrentFieldAvailable()) return *this;
-		if (IsSaving() && TryCaptureLogicalPrimitive(EArchiveLogicalPrimitiveKind::Bool, &Value)) return *this;
 		if (IsLoading() && TryLoadLogicalPrimitive(EArchiveLogicalPrimitiveKind::Bool, &Value)) return *this;
 		uint8 Encoded = IsSaving() && Value ? 1 : 0;
 		SerializeCanonicalInteger(*this, Encoded);
@@ -381,7 +378,6 @@ namespace Durin
 #define DURIN_ARCHIVE_INTEGER(Type, Kind) auto FArchive::operator<<(Type& Value) -> FArchive& \
 	{ \
 		if (!IsCurrentFieldAvailable()) return *this; \
-		if (IsSaving() && TryCaptureLogicalPrimitive(EArchiveLogicalPrimitiveKind::Kind, &Value)) return *this; \
 		if (IsLoading() && TryLoadLogicalPrimitive(EArchiveLogicalPrimitiveKind::Kind, &Value)) return *this; \
 		return SerializeCanonicalInteger(*this, Value); \
 	}
@@ -398,21 +394,18 @@ namespace Durin
 	auto FArchive::operator<<(float& Value) -> FArchive&
 	{
 		if (!IsCurrentFieldAvailable()) return *this;
-		if (IsSaving() && TryCaptureLogicalPrimitive(EArchiveLogicalPrimitiveKind::Float32, &Value)) return *this;
 		if (IsLoading() && TryLoadLogicalPrimitive(EArchiveLogicalPrimitiveKind::Float32, &Value)) return *this;
 		return SerializeCanonicalFloat<float, uint32>(*this, Value);
 	}
 	auto FArchive::operator<<(double& Value) -> FArchive&
 	{
 		if (!IsCurrentFieldAvailable()) return *this;
-		if (IsSaving() && TryCaptureLogicalPrimitive(EArchiveLogicalPrimitiveKind::Float64, &Value)) return *this;
 		if (IsLoading() && TryLoadLogicalPrimitive(EArchiveLogicalPrimitiveKind::Float64, &Value)) return *this;
 		return SerializeCanonicalFloat<double, uint64>(*this, Value);
 	}
 	auto FArchive::operator<<(FName& Value) -> FArchive&
 	{
 		if (!IsCurrentFieldAvailable()) return *this;
-		if (IsSaving() && TryCaptureLogicalText(EArchiveLogicalTextKind::Name, Value.ToString())) return *this;
 		std::string Text = IsSaving() ? Value.ToString() : std::string();
 		if (IsLoading() && TryLoadLogicalText(EArchiveLogicalTextKind::Name, Text, std::numeric_limits<uint64>::max()))
 		{
@@ -425,7 +418,6 @@ namespace Durin
 	}
 	auto FArchive::operator<<(FGuid& Value) -> FArchive&
 	{
-		if (IsSaving() && TryCaptureLogicalPrimitive(EArchiveLogicalPrimitiveKind::Guid, &Value)) return *this;
 		if (IsLoading() && TryLoadLogicalPrimitive(EArchiveLogicalPrimitiveKind::Guid, &Value)) return *this;
 		return *this << Value.A << Value.B << Value.C << Value.D;
 	}
@@ -551,7 +543,6 @@ namespace Durin
 	auto SerializeBoundedString(FArchive& Ar, std::string& Value, uint64 MaximumBytes) -> void
 	{
 		if (Ar.IsError() || !Ar.IsCurrentFieldAvailable()) return;
-		if (Ar.IsSaving() && Ar.TryCaptureLogicalText(EArchiveLogicalTextKind::String, Value)) return;
 		if (Ar.IsLoading() && Ar.TryLoadLogicalText(EArchiveLogicalTextKind::String, Value, MaximumBytes)) return;
 		uint64 Size = Ar.IsSaving() ? static_cast<uint64>(Value.size()) : 0;
 		Ar << Size;

@@ -1,6 +1,7 @@
 #include "NativePackageNotificationTestSupport.h"
 #include "DObject/Package.h"
 #include "DObject/PackageCapture.h"
+#include "DObject/OverridableManager.h"
 #include "DObject/ObjectKey.h"
 #include "Async/AsyncFileHandle.h"
 #include "Threading/QueuedThreadPool.h"
@@ -173,6 +174,147 @@ TEST_F(FPackagePersistenceTests, DeltaCompleteAndInternalReferencesRoundTripWith
 			EXPECT_TRUE(std::ranges::any_of(Export.Properties, [](const auto& Tag) { return Tag.Value.Signed == 7; }));
 	}
 }
+TEST_F(FPackagePersistenceTests, CompletePreservesOnlyReflectedIntentAndCookIgnoresIt)
+{
+	using namespace ObjectPackage;
+	const FAuthoredOverridePath ValuePath{FAuthoredOverridePathToken::Field(
+		Asset->GetClass()->GetQualifiedName(), FName("Value"))};
+	ASSERT_TRUE(FOverridableManager::OverrideProperty(*Asset, ValuePath, EAuthoredOverrideProvenance::Forced));
+	const auto Intent = FOverridableManager::GetOverriddenProperties(*Asset);
+	auto* Excluded = NewObject<DPersistedObject>(Asset, "Excluded");
+	Options.Capture.ObjectFilter = [Excluded](const DObject* Object) { return Object != Excluded; };
+	for (bool Cooking : {false, true})
+	{
+		Options.Mode = Cooking ? EPackageSaveMode::Delta : EPackageSaveMode::Complete;
+		Options.Capture.bCooking = Cooking;
+		Options.Capture.Target = {"Test", "Development"};
+		FLinkerTables Linker;
+		const auto Result = FSavePackageContext{Options}.Capture(Package, Linker);
+		ASSERT_TRUE(Result) << ToString(Result.error());
+		ASSERT_EQ(Linker.Exports.size(), 1u);
+		const auto& Export = Linker.Exports.front();
+		EXPECT_FALSE(Export.bUseClassDefaults);
+		const auto Value = std::ranges::find(Export.Properties, "Value", &FPropertyTag::FieldName);
+		ASSERT_NE(Value, Export.Properties.end());
+		EXPECT_EQ(Value->Value.Signed, 7);
+		EXPECT_EQ(Value->Provenance, Cooking ? EPropertyProvenance::Explicit : EPropertyProvenance::Forced);
+		EXPECT_EQ(FOverridableManager::GetOverriddenProperties(*Asset), Intent);
+	}
+}
+
+TEST_F(FPackagePersistenceTests, NativeFieldTypesAreLocalToEachExport)
+{
+	using namespace ObjectPackage;
+	auto* Child = NewObject<DPersistedObject>(Asset, "Child");
+	auto SetPayload = [](DPersistedObject* Object, auto Value) {
+		Object->CaptureHook = [Value](FArchive& Ar) mutable {
+			auto Field = EnterArchiveField(Ar, {FName("DPersistedObject"), FName("Data"),
+				FArchiveLogicalTypeDescriptor::Scalar(true, sizeof(Value) * 8)});
+			Ar << Value;
+		};
+	};
+	SetPayload(Asset, int32{7});
+	SetPayload(Child, int64{1} << 40);
+	FLinkerTables Linker;
+	ASSERT_TRUE(FSavePackageContext{Options}.Capture(Package, Linker));
+	ASSERT_EQ(Linker.Exports.size(), 2u);
+	for (const auto& Export : Linker.Exports)
+	{
+		const auto Tag = std::ranges::find(Export.Properties, "Data", &FPropertyTag::FieldName);
+		ASSERT_NE(Tag, Export.Properties.end());
+		const bool IsChild = Export.ObjectName == "Child";
+		EXPECT_EQ(Tag->Type.GetKind(), IsChild ? EValueKind::I64 : EValueKind::I32);
+		EXPECT_EQ(Tag->Value.Signed, IsChild ? int64{1} << 40 : 7);
+	}
+}
+
+TEST_F(FPackagePersistenceTests, RejectsNativeContainerDriftBeforePublishing)
+{
+	using Type = FArchiveLogicalTypeDescriptor;
+	ObjectPackage::FLinkerTables Linker;
+	ASSERT_TRUE(FSavePackageContext{Options}.Capture(Package, Linker));
+	const auto Original = Linker;
+	enum class EDrift { Count, Key, MissingToken };
+	for (auto Drift : {EDrift::Count, EDrift::Key, EDrift::MissingToken})
+	{
+		Asset->CaptureHook = [Drift](FArchive& Ar) {
+			auto* Archive = RequireObjectArchive(Ar);
+			ASSERT_NE(Archive, nullptr);
+			const auto Scalar = Type::Scalar(true, 32, false);
+			auto Field = Archive->EnterField({.DeclaringType = FName("DPersistedObject"), .Name = FName("Pairs"),
+				.LogicalType = Type::Map(Scalar, Scalar)});
+			const bool Writing = Ar.GetPurpose() == EArchivePurpose::AuthoredPackage;
+			uint64 Count = Writing && Drift == EDrift::Count ? 0 : 1;
+			Ar << Count;
+			if (!Count) return;
+			int32 Key = Writing && Drift == EDrift::Key ? 2 : 1;
+			if (!Writing || Drift != EDrift::MissingToken)
+				NotifyArchiveCanonicalMapKey(Ar, 0, std::as_bytes(std::span{&Key, 1}));
+			{
+				auto Scope = EnterArchiveMapKey(Ar, 0);
+				Ar << Key;
+			}
+			auto Scope = EnterArchiveMapValue(Ar, 0);
+			int32 Value = 5;
+			Ar << Value;
+		};
+		for (auto Mode : {EPackageSaveMode::Delta, EPackageSaveMode::Complete})
+		{
+			Options.Mode = Mode;
+			auto Result = FSavePackageContext{Options}.Capture(Package, Linker);
+			ASSERT_FALSE(Result);
+			EXPECT_EQ(Result.error().Reason, EPackageCaptureReason::EmissionMutation);
+			EXPECT_EQ(Linker, Original);
+		}
+	}
+}
+
+TEST_F(FPackagePersistenceTests, CompleteBoundsNestedFieldDepthAndPath)
+{
+	Options.Mode = EPackageSaveMode::Complete;
+	for (bool LongPath : {false, true})
+	{
+		Asset->CaptureHook = [LongPath](FArchive& Ar) {
+			const FName Owner("NativeData");
+			const FName Name(LongPath ? std::string(64, 'A') : std::string("Next"));
+			auto Nest = [&](auto& Self, uint32 Depth) -> void {
+				auto Field = EnterArchiveField(Ar, {Owner, Name, FArchiveLogicalTypeDescriptor::Struct(Owner, 1)});
+				if (!Ar.IsError() && Depth < ArchiveMaxDepth) Self(Self, Depth + 1);
+			};
+			Nest(Nest, 0);
+		};
+		ObjectPackage::FLinkerTables Linker;
+		const auto Result = FSavePackageContext{Options}.Capture(Package, Linker);
+		ASSERT_FALSE(Result);
+		EXPECT_EQ(Result.error().ArchiveCode, EArchiveFailureCode::LimitExceeded);
+		EXPECT_EQ(Result.error().Expected, LongPath ? ArchiveMaxPathLength : ArchiveMaxDepth);
+		EXPECT_TRUE(Linker.Exports.empty());
+	}
+}
+
+TEST_F(FPackagePersistenceTests, CompleteRejectsMissingElementsAndOversizedContainers)
+{
+	using Type = FArchiveLogicalTypeDescriptor;
+	Options.Mode = EPackageSaveMode::Complete;
+	for (uint64 Count : {uint64(1), ArchiveMaxFields + 1})
+	{
+		Asset->CaptureHook = [Count](FArchive& Ar) {
+			auto* Archive = RequireObjectArchive(Ar);
+			ASSERT_NE(Archive, nullptr);
+			auto Field = Archive->EnterField({.DeclaringType = FName("DPersistedObject"), .Name = FName("Values"),
+				.LogicalType = Type::Array(Type::Scalar(true, 32, false))});
+			uint64 Size = Count;
+			Ar << Size;
+		};
+		ObjectPackage::FLinkerTables Linker;
+		const auto Result = FSavePackageContext{Options}.Capture(Package, Linker);
+		ASSERT_FALSE(Result);
+		EXPECT_EQ(Result.error().ArchiveCode, Count > ArchiveMaxFields
+			? EArchiveFailureCode::LimitExceeded : EArchiveFailureCode::MalformedSerializer);
+		EXPECT_TRUE(Linker.Exports.empty());
+	}
+}
+
 TEST_F(FPackagePersistenceTests, AuthoredDependencyEventsPersistBuildEdgesSeparately)
 {
 	FPackagePath BuildInput;
@@ -970,6 +1112,26 @@ TEST_F(FPackagePersistenceTests, CaptureRejectionTaskRetainsArchiveContext)
 		return Entry.Key == "object" && Entry.Value == Asset->GetObjectPath();
 	}));
 	EXPECT_EQ(Admission.State, EPackageWriteState::NotCommitted);
+}
+
+TEST_F(FPackagePersistenceTests, DeltaEmitsConditionalNativeFieldAbsentFromClassDefault)
+{
+	using namespace ObjectPackage;
+	Asset->CaptureHook = [](FArchive& Ar) {
+		auto Field = EnterArchiveField(Ar, {FName("DPersistedObject"), FName("Optional"),
+			FArchiveLogicalTypeDescriptor::Scalar(true, 32)});
+		int32 Value = 42;
+		Ar << Value;
+	};
+	FLinkerTables Linker;
+	ASSERT_TRUE(FSavePackageContext{Options}.Capture(Package, Linker));
+	ASSERT_EQ(Linker.Exports.size(), 1u);
+	const auto& Export = Linker.Exports.front();
+	EXPECT_TRUE(Export.bUseClassDefaults);
+	ASSERT_EQ(Export.Properties.size(), 1u);
+	EXPECT_EQ(Export.Properties.front().FieldName, "Optional");
+	EXPECT_EQ(Export.Properties.front().Value.Signed, 42);
+	EXPECT_EQ(Export.Properties.front().Provenance, EPropertyProvenance::Explicit);
 }
 
 TEST_F(FPackagePersistenceTests, FilteredCaptureMatchesReorderedNativeFieldsByDeclaringTypeAndName)

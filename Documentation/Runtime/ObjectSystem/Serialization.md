@@ -1,10 +1,10 @@
 # Serialization
 
-Summary: Define canonical byte archives, object-aware logical serialization, duplication, default-relative planning, and authored override intent.
+Summary: Define canonical byte archives, object-aware logical serialization, duplication, default-relative tagged exports, and authored override intent.
 
 Modules: Core, CoreDObject
 
-Last reviewed: 2026-12-21
+Last reviewed: 2026-12-27
 
 ## Archive And Object Serialization
 
@@ -137,10 +137,11 @@ requests through the object's temporary loader/export binding; see
 [object preload](../Assets/Packages/ObjectLoading.md#object-preload) for ownership,
 routing, cycle semantics and publication boundaries.
 
-Structured loading uses Core Archive logical primitive and text read hooks,
-symmetrical with logical capture. Byte archives keep canonical byte decoding;
-a structured reader handles a value or reports a failure without falling back
-to a byte representation. Bounded text reads carry their allocation limit through
+Core writes primitive and text values through canonical byte serialization.
+The package archive interprets these bytes using the active field descriptor.
+Structured readers can consume typed values through `TryLoadLogicalPrimitive`
+and `TryLoadLogicalText`. A handled read reports malformed data directly.
+Byte archives decode canonical bytes. Bounded text reads carry their allocation limit through
 the logical hook. Object, field and container dispatch remains in `FObjectArchive`.
 
 CoreDObject also owns the format-neutral construct-free package-linker
@@ -155,8 +156,10 @@ validating table indices and Outer topology.
 type tags, sortable signed and unsigned integers, zero-normalized IEEE floating
 values, strings, names, GUIDs, enum storage, and Struct field framing. Both the
 live reflected-property entry and construct-free decoded values use this
-writer. Token construction is transactional: an unsupported type or invalid
-shape leaves the caller's prior output unchanged. The live reflected APIs return
+writer. Property comparison and canonical archive traversal collect borrowed
+entries in one pass. Each traversal owns one contiguous token buffer. Entries
+store offsets and lengths while the buffer grows, then sort by unsigned byte
+order. A failed token build leaves the caller's prior output unchanged. The live reflected APIs return
 `std::expected<void, FReflectedMapKeyError>`, with typed failure reasons, owned property identities,
 array bounds, and an outer-to-inner property/index route. The detached package
 API returns `std::expected<void, FCanonicalMapKeyError>`. Neither API accepts diagnostic string
@@ -224,8 +227,8 @@ mutate persistent state.
 `DObject::Serialize` remains the ordinary authored/object-state entry.
 `DObject::SerializeCooked` is the materially different target projection entry;
 its default delegates to `Serialize` for compatibility. A cooked package
-Archive selects `SerializeCooked` during discovery, NoDelta logical planning,
-payload capture, and cooked load, and supplies persistent/Cook/editor-filter and
+Archive selects `SerializeCooked` during package harvest, export writing
+and cooked load, and supplies persistent/Cook/editor-filter and
 explicit target facts in every pass. Overrides call the appropriate base entry
 once, serialize a detached or stack-local PlatformData projection, and do not
 mutate the live graph, package dirty state, build state, diagnostics, or
@@ -293,44 +296,41 @@ wrapper is required.
 Map writers that advertise canonical ordering use stable logical key tokens, so
 supported Maps do not depend on bucket or insertion history.
 
-### Default-Relative Logical Planning
+### Default-relative tagged properties
 
-`BuildDefaultDeltaPlan(...)` accepts a span of unique instances in depth-first
-pre-order and returns one plan per input in that order. The caller owns object
-selection. Dynamic subtrees use their own class defaults and resume the parent
-default graph on return. The planner consumes the same Archive field and logical-type
-descriptors as ordinary serialization and produces no package bytes. Discovery
-and value capture use the same serialization entry. Discovery records a flat
-manifest of field descriptors, container extents and canonical Map key tokens.
-Scalar array elements need no individual entries. Only value capture builds
-and sorts the logical tree. Matching by parent and field identity permits
-different named-field order across passes while requiring identical types,
-container shapes and canonical keys before planning.
-Reflected and native named fields enter one canonical order by declaring type
-and field name, using their full display spelling including numeric suffixes.
-Both planning modes consume that order directly. Logical values live in
-capture-local vectors. Closing a container validates its element count before
-another sibling can relocate it. The ordering pass also records required fields
-and hard references for each subtree. Comparisons can be reused only against
-the same default value.
+`FSavePackageContext::Capture` prepares class defaults for selected relative
+exports. `FPackageDefaults` follows Outer pre-order and keeps a stack of
+`FDefaultObjectGraphMap` instances. Each dynamic root starts a correspondence.
+A sibling resumes its enclosing graph. Object and weak references can therefore
+match their paired template objects even when the pointers differ.
 
-The published plan holds field keys, emission decisions, provenance and Struct
-baselines. The package archive owns the serialized payload. Atomic containers
-need no element plans. For Maps with structured values, plan slots correspond
-to values in canonical key order. Keys are always complete. Object and nested
-Struct capture preserve serializer order. Linker construction matches the next
-planned field directly and uses binary search after a filter or order change.
+`SerializeReflectedFields` asks the package archive to resolve each property
+before opening a field. Save filters and substitutions take precedence.
+The archive reads the object's immutable override set and compares eligible
+values directly against the current default container. Whole fixed arrays
+share one omission decision. Persistent identity uses the property comparison
+implementation with exact name spelling, serialized soft paths, bitwise
+numeric identity and canonical Map key tokens. Editor identity keeps its own
+name and lookup semantics.
+
+Ordinary Structs pass the corresponding default address to their children.
+An empty parent patch is discarded unless required. A registered `Identical`
+operation controls omission of its Struct. Required or overridden descendants
+keep the enclosing patch even when identity would otherwise suppress it.
+Native named fields have no reflected default container and remain complete.
+The writer reads defaults in place and writes selected values directly to
+the detached linker.
 
 A reflected Blob is one atomic logical `Bytes` node regardless of byte count.
 Equality is size plus exact byte equality and a changed or forced Blob emits as
-one complete field. It has no indexed authored-override paths. Planner
-field-count limits therefore count the field once; Archive, package-size, and
+one complete field. It has no indexed authored-override paths. Archive
+field-count limits count the field once. Package-size and
 allocation byte limits remain independent and authoritative.
 
 A reflected authored-bulk value is a distinct atomic logical `BulkData` node.
-Planning compares logical size and verified content identity, never domain
+Property identity compares logical size and verified content identity, never domain
 schema, physical placement, or authority state. Multi-megabyte values still
-contribute one field decision in enabled and no-delta plans.
+contribute one Delta decision. Complete exports copy the payload directly.
 
 DAST v18 does not introduce a second logical Archive dialect. Engine captures
 the ordinary object-aware Archive graph into detached `FLinkerTables`, and
@@ -348,13 +348,13 @@ own semantic object/value serialization, purposes, defaults, and reflected
 field traversal; physical-container helpers are not public and do not admit
 native structure layouts.
 
-In `EDefaultDeltaMode::Enabled`, fields compare with the paired class default
+In `EPackageSaveMode::Delta`, fields compare with the paired class default
 object, including the corresponding default subobject. Ordinary Structs pass
 the paired default field down recursively. Arrays, fixed arrays, and Maps
 replace their membership and ordering. Their reflected Struct elements compare
 with the authoritative registered type default, never with a class-default
 container element by index or key. Map keys retain complete canonical encoding.
-Type-default captures are shared within planning and discarded afterwards.
+The active element borrows its registered default during serialization.
 Forced replacements also emit complete descendant values.
 Dynamic owned roots establish their own class-default correspondence.
 `AlwaysSerialize` reflected fields bypass default omission and emit a complete
@@ -384,32 +384,58 @@ through a chain of parent baselines. The detached v18 reader has no declaration
 for an absent field.
 
 Authored loading copies reflected defaults for delta exports from the paired
-CDO/default subobject with references remapped to loaded skeletons, then applies
-saved fields. Native object fields are emitted completely because they lack a
-reflected default-copy contract. Failure discards the unpublished graph. Cooked packages keep
+CDO/default subobject before applying saved fields. Both hard and weak references
+to paired templates are remapped to loaded skeletons. A template weak reference
+without an exported instance is cleared. An unmapped hard template reference
+fails initialization. Native object fields are emitted completely because they lack a
+reflected default-copy contract. An instance can emit a native field absent
+from its CDO. Discovery and emission must still agree for each object.
+Only reflected properties can carry authored replacement intent. Failure discards the unpublished graph. Cooked packages keep
 complete values and do not require CDO initialization. This initialization
 copies values only, never authored override state or PostLoad notifications.
 A Struct with derived caches must invalidate them in PostDeserialize when
 reflected fields change; FTextureSource detaches its decoded mip cache there.
 Ordinary saving selects v18 delta mode; explicit complete exports skip default
 initialization. Missing constructor-created default children reject delta saving.
-Planning is transactional: missing defaults, unavailable identity, graph or
-Archive failure, manifest drift, duplicate fields, and depth/count/path bounds
-clear the output and return a typed diagnostic.
+Missing defaults, unsupported identity, graph or archive failures, schema
+drift, duplicate fields and limit violations return a typed diagnostic.
+Capture preserves any previously published linker on failure.
 
-`EDefaultDeltaMode::NoDelta` does not read class or Struct defaults. It walks the
-complete live Outer-owned graph and emits every supported non-`Transient`
-logical field and child. Ordinary fields retain Explicit provenance; only
-opt-in replacement boundaries carry Forced provenance. It is not a raw-memory fallback:
-unstable descriptors, incomplete/custom reflected Structs, unsupported logical
-values, malformed serializers, or limit violations still fail before output.
+### Package harvest and export writing
+
+`FSavePackageContext::Capture` selects Delta only for authored saves without
+per-save substitutions or omissions. `EPackageSaveMode::Complete`, cooking and
+nonempty save overrides bypass default pairing and comparison.
+`HarvestPackage` freezes the selected objects, internal edges, hard imports,
+versions, bulk descriptors and field schema. Cook repeats harvest after pruning
+unreachable exports. Schema evidence records named fields with parent scope,
+container counts and canonical Map tokens. Scalar array elements have no
+individual harvest records. A save shares one declaration and lazily interned
+linker type across occurrences of the same reflected property. Native fields
+retain per-occurrence descriptors because the live serializer defines their
+schema. Each Map token records the key scope and an end offset in the shared
+byte buffer. The writer verifies container counts before reserving output
+storage and checks key ordinals and bytes before writing entries.
+Harvest propagates required, reference and bulk
+flags to enclosing fields. Identical reflected values can advance past their
+schema without serializing again. Omitted fields containing hard or weak
+references or bulk still verify dependency and storage evidence without
+writing payloads.
+
+`WriteExports` builds canonical indices before invoking the same live serializer.
+Each field writes straight into the detached linker. The archive checks scope
+order, descriptors, positional elements, Map tokens, references and bulk
+metadata against harvest. Malformed shapes, unsupported reflected custom
+Structs, limit violations and drift fail before publication. Complete Struct
+values have a Complete baseline. Only existing reflected replacement boundaries
+carry Forced provenance in authored packages. Cook ignores authored intent.
 
 ### Authored Override Intent
 
 The immutable `FOverriddenPropertySet`, `FOverridableManager` facade, durable
 replacement semantics and restricted load restoration are defined in
 [Authored Property Overrides](PropertyOverrides.md). Ordinary Explicit values,
-Forced complete-field intent and NoDelta emission remain distinct.
+Forced complete-field intent and Complete emission remain distinct.
 
 ### Struct Serialization and PostDeserialize
 

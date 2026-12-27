@@ -148,7 +148,7 @@ namespace
 				{.DeclaringType = "Example::Pair", .FieldName = "Text",
 					.Type = FPropertyTypeName::TryIntern(EValueKind::String), .Value = {.Text = "value"}}}});
 		Add("Fixed", FPropertyTypeName::TryIntern(EValueKind::FixedArray, {}, 2, std::array{FPropertyTypeName::TryIntern(EValueKind::U16)}),
-			{.Elements = {{.Unsigned = 1}, {.Unsigned = 2}}});
+			{.Bytes = Bytes({1, 0, 2, 0})});
 		Add("Array", FPropertyTypeName::TryIntern(EValueKind::Array, {}, 0, std::array{FPropertyTypeName::TryIntern(EValueKind::String)}),
 			{.Elements = {{.Text = "x"}, {.Text = "y"}}});
 		Add("Map", FPropertyTypeName::TryIntern(EValueKind::Map, {}, 0, std::array{FPropertyTypeName::TryIntern(EValueKind::String), FPropertyTypeName::TryIntern(EValueKind::I64)}),
@@ -407,6 +407,54 @@ TEST(FPackageWriterContractTests, EquivalentDiscoveryOrdersProduceIdenticalBytes
 	ASSERT_TRUE(Package::WritePackage(Shuffled, MainB, BulkB));
 	EXPECT_EQ(MainA, MainB);
 	EXPECT_EQ(BulkA, BulkB);
+}
+
+TEST(FPackageWriterContractTests, NumericContainersUseDeclaredWidthsAndCanonicalMapOrder)
+{
+	auto Fixture = MakeFixture();
+	auto& Field = Fixture.Exports.front().Properties.back();
+	const auto I16 = FPropertyTypeName::TryIntern(EValueKind::I16);
+	const auto Enum = FPropertyTypeName::TryIntern(EValueKind::Enum, "Example::Signed", uint64(EValueKind::I8));
+	Field.Type = FPropertyTypeName::TryIntern(EValueKind::Map, {}, 0, std::array{I16, Enum});
+	Field.Value = {.Bytes = Bytes({1, 0, 0xff, 0, 0x80, 0x7f})};
+	Durin::FByteBuffer Main, Bulk;
+	ASSERT_TRUE(Package::WritePackage(Fixture, Main, Bulk));
+	Package::FLinkerTables Loaded;
+	ASSERT_TRUE(Package::ReadPackage(Main, Bulk, Fixture.Metadata.PackagePath, Loaded));
+	const auto& Sorted = Loaded.Exports.front().Properties.back().Value;
+	EXPECT_TRUE(Sorted.Elements.empty());
+	EXPECT_EQ(Sorted.Bytes, Bytes({0, 0x80, 0x7f, 1, 0, 0xff}));
+
+	const auto Array = FPropertyTypeName::TryIntern(EValueKind::Array, {}, 0,
+		std::array{FPropertyTypeName::TryIntern(EValueKind::F32)});
+	Field.Type = FPropertyTypeName::TryIntern(EValueKind::Array, {}, 0, std::array{Array});
+	Field.Value = {.Elements = {{}, {.Bytes = Bytes({0, 0, 0, 0x80, 1, 0, 0xc0, 0x7f})}}};
+	ASSERT_TRUE(Package::WritePackage(Fixture, Main, Bulk));
+	ASSERT_TRUE(Package::ReadPackage(Main, Bulk, Fixture.Metadata.PackagePath, Loaded));
+	const auto& Nested = Loaded.Exports.front().Properties.back().Value.Elements;
+	ASSERT_EQ(Nested.size(), 2u);
+	EXPECT_TRUE(Nested[0].Bytes.empty());
+	EXPECT_EQ(Nested[1].Bytes, Bytes({0, 0, 0, 0x80, 0, 0, 0xc0, 0x7f}));
+}
+
+TEST(FPackageWriterContractTests, InvalidNumericContainerStorageFailsAtomically)
+{
+	auto Fixture = MakeFixture();
+	auto& Field = Fixture.Exports.front().Properties.back();
+	Durin::FByteBuffer Main = Bytes({7}), Bulk = Bytes({8});
+	auto Reject = [&](EValueKind Kind, Package::FSerializedValue Value) {
+		Field.Type = FPropertyTypeName::TryIntern(EValueKind::Array, {}, 0, std::array{FPropertyTypeName::TryIntern(Kind)});
+		Field.Value = std::move(Value);
+		auto Result = Package::WritePackage(Fixture, Main, Bulk);
+		EXPECT_FALSE(Result);
+		EXPECT_EQ(Result.Reason, Package::EPackageWriterReason::ContainerShape);
+		EXPECT_EQ(Main, Bytes({7}));
+		EXPECT_EQ(Bulk, Bytes({8}));
+	};
+	Reject(EValueKind::I32, {.Bytes = Bytes({1, 0, 0})});
+	Reject(EValueKind::Bool, {.Bytes = Bytes({2})});
+	Reject(EValueKind::U8, {.Elements = {{.Unsigned = 1}}});
+	Reject(EValueKind::String, {.Bytes = Bytes({0})});
 }
 
 TEST(FPackageWriterContractTests, FailuresAreTypedAndAtomic)
@@ -881,7 +929,7 @@ TEST(FPackageWriterContractTests, WriterFailuresPreserveContextAndOutputs)
 	Fixture = MakeFixture();
 	auto& Labels = Fixture.Exports.front().Properties.back();
 	Labels.Type = FPropertyTypeName::TryIntern(EValueKind::Map, {}, 0,
-		std::array{FPropertyTypeName::TryIntern(EValueKind::I8), Labels.Type.GetParameter(1)});
+		std::array{FPropertyTypeName::TryIntern(EValueKind::I8), FPropertyTypeName::TryIntern(EValueKind::String)});
 	Labels.Value.Elements[0].Signed = 128;
 	const auto Key = Package::WritePackage(Fixture, Main, Bulk);
 	ASSERT_FALSE(Key);

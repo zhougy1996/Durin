@@ -1,6 +1,7 @@
 #include "DObject/DurinPropertyTypes.h"
 
 #include "DObject/Class.h"
+#include "PropertyIdentityPrivate.h"
 #include "DObject/CanonicalMapKey.h"
 #include "DObject/DefaultObjectGraph.h"
 #include "DObject/Object.h"
@@ -263,6 +264,7 @@ namespace Durin
 			FPropertyIdentityDiagnostic* Diagnostic = nullptr;
 			const FDefaultObjectGraphMap* DefaultGraph = nullptr;
 			std::vector<const DStruct*> ActiveStructs;
+			bool bPersistent = false;
 		};
 
 		auto SetIdentityDiagnostic(
@@ -319,35 +321,6 @@ namespace Durin
 			return Result;
 		}
 
-		struct FIdentityMapEntry
-		{
-			const void* Key = nullptr;
-			const void* Value = nullptr;
-			FByteBuffer KeyToken;
-		};
-
-		struct FIdentityMapCollectContext
-		{
-			const FProperty* KeyProperty = nullptr;
-			std::vector<FIdentityMapEntry>* Entries = nullptr;
-			FReflectedMapKeyError Error;
-			bool bSucceeded = true;
-		};
-
-		auto CollectIdentityMapEntry(void* RawContext, const void* Key, const void* Value) -> bool
-		{
-			auto& Context = *static_cast<FIdentityMapCollectContext*>(RawContext);
-			FIdentityMapEntry Entry{Key, Value, {}};
-			if (const auto Result = BuildCanonicalMapKeyToken(Context.KeyProperty, Key, 0, Entry.KeyToken); !Result)
-			{
-				Context.Error = Result.error();
-				Context.bSucceeded = false;
-				return false;
-			}
-			Context.Entries->push_back(std::move(Entry));
-			return true;
-		}
-
 		auto CompareStructValuesImpl(
 			const DStruct* Struct,
 			const void* LeftValue,
@@ -400,8 +373,9 @@ namespace Durin
 			case DurinCodeGen::EPropertyGenFlags::Name:
 				{
 					const auto* NameProperty = static_cast<const FNameProperty*>(Property);
-					return *NameProperty->GetNameValuePtr(LeftContainer, LeftArrayIndex)
-						   == *NameProperty->GetNameValuePtr(RightContainer, RightArrayIndex)
+					const auto& Left = *NameProperty->GetNameValuePtr(LeftContainer, LeftArrayIndex);
+					const auto& Right = *NameProperty->GetNameValuePtr(RightContainer, RightArrayIndex);
+					return (Context.bPersistent ? Left.Equals(Right, ENameCase::CaseSensitive) : Left == Right)
 						? Identical : SetIdentityDiagnostic(Context, Path, Kind, ValueMismatch, Different);
 				}
 			case DurinCodeGen::EPropertyGenFlags::Guid:
@@ -445,7 +419,9 @@ namespace Durin
 					const FSoftObjectPtr* Left = SoftProperty->GetSoftObjectPtr(LeftContainer, LeftArrayIndex);
 					const FSoftObjectPtr* Right = SoftProperty->GetSoftObjectPtr(RightContainer, RightArrayIndex);
 					if (!Left || !Right) return SetIdentityDiagnostic(Context, Path, Kind, InvalidInput, Unsupported);
-					return *Left == *Right ? Identical : SetIdentityDiagnostic(Context, Path, Kind, ValueMismatch, Different);
+					const bool Equal = Context.bPersistent
+						? Left->ToSoftObjectPath().ToString() == Right->ToSoftObjectPath().ToString() : *Left == *Right;
+					return Equal ? Identical : SetIdentityDiagnostic(Context, Path, Kind, ValueMismatch, Different);
 				}
 			case DurinCodeGen::EPropertyGenFlags::WeakObject:
 				{
@@ -487,9 +463,10 @@ namespace Durin
 							|| ArrayProperty->GetElement(RightContainer, Index, &RightElement, RightArrayIndex) != EContainerOpResult::Success)
 							return SetIdentityDiagnostic(Context, Path, Kind, ContainerOperationFailed, Unsupported);
 						std::string ChildPath;
-						if (!AppendIdentityPath(Context, Path, std::format("[{}]", Index), Inner->GetKind(), ChildPath)) return Unsupported;
+						if (!Context.bPersistent && !AppendIdentityPath(Context, Path, std::format("[{}]", Index),
+							Inner->GetKind(), ChildPath)) return Unsupported;
 						const auto Result = ComparePropertyValuesImpl(
-							Inner, LeftElement, 0, RightElement, 0, Depth + 1, ChildPath, Context
+							Inner, LeftElement, 0, RightElement, 0, Depth + 1, Context.bPersistent ? Path : ChildPath, Context
 						);
 						if (Result != Identical) return Result;
 					}
@@ -502,7 +479,8 @@ namespace Durin
 					FProperty* ValueProperty = MapProperty->GetValueProp();
 					if (!KeyProperty || !ValueProperty)
 						return SetIdentityDiagnostic(Context, Path, Kind, MissingMapDescriptor, Unsupported);
-					if (!MapProperty->HasMapOps() || !MapProperty->HasCapability(EMapOpsFlags::Lookup | EMapOpsFlags::ConstTraversal))
+					if (!MapProperty->HasMapOps() || !MapProperty->HasCapability(EMapOpsFlags::ConstTraversal)
+						|| (!Context.bPersistent && !MapProperty->HasCapability(EMapOpsFlags::Lookup)))
 						return SetIdentityDiagnostic(Context, Path, Kind, MissingMapOperations, Unsupported);
 					uint64 LeftNum = 0;
 					uint64 RightNum = 0;
@@ -512,16 +490,30 @@ namespace Durin
 					if (LeftNum != RightNum)
 						return SetIdentityDiagnostic(Context, Path, Kind, ContainerLengthMismatch, Different);
 
-					std::vector<FIdentityMapEntry> Entries;
-					Entries.reserve(static_cast<size_t>(LeftNum));
-					FIdentityMapCollectContext Collect{KeyProperty, &Entries};
-					if (MapProperty->VisitEntries(LeftContainer, &CollectIdentityMapEntry, &Collect, LeftArrayIndex)
-							!= EContainerOpResult::Success || !Collect.bSucceeded)
+					Private::FCanonicalMapEntries Live;
+					if (!Live.Collect(*MapProperty, LeftContainer, LeftArrayIndex, LeftNum))
 						return SetIdentityDiagnostic(Context, Path, Kind, MissingMapOperations, Unsupported);
-					std::ranges::sort(Entries, {}, &FIdentityMapEntry::KeyToken);
-					for (const FIdentityMapEntry& Entry : Entries)
+					if (Context.bPersistent)
 					{
-						const std::string Segment = HexToken(Entry.KeyToken);
+						// Native lookup may equate keys whose persisted tokens differ.
+						Private::FCanonicalMapEntries Defaults;
+						if (!Defaults.Collect(*MapProperty, RightContainer, RightArrayIndex, RightNum))
+							return SetIdentityDiagnostic(Context, Path, Kind, MissingMapOperations, Unsupported);
+						for (size_t Index = 0; Index < Live.Entries.size(); ++Index)
+						{
+							const auto& Left = Live.Entries[Index];
+							const auto& Right = Defaults.Entries[Index];
+							if (!std::ranges::equal(Live.Token(Left), Defaults.Token(Right)))
+								return SetIdentityDiagnostic(Context, Path, Kind, MapKeyMissing, Different);
+							const auto Result = ComparePropertyValuesImpl(ValueProperty, Left.Value, 0,
+								Right.Value, 0, Depth + 1, Path, Context);
+							if (Result != Identical) return Result;
+						}
+						return Identical;
+					}
+					for (const auto& Entry : Live.Entries)
+					{
+						const std::string Segment = HexToken(Live.Token(Entry));
 						std::string ChildPath;
 						if (!AppendIdentityPath(Context, Path, Segment, ValueProperty->GetKind(), ChildPath)) return Unsupported;
 						const void* RightValue = nullptr;
@@ -570,7 +562,8 @@ namespace Durin
 			Context.ActiveStructs.push_back(Struct);
 			EPropertyIdentityResult Result = Identical;
 			Struct->ForEachProperty([&](FProperty* Field) {
-				if (Result != Identical || !Field || Field->HasAnyPropertyFlags(EPropertyFlags::Transient)) return;
+				if (Result != Identical || !Field || Field->HasAnyPropertyFlags(EPropertyFlags::Transient)
+					|| (Context.bPersistent && Field->IsDeprecated())) return;
 				for (uint32 Index = 0; Index < Field->GetArrayDim(); ++Index)
 				{
 					const std::string Segment = std::format(
@@ -1111,6 +1104,21 @@ namespace Durin
 		return ComparePropertyValuesImpl(
 			Property, LeftContainer, LeftArrayIndex, RightContainer, RightArrayIndex, 0, Path, Context
 		);
+	}
+
+	// A tag covers the entire fixed array. Keep persisted spelling separate
+	// from editor identity while sharing scalar, container and graph semantics.
+	auto Private::ComparePersistentProperty(const FProperty& Property, const void* Live, const void* Defaults,
+		const FDefaultObjectGraphMap& Graph, FPropertyIdentityDiagnostic& Diagnostic) -> EPropertyIdentityResult
+	{
+		FPropertyIdentityContext Context{.Diagnostic = &Diagnostic, .DefaultGraph = &Graph, .bPersistent = true};
+		const auto Name = Property.NamePrivate.ToString();
+		for (uint32 Index = 0; Index < Property.GetArrayDim(); ++Index)
+		{
+			const auto Result = ComparePropertyValuesImpl(&Property, Live, Index, Defaults, Index, 0, Name, Context);
+			if (Result != EPropertyIdentityResult::Identical) return Result;
+		}
+		return EPropertyIdentityResult::Identical;
 	}
 
 	auto ComparePropertyValuesWithDefaultGraph(
@@ -1966,6 +1974,37 @@ namespace Durin
 			}
 		}
 	} // namespace
+
+	auto Private::FCanonicalMapEntries::Collect(const FMapProperty& Map, const void* Container,
+		uint32 ArrayIndex, uint64 Count) -> bool
+	{
+		struct FVisit
+		{
+			FCanonicalMapEntries& Out;
+			const FProperty* KeyProperty;
+			ObjectPackage::FCanonicalMapKeyWriter Writer;
+		} Visit{*this, Map.GetKeyProp()};
+		Entries.reserve(Count);
+		auto Append = [](void* Context, const void* Key, const void* Value) {
+			auto& State = *static_cast<FVisit*>(Context);
+			const size_t Offset = State.Writer.GetBytes().size();
+			if (auto Result = AppendCanonicalProperty(State.KeyProperty, Key, 0, State.Writer); !Result)
+			{
+				State.Out.Error = std::move(Result.error());
+				return false;
+			}
+			State.Out.Entries.push_back({Key, Value, Offset, State.Writer.GetBytes().size() - Offset});
+			return true;
+		};
+		if (Map.VisitEntries(Container, Append, &Visit, ArrayIndex) != EContainerOpResult::Success
+			|| Error || Entries.size() != Count) return false;
+		Tokens = Visit.Writer.TakeBytes();
+		std::ranges::sort(Entries, [&](const FEntry& A, const FEntry& B) {
+			const int Prefix = std::memcmp(Tokens.data() + A.Offset, Tokens.data() + B.Offset, std::min(A.Size, B.Size));
+			return Prefix ? Prefix < 0 : A.Size < B.Size;
+		});
+		return true;
+	}
 
 	auto BuildCanonicalMapKeyToken(
 		const FProperty* Property,

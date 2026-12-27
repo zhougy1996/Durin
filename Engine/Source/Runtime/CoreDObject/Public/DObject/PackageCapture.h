@@ -5,7 +5,9 @@
 #include "CoreDObjectAPI.h"
 #include "DObject/PackageFormat.h"
 #include "DObject/ObjectKey.h"
-#include "DObject/DefaultDeltaPlan.h"
+#include "DObject/Archive.h"
+#include "DObject/DefaultObjectGraph.h"
+#include "DObject/Property.h"
 #include "DObject/PackageSaveOverrides.h"
 
 namespace Durin
@@ -29,11 +31,8 @@ namespace Durin
 		ValueOutsideField,
 		ValueManifest = 14,
 		ObjectTopology,
-		DeltaGraph,
-		DeltaObject,
 		OuterTopology,
 		AssetIdentity,
-		MissingDeltaField,
 		PackageType,
 		MissingAssets,
 		CookTarget,
@@ -48,7 +47,9 @@ namespace Durin
 		InvalidFieldType,
 		ReplacementValue,
 		ArchiveFailure,
-		DefaultDelta,
+		DefaultObjectGraphFailure,
+		MissingStructDefault,
+		UnsupportedIdentity,
 	};
 	struct FPackageCaptureError
 	{
@@ -63,7 +64,8 @@ namespace Durin
 		std::optional<EArchiveFailureCode> ArchiveCode;
 		std::string Message;
 		std::variant<std::monostate, FObjectPathError, FPropertyValueError,
-			FPropertySnapshotError, FObjectValidationError, FReflectedMapKeyError, FDefaultDeltaDiagnostic> Cause;
+			FPropertySnapshotError, FObjectValidationError, FReflectedMapKeyError,
+			FDefaultObjectGraphDiagnostic, FPropertyIdentityDiagnostic> Cause;
 	};
 	COREDOBJECT_API auto ToString(const FPackageCaptureError& Error) -> std::string;
 	COREDOBJECT_API auto ToError(const FPackageCaptureError& Error) -> UnifiedError::FError;
@@ -98,9 +100,4 @@ namespace Durin
 		uint64 Revision = 0;
 		uint64 ReachabilityEpoch = 0;
 	};
-
-	// GameThread capture. Does not validate catalog dependencies or publish assets.
-	COREDOBJECT_API auto CapturePackageLinker(DPackage* Package, EDefaultDeltaMode DeltaMode,
-		const FPackageCaptureOptions& Options, ObjectPackage::FLinkerTables& OutLinker,
-		FPackageExportSnapshot* OutExports = nullptr) -> std::expected<void, FPackageCaptureError>;
 }

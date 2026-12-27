@@ -38,7 +38,9 @@ namespace Durin
 		TransactionalCommit = 1 << 9,
 		CopyConstruct = 1 << 10,
 		CopyAssign = 1 << 11,
-		MoveElement = 1 << 12
+		MoveElement = 1 << 12,
+		// With RandomAccess, element zero starts a dense range in reflected element order.
+		Contiguous = 1 << 13
 	};
 	ENUM_CLASS_FLAGS(EArrayOpsFlags)
 
@@ -494,7 +496,7 @@ namespace Durin
 			{
 				FArrayOps Result;
 				Result.Flags = EArrayOpsFlags::Count | EArrayOpsFlags::ConstTraversal | EArrayOpsFlags::MutableTraversal
-					| EArrayOpsFlags::RandomAccess | EArrayOpsFlags::Clear | EArrayOpsFlags::Shrink
+					| EArrayOpsFlags::RandomAccess | EArrayOpsFlags::Contiguous | EArrayOpsFlags::Clear | EArrayOpsFlags::Shrink
 					| EArrayOpsFlags::DetachedStorage;
 				if constexpr (std::is_move_constructible_v<T> || std::is_copy_constructible_v<T>) Result.Flags |= EArrayOpsFlags::Reserve;
 				if constexpr (std::is_default_constructible_v<T>

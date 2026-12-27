@@ -70,7 +70,7 @@ namespace Durin::AssetPrivate
 				for (const auto& Tag : Value.Properties)
 				{
 					const auto Route = LinkerSchema::ResolveTag(Tag).Route;
-					if (Route == EPropertyLoadRoute::Removed || Route == EPropertyLoadRoute::Deprecated) continue;
+					if (Route != EPropertyLoadRoute::Current) continue;
 					Path.push_back(FAuthoredOverridePathToken::Field(FName(Tag.DeclaringType), FName(Tag.FieldName)));
 					if (Tag.Provenance == ObjectPackage::EPropertyProvenance::Forced)
 						Entries.push_back({Path, EAuthoredOverrideProvenance::Forced});
@@ -615,7 +615,9 @@ namespace Durin::AssetPrivate
 						.DeprecatedPropertyName = Binding.Property->NamePrivate.ToString()});
 					continue;
 				}
-				if (bFastRestoration) continue;
+				// Native tags carry complete values, even when older writers
+				// marked them Forced. Only reflected bindings own override state.
+				if (bFastRestoration || Binding.Route != EPropertyLoadRoute::Current) continue;
 				if (Property.Provenance != ObjectPackage::EPropertyProvenance::Forced
 					&& !HasNestedReplacement(Property.Value)) continue;
 				FAuthoredOverridePath Path{FAuthoredOverridePathToken::Field(
@@ -629,17 +631,21 @@ namespace Durin::AssetPrivate
 			FScopedObjectLoadPhase ApplyLedgerTiming(PackagePath, EObjectLoadPhase::ApplyOverrideLedger, 1, bFastRestoration ? Restoration->GetCandidateCount() : LedgerEntries.size());
 			Objects[ObjectIndex]->SetLoadedDeprecatedProperties(LoadedDeprecatedProperties);
 			FAuthoredOverrideDiagnostic LedgerDiagnostic;
-			FAuthoredOverrideValidationWork Work;
+			uint64 PathVisits = 0;
 			const auto Reason = Restoration ? Restoration->GetFallbackReason() : EOverrideRestoreFallbackReason::ArchiveFailure;
 			bool bRestored = false;
 			if (bFastRestoration)
 			{
-				if (FObjectLoadTimingSession::IsActive()) Work.PathVisits = Restoration->GetPathVisits();
+				if (FObjectLoadTimingSession::IsActive()) PathVisits = Restoration->GetPathVisits();
 				bRestored = FOverridableManager::RestoreOverriddenPropertyOperation(std::move(Restoration), &LedgerDiagnostic);
 			}
-			else bRestored = FOverridableManager::RestoreOverriddenPropertyOperation(*Objects[ObjectIndex], LedgerEntries, &LedgerDiagnostic,
-				FObjectLoadTimingSession::IsActive() ? &Work : nullptr);
-			FObjectLoadTimingSession::RecordOverrideRestoration(PackagePath, bFastRestoration, Reason, Work);
+			else
+			{
+				if (FObjectLoadTimingSession::IsActive())
+					for (const auto& Entry : LedgerEntries) PathVisits += Entry.Path.size();
+				bRestored = FOverridableManager::RestoreOverriddenPropertyOperation(*Objects[ObjectIndex], LedgerEntries, &LedgerDiagnostic);
+			}
+			FObjectLoadTimingSession::RecordOverrideRestoration(PackagePath, bFastRestoration, Reason, PathVisits);
 			if (!bRestored)
 			{
 				return Load.Fail(UnifiedError::FError{Durin::PackageReadErrors::CorruptFile, "Could not restore authored intent."}, LedgerDiagnostic.LogicalPath);

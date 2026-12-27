@@ -4,7 +4,7 @@ Summary: Define reflected property authoring, registration, value access, contai
 
 Modules: CoreDObject
 
-Last reviewed: 2026-12-25
+Last reviewed: 2026-12-27
 
 For type ownership and registration, see [Reflection system](ReflectionSystem.md).
 Struct value capabilities are defined by [Reflected struct operations](StructOperations.md).
@@ -31,7 +31,7 @@ concrete typed accessors. Byte, Blob, and BulkData use dedicated kind and value
 operations rather than numeric or ordinary Array semantics. The resource and
 persistence contract for BulkData belongs to [Package bulk data](BulkData.md).
 
-`DPROPERTY(AlwaysSerialize)` marks a required wire field. Default-delta planning
+`DPROPERTY(AlwaysSerialize)` marks a required wire field. Delta serialization
 emits its complete value even when equal to the paired default. This flag is
 independent of editor presentation and persistent Forced overrides.
 `Transient` still excludes a field from authored serialization.

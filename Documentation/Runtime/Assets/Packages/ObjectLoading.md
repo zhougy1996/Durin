@@ -3,7 +3,7 @@
 Summary: Define object preload ownership and bindings, tag-based property resolution, override restoration ordering, and diagnostics.
 Modules: Engine, CoreDObject
 
-Last reviewed: 2026-12-16
+Last reviewed: 2026-12-27
 
 ## Binding ownership
 
@@ -124,6 +124,10 @@ publication of an incomplete component.
 
 ## Value and intent publication
 
+Before applying tags, the loader initializes new authored exports marked
+`bUseClassDefaults` from their paired templates. Existing objects and Complete
+exports skip this copy. [Default initialization](../../ObjectSystem/Serialization.md#default-relative-tagged-properties)
+remaps references within the exported graph and leaves override state untouched.
 Import/reference bindings are selected for the package before value application.
 Each export loads through `FPackageLoadArchive`, preserving per-instance field
 consumption and container validation. Struct PostDeserialize finishes within
@@ -133,8 +137,10 @@ load archive. No external callback runs between eligible observations and their
 publication.
 
 Eligible reflected traversal uses the restricted one-shot restoration protocol;
-unproven object/Struct serializers and filtered contexts retain the strict
-Discovery/AuthoredPackage validator. Engine owns Forced-tag interpretation,
+unproven object/Struct serializers and filtered authored contexts validate
+live reflected paths. Both routes restore intent only for current reflected
+bindings. A native-only field consumed by a serializer retains its value even
+if an older package marked it Forced. Engine owns Forced-tag interpretation,
 aliases, deprecated routing and version policy. CoreDObject owns pointer-free
 state, eligibility proof and atomic publication. Neither ordinary Explicit tags
 nor default differences create replacement intent. See
@@ -174,13 +180,11 @@ children too and is the only additive measure. Per-phase `object_visits`/
 graph validation and PostLoad retain their package identity.
 
 `ObjectLoadOverrideRestore`
-reports fast/fallback objects, full captures actually attempted by strict
-restoration and path-token visits. Discovery only records the manifest and
-does not count as a full capture. Fast restoration performs no such captures.
+reports fast/fallback objects and input path-token counts. Strict restoration
+resolves reflected routes directly without replaying object serialization.
 `ObjectLoadOverrideFallback` reports counts by `EOverrideRestoreFallbackReason`;
 diagnostics are bounded per package/reason, without per-field logging or a second
-object walk. Capture counts exclude default planning, duplication and other work
-outside restoration. Empty strict restoration requires no captures.
+object walk.
 
 Timings are diagnostic unless collected in a comparable quiet qualification lane.
 These diagnostics do not change scheduling, move work beyond Ready, or establish

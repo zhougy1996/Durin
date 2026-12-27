@@ -4,7 +4,7 @@ Summary: Define Engine-free reflected package capture, synchronous and asynchron
 
 Modules: Core, CoreDObject
 
-Last reviewed: 2026-12-20
+Last reviewed: 2026-12-27
 
 ## Ownership and Entry Points
 
@@ -52,10 +52,11 @@ even if backup cleanup fails.
 `Capture` applies the save mode and archive target. `BeginWrite` transfers detached
 file descriptors and buffers without recapturing objects.
 
-`CapturePackageLinker` captures reflected and native archive fields into the
-current DAST linker representation. It and `FSavePackageContext::Capture`
-return `std::expected<void, FPackageCaptureError>` without diagnostic output parameters. Errors own
-object/field identities, routes and numeric bounds, retain path, default-delta,
+`FSavePackageContext::Capture` uses the same [harvest and export path](Serialization.md#package-harvest-and-export-writing)
+for all saves. Delta compares reflected properties with paired defaults during
+export writing. Complete, cooked and substituted exports retain every selected value.
+Capture returns `std::expected<void, FPackageCaptureError>` without diagnostic output parameters. Errors own
+object/field identities, routes and numeric bounds, retain path, default graph, property identity,
 property-value and snapshot causes, and preserve Archive code/path. Capture
 publishes the Linker only on success. Internal container adaptation rejects missing
 child descriptors and propagates recursive failures. `ToString`
@@ -84,8 +85,7 @@ its cook enums and concrete redirector objects at this boundary. Bulk capture
 consumes immutable archive buffers and generic descriptors; family compilation,
 source-data preparation and asset dependency policy remain in Engine.
 
-Delta follows the existing paired default plan; Complete retains every selected
-value. Object identities, reference ordering, format version, bulk placement and
+Object identities, reference ordering, format version, bulk placement and
 hashing are unchanged. `ObjectPackage::ReadPackage` provides detached read-back;
 this API does not add a general object loader.
 
@@ -117,6 +117,34 @@ Only live keys identify a shared root. Ordinary weak references resolve
 against the completed import table during materialization, independent of
 field order. Missing entries produce a null index. See the
 [asset reference model](../Assets/Packages/AssetPackages.md#reference-model).
+
+### Detached container storage
+
+`DObject/PackageContainer.h` defines `FContainerLayout`. The interned type
+selects one storage form for every Array, FixedArray or Map. A row is one
+element or one key followed by its value. When every part is Bool, Byte,
+a fixed-width integer, a float or an Enum, `FSerializedValue::Bytes` stores
+contiguous rows in little-endian order without padding or a count prefix.
+Enums use their declared underlying width. Bool accepts only zero and one.
+All other containers use `Elements`, with adjacent key and value nodes for
+Maps. Nested containers choose independently. A node may never carry both.
+
+Capture allocates the packed span after checking the harvested count.
+On little-endian hosts a reflected dynamic array of plain integers or
+floating-point values can supply the entire span in one operation. This
+requires contiguous random access and a direct element layout. Harvest
+checks the count and depth without reading individual values. Export
+copies the bytes and both passes advance the same logical scope positions.
+Other archives retain element traversal, as do fixed arrays with per-index
+save decisions, enums, custom accessors and non-contiguous containers.
+
+Count and stride determine the storage extent. The writer validates shape
+before traversal and the reader decodes into the same layout. The load
+archive reuses one scalar scratch value because a scalar has no nested
+scopes. Reference, bulk and override walks only need the explicit children.
+The DAST v18 codec still emits typed values with variable-length integers,
+canonical floating-point bits and canonical Map order. The packed memory
+layout is local to the detached linker.
 
 ## Operation Lifetime and Completion
 

@@ -90,6 +90,7 @@ namespace Durin::ObjectPackage
 		AliasedOutput,
 		CanonicalKeyRejected,
 		IncompleteEncoding,
+		ContainerShape,
 	};
 
 	struct FPackageWriterResult

@@ -71,11 +71,13 @@ namespace Durin::ObjectPackage
 		std::string Text;
 		uint32 NameNumber = 0;
 		FGuid Guid;
+		// Bytes holds opaque payloads or tightly packed numeric container rows.
+		// FContainerLayout selects Bytes or Elements from the declared type.
 		FByteBuffer Bytes;
 		std::vector<uint64> ComponentBits;
 		std::vector<FSerializedValue> Elements;
 		EArchiveStructBaseline Baseline = EArchiveStructBaseline::Complete;
-		// Struct members are tagged. Elements is reserved for arrays and interleaved map pairs.
+		// Struct members are tagged.
 		std::vector<FPropertyTag> Properties;
 		FPackageIndex Reference;
 		uint32 BulkElementSize = 0;

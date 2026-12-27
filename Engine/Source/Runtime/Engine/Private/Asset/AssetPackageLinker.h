@@ -13,7 +13,6 @@
 #include "Asset/PackageResource.h"
 #include "Asset/Load.h"
 #include "Asset/PackageGraphPreparationError.h"
-#include "DObject/DefaultDeltaPlan.h"
 #include "DObject/PackageFormat.h"
 
 namespace Durin::AssetPrivate

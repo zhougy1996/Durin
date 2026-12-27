@@ -3,7 +3,7 @@
 Summary: Define immutable per-object replacement intent, manager queries, traversal lifetimes, and validated restoration.
 Modules: CoreDObject, Engine
 
-Last reviewed: 2026-12-21
+Last reviewed: 2026-12-27
 
 ## State and operations
 
@@ -13,12 +13,19 @@ allocate none. `GetOverriddenProperties` returns a shared read-only snapshot.
 Readers may retain that snapshot while the owner publishes a replacement.
 Atomic publication does not authorize concurrent live-object edits.
 
-`OverrideProperty` validates a complete route before changing intent.
-`RestoreOverriddenPropertyOperation(Object, Entries, ...)` is the strict bulk
-replacement route: it validates Discovery/AuthoredPackage shape and every input
-path, rejects exact duplicate inputs before normalization, then publishes once.
-Failed validation leaves the prior snapshot intact. Nonempty edits reject
-templates. Reset and restoration of empty state release the lazy allocation.
+Only persistent reflected properties can own override intent. The manager
+resolves the exact declaring class in the object's hierarchy, then resolves
+declared fields on each complete reflected struct. Transient and deprecated
+fields and native-only names cannot be targeted. Selectors use live fixed
+dimensions, array elements and canonical Map keys. An unavailable Map key
+encoding and an absent key have distinct failure reasons.
+
+`OverrideProperty`, live queries and strict bulk restoration validate paths
+without calling `Serialize` or capturing a logical value tree. Bulk restoration
+validates every input, rejects exact duplicates before normalizing selectors,
+then publishes once. A failed operation leaves the previous snapshot intact.
+Nonempty edits reject templates. Reset and empty restoration release the lazy
+allocation.
 
 The supported operations are `None` and `Replace`. A value differing from its
 default is not an authored operation. `EAuthoredOverrideProvenance::Forced`
@@ -46,15 +53,19 @@ Forced fields equal to their defaults remain replacements through save/load,
 duplication and default changes. Nested Struct replacement preserves its own
 boundary. Structural ancestors emit ordinary Explicit tags. Ordinary loaded
 Explicit values carry no persistent intent and may disappear on a later delta
-save if they equal defaults. Historical Forced tags retain conservative complete
-replacement intent. The package format and enum encodings are unchanged.
+save if they equal defaults. Historical Forced tags on reflected properties
+retain conservative complete replacement intent. A native serializer may
+conditionally write named values.
+Those names do not register properties. A native-only Forced tag in an older
+package is read as a complete value without publishing replacement intent.
+The package format and enum encodings are unchanged.
 
-NoDelta emits complete values without inventing intent; cooked loading does not
+Complete saves preserve existing reflected replacement intent. Cooked loading does not
 restore authored state. Clear, subtree clear and reset change intent only.
 Indexed clears normalize to the container; clearing a child cannot create an
 exception within a replaced parent. Duplication strictly revalidates the copied
-boundaries after destination construction. Removed fields are ignored in default
-planning; incompatible surviving paths fail. Deprecated migration code explicitly
+boundaries after destination construction. Removed fields are ignored during
+export writing. Incompatible surviving paths fail. Deprecated migration code explicitly
 transfers intent rather than inferring it from historical values.
 
 ## Transient paths
@@ -85,10 +96,9 @@ whole-object consumption precede publication.
 Eligibility requires an exact native constructor-type proof that the concrete
 object inherits `DObject::Serialize`, complete reflected nested schemas, managed
 metadata identity, and no custom Struct serializer or PostDeserialize callback.
-`InternalConstructor<T>` records the compiled proof; RTTI must match the concrete
-object. This value-independent proof preserves the Discovery/AuthoredPackage
-shape invariant. A successful custom load alone never proves that invariant.
-Filtered/cooked contexts and unproven serializers retain strict restoration.
+`InternalConstructor<T>` records the compiled proof and RTTI must match the
+concrete object. Filtered authored contexts and unproven serializers use strict
+reflected path validation after loading. Cooked loading skips intent restoration.
 
 The context is consumed once in the synchronous validated-load callback while
 the archive is alive. Its weak traversal lease expires on archive destruction or

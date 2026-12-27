@@ -1,4 +1,5 @@
 #include "DObject/AssetManagementSerialization.h"
+#include "DObject/PackageContainer.h"
 #include "PackageFormatInternal.h"
 #include "DObject/PackageFormat.h"
 
@@ -179,7 +180,7 @@ namespace Durin::ObjectPackage
 
 		auto WriteValue(FBinaryWriter& Writer, const FFrozenPackage& Frozen, FPropertyTypeName Type,
 			const FSerializedValue& Value, FByteBuffer& External,
-			std::string Path, uint32 Depth, FPackageWriterResult* Diagnostic,
+			const std::string& Path, uint32 Depth, FPackageWriterResult* Diagnostic,
 			bool bAllowBaseline = false, bool bAllowTypeDefault = false) -> bool
 		{
 			if ((Type.GetKind() == EValueKind::Struct && !Value.Elements.empty())
@@ -193,7 +194,7 @@ namespace Durin::ObjectPackage
 					EPackageWriterReason::InvalidStructBaseline, Path);
 			if (Depth > DastMaximumValueDepth)
 				return Fail(Diagnostic, EPackageWriterFailure::LimitExceeded,
-					EPackageWriterReason::ValueDepth, std::move(Path));
+					EPackageWriterReason::ValueDepth, Path);
 			switch (Type.GetKind())
 			{
 			case EValueKind::Bool: Writer.WriteU8(Value.Bool ? 1 : 0); break;
@@ -231,7 +232,7 @@ namespace Durin::ObjectPackage
 			case EValueKind::String:
 				if (Value.Text.size() > DastMaximumStringBytes || !IsValidUtf8(Value.Text))
 					return Fail(Diagnostic, EPackageWriterFailure::InvalidValue,
-						EPackageWriterReason::InvalidString, std::move(Path));
+						EPackageWriterReason::InvalidString, Path);
 				Writer.WriteString(Value.Text);
 				break;
 			case EValueKind::SoftReference:
@@ -261,7 +262,7 @@ namespace Durin::ObjectPackage
 					: Layout == 5 ? 10 : 0;
 				if (Value.ComponentBits.size() != Count)
 					return Fail(Diagnostic, EPackageWriterFailure::InvalidValue,
-						EPackageWriterReason::IntrinsicComponentCount, std::move(Path));
+						EPackageWriterReason::IntrinsicComponentCount, Path);
 				Writer.WriteVarUInt(Count);
 				for (uint64 Bits : Value.ComponentBits)
 					if (Layout == 6) Writer.WriteU32(CanonicalFloat32(static_cast<uint32>(Bits)));
@@ -292,53 +293,68 @@ namespace Durin::ObjectPackage
 				break;
 			}
 			case EValueKind::FixedArray:
-				if (Value.Elements.size() != Type.GetNumericParameter())
-					return Fail(Diagnostic, EPackageWriterFailure::InvalidValue,
-						EPackageWriterReason::FixedArrayCount, std::move(Path));
-				[[fallthrough]];
 			case EValueKind::Array:
-				if (Value.Elements.size() > DastMaximumContainerElements)
-					return Fail(Diagnostic, EPackageWriterFailure::LimitExceeded,
-						EPackageWriterReason::ArrayLimit, std::move(Path));
-				Writer.WriteVarUInt(Value.Elements.size());
-				for (size_t Index = 0; Index < Value.Elements.size(); ++Index)
-					if (!WriteValue(Writer, Frozen, Type.GetParameter(0), Value.Elements[Index], External,
-						Path + "[" + std::to_string(Index) + "]", Depth + 1, Diagnostic, false, bAllowTypeDefault)) return false;
-				break;
 			case EValueKind::Map:
-				if ((Value.Elements.size() % 2) != 0 || Value.Elements.size() / 2 > DastMaximumContainerElements)
-					return Fail(Diagnostic, EPackageWriterFailure::InvalidValue,
-						EPackageWriterReason::MapCount, std::move(Path));
+			{
+				const FContainerLayout Layout(Type);
+				const auto Count = Layout.Count(Value);
+				if (!Count)
+					return Fail(Diagnostic, EPackageWriterFailure::InvalidValue, EPackageWriterReason::ContainerShape, Path);
+				if (Type.GetKind() == EValueKind::FixedArray && *Count != Type.GetNumericParameter())
+					return Fail(Diagnostic, EPackageWriterFailure::InvalidValue, EPackageWriterReason::FixedArrayCount, Path);
+				const bool Map = Type.GetKind() == EValueKind::Map;
+				if (*Count > DastMaximumContainerElements)
+					return Fail(Diagnostic, EPackageWriterFailure::LimitExceeded,
+						Map ? EPackageWriterReason::MapCount : EPackageWriterReason::ArrayLimit, Path);
+				const auto Types = Type.GetParameters();
+				FSerializedValue Scalar;
+				struct FEntry { size_t Index, Offset, Size; };
+				std::vector<FEntry> Entries;
+				FCanonicalMapKeyWriter Keys;
+				auto Token = [&](const FEntry& Entry) { return Keys.GetBytes().subspan(Entry.Offset, Entry.Size); };
+				if (Map)
 				{
-					struct FEntry { size_t Index; FByteBuffer Token; };
-					std::vector<FEntry> Entries;
-					for (size_t Index = 0; Index < Value.Elements.size(); Index += 2)
+					Entries.reserve(*Count);
+					for (size_t Index = 0; Index < *Count; ++Index)
 					{
-						FByteBuffer Token;
-						if (const auto Result = BuildCanonicalMapKeyToken(Type.GetParameter(0), Value.Elements[Index], Token); !Result)
+						const size_t Offset = Keys.GetBytes().size();
+						if (auto Result = AppendCanonicalMapKey(Types[0], Layout.At(Value, Index, 0, Scalar), Keys); !Result)
 							return Fail(Diagnostic, EPackageWriterFailure::InvalidValue, EPackageWriterReason::CanonicalKeyRejected, Path, ToString(Result.error()));
-						Entries.push_back({Index, std::move(Token)});
+						Entries.push_back({Index, Offset, Keys.GetBytes().size() - Offset});
 					}
-					std::ranges::sort(Entries, [](const FEntry& A, const FEntry& B) { return A.Token < B.Token; });
-					Writer.WriteVarUInt(Entries.size());
-					for (size_t Position = 0; Position < Entries.size(); ++Position)
+					auto Less = [&](const FEntry& A, const FEntry& B) { return CompareKeyTokens(Token(A), Token(B)) < 0; };
+					if (!std::ranges::is_sorted(Entries, Less)) std::ranges::sort(Entries, Less);
+				}
+				Writer.WriteVarUInt(*Count);
+				for (size_t Position = 0; Position < *Count; ++Position)
+				{
+					if (Map && Position && std::ranges::equal(Token(Entries[Position - 1]), Token(Entries[Position])))
+						return Fail(Diagnostic, EPackageWriterFailure::DuplicateIdentity, EPackageWriterReason::DuplicateMapKey, Path);
+					const size_t Index = Map ? Entries[Position].Index : Position;
+					auto WriteChild = [&](size_t Side, const std::string& ChildPath) {
+						return WriteValue(Writer, Frozen, Types[Side], Layout.At(Value, Index, Side, Scalar),
+							External, ChildPath, Depth + 1, Diagnostic, false, bAllowTypeDefault && (!Map || Side == 1));
+					};
+					if (Layout.IsPacked())
 					{
-						if (Position != 0 && Entries[Position - 1].Token == Entries[Position].Token)
-							return Fail(Diagnostic, EPackageWriterFailure::DuplicateIdentity,
-								EPackageWriterReason::DuplicateMapKey, Path);
-						const size_t Index = Entries[Position].Index;
-						const std::string EntryPath = Path + "[" + std::to_string(Position) + "]";
-						if (!WriteValue(Writer, Frozen, Type.GetParameter(0), Value.Elements[Index], External,
-							EntryPath + ".Key", Depth + 1, Diagnostic)
-							|| !WriteValue(Writer, Frozen, Type.GetParameter(1), Value.Elements[Index + 1], External,
-								EntryPath + ".Value", Depth + 1, Diagnostic, false, bAllowTypeDefault)) return false;
+						if (!WriteChild(0, Path) || (Map && !WriteChild(1, Path))) return false;
+					}
+					else
+					{
+						const auto EntryPath = Path + "[" + std::to_string(Position) + "]";
+						if (Map)
+						{
+							if (!WriteChild(0, EntryPath + ".Key") || !WriteChild(1, EntryPath + ".Value")) return false;
+						}
+						else if (!WriteChild(0, EntryPath)) return false;
 					}
 				}
 				break;
+			}
 			case EValueKind::Bytes:
 				if (Value.Bytes.size() > DastMaximumPackageBytes)
 					return Fail(Diagnostic, EPackageWriterFailure::LimitExceeded,
-						EPackageWriterReason::BlobLimit, std::move(Path));
+						EPackageWriterReason::BlobLimit, Path);
 				Writer.WriteVarUInt(Value.Bytes.size()); Writer.WriteBytes(Value.Bytes);
 				break;
 			case EValueKind::Byte:

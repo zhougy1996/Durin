@@ -36,6 +36,7 @@ namespace Durin::ObjectPackage
 		case EPackageWriterReason::EnumRange: return "An enum value is out of range for its storage type.";
 		case EPackageWriterReason::InvalidString: return "A serialized string is invalid or exceeds the format limit.";
 		case EPackageWriterReason::IntrinsicComponentCount: return "An intrinsic value has the wrong component count.";
+		case EPackageWriterReason::ContainerShape: return "Container storage does not match its element types.";
 		case EPackageWriterReason::StructDescriptor: return "A struct value does not match its descriptor.";
 		case EPackageWriterReason::DuplicateStructField: return "A struct contains duplicate field names.";
 		case EPackageWriterReason::FixedArrayCount: return "A fixed-array value has the wrong element count.";
