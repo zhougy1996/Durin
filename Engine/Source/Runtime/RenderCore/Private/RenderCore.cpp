@@ -1,6 +1,5 @@
 #include "RenderCore.h"
 
-#include "Shader/Shader.h"
 #include "Shader/ShaderData.h"
 
 namespace Durin
@@ -11,7 +10,6 @@ namespace Durin
 		auto SupportsDynamicReloading() const -> bool override { return false; }
 		auto ShutdownModule() -> void override
 		{
-			ReleaseShaderMapDeviceResources();
 			ShutdownShaderData();
 		}
 	};

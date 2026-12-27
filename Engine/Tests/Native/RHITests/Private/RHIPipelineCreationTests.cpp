@@ -182,7 +182,7 @@ namespace Durin
 		EXPECT_EQ(Second->GetPriority(), EPSOPrecachePriority::Highest);
 		EXPECT_EQ(Queue.GetStatistics().NativeRequests, 1u);
 		EXPECT_EQ(First->GetPriority(), EPSOPrecachePriority::Highest);
-		EXPECT_EQ(First, Peer);
+		EXPECT_EQ(First->GetStateObservation(), Peer->GetStateObservation());
 		Peer = {};
 		Release.set_value();
 		EXPECT_EQ(Active->Wait(), ERHIPipelineState::Ready); EXPECT_EQ(First->Wait(), ERHIPipelineState::Ready); EXPECT_EQ(Second->Wait(), ERHIPipelineState::Ready); EXPECT_EQ(Medium->Wait(), ERHIPipelineState::Ready);
@@ -790,12 +790,12 @@ namespace Durin
 			return MakeRefCount<FRHIComputePipelineState>();
 		});
 		Callbacks.ReserveMetadata = [&](uint64 Bytes) { return Budget.Reserve(Bytes); };
-		Callbacks.FindCompute = [](const FComputePipelineStateKey& Key) -> FComputePipelineStateRHIRef {
-			if (!Key.ComputeShaderHash.HashLow) return {};
+		FTestComputePipeline Compute;
+		Callbacks.FindCompute = [&](const FComputePipelineStateKey& Key) -> FComputePipelineStateRHIRef {
+			if (Key.ComputeShaderHash == Compute.Shader->GetHash()) return {};
 			return MakeRefCount<FRHIComputePipelineState>();
 		};
 		FRHIPipelineStateCache Cache(Capabilities(), std::move(Callbacks));
-		FTestComputePipeline Compute;
 		auto Pending = Cache.GetCompute(Compute.Initializer, "precache", EPSOPrecachePriority::Low);
 		auto Outcome = Pending->GetStateObservation();
 		Pending.reset();
@@ -844,8 +844,9 @@ namespace Durin
 			if (Inputs.DebugName == "earlier") return {};
 			return MakeRefCount<FRHIComputePipelineState>();
 		});
+		FTestComputePipeline Earlier(1);
 		Callbacks.FindCompute = [&](const auto& Key) -> FComputePipelineStateRHIRef {
-			if (Key.ComputeShaderHash.HashLow == 1)
+			if (Key.ComputeShaderHash == Earlier.Shader->GetHash())
 			{
 				LookingUp.set_value();
 				EXPECT_EQ(LookupGate.wait_for(std::chrono::seconds(5)), std::future_status::ready);
@@ -855,7 +856,6 @@ namespace Durin
 		FRHIPipelineStateCache Owner(Capabilities(), std::move(Callbacks));
 		auto Running = Owner.GetCompute(Compute.Initializer, "active");
 		EXPECT_EQ(Active.get_future().wait_for(std::chrono::seconds(5)), std::future_status::ready);
-		FTestComputePipeline Earlier(1);
 		auto Producer = std::async(std::launch::async, [&] {
 			return Owner.GetCompute(Earlier.Initializer, "earlier", EPSOPrecachePriority::Low);
 		});

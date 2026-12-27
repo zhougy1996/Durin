@@ -911,12 +911,6 @@ namespace Durin
 		END_RDG_PARAMETERS();
 		DEFINE_RDG_PARAMETERS(FPrunedPassParameters)
 
-		struct FPruningTestShader final : FShader
-		{
-			explicit FPruningTestShader(std::span<const FShaderParameterBinding> Resources)
-				: FShader({.Reflection = {}, .ParameterMap = {}, .Bindings = MakeTestShaderBindings(Resources)})
-			{}
-		};
 
 		struct FMalformedComposedAccessParameters final
 		{
@@ -3551,19 +3545,28 @@ namespace Durin
 		Parameters->SecondInput = {Input, WholeColor()};
 		Parameters->PassInput = {Input, WholeColor()};
 		Parameters->Arguments = {Arguments, 0, 64};
-		const std::array FirstResources{
-			FShaderParameterBinding{.Name = "FirstInput", .Type = ERHIBindingType::Texture, .bGraphResource = true},
-			FShaderParameterBinding{.Name = "Textures", .BindingIndex = 1, .Type = ERHIBindingType::Texture, .ArraySize = 2}};
-		const std::array SecondResources{FShaderParameterBinding{
-			.Name = "SecondInput", .Type = ERHIBindingType::Texture, .ArraySize = 1, .bGraphResource = true}};
-		const FPruningTestShader First(FirstResources), Second(SecondResources);
+		const std::array Members{
+			FShaderParameterMemberMetadata{.Name = "FirstInput", .Size = 8, .Type = ERHIBindingType::Texture, .bGraphResource = true},
+			FShaderParameterMemberMetadata{.Name = "SecondInput", .Offset = 8, .Size = 8, .Type = ERHIBindingType::Texture, .bGraphResource = true}};
+		const FShaderParametersMetadata Metadata{.StructName = "Prune", .StructSize = 16, .StructAlignment = 8, .Members = Members};
+		FShaderType First("PruneFirst", "/Unit/Prune", EShaderFrequency::Fragment, "main", {}, nullptr, nullptr, nullptr, &Metadata);
+		FShaderType Second("PruneSecond", "/Unit/Prune", EShaderFrequency::Fragment, "main", {}, nullptr, nullptr, nullptr, &Metadata);
+		FShaderMapBase Map;
+		const std::array Entries{FShaderMapEntry{{&First}, 0}, FShaderMapEntry{{&Second}, 1}};
+		const auto MakeStage = [](const char* Name) {
+			FShaderReflectionData Reflection;
+			Reflection.ResourceBindings.push_back({.Name = Name, .Type = ERHIBindingType::Texture});
+			return Testing::MakeTestShaderCode(EShaderFrequency::Fragment, {}, std::move(Reflection));
+		};
+		auto Result = Map.InitializeContent(Entries, {MakeStage("FirstInput"), MakeStage("SecondInput")}, VulkanShaderTarget);
+		ASSERT_TRUE(Result) << Result.error();
 
-		ClearUnusedGraphResources(Parameters, {&First, nullptr});
+		ClearUnusedGraphResources(Parameters, {Map.GetShader(&First), nullptr});
 		ASSERT_EQ(Parameters->Nested.Textures[0].Texture, Unused);
 		ASSERT_EQ(Parameters->SecondInput.Texture, Input);
 
 		bool bExecuted = false;
-		ClearUnusedGraphResources(Parameters, {&First, &Second});
+		ClearUnusedGraphResources(Parameters, {Map.GetShader(&First), Map.GetShader(&Second)});
 		const auto Consumer = Builder.AddPass("Consume", ERDGPassType::Graphics, Parameters,
 			[&](FRHICommandListImmediate&, const FPrunedPassParameters& Frozen) {
 				for (const auto& Element : Frozen.Nested.Textures)
@@ -3597,12 +3600,21 @@ namespace Durin
 		auto Parameters = Builder.AllocParameters<FComposedComputeBufferParameters>();
 		Parameters->InputBuffer = {Input, 0, 64};
 		Parameters->OutputBuffer = {Unused, 0, 64};
-		const std::array Resources{FShaderParameterBinding{
-			.Name = "InputBuffer", .Type = ERHIBindingType::BufferSRV, .ArraySize = 1, .bGraphResource = true}};
-		const FPruningTestShader Shader(Resources);
+		const std::array Members{FShaderParameterMemberMetadata{
+			.Name = "InputBuffer", .Size = 8, .Type = ERHIBindingType::BufferSRV, .bGraphResource = true}};
+		const FShaderParametersMetadata Metadata{.StructName = "Prune", .StructSize = 8, .StructAlignment = 8, .Members = Members};
+		FShaderType Shader("PruneCompute", "/Unit/Prune", EShaderFrequency::Compute, "main", {}, nullptr, nullptr, nullptr, &Metadata);
+		FShaderMapBase Map;
+		const std::array Entries{FShaderMapEntry{{&Shader}, 0}};
+		FShaderReflectionData Reflection;
+		Reflection.ResourceBindings.push_back({.Name = "InputBuffer", .Type = ERHIBindingType::BufferSRV,
+			.ResourceShape = EShaderResourceShape::Buffer});
+		auto Result = Map.InitializeContent(Entries,
+			{Testing::MakeTestShaderCode(EShaderFrequency::Compute, {}, std::move(Reflection))}, VulkanShaderTarget);
+		ASSERT_TRUE(Result) << Result.error();
 
 		bool bExecuted = false;
-		ClearUnusedGraphResources(Parameters, {&Shader});
+		ClearUnusedGraphResources(Parameters, {Map.GetShader(&Shader)});
 		const auto Pass = Builder.AddPass("Compute", ERDGPassType::Compute, Parameters,
 			[&](FRHICommandListImmediate&, const FComposedComputeBufferParameters& Frozen) {
 				EXPECT_EQ(Frozen.InputBuffer.GetBuffer(), Input);

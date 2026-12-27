@@ -222,10 +222,6 @@ namespace Durin
 		if (!Output) return EMaterialProgramStatus::Error;
 
 		auto& Stages = Translation.CompiledShaders;
-		if (!std::ranges::all_of(Stages, [&](const auto& Shader) { return Shader.Target == Translation.Target; })) {
-			Diagnostics.push_back({.Message = "Compiled material shader target does not match the requested target."});
-			return EMaterialProgramStatus::Error;
-		}
 		auto OrderedEntries = Translation.Selection ? Translation.Selection->GetVariants() : FMaterialShaderEntrySet{};
 		std::ranges::sort(OrderedEntries);
 		const auto Layout = ValidateCompiledMaterialLayout(Translation.UniformExpressionSet.Layout, Translation.ResourceLimits);

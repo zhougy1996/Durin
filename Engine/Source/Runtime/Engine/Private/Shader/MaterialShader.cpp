@@ -364,7 +364,7 @@ namespace Durin
 		return Partitions;
 	}
 
-	auto FMaterialShaderMap::FinalizeContent(const FMaterialShaderMapLayout* Layout) -> FShaderOperationResult
+	auto FMaterialShaderMap::FinalizeContent(const FMaterialShaderMapLayout* Layout, const FShaderCookedLibrary* Library) -> FShaderOperationResult
 	{
 		// A copied candidate must not publish the source map's content on failure.
 		ShaderContent.reset();
@@ -388,16 +388,14 @@ namespace Durin
 		std::vector<FMaterialShaderParameters> Parameters;
 		Parameters.reserve(Entries.size());
 		std::vector<FShaderMapEntry> Keys;
-		FShaderCompilerOutput Output{.Status = EShaderBuildStatus::Ok};
 		Keys.reserve(Entries.size());
-		Output.CompiledShaders.reserve(Entries.size());
 		for (size_t Index = 0; Index < Entries.size(); ++Index)
 		{
 			const auto& Entry = Entries[Index];
 			const auto& Code = CompiledShaders[Index];
 			const auto Type = Types.find(Entry.Shader.ShaderType);
 			if (Type == Types.end() || !Entry.MatchesVariant(Code.Variant) || Entry.Shader.Target != Target
-				|| Entry.Shader.Frequency != Code.Frequency || Entry.Shader.EntryPoint != Code.SourceEntryPoint)
+				|| !Code.Stage || Entry.Shader.Frequency != Code.Stage->Frequency || Entry.Shader.EntryPoint != Code.Stage->SourceEntryPoint)
 				return std::unexpected(std::format("Invalid material shader entry '{}'.", Entry.Shader.ShaderType));
 			const auto* Descriptor = Type->second->GetMaterialEntryDescriptor();
 			if (bool(Entry.Mesh) != bool(Descriptor && Descriptor->VertexFactory))
@@ -415,26 +413,20 @@ namespace Durin
 				for (const auto* Factory : It->second) Add(Factory);
 			}
 			else Add(nullptr);
-			Output.CompiledShaders.push_back(Code);
 		}
 		auto Content = std::make_shared<FShaderMapBase>();
-		FShaderCompileOptions Options(Target);
-		if (auto Result = Content->InitializeContent(Keys, Output, Options, true); !Result) return Result;
+		std::vector<FShaderCode> Stages;
+		Stages.reserve(CompiledShaders.size());
+		for (const auto& Product : CompiledShaders) Stages.push_back(Product.Stage);
+		if (Library)
+		{
+			if (auto Result = Content->InitializeSharedContent(Keys, std::move(Stages), *Library); !Result) return Result;
+			std::vector<FMaterialCompiledShader>{}.swap(CompiledShaders);
+		}
+		else if (auto Result = Content->InitializeContent(Keys, std::move(Stages), Target); !Result) return Result;
 		bModifiesMeshPosition = std::ranges::any_of(Entries, [](const auto& Entry) { return Entry.Requirements.bUsesWPO; });
 		ShaderContent = std::move(Content);
 		return {};
-	}
-
-	static auto ValidatedShaderIndex(const FMaterialShaderMap& Map, const FShaderType& Type, const FShader* Shader)
-		-> std::optional<size_t>
-	{
-		if (!Shader) return {};
-		const size_t Index = Shader->GetResourceIndex();
-		if (Index >= Map.CompilationOutput.Entries.size() || Index >= Map.CompiledShaders.size()) return {};
-		const auto& Entry = Map.CompilationOutput.Entries[Index];
-		if (!Entry.MatchesVariant(Map.CompiledShaders[Index].Variant) || Map.CompiledShaders[Index].Frequency != Type.GetFrequency()
-			|| Map.CompiledShaders[Index].SourceEntryPoint != Type.GetEntryPoint()) return {};
-		return Index;
 	}
 
 	auto FMaterialShaderMap::FindShaderIndex(const FShaderType& Type, const FVertexFactoryType* Factory,
@@ -443,7 +435,8 @@ namespace Durin
 		if (!ShaderContent) return {};
 		const auto* Domain = ShaderContent->GetContent(Factory);
 		const auto* Shader = Domain ? Domain->GetShader(&Type, PermutationId) : nullptr;
-		return ValidatedShaderIndex(*this, Type, Shader);
+		if (!Shader) return {};
+		return Shader->GetResourceIndex();
 	}
 
 	auto FMaterialShaderMap::TryGetShaders(const FMaterialShaderTypes& Types, const FVertexFactoryType* Factory,
@@ -463,9 +456,8 @@ namespace Durin
 			const auto Permutation = Types.GetPermutationId(Frequency);
 			const auto Index = static_cast<size_t>(Frequency);
 			auto* Shader = Domain->GetShader(Type, Permutation);
-			const auto Slot = ValidatedShaderIndex(*this, *Type, Shader);
-			if (!Slot) return false;
-			const auto& Entry = CompilationOutput.Entries[*Slot];
+			if (!Shader) return false;
+			const auto& Entry = CompilationOutput.Entries[Shader->GetResourceIndex()];
 			Selection.bUsesMaterialView |= Entry.Requirements.Context.bMaterialView;
 			Selection.Shaders[Index] = static_cast<FMaterialShader*>(Shader);
 			Selected = true;

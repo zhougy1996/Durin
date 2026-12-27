@@ -134,12 +134,12 @@ namespace Durin::RHICommandListTest
 	{
 		FTestGraphicsPipeline Draw;
 		const auto Stage = [](EShaderFrequency Frequency, uint32 Count) {
-			auto Code = std::make_shared<FShaderCode>();
-			Code->Frequency = Frequency;
+			FShaderReflectionData Reflection;
+			const auto ShaderFrequency = Frequency;
 			const auto Visibility = Frequency == EShaderFrequency::Vertex ? EShaderStageFlags::Vertex : EShaderStageFlags::Fragment;
-			Code->Reflection.ResourceBindings.push_back({.Name = "Textures", .StageFlags = Visibility,
+			Reflection.ResourceBindings.push_back({.Name = "Textures", .StageFlags = Visibility,
 				.SetIndex = 2, .BindingIndex = 7, .Type = ERHIBindingType::Texture, .ArraySize = Count});
-			return MakeRefCount<FTestShader>(FRHIShaderCreateDesc{Code});
+			return MakeRefCount<FTestShader>(Durin::Testing::MakeTestShaderCode(ShaderFrequency, {}, std::move(Reflection)));
 		};
 		Draw.Vertex = Stage(EShaderFrequency::Vertex, 3);
 		Draw.Fragment = Stage(EShaderFrequency::Fragment, 3);
@@ -920,86 +920,6 @@ namespace Durin::RHICommandListTest
 		}
 		ASSERT_TRUE((SecondKey = BuildGraphicsPipelineStateKey(Second, nullptr))) << ToString(SecondKey.error());
 		EXPECT_NE(*FirstKey, *SecondKey);
-	}
-
-	TEST(FRHICommandListTests, PipelineKeysSeparateTargetsWithIdenticalCodeHashes)
-	{
-		FTestGraphicsPipeline Pipeline(91, 92);
-		FTestShader MetalVertex(EShaderFrequency::Vertex, 91, MetalShaderTarget);
-		FTestShader MetalFragment(EShaderFrequency::Fragment, 92, MetalShaderTarget);
-		auto& Graphics = Pipeline.Initializer;
-		auto VulkanKey = BuildGraphicsPipelineStateKey(Graphics, nullptr);
-		ASSERT_TRUE(VulkanKey);
-		Graphics.BoundShaders = {&MetalVertex, &MetalFragment};
-		auto MetalKey = BuildGraphicsPipelineStateKey(Graphics, nullptr);
-		ASSERT_TRUE(MetalKey);
-		EXPECT_NE(*VulkanKey, *MetalKey);
-		EXPECT_NE(FGraphicsPipelineStateKeyHasher{}(*VulkanKey),
-			FGraphicsPipelineStateKeyHasher{}(*MetalKey));
-		Graphics.BoundShaders = {Pipeline.Vertex.GetReference(), &MetalFragment};
-		auto Mixed = BuildGraphicsPipelineStateKey(Graphics, nullptr);
-		ASSERT_FALSE(Mixed);
-		EXPECT_EQ(Mixed.error(), ERHIGraphicsPipelineError::ShaderTargetMismatch);
-
-		auto VulkanCompute = MakeRefCount<FTestShader>(EShaderFrequency::Compute, 93);
-		auto MetalCompute = MakeRefCount<FTestShader>(EShaderFrequency::Compute, 93,
-			MetalShaderTarget);
-		FComputePipelineStateInitializer Compute;
-		Compute.ComputeShader = VulkanCompute;
-		auto VulkanComputeKey = BuildComputePipelineStateKey(Compute, nullptr);
-		ASSERT_TRUE(VulkanComputeKey);
-		Compute.ComputeShader = MetalCompute;
-		auto MetalComputeKey = BuildComputePipelineStateKey(Compute, nullptr);
-		ASSERT_TRUE(MetalComputeKey);
-		EXPECT_NE(*VulkanComputeKey, *MetalComputeKey);
-		EXPECT_NE(FComputePipelineStateKeyHasher{}(*VulkanComputeKey),
-			FComputePipelineStateKeyHasher{}(*MetalComputeKey));
-	}
-
-	TEST(FRHICommandListTests, PipelineShaderMembershipIncludesArtifactEntryAndTargetIdentity)
-	{
-		for (const auto Frequency : {EShaderFrequency::Vertex, EShaderFrequency::Fragment})
-		{
-			auto Code = std::make_shared<FShaderCode>();
-			Code->Frequency = Frequency;
-			Code->CodeHash = {50, 1};
-			Code->ShaderIdentity = {10, 20};
-			Code->BinaryEntryPoint = "mainA";
-			FTestShader Shader(FRHIShaderCreateDesc{Code});
-			FGraphicsPipelineStateKey Key;
-			Key.VertexShaderHash = Key.FragmentShaderHash = Code->CodeHash;
-			Key.VertexShaderIdentity = Key.FragmentShaderIdentity = Code->ShaderIdentity;
-			Key.VertexEntryPoint = Key.FragmentEntryPoint = "mainA";
-			ASSERT_TRUE(MatchesPipelineShaderIdentity(Shader, Key));
-			auto Changed = Key;
-			Changed.VertexShaderIdentity = Changed.FragmentShaderIdentity = {30, 40};
-			EXPECT_FALSE(MatchesPipelineShaderIdentity(Shader, Changed));
-			Changed = Key; Changed.VertexEntryPoint = Changed.FragmentEntryPoint = "mainB";
-			EXPECT_FALSE(MatchesPipelineShaderIdentity(Shader, Changed));
-			Changed = Key; Changed.Target.SettingsDigest.HashLow ^= 1;
-			EXPECT_FALSE(MatchesPipelineShaderIdentity(Shader, Changed));
-			Changed = Key; Changed.CodeFormat = EShaderCodeFormat::MslSource;
-			EXPECT_FALSE(MatchesPipelineShaderIdentity(Shader, Changed));
-		}
-		auto Code = std::make_shared<FShaderCode>();
-		Code->Frequency = EShaderFrequency::Compute;
-		Code->CodeHash = {50, 1};
-		Code->ShaderIdentity = {10, 20};
-		Code->BinaryEntryPoint = "mainA";
-		Code->ComputeThreadGroupSize = {8, 1, 1};
-		FTestShader Shader(FRHIShaderCreateDesc{Code});
-		FComputePipelineStateKey Key;
-		Key.ComputeShaderHash = Code->CodeHash; Key.ShaderIdentity = Code->ShaderIdentity;
-		Key.EntryPoint = "mainA"; Key.ComputeThreadGroupSize = Code->ComputeThreadGroupSize;
-		ASSERT_TRUE(MatchesPipelineShaderIdentity(Shader, Key));
-		auto Changed = Key; Changed.ShaderIdentity.HashHigh ^= 1;
-		EXPECT_FALSE(MatchesPipelineShaderIdentity(Shader, Changed));
-		Changed = Key; Changed.EntryPoint = "mainB";
-		EXPECT_FALSE(MatchesPipelineShaderIdentity(Shader, Changed));
-		Changed = Key; Changed.ComputeThreadGroupSize = {16, 1, 1};
-		EXPECT_FALSE(MatchesPipelineShaderIdentity(Shader, Changed));
-		Changed = Key; Changed.Target.SettingsDigest.HashLow ^= 1;
-		EXPECT_FALSE(MatchesPipelineShaderIdentity(Shader, Changed));
 	}
 
 	TEST(FRHICommandListTests, GraphicsPipelineKeyCanonicalizesDynamicDepthBias)

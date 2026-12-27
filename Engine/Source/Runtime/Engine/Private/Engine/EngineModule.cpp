@@ -5,10 +5,10 @@
 #include "Collision/CollisionDebugSubsystem.h"
 #include "WorldPartition/WorldPartitionSubsystem.h"
 #include "Materials/MaterialParameterCollection.h"
+#include "Materials/MaterialShaderMap.h"
 #if DURIN_WITH_EDITOR
 #include "DerivedDataBuildSession.h"
 #include "Physics/PhysicsBuildFunction.h"
-#include "Materials/MaterialShaderMap.h"
 #endif
 
 namespace Durin
@@ -20,7 +20,7 @@ namespace Durin
 		auto SupportsDynamicReloading() const -> bool override { return false; }
 		auto StartupModule() -> void override
 		{
-			RHIReleaseResourcesHandle = GetRHIReleaseResourcesDelegate().AddLambda([] { GetGlobalShaderMap().Shutdown_RenderThread(); });
+			RHIReleaseResourcesHandle = GetRHIReleaseResourcesDelegate().AddStatic(&ReleaseShaderMaps);
 #if DURIN_WITH_EDITOR
 			(void)DerivedData::GetBuild();
 #endif
@@ -36,16 +36,20 @@ namespace Durin
 		{
 			FShaderCompilingManager::Get().Shutdown();
 			GetRHIReleaseResourcesDelegate().Remove(RHIReleaseResourcesHandle);
-			GetGlobalShaderMap().Shutdown_RenderThread();
+			ReleaseShaderMaps();
 #if DURIN_WITH_EDITOR
 			PhysicsPrivate::ShutdownBuildSessions();
-			FMaterialShaderMap::ClearCache();
 #endif
 			MaterialParameterCollections.reset();
 			CollisionDebug.reset();
 			WorldPartition.reset();
 		}
 	private:
+		static auto ReleaseShaderMaps() -> void
+		{
+			FMaterialShaderMap::ClearCache();
+			GetGlobalShaderMap().Shutdown_RenderThread();
+		}
 		FDelegateHandle RHIReleaseResourcesHandle;
 		std::unique_ptr<FWorldSubsystemRegistration> WorldPartition;
 		std::unique_ptr<FWorldSubsystemRegistration> CollisionDebug;

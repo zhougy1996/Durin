@@ -103,7 +103,7 @@ namespace
 
 		auto TearDown() -> void override
 		{
-			Durin::Tests::GeometryDepthCaptureOutput = {};
+			Durin::Tests::GeometryDepthCaptureMap.Reset();
 			Durin::ShutdownAssetCompilingManager();
 			FAssetEnvironment::TearDown();
 			Durin::FModuleManager::Get().UnloadModule("ShaderBuild", true);

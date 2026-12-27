@@ -257,8 +257,9 @@ backend shutdown. Release explicit native PSO references before device teardown.
 Each device owns separate graphics and compute precache histories and
 runtime caches. Names are diagnostic. The precache tables compare validated
 executable keys. Runtime graphics lookup preserves shader, declaration and
-fixed-state handle identity and compatible pass state. Runtime compute uses
-the validated compute key. Distinct wrappers can join the same pending job.
+fixed-state handle identity and compatible pass state. Runtime compute
+lookup uses the shader pointer. Each entry keeps its key resources alive
+through retirement. Distinct wrappers can join the same pending job.
 
 `Precache*PipelineState` returns an empty result on invalid or unavailable
 admission. An accepted `FPSOPrecacheRequestResult` contains a request ID

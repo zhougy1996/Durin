@@ -84,9 +84,7 @@ namespace Durin::Mona
 			// The cooked inventory stores members in canonical type-name order.
 			auto Members = Types;
 			std::ranges::sort(Members, {}, &FShaderType::GetName);
-			FShaderCompilerOutput Output;
-			auto Result = LoadCookedShaderRuntimeRequest("Mona.Surface", Members, Output);
-			if (Result) Result = R->Map.Initialize(Members, Output, FShaderCompileOptions(GetRuntimeShaderTarget()));
+			auto Result = LoadCookedShaderRuntimeRequest("Mona.Surface", Members, R->Map);
 			if (!Result)
 			{
 				DURIN_ERROR("Could not load cooked Mona surface shaders: {}", Result.error());

@@ -1161,7 +1161,7 @@ TEST(FMaterialCompileLifecycleTests,
 	EXPECT_EQ(Current.DependencyCount, Program->Dependencies.size());
 	uint64 ExpectedCodeBytes = 0;
 	for (const auto& Shader : Program->CompiledShaders)
-		ExpectedCodeBytes += !Shader.Code.IsEmpty() ? Shader.Code.size() : 0;
+		ExpectedCodeBytes += !Shader.Stage.GetCode().IsEmpty() ? Shader.Stage.GetCode().size() : 0;
 	EXPECT_EQ(Current.CompiledCodeBytes, ExpectedCodeBytes);
 	EXPECT_FALSE(Current.bSizeOverflow);
 

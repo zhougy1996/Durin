@@ -105,7 +105,7 @@ namespace Durin::Tests
 		auto RHICreateVertexDeclaration(const FVertexDeclarationElementList&) noexcept -> TRefCountPtr<FRHIVertexDeclaration> override { return {}; }
 		auto RHIIsTextureSupported(const FRHITextureCreateDesc&) const -> bool override { return true; }
 		auto RHICreateSampler(const FRHISamplerDesc&) noexcept -> TRefCountPtr<FRHISampler> override { return {}; }
-		auto RHICreateShader(const FRHIShaderCreateDesc&) noexcept -> FShaderRHIRef override { return {}; }
+		auto RHICreateShader(const FShaderCode&) noexcept -> FShaderRHIRef override { return {}; }
 		auto RHICreateTexture(FRHICommandListBase&, const FRHITextureCreateDesc& Desc) noexcept -> FTextureRHIRef override
 		{
 			++Creates;

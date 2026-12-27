@@ -58,10 +58,6 @@ namespace Durin
 		std::vector<FShaderRuntimeRequest> Requests;
 		ASSERT_TRUE((Error = FreezeShaderRuntimeInventory((Metal ? EShaderTargetPlatform::MacOS : EShaderTargetPlatform::Win64), EShaderTargetProfile::Game, Requests))) << std::string(Error.error());
 		ASSERT_FALSE(Requests.empty());
-		FShaderCookedLibrary Library;
-		ASSERT_TRUE((Error = FShaderCookedLibrary::OpenBytes(std::make_shared<const Durin::FByteBuffer>(First), (Metal ? EShaderTargetPlatform::MacOS : EShaderTargetPlatform::Win64), EShaderTargetProfile::Game, Requests, Library))) << std::string(Error.error());
-		EXPECT_EQ(Library.GetRecordCount(), Requests.size());
-
 		std::vector<const FShaderType*> RuntimeTypes;
 		ASSERT_TRUE((Error = GetShaderRuntimeRequestBuildTypes(Requests.front(), RuntimeTypes))) << std::string(Error.error());
 		const std::filesystem::path CookRoot =
@@ -80,17 +76,14 @@ namespace Durin
 		for (const auto& Request : Requests)
 		{
 			ASSERT_TRUE((Error = GetShaderRuntimeRequestBuildTypes(Request, RuntimeTypes))) << std::string(Error.error());
-			FShaderCompilerOutput RuntimeOutput;
-			ASSERT_TRUE((Error = LoadCookedShaderRuntimeRequest(Request.Name, RuntimeTypes, RuntimeOutput))) << Request.Name << ": " << std::string(Error.error());
-			EXPECT_TRUE(RuntimeOutput);
+			FShaderMapBase RuntimeMap;
+			ASSERT_TRUE((Error = LoadCookedShaderRuntimeRequest(Request.Name, RuntimeTypes, RuntimeMap))) << Request.Name << ": " << Error.error();
 			for (const auto* Type : RuntimeTypes)
 			{
 				EXPECT_NE(Type->GetCategory(), EShaderTypeCategory::Material);
 				EXPECT_NE(Type->GetCategory(), EShaderTypeCategory::MeshMaterial);
 			}
-			FShaderMapBase RuntimeMap;
-			ASSERT_TRUE((Error = RuntimeMap.Initialize(RuntimeTypes, RuntimeOutput)))
-				<< Request.Name << ": " << Error.error();
+			ASSERT_TRUE(RuntimeMap.GetResource());
 		}
 		class FVerifyCookedGlobals final : public FRunnable
 		{

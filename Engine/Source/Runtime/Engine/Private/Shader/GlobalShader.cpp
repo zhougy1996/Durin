@@ -87,7 +87,8 @@ namespace Durin
 			std::string Name;
 			std::vector<const FShaderType*> Types;
 			FShaderCompileOptions Options{GetRuntimeShaderTarget()};
-			std::shared_ptr<FShaderCompilerOutput> Output = std::make_shared<FShaderCompilerOutput>();
+			std::shared_ptr<FShaderCompilerOutput> Output;
+			std::shared_ptr<FShaderMapBase> Map = std::make_shared<FShaderMapBase>();
 			FShaderBuildHandle Job;
 		};
 		std::vector<FSection> Sections;
@@ -112,18 +113,19 @@ namespace Durin
 			auto& Types = Section.Types;
 			auto& Options = Section.Options;
 			auto Result = GetShaderRuntimeRequestBuildTypes(Request, Types);
-			if (Result && bCooked) Result = LoadCookedShaderRuntimeRequest(Section.Name, Types, *Section.Output);
+			if (Result && bCooked) Result = LoadCookedShaderRuntimeRequest(Section.Name, Types, *Section.Map);
 			else if (Result && (Result = BuildShaderMapCompileOptions(Types, Options)))
 			{
 				for (const auto* Type : Types)
 					Type->ModifyCompilationEnvironment({Type, Type->GetVirtualShaderPath(), Type->GetEntryPoint(),
 						Type->GetFrequency(), Options.Target}, Options);
 				auto& Manager = FShaderCompilingManager::Get();
+				Section.Output = std::make_shared<FShaderCompilerOutput>();
 				Section.Job = Manager.PrepareJobs(Options.VirtualShaderPath, Options, {.Priority = EShaderBuildPriority::High},
 					[Dest = Section.Output](FShaderCompilerOutput Output) { *Dest = std::move(Output); });
 				Manager.SubmitJobs(Section.Job);
 			}
-			if (!Result) *Section.Output = FShaderCompilerOutput::Failure(std::move(Result.error()));
+			if (!Result) Section.Output = std::make_shared<FShaderCompilerOutput>(FShaderCompilerOutput::Failure(std::move(Result.error())));
 		}
 		auto Publish = [Batch](FRHICommandListImmediate&) {
 			auto& Map = GetGlobalShaderMap();
@@ -146,23 +148,25 @@ namespace Durin
 		decltype(PublishedShaders) Shaders;
 		for (const auto& Section : Batch->Sections)
 		{
-			const auto& Output = *Section.Output;
-			if (!Output)
+			if (Section.Output)
 			{
-				if (Output.Status == EShaderBuildStatus::Error)
-					DURIN_ERROR("Global shader set '{}' failed: {}", Section.Name, FormatShaderCompilerErrors(Output.Errors));
-				++PublicationRevision;
-				return false;
-			}
-			auto ShaderMap = std::make_shared<FShaderMapBase>();
-			if (auto Result = ShaderMap->Initialize(Section.Types, Output, Section.Options); !Result)
-			{
-				DURIN_ERROR("Global shader set '{}' failed: {}", Section.Name, Result.error());
-				++PublicationRevision;
-				return false;
+				const auto& Output = *Section.Output;
+				if (!Output)
+				{
+					if (Output.Status == EShaderBuildStatus::Error)
+						DURIN_ERROR("Global shader set '{}' failed: {}", Section.Name, FormatShaderCompilerErrors(Output.Errors));
+					++PublicationRevision;
+					return false;
+				}
+				if (auto Result = Section.Map->Initialize(Section.Types, Output, Section.Options.Target); !Result)
+				{
+					DURIN_ERROR("Global shader set '{}' failed: {}", Section.Name, Result.error());
+					++PublicationRevision;
+					return false;
+				}
 			}
 			for (const auto* Type : Section.Types)
-				Shaders.try_emplace(Type, ShaderMap);
+				Shaders.try_emplace(Type, Section.Map);
 		}
 		PublishedShaders.swap(Shaders);
 		++PublicationRevision;
@@ -180,7 +184,7 @@ namespace Durin
 		PublicationRevision += PendingCompilation ? 1 : 2;
 		PendingCompilation.reset();
 		PublishedShaders.clear();
-		ReleaseShaderMapDeviceResources();
+
 	}
 
 	auto GetGlobalShaderMap() -> FGlobalShaderMap&

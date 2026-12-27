@@ -11,15 +11,7 @@ namespace Durin
 		for (const auto& Error : Errors) Bytes += Error.ErrorVirtualFilePath.capacity() + Error.ErrorLineString.capacity()
 			+ Error.StrippedErrorMessage.capacity() + Error.HighlightedLine.capacity() + Error.HighlightedLineMarker.capacity();
 		for (const auto& Shader : CompiledShaders)
-		{
-			Bytes += Shader.Code.GetRetainedCapacityBytes() + Shader.PlatformData.GetRetainedCapacityBytes()
-				+ Shader.Reflection.ResourceBindings.capacity() * sizeof(FShaderResourceBinding)
-				+ Shader.SourceEntryPoint.capacity() + Shader.BinaryEntryPoint.capacity() + Shader.DebugName.capacity();
-			for (const auto& Binding : Shader.Reflection.ResourceBindings) {
-				Bytes += Binding.Name.capacity() + Binding.ConstantMembers.capacity() * sizeof(FShaderConstantMember);
-				for (const auto& M : Binding.ConstantMembers) Bytes += M.Name.capacity();
-			}
-		}
+			if (Shader) Bytes += Shader.GetCode().GetRetainedCapacityBytes() + Shader->GetRetainedSize();
 		return Bytes;
 	}
 

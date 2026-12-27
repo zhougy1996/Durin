@@ -5,6 +5,7 @@
 #include "RHIResources.h"
 #include "RHIPipelineCreation.h"
 #include "Backend/RHIValidation.h"
+#include "Backend/RHIShaderCache.h"
 #include "MetalShaderFormat.h"
 #include "MetalBindingPlan.h"
 #include "PipelineStateCache.h"
@@ -15,7 +16,7 @@ namespace Durin
 	class FMetalShader final : public FRHIShader
 	{
 	public:
-		FMetalShader(const FRHIShaderCreateDesc& Desc, ShaderFormat::FMetalBindingMap InBindings,
+		FMetalShader(const FShaderCode& Desc, ShaderFormat::FMetalBindingMap InBindings,
 			NS::SharedPtr<MTL::Library> InLibrary, NS::SharedPtr<MTL::Function> InFunction)
 			: FRHIShader(Desc), Bindings(std::move(InBindings)), Library(std::move(InLibrary)), Function(std::move(InFunction)) {}
 
@@ -38,13 +39,10 @@ namespace Durin
 	class FMetalComputePipelineState final : public FRHIComputePipelineState
 	{
 	public:
-#if ENABLE_RHI_VALIDATION
-		bool MatchesValidationShader(const FRHIShader& InShader) const override { return MatchesShader(InShader); }
-#endif
 		FMetalComputePipelineState(FRHIShader* InShader,
-			FComputePipelineStateKey InKey, NS::SharedPtr<MTL::ComputePipelineState> InPipeline,
+			NS::SharedPtr<MTL::ComputePipelineState> InPipeline,
 			std::shared_ptr<const FMetalBindingPlan> InBindings)
-			: FRHIComputePipelineState(InShader), Key(std::move(InKey)), Pipeline(std::move(InPipeline)), Bindings(std::move(InBindings)) {}
+			: FRHIComputePipelineState(InShader), Pipeline(std::move(InPipeline)), Bindings(std::move(InBindings)) {}
 
 		~FMetalComputePipelineState() override
 		{
@@ -53,11 +51,9 @@ namespace Durin
 		}
 
 		auto GetPipeline() const -> MTL::ComputePipelineState* { return Pipeline.get(); }
-		auto MatchesShader(const FRHIShader& InShader) const -> bool { return MatchesPipelineShaderIdentity(InShader, Key); }
 		auto GetBindingPlan() const -> const std::shared_ptr<const FMetalBindingPlan>& { return Bindings; }
 
 	private:
-		FComputePipelineStateKey Key;
 		NS::SharedPtr<MTL::ComputePipelineState> Pipeline;
 		std::shared_ptr<const FMetalBindingPlan> Bindings;
 	};
@@ -94,8 +90,6 @@ namespace Durin
 
 		auto GetPipeline() const -> MTL::RenderPipelineState* { return Pipeline.get(); }
 #if ENABLE_RHI_VALIDATION
-		bool MatchesValidationShader(const FRHIShader& InShader) const override
-		{ return MatchesShader(InShader); }
 		auto GetValidationVertexElements() const -> FVertexDeclarationElementList override { return GetVertexElements(); }
 		auto IsCompatibleWithPass(const FRHIRenderTargetLayout& Targets) const -> bool override
 		{
@@ -111,7 +105,6 @@ namespace Durin
 		auto GetRasterizer() const -> const FRasterizerStateInitializerRHI&
 			{ return Key.RasterizerState; }
 		auto GetPrimitiveType() const -> MTL::PrimitiveType { return PrimitiveType; }
-		auto MatchesShader(const FRHIShader& InShader) const -> bool { return MatchesPipelineShaderIdentity(InShader, Key); }
 		auto GetBindingPlan() const -> const std::shared_ptr<const FMetalBindingPlan>& { return Bindings; }
 		auto GetDepthStencil() const -> MTL::DepthStencilState*
 			{ return DepthStencil.get(); }
@@ -139,5 +132,5 @@ namespace Durin
 	auto CreateMetalGraphicsPipeline(MTL::Device* Device, const FRHICapabilities& Caps,
 		const FGraphicsPipelineStateInitializer& Initializer) noexcept -> TRefCountPtr<FRHIGraphicsPipelineState>;
 	auto CreateMetalComputePipeline(MTL::Device* Device, const FComputePipelineStateInitializer& Initializer) noexcept -> TRefCountPtr<FRHIComputePipelineState>;
-	auto CreateMetalShader(MTL::Device* Device, const FRHIShaderCreateDesc& Desc) noexcept -> TRefCountPtr<FRHIShader>;
+	auto CreateMetalShader(MTL::Device* Device, FRHIShaderCache& Cache, const FShaderCode& Desc) noexcept -> TRefCountPtr<FRHIShader>;
 }

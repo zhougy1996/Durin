@@ -101,7 +101,7 @@ namespace Durin::VulkanRHI
 		auto SetDepthBias(float ConstantFactor, float Clamp,
 			float SlopeFactor) -> void;
 
-		auto SetShaderParameters(FRHIShader* InShader, const std::span<const FRHIShaderParameterResource>& InResourceParameters) -> void;
+		auto SetShaderParameters(std::span<const FRHIShaderParameterResource> InResourceParameters) -> void;
 
 		auto PrepareForDraw(FVulkanCommandListContext& InContext) -> void;
 

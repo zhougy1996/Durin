@@ -75,7 +75,6 @@ TEST(FMaterialSceneTextureVulkanTests, SourceFreeInputsOwnRDGLifetimesAcrossFilt
 	FShaderMapBase VertexMap;
 	const std::array<const FShaderType*,1> VertexTypes{&FMaterialSceneInputVertexShader::StaticType()};
 	ASSERT_TRUE(InitializeShaderMapFromTypesSync(VertexMap, VertexTypes, FShaderCompileOptions(VulkanShaderTarget)));
-	const auto& VertexCode = VertexMap.GetCode()->GetCompiledShader(VertexMap.GetShader(VertexTypes[0])->GetResourceIndex());
 	constexpr uint32 Raw = 6, Linear = 7;
 	using IdType = EMaterialSceneTextureId;
 	constexpr std::array Channels{IdType::BaseColor, IdType::MaterialAO, IdType::Metallic, IdType::Specular,
@@ -213,9 +212,9 @@ TEST(FMaterialSceneTextureVulkanTests, SourceFreeInputsOwnRDGLifetimesAcrossFilt
 			ASSERT_EQ(bool(Parameters->Scene.SceneDepth), Depth);
 			if (Depth) EXPECT_EQ(Parameters->Scene.SceneDepth->Texture, DepthHandle);
 			const auto OutputHandle = Parameters->RenderTargets[0].Texture;
-			const FShaderCode& PixelCode = Program.CompiledShaders[0];
-			const auto MakeShader = [](const FShaderCode& Code) { return GDynamicRHI->RHICreateShader(MakeShaderCreateDesc(Code)); };
-			const auto Vertex=MakeShader(VertexCode), Fragment=MakeShader(PixelCode); ASSERT_TRUE(Vertex); ASSERT_TRUE(Fragment);
+			const FShaderRHIRef Vertex(VertexMap.GetShader(VertexTypes[0])->GetOrCreateRHIShader());
+			const auto Fragment = GDynamicRHI->RHICreateShader(Program.CompiledShaders[0].Stage);
+			ASSERT_TRUE(Vertex); ASSERT_TRUE(Fragment);
 			FGraphicsPipelineStateInitializer Init; Init.BoundShaders={Vertex,Fragment};
 			Init.VertexDeclaration=Geometry.GetVertexDeclaration_RenderThread();
 			Init.RasterizerState = Durin::RHICreateRasterizerState({.CullMode = ERHICullMode::None});

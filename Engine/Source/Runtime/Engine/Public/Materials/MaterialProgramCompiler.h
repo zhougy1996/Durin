@@ -158,12 +158,6 @@ namespace Durin
 		std::span<const FMaterialParameterCollectionLayout> Collections)
 		-> FMaterialSourceGenerationResult;
 	[[nodiscard]] ENGINE_API auto ValidateMaterialCompiledStages(
-		std::span<const FShaderCode> Stages, const FMaterialRenderLayout& Layout,
-		const FMaterialCompilerResourceLimits& Limits = {},
-		std::span<const FMaterialParameterCollectionLayout> Collections = {},
-		const FMaterialShaderEntrySet& RequiredEntries = GetDefaultMaterialShaderEntries())
-		-> FMaterialLayoutValidationResult;
-	[[nodiscard]] ENGINE_API auto ValidateMaterialCompiledStages(
 		std::span<const FMaterialCompiledShader> Stages, const FMaterialRenderLayout& Layout,
 		const FMaterialCompilerResourceLimits& Limits = {},
 		std::span<const FMaterialParameterCollectionLayout> Collections = {},

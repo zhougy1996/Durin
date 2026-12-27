@@ -487,9 +487,4 @@ namespace Durin
 
 	RHI_API auto GetBufferTextureCopyFootprint(const FRHITexture& Texture,
 		const FRHIBufferTextureCopyRegion& Region) -> std::expected<FRHIBufferTextureCopyFootprint, ERHICopyFootprintError>;
-
-	RHI_API auto MatchesPipelineShaderIdentity(const FRHIShader& Shader,
-		const FGraphicsPipelineStateKey& Key) -> bool;
-	RHI_API auto MatchesPipelineShaderIdentity(const FRHIShader& Shader,
-		const FComputePipelineStateKey& Key) -> bool;
 } // namespace Durin

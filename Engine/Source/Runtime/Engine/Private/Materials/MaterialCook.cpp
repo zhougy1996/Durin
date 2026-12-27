@@ -94,7 +94,7 @@ namespace Durin
 			Preparation.Primary = std::move(*Bulk);
 			for (const auto& Resource : Work->Resources)
 				for (const auto& Shader : Resource->GetGameThreadShaderMap()->CompiledShaders)
-					Preparation.MaterialShaderCode.try_emplace(Shader.CodeHash, Shader.Code);
+					Preparation.MaterialShaderCode.try_emplace(Shader.Stage.GetCodeHash(), Shader.Stage.GetCode());
 			return true;
 		};
 
@@ -223,7 +223,7 @@ namespace Durin
 							auto Map = DecodeMaterialCookedMap(Read->GetBytes(), Context.GetTargetPlatform(), {Level, Quality}, Collections, Error);
 							if (!Map) { Context.Result = {EObjectCookError::Preparation, std::move(Error)}; return; }
 							for (const auto& Shader : Map->CompiledShaders)
-								Context.MaterialShaderCode.try_emplace(Shader.CodeHash, Shader.Code);
+								Context.MaterialShaderCode.try_emplace(Shader.Stage.GetCodeHash(), Shader.Stage.GetCode());
 						}
 					Context.Primary = CookedProgramData;
 				}

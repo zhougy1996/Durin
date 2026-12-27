@@ -267,7 +267,7 @@ namespace
 	auto CheckSlicedSamples(FRHICommandListImmediate& Commands, FTextureRHIRef Cube, FTextureRHIRef Volume,
 		const FShaderCode& Code) -> void
 	{
-		auto Shader = GDynamicRHI->RHICreateShader(MakeShaderCreateDesc(Code));
+		auto Shader = GDynamicRHI->RHICreateShader(Code);
 		ASSERT_TRUE(Shader);
 		FComputePipelineStateInitializer Initializer;
 		Initializer.ComputeShader = Shader;
@@ -522,7 +522,8 @@ TEST_F(FTextureCookTests, CookedPackageIsDeterministicAndLoadsWithoutSourceOrDdc
 	const bool bPackageDirtyBeforeCook = Import.Asset->GetPackage()->IsDirty();
 
 	ASSERT_EQ(Durin::GDynamicRHI, nullptr);
-	Durin::FModuleManager::Get().LoadModule("RenderCore");
+	Durin::FModuleManager::Get().LoadModuleChecked("RenderCore");
+	Durin::FModuleManager::Get().LoadModuleChecked("Engine");
 	std::optional<Durin::Testing::FScopedRenderingEnvironment> Rendering(std::in_place);
 	ASSERT_NE(Durin::GDynamicRHI, nullptr);
 	// Compile the sampling fixture while authored shaders are available.
@@ -538,8 +539,11 @@ TEST_F(FTextureCookTests, CookedPackageIsDeterministicAndLoadsWithoutSourceOrDdc
 	const auto FeatureLevel = Durin::FSceneInterface::GetDefaultFeatureLevel();
 	SampleMaterial->CacheResourceShadersForRendering(FeatureLevel);
 	Durin::FAssetCompilingManager::Get().FinishCompilationForObject(*SampleMaterial);
-	const auto SampleProgram = SampleMaterial->GetGameThreadShaderMap(FeatureLevel);
-	ASSERT_TRUE(SampleProgram);
+	{
+		const auto SampleProgram = SampleMaterial->GetGameThreadShaderMap(FeatureLevel);
+		ASSERT_TRUE(SampleProgram);
+		ASSERT_EQ(SampleProgram->GetCompilationOutput().FeatureLevel, FeatureLevel);
+	}
 
 	Durin::FCookContext First(
 		Durin::ECookTargetPlatform::Win64,
@@ -787,7 +791,7 @@ TEST_F(FTextureCookTests, CookedPackageIsDeterministicAndLoadsWithoutSourceOrDdc
 	auto SampleProxy = std::make_shared<std::unique_ptr<Durin::FPrimitiveSceneProxy>>(
 		SampleComponent->CreateSceneProxy());
 	ASSERT_NE(*SampleProxy, nullptr);
-	ASSERT_EQ(SampleProgram->GetCompilationOutput().FeatureLevel, Scene.GetFeatureLevel());
+	ASSERT_EQ(FeatureLevel, Scene.GetFeatureLevel());
 	auto MaterialProxy = SampleInstance->GetRenderProxy(Scene.GetFeatureLevel());
 	ASSERT_TRUE(MaterialProxy);
 	Durin::EnqueueRenderCommand("EndCookedTextureUploadFrame",

@@ -86,6 +86,16 @@ namespace Durin
 					|| Frequency > uint32(EShaderFrequency::RayMiss) || !UniqueEntries.emplace(Name, Frequency).second) return {};
 				Result.Value.EntryPoints.push_back(std::move(Name)); Result.Value.Frequencies.push_back(EShaderFrequency(Frequency));
 			}
+			if (!Reader.ReadU32(Count) || Count > 256) return {};
+			for (uint32 Index = 0; Index < Count; ++Index)
+			{
+				std::string Name;
+				uint32 Slot, ResourceIndex;
+				if (!Reader.ReadString(Name, 32768) || Name.empty() || !Reader.ReadU32(Slot)
+					|| Slot >= uint32(ERHIUniformBufferStaticSlot::Count) || !Reader.ReadU32(ResourceIndex)
+					|| !Result.Value.StaticUniforms.emplace(std::move(Name),
+						FShaderStaticUniformMember{ERHIUniformBufferStaticSlot(Slot), ResourceIndex}).second) return {};
+			}
 			if (!Reader.ReadU32(Count) || Count > 512) return {};
 			for (uint32 Index = 0; Index < Count; ++Index)
 			{
@@ -254,6 +264,13 @@ namespace Durin
 			Writer.WriteU32(Generated); Writer.WriteU32(uint32(Options.EntryPoints.size()));
 			for (size_t Index = 0; Index < Options.EntryPoints.size(); ++Index)
 			{ Writer.WriteString(Options.EntryPoints[Index]); Writer.WriteU32(uint32(Options.Frequencies[Index])); }
+			Writer.WriteU32(uint32(Options.StaticUniforms.size()));
+			for (const auto& [Name, Member] : Options.StaticUniforms)
+			{
+				Writer.WriteString(Name);
+				Writer.WriteU32(uint32(Member.Slot));
+				Writer.WriteU32(Member.ResourceIndex);
+			}
 			Writer.WriteU32(uint32(Options.Macros.size()));
 			for (const auto& Macro : Options.Macros)
 			{
@@ -282,7 +299,7 @@ namespace Durin
 		}
 		if (!BuilderVersion || Options.VirtualShaderPath.empty() || Options.VirtualShaderPath.size() > ShaderCaptureLimits::MaximumPathBytes
 			|| Options.EntryPoints.empty() || Options.EntryPoints.size() > 32 || Options.EntryPoints.size() != Options.Frequencies.size()
-			|| Options.Macros.size() > 512 || Roots.size() > 256 || Variant.Value.IsZero() || !Sources.Capture)
+			|| Options.StaticUniforms.size() > 256 || Options.Macros.size() > 512 || Roots.size() > 256 || Variant.Value.IsZero() || !Sources.Capture)
 			return std::unexpected(std::string("Shader entry-point request is invalid."));
 		std::set<std::pair<std::string_view, EShaderFrequency>> UniqueEntries;
 		for (size_t Index = 0; Index < Options.EntryPoints.size(); ++Index)

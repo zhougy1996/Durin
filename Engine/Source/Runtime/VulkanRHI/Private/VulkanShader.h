@@ -14,13 +14,12 @@ namespace Durin::VulkanRHI
 	class FVulkanShader : public FRHIShader
 	{
 	public:
-		FVulkanShader(FVulkanDevice& InDevice, const FRHIShaderCreateDesc& InCreateDesc, vk::Result& OutResult);
+		FVulkanShader(FVulkanDevice& InDevice, const FShaderCode& InCreateDesc, vk::Result& OutResult);
 
 		~FVulkanShader() override;
 
 		auto GetShaderModule() const -> vk::ShaderModule { return ShaderModule; }
 
-		auto GetEntryPoint() const -> const char* { return EntryPoint.c_str(); }
 		auto HasReflectedVertexInputs() const -> bool
 		{
 			return bHasReflectedVertexInputs;

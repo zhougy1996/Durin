@@ -40,9 +40,10 @@ namespace Durin
 	// Requires initialized Shader data. Authored builds follow the active device after startup.
 	// Cooked libraries keep their packaged target. Offline builds pass a target explicitly.
 	RENDERCORE_API auto GetRuntimeShaderTarget() -> FShaderTargetIdentity;
-	RENDERCORE_API auto LoadCookedMaterialShaderCode(FXxHash128 Hash, std::string& OutError) -> FSharedByteBuffer;
+	class FShaderMapBase;
+	RENDERCORE_API auto GetCookedShaderLibrary() -> std::expected<FShaderCookedLibrary, std::string>;
 	RENDERCORE_API auto LoadCookedShaderRuntimeRequest(
 		std::string_view RequestName,
 		std::span<const FShaderType* const> ShaderTypes,
-		FShaderCompilerOutput& OutOutput) -> FShaderOperationResult;
+		FShaderMapBase& Map) -> FShaderOperationResult;
 }

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Backend/RHIShaderCache.h"
 #include "CoreMinimal.h"
 #include "VulkanRHIAPI.h"
 
@@ -258,6 +259,7 @@ namespace Durin::VulkanRHI
 		auto GetReadbackArena() -> FVulkanTransferArena& { return *ReadbackArena; }
 		auto GetGPUTimingManager() -> FVulkanGPUTimingManager& { return *GPUTimingManager; }
 
+		auto GetShaderCache() -> FRHIShaderCache& { return ShaderCache; }
 		auto GetPipelineStateCache() const -> FVulkanPipelineStateCacheManager& { return *PipelineStateCache; }
 
 		auto GetDescriptorPoolsManager() const -> FVulkanDescriptorPoolsManager& { return *DescriptorPoolsManager; }
@@ -342,6 +344,7 @@ namespace Durin::VulkanRHI
 
 		FVulkanRenderPassManager* RenderPassManager = nullptr;
 
+		FRHIShaderCache ShaderCache;
 		FVulkanPipelineStateCacheManager* PipelineStateCache = nullptr;
 
 		FVulkanDescriptorPoolsManager* DescriptorPoolsManager = nullptr;

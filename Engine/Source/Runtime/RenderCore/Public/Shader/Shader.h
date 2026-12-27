@@ -86,10 +86,6 @@ namespace Durin
 			EShaderTypeCategory Category) const
 				-> FShaderOperationResult = 0;
 		};
-		RENDERCORE_API auto CreateShaderInstance(FShaderMapBase* ShaderMap, std::shared_ptr<const FShaderReflectionData> Reflection,
-			uint32 ResourceIndex = INDEX_NONE_U32, uint32 PermutationId = 0,
-			const FVertexFactoryType* FactoryType = nullptr, const FParameters* Parameters = nullptr) const
-			-> std::expected<std::unique_ptr<FShader>, std::string>;
 		RENDERCORE_API auto ShouldCompilePermutation(const FShaderPermutationParameters& Parameters) const -> bool;
 		RENDERCORE_API auto ModifyCompilationEnvironment(const FShaderPermutationParameters& Parameters, FShaderCompileOptions& CompileOptions) const -> void;
 		// Idempotent parameter policy shared by direct, prepared and Cook requests.
@@ -101,6 +97,10 @@ namespace Durin
 		RENDERCORE_API auto BindVertexFactory(const FVertexFactoryType& FactoryType) -> void;
 
 	private:
+		friend class FShaderMapBase;
+		auto CreateShaderInstance(FShaderMapBase& ShaderMap, uint32 ResourceIndex, uint32 PermutationId,
+			const FVertexFactoryType* FactoryType, const FParameters* Parameters) const
+			-> std::expected<std::unique_ptr<FShader>, std::string>;
 		const FVertexFactoryType* BoundFactory = nullptr;
 		std::unique_ptr<const FShaderParameterSchema> ParameterSchema;
 		std::string ParameterSchemaError;
@@ -121,8 +121,7 @@ namespace Durin
 	struct FShaderCompiledShaderInitializerType
 	{
 		const FShaderType* Type = nullptr;
-		FShaderMapBase* ShaderMap = nullptr;
-		std::shared_ptr<const FShaderReflectionData> Reflection;
+		FShaderMapBase& ShaderMap;
 		const FShaderParameterMap& ParameterMap;
 		FShaderParameterBindings Bindings;
 		uint32 ResourceIndex = INDEX_NONE_U32;
@@ -142,7 +141,6 @@ namespace Durin
 		auto GetType() const -> const FShaderType* { return Type; }
 		auto GetShaderMap() const -> FShaderMapBase* { return ShaderMap; }
 		auto GetResourceIndex() const -> uint32 { return ResourceIndex; }
-		auto GetReflection() const -> const FShaderReflectionData& { return *Reflection; }
 		auto GetBindings() const -> const FShaderParameterBindings& { return Bindings; }
 		auto GetParameterBindings() const -> std::span<const FShaderParameterBinding> { return Bindings.GetResources(); }
 
@@ -153,7 +151,6 @@ namespace Durin
 		const FShaderType* Type;
 		FShaderMapBase* ShaderMap;
 		FShaderParameterBindings Bindings;
-		std::shared_ptr<const FShaderReflectionData> Reflection;
 		uint32 ResourceIndex;
 	};
 
@@ -596,63 +593,31 @@ namespace Durin
 	#define DURIN_DECLARE_SHADER_TYPE_WITH_PARAMETERS(ShaderClass, TypeNameLiteral, VirtualPathLiteral, FrequencyValue, EntryPointLiteral) \
 		DURIN_DECLARE_SHADER_NAMED(ShaderClass, FShader, TypeNameLiteral, VirtualPathLiteral, FrequencyValue, EntryPointLiteral)
 
-	RENDERCORE_API auto MakeShaderCreateDesc(const FShaderCode& CompiledShader) -> FRHIShaderCreateDesc;
-	RENDERCORE_API auto MakeShaderCreateDesc(std::shared_ptr<const FShaderCode> Code) -> FRHIShaderCreateDesc;
-	// Reports cache occupancy for compiled shader-map resource code.
-	struct FShaderMapResourceCacheStats
-	{
-		uint64 EntryCount = 0;
-		uint64 LiveEntryCount = 0;
-	};
-	RENDERCORE_API auto GetShaderMapResourceCacheStats() -> FShaderMapResourceCacheStats;
-	// Release device objects after draining users. Published shader content survives.
-	RENDERCORE_API auto ReleaseShaderMapDeviceResources() -> void;
-
-	// Retains the compiled binaries indexed by a shader map.
-	class FShaderMapResourceCode
-	{
-	public:
-		auto GetNumShaders() const -> uint32 { return static_cast<uint32>(CompiledShaders.size()); }
-
-		auto GetCompiledShader(uint32 ShaderIndex) const -> const FShaderCode&
-		{
-			check(ShaderIndex < CompiledShaders.size());
-			return *CompiledShaders[ShaderIndex];
-		}
-
-		auto GetSharedShaderCode(uint32 ShaderIndex) const -> std::shared_ptr<const FShaderCode>
-		{
-			check(ShaderIndex < CompiledShaders.size());
-			return CompiledShaders[ShaderIndex];
-		}
-
-		RENDERCORE_API auto AddCompiledShader(const FShaderCode& CompiledShader) -> uint32;
-
-	private:
-		std::vector<std::shared_ptr<const FShaderCode>> CompiledShaders;
-	};
-
+	class FShaderCookedLibrary;
 	// Provides indexed access to the RHI shaders created for one shader map.
 	class FShaderMapResource
 	{
 	public:
-		RENDERCORE_API explicit FShaderMapResource(const FShaderCompilerOutput& Output);
-		RENDERCORE_API ~FShaderMapResource();
+		RENDERCORE_API virtual ~FShaderMapResource();
+		auto GetNumShaders() const -> uint32 { return static_cast<uint32>(Stages.size()); }
+		auto GetStage(uint32 Index) const -> const FShaderCode& { return Stages[Index]; }
 
 		// The caller retains the resource through use. Shutdown drains users before ReleaseRHI.
 		auto GetShader(uint32 Index, bool bRequired = true) const -> FRHIShader*
 		{
-			check(Index < Code.GetNumShaders());
+			check(Index < GetNumShaders());
 			auto* Shader = Shaders[Index].load(std::memory_order_acquire);
 			return Shader ? Shader : CreateShader(Index, bRequired);
 		}
-		auto GetCode() const -> const FShaderMapResourceCode& { return Code; }
-		auto ReleaseRHI() -> void;
 
 	private:
+		friend class FShaderMapResource_InlineCode;
+		friend class FShaderMapResource_SharedCode;
+		explicit FShaderMapResource(std::vector<FShaderCode> InStages);
+		const std::vector<FShaderCode> Stages;
+		auto ReleaseRHI() -> void;
 		RENDERCORE_API auto CreateShader(uint32 Index, bool bRequired) const -> FRHIShader*;
-		auto CreateRHIShader(uint32 Index) const -> FShaderRHIRef;
-		FShaderMapResourceCode Code;
+		virtual auto ResolveStage(uint32 Index) const -> FShaderCode = 0;
 		std::unique_ptr<std::atomic<FRHIShader*>[]> Shaders;
 	};
 
@@ -695,20 +660,16 @@ namespace Durin
 
 		auto GetResource() const -> FShaderMapResource* { return Resource.get(); }
 		auto GetResourceRef() const -> std::shared_ptr<const FShaderMapResource> { return Resource; }
-		auto GetCode() const -> const FShaderMapResourceCode* { return Resource ? &Resource->GetCode() : nullptr; }
-		auto GetCacheKey() const -> FXxHash128 { return CacheKey; }
 
 		RENDERCORE_API auto Initialize(
 			std::span<const FShaderType* const> ShaderTypes,
-			const FShaderCompilerOutput& Output) -> FShaderOperationResult;
-		RENDERCORE_API auto Initialize(
-			std::span<const FShaderType* const> ShaderTypes,
 			const FShaderCompilerOutput& Output,
-			const FShaderCompileOptions& CompileOptions,
-			bool bAllowMixedSources = false) -> FShaderOperationResult;
+			const FShaderTargetIdentity& Target) -> FShaderOperationResult;
 		// Content can span unrelated passes. Only selected stages share a pipeline layout.
 		RENDERCORE_API auto InitializeContent(std::span<const FShaderMapEntry> Entries,
-			const FShaderCompilerOutput& Output, const FShaderCompileOptions& Options, bool bAllowMixedSources) -> FShaderOperationResult;
+			std::vector<FShaderCode> Stages, const FShaderTargetIdentity& Target) -> FShaderOperationResult;
+		RENDERCORE_API auto InitializeSharedContent(std::span<const FShaderMapEntry> Entries,
+			std::vector<FShaderCode> Stages, const FShaderCookedLibrary& Library) -> FShaderOperationResult;
 		auto GetContent(const FVertexFactoryType* Factory) const -> const FShaderMapContent*
 		{
 			if (!Factory) return &Content;
@@ -720,10 +681,10 @@ namespace Durin
 		RENDERCORE_API auto Reset() -> void;
 
 	private:
+		auto CreateShaders(std::span<const FShaderMapEntry> Entries) -> FShaderOperationResult;
 		std::shared_ptr<FShaderMapResource> Resource;
 		FShaderMapContent Content;
 		std::map<const FVertexFactoryType*, FShaderMapContent> MeshShaderMaps;
-		FXxHash128 CacheKey{};
 	};
 
 	template<typename ShaderType>
@@ -784,7 +745,7 @@ namespace Durin
 	}
 
 	RENDERCORE_API auto BuildShaderMapCompileOptions(std::span<const FShaderType* const> ShaderTypes,
-		FShaderCompileOptions& Options, bool AllowMixedSources = false) -> FShaderOperationResult;
+		FShaderCompileOptions& Options) -> FShaderOperationResult;
 	RENDERCORE_API auto NormalizeShaderMacros(const FShaderCompileOptions& Options,
 		std::vector<FShaderMacroDefinition>& OutMacros) -> FShaderOperationResult;
 }

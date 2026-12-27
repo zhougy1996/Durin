@@ -162,7 +162,7 @@ namespace Durin
 				return {};
 			}
 			auto RHICreateSampler(const FRHISamplerDesc&) noexcept -> TRefCountPtr<FRHISampler> override { return {}; }
-			auto RHICreateShader(const FRHIShaderCreateDesc&) noexcept -> TRefCountPtr<FRHIShader> override { return {}; }
+			auto RHICreateShader(const FShaderCode&) noexcept -> TRefCountPtr<FRHIShader> override { return {}; }
 			auto RHICreateBuffer(
 				FRHICommandListImmediate&, const FRHIBufferCreateDesc&
 			) noexcept -> FBufferRHIRef override

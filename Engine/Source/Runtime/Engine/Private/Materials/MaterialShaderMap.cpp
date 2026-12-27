@@ -51,16 +51,8 @@ namespace Durin
 
 	auto FMaterialShaderMap::IsComplete(const FMaterialShaderEntrySet& Required) const -> bool
 	{
-		if (!ShaderMapId.IsValid() || Required.empty() || RequiredEntries != Required
-			|| Required.size() != CompiledShaders.size()
-			|| !std::ranges::equal(CompilationOutput.Entries, CompiledShaders,
-				[](const auto& Entry, const auto& Stage) { return Entry.MatchesVariant(Stage.Variant); })) return false;
-		for (const auto& Type : Required)
-		{
-			const auto* Stage = FindCompiledShader(Type);
-			if (!Stage || Stage->Code.IsEmpty()) return false;
-		}
-		return true;
+		return ShaderMapId.IsValid() && !Required.empty() && RequiredEntries == Required
+			&& ShaderContent && ShaderContent->GetResource()->GetNumShaders() == Required.size();
 	}
 	auto FMaterialShaderMap::FindParameterField(const FMaterialParameterInfo& Info) const -> std::optional<uint32>
 	{
@@ -162,13 +154,16 @@ namespace Durin
 				Size += Binding.Name.capacity() + Binding.QualifiedName.capacity() + Binding.OwnerName.capacity();
 		}
 		for (const auto& Dependency : Dependencies) Size += sizeof(Dependency) + Dependency.VirtualPath.capacity();
-		for (const auto& Shader : CompiledShaders) {
-			Size += Shader.Variant.ShaderType.capacity() + Shader.Variant.VertexFactoryType.capacity() + Shader.SourceEntryPoint.capacity() + Shader.BinaryEntryPoint.capacity() + Shader.DebugName.capacity() + Shader.Code.GetRetainedCapacityBytes();
-			for (const auto& Binding : Shader.Reflection.ResourceBindings) {
-				Size += sizeof(Binding) + Binding.Name.capacity() + Binding.ConstantMembers.capacity() * sizeof(FShaderConstantMember);
-				for (const auto& M : Binding.ConstantMembers) Size += M.Name.capacity();
-			}
-			Size += Shader.PlatformData.GetRetainedCapacityBytes();
+		for (const auto& Shader : CompiledShaders)
+		{
+			Size += Shader.Variant.ShaderType.capacity() + Shader.Variant.VertexFactoryType.capacity() + Shader.Stage.GetCode().GetRetainedCapacityBytes();
+			if (!ShaderContent && Shader.Stage) Size += Shader.Stage->GetRetainedSize();
+		}
+		if (ShaderContent)
+		{
+			const auto* Resource = ShaderContent->GetResource();
+			for (uint32 Index = 0; Index < Resource->GetNumShaders(); ++Index)
+				Size += Resource->GetStage(Index)->GetRetainedSize();
 		}
 		return Size;
 	}
@@ -184,7 +179,6 @@ namespace Durin
 		-> std::shared_ptr<const FMaterialShaderMap>
 	{
 		if (!ShaderMap || !ShaderMap->ShaderMapId.IsValid() || !ShaderMap->ShaderContent) return {};
-		if (ShaderMap->CompiledShaders.empty()) return ShaderMap;
 		const auto Size = ShaderMap->GetRetainedBytes(); if (Size > MaxMapBytes) return ShaderMap;
 		std::lock_guard Lock(CacheMutex);
 		const auto Found = Programs.find(ShaderMap->ShaderMapId);

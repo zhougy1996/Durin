@@ -1,5 +1,4 @@
 #include "ShaderCore.h"
-#include "ShaderFormat.h"
 #include "Backend/RHICreation.h"
 #include "VulkanShader.h"
 
@@ -102,17 +101,17 @@ namespace Durin::VulkanRHI
 		}
 	}
 
-	FVulkanShader::FVulkanShader(FVulkanDevice& InDevice, const FRHIShaderCreateDesc& InCreateDesc, vk::Result& OutResult)
+	FVulkanShader::FVulkanShader(FVulkanDevice& InDevice, const FShaderCode& InCreateDesc, vk::Result& OutResult)
 		: FRHIShader(InCreateDesc)
 		, Device(InDevice)
 	{
-		const auto& Shader = *InCreateDesc.CodeOwner;
+		const auto& Shader = InCreateDesc.GetMetadata();
 		vk::ShaderModuleCreateInfo createInfo;
 		// The shader code is expected to be in SPIR-V bytecode format, which is a binary format where each instruction is 4 bytes (32 bits) long. Therefore, the size of the code should be a multiple of 4 bytes.
-		check(Shader.Code.size() % sizeof(uint32) == 0);
+		check(InCreateDesc.GetCode().size() % sizeof(uint32) == 0);
 		std::span Code = {
-			reinterpret_cast<const uint32*>(Shader.Code.data()),
-			Shader.Code.size() / sizeof(uint32)
+			reinterpret_cast<const uint32*>(InCreateDesc.GetCode().data()),
+			InCreateDesc.GetCode().size() / sizeof(uint32)
 		};
 		if (Shader.Frequency == EShaderFrequency::Vertex)
 		{
@@ -137,17 +136,18 @@ namespace Durin::VulkanRHI
 		}
 	}
 
-	auto FVulkanDynamicRHI::RHICreateShader(const FRHIShaderCreateDesc& InCreateDesc) noexcept -> FShaderRHIRef
+	auto FVulkanDynamicRHI::RHICreateShader(const FShaderCode& InCreateDesc) noexcept -> FShaderRHIRef
 	{
-		if (!ShaderFormat::ValidateShaderCreateDesc(InCreateDesc) || InCreateDesc.CodeOwner->Target != VulkanShaderTarget
-			|| InCreateDesc.CodeOwner->CodeFormat != EShaderCodeFormat::Spirv15)
+		if (!InCreateDesc || InCreateDesc.GetCode().IsEmpty() || InCreateDesc.GetTarget() != VulkanShaderTarget)
 			RHITerminateOnFailure("native resource creation", "invalid or unsupported creation request");
+		auto& Cache = Device->GetShaderCache();
+		if (auto Shader = Cache.Find(InCreateDesc.GetShaderIdentity())) return Shader;
 		vk::Result CreationResult;
 		FShaderRHIRef Shader = new FVulkanShader(*Device, InCreateDesc, CreationResult);
 		if (CreationResult != vk::Result::eSuccess)
 		{
 			TerminateVulkanFailure(CreationResult, "Vulkan shader module creation");
 		}
-		return Shader;
+		return Cache.Publish(std::move(Shader));
 	}
 }

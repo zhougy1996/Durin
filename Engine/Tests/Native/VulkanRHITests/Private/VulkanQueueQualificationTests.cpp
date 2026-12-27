@@ -196,7 +196,7 @@ namespace Durin::VulkanRHI
 			ASSERT_TRUE(GDynamicRHI->RHIGetQueueCapabilities().bSplitBarriers)
 				<< "Native event qualification requires a supporting ICD; fallback is a different gate.";
 
-			auto Shader = GDynamicRHI->RHICreateShader(MakeShaderCreateDesc(Code.CompiledShaders[0]));
+			auto Shader = GDynamicRHI->RHICreateShader(Code.CompiledShaders[0]);
 			ASSERT_TRUE(Shader);
 			FComputePipelineStateInitializer Initializer;
 			Initializer.ComputeShader = Shader;
@@ -228,7 +228,7 @@ namespace Durin::VulkanRHI
 					FRHITransitionInfo{Readback, Whole, ERHIAccess::Discard, ERHIAccess::TransferWrite}});
 				Commands.SwitchPipeline(ERHIPipeline::Graphics);
 				Commands.SetComputePipelineState(*Pipeline);
-                const auto& Bindings = Code.CompiledShaders[0].Reflection.ResourceBindings;
+                const auto& Bindings = Code.CompiledShaders[0]->Reflection.ResourceBindings;
                 const auto Bind = [&](std::string_view Name, FRHIResource* Resource) {
                     const auto Found = std::ranges::find(Bindings, Name, &FShaderResourceBinding::Name);
                     requiref(Found != Bindings.end(), "Queue fixture binding is missing");

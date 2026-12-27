@@ -1,3 +1,4 @@
+#include "ShaderLibraryTestSupport.h"
 #include "HAL/FileManager.h"
 #include "RHIResources.h"
 #include "ShaderCore.h"
@@ -52,9 +53,9 @@ namespace Durin
 			ASSERT_TRUE(Actual) << FormatShaderCompilerErrors(Actual.Errors);
 			ASSERT_EQ(Actual.CompiledShaders.size(), 1u);
 			const auto& Shader = Actual.CompiledShaders.front();
-			EXPECT_TRUE(std::ranges::equal(Shader.Code, Reference.CompiledShaders.front().Code));
-			EXPECT_EQ(Shader.CodeHash != Previous, ExpectedChange);
-			Previous = Shader.CodeHash;
+			EXPECT_TRUE(std::ranges::equal(Shader.GetCode(), Reference.CompiledShaders.front().GetCode()));
+			EXPECT_EQ(Shader.GetCodeHash() != Previous, ExpectedChange);
+			Previous = Shader.GetCodeHash();
 			EXPECT_EQ(Cache.Find(*Key).size(), 2u);
 		};
 		Verify(false, true);
@@ -115,11 +116,11 @@ namespace Durin
 		) -> const FShaderResourceBinding*
 		{
 			const auto It = std::ranges::find(
-				Shader.Reflection.ResourceBindings,
+				Shader->Reflection.ResourceBindings,
 				Name,
 				&FShaderResourceBinding::Name
 			);
-			return It == Shader.Reflection.ResourceBindings.end() ? nullptr : &*It;
+			return It == Shader->Reflection.ResourceBindings.end() ? nullptr : &*It;
 		}
 
 		auto GetSpirvInterfaceLocations(
@@ -131,12 +132,12 @@ namespace Durin
 			constexpr uint16 OpVariable = 59;
 			constexpr uint32 DecorationLocation = 30;
 			std::vector<uint32> Words(
-				Shader.Code.size() / sizeof(uint32)
+				Shader.GetCode().size() / sizeof(uint32)
 			);
 			std::memcpy(
 				Words.data(),
-				Shader.Code.data(),
-				Shader.Code.size()
+				Shader.GetCode().data(),
+				Shader.GetCode().size()
 			);
 
 			std::unordered_map<uint32, uint32> LocationsById;
@@ -203,12 +204,12 @@ namespace Durin
 		{
 			constexpr uint16 OpTypeImage = 25;
 			std::vector<uint32> Words(
-				Shader.Code.size() / sizeof(uint32)
+				Shader.GetCode().size() / sizeof(uint32)
 			);
 			std::memcpy(
 				Words.data(),
-				Shader.Code.data(),
-				Shader.Code.size()
+				Shader.GetCode().data(),
+				Shader.GetCode().size()
 			);
 
 			std::set<uint32> Formats;
@@ -440,7 +441,7 @@ void ComputeMain(uint3 id : SV_DispatchThreadID)
 					}
 					const auto Result = Compiler.CompileSource("SessionLifetime", "/Unit/SessionLifetime.slang", Source, Options);
 					if (!Result) return FormatShaderCompilerErrors(Result.Errors);
-					if (Result.CompiledShaders.size() != 1 || Result.CompiledShaders.front().Reflection.ResourceBindings.size() != 3)
+					if (Result.CompiledShaders.size() != 1 || Result.CompiledShaders.front()->Reflection.ResourceBindings.size() != 3)
 						return std::string("Reflection lost resource bindings after resolver destruction.");
 				}
 				return std::string{};
@@ -468,7 +469,7 @@ void ComputeMain(uint3 id : SV_DispatchThreadID)
 			if (Failure) std::rethrow_exception(Failure);
 			ASSERT_TRUE(Output) << FormatShaderCompilerErrors(Output.Errors);
 			ASSERT_EQ(Output.CompiledShaders.size(), 1u);
-			EXPECT_FALSE(Output.CompiledShaders.front().Reflection.ResourceBindings.empty());
+			EXPECT_FALSE(Output.CompiledShaders.front()->Reflection.ResourceBindings.empty());
 		}
 	}
 
@@ -485,7 +486,7 @@ void ComputeMain(uint3 id : SV_DispatchThreadID)
 			void computeMain() { Output.Store(0, Input.Load(0)); }
 		)", Options);
 		ASSERT_TRUE(Bytes) << FormatShaderCompilerErrors(Bytes.Errors);
-		const auto& Bindings = Bytes.CompiledShaders.front().Reflection.ResourceBindings;
+		const auto& Bindings = Bytes.CompiledShaders.front()->Reflection.ResourceBindings;
 		ASSERT_EQ(Bindings.size(), 2u);
 		EXPECT_EQ(Bindings[0].Type, ERHIBindingType::BufferSRV);
 		EXPECT_EQ(Bindings[1].Type, ERHIBindingType::BufferUAV);
@@ -496,7 +497,7 @@ void ComputeMain(uint3 id : SV_DispatchThreadID)
 			void computeMain() { Output[0] = uint(Input[0].x); }
 		)", Options);
 		ASSERT_TRUE(Texels) << FormatShaderCompilerErrors(Texels.Errors);
-		const auto& Slots = Texels.CompiledShaders.front().Reflection.ResourceBindings;
+		const auto& Slots = Texels.CompiledShaders.front()->Reflection.ResourceBindings;
 		ASSERT_EQ(Slots.size(), 2u);
 		EXPECT_EQ(Slots[0].Type, ERHIBindingType::TexelBufferSRV);
 		EXPECT_EQ(Slots[0].ResourceShape, EShaderResourceShape::TexelFloat);
@@ -516,7 +517,7 @@ void ComputeMain(uint3 id : SV_DispatchThreadID)
 		ASSERT_TRUE(Output) << FormatShaderCompilerErrors(Output.Errors);
 		ASSERT_EQ(Output.CompiledShaders.size(), 1u);
 
-		const auto& Bindings = Output.CompiledShaders[0].Reflection.ResourceBindings;
+		const auto& Bindings = Output.CompiledShaders[0]->Reflection.ResourceBindings;
 		ASSERT_EQ(Bindings.size(), 3u);
 		EXPECT_EQ(Bindings[0].Name, "ReadBuffer");
 		EXPECT_EQ(Bindings[0].Type, ERHIBindingType::BufferSRV);
@@ -541,8 +542,8 @@ void ComputeMain(uint3 id : SV_DispatchThreadID)
             ASSERT_TRUE(Output) << FormatShaderCompilerErrors(Output.Errors);
             ASSERT_EQ(Output.CompiledShaders.size(), 2u);
             const bool ImGui = std::string_view(Program) == "ImGui";
-            EXPECT_EQ(Output.CompiledShaders[0].Reflection.ResourceBindings.size(), ImGui ? 1u : 0u);
-            EXPECT_EQ(Output.CompiledShaders[1].Reflection.ResourceBindings.size(), ImGui ? 2u : 3u);
+            EXPECT_EQ(Output.CompiledShaders[0]->Reflection.ResourceBindings.size(), ImGui ? 1u : 0u);
+            EXPECT_EQ(Output.CompiledShaders[1]->Reflection.ResourceBindings.size(), ImGui ? 2u : 3u);
             FShaderRuntimeRequest Request{.TargetPlatform = EShaderTargetPlatform::Win64,
                 .TargetProfile = EShaderTargetProfile::EditorValidation, .Category = EShaderRuntimeRequestCategory::FeatureProgram,
                 .Owner = "FiniteEditorAllocationTest", .Name = Program,
@@ -551,16 +552,15 @@ void ComputeMain(uint3 id : SV_DispatchThreadID)
             FByteBuffer Bytes;
             ASSERT_TRUE(EncodeShaderCookedLibrary(EShaderTargetPlatform::Win64, EShaderTargetProfile::EditorValidation, std::span(&Record, 1), Bytes));
             FShaderCookedLibrary Library;
-            const auto Shared = std::make_shared<const FByteBuffer>(Bytes);
-            ASSERT_TRUE(FShaderCookedLibrary::OpenBytes(Shared, EShaderTargetPlatform::Win64,
+            ASSERT_TRUE(Testing::OpenShaderLibrary(Bytes, EShaderTargetPlatform::Win64,
                 EShaderTargetProfile::EditorValidation, std::span(&Request, 1), Library));
-            FShaderCompilerOutput Replay;
-            ASSERT_TRUE(Library.Load(Request, Replay));
-            ASSERT_EQ(Replay.CompiledShaders.size(), 2u);
+            std::vector<FShaderCode> Replay;
+            ASSERT_TRUE(Library.LoadMetadata(Request, Replay));
+            ASSERT_EQ(Replay.size(), 2u);
             for (size_t Index = 0; Index < 2; ++Index)
-                EXPECT_EQ(Replay.CompiledShaders[Index].Reflection.ResourceBindings, Output.CompiledShaders[Index].Reflection.ResourceBindings);
+                EXPECT_EQ(Replay[Index]->Reflection.ResourceBindings, Output.CompiledShaders[Index]->Reflection.ResourceBindings);
             FShaderCookedLibrary WrongProfile;
-            EXPECT_FALSE(FShaderCookedLibrary::OpenBytes(Shared, EShaderTargetPlatform::Win64,
+            EXPECT_FALSE(Testing::OpenShaderLibrary(Bytes, EShaderTargetPlatform::Win64,
                 EShaderTargetProfile::Game, {}, WrongProfile));
         }
     }
@@ -577,9 +577,9 @@ void ComputeMain(uint3 id : SV_DispatchThreadID)
 		const auto Output = Compiler.Compile(ShaderPath.string(), Options);
 		ASSERT_TRUE(Output) << FormatShaderCompilerErrors(Output.Errors);
 		ASSERT_EQ(Output.CompiledShaders.size(), 2u);
-		EXPECT_TRUE(Output.CompiledShaders[0].Reflection.ResourceBindings.empty());
+		EXPECT_TRUE(Output.CompiledShaders[0]->Reflection.ResourceBindings.empty());
 		const auto& Fragment = Output.CompiledShaders[1];
-		ASSERT_EQ(Fragment.Reflection.ResourceBindings.size(), 3u);
+		ASSERT_EQ(Fragment->Reflection.ResourceBindings.size(), 3u);
 		ExpectResource(Fragment, "PreviewTexture", ERHIBindingType::Texture, EShaderStageFlags::Fragment);
 		ExpectResource(Fragment, "PreviewSampler", ERHIBindingType::Sampler, EShaderStageFlags::Fragment);
 		ExpectResource(Fragment, "PreviewSettings", ERHIBindingType::UniformBuffer, EShaderStageFlags::Fragment);
@@ -607,14 +607,14 @@ void ComputeMain(uint3 id : SV_DispatchThreadID)
 			const auto Output = Compiler.CompileSource("Texels", "/Unit/Texels.slang", Source, Options);
 			ASSERT_TRUE(Output) << FormatShaderCompilerErrors(Output.Errors);
 			const auto& Shader = Output.CompiledShaders.at(0);
-			const std::string_view MSL(reinterpret_cast<const char*>(Shader.Code.data()), Shader.Code.size());
+			const std::string_view MSL(reinterpret_cast<const char*>(Shader.GetCode().data()), Shader.GetCode().size());
 			EXPECT_TRUE(MSL.contains("texture_buffer<")) << MSL;
-			const auto Map = ShaderFormat::DecodeMetalMetadata(Shader.Frequency, Shader.PlatformData.GetBytes());
+			const auto Map = ShaderFormat::DecodeMetalMetadata(Shader->Frequency, Shader->PlatformData.GetBytes());
 			ASSERT_TRUE(Map);
 			const auto Role = std::string_view(Resource) == "Colors" ? ERHIBindingType::TexelBufferSRV : ERHIBindingType::TexelBufferUAV;
 			const auto It = std::ranges::find(Map->Bindings, Role, &FMetalShaderBinding::Type);
 			ASSERT_NE(It, Map->Bindings.end());
-			const auto& Reflected = Shader.Reflection.ResourceBindings;
+			const auto& Reflected = Shader->Reflection.ResourceBindings;
 			const auto Logical = std::ranges::find(Reflected, std::string_view(Resource), &FShaderResourceBinding::Name);
 			ASSERT_NE(Logical, Reflected.end());
 			EXPECT_EQ(It->SetIndex, Logical->SetIndex);
@@ -646,7 +646,7 @@ float4 FragmentMain(float4 p : SV_Position) : SV_Target
 		ASSERT_TRUE(Output) << FormatShaderCompilerErrors(Output.Errors);
 		ASSERT_EQ(Output.CompiledShaders.size(), 1u);
 		const auto& Shader = Output.CompiledShaders.front();
-		const std::string_view Msl(reinterpret_cast<const char*>(Shader.Code.data()), Shader.Code.size());
+		const std::string_view Msl(reinterpret_cast<const char*>(Shader.GetCode().data()), Shader.GetCode().size());
 		EXPECT_FALSE(Msl.contains("bool isfinite(")) << Msl;
 		EXPECT_FALSE(Msl.contains("float3 device ")) << Msl;
 	}
@@ -664,20 +664,20 @@ float4 FragmentMain(float4 p : SV_Position) : SV_Target
 		ASSERT_EQ(Output.CompiledShaders.size(), 2u);
 		for (const auto& Shader : Output.CompiledShaders)
 		{
-			EXPECT_EQ(Shader.Target, MetalShaderTarget);
-			EXPECT_EQ(Shader.CodeFormat, EShaderCodeFormat::MslSource);
-			EXPECT_EQ(Shader.BinaryEntryPoint, "main0");
-			ASSERT_TRUE(!Shader.Code.IsEmpty());
-			const std::string_view Source(reinterpret_cast<const char*>(Shader.Code.data()),
-				Shader.Code.size());
+			EXPECT_EQ(Shader.GetTarget(), MetalShaderTarget);
+			EXPECT_EQ(Shader.GetCodeFormat(), EShaderCodeFormat::MslSource);
+			EXPECT_EQ(Shader->BinaryEntryPoint, "main0");
+			ASSERT_TRUE(!Shader.GetCode().IsEmpty());
+			const std::string_view Source(reinterpret_cast<const char*>(Shader.GetCode().data()),
+				Shader.GetCode().size());
 			EXPECT_TRUE(Source.contains("#include <metal_stdlib>"));
-			EXPECT_NE(ShaderFormat::DecodeMetalMetadata(Shader.Frequency, Shader.PlatformData.GetBytes())->Identity, FXxHash128{});
+			EXPECT_NE(ShaderFormat::DecodeMetalMetadata(Shader->Frequency, Shader->PlatformData.GetBytes())->Identity, FXxHash128{});
 		}
 		const auto& Fragment = Output.CompiledShaders[1];
-		ASSERT_EQ(ShaderFormat::DecodeMetalMetadata(Fragment.Frequency, Fragment.PlatformData.GetBytes())->Bindings.size(), 3u);
-        const auto Native = ShaderFormat::DecodeMetalMetadata(Fragment.Frequency, Fragment.PlatformData.GetBytes());
+		ASSERT_EQ(ShaderFormat::DecodeMetalMetadata(Fragment->Frequency, Fragment->PlatformData.GetBytes())->Bindings.size(), 3u);
+        const auto Native = ShaderFormat::DecodeMetalMetadata(Fragment->Frequency, Fragment->PlatformData.GetBytes());
         ASSERT_TRUE(Native);
-        for (const auto& Resource : Fragment.Reflection.ResourceBindings) {
+        for (const auto& Resource : Fragment->Reflection.ResourceBindings) {
             const auto Match = std::ranges::find_if(Native->Bindings, [&](const auto& Binding) {
                 return Binding.SetIndex == Resource.SetIndex && Binding.BindingIndex == Resource.BindingIndex;
             });
@@ -709,12 +709,12 @@ void ComputeMain(uint3 id : SV_DispatchThreadID)
 		ASSERT_TRUE(Output) << FormatShaderCompilerErrors(Output.Errors);
 		ASSERT_EQ(Output.CompiledShaders.size(), 1u);
 		const auto& Shader = Output.CompiledShaders[0];
-		ASSERT_EQ(ShaderFormat::DecodeMetalMetadata(Shader.Frequency, Shader.PlatformData.GetBytes())->Bindings.size(), 3u);
-		EXPECT_EQ(Shader.ComputeThreadGroupSize,
+		ASSERT_EQ(ShaderFormat::DecodeMetalMetadata(Shader->Frequency, Shader->PlatformData.GetBytes())->Bindings.size(), 3u);
+		EXPECT_EQ(Shader->ComputeThreadGroupSize,
 			(std::array<uint32, 3>{2, 1, 1}));
-		EXPECT_EQ(ShaderFormat::DecodeMetalMetadata(Shader.Frequency, Shader.PlatformData.GetBytes())->Bindings[0], (FMetalShaderBinding{0, 0, ERHIBindingType::Texture, 0, 2}));
-		EXPECT_EQ(ShaderFormat::DecodeMetalMetadata(Shader.Frequency, Shader.PlatformData.GetBytes())->Bindings[1], (FMetalShaderBinding{0, 1, ERHIBindingType::Sampler, 0, 2}));
-		EXPECT_EQ(ShaderFormat::DecodeMetalMetadata(Shader.Frequency, Shader.PlatformData.GetBytes())->Bindings[2], (FMetalShaderBinding{0, 2, ERHIBindingType::BufferUAV, 0, 1}));
+		EXPECT_EQ(ShaderFormat::DecodeMetalMetadata(Shader->Frequency, Shader->PlatformData.GetBytes())->Bindings[0], (FMetalShaderBinding{0, 0, ERHIBindingType::Texture, 0, 2}));
+		EXPECT_EQ(ShaderFormat::DecodeMetalMetadata(Shader->Frequency, Shader->PlatformData.GetBytes())->Bindings[1], (FMetalShaderBinding{0, 1, ERHIBindingType::Sampler, 0, 2}));
+		EXPECT_EQ(ShaderFormat::DecodeMetalMetadata(Shader->Frequency, Shader->PlatformData.GetBytes())->Bindings[2], (FMetalShaderBinding{0, 2, ERHIBindingType::BufferUAV, 0, 1}));
 	}
 #endif
 
@@ -736,9 +736,9 @@ void ComputeMain(uint3 id : SV_DispatchThreadID)
 		const FShaderCode& Vertex = Output.CompiledShaders[0];
 		const FShaderCode& Fragment = Output.CompiledShaders[1];
 		const FShaderCode& Compute = Output.CompiledShaders[2];
-		EXPECT_TRUE(Vertex.Reflection.ResourceBindings.empty());
-		ASSERT_EQ(Fragment.Reflection.ResourceBindings.size(), 6u);
-		ASSERT_EQ(Compute.Reflection.ResourceBindings.size(), 7u);
+		EXPECT_TRUE(Vertex->Reflection.ResourceBindings.empty());
+		ASSERT_EQ(Fragment->Reflection.ResourceBindings.size(), 6u);
+		ASSERT_EQ(Compute->Reflection.ResourceBindings.size(), 7u);
 
 		for (const FShaderCode* Shader : {&Fragment, &Compute})
 		{
@@ -774,8 +774,8 @@ void ComputeMain(uint3 id : SV_DispatchThreadID)
 		ASSERT_EQ(Output.CompiledShaders.size(), 3u);
 		const FShaderCode& Fragment = Output.CompiledShaders[1];
 		const FShaderCode& Compute = Output.CompiledShaders[2];
-		ASSERT_EQ(Fragment.Reflection.ResourceBindings.size(), 5u);
-		ASSERT_EQ(Compute.Reflection.ResourceBindings.size(), 6u);
+		ASSERT_EQ(Fragment->Reflection.ResourceBindings.size(), 5u);
+		ASSERT_EQ(Compute->Reflection.ResourceBindings.size(), 6u);
 		for (const FShaderCode* Shader : {&Fragment, &Compute})
 		{
 			const EShaderStageFlags Stage = Shader == &Fragment ? EShaderStageFlags::Fragment : EShaderStageFlags::Compute;
@@ -805,9 +805,9 @@ void ComputeMain(uint3 id : SV_DispatchThreadID)
 		const FShaderCompilerOutput Output = Compiler.Compile(ShaderPath.string(), Options);
 		ASSERT_TRUE(Output) << FormatShaderCompilerErrors(Output.Errors);
 		ASSERT_EQ(Output.CompiledShaders.size(), 2u);
-		EXPECT_TRUE(Output.CompiledShaders[0].Reflection.ResourceBindings.empty());
+		EXPECT_TRUE(Output.CompiledShaders[0]->Reflection.ResourceBindings.empty());
 		const FShaderCode& Fragment = Output.CompiledShaders[1];
-		ASSERT_EQ(Fragment.Reflection.ResourceBindings.size(), 5u);
+		ASSERT_EQ(Fragment->Reflection.ResourceBindings.size(), 5u);
 		ExpectResource(Fragment, "SceneColorTexture", ERHIBindingType::Texture, EShaderStageFlags::Fragment);
 		ExpectResource(Fragment, "CloudTexture", ERHIBindingType::Texture, EShaderStageFlags::Fragment);
 		ExpectResource(Fragment, "SceneDepthTexture", ERHIBindingType::Texture, EShaderStageFlags::Fragment);
@@ -830,9 +830,9 @@ void ComputeMain(uint3 id : SV_DispatchThreadID)
 		const FShaderCompilerOutput Output = Compiler.Compile(ShaderPath.string(), Options);
 		ASSERT_TRUE(Output) << FormatShaderCompilerErrors(Output.Errors);
 		ASSERT_EQ(Output.CompiledShaders.size(), 2u);
-		EXPECT_TRUE(Output.CompiledShaders[0].Reflection.ResourceBindings.empty());
+		EXPECT_TRUE(Output.CompiledShaders[0]->Reflection.ResourceBindings.empty());
 		const FShaderCode& Fragment = Output.CompiledShaders[1];
-		ASSERT_EQ(Fragment.Reflection.ResourceBindings.size(), 4u);
+		ASSERT_EQ(Fragment->Reflection.ResourceBindings.size(), 4u);
 		ExpectResource(Fragment, "CurrentCloud", ERHIBindingType::Texture, EShaderStageFlags::Fragment);
 		ExpectResource(Fragment, "PreviousCloud", ERHIBindingType::Texture, EShaderStageFlags::Fragment);
 		ExpectResource(Fragment, "HistorySampler", ERHIBindingType::Sampler, EShaderStageFlags::Fragment);
@@ -852,9 +852,9 @@ void ComputeMain(uint3 id : SV_DispatchThreadID)
 		ASSERT_EQ(Output.CompiledShaders.size(), 1u);
 
 		const FShaderCode& Shader = Output.CompiledShaders[0];
-		EXPECT_EQ(Shader.Frequency, EShaderFrequency::Fragment);
-		EXPECT_FALSE(Shader.Code.IsEmpty());
-		EXPECT_TRUE(Shader.Reflection.ResourceBindings.empty());
+		EXPECT_EQ(Shader->Frequency, EShaderFrequency::Fragment);
+		EXPECT_FALSE(Shader.GetCode().IsEmpty());
+		EXPECT_TRUE(Shader->Reflection.ResourceBindings.empty());
 	}
 
 	TEST_F(FShaderReflectionTests, MeshVertexShaderPreservesVertexAbi)
@@ -877,15 +877,15 @@ void ComputeMain(uint3 id : SV_DispatchThreadID)
 		const FShaderCode& VertexShader =
 			Output.CompiledShaders[0];
 
-		EXPECT_EQ(VertexShader.SourceEntryPoint, "VertexMain");
-		EXPECT_EQ(VertexShader.BinaryEntryPoint, "main");
+		EXPECT_EQ(VertexShader->SourceEntryPoint, "VertexMain");
+		EXPECT_EQ(VertexShader->BinaryEntryPoint, "main");
 		EXPECT_EQ(
 			GetSpirvInputLocations(VertexShader),
 			(std::set<uint32>{0, 1, 2, 3, 4, 5, 6, 7})
 		);
 
-		EXPECT_EQ(VertexShader.Reflection.StaticSlotLayoutId, FRHIUniformBufferLayout::InstanceCulling().ComputeStaticLayoutId());
-		ASSERT_EQ(VertexShader.Reflection.ResourceBindings.size(), 6u);
+		EXPECT_EQ(VertexShader->Reflection.StaticSlotLayoutId, FRHIUniformBufferLayout::InstanceCulling().ComputeStaticLayoutId());
+		ASSERT_EQ(VertexShader->Reflection.ResourceBindings.size(), 6u);
 		for (const auto Name : {"MaterialView", "GPUScenePrimitiveSceneData", "GPUSceneInstanceSceneData",
 			"GPUSceneInstancePayloadData", "GPUSceneInstanceIds", "InstanceCullingDrawOffset"}) {
 			const auto* Binding = FindBinding(VertexShader, Name);
@@ -914,8 +914,8 @@ void ComputeMain(uint3 id : SV_DispatchThreadID)
             "Texture2D<float4> Input; [shader(\"fragment\")] float4 Main() : SV_Target { return Input.Load(int3(0,0,0)); }", FragmentOptions);
         ASSERT_TRUE(Vertex) << FormatShaderCompilerErrors(Vertex.Errors);
         ASSERT_TRUE(Fragment) << FormatShaderCompilerErrors(Fragment.Errors);
-        const auto& V = Vertex.CompiledShaders[0].Reflection;
-        const auto& F = Fragment.CompiledShaders[0].Reflection;
+        const auto& V = Vertex.CompiledShaders[0]->Reflection;
+        const auto& F = Fragment.CompiledShaders[0]->Reflection;
         ASSERT_EQ(V.ResourceBindings.size(), 1u); ASSERT_EQ(F.ResourceBindings.size(), 1u);
         EXPECT_EQ(V.ResourceBindings[0].BindingIndex, F.ResourceBindings[0].BindingIndex);
         EXPECT_EQ(V.ResourceBindings[0].SetIndex, 0u);
@@ -937,10 +937,10 @@ void ComputeMain(uint3 id : SV_DispatchThreadID)
         const auto Check = [&](const FShaderCompilerOutput& Output) {
             ASSERT_TRUE(Output) << FormatShaderCompilerErrors(Output.Errors);
             ASSERT_EQ(Output.CompiledShaders.size(), 3u);
-            EXPECT_TRUE(Output.CompiledShaders[0].Reflection.ResourceBindings.empty());
+            EXPECT_TRUE(Output.CompiledShaders[0]->Reflection.ResourceBindings.empty());
             for (size_t Index : {1u, 2u}) {
                 const auto& Shader = Output.CompiledShaders[Index];
-                EXPECT_EQ(Shader.Reflection.ResourceBindings.size(), Index == 1 ? 5u : 6u);
+                EXPECT_EQ(Shader->Reflection.ResourceBindings.size(), Index == 1 ? 5u : 6u);
                 for (const char* Name : {"GBufferMaterial", "GBufferNormals", "GBufferSurface", "SceneDepth"}) {
                     const auto* Binding = FindBinding(Shader, Name);
                     ASSERT_NE(Binding, nullptr);
@@ -985,8 +985,8 @@ void ComputeMain(uint3 id : SV_DispatchThreadID)
         auto Warm = ShaderSharedOutput::Assemble(Options, Shared);
         ASSERT_TRUE(Warm) << FormatShaderCompilerErrors(Warm.Errors);
         for (size_t Index = 0; Index < 3; ++Index)
-            EXPECT_EQ(Warm.CompiledShaders[Index].Reflection.ResourceBindings,
-                Relocated.CompiledShaders[Index].Reflection.ResourceBindings);
+            EXPECT_EQ(Warm.CompiledShaders[Index]->Reflection.ResourceBindings,
+                Relocated.CompiledShaders[Index]->Reflection.ResourceBindings);
         FByteBuffer Payload;
         ASSERT_TRUE(ShaderCompiledOutput::Encode(Options, Warm, Payload));
         FShaderCompilerOutput Decoded;
@@ -1001,18 +1001,18 @@ void ComputeMain(uint3 id : SV_DispatchThreadID)
         ASSERT_TRUE(EncodeShaderCookedLibrary(EShaderTargetPlatform::Win64, EShaderTargetProfile::Game,
             std::span(&Record, 1), LibraryBytes));
         FShaderCookedLibrary Library;
-        ASSERT_TRUE(FShaderCookedLibrary::OpenBytes(std::make_shared<const FByteBuffer>(LibraryBytes),
+        ASSERT_TRUE(Testing::OpenShaderLibrary(LibraryBytes,
             EShaderTargetPlatform::Win64, EShaderTargetProfile::Game, std::span(&Request, 1), Library));
-        FShaderCompilerOutput Runtime;
-        ASSERT_TRUE(Library.Load(Request, Runtime));
-        Check(Runtime);
+        std::vector<FShaderCode> Runtime;
+        ASSERT_TRUE(Library.LoadMetadata(Request, Runtime));
+        ASSERT_EQ(Runtime.size(), 3u);
         for (size_t Index = 0; Index < 3; ++Index)
-            EXPECT_EQ(Runtime.CompiledShaders[Index].Reflection.ResourceBindings, Relocated.CompiledShaders[Index].Reflection.ResourceBindings);
-        for (const auto& Product : Runtime.CompiledShaders) {
-            const auto Native = ShaderFormat::BuildMetalBindingMap(Product.Frequency,
-                Product.Reflection.ResourceBindings);
+            EXPECT_EQ(Runtime[Index]->Reflection.ResourceBindings, Relocated.CompiledShaders[Index]->Reflection.ResourceBindings);
+        for (const auto& Product : Runtime) {
+            const auto Native = ShaderFormat::BuildMetalBindingMap(Product->Frequency,
+                Product->Reflection.ResourceBindings);
             ASSERT_TRUE(Native);
-            for (const auto& Resource : Product.Reflection.ResourceBindings) {
+            for (const auto& Resource : Product->Reflection.ResourceBindings) {
                 const auto Mapped = std::ranges::find_if(Native->Bindings, [&](const auto& B) {
                     return B.SetIndex == Resource.SetIndex && B.BindingIndex == Resource.BindingIndex;
                 });
@@ -1036,9 +1036,11 @@ void ComputeMain(uint3 id : SV_DispatchThreadID)
         for (size_t Index : {1u, 2u}) {
             FShaderType ReplayType(std::format("ContactReplay{}", Index), "/Unit/Replay", Options.Frequencies[Index],
                 Options.EntryPoints[Index], {}, nullptr, nullptr, nullptr, &Metadata);
-            auto Shader = ReplayType.CreateShaderInstance(nullptr, std::make_shared<FShaderReflectionData>(Runtime.CompiledShaders[Index].Reflection));
-            ASSERT_TRUE(Shader) << Shader.error();
-            const auto Bindings = (*Shader)->GetParameterBindings();
+            FShaderMapBase Map;
+            const std::array Entries{FShaderMapEntry{{&ReplayType}, 0}};
+            auto Result = Map.InitializeSharedContent(Entries, {Runtime[Index]}, Library);
+            ASSERT_TRUE(Result) << Result.error();
+            const auto Bindings = Map.GetShader(&ReplayType)->GetParameterBindings();
             const auto Params = std::ranges::find(Bindings, "Params", &FShaderParameterBinding::Name);
             ASSERT_NE(Params, Bindings.end());
             EXPECT_EQ(Params->SetIndex, 2u); EXPECT_EQ(Params->BindingIndex, 11u);
@@ -1059,7 +1061,7 @@ void ComputeMain(uint3 id : SV_DispatchThreadID)
 		ASSERT_EQ(Output.CompiledShaders.size(), 2u);
 		const auto& Fragment = Output.CompiledShaders[1];
 		EXPECT_EQ(GetSpirvOutputLocations(Fragment), (std::set<uint32>{0}));
-		ASSERT_EQ(Fragment.Reflection.ResourceBindings.size(), 12u);
+		ASSERT_EQ(Fragment->Reflection.ResourceBindings.size(), 12u);
 		for (const auto Name : {"GBufferMaterial", "GBufferNormals", "GBufferSurface", "GBufferModelData", "SceneDepth",
 			"DirectionalShadowTexture", "ContactVisibility", "VolumetricCloudVisibility"})
 			ExpectResource(Fragment, Name, ERHIBindingType::Texture, EShaderStageFlags::Fragment);

@@ -492,7 +492,7 @@ namespace Durin
 					EShaderTargetProfile::Game, {}, PreviousLibrary)) return false;
 			}
 			return std::ranges::all_of(Entry.MaterialShaderHashes,
-				[&](auto Hash) { return !PreviousLibrary.FindMaterialCode(Hash).IsEmpty(); });
+				[&](auto Hash) { return !PreviousLibrary.LoadShaderCode(Hash).IsEmpty(); });
 		};
 		std::vector<FCookSavePlan> Plans;
 		FCookState NewState{Request.TargetPlatform, Request.TargetProfile};
@@ -788,7 +788,7 @@ namespace Durin
 					// Hits carry references in CookState. Copy only code still reachable in this generation.
 					for (const auto& Entry : NewState.Entries)
 						for (const auto& Hash : Entry.MaterialShaderHashes)
-							if (!MaterialCode.contains(Hash) && !RetainMaterialCode(Hash, PreviousLibrary.FindMaterialCode(Hash)))
+							if (!MaterialCode.contains(Hash) && !RetainMaterialCode(Hash, PreviousLibrary.LoadShaderCode(Hash)))
 								return Finish(ECookRunStatus::Failed, ECookRunError::OutputLimit);
 					FByteBuffer ShaderBytes;
 					if (const auto ShaderResult = BuildCookedShaderLibrary(ShaderPlatform, EShaderTargetProfile::Game, ShaderBytes, Request.IsCancelled, MaterialCode); !ShaderResult)

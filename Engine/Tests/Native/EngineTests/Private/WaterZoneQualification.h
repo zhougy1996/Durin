@@ -68,11 +68,14 @@ static auto QualifyWaterZone(Durin::ERHIBackend Backend) -> void
 	FModuleManager::Get().LoadModuleChecked("Water");
 	FModuleManager::Get().LoadModuleChecked("RenderCore");
 	Testing::FScopedRenderingEnvironment Rendering(Backend);
-	GeometryDepthCaptureOutput = FShaderCompilingManager::Get().CompileGeneratedSync({
+	const auto Output = FShaderCompilingManager::Get().CompileGeneratedSync({
 		.Target = GetRuntimeShaderTarget(), .VirtualPath = "/Generated/Qualification/WaterDepthCapture",
 		.Source = std::string(DepthCaptureSource), .EntryPoints = {"VertexMain", "FragmentMain"},
 		.Frequencies = {EShaderFrequency::Vertex, EShaderFrequency::Fragment}});
-	ASSERT_TRUE(GeometryDepthCaptureOutput) << FormatShaderCompilerErrors(GeometryDepthCaptureOutput.Errors);
+	ASSERT_TRUE(Output) << FormatShaderCompilerErrors(Output.Errors);
+	const std::array<const FShaderType*, 2> DepthTypes{&FDepthCaptureVertexShader::StaticType(), &FDepthCaptureFragmentShader::StaticType()};
+	ASSERT_TRUE(GeometryDepthCaptureMap.Initialize(DepthTypes, Output, GetRuntimeShaderTarget()));
+	const std::shared_ptr<void> DepthCleanup(nullptr, [](void*) { GeometryDepthCaptureMap.Reset(); });
 	auto& Renderer = Rendering.GetRenderer();
 	InitializeAssetCompilingManager();
 	const std::shared_ptr<void> AssetCleanup(nullptr, [](void*) {

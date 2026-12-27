@@ -57,24 +57,25 @@ namespace Durin
 		FPaths::SetDerivedDataCacheDir((Root / "DDC").generic_string());
 		const auto Producer = GetMetalLibraryProducerIdentity();
 		ASSERT_TRUE(Producer) << Producer.error();
-		FShaderCode Shader;
+		FShaderCodeBuilder Shader;
 		Shader.Target = MetalShaderTarget;
 		Shader.CodeFormat = EShaderCodeFormat::MslSource;
 		Shader.Frequency = EShaderFrequency::Vertex;
 		Shader.BinaryEntryPoint = "VertexMain";
 		constexpr std::string_view Source = "#include <metal_stdlib>\nusing namespace metal;\nvertex float4 VertexMain(uint id [[vertex_id]]) { return float4(float(id), 0, 0, 1); }\n";
 		Shader.Code = FSharedByteBuffer::Copy(std::as_bytes(std::span(Source)));
-		Shader.CodeHash = FXxHash128::HashBuffer(Shader.Code);
 		const auto Map = ShaderFormat::BuildMetalBindingMap(Shader.Frequency, {});
 		ASSERT_TRUE(Map);
 		const auto Metadata = ShaderFormat::EncodeMetalMetadata(Shader.Frequency, *Map);
 		ASSERT_TRUE(Metadata);
 		Shader.PlatformData = *Metadata;
+		const auto Published = ShaderFormat::FinalizeShaderCode(Shader);
+		ASSERT_TRUE(Published);
 		FShaderBuildService Service;
 		FSharedByteBuffer Previous;
 		for (uint32 Round = 0; Round < 3; ++Round)
 		{
-			auto Request = MakeMetalLibraryBuildRequest(Shader, *Producer);
+			auto Request = MakeMetalLibraryBuildRequest(*Published, *Producer);
 			ASSERT_TRUE(Request) << Request.error();
 			Durin::DerivedData::FBuildPolicy OptionsPolicy = Round < 2 ? DerivedData::EBuildPolicy::Build | DerivedData::EBuildPolicy::CacheStore : DerivedData::EBuildPolicy::Cache;
 			const auto Begin = std::chrono::steady_clock::now();
@@ -97,7 +98,7 @@ namespace Durin
 			if (Entry.is_regular_file() && Entry.path().extension() == ".bin") NativeRecords.push_back(Entry.path());
 		ASSERT_EQ(NativeRecords.size(), 1u);
 		{ std::ofstream Corrupt(NativeRecords.front(), std::ios::binary | std::ios::trunc); Corrupt << "corrupt"; ASSERT_TRUE(Corrupt.good()); }
-		auto RepairRequest = MakeMetalLibraryBuildRequest(Shader, *Producer);
+		auto RepairRequest = MakeMetalLibraryBuildRequest(*Published, *Producer);
 		ASSERT_TRUE(RepairRequest);
 		const auto Repaired = Service.Execute(std::move(*RepairRequest), {});
 		ASSERT_EQ(Repaired.Status, DerivedData::EStatus::Ok) << (Repaired.Output.GetLogs().empty() ? std::string_view{} : std::string_view(Repaired.Output.GetLogs().front().Text));
@@ -109,8 +110,9 @@ namespace Durin
 		auto InvalidSource = Shader;
 		const std::string InvalidText = std::string(Source) + "\n#error native_failure_fixture\n";
 		InvalidSource.Code = FSharedByteBuffer::Copy(std::as_bytes(std::span(InvalidText)));
-		InvalidSource.CodeHash = FXxHash128::HashBuffer(InvalidSource.Code);
-		auto InvalidRequest = MakeMetalLibraryBuildRequest(InvalidSource, *Producer);
+		auto InvalidStage = ShaderFormat::FinalizeShaderCode(std::move(InvalidSource));
+		ASSERT_TRUE(InvalidStage);
+		auto InvalidRequest = MakeMetalLibraryBuildRequest(*InvalidStage, *Producer);
 		ASSERT_TRUE(InvalidRequest);
 		const auto Invalid = Service.Execute(std::move(*InvalidRequest), {});
 		EXPECT_EQ(Invalid.Status, DerivedData::EStatus::Error);
@@ -128,8 +130,8 @@ namespace Durin
 		const auto Built = Builder.GetOrCompileGenerated(Request);
 		ASSERT_TRUE(Built) << FormatShaderCompilerErrors(Built.Errors);
 		ASSERT_EQ(Built.CompiledShaders.size(), 1);
-		EXPECT_EQ(Built.CompiledShaders[0].Target, MetalLibraryShaderTarget);
-		EXPECT_TRUE(ShaderFormat::ValidateShaderCode(Built.CompiledShaders[0]));
+		EXPECT_EQ(Built.CompiledShaders[0].GetTarget(), MetalLibraryShaderTarget);
+		EXPECT_TRUE(ShaderFormat::ValidateMetalLibrary(Built.CompiledShaders[0].GetCode().GetBytes()));
 		{
 			const char* CurrentDeveloper = std::getenv("DEVELOPER_DIR");
 			struct FRestoreDeveloper
@@ -173,7 +175,7 @@ namespace Durin
 			First.RequestCancel();
 			auto Second = AsyncBuilder.CompileGenerated(Request, {}, [&](auto Result) {
 				EXPECT_TRUE(Result) << FormatShaderCompilerErrors(Result.Errors);
-				if (Result) EXPECT_EQ(Result.CompiledShaders.front().Target, MetalLibraryShaderTarget);
+				if (Result) EXPECT_EQ(Result.CompiledShaders.front().GetTarget(), MetalLibraryShaderTarget);
 				++Completed;
 			});
 
@@ -229,9 +231,9 @@ namespace Durin
 					ASSERT_TRUE(Outputs[Index]) << FormatShaderCompilerErrors(Outputs[Index].Errors);
 					ASSERT_EQ(Outputs[Index].CompiledShaders.size(), 1u);
 					const auto& Shader = Outputs[Index].CompiledShaders[0];
-					ASSERT_TRUE(!Shader.Code.IsEmpty());
-					Bytes += Shader.Code.size();
-					if (Mode) EXPECT_EQ(Shader.CodeHash, Cold[Index].CompiledShaders[0].CodeHash);
+					ASSERT_TRUE(!Shader.GetCode().IsEmpty());
+					Bytes += Shader.GetCode().size();
+					if (Mode) EXPECT_EQ(Shader.GetCodeHash(), Cold[Index].CompiledShaders[0].GetCodeHash());
 				}
 				if (!Mode)
 				{

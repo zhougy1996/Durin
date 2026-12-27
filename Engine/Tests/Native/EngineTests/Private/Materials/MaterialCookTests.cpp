@@ -207,11 +207,11 @@ TEST(FMaterialCookTests, StaticSwitchAndTextureOverridesCookWithTheirDependencie
 			ASSERT_TRUE(Result);
 			const auto& Map = *Result;
 			if (HighStages)
-				for (const auto& Shader : Map.CompiledShaders) HighStages->insert(Shader.CodeHash);
+				for (const auto& Shader : Map.CompiledShaders) HighStages->insert(Shader.Stage.GetCodeHash());
 			Expected += Map.ShaderMapId.ToString() + " ";
 			const auto* Stage = Map.FindCompiledShader({"FSurfaceFragmentShader", 0, {}});
 			ASSERT_TRUE(Stage);
-			Expected += Stage->CodeHash.ToString() + "\n";
+			Expected += Stage->Stage.GetCodeHash().ToString() + "\n";
 		}
 		ASSERT_TRUE(FFileHelper::SaveArrayToFile(std::as_bytes(std::span(Expected)), Output / "expected-maps.txt"));
 	};
@@ -305,7 +305,7 @@ TEST(FMaterialCookTests, StaticSwitchAndTextureOverridesCookWithTheirDependencie
 		}
 		for (auto Hash : Hashes)
 		{
-			const auto Code = Library.FindMaterialCode(Hash);
+			const auto Code = Library.LoadShaderCode(Hash);
 			ASSERT_FALSE(Code.IsEmpty());
 			EXPECT_EQ(FXxHash128::HashBuffer(Code), Hash);
 			EXPECT_TRUE(std::ranges::search(*Header, Code.GetBytes()).empty());
@@ -315,9 +315,8 @@ TEST(FMaterialCookTests, StaticSwitchAndTextureOverridesCookWithTheirDependencie
 	ASSERT_EQ(PackageHashes.size(), 3u);
 	EXPECT_EQ(PackageHashes.at(BasePath.ToString()), PackageHashes.at(TextureInstancePath.ToString()));
 	EXPECT_NE(PackageHashes.at(BasePath.ToString()), PackageHashes.at(InstancePath.ToString()));
-	EXPECT_EQ(Library.GetMaterialCodeCount(), ReferencedCode.size());
 	uint64 MaterialCodeBytes = 0;
-	for (const auto& Hash : ReferencedCode) MaterialCodeBytes += Library.FindMaterialCode(Hash).size();
+	for (const auto& Hash : ReferencedCode) MaterialCodeBytes += Library.LoadShaderCode(Hash).size();
 	std::cout << "[MaterialCook] library_after_hits_bytes=" << AfterHits->size()
 		<< " material_hashes=" << ReferencedCode.size() << " material_code_bytes=" << MaterialCodeBytes << "\n";
 	std::set<FXxHash128> HighStages;
@@ -329,7 +328,7 @@ TEST(FMaterialCookTests, StaticSwitchAndTextureOverridesCookWithTheirDependencie
 		for (auto Hash : ReferencedCode)
 		{
 			if (HighStages.contains(Hash)) continue;
-			const auto Code = Library.FindMaterialCode(Hash);
+			const auto Code = Library.LoadShaderCode(Hash);
 			ASSERT_FALSE(Code.IsEmpty());
 			const auto Range = std::ranges::search(*AfterHits, Code.GetBytes());
 			ASSERT_FALSE(Range.empty());
@@ -350,7 +349,7 @@ TEST(FMaterialCookTests, StaticSwitchAndTextureOverridesCookWithTheirDependencie
 		ASSERT_TRUE(ReferencedCode.contains(Required));
 		FMaterialShaderCodeTable Remaining;
 		for (auto Hash : ReferencedCode)
-			if (Hash != Required) Remaining.emplace(Hash, Library.FindMaterialCode(Hash));
+			if (Hash != Required) Remaining.emplace(Hash, Library.LoadShaderCode(Hash));
 		FByteBuffer MissingStage;
 		const auto Built = BuildCookedShaderLibrary(ToShaderTargetPlatform(Platform).value(),
 			EShaderTargetProfile::Game, MissingStage, {}, Remaining);
@@ -358,7 +357,7 @@ TEST(FMaterialCookTests, StaticSwitchAndTextureOverridesCookWithTheirDependencie
 		ASSERT_TRUE(FFileHelper::SaveArrayToFile(MissingStage, Output.parent_path() / "MissingStage" / ShaderCookedLibraryRelativePath));
 
 		auto CorruptStage = *AfterHits;
-		const auto Stage = Library.FindMaterialCode(Required);
+		const auto Stage = Library.LoadShaderCode(Required);
 		ASSERT_FALSE(Stage.IsEmpty());
 		auto Range = std::ranges::search(CorruptStage, Stage.GetBytes());
 		ASSERT_FALSE(Range.empty());

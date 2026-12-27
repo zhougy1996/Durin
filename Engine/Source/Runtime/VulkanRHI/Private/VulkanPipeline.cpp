@@ -28,7 +28,7 @@ namespace Durin::VulkanRHI
 			ShaderStageInfo
 				.setStage(ShaderStage)
 				.setModule(VulkanShader->GetShaderModule())
-				.setPName(VulkanShader->GetEntryPoint());
+				.setPName(VulkanShader->GetEntryPoint().data());
 
 			ShaderStages.push_back(ShaderStageInfo);
 		}
@@ -430,7 +430,7 @@ namespace Durin::VulkanRHI
 		vk::PipelineShaderStageCreateInfo StageInfo;
 		StageInfo.setStage(vk::ShaderStageFlagBits::eCompute)
 			.setModule(Shader->GetShaderModule())
-			.setPName(Shader->GetEntryPoint());
+			.setPName(Shader->GetEntryPoint().data());
 		vk::ComputePipelineCreateInfo Info;
 		Info.setStage(StageInfo).setLayout(Layout);
 		vk::Pipeline Pipeline{};

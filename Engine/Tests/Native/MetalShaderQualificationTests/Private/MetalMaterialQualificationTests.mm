@@ -98,13 +98,13 @@ namespace
 	auto TranslateMaterialStage(const Durin::FShaderCode& Shader, std::string& Error)
 		-> std::string
 	{
-		if (Shader.Code.IsEmpty() || Shader.Code.size() % sizeof(SpvId) != 0)
+		if (Shader.GetCode().IsEmpty() || Shader.GetCode().size() % sizeof(SpvId) != 0)
 		{
 			Error = "Invalid material SPIR-V byte count";
 			return {};
 		}
-		std::vector<SpvId> Words(Shader.Code.size() / sizeof(SpvId));
-		std::memcpy(Words.data(), Shader.Code.data(), Shader.Code.size());
+		std::vector<SpvId> Words(Shader.GetCode().size() / sizeof(SpvId));
+		std::memcpy(Words.data(), Shader.GetCode().data(), Shader.GetCode().size());
 		spvc_context Context = nullptr;
 		if (spvc_context_create(&Context) != SPVC_SUCCESS)
 		{
@@ -126,11 +126,11 @@ namespace
 				SPVC_COMPILER_OPTION_MSL_VERSION, SPVC_MAKE_MSL_VERSION(2, 0, 0));
 		if (Result == SPVC_SUCCESS)
 			Result = spvc_compiler_install_compiler_options(Compiler, Options);
-		if (Result == SPVC_SUCCESS && Shader.Frequency == Durin::EShaderFrequency::Vertex)
+		if (Result == SPVC_SUCCESS && Shader->Frequency == Durin::EShaderFrequency::Vertex)
 		{
 			// Reserve the view, scene data, vertex stream and instance selection slots.
 			unsigned NextBuffer = 7, NextTexture = 0, NextSampler = 0;
-			for (const auto& Resource : Shader.Reflection.ResourceBindings)
+			for (const auto& Resource : Shader->Reflection.ResourceBindings)
 			{
 				spvc_msl_resource_binding_2 Binding;
 				spvc_msl_resource_binding_init_2(&Binding);
@@ -260,9 +260,10 @@ TEST(FMetalMaterialQualificationTests, ProductionMaterialDirectMslCompiles)
 			const auto Generated = Durin::GenerateMaterialProgramSlang(*Compiled);
 			ASSERT_TRUE(Generated) << Durin::FormatMaterialProgramDiagnostics(Generated.Diagnostics);
 			ASSERT_FALSE(Compiled->CompiledShaders.empty());
-			for (const auto& Shader : Compiled->CompiledShaders)
+			for (const auto& Product : Compiled->CompiledShaders)
 			{
-				const auto& Entry = Shader.SourceEntryPoint;
+				const auto& Shader = Product.Stage;
+				const auto& Entry = Shader->SourceEntryPoint;
 				SCOPED_TRACE(std::string(bTextured ? "lit masked " : "unlit ") + std::string(Entry));
 				std::string Error;
 				const auto MSL = CompileMaterialDirectMSL(Generated.Source, Entry, Error);
@@ -278,7 +279,7 @@ TEST(FMetalMaterialQualificationTests, ProductionMaterialDirectMslCompiles)
 					newFunctionWithName:[NSString stringWithUTF8String:Entry.data()]];
 				ASSERT_NE(Function, nil);
 				EXPECT_EQ(Function.functionType,
-					Shader.Frequency == Durin::EShaderFrequency::Vertex
+					Shader->Frequency == Durin::EShaderFrequency::Vertex
 						? MTLFunctionTypeVertex : MTLFunctionTypeFragment);
 			}
 		}
@@ -302,9 +303,10 @@ TEST(FMetalMaterialQualificationTests, ProductionMaterialVariantsCompileAsMetalL
 			EXPECT_EQ(Compiled->GetUniformExpressionSet().Layout.Fields.size(), bTextured ? 4u : 0u);
 			ASSERT_TRUE(Durin::ValidateMaterialCompiledStages(
 				Compiled->CompiledShaders, Compiled->GetUniformExpressionSet().Layout, {}, {}, Compiled->RequiredEntries));
-			for (const auto& Shader : Compiled->CompiledShaders)
+			for (const auto& Product : Compiled->CompiledShaders)
 			{
-				SCOPED_TRACE(Shader.SourceEntryPoint);
+				const auto& Shader = Product.Stage;
+				SCOPED_TRACE(Shader->SourceEntryPoint);
 				std::string CrossError;
 				const std::string MetalCode = TranslateMaterialStage(Shader, CrossError);
 				ASSERT_FALSE(MetalCode.empty()) << CrossError;
@@ -318,7 +320,7 @@ TEST(FMetalMaterialQualificationTests, ProductionMaterialVariantsCompileAsMetalL
 				id<MTLFunction> Function = [Library newFunctionWithName:@"main0"];
 				ASSERT_NE(Function, nil);
 				EXPECT_EQ(Function.functionType,
-					Shader.Frequency == Durin::EShaderFrequency::Vertex
+					Shader->Frequency == Durin::EShaderFrequency::Vertex
 						? MTLFunctionTypeVertex : MTLFunctionTypeFragment);
 			}
 		}
@@ -341,9 +343,9 @@ TEST(FMetalMaterialQualificationTests, ProductionLitAndUnlitMaterialDrawProduceC
 			id<MTLFunction> FragmentFunction = nil;
 			for (const auto* Entry : {bLit ? "GeometryFragmentMain" : "FragmentMain", "VertexMain"})
 			{
-				const auto Stage = std::ranges::find(Compiled->CompiledShaders, Entry, &Durin::FShaderCode::SourceEntryPoint);
+				const auto Stage = std::ranges::find(Compiled->CompiledShaders, Entry, [](const auto& Product) { return Product.Stage->SourceEntryPoint; });
 				ASSERT_NE(Stage, Compiled->CompiledShaders.end()) << Entry;
-				const auto& Shader = *Stage;
+				const auto& Shader = Stage->Stage;
 				std::string CrossError;
 				const std::string MetalCode = TranslateMaterialStage(Shader, CrossError);
 				ASSERT_FALSE(MetalCode.empty()) << CrossError;
@@ -354,7 +356,7 @@ TEST(FMetalMaterialQualificationTests, ProductionLitAndUnlitMaterialDrawProduceC
 				id<MTLLibrary> Library = [Device newLibraryWithSource:Source
 					options:nil error:&Error];
 				ASSERT_NE(Library, nil) << [[Error description] UTF8String];
-				if (Shader.Frequency == Durin::EShaderFrequency::Vertex) VertexFunction = [Library newFunctionWithName:@"main0"];
+				if (Shader->Frequency == Durin::EShaderFrequency::Vertex) VertexFunction = [Library newFunctionWithName:@"main0"];
 				else FragmentFunction = [Library newFunctionWithName:@"main0"];
 			}
 			ASSERT_NE(VertexFunction, nil);
@@ -500,9 +502,9 @@ TEST(FMetalMaterialQualificationTests, MaskedMaterialSamplesTextureAndDiscardsBe
 		ASSERT_TRUE(Compiled);
 		ASSERT_EQ(Compiled->GetUniformExpressionSet().Layout.UniformPayloadSize, 64u);
 		ASSERT_EQ(Compiled->GetUniformExpressionSet().Layout.ResourceFieldCount, 1u);
-		const auto Stage = std::ranges::find(Compiled->CompiledShaders, "FragmentMain", &Durin::FShaderCode::SourceEntryPoint);
+		const auto Stage = std::ranges::find(Compiled->CompiledShaders, "FragmentMain", [](const auto& Product) { return Product.Stage->SourceEntryPoint; });
 		ASSERT_NE(Stage, Compiled->CompiledShaders.end());
-		const auto& Shader = *Stage;
+		const auto& Shader = Stage->Stage;
 		std::string CrossError;
 		const std::string MetalCode = TranslateMaterialStage(Shader, CrossError);
 		ASSERT_FALSE(MetalCode.empty()) << CrossError;

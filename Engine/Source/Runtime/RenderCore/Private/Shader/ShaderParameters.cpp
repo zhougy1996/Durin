@@ -285,7 +285,11 @@ namespace Durin
 		{
 			if (!Shader) return;
 			const auto& Bindings = Shader->GetBindings();
-			if (Bindings.GetResources().empty() && !Shader->GetReflection().ResourceBindings.empty()) return;
+			if (Bindings.GetResources().empty())
+			{
+				const auto& Stage = Shader->GetShaderMap()->GetResource()->GetStage(Shader->GetResourceIndex());
+				if (!Stage->Reflection.ResourceBindings.empty()) return;
+			}
 			const auto BindingToLeafIndices = Bindings.GetRDGLayoutBindings(Layout);
 			if (!BindingToLeafIndices) return;
 			for (const uint32 LeafIndex : **BindingToLeafIndices)

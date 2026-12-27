@@ -13,9 +13,10 @@ PSO does not request another queue or introduce a synchronization dependency.
 
 `FComputePipelineStateInitializer` selects a compute shader.
 Shader creation validates resource declarations.
-`BuildComputePipelineStateKey` checks the stage, target and dispatch support,
-then keys the pipeline by compiled shader identity. The compute PSO retains
-the shader for parameter validation and backend binding.
+Runtime lookup uses the compute shader pointer. On a miss,
+`BuildComputePipelineStateKey` checks the stage, target and dispatch support.
+Compilation and precache history use the validated executable key. Runtime
+entries and native PSOs retain the shader while they reference it.
 
 `RHICreateComputePipelineState` returns one complete `FRHIComputePipelineState`
 or null. Debug names label native objects but do not participate in identity.
@@ -83,11 +84,10 @@ and clears pending parameters when the compute PSO changes. Each direct or
 indirect dispatch writes fresh descriptor sets from the current parameters.
 Only CPU writer storage is reused across dispatches.
 
-Every reflected descriptor element must be populated before dispatch. The
-active shader must match the compute PSO's target, code format, content hash,
-shader identity, entry point, and thread-group metadata before pending state
-changes. Uniform and
-sampled resources require compute-readable tracked access; storage resources
+Every reflected descriptor element must be populated before dispatch.
+RHI validation compares the submitted shader with the compute PSO's shader
+by pointer before updating pending state. Uniform and sampled resources
+require compute-readable tracked access. Storage resources
 require `ComputeShaderReadWrite`. Image layout and Vulkan stage/access masks are
 derived exclusively from the shared RHI resource-state mapping.
 

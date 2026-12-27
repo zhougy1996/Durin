@@ -252,19 +252,22 @@ Multiple passes can share one vertex shader. Resident hits reuse the same
 content. Finalization works without a device.
 
 Pass selection retains the typed shaders and one owning map. The first
-RHI lookup uses the shader's resource index. Concurrent readers can create
-candidates independently. The resource publishes one pointer per index
-and releases unused candidates through RHI deferred deletion. Cooked maps
-also share a stage by shader identity across materials. Pipeline state holds
-its own shader references through command recording and submission.
+RHI lookup uses the shader's resource index. The resource publishes one
+pointer per index. Authored and Cooked maps share the device's live shader
+for the same validated compiled stage. Pipeline state holds its own shader
+references through command recording and submission.
 
-A pass retains the selected content. RHI merges only the selected stage
-reflections when building the pipeline key. Renderer uses the accepted physical locations.
+A pass retains the selected content. Backends prepare bindings from the
+selected stages at native PSO creation. Renderer uses the accepted physical locations.
 The renderer projects static uniform membership from RDG metadata into the
-material parameter schema. Stage finalization records only reflected members,
-using their indices in the complete uniform resource table. Cooked map schema 10
+material parameter schema. Generated compile requests carry the static slots
+and resource indices by shader name. ShaderBuild annotates reflected members
+before publishing the stage identity. Material assembly validates these
+annotations without modifying the published reflection. Each
+`FMaterialCompiledShader` pairs its variant and dependency hashes with a
+published stage. Incremental reuse shares that stage with the prior map. Cooked map schema 10
 preserves those annotations and checks them against the current schema before
-publication. Shader instances share the published stage reflection. Their
+publication. Shader instances use their owning map to access stage data. Their
 material layouts retain direct material resources and fullscreen view constants.
 Mesh view constants and the editor HitProxy uniform use static slots.
 PostProcess consumes the accepted description directly for material and scene
@@ -339,9 +342,8 @@ allocations and device memory. Measure sharing by storage identity.
 
 The accepted program supplies the opaque or masked shadow fragment selected
 by the pass. The same partition must supply its vertex stage. A missing
-partition or permutation fails immediately and clears the selection. The
-draw checks that its selected map owns the prepared stages. Pipeline
-preparation checks type and permutation using the constructed shaders.
+partition or permutation fails immediately and clears the selection. Publication checks
+the type, permutation and resource index. Draws use the finalized slot.
 Select the default surface as a whole for missing publications. Shadow
 depth may reuse the default for solid geometry without material displacement while retaining the
 selected vertex factory and original raster state. Masked, displaced, sky
@@ -353,12 +355,14 @@ properties and maps. It queries the existing default resource for the requested
 feature level, quality and backend without creating a configuration. Without a
 matching default, the requested material must supply its own pass shaders.
 
-Cook stores material stages through the material map and its shared code
-table. Count the library once per Cook output. Material code bytes are
-a subset of that file. Measure package program records by logical bulk
-length, including zero for inherited records without a stored program.
-The runtime program inventory rejects material shader types. Library
-schema 14 invalidates earlier inventories. Rebuild cooked packages together.
+Cook stores material map metadata in the package and shares each binary by
+code hash across the library. Count the library once per Cook output.
+Measure package program records by logical bulk length, including zero for
+inherited records without a stored program. Cooked publication transfers
+stage metadata to the shared map resource and discards the temporary stage
+records. Completeness follows the finalized slots and required variants.
+The runtime program inventory excludes material shader types. Library
+schema 15 requires rebuilding cooked packages together.
 Reload replaces the publication as a unit. Retained selections keep their
 original map content alive through draw recording.
 

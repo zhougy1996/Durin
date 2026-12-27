@@ -56,8 +56,8 @@ incomplete types and `RHIResources.h` for concrete resource definitions.
 `RHIShaderBindingLayout.h` defines reflected bindings. RHI owns
 `ShaderCore.h` so ShaderFormat, RenderCore and native backends
 can share `FShaderCode` without depending on a higher-level module.
-`FRHIShaderCreateDesc` retains the immutable owner by pointer. Code that reads
-the owner includes `ShaderCore.h` directly.
+`RHICreateShader` accepts a published `const FShaderCode&`. Consumers include
+`ShaderCore.h` directly. Mutable compiler inputs belong to ShaderFormat.
 
 Graphics and compute initializers select shaders. Each shader supplies its
 binding declarations, which may be empty. Pipeline keys identify compiled
@@ -86,17 +86,23 @@ versioned RHI client binaries.
 `FShaderTargetIdentity` carries backend/code-format discriminants and an opaque
 settings-profile digest. ShaderFormat owns language/remap options and their
 supported immutable profiles; common RHI does not interpret those settings.
-`FShaderCode` is the common compiled-stage representation: immutable shared code
-bytes, entry points, target metadata, and canonical reflection declarations.
-There is no separate artifact or duplicated per-stage pipeline layout.
-RenderCore publishes a shared immutable code owner in ShaderMap;
-`MakeShaderCreateDesc` reuses it through `FRHIShaderCreateDesc::CodeOwner`.
-Code, reflection and metadata survive the source compiler output's lifetime.
-Shader creation takes the shared compiled stage as its only input. ShaderFormat
-validates the code, target, entry point, execution metadata, resource declarations,
-and complete shader identity before native creation. Vulkan reads
+`FShaderMetadata` contains entry points, execution information, platform data
+and canonical reflection by value. `FShaderCode` holds the target, code hash
+and shader identity by value and shares one immutable metadata object.
+A cooked stage can omit bytecode until the map resource verifies and resolves
+its library entry. An RHI shader keeps the identity and metadata independently
+of the stage's bytecode and map lifetime.
+ShaderFormat checks the target, entry point, execution metadata and interface
+at publication and verifies external products on read. Device lookup uses
+the published identity without hashing bytecode again. Vulkan reads
 SPIR-V from the stage. Metal decodes its binding map into the native shader.
-The RHI shader retains the stage reflection through the same immutable owner.
+The device indexes live shaders by validated compiled identity. Concurrent
+creations publish one object and release unused candidates through deferred
+deletion. The index holds no owning references. Once the last reference
+drops, the next request can publish a replacement. The old destructor
+removes an entry only if it still points to that object.
+Each shader retains its reflection through the immutable metadata owner.
+Parameter updates use the shader object retained by the active PSO.
 
 Pipeline-key description fields retain shared immutable RHI-owned CPU data.
 The validating key builders canonicalize and intern vertex input and
@@ -155,7 +161,7 @@ The owning semantic documents remain authoritative. This document classifies
 their API surface and does not duplicate their detailed rules.
 
 Shader creation carries the backend target, code format, binary entry point,
-code hash, and an optional immutable code owner with opaque platform metadata.
+code hash, shared stage metadata and a transient bytecode buffer.
 Metal accepts canonical MSL slot assignments and matching native function types;
 Vulkan rejects Metal binding metadata. MSL source syntax is validated by the native
 compiler; include spelling, directive position and a minimum source-text length

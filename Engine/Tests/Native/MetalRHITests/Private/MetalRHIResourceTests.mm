@@ -706,8 +706,7 @@ TEST(FMetalRHIBufferTests, DeferredUniformVersionsReachSeparateDispatches)
 				Durin::FByteBuffer Code;
 				for (char Character : Source) Code.push_back(std::byte(Character));
 				auto ShaderDesc = Durin::FMetalShaderFixture::Create("MetalDeferredUniform",
-					Durin::EShaderFrequency::Compute, Code,
-					Durin::FXxHash128::HashBuffer(Code));
+					Durin::EShaderFrequency::Compute, Code);
 				ShaderDesc.Target = Durin::MetalShaderTarget;
 				ShaderDesc.CodeFormat = Durin::EShaderCodeFormat::MslSource;
 				ShaderDesc.ComputeThreadGroupSize = {1, 1, 1};
@@ -717,7 +716,7 @@ TEST(FMetalRHIBufferTests, DeferredUniformVersionsReachSeparateDispatches)
 					{0, 1, Durin::ERHIBindingType::BufferUAV, 1, 1}};
 				ShaderDesc.RemapIdentity = Durin::ComputeMetalBindingRemapIdentity(
 					Durin::EShaderFrequency::Compute, ShaderDesc.Bindings);
-				auto Shader = Durin::GDynamicRHI->RHICreateShader(Durin::FinalizeMetalFixture(ShaderDesc));
+				auto Shader = Durin::GDynamicRHI->RHICreateShader(Durin::FinalizeMetalFixture(ShaderDesc).value());
 				ASSERT_TRUE(Shader);
 				Durin::FComputePipelineStateInitializer PipelineDesc;
 				PipelineDesc.ComputeShader = Shader.GetReference();
@@ -940,8 +939,7 @@ TEST(FMetalRHIComputeTests, RecordedDispatchWritesStructuredBufferInBothExecutio
 				Durin::FByteBuffer Code;
 				for (char Character : Source) Code.push_back(std::byte(Character));
 				auto ShaderDesc = Durin::FMetalShaderFixture::Create("ComputeMain",
-					Durin::EShaderFrequency::Compute, Code,
-					Durin::FXxHash128::HashBuffer(Code));
+					Durin::EShaderFrequency::Compute, Code);
 				ShaderDesc.Target = Durin::MetalShaderTarget;
 				ShaderDesc.CodeFormat = Durin::EShaderCodeFormat::MslSource;
 				ShaderDesc.ComputeThreadGroupSize = {4, 1, 1};
@@ -951,7 +949,7 @@ TEST(FMetalRHIComputeTests, RecordedDispatchWritesStructuredBufferInBothExecutio
 				ShaderDesc.Bindings.push_back({0, 1, Durin::ERHIBindingType::UniformBuffer, 1, 1});
 				ShaderDesc.RemapIdentity = Durin::ComputeMetalBindingRemapIdentity(
 					Durin::EShaderFrequency::Compute, ShaderDesc.Bindings);
-				auto Shader = Durin::GDynamicRHI->RHICreateShader(Durin::FinalizeMetalFixture(ShaderDesc));
+				auto Shader = Durin::GDynamicRHI->RHICreateShader(Durin::FinalizeMetalFixture(ShaderDesc).value());
 				ASSERT_TRUE(Shader);
 				Durin::FComputePipelineStateInitializer Initializer;
 				Initializer.ComputeShader = Shader.GetReference();
@@ -1047,7 +1045,7 @@ TEST(FMetalRHIComputeTests, SparseDynamicArraysSurviveEncoderRestartAndPipelineR
 			for (char Character : Source) Code.push_back(std::byte(Character));
 			auto MakeShader = [&](const char* Entry) {
 				auto Desc = Durin::FMetalShaderFixture::Create(Entry,
-					Durin::EShaderFrequency::Compute, Code, Durin::FXxHash128::HashBuffer(Code));
+					Durin::EShaderFrequency::Compute, Code);
 				Desc.Target = Durin::MetalShaderTarget;
 				Desc.CodeFormat = Durin::EShaderCodeFormat::MslSource;
 				Desc.ComputeThreadGroupSize = {1, 1, 1};
@@ -1058,7 +1056,7 @@ TEST(FMetalRHIComputeTests, SparseDynamicArraysSurviveEncoderRestartAndPipelineR
 					{8, 1, Durin::ERHIBindingType::UniformBuffer, 3, 1}};
 				Desc.RemapIdentity = Durin::ComputeMetalBindingRemapIdentity(
 					Durin::EShaderFrequency::Compute, Desc.Bindings);
-				return Durin::GDynamicRHI->RHICreateShader(Durin::FinalizeMetalFixture(Desc));
+				return Durin::GDynamicRHI->RHICreateShader(Durin::FinalizeMetalFixture(Desc).value());
 			};
 			auto First = MakeShader("first");
 			auto Second = MakeShader("second");
@@ -1202,8 +1200,7 @@ TEST(FMetalRHIComputeTests, StorageWriteThenSampleUsesNativeTextureAndSamplerVie
 				std::vector<Durin::FMetalShaderBinding> Bindings,
 				std::array<uint32_t, 3> Group) {
 				auto Desc = Durin::FMetalShaderFixture::Create(Entry,
-					Durin::EShaderFrequency::Compute, Code,
-					Durin::FXxHash128::HashBuffer(Code));
+					Durin::EShaderFrequency::Compute, Code);
 				Desc.Target = Durin::MetalShaderTarget;
 				Desc.CodeFormat = Durin::EShaderCodeFormat::MslSource;
 				Desc.ComputeThreadGroupSize = Group;
@@ -1211,7 +1208,7 @@ TEST(FMetalRHIComputeTests, StorageWriteThenSampleUsesNativeTextureAndSamplerVie
 				Desc.Bindings = std::move(Bindings);
 				Desc.RemapIdentity = Durin::ComputeMetalBindingRemapIdentity(
 					Durin::EShaderFrequency::Compute, Desc.Bindings);
-				return Durin::GDynamicRHI->RHICreateShader(Durin::FinalizeMetalFixture(Desc));
+				return Durin::GDynamicRHI->RHICreateShader(Durin::FinalizeMetalFixture(Desc).value());
 			};
 			auto WriteShader = MakeShader("writeMain",
 				{{0, 0, Durin::ERHIBindingType::StorageImage, 0, 1}},
@@ -1301,14 +1298,14 @@ TEST(FMetalRHIComputeTests, StorageWriteThenSampleUsesNativeTextureAndSamplerVie
 				Durin::EShaderFrequency Frequency,
 				std::vector<Durin::FMetalShaderBinding> Bindings) {
 				auto Desc = Durin::FMetalShaderFixture::Create(Entry,
-					Frequency, DrawCode, Durin::FXxHash128::HashBuffer(DrawCode));
+					Frequency, DrawCode);
 				Desc.Target = Durin::MetalShaderTarget;
 				Desc.CodeFormat = Durin::EShaderCodeFormat::MslSource;
 				Desc.SetEntryPoint(Entry);
 				Desc.Bindings = std::move(Bindings);
 				Desc.RemapIdentity = Durin::ComputeMetalBindingRemapIdentity(
 					Frequency, Desc.Bindings);
-				return Durin::GDynamicRHI->RHICreateShader(Durin::FinalizeMetalFixture(Desc));
+				return Durin::GDynamicRHI->RHICreateShader(Durin::FinalizeMetalFixture(Desc).value());
 			};
 			auto DrawVertex = MakeDrawShader("vertexMain",
 				Durin::EShaderFrequency::Vertex, {});
@@ -2002,8 +1999,7 @@ TEST(FMetalRHITextureTests, ProductionFallbackDescriptorsAdmitShaderOnlyUsage)
 			Durin::FByteBuffer Code;
 			for (char Character : Source) Code.push_back(std::byte(Character));
 			auto ShaderDesc = Durin::FMetalShaderFixture::Create("MetalCubeSample",
-				Durin::EShaderFrequency::Compute, Code,
-				Durin::FXxHash128::HashBuffer(Code));
+				Durin::EShaderFrequency::Compute, Code);
 			ShaderDesc.Target = Durin::MetalShaderTarget;
 			ShaderDesc.CodeFormat = Durin::EShaderCodeFormat::MslSource;
 			ShaderDesc.ComputeThreadGroupSize = {1, 1, 1};
@@ -2013,7 +2009,7 @@ TEST(FMetalRHITextureTests, ProductionFallbackDescriptorsAdmitShaderOnlyUsage)
 				{0, 1, Durin::ERHIBindingType::BufferUAV, 0, 1}};
 			ShaderDesc.RemapIdentity = Durin::ComputeMetalBindingRemapIdentity(
 				Durin::EShaderFrequency::Compute, ShaderDesc.Bindings);
-			auto Shader = Durin::GDynamicRHI->RHICreateShader(Durin::FinalizeMetalFixture(ShaderDesc));
+			auto Shader = Durin::GDynamicRHI->RHICreateShader(Durin::FinalizeMetalFixture(ShaderDesc).value());
 			ASSERT_TRUE(Shader);
 			Durin::FComputePipelineStateInitializer PipelineDesc;
 			PipelineDesc.ComputeShader = Shader.GetReference();
@@ -2075,8 +2071,7 @@ TEST(FMetalRHITextureTests, ProductionFallbackDescriptorsAdmitShaderOnlyUsage)
 			EXPECT_EQ(static_cast<Durin::TMetalShaderView<Durin::FRHIUnorderedAccessView>*>(FaceView.GetReference())
 				->GetHandle()->textureType(), MTL::TextureType2D);
 			auto WriteDesc = Durin::FMetalShaderFixture::Create("MetalCubeFaceWrite",
-				Durin::EShaderFrequency::Compute, Code,
-				Durin::FXxHash128::HashBuffer(Code));
+				Durin::EShaderFrequency::Compute, Code);
 			WriteDesc.Target = Durin::MetalShaderTarget;
 			WriteDesc.CodeFormat = Durin::EShaderCodeFormat::MslSource;
 			WriteDesc.ComputeThreadGroupSize = {1, 1, 1};
@@ -2085,7 +2080,7 @@ TEST(FMetalRHITextureTests, ProductionFallbackDescriptorsAdmitShaderOnlyUsage)
 				{0, 0, Durin::ERHIBindingType::StorageImage, 0, 1}};
 			WriteDesc.RemapIdentity = Durin::ComputeMetalBindingRemapIdentity(
 				Durin::EShaderFrequency::Compute, WriteDesc.Bindings);
-			auto WriteShader = Durin::GDynamicRHI->RHICreateShader(Durin::FinalizeMetalFixture(WriteDesc));
+			auto WriteShader = Durin::GDynamicRHI->RHICreateShader(Durin::FinalizeMetalFixture(WriteDesc).value());
 			ASSERT_TRUE(WriteShader);
 			Durin::FComputePipelineStateInitializer WritePipelineDesc;
 			WritePipelineDesc.ComputeShader = WriteShader.GetReference();
@@ -2196,8 +2191,7 @@ TEST(FMetalRHITextureTests, BC1SrgbCubeUploadsAndReadsBlockRowsAndMipTail)
 			Durin::FByteBuffer Code;
 			for (char Character : Source) Code.push_back(std::byte(Character));
 			auto ShaderDesc = Durin::FMetalShaderFixture::Create("MetalBC1CubeSample",
-				Durin::EShaderFrequency::Compute, Code,
-				Durin::FXxHash128::HashBuffer(Code));
+				Durin::EShaderFrequency::Compute, Code);
 			ShaderDesc.Target = Durin::MetalShaderTarget;
 			ShaderDesc.CodeFormat = Durin::EShaderCodeFormat::MslSource;
 			ShaderDesc.ComputeThreadGroupSize = {1, 1, 1};
@@ -2207,7 +2201,7 @@ TEST(FMetalRHITextureTests, BC1SrgbCubeUploadsAndReadsBlockRowsAndMipTail)
 				{0, 1, Durin::ERHIBindingType::BufferUAV, 0, 1}};
 			ShaderDesc.RemapIdentity = Durin::ComputeMetalBindingRemapIdentity(
 				Durin::EShaderFrequency::Compute, ShaderDesc.Bindings);
-			auto Shader = Durin::GDynamicRHI->RHICreateShader(Durin::FinalizeMetalFixture(ShaderDesc));
+			auto Shader = Durin::GDynamicRHI->RHICreateShader(Durin::FinalizeMetalFixture(ShaderDesc).value());
 			ASSERT_TRUE(Shader);
 			Durin::FComputePipelineStateInitializer PipelineDesc;
 			PipelineDesc.ComputeShader = Shader.GetReference();
@@ -2401,13 +2395,13 @@ TEST(FMetalRHITextureTests, DepthArrayLayersDrawIndependently)
 			auto MakeShader = [&](const char* Entry,
 				Durin::EShaderFrequency Frequency) {
 				auto ShaderDesc = Durin::FMetalShaderFixture::Create(Entry,
-					Frequency, Code, Durin::FXxHash128::HashBuffer(Code));
+					Frequency, Code);
 				ShaderDesc.Target = Durin::MetalShaderTarget;
 				ShaderDesc.CodeFormat = Durin::EShaderCodeFormat::MslSource;
 				ShaderDesc.SetEntryPoint(Entry);
 				ShaderDesc.RemapIdentity = Durin::ComputeMetalBindingRemapIdentity(
 					Frequency, ShaderDesc.Bindings);
-				return Durin::GDynamicRHI->RHICreateShader(Durin::FinalizeMetalFixture(ShaderDesc));
+				return Durin::GDynamicRHI->RHICreateShader(Durin::FinalizeMetalFixture(ShaderDesc).value());
 			};
 			auto Vertex = MakeShader("depthMain", Durin::EShaderFrequency::Vertex);
 			auto Fragment = MakeShader("emptyMain", Durin::EShaderFrequency::Fragment);
@@ -3155,8 +3149,7 @@ TEST(FMetalRHITextureTests, VolumeMipCopiesPreserveDepthSlices)
 			Durin::FByteBuffer ShaderCode;
 			for (char Character : ShaderSource) ShaderCode.push_back(std::byte(Character));
 			auto ShaderDesc = Durin::FMetalShaderFixture::Create("MetalVolumeSample",
-				Durin::EShaderFrequency::Compute, ShaderCode,
-				Durin::FXxHash128::HashBuffer(ShaderCode));
+				Durin::EShaderFrequency::Compute, ShaderCode);
 			ShaderDesc.Target = Durin::MetalShaderTarget;
 			ShaderDesc.CodeFormat = Durin::EShaderCodeFormat::MslSource;
 			ShaderDesc.ComputeThreadGroupSize = {1, 1, 1};
@@ -3166,7 +3159,7 @@ TEST(FMetalRHITextureTests, VolumeMipCopiesPreserveDepthSlices)
 				{0, 1, Durin::ERHIBindingType::BufferUAV, 0, 1}};
 			ShaderDesc.RemapIdentity = Durin::ComputeMetalBindingRemapIdentity(
 				Durin::EShaderFrequency::Compute, ShaderDesc.Bindings);
-			auto Shader = Durin::GDynamicRHI->RHICreateShader(Durin::FinalizeMetalFixture(ShaderDesc));
+			auto Shader = Durin::GDynamicRHI->RHICreateShader(Durin::FinalizeMetalFixture(ShaderDesc).value());
 			ASSERT_TRUE(Shader);
 			Durin::FComputePipelineStateInitializer PipelineDesc;
 			PipelineDesc.ComputeShader = Shader.GetReference();
@@ -3327,14 +3320,14 @@ TEST(FMetalRHIPipelineTests, CppPipelineOwnersSurvivePoolsAndAsyncCacheTeardown)
 				Durin::FByteBuffer Code;
 				for (char Character : Source) Code.push_back(std::byte(Character));
 				auto Desc = Durin::FMetalShaderFixture::Create("pool pipeline",
-					Durin::EShaderFrequency::Compute, Code, Durin::FXxHash128::HashBuffer(Code));
+					Durin::EShaderFrequency::Compute, Code);
 				Desc.Target = Durin::MetalShaderTarget;
 				Desc.CodeFormat = Durin::EShaderCodeFormat::MslSource;
 				Desc.ComputeThreadGroupSize = {1, 1, 1};
 				Desc.RemapIdentity = Durin::ComputeMetalBindingRemapIdentity(
 					Desc.Frequency, Desc.Bindings);
 				Desc.SetEntryPoint("mainA");
-				auto Shader = Durin::GDynamicRHI->RHICreateShader(Durin::FinalizeMetalFixture(Desc));
+				auto Shader = Durin::GDynamicRHI->RHICreateShader(Durin::FinalizeMetalFixture(Desc).value());
 				ASSERT_TRUE(Shader);
 				WeakFunction = (__bridge id<MTLFunction>)static_cast<void*>(
 					static_cast<Durin::FMetalShader*>(Shader.GetReference())->GetFunction());
@@ -3346,7 +3339,7 @@ TEST(FMetalRHIPipelineTests, CppPipelineOwnersSurvivePoolsAndAsyncCacheTeardown)
 				ASSERT_TRUE(Requested);
 				First = Requested;
 				Desc.SetEntryPoint("mainB");
-				auto OtherShader = Durin::GDynamicRHI->RHICreateShader(Durin::FinalizeMetalFixture(Desc));
+				auto OtherShader = Durin::GDynamicRHI->RHICreateShader(Durin::FinalizeMetalFixture(Desc).value());
 				ASSERT_TRUE(OtherShader);
 				Initializer.ComputeShader = OtherShader.GetReference();
 				auto Other = Cache->GetCompute(Initializer, "replacement");
@@ -3357,7 +3350,7 @@ TEST(FMetalRHIPipelineTests, CppPipelineOwnersSurvivePoolsAndAsyncCacheTeardown)
 				ASSERT_EQ(First->Wait(), Durin::ERHIPipelineState::Ready);
 				ASSERT_EQ(Replacement->Wait(), Durin::ERHIPipelineState::Ready);
 				Desc.SetEntryPoint("mainC");
-				auto LateShader = Durin::GDynamicRHI->RHICreateShader(Durin::FinalizeMetalFixture(Desc));
+				auto LateShader = Durin::GDynamicRHI->RHICreateShader(Durin::FinalizeMetalFixture(Desc).value());
 				ASSERT_TRUE(LateShader);
 				Initializer.ComputeShader = LateShader.GetReference();
 				auto Late = Cache->GetCompute(Initializer, "close outstanding");
@@ -3429,7 +3422,7 @@ TEST(FMetalRHISubmissionTests, DelayedGPUCompletionRetainsPayloadAndShutdownDrai
 				Durin::FByteBuffer Code;
 				for (char Character : Source) Code.push_back(std::byte(Character));
 				auto ShaderDesc = Durin::FMetalShaderFixture::Create("delayed payload",
-					Durin::EShaderFrequency::Compute, Code, Durin::FXxHash128::HashBuffer(Code));
+					Durin::EShaderFrequency::Compute, Code);
 				ShaderDesc.Target = Durin::MetalShaderTarget;
 				ShaderDesc.CodeFormat = Durin::EShaderCodeFormat::MslSource;
 				ShaderDesc.ComputeThreadGroupSize = {1, 1, 1};
@@ -3437,7 +3430,7 @@ TEST(FMetalRHISubmissionTests, DelayedGPUCompletionRetainsPayloadAndShutdownDrai
 				ShaderDesc.Bindings = {{0, 0, Durin::ERHIBindingType::BufferUAV, 0, 1}};
 				ShaderDesc.RemapIdentity = Durin::ComputeMetalBindingRemapIdentity(
 					ShaderDesc.Frequency, ShaderDesc.Bindings);
-				auto Shader = Durin::GDynamicRHI->RHICreateShader(Durin::FinalizeMetalFixture(ShaderDesc));
+				auto Shader = Durin::GDynamicRHI->RHICreateShader(Durin::FinalizeMetalFixture(ShaderDesc).value());
 				ASSERT_TRUE(Shader);
 				Durin::FComputePipelineStateInitializer Initializer;
 				Initializer.ComputeShader = Shader.GetReference();

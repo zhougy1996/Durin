@@ -52,10 +52,9 @@ namespace Durin::RHICommandListTest
 	class FTestShader final : public FRHIShader
 	{
 	public:
-		explicit FTestShader(const FRHIShaderCreateDesc& Desc) : FRHIShader(Desc) {}
-		FTestShader(EShaderFrequency Frequency, uint64 Hash,
-			FShaderTargetIdentity Target = VulkanShaderTarget)
-			: FRHIShader(Testing::MakeTestShaderCode(Frequency, {Hash, 0}, Target))
+		explicit FTestShader(const FShaderCode& Desc) : FRHIShader(Desc) {}
+		FTestShader(EShaderFrequency Frequency, uint64 Seed)
+			: FRHIShader(Testing::MakeTestShaderCode(Frequency, {Seed, 0}))
 		{
 		}
 	};

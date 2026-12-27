@@ -48,7 +48,7 @@ namespace Durin::VulkanRHI
 			auto& Commands = FRHICommandListImmediate::Get();
 			{
 				auto CreateShader = [](const FShaderCode& Shader) {
-					return GDynamicRHI->RHICreateShader(MakeShaderCreateDesc(Shader));
+					return GDynamicRHI->RHICreateShader(Shader);
 				};
 				auto Vertex = CreateShader(Compiled.CompiledShaders[0]);
 				auto Fragment = CreateShader(Compiled.CompiledShaders[1]);
@@ -252,8 +252,8 @@ namespace Durin::VulkanRHI
 			{
 				auto CreateShader = [&](uint32 Index) {
 					const auto& Shader = Compiled.CompiledShaders[Index];
-					auto Desc = MakeShaderCreateDesc(Shader);
-					return GDynamicRHI->RHICreateShader(Desc);
+
+					return GDynamicRHI->RHICreateShader(Shader);
 				};
 				auto Vertex = CreateShader(0);
 				auto Fragment = CreateShader(1);
@@ -596,9 +596,9 @@ namespace Durin::VulkanRHI
 				FRHICommandListImmediate& Commands = FRHICommandListImmediate::Get();
 
 				FShaderRHIRef VertexShader = GDynamicRHI->RHICreateShader(
-					MakeShaderCreateDesc(CompileOutput.CompiledShaders[0]));
+					CompileOutput.CompiledShaders[0]);
 				FShaderRHIRef FragmentShader = GDynamicRHI->RHICreateShader(
-					MakeShaderCreateDesc(CompileOutput.CompiledShaders[1]));
+					CompileOutput.CompiledShaders[1]);
 				FVertexDeclarationRHIRef VertexDeclaration =
 					GDynamicRHI->RHICreateVertexDeclaration({});
 				ASSERT_TRUE(VertexShader && FragmentShader && VertexDeclaration);

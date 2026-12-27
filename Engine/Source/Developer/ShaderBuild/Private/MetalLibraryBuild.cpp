@@ -232,11 +232,11 @@ namespace Durin
 	auto MakeMetalLibraryBuildRequest(const FShaderCode& Source, std::string ProducerIdentity)
 		-> std::expected<FShaderSessionRequest, std::string>
 	{
-		if (Source.Target != MetalShaderTarget || Source.Code.size() > MaximumSourceBytes
-			|| !ShaderFormat::ValidateShaderCode(Source) || ProducerIdentity.empty())
+		if (!Source || Source.GetTarget() != MetalShaderTarget || Source.GetCode().size() > MaximumSourceBytes
+			|| ProducerIdentity.empty())
 			return std::unexpected("Invalid source artifact for Metal library production.");
 		DerivedData::FBuildDefinitionBuilder Builder{std::string(FunctionName)};
-		Builder.AddConstant("Source", std::string(reinterpret_cast<const char*>(Source.Code.data()), Source.Code.size()));
+		Builder.AddConstant("Source", std::string(reinterpret_cast<const char*>(Source.GetCode().data()), Source.GetCode().size()));
 		Builder.AddConstant("Producer", std::move(ProducerIdentity));
 		Builder.AddConstant("Profile", MetalLibraryShaderTarget.SettingsDigest);
 		auto Definition = std::move(Builder).Build();

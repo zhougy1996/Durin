@@ -962,13 +962,10 @@ namespace Durin
         FShaderMapBase Map;
         const auto Prepared = InitializeShaderMapFromTypesSync(Map, Types, Options);
         ASSERT_TRUE(Prepared) << Prepared.Error;
-        FShaderCompilerOutput Compiled{.Status = EShaderBuildStatus::Ok};
-        for (uint32 Index = 0; Index < Map.GetCode()->GetNumShaders(); ++Index)
-            Compiled.CompiledShaders.push_back(Map.GetCode()->GetCompiledShader(Index));
         EnqueueRenderCommand("ImGuiAllocationReadback", [&](FRHICommandListImmediate& Commands) {
             FValidationFrame Frame(Commands);
-            const auto Vertex = GDynamicRHI->RHICreateShader(MakeShaderCreateDesc(Compiled.CompiledShaders[0]));
-            const auto Fragment = GDynamicRHI->RHICreateShader(MakeShaderCreateDesc(Compiled.CompiledShaders[1]));
+            const FShaderRHIRef Vertex(Map.GetShader(Types[0])->GetOrCreateRHIShader());
+            const FShaderRHIRef Fragment(Map.GetShader(Types[1])->GetOrCreateRHIShader());
             ASSERT_TRUE(Vertex); ASSERT_TRUE(Fragment);
 				struct FImGuiVertex
 				{
@@ -1055,7 +1052,7 @@ namespace Durin
 					"AuthoredImGui", Initializer);
 				ASSERT_TRUE(Pipeline);
                 const auto Bind = [&](size_t Stage, std::string_view Name, FRHIResource* Resource) {
-                    const auto& Bindings = Compiled.CompiledShaders[Stage].Reflection.ResourceBindings;
+                    const auto& Bindings = Map.GetResource()->GetStage(Map.GetShader(Types[Stage])->GetResourceIndex())->Reflection.ResourceBindings;
                     const auto Found = std::ranges::find(Bindings, Name, &FShaderResourceBinding::Name);
                     requiref(Found != Bindings.end(), "Missing ImGui resource");
                     return FRHIShaderParameterResource{.Resource = Resource, .SetIndex = Found->SetIndex,

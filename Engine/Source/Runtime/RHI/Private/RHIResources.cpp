@@ -1,4 +1,5 @@
 #include "Backend/RHIRenderPass.h"
+#include "Backend/RHIShaderCache.h"
 #include "RHIResources.h"
 #include "PixelFormat.h"
 #include "RHITransition.h"
@@ -70,19 +71,56 @@ namespace Durin
 		return false;
 	}
 
-	FRHIShader::FRHIShader(const FRHIShaderCreateDesc& Desc)
-		: FRHIResource(ERHIResourceType::Shader)
-		, Frequency(Desc.CodeOwner->Frequency)
-		, ComputeThreadGroupSize(Desc.CodeOwner->ComputeThreadGroupSize)
-		, Hash(Desc.CodeOwner->CodeHash)
-		, Target(Desc.CodeOwner->Target)
-		, CodeFormat(Desc.CodeOwner->CodeFormat)
-		, ShaderIdentity(Desc.CodeOwner->ShaderIdentity)
-		, EntryPoint(Desc.CodeOwner->BinaryEntryPoint)
-		, StaticSlotLayout(FRHIShaderStaticSlotLayout::FromReflection(Desc.CodeOwner->Reflection))
-		, Reflection(Desc.CodeOwner, &Desc.CodeOwner->Reflection)
+	auto FRHIShaderCache::Find(FXxHash128 Identity) -> TRefCountPtr<FRHIShader>
 	{
-		for (const auto& Binding : Desc.CodeOwner->Reflection.ResourceBindings)
+		std::lock_guard Lock(Mutex);
+		const auto It = Shaders.find(Identity);
+		if (It == Shaders.end() || !It->second->TryAddRef()) return {};
+		return {It->second, false};
+	}
+
+	auto FRHIShaderCache::Publish(TRefCountPtr<FRHIShader> Shader) -> TRefCountPtr<FRHIShader>
+	{
+		// Native creation runs outside the lock. Concurrent misses converge here.
+		std::lock_guard Lock(Mutex);
+		auto& Live = Shaders[Shader->GetShaderIdentity()];
+		if (Live && Live->TryAddRef()) return {Live, false};
+		Live = Shader.GetReference();
+		Live->Cache = this;
+		return Shader;
+	}
+
+	FRHIShader::~FRHIShader()
+	{
+		if (!Cache) return;
+		std::lock_guard Lock(Cache->Mutex);
+		const auto It = Cache->Shaders.find(GetShaderIdentity());
+		if (It != Cache->Shaders.end() && It->second == this) Cache->Shaders.erase(It);
+	}
+
+	auto FShaderMetadata::GetRetainedSize() const -> uint64
+	{
+		uint64 Bytes = sizeof(*this)
+			+ SourceEntryPoint.capacity() + BinaryEntryPoint.capacity() + DebugName.capacity()
+			+ PlatformData.GetRetainedCapacityBytes()
+			+ Reflection.ResourceBindings.capacity() * sizeof(FShaderResourceBinding);
+		for (const auto& Binding : Reflection.ResourceBindings)
+		{
+			Bytes += Binding.Name.capacity() + Binding.ConstantMembers.capacity() * sizeof(FShaderConstantMember);
+			for (const auto& Member : Binding.ConstantMembers) Bytes += Member.Name.capacity();
+		}
+		return Bytes;
+	}
+
+	FRHIShader::FRHIShader(const FShaderCode& Desc)
+		: FRHIResource(ERHIResourceType::Shader)
+		, StaticSlotLayout(FRHIShaderStaticSlotLayout::FromReflection(Desc->Reflection))
+		, Target(Desc.GetTarget())
+		, CodeHash(Desc.GetCodeHash())
+		, ShaderIdentity(Desc.GetShaderIdentity())
+		, Metadata(Desc.Metadata)
+	{
+		for (const auto& Binding : GetReflection().ResourceBindings)
 		{
 			const auto [Slot, Index] = Binding.StaticUniform;
 			if (Slot != ERHIUniformBufferStaticSlot::Count && Slot != ERHIUniformBufferStaticSlot::InstanceCulling)
@@ -93,8 +131,8 @@ namespace Durin
 		}
 #if ENABLE_RHI_VALIDATION
 		if (!RHIValidation::IsEnabled()) return;
-		ValidationEntryPoint = Desc.CodeOwner->SourceEntryPoint.empty() ? EntryPoint : Desc.CodeOwner->SourceEntryPoint;
-		for (const auto& Binding : Desc.CodeOwner->Reflection.ResourceBindings)
+		ValidationEntryPoint = Metadata->SourceEntryPoint.empty() ? GetEntryPoint() : std::string_view(Metadata->SourceEntryPoint);
+		for (const auto& Binding : GetReflection().ResourceBindings)
 		{
 			if (Binding.Type == ERHIBindingType::UniformBuffer)
 				UniformRequirements.push_back({Binding.Name, Binding.SetIndex, Binding.BindingIndex,
@@ -428,26 +466,6 @@ namespace Durin
 		const FRHITextureViewDesc& Desc) -> bool
 	{
 		return ValidateTextureViewDesc(Texture, Desc).has_value();
-	}
-
-	auto MatchesPipelineShaderIdentity(const FRHIShader& Shader, const FGraphicsPipelineStateKey& Key) -> bool
-	{
-		if (Shader.GetTarget() != Key.Target || Shader.GetCodeFormat() != Key.CodeFormat) return false;
-		if (Shader.GetFrequency() == EShaderFrequency::Vertex)
-			return Shader.GetHash() == Key.VertexShaderHash && Shader.GetShaderIdentity() == Key.VertexShaderIdentity
-				&& Shader.GetEntryPoint() == Key.VertexEntryPoint;
-		if (Shader.GetFrequency() == EShaderFrequency::Fragment)
-			return Shader.GetHash() == Key.FragmentShaderHash && Shader.GetShaderIdentity() == Key.FragmentShaderIdentity
-				&& Shader.GetEntryPoint() == Key.FragmentEntryPoint;
-		return false;
-	}
-
-	auto MatchesPipelineShaderIdentity(const FRHIShader& Shader, const FComputePipelineStateKey& Key) -> bool
-	{
-		return Shader.GetFrequency() == EShaderFrequency::Compute && Shader.GetTarget() == Key.Target
-			&& Shader.GetCodeFormat() == Key.CodeFormat && Shader.GetHash() == Key.ComputeShaderHash
-			&& Shader.GetShaderIdentity() == Key.ShaderIdentity && Shader.GetEntryPoint() == Key.EntryPoint
-			&& Shader.GetComputeThreadGroupSize() == Key.ComputeThreadGroupSize;
 	}
 
 	auto FBoundShaders::HasCompatibleBindings() const -> bool

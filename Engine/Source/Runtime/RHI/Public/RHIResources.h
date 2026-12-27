@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "ShaderCore.h"
 #include "Experimental/RHITransientAliasing.h"
 
 #include "RHIAPI.h"
@@ -266,49 +267,36 @@ namespace Durin
 		RHI_API static auto FromReflection(const FShaderReflectionData& Reflection) -> FRHIShaderStaticSlotLayout;
 	};
 
-	struct FRHIShaderCreateDesc
-	{
-		explicit FRHIShaderCreateDesc(std::shared_ptr<const FShaderCode> Code) : CodeOwner(std::move(Code))
-		{
-			require(CodeOwner);
-		}
-
-		const std::shared_ptr<const FShaderCode> CodeOwner;
-	};
-
 	// Represents backend shader code together with its stage and stable content hash.
 	class FRHIShader : public FRHIResource
 	{
 	public:
-		RHI_API explicit FRHIShader(const FRHIShaderCreateDesc& Desc);
+		RHI_API explicit FRHIShader(const FShaderCode& Desc);
+		RHI_API ~FRHIShader() override;
 
-		auto GetFrequency() const -> EShaderFrequency { return Frequency; }
+		auto GetFrequency() const -> EShaderFrequency { return Metadata->Frequency; }
 		auto GetComputeThreadGroupSize() const -> std::array<uint32, 3>
-		{ return ComputeThreadGroupSize; }
+		{ return Metadata->ComputeThreadGroupSize; }
 
-		auto GetHash() const -> FXxHash128 { return Hash; }
+		auto GetHash() const -> FXxHash128 { return CodeHash; }
 		auto GetTarget() const -> const FShaderTargetIdentity& { return Target; }
-		auto GetCodeFormat() const -> EShaderCodeFormat { return CodeFormat; }
+		auto GetCodeFormat() const -> EShaderCodeFormat { return Target.OutputFormat; }
 		auto GetShaderIdentity() const -> FXxHash128 { return ShaderIdentity; }
 		RHI_API auto MatchesViewBinding(uint32 Set, uint32 Slot, uint32 Element, ERHIBindingType Type,
 			EShaderResourceShape Shape) const -> bool;
-		auto GetReflection() const -> const FShaderReflectionData& { return *Reflection; }
+		auto GetReflection() const -> const FShaderReflectionData& { return Metadata->Reflection; }
 		auto GetStaticBindings() const -> std::span<const FRHIStaticUniformBinding> { return StaticBindings; }
 		auto GetStaticSlotLayout() const -> const FRHIShaderStaticSlotLayout& { return StaticSlotLayout; }
-		auto GetEntryPoint() const -> std::string_view { return EntryPoint; }
+		auto GetEntryPoint() const -> std::string_view { return Metadata->BinaryEntryPoint; }
 
-	protected:
-		EShaderFrequency Frequency = EShaderFrequency::Vertex;
-		std::array<uint32, 3> ComputeThreadGroupSize{};
-
-		FXxHash128 Hash;
-		FShaderTargetIdentity Target;
-		EShaderCodeFormat CodeFormat = EShaderCodeFormat::Spirv15;
-		FXxHash128 ShaderIdentity{};
-		std::string EntryPoint = "main";
 	private:
+		friend class FRHIShaderCache;
+		class FRHIShaderCache* Cache = nullptr;
 		const FRHIShaderStaticSlotLayout StaticSlotLayout;
-		std::shared_ptr<const FShaderReflectionData> Reflection;
+		const FShaderTargetIdentity Target;
+		const FXxHash128 CodeHash;
+		const FXxHash128 ShaderIdentity;
+		const std::shared_ptr<const FShaderMetadata> Metadata;
 		std::vector<FRHIStaticUniformBinding> StaticBindings;
 		struct FViewBinding
 		{
@@ -324,7 +312,7 @@ namespace Durin
 			std::string Name;
 			uint32 SetIndex, BindingIndex, ArraySize, MinimumSize;
 		};
-		std::string ValidationEntryPoint;
+		std::string_view ValidationEntryPoint;
 		std::vector<FUniformRequirement> UniformRequirements;
 #endif
 	};
@@ -2003,7 +1991,6 @@ namespace Durin
 		}
 		auto GetShaders() const -> const auto& { return Shaders; }
 #if ENABLE_RHI_VALIDATION
-		virtual bool MatchesValidationShader(const FRHIShader&) const { return true; }
 		virtual auto GetValidationVertexElements() const -> FVertexDeclarationElementList { return {}; }
 		virtual auto IsCompatibleWithPass(const FRHIRenderTargetLayout&) const -> bool { return true; }
 #endif
@@ -2014,9 +2001,6 @@ namespace Durin
 	class FRHIComputePipelineState : public FRHIResource
 	{
 	public:
-#if ENABLE_RHI_VALIDATION
-		virtual bool MatchesValidationShader(const FRHIShader&) const { return true; }
-#endif
 		explicit FRHIComputePipelineState(FRHIShader* InShader = nullptr)
 			: FRHIResource(ERHIResourceType::PipelineState), Shader(InShader)
 		{

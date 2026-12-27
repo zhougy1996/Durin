@@ -4,8 +4,7 @@
 
 namespace Durin
 {
-	struct FShaderCode;
-	struct FRHIShaderCreateDesc;
+	class FShaderCode;
 	class FRHIResource;
 	class FRHIShader;
 	class FRHIUniformBuffer;

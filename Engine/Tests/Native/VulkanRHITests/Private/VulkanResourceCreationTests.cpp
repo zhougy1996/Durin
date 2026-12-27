@@ -422,7 +422,7 @@ namespace Durin::VulkanRHI
 				const auto BufferViewDesc = FRHIViewDesc::CreateBufferSRV().SetType(FRHIViewDesc::EBufferType::Typed).SetFormat(EPixelFormat::R32_UINT);
 				const auto TextureViewDesc = FRHIViewDesc::CreateTextureSRV();
 				const auto& Shader = Compiled.CompiledShaders[0];
-				auto ShaderDesc = MakeShaderCreateDesc(Shader);
+				auto ShaderDesc = Shader;
 				const std::array<std::function<TRefCountPtr<FRHIResource>()>, 6> Factories{
 					[&] { return GDynamicRHI->RHICreateShader(ShaderDesc); },
 					[&] { return GDynamicRHI->RHICreateSampler({}); },
@@ -685,9 +685,9 @@ namespace Durin::VulkanRHI
 		ASSERT_TRUE(CompileOutput) << FormatShaderCompilerErrors(CompileOutput.Errors);
 		ASSERT_EQ(CompileOutput.CompiledShaders.size(), 3u);
 
-		auto VertexShader = GDynamicRHI->RHICreateShader(MakeShaderCreateDesc(CompileOutput.CompiledShaders[0]));
-		auto FragmentShader = GDynamicRHI->RHICreateShader(MakeShaderCreateDesc(CompileOutput.CompiledShaders[1]));
-		auto MrtFragmentShader = GDynamicRHI->RHICreateShader(MakeShaderCreateDesc(CompileOutput.CompiledShaders[2]));
+		auto VertexShader = GDynamicRHI->RHICreateShader(CompileOutput.CompiledShaders[0]);
+		auto FragmentShader = GDynamicRHI->RHICreateShader(CompileOutput.CompiledShaders[1]);
+		auto MrtFragmentShader = GDynamicRHI->RHICreateShader(CompileOutput.CompiledShaders[2]);
 		ASSERT_TRUE(VertexShader);
 		ASSERT_TRUE(FragmentShader);
 		ASSERT_TRUE(MrtFragmentShader);

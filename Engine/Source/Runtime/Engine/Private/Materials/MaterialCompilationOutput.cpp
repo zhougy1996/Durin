@@ -338,14 +338,12 @@ namespace Durin
 			for (const auto Id : Required.CollectionIDs)
 				if (std::ranges::find(Output.UniformExpressionSet.CollectionLayouts, Id, &FMaterialParameterCollectionLayout::CollectionId) == Output.UniformExpressionSet.CollectionLayouts.end()) return Rejected;
 			// Stage products occupy the same canonical full-key slots as their contracts.
-			auto* Shader = &Stages[Index];
-			if (Shader->Target != Target) return Rejected;
-			if constexpr (requires { Shader->Variant; })
-				if (!Entry.MatchesVariant(Shader->Variant)) return Rejected;
+			const auto& Shader = Stages[Index].Stage;
+			if (!Shader || Shader.GetTarget() != Target || !Entry.MatchesVariant(Stages[Index].Variant)) return Rejected;
 			if (Shader->SourceEntryPoint != Entry.Shader.EntryPoint || Shader->Frequency != Entry.Shader.Frequency) return Rejected;
 			const auto Schema = BuildMaterialParameterSchema(Expected[Index].Shader.ShaderType, Output.UniformExpressionSet.Layout, Output.UniformExpressionSet.CollectionLayouts);
 			if (!Schema || Entry.ParameterSchemaIdentity != Schema->Identity
-				|| Entry.ParameterSchemaIdentity == FXxHash128{} || !ProcessBindings(Entry, *Shader, *Schema))
+				|| Entry.ParameterSchemaIdentity == FXxHash128{} || !ProcessBindings(Entry, Shader, *Schema))
 				return Rejected;
             for (const auto& Binding : Entry.Bindings)
             {
@@ -377,8 +375,8 @@ namespace Durin
 	{
 		std::string Diagnostic;
 		const auto Validation = CheckMaterialCompilationOutput(Output, Target, Stages,
-			[&](FMaterialShaderEntryRequest& Entry, FShaderCode& Shader, const FShaderParameterSchema& Schema) {
-				auto Bindings = CompileMaterialShaderBindings(Shader.Reflection, Schema, Entry.Shader.Frequency);
+			[&](FMaterialShaderEntryRequest& Entry, const FShaderCode& Shader, const FShaderParameterSchema& Schema) {
+				auto Bindings = ValidateMaterialShaderBindings(Shader->Reflection, Schema, Entry.Shader.Frequency);
 				if (!Bindings) {
 					Diagnostic = std::format("{}: {}", Entry.Shader.ShaderType, Bindings.error());
 					return false;
@@ -395,23 +393,16 @@ namespace Durin
 		return true;
 	}
 
-	static auto CheckPublishedMaterialCompilationOutput(const FMaterialCompilationOutput& Output,
-		const FShaderTargetIdentity& Target, const auto& Stages) -> FMaterialLayoutValidationResult
+	auto ValidateMaterialCompilationOutput(const FMaterialCompilationOutput& Output,
+		const FShaderTargetIdentity& Target, std::span<const FMaterialCompiledShader> Stages) -> FMaterialLayoutValidationResult
 	{
 		return CheckMaterialCompilationOutput(Output, Target, Stages,
 			[&](const FMaterialShaderEntryRequest& Entry, const FShaderCode& Shader, const FShaderParameterSchema& Schema) {
-				const auto Bindings = ValidateMaterialShaderBindings(Shader.Reflection, Schema, Entry.Shader.Frequency);
+				const auto Bindings = ValidateMaterialShaderBindings(Shader->Reflection, Schema, Entry.Shader.Frequency);
 				return Bindings && *Bindings == Entry.Bindings
 					&& Entry.ParameterMapIdentity == GetMaterialParameterMapIdentity(Entry, Shader);
 			});
 	}
 
-	auto ValidateMaterialCompilationOutput(const FMaterialCompilationOutput& Output,
-		const FShaderTargetIdentity& Target, std::span<const FShaderCode> Stages) -> FMaterialLayoutValidationResult
-	{ return CheckPublishedMaterialCompilationOutput(Output, Target, Stages); }
-
-	auto ValidateMaterialCompilationOutput(const FMaterialCompilationOutput& Output,
-		const FShaderTargetIdentity& Target, std::span<const FMaterialCompiledShader> Stages) -> FMaterialLayoutValidationResult
-	{ return CheckPublishedMaterialCompilationOutput(Output, Target, Stages); }
 
 }

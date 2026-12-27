@@ -36,9 +36,6 @@ namespace Durin::VulkanRHI
 			FRHIShader* Shader, FComputePipelineStateKey InKey,
 			const FVulkanLayout& InLayout, vk::Pipeline InPipeline);
 	public:
-#if ENABLE_RHI_VALIDATION
-		bool MatchesValidationShader(const FRHIShader& Shader) const override { return MatchesPipelineShaderIdentity(Shader, Key); }
-#endif
 		~FVulkanComputePipelineState() override;
 
 		auto Bind(FVulkanCommandBuffer& InCmdBuffer) -> void;
@@ -76,7 +73,6 @@ namespace Durin::VulkanRHI
 		auto GetDescriptorSetsLayout() const -> const FVulkanDescriptorSetsLayout&;
 		auto GetKey() const -> const FGraphicsPipelineStateKey& { return Key; }
 #if ENABLE_RHI_VALIDATION
-		bool MatchesValidationShader(const FRHIShader& Shader) const override { return MatchesPipelineShaderIdentity(Shader, Key); }
 		auto GetValidationVertexElements() const -> FVertexDeclarationElementList override
 		{
 			FVertexDeclarationElementList Elements{};

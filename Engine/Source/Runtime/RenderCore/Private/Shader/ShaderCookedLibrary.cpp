@@ -19,7 +19,7 @@ namespace Durin
 		constexpr uint32 LibraryHeaderSize = 108;
 		constexpr uint32 LibraryDirectoryRecordSize = 80;
 		constexpr uint64 LibraryAlignment = 16;
-		constexpr uint32 MaterialStageCodeFlag = 1;
+		constexpr uint32 StageCodeFlag = 1;
 		constexpr uint32 MaximumLibraryRecords = 65'536;
 		constexpr uint64 MaximumLibraryBytes = 4ull * 1024ull * 1024ull * 1024ull;
 		constexpr uint64 DirectoryDigestOffset = 92;
@@ -42,7 +42,6 @@ namespace Durin
 			uint64 Size = 0;
 			uint32 MemberCount = 0;
 			uint32 Flags = 0;
-			mutable FSharedByteBuffer Payload;
 		};
 
 		struct FRegistry
@@ -155,22 +154,17 @@ namespace Durin
 	struct FShaderCookedLibrary::FState
 	{
 		std::unique_ptr<IFileHandle> File;
-		std::shared_ptr<const FByteBuffer> Memory;
 		uint64 Size = 0;
 		mutable std::mutex ReadMutex;
 
 		auto Read(uint64 Offset, std::span<std::byte> Destination) const -> bool
 		{
-			if (File)
+			std::lock_guard Lock(ReadMutex);
 				return File->ReadAt(reinterpret_cast<uint8*>(Destination.data()), Destination.size(), Offset);
-			std::ranges::copy(FByteView(*Memory).subspan(Offset, Destination.size()), Destination.begin());
-			return true;
 		}
 
 		auto LoadPayload(const FDirectoryRecord& Entry, std::string* OutError) const -> FSharedByteBuffer
 		{
-			std::lock_guard Lock(ReadMutex);
-			if (!Entry.Payload.IsEmpty()) return Entry.Payload;
 			FByteBuffer Bytes(static_cast<size_t>(Entry.Size));
 			if (!Read(Entry.Offset, Bytes))
 			{
@@ -182,20 +176,15 @@ namespace Durin
 				if (OutError) *OutError = std::format("Shader payload checksum mismatch for {}.", Entry.RuntimeIdentity.ToString());
 				return {};
 			}
-			Entry.Payload = FSharedByteBuffer::Take(std::move(Bytes));
-			return Entry.Payload;
+			return FSharedByteBuffer::Take(std::move(Bytes));
 		}
 
 		std::vector<FDirectoryRecord> Directory;
-		size_t MaterialCodeCount = 0;
 		auto Find(FXxHash128 Key) const -> const FDirectoryRecord*
 		{
 			const auto It = std::ranges::lower_bound(Directory, Key, std::less<FXxHash128>{}, &FDirectoryRecord::RuntimeIdentity);
 			return It != Directory.end() && It->RuntimeIdentity == Key ? &*It : nullptr;
 		}
-		EShaderTargetPlatform TargetPlatform = EShaderTargetPlatform::Invalid;
-		EShaderTargetProfile TargetProfile = EShaderTargetProfile::Invalid;
-		FXxHash128 GenerationIdentity;
 	};
 
 	FShaderRequestRegistration::~FShaderRequestRegistration()
@@ -495,19 +484,24 @@ namespace Durin
 		if (!IsValidTarget(TargetPlatform, TargetProfile)
 			|| Records.empty() || Records.size() > MaximumLibraryRecords || MaterialCode.size() > MaximumLibraryRecords - Records.size())
 			return std::unexpected(std::string("Shader library target or record count is invalid."));
-		std::vector<FDirectoryRecord> Encoded;
-		Encoded.reserve(Records.size() + MaterialCode.size());
+		struct FEncodedRecord : FDirectoryRecord
+		{
+			FSharedByteBuffer Payload;
+		};
+		std::vector<FEncodedRecord> Encoded;
+		auto Stages = MaterialCode;
+		Encoded.reserve(Records.size() + Stages.size());
 		for (const FShaderCookedLibraryRecord& Record : Records)
 		{
 			if (Record.Request.TargetPlatform != TargetPlatform
 				|| Record.Request.TargetProfile != TargetProfile
 				|| Record.ProductionIdentity.IsZero())
 				return std::unexpected(std::string("Shader library record target or production identity is invalid."));
-			FDirectoryRecord Item;
+			FEncodedRecord Item;
 			if (auto Result = BuildShaderRuntimeRequestIdentity(Record.Request, Item.RuntimeIdentity); !Result) return Result;
 			auto Options = MakeCompileOptions(Record.Request);
 			FByteBuffer Payload;
-			if (auto Result = ShaderCompiledOutput::Encode(Options, Record.Output, Payload); !Result)
+			if (auto Result = ShaderCompiledOutput::Encode(Options, Record.Output, Payload, ShaderCompiledOutput::ECodeStorage::Shared); !Result)
 			{
 				return Result;
 			}
@@ -518,13 +512,17 @@ namespace Durin
 			Item.MemberCount =
 				static_cast<uint32>(Record.Request.Members.size());
 			Encoded.push_back(std::move(Item));
+			for (const auto& Stage : Record.Output.CompiledShaders)
+				Stages.try_emplace(Stage.GetCodeHash(), Stage.GetCode());
 		}
-		for (const auto& [Hash, Code] : MaterialCode)
+		if (Stages.size() > MaximumLibraryRecords - Records.size())
+			return std::unexpected("Too many shader code records.");
+		for (const auto& [Hash, Code] : Stages)
 		{
 			if (Code.IsEmpty() || Code.size() > ShaderCompiledOutput::MaximumValueBytes || FXxHash128::HashBuffer(Code) != Hash)
-				return std::unexpected(std::string("Invalid material shader code."));
-			Encoded.push_back({.RuntimeIdentity = Hash, .ProductionIdentity = Hash, .PayloadDigest = Hash,
-				.Size = Code.size(), .MemberCount = 1, .Flags = MaterialStageCodeFlag, .Payload = Code});
+				return std::unexpected(std::string("Invalid shader code."));
+			Encoded.push_back({{.RuntimeIdentity = Hash, .ProductionIdentity = Hash, .PayloadDigest = Hash,
+				.Size = Code.size(), .MemberCount = 1, .Flags = StageCodeFlag}, Code});
 		}
 		std::ranges::sort(Encoded, std::less<FXxHash128>{}, &FDirectoryRecord::RuntimeIdentity);
 		for (size_t Index = 1; Index < Encoded.size(); ++Index)
@@ -550,7 +548,7 @@ namespace Durin
 		}
 
 		FXxHash128Builder InventoryBuilder;
-		for (const FDirectoryRecord& Item : Encoded)
+		for (const auto& Item : Encoded)
 			InventoryBuilder.UpdateValue(Item.RuntimeIdentity);
 		const FXxHash128 InventoryDigest = InventoryBuilder.Finalize();
 
@@ -571,7 +569,7 @@ namespace Durin
 		Writer.WriteU64(Cursor);
 		WriteHash(Writer, InventoryDigest);
 		WriteHash(Writer, {});
-		for (const FDirectoryRecord& Item : Encoded)
+		for (const auto& Item : Encoded)
 		{
 			WriteHash(Writer, Item.RuntimeIdentity);
 			WriteHash(Writer, Item.ProductionIdentity);
@@ -585,7 +583,7 @@ namespace Durin
 		FByteBuffer Candidate = Writer.TakeBytes();
 		const FXxHash128 DirectoryDigest = HashDirectory(FByteView(Candidate).first(LibraryHeaderSize), FByteView(Candidate).subspan(LibraryHeaderSize));
 		Candidate.resize(static_cast<size_t>(Cursor));
-		for (const FDirectoryRecord& Item : Encoded)
+		for (const auto& Item : Encoded)
 			std::ranges::copy(Item.Payload,
 				Candidate.begin() + static_cast<size_t>(Item.Offset));
 		for (size_t Index = 0; Index < sizeof(uint64); ++Index)
@@ -614,20 +612,6 @@ namespace Durin
 		auto Candidate = std::make_shared<FState>();
 		Candidate->Size = static_cast<uint64>((*Handle)->Size());
 		Candidate->File = std::move(*Handle);
-		return OpenDirectory(std::move(Candidate), TargetPlatform, TargetProfile, RequiredRequests, OutLibrary);
-	}
-
-	auto FShaderCookedLibrary::OpenBytes(
-		std::shared_ptr<const FByteBuffer> Bytes,
-		EShaderTargetPlatform TargetPlatform,
-		EShaderTargetProfile TargetProfile,
-		std::span<const FShaderRuntimeRequest> RequiredRequests,
-		FShaderCookedLibrary& OutLibrary) -> FShaderOperationResult
-	{
-		OutLibrary = {};
-		auto Candidate = std::make_shared<FState>();
-		Candidate->Size = Bytes ? Bytes->size() : 0;
-		Candidate->Memory = std::move(Bytes);
 		return OpenDirectory(std::move(Candidate), TargetPlatform, TargetProfile, RequiredRequests, OutLibrary);
 	}
 
@@ -688,9 +672,6 @@ namespace Durin
 		if (HashDirectory(Header, Directory) != DirectoryDigest)
 			return std::unexpected(std::string("Shader library directory digest is invalid."));
 		FBinaryReader DirectoryReader(Directory);
-		Candidate->TargetPlatform = TargetPlatform;
-		Candidate->TargetProfile = TargetProfile;
-		Candidate->GenerationIdentity = DirectoryDigest;
 		Candidate->Directory.reserve(RecordCount);
 		FXxHash128Builder InventoryBuilder;
 		uint64 PreviousEnd = PayloadOffset;
@@ -708,7 +689,7 @@ namespace Durin
 				|| Entry.ProductionIdentity.IsZero()
 				|| Entry.PayloadDigest.IsZero()
 				|| Entry.MemberCount == 0 || Entry.MemberCount > 32
-				|| (Entry.Flags & ~MaterialStageCodeFlag) != 0 || Reserved64 != 0
+				|| (Entry.Flags & ~StageCodeFlag) != 0 || Reserved64 != 0
 				|| Entry.Offset % LibraryAlignment != 0
 				|| Entry.Offset < PreviousEnd
 				|| Entry.Size == 0
@@ -726,12 +707,11 @@ namespace Durin
 			}
 			InventoryBuilder.UpdateValue(Entry.RuntimeIdentity);
 			PreviousEnd = Entry.Offset + Entry.Size;
-			if (Entry.Flags == MaterialStageCodeFlag)
+			if (Entry.Flags == StageCodeFlag)
 			{
 				if (Entry.MemberCount != 1 || Entry.RuntimeIdentity != Entry.PayloadDigest
 					|| Entry.ProductionIdentity != Entry.RuntimeIdentity)
-					return std::unexpected(std::string("Corrupt material shader code record."));
-				++Candidate->MaterialCodeCount;
+					return std::unexpected(std::string("Corrupt shader code record."));
 			}
 			Candidate->Directory.push_back(std::move(Entry));
 		}
@@ -754,9 +734,9 @@ namespace Durin
 		return {};
 	}
 
-	auto FShaderCookedLibrary::Load(const FShaderRuntimeRequest& Request, FShaderCompilerOutput& OutOutput) const -> FShaderOperationResult
+	auto FShaderCookedLibrary::LoadMetadata(const FShaderRuntimeRequest& Request, std::vector<FShaderCode>& OutStages) const -> FShaderOperationResult
 	{
-		OutOutput = {};
+		OutStages.clear();
 		if (!State) return std::unexpected(std::string("Shader library is not open."));
 		FXxHash128 Identity;
 		if (auto Result = BuildShaderRuntimeRequestIdentity(Request, Identity); !Result)
@@ -770,33 +750,24 @@ namespace Durin
 		if (Payload.IsEmpty())
 			return std::unexpected(std::move(Error));
 		auto Options = MakeCompileOptions(Request);
-		return ShaderCompiledOutput::Decode(Payload, Options, OutOutput);
+		return ShaderCompiledOutput::DecodeMetadata(Payload, Options, OutStages);
 	}
 
-	auto FShaderCookedLibrary::FindMaterialCode(FXxHash128 Hash, std::string* OutError) const -> FSharedByteBuffer
+	auto FShaderCookedLibrary::LoadShaderCode(FXxHash128 Hash, std::string* OutError) const -> FSharedByteBuffer
 	{
 		const auto* Found = State ? State->Find(Hash) : nullptr;
-		if (!Found || Found->Flags != MaterialStageCodeFlag)
+		if (!Found || Found->Flags != StageCodeFlag)
 		{
-			if (OutError) *OutError = std::format("Missing cooked material shader stage {}.", Hash.ToString());
+			if (OutError) *OutError = std::format("Missing cooked shader stage {}.", Hash.ToString());
 			return {};
 		}
 		if (OutError) OutError->clear();
 		return State->LoadPayload(*Found, OutError);
 	}
 
-	auto FShaderCookedLibrary::GetMaterialCodeCount() const -> size_t
+	auto FShaderCookedLibrary::ContainsShaderCode(FXxHash128 Hash) const -> bool
 	{
-		return State ? State->MaterialCodeCount : 0;
-	}
-
-	auto FShaderCookedLibrary::GetRecordCount() const -> uint32
-	{
-		return State ? static_cast<uint32>(State->Directory.size()) : 0;
-	}
-
-	auto FShaderCookedLibrary::GetGenerationIdentity() const -> FXxHash128
-	{
-		return State ? State->GenerationIdentity : FXxHash128{};
+		const auto* Found = State ? State->Find(Hash) : nullptr;
+		return Found && Found->Flags == StageCodeFlag;
 	}
 }

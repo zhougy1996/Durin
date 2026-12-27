@@ -97,7 +97,7 @@ namespace Durin
         return CanonicalizeShaderParameterSchema(std::move(Schema));
     }
 
-    static auto DescribeCanonicalMaterialShaderBindings(auto& Reflection, const FShaderParameterSchema& Schema)
+    static auto DescribeCanonicalMaterialShaderBindings(const FShaderReflectionData& Reflection, const FShaderParameterSchema& Schema)
         -> std::expected<std::vector<FMaterialShaderBinding>, std::string>
     {
         if (Reflection.ResourceBindings.size() > 256)
@@ -113,14 +113,7 @@ namespace Durin
                 || (Field->ConstantBufferSize && (Binding.ConstantBufferSize != Field->ConstantBufferSize || Binding.ConstantMembers != Field->ConstantMembers))
                 || !Seen.emplace(Binding.SetIndex, Binding.BindingIndex).second || !Names.insert(Binding.Name).second)
                 return std::unexpected("Compiled parameter name, kind, array or allocation is incompatible with its schema");
-            if constexpr (!std::is_const_v<std::remove_reference_t<decltype(Reflection)>>)
-            {
-                if (Binding.StaticUniform.Slot == ERHIUniformBufferStaticSlot::InstanceCulling
-                    && Binding.StaticUniform != Field->StaticUniform)
-                    return std::unexpected("Incompatible instance culling parameter: " + Binding.Name);
-                Binding.StaticUniform = Field->StaticUniform;
-            }
-            else if (Binding.StaticUniform != Field->StaticUniform)
+            if (Binding.StaticUniform != Field->StaticUniform)
                 return std::unexpected("Compiled static uniform does not match its schema: " + Binding.Name);
             Result.push_back({Binding.Name, Field->QualifiedName, Field->OwnerName, Field->ProviderIndex, Binding.SetIndex,
                 Binding.BindingIndex, Binding.Type, Binding.ArraySize, Field->Scope,
@@ -151,7 +144,7 @@ namespace Durin
         return ValidateMaterialShaderBindings(Reflection, *Schema, Frequency);
     }
 
-    static auto ProcessMaterialShaderBindings(auto& Reflection, const FShaderParameterSchema& Schema,
+    auto ValidateMaterialShaderBindings(const FShaderReflectionData& Reflection, const FShaderParameterSchema& Schema,
         EShaderFrequency Frequency)
         -> std::expected<std::vector<FMaterialShaderBinding>, std::string>
     {
@@ -162,20 +155,6 @@ namespace Durin
         return DescribeCanonicalMaterialShaderBindings(Reflection, Schema);
     }
 
-    auto CompileMaterialShaderBindings(FShaderReflectionData& Reflection, const FShaderParameterSchema& Schema,
-        EShaderFrequency Frequency)
-        -> std::expected<std::vector<FMaterialShaderBinding>, std::string>
-    {
-        return ProcessMaterialShaderBindings(Reflection, Schema, Frequency);
-    }
-
-    auto ValidateMaterialShaderBindings(const FShaderReflectionData& Reflection, const FShaderParameterSchema& Schema,
-        EShaderFrequency Frequency)
-        -> std::expected<std::vector<FMaterialShaderBinding>, std::string>
-    {
-        return ProcessMaterialShaderBindings(Reflection, Schema, Frequency);
-    }
-
     auto GetMaterialParameterMapIdentity(const FMaterialShaderEntryRequest& Entry, const FShaderCode& Code) -> FXxHash128
     {
         FXxHash128Builder Hash;
@@ -183,8 +162,8 @@ namespace Durin
             Entry.Shader, Entry.Mesh->VertexFactoryType, Entry.Mesh->MeshPassKey, Entry.Mesh->MeshPermutationId}) : GetMaterialShaderIdentityHash(Entry.Shader);
         Hash.UpdateValue(Product.HashLow); Hash.UpdateValue(Product.HashHigh);
         Hash.UpdateValue(Entry.ParameterSchemaIdentity.HashLow); Hash.UpdateValue(Entry.ParameterSchemaIdentity.HashHigh);
-        Hash.UpdateValue(Code.CodeHash.HashLow); Hash.UpdateValue(Code.CodeHash.HashHigh);
-        Hash.UpdateValue(Code.Target.SettingsDigest.HashLow); Hash.UpdateValue(Code.Target.SettingsDigest.HashHigh);
+        Hash.UpdateValue(Code.GetCodeHash().HashLow); Hash.UpdateValue(Code.GetCodeHash().HashHigh);
+        Hash.UpdateValue(Code.GetTarget().SettingsDigest.HashLow); Hash.UpdateValue(Code.GetTarget().SettingsDigest.HashHigh);
         auto Text = [&](std::string_view Value) { Hash.UpdateValue(static_cast<uint32>(Value.size())); Hash.Update(Value); };
         for (const auto& B : Entry.Bindings) {
             Text(B.Name); Text(B.QualifiedName); Text(B.OwnerName);
@@ -192,8 +171,8 @@ namespace Durin
             Hash.UpdateValue(static_cast<uint8>(B.Type));
             Hash.UpdateValue(B.ArraySize); Hash.UpdateValue(static_cast<uint8>(B.Scope));
             Hash.UpdateValue(static_cast<uint8>(B.ResourceShape)); Hash.UpdateValue(B.ConstantBufferSize);
-            const auto Reflected = std::ranges::find(Code.Reflection.ResourceBindings, B.Name, &FShaderResourceBinding::Name);
-            if (Reflected != Code.Reflection.ResourceBindings.end()) {
+            const auto Reflected = std::ranges::find(Code->Reflection.ResourceBindings, B.Name, &FShaderResourceBinding::Name);
+            if (Reflected != Code->Reflection.ResourceBindings.end()) {
                 Hash.UpdateValue(static_cast<uint32>(Reflected->ConstantMembers.size()));
                 for (const auto& M : Reflected->ConstantMembers) { Text(M.Name); Hash.UpdateValue(M.Offset); Hash.UpdateValue(M.Size); }
             }

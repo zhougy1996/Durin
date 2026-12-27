@@ -267,7 +267,7 @@ namespace Durin::PostProcess
 		const auto& Program = Material->GetRenderingThreadShaderMap();
 		if (Program->GetCompilationOutput().FeatureLevel != View.GetFeatureLevel()
 			|| Program->GetCompilationOutput().Domain != EMaterialDomain::PostProcess
-			|| Program->GetCompilationOutput().Entries.size() != 1 || Program->CompiledShaders.size() != 1) return {};
+			|| Program->GetCompilationOutput().Entries.size() != 1) return {};
 		FMaterialShaders Shaders;
 		FMaterialShaderTypes Types;
 		Types.AddShaderType<FPostProcessMaterialShader>();

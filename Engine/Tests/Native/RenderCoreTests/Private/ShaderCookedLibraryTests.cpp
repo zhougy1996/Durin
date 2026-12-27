@@ -1,3 +1,6 @@
+#include "ShaderFormat.h"
+#include "ShaderLibraryTestSupport.h"
+#include "Shader/Shader.h"
 #include "MetalShaderFormat.h"
 #include "ShaderCore.h"
 #include "Shader/ShaderCookedLibrary.h"
@@ -37,14 +40,17 @@ namespace Durin
 		{
 			const std::array<uint32, 5> Words = {
 				0x07230203u, 0x00010500u, 0u, Bound, 0u};
-			FShaderCode Shader;
+			FShaderCodeBuilder Shader;
 			Shader.Frequency = Frequency;
 			Shader.SourceEntryPoint = std::move(EntryPoint);
 			Shader.BinaryEntryPoint = "main";
 			Shader.DebugName = Shader.SourceEntryPoint;
 			Shader.Code = FSharedByteBuffer::Copy(std::as_bytes(std::span(Words)));
-			Shader.CodeHash = FXxHash128::HashBuffer(Shader.Code);
-			return Shader;
+
+			if (Frequency == EShaderFrequency::Fragment)
+				Shader.Reflection.ResourceBindings.push_back({.Name = "View", .StageFlags = EShaderStageFlags::Fragment,
+					.SetIndex = 1, .BindingIndex = 5, .Type = ERHIBindingType::UniformBuffer, .ConstantBufferSize = 64});
+			return ShaderFormat::FinalizeShaderCode(std::move(Shader)).value();
 		}
 
 		auto MakeOutput() -> FShaderCompilerOutput
@@ -61,8 +67,11 @@ namespace Durin
 		auto MakeMetalOutput() -> FShaderCompilerOutput
 		{
 			auto Output = MakeOutput();
-			for (auto& Shader : Output.CompiledShaders)
+			for (auto& Stage : Output.CompiledShaders)
 			{
+				FShaderCodeBuilder Shader;
+				Shader.SourceEntryPoint = Stage->SourceEntryPoint;
+				Shader.Frequency = Stage->Frequency;
 				Shader.Target = MetalLibraryShaderTarget;
 				Shader.CodeFormat = EShaderCodeFormat::MetalLibrary;
 				Shader.BinaryEntryPoint = "main0";
@@ -71,28 +80,16 @@ namespace Durin
 				Library[2] = std::byte{'L'}; Library[3] = std::byte{'B'};
 				Library[16] = std::byte{88};
 				Shader.Code = FSharedByteBuffer::Take(std::move(Library));
-				Shader.CodeHash = FXxHash128::HashBuffer(Shader.Code);
+
 				auto Map = ShaderFormat::BuildMetalBindingMap(Shader.Frequency, Shader.Reflection.ResourceBindings);
 				if (!Map) return FShaderCompilerOutput::Failure("Metal shader binding remap exceeds or conflicts with native slots");
 				Shader.PlatformData = ShaderFormat::EncodeMetalMetadata(Shader.Frequency,
 					{std::move(Map->Bindings), Map->Identity}).value();
+				Stage = ShaderFormat::FinalizeShaderCode(std::move(Shader)).value();
 			}
 			return Output;
 		}
 
-		auto ReadU64At(FByteView Bytes, size_t Offset) -> uint64
-		{
-			uint64 Result = 0;
-			for (size_t Index = 0; Index < sizeof(uint64); ++Index)
-				Result |= uint64(std::to_integer<uint8>(Bytes[Offset + Index])) << (Index * 8);
-			return Result;
-		}
-
-		auto WriteU64At(FByteBuffer& Bytes, size_t Offset, uint64 Value) -> void
-		{
-			for (size_t Index = 0; Index < sizeof(uint64); ++Index)
-				Bytes[Offset + Index] = std::byte((Value >> (Index * 8)) & 0xffu);
-		}
 	}
 
 	TEST(FShaderRuntimeInventoryTests, RequestIdentityIncludesSemanticParameterSchema)
@@ -136,7 +133,7 @@ namespace Durin
 	}
 
 	TEST(FShaderCookedLibraryTests,
-		CanonicalBytesRoundTripCompleteOutputAndRequiredClosure)
+		CanonicalMetadataAndAddressableStages)
 	{
 		const FShaderRuntimeRequest Request = MakeRequest();
 		FShaderCookedLibraryRecord Record{
@@ -144,33 +141,31 @@ namespace Durin
 			.ProductionIdentity = {17, 29},
 			.Output = MakeOutput(),
 		};
-		Record.Output.CompiledShaders.front().Reflection.ResourceBindings.push_back({
-			.Name = "View", .StageFlags = EShaderStageFlags::Fragment, .SetIndex = 1, .BindingIndex = 5,
-			.Type = ERHIBindingType::UniformBuffer, .ConstantBufferSize = 64});
 		Durin::FByteBuffer First;
 		Durin::FByteBuffer Second;
 		FShaderOperationResult Error;
 		ASSERT_TRUE((Error = EncodeShaderCookedLibrary(EShaderTargetPlatform::Win64, EShaderTargetProfile::Game, std::span(&Record, 1), First))) << std::string(Error.error());
-		ASSERT_TRUE((Error = EncodeShaderCookedLibrary(EShaderTargetPlatform::Win64, EShaderTargetProfile::Game, std::span(&Record, 1), Second))) << std::string(Error.error());
+		const auto& Stage = Record.Output.CompiledShaders.front();
+		const FMaterialShaderCodeTable MaterialStages{{Stage.GetCodeHash(), Stage.GetCode()}};
+		ASSERT_TRUE((Error = EncodeShaderCookedLibrary(EShaderTargetPlatform::Win64, EShaderTargetProfile::Game,
+			std::span(&Record, 1), Second, MaterialStages))) << Error.error();
 		EXPECT_EQ(First, Second);
 
 		FShaderCookedLibrary Library;
-		ASSERT_TRUE((Error = FShaderCookedLibrary::OpenBytes(std::make_shared<const Durin::FByteBuffer>(First), EShaderTargetPlatform::Win64, EShaderTargetProfile::Game, std::span(&Request, 1), Library))) << std::string(Error.error());
-		EXPECT_EQ(Library.GetRecordCount(), 1u);
+		ASSERT_TRUE((Error = Testing::OpenShaderLibrary(First, EShaderTargetPlatform::Win64, EShaderTargetProfile::Game, std::span(&Request, 1), Library))) << std::string(Error.error());
 		auto ChangedSchema = Request;
 		ChangedSchema.Members.front().ParameterSchemaIdentity = {.HashLow = 1};
-		FShaderCompilerOutput RejectedSchema;
-		EXPECT_FALSE(Library.Load(ChangedSchema, RejectedSchema));
-		EXPECT_FALSE(Library.GetGenerationIdentity().IsZero());
-		FShaderCompilerOutput Loaded;
-		ASSERT_TRUE((Error = Library.Load(Request, Loaded))) << std::string(Error.error());
-		ASSERT_EQ(Loaded.CompiledShaders.size(), 2u);
-		EXPECT_EQ(Loaded.CompiledShaders[0].SourceEntryPoint, "FragmentMain");
-		EXPECT_EQ(Loaded.CompiledShaders[0].Reflection.ResourceBindings,
-			Record.Output.CompiledShaders[0].Reflection.ResourceBindings);
-		EXPECT_EQ(Loaded.CompiledShaders[1].SourceEntryPoint, "VertexMain");
-		EXPECT_TRUE(std::ranges::equal(Loaded.CompiledShaders[0].Code.GetBytes(),
-			Record.Output.CompiledShaders[0].Code.GetBytes()));
+		std::vector<FShaderCode> RejectedSchema;
+		EXPECT_FALSE(Library.LoadMetadata(ChangedSchema, RejectedSchema));
+		std::vector<FShaderCode> Loaded;
+		ASSERT_TRUE((Error = Library.LoadMetadata(Request, Loaded))) << std::string(Error.error());
+		ASSERT_EQ(Loaded.size(), 2u);
+		EXPECT_EQ(Loaded[0]->SourceEntryPoint, "FragmentMain");
+		EXPECT_EQ(Loaded[0]->Reflection.ResourceBindings,
+			Record.Output.CompiledShaders[0]->Reflection.ResourceBindings);
+		EXPECT_EQ(Loaded[1]->SourceEntryPoint, "VertexMain");
+		EXPECT_TRUE(std::ranges::equal(Library.LoadShaderCode(Loaded[0].GetCodeHash()).GetBytes(),
+			Record.Output.CompiledShaders[0].GetCode().GetBytes()));
 	}
 
 
@@ -192,20 +187,23 @@ namespace Durin
 			auto Invalid = Bytes;
 			Invalid[Offset] ^= std::byte{0x40};
 			FShaderCookedLibrary Rejected;
-			const auto Result = FShaderCookedLibrary::OpenBytes(
-				std::make_shared<const FByteBuffer>(Invalid), EShaderTargetPlatform::Win64,
+			const auto Result = Testing::OpenShaderLibrary(Invalid, EShaderTargetPlatform::Win64,
 				EShaderTargetProfile::Game, std::span(&Request, 1), Rejected);
 			ASSERT_FALSE(Result);
 		}
 
 		FShaderCookedLibrary Library;
-		EXPECT_FALSE((Error = FShaderCookedLibrary::OpenBytes(std::make_shared<const Durin::FByteBuffer>(Bytes), EShaderTargetPlatform::Win64, EShaderTargetProfile::EditorValidation, {}, Library)));
+		EXPECT_FALSE((Error = Testing::OpenShaderLibrary(Bytes, EShaderTargetPlatform::Win64, EShaderTargetProfile::EditorValidation, {}, Library)));
 		const FShaderRuntimeRequest Missing = MakeRequest("Tests.Missing");
-		EXPECT_FALSE((Error = FShaderCookedLibrary::OpenBytes(std::make_shared<const Durin::FByteBuffer>(Bytes), EShaderTargetPlatform::Win64, EShaderTargetProfile::Game, std::span(&Missing, 1), Library)));
-		Bytes.back() ^= std::byte{1};
-		ASSERT_TRUE((Error = FShaderCookedLibrary::OpenBytes(std::make_shared<const Durin::FByteBuffer>(Bytes), EShaderTargetPlatform::Win64, EShaderTargetProfile::Game, std::span(&Request, 1), Library)));
-		FShaderCompilerOutput Output;
-		EXPECT_FALSE(Library.Load(Request, Output));
+		EXPECT_FALSE((Error = Testing::OpenShaderLibrary(Bytes, EShaderTargetPlatform::Win64, EShaderTargetProfile::Game, std::span(&Missing, 1), Library)));
+		const auto& Stage = Record.Output.CompiledShaders.front();
+		auto Range = std::ranges::search(Bytes, Stage.GetCode().GetBytes());
+		ASSERT_FALSE(Range.empty());
+		*Range.begin() ^= std::byte{1};
+		ASSERT_TRUE((Error = Testing::OpenShaderLibrary(Bytes, EShaderTargetPlatform::Win64, EShaderTargetProfile::Game, std::span(&Request, 1), Library)));
+		std::vector<FShaderCode> Loaded;
+		ASSERT_TRUE(Library.LoadMetadata(Request, Loaded));
+		EXPECT_TRUE(Library.LoadShaderCode(Stage.GetCodeHash()).IsEmpty());
 	}
 
 	TEST(FShaderCookedLibraryTests, CanceledCompilationCannotBePublishedAsCookedCompilerOutput)
@@ -234,45 +232,19 @@ namespace Durin
 			EShaderTargetProfile::Game, std::span(&Record, 1), Bytes)))
 			<< std::string(Error.error());
 		FShaderCookedLibrary Library;
-		ASSERT_TRUE((Error = FShaderCookedLibrary::OpenBytes(
-			std::make_shared<const FByteBuffer>(Bytes), EShaderTargetPlatform::MacOS,
+		ASSERT_TRUE((Error = Testing::OpenShaderLibrary(Bytes, EShaderTargetPlatform::MacOS,
 			EShaderTargetProfile::Game, std::span(&Request, 1), Library)))
 			<< std::string(Error.error());
-		FShaderCompilerOutput Loaded;
-		ASSERT_TRUE((Error = Library.Load(Request, Loaded))) << std::string(Error.error());
-		ASSERT_EQ(Loaded.CompiledShaders.size(), 2u);
-		EXPECT_EQ(Loaded.CompiledShaders[0].Target, MetalLibraryShaderTarget);
-		EXPECT_EQ(Loaded.CompiledShaders[0].CodeFormat, EShaderCodeFormat::MetalLibrary);
-		EXPECT_EQ(Loaded.CompiledShaders[0].BinaryEntryPoint, "main0");
-		EXPECT_EQ(ShaderFormat::DecodeMetalMetadata(Loaded.CompiledShaders[0].Frequency, Loaded.CompiledShaders[0].PlatformData.GetBytes())->Identity,
-			ShaderFormat::DecodeMetalMetadata(Output.CompiledShaders[0].Frequency, Output.CompiledShaders[0].PlatformData.GetBytes())->Identity);
-		FByteBuffer Corrupt = Bytes;
-		const uint64 PayloadOffset = ReadU64At(Corrupt, 52);
-		ASSERT_LT(PayloadOffset, Corrupt.size());
-		const std::string_view Marker = "MTLB";
-		const auto Found = std::ranges::search(Corrupt.begin() + PayloadOffset,
-			Corrupt.end(), std::as_bytes(std::span(Marker)).begin(),
-			std::as_bytes(std::span(Marker)).end());
-		ASSERT_NE(Found.begin(), Corrupt.end());
-		*Found.begin() = std::byte{0};
-		const FXxHash128 PayloadDigest = FXxHash128::HashBuffer(
-			std::span(Corrupt).subspan(PayloadOffset));
-		WriteU64At(Corrupt, 140, PayloadDigest.HashLow);
-		WriteU64At(Corrupt, 148, PayloadDigest.HashHigh);
-		constexpr std::array<std::byte, 16> Zeros{};
-		FXxHash128Builder FileDigest;
-		FileDigest.Update(std::span(Corrupt).first(92));
-		FileDigest.Update(Zeros);
-		FileDigest.Update(std::span(Corrupt).subspan(108, 80));
-		const FXxHash128 NewFileDigest = FileDigest.Finalize();
-		WriteU64At(Corrupt, 92, NewFileDigest.HashLow);
-		WriteU64At(Corrupt, 100, NewFileDigest.HashHigh);
-		ASSERT_TRUE((Error = FShaderCookedLibrary::OpenBytes(
-			std::make_shared<const FByteBuffer>(Corrupt), EShaderTargetPlatform::MacOS,
-			EShaderTargetProfile::Game, std::span(&Request, 1), Library)));
-		EXPECT_FALSE(Library.Load(Request, Loaded));
-		EXPECT_FALSE((Error = FShaderCookedLibrary::OpenBytes(
-			std::make_shared<const FByteBuffer>(Bytes), EShaderTargetPlatform::Win64,
+		std::vector<FShaderCode> Loaded;
+		ASSERT_TRUE((Error = Library.LoadMetadata(Request, Loaded))) << std::string(Error.error());
+		ASSERT_EQ(Loaded.size(), 2u);
+		EXPECT_EQ(Loaded[0].GetTarget(), MetalLibraryShaderTarget);
+		EXPECT_EQ(Loaded[0].GetCodeFormat(), EShaderCodeFormat::MetalLibrary);
+		EXPECT_EQ(Loaded[0]->BinaryEntryPoint, "main0");
+		EXPECT_EQ(ShaderFormat::DecodeMetalMetadata(Loaded[0]->Frequency, Loaded[0]->PlatformData.GetBytes())->Identity,
+			ShaderFormat::DecodeMetalMetadata(Output.CompiledShaders[0]->Frequency, Output.CompiledShaders[0]->PlatformData.GetBytes())->Identity);
+		EXPECT_TRUE(std::ranges::equal(Library.LoadShaderCode(Loaded[0].GetCodeHash()), Output.CompiledShaders[0].GetCode()));
+		EXPECT_FALSE((Error = Testing::OpenShaderLibrary(Bytes, EShaderTargetPlatform::Win64,
 			EShaderTargetProfile::Game, {}, Library)));
 		auto WrongOutput = MakeOutput();
 		const FShaderCookedLibraryRecord WrongRecord{
@@ -299,7 +271,7 @@ namespace Durin
 		ASSERT_TRUE((Error = InitializeShaderData(FShaderDataConfiguration::Cooked(MissingRoot)))) << std::string(Error.error());
 		EXPECT_EQ(GetShaderDataDomain(), EShaderDataDomain::Cooked);
 		EXPECT_EQ(GetRuntimeShaderTarget(), VulkanShaderTarget);
-		FShaderCompilerOutput Output;
+		FShaderMapBase Output;
 		EXPECT_FALSE((Error = LoadCookedShaderRuntimeRequest("Tests.Primary", {}, Output)));
 		ShutdownShaderData();
 		ResetShaderRuntimeInventoryForTesting();
@@ -317,7 +289,7 @@ namespace Durin
 			<< std::string(Error.error());
 		EXPECT_EQ(GetShaderDataDomain(), EShaderDataDomain::Cooked);
 		EXPECT_EQ(GetRuntimeShaderTarget(), MetalLibraryShaderTarget);
-		FShaderCompilerOutput Output;
+		FShaderMapBase Output;
 		EXPECT_FALSE((Error = LoadCookedShaderRuntimeRequest("Absent", {}, Output)));
 		ShutdownShaderData();
 		ResetShaderRuntimeInventoryForTesting();

@@ -64,6 +64,13 @@ namespace Durin
 			FXxHash128Builder Hash;
 			UpdateCanonicalHashString(Hash, "ShaderOutputMemory_v1");
 			UpdateCanonicalHash(Hash, VariantKey.Value);
+			UpdateCanonicalHash(Hash, uint64(Options.StaticUniforms.size()));
+			for (const auto& [Name, Member] : Options.StaticUniforms)
+			{
+				UpdateCanonicalHashString(Hash, Name);
+				UpdateCanonicalHash(Hash, Member.Slot);
+				UpdateCanonicalHash(Hash, Member.ResourceIndex);
+			}
 			UpdateCanonicalHash(Hash, uint64(Options.EntryPoints.size()));
 			for (size_t Index = 0; Index < Options.EntryPoints.size(); ++Index)
 			{
@@ -518,6 +525,7 @@ namespace Durin
 		Request.VirtualPath = VirtualShaderPath; Request.Target = Options.Target; Request.Frequencies = Options.Frequencies;
 		Request.Macros = Options.Macros; Request.SourceArtifacts = Options.SourceArtifacts; Request.bForceRecompile = Options.bForceRecompile;
 		Request.EntryPoints = Options.EntryPoints;
+		Request.StaticUniforms = Options.StaticUniforms;
 		return CompileRequest(std::move(Request), std::move(RequestOptions), std::move(Completion), ESourceKind::Mounted);
 	}
 
@@ -538,6 +546,7 @@ namespace Durin
 		Options.EntryPoints = Request.EntryPoints;
 		Options.Frequencies = Request.Frequencies;
 		Options.Macros = Request.Macros;
+		Options.StaticUniforms = Request.StaticUniforms;
 		Options.SourceArtifacts = Request.SourceArtifacts;
 		Options.bForceRecompile = Request.bForceRecompile;
 		if (!HasValidUniqueEntryPoints(Options)) return std::unexpected("Shader entry-point request is invalid.");

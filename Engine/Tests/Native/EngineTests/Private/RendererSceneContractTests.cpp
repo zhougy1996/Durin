@@ -1,3 +1,4 @@
+#include "../../TestShaderCode.h"
 #include "ShaderCore.h"
 #include "RenderingThreadTest.h"
 #include "BufferVisualizationData.h"
@@ -292,10 +293,10 @@ TEST_F(FRendererSceneContractTests, DeferredFullscreenBindingsAddressTheExecutin
 static auto MakeLocalLightsShader()
 {
 	using namespace Durin;
-	auto Code = std::make_shared<FShaderCode>();
-	Code->Frequency = EShaderFrequency::Fragment;
-	Code->Reflection.ResourceBindings.push_back({"LocalLights", EShaderStageFlags::Fragment, 0, 19, ERHIBindingType::BufferSRV});
-	return MakeRefCount<FRHIShader>(FRHIShaderCreateDesc{Code});
+	FShaderReflectionData Reflection;
+	const auto ShaderFrequency = EShaderFrequency::Fragment;
+	Reflection.ResourceBindings.push_back({"LocalLights", EShaderStageFlags::Fragment, 0, 19, ERHIBindingType::BufferSRV});
+	return MakeRefCount<FRHIShader>(Durin::Testing::MakeTestShaderCode(ShaderFrequency, {}, std::move(Reflection)));
 }
 
 TEST_F(FRendererSceneContractTests, DeferredLocalLightsBindOnlyTheDeclaredRecordRange)

@@ -14,6 +14,7 @@
 #include "Shader/Shader.h"
 #include "Shader/ShaderCookedLibrary.h"
 #include "Shader/ShaderData.h"
+#include "ShaderFormat.h"
 #if DURIN_WITH_EDITOR
 #include "CoreGlobals.h"
 #include "HAL/PlatformLTS.h"
@@ -41,15 +42,14 @@ namespace Durin::Testing
 		__weak id<MTLTexture> UAV = nil;
 	};
 
-	static auto DrawTypedBuffers(const FShaderCompilerOutput& Program, FObservedViews& Observed) -> void
+	static auto DrawTypedBuffers(std::span<const FShaderCode> Stages, FObservedViews& Observed) -> void
 	{
 		auto& Commands = FRHICommandListImmediate::Get();
-		const auto& Stages = Program.CompiledShaders;
 		ASSERT_EQ(Stages.size(), 2u);
-		ASSERT_EQ(Stages[0].Frequency, EShaderFrequency::Vertex);
-		ASSERT_EQ(Stages[1].Frequency, EShaderFrequency::Fragment);
-		auto Vertex = GDynamicRHI->RHICreateShader(MakeShaderCreateDesc(Stages[0]));
-		auto Fragment = GDynamicRHI->RHICreateShader(MakeShaderCreateDesc(Stages[1]));
+		ASSERT_EQ(Stages[0]->Frequency, EShaderFrequency::Vertex);
+		ASSERT_EQ(Stages[1]->Frequency, EShaderFrequency::Fragment);
+		auto Vertex = GDynamicRHI->RHICreateShader(Stages[0]);
+		auto Fragment = GDynamicRHI->RHICreateShader(Stages[1]);
 		auto Declaration = GDynamicRHI->RHICreateVertexDeclaration({});
 		FRHIRenderPassInfo Pass;
 		Pass.RenderTargetLayout.NumColorRenderTargets = 1;
@@ -92,7 +92,7 @@ namespace Durin::Testing
 		Observed.Parent = (__bridge id<MTLBuffer>)static_cast<void*>(static_cast<FMetalBuffer*>(Input.GetReference())->GetHandle());
 		Observed.SRV = (__bridge id<MTLTexture>)static_cast<void*>(static_cast<FMetalSRV*>(Read.GetReference())->GetHandle());
 		Observed.UAV = (__bridge id<MTLTexture>)static_cast<void*>(static_cast<FMetalUAV*>(Write.GetReference())->GetHandle());
-		const auto& Bindings = Stages[1].Reflection.ResourceBindings;
+		const auto& Bindings = Stages[1]->Reflection.ResourceBindings;
 		const auto Source = std::ranges::find(Bindings, "Words", &FShaderResourceBinding::Name);
 		const auto Result = std::ranges::find(Bindings, "Results", &FShaderResourceBinding::Name);
 		ASSERT_NE(Source, Bindings.end());
@@ -239,17 +239,24 @@ namespace Durin::Testing
 		ASSERT_TRUE(Root && *Root) << "Set DURIN_TYPED_GRAPHICS_COOK_DIR to the MetalTypedGraphicsTests Editor output.";
 		const auto Path = std::filesystem::path(Root) / "MetalTypedGraphics" / ShaderCookedLibraryRelativePath;
 #endif
-		FShaderCompilerOutput Program;
+		std::vector<FShaderCode> Stages;
 		{
 			FShaderCookedLibrary Library;
 			const auto Opened = FShaderCookedLibrary::Open(Path, Request.TargetPlatform, Request.TargetProfile,
 				std::span(&Request, 1), Library);
 			ASSERT_TRUE(Opened) << Opened.error();
-			const auto Loaded = Library.Load(Request, Program);
+			const auto Loaded = Library.LoadMetadata(Request, Stages);
 			ASSERT_TRUE(Loaded) << Loaded.error();
+			for (auto& Stage : Stages)
+			{
+				ASSERT_EQ(Stage.GetCodeFormat(), EShaderCodeFormat::MetalLibrary);
+				std::string Error;
+				auto Code = Library.LoadShaderCode(Stage.GetCodeHash(), &Error);
+				ASSERT_FALSE(Code.IsEmpty()) << Error;
+				Stage = ShaderFormat::ResolveSharedShaderCode(Stage, std::move(Code));
+				ASSERT_TRUE(Stage);
+			}
 		}
-		for (const auto& Stage : Program.CompiledShaders)
-			ASSERT_EQ(Stage.CodeFormat, EShaderCodeFormat::MetalLibrary);
 		for (const char* Mode : {"inline", "threaded"})
 		{
 			SCOPED_TRACE(Mode);
@@ -258,7 +265,7 @@ namespace Durin::Testing
 			@autoreleasepool
 			{
 				FScopedRHIEnvironment DeviceScope(ERHIInitializationMode::Headless);
-				RunOnRHIRenderingThreadForTests([&] { DrawTypedBuffers(Program, Observed); });
+				RunOnRHIRenderingThreadForTests([&] { DrawTypedBuffers(Stages, Observed); });
 			}
 			EXPECT_EQ(Observed.Parent, nil);
 			EXPECT_EQ(Observed.SRV, nil);

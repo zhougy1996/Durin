@@ -99,9 +99,10 @@ namespace Durin
 		{
 			using FRef = FComputePipelineStateRef;
 			FRef Pipeline;
+			FShaderRHIRef Shader;
 		};
 		using FGraphicsMap = std::unordered_map<FGraphicsPipelineStateInitializer, FGraphicsEntry, FGraphicsHash, FGraphicsEqual>;
-		using FComputeMap = std::unordered_map<FComputePipelineStateKey, FComputeEntry, FComputePipelineStateKeyHasher>;
+		using FComputeMap = std::unordered_map<FRHIShader*, FComputeEntry>;
 
 		struct FRecord
 		{
@@ -209,11 +210,12 @@ namespace Durin
 			std::unique_lock Lock(Mutex);
 			if (Compilations.IsClosed()) return TResult{};
 			if constexpr (Graphics)
+			{
 				if (auto Hit = GraphicsStates.Find(Initializer)) { Hit->BoostPriority(Priority); return Hit; }
+			}
+			else if (auto Hit = ComputeStates.Find(Initializer.ComputeShader)) { Hit->BoostPriority(Priority); return Hit; }
 			auto Key = BuildKey(Initializer);
 			if (!Key) return TResult{};
-			if constexpr (!Graphics)
-				if (auto Hit = ComputeStates.Find(*Key)) { Hit->BoostPriority(Priority); return Hit; }
 
 			FPendingPipelineCompilations::FAdmission Admission;
 			auto& Table = History<T>();
@@ -227,14 +229,14 @@ namespace Durin
 			if (!Admission.Compilation) return TResult{};
 			uint64 Bytes = sizeof(TPipeline) + 256;
 			if constexpr (Graphics) Bytes += sizeof(FGraphicsMap::value_type);
-			else Bytes += sizeof(FComputeEntry) + GetPipelineKeyOwnedBytes(*Key);
+			else Bytes += sizeof(FComputeMap::value_type);
 			auto Pipeline = std::shared_ptr<TPipeline>(new TPipeline(std::move(Admission.Compilation), Compilations.ReserveCacheMetadata(Bytes)));
 			if constexpr (Graphics)
 			{
 				Pipeline->Shaders = {Initializer.BoundShaders.VertexShader, Initializer.BoundShaders.FragmentShader};
 				GraphicsStates.Current.emplace(Initializer, FGraphicsEntry{Pipeline, Initializer.VertexDeclaration});
 			}
-			else ComputeStates.Current.emplace(std::move(*Key), FComputeEntry{Pipeline});
+			else ComputeStates.Current.emplace(Initializer.ComputeShader, FComputeEntry{Pipeline, Initializer.ComputeShader});
 			Lock.unlock();
 			if (Admission.NewJob) Compilations.Start(*Admission.NewJob, Initializer, Name);
 			return Pipeline;

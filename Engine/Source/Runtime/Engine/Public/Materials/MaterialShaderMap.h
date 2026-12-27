@@ -18,6 +18,7 @@ namespace Durin
 	class FMaterialRenderRepresentation;
 	struct FMaterialInstanceParameterSet;
 	class FShaderType;
+	class FShaderCookedLibrary;
 	class FShaderMapBase;
 	struct FMaterialShaders;
 	struct FMaterialShaderTypes;
@@ -140,16 +141,14 @@ namespace Durin
 		FMaterialProgramRequirements Requirements;
 		std::vector<FMaterialShaderEntryRequest> Entries;
 	};
-	struct FMaterialCompiledShader : FShaderCode
+	struct FMaterialCompiledShader
 	{
+		FShaderCode Stage;
 		FMaterialShaderVariant Variant;
 		FXxHash128 DependencyHash{};
 		FXxHash128 InputHash{};
 	};
 
-	ENGINE_API auto ValidateMaterialCompilationOutput(const FMaterialCompilationOutput& Output,
-		const FShaderTargetIdentity& Target, std::span<const FShaderCode> Stages)
-		-> FMaterialLayoutValidationResult;
 	ENGINE_API auto ValidateMaterialCompilationOutput(const FMaterialCompilationOutput& Output,
 		const FShaderTargetIdentity& Target, std::span<const FMaterialCompiledShader> Stages)
 		-> FMaterialLayoutValidationResult;
@@ -159,6 +158,7 @@ namespace Durin
 	{
 		FMaterialCompilationOutput CompilationOutput;
 		std::vector<FMaterialCompilerDependency> Dependencies;
+		// Authored stages or unpublished Cooked input. Shared maps transfer metadata to ShaderContent.
 		std::vector<FMaterialCompiledShader> CompiledShaders;
 		FMaterialShaderMapId ShaderMapId;
 		std::string CompilerIdentity;
@@ -213,7 +213,7 @@ namespace Durin
 		ENGINE_API static auto ClearCache() -> void;
 		ENGINE_API auto GetRetainedBytes() const -> uint64;
 		// Finalize generated stages on an unpublished map, without touching the device.
-		ENGINE_API auto FinalizeContent(const FMaterialShaderMapLayout* Layout = nullptr) -> FShaderOperationResult;
+		ENGINE_API auto FinalizeContent(const FMaterialShaderMapLayout* Layout = nullptr, const FShaderCookedLibrary* Library = nullptr) -> FShaderOperationResult;
 		// Called on an unpublished map during assembly.
 		ENGINE_API auto SetCollectionLayouts(std::span<const FMaterialParameterCollectionLayout> Collections) -> void;
 #if DURIN_WITH_EDITOR

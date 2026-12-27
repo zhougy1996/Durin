@@ -1,151 +1,50 @@
 #include "Shader/Shader.h"
 #include "ShaderFormat.h"
 #include "ShaderCore.h"
-#include "Hash/CanonicalHash.h"
 #include "DynamicRHI.h"
 #include "Shader/ShaderCookedLibrary.h"
 
 namespace Durin
 {
-	namespace
+	FShaderMapResource::FShaderMapResource(std::vector<FShaderCode> InStages)
+		: Stages(std::move(InStages)), Shaders(std::make_unique<std::atomic<FRHIShader*>[]>(Stages.size()))
 	{
-		class FShaderMapResourceCache
-		{
-		public:
-			auto FindOrAdd(const FXxHash128& Key, const FShaderCompilerOutput& Output) -> std::shared_ptr<FShaderMapResource>
+	}
+
+	class FShaderMapResource_InlineCode final : public FShaderMapResource
+	{
+	public:
+		explicit FShaderMapResource_InlineCode(std::vector<FShaderCode> InStages)
+			: FShaderMapResource(std::move(InStages)) {}
+	private:
+		auto ResolveStage(uint32 Index) const -> FShaderCode override { return Stages[Index]; }
+	};
+
+	class FShaderMapResource_SharedCode final : public FShaderMapResource
+	{
+	public:
+		FShaderMapResource_SharedCode(std::vector<FShaderCode> Metadata, const FShaderCookedLibrary& InLibrary)
+			: FShaderMapResource(std::move(Metadata)), Library(InLibrary)
 			{
-				std::lock_guard Lock(Mutex);
-				auto& Slot = Entries[Key];
-				if (auto Existing = Slot.lock()) return Existing;
-				auto Resource = std::make_shared<FShaderMapResource>(Output);
-				Slot = Resource;
-				return Resource;
 			}
 
-			auto GetStats() -> FShaderMapResourceCacheStats
-			{
-				std::lock_guard Lock(Mutex);
-				std::erase_if(Entries, [](const auto& Pair) { return Pair.second.expired(); });
-				return {.EntryCount = Entries.size(), .LiveEntryCount = Entries.size()};
-			}
-
-			auto ReleaseRHI() -> void
-			{
-				decltype(Entries) Retired;
-				{
-					std::lock_guard Lock(Mutex);
-					Retired.swap(Entries);
-				}
-				for (const auto& [Key, Entry] : Retired)
-					if (auto Resource = Entry.lock()) Resource->ReleaseRHI();
-			}
-
-		private:
-			std::mutex Mutex;
-			std::unordered_map<FXxHash128, std::weak_ptr<FShaderMapResource>> Entries;
-		};
-
-		auto GetShaderMapResourceCache() -> FShaderMapResourceCache&
+	private:
+		auto ResolveStage(uint32 Index) const -> FShaderCode override
 		{
-			static FShaderMapResourceCache Cache;
-			return Cache;
-		}
-
-		auto BuildShaderMapCacheKey(
-			const FShaderCompileOptions& CompileOptions,
-			const FShaderCompilerOutput& Output,
-			FXxHash128& OutCacheKey) -> FShaderOperationResult
-		{
-			FShaderOperationResult Result;
-			OutCacheKey = {};
-
-			if (CompileOptions.VirtualShaderPath.empty())
+			std::string Error;
+			auto Code = Library.LoadShaderCode(Stages[Index].GetCodeHash(), &Error);
+			if (Code.IsEmpty())
 			{
+				DURIN_ERROR("{}", Error);
 				return {};
 			}
-
-			std::vector<FShaderMacroDefinition> NormalizedMacros;
-			if (!(Result = NormalizeShaderMacros(CompileOptions, NormalizedMacros)))
-			{
-				return Result;
-			}
-
-			FXxHash128Builder Builder;
-			UpdateCanonicalHashString(Builder, "DurinShaderMapCacheKey_v3");
-			UpdateCanonicalHashString(Builder, CompileOptions.VirtualShaderPath);
-			UpdateCanonicalHash(Builder, CompileOptions.Target.Platform);
-			UpdateCanonicalHash(Builder, CompileOptions.Target.Backend);
-			UpdateCanonicalHash(Builder, CompileOptions.Target.IntermediateFormat);
-			UpdateCanonicalHash(Builder, CompileOptions.Target.OutputFormat);
-			UpdateCanonicalHash(Builder, CompileOptions.Target.SettingsDigest.HashLow);
-			UpdateCanonicalHash(Builder, CompileOptions.Target.SettingsDigest.HashHigh);
-
-			const uint64 EntryPointCount = static_cast<uint64>(CompileOptions.EntryPoints.size());
-			UpdateCanonicalHash(Builder, EntryPointCount);
-			for (const auto& EntryPoint : CompileOptions.EntryPoints)
-			{
-				UpdateCanonicalHashString(Builder, EntryPoint);
-			}
-
-			const uint64 FrequencyCount = static_cast<uint64>(CompileOptions.Frequencies.size());
-			UpdateCanonicalHash(Builder, FrequencyCount);
-			for (EShaderFrequency Frequency : CompileOptions.Frequencies)
-			{
-				UpdateCanonicalHash(Builder, Frequency);
-			}
-
-			const uint64 MacroCount = static_cast<uint64>(NormalizedMacros.size());
-			UpdateCanonicalHash(Builder, MacroCount);
-			for (const FShaderMacroDefinition& Macro : NormalizedMacros)
-			{
-				UpdateCanonicalHashString(Builder, Macro.Name);
-				UpdateCanonicalHash(Builder, Macro.HasValue());
-				if (Macro.Value)
-				{
-					UpdateCanonicalHashString(Builder, *Macro.Value);
-				}
-			}
-
-			const uint64 ShaderCount = static_cast<uint64>(Output.CompiledShaders.size());
-			UpdateCanonicalHash(Builder, ShaderCount);
-			for (size_t ShaderIndex = 0; ShaderIndex < Output.CompiledShaders.size(); ++ShaderIndex)
-			{
-				const FShaderCode& CompiledShader = Output.CompiledShaders[ShaderIndex];
-				if (CompiledShader.Target != CompileOptions.Target
-					|| CompiledShader.CodeFormat != CompileOptions.Target.OutputFormat)
-					return std::unexpected(std::string("Shader payload contains invalid compiled output."));
-				UpdateCanonicalHash(Builder, CompiledShader.Target.Platform);
-				UpdateCanonicalHash(Builder, CompiledShader.Target.Backend);
-				UpdateCanonicalHash(Builder, CompiledShader.Target.IntermediateFormat);
-				UpdateCanonicalHash(Builder, CompiledShader.Target.OutputFormat);
-				UpdateCanonicalHash(Builder, CompiledShader.Target.SettingsDigest.HashLow);
-				UpdateCanonicalHash(Builder, CompiledShader.Target.SettingsDigest.HashHigh);
-				UpdateCanonicalHash(Builder, CompiledShader.CodeFormat);
-				UpdateCanonicalHashString(Builder, CompiledShader.BinaryEntryPoint);
-				UpdateCanonicalHash(Builder, CompiledShader.CodeHash);
-				if (!ShaderFormat::ValidateShaderCode(CompiledShader)) return std::unexpected(std::string("Shader payload contains invalid compiled output."));
-				UpdateCanonicalHash(Builder, ShaderFormat::ComputeShaderIdentity(CompiledShader));
-			}
-
-			OutCacheKey = Builder.Finalize();
-			return {};
+			auto Stage = ShaderFormat::ResolveSharedShaderCode(Stages[Index], std::move(Code));
+			if (!Stage) DURIN_ERROR("Invalid shared shader stage {}", Stages[Index].GetCodeHash().ToString());
+			return Stage;
 		}
 
-	} // namespace
-
-	auto FShaderMapResourceCode::AddCompiledShader(const FShaderCode& CompiledShader) -> uint32
-	{
-		auto Published = ShareShaderCode(CompiledShader);
-		requiref(Published, "Cannot publish invalid shader code");
-		CompiledShaders.push_back(std::move(Published));
-		return static_cast<uint32>(CompiledShaders.size() - 1);
-	}
-
-	FShaderMapResource::FShaderMapResource(const FShaderCompilerOutput& Output)
-		: Shaders(std::make_unique<std::atomic<FRHIShader*>[]>(Output.CompiledShaders.size()))
-	{
-		for (const auto& Stage : Output.CompiledShaders) Code.AddCompiledShader(Stage);
-	}
+		FShaderCookedLibrary Library;
+	};
 
 	FShaderMapResource::~FShaderMapResource()
 	{
@@ -155,7 +54,10 @@ namespace Durin
 	auto FShaderMapResource::CreateShader(uint32 Index, bool bRequired) const -> FRHIShader*
 	{
 		checkf(GDynamicRHI, "Cannot create an RHI shader without an active RHI");
-		auto Candidate = CreateRHIShader(Index);
+		// Keep the read alive only across native creation, including a lost publication race.
+		auto Stage = ResolveStage(Index);
+		FShaderRHIRef Candidate;
+		if (Stage) Candidate = GDynamicRHI->RHICreateShader(Stage);
 		FRHIShader* Published = nullptr;
 		if (Candidate)
 		{
@@ -167,13 +69,13 @@ namespace Durin
 			}
 		}
 		else Published = Shaders[Index].load(std::memory_order_acquire);
-		checkf(Published || !bRequired, "Failed to create required shader '{}'", Code.GetCompiledShader(Index).DebugName);
+		checkf(Published || !bRequired, "Failed to create required shader '{}'", Stages[Index]->DebugName);
 		return Published;
 	}
 
 	auto FShaderMapResource::ReleaseRHI() -> void
 	{
-		for (uint32 Index = 0; Index < Code.GetNumShaders(); ++Index)
+		for (uint32 Index = 0; Index < GetNumShaders(); ++Index)
 			if (auto* Shader = Shaders[Index].exchange(nullptr, std::memory_order_acq_rel)) Shader->Release();
 	}
 
@@ -184,66 +86,60 @@ namespace Durin
 
 	auto FShaderMapBase::Initialize(
 		std::span<const FShaderType* const> ShaderTypes,
-		const FShaderCompilerOutput& Output) -> FShaderOperationResult
+		const FShaderCompilerOutput& Output,
+		const FShaderTargetIdentity& Target) -> FShaderOperationResult
 	{
-		if (Output.CompiledShaders.empty())
+		if (ShaderTypes.size() != Output.CompiledShaders.size())
 		{
 			Reset();
-			return std::unexpected("Shader map requires compiled stages.");
+			return std::unexpected("Shader type and stage counts differ.");
 		}
-		return Initialize(ShaderTypes, Output, FShaderCompileOptions(Output.CompiledShaders.front().Target));
-	}
-
-	auto FShaderMapBase::Initialize(
-		std::span<const FShaderType* const> ShaderTypes,
-		const FShaderCompilerOutput& Output,
-		const FShaderCompileOptions& CompileOptions,
-		bool bAllowMixedSources) -> FShaderOperationResult
-	{
 		std::vector<FShaderMapEntry> Entries;
 		Entries.reserve(ShaderTypes.size());
 		for (auto* Type : ShaderTypes) Entries.push_back({{Type}, static_cast<uint32>(Entries.size())});
-		return InitializeContent(Entries, Output, CompileOptions, bAllowMixedSources);
+		return InitializeContent(Entries, Output.CompiledShaders, Target);
 	}
 
 	auto FShaderMapBase::InitializeContent(std::span<const FShaderMapEntry> Entries,
-		const FShaderCompilerOutput& Output, const FShaderCompileOptions& CompileOptions,
-		bool bAllowMixedSources) -> FShaderOperationResult
+		std::vector<FShaderCode> Stages, const FShaderTargetIdentity& Target) -> FShaderOperationResult
+	{
+		Reset();
+		if (Stages.empty()) return std::unexpected("Shader map requires compiled stages.");
+		for (const auto& Stage : Stages)
+			if (!Stage || Stage.GetTarget() != Target || Stage.GetCode().IsEmpty())
+				return std::unexpected("Invalid compiled shader stage or target.");
+		Resource = std::make_shared<FShaderMapResource_InlineCode>(std::move(Stages));
+		return CreateShaders(Entries);
+	}
+
+	auto FShaderMapBase::InitializeSharedContent(std::span<const FShaderMapEntry> Entries,
+		std::vector<FShaderCode> Stages, const FShaderCookedLibrary& Library) -> FShaderOperationResult
+	{
+		Reset();
+		for (const auto& Stage : Stages)
+		{
+			if (!Stage || !Stage.GetCode().IsEmpty())
+				return std::unexpected("Invalid shared shader metadata.");
+			if (!Library.ContainsShaderCode(Stage.GetCodeHash()))
+				return std::unexpected(std::format("Missing cooked shader stage {}.", Stage.GetCodeHash().ToString()));
+		}
+		Resource = std::make_shared<FShaderMapResource_SharedCode>(std::move(Stages), Library);
+		return CreateShaders(Entries);
+	}
+
+	auto FShaderMapBase::CreateShaders(std::span<const FShaderMapEntry> Entries) -> FShaderOperationResult
 	{
 		FShaderOperationResult Result;
-		Reset();
-		std::vector<const FShaderType*> ShaderTypes(Output.CompiledShaders.size());
-		for (const auto& Entry : Entries)
-		{
-			if (!Entry.Key.Type || Entry.ResourceIndex >= ShaderTypes.size())
-				return std::unexpected("Invalid shader resource index or type.");
-			auto& Type = ShaderTypes[Entry.ResourceIndex];
-			if (Type && Type != Entry.Key.Type) return std::unexpected("Conflicting types for shared shader code.");
-			Type = Entry.Key.Type;
-		}
-		if (std::ranges::contains(ShaderTypes, nullptr)) return std::unexpected("Unreferenced shader code.");
-
-		auto EffectiveCompileOptions = CompileOptions;
-		if (!(Result = BuildShaderMapCompileOptions(ShaderTypes, EffectiveCompileOptions, bAllowMixedSources)))
-		{
-			Reset();
-			return Result;
-		}
-
-		if (!(Result = BuildShaderMapCacheKey(EffectiveCompileOptions, Output, CacheKey)))
-		{
-			Reset();
-			return Result;
-		}
-
-		Resource = CacheKey.IsZero() ? std::make_shared<FShaderMapResource>(Output)
-			: GetShaderMapResourceCache().FindOrAdd(CacheKey, Output);
 		for (const auto& Entry : Entries)
 		{
 			const auto ShaderIndex = Entry.ResourceIndex;
 			const auto* ShaderType = Entry.Key.Type;
-			const auto Code = Resource->GetCode().GetSharedShaderCode(ShaderIndex);
-			const auto& CompiledShader = *Code;
+			if (!ShaderType || ShaderIndex >= Resource->GetNumShaders())
+			{
+				Reset();
+				return std::unexpected("Invalid shader resource index or type.");
+			}
+			const auto& CompiledShader = Resource->GetStage(ShaderIndex).GetMetadata();
 			if (CompiledShader.Frequency != ShaderType->GetFrequency())
 			{
 				Result = std::unexpected(std::format(
@@ -269,7 +165,7 @@ namespace Durin
 				Reset();
 				return std::unexpected(std::format("Duplicate shader key for '{}'.", ShaderType->GetName()));
 			}
-			auto Shader = ShaderType->CreateShaderInstance(this, {Code, &CompiledShader.Reflection}, ShaderIndex,
+			auto Shader = ShaderType->CreateShaderInstance(*this, ShaderIndex,
 				Entry.Key.PermutationId, Entry.Key.Factory, Entry.Parameters);
 			if (!Shader)
 			{
@@ -285,19 +181,9 @@ namespace Durin
 	{
 		Content.Shaders.clear();
 		MeshShaderMaps.clear();
-		CacheKey = {};
 		Resource.reset();
 	}
 
-	auto ReleaseShaderMapDeviceResources() -> void
-	{
-		GetShaderMapResourceCache().ReleaseRHI();
-	}
-
-	auto GetShaderMapResourceCacheStats() -> FShaderMapResourceCacheStats
-	{
-		return GetShaderMapResourceCache().GetStats();
-	}
 	auto NormalizeShaderMacros(
 		const FShaderCompileOptions& Options,
 		std::vector<FShaderMacroDefinition>& OutMacros) -> FShaderOperationResult
@@ -318,8 +204,7 @@ namespace Durin
 	}
 	auto BuildShaderMapCompileOptions(
 		std::span<const FShaderType* const> ShaderTypes,
-		FShaderCompileOptions& InCompileOptions,
-		bool bAllowMixedSources) -> FShaderOperationResult
+		FShaderCompileOptions& InCompileOptions) -> FShaderOperationResult
 	{
 		FShaderCompileOptions OutCompileOptions(InCompileOptions.Target);
 		OutCompileOptions.Macros = InCompileOptions.Macros;
@@ -359,7 +244,7 @@ namespace Durin
 			const FShaderType* ShaderType = ShaderTypes[ShaderTypeIndex];
 			checkf(ShaderType, "Shader type must not be null");
 
-			if (!bAllowMixedSources && ShaderType->GetVirtualShaderPath() != ShaderPath)
+			if (ShaderType->GetVirtualShaderPath() != ShaderPath)
 			{
 				return std::unexpected(std::format(
 				"Shader type '{}' uses path '{}' but shader map expects '{}'",

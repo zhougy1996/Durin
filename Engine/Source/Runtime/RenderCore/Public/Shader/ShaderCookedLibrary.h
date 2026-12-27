@@ -11,7 +11,7 @@
 namespace Durin
 {
 	class FShaderType;
-	inline constexpr uint32 ShaderCookedLibrarySchemaVersion = 14;
+	inline constexpr uint32 ShaderCookedLibrarySchemaVersion = 15;
 	inline constexpr std::string_view ShaderCookedLibraryRelativePath =
 		"Shaders/ShaderLibrary.dslb";
 
@@ -135,7 +135,7 @@ namespace Durin
 		std::span<const FShaderCookedLibraryRecord> Records,
 		FByteBuffer& OutBytes, const FMaterialShaderCodeTable& MaterialCode = {}) -> FShaderOperationResult;
 
-	// Opens the directory and verifies each payload when first requested.
+	// Pins the open file and immutable directory. Callers own the bytes returned by reads.
 	class FShaderCookedLibrary final
 	{
 	public:
@@ -146,18 +146,10 @@ namespace Durin
 			EShaderTargetProfile TargetProfile,
 			std::span<const FShaderRuntimeRequest> RequiredRequests,
 			FShaderCookedLibrary& OutLibrary) -> FShaderOperationResult;
-		RENDERCORE_API static auto OpenBytes(
-			std::shared_ptr<const FByteBuffer> Bytes,
-			EShaderTargetPlatform TargetPlatform,
-			EShaderTargetProfile TargetProfile,
-			std::span<const FShaderRuntimeRequest> RequiredRequests,
-			FShaderCookedLibrary& OutLibrary) -> FShaderOperationResult;
-		RENDERCORE_API auto FindMaterialCode(FXxHash128 Hash, std::string* OutError = nullptr) const -> FSharedByteBuffer;
-		RENDERCORE_API auto GetMaterialCodeCount() const -> size_t;
-		RENDERCORE_API auto Load(const FShaderRuntimeRequest& Request, FShaderCompilerOutput& OutOutput) const -> FShaderOperationResult;
+		RENDERCORE_API auto ContainsShaderCode(FXxHash128 Hash) const -> bool;
+		RENDERCORE_API auto LoadShaderCode(FXxHash128 Hash, std::string* OutError = nullptr) const -> FSharedByteBuffer;
+		RENDERCORE_API auto LoadMetadata(const FShaderRuntimeRequest& Request, std::vector<FShaderCode>& OutStages) const -> FShaderOperationResult;
 		[[nodiscard]] auto IsOpen() const -> bool { return State != nullptr; }
-		RENDERCORE_API auto GetRecordCount() const -> uint32;
-		RENDERCORE_API auto GetGenerationIdentity() const -> FXxHash128;
 
 	private:
 		struct FState;

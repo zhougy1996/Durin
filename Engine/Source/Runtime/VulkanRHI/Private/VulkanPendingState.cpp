@@ -244,9 +244,7 @@ namespace Durin::VulkanRHI
 		std::span<const FRHIShaderParameterResource> InResourceParameters) -> void
 	{
 		check(CurrentPipelineState && InShader);
-		const FComputePipelineStateKey& Key = CurrentPipelineState->GetKey();
-		requiref(MatchesPipelineShaderIdentity(*InShader, Key),
-			"Shader parameter update does not belong to the active compute pipeline.");
+		check(CurrentPipelineState->GetShader() == InShader);
 		Writer.SetParameters(InResourceParameters);
 	}
 
@@ -339,15 +337,11 @@ namespace Durin::VulkanRHI
 		DepthBiasSlopeFactor = SlopeFactor;
 	}
 
-	auto FVulkanPendingGraphicsState::SetShaderParameters(FRHIShader* InShader, const std::span<const FRHIShaderParameterResource>& InResourceParameters) -> void
+	auto FVulkanPendingGraphicsState::SetShaderParameters(std::span<const FRHIShaderParameterResource> InResourceParameters) -> void
 	{
 		// Shader resource state is scoped to the currently bound PSO descriptor state.
 		check(CurrentWriter);
 		check(CurrentPipelineState);
-		check(InShader);
-		const FGraphicsPipelineStateKey& Key = CurrentPipelineState->GetKey();
-		requiref(MatchesPipelineShaderIdentity(*InShader, Key),
-			"Shader parameter update does not belong to the active graphics pipeline.");
 		CurrentWriter->SetParameters(InResourceParameters);
 	}
 

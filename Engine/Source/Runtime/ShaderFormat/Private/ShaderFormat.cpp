@@ -5,6 +5,30 @@
 #include "VulkanShaderFormat.h"
 #include "Hash/CanonicalHash.h"
 
+namespace Durin
+{
+	class FShaderCodePublisher
+	{
+	public:
+		static auto Publish(FShaderCodeBuilder Input, FXxHash128 Hash, FXxHash128 Identity) -> FShaderCode
+		{
+			return {Input.Target, Hash, Identity,
+				std::make_shared<const FShaderMetadata>(std::move(static_cast<FShaderMetadata&>(Input))), std::move(Input.Code)};
+		}
+
+		static auto WithCode(const FShaderCode& Stage, FSharedByteBuffer Code) -> FShaderCode
+		{
+			return {Stage.Target, Stage.CodeHash, Stage.ShaderIdentity, Stage.Metadata, std::move(Code)};
+		}
+
+		static auto MetalLibrary(const FShaderCode& Source, FSharedByteBuffer Code,
+			FXxHash128 Hash, FXxHash128 Identity) -> FShaderCode
+		{
+			return {MetalLibraryShaderTarget, Hash, Identity, Source.Metadata, std::move(Code)};
+		}
+	};
+}
+
 namespace Durin::ShaderFormat
 {
 	namespace
@@ -34,7 +58,7 @@ namespace Durin::ShaderFormat
 		}
 	}
 
-	auto ValidateExecutionMetadata(const FShaderTargetIdentity& Target,
+	static auto ValidateExecutionMetadata(const FShaderTargetIdentity& Target,
 		EShaderFrequency Frequency, const std::array<uint32, 3>& GroupSize) -> bool
 	{
 		if (!IsValidFrequency(Frequency) || (Target != VulkanShaderTarget && !ResolveMetalCompileSettings(Target))) return false;
@@ -42,26 +66,22 @@ namespace Durin::ShaderFormat
 		return Target == VulkanShaderTarget || IsValidComputeThreadGroupSize(GroupSize);
 	}
 
-	auto ValidateCode(const FShaderTargetIdentity& Target, EShaderCodeFormat Format, FByteView Code) -> bool
+	static auto ValidateCode(const FShaderTargetIdentity& Target, FByteView Code) -> bool
 	{
 		if (Target == VulkanShaderTarget)
-			return Format == EShaderCodeFormat::Spirv15 && ValidateVulkanCode(Code);
-		if (!ResolveMetalCompileSettings(Target) || Format != Target.OutputFormat) return false;
-		return Format == EShaderCodeFormat::MetalLibrary ? ValidateMetalLibrary(Code) : ValidateMetalCode(Code);
+			return ValidateVulkanCode(Code);
+		if (!ResolveMetalCompileSettings(Target)) return false;
+		return Target.OutputFormat == EShaderCodeFormat::MetalLibrary ? ValidateMetalLibrary(Code) : ValidateMetalCode(Code);
 	}
 
-	auto ComputeShaderIdentity(const FShaderCode& Shader) -> FXxHash128
+	static auto ComputeShaderIdentity(const FShaderMetadata& Shader, const FShaderTargetIdentity& Target,
+		const FSharedByteBuffer& Code) -> FXxHash128
 	{
-		if (Shader.Reflection.ResourceBindings.size() > 65536)
-			return {};
 		// Canonical identity includes the compiler's resource and constant layout.
 		std::vector<const FShaderResourceBinding*> Bindings;
 		Bindings.reserve(Shader.Reflection.ResourceBindings.size());
 		for (const auto& Binding : Shader.Reflection.ResourceBindings)
-		{
-			if (Binding.SetIndex > 65535) return {};
 			Bindings.push_back(&Binding);
-		}
 		std::ranges::sort(Bindings, [](const auto* A, const auto* B) {
 			return std::tie(A->SetIndex, A->BindingIndex, A->Name) < std::tie(B->SetIndex, B->BindingIndex, B->Name);
 		});
@@ -75,19 +95,19 @@ namespace Durin::ShaderFormat
 		}
 		FXxHash128Builder Hash;
 		UpdateCanonicalHashString(Hash, "Durin.Shader.Artifact.v5");
-		UpdateCanonicalHash(Hash, Shader.Target.Platform);
-		UpdateCanonicalHash(Hash, Shader.Target.Backend);
-		UpdateCanonicalHash(Hash, Shader.Target.IntermediateFormat);
-		UpdateCanonicalHash(Hash, Shader.Target.OutputFormat);
-		UpdateCanonicalHash(Hash, Shader.Target.SettingsDigest);
-		UpdateCanonicalHash(Hash, Shader.CodeFormat);
+		UpdateCanonicalHash(Hash, Target.Platform);
+		UpdateCanonicalHash(Hash, Target.Backend);
+		UpdateCanonicalHash(Hash, Target.IntermediateFormat);
+		UpdateCanonicalHash(Hash, Target.OutputFormat);
+		UpdateCanonicalHash(Hash, Target.SettingsDigest);
+		UpdateCanonicalHash(Hash, Target.OutputFormat);
 		UpdateCanonicalHash(Hash, Shader.PlatformDataVersion);
 		if (Shader.Reflection.StaticSlotLayoutId) UpdateCanonicalHash(Hash, Shader.Reflection.StaticSlotLayoutId);
 		UpdateCanonicalHash(Hash, Shader.Frequency);
 		for (const auto Size : Shader.ComputeThreadGroupSize) UpdateCanonicalHash(Hash, Size);
 		UpdateCanonicalHashString(Hash, Shader.BinaryEntryPoint);
 		UpdateCanonicalHash(Hash, Names.Finalize());
-		UpdateCanonicalHash(Hash, Shader.Code.GetSize()); Hash.Update(Shader.Code.GetBytes());
+		UpdateCanonicalHash(Hash, Code.GetSize()); Hash.Update(Code.GetBytes());
 		UpdateCanonicalHash(Hash, Shader.PlatformData.GetSize()); Hash.Update(Shader.PlatformData.GetBytes());
 		UpdateCanonicalHash(Hash, uint64(Bindings.size()));
 		for (const auto* Binding : Bindings)
@@ -112,17 +132,14 @@ namespace Durin::ShaderFormat
 		return Hash.Finalize();
 	}
 
-	auto ValidateCodeHash(FByteView Code, FXxHash128 Hash) -> bool
-	{
-		return !Code.empty() && FXxHash128::HashBuffer(Code) == Hash;
-	}
-
-	auto ValidateShaderCode(const FShaderCode& Shader) -> bool
+	static auto ValidateShaderMetadata(const FShaderCodeBuilder& Shader) -> bool
 	{
 		if (Shader.Reflection.StaticSlotLayoutId != FRHIShaderStaticSlotLayout::ExpectedIdForReflection(Shader.Reflection)) return false;
 		if (!ValidateExecutionMetadata(Shader.Target, Shader.Frequency, Shader.ComputeThreadGroupSize)
-			|| !ValidateCodeHash(Shader.Code, Shader.CodeHash)
-			|| Shader.Reflection.ResourceBindings.size() > 65536) return false;
+			|| Shader.CodeFormat != Shader.Target.OutputFormat
+			|| Shader.PlatformDataVersion != ShaderMetadataVersion || Shader.PlatformData.size() > MaximumMetadataBytes
+			|| Shader.BinaryEntryPoint.empty() || Shader.BinaryEntryPoint.contains('\0')
+			|| !ValidateLogicalInterface(Shader.Frequency, Shader.Reflection.ResourceBindings)) return false;
 		for (const auto& Binding : Shader.Reflection.ResourceBindings) {
 			if (!IsValidReflectedShape(Binding.Type, uint32(Binding.ResourceShape)) || Binding.ConstantBufferSize > 16 * 1024 * 1024
 				|| Binding.ConstantMembers.size() > 2048) return false;
@@ -144,33 +161,67 @@ namespace Durin::ShaderFormat
 				End = M.Offset + M.Size;
 			}
 		}
-		return ValidateShaderCodeParts(Shader.Target, Shader.CodeFormat, Shader.PlatformDataVersion, Shader.Frequency,
-			Shader.Code.GetBytes(), Shader.BinaryEntryPoint, Shader.PlatformData.GetBytes(), Shader.Reflection.ResourceBindings);
-	}
+		return true;
+		}
 
-	auto ValidateShaderCreateDesc(const FRHIShaderCreateDesc& Desc) -> bool
+	static auto ValidateStage(const FShaderMetadata& Shader, const FShaderTargetIdentity& Target,
+		const FSharedByteBuffer& Code) -> bool
 	{
-		const auto& Shader = *Desc.CodeOwner;
-		return ValidateShaderCode(Shader) && Shader.ShaderIdentity == ComputeShaderIdentity(Shader);
-	}
-
-	auto ValidateShaderCodeParts(const FShaderTargetIdentity& Target, EShaderCodeFormat Format,
-		uint32 Version, EShaderFrequency Frequency, FByteView Code, std::string_view EntryPoint,
-		FByteView Metadata, std::span<const FShaderResourceBinding> Bindings) -> bool
-	{
-		if (Version != ShaderMetadataVersion || !ValidateCode(Target, Format, Code)
-			|| EntryPoint.empty() || EntryPoint.find('\0') != std::string_view::npos || Metadata.size() > MaximumMetadataBytes
-			|| !ValidateLogicalInterface(Frequency, Bindings)) return false;
-		if (Target == VulkanShaderTarget)
-			return Metadata.empty();
-		if (Format == EShaderCodeFormat::MslSource)
+		if (!ValidateCode(Target, Code.GetBytes())) return false;
+		if (Target == VulkanShaderTarget) return Shader.PlatformData.IsEmpty();
+		if (Target.OutputFormat == EShaderCodeFormat::MslSource)
 		{
 			const std::string_view Source(reinterpret_cast<const char*>(Code.data()), Code.size());
-			if (!Source.contains(EntryPoint)) return false;
+			if (!Source.contains(Shader.BinaryEntryPoint)) return false;
 		}
-		const auto Map = DecodeMetalMetadata(Frequency, Metadata);
-		const auto Expected = BuildMetalBindingMap(Frequency, Bindings);
-		return Map && Expected && Map->Bindings == Expected->Bindings
-			&& Map->Identity == Expected->Identity;
+		const auto Map = DecodeMetalMetadata(Shader.Frequency, Shader.PlatformData.GetBytes());
+		const auto Expected = BuildMetalBindingMap(Shader.Frequency, Shader.Reflection.ResourceBindings);
+		return Map && Expected && Map->Bindings == Expected->Bindings && Map->Identity == Expected->Identity;
 	}
+
+	auto FinalizeShaderCode(FShaderCodeBuilder Input) -> std::expected<FShaderCode, std::string>
+	{
+		if (!ValidateShaderMetadata(Input) || !ValidateStage(Input, Input.Target, Input.Code))
+			return std::unexpected("Invalid compiled shader stage.");
+		const auto Hash = FXxHash128::HashBuffer(Input.Code);
+		const auto Identity = ComputeShaderIdentity(Input, Input.Target, Input.Code);
+		if (Hash.IsZero() || Identity.IsZero()) return std::unexpected("Invalid shader identity.");
+		return FShaderCodePublisher::Publish(std::move(Input), Hash, Identity);
+	}
+
+	auto FinalizeMetalLibrary(const FShaderCode& Source, FSharedByteBuffer Code) -> std::expected<FShaderCode, std::string>
+	{
+		if (!Source || Source.GetTarget() != MetalShaderTarget || Source.GetCode().IsEmpty())
+			return std::unexpected("Expected a Metal source stage.");
+		if (!ValidateMetalLibrary(Code.GetBytes())) return std::unexpected("Invalid Metal library.");
+		const auto Hash = FXxHash128::HashBuffer(Code);
+		const auto Identity = ComputeShaderIdentity(Source.GetMetadata(), MetalLibraryShaderTarget, Code);
+		if (Hash.IsZero() || Identity.IsZero()) return std::unexpected("Invalid shader identity.");
+		return FShaderCodePublisher::MetalLibrary(Source, std::move(Code), Hash, Identity);
+	}
+
+	auto DecodeShaderCode(FShaderCodeBuilder Input, FXxHash128 CodeHash, FXxHash128 Identity)
+		-> std::expected<FShaderCode, std::string>
+	{
+		auto Result = FinalizeShaderCode(std::move(Input));
+		if (!Result || Result.value().GetCodeHash() != CodeHash || Result.value().GetShaderIdentity() != Identity)
+			return std::unexpected("Invalid shader payload or identity.");
+		return Result;
+	}
+
+	auto DecodeShaderMetadata(FShaderCodeBuilder Input, FXxHash128 CodeHash, FXxHash128 Identity)
+		-> std::expected<FShaderCode, std::string>
+	{
+		if (!Input.Code.IsEmpty() || CodeHash.IsZero() || Identity.IsZero() || !ValidateShaderMetadata(Input))
+			return std::unexpected("Invalid shared shader metadata.");
+		return FShaderCodePublisher::Publish(std::move(Input), CodeHash, Identity);
+	}
+
+	auto ResolveSharedShaderCode(const FShaderCode& Stage, FSharedByteBuffer Code) -> FShaderCode
+	{
+		if (!Stage || !Stage.GetCode().IsEmpty() || !ValidateStage(Stage.GetMetadata(), Stage.GetTarget(), Code)
+			|| Stage.GetShaderIdentity() != ComputeShaderIdentity(Stage.GetMetadata(), Stage.GetTarget(), Code)) return {};
+		return FShaderCodePublisher::WithCode(Stage, std::move(Code));
+	}
+
 }

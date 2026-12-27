@@ -407,11 +407,13 @@ namespace Durin
 			RHI_VALIDATION_CHECKF(IsCompute ? ComputePSO != nullptr : GraphicsPSO != nullptr,
 				"Shader parameters require a bound PSO pass={}", PassName.ToString());
 			auto& Bindings = IsCompute ? Compute : Graphics;
-			RHI_VALIDATION_CHECKF(IsCompute ? ComputePSO->MatchesValidationShader(*InShader) : GraphicsPSO->MatchesValidationShader(*InShader),
+			const auto* BoundShader = IsCompute ? ComputePSO->GetShader()
+				: GraphicsPSO->GetShaders()[Frequency == EShaderFrequency::Vertex ? 0 : 1].GetReference();
+			RHI_VALIDATION_CHECKF(BoundShader == InShader,
 				"Shader parameter update does not belong to active pipeline pass={} shader={}", PassName.ToString(), InShader->GetEntryPoint());
+			const auto& Declarations = InShader->GetReflection().ResourceBindings;
 			for (const auto& Parameter : InResourceParameters)
 			{
-				const auto& Declarations = InShader->GetReflection().ResourceBindings;
 				const auto Match = std::ranges::find_if(Declarations, [&](const auto& Binding) {
 					return Binding.SetIndex == Parameter.SetIndex && Binding.BindingIndex == Parameter.BindingIndex;
 				});
@@ -1225,7 +1227,7 @@ namespace Durin
 			return Inner->RHICreateSampler(CreateDesc);
 		}
 
-		auto RHICreateShader(const FRHIShaderCreateDesc& CreateDesc) noexcept -> TRefCountPtr<FRHIShader> override
+		auto RHICreateShader(const FShaderCode& CreateDesc) noexcept -> TRefCountPtr<FRHIShader> override
 		{
 			return Inner->RHICreateShader(CreateDesc);
 		}

@@ -32,8 +32,8 @@ namespace Durin
 
 		auto CreateShader(const FShaderCode& Code) -> FShaderRHIRef
 		{
-			auto Desc = MakeShaderCreateDesc(Code);
-			return GDynamicRHI->RHICreateShader(Desc);
+
+			return GDynamicRHI->RHICreateShader(Code);
 		}
 
 		void CheckSchedule(const FRDGBuilder& Graph, bool bComputeFirst, bool bTerminal)

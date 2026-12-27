@@ -1,3 +1,4 @@
+#include "Backend/RHIValidation.h"
 #include "ShaderCore.h"
 #include "MetalDeviceProfile.h"
 #include "MetalShaderFormat.h"
@@ -270,11 +271,8 @@ namespace Durin
 	auto CreateMetalComputePipeline(MTL::Device* Device, const FComputePipelineStateInitializer& Initializer) noexcept -> TRefCountPtr<FRHIComputePipelineState>
 	{
 		const FMetalAutoreleasePool Pool;
-		if (!Device || !Initializer.ComputeShader
-			|| !IsMetalShaderTarget(Initializer.ComputeShader->GetTarget()))
+		if (!Device || !Initializer.IsValid() || !IsMetalShaderTarget(Initializer.ComputeShader->GetTarget()))
 			RHITerminateOnFailure("native resource creation", "invalid or unsupported creation request");
-		auto Key = BuildComputePipelineStateKey(Initializer, nullptr);
-		if (!Key) RHITerminateOnFailure("native resource creation", "invalid or unsupported creation request");
 		auto* Shader = dynamic_cast<FMetalShader*>(Initializer.ComputeShader);
 		if (!Shader) RHITerminateOnFailure("native resource creation", "invalid or unsupported creation request");
 		auto Bindings = PrepareMetalBindings({EShaderStageFlags::Compute, Shader->GetMetalBindings()});
@@ -291,25 +289,26 @@ namespace Durin
 		if (uint64(Group[0]) * Group[1] * Group[2]
 			> Pipeline->maxTotalThreadsPerThreadgroup()) RHITerminateOnFailure("native resource creation", "invalid or unsupported creation request");
 		ComputePipelinesCreated.fetch_add(1, std::memory_order_relaxed);
-		return new FMetalComputePipelineState(Shader, std::move(*Key), std::move(Pipeline), std::move(Bindings));
+		return new FMetalComputePipelineState(Shader, std::move(Pipeline), std::move(Bindings));
 	}
 
-	auto CreateMetalShader(MTL::Device* Device, const FRHIShaderCreateDesc& InDesc) noexcept -> TRefCountPtr<FRHIShader>
+	auto CreateMetalShader(MTL::Device* Device, FRHIShaderCache& Cache, const FShaderCode& InDesc) noexcept -> TRefCountPtr<FRHIShader>
 	{
-		const auto& Desc = *InDesc.CodeOwner;
-		if (!Device || !IsMetalShaderTarget(Desc.Target) || !ShaderFormat::ValidateShaderCreateDesc(InDesc))
+		if (!Device || !InDesc || InDesc.GetCode().IsEmpty() || !IsMetalShaderTarget(InDesc.GetTarget()))
 			RHITerminateOnFailure("native resource creation", "invalid or unsupported creation request");
+		const auto& Desc = InDesc.GetMetadata();
+		if (auto Shader = Cache.Find(InDesc.GetShaderIdentity())) return Shader;
 		auto Map = ShaderFormat::DecodeMetalMetadata(Desc.Frequency, Desc.PlatformData.GetBytes());
 		if (!Map) RHITerminateOnFailure("native resource creation", "invalid or unsupported creation request");
 		const FMetalAutoreleasePool Pool;
 		NS::Error* Error = nullptr;
 		NS::SharedPtr<MTL::Library> Library;
 		const auto LibraryBegin = std::chrono::steady_clock::now();
-		if (Desc.CodeFormat == EShaderCodeFormat::MetalLibrary)
+		if (InDesc.GetCodeFormat() == EShaderCodeFormat::MetalLibrary)
 		{
 			// The default dispatch-data destructor copies these immutable bytes;
 			// Metal may retain the data independently of this creation descriptor.
-			const auto Data = dispatch_data_create(Desc.Code.data(), Desc.Code.size(), nullptr, DISPATCH_DATA_DESTRUCTOR_DEFAULT);
+			const auto Data = dispatch_data_create(InDesc.GetCode().data(), InDesc.GetCode().size(), nullptr, DISPATCH_DATA_DESTRUCTOR_DEFAULT);
 			if (!Data) RHITerminateOnFailure("native resource creation", "invalid or unsupported creation request");
 			BinaryLoadAttempts.fetch_add(1, std::memory_order_relaxed);
 			Library = NS::TransferPtr(Device->newLibrary(Data, &Error));
@@ -318,7 +317,7 @@ namespace Durin
 		}
 		else
 		{
-			const std::string SourceText(reinterpret_cast<const char*>(Desc.Code.data()), Desc.Code.size());
+			const std::string SourceText(reinterpret_cast<const char*>(InDesc.GetCode().data()), InDesc.GetCode().size());
 			auto Text = NS::TransferPtr(NS::String::alloc()->init(SourceText.c_str(), NS::UTF8StringEncoding));
 			if (!Text) RHITerminateOnFailure("native resource creation", "invalid or unsupported creation request");
 			auto Options = NS::TransferPtr(MTL::CompileOptions::alloc()->init());
@@ -329,7 +328,7 @@ namespace Durin
 		}
 		if (!Library)
 		{
-			DURIN_ERROR("Metal shader library creation failed (format {}): {}", uint32(Desc.CodeFormat), CopyMetalError(Error));
+			DURIN_ERROR("Metal shader library creation failed (format {}): {}", uint32(InDesc.GetCodeFormat()), CopyMetalError(Error));
 			RHITerminateOnFailure("native resource creation", "invalid or unsupported creation request");
 		}
 		auto Entry = NS::RetainPtr(NS::String::string(Desc.BinaryEntryPoint.c_str(), NS::UTF8StringEncoding));
@@ -340,6 +339,6 @@ namespace Durin
 																																								 MTL::FunctionTypeKernel;
 		if (Function->functionType() != Expected) RHITerminateOnFailure("native resource creation", "invalid or unsupported creation request");
 		FunctionsCreated.fetch_add(1, std::memory_order_relaxed);
-		return new FMetalShader(InDesc, std::move(*Map), std::move(Library), std::move(Function));
+		return Cache.Publish(new FMetalShader(InDesc, std::move(*Map), std::move(Library), std::move(Function)));
 	}
 }

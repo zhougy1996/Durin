@@ -159,16 +159,16 @@ namespace Durin
 	{
 		const std::string Source = "kernel void mainA() {}";
 		const auto Code = std::as_bytes(std::span(Source));
-		auto Fixture = FMetalShaderFixture::Create("Fixture", EShaderFrequency::Compute, Code, FXxHash128::HashBuffer(Code));
+		auto Fixture = FMetalShaderFixture::Create("Fixture", EShaderFrequency::Compute, Code);
 		Fixture.Target = MetalShaderTarget; Fixture.CodeFormat = EShaderCodeFormat::MslSource;
 		Fixture.ComputeThreadGroupSize = {1, 1, 1}; Fixture.SetEntryPoint("mainA");
 		Fixture.RemapIdentity = ComputeMetalBindingRemapIdentity(Fixture.Frequency, {});
 		auto Desc = FinalizeMetalFixture(Fixture);
-		EXPECT_TRUE(ShaderFormat::ValidateShaderCreateDesc(Desc));
+		ASSERT_TRUE(Desc);
 		Fixture.RemapIdentity.HashLow ^= 1;
-		EXPECT_FALSE(ShaderFormat::ValidateShaderCreateDesc(FinalizeMetalFixture(Fixture)));
+		EXPECT_FALSE(FinalizeMetalFixture(Fixture));
 		Fixture.ComputeThreadGroupSize = {};
-		EXPECT_FALSE(ShaderFormat::ValidateShaderCreateDesc(FinalizeMetalFixture(Fixture)));
-		EXPECT_TRUE(ShaderFormat::ValidateShaderCreateDesc(Desc));
+		EXPECT_FALSE(FinalizeMetalFixture(Fixture));
+		EXPECT_FALSE(Desc.value().GetShaderIdentity().IsZero());
 	}
 }

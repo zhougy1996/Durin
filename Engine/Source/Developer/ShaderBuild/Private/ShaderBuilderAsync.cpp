@@ -237,15 +237,12 @@ namespace Durin
 						if (!Completion.Output.CheckLimits({.MaximumTotalBytes = Subscriber->Request->MaximumOutputBytes}))
 							return Subscriber->Finish(FShaderCompilerOutput::Failure("Metal library exceeds the request output budget."));
 						const auto* Value = Completion.Output.FindValue(FValueId::FromName("Library"));
-						if (!Value || (!HasBuildExecutionFlag(Completion.BuildStatus, EBuildExecutionFlags::CacheQueryHit)
-							&& !ShaderFormat::ValidateMetalLibrary(Value->GetData().GetBytes())))
+						if (!Value)
 							return Subscriber->Finish(FShaderCompilerOutput::Failure("Invalid Metal library."));
 						auto& Shader = Subscriber->NativeOutput.CompiledShaders[Subscriber->NativeIndex];
-						Shader.Code = Value->GetData();
-						Shader.CodeHash = FXxHash128::HashBuffer(Shader.Code);
-						Shader.Target = MetalLibraryShaderTarget;
-						Shader.CodeFormat = EShaderCodeFormat::MetalLibrary;
-						Shader.ShaderIdentity = ShaderFormat::ComputeShaderIdentity(Shader);
+						auto Library = ShaderFormat::FinalizeMetalLibrary(Shader, Value->GetData());
+						if (!Library) return Subscriber->Finish(FShaderCompilerOutput::Failure(Library.error()));
+						Shader = std::move(*Library);
 						if (Subscriber->NativeOutput.GetRetainedSize() > Subscriber->Request->MaximumOutputBytes)
 							return Subscriber->Finish(FShaderCompilerOutput::Failure("Metal stage set exceeds output budget."));
 						++Subscriber->NativeIndex;
@@ -280,7 +277,7 @@ namespace Durin
 								if (!Completion.Output.CheckLimits({.MaximumTotalBytes = Flight->Key.MaximumOutputBytes}))
 									return Self->Complete(Flight, FShaderCompilerOutput::Failure("Shader output exceeds the request output budget."));
 								Output = Flight->CachedProduct ? std::move(*Flight->CachedProduct)
-									: ShaderSharedOutput::Assemble(Flight->Recipe->Options, Completion.Output);
+									: ShaderSharedOutput::Assemble(Flight->Recipe->Options, Completion.Output, {}, EBuildOutputSource::Local);
 								if (Output && !Flight->Owner.IsCanceled()) Self->Builder->OutputCache.Store(Flight->Key.OutputKey, Output, Completion.Output);
 							}
 							else

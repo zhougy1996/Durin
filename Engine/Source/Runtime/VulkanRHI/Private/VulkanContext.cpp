@@ -1159,7 +1159,7 @@ namespace Durin::VulkanRHI
 		if (InShader->GetFrequency() == EShaderFrequency::Compute)
 			PendingComputeState->SetShaderParameters(InShader, InResourceParameters);
 		else
-			PendingGfxState->SetShaderParameters(InShader, InResourceParameters);
+			PendingGfxState->SetShaderParameters(InResourceParameters);
 	}
 
 	auto FVulkanCommandListContext::RHIDispatch(uint32 GroupCountX,

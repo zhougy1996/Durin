@@ -25,15 +25,7 @@ namespace Durin
 		for (const auto& Message : Product.GetMessages()) Bytes += sizeof(Message) + Message.Text.capacity();
 		for (const auto& Log : Product.GetLogs()) Bytes += sizeof(Log) + Log.Category.capacity() + Log.Text.capacity();
 		for (const auto& Shader : Output.CompiledShaders)
-		{
-			Bytes += Shader.Reflection.ResourceBindings.capacity() * sizeof(FShaderResourceBinding)
-				+ Shader.PlatformData.GetRetainedCapacityBytes()
-				+ Shader.SourceEntryPoint.capacity() + Shader.BinaryEntryPoint.capacity() + Shader.DebugName.capacity();
-			for (const auto& Binding : Shader.Reflection.ResourceBindings) {
-				Bytes += Binding.Name.capacity() + Binding.ConstantMembers.capacity() * sizeof(FShaderConstantMember);
-				for (const auto& M : Binding.ConstantMembers) Bytes += M.Name.capacity();
-			}
-		}
+			if (Shader) Bytes += Shader->GetRetainedSize();
 		if (Bytes > 256ull * 1024 * 1024) return;
 		std::lock_guard Lock(Mutex);
 		if (auto FoundIt = Entries.find(Key); FoundIt != Entries.end())

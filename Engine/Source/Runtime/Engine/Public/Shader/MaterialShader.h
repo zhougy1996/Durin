@@ -398,11 +398,6 @@ namespace Durin
 		{
 			return Shader ? Shader->GetOrCreateRHIShader(bRequired) : nullptr;
 		}
-		auto GetReflection() const -> const FShaderReflectionData&
-		{
-			check(Shader);
-			return Shader->GetReflection();
-		}
 		explicit operator bool() const { return Shader != nullptr; }
 
 	private:

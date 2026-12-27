@@ -79,16 +79,17 @@ namespace Durin
         };
         DURIN_IMPLEMENT_GLOBAL_SHADER(FProjectSkySH);
 
-        auto GetSkyLightingShaderKey(const auto& Shader) -> FXxHash128
+        auto GetSkyLightingShaderIdentity(const auto& Shader) -> FXxHash128
         {
-            return Shader ? Shader.GetShaderMap()->GetCacheKey() : FXxHash128{};
+            if (!Shader) return {};
+            return Shader.GetShaderMap()->GetResource()->GetStage(Shader.GetShader()->GetResourceIndex()).GetShaderIdentity();
         }
 
-        auto GetSkyLightingShaderKeys()
+        auto GetSkyLightingShaderIdentities()
         {
             const auto& Map = GetGlobalShaderMap();
-            return std::array{GetSkyLightingShaderKey(Map.GetShader<FSkyLightingShader>()),
-                GetSkyLightingShaderKey(Map.GetShader<FProjectSkySH>())};
+            return std::array{GetSkyLightingShaderIdentity(Map.GetShader<FSkyLightingShader>()),
+                GetSkyLightingShaderIdentity(Map.GetShader<FProjectSkySH>())};
         }
 
         const FGlobalShaderSetRegistration GSkyLightingShaderSet("Renderer", "SkyLighting.Compute",
@@ -312,7 +313,7 @@ namespace Durin
         const auto Shader = GetGlobalShaderMap().GetShader<FSkyLightingShader>();
         auto* ComputeShader = Shader.GetRHIShader(false);
         if (!ComputeShader || !GetGlobalShaderMap().GetShader<FProjectSkySH>().GetRHIShader(false)) return false;
-        if (GetSkyLightingShaderKey(State->Shader) != GetSkyLightingShaderKey(Shader))
+        if (GetSkyLightingShaderIdentity(State->Shader) != GetSkyLightingShaderIdentity(Shader))
             State->Lut = nullptr;
         State->Shader = Shader;
         FComputePipelineStateInitializer Initializer;
@@ -347,10 +348,10 @@ namespace Durin
 
         const bool Captured=Light && Light->SourceMode==ESkyLightSourceMode::CapturedSky;
         FRHITexture* Source=Light && Light->Texture ? Light->Texture->GetReferencedTexture_RenderThread() : nullptr;
-        const auto ShaderMapKeys = GetSkyLightingShaderKeys();
+        const auto ShaderIdentities = GetSkyLightingShaderIdentities();
         const auto HasAuthority=[&](const FSkyLightingGeneration& G) {
             return Light && G.Owner==Light->InstanceId && G.SourceEpoch==Light->SourceEpoch
-                && (Captured || G.Source.GetReference()==Source) && G.ShaderMapKeys==ShaderMapKeys;
+                && (Captured || G.Source.GetReference()==Source) && G.ShaderIdentities==ShaderIdentities;
         };
         if (S.Published && !HasAuthority(*S.Published))
         {
@@ -371,7 +372,7 @@ namespace Durin
                         Finished->Output->Request},
                         Now(), Light->RefreshInterval);
                 if (S.Published != Previous) RetirePublished_RenderThread(Commands, std::move(Previous));
-                if (Finished->Completion.IsComplete() && Finished->Output->ShaderMapKeys == ShaderMapKeys)
+                if (Finished->Completion.IsComplete() && Finished->Output->ShaderIdentities == ShaderIdentities)
                     State->Lut = Finished->Output->BrdfLut;
                 Retirement.Retire(Finished->Output, Finished->Completion);
             }
@@ -451,7 +452,7 @@ namespace Durin
         }
         Light->UpdateStatus->State.store(ESkyLightUpdateState::Pending);
         auto Candidate=std::make_shared<FSkyLightingGeneration>();
-        Candidate->ShaderMapKeys=ShaderMapKeys; Candidate->Owner=Light->InstanceId;
+        Candidate->ShaderIdentities=ShaderIdentities; Candidate->Owner=Light->InstanceId;
         Candidate->Sampler=State->Sampler;
         Candidate->SourceEpoch=Light->SourceEpoch;
         Candidate->Revision = Captured ? Light->UpdateStatus->CompletedUpdates.load() + 1 : 0;
@@ -548,7 +549,7 @@ namespace Durin
     {
         CheckRenderingThread();
         const auto Result = Scene ? Scene->SkyLighting->Published : nullptr;
-        return Result && Result->ShaderMapKeys == GetSkyLightingShaderKeys() ? Result : nullptr;
+        return Result && Result->ShaderIdentities == GetSkyLightingShaderIdentities() ? Result : nullptr;
     }
     auto FEnvironmentLightingResources::ReleaseScene_RenderThread(FRHICommandListImmediate& Commands, FScene& Scene) -> void
     {

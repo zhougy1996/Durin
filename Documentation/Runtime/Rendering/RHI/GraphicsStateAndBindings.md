@@ -118,10 +118,8 @@ are bounded by the [fixed-layout contract](../Shaders/ShaderParameters.md#fixed-
 Metal retains completed pipelines by their full RHI keys for the device
 lifetime, with LRU eviction at 512 graphics and 128 compute entries. Eviction
 releases the cache reference. Recorded work keeps its own references.
-Shader parameter updates use the same stage and compiled shader identity
-checks as RHI validation, so a separately loaded copy of the same shader
-can bind a pipeline prepared earlier. Cache counters are available through
-`RHIGetPipelineCacheStatistics`.
+The device reuses live shader objects for equivalent compiled stages.
+Cache counters are available through `RHIGetPipelineCacheStatistics`.
 
 Metal pipelines merge the sorted compiler-agreed stage maps into immutable
 binding operations before publication. The
@@ -147,9 +145,8 @@ members. RenderCore flattens arrays into deterministic
 element. Resource retention and byte-range semantics follow the
 [binding contract](RHIResourceViewsAndTransfers.md#binding-and-attachment-ownership).
 
-Updates must belong to a shader in the active PSO: stage, target, format, code
-hash, complete shader identity, and binary entry point must agree before
-pending state changes. Updates must also match reflected
+Updates use the active PSO's shader for the selected stage. RHI validation
+checks that pointer before changing pending state. Updates must match reflected
 set, binding, array extent, and type. Before descriptor allocation or the
 first write, draw preparation requires every reflected array element and
 scalar to be populated, validates view usage and ranges, and checks dynamic

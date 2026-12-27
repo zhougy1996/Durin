@@ -108,7 +108,7 @@ namespace Durin
 						Output = FShaderCompilerOutput::Failure("Expected one compiled shader per material job.");
 					else
 					{
-						static_cast<FShaderCode&>(*Jobs[Index].MaterialStage) = std::move(Output.CompiledShaders.front());
+						Jobs[Index].MaterialStage->Stage = std::move(Output.CompiledShaders.front());
 						Output.CompiledShaders.clear();
 					}
 				}

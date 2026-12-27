@@ -38,7 +38,7 @@ namespace Durin::Tests
 
 		auto TearDown() -> void override
 		{
-			GeometryDepthCaptureOutput = {};
+			GeometryDepthCaptureMap.Reset();
 			FMeshShaderEnvironment::TearDown();
 		}
 	};

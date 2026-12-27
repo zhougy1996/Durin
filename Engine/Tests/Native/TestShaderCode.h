@@ -1,22 +1,27 @@
 #pragma once
 
+#include "ShaderFormat.h"
 #include "RHIResources.h"
 #include "ShaderCore.h"
 
 namespace Durin::Testing
 {
-	// CPU-only shaders used by recording and scheduling tests never enter a native backend.
-	inline auto MakeTestShaderCode(EShaderFrequency Frequency, FXxHash128 Hash,
-		FShaderTargetIdentity Target = VulkanShaderTarget) -> FRHIShaderCreateDesc
+	// Recording tests use a SPIR-V header with a distinct fixture seed. No native submission.
+	inline auto MakeTestShaderCode(EShaderFrequency Frequency, FXxHash128 Seed,
+		FShaderReflectionData Reflection = {}) -> FShaderCode
 	{
-		auto Code = std::make_shared<FShaderCode>();
-		Code->Frequency = Frequency;
-		Code->CodeHash = Hash;
-		Code->ShaderIdentity = Hash;
-		Code->Target = Target;
-		Code->CodeFormat = Target.OutputFormat;
-		Code->BinaryEntryPoint = "main";
-		if (Frequency == EShaderFrequency::Compute) Code->ComputeThreadGroupSize = {1, 1, 1};
-		return FRHIShaderCreateDesc{std::move(Code)};
+		const std::array<uint32, 5> Words{0x07230203u, 0x00010500u, uint32(Seed.HashHigh), uint32(Seed.HashLow) + 1u, 0};
+		FShaderCodeBuilder Input;
+		Input.Frequency = Frequency;
+		Input.SourceEntryPoint = "main";
+		Input.Code = FSharedByteBuffer::Copy(std::as_bytes(std::span(Words)));
+		if (Frequency == EShaderFrequency::Compute) Input.ComputeThreadGroupSize = {1, 1, 1};
+		Input.Reflection = std::move(Reflection);
+		const auto Stage = Frequency == EShaderFrequency::Vertex ? EShaderStageFlags::Vertex
+			: Frequency == EShaderFrequency::Fragment ? EShaderStageFlags::Fragment : EShaderStageFlags::Compute;
+		for (auto& Binding : Input.Reflection.ResourceBindings)
+			Binding.StageFlags = Stage;
+		Input.Reflection.StaticSlotLayoutId = FRHIShaderStaticSlotLayout::ExpectedIdForReflection(Input.Reflection);
+		return ShaderFormat::FinalizeShaderCode(std::move(Input)).value();
 	}
 }

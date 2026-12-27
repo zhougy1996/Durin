@@ -40,9 +40,9 @@ namespace
 		ASSERT_TRUE(Output) << FormatShaderCompilerErrors(Output.Errors);
 		ASSERT_EQ(Output.CompiledShaders.size(), 1u);
 		const auto& Code = Output.CompiledShaders.front();
-		const auto Map = ShaderFormat::DecodeMetalMetadata(Frequency, Code.PlatformData.GetBytes());
+		const auto Map = ShaderFormat::DecodeMetalMetadata(Frequency, Code->PlatformData.GetBytes());
 		ASSERT_TRUE(Map);
-		for (const auto& Resource : Code.Reflection.ResourceBindings)
+		for (const auto& Resource : Code->Reflection.ResourceBindings)
 		{
 			const auto Binding = std::ranges::find_if(Map->Bindings, [&](const auto& Item) {
 				return Item.SetIndex == Resource.SetIndex && Item.BindingIndex == Resource.BindingIndex;
@@ -50,7 +50,7 @@ namespace
 			ASSERT_NE(Binding, Map->Bindings.end());
 			Stage.Slots.emplace(Resource.Name, Binding->Slot);
 		}
-		const std::string Source(reinterpret_cast<const char*>(Code.Code.data()), Code.Code.size());
+		const std::string Source(reinterpret_cast<const char*>(Code.GetCode().data()), Code.GetCode().size());
 		constexpr std::string_view Order = "#pragma clang fp reassociate(off)";
 		const auto Offset = Source.find(Order);
 		ASSERT_NE(Offset, std::string::npos);
@@ -64,7 +64,7 @@ namespace
 			NSError* Error = nil;
 			auto Library = [Device newLibraryWithSource:[NSString stringWithUTF8String:Text.c_str()] options:Settings error:&Error];
 			ASSERT_NE(Library, nil) << Error.localizedDescription.UTF8String;
-			Stage.Functions[Variant] = [Library newFunctionWithName:[NSString stringWithUTF8String:Code.BinaryEntryPoint.c_str()]];
+			Stage.Functions[Variant] = [Library newFunctionWithName:[NSString stringWithUTF8String:Code->BinaryEntryPoint.c_str()]];
 			ASSERT_NE(Stage.Functions[Variant], nil);
 		}
 	}

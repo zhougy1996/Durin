@@ -44,7 +44,7 @@ namespace Durin::Testing
 		auto RHICreateTexture(FRHICommandListBase&, const FRHITextureCreateDesc&) noexcept -> FTextureRHIRef override
 		{ return {}; }
 		auto RHICreateSampler(const FRHISamplerDesc&) noexcept -> FSamplerRHIRef override { return {}; }
-		auto RHICreateShader(const FRHIShaderCreateDesc&) noexcept -> FShaderRHIRef override { return {}; }
+		auto RHICreateShader(const FShaderCode&) noexcept -> FShaderRHIRef override { return {}; }
 		auto RHICreateBuffer(FRHICommandListImmediate&, const FRHIBufferCreateDesc&) noexcept -> FBufferRHIRef override
 		{ return {}; }
 	private:

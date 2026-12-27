@@ -270,12 +270,12 @@ namespace Durin
 					&& (Field.Type == EMaterialRenderValueType::Texture2D || Field.Type == EMaterialRenderValueType::TextureCube);
 			});
 		Result.SamplerCount = Result.TextureCount;
-		Result.CompiledShaderCount = Program->CompiledShaders.size();
+		Result.CompiledShaderCount = Program->GetCompilationOutput().Entries.size();
 		Result.DependencyCount = Program->Dependencies.size();
 		Result.CompileTime = Program->CompileTime;
-		for (const FShaderCode& Shader : Program->CompiledShaders)
+		for (const auto& Shader : Program->CompiledShaders)
 		{
-			const uint64 Bytes = Shader.Code.size();
+			const uint64 Bytes = Shader.Stage.GetCode().size();
 			if (Bytes > std::numeric_limits<uint64>::max() - Result.CompiledCodeBytes)
 			{
 				Result.CompiledCodeBytes = std::numeric_limits<uint64>::max();

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "ShaderFormat.h"
 #include "CoreMinimal.h"
 #include "RHIResources.h"
 #include "ShaderCore.h"
@@ -14,29 +15,26 @@ namespace Durin
 		const char* DebugName;
 		EShaderFrequency Frequency;
 		FByteView Code;
-		FXxHash128 Hash;
 		FShaderTargetIdentity Target = MetalShaderTarget;
 		EShaderCodeFormat CodeFormat = EShaderCodeFormat::MslSource;
 		std::array<uint32, 3> ComputeThreadGroupSize{};
 		const char* EntryPoint = "main";
 		void SetEntryPoint(const char* Entry) { EntryPoint = Entry; }
-		static auto Create(const char* Name, EShaderFrequency Stage, FByteView Code, FXxHash128 Hash)
-			-> FMetalShaderFixture { return {Name, Stage, Code, Hash}; }
+		static auto Create(const char* Name, EShaderFrequency Stage, FByteView Code)
+			-> FMetalShaderFixture { return {Name, Stage, Code}; }
 		std::vector<FMetalShaderBinding> Bindings;
 		FXxHash128 RemapIdentity{};
 	};
 
-	inline auto FinalizeMetalFixture(const FRHIShaderCreateDesc& Desc) -> FRHIShaderCreateDesc { return Desc; }
-	inline auto FinalizeMetalFixture(const FMetalShaderFixture& Fixture) -> FRHIShaderCreateDesc
+	inline auto FinalizeMetalFixture(const FMetalShaderFixture& Fixture) -> std::expected<FShaderCode, std::string>
 	{
 		const auto& Desc = Fixture;
-		FShaderCode Value;
+		FShaderCodeBuilder Value;
 		Value.Target = Desc.Target; Value.CodeFormat = Desc.CodeFormat;
 		Value.Frequency = Desc.Frequency; Value.ComputeThreadGroupSize = Desc.ComputeThreadGroupSize;
 		Value.BinaryEntryPoint = Desc.EntryPoint ? Desc.EntryPoint : "";
 		Value.DebugName = Desc.DebugName ? Desc.DebugName : "";
 		Value.Code = FSharedByteBuffer::Copy(Desc.Code);
-		Value.CodeHash = Desc.Hash;
 		const auto Bytes = ShaderFormat::EncodeMetalMetadata(Desc.Frequency,
 			{Fixture.Bindings, Fixture.RemapIdentity});
 		if (Bytes) Value.PlatformData = *Bytes;
@@ -47,7 +45,6 @@ namespace Durin
 			if (Binding.SetIndex > 65535) continue;
 			Value.Reflection.ResourceBindings.push_back({"", Stage, Binding.SetIndex, Binding.BindingIndex, Binding.Type, Binding.Count});
 		}
-		Value.ShaderIdentity = ShaderFormat::ComputeShaderIdentity(Value);
-		return FRHIShaderCreateDesc{std::make_shared<const FShaderCode>(std::move(Value))};
+		return ShaderFormat::FinalizeShaderCode(std::move(Value));
 	}
 }

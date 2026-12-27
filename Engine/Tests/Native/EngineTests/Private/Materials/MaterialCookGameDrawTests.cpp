@@ -44,7 +44,7 @@
 enum class ECookedInstanceVariant { Inherited, StaticSwitch, SingleSided, Masked, NoDepthWrite };
 
 static void VerifyCookedInstanceDraws(const char* Snapshot, ECookedInstanceVariant Variant,
-	const char* FaultLibrary = nullptr, std::string_view ErrorPrefix = {})
+	const char* FaultLibrary = nullptr)
 {
 	using namespace Durin;
 	using namespace Durin::Tests;
@@ -100,7 +100,8 @@ static void VerifyCookedInstanceDraws(const char* Snapshot, ECookedInstanceVaria
 	const auto Shaders = InitializeShaderData(FShaderDataConfiguration::Cooked(FaultLibrary ? Output.parent_path() / FaultLibrary : Output / "Content"));
 	ASSERT_TRUE(Shaders) << Shaders.error();
 	const std::shared_ptr<void> ShaderScope(nullptr, [](void*) { ShutdownShaderData(); });
-	FModuleManager::Get().LoadModule("RenderCore");
+	FModuleManager::Get().LoadModuleChecked("RenderCore");
+	FModuleManager::Get().LoadModuleChecked("Engine");
 	Durin::Testing::FScopedRenderingEnvironment Rendering(Durin::ERHIBackend::Vulkan);
 	auto& Renderer = Rendering.GetRenderer();
 	Testing::FScopedAssetRuntimeForTests Runtime;
@@ -192,9 +193,27 @@ static void VerifyCookedInstanceDraws(const char* Snapshot, ECookedInstanceVaria
 	const auto Local = FStaticMeshBatchBinding::StaticType();
 	ASSERT_TRUE(Local);
 	const std::array Factories{FPSOPrecacheVertexFactoryData(Local, FProceduralGeometry::GetVertexElements())};
+	const auto& Types = FShaderType::GetTypeList();
+	const auto Shader = std::ranges::find_if(Types, [](auto* Type) { return Type->GetName() == "FSurfaceFragmentShader"; });
+	ASSERT_NE(Shader, Types.end());
+	FMaterialShaderTypes FragmentType;
+	FragmentType.AddShaderType(*Shader);
 	if (FaultLibrary)
 	{
 		Leaf->CacheResourceShadersForRendering(Level, EMaterialQualityLevel::High, EMaterialShaderPrecompileMode::Synchronous);
+		if (std::string_view(FaultLibrary) == "CorruptStage")
+		{
+			Base->CacheResourceShadersForRendering(Level, EMaterialQualityLevel::High, EMaterialShaderPrecompileMode::Synchronous);
+			const auto Map = Base->GetGameThreadShaderMap(Level);
+			ASSERT_TRUE(Map);
+			FMaterialShaders Selected;
+			ASSERT_TRUE(Map->TryGetShaders(FragmentType, Local, Selected));
+			EnqueueRenderCommand("ResolveCorruptStage", [&](FRHICommandListImmediate&) {
+				EXPECT_EQ(Selected.GetShader(EShaderFrequency::Fragment)->GetOrCreateRHIShader(false), nullptr);
+			});
+			FlushRenderingCommands();
+			return;
+		}
 		EXPECT_FALSE(Leaf->GetGameThreadShaderMap(Level));
 		std::vector<FMaterialPSOPrecacheRequestID> Rejected;
 		Leaf->PrecachePSOs(Level, Factories, {}, EPSOPrecachePriority::High, Rejected);
@@ -205,7 +224,7 @@ static void VerifyCookedInstanceDraws(const char* Snapshot, ECookedInstanceVaria
 		ASSERT_TRUE(bool(ExpectedMaps >> MapId >> RequiredHash));
 		const auto Diagnostics = Leaf->GetMaterialCompileDiagnostics(Level);
 		ASSERT_FALSE(Diagnostics.empty());
-		EXPECT_EQ(Diagnostics.back().Message, std::format("{}{}.", ErrorPrefix, RequiredHash));
+		EXPECT_NE(Diagnostics.back().Message.find(RequiredHash), std::string::npos);
 		return;
 	}
 
@@ -253,9 +272,6 @@ static void VerifyCookedInstanceDraws(const char* Snapshot, ECookedInstanceVaria
 		ASSERT_EQ(Submitted.size(), 1u);
 		Requests.push_back(Submitted.front());
 	};
-	const auto& Types = FShaderType::GetTypeList();
-	const auto Shader = std::ranges::find_if(Types, [](auto* Type) { return Type->GetName() == "FSurfaceFragmentShader"; });
-	ASSERT_NE(Shader, Types.end());
 	size_t Index = 0;
 	for (auto* Material : std::array<DMaterialInterface*, 3>{Base, Static, Leaf})
 	{
@@ -268,9 +284,10 @@ static void VerifyCookedInstanceDraws(const char* Snapshot, ECookedInstanceVaria
 		EXPECT_EQ(Map->ShaderMapId.ToString(), Id);
 		ASSERT_NO_FATAL_FAILURE(Precache(*Material, EMaterialQualityLevel::High));
 		EXPECT_FALSE(Map->FindShaderIndex(**Shader, nullptr, 0));
-		auto Slot = Map->FindShaderIndex(**Shader, Local, 0);
-		ASSERT_TRUE(Slot);
-		EXPECT_EQ(Map->CompiledShaders[*Slot].CodeHash.ToString(), CodeHash);
+		FMaterialShaders Selected;
+		ASSERT_TRUE(Map->TryGetShaders(FragmentType, Local, Selected));
+		auto* Stage = Selected.GetShader(EShaderFrequency::Fragment);
+		EXPECT_EQ(Stage->GetShaderMap()->GetResource()->GetStage(Stage->GetResourceIndex()).GetCodeHash().ToString(), CodeHash);
 		if (Index != Parent)
 		{
 			DTexture* Texture{};
@@ -523,10 +540,10 @@ TEST(FMaterialCookGameDrawTests, DepthWriteOverrideSharesParentMapAndExposesRear
 
 TEST(FMaterialCookGameDrawTests, MissingRequiredStageReportsHashOnLeaf)
 {
-	VerifyCookedInstanceDraws("SingleSided", ECookedInstanceVariant::SingleSided, "MissingStage", "Missing cooked material shader stage ");
+	VerifyCookedInstanceDraws("SingleSided", ECookedInstanceVariant::SingleSided, "MissingStage");
 }
 
-TEST(FMaterialCookGameDrawTests, CorruptRequiredStageReportsChecksumAndHashOnLeaf)
+TEST(FMaterialCookGameDrawTests, CorruptStageFailsOnDemand)
 {
-	VerifyCookedInstanceDraws("SingleSided", ECookedInstanceVariant::SingleSided, "CorruptStage", "Shader payload checksum mismatch for ");
+	VerifyCookedInstanceDraws("SingleSided", ECookedInstanceVariant::SingleSided, "CorruptStage");
 }

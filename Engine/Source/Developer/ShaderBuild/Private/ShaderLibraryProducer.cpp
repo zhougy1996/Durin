@@ -98,7 +98,7 @@ namespace Durin
 			UpdateCanonicalHash(Production, ShaderCompiledOutput::PayloadSchemaVersion);
 			UpdateCanonicalHash(Production, ShaderCookedLibrarySchemaVersion);
 			for (const FShaderCode& Shader : Output.CompiledShaders)
-				Production.UpdateValue(Shader.CodeHash);
+				Production.UpdateValue(Shader.GetCodeHash());
 			Records.push_back({Request, Production.Finalize(), std::move(Output)});
 		}
 		FByteBuffer Candidate;

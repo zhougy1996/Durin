@@ -1,3 +1,4 @@
+#include "../../TestShaderCode.h"
 #include "InstanceCullingTestAccess.h"
 #include "ComputeShaderUtils.h"
 #include "Shader/ShaderCompilerCore.h"
@@ -253,7 +254,7 @@ namespace
 			{ return {}; }
 			auto RHICreateSampler(const FRHISamplerDesc&) noexcept -> TRefCountPtr<FRHISampler> override { return {}; }
 			std::atomic<uint32> ShaderCreationCount{0};
-			auto RHICreateShader(const FRHIShaderCreateDesc& Desc) noexcept -> FShaderRHIRef override
+			auto RHICreateShader(const FShaderCode& Desc) noexcept -> FShaderRHIRef override
 			{
 				++ShaderCreationCount;
 				return MakeRefCount<FRHIShader>(Desc);
@@ -470,19 +471,17 @@ namespace
 			EXPECT_EQ(Results[Index], Results[Index % 2]);
 	}
 
-	static auto MakeRecordingShaders() -> std::shared_ptr<FShaderMapResource>
+	static auto MakeRecordingShaders() -> std::shared_ptr<const FShaderMapResource>
 	{
-		FShaderCompilerOutput Output;
-		for (auto Frequency : {EShaderFrequency::Vertex, EShaderFrequency::Fragment})
-		{
-			const std::array<uint32, 5> Words{0x07230203u, 0x00010500u, 0u, 1u + uint32(Frequency), 0u};
-			auto& Code = Output.CompiledShaders.emplace_back();
-			Code.Frequency = Frequency;
-			Code.SourceEntryPoint = Code.BinaryEntryPoint = "main";
-			Code.Code = FSharedByteBuffer::Copy(std::as_bytes(std::span(Words)));
-			Code.CodeHash = FXxHash128::HashBuffer(Code.Code);
-		}
-		return std::make_shared<FShaderMapResource>(Output);
+		static const FShaderType Vertex("RecordingVertex", "/Test/Recording", EShaderFrequency::Vertex, "main");
+		static const FShaderType Fragment("RecordingFragment", "/Test/Recording", EShaderFrequency::Fragment, "main");
+		const std::array Types{&Vertex, &Fragment};
+		FShaderCompilerOutput Output{.Status = EShaderBuildStatus::Ok};
+		for (const auto* Type : Types)
+			Output.CompiledShaders.push_back(Testing::MakeTestShaderCode(Type->GetFrequency(), {uint32(Type->GetFrequency()), 0}));
+		FShaderMapBase Map;
+		require(Map.Initialize(Types, Output, VulkanShaderTarget));
+		return Map.GetResourceRef();
 	}
 
 #if DURIN_WITH_EDITOR

@@ -22,7 +22,7 @@ namespace Durin
     {
         FTextureRHIRef Radiance, Prefiltered, BrdfLut;
         FBufferRHIRef IrradianceSH;
-        std::array<FXxHash128, 2> ShaderMapKeys{};
+        std::array<FXxHash128, 2> ShaderIdentities{};
         FSamplerRHIRef Sampler;
         uint64 Owner = 0, SourceEpoch = 0, Revision = 0, Request = 0;
         FTextureRHIRef Source;

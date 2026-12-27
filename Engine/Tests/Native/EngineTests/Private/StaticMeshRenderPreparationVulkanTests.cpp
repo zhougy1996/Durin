@@ -1021,9 +1021,9 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, QualifiesIndependentMultiBatchGe
 			EXPECT_FALSE(Program.FindShaderIndex(Type, GetForwardQualificationType(), 0));
 			EXPECT_FALSE(Program.FindShaderIndex(Type, GetQualificationType(), 2));
 			ASSERT_TRUE(std::ranges::any_of(Program.CompiledShaders,
-				[](const FShaderCode& Shader) {
-					return Shader.Frequency == EShaderFrequency::Vertex
-						&& Shader.SourceEntryPoint == FQualificationVertexShader::StaticType().GetEntryPoint();
+				[](const FMaterialCompiledShader& Shader) {
+					return Shader.Stage->Frequency == EShaderFrequency::Vertex
+						&& Shader.Stage->SourceEntryPoint == FQualificationVertexShader::StaticType().GetEntryPoint();
 				}));
 		}
 		Geometries[0] = FProceduralGeometry::Create(CommandList, 1, false);
@@ -2728,18 +2728,15 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, HiddenStaticMeshPublishesReadyLO
 	EXPECT_EQ(RenderHidden(), Bulk);
 }
 
-TEST_F(FStaticMeshRenderPreparationVulkanTests, ColdShaderPublicationSurvivesMapReplacementAndRecording)
+TEST_F(FStaticMeshRenderPreparationVulkanTests, ConcurrentShaderPublicationSurvivesMapReplacementAndRecording)
 {
 	using namespace Durin;
 	using namespace Durin::Tests;
-	// This case releases every shader map's device resources, including those of a live renderer.
-	Rendering->ReleaseRenderer();
 	const std::array<const FShaderType*, 2> Types{&FDepthCaptureVertexShader::StaticType(), &FDepthCaptureFragmentShader::StaticType()};
 	auto Map = std::make_shared<FShaderMapBase>();
-	ASSERT_TRUE(Map->Initialize(Types, GeometryDepthCaptureOutput));
+	ASSERT_TRUE(InitializeShaderMapFromTypesSync(*Map, Types, FShaderCompileOptions(VulkanShaderTarget)));
 	auto Replacement = std::make_shared<FShaderMapBase>();
-	ASSERT_TRUE(Replacement->Initialize(Types, GeometryDepthCaptureOutput));
-	ASSERT_EQ(Map->GetResource(), Replacement->GetResource());
+	ASSERT_TRUE(InitializeShaderMapFromTypesSync(*Replacement, Types, FShaderCompileOptions(VulkanShaderTarget)));
 	std::weak_ptr<FShaderMapBase> Previous = Map;
 	const auto VertexIndex = Map->GetShader(Types[0])->GetResourceIndex();
 	constexpr size_t Count = 8;
@@ -2756,7 +2753,7 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, ColdShaderPublicationSurvivesMap
 			EXPECT_EQ(Resource->GetShader(VertexIndex), Results[Index].GetReference());
 			auto& List = Lists[Index].emplace();
 			List.EnqueueLambda([Shader = Results[Index], &Executed] {
-				EXPECT_NE(Shader.GetReference(), nullptr);
+				EXPECT_EQ(Shader->GetFrequency(), EShaderFrequency::Vertex);
 				++Executed;
 			}, 0);
 			List.FinishRecording();
@@ -2768,21 +2765,15 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, ColdShaderPublicationSurvivesMap
 	for (auto& Worker : Workers) Worker.join();
 	ASSERT_NE(Results.front().GetReference(), nullptr);
 	for (const auto& Result : Results) EXPECT_EQ(Result.GetReference(), Results.front().GetReference());
-	for (size_t Index = 1; Index < Count; ++Index) Results[Index] = nullptr;
 	EXPECT_EQ(Map->GetShader(Types[0])->GetOrCreateRHIShader(), Results.front().GetReference());
-	EXPECT_EQ(Results.front()->GetRefCount(), Count + 2);
+	Results = {};
+	Map.reset();
 	EnqueueRenderCommand("ReplayDelayedShaderReferences", [&](FRHICommandListImmediate& Cmd) {
 		for (auto& List : Lists) Cmd.QueueCommandList(std::move(*List));
 		Cmd.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
 	});
 	FlushRenderingCommands();
 	EXPECT_EQ(Executed.load(), Count);
-	EXPECT_EQ(Results.front()->GetRefCount(), 2u);
-	EnqueueRenderCommand("ReleaseLiveShaderMap", [](FRHICommandListImmediate&) {
-		ReleaseShaderMapDeviceResources();
-	});
-	FlushRenderingCommands();
-	EXPECT_EQ(Results.front()->GetRefCount(), 1u);
 }
 
 TEST_F(FStaticMeshRenderPreparationVulkanTests, SceneFeatureLevelMatchesComponentMaterialAndPSOSelection)

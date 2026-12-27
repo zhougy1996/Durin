@@ -1,4 +1,5 @@
 #include "MetalShaderFormat.h"
+#include "Backend/RHIShaderCache.h"
 #include "Backend/RHICreation.h"
 #include "DynamicRHI.h"
 #include "Backend/RHIValidation.h"
@@ -554,9 +555,9 @@ namespace Durin
 				if (!Sampler) RHITerminateOnFailure("Metal sampler", "native allocation failed");
 				return TRefCountPtr<FRHISampler>(new FMetalSampler(std::move(Sampler)));
 			}
-			auto RHICreateShader(const FRHIShaderCreateDesc& Desc) noexcept -> TRefCountPtr<FRHIShader> override
+			auto RHICreateShader(const FShaderCode& Desc) noexcept -> TRefCountPtr<FRHIShader> override
 			{
-				return CreateMetalShader(Device.get(), Desc);
+				return CreateMetalShader(Device.get(), ShaderCache, Desc);
 			}
 			auto RHICreateBuffer(FRHICommandListImmediate&, const FRHIBufferCreateDesc& Desc) noexcept -> FBufferRHIRef override
 			{
@@ -668,6 +669,7 @@ namespace Durin
 			bool bPlacement = false;
 			std::unique_ptr<FMetalPrivateHeapPool> PrivateHeaps;
 			FMetalDeviceProfile Profile;
+			FRHIShaderCache ShaderCache;
 			NS::SharedPtr<MTL::Device> Device;
 			NS::SharedPtr<MTL::CommandQueue> Queue;
 			std::shared_ptr<FMetalSubmissionState> State;

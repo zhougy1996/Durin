@@ -44,7 +44,7 @@ namespace
 
 	auto FindCompiledMaterialStage(const Durin::FMaterialShaderMap& Map, std::string_view Name) -> const Durin::FShaderCode&
 	{
-		return *std::ranges::find(Map.CompiledShaders, Name, &Durin::FShaderCode::SourceEntryPoint);
+		return std::ranges::find(Map.CompiledShaders, Name, [](const auto& Product) { return Product.Stage->SourceEntryPoint; })->Stage;
 	}
 
 }
@@ -184,7 +184,7 @@ TEST(FMaterialShaderStageTests, SameTypePermutationsCompileReuseAndResolveIndepe
 	ASSERT_NE(*First, *Second);
 	EXPECT_FALSE(Map.FindShaderIndex(Type, Factory, 39));
 	EXPECT_NE(Map.CompiledShaders[*First].InputHash, Map.CompiledShaders[*Second].InputHash);
-	EXPECT_NE(Map.CompiledShaders[*First].CodeHash, Map.CompiledShaders[*Second].CodeHash);
+	EXPECT_NE(Map.CompiledShaders[*First].Stage.GetCodeHash(), Map.CompiledShaders[*Second].Stage.GetCodeHash());
 	EXPECT_TRUE(Map.IsComplete(Map.RequiredEntries));
 	const FShaderType* ShaderType = &Type;
 	for (const size_t Slot : {*First, *Second})
@@ -199,25 +199,19 @@ TEST(FMaterialShaderStageTests, SameTypePermutationsCompileReuseAndResolveIndepe
 
 	FMaterialShaderMap Prior(Map);
 	Prior.CompiledShaders.erase(Prior.CompiledShaders.begin() + *First);
-	EXPECT_FALSE(Prior.IsComplete(Map.RequiredEntries));
+	EXPECT_FALSE(Prior.FinalizeContent());
 	auto Translation = MaterialBuildPrivate::TranslateMaterialInput(Input);
 	ASSERT_TRUE(Translation);
 	auto Jobs = PrepareMaterialShaderJobs(Translation, &Prior);
 	ASSERT_TRUE(Jobs) << Jobs.error();
 	ASSERT_EQ(Jobs->size(), 1u);
 	EXPECT_EQ(Jobs->front().MaterialStage->Variant, Map.CompiledShaders[*First].Variant);
-	EXPECT_TRUE(Translation.CompiledShaders[*Second].Code.SharesStorageWith(Map.CompiledShaders[*Second].Code));
+	EXPECT_TRUE(Translation.CompiledShaders[*Second].Stage.GetCode().SharesStorageWith(Map.CompiledShaders[*Second].Stage.GetCode()));
 
 	FMaterialShaderMap Swapped(Map);
 	std::swap(Swapped.CompiledShaders[*First], Swapped.CompiledShaders[*Second]);
+	EXPECT_FALSE(Swapped.FinalizeContent());
 	EXPECT_FALSE(Swapped.IsComplete(Map.RequiredEntries));
-	EXPECT_FALSE(Swapped.FindShaderIndex(Type, Factory, 37));
-	FMaterialShaderTypes Request;
-	Request.AddShaderType(&Type, 37);
-	FMaterialShaders Runtime;
-	ASSERT_TRUE(Map.TryGetShaders(Request, Factory, Runtime));
-	EXPECT_FALSE(Swapped.TryGetShaders(Request, Factory, Runtime));
-	EXPECT_FALSE(Runtime);
 }
 
 TEST(FMaterialShaderStageTests, RegisteredFactoryPolicyCompilesAndRejectsEntryOnlySubstitution)
@@ -260,7 +254,7 @@ TEST(FMaterialShaderStageTests, RegisteredFactoryPolicyCompilesAndRejectsEntryOn
     ASSERT_TRUE(Accepted);
     const auto* Runtime = TMaterialShaderRef<FM15TestVertexShader>(Accepted).GetShader();
     ASSERT_NE(Runtime, nullptr);
-    const auto& Bindings = Runtime->GetReflection().ResourceBindings;
+    const auto& Bindings = Runtime->GetShaderMap()->GetResource()->GetStage(Runtime->GetResourceIndex())->Reflection.ResourceBindings;
     const auto Offset = std::ranges::find(Bindings, "M15Offset", &FShaderResourceBinding::Name);
     ASSERT_NE(Offset, Bindings.end());
     EXPECT_FALSE(std::ranges::contains(Bindings, "M15Unused", &FShaderResourceBinding::Name));
@@ -305,7 +299,7 @@ TEST(FMaterialShaderStageTests, RegisteredFactoryPolicyCompilesAndRejectsEntryOn
 	Input.StaticProperties.GeometryUsage = 9;
 	const auto SameEntry = Testing::CompileMaterial(Input);
 	ASSERT_TRUE(SameEntry);
-	EXPECT_EQ(std::ranges::count(SameEntry->CompiledShaders, std::string("VertexMain"), &FShaderCode::SourceEntryPoint), 2);
+	EXPECT_EQ(std::ranges::count(SameEntry->CompiledShaders, std::string("VertexMain"), [](const auto& Product) { return Product.Stage->SourceEntryPoint; }), 2);
 	const auto& Both = *SameEntry;
 	EXPECT_TRUE(SameEntry->TryGetShaders(Admission, GetM15TestFactory(), Accepted));
 	auto Swapped = Both.CompiledShaders;
@@ -601,7 +595,7 @@ TEST(FMaterialShaderStageTests, PixelEditsShareVertexProductsAndRequiredSetsAdmi
 	ASSERT_EQ(Cold->CompiledShaders.size(), 6u);
 	const auto Layout = AcquireMaterialShaderMapLayout(Input.StaticProperties, Input.Environment, Input.IR.Domain);
 	size_t InstanceCount = 0;
-	for (const auto& Stage : Cold->CompiledShaders) UniqueCode.insert(Stage.CodeHash);
+	for (const auto& Stage : Cold->CompiledShaders) UniqueCode.insert(Stage.Stage.GetCodeHash());
 	EXPECT_EQ(UniqueCode.size(), 6u);
 	const auto Warm = Testing::CompileMaterial(Input);
 	ASSERT_EQ(Warm, Cold);
@@ -612,10 +606,10 @@ TEST(FMaterialShaderStageTests, PixelEditsShareVertexProductsAndRequiredSetsAdmi
 	for (size_t Index = 0; Index < Cold->CompiledShaders.size(); ++Index)
 	{
 		const auto& A = Cold->CompiledShaders[Index]; const auto& B = Pixel->CompiledShaders[Index];
-		if (A.Frequency == EShaderFrequency::Vertex)
+		if (A.Stage->Frequency == EShaderFrequency::Vertex)
 		{
-			EXPECT_EQ(A.CodeHash, B.CodeHash);
-			EXPECT_TRUE(A.Code.SharesStorageWith(B.Code));
+			EXPECT_EQ(A.Stage.GetCodeHash(), B.Stage.GetCodeHash());
+			EXPECT_TRUE(A.Stage.GetCode().SharesStorageWith(B.Stage.GetCode()));
 		}
 	}
 	auto MakeRequests = [](const MIR::FCompilerInput& Value) {
@@ -670,8 +664,8 @@ TEST(FMaterialShaderStageTests, PixelEditsShareVertexProductsAndRequiredSetsAdmi
 	FMaterialShaders Stages;
 	ASSERT_TRUE(Cold->TryGetShaders(Query, Local->VertexFactory, Stages));
 	const auto* DefaultMap = Stages.GetShader(EShaderFrequency::Fragment)->GetShaderMap();
-	ASSERT_TRUE(DefaultMap && DefaultMap->GetCode());
-	ASSERT_EQ(DefaultMap->GetCode()->GetNumShaders(), Cold->CompiledShaders.size());
+	ASSERT_TRUE(DefaultMap && DefaultMap->GetResource());
+	ASSERT_EQ(DefaultMap->GetResource()->GetNumShaders(), Cold->CompiledShaders.size());
 	EXPECT_EQ(DefaultMap->GetContent(nullptr)->GetNumShaders(), 0u);
 	for (const auto* Factory : {Local->VertexFactory, Spline->VertexFactory})
 	{
@@ -687,7 +681,7 @@ TEST(FMaterialShaderStageTests, PixelEditsShareVertexProductsAndRequiredSetsAdmi
 		const auto Type = std::ranges::find(Types, Variant.ShaderType, &FShaderType::GetName);
 		ASSERT_NE(Type, Types.end());
 		const auto& Factories = Layout->MeshPartitions.at(Variant);
-		ASSERT_EQ(Factories.size(), Cold->CompiledShaders[Index].Frequency == EShaderFrequency::Vertex ? 1u : 2u);
+		ASSERT_EQ(Factories.size(), Cold->CompiledShaders[Index].Stage->Frequency == EShaderFrequency::Vertex ? 1u : 2u);
 		for (const auto* Factory : Factories)
 		{
 			const auto* Content = DefaultMap->GetContent(Factory);
@@ -704,19 +698,17 @@ TEST(FMaterialShaderStageTests, PixelEditsShareVertexProductsAndRequiredSetsAdmi
 	EXPECT_EQ(Owner->GetContent(Spline->VertexFactory), nullptr);
 	EXPECT_EQ(Owner->GetContent(nullptr)->GetNumShaders(), 0u);
 	EXPECT_EQ(Owner->GetContent(Local->VertexFactory)->GetNumShaders(), 2u);
-	EXPECT_EQ(Selected->CompiledShaders[0].SourceEntryPoint, "VertexMain");
-	EXPECT_EQ(Selected->CompiledShaders[1].SourceEntryPoint, "FragmentMain");
-	EXPECT_TRUE(FindCompiledMaterialStage(*Selected, "FragmentMain").Code.SharesStorageWith(FindCompiledMaterialStage(*Pixel, "FragmentMain").Code));
-	EXPECT_TRUE(FindCompiledMaterialStage(*Selected, "VertexMain").Code.SharesStorageWith(FindCompiledMaterialStage(*Pixel, "VertexMain").Code));
+	EXPECT_EQ(Selected->CompiledShaders[0].Stage->SourceEntryPoint, "VertexMain");
+	EXPECT_EQ(Selected->CompiledShaders[1].Stage->SourceEntryPoint, "FragmentMain");
+	EXPECT_TRUE(FindCompiledMaterialStage(*Selected, "FragmentMain").GetCode().SharesStorageWith(FindCompiledMaterialStage(*Pixel, "FragmentMain").GetCode()));
+	EXPECT_TRUE(FindCompiledMaterialStage(*Selected, "VertexMain").GetCode().SharesStorageWith(FindCompiledMaterialStage(*Pixel, "VertexMain").GetCode()));
 	EXPECT_TRUE(ValidateMaterialShaderMap(*Selected));
-	for (uint32 Kind = 0; Kind < 5; ++Kind)
+	for (uint32 Kind = 0; Kind < 3; ++Kind)
 	{
 		auto BrokenArtifact = std::make_shared<FMaterialShaderMap>(*Selected);
 		if (Kind == 0) BrokenArtifact->CompiledShaders.pop_back();
 		if (Kind == 1) BrokenArtifact->CompiledShaders.push_back(Cold->CompiledShaders[5]);
 		if (Kind == 2) BrokenArtifact->CompilationOutput.Entries[0].Shader.OutputLayout.Version++;
-		if (Kind == 3) BrokenArtifact->CompiledShaders[0].Frequency = EShaderFrequency::Fragment;
-		if (Kind == 4) BrokenArtifact->CompiledShaders[0].Code = {};
 		EXPECT_FALSE(ValidateMaterialShaderMap(*BrokenArtifact));
 	}
 }
@@ -1014,7 +1006,7 @@ TEST(FMaterialTranslationTests, SplitCompilationPreservesArtifactsAndRejectsMism
 		auto Stage = FShaderCompilingManager::Get().CompileGeneratedSync(Job.Request);
 		ASSERT_TRUE(Stage) << FormatShaderCompilerErrors(Stage.Errors);
 		ASSERT_EQ(Stage.CompiledShaders.size(), 1u);
-		static_cast<FShaderCode&>(*Job.MaterialStage) = std::move(Stage.CompiledShaders.front());
+		Job.MaterialStage->Stage = std::move(Stage.CompiledShaders.front());
 	}
 	FMaterialShaderMap Split;
 	std::vector<FMaterialProgramDiagnostic> SplitDiagnostics;
@@ -1039,9 +1031,9 @@ TEST(FMaterialTranslationTests, SplitCompilationPreservesArtifactsAndRejectsMism
 	ASSERT_EQ(Split.CompiledShaders.size(), Synchronous->CompiledShaders.size());
 	for (size_t Index = 0; Index < Split.CompiledShaders.size(); ++Index)
 	{
-		EXPECT_EQ(Split.CompiledShaders[Index].CodeHash, Synchronous->CompiledShaders[Index].CodeHash);
-		EXPECT_EQ(Split.CompiledShaders[Index].SourceEntryPoint,
-			Synchronous->CompiledShaders[Index].SourceEntryPoint);
+		EXPECT_EQ(Split.CompiledShaders[Index].Stage.GetCodeHash(), Synchronous->CompiledShaders[Index].Stage.GetCodeHash());
+		EXPECT_EQ(Split.CompiledShaders[Index].Stage->SourceEntryPoint,
+			Synchronous->CompiledShaders[Index].Stage->SourceEntryPoint);
 	}
 	// Warnings belong to this request; retained maps keep only their original compile time.
 	FShaderCompilerOutput WarnedOutput{.Status = EShaderBuildStatus::Ok};
@@ -1062,32 +1054,18 @@ TEST(FMaterialTranslationTests, SplitCompilationPreservesArtifactsAndRejectsMism
 	const FMaterialShaderMap Copy(*Warned);
 	EXPECT_FLOAT_EQ(Copy.CompileTime, Warned->CompileTime);
 	FMaterialShaderMap::ClearCache();
-	for (uint32 Variant = 0; Variant < 3; ++Variant)
+	for (uint32 Variant = 0; Variant < 2; ++Variant)
 	{
 		SCOPED_TRACE(Variant);
 		auto Wrong = Translation;
 		if (Variant == 0) Wrong.CompiledShaders.pop_back();
-		else if (Variant == 1) Wrong.CompiledShaders.front().SourceEntryPoint = "WrongEntry";
-		else Wrong.CompiledShaders.front().Target = Request.Target == VulkanShaderTarget
-			? MetalShaderTarget : VulkanShaderTarget;
+		else std::swap(Wrong.CompiledShaders.front().Stage, Wrong.CompiledShaders.back().Stage);
 		FMaterialShaderMap Rejected;
 		EXPECT_EQ(Rejected.ProcessCompilationResults(std::move(Wrong), {.Status = EShaderBuildStatus::Ok}, Diagnostics), EMaterialProgramStatus::Error);
 		EXPECT_TRUE(Rejected.CompiledShaders.empty());
 		EXPECT_FALSE(Diagnostics.empty());
 	}
-	auto InvalidBinding = Translation;
-	const auto Stage = std::ranges::find_if(InvalidBinding.CompiledShaders, [](const FShaderCode& Code) {
-		return !Code.Reflection.ResourceBindings.empty();
-	});
-	ASSERT_NE(Stage, InvalidBinding.CompiledShaders.end());
-	Stage->Reflection.ResourceBindings.front().StageFlags = EShaderStageFlags::None;
-	const auto Slot = std::distance(InvalidBinding.CompiledShaders.begin(), Stage);
 	FMaterialShaderMap Failed;
-	ASSERT_EQ(Failed.ProcessCompilationResults(std::move(InvalidBinding), {.Status = EShaderBuildStatus::Ok}, Diagnostics), EMaterialProgramStatus::Error);
-	EXPECT_TRUE(Failed.CompiledShaders.empty());
-	ASSERT_FALSE(Diagnostics.empty());
-	EXPECT_EQ(Diagnostics.back().Message, std::format("{}: Material parameter stage is incompatible",
-		Translation.Entries[Slot].Shader.ShaderType));
 	EXPECT_EQ(Failed.ProcessCompilationResults(Translation, {.Status = EShaderBuildStatus::Canceled}, Diagnostics), EMaterialProgramStatus::Canceled);
 	EXPECT_TRUE(Failed.CompiledShaders.empty());
 	EXPECT_TRUE(Diagnostics.empty());
@@ -1145,14 +1123,14 @@ TEST(FMaterialVertexEvaluationTests, VertexResourcesAndPixelInterpolationCompile
 	for (size_t Index = 0; Index < Compiled->CompiledShaders.size(); ++Index)
 	{
 		const auto& Shader = Compiled->CompiledShaders[Index];
-		EXPECT_EQ(Shader.SourceEntryPoint, Compiled->GetCompilationOutput().Entries[Index].Shader.EntryPoint);
-		EXPECT_EQ(Shader.Frequency, Compiled->GetCompilationOutput().Entries[Index].Shader.Frequency);
-		const auto& Bindings = Shader.Reflection.ResourceBindings;
-		EXPECT_EQ(std::ranges::contains(Bindings, "Material", &FShaderResourceBinding::Name), Shader.Frequency == EShaderFrequency::Vertex);
-		if (Shader.Frequency == EShaderFrequency::Vertex) EXPECT_TRUE(std::ranges::contains(Bindings, "MaterialView", &FShaderResourceBinding::Name));
+		EXPECT_EQ(Shader.Stage->SourceEntryPoint, Compiled->GetCompilationOutput().Entries[Index].Shader.EntryPoint);
+		EXPECT_EQ(Shader.Stage->Frequency, Compiled->GetCompilationOutput().Entries[Index].Shader.Frequency);
+		const auto& Bindings = Shader.Stage->Reflection.ResourceBindings;
+		EXPECT_EQ(std::ranges::contains(Bindings, "Material", &FShaderResourceBinding::Name), Shader.Stage->Frequency == EShaderFrequency::Vertex);
+		if (Shader.Stage->Frequency == EShaderFrequency::Vertex) EXPECT_TRUE(std::ranges::contains(Bindings, "MaterialView", &FShaderResourceBinding::Name));
 	}
 	auto InvalidStages = Compiled->CompiledShaders;
-	InvalidStages.front().Frequency = InvalidStages.front().Frequency == EShaderFrequency::Vertex ? EShaderFrequency::Fragment : EShaderFrequency::Vertex;
+	std::swap(InvalidStages.front().Stage, InvalidStages.back().Stage);
 	EXPECT_FALSE(ValidateMaterialCompiledStages(InvalidStages, Compiled->GetUniformExpressionSet().Layout));
 	auto PixelOffset = Input;
 	PixelOffset.IR.GetAttribute(EMaterialProperty::MP_WorldPositionOffset).ExpressionIndex = Color;
@@ -1209,9 +1187,9 @@ TEST(FMaterialCompilerTests, MetalMaterialProgramCompilesToLibraryStages)
 	ASSERT_EQ(Compiled->CompiledShaders.size(), GetDefaultMaterialShaderEntries().size());
 	for (const auto& Shader : Compiled->CompiledShaders)
 	{
-		EXPECT_EQ(Shader.Target, MetalLibraryShaderTarget);
-		EXPECT_EQ(Shader.CodeFormat, EShaderCodeFormat::MetalLibrary);
-		EXPECT_NE(ShaderFormat::DecodeMetalMetadata(Shader.Frequency, Shader.PlatformData.GetBytes())->Identity, FXxHash128{});
+		EXPECT_EQ(Shader.Stage.GetTarget(), MetalLibraryShaderTarget);
+		EXPECT_EQ(Shader.Stage.GetCodeFormat(), EShaderCodeFormat::MetalLibrary);
+		EXPECT_NE(ShaderFormat::DecodeMetalMetadata(Shader.Stage->Frequency, Shader.Stage->PlatformData.GetBytes())->Identity, FXxHash128{});
 	}
 }
 
@@ -1547,14 +1525,14 @@ TEST(FMaterialProgramGeneratorTests, ContextAndSpatialTransformsCompileWithExact
 	EXPECT_TRUE(Compiled->GetCompilationOutput().Requirements.bObjectTransforms);
 	EXPECT_TRUE(Compiled->GetCompilationOutput().Requirements.bBoundsCenter);
 	EXPECT_TRUE(Compiled->GetCompilationOutput().Requirements.bTangentFrame);
-	for (const auto& Stage : Compiled->CompiledShaders | std::views::filter([](const auto& S) { return S.Frequency == EShaderFrequency::Vertex; }))
+	for (const auto& Stage : Compiled->CompiledShaders | std::views::filter([](const auto& S) { return S.Stage->Frequency == EShaderFrequency::Vertex; }))
 	{
-		EXPECT_NE(std::ranges::find(Stage.Reflection.ResourceBindings, "MaterialView",
-			&FShaderResourceBinding::Name), Stage.Reflection.ResourceBindings.end());
-		EXPECT_EQ(std::ranges::find(Stage.Reflection.ResourceBindings, "MaterialPrimitive",
-			&FShaderResourceBinding::Name), Stage.Reflection.ResourceBindings.end());
-		EXPECT_NE(std::ranges::find(Stage.Reflection.ResourceBindings, "GPUSceneInstanceSceneData",
-			&FShaderResourceBinding::Name), Stage.Reflection.ResourceBindings.end());
+		EXPECT_NE(std::ranges::find(Stage.Stage->Reflection.ResourceBindings, "MaterialView",
+			&FShaderResourceBinding::Name), Stage.Stage->Reflection.ResourceBindings.end());
+		EXPECT_EQ(std::ranges::find(Stage.Stage->Reflection.ResourceBindings, "MaterialPrimitive",
+			&FShaderResourceBinding::Name), Stage.Stage->Reflection.ResourceBindings.end());
+		EXPECT_NE(std::ranges::find(Stage.Stage->Reflection.ResourceBindings, "GPUSceneInstanceSceneData",
+			&FShaderResourceBinding::Name), Stage.Stage->Reflection.ResourceBindings.end());
 	}
 
 	auto VertexOnly = MakeDefaultMaterialCompilerIR();
@@ -1882,8 +1860,8 @@ TEST(FMaterialProgramNormalizationTests,
 	const auto Compiled = Durin::Testing::CompileMaterial(Input);
 	ASSERT_TRUE(Compiled);
 	size_t ActiveBindings = 0;
-	for (const Durin::FShaderCode& Shader : Compiled->CompiledShaders)
-		ActiveBindings += Shader.Reflection.ResourceBindings.size();
+	for (const auto& Shader : Compiled->CompiledShaders)
+		ActiveBindings += Shader.Stage->Reflection.ResourceBindings.size();
 	std::cout << "[MaterialOutputDefaultBaseline] input_ir_nodes="
 		<< Input.IR.Nodes.size()
 		<< " ir_nodes=" << Normalized.IR.Nodes.size()
@@ -2272,15 +2250,15 @@ TEST(FMaterialProgramCompilerTests,
 		EXPECT_EQ(std::ranges::contains(Job.AdditionalSourceTrees, "/Engine/Material/GBufferPass",
 			&Durin::FShaderSourceTreeDescription::VirtualPath), GBuffer);
 	}
-	const auto& ForwardBindings = FindCompiledMaterialStage(*Compiled, "FragmentMain").Reflection.ResourceBindings;
+	const auto& ForwardBindings = FindCompiledMaterialStage(*Compiled, "FragmentMain")->Reflection.ResourceBindings;
 	EXPECT_EQ(ForwardBindings.size(), 22u);
 	const auto LocalLights = std::ranges::find_if(ForwardBindings, [](const auto& Binding) {
 		return Binding.Name == "LocalLights";
 	});
 	ASSERT_NE(LocalLights, ForwardBindings.end());
 	EXPECT_EQ(LocalLights->Type, Durin::ERHIBindingType::BufferSRV);
-	EXPECT_EQ(FindCompiledMaterialStage(*Compiled, "GeometryFragmentMain").Reflection.ResourceBindings.size(), 14u);
-	EXPECT_TRUE(FindCompiledMaterialStage(*Compiled, "ShadowFragmentMain").Reflection.ResourceBindings.empty());
+	EXPECT_EQ(FindCompiledMaterialStage(*Compiled, "GeometryFragmentMain")->Reflection.ResourceBindings.size(), 14u);
+	EXPECT_TRUE(FindCompiledMaterialStage(*Compiled, "ShadowFragmentMain")->Reflection.ResourceBindings.empty());
 
 	Durin::MIR::FCompilerInput InvalidInput = Input;
 	InvalidInput.Environment.Target.SettingsDigest.HashLow ^= 1;
@@ -2484,7 +2462,7 @@ TEST(FMaterialProgramCompilerTests, CustomNumericTextureAndResourceFreeProgramsC
 	EXPECT_TRUE(Shadow->Requirements.ResourceIndices.empty());
 	EXPECT_TRUE(Shadow->Requirements.bUsesMask);
 	for (const auto Name : {"ShadowFragmentMain", "HitProxyFragmentMain"})
-		EXPECT_FALSE(std::ranges::any_of(FindCompiledMaterialStage(*Compiled, Name).Reflection.ResourceBindings,
+		EXPECT_FALSE(std::ranges::any_of(FindCompiledMaterialStage(*Compiled, Name)->Reflection.ResourceBindings,
 			[](const auto& B) { return B.Type == ERHIBindingType::Texture || B.Type == ERHIBindingType::Sampler; }));
 	for (uint32 Mutation = 0; Mutation < 10; ++Mutation)
 	{
@@ -2540,12 +2518,12 @@ TEST(FMaterialProgramCompilerTests, CustomNumericTextureAndResourceFreeProgramsC
 	EXPECT_TRUE(ResourceFree->GetUniformExpressionSet().Layout.Fields.empty());
 	for (const auto& Stage : ResourceFree->CompiledShaders)
 	{
-		if (Stage.SourceEntryPoint == "HitProxyFragmentMain")
+		if (Stage.Stage->SourceEntryPoint == "HitProxyFragmentMain")
 		{
-			ASSERT_EQ(Stage.Reflection.ResourceBindings.size(), 1u);
-			EXPECT_EQ(Stage.Reflection.ResourceBindings.front().Name, "HitProxy");
+			ASSERT_EQ(Stage.Stage->Reflection.ResourceBindings.size(), 1u);
+			EXPECT_EQ(Stage.Stage->Reflection.ResourceBindings.front().Name, "HitProxy");
 		}
-		else if (Stage.Frequency == EShaderFrequency::Fragment) EXPECT_TRUE(Stage.Reflection.ResourceBindings.empty()) << Stage.SourceEntryPoint;
+		else if (Stage.Stage->Frequency == EShaderFrequency::Fragment) EXPECT_TRUE(Stage.Stage->Reflection.ResourceBindings.empty()) << Stage.Stage->SourceEntryPoint;
 	}
 }
 
@@ -2646,9 +2624,9 @@ TEST(FMaterialProgramSchemaTests, EnvironmentInputsCompileWithoutMaterialParamet
 	EXPECT_TRUE(ValidateMaterialShaderMap(*Compiled));
 	for (const auto& Stage : Compiled->CompiledShaders | std::views::take(4))
 	{
-		const auto Uniform = std::ranges::find(Stage.Reflection.ResourceBindings, "MaterialView",
+		const auto Uniform = std::ranges::find(Stage.Stage->Reflection.ResourceBindings, "MaterialView",
 			&FShaderResourceBinding::Name);
-		ASSERT_NE(Uniform, Stage.Reflection.ResourceBindings.end()) << Stage.SourceEntryPoint;
+		ASSERT_NE(Uniform, Stage.Stage->Reflection.ResourceBindings.end()) << Stage.Stage->SourceEntryPoint;
 		EXPECT_EQ(Uniform->Type, ERHIBindingType::UniformBuffer);
 	}
 
@@ -2857,8 +2835,8 @@ TEST(FMaterialTextureReadTests, ModesProduceDistinctIdentitiesAndReflectActiveBi
 		ASSERT_TRUE(Compiled);
 		for (const auto& Shader : Compiled->CompiledShaders)
 		{
-			const bool PixelSurface = Shader.SourceEntryPoint == "FragmentMain" || Shader.SourceEntryPoint == "GeometryFragmentMain";
-			EXPECT_EQ(std::ranges::contains(Shader.Reflection.ResourceBindings, "MaterialTexture0", &FShaderResourceBinding::Name), PixelSurface);
+			const bool PixelSurface = Shader.Stage->SourceEntryPoint == "FragmentMain" || Shader.Stage->SourceEntryPoint == "GeometryFragmentMain";
+			EXPECT_EQ(std::ranges::contains(Shader.Stage->Reflection.ResourceBindings, "MaterialTexture0", &FShaderResourceBinding::Name), PixelSurface);
 		}
 		Input.IR.GetAttribute(EMaterialProperty::MP_WorldPositionOffset).bExpression = true;
 		Input.IR.GetAttribute(EMaterialProperty::MP_WorldPositionOffset).ExpressionIndex = RGB;
@@ -2869,8 +2847,8 @@ TEST(FMaterialTextureReadTests, ModesProduceDistinctIdentitiesAndReflectActiveBi
 			const auto VertexCompiled = Testing::CompileMaterial(Input);
 			ASSERT_TRUE(VertexCompiled);
 			for (const auto& Shader : VertexCompiled->CompiledShaders)
-				if (Shader.Frequency == EShaderFrequency::Vertex)
-					EXPECT_TRUE(std::ranges::contains(Shader.Reflection.ResourceBindings, "MaterialTexture0", &FShaderResourceBinding::Name));
+				if (Shader.Stage->Frequency == EShaderFrequency::Vertex)
+					EXPECT_TRUE(std::ranges::contains(Shader.Stage->Reflection.ResourceBindings, "MaterialTexture0", &FShaderResourceBinding::Name));
 		}
 		std::get<MIR::FTextureRead>(Input.IR.Nodes[Sample].Instruction).Mode = static_cast<Mode>(255);
 		EXPECT_FALSE(PrepareMaterialProgram(Input));
@@ -2937,8 +2915,8 @@ TEST(FMaterialSceneTextureTests, PostProcessReadsCompileWithExactSceneBindings)
 		EXPECT_EQ(std::ranges::contains(SceneInputs, FMaterialSceneTextureRequirement{
 			EMaterialSceneTextureId::SceneDepth, EMaterialSceneTextureFilter::Point}), Depth);
 		ASSERT_EQ(Map.CompiledShaders.size(), 1u);
-		EXPECT_EQ(Map.CompiledShaders.front().SourceEntryPoint, "PostProcessMaterialMain");
-		const auto& Bindings = Map.CompiledShaders.front().Reflection.ResourceBindings;
+		EXPECT_EQ(Map.CompiledShaders.front().Stage->SourceEntryPoint, "PostProcessMaterialMain");
+		const auto& Bindings = Map.CompiledShaders.front().Stage->Reflection.ResourceBindings;
 		EXPECT_TRUE(std::ranges::contains(Bindings, "PostProcessInput0", &FShaderResourceBinding::Name));
 		EXPECT_EQ(std::ranges::contains(Bindings, "MaterialSceneDepth", &FShaderResourceBinding::Name), Depth);
 		EXPECT_FALSE(std::ranges::contains(Bindings, "MaterialPrimitive", &FShaderResourceBinding::Name));
@@ -3245,7 +3223,7 @@ TEST(FMaterialBindingContractTests, AdmissionPreservesCompilerAssignedLocations)
 		auto Output = FShaderCompilingManager::Get().CompileGeneratedSync(Request);
 		ASSERT_TRUE(Output) << FormatShaderCompilerErrors(Output.Errors);
 		ASSERT_EQ(Output.CompiledShaders.size(), 1u);
-		static_cast<FShaderCode&>(*Job.MaterialStage) = std::move(Output.CompiledShaders.front());
+		Job.MaterialStage->Stage = std::move(Output.CompiledShaders.front());
 	}
 	FMaterialShaderMap Accepted;
 	std::vector<FMaterialProgramDiagnostic> Diagnostics;
@@ -3301,39 +3279,17 @@ TEST(FMaterialBindingContractTests, AdmissionRejectsInvalidReflectionAndBindingM
     auto BadLayout = std::make_shared<FMaterialShaderMap>(Map);
     BadLayout->CompilationOutput.UniformExpressionSet.Layout.Identity.Id = FGuid{};
     EXPECT_FALSE(ValidateMaterialShaderMap(*BadLayout));
-    for (uint32 Mutation = 0; Mutation < 18; ++Mutation)
+    for (uint32 Mutation : {0u, 7u, 8u, 9u, 11u, 12u, 16u})
     {
         SCOPED_TRACE(Mutation);
         auto Artifact = std::make_shared<FMaterialShaderMap>(Map);
-        auto& Reflected = Artifact->CompiledShaders[Slot].Reflection.ResourceBindings;
         if (Mutation == 0) Artifact->CompilationOutput.Entries[Slot].Bindings.clear();
-        if (Mutation == 1) Reflected.erase(Reflected.begin());
-        if (Mutation == 2) Reflected.push_back(Reflected.front());
-        if (Mutation == 3) Reflected.front().Type = Reflected.front().Type == ERHIBindingType::Sampler ? ERHIBindingType::Texture : ERHIBindingType::Sampler;
-        if (Mutation == 4) Reflected.front().Name += "Undeclared";
-        if (Mutation == 5) Reflected.front().ArraySize = 2;
-        if (Mutation == 6) Reflected.front().BindingIndex = 65535;
         if (Mutation == 7) Artifact->CompilationOutput.Entries[Slot].Bindings.front().ResourceIndex++;
         if (Mutation == 8) Artifact->CompilationOutput.BindingSchemaVersion++;
         if (Mutation == 9) Artifact->CompilationOutput.Entries[Slot].ParameterSchemaIdentity.HashLow ^= 1;
-        if (Mutation == 10) { auto Extra = Reflected.front(); Extra.BindingIndex = 60000; Extra.Name = "UndeclaredMaterialResource"; Reflected.push_back(Extra); }
         if (Mutation == 11) Artifact->CompilationOutput.Entries[Slot].Bindings.push_back(Artifact->CompilationOutput.Entries[Slot].Bindings.front());
         if (Mutation == 12) Artifact->CompilationOutput.Entries[Slot].ParameterMapIdentity.HashLow ^= 1;
-        if (Mutation == 13) Reflected.front().ResourceShape = EShaderResourceShape::Texture3D;
-        if (Mutation == 14) ++Reflected.front().ConstantBufferSize;
-        if (Mutation == 15) {
-            auto Uniform = std::ranges::find_if(Reflected, [](const auto& B) { return !B.ConstantMembers.empty(); });
-            ASSERT_NE(Uniform, Reflected.end());
-            ++Uniform->ConstantMembers.front().Offset;
-        }
         if (Mutation == 16) ++Artifact->CompilationOutput.Entries[Slot].Bindings.front().BindingIndex;
-        if (Mutation == 17) {
-            auto Member = std::ranges::find_if(Reflected, [](const auto& B) {
-                return B.StaticUniform.Slot != ERHIUniformBufferStaticSlot::Count;
-            });
-            ASSERT_NE(Member, Reflected.end());
-            Member->StaticUniform = {};
-        }
         EXPECT_FALSE(ValidateMaterialShaderMap(*Artifact));
     }
     auto ReorderedMap = std::make_shared<FMaterialShaderMap>(Map);

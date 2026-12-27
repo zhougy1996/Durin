@@ -52,17 +52,19 @@ metadata still requires an independent owner.
 
 `FShaderType` collects its canonical schema and host-offset records once at
 registration. Compilation, Cook request identity and instance binding reuse them.
-`FShaderType::CreateShaderInstance` admits one parameter map per instance.
+Only the owning shader map calls `FShaderType::CreateShaderInstance`.
+Construction reads reflection from the indexed stage and builds a parameter map.
 Ordinary and global shaders validate the complete registered schema and apply
 compiler locations to its host fields. Material parameters supply the admitted
 dynamic schema alongside the registered host projection. Invalid candidates
 return an error before insertion. Registration keeps no instance allocations.
 
-`FShaderCompiledShaderInitializerType` carries the map, reflection, typed
-bindings, resource index, type, permutation, optional VF and domain parameters.
-The map and domain inputs are borrowed through construction only. The shader
-shares the immutable stage reflection and owns its parameter bindings. The resource
-index permits lazy device creation. Constructors never submit RHI work.
+`FShaderCompiledShaderInitializerType` carries the owning shader map, parameter
+map, typed bindings, resource index, type, permutation, optional VF and domain
+parameters. The parameter map and domain inputs are borrowed during construction.
+The shader owns its bindings and uses the shader map and resource index for
+lazy device creation. RDG checks the indexed stage when empty bindings could
+hide untyped resources. Constructors never submit RHI work.
 
 The registered `EShaderTypeCategory` determines which construction inputs
 are valid. Ordinary and global types reject material inputs. Material and

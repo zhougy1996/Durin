@@ -28,12 +28,15 @@ namespace Durin::ShaderCompiledOutput
 	}
 	RENDERCORE_API auto ReadTarget(FBinaryReader& Reader, FShaderTargetIdentity& Target) -> bool;
 
+	enum class ECodeStorage : uint32 { Inline, Shared };
 	RENDERCORE_API auto Encode(
 		const FShaderCompileOptions& Options,
 		const FShaderCompilerOutput& Output,
-		FByteBuffer& OutBytes) -> FShaderOperationResult;
+		FByteBuffer& OutBytes, ECodeStorage Storage = ECodeStorage::Inline) -> FShaderOperationResult;
 	RENDERCORE_API auto Decode(
 		FByteView Bytes,
 		const FShaderCompileOptions& Options,
 		FShaderCompilerOutput& OutOutput) -> FShaderOperationResult;
+	RENDERCORE_API auto DecodeMetadata(FByteView Bytes, const FShaderCompileOptions& Options,
+		std::vector<FShaderCode>& OutStages) -> FShaderOperationResult;
 }

@@ -41,25 +41,17 @@ float FragmentMain(float4 p : SV_Position) : SV_Target0 {
  return SceneDepth.Load(int3(int2(p.xy), 0));
 }
 )SLANG";
-	// CPU outputs belong to the test environment; render readback only consumes them.
-	inline FShaderCompilerOutput GeometryDepthCaptureOutput;
+	inline FShaderMapBase GeometryDepthCaptureMap;
 	inline auto PrepareGeometryDepthCaptureShadersSync() -> FShaderCompletion
 	{
 		const std::array<const FShaderType*, 2> Types{&FDepthCaptureVertexShader::StaticType(), &FDepthCaptureFragmentShader::StaticType()};
-		FShaderMapBase Map;
-		if (auto Result = InitializeShaderMapFromTypesSync(Map, Types, FShaderCompileOptions(VulkanShaderTarget)); !Result) return Result;
-		GeometryDepthCaptureOutput = {.Status = EShaderBuildStatus::Ok};
-		for (const auto* Type : Types)
-			GeometryDepthCaptureOutput.CompiledShaders.push_back(Map.GetCode()->GetCompiledShader(Map.GetShader(Type)->GetResourceIndex()));
-		return {};
+		return InitializeShaderMapFromTypesSync(GeometryDepthCaptureMap, Types, FShaderCompileOptions(VulkanShaderTarget));
 	}
 	inline auto DrawGeometryDepth(FRHICommandListImmediate& CommandList, FRHITexture* Source) -> FTextureRHIRef
 	{
 		check(Source->GetDimension() == ETextureDimension::Texture2D);
-		FShaderMapBase Map;
+		auto& Map = GeometryDepthCaptureMap;
 		const std::array<const FShaderType*, 2> Types{&FDepthCaptureVertexShader::StaticType(), &FDepthCaptureFragmentShader::StaticType()};
-		FShaderCompletion Error;
-		check((Error = Map.Initialize(Types, GeometryDepthCaptureOutput)));
 		const auto FloatTexture = GDynamicRHI->RHICreateTexture(CommandList,
 			FRHITextureCreateDesc::Create2D("GeometryDepthReadback", Source->GetSizeX(), Source->GetSizeY(), EPixelFormat::R32_FLOAT)
 				.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::CPUReadback | ETextureCreateFlags::ShaderResource));

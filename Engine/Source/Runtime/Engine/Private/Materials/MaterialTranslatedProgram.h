@@ -70,9 +70,6 @@ namespace Durin
 		EMaterialDomain Domain) -> FMaterialShaderMapLayoutPtr;
 	auto ValidateMaterialStageSequence(std::span<const FMaterialCompiledShader> Stages, const FMaterialShaderEntrySet& OrderedEntries)
 		-> FMaterialLayoutValidationResult;
-	auto CompileMaterialShaderBindings(FShaderReflectionData& Reflection, const FShaderParameterSchema& Schema,
-		EShaderFrequency Frequency)
-		-> std::expected<std::vector<FMaterialShaderBinding>, std::string>;
 	auto ValidateMaterialShaderBindings(const FShaderReflectionData& Reflection, const FShaderParameterSchema& Schema,
 		EShaderFrequency Frequency)
 		-> std::expected<std::vector<FMaterialShaderBinding>, std::string>;

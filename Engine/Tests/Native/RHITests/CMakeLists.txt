@@ -2,7 +2,7 @@ durin_add_native_test(RHIPipelineCreationTests
 	DOMAINS renderer
 	MODULES rhi
 	SOURCES Private/RHIPipelineCreationTests.cpp
-	LIBRARIES Core RHI
+	LIBRARIES Core RHI ShaderFormat
 )
 
 durin_add_native_test(RHICommandListTests
@@ -13,7 +13,7 @@ durin_add_native_test(RHICommandListTests
 		Private/RHIPipelineCacheTests.cpp
 		Private/RHIResourceUploadTests.cpp
 		Private/RHICompletionTests.cpp
-	LIBRARIES Core RHI
+	LIBRARIES Core RHI ShaderFormat
 )
 
 durin_add_native_test(RHIThreadTests

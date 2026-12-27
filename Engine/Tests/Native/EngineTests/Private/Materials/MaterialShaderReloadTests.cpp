@@ -105,19 +105,19 @@ TEST(FMaterialShaderReloadTests, WaterLightingReloadUpdatesOnlyWaterZoneSurface)
 	{
 		const auto& Stage = NewWaterMap.CompiledShaders[Index];
 		const auto& Previous = OriginalWaterMap.CompiledShaders[Index];
-		ASSERT_EQ(Stage.SourceEntryPoint, Previous.SourceEntryPoint);
-		if (Stage.SourceEntryPoint == "SingleLayerWaterFragmentMain")
+		ASSERT_EQ(Stage.Stage->SourceEntryPoint, Previous.Stage->SourceEntryPoint);
+		if (Stage.Stage->SourceEntryPoint == "SingleLayerWaterFragmentMain")
 		{
 			FoundColor = true;
 			EXPECT_NE(Stage.DependencyHash, Previous.DependencyHash);
-			EXPECT_NE(Stage.CodeHash, Previous.CodeHash);
+			EXPECT_NE(Stage.Stage.GetCodeHash(), Previous.Stage.GetCodeHash());
 		}
 		else
 		{
-			EXPECT_EQ(Stage.DependencyHash, Previous.DependencyHash) << Stage.SourceEntryPoint;
-			EXPECT_TRUE(Stage.Code.SharesStorageWith(Previous.Code)) << Stage.SourceEntryPoint;
+			EXPECT_EQ(Stage.DependencyHash, Previous.DependencyHash) << Stage.Stage->SourceEntryPoint;
+			EXPECT_TRUE(Stage.Stage.GetCode().SharesStorageWith(Previous.Stage.GetCode())) << Stage.Stage->SourceEntryPoint;
 		}
-		FoundDepth |= Stage.SourceEntryPoint == "SingleLayerWaterDepthFragmentMain";
+		FoundDepth |= Stage.Stage->SourceEntryPoint == "SingleLayerWaterDepthFragmentMain";
 	}
 	EXPECT_TRUE(FoundColor);
 	EXPECT_TRUE(FoundDepth);
@@ -164,7 +164,7 @@ TEST(FMaterialShaderReloadTests, WaterLightingReloadUpdatesOnlyWaterZoneSurface)
 		{
 			const auto* Old = Previous->FindCompiledShader(Stage.Variant);
 			ASSERT_TRUE(Old);
-			EXPECT_NE(Stage.DependencyHash, Old->DependencyHash) << Stage.SourceEntryPoint;
+			EXPECT_NE(Stage.DependencyHash, Old->DependencyHash) << Stage.Stage->SourceEntryPoint;
 		}
 	}
 
@@ -219,7 +219,7 @@ TEST(FMaterialShaderReloadTests, WaterLightingReloadUpdatesOnlyWaterZoneSurface)
 		const auto SurfaceBeforeShadow = Surface->GetGameThreadShaderMap();
 		ASSERT_TRUE(BeforeShadow && SurfaceBeforeShadow);
 		const auto FindStage = [&](const FMaterialShaderMap& Map) {
-			return std::ranges::find(Map.CompiledShaders, StageName, &FMaterialCompiledShader::SourceEntryPoint);
+			return std::ranges::find(Map.CompiledShaders, StageName, [](const auto& Product) { return Product.Stage->SourceEntryPoint; });
 		};
 		const auto BeforeStage = FindStage(*BeforeShadow);
 		ASSERT_NE(BeforeStage, BeforeShadow->CompiledShaders.end());
@@ -242,14 +242,14 @@ TEST(FMaterialShaderReloadTests, WaterLightingReloadUpdatesOnlyWaterZoneSurface)
 		EXPECT_EQ(AfterShadow->TranslationData, BeforeShadow->TranslationData);
 		const auto AfterStage = FindStage(*AfterShadow);
 		ASSERT_NE(AfterStage, AfterShadow->CompiledShaders.end());
-		EXPECT_NE(AfterStage->CodeHash, BeforeStage->CodeHash);
+		EXPECT_NE(AfterStage->Stage.GetCodeHash(), BeforeStage->Stage.GetCodeHash());
 		EXPECT_NE(AfterStage->InputHash, BeforeStage->InputHash);
 		for (const auto& Stage : BeforeShadow->CompiledShaders)
 		{
-			if (Stage.SourceEntryPoint == StageName) continue;
+			if (Stage.Stage->SourceEntryPoint == StageName) continue;
 			const auto* Current = AfterShadow->FindCompiledShader(Stage.Variant);
 			ASSERT_TRUE(Current);
-			EXPECT_TRUE(Current->Code.SharesStorageWith(Stage.Code)) << Stage.SourceEntryPoint;
+			EXPECT_TRUE(Current->Stage.GetCode().SharesStorageWith(Stage.Stage.GetCode())) << Stage.Stage->SourceEntryPoint;
 		}
 		EXPECT_TRUE(std::filesystem::exists(Shaders / "ReloadShadowProbe.slang"));
 
@@ -274,7 +274,7 @@ TEST(FMaterialShaderReloadTests, WaterLightingReloadUpdatesOnlyWaterZoneSurface)
 			const auto* RestoredStage = Restored->FindCompiledShader(OriginalStage.Variant);
 			ASSERT_TRUE(RestoredStage);
 			EXPECT_EQ(RestoredStage->InputHash, OriginalStage.InputHash);
-			EXPECT_EQ(RestoredStage->CodeHash, OriginalStage.CodeHash);
+			EXPECT_EQ(RestoredStage->Stage.GetCodeHash(), OriginalStage.Stage.GetCodeHash());
 		}
 	}
 

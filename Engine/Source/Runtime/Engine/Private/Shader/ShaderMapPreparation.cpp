@@ -220,13 +220,13 @@ namespace Durin
 				for (const auto* Type : ShaderTypes)
 				{
 					auto Found = std::ranges::find_if(Prepared->Output->CompiledShaders, [Type](const auto& Code) {
-						return Code.SourceEntryPoint == Type->GetEntryPoint() && Code.Frequency == Type->GetFrequency();
+						return Code->SourceEntryPoint == Type->GetEntryPoint() && Code->Frequency == Type->GetFrequency();
 					});
 					if (Found == Prepared->Output->CompiledShaders.end())
 						return std::unexpected(std::format("Prepared shader map is missing type '{}'.", Type->GetName()));
 					Output.CompiledShaders.push_back(*Found);
 				}
-				return Map.Initialize(ShaderTypes, Output, EffectiveCompileOptions);
+				return Map.Initialize(ShaderTypes, Output, EffectiveCompileOptions.Target);
 			}
 			if (Prepared->Output)
 			{
@@ -268,7 +268,7 @@ namespace Durin
 			return {Output.Status, FormatShaderCompilerErrors(Output.Errors)};
 		}
 
-		return Map.Initialize(ShaderTypes, std::move(Output), EffectiveCompileOptions);
+		return Map.Initialize(ShaderTypes, Output, EffectiveCompileOptions.Target);
 	}
 
 }

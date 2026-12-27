@@ -12,7 +12,7 @@ namespace Durin
 {
 	namespace
 	{
-		auto ApplyGraphicsStageParameterSpaces(FShaderCode& Shader) -> std::expected<void, std::string>
+		auto ApplyGraphicsStageParameterSpaces(FShaderCodeBuilder& Shader) -> std::expected<void, std::string>
 		{
 			if (Shader.Frequency != EShaderFrequency::Vertex && Shader.Frequency != EShaderFrequency::Fragment)
 				return std::unexpected("Graphics parameter spaces require a graphics stage");
@@ -43,8 +43,6 @@ namespace Durin
 			FByteBuffer Bytes(Shader.Code.size());
 			std::memcpy(Bytes.data(), Words.data(), Bytes.size());
 			Shader.Code = FSharedByteBuffer::Take(std::move(Bytes));
-			Shader.CodeHash = FXxHash128::HashBuffer(Shader.Code);
-			Shader.ShaderIdentity = {};
 			return {};
 		}
 
@@ -360,11 +358,6 @@ namespace Durin
 				return Result;
 			}
 
-			for (auto& Binding : OutReflection.ResourceBindings)
-				if (Binding.ArraySize == 1)
-					Binding.StaticUniform = FRHIShaderStaticSlotLayout::GetInstanceCullingMember(Binding.Name, Binding.Type);
-			OutReflection.StaticSlotLayoutId = FRHIShaderStaticSlotLayout::ExpectedIdForReflection(OutReflection);
-
 			return {};
 		}
 	}
@@ -438,7 +431,7 @@ namespace Durin
 		std::string_view VirtualShaderPath,
 		const char8* EntryPointName,
 		EShaderFrequency Frequency,
-		FShaderCode& OutCompiledShader) -> FShaderOperationResult
+		FShaderCodeBuilder& OutCompiledShader) -> FShaderOperationResult
 	{
 		Slang::ComPtr<slang::IBlob> LayoutDiagnostics;
 		slang::ProgramLayout* ProgramLayout = ComposedProgram->getLayout(0, LayoutDiagnostics.writeRef());
@@ -490,7 +483,6 @@ namespace Durin
 			return std::unexpected(std::string("Failed to convert Slang SPIR-V output"));
 		}
 		OutCompiledShader.Code = FSharedByteBuffer::Take(std::move(Code));
-		OutCompiledShader.CodeHash = FXxHash128::HashBuffer(OutCompiledShader.Code);
 
 		if (auto Result = BuildReflectionData(ProgramLayout, Metadata.get(), 0, OutCompiledShader.Frequency, OutCompiledShader.Reflection); !Result)
 		{
@@ -527,7 +519,7 @@ namespace Durin
 			return Output;
 		}
 
-		Output.CompiledShaders.resize(EntryPointCount);
+		Output.CompiledShaders.reserve(EntryPointCount);
 		for (uint32 Index = 0; Index < EntryPointCount; ++Index)
 		{
 			const std::array<const char8*, 1> SingleEntryPoint = {EntryPoints[Index].c_str()};
@@ -551,7 +543,8 @@ namespace Durin
 			}
 			if (DiagnosticsBlob) Output.AddDiagnostics(static_cast<const char*>(DiagnosticsBlob->getBufferPointer()));
 
-			if (auto Result = FillCompiledShaderOutput(ComposedProgram, Options.VirtualShaderPath, EntryPoints[Index].c_str(), Options.Frequencies[Index], Output.CompiledShaders[Index]); !Result)
+			FShaderCodeBuilder Stage;
+			if (auto Result = FillCompiledShaderOutput(ComposedProgram, Options.VirtualShaderPath, EntryPoints[Index].c_str(), Options.Frequencies[Index], Stage); !Result)
 			{
 				Output.AddError(std::move(Result.error()));
 				return Output;
@@ -559,17 +552,36 @@ namespace Durin
 			if ((Options.Frequencies[Index] == EShaderFrequency::Vertex || Options.Frequencies[Index] == EShaderFrequency::Fragment)
 				&& std::ranges::any_of(Options.Macros, [](const auto& M) { return M.Name == "DURIN_STAGE_PARAMETER_SPACES" && M.Value == "1"; }))
 			{
-				if (auto Result = ApplyGraphicsStageParameterSpaces(Output.CompiledShaders[Index]); !Result)
+				if (auto Result = ApplyGraphicsStageParameterSpaces(Stage); !Result)
 				{ Output.AddError(Result.error()); return Output; }
 			}
+			auto& Reflection = Stage.Reflection;
+			for (auto& Binding : Reflection.ResourceBindings)
+			{
+				if (Binding.ArraySize != 1) continue;
+				Binding.StaticUniform = FRHIShaderStaticSlotLayout::GetInstanceCullingMember(Binding.Name, Binding.Type);
+				if (Binding.StaticUniform.Slot == ERHIUniformBufferStaticSlot::Count)
+				{
+					if (const auto It = Options.StaticUniforms.find(Binding.Name); It != Options.StaticUniforms.end())
+						Binding.StaticUniform = It->second;
+				}
+			}
+			Reflection.StaticSlotLayoutId = FRHIShaderStaticSlotLayout::ExpectedIdForReflection(Reflection);
 			if (Options.Target == MetalShaderTarget)
 			{
-				if (auto Result = TranslateMetalShader(Output.CompiledShaders[Index]); !Result)
+				if (auto Result = TranslateMetalShader(Stage); !Result)
 				{
 					Output.AddError(std::move(Result.error()));
 					return Output;
 				}
 			}
+			auto Published = ShaderFormat::FinalizeShaderCode(std::move(Stage));
+			if (!Published)
+			{
+				Output.AddError(std::format("Invalid compiled shader '{}'.", EntryPoints[Index]));
+				return Output;
+			}
+			Output.CompiledShaders.push_back(std::move(*Published));
 		}
 
 		Output.Status = EShaderBuildStatus::Ok;

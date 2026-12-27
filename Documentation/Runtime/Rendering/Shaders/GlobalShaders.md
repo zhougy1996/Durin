@@ -55,7 +55,7 @@ shader can have different bindings. Compute uses its own shader.
 EditorGrid, Gizmo and
 SimpleElement programs are eligible only in editor profiles. In Authored mode
 set construction asks ShaderBuild for a complete output. In Cooked mode the
-same typed construction consumes the exact `DSHD` output from the qualified
+same typed construction consumes ordered metadata from the qualified
 `DSLB` library. Parameter binding, lazy RHI creation,
 and atomic publication are shared after that data selection.
 
@@ -71,15 +71,17 @@ Compiled stages retain immutable code and opaque, versioned target metadata.
 ShaderFormat validates reflected bindings directly and owns the Metal metadata
 codec. ShaderBuild assigns stage spaces during compilation. RenderCore
 allocates no native slots.
-DSHD v12, shared compiler output v13, and DSLB v14 preserve those bytes and validate
-the complete shader identity before publication. The identity covers target
+DSHD v12, shared compiler output v13, and DSLB v15 preserve those bytes.
+ShaderFormat publishes complete identity for the final compiler output and
+verifies it when external data is read. The identity covers target
 settings, format version, stage/group size, binary entry point, code, logical
 reflection (including static uniform slots, resource indices, shapes and
-constant layouts), and execution metadata. `FShaderCode::CodeHash` remains the separately
+constant layouts), and execution metadata. `FShaderCode::GetCodeHash()` remains the separately
 checked code-only hash. Obsolete cache values miss; incompatible cooked libraries
 require recooking. Material cooked payload/family schema v28 uses the same opaque
 metadata and shader validation rather than serializing Metal fields itself.
-Compiler, cache and cooked stages use this same `FShaderCode` representation.
+Sky lighting compares the selected compute stages' identities for LUT and
+irradiance invalidation in both Authored and Cooked domains.
 Backends prepare descriptor sets or native binding operations from compiled
 stages at pipeline creation. Identity-only
 cache and serialization paths do not construct code owners or layouts.

@@ -1,3 +1,4 @@
+#include "ShaderFormat.h"
 #include "MetalShaderFormat.h"
 #include "ShaderCore.h"
 #include "MetalShaderTranslator.h"
@@ -43,7 +44,7 @@ namespace Durin
 			}
 		}
 
-		auto RemapBindings(FShaderCode& Shader, spvc_compiler Compiler,
+		auto RemapBindings(FShaderCodeBuilder& Shader, spvc_compiler Compiler,
 			SpvExecutionModel Stage) -> FShaderOperationResult
 		{
 			auto Map = ShaderFormat::BuildMetalBindingMap(Shader.Frequency, Shader.Reflection.ResourceBindings);
@@ -80,7 +81,7 @@ namespace Durin
 	}
 	#endif
 
-	auto TranslateMetalShader(FShaderCode& Shader) -> FShaderOperationResult
+	auto TranslateMetalShader(FShaderCodeBuilder& Shader) -> FShaderOperationResult
 	{
 	#if defined(__APPLE__)
 		const auto Settings = ShaderFormat::ResolveMetalCompileSettings(MetalShaderTarget);
@@ -151,7 +152,6 @@ namespace Durin
 			return std::unexpected(std::string("Failed to translate SPIR-V to Metal shading language"));
 		const auto SourceBytes = std::as_bytes(std::span(Source, std::strlen(Source)));
 		Shader.Code = FSharedByteBuffer::Copy(SourceBytes);
-		Shader.CodeHash = FXxHash128::HashBuffer(Shader.Code);
 		Shader.BinaryEntryPoint = EntryPoint;
 		Shader.Target = MetalShaderTarget;
 		Shader.CodeFormat = EShaderCodeFormat::MslSource;

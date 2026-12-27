@@ -23,8 +23,6 @@ namespace Durin
 			std::atomic<const FShaderDataSelection*> Selection{nullptr};
 			std::vector<FShaderRuntimeRequest> Requests;
 			FShaderCookedLibrary Library;
-			std::unordered_map<FXxHash128, FShaderRHIRef> StageShaders;
-			FDelegateHandle ReleaseDeviceShaders;
 		};
 
 		auto ShaderDataState() -> FShaderDataState&
@@ -82,14 +80,6 @@ namespace Durin
 		{
 			return std::unexpected(std::string("Shader data domain is already initialized."));
 		}
-		if (Configuration.Domain == EShaderDataDomain::Cooked)
-		{
-			State.ReleaseDeviceShaders = GetRHIReleaseResourcesDelegate().AddLambda([] {
-				auto& State = ShaderDataState();
-				std::lock_guard Lock(State.Mutex);
-				State.StageShaders.clear();
-			});
-		}
 		State.Configuration = std::move(Configuration);
 		static const FShaderDataSelection AuthoredWin{EShaderDataDomain::Authored, VulkanShaderTarget};
 		static const FShaderDataSelection AuthoredMac{EShaderDataDomain::Authored, MetalShaderTarget};
@@ -106,12 +96,6 @@ namespace Durin
 	{
 		FShaderDataState& State = ShaderDataState();
 		std::lock_guard Lock(State.Mutex);
-		if (State.ReleaseDeviceShaders.IsValid())
-		{
-			GetRHIReleaseResourcesDelegate().Remove(State.ReleaseDeviceShaders);
-			State.ReleaseDeviceShaders.Reset();
-		}
-		State.StageShaders.clear();
 		State.Library = {};
 		State.Requests.clear();
 		State.Configuration.reset();
@@ -142,6 +126,8 @@ namespace Durin
 
 	static auto OpenCookedLibrary(FShaderDataState& State) -> FShaderOperationResult
 	{
+		if (!State.Configuration || State.Configuration->Domain != EShaderDataDomain::Cooked)
+			return std::unexpected("Cooked Shader data was requested outside the Cooked domain.");
 		if (!State.Library.IsOpen())
 		{
 			if (auto Result = FreezeShaderRuntimeInventory(State.Configuration->TargetPlatform, State.Configuration->TargetProfile, State.Requests); !Result) return Result;
@@ -152,56 +138,22 @@ namespace Durin
 		return {};
 	}
 
-	auto FShaderMapResource::CreateRHIShader(uint32 Index) const -> FShaderRHIRef
-	{
-		auto Desc = MakeShaderCreateDesc(Code.GetSharedShaderCode(Index));
-		auto& State = ShaderDataState();
-		bool bCooked;
-		{
-			std::lock_guard Lock(State.Mutex);
-			bCooked = State.Configuration && State.Configuration->Domain == EShaderDataDomain::Cooked;
-			if (bCooked)
-				if (auto Found = State.StageShaders.find(Desc.CodeOwner->ShaderIdentity); Found != State.StageShaders.end())
-					return Found->second;
-		}
-
-		auto Shader = GDynamicRHI->RHICreateShader(Desc);
-		if (!bCooked || !Shader) return Shader;
-		// Cooked maps share a device shader by its complete published stage identity.
-		std::lock_guard Lock(State.Mutex);
-		return State.StageShaders.try_emplace(Desc.CodeOwner->ShaderIdentity, Shader).first->second;
-	}
-
-	auto LoadCookedMaterialShaderCode(FXxHash128 Hash, std::string& OutError) -> FSharedByteBuffer
+	auto GetCookedShaderLibrary() -> std::expected<FShaderCookedLibrary, std::string>
 	{
 		auto& State = ShaderDataState();
 		std::lock_guard Lock(State.Mutex);
-		if (!State.Configuration || State.Configuration->Domain != EShaderDataDomain::Cooked)
-		{
-			OutError = std::format("Cannot load material shader stage {} outside the Cooked domain.", Hash.ToString());
-			return {};
-		}
-		if (auto Open = OpenCookedLibrary(State); !Open)
-		{
-			OutError = std::format("Cannot load material shader stage {}: {}", Hash.ToString(), Open.error());
-			return {};
-		}
-		return State.Library.FindMaterialCode(Hash, &OutError);
+		if (auto Result = OpenCookedLibrary(State); !Result) return std::unexpected(Result.error());
+		return State.Library;
 	}
 
 	auto LoadCookedShaderRuntimeRequest(
 		std::string_view RequestName,
 		std::span<const FShaderType* const> ShaderTypes,
-		FShaderCompilerOutput& OutOutput) -> FShaderOperationResult
-	{
-		OutOutput = {};
-		FShaderDataState& State = ShaderDataState();
-		std::lock_guard Lock(State.Mutex);
-		if (!State.Configuration
-			|| State.Configuration->Domain != EShaderDataDomain::Cooked)
+		FShaderMapBase& Map) -> FShaderOperationResult
 		{
-			return std::unexpected(std::string("Cooked Shader data was requested outside the Cooked domain."));
-		}
+			Map.Reset();
+		FShaderDataState& State = ShaderDataState();
+		std::unique_lock Lock(State.Mutex);
 		if (auto Result = OpenCookedLibrary(State); !Result) return Result;
 		const auto Found = std::ranges::find_if(State.Requests,
 			[RequestName](const FShaderRuntimeRequest& Request) {
@@ -221,7 +173,14 @@ namespace Durin
 			{
 				return std::unexpected(std::string("Cooked Shader request types do not match registration."));
 			}
-		return State.Library.Load(*Found, OutOutput);
+		auto Library = State.Library;
+		auto Request = *Found;
+		Lock.unlock();
+		std::vector<FShaderCode> Stages;
+		if (auto Result = Library.LoadMetadata(Request, Stages); !Result) return Result;
+		std::vector<FShaderMapEntry> Entries;
+		for (auto* Type : ShaderTypes) Entries.push_back({{Type}, static_cast<uint32>(Entries.size())});
+		return Map.InitializeSharedContent(Entries, std::move(Stages), Library);
 	}
 
 }

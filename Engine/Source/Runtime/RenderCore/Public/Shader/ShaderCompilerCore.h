@@ -74,14 +74,12 @@ namespace Durin
 		std::vector<std::string> EntryPoints;
 		std::vector<EShaderFrequency> Frequencies;
 		std::vector<FShaderMacroDefinition> Macros;
+		std::map<std::string, FShaderStaticUniformMember> StaticUniforms;
 		// Backend/compiler build identity. The compile service fills this before cache lookup.
 		std::string CompilerEnvironment;
 		std::shared_ptr<const FShaderSourceArtifacts> SourceArtifacts;
 		bool bForceRecompile = false;
 	};
-
-	RENDERCORE_API auto ShareShaderCode(const FShaderCode& Shader)
-		-> std::shared_ptr<const FShaderCode>;
 
 	// Compiler and build jobs share the same output, including warnings on success.
 	struct FShaderCompilerOutput
@@ -130,6 +128,7 @@ namespace Durin
 		std::vector<std::string> EntryPoints;
 		std::vector<EShaderFrequency> Frequencies;
 		std::vector<FShaderMacroDefinition> Macros;
+		std::map<std::string, FShaderStaticUniformMember> StaticUniforms;
 		std::vector<std::string> AllowedImportVirtualPrefixes;
 		std::shared_ptr<const FShaderSourceArtifacts> SourceArtifacts;
 		bool bForceRecompile = false;

@@ -421,8 +421,8 @@ namespace Durin
 
 			const VkShaderModuleCreateInfo ShaderInfo{
 				.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
-				.codeSize = CompiledShader.Code.size(),
-				.pCode = reinterpret_cast<const uint32*>(CompiledShader.Code.data())
+				.codeSize = CompiledShader.GetCode().size(),
+				.pCode = reinterpret_cast<const uint32*>(CompiledShader.GetCode().data())
 			};
 			VkShaderModule ShaderModule = VK_NULL_HANDLE;
 			ASSERT_EQ(vkCreateShaderModule(Device, &ShaderInfo, nullptr, &ShaderModule), VK_SUCCESS);
@@ -430,7 +430,7 @@ namespace Durin
 				.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
 				.stage = VK_SHADER_STAGE_COMPUTE_BIT,
 				.module = ShaderModule,
-				.pName = CompiledShader.BinaryEntryPoint.c_str()
+				.pName = CompiledShader->BinaryEntryPoint.c_str()
 			};
 			const VkComputePipelineCreateInfo PipelineInfo{
 				.sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO,
@@ -920,8 +920,8 @@ namespace Durin
 		VulkanRHI::RunVulkanTestFrame([&] {
 			auto& Commands = FRHICommandListImmediate::Get();
 			const auto& Source = Compiled.CompiledShaders[0];
-			auto ShaderDesc = MakeShaderCreateDesc(Source);
-			FShaderRHIRef Shader = GDynamicRHI->RHICreateShader(ShaderDesc);
+
+			FShaderRHIRef Shader = GDynamicRHI->RHICreateShader(Source);
 			ASSERT_TRUE(Shader);
 			FComputePipelineStateInitializer Initializer;
 			Initializer.ComputeShader = Shader;
@@ -976,7 +976,7 @@ namespace Durin
 			for (uint32 Index = 0; Index < Shaders.size(); ++Index)
 			{
 				const auto& Source = Compiled.CompiledShaders[Index];
-				Shaders[Index] = GDynamicRHI->RHICreateShader(MakeShaderCreateDesc(Source));
+				Shaders[Index] = GDynamicRHI->RHICreateShader(Source);
 				ASSERT_TRUE(Shaders[Index]);
 			}
 			const auto Output = GDynamicRHI->RHICreateTexture(Commands,
@@ -1158,7 +1158,7 @@ namespace Durin
 		)", Options);
 		ASSERT_TRUE(Compiled) << FormatShaderCompilerErrors(Compiled.Errors);
 		const auto Slot = [&](size_t Index, std::string_view Name) {
-			const auto& Bindings = Compiled.CompiledShaders[Index].Reflection.ResourceBindings;
+			const auto& Bindings = Compiled.CompiledShaders[Index]->Reflection.ResourceBindings;
 			const auto It = std::ranges::find(Bindings, Name, &FShaderResourceBinding::Name);
 			require(It != Bindings.end() && It->SetIndex == 0);
 			return It->BindingIndex;
@@ -1171,8 +1171,8 @@ namespace Durin
 			for (uint32 I = 0; I < 2; ++I)
 			{
 				const auto& Source = Compiled.CompiledShaders[I];
-				auto Desc = MakeShaderCreateDesc(Source);
-				Shaders[I] = GDynamicRHI->RHICreateShader(Desc);
+
+				Shaders[I] = GDynamicRHI->RHICreateShader(Source);
 				FComputePipelineStateInitializer Init;
 				Init.ComputeShader = Shaders[I];
 				Pipelines[I] = GDynamicRHI->RHICreateComputePipelineState("Rename", Init);
@@ -1320,8 +1320,8 @@ namespace Durin
 			const auto& VS = Compiled.CompiledShaders[0];
 			const auto& PS = Compiled.CompiledShaders[1];
 			auto MakeShader = [](const auto& Source) {
-				auto Desc = MakeShaderCreateDesc(Source);
-				return GDynamicRHI->RHICreateShader(Desc);
+
+				return GDynamicRHI->RHICreateShader(Source);
 			};
 			auto Vertex = MakeShader(VS);
 			auto Fragment = MakeShader(PS);
@@ -1337,7 +1337,7 @@ namespace Durin
 				EBufferUsageFlags::Dynamic | EBufferUsageFlags::CPUWriteDiscard | EBufferUsageFlags::FormattedBuffer | EBufferUsageFlags::SourceCopy));
 			auto View = Cmd.CreateShaderResourceView(Buffer, FRHIViewDesc::CreateBufferSRV()
 				.SetType(FRHIViewDesc::EBufferType::Typed).SetFormat(EPixelFormat::RGBA8_UNORM));
-			const auto& Slot = PS.Reflection.ResourceBindings.at(0);
+			const auto& Slot = PS->Reflection.ResourceBindings.at(0);
 			std::array<FTextureRHIRef, 2> Targets;
 			for (uint32 I = 0; I < Targets.size(); ++I)
 			{
@@ -1717,16 +1717,16 @@ namespace Durin
 			Testing::FScopedRHIEnvironment Environment(ERHIBackend::Vulkan, ResolveRHIExecutionMode(Mode));
 			::Durin::Testing::RunOnRHIRenderingThreadForTests([&] {
 				FRHICommandListImmediate& Commands = FRHICommandListImmediate::Get();
-				FRHIShaderCreateDesc ShaderDesc = MakeShaderCreateDesc(CompiledShader);
-				FShaderRHIRef Shader = GDynamicRHI->RHICreateShader(ShaderDesc);
+
+				FShaderRHIRef Shader = GDynamicRHI->RHICreateShader(CompiledShader);
 				const FShaderCode& SecondCompiledShader = Compiled.CompiledShaders[1];
-				FRHIShaderCreateDesc SecondShaderDesc = MakeShaderCreateDesc(SecondCompiledShader);
+
 				FShaderRHIRef SecondShader =
-					GDynamicRHI->RHICreateShader(SecondShaderDesc);
+					GDynamicRHI->RHICreateShader(SecondCompiledShader);
 				auto MakeInteropShader = [&](uint32 Index) {
 					const FShaderCode& Source = InteropCompiled.CompiledShaders[Index];
-					FRHIShaderCreateDesc Desc = MakeShaderCreateDesc(Source);
-					return GDynamicRHI->RHICreateShader(Desc);
+
+					return GDynamicRHI->RHICreateShader(Source);
 				};
 				FShaderRHIRef InteropVertex = MakeInteropShader(0);
 				FShaderRHIRef InteropFragment = MakeInteropShader(1);
@@ -1962,8 +1962,8 @@ namespace Durin
 
 		VulkanRHI::RunVulkanTestFrame([&] {
 			FRHICommandListImmediate& Commands = FRHICommandListImmediate::Get();
-			FRHIShaderCreateDesc ShaderDesc = MakeShaderCreateDesc(CompiledShader);
-			FShaderRHIRef Shader = GDynamicRHI->RHICreateShader(ShaderDesc);
+
+			FShaderRHIRef Shader = GDynamicRHI->RHICreateShader(CompiledShader);
 			FComputePipelineStateInitializer Initializer;
 			Initializer.ComputeShader = Shader;
 			FComputePipelineStateRHIRef Pipeline =
@@ -2068,8 +2068,8 @@ namespace Durin
 
 		VulkanRHI::RunVulkanTestFrame([&] {
 			FRHICommandListImmediate& Commands = FRHICommandListImmediate::Get();
-			FRHIShaderCreateDesc ShaderDesc = MakeShaderCreateDesc(CompiledShader);
-			FShaderRHIRef Shader = GDynamicRHI->RHICreateShader(ShaderDesc);
+
+			FShaderRHIRef Shader = GDynamicRHI->RHICreateShader(CompiledShader);
 			FComputePipelineStateInitializer Initializer;
 			Initializer.ComputeShader = Shader;
 			FComputePipelineStateRHIRef Pipeline =
@@ -2232,8 +2232,8 @@ namespace Durin
 			FRHICommandListImmediate& Commands = FRHICommandListImmediate::Get();
 			auto MakeShader = [&](uint32 Index) {
 				const FShaderCode& Shader = Compiled.CompiledShaders[Index];
-				FRHIShaderCreateDesc Desc = MakeShaderCreateDesc(Shader);
-				return GDynamicRHI->RHICreateShader(Desc);
+
+				return GDynamicRHI->RHICreateShader(Shader);
 			};
 			FShaderRHIRef Vertex = MakeShader(0);
 			FShaderRHIRef StorageFragment = MakeShader(1);
