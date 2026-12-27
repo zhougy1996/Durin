@@ -341,6 +341,7 @@ namespace Durin::Mona
 			auto& Root = Surface->Root;
 			Root.SetPopupWorkArea(Surface->PopupWorkArea());
 			const auto Now = FTime::Seconds();
+			if (Review::ForceRebuild) Root.RequestFullRebuild();
 			auto Paint = Root.Update();
 			auto PreparePopup = [&] {
 				if (!Surfaces.contains(Window.get())) return true;

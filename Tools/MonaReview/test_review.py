@@ -2,6 +2,7 @@ import unittest
 
 from compare_details import compare_details
 from compare_game import compare
+from compare_invalidation import ORDER, compare_invalidation
 from compare_outliner import compare_outliner
 from review import summarize
 
@@ -16,6 +17,28 @@ def capture():
 
 
 class ReviewTests(unittest.TestCase):
+    def test_invalidation_pairs_use_run_percentiles_and_reject_workload_drift(self):
+        runs = []
+        for mode, cost in zip(ORDER, (6, 3, 1, 8, 4, 2)):
+            rows = list(capture())
+            for row in rows[::2]:
+                row.update(panel=1, details_ms=0.5)
+            for row in rows[1::2]:
+                row.update(kind="native", reused=int(mode == "incremental"), paint_items=7,
+                           batches=3, glyph_bytes=0, artwork_bytes=0,
+                           batch_ms=cost * (2 if int(row["frame"]) >= 740 else 1))
+            runs.append(rows + [dict(row, frame=str(int(row["frame"]) + 780)) for row in rows[:20]])
+        report = compare_invalidation(runs)
+        self.assertEqual(report["full"]["batch_ms"], (6, 12))
+        self.assertEqual(report["incremental"]["batch_ms"], (2, 4))
+        with self.assertRaisesRegex(ValueError, "reuse"):
+            compare_invalidation(runs[::-1])
+        for field in ("width", "draws", "rhi_ms"):
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                changed = runs[0].copy()
+                changed[1] = dict(changed[1], **{field: 1})
+                compare_invalidation([changed, *runs[1:]])
+
     def test_idle_requires_presented_commands_and_complete_splits(self):
         rows = list(capture())
         for r in rows[1::2]:

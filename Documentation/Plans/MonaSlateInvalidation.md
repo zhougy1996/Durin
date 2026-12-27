@@ -4,14 +4,12 @@ Summary: Align Mona's invalidation, drawing and batching responsibilities and ty
 
 Last reviewed: 2026-12-27
 
-Status: Active
-Completed:
+Status: Completed
+Completed: 2026-12-27
 
 ## Current Status
 
-Stages 0 through 5 are complete. Stage 6 is next. Whole-list and per-widget reuse are enabled. See [Stage 2 evidence](#stage-2-evidence) for the timing limits. The [submission contract](../Runtime/Application/MonaWidgets.md#native-surfaces) keeps frame resources outside compiled batches. This is the [shared rendering prerequisite](../Roadmaps/MonaRetainedEditorUI.md#milestones) for [M4 panel migration](MonaSharedToolsAndAssetEditors.md#stage-1-move-console-and-activity-history). M4 inventory and legacy captures can continue. Preserve the Windows default, ImGui rollback, feature freeze and existing M2 and M3 qualification decisions.
-
-Since Stage 2, `50d25a356` added stable-size FPS repaint and upload reuse, `858398bec` narrowed changed instance uploads, and `b2b9e8256` reused widget geometry across publications. Stage 3 retained these paths. The Stage 2 full-window FPS observation describes that baseline only. Stage 4 verified local paint and batch parity. Stage 5 isolated volatile paint. Stage 6 still requires the differential matrix and new paired measurements.
+Stages 0 through 6 passed. [Stage 6 evidence](#stage-6-evidence) covers differential rendering, input, presentation, cache residency and three alternating pairs per idle case. [M4 panel migration](MonaSharedToolsAndAssetEditors.md#stage-1-move-console-and-activity-history) has cleared the [rendering prerequisite](../Roadmaps/MonaRetainedEditorUI.md#milestones). Keep its workflow checks, the Windows default, ImGui rollback, feature freeze and M2 and M3 qualification decisions. The [runtime contract](../Runtime/Application/MonaWidgets.md#native-surfaces) documents both diagnostic switches.
 
 ## Goal
 
@@ -160,8 +158,38 @@ Diagnostics under `Build/MonaInvalidation/d8a085374/<case>/review.csv`. Same exe
 
 ### Stage 6: Verify parity and release the M4 dependency
 
-- [ ] Run the differential matrix and repeat qualified measurements. Record the tested revision, settings, raw paths, timing distributions, invalidation counts, retained bytes, fallback reasons and any unresolved costs. Compare both paths under warm, cold and repeated lifetime conditions.
-- [ ] Check all renamed symbols across the workspace. Update [Mona runtime contracts](../Runtime/Application/MonaWidgets.md), the roadmap and M4 handoff. Keep the full rebuild available for diagnosis and rollback. Exit after correctness, memory and agreed performance checks pass or the owner explicitly records a scoped deferral.
+- [x] Run the differential matrix and repeat qualified measurements. Record the tested revision, settings, raw paths, timing distributions, invalidation counts, retained bytes, fallback reasons and any unresolved costs. Compare both paths under warm, cold and repeated lifetime conditions.
+- [x] Check all renamed symbols across the workspace. Update [Mona runtime contracts](../Runtime/Application/MonaWidgets.md), the roadmap and M4 handoff. Keep the full rebuild available for diagnosis and rollback. Exit after correctness, memory and agreed performance checks pass or the owner explicitly records a scoped deferral.
+
+### Stage 6 evidence
+
+Win64 Debug, `7c80c471d` plus this stage, process-local MSVC `/bigobj`, RTX 3090. Both host binaries, both plugin inventories and SandboxGameReceipt passed. Fresh Debug Cook published 11 packages after the prior manifest was rejected. All 11 Stage 3 targets passed (885 cases, seven opt-in diagnostics skipped). See `Build/mona-stage6-{tests,editor,game,cook}.log`. No migrated names remain in Engine or Sandbox code, including plugins and tests.
+
+- [Details Vulkan readback](../../Engine/Tests/Native/EngineTests/Private/EditorGridVulkanTests.cpp) froze time and compared expansion, a warm hit and a one-widget color change to full layout and stateless compilation at 100%, 125%, 150% and 200%. Pixels, batches, clips, resource slots and picking matched. The independent viewport fixture checked separate producers. Camera preview generation changes, focus, capture, detach, reopen and in-flight retirement passed in native tests. Root fixtures counted one fallback for changed leaf size and five across structural, visibility and scale mutations. A forced traversal is separate from these fallbacks.
+- Local raw data under `Build/MonaInvalidation/7c80c471d/<case>/`. Keep `review.csv`, host logs and captured settings together. Physical displays were 3840 × 2160 at 200% and 2560 × 1440 at 150%. Use [full host rebuild](../Runtime/Application/MonaWidgets.md#native-surfaces) versus both switches unset. Both paths retain the same upload policy.
+- Timings used Sandbox GrayboxStage15 at 3200 × 1900, scene 2425 × 1548, 200%, VSync off, uncapped, Outliner at top. After video decode and competing builds stopped, run `{actor,component,empty}QTime{Full1,Inc1,Inc2,Full2,Full3,Inc3}` in that order per selection. Preflight checked for competing builds and sampled GPU load. Compare matching workspace, docking, selection images and CPU logs. Exclude earlier probes and unfocused `empty*Time` pilots. [MonaReview](../../Tools/MonaReview/compare_invalidation.py) checks 180 foreground warm-up and 600 contiguous measured frames ending ten before exit. Milliseconds are medians of three run medians / p95s. Details refresh is inside panel. Assembly is inside prepare. Keep recording and live frame intervals separate.
+
+| Case | Details | Panel | Assembly | Prepare | Record | Interval | Draws |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Actor full | 0.098 / 0.142 | 0.369 / 0.544 | 0.288 / 0.384 | 1.453 / 1.814 | 0.136 / 0.210 | 5.514 / 6.808 | 26 |
+| Actor incremental | 0.091 / 0.124 | 0.349 / 0.508 | 0.032 / 0.048 | 0.045 / 0.071 | 0.114 / 0.184 | 5.247 / 6.123 | 26 |
+| Component full | 0.090 / 0.127 | 0.364 / 0.528 | 0.299 / 0.398 | 1.429 / 1.720 | 0.151 / 0.221 | 5.507 / 6.778 | 25 |
+| Component incremental | 0.086 / 0.126 | 0.342 / 0.523 | 0.033 / 0.052 | 0.046 / 0.080 | 0.129 / 0.195 | 5.252 / 6.339 | 25 |
+| Empty full | 0.008 / 0.012 | 0.224 / 0.340 | 0.213 / 0.286 | 2.036 / 2.869 | 0.104 / 0.156 | 5.195 / 6.696 | 12 |
+| Empty incremental | 0.008 / 0.012 | 0.241 / 0.362 | 0.027 / 0.043 | 0.039 / 0.067 | 0.078 / 0.121 | 4.695 / 5.745 | 12 |
+
+The Details assembly budget of 0.15 / 0.23 ms passed even including live FPS changes. Selection regions matched across all six captures per case. CPU load varied, including isolated half-second samples up to 37% in the final intervals. No competing build or video playback was observed during those intervals. These are host CPU measurements. Empty panel median rose by 0.018 ms. Panel refresh, GPU execution and overall FPS have no separate savings claim.
+
+Separate pass captures used `{actor,component}FullProbe` and `{actor,component}IncProbe2`. Both started with 194 widgets painted, 535 compiled instances and 441,700 bytes uploaded. The final 600 main-window frames gave the following totals. Compiled storage shows warm / peak bytes including transitions. GPU payload subtracts the CPU texture copy from resident bytes.
+
+| Selection | Full painted / compiled | Incremental full / partial | Visited / painted / compiled | Compiled storage | GPU bytes on both paths | Recorded draws per frame |
+| --- | --- | --- | --- | --- | --- | --- |
+| Graybox_Floor | 196200 / 474000 | 0 / 5 | 1635 / 5 / 30 | 68792 / 70172 | 461096 | 26 |
+| StaticMeshComponent | 195000 / 492000 | 0 / 6 | 1950 / 6 / 36 | 69912 / 91812 | 876592 | 25 |
+
+- All 595 and 594 clean frames compiled zero instances. Both paths had zero median upload bytes and no skipped draws. Peak compiled storage stayed below 96 KiB per Details surface. FPS changes still visit the ordered proxies. Editing a leaf can still require layout if desired size changes.
+- Other pass pairs used `{empty,compact,max,float}Full` and `Inc` suffixes, `browserFixedFull/Inc`, `gameFullFresh/gameIncFresh` and the `imgRollback` control. Empty, compact 640 × 360 logical and maximized Level recorded 12, 6 and 12 draws respectively. Three floating-workspace surfaces recorded 3, 3 and 6. Game HUD at 1280 × 720 recorded one draw with zero warm incremental compilations. ImGui used the immediate route. All accepted surfaces advanced presentation serials continuously and reported no live surface buffers after shutdown across repeated launches.
+- Content Browser at 1254 × 930 resolved Game/Materials/Metal thumbnails and scrolled to the last row on both paths, ending at 49 draws. Exclude `browserFull/Inc` from steady comparisons. Each resize discarded two old-size frames before the next successful serial, consistent with the Stage 0 host lifecycle. The fixed-size reruns had no gaps across 1,051 main-window frames each. Desktop images establish workload identity. Frozen readbacks establish pixel parity.
 
 ## Validation and evidence
 

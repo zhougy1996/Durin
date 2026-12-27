@@ -189,6 +189,7 @@ namespace Durin
 		auto* Component = Pawn ? Pawn->GetRootComponent() : nullptr;
 		Layer->UpdatePosition(Component ? std::optional(Component->GetWorldLocation()) : std::nullopt);
 		if (bMenu && !Root.GetFocus() && Native->IsFocused()) Root.Navigate(EMonaNavigation::Next);
+		if (Mona::Review::ForceRebuild) Root.RequestFullRebuild();
 		return Root.Update();
 	}
 

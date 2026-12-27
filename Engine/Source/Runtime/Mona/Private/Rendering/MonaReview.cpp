@@ -22,6 +22,11 @@ namespace Durin::Mona::Review
 		constexpr size_t Limit = 65536;
 	}
 
+#if DURIN_BUILD_SHIPPING
+	const bool ForceRebuild = false;
+#else
+	const bool ForceRebuild = std::getenv("DURIN_MONA_FORCE_REBUILD") != nullptr;
+#endif
 	const bool CaptureFrames = !Path.empty();
 	const bool CaptureSurfaces = CaptureFrames && !std::getenv("DURIN_MONA_FRAMES_ONLY");
 

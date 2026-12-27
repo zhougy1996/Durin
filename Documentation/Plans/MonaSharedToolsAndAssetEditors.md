@@ -11,7 +11,7 @@ Completed:
 
 [M4](../Roadmaps/MonaRetainedEditorUI.md#milestones) is active. Stage 0 is next. M3 adopted the [Content Browser](../Editor/Architecture/Assets/ContentBrowser.md#panel-and-presenter-lifetime) in the Windows Mona workspace. The roadmap tracks [deferred M3 qualification](../Roadmaps/MonaRetainedEditorUI.md#deferred-m3-qualification) separately. Keep both browser routes usable. The M2 and M3 deferrals do not change M4 acceptance.
 
-Implementation has advanced ahead of acceptance. Reuse the toolkit host, Texture and Static Mesh work from `e91cd6683` and `2befac523`. The [UX handoff](MonaEditorUXPolish.md#m4-handoff) records partial evidence for Stages 0–4. Complete the entry matrix, Console trace, close paths and legacy budgets now. Keep Console and Activity body migration behind invalidation Stage 6. The footer alone does not establish adoption.
+Implementation has advanced ahead of acceptance. Reuse the toolkit host, Texture and Static Mesh work from `e91cd6683` and `2befac523`. The [UX handoff](MonaEditorUXPolish.md#m4-handoff) records partial evidence for Stages 0–4. Complete the entry matrix, Console trace, close paths and legacy budgets now. The [Stage 6 comparison](MonaSlateInvalidation.md#stage-6-evidence) cleared the rendering prerequisite for Console and Activity. The footer alone does not establish adoption.
 
 ## Goal
 
@@ -40,7 +40,7 @@ Exit when every known entry has an owner and disposition, the two end-to-end tra
 
 ### Stage 1: Move Console and Activity History
 
-Begin panel migration after the [Slate invalidation handoff](MonaSlateInvalidation.md#stage-6-verify-parity-and-release-the-m4-dependency). Stage 0 inventory and legacy baselines remain independent.
+The [Slate invalidation handoff](MonaSlateInvalidation.md#stage-6-evidence) passed on 2026-12-27. Use the Stage 0 workflow and legacy baselines to assess adoption. Keep [full rebuild](../Runtime/Application/MonaWidgets.md#native-surfaces) available for differential checks.
 
 - [ ] Start with [ConsolePanel](../../Engine/Source/Editor/MainFrame/Private/Panels/ConsolePanel.cpp). Share command history, filtering and visible record selection around [ConsoleRecordModel](../../Engine/Source/Editor/MainFrame/Private/Panels/ConsoleRecordModel.h) and the [tool adapter](../Editor/Architecture/Tools/ConsoleTools.md). Preserve eviction gaps, completion, help, ambiguity, structured arguments, receipt polling and PIE policy. Drain once even when hidden.
 - [ ] Route Console drawer and window through one session. Exercise switching to Content Drawer, keyboard capture, dismissal, follow versus manual scroll and reopening at the same record. Check bounded rows during a burst beyond the existing record limit.

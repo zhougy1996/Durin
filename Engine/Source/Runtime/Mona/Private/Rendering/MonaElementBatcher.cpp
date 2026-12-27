@@ -341,7 +341,7 @@ namespace Durin::Mona
 		if (!Paint) return {};
 #if !DURIN_BUILD_SHIPPING
 		static const bool ForceRebatch = std::getenv("DURIN_MONA_FORCE_REBATCH") != nullptr;
-		if (ForceRebatch) return AddElements(*Paint, Logical, Pixels, &Atlas);
+		if (Review::ForceRebuild || ForceRebatch) return AddElements(*Paint, Logical, Pixels, &Atlas);
 #endif
 		const double Start = Review::Now();
 		// Style, DPI, clipping, glyph placement and page replacement publish a new list.

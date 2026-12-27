@@ -75,6 +75,8 @@ namespace Durin::Mona::Review
 
 	MONA_API extern const bool CaptureFrames;
 	MONA_API extern const bool CaptureSurfaces;
+	// Apply once before host paint, even when popup preparation queries the root again.
+	MONA_API extern const bool ForceRebuild;
 	MONA_API extern const bool CapturePasses;
 	// Game thread only. Accumulate panel updates until the frame sample is submitted.
 	MONA_API auto AddPanelTime(double Milliseconds, double DetailsMilliseconds) -> void;
