@@ -1,4 +1,5 @@
 #include "../../../../Source/Runtime/Engine/Private/Materials/MaterialIRBuilder.h"
+#include "SceneQualificationFrame.h"
 #include "UnitOrthoCameraTestSupport.h"
 #include "VolumeTrackTestSupport.h"
 #include "BufferVisualizationData.h"
@@ -4305,7 +4306,7 @@ TEST_F(FMaterialRenderingVulkanTests, ProjectVisualizationSurvivesQueuedPackageR
 		FSceneViewFamily QueuedFamily(&*Fixture.Scene, std::move(View));
 		QueuedFamily.GetViews().front().MaterialQualityOverride = EMaterialQualityLevel::High;
 		QueuedFamily.bCaptureGraph = true;
-		std::optional<Tests::Water::FGeometryQualificationFrame> Frame;
+		std::optional<Tests::FSceneQualificationFrame> Frame;
 		bool Rendered = false;
 		FViewFamilyOutput Output;
 		Output.AcquireOutput = [&](FRHICommandListImmediate& Commands) {

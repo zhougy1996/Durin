@@ -1,5 +1,6 @@
 #pragma once
 
+#include "SceneQualificationFrame.h"
 #include "InspectionMaterialTestSupport.h"
 
 namespace Durin::Tests::Inspection
@@ -77,7 +78,7 @@ namespace Durin::Tests::Inspection
 				std::array<FStats, Samples> Stats{};
 				for (int Frame = -Warm; Frame < Samples; ++Frame)
 				{
-					Water::FGeometryQualificationFrame Scope(Commands);
+					FSceneQualificationFrame Scope(Commands);
 					auto Current = Family;
 					if (!Buffers && Count == 6) AttachInspection(Current, Commands, Fixture, nullptr);
 					Current.bCaptureGraph = true;

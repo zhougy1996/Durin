@@ -1,5 +1,6 @@
 #pragma once
 
+#include "SceneQualificationFrame.h"
 #include "InspectionMaterials.h"
 #include "Image/ImageDecoder.h"
 #include "BufferVisualizationData.h"
@@ -213,7 +214,7 @@ namespace Durin::Tests::Inspection
 			[&](auto& Cmd, auto* Target) { Water::ReadWaterPixels(Cmd, Target, Baseline); }), ERenderViewResult::Success);
 		FInputs Data;
 		EnqueueRenderCommand("InspectMaterials", [&](FRHICommandListImmediate& Commands) {
-			Water::FGeometryQualificationFrame Frame(Commands);
+			FSceneQualificationFrame Frame(Commands);
 			auto Target = GDynamicRHI->RHICreateTexture(Commands, Desc);
 			FSceneViewFamily Family(&*Fixture.Scene, View, {});
 			Family.bCaptureGraph = true;
@@ -306,7 +307,7 @@ namespace Durin::Tests::Inspection
 				Submitted.Settings.BufferCapture.reset();
 				ASSERT_TRUE(PrepareQualificationView(Renderer, Commands, Family, Target));
 				Submitted.Settings.BufferCapture = Pipe;
-				Water::FGeometryQualificationFrame Frame(Commands);
+				FSceneQualificationFrame Frame(Commands);
 				if (!Name)
 				{
 					ASSERT_TRUE(Proxy->EvaluateUniformExpressions_RenderThread());

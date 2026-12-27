@@ -1,5 +1,6 @@
 #pragma once
 
+#include "SceneQualificationFrame.h"
 #include "Actors/PostProcessVolume.h"
 #include "SceneViewStateReference.h"
 #include "Engine/World.h"
@@ -60,7 +61,7 @@ namespace Durin::Tests
 			SCOPED_TRACE(X);
 			Prepare(Main, X);
 			EnqueueRenderCommand("VolumeTrack", [&](FRHICommandListImmediate& Commands) {
-				Water::FGeometryQualificationFrame Frame(Commands);
+				FSceneQualificationFrame Frame(Commands);
 				Draw(Commands, Main, PassCount);
 			});
 			FlushRenderingCommands();
@@ -91,7 +92,7 @@ namespace Durin::Tests
 		Prepare(Main, 0.);
 		Prepare(Second, 51.);
 		EnqueueRenderCommand("TwoVolumeCameras", [&](FRHICommandListImmediate& Commands) {
-			Water::FGeometryQualificationFrame Frame(Commands);
+			FSceneQualificationFrame Frame(Commands);
 			Draw(Commands, Main, 1);
 			Draw(Commands, Second, 1);
 		});
