@@ -527,7 +527,8 @@ namespace Durin
 		{
 			auto* Moved = Members.back();
 			Members[Position] = Moved;
-			Indexed(Moved).Data.*Index = Position;
+			auto& MovedData = Indexed(Moved).Data;
+			MovedData.*Index = Position;
 		}
 		Bucket.Pop();
 	}
