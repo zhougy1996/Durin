@@ -9,12 +9,32 @@ namespace Durin
 	class DObject;
 	class DStructBase;
 	class DStruct;
-	class FProperty;
 	class FReferenceCollector;
+	class FObjectProperty;
 
 	namespace Private
 	{
 		class FGCReferenceSchema;
+
+		// One dispatch block borrows value storage only until the game thread joins it.
+		class FDeferredReferenceClears
+		{
+		public:
+			auto Add(const FObjectProperty* Property, void* Container, uint32 ArrayIndex) -> void
+			{
+				Slots.push_back({Property, Container, ArrayIndex});
+			}
+			auto Apply() -> void;
+
+		private:
+			struct FSlot
+			{
+				const FObjectProperty* Property;
+				void* Container;
+				uint32 ArrayIndex;
+			};
+			std::vector<FSlot> Slots;
+		};
 
 		// Reflection construction is the only writer. GC only observes the immutable
 		// schema after the owning reflected type has finished attaching properties.
@@ -23,16 +43,15 @@ namespace Durin
 		public:
 			static auto CompileParameters(const DStructBase& Type) -> std::shared_ptr<const FGCReferenceSchema>;
 			static auto Visit(const FGCReferenceSchema& Schema, void* Instance, FReferenceCollector& Collector) -> void;
-			static auto GetParallelSchema(const DObject& Object) -> const FGCReferenceSchema*;
+			static auto TryVisitInParallel(DObject& Object, FReferenceCollector& Collector,
+				FDeferredReferenceClears& Clears) -> bool;
 			static auto CompileMembers(const DStructBase& Type) -> std::shared_ptr<const FGCReferenceSchema>;
-			static auto Visit(const DStructBase* Type, void* Instance, FReferenceCollector& Collector) -> void;
+			static auto Visit(DObject& Object, FReferenceCollector& Collector) -> void;
 			static auto Visit(const DStruct* Type, void* Instance, FReferenceCollector& Collector) -> void;
-			// Report each top-level member after visiting all of its elements and descendants.
-			static auto VisitMembers(DObject& Object, FReferenceCollector& Collector,
-				const std::function<void(FProperty*)>& OnMemberVisited) -> void;
+
+			static auto GetMemberSchema(const DStructBase* Type) -> const FGCReferenceSchema*;
 
 		private:
-			static auto GetMemberSchema(const DStructBase* Type) -> const FGCReferenceSchema*;
 			struct FPropertyCompiler;
 		};
 	}

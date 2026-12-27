@@ -8,6 +8,7 @@
 #include "DObject/DObjectArray.h"
 #include "DObject/Class.h"
 #include "DObject/ObjectLifecycle.h"
+#include "GCReferenceSchema.h"
 #include "ObjectDestruction.h"
 #include "DObject/Package.h"
 #include "DObject/PropertyChange.h"
@@ -568,7 +569,7 @@ namespace Durin
 
 	auto DObject::AddReferencedObjects(FReferenceCollector& Collector) -> void
 	{
-		ForEachObjectReference(this, Collector);
+		Private::FGCReferenceSchemaRegistry::Visit(*this, Collector);
 	}
 
 	auto DObject::BeginDestroy() -> void

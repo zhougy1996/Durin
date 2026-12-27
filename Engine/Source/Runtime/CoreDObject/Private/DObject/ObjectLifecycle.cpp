@@ -3,7 +3,6 @@
 #include "DObject/Class.h"
 #include "DObject/DObjectArray.h"
 #include "DObject/DObjectGlobals.h"
-#include "DObject/DurinPropertyTypes.h"
 #include "DObject/Function.h"
 #include "DObject/Internal/GarbageCollection.h"
 #include "DObject/Object.h"
@@ -143,74 +142,80 @@ namespace Durin
 			GDObjectArray.DetachForPurge(Object);
 		}
 
-		class FMarkReferenceCollector;
-		FMarkReferenceCollector* ActiveMarker = nullptr;
+		class FReachabilityAnalysis;
+		FReachabilityAnalysis* ActiveMarker = nullptr;
 
-		struct FMarkQueue : FReferenceCollector
+		struct FMarkCollector : FReferenceCollector
 		{
 			std::vector<DObject*> Pending;
+			std::vector<DObject*> ChangedOwners;
+			bool bAllowElimination = true;
+			bool bEliminated = false;
 
-			auto Enqueue(DObject* Object, bool bIncludeGarbage = false) -> void
+			auto Mark(DObject* Object) -> void
 			{
-				if (Object && (bIncludeGarbage || !Object->IsGarbage()) && GDObjectArray.TryMarkReachable(Object))
-					Pending.push_back(Object);
+				if (Object && GDObjectArray.TryMarkReachable(Object)) Pending.push_back(Object);
+			}
+
+			auto MarkLive(DObject* Object) -> void
+			{
+				if (Object && !Object->IsGarbage()) Mark(Object);
+			}
+
+			auto AllowEliminatingReferences(bool bAllow) -> void final { bAllowElimination = bAllow; }
+			auto AddReferencedObject(DObject*& Object) -> void final
+			{
+				if (Object && bAllowElimination && Object->IsGarbage())
+				{
+					Object = nullptr;
+					bEliminated = true;
+				}
+				else Mark(Object);
+			}
+
+			auto FinishTrace(DObject* Object, bool bFinalScan = false) -> void
+			{
+				if (bEliminated && (!bFinalScan || !std::ranges::contains(ChangedOwners, Object)))
+					ChangedOwners.push_back(Object);
 			}
 		};
 
-		struct FMarkBlock final : FMarkQueue
+		struct FMarkBlock final : FMarkCollector
 		{
 			std::vector<DObject*> Deferred;
-			bool NeedsElimination = false;
-
-			auto AddReferencedObject(DObject*& Object) -> void override
-			{
-				if (Object && Object->IsGarbage()) NeedsElimination = true;
-				else Enqueue(Object, true);
-			}
+			Private::FDeferredReferenceClears Clears;
 
 			auto Trace(DObject* Object) -> void
 			{
-				if (const auto* Schema = Private::FGCReferenceSchemaRegistry::GetParallelSchema(*Object))
+				bEliminated = false;
+				if (!Private::FGCReferenceSchemaRegistry::TryVisitInParallel(*Object, *this, Clears))
 				{
-					Enqueue(Object->GetOuter());
-					NeedsElimination = false;
-					Private::FGCReferenceSchemaRegistry::Visit(*Schema, Object, *this);
-					if (!NeedsElimination) return;
+					Deferred.push_back(Object);
+					return;
 				}
-				// Replay only read-only walks requiring writeback. Native callbacks run once.
-				Deferred.push_back(Object);
+				MarkLive(Object->GetOuter());
+				FinishTrace(Object);
 			}
 		};
 
-		class FMarkReferenceCollector : public FMarkQueue
+		class FReachabilityAnalysis final : public FMarkCollector
 		{
 		public:
 			EObjectFlags RetentionFlags = EObjectFlags::NoFlags;
 
 			auto RequestFinalReferenceScan() -> void override { bRescan = true; }
-			auto AllowEliminatingReferences(bool bAllow) -> void override { bAllowElimination = bAllow; }
-			auto AddReferencedObject(DObject*& Object) -> void override
-			{
-				if (!Object) return;
-				if (bAllowElimination && Object->IsGarbage())
-				{
-					Object = nullptr;
-					bEliminated = true;
-				}
-				else Enqueue(Object, true);
-			}
 
 			auto SeedRoots(EObjectFlags KeepFlags) -> void
 			{
 				RetentionFlags = KeepFlags | EObjectFlags::Intrinsic;
 				const auto Roots = GDObjectArray.BeginReachability(KeepFlags);
-				for (DObject* Object : Roots.Pinned) Enqueue(Object, true);
+				for (DObject* Object : Roots.Pinned) Mark(Object);
 				// Only native pins retain marked Outers.
 				for (size_t Index = 0; Index < Pending.size(); ++Index)
-					Enqueue(Pending[Index]->GetOuter(), true);
+					Mark(Pending[Index]->GetOuter());
 
 				Private::AddFunctionParameterReferences(*this);
-				for (DObject* Object : Roots.Ordinary) Enqueue(Object);
+				for (DObject* Object : Roots.Ordinary) MarkLive(Object);
 			}
 
 			auto Forget(DObject* Object) -> void
@@ -242,7 +247,7 @@ namespace Durin
 							auto& Queue = Deferred.empty() ? Pending : Deferred;
 							DObject* Object = Queue.back();
 							Queue.pop_back();
-							Enqueue(Object->GetOuter());
+							MarkLive(Object->GetOuter());
 							Visit(Object);
 							if (bRescan && Limit > 0.0) FinalOwners.push_back(Object);
 						}
@@ -259,8 +264,6 @@ namespace Durin
 					if (Limit > 0.0 && FTime::Seconds() - Start >= Limit) return false;
 				}
 			}
-
-			std::vector<DObject*> ChangedOwners;
 
 		private:
 			auto TraceParallel(bool Incremental) -> void
@@ -279,13 +282,18 @@ namespace Durin
 						Block.Trace(Pending[Begin + I]);
 				});
 				Pending.resize(Begin);
+				auto Merge = [](auto& Destination, auto& Source) {
+					Destination.append_range(Source);
+					Source.clear();
+				};
 				for (size_t I = 0; I < NumBlocks; ++I)
 				{
 					auto& Block = Blocks[I];
-					Pending.append_range(Block.Pending);
-					Deferred.append_range(Block.Deferred);
-					Block.Pending.clear();
-					Block.Deferred.clear();
+					// Consume all borrowed slots before callbacks or a slice boundary can move them.
+					Block.Clears.Apply();
+					Merge(ChangedOwners, Block.ChangedOwners);
+					Merge(Pending, Block.Pending);
+					Merge(Deferred, Block.Deferred);
 				}
 			}
 
@@ -294,21 +302,18 @@ namespace Durin
 				bEliminated = false;
 				bRescan = false;
 				Object->AddReferencedObjects(*this);
-				if (bEliminated && (!bFinalScan || !std::ranges::contains(ChangedOwners, Object)))
-					ChangedOwners.push_back(Object);
+				FinishTrace(Object, bFinalScan);
 			}
 
-			bool bAllowElimination = true;
-			bool bEliminated = false;
 			bool bRescan = false;
 			std::vector<FMarkBlock> Blocks;
 			std::vector<DObject*> Deferred;
 			std::vector<DObject*> FinalOwners;
 		};
 
-		std::optional<FMarkReferenceCollector> GMarker;
+		std::optional<FReachabilityAnalysis> GMarker;
 
-		auto CurrentMarker() -> FMarkReferenceCollector*
+		auto CurrentMarker() -> FReachabilityAnalysis*
 		{
 			if (ActiveMarker) return ActiveMarker;
 			return IsIncrementalReachabilityAnalysisPending() ? &*GMarker : nullptr;
@@ -320,12 +325,12 @@ namespace Durin
 		if (!IsIncrementalReachabilityAnalysisPending()) return;
 		// Independent worker copies are borrows. Only the game thread publishes graph edges.
 		if (GIsGameThreadIdInitialized && !IsInGameThread()) return;
-		GMarker->Enqueue(const_cast<DObject*>(this), true);
+		GMarker->Mark(const_cast<DObject*>(this));
 	}
 
 	auto Private::MarkNewKeepFlags(DObject* Object, EObjectFlags Added) -> void
 	{
-		if (EnumHasAnyFlags(Added, GMarker->RetentionFlags)) GMarker->Enqueue(Object);
+		if (EnumHasAnyFlags(Added, GMarker->RetentionFlags)) GMarker->MarkLive(Object);
 	}
 
 	auto Private::ForgetObjectForReachability(DObject* Object) -> void
@@ -396,7 +401,7 @@ namespace Durin
 		// its full Outer chain before the worklist can close.
 		if (auto* Marker = CurrentMarker())
 			for (auto* Current = const_cast<DObject*>(this); Current; Current = Current->GetOuter())
-				Marker->Enqueue(Current, true);
+				Marker->Mark(Current);
 	}
 
 	auto AddToRoot(DObject* Object) -> void
@@ -404,7 +409,7 @@ namespace Durin
 		CheckObjectThread();
 		if (!IsValid(Object) || Object->IsTemplateObject()) return;
 		Object->SetInternalFlags(EObjectInternalFlags::RootSet);
-		if (auto* Marker = CurrentMarker()) Marker->Enqueue(Object);
+		if (auto* Marker = CurrentMarker()) Marker->MarkLive(Object);
 	}
 
 	auto RemoveFromRoot(DObject* Object) -> void
@@ -582,12 +587,6 @@ namespace Durin
 	{
 		static TMulticastDelegate<void(std::span<DObject* const>)> Event;
 		return Event;
-	}
-
-	auto ForEachObjectReference(DObject* Object, FReferenceCollector& Collector) -> void
-	{
-		if (!Object || !Object->GetClass()) return;
-		Private::FGCReferenceSchemaRegistry::Visit(Object->GetClass(), Object, Collector);
 	}
 
 	auto RequestGarbageCollection(bool bForcePurge) -> void

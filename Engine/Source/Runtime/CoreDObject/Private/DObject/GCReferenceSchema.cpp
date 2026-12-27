@@ -3,6 +3,7 @@
 #include "DObject/Class.h"
 #include "DObject/DurinPropertyTypes.h"
 #include "DObject/ObjectLifecycle.h"
+#include "Templates/GuardValue.h"
 
 namespace Durin::Private
 {
@@ -17,18 +18,27 @@ namespace Durin::Private
 			uint32 KeySize = 0;
 		};
 
-		auto VisitOperation(const FGCReferenceOperation* Operation, void* Container, FReferenceCollector& Collector) -> void;
+		struct FTraversal
+		{
+			FReferenceCollector& Collector;
+			FDeferredReferenceClears* Clears = nullptr;
+
+			auto Visit(const FGCReferenceSchema& Schema, void* Instance) const -> void;
+			auto Visit(const DStruct* Type, void* Instance) const -> void;
+		};
+
+		auto VisitOperation(const FGCReferenceOperation* Operation, void* Container, FTraversal Traversal) -> void;
 
 		struct FArrayReferenceVisitContext
 		{
 			const FGCReferenceOperation* Inner;
-			FReferenceCollector& Collector;
+			FTraversal Traversal;
 		};
 
 		auto VisitArrayReference(void* RawContext, uint64, void* Element) -> bool
 		{
 			auto& Context = *static_cast<FArrayReferenceVisitContext*>(RawContext);
-			VisitOperation(Context.Inner, Element, Context.Collector);
+			VisitOperation(Context.Inner, Element, Context.Traversal);
 			return true;
 		}
 
@@ -51,7 +61,7 @@ namespace Durin::Private
 		{
 			const FGCReferenceOperation* Key;
 			const FGCReferenceOperation* Value;
-			FReferenceCollector& Collector;
+			FTraversal Traversal;
 			std::vector<FReflectedValueStorage> RemovedKeys;
 		};
 
@@ -60,8 +70,8 @@ namespace Durin::Private
 			auto& Context = *static_cast<FMapReferenceVisitContext*>(RawContext);
 			if (Context.Key)
 			{
-				FKeyCollector Keys(Context.Collector);
-				VisitOperation(Context.Key, const_cast<void*>(Key), Keys);
+				FKeyCollector Keys(Context.Traversal.Collector);
+				VisitOperation(Context.Key, const_cast<void*>(Key), {Keys});
 				if (Keys.bChanged)
 				{
 					auto* Property = Context.Key->Property;
@@ -71,7 +81,7 @@ namespace Durin::Private
 				}
 			}
 			if (Context.Value)
-				VisitOperation(Context.Value, Value, Context.Collector);
+				VisitOperation(Context.Value, Value, Context.Traversal);
 			return true;
 		}
 	}
@@ -190,7 +200,7 @@ namespace Durin::Private
 
 	namespace
 	{
-		auto VisitOperationValue(const FGCReferenceOperation* Operation, void* Container, uint32 ArrayIndex, FReferenceCollector& Collector) -> void
+		auto VisitOperationValue(const FGCReferenceOperation* Operation, void* Container, uint32 ArrayIndex, FTraversal Traversal) -> void
 		{
 			switch (Operation->Property->GetKind())
 			{
@@ -199,22 +209,27 @@ namespace Durin::Private
 				auto* ObjectProperty = static_cast<FObjectProperty*>(Operation->Property);
 				DObject* ReferencedObject = ObjectProperty->GetObjectPropertyValue(Container, ArrayIndex);
 				auto* Original = ReferencedObject;
-				Collector.AddReferencedObject(ReferencedObject);
-				if (ReferencedObject != Original)
-					ObjectProperty->SetObjectPropertyValue(Container, ReferencedObject, ArrayIndex);
+				Traversal.Collector.AddReferencedObject(ReferencedObject);
+				if (ReferencedObject == Original) break;
+				if (Traversal.Clears)
+				{
+					check(!ReferencedObject);
+					Traversal.Clears->Add(ObjectProperty, Container, ArrayIndex);
+				}
+				else ObjectProperty->SetObjectPropertyValue(Container, ReferencedObject, ArrayIndex);
 				break;
 			}
 			case DurinCodeGen::EPropertyGenFlags::Struct:
 			{
 				auto* StructProperty = static_cast<FStructProperty*>(Operation->Property);
 				void* StructValue = StructProperty->GetValuePtr(Container, ArrayIndex);
-				FGCReferenceSchemaRegistry::Visit(StructProperty->GetStruct(), StructValue, Collector);
+				Traversal.Visit(StructProperty->GetStruct(), StructValue);
 				break;
 			}
 			case DurinCodeGen::EPropertyGenFlags::Array:
 			{
 				auto* ArrayProperty = static_cast<FArrayProperty*>(Operation->Property);
-				FArrayReferenceVisitContext Context{Operation + 1, Collector};
+				FArrayReferenceVisitContext Context{Operation + 1, Traversal};
 				const EContainerOpResult Result = ArrayProperty->VisitMutableElements(
 					Container, &VisitArrayReference, &Context, ArrayIndex);
 				checkf(Result == EContainerOpResult::Success,
@@ -228,7 +243,7 @@ namespace Durin::Private
 				FMapReferenceVisitContext Context{
 					Operation->KeySize ? Operation + 1 : nullptr,
 					ValueOffset < Operation->SubtreeSize ? Operation + ValueOffset : nullptr,
-					Collector, {}};
+					Traversal, {}};
 				const EContainerOpResult Result = MapProperty->VisitMutableEntries(
 					Container, &VisitMapReference, &Context, ArrayIndex);
 				checkf(Result == EContainerOpResult::Success,
@@ -245,21 +260,43 @@ namespace Durin::Private
 			}
 		}
 
-		auto VisitOperation(const FGCReferenceOperation* Operation, void* Container, FReferenceCollector& Collector) -> void
+		auto VisitOperation(const FGCReferenceOperation* Operation, void* Container, FTraversal Traversal) -> void
 		{
 			for (uint32 ArrayIndex = 0; ArrayIndex < Operation->Property->GetArrayDim(); ++ArrayIndex)
 			{
-				VisitOperationValue(Operation, Container, ArrayIndex, Collector);
+				VisitOperationValue(Operation, Container, ArrayIndex, Traversal);
 			}
+		}
+
+		auto FTraversal::Visit(const FGCReferenceSchema& Schema, void* Instance) const -> void
+		{
+			Schema.ForEachMember([&](const auto* Operation) { VisitOperation(Operation, Instance, *this); });
+		}
+
+		auto FTraversal::Visit(const DStruct* Type, void* Instance) const -> void
+		{
+			if (!Type || !Instance) return;
+			if (const auto* Schema = FGCReferenceSchemaRegistry::GetMemberSchema(Type)) Visit(*Schema, Instance);
+			if (Type->HasReferenceCollector()) Type->GetOps().CollectReferences(Instance, Collector);
 		}
 	}
 
-	auto FGCReferenceSchemaRegistry::GetParallelSchema(const DObject& Object) -> const FGCReferenceSchema*
+	auto FDeferredReferenceClears::Apply() -> void
+	{
+		for (const FSlot& Slot : Slots)
+			Slot.Property->SetObjectPropertyValue(Slot.Container, nullptr, Slot.ArrayIndex);
+		Slots.clear();
+	}
+
+	auto FGCReferenceSchemaRegistry::TryVisitInParallel(DObject& Object, FReferenceCollector& Collector,
+		FDeferredReferenceClears& Clears) -> bool
 	{
 		const auto* Type = Object.GetClass();
-		if (!Type || !Type->UsesDefaultReferenceCollector(Object)) return nullptr;
+		if (!Type || !Type->UsesDefaultReferenceCollector(Object)) return false;
 		const auto* Schema = Type->ReferenceSchema.get();
-		return Schema && !Schema->bRequiresGameThread ? Schema : nullptr;
+		if (!Schema || Schema->bRequiresGameThread) return false;
+		FTraversal{Collector, &Clears}.Visit(*Schema, &Object);
+		return true;
 	}
 
 	auto FGCReferenceSchemaRegistry::CompileParameters(const DStructBase& Type) -> std::shared_ptr<const FGCReferenceSchema>
@@ -270,7 +307,7 @@ namespace Durin::Private
 	auto FGCReferenceSchemaRegistry::Visit(const FGCReferenceSchema& Schema, void* Instance, FReferenceCollector& Collector) -> void
 	{
 		if (!Instance) return;
-		Schema.ForEachMember([&](const auto* Operation) { VisitOperation(Operation, Instance, Collector); });
+		FTraversal{Collector}.Visit(Schema, Instance);
 	}
 
 	auto FGCReferenceSchemaRegistry::CompileMembers(const DStructBase& Type) -> std::shared_ptr<const FGCReferenceSchema>
@@ -289,33 +326,18 @@ namespace Durin::Private
 		return Type ? Type->ReferenceSchema.get() : nullptr;
 	}
 
-	auto FGCReferenceSchemaRegistry::Visit(const DStructBase* Type, void* Instance, FReferenceCollector& Collector) -> void
+	auto FGCReferenceSchemaRegistry::Visit(DObject& Object, FReferenceCollector& Collector) -> void
 	{
-		if (!Instance) return;
-		if (const auto* Schema = GetMemberSchema(Type)) Visit(*Schema, Instance, Collector);
+		const auto* Schema = GetMemberSchema(Object.GetClass());
+		if (!Schema) return;
+		Schema->ForEachMember([&](const auto* Operation) {
+			TGuardValue<const FProperty*> Scope(Collector.ReferencingProperty, Operation->Property);
+			VisitOperation(Operation, &Object, {Collector});
+		});
 	}
 
-	auto FGCReferenceSchemaRegistry::Visit(
-		const DStruct* Type,
-		void* Instance,
-		FReferenceCollector& Collector) -> void
+	auto FGCReferenceSchemaRegistry::Visit(const DStruct* Type, void* Instance, FReferenceCollector& Collector) -> void
 	{
-		Visit(static_cast<const DStructBase*>(Type), Instance, Collector);
-		if (Type && Instance && Type->HasReferenceCollector())
-		{
-			Type->GetOps().CollectReferences(Instance, Collector);
-		}
-	}
-
-	auto FGCReferenceSchemaRegistry::VisitMembers(DObject& Object, FReferenceCollector& Collector,
-		const std::function<void(FProperty*)>& OnMemberVisited) -> void
-	{
-		if (const auto* Schema = GetMemberSchema(Object.GetClass()))
-		{
-			Schema->ForEachMember([&](const auto* Operation) {
-				VisitOperation(Operation, &Object, Collector);
-				OnMemberVisited(Operation->Property);
-			});
-		}
+		FTraversal{Collector}.Visit(Type, Instance);
 	}
 }

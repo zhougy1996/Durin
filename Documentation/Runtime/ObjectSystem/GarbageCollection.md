@@ -287,7 +287,9 @@ alone before beginning destruction, without a reachability pass. Consumers
 may detach external bindings. They must not retain the span, change
 reachability or rely on the order of the objects within the batch.
 
-The base `DObject::AddReferencedObjects(...)` implementation executes the object's precompiled GC reference schema through `ForEachObjectReference(...)`. A derived type may override it, call the base implementation, and pass additional native object references to `FReferenceCollector`.
+The base `DObject::AddReferencedObjects(...)` implementation visits the object's
+linked member schema. A derived type can call the base implementation and
+report additional native references to the same `FReferenceCollector`.
 
 [Reflection linking](ReflectionSystem.md#runtime-type-data) publishes an immutable
 schema after the superclass and embedded struct layouts are complete. A class
@@ -311,12 +313,15 @@ generated container helpers. A fieldless native class can use the nearest
 linked ancestor. Visiting an unlinked type with declared fields fails instead
 of compiling or repairing metadata during collection.
 
-`FindObjectReferencers` uses the same member sequence to count strong edges
-and report each matching top-level property once, including inherited fields
-and nested containers. Package exports represent ownership. For custom
-`AddReferencedObjects` implementations, the callback supplies the total count
-and a schema walk identifies the reflected properties of matching owners.
-Native edges have no synthetic property.
+`FindObjectReferencers` counts edges and identifies their source during the
+owner's `AddReferencedObjects` call. The base traversal scopes
+`GetReferencingProperty()` to the current top-level member, including fixed
+arrays, nested containers and struct callbacks. The collector records each
+matching member once and counts every matching edge. Leaving a member restores
+the previous context. Direct native references count without a synthetic
+property. A custom callback that skips the base traversal contributes only the
+references it reports. Package export ownership remains separate from strong
+references.
 
 Owned function parameter buffers reuse a separate schema compiled at successful
 `DFunction::Link`, covering only local parameter and return fields. Its raw object
@@ -691,8 +696,10 @@ scheduler and at least 128 queued objects, the game thread participates in
 objects. Each dispatch processes up to 512 objects in a budgeted slice or
 4,096 during an unbounded drain. Smaller queues and exit purge run serially.
 
-Each block follows live Outers and reads compiled schemas. The first thread
-to set the current slot mark queues the target locally. The atomic update
+Serial marking and parallel blocks share one reference collector. It follows
+live Outers, marks ordinary references and clears garbage references unless
+the caller disabled elimination. The first thread to set the current slot
+mark queues the target locally. The atomic update
 preserves pin counts and unrelated flags. The game thread joins all blocks
 and merges their queues before checking the time budget. A large object or
 a slow block can exceed the remaining budget. No task spans frames.
@@ -707,9 +714,14 @@ Only types inheriting `DObject::AddReferencedObjects` qualify. An absent schema
 or a custom object callback defers the object to the game thread. Reflected
 object reads and container traversal must be safe on independent instances
 while the game thread freezes the graph.
-Workers leave slots unchanged and defer owners requiring elimination for
-game-thread writeback. Suspended work includes both deferred owners and
-newly discovered targets. Overwrite removes an address from both queues.
+Workers record each slot to clear by property, container and fixed-array
+index. After all workers join, the game thread clears those slots through
+their property writers before any callback or slice boundary can invalidate
+the borrowed storage. Clearing several slots reports their owner once and
+requires no second traversal. The temporary storage scales with the number
+of slots cleared in a dispatch. Only unvisited owners requiring game-thread
+traversal and newly discovered targets can remain queued across slices.
+Overwrite removes an address from both queues.
 
 #### Parallel gather and storage release
 

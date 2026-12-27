@@ -1384,7 +1384,7 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 
 		auto AddReferencedObjects(Durin::FReferenceCollector& Collector) -> void override
 		{
-			DObject::AddReferencedObjects(Collector);
+			if (bCollectMembers) DObject::AddReferencedObjects(Collector);
 			if (bRescanNative) Collector.RequestFinalReferenceScan();
 			Collector.AddReferencedObject(NativeReference);
 			if (PinDuringTrace) PinDuringTrace();
@@ -1485,6 +1485,7 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 		std::unordered_map<std::string, Durin::TWeakObjectPtr<Durin::DObject>> WeakMap;
 		FWeakNested WeakNested;
 		std::vector<FWeakNested> WeakNestedArray;
+		bool bCollectMembers = true;
 		bool bRescanNative = false;
 		std::function<void()> PinDuringTrace;
 		Durin::DObject* NativeReference = nullptr;
@@ -1776,7 +1777,13 @@ namespace
 					"Edges", Durin::EPropertyFlags::None, 1, STRUCT_OFFSET_UINT16(DGCReferenceSchemaBaseForTest, Edges),
 					&Inner, &GVectorPropertyHelper<Durin::TObjectPtr<Durin::DObject>>
 				};
-				static const Durin::DurinCodeGen::FPropertyParamsBase* const Properties[] = {&BaseReference, &RawReference, &Edges};
+				static const Durin::DurinCodeGen::FStringPropertyParams Key = {"Values_Key", Durin::EPropertyFlags::None, 1, 0};
+				static const Durin::DurinCodeGen::FStructPropertyParams Value = {
+					"Values_Value", Durin::EPropertyFlags::None, 1, 0, &GetGCReferenceLeafStructForTest};
+				static const Durin::DurinCodeGen::FMapPropertyParams Values = {
+					"Values", Durin::EPropertyFlags::None, 1, STRUCT_OFFSET_UINT16(DGCReferenceSchemaBaseForTest, Values),
+					&Key, &Value, &GMapPropertyHelper<std::string, FGCReferenceLeafForTest>};
+				static const Durin::DurinCodeGen::FPropertyParamsBase* const Properties[] = {&BaseReference, &RawReference, &Edges, &Values};
 				static const Durin::DurinCodeGen::FClassParams Params = {
 					&DGCReferenceSchemaBaseForTest::StaticClassNoRegister,
 					"DGCReferenceSchemaBaseForTest", "DGCReferenceSchemaBaseForTest", Properties, std::size(Properties)
@@ -1788,6 +1795,7 @@ namespace
 
 		Durin::TObjectPtr<Durin::DObject> BaseReference;
 		std::vector<Durin::TObjectPtr<Durin::DObject>> Edges;
+		TTestMap<std::string, FGCReferenceLeafForTest> Values;
 		Durin::DObject* RawReference = nullptr;
 	};
 
@@ -5121,6 +5129,58 @@ namespace
 		EXPECT_EQ(LateKey.ResolveObjectPtr(), nullptr);
 	}
 
+	TEST(FCoreDObjectReflectionTests, SerialAndParallelMarkClearNestedSlotsAndReportChangedOwners)
+	{
+		using namespace Durin;
+		FGCWorkers Workers;
+		ASSERT_TRUE(Workers.Started);
+		for (bool Parallel : {false, true})
+		{
+			FScopedGCOptions Options({.ReachabilityTimeLimit = 1.e-12, .bAllowParallelGC = Parallel});
+			auto* Garbage = NewObject<DObject>();
+			auto* Live = NewObject<DObject>();
+			const FObjectKey LiveKey(Live);
+			auto* Late = NewObject<DObject>();
+			const FObjectKey LateKey(Late);
+			std::vector<TStrongObjectPtr<DGCReferenceSchemaBaseForTest>> Owners;
+			for (size_t Index = 0; Index < 1024; ++Index)
+			{
+				auto& Owner = Owners.emplace_back(NewObject<DGCReferenceSchemaBaseForTest>());
+				Owner->Edges.emplace_back(Garbage);
+				Owner->Edges.emplace_back(Garbage);
+				auto& Value = Owner->Values["Nested"];
+				Value.StaticReferences[0] = Live;
+				Value.StaticReferences[1] = Garbage;
+			}
+			MarkAsGarbage(Garbage);
+			std::unordered_set<DObject*> Changed;
+			const auto Handle = OnObjectReferencesEliminated().AddLambda([&](std::span<DObject* const> Batch) {
+				CheckGameThread();
+				for (auto* Object : Batch) EXPECT_TRUE(Changed.insert(Object).second);
+			});
+			CollectGarbage(EObjectFlags::Standalone, false);
+			// Storage may move between slices. A late write must survive finalization.
+			for (auto& Owner : Owners)
+			{
+				Owner->Edges.reserve(16);
+				Owner->Edges.front() = Late;
+			}
+			FinalizeIncrementalReachabilityAnalysis();
+			OnObjectReferencesEliminated().Remove(Handle);
+			ASSERT_EQ(LiveKey.ResolveObjectPtr(), Live);
+			ASSERT_EQ(LateKey.ResolveObjectPtr(), Late);
+			for (const auto& Owner : Owners)
+			{
+				EXPECT_TRUE(Changed.contains(Owner.Get()));
+				EXPECT_EQ(Owner->Edges.front().Get(), Late);
+				EXPECT_EQ(Owner->Edges.back().Get(), nullptr);
+				const auto& Value = Owner->Values.at("Nested");
+				EXPECT_EQ(Value.StaticReferences[0].Get(), Live);
+				EXPECT_EQ(Value.StaticReferences[1].Get(), nullptr);
+			}
+		}
+	}
+
 	TEST(FCoreDObjectReflectionTests, IncrementalPurgeReleasesStorageInTheDestructorStep)
 	{
 		using namespace Durin;
@@ -5348,6 +5408,28 @@ namespace
 		EXPECT_EQ(Internal.TotalReferences, 2);
 		EXPECT_EQ(Internal.ReferencingProperties, (std::vector<const FProperty*>{
 			Custom->GetClass()->FindPropertyByName("ObjectPtrReference")}));
+	}
+
+	TEST(FCoreDObjectReflectionTests, NativeEdgesDoNotInheritSkippedOrCompletedMemberScopes)
+	{
+		using namespace Durin;
+		auto* Target = NewObject<DObject>();
+		auto* Owner = NewObject<DLifecycleReferenceOwnerForTest>();
+		Owner->NativeReference = Target;
+		Owner->ObjectPtrReference = Target;
+		Owner->bCollectMembers = false;
+		FReferencerInformationList References;
+		FindObjectReferencers(Target, {}, References);
+		ASSERT_EQ(References.ExternalReferences.size(), 1u);
+		EXPECT_EQ(References.ExternalReferences.front().TotalReferences, 1);
+		EXPECT_TRUE(References.ExternalReferences.front().ReferencingProperties.empty());
+
+		Owner->bCollectMembers = true;
+		Owner->ObjectPtrReference = nullptr;
+		FindObjectReferencers(Target, {}, References);
+		ASSERT_EQ(References.ExternalReferences.size(), 1u);
+		EXPECT_EQ(References.ExternalReferences.front().TotalReferences, 1);
+		EXPECT_TRUE(References.ExternalReferences.front().ReferencingProperties.empty());
 	}
 
 	TEST(FCoreDObjectReflectionTests, CompiledReferenceSchemaTraversesInheritanceStructsArraysAndMaps)

@@ -9,6 +9,9 @@
 
 namespace Durin
 {
+	class FProperty;
+	namespace Private { class FGCReferenceSchemaRegistry; }
+
 	// Receives mutable object-reference slots during garbage-collector traversal.
 	class FReferenceCollector
 	{
@@ -19,6 +22,14 @@ namespace Durin
 		// For native owners whose mutable storage cannot issue per-write barriers.
 		virtual auto RequestFinalReferenceScan() -> void {}
 		virtual auto AddReferencedObject(DObject*& Object) -> void = 0;
+
+	protected:
+		// The enclosing object member, including its nested values. Direct native edges have no member.
+		auto GetReferencingProperty() const -> const FProperty* { return ReferencingProperty; }
+
+	private:
+		friend class Private::FGCReferenceSchemaRegistry;
+		const FProperty* ReferencingProperty = nullptr;
 	};
 
     // Native observers release external GC edges before irreversible object teardown.
@@ -102,5 +113,4 @@ namespace Durin
 	COREDOBJECT_API auto IsIncrementalPurgePending() -> bool;
 	COREDOBJECT_API auto GetGarbageObjectCount() -> uint64;
 	COREDOBJECT_API auto GetLastGarbageCollectionStats() -> const FGarbageCollectionStats&;
-	COREDOBJECT_API auto ForEachObjectReference(DObject* Object, FReferenceCollector& Collector) -> void;
 }

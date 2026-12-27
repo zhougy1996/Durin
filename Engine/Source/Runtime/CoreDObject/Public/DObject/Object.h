@@ -287,7 +287,6 @@ namespace Durin
 		friend COREDOBJECT_API auto AddToRoot(DObject* Object) -> void;
 		friend COREDOBJECT_API auto RemoveFromRoot(DObject* Object) -> void;
 		friend COREDOBJECT_API auto MarkAsGarbage(DObject* Object) -> void;
-		friend COREDOBJECT_API auto ForEachObjectReference(DObject* Object, FReferenceCollector& Collector) -> void;
 		friend COREDOBJECT_API auto StaticConstructObject(const FStaticConstructObjectParameters& Params) -> DObject*;
 		friend class DFunction;
 		friend class DPackage;
