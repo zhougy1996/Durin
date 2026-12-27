@@ -470,7 +470,9 @@ namespace Durin
 		if (!ValidateMapExports(Metadata.Summary.PackageFlags, Metadata.TopLevelAssets).value_or(true))
 			return Error(PackageReadErrors::CorruptFile, "Invalid map exports.");
 		auto Linker = MakeLinkerEvents();
-		if (auto Result = PrepareLinker(*Linker, std::move(*Work.Tables), bCooked); !Result) return Result;
+		const FLinkerLoadOptions Admission{
+			.bCooked = bCooked, .Target = bCooked ? CookedArchiveTarget(RuntimeConfiguration) : FArchiveTarget{}};
+		if (auto Result = PrepareLinker(*Linker, std::move(*Work.Tables), Admission); !Result) return Result;
 		Work.Tables.reset();
 
 		DURIN_PROFILE_CPU_ZONE_NAMED("Asset.ProcessDependencies");
@@ -578,8 +580,7 @@ namespace Durin
 					if (auto Valid = Flight.Work->CheckGeneration(); !Valid)
 						return std::unexpected(std::move(Valid.error()));
 				FLinkerLoadOptions Options{
-					.MainDigest = Flight.Work->Digest, .bCooked = bCooked,
-					.Target = bCooked ? CookedArchiveTarget(GetAssetRuntimeConfiguration()) : FArchiveTarget{},
+					.MainDigest = Flight.Work->Digest,
 					.ValidatedBulk = Flight.Work->Bulk ? &*Flight.Work->Bulk : nullptr,
 					.ExistingPackage = Member.Existing, .ExistingObjects = Member.Existing ? &Member.ExistingObjects : nullptr};
 				if (auto Result = CreateExports(*Member.Linker, Member.Package, Options, Member.BoundImports, Slice); !Result)

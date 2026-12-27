@@ -262,6 +262,15 @@ editor frames a 10 ms map-change budget. The Debug pilot and initial pair
 precede integration with dev and do not qualify the rebased editor.
 Repeat the paired protocol in Release on the common dev baseline.
 
+On 2026-12-28 the scheduled linker retained the cooked platform and profile
+from preparation through archive creation. Win64-Debug-DurinEditor on
+`d9a0ece1f` with this fix and the Mona null renderer include passed
+AssetPackageTests (including the Win64 Game load in
+`CookedInlineOnlyProjectionLoadsWithoutBulkCompanion`), PackageLinkerContractTests,
+AssetPackageReloadTests, AssetRuntimeLifecycleTests, EditorShellTests,
+MonaViewportTests and ViewportTests. Local receipt in
+`Build/PackageReviewHost.log`. Release Bistro and adapter removal remain open.
+
 ## Goal
 
 Replace recursive package execution with a shared, dependency-driven loader.

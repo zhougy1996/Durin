@@ -213,7 +213,7 @@ namespace Durin::AssetPrivate
 
 			auto InspectValue(ObjectPackage::FPropertyTypeName Type, const ObjectPackage::FSerializedValue& Value,
 				const std::string* EvidencePath) -> void;
-			auto InitializePreload(const FLinkerLoadOptions& Options, FPackageLoadBindings InBindings) -> void;
+			auto InitializePreload(FPackageLoadBindings InBindings) -> void;
 			auto DetachExports() -> void;
 			auto Preload(DObject* Object) -> void { PreloadPackageObject(Load, Object); }
 			auto PreloadExport(size_t Index, FExportLanes* Lanes = nullptr) -> void;
@@ -511,12 +511,12 @@ namespace Durin::AssetPrivate
 			if (!Application.bYielded) Pinned.clear();
 		}
 
-		auto FPackageLinkerLoader::InitializePreload(const FLinkerLoadOptions& Options, FPackageLoadBindings InBindings) -> void
+		auto FPackageLinkerLoader::InitializePreload(FPackageLoadBindings InBindings) -> void
 		{
 			if (GIsGameThreadIdInitialized) CheckGameThread();
 			if (Load.IsError()) return;
 			const auto& PackagePath = Linker.Metadata.PackagePath;
-			if (!Options.bCooked)
+			if (!Context.bCooking)
 			{
 				FScopedObjectLoadPhase DefaultsTiming(PackagePath, EObjectLoadPhase::InitDefaults, Objects.size());
 				std::vector<DClass*> Classes;
@@ -891,7 +891,7 @@ namespace Durin::AssetPrivate
 				auto& Application = Applications[Index];
 				CurrentPath = Application.Linker.Metadata.PackagePath;
 				const FPackageLoadBindings Bindings{Sources[Index].Storage.GetBulkResource(), Resolve};
-				Application.InitializePreload({}, Bindings);
+				Application.InitializePreload(Bindings);
 				if (Application.Load.IsError())
 					return {.Status = bCancelled ? S::Cancelled : S::InvalidClosure, .PackagePath = CurrentPath, .Reason = R::ApplyValues, .Cause = Application.Load.GetError()};
 			}
@@ -959,7 +959,6 @@ namespace Durin::AssetPrivate
 		size_t ValidationIndex = 0;
 		size_t PostLoadIndex = 0;
 		FXxHash128 MainDigest{};
-		bool bCooked = false;
 		bool bPrivate = false;
 		bool bScheduled = false;
 	};
@@ -974,12 +973,11 @@ namespace Durin::AssetPrivate
 
 	auto MakeLinkerEvents() -> std::shared_ptr<FLinkerEvents> { return std::make_shared<FLinkerEvents>(); }
 
-	auto PrepareLinker(FLinkerEvents& Events, ObjectPackage::FLinkerTables Linker, bool bCooked) -> FLinkerResult
+	auto PrepareLinker(FLinkerEvents& Events, ObjectPackage::FLinkerTables Linker, const FLinkerLoadOptions& Options) -> FLinkerResult
 	{
 		auto& Application = Events.Application;
-		Events.bCooked = bCooked;
 		Application.Linker = std::move(Linker);
-		ValidateLinker(Application, {.bCooked = bCooked});
+		ValidateLinker(Application, Options);
 		if (Application.Load.IsError()) return std::unexpected(Application.Load.GetError());
 		return {};
 	}
@@ -1004,7 +1002,7 @@ namespace Durin::AssetPrivate
 	auto ValidateExports(FLinkerEvents& Events, FExportLanes* Lanes) -> FLinkerResult
 	{
 		auto& Loader = Events.Application;
-		const FObjectGraphLoadContext Context{.bCooked = Events.bCooked, .bPrivateGraph = Events.bPrivate};
+		const FObjectGraphLoadContext Context{.bCooked = Events.Application.Context.bCooking, .bPrivateGraph = Events.bPrivate};
 		FScopedObjectLoadPhase Timing(Loader.Linker.Metadata.PackagePath,
 			EObjectLoadPhase::ValidateLoadedGraph, Events.ValidationIndex == 0 && !Loader.Work ? Loader.Objects.size() : 0);
 		FAssetLiveLoadGuard Guard(true);
@@ -1231,7 +1229,7 @@ namespace Durin::AssetPrivate
 			}};
 		{
 			FAssetLiveLoadGuard Guard(bScheduled);
-			Application.InitializePreload(Options, Bindings);
+			Application.InitializePreload(Bindings);
 			if (Guard.WasRejected()) Application.Load.Fail(FAssetLiveLoadGuard::RejectionError());
 		}
 		if (Application.Load.IsError()) return std::unexpected(Application.Load.GetError());
@@ -1256,7 +1254,7 @@ namespace Durin::AssetPrivate
 
 		{
 			FScopedObjectLoadPhase DependencyTiming(PackagePath, EObjectLoadPhase::ResolveImports);
-			const auto& Dependencies = Options.bCooked ? Application.Linker.Metadata.HardPackageDependencies : Application.LiveDependencies;
+			const auto& Dependencies = Application.Context.bCooking ? Application.Linker.Metadata.HardPackageDependencies : Application.LiveDependencies;
 			for (const auto& Path : Dependencies)
 			{
 				DPackage* Dependency = nullptr;
@@ -1327,7 +1325,7 @@ namespace Durin::AssetPrivate
 			return LinkerApplyError(UnifiedError::FError{Durin::AssetLoadErrors::AlreadyExists, std::format("A package with the requested path '{}' is already live.", PackagePath.ToString())});
 		}
 		FLinkerEvents Events;
-		if (auto Result = PrepareLinker(Events, std::move(Linker), Options.bCooked); !Result) return Result;
+		if (auto Result = PrepareLinker(Events, std::move(Linker), Options); !Result) return Result;
 		return ApplyLinker(Events, OutPackage, Options, nullptr);
 	}
 

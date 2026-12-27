@@ -132,7 +132,7 @@ namespace Durin::AssetPrivate
 	// work from CreateExports through publication or rollback.
 	struct FLinkerEvents;
 	using FLinkerResult = std::expected<void, UnifiedError::FError>;
-	auto PrepareLinker(FLinkerEvents& Events, ObjectPackage::FLinkerTables Linker, bool bCooked) -> FLinkerResult;
+	auto PrepareLinker(FLinkerEvents& Events, ObjectPackage::FLinkerTables Linker, const FLinkerLoadOptions& Options) -> FLinkerResult;
 	auto MakeLinkerEvents() -> std::shared_ptr<FLinkerEvents>;
 	auto GetLinkerTables(const FLinkerEvents& Events) -> const ObjectPackage::FLinkerTables&;
 	using FBoundImports = std::unordered_map<FSoftObjectPath, DObject*>;
