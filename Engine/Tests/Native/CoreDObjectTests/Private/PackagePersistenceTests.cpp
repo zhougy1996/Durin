@@ -371,7 +371,7 @@ TEST_F(FPackagePersistenceTests, DetachedBytesRemainChargedUntilPublication)
 	constexpr uint64 Limit = 256ull * 1024 * 1024;
 	ASSERT_TRUE(PackageSavePrivate::CheckAsyncAdmission(Limit));
 	const auto Oversized = PackageSavePrivate::CheckAsyncAdmission(Limit + 1);
-	EXPECT_TRUE(Oversized.Error && Oversized.Error->Is(PackageSaveErrors::Busy));
+	EXPECT_TRUE(Oversized.Error && Oversized.Error->Is(PackageSaveErrors::TooLarge));
 
 	auto Save = FSavePackageContext{Options}.SaveAsync(Package);
 	ASSERT_TRUE(Save.IsValid());

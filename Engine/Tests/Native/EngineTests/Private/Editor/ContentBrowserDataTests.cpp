@@ -2175,12 +2175,12 @@ namespace
 		EXPECT_FALSE(FileData.GetOwnerDataSource()->CanSaveItem(FileData, EContentBrowserItemSaveFlags::None));
 		EXPECT_FALSE(FileData.GetOwnerDataSource()->CanDuplicateItem(FileData));
 	}
-	TEST_F(FContentBrowserDataTests, BulkSaveStopsOnWriteConflictAndKeepsEarlierCommit)
+	TEST_F(FContentBrowserDataTests, BulkSavePreservesIndependentCommitsAroundWriteConflict)
 	{
 		auto* Source = Data->GetActiveDataSource(FName("Asset"));
 		ASSERT_NE(nullptr, Source);
 		std::vector<FContentBrowserItemData> Items;
-		for (const auto* Name : {"00Committed", "10Fault", "20Unattempted"})
+		for (const auto* Name : {"00Committed", "10Fault", "20Independent"})
 		{
 			FPackagePath Path;
 			ASSERT_TRUE(FPackagePath::TryCreate("/ProviderTests/" + std::string(Name), Path));
@@ -2194,7 +2194,7 @@ namespace
 		const auto Result = Data->BulkSaveItems(Items, EContentBrowserItemSaveFlags::SaveOnlyIfDirty);
 		EXPECT_TRUE(Result);
 		EXPECT_TRUE(std::filesystem::exists(Root / "00Committed.dasset"));
-		EXPECT_FALSE(std::filesystem::exists(Root / "20Unattempted.dasset"));
+		EXPECT_TRUE(std::filesystem::exists(Root / "20Independent.dasset"));
 		EXPECT_FALSE(std::filesystem::exists(Root / "10Fault.dasset"));
 	}
 	TEST_F(FContentBrowserDataTests, CopyRetainsEarlierFileCommitAndRetriesOnlyFailedInput)

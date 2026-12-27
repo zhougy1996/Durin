@@ -547,7 +547,7 @@ TEST(FSceneImportTests, ExistingMaterialMappingPublishesOnlyMeshAndPreservesMapp
 	EXPECT_TRUE(PreservedOnly.ImportedPackages.empty());
 	ASSERT_TRUE(PreservedOnly.SaveResult);
 	EXPECT_TRUE(*PreservedOnly.SaveResult);
-	EXPECT_TRUE(PreservedOnly.SaveResult->SavedPackages.empty());
+	EXPECT_TRUE(PreservedOnly.SaveResult->Outcomes.empty());
 	EXPECT_TRUE(std::ranges::all_of(PreservedOnly.Outputs, [](const auto& Row) { return Row.State == EImportOutputState::Preserved; }));
 
 	const auto PendingPath = MakeAssetPath("/SceneImportTests/MappedMaterialEdit");
@@ -1025,12 +1025,12 @@ TEST(FSceneImportTests, AsyncSessionReportsImportAndSaveResultsSeparately)
 
 	ASSERT_EQ(Result.ImportedPackages.size(), 5u);
 	const auto& Batch = *Result.SaveResult;
-	EXPECT_EQ(Batch.FailedPackage, Mesh->AssetPath);
-	EXPECT_EQ(Batch.Result.State, EPackageWriteState::NotCommitted);
-	const auto Failed = std::ranges::find(Result.ImportedPackages, Mesh->AssetPath);
-	ASSERT_NE(Failed, Result.ImportedPackages.end());
-	ASSERT_NE(Failed, Result.ImportedPackages.begin());
-	EXPECT_EQ(Batch.SavedPackages, std::vector<FPackagePath>(Result.ImportedPackages.begin(), Failed));
+	ASSERT_EQ(Batch.Outcomes.size(), Result.ImportedPackages.size());
+	ASSERT_NE(Batch.FirstFailure(), nullptr);
+	EXPECT_EQ(Batch.FirstFailure()->Path, Mesh->AssetPath);
+	EXPECT_EQ(Batch.FirstFailure()->Result.State, EPackageWriteState::NotCommitted);
+	for (const auto& Row : Batch.Outcomes)
+		EXPECT_EQ(IsPackageSaveCommitted(Row.Result), Row.Path != Mesh->AssetPath);
 	EXPECT_EQ(std::ranges::count(Result.Outputs, EImportOutputState::Imported, &FImportOutputSummary::State), 5);
 	std::vector<DPackage*> Packages;
 	for (const auto& Path : Result.ImportedPackages)
@@ -1038,61 +1038,71 @@ TEST(FSceneImportTests, AsyncSessionReportsImportAndSaveResultsSeparately)
 		auto* Package = FindResidentPackage(Path);
 		ASSERT_NE(Package, nullptr);
 		EXPECT_FALSE(Package->IsGraphPrivate());
-		EXPECT_EQ(Package->IsDirty(), !std::ranges::contains(Batch.SavedPackages, Path));
+		EXPECT_EQ(Package->IsDirty(), Path == Mesh->AssetPath);
 		if (Package->IsDirty()) Packages.push_back(Package);
 	}
 	ASSERT_TRUE(SavePackages(Packages));
 	for (const auto& Path : Result.ImportedPackages) EXPECT_TRUE(FindPackageExact(Path));
 }
 
-TEST(FSceneImportTests, BatchCancellationFinishesSubmittedPackageAndSkipsRemainingPackages)
+static auto AddUnusedMaterials(const FSceneFixture& Fixture) -> void
+{
+	std::ifstream Input(Fixture.Source);
+	std::string Source((std::istreambuf_iterator<char>(Input)), {});
+	Input.close();
+	const auto Materials = Source.find("\"materials\"");
+	ASSERT_NE(Materials, std::string::npos);
+	const auto Start = Source.find('[', Materials);
+	ASSERT_NE(Start, std::string::npos);
+	for (int Index = 0; Index < 17; ++Index)
+		Source.insert(Start + 1, std::format(R"({{"name":"Material{}"}},)", Index));
+	ASSERT_TRUE(std::ofstream(Fixture.Source, std::ios::trunc) << Source);
+}
+
+TEST(FSceneImportTests, BatchCancellationDrainsSubmittedSavesAndPreservesUnsubmittedPackages)
 {
 	using namespace Durin;
 	using namespace Durin::AssetForge::Builtins;
 	const auto Fixture = InitializeFixture("AsyncStagedCancel");
-	std::vector<FPackagePath> Imported;
-	FPackagePath Saved;
+	AddUnusedMaterials(Fixture);
+	FSceneTaskHarness Session(Fixture.Source, Fixture.DestinationDirectory,
+		FStaticMeshImportSettings::MakeDurin(), {.bIncludeUnusedResources = true});
+	ASSERT_TRUE(AdvanceSceneSession(Session, EAssetImportPhase::Ready));
+	ASSERT_TRUE(Session.BeginImport(Fixture.DestinationDirectory, {}, FAssetPackageSaveArgs{}));
+	ASSERT_TRUE(AdvanceSceneSession(Session, EAssetImportPhase::Saving));
+	Session.Cancel();
+	ASSERT_TRUE(AdvanceSceneSession(Session, EAssetImportPhase::Completed));
+	const auto& Result = Session.GetReport();
+	ASSERT_TRUE(Result);
+	ASSERT_TRUE(Result.SaveResult);
+	ASSERT_EQ(Result.SaveResult->Outcomes.size(), Result.ImportedPackages.size());
+	EXPECT_FALSE(Result.SaveResult->Succeeded());
+	EXPECT_EQ(Result.SaveResult->FirstFailure(), nullptr);
+	EXPECT_FALSE(std::ranges::any_of(Result.Diagnostics, [](const auto& Diagnostic) {
+		return Diagnostic.Category == EImportDiagnosticCategory::PersistenceFailure;
+	}));
+	std::vector<DPackage*> Retry;
+	for (const auto& Row : Result.SaveResult->Outcomes)
 	{
-		FSceneTaskHarness Session(Fixture.Source, Fixture.DestinationDirectory,
-			FStaticMeshImportSettings::MakeDurin(),
-			{.MeshMode = EAssetImportMeshMode::Combined});
-		ASSERT_TRUE(AdvanceSceneSession(Session, EAssetImportPhase::Ready));
-		ASSERT_TRUE(Session.BeginImport(Fixture.DestinationDirectory, {}, FAssetPackageSaveArgs{}));
-		ASSERT_TRUE(AdvanceSceneSession(Session, EAssetImportPhase::Saving));
-		Session.Cancel();
-		ASSERT_TRUE(AdvanceSceneSession(Session, EAssetImportPhase::Completed));
-		const auto& Result = Session.GetReport();
-		ASSERT_TRUE(Result);
-		ASSERT_TRUE(Result.SaveResult);
-		{
-			const auto Failure = Result.SaveResult->Result;
-			ASSERT_TRUE(Failure.Error);
-			EXPECT_TRUE(Failure.Error->Is(AssetWriteErrors::Cancelled)) << Failure.Error->ToString();
-		}
-		ASSERT_EQ(Result.SaveResult->SavedPackages.size(), 1u);
-		Saved = Result.SaveResult->SavedPackages.front();
-		Imported = Result.ImportedPackages;
-	}
-	ASSERT_GT(Imported.size(), 1u);
-	ASSERT_EQ(Imported.front(), Saved);
-	std::vector<DPackage*> Packages;
-	for (const auto& Path : Imported)
-	{
-		auto* Package = FindResidentPackage(Path);
+		auto* Package = FindResidentPackage(Row.Path);
 		ASSERT_NE(Package, nullptr);
-		if (Path == Saved)
+		if (IsPackageSaveCommitted(Row.Result))
 		{
 			EXPECT_FALSE(Package->IsDirty());
-			const auto Metadata = FindPackageExact(Path).Data;
+			const auto Metadata = FindPackageExact(Row.Path).Data;
 			ASSERT_TRUE(Metadata);
 			EXPECT_TRUE(std::filesystem::is_regular_file(Metadata->PhysicalPath));
 			continue;
 		}
+		ASSERT_TRUE(Row.Result.Error);
+		EXPECT_TRUE(Row.Result.Error->Is(AssetWriteErrors::Cancelled));
 		EXPECT_TRUE(Package->IsDirty());
-		EXPECT_FALSE(FindPackageExact(Path));
-		Packages.push_back(Package);
+		EXPECT_FALSE(FindPackageExact(Row.Path));
+		Retry.push_back(Package);
 	}
-	EXPECT_TRUE(SavePackages(Packages));
+	EXPECT_FALSE(Retry.empty());
+	EXPECT_LT(Retry.size(), Result.ImportedPackages.size());
+	EXPECT_TRUE(SavePackages(Retry));
 }
 
 TEST(FSceneImportTests, AsyncSessionDestructionDrainsPreparation)
@@ -1363,16 +1373,7 @@ TEST(FSceneImportTests, ScenePublishesMoreThanDefaultReplacementPackageBudget)
 	using namespace Durin;
 	using namespace Durin::AssetForge::Builtins;
 	const auto Fixture = InitializeFixture("LargeScenePublication");
-	std::ifstream Input(Fixture.Source);
-	std::string Source((std::istreambuf_iterator<char>(Input)), {});
-	Input.close();
-	const auto Materials = Source.find("\"materials\"");
-	ASSERT_NE(Materials, std::string::npos);
-	const auto Start = Source.find('[', Materials);
-	ASSERT_NE(Start, std::string::npos);
-	for (int Index = 0; Index < 17; ++Index)
-		Source.insert(Start + 1, std::format(R"({{"name":"Material{}"}},)", Index));
-	ASSERT_TRUE(std::ofstream(Fixture.Source, std::ios::trunc) << Source);
+	AddUnusedMaterials(Fixture);
 	const auto Report = ImportSceneForTest(Fixture.Source, Fixture.DestinationDirectory,
 		FStaticMeshImportSettings::MakeDurin(), {.bIncludeUnusedResources = true});
 	ASSERT_TRUE(Report) << Report.Message;

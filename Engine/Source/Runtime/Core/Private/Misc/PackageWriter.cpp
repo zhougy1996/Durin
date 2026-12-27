@@ -82,17 +82,13 @@ namespace Durin
 				}
 				for (auto& File : Files)
 				{
-					std::error_code Ec;
-					std::filesystem::create_directories(File.Replacement.Destination.parent_path(), Ec);
-					std::expected<void, FFileSystemError> Saved;
-					if (!Ec && !File.Replacement.Staged.empty())
-						Saved = FFileHelper::SaveArrayToNewFile(File.Bytes, File.Replacement.Staged);
-					if (Ec || !Saved)
+					if (!File.Replacement.Staged.empty())
 					{
-						const auto FileFailure = Ec ? FFileSystemError{std::format("Failed to create parent directories: {}.", (File.Replacement.Destination.parent_path()).generic_string()), Ec} : Saved.error();
-						return Reject(ToError(FileFailure));
+						// Exclusive creation owns parent directory preparation. Deletions need no directory.
+						auto Saved = FFileHelper::SaveArrayToNewFile(File.Bytes, File.Replacement.Staged);
+						if (!Saved) return Reject(ToError(Saved.error()));
+						OwnedStages.push_back(File.Replacement.Staged);
 					}
-					if (!File.Replacement.Staged.empty()) OwnedStages.push_back(File.Replacement.Staged);
 					FFilePublicationStamp Stamp;
 					std::optional<FFileSystemError> InspectionError;
 					if (!File.Replacement.Staged.empty()

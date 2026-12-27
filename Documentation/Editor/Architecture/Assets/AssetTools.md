@@ -283,14 +283,16 @@ filtered work succeeds. It retains packages and exports through writer and
 feedback callbacks, continues after independent failures and reports false if
 any selected save fails.
 
-`DEditorLoadingAndSavingUtils::SavePackage` prepares thumbnails and returns the
-individual write result. Callers that need commit evidence use
-`IsPackageSaveCommitted` on that result. Backup cleanup can still fail after a commit. Before preparing thumbnails, the editor asks the
-loader to complete a partially loaded package. It rejects a failed load or a
+`DEditorLoadingAndSavingUtils::SavePackage` returns the individual write
+result. Callers that need commit evidence use `IsPackageSaveCommitted`.
+Backup cleanup can fail after a commit. Single and batch saves preserve
+embedded thumbnails. The [editor pool](AssetThumbnails.md#persistence-corruption-and-shutdown)
+generates optional previews outside saving. Before capture the editor asks
+the loader to finish partial loads and rejects a failed load or a
 different package instance.
 
 `FEditorFileUtils::PromptForCheckoutAndSave` and noninteractive saves share
-one filter, lifetime scope and write loop. The host can decline a batch when
+one filter and the Engine batch owner. The host can decline a batch when
 allowed or cancel it. A missing requested confirmation or nested interactive
 prompt cancels the request. For a write that returned `NotCommitted`, the host can retry,
 skip the package, or cancel the remaining work. Other failures are reported
@@ -298,8 +300,15 @@ without offering another write. Failed packages populate `OutFailedPackages`.
 Noninteractive callers continue after
 independent failures. Successful retries leave no failed entry.
 
-**File > Save All Packages** saves dirty maps and content. No import
-queue retains the package for a later retry.
+**File > Save All Packages** confirms a fixed selection of dirty maps and
+content and returns a batch to MainFrame. Frame ticks admit work within a
+soft 3 ms budget. Individual preparation, capture and separately pumped
+GameThread commits can exceed that budget. Progress cancellation stops
+admission and drains submitted writes. The host gates duplicate commands
+and exit until completion. Unsubmitted packages keep their edits for retry.
+Blocking callers drive the same batch to completion. They wait on required
+tasks under pressure. Tools without a running GameThread executor use the
+same capture and commit synchronously.
 
 `FScopedFeedbackContext` in Core overrides `FFeedbackContext::Get()` on the
 current thread and restores the previous context on lexical exit. It neither

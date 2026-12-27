@@ -113,10 +113,8 @@ namespace
 		int AssetRevision = 0;
 		int Submissions = 0;
 		int PendingPreparations = 0;
-		bool bCanDraw = true;
 		auto PrepareDraw(Durin::DObject*, Durin::FThumbnailDrawContext&) -> std::expected<bool, std::string> override
 		{
-			if (!bCanDraw) return std::unexpected("Preview unavailable");
 			if (!PendingPreparations) return true;
 			--PendingPreparations;
 			return false;
@@ -1120,29 +1118,7 @@ TEST_F(FThumbnailVulkanTests, SupersededReadbackNeverPublishesOrPersists)
 	}
 }
 
-TEST_F(FThumbnailVulkanTests, MaterialSavePublishesStudioLightingWithoutAdvancingTheEditorFrame)
-{
-	using namespace Durin;
-	DMaterial* Material = nullptr;
-	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Package("M_StudioSave"), Material));
-	auto Recipe = Durin::AssetForge::Builtins::MakePBRSurfaceMaterialMRExpressions();
-	ASSERT_TRUE(Recipe.Apply(*Material));
-	ASSERT_TRUE(RequestMaterialRecompile(*Material));
-	FAssetCompilingManager::Get().FinishCompilationForObject(*Material);
-
-	DThumbnailManager Manager;
-	auto Registration = Manager.RegisterCustomRenderer(DMaterial::StaticClass(),
-		MaterialEditor::DMaterialThumbnailRenderer::StaticClass());
-	ASSERT_TRUE(Registration);
-	auto* Owner = Material->GetPackage();
-	Manager.PrepareThumbnailsForSave(*Owner);
-	ASSERT_TRUE(Owner->HasThumbnailMap());
-	ASSERT_TRUE(Owner->GetThumbnailMap().contains(Material->GetName()));
-	EXPECT_FALSE(Owner->GetThumbnailMap().at(Material->GetName()).CompressedImageData.empty());
-	ASSERT_TRUE(SavePackageDetailed(Owner));
-}
-
-TEST_F(FEditorThumbnailVulkanTests, MeshBatchReusesSavedPreviews)
+TEST_F(FEditorThumbnailVulkanTests, MeshBatchSavesWithoutWaitingForPreviews)
 {
 	using namespace Durin;
 	ASSERT_TRUE(Testing::AwaitAssetBaselineCapture());
@@ -1159,10 +1135,14 @@ TEST_F(FEditorThumbnailVulkanTests, MeshBatchReusesSavedPreviews)
 		Meshes.emplace_back(Mesh);
 		Packages.push_back(Mesh->GetPackage());
 	}
-	for (const auto* Pass : {"disabled", "cold", "cached"})
+	Tests::FThumbnailTestUIBackend Backend;
+	Tests::FScopedActiveUIBackend Scope(Backend);
+	FAssetThumbnailPool Pool(GetDefaultThumbnailManager(), {}, {.CacheRoot = Testing::GetTestWorkDirectory() / "MeshPreviews"});
+	for (const std::string_view Pass : {"disabled", "cold", "cached"})
 	{
+		const auto Before = Pool.GetStats().Generation;
 		const auto Start = std::chrono::steady_clock::now();
-		if (std::string_view(Pass) == "disabled")
+		if (Pass == "disabled")
 		{
 			ASSERT_TRUE(SavePackages(Packages));
 		}
@@ -1171,62 +1151,86 @@ TEST_F(FEditorThumbnailVulkanTests, MeshBatchReusesSavedPreviews)
 			ASSERT_TRUE(DEditorLoadingAndSavingUtils::SavePackages(Packages, false));
 		}
 		const double Ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - Start).count();
-		std::printf("[AssetPreview] count=%zu pass=%s ms=%.3f\n", Packages.size(), Pass, Ms);
-		for (const auto& Mesh : Meshes)
+		std::printf("[AssetPreview] count=%zu pass=%s ms=%.3f\n", Packages.size(), Pass.data(), Ms);
+		EXPECT_EQ(Pool.GetStats().Generation.DrawCalls, Before.DrawCalls);
+		EXPECT_EQ(Pool.GetStats().Generation.Readbacks, Before.Readbacks);
+		for (auto* Owner : Packages)
 		{
-			auto* Owner = Mesh->GetPackage();
-			if (std::string_view(Pass) == "disabled") EXPECT_FALSE(Owner->HasThumbnailMap());
-			else
-			{
-				ASSERT_TRUE(Owner->HasThumbnailMap());
-				EXPECT_FALSE(Owner->GetThumbnailMap().at(Mesh->GetName()).CompressedImageData.empty());
-			}
+			EXPECT_FALSE(Owner->HasThumbnailMap());
+			EXPECT_FALSE(Owner->IsDirty());
 		}
+		if (Pass != "cold") continue;
+
+		// Produce real warm previews between measurements, outside both saves.
+		const auto PreviewStart = std::chrono::steady_clock::now();
+		for (auto* Owner : Packages)
+		{
+			const auto Record = FindPackageExact(Owner->GetPackagePathIdentity());
+			ASSERT_TRUE(Record);
+			Pool.AccessTexture(Record->TopLevelAssets.front());
+		}
+		ASSERT_TRUE(WaitForResourcePublication([&] {
+			ProcessAsyncLoading();
+			FAssetCompilingManager::Get().ProcessAsyncTasks();
+			Pool.Tick();
+			const auto Stats = Pool.GetStats();
+			const auto& Generated = Stats.Generation;
+			return Stats.TexturesPublished == Packages.size() && Generated.Readbacks == Packages.size()
+				&& Generated.CacheWrites + Generated.CacheWritesSkipped + Generated.CacheWriteFailures == Packages.size();
+		}));
+		const auto Generated = Pool.GetStats().Generation;
+		std::printf("[AssetPreview] count=%zu pass=pool ms=%.3f writes=%llu skipped=%llu\n", Packages.size(),
+			std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - PreviewStart).count(),
+			static_cast<unsigned long long>(Generated.CacheWrites), static_cast<unsigned long long>(Generated.CacheWritesSkipped));
+		EXPECT_EQ(Generated.CacheWriteFailures, 0u);
+		EXPECT_EQ(Generated.Failures, 0u);
+		for (auto* Owner : Packages) EXPECT_FALSE(Owner->IsDirty());
 	}
 }
 
-TEST_F(FThumbnailVulkanTests, EditorSaveGeneratesMissingAndDirtyPackageThumbnails)
+TEST_F(FThumbnailVulkanTests, SavedEditsRefreshThroughPoolWithoutChangingPackage)
 {
 	using namespace Durin;
 	auto* Asset = ImportTexture();
 	ASSERT_NE(Asset, nullptr);
 	auto* Owner = Asset->GetPackage();
+	Tests::FThumbnailTestUIBackend Backend;
+	Tests::FScopedActiveUIBackend Scope(Backend);
+	auto& Manager = GetDefaultThumbnailManager();
 	auto Probe = MakeThumbnailRenderer<FRefreshProbeRenderer>();
-	Probe->PendingPreparations = 1;
-	auto Registration = FThumbnailManagerTestAccess::RegisterScoped(GetDefaultThumbnailManager(), Probe.Get(),
+	auto Registration = FThumbnailManagerTestAccess::RegisterScoped(Manager, Probe.Get(),
 		Asset->GetClass()->GetQualifiedName().ToString());
 	ASSERT_TRUE(Registration);
-
-	ASSERT_TRUE(SavePackageDetailed(Owner));
-	EXPECT_EQ(Probe->Submissions, 0);
+	struct FResetPool { ~FResetPool() { GetDefaultThumbnailManager().ResetSharedPool(); } } Reset;
+	auto& Pool = Manager.GetSharedPool();
+	Probe->PendingPreparations = 1000;
 	ASSERT_TRUE(DEditorLoadingAndSavingUtils::SavePackages(std::array{Owner}, false));
-	EXPECT_EQ(Probe->Submissions, 1);
+	EXPECT_EQ(Probe->PendingPreparations, 1000);
+	EXPECT_EQ(Probe->Submissions, 0);
 	const auto File = FindPackageExact(Owner->GetPackagePathIdentity());
 	ASSERT_TRUE(File);
-	const std::array Names{Asset->GetName()};
-	FThumbnailMap Saved;
-	ASSERT_TRUE(ObjectPackage::LoadThumbnailsFromPackage(File->PhysicalPath, Names, Saved));
-	ASSERT_TRUE(Saved.contains(Names.front()));
-	EXPECT_FALSE(Saved.at(Names.front()).CompressedImageData.empty());
-
-	ASSERT_TRUE(DEditorLoadingAndSavingUtils::SavePackage(Owner));
-	EXPECT_EQ(Probe->Submissions, 1);
+	const auto AssetData = File->TopLevelAssets.front();
+	const auto Path = File->PhysicalPath;
+	Probe->PendingPreparations = 0;
+	auto WaitForPreview = [&](uint64 Writes) {
+		const auto Stamp = std::filesystem::last_write_time(Path);
+		EXPECT_TRUE(WaitForResourcePublication([&] {
+			ProcessAsyncLoading();
+			Pool.Tick();
+			return Pool.GetStats().Generation.CacheWrites == Writes;
+		}));
+		EXPECT_EQ(std::filesystem::last_write_time(Path), Stamp);
+		EXPECT_FALSE(Owner->HasThumbnailMap());
+		EXPECT_FALSE(Owner->IsDirty());
+		EXPECT_EQ(Pool.Find(AssetData.AssetPath).State, EAssetThumbnailState::Ready);
+	};
+	WaitForPreview(1);
 	Probe->Value = std::byte{128};
 	Asset->PostEditChange();
-	ASSERT_TRUE(SavePackageDetailed(Owner));
+	ASSERT_TRUE(DEditorLoadingAndSavingUtils::SavePackage(Owner));
 	EXPECT_EQ(Probe->Submissions, 1);
-	ASSERT_TRUE(DEditorLoadingAndSavingUtils::SavePackage(Owner));
+	WaitForPreview(2);
 	EXPECT_EQ(Probe->Submissions, 2);
-	EXPECT_NE(Owner->GetThumbnailMap().at(Names.front()), Saved.at(Names.front()));
-
-	const auto Fresh = Owner->GetThumbnailMap();
-	Probe->bCanDraw = false;
-	Asset->PostEditChange();
-	ASSERT_TRUE(DEditorLoadingAndSavingUtils::SavePackage(Owner));
-	EXPECT_EQ(Owner->GetThumbnailMap(), Fresh);
-	Probe->bCanDraw = true;
-	ASSERT_TRUE(DEditorLoadingAndSavingUtils::SavePackage(Owner));
-	EXPECT_EQ(Probe->Submissions, 3);
 }
 
 TEST_F(FThumbnailVulkanTests, BrowserRendersMissingPackageThumbnailWithoutWritingIt)
@@ -1280,8 +1284,19 @@ TEST_F(FThumbnailVulkanTests, BrowserReadsSavedThumbnailWithoutLoadingAssetOrRen
 	const auto Asset = Data->TopLevelAssets.front();
 	FObjectThumbnail Image{2, 2, {}};
 	ASSERT_TRUE(Image::EncodeRgba8Png(FByteBuffer(16, std::byte{127}), 2, 2, Image.CompressedImageData));
-	Owner->SetThumbnailMap(std::make_unique<FThumbnailMap>(FThumbnailMap{{Texture->GetName(), Image}}));
-	ASSERT_TRUE(SavePackageDetailed(Owner));
+	const auto Name = Texture->GetName();
+	Owner->SetThumbnailMap(std::make_unique<FThumbnailMap>(FThumbnailMap{{Name, Image}}));
+	auto Probe = MakeThumbnailRenderer<FRefreshProbeRenderer>();
+	auto Registration = FThumbnailManagerTestAccess::RegisterScoped(GetDefaultThumbnailManager(), Probe.Get(), Asset.AssetClassName);
+	ASSERT_TRUE(Registration);
+	Texture->PostEditChange();
+	ASSERT_TRUE(DEditorLoadingAndSavingUtils::SavePackages(std::array{Owner}, false));
+	EXPECT_EQ(Probe->Submissions, 0);
+	ASSERT_TRUE(Testing::EnsurePackageNotResident(PackagePath));
+	auto* Reloaded = LoadPackage(PackagePath);
+	ASSERT_NE(Reloaded, nullptr);
+	ASSERT_TRUE(Reloaded->HasThumbnailMap());
+	ASSERT_EQ(Reloaded->GetThumbnailMap().at(Name), Image);
 	ASSERT_TRUE(Testing::EnsurePackageNotResident(PackagePath));
 	DThumbnailManager Manager;
 	Tests::FThumbnailTestUIBackend Backend;

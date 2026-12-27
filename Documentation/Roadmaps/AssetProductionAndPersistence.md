@@ -10,12 +10,15 @@ Completed:
 ## Current Status
 
 [P0 Asset Production Baselines](../Plans/AssetProductionBaselines.md) is complete.
-P1 is ready for planning. No child plan is active. Prioritize staging and
-completion over worker encoding based on the small-package measurements.
+[P1 Bounded Package Saving](../Plans/BoundedPackageSaving.md) includes the Stage 1 simplification.
+The three scheduled runs missed P0 first-write throughput during variable
+host load. The [five-run comparison](../Plans/BoundedPackageSaving.md#stage-1-measurements)
+retains the slow samples. [P2 Editor Preview Scheduling](../Plans/EditorPreviewScheduling.md)
+is complete. P3 can address fresh publication.
 The [import](../Editor/Architecture/Assets/AssetImportFramework.md),
 [editor save](../Editor/Architecture/Assets/AssetTools.md#saving-and-feedback)
 and [package persistence](../Runtime/ObjectSystem/PackagePersistence.md)
-contracts describe today's behavior until their owners migrate them.
+contracts describe the shared save pipeline.
 
 At `7caf77944`, the local Bistro Exterior inventory contained 1,591 mesh,
 132 material and 132 texture packages. All saved textures were base colors.
@@ -68,12 +71,12 @@ and translation can proceed independently after their stated prerequisites.
   distinguish object preparation, compilation, publication, thumbnails, capture,
   encoding, staging, commit and catalog work, and each proposed contract removal
   names its consumers and replacement observable.
-- [ ] P1: **Bounded Package Saving**. Requires P0. Unify Editor Save All,
+- [x] P1: **Bounded Package Saving**. Requires P0. Unify Editor Save All,
   Content Browser, Engine batch saves and import persistence. Exit when independent
   writes can overlap within operation and byte budgets, oversized work has an
   explicit outcome, and all callers agree on cancellation, retry, dirty state
   and per-package results under injected failures. Retire redundant loops.
-- [ ] P2: **Editor Preview Scheduling**. Requires P1. Separate generated preview
+- [x] P2: **Editor Preview Scheduling**. Requires P1. Separate generated preview
   readiness from durable asset data. Exit when cold bulk saves can finish without
   waiting for individual GPU readbacks, custom thumbnails survive reload, and
   missing or stale previews regenerate without dirtying authored content.
@@ -145,7 +148,7 @@ Avoid compatibility switches that reproduce old scheduling for tests.
 | `ConcurrentImportsOfTheSameOutputsCommitOneWholeGraph` | Retain exclusive destination ownership and collision diagnostics. Remove the prescribed winner and the requirement to commit unrelated assets in one graph. Preserve zero publication for invalid shared input. |
 | `BatchCancellationFinishesSubmittedPackageAndSkipsRemainingPackages` | Remove the exact one-saved-package assertion. Control admission in the fixture, cancel with multiple writes in flight and reconcile each outcome with files, registry and dirty state. |
 | `SequentialPackageSavesPublishEarlierPackagesBeforeLaterFailure`, `BatchSaveFreezesInputOrderAcrossSaveCallbacks` | Preserve frozen membership, stable result ordering and truthful commits. Drop execution-order and saved-prefix assumptions. Exercise a failure between two independent successes and a blocked dependent. |
-| `EditorSaveGeneratesMissingAndDirtyPackageThumbnails`, `MaterialSavePublishesStudioLightingWithoutAdvancingTheEditorFrame` | Move rendering assertions to explicit capture tests. Test ordinary save with a stalled renderer, cache invalidation and preservation of authored thumbnails. |
+| `EditorSaveGeneratesMissingAndDirtyPackageThumbnails`, `MaterialSavePublishesStudioLightingWithoutAdvancingTheEditorFrame` | Retired in P2. Pool tests cover rendering and cache invalidation. Save tests check stalled renderers and preservation of custom images. |
 | `InstanceParentsAcceptPartialAndEmptyParameterMatches` | Preserve explicit parent selection. Report unmapped inputs. An empty match cannot count as successful automatic material translation. |
 
 The relevant suites are [scene import](../../Engine/Tests/Native/EngineTests/Private/Texture/SceneImportTests.cpp),

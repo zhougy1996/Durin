@@ -1,9 +1,8 @@
 #include "FileHelpers.h"
 #include "Profiling/Profiling.h"
-#include "Thumbnail/ThumbnailManager.h"
 #include "Editor/EditorEngine.h"
 #include "Engine/World.h"
-#include "Asset/PackageSerialization.h"
+#include "Asset/PackageSaveBatch.h"
 #include "Asset/Load.h"
 #include "Templates/GuardValue.h"
 #include "DObject/AssetPath.h"
@@ -30,9 +29,10 @@ namespace Durin
 		auto FilterPackages(std::span<DPackage* const> Input, bool OnlyDirty) -> std::vector<DPackage*>
 		{
 			std::vector<DPackage*> Result;
+			std::unordered_set<DPackage*> Seen;
 			for (auto* Package : Input)
 				if (IsSaveCandidate(Package)
-					&& (!OnlyDirty || Package->IsDirty()) && !std::ranges::contains(Result, Package)) Result.push_back(Package);
+					&& (!OnlyDirty || Package->IsDirty()) && Seen.insert(Package).second) Result.push_back(Package);
 			return Result;
 		}
 	}
@@ -67,7 +67,7 @@ namespace Durin
 		return FEditorFileUtils::LoadMap(Filename) ? GEditor->GetEditorWorld() : nullptr;
 	}
 
-	auto DEditorLoadingAndSavingUtils::SavePackage(DPackage* Package) -> FSavePackageResult
+	static auto PrepareEditorSave(DPackage* Package) -> FSavePackageResult
 	{
 		CheckGameThread();
 		if (Package && !Package->IsFullyLoaded())
@@ -80,13 +80,47 @@ namespace Durin
 				return {.Error = std::move(Error)};
 			}
 		}
-		if (Package) GetDefaultThumbnailManager().PrepareThumbnailsForSave(*Package);
+		return {};
+	}
+
+	auto DEditorLoadingAndSavingUtils::SavePackage(DPackage* Package) -> FSavePackageResult
+	{
+		if (auto Ready = PrepareEditorSave(Package); !Ready) return Ready;
 		return SavePackageDetailed(Package);
+	}
+
+	auto DEditorLoadingAndSavingUtils::SavePackagesDetailed(std::span<DPackage* const> Packages,
+		std::function<bool()> CanContinue) -> FAssetBatchSaveResult
+	{
+		FAssetSaveBatch Batch(Packages);
+		Batch.Prepare = PrepareEditorSave;
+		Batch.CanContinue = std::move(CanContinue);
+		return Batch.Finish();
 	}
 
 	namespace
 	{
 		using Files = FEditorFileUtils;
+
+		auto StartEditorSave(std::span<DPackage* const> Packages, const Files::FPromptForCheckoutAndSaveParams& Params,
+			std::unique_ptr<FAssetSaveBatch>& Batch) -> Files::EPromptReturnCode
+		{
+			// Pin the frozen selection before invoking arbitrary prompt callbacks.
+			Batch = std::make_unique<FAssetSaveBatch>(Packages);
+			Batch->Prepare = PrepareEditorSave;
+			if (!Params.bPromptToSave) return Files::PR_Success;
+			Batch->ShouldRetry = [Owner = Batch.get()](const FAssetPackageOutcome& Row) {
+				const auto Prompt = SaveFailurePrompt;
+				if (!Prompt) return false;
+				TGuardValue Guard(Prompting, true);
+				const auto Action = Prompt(Row.Path.ToString() + ": " + Row.Result.Error->ToString());
+				if (Action == Files::ESaveFailureAction::Cancel) Owner->Cancel();
+				return Action == Files::ESaveFailureAction::Retry;
+			};
+			const auto Prompt = SavePrompt;
+			const auto Decision = Prompt ? Prompt(Packages, Params) : Files::PR_Cancelled;
+			return Decision == Files::PR_Declined && !Params.bCanBeDeclined ? Files::PR_Cancelled : Decision;
+		}
 
 		auto InternalSavePackages(std::span<DPackage* const> Input, const Files::FPromptForCheckoutAndSaveParams& Params)
 			-> Files::EPromptReturnCode
@@ -96,50 +130,31 @@ namespace Durin
 			const auto Packages = FilterPackages(Input, Params.bCheckDirty);
 			if (Params.OutFailedPackages) Params.OutFailedPackages->clear();
 			if (Packages.empty()) return Files::PR_Success;
-			std::vector<TStrongObjectPtr<DObject>> Owners;
-			for (auto* Package : Packages)
+			std::unique_ptr<FAssetSaveBatch> Batch;
+			if (auto Decision = StartEditorSave(Packages, Params, Batch); Decision != Files::PR_Success) return Decision;
+			const auto Report = Batch->Finish();
+			for (size_t Index = 0; Index < Report.Outcomes.size(); ++Index)
 			{
-				Owners.emplace_back(Package);
-				for (auto* Asset : Package->GetTopLevelAssets()) Owners.emplace_back(Asset);
+				const auto& Row = Report.Outcomes[Index];
+				if (!Row.Result.Error || Row.Result.Error->Is(AssetWriteErrors::Cancelled)) continue;
+				FFeedbackContext::Get().Error(Row.Path.ToString() + ": " + Row.Result.Error->ToString());
+				if (Params.OutFailedPackages) Params.OutFailedPackages->push_back(Packages[Index]);
 			}
-			if (Params.bPromptToSave)
-			{
-				const auto Prompt = SavePrompt;
-				const auto Decision = Prompt ? Prompt(Packages, Params) : Files::PR_Cancelled;
-				if (Decision != Files::PR_Success)
-					return Decision == Files::PR_Declined && !Params.bCanBeDeclined ? Files::PR_Cancelled : Decision;
-			}
-
-			auto Status = Files::PR_Success;
-			for (auto* Package : Packages)
-			{
-				const auto Path = Package->GetPackagePathIdentity();
-				for (;;)
-				{
-					std::string Error;
-					bool bCanRetry = false;
-					if (!IsSaveCandidate(Package) || Package->GetPackagePathIdentity() != Path)
-						Error = "The selected package is no longer available.";
-					else
-					{
-						const auto Written = DEditorLoadingAndSavingUtils::SavePackage(Package);
-						if (Written) break;
-						Error = Written.Error->ToString();
-						bCanRetry = Written.State == EPackageWriteState::NotCommitted;
-					}
-					const auto Message = Path.ToString() + ": " + Error;
-					const auto Prompt = SaveFailurePrompt;
-					const auto Action = bCanRetry && Params.bPromptToSave && Prompt ? Prompt(Message) : Files::ESaveFailureAction::Continue;
-					if (Action == Files::ESaveFailureAction::Retry) continue;
-					FFeedbackContext::Get().Error(Message);
-					if (Params.OutFailedPackages) Params.OutFailedPackages->push_back(Package);
-					if (Action == Files::ESaveFailureAction::Cancel) return Files::PR_Cancelled;
-					Status = Files::PR_Failure;
-					break;
-				}
-			}
-			return Status;
+			if (Batch->IsCanceled()) return Files::PR_Cancelled;
+			return Report ? Files::PR_Success : Files::PR_Failure;
 		}
+	}
+
+	auto FEditorFileUtils::BeginSaveAll() -> std::unique_ptr<FAssetSaveBatch>
+	{
+		CheckGameThread();
+		if (Prompting) return {};
+		TGuardValue Guard(Prompting, true);
+		const auto Packages = GetDirtyPackages(true, true);
+		if (Packages.empty()) return {};
+		std::unique_ptr<FAssetSaveBatch> Batch;
+		if (StartEditorSave(Packages, {.bCheckDirty = true, .bPromptToSave = true}, Batch) != PR_Success) return {};
+		return Batch;
 	}
 
 	auto DEditorLoadingAndSavingUtils::SavePackages(std::span<DPackage* const> Input, bool OnlyDirty) -> bool

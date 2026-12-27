@@ -1060,7 +1060,7 @@ TEST(DFactoryTests, SaveFailurePromptRetriesSkipsCancelsAndRejectsNestedPrompts)
 	using Action = Files::ESaveFailureAction;
 	InitializeFactoryTestGameThread(); EnsureAssetToolsTestMount();
 	std::vector<DPackage*> Packages;
-	for (const auto* Name : {"RetryFirst", "SkipSecond", "CancelThird", "NotAttempted"})
+	for (const auto* Name : {"RetryFirst", "SkipSecond", "CancelThird", "Independent"})
 	{
 		auto* Asset = IAssetTools::Get().CreateAsset(Name, "/AssetToolsTests", DFactoryAssetForTest::StaticClass(), nullptr);
 		ASSERT_NE(Asset, nullptr);
@@ -1090,7 +1090,7 @@ TEST(DFactoryTests, SaveFailurePromptRetriesSkipsCancelsAndRejectsNestedPrompts)
 	EXPECT_EQ(Decisions, 3);
 	EXPECT_EQ(Failed, (std::vector{Packages[1], Packages[2]}));
 	EXPECT_FALSE(Packages[0]->IsDirty());
-	EXPECT_TRUE(Packages.back()->IsDirty());
+	EXPECT_EQ(Packages.back()->IsDirty(), !std::filesystem::exists(Root / "Independent.dasset"));
 	ASSERT_TRUE(DEditorLoadingAndSavingUtils::SavePackages(Packages, true));
 	EXPECT_EQ(Decisions, 3);
 	for (auto* Package : Packages)

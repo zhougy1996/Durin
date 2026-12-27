@@ -635,8 +635,15 @@ for the build and HeaderTool contract. Diagnostic retention cannot restore
 fields that were compiled out of a variant.
 
 `FAssetPackageSaveArgs` contains options shared by synchronous,
-asynchronous and batch saves. `SavePackages` follows input order; callers such as
-Scene import supply dependency order. There is no root-selection or rollback-policy
+asynchronous and batch saves. `SavePackages` drives `FAssetSaveBatch` to completion.
+The batch pins its inputs and preserves report order. It stages up to eight
+operations concurrently within the shared limits. Each package has its own write result.
+Input order, hard references and failures of other members do not change
+that result. A successful save provides no guarantee that referenced packages
+were also persisted. The caller owns production dependencies.
+`FirstFailure()` skips cancellation. `Succeeded()` requires every member
+to succeed, so a canceled batch can have no write error and still be incomplete.
+There is no root-selection or rollback-policy
 parameter in ordinary saves. Clean resident packages may be saved; Dirty controls
 which packages the editor chooses to submit, not save admission.
 
@@ -646,15 +653,13 @@ CoreDObject emits Registry metadata during encoding. Save admission
 never infers the on-disk format from a Registry record.
 Asynchronous asset saves delegate staging,
 commit and finalization to CoreDObject and publish Registry metadata in the
-tracked completion. Batches stop at the first failure and never roll
-back earlier successful packages. Saving validates the complete new
+tracked completion. Completed writes survive cancellation and failure. Saving validates the complete new
 v18 closure, publishes owned payloads before the main image that binds them,
 verifies the stable closure, broadcasts the saved package, and publishes
-the captured package metadata through `AssetsSaved`. Asynchronous saves clear Dirty once the serialized
-bytes are accepted for writing. Publication preserves edits made after submission.
-Synchronous and batch saves clear Dirty on physical commit. Set `bKeepDirty`
-to preserve the current dirty flag. Ordinary editor asset saves complete synchronously.
-Edits made by saved-event
+the captured package metadata through `AssetsSaved`. Asynchronous saves protect edits by clearing
+Dirty at submission or while a captured snapshot waits for capacity.
+A synchronous single save clears Dirty on commit. Set `bKeepDirty` to preserve
+the current dirty flag. Edits made by saved-event
 listeners after dirty clearing remain dirty. Failure before authored commit
 restores the prior closure and leaves the package retryably Dirty.
 
@@ -662,7 +667,7 @@ The private implementation separates stage inputs and failure ownership:
 
 | Boundary | Input and owned state | Failure responsibility |
 | --- | --- | --- |
-| `AssetPackageOperations.cpp` | Engine capture and submission. The async publication holds the captured header and destination. CoreDObject owns the package pins and detached write. | Recheck the resident package and destination mapping; stop batches without undoing completed members. Workers stage only the writer; the operation is released on GameThread. |
+| `AssetPackageOperations.cpp` | Engine capture and submission. The async publication holds the captured header and destination. CoreDObject owns the package pins and detached write. | Recheck the resident package and destination mapping; report individual outcomes. Workers stage only the writer; the operation is released on GameThread. |
 | `AssetPackageSavePublication.cpp` | The staged package and validated header. | Rechecks admission before commit, verifies the replacement, finalizes the writer and notifies the Registry. |
 | `AssetPackageInspection.cpp` | Package and companion bytes with mounted identity. | Validate bytes or return metadata, export identities, bulk descriptors and reference edges without constructing objects. |
 | `AssetPackageLoadArchive.cpp` | Borrowed linker property tags, structured values and load bindings. | Own Archive traversal and consumption checks. Graph construction and rollback belong to the caller. |
@@ -724,7 +729,7 @@ Asynchronous saves return the same result. `FAssetBatchSaveResult` also records 
 | Rejection before commit or successful rollback | Error, `NotCommitted` | The previous content remains in place. |
 | Failed restoration | Error, `RecoveryRequired` | Retained backup paths identify the files to recover. |
 | Failed backup cleanup after commit | Error, `Committed` | Valid content remains committed. The result retains backup paths. A cleanup error alone does not fence the package. |
-| Later batch member fails | `SavedPackages`, `FailedPackage`, and `Result` | Earlier members stay committed. Check the failed member’s physical write state. |
+| Batch member fails | `Outcomes` | Earlier members stay committed. Check the failed member’s physical write state. |
 
 Physical writer reports retain recovery/affected paths as described in
 [writer outcome reports](../../ObjectSystem/PackagePersistence.md#writer-outcome-reports).
@@ -759,7 +764,7 @@ Import validates and applies its private candidate graph to live memory before
 requesting any persistence. Applied packages remain Dirty and NewlyCreated until
 ordinary save publishes them. There is no public prepared-save protocol or
 import-specific Registry rollback policy. Optional persistence uses `SavePackage`
-or `DPackage::SaveAsync`; a save failure retains the imported live graph for retry.
+or `FAssetSaveBatch`; a save failure retains the imported live graph for retry.
 
 Load checks the DAST summary, decodes the linker tables and validates the
 schema. The linker creates or reuses the package, validates and binds loose

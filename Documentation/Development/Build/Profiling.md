@@ -204,13 +204,17 @@ Use the Release editor preset and a single positional case filter per
 `DURIN_ASSET_BASELINE=1` in the test process environment for the full size
 sweep. For phase attribution set it to `trace` instead and attach the managed
 capture tool to that test PID within 30 seconds. The wait is outside the sample.
+For the package case, set it to `tick` to measure interactive Save All
+with automatic confirmation and a tight GameThread pump. Compare initial
+selection, worst tick including task dispatch and wall time separately.
+This mode excludes rendering and real frame pacing.
 Unset the variable after the run. Keep disconnected timings separate.
 
 | Target and case | Workload |
 | --- | --- |
 | `AssetPackageTests FPackageAssetTests.EditorBatchSavesSharedDependenciesAndResaves` | Dirty content packages sharing one dependency, no renderer. Ordinary coverage uses 10 packages. The sweep adds 100, 500 and 2,000 in the same process, with separate paths per size. Each size has first write, edited resave and mixed resave with a 256 KiB string every 100 packages. The 10-package sweep also delays one leaf's save listener by 20 ms. |
 | `SceneImportTests FSceneImportTests.PreparedOutputsKeepPreviewIdentitiesAndReportProgress` | Prepared glTF import with automatic persistence. Tick time includes task pumping and compilation. The compilation sample sums ticks entered in that phase and can include transitions. |
-| `ThumbnailVulkanTests FEditorThumbnailVulkanTests.MeshBatchReusesSavedPreviews` | Ten tetrahedra saved through Engine without previews, then twice through the editor for cold and cached generated previews. Compare generation zones, since the first pass also creates files. Follow [GPU timing guidance](NativeTestQualification.md#performance-qualification-and-concurrent-agents). |
+| `ThumbnailVulkanTests FEditorThumbnailVulkanTests.MeshBatchSavesWithoutWaitingForPreviews` | Ten tetrahedra saved through Engine, then twice through the editor. Between the cold and cached editor saves, the separate `pool` pass renders and reads back the meshes, reporting cache writes and skips. Cached means display-ready. P0 generated images inside the cold save. Follow [GPU timing guidance](NativeTestQualification.md#performance-qualification-and-concurrent-agents). |
 
 After each successful run preserve `Testing/Temporary/LastTest.log` from
 the preset build directory before another CTest invocation overwrites it.
@@ -225,8 +229,10 @@ checking temporary files. `Commit` includes callbacks and finalization.
 `Catalog` measures metadata publication through notification return.
 `Admit` samples unfinished operations and their submitted sizes separately
 from charged slots and bytes awaiting host retirement. These are accounting
-values, not heap residency. `Thumbnail.Save.Generate` nests inside
-`Thumbnail.Save.Prepare`. `Scene.Import.Publish` includes graph preparation
+values, not heap residency. Historical P0 and P1 traces nest
+`Thumbnail.Save.Generate` inside `Thumbnail.Save.Prepare`. P2 retires both
+zones. Check draw and readback counters around saves and measure the pool
+pass separately. `Scene.Import.Publish` includes graph preparation
 and commit. `ObjectGraph.Scan` counts reference scans, excluding separate
 pinning and retirement walks. Never add nested intervals to their parents.
 

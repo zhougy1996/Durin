@@ -436,7 +436,7 @@ The scene importer follows these steps.
 - resolves texture bindings and mesh slots to plan rows after unused textures are removed;
 - creates, binds and validates each candidate in one pass through textures, materials and instances, then static meshes;
 - publishes the validated graph and marks imported packages Dirty;
-- optionally saves ordinary packages in dependency order, retaining all imported objects on save failure.
+- optionally submits ordinary packages in dependency order through `FAssetSaveBatch`, retaining all imported objects on save failure.
 
 Scene material policy is explicit. `FSceneMaterialImportOptions` defaults to
 CreateMaterials: the importer publishes editable `DMaterial` graphs under the
@@ -512,14 +512,18 @@ publication boundary. Engine exposes no generic `CreateAsset` materialization
 seam.
 
 The completed `FAssetImportReport` exposes diagnostics and output summaries.
-`ImportedPackages` follows publication and save order. Output summaries alone
+`ImportedPackages` follows publication and save submission order. Independent writes may finish out of order. Output summaries alone
 do not prove saving. Task `GetObjects` and
 `ImportedObjectPaths` contain actual published outputs, excluding existing material
 mappings that were used without modification. `bSave` is false by default: ordinary
 imports create Dirty, NewlyCreated assets. When saving is selected, `SaveResult`
-retains successful saves, the failed package and native persistence facts. Fault
+retains the path and native persistence result for each selected package. Fault
 and save context are captured at submission, not at a later UI tick. Save failure
 or cancellation preserves imported live objects for ordinary save retry.
+Scene submission order does not enforce commit order. If a newly imported
+dependency fails, its consumers may already be on disk. Retry the unsaved
+outputs before reopening the graph. Cancellation alone emits no persistence
+error. A real write failure remains visible even when later work is canceled.
 
 Scene model outputs retain their one-time import policy, including with
 `bReplaceExisting=true`: occupied scene outputs reject rather than overwrite an

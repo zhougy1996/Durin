@@ -28,8 +28,6 @@ namespace Durin
 		DURINED_API auto SubmitImage(FThumbnailImageRenderer Renderer) -> void;
 	private:
 		friend class FAssetThumbnailPool;
-		friend class DThumbnailManager;
-		static auto GenerateForSave(class DThumbnailRenderer& Renderer, DObject& Asset, struct FObjectThumbnail& Out) -> bool;
 		friend class FThumbnailPreviewScene;
 		std::shared_ptr<const struct FSkyLightUpdateStatus> SkyStatus;
 		uint64 SkyPublication = 0;

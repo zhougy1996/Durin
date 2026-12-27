@@ -23,7 +23,7 @@
 #include "Asset/Asset.h"
 #include "Asset/AssetCompilingManager.h"
 #include "Asset/AssetImportData.h"
-#include "Asset/PackageSerialization.h"
+#include "Asset/PackageSaveBatch.h"
 #include "Asset/SourceHint.h"
 #include "DObject/DObjectGlobals.h"
 #include "DObject/ObjectGraphReplacement.h"
@@ -178,7 +178,7 @@ struct FSceneImportState final : IAssetImportOperation
 	std::vector<DMaterialInterface*> Materials;
 	std::vector<FObjectReplacementPackagePair> Pairs;
 	std::unique_ptr<FObjectGraphReplacement> Publication;
-	Tasks::TTask<FSavePackageResult> SaveTask;
+	std::unique_ptr<FAssetSaveBatch> SaveBatch;
 	std::vector<DObject*> CleanupObjects;
 	std::atomic<size_t> BuiltCount = 0;
 
@@ -571,46 +571,35 @@ auto FSceneImportState::Publish(FAssetImportProgress& Progress) -> void
 
 auto FSceneImportState::AdvanceSave(FAssetImportProgress& Progress, bool bCanceled) -> void
 {
-	if (!Report.SaveResult) Report.SaveResult.emplace();
-	auto& Batch = *Report.SaveResult;
-	const size_t Index = Batch.SavedPackages.size();
-	if (Index == Pairs.size())
+	if (!SaveBatch)
 	{
-		Stage = EStage::Cleanup;
-		return;
+		std::vector<DPackage*> Packages;
+		for (const auto& Pair : Pairs) Packages.push_back(Pair.Prepared);
+		SaveBatch = std::make_unique<FAssetSaveBatch>(Packages, *SaveArgs);
+		Progress = {EAssetImportPhase::Saving, "Saving imported packages", 0, Packages.size()};
 	}
-	auto* Package = Pairs[Index].Prepared;
-	if (SaveTask.IsValid())
+	if (bCanceled) SaveBatch->Cancel();
+	const bool Done = SaveBatch->Tick();
+	Progress.Completed = SaveBatch->NumCompleted();
+	if (!Done) return;
+	Report.SaveResult = SaveBatch->Finish();
+	SaveBatch.reset();
+	Stage = EStage::Cleanup;
+	if (const auto* Failed = Report.SaveResult->FirstFailure())
 	{
-		if (!SaveTask.IsCompleted()) return;
-		Batch.Result = SaveTask.GetResult();
-		SaveTask = {};
-	}
-	else
-	{
-		Progress = {EAssetImportPhase::Saving, Package->GetPackagePath(), Index, Pairs.size()};
-		if (!bCanceled)
-		{
-			SaveTask = SavePackageAsync(Package, *SaveArgs);
-			return;
-		}
-		Batch.Result = {.Error = UnifiedError::FError{AssetWriteErrors::Cancelled, "Save was cancelled after importing assets."}};
-	}
-	if (!Batch.Result)
-	{
-		Batch.FailedPackage = Package->GetPackagePathIdentity();
-		const std::string_view Disposition = Batch.Result.State == EPackageWriteState::Committed || Batch.Result.State == EPackageWriteState::NotCommitted ? ""
-			: "Current package files may have changed; inspect recovery details. ";
+		const auto Saved = std::ranges::count_if(Report.SaveResult->Outcomes,
+			[](const auto& Row) { return IsPackageSaveCommitted(Row.Result); });
+		const bool Uncertain = Failed->Result.State == EPackageWriteState::RecoveryRequired
+			|| Failed->Result.State == EPackageWriteState::Unknown;
 		Report.Message = std::format("Import complete; saved {} of {} packages; save failed for {}: {}{}",
-			Batch.SavedPackages.size(), Pairs.size(), Batch.FailedPackage.ToString(), Disposition,
-			Batch.Result.Error ? Batch.Result.Error->ToString() : std::string{});
+			Saved, Pairs.size(), Failed->Path.ToString(), Uncertain ? "Inspect recovery files. " : "",
+			Failed->Result.Error->ToString());
 		Report.Diagnostics.push_back({.Severity = EImportDiagnosticSeverity::Error,
 			.Category = EImportDiagnosticCategory::PersistenceFailure, .Phase = "scene-save",
 			.Message = Report.Message});
-		Stage = EStage::Cleanup;
-		return;
 	}
-	Batch.SavedPackages.push_back(Package->GetPackagePathIdentity());
+	else if (!Report.SaveResult->Succeeded())
+		Report.Message = "Import complete. Saving cancelled. Unsaved packages remain dirty.";
 }
 
 auto FSceneImportState::BeginCleanup(FAssetImportProgress& Progress) -> void
@@ -633,7 +622,7 @@ auto FSceneImportState::Finish() -> FCompletion
 	Report.Outputs = Data.TakeSummaries();
 	Data = {};
 	Input = {};
-	if (!Report || (Report.SaveResult && !*Report.SaveResult))
+	if (!Report || (Report.SaveResult && Report.SaveResult->FirstFailure()))
 		FFeedbackContext::Get().Error(Report.Message);
 	return {std::move(Report), std::move(OutputOwners)};
 }
@@ -720,7 +709,7 @@ auto FSceneImportState::Advance(FAssetImportProgress& Progress, const std::atomi
 				break;
 			case EStage::Save:
 				AdvanceSave(Progress, bCanceled);
-				if (SaveTask.IsValid()) return std::nullopt;
+				if (SaveBatch) return std::nullopt;
 				break;
 			case EStage::Cleanup:
 				BeginCleanup(Progress);

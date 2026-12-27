@@ -13,6 +13,7 @@ namespace Durin
 		inline constexpr UnifiedError::FErrorId InvalidPackageType{"PackageSave", "InvalidPackageType"};
 		inline constexpr UnifiedError::FErrorId IoError{"PackageSave", "IoError"};
 		inline constexpr UnifiedError::FErrorId StaleData{"PackageSave", "StaleData"};
+		inline constexpr UnifiedError::FErrorId TooLarge{"PackageSave", "TooLarge"};
 		inline constexpr UnifiedError::FErrorId Busy{"PackageSave", "Busy"};
 		inline constexpr UnifiedError::FErrorId ShuttingDown{"PackageSave", "ShuttingDown"};
 	}
@@ -20,7 +21,8 @@ namespace Durin
 	namespace PackageSavePrivate
 	{
 		// Internal detached-work owner shared by file-only and Engine adapters.
-		COREDOBJECT_API auto CheckAsyncAdmission(uint64 Bytes = 0) -> FSavePackageResult;
+		// A valid blocker denotes temporary capacity pressure. Wait only on this completion.
+		COREDOBJECT_API auto CheckAsyncAdmission(uint64 Bytes = 0, Tasks::FTask* Blocker = nullptr, const DPackage* Package = nullptr) -> FSavePackageResult;
 		COREDOBJECT_API auto PollAsyncSaves() -> void;
 		COREDOBJECT_API auto SetAsyncSaveAdmission(bool bAccepting) -> void;
 	}

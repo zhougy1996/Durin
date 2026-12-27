@@ -2,6 +2,7 @@
 #include "CookTestCapture.h"
 #include "NativeTaskEnvironment.h"
 #include "NativeAssetBaseline.h"
+#include "Asset/PackageSaveBatch.h"
 #include "AssetRegistry/Catalog.h"
 #if DURIN_WITH_EDITOR
 #include "FileHelpers.h"
@@ -6932,7 +6933,113 @@ TEST_F(FPackageAssetTests, AsyncSaveRejectsChangedDestinationAndStagedClosureFil
 	}
 }
 
-TEST_F(FPackageAssetTests, BatchFailureKeepsEarlierCommitAndDoesNotAttemptLaterPackages)
+TEST_F(FPackageAssetTests, HeadlessBatchReclaimsCompletedSlotsAndKeepsLaterEdits)
+{
+	using namespace Durin;
+	InitializeAssetTests();
+	FAsyncSaveScope Saves;
+	std::vector<DPackage*> Packages;
+	std::vector<TStrongObjectPtr<DPackageAssetForTest>> Assets;
+	for (int Index = 0; Index < 80; ++Index)
+	{
+		FPackagePath Path;
+		ASSERT_TRUE(FPackagePath::TryCreate(std::format("/TestAssets/Window{}", Index), Path));
+		DPackageAssetForTest* Asset = nullptr;
+		ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Asset));
+		Asset->Value = Index;
+		Assets.emplace_back(Asset);
+		Packages.push_back(Asset->GetPackage());
+		Packages.back()->MarkDirty();
+	}
+
+	// Hold the named-thread continuations without pumping the editor or engine loop.
+	std::vector<Tasks::TTask<FSavePackageResult>> Submitted;
+	for (auto* Package : Packages)
+	{
+		Tasks::FTask Blocker;
+		if (!PackageSavePrivate::CheckAsyncAdmission(0, &Blocker))
+		{
+			ASSERT_TRUE(Blocker.IsValid());
+			break;
+		}
+		Submitted.push_back(SavePackageAsync(Package));
+	}
+	ASSERT_GT(Submitted.size(), 1u);
+	ASSERT_LT(Submitted.size(), Packages.size());
+	FAssetSaveBatch Batch(std::span{Packages}.subspan(Submitted.size()));
+	EXPECT_FALSE(Batch.Tick());
+	EXPECT_EQ(Batch.NumCompleted(), 0u);
+	Assets.front()->Value = 999;
+	Packages.front()->MarkDirty();
+	// The synchronous wait must make progress under external pressure.
+	ASSERT_TRUE(Batch.Finish());
+	for (const auto& Task : Submitted)
+	{
+		ASSERT_TRUE(Task.Wait(std::numeric_limits<double>::infinity()));
+		ASSERT_TRUE(Task.GetResult());
+	}
+	EXPECT_TRUE(Packages.front()->IsDirty());
+	for (auto* Package : Packages) EXPECT_TRUE(FindPackageExact(Package->GetPackagePathIdentity()));
+	EXPECT_TRUE(PackageSavePrivate::CheckAsyncAdmission(256ull * 1024 * 1024));
+}
+
+TEST_F(FPackageAssetTests, ReferenceOrderDoesNotChangeIndividualWriteResults)
+{
+	using namespace Durin;
+	InitializeAssetTests();
+	FPackagePath OwnerPath, TargetPath;
+	ASSERT_TRUE(FPackagePath::TryCreate("/TestAssets/Owner", OwnerPath));
+	ASSERT_TRUE(FPackagePath::TryCreate("/TestAssets/Target", TargetPath));
+	DPackageAssetForTest* Owner = nullptr;
+	DPackageAssetForTest* Target = nullptr;
+	ASSERT_TRUE(CreatePackageLeafAssetForTesting(OwnerPath, Owner));
+	ASSERT_TRUE(CreatePackageLeafAssetForTesting(TargetPath, Target));
+	Owner->ExternalReference = Target;
+	ASSERT_TRUE(SavePackage(Target->GetPackage()));
+	auto Access = FPackageFileAccess::TryReadPackage(Testing::GetTestWorkDirectory() / "Assets/Target.dasset");
+	ASSERT_TRUE(Access);
+	std::array Packages{Owner->GetPackage(), Target->GetPackage()};
+	for (int Pass = 0; Pass < 2; ++Pass)
+	{
+		for (auto* Package : Packages) Package->MarkDirty();
+		const auto Report = SavePackages(Packages);
+		ASSERT_EQ(Report.Outcomes.size(), Packages.size());
+		ASSERT_NE(Report.FirstFailure(), nullptr);
+		EXPECT_EQ(Report.FirstFailure()->Path, TargetPath);
+		EXPECT_TRUE(Report.Outcomes[Pass].Result);
+		EXPECT_TRUE(IsPackageSaveCommitted(Report.Outcomes[Pass].Result));
+		EXPECT_FALSE(Owner->GetPackage()->IsDirty());
+		EXPECT_TRUE(Target->GetPackage()->IsDirty());
+		std::ranges::reverse(Packages);
+	}
+}
+
+TEST_F(FPackageAssetTests, BatchWaitsForPriorCaptureOfSamePackage)
+{
+	using namespace Durin;
+	InitializeAssetTests();
+	FPackagePath Path;
+	ASSERT_TRUE(FPackagePath::TryCreate("/TestAssets/SameDestination", Path));
+	DPackageAssetForTest* Asset = nullptr;
+	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Asset));
+	auto* Package = Asset->GetPackage();
+	Asset->DisplayName = FName("First");
+	auto First = SavePackageAsync(Package);
+	Asset->DisplayName = FName("Later");
+	Package->MarkDirty();
+	FAssetSaveBatch Batch(std::array{Package});
+	EXPECT_FALSE(Batch.Tick());
+	EXPECT_TRUE(Package->IsDirty());
+	ASSERT_TRUE(Batch.Finish());
+	EXPECT_TRUE(First.GetResult());
+	const auto Disk = FindPackageExact(Path);
+	ASSERT_TRUE(Disk);
+	ASSERT_EQ(Disk->TopLevelAssets.size(), 1u);
+	ASSERT_NE(Disk->TopLevelAssets.front().FindTag("TestDisplayName"), nullptr);
+	EXPECT_EQ(*Disk->TopLevelAssets.front().FindTag("TestDisplayName"), "Later");
+}
+
+TEST_F(FPackageAssetTests, BatchFailureKeepsIndependentCommitsAndReportsEachPackage)
 {
 	using namespace Durin;
 	InitializeAssetTests();
@@ -6959,10 +7066,16 @@ TEST_F(FPackageAssetTests, BatchFailureKeepsEarlierCommitAndDoesNotAttemptLaterP
 	const auto Batch = SavePackages(Input);
 	Access.reset();
 	EXPECT_FALSE(Batch);
-	EXPECT_EQ(Batch.SavedPackages, std::vector{Paths[2]});
-	EXPECT_EQ(Batch.FailedPackage, Paths[0]);
+	ASSERT_EQ(Batch.Outcomes.size(), Input.size());
+	ASSERT_NE(Batch.FirstFailure(), nullptr);
+	EXPECT_EQ(Batch.FirstFailure()->Path, Paths[0]);
+	for (size_t I = 0; I < Input.size(); ++I)
+	{
+		EXPECT_EQ(Batch.Outcomes[I].Path, Input[I]->GetPackagePathIdentity());
+		EXPECT_EQ(IsPackageSaveCommitted(Batch.Outcomes[I].Result), I != 1);
+	}
 	EXPECT_TRUE(Packages[0]->IsDirty());
-	EXPECT_TRUE(Packages[1]->IsDirty());
+	EXPECT_FALSE(Packages[1]->IsDirty());
 	EXPECT_FALSE(Packages[2]->IsDirty());
 	for (size_t Index = 0; Index < 3; ++Index)
 	{
@@ -6970,18 +7083,56 @@ TEST_F(FPackageAssetTests, BatchFailureKeepsEarlierCommitAndDoesNotAttemptLaterP
 		auto BytesRead = FFileHelper::LoadFileToArray(Root / std::format("Sequential{}.dbulk", Index));
 		ASSERT_TRUE(BytesRead) << BytesRead.error().GetMessage();
 		Bytes = std::move(*BytesRead);
-		EXPECT_EQ(Bytes, Index == 2 ? Edited : Original);
+		EXPECT_EQ(Bytes, Index == 0 ? Original : Edited);
 		EXPECT_TRUE(FindPackageExact(Paths[Index]));
 		EXPECT_FALSE(IsAssetRegistryProjectionFenced(Paths[Index]));
 	}
-	const std::array RetryInput{Packages[0], Packages[1]};
-	const auto Retry = SavePackages(RetryInput);
-	ASSERT_TRUE(Retry) << (Retry.Result.Error ? Retry.Result.Error->ToString() : std::string{});
-	EXPECT_EQ(Retry.SavedPackages, (std::vector{Paths[0], Paths[1]}));
+	const auto Retry = SavePackages(std::array{Packages[0]});
+	ASSERT_TRUE(Retry);
+	EXPECT_FALSE(Packages[0]->IsDirty());
 	for (const auto& Path : Paths) ASSERT_TRUE(Testing::RemoveAssetPackageForTests(Path));
 }
 
 #if DURIN_WITH_EDITOR
+TEST_F(FPackageAssetTests, SaveAllReturnsBeforeCaptureAndDrainsOnlySubmittedWorkOnCancel)
+{
+	using namespace Durin;
+	InitializeAssetTests();
+	std::vector<TStrongObjectPtr<DPackageAssetForTest>> Owners;
+	for (int Index = 0; Index < 16; ++Index)
+	{
+		FPackagePath Path;
+		ASSERT_TRUE(FPackagePath::TryCreate(std::format("/TestAssets/SaveAll{}", Index), Path));
+		DPackageAssetForTest* Asset = nullptr;
+		ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Asset));
+		Asset->GetPackage()->MarkDirty();
+		Owners.emplace_back(Asset);
+	}
+	struct FReset { ~FReset() { FEditorFileUtils::SetSavePrompt({}); } } Reset;
+	FEditorFileUtils::SetSavePrompt([](auto, const auto&) { return FEditorFileUtils::PR_Success; });
+	auto Batch = FEditorFileUtils::BeginSaveAll();
+	ASSERT_TRUE(Batch);
+	for (const auto& Asset : Owners) EXPECT_TRUE(Asset->GetPackage()->IsDirty());
+	ASSERT_FALSE(Batch->Tick());
+	const auto Submitted = std::ranges::count_if(Owners, [](const auto& Asset) { return !Asset->GetPackage()->IsDirty(); });
+	EXPECT_GT(Submitted, 0);
+	EXPECT_LT(Submitted, Owners.size());
+	Batch->Cancel();
+	const auto Report = Batch->Finish();
+	EXPECT_TRUE(Batch->IsCanceled());
+	ASSERT_EQ(Report.Outcomes.size(), Owners.size());
+	EXPECT_EQ(std::ranges::count_if(Report.Outcomes, [](const auto& Row) {
+		return IsPackageSaveCommitted(Row.Result);
+	}), Submitted);
+	for (const auto& Row : Report.Outcomes)
+	{
+		auto* Package = FindResidentPackage(Row.Path);
+		ASSERT_NE(Package, nullptr);
+		EXPECT_EQ(Package->IsDirty(), !IsPackageSaveCommitted(Row.Result));
+		if (Package->IsDirty()) EXPECT_TRUE(Row.Result.Error && Row.Result.Error->Is(AssetWriteErrors::Cancelled));
+	}
+}
+
 TEST_F(FPackageAssetTests, EditorBatchSavesSharedDependenciesAndResaves)
 {
 	using namespace Durin;
@@ -7001,6 +7152,34 @@ TEST_F(FPackageAssetTests, EditorBatchSavesSharedDependenciesAndResaves)
 			if (Index) Asset->ExternalReference = Assets.front().Get();
 			Assets.emplace_back(Asset);
 			Packages.push_back(Asset->GetPackage());
+		}
+		const char* Mode = std::getenv("DURIN_ASSET_BASELINE");
+		if (Mode && std::string_view(Mode) == "tick")
+		{
+			for (auto* Package : Packages) Package->MarkDirty();
+			struct FReset { ~FReset() { FEditorFileUtils::SetSavePrompt({}); } } Reset;
+			FEditorFileUtils::SetSavePrompt([](auto, const auto&) { return FEditorFileUtils::PR_Success; });
+			using Clock = std::chrono::steady_clock;
+			const auto Start = Clock::now();
+			auto Batch = FEditorFileUtils::BeginSaveAll();
+			ASSERT_TRUE(Batch);
+			ASSERT_EQ(Batch->NumPackages(), Packages.size());
+			const double BeginMs = std::chrono::duration<double, std::milli>(Clock::now() - Start).count();
+			double MaxTickMs = 0;
+			bool Done = false;
+			while (!Done)
+			{
+				const auto Before = Clock::now();
+				ASSERT_LT(Before - Start, std::chrono::minutes(3));
+				ProcessThreadUntilIdle();
+				Done = Batch->Tick();
+				MaxTickMs = std::max(MaxTickMs, std::chrono::duration<double, std::milli>(Clock::now() - Before).count());
+				std::this_thread::yield();
+			}
+			ASSERT_TRUE(Batch->Finish());
+			std::printf("[AssetSaveAll] count=%d begin_ms=%.3f max_tick_ms=%.3f elapsed_ms=%.3f\n", Count, BeginMs,
+				MaxTickMs, std::chrono::duration<double, std::milli>(Clock::now() - Start).count());
+			continue;
 		}
 		for (const std::string_view Pass : {"first", "resave", "mixed", "slow"})
 		{
@@ -7057,10 +7236,12 @@ TEST_F(FPackageAssetTests, BatchSaveFreezesInputOrderAcrossSaveCallbacks)
 	});
 	const auto Saved = SavePackages(Packages);
 	OnPackageSaved().Remove(Handle);
-	ASSERT_TRUE(Saved) << (Saved.Result.Error ? Saved.Result.Error->ToString() : std::string{});
+	ASSERT_TRUE(Saved);
 	EXPECT_EQ(Packages[1], nullptr);
-	EXPECT_EQ(Saved.SavedPackages, (std::vector{FirstPath, SecondPath}));
-	EXPECT_EQ(Saved.Result.State, EPackageWriteState::Committed);
+	ASSERT_EQ(Saved.Outcomes.size(), 2u);
+	EXPECT_EQ(Saved.Outcomes[0].Path, FirstPath);
+	EXPECT_EQ(Saved.Outcomes[1].Path, SecondPath);
+	for (const auto& Row : Saved.Outcomes) EXPECT_TRUE(IsPackageSaveCommitted(Row.Result));
 	ASSERT_TRUE(Testing::RemoveAssetPackageForTests(FirstPath));
 	ASSERT_TRUE(Testing::RemoveAssetPackageForTests(SecondPath));
 }
@@ -7075,8 +7256,11 @@ TEST_F(FPackageAssetTests, BatchInvalidLaterPackageKeepsNewlyCreatedFirstPackage
 	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Asset));
 	const std::array<DPackage*, 2> Packages{Asset->GetPackage(), nullptr};
 	const auto Batch = SavePackages(Packages);
-	EXPECT_TRUE(Batch.Result.Error && Batch.Result.Error->Is(AssetWriteErrors::InvalidData));
-	EXPECT_EQ(Batch.SavedPackages, std::vector{Path});
+	ASSERT_EQ(Batch.Outcomes.size(), 2u);
+	ASSERT_TRUE(Batch.Outcomes[1].Result.Error);
+	EXPECT_TRUE(Batch.Outcomes[1].Result.Error->Is(AssetWriteErrors::InvalidData));
+	EXPECT_EQ(Batch.Outcomes.front().Path, Path);
+	EXPECT_TRUE(IsPackageSaveCommitted(Batch.Outcomes.front().Result));
 	EXPECT_FALSE(Asset->GetPackage()->IsDirty());
 	EXPECT_FALSE(Asset->GetPackage()->IsNewlyCreated());
 	EXPECT_TRUE(FindPackageExact(Path));
@@ -7231,7 +7415,7 @@ TEST_F(FPackageAssetTests, InlineSaveRemovesObsoleteCompanion)
 		ASSERT_TRUE(Asset->Payload.UpdatePayload(Payload));
 		Asset->GetPackage()->MarkDirty();
 		DPackage* Unit[] = {Asset->GetPackage()};
-		const auto Saved = bBundle ? SavePackages(Unit).Result : SavePackageDetailed(Asset->GetPackage());
+		const auto Saved = bBundle ? SavePackages(Unit).Outcomes.front().Result : SavePackageDetailed(Asset->GetPackage());
 		ASSERT_TRUE(Saved) << Saved.Error->ToString();
 		EXPECT_FALSE(Asset->GetPackage()->IsDirty());
 		auto MainAfterRead = FFileHelper::LoadFileToArray(Main);
@@ -7323,7 +7507,7 @@ TEST_F(FPackageAssetTests, BundleAndRenamePreserveCurrentFormat)
 	ASSERT_TRUE(Durin::CreatePackageLeafAssetForTesting(SourcePath, Asset));
 	Asset->Value = 91;
 	Durin::DPackage* Packages[] = {Asset->GetPackage()};
-	ASSERT_TRUE(Durin::SavePackages(Packages, {}).Result);
+	ASSERT_TRUE(Durin::SavePackages(Packages, {}));
 	ASSERT_EQ(Durin::FindPackageExact(SourcePath)->FormatVersion,
 		Durin::ObjectPackage::DastFormatVersion);
 
@@ -10929,7 +11113,7 @@ TEST_F(FPackageAssetTests, PackageSavesRejectReadOnlyContentMounts)
 	ASSERT_TRUE(Durin::CreatePackageLeafAssetForTesting(Path, Asset));
 	Durin::DPackage* Package = Asset->GetPackage();
 	const Durin::FSavePackageResult BundleSaved = Durin::SavePackages(
-			std::span<Durin::DPackage* const>(&Package, 1), {}).Result;
+			std::span<Durin::DPackage* const>(&Package, 1), {}).Outcomes.front().Result;
 	EXPECT_TRUE(BundleSaved.Error && BundleSaved.Error->Is({"AssetMutation", "ReadOnlyMode"}));
 	EXPECT_NE((BundleSaved.Error ? BundleSaved.Error->ToString() : std::string{}).find("Content mount /ReadOnly/ is read-only."), std::string::npos);
 	const auto Saved = Durin::SavePackageDetailed(Package);

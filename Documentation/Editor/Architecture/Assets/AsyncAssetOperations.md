@@ -80,7 +80,7 @@ transaction is active, an editor-driven task waits for retirement or cancellatio
 and rechecks destinations and mapped materials before retrying. An explicit blocking
 task wait reports a busy publication if its owner still needs the game thread.
 Committed packages are marked Dirty. Optional persistence
-then uses ordinary `DPackage::SaveAsync` tasks; graph preparation never spans disk
+then advances an ordinary `FAssetSaveBatch`. Graph preparation ends before disk
 I/O. Save failure or cancellation preserves all imported live assets. The import
 report separates `ImportedPackages` from optional `SaveResult`; ordinary package
 saving provides retry. Reference refresh and render fences settle before retirement.
@@ -117,7 +117,7 @@ another duplication or graph discard.
 
 ## Typed Adapters and UI
 
-Editor async consumers call `SavePackageAsync(Package, Args)`
+Single-package editor consumers call `SavePackageAsync(Package, Args)`
 and retain `Tasks::TTask<FSavePackageResult>` directly. Immediate rejection is a
 completed task containing the original failure, with no separate admission output.
 The Task represents final persistence and Registry disposition. Texture import

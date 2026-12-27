@@ -53,17 +53,30 @@ namespace Durin
 		FByteBuffer& OutBulkBytes,
 		const FAssetPackageSerializationOptions& Options = {}
 	) -> ObjectPackage::FPackageWriterResult;
+	struct FAssetPackageOutcome
+	{
+		FPackagePath Path;
+		FSavePackageResult Result;
+	};
+
 	struct FAssetBatchSaveResult
 	{
-		// Outcome of the last attempted member, or the batch admission error.
-		FSavePackageResult Result;
-		std::vector<FPackagePath> SavedPackages;
-		FPackagePath FailedPackage;
-		auto Succeeded() const -> bool { return Result.Succeeded(); }
+		// Input order is independent of disk and callback order. A committed
+		// package can still have a cleanup error.
+		std::vector<FAssetPackageOutcome> Outcomes;
+		auto FirstFailure() const -> const FAssetPackageOutcome*
+		{
+			for (const auto& Entry : Outcomes)
+				if (Entry.Result.Error && !Entry.Result.Error->Is(AssetWriteErrors::Cancelled)) return &Entry;
+			return nullptr;
+		}
+		auto Succeeded() const -> bool
+		{
+			return std::ranges::all_of(Outcomes, [](const auto& Entry) { return Entry.Result.Succeeded(); });
+		}
 		explicit operator bool() const { return Succeeded(); }
 	};
-	// Saves in input order. Stops at the first failure;
-	// SavedPackages stay committed. Result describes the last attempted write.
+	// Independent failures do not prevent later packages from saving.
 	ENGINE_API auto SavePackages(
 		std::span<DPackage* const> Packages,
 		const FAssetPackageSaveArgs& Args = {}

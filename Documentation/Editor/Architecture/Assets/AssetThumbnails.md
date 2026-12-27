@@ -4,11 +4,10 @@ Summary: Define the shared Thumbnail Manager, renderer, asset-thumbnail, pool, p
 
 Modules: DurinEd, ContentBrowser, MainFrame, MaterialEditor, TextureEditor, StaticMeshEditor, LevelEditor
 
-Last reviewed: 2026-12-20
+Last reviewed: 2026-12-27
 
-Asset thumbnails are optional editor-derived data. They never replace authored
-packages or source files, and deleting the thumbnail cache cannot lose project
-content.
+Generated previews are disposable editor data. Embedded images belong to
+the package and survive ordinary saves, including edits to the asset.
 
 ## Public Model And Ownership
 
@@ -100,7 +99,8 @@ covers both key encoding and preview implementation changes; bump it when fixtur
 shader or rendering behavior changes. This deliberately invalidates the shared
 thumbnail cache rather than exposing separate per-renderer version contracts.
 Older cache objects are regenerated automatically. The project-local
-`DerivedDataCache/Thumbnails` store uses PNG objects and a persistent index.
+`DerivedDataCache/AssetThumbnails` store uses PNG objects and a persistent
+index separate from ordinary source images.
 Renaming the reflected renderer class changes cache identity.
 
 Material and MaterialInstance draws acquire the retained
@@ -473,6 +473,21 @@ Unsupported exact classes create no pool
 job and remain icon-only.
 
 ## Persistence, Corruption, And Shutdown
+
+A save captures existing package images. It never asks a renderer to
+prepare, flushes a frame for a thumbnail or waits for pixels. Catalog
+publication feeds the ordinary pool on subsequent ticks. Visible demand
+can regenerate a missing preview after journal rollover or cache eviction.
+Only the shared pool and pools configured with a cache root request optional
+readback for clean cacheable assets. Display can finish before encoding.
+A full cache queue may skip a write. Generation leaves package bytes and
+Dirty state alone.
+
+For a clean ordinary request the package image takes priority over the
+derived store. The v18 table has no provenance or revision for a particular
+image. Preserve legacy embedded images like custom images. Older generated
+images embedded by earlier editors may therefore remain stale. New generated
+images never enter the package map.
 
 Warm requests load compatible PNG objects and upload them without loading the
 authored asset or creating a preview scene. Decode admission is bounded by the

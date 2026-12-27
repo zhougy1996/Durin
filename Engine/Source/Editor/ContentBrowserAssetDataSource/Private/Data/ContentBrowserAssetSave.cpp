@@ -50,6 +50,7 @@ namespace Durin::ContentBrowser::AssetDataSource::Private
 			else FallbackFeedback.Serialize(Level, Message);
 		};
 		std::vector<FContentBrowserNativeItem> Packages;
+		std::unordered_set<FPackagePath> Seen;
 		for (const auto& Item : Items)
 		{
 			if (Item.Kind != EContentBrowserItemKind::Asset || !Item.PackagePath.IsValid())
@@ -57,10 +58,14 @@ namespace Durin::ContentBrowser::AssetDataSource::Private
 				Report(ELogLevel::Error, "Save requires asset items.");
 				return false;
 			}
-			if (std::ranges::none_of(Packages, [&](const auto& Entry) { return Entry.PackagePath == Item.PackagePath; })) Packages.push_back(Item);
+			if (Seen.insert(Item.PackagePath).second) Packages.push_back(Item);
 		}
-		std::ranges::sort(Packages, {}, [](const auto& Item) { return Item.PackagePath.ToString(); });
+		std::ranges::sort(Packages, {}, [](const auto& Item) { return Item.PackagePath.GetView(); });
 		FContentChangeBatch Changes;
+		std::vector<DPackage*> Selected;
+		std::vector<TStrongObjectPtr<DObject>> Owners;
+		FFeedbackContext Feedback({}, Report);
+		FScopedFeedbackContext Scope(Feedback);
 		bool Stopped = false;
 		for (const auto& Item : Packages)
 		{
@@ -78,8 +83,6 @@ namespace Durin::ContentBrowser::AssetDataSource::Private
 				Report(ELogLevel::Error, Item.PackagePath.ToString() + ": " + Error);
 				continue;
 			}
-			FFeedbackContext Feedback({}, Report);
-			FScopedFeedbackContext Scope(Feedback);
 			auto* Package = FindResidentPackage(Item.PackagePath);
 			std::optional<UnifiedError::FError> LoadError;
 			if (!Package && Flags == EContentBrowserItemSaveFlags::None) Package = LoadPackage(Item.PackagePath, &LoadError);
@@ -88,24 +91,28 @@ namespace Durin::ContentBrowser::AssetDataSource::Private
 				Feedback.Error(LoadError ? LoadError->ToString() : "Package unavailable: " + Item.PackagePath.ToString());
 				continue;
 			}
-			std::vector<TStrongObjectPtr<DObject>> Owners;
 			Owners.emplace_back(Package);
 			for (auto* Asset : Package->GetTopLevelAssets()) Owners.emplace_back(Asset);
 			if (Host.CanMutateContent && !Host.CanMutateContent()) { Report(ELogLevel::Error, "Save admission was withdrawn during loading."); break; }
 			if (Package->GetPackagePathIdentity() != Item.PackagePath) continue;
 			if (EnumHasAnyFlags(Flags, EContentBrowserItemSaveFlags::SaveOnlyIfDirty) && !Package->IsDirty()) continue;
-			const auto Written = DEditorLoadingAndSavingUtils::SavePackage(Package);
+			Selected.push_back(Package);
+		}
+		const auto Batch = DEditorLoadingAndSavingUtils::SavePackagesDetailed(Selected, Host.CanMutateContent);
+		for (size_t Index = 0; Index < Batch.Outcomes.size(); ++Index)
+		{
+			const auto& [Identity, Written] = Batch.Outcomes[Index];
+			auto* Package = Selected[Index];
 			if (IsPackageSaveCommitted(Written))
 			{
 				Success = true;
-				const auto Path = Item.PackagePath.ToString();
+				const auto Path = Identity.ToString();
 				const auto Physical = PackageFiles::Destination(ContentStorage::FContentMountPaths::VirtualToPhysical(Path), Package->GetPreferredExtension()).generic_string();
 				Changes.Changes.push_back({EContentChangeKind::Modified, Physical, Physical, Path, Path});
 			}
-			else Stopped = true;
 			if (!Written)
 			{
-				Feedback.Error(Item.PackagePath.ToString() + ": " + Written.Error->ToString());
+				Feedback.Error(Identity.ToString() + ": " + Written.Error->ToString());
 				Changes.bFullRefresh = true;
 			}
 		}

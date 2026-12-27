@@ -331,13 +331,11 @@ the captured package is still live at its original identity and that the
 destination still maps to the same writable mount path.
 The writer checks the main file, companion and staged files against their
 captured stamps. Changes to catalog records alone do not invalidate captured
-bytes. `SavePackages` commits each package independently in input order.
-It stops at the first failure and keeps earlier commits.
-`FAssetBatchSaveResult` reports `SavedPackages`,
-`FailedPackage`, and the last attempted save in `Result`. The write state and error
-describe that package.
+bytes. `FAssetSaveBatch` records one path and native result per input in
+`FAssetBatchSaveResult::Outcomes`. Independent members can commit out of order.
+Use each member's physical write state even when its result carries an error.
 
-Editor consumers directly retain and observe the typed save Task and consume its
+Single-package editor consumers directly retain and observe the typed save Task and consume its
 native `FSavePackageResult`; no editor result adapter is involved. The feature
 owner presents successful saves once at its own completion boundary.
 Dropping UI observation does not cancel admitted Engine work or retain callbacks
@@ -355,8 +353,7 @@ packages; path-associated `Warnings` report save errors.
 A mixed batch returns a failed terminal state with `PartiallyPersisted`, retains
 the successful files, and emits one completion notification for those successes.
 Content Browser refreshes after partial persistence even when the aggregate result
-is unsuccessful. `SavePackages` stops at the first failure instead of continuing,
-but also preserves earlier successes. Canonical resaves retain per-package
+is unsuccessful. Canonical resaves retain per-package
 verification and recovery; they do not roll back earlier successful packages.
 
 ## Rename And Private Byte Transformations

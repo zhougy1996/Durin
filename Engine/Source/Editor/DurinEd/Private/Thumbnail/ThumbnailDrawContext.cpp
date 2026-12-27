@@ -1,22 +1,8 @@
 #include "Thumbnail/ThumbnailDrawContext.h"
-#include "Profiling/Profiling.h"
-#include "Tasks/TaskScheduler.h"
 #include "Thumbnail/ThumbnailRenderer.h"
 #include "DObject/Object.h"
 #include "Thumbnail/ThumbnailRenderTarget.h"
-#include "PSOPrecacheMaterial.h"
-#include "Thumbnail/ThumbnailPreviewScene.h"
 #include "DObject/WeakObjectPtr.h"
-#include "DObject/Package.h"
-#include "DObject/ObjectThumbnail.h"
-#include "Image/ImageEncoder.h"
-#include "Asset/AssetCompilingManager.h"
-#include "Asset/StreamableHandle.h"
-#include "RHICommandList.h"
-#include "RenderingThread.h"
-#include "DynamicRHI.h"
-#include "Engine/Engine.h"
-#include "IRendererModule.h"
 #include "Rendering/SkyLightSceneProxy.h"
 
 namespace Durin
@@ -32,56 +18,6 @@ namespace Durin
 		Impl->Object = Object;
 	}
 	FThumbnailDrawContext::~FThumbnailDrawContext() = default;
-	auto FThumbnailDrawContext::GenerateForSave(DThumbnailRenderer& Renderer, DObject& Asset, FObjectThumbnail& Out) -> bool
-	{
-		DURIN_PROFILE_CPU_ZONE_NAMED("Thumbnail.Save.Generate");
-		FThumbnailDrawContext Draw(&Asset);
-		FAssetCompilingManager::Get().FinishCompilationForObject(Asset);
-		// A renderer may also be waiting on its preview mesh, shaders or GPU resources.
-		const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
-		for (;;)
-		{
-			const auto Ready = Renderer.PrepareDraw(&Asset, Draw);
-			if (!Ready) return false;
-			if (*Ready) break;
-			if (std::chrono::steady_clock::now() >= Deadline) return false;
-			ProcessAsyncLoading();
-			FAssetCompilingManager::Get().ProcessAsyncTasks(true);
-			ProcessThreadUntilIdle();
-			// A synchronous save holds the editor frame open, including pending sky and PSO work.
-			if (auto* Module = GEngine ? GEngine->GetRendererModule() : nullptr)
-				EnqueueRenderCommand("AdvanceSaveThumbnailResources", [Module](FRHICommandListImmediate& Commands) {
-					if (GDynamicRHI) GDynamicRHI->RHICollectCompletedResources();
-					Module->BeginFrame_RenderThread(Commands);
-				});
-			FlushRenderingCommands();
-			if (!IsValid(&Asset) || !IsValid(&Renderer)) return false;
-			std::this_thread::sleep_for(std::chrono::milliseconds(1));
-		}
-
-		FThumbnailRenderTarget Output;
-		if (!Output.IsAvailable()) return false;
-		Draw.DrawPrepared(Renderer, &Asset, Output);
-		if (!Draw.Validate()) return false;
-		const auto CaptureDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
-		do
-		{
-			// A synchronous save holds the editor frame open. Progress its readback explicitly.
-			EnqueueRenderCommand("PollSaveThumbnail", [](FRHICommandListImmediate& Commands) { Commands.PollReadbacks(); });
-			auto Capture = Draw.Result.PollCapture();
-			if (!Capture) return false;
-			if (*Capture)
-			{
-				const auto& Size = Output.GetOutputSettings();
-				Out.Width = Size.Width;
-				Out.Height = Size.Height;
-				return Draw.Validate() && Image::EncodeRgba8Png(**Capture, Size.Width, Size.Height, Out.CompressedImageData);
-			}
-			FlushRenderingCommands();
-			std::this_thread::sleep_for(std::chrono::milliseconds(1));
-		} while (std::chrono::steady_clock::now() < CaptureDeadline);
-		return false;
-	}
 
 	auto FThumbnailDrawContext::DrawPrepared(DThumbnailRenderer& Renderer, DObject* Object, FThumbnailRenderTarget& Output) -> void
 	{

@@ -71,6 +71,7 @@
 #include "Dialogs/MessageDialog.h"
 #include "Misc/ContentMountPaths.h"
 #include "FileHelpers.h"
+#include "Asset/PackageSaveBatch.h"
 #include "PackageTools.h"
 #include "ObjectTools.h"
 #include "AssetDeleteModel.h"
@@ -86,6 +87,8 @@ namespace Durin::MainFrame
 
 	struct FMainFrameContext
 	{
+		std::shared_ptr<FAssetSaveBatch> Saving;
+		FNotificationId SaveProgress = 0;
 		FMainFrameContext()
 		{
 			SetAssetImportBrowserSync([this](std::span<DObject* const> Objects) {
@@ -404,8 +407,21 @@ namespace Durin::MainFrame
 				Add("ConsoleDrawer", "Console", [this] { RequestedDrawer = EMainFrameDrawerTool::Console; }, {}, {},
 					[this] { return bConsoleDrawer || (Drawer.IsOpen() && DrawerTool == EMainFrameDrawerTool::Console); });
 				Add("Export", "Export Game...", [this] { bExportOpen = !bExportOpen; }, {}, {}, [this] { return bExportOpen; });
-				Add("SaveAll", "Save All Packages", [] { DEditorLoadingAndSavingUtils::SaveDirtyPackagesWithDialog(true, true); }, {},
-					[] { return GEditor && GEditor->GetCapabilities().bEditWorld && GEditor->CanTransact(); });
+				Add("SaveAll", "Save All Packages", [this] {
+					auto Owner = Host.lock();
+					if (!Owner || Owner->Saving || !GEditor) return;
+					Owner->Saving = FEditorFileUtils::BeginSaveAll();
+					if (Owner->Saving)
+						Owner->SaveProgress = GEditor->GetNotificationManager().BeginProgress({
+							.Message = "Saving packages...", .Progress = 0.f,
+							.Cancel = [Weak = std::weak_ptr(Owner->Saving)] {
+								if (auto Batch = Weak.lock()) Batch->Cancel();
+							}});
+				}, {}, [this] {
+					auto Owner = Host.lock();
+					return Owner && !Owner->Saving && !Owner->Exit.IsPending() && GEditor
+						&& GEditor->GetCapabilities().bEditWorld && GEditor->CanTransact();
+				});
 				Add("Plugins", "Plugins...", [this] { bPluginsOpen = !bPluginsOpen; }, {}, {}, [this] { return bPluginsOpen; });
 				Add("Preferences", "Editor Preferences...", [] { FEditorSettingsRegistry::Get().RequestOpen("editor.appearance"); });
 				Add("ProjectSettings", "Project Settings...", [] { FEditorSettingsRegistry::Get().RequestOpen(FGameMapsSettingsPage::PageId); });
@@ -849,7 +865,7 @@ namespace Durin::MainFrame
 
 		auto ProcessExit(FMainFrameContext& Context, bool Native) -> void
 		{
-			if (!Context.Exit.IsPending() || Native != (Context.Shell && !Context.Exit.IsRestart())) return;
+			if (Context.Saving || !Context.Exit.IsPending() || Native != (Context.Shell && !Context.Exit.IsRestart())) return;
 			auto* Editors = Context.AssetEditors.Get();
 			if (Editors && Editors->GetNextCloseToolkit()) return;
 			const auto Toolkits = Editors ? FToolkitManager::Get().GetToolkits(Editors) : std::vector<std::shared_ptr<FAssetEditorToolkit>>{};
@@ -1841,6 +1857,26 @@ namespace Durin
 		if (!Context) return;
 		auto* Editor = Context->Editor.Get();
 		if (!Editor) return;
+		if (const auto& Batch = Context->Saving)
+		{
+			auto& Notifications = Editor->GetNotificationManager();
+			const auto Id = Context->SaveProgress;
+			if (!Batch->Tick())
+				Notifications.UpdateProgress(Id, float(Batch->NumCompleted()) / float(Batch->NumPackages()),
+					std::format("Saving packages ({}/{})", Batch->NumCompleted(), Batch->NumPackages()));
+			else
+			{
+				const auto Report = Batch->Finish();
+				const auto Saved = std::ranges::count_if(Report.Outcomes,
+					[](const auto& Row) { return IsPackageSaveCommitted(Row.Result); });
+				const auto Summary = std::format("Saved {} of {} packages.", Saved, Report.Outcomes.size());
+				if (const auto* Failure = Report.FirstFailure())
+					Notifications.FailProgress(Id, Summary + " " + Failure->Path.ToString() + ": " + Failure->Result.Error->ToString());
+				else if (Batch->IsCanceled()) Notifications.CancelProgress(Id, Summary);
+				else Notifications.CompleteProgress(Id, Summary);
+				Context->Saving.reset();
+			}
+		}
 		if (std::exchange(Context->bRestoreAssetEditorsRequested, false))
 		{
 			Context->EditorStateProject = FPaths::ProjectFile();

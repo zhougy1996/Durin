@@ -144,7 +144,7 @@ and commits the staged files, then finalizes the write or rolls it back.
 The task result includes any staging, commit or cleanup error. Dropping the
 task handle leaves accepted work running through completion.
 
-For authored saves, CoreDObject clears Dirty on accepted submission unless
+For authored saves, CoreDObject clears Dirty when protecting a captured snapshot unless
 `bKeepDirty` is set. An uncommitted failure restores a previously dirty
 package. Edits made during staging stay dirty. Only a committed save records
 disk exports and broadcasts the saved event. Filtered, cooked and overridden
@@ -159,9 +159,19 @@ drain during completion are rejected.
 
 The shared owner admits at most 64 operations and 256 MiB of detached output.
 Admission requires a running scheduler and an accepting GameThread executor.
-The staging worker releases its reference before signaling the disk event.
-The owner tracks the disk event and final task until a host tick or drain
-retires the completed entry and releases its capacity.
+Admission, host ticks and drains reclaim completed entries. A full queue,
+temporary byte pressure or another pending write for the package identifies
+a task the batch can wait for. A duplicate single async request returns
+`PackageSaveErrors::Busy` immediately. The preflight checks for a slot before capture.
+`QueueStage` checks the exact byte count on each submission attempt and hands back the blocking
+completion on temporary pressure. Once accepted, the caller can observe the
+disk event separately from the final GameThread task. A blocking batch waits
+for any staged file and then completes its matching task. Waiting passively
+on a collection of final tasks would block the thread needed to run them.
+A single snapshot above the limit returns `PackageSaveErrors::TooLarge`.
+The budget covers admitted buffers. Capture scratch and one deferred snapshot
+per batch remain outside it because the encoder reports exact size only after
+capture. Dropping a deferred snapshot restores any previously dirty state.
 
 `DPackage::HasAsyncFileWrites()` reports disk work only, including protected
 staging. `WaitForAsyncFileWrites()` snapshots admitted disk tasks and waits that

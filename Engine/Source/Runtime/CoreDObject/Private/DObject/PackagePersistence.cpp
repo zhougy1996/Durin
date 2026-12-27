@@ -20,6 +20,7 @@ namespace Durin
 		struct FAsyncSaveState
 		{
 			uint64 Bytes;
+			const DPackage* Package;
 			Tasks::FTask Disk;
 			Tasks::FTask Completion;
 		};
@@ -46,18 +47,33 @@ namespace Durin
 	}
 	namespace PackageSavePrivate
 	{
-		auto CheckAsyncAdmission(uint64 Bytes) -> FSavePackageResult
+		auto CheckAsyncAdmission(uint64 Bytes, Tasks::FTask* Blocker, const DPackage* Package) -> FSavePackageResult
 		{
 			check(IsInGameThread());
+			if (Blocker) *Blocker = {};
+			PollAsyncSaves();
 			if (!bAcceptAsyncSaves || !IsTaskSchedulerRunning()
 				|| !IsGameThreadAcceptingTasks())
 				return {.Error = UnifiedError::FError{PackageSaveErrors::ShuttingDown, "Async saves require an accepting GameThread executor."}};
 			if (IsCompletingSave() || bDrainingSaves) return {.Error = UnifiedError::FError{PackageSaveErrors::Busy, "Async save submission during publication or drain is unsupported."}};
+			if (Bytes > AsyncSaveMaxBytes)
+				return Fail(PackageSaveErrors::TooLarge, "The captured package exceeds the asynchronous byte limit.");
 			uint64 Retained = 0;
 			std::lock_guard Lock(AsyncSaveMutex);
-			for (const auto& Save : AsyncSaves) Retained += Save.Bytes;
-			if (AsyncSaves.size() >= AsyncSaveMaxOperations || Bytes > AsyncSaveMaxBytes - Retained)
-				return {.Error = UnifiedError::FError{PackageSaveErrors::Busy, "Async save capacity is exhausted."}};
+			for (const auto& Save : AsyncSaves)
+			{
+				if (Package && Package == Save.Package)
+				{
+					if (Blocker) *Blocker = Save.Completion;
+					return Fail(PackageSaveErrors::Busy, "This package already has a pending save.");
+				}
+				Retained += Save.Bytes;
+			}
+			if (AsyncSaves.size() >= AsyncSaveMaxOperations || Retained == AsyncSaveMaxBytes || Bytes > AsyncSaveMaxBytes - Retained)
+			{
+				if (Blocker) *Blocker = AsyncSaves.front().Completion;
+				return Fail(PackageSaveErrors::Busy, "Async save capacity is exhausted.");
+			}
 			return {};
 		}
 		auto PollAsyncSaves() -> void
@@ -124,6 +140,7 @@ namespace Durin
 	{
 		check(IsInGameThread());
 		if (bCommitted) (void)Write->Rollback();
+		if (bRestoreDirtyOnFailure && Package.IsValid()) Package->SetDirtyFlag(true);
 	}
 
 	auto FPackageSaveOperation::Commit(FFilePublicationStamp* Stamp) -> FSavePackageResult
@@ -178,16 +195,19 @@ namespace Durin
 			else Result.State = Stamp && Stamp->Exists ? EPackageWriteState::Committed : EPackageWriteState::Unknown;
 			Result.Error = std::move(Failure);
 		}
-		if (bRestoreDirtyOnFailure && Result.State != EPackageWriteState::Committed && Package.IsValid())
+		if (std::exchange(bRestoreDirtyOnFailure, false) && Result.State != EPackageWriteState::Committed && Package.IsValid())
 			Package->SetDirtyFlag(true);
 		return Result;
 	}
 
-	auto FPackageSaveOperation::QueueStage(std::shared_ptr<FPackageSaveOperation> Operation)
+	auto FPackageSaveOperation::QueueStage(std::shared_ptr<FPackageSaveOperation> Operation, Tasks::FTask* Blocker)
 		-> std::expected<Tasks::FTask, FSavePackageResult>
 	{
-		if (auto Ready = PackageSavePrivate::CheckAsyncAdmission(Operation->DetachedBytes); !Ready)
+		if (auto Ready = PackageSavePrivate::CheckAsyncAdmission(Operation->DetachedBytes, Blocker, Operation->Package.Get()); !Ready)
+		{
+			if (Blocker && Blocker->IsValid()) Operation->ProtectCapturedEdits();
 			return std::unexpected(std::move(Ready));
+		}
 		{ std::lock_guard Lock(AsyncSaveMutex); AsyncSaves.reserve(AsyncSaves.size() + 1); }
 		Tasks::FTaskEvent Disk("Package.WriteComplete");
 		if (!GetAsyncFileIOThreadPool().Enqueue("Package.Write", [Disk, Operation = std::move(Operation)]() mutable noexcept {
@@ -210,8 +230,8 @@ namespace Durin
 		{
 			std::lock_guard Lock(AsyncSaveMutex);
 			DURIN_PROFILE_CPU_ZONE_NAMED("Package.Save.Admit");
-			AsyncSaves.push_back({DetachedBytes, std::move(Disk), std::move(Completion)});
-			// Admission charges completed entries until the host retires them.
+			AsyncSaves.push_back({DetachedBytes, Package.Get(), std::move(Disk), std::move(Completion)});
+			// Completed entries are reclaimed at admission, poll or drain.
 			DURIN_PROFILE_CPU_ZONE_TEXT([] {
 				uint64 Retained = 0;
 				uint64 Pending = 0;
@@ -226,6 +246,11 @@ namespace Durin
 				return std::format("pending={} bytes={} retained={} charged={}", Count, Pending, AsyncSaves.size(), Retained);
 			}());
 		}
+		ProtectCapturedEdits();
+	}
+
+	auto FPackageSaveOperation::ProtectCapturedEdits() -> void
+	{
 		if (!bAuthoredSave || Context.Options.bKeepDirty) return;
 		bRestoreDirtyOnFailure = Package->IsDirty();
 		Package->ClearDirty();
@@ -333,9 +358,9 @@ namespace Durin
 	}
 	auto FSavePackageContext::SaveAsync(DPackage* Package) const -> Tasks::TTask<FSavePackageResult>
 	{
-		if (auto Ready = PackageSavePrivate::CheckAsyncAdmission(); !Ready) return Tasks::MakeCompletedTask(std::move(Ready));
+		if (auto Ready = PackageSavePrivate::CheckAsyncAdmission(0, nullptr, Package); !Ready) return Tasks::MakeCompletedTask(std::move(Ready));
 		auto Operation = std::make_shared<FPackageSaveOperation>();
 		if (auto Ready = Operation->Prepare(Package, *this); !Ready) return Tasks::MakeCompletedTask(std::move(Ready));
-		return FPackageSaveOperation::Launch(std::move(Operation));
+		return FPackageSaveOperation::Launch(Operation);
 	}
 }

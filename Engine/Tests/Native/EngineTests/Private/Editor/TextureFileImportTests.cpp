@@ -436,7 +436,7 @@ TEST_F(FTextureImportQueueTests, SaveTransactionsIgnoreUnownedStagingAndBackups)
 		else if (Mode == 1)
 		{
 			DPackage* Packages[] = {Package};
-			Result = SavePackages(Packages).Result;
+			Result = SavePackages(Packages).Outcomes.front().Result;
 		}
 		else
 		{
@@ -462,19 +462,19 @@ TEST_F(FTextureImportQueueTests, SaveTransactionsIgnoreUnownedStagingAndBackups)
 	}
 }
 
-TEST_F(FTextureImportQueueTests, CompetingAsyncSavesOwnSeparateTemporaryFiles)
+TEST_F(FTextureImportQueueTests, DuplicateAsyncSaveRejectsBeforeStaging)
 {
 	auto* Texture = MakeSaveTexture(); ASSERT_NE(Texture, nullptr);
 	ASSERT_TRUE(SavePackage(Texture->GetPackage()));
 	Texture->GetPackage()->MarkDirty();
-	auto First = SavePackageAsync((Texture->GetPackage()));
+	auto First = SavePackageAsync(Texture->GetPackage());
 	ASSERT_TRUE(First.IsValid());
-	auto Second = SavePackageAsync((Texture->GetPackage()));
-	ASSERT_TRUE(Second.IsValid());
+	auto Second = SavePackageAsync(Texture->GetPackage());
+	ASSERT_TRUE(Second.IsCompleted());
 	DPackage::WaitForAsyncFileWrites();
 	EXPECT_TRUE(FinishSave(First));
 	const auto Failed = FinishSave(Second);
-	EXPECT_TRUE(Failed.Error && Failed.Error->Is(PackageWriteErrors::StaleData));
+	EXPECT_TRUE(Failed.Error && Failed.Error->Is(PackageSaveErrors::Busy));
 	First = {}; Second = {};
 	for (const auto& Entry : std::filesystem::directory_iterator(Root / "Content"))
 		EXPECT_TRUE(Entry.path().extension() == ".dasset" || Entry.path().extension() == ".dbulk");
