@@ -156,7 +156,7 @@ namespace
 		const auto* Default = Cast<DAssetDefinition>(Class->GetDefaultObject());
 		ASSERT_NE(nullptr, Default);
 		EXPECT_EQ(Default, Registry.GetAssetDefinitionForClass("Test.AutomaticAsset"));
-		Private::ReleaseClassDefaultObjectForTests(Class);
+		ASSERT_TRUE(Private::ReleaseClassDefaultObjectsForBatch({Class}));
 		CollectGarbage(Durin::EObjectFlags::Standalone);
 		EXPECT_EQ(nullptr, Registry.GetAssetDefinitionForClass("Test.AutomaticAsset"));
 	}

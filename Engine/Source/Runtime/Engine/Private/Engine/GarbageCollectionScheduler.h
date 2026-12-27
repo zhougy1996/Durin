@@ -3,8 +3,6 @@
 #include "CoreMinimal.h"
 #include "Engine/GarbageCollectionSettings.h"
 
-namespace Durin { struct FGarbageCollectionStats; }
-
 namespace Durin::Private
 {
 	// Identifies the policy condition that requested a garbage collection.

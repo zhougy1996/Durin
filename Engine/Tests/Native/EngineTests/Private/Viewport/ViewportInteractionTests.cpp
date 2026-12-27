@@ -294,7 +294,7 @@ TEST(FLevelViewportEditModeTests, KeepsInstancesPerManagerAndRepairsUnavailableM
 	CollectGarbage(EObjectFlags::Standalone);
 	EXPECT_FALSE(FirstMode.IsValid());
 	DProbeEditMode::bAvailable = true;
-	Private::ReleaseClassDefaultObjectForTests(DProbeEditMode::StaticClass());
+	ASSERT_TRUE(Private::ReleaseClassDefaultObjectsForBatch({DProbeEditMode::StaticClass()}));
 	EXPECT_FALSE(ManagerA.Activate("Probe", ModeHostA));
 	ManagerB.Synchronize(ModeHostB);
 	EXPECT_EQ(ManagerB.GetActiveModeId(), "Select");

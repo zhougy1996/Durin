@@ -1440,9 +1440,9 @@ TEST(FWorldTests, CookedTravelStreamsRequiredMapWithoutAuthoredFiles)
 			FMapChangeTestAccess::Tick(*Host);
 			ProcessAsyncLoading();
 			EXPECT_TRUE(Host->IsPreparingMapChange());
-			ConfigureIncrementalPurge(true, 0.0, true);
+			const auto Previous = ConfigureGarbageCollection({.bAllowIncrementalGather = true});
 			CollectGarbage(EObjectFlags::NoFlags, Private::IsFullPurgeRequested());
-			ConfigureIncrementalPurge(false, 0.0, true);
+			ConfigureGarbageCollection(Previous);
 			EXPECT_FALSE(IsIncrementalPurgePending());
 			EXPECT_FALSE(Departing.IsValid());
 			EXPECT_EQ(FindResidentPackage(Map), nullptr);

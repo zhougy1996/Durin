@@ -24,18 +24,21 @@ namespace Durin::Private
 			// Preserve the existing config key while Engine owns its interpretation.
 			const FYamlNodeView GCConfig = GetModuleConfig("CoreDObject").GetView("GC");
 			FGarbageCollectionSettings GCSettings;
-			GCSettings.bEnabled = GCConfig.GetView("Enabled").GetBool(true);
-			GCSettings.IntervalSeconds = GCConfig.GetView("IntervalSeconds").GetDouble(60.0);
-			GCSettings.MaxIntervalSeconds = GCConfig.GetView("MaxIntervalSeconds").GetDouble(600.0);
-			GCSettings.IntervalBackoffMultiplier = GCConfig.GetView("IntervalBackoffMultiplier").GetDouble(2.0);
-			GCSettings.PendingKillThreshold = GCConfig.GetView("PendingKillThreshold").GetUInt(128);
-			GCSettings.ObjectGrowthThreshold = GCConfig.GetView("ObjectGrowthThreshold").GetUInt(1024);
-			GCSettings.bAllowIncrementalReachability = GCConfig.GetView("AllowIncrementalReachability").GetBool(false);
-			GCSettings.IncrementalReachabilityTimeLimit = GCConfig.GetView("IncrementalReachabilityTimeLimit").GetDouble(0.005);
-			GCSettings.bAllowIncrementalGather = GCConfig.GetView("AllowIncrementalGather").GetBool(false);
-			GCSettings.IncrementalGatherTimeLimit = GCConfig.GetView("IncrementalGatherTimeLimit").GetDouble(0.0);
-			GCSettings.bIncrementalBeginDestroyEnabled = GCConfig.GetView("IncrementalBeginDestroyEnabled").GetBool(true);
-			GCSettings.bAllowParallelGC = GCConfig.GetView("AllowParallelGC").GetBool(true);
+			GCSettings.bEnabled = GCConfig.GetView("Enabled").GetBool(GCSettings.bEnabled);
+			GCSettings.IntervalSeconds = GCConfig.GetView("IntervalSeconds").GetDouble(GCSettings.IntervalSeconds);
+			GCSettings.MaxIntervalSeconds = GCConfig.GetView("MaxIntervalSeconds").GetDouble(GCSettings.MaxIntervalSeconds);
+			GCSettings.IntervalBackoffMultiplier = GCConfig.GetView("IntervalBackoffMultiplier").GetDouble(GCSettings.IntervalBackoffMultiplier);
+			GCSettings.PendingKillThreshold = GCConfig.GetView("PendingKillThreshold").GetUInt(GCSettings.PendingKillThreshold);
+			GCSettings.ObjectGrowthThreshold = GCConfig.GetView("ObjectGrowthThreshold").GetUInt(GCSettings.ObjectGrowthThreshold);
+
+			FGarbageCollectionOptions Options;
+			if (GCConfig.GetView("AllowIncrementalReachability").GetBool(false))
+				Options.ReachabilityTimeLimit = GCConfig.GetView("IncrementalReachabilityTimeLimit").GetDouble(0.005);
+			Options.bAllowIncrementalGather = GCConfig.GetView("AllowIncrementalGather").GetBool(Options.bAllowIncrementalGather);
+			Options.GatherTimeLimit = GCConfig.GetView("IncrementalGatherTimeLimit").GetDouble(Options.GatherTimeLimit);
+			Options.bIncrementalBeginDestroyEnabled = GCConfig.GetView("IncrementalBeginDestroyEnabled").GetBool(Options.bIncrementalBeginDestroyEnabled);
+			Options.bAllowParallelGC = GCConfig.GetView("AllowParallelGC").GetBool(Options.bAllowParallelGC);
+			ConfigureGarbageCollection(Options);
 			ConfigureAutomaticGarbageCollection(GCSettings, FTime::Seconds());
 		}
 
@@ -122,7 +125,7 @@ namespace Durin::Private
 		if (IsIncrementalReachabilityAnalysisPending() && !IsFullPurgeRequested())
 		{
 			LastGCFrame = GFrameCounter;
-			PerformIncrementalReachabilityAnalysis(GetReachabilityAnalysisTimeLimit());
+			PerformIncrementalReachabilityAnalysis();
 			return;
 		}
 		if (IsIncrementalPurgePending() && !IsFullPurgeRequested())
@@ -158,10 +161,6 @@ namespace Durin
 {
 	auto ConfigureAutomaticGarbageCollection(const FGarbageCollectionSettings& Settings, double CurrentTime) -> void
 	{
-		ConfigureIncrementalPurge(Settings.bAllowIncrementalGather, Settings.IncrementalGatherTimeLimit,
-			Settings.bIncrementalBeginDestroyEnabled, Settings.bAllowParallelGC);
-		SetIncrementalReachabilityAnalysisEnabled(Settings.bAllowIncrementalReachability);
-		SetReachabilityAnalysisTimeLimit(Settings.IncrementalReachabilityTimeLimit);
 		Private::GGarbageCollectionScheduler = Private::FGarbageCollectionScheduler(Settings);
 		Private::GGarbageCollectionScheduler.Reset(CurrentTime, GDObjectArray.GetNum());
 		Private::GObservedCollectionSerial = GetLastGarbageCollectionStats().CollectionSerial;

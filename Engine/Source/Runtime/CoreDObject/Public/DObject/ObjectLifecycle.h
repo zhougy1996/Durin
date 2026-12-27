@@ -33,30 +33,15 @@ namespace Durin
         uint64 Identity;
     };
     COREDOBJECT_API auto NotifyObjectReferencesInvalidated(DObject& Object) -> void;
-	// Actual collection telemetry. Purge-only work updates destruction totals/timing,
-	// but never advances the collection serial, frame, time, or object-count snapshot.
+	// Published at mark completion. Only candidate and retained counts advance during deferred gather.
 	struct FGarbageCollectionStats
 	{
 		uint64 CollectionSerial = 0;
 		uint64 CollectionFrame = 0;
 		double CollectionTime = 0.0;
 		uint64 ObjectCountAfterCollection = 0;
-		uint64 DirtyRootCount = 0;
-		uint64 RootCandidateCount = 0;
-		uint64 KeepFlagScanCount = 0;
-		uint64 MarkedObjectCount = 0;
-		uint64 ReachabilityIterations = 0;
-		double MaxReachabilityIterationMilliseconds = 0.0;
 		uint64 CandidateObjectCount = 0;
 		uint64 RetainedGarbageCount = 0;
-		uint64 SweptObjectCount = 0;
-		uint64 DeferredDestroyObjectCount = 0;
-		double MarkMilliseconds = 0.0;
-		double SweepMilliseconds = 0.0;
-		uint64 ParallelMarkBatches = 0;
-		uint64 ParallelGatherBatches = 0;
-		uint64 PurgeIterations = 0;
-		double MaxPurgeIterationMilliseconds = 0.0;
 	};
 
 	COREDOBJECT_API auto AddToRoot(DObject* Object) -> void;
@@ -77,11 +62,19 @@ namespace Durin
 	COREDOBJECT_API auto RequestGarbageCollection(bool bForcePurge = false) -> void;
 	COREDOBJECT_API auto IsGarbageCollecting() -> bool;
 	COREDOBJECT_API auto IsGarbageCollectionRequested() -> bool;
-	// Caller must establish a safe point, outside business callbacks and borrowed storage.
-	COREDOBJECT_API auto SetIncrementalReachabilityAnalysisEnabled(bool bEnabled) -> void;
-	COREDOBJECT_API auto GetIncrementalReachabilityAnalysisEnabled() -> bool;
-	COREDOBJECT_API auto SetReachabilityAnalysisTimeLimit(double Seconds) -> void;
-	COREDOBJECT_API auto GetReachabilityAnalysisTimeLimit() -> double;
+
+	// Execution policy only. Engine owns the triggers for automatic collection.
+	struct FGarbageCollectionOptions
+	{
+		double ReachabilityTimeLimit = 0.0; // Seconds per partial mark slice. Zero finishes marking synchronously.
+		bool bAllowIncrementalGather = false;
+		double GatherTimeLimit = 0.0; // Zero shares the purge step's budget.
+		bool bIncrementalBeginDestroyEnabled = true;
+		bool bAllowParallelGC = true;
+	};
+
+	// On the object thread, replace the next cycle's options and return the previous configuration.
+	COREDOBJECT_API auto ConfigureGarbageCollection(FGarbageCollectionOptions Options) -> FGarbageCollectionOptions;
 	namespace Private
 	{
 		extern COREDOBJECT_API std::atomic_bool GIsIncrementalReachabilityPending;
@@ -90,8 +83,8 @@ namespace Durin
 	{
 		return Private::GIsIncrementalReachabilityPending.load(std::memory_order_relaxed);
 	}
-	// A nonpositive limit finishes tracing. Destruction has a separate budget.
-	COREDOBJECT_API auto PerformIncrementalReachabilityAnalysis(double TimeLimit) -> void;
+	// Resume with the active cycle's budget, or explicitly finish its mark at a safe point.
+	COREDOBJECT_API auto PerformIncrementalReachabilityAnalysis() -> void;
 	COREDOBJECT_API auto FinalizeIncrementalReachabilityAnalysis() -> void;
 	// Collector reentry returns false and preserves requests.
 	COREDOBJECT_API auto TryCollectGarbage(EObjectFlags KeepFlags, bool bPerformFullPurge = true) -> bool;
@@ -99,28 +92,15 @@ namespace Durin
 	// tracing or destruction pending. Call only at an owner-established safe point.
 	COREDOBJECT_API auto CollectGarbage(
 		EObjectFlags KeepFlags, bool bPerformFullPurge = true) -> void;
-	// A zero gather limit shares the purge budget. Settings apply to the next cycle.
-	COREDOBJECT_API auto ConfigureIncrementalPurge(bool bAllowIncrementalGather,
-		double GatherTimeLimit, bool bIncrementalBeginDestroyEnabled,
-		bool bAllowParallelGC = true) -> void;
 	COREDOBJECT_API auto IsIncrementalUnhashPending() -> bool;
 	// Advance through BeginDestroy without waiting for resources. True means more unhash work remains.
 	COREDOBJECT_API auto UnhashUnreachableObjects(bool bUseTimeLimit, double TimeLimit = 0.0) -> bool;
 	// Gather and retire the closed mark's unreachable objects. Full drain waits for readiness;
 	// callers must first release resources/fences requiring their own thread to progress.
-	COREDOBJECT_API auto IncrementalPurgeGarbage(bool bUseTimeLimit = true, double TimeLimit = 0.002) -> void;
+	inline constexpr double DefaultPurgeTimeLimit = 0.002;
+	COREDOBJECT_API auto IncrementalPurgeGarbage(bool bUseTimeLimit = true, double TimeLimit = DefaultPurgeTimeLimit) -> void;
 	COREDOBJECT_API auto IsIncrementalPurgePending() -> bool;
 	COREDOBJECT_API auto GetGarbageObjectCount() -> uint64;
 	COREDOBJECT_API auto GetLastGarbageCollectionStats() -> const FGarbageCollectionStats&;
-	// Reports deferred objects and fails when the latest collection did not finish their destruction.
-	COREDOBJECT_API auto CheckNoDeferredDestroyObjects(
-		const char* Context) -> void;
 	COREDOBJECT_API auto ForEachObjectReference(DObject* Object, FReferenceCollector& Collector) -> void;
-
-	namespace Private
-	{
-		COREDOBJECT_API auto MarkTemplateObjectHierarchyAsGarbage(DObject* RootObject) -> void;
-		// Native-test seam for validating one class-default teardown without releasing unrelated modules.
-		COREDOBJECT_API auto ReleaseClassDefaultObjectForTests(DClass* Class) -> void;
-	}
 }

@@ -7,6 +7,9 @@
 
 namespace Durin::Private
 {
+	auto CheckNoDeferredDestroyObjects(const char* Context) -> void;
+	auto MarkTemplateObjectHierarchyAsGarbage(DObject* RootObject) -> void;
+
 	inline auto IsPermanentObject(const DObject* Object) -> bool
 	{
 		return Object->HasAnyObjectFlags(EObjectFlags::Intrinsic)

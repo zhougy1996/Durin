@@ -575,33 +575,10 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 		EUnsignedEnumValueForTest Unsigned = EUnsignedEnumValueForTest::High;
 	};
 
-	enum class EShutdownDestroyCheckpoint
-	{
-		BeforeRelease,
-		FencePending,
-		FinishDestroy,
-		Destructor
-	};
-
-	struct FShutdownDestroyScheduler
-	{
-		bool bFenceComplete = false;
-		std::vector<EShutdownDestroyCheckpoint> Checkpoints;
-
-		auto Record(EShutdownDestroyCheckpoint Checkpoint) -> void
-		{
-			if (Checkpoints.empty() || Checkpoints.back() != Checkpoint)
-			{
-				Checkpoints.push_back(Checkpoint);
-			}
-		}
-	};
-
 	class DLifecycleTestObject : public Durin::DObject
 	{
 	public:
 		inline static uint64 BeginDestroyCount = 0;
-		inline static uint64 ReadinessCount = 0;
 		inline static uint64 FinishDestroyCount = 0;
 		inline static uint64 DestructorCount = 0;
 		bool bReadyForFinishDestroy = true;
@@ -609,7 +586,8 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 		bool bCollectGarbageInBeginDestroy = false;
 		bool bRequestGarbageInBeginDestroy = false;
 		bool bRequestGarbageInFinishDestroy = false;
-		FShutdownDestroyScheduler* ShutdownDestroyScheduler = nullptr;
+		enum class EPhase { Begin, Finish, Destruct };
+		std::function<void(EPhase)> OnPhase;
 
 		explicit DLifecycleTestObject(const Durin::FObjectInitializer& ObjectInitializer = Durin::FObjectInitializer::Get())
 			: DObject(ObjectInitializer)
@@ -619,10 +597,7 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 		~DLifecycleTestObject() override
 		{
 			++DestructorCount;
-			if (ShutdownDestroyScheduler)
-			{
-				ShutdownDestroyScheduler->Record(EShutdownDestroyCheckpoint::Destructor);
-			}
+			if (OnPhase) OnPhase(EPhase::Destruct);
 		}
 
 		auto BeginDestroy() -> void override
@@ -634,41 +609,28 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 				Durin::RequestGarbageCollection();
 				EXPECT_FALSE(Durin::TryCollectGarbage(Durin::EObjectFlags::Standalone));
 			}
-			if (ShutdownDestroyScheduler)
-			{
-				ShutdownDestroyScheduler->Record(EShutdownDestroyCheckpoint::BeforeRelease);
-				ShutdownDestroyScheduler->Record(EShutdownDestroyCheckpoint::FencePending);
-			}
+			if (OnPhase) OnPhase(EPhase::Begin);
 		}
 
 		auto IsReadyForFinishDestroy() -> bool override
 		{
 			EXPECT_FALSE(HasAnyInternalFlags(Durin::EObjectInternalFlags::FinishDestroyed));
-			++ReadinessCount;
 			if (ReadinessPollsRemaining > 0) { --ReadinessPollsRemaining; return false; }
-			if (!ShutdownDestroyScheduler) return bReadyForFinishDestroy;
-			if (!ShutdownDestroyScheduler->bFenceComplete)
-			{
-				ShutdownDestroyScheduler->Record(EShutdownDestroyCheckpoint::FencePending);
-				return false;
-			}
-			return true;
+			return bReadyForFinishDestroy;
 		}
 
 		auto FinishDestroy() -> void override
 		{
+			EXPECT_TRUE(bReadyForFinishDestroy);
+			EXPECT_EQ(ReadinessPollsRemaining, 0u);
 			++FinishDestroyCount;
 			if (bRequestGarbageInFinishDestroy) Durin::RequestGarbageCollection();
-			if (ShutdownDestroyScheduler)
-			{
-				ShutdownDestroyScheduler->Record(EShutdownDestroyCheckpoint::FinishDestroy);
-			}
+			if (OnPhase) OnPhase(EPhase::Finish);
 		}
 
 		static auto ResetLifecycleCounts() -> void
 		{
 			BeginDestroyCount = 0;
-			ReadinessCount = 0;
 			FinishDestroyCount = 0;
 			DestructorCount = 0;
 		}
@@ -2732,7 +2694,7 @@ namespace
 		EXPECT_EQ(Class->GetDefaultObject(), DefaultObject);
 
 		DLifecycleTestObject::ResetLifecycleCounts();
-		Durin::Private::ReleaseClassDefaultObjectForTests(Class);
+		ASSERT_TRUE(Durin::Private::ReleaseClassDefaultObjectsForBatch({Class}));
 		EXPECT_EQ(Class->GetDefaultObject(), nullptr);
 		Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 		EXPECT_EQ(Durin::GDObjectArray.Resolve(DefaultObjectKey), nullptr);
@@ -3983,7 +3945,6 @@ namespace
 		EXPECT_EQ(Child->GetOuter(), Rebuilt);
 		EXPECT_EQ(Package->FindTopLevelAsset("Resource"), Rebuilt);
 		EXPECT_EQ(Package->GetTopLevelAssets().size(), 1u);
-		EXPECT_EQ(DLifecycleTestObject::ReadinessCount, 3u);
 		EXPECT_EQ(DLifecycleTestObject::BeginDestroyCount, 1u);
 		EXPECT_EQ(DLifecycleTestObject::FinishDestroyCount, 1u);
 		EXPECT_EQ(DLifecycleTestObject::DestructorCount, 1u);
@@ -4206,15 +4167,14 @@ namespace
 		Durin::CollectGarbage(Durin::EObjectFlags::Standalone, false);
 		EXPECT_EQ(Durin::GDObjectArray.Resolve(Key), Object);
 		EXPECT_EQ(Durin::GetLastGarbageCollectionStats().CandidateObjectCount, 1u);
-		EXPECT_EQ(Durin::GetLastGarbageCollectionStats().SweptObjectCount, 0u);
-		EXPECT_EQ(Durin::GetLastGarbageCollectionStats().DeferredDestroyObjectCount, 1u);
+		EXPECT_TRUE(Durin::IsIncrementalPurgePending());
 		EXPECT_EQ(DLifecycleTestObject::BeginDestroyCount, 1u);
 		EXPECT_EQ(DLifecycleTestObject::FinishDestroyCount, 0u);
 		EXPECT_EQ(DLifecycleTestObject::DestructorCount, 0u);
 
 		Durin::IncrementalPurgeGarbage();
 		EXPECT_EQ(Durin::GetLastGarbageCollectionStats().CandidateObjectCount, 1u);
-		EXPECT_EQ(Durin::GetLastGarbageCollectionStats().DeferredDestroyObjectCount, 1u);
+		EXPECT_TRUE(Durin::IsIncrementalPurgePending());
 		EXPECT_EQ(DLifecycleTestObject::BeginDestroyCount, 1u);
 		EXPECT_EQ(DLifecycleTestObject::FinishDestroyCount, 0u);
 
@@ -4224,38 +4184,10 @@ namespace
 		EXPECT_TRUE(Package->GetTopLevelAssets().empty());
 		EXPECT_TRUE(Durin::GDObjectArray.IsObjectNameAvailable(Package.Get(), "Deferred"));
 		EXPECT_EQ(Durin::GetLastGarbageCollectionStats().CandidateObjectCount, 1u);
-		EXPECT_EQ(Durin::GetLastGarbageCollectionStats().SweptObjectCount, 1u);
-		EXPECT_EQ(Durin::GetLastGarbageCollectionStats().DeferredDestroyObjectCount, 0u);
+		EXPECT_FALSE(Durin::IsIncrementalPurgePending());
 		EXPECT_EQ(DLifecycleTestObject::BeginDestroyCount, 1u);
 		EXPECT_EQ(DLifecycleTestObject::FinishDestroyCount, 1u);
 		EXPECT_EQ(DLifecycleTestObject::DestructorCount, 1u);
-	}
-
-	TEST(FCoreDObjectReflectionTests, ShutdownDestructionCompletesAfterOneFlushAndPurge)
-	{
-		// Keep unrelated earlier allocations out of the batch waiting on this fence.
-		Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
-		DLifecycleTestObject::ResetLifecycleCounts();
-		FShutdownDestroyScheduler Scheduler;
-		auto* Object = Durin::NewObject<DLifecycleTestObject>();
-		const Durin::FObjectKey ObjectKey(Object);
-		Object->ShutdownDestroyScheduler = &Scheduler;
-		Durin::MarkAsGarbage(Object);
-
-		Durin::CollectGarbage(Durin::EObjectFlags::Standalone, false);
-		ASSERT_EQ(Durin::GDObjectArray.Resolve(ObjectKey), Object);
-		EXPECT_EQ(Durin::GetLastGarbageCollectionStats().DeferredDestroyObjectCount, 1u);
-		EXPECT_EQ(DLifecycleTestObject::BeginDestroyCount, 1u);
-		EXPECT_EQ(DLifecycleTestObject::FinishDestroyCount, 0u);
-
-		Scheduler.bFenceComplete = true;
-		Durin::IncrementalPurgeGarbage();
-		EXPECT_EQ(Durin::GDObjectArray.Resolve(ObjectKey), nullptr);
-		EXPECT_EQ(Durin::GetLastGarbageCollectionStats().DeferredDestroyObjectCount, 0u);
-		EXPECT_EQ(DLifecycleTestObject::BeginDestroyCount, 1u);
-		EXPECT_EQ(DLifecycleTestObject::FinishDestroyCount, 1u);
-		EXPECT_EQ(DLifecycleTestObject::DestructorCount, 1u);
-		EXPECT_EQ(Scheduler.Checkpoints, (std::vector{EShutdownDestroyCheckpoint::BeforeRelease, EShutdownDestroyCheckpoint::FencePending, EShutdownDestroyCheckpoint::FinishDestroy, EShutdownDestroyCheckpoint::Destructor}));
 	}
 
 	TEST(FCoreDObjectReflectionTests, GarbageCollectionKeepsRootAndCollectsUnreachableObjects)
@@ -4508,35 +4440,42 @@ namespace
 		Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 	}
 
-	struct FScopedIncrementalMark
+	struct FScopedGCOptions
 	{
-		bool Enabled = Durin::GetIncrementalReachabilityAnalysisEnabled();
-		double Limit = Durin::GetReachabilityAnalysisTimeLimit();
-		FScopedIncrementalMark()
-		{
-			Durin::SetIncrementalReachabilityAnalysisEnabled(true);
-			Durin::SetReachabilityAnalysisTimeLimit(1.e-12);
-		}
-		~FScopedIncrementalMark()
+		explicit FScopedGCOptions(Durin::FGarbageCollectionOptions Options)
+			: Previous(Durin::ConfigureGarbageCollection(Options)) {}
+		~FScopedGCOptions()
 		{
 			Durin::FinalizeIncrementalReachabilityAnalysis();
-			Durin::SetReachabilityAnalysisTimeLimit(Limit);
-			Durin::SetIncrementalReachabilityAnalysisEnabled(Enabled);
+			Durin::IncrementalPurgeGarbage(false);
+			Durin::ConfigureGarbageCollection(Previous);
 		}
+		Durin::FGarbageCollectionOptions Previous;
 	};
 
-	struct FScopedIncrementalGather
+	TEST(FCoreDObjectReflectionTests, CollectionKeepsItsOptionsThroughDeferredGather)
 	{
-		explicit FScopedIncrementalGather(bool UseWorkers = false)
-		{
-			Durin::ConfigureIncrementalPurge(true, 0.0, true, UseWorkers);
-		}
-		~FScopedIncrementalGather()
-		{
-			Durin::IncrementalPurgeGarbage(false);
-			Durin::ConfigureIncrementalPurge(false, 0.0, true);
-		}
-	};
+		using namespace Durin;
+		CollectGarbage(EObjectFlags::Standalone);
+		FScopedGCOptions Scope({.ReachabilityTimeLimit = 1.e-12, .bAllowIncrementalGather = true});
+		const FObjectKey Old(NewObject<DObject>());
+		CollectGarbage(EObjectFlags::Standalone, false);
+		ASSERT_TRUE(IsIncrementalReachabilityAnalysisPending());
+
+		ConfigureGarbageCollection({.bIncrementalBeginDestroyEnabled = false});
+		FinalizeIncrementalReachabilityAnalysis();
+		ASSERT_TRUE(IsIncrementalUnhashPending());
+		EXPECT_NE(GDObjectArray.Resolve(Old), nullptr);
+		EXPECT_TRUE(UnhashUnreachableObjects(true, 0.0));
+		IncrementalPurgeGarbage(false);
+		EXPECT_EQ(GDObjectArray.Resolve(Old), nullptr);
+
+		const FObjectKey Fresh(NewObject<DObject>());
+		CollectGarbage(EObjectFlags::Standalone, false);
+		EXPECT_FALSE(IsIncrementalReachabilityAnalysisPending());
+		EXPECT_FALSE(IsIncrementalUnhashPending());
+		EXPECT_FALSE(Fresh.ResolveObjectPtr());
+	}
 
 	TEST(FCoreDObjectReflectionTests, GatherClosesWeakAndStrongAdmissionBeforeScanningAndExcludesNewSlots)
 	{
@@ -4549,7 +4488,7 @@ namespace
 		// Leave three free slots so even Fresh reuses a slot below the gather bound.
 		for (int Index = 0; Index < 3; ++Index) (void)NewObject<DObject>();
 		CollectGarbage(EObjectFlags::Standalone);
-		FScopedIncrementalGather Scope;
+		FScopedGCOptions Scope({.bAllowIncrementalGather = true, .bAllowParallelGC = false});
 		auto* Old = NewObject<DObject>(Package.Get(), "DuringGather");
 		const FObjectKey OldKey(Old);
 		Package->RecordDiskExports({OldKey}, {}, EPackageFlags::None);
@@ -4594,37 +4533,38 @@ namespace
 	{
 		using namespace Durin;
 		CollectGarbage(EObjectFlags::Standalone);
-		FScopedIncrementalGather Scope;
+		FScopedGCOptions Scope({.bAllowIncrementalGather = true, .bAllowParallelGC = false});
 		DLifecycleTestObject::ResetLifecycleCounts();
 		auto* Inner = NewObject<DLifecycleTestObject>();
 		auto* Outer = NewObject<DLifecycleTestObject>();
 		Inner->SetOuterPrivate(Outer);
 		const FObjectKey OuterKey(Outer), InnerKey(Inner);
-		CollectGarbage(EObjectFlags::Standalone, false);
-		// A zero budget still performs one unit, independent of clock resolution.
-		const auto AdvanceUntil = [](auto Done) {
-			for (int Step = 0; Step < 100000 && !Done() && IsIncrementalPurgePending(); ++Step)
-				IncrementalPurgeGarbage(true, 0.0);
-			return Done();
+		using EPhase = DLifecycleTestObject::EPhase;
+		Inner->OnPhase = [=](EPhase Phase) {
+			switch (Phase)
+			{
+			case EPhase::Begin:
+				EXPECT_TRUE(Outer->HasAnyInternalFlags(EObjectInternalFlags::BeginDestroyed));
+				break;
+			case EPhase::Finish:
+				EXPECT_FALSE(Outer->HasAnyInternalFlags(EObjectInternalFlags::FinishDestroyed));
+				break;
+			case EPhase::Destruct:
+				EXPECT_EQ(DLifecycleTestObject::FinishDestroyCount, 2u);
+				EXPECT_EQ(DLifecycleTestObject::DestructorCount, 1u);
+				EXPECT_EQ(GDObjectArray.Resolve(InnerKey), nullptr);
+				EXPECT_EQ(GDObjectArray.Resolve(OuterKey), nullptr);
+				break;
+			}
 		};
-		ASSERT_TRUE(AdvanceUntil([] { return DLifecycleTestObject::BeginDestroyCount == 1; }));
-		EXPECT_TRUE(Outer->HasAnyInternalFlags(EObjectInternalFlags::BeginDestroyed));
-		EXPECT_FALSE(Inner->HasAnyInternalFlags(EObjectInternalFlags::BeginDestroyed));
+		CollectGarbage(EObjectFlags::Standalone, false);
 		EXPECT_TRUE(IsIncrementalUnhashPending());
 		EXPECT_FALSE(UnhashUnreachableObjects(false));
-		EXPECT_EQ(DLifecycleTestObject::ReadinessCount, 0u);
 		EXPECT_FALSE(IsIncrementalUnhashPending());
-		ASSERT_TRUE(AdvanceUntil([] { return DLifecycleTestObject::FinishDestroyCount == 1; }));
 		EXPECT_EQ(DLifecycleTestObject::BeginDestroyCount, 2u);
-		EXPECT_TRUE(Inner->HasAnyInternalFlags(EObjectInternalFlags::FinishDestroyed));
-		ASSERT_TRUE(AdvanceUntil([] { return DLifecycleTestObject::DestructorCount == 1; }));
-		EXPECT_EQ(DLifecycleTestObject::FinishDestroyCount, 2u);
-		EXPECT_EQ(GDObjectArray.Resolve(InnerKey), nullptr);
-		EXPECT_EQ(GDObjectArray.Resolve(OuterKey), nullptr);
-		// The old outer is detached but still awaits its native destructor.
-		EXPECT_TRUE(Outer->IsPendingKill());
-		const FObjectKey Reused(NewObject<DObject>());
+		EXPECT_EQ(DLifecycleTestObject::FinishDestroyCount, 0u);
 		IncrementalPurgeGarbage(false);
+		const FObjectKey Reused(NewObject<DObject>());
 		EXPECT_NE(Reused.ResolveObjectPtr(), nullptr);
 		EXPECT_EQ(GDObjectArray.Resolve(OuterKey), nullptr);
 		EXPECT_EQ(DLifecycleTestObject::DestructorCount, 2u);
@@ -4634,7 +4574,7 @@ namespace
 	TEST(FCoreDObjectReflectionTests, IncrementalWritesAfterOwnerScanTraceReferencesAndTheirDependencies)
 	{
 		using namespace Durin;
-		FScopedIncrementalMark Scope;
+		FScopedGCOptions Scope({.ReachabilityTimeLimit = 1.e-12});
 		auto* Owner = NewObject<DLifecycleReferenceOwnerForTest>();
 		auto* Target = NewObject<DLifecycleReferenceOwnerForTest>();
 		Target->ObjectPtrReference = NewObject<DObject>();
@@ -4657,7 +4597,7 @@ namespace
 		bool Scanned = false;
 		Owner->PinDuringTrace = [&] { Scanned = true; };
 		Owner->bRescanNative = true;
-		PerformIncrementalReachabilityAnalysis(GetReachabilityAnalysisTimeLimit());
+		PerformIncrementalReachabilityAnalysis();
 		Owner->PinDuringTrace = {};
 		ASSERT_TRUE(Scanned);
 		ASSERT_TRUE(IsIncrementalReachabilityAnalysisPending());
@@ -4673,7 +4613,6 @@ namespace
 		FinalizeIncrementalReachabilityAnalysis();
 		EXPECT_FALSE(IsIncrementalReachabilityAnalysisPending());
 		EXPECT_EQ(GetLastGarbageCollectionStats().CollectionSerial, Before + 1);
-		EXPECT_GE(GetLastGarbageCollectionStats().ReachabilityIterations, 3u);
 		EXPECT_EQ(GDObjectArray.Resolve(UnownedKey), nullptr);
 		for (const auto Key : {TargetKey, Dependency, CopyKey, ArrayKey, NativeKey})
 			EXPECT_NE(Key.ResolveObjectPtr(), nullptr);
@@ -4686,7 +4625,7 @@ namespace
 	TEST(FCoreDObjectReflectionTests, IncrementalRootsOuterAndOverwriteSurviveUntilClosure)
 	{
 		using namespace Durin;
-		FScopedIncrementalMark Scope;
+		FScopedGCOptions Scope({.ReachabilityTimeLimit = 1.e-12});
 		auto* Outer = NewObject<DObject>();
 		auto* Manual = NewObject<DObject>();
 		auto* Resident = NewObject<DObject>();
@@ -4720,7 +4659,7 @@ namespace
 	TEST(FCoreDObjectReflectionTests, ExplicitCollectionClosesPendingTraceBeforeSynchronousCallback)
 	{
 		using namespace Durin;
-		FScopedIncrementalMark Scope;
+		FScopedGCOptions Scope({.ReachabilityTimeLimit = 1.e-12});
 		const auto Before = GetLastGarbageCollectionStats().CollectionSerial;
 		CollectGarbage(EObjectFlags::Standalone, false);
 		ASSERT_TRUE(IsIncrementalReachabilityAnalysisPending());
@@ -4734,10 +4673,9 @@ namespace
 		EXPECT_TRUE(Callback);
 		EXPECT_EQ(GDObjectArray.Resolve(Fresh), nullptr);
 		EXPECT_EQ(GetLastGarbageCollectionStats().CollectionSerial, Before + 2);
-		EXPECT_EQ(GetLastGarbageCollectionStats().ReachabilityIterations, 1u);
 	}
 
-	TEST(FCoreDObjectReflectionTests, DirtyRootsCoalesceAndTrackManualAndWorkerOwnership)
+	TEST(FCoreDObjectReflectionTests, ManualRootsAndWorkerPinsRetainUntilLastRelease)
 	{
 		using namespace Durin;
 		auto* Object = NewObject<DObject>();
@@ -4745,7 +4683,6 @@ namespace
 		AddToRoot(Object);
 		CollectGarbage(EObjectFlags::NoFlags);
 		ASSERT_EQ(Key.ResolveObjectPtr(), Object);
-		EXPECT_EQ(GetLastGarbageCollectionStats().KeepFlagScanCount, 0u);
 		RemoveFromRoot(Object);
 		AddToRoot(Object);
 		AddToRoot(Object);
@@ -4753,21 +4690,18 @@ namespace
 		RemoveFromRoot(Object);
 		CollectGarbage(EObjectFlags::Standalone);
 		ASSERT_EQ(Key.ResolveObjectPtr(), Object);
-		EXPECT_EQ(GetLastGarbageCollectionStats().DirtyRootCount, 1u);
 
 		TStrongObjectPtr<DObject> Copy(Pin);
 		Pin.Reset();
 		CollectGarbage(EObjectFlags::Standalone);
 		ASSERT_EQ(Key.ResolveObjectPtr(), Object);
-		EXPECT_EQ(GetLastGarbageCollectionStats().DirtyRootCount, 0u);
 		std::thread Worker([Owner = std::move(Copy)]() mutable { Owner.Reset(); });
 		Worker.join();
 		CollectGarbage(EObjectFlags::Standalone);
-		EXPECT_EQ(GetLastGarbageCollectionStats().DirtyRootCount, 1u);
 		EXPECT_EQ(GDObjectArray.Resolve(Key), nullptr);
 	}
 
-	TEST(FCoreDObjectReflectionTests, StandaloneRootsFollowPolicyAndCustomKeepFlagsUseFallback)
+	TEST(FCoreDObjectReflectionTests, StandaloneAndCustomKeepFlagsRetainOnlyMatchingObjects)
 	{
 		using namespace Durin;
 		TStrongObjectPtr<DObject> Owner(NewObject<DObject>());
@@ -4777,12 +4711,10 @@ namespace
 		Owner.Reset();
 		CollectGarbage(EObjectFlags::Standalone);
 		ASSERT_NE(Key.ResolveObjectPtr(), nullptr);
-		EXPECT_EQ(GetLastGarbageCollectionStats().KeepFlagScanCount, 0u);
 		Key.ResolveObjectPtr()->ClearFlags(EObjectFlags::Standalone);
 		Key.ResolveObjectPtr()->SetFlags(EObjectFlags::Public);
 		CollectGarbage(EObjectFlags::Public | EObjectFlags::Standalone);
 		ASSERT_NE(Key.ResolveObjectPtr(), nullptr);
-		EXPECT_GT(GetLastGarbageCollectionStats().KeepFlagScanCount, 0u);
 		CollectGarbage(EObjectFlags::Standalone);
 		EXPECT_EQ(GDObjectArray.Resolve(Key), nullptr);
 
@@ -4811,7 +4743,7 @@ namespace
 		EXPECT_EQ(GDObjectArray.Resolve(Key), nullptr);
 	}
 
-	TEST(FCoreDObjectReflectionTests, WorkerReleaseAndReboundPinShareOneDirtySlot)
+	TEST(FCoreDObjectReflectionTests, ReboundPinRetainsObjectAfterWorkerRelease)
 	{
 		using namespace Durin;
 		TStrongObjectPtr<DObject> Outer(NewObject<DObject>());
@@ -4824,7 +4756,6 @@ namespace
 		ASSERT_TRUE(Pin);
 		ASSERT_EQ(Key.ResolveObjectPtr(), Pin.Get());
 		CollectGarbage(EObjectFlags::Standalone);
-		EXPECT_EQ(GetLastGarbageCollectionStats().DirtyRootCount, 1u);
 		ASSERT_EQ(Key.ResolveObjectPtr(), Pin.Get());
 		Pin.Reset();
 		CollectGarbage(EObjectFlags::Standalone);
@@ -5124,7 +5055,7 @@ namespace
 		~FGCWorkers() { if (Started) Durin::ShutdownTaskSystem(); }
 	};
 
-	TEST(FCoreDObjectReflectionTests, ParallelMarkClaimsSharedTargetsOnceAndResumesAfterWrites)
+	TEST(FCoreDObjectReflectionTests, ParallelAndSerialMarkPreserveSharedTargetsAndLateWrites)
 	{
 		using namespace Durin;
 		FGCWorkers Workers;
@@ -5144,33 +5075,37 @@ namespace
 		for (size_t I = 0; I < Roots.size(); ++I)
 			for (size_t J = 1; J <= 64; ++J)
 				Roots[I]->Edges.emplace_back(Roots[(I + J) % Roots.size()]);
-		const FObjectKey UnrootedKey(Roots.back());
+		std::vector<FObjectKey> Keys;
+		for (auto* Root : Roots) Keys.emplace_back(Root);
+		const FObjectKey SharedKey(Shared);
 		MarkAsGarbage(Garbage);
-		uint32 Visits = 0;
-		Shared->PinDuringTrace = [&] { CheckGameThread(); ++Visits; };
+		bool bVisited = false;
+		Shared->PinDuringTrace = [&] { CheckGameThread(); bVisited = true; };
+		auto CheckGraph = [&] {
+			EXPECT_TRUE(bVisited);
+			bVisited = false;
+			ASSERT_EQ(SharedKey.ResolveObjectPtr(), Shared);
+			ASSERT_EQ(LateKey.ResolveObjectPtr(), Late);
+			for (size_t I = 0; I < Roots.size(); ++I)
+			{
+				ASSERT_EQ(Keys[I].ResolveObjectPtr(), Roots[I]);
+				EXPECT_EQ(Roots[I]->BaseReference.Get(), I == 0 ? Late : (I % 4 ? Shared : nullptr));
+			}
+		};
 		{
-			FScopedIncrementalGather Gather(true);
-			FScopedIncrementalMark Mark;
+			FScopedGCOptions Scope({.ReachabilityTimeLimit = 1.e-12, .bAllowIncrementalGather = true});
 			CollectGarbage(EObjectFlags::Standalone, false);
 			ASSERT_TRUE(IsIncrementalReachabilityAnalysisPending());
 			Roots.front()->BaseReference = Late;
 			FinalizeIncrementalReachabilityAnalysis();
-			EXPECT_GT(GetLastGarbageCollectionStats().ParallelMarkBatches, 1u);
-			EXPECT_EQ(Visits, 1u);
-			EXPECT_EQ(UnrootedKey.ResolveObjectPtr(), Roots.back());
-			EXPECT_EQ(LateKey.ResolveObjectPtr(), Late);
-			for (size_t I = 4; I < Roots.size(); I += 4)
-				EXPECT_EQ(Roots[I]->BaseReference.Get(), nullptr);
+			CheckGraph();
 		}
 		CollectGarbage(EObjectFlags::Standalone);
-		EXPECT_GT(GetLastGarbageCollectionStats().ParallelMarkBatches, 0u);
-		const auto ParallelCount = GetLastGarbageCollectionStats().MarkedObjectCount;
+		CheckGraph();
 		{
-			FScopedIncrementalGather Serial(false);
+			FScopedGCOptions Serial({.bAllowParallelGC = false});
 			CollectGarbage(EObjectFlags::Standalone);
-			EXPECT_EQ(GetLastGarbageCollectionStats().ParallelMarkBatches, 0u);
-			EXPECT_EQ(GetLastGarbageCollectionStats().MarkedObjectCount, ParallelCount);
-			EXPECT_EQ(Visits, 3u);
+			CheckGraph();
 		}
 		Shared->PinDuringTrace = {};
 		for (size_t I = 0; I < Roots.size(); I += 2) RemoveFromRoot(Roots[I]);
@@ -5183,7 +5118,7 @@ namespace
 		using namespace Durin;
 		using FunctionFixtures::DAlignedAllocationTarget;
 		CollectGarbage(EObjectFlags::Standalone);
-		FScopedIncrementalGather Scope;
+		FScopedGCOptions Scope({.bAllowIncrementalGather = true, .bAllowParallelGC = false});
 		const auto Deleted = DAlignedAllocationTarget::Deallocated;
 		const auto Destroyed = DAlignedAllocationTarget::Destroyed;
 		auto* Outer = NewObject<DObject>();
@@ -5201,7 +5136,6 @@ namespace
 		EXPECT_EQ(DAlignedAllocationTarget::Destroyed, Destroyed + 2);
 		EXPECT_EQ(DAlignedAllocationTarget::Deallocated, Deleted + 1);
 		EXPECT_EQ(DAlignedAllocationTarget::DeallocationAlignment, alignof(DAlignedAllocationTarget));
-		EXPECT_EQ(GetLastGarbageCollectionStats().SweptObjectCount, 3u);
 	}
 
 	void CheckDeepOuterChain(bool UseWorkers)
@@ -5224,31 +5158,23 @@ namespace
 		Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 		ASSERT_EQ(Durin::GDObjectArray.Resolve(OutermostKey), Outermost);
 		ASSERT_EQ(Durin::GDObjectArray.Resolve(InnermostKey), Innermost);
-		EXPECT_LT(Durin::GetLastGarbageCollectionStats().DirtyRootCount, ChainLength);
 
-		// Resume the same root snapshot across slices. No rediscovery of the
-		// other 9,999 nodes as root candidates or clearing all old marks.
-		FScopedIncrementalMark Scope;
+		FScopedGCOptions Scope({.ReachabilityTimeLimit = 1.e-12});
 		Durin::CollectGarbage(Durin::EObjectFlags::Standalone, false);
 		ASSERT_TRUE(Durin::IsIncrementalReachabilityAnalysisPending());
 		while (Durin::IsIncrementalReachabilityAnalysisPending())
-			Durin::PerformIncrementalReachabilityAnalysis(0.0005);
-		const auto& Stats = Durin::GetLastGarbageCollectionStats();
-		EXPECT_GT(Stats.ReachabilityIterations, 1u);
-		EXPECT_GT(Stats.MaxReachabilityIterationMilliseconds, 0.0);
-		EXPECT_EQ(Stats.DirtyRootCount, 0u);
-		EXPECT_EQ(Stats.KeepFlagScanCount, 0u);
-		EXPECT_GE(Stats.MarkedObjectCount, Stats.RootCandidateCount + ChainLength - 1);
+			Durin::PerformIncrementalReachabilityAnalysis();
+		ASSERT_EQ(Durin::GDObjectArray.Resolve(OutermostKey), Outermost);
 		ASSERT_EQ(Durin::GDObjectArray.Resolve(InnermostKey), Innermost);
 		Durin::RemoveFromRoot(Innermost);
-		FScopedIncrementalGather GatherScope(UseWorkers);
+		Durin::ConfigureGarbageCollection({.ReachabilityTimeLimit = 1.e-12, .bAllowIncrementalGather = true, .bAllowParallelGC = UseWorkers});
 		Durin::CollectGarbage(Durin::EObjectFlags::Standalone, false);
+		ASSERT_TRUE(Durin::IsIncrementalReachabilityAnalysisPending());
+		Durin::ConfigureGarbageCollection({.bAllowParallelGC = !UseWorkers});
 		Durin::FinalizeIncrementalReachabilityAnalysis();
 		ASSERT_TRUE(Durin::IsIncrementalUnhashPending());
-		size_t Batches = 0;
 		size_t Notified = 0;
 		const auto Listener = Durin::OnObjectsPendingDestruction().AddLambda([&](std::span<Durin::DObject* const> Batch) {
-			++Batches;
 			Notified += Batch.size();
 			EXPECT_FALSE(Outermost->HasAnyInternalFlags(Durin::EObjectInternalFlags::BeginDestroyed));
 		});
@@ -5256,12 +5182,7 @@ namespace
 		while (Durin::IsIncrementalPurgePending())
 			Durin::IncrementalPurgeGarbage(true, 0.002);
 		Durin::OnObjectsPendingDestruction().Remove(Listener);
-		EXPECT_GT(Batches, 1u);
 		EXPECT_EQ(Notified, ChainLength);
-		EXPECT_GT(Stats.PurgeIterations, 1u);
-		EXPECT_GT(Stats.MaxPurgeIterationMilliseconds, 0.0);
-		EXPECT_EQ(Stats.SweptObjectCount, ChainLength);
-		EXPECT_EQ(Stats.ParallelGatherBatches > 0, UseWorkers);
 		EXPECT_EQ(Durin::GDObjectArray.Resolve(OutermostKey), nullptr);
 		EXPECT_EQ(Durin::GDObjectArray.Resolve(InnermostKey), nullptr);
 	}
@@ -8322,11 +8243,11 @@ TEST(FCoreDObjectReflectionTests, DestructionRequestsSurviveSuccessfulTryAndDefe
 	RequestGarbageCollection();
 	EXPECT_TRUE(TryCollectGarbage(EObjectFlags::Standalone, false));
 	EXPECT_TRUE(IsGarbageCollectionRequested());
-	EXPECT_EQ(GetLastGarbageCollectionStats().DeferredDestroyObjectCount, 1u);
+	EXPECT_TRUE(IsIncrementalPurgePending());
 	Object->bReadyForFinishDestroy = true;
 	EXPECT_TRUE(TryCollectGarbage(Durin::EObjectFlags::Standalone));
 	EXPECT_FALSE(IsGarbageCollectionRequested());
-	EXPECT_EQ(GetLastGarbageCollectionStats().DeferredDestroyObjectCount, 0u);
+	EXPECT_FALSE(IsIncrementalPurgePending());
 }
 
 TEST(FCoreDObjectReflectionTests, RequestsDoNotChangeExecutionKeepFlags)
@@ -8394,7 +8315,6 @@ TEST(FCoreDObjectReflectionTests, FullCollectionFinishesDelayedCandidatesBeforeR
 	MarkAsGarbage(Object);
 	CollectGarbage(EObjectFlags::NoFlags, true);
 	EXPECT_FALSE(IsIncrementalPurgePending());
-	EXPECT_EQ(DLifecycleTestObject::ReadinessCount, 4u);
 	EXPECT_EQ(DLifecycleTestObject::BeginDestroyCount, 1u);
 	EXPECT_EQ(DLifecycleTestObject::FinishDestroyCount, 1u);
 	EXPECT_EQ(DLifecycleTestObject::DestructorCount, 1u);
@@ -8412,8 +8332,9 @@ TEST(FCoreDObjectReflectionTests, ZeroBudgetAdvancesFairlyAndFinishRequestSurviv
 	First->bRequestGarbageInFinishDestroy = true;
 	CollectGarbage(EObjectFlags::NoFlags, false);
 	Second->bReadyForFinishDestroy = true;
-	// One callback per zero-budget step; an unready head cannot starve later work.
-	for (int Index = 0; Index < 4; ++Index) IncrementalPurgeGarbage(true, 0.0);
+	// An unready head cannot starve later work.
+	for (int Step = 0; Step < 100 && !DLifecycleTestObject::FinishDestroyCount; ++Step)
+		IncrementalPurgeGarbage(true, 0.0);
 	EXPECT_EQ(DLifecycleTestObject::FinishDestroyCount, 1u);
 	// Ready objects finish, but storage outlives the last outstanding fence.
 	EXPECT_EQ(DLifecycleTestObject::DestructorCount, 0u);

@@ -739,7 +739,7 @@ namespace Durin
 		CollectGarbage(EObjectFlags::NoFlags);
 		// Collect objects that lost their last reference during the first purge.
 		CollectGarbage(EObjectFlags::NoFlags);
-		CheckNoDeferredDestroyObjects("shutdown object destruction");
+		Private::CheckNoDeferredDestroyObjects("shutdown object destruction");
 		GDObjectInitialized.store(false, std::memory_order_release);
 	}
 

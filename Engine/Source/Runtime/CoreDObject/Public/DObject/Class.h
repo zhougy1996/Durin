@@ -13,8 +13,6 @@ namespace Durin
 	class FObjectInitializer;
 	class FReferenceCollector;
 	class DStruct;
-	COREDOBJECT_API auto ReleaseClassDefaultObjects() -> void;
-	COREDOBJECT_API auto ReleaseClassDefaultObjectsForModule(FName ModuleName) -> bool;
 	COREDOBJECT_API auto ReleaseDStructDefaults() -> void;
 	COREDOBJECT_API auto ReleaseDStructDefaultsForModule(FName ModuleName) -> void;
 	namespace Private
@@ -24,7 +22,7 @@ namespace Durin
 		COREDOBJECT_API auto CreateClassDefaultObjectsForBatch(std::span<DClass* const> Classes) -> bool;
 		COREDOBJECT_API auto CreateDStructDefaultsForBatch(std::span<DStruct* const> Structs) -> bool;
 		auto ReleaseDStructDefaultOwnership(DStruct* Struct) -> void;
-		auto ReleaseClassDefaultObjectOwnership(DClass* Class) -> DObject*;
+		COREDOBJECT_API auto ReleaseClassDefaultObjectsForBatch(std::vector<DClass*> Classes) -> bool;
 	}
 
 	// Describes the publication state of a class-owned default object graph.
@@ -179,10 +177,8 @@ namespace Durin
 		mutable std::atomic<bool> bRecursiveDefaultObjectAccess = false;
 
 		friend COREDOBJECT_API auto ProcessNewlyLoadedDObjects() -> void;
-		friend COREDOBJECT_API auto ReleaseClassDefaultObjects() -> void;
-		friend COREDOBJECT_API auto ReleaseClassDefaultObjectsForModule(FName ModuleName) -> bool;
 		friend COREDOBJECT_API auto Private::CreateClassDefaultObjectsForBatch(std::span<DClass* const> Classes) -> bool;
-		friend auto Private::ReleaseClassDefaultObjectOwnership(DClass* Class) -> DObject*;
+		friend COREDOBJECT_API auto Private::ReleaseClassDefaultObjectsForBatch(std::vector<DClass*> Classes) -> bool;
 	};
 
 	// Describes a reflected value struct and the operations required to manage its storage.

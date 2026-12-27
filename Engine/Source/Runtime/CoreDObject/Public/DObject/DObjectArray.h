@@ -12,7 +12,6 @@ namespace Durin
 	class DClass;
 	class DObject;
 	struct FStaticConstructObjectParameters;
-	struct FGarbageCollectionStats;
 
 	enum class EObjectQueryScope : uint8
 	{
@@ -41,7 +40,7 @@ namespace Durin
 			std::vector<DObject*> Ordinary;
 		};
 		auto TryMarkReachable(DObject* Object) -> bool;
-		auto BeginReachability(EObjectFlags KeepFlags, FGarbageCollectionStats& Stats) -> FRootSnapshot;
+		auto BeginReachability(EObjectFlags KeepFlags) -> FRootSnapshot;
 		auto BeginExitPurge() -> void;
 		COREDOBJECT_API static auto IsExitPurge() -> bool;
 		auto GetNum() const -> uint64 { return static_cast<uint64>(Objects.size()); }

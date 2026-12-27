@@ -55,13 +55,14 @@ TEST(FEngineGarbageCollectionTests, PausedReachabilityAdvancesOnceAcrossHostsAnd
 {
 	using namespace Durin;
 	CollectGarbage(EObjectFlags::Standalone);
-	ConfigureAutomaticGarbageCollection({.bEnabled = false, .bAllowIncrementalReachability = true,
-		.IncrementalReachabilityTimeLimit = 1.e-12}, FTime::Seconds());
+	ConfigureAutomaticGarbageCollection({.bEnabled = false}, FTime::Seconds());
 	struct FRestore
 	{
+		FGarbageCollectionOptions Previous = ConfigureGarbageCollection({.ReachabilityTimeLimit = 1.e-12, .bAllowParallelGC = false});
 		~FRestore()
 		{
 			FinalizeIncrementalReachabilityAnalysis();
+			ConfigureGarbageCollection(Previous);
 			ConfigureAutomaticGarbageCollection({}, FTime::Seconds());
 		}
 	} Restore;
@@ -76,18 +77,26 @@ TEST(FEngineGarbageCollectionTests, PausedReachabilityAdvancesOnceAcrossHostsAnd
 	EXPECT_EQ(GetLastGarbageCollectionStats().CollectionSerial, Serial);
 	EXPECT_NE(Unowned.ResolveObjectPtr(), nullptr);
 	Host->ForceGarbageCollection();
-	SetReachabilityAnalysisTimeLimit(0.0);
+	const auto Incremental = ConfigureGarbageCollection({});
 	Other->ConditionalCollectGarbage();
 	EXPECT_TRUE(IsIncrementalReachabilityAnalysisPending());
 	++GFrameCounter;
 	Other->ConditionalCollectGarbage();
-	EXPECT_FALSE(IsIncrementalReachabilityAnalysisPending());
+	// The new zero budget cannot force the suspended cycle to complete.
+	ASSERT_TRUE(IsIncrementalReachabilityAnalysisPending());
+	// With a stable graph, even one object per frame must eventually finish.
+	for (uint64 Remaining = GDObjectArray.GetNum(); Remaining && IsIncrementalReachabilityAnalysisPending(); --Remaining)
+	{
+		++GFrameCounter;
+		Other->ConditionalCollectGarbage();
+	}
+	ASSERT_FALSE(IsIncrementalReachabilityAnalysisPending());
 	EXPECT_TRUE(IsGarbageCollectionRequested());
 	EXPECT_EQ(GetLastGarbageCollectionStats().CollectionSerial, Serial + 1);
 	EXPECT_EQ(GetLastGarbageCollectionStats().CollectionFrame, GFrameCounter);
 	EXPECT_EQ(GDObjectArray.Resolve(Unowned), nullptr);
 
-	SetReachabilityAnalysisTimeLimit(1.e-12);
+	ConfigureGarbageCollection(Incremental);
 	++GFrameCounter;
 	Host->ConditionalCollectGarbage();
 	ASSERT_TRUE(IsIncrementalReachabilityAnalysisPending());
@@ -258,25 +267,40 @@ TEST(FEngineGarbageCollectionTests, IncrementalGatherRunsOncePerFrameAndFullRequ
 {
 	using namespace Durin;
 	CollectGarbage(EObjectFlags::Standalone);
-	ConfigureAutomaticGarbageCollection({.bEnabled = false, .bAllowIncrementalGather = true,
-		.IncrementalGatherTimeLimit = 1.e-12}, FTime::Seconds());
-	struct FRestore { ~FRestore() { ConfigureAutomaticGarbageCollection({}, FTime::Seconds()); } } Restore;
+	ConfigureAutomaticGarbageCollection({.bEnabled = false}, FTime::Seconds());
+	struct FRestore
+	{
+		FGarbageCollectionOptions Previous = ConfigureGarbageCollection({.bAllowIncrementalGather = true});
+		~FRestore()
+		{
+			ConfigureGarbageCollection(Previous);
+			ConfigureAutomaticGarbageCollection({}, FTime::Seconds());
+		}
+	} Restore;
 	TStrongObjectPtr<DEngine> Host(NewObject<DEngine>());
 	TStrongObjectPtr<DEngine> Other(NewObject<DEngine>());
-	const FObjectKey Old(NewObject<DObject>());
+	auto* Pending = NewObject<DPendingPurgeTestObject>();
+	Pending->bReady = false;
+	const FObjectKey Old(Pending);
 	Host->ForceGarbageCollection();
 	++GFrameCounter;
 	Host->ConditionalCollectGarbage();
-	ASSERT_TRUE(IsIncrementalUnhashPending());
+	EXPECT_TRUE(IsIncrementalUnhashPending());
 	const auto& Stats = GetLastGarbageCollectionStats();
 	const auto Serial = Stats.CollectionSerial;
-	EXPECT_EQ(Stats.PurgeIterations, 0u);
 	Other->ConditionalCollectGarbage();
-	EXPECT_EQ(Stats.PurgeIterations, 0u);
-	++GFrameCounter;
-	Host->ConditionalCollectGarbage();
+	EXPECT_TRUE(IsIncrementalUnhashPending());
+	EXPECT_FALSE(Pending->HasAnyInternalFlags(EObjectInternalFlags::BeginDestroyed));
+	for (int Frame = 0; Frame < 100 && IsIncrementalUnhashPending(); ++Frame)
+	{
+		++GFrameCounter;
+		Host->ConditionalCollectGarbage();
+	}
+	Pending->bReady = true;
+	ASSERT_FALSE(IsIncrementalUnhashPending());
+	EXPECT_TRUE(Pending->HasAnyInternalFlags(EObjectInternalFlags::BeginDestroyed));
 	Other->ConditionalCollectGarbage();
-	EXPECT_EQ(Stats.PurgeIterations, 1u);
+	EXPECT_EQ(GDObjectArray.Resolve(Old), Pending);
 	const FObjectKey Fresh(NewObject<DObject>());
 	Host->ForceGarbageCollection(true);
 	++GFrameCounter;

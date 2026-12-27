@@ -46,7 +46,7 @@ TEST(FTransactionTemplateTests, PublishedClassDefaultUsesModifyAndSurvivesRecrea
 	}
 	Default->Rename("RejectedTemplateRename");
 	EXPECT_EQ(Logical.Resolve(), Default);
-	Private::ReleaseClassDefaultObjectForTests(Class);
+	ASSERT_TRUE(Private::ReleaseClassDefaultObjectsForBatch({Class}));
 	CollectGarbage(Durin::EObjectFlags::Standalone);
 	EXPECT_EQ(Logical.Resolve(), nullptr);
 	EXPECT_EQ(Exact.Resolve(), nullptr);
@@ -94,7 +94,7 @@ TEST(FTransactionTemplateTests, DefaultSubobjectHistoryResolvesRecreatedGraphWit
 		ASSERT_TRUE(Component->Modify(false));
 		Component->SetRelativeLocation({12.0, 0.0, 0.0});
 	}
-	Private::ReleaseClassDefaultObjectForTests(Class);
+	ASSERT_TRUE(Private::ReleaseClassDefaultObjectsForBatch({Class}));
 	CollectGarbage(Durin::EObjectFlags::Standalone);
 	ASSERT_TRUE(Private::CreateClassDefaultObjectsForBatch(Classes));
 	Default = const_cast<AStaticMeshActor*>(static_cast<const AStaticMeshActor*>(Class->GetDefaultObject()));
@@ -229,7 +229,7 @@ TEST(FTransactionTemplateTests, OpaqueCustomParticipantsExpireBeforeRecreatedDef
 		Durin::Tests::FBufferRecording Scope(Buffer.Get(), {"test", "Native default command", Default});
 		ASSERT_TRUE(Durin::Tests::RecordTestEdit(*Buffer, *Default, std::make_unique<FReinstancedValueCommand>(Default, Original, 8, false)));
 	}
-	Private::ReleaseClassDefaultObjectForTests(Class);
+	ASSERT_TRUE(Private::ReleaseClassDefaultObjectsForBatch({Class}));
 	ASSERT_TRUE(Private::CreateClassDefaultObjectsForBatch(Classes));
 	Default = const_cast<DTransactionRecordParticipant*>(static_cast<const DTransactionRecordParticipant*>(Class->GetDefaultObject()));
 	Default->Value = 93;

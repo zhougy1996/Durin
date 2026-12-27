@@ -231,7 +231,7 @@ The public lifecycle operations are:
   reference to an exact object generation.
 - `MarkAsGarbage(DObject*)` requests destruction of one object and immediately makes it logically invalid without physically removing it.
 - `MarkObjectHierarchyAsGarbage(DObject*)` iteratively applies the same request to the root and every current structural descendant found through the Outer index.
-- `ReleaseClassDefaultObjects()` clears all class-default ownership derived-first before the host's shutdown collection.
+- `ReleaseClassDefaultObjects()` clears all class-default ownership derived-first before the host's shutdown collection. Shutdown and module unload share the reverse of the class-default construction order. Releasing a batch retires its template hierarchies and leaves physical destruction to GC.
 - `ReleaseClassDefaultObjectsForModule(FName)` releases one module's class-default batch and returns false while destruction remains pending.
 - `IsValid(...)` rejects garbage and begin-destroyed objects.
 - `CollectGarbage(KeepFlags, bPerformFullPurge)` starts a cycle at an owner-established
@@ -421,11 +421,9 @@ bits. Newly bound slots have neither bit. Marking replaces the old bit and
 exposes only the current one as `Reachable`. This avoids a dedicated pass to
 clear marks while preserving post-reachability queries.
 
-`FGarbageCollectionStats` reports the number of dirty indices processed
-(`DirtyRootCount`), indexed candidates visited (`RootCandidateCount`) and
-objects inspected for other keep flags (`KeepFlagScanCount`). The latter is
-zero for normal game and editor collections. Other keep flags use a fallback
-scan. Sweep still visits the registered objects to select destruction candidates.
+Normal game and editor collections seed roots from the index. Other keep flags
+require a fallback scan. Gather still visits the slots to select destruction
+candidates.
 
 Draining the worklist follows live Outers and calls `AddReferencedObjects`
 to traverse class schemas and explicit native references. References
@@ -565,22 +563,27 @@ Engine's checked frame. Engine also consults the actual frame to avoid redundant
 collection across replacement hosts in one frame. Refused collector reentry does
 not consume a check. Hosts advance `GFrameCounter` for each admitted frame.
 
-Scheduling settings, adaptive intervals, pressure thresholds, and trigger logging
-belong to Engine. `Engine/GarbageCollectionSettings.h` provides configuration;
-policy types and evaluation live in Engine's private implementation. Engine reads
-the existing `CoreDObject.GC` configuration key for compatibility. Core exposes
-collection telemetry, tracing controls and an internal full-request query.
-Engine chooses when to start or resume a cycle. Engine observes completed collections before
-policy evaluation. Standalone tools need no Engine scheduler or running loop.
+Engine reads `CoreDObject.GC` when it initializes the scheduler. Its `FGarbageCollectionSettings`
+and `ConfigureAutomaticGarbageCollection` control automatic triggers, adaptive
+intervals and pressure thresholds. Engine observes completed collections before
+evaluating this policy and chooses when to start or resume work.
+
+CoreDObject owns execution. On the object thread,
+`ConfigureGarbageCollection(FGarbageCollectionOptions)` replaces the complete
+configuration for future cycles and returns the previous options. Negative
+time limits become zero. Each cycle takes one snapshot after draining prior
+work and before seeding roots. That snapshot governs all mark slices, parallel
+tracing and gather, the gather budget and incremental BeginDestroy. Changes
+between frames or from lifecycle callbacks apply to the next cycle. Standalone
+tools can configure execution without an Engine scheduler.
 
 ### Incremental Reachability
 
-Core starts with incremental reachability disabled and a 0.005 second budget,
-matching UE 5.8. The game and editor templates enable it through
-`CoreDObject.GC.AllowIncrementalReachability` and set
-`IncrementalReachabilityTimeLimit` in seconds. Standalone hosts can call
-`SetIncrementalReachabilityAnalysisEnabled` and `SetReachabilityAnalysisTimeLimit`.
-Only a partial collection with a positive budget can suspend marking.
+Core defaults to synchronous marking. A positive `ReachabilityTimeLimit` in
+seconds enables incremental marking for partial collections. The game and
+editor templates enable `CoreDObject.GC.AllowIncrementalReachability`. When
+enabled, Engine uses `IncrementalReachabilityTimeLimit` with a default of
+0.005 seconds. Otherwise it supplies zero.
 
 An incremental cycle takes one root snapshot. It retains its worklist and
 marks across frames. `IsGarbageCollecting()` is false between slices while
@@ -588,8 +591,9 @@ marks across frames. `IsGarbageCollecting()` is false between slices while
 one marking slice per frame across hosts, even if automatic triggers are
 disabled after the cycle starts. A full request takes precedence at the next
 safe point. Standalone hosts resume with
-`PerformIncrementalReachabilityAnalysis(TimeLimit)`. A nonpositive limit or
-`FinalizeIncrementalReachabilityAnalysis()` completes marking and starts sweep.
+`PerformIncrementalReachabilityAnalysis()` using the captured budget.
+`FinalizeIncrementalReachabilityAnalysis()` explicitly finishes marking and
+starts the purge without changing the next cycle's configuration.
 Starting another collection completes any previous mark and purge first.
 Checked package unload runs its post-reachability callback synchronously.
 
@@ -611,19 +615,18 @@ pointers cannot publish graph changes or extend lifetime.
 
 The budget is checked between objects. Root seeding, individual callbacks,
 and final native scans can exceed it. Gather and destruction have their own
-budget. Statistics
-are published when marking closes. `MarkMilliseconds` sums active marking time,
-`ReachabilityIterations` counts slices and `MaxReachabilityIterationMilliseconds`
-records the longest slice. Time between frames is excluded.
+budget. When marking closes, `FGarbageCollectionStats` advances
+`CollectionSerial` and records `CollectionFrame`. After any immediate purge work,
+Core records `CollectionTime` and `ObjectCountAfterCollection`. Later purge
+steps leave these four fields unchanged.
 
 ### Pending Destruction
 
 Core follows UE 5.8 with `AllowIncrementalGather` disabled by default,
 `IncrementalGatherTimeLimit` set to zero and `IncrementalBeginDestroyEnabled`
 enabled. The game and editor templates enable incremental gather under
-`CoreDObject.GC`. Standalone hosts can call `ConfigureIncrementalPurge`.
-Settings are captured when marking closes. A full purge or disabling
-incremental BeginDestroy forces synchronous gather and BeginDestroy.
+`CoreDObject.GC`. A full purge or disabling incremental BeginDestroy forces
+synchronous gather and BeginDestroy.
 
 With both incremental settings enabled, a partial collection defers gather
 until the next purge step. Closing the mark immediately excludes unreachable
@@ -658,11 +661,11 @@ can further cap discovery and retirement. A zero purge budget still permits
 progress. Individual callbacks and the pending-destruction broadcast can
 exceed a slice budget.
 
-During gather, candidate and deferred counts describe the work discovered
-so far. Use the pending queries to detect completion. `PurgeIterations`,
-`SweepMilliseconds` and `MaxPurgeIterationMilliseconds` report the step count,
-cumulative active time and longest step. The collection log is emitted after
-physical deletion completes.
+During gather, `CandidateObjectCount` and `RetainedGarbageCount` accumulate
+destruction candidates and garbage retained by live references, respectively.
+Use the pending queries to detect completion. After physical deletion, the GC
+log reports total active time and the longest slice for each phase, excluding
+time between frames.
 
 #### Parallel reachability
 
@@ -686,7 +689,6 @@ game-thread walk. This avoids retaining a value through a discarded key.
 Workers leave slots unchanged and defer owners requiring elimination for
 game-thread writeback. Suspended work includes both deferred owners and
 newly discovered targets. Overwrite removes an address from both queues.
-`ParallelMarkBatches` counts dispatches, including game-thread participation.
 
 #### Parallel gather and storage release
 
@@ -708,8 +710,7 @@ their counters. There is no per-candidate hash set or separate chain stack.
 As in UE 5.8's `FObjectPurge::DestroyObjects`, the game thread releases every
 index in the batch before invoking the first destructor. Each deletion step
 runs the native destructor and releases its storage synchronously. A timed
-purge may yield between objects. `SweptObjectCount` advances after each
-release. `ParallelGatherBatches` counts windows submitted to ParallelFor.
+purge may yield between objects.
 
 `IncrementalPurgeGarbage(false)` drains existing candidates fully and waits for
 readiness. `CollectGarbage(KeepFlags, true)` also drains all candidates discovered
@@ -803,6 +804,7 @@ Lifecycle and GC changes must cover:
 - automatic GC physically removing an already marked hierarchy
 - deep Outer chains without recursive stack growth
 - key invalidation and slot reuse before native destruction
+- configuration changes during marking that first affect the next cycle
 - parallel tracing of shared targets, incremental writes, elimination and serial parity
 - parallel gather across slot windows and synchronous deallocation in the destructor step
 

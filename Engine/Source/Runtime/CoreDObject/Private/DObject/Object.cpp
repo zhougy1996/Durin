@@ -8,6 +8,7 @@
 #include "DObject/DObjectArray.h"
 #include "DObject/Class.h"
 #include "DObject/ObjectLifecycle.h"
+#include "ObjectDestruction.h"
 #include "DObject/Package.h"
 #include "DObject/PropertyChange.h"
 #include "DObject/Property.h"
@@ -739,6 +740,37 @@ namespace Durin
 		}
 	}
 
+	static auto SortDefaultObjectClasses(std::vector<DClass*>& Classes) -> void
+	{
+		auto ClassDepth = [](const DClass* Class) {
+			uint32 Depth = 0;
+			for (; Class; Class = Class->GetSuperClass()) ++Depth;
+			return Depth;
+		};
+		std::ranges::sort(Classes, [&](const DClass* Left, const DClass* Right) {
+			const uint32 LeftDepth = ClassDepth(Left);
+			const uint32 RightDepth = ClassDepth(Right);
+			if (LeftDepth != RightDepth) return LeftDepth < RightDepth;
+			return Left->GetQualifiedName().ToString() < Right->GetQualifiedName().ToString();
+		});
+	}
+
+	auto Private::ReleaseClassDefaultObjectsForBatch(std::vector<DClass*> Classes) -> bool
+	{
+		if (GIsGameThreadIdInitialized) CheckGameThread();
+		SortDefaultObjectClasses(Classes);
+		bool bReleased = false;
+		for (DClass* Class : Classes | std::views::reverse)
+		{
+			if (DObject* Object = Class->ReleaseDefaultObjectOwnership())
+			{
+				MarkTemplateObjectHierarchyAsGarbage(Object);
+				bReleased = true;
+			}
+		}
+		return bReleased;
+	}
+
 	auto Private::CreateClassDefaultObjectsForBatch(std::span<DClass* const> Classes) -> bool
 	{
 		std::vector<DClass*> BatchClasses;
@@ -753,17 +785,7 @@ namespace Durin
 				}
 			}
 		}
-		auto ClassDepth = [](const DClass* Class) {
-			uint32 Depth = 0;
-			for (; Class; Class = Class->GetSuperClass()) ++Depth;
-			return Depth;
-		};
-		std::ranges::sort(BatchClasses, [&](const DClass* Left, const DClass* Right) {
-			const uint32 LeftDepth = ClassDepth(Left);
-			const uint32 RightDepth = ClassDepth(Right);
-			if (LeftDepth != RightDepth) return LeftDepth < RightDepth;
-			return Left->GetQualifiedName().ToString() < Right->GetQualifiedName().ToString();
-		});
+		SortDefaultObjectClasses(BatchClasses);
 
 		std::vector<DClass*> EligibleClasses;
 		for (DClass* Class : BatchClasses)

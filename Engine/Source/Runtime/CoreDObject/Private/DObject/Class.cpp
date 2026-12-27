@@ -3,6 +3,7 @@
 #include "DObject/DObjectArray.h"
 #include "DObject/DurinPropertyTypes.h"
 #include "DObject/ObjectLifecycle.h"
+#include "ObjectDestruction.h"
 #include "DObject/Property.h"
 #include "DObject/Function.h"
 #include "GCReferenceSchema.h"
