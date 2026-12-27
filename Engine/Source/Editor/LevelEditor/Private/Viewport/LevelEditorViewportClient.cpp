@@ -46,6 +46,27 @@ namespace Durin::LevelEditor
 		constexpr FVector4f CollisionBodyColor{0.1f, 0.85f, 0.35f, 0.9f};
 		constexpr FVector4f CollisionHitColor{1.0f, 0.25f, 0.1f, 1.0f};
 
+		auto FilterLookDelta(FVector2f& Pending, FVector2f Delta, float Seconds) -> FVector2f
+		{
+			const FVector2f Total = Pending + Delta;
+			if (Seconds <= 0.f)
+			{
+				Pending = {};
+				return Total;
+			}
+
+			// Integrate a uniform mouse delta over the frame. Bound the lag on fast turns.
+			constexpr float ResponseSeconds = .016f;
+			constexpr float MaxLagPixels = 1.5f;
+			const float Interval = Seconds / ResponseSeconds;
+			const float Weight = -std::expm1(-Interval);
+			Pending = Pending * (1.f - Weight) + Delta * (Weight / Interval);
+			const float LengthSquared = Math::LengthSquared(Pending);
+			if (LengthSquared > MaxLagPixels * MaxLagPixels)
+				Pending *= MaxLagPixels / std::sqrt(LengthSquared);
+			return Total - Pending;
+		}
+
 		auto IntegrateFlyMovement(FVector3& Velocity, const FVector3& TargetVelocity, float DeltaSeconds) -> FVector3
 		{
 			if (DeltaSeconds <= 0.0f) return FVector3(0.0);
@@ -608,13 +629,14 @@ namespace Durin::LevelEditor
 		const bool FlyInput = bRightMouseNavigation && !Input.bAlt;
 		if (!Input.bRightMouseDown) bRightMouseNavigation = false;
 		bFlyNavigation = FlyInput && Input.bRightMouseDown;
-		if (!bFlyNavigation) ResetFlyMotion();
 		if (!Input.bLeftMouseDown || !Input.bAlt) bOrbitNavigation = false;
 		if (!Input.bMiddleMouseDown) bPanNavigation = false;
 
 		if (FlyInput)
 		{
-			const FVector2f LookDelta{Input.MouseDelta.x * LookSensitivity, -Input.MouseDelta.y * LookSensitivity};
+			const float DeltaSeconds = bFlyNavigation ? std::clamp(Input.DeltaSeconds, 0.0f, MaxNavigationDeltaSeconds) : 0.f;
+			const auto Motion = FilterLookDelta(PendingLookPixels, Input.MouseDelta, DeltaSeconds);
+			const FVector2f LookDelta{Motion.x * LookSensitivity, -Motion.y * LookSensitivity};
 			if (Input.MouseWheel != 0.0f)
 			{
 				MovementSpeed = std::clamp(MovementSpeed * std::pow(SpeedWheelScale, Input.MouseWheel), MinMovementSpeed, MaxMovementSpeed);
@@ -633,7 +655,6 @@ namespace Durin::LevelEditor
 					TargetMovementVelocity = Direction * static_cast<FReal>(Speed);
 				}
 			}
-			const float DeltaSeconds = bFlyNavigation ? std::clamp(Input.DeltaSeconds, 0.0f, MaxNavigationDeltaSeconds) : 0.f;
 			const FVector3 MovementDelta = IntegrateFlyMovement(FlyMovementVelocity, TargetMovementVelocity, DeltaSeconds);
 			CameraTransform.Rotate(LookDelta.x * 0.5f, LookDelta.y * 0.5f);
 			CameraTransform.MoveLocal(MovementDelta);
@@ -661,6 +682,7 @@ namespace Durin::LevelEditor
 			CameraTransform.MoveAlongView(Input.MouseWheel * WheelMoveStep);
 		}
 
+		if (!bFlyNavigation) ResetFlyMotion();
 		if (!Input.bWantTextInput && Input.bFocusSelection) FocusActor(SelectedActor);
 	}
 
@@ -736,6 +758,7 @@ namespace Durin::LevelEditor
 
 	auto FLevelEditorViewportClient::ResetFlyMotion() -> void
 	{
+		PendingLookPixels = {};
 		FlyMovementVelocity = FVector3(0.0);
 	}
 

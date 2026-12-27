@@ -596,7 +596,37 @@ TEST(FLevelEditorViewportClientTests, RightDragAppliesEachDeltaOnceIncludingTheR
 	EXPECT_NEAR(Camera.GetPitch(), Pitch, 1.e-5);
 }
 
-TEST(FLevelEditorViewportClientTests, CombinesDirectLookAndSmoothMovementConsistentlyAcrossFrameRates)
+TEST(FLevelEditorViewportClientTests, RightDragSmoothsSparsePixelsAndSettlesExactlyOnRelease)
+{
+	Durin::LevelEditor::FLevelEditorViewportClient Client;
+	const auto& Camera = Client.GetCameraTransform();
+	const auto Start = Camera.GetYaw();
+	Durin::LevelEditor::FLevelEditorViewportInput Input;
+	Input.bFocused = Input.bRightMousePressed = Input.bRightMouseDown = true;
+	Input.DeltaSeconds = 1.f / 120;
+	Input.MouseDelta = {1, 0};
+	Client.Update(nullptr, nullptr, Input);
+	const auto First = Camera.GetYaw();
+	EXPECT_GT(First, Start);
+	EXPECT_LT(First, Start + .15);
+	Input.bRightMousePressed = false;
+	Input.MouseDelta = {};
+	Client.Update(nullptr, nullptr, Input);
+	EXPECT_GT(Camera.GetYaw(), First);
+	EXPECT_LT(Camera.GetYaw(), Start + .15);
+
+	Input.MouseDelta = {99, 0};
+	Client.Update(nullptr, nullptr, Input);
+	EXPECT_GT(Camera.GetYaw(), Start + 14.7);
+	Input.bRightMouseDown = false;
+	Input.MouseDelta = {};
+	Client.Update(nullptr, nullptr, Input);
+	EXPECT_NEAR(Camera.GetYaw(), Start + 15, 1.e-5);
+	Client.Update(nullptr, nullptr, Input);
+	EXPECT_NEAR(Camera.GetYaw(), Start + 15, 1.e-5);
+}
+
+TEST(FLevelEditorViewportClientTests, CombinesLookAndMovementConsistentlyAcrossFrameRates)
 {
 	Durin::DWorld* World = Durin::NewObject<Durin::DWorld>();
 	EXPECT_TRUE(World->InitWorld());
