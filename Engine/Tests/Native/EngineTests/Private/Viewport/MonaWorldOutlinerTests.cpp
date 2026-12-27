@@ -416,6 +416,23 @@ namespace Durin::LevelEditor
 			EXPECT_EQ(Context.GetPrimarySelectedActor(), A);
 		}
 
+		TEST_F(FMonaWorldOutlinerTests, SortedInsertionKeepsFirstPartialRow)
+		{
+			auto* Level = Context.GetLevel();
+			for (int I = 0; I < 24; ++I) ASSERT_TRUE(Level->SpawnActor<AActor>(std::format("Item{:02}", I)));
+			ASSERT_TRUE(Root.SetSurface({458, 253}, 1));
+			ASSERT_TRUE(Panel->Attach(Window));
+			Tick();
+			auto Tree = Panel->GetTree();
+			ASSERT_TRUE(Tree->SetScrollOffset(5.5f * Tree->GetLineHeight()));
+			Tick();
+			const auto Before = Tree->CaptureScrollAnchor();
+			ASSERT_TRUE(Level->SpawnActor<AActor>("Alpha"));
+			Tick();
+			EXPECT_EQ(Tree->CaptureScrollAnchor().Item, Before.Item);
+			EXPECT_FLOAT_EQ(Tree->GetOffset(), Before.Offset + Tree->GetLineHeight());
+		}
+
 		TEST_F(FMonaWorldOutlinerTests, SettlingDetailsCannotRetargetVisibility)
 		{
 			auto* A = Context.GetLevel()->SpawnActor<AActor>("First");

@@ -104,7 +104,15 @@ namespace Durin::LevelEditor
 	{
 		std::vector<DActorComponent*> Targets;
 		if (std::ranges::contains(SelectedParts, Part))
+		{
+			// A keyboard command or group drag must never edit a selection hidden by a search.
+			if (!ComponentFilter.empty())
+			{
+				auto Tree = ComponentTree.lock();
+				if (!Tree || size_t(Tree->GetSelection().GetSelectedCount()) != SelectedParts.size()) return {};
+			}
 			for (auto Key : SelectedParts) Targets.push_back(Key.ResolveObjectPtr());
+		}
 		else if (!Part.IsNull()) Targets.push_back(Part.ResolveObjectPtr());
 		return Targets;
 	}
@@ -117,6 +125,7 @@ namespace Durin::LevelEditor
 		if (!Part.IsNull() && (!DetailsPanelTargeting::ResolveSelectedComponent(Actor, Component)
 			|| Component->GetCreationMethod() == EComponentCreationMethod::Generated)) return false;
 		const auto Sources = PartTargets(Part);
+		if (!Part.IsNull() && Sources.empty()) return false;
 		switch (Action)
 		{
 		case EPartAction::Add: return true;

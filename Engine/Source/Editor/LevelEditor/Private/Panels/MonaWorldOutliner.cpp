@@ -468,6 +468,7 @@ namespace Durin::LevelEditor
 			const bool Rebind = Change != FWorldOutlinerHierarchy::ERefresh::None || Name != LevelName;
 			LevelName = std::move(Name);
 			Hierarchy.RequestTreeRefresh(*Tree);
+			Selection->PreserveScroll(*Tree);
 			Selection->SynchronizeIfNeeded(*Tree);
 			// A label or visibility edit can leave both the order and all mounted row IDs intact.
 			for (const auto& Widget : Tree->GetRealizedRows())

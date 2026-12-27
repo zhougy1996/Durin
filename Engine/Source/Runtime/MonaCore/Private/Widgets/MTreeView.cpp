@@ -179,6 +179,21 @@ namespace Durin
 		PublishVisibleItems();
 	}
 
+	auto MTreeView::CaptureScrollAnchor() const -> FScrollAnchor
+	{
+		const auto Items = GetItemsSource()->GetItems();
+		const size_t Index = size_t(GetOffset() / GetLineHeight());
+		return {Index < Items.size() ? Items[Index] : FId{}, GetOffset()};
+	}
+
+	auto MTreeView::RestoreScrollAnchor(FScrollAnchor Anchor) -> void
+	{
+		const float Height = GetLineHeight();
+		if (auto Index = GetItemsSource()->FindIndex(Anchor.Item))
+			Anchor.Offset = float(*Index) * Height + std::fmod(Anchor.Offset, Height);
+		SetScrollOffset(Anchor.Offset);
+	}
+
 	auto MTreeView::RefreshTree(FTreeSource Items) -> bool
 	{
 		if (!CanChange() || !Items || !Items->IsCurrent()) return false;

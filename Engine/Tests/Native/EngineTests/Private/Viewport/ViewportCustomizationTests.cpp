@@ -302,8 +302,12 @@ TEST(FActorComponentDetailsTests, RetainedActorUsesSharedGroupsSearchAndComponen
 	auto Key = [&](EKey Code) { return Root.Dispatch({EMonaInput::KeyDown, {}, Code}); };
 	Refresh();
 	ASSERT_TRUE(Key(EKey::Tab) && Key(EKey::Tab));
-	auto Picker = Root.GetFocus();
+	ASSERT_EQ(Root.GetFocus()->GetName(), FName("Search Components"));
 	ASSERT_TRUE(Key(EKey::Tab));
+	auto Picker = Root.GetFocus();
+	ASSERT_EQ(Picker->GetName(), FName("DetailsComponents"));
+	ASSERT_TRUE(Key(EKey::Tab));
+	ASSERT_EQ(Root.GetFocus()->GetName(), FName("Search Details"));
 	auto Search = std::dynamic_pointer_cast<MEditableText>(Root.GetFocus());
 	ASSERT_TRUE(Search);
 	for (const char C : std::string_view("sidelens"))

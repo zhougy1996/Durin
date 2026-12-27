@@ -27,6 +27,7 @@
 #include "Components/VolumetricCloudComponent.h"
 #include "Widgets/MonaWidgetRoot.h"
 #include "Widgets/MTreeExpander.h"
+#include "Widgets/MTableView.h"
 #include "Widgets/MWindow.h"
 #include "Editor/EditorActorSubsystemTestSupport.h"
 #include "Editor/PlayWorldCommands.h"
@@ -279,6 +280,31 @@ TEST(FDetailsPanelTargetingTests, ComponentTreeRetainsBranchesAndScrollByActor)
 	ASSERT_TRUE(Tree);
 	EXPECT_FALSE(Tree->IsItemExpanded({3}));
 	EXPECT_FLOAT_EQ(Tree->GetOffset(), Offset);
+	ASSERT_TRUE(ClickDetailsButton(Root, "Search Components"));
+	auto Search = std::dynamic_pointer_cast<MEditableText>(Root.GetFocus());
+	ASSERT_TRUE(Search);
+	auto Filter = [&](std::string Text) {
+		Search->SetText(std::move(Text));
+		Details->Refresh();
+		Root.Update();
+	};
+	Filter("lEaF");
+	EXPECT_EQ(Tree->GetItemsSource()->GetItems().size(), 4u);
+	EXPECT_TRUE(Tree->IsItemExpanded({3}));
+	EXPECT_TRUE(Tree->GetSelectedItems().empty());
+	EXPECT_EQ(Selection.GetSelectedComponent(), Siblings[4]);
+	ASSERT_TRUE(Root.SetFocus(Tree));
+	Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Delete});
+	EXPECT_TRUE(Actor->OwnsComponent(Siblings[4]));
+	EXPECT_FALSE(History.CanUndo());
+	Filter("missing");
+	EXPECT_TRUE(Tree->GetItemsSource()->GetItems().empty());
+	Filter("Scene Component");
+	EXPECT_EQ(Tree->GetItemsSource()->GetItems().size(), 14u);
+	Filter("");
+	EXPECT_FALSE(Tree->IsItemExpanded({3}));
+	EXPECT_FLOAT_EQ(Tree->GetOffset(), Offset);
+	EXPECT_EQ(Tree->GetSelectedItems().size(), 1u);
 	Selection.SelectActor(Other);
 	ASSERT_TRUE(Refresh());
 	Selection.SelectActor(Actor);
@@ -296,6 +322,39 @@ TEST(FDetailsPanelTargetingTests, ComponentTreeRetainsBranchesAndScrollByActor)
 	ASSERT_TRUE(Tree);
 	EXPECT_TRUE(Tree->IsItemExpanded({3}));
 	EXPECT_TRUE(Tree->GetVisibleRow(FMonaListItemId{4}));
+	auto Table = std::dynamic_pointer_cast<MTableView>(Tree->GetParent());
+	ASSERT_TRUE(Table);
+	const auto Track = Table->GetScrollBar()->GetArrangedGeometry().Bounds;
+	ASSERT_GT(Track.Max.x, Track.Min.x);
+	const FVector2f Page{(Track.Min.x + Track.Max.x) / 2, Track.Max.y - 2};
+	const float Before = Tree->GetOffset();
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::Down, Page}));
+	Root.Dispatch({EMonaInput::Up, Page});
+	Root.Update();
+	EXPECT_GT(Tree->GetOffset(), Before);
+	const auto Initial = Tree->GetScrollMetrics().Viewport;
+	const FVector2f Handle{100, Track.Max.y + 4};
+	auto Hit = Root.Pick(Handle);
+	ASSERT_TRUE(Hit);
+	ASSERT_EQ(Hit->GetName(), FName("ComponentTreeHeight"));
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::Down, Handle}));
+	auto End = Handle + FVector2f{0, 46};
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::Move, End}));
+	Root.Update();
+	EXPECT_FLOAT_EQ(Tree->GetScrollMetrics().Viewport, Initial + 46);
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::Up, End}));
+	Selection.SelectComponent(Base);
+	Tree = Refresh();
+	ASSERT_TRUE(Tree);
+	EXPECT_FLOAT_EQ(Tree->GetScrollMetrics().Viewport, Initial + 46);
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::Down, End}));
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::Move, Handle}));
+	Root.Update();
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Escape}));
+	Root.Update();
+	EXPECT_FLOAT_EQ(Tree->GetScrollMetrics().Viewport, Initial + 46);
+	EXPECT_EQ(Root.GetFocus(), Tree);
+	EXPECT_FALSE(History.CanUndo());
 }
 
 TEST(FDetailsPanelTargetingTests, ComponentMenusAndDropsUseCapturedTargetsAndHistory)
@@ -801,8 +860,7 @@ TEST(FDetailsPanelTargetingTests, ComponentTreeRevalidatesOwnershipAndHandoffWit
 	ASSERT_TRUE(Logic && Camera);
 	Refresh();
 	auto FocusTree = [&] {
-		return Root.SetFocus(nullptr) && Key(EKey::Tab) && Key(EKey::Tab)
-			&& std::dynamic_pointer_cast<MTreeView>(Root.GetFocus()) != nullptr;
+		return FocusComponentTree(Root) != nullptr;
 	};
 	ASSERT_TRUE(FocusTree());
 	ASSERT_TRUE(Key(EKey::Down));
@@ -2786,6 +2844,8 @@ TEST(FDetailsPanelTargetingTests, RetainedRowsFollowSelectionHistoryAndWindowLif
 	Details->Refresh();
 	EXPECT_FALSE(Root.GetCapture());
 	ASSERT_TRUE(Tab() && Tab());
+	ASSERT_EQ(Root.GetFocus()->GetName(), FName("Search Components"));
+	ASSERT_TRUE(Tab());
 	EXPECT_TRUE(std::dynamic_pointer_cast<MTreeView>(Root.GetFocus()));
 	Root.Dispatch({EMonaInput::Up, {90, 20}});
 	EXPECT_EQ(History.Get()->GetQueueLength(), 3u);

@@ -32,7 +32,11 @@ namespace Durin::LevelEditor
 					&& Owner->Selection.IsActorSelected(Owner->Hierarchy.Resolve(Item.Value));
 			})) return {};
 			Tree.SetOnItemsProjected([Weak, &Tree] {
-				if (auto Owner = Weak.lock()) Owner->Synchronize(Tree);
+				if (auto Owner = Weak.lock())
+				{
+					if (auto Anchor = std::exchange(Owner->PendingScroll, {})) Tree.RestoreScrollAnchor(*Anchor);
+					Owner->Synchronize(Tree);
+				}
 			});
 			Tree.SetOnExpansionChanged([Weak, &Hierarchy, &Tree](FMonaListItemId Item, bool Expanded) {
 				if (!Weak.expired()) Hierarchy.RecordExpansion(Tree, Item.Value, Expanded);
@@ -42,6 +46,12 @@ namespace Durin::LevelEditor
 			});
 			Bridge->Synchronize(Tree);
 			return Bridge;
+		}
+
+		auto PreserveScroll(MTreeView& Tree) -> void
+		{
+			if (Tree.IsTreeRefreshPending() && LocalLevel == Hierarchy.GetLevelKey())
+				PendingScroll = Tree.CaptureScrollAnchor();
 		}
 
 		auto SelectContext(MTreeView& Tree, FMonaListItemId Item) -> bool
@@ -193,6 +203,7 @@ namespace Durin::LevelEditor
 		FLevelEditorSelectionSet& Selection;
 		const FWorldOutlinerHierarchy& Hierarchy;
 		FWorldOutlinerRowSelection Rows;
+		std::optional<MTreeView::FScrollAnchor> PendingScroll;
 		std::optional<size_t> ProjectedActorCount;
 		TObjectKey<DLevel> LocalLevel;
 		TObjectKey<AActor> Cursor;

@@ -18,6 +18,8 @@ namespace Durin
 	class MModalLayer;
 	class MTreeView;
 	class MTreeRow;
+	class MSearchBox;
+	class MLabel;
 	class FMonaUICommandList;
 	class MHorizontalBox;
 }
@@ -103,8 +105,17 @@ namespace Durin::LevelEditor
 		};
 		TObjectKey<AActor> TreeActor;
 		std::unordered_map<TObjectKey<AActor>, FTreeState> TreeStates;
-		using FPartIds = std::unordered_map<FPart, FMonaListItemId>;
-		auto RestoreTree(MTreeView& Tree, const FPartIds& Ids, FMonaListItemId SelectedId) -> void;
+		std::unordered_map<FPart, FMonaListItemId> Ids;
+		std::weak_ptr<MSearchBox> ComponentSearch;
+		std::weak_ptr<MLabel> NoMatches;
+		std::string ComponentFilter;
+		float ComponentHeight = 0;
+		bool RestoringBranches = false;
+		FTreeScroll FilterScroll;
+		auto ComponentSource() const -> MTreeView::FTreeSource;
+		auto UpdateComponentFilter() -> void;
+		auto RestoreBranches(MTreeView& Tree, FTreeScroll Scroll) -> void;
+		auto RestoreTree(MTreeView& Tree, FMonaListItemId SelectedId) -> void;
 		auto CaptureScroll() const -> FTreeScroll;
 		struct FPartSelection
 		{

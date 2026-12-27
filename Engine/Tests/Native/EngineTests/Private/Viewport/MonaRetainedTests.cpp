@@ -659,6 +659,26 @@ TEST_F(FMonaRetainedTests, DragPayloadSurvivesRebindingTheSourceRow)
 	EXPECT_EQ(List->GetSelection().GetSelectedCount(), 2);
 }
 
+TEST_F(FMonaRetainedTests, TreeScrollAnchorFollowsStableIdsAndFallsBackToOffset)
+{
+	using FSource = FMonaTreeItemsSource;
+	auto Make = [](std::vector<FSource::FItem> Items) { return FSource::Create(Items); };
+	MTreeView Tree(20, Make({{{1}, {}}, {{2}, {}}, {{3}, {}}}), {});
+	ASSERT_TRUE(Tree.SetScrollOffset(27.5f));
+	auto Anchor = Tree.CaptureScrollAnchor();
+	EXPECT_EQ(Anchor.Item.Value, 2u);
+	ASSERT_TRUE(Tree.RefreshTree(Make({{{4}, {}}, {{1}, {}}, {{2}, {}}, {{3}, {}}})));
+	Tree.RestoreScrollAnchor(Anchor);
+	EXPECT_FLOAT_EQ(Tree.GetOffset(), 47.5f);
+	ASSERT_TRUE(Tree.RefreshTree(Make({{{4}, {}}, {{1}, {}}})));
+	Tree.RestoreScrollAnchor(Anchor);
+	EXPECT_FLOAT_EQ(Tree.GetOffset(), 27.5f);
+	ASSERT_TRUE(Tree.RefreshTree(Make({})));
+	Tree.RestoreScrollAnchor(Anchor);
+	EXPECT_FLOAT_EQ(Tree.GetOffset(), 0.f);
+	EXPECT_EQ(Tree.CaptureScrollAnchor().Item.Value, 0u);
+}
+
 TEST_F(FMonaRetainedTests, TreeProjectsStableOrderedForestsAndPrunesHiddenSelection)
 {
 	using FId = FMonaListItemId;

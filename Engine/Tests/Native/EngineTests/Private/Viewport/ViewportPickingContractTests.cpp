@@ -477,6 +477,8 @@ TEST(FViewportPickingContractTests, ViewportPickAndRetainedOutlinerShareDetailsS
 	DetailsRoot.Update();
 	ASSERT_TRUE(Key(EKey::Tab));
 	ASSERT_TRUE(Key(EKey::Tab));
+	ASSERT_EQ(DetailsRoot.GetFocus()->GetName(), FName("Search Components"));
+	ASSERT_TRUE(Key(EKey::Tab));
 	auto Picker = std::dynamic_pointer_cast<MTreeView>(DetailsRoot.GetFocus());
 	ASSERT_TRUE(Picker);
 	EXPECT_EQ(Picker->GetSelectedItems(), std::vector<FMonaListItemId>{{1}});
