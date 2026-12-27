@@ -10,6 +10,7 @@ namespace Durin
 {
 	class FShaderType;
 	struct FRDGParameterLayout;
+	struct FRDGParameterMemberMetadata;
 	// One compiler-assigned resource location. No C++ member offsets belong here.
 	struct FParameterAllocation
 	{
@@ -44,9 +45,10 @@ namespace Durin
 	class FShaderParameterBindings
 	{
 	public:
-		RENDERCORE_API FShaderParameterBindings();
-		RENDERCORE_API auto GetRDGLayoutBindings(const FRDGParameterLayout& Layout) const
-			-> std::expected<std::shared_ptr<const std::vector<uint32>>, std::string>;
+		// Resolve the registered pass declaration once, before publishing the shader.
+		RENDERCORE_API void BindGraphParameters(const FRDGParameterLayout& Layout);
+		auto GetGraphLayout() const { return GraphLayout; }
+		auto GetGraphMembers() const { return std::span(GraphMembers); }
 		// Failure clears prior bindings; successful records own their emitted names.
 		RENDERCORE_API auto Bind(const FShaderParametersMetadata* Metadata, const FShaderParameterMap& ParameterMap)
 			-> FShaderOperationResult;
@@ -54,9 +56,8 @@ namespace Durin
 	private:
 		friend class FShaderType;
 		auto BindRegistered(std::span<const FShaderParameterBinding> Fields, const FShaderParameterMap& Map) -> void;
-		auto Reset() -> void;
-		struct FRDGLayoutCache;
-		std::shared_ptr<FRDGLayoutCache> RDGLayoutCache;
+		const FRDGParameterLayout* GraphLayout = nullptr;
+		std::vector<const FRDGParameterMemberMetadata*> GraphMembers;
 		std::vector<FShaderParameterBinding> Resources;
 	};
 }

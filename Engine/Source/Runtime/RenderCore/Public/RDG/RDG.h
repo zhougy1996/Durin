@@ -229,7 +229,7 @@ namespace Durin
 			static_assert(std::is_standard_layout_v<T>);
 			TRDGUniformBufferRef<T> Ref;
 			Ref.Data = AllocObject<T>(Values);
-			RegisterUniformBuffer(Ref.Data, *GetRDGParameterLayout<T>()->Metadata);
+			RegisterUniformBuffer(Ref.Data, *GetRDGParameterLayout<T>());
 			return Ref;
 		}
 
@@ -283,7 +283,6 @@ namespace Durin
 		RENDERCORE_API auto Capture() const -> FRDGCapture;
 
 	private:
-		RENDERCORE_API auto SetRasterPass(FRDGPassHandle Pass, const FRDGRasterPassOptions& Options) -> void;
 		auto GetTextureUploadDesc(FRDGTextureRef Texture) -> const FRHITextureDesc&;
 		friend RENDERCORE_API auto AddCopyBufferPass(FRDGBuilder&, std::string_view, FRDGBufferParameter, FRDGBufferParameter) -> FRDGPassHandle;
 		auto ValidateBufferView(const FRDGBufferView* View, EBufferUsageFlags AllowedUsage) -> void;
@@ -296,7 +295,6 @@ namespace Durin
 			const std::shared_ptr<const FRHIBufferUploadData>* Data) -> FRDGPassHandle;
 		friend class FRDGBuilderTestAccessor;
 		friend class FRDGPassResources;
-		friend class FRDGParameterStruct;
 		RENDERCORE_API auto RequireBuilding() const -> void;
 		auto WaitForParallelSetupTasks(ERDGSetupTaskWaitPoint WaitPoint) -> void;
 		// Test-only runtime evidence in logical batch order, never a graph-success proof.
@@ -309,7 +307,7 @@ namespace Durin
 		auto Record(FRHICommandListImmediate& CommandList,
 			FRDGResourceAllocator* Allocator) -> void;
 		struct FExecutionContext;
-		RENDERCORE_API auto RegisterUniformBuffer(const void* Data, const FRDGParametersMetadata& Type) -> void;
+		RENDERCORE_API auto RegisterUniformBuffer(const void* Data, const FRDGParameterLayout& Layout) -> void;
 		RENDERCORE_API auto AllocObjectStorage(size_t Size, size_t Alignment) -> void*;
 		RENDERCORE_API auto RegisterObjectDestructor(void* Object, void (*Destroy)(void*)) -> void;
 		void FinishAsyncRecording();
@@ -337,9 +335,10 @@ namespace Durin
 			FRDGBuilder& Builder;
 		};
 
-		template<FRDGPass::EMode Mode, typename ParameterStruct, typename ExecuteFunction>
+		template<typename ParameterStruct, typename ExecuteFunction>
 		auto AddPassInternal(FRDGEventName Name, ERDGPassType Type,
-			const ParameterStruct* Parameters, ExecuteFunction&& Callback) -> FRDGPassHandle;
+			const ParameterStruct* Parameters, ExecuteFunction&& Callback,
+			const FRDGRasterPassOptions* Raster = nullptr) -> FRDGPassHandle;
 		RENDERCORE_API auto PreparePass(FRDGEventName Name, ERDGPassType Type, const void* Parameters,
 			const FRDGParameterLayout& Layout,
 			size_t PassSize, size_t PassAlignment) -> FRDGPass::FInitializer;

@@ -92,12 +92,6 @@ namespace Durin
 		END_RDG_PARAMETERS();
 		DEFINE_RDG_PARAMETERS(FBufferUploadParameters)
 
-		BEGIN_RDG_PARAMETERS(FExtractionParameters)
-			RDG_PARAMETER_FIELD(Texture, (FRDGTextureAccess), MakeRDGTextureAccessMetadata)
-			RDG_PARAMETER_FIELD(Buffer, (FRDGBufferAccess), MakeRDGBufferAccessMetadata)
-		END_RDG_PARAMETERS();
-		DEFINE_RDG_PARAMETERS(FExtractionParameters)
-
 		BEGIN_RDG_PARAMETERS(FBufferCopyParameters)
 			RDG_PARAMETER_FIELD(Source, (FRDGBufferAccess), MakeRDGBufferAccessMetadata)
 			RDG_PARAMETER_FIELD(Destination, (FRDGBufferAccess), MakeRDGBufferAccessMetadata)
@@ -275,20 +269,15 @@ namespace Durin
 		return State->Compiled->Queues.Mode;
 	}
 
-	auto FRDGBuilder::RegisterUniformBuffer(const void* Data, const FRDGParametersMetadata& Type) -> void
+	auto FRDGBuilder::RegisterUniformBuffer(const void* Data, const FRDGParameterLayout& Layout) -> void
 	{
-		State->UniformBuffers.emplace(Data, FGraphUniformBuffer{static_cast<const std::byte*>(Data), Type});
+		require(Layout.RenderTargetsOffset == INDEX_NONE_U32);
+		State->UniformBuffers.emplace(Data, FGraphUniformBuffer{{Data, Layout}});
 	}
 
 	auto FRDGBuilder::ContainsUniformBuffer(const void* Data) const -> bool
 	{
 		return State->UniformBuffers.contains(Data);
-	}
-
-	FRDGParameterStruct::FRDGParameterStruct(const void* InContents, const FRDGParameterLayout& InLayout, const FRDGBuilder& InGraph)
-		: Contents(InContents), Layout(InLayout), Graph(InGraph), Owner(InGraph.State->Owner)
-	{
-		check(Contents && Layout.Metadata);
 	}
 
 	auto FRDGBuilder::SetDrawCounter(FRHIDrawCounter* Counter) -> void
@@ -677,9 +666,8 @@ namespace Durin
 
 	auto RDGPrivate::FGraphResource::GetExtractionUse(uint32 Index) const -> FLoweredParameter
 	{
-		const auto& Layout = *GetRDGParameterLayout<FExtractionParameters>();
-		const auto& Element = Layout.Elements[GraphTexture ? Layout.TextureElements.front() : Layout.BufferElements.front()];
-		auto Use = MakeParameterUse(*Layout.Leaves[Element.LeafIndex].Metadata, Element);
+		FLoweredParameter Use;
+		Use.Kind = Kind;
 		Use.ResourceIndex = Index;
 		Use.Use = ERDGUse::Read;
 		Use.Access = GetFinalAccess();
@@ -771,7 +759,7 @@ namespace Durin
 			std::copy(Name.begin(), Name.end(), Out);
 			Name = {Text, NameSize};
 		}
-		return {Name, Type, State->Root.GetArrayAllocator(), FRDGParameterStruct(Parameters, Layout, *this), Storage};
+		return {Name, Type, State->Root.GetArrayAllocator(), FRDGParameterStruct(Parameters, Layout), Storage};
 	}
 
 	auto FRDGBuilder::AddParameterizedPass(FRDGPass* NewPass) -> FRDGPassHandle
@@ -798,17 +786,21 @@ namespace Durin
 	auto FRDGBuilder::VisualizePassOutputs(const FRDGPass& Pass) -> void
 	{
 		TGuardValue<bool> Guard(State->bInCapturePass, true);
-		const auto& Parameters = Pass.GetParameters();
-		EnumerateAccesses(Parameters, [&](const FRDGParameter&, const FLoweredParameter& Use, bool) {
-			if (Use.Kind != ERDGResourceKind::Texture
-				|| !IsWriteUse(Use.Use) || !Use.bStore) return;
+		const auto CaptureOutput = [&](const FLoweredParameter& Use) {
+			if (!IsWriteUse(Use.Use) || !Use.bStore) return;
 
 			// A capture can append resources and passes. Only graph object pointers survive vector growth.
 			const FRDGTextureParameter Source{State->Resources[Use.ResourceIndex].GraphTexture.get(), Use.TextureRange};
 			for (auto& Capture : State->TextureCaptures)
 				if (const auto Id = Capture.ShouldCapture(State->Resources[Use.ResourceIndex].Name))
 					Capture.Request.CreateContentCapturePass(*this, Source, *Id);
-		});
+		};
+		EnumerateResources(Pass, ERDGResourceKind::Texture, CaptureOutput);
+		for (const auto& [Primary, Secondary] : GetRasterAttachments(Pass))
+		{
+			CaptureOutput(Primary);
+			if (Secondary.Member) CaptureOutput(Secondary);
+		}
 	}
 
 	auto FRDGBuilder::MarkPassRoot(FRDGPassHandle Pass,
@@ -829,45 +821,6 @@ namespace Durin
 			"pass handle invalid: index={}",
 			Pass.Index);
 		State->Passes[Pass.Index]->bDispatchAfter = true;
-	}
-
-	auto FRDGBuilder::SetRasterPass(FRDGPassHandle Pass, const FRDGRasterPassOptions& Options) -> void
-	{
-		RequireBuilding();
-		auto& Declaration = *State->Passes[Pass.Index];
-		auto& Slots = Declaration.RasterAttachmentIndices;
-		auto& Count = Declaration.RasterAttachmentCount;
-		Count = 0;
-		std::optional<uint32> DepthIndex;
-		const auto& Parameters = Declaration.GetParameters();
-		Parameters.Enumerate([&](const FRDGParameter& Parameter) {
-			FParameterAccesses Uses;
-			if (!Parameters.LowerParameter(Parameter, Uses)) return;
-			const auto& Use = Uses.Primary;
-			const uint32 UseIndex = static_cast<uint32>(Use.Element - Parameters.GetLayout().Elements.data());
-			requiref(!Use.bPassManagedTransition, "raster binding unsupported: {} use {}", Declaration.Name, UseIndex);
-			if (!Use.bGraphAttachment) return;
-			if (Use.Access == ERHIAccess::ColorAttachmentReadWrite)
-			{
-				requiref(Count < MaxSimultaneousRenderTargets, "Too many color attachments: {}", Declaration.Name);
-				requiref(Use.ColorSlot == Count, "Raster pass '{}' requires contiguous color slots starting at zero.", Declaration.Name);
-				Slots[Count++] = UseIndex;
-			}
-			else
-			{
-				requiref(!DepthIndex, "raster binding unsupported: {} has multiple depth attachments", Declaration.Name);
-				DepthIndex = UseIndex;
-			}
-		});
-		requiref(Count || DepthIndex,
-			"raster binding unsupported: {} has {} color and {} depth attachments", Declaration.Name, Count, DepthIndex.has_value());
-		if (DepthIndex) Slots[Count++] = *DepthIndex;
-		Declaration.Raster = Options;
-		if (Options.bManualRenderPass)
-		{
-			require(Declaration.Mode == FRDGPass::EMode::Immediate);
-			Declaration.Raster->bAllowMerge = false;
-		}
 	}
 
 	auto FRDGBuilder::SetPassAsyncComputeEligible(FRDGPassHandle Pass, bool bEligible) -> void

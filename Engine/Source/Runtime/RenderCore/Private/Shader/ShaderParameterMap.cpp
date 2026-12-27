@@ -3,65 +3,28 @@
 
 namespace Durin
 {
-	struct FShaderParameterBindings::FRDGLayoutCache
+	void FShaderParameterBindings::BindGraphParameters(const FRDGParameterLayout& Layout)
 	{
-		std::mutex Mutex;
-		std::map<std::weak_ptr<const uint8>,
-			std::expected<std::shared_ptr<const std::vector<uint32>>, std::string>,
-			std::owner_less<std::weak_ptr<const uint8>>> Layouts;
-	};
-
-	FShaderParameterBindings::FShaderParameterBindings() : RDGLayoutCache(std::make_shared<FRDGLayoutCache>()) {}
-
-	auto FShaderParameterBindings::Reset() -> void
-	{
-		Resources.clear();
-		// Copies can share immutable binding maps, but rebinding one copy must detach.
-		if (!RDGLayoutCache || RDGLayoutCache.use_count() != 1) RDGLayoutCache = std::make_shared<FRDGLayoutCache>();
-		else RDGLayoutCache->Layouts.clear();
-	}
-
-	auto FShaderParameterBindings::GetRDGLayoutBindings(const FRDGParameterLayout& Layout) const
-		-> std::expected<std::shared_ptr<const std::vector<uint32>>, std::string>
-	{
-		std::lock_guard Lock(RDGLayoutCache->Mutex);
-		if (const auto Found = RDGLayoutCache->Layouts.find(Layout.Identity); Found != RDGLayoutCache->Layouts.end())
-			return Found->second;
-		std::erase_if(RDGLayoutCache->Layouts, [](const auto& Entry) { return Entry.first.expired(); });
-		auto BindingToLeafIndices = std::make_shared<std::vector<uint32>>();
-		BindingToLeafIndices->reserve(Resources.size());
-		std::expected<std::shared_ptr<const std::vector<uint32>>, std::string> Result = BindingToLeafIndices;
-		for (const auto& Binding : Resources)
+		GraphLayout = &Layout;
+		GraphMembers.clear();
+		GraphMembers.reserve(Resources.size());
+		for (auto& Binding : Resources)
 		{
-			if (!Binding.bGraphResource)
+			const FRDGParameterMemberMetadata* Member = nullptr;
+			if (Binding.bGraphResource)
 			{
-				BindingToLeafIndices->push_back(UINT32_MAX);
-				continue;
+				Layout.EnumerateShaderBindings([&](const auto& Field) {
+					if (Binding.Name != Field.Member->ShaderBindingName) return;
+					requiref(!Member, "Ambiguous graph binding '{}'", Binding.Name);
+					Member = Field.Member;
+					Binding.Offset = Field.Offset;
+				});
+				requiref(Member, "binding '{}' has no composed graph member", Binding.Name);
+				requiref(Member->ShaderBindingType == Binding.Type, "binding '{}' type does not match", Binding.Name);
+				requiref(Member->ArraySize == Binding.ArraySize, "binding '{}' array extent does not match", Binding.Name);
 			}
-			const auto Found = std::lower_bound(Layout.ShaderBindings.begin(), Layout.ShaderBindings.end(), Binding.Name,
-				[](const FRDGParameterShaderBinding& Candidate, std::string_view Name) { return Candidate.Name < Name; });
-			if (Found == Layout.ShaderBindings.end() || Found->Name != Binding.Name)
-			{
-				Result = std::unexpected(std::format("binding '{}' is declared as a graph resource but has no composed graph member", Binding.Name));
-				break;
-			}
-			const auto& Leaf = Layout.Leaves[Found->LeafIndex];
-			const auto Next = std::next(Found);
-			if (!Leaf.UniformPath.empty() && Next != Layout.ShaderBindings.end() && Next->Name == Binding.Name)
-			{
-				Result = std::unexpected(std::format("binding '{}' requires selection of a uniform buffer instance", Binding.Name));
-				break;
-			}
-			if (Leaf.Metadata->ShaderBindingType != Binding.Type || Leaf.Metadata->ArraySize != Binding.ArraySize)
-			{
-				Result = std::unexpected(std::format("parameter '{}' shader binding '{}' {} does not match shader layout",
-					Leaf.Path, Binding.Name, Leaf.Metadata->ShaderBindingType != Binding.Type ? "type" : "array extent"));
-				break;
-			}
-			BindingToLeafIndices->push_back(Found->LeafIndex);
+			GraphMembers.push_back(Member);
 		}
-		RDGLayoutCache->Layouts.emplace(Layout.Identity, Result);
-		return Result;
 	}
 
 	auto FShaderParameterMap::AddParameterAllocation(std::string_view Name, const FParameterAllocation& Allocation)
@@ -121,7 +84,9 @@ namespace Durin
 	auto FShaderParameterBindings::Bind(const FShaderParametersMetadata* Metadata, const FShaderParameterMap& ParameterMap)
 		-> FShaderOperationResult
 	{
-		Reset();
+		Resources.clear();
+		GraphMembers.clear();
+		GraphLayout = nullptr;
 		if (!Metadata) return {};
 		std::vector<FShaderParameterBinding> Candidate;
 		std::vector<const FShaderParametersMetadata*> Stack;

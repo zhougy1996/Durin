@@ -1432,7 +1432,7 @@ namespace Durin
 								.SetFlags(ETextureCreateFlags::RenderTargetable)},
 						Names[Index]);
 					RDGTest::AddPass(Builder, "Write", ERDGPassType::Graphics,
-						RDGTest::FClearColor{{Texture, {ERHITextureAspect::Color, 0, 1, 0, 1}}});
+						RDGTest::ColorTarget({Texture, {ERHITextureAspect::Color, 0, 1, 0, 1}}));
 					const auto Buffer = Builder.CreateBuffer(
 						FRDGBufferDesc{.Buffer = FRHIBufferDesc(
 							64, 4, EBufferUsageFlags::UnorderedAccess)}, "Buffer");

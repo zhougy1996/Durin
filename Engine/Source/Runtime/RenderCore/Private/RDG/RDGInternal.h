@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 
 #include "RDG/RDG.h"
+#include "RDG/RDGParameterStruct.h"
 #include "RHICommandList.h"
 #include "RHIResources.h"
 
@@ -10,7 +11,47 @@
 
 namespace Durin
 {
-	struct FGraphUniformBuffer;
+	class FRDGPassResources;
+	struct FGraphUniformBuffer final
+	{
+		FRDGParameterStruct Parameters;
+		TRefCountPtr<FRHIUniformBuffer> Native;
+		auto CreateRHI(FRHICommandListBase& Commands, const FRDGPassResources& Resources) -> void;
+	};
+
+	// Carries the physical texture and immutable declaration details for one
+	// color or depth/stencil attachment parameter.
+	struct FRDGAttachmentView final
+	{
+		FRHITexture* Texture = nullptr;
+		FRHITextureSubresourceRange Range{};
+		ERHIRenderTargetLoadAction LoadAction =
+			ERHIRenderTargetLoadAction::Load;
+		ERHIRenderTargetStoreAction StoreAction =
+			ERHIRenderTargetStoreAction::Store;
+		ERHIAccess Access = ERHIAccess::None;
+		FRHITexture* ResolveTexture = nullptr;
+		FRHITextureSubresourceRange ResolveRange{};
+		ERHIRenderTargetLoadAction StencilLoadAction = ERHIRenderTargetLoadAction::DontCare;
+		ERHIRenderTargetStoreAction StencilStoreAction = ERHIRenderTargetStoreAction::DontCare;
+
+	};
+
+	// Retain both parents until BeginRenderPass records the selected ranges.
+	struct FRDGNativeAttachmentBinding final
+	{
+		FTextureRHIRef Texture;
+		FRHITextureSubresourceRange Range;
+		FRHIAttachmentLayout Layout;
+		ERHIAccess Access;
+		FTextureRHIRef ResolveTexture;
+		FRHITextureSubresourceRange ResolveRange{};
+		auto GetColorLayout() const -> FRHIColorAttachmentLayout;
+		auto BindColor(FRHIRenderPassInfo& Pass, uint32 Index) const -> void;
+		auto BindDepthStencil(FRHIRenderPassInfo& Pass) const -> void;
+	};
+	auto MakeRDGNativeAttachmentBinding(const FRDGAttachmentView& Attachment)
+		-> FRDGNativeAttachmentBinding;
 }
 
 // Private vocabulary shared by graph authoring, compilation, and execution.
@@ -39,8 +80,17 @@ namespace Durin::RDGPrivate
 	// Transient value for one access. The parameter block owns the declaration.
 	struct FLoweredParameter
 	{
-		const FRDGParameterLayoutElement* Element = nullptr;
+		const FRDGParameterMemberMetadata* Member = nullptr;
+		const void* Address = nullptr;
 		uint32 ResourceIndex = 0;
+		uint64 ResourceOwner = 0;
+
+		template<ERDGResourceKind ResourceKind>
+		void SetResource(const TRDGResource<ResourceKind>* Handle)
+		{
+			ResourceOwner = Handle ? Handle->Owner : 0;
+			ResourceIndex = Handle ? Handle->Index : UINT32_MAX;
+		}
 		ERHIAccess Access = ERHIAccess::None;
 		ERHIAccess ResultAccess = ERHIAccess::None;
 		ERDGResourceKind Kind = ERDGResourceKind::Texture;
@@ -149,33 +199,47 @@ namespace Durin::RDGPrivate
 	};
 	using FPassPtr = std::unique_ptr<FRDGPass, FDestroyPass>;
 
-	// One reflected slot may declare two independently tracked resource accesses.
-	struct FParameterAccesses
+	// Only an attachment can also describe a resolve destination or a stencil plane.
+	struct FAttachmentAccess
 	{
 		FLoweredParameter Primary;
 		FLoweredParameter Secondary;
 	};
 
-	template<class F>
-	void EnumerateAccesses(const FRDGParameterStruct& Parameters, F&& Visit)
-	{
-		Parameters.Enumerate([&](const FRDGParameter& Parameter) {
-			FParameterAccesses Uses;
-			if (!Parameters.LowerParameter(Parameter, Uses)) return;
-			Visit(Parameter, Uses.Primary, false);
-			if (Uses.Secondary.Element) Visit(Parameter, Uses.Secondary, true);
-		});
-	}
+	auto GetFieldPath(const FRDGPass& Pass, const void* Address) -> std::string;
+	auto MakeParameterUse(const FRDGParameterMemberMetadata& Member) -> FLoweredParameter;
+	auto ResolveAttachment(const FRDGParameterMemberMetadata& Member, const void* Data, uint32 Slot) -> FAttachmentAccess;
+	auto ResolveResource(const FRDGParameterMemberMetadata& Member, const void* Data) -> FLoweredParameter;
 
 	inline auto GetRasterAttachments(const FRDGPass& Pass)
 	{
-		return std::span(Pass.RasterAttachmentIndices).first(Pass.RasterAttachmentCount) | std::views::transform(
-			[&Pass](uint32 Index) {
-				const auto& Parameters = Pass.GetParameters();
-				FParameterAccesses Uses;
-				require(Parameters.GetAccess(Parameters.GetLayout().Elements[Index], Uses));
-				return Uses;
+		const auto* Slots = Pass.GetParameters().GetRenderTargets();
+		return std::views::iota(0u, Slots ? uint32(MaxSimultaneousRenderTargets + 1) : 0u)
+			| std::views::filter([Slots](uint32 Index) {
+				if (Index == MaxSimultaneousRenderTargets) return Slots->DepthStencil.Texture != nullptr;
+				const auto& Color = Slots->Output[Index];
+				return Color.Texture || Color.Resolve.Texture;
+			})
+			| std::views::transform([Slots](uint32 Index) {
+				const auto Members = FRenderTargetBindingSlots::GetRDGParametersMetadata()->Members;
+				return Index == MaxSimultaneousRenderTargets
+					? ResolveAttachment(Members[1], &Slots->DepthStencil, 0)
+					: ResolveAttachment(Members[0], &Slots->Output[Index], Index);
 			});
+	}
+
+	template<class F>
+	void EnumerateResources(const FRDGPass& Pass, ERDGResourceKind Kind, F&& Visit)
+	{
+		const auto Enumerate = [&](const FRDGParameterStruct& Parameters) {
+			const auto& Layout = Parameters.GetLayout();
+			Parameters.Enumerate(Kind == ERDGResourceKind::Texture ? Layout.Textures : Layout.Buffers,
+				[&](const auto& Member, const void* Data) {
+					if (auto Use = ResolveResource(Member, Data); Use.Member) Visit(Use);
+				});
+		};
+		for (const auto* Uniform : Pass.UniformBuffers) Enumerate(Uniform->Parameters);
+		Enumerate(Pass.GetParameters());
 	}
 
 	// Borrows frozen builder declarations and a separately owned terminal export.
@@ -226,9 +290,6 @@ namespace Durin::RDGPrivate
 		std::pmr::monotonic_buffer_resource Memory{16 * 1024};
 		TRDGArray<std::unique_ptr<void, void (*)(void*)>> Objects{&Memory};
 	};
-
-	auto MakeParameterUse(const FRDGParameterMemberMetadata& Member,
-		const FRDGParameterLayoutElement& Element) -> FLoweredParameter;
 
 	auto IsWriteUse(ERDGUse Use) -> bool;
 

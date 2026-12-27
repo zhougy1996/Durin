@@ -12,4 +12,8 @@ namespace Durin
 		{ ParameterStruct::GetRDGParametersMetadata() }
 			-> std::same_as<const FRDGParametersMetadata*>;
 	};
+
+	struct FRDGParameterLayout;
+	template<CRDGParameters T>
+	auto GetRDGParameterLayout() -> const FRDGParameterLayout*;
 }

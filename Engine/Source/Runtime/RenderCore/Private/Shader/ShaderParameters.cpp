@@ -97,19 +97,16 @@ namespace Durin
 			return View;
 		}
 
-		auto AppendRDGShaderBinding(FRHICommandListBase& Commands, const FRDGRecordingScope& Scope, const FRDGParameterLayoutLeaf& Leaf,
+		auto AppendRDGShaderBinding(FRHICommandListBase& Commands, const FRDGRecordingScope& Scope, const FRDGParameterMemberMetadata& Member,
 			const void* ParameterData, const FShaderParameterBinding& Binding, std::string_view ShaderName,
 			std::vector<FRHIShaderParameterResource>& Resources, std::vector<TRefCountPtr<FRHIResource>>& RetainedTextureViews) -> void
 		{
-			const auto& Member = *Leaf.Metadata;
-			const auto* Base = Leaf.GetBase(ParameterData);
-			requiref(Base, "Missing RDG uniform buffer for {}", Leaf.Path);
-			const void* LeafData = Base + Leaf.Offset;
+			const auto* Field = static_cast<const std::byte*>(ParameterData) + Binding.Offset;
 
 			for (uint32 ArrayElement = 0; ArrayElement < Binding.ArraySize;
 				++ArrayElement)
 			{
-				const void* ElementData = static_cast<const std::byte*>(LeafData)
+				const void* ElementData = Field
 					+ static_cast<size_t>(ArrayElement) * Member.ElementSize;
 				FRHIShaderParameterResource Parameter{
 					.SetIndex = Binding.SetIndex,
@@ -121,14 +118,14 @@ namespace Durin
 					requiref(RDGPrivate::HasResource(Resource),
 						"Render graph pass '{}' parameter '{}[{}]' is unavailable "
 						"for required shader '{}' binding '{}'",
-						Scope.GetPassName(), Leaf.Path, ArrayElement, ShaderName, Binding.Name);
+						Scope.GetPassName(), Binding.Name, ArrayElement, ShaderName, Binding.Name);
 					return Resource;
 				};
 				if (Member.ReadUniform)
 				{
 					auto* Uniform = RDGPrivate::GetUniformBufferRHI(Member.ReadUniform(ElementData));
 					requiref(Uniform && Uniform->GetSize(), "Render graph pass '{}' has no uniform buffer for '{}' in shader '{}'",
-						Scope.GetPassName(), Leaf.Path, ShaderName);
+						Scope.GetPassName(), Binding.Name, ShaderName);
 					Parameter.Resource = Uniform;
 					Parameter.Size = Uniform->GetSize();
 				}
@@ -139,14 +136,14 @@ namespace Durin
 						: static_cast<const FRDGTextureView*>(ReadWrapper.template operator()<FRDGTextureUAVRef>());
 					Parameter.Resource = View->GetRHI();
 					requiref(Parameter.Resource, "Render graph pass '{}' has no prepared view for '{}' in shader '{}'",
-						Scope.GetPassName(), Leaf.Path, ShaderName);
+						Scope.GetPassName(), Binding.Name, ShaderName);
 				}
 				else if (Binding.Type == ERHIBindingType::Texture || Binding.Type == ERHIBindingType::StorageImage)
 				{
 					auto Resolve = [&]<typename Wrapper>() {
 						const auto& Field = ReadWrapper.template operator()<Wrapper>();
 						return GetPassTextureView(Commands, Scope, Field.Texture->GetRHI(), {Field.Texture, Field.Range},
-							Binding.Type, ShaderName, Leaf.Path);
+							Binding.Type, ShaderName, Binding.Name);
 					};
 					auto View = Member.Kind == ERDGParameterMemberKind::TextureAccess
 						? Resolve.template operator()<FRDGTextureAccess>() : Resolve.template operator()<FRDGTextureParameter>();
@@ -270,9 +267,7 @@ namespace Durin
 	auto RDGPrivate::ClearUnusedGraphResourcesImpl(void* Parameters,
 		const FRDGParameterLayout& Layout, std::span<const FShader* const> Shaders) -> void
 	{
-		if (Shaders.empty() || Layout.ShaderBindings.empty()) return;
-
-		std::vector<bool> RetainedLeaves(Layout.Leaves.size());
+		if (Shaders.empty()) return;
 		for (const auto* Shader : Shaders)
 		{
 			if (!Shader) return;
@@ -282,22 +277,19 @@ namespace Durin
 				const auto& Stage = Shader->GetShaderMap()->GetResource()->GetStage(Shader->GetResourceIndex());
 				if (!Stage->Reflection.ResourceBindings.empty()) return;
 			}
-			const auto BindingToLeafIndices = Bindings.GetRDGLayoutBindings(Layout);
-			if (!BindingToLeafIndices) return;
-			for (const uint32 LeafIndex : **BindingToLeafIndices)
-				if (LeafIndex != UINT32_MAX) RetainedLeaves[LeafIndex] = true;
+			if (Bindings.GetGraphLayout() && Bindings.GetGraphLayout()->Metadata != Layout.Metadata) return;
 		}
 
 		auto* Bytes = static_cast<std::byte*>(Parameters);
-		for (const auto& Binding : Layout.ShaderBindings)
-		{
-			if (RetainedLeaves[Binding.LeafIndex]) continue;
-			const auto& Leaf = Layout.Leaves[Binding.LeafIndex];
-			if (Leaf.Metadata->ReadUniform || !Leaf.UniformPath.empty()) continue; // Shared uniform buffers are immutable.
+		Layout.EnumerateShaderBindings([&](const FRDGParameterField& Field) {
+			if (Field.Member->ReadUniform) return;
+			for (const auto* Shader : Shaders)
+				for (const auto& Binding : Shader->GetBindings().GetResources())
+					if (Binding.bGraphResource && Binding.Offset == Field.Offset) return;
 			const auto Clear = [&]<typename Resource>() {
-				std::fill_n(reinterpret_cast<Resource*>(Bytes + Leaf.Offset), Leaf.Metadata->ArraySize, Resource{});
+				std::fill_n(reinterpret_cast<Resource*>(Bytes + Field.Offset), Field.Member->ArraySize, Resource{});
 			};
-			switch (Leaf.Metadata->Kind)
+			switch (Field.Member->Kind)
 			{
 			case ERDGParameterMemberKind::Texture: Clear.template operator()<FRDGTextureParameter>(); break;
 			case ERDGParameterMemberKind::TextureSRV: Clear.template operator()<FRDGTextureSRVRef>(); break;
@@ -307,9 +299,9 @@ namespace Durin
 			case ERDGParameterMemberKind::BufferUAV: Clear.template operator()<FRDGBufferUAVRef>(); break;
 			case ERDGParameterMemberKind::Buffer: Clear.template operator()<FRDGBufferParameter>(); break;
 			case ERDGParameterMemberKind::BufferAccess: Clear.template operator()<FRDGBufferAccess>(); break;
-			default: requiref(false, "Invalid graph shader binding '{}'", Binding.Name); break;
+			default: requiref(false, "Invalid graph shader binding '{}'", Field.Member->Name); break;
 			}
-		}
+		});
 	}
 
 	auto SetRDGShaderParametersImpl(
@@ -333,17 +325,17 @@ namespace Durin
 			"Render graph pass '{}' domain is incompatible with shader '{}' frequency",
 			Scope.GetPassName(), ShaderName);
 		const auto* Layout = &Scope.GetShaderParameterLayout(ParameterData, GraphMetadata);
-		const auto BindingToLeafIndices = ShaderBindings.GetRDGLayoutBindings(*Layout);
-		requiref(BindingToLeafIndices.has_value(), "Render graph pass '{}' shader '{}': {}", Scope.GetPassName(), ShaderName,
-			BindingToLeafIndices ? std::string{} : BindingToLeafIndices.error());
 		const auto ParameterBindings = ShaderBindings.GetResources();
+		const auto GraphMembers = ShaderBindings.GetGraphMembers();
+		requiref(!ShaderBindings.GetGraphLayout() || ShaderBindings.GetGraphLayout()->Metadata == Layout->Metadata,
+			"Pass '{}' does not match the registered graph layout for shader '{}'", Scope.GetPassName(), ShaderName);
 
 		size_t DescriptorCount = 0, TextureViewCount = 0;
 		for (size_t Index = 0; Index < ParameterBindings.size(); ++Index)
 		{
 			const auto& Binding = ParameterBindings[Index];
 			DescriptorCount += Binding.ArraySize;
-			if ((**BindingToLeafIndices)[Index] != UINT32_MAX && (Binding.Type == ERHIBindingType::Texture || Binding.Type == ERHIBindingType::StorageImage))
+			if (Binding.bGraphResource && (Binding.Type == ERHIBindingType::Texture || Binding.Type == ERHIBindingType::StorageImage))
 				TextureViewCount += Binding.ArraySize;
 		}
 		std::vector<FRHIShaderParameterResource> Resources;
@@ -357,11 +349,10 @@ namespace Durin
 		for (size_t BindingIndex = 0; BindingIndex < ParameterBindings.size(); ++BindingIndex)
 		{
 			const auto& Binding = ParameterBindings[BindingIndex];
-			const uint32 LeafIndex = (**BindingToLeafIndices)[BindingIndex];
-			if (LeafIndex != UINT32_MAX)
+			if (Binding.bGraphResource)
 			{
-				const auto& Leaf = Layout->Leaves[LeafIndex];
-				AppendRDGShaderBinding(RHICmdList, Scope, Leaf, ParameterData, Binding, ShaderName, Resources, RetainedTextureViews);
+				require(BindingIndex < GraphMembers.size() && GraphMembers[BindingIndex]);
+				AppendRDGShaderBinding(RHICmdList, Scope, *GraphMembers[BindingIndex], ParameterData, Binding, ShaderName, Resources, RetainedTextureViews);
 				continue;
 			}
 

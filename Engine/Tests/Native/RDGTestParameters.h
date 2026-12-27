@@ -32,11 +32,14 @@ namespace Durin::RDGTest
 	END_RDG_PARAMETERS();
 	inline DEFINE_RDG_PARAMETERS(FEmpty)
 
-	BEGIN_RDG_PARAMETERS(FClearColor, inline)
-		RDG_PARAMETER_FIELD(Color, (FRDGColorAttachmentParameter), MakeRDGAttachmentMetadata,
-			ERHIRenderTargetLoadAction::Clear, ERHIRenderTargetStoreAction::Store)
-	END_RDG_PARAMETERS();
-	inline DEFINE_RDG_PARAMETERS(FClearColor)
+	inline auto ColorTarget(FRDGTextureParameter Texture,
+		ERHIRenderTargetLoadAction Load = ERHIRenderTargetLoadAction::Clear,
+		ERHIRenderTargetStoreAction Store = ERHIRenderTargetStoreAction::Store) -> FRenderTargetBindingSlots
+	{
+		FRenderTargetBindingSlots Slots;
+		Slots[0] = {Texture.Texture, Texture.Range, Load, Store};
+		return Slots;
+	}
 
 	BEGIN_RDG_PARAMETERS(FTexture, inline)
 		RDG_PARAMETER_FIELD(Texture, (FRDGTextureAccess), MakeRDGTextureAccessMetadata)

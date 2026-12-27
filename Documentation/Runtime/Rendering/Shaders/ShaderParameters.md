@@ -154,12 +154,13 @@ Cloud composite binds one reflected `CloudTexture` SRV. Graph setup selects the
 prepared reconstruction target or the current spatial texture. The temporal
 status uniform is used by the history debug view.
 
-Each shader instance's bindings cache the static name/type/extent join against
-a non-copyable immutable graph-layout identity. Cache keys observe its token
-weakly; misses prune expired layouts, and recycled addresses cannot select old
-joins. Rebinding clears unique cache storage or detaches from copied bindings.
-Binding is setup-only and must not race with submission. No graph handles,
-resource values or descriptor locations from another product are cached. Domain, callback scope, engagement, backing, range and access remain
+Shader creation resolves each graph binding to its member and byte offset in
+the registered pass layout. For separate draw storage, declare `FPassParameters`
+on the shader class. Otherwise the shader's RDG `FParameters` supplies the
+layout. The binding step checks names, types and array extents. Uniform buffer
+contents belong to the uniform's own layout. A pass binds the uniform reference
+itself. Submission and pruning use the prepared offsets. No graph handles or
+resource values are stored on the shader. Domain, callback scope, backing and access remain
 execution checks. A required reflected resource cannot use an absent optional.
 Ordinary fallback storage is permitted only for non-graph bindings. Temporary
 resource/view storage preserves exact-view lifetime and atomic publication; the

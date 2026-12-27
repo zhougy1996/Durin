@@ -58,7 +58,7 @@ namespace Durin::RDGTest
 		return MakeRDGResourceParameterMemberMetadata<Owner, Member, FRDGManagedTextureParameter>(
 			Name, Offset, ERDGParameterMemberKind::ManagedTexture, ERDGResourceKind::Texture,
 			ERDGParameterRangeKind::TextureSubresource, ERDGUse::Read, ERHIAccess::GraphicsShaderRead,
-			false, ERHIRenderTargetLoadAction::Load, ERHIRenderTargetStoreAction::Store, true, ERHIAccess::TransferRead);
+			false, true, ERHIAccess::TransferRead);
 	}
 
 	BEGIN_RDG_PARAMETERS(FWordBufferWrite)
@@ -122,22 +122,9 @@ namespace Durin::RDGTest
 	END_RDG_PARAMETERS();
 	DEFINE_RDG_PARAMETERS(FMixedResources)
 
-	BEGIN_RDG_PARAMETERS(FDiscardColor)
-		RDG_PARAMETER_FIELD(Color, (FRDGColorAttachmentParameter), MakeRDGAttachmentMetadata,
-			ERHIRenderTargetLoadAction::Clear, ERHIRenderTargetStoreAction::DontCare)
-	END_RDG_PARAMETERS();
-	DEFINE_RDG_PARAMETERS(FDiscardColor)
-
-	BEGIN_RDG_PARAMETERS(FLoadColor)
-		RDG_PARAMETER_FIELD(Color, (FRDGColorAttachmentParameter), MakeRDGAttachmentMetadata,
-			ERHIRenderTargetLoadAction::Load, ERHIRenderTargetStoreAction::Store)
-	END_RDG_PARAMETERS();
-	DEFINE_RDG_PARAMETERS(FLoadColor)
-
 	BEGIN_RDG_PARAMETERS(FTextureAndTarget)
 		RDG_PARAMETER_FIELD(Texture, (FRDGTextureAccess), MakeRDGTextureAccessMetadata)
-		RDG_PARAMETER_FIELD(Color, (FRDGColorAttachmentParameter), MakeRDGAttachmentMetadata,
-			ERHIRenderTargetLoadAction::Clear, ERHIRenderTargetStoreAction::Store)
+		RDG_PARAMETER_FIELD(RenderTargets, (FRenderTargetBindingSlots), MakeRDGNestedFieldMetadata)
 	END_RDG_PARAMETERS();
 	DEFINE_RDG_PARAMETERS(FTextureAndTarget)
 
@@ -156,14 +143,6 @@ namespace Durin::RDGTest
 		RDG_PARAMETER_FIELD(Buffer4, (FRDGBufferAccess), MakeRDGBufferAccessMetadata)
 	END_RDG_PARAMETERS();
 	DEFINE_RDG_PARAMETERS(FInterleavedBuffers)
-
-	BEGIN_RDG_PARAMETERS(FGBuffer)
-		RDG_PARAMETER_FIELD(Colors, (std::array<FRDGColorAttachmentParameter, 4>), MakeRDGAttachmentMetadata,
-			ERHIRenderTargetLoadAction::Clear, ERHIRenderTargetStoreAction::Store)
-		RDG_PARAMETER_FIELD(Depth, (FRDGDepthStencilAttachmentParameter), MakeRDGAttachmentMetadata,
-			ERHIRenderTargetLoadAction::Clear, ERHIRenderTargetStoreAction::Store)
-	END_RDG_PARAMETERS();
-	DEFINE_RDG_PARAMETERS(FGBuffer)
 
 	BEGIN_RDG_PARAMETERS(FLayerReads)
 		RDG_PARAMETER_FIELD(Textures, (std::array<FRDGTextureAccess, 4>), MakeRDGTextureAccessMetadata)
@@ -186,7 +165,8 @@ namespace Durin
 
 	namespace
 	{
-		auto MakeTestShaderBindings(std::span<const FShaderParameterBinding> Resources) -> FShaderParameterBindings
+		template<typename T>
+		auto MakeTestShaderBindings(std::span<const FShaderParameterBinding> Resources, const T&) -> FShaderParameterBindings
 		{
 			std::vector<FShaderParameterMemberMetadata> Members;
 			FShaderParameterMap Map;
@@ -203,6 +183,7 @@ namespace Durin
 				.StructAlignment = 8, .Members = Members};
 			FShaderParameterBindings Bindings;
 			EXPECT_TRUE(Bindings.Bind(&Metadata, Map));
+			Bindings.BindGraphParameters(*GetRDGParameterLayout<T>());
 			return Bindings;
 		}
 
@@ -525,7 +506,6 @@ namespace Durin
 		{
 			FRDGTextureParameter Input;
 			std::array<FRDGBufferParameter, 2> Buffers;
-			FRDGColorAttachmentParameter Color;
 			FRenderTargetBindingSlots RenderTargets;
 			FRDGManagedTextureParameter Managed;
 			FNestedGraphParameters Nested;
@@ -556,17 +536,6 @@ namespace Durin
 						ERDGParameterRangeKind::BufferBytes,
 						ERDGUse::ReadWrite,
 						ERHIAccess::ComputeShaderReadWrite),
-				MakeRDGResourceParameterMemberMetadata<
-					FGraphParameterLayoutFixture, decltype(Color),
-					FRDGColorAttachmentParameter>("Color",
-						offsetof(FGraphParameterLayoutFixture, Color),
-						ERDGParameterMemberKind::ColorAttachment,
-						ERDGResourceKind::Texture,
-						ERDGParameterRangeKind::TextureSubresource,
-						ERDGUse::ReadWrite,
-						ERHIAccess::ColorAttachmentReadWrite, true,
-						ERHIRenderTargetLoadAction::Clear,
-						ERHIRenderTargetStoreAction::Store),
 				MakeRDGNestedFieldMetadata<FGraphParameterLayoutFixture, decltype(RenderTargets)>(
 					"RenderTargets", offsetof(FGraphParameterLayoutFixture, RenderTargets)),
 				MakeRDGResourceParameterMemberMetadata<
@@ -578,8 +547,7 @@ namespace Durin
 						ERDGParameterRangeKind::TextureSubresource,
 						ERDGUse::Write,
 						ERHIAccess::GraphicsShaderReadWrite, true,
-						ERHIRenderTargetLoadAction::Load,
-						ERHIRenderTargetStoreAction::Store, true,
+						true,
 						ERHIAccess::GraphicsShaderRead),
 				MakeRDGNestedParameterMemberMetadata<
 					FGraphParameterLayoutFixture, decltype(Nested)>("Nested",
@@ -706,8 +674,6 @@ namespace Durin
 			std::array<FRDGTextureParameter, 2> Inputs;
 			FRDGBufferParameter Buffer;
 			FRenderTargetBindingSlots RenderTargets;
-			FRDGColorAttachmentParameter ColorTarget;
-			FRDGDepthStencilAttachmentParameter DepthTarget;
 			FRDGManagedTextureParameter ManagedTexture;
 			FNestedGraphParameters Nested;
 
@@ -739,28 +705,6 @@ namespace Durin
 				MakeRDGNestedFieldMetadata<FAllGraphUseParameters, decltype(RenderTargets)>(
 					"RenderTargets", offsetof(FAllGraphUseParameters, RenderTargets)),
 				MakeRDGResourceParameterMemberMetadata<
-					FAllGraphUseParameters, decltype(ColorTarget),
-					FRDGColorAttachmentParameter>("ColorTarget",
-						offsetof(FAllGraphUseParameters, ColorTarget),
-						ERDGParameterMemberKind::ColorAttachment,
-						ERDGResourceKind::Texture,
-						ERDGParameterRangeKind::TextureSubresource,
-						ERDGUse::ReadWrite,
-						ERHIAccess::ColorAttachmentReadWrite, false,
-						ERHIRenderTargetLoadAction::Clear,
-						ERHIRenderTargetStoreAction::Store),
-				MakeRDGResourceParameterMemberMetadata<
-					FAllGraphUseParameters, decltype(DepthTarget),
-					FRDGDepthStencilAttachmentParameter>("DepthTarget",
-						offsetof(FAllGraphUseParameters, DepthTarget),
-						ERDGParameterMemberKind::DepthStencilAttachment,
-						ERDGResourceKind::Texture,
-						ERDGParameterRangeKind::TextureSubresource,
-						ERDGUse::ReadWrite,
-						ERHIAccess::DepthStencilReadWrite, false,
-						ERHIRenderTargetLoadAction::Clear,
-						ERHIRenderTargetStoreAction::Store),
-				MakeRDGResourceParameterMemberMetadata<
 					FAllGraphUseParameters, decltype(ManagedTexture),
 					FRDGManagedTextureParameter>("ManagedTexture",
 						offsetof(FAllGraphUseParameters, ManagedTexture),
@@ -769,8 +713,7 @@ namespace Durin
 						ERDGParameterRangeKind::TextureSubresource,
 						ERDGUse::Write,
 						ERHIAccess::GraphicsShaderReadWrite, true,
-						ERHIRenderTargetLoadAction::Load,
-						ERHIRenderTargetStoreAction::Store, true,
+						true,
 						ERHIAccess::GraphicsShaderRead),
 				MakeRDGNestedParameterMemberMetadata<
 					FAllGraphUseParameters, decltype(Nested)>("Nested",
@@ -1869,26 +1812,12 @@ namespace Durin
 		Parameters->Output[0] = FRDGColorAttachmentBinding{Handle, {ERHITextureAspect::Color, 1, 1, 1, 1},
 			ERHIRenderTargetLoadAction::Clear, ERHIRenderTargetStoreAction::Store};
 		uint32 Calls = 0;
-		Builder.AddPass("Attachment", ERDGPassType::Graphics, Parameters,
-			[&](FRHICommandListImmediate&, const FRenderTargetBindingSlots& Values) {
-				const auto Attachment = Values.Output[0].GetAttachmentView();
-				EXPECT_EQ(Attachment.LoadAction, ERHIRenderTargetLoadAction::Clear);
-				EXPECT_EQ(Attachment.Range.FirstMip, 1u);
-				EXPECT_EQ(Attachment.Range.FirstArrayLayer, 1u);
-				EXPECT_FALSE(Values.DepthStencil.GetAttachmentView());
-				const auto Native = MakeRDGNativeAttachmentBinding(Attachment);
-				EXPECT_EQ(Native.Range.FirstMip, 1u);
-				EXPECT_EQ(Native.Range.FirstArrayLayer, 1u);
-				FRHIRenderPassInfo Pass;
-				Pass.RenderTargetLayout.NumColorRenderTargets = 1;
-				Pass.RenderTargetLayout.ColorAttachments[0].RenderTarget = Native.Layout;
-				Native.BindColor(Pass, 0);
-				EXPECT_EQ(Pass.ColorRenderTargetRanges[0], Native.Range);
-				EXPECT_EQ(Native.Access, ERHIAccess::ColorAttachmentReadWrite);
-				EXPECT_DEATH({ Pass.RenderTargetLayout.ColorAttachments[0].RenderTarget.LoadAction = ERHIRenderTargetLoadAction::Load;
-					Native.BindColor(Pass, 0); }, "does not match");
+		Builder.AddRasterPass("Attachment", Parameters, [&](FRHICommandListImmediate& Commands) {
+			const auto Pass = FRDGBuilder::GetRenderPassInfo(Commands);
+			EXPECT_EQ(Pass->Info.ColorRenderTargetRanges[0], Parameters->Output[0].Range);
+			EXPECT_EQ(Pass->Info.RenderTargetLayout.ColorAttachments[0].RenderTarget.LoadAction, ERHIRenderTargetLoadAction::Clear);
 				++Calls;
-			});
+		}, {.bManualRenderPass = true});
 		Builder.Execute(GetCommandList());
 
 		EXPECT_EQ(Calls, 1u);
@@ -2025,18 +1954,11 @@ namespace Durin
 		auto First = Graph.AllocParameters<FRenderTargetBindingSlots>();
 		First->Output[0] = {Source, WholeColor(), ERHIRenderTargetLoadAction::Clear,
 			ERHIRenderTargetStoreAction::Store, {Target, Selected}};
-		Graph.AddRasterPass("Resolve", First, [&](FRHICommandListImmediate&, const FRenderTargetBindingSlots& Values) {
-			auto Copy = Values.Output[0];
-			const auto Native = MakeRDGNativeAttachmentBinding(Copy.GetAttachmentView());
-			FRHIRenderPassInfo Pass;
-			Pass.RenderTargetLayout.NumColorRenderTargets = 1;
-			Pass.RenderTargetLayout.ColorAttachments[0] = Native.GetColorLayout();
-			Native.BindColor(Pass, 0);
-			EXPECT_EQ(Pass.ColorResolveTargets[0], Output.GetReference());
-			EXPECT_EQ(Pass.ColorResolveTargetRanges[0], Selected);
-			Copy.Resolve.Range.FirstMip = 0;
-			EXPECT_DEATH(Copy.GetAttachmentView(), "undeclared attachment");
-		});
+		Graph.AddRasterPass("Resolve", First, [&](FRHICommandListImmediate& Commands) {
+			const auto Pass = FRDGBuilder::GetRenderPassInfo(Commands);
+			EXPECT_EQ(Pass->Info.ColorResolveTargets[0], Output.GetReference());
+			EXPECT_EQ(Pass->Info.ColorResolveTargetRanges[0], Selected);
+		}, {.bManualRenderPass = true});
 		auto Next = Graph.AllocParameters<FRenderTargetBindingSlots>();
 		Next->Output[0] = {Source, WholeColor(), ERHIRenderTargetLoadAction::Load};
 		Graph.AddRasterPass("ContinueMS", Next, [](FRHICommandListImmediate&) {});
@@ -2136,22 +2058,10 @@ namespace Durin
 			auto Parameters = Builder.AllocParameters<FRenderTargetBindingSlots>();
 			Parameters->DepthStencil = FRDGDepthStencilAttachmentBinding{Handle, {Aspect, 0, 1, 0, 1}, ERHIRenderTargetLoadAction::Load};
 			auto Add = [&] {
-				Builder.AddPass("Depth", ERDGPassType::Graphics, Parameters,
-					[](FRHICommandListImmediate&, const FRenderTargetBindingSlots& Values) {
-						const auto Attachment = Values.DepthStencil.GetAttachmentView();
-						EXPECT_EQ(Attachment.Access, ERHIAccess::DepthStencilReadWrite);
-						EXPECT_EQ(Attachment.LoadAction, ERHIRenderTargetLoadAction::Load);
-						const auto Native = MakeRDGNativeAttachmentBinding(Attachment);
-						FRHIRenderPassInfo Pass;
-						Pass.RenderTargetLayout.bHasDepthStencil = true;
-						Pass.RenderTargetLayout.DepthStencilAttachment = Native.Layout;
-						Native.BindDepthStencil(Pass);
-						EXPECT_EQ(Pass.DepthStencilRange->Aspects, Values.DepthStencil.Range.Aspects);
-						auto Copy = Values.DepthStencil;
-						EXPECT_EQ(Copy.GetAttachmentView().Texture, Attachment.Texture);
-						Copy.LoadAction = ERHIRenderTargetLoadAction::Clear;
-						EXPECT_DEATH(Copy.GetAttachmentView(), "undeclared attachment");
-					});
+				Builder.AddRasterPass("Depth", Parameters, [Aspect](FRHICommandListImmediate& Commands) {
+					const auto Pass = FRDGBuilder::GetRenderPassInfo(Commands);
+					EXPECT_EQ(Pass->Info.DepthStencilRange->Aspects, Aspect);
+				}, {.bManualRenderPass = true});
 			};
 			if (Aspect == ERHITextureAspect::Stencil)
 			{
@@ -2210,68 +2120,6 @@ namespace Durin
 		}
 	}
 
-	TEST_F(FRDGTests, ComposedJoinDoesNotOwnTransientLayoutsAndCopiedBindingsDetachOnRebind)
-	{
-		const std::array Resources{FShaderParameterBinding{.Name = "Textures", .Type = ERHIBindingType::Texture, .ArraySize = 2, .bGraphResource = true}};
-		auto Bindings = MakeTestShaderBindings(Resources);
-		const auto* Layout = GetRDGParameterLayout<FComposedTextureArrayParameters>();
-		std::weak_ptr<const uint8> Identity;
-		std::weak_ptr<const std::vector<uint32>> ExpiredJoin;
-		{
-			auto Transient = BuildRDGParameterLayout(Layout->Metadata, Layout->Metadata->StructSize, Layout->Metadata->StructAlignment);
-			ASSERT_TRUE(Transient);
-			Identity = Transient->Identity;
-			const auto Join = Bindings.GetRDGLayoutBindings(*Transient);
-			ASSERT_TRUE(Join); ExpiredJoin = *Join;
-		}
-		EXPECT_TRUE(Identity.expired());
-		const auto StableJoin = Bindings.GetRDGLayoutBindings(*Layout);
-		ASSERT_TRUE(StableJoin);
-		EXPECT_TRUE(ExpiredJoin.expired());
-		auto Copy = Bindings;
-		const auto CopiedJoin = Copy.GetRDGLayoutBindings(*Layout);
-		ASSERT_TRUE(CopiedJoin);
-		EXPECT_EQ(**CopiedJoin, **StableJoin);
-		ASSERT_TRUE(Copy.Bind(nullptr, FShaderParameterMap{}));
-		const auto Empty = Copy.GetRDGLayoutBindings(*Layout);
-		ASSERT_TRUE(Empty); EXPECT_TRUE((*Empty)->empty());
-		const auto Original = Bindings.GetRDGLayoutBindings(*Layout);
-		ASSERT_TRUE(Original);
-		EXPECT_EQ(**Original, **StableJoin);
-		EXPECT_EQ(Bindings.GetResources().size(), 1u);
-	}
-
-	TEST_F(FRDGTests, ComposedLayoutJoinIsProductLocalAndInvalidatedOnRebind)
-	{
-		const std::array Resources{FShaderParameterBinding{.Name = "Textures", .Type = ERHIBindingType::Texture, .ArraySize = 2, .bGraphResource = true}};
-		auto Bindings = MakeTestShaderBindings(Resources);
-		const auto* Layout = GetRDGParameterLayout<FComposedTextureArrayParameters>();
-		const auto First = Bindings.GetRDGLayoutBindings(*Layout);
-		ASSERT_TRUE(First) << First.error();
-		ASSERT_EQ(Layout->ShaderBindings.size(), 1u);
-		ASSERT_EQ((*First)->size(), 1u);
-		EXPECT_EQ((*First)->front(), Layout->ShaderBindings.front().LeafIndex);
-		const auto OtherLayout = BuildRDGParameterLayout(Layout->Metadata, Layout->Metadata->StructSize, Layout->Metadata->StructAlignment);
-		ASSERT_TRUE(OtherLayout);
-		const auto Other = Bindings.GetRDGLayoutBindings(*OtherLayout);
-		ASSERT_TRUE(Other);
-		EXPECT_EQ(**First, **Other);
-		auto Relocated = Resources; Relocated[0].BindingIndex = 37;
-		auto OtherProduct = MakeTestShaderBindings(Relocated);
-		ASSERT_TRUE(OtherProduct.GetRDGLayoutBindings(*Layout));
-		EXPECT_EQ(OtherProduct.GetResources()[0].BindingIndex, 37u);
-		EXPECT_EQ(Bindings.GetResources()[0].BindingIndex, 0u);
-		// Rebinding a product clears successful and failed joins alike.
-		auto Wrong = Resources; Wrong[0].ArraySize = 1;
-		Bindings = MakeTestShaderBindings(Wrong);
-		EXPECT_FALSE(Bindings.GetRDGLayoutBindings(*Layout));
-		ASSERT_TRUE(Bindings.Bind(nullptr, FShaderParameterMap{}));
-		const auto Cleared = Bindings.GetRDGLayoutBindings(*Layout);
-		ASSERT_TRUE(Cleared); EXPECT_TRUE((*Cleared)->empty());
-		Bindings = MakeTestShaderBindings(Resources);
-		EXPECT_TRUE(Bindings.GetRDGLayoutBindings(*Layout));
-	}
-
 	TEST_F(FRDGTests, CompatibleBufferReadsMergeAccessAndKeepDeclarationRanges)
 	{
 		for (uint32 Variant = 0; Variant < 5; ++Variant)
@@ -2322,8 +2170,6 @@ namespace Durin
 	{
 		const auto* Layout = GetRDGParameterLayout<FInstanceAccessParameters>();
 		ASSERT_NE(Layout, nullptr);
-		EXPECT_EQ(Layout->TextureElements.size(), 2u);
-		EXPECT_EQ(Layout->BufferElements.size(), 1u);
 		for (const auto Domain : {ERDGPassType::Graphics, ERDGPassType::Compute, ERDGPassType::Copy})
 		{
 			const auto Access = Domain == ERDGPassType::Graphics ? ERHIAccess::GraphicsShaderRead
@@ -2493,7 +2339,7 @@ namespace Durin
 					FShaderParameterBinding{.Name = "Buffer", .BindingIndex = 1,
 						.Type = ERHIBindingType::BufferSRV, .bGraphResource = true}};
 				SetRDGShaderParametersImpl(Commands, Shader.GetReference(), "FInstanceFixture",
-					EShaderFrequency::Fragment, MakeTestShaderBindings(Bindings), Values.GetRDGParametersMetadata(), nullptr, &Values);
+					EShaderFrequency::Fragment, MakeTestShaderBindings(Bindings, Values), Values.GetRDGParametersMetadata(), nullptr, &Values);
 				EXPECT_GT(Commands.WaitAndGetNumRecordedCommands(), 0u);
 				++Calls;
 			});
@@ -3308,7 +3154,7 @@ namespace Durin
 		const auto FirstTexture = First.RegisterExternalTexture(Texture, "External",
 			ERHIAccess::GraphicsShaderRead, ERHIAccess::TransferRead);
 		RDGTest::AddPass(First, "Write", ERDGPassType::Graphics,
-			RDGTest::FClearColor{{FirstTexture, WholeColor()}});
+			RDGTest::ColorTarget({FirstTexture, WholeColor()}));
 		First.Execute(GetCommandList());
 		ASSERT_EQ(First.GetPasses()[0].Barriers.GetTextureTransitions().size(), 1u);
 		EXPECT_EQ(First.GetPasses()[0].Barriers.GetTextureTransitions()[0].ExpectedBefore, ERHIAccess::GraphicsShaderRead);
@@ -3321,35 +3167,6 @@ namespace Durin
 		ASSERT_EQ(Second.GetPasses()[0].Barriers.GetTextureTransitions().size(), 1u);
 		EXPECT_EQ(Second.GetPasses()[0].Barriers.GetTextureTransitions()[0].ExpectedBefore, ERHIAccess::TransferRead);
 		EXPECT_EQ(Second.GetPasses()[0].Barriers.GetTextureTransitions()[0].RequiredAfter, ERHIAccess::GraphicsShaderRead);
-	}
-
-	TEST_F(FRDGTests, GraphParameterMetadataPreservesStableCompleteLayout)
-	{
-		const auto* Metadata =
-			FGraphParameterLayoutFixture::GetRDGParametersMetadata();
-		ASSERT_NE(Metadata, nullptr);
-		EXPECT_STREQ(Metadata->StructName, "FGraphParameterLayoutFixture");
-		EXPECT_EQ(Metadata->StructSize, sizeof(FGraphParameterLayoutFixture));
-		EXPECT_EQ(Metadata->StructAlignment, 64u);
-		ASSERT_EQ(Metadata->Members.size(), 6u);
-		EXPECT_STREQ(Metadata->Members[0].Name, "Input");
-		EXPECT_STREQ(Metadata->Members[1].Name, "Buffers");
-		EXPECT_STREQ(Metadata->Members[2].Name, "Color");
-		EXPECT_STREQ(Metadata->Members[3].Name, "RenderTargets");
-		EXPECT_STREQ(Metadata->Members[4].Name, "Managed");
-		EXPECT_STREQ(Metadata->Members[5].Name, "Nested");
-		EXPECT_EQ(Metadata->Members[1].ArraySize, 2u);
-		EXPECT_EQ(Metadata->Members[1].ElementSize,
-			sizeof(FRDGBufferParameter));
-		EXPECT_EQ(Metadata->Members[2].LoadAction,
-			ERHIRenderTargetLoadAction::Clear);
-		EXPECT_FALSE(Metadata->Members[2].bPassManagedTransition);
-		EXPECT_EQ(Metadata->Members[2].ResultAccess, ERHIAccess::None);
-		EXPECT_EQ(Metadata->Members[5].Kind,
-			ERDGParameterMemberKind::Nested);
-		ASSERT_NE(Metadata->Members[5].NestedParameters, nullptr);
-		EXPECT_STREQ(Metadata->Members[5].NestedParameters->Members[0].Name,
-			"Completion");
 	}
 
 	TEST_F(FRDGTests,
@@ -3418,7 +3235,7 @@ namespace Durin
 					const std::array Bindings{FShaderParameterBinding{
 						.Name = "Textures", .Type = ERHIBindingType::Texture, .ArraySize = 2, .bGraphResource = true}};
 					SetRDGShaderParametersImpl(List, Shader.GetReference(), "Fixture", EShaderFrequency::Fragment,
-						MakeTestShaderBindings(Bindings), Declared->GetRDGParametersMetadata(), nullptr, bUseOtherList ? Declared : &Copy);
+						MakeTestShaderBindings(Bindings, *Declared), Declared->GetRDGParametersMetadata(), nullptr, bUseOtherList ? Declared : &Copy);
 				});
 			Graph.Execute(GetCommandList());
 		};
@@ -3451,13 +3268,20 @@ namespace Durin
 					.Name = "Textures", .Type = ERHIBindingType::Texture,
 					.ArraySize = 1, .bGraphResource = true}};
 				SetRDGShaderParametersImpl(Commands, Shader.GetReference(),
-					"FExtentFixture", EShaderFrequency::Fragment, MakeTestShaderBindings(Bindings),
+					"FExtentFixture", EShaderFrequency::Fragment, MakeTestShaderBindings(Bindings, Values),
 					Values.GetRDGParametersMetadata(), nullptr, &Values);
 			});
 
 		EXPECT_DEATH(static_cast<void>(Builder.Execute(GetCommandList())),
 			"array extent does not match");
 	}
+
+	template<typename Params>
+	struct TPruningShader final : FShader
+	{
+		using FShader::FShader;
+		using FParameters = Params;
+	};
 
 	TEST_F(FRDGTests, ShaderPruningKeepsBindingsAcrossShadersAndPreservesPassUses)
 	{
@@ -3466,7 +3290,7 @@ namespace Durin
 		Builder.Configure({.bEnablePassCulling = true});
 		const auto Unused = CreateTestTexture(Builder, "Unused", MakeGraphTexture("Unused"));
 		RDGTest::AddPass(Builder, "UnusedProducer", ERDGPassType::Graphics,
-			RDGTest::FClearColor{{Unused, WholeColor()}});
+			RDGTest::ColorTarget({Unused, WholeColor()}));
 		const auto Input = Builder.RegisterExternalTexture(MakeGraphTexture("Used"), "Used",
 			ERHIAccess::GraphicsShaderRead, ERHIAccess::GraphicsShaderRead);
 		const auto ArgumentBacking = MakeRefCount<FRHIBuffer>(
@@ -3484,8 +3308,8 @@ namespace Durin
 			FShaderParameterMemberMetadata{.Name = "FirstInput", .Size = 8, .Type = ERHIBindingType::Texture, .bGraphResource = true},
 			FShaderParameterMemberMetadata{.Name = "SecondInput", .Offset = 8, .Size = 8, .Type = ERHIBindingType::Texture, .bGraphResource = true}};
 		const FShaderParametersMetadata Metadata{.StructName = "Prune", .StructSize = 16, .StructAlignment = 8, .Members = Members};
-		FShaderType First("PruneFirst", "/Unit/Prune", EShaderFrequency::Fragment, "main", {}, nullptr, nullptr, nullptr, &Metadata);
-		FShaderType Second("PruneSecond", "/Unit/Prune", EShaderFrequency::Fragment, "main", {}, nullptr, nullptr, nullptr, &Metadata);
+		FShaderType First("PruneFirst", "/Unit/Prune", EShaderFrequency::Fragment, "main", {}, &CreateDefaultShaderInstance<TPruningShader<FPrunedPassParameters>>, nullptr, nullptr, &Metadata);
+		FShaderType Second("PruneSecond", "/Unit/Prune", EShaderFrequency::Fragment, "main", {}, &CreateDefaultShaderInstance<TPruningShader<FPrunedPassParameters>>, nullptr, nullptr, &Metadata);
 		FShaderMapBase Map;
 		const std::array Entries{FShaderMapEntry{{&First}, 0}, FShaderMapEntry{{&Second}, 1}};
 		const auto MakeStage = [](const char* Name) {
@@ -3538,7 +3362,7 @@ namespace Durin
 		const std::array Members{FShaderParameterMemberMetadata{
 			.Name = "InputBuffer", .Size = 8, .Type = ERHIBindingType::BufferSRV, .bGraphResource = true}};
 		const FShaderParametersMetadata Metadata{.StructName = "Prune", .StructSize = 8, .StructAlignment = 8, .Members = Members};
-		FShaderType Shader("PruneCompute", "/Unit/Prune", EShaderFrequency::Compute, "main", {}, nullptr, nullptr, nullptr, &Metadata);
+		FShaderType Shader("PruneCompute", "/Unit/Prune", EShaderFrequency::Compute, "main", {}, &CreateDefaultShaderInstance<TPruningShader<FComposedComputeBufferParameters>>, nullptr, nullptr, &Metadata);
 		FShaderMapBase Map;
 		const std::array Entries{FShaderMapEntry{{&Shader}, 0}};
 		FShaderReflectionData Reflection;
@@ -3579,7 +3403,7 @@ namespace Durin
 					.Name = "Textures", .Type = ERHIBindingType::Texture,
 					.ArraySize = 2, .bGraphResource = true}};
 				SetRDGShaderParametersImpl(Commands, Shader.GetReference(),
-					"FOptionalFixture", EShaderFrequency::Fragment, MakeTestShaderBindings(Bindings),
+					"FOptionalFixture", EShaderFrequency::Fragment, MakeTestShaderBindings(Bindings, Values),
 					Values.GetRDGParametersMetadata(), nullptr, &Values);
 			});
 
@@ -3603,20 +3427,20 @@ namespace Durin
 						bWrongDomain ? EShaderFrequency::Compute
 							: EShaderFrequency::Fragment, FXxHash128{}));
 					const std::array Bindings{FShaderParameterBinding{
-						.Name = "MissingGraph", .Type = ERHIBindingType::Texture,
-						.bGraphResource = true}};
+						.Name = bWrongDomain ? "Textures" : "MissingGraph", .Type = ERHIBindingType::Texture,
+						.ArraySize = 2, .bGraphResource = true}};
 					SetRDGShaderParametersImpl(Commands,
 						Shader.GetReference(), "FAuthorityFixture",
 						bWrongDomain ? EShaderFrequency::Compute
 							: EShaderFrequency::Fragment,
-						MakeTestShaderBindings(Bindings), Values.GetRDGParametersMetadata(), nullptr, &Values);
+						MakeTestShaderBindings(Bindings, Values), Values.GetRDGParametersMetadata(), nullptr, &Values);
 				});
 			return Builder.Execute(GetCommandList());
 		};
 		EXPECT_DEATH(static_cast<void>(MakeResult(false)),
 			"has no composed graph member");
 		EXPECT_DEATH(static_cast<void>(MakeResult(true)),
-			DO_CHECK ? "domain is incompatible" : "has no composed graph member");
+			DO_CHECK ? "domain is incompatible" : "is unavailable for required shader");
 	}
 
 	TEST_F(FRDGTests,
@@ -3665,15 +3489,14 @@ namespace Durin
 		Parameters->Input = {TextureHandle,
 			{ERHITextureAspect::Color, 1, 1, 0, 1}};
 		Parameters->Buffers[0] = {};
-		Parameters->Color = FRDGColorAttachmentParameter{
-			TextureHandle, WholeColor(2)};
+		Parameters->RenderTargets[0] = {TextureHandle, WholeColor(2)};
 		Parameters->Nested.Completion = {BufferHandle, 0, 4};
 
 		EXPECT_EQ(Parameters->Input.Texture, TextureHandle);
 		EXPECT_EQ(Parameters->Input.Range.FirstMip, 1u);
 		EXPECT_FALSE(Parameters->Buffers[0].GetBuffer());
-		ASSERT_TRUE(Parameters->Color.Texture);
-		EXPECT_EQ(Parameters->Color.Range.NumMips, 2u);
+		ASSERT_TRUE(Parameters->RenderTargets[0].Texture);
+		EXPECT_EQ(Parameters->RenderTargets[0].Range.NumMips, 2u);
 		EXPECT_EQ(Parameters->Nested.Completion.GetBuffer(), BufferHandle);
 	}
 
@@ -4043,16 +3866,6 @@ namespace Durin
 
 	TEST_F(FRDGTests, PublishesCpuResultOutsideResourceMetadata)
 	{
-		const FRDGParameterLayout* Layout =
-			GetRDGParameterLayout<FDeferredResultParameters>();
-		ASSERT_NE(Layout, nullptr);
-		// Only the texture contributes a leaf and a flattened element.
-		ASSERT_EQ(Layout->Leaves.size(), 1u);
-		ASSERT_EQ(Layout->Elements.size(), 1u);
-		EXPECT_EQ(Layout->Elements[0].FieldPath,
-			"FDeferredResultParameters.Texture");
-		EXPECT_EQ(Layout->TextureElements.size(), 1u);
-
 		FRDGBuilder Builder;
 		Builder.BeginCapture();
 		// An imported texture already has contents, so the declared read needs no
@@ -4106,116 +3919,6 @@ namespace Durin
 			[](FRHICommandListImmediate&, const FReadOnlyRasterParameters&) {}), "raster binding unsupported");
 	}
 
-	TEST_F(FRDGTests, ParameterLayoutsAreSharedFlattenedAndTypeIsolated)
-	{
-		const FRDGParameterLayout* First =
-			GetRDGParameterLayout<FGraphParameterLayoutFixture>();
-		const FRDGParameterLayout* Second =
-			GetRDGParameterLayout<FGraphParameterLayoutFixture>();
-		const FRDGParameterLayout* Other =
-			GetRDGParameterLayout<FNestedGraphParameters>();
-		ASSERT_NE(First, nullptr);
-		EXPECT_EQ(First, Second);
-		EXPECT_NE(First, Other);
-		EXPECT_EQ(First->Metadata,
-			FGraphParameterLayoutFixture::GetRDGParametersMetadata());
-		ASSERT_EQ(First->Leaves.size(), 7u);
-		ASSERT_EQ(First->Elements.size(), 7u + MaxSimultaneousRenderTargets);
-		EXPECT_EQ(First->Elements[0].FieldPath,
-			"FGraphParameterLayoutFixture.Input");
-		EXPECT_EQ(First->Elements[2].FieldPath,
-			"FGraphParameterLayoutFixture.Buffers[1]");
-		EXPECT_EQ(First->Elements.back().FieldPath,
-			"FGraphParameterLayoutFixture.Nested.Completion");
-		EXPECT_EQ(First->TextureElements.size(), 2u);
-		EXPECT_EQ(First->BufferElements.size(), 3u);
-		EXPECT_EQ(First->AttachmentElements.size(), 2u + MaxSimultaneousRenderTargets);
-		const FRDGParameterLayout* Composed =
-			GetRDGParameterLayout<FComposedTextureArrayParameters>();
-		ASSERT_NE(Composed, nullptr);
-		ASSERT_EQ(Composed->ShaderBindings.size(), 1u);
-		EXPECT_EQ(Composed->ShaderBindings[0].Name, "Textures");
-		EXPECT_EQ(Composed->Leaves[
-			Composed->ShaderBindings[0].LeafIndex].Metadata->ArraySize, 2u);
-
-
-	}
-
-	TEST_F(FRDGTests, ParameterViewEnumeratesLayoutOrderAndIndexedCategories)
-	{
-		FRDGBuilder Graph;
-		FGraphParameterLayoutFixture Values{};
-		const auto* Layout = GetRDGParameterLayout<FGraphParameterLayoutFixture>();
-		const FRDGParameterStruct View(&Values, *Layout, Graph);
-		EXPECT_EQ(View.GetContents(), &Values);
-		EXPECT_EQ(View.GetMetadata(), FGraphParameterLayoutFixture::GetRDGParametersMetadata());
-		EXPECT_EQ(View.GetTextureParameterCount(), 2u);
-		EXPECT_EQ(View.GetBufferParameterCount(), 3u);
-		EXPECT_TRUE(View.HasRenderTargets());
-
-		size_t Index = 0;
-		View.Enumerate([&](const FRDGParameter& Parameter) {
-			ASSERT_LT(Index, Layout->Elements.size());
-			EXPECT_EQ(&Parameter.Element, &Layout->Elements[Index++]);
-			EXPECT_EQ(&Parameter.Member, Layout->Leaves[Parameter.Element.LeafIndex].Metadata);
-		});
-		EXPECT_EQ(Index, Layout->Elements.size());
-		std::vector<const void*> Data;
-		auto Gather = [&](const FRDGParameter& Parameter) { Data.push_back(Parameter.Data); };
-		View.EnumerateTextures(Gather);
-		EXPECT_EQ(Data, (std::vector<const void*>{&Values.Input, &Values.Managed}));
-		Data.clear();
-		View.EnumerateBuffers(Gather);
-		EXPECT_EQ(Data, (std::vector<const void*>{&Values.Buffers[0], &Values.Buffers[1], &Values.Nested.Completion}));
-		Data.clear();
-		View.EnumerateRenderTargets(Gather);
-		ASSERT_EQ(Data.size(), MaxSimultaneousRenderTargets + 2u);
-		EXPECT_EQ(Data.front(), &Values.Color);
-		for (uint32 Slot = 0; Slot < MaxSimultaneousRenderTargets; ++Slot)
-			EXPECT_EQ(Data[Slot + 1], &Values.RenderTargets.Output[Slot]);
-		EXPECT_EQ(Data.back(), &Values.RenderTargets.DepthStencil);
-	}
-
-	TEST_F(FRDGTests, ShaderUniformBindingPreservesNestedGraphUses)
-	{
-		struct FUniform
-		{
-			FRDGTextureParameter Input;
-			static auto GetRDGParametersMetadata() -> const FRDGParametersMetadata*
-			{
-				static constexpr std::array Members{
-					MakeRDGTextureReadMetadata<FUniform, decltype(Input)>("Input", offsetof(FUniform, Input))};
-				static const auto Metadata = MakeInlineRDGParametersMetadata<FUniform>("FUniform", Members, true);
-				return &Metadata;
-			}
-		};
-		struct FPass
-		{
-			TRDGUniformBufferRef<FUniform> View;
-			static auto GetRDGParametersMetadata() -> const FRDGParametersMetadata*
-			{
-				static const std::array Members{WithRDGShaderBinding(
-					MakeRDGUniformBufferMetadata<FUniform>("View", offsetof(FPass, View)), ERHIBindingType::UniformBuffer)};
-				static const auto Metadata = MakeInlineRDGParametersMetadata<FPass>("FPass", Members);
-				return &Metadata;
-			}
-		};
-
-		const auto* Layout = GetRDGParameterLayout<FPass>();
-		ASSERT_EQ(Layout->ResourceUniformPaths.size(), 1u);
-		ASSERT_EQ(Layout->Elements.size(), 1u);
-		EXPECT_EQ(Layout->TextureElements.size(), 1u);
-		std::array Resources{FShaderParameterBinding{.Name = "View", .Type = ERHIBindingType::UniformBuffer,
-			.ArraySize = 1, .bGraphResource = true}};
-		const auto Join = MakeTestShaderBindings(Resources).GetRDGLayoutBindings(*Layout);
-		ASSERT_TRUE(Join);
-		ASSERT_EQ((*Join)->size(), 1u);
-		ASSERT_LT((*Join)->front(), Layout->Leaves.size());
-		EXPECT_NE(Layout->Leaves[(*Join)->front()].Metadata->ReadUniform, nullptr);
-		Resources[0].Type = ERHIBindingType::BufferSRV;
-		EXPECT_FALSE(MakeTestShaderBindings(Resources).GetRDGLayoutBindings(*Layout));
-	}
-
 	TEST_F(FRDGTests, ParameterViewSkipsAbsentUniformsAndChecksGraphOwnership)
 	{
 		struct FUniform
@@ -4225,7 +3928,7 @@ namespace Durin
 			{
 				static constexpr std::array Members{
 					MakeRDGTextureReadMetadata<FUniform, decltype(Input)>("Input", offsetof(FUniform, Input))};
-				static const auto Metadata = MakeInlineRDGParametersMetadata<FUniform>("FUniform", Members, true);
+				static const auto Metadata = MakeInlineRDGParametersMetadata<FUniform>("FUniform", Members);
 				return &Metadata;
 			}
 		};
@@ -4241,28 +3944,24 @@ namespace Durin
 			}
 		};
 		FRDGBuilder Graph;
-		FInputs Inputs{};
-		Inputs.Uniforms[1] = Graph.CreateUniformBuffer(FUniform{});
-		const auto* Layout = GetRDGParameterLayout<FInputs>();
-		const FRDGParameterStruct View(&Inputs, *Layout, Graph);
-		EXPECT_EQ(View.GetUniformBufferParameterCount(), 2u);
-		EXPECT_EQ(View.GetTextureParameterCount(), 2u);
-		uint32 Uniforms = 0, Textures = 0, Fields = 0;
-		View.EnumerateLayout([&](const auto&, const auto&) { ++Fields; });
-		View.EnumerateUniformBuffers([&](const void* Data) {
-			++Uniforms;
-			EXPECT_EQ(Data, Inputs.Uniforms[1].operator->());
-		});
-		View.EnumerateTextures([&](const FRDGParameter& Parameter) {
-			++Textures;
-			EXPECT_EQ(Parameter.Data, &Inputs.Uniforms[1]->Input);
-		});
-		EXPECT_EQ(Fields, 2u);
-		EXPECT_EQ(Uniforms, 1u);
-		EXPECT_EQ(Textures, 1u);
+		Graph.BeginCapture();
+		auto* Inputs = Graph.AllocParameters<FInputs>();
+		const auto Texture = Graph.RegisterExternalTexture(MakeGraphTexture("Nested"), "Nested",
+			ERHIAccess::GraphicsShaderRead, ERHIAccess::GraphicsShaderRead);
+		Inputs->Uniforms[1] = Graph.CreateUniformBuffer(FUniform{{Texture, WholeColor()}});
+		const auto Pass = Graph.AddPass("Nested", ERDGPassType::Graphics, Inputs, RDGTest::Noop);
+		Graph.MarkPassRoot(Pass, "Nested resource");
 		FRDGBuilder Other;
-		const FRDGParameterStruct Foreign(&Inputs, *Layout, Other);
-		EXPECT_DEATH(Foreign.Enumerate([](const FRDGParameter&) {}), "Foreign RDG uniform buffer");
+		auto* Foreign = Other.AllocParameters<FInputs>();
+		*Foreign = *Inputs;
+		EXPECT_DEATH(Other.AddPass("Foreign", ERDGPassType::Graphics, Foreign, RDGTest::Noop), "Foreign RDG uniform buffer");
+		Graph.Execute(GetCommandList());
+		const auto Capture = Graph.Capture();
+		EXPECT_EQ(Capture.AllocationStatistics.UniformBuffersCreated, 0u);
+		ASSERT_EQ(Capture.Parameters.size(), 2u);
+		EXPECT_FALSE(Capture.Parameters[0].bPresent);
+		EXPECT_TRUE(Capture.Parameters[1].bPresent);
+		EXPECT_EQ(Capture.Parameters[1].FieldPath, "FInputs.Uniforms[1].Input");
 	}
 
 	TEST_F(FRDGTests, GraphArenaPreservesAlignedReferencesAcrossGrowthAndNestedBuilders)
@@ -4338,11 +4037,6 @@ namespace Durin
 							 "Depth", 64, 64, EPixelFormat::D32
 		)
 							 .SetFlags(ETextureCreateFlags::DepthStencilTargetable));
-		auto ColorTargetTexture = MakeGraphTexture("ColorTarget");
-		auto DepthTargetTexture = MakeRefCount<FRHITexture>(FRHITextureCreateDesc::Create2D(
-							 "DepthTarget", 64, 64, EPixelFormat::D32
-		)
-							 .SetFlags(ETextureCreateFlags::DepthStencilTargetable));
 		auto ManagedTexture = MakeGraphTexture("ManagedTexture");
 
 		FRDGBuilder Builder;
@@ -4351,8 +4045,6 @@ namespace Durin
 		const auto BufferHandle = Builder.RegisterExternalBuffer(Buffer, "Buffer", ERHIAccess::GraphicsShaderReadWrite, ERHIAccess::GraphicsShaderReadWrite);
 		const auto Color = CreateTestTexture(Builder, "Color", ColorTexture);
 		const auto Depth = CreateTestTexture(Builder, "Depth", DepthTexture);
-		const auto ColorTarget = CreateTestTexture(Builder, "ColorTarget", ColorTargetTexture, ERHIAccess::GraphicsShaderRead);
-		const auto DepthTarget = CreateTestTexture(Builder, "DepthTarget", DepthTargetTexture, ERHIAccess::GraphicsShaderRead);
 		const auto Managed = CreateTestTexture(Builder, "ManagedTexture", ManagedTexture, ERHIAccess::GraphicsShaderRead);
 		const auto Completion = CreateTestWordBuffer(Builder, "Completion");
 
@@ -4364,10 +4056,6 @@ namespace Durin
 		Parameters->RenderTargets[0] = {Color, WholeColor(), ERHIRenderTargetLoadAction::Clear};
 		Parameters->RenderTargets.DepthStencil = {Depth,
 			{ERHITextureAspect::Depth, 0, 1, 0, 1}, ERHIRenderTargetLoadAction::Clear};
-		Parameters->ColorTarget = {ColorTarget, WholeColor()};
-		Parameters->DepthTarget =
-			FRDGDepthStencilAttachmentParameter{DepthTarget,
-				{ERHITextureAspect::Depth, 0, 1, 0, 1}};
 		Parameters->ManagedTexture = {Managed, WholeColor()};
 		Parameters->Nested.Completion = {Completion, 0, 4};
 		const auto Pass = Builder.AddPass("AllUses", ERDGPassType::Graphics, Parameters, RDGTest::Noop);
@@ -4378,10 +4066,10 @@ namespace Durin
 		const auto Capture = Builder.Capture();
 		const auto Fields = PresentFields(Capture);
 		ASSERT_EQ(Capture.Passes.size(), 1u);
-		ASSERT_EQ(Fields.size(), 8u);
+		ASSERT_EQ(Fields.size(), 6u);
 		EXPECT_EQ(Capture.Passes[0].ParameterStructName,
 			"FAllGraphUseParameters");
-		ASSERT_EQ(Capture.Parameters.size(), 8u + MaxSimultaneousRenderTargets);
+		ASSERT_EQ(Capture.Parameters.size(), 6u + MaxSimultaneousRenderTargets);
 		EXPECT_EQ(Capture.Parameters[0].FieldPath,
 			"FAllGraphUseParameters.Inputs[0]");
 		EXPECT_TRUE(Capture.Parameters[0].bPresent);
@@ -4399,14 +4087,11 @@ namespace Durin
 			"FAllGraphUseParameters.Buffer",
 			"FAllGraphUseParameters.RenderTargets.Output[0]",
 			"FAllGraphUseParameters.RenderTargets.DepthStencil",
-			"FAllGraphUseParameters.ColorTarget",
-			"FAllGraphUseParameters.DepthTarget",
 			"FAllGraphUseParameters.ManagedTexture",
 			"FAllGraphUseParameters.Nested.Completion",
 		};
 		const std::array ExpectedAccess{
 			ERHIAccess::GraphicsShaderRead, ERHIAccess::GraphicsShaderReadWrite,
-			ERHIAccess::ColorAttachmentReadWrite, ERHIAccess::DepthStencilReadWrite,
 			ERHIAccess::ColorAttachmentReadWrite, ERHIAccess::DepthStencilReadWrite,
 			ERHIAccess::GraphicsShaderReadWrite, ERHIAccess::GraphicsShaderReadWrite};
 		for (uint32 Index = 0; Index < ExpectedPaths.size(); ++Index)
@@ -4567,7 +4252,7 @@ namespace Durin
 		Parameters->Input = {Input, WholeColor()};
 		Parameters->Buffers[0] = {};
 		Parameters->Buffers[1] = {};
-		Parameters->Color = {Color, WholeColor()};
+		Parameters->RenderTargets[0] = {Color, WholeColor(), ERHIRenderTargetLoadAction::Clear};
 		Parameters->RenderTargets.DepthStencil = {Depth, {ERHITextureAspect::Depth, 0, 1, 0, 1}};
 		Parameters->Managed = {Managed, WholeColor()};
 		Parameters->Nested.Completion = {Completion, 0, 4};
@@ -4579,7 +4264,7 @@ namespace Durin
 				static_assert(std::is_const_v<std::remove_reference_t<decltype(Values)>>);
 				EXPECT_EQ(Values.Input.Texture->GetRHI(), InputTexture.GetReference());
 				EXPECT_EQ(Values.Buffers[0].GetBuffer(), nullptr);
-				EXPECT_EQ(Values.Color.Texture->GetRHI(), ColorTexture.GetReference());
+				EXPECT_EQ(Values.RenderTargets[0].Texture->GetRHI(), ColorTexture.GetReference());
 				EXPECT_EQ(Values.RenderTargets.DepthStencil.Texture->GetRHI(), DepthTexture.GetReference());
 				EXPECT_EQ(Values.Managed.Texture->GetRHI(), ManagedTexture.GetReference());
 				++CallbackCount;
@@ -5296,7 +4981,7 @@ namespace Durin
 		const auto SceneColor = CreateTestTexture(Builder, "SceneColor", Texture, ERHIAccess::GraphicsShaderRead);
 		RDGTest::AddPass(Builder, "Independent", ERDGPassType::Copy, RDGTest::FEmpty{});
 		RDGTest::AddPass(Builder, "Produce", ERDGPassType::Graphics,
-			RDGTest::FClearColor{{SceneColor, WholeColor()}});
+			RDGTest::ColorTarget({SceneColor, WholeColor()}));
 		RDGTest::AddPass(Builder, "Consume", ERDGPassType::Compute,
 			RDGTest::FTexture{{SceneColor, WholeColor(), ERDGUse::Read, ERHIAccess::ComputeShaderRead}});
 
@@ -5458,9 +5143,9 @@ namespace Durin
 		FRDGBuilder Builder;
 		const auto Texture = CreateTestTexture(Builder, "Color", MakeGraphTexture("Color"));
 		RDGTest::AddPass(Builder, "Clear", ERDGPassType::Graphics,
-			RDGTest::FClearColor{{Texture, WholeColor()}});
+			RDGTest::ColorTarget({Texture, WholeColor()}));
 		RDGTest::AddPass(Builder, "Load", ERDGPassType::Graphics,
-			RDGTest::FLoadColor{{Texture, WholeColor()}});
+			RDGTest::ColorTarget({Texture, WholeColor()}, ERHIRenderTargetLoadAction::Load));
 		auto Result = FRDGBuilderTestAccessor::Compile(Builder);
 		ASSERT_TRUE(Result.has_value()) << Result.error();
 		ASSERT_EQ(Builder.GetPasses()[0].Barriers.GetTextureTransitions().size(), 1u);
@@ -6005,7 +5690,7 @@ namespace Durin
 			Builder.Configure({.bEnableAsyncCompute = true});
 			const auto Target = CreateTestTexture(Builder, "Discarded", Texture);
 			RDGTest::AddPass(Builder, "Clear", ERDGPassType::Graphics,
-				RDGTest::FDiscardColor{{Target, WholeColor()}});
+				RDGTest::ColorTarget({Target, WholeColor()}, ERHIRenderTargetLoadAction::Clear, ERHIRenderTargetStoreAction::DontCare));
 			const auto Read = RDGTest::AddPass(Builder, "Read", ERDGPassType::Compute,
 				RDGTest::FTexture{{Target, WholeColor(), ERDGUse::Read, ERHIAccess::ComputeShaderRead}});
 			if (bAsyncRead) Builder.SetPassAsyncComputeEligible(Read);
@@ -6024,7 +5709,7 @@ namespace Durin
 			Graph.Configure({.bEnablePassCulling = true, .bEnableAsyncCompute = true});
 			const auto Texture = CreateTestTexture(Graph, "Discarded", MakeGraphTexture("Discarded"));
 			const auto Attachment = RDGTest::AddPass(Graph, "DiscardStore", ERDGPassType::Graphics,
-				RDGTest::FDiscardColor{{Texture, WholeColor()}});
+				RDGTest::ColorTarget({Texture, WholeColor()}, ERHIRenderTargetLoadAction::Clear, ERHIRenderTargetStoreAction::DontCare));
 			if (bKeepAttachment) Graph.MarkPassRoot(Attachment);
 			const auto Overwrite = RDGTest::AddPass(Graph, "Overwrite", ERDGPassType::Compute,
 				RDGTest::FTexture{{Texture, WholeColor(), ERDGUse::Write, ERHIAccess::ComputeShaderReadWrite, true}});
@@ -6077,7 +5762,7 @@ namespace Durin
 		FRDGBuilder Builder;
 		const auto Target = CreateTestTexture(Builder, "Load", Texture);
 		RDGTest::AddPass(Builder, "Load", ERDGPassType::Graphics,
-			RDGTest::FLoadColor{{Target, WholeColor()}});
+			RDGTest::ColorTarget({Target, WholeColor()}, ERHIRenderTargetLoadAction::Load));
 		auto Result = FRDGBuilderTestAccessor::Compile(Builder);
 		EXPECT_FALSE(Result.has_value());
 		EXPECT_TRUE(Result.error().contains("resource producer missing"));
@@ -6630,9 +6315,9 @@ namespace Durin
 				RDGTest::FBuffer{{Buffer, 0, 64, ERDGUse::Write, ERHIAccess::ComputeShaderReadWrite, true}});
 		}
 		RDGTest::AddPass(Builder, "Output", ERDGPassType::Graphics,
-			RDGTest::FClearColor{{Texture, WholeColor()}});
+			RDGTest::ColorTarget({Texture, WholeColor()}));
 		RDGTest::AddPass(Builder, "Overlay", ERDGPassType::Graphics,
-			RDGTest::FLoadColor{{Texture, WholeColor()}});
+			RDGTest::ColorTarget({Texture, WholeColor()}, ERHIRenderTargetLoadAction::Load));
 		const auto Result = FRDGBuilderTestAccessor::Compile(Builder);
 		ASSERT_TRUE(Result) << Result.error();
 		const auto Snapshot = Builder.Capture();
@@ -6915,7 +6600,7 @@ namespace Durin
 			RDGTest::FTexture{{Target, WholeColor(), ERDGUse::Read, ERHIAccess::ComputeShaderRead}});
 		Builder.MarkPassRoot(Read, "read effect");
 		const auto Clear = RDGTest::AddPass(Builder, "Clear", ERDGPassType::Graphics,
-			RDGTest::FDiscardColor{{Target, WholeColor()}});
+			RDGTest::ColorTarget({Target, WholeColor()}, ERHIRenderTargetLoadAction::Clear, ERHIRenderTargetStoreAction::DontCare));
 		Builder.MarkPassRoot(Clear, "write effect");
 		const auto Rewrite = RDGTest::AddPass(Builder, "Rewrite", ERDGPassType::Compute,
 			RDGTest::FTexture{{Target, WholeColor(), ERDGUse::Write, ERHIAccess::ComputeShaderReadWrite, true}});
@@ -7004,7 +6689,7 @@ namespace Durin
 		Builder.BeginCapture();
 		const auto Target = CreateTestTexture(Builder, "Color", Texture);
 		RDGTest::AddPass(Builder, "Render", ERDGPassType::Graphics,
-			RDGTest::FClearColor{{Target, WholeColor()}});
+			RDGTest::ColorTarget({Target, WholeColor()}));
 		RDGTest::AddPass(Builder, "Consume", ERDGPassType::Compute,
 			RDGTest::FTexture{{Target, WholeColor(), ERDGUse::Read, ERHIAccess::ComputeShaderRead}});
 		auto Result = FRDGBuilderTestAccessor::Compile(Builder);
@@ -7033,9 +6718,9 @@ namespace Durin
 		const auto First = Builder.CreateTexture(Desc, "Renamed.First");
 		const auto Second = Builder.CreateTexture(Desc, "Renamed.Second");
 		RDGTest::AddPass(Builder, "First", ERDGPassType::Graphics,
-			RDGTest::FClearColor{{First, WholeColor()}});
+			RDGTest::ColorTarget({First, WholeColor()}));
 		RDGTest::AddPass(Builder, "Second", ERDGPassType::Graphics,
-			RDGTest::FClearColor{{Second, WholeColor()}});
+			RDGTest::ColorTarget({Second, WholeColor()}));
 		Builder.QueueTextureExtraction(First, &FirstExtraction,
 			ERHIAccess::GraphicsShaderRead);
 		Builder.QueueTextureExtraction(Second, &SecondExtraction,
@@ -7074,7 +6759,7 @@ namespace Durin
 		const auto Buffer = Builder.CreateBuffer(BufferDesc, "ExportBuffer");
 		const auto Transient = Builder.CreateBuffer(BufferDesc, "Transient");
 		const auto Graphics = RDGTest::AddPass(Builder, "Graphics", ERDGPassType::Graphics,
-			RDGTest::FClearColor{{Texture, WholeColor()}});
+			RDGTest::ColorTarget({Texture, WholeColor()}));
 		const auto Compute = RDGTest::AddPass(Builder, "Compute", ERDGPassType::Compute,
 			RDGTest::FBufferPair{
 				{Buffer, 0, 64, ERDGUse::Write, ERHIAccess::ComputeShaderReadWrite, true},
@@ -7172,7 +6857,7 @@ namespace Durin
 		RDGTest::AddPass(Builder, "Read", ERDGPassType::Graphics,
 			RDGTest::FTextureAndTarget{
 				{External, WholeColor(), ERDGUse::Read, ERHIAccess::GraphicsShaderRead},
-				{Allocated, WholeColor()}});
+				RDGTest::ColorTarget({Allocated, WholeColor()})});
 
 		FTestRDGAllocator Allocator;
 		Allocator.TextureOverrides.emplace(1, AllocatedTexture);
@@ -7209,11 +6894,11 @@ namespace Durin
 				Builder.QueueTextureExtraction(Texture, &Destination,
 					ERHIAccess::GraphicsShaderRead);
 				if (Mode == 1)
-					RDGTest::AddPass(Builder, "Partial", ERDGPassType::Graphics, RDGTest::FClearColor{{Texture, WholeColor()}});
+					RDGTest::AddPass(Builder, "Partial", ERDGPassType::Graphics, RDGTest::ColorTarget({Texture, WholeColor()}));
 				if (Mode == 2)
 					for (uint32 Mip = 0; Mip < 2; ++Mip)
 						RDGTest::AddPass(Builder, "Discard", ERDGPassType::Graphics,
-							RDGTest::FDiscardColor{{Texture, {ERHITextureAspect::Color, Mip, 1, 0, 1}}});
+							RDGTest::ColorTarget({Texture, {ERHITextureAspect::Color, Mip, 1, 0, 1}}, ERHIRenderTargetLoadAction::Clear, ERHIRenderTargetStoreAction::DontCare));
 				const auto Result = FRDGBuilderTestAccessor::Compile(Builder);
 				EXPECT_FALSE(Result.has_value());
 				EXPECT_TRUE(Result.error().contains("RDG.Export"));
@@ -7679,7 +7364,7 @@ namespace Durin
 				"LogicalTexture", 16, 16, EPixelFormat::RGBA8_UNORM)
 				.SetFlags(ETextureCreateFlags::RenderTargetable)}, "LogicalTexture");
 			RDGTest::AddPass(Builder, "TextureWrite", ERDGPassType::Graphics,
-				RDGTest::FClearColor{{Texture, WholeColor()}});
+				RDGTest::ColorTarget({Texture, WholeColor()}));
 			FRHICommandListExecutor Executor;
 			Builder.Execute(Executor.GetImmediateCommandList(), &Allocator);
 			EXPECT_TRUE(Builder.HasCompiledPlan());
@@ -7742,10 +7427,10 @@ namespace Durin
 			Colors[Index] = CreateTestTexture(Builder, Names[Index], ColorTextures[Index], ERHIAccess::GraphicsShaderRead);
 		const auto Depth = CreateTestTexture(Builder, "Scene.Depth", DepthTexture, ERHIAccess::GraphicsShaderRead);
 		uint32 CallbackCount = 0;
-		auto Inputs = Builder.AllocParameters<RDGTest::FGBuffer>();
+		auto Inputs = Builder.AllocParameters<FRenderTargetBindingSlots>();
 		for (uint32 Index = 0; Index < Colors.size(); ++Index)
-			Inputs->Colors[Index] = {Colors[Index], WholeColor()};
-		Inputs->Depth = {Depth, {ERHITextureAspect::Depth, 0, 1, 0, 1}};
+			Inputs->Output[Index] = {Colors[Index], WholeColor(), ERHIRenderTargetLoadAction::Clear};
+		Inputs->DepthStencil = {Depth, {ERHITextureAspect::Depth, 0, 1, 0, 1}, ERHIRenderTargetLoadAction::Clear};
 		const auto Pass = Builder.AddPass("Scene.GBuffer",
 			ERDGPassType::Graphics, Inputs,
 			[&](FRHICommandListImmediate&) {
@@ -7777,7 +7462,7 @@ namespace Durin
 		{
 			const auto& Use = Fields[Index];
 			EXPECT_EQ(Use.ResourceId, Index);
-			EXPECT_EQ(Use.Use, ERDGUse::ReadWrite);
+			EXPECT_EQ(Use.Use, ERDGUse::Write);
 			EXPECT_EQ(Use.Access, ERHIAccess::ColorAttachmentReadWrite);
 			EXPECT_TRUE(Use.bDiscard);
 			EXPECT_TRUE(Use.bStore);

@@ -10,9 +10,7 @@ namespace Durin
 	auto FRDGBuilder::AddRasterPass(FRDGEventName Name, const ParameterStruct* Parameters,
 		ExecuteFunction&& ExecuteCallback, const FRDGRasterPassOptions& Options) -> FRDGPassHandle
 	{
-		const auto Pass = AddPass(Name, ERDGPassType::Graphics, Parameters, std::forward<ExecuteFunction>(ExecuteCallback));
-		SetRasterPass(Pass, Options);
-		return Pass;
+		return AddPassInternal(Name, ERDGPassType::Graphics, Parameters, std::forward<ExecuteFunction>(ExecuteCallback), &Options);
 	}
 
 	template<typename ParameterStruct, typename ExecuteFunction>
@@ -22,23 +20,24 @@ namespace Durin
 	auto FRDGBuilder::AddPass(FRDGEventName Name, ERDGPassType Type,
 		const ParameterStruct* Parameters, ExecuteFunction&& ExecuteCallback) -> FRDGPassHandle
 	{
+		return AddPassInternal(Name, Type, Parameters, std::forward<ExecuteFunction>(ExecuteCallback));
+	}
+
+	template<typename ParameterStruct, typename ExecuteFunction>
+	auto FRDGBuilder::AddPassInternal(FRDGEventName Name, ERDGPassType Type,
+		const ParameterStruct* Parameters, ExecuteFunction&& Callback, const FRDGRasterPassOptions* Raster) -> FRDGPassHandle
+	{
 		// Preserve the existing recording mode for callbacks accepting both forms.
 		constexpr bool bWithParameters = RDGPrivate::CPassRecorder<ExecuteFunction, const ParameterStruct&>;
 		constexpr bool bOwnedList = bWithParameters
 			? std::invocable<ExecuteFunction&, FRHICommandList&, const ParameterStruct&>
 			: std::invocable<ExecuteFunction&, FRHICommandList&>;
 		constexpr auto Mode = bOwnedList ? FRDGPass::EMode::Owned : FRDGPass::EMode::Immediate;
-		return AddPassInternal<Mode>(Name, Type, Parameters, std::forward<ExecuteFunction>(ExecuteCallback));
-	}
-
-	template<FRDGPass::EMode Mode, typename ParameterStruct, typename ExecuteFunction>
-	auto FRDGBuilder::AddPassInternal(FRDGEventName Name, ERDGPassType Type,
-		const ParameterStruct* Parameters, ExecuteFunction&& Callback) -> FRDGPassHandle
-	{
 		using FPass = TRDGLambdaPass<ParameterStruct, std::decay_t<ExecuteFunction>, Mode>;
 		FRDGPass::FInitializer Init = PreparePass(Name, Type, Parameters, *GetRDGParameterLayout<ParameterStruct>(),
 			sizeof(FPass), alignof(FPass));
 		auto* Pass = std::construct_at(reinterpret_cast<FPass*>(Init.Storage), Init, std::forward<ExecuteFunction>(Callback));
+		if (Raster) Pass->Raster = *Raster;
 		return AddParameterizedPass(Pass);
 	}
 } // namespace Durin

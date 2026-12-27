@@ -98,6 +98,7 @@ namespace Durin
 
 	auto FGraphUniformBuffer::CreateRHI(FRHICommandListBase& Commands, const FRDGPassResources& Resources) -> void
 	{
+		const auto& Type = *Parameters.GetMetadata();
 		FRHIUniformBufferLayout UniformLayout;
 		UniformLayout.StaticSlot = Type.StaticSlot;
 		FByteView Constants;
@@ -106,7 +107,7 @@ namespace Durin
 		{
 			if (!Member.bShaderBinding) continue;
 			require(Member.ArraySize == 1);
-			const auto* Address = Parameters + Member.Offset;
+			const auto* Address = static_cast<const std::byte*>(Parameters.GetContents()) + Member.Offset;
 			if (Member.Kind == ERDGParameterMemberKind::Opaque && Member.ShaderBindingType == ERHIBindingType::Sampler)
 			{
 				require(Member.ElementSize == sizeof(FRHISampler*));
@@ -412,7 +413,7 @@ namespace Durin
 				.Texture = Execution.Backings[Attachment.ResourceIndex].Texture.GetReference(),
 				.Range = Attachment.TextureRange, .LoadAction = Attachment.LoadAction,
 				.StoreAction = Store(Attachment), .Access = Attachment.Access};
-			if (Extra.Element)
+			if (Extra.Member)
 			{
 				if (Extra.Access == ERHIAccess::ColorAttachmentReadWrite)
 				{
@@ -500,7 +501,7 @@ namespace Durin
 			}
 			for (auto* Uniform : State->Compiled->RuntimePasses[Index].Declaration.UniformBuffers)
 			{
-				if (Uniform->Native) continue;
+				if (Uniform->Native || !Uniform->Parameters.GetMetadata()->bResourceUniformBuffer) continue;
 				Uniform->CreateRHI(CommandList, FRDGPassResources(*State, Index));
 				++State->Execution.AllocationStatistics.UniformBuffersCreated;
 			}
@@ -904,11 +905,7 @@ namespace Durin
 		require(Source.Binding.GetBuffer()->Owner == Graph.Owner);
 		const auto& Pass = Graph.Compiled->RuntimePasses[PassIndex].Declaration;
 		bool bDeclared = false;
-		const auto& Parameters = Pass.GetParameters();
-		Parameters.EnumerateBuffers([&](const FRDGParameter& Parameter) {
-			FParameterAccesses Uses;
-			if (!Parameters.LowerParameter(Parameter, Uses)) return;
-			const auto& Use = Uses.Primary;
+		EnumerateResources(Pass, ERDGResourceKind::Buffer, [&](const FLoweredParameter& Use) {
 			const auto Range = Use.BufferBinding.GetRange();
 			bDeclared |= Use.ResourceIndex == Source.Binding.GetBuffer()->Index && Use.Access == ERHIAccess::TransferRead
 				&& Use.Use == ERDGUse::Read && SourceRange.Offset >= Range.Offset && SourceRange.Size <= Range.Size
@@ -959,7 +956,7 @@ namespace Durin
 	auto FRDGPassResources::GetDeclaredUniformBuffer(const void* Data) const -> FRHIUniformBuffer*
 	{
 		for (const auto* Uniform : Graph.Compiled->RuntimePasses[PassIndex].Declaration.UniformBuffers)
-			if (Uniform->Parameters == Data) return Uniform->Native.GetReference();
+			if (Uniform->Parameters.GetContents() == Data) return Uniform->Native.GetReference();
 		return nullptr;
 	}
 

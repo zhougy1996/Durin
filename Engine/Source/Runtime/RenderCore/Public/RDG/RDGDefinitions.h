@@ -62,8 +62,6 @@ namespace Durin
 		BufferAccess,
 		ColorAttachmentBinding,
 		DepthStencilAttachmentBinding,
-		ColorAttachment,
-		DepthStencilAttachment,
 		ManagedTexture,
 		Nested,
 		// Shader data without a graph resource transition.
@@ -244,6 +242,8 @@ namespace Durin
 			FRHIBufferDesc Description;
 		};
 
+		struct FLoweredParameter;
+
 		template<ERDGResourceKind Kind>
 		using TResourceDescription = std::conditional_t<Kind == ERDGResourceKind::Texture,
 			FTextureDescription, FBufferDescription>;
@@ -318,7 +318,7 @@ namespace Durin
 
 	private:
 		friend class FRDGBuilder;
-		friend class FRDGParameterStruct;
+		friend struct RDGPrivate::FLoweredParameter;
 		friend class FRDGPassResources;
 		friend class FRDGPass;
 		friend struct RDGPrivate::FGraphResource;

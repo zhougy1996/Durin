@@ -82,7 +82,7 @@ namespace Durin::RDGPrivate
 		{
 			const auto Range = Use.BufferBinding.IsResolved() ? Use.BufferBinding.GetRange() : FRDGBufferInterval{};
 			return std::format("{}: pass={} resource={} field={} use={} other-field={} other-use={} offset={} size={}",
-				Reason, Pass.Name, Resource ? Resource->Name : "", Use.Element->FieldPath, UseIndex, OtherPath,
+				Reason, Pass.Name, Resource ? Resource->Name : "", GetFieldPath(Pass, Use.Address), UseIndex, OtherPath,
 				OtherUseIndex, Range.Offset, Range.Size);
 		}
 
@@ -105,7 +105,7 @@ namespace Durin::RDGPrivate
 			auto& History = Resource.GetTrackingState(SubresourceIndex).Dependency;
 			if (Use.Use != ERDGUse::Write && !Use.bDiscard && !History.bProduced)
 				return std::unexpected(DescribeUseError("resource producer missing", Pass,
-					FLoweredParameter{.Element = Use.Element}, &Resource));
+					FLoweredParameter{.Address = Use.Address}, &Resource));
 
 			const bool bRead = Use.Use == ERDGUse::Read;
 			const uint32 Producer = History.GetValueProducer();
@@ -230,11 +230,11 @@ namespace Durin::RDGPrivate
 				&& Prior.bStore && Later.bStore && Later.LoadAction == ERHIRenderTargetLoadAction::Load;
 		};
 		return std::ranges::equal(GetRasterAttachments(Before), GetRasterAttachments(Next),
-			[&](const FParameterAccesses& Prior, const FParameterAccesses& Later) {
+			[&](const FAttachmentAccess& Prior, const FAttachmentAccess& Later) {
 				if (!Continues(Prior.Primary, Later.Primary)) return false;
-				if (!Prior.Secondary.Element && !Later.Secondary.Element) return true;
+				if (!Prior.Secondary.Member && !Later.Secondary.Member) return true;
 				// Resolve materializes at encoder end. Never move it past the pass that declares it.
-				return Prior.Secondary.Element && Later.Secondary.Element
+				return Prior.Secondary.Member && Later.Secondary.Member
 					&& Prior.Secondary.TextureRange.Aspects == ERHITextureAspect::Stencil
 					&& Continues(Prior.Secondary, Later.Secondary);
 			});
@@ -347,7 +347,7 @@ namespace Durin
 	void FRDGPass::FSubresourceState::Merge(const FLoweredParameter& Declaration)
 	{
 		// A discard UAV writes without consuming the previous value of its binding.
-		Merge(FSubresourceState{Declaration.Element, Declaration.ResourceIndex, Declaration.Access,
+		Merge(FSubresourceState{Declaration.Address, Declaration.ResourceIndex, Declaration.Access,
 			Declaration.ResultAccess, Declaration.Kind,
 			Declaration.Kind == ERDGResourceKind::Buffer && Declaration.bDiscard ? ERDGUse::Write : Declaration.Use,
 			Declaration.Kind == ERDGResourceKind::Texture && Declaration.bDiscard,
@@ -356,7 +356,7 @@ namespace Durin
 
 	void FRDGPass::FSubresourceState::Merge(const FSubresourceState& Other)
 	{
-		if (!Element)
+		if (Access == ERHIAccess::None)
 		{
 			*this = Other;
 			return;
@@ -460,12 +460,12 @@ namespace Durin
 						|| (Use.Kind == ERDGResourceKind::Texture
 							&& GetTextureLayoutForAccess(Use.Access | Earlier.Access, Layout))) return;
 				}
-				checkf(false, "{}", DescribeUseError("uses overlap", Pass, Use, &Resource, UseIndex, Order, Earlier.Element->FieldPath));
+				checkf(false, "{}", DescribeUseError("uses overlap", Pass, Use, &Resource, UseIndex, Order, GetFieldPath(Pass, Earlier.Address)));
 			}
 		};
 		struct FValidationState
 		{
-			struct FDeclaration { const FRDGParameterLayoutElement* Element; uint32 Order; bool bSecondary; };
+			struct FDeclaration { FLoweredParameter Use; uint32 Order; };
 			TInlineArray<FDeclaration, 2> Declarations;
 			ERHIAccess ReadAccess = ERHIAccess::None;
 			bool bCompatibleReads = true;
@@ -474,13 +474,36 @@ namespace Durin
 		TInlineArray<FValidationState, 8> TextureChecks, BufferChecks;
 #endif
 		const auto& Parameters = Pass.GetParameters();
-		const auto& ParameterLayout = Parameters.GetLayout();
-		const size_t TextureCount = Parameters.GetTextureParameterCount() + ParameterLayout.AttachmentElements.size();
-		Pass.TextureStates.reserve(TextureCount);
-		Pass.BufferStates.reserve(Parameters.GetBufferParameterCount());
-		Pass.TextureViews.reserve(ParameterLayout.TextureViewCount);
-		Pass.BufferViews.reserve(ParameterLayout.BufferViewCount);
-		Pass.UniformBuffers.reserve(Parameters.GetUniformBufferParameterCount());
+		const auto& Layout = Parameters.GetLayout();
+		Pass.TextureStates.reserve(Layout.Textures.size() + (Parameters.GetRenderTargets() ? MaxSimultaneousRenderTargets + 1 : 0));
+		Pass.BufferStates.reserve(Layout.Buffers.size());
+		Pass.UniformBuffers.reserve(Layout.UniformBuffers.size());
+		std::array<uint32, static_cast<size_t>(ERHIUniformBufferStaticSlot::Count)> CandidateCounts{};
+		const auto CollectUniforms = [&](auto&& Self, const FRDGParameterStruct& Block) -> void {
+			Block.Enumerate(Block.GetLayout().UniformBuffers, [&](const auto& Member, const void* Address) {
+				const auto* Data = Member.ReadUniform(Address);
+				if (!Data) return;
+				const auto It = UniformBuffers.find(Data);
+				requiref(It != UniformBuffers.end() && It->second.Parameters.GetMetadata() == Member.NestedParameters,
+					"Foreign RDG uniform buffer");
+				auto* Uniform = &It->second;
+				if (std::ranges::contains(Pass.UniformBuffers, Uniform)) return;
+				Pass.UniformBuffers.push_back(Uniform);
+				const auto Slot = Member.NestedParameters->StaticSlot;
+				if (Slot != ERHIUniformBufferStaticSlot::Count)
+				{
+					const auto Index = static_cast<size_t>(Slot);
+					Pass.StaticUniformBuffers[Index] = ++CandidateCounts[Index] == 1 ? Uniform : nullptr;
+				}
+				Self(Self, Uniform->Parameters);
+			});
+		};
+		CollectUniforms(CollectUniforms, Parameters);
+		if (Pass.Raster && Pass.Raster->bManualRenderPass)
+		{
+			require(Pass.Mode == FRDGPass::EMode::Immediate);
+			Pass.Raster->bAllowMerge = false;
+		}
 
 		bool bPendingRanges = false;
 		const auto ValidateRange = [&Pass](const FLoweredParameter& Use, const FGraphResource& Resource, uint32 Index) {
@@ -488,10 +511,10 @@ namespace Durin
 				"{}", DescribeUseError("buffer range invalid", Pass, Use, &Resource, Index));
 		};
 
-		// Register unique resources in declaration order. Exact ranges stay in the parameters.
-		EnumerateAccesses(Parameters, [&](const FRDGParameter& Parameter, const FLoweredParameter& Use, bool bSecondary) {
+		const auto Register = [&](const FLoweredParameter& Use, bool bSecondary = false) {
+			requiref(!Pass.Raster || !Use.bPassManagedTransition, "raster binding unsupported: {}", Pass.Name);
 			const uint32 UseIndex = Pass.AccessCount;
-			requiref(Use.ResourceIndex < Resources.size() && Resources[Use.ResourceIndex].Kind == Use.Kind,
+			requiref(Use.ResourceOwner == Owner && Use.ResourceIndex < Resources.size() && Resources[Use.ResourceIndex].Kind == Use.Kind,
 				"{}", DescribeUseError("resource handle invalid", Pass, Use, nullptr, UseIndex));
 			auto& Resource = Resources[Use.ResourceIndex];
 			if (!Use.bGraphAttachment && IsWriteUse(Use.Use))
@@ -515,8 +538,8 @@ namespace Durin
 			const auto Check = [&](bool bValid, const char* Reason) {
 				checkf(bValid, "{}", DescribeUseError(Reason, Pass, Use, &Resource, UseIndex));
 			};
-			const bool bInstanceAccess = Parameter.Member.Kind == ERDGParameterMemberKind::TextureAccess
-				|| Parameter.Member.Kind == ERDGParameterMemberKind::BufferAccess;
+			const bool bInstanceAccess = Use.Member->Kind == ERDGParameterMemberKind::TextureAccess
+				|| Use.Member->Kind == ERDGParameterMemberKind::BufferAccess;
 			if (bInstanceAccess)
 			{
 				Check(IsExportAccessAllowed(Use.Kind, Use.Access), "required access invalid");
@@ -539,10 +562,10 @@ namespace Durin
 			if (bInstanceAccess)
 				Check(Use.Use == ERDGUse::Read || Use.Use == ERDGUse::Write
 					|| (Use.Use == ERDGUse::ReadWrite && AccessHasWrite(Use.Access)), "use access mismatch");
-			if (Parameter.Member.bShaderBinding)
+			if (Use.Member->bShaderBinding)
 			{
-				const bool bUav = Parameter.Member.ShaderBindingType == ERHIBindingType::StorageImage
-					|| IsBufferUAVBinding(Parameter.Member.ShaderBindingType);
+				const bool bUav = Use.Member->ShaderBindingType == ERHIBindingType::StorageImage
+					|| IsBufferUAVBinding(Use.Member->ShaderBindingType);
 				const ERHIAccess ShaderRead = ERHIAccess::GraphicsShaderRead | ERHIAccess::ComputeShaderRead;
 				const ERHIAccess ShaderWrite = ERHIAccess::GraphicsShaderReadWrite | ERHIAccess::ComputeShaderReadWrite;
 				Check(bUav ? Use.Use != ERDGUse::Read && EnumHasAnyFlags(Use.Access, ShaderWrite)
@@ -554,7 +577,7 @@ namespace Durin
 					&& !EnumHasAnyFlags(Use.ResultAccess, ERHIAccess::Discard | ERHIAccess::Tracked), "managed result access invalid");
 			if (Use.Kind == ERDGResourceKind::Buffer)
 			{
-				if (Use.BufferView) Require(IsTexelBufferBinding(Parameter.Member.ShaderBindingType)
+				if (Use.BufferView) Require(IsTexelBufferBinding(Use.Member->ShaderBindingType)
 					== (Use.BufferView->Format != EPixelFormat::Unknown), "buffer view format does not match shader binding");
 				if (Use.BufferBinding.IsResolved()) ValidateRange(Use, Resource, UseIndex);
 				else bPendingRanges = true;
@@ -570,7 +593,7 @@ namespace Durin
 			}
 			if (bSecondary && Use.Access == ERHIAccess::ColorAttachmentReadWrite)
 			{
-				const auto& Source = *static_cast<const FRDGColorAttachmentBinding*>(Parameter.Data);
+				const auto& Source = Parameters.GetRenderTargets()->Output[Use.ColorSlot];
 				const auto& From = Source.Texture->Desc;
 				const auto& To = Resource.GraphTexture->Desc;
 				const auto Extent = [](const FRHITextureDesc& Desc, uint32 Mip) {
@@ -608,32 +631,37 @@ namespace Durin
 			{
 				for (const auto& Other : State.Declarations.View())
 				{
-					FParameterAccesses Prior;
-					const bool bPresent = Parameters.GetAccess(*Other.Element, Prior);
-					const auto& Earlier = Other.bSecondary ? Prior.Secondary : Prior.Primary;
-					check(bPresent && Earlier.Element);
+					const auto& Earlier = Other.Use;
 					if (Use.Kind == ERDGResourceKind::Buffer
 						&& (!Use.BufferBinding.IsResolved() || !Earlier.BufferBinding.IsResolved())) continue;
 					CheckPair(Use, Earlier, Resource, UseIndex, Other.Order);
 				}
 			}
-			State.Declarations.Push({Use.Element, UseIndex, bSecondary});
+			State.Declarations.Push({Use, UseIndex});
 			State.bCompatibleReads = bCompatibleReads;
 			State.ReadAccess |= Use.Access;
 #endif
-		});
+		};
+		EnumerateResources(Pass, ERDGResourceKind::Texture, Register);
+		uint32 AttachmentCount = 0;
+		for (const auto& [Primary, Secondary] : GetRasterAttachments(Pass))
+		{
+			requiref(!Pass.Raster || Primary.ColorSlot == UINT32_MAX || Primary.ColorSlot == AttachmentCount,
+				"Raster pass '{}' requires contiguous color slots starting at zero.", Pass.Name);
+			++AttachmentCount;
+			Register(Primary);
+			if (Secondary.Member) Register(Secondary, true);
+		}
+		requiref(!Pass.Raster || AttachmentCount, "raster binding unsupported: {}", Pass.Name);
+		EnumerateResources(Pass, ERDGResourceKind::Buffer, Register);
 
-		// Revisit only affected declarations. No access state is rebuilt, including for culled passes.
 		if (bPendingRanges)
-			BufferFinalizers.emplace_back([=, this, &Parameters] {
+			BufferFinalizers.emplace_back([=, this, &Pass] {
 #if DO_CHECK
 				TInlineArray<FLoweredParameter, 8> Earlier;
 #endif
 				uint32 Index = 0;
-				Parameters.EnumerateBuffers([&](const FRDGParameter& Parameter) {
-					FParameterAccesses Uses;
-					if (!Parameters.LowerParameter(Parameter, Uses)) return;
-					const auto& Use = Uses.Primary;
+				EnumerateResources(Pass, ERDGResourceKind::Buffer, [&](const FLoweredParameter& Use) {
 					const auto& Resource = Resources[Use.ResourceIndex];
 					ValidateRange(Use, Resource, Index);
 #if DO_CHECK
@@ -649,16 +677,6 @@ namespace Durin
 					++Index;
 				});
 			});
-
-		std::array<uint32, static_cast<size_t>(ERHIUniformBufferStaticSlot::Count)> CandidateCounts{};
-		Parameters.EnumerateUniformBuffers([&](const void* Data) {
-			auto* Uniform = &UniformBuffers.at(Data);
-			if (std::ranges::contains(Pass.UniformBuffers, Uniform)) return;
-			Pass.UniformBuffers.push_back(Uniform);
-			if (Uniform->Type.StaticSlot == ERHIUniformBufferStaticSlot::Count) return;
-			const auto Slot = static_cast<size_t>(Uniform->Type.StaticSlot);
-			Pass.StaticUniformBuffers[Slot] = ++CandidateCounts[Slot] == 1 ? Uniform : nullptr;
-		});
 	}
 
 	namespace
@@ -946,9 +964,9 @@ namespace Durin
 						if (bUsedInGroup)
 							return false;
 					}
-					else if (!std::ranges::any_of(GetRasterAttachments(Before), [&](const FParameterAccesses& Slot) {
+					else if (!std::ranges::any_of(GetRasterAttachments(Before), [&](const FAttachmentAccess& Slot) {
 						const auto Matches = [&](const FLoweredParameter& Use) {
-							return Use.Element && Use.ResourceIndex == Barrier.ResourceId && Use.TextureRange == Barrier.TextureRange
+							return Use.Member && Use.ResourceIndex == Barrier.ResourceId && Use.TextureRange == Barrier.TextureRange
 								&& Barrier.Before == Use.Access && Barrier.After == Use.Access
 								&& !Barrier.bDiscardTextureContents;
 						};

@@ -326,9 +326,8 @@ END_RDG_PARAMETERS();
 DEFINE_RDG_PARAMETERS(FSceneReadParameters)
 ```
 
-Static wrappers store graph resource references and exact runtime ranges; their metadata
-stores invariant use, access, discard, attachment actions, managed-transition,
-and result-access intent.
+Static wrapper metadata supplies invariant use, access, discard and managed
+transition intent. Attachment actions belong to the bound slots.
 
 `FRDGTextureAccess` and `FRDGBufferAccess` instead carry `Use`, `Access`, and
 `bDiscard` in each instance alongside the resource reference and exact range. Their typed
@@ -347,12 +346,11 @@ decorated as a reflected shader binding, and preserves its exact record range
 for command validation and capture. Dependencies, barriers, extraction and
 queue handoffs use the whole buffer. It uses one inline tracking state.
 
-The first typed use in each module compiles that constexpr-friendly metadata
-into one function-local immutable `FRDGParameterLayout`. The layout owns
-root-relative leaf and element offsets, deterministic field paths, compact
-category indices and a name-sorted shader-binding index. Pass submission resolves the layout before publication. Malformed metadata
-is fatal during layout construction. Each pass stores a view of the submitted
-data, typed layout and graph. Recording scopes borrow that view.
+The first typed use in each module builds an immutable `FRDGParameterLayout`.
+Textures, buffers and uniform references use separate lists of member offsets.
+Each array has one entry. Inline structures contribute offsets relative to the
+owning block. Uniform references keep their own layouts. A single offset locates
+the render target slots. Layout construction rejects malformed metadata.
 
 Declare every resource, attachment, nested resource structure and shader binding
 in metadata. Typed field declarations bind the C++ field and its description
@@ -373,17 +371,15 @@ must never depend on such a field.
 
 Further passes may reuse the same object. Shader helpers that clear unused fields require a fresh
 mutable block. `FRDGPass::GetParameters()` returns a borrowed `FRDGParameterStruct`
-for an authored pass. Its layout, data address and graph identity remain bound
-together during declaration and recording. `Enumerate` walks the flattened
-layout in declaration order. The texture, buffer and render target
-enumerators use precomputed indices and preserve order within each category.
-Counts describe layout slots. Value traversal skips absent uniform references
-and visits unbound wrappers whose storage exists. `EnumerateUniformBuffers`
-visits bound resource uniform paths. Explicit capture enumerates the layout
-and resolves each element against the same immutable block during compilation.
+for an authored pass. The view holds the data address and its immutable layout.
+The graph registers each uniform block with its own view. During setup, the
+pass validates uniform references against the graph registry and visits each
+distinct bound block once. Recording uses graph storage without borrowing the
+builder object.
 
-`SetupPassResources` lowers each present field to one or two accesses in
-declaration order. Each access updates the matching entry in `FRDGPass::TextureStates` or `FRDGPass::BufferStates`.
+`SetupPassResources` enumerates texture and buffer declarations by category
+and registers attachments directly from the slots. Each access updates
+`FRDGPass::TextureStates` or `FRDGPass::BufferStates`.
 The pass also holds its texture views, buffer views and resource uniform buffers.
 Each texture and buffer state counts references and tracks direct access
 separately from access through declared views. A resource's `PassStateIndex`
@@ -404,8 +400,8 @@ must stop using pointers at builder destruction. Parallel recording may defer
 teardown to the graph delete task. The arena destroys nontrivial objects in reverse
 construction order before releasing storage. Culling and early execution
 returns preserve parameter storage.
-Raster passes keep fixed-capacity indices into the declared uses, with color
-slots in binding order followed by the optional depth/stencil slot.
+Raster options are available at initial setup. Color slots are contiguous
+from zero and precede the optional depth/stencil slot.
 
 A typed pass records commands using its const submitted parameters. A texture or buffer
 reference exposes its physical backing through `GetRHI()` while the executing pass
@@ -422,9 +418,9 @@ uniform-buffer bindings. Shader submission validates the frozen parameter alloca
 Readback checks
 that the requested byte interval lies within a declared transfer read.
 
-Each lowered use owns a deterministic parameter path such as
-`FGBufferPassParameters.Colors[0]`. The capture preserves this path so an author can correlate the declaration
-with its normalized use.
+Capture and validation errors walk metadata on demand to create paths such
+as `FGBufferPassParameters.RenderTargets.Output[0]`. It includes absent array
+elements and fields behind unbound uniforms.
 
 ### Runtime Attachment Boundaries
 
@@ -452,18 +448,10 @@ additional access. Both accesses belong to one reflected attachment slot.
 Native attachments require one mip and one array layer. Neither binding carries
 a managed result state or supports shader decoration.
 
-For a manually recorded native render pass, `GetAttachmentView()` checks the texture,
-range, access and load/store actions against the submitted render target parameters.
-A copy of a declared binding yields the same attachment. Empty bindings yield an
-empty view. Transitions, graph-owned raster boundaries and diagnostics resolve
-the same parameter block. `MakeRDGNativeAttachmentBinding` owns
-the source and optional resolve texture with their ranges until `BeginRenderPass`
-records them. Use `GetColorLayout()` for the complete color slot.
-Binding it verifies the complete declared layout against the supplied native
-pass, including load/store, format, samples, and access. Unsupported view ranges
-and mismatched layouts fail explicitly. The render-target layout describes
-formats, sample counts, actions, resolves and depth/stencil access. Direct and
-graph recording share the same layout factories. Render passes preserve
+For a manually recorded raster boundary, set `bManualRenderPass` and call
+`FRDGBuilder::GetRenderPassInfo(Commands)` inside the callback. The graph resolves
+native attachments from the submitted slots, including their formats, sample
+counts, actions, resolve targets and depth/stencil access. Render passes preserve
 attachment access. RDG emits transitions for subsequent sampling, copies
 and presentation. Framebuffer extent follows the selected view mip. Metal
 selects the declared mip level and array slice.
@@ -607,7 +595,7 @@ selected shader instances for every stage and permutation the pass may submit
 in one call. The helper clears annotated fields absent from every supplied
 binding table, including every element of an unused array. Fixed-function uses
 and other unannotated graph fields stay declared. An empty shader set, an
-unavailable shader, or a failed layout join leaves the parameters intact.
+unavailable shader or incompatible pass layout leaves the parameters intact.
 
 Inside the pass callback, call `SetShaderParameters(Commands, Shader, Parameters)` with the registered parameter object. Binding checks the executing command list and parameter identity on the recording thread, resolves only those exact members,
 binds prepared logical texture views for their declared subresources, carries exact
@@ -618,8 +606,7 @@ the matching shader-readable access; storage images and writable storage
 buffers require graph write authority and the matching read/write access.
 Instance access wrappers support the same decoration and exact-view submission;
 the annotation cannot widen the submitted access. Static decoration errors are
-metadata errors; instance access errors are normalized declaration errors with
-the pass and field path.
+metadata errors. Instance access diagnostics identify the pass and field path.
 
 Fixed arrays bind in element order and must match reflection extent. The
 selected shader may omit a graph binding from reflection. Each reflected graph

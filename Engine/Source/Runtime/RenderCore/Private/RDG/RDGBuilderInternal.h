@@ -9,14 +9,6 @@
 // The builder transfers the entire graph state to the delete task after asynchronous recording.
 namespace Durin
 {
-	struct FGraphUniformBuffer final
-	{
-		const std::byte* Parameters;
-		const FRDGParametersMetadata& Type;
-		TRefCountPtr<FRHIUniformBuffer> Native;
-		auto CreateRHI(FRHICommandListBase& Commands, const FRDGPassResources& Resources) -> void;
-	};
-
 	// Recording completion protects graph storage. RHI consumes lists in insertion order.
 	struct FRDGPassRecording
 	{

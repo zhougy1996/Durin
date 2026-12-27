@@ -157,6 +157,10 @@ namespace Durin
 	template<typename ShaderType>
 	auto CreateDefaultShaderInstance(FShaderCompiledShaderInitializerType&& Initializer) -> std::unique_ptr<FShader>
 	{
+		if constexpr (requires { typename ShaderType::FPassParameters; })
+			Initializer.Bindings.BindGraphParameters(*GetRDGParameterLayout<typename ShaderType::FPassParameters>());
+		else if constexpr (requires { typename ShaderType::FParameters; requires CRDGParameters<typename ShaderType::FParameters>; })
+			Initializer.Bindings.BindGraphParameters(*GetRDGParameterLayout<typename ShaderType::FParameters>());
 		auto Shader = std::make_unique<ShaderType>(std::move(Initializer));
 		if (!Shader->HasCompleteBindings()) return {};
 		return Shader;

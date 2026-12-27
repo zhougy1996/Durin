@@ -67,22 +67,6 @@ namespace Durin
 		bool bDiscard = false;
 	};
 
-	// Carries a graph-local color attachment and its exact runtime range.
-	struct FRDGColorAttachmentParameter final
-	{
-		FRDGTextureRef Texture = nullptr;
-		FRHITextureSubresourceRange Range{};
-	};
-
-	// Carries a graph-local depth/stencil attachment and its runtime range.
-	struct FRDGDepthStencilAttachmentParameter final
-	{
-		FRDGTextureRef Texture = nullptr;
-		FRHITextureSubresourceRange Range{};
-	};
-
-	struct FRDGAttachmentView;
-
 	// Ordinary raster boundaries: the graph owns transitions into and out of
 	// attachment access. These declarations have no managed result state.
 	struct FRDGColorAttachmentBinding final
@@ -94,7 +78,6 @@ namespace Durin
 		// A resolve is an independent stored write even when the multisample source is discarded.
 		FRDGTextureParameter Resolve{};
 		auto operator==(const FRDGColorAttachmentBinding&) const -> bool = default;
-		RENDERCORE_API auto GetAttachmentView() const -> FRDGAttachmentView;
 	};
 
 	struct FRDGDepthStencilAttachmentBinding final
@@ -107,7 +90,6 @@ namespace Durin
 		ERHIRenderTargetLoadAction StencilLoadAction = ERHIRenderTargetLoadAction::DontCare;
 		ERHIRenderTargetStoreAction StencilStoreAction = ERHIRenderTargetStoreAction::DontCare;
 		auto operator==(const FRDGDepthStencilAttachmentBinding&) const -> bool = default;
-		RENDERCORE_API auto GetAttachmentView() const -> FRDGAttachmentView;
 	};
 
 	struct FRDGAttachmentPolicy final
@@ -162,10 +144,6 @@ namespace Durin
 		ERDGUse Use = ERDGUse::Read;
 		ERHIAccess Access = ERHIAccess::None;
 		bool bDiscard = false;
-		ERHIRenderTargetLoadAction LoadAction =
-			ERHIRenderTargetLoadAction::Load;
-		ERHIRenderTargetStoreAction StoreAction =
-			ERHIRenderTargetStoreAction::Store;
 		bool bPassManagedTransition = false;
 		ERHIAccess ResultAccess = ERHIAccess::None;
 		const FRDGParametersMetadata* NestedParameters = nullptr;
@@ -188,151 +166,66 @@ namespace Durin
 		ERHIUniformBufferStaticSlot StaticSlot = ERHIUniformBufferStaticSlot::Count;
 	};
 
-	// Describes one non-nested member occurrence in a validated parameter type.
-	struct FRDGParameterLayoutLeaf final
-	{
-		const FRDGParameterMemberMetadata* Metadata = nullptr;
-		uint32 Offset = 0;
-		uint32 FirstElementIndex = 0;
-		std::string Path;
-		struct FUniformStep
-		{
-			uint32 Offset;
-			const FRDGParameterMemberMetadata* Member;
-			bool operator==(const FUniformStep&) const = default;
-		};
-		using FUniformPath = std::vector<FUniformStep>;
-		FUniformPath UniformPath;
-		auto GetBase(const void* Root, const FRDGBuilder* Graph = nullptr) const -> const std::byte*
-		{
-			return UniformPath.empty() ? static_cast<const std::byte*>(Root) : ResolveUniformPath(UniformPath, Root, Graph);
-		}
+	struct FRenderTargetBindingSlots;
 
-		RENDERCORE_API static auto ResolveUniformPath(const FUniformPath& Path, const void* Root, const FRDGBuilder* Graph) -> const std::byte*;
+	// An inline array shares a declaration. Offset is relative to its own parameter block.
+	struct FRDGParameterField
+	{
+		const FRDGParameterMemberMetadata* Member;
+		uint32 Offset;
 	};
 
-	// Describes one wrapper instance in deterministic metadata order.
-	struct FRDGParameterLayoutElement final
-	{
-		uint32 Offset = 0;
-		uint32 LeafIndex = 0;
-		uint32 ArrayElementIndex = 0;
-		std::string FieldPath;
-	};
-
-	// Maps one reflected shader name to its validated graph leaf group.
-	struct FRDGParameterShaderBinding final
-	{
-		std::string Name;
-		uint32 LeafIndex = 0;
-	};
-
-	// Owns the immutable flattened interpretation shared by one typed parameter
-	// declaration. Runtime values and graph-local handles remain outside it.
 	struct FRDGParameterLayout final
 	{
-		FRDGParameterLayout() = default;
-		FRDGParameterLayout(const FRDGParameterLayout&) = delete;
-		auto operator=(const FRDGParameterLayout&) -> FRDGParameterLayout& = delete;
-		// Only the layout owns this identity; joins observe it weakly.
-		const std::shared_ptr<const uint8> Identity = std::make_shared<const uint8>(0);
 		const FRDGParametersMetadata* Metadata = nullptr;
-		std::vector<FRDGParameterLayoutLeaf> Leaves;
-		std::vector<FRDGParameterLayoutElement> Elements;
-		std::vector<uint32> TextureElements;
-		std::vector<uint32> BufferElements;
-		std::vector<uint32> AttachmentElements;
-		std::vector<FRDGParameterShaderBinding> ShaderBindings;
-		// Declared uniform buffer paths, including those with no resource leaves.
-		std::vector<FRDGParameterLayoutLeaf::FUniformPath> ResourceUniformPaths;
-		uint32 TextureViewCount = 0;
-		uint32 BufferViewCount = 0;
+		std::vector<FRDGParameterField> Textures;
+		std::vector<FRDGParameterField> Buffers;
+		std::vector<FRDGParameterField> UniformBuffers;
+		uint32 RenderTargetsOffset = INDEX_NONE_U32;
+
+		template<typename F>
+		void EnumerateShaderBindings(F&& Visit) const
+		{
+			for (const auto* Fields : {&Textures, &Buffers, &UniformBuffers})
+				for (const auto& Field : *Fields)
+					if (Field.Member->bShaderBinding) Visit(Field);
+		}
+
+	private:
+		template<CRDGParameters T>
+		friend auto GetRDGParameterLayout() -> const FRDGParameterLayout*;
+		RENDERCORE_API FRDGParameterLayout(const FRDGParametersMetadata* InMetadata,
+			uint32 ExpectedSize, uint32 ExpectedAlignment);
 	};
 
-	// One resolved wrapper. An unbound wrapper still has an address, unlike an absent uniform.
-	struct FRDGParameter final
-	{
-		const FRDGParameterLayoutElement& Element;
-		const FRDGParameterMemberMetadata& Member;
-		const void* Data;
-	};
-
-	namespace RDGPrivate { struct FParameterAccesses; }
-
-	// Non-owning view of an immutable layout and one graph's parameter values.
+	// The pass and every registered uniform own a view into graph storage.
 	class FRDGParameterStruct final
 	{
 	public:
-		RENDERCORE_API FRDGParameterStruct(const void* InContents, const FRDGParameterLayout& InLayout, const FRDGBuilder& InGraph);
+		FRDGParameterStruct(const void* Data, const FRDGParameterLayout& InLayout)
+			: Contents(static_cast<const std::byte*>(Data)), Layout(InLayout) {}
 
 		auto GetContents() const -> const void* { return Contents; }
 		auto GetLayout() const -> const FRDGParameterLayout& { return Layout; }
 		auto GetMetadata() const -> const FRDGParametersMetadata* { return Layout.Metadata; }
-		auto GetTextureParameterCount() const -> uint32 { return static_cast<uint32>(Layout.TextureElements.size()); }
-		auto GetBufferParameterCount() const -> uint32 { return static_cast<uint32>(Layout.BufferElements.size()); }
-		auto GetUniformBufferParameterCount() const -> uint32 { return static_cast<uint32>(Layout.ResourceUniformPaths.size()); }
-		auto HasRenderTargets() const -> bool { return !Layout.AttachmentElements.empty(); }
-
-		// Resolve against the submitted parameter block, including nested uniform paths.
-		auto LowerParameter(const FRDGParameter& Input, RDGPrivate::FParameterAccesses& Uses) const -> bool;
-		auto GetAccess(const FRDGParameterLayoutElement& Element, RDGPrivate::FParameterAccesses& Uses) const -> bool;
-
-		template<typename F>
-		void EnumerateLayout(F&& Visit) const
+		auto GetRenderTargets() const -> const FRenderTargetBindingSlots*
 		{
-			for (const auto& Element : Layout.Elements)
-				Visit(Element, Layout.Leaves[Element.LeafIndex]);
+			return Layout.RenderTargetsOffset == INDEX_NONE_U32 ? nullptr
+				: reinterpret_cast<const FRenderTargetBindingSlots*>(Contents + Layout.RenderTargetsOffset);
 		}
 
 		template<typename F>
-		void Enumerate(F&& Visit) const
+		void Enumerate(std::span<const FRDGParameterField> Fields, F&& Visit) const
 		{
-			EnumerateLayout([&](const auto& Element, const auto& Leaf) { VisitElement(Element, Leaf, Visit); });
-		}
-
-		template<typename F>
-		void EnumerateTextures(F&& Visit) const { EnumerateCategory(Layout.TextureElements, Visit); }
-		template<typename F>
-		void EnumerateBuffers(F&& Visit) const { EnumerateCategory(Layout.BufferElements, Visit); }
-		template<typename F>
-		void EnumerateRenderTargets(F&& Visit) const { EnumerateCategory(Layout.AttachmentElements, Visit); }
-
-		template<typename F>
-		void EnumerateUniformBuffers(F&& Visit) const
-		{
-			for (const auto& Path : Layout.ResourceUniformPaths)
-				if (const auto* Data = FRDGParameterLayoutLeaf::ResolveUniformPath(Path, Contents, &Graph))
-					Visit(Data);
+			for (const auto& [Member, Offset] : Fields)
+				for (uint32 Index = 0; Index < Member->ArraySize; ++Index)
+					Visit(*Member, Contents + Offset + Index * Member->ElementSize);
 		}
 
 	private:
-		template<typename F>
-		void VisitElement(const FRDGParameterLayoutElement& Element, const FRDGParameterLayoutLeaf& Leaf, F& Visit) const
-		{
-			if (const auto* Base = Leaf.GetBase(Contents, &Graph))
-				Visit(FRDGParameter{Element, *Leaf.Metadata, Base + Element.Offset});
-		}
-
-		template<typename F>
-		void EnumerateCategory(std::span<const uint32> Indices, F& Visit) const
-		{
-			for (uint32 Index : Indices)
-			{
-				const auto& Element = Layout.Elements[Index];
-				VisitElement(Element, Layout.Leaves[Element.LeafIndex], Visit);
-			}
-		}
-
-		const void* Contents;
+		const std::byte* Contents;
 		const FRDGParameterLayout& Layout;
-		const FRDGBuilder& Graph;
-		uint64 Owner;
 	};
-
-	RENDERCORE_API auto BuildRDGParameterLayout(
-		const FRDGParametersMetadata* Metadata,
-		uint32 ExpectedSize, uint32 ExpectedAlignment)
-		-> std::unique_ptr<const FRDGParameterLayout>;
 
 	template<typename ParameterStruct, size_t N>
 	constexpr auto MakeInlineRDGParametersMetadata(
@@ -354,9 +247,9 @@ namespace Durin
 	template<CRDGParameters ParameterStruct>
 	auto GetRDGParameterLayout() -> const FRDGParameterLayout*
 	{
-		static const auto Layout = BuildRDGParameterLayout(ParameterStruct::GetRDGParametersMetadata(),
+		static const FRDGParameterLayout Layout(ParameterStruct::GetRDGParametersMetadata(),
 			static_cast<uint32>(sizeof(ParameterStruct)), static_cast<uint32>(alignof(ParameterStruct)));
-		return Layout.get();
+		return &Layout;
 	}
 
 	template<typename MemberType>
@@ -401,10 +294,6 @@ namespace Durin
 		ERDGResourceKind ResourceKind,
 		ERDGParameterRangeKind RangeKind, ERDGUse Use,
 		ERHIAccess Access, bool bDiscard = false,
-		ERHIRenderTargetLoadAction LoadAction =
-			ERHIRenderTargetLoadAction::Load,
-		ERHIRenderTargetStoreAction StoreAction =
-			ERHIRenderTargetStoreAction::Store,
 		bool bPassManagedTransition = false,
 		ERHIAccess ResultAccess = ERHIAccess::None)
 		-> FRDGParameterMemberMetadata
@@ -421,9 +310,6 @@ namespace Durin
 			|| std::same_as<ExpectedType, FRDGBufferAccess>
 			|| std::same_as<ExpectedType, FRDGColorAttachmentBinding>
 			|| std::same_as<ExpectedType, FRDGDepthStencilAttachmentBinding>
-			|| std::same_as<ExpectedType, FRDGColorAttachmentParameter>
-			|| std::same_as<ExpectedType,
-				FRDGDepthStencilAttachmentParameter>
 			|| std::same_as<ExpectedType, FRDGManagedTextureParameter>;
 		static_assert(bExpectedWrapper,
 			"Render graph resource metadata requires a typed graph wrapper");
@@ -443,8 +329,6 @@ namespace Durin
 			.Use = Use,
 			.Access = Access,
 			.bDiscard = bDiscard,
-			.LoadAction = LoadAction,
-			.StoreAction = StoreAction,
 			.bPassManagedTransition = bPassManagedTransition,
 			.ResultAccess = ResultAccess,
 		};
@@ -526,24 +410,7 @@ namespace Durin
 		return MakeRDGResourceParameterMemberMetadata<ParameterStruct, MemberType,
 			FRDGManagedTextureParameter>(Name, Offset, ERDGParameterMemberKind::ManagedTexture,
 			ERDGResourceKind::Texture, ERDGParameterRangeKind::TextureSubresource,
-			ERDGUse::ReadWrite, EntryAccess, bDiscard, ERHIRenderTargetLoadAction::Load,
-			ERHIRenderTargetStoreAction::Store, true, ResultAccess);
-	}
-
-	// Attachment actions govern content preservation. RDG owns the access transitions.
-	template<typename ParameterStruct, typename MemberType>
-	constexpr auto MakeRDGAttachmentMetadata(const char* Name, uint32 Offset,
-		ERHIRenderTargetLoadAction LoadAction, ERHIRenderTargetStoreAction StoreAction) -> FRDGParameterMemberMetadata
-	{
-		using FWrapper = typename TRDGParameterMemberTraits<MemberType>::ValueType;
-		constexpr bool bDepth = std::same_as<FWrapper, FRDGDepthStencilAttachmentParameter>;
-		static_assert(bDepth || std::same_as<FWrapper, FRDGColorAttachmentParameter>);
-		return MakeRDGResourceParameterMemberMetadata<ParameterStruct, MemberType, FWrapper>(
-			Name, Offset, bDepth ? ERDGParameterMemberKind::DepthStencilAttachment : ERDGParameterMemberKind::ColorAttachment,
-			ERDGResourceKind::Texture, ERDGParameterRangeKind::TextureSubresource,
-			ERDGUse::ReadWrite, bDepth ? ERHIAccess::DepthStencilReadWrite
-				: ERHIAccess::ColorAttachmentReadWrite,
-			LoadAction != ERHIRenderTargetLoadAction::Load, LoadAction, StoreAction);
+			ERDGUse::ReadWrite, EntryAccess, bDiscard, true, ResultAccess);
 	}
 
 	// Shader annotations decorate an existing semantic declaration without changing its use.
@@ -639,41 +506,6 @@ namespace Durin
 			.Kind = ERDGParameterMemberKind::Opaque,
 		};
 	}
-
-	// Carries the physical texture and immutable declaration details for one
-	// color or depth/stencil attachment parameter.
-	struct FRDGAttachmentView final
-	{
-		FRHITexture* Texture = nullptr;
-		FRHITextureSubresourceRange Range{};
-		ERHIRenderTargetLoadAction LoadAction =
-			ERHIRenderTargetLoadAction::Load;
-		ERHIRenderTargetStoreAction StoreAction =
-			ERHIRenderTargetStoreAction::Store;
-		ERHIAccess Access = ERHIAccess::None;
-		FRHITexture* ResolveTexture = nullptr;
-		FRHITextureSubresourceRange ResolveRange{};
-		ERHIRenderTargetLoadAction StencilLoadAction = ERHIRenderTargetLoadAction::DontCare;
-		ERHIRenderTargetStoreAction StencilStoreAction = ERHIRenderTargetStoreAction::DontCare;
-
-		explicit operator bool() const { return Texture != nullptr; }
-	};
-
-	// Retain both parents until BeginRenderPass records the selected ranges.
-	struct FRDGNativeAttachmentBinding final
-	{
-		FTextureRHIRef Texture;
-		FRHITextureSubresourceRange Range;
-		FRHIAttachmentLayout Layout;
-		ERHIAccess Access;
-		FTextureRHIRef ResolveTexture;
-		FRHITextureSubresourceRange ResolveRange{};
-		RENDERCORE_API auto GetColorLayout() const -> FRHIColorAttachmentLayout;
-		RENDERCORE_API auto BindColor(FRHIRenderPassInfo& Pass, uint32 Index) const -> void;
-		RENDERCORE_API auto BindDepthStencil(FRHIRenderPassInfo& Pass) const -> void;
-	};
-	RENDERCORE_API auto MakeRDGNativeAttachmentBinding(const FRDGAttachmentView& Attachment)
-		-> FRDGNativeAttachmentBinding;
 
 	class FRHICommandListBase;
 	class FRHISubCommandList;

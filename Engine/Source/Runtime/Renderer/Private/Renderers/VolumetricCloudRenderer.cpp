@@ -37,6 +37,7 @@ namespace Durin
 		class FCloudFragmentShader final : public FGlobalShader
 		{
 		public:
+			using FPassParameters = FVolumetricCloudSpatialPassParameters;
 			BEGIN_SHADER_PARAMETERS(FCloudFragmentShader)
 				SHADER_PARAMETER_GRAPH_TEXTURE(BaseDensity);
 				SHADER_PARAMETER_GRAPH_TEXTURE(DetailDensity);
@@ -51,6 +52,7 @@ namespace Durin
 		class FCloudComputeShader final : public FGlobalShader
 		{
 		public:
+			using FPassParameters = FVolumetricCloudSpatialPassParameters;
 			BEGIN_SHADER_PARAMETERS(FCloudComputeShader)
 				SHADER_PARAMETER_GRAPH_TEXTURE(BaseDensity);
 				SHADER_PARAMETER_GRAPH_TEXTURE(DetailDensity);
@@ -78,6 +80,7 @@ namespace Durin
 		class FCloudTemporalFragmentShader final : public FGlobalShader
 		{
 		public:
+			using FPassParameters = FCloudTemporalPassParameters;
 			BEGIN_SHADER_PARAMETERS(FCloudTemporalFragmentShader)
 				SHADER_PARAMETER_GRAPH_TEXTURE(CurrentCloud);
 				SHADER_PARAMETER_GRAPH_TEXTURE(PreviousCloud);
@@ -90,6 +93,7 @@ namespace Durin
 		class FCloudCompositeFragmentShader final : public FGlobalShader
 		{
 		public:
+			using FPassParameters = FVolumetricCloudCompositePassParameters;
 			BEGIN_SHADER_PARAMETERS(FCloudCompositeFragmentShader)
 				SHADER_PARAMETER_GRAPH_TEXTURE(SceneColorTexture);
 				SHADER_PARAMETER_GRAPH_TEXTURE(CloudTexture);

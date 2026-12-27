@@ -88,7 +88,7 @@ namespace Durin
 		// shares a single state until distinct ranges require separate subresource states.
 		struct FSubresourceState
 		{
-			const FRDGParameterLayoutElement* Element = nullptr;
+			const void* Address = nullptr;
 			uint32 ResourceIndex = 0;
 			ERHIAccess Access = ERHIAccess::None;
 			ERHIAccess ResultAccess = ERHIAccess::None;
@@ -164,9 +164,6 @@ namespace Durin
 		bool bAsyncComputeEligible = false;
 		std::optional<FRDGRasterPassOptions> Raster;
 		bool bRenderPassOnlyWrites = true;
-		// Indices into the immutable parameter layout, in native color-slot order followed by the optional depth slot.
-		std::array<uint32, MaxSimultaneousRenderTargets + 1> RasterAttachmentIndices{};
-		uint32 RasterAttachmentCount = 0;
 		uint32 AccessCount = 0;
 
 		RDGPrivate::TRDGArray<FTextureState> TextureStates;

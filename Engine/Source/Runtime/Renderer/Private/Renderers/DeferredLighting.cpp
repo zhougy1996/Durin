@@ -45,6 +45,7 @@ namespace Durin
 		class FLightVolumePS final : public FGlobalShader
 		{
 		public:
+			using FPassParameters = FDeferredLightVolumePassParameters;
 			BEGIN_SHADER_PARAMETERS(FLightVolumePS)
 				SHADER_PARAMETER_STRUCT_INCLUDE(FDeferredGBufferShaderParameters, GBuffer);
 				SHADER_PARAMETER_UNIFORM_BUFFER(Volume);

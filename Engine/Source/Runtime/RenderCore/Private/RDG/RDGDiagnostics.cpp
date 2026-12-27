@@ -11,45 +11,89 @@ namespace Durin
 		Diagnostics = std::make_unique<FDiagnostics>();
 	}
 
+	// Capture and validation errors need declaration order and paths, including absent array slots.
+	template<typename F>
+	static void EnumerateDiagnosticFields(const FRDGParameterStruct& Parameters, F&& Visit)
+	{
+		const auto Traverse = [&](auto&& Self, const FRDGParametersMetadata& Type, const std::byte* Base,
+			const std::string& Prefix) -> void {
+			for (const auto& Member : Type.Members)
+			{
+				if (Member.Kind == ERDGParameterMemberKind::Opaque) continue;
+				for (uint32 Slot = 0; Slot < Member.ArraySize; ++Slot)
+				{
+					auto Path = Prefix + "." + Member.Name;
+					if (Member.ArraySize > 1) Path += std::format("[{}]", Slot);
+					const auto* Data = Base ? Base + Member.Offset + Slot * Member.ElementSize : nullptr;
+					if (Member.Kind == ERDGParameterMemberKind::Nested)
+					{
+						if (Data && Member.ReadUniform) Data = static_cast<const std::byte*>(Member.ReadUniform(Data));
+						Self(Self, *Member.NestedParameters, Data, Path);
+						continue;
+					}
+					Visit(Member, Slot, Data, Path);
+				}
+			}
+		};
+		Traverse(Traverse, *Parameters.GetMetadata(), static_cast<const std::byte*>(Parameters.GetContents()),
+			Parameters.GetMetadata()->StructName);
+	}
+
+	auto RDGPrivate::GetFieldPath(const FRDGPass& Pass, const void* Address) -> std::string
+	{
+		if (Pass.IsSentinel()) return "Export";
+		std::string Result;
+		EnumerateDiagnosticFields(Pass.GetParameters(), [&](const auto&, uint32, const void* Data, const std::string& Path) {
+			if (Data == Address && Result.empty()) Result = Path;
+		});
+		return Result;
+	}
+
 	void FRDGBuilder::CollectDiagnostics()
 	{
 		auto* Result = Diagnostics.get();
 		for (uint32 Index = 0; Index < State->Passes.size(); ++Index)
 		{
-			const auto& Parameters = State->Passes[Index]->GetParameters();
-			Parameters.EnumerateLayout([&](const auto& Element, const auto& Leaf) {
-				const auto& Member = *Leaf.Metadata;
-				FParameterAccesses Uses;
-				const bool bPresent = Parameters.GetAccess(Element, Uses);
-				if (!bPresent) Uses.Primary = MakeParameterUse(Member, Element);
-				const auto Capture = [&](const FLoweredParameter& Use, std::string Path) {
-					const auto Range = bPresent && Use.Kind == ERDGResourceKind::Buffer
-						? Use.BufferBinding.GetRange() : FRDGBufferInterval{};
-					Result->Parameters.push_back({
-						.PassDeclarationIndex = Index,
-						.FieldPath = std::move(Path),
-						.Kind = Member.Kind,
-						.ResourceKind = Member.ResourceKind,
-						.bPresent = bPresent,
-						.ResourceId = bPresent ? Use.ResourceIndex : std::numeric_limits<uint32>::max(),
-						.Use = Use.Use,
-						.Access = Use.Access,
-						.TextureRange = Use.TextureRange,
-						.BufferOffset = Range.Offset,
-						.BufferSize = Range.Size,
-						.bDiscard = Use.bDiscard,
-						.bStore = Use.bStore,
-						.bPassManagedTransition = Use.bPassManagedTransition,
-						.ResultAccess = Use.ResultAccess,
-						.ShaderBindingName = Member.bShaderBinding ? Member.ShaderBindingName : "",
-						.ShaderBindingType = Member.bShaderBinding ? std::optional(Member.ShaderBindingType) : std::nullopt,
-						.LoadAction = Use.LoadAction,
-						.StoreAction = Use.bStore ? ERHIRenderTargetStoreAction::Store : ERHIRenderTargetStoreAction::DontCare});
-				};
-				Capture(Uses.Primary, Element.FieldPath);
-				if (Uses.Secondary.Element)
-					Capture(Uses.Secondary, Element.FieldPath + (Uses.Secondary.ColorSlot == UINT32_MAX ? ".Stencil" : ".Resolve"));
-			});
+			EnumerateDiagnosticFields(State->Passes[Index]->GetParameters(),
+				[&](const auto& Member, uint32 Slot, const void* Data, const std::string& Path) {
+					FAttachmentAccess Uses;
+					if (Data)
+					{
+						if (Member.Kind == ERDGParameterMemberKind::ColorAttachmentBinding
+							|| Member.Kind == ERDGParameterMemberKind::DepthStencilAttachmentBinding)
+							Uses = ResolveAttachment(Member, Data, Slot);
+						else Uses.Primary = ResolveResource(Member, Data);
+					}
+					const bool bPresent = Uses.Primary.Member != nullptr;
+					if (!bPresent) Uses.Primary = MakeParameterUse(Member);
+					const auto Capture = [&](const FLoweredParameter& Use, std::string FieldPath) {
+						const auto Range = bPresent && Use.Kind == ERDGResourceKind::Buffer
+							? Use.BufferBinding.GetRange() : FRDGBufferInterval{};
+						Result->Parameters.push_back({
+							.PassDeclarationIndex = Index,
+							.FieldPath = std::move(FieldPath),
+							.Kind = Member.Kind,
+							.ResourceKind = Member.ResourceKind,
+							.bPresent = bPresent,
+							.ResourceId = bPresent ? Use.ResourceIndex : std::numeric_limits<uint32>::max(),
+							.Use = Use.Use,
+							.Access = Use.Access,
+							.TextureRange = Use.TextureRange,
+							.BufferOffset = Range.Offset,
+							.BufferSize = Range.Size,
+							.bDiscard = Use.bDiscard,
+							.bStore = Use.bStore,
+							.bPassManagedTransition = Use.bPassManagedTransition,
+							.ResultAccess = Use.ResultAccess,
+							.ShaderBindingName = Member.bShaderBinding ? Member.ShaderBindingName : "",
+							.ShaderBindingType = Member.bShaderBinding ? std::optional(Member.ShaderBindingType) : std::nullopt,
+							.LoadAction = Use.LoadAction,
+							.StoreAction = Use.bStore ? ERHIRenderTargetStoreAction::Store : ERHIRenderTargetStoreAction::DontCare});
+					};
+					Capture(Uses.Primary, Path);
+					if (Uses.Secondary.Member)
+						Capture(Uses.Secondary, Path + (Uses.Secondary.ColorSlot == UINT32_MAX ? ".Stencil" : ".Resolve"));
+				});
 		}
 		for (uint32 Index = 0; Index < State->Compiled->Resources.size(); ++Index)
 		{

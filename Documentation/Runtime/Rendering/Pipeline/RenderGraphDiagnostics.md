@@ -106,9 +106,9 @@ its declared member kind, use/access, exact range, discard/store intent,
 managed-transition result, and optional shader binding. An absent field sets
 `bPresent` false and uses no synthetic resource ID.
 
-Capture resolves the submitted parameter block in layout order, preserving gaps
-from absent optionals and uniform buffers. Field paths and shader bindings come
-from the layout. The snapshot owns its strings.
+Capture walks the original metadata in declaration order, preserving gaps
+from absent optionals and uniform buffers. The snapshot owns the generated
+field paths and shader binding names.
 
 `Transitions` contains the executable barriers after range compaction and
 raster placement. Each handoff indexes its buffer or texture transition in

@@ -322,6 +322,7 @@ TEST_F(FRendererSceneContractTests, DeferredLocalLightsBindOnlyTheDeclaredRecord
 			ASSERT_TRUE(Map.AddParameterAllocation("LocalLights", {0, 19, 1, ERHIBindingType::BufferSRV}));
 			FShaderParameterBindings Bindings;
 			ASSERT_TRUE(Bindings.Bind(GetShaderParametersMetadataOrNull<FDeferredLocalLightParameters>(), Map));
+			Bindings.BindGraphParameters(*GetRDGParameterLayout<FDeferredLocalLightParameters::FParameters>());
 			const auto Shader = MakeLocalLightsShader();
 			Commands.SwitchPipeline(ERHIPipeline::Graphics);
 			Commands.SetGraphicsPipelineState(*MakeRefCount<FRHIGraphicsPipelineState>(nullptr, Shader.GetReference()));

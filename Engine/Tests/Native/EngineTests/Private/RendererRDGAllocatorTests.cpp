@@ -108,7 +108,7 @@ namespace Durin::Tests
 							Request.Megabytes * 32, EPixelFormat::RGBA8_UNORM)
 							.SetFlags(ETextureCreateFlags::RenderTargetable)}, Name);
 					RDGTest::AddPass(Builder, "Write" + Name, ERDGPassType::Graphics,
-						RDGTest::FClearColor{{Texture, {ERHITextureAspect::Color, 0, 1, 0, 1}}});
+						RDGTest::ColorTarget({Texture, {ERHITextureAspect::Color, 0, 1, 0, 1}}));
 					if (Request.bExtracted)
 						Builder.QueueTextureExtraction(Texture, &ExportedTextures[Index - 1],
 							ERHIAccess::ColorAttachmentReadWrite);
@@ -266,7 +266,7 @@ namespace Durin::Tests
 						EPixelFormat::RGBA8_UNORM).SetFlags(ETextureCreateFlags::RenderTargetable)
 						.SetClearValue(FClearValueBinding(Clear, Clear, Clear, Clear))}, "Scratch");
 					RDGTest::AddPass(Graph, "Write", ERDGPassType::Graphics,
-						RDGTest::FClearColor{{Texture, {ERHITextureAspect::Color, 0, 1, 0, 1}}});
+						RDGTest::ColorTarget({Texture, {ERHITextureAspect::Color, 0, 1, 0, 1}}));
 				}
 				Graph.Execute(Executor.GetImmediateCommandList(), &Allocator);
 				Executor.GetImmediateCommandList().ImmediateFlush(EImmediateFlushType::FlushRHIThread);
