@@ -86,20 +86,20 @@ On the editor tick, MainFrame applies queued edits and reserves any new native s
 
 ### Live Level workspace switch
 
-In the Windows two-window host, choose **Window > Use ImGui Workspace** from Mona or Editor Tools. Choose **Window > Use Mona Workspace** in Editor Tools to return. The primary retains the **Editor Tools** entry and owns exit throughout. A live change lasts for the session. Set `DURIN_FORCE_IMGUI=1` before launch for the original single window without reading Mona dock files. It overrides even an explicit `DURIN_MONA_WORKSPACE=1`.
+In the two-window host, choose **Window > Use ImGui Workspace** from Mona or Editor Tools. Choose **Window > Use Mona Workspace** in Editor Tools to return. The primary retains the **Editor Tools** entry and owns exit throughout. A live change lasts for the session.
 
 MainFrame queues the application command and checks the Level session at the next frame boundary. Play, capture, drag, modal prompts, unfinished transactions and rejected deactivation prevent transfer. [FWorkspaceTransition](../../../../Engine/Source/Editor/MainFrame/Public/Workspace/WorkspaceTransition.h) retains the committed choice while LevelEditor prepares the other presentation. The old retained tree survives an ImGui trial with its scene collapsed. Returning to Mona mounts a candidate shell and focuses its viewport. The editor keeps the same toolkits, selection, history, world and scene source.
 
 With a world open, LevelEditor waits for a fresh receipt from the destination composition window. Failure, a generation change, lost admission or three seconds without presentation restores the previous host. An empty Level workspace has no scene receipt to await. The switch never resets saved profiles. After an initial mount failure, Editor Tools remains available for retry.
 
-The default Windows Mona workspace uses `MonaWorkspace/HostBrowser.dock`
+The default Mona workspace uses `MonaWorkspace/HostBrowser.dock`
 independently of `Host.dock`. A corrupt browser profile stays protected until explicit reset,
 which saves the rejected file as `HostBrowser.dock.rejected`. Set
 `DURIN_MONA_CONTENT_BROWSER=0` before launch to use the fallback profile and
 ImGui browser. MainFrame checks browser handoff readiness before switching
 workspaces and ticks the immediate controller when Tools is hidden.
 
-**Tools > Content Drawer** opens the [default browser](../Assets/ContentBrowser.md#panel-and-presenter-lifetime) on the primary surface. The ImGui browser opens in Editor Tools. If the required retained view cannot mount, startup falls back to Editor Tools and a live switch keeps the existing workspace. Console and Activity History stay in Editor Tools. Only immediate browser dialogs require Editor Tools. Native dialogs follow the [browser host phases](../Assets/ContentBrowser.md#panel-and-presenter-lifetime). The application owns drawer commands across both families. Reveal the host before consuming a pending request and allow reappearing tabs to acquire focus first. The drawer defers automatic focus-loss dismissal during its own drag. Explicit dismissal still detaches the source. A Content Browser drag carries asset identities across windows. The Level image validates the source and records the drop in image pixels. At refresh the panel checks the scene generation, editability and catalog entries before calling the same placement service used by ImGui. A pending placement is consumed once.
+**Tools > Content Drawer** opens the [default browser](../Assets/ContentBrowser.md#panel-and-presenter-lifetime) on the primary surface. The ImGui browser opens in Editor Tools. If the required retained view cannot mount, startup falls back to Editor Tools and a live switch keeps the existing workspace. Only immediate browser dialogs require Editor Tools. Native dialogs follow the [browser host phases](../Assets/ContentBrowser.md#panel-and-presenter-lifetime). The application owns drawer commands across both families. Reveal the host before consuming a pending request and allow reappearing tabs to acquire focus first. The drawer defers automatic focus-loss dismissal during its own drag. Explicit dismissal still detaches the source. A Content Browser drag carries asset identities across windows. The Level image validates the source and records the drop in image pixels. At refresh the panel checks the scene generation, editability and catalog entries before calling the same placement service used by ImGui. A pending placement is consumed once.
 
 ## Settings Window
 
@@ -144,11 +144,11 @@ resizing. These controls continue to share the same state as their settings page
 `IMainFrameModule::CreateDefaultMainFrame()`. Launch then calls
 `DEditorEngine::Start()` to initialize project services and workspaces synchronously.
 [MainFrame window ownership](../../../../Engine/Source/Editor/MainFrame/Private/EditorHostWindows.cpp)
-uses Mona by default for Windows projects. Launch and MainFrame share the
+uses Mona for Windows and macOS projects. Launch and MainFrame share the
 [process startup decision](../../../../Engine/Source/Editor/DurinEd/Private/Editor/EditorWindowPresentation.cpp).
-An unset `DURIN_MONA_WORKSPACE` or the value `1` selects Mona. An explicit
-`0` or any other non-enabled value preserves the single-window path.
-The standalone project browser and other platforms keep a single ImGui window.
+Launch fixes this choice after project admission. The standalone project browser
+and other platforms keep a single ImGui host. The live Level workspace switch
+remains available for the current session.
 
 Both windows start with the configured dimensions and maximized state.
 The primary owns the persisted maximized state. It uses a system frame and
@@ -242,9 +242,13 @@ left side, while World Outliner and Details form the right column. It contains
 no Content Browser, Console, Activity History, status bar, or bottom drawer.
 Reset Active Editor Layout affects only that workspace's internal panels.
 
-The retained primary reserves the bottom row outside the host dock and its drawer overlay. [FStatusBar](../../../../Engine/Source/Editor/DurinEd/Private/Widgets/StatusBar.cpp) uses the owning toolkit's command list and a weak reference to MainFrame's status state. Content Drawer stays visible. Below 500 logical units, More groups Console and Activity and the unread count remains on the strip. The Tools menu uses the same commands. Console and Activity still open in Editor Tools pending [M4 Stage 1](../../../Plans/MonaSharedToolsAndAssetEditors.md#stage-1-move-console-and-activity-history).
+The retained primary reserves the bottom row outside the host dock and its drawer overlay. [FStatusBar](../../../../Engine/Source/Editor/DurinEd/Private/Widgets/StatusBar.cpp) uses the owning toolkit's command list and a weak reference to MainFrame's status state. Content Drawer stays visible. Below 500 logical units, More groups Console and Activity and the unread count remains on the strip. The Tools menu uses the same commands. In a Mona workspace the [Console](../../../../Engine/Source/Editor/MainFrame/Private/Panels/MConsole.cpp) shares the retained Content Drawer slot. **Window > Console** moves the same body to a separate window. The shared session retains the command draft and consumes results even while hidden. Opting out of the retained browser also routes Console to Editor Tools.
 
-MainFrame samples the existing console count, visible slow task and notification manager once for the retained status model. A visible slow task takes priority, followed by the most recent active status task and then transient feedback. Parallel progress entries retain their identities even without history. Completion or dismissal exposes the remaining task. Action dispatch rechecks the source, operation and current ID, so changing tasks cannot retarget a cancel press. Status views do not tick producers or drain logs.
+Both the Level footer and Editor Tools route [Activity History](../../../../Engine/Source/Editor/MainFrame/Private/Panels/MActivityHistory.cpp) to one Mona window owned by MainFrame for the editor session. Switching Level presentation leaves this window independent of the dock tree. A failed mount reports a warning without adding it to history. The next Activity command opens the same session history. A focused utility window returns focus to its previous visible window on close.
+
+The primary presents up to five notifications while Editor Tools is hidden or minimized. Visible Editor Tools draws the immediate overlay. Both presenters prioritize active progress and use the [notification manager](EditorSubsystems.md#notifications) for dismissal, action eligibility, cancellation and expiry. Dismissal leaves the session history intact.
+
+Set `DURIN_MONA_CONSOLE=0` before launch to route Console to Editor Tools. An unset variable or `1` selects the retained Console when the retained browser is available. A failed Console mount hands the pending request to Editor Tools.
 
 MainFrame owns the singleton Content Browser and Console surfaces, Activity
 History, notification toasts, the global status bar, and the selected bottom

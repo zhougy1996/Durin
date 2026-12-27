@@ -4765,6 +4765,7 @@ TEST(FMonaSurfaceTests, DesktopHitsAndCapturedDeliveryUseIndependentWindowGeomet
 		float Scale = 1;
 		auto GetWindowPosition() const -> FIntPoint override { return Origin; }
 		auto GetWindowSize() const -> FIntPoint override { return {200, 120}; }
+		auto GetViewportSize() const -> FIntPoint override { return {400, 240}; }
 		auto GetDpiScale() const -> float override { return Scale; }
 		auto GetCursorPosition() const -> FVector2d override { return Cursor; }
 		auto IsVisible() const -> bool override { return Visible; }
@@ -4773,6 +4774,7 @@ TEST(FMonaSurfaceTests, DesktopHitsAndCapturedDeliveryUseIndependentWindowGeomet
 	struct FProbe final : MBox
 	{
 		FProbe() : MBox({200, 120}, 1) {}
+		auto SupportsKeyboardFocus() const -> bool override { return true; }
 		FMonaInput Last;
 		auto OnInput(const FMonaInput& Event) -> FMonaReply override
 		{
@@ -4833,10 +4835,18 @@ TEST(FMonaSurfaceTests, DesktopHitsAndCapturedDeliveryUseIndependentWindowGeomet
 	Input->OnWindowFocus(A, true);
 	Input->OnMouseMove(A, {10, 10});
 	EXPECT_TRUE(Left->IsHovered());
+#if defined(__APPLE__)
+	Left->RequestFocus();
+	Input->OnKeyDown(A, EKey::Z, EKeyModFlags::Super | EKeyModFlags::Shift, false);
+	EXPECT_EQ(Left->Last.Mods, EKeyModFlags::Control | EKeyModFlags::Shift);
+	Input->OnKeyUp(A, EKey::Z, EKeyModFlags::Super);
+	EXPECT_EQ(Left->Last.Mods, EKeyModFlags::Control);
+#endif
 	Input->OnMouseMove(A, {120, 20});
 	EXPECT_FALSE(Left->IsHovered());
 	EXPECT_TRUE(Right->IsHovered());
 	EXPECT_EQ(Right->Last.DesktopPosition, Overlap);
+	EXPECT_EQ(Right->Last.Geometry.SurfaceToPixels(Right->Last.Position), FVector2f(40, 40));
 #if defined(_WIN32)
 	EXPECT_EQ(Right->Last.GetLocalPosition(), FVector2f(10, 10));
 #else
@@ -5468,6 +5478,8 @@ TEST(FMonaControls, NumericDragUpdatesItsRangeEvenWhenTheLabelKeepsItsSize)
 {
 	using namespace Durin;
 	FMonaNumericStyle Style;
+	// Keep 22 and 23 the same width even when the system font uses proportional digits.
+	Style.Field.Label.Text.Family = "Courier New";
 	Style.Range = FMonaBrush::Solid(0xff345678, {0, 2});
 	auto Field = MNumericDrag::Create(22, 0, 100, {}, Style);
 	auto RangeWidth = [&](const auto& Paint) {
@@ -5536,6 +5548,21 @@ TEST(FMonaControls, ScrollingRepairsChangedRowCountsWithoutRecompilingStaticSibl
 	{
 		EXPECT_EQ(Next.BatchData.GetQuads()[I].Position, Full.BatchData.GetQuads()[I].Position);
 		EXPECT_EQ(Next.BatchData.GetQuads()[I].Color, Full.BatchData.GetQuads()[I].Color);
+	}
+}
+
+TEST(FMonaControls, TextSelectionConsumesClipboardShortcutsWithoutPlatformServices)
+{
+	using namespace Durin;
+	ASSERT_FALSE(IsApplicationCoreInitialized());
+	FMonaWidgetRoot Root;
+	auto Field = std::make_shared<MEditableText>("文本", MEditableText::FCommit{});
+	ASSERT_TRUE(Root.SetSurface({200, 40}, 1) && Root.SetContent(Field));
+	ASSERT_TRUE(Root.SetFocus(Field));
+	for (auto Key : {EKey::A, EKey::C, EKey::X, EKey::V})
+	{
+		ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, Key, 0, EKeyModFlags::Super}));
+		EXPECT_EQ(Field->GetDraft(), "文本");
 	}
 }
 

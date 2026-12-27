@@ -2,9 +2,16 @@
 
 #include "Fonts/MonaFontServices.h"
 #include "Misc/StringConvert.h"
+#include "Misc/Clipboard.h"
 
 namespace Durin
 {
+	static auto SingleLine(std::string Text) -> std::string
+	{
+		std::erase_if(Text, [](char Ch) { return Ch == '\r' || Ch == '\n'; });
+		return Text;
+	}
+
 	struct MTextEntry::FDraft
 	{
 		struct FState
@@ -92,6 +99,22 @@ namespace Durin
 				{
 					Anchor = 0;
 					Caret = Text.size();
+					return true;
+				}
+				if (Key == EKey::C || Key == EKey::X)
+				{
+					const auto [First, Last] = std::minmax(Anchor, Caret);
+					if (First != Last && Clipboard::Copy(Text.substr(First, Last - First)) && Key == EKey::X)
+						Replace({});
+					return true;
+				}
+				if (Key == EKey::V)
+				{
+					if (auto Paste = Clipboard::Paste())
+					{
+						auto Insert = SingleLine(std::move(*Paste));
+						if (!Insert.empty()) Replace(Insert);
+					}
 					return true;
 				}
 				if (Key != EKey::Z && Key != EKey::Y) return false;
@@ -266,12 +289,6 @@ namespace Durin
 			if (Draft->Invalid) EditStyle.Error.PaintBottom(Out, Bounds, Clip);
 			else EditStyle.Frame.PaintFocus(Out, Bounds, Clip, true);
 		}
-	}
-
-	static auto SingleLine(std::string Text) -> std::string
-	{
-		std::erase_if(Text, [](char Ch) { return Ch == '\r' || Ch == '\n'; });
-		return Text;
 	}
 
 	MEditableText::MEditableText(std::string Initial, FCommit OnCommit, std::optional<FMonaEditableStyle> Style)

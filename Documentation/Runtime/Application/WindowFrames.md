@@ -15,9 +15,7 @@ Modules: ApplicationCore, MonaCore, MonaImGui, MainFrame
 Requested and effective modes are distinct. Unsupported custom mode becomes
 effective `System`; callers branch layout from the effective mode so fallback
 never produces two title bars or no title bar. Runtime transitions are supported
-only between `System` and `None`. The editor root requests custom mode on
-Windows and macOS; detached ImGui viewports and other windows retain their prior
-policy.
+only between `System` and `None`. On Windows and macOS the single ImGui host and Editor Tools request custom mode. The Mona primary uses a system frame. Detached ImGui viewports retain their prior policy.
 
 ## Windows Message Bridge
 
@@ -35,7 +33,9 @@ a competing ApplicationCore hook.
 
 ## macOS Cocoa Bridge
 
-The macOS editor root keeps a normal titled, closable, miniaturizable, resizable
+For uncaptured mouse buttons, ApplicationCore uses the current AppKit event position when the window, button and action match. This keeps the click in client points even if the cursor moves before dispatch. Other cases use the GLFW cursor position.
+
+The custom-frame editor host keeps a normal titled, closable, miniaturizable, resizable
 `NSWindow`. An Apple-only Objective-C++ bridge adds the full-size-content-view
 style, hides the system title text, and makes the title-bar background
 transparent. AppKit retains and draws the standard close, minimize, and zoom

@@ -5,7 +5,6 @@
 #include "Panels/MActivityHistory.h"
 #include "Docking/DockProjection.h"
 #include "ContentBrowser/ContentBrowserTool.h"
-#include "EditorHostWindows.h"
 #include "EditorStyle.h"
 #include "Editor/EditorWindowPresentation.h"
 #include "Workspace/LevelDockProfile.h"
@@ -27,8 +26,7 @@ namespace Durin::MainFrame
 				Session->SetPanelOpener({});
 				Session->PresentRetained(false);
 			}
-		if (ConsoleWindow) Retire(ConsoleWindow);
-		if (ActivityWindow) Retire(ActivityWindow);
+		ConsoleWindow.Close();
 		for (const auto& Area : Areas) Retire(Area.Window);
 		if (PreviousContent)
 		{
@@ -73,7 +71,8 @@ namespace Durin::MainFrame
 		Browser = std::move(InBrowser);
 		LevelBody = BuildShell(Env, Areas.front());
 		HostSlot = std::make_shared<MSizeBox>();
-		std::shared_ptr<MWidget> Root = HostSlot;
+		auto Overlay = std::make_shared<MOverlay>();
+		Overlay->AddChild(HostSlot);
 		if (Browser)
 		{
 			BrowserBody = std::make_shared<MWidgetDrawer>([Weak] {
@@ -89,13 +88,17 @@ namespace Durin::MainFrame
 			if (!BrowserBody->AddChild(Browser->Content(), FMonaBoxSize::Fill())) return false;
 			DrawerSlot = std::make_shared<MSizeBox>();
 			DrawerSlot->SetCollapsed(true);
-			auto Overlay = std::make_shared<MOverlay>();
-			Overlay->AddChild(HostSlot);
 			auto Background = std::make_shared<MBorder>(FMonaFrameStyle{});
 			Background->SetContent(DrawerSlot);
 			Overlay->AddChild(Background, 1, {.Vertical = EMonaAlign::End});
-			Root = Overlay;
 			DockButton->SetCollapsed(true);
+		}
+		if (Toasts)
+		{
+			auto Stack = std::make_shared<MSizeBox>();
+			Stack->SetConstraints({.Override = 420.f}, {});
+			Stack->SetContent(Toasts);
+			Overlay->AddChild(Stack, 2, {.Padding = {12, 12, 12, 12}, .Horizontal = EMonaAlign::End, .Vertical = EMonaAlign::End});
 		}
 		// A busy legacy operation can defer pilot admission. Leave its saved split untouched.
 		HostView = ProjectHost(Browser ? Host.GetLayout().Areas.front().Root : Host.GetProfile().DefaultRoot);
@@ -103,7 +106,7 @@ namespace Durin::MainFrame
 		auto Primary = Windows.Primary;
 		auto Previous = Windows.StartupContent;
 		auto Frame = std::make_shared<MVerticalBox>();
-		Frame->AddChild(Root, FMonaBoxSize::Fill());
+		Frame->AddChild(Overlay, FMonaBoxSize::Fill());
 		auto ToolkitHost = Owner->GetToolkitHost();
 		if (!ToolkitHost) return false;
 		StatusBar = FStatusBar::Create(ToolkitHost->GetStatusBarState(), Owner->GetHistoryCommands().Actions);
@@ -171,63 +174,45 @@ namespace Durin::MainFrame
 
 	auto FWorkspaceShell::InitializeTools(const std::shared_ptr<FConsoleSession>& Session, DEditorEngine& Editor) -> void
 	{
-		const auto Enabled = [](const char* Key) {
-			const auto* Value = std::getenv(Key);
-			return Value && std::string_view(Value) == "1";
-		};
-		if (Session && Enabled("DURIN_MONA_CONSOLE"))
+		const char* Mode = std::getenv("DURIN_MONA_CONSOLE");
+		if (Session && (!Mode || std::string_view(Mode) == "1"))
 		{
 			Console = MConsole::Create(Session);
 			ConsoleBody = std::make_shared<MWidgetDrawer>([Weak = weak_from_this()] {
 				auto Self = Weak.lock();
 				if (!Self) return false;
-				if (Self->ConsoleWindow) Self->bCloseConsole = true;
+				if (Self->ConsoleWindow.IsOpen()) Self->ConsoleWindow.RequestClose();
 				else Self->PendingBrowser = EBrowserRequest::Dismiss;
 				return true;
 			});
 			ConsoleBody->AddChild(Console, FMonaBoxSize::Fill());
 		}
-		if (Enabled("DURIN_MONA_ACTIVITY")) Activity = MActivityHistory::Create(Editor);
+		Toasts = std::make_shared<MActivityToasts>(Editor);
 	}
 
-	auto FWorkspaceShell::UpdateTools(bool& OpenConsole, bool& OpenActivity) -> void
+	auto FWorkspaceShell::UpdateTools(bool& OpenConsole) -> void
 	{
-		auto Present = [&](std::shared_ptr<MWindow>& Window, const std::shared_ptr<MWidget>& Body,
-			const char* Title, bool& Open, bool FWorkspaceShell::*Closing) {
-			if (std::exchange(this->*Closing, false) && Window)
-			{
-				Window->SetContent({});
-				Retire(Window);
-				Window.reset();
-			}
-			if (!Open || !Body) return;
-			if (!Window)
-			{
-				auto Panel = std::make_shared<MWindow>();
-				Panel->SetTitle(Title);
-				if (!MountEditorWindow(Panel, Body, {840, 460}, {620, 240})) return;
-				Panel->SetCloseRequestHandler([Weak = weak_from_this(), Closing] {
-					if (auto Self = Weak.lock()) Self.get()->*Closing = true;
-				});
-				Window = std::move(Panel);
-			}
-			Open = false;
-			if (Window->IsMinimized()) Window->RestoreWindow();
-			Window->ShowWindow();
-			Window->GetNativeWindow()->Focus();
-		};
-		const bool FocusConsole = OpenConsole;
-		Present(ConsoleWindow, ConsoleBody, "Durin - Console", OpenConsole, &FWorkspaceShell::bCloseConsole);
-		if (FocusConsole && ConsoleWindow) Console->FocusInput();
-		if (OpenConsole)
+		ConsoleWindow.SettleClose();
+		if (OpenConsole && ConsoleBody)
 		{
-			ConsoleBody.reset();
-			Console.reset();
+			if (ConsoleWindow.Open("Durin - Console", ConsoleBody))
+			{
+				OpenConsole = false;
+				Console->FocusInput();
+			}
+			else
+			{
+				ConsoleBody.reset();
+				Console.reset();
+			}
 		}
-		Present(ActivityWindow, Activity, "Durin - Activity History", OpenActivity, &FWorkspaceShell::bCloseActivity);
-		if (OpenActivity) Activity.reset();
-		if (Console && (bConsoleDrawer || ConsoleWindow)) Console->Refresh();
-		if (ActivityWindow) Activity->Refresh();
+		if (Console && (bConsoleDrawer || ConsoleWindow.IsOpen())) Console->Refresh();
+		if (Toasts)
+		{
+			if (Windows.Tools->GetNativeWindow()->IsVisible() && !Windows.Tools->IsMinimized())
+				Toasts->SetCollapsed(true);
+			else Toasts->Refresh();
+		}
 	}
 
 	auto FWorkspaceShell::UpdateBrowser(EBrowserRequest Request, const std::function<Dock::FEnvironment()>& Environment) -> void

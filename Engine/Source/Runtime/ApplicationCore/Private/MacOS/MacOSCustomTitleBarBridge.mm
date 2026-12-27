@@ -31,13 +31,11 @@ namespace Durin
 			return pthread_main_np() != 0;
 		}
 
-		auto MakeClientPoint(NSWindow* Window, NSEvent* Event) -> FIntPoint
+		auto MakeClientPoint(NSWindow* Window, NSEvent* Event) -> FVector2d
 		{
 			NSView* ContentView = Window.contentView;
 			const NSPoint ContentPoint = [ContentView convertPoint:Event.locationInWindow fromView:nil];
-			return {
-				static_cast<int32>(std::lround(ContentPoint.x)),
-				static_cast<int32>(std::lround(NSHeight(ContentView.bounds) - ContentPoint.y))};
+			return {ContentPoint.x, NSHeight(ContentView.bounds) - ContentPoint.y};
 		}
 
 			auto RestoreWindowProperties(FMacOSCustomTitleBarBridge& Bridge) -> void
@@ -59,6 +57,18 @@ namespace Durin
 			Bridge.Window.titleVisibility = Bridge.PreviousTitleVisibility;
 			Bridge.Window.styleMask = Bridge.PreviousStyleMask;
 		}
+	}
+
+	auto GetMacOSMouseButtonPosition(void* NativeWindow, int Button, bool Pressed) -> std::optional<FVector2d>
+	{
+		NSWindow* Window = (__bridge NSWindow*)NativeWindow;
+		NSEvent* Event = NSApp.currentEvent;
+		if (!Window || Event.window != Window) return {};
+		const auto Mask = Pressed
+			? NSEventMaskLeftMouseDown | NSEventMaskRightMouseDown | NSEventMaskOtherMouseDown
+			: NSEventMaskLeftMouseUp | NSEventMaskRightMouseUp | NSEventMaskOtherMouseUp;
+		if (!(NSEventMaskFromType(Event.type) & Mask) || Event.buttonNumber != Button) return {};
+		return MakeClientPoint(Window, Event);
 	}
 
 	auto CreateMacOSCustomTitleBarBridge(void* NativeWindow) -> FMacOSCustomTitleBarBridge*
@@ -88,9 +98,10 @@ namespace Durin
 			Bridge->EventMonitor = [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskLeftMouseDown
 				handler:^NSEvent* (NSEvent* Event) {
 					if (!Bridge->bActive || Event.window != Bridge->Window) return Event;
+					const auto Point = MakeClientPoint(Bridge->Window, Event);
 					switch (ResolveMacOSCustomTitleBarMouseDown(
 						Bridge->Layout,
-						MakeClientPoint(Bridge->Window, Event),
+						{static_cast<int32>(std::lround(Point.x)), static_cast<int32>(std::lround(Point.y))},
 						static_cast<uint32>(Event.clickCount)))
 					{
 					case EMacOSCustomTitleBarMouseDownAction::PassThrough:

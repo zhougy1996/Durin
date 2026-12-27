@@ -60,6 +60,7 @@
 #include "Settings/GameMapsSettingsPage.h"
 #include "Settings/EditorSettings.h"
 #include "Panels/ConsolePanel.h"
+#include "Panels/MActivityHistory.h"
 #include "Widgets/EditorNotificationOverlay.h"
 #include "Widgets/StatusBar.h"
 #include "Asset/Asset.h"
@@ -137,6 +138,7 @@ namespace Durin::MainFrame
 			ObjectTools::SetDuplicatePrompt({});
 			ObjectTools::SetDeletePrompt({});
             ExportWindow.Stop();
+			HistoryWindow.Close();
 			Shell.reset();
 			Windows.ResetHandlers();
 			StatusBar.reset();
@@ -203,6 +205,8 @@ namespace Durin::MainFrame
 		std::shared_ptr<FConsolePanel> Console;
 		std::unique_ptr<FPythonScriptPanel> PythonScripts;
 		std::unique_ptr<FEditorNotificationOverlay> Activity;
+		std::shared_ptr<MActivityHistory> ActivityHistory;
+		FEditorToolWindow HistoryWindow;
 	};
 
 		namespace
@@ -701,10 +705,21 @@ namespace Durin::MainFrame
 				if (ViewState.bRetainedBrowserVisible != std::exchange(ViewState.bToggleDock, false)) Context.bRevealContentBrowser = true;
 				ViewState.bRetainedBrowserVisible = ViewState.bRetainedBrowserDocked = false;
 			}
-			if (Context.Shell && Context.Shell->HasActivity() && Context.Activity->TakeHistoryWindow())
-				ViewState.bActivityHistoryRequested = true;
-			if (Context.Shell)
-				Context.Shell->UpdateTools(ViewState.bConsoleWindowRequested, ViewState.bActivityHistoryRequested);
+			if (Context.Shell) Context.Shell->UpdateTools(ViewState.bConsoleWindowRequested);
+
+			// History belongs to the editor session, including a single-window ImGui launch.
+			Context.HistoryWindow.SettleClose();
+			if (std::exchange(ViewState.bActivityHistoryRequested, false))
+			{
+				if (!Context.ActivityHistory) Context.ActivityHistory = MActivityHistory::Create(Editor);
+				if (!Context.HistoryWindow.Open("Durin - Activity History", Context.ActivityHistory))
+				{
+					DURIN_WARN("Could not mount Activity History.");
+					Editor.GetNotificationManager().Post({.Type = ENotificationType::Warning,
+						.Message = "Could not open Activity History.", .bRecordInHistory = false});
+				}
+			}
+			if (Context.HistoryWindow.IsOpen()) Context.ActivityHistory->Refresh();
 			ViewState.bConsoleDrawer = Context.Shell && Context.Shell->ShowsConsoleDrawer();
 			ViewState.bConsoleWindow = Context.Shell && Context.Shell->ShowsConsoleWindow();
 			const bool FallbackConsole = std::exchange(ViewState.bConsoleWindowRequested, false);
@@ -713,7 +728,7 @@ namespace Durin::MainFrame
 			const auto& Tools = Context.Windows.Tools;
 			const bool Hidden = !Tools->GetNativeWindow()->IsVisible() || Tools->IsMinimized();
 			const auto Closing = Editors.GetNextCloseToolkit();
-			if (FallbackConsole || ViewState.RequestedDrawer || Context.bRevealContentBrowser || ViewState.bActivityHistoryRequested
+			if (FallbackConsole || ViewState.RequestedDrawer || Context.bRevealContentBrowser
 				|| (Hidden && Closing && !Closing->UsesNativeWindow()))
 			{
 				if (Hidden && ViewState.RequestedDrawer) ViewState.Drawer.Reset();
@@ -1401,12 +1416,6 @@ namespace Durin::MainFrame
 					(void)ContentBrowserTool.RevealAsset(Path.ToString());
 					(void)ContentBrowserTool.RequestFocus();
 				});
-			if (ViewState.bActivityHistoryRequested)
-			{
-				Activity.OpenHistory();
-				ViewState.bActivityHistoryRequested = false;
-			}
-
 			ImVec2 DockSpaceSize = ImGui::GetContentRegionAvail();
 			if (GEditor)
 				DockSpaceSize.y = std::max(
@@ -1593,7 +1602,6 @@ namespace Durin::MainFrame
 			}
 			// Focused panels claim local chords before workspace and application fallback.
 			if ((!Current || Current()) && MonaImGui::HasCommandFocus()) MonaImGui::RouteCommands(*Actions);
-			Activity.DrawHistoryWindow();
 			PythonScripts.Draw(ViewState.bPythonOpen);
 			if (GEditor)
 				Activity.DrawToasts(GEditor->GetNotificationManager());

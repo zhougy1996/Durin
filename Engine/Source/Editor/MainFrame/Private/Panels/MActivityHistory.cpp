@@ -1,6 +1,7 @@
 #include "Panels/MActivityHistory.h"
 #include "Editor/EditorEngine.h"
 #include "Notifications/Notification.h"
+#include "Widgets/EditorNotificationOverlay.h"
 #include "Widgets/MControls.h"
 #include "Widgets/MTableView.h"
 
@@ -8,60 +9,122 @@ namespace Durin::MainFrame
 {
 	namespace
 	{
-		class MActivityRow final : public MHorizontalBox
+		class MActivityRow final : public MBorder
 		{
 		public:
-			auto Construct(TWeakObjectPtr<DEditorEngine> Owner, int32 Index) -> void
+			auto RefreshHistory(const std::vector<FNotification>& History) -> void
+			{
+				if (Position < History.size()) Update(History[History.size() - 1 - Position]);
+			}
+
+			auto GetId() const -> FNotificationId { return Id; }
+			auto ConstructHistory(TWeakObjectPtr<DEditorEngine> Owner, size_t Index) -> void
 			{
 				Position = Index;
+				if (auto* Editor = Owner.Get())
+				{
+					const auto& History = Editor->GetNotificationManager().GetHistory();
+					if (Position < History.size()) Construct(Owner, History[History.size() - 1 - Position]);
+				}
+			}
+
+			auto Construct(TWeakObjectPtr<DEditorEngine> Owner, const FNotification& Item, bool Toast = false) -> void
+			{
+				Id = Item.Id;
+				auto Body = std::make_shared<MHorizontalBox>();
+				if (Toast) SetFrameStyle(FMonaFrameStyle{});
+				SetContent(Body, {.Padding = Toast ? FMonaMargin{10, 8, 8, 8} : FMonaMargin{}});
 				auto Text = std::make_shared<MVerticalBox>();
 				Text->AddChild(Message = std::make_shared<MEllipsisLabel>(""));
 				Text->AddChild(Details = std::make_shared<MEllipsisLabel>("", &FMonaStyles::Status));
-				AddChild(Text, FMonaBoxSize::Fill());
-				auto* Editor = Owner.Get();
-				if (!Editor) return;
-				const auto& History = Editor->GetNotificationManager().GetHistory();
-				if (Position >= History.size()) return;
-				const auto& Item = History[History.size() - 1 - Position];
-				Id = Item.Id;
-				Action = MButton::Create("", [Owner, Target = Id, Cancel = Item.CanCancel()] {
-					if (auto* Current = Owner.Get())
-					{
-						auto& Manager = Current->GetNotificationManager();
-						if (Cancel) Manager.RequestCancel(Target);
-						else Manager.InvokeAction(Target);
-					}
-				});
-				Action->SetName("ActivityAction");
-				AddChild(Action, {}, {.Vertical = EMonaAlign::Center});
-				Update(History);
+				Body->AddChild(Text, FMonaBoxSize::Fill());
+				// Completion must not turn a pending Cancel press into an action invocation.
+				if (Item.CanCancel())
+				{
+					Cancel = MButton::Create("Cancel", [Owner, Target = Id] {
+						if (auto* Editor = Owner.Get()) Editor->GetNotificationManager().RequestCancel(Target);
+					});
+					Cancel->SetName("ActivityAction");
+					Body->AddChild(Cancel, {}, {.Vertical = EMonaAlign::Center});
+				}
+				if (Item.Action)
+				{
+					Action = MButton::Create(Item.Action->Label, [Owner, Target = Id] {
+						if (auto* Editor = Owner.Get()) Editor->GetNotificationManager().InvokeAction(Target);
+					});
+					Action->SetName("ActivityAction");
+					Body->AddChild(Action, {}, {.Vertical = EMonaAlign::Center});
+				}
+				if (Toast)
+					Body->AddChild(MButton::Create("Dismiss", [Owner, Target = Id] {
+						if (auto* Editor = Owner.Get()) Editor->GetNotificationManager().Dismiss(Target);
+					}), {}, {.Vertical = EMonaAlign::Center});
+				Update(Item);
 			}
 
-			auto Update(const std::vector<FNotification>& History) -> void
+			auto Update(const FNotification& Item) -> void
 			{
-				if (Position >= History.size() || !Action) return;
-				const auto& Item = History[History.size() - 1 - Position];
 				if (Id != Item.Id) return;
 				constexpr const char* Names[] = {"Info", "Completed", "Warning", "Error", "In progress"};
 				std::string Prefix = Names[static_cast<size_t>(Item.Type)];
 				if (Item.Progress) Prefix += std::format(" {:.0f}%", *Item.Progress * 100);
 				Message->SetText(Prefix + "   " + Item.Message);
 				Details->SetText(Item.Details);
-				const auto* Label = Item.ActionLabel();
-				Action->SetCollapsed(!Label);
-				if (!Label) return;
-				Action->SetText(Label);
+				if (Cancel)
+				{
+					Cancel->SetCollapsed(!Item.CanCancel());
+					Cancel->SetEnabled(!Item.bCancelRequested);
+					if (Item.CanCancel()) Cancel->SetText(Item.ActionLabel());
+				}
+				if (!Action) return;
+				Action->SetCollapsed(Item.CanCancel() || !Item.Action);
+				if (Action->IsCollapsed()) return;
 				// Enablement can retire the history. Never borrow Item across the call.
-				const auto Enabled = Item.Action ? Item.Action->IsEnabled : std::function<bool()>{};
-				Action->SetEnabled(!Item.bCancelRequested && (!Enabled || Enabled()));
+				const auto Enabled = Item.Action->IsEnabled;
+				Action->SetEnabled(!Enabled || Enabled());
 			}
 
 		private:
-			size_t Position;
+			size_t Position = 0;
 			FNotificationId Id = 0;
 			std::shared_ptr<MEllipsisLabel> Message, Details;
-			std::shared_ptr<MButton> Action;
+			std::shared_ptr<MButton> Action, Cancel;
 		};
+	}
+
+	MActivityToasts::MActivityToasts(DEditorEngine& Editor) : Host(&Editor) {}
+
+	auto MActivityToasts::Refresh() -> void
+	{
+		auto* Editor = Host.Get();
+		if (!Editor || !IsMounted()) return;
+		auto& Manager = Editor->GetNotificationManager();
+		const auto Visible = FEditorNotificationOverlay::VisibleToasts(Manager);
+		const auto Ordered = Visible | std::views::reverse;
+		const auto& Rows = GetChildren();
+		const auto Id = [](const auto& Row) { return static_cast<MActivityRow&>(*Row).GetId(); };
+		if (!std::ranges::equal(Rows, Ordered, {}, Id, &FNotification::Id))
+		{
+			const auto Previous = Rows;
+			for (const auto& Row : Previous) RemoveChild(Row);
+			for (const auto& Item : Ordered)
+			{
+				auto Row = std::make_shared<MActivityRow>();
+				Row->Construct(Host, Item, true);
+				AddChild(Row, {}, {.Padding = {0, 4, 0, 0}});
+			}
+		}
+		else
+		{
+			size_t Index = 0;
+			for (const auto& Item : Ordered)
+			{
+				auto& Row = static_cast<MActivityRow&>(*Rows[Index++]);
+				if (Row.IsHovered()) Manager.SetHovered(Item.Id, true);
+				Row.Update(Item);
+			}
+		}
+		SetCollapsed(Visible.empty());
 	}
 
 	auto MActivityHistory::Create(DEditorEngine& Editor) -> std::shared_ptr<MActivityHistory>
@@ -84,7 +147,7 @@ namespace Durin::MainFrame
 		AddChild(Toolbar);
 		List = std::make_shared<MListView>(56.f, [Owner = Host](int32 I, std::shared_ptr<MWidget>) {
 			auto Row = std::make_shared<MActivityRow>();
-			Row->Construct(Owner, I);
+			Row->ConstructHistory(Owner, I);
 			return Row;
 		});
 		AddChild(MTableView::Create(List), FMonaBoxSize::Fill());
@@ -106,6 +169,6 @@ namespace Durin::MainFrame
 		}
 		else
 			for (const auto& Row : List->GetRealizedRows())
-				static_cast<MActivityRow&>(*Row).Update(History);
+				static_cast<MActivityRow&>(*Row).RefreshHistory(History);
 	}
 }

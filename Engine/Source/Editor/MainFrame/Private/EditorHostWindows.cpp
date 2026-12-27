@@ -6,6 +6,7 @@
 #include "Rendering/MonaRenderer.h"
 #include "EditorStyle.h"
 #include "Viewport/ViewportClosePolicy.h"
+#include "Window/GenericWindow.h"
 #include "Widgets/MControls.h"
 #include "Widgets/MWindow.h"
 
@@ -19,6 +20,47 @@ namespace Durin::MainFrame
 			if (Window->IsMinimized()) Window->RestoreWindow();
 			Window->GetNativeWindow()->Focus();
 		}
+	}
+
+	FEditorToolWindow::~FEditorToolWindow()
+	{
+		Close();
+	}
+
+	auto FEditorToolWindow::Open(const char* Title, const std::shared_ptr<MWidget>& Body) -> bool
+	{
+		auto Focus = Mona::FMonaApplication::Get().GetFocusedWindow();
+		if (!Window)
+		{
+			auto Panel = std::make_shared<MWindow>();
+			Panel->SetTitle(Title);
+			if (!MountEditorWindow(Panel, Body, {840, 460}, {620, 240})) return false;
+			Panel->SetCloseRequestHandler([this] { RequestClose(); });
+			Window = std::move(Panel);
+		}
+		if (Focus != Window->GetNativeWindow()) Previous = Focus;
+		Reveal(Window);
+		return true;
+	}
+
+	auto FEditorToolWindow::SettleClose() -> void
+	{
+		if (!bClosing) return;
+		auto Target = Previous.lock();
+		const bool Restore = Window && Window->GetNativeWindow()->IsFocused();
+		Close();
+		if (Restore && Target && Target->IsVisible() && !Target->IsMinimized()) Target->Focus();
+	}
+
+	auto FEditorToolWindow::Close() -> void
+	{
+		bClosing = false;
+		if (!Window) return;
+		Window->SetCloseRequestHandler({});
+		Window->SetContent({});
+		Window->HideWindow();
+		Window->RequestDestroyWindow();
+		Window.reset();
 	}
 
 	auto FEditorHostWindows::Initialize(std::shared_ptr<MWindow> Startup, std::string Title, FIntPoint Size,

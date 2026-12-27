@@ -373,6 +373,12 @@ namespace Durin
 				if (!MouseButton) return;
 				FVector2d CursorPos;
 				glfwGetCursorPos(InGlfwWindow, &CursorPos.x, &CursorPos.y);
+#if defined(__APPLE__)
+				// GLFW samples mouseLocationOutsideOfEventStream. Use the event like its move callback.
+				if (PlatformWindow->GetCursorMode() != ECursorMode::Captured)
+					if (auto Point = GetMacOSMouseButtonPosition(glfwGetCocoaWindow(InGlfwWindow), Button, Action == GLFW_PRESS))
+						CursorPos = *Point;
+#endif
 				if (Action == GLFW_PRESS)
 				{
 					Handler->OnMouseDown(PlatformWindow, *MouseButton, CursorPos, FromGlfw_KeyModFlags(Mods));

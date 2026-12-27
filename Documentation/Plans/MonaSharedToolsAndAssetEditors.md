@@ -9,7 +9,7 @@ Completed:
 
 ## Current Status
 
-[M4.1](../Roadmaps/MonaRetainedEditorUI.md#milestones) is complete through [Stage 1](#stage-1-evidence) in `273116fa5`. Console and Activity History remain opt-in. The [macOS workspace plan](MonaMacOSWorkspace.md) now owns their native adoption, common defaults and first retirements. Pause Stages 2–7 until M4.3 exits. Resume at Stage 2 as M4.4, retaining the existing stage numbers and fixtures.
+[M4.1](../Roadmaps/MonaRetainedEditorUI.md#milestones) is complete through [Stage 1](#stage-1-evidence) in `273116fa5`. [M4.3](MonaMacOSWorkspace.md#stage-3-evidence) adopted common defaults and retired ImGui Activity History. Resume [Stage 2](#stage-2-connect-the-retained-asset-editor-host) as M4.4. [Remaining panel checks](../Roadmaps/MonaRetainedEditorUI.md#remaining-panel-checks) stay with their owners.
 
 Implementation has advanced ahead of acceptance. Reuse the toolkit host, Texture and Static Mesh work from `e91cd6683` and `2befac523`. The [UX handoff](MonaEditorUXPolish.md#m4-handoff) records partial evidence for Stages 0–4. Use the existing native windows for Texture and Static Mesh. Stage 2 still needs per-tool recovery and comparable preview workloads. The [Stage 6 comparison](MonaSlateInvalidation.md#stage-6-evidence) cleared the rendering prerequisite for Console and Activity. The footer alone does not establish adoption.
 
@@ -127,13 +127,13 @@ Stage 1 delivered one dispatch per command and preserved hidden work across pres
 
 #### Stage 1 evidence
 
-MainFrame owns one [Console session](../../Engine/Source/Editor/MainFrame/Private/Panels/ConsoleSession.cpp). In a Mona Level workspace with the retained browser, set `DURIN_MONA_CONSOLE=1` to use [MConsole](../../Engine/Source/Editor/MainFrame/Private/Panels/MConsole.cpp). The footer and Tools menu share the Content Drawer slot. Window → Console opens a separate window with the same body. Set `DURIN_MONA_ACTIVITY=1` independently for [Activity History](../../Engine/Source/Editor/MainFrame/Private/Panels/MActivityHistory.cpp). The notification manager still owns expiry, action admission and cancellation. Remove either variable and restart to use the corresponding ImGui presenter. A failed tool-window mount falls back to Editor Tools.
+At the Stage 1 pilot revision, MainFrame owned one [Console session](../../Engine/Source/Editor/MainFrame/Private/Panels/ConsoleSession.cpp). In a Mona Level workspace with the retained browser, set `DURIN_MONA_CONSOLE=1` to use [MConsole](../../Engine/Source/Editor/MainFrame/Private/Panels/MConsole.cpp). The footer and Tools menu share the Content Drawer slot. Window → Console opens a separate window with the same body. Set `DURIN_MONA_ACTIVITY=1` independently for [Activity History](../../Engine/Source/Editor/MainFrame/Private/Panels/MActivityHistory.cpp). The notification manager still owns expiry, action admission and cancellation. Remove either variable and restart to use the corresponding ImGui presenter. A failed tool-window mount falls back to Editor Tools.
 
 Win64 Debug on 2026-12-27, base `3c220c431` with Stage 1 changes. Local artifacts live under `Build/MonaSharedToolsAndAssetEditors/3c220c431/`.
 
 - [Host tests](../../Engine/Tests/Native/EngineTests/Private/ConsoleToolAdapterTests.cpp) cover Tab, Enter and repeat, Up, focus transfer between roots at scales 1 and 1.5, one hidden completion and no duplicate call. A burst beyond 5,000 records realizes fewer than 32 rows at 900 × 400. Manual scroll survives remount and preserves the top record ID when a receipt evicts older rows. Activity checks toast expiry, disabled and withdrawn actions, and cancellation once. EditorHostToolTests, EditorShellTests and ContentBrowserWorkflowTests passed 297 cases in `verified-ctest.log`. The two opt-in browser CSV diagnostics were off.
 - Sandbox at 3200 × 1900 and 192 DPI with both flags enabled. In `console/`, run `help`, switch directly to Content Drawer and back, dismiss with Escape, then open the empty Activity window. In `window/`, type `help` in Window → Console, close with Escape and submit the preserved draft from the footer drawer. Both runs reported zero live surface buffers after shutdown. These are interaction checks. The final input-boundary and legacy handoff changes were covered by the subsequent build and regression run only.
-- M4.3 still needs cross-monitor interaction, failed mounts, joint toast and History actions, and the targeted Console comparison. The Windows checks above establish pilot behavior only.
+- See the [M4.3 handoff](MonaMacOSWorkspace.md#stage-3-evidence) for later checks and retirement decisions. The Windows checks above establish pilot behavior only.
 
 ### Stage 2: Connect the retained asset editor host
 

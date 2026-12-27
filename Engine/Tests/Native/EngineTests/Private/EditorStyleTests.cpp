@@ -182,7 +182,7 @@ namespace Durin
 		}
 	}
 
-#if defined(_WIN32)
+#if defined(_WIN32) || defined(__APPLE__)
 	class FNativeMenuTests : public testing::Test
 	{
 	protected:
@@ -233,6 +233,13 @@ namespace Durin
 		const auto Native = Window->GetNativeWindow();
 		Input->OnWindowFocus(Native, true);
 		App.PrepareSurfaces();
+		const auto Geometry = Window->GetWindowGeometryInScreen();
+		const auto Arranged = Menu->GetArrangedGeometry();
+		EXPECT_EQ(Arranged.SurfaceToPixels(Geometry.GetLogicalSize()), Window->GetViewportSize());
+		const auto Center = (Arranged.Bounds.Min + Arranged.Bounds.Max) * .5f * Geometry.Scale;
+		const auto Hit = App.LocateWindowUnderMouse(Geometry.ClientToDesktop(FVector2d(Center)));
+		EXPECT_EQ(Hit.Window, Window);
+		EXPECT_FALSE(Hit.Path.empty());
 		Menu->RequestFocus();
 		auto Key = [&](EKey Code) {
 			Input->OnKeyDown(Native, Code, EKeyModFlags::None, false);
@@ -309,7 +316,7 @@ namespace Durin
 			Last = {};
 			App.PrepareSurfaces();
 			App.SubmitSurfaces();
-			EXPECT_FLOAT_EQ(Window->GetWindowGeometryInScreen().Scale, Scale);
+			EXPECT_FLOAT_EQ(Icon->GetArrangedGeometry().PixelScale, Scale);
 			EXPECT_EQ(Icon->GetCachedDesiredSize(), FVector2f(16.f));
 			ASSERT_EQ(Last.BatchData.Batches.size(), 1u);
 			EXPECT_EQ(Last.ResourceFor(Last.BatchData.Batches.front().Image).Artwork, Brush.IconSource->Resolve(Scale));

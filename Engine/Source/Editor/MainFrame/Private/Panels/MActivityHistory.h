@@ -1,5 +1,6 @@
 #pragma once
 
+#include "CoreMinimal.h"
 #include "DObject/WeakObjectPtr.h"
 #include "Widgets/MWidget.h"
 
@@ -7,6 +8,17 @@ namespace Durin { class DEditorEngine; class MButton; class MLabel; }
 
 namespace Durin::MainFrame
 {
+	class MActivityToasts final : public MVerticalBox
+	{
+	public:
+		explicit MActivityToasts(DEditorEngine& Editor);
+		auto Refresh() -> void;
+
+	private:
+		TWeakObjectPtr<DEditorEngine> Host;
+		auto IsSelfHitTestVisible() const -> bool override { return false; }
+	};
+
 	class MActivityHistory final : public MVerticalBox
 	{
 	public:

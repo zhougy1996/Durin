@@ -141,8 +141,8 @@ namespace Durin::Mona
 			const auto Origin = Window.GetScreenPosition();
 			FIntPoint Min, Max;
 			if (!Window.GetNativeWindow()->IsVisible()
-				|| !GetPopupWorkArea(FIntPoint(Origin + Point * Scale), Min, Max)) return {};
-			return FMonaRect{(FVector2f(Min) - Origin) / Scale, (FVector2f(Max) - Origin) / Scale};
+				|| !GetPopupWorkArea(FIntPoint(Origin + Point * DesktopScale), Min, Max)) return {};
+			return FMonaRect{(FVector2f(Min) - Origin) / DesktopScale, (FVector2f(Max) - Origin) / DesktopScale};
 		}
 
 		std::weak_ptr<MWidget> DefaultFocus;
@@ -154,7 +154,14 @@ namespace Durin::Mona
 		}
 
 		FVector2f Logical{};
-		float Scale = 1;
+		// Desktop units place windows. The root consumes framebuffer pixels.
+		float DesktopScale = 1;
+		float PixelsPerClientUnit = 1;
+
+		auto DesktopToPixels(FVector2d Desktop) const -> FVector2f
+		{
+			return FVector2f(Window.GetWindowGeometryInScreen().DesktopToClient(Desktop)) * PixelsPerClientUnit;
+		}
 		FMonaElementBatcher Batcher;
 		std::optional<FMonaSurfaceSubmission> Submission;
 
@@ -163,17 +170,27 @@ namespace Durin::Mona
 			const auto Geometry = Window.GetWindowGeometryInScreen();
 			const float NewScale = Geometry.Scale;
 			const auto Size = Geometry.GetLogicalSize();
-			if (Scale == NewScale && Logical == Size) return;
+			const auto Pixels = Window.GetViewportSize();
+			const float Ratio = Geometry.ClientSize.x > 0 && Pixels.x > 0 ? Pixels.x / Geometry.ClientSize.x : 1.f;
+			const bool ScaleChanged = DesktopScale != NewScale || PixelsPerClientUnit != Ratio;
+			if (!ScaleChanged && Logical == Size) return;
 			Submission.reset();
-			if (Scale != NewScale && (Root.GetCapture() || Root.IsDragDropping())) Root.CancelInteraction();
-			Scale = NewScale;
+			if (ScaleChanged && (Root.GetCapture() || Root.IsDragDropping())) Root.CancelInteraction();
+			DesktopScale = NewScale;
 			Logical = Size;
-			Root.SetSurface(Logical, Scale);
+			PixelsPerClientUnit = Ratio;
+			Root.SetSurface(Logical, DesktopScale * Ratio);
 		}
 
 		auto Dispatch(FMonaInput Event) -> void
 		{
 			SyncGeometry();
+			if (Event.DesktopPosition) Event.Position = DesktopToPixels(*Event.DesktopPosition);
+#if defined(__APPLE__)
+			// Use the workspace shortcut modifier only inside retained UI. Game input stays physical.
+			if (Event.Has(EKeyModFlags::Super) && !Event.Has(EKeyModFlags::Control))
+				Event.Mods = (Event.Mods & ~EKeyModFlags::Super) | EKeyModFlags::Control;
+#endif
 			if (Event.Type == EMonaInput::Down)
 			{
 				const auto Settings = GetDoubleClickSettings();
@@ -269,9 +286,9 @@ namespace Durin::Mona
 		auto& Popups = Surface.Popups;
 		if (!Layer.Elements) return false;
 		const auto Logical = Layer.Bounds.Max - Layer.Bounds.Min;
-		const auto Size = Logical * Surface.Scale;
+		const auto Size = Logical * Surface.DesktopScale;
 		const FVector2f Pixels{std::ceil(Size.x), std::ceil(Size.y)};
-		const auto Start = Owner->GetScreenPosition() + Layer.Bounds.Min * Surface.Scale;
+		const auto Start = Owner->GetScreenPosition() + Layer.Bounds.Min * Surface.DesktopScale;
 		const FVector2f Position{std::round(Start.x), std::round(Start.y)};
 		const bool IsToolTip = !Layer.MenuId;
 		auto Popup = Popups.Acquire(Owner, Layer.MenuId, Depth, [&](const std::shared_ptr<MWindow>& Parent) -> std::shared_ptr<FPopupWindow> {
@@ -1131,8 +1148,7 @@ namespace Durin::Mona
 		if (auto Surface = FindSurface(Native))
 		{
 			Surface->SyncGeometry();
-			const auto OwnerPoint = Surface->Window.GetWindowGeometryInScreen().DesktopToClient(DesktopPosition);
-			Hit.Path = Surface->Root.GetBubblePath(FVector2f(OwnerPoint));
+			Hit.Path = Surface->Root.GetBubblePath(Surface->DesktopToPixels(DesktopPosition));
 			if (RetiredWindows.contains(Native)) return {};
 		}
 		return Hit;
@@ -1201,7 +1217,6 @@ namespace Durin::Mona
 		if (Press && User.Focus.expired() && Source == Native) OnWindowFocus(Native, true);
 		if ((Press || Event.Type == EMonaInput::Up) && !User.HasFocus(Native)) return true;
 		Event.bPointerOccluded = Under && FindSurface(Under->GetNativeWindow()) != Target;
-		Event.Position = FVector2f(Target->Window.GetWindowGeometryInScreen().DesktopToClient(Desktop));
 		Target->Dispatch(Event);
 		// Drag detection can recycle the source or change window order.
 		if (IsDragDropping()) RouteDesktopDrag(Desktop, Event);
@@ -1221,14 +1236,14 @@ namespace Durin::Mona
 		if (Previous != Destination)
 		{
 			Event.bPointerOccluded = true;
-			Event.Position = FVector2f(Previous->Window.GetWindowGeometryInScreen().DesktopToClient(Desktop));
+			Event.Position = Previous->DesktopToPixels(Desktop);
 			if (!Previous->Root.TransferDragTo(Destination->Root, Event)) return;
 			User.PointerSurface = Destination;
 		}
 		if (!Destination->Root.IsDragDropping()) return;
 		if (RetiredWindows.contains(Destination->Window.GetNativeWindow())) return CancelDragDrop();
 		Event.bPointerOccluded = !Hit;
-		Event.Position = FVector2f(Destination->Window.GetWindowGeometryInScreen().DesktopToClient(Desktop));
+		Event.Position = Destination->DesktopToPixels(Desktop);
 		Destination->Root.Dispatch(Event);
 	}
 
