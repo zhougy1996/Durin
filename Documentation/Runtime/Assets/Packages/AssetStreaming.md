@@ -234,6 +234,9 @@ Graph validation and PostLoad can yield while a worker owns an export.
 The owner finishes [deferred callbacks](ObjectLoading.md#postload-and-deferred-work)
 for the component in one event. The pump checks
 the time budget (default 2 ms) between events, including within one root.
+The editor host supplies 10 ms for interactive map changes. The package
+graph reports the read pipeline high-water mark in `pipeline_peak_bytes`.
+This covers charged read storage and scratch, excluding live object memory.
 Graph steps alternate with eligible delegates when both are available.
 Zero budget still permits one event. On budget exhaustion the Tracy zone
 `Asset.OwnerEvent` reports the event kind, duration and pump overrun in ms. The completion

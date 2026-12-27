@@ -362,6 +362,10 @@ GameThread task after compilation. Failed precache attempts end their waits. Mat
 and required draw acquisition apply independently. View-dependent renderer preparation runs
 through the committed viewport. Only automation waits for a presentation receipt.
 
+The host budgets 10 ms for map change work per admitted editor frame and
+2 ms in game and modal frames. Focus affects frame pacing. Individual load
+events can overrun the budget.
+
 Interactive editor opening starts after the [workspace save decision](../../Editor/Architecture/Framework/WorkspaceFramework.md).
 The engine keeps the source World ticking and rendering throughout preflight
 and asset loading. The editor can cancel either phase by operation ID.
