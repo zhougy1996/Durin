@@ -1343,7 +1343,23 @@ namespace Durin::Mona
 			if (Event.Type == EMonaInput::Up) User.ExternalDrag.reset();
 			return FromSurface;
 		}
-		if (Source->GetCursorMode() == ECursorMode::Captured || Source->IsMinimized() || !Source->IsVisible()) return FromSurface;
+		if (Source->IsMinimized() || !Source->IsVisible()) return FromSurface;
+		if (Source->GetCursorMode() == ECursorMode::Captured)
+		{
+			// Locked coordinates are unbounded. Keep the right drag on its owner without desktop hit testing.
+			auto Surface = FindSurface(Source);
+			if (Surface && User.HasFocus(Source) && (Event.Type == EMonaInput::Move
+				|| Event.Type == EMonaInput::Wheel || Event.Type == EMonaInput::RightUp))
+			{
+				Surface->SyncGeometry();
+				if (Surface->Root.GetCapture())
+				{
+					Event.Position = FVector2f(Client) * Surface->PixelsPerClientUnit;
+					Surface->Root.Dispatch(Event);
+				}
+			}
+			return FromSurface;
+		}
 		// Only a retained capture can borrow a move or release from another backend.
 		auto Capture = GetPointerCaptureWindow();
 		auto Target = Capture ? FindSurface(Capture) : nullptr;

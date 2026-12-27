@@ -133,7 +133,6 @@ namespace Durin::LevelEditor
 		float ViewFadeStart = DefaultViewFadeStart;
 		float ViewRenderDistance = DefaultViewRenderDistance;
 		float MovementSpeed = 5.0f;
-		FVector2f FlyLookVelocity{0.0f};
 		FVector3 FlyMovementVelocity{0.0};
 		bool bGPUInstanceCulling = false;
 		bool bShowGrid = true;

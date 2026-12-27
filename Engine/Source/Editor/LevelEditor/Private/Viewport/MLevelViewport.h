@@ -2,7 +2,10 @@
 
 #include "CoreMinimal.h"
 #include "Viewport/LevelEditorViewportInput.h"
+#include "Application/MonaApplication.h"
 #include "Widgets/MViewport.h"
+#include "Widgets/MWindow.h"
+#include "Window/GenericWindow.h"
 #include "Styling/MonaStyle.h"
 #include "Asset/MAssetDragDrop.h"
 
@@ -31,7 +34,9 @@ namespace Durin::LevelEditor
 		enum class EPlayState { Editing, Running, Paused };
 		auto SetPlayState(EPlayState State) -> void
 		{
-			if (std::exchange(PlayState, State) != State) Invalidate(EMonaInvalidateWidgetReason::Paint);
+			if (std::exchange(PlayState, State) == State) return;
+			if (Input.bRightMouseDown) Reset();
+			Invalidate(EMonaInvalidateWidgetReason::Paint);
 		}
 
 		auto Sample() -> FLevelEditorViewportInput
@@ -56,6 +61,7 @@ namespace Durin::LevelEditor
 
 		auto Reset() -> void
 		{
+			ReleaseCursor();
 			Input = {};
 			Input.bCancel = true;
 			Previous.reset();
@@ -113,11 +119,12 @@ namespace Durin::LevelEditor
 			}
 			if (FMonaInput::DefaultSource(Event.Type) == EMonaInputSource::Pointer)
 			{
-				Position = Event.Position;
+				// Virtual motion rotates the camera without moving the picking point.
+				if (CapturedWindow.expired()) Position = Event.Position;
 				bOccluded = Event.bPointerOccluded;
 				if (Event.Type == Move && Previous && HasCapture())
-					Input.MouseDelta += Event.Geometry.SurfaceToPixels(Position - *Previous);
-				Previous = Position;
+					Input.MouseDelta += Event.Geometry.SurfaceToPixels(Event.Position - *Previous);
+				Previous = Event.Position;
 			}
 			switch (Event.Type)
 			{
@@ -125,10 +132,25 @@ namespace Durin::LevelEditor
 				Input.bLeftMousePressed = Input.bLeftMouseDown = true;
 				Input.bLeftMouseDoubleClicked |= Event.bDoubleClick;
 				break;
-			case ContextMenu: Input.bRightMousePressed = Input.bRightMouseDown = true; break;
+			case ContextMenu:
+				Input.bRightMousePressed = Input.bRightMouseDown = true;
+				if (PlayState == EPlayState::Editing && !Input.bAlt)
+				{
+					auto Host = Mona::FMonaApplication::FindWidgetWindow(shared_from_this());
+					auto Native = Host ? Host->GetNativeWindow() : nullptr;
+					if (Native && Native->GetCursorMode() == ECursorMode::Free)
+					{
+						CapturedWindow = Native;
+						Native->SetCursorMode(ECursorMode::Captured);
+					}
+				}
+				break;
 			case MiddleDown: Input.bMiddleMousePressed = Input.bMiddleMouseDown = true; break;
 			case Up: Input.bLeftMouseDown = false; return {.bHandled = true, .bRelease = true};
-			case RightUp: Input.bRightMouseDown = false; return {.bHandled = true, .bRelease = true};
+			case RightUp:
+				Input.bRightMouseDown = false;
+				ReleaseCursor();
+				return {.bHandled = true, .bRelease = true};
 			case MiddleUp: Input.bMiddleMouseDown = false; return {.bHandled = true, .bRelease = true};
 			case Wheel: Input.MouseWheel += Event.WheelDelta; return {.bHandled = true};
 			case Move: return {.bHandled = true};
@@ -156,6 +178,15 @@ namespace Durin::LevelEditor
 		}
 
 	private:
+		auto ReleaseCursor() -> void
+		{
+			auto Native = CapturedWindow.lock();
+			CapturedWindow.reset();
+			if (Native && Native->GetCursorMode() == ECursorMode::Captured)
+				Native->SetCursorMode(ECursorMode::Free);
+		}
+
+		std::weak_ptr<FGenericWindow> CapturedWindow;
 		uint64 PlacementGeneration = 0;
 		std::optional<FPlacement> Placement;
 		FLevelEditorViewportInput Input;

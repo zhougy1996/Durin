@@ -811,34 +811,86 @@ namespace Durin
 		EXPECT_FALSE(Image->TakePlacement(8));
 	}
 
-	TEST_F(FSceneViewportResourceTests, RetainedEmbeddedCaptureRoutesGameplayAndReturnsAfterPause)
+	namespace
 	{
-		ASSERT_FALSE(Mona::FMonaApplication::IsInitialized());
-		struct FRestoreApplication
+		struct FViewportApplication
 		{
 			std::shared_ptr<FGenericApplication> Previous = GApp;
 			bool Exit = GIsRequestingExit;
-			~FRestoreApplication() { Mona::FMonaApplication::Shutdown(); GApp = std::move(Previous); GIsRequestingExit = Exit; }
-		} Restore;
-		class FHost final : public FGenericWindow
+			FViewportApplication()
+			{
+				Mona::FMonaApplication::Create();
+				Mona::FMonaApplication::Get().InitializeRenderer(std::make_unique<Mona::FMonaNullRenderer>());
+			}
+			~FViewportApplication()
+			{
+				Mona::FMonaApplication::Shutdown();
+				GApp = std::move(Previous);
+				GIsRequestingExit = Exit;
+			}
+		};
+
+		struct FViewportHost final : FGenericWindow
 		{
-		public:
+			FVector2d Cursor{30, 40};
+			auto GetCursorPosition() const -> FVector2d override { return Cursor; }
+			auto SetCursorPosition(FVector2d Point) -> void override { Cursor = Point; }
 			auto IsFocused() const -> bool override { return true; }
 			auto IsVisible() const -> bool override { return true; }
 			auto GetWindowSize() const -> FIntPoint override { return {640, 360}; }
 			auto GetViewportSize() const -> FIntPoint override { return {640, 360}; }
 		};
-		Mona::FMonaApplication::Create();
+
+		auto MountViewport(const std::shared_ptr<FViewportHost>& Native,
+			const std::shared_ptr<LevelEditor::MLevelViewport>& View) -> bool
+		{
+			auto Window = std::make_shared<MWindow>();
+			Window->SetNativeWindow(Native);
+			return Window->SetContent(View) && Mona::FMonaApplication::Get().AddNativeWindow(Window, nullptr, false);
+		}
+	}
+
+	TEST_F(FSceneViewportResourceTests, RightDragCapturesBeyondTheWindowAndRestoresOnReleaseOrFocusLoss)
+	{
+		ASSERT_FALSE(Mona::FMonaApplication::IsInitialized());
+		FViewportApplication Restore;
 		auto& App = Mona::FMonaApplication::Get();
-		App.InitializeRenderer(std::make_unique<Mona::FMonaNullRenderer>());
+		auto Native = std::make_shared<FViewportHost>();
+		auto View = std::make_shared<LevelEditor::MLevelViewport>();
+		ASSERT_TRUE(MountViewport(Native, View));
+		auto* Input = App.GetMessageHandler();
+		Input->OnWindowFocus(Native, true);
+		Input->OnMouseDown(Native, EMouseButton::Right, Native->Cursor);
+		ASSERT_EQ(Native->GetCursorMode(), ECursorMode::Captured);
+		Native->Cursor = {730, -60};
+		Input->OnMouseMove(Native, Native->Cursor);
+		Input->OnMouseWheel(Native, 0, 1);
+		Input->OnMouseUp(Native, EMouseButton::Right, Native->Cursor);
+		const auto Drag = View->Sample();
+		EXPECT_TRUE(Drag.bRightMousePressed && !Drag.bRightMouseDown);
+		EXPECT_EQ(Drag.MousePosition, FVector2f(30, 40));
+		EXPECT_EQ(Drag.MouseDelta, FVector2f(700, -100));
+		EXPECT_EQ(Drag.MouseWheel, 1);
+		EXPECT_EQ(Native->GetCursorMode(), ECursorMode::Free);
+		EXPECT_EQ(Native->Cursor, FVector2d(30, 40));
+		EXPECT_FALSE(App.GetPointerCaptureWindow());
+		Input->OnMouseDown(Native, EMouseButton::Right, Native->Cursor);
+		ASSERT_EQ(Native->GetCursorMode(), ECursorMode::Captured);
+		Input->OnWindowFocus(Native, false);
+		EXPECT_EQ(Native->GetCursorMode(), ECursorMode::Free);
+		EXPECT_FALSE(View->Sample().bRightMouseDown);
+	}
+
+	TEST_F(FSceneViewportResourceTests, RetainedEmbeddedCaptureRoutesGameplayAndReturnsAfterPause)
+	{
+		ASSERT_FALSE(Mona::FMonaApplication::IsInitialized());
+		FViewportApplication Restore;
+		auto& App = Mona::FMonaApplication::Get();
 		Tests::FActorEditorFixture Fixture;
 		auto* Editor = Fixture.GetEditor();
-		auto Window = std::make_shared<MWindow>();
-		auto Native = std::make_shared<FHost>();
-		Window->SetNativeWindow(Native);
+		auto Native = std::make_shared<FViewportHost>();
 		auto View = std::make_shared<LevelEditor::MLevelViewport>();
-		ASSERT_TRUE(Window->SetContent(View));
-		ASSERT_TRUE(App.AddNativeWindow(Window, nullptr, false));
+		ASSERT_TRUE(MountViewport(Native, View));
 		auto* Input = App.GetMessageHandler();
 		Input->OnWindowFocus(Native, true);
 		ASSERT_TRUE(Editor->StartPlaySession({.SourceLevel = Fixture.GetWorld()->GetPersistentLevel(), .GameMode = nullptr}));
