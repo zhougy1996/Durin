@@ -40,6 +40,16 @@ namespace Durin
 		DPROPERTY(ScriptReadOnly)
 		FTransform WorldTransform;
 	};
+	// Identifies the creation record for the first inline name, without holding a recording open.
+	class FComponentCreation
+	{
+		friend class DEditorActorSubsystem;
+		TObjectKey<DActorComponent> Component;
+		FName DefaultName;
+		uint64 HistoryId = 0;
+		FTransactionId TransactionId = 0;
+	};
+
 	// General actor/component edits share the admitting editor host's history.
 	DCLASS(ScriptType)
 	class DEditorActorSubsystem : public DEditorSubsystem
@@ -114,15 +124,26 @@ namespace Durin
 		DURINED_API auto DeleteActorFolder(DLevel& Level, FGuid FolderId, const FActorEditContext& Context) -> bool;
 		DURINED_API auto MoveActorsToFolder(DLevel& Level, std::span<AActor* const> Actors, FGuid FolderId,
 			EDetachmentTransformRule Rule, const FActorEditContext& Context) -> bool;
-		DURINED_API auto AddComponent(AActor& Owner, DClass* Class, DSceneComponent* Parent, const FActorEditContext& Context) -> DActorComponent*;
+		DURINED_API auto AddComponent(AActor& Owner, DClass* Class, DSceneComponent* Parent,
+			const FActorEditContext& Context, FComponentCreation* Creation = nullptr) -> DActorComponent*;
 		DURINED_API auto CopyComponents(AActor& Owner, std::span<DActorComponent* const> Sources, const FActorEditContext& Context) -> bool;
 		DURINED_API auto CanPasteComponent(const AActor& Owner) const -> bool;
 		DURINED_API auto PasteComponents(AActor& Owner, DSceneComponent* Parent, const FActorEditContext& Context) -> std::vector<DActorComponent*>;
 		DURINED_API static auto CanMakeComponentRoot(AActor& Owner, DSceneComponent* Component) -> bool;
 		DURINED_API auto MakeComponentRoot(AActor& Owner, DSceneComponent* Component, const FActorEditContext& Context) -> bool;
+		DURINED_API static auto CanDeleteComponents(AActor& Owner, std::span<DActorComponent* const> Parts) -> bool;
+		DURINED_API static auto CanDuplicateComponents(AActor& Owner, std::span<DActorComponent* const> Parts) -> bool;
+		DURINED_API auto DuplicateComponents(AActor& Owner, std::span<DActorComponent* const> Parts,
+			const FActorEditContext& Context) -> std::vector<DActorComponent*>;
+		DURINED_API auto DeleteComponents(AActor& Owner, std::span<DActorComponent* const> Parts, const FActorEditContext& Context) -> bool;
+		DURINED_API static auto GetReparentRoots(AActor& Owner, std::span<DActorComponent* const> Parts,
+			DSceneComponent* Parent) -> std::vector<DSceneComponent*>;
+		DURINED_API auto ReparentComponents(AActor& Owner, std::span<DActorComponent* const> Parts, DSceneComponent* Parent,
+			const FActorEditContext& Context) -> bool;
 		DURINED_API auto DuplicateComponent(AActor& Owner, DActorComponent* Source, const FActorEditContext& Context) -> DActorComponent*;
 		DURINED_API auto DeleteComponent(AActor& Owner, DActorComponent* Component, const FActorEditContext& Context) -> bool;
-		DURINED_API auto RenameComponent(AActor& Owner, DActorComponent* Component, FName Name, const FActorEditContext& Context) -> bool;
+		DURINED_API auto RenameComponent(AActor& Owner, DActorComponent* Component, FName Name,
+			const FActorEditContext& Context, const FComponentCreation* Creation = nullptr) -> bool;
 		// Structural eligibility shared by drag previews and transaction submission. A null parent detaches.
 		DURINED_API static auto CanReparentComponent(AActor& Owner, DSceneComponent* Component, DSceneComponent* Parent) -> bool;
 		DURINED_API auto ReparentComponent(AActor& Owner, DSceneComponent* Component, DSceneComponent* Parent, const FActorEditContext& Context) -> bool;
@@ -140,6 +161,8 @@ namespace Durin
 		template<typename F>
 		auto RunActorEdit(const FActorEditContext& Context, DLevel* Level, AActor* Owner, F Operation,
 			std::string* OutError = nullptr) -> std::invoke_result_t<F>;
+		auto CloneComponents(AActor& Owner, std::span<DActorComponent* const> Originals, DSceneComponent* Parent,
+			const FActorEditContext& Context) -> std::vector<DActorComponent*>;
 		struct FComponentCopy;
 		std::shared_ptr<const FComponentCopy> ComponentClipboard;
 		struct FActorCopy;

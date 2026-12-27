@@ -6,13 +6,14 @@
 #include "Components/SceneComponent.h"
 #include "Engine/Actor.h"
 #include "Engine/Level.h"
-#include "Widgets/EditorRenameDialog.h"
+#include "Widgets/MLevelRenameEntry.h"
+#include "Workspace/LevelEditorCommands.h"
 #include "LevelEditorSelectionSet.h"
 #include "ILevelEditor.h"
 #include "Panels/DetailsPanelTargeting.h"
 #include "Mona.h"
 #include "EditorIcons.h"
-#include "Widgets/MTreeExpander.h"
+#include "Widgets/MTreeRow.h"
 
 namespace Durin::LevelEditor
 {
@@ -32,30 +33,11 @@ namespace Durin::LevelEditor
 			return EEditorIcon::Grid;
 		}
 
-		class MComponentRow final : public MTableRow
-		{
-		public:
-			std::function<void(FVector2f)> Menu;
-			auto OnInput(const FMonaInput& Event) -> FMonaReply override
-			{
-				if (Event.Type != EMonaInput::ContextMenu || !Menu) return MTableRow::OnInput(Event);
-				Menu(Event.Position);
-				return {true};
-			}
-
-			auto OnCanAcceptDrop(const FMonaDragDropEvent& Event, EMonaItemDropZone, FMonaListItemId Id) const
-				-> std::optional<EMonaItemDropZone> override
-			{
-				return MTableRow::OnCanAcceptDrop(Event, EMonaItemDropZone::OntoItem, Id);
-			}
-		};
-
 		class MComponentTree final : public MHorizontalBox
 		{
 		public:
-			std::function<void()> Rename;
-			std::function<void(bool)> Clipboard;
-			static constexpr float RowHeight = 23.f;
+			std::shared_ptr<FMonaUICommandList> Commands;
+			static constexpr float RowHeight = MTreeRow::CompactHeight;
 			std::shared_ptr<MSizeBox> Box = std::make_shared<MSizeBox>();
 			std::shared_ptr<MTreeView> Tree;
 			bool RestoreFocus = false;
@@ -71,17 +53,9 @@ namespace Durin::LevelEditor
 				if (std::exchange(RestoreFocus, false)) Tree->RequestFocus();
 			}
 
-			auto OnInput(const FMonaInput& Event) -> FMonaReply override
+			auto GetCommandList() const -> std::shared_ptr<const FMonaUICommandList> override
 			{
-				if (Clipboard && Tree->HasFocus() && Event.Type == EMonaInput::KeyDown && Event.Mods == EKeyModFlags::Control
-					&& (Event.Key == EKey::C || Event.Key == EKey::V))
-				{
-					Clipboard(Event.Key == EKey::V);
-					return {true};
-				}
-				if (!Rename || Event.Type != EMonaInput::KeyDown || Event.Key != EKey::F2 || Event.Mods != EKeyModFlags::None) return {};
-				Rename();
-				return {true};
+				return Tree->HasFocus() ? Commands : nullptr;
 			}
 		};
 	}
@@ -147,6 +121,9 @@ namespace Durin::LevelEditor
 			Locked.reset();
 			Next = Selected();
 		}
+		// SetObjects and Tick may replace the header. Preserve keyboard ownership only on the same Actor.
+		if (auto Tree = ComponentTree.lock(); Tree && Tree->HasFocus() && Selection.Actor == Next.Actor)
+			FocusTree = true;
 		if (std::exchange(PartsChanged, false) || Next != Selection || !IsHeaderCurrent())
 		{
 			Selection = std::move(Next);
@@ -174,7 +151,7 @@ namespace Durin::LevelEditor
 		}
 		Current->Tick();
 		UpdateComponentMenu();
-		if (!Context.RenameDialog) Renaming = {};
+		RefreshComponentRename();
 		FocusTree = false;
 	}
 
@@ -201,7 +178,11 @@ namespace Durin::LevelEditor
 		Selection = {};
 		SelectedParts.clear();
 		RangeAnchor = {};
-		Renaming = {};
+		ComponentTree.reset();
+		EditingRow.reset();
+		RenameEntry.reset();
+		PendingRename = {};
+		FocusTree = false;
 		Locked.reset();
 		Components.clear();
 	}
@@ -239,49 +220,48 @@ namespace Durin::LevelEditor
 		return true;
 	}
 
-	auto FMonaDetails::ChooseComponent(MTreeView& Tree, FMonaListItemId Id, EKeyModFlags Mods, bool All) -> void
+	auto FMonaDetails::ChooseComponent(MTreeView& Tree, FMonaListItemId Id, FMonaTreeSelection::EGesture Gesture) -> bool
 	{
+		using EGesture = FMonaTreeSelection::EGesture;
 		const auto Previous = Selection;
 		const auto Header = CurrentHeader.lock();
 		if (!Header || !IsSelectionCurrent() || !IsHeaderCurrent() || !Settle(false) || !Prepare()
-			|| Header != CurrentHeader.lock() || Selected() != Previous || !IsHeaderCurrent()) return;
+			|| Header != CurrentHeader.lock() || Selected() != Previous || !IsHeaderCurrent()) return false;
 		auto KeyOf = [&](FMonaListItemId Item) { return Item.Value < 2 ? FPart{} : Components.at(Item.Value - 2).Key; };
 		auto Key = KeyOf(Id);
 		auto Eligible = [](FPart Part) {
 			auto* Item = Part.ResolveObjectPtr();
 			return Item && Item->GetCreationMethod() != EComponentCreationMethod::Generated;
 		};
+		const bool All = Gesture == EGesture::SelectAll;
 		if (!All && !Eligible(Key))
 		{
 			SelectParts({Key});
-			return;
+			return true;
 		}
-		const bool Control = (Mods & EKeyModFlags::Control) != EKeyModFlags::None;
-		const bool Shift = (Mods & EKeyModFlags::Shift) != EKeyModFlags::None;
-		auto Parts = Control && !All && !Previous.bGenerated ? SelectedParts : std::vector<FPart>{};
-		auto Order = Tree.GetItemsSource()->GetItems();
-		auto Anchor = std::ranges::find(Order, RangeAnchor, KeyOf);
-		if (All || (Shift && !RangeAnchor.IsNull() && Anchor != Order.end()))
+		const bool Extend = Gesture == EGesture::Toggle || Gesture == EGesture::Add || Gesture == EGesture::AddRange;
+		auto Parts = Extend && !Previous.bGenerated ? SelectedParts : std::vector<FPart>{};
+		FPart Anchor = Key;
+		if (All || Gesture == EGesture::Range || Gesture == EGesture::AddRange)
 		{
-			auto End = std::ranges::find(Order, Id);
-			if (!All && End == Order.end()) return;
-			auto First = All ? Order.begin() : std::min(Anchor, End);
-			auto Last = All ? Order.end() : std::max(Anchor, End) + 1;
-			for (; First != Last; ++First)
-			{
-				auto Item = KeyOf(*First);
-				if (Eligible(Item) && Item != Key && !std::ranges::contains(Parts, Item)) Parts.push_back(Item);
-			}
+			const auto Source = Tree.GetItemsSource();
+			auto Items = Source->GetItems();
 			if (!All)
 			{
-				std::erase(Parts, Key);
-				Parts.insert(Parts.begin(), Key);
+				auto Start = std::ranges::find(Components, RangeAnchor, &FComponentOption::Key);
+				const FMonaListItemId First{Start == Components.end() ? 0 : size_t(Start - Components.begin()) + 2};
+				Items = FMonaTreeSelection::Range(*Source, First, Id);
+				if (Items.size() > 1) Anchor = RangeAnchor;
 			}
-			SelectParts(std::move(Parts), All ? FPart{} : RangeAnchor);
-			return;
+			for (auto Item : Items)
+			{
+				auto Part = KeyOf(Item);
+				if (Eligible(Part) && Part != Key && !std::ranges::contains(Parts, Part)) Parts.push_back(Part);
+			}
 		}
-		if (!std::erase(Parts, Key)) Parts.insert(Parts.begin(), Key);
-		SelectParts(std::move(Parts));
+		if (!All && (!std::erase(Parts, Key) || Gesture != EGesture::Toggle)) Parts.insert(Parts.begin(), Key);
+		SelectParts(std::move(Parts), Anchor);
+		return true;
 	}
 
 	auto FMonaDetails::SelectParts(std::vector<FPart> Parts, FPart Anchor) -> void
@@ -295,6 +275,58 @@ namespace Durin::LevelEditor
 		FocusTree = true;
 		if (Locked) Locked->Component = Part;
 		else if (auto* Set = Editor.GetMutableSelectionSet()) Set->SelectComponent(Part.ResolveObjectPtr());
+	}
+
+	auto FMonaDetails::RefreshComponentRename() -> void
+	{
+		auto Tree = ComponentTree.lock();
+		if (!Tree) return;
+		if (RenameEntry)
+		{
+			if (RenameEntry->IsMounted() && RenameEntry->IsEditingText()
+				&& RenameEntry->Target.CurrentName(Context) == RenameEntry->Original) return;
+			if (RenameEntry->HasFocus()) Tree->RequestFocus();
+			if (auto Row = EditingRow.lock(); Row && RenameEntry->IsMounted()) Row->SetEditor(nullptr);
+			EditingRow.reset();
+			RenameEntry.reset();
+		}
+		if (PendingRename.Part.IsNull() || !Tree->IsMounted() || Tree->IsTreeRefreshPending()) return;
+		// The replacement tree requests focus after layout, one tick after the Add command.
+		if (PendingRename.Creation && !Tree->HasFocus() && FocusTree) return;
+		auto Request = std::exchange(PendingRename, {});
+		const FLevelRenameTarget Target{TObjectKey(Context.GetLevel()), Selection.Actor, Request.Part};
+		auto Name = Target.CurrentName(Context);
+		auto It = std::ranges::find(Components, Request.Part, &FComponentOption::Key);
+		if (!Name || It == Components.end() || !Tree->HasFocus()) return;
+		const FMonaListItemId Id{size_t(It - Components.begin()) + 2};
+		auto Row = std::static_pointer_cast<MTreeRow>(Tree->GetVisibleRow(Id));
+		if (!Row)
+		{
+			if (Tree->RequestRevealItem(Id)) PendingRename = std::move(Request);
+			return;
+		}
+		EditingRow = Row;
+		RenameEntry = std::make_shared<MLevelRenameEntry>();
+		RenameEntry->SetName("ComponentName");
+		RenameEntry->Commit = [Weak = weak_from_this(), Header = CurrentHeader, Entry = std::weak_ptr(RenameEntry),
+			Creation = std::move(Request.Creation)](const std::string& Text) {
+			auto Self = Weak.lock();
+			auto Field = Entry.lock();
+			if (!Self || !Field || Self->RenameEntry != Field || Header.lock() != Self->CurrentHeader.lock()
+				|| !Self->CanEditComponents() || !Self->IsHeaderCurrent()
+				|| Field->Target.CurrentName(Self->Context) != Field->Original) return false;
+			auto Error = Self->Workspace->CommitRename(Self->Context, Field->Target, Text, Creation.get());
+			if (!Error.empty())
+			{
+				Field->SetToolTipText(Error);
+				Self->Editor.ReportEditError(std::move(Error));
+				return false;
+			}
+			Self->FocusTree = true;
+			return true;
+		};
+		Row->SetEditor(RenameEntry);
+		RenameEntry->Start(Target, *Name);
 	}
 
 	auto FMonaDetails::BuildTree(AActor& Actor, const std::shared_ptr<MVerticalBox>& Header) -> void
@@ -328,31 +360,29 @@ namespace Durin::LevelEditor
 		const auto Weak = weak_from_this();
 		auto Tree = std::make_shared<MTreeView>(MComponentTree::RowHeight, FMonaTreeItemsSource::Create(Items),
 			[Labels = std::move(Labels), Weak, Parent = CurrentHeader](FMonaListItemId Id, std::shared_ptr<MWidget> Recycled) {
-				auto Row = std::static_pointer_cast<MComponentRow>(Recycled);
-				if (!Row) Row = std::make_shared<MComponentRow>();
-				Row->Menu = [Weak, Parent, Id, Item = std::weak_ptr(Row)](FVector2f Point) {
-					auto Self = Weak.lock();
-					auto Current = Item.lock();
-					if (!Self || !Current || !Self->View || Parent.lock() != Self->CurrentHeader.lock()
-						|| Current->GetItemId() != Id || !Self->CanEditComponents()) return;
-					auto Part = Id.Value == 1 ? FPart{} : Self->Components.at(Id.Value - 2).Key;
-					Self->OpenComponents(Part, false, Current->GetOwnerList(), Point);
-				};
-				auto Line = std::make_shared<MHorizontalBox>();
-				Line->AddChild(std::make_shared<MTreeExpander>());
+				auto Row = std::static_pointer_cast<MTreeRow>(Recycled);
+				if (!Row)
+				{
+					Row = std::make_shared<MTreeRow>();
+					Row->BuildRow([Weak, Parent, Item = std::weak_ptr(Row)](FMonaListItemId CurrentId, FVector2f Point) {
+						auto Self = Weak.lock();
+						auto Current = Item.lock();
+						if (!Self || !Current || !Self->View || Parent.lock() != Self->CurrentHeader.lock()
+							|| !Self->CanEditComponents() || !Self->IsHeaderCurrent()) return;
+						auto Part = CurrentId.Value == 1 ? FPart{} : Self->Components.at(CurrentId.Value - 2).Key;
+						Self->OpenComponents(Part, false, Current->GetOwnerList(), Point);
+					});
+				}
 				const auto& [Text, Icon, IsRoot] = Labels.at(Id.Value - 1);
-				Line->AddChild(std::make_shared<MImage>(EditorIcon(Icon)),
-					{}, {.Padding = {0, 0, 5, 0}, .Vertical = EMonaAlign::Center});
-				Line->AddChild(std::make_shared<MEllipsisLabel>(Text), FMonaBoxSize::Fill(), {.Vertical = EMonaAlign::Center});
-				if (IsRoot)
-					Line->AddChild(std::make_shared<MLabel>("Root", &FMonaStyles::Caption), {},
-						{.Padding = {6, 0, 6, 0}, .Vertical = EMonaAlign::Center});
-				Row->SetContent(Line, {.Padding = {4, 0, 4, 0}});
+				Row->SetItem(EditorIcon(Icon), Text, IsRoot ? "Root" : "");
 				Row->SetToolTipText(IsRoot ? Text + " (Root Component)" : Text);
 				return Row;
 			});
 		Tree->SetName("DetailsComponents");
-		Tree->SetSelectionMode(EMonaSelectionMode::Multi);
+		FMonaTreeSelection::Bind(*Tree, [Weak, Parent = CurrentHeader, &List = *Tree](auto Gesture, auto Id) {
+			auto Self = Weak.lock();
+			return Self && Self->View && Parent.lock() == Self->CurrentHeader.lock() && Self->ChooseComponent(List, Id, Gesture);
+		});
 		Tree->SetItemExpansion(Root, true, true);
 		std::vector<FMonaListItemId> Highlight;
 		for (auto Key : SelectedParts)
@@ -361,52 +391,32 @@ namespace Durin::LevelEditor
 		Tree->SetSelectionProjection(Highlight, SelectedId);
 		Tree->RequestRevealItem(SelectedId);
 		BindComponentDrag(Tree);
-		Tree->SetOnSelectionIntent([Weak, Parent = CurrentHeader, &List = *Tree]
-			(auto Intent, FMonaListItemId Id, EKeyModFlags Mods) {
-			using EIntent = MListView::ESelectionIntent;
-			// Rebuilding on press would retire the drag source before the pointer moves.
-			// Native mouse-up carries no modifiers. Keep the gesture from mouse-down.
-			if (Intent == EIntent::Press)
-			{
-				if (auto Self = Weak.lock()) Self->ComponentPressMods = Mods;
-				return MListView::EPressResult::Defer;
-			}
-			if (Intent == EIntent::SelectAll || (Id.Value && (Intent == EIntent::Release || Intent == EIntent::Navigate || Intent == EIntent::Activate)))
-				if (auto Self = Weak.lock(); Self && Self->View && Parent.lock() == Self->CurrentHeader.lock())
-					Self->ChooseComponent(List, Id, Intent == EIntent::Release ? Self->ComponentPressMods : Mods, Intent == EIntent::SelectAll);
-			return MListView::EPressResult::Handle;
-		});
 		auto Row = std::make_shared<MComponentTree>();
 		Row->Tree = Tree;
-		Row->Clipboard = [Weak, Header = CurrentHeader](bool Paste) {
-			if (auto Self = Weak.lock(); Self && Header.lock() == Self->CurrentHeader.lock())
-				Self->EditPart(Paste ? EPartAction::Paste : EPartAction::Copy, Self->Selection.Component);
-		};
+		ComponentTree = Tree;
+		if (Workspace)
+		{
+			Tree->SetSelectAllCommand(Workspace->ComponentSelectAll);
+			Row->Commands = BindPartCommands(Selection.Component, Tree);
+		}
 		Row->Box->SetContent(Tree);
 		Row->AddChild(Row->Box, FMonaBoxSize::Fill());
-		const FLevelRenameTarget Target{TObjectKey(Context.GetLevel()), Selection.Actor, Selection.Component};
-		if (FocusTree || (!Context.RenameDialog && !Target.Component.IsNull() && Renaming == Target.Component))
-			Row->RestoreFocus = true;
+		Row->RestoreFocus = FocusTree;
 		if (SelectedParts.size() > 1)
 			Row->AddChild(std::make_shared<MLabel>(std::format("{} selected", SelectedParts.size()), &FMonaStyles::Caption),
 				{}, {.Padding = {5, 0, 0, 0}, .Vertical = EMonaAlign::Center});
-		else if (!Selection.Component.IsNull() && !Selection.bReadOnly && Target.CurrentName(Context))
-		{
-			Row->Rename = [Weak, Parent = CurrentHeader, Target] {
-				auto Self = Weak.lock();
-				if (Self && Parent.lock() == Self->CurrentHeader.lock())
-					Self->EditPart(EPartAction::Rename, Target.Component);
-			};
-			auto Rename = MButton::Create("Rename", Row->Rename);
-			Rename->SetToolTipText("Rename component (F2)");
-			Row->AddChild(Rename, {}, {.Padding = {4, 0, 0, 0}, .Vertical = EMonaAlign::Center});
-		}
 		Header->AddChild(Row, {}, {.Padding = {4, 0, 4, 0}});
 	}
 
 	auto FMonaDetails::BuildHeader(const std::shared_ptr<MVerticalBox>& Header) -> FDetailsViewHeader
 	{
 		if (ComponentLayer && !ComponentLayer->IsCollapsed()) ComponentLayer->Close();
+		ComponentTree.reset();
+		EditingRow.reset();
+		RenameEntry.reset();
+		// Only an Add request follows the selected component into its newly built header.
+		if (!PendingRename.Creation || PendingRename.Part != Selection.Component || !CanEditComponents())
+			PendingRename = {};
 		CurrentHeader = Header;
 		Components.clear();
 		auto* Actor = Selection.Actor.ResolveObjectPtr();

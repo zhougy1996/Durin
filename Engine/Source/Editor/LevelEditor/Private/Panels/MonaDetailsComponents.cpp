@@ -9,13 +9,15 @@
 #include "Components/ShapeComponent.h"
 #include "DObject/Class.h"
 #include "DObject/DObjectGlobals.h"
+#include "Editor/EditorHistoryCommands.h"
 #include "EditorIcons.h"
 #include "Engine/Actor.h"
 #include "Engine/Level.h"
 #include "ILevelEditor.h"
 #include "Misc/StringHelper.h"
-#include "Widgets/EditorRenameDialog.h"
+#include "Workspace/LevelEditorCommands.h"
 #include "Widgets/MSearchBox.h"
+#include "Widgets/MTreeRow.h"
 #include "Widgets/MTreeView.h"
 
 namespace Durin::LevelEditor
@@ -32,19 +34,27 @@ namespace Durin::LevelEditor
 			return "Gameplay";
 		}
 
+		class MShortcutLabel final : public MLabel
+		{
+		public:
+			using MLabel::MLabel;
+			auto IsSelfHitTestVisible() const -> bool override { return false; }
+		};
+
 		struct FComponentDrag final : FMonaDecoratedDragDropOp
 		{
 			using FMonaDecoratedDragDropOp::FMonaDecoratedDragDropOp;
 			std::weak_ptr<MVerticalBox> Header;
 			TObjectKey<DActorComponent> Source;
+			std::vector<TObjectKey<DActorComponent>> Selection;
 		};
 	}
 
-	class MComponentMenu final : public TMonaStyled<MVerticalBox, &FMonaStyles::Tool>
+	class MComponentMenu final : public MTreeMenu
 	{
 	public:
 		std::shared_ptr<MSearchBox> Search;
-		std::vector<std::shared_ptr<MButton>> Entries;
+		auto EntryCount() const -> size_t { return Entries.size(); }
 		struct FCategory
 		{
 			std::shared_ptr<MLabel> Heading;
@@ -75,23 +85,6 @@ namespace Durin::LevelEditor
 			}
 			Empty->SetCollapsed(Any);
 		}
-
-		auto ApplyStyle(const FMonaButtonStyle& Style) -> void override
-		{
-			auto Item = Style;
-			Item.CaptionAlignment = EMonaAlign::Fill;
-			Item.Label.HorizontalPadding = 10;
-			for (auto& Button : Entries) Button->SetStyle(Item);
-		}
-
-		auto OnInput(const FMonaInput& Event) -> FMonaReply override
-		{
-			if (Event.GetNavigation() == EMonaNavigation::Down)
-				return {.bHandled = true, .Navigation = EMonaNavigation::Next};
-			if (Event.GetNavigation() == EMonaNavigation::Up)
-				return {.bHandled = true, .Navigation = EMonaNavigation::Previous};
-			return {};
-		}
 	};
 
 	auto FMonaDetails::UpdateComponentMenu() -> void
@@ -107,6 +100,77 @@ namespace Durin::LevelEditor
 			&& Context.GetLevel()->ContainsActor(Actor) && !Actor->HasBegunPlay();
 	}
 
+	auto FMonaDetails::PartTargets(FPart Part) const -> std::vector<DActorComponent*>
+	{
+		std::vector<DActorComponent*> Targets;
+		if (std::ranges::contains(SelectedParts, Part))
+			for (auto Key : SelectedParts) Targets.push_back(Key.ResolveObjectPtr());
+		else if (!Part.IsNull()) Targets.push_back(Part.ResolveObjectPtr());
+		return Targets;
+	}
+
+	auto FMonaDetails::CanRunPart(EPartAction Action, FPart Part) -> bool
+	{
+		if (!CanEditComponents() || !IsHeaderCurrent() || RenameEntry) return false;
+		auto* Actor = Selection.Actor.ResolveObjectPtr();
+		auto* Component = Part.ResolveObjectPtr();
+		if (!Part.IsNull() && (!DetailsPanelTargeting::ResolveSelectedComponent(Actor, Component)
+			|| Component->GetCreationMethod() == EComponentCreationMethod::Generated)) return false;
+		const auto Sources = PartTargets(Part);
+		switch (Action)
+		{
+		case EPartAction::Add: return true;
+		case EPartAction::Rename: return Sources.size() == 1 && !Component->IsTemplateObject();
+		case EPartAction::Copy: return Component != nullptr;
+		case EPartAction::Paste: return Context.GetActorEditor()->CanPasteComponent(*Actor);
+		case EPartAction::Duplicate: return DEditorActorSubsystem::CanDuplicateComponents(*Actor, Sources);
+		case EPartAction::Delete: return DEditorActorSubsystem::CanDeleteComponents(*Actor, Sources);
+		case EPartAction::MakeRoot:
+			return Sources.size() == 1 && DEditorActorSubsystem::CanMakeComponentRoot(*Actor, Cast<DSceneComponent>(Component));
+		case EPartAction::Reparent:
+			return std::ranges::any_of(DEditorActorSubsystem::GetReparentRoots(*Actor, Sources, nullptr),
+				[](auto* Item) { return Item->GetAttachParent(); });
+		}
+		return false;
+	}
+
+	auto FMonaDetails::BindPartCommands(FPart Part, std::weak_ptr<MWidget> Restore, std::optional<FVector2f> Point)
+		-> std::shared_ptr<FMonaUICommandList>
+	{
+		auto List = std::make_shared<FMonaUICommandList>(Commands.Actions);
+		const auto Weak = weak_from_this();
+		// A menu can outlive the row that opened it. Share one captured selection across its bindings.
+		const auto Parts = std::make_shared<const std::vector<FPart>>(SelectedParts);
+		auto Bind = [&](const FMonaUICommand& Command, EPartAction Action) {
+			List->MapAction(Command, {
+				[Weak, Part, Action, Restore, Point] {
+					auto Self = Weak.lock();
+					if (!Self) return;
+					if (Action != EPartAction::Add) Self->EditPart(Action, Part);
+					else if (auto Anchor = Restore.lock())
+					{
+						auto Bounds = Anchor->GetArrangedGeometry().Bounds;
+						Self->OpenComponents(Part, true, Anchor, Point.value_or(FVector2f{Bounds.Min.x, Bounds.Min.y}));
+					}
+				},
+				[Weak, Header = CurrentHeader, Parts, Part, Action] {
+					auto Self = Weak.lock();
+					return Self && !Header.expired() && Header.lock() == Self->CurrentHeader.lock()
+						&& *Parts == Self->SelectedParts && Self->CanRunPart(Action, Part);
+				}});
+		};
+		Bind(Workspace->ComponentAdd, EPartAction::Add);
+		Bind(Workspace->ComponentRename, EPartAction::Rename);
+		Bind(Workspace->Copy, EPartAction::Copy);
+		Bind(Workspace->Paste, EPartAction::Paste);
+		Bind(Workspace->Duplicate, EPartAction::Duplicate);
+		Bind(Workspace->DeleteSelection, EPartAction::Delete);
+		Bind(Workspace->ComponentBackspace, EPartAction::Delete);
+		Bind(Workspace->ComponentDetach, EPartAction::Reparent);
+		Bind(Workspace->ComponentMakeRoot, EPartAction::MakeRoot);
+		return List;
+	}
+
 	auto FMonaDetails::EditPart(EPartAction Action, FPart Part, FPart Parent, TObjectKey<DClass> Type) -> bool
 	{
 		auto Header = CurrentHeader.lock();
@@ -119,21 +183,20 @@ namespace Durin::LevelEditor
 			|| Component->GetCreationMethod() == EComponentCreationMethod::Generated))
 			|| (!Parent.IsNull() && !Destination)) return false;
 		auto* Commands = Context.GetActorEditor();
+		const auto Sources = PartTargets(Part);
 		DActorComponent* Next = nullptr;
-		std::vector<FPart> Pasted;
+		std::shared_ptr<FComponentCreation> Creation;
+		std::vector<FPart> Created;
 		bool Applied = false;
 		switch (Action)
 		{
 		case EPartAction::Add:
-			Next = Commands->AddComponent(*Actor, Type.ResolveObjectPtr(), Destination, {false});
+			Creation = std::make_shared<FComponentCreation>();
+			Next = Commands->AddComponent(*Actor, Type.ResolveObjectPtr(), Destination, {false}, Creation.get());
 			Applied = Next != nullptr;
 			break;
 		case EPartAction::Copy:
 		{
-			std::vector<DActorComponent*> Sources;
-			if (std::ranges::contains(SelectedParts, Part))
-				for (auto Key : SelectedParts) Sources.push_back(Key.ResolveObjectPtr());
-			else if (Component) Sources.push_back(Component);
 			if (Commands->CopyComponents(*Actor, Sources, {false})) return true;
 			Editor.ReportEditError("Could not copy the selected components.");
 			return false;
@@ -141,26 +204,25 @@ namespace Durin::LevelEditor
 		case EPartAction::Paste:
 			if (!Commands->CanPasteComponent(*Actor)) return false;
 			for (auto* Item : Commands->PasteComponents(*Actor, Cast<DSceneComponent>(Component), {false}))
-				Pasted.emplace_back(Item);
-			Applied = !Pasted.empty();
+				Created.emplace_back(Item);
+			Applied = !Created.empty();
 			break;
 		case EPartAction::MakeRoot:
 			Applied = Commands->MakeComponentRoot(*Actor, Cast<DSceneComponent>(Component), {false});
 			Next = Component;
 			break;
 		case EPartAction::Duplicate:
-			Next = Commands->DuplicateComponent(*Actor, Component, {false});
-			Applied = Next != nullptr;
+			for (auto* Item : Commands->DuplicateComponents(*Actor, Sources, {false})) Created.emplace_back(Item);
+			Applied = !Created.empty();
 			break;
 		case EPartAction::Delete:
-			Applied = Commands->DeleteComponent(*Actor, Component, {false});
+			Applied = Commands->DeleteComponents(*Actor, Sources, {false});
 			break;
 		case EPartAction::Rename:
-			if (!FEditorRenameDialog::Open(Context, {TObjectKey(Context.GetLevel()), Selection.Actor, Part})) return false;
-			Renaming = Part;
+			PendingRename = {Part, {}};
 			return true;
 		case EPartAction::Reparent:
-			Applied = Commands->ReparentComponent(*Actor, Cast<DSceneComponent>(Component), Destination, {false});
+			Applied = Commands->ReparentComponents(*Actor, Sources, Destination, {false});
 			Next = Component;
 			break;
 		}
@@ -172,9 +234,15 @@ namespace Durin::LevelEditor
 		// Lifecycle callbacks may have retired the selection while publishing the change.
 		if (Header == CurrentHeader.lock() && Selected().Actor == Selection.Actor)
 		{
-			// Deleting a different row should preserve the current inspection.
-			if (!Pasted.empty()) SelectParts(std::move(Pasted));
-			else if (Action != EPartAction::Delete || Part == Selection.Component) SelectParts({FPart(Next)});
+			// Rebuilding the tree replaces the focused widget even when its selection is unchanged.
+			FocusTree = true;
+			if (Creation && Workspace) PendingRename = {FPart(Next), std::move(Creation)};
+			if (!Created.empty()) SelectParts(std::move(Created));
+			else if (Action == EPartAction::Delete)
+			{
+				if (std::ranges::contains(SelectedParts, Part)) SelectParts({});
+			}
+			else if (Action != EPartAction::Reparent || Sources.size() == 1) SelectParts({FPart(Next)});
 		}
 		return true;
 	}
@@ -205,19 +273,8 @@ namespace Durin::LevelEditor
 
 		auto Menu = std::make_shared<MComponentMenu>();
 		auto List = std::make_shared<MScrollBox>();
-		std::shared_ptr<MWidget> Initial;
 		auto Entry = [&](std::string Name, std::function<void()> Run, bool Enabled = true) {
-			auto Button = MButton::Create(std::move(Name), [Weak = weak_from_this(), Active = std::weak_ptr(Menu), Run = std::move(Run)] {
-				auto Self = Weak.lock();
-				if (!Self || !Self->View || Active.expired() || Self->ComponentLayer->IsCollapsed() || Self->ActiveMenu.lock() != Active.lock()) return;
-				Self->ComponentLayer->Close();
-				Run();
-			});
-			Button->SetStyleRole(&FMonaStyles::Tool);
-			Button->SetEnabled(Enabled);
-			if (!Initial && Enabled) Initial = Button;
-			List->AddChild(Button);
-			Menu->Entries.push_back(Button);
+			List->AddChild(Menu->MakeEntry(std::move(Name), std::move(Run), Enabled));
 		};
 		auto Run = [Weak = weak_from_this(), Header = CurrentHeader, Part](EPartAction Action, FPart Parent = {}, TObjectKey<DClass> Type = {}) {
 			if (auto Self = Weak.lock(); Self && Header.lock() == Self->CurrentHeader.lock())
@@ -236,7 +293,7 @@ namespace Durin::LevelEditor
 		{
 			Menu->Search = MSearchBox::Create("", EditorIcon(EEditorIcon::Search), EditorIcon(EEditorIcon::Close), "Search Components");
 			Menu->AddChild(Menu->Search, {}, {.Padding = {0, 0, 0, 5}});
-			Initial = Menu->Search->GetInput();
+			Menu->Initial = Menu->Search->GetInput();
 			auto* Scene = Cast<DSceneComponent>(Component);
 			const FPart Parent(Scene ? Scene : Actor->GetRootComponent());
 			auto Types = GetDerivedClasses(DActorComponent::StaticClass());
@@ -247,7 +304,7 @@ namespace Durin::LevelEditor
 			for (auto& [Name, Classes] : Groups)
 			{
 				auto Heading = std::make_shared<MLabel>(std::string(Name), &FMonaStyles::Heading);
-				Menu->Categories.push_back({Heading, Menu->Entries.size()});
+				Menu->Categories.push_back({Heading, Menu->EntryCount()});
 				List->AddChild(Heading);
 				std::ranges::sort(Classes, {}, [](const DClass* Class) { return Class->GetDisplayName(); });
 				for (auto* Class : Classes)
@@ -261,36 +318,39 @@ namespace Durin::LevelEditor
 		}
 		else
 		{
-			auto* Scene = Cast<DSceneComponent>(Component);
-			const bool Multi = SelectedParts.size() > 1 && std::ranges::contains(SelectedParts, Part);
-			const bool Instance = Component && Actor->IsInstanceComponent(Component);
-			const bool Root = Component == Actor->GetRootComponent();
-			Entry("Add Component...", [Weak = weak_from_this(), Part, Restore, Point] {
-				if (auto Self = Weak.lock()) Self->OpenComponents(Part, true, Restore, Point);
-			});
+			if (!Workspace) return;
+			const auto Count = PartTargets(Part).size();
+			auto Actions = BindPartCommands(Part, Restore, Point);
+			auto Command = [&](const FMonaUICommand& Handle, bool ShowCount = false) {
+				auto Caption = Handle->GetLabel();
+				if (ShowCount && Count > 1) Caption = std::format("{} {} selected", Caption, Count);
+				const bool Enabled = Actions->CanExecuteAction(Handle);
+				auto Button = Menu->MakeEntry(std::move(Caption), [Actions, Handle] { Actions->TryExecuteAction(Handle); }, Enabled);
+				auto Line = std::make_shared<MOverlay>();
+				Line->AddChild(Button);
+				auto Hint = std::make_shared<MShortcutLabel>(Handle->ActiveChord.ToString(), &FMonaStyles::Caption);
+				Hint->SetEnabled(Enabled);
+				Line->AddChild(Hint, 1, {.Padding = {0, 0, 10, 0}, .Horizontal = EMonaAlign::End, .Vertical = EMonaAlign::Center});
+				List->AddChild(Line);
+			};
+			Command(Workspace->ComponentAdd);
+			if (Count == 1) Command(Workspace->ComponentRename);
+			if (Component) Command(Workspace->Copy, true);
+			Command(Workspace->Paste);
 			if (Component)
 			{
-				if (!Multi) Entry("Rename", [Run] { Run(EPartAction::Rename); }, !Component->IsTemplateObject());
-				Entry(Multi ? std::format("Copy {} selected", SelectedParts.size()) : "Copy", [Run] { Run(EPartAction::Copy); });
-			}
-			Entry("Paste", [Run] { Run(EPartAction::Paste); }, Context.GetActorEditor()->CanPasteComponent(*Actor));
-			if (Component && !Multi)
-			{
-				Entry("Duplicate", [Run] { Run(EPartAction::Duplicate); }, Instance && !Root);
-				if (Scene && !Root)
+				Command(Workspace->Duplicate, true);
+				if (Cast<DSceneComponent>(Component) && Component != Actor->GetRootComponent())
 				{
-					Entry("Make Root", [Run] { Run(EPartAction::MakeRoot); }, DEditorActorSubsystem::CanMakeComponentRoot(*Actor, Scene));
-					Entry("Detach (Keep World)", [Run] { Run(EPartAction::Reparent); }, Scene->GetAttachParent() != nullptr);
+					if (Count == 1) Command(Workspace->ComponentMakeRoot);
+					Command(Workspace->ComponentDetach);
 				}
-				Entry("Delete", [Run] { Run(EPartAction::Delete); }, Instance);
+				Command(Workspace->DeleteSelection, true);
 			}
 		}
-		auto Size = std::make_shared<MSizeBox>();
-		Size->SetConstraints({.Override = Add ? 260.f : 192.f}, {.Limits = {0.f, 260.f}});
-		Size->SetContent(List);
-		Menu->AddChild(Size, FMonaBoxSize::Fill());
+		Menu->AddChild(List, FMonaBoxSize::Fill());
 		ActiveMenu = Menu;
-		ComponentLayer->Open(Menu, Initial, View->AsWidget(), Restore, Point);
+		Menu->Open(ComponentLayer, View->AsWidget(), Restore, Point, Add ? 260.f : 250.f);
 	}
 
 	auto FMonaDetails::BindComponentDrag(const std::shared_ptr<MTreeView>& Tree) -> void
@@ -304,10 +364,11 @@ namespace Durin::LevelEditor
 			auto Self = Current();
 			if (!Self || Id.Value < 2) return {};
 			const auto Part = Self->Components.at(Id.Value - 2).Key;
-			if (Self->SelectedParts.size() > 1 && std::ranges::contains(Self->SelectedParts, Part)) return {};
-			auto* Scene = Cast<DSceneComponent>(Part.ResolveObjectPtr());
-			if (!DEditorActorSubsystem::CanReparentComponent(*Self->Selection.Actor.ResolveObjectPtr(), Scene, nullptr)) return {};
-			auto Drag = std::make_shared<FComponentDrag>(Scene->GetName());
+			auto Sources = Self->PartTargets(Part);
+			if (DEditorActorSubsystem::GetReparentRoots(*Self->Selection.Actor.ResolveObjectPtr(), Sources, nullptr).empty()) return {};
+			auto Drag = std::make_shared<FComponentDrag>(Sources.size() == 1 ? Sources.front()->GetName()
+				: std::format("{} components", Sources.size()));
+			Drag->Selection = Self->SelectedParts;
 			Drag->Header = Self->CurrentHeader;
 			Drag->Source = Part;
 			return Drag;
@@ -315,6 +376,8 @@ namespace Durin::LevelEditor
 			auto Drag = Event.GetOperationAs<FComponentDrag>();
 			auto Self = Current();
 			if (!Drag || !Self || Drag->Header.lock() != Self->CurrentHeader.lock() || Zone != EMonaItemDropZone::OntoItem) return false;
+			if (Drag->Selection != Self->SelectedParts) return false;
+			auto Sources = Self->PartTargets(Drag->Source);
 			auto* Scene = Cast<DSceneComponent>(Drag->Source.ResolveObjectPtr());
 			auto Parent = Id.Value == 1 ? FPart{} : Self->Components.at(Id.Value - 2).Key;
 			auto* Target = Cast<DSceneComponent>(Parent.ResolveObjectPtr());
@@ -324,19 +387,28 @@ namespace Durin::LevelEditor
 			};
 			if (!Scene) return false;
 			if (!Parent.IsNull() && !Target) return Reject("Only scene components can be parents");
-			if (Target == Scene) return Reject("Cannot attach a component to itself");
-			if (Target && Target->IsAttachedTo(Scene)) return Reject("Cannot attach to a descendant");
 			auto* Actor = Self->Selection.Actor.ResolveObjectPtr();
-			if (!DEditorActorSubsystem::CanReparentComponent(*Actor, Scene, Target)) return Reject("This attachment is not editable");
-			if (Target && Target == Actor->GetRootComponent() && DEditorActorSubsystem::CanMakeComponentRoot(*Actor, Scene))
+			auto Roots = DEditorActorSubsystem::GetReparentRoots(*Actor, Sources, Target);
+			if (Roots.empty())
+			{
+				if (std::ranges::contains(Sources, Target)) return Reject("Cannot attach a component to itself");
+				if (Target && std::ranges::any_of(Sources, [Target](auto* Item) {
+					auto* Source = Cast<DSceneComponent>(Item);
+					return Source && Target->IsAttachedTo(Source);
+				})) return Reject("Cannot attach to a descendant");
+				return Reject("This attachment is not editable");
+			}
+			if (Sources.size() == 1 && Target && Target == Actor->GetRootComponent() && DEditorActorSubsystem::CanMakeComponentRoot(*Actor, Scene))
 			{
 				Drag->SetToolTip(Scene->GetAttachParent() == Target ? "Drop to choose Make Root" : "Attach to Root or Make Root");
 				if (Phase == MTreeView::EDropPhase::Drop)
 					Self->OpenComponents(Drag->Source, false, Restore.lock(), Event.Pointer.Position, Parent);
 				return true;
 			}
-			if (Scene->GetAttachParent() == Target) return Reject(Target ? "Already attached here" : "Already detached");
-			Drag->SetToolTip(Target ? "Attach to " + Target->GetName() + " (Keep World)" : "Detach (Keep World)");
+			const auto Count = std::ranges::count_if(Roots, [Target](auto* Item) { return Item->GetAttachParent() != Target; });
+			if (!Count) return Reject(Target ? "Already attached here" : "Already detached");
+			auto Quantity = Sources.size() > 1 ? std::format(" {}", Count) : std::string{};
+			Drag->SetToolTip((Target ? "Attach" + Quantity + " to " + Target->GetName() : "Detach" + Quantity) + " (Keep World)");
 			return Phase == MTreeView::EDropPhase::Validate || Self->EditPart(EPartAction::Reparent, Drag->Source, Parent);
 		});
 	}

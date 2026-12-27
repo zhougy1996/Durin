@@ -13,6 +13,7 @@
 #include "DObject/ObjectKey.h"
 #include "DObject/Package.h"
 #include "DObject/Class.h"
+#include "Editor/EditorEngine.h"
 #include "Engine/Actor.h"
 #include "Engine/Level.h"
 
@@ -55,10 +56,13 @@ namespace Durin
 	}
 
 	auto DEditorActorSubsystem::AddComponent(AActor& Owner, DClass* Class, DSceneComponent* Parent,
-		const FActorEditContext& Context) -> DActorComponent*
+		const FActorEditContext& Context, FComponentCreation* Creation) -> DActorComponent*
 	{
+		if (Creation) *Creation = {};
 		return RunActorEdit(Context, nullptr, &Owner, [&]() -> DActorComponent*
 		{
+			auto* History = GetEditor()->GetTransactor();
+			const bool Standalone = Creation && History && !History->IsActive();
 			FScopedTransaction Scope("Component", "Add component", &Owner);
 			if (!Scope.IsOutstanding() || !CanEditActorOwner(&Owner)) return nullptr;
 			if (!CanConstructObjectOfClass(Class, DActorComponent::StaticClass())
@@ -89,8 +93,14 @@ namespace Durin
 				if (IsValid(Component) && !Owner.OwnsComponent(Component)) MarkObjectHierarchyAsGarbage(Component);
 				return nullptr;
 			}
+			if (Standalone && Scope.IsRecording())
+			{
+				Creation->Component = TObjectKey(Component);
+				Creation->DefaultName = Component->GetFName();
+				Creation->HistoryId = History->GetHistoryId();
+				Creation->TransactionId = History->GetUndoContext(false).TransactionId;
+			}
 			return Component;
-
 		});
 	}
 
@@ -164,67 +174,87 @@ namespace Durin
 
 	namespace
 	{
-		auto CloneInstance(AActor& Owner, DActorComponent* Source, FName Name, DSceneComponent* Parent,
-			bool Transient, const std::function<bool()>& StillCurrent) -> DActorComponent*
+		auto ParentOf(DActorComponent* Part) -> DSceneComponent*
 		{
-			auto Copy = StaticDuplicateObjectEx({.SourceObject = Source, .DestOuter = &Owner,
-				.DestName = UniqueName(Owner, Name), .ApplyFlags = EObjectFlags::Transient});
-			if (!Copy) return nullptr;
-			auto* Component = Cast<DActorComponent>(*Copy);
-			if (auto* Scene = Cast<DSceneComponent>(Component); Scene && Scene->GetAttachParent())
-				Scene->DetachFromComponent(EDetachmentTransformRule::KeepRelative);
-			// Duplication and PostLoad can retire the source or destination.
-			if (!IsValid(Component) || !StillCurrent() || (Parent && (!IsValid(Parent) || !Owner.OwnsComponent(Parent)
-				|| Parent->IsBeingDestroyed() || Parent->GetCreationMethod() == EComponentCreationMethod::Generated)))
-			{
-				if (IsValid(Component)) MarkObjectHierarchyAsGarbage(Component);
-				return nullptr;
-			}
-			auto* Scene = Cast<DSceneComponent>(Source);
-			if (!PublishInstance(Owner, *Component, Parent, Scene ? Scene->GetRelativeTransform() : FTransform{}, Transient))
-			{
-				if (IsValid(Component) && !Owner.OwnsComponent(Component)) MarkObjectHierarchyAsGarbage(Component);
-				return nullptr;
-			}
-			return Component;
+			auto* Scene = Cast<DSceneComponent>(Part);
+			return Scene ? Scene->GetAttachParent() : nullptr;
 		}
+
+		auto ParentFirst(std::span<DActorComponent* const> Parts) -> std::vector<DActorComponent*>
+		{
+			std::vector<DActorComponent*> Ordered;
+			std::unordered_set<DActorComponent*> Remaining(Parts.begin(), Parts.end());
+			auto Visit = [&](auto& Self, DActorComponent* Part) -> void {
+				if (!Remaining.erase(Part)) return;
+				Self(Self, ParentOf(Part));
+				Ordered.push_back(Part);
+			};
+			for (auto* Part : Parts) Visit(Visit, Part);
+			return Ordered;
+		}
+	}
+
+	auto DEditorActorSubsystem::CanDeleteComponents(AActor& Owner, std::span<DActorComponent* const> Parts) -> bool
+	{
+		return !Parts.empty() && std::ranges::all_of(Parts, [&](auto* Part) {
+			return IsValid(Part) && Owner.IsInstanceComponent(Part) && Owner.OwnsComponent(Part)
+				&& !Part->IsBeingDestroyed() && !Part->HasBegunPlay()
+				&& Part->GetCreationMethod() != EComponentCreationMethod::Generated;
+		});
+	}
+
+	auto DEditorActorSubsystem::CanDuplicateComponents(AActor& Owner, std::span<DActorComponent* const> Parts) -> bool
+	{
+		return CanDeleteComponents(Owner, Parts) && !std::ranges::contains(Parts, Owner.GetRootComponent());
 	}
 
 	auto DEditorActorSubsystem::DuplicateComponent(AActor& Owner, DActorComponent* Source,
 		const FActorEditContext& Context) -> DActorComponent*
 	{
-		return RunActorEdit(Context, nullptr, &Owner, [&]() -> DActorComponent*
-		{
-			FScopedTransaction Scope("Component", "Duplicate component", &Owner);
-			auto Current = [&] {
-				return ValidateEditTarget(Context, nullptr, &Owner) && IsValid(Source)
-					&& Owner.IsInstanceComponent(Source) && Owner.GetRootComponent() != Source;
-			};
-			if (!Scope.IsOutstanding() || !Current()) return nullptr;
-			auto* Scene = Cast<DSceneComponent>(Source);
-			return CloneInstance(Owner, Source, Source->GetFName(), Scene ? Scene->GetAttachParent() : nullptr,
-				Source->HasAnyObjectFlags(EObjectFlags::Transient), Current);
-		});
+		auto Copies = DuplicateComponents(Owner, {&Source, 1}, Context);
+		return Copies.empty() ? nullptr : Copies.front();
+	}
+
+	auto DEditorActorSubsystem::DuplicateComponents(AActor& Owner, std::span<DActorComponent* const> Parts,
+		const FActorEditContext& Context) -> std::vector<DActorComponent*>
+	{
+		if (Parts.empty()) return {};
+		return CloneComponents(Owner, Parts, nullptr, Context);
 	}
 
 	auto DEditorActorSubsystem::PasteComponents(AActor& Owner, DSceneComponent* Parent,
 		const FActorEditContext& Context) -> std::vector<DActorComponent*>
 	{
+		return CloneComponents(Owner, {}, Parent, Context);
+	}
+
+	auto DEditorActorSubsystem::CloneComponents(AActor& Owner, std::span<DActorComponent* const> Originals,
+		DSceneComponent* Parent, const FActorEditContext& Context) -> std::vector<DActorComponent*>
+	{
 		return RunActorEdit(Context, nullptr, &Owner, [&]() -> std::vector<DActorComponent*> {
-			if (!CanPasteComponent(Owner)) return {};
+			const bool Paste = Originals.empty();
+			if (Paste ? !CanPasteComponent(Owner) : !CanDuplicateComponents(Owner, Originals)) return {};
 			auto Data = ComponentClipboard;
 			auto ValidParent = [&](DSceneComponent* Scene) {
 				return !Scene || (IsValid(Scene) && Owner.OwnsComponent(Scene) && !Scene->HasBegunPlay()
 					&& !Scene->IsBeingDestroyed() && Scene->GetCreationMethod() != EComponentCreationMethod::Generated);
 			};
+			auto Current = [&] {
+				return ValidateEditTarget(Context, nullptr, &Owner)
+					&& (Paste ? ComponentClipboard == Data : CanDuplicateComponents(Owner, Originals));
+			};
 			if (!ValidParent(Parent)) return {};
+			FScopedTransaction Scope("Component", Paste ? "Paste components" : "Duplicate components", &Owner);
+			if (!Scope.IsOutstanding() || !Current() || !ValidParent(Parent)) return {};
 			std::vector<DObject*> Roots;
 			std::vector<FName> Names;
 			std::unordered_set<FName> Reserved;
-			for (const auto& Node : Data->Nodes)
+			if (Paste)
+				for (const auto& Node : Data->Nodes) Roots.push_back(Node.Snapshot.Get());
+			else
+				for (auto* Part : ParentFirst(Originals)) Roots.push_back(Part);
+			for (auto* Source : Roots)
 			{
-				auto* Source = Node.Snapshot.Get();
-				Roots.push_back(Source);
 				Names.push_back(UniqueName(Owner, Source->GetFName(), nullptr, Reserved));
 				Reserved.insert(Names.back());
 			}
@@ -237,11 +267,10 @@ namespace Durin
 			{
 				auto* Part = Cast<DActorComponent>(Copies.at(Source));
 				Prepared.emplace_back(Part);
+				if (auto* Scene = Cast<DSceneComponent>(Part); Scene && Scene->GetAttachParent())
+					Scene->DetachFromComponent(EDetachmentTransformRule::KeepRelative);
 				Parts.push_back(Part);
 			}
-			auto Current = [&] {
-				return ComponentClipboard == Data && ValidateEditTarget(Context, nullptr, &Owner);
-			};
 			auto Discard = [&] {
 				for (auto* Part : Parts | std::views::reverse)
 				{
@@ -250,24 +279,22 @@ namespace Durin
 					if (IsValid(Part)) MarkObjectHierarchyAsGarbage(Part);
 				}
 			};
-			if (!Current())
-			{
-				Discard();
-				return {};
-			}
-			FScopedTransaction Scope("Component", "Paste components", &Owner);
 			auto Publish = [&](size_t I) {
 				if (!Scope.IsOutstanding() || !Current() || !IsValid(Parts[I]) || !IsValid(Roots[I])) return false;
-				const auto Index = Data->Nodes[I].Parent;
 				auto* Scene = Cast<DSceneComponent>(Roots[I]);
 				auto* Target = Parent ? Parent : Owner.GetRootComponent();
-				if (Index)
+				if (!Paste)
+				{
+					Target = Scene ? Scene->GetAttachParent() : nullptr;
+					if (auto It = Copies.find(Target); It != Copies.end()) Target = Cast<DSceneComponent>(It->second);
+				}
+				else if (auto Index = Data->Nodes[I].Parent)
 				{
 					if (!IsValid(Parts[*Index]) || !Owner.IsInstanceComponent(Parts[*Index])) return false;
 					Target = Cast<DSceneComponent>(Parts[*Index]);
 				}
 				return (!Scene || ValidParent(Target)) && PublishInstance(Owner, *Parts[I], Scene ? Target : nullptr,
-					Scene ? Scene->GetRelativeTransform() : FTransform{}, false);
+					Scene ? Scene->GetRelativeTransform() : FTransform{}, !Paste && Roots[I]->HasAnyObjectFlags(EObjectFlags::Transient));
 			};
 			for (size_t I = 0; I < Parts.size(); ++I)
 			{
@@ -281,7 +308,7 @@ namespace Durin
 	}
 
 	auto DEditorActorSubsystem::RenameComponent(AActor& Owner, DActorComponent* Component, FName RequestedName,
-		const FActorEditContext& Context) -> bool
+		const FActorEditContext& Context, const FComponentCreation* Creation) -> bool
 	{
 		return RunActorEdit(Context, nullptr, &Owner, [&]() -> bool
 		{
@@ -293,6 +320,21 @@ namespace Durin
 			if (RequestedName.IsNone() || InvalidComponent()) return false;
 			const FName Name = UniqueName(Owner, RequestedName, Component);
 			if (Name == Component->GetFName()) return true;
+			// PublishInstance recorded the component before membership. Undo captures the live inverse,
+			// including this name, for redo. Never fold a later edit into a different history entry.
+			if (Creation && Creation->TransactionId && Creation->Component.ResolveObjectPtr() == Component
+				&& Creation->DefaultName == Component->GetFName())
+			{
+				auto History = ResolveEditorTransactor(true);
+				if (!History) return false;
+				auto* Buffer = *History;
+				if (Buffer->GetHistoryId() == Creation->HistoryId && Buffer->GetUndoCount() == 0
+					&& Buffer->GetUndoContext().TransactionId == Creation->TransactionId)
+				{
+					auto* Record = Buffer->GetTransaction(Buffer->GetQueueLength() - 1);
+					if (Record && Record->ContainsObject(Component)) return Component->Rename(Name);
+				}
+			}
 			FScopedTransaction Recording("ComponentRename", "Rename component", Component);
 			if (!Recording.IsOutstanding() || !CanEditActorOwner(&Owner) || InvalidComponent()) return false;
 			Component->SetFlags(EObjectFlags::Transactional);
@@ -351,43 +393,88 @@ namespace Durin
 	auto DEditorActorSubsystem::ReparentComponent(AActor& Owner, DSceneComponent* Component, DSceneComponent* Parent,
 		const FActorEditContext& Context) -> bool
 	{
-		return RunActorEdit(Context, nullptr, &Owner, [&]() -> bool
-		{
-			if (!CanReparentComponent(Owner, Component, Parent)) return false;
-			if (Component->GetAttachParent() == Parent) return true;
-			FScopedTransaction Scope("ComponentAttachment", "Reparent component", Component);
-			if (!Scope.IsOutstanding() || !CanEditActorOwner(&Owner) || !CanReparentComponent(Owner, Component, Parent)) return false;
-			Component->SetFlags(EObjectFlags::Transactional);
-			(void)Component->Modify();
-			return Parent ? Component->AttachToComponent(Parent, EAttachmentTransformRule::KeepWorld)
-				: Component->DetachFromComponent(EDetachmentTransformRule::KeepWorld);
+		DActorComponent* Part = Component;
+		return ReparentComponents(Owner, {&Part, 1}, Parent, Context);
+	}
 
+	auto DEditorActorSubsystem::GetReparentRoots(AActor& Owner, std::span<DActorComponent* const> Parts,
+		DSceneComponent* Parent) -> std::vector<DSceneComponent*>
+	{
+		std::unordered_set<DActorComponent*> Selected(Parts.begin(), Parts.end());
+		std::vector<DSceneComponent*> Roots;
+		for (auto* Part : Parts)
+		{
+			if (!IsValid(Part)) return {};
+			auto* Scene = Cast<DSceneComponent>(Part);
+			if (!CanReparentComponent(Owner, Scene, Parent)) return {};
+			auto* Ancestor = Scene->GetAttachParent();
+			while (Ancestor && !Selected.contains(Ancestor)) Ancestor = Ancestor->GetAttachParent();
+			if (!Ancestor && !std::ranges::contains(Roots, Scene)) Roots.push_back(Scene);
+		}
+		return Roots;
+	}
+
+	auto DEditorActorSubsystem::ReparentComponents(AActor& Owner, std::span<DActorComponent* const> Parts,
+		DSceneComponent* Parent, const FActorEditContext& Context) -> bool
+	{
+		return RunActorEdit(Context, nullptr, &Owner, [&] {
+			auto Roots = GetReparentRoots(Owner, Parts, Parent);
+			if (Roots.empty()) return false;
+			auto Unchanged = [Parent](auto* Scene) { return Scene->GetAttachParent() == Parent; };
+			if (std::ranges::all_of(Roots, Unchanged)) return true;
+			FScopedTransaction Scope("ComponentAttachment", "Reparent components", &Owner);
+			if (!Scope.IsOutstanding() || !CanEditActorOwner(&Owner) || Roots != GetReparentRoots(Owner, Parts, Parent)) return false;
+			for (auto* Scene : Roots)
+			{
+				if (Unchanged(Scene)) continue;
+				Scene->SetFlags(EObjectFlags::Transactional);
+				Scene->Modify();
+			}
+			if (!CanEditActorOwner(&Owner) || Roots != GetReparentRoots(Owner, Parts, Parent)) return false;
+			for (auto* Scene : Roots)
+			{
+				if (Unchanged(Scene)) continue;
+				if (Parent ? !Scene->AttachToComponent(Parent, EAttachmentTransformRule::KeepWorld)
+					: !Scene->DetachFromComponent(EDetachmentTransformRule::KeepWorld)) return false;
+			}
+			return true;
 		});
 	}
 
 	auto DEditorActorSubsystem::DeleteComponent(AActor& Owner, DActorComponent* Component,
 		const FActorEditContext& Context) -> bool
 	{
-		return RunActorEdit(Context, nullptr, &Owner, [&]() -> bool
-		{
-			const auto InvalidComponent = [&] {
-				return !IsValid(Component) || !Owner.IsInstanceComponent(Component)
-				|| Component->GetCreationMethod() == EComponentCreationMethod::Generated;
-			};
-			if (InvalidComponent()) return false;
-			FScopedTransaction Scope("Component", "Delete component", &Owner);
-			if (!Scope.IsOutstanding() || !CanEditActorOwner(&Owner) || InvalidComponent()) return false;
+		return DeleteComponents(Owner, {&Component, 1}, Context);
+	}
+
+	auto DEditorActorSubsystem::DeleteComponents(AActor& Owner, std::span<DActorComponent* const> Parts,
+		const FActorEditContext& Context) -> bool
+	{
+		return RunActorEdit(Context, nullptr, &Owner, [&] {
+			if (!CanDeleteComponents(Owner, Parts)) return false;
+			FScopedTransaction Scope("Component", "Delete components", &Owner);
+			if (!Scope.IsOutstanding() || !CanEditActorOwner(&Owner) || !CanDeleteComponents(Owner, Parts)) return false;
+			auto Ordered = ParentFirst(Parts);
 			Owner.SetFlags(EObjectFlags::Transactional);
 			Owner.Modify(false);
-			Component->SetFlags(EObjectFlags::Transactional);
-			Component->Modify(false);
-			if (auto* Scene = Cast<DSceneComponent>(Component))
-				for (const auto& Child : Scene->GetAttachChildren())
-					if (Child) { Child->SetFlags(EObjectFlags::Transactional); Child->Modify(false); }
-			if (!Owner.SetInstanceComponentPresence(Component, false)) return false;
-			Component->SetTransient(true);
-			return CanEditActorOwner(&Owner) && !Owner.OwnsComponent(Component);
-
+			// Removing a scene component detaches its direct children. Capture every link before the first removal.
+			std::unordered_set<DActorComponent*> Affected(Ordered.begin(), Ordered.end());
+			for (auto* Part : Ordered)
+				if (auto* Scene = Cast<DSceneComponent>(Part))
+					for (const auto& Child : Scene->GetAttachChildren())
+						if (Child) Affected.insert(Child.Get());
+			for (auto* Part : Affected)
+			{
+				Part->SetFlags(EObjectFlags::Transactional);
+				Part->Modify(false);
+			}
+			if (!CanEditActorOwner(&Owner) || !CanDeleteComponents(Owner, Ordered)) return false;
+			for (auto* Part : Ordered | std::views::reverse)
+			{
+				if (!Owner.SetInstanceComponentPresence(Part, false)) return false;
+				Part->SetTransient(true);
+			}
+			return CanEditActorOwner(&Owner) && std::ranges::none_of(Ordered, [&](auto* Part) { return Owner.OwnsComponent(Part); });
 		});
 	}
 }

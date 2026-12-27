@@ -1901,7 +1901,10 @@ namespace
 		ASSERT_TRUE(Dialog);
 		EXPECT_EQ(Dialog->Title, "Root Map Game Mode");
 		EXPECT_FALSE(Actions->CanExecuteAction(GameMode));
+		EXPECT_EQ(LevelToolkit.RequestSaveAs(), EAssetCommandResult::Unhandled);
 		EXPECT_EQ(LevelToolkit.RequestCloseLevel(), EAssetCommandResult::Unhandled);
+		EXPECT_FALSE(Toolkit->PrepareForExit());
+		EXPECT_EQ(Session.GetDialog(), Dialog);
 		Dialog->bCancelled = true;
 		Session.UpdatePanels();
 		EXPECT_FALSE(Session.GetDialog());
@@ -1909,7 +1912,7 @@ namespace
 		EXPECT_EQ(Host->GetEditorWorld(), World);
 	}
 
-	TEST_F(FLevelMapLifecycleTests, RenameBlocksLevelTransitionsUntilTheWorkspaceDismissesIt)
+	TEST_F(FLevelMapLifecycleTests, ComponentRenameUsesTreeFocusWithoutOpeningAWorkspaceDialog)
 	{
 		auto* Selection = Module->FindLevelEditor(*Editors)->GetMutableSelectionSet();
 		ASSERT_TRUE(Selection);
@@ -1933,15 +1936,18 @@ namespace
 		ASSERT_EQ(Surface.GetFocus()->GetName(), Tree);
 		ASSERT_TRUE(Surface.Dispatch({EMonaInput::KeyDown, {}, EKey::F2}));
 		Session.UpdatePanels();
-		auto Dialog = Session.GetDialog();
-		ASSERT_TRUE(Dialog);
-		EXPECT_EQ(Dialog->Title, "Rename Component");
-		EXPECT_EQ(LevelToolkit.RequestSaveAs(), EAssetCommandResult::Unhandled);
-		EXPECT_EQ(LevelToolkit.RequestCloseLevel(), EAssetCommandResult::Unhandled);
-		EXPECT_FALSE(Toolkit->PrepareForExit());
-		EXPECT_EQ(Session.GetDialog(), Dialog);
-		Dialog->bCancelled = true;
+		Surface.Update();
+		ASSERT_FALSE(Session.GetDialog());
+		auto Entry = std::dynamic_pointer_cast<MTextEntry>(Surface.GetFocus());
+		ASSERT_TRUE(Entry);
+		EXPECT_EQ(Entry->GetDraft(), Component->GetName());
+		ASSERT_TRUE(Surface.Dispatch({.Type = EMonaInput::Character, .Codepoint = 'X'}));
+		ASSERT_TRUE(Surface.Dispatch({EMonaInput::KeyDown, {}, EKey::Escape}));
 		Session.UpdatePanels();
+		Surface.Update();
+		ASSERT_TRUE(Surface.GetFocus());
+		EXPECT_EQ(Surface.GetFocus()->GetName(), Tree);
+		EXPECT_EQ(Component->GetName(), "Root");
 		EXPECT_FALSE(Session.GetDialog());
 		EXPECT_TRUE(Toolkit->PrepareForExit());
 		EXPECT_EQ(Host->GetEditorWorld(), World);

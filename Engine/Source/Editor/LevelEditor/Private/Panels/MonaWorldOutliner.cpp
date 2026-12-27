@@ -11,9 +11,10 @@
 #include "Panels/WorldOutlinerTreeDragDrop.h"
 #include "Panels/WorldOutlinerTreeSelection.h"
 #include "Widgets/MControls.h"
+#include "Widgets/MLevelRenameEntry.h"
 #include "Widgets/MSearchBox.h"
 #include "Widgets/MTableView.h"
-#include "Widgets/MTreeExpander.h"
+#include "Widgets/MTreeRow.h"
 #include "Widgets/MWindow.h"
 
 namespace Durin::LevelEditor
@@ -49,70 +50,14 @@ namespace Durin::LevelEditor
 			}
 		};
 
-		class MOutlinerColumns final : public MHorizontalBox
+		class MOutlinerRow final : public MTreeRow
 		{
 		public:
-			std::shared_ptr<MVisibilityCell> Eye = std::make_shared<MVisibilityCell>();
-			std::shared_ptr<MTreeExpander> Expander = std::make_shared<MTreeExpander>();
-			std::shared_ptr<MImage> Mark = std::make_shared<MImage>();
-			std::shared_ptr<MSizeBox> NameCell = std::make_shared<MSizeBox>();
-			std::shared_ptr<MEllipsisLabel> Name = std::make_shared<MEllipsisLabel>("");
-			std::shared_ptr<MEllipsisLabel> Type = std::make_shared<MEllipsisLabel>("", &FMonaStyles::Caption);
-
-			auto Build() -> void
+			auto Build(std::function<void(FMonaListItemId)> Toggle, FMenu Menu) -> void
 			{
-				AddChild(Eye);
-				AddChild(Expander);
-				AddChild(Mark, {}, {.Horizontal = EMonaAlign::Center, .Vertical = EMonaAlign::Center});
-				NameCell->SetContent(Name);
-				AddChild(NameCell, FMonaBoxSize::Fill(), {.Vertical = EMonaAlign::Center});
-				AddChild(Type, {}, {.Vertical = EMonaAlign::Center});
-			}
-
-		private:
-			auto OnArrangeChildren(FMonaRect Bounds, const FArrangeChild& Arrange) const -> void override
-			{
-				auto Cell = [&](MWidget& Child, float Width) {
-					auto Slot = Bounds;
-					Slot.Max.x = std::min(Bounds.Max.x, Bounds.Min.x + Width);
-					Arrange(Child, Align(Child, Slot));
-					Bounds.Min.x = Slot.Max.x;
-				};
-				// Keep the type column aligned across depths. Yield it to names on narrow hosts.
-				const float TypeWidth = Bounds.Max.x - Bounds.Min.x >= 360 ? 148.f : 0.f;
-				Cell(*Eye, 26);
-				Cell(*Expander, Expander->GetCachedDesiredSize().x);
-				Cell(*Mark, 24);
-				Cell(*NameCell, std::max(0.f, Bounds.Max.x - Bounds.Min.x - TypeWidth));
-				if (TypeWidth) Cell(*Type, TypeWidth);
-			}
-		};
-
-		class MOutlinerRow final : public MTableRow
-		{
-		public:
-			std::function<void(FMonaListItemId, FVector2f)> OpenMenu;
-
-			auto OnInput(const FMonaInput& Event) -> FMonaReply override
-			{
-				if (Event.Type != EMonaInput::ContextMenu) return MTableRow::OnInput(Event);
-				if (auto Id = GetItemId()) OpenMenu(*Id, Event.Position);
-				return {true};
-			}
-
-			// This hierarchy is sorted. The entire row is a parent target, never an insertion gap.
-			auto OnCanAcceptDrop(const FMonaDragDropEvent& Event, EMonaItemDropZone, FMonaListItemId Id) const
-				-> std::optional<EMonaItemDropZone> override
-			{
-				return MTableRow::OnCanAcceptDrop(Event, EMonaItemDropZone::OntoItem, Id);
-			}
-
-			auto Build(std::function<void(FMonaListItemId)> Toggle) -> void
-			{
-				Columns->Build();
-				Columns->Eye->Toggle = std::move(Toggle);
-				Columns->Eye->SetContent(Visibility, {.Horizontal = EMonaAlign::Center, .Vertical = EMonaAlign::Center});
-				SetContent(Columns, {.Padding = {4, 0, 4, 0}});
+				Eye->Toggle = std::move(Toggle);
+				Eye->SetContent(Visibility, {.Horizontal = EMonaAlign::Center, .Vertical = EMonaAlign::Center});
+				BuildRow(std::move(Menu), Eye, 148.f);
 			}
 
 			auto Bind(const FWorldOutlinerHierarchy& Source, FMonaListItemId Id, const std::string& LevelName) -> void
@@ -123,31 +68,17 @@ namespace Durin::LevelEditor
 				const auto Index = Folder ? Model.FindIndex(*Folder) : Model.FindIndex(Id.Value);
 				const bool IsLevel = Folder && !Folder->IsValid();
 				const auto* Node = Index == Model.InvalidNodeIndex ? nullptr : &Model.GetNodes()[Index];
-				Columns->Mark->SetBrush(EditorIcon(IsLevel ? EEditorIcon::Level : Folder ? EEditorIcon::Folder : ActorMark(Actor)));
-				Columns->Name->SetText(IsLevel ? LevelName : Node ? Node->Name : "");
-				Columns->Type->SetText(IsLevel ? "Level" : Node ? Node->TypeLabel : "");
-				Columns->Eye->Item = Actor ? std::optional{Id} : std::nullopt;
-				Columns->Eye->SetCollapsed(!Actor);
+				SetItem(EditorIcon(IsLevel ? EEditorIcon::Level : Folder ? EEditorIcon::Folder : ActorMark(Actor)),
+					IsLevel ? LevelName : Node ? Node->Name : "", IsLevel ? "Level" : Node ? Node->TypeLabel : "");
+				Eye->Item = Actor ? std::optional{Id} : std::nullopt;
+				Eye->SetCollapsed(!Actor);
 				UpdateVisibility(Actor);
-			}
-
-			auto SetEditor(const std::shared_ptr<MTextEntry>& Editor) -> void
-			{
-				if (Editor) Columns->NameCell->SetContent(Editor);
-				else Columns->NameCell->SetContent(Columns->Name);
-				Editing = bool(Editor);
-			}
-
-			auto ResetRow() -> void override
-			{
-				if (Editing) SetEditor(nullptr);
 			}
 
 			auto UpdateVisibility(const AActor* Actor) -> void
 			{
 				const bool Hidden = Actor && Actor->IsHidden();
-				Columns->Name->SetEnabled(!Hidden);
-				Columns->Type->SetEnabled(!Hidden);
+				SetLabelEnabled(!Hidden);
 				if (Actor && WasHidden != Hidden)
 				{
 					Visibility->SetBrush(EditorIcon(Hidden ? EEditorIcon::Hidden : EEditorIcon::Visible));
@@ -156,34 +87,9 @@ namespace Durin::LevelEditor
 			}
 
 		private:
-			std::shared_ptr<MOutlinerColumns> Columns = std::make_shared<MOutlinerColumns>();
+			std::shared_ptr<MVisibilityCell> Eye = std::make_shared<MVisibilityCell>();
 			std::shared_ptr<MImage> Visibility = std::make_shared<MImage>();
-			bool Editing = false;
 			std::optional<bool> WasHidden;
-		};
-
-		// The draft belongs to the panel. Scrolling can recycle the target row.
-		class MRenameEntry final : public MTextEntry
-		{
-		public:
-			MRenameEntry() : MTextEntry({}, {}) {}
-			FLevelRenameTarget Target;
-			std::string Original;
-			std::function<bool(const std::string&)> Commit;
-
-			auto Start(FLevelRenameTarget InTarget, const std::string& Name) -> void
-			{
-				Target = InTarget;
-				Original = Name;
-				BeginText(Name, true);
-				RequestFocus();
-			}
-
-		private:
-			auto AcceptText(const std::string& Text, EMonaTextCommit Reason) -> bool override
-			{
-				return Reason != EMonaTextCommit::FocusTransfer && Commit(Text);
-			}
 		};
 
 		class MOutlinerRoot final : public MVerticalBox
@@ -224,7 +130,7 @@ namespace Durin::LevelEditor
 		bool RulesEditable = false;
 		std::optional<FLevelRenameTarget> PendingRename;
 		std::weak_ptr<MOutlinerRow> EditingRow;
-		std::shared_ptr<MRenameEntry> Entry = std::make_shared<MRenameEntry>();
+		std::shared_ptr<MLevelRenameEntry> Entry = std::make_shared<MLevelRenameEntry>();
 		std::string RenameError;
 		std::shared_ptr<MLabel> Empty = std::make_shared<MLabel>("");
 		std::string LevelName;
@@ -351,36 +257,32 @@ namespace Durin::LevelEditor
 			if (Owner.BeforeSelection && !Owner.BeforeSelection()) return;
 			if (!Current() || !Selection->SelectContext(*Tree, Item) || !Current()) return;
 			Targets = FOutlinerActorTargets::Capture(Context);
-			auto Box = std::make_shared<MVerticalBox>();
+			auto Box = std::make_shared<MTreeMenu>();
 			auto Weak = weak_from_this();
 			auto Action = [&](const char* Name, FMonaUICommand Command) {
-				auto Button = MButton::Create(Name, [Weak, &Owner, Command] {
+				auto Button = Box->MakeEntry(Name, [Weak, &Owner, Command] {
 					auto Self = Weak.lock();
 					if (!Self) return;
 					auto Commands = Owner.Commands.lock();
-					if (!Commands || !Self->Targets.Matches(Owner.Context)) return Self->Menu->Close();
-					if (Command != Commands->DeleteSelection) Self->Menu->Close();
+					if (!Commands || !Self->Targets.Matches(Owner.Context)) return;
 					Self->Root->TreeCommands->TryExecuteAction(Command);
-				});
-				Button->SetEnabled(Root->TreeCommands->CanExecuteAction(Command));
+				}, Root->TreeCommands->CanExecuteAction(Command));
 				Box->AddChild(Button);
 				return Button;
 			};
 			const auto Source = Folder ? FOutlinerRowKey{*Folder}
 				: FOutlinerRowKey{TObjectKey<AActor>(Hierarchy.Resolve(Item.Value))};
-			auto NewFolder = MButton::Create(Folder ? "New Folder" : "Create Folder from Selection", [Weak, &Owner, Source] {
+			auto NewFolder = Box->MakeEntry(Folder ? "New Folder" : "Create Folder from Selection", [Weak, &Owner, Source] {
 				auto Self = Weak.lock();
 				if (!Self) return;
-				Self->Menu->Close();
 				auto Commands = Owner.Commands.lock();
 				if (!Commands || !Self->Targets.Matches(Owner.Context)) return;
 				const auto Created = Commands->CreateFolder(Owner.Context, Self->Hierarchy, Self->Selection->GetRowSelection(), Source);
 				if (Created.IsValid()) Self->StartRename(Owner.Context, Created);
 			});
-			auto Rename = MButton::Create("Rename", [Weak, &Owner, Source] {
+			auto Rename = Box->MakeEntry("Rename", [Weak, &Owner, Source] {
 				auto Self = Weak.lock();
 				if (!Self) return;
-				Self->Menu->Close();
 				if (!Self->Targets.Matches(Owner.Context)) return;
 				const auto& Rows = Self->Selection->GetRowSelection();
 				if (const auto* Id = std::get_if<FGuid>(&Source))
@@ -389,16 +291,15 @@ namespace Durin::LevelEditor
 				}
 				Self->StartRename(Owner.Context, Source);
 			});
-			std::shared_ptr<MWidget> Initial;
+
 			if (Folder && Folder->IsValid())
 			{
-				Initial = NewFolder;
+				Box->Initial = NewFolder;
 				Box->AddChild(NewFolder);
 				Box->AddChild(Rename);
-				Box->AddChild(MButton::Create("Delete Folder", [Weak, &Owner, Id = *Folder] {
+				Box->AddChild(Box->MakeEntry("Delete Folder", [Weak, &Owner, Id = *Folder] {
 					if (auto Self = Weak.lock())
 					{
-						Self->Menu->Close();
 						if (auto Commands = Owner.Commands.lock())
 							Commands->DeleteFolder(Owner.Context, Self->Targets.Level, Self->Selection->GetRowSelection(), Id);
 					}
@@ -408,17 +309,16 @@ namespace Durin::LevelEditor
 			{
 				Box->AddChild(std::make_shared<MLabel>("Add Actor", &FMonaStyles::Heading));
 				auto Filter = std::make_shared<MEditableText>("", MEditableText::FCommit{});
-				Initial = Filter;
+				Box->Initial = Filter;
 				TypeSearch = Filter;
 				Box->AddChild(Filter);
 				auto List = std::make_shared<MScrollBox>();
 				TypeButtons.clear();
 				for (const auto& Type : Set->ActorTypes({}))
 				{
-					auto Button = MButton::Create(Type.Label, [Weak, &Owner, Class = Type.Class] {
+					auto Button = Box->MakeEntry(Type.Label, [Weak, &Owner, Class = Type.Class] {
 						if (auto Self = Weak.lock())
 						{
-							Self->Menu->Close();
 							if (auto Commands = Owner.Commands.lock(); Commands && Self->Targets.Matches(Owner.Context))
 								Commands->CreateActor(Owner.Context, Self->Targets.Level, Class);
 						}
@@ -433,25 +333,22 @@ namespace Durin::LevelEditor
 			}
 			else
 			{
-				Initial = Action("Copy", Set->Copy);
+				Box->Initial = Action("Copy", Set->Copy);
 				Box->AddChild(Rename);
 				Action("Paste", Set->Paste);
 				Action("Duplicate", Set->Duplicate);
 				Box->AddChild(NewFolder);
 				Action("Delete...", Set->DeleteSelection);
 			}
-			Box->AddChild(CancelButton());
-			auto Size = std::make_shared<MSizeBox>();
-			Size->SetConstraints({.Override = Folder ? 220.f : 260.f}, {.Limits = {0.f, 320.f}});
-			Size->SetContent(Box);
-			Menu->Open(Size, Initial, Root, Tree, Point);
+			Box->AddChild(Box->MakeEntry("Cancel", {}));
+			Box->Open(Menu, Root, Tree, Point, Folder ? 220.f : 260.f);
 		}
 
 		auto Build(FMonaWorldOutliner& Owner, const FLevelEditorCommands& Commands) -> std::shared_ptr<MWidget>
 		{
 			const auto Weak = weak_from_this();
 			Root = std::make_shared<MOutlinerRoot>(Commands.WorkspaceCommands);
-			Tree = std::make_shared<MTreeView>(28.f, nullptr, [Weak, &Owner](FMonaListItemId Id, std::shared_ptr<MWidget> Recycled)
+			Tree = std::make_shared<MTreeView>(MTreeRow::RegularHeight, nullptr, [Weak, &Owner](FMonaListItemId Id, std::shared_ptr<MWidget> Recycled)
 				-> std::shared_ptr<MWidget> {
 				auto Self = Weak.lock();
 				if (!Self) return {};
@@ -465,10 +362,9 @@ namespace Durin::LevelEditor
 						if (!View || !Set || !View->Selection->Current(*View->Tree, Owner.Context)) return;
 						if (auto* Actor = View->Hierarchy.Resolve(Item.Value))
 							Set->ToggleActorVisibility(Owner.Context, *Actor);
-					});
-					Row->OpenMenu = [Weak, &Owner](FMonaListItemId Item, FVector2f Point) {
+					}, [Weak, &Owner](FMonaListItemId Item, FVector2f Point) {
 						if (auto View = Weak.lock()) View->OpenMenu(Owner, Item, Point);
-					};
+					});
 				}
 				Row->Bind(Self->Hierarchy, Id, Self->LevelName);
 				return Row;

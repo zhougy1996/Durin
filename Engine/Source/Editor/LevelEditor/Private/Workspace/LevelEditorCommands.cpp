@@ -234,9 +234,11 @@ namespace Durin::LevelEditor
 		return {};
 	}
 
-	auto FLevelEditorCommands::CommitRename(FLevelEditorContext& Context, FLevelRenameTarget Target, std::string_view Name) const -> std::string
+	auto FLevelEditorCommands::CommitRename(FLevelEditorContext& Context, FLevelRenameTarget Target, std::string_view Name,
+		const FComponentCreation* Creation) const -> std::string
 	{
-		if (Name.empty()) return "Name cannot be empty.";
+		if (Name.empty() || (!Target.Component.IsNull() && Name.find_first_not_of(" \t\n\r") == std::string_view::npos))
+			return "Name cannot be empty.";
 		const auto Current = Target.CurrentName(Context);
 		if (!Current) return "The rename target is no longer available.";
 		if (*Current == Name) return {};
@@ -247,7 +249,7 @@ namespace Durin::LevelEditor
 		if (const auto* Key = std::get_if<TObjectKey<AActor>>(&Target.Item))
 		{
 			if (!Target.Component.IsNull())
-				return Editor && Editor->RenameComponent(*Key->ResolveObjectPtr(), Target.Component.ResolveObjectPtr(), FName(Name), {false})
+				return Editor && Editor->RenameComponent(*Key->ResolveObjectPtr(), Target.Component.ResolveObjectPtr(), FName(Name), {false}, Creation)
 					? std::string{} : "Could not rename the component.";
 			return Editor && Editor->SetActorLabel(*Context.GetLevel(), Key->ResolveObjectPtr(), std::string(Name), {false})
 				? std::string{} : "Could not rename the Actor.";

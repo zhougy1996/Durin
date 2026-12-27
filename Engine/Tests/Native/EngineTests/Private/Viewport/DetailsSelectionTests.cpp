@@ -2,7 +2,7 @@
 #include "Math/Operations.h"
 #include "Application/MonaDecoratedDragDropOp.h"
 #include "Panels/MonaDetails.h"
-#include "Widgets/EditorRenameDialog.h"
+#include "Workspace/LevelEditorCommands.h"
 #include "Widgets/MControls.h"
 #include "EditorStyle.h"
 #include "Viewport/TransformGizmoStateTarget.h"
@@ -248,7 +248,7 @@ TEST(FDetailsPanelTargetingTests, ComponentMenusAndDropsUseCapturedTargetsAndHis
 	auto Commands = MakeDetailsHistoryCommands(History);
 	bool Allow = true;
 	auto Details = std::make_shared<FMonaDetails>(Host, Context, PropertyEditor::BuildVisibleDetailRows,
-		[&] { return Allow; }, Commands);
+		[&] { return Allow; }, Commands, PropertyEditor::FReferenceActions{}, std::make_shared<FLevelEditorCommands>(Context, nullptr));
 	FMonaWidgetRoot Root;
 	ASSERT_TRUE(Root.SetSurface({460, 780}, 1));
 	struct FDragObserver final : MVerticalBox
@@ -268,21 +268,61 @@ TEST(FDetailsPanelTargetingTests, ComponentMenusAndDropsUseCapturedTargetsAndHis
 	auto Refresh = [&] { Details->Refresh(); Root.Update(); };
 	auto Key = [&](EKey Code) { return Root.Dispatch({EMonaInput::KeyDown, {}, Code}); };
 	Refresh();
-	ASSERT_TRUE(ClickDetailsButton(Root, "AddComponent"));
+	const auto BeforeAdd = History.GetQueueLength();
+	auto AddCamera = [&] {
+		ASSERT_TRUE(ClickDetailsButton(Root, "AddComponent"));
+		Refresh();
+		ASSERT_TRUE(std::dynamic_pointer_cast<MEditableText>(Root.GetFocus()));
+		for (char C : std::string_view("camera"))
+			ASSERT_TRUE(Root.Dispatch({.Type = EMonaInput::Character, .Codepoint = uint32(C)}));
+		Refresh();
+		ASSERT_TRUE(Key(EKey::Tab));
+		auto Choice = std::dynamic_pointer_cast<MButton>(Root.GetFocus());
+		ASSERT_TRUE(Choice);
+		ASSERT_NE(Choice->GetCaption().find("Camera"), std::string::npos);
+		ASSERT_TRUE(Key(EKey::Enter));
+		Refresh();
+		// Realize the row before the panel can focus its name.
+		Refresh();
+		ASSERT_TRUE(std::dynamic_pointer_cast<MTextEntry>(Root.GetFocus()));
+	};
+	ASSERT_NO_FATAL_FAILURE(AddCamera());
+	auto* CancelledCamera = Selection.GetSelectedComponent();
+	ASSERT_TRUE(CancelledCamera);
+	const auto DefaultName = CancelledCamera->GetName();
+	ASSERT_TRUE(Root.Dispatch({.Type = EMonaInput::Character, .Codepoint = 'X'}));
+	ASSERT_TRUE(Key(EKey::Escape));
 	Refresh();
-	ASSERT_TRUE(std::dynamic_pointer_cast<MEditableText>(Root.GetFocus()));
-	for (char C : std::string_view("camera"))
-		ASSERT_TRUE(Root.Dispatch({.Type = EMonaInput::Character, .Codepoint = uint32(C)}));
+	EXPECT_EQ(CancelledCamera->GetName(), DefaultName);
+	EXPECT_TRUE(Actor->OwnsComponent(CancelledCamera));
+	ASSERT_TRUE(std::dynamic_pointer_cast<MTreeView>(Root.GetFocus()));
+	ASSERT_TRUE(History.Undo());
 	Refresh();
-	ASSERT_TRUE(Key(EKey::Tab));
-	auto Choice = std::dynamic_pointer_cast<MButton>(Root.GetFocus());
-	ASSERT_TRUE(Choice);
-	ASSERT_NE(Choice->GetCaption().find("Camera"), std::string::npos);
-	ASSERT_TRUE(Key(EKey::Enter));
-	Refresh();
+	EXPECT_FALSE(Actor->OwnsComponent(CancelledCamera));
+	ASSERT_NO_FATAL_FAILURE(AddCamera());
 	auto* Camera = Cast<DCameraComponent>(Selection.GetSelectedComponent());
 	ASSERT_TRUE(Camera);
 	EXPECT_EQ(Camera->GetAttachParent(), Base);
+	auto Field = std::dynamic_pointer_cast<MTextEntry>(Root.GetFocus());
+	ASSERT_TRUE(Field);
+	EXPECT_EQ(Field->GetDraft(), Camera->GetName());
+	EXPECT_FALSE(History.IsActive());
+	for (char C : std::string_view("KeyCamera"))
+		ASSERT_TRUE(Root.Dispatch({.Type = EMonaInput::Character, .Codepoint = uint32(C)}));
+	ASSERT_TRUE(Key(EKey::Enter));
+	Refresh();
+	EXPECT_EQ(Camera->GetName(), "KeyCamera");
+	ASSERT_TRUE(std::dynamic_pointer_cast<MTreeView>(Root.GetFocus()));
+	ASSERT_EQ(History.GetQueueLength(), BeforeAdd + 1);
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Z, 0, EKeyModFlags::Control}));
+	Refresh();
+	EXPECT_FALSE(Actor->OwnsComponent(Camera));
+	ASSERT_TRUE(std::dynamic_pointer_cast<MTreeView>(Root.GetFocus()));
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Y, 0, EKeyModFlags::Control}));
+	Refresh();
+	EXPECT_EQ(Camera->GetAttachParent(), Base);
+	EXPECT_EQ(Camera->GetName(), "KeyCamera");
+	ASSERT_TRUE(std::dynamic_pointer_cast<MTreeView>(Root.GetFocus()));
 	auto Position = [&](uint64 Id) {
 		auto Tree = FocusComponentTree(Root);
 		auto Row = Tree ? Tree->GetVisibleRow(FMonaListItemId{Id}) : nullptr;
@@ -387,9 +427,41 @@ TEST(FDetailsPanelTargetingTests, ComponentMenusAndDropsUseCapturedTargetsAndHis
 	ASSERT_EQ(FocusComponentTree(Root)->GetSelectedItems().size(), 2u);
 	ASSERT_TRUE(History.Undo());
 	Refresh();
+	ASSERT_NO_FATAL_FAILURE(Pick(4, EKeyModFlags::None, 1));
+	ASSERT_NO_FATAL_FAILURE(Pick(5, EKeyModFlags::Control, 2));
+	auto CheckFocusedPair = [&] {
+		auto Tree = std::dynamic_pointer_cast<MTreeView>(Root.GetFocus());
+		ASSERT_TRUE(Tree);
+		EXPECT_EQ(Tree->GetSelectedItems().size(), 2u);
+	};
+	ASSERT_NO_FATAL_FAILURE(Drop(4, 3, "Attach 2 to Child (Keep World)"));
+	EXPECT_EQ(Camera->GetAttachParent(), Child);
+	EXPECT_EQ(Cast<DSceneComponent>(Copy)->GetAttachParent(), Child);
+	ASSERT_NO_FATAL_FAILURE(CheckFocusedPair());
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::D, 0, EKeyModFlags::Control}));
+	Refresh();
+	ASSERT_NO_FATAL_FAILURE(CheckFocusedPair());
+	ASSERT_EQ(Actor->GetComponents().size(), 6u);
+	ASSERT_TRUE(History.Undo());
+	Refresh();
+	ASSERT_NO_FATAL_FAILURE(Pick(4, EKeyModFlags::None, 1));
+	ASSERT_NO_FATAL_FAILURE(Pick(5, EKeyModFlags::Control, 2));
+	ASSERT_NO_FATAL_FAILURE(Action(4, "Duplicate 2 selected"));
+	ASSERT_NO_FATAL_FAILURE(CheckFocusedPair());
+	EXPECT_EQ(Actor->GetComponents().size(), 6u);
+	ASSERT_TRUE(Key(EKey::Delete));
+	Refresh();
+	EXPECT_EQ(Actor->GetComponents().size(), 4u);
+	EXPECT_FALSE(Selection.GetSelectedComponent());
+	for (int I = 0; I < 3; ++I) ASSERT_TRUE(History.Undo());
+	Refresh();
+	EXPECT_FALSE(Camera->GetAttachParent());
+	EXPECT_FALSE(Cast<DSceneComponent>(Copy)->GetAttachParent());
 	ASSERT_NO_FATAL_FAILURE(Pick(3, EKeyModFlags::None, 1));
 	ASSERT_NO_FATAL_FAILURE(Pick(4, EKeyModFlags::Control, 2));
 	ASSERT_NO_FATAL_FAILURE(Pick(4, EKeyModFlags::Control, 1));
+	ASSERT_NO_FATAL_FAILURE(Pick(3, EKeyModFlags::Shift, 3));
+	ASSERT_NO_FATAL_FAILURE(Pick(3, EKeyModFlags::None, 1));
 	// The promoted root precedes Base in display order despite its larger stable id.
 	ASSERT_NO_FATAL_FAILURE(Pick(4, EKeyModFlags::Shift, 3));
 	ASSERT_NO_FATAL_FAILURE(Action(2, "Copy 3 selected"));
@@ -495,91 +567,88 @@ TEST(FDetailsPanelTargetingTests, ComponentRenameUsesTheCapturedTargetAndWorkspa
 	Tests::FLevelEditorModeTestHost Host(Context);
 	auto History = MakeDetailsHistoryCommands(*Editor.GetTransactions());
 	bool Allow = true;
-	FLevelEditorCommands Commands(Context, {}, [&] { return Allow; });
+	auto Commands = std::make_shared<FLevelEditorCommands>(Context, nullptr, [&] { return Allow; });
 	auto Details = std::make_shared<FMonaDetails>(Host, Context, PropertyEditor::BuildVisibleDetailRows,
-		[] { return true; }, History);
-	auto Window = Details->Content(*Editor.GetTransactions());
-	auto Layer = std::make_shared<MModalLayer>();
-	auto Overlay = std::make_shared<MOverlay>();
-	Overlay->AddChild(Window);
-	Overlay->AddChild(Layer, 1);
+		[] { return true; }, History, PropertyEditor::FReferenceActions{}, Commands);
 	FMonaWidgetRoot Root;
 	ASSERT_TRUE(Root.SetSurface({520, 480}, 1));
-	ASSERT_TRUE(Root.SetContent(Overlay));
-	Details->Refresh();
-	Root.Update();
-	auto Key = [&](EKey Code) {
-		Root.Dispatch({EMonaInput::KeyDown, {}, Code});
+	ASSERT_TRUE(Root.SetContent(Details->Content(*Editor.GetTransactions())));
+	auto Refresh = [&] { Details->Refresh(); Root.Update(); };
+	auto Key = [&](EKey Code, EKeyModFlags Mods = EKeyModFlags::None) {
+		Root.Dispatch({EMonaInput::KeyDown, {}, Code, 0, Mods});
 		Root.Dispatch({EMonaInput::KeyUp, {}, Code});
+		Refresh();
 	};
 	auto Type = [&](std::string_view Name) {
 		for (char C : Name)
 			ASSERT_TRUE(Root.Dispatch({.Type = EMonaInput::Character, .Codepoint = uint32(C)}));
 	};
-	auto Present = [&] {
-		auto Dialog = Context.RenameDialog;
-		ASSERT_TRUE(Dialog);
-		ASSERT_EQ(Dialog->Title, "Rename Component");
-		Layer->Open(Dialog->Content, Dialog->InitialFocus, Window, Root.GetFocus());
-		Root.Update();
-		EXPECT_EQ(Root.GetFocus(), Dialog->InitialFocus);
-	};
+	auto Entry = [&] { return std::dynamic_pointer_cast<MTextEntry>(Root.GetFocus()); };
+	Refresh();
 	auto Picker = FocusComponentTree(Root);
 	ASSERT_TRUE(Picker);
 	Key(EKey::F2);
-	ASSERT_NO_FATAL_FAILURE(Present());
+	ASSERT_TRUE(Entry());
+	EXPECT_EQ(Entry()->GetDraft(), "Original");
+	EXPECT_FALSE(Context.RenameDialog);
+	Type("Z");
+	Key(EKey::Z, EKeyModFlags::Control);
+	ASSERT_TRUE(Entry());
+	EXPECT_EQ(Entry()->GetDraft(), "Original");
 	Type("Cancelled");
+	Key(EKey::D, EKeyModFlags::Control);
+	EXPECT_EQ(Actor->GetComponents().size(), 1u);
 	Key(EKey::Escape);
-	FEditorRenameDialog::Update(Context, Commands);
-	ASSERT_FALSE(Context.RenameDialog);
-	Layer->Close();
-	Root.Update();
 	EXPECT_EQ(Root.GetFocus(), Picker);
-	Details->Refresh();
 	EXPECT_EQ(Part->GetName(), "Original");
-	Key(EKey::Tab);
+
+	ASSERT_TRUE(Commands->Bindings.SetActiveChord(Commands->ComponentRename, {EKey::F3}));
+	Key(EKey::F2);
+	EXPECT_EQ(Root.GetFocus(), Picker);
+	Key(EKey::F3);
+	ASSERT_TRUE(Entry());
+	Key(EKey::Backspace);
+	Key(EKey::Enter);
+	ASSERT_TRUE(Entry());
+	EXPECT_TRUE(Entry()->HasValidationError());
+	Allow = false;
+	Type("Blocked");
+	Key(EKey::Enter);
+	ASSERT_TRUE(Entry());
+	EXPECT_EQ(Part->GetName(), "Original");
+	Allow = true;
+	Key(EKey::A, EKeyModFlags::Control);
+	Type("Updated");
+	Key(EKey::Enter);
+	ASSERT_TRUE(std::dynamic_pointer_cast<MTreeView>(Root.GetFocus()));
+	EXPECT_EQ(Part->GetName(), "Updated");
+	Key(EKey::Z, EKeyModFlags::Control);
+	EXPECT_EQ(Part->GetName(), "Original");
+	ASSERT_TRUE(std::dynamic_pointer_cast<MTreeView>(Root.GetFocus()));
+	Key(EKey::Y, EKeyModFlags::Control);
+	ASSERT_TRUE(std::dynamic_pointer_cast<MTreeView>(Root.GetFocus()));
+	EXPECT_EQ(Part->GetName(), "Updated");
+	Refresh();
+
+	auto Tree = FocusComponentTree(Root);
+	ASSERT_TRUE(Tree);
+	auto Row = Tree->GetVisibleRow(FMonaListItemId{2});
+	ASSERT_TRUE(Row);
+	auto Clip = Row->GetArrangedGeometry().Clip;
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::ContextMenu, (Clip.Min + Clip.Max) * .5f}));
+	Refresh();
+	Key(EKey::Down);
 	auto Button = std::dynamic_pointer_cast<MButton>(Root.GetFocus());
 	ASSERT_TRUE(Button);
 	ASSERT_EQ(Button->GetCaption(), "Rename");
 	Key(EKey::Enter);
-	ASSERT_NO_FATAL_FAILURE(Present());
-	Key(EKey::Backspace);
-	Key(EKey::Enter);
-	FEditorRenameDialog::Update(Context, Commands);
-	ASSERT_TRUE(Context.RenameDialog);
-	Allow = false;
-	Type("Blocked");
-	Key(EKey::Enter);
-	FEditorRenameDialog::Update(Context, Commands);
-	ASSERT_TRUE(Context.RenameDialog);
-	EXPECT_EQ(Part->GetName(), "Original");
-	Allow = true;
-	Type("Updated");
-	Key(EKey::Enter);
-	FEditorRenameDialog::Update(Context, Commands);
-	ASSERT_FALSE(Context.RenameDialog);
-	Details->Refresh();
-	Layer->Close();
-	Root.Update();
-	ASSERT_TRUE(std::dynamic_pointer_cast<MTreeView>(Root.GetFocus()));
-	EXPECT_NE(Root.GetFocus(), Picker);
-	EXPECT_EQ(Part->GetName(), "Updated");
-	ASSERT_TRUE(Editor.GetTransactions()->Undo());
-	EXPECT_EQ(Part->GetName(), "Original");
-	ASSERT_TRUE(Editor.GetTransactions()->Redo());
-	EXPECT_EQ(Part->GetName(), "Updated");
-	Details->Refresh();
-	Root.Update();
-	ASSERT_TRUE(FocusComponentTree(Root));
-	Key(EKey::F2);
-	ASSERT_NO_FATAL_FAILURE(Present());
+	ASSERT_TRUE(Entry());
 	Type("Stale");
-	Key(EKey::Enter);
 	ASSERT_TRUE(Actor->DestroyInstanceComponent(Part));
 	auto* Replacement = Actor->AddInstanceComponent(DActorComponent::StaticClass(), "Replacement");
 	ASSERT_TRUE(Replacement);
-	FEditorRenameDialog::Update(Context, Commands);
-	EXPECT_FALSE(Context.RenameDialog);
+	Key(EKey::Enter);
+	EXPECT_FALSE(Entry());
 	EXPECT_EQ(Replacement->GetName(), "Replacement");
 	EXPECT_EQ(Actor->GetActorLabel(), "Owner");
 }
@@ -3563,7 +3632,7 @@ TEST(FWorldOutlinerTreeSelectionTests, RoutesPointerKeyboardAndExpansionWithoutS
 	EXPECT_FALSE(Selection.IsActorSelected(C));
 	Click(Position(Second), EMod::Control | EMod::Shift);
 	EXPECT_EQ(Events, 4);
-	EXPECT_FALSE(Selection.IsActorSelected(A));
+	EXPECT_TRUE(Selection.IsActorSelected(A));
 	EXPECT_TRUE(Selection.IsActorSelected(B));
 	EXPECT_TRUE(Selection.IsActorSelected(C));
 	EXPECT_EQ(Selection.GetPrimarySelectedActor(), B);

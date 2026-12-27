@@ -27,6 +27,8 @@
 #include "Widgets/MSplitter.h"
 #include "Widgets/MTableView.h"
 #include "Widgets/MTreeExpander.h"
+#include "Widgets/MTreeRow.h"
+#include "Widgets/MTreeSelection.h"
 #include "Widgets/MViewport.h"
 #include "Widgets/MWindow.h"
 #include "Widgets/MonaWidgetRoot.h"
@@ -956,6 +958,84 @@ TEST(FMonaControls, MixedScriptLayoutDrivesPaintAndInvalidation)
 	EXPECT_GT(Root.GetSnapshot()->front().Text->Mask->Height, Mask->Height);
 }
 #endif
+
+TEST(FMonaControls, HierarchyRowsDeferModifiedClicksAndResolveCurrentMenuTargets)
+{
+	using namespace Durin;
+	using FId = FMonaListItemId;
+	using EGesture = FMonaTreeSelection::EGesture;
+	std::vector<FMonaTreeItemsSource::FItem> Nodes{{{4}, {}}, {{8}, {}}, {{2}, {}}};
+	FId Context;
+	auto Tree = std::make_shared<MTreeView>(MTreeRow::RegularHeight, FMonaTreeItemsSource::Create(Nodes),
+		[&](FId Id, std::shared_ptr<MWidget> Recycled) {
+			auto Row = std::static_pointer_cast<MTreeRow>(Recycled);
+			if (!Row)
+			{
+				Row = std::make_shared<MTreeRow>();
+				Row->BuildRow([&](FId Current, FVector2f) { Context = Current; });
+			}
+			Row->SetItem({}, std::to_string(Id.Value));
+			return Row;
+		});
+	std::vector<EGesture> Seen;
+	ASSERT_TRUE(FMonaTreeSelection::Bind(*Tree, [&](EGesture Gesture, FId) {
+		Seen.push_back(Gesture);
+		return true;
+	}));
+	FMonaWidgetRoot Root;
+	ASSERT_TRUE(Root.SetSurface({240, 160}, 1));
+	ASSERT_TRUE(Root.SetContent(Tree));
+	Root.Update();
+	const auto Range = FMonaTreeSelection::Range(*Tree->GetItemsSource(), {2}, {4});
+	ASSERT_EQ(Range.size(), 3u);
+	EXPECT_EQ(Range[1].Value, 8u);
+	const FVector2f Point{120, 12};
+	ASSERT_TRUE(Root.Dispatch({.Type = EMonaInput::Down, .Position = Point, .Mods = EKeyModFlags::Control}));
+	EXPECT_TRUE(Seen.empty());
+	Root.Dispatch({EMonaInput::Move, {120, 60}});
+	Root.Dispatch({EMonaInput::Up, Point});
+	EXPECT_TRUE(Seen.empty());
+	ASSERT_TRUE(Root.Dispatch({.Type = EMonaInput::Down, .Position = Point, .Mods = EKeyModFlags::Control | EKeyModFlags::Shift}));
+	Root.Dispatch({EMonaInput::Up, Point});
+	ASSERT_EQ(Seen, std::vector{EGesture::AddRange});
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::ContextMenu, Point}));
+	EXPECT_EQ(Context.Value, 4u);
+	Nodes.front().Id = {10};
+	ASSERT_TRUE(Tree->RefreshTree(FMonaTreeItemsSource::Create(Nodes)));
+	Root.Update();
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::ContextMenu, Point}));
+	EXPECT_EQ(Context.Value, 10u);
+	EXPECT_EQ(Seen.size(), 1u);
+}
+
+TEST(FMonaControls, TreeMenuSkipsDisabledCommandsAndRestoresFocus)
+{
+	using namespace Durin;
+	auto Layer = std::make_shared<MModalLayer>();
+	auto Host = std::make_shared<MOverlay>();
+	auto Restore = MButton::Create("Tree", [] {});
+	Host->AddChild(Restore);
+	Host->AddChild(Layer, 1);
+	FMonaWidgetRoot Root;
+	ASSERT_TRUE(Root.SetSurface({300, 240}, 1));
+	ASSERT_TRUE(Root.SetContent(Host));
+	Root.Update();
+	auto Menu = std::make_shared<MTreeMenu>();
+	auto First = Menu->MakeEntry("Copy", [] {});
+	auto Last = Menu->MakeEntry("Rename", [] {});
+	Menu->AddChild(First);
+	Menu->AddChild(Menu->MakeEntry("Paste", [] {}, false));
+	Menu->AddChild(Last);
+	Menu->Open(Layer, Restore, Restore, {280, 220});
+	Root.Update();
+	EXPECT_EQ(Root.GetFocus(), First);
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Down}));
+	EXPECT_EQ(Root.GetFocus(), Last);
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Escape}));
+	Root.Update();
+	EXPECT_TRUE(Layer->IsCollapsed());
+	EXPECT_EQ(Root.GetFocus(), Restore);
+}
 
 TEST(FMonaControls, TreeExpanderUsesTheBoundColumnRowAndTracksReparenting)
 {

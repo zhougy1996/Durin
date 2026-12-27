@@ -4,15 +4,19 @@
 #include "PropertyEditor/MonaDetailsView.h"
 #include "Panels/DetailsPanelTargeting.h"
 #include "LevelDetailCustomization.h"
+#include "Widgets/MTreeSelection.h"
 
 namespace Durin
 {
 	struct FEditorHistoryCommands;
 	class DTransactor;
+	class FComponentCreation;
 	class MWindow;
 	class MOverlay;
 	class MModalLayer;
 	class MTreeView;
+	class MTreeRow;
+	class FMonaUICommandList;
 	class MHorizontalBox;
 }
 
@@ -20,6 +24,7 @@ namespace Durin::LevelEditor
 {
 	class ILevelEditor;
 	class MComponentMenu;
+	class MLevelRenameEntry;
 	struct FLevelEditorContext;
 	struct FLevelEditorCommands;
 
@@ -41,7 +46,7 @@ namespace Durin::LevelEditor
 
 	private:
 		auto Selected() const -> DetailsPanelTargeting::FTarget;
-		auto ChooseComponent(MTreeView& Tree, FMonaListItemId Id, EKeyModFlags Mods, bool All) -> void;
+		auto ChooseComponent(MTreeView& Tree, FMonaListItemId Id, FMonaTreeSelection::EGesture Gesture) -> bool;
 		auto IsSelectionCurrent() const -> bool { return Selection == Selected(); }
 		auto IsHeaderCurrent() -> bool;
 		auto BuildHeader(const std::shared_ptr<MVerticalBox>& Header) -> FDetailsViewHeader;
@@ -68,7 +73,16 @@ namespace Durin::LevelEditor
 			TObjectKey<DActorComponent> Parent;
 		};
 		std::vector<FComponentOption> Components;
-		TObjectKey<DActorComponent> Renaming;
+		std::weak_ptr<MTreeView> ComponentTree;
+		std::weak_ptr<MTreeRow> EditingRow;
+		std::shared_ptr<MLevelRenameEntry> RenameEntry;
+		struct FRenameRequest
+		{
+			TObjectKey<DActorComponent> Part;
+			std::shared_ptr<const FComponentCreation> Creation;
+		};
+		FRenameRequest PendingRename;
+		auto RefreshComponentRename() -> void;
 		TObjectKey<DActorComponent> SceneRoot;
 		DetailsPanelTargeting::FComponentRevision ComponentRevision;
 		std::string ActorLabel;
@@ -79,9 +93,12 @@ namespace Durin::LevelEditor
 		// The primary component follows the editor selection. Additional rows belong to this inspector.
 		std::vector<FPart> SelectedParts;
 		FPart RangeAnchor;
-		EKeyModFlags ComponentPressMods = EKeyModFlags::None;
 		bool PartsChanged = false;
 		auto SelectParts(std::vector<FPart> Parts, FPart Anchor = {}) -> void;
+		auto PartTargets(FPart Part) const -> std::vector<DActorComponent*>;
+		auto BindPartCommands(FPart Part, std::weak_ptr<MWidget> Restore, std::optional<FVector2f> Point = {})
+			-> std::shared_ptr<FMonaUICommandList>;
+		auto CanRunPart(EPartAction Action, FPart Part) -> bool;
 		auto EditPart(EPartAction Action, FPart Part, FPart Parent = {}, TObjectKey<DClass> Type = {}) -> bool;
 		auto OpenComponents(FPart Part, bool Add, const std::shared_ptr<MWidget>& Restore, FVector2f Point, FPart DropRoot = {}) -> void;
 		auto BindComponentDrag(const std::shared_ptr<MTreeView>& Tree) -> void;

@@ -37,24 +37,36 @@ The **(Self)** row represents the Actor. The tree nests scene components under t
 Use **+ Add** on a single editable Actor to search registered, constructible
 component classes. Camera, Collision, Gameplay, Lights, Rendering and Scene
 group available types by ancestry. Search matches both category and type
-names. Empty groups disappear. Selecting a result inspects the new instance. Scene
-components attach to the inspected scene component or the Actor root.
+names. Empty groups disappear. Selecting a result reveals the new instance
+and selects its default name for inline editing. Enter accepts the name.
+Escape or moving focus away keeps the new component with its default name.
+Undo removes the component in one step and redo restores its accepted name.
+A later F2 rename is a separate edit. Paste and Duplicate keep their group
+selection without starting a rename. Scene components attach to the inspected scene component or the Actor root.
 The first scene component on a rootless Actor becomes its root.
 
 Right-click **(Self)** to add or paste a component, including on an empty
 editable Actor. Component rows offer **Add Component**, **Rename**, **Copy**,
 **Paste**, **Duplicate**, **Make Root**, **Detach (Keep World)** and **Delete**
-as applicable. The menu acts on the clicked component, even
-when another row is selected. Deletion requires an instance. Duplication
+as applicable. Right-clicking a selected row targets the group for Copy,
+Duplicate, Detach and Delete. Right-clicking outside the group targets that
+row alone. Deletion requires an instance. Duplication
 also excludes the root. Camera, light and mesh rows have class icons.
 
-Ctrl-click toggles a component. Shift-click selects a range in visible tree
+The component tree uses the same [row, menu and selection controls](../../../Runtime/Application/MonaWidgets.md#owner-controlled-selection) as the Outliner. It defers clicks until release because changing inspection can rebuild the tree before a drag begins. Ctrl-click toggles a component. Shift-click selects a range in visible tree
 order. Ctrl+Shift adds that range and Ctrl+A selects visible editable rows.
 The inspector shows common properties, retaining one primary component for
 the level selection or panel lock. Selecting **(Self)** clears the group.
-Generated components remain individually inspectable. For a group, right-click
-a selected row to copy the selection. Single-component commands such as
-Rename, Make Root, Delete and drag reattachment require a single selection.
+Generated components remain individually inspectable. Rename and Make Root
+require a single target.
+
+With tree focus, Ctrl+D duplicates exactly the selected instances and selects
+their copies. A child follows its parent's duplicate when both are selected.
+Other copies retain the original parent or detached state. The operation
+remaps references within the selection and leaves the clipboard intact.
+Delete or Backspace removes only the selected instances. Surviving direct
+children detach in world space. A group containing an ineligible member
+is rejected as a whole. Each batch takes one undo step.
 
 With tree focus, Ctrl+C takes one snapshot of the selected components and
 their editable descendants on the same Actor, including collapsed branches.
@@ -72,24 +84,37 @@ unique names, selects the pasted group and records one undoable edit.
 **Root** marks the scene component supplying the Actor transform. Choose
 **Make Root** on an eligible scene component to promote it. The previous
 root becomes its child. Both retain their world transforms and the new
-root inherits the Actor's external attachment. Dragging onto the root
+root inherits the Actor's external attachment. Dragging a single component onto the root
 offers **Make Root** and, when it changes the parent, **Attach to Root**.
 The drag tooltip explains the proposed operation or why a drop is invalid.
 
-Drag a non-root scene component onto another scene component of the same
-Actor to change parents, or onto **(Self)** to detach. Both preserve the
-world transform. The tree defers click selection until release to keep
-the source alive during dragging. Preview and submission share
-`DEditorActorSubsystem::CanReparentComponent`. Cycles, self-attachment,
+Drag selected non-root scene components onto another scene component of
+the same Actor to change parents, or onto **(Self)** to detach. Both preserve
+world transforms and move only the outermost selected branches. Dropping
+a group on the root attaches those branches directly. The tooltip counts
+branches whose parent would change. Preview and submission share
+`DEditorActorSubsystem::GetReparentRoots` and validate every member. Cycles, self-attachment,
 generated targets and cross-Actor moves are rejected. See
 [component structure history](#component-structure-history) for replay.
 
-For an editable component, choose **Rename** beside the component tree or press
-**F2** with the tree focused. The Mona workspace selects the current name.
-Enter or **Rename** submits the draft. Escape cancels it. The Level Editor
-checks the original level, owner, component and name before calling the
-[component rename transaction](#component-structure-history). A removed or
-replaced component cannot redirect a rename to its owner or another component.
+Press **F2** on a single editable component or choose **Rename** from its
+context menu. The name is selected in place. The icon, indentation and root
+badge stay visible. Enter commits through the workspace's
+[component rename transaction](#component-structure-history). An empty
+or whitespace-only name keeps the field open for correction. Escape or
+moving focus away discards the draft, as in the Outliner. Enter and Escape
+return focus to the tree. Refreshing the same Actor preserves keyboard focus
+if the tree owned it, including during undo and redo. Recycling a row or
+replacing its component never redirects the draft to a different object.
+
+The Outliner and Details share `MLevelRenameEntry`. The component tree binds
+its own `FMonaUICommandList` under the workspace history actions. Copy, Paste,
+Duplicate and Delete reuse Level Editor command handles. The Components
+binding context owns Rename, Backspace, Add, Detach, Make Root and Select All.
+The tree reads the active Select All chord through Mona's selection behavior.
+Menu entries show the active shortcuts and use the same command bindings and
+eligibility checks as the keyboard, with a captured row target. The focused
+name field handles clipboard and text history locally.
 
 With several Actors selected, Mona shows their count and the [common property rows](../PropertyEditing/ReflectedPropertyEditing.md#multiple-objects) from their registered layouts. A shared root transform edits each Actor's own component. The component tree returns with single selection. Search and locking cover the full selection. Replacing any selected Actor retires the previous controls, even when the primary Actor stays selected.
 
@@ -172,6 +197,15 @@ attachment state are prepared before the first creation/registration callbacks.
 An unattached source stays unattached with its authored world transform. These
 operations share the lifecycle-preserving `AActor::SetInstanceComponentPresence`
 primitive; ordinary runtime destruction retains its terminal garbage semantics.
+
+For the first name after Add, DurinEd identifies the standalone creation
+record by history ID, transaction ID and component key. The editor closes
+the recording before the user types. When the original component still has
+its default name and creation is the latest undoable entry with no redo
+branch, the component's whole-object record captures the accepted name as
+the inverse during undo. Intervening edits or a different history cause a
+normal rename transaction instead. No other operation joins an open Add
+transaction while the user edits the draft.
 
 Rename uses the shared whole-object record and metadata replay. Initial name
 allocation avoids all live siblings, including inactive components retained by
