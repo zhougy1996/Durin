@@ -109,11 +109,11 @@ namespace Durin::ShaderCompiledOutput
 	}
 
 #if DURIN_WITH_EDITOR
-	auto EncodeMetadata(const FShaderTargetIdentity& Target, std::span<const FShaderRuntimeRequestMember> Members,
-		const FShaderCompilerResult& Output, FByteBuffer& OutBytes) -> FShaderOperationResult
+	auto EncodeMetadata(const FShaderTargetIdentity& Target, std::span<const FShaderCode> Resources,
+		FByteBuffer& OutBytes) -> FShaderOperationResult
 	{
 		OutBytes.clear();
-		if (!Output || Output.CompiledShaders.size() != Members.size())
+		if (Resources.empty() || Resources.size() > MaximumEntryPoints)
 			return std::unexpected(std::string("Shader payload request or output count is invalid."));
 
 		FBinaryWriter Writer;
@@ -122,13 +122,10 @@ namespace Durin::ShaderCompiledOutput
 		Writer.WriteU32(BinaryFormatMarker);
 		Writer.WriteU32(SharedCodeStorage);
 		WriteTarget(Writer, Target);
-		Writer.WriteU32(static_cast<uint32>(Output.CompiledShaders.size()));
-		for (size_t Index = 0; Index < Output.CompiledShaders.size(); ++Index)
+		Writer.WriteU32(static_cast<uint32>(Resources.size()));
+		for (const FShaderCode& Shader : Resources)
 		{
-			const FShaderCode& Shader = Output.CompiledShaders[Index].GetShaderCode();
 			if (!Shader || Shader.GetCode().IsEmpty() || Shader.GetTarget() != Target
-				|| Shader->SourceEntryPoint != Members[Index].EntryPoint
-				|| Shader->Frequency != Members[Index].Frequency
 				|| Shader->SourceEntryPoint.empty()
 				|| Shader->BinaryEntryPoint.empty()
 				|| Shader->SourceEntryPoint.size() > GMaximumStringBytes
@@ -155,7 +152,7 @@ namespace Durin::ShaderCompiledOutput
 #endif
 
 	auto DecodeMetadata(FByteView Bytes, const FShaderTargetIdentity& ExpectedTarget,
-		std::span<const FShaderRuntimeRequestMember> Members, std::vector<FShaderCode>& OutStages) -> FShaderOperationResult
+		std::vector<FShaderCode>& OutStages) -> FShaderOperationResult
 	{
 		OutStages.clear();
 		if (Bytes.empty() || Bytes.size() > MaximumValueBytes)
@@ -173,7 +170,7 @@ namespace Durin::ShaderCompiledOutput
 			|| !Reader.ReadU32(Storage) || Storage != SharedCodeStorage
 			|| !ReadTarget(Reader, Target) || Target != ExpectedTarget
 			|| !Reader.ReadU32(EntryCount)
-			|| EntryCount != Members.size()
+			|| !EntryCount
 			|| EntryCount > MaximumEntryPoints)
 			return std::unexpected(std::string("Shader payload header is incompatible or malformed."));
 
@@ -196,8 +193,7 @@ namespace Durin::ShaderCompiledOutput
 				|| !Reader.ReadString(Shader.DebugName, GMaximumStringBytes)
 				|| !Reader.ReadU64(HashLow) || !Reader.ReadU64(HashHigh)
 				|| !IsValidFrequency(Frequency)
-				|| Frequency != static_cast<uint32>(Members[Index].Frequency)
-				|| Shader.SourceEntryPoint != Members[Index].EntryPoint
+				|| Shader.SourceEntryPoint.empty()
 				|| Shader.BinaryEntryPoint.empty())
 				return std::unexpected(std::string("Shader payload entry identity is invalid."));
 			Shader.Frequency = static_cast<EShaderFrequency>(Frequency);
@@ -216,9 +212,17 @@ namespace Durin::ShaderCompiledOutput
 	}
 }
 
-#if DURIN_WITH_EDITOR
 namespace Durin
 {
+	auto FShaderParameterField::MatchesLayout(const FShaderDescriptor& Descriptor) const -> bool
+	{
+		return StaticUniform == Descriptor.StaticUniform
+			&& (ResourceShape == EShaderResourceShape::Unknown || ResourceShape == Descriptor.ResourceShape)
+			&& (!ConstantBufferSize || (ConstantBufferSize == Descriptor.ConstantBufferSize
+				&& Descriptor.LayoutHash == ShaderFormat::ConstantLayoutHash(ConstantBufferSize, ConstantMembers)));
+	}
+
+#if DURIN_WITH_EDITOR
 	FShaderCompilerOutput::FShaderCompilerOutput(FShaderCode Code, std::shared_ptr<const FShaderParameterMap> Map)
 		: Shader(std::move(Code)), Parameters(std::move(Map))
 	{
@@ -239,11 +243,11 @@ namespace Durin
 	}
 
 	auto FShaderCompilerOutput::BindParameters(std::initializer_list<std::span<const FShaderParameterField>> Owners) const
-		-> std::expected<std::vector<FShaderParameterMatch>, std::string>
+		-> std::expected<std::vector<FShaderBindingContent::FMember>, std::string>
 	{
 		const auto& Map = Parameters->ParameterMap;
 		const auto& Facts = Shader->Descriptors;
-		std::vector<FShaderParameterMatch> Matches;
+		std::vector<FShaderBindingContent::FMember> Matches;
 		Matches.reserve(Map.size());
 		std::vector<bool> Claimed(Map.size());
 		uint32 Next = 0;
@@ -257,17 +261,14 @@ namespace Durin
 				return std::unexpected("Missing required shader parameter " + Field.QualifiedName);
 			}
 			const auto& [Allocation, FactIndex] = It->second;
-			if (Allocation.Type != Field.Type || Allocation.Size != Field.ArraySize)
+			if (Allocation.Type != GetBindingType(Field.Type) || Allocation.Size != Field.ArraySize)
 				return std::unexpected("Incompatible shader parameter " + Field.QualifiedName);
 			if (Claimed[FactIndex]) return std::unexpected("Duplicate shader parameter " + Field.ShaderName);
 			Claimed[FactIndex] = true;
 			const auto& Fact = Facts[FactIndex];
-			if (Fact.StaticUniform != Field.StaticUniform
-				|| (Field.ResourceShape != EShaderResourceShape::Unknown && Fact.ResourceShape != Field.ResourceShape)
-				|| (Field.ConstantBufferSize && (Fact.ConstantBufferSize != Field.ConstantBufferSize
-					|| Fact.LayoutHash != ShaderFormat::ConstantLayoutHash(Field.ConstantBufferSize, Field.ConstantMembers))))
+			if (!Field.MatchesLayout(Fact))
 				return std::unexpected("Incompatible shader resource layout " + Field.QualifiedName);
-			Matches.push_back({Index, Allocation});
+			Matches.push_back({Index, Field.Type, Allocation.SetIndex, Allocation.BaseIndex, Allocation.Size});
 		}
 		if (Matches.size() != Map.size()) return std::unexpected("Unclaimed shader parameter allocation");
 		return Matches;
@@ -329,5 +330,5 @@ namespace Durin
 		if (Output.OutputHash != Expected) return std::unexpected("Shader output hash mismatch");
 		return Output;
 	}
-}
 #endif
+}

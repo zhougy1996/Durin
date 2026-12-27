@@ -4,7 +4,7 @@
 
 namespace Durin
 {
-	auto ComputeShaderParameterSignature(std::span<const FShaderParameterField> Fields)
+	static auto ComputeShaderParameterSignature(std::span<const FShaderParameterField> Fields)
 		-> std::expected<FXxHash128, std::string>
 	{
 		if (Fields.size() > 4096)
@@ -12,7 +12,7 @@ namespace Durin
 		std::map<std::string_view, std::string_view> ShaderPaths;
 		std::string_view Previous;
 		FXxHash128Builder Hash;
-		Hash.UpdateValue(uint32{3});
+		Hash.UpdateValue(uint32{4});
 		Hash.UpdateValue(static_cast<uint32>(Fields.size()));
 		for (const auto& Field : Fields)
 		{
@@ -24,7 +24,7 @@ namespace Durin
 				|| Field.QualifiedName.size() > 1024 || Field.QualifiedName.front() == '.'
 				|| Field.QualifiedName.back() == '.' || Field.QualifiedName.find("..") != std::string::npos
 				|| Field.ShaderName.empty() || !Field.ArraySize
-				|| !IsValidBindingType(Field.Type)
+				|| !IsValidBindingType(GetBindingType(Field.Type))
 				|| Field.Scope > EShaderParameterBindingScope::Pass
 				|| Field.ResourceShape > EShaderResourceShape::Last || Field.ConstantMembers.size() > 2048
 				|| Field.ConstantBufferSize > 16 * 1024 * 1024
@@ -34,7 +34,7 @@ namespace Durin
 			if (Slot > ERHIUniformBufferStaticSlot::Count
 				|| (Slot == ERHIUniformBufferStaticSlot::Count ? Index != INDEX_NONE_U32
 					: Field.ArraySize != 1
-						|| (Field.Type == ERHIBindingType::UniformBuffer ? Index != INDEX_NONE_U32 : Index >= 65536)))
+						|| (GetBindingType(Field.Type) == ERHIBindingType::UniformBuffer ? Index != INDEX_NONE_U32 : Index >= 65536)))
 				return std::unexpected("Invalid static uniform member " + Field.QualifiedName);
 			std::set<std::string_view> ConstantNames;
 			uint32 PreviousEnd = 0;
@@ -136,7 +136,7 @@ namespace Durin
 						&& Member.Kind != EShaderParameterMemberKind::Value))
 						return std::unexpected("Invalid shader parameter member kind");
 					Layout.Fields.push_back({Path, ShaderName, Member.Kind,
-						GetBindingType(Member.Type),
+						Member.Type,
 						Member.ArraySize, Member.Kind == EShaderParameterMemberKind::Value ? Member.Size : 0, Member.bOptional || IsGraphParameter(Member.Type),
 						Member.ShaderType ? Member.ShaderType : "", Member.OwnerName ? Member.OwnerName : "", Member.Scope});
 					if (Member.Kind == EShaderParameterMemberKind::Resource)
@@ -145,7 +145,7 @@ namespace Durin
 							|| Member.ArraySize > Member.Size / ResourceStride(Member.Type) || (Offset + Member.Offset) % alignof(void*)
 							|| (Member.Type == EShaderParameterType::GraphUniformBuffer && Member.ArraySize != 1))
 							return std::unexpected("Invalid shader parameter storage for " + Path);
-						Layout.Traversal.push_back({Offset + Member.Offset, Member.Type, uint32(Layout.Fields.size() - 1)});
+						Layout.Traversal.push_back({Offset + Member.Offset, uint32(Layout.Fields.size() - 1)});
 					}
 					Layout.Fields.back().ResourceShape = InferShaderParameterResourceShape(
 						Layout.Fields.back().ShaderType, GetBindingType(Member.Type));
@@ -166,8 +166,8 @@ namespace Durin
 		if (auto Result = Collect(Metadata, {}, {}, Stack, Layout, 0); !Result)
 			return std::unexpected(Result.error());
 
-		const bool HasGraphResources = std::ranges::any_of(Layout.Traversal,
-			[](const auto& Member) { return IsGraphParameter(Member.Type); });
+		const bool HasGraphResources = std::ranges::any_of(Layout.Fields,
+			[](const auto& Member) { return Member.Kind == EShaderParameterMemberKind::Resource && IsGraphParameter(Member.Type); });
 		if (!HasGraphResources)
 			std::ranges::sort(Layout.Traversal, {}, &FRegisteredShaderParameters::FHostMember::Offset);
 
@@ -177,7 +177,7 @@ namespace Durin
 			const auto& Field = Layout.Fields[Member.MemberIndex];
 			if (Member.Offset < PreviousEnd)
 				return std::unexpected("Overlapping or out-of-order shader resource " + Field.QualifiedName);
-			PreviousEnd = Member.Offset + Field.ArraySize * ResourceStride(Member.Type);
+			PreviousEnd = Member.Offset + Field.ArraySize * ResourceStride(Field.Type);
 		}
 
 		// Translate declaration indices once, without retaining a second set of names.

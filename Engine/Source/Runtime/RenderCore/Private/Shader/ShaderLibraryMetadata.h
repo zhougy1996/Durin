@@ -5,9 +5,9 @@
 namespace Durin::ShaderCompiledOutput
 {
 #if DURIN_WITH_EDITOR
-	auto EncodeMetadata(const FShaderTargetIdentity& Target, std::span<const FShaderRuntimeRequestMember> Members,
-		const FShaderCompilerResult& Output, FByteBuffer& OutBytes) -> FShaderOperationResult;
+	auto EncodeMetadata(const FShaderTargetIdentity& Target, std::span<const FShaderCode> Resources,
+		FByteBuffer& OutBytes) -> FShaderOperationResult;
 #endif
 	auto DecodeMetadata(FByteView Bytes, const FShaderTargetIdentity& Target,
-		std::span<const FShaderRuntimeRequestMember> Members, std::vector<FShaderCode>& OutStages) -> FShaderOperationResult;
+		std::vector<FShaderCode>& OutStages) -> FShaderOperationResult;
 }

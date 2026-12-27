@@ -145,10 +145,6 @@ namespace Durin
 			FShaderCompileOptions Options(GetRuntimeShaderTarget());
 			if (auto Result = BuildShaderMapCompileOptions(Types, Options); !Result)
 			{ Error = std::string(Result.error()); return; }
-			// Match the registered-type environment used by the Cook producer.
-			for (const auto* Type : Types)
-				Type->ModifyCompilationEnvironment({Type, Type->GetVirtualShaderPath(), Type->GetEntryPoint(),
-					Type->GetFrequency(), Options.Target}, Options);
 			std::vector<FShaderMacroDefinition> Macros;
 			if (auto Result = NormalizeShaderMacros(Options, Macros); !Result)
 			{ Error = std::string(Result.error()); return; }
@@ -218,20 +214,7 @@ namespace Durin
 		{
 			std::lock_guard Lock(Prepared->Mutex);
 			if (Prepared->Output && *Prepared->Output)
-			{
-				FShaderCompilerResult Output{.Status = EShaderBuildStatus::Ok};
-				for (const auto* Type : ShaderTypes)
-				{
-					auto Found = std::ranges::find_if(Prepared->Output->CompiledShaders, [Type](const auto& Stage) {
-						const auto& Code = Stage.GetShaderCode();
-						return Code->SourceEntryPoint == Type->GetEntryPoint() && Code->Frequency == Type->GetFrequency();
-					});
-					if (Found == Prepared->Output->CompiledShaders.end())
-						return std::unexpected(std::format("Prepared shader map is missing type '{}'.", Type->GetName()));
-					Output.CompiledShaders.push_back(*Found);
-				}
-				return Map.Initialize(ShaderTypes, Output, EffectiveCompileOptions.Target);
-			}
+				return Map.Initialize(ShaderTypes, *Prepared->Output, EffectiveCompileOptions.Target);
 			if (Prepared->Output)
 			{
 				if (Prepared->Output->Status == EShaderBuildStatus::Canceled) return {EShaderMapStatus::Canceled};

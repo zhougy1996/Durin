@@ -2,6 +2,7 @@
 #include "Misc/UnifiedError.h"
 #include "Misc/RuntimePaths.h"
 #include "Shader/ShaderCookedLibrary.h"
+#include "Shader/Shader.h"
 #include "Asset/Load.h"
 #include "DObject/Class.h"
 #include "DObject/Package.h"
@@ -38,11 +39,12 @@ namespace Durin
                 const auto Opened = FShaderCookedLibrary::Open(std::filesystem::path(RuntimePathBinding("Cook")) / ShaderCookedLibraryRelativePath,
                     EShaderTargetPlatform::Win64, EShaderTargetProfile::Game, Requests, Library);
                 if (!Opened) throw std::runtime_error(Opened.error());
-                FCookedShaderMapContent Content;
-                auto& Stages = Content.Stages;
-                if (!Library.LoadContent(*Found, Content) || Stages.empty())
+                FShaderMapBuildContent Content;
+                std::vector<const FShaderType*> Types;
+                if (!GetShaderRuntimeRequestBuildTypes(*Found, Types) || !Library.LoadContent(*Found, Types, Content)
+                    || Content.Resources.empty())
                     throw std::runtime_error("Cooked native plugin Shader metadata could not load");
-                for (const auto& Stage : Stages)
+                for (const auto& Stage : Content.Resources)
                     if (Library.LoadShaderCode(Stage.GetCodeHash()).IsEmpty())
                         throw std::runtime_error("Cooked native plugin Shader code could not load");
                 for (const auto* Name : {"/Game/PluginTypedAsset", "/Plugins/PluginFixtureRuntime/Asset", "/Plugins/PluginFixtureRuntime/Explicit"})

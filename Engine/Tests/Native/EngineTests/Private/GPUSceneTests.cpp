@@ -464,8 +464,7 @@ namespace
 		for (const auto* Type : Types)
 			Stages.push_back(Testing::MakeTestShaderCode(Type->GetFrequency(), {uint32(Type->GetFrequency()), 0}));
 		FShaderMapBase Map;
-		const std::array Entries{FShaderMapEntry{{&Vertex}, 0}, FShaderMapEntry{{&Fragment}, 1}};
-		require(Map.InitializeContent(Entries, std::move(Stages), VulkanShaderTarget));
+		require(Map.InitializeContent({{{{&Vertex}, 0}, {{&Fragment}, 1}}, std::move(Stages)}, VulkanShaderTarget));
 		return Map.GetResourceRef();
 	}
 

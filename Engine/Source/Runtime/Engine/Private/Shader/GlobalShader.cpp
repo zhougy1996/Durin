@@ -97,9 +97,6 @@ namespace Durin
 			auto BeginCompilation() -> FShaderOperationResult
 			{
 				if (auto Result = BuildShaderMapCompileOptions(Types, Options); !Result) return Result;
-				for (const auto* Type : Types)
-					Type->ModifyCompilationEnvironment({Type, Type->GetVirtualShaderPath(), Type->GetEntryPoint(),
-						Type->GetFrequency(), Options.Target}, Options);
 				auto& Manager = FShaderCompilingManager::Get();
 				Output = std::make_shared<FShaderCompilerResult>();
 				Job = Manager.PrepareJobs(Options.VirtualShaderPath, Options, {.Priority = EShaderBuildPriority::High},

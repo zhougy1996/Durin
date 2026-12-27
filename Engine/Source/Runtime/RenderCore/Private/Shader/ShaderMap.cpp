@@ -85,133 +85,115 @@ namespace Durin
 	}
 
 #if DURIN_WITH_EDITOR
-	auto FShaderMapBase::Initialize(
-		std::span<const FShaderType* const> ShaderTypes,
-		const FShaderCompilerResult& Output,
-		const FShaderTargetIdentity& Target) -> FShaderOperationResult
+	// A compiler job produces one artifact per source entry and frequency. Multiple
+	// logical owners may consume that same immutable output with different layouts.
+	auto FShaderMapBuildContent::Build(std::span<const FShaderType* const> Types,
+		const FShaderCompilerResult& Output, const FShaderTargetIdentity& Target)
+		-> std::expected<FShaderMapBuildContent, std::string>
 	{
-		if (!Output || ShaderTypes.empty() || ShaderTypes.size() != Output.CompiledShaders.size())
+		if (!Output || Types.empty()) return std::unexpected("Missing shader types or successful compiler output");
+		using FEntryPoint = std::pair<EShaderFrequency, std::string_view>;
+		FShaderMapBuildContent Result;
+		std::map<FEntryPoint, uint32> Products;
+		for (const auto& Product : Output.CompiledShaders)
 		{
-			Reset();
-			return std::unexpected("Shader type and stage counts differ.");
+			const auto& Code = Product.GetShaderCode();
+			if (!Code || Code.GetTarget() != Target || Code.GetCode().IsEmpty())
+				return std::unexpected("Invalid compiled shader stage or target");
+			const FEntryPoint Entry{Code->Frequency, Code->SourceEntryPoint};
+			if (!Products.emplace(Entry, uint32(Result.Resources.size())).second)
+				return std::unexpected("Ambiguous compiled shader entry");
+			Result.Resources.push_back(Code);
 		}
-		Reset();
-		std::vector<FShaderMapEntry> Entries;
-		Entries.reserve(ShaderTypes.size());
-		std::vector<FShaderCode> Stages;
-		Stages.reserve(ShaderTypes.size());
-		std::vector<FShaderBindingContent> Bindings;
-		for (const auto& Stage : Output.CompiledShaders)
+
+		std::vector<bool> Used(Result.Resources.size());
+		std::set<std::string_view> Owners;
+		for (const auto* Type : Types)
 		{
-			if (Stage.GetShaderCode().GetTarget() != Target) return std::unexpected("Incorrect shader target");
-			const auto* Type = ShaderTypes[Stages.size()];
-			if (!Type) return std::unexpected("Missing shader type");
-			auto Bound = Type->BindParameters(Stage);
+			if (!Type || !Owners.insert(Type->GetName()).second)
+				return std::unexpected("Invalid or duplicate registered shader type");
+			const auto It = Products.find({Type->GetFrequency(), Type->GetEntryPoint()});
+			if (It == Products.end()) return std::unexpected(std::format("Missing compiled entry for '{}'", Type->GetName()));
+			const auto Index = It->second;
+			auto Bound = Type->BindParameters(Output.CompiledShaders[Index]);
 			if (!Bound) return std::unexpected(std::format("{}: {}", Type->GetName(), Bound.error()));
-			Bindings.push_back(std::move(*Bound));
-			Entries.push_back({{Type}, static_cast<uint32>(Stages.size())});
-			Stages.push_back(Stage.GetShaderCode());
+			Used[Index] = true;
+			Result.Entries.push_back({{Type}, Index, std::move(*Bound)});
 		}
-		Resource = std::make_shared<FShaderMapResource_InlineCode>(std::move(Stages));
-		return CreateShaders(Entries, Bindings);
+		if (std::ranges::contains(Used, false)) return std::unexpected("Unclaimed compiled shader entry");
+		return Result;
 	}
 #endif
 
-	auto FShaderMapBase::InitializeContent(std::span<const FShaderMapEntry> Entries,
-		std::vector<FShaderCode> Stages, const FShaderTargetIdentity& Target) -> FShaderOperationResult
+	auto FShaderMapEntry::Resolve(const FShaderCode& Stage) const -> std::expected<FShaderParameterBindings, std::string>
 	{
-		Reset();
-		if (Stages.empty()) return std::unexpected("Shader map requires compiled stages.");
-		for (const auto& Stage : Stages)
-			if (!Stage || Stage.GetTarget() != Target || Stage.GetCode().IsEmpty())
-				return std::unexpected("Invalid compiled shader stage or target.");
-		Resource = std::make_shared<FShaderMapResource_InlineCode>(std::move(Stages));
-		return CreateShaders(Entries);
-	}
-
-	auto FShaderMapBase::InitializeSharedContent(std::span<const FShaderMapEntry> Entries,
-		std::vector<FShaderCode> Stages, const FShaderCookedLibrary& Library,
-		std::span<const FShaderBindingContent> Bindings) -> FShaderOperationResult
-	{
-		Reset();
-		for (const auto& Stage : Stages)
+		if (!Key.Type || !Stage || Stage->Frequency != Key.Type->GetFrequency()
+			|| (!Key.Type->GetEntryPoint().empty() && Stage->SourceEntryPoint != Key.Type->GetEntryPoint()))
+			return std::unexpected("Incompatible shader type, frequency or entry point");
+		// Material construction validates the joint material, pass and VF interface.
+		if (Key.Type->GetCategory() != EShaderTypeCategory::Ordinary && Key.Type->GetCategory() != EShaderTypeCategory::Global)
+			return {};
+		auto Facts = Bindings.MatchDescriptors(Stage->Descriptors);
+		if (!Facts) return std::unexpected(Facts.error());
+		auto Layout = Key.Type->GetParameterLayout();
+		if (!Layout) return std::unexpected(Layout.error());
+		for (size_t I = 0; I < Bindings.Members.size(); ++I)
 		{
-			if (!Stage || !Stage.GetCode().IsEmpty())
-				return std::unexpected("Invalid shared shader metadata.");
-			if (!Library.ContainsShaderCode(Stage.GetCodeHash()))
-				return std::unexpected(std::format("Missing cooked shader stage {}.", Stage.GetCodeHash().ToString()));
+			const auto Index = Bindings.Members[I].MemberIndex;
+			if (!*Layout || Index >= (*Layout)->Fields.size() || !(*Layout)->Fields[Index].MatchesLayout(*(*Facts)[I]))
+				return std::unexpected("Incompatible registered shader resource layout");
 		}
-		Resource = std::make_shared<FShaderMapResource_SharedCode>(std::move(Stages), Library);
-		return CreateShaders(Entries, Bindings);
+		return Key.Type->ResolveParameters(Bindings);
 	}
 
-	auto FShaderMapBase::CreateShaders(std::span<const FShaderMapEntry> Entries,
-		std::span<const FShaderBindingContent> Bindings) -> FShaderOperationResult
+#if DURIN_WITH_EDITOR
+	auto FShaderMapBase::Initialize(std::span<const FShaderType* const> ShaderTypes,
+		const FShaderCompilerResult& Output, const FShaderTargetIdentity& Target) -> FShaderOperationResult
 	{
-		if (!Bindings.empty() && Bindings.size() != Entries.size())
+		auto Candidate = FShaderMapBuildContent::Build(ShaderTypes, Output, Target);
+		if (!Candidate)
 		{
 			Reset();
-			return std::unexpected("Incomplete shader map bindings");
+			return std::unexpected(Candidate.error());
 		}
-		size_t BindingIndex = 0;
-		FShaderOperationResult Result;
-		for (const auto& Entry : Entries)
+		return InitializeContent(std::move(*Candidate), Target);
+	}
+#endif
+
+	auto FShaderMapBase::InitializeContent(FShaderMapBuildContent Input, const FShaderTargetIdentity& Target,
+		const FShaderCookedLibrary* Library) -> FShaderOperationResult
+	{
+		Reset();
+		if (Input.Entries.empty() || Input.Resources.empty() || (Library && Library->GetTarget() != Target))
+			return std::unexpected("Empty shader map or incompatible library target");
+		for (const auto& Stage : Input.Resources)
 		{
-			const auto ShaderIndex = Entry.ResourceIndex;
-			const auto* ShaderType = Entry.Key.Type;
-			if (!ShaderType || ShaderIndex >= Resource->GetNumShaders())
-			{
-				Reset();
-				return std::unexpected("Invalid shader resource index or type.");
-			}
-			const auto& CompiledShader = Resource->GetStage(ShaderIndex).GetMetadata();
-			if (CompiledShader.Frequency != ShaderType->GetFrequency())
-			{
-				Result = std::unexpected(std::format(
-				"Compiled shader frequency does not match shader type '{}' at index {} (expected {}, actual {})",
-				(std::string(ShaderType->GetName())), (ShaderIndex), (static_cast<uint64>(ShaderType->GetFrequency())), (static_cast<uint64>(CompiledShader.Frequency))));
-				Reset();
-				return Result;
-			}
-
-			if (!ShaderType->GetEntryPoint().empty() && CompiledShader.SourceEntryPoint != ShaderType->GetEntryPoint())
-			{
-				Result = std::unexpected(std::format(
-				"Compiled shader entry point '{}' does not match shader type '{}' entry point '{}'",
-				(CompiledShader.SourceEntryPoint), (std::string(ShaderType->GetName())), (std::string(ShaderType->GetEntryPoint()))));
-				Reset();
-				return Result;
-			}
-
-			auto& Domain = Entry.Key.Factory ? MeshShaderMaps[Entry.Key.Factory] : Content;
-			auto [It, Added] = Domain.Shaders.try_emplace({ShaderType, Entry.Key.PermutationId});
-			if (!Added)
-			{
-				Reset();
-				return std::unexpected(std::format("Duplicate shader key for '{}'.", ShaderType->GetName()));
-			}
-			FShaderParameterBindings Resolved;
-			if (ShaderType->GetCategory() == EShaderTypeCategory::Ordinary || ShaderType->GetCategory() == EShaderTypeCategory::Global)
-			{
-				const FShaderBindingContent Empty{};
-				auto Bound = ShaderType->ResolveParameters(Bindings.empty() ? Empty : Bindings[BindingIndex]);
-				if (!Bound)
-				{
-					Reset();
-					return std::unexpected(std::format("{}: {}", ShaderType->GetName(), Bound.error()));
-				}
-				Resolved = std::move(*Bound);
-			}
-			++BindingIndex;
-			auto Shader = ShaderType->CreateShaderInstance(*this, ShaderIndex,
-				Entry.Key.PermutationId, Entry.Key.Factory, std::move(Resolved));
-			if (!Shader)
-			{
-				Reset();
-				return std::unexpected(std::format("Shader type '{}': {}", ShaderType->GetName(), Shader.error()));
-			}
+			if (!Stage || Stage.GetTarget() != Target || Stage.GetCode().IsEmpty() != bool(Library))
+				return std::unexpected("Invalid shader resource storage or target");
+			if (Library && !Library->ContainsShaderCode(Stage.GetCodeHash()))
+				return std::unexpected("Missing shared shader code");
+		}
+		FShaderMapContent Candidate;
+		std::map<const FVertexFactoryType*, FShaderMapContent> Mesh;
+		for (const auto& Entry : Input.Entries)
+		{
+			const auto& Key = Entry.Key;
+			if (!Key.Type || Entry.ResourceIndex >= Input.Resources.size())
+				return std::unexpected("Invalid shader resource index or type");
+			auto& Domain = Key.Factory ? Mesh[Key.Factory] : Candidate;
+			auto [It, Added] = Domain.Shaders.try_emplace({Key.Type, Key.PermutationId});
+			if (!Added) return std::unexpected(std::format("Duplicate shader key for '{}'", Key.Type->GetName()));
+			auto Bound = Entry.Resolve(Input.Resources[Entry.ResourceIndex]);
+			if (!Bound) return std::unexpected(std::format("{}: {}", Key.Type->GetName(), Bound.error()));
+			auto Shader = Key.Type->CreateShaderInstance(*this, Entry.ResourceIndex,
+				Key.PermutationId, Key.Factory, std::move(*Bound));
+			if (!Shader) return std::unexpected(std::format("Shader type '{}': {}", Key.Type->GetName(), Shader.error()));
 			It->second = std::move(*Shader);
 		}
+		if (Library) Resource = std::make_shared<FShaderMapResource_SharedCode>(std::move(Input.Resources), *Library);
+		else Resource = std::make_shared<FShaderMapResource_InlineCode>(std::move(Input.Resources));
+		Content = std::move(Candidate);
+		MeshShaderMaps = std::move(Mesh);
 		return {};
 	}
 
@@ -259,7 +241,7 @@ namespace Durin
 		}
 
 		const FShaderType* FirstShaderType = ShaderTypes.front();
-		checkf(FirstShaderType, "Shader type must not be null");
+		if (!FirstShaderType) return std::unexpected("Missing shader type");
 
 		const std::string_view ShaderPath = FirstShaderType->GetVirtualShaderPath();
 		if (ShaderPath.empty())
@@ -278,44 +260,37 @@ namespace Durin
 		OutCompileOptions.EntryPoints.reserve(ShaderTypes.size());
 		OutCompileOptions.Frequencies.reserve(ShaderTypes.size());
 
-		for (size_t ShaderTypeIndex = 0; ShaderTypeIndex < ShaderTypes.size(); ++ShaderTypeIndex)
+		using FEntryPoint = std::pair<std::string, EShaderFrequency>;
+		std::map<FEntryPoint, std::vector<FXxHash128>> Signatures;
+		std::set<std::string_view> Names;
+		for (const auto* Type : ShaderTypes)
 		{
-			const FShaderType* ShaderType = ShaderTypes[ShaderTypeIndex];
-			checkf(ShaderType, "Shader type must not be null");
-
-			if (ShaderType->GetVirtualShaderPath() != ShaderPath)
+			if (!Type || !Names.insert(Type->GetName()).second)
+				return std::unexpected("Invalid or duplicate shader type");
+			if (Type->GetVirtualShaderPath() != ShaderPath)
+				return std::unexpected(std::format("Shader '{}' does not belong to '{}'", Type->GetName(), ShaderPath));
+			auto Layout = Type->GetParameterLayout();
+			if (!Layout) return std::unexpected(Layout.error());
+			FEntryPoint Entry{Type->GetEntryPoint(), Type->GetFrequency()};
+			auto& Owners = Signatures[Entry];
+			if (Owners.empty())
 			{
-				return std::unexpected(std::format(
-				"Shader type '{}' uses path '{}' but shader map expects '{}'",
-				(std::string(ShaderType->GetName())), (std::string(ShaderType->GetVirtualShaderPath())), (std::string(ShaderPath))));
+				OutCompileOptions.EntryPoints.push_back(Entry.first);
+				OutCompileOptions.Frequencies.push_back(Entry.second);
 			}
-
-			OutCompileOptions.EntryPoints.emplace_back(ShaderType->GetEntryPoint());
-			OutCompileOptions.Frequencies.push_back(ShaderType->GetFrequency());
-			if (auto Layout = ShaderType->GetParameterLayout(); !Layout) return std::unexpected(Layout.error());
-			ShaderType->ApplyParameterCompilationEnvironment(OutCompileOptions);
-
-			if (!InCompileOptions.EntryPoints.empty())
-			{
-				if (ShaderTypeIndex >= InCompileOptions.EntryPoints.size()
-					|| std::string_view(InCompileOptions.EntryPoints[ShaderTypeIndex]) != ShaderType->GetEntryPoint())
-				{
-					return std::unexpected(std::format(
-				"Shader compile options entry point at index {} does not match shader type '{}'",
-				(ShaderTypeIndex), (std::string(ShaderType->GetName()))));
-				}
-			}
-
-			if (!InCompileOptions.Frequencies.empty())
-			{
-				if (ShaderTypeIndex >= InCompileOptions.Frequencies.size()
-					|| InCompileOptions.Frequencies[ShaderTypeIndex] != ShaderType->GetFrequency())
-				{
-					return std::unexpected(std::format(
-				"Shader compile options frequency at index {} does not match shader type '{}'",
-				(ShaderTypeIndex), (std::string(ShaderType->GetName()))));
-				}
-			}
+			Owners.push_back(*Layout ? (*Layout)->Identity : FXxHash128{});
+			Type->ModifyCompilationEnvironment({Type, ShaderPath, Type->GetEntryPoint(), Type->GetFrequency(),
+				OutCompileOptions.Target}, OutCompileOptions);
+		}
+		// All owners of a shared entry contribute to its cache key, independent of registration order.
+		for (auto& [Entry, Owners] : Signatures)
+		{
+			if (Owners.size() == 1) continue;
+			std::ranges::sort(Owners, std::less<FXxHash128>{});
+			FXxHash128Builder Hash;
+			Hash.Update("SharedShaderOwners_v1");
+			for (const auto& Owner : Owners) Hash.UpdateValue(Owner);
+			OutCompileOptions.ParameterSignatures[Entry] = Hash.Finalize();
 		}
 
 		// Slang annotates every stage from one name table. A shared name must
@@ -336,19 +311,9 @@ namespace Durin
 			}
 		}
 
-		if (!InCompileOptions.EntryPoints.empty() && InCompileOptions.EntryPoints.size() != ShaderTypes.size())
-		{
-			return std::unexpected(std::format(
-				"Shader compile options entry point count ({}) does not match shader type count ({})",
-				(InCompileOptions.EntryPoints.size()), (ShaderTypes.size())));
-		}
-
-		if (!InCompileOptions.Frequencies.empty() && InCompileOptions.Frequencies.size() != ShaderTypes.size())
-		{
-			return std::unexpected(std::format(
-				"Shader compile options frequency count ({}) does not match shader type count ({})",
-				(InCompileOptions.Frequencies.size()), (ShaderTypes.size())));
-		}
+		if ((!InCompileOptions.EntryPoints.empty() && InCompileOptions.EntryPoints != OutCompileOptions.EntryPoints)
+			|| (!InCompileOptions.Frequencies.empty() && InCompileOptions.Frequencies != OutCompileOptions.Frequencies))
+			return std::unexpected("Shader compile options do not match selected compiler entries");
 
 		InCompileOptions = std::move(OutCompileOptions);
 		return {};

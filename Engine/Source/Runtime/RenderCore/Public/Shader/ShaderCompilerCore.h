@@ -103,7 +103,7 @@ namespace Durin
 			-> std::expected<FShaderCompilerOutput, std::string>;
 		auto GetShaderCode() const -> const FShaderCode& { return Shader; }
 		RENDERCORE_API auto BindParameters(std::initializer_list<std::span<const FShaderParameterField>> Owners) const
-			-> std::expected<std::vector<FShaderParameterMatch>, std::string>;
+			-> std::expected<std::vector<FShaderBindingContent::FMember>, std::string>;
 		auto GetParameterMap() const -> const FShaderParameterMap& { return *Parameters; }
 		auto GetOutputHash() const -> FXxHash128 { return OutputHash; }
 

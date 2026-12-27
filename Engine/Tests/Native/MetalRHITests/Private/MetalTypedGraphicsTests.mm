@@ -162,8 +162,24 @@ namespace Durin::Testing
 			EXPECT_EQ(Words[i], i >= First && i < First + Values.size() ? Values[i - First] : Sentinel) << i;
 	}
 
+	struct FTypedVertexParameters
+	{
+		BEGIN_SHADER_PARAMETERS(FTypedVertexParameters)
+			SHADER_PARAMETER_TEXEL_BUFFER_SRV(Words);
+		END_SHADER_PARAMETERS();
+	};
+
+	struct FTypedPixelParameters
+	{
+		BEGIN_SHADER_PARAMETERS(FTypedPixelParameters)
+			SHADER_PARAMETER_TEXEL_BUFFER_SRV(Words);
+			SHADER_PARAMETER_TEXEL_BUFFER_UAV(Results);
+		END_SHADER_PARAMETERS();
+	};
+
 #if DURIN_WITH_EDITOR
-	static auto ProduceLibrary(const FShaderRuntimeRequest& Request, const std::filesystem::path& Path) -> void
+	static auto ProduceLibrary(const FShaderRuntimeRequest& Request, std::span<const FShaderType* const> Types,
+		const std::filesystem::path& Path) -> void
 	{
 		if (!GIsGameThreadIdInitialized)
 		{
@@ -199,11 +215,11 @@ namespace Durin::Testing
 			Build.EntryPoints.push_back(Member.EntryPoint);
 			Build.Frequencies.push_back(Member.Frequency);
 		}
-		FShaderType VertexType("FTypedVS", "/Test/Typed", EShaderFrequency::Vertex, "VertexMain");
-		FShaderType PixelType("FTypedWritePS", "/Test/Typed", EShaderFrequency::Fragment, "FragmentMain");
-		FShaderCookedLibraryRecord Record{Request, FXxHash128::HashBuffer(Build.Source),
-			FShaderCompilingManager::Get().CompileGeneratedSync(Build), {&VertexType, &PixelType}};
-		ASSERT_TRUE(Record.Output) << FormatShaderCompilerErrors(Record.Output.Errors);
+		const auto Output = FShaderCompilingManager::Get().CompileGeneratedSync(Build);
+		ASSERT_TRUE(Output) << FormatShaderCompilerErrors(Output.Errors);
+		auto Content = FShaderMapBuildContent::Build(Types, Output, Build.Target);
+		ASSERT_TRUE(Content) << Content.error();
+		FShaderCookedLibraryRecord Record{Request, FXxHash128::HashBuffer(Build.Source), std::move(*Content)};
 		FByteBuffer Bytes;
 		const auto Encoded = EncodeShaderCookedLibrary(Request.TargetPlatform, Request.TargetProfile,
 			std::span(&Record, 1), Bytes);
@@ -215,34 +231,40 @@ namespace Durin::Testing
 
 	TEST(FMetalTypedGraphicsTests, CookedStagesPreserveViewsThroughUpdatesAndReplay)
 	{
+		FShaderType VertexType("FTypedVS", "/Test/Typed", EShaderFrequency::Vertex, "VertexMain",
+			{}, nullptr, {}, FTypedVertexParameters::GetOwnParametersMetadata());
+		FShaderType PixelType("FTypedWritePS", "/Test/Typed", EShaderFrequency::Fragment, "FragmentMain",
+			{}, nullptr, {}, FTypedPixelParameters::GetOwnParametersMetadata());
+		const std::array<const FShaderType*, 2> Types{&VertexType, &PixelType};
 		const FShaderRuntimeRequest Request{
 			.TargetPlatform = EShaderTargetPlatform::MacOS,
 			.TargetProfile = EShaderTargetProfile::Game,
 			.Category = EShaderRuntimeRequestCategory::FeatureProgram,
 			.Owner = "MetalRHITests",
 			.Name = "Metal.TypedGraphics",
-			.Members = {{"FTypedVS", "VertexMain", EShaderFrequency::Vertex},
-				{"FTypedWritePS", "FragmentMain", EShaderFrequency::Fragment}}};
+			.Members = {{"FTypedVS", "VertexMain", EShaderFrequency::Vertex, (*VertexType.GetParameterLayout())->Identity},
+				{"FTypedWritePS", "FragmentMain", EShaderFrequency::Fragment, (*PixelType.GetParameterLayout())->Identity}}};
 		const auto* Root = std::getenv("DURIN_TYPED_GRAPHICS_COOK_DIR");
 #if DURIN_WITH_EDITOR
 		const auto Path = (Root && *Root ? std::filesystem::path(Root) : GetTestWorkDirectory())
 				/ "MetalTypedGraphics" / ShaderCookedLibraryRelativePath;
-		ASSERT_NO_FATAL_FAILURE(ProduceLibrary(Request, Path));
+		ASSERT_NO_FATAL_FAILURE(ProduceLibrary(Request, Types, Path));
 #else
 		ASSERT_TRUE(Root && *Root) << "Set DURIN_TYPED_GRAPHICS_COOK_DIR to the MetalTypedGraphicsTests Editor output.";
 		const auto Path = std::filesystem::path(Root) / "MetalTypedGraphics" / ShaderCookedLibraryRelativePath;
 #endif
-		FCookedShaderMapContent StagesContent;
-		auto& Stages = StagesContent.Stages;
+		std::vector<FShaderCode> Stages;
 		{
 			FShaderCookedLibrary Library;
 			const auto Opened = FShaderCookedLibrary::Open(Path, Request.TargetPlatform, Request.TargetProfile,
 				std::span(&Request, 1), Library);
 			ASSERT_TRUE(Opened) << Opened.error();
-			const auto Loaded = Library.LoadContent(Request, StagesContent);
+			FShaderMapBuildContent Content;
+			const auto Loaded = Library.LoadContent(Request, Types, Content);
 			ASSERT_TRUE(Loaded) << Loaded.error();
-			for (auto& Stage : Stages)
+			for (const auto& Entry : Content.Entries)
 			{
+				auto& Stage = Stages.emplace_back(Content.Resources.at(Entry.ResourceIndex));
 				ASSERT_EQ(Stage.GetCodeFormat(), EShaderCodeFormat::MetalLibrary);
 				std::string Error;
 				auto Code = Library.LoadShaderCode(Stage.GetCodeHash(), &Error);

@@ -55,7 +55,7 @@ shader can have different bindings. Compute uses its own shader.
 EditorGrid, Gizmo and
 SimpleElement programs are eligible only in editor profiles. In Authored mode
 set construction asks ShaderBuild for a complete output. In Cooked mode the
-same typed construction consumes ordered bound content from the qualified
+same typed construction consumes keyed shader records from the qualified
 `DSLB` library. Material package entries use the same portable binding codec.
 Both paths resolve registered target offsets before publication
 and create RHI shaders on demand.
@@ -73,9 +73,9 @@ Compiled stages retain immutable code and opaque, versioned target metadata.
 ShaderFormat validates physical descriptors and owns the Metal metadata
 codec. ShaderBuild assigns stage spaces during compilation. RenderCore
 allocates no native slots.
-DSHD v16, shared compiler output v17, and DSLB v20 preserve those bytes.
+DSHD v16, shared compiler output v17, and DSLB v22 preserve those bytes.
 Cook binds each registered type against its immutable compiler output.
-Game loads the ordered binding content and resolves target offsets before
+Game resolves each saved type name to its registered owner and relocates bindings before
 publishing the set. Device bytecode remains independently addressable.
 ShaderFormat publishes complete identity for the final compiler output and
 verifies it when external data is read. The identity covers target

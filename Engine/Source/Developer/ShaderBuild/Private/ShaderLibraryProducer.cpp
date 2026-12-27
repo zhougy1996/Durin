@@ -49,9 +49,6 @@ namespace Durin
 				return Result;
 			FShaderCompileOptions Options(TargetProfile == EShaderTargetProfile::Game ? Resolved->GetCookedShaderTarget() : Resolved->GetShaderTarget());
 			if (auto Result = BuildShaderMapCompileOptions(Types, Options); !Result) return Result;
-			for (const auto* Type : Types)
-				Type->ModifyCompilationEnvironment({Type, Type->GetVirtualShaderPath(), Type->GetEntryPoint(),
-					Type->GetFrequency(), Options.Target}, Options);
 			Options.SourceArtifacts = Artifacts;
 			FShaderCompilerResult Output = Builder.GetOrCompile(
 				Options.VirtualShaderPath, Options);
@@ -80,7 +77,9 @@ namespace Durin
 			UpdateCanonicalHash(Production, ShaderCookedLibrarySchemaVersion);
 			for (const auto& Shader : Output.CompiledShaders)
 				Production.UpdateValue(Shader.GetOutputHash());
-			Records.push_back({Request, Production.Finalize(), std::move(Output), std::move(Types)});
+			auto Content = FShaderMapBuildContent::Build(Types, Output, Options.Target);
+			if (!Content) return std::unexpected(Content.error());
+			Records.push_back({Request, Production.Finalize(), std::move(*Content)});
 		}
 		FByteBuffer Candidate;
 		const auto Encoded = EncodeShaderCookedLibrary(TargetPlatform, TargetProfile, Records, Candidate, MaterialCode);

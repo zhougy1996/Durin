@@ -4,6 +4,7 @@
 #include "ShaderCore.h"
 
 #include "Shader/ShaderDiagnostics.h"
+#include "Shader/ShaderMapContent.h"
 #include "Shader/ShaderParameterMap.h"
 #include "Shader/ShaderParameterSchema.h"
 #include "Hash/XxHash.h"
@@ -583,20 +584,6 @@ namespace Durin
 		std::unique_ptr<std::atomic<FRHIShader*>[]> Shaders;
 	};
 
-	struct FShaderMapKey
-	{
-		const FShaderType* Type;
-		uint32 PermutationId = 0;
-		const FVertexFactoryType* Factory = nullptr;
-		auto operator<=>(const FShaderMapKey&) const = default;
-	};
-
-	struct FShaderMapEntry
-	{
-		FShaderMapKey Key;
-		uint32 ResourceIndex;
-	};
-
 	// One lookup domain. Multiple domains may reference the same code and device slot.
 	class FShaderMapContent
 	{
@@ -630,11 +617,8 @@ namespace Durin
 #endif
 
 		// Content can span unrelated passes. Only selected stages share a pipeline layout.
-		RENDERCORE_API auto InitializeContent(std::span<const FShaderMapEntry> Entries,
-			std::vector<FShaderCode> Stages, const FShaderTargetIdentity& Target) -> FShaderOperationResult;
-		RENDERCORE_API auto InitializeSharedContent(std::span<const FShaderMapEntry> Entries,
-			std::vector<FShaderCode> Stages, const FShaderCookedLibrary& Library,
-			std::span<const FShaderBindingContent> Bindings = {}) -> FShaderOperationResult;
+		RENDERCORE_API auto InitializeContent(FShaderMapBuildContent Content, const FShaderTargetIdentity& Target,
+			const FShaderCookedLibrary* Library = nullptr) -> FShaderOperationResult;
 		auto GetContent(const FVertexFactoryType* Factory) const -> const FShaderMapContent*
 		{
 			if (!Factory) return &Content;
@@ -646,8 +630,6 @@ namespace Durin
 		RENDERCORE_API auto Reset() -> void;
 
 	private:
-		auto CreateShaders(std::span<const FShaderMapEntry> Entries,
-			std::span<const FShaderBindingContent> Bindings = {}) -> FShaderOperationResult;
 		std::shared_ptr<FShaderMapResource> Resource;
 		FShaderMapContent Content;
 		std::map<const FVertexFactoryType*, FShaderMapContent> MeshShaderMaps;

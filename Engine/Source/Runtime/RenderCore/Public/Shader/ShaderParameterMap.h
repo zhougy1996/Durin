@@ -71,13 +71,6 @@ namespace Durin
 		auto operator==(const FShaderBindingContent&) const -> bool = default;
 	};
 
-	// Transient join. Indices refer to the supplied canonical declaration sequence.
-	struct FShaderParameterMatch
-	{
-		uint32 MemberIndex;
-		FParameterAllocation Allocation;
-	};
-
 	// Compiled bridge between a C++ parameter structure and compiler allocations.
 	class FShaderParameterBindings
 	{

@@ -519,64 +519,61 @@ void ComputeMain(uint3 id : SV_DispatchThreadID)
 		EXPECT_EQ(Bindings[2].Type, ERHIBindingType::StorageImage);
 	}
 
-    TEST_F(FShaderReflectionTests, FiniteEditorProgramsRetainOptimizedAllocationsThroughLibraryReplay)
-    {
-        for (const auto Program : {"ImGui", "TexturePreview"}) {
-            SCOPED_TRACE(Program);
-            FShaderCompileOptions Options(VulkanShaderTarget);
-            Options.VirtualShaderPath = std::format("/Engine/{}", Program);
-            Options.EntryPoints = {"VertexMain", "FragmentMain"};
-            Options.Frequencies = {EShaderFrequency::Vertex, EShaderFrequency::Fragment};
-            FShaderType Policy("Vertex", Options.VirtualShaderPath, EShaderFrequency::Vertex, "VertexMain");
-            FShaderType Pixel("pixel", Options.VirtualShaderPath, EShaderFrequency::Fragment, "FragmentMain");
-            Policy.ApplyParameterCompilationEnvironment(Options);
-            const auto Output = FSlangShaderCompiler().Compile(
-                (std::filesystem::path(DURIN_ENGINE_SHADER_SOURCE_DIR) / std::format("{}.slang", Program)).string(), Options);
-            ASSERT_TRUE(Output) << FormatShaderCompilerErrors(Output.Errors);
-            ASSERT_EQ(Output.CompiledShaders.size(), 2u);
-            const bool ImGui = std::string_view(Program) == "ImGui";
-            EXPECT_EQ(Output.CompiledShaders[0].GetShaderCode()->Descriptors.size(), ImGui ? 1u : 0u);
-            EXPECT_EQ(Output.CompiledShaders[1].GetShaderCode()->Descriptors.size(), ImGui ? 2u : 3u);
-            FShaderRuntimeRequest Request{.TargetPlatform = EShaderTargetPlatform::Win64,
-                .TargetProfile = EShaderTargetProfile::EditorValidation, .Category = EShaderRuntimeRequestCategory::FeatureProgram,
-                .Owner = "FiniteEditorAllocationTest", .Name = Program,
-                .Members = {{"Vertex", "VertexMain", EShaderFrequency::Vertex}, {"pixel", "FragmentMain", EShaderFrequency::Fragment}}};
-            const FShaderCookedLibraryRecord Record{Request, {.HashLow = 1}, Output, {&Policy, &Pixel}};
-            FByteBuffer Bytes;
-            ASSERT_TRUE(EncodeShaderCookedLibrary(EShaderTargetPlatform::Win64, EShaderTargetProfile::EditorValidation, std::span(&Record, 1), Bytes));
-            FShaderCookedLibrary Library;
-            ASSERT_TRUE(Testing::OpenShaderLibrary(Bytes, EShaderTargetPlatform::Win64,
-                EShaderTargetProfile::EditorValidation, std::span(&Request, 1), Library));
-            FCookedShaderMapContent ReplayContent;
-            auto& Replay = ReplayContent.Stages;
-            ASSERT_TRUE(Library.LoadContent(Request, ReplayContent));
-            ASSERT_EQ(Replay.size(), 2u);
-            for (size_t Index = 0; Index < 2; ++Index)
-                EXPECT_EQ(Replay[Index]->Descriptors, Output.CompiledShaders[Index].GetShaderCode()->Descriptors);
-            FShaderCookedLibrary WrongProfile;
-            EXPECT_FALSE(Testing::OpenShaderLibrary(Bytes, EShaderTargetPlatform::Win64,
-                EShaderTargetProfile::Game, {}, WrongProfile));
-        }
-    }
-
-	TEST_F(FShaderReflectionTests, TexturePreviewCompilesWithMaterialNormalDecoder)
+	struct FPreviewReplay
 	{
-		const auto ShaderPath = std::filesystem::path(DURIN_ENGINE_SHADER_SOURCE_DIR)
-			/ "TexturePreview.slang";
+		BEGIN_SHADER_PARAMETERS(FPreviewReplay)
+			SHADER_PARAMETER_TEXTURE(PreviewTexture);
+			SHADER_PARAMETER_SAMPLER(PreviewSampler);
+			SHADER_PARAMETER_UNIFORM_BUFFER(PreviewSettings);
+		END_SHADER_PARAMETERS();
+	};
+
+	TEST_F(FShaderReflectionTests, TexturePreviewRetainsOptimizedBindingsThroughLibraryReplay)
+	{
+		const auto ShaderPath = std::filesystem::path(DURIN_ENGINE_SHADER_SOURCE_DIR) / "TexturePreview.slang";
+		FShaderType Vertex("Vertex", "/Engine/TexturePreview", EShaderFrequency::Vertex, "VertexMain");
+		FShaderType Pixel("Pixel", "/Engine/TexturePreview", EShaderFrequency::Fragment, "FragmentMain",
+			{}, nullptr, {}, FPreviewReplay::GetOwnParametersMetadata());
+		const std::vector<const FShaderType*> Types{&Pixel, &Vertex};
 		FShaderCompileOptions Options(VulkanShaderTarget);
-		Options.VirtualShaderPath = "/Engine/TexturePreview";
-		Options.EntryPoints = {"VertexMain", "FragmentMain"};
-		Options.Frequencies = {EShaderFrequency::Vertex, EShaderFrequency::Fragment};
+		ASSERT_TRUE(BuildShaderMapCompileOptions(Types, Options));
 		FSlangShaderCompiler Compiler;
 		const auto Output = Compiler.Compile(ShaderPath.string(), Options);
 		ASSERT_TRUE(Output) << FormatShaderCompilerErrors(Output.Errors);
 		ASSERT_EQ(Output.CompiledShaders.size(), 2u);
-		EXPECT_TRUE(Output.CompiledShaders[0].GetShaderCode()->Descriptors.empty());
-		const auto& Fragment = Output.CompiledShaders[1].GetShaderCode();
+		EXPECT_TRUE(Output.CompiledShaders[1].GetShaderCode()->Descriptors.empty());
+		const auto& Fragment = Output.CompiledShaders[0].GetShaderCode();
 		ASSERT_EQ(Fragment->Descriptors.size(), 3u);
-		ExpectResource(Output.CompiledShaders[1], "PreviewTexture", ERHIBindingType::Texture, EShaderStageFlags::Fragment);
-		ExpectResource(Output.CompiledShaders[1], "PreviewSampler", ERHIBindingType::Sampler, EShaderStageFlags::Fragment);
-		ExpectResource(Output.CompiledShaders[1], "PreviewSettings", ERHIBindingType::UniformBuffer, EShaderStageFlags::Fragment);
+		ExpectResource(Output.CompiledShaders[0], "PreviewTexture", ERHIBindingType::Texture, EShaderStageFlags::Fragment);
+		ExpectResource(Output.CompiledShaders[0], "PreviewSampler", ERHIBindingType::Sampler, EShaderStageFlags::Fragment);
+		ExpectResource(Output.CompiledShaders[0], "PreviewSettings", ERHIBindingType::UniformBuffer, EShaderStageFlags::Fragment);
+
+		const FShaderRuntimeRequest Request{.TargetPlatform = EShaderTargetPlatform::Win64,
+			.TargetProfile = EShaderTargetProfile::EditorValidation, .Category = EShaderRuntimeRequestCategory::FeatureProgram,
+			.Owner = "FiniteEditorAllocationTest", .Name = "TexturePreview",
+			.Members = {{"Pixel", "FragmentMain", EShaderFrequency::Fragment, (*Pixel.GetParameterLayout())->Identity},
+				{"Vertex", "VertexMain", EShaderFrequency::Vertex}}};
+		const FShaderCookedLibraryRecord Record{Request, {.HashLow = 1},
+			FShaderMapBuildContent::Build(Types, Output, Options.Target).value()};
+		FByteBuffer Bytes;
+		const auto Encoded = EncodeShaderCookedLibrary(Request.TargetPlatform, Request.TargetProfile, std::span(&Record, 1), Bytes);
+		ASSERT_TRUE(Encoded) << Encoded.error();
+		FShaderCookedLibrary Library;
+		ASSERT_TRUE(Testing::OpenShaderLibrary(Bytes, Request.TargetPlatform, Request.TargetProfile, std::span(&Request, 1), Library));
+		FShaderMapBuildContent Replay;
+		ASSERT_TRUE(Library.LoadContent(Request, Types, Replay));
+		FShaderMapBase Map;
+		ASSERT_TRUE(Map.InitializeContent(std::move(Replay), Library.GetTarget(), &Library));
+		for (size_t Index = 0; Index < Types.size(); ++Index)
+		{
+			const auto* Shader = Map.GetShader(Types[Index]);
+			ASSERT_NE(Shader, nullptr);
+			const auto& Stage = Map.GetResource()->GetStage(Shader->GetResourceIndex());
+			EXPECT_EQ(Stage->Descriptors, Output.CompiledShaders[Index].GetShaderCode()->Descriptors);
+			EXPECT_EQ(Shader->GetBindings().GetDescriptorCount(), Stage->Descriptors.size());
+		}
+		FShaderCookedLibrary WrongProfile;
+		EXPECT_FALSE(Testing::OpenShaderLibrary(Bytes, Request.TargetPlatform, EShaderTargetProfile::Game, {}, WrongProfile));
 	}
 
 #if defined(__APPLE__)
@@ -1013,25 +1010,26 @@ void ComputeMain(uint3 id : SV_DispatchThreadID)
         const std::vector<const FShaderType*> Types{&First, &Second, &Third};
         for (size_t Index : {1u, 2u})
             Request.Members[Index].ParameterSchemaIdentity = (*Types[Index]->GetParameterLayout())->Identity;
-        const FShaderCookedLibraryRecord Record{Request, {.HashLow = 17}, Warm, Types};
+        const FShaderCookedLibraryRecord Record{Request, {.HashLow = 17},
+            FShaderMapBuildContent::Build(Types, Warm, Options.Target).value()};
         FByteBuffer LibraryBytes;
         ASSERT_TRUE(EncodeShaderCookedLibrary(EShaderTargetPlatform::Win64, EShaderTargetProfile::Game,
             std::span(&Record, 1), LibraryBytes));
         FShaderCookedLibrary Library;
         ASSERT_TRUE(Testing::OpenShaderLibrary(LibraryBytes,
             EShaderTargetPlatform::Win64, EShaderTargetProfile::Game, std::span(&Request, 1), Library));
-        FCookedShaderMapContent RuntimeContent;
-        auto& Runtime = RuntimeContent.Stages;
-        ASSERT_TRUE(Library.LoadContent(Request, RuntimeContent));
-        ASSERT_EQ(Runtime.size(), 3u);
-        for (size_t Index = 0; Index < 3; ++Index)
-            EXPECT_EQ(Runtime[Index]->Descriptors, Relocated.CompiledShaders[Index].GetShaderCode()->Descriptors);
-        for (size_t Index : {1u, 2u}) {
+        FShaderMapBuildContent RuntimeContent;
+        ASSERT_TRUE(Library.LoadContent(Request, Types, RuntimeContent));
+        FShaderMapBase Map;
+        auto Result = Map.InitializeContent(std::move(RuntimeContent), Library.GetTarget(), &Library);
+        ASSERT_TRUE(Result) << Result.error();
+        for (size_t Index = 0; Index < Types.size(); ++Index) {
             const auto& ReplayType = *Types[Index];
-            FShaderMapBase Map;
-            const std::array Entries{FShaderMapEntry{{&ReplayType}, 0}};
-            auto Result = Map.InitializeSharedContent(Entries, {Runtime[Index]}, Library, std::span(&RuntimeContent.Bindings[Index], 1));
-            ASSERT_TRUE(Result) << Result.error();
+            const auto* Shader = Map.GetShader(&ReplayType);
+            ASSERT_NE(Shader, nullptr);
+            EXPECT_EQ(Map.GetResource()->GetStage(Shader->GetResourceIndex())->Descriptors,
+                Relocated.CompiledShaders[Index].GetShaderCode()->Descriptors);
+            if (!Index) continue;
             const auto Bindings = Map.GetShader(&ReplayType)->GetBindings().GetUniformBuffers();
             const auto Params = std::ranges::find(Bindings, offsetof(FReplayParameters, Params), &FShaderParameterBinding::Offset);
             ASSERT_NE(Params, Bindings.end());

@@ -92,20 +92,12 @@ namespace Durin
 		if (Code->Frequency != Frequency || (!EntryPoint.empty() && Code->SourceEntryPoint != EntryPoint))
 			return std::unexpected("Wrong compiled stage for " + Name);
 		if (!ParameterLayoutError.empty()) return std::unexpected(ParameterLayoutError);
-		if (!ParameterLayout) return FShaderBindingContent{};
-		if (ParameterLayout->Traversal.size() != ParameterLayout->Fields.size())
+		if (ParameterLayout && ParameterLayout->Traversal.size() != ParameterLayout->Fields.size())
 			return std::unexpected("Registered resource layout required for " + Name);
-		auto Matches = Output.BindParameters({ParameterLayout->Fields});
-		if (!Matches) return std::unexpected(Matches.error());
-		FShaderBindingContent Content{ParameterLayout->Identity};
-		std::vector<EShaderParameterType> Types(ParameterLayout->Fields.size());
-		for (const auto& Host : ParameterLayout->Traversal) Types[Host.MemberIndex] = Host.Type;
-		for (const auto& Match : *Matches)
-		{
-			const auto& A = Match.Allocation;
-			Content.Members.push_back({Match.MemberIndex, Types[Match.MemberIndex], A.SetIndex, A.BaseIndex, A.Size});
-		}
-		return Content;
+		const auto Fields = ParameterLayout ? std::span(ParameterLayout->Fields) : std::span<const FShaderParameterField>{};
+		auto Members = Output.BindParameters({Fields});
+		if (!Members) return std::unexpected(Members.error());
+		return FShaderBindingContent{ParameterLayout ? ParameterLayout->Identity : FXxHash128{}, std::move(*Members)};
 	}
 
 #endif

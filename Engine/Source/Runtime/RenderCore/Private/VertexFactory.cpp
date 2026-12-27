@@ -32,7 +32,7 @@ namespace Durin
 				return;
 			}
 		}
-		if (std::ranges::any_of(Parameters->Traversal, [](const auto& Field) { return IsGraphParameter(Field.Type); }))
+		if (std::ranges::any_of(Parameters->Fields, [](const auto& Field) { return IsGraphParameter(Field.Type); }))
 			Parameters = std::unexpected("Vertex factory draw parameters cannot reference graph resources");
 	}
 

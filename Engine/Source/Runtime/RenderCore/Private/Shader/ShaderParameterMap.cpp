@@ -107,9 +107,9 @@ namespace Durin
 			const auto& Field = Layout.Fields[Host.MemberIndex];
 			const auto* Member = ByMember[Host.MemberIndex];
 			if (!Member && Field.bOptional) continue;
-			if (!Member || Member->Type != Host.Type || Member->ArraySize != Field.ArraySize)
+			if (!Member || Member->Type != Field.Type || Member->ArraySize != Field.ArraySize)
 				return std::unexpected("Missing or incompatible shader binding " + Field.QualifiedName);
-			Bound.Add({Host.Offset, Member->SetIndex, Member->BindingIndex, Host.Type, Member->ArraySize});
+			Bound.Add({Host.Offset, Member->SetIndex, Member->BindingIndex, Field.Type, Member->ArraySize});
 		}
 		return Bound;
 	}

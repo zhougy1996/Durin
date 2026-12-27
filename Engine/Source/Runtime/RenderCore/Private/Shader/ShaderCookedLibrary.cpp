@@ -4,7 +4,6 @@
 #include "HAL/PlatformFile.h"
 #include "Serialization/BinaryFormat.h"
 #include "Shader/Shader.h"
-#include "ShaderRuntimeRequestInternal.h"
 #include "Shader/ShaderCompiledOutput.h"
 #include "ShaderLibraryMetadata.h"
 #include "Shader/ShaderParameterSchema.h"
@@ -146,6 +145,7 @@ namespace Durin
 
 	struct FShaderCookedLibrary::FState
 	{
+		FShaderTargetIdentity Target;
 		std::unique_ptr<IFileHandle> File;
 		uint64 Size = 0;
 		mutable std::mutex ReadMutex;
@@ -234,13 +234,11 @@ namespace Durin
 			|| Request.Members.empty() || Request.Members.size() > ShaderCompiledOutput::MaximumEntryPoints)
 			return std::unexpected(std::string("Shader runtime request header is invalid."));
 		std::string_view Previous;
-		std::set<std::pair<std::string_view, EShaderFrequency>> Entries;
 		for (const FShaderRuntimeRequestMember& Member : Request.Members)
 		{
 			if (Member.TypeName.empty() || Member.TypeName.size() > 512
 				|| Member.EntryPoint.empty() || Member.EntryPoint.size() > 512
 				|| !IsValidFrequency(Member.Frequency)
-				|| !Entries.emplace(Member.EntryPoint, Member.Frequency).second
 				|| (!Previous.empty() && !(Previous < Member.TypeName)))
 				return std::unexpected(std::string("Shader runtime request members are invalid or non-canonical."));
 			Previous = Member.TypeName;
@@ -267,7 +265,7 @@ namespace Durin
 		return {};
 	}
 
-	auto Private::MakeShaderRuntimeRequestMember(const FShaderType& Type)
+	static auto MakeShaderRuntimeRequestMember(const FShaderType& Type)
 		-> std::expected<FShaderRuntimeRequestMember, std::string>
 	{
 		if (Type.GetCategory() == EShaderTypeCategory::Material || Type.GetCategory() == EShaderTypeCategory::MeshMaterial)
@@ -299,7 +297,7 @@ namespace Durin
 			Request.Members.clear();
 			for (const FShaderType* Type : CanonicalBuildTypes)
 			{
-				auto Member = Private::MakeShaderRuntimeRequestMember(*Type);
+				auto Member = MakeShaderRuntimeRequestMember(*Type);
 				if (!Member) return std::unexpected(Member.error());
 				Request.Members.push_back(std::move(*Member));
 			}
@@ -475,28 +473,56 @@ namespace Durin
 				return std::unexpected(std::string("Shader library record target or production identity is invalid."));
 			FEncodedRecord Item;
 			if (auto Result = BuildShaderRuntimeRequestIdentity(Record.Request, Item.RuntimeIdentity); !Result) return Result;
-			FByteBuffer Payload;
-			if (auto Result = ShaderCompiledOutput::EncodeMetadata(
-				TargetForPlatform(TargetPlatform, TargetProfile), Record.Request.Members, Record.Output, Payload); !Result)
+			const auto Target = TargetForPlatform(TargetPlatform, TargetProfile);
+			const auto& Content = Record.Content;
+			if (Content.Entries.size() != Record.Request.Members.size() || Content.Resources.size() > Content.Entries.size())
+				return std::unexpected("Invalid cooked shader content counts");
+			std::map<std::string_view, const FShaderMapEntry*> Entries;
+			for (const auto& Entry : Content.Entries)
 			{
-				return Result;
+				if (!Entry.Key.Type || Entry.Key.Factory || Entry.Key.PermutationId != 0
+					|| Entry.ResourceIndex >= Content.Resources.size()
+					|| !Entries.emplace(Entry.Key.Type->GetName(), &Entry).second)
+					return std::unexpected("Invalid or duplicate cooked shader key or resource index");
 			}
-			if (Record.Types.size() != Record.Request.Members.size())
-				return std::unexpected("Invalid cooked shader owner count");
+			// Order the physical table independently and translate every logical reference.
+			// Device identity covers target, binary entry, execution, layout and code hash.
+			using FResourceKey = std::tuple<EShaderFrequency, std::string_view, FXxHash128>;
+			std::map<FResourceKey, uint32> Order;
+			for (uint32 I = 0; I < Content.Resources.size(); ++I)
+			{
+				const auto& Stage = Content.Resources[I];
+				if (!Stage || !Order.emplace(FResourceKey{Stage->Frequency, Stage->SourceEntryPoint, Stage.GetShaderIdentity()}, I).second)
+					return std::unexpected("Invalid or duplicate shader resource");
+			}
+			std::vector<FShaderCode> Resources;
+			std::vector<uint32> Remap(Content.Resources.size());
+			for (const auto& [Key, Index] : Order)
+			{
+				Remap[Index] = uint32(Resources.size());
+				Resources.push_back(Content.Resources[Index]);
+			}
+			FByteBuffer Payload;
+			if (auto Result = ShaderCompiledOutput::EncodeMetadata(Target, Resources, Payload); !Result)
+				return Result;
 			FBinaryWriter Writer;
 			Writer.WriteU32(FShaderBindingContent::Version);
-			Writer.WriteU32(uint32(Record.Request.Members.size()));
-			for (uint32 Index = 0; Index < Record.Request.Members.size(); ++Index)
+			Writer.WriteU32(uint32(Entries.size()));
+			std::vector<bool> Used(Resources.size());
+			for (const auto& Member : Record.Request.Members)
 			{
-				const auto& Member = Record.Request.Members[Index];
-				const auto* Type = Record.Types[Index];
-				if (!Type || Private::MakeShaderRuntimeRequestMember(*Type) != Member)
+				const auto It = Entries.find(Member.TypeName);
+				if (It == Entries.end() || MakeShaderRuntimeRequestMember(*It->second->Key.Type) != Member)
 					return std::unexpected("Cooked shader owner does not match request");
-				auto Bound = Type->BindParameters(Record.Output.CompiledShaders[Index]);
-				if (!Bound) return std::unexpected(std::format("{}: {}", Member.TypeName, Bound.error()));
+				const auto& Entry = *It->second;
+				const uint32 Index = Remap[Entry.ResourceIndex];
+				if (auto Bound = Entry.Resolve(Resources[Index]); !Bound) return std::unexpected(Bound.error());
+				Used[Index] = true;
+				Writer.WriteString(Member.TypeName);
 				Writer.WriteU32(Index);
-				Bound->Write(Writer);
+				Entry.Bindings.Write(Writer);
 			}
+			if (std::ranges::contains(Used, false)) return std::unexpected("Unreferenced shader resource");
 			Writer.WriteBytes(Payload);
 			if (Writer.HasError()) return std::unexpected("Cooked shader content exceeds payload limit");
 			Item.Payload = FSharedByteBuffer::Take(Writer.TakeBytes());
@@ -506,8 +532,8 @@ namespace Durin
 			Item.MemberCount =
 				static_cast<uint32>(Record.Request.Members.size());
 			Encoded.push_back(std::move(Item));
-			for (const auto& Stage : Record.Output.CompiledShaders)
-				Stages.try_emplace(Stage.GetShaderCode().GetCodeHash(), Stage.GetShaderCode().GetCode());
+			for (const auto& Stage : Resources)
+				Stages.try_emplace(Stage.GetCodeHash(), Stage.GetCode());
 		}
 		if (Stages.size() > MaximumLibraryRecords - Records.size())
 			return std::unexpected("Too many shader code records.");
@@ -661,6 +687,7 @@ namespace Durin
 			|| PayloadOffset > FileSize || PayloadSize != FileSize - PayloadOffset)
 			return std::unexpected(std::string("Shader library header is incompatible or corrupt; re-cook the shader library."));
 
+		Candidate->Target = TargetForPlatform(TargetPlatform, TargetProfile);
 		FByteBuffer Directory(static_cast<size_t>(DirectorySize));
 		if (!Candidate->Read(DirectoryOffset, Directory))
 			return std::unexpected(std::string("Shader library directory is unavailable."));
@@ -729,7 +756,13 @@ namespace Durin
 		return {};
 	}
 
-	auto FShaderCookedLibrary::LoadContent(const FShaderRuntimeRequest& Request, FCookedShaderMapContent& OutContent) const -> FShaderOperationResult
+	auto FShaderCookedLibrary::GetTarget() const -> FShaderTargetIdentity
+	{
+		return State ? State->Target : FShaderTargetIdentity{};
+	}
+
+	auto FShaderCookedLibrary::LoadContent(const FShaderRuntimeRequest& Request,
+		std::span<const FShaderType* const> Types, FShaderMapBuildContent& OutContent) const -> FShaderOperationResult
 	{
 		OutContent = {};
 		if (!State) return std::unexpected(std::string("Shader library is not open."));
@@ -747,30 +780,42 @@ namespace Durin
 		FBinaryReader Reader(Payload.GetBytes());
 		uint32 Version, Count;
 		if (!Reader.ReadU32(Version) || Version != FShaderBindingContent::Version
-			|| !Reader.ReadU32(Count) || Count != Request.Members.size())
+			|| !Reader.ReadU32(Count) || Count != Request.Members.size() || Types.size() != Count)
 			return std::unexpected("Incompatible shader map content");
-		FCookedShaderMapContent Candidate;
-		Candidate.Bindings.resize(Count);
-		for (uint32 Index = 0; Index < Count; ++Index)
+		std::map<std::string_view, const FShaderType*> Owners;
+		for (const auto* Type : Types)
+			if (!Type || !Owners.emplace(Type->GetName(), Type).second)
+				return std::unexpected("Invalid or duplicate cooked shader type");
+		FShaderMapBuildContent Candidate;
+		for (const auto& Member : Request.Members)
 		{
+			std::string Name;
 			uint32 Resource;
-			if (!Reader.ReadU32(Resource) || Resource != Index)
-				return std::unexpected("Invalid cooked shader resource index");
-			auto Content = FShaderBindingContent::Read(Reader, Request.Members[Index].ParameterSchemaIdentity);
+			if (!Reader.ReadString(Name, 512) || Name != Member.TypeName || !Reader.ReadU32(Resource))
+				return std::unexpected("Invalid cooked shader key or resource reference");
+			const auto Owner = Owners.find(Name);
+			if (Owner == Owners.end() || MakeShaderRuntimeRequestMember(*Owner->second) != Member)
+				return std::unexpected("Cooked shader declaration does not match registration");
+			auto Content = FShaderBindingContent::Read(Reader, Member.ParameterSchemaIdentity);
 			if (!Content) return std::unexpected(Content.error());
-			Candidate.Bindings[Index] = std::move(*Content);
+			Candidate.Entries.push_back({{Owner->second}, Resource, std::move(*Content)});
 		}
 		if (auto Result = ShaderCompiledOutput::DecodeMetadata(Payload.GetBytes().last(Reader.GetRemainingBytes()),
-			TargetForPlatform(Request.TargetPlatform, Request.TargetProfile), Request.Members, Candidate.Stages); !Result) return Result;
-		for (uint32 Index = 0; Index < Count; ++Index)
+			State->Target, Candidate.Resources); !Result) return Result;
+		std::vector<bool> Used(Candidate.Resources.size());
+		for (const auto& Entry : Candidate.Entries)
 		{
-			const auto& Stage = Candidate.Stages[Index];
-			if (!ContainsShaderCode(Stage.GetCodeHash())) return std::unexpected("Missing cooked stage code");
-			const auto& Content = Candidate.Bindings[Index];
-			if (Content.SchemaIdentity.IsZero()) continue;
-			if (auto Matched = Content.MatchDescriptors(Stage->Descriptors); !Matched)
-				return std::unexpected(Matched.error());
+			if (Entry.ResourceIndex >= Candidate.Resources.size())
+				return std::unexpected("Invalid cooked shader resource index");
+			Used[Entry.ResourceIndex] = true;
+			const auto& Stage = Candidate.Resources[Entry.ResourceIndex];
+			if (Entry.Key.Type->GetFrequency() != Stage->Frequency || Entry.Key.Type->GetEntryPoint() != Stage->SourceEntryPoint)
+				return std::unexpected("Incompatible cooked shader resource");
+			if (auto Match = Entry.Bindings.MatchDescriptors(Stage->Descriptors); !Match) return std::unexpected(Match.error());
 		}
+		if (std::ranges::contains(Used, false)) return std::unexpected("Unreferenced cooked shader resource");
+		for (const auto& Resource : Candidate.Resources)
+			if (!ContainsShaderCode(Resource.GetCodeHash())) return std::unexpected("Missing cooked stage code");
 		OutContent = std::move(Candidate);
 		return {};
 	}

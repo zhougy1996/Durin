@@ -6,16 +6,12 @@
 #include "Serialization/SharedByteBuffer.h"
 
 #include "RenderCoreAPI.h"
-#include "ShaderCore.h"
-#include "Shader/ShaderParameterMap.h"
-#if DURIN_WITH_EDITOR
-#include "Shader/ShaderCompilerCore.h"
-#endif
+#include "Shader/ShaderMapContent.h"
 
 namespace Durin
 {
 	class FShaderType;
-	inline constexpr uint32 ShaderCookedLibrarySchemaVersion = 20;
+	inline constexpr uint32 ShaderCookedLibrarySchemaVersion = 22;
 	inline constexpr std::string_view ShaderCookedLibraryRelativePath =
 		"Shaders/ShaderLibrary.dslb";
 
@@ -128,8 +124,7 @@ namespace Durin
 	{
 		FShaderRuntimeRequest Request;
 		FXxHash128 ProductionIdentity;
-		FShaderCompilerResult Output;
-		std::vector<const FShaderType*> Types;
+		FShaderMapBuildContent Content;
 	};
 
 	using FMaterialShaderCodeTable = std::map<FXxHash128, FSharedByteBuffer>;
@@ -140,12 +135,6 @@ namespace Durin
 		std::span<const FShaderCookedLibraryRecord> Records,
 		FByteBuffer& OutBytes, const FMaterialShaderCodeTable& MaterialCode = {}) -> FShaderOperationResult;
 #endif
-
-	struct FCookedShaderMapContent
-	{
-		std::vector<FShaderCode> Stages;
-		std::vector<FShaderBindingContent> Bindings;
-	};
 
 	// Pins the open file and immutable directory. Callers own the bytes returned by reads.
 	class FShaderCookedLibrary final
@@ -158,9 +147,11 @@ namespace Durin
 			EShaderTargetProfile TargetProfile,
 			std::span<const FShaderRuntimeRequest> RequiredRequests,
 			FShaderCookedLibrary& OutLibrary) -> FShaderOperationResult;
+		RENDERCORE_API auto GetTarget() const -> FShaderTargetIdentity;
 		RENDERCORE_API auto ContainsShaderCode(FXxHash128 Hash) const -> bool;
 		RENDERCORE_API auto LoadShaderCode(FXxHash128 Hash, std::string* OutError = nullptr) const -> FSharedByteBuffer;
-		RENDERCORE_API auto LoadContent(const FShaderRuntimeRequest& Request, FCookedShaderMapContent& OutContent) const -> FShaderOperationResult;
+		RENDERCORE_API auto LoadContent(const FShaderRuntimeRequest& Request,
+			std::span<const FShaderType* const> Types, FShaderMapBuildContent& OutContent) const -> FShaderOperationResult;
 		[[nodiscard]] auto IsOpen() const -> bool { return State != nullptr; }
 
 	private:

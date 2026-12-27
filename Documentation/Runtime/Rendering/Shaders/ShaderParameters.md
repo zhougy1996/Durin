@@ -52,15 +52,28 @@ Metadata and referenced member storage must remain immutable and outlive users.
 
 Each `FShaderType` and each vertex factory frequency derives one
 `FRegisteredShaderParameters` from its metadata at registration. Fields in
-qualified-path order own the semantic names, resource shapes, array extents,
-optionality and static uniform assignments. The target traversal stores only
-member indices, host types and byte offsets. The semantic signature excludes
+qualified-path order own the semantic names, logical parameter types, resource
+shapes, array extents, optionality and static uniform assignments. Signature
+version 4 distinguishes graph references from direct resources even when their
+physical descriptor types and optionality coincide. The target traversal stores
+only member indices and byte offsets. The semantic signature excludes
 host offsets and device resources. Compilation, Cook request identity and
 instance binding reuse this layout. ShaderMap compilation rebuilds static
 uniform assignments from the selected registrations. All stages sharing a
 shader name for a resource must agree on its static slot and resource index,
 including whether it is static. Invalid declarations fail before cache lookup.
 Only the owning shader map calls `FShaderType::CreateShaderInstance`.
+
+Ordinary and global maps compile each source entry and frequency once per
+batch. When several types use one entry, their ordered set of layout signatures
+contributes to the cache key. Each owner binds the immutable compiler output
+independently. `FShaderMapBuildContent` groups keyed entries with a separate
+resource table. Each entry carries its own portable bindings and resource
+reference. Map construction validates the target, frequency, entry, physical
+addresses, static assignments, declared shapes and constant layouts before
+publishing the completed lookup domains. Failed construction leaves the map
+empty. See [cooked library storage](ShaderCache.md) for the on-disk ordering.
+
 For registered ordinary and global parameters, `BindParameters` joins the
 map derived from stage reflection to registered fields and produces
 `FShaderBindingContent`. This path is shared by inline and library-backed
@@ -80,8 +93,10 @@ rejects a stale schema, unknown or repeated indices, repeated addresses,
 missing required members and incompatible extents or host types. It walks
 target offset order to derive categorized lists and descriptor count. The
 library stores bound content at Cook time. Game resolves the recorded indices
-against the target layout without creating a compiler map. A type with no
-parameter declaration has no automatic host bindings.
+against the target layout without creating a compiler map. Each allocation
+must be claimed exactly once across the applicable owners. An ordinary or
+global shader with no declaration can publish only an empty interface.
+Anonymous physical descriptors remain valid in raw ShaderFormat artifacts.
 
 Material compilation binds generated resources, shader fields and factory
 fields as ordered groups against one compiler map. Cooked loading restores

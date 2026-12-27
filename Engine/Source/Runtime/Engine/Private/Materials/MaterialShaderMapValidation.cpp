@@ -150,12 +150,7 @@ namespace Durin
 					Matches ? "Too many material bindings" : Matches.error())});
 				return false;
 			}
-			for (const auto& Match : *Matches)
-			{
-				const auto& A = Match.Allocation;
-				Entry.Content.Members.push_back({Match.MemberIndex, EShaderParameterType(A.Type),
-					A.SetIndex, A.BaseIndex, A.Size});
-			}
+			Entry.Content.Members = std::move(*Matches);
 		}
 		return true;
 	}

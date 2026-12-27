@@ -633,7 +633,7 @@ TEST(FMaterialShaderStageTests, PixelEditsHitWarmVertexCacheAndRequiredSetsAdmit
 	}
 	MIR::FCompilerInput Input;
 	ASSERT_TRUE(BuildDefaultMaterialCompilerEnvironment(Input.Environment));
-	Input.Environment.BaseMaterialId = FGuid::NewGuid();
+	Input.Environment.BaseMaterialId = FGuid{0x58A0, 0, 0, 1};
 	ShaderBuildPrivate::FScopedStageTrace Trace;
 	const auto Cold = Testing::CompileMaterial(Input);
 	ASSERT_TRUE(Cold);
@@ -646,7 +646,7 @@ TEST(FMaterialShaderStageTests, PixelEditsHitWarmVertexCacheAndRequiredSetsAdmit
 	const auto Warm = Testing::CompileMaterial(Input);
 	ASSERT_EQ(Warm, Cold);
 	EXPECT_TRUE(Trace.Drain().empty());
-	Input.Environment.BaseMaterialId = FGuid::NewGuid();
+	Input.Environment.BaseMaterialId = FGuid{0x58A0, 0, 0, 2};
 	MIR::FModuleRoots PixelRoots;
 	PixelRoots.Attribute(EMaterialProperty::MP_Roughness).Literal.X = 0.4876123f;
 	Input.IR = MIR::FModuleBuilder{}.Freeze(PixelRoots);

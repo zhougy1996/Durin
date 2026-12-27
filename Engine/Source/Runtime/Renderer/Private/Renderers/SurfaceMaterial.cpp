@@ -78,13 +78,13 @@ namespace Durin::RendererPrivate
                 : B.OwnerName == "WaterScene" ? FSingleLayerWaterPassUniformParameters::GetRDGParametersMetadata() : FBasePassUniformParameters::GetRDGParametersMetadata();
             const auto& Layout = *Uniform->UniformLayout;
             if (B.ArraySize != 1 || B.Scope != EShaderParameterBindingScope::Pass) return false;
-            if (B.Type == ERHIBindingType::UniformBuffer) {
+            if (GetBindingType(B.Type) == ERHIBindingType::UniformBuffer) {
                 if (!Layout.Constants || B.ShaderName != Layout.Constants->Name) return false;
             } else {
                 const auto Index = std::ranges::find_if(Layout.Resources, [&](const auto* Member) {
                     return B.ShaderName == Member->Name;
                 }) - Layout.Resources.begin();
-                if (Index == Layout.Resources.size() || Layout.RHI.Resources[Index].Type != B.Type) return false;
+                if (Index == Layout.Resources.size() || Layout.RHI.Resources[Index].Type != GetBindingType(B.Type)) return false;
                 B.StaticUniform.ResourceIndex = static_cast<uint32>(Index);
             }
             B.StaticUniform.Slot = Layout.RHI.StaticSlot;

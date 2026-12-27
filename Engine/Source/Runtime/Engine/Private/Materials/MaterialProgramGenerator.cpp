@@ -139,14 +139,14 @@ import SceneData;
 		OutSource += CopyCustomData + "}\n";
 		for (const auto& Field : Declarations)
 		{
-			if (Field.Type == ERHIBindingType::UniformBuffer)
+			if (Field.Type == EShaderParameterType::UniformBuffer)
 			{
 				OutSource += std::format("struct {}\n{{\n", Field.ShaderType);
 				for (const auto& Member : Field.ConstantMembers)
 					OutSource += std::format("    float4 {};\n", Member.Name);
 				OutSource += "};\n";
 			}
-			if (Field.Type == ERHIBindingType::UniformBuffer)
+			if (Field.Type == EShaderParameterType::UniformBuffer)
 				OutSource += std::format("ConstantBuffer<{}> {};\n", Field.ShaderType, Field.ShaderName);
 			else OutSource += std::format("{} {};\n", Field.ShaderType, Field.ShaderName);
 		}

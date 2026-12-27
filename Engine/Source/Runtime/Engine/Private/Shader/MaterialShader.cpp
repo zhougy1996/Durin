@@ -348,10 +348,9 @@ namespace Durin
 		const auto& Types = MaterialPolicies();
 		auto Content = std::make_shared<FMaterialShaderContent>();
 		Content->Layouts.reserve(Entries.size());
-		std::vector<FShaderCode> Stages;
-		Stages.reserve(Entries.size());
-		std::vector<FShaderMapEntry> Keys;
-		Keys.reserve(Entries.size());
+		FShaderMapBuildContent Input;
+		Input.Resources.reserve(Entries.size());
+		Input.Entries.reserve(Entries.size());
 		for (size_t Index = 0; Index < Entries.size(); ++Index)
 		{
 			const auto& Entry = Entries[Index];
@@ -360,7 +359,7 @@ namespace Durin
 			if (Type == Types.end()) return std::unexpected("Missing registered material shader type");
 			const auto* Descriptor = Type->second->GetMaterialEntryDescriptor();
 			const auto& Registered = Type->second->Type;
-			Stages.push_back(Code.Stage);
+			Input.Resources.push_back(Code.Stage);
 			if (!Descriptor) return std::unexpected("Missing material parameter registration");
 			auto& Draw = Content->Layouts.emplace_back();
 			if (auto Result = Draw.Initialize(*Descriptor, Entry, UniformProgram->Layout,
@@ -368,7 +367,7 @@ namespace Durin
 				return std::unexpected(std::format("{}: {}", Registered.GetName(), Result.error()));
 			const auto* Owner = Descriptor->VertexFactory;
 			const auto Add = [&](const FVertexFactoryType* Factory) {
-				Keys.push_back({{&Registered, Entry.Shader.PermutationId, Factory}, static_cast<uint32>(Index)});
+				Input.Entries.push_back({{&Registered, Entry.Shader.PermutationId, Factory}, static_cast<uint32>(Index)});
 			};
 			if (Registered.GetCategory() == EShaderTypeCategory::MeshMaterial)
 			{
@@ -385,13 +384,12 @@ namespace Durin
 			}
 			else Add(nullptr);
 		}
+		if (auto Result = Content->InitializeContent(std::move(Input), Target, Library); !Result) return Result;
 		if (Library)
 		{
-			if (auto Result = Content->InitializeSharedContent(Keys, std::move(Stages), *Library); !Result) return Result;
 			std::vector<FMaterialCompiledShader>{}.swap(CompiledShaders);
 			for (auto& Entry : CompilationOutput.Entries) Entry.Content = {};
 		}
-		else if (auto Result = Content->InitializeContent(Keys, std::move(Stages), Target); !Result) return Result;
 		bModifiesMeshPosition = std::ranges::any_of(Entries, [](const auto& Entry) { return Entry.Requirements.bUsesWPO; });
 		ShaderContent = std::move(Content);
 		return {};

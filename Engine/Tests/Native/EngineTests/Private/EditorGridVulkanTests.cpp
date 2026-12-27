@@ -1085,22 +1085,43 @@ namespace Durin
 	}
 #endif
 
+	namespace
+	{
+		class FImGuiDrawVertex final : public FShader
+		{
+		public:
+			BEGIN_SHADER_PARAMETERS(FImGuiDrawVertex)
+				SHADER_PARAMETER_UNIFORM_BUFFER(Projection);
+			END_SHADER_PARAMETERS();
+			DURIN_DECLARE_SHADER(FImGuiDrawVertex, FShader, "/Engine/ImGui", EShaderFrequency::Vertex, "VertexMain");
+		};
+
+		class FImGuiDrawFragment final : public FShader
+		{
+		public:
+			BEGIN_SHADER_PARAMETERS(FImGuiDrawFragment)
+				SHADER_PARAMETER_TEXTURE(FontTexture);
+				SHADER_PARAMETER_SAMPLER(FontSampler);
+			END_SHADER_PARAMETERS();
+			DURIN_DECLARE_SHADER(FImGuiDrawFragment, FShader, "/Engine/ImGui", EShaderFrequency::Fragment, "FragmentMain");
+		};
+	}
+
     TEST_F(FEditorGridVulkanTests, ImGuiAutomaticBindingsPreserveClippingAndColor)
     {
         FShaderCompileOptions Options(VulkanShaderTarget);
         Options.EntryPoints = {"VertexMain", "FragmentMain"};
         Options.Frequencies = {EShaderFrequency::Vertex, EShaderFrequency::Fragment};
-        auto VertexType = MakeShaderType<FShader>("ImGuiDrawVertex", "/Engine/ImGui", EShaderFrequency::Vertex, "VertexMain");
-        auto FragmentType = MakeShaderType<FShader>("ImGuiDrawFragment", "/Engine/ImGui", EShaderFrequency::Fragment, "FragmentMain");
-        const std::array<const FShaderType*, 2> Types{&VertexType, &FragmentType};
+        using VS = FImGuiDrawVertex;
+        using PS = FImGuiDrawFragment;
+        const std::array<const FShaderType*, 2> Types{&VS::StaticType(), &PS::StaticType()};
         FShaderMapBase Map;
         const auto Prepared = InitializeShaderMapFromTypesSync(Map, Types, Options);
         ASSERT_TRUE(Prepared) << Prepared.Error;
         EnqueueRenderCommand("ImGuiAllocationReadback", [&](FRHICommandListImmediate& Commands) {
             FValidationFrame Frame(Commands);
-            const FShaderRHIRef Vertex(Map.GetShader(Types[0])->GetOrCreateRHIShader());
-            const FShaderRHIRef Fragment(Map.GetShader(Types[1])->GetOrCreateRHIShader());
-            ASSERT_TRUE(Vertex); ASSERT_TRUE(Fragment);
+            const TShaderRef<VS> Vertex(static_cast<VS*>(Map.GetShader(Types[0])), &Map);
+            const TShaderRef<PS> Fragment(static_cast<PS*>(Map.GetShader(Types[1])), &Map);
 				struct FImGuiVertex
 				{
 					float Position[2];
@@ -1144,24 +1165,14 @@ namespace Durin
 					std::as_bytes(std::span(FontPixel)));
 				Commands.Transition({Font.GetReference(), {ERHITextureAspect::Color, 0, 1, 0, 1},
 					ERHIAccess::TransferWrite, ERHIAccess::GraphicsShaderRead});
-				auto FontView = Commands.CreateShaderResourceView(Font.GetReference(), FRHIViewDesc::CreateTextureSRV());
-				auto Sampler = GDynamicRHI->RHICreateSampler(
-					FRHISamplerDesc::PointClamp());
-				ASSERT_TRUE(FontView);
+				auto Sampler = GDynamicRHI->RHICreateSampler(FRHISamplerDesc::PointClamp());
 				ASSERT_TRUE(Sampler);
 				const float Projection[4] = {0.5f, 0.5f, -1, -1};
-				auto UniformDesc = FRHIBufferCreateDesc::Create(
-					"Authored ImGui projection", sizeof(Projection), sizeof(Projection),
-					EBufferUsageFlags::UniformBuffer);
-				UniformDesc.InitialData = {.Data = Projection, .Size = sizeof(Projection)};
-				auto UniformResult = GDynamicRHI->RHICreateBuffer(
-					Commands, UniformDesc);
-				ASSERT_TRUE(UniformResult);
-				auto Uniform = std::move(UniformResult);
-				auto UniformView = GDynamicRHI->RHICreateUniformBufferView(
-					Uniform.GetReference(), {.Offset = 0, .Size = sizeof(Projection),
-						.Type = ERHIBufferViewType::Uniform});
-				ASSERT_TRUE(UniformView);
+				VS::FParameters VertexParameters;
+				VertexParameters.Projection = Commands.CreateUniformBufferRange(Projection, sizeof(Projection));
+				PS::FParameters FragmentParameters;
+				FragmentParameters.FontTexture = Font.GetReference();
+				FragmentParameters.FontSampler = Sampler.GetReference();
 				auto ColorDesc = FRHITextureCreateDesc::Create2D(
 					"Authored ImGui target", 4, 4, EPixelFormat::RGBA8_UNORM);
 				ColorDesc.SetFlags(ETextureCreateFlags::RenderTargetable
@@ -1177,7 +1188,7 @@ namespace Durin
 				Pass.ColorRenderTargets[0] = Color.GetReference();
 				Pass.ColorClearValues[0] = FClearValueBinding(0, 0, 1, 1);
 				FGraphicsPipelineStateInitializer Initializer;
-				Initializer.BoundShaders = {Vertex.GetReference(), Fragment.GetReference()};
+				Initializer.BoundShaders = {Vertex.GetRHIShader(), Fragment.GetRHIShader()};
 				Initializer.VertexDeclaration = Declaration.GetReference();
 				Initializer.RenderTargetLayout = Pass.RenderTargetLayout;
 				Initializer.RasterizerState = Durin::RHICreateRasterizerState({.CullMode = ERHICullMode::None});
@@ -1185,16 +1196,6 @@ namespace Durin
 				auto Pipeline = GDynamicRHI->RHICreateGraphicsPipelineState(
 					"AuthoredImGui", Initializer);
 				ASSERT_TRUE(Pipeline);
-                const auto Bind = [&](size_t Stage, ERHIBindingType Type, FRHIResource* Resource) {
-                    const auto& Slots = Map.GetResource()->GetStage(Map.GetShader(Types[Stage])->GetResourceIndex())->Descriptors;
-                    const auto Found = std::ranges::find(Slots, Type, &FShaderDescriptor::Type);
-                    requiref(Found != Slots.end(), "Missing ImGui resource");
-                    return FRHIShaderParameterResource{.Resource = Resource, .SetIndex = Found->SetIndex,
-                        .BindingIndex = Found->BindingIndex, .Type = Type};
-                };
-                const std::array VertexParameters{Bind(0, ERHIBindingType::UniformBuffer, UniformView.GetReference())};
-                const std::array FragmentParameters{Bind(1, ERHIBindingType::Texture, FontView.GetReference()),
-                    Bind(1, ERHIBindingType::Sampler, Sampler.GetReference())};
 				const auto Signal = Commands.BeginGPUSubmission(
 					{.Queue = GDynamicRHI->RHIGetQueueCapabilities().Graphics});
 				Commands.Transition({Pass.ColorRenderTargets[0],
@@ -1204,8 +1205,8 @@ namespace Durin
 				Commands.SetViewport(0, 0, 0, 4, 4, 1);
 				Commands.SetScissor(1, 0, 2, 3);
 				Commands.BindVertexBuffer(0, VertexBuffer.GetReference(), 0);
-				Commands.SetShaderParameters(Vertex.GetReference(), VertexParameters);
-				Commands.SetShaderParameters(Fragment.GetReference(), FragmentParameters);
+				SetShaderParameters(Commands, Vertex, VertexParameters);
+				SetShaderParameters(Commands, Fragment, FragmentParameters);
 				Commands.Draw({.VertexCount = 6});
 				Commands.EndRenderPass();
 				Commands.EndGPUSubmission();

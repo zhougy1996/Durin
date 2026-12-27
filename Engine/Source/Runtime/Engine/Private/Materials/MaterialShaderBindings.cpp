@@ -16,14 +16,14 @@ namespace Durin
 		// Portable ranks start with the uniform expression set, then shader and VF members.
 		void VisitResources(const FMaterialRenderLayout& Layout, size_t Collections, auto&& Visit)
 		{
-			Visit(EStorage::Material, 0u, ERHIBindingType::UniformBuffer);
+			Visit(EStorage::Material, 0u, EShaderParameterType::UniformBuffer);
 			for (uint32 I = 0; I < Layout.Resources.size(); ++I)
 			{
-				Visit(EStorage::Texture, I, ERHIBindingType::Texture);
-				Visit(EStorage::Sampler, I, ERHIBindingType::Sampler);
+				Visit(EStorage::Texture, I, EShaderParameterType::Texture);
+				Visit(EStorage::Sampler, I, EShaderParameterType::Sampler);
 			}
 			for (uint32 I = 0; I < Collections; ++I)
-				Visit(EStorage::Collection, I, ERHIBindingType::UniformBuffer);
+				Visit(EStorage::Collection, I, EShaderParameterType::UniformBuffer);
 		}
 
 		auto TextureShape(EMaterialTextureDimension Dimension) -> EShaderResourceShape
@@ -81,7 +81,7 @@ namespace Durin
 	{
 		const auto& Layout = Uniforms.Layout;
 		std::vector<FShaderParameterField> Fields;
-		VisitResources(Layout, Collections.size(), [&](EStorage Storage, uint32 Index, ERHIBindingType Type) {
+		VisitResources(Layout, Collections.size(), [&](EStorage Storage, uint32 Index, EShaderParameterType Type) {
 			auto& Field = Fields.emplace_back();
 			Field.Type = Type;
 			Field.bOptional = true;
@@ -135,7 +135,7 @@ namespace Durin
 		auto Next = Members.begin();
 		uint32 Rank = 0;
 		bool Valid = true;
-		const auto Consume = [&](ERHIBindingType Type, uint32 Count, bool Optional, auto&& Project) {
+		const auto Consume = [&](EShaderParameterType Type, uint32 Count, bool Optional, auto&& Project) {
 			const uint32 Index = Rank++;
 			if (Next == Members.end() || Next->MemberIndex != Index)
 			{
@@ -144,10 +144,10 @@ namespace Durin
 			}
 			const auto& M = *Next++;
 			const auto& Fact = **Physical++;
-			if (M.Type != EShaderParameterType(Type) || M.ArraySize != Count || !Project(M, Fact))
+			if (M.Type != Type || M.ArraySize != Count || !Project(M, Fact))
 				Valid = false;
 		};
-		VisitResources(Layout, Collections.size(), [&](EStorage Storage, uint32 Index, ERHIBindingType Type) {
+		VisitResources(Layout, Collections.size(), [&](EStorage Storage, uint32 Index, EShaderParameterType Type) {
 			Consume(Type, 1, true, [&](const auto& M, const auto& Fact) {
 				if (Fact.StaticUniform.Slot != ERHIUniformBufferStaticSlot::Count) return false;
 				if (Storage == EStorage::Material && Fact.ConstantBufferSize != Layout.UniformPayloadSize) return false;
@@ -156,7 +156,7 @@ namespace Durin
 				if ((Storage == EStorage::Sampler || Storage == EStorage::Texture)
 					&& !std::ranges::contains(Required.ResourceIndices, Index)) return false;
 				if (Storage == EStorage::Texture && Fact.ResourceShape != TextureShape(Layout.Resources[Index])) return false;
-				Entries.push_back({M.SetIndex, M.BindingIndex, Index, Fact.ConstantBufferSize, Type, Storage});
+				Entries.push_back({M.SetIndex, M.BindingIndex, Index, Fact.ConstantBufferSize, Fact.Type, Storage});
 				return true;
 			});
 		});
@@ -168,12 +168,12 @@ namespace Durin
 				if (Field.StaticUniform != Fact.StaticUniform || M.ArraySize != 1) return false;
 				if (Provider.Role == EProvider::Static) return true;
 				if (Provider.Role == EProvider::View)
-					Entries.push_back({M.SetIndex, M.BindingIndex, 0, Fact.ConstantBufferSize, Field.Type, EStorage::View});
+					Entries.push_back({M.SetIndex, M.BindingIndex, 0, Fact.ConstantBufferSize, Fact.Type, EStorage::View});
 				else
 				{
 					if (!UsesProvider(Provider.Role, Required)) return false;
 					SceneMask |= 1u << uint8(Provider.Role);
-					SceneEntries.push_back({Provider, M.SetIndex, M.BindingIndex, Field.Type});
+					SceneEntries.push_back({Provider, M.SetIndex, M.BindingIndex, Fact.Type});
 				}
 				return true;
 			});

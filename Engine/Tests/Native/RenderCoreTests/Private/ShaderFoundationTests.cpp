@@ -49,17 +49,33 @@ namespace Durin
                 .Type = ERHIBindingType::Texture, .ResourceShape = EShaderResourceShape::Texture2D},
             {.Name = "Params", .StageFlags = EShaderStageFlags::Fragment, .SetIndex = 3, .BindingIndex = 4,
                 .Type = ERHIBindingType::UniformBuffer, .ConstantBufferSize = 16, .LayoutHash = ShaderFormat::ConstantLayoutHash(16, Constants)}};
+        const auto Product = [](FTestShaderParameters Input) {
+            return FShaderCompilerOutput::Finalize(Testing::MakeTestShaderInput(
+                EShaderFrequency::Fragment, {}, std::move(Input))).value();
+        };
         const auto Initialize = [&](FTestShaderParameters Input) {
             FShaderMapBase Map;
-            const std::array Entries{&Type};
-            return Map.Initialize(Entries,
-                {EShaderBuildStatus::Ok, {FShaderCompilerOutput::Finalize(Testing::MakeTestShaderInput(EShaderFrequency::Fragment, {}, std::move(Input))).value()}}, VulkanShaderTarget);
+            return Map.Initialize(std::array{&Type},
+                {EShaderBuildStatus::Ok, {Product(std::move(Input))}}, VulkanShaderTarget);
         };
         ASSERT_TRUE(Initialize(Fixture));
+        const auto Original = Product(Fixture);
+        const auto Bindings = Type.BindParameters(Original).value();
+        const auto Restore = [&](FTestShaderParameters Input) {
+            FShaderMapBase Map;
+            return Map.InitializeContent({{{{&Type}, 0, Bindings}}, {Product(std::move(Input)).GetShaderCode()}}, VulkanShaderTarget);
+        };
+        ASSERT_TRUE(Restore(Fixture));
         auto Invalid = Fixture;
         Invalid[0].ResourceShape = EShaderResourceShape::TextureCube;
         EXPECT_FALSE(Initialize(Invalid));
-        Invalid = Fixture; Invalid[1].LayoutHash ^= 1; EXPECT_FALSE(Initialize(Invalid));
+        EXPECT_FALSE(Restore(Invalid));
+        Invalid = Fixture; Invalid[1].LayoutHash ^= 1;
+        EXPECT_FALSE(Initialize(Invalid));
+        EXPECT_FALSE(Restore(Invalid));
+        Invalid = Fixture; Invalid[1].StaticUniform.Slot = ERHIUniformBufferStaticSlot::Scene;
+        EXPECT_FALSE(Initialize(Invalid));
+        EXPECT_FALSE(Restore(Invalid));
         Invalid = Fixture; Invalid[0].ArraySize = 2; EXPECT_FALSE(Initialize(Invalid));
         Invalid = Fixture; Invalid[0].Name = "Extra"; EXPECT_FALSE(Initialize(Invalid));
         Invalid = Fixture; Invalid.erase(Invalid.begin()); EXPECT_FALSE(Initialize(Invalid));
@@ -189,7 +205,7 @@ namespace Durin
 		Child.bOptional = true;
 		{
 			const auto Changed = Register();
-			ASSERT_EQ((*Changed.GetParameterLayout())->Identity, Content.SchemaIdentity);
+			ASSERT_NE((*Changed.GetParameterLayout())->Identity, Content.SchemaIdentity);
 			EXPECT_FALSE(Changed.ResolveParameters(Content));
 		}
 		Members[1].Name = "Other";
@@ -688,15 +704,18 @@ namespace Durin
 			MakeCompiledShader(EShaderFrequency::Fragment, "fragmentMain", "UnitFragmentShader", 21)
 		};
 
-		std::array<const FShaderType*, 2> ShaderTypes = {&VertexShaderType, &FragmentShaderType};
+		const std::array ShaderTypes{&FragmentShaderType, &VertexShaderType};
 		FShaderMapBase ShaderMap;
-		FShaderOperationResult ErrorMessage;
-		ASSERT_TRUE((ErrorMessage = ShaderMap.Initialize(ShaderTypes, Output, VulkanShaderTarget))) << std::string(ErrorMessage.error());
-
-		ASSERT_NE(ShaderMap.GetShader(&VertexShaderType), nullptr);
-		ASSERT_NE(ShaderMap.GetShader(&FragmentShaderType), nullptr);
-		EXPECT_EQ(ShaderMap.GetShader(&VertexShaderType)->GetResourceIndex(), 0u);
-		EXPECT_EQ(ShaderMap.GetShader(&FragmentShaderType)->GetResourceIndex(), 1u);
+		const auto Result = ShaderMap.Initialize(ShaderTypes, Output, VulkanShaderTarget);
+		ASSERT_TRUE(Result) << Result.error();
+		for (const auto* Type : ShaderTypes)
+		{
+			const auto* Shader = ShaderMap.GetShader(Type);
+			ASSERT_NE(Shader, nullptr);
+			const auto& Stage = ShaderMap.GetResource()->GetStage(Shader->GetResourceIndex());
+			EXPECT_EQ(Stage->SourceEntryPoint, Type->GetEntryPoint());
+			EXPECT_EQ(Stage->Frequency, Type->GetFrequency());
+		}
 
 		auto* FragmentShader = ShaderMap.GetShader(&FragmentShaderType);
 		ASSERT_NE(FragmentShader, nullptr);

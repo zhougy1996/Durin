@@ -43,7 +43,7 @@ namespace Durin
 			Entry.ConstantBufferSize = sizeof(FHitProxyUniform);
 			Entry.ConstantMembers = {{"Id", offsetof(FHitProxyUniform, Id), sizeof(FHitProxyUniform::Id)},
 				{"ViewOrigin", offsetof(FHitProxyUniform, ViewOrigin), sizeof(FHitProxyUniform::ViewOrigin)}};
-			return Entry.Type == ERHIBindingType::UniformBuffer && Entry.ArraySize == 1;
+			return GetBindingType(Entry.Type) == ERHIBindingType::UniformBuffer && Entry.ArraySize == 1;
 		}
 
 		class FHitProxyFragmentShader final : public FMeshMaterialShader

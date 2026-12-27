@@ -39,11 +39,11 @@ namespace Durin
 	auto FMaterialSceneTexturePassParameters::ResolveProvider(const FShaderParameterField& Field) -> FMaterialPassProvider
 	{
 		if (Field.Scope != EShaderParameterBindingScope::Pass || Field.ArraySize != 1) return {};
-		if (Field.Type == ERHIBindingType::UniformBuffer && Field.ShaderName == "MaterialView") return {Role::View};
-		if (Field.Type == ERHIBindingType::UniformBuffer && Field.ShaderName == "MaterialSceneTextures") return {Role::Uniform};
-		if (Field.Type == ERHIBindingType::Sampler && Field.ShaderName == "MaterialScenePointSampler") return {Role::PointSampler};
-		if (Field.Type == ERHIBindingType::Sampler && Field.ShaderName == "MaterialSceneLinearSampler") return {Role::LinearSampler};
-		if (Field.Type == ERHIBindingType::Texture)
+		if (GetBindingType(Field.Type) == ERHIBindingType::UniformBuffer && Field.ShaderName == "MaterialView") return {Role::View};
+		if (GetBindingType(Field.Type) == ERHIBindingType::UniformBuffer && Field.ShaderName == "MaterialSceneTextures") return {Role::Uniform};
+		if (GetBindingType(Field.Type) == ERHIBindingType::Sampler && Field.ShaderName == "MaterialScenePointSampler") return {Role::PointSampler};
+		if (GetBindingType(Field.Type) == ERHIBindingType::Sampler && Field.ShaderName == "MaterialSceneLinearSampler") return {Role::LinearSampler};
+		if (GetBindingType(Field.Type) == ERHIBindingType::Texture)
 			for (const auto& Member : SceneMembers())
 				if (Field.ShaderName == Member.Field.Name) return {Member.Provider, Member.Field.Offset};
 		return {};

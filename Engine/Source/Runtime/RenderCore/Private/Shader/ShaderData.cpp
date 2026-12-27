@@ -6,7 +6,6 @@
 #include "DynamicRHI.h"
 #include "RHIGlobals.h"
 #include "Shader/Shader.h"
-#include "ShaderRuntimeRequestInternal.h"
 #include "Shader/ShaderData.h"
 
 namespace Durin
@@ -165,8 +164,8 @@ namespace Durin
 		std::string_view RequestName,
 		std::span<const FShaderType* const> ShaderTypes,
 		FShaderMapBase& Map) -> FShaderOperationResult
-		{
-			Map.Reset();
+	{
+		Map.Reset();
 		FShaderDataState& State = ShaderDataState();
 		std::unique_lock Lock(State.Mutex);
 		if (auto Result = OpenCookedLibrary(State); !Result) return Result;
@@ -178,26 +177,12 @@ namespace Durin
 		{
 			return std::unexpected(std::format("Cooked Shader request '{}' is not registered.", (std::string(RequestName))));
 		}
-		if (Found->Members.size() != ShaderTypes.size())
-		{
-			return std::unexpected(std::string("Cooked Shader request type count does not match registration."));
-		}
-		for (size_t Index = 0; Index < ShaderTypes.size(); ++Index)
-		{
-			if (!ShaderTypes[Index]) return std::unexpected("Missing cooked shader type.");
-			const auto Member = Private::MakeShaderRuntimeRequestMember(*ShaderTypes[Index]);
-			if (!Member) return std::unexpected(Member.error());
-			if (*Member != Found->Members[Index])
-				return std::unexpected("Cooked shader declaration does not match registration.");
-		}
 		auto Library = State.Library;
 		auto Request = *Found;
 		Lock.unlock();
-		FCookedShaderMapContent Content;
-		if (auto Result = Library.LoadContent(Request, Content); !Result) return Result;
-		std::vector<FShaderMapEntry> Entries;
-		for (auto* Type : ShaderTypes) Entries.push_back({{Type}, static_cast<uint32>(Entries.size())});
-		return Map.InitializeSharedContent(Entries, std::move(Content.Stages), Library, Content.Bindings);
+		FShaderMapBuildContent Content;
+		if (auto Result = Library.LoadContent(Request, ShaderTypes, Content); !Result) return Result;
+		return Map.InitializeContent(std::move(Content), Library.GetTarget(), &Library);
 	}
 
 }

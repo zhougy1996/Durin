@@ -433,11 +433,12 @@ ShaderBuild to resolve each exact request through the ordinary memory/DDC/
 compiler path. It publishes `Shaders/ShaderLibrary.dslb` in the same Cook
 transaction as packages and records it in `CookManifest.bin`.
 
-`DSLB` schema 20 targets one platform and profile. Its sorted directory maps
-runtime requests to bound content and ordered stage metadata and each distinct `CodeHash` to one
+`DSLB` schema 22 targets one platform and profile. Its sorted directory maps
+runtime requests to logical shader records and a separate resource table.
+Each distinct `CodeHash` addresses one
 binary shared by global, feature and material stages. Material packages carry
 their own map metadata including per-entry binding content v1. Registered
-parameter signature v3 removes the redundant provider index. Rebuild packages
+parameter signature v4 includes the logical parameter type. Rebuild packages
 and libraries together after changing the physical interface codec. Incremental Cook verifies and carries forward the binary
 of each referenced hit. A missing or corrupt stage invalidates that hit.
 
@@ -481,10 +482,16 @@ schema. Changing the container layout does not change request membership keys.
 Request identity version 6 includes each registered member's semantic parameter
 schema identity. Registered compile requests key the signature by entry point
 and frequency. Explicit zero signatures and signatures without a matching
-entry fail before cache lookup. DSLB v20 stores binding content v1 followed
-by DSHD v16 metadata. Each logical entry records the resource index, layout
-signature and ordered member ranks, host kinds, descriptor addresses and
-array extents. The payload digest covers both parts. Rebuild earlier libraries even
+entry fail before cache lookup. DSLB v22 stores binding content v1 followed
+by DSHD v16 resource metadata. The ordinary and global inventory selects
+permutation zero without a VF. Each logical record stores its registered type
+name, resource index, layout signature, ordered member ranks, host kinds,
+descriptor addresses and array extents. Records follow canonical type-name
+order. The resource table has its own count and sorts by frequency, source
+entry and full device identity. Encoding remaps the references. Multiple
+owners can share one table slot. All entries must cover the referenced physical
+descriptors exactly, including entries with zero layout identity and no members.
+The payload digest covers both parts. Rebuild earlier libraries even
 when shader types and entry names are unchanged. The compile algorithm revision is 8.
 
 DSHD and DSLB omit the producer version word. DSLB uses a 108-byte
