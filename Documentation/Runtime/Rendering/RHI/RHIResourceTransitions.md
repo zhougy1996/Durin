@@ -5,7 +5,7 @@ semantics, recorded command behavior, and the authoritative Vulkan state model.
 
 Modules: RHI, VulkanRHI, MetalRHI
 
-Last reviewed: 2026-12-27
+Last reviewed: 2026-12-28
 
 ## Portable Access Contract
 
@@ -203,22 +203,17 @@ Participants execute outside render passes.
 
 The Vulkan backend implements native split lowering with matching
 `vkCmdSetEvent2` and `vkCmdWaitEvents2` dependency descriptions. It publishes
-the capability only when synchronization2 and native device events are both
-available and `DURIN_VULKAN_SPLIT_BARRIERS=1` explicitly selects the diagnostic
-policy. Portability-subset devices are conservatively kept on the full-barrier
-fallback because Durin does not enable their optional event feature; Apple
-MoltenVK additionally reports native events unsupported. Native split remains
-off by default: the multi-queue plan's complex performance acceptance was waived,
-which does not establish a performance benefit or authorize automatic activation.
+the capability only when synchronization2 is available and
+`DURIN_VULKAN_SPLIT_BARRIERS=1` selects the diagnostic policy. Native
+events are part of core Vulkan on Win64. Split barriers remain off by
+default pending performance qualification.
 Support is not inferred from multi-queue availability.
 
 On Win64, `VulkanQueueQualificationTests` requires event support, checks native
 `VkEvent` creation and retention after caller/replay references are released,
 and compares compute-written buffer ranges and images against full barriers in
 inline and threaded modes. Its RDG case spans native submission batches.
-macOS runs the Metal transition and scene suites. Historical SwiftShader and
-MoltenVK results cannot establish native Windows event support or independent
-GPU queue overlap.
+macOS runs the Metal transition and scene suites independently.
 
 ## Validation identity and subresources
 

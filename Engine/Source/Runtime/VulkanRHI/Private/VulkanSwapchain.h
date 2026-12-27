@@ -88,9 +88,7 @@ namespace Durin::VulkanRHI
 				return {.bPresented = true, .bQueueOperationsEnqueued = true};
 			case vk::Result::eErrorOutOfDateKHR:
 			case vk::Result::eErrorSurfaceLostKHR:
-#ifdef VK_USE_PLATFORM_WIN32_KHR
 			case vk::Result::eErrorFullScreenExclusiveModeLostEXT:
-#endif
 				return {.bQueueOperationsEnqueued = true};
 			default:
 				return {};

@@ -9,7 +9,7 @@ Completed:
 
 ## Current Status
 
-Stages 0–2 are implemented. macOS now selects Metal for Editor, Game and
+Stages 0–2 and [Stage 4](#stage-4-evidence) are implemented. macOS now selects Metal for Editor, Game and
 headless devices. Win64 retains Vulkan. Interactive Cocoa and fresh Win64
 acceptance remain outstanding. Stage 3 source changes are in place.
 Migration of shared machine settings and clean delivery verification are deferred.
@@ -305,15 +305,15 @@ discovers an SDK is insufficient evidence.
 
 ### Stage 4: Delete obsolete backend code and compatibility policy
 
-- [ ] Delete `VulkanMacOSPresentationSupport.cpp`, Apple drawable handling,
+- [x] Delete `VulkanMacOSPresentationSupport.cpp`, Apple drawable handling,
   MoltenVK layer settings, device exceptions, portability branches and
   platform-specific submission handling whose only consumer was macOS.
   Trace `bFenceEndOfPipe` through device, queue, retirement and tests.
   Preserve independently required Vulkan fence fallback and failure safety.
-- [ ] Remove dead platform source rules, fixtures, tooling settings, ICD
+- [x] Remove dead platform source rules, fixtures, tooling settings, ICD
   overrides and CI jobs. Eliminate unused abstractions and parameters
   exposed by deletion. Keep one platform decision at each owning boundary.
-- [ ] Reconcile active plans, qualification instructions, runtime contracts
+- [x] Reconcile active plans, qualification instructions, runtime contracts
   and package documentation. Preserve historical receipts as evidence.
   Audit remaining Vulkan references reachable on macOS and justify each
   retained cross-target or intermediate-format use.
@@ -321,6 +321,44 @@ discovers an SDK is insufficient evidence.
 Exit when no macOS Vulkan implementation, toggle, loader, test-only route
 or compatibility shim remains. A local Vulkan SDK installation must not
 change the macOS graph or backend selection.
+
+#### Stage 4 evidence
+
+On 2026-12-28 at base `16250bca8`, the backend audit traced the removed
+macOS presentation path from Stage 2 through device selection and retirement.
+Win64 owns Vulkan surface creation. Headless devices still omit surface
+extensions. The missing draw parameters case now uses the startup
+candidate fixture instead of constructing a second device profile in the
+queue suite. Device selection no longer queries driver identity for queue
+policy or negotiates portability features. Native split barriers still
+require synchronization2 and explicit opt-in.
+
+The interrupt thread waits only on timelines. A queue without a timeline
+submits one payload per pooled fence and retires on the RHI execution
+thread. Failed submissions retain their resources until device stop.
+The shared viewport begin hook had no remaining implementation. Present
+and frame retirement retain their distinct submission boundaries.
+
+The source, test, tooling and CI audit found no remaining macOS Vulkan
+route or ICD override in tracked configuration. `Engine.dproject` catalogs
+modules across platforms. Win64 shader targets remain available for offline
+cooking. Metal uses SPIR-V and SPIRV-Cross during shader translation.
+None of these inputs selects a Vulkan device on macOS. Win64 integration
+tests share `PublicComputePipeline.slang` with Metal. Creation tests use
+only their own data directory.
+
+Apple M4, macOS 27, Debug Editor, Metal with RHI validation and Metal
+debug layer enabled passed `RHICommandListTests`,
+`RHIResourceTransitionValidationTests`, `RHIThreadTests`,
+`MetalRHIHeadlessTests` and `SceneRenderQualificationTests`.
+The Debug Editor `all` build passed with the shared context vtable change.
+The Stage 3 setup, shared settings and delivery checks remain deferred.
+
+This host excludes VulkanRHI. Stage 5 still requires Win64 compilation,
+`VulkanRHIIntegrationTests`, `VulkanQueueQualificationTests` (including
+forced fence readback in both execution modes),
+`VulkanAsyncComputeQualificationTests`, `VulkanCreationQualificationTests`
+and `MaterialCreationQualificationTests` on native hardware.
 
 ### Stage 5: Qualify the final platform matrix
 

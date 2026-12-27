@@ -1,13 +1,10 @@
 #include "NativeTestEnvironments.h"
 #include "NativeTaskEnvironment.h"
 
-#ifdef _WIN32
 #include <vulkan/vulkan_core.h>
-#endif
 
 namespace Durin::Testing
 {
-#ifdef _WIN32
 	// Keep the Windows driver initialized across cold RHI restarts. On NVIDIA
 	// 582.66 a driver worker can fault when the last instance cycles repeatedly.
 	// Use the loader directly to leave the RHI's Vulkan-Hpp dispatcher untouched.
@@ -40,7 +37,4 @@ namespace Durin::Testing
 	};
 
 	static TTestEnvironments<FTaskEnvironment, FVulkanDriverEnvironment> Environments;
-#else
-	static TTestEnvironments<FTaskEnvironment> Environments;
-#endif
 }

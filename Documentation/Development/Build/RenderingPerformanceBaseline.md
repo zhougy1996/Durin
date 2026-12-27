@@ -414,7 +414,7 @@ A result is authoritative only when all of the following are recorded:
 - an exclusive quiet timing lane as defined by
   [Native Test Qualification](NativeTestQualification.md#performance-qualification-and-concurrent-agents).
 
-Results from another adapter, MoltenVK fallback, Debug/Tracy builds, or a busy
+Results from another adapter, Debug/Tracy builds, or a busy
 machine are observations. They may find a large regression or validate the
 measurement pipeline, but they must not freeze a threshold or accept a timing
 gate. Existing named RTX 3090 gates stay adapter-qualified; never transplant

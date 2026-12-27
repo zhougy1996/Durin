@@ -2,7 +2,7 @@
 
 Summary: Define GPU environment admission, quiet timing lanes, and Vulkan creation memory measurement policy for explicit native-test qualification.
 
-Last reviewed: 2026-12-27
+Last reviewed: 2026-12-28
 
 Use this document only for hardware, performance, scale, or memory qualification.
 Routine selection follows [Agent Testing Workflow](../../Agents/Testing.md);
@@ -35,14 +35,12 @@ run `SceneRenderQualificationTests` on the native device of each host.
 ImGui color and clipping, and Metal binary shader creation. Both targets
 run inline and threaded without a second device.
 
-To select an alternate ICD, supply a task-local `--environment-setup` script
-that sources the host SDK setup first and then sets `VK_DRIVER_FILES` and
-`VK_ICD_FILENAMES` to the same ICD manifest. Host setup can overwrite environment
-variables supplied only before the launcher. Record the actual selected device,
-API/driver versions, queue families/counts, and manifest/library hashes.
-Software ICD execution validates Vulkan API behavior and exact output, not GPU
-performance or unavailable independent queue topologies. The 2026-10-18 closeout
-matrix is recorded in the [multi-queue plan](../../Plans/Archive/2026-10/RdgRhiMultiQueueExecution.md).
+Run `VulkanRHIIntegrationTests` and `VulkanQueueQualificationTests` on
+native Win64 Vulkan. Record the device, driver, API version and queue
+families. Cover timeline publication and the forced fence fallback in
+inline and threaded modes. The fence case disables timelines locally.
+Use `VulkanAsyncComputeQualificationTests` on hardware with independent
+queues to qualify overlap.
 
 ## Performance Qualification and Concurrent Agents
 

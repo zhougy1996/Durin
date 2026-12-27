@@ -60,11 +60,6 @@ namespace Durin::VulkanRHI
 			Result.RejectionReasons.push_back(std::format("device API version is below Vulkan 1.1 actual={} required={}", Input.ApiVersion, VK_API_VERSION_1_1));
 		if (!HasExtension(Input.AvailableExtensions, VK_KHR_SWAPCHAIN_EXTENSION_NAME))
 			Result.RejectionReasons.emplace_back("missing platform required extension VK_KHR_swapchain");
-		constexpr std::string_view PortabilitySubsetExtension =
-			"VK_KHR_portability_subset";
-		if (Input.bRequirePortabilitySubset
-			&& !HasExtension(Input.AvailableExtensions, PortabilitySubsetExtension))
-			Result.RejectionReasons.emplace_back("missing platform required extension VK_KHR_portability_subset");
 		if (!Input.bFillModeNonSolid)
 			Result.RejectionReasons.emplace_back("missing required fillModeNonSolid feature");
 		if (!Input.bIndependentBlend)
@@ -101,9 +96,6 @@ namespace Durin::VulkanRHI
 		Result.bEnableTimelineSemaphores = Input.bTimelineSemaphoreFeature
 			&& (Input.ApiVersion >= VK_API_VERSION_1_2
 				|| HasExtension(Input.AvailableExtensions, VK_KHR_TIMELINE_SEMAPHORE_EXTENSION_NAME));
-		// MoltenVK can signal a Metal event before its command-buffer completion
-		// handler runs. Native destruction needs the handler-backed fence too.
-		Result.bFenceEndOfPipe = Result.bEnableTimelineSemaphores && Input.DriverId == vk::DriverId::eMoltenvk;
 		if (Result.bEnableTimelineSemaphores && Input.ApiVersion < VK_API_VERSION_1_2)
 			Result.EnabledExtensions.emplace_back(VK_KHR_TIMELINE_SEMAPHORE_EXTENSION_NAME);
 		if (Result.bEnableTimelineSemaphores && Input.ComputeQueuePolicy != EVulkanComputeQueuePolicy::Disabled)
@@ -134,13 +126,10 @@ namespace Durin::VulkanRHI
 			Result.bEnableCalibratedTimestamps = true;
 			break;
 		}
-		if (Input.bRequirePortabilitySubset)
-			Result.EnabledExtensions.emplace_back(PortabilitySubsetExtension);
 		const bool bSynchronization2Extension = HasExtension(
 			Input.AvailableExtensions, VK_KHR_SYNCHRONIZATION_2_EXTENSION_NAME);
 		Result.bEnableSynchronization2 = Input.bSynchronization2Feature
 			&& (Input.ApiVersion >= VK_API_VERSION_1_3 || bSynchronization2Extension);
-		Result.bEnableEvents = !Input.bRequirePortabilitySubset || Input.bEventsFeature;
 		if (Result.bEnableSynchronization2 && Input.ApiVersion < VK_API_VERSION_1_3)
 			Result.EnabledExtensions.emplace_back(VK_KHR_SYNCHRONIZATION_2_EXTENSION_NAME);
 		Result.bEnableSwapchainMaintenance1 = Input.bHasSwapchainMaintenanceInstanceDependencies
@@ -328,12 +317,10 @@ namespace Durin::VulkanRHI
 		ComputeQueueIndex = InEvaluation.ComputeQueueIndex;
 		bSupportsCalibratedTimestamps = InEvaluation.bEnableCalibratedTimestamps;
 		bSupportsTimelineSemaphores = InEvaluation.bEnableTimelineSemaphores;
-		bFenceEndOfPipe = InEvaluation.bFenceEndOfPipe;
 		DeviceExtensions = std::move(InEvaluation.EnabledExtensions);
 		bSupportsSwapchainMaintenance1 = InEvaluation.bEnableSwapchainMaintenance1;
 		bSupportsShaderDrawParameters = InEvaluation.bEnableShaderDrawParameters;
 		bSupportsSynchronization2 = InEvaluation.bEnableSynchronization2;
-		bSupportsEvents = InEvaluation.bEnableEvents;
 	}
 
 	FVulkanDevice::~FVulkanDevice()
@@ -364,7 +351,7 @@ namespace Durin::VulkanRHI
 			bMinimalSubmits = std::string_view(Policy) != "off";
 #endif
 		const char* SplitPolicy = std::getenv("DURIN_VULKAN_SPLIT_BARRIERS");
-		QueueCapabilities.bSplitBarriers = bSupportsSynchronization2 && bSupportsEvents && SplitPolicy
+		QueueCapabilities.bSplitBarriers = bSupportsSynchronization2 && SplitPolicy
 			&& std::string_view(SplitPolicy) == "1";
 		QueueCapabilities.bExecutionTransitions = true;
 		const auto& GraphicsProperties = QueueFamilyProps[GraphicsQueueFamilyIndex];
@@ -527,8 +514,8 @@ namespace Durin::VulkanRHI
 			PhysicalQueues.push_back(ComputeQueue);
 			RHI->GetDebugUtils().NameObject(ComputeQueue->GetHandle(), "Durin.Queue.Compute");
 		}
-		DURIN_TRACE("Vulkan queue selection: graphics=({},0), compute=({},{}), timeline={}, endOfPipeFence={}; transfer and presentation use graphics.",
-			GraphicsQueueFamilyIndex, ComputeQueueFamilyIndex, ComputeQueueIndex, bSupportsTimelineSemaphores, bFenceEndOfPipe);
+		DURIN_TRACE("Vulkan queue selection: graphics=({},0), compute=({},{}), timeline={}; transfer and presentation use graphics.",
+			GraphicsQueueFamilyIndex, ComputeQueueFamilyIndex, ComputeQueueIndex, bSupportsTimelineSemaphores);
 	}
 
 	auto FVulkanDevice::ValidatePresentSupport(vk::SurfaceKHR InSurface) const -> bool

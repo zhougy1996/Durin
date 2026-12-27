@@ -1,8 +1,8 @@
 # Metal RHI Parity Plan
 
-Summary: Qualify Durin's shared rendering workloads on native macOS Metal and Vulkan, migrate restrictive RHI contracts, and measure Metal memory and scheduling improvements.
+Summary: Qualify Durin's shared rendering workloads on macOS Metal and Win64 Vulkan, migrate restrictive RHI contracts, and measure Metal memory and scheduling improvements.
 
-Last reviewed: 2026-12-27
+Last reviewed: 2026-12-28
 
 Status: Active
 Completed:
@@ -67,8 +67,11 @@ same observable result on each qualifying backend. An unsupported combination
 is predictable before graph construction. A failed required allocation remains
 a failure. The reference workloads are Sandbox GrayboxStage15, WaterBodiesDemo,
 sky lighting, GPU culling, editor picking and a cooked scene. Qualify native
-Apple Silicon Metal and native Win64 Vulkan independently. MoltenVK is an
-additional same-host comparison with its own limits.
+Apple Silicon Metal and native Win64 Vulkan independently. Use
+`SceneRenderQualificationTests` and `SkyLightingQualificationTests` on each
+platform. [macOS Vulkan retirement](MacOSVulkanRetirement.md#stage-4-evidence)
+supersedes same-host comparisons and the MoltenVK retirement follow-up.
+Earlier measurements remain historical evidence.
 
 Require resource, graphics, shader, submission and diagnostic coverage below.
 Keep native wide lines, separate compute queues and split barriers conditional

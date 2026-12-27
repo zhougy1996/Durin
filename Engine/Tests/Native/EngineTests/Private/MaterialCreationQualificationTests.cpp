@@ -228,9 +228,7 @@ namespace Durin
 					.push_back(EndToEndNanoseconds);
 				const auto Memory = MemorySampler.Stop();
 
-#ifdef _WIN32
 				ASSERT_TRUE(Memory.bAvailable);
-#endif
 				Frames << Round << ',' << Frame << ',' << ProducerStart << ',' << RenderTimes[0] << ','
 					<< RenderTimes[1] << ',' << RenderTimes[2] << ',' << ProducerEnd << ',' << PrewarmTrigger;
 				const auto After = GCommandListExecutor.GetStats();

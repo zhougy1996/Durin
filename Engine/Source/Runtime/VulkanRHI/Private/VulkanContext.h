@@ -71,9 +71,6 @@ namespace Durin::VulkanRHI
 
 		auto RHIFinalizeForEndFrame() -> std::unique_ptr<IRHIPlatformCommandBatch> override;
 		auto RHIFinalizeForPresent(FRHIViewport* Viewport) -> std::unique_ptr<IRHIPlatformCommandBatch> override;
-#ifdef __APPLE__
-		auto RHIFinalizeBeforeBeginDrawingViewport() -> std::unique_ptr<IRHIPlatformCommandBatch> override;
-#endif
 	public:
 		auto RHIEndFrame() -> void override;
 		auto RHIBeginDiagnosticRegion(std::string_view Name) -> void override;
