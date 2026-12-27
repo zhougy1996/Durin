@@ -227,6 +227,77 @@ TEST(FDetailsPanelTargetingTests, RetainedComponentRequiresSingleExplicitEditabl
 	EXPECT_TRUE(ResolveTarget(&Selection, false).bMultiple);
 }
 
+TEST(FDetailsPanelTargetingTests, ComponentTreeRetainsBranchesAndScrollByActor)
+{
+	using namespace Durin;
+	using namespace LevelEditor;
+	Tests::FActorEditorFixture Editor;
+	FLevelEditorContext Context;
+	Context.EditorHost = Editor.GetEditor();
+	Context.SynchronizeActiveWorld();
+	auto* Actor = Context.GetLevel()->SpawnActor<AActor>("Owner");
+	ASSERT_TRUE(Actor);
+	auto* Base = Cast<DSceneComponent>(Actor->AddInstanceComponent(DSceneComponent::StaticClass(), "Base"));
+	auto* Child = Cast<DSceneComponent>(Actor->AddInstanceComponent(DSceneComponent::StaticClass(), "Child"));
+	ASSERT_TRUE(Base && Child);
+	Actor->SetRootComponent(Base);
+	ASSERT_TRUE(Child->SetupAttachment(Base));
+	auto* Leaf = Cast<DSceneComponent>(Actor->AddInstanceComponent(DSceneComponent::StaticClass(), "Leaf"));
+	ASSERT_TRUE(Leaf && Leaf->SetupAttachment(Child));
+	std::vector<DActorComponent*> Siblings;
+	for (int I = 0; I < 10; ++I)
+		Siblings.push_back(Actor->AddInstanceComponent(DSceneComponent::StaticClass(), std::format("Part{}", I)));
+	auto* Other = Context.GetLevel()->SpawnActor<AActor>("Other");
+	ASSERT_TRUE(Other);
+	auto& Selection = Context.GetMutableSelectionSet();
+	Selection.SelectActor(Actor);
+	Tests::FLevelEditorModeTestHost Host(Context);
+	auto& History = *Editor.GetTransactions();
+	auto Commands = MakeDetailsHistoryCommands(History);
+	auto Details = std::make_shared<FMonaDetails>(Host, Context, PropertyEditor::BuildVisibleDetailRows,
+		[] { return true; }, Commands, PropertyEditor::FReferenceActions{}, std::make_shared<FLevelEditorCommands>(Context, nullptr));
+	FMonaWidgetRoot Root;
+	ASSERT_TRUE(Root.SetSurface({460, 780}, 1));
+	ASSERT_TRUE(Root.SetContent(Details->Content(History)));
+	FEditorStyle Theme;
+	ASSERT_TRUE(Theme.Publish({}));
+	Root.SetStyleSource(Theme.GetSource());
+	auto Refresh = [&] { Details->Refresh(); Root.Update(); return FocusComponentTree(Root); };
+	Selection.SelectComponent(Leaf);
+	auto Tree = Refresh();
+	ASSERT_TRUE(Tree);
+	ASSERT_TRUE(Tree->SetItemExpansion({3}, false));
+	EXPECT_TRUE(Tree->GetSelectedItems().empty());
+	ASSERT_TRUE(Tree->SetItemExpansion({3}, true));
+	EXPECT_EQ(Tree->GetSelectedItems().size(), 1u);
+	ASSERT_TRUE(Tree->SetItemExpansion({3}, false));
+	const float Offset = 4.5f * Tree->GetLineHeight();
+	ASSERT_TRUE(Tree->SetScrollOffset(Offset));
+	Root.Update();
+	Selection.SelectComponent(Siblings[4]);
+	Tree = Refresh();
+	ASSERT_TRUE(Tree);
+	EXPECT_FALSE(Tree->IsItemExpanded({3}));
+	EXPECT_FLOAT_EQ(Tree->GetOffset(), Offset);
+	Selection.SelectActor(Other);
+	ASSERT_TRUE(Refresh());
+	Selection.SelectActor(Actor);
+	Tree = Refresh();
+	ASSERT_TRUE(Tree);
+	EXPECT_FALSE(Tree->IsItemExpanded({3}));
+	EXPECT_FLOAT_EQ(Tree->GetOffset(), Offset);
+	// Hide a row above the viewport. The same component must remain half visible at the top.
+	ASSERT_TRUE(Cast<DSceneComponent>(Siblings.front())->SetupAttachment(Child));
+	Tree = Refresh();
+	ASSERT_TRUE(Tree);
+	EXPECT_FLOAT_EQ(Tree->GetOffset(), Offset - Tree->GetLineHeight());
+	Selection.SelectComponent(Leaf);
+	Tree = Refresh();
+	ASSERT_TRUE(Tree);
+	EXPECT_TRUE(Tree->IsItemExpanded({3}));
+	EXPECT_TRUE(Tree->GetVisibleRow(FMonaListItemId{4}));
+}
+
 TEST(FDetailsPanelTargetingTests, ComponentMenusAndDropsUseCapturedTargetsAndHistory)
 {
 	using namespace Durin;
@@ -324,6 +395,7 @@ TEST(FDetailsPanelTargetingTests, ComponentMenusAndDropsUseCapturedTargetsAndHis
 	Refresh();
 	EXPECT_EQ(Camera->GetAttachParent(), Base);
 	EXPECT_EQ(Camera->GetName(), "KeyCamera");
+	EXPECT_EQ(Selection.GetSelectedComponent(), Camera);
 	ASSERT_TRUE(std::dynamic_pointer_cast<MTreeView>(Root.GetFocus()));
 	auto Position = [&](uint64 Id) {
 		auto Tree = FocusComponentTree(Root);
@@ -444,6 +516,15 @@ TEST(FDetailsPanelTargetingTests, ComponentMenusAndDropsUseCapturedTargetsAndHis
 	Refresh();
 	ASSERT_NO_FATAL_FAILURE(CheckFocusedPair());
 	ASSERT_EQ(Actor->GetComponents().size(), 6u);
+	auto* Duplicate = Selection.GetSelectedComponent();
+	ASSERT_TRUE(History.Undo());
+	Refresh();
+	ASSERT_NO_FATAL_FAILURE(CheckFocusedPair());
+	EXPECT_EQ(Selection.GetSelectedComponent(), Copy);
+	ASSERT_TRUE(History.Redo());
+	Refresh();
+	ASSERT_NO_FATAL_FAILURE(CheckFocusedPair());
+	EXPECT_EQ(Selection.GetSelectedComponent(), Duplicate);
 	ASSERT_TRUE(History.Undo());
 	Refresh();
 	ASSERT_NO_FATAL_FAILURE(Pick(4, EKeyModFlags::None, 1));
@@ -454,6 +535,12 @@ TEST(FDetailsPanelTargetingTests, ComponentMenusAndDropsUseCapturedTargetsAndHis
 	ASSERT_TRUE(Key(EKey::Delete));
 	Refresh();
 	EXPECT_EQ(Actor->GetComponents().size(), 4u);
+	EXPECT_FALSE(Selection.GetSelectedComponent());
+	ASSERT_TRUE(History.Undo());
+	Refresh();
+	ASSERT_NO_FATAL_FAILURE(CheckFocusedPair());
+	ASSERT_TRUE(History.Redo());
+	Refresh();
 	EXPECT_FALSE(Selection.GetSelectedComponent());
 	for (int I = 0; I < 3; ++I) ASSERT_TRUE(History.Undo());
 	Refresh();
@@ -471,6 +558,8 @@ TEST(FDetailsPanelTargetingTests, ComponentMenusAndDropsUseCapturedTargetsAndHis
 	ASSERT_EQ(FocusComponentTree(Root)->GetSelectedItems().size(), 3u);
 	ASSERT_TRUE(History.Undo());
 	Refresh();
+	// Shift still extends from Child (3), even though Camera (4) was primary at paste.
+	ASSERT_NO_FATAL_FAILURE(Pick(5, EKeyModFlags::Shift, 4));
 	ASSERT_NO_FATAL_FAILURE(Pick(3, EKeyModFlags::None, 1));
 	ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::C, 0, EKeyModFlags::Control}));
 
@@ -543,12 +632,29 @@ TEST(FDetailsPanelTargetingTests, LockedHeaderEditsCapturedActorAndTracksSceneAt
 	Refresh();
 	EXPECT_EQ(Selection.GetPrimarySelectedActor(), Other);
 	EXPECT_FALSE(Selection.GetSelectedComponent());
+	ASSERT_TRUE(Key(EKey::Down));
+	Refresh();
+	ASSERT_TRUE(Key(EKey::Delete));
+	Refresh();
+	EXPECT_FALSE(Actor->OwnsComponent(Child));
+	ASSERT_TRUE(Editor.GetTransactions()->Undo());
+	Refresh();
+	Tree = FocusComponentTree(Root);
+	ASSERT_TRUE(Tree);
+	EXPECT_EQ(Tree->GetSelectedItems(), (std::vector<FMonaListItemId>{{3}}));
+	EXPECT_EQ(Selection.GetPrimarySelectedActor(), Other);
+	EXPECT_FALSE(Selection.GetSelectedComponent());
 	ASSERT_TRUE(ClickDetailsButton(Root, "UnlockDetails"));
 	Refresh();
 	ASSERT_TRUE(Root.SetFocus(nullptr) && Key(EKey::Tab));
 	auto Name = std::dynamic_pointer_cast<MEditableText>(Root.GetFocus());
 	ASSERT_TRUE(Name);
 	EXPECT_EQ(Name->GetText(), "Other");
+	ASSERT_TRUE(Editor.GetTransactions()->Redo());
+	ASSERT_TRUE(Editor.GetTransactions()->Undo());
+	Refresh();
+	EXPECT_EQ(Selection.GetPrimarySelectedActor(), Other);
+	EXPECT_FALSE(Selection.GetSelectedComponent());
 }
 
 TEST(FDetailsPanelTargetingTests, ComponentRenameUsesTheCapturedTargetAndWorkspaceHistory)

@@ -187,6 +187,8 @@ namespace Durin::LevelEditor
 		DActorComponent* Next = nullptr;
 		std::shared_ptr<FComponentCreation> Creation;
 		std::vector<FPart> Created;
+		const auto Previous = UndoId();
+		FPartSelection Before{SelectedParts, RangeAnchor};
 		bool Applied = false;
 		switch (Action)
 		{
@@ -243,6 +245,8 @@ namespace Durin::LevelEditor
 				if (std::ranges::contains(SelectedParts, Part)) SelectParts({});
 			}
 			else if (Action != EPartAction::Reparent || Sources.size() == 1) SelectParts({FPart(Next)});
+			RevealPart = Action == EPartAction::Reparent || Action == EPartAction::MakeRoot;
+			RecordEdit(Previous, std::move(Before));
 		}
 		return true;
 	}

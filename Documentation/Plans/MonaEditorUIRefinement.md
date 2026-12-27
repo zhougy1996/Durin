@@ -95,6 +95,7 @@ Depends on 02–03 and the search behavior from Stage 1.
 - [x] Reparent, duplicate and delete a component selection in one undo step per command. Preserve keyboard focus across the tree rebuild.
 - [x] Rename components in place and route the component menu and keyboard through Mona commands. Check focus, text history, command rebinding and stale targets.
 - [x] Start inline rename after Add, undo creation and the accepted first name together and preserve tree focus across same-Actor refreshes.
+- [x] Retain per-Actor expansion and scroll position across rebuilds. Restore the component selection, primary and range anchor on history replay.
 
 #### Stage 2 evidence
 
@@ -169,6 +170,12 @@ Depends on 02–03 and the search behavior from Stage 1.
 - Compared UE 5.8.4 `SSubobjectEditor` deferred rename and `SSubobject_RowWidget::OnNameTextCommit` with [component structure history](../Editor/Architecture/LevelEditing/LevelEditorDetails.md#component-structure-history). Durin closes Add before text entry. The initial name uses the creation record's live inverse when its identity and position still match. A separate intervening edit leaves the rename independent.
 - Compared `edec7807c` and this diff in TreeReview on macOS arm64 Debug, Metal, dark theme at 100%, 3840 × 1920. Final SHA-1 values were `848332bcd9c3e701ad738bc412075671699e7552` for LevelEditor and `ed34238af12d248434aa9efef526c98aa49eb41e` for DurinEd. Add Camera under DirectionalLight, type KeyCamera and press Enter. Previously F2 and two undo steps were necessary. Now the name is selected automatically. Ctrl+Z removed the camera and Ctrl+Y restored its name and attachment. Keyboard focus stayed on Self. Two Down presses reached KeyCamera. Add Box under it and press Escape to keep the default name. Undo both additions. Both sessions exited normally and the map matched Sandbox byte for byte. Water was unavailable in the isolated project. Windows and mixed DPI remain unchecked.
 - Local `Build/MonaReview/stage2/` contains `create.html`, `MonaComponentCreation.zip`, `create-before.log`, `create-final.log` and `create3.xml`. ViewportTests, MonaViewportTests, LevelMutationTests, EditorHostToolTests, EditorObjectTests, EditorHierarchyTests and EditorPropertyTests passed with desktop access (945 passed, five skipped). The host test now checks inline rename and Escape, with modal transition guards exercised by the game mode dialog.
+
+#### Stage 2 component tree state
+
+- Compared UE 5.8.4 `SSubobjectEditor::GetCollapsedNodes` and `RestoreSelectionState` with [Details](../Editor/Architecture/LevelEditing/LevelEditorDetails.md#retained-component-pilot). Mona uses exact object keys for branches, scroll anchors and selection. An unrelated Actor or a same-name replacement cannot inherit the snapshot.
+- Compared `833c5eb6f` and this diff in TreeReview on macOS arm64 Debug, Metal, dark theme at 100%, 3840 × 1920, default dock splits. LevelEditor SHA-1 changed from `15d9d8f169db267a80ed0a3c953e7300d93b1795` to `018b3fc10db565e3fb9d4ca87a3dfcd828ba5b08`. Add Camera under DirectionalLight, Box under Camera and Sphere under the root. Collapse Camera and pick the root. Only the old tree reopened Camera. Expand Camera, select Sphere and press Ctrl+D four times. Clicking the second visible row used to move it to the bottom. It now stays in place. Shift+Up, Backspace and Ctrl+Z restored both selected rows at the original offset with tree focus. Previously Self stayed selected. Ctrl+Y returned to Self in both runs. Both editors exited normally and the map matched Sandbox byte for byte. Water was unavailable in the isolated project. Windows and mixed DPI remain unchecked.
+- Local `Build/MonaReview/stage2/` contains `state.html`, `MonaTreeState.zip`, `state-before.log`, `state-final.log` and `state4.xml`. ViewportTests, MonaViewportTests, EditorHostToolTests, EditorHierarchyTests, EditorPropertyTests and LevelMutationTests passed with desktop access (640 passed). Coverage includes half-visible rows, hierarchy edits above the viewport, switching Actors, locked inspection, multi-selection and Shift after undo.
 
 ### Stage 3: Distinguish assets in grid and list
 

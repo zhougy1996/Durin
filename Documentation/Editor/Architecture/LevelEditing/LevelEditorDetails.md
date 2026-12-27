@@ -34,6 +34,21 @@ The panel binds the shared editor style source. Standalone tests can install a l
 
 The **(Self)** row represents the Actor. The tree nests scene components under their attachment parents within this Actor. Other live components appear directly under the Actor. Expand or collapse branches and use the arrow keys to navigate. The tree shows one to five rows according to the available height. Selecting the Actor clears the explicit component, even when it has a scene root. A single Actor exposes its aggregate layout. Selecting a component shows its own layout. Generated components and read-only worlds block editing.
 
+While Details is open, each Actor retains its collapsed branches and first
+visible component, including the offset within its row. Rebuilding resolves
+these keys against the new tree. If the top component disappears, the tree
+clamps the old offset to the remaining rows. Returning through the Outliner
+keeps the reading position. Selecting a hidden component reveals its path.
+Collapsing a branch hides its highlights and preserves the inspected objects.
+
+For commands issued from this tree, Details associates the selection before
+and after a component edit with its transaction ID. Successful undo restores
+the previous selection and scroll anchor. Redo selects the resulting objects.
+Both restore the primary component and Shift anchor when still valid. Replay
+only updates a panel inspecting the same single Actor. A locked panel keeps
+its selection local. Closing Details clears these snapshots. They use object
+keys and never match a new component by name or row number.
+
 Use **+ Add** on a single editable Actor to search registered, constructible
 component classes. Camera, Collision, Gameplay, Lights, Rendering and Scene
 group available types by ancestry. Search matches both category and type

@@ -1,6 +1,8 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Delegates/Delegate.h"
+#include "Misc/Transaction.h"
 #include "PropertyEditor/MonaDetailsView.h"
 #include "Panels/DetailsPanelTargeting.h"
 #include "LevelDetailCustomization.h"
@@ -88,13 +90,48 @@ namespace Durin::LevelEditor
 		std::string ActorLabel;
 		bool FocusTree = false;
 		using FPart = TObjectKey<DActorComponent>;
+		struct FTreeScroll
+		{
+			FPart Top;
+			float Offset = 0;
+		};
+		struct FTreeState
+		{
+			std::unordered_set<FPart> Collapsed;
+			FTreeScroll Scroll;
+			FPart Primary;
+		};
+		TObjectKey<AActor> TreeActor;
+		std::unordered_map<TObjectKey<AActor>, FTreeState> TreeStates;
+		using FPartIds = std::unordered_map<FPart, FMonaListItemId>;
+		auto RestoreTree(MTreeView& Tree, const FPartIds& Ids, FMonaListItemId SelectedId) -> void;
+		auto CaptureScroll() const -> FTreeScroll;
+		struct FPartSelection
+		{
+			std::vector<FPart> Parts;
+			FPart Anchor;
+		};
+		struct FPartEdit
+		{
+			TObjectKey<AActor> Actor;
+			FPartSelection Before, After;
+			FTreeScroll Scroll;
+		};
+		TWeakObjectPtr<DTransactor> Transactions;
+		FDelegateHandle Undo, Redo;
+		std::unordered_map<FTransactionId, FPartEdit> PartEdits;
+		std::optional<FTreeScroll> ReplayScroll;
+		bool RevealPart = false;
+		auto UndoId() const -> FTransactionId;
+		auto RecordEdit(FTransactionId Previous, FPartSelection Before) -> void;
+		auto ReplayEdit(FTransactionId Id, bool Forward) -> void;
 		enum class EPartAction { Add, Rename, Copy, Paste, Duplicate, Delete, Reparent, MakeRoot };
 		auto CanEditComponents() -> bool;
 		// The primary component follows the editor selection. Additional rows belong to this inspector.
 		std::vector<FPart> SelectedParts;
 		FPart RangeAnchor;
 		bool PartsChanged = false;
-		auto SelectParts(std::vector<FPart> Parts, FPart Anchor = {}) -> void;
+		auto SelectParts(std::vector<FPart> Parts, FPart Anchor = {}, bool Focus = true) -> void;
 		auto PartTargets(FPart Part) const -> std::vector<DActorComponent*>;
 		auto BindPartCommands(FPart Part, std::weak_ptr<MWidget> Restore, std::optional<FVector2f> Point = {})
 			-> std::shared_ptr<FMonaUICommandList>;
