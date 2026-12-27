@@ -163,10 +163,10 @@ float4 FragmentMain() : SV_Target
 					Graph.Configure({.bEnableAsyncCompute = true});
 					const auto Buffer = Graph.CreateBuffer({.Buffer = FRHIBufferDesc(64, 4, EBufferUsageFlags::UnorderedAccess)}, "Pooled");
 					auto Params = Graph.AllocParameters<FPoolWriteParameters>();
-					Params->Buffer = {Buffer, 0, 64, ERDGUse::Write, ERHIAccess::ComputeShaderReadWrite, true};
+					Params->Buffer = {Buffer, ERDGUse::Write, ERHIAccess::ComputeShaderReadWrite, true};
 					const auto Pass = Graph.AddPass("Write", ERDGPassType::Compute, Params,
 						[&Observed](FRHICommandListImmediate&, const FPoolWriteParameters& P) {
-							Observed = P.Buffer.Binding.GetBuffer()->GetRHI();
+							Observed = P.Buffer.Buffer->GetRHI();
 						});
 					Graph.SetPassAsyncComputeEligible(Pass);
 					if (Export) Graph.QueueBufferExtraction(Buffer, Export, ERHIAccess::ComputeShaderReadWrite);

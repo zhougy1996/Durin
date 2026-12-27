@@ -13,15 +13,6 @@ namespace Durin
 	struct FMaterialShaderEntryRequest;
 	struct FMaterialShaderBinding;
 
-	class FMaterialSceneTextureParameterOwner
-	{
-	public:
-		BEGIN_SHADER_PARAMETERS(FMaterialSceneTextureParameterOwner)
-#include "Material/SceneTexturesParameters.inl"
-		END_SHADER_PARAMETERS();
-		static auto GetParametersMetadata() -> const FShaderParametersMetadata*
-		{ return GetShaderParametersMetadataOrNull<FMaterialSceneTextureParameterOwner>(); }
-	};
 	struct alignas(16) FMaterialSceneTextureUniform
 	{
 		FVector4f Input0Viewport{0};
@@ -56,7 +47,7 @@ namespace Durin
 		FRDGTextureSRVRef PostProcessInput0 = nullptr;
 		FRDGTextureSRVRef PostProcessInput2 = nullptr;
 		FRDGTextureSRVRef PostProcessInput3 = nullptr;
-		FRDGTextureSRVRef SceneDepth = nullptr;
+		FRDGTextureSRVRef MaterialSceneDepth = nullptr;
 		FRDGTextureSRVRef MaterialGBufferMaterial = nullptr;
 		FRDGTextureSRVRef MaterialGBufferNormals = nullptr;
 		FRDGTextureSRVRef MaterialGBufferSurface = nullptr;
@@ -74,8 +65,9 @@ namespace Durin
 	{
 		struct FTextureBinding
 		{
-			size_t Index;
-			FRDGTextureSRVRef FMaterialSceneTexturePassParameters::*Field;
+			uint32 SetIndex;
+			uint32 BindingIndex;
+			FRDGTextureSRVRef View;
 		};
 		std::vector<FTextureBinding> Textures;
 		std::array<FSamplerRHIRef, 2> Samplers;
@@ -86,6 +78,5 @@ namespace Durin
 		std::span<const FMaterialShaderBinding> Bindings, const FMaterialSceneTexturePassParameters& Scene)
 		-> std::expected<FMaterialSceneTextureBindings, std::string>;
 	RENDERER_API auto ResolveMaterialSceneTextureViews(const FMaterialSceneTextureBindings& Bindings,
-		const FMaterialSceneTexturePassParameters& Scene,
 		std::vector<FRHIShaderParameterResource>& Parameters) -> void;
 }

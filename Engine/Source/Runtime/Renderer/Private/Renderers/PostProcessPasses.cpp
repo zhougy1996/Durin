@@ -500,10 +500,10 @@ namespace Durin::PostProcess
 
 	auto DrawMaterial(FRHICommandListImmediate& Commands, FFullscreenGeometryResources& FullscreenGeometry,
 		const FPreparedPostProcessMaterial& MaterialDraw, const FSceneView& View, const FMaterialSceneTextureBindings& SceneBindings,
-		const FMaterialSceneTexturePassParameters& SceneInputs, EPixelFormat Format, ERHIRenderTargetLoadAction Load) -> void
+		EPixelFormat Format, ERHIRenderTargetLoadAction Load) -> void
 	{
 		auto Bindings = MaterialDraw.Bindings;
-		ResolveMaterialSceneTextureViews(SceneBindings, SceneInputs, Bindings);
+		ResolveMaterialSceneTextureViews(SceneBindings, Bindings);
 		auto Pipeline = MaterialDraw.PipelineInitializer;
 		Pipeline.RenderTargetLayout.ColorAttachments[0].RenderTarget = MakeRDGAttachmentLayout(Format,
 			ERHIAccess::ColorAttachmentReadWrite, Load);

@@ -1,4 +1,5 @@
 #include "../../TestShaderCode.h"
+#include "RDG/RDGShaderParameterStruct.h"
 #include "Materials/MaterialShaderMap.h"
 #include <gtest/gtest.h>
 #include "NativeTestEnvironmentVariable.h"
@@ -33,12 +34,12 @@ namespace Durin
         const std::array Constants{FShaderConstantMember{"Color", 0, 16}};
         const std::array Members{
             FShaderParameterMemberMetadata{.Name = "Input", .Offset = 0, .Size = 8,
-                .Type = ERHIBindingType::Texture, .ShaderType = "Texture2D"},
+                .Type = EShaderParameterType::Texture, .ShaderType = "Texture2D"},
             FShaderParameterMemberMetadata{.Name = "Params", .Offset = 8, .Size = sizeof(FRHIUniformBufferRange),
-                .Type = ERHIBindingType::UniformBuffer, .ConstantBufferSize = 16, .ConstantMembers = Constants},
-            FShaderParameterMemberMetadata{.Name = "Unused", .Offset = 0, .Size = 8,
-                .Type = ERHIBindingType::Texture, .bOptional = true}};
-        const FShaderParametersMetadata Metadata{.StructName = "Ordinary", .StructSize = 8 + sizeof(FRHIUniformBufferRange),
+                .Type = EShaderParameterType::UniformBuffer, .ConstantBufferSize = 16, .ConstantMembers = Constants},
+            FShaderParameterMemberMetadata{.Name = "Unused", .Offset = 8 + sizeof(FRHIUniformBufferRange), .Size = 8,
+                .Type = EShaderParameterType::Texture, .bOptional = true}};
+        const FShaderParametersMetadata Metadata{.StructName = "Ordinary", .StructSize = 16 + sizeof(FRHIUniformBufferRange),
             .StructAlignment = 8, .Members = Members};
         FShaderType Type("OrdinarySchemaAdmission", "/Unit/Schema", EShaderFrequency::Fragment, "Main",
             {}, nullptr, nullptr, nullptr, &Metadata);
@@ -128,7 +129,7 @@ namespace Durin
 		auto Buffer = MakeRefCount<FRHIBuffer>(FRHIBufferCreateDesc::Create("NestedBinding", 64, 4, EBufferUsageFlags::StructuredBuffer));
 		auto View = MakeRefCount<FRHIShaderResourceView>(Buffer, FRHIViewDesc::CreateBufferSRV().SetOffsetInBytes(16).SetNumElements(8));
 		FParameters Parameters{.Pass = {.Buffer = View.GetReference()}};
-		const auto Resources = ResolveShaderParameterResources(Root, Bindings.GetResources(), &Parameters);
+		const auto Resources = ResolveShaderParameterResources(Root, Bindings, &Parameters);
 		ASSERT_EQ(Resources.size(), 1u);
 		EXPECT_EQ(Resources[0].Resource, View.GetReference());
 		EXPECT_EQ(Resources[0].SetIndex, 4u);
@@ -177,7 +178,7 @@ namespace Durin
 	TEST(ShaderParameterSchema, NestedFieldsAreQualifiedAndCyclesAreRejected)
 	{
 		FShaderParameterMemberMetadata Child{.Name = "Texture", .Offset = 0, .Size = 8,
-			.Type = ERHIBindingType::Texture};
+			.Type = EShaderParameterType::Texture};
 		FShaderParametersMetadata Nested{.StructSize = 8, .StructAlignment = 8, .Members = std::span(&Child, 1)};
 		FShaderParameterMemberMetadata Parent{.Name = "Pass", .Offset = 8, .Size = 8,
 			.Kind = EShaderParameterMemberKind::Struct, .StructMetadata = &Nested};
@@ -235,8 +236,8 @@ namespace Durin
 	TEST(ShaderParameterSchema, AllocationUsesCompilerLocationsAndRejectsCrossProductMaps)
 	{
 		std::array<FShaderParameterMemberMetadata, 2> Members{{
-			{.Name = "PassTexture", .Size = 8, .Type = ERHIBindingType::Texture},
-			{.Name = "Unused", .Offset = 8, .Size = 8, .Type = ERHIBindingType::Sampler, .bOptional = true}}};
+			{.Name = "PassTexture", .Size = 8, .Type = EShaderParameterType::Texture},
+			{.Name = "Unused", .Offset = 8, .Size = 8, .Type = EShaderParameterType::Sampler, .bOptional = true}}};
 		FShaderParametersMetadata Metadata{.StructSize = 16, .StructAlignment = 8, .Members = Members};
 		auto Schema = BuildShaderParameterSchema(Metadata);
 		ASSERT_TRUE(Schema) << Schema.error();
@@ -380,12 +381,12 @@ namespace Durin
 		class FGraphComposedFixtureShader : public FShader
 		{
 		public:
-			BEGIN_SHADER_PARAMETERS(FGraphComposedFixtureShader)
-				SHADER_PARAMETER_GRAPH_TEXTURE(SampledInput);
-				SHADER_PARAMETER_GRAPH_STORAGE_IMAGE(OutputImage);
-				SHADER_PARAMETER_GRAPH_BUFFER_SRV(DataBuffer);
-				SHADER_PARAMETER_SAMPLER(InputSampler);
-			END_SHADER_PARAMETERS();
+			BEGIN_RDG_SHADER_PARAMETER_STRUCT(FGraphComposedFixtureShader, "GraphFixture", ERDGPassType::Compute)
+				RDG_SHADER_TEXTURE_SRV(SampledInput, "")
+				RDG_SHADER_TEXTURE_UAV(OutputImage, "", ERDGUse::Write, true)
+				RDG_SHADER_STORAGE_BUFFER(DataBuffer, ERDGUse::Read)
+				RDG_SHADER_SAMPLER(InputSampler)
+			END_RDG_SHADER_PARAMETER_STRUCT()
 
 			DURIN_DECLARE_SHADER(FGraphComposedFixtureShader, FShader,
 				"/Unit/GraphComposedFixture", EShaderFrequency::Compute,
@@ -762,26 +763,21 @@ namespace Durin
 		ASSERT_NE(Metadata, nullptr);
 		ASSERT_EQ(Metadata->Members.size(), 4u);
 		EXPECT_EQ(Metadata->Members[0].Type,
-			ERHIBindingType::BufferUAV);
+			EShaderParameterType::BufferUAV);
 		EXPECT_EQ(Metadata->Members[1].Type,
-			ERHIBindingType::StorageImage);
+			EShaderParameterType::StorageImage);
 		EXPECT_EQ(Metadata->Members[2].Type,
-			ERHIBindingType::Texture);
+			EShaderParameterType::Texture);
 		EXPECT_EQ(Metadata->Members[3].Type,
-			ERHIBindingType::UniformBuffer);
+			EShaderParameterType::UniformBuffer);
 	}
 
 	TEST_F(FShaderFoundationTests,
-		GraphShaderMacrosMarkOnlyReflectedGraphResourceBindings)
+		GraphShaderSchemaAllowsOptimizedOutViews)
 	{
 		const auto* Metadata =
-			FGraphComposedFixtureShader::GetOwnParametersMetadata();
+			GetShaderParametersMetadataOrNull<FGraphComposedFixtureShader>();
 		ASSERT_NE(Metadata, nullptr);
-		ASSERT_EQ(Metadata->Members.size(), 4u);
-		EXPECT_TRUE(Metadata->Members[0].bGraphResource);
-		EXPECT_TRUE(Metadata->Members[1].bGraphResource);
-		EXPECT_TRUE(Metadata->Members[2].bGraphResource);
-		EXPECT_FALSE(Metadata->Members[3].bGraphResource);
 		FShaderReflectionData Reflection;
 		Reflection.ResourceBindings = {
 			{.Name = "SampledInput", .StageFlags = EShaderStageFlags::Compute,
@@ -796,20 +792,7 @@ namespace Durin
 			{.Name = "InputSampler", .StageFlags = EShaderStageFlags::Compute,
 				.SetIndex = 0, .BindingIndex = 3,
 				.Type = ERHIBindingType::Sampler, .ArraySize = 1}};
-		std::vector<FShaderParameterBinding> Bindings;
-		FShaderOperationResult Error;
-		ASSERT_TRUE((Error = BuildShaderParameterBindings(Metadata, Reflection, Bindings))) << std::string(Error.error());
-		ASSERT_EQ(Bindings.size(), 4u);
-		EXPECT_TRUE(Bindings[0].bGraphResource);
-		EXPECT_TRUE(Bindings[1].bGraphResource);
-		EXPECT_TRUE(Bindings[2].bGraphResource);
-		EXPECT_FALSE(Bindings[3].bGraphResource);
-
 		Reflection.ResourceBindings.erase(Reflection.ResourceBindings.begin());
-		ASSERT_TRUE(BuildShaderParameterBindings(Metadata, Reflection, Bindings));
-		ASSERT_EQ(Bindings.size(), 3u);
-		EXPECT_EQ(Bindings.front().Name, "OutputImage");
-
 		const auto Schema = BuildShaderParameterSchema(*Metadata);
 		ASSERT_TRUE(Schema);
 		const auto Allocations = BuildShaderParameterMapFromSchema(*Schema,
@@ -874,53 +857,6 @@ namespace Durin
 			<< std::string(Error.error());
 	}
 
-	TEST_F(FShaderFoundationTests, BuildShaderParameterBindingsResolvesReflectionSlots)
-	{
-		struct FParameters
-		{
-			FRHITexture* FontTexture = nullptr;
-			FRHISampler* FontSampler = nullptr;
-		};
-
-		const std::array Metadata = {
-			MakeShaderParameterMemberMetadata<ERHIBindingType::Texture, decltype(FParameters::FontTexture)>("FontTexture", static_cast<uint32>(offsetof(FParameters, FontTexture))),
-			MakeShaderParameterMemberMetadata<ERHIBindingType::Sampler, decltype(FParameters::FontSampler)>("FontSampler", static_cast<uint32>(offsetof(FParameters, FontSampler)))
-		};
-
-		FShaderReflectionData Reflection;
-		Reflection.ResourceBindings.push_back({
-			.Name = "FontTexture",
-			.StageFlags = EShaderStageFlags::Fragment,
-			.SetIndex = 2,
-			.BindingIndex = 4,
-			.Type = ERHIBindingType::Texture,
-			.ArraySize = 1
-		});
-		Reflection.ResourceBindings.push_back({
-			.Name = "FontSampler",
-			.StageFlags = EShaderStageFlags::Fragment,
-			.SetIndex = 2,
-			.BindingIndex = 5,
-			.Type = ERHIBindingType::Sampler,
-			.ArraySize = 1
-		});
-
-		std::vector<FShaderParameterBinding> Bindings;
-		FShaderOperationResult ErrorMessage;
-		const FShaderParametersMetadata ParametersMetadata = MakeTestParametersMetadata<FParameters>(Metadata);
-		ASSERT_TRUE((ErrorMessage = BuildShaderParameterBindings(&ParametersMetadata, Reflection, Bindings))) << std::string(ErrorMessage.error());
-		ASSERT_EQ(Bindings.size(), 2u);
-		EXPECT_EQ(Bindings[0].Name, "FontTexture");
-		EXPECT_EQ(Bindings[0].Offset, offsetof(FParameters, FontTexture));
-		EXPECT_EQ(Bindings[0].SetIndex, 2u);
-		EXPECT_EQ(Bindings[0].BindingIndex, 4u);
-		EXPECT_EQ(Bindings[0].Type, ERHIBindingType::Texture);
-		EXPECT_EQ(Bindings[1].Name, "FontSampler");
-		EXPECT_EQ(Bindings[1].SetIndex, 2u);
-		EXPECT_EQ(Bindings[1].BindingIndex, 5u);
-		EXPECT_EQ(Bindings[1].Type, ERHIBindingType::Sampler);
-	}
-
 	TEST_F(FShaderFoundationTests, FixedResourceArraysPreserveMetadataAndReflectionCount)
 	{
 		const FShaderParametersMetadata* Metadata =
@@ -940,58 +876,10 @@ namespace Durin
 			.Name = "Samplers", .StageFlags = EShaderStageFlags::Fragment,
 			.SetIndex = 0, .BindingIndex = 2, .Type = ERHIBindingType::Sampler,
 			.ArraySize = 2});
-		std::vector<FShaderParameterBinding> Bindings;
-		FShaderOperationResult Error;
-		ASSERT_TRUE((Error = BuildShaderParameterBindings(Metadata, Reflection, Bindings))) << std::string(Error.error());
-		ASSERT_EQ(Bindings.size(), 2u);
-		EXPECT_EQ(Bindings[0].ArraySize, 2u);
-		EXPECT_EQ(Bindings[1].ArraySize, 2u);
+		const auto Schema = BuildShaderParameterSchema(*Metadata);
+		ASSERT_TRUE(Schema);
+		EXPECT_TRUE(BuildShaderParameterMapFromSchema(*Schema, EShaderFrequency::Fragment, Reflection));
 	}
-
-	TEST_F(FShaderFoundationTests, BuildShaderParameterBindingsResolvesStorageResources)
-	{
-		struct FParameters
-		{
-			FRHIShaderResourceView* DataBuffer;
-			FRHIUnorderedAccessView* OutputImage = nullptr;
-		};
-
-		const std::array Metadata = {
-			MakeShaderParameterMemberMetadata<ERHIBindingType::BufferSRV, decltype(FParameters::DataBuffer)>("DataBuffer", static_cast<uint32>(offsetof(FParameters, DataBuffer))),
-			MakeShaderParameterMemberMetadata<ERHIBindingType::StorageImage, decltype(FParameters::OutputImage)>("OutputImage", static_cast<uint32>(offsetof(FParameters, OutputImage)))
-		};
-
-		FShaderReflectionData Reflection;
-		Reflection.ResourceBindings.push_back({
-			.Name = "DataBuffer",
-			.StageFlags = EShaderStageFlags::Fragment,
-			.SetIndex = 1,
-			.BindingIndex = 2,
-			.Type = ERHIBindingType::BufferSRV,
-			.ArraySize = 1
-		});
-		Reflection.ResourceBindings.push_back({
-			.Name = "OutputImage",
-			.StageFlags = EShaderStageFlags::Fragment,
-			.SetIndex = 1,
-			.BindingIndex = 3,
-			.Type = ERHIBindingType::StorageImage,
-			.ArraySize = 1
-		});
-
-		std::vector<FShaderParameterBinding> Bindings;
-		FShaderOperationResult ErrorMessage;
-		const FShaderParametersMetadata ParametersMetadata = MakeTestParametersMetadata<FParameters>(Metadata);
-		ASSERT_TRUE((ErrorMessage = BuildShaderParameterBindings(&ParametersMetadata, Reflection, Bindings))) << std::string(ErrorMessage.error());
-		ASSERT_EQ(Bindings.size(), 2u);
-		EXPECT_EQ(Bindings[0].Type, ERHIBindingType::BufferSRV);
-		EXPECT_EQ(Bindings[0].SetIndex, 1u);
-		EXPECT_EQ(Bindings[0].BindingIndex, 2u);
-		EXPECT_EQ(Bindings[1].Type, ERHIBindingType::StorageImage);
-		EXPECT_EQ(Bindings[1].SetIndex, 1u);
-		EXPECT_EQ(Bindings[1].BindingIndex, 3u);
-	}
-
 
 	TEST_F(FShaderFoundationTests, ResolvedBufferRangesPreserveResourcesAndOffsets)
 	{
@@ -1006,15 +894,11 @@ namespace Durin
 			MakeShaderParameterMemberMetadata<ERHIBindingType::BufferSRV, decltype(FParameters::Storage)>(
 				"Storage", static_cast<uint32>(offsetof(FParameters, Storage)))};
 		const auto ParametersMetadata = MakeTestParametersMetadata<FParameters>(Metadata);
-		FShaderReflectionData Reflection;
-		Reflection.ResourceBindings = {
-			{.Name = "Uniform", .StageFlags = EShaderStageFlags::Vertex, .BindingIndex = 0,
-				.Type = ERHIBindingType::UniformBuffer, .ArraySize = 1},
-			{.Name = "Storage", .StageFlags = EShaderStageFlags::Vertex, .BindingIndex = 1,
-				.Type = ERHIBindingType::BufferSRV, .ArraySize = 2}};
-		std::vector<FShaderParameterBinding> Bindings;
-		ASSERT_TRUE(BuildShaderParameterBindings(&ParametersMetadata, Reflection, Bindings));
-		ASSERT_EQ(Bindings.size(), 2u);
+		FShaderParameterMap Map;
+		ASSERT_TRUE(Map.AddParameterAllocation("Uniform", {0, 0, 1, ERHIBindingType::UniformBuffer}));
+		ASSERT_TRUE(Map.AddParameterAllocation("Storage", {0, 1, 2, ERHIBindingType::BufferSRV}));
+		FShaderParameterBindings Bindings;
+		ASSERT_TRUE(Bindings.Bind(&ParametersMetadata, Map));
 		FRHICommandList Commands;
 		auto Uniform = Commands.CreateUniformBuffer({64},
 			ERHIBufferLifetimeUsage::MultiFrame, FByteBuffer(64));
@@ -1029,7 +913,7 @@ namespace Durin
 		for (uint32 Index = 0; Index < 3; ++Index)
 		{
 			const auto& Parameter = Resources[Index];
-			if (Index == 0)
+			if (Parameter.Type == ERHIBindingType::UniformBuffer)
 			{
 				EXPECT_EQ(Parameter.Resource, Uniform.GetReference());
 				EXPECT_EQ(Parameter.Offset, 16u);
@@ -1039,7 +923,7 @@ namespace Durin
 			{
 				const auto* View = static_cast<FRHIShaderResourceView*>(Parameter.Resource);
 				EXPECT_EQ(View->GetBuffer(), Storage.GetReference());
-				EXPECT_EQ(View->GetDesc().Buffer.Offset, Index == 2 ? 16u : 0u);
+				EXPECT_EQ(View->GetDesc().Buffer.Offset, Parameter.ArrayElement * 16u);
 				EXPECT_EQ(View->GetDesc().Buffer.Size, 16u);
 			}
 		}
@@ -1053,12 +937,10 @@ namespace Durin
 			MakeShaderParameterMemberMetadata<ERHIBindingType::UniformBuffer, decltype(FParameters::Transforms)>(
 				"Transforms", static_cast<uint32>(offsetof(FParameters, Transforms)))};
 		const auto ParametersMetadata = MakeTestParametersMetadata<FParameters>(Metadata);
-		FShaderReflectionData Reflection;
-		Reflection.ResourceBindings.push_back({.Name = "Transforms",
-			.StageFlags = EShaderStageFlags::Vertex, .SetIndex = 1, .BindingIndex = 3,
-			.Type = ERHIBindingType::UniformBuffer, .ArraySize = 2});
-		std::vector<FShaderParameterBinding> Bindings;
-		ASSERT_TRUE(BuildShaderParameterBindings(&ParametersMetadata, Reflection, Bindings));
+		FShaderParameterMap Map;
+		ASSERT_TRUE(Map.AddParameterAllocation("Transforms", {1, 3, 2, ERHIBindingType::UniformBuffer}));
+		FShaderParameterBindings Bindings;
+		ASSERT_TRUE(Bindings.Bind(&ParametersMetadata, Map));
 		const auto Buffer = MakeRefCount<FRHIBuffer>(FRHIBufferCreateDesc::Create(
 			"PreparedTransforms", 128, 16, EBufferUsageFlags::UniformBuffer));
 		FParameters Parameters{{FRHIUniformBufferRange{Buffer.GetReference(), 16, 32},
@@ -1078,89 +960,6 @@ namespace Durin
 		}
 	}
 
-
-	TEST_F(FShaderFoundationTests, BuildShaderParameterBindingsRejectsMissingReflectionBinding)
-	{
-		struct FParameters
-		{
-			FRHITexture* MissingTexture = nullptr;
-		};
-
-		const std::array Metadata = {
-			MakeShaderParameterMemberMetadata<ERHIBindingType::Texture, decltype(FParameters::MissingTexture)>("MissingTexture", 0)
-		};
-
-		FShaderReflectionData Reflection;
-		std::vector<FShaderParameterBinding> Bindings;
-		FShaderOperationResult ErrorMessage;
-		const FShaderParametersMetadata ParametersMetadata = MakeTestParametersMetadata<FParameters>(Metadata);
-		EXPECT_FALSE((ErrorMessage = BuildShaderParameterBindings(&ParametersMetadata, Reflection, Bindings)));
-		EXPECT_TRUE(Bindings.empty());
-	}
-
-	TEST_F(FShaderFoundationTests, BuildShaderParameterBindingsAllowsMissingOptionalReflectionBinding)
-	{
-		struct FParameters
-		{
-			FRHIUniformBufferRange Material;
-			FRHITexture* OptimizedTexture = nullptr;
-		};
-
-		const std::array Metadata = {
-			MakeShaderParameterMemberMetadata<ERHIBindingType::UniformBuffer,
-				decltype(FParameters::Material)>("Material",
-				static_cast<uint32>(offsetof(FParameters, Material))),
-			MakeShaderParameterMemberMetadata<ERHIBindingType::Texture,
-				decltype(FParameters::OptimizedTexture), true>("OptimizedTexture",
-				static_cast<uint32>(offsetof(FParameters, OptimizedTexture)))
-		};
-		FShaderReflectionData Reflection;
-		Reflection.ResourceBindings.push_back({
-			.Name = "Material",
-			.StageFlags = EShaderStageFlags::Fragment,
-			.SetIndex = 0,
-			.BindingIndex = 2,
-			.Type = ERHIBindingType::UniformBuffer,
-			.ArraySize = 1
-		});
-
-		std::vector<FShaderParameterBinding> Bindings;
-		FShaderOperationResult ErrorMessage;
-		const FShaderParametersMetadata ParametersMetadata =
-			MakeTestParametersMetadata<FParameters>(Metadata);
-		ASSERT_TRUE((ErrorMessage = BuildShaderParameterBindings(&ParametersMetadata, Reflection, Bindings))) << std::string(ErrorMessage.error());
-		ASSERT_EQ(Bindings.size(), 1u);
-		EXPECT_EQ(Bindings.front().Name, "Material");
-		EXPECT_EQ(Bindings.front().BindingIndex, 2u);
-	}
-
-	TEST_F(FShaderFoundationTests, BuildShaderParameterBindingsRejectsTypeMismatch)
-	{
-		struct FParameters
-		{
-			FRHITexture* FontTexture = nullptr;
-		};
-
-		const std::array Metadata = {
-			MakeShaderParameterMemberMetadata<ERHIBindingType::Texture, decltype(FParameters::FontTexture)>("FontTexture", 0)
-		};
-
-		FShaderReflectionData Reflection;
-		Reflection.ResourceBindings.push_back({
-			.Name = "FontTexture",
-			.StageFlags = EShaderStageFlags::Fragment,
-			.SetIndex = 0,
-			.BindingIndex = 0,
-			.Type = ERHIBindingType::Sampler,
-			.ArraySize = 1
-		});
-
-		std::vector<FShaderParameterBinding> Bindings;
-		FShaderOperationResult ErrorMessage;
-		const FShaderParametersMetadata ParametersMetadata = MakeTestParametersMetadata<FParameters>(Metadata);
-		EXPECT_FALSE((ErrorMessage = BuildShaderParameterBindings(&ParametersMetadata, Reflection, Bindings)));
-		EXPECT_TRUE(Bindings.empty());
-	}
 
 	TEST_F(FShaderFoundationTests, ShaderMapInitializeCachesParameterBindingsOnShaderInstance)
 	{
@@ -1208,10 +1007,8 @@ namespace Durin
 		const FShader* Shader = ShaderMap.GetShader(&FragmentShaderType);
 		ASSERT_NE(Shader, nullptr);
 
-		const auto FirstBindings = Shader->GetParameterBindings();
-		const auto SecondBindings = Shader->GetParameterBindings();
+		const auto FirstBindings = Shader->GetBindings().GetResources();
 		ASSERT_EQ(FirstBindings.size(), 1u);
-		EXPECT_EQ(FirstBindings.data(), SecondBindings.data());
 		EXPECT_EQ(FirstBindings[0].BindingIndex, 3u);
 		EXPECT_EQ(FirstBindings[0].Offset, offsetof(FParameters, FontTexture));
 	}
@@ -1257,7 +1054,7 @@ namespace Durin
 
 		const auto* FragmentShader = static_cast<const FStaticFragmentShader*>(ShaderMap.GetShader(&FragmentShaderType));
 		ASSERT_NE(FragmentShader, nullptr);
-		const auto Bindings = FragmentShader->GetParameterBindings();
+		const auto Bindings = FragmentShader->GetBindings().GetResources();
 		ASSERT_EQ(Bindings.size(), 1u);
 		EXPECT_EQ(Bindings[0].BindingIndex, 2u);
 		EXPECT_EQ(Bindings[0].Offset, offsetof(FStaticFragmentShader::FParameters, FontTexture));
@@ -1904,10 +1701,10 @@ namespace Durin
 		const auto ParameterMetadata = ShaderType.GetParameterMetadata();
 		ASSERT_EQ(ParameterMetadata.size(), 2u);
 		EXPECT_STREQ(ParameterMetadata[0].Name, "DataBuffer");
-		EXPECT_EQ(ParameterMetadata[0].Type, ERHIBindingType::BufferSRV);
+		EXPECT_EQ(ParameterMetadata[0].Type, EShaderParameterType::BufferSRV);
 		EXPECT_EQ(ParameterMetadata[0].Size, sizeof(FRHIShaderResourceView*));
 		EXPECT_STREQ(ParameterMetadata[1].Name, "OutputImage");
-		EXPECT_EQ(ParameterMetadata[1].Type, ERHIBindingType::StorageImage);
+		EXPECT_EQ(ParameterMetadata[1].Type, EShaderParameterType::StorageImage);
 		EXPECT_EQ(ParameterMetadata[1].Size, sizeof(FRHIUnorderedAccessView*));
 	}
 
@@ -1964,11 +1761,11 @@ namespace Durin
 		ASSERT_NE(BaseShader, nullptr);
 		ASSERT_NE(DerivedNoParametersShader, nullptr);
 		ASSERT_NE(DerivedWithParametersShader, nullptr);
-		EXPECT_TRUE(BaseShader->GetParameterBindings().empty());
-		EXPECT_TRUE(DerivedNoParametersShader->GetParameterBindings().empty());
-		ASSERT_EQ(DerivedWithParametersShader->GetParameterBindings().size(), 1u);
-		EXPECT_EQ(DerivedWithParametersShader->GetParameterBindings()[0].BindingIndex, 7u);
-		EXPECT_EQ(DerivedWithParametersShader->GetParameterBindings()[0].Offset, offsetof(FDerivedShaderWithParameters::FParameters, FontTexture));
+		EXPECT_TRUE(BaseShader->GetBindings().GetResources().empty());
+		EXPECT_TRUE(DerivedNoParametersShader->GetBindings().GetResources().empty());
+		ASSERT_EQ(DerivedWithParametersShader->GetBindings().GetResources().size(), 1u);
+		EXPECT_EQ(DerivedWithParametersShader->GetBindings().GetResources()[0].BindingIndex, 7u);
+		EXPECT_EQ(DerivedWithParametersShader->GetBindings().GetResources()[0].Offset, offsetof(FDerivedShaderWithParameters::FParameters, FontTexture));
 	}
 
 	TEST_F(FShaderFoundationTests, DuplicateIncludedBindingsReportBothMemberPaths)
@@ -2043,14 +1840,14 @@ namespace Durin
 		const auto* IncludeWithOwnShader = static_cast<const FExplicitIncludeWithOwnParametersShader*>(ShaderMap.GetShader(&IncludeWithOwnType));
 		ASSERT_NE(IncludeOnlyShader, nullptr);
 		ASSERT_NE(IncludeWithOwnShader, nullptr);
-		ASSERT_EQ(IncludeOnlyShader->GetParameterBindings().size(), 1u);
-		EXPECT_EQ(IncludeOnlyShader->GetParameterBindings()[0].BindingIndex, 4u);
-		ASSERT_EQ(IncludeWithOwnShader->GetParameterBindings().size(), 2u);
-		EXPECT_EQ(IncludeWithOwnShader->GetParameterBindings()[0].BindingIndex, 4u);
-		EXPECT_EQ(IncludeWithOwnShader->GetParameterBindings()[1].BindingIndex, 5u);
+		ASSERT_EQ(IncludeOnlyShader->GetBindings().GetResources().size(), 1u);
+		EXPECT_EQ(IncludeOnlyShader->GetBindings().GetResources()[0].BindingIndex, 4u);
+		ASSERT_EQ(IncludeWithOwnShader->GetBindings().GetResources().size(), 2u);
+		EXPECT_EQ(IncludeWithOwnShader->GetBindings().GetResources()[0].BindingIndex, 4u);
+		EXPECT_EQ(IncludeWithOwnShader->GetBindings().GetResources()[1].BindingIndex, 5u);
 		using FParameters = FExplicitIncludeWithOwnParametersShader::FParameters;
 		static_assert(offsetof(FParameters, Sampling) > 0);
-		EXPECT_EQ(IncludeWithOwnShader->GetParameterBindings()[1].Offset,
+		EXPECT_EQ(IncludeWithOwnShader->GetBindings().GetResources()[1].Offset,
 			offsetof(FParameters, Sampling) + offsetof(FIncludedSamplerParameters::FParameters, FontSampler));
 	}
 

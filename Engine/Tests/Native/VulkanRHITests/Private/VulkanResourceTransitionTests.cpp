@@ -971,11 +971,11 @@ namespace Durin::VulkanRHI
 					ERHIAccess::GraphicsShaderRead);
 				const auto Copy = RDGTest::AddPass(Builder, "Copy", ERDGPassType::Copy,
 					RDGTest::FBufferTexture{
-						{GraphBuffer, 0, 64, ERDGUse::Write, ERHIAccess::TransferWrite, true},
+						{GraphBuffer, ERDGUse::Write, ERHIAccess::TransferWrite, true},
 						{GraphTexture, {ERHITextureAspect::Color, 1, 1, 0, 1}, ERDGUse::Write, ERHIAccess::TransferWrite, true}});
 				RDGTest::AddPass(Builder, "Consume", ERDGPassType::Graphics,
 					RDGTest::FBufferTexture{
-						{GraphBuffer, 0, 64, ERDGUse::Read, ERHIAccess::VertexBufferRead},
+						{GraphBuffer, ERDGUse::Read, ERHIAccess::VertexBufferRead},
 						{GraphTexture, {ERHITextureAspect::Color, 1, 1, 0, 1}, ERDGUse::Read, ERHIAccess::GraphicsShaderRead}});
 				{
 					FTransitionTestRDGAllocator Allocator(Buffer, Texture);
@@ -1027,7 +1027,7 @@ namespace Durin::VulkanRHI
 				const auto External = Next.RegisterExternalBuffer(Buffer, "ExternalHandoff",
 					ERHIAccess::VertexBufferRead, ERHIAccess::TransferWrite);
 				RDGTest::AddPass(Next, "Rewrite", ERDGPassType::Copy,
-					RDGTest::FBuffer{{External, 0, 64, ERDGUse::Write, ERHIAccess::TransferWrite, true}});
+					RDGTest::FBuffer{{External, ERDGUse::Write, ERHIAccess::TransferWrite, true}});
 				Next.Execute(Commands);
 
 				ASSERT_EQ(Next.GetPasses()[0].Barriers.GetBufferTransitions().size(), 1u);

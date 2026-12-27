@@ -218,9 +218,9 @@ namespace Durin
 					Out.FirstView = I * FullViewsPerSplit;
 					Out.Count = I + 1 == Batches ? Views - Out.FirstView : FullViewsPerSplit;
 					const auto& DrawParams = *Draws[Out.FirstView];
-					Graph.QueueBufferExtraction(DrawParams.InstanceIds.GetBuffer(),
+					Graph.QueueBufferExtraction(DrawParams.InstanceIds,
 						&Out.Visible, ERHIAccess::TransferRead);
-					Graph.QueueBufferExtraction(DrawParams.DrawIndirectArgsBuffer.GetBuffer(), &Out.Indirect, ERHIAccess::TransferRead);
+					Graph.QueueBufferExtraction(DrawParams.DrawIndirectArgsBuffer, &Out.Indirect, ERHIAccess::TransferRead);
 				}
 			}
 			if (Query) Commands.BeginGPUTimingQuery(Query);

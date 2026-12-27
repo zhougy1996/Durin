@@ -79,15 +79,6 @@ namespace Durin::RDGPrivate
 	}
 }
 
-// In a split pass/draw declaration the executing pass supplies this reference.
-#define SHADER_PARAMETER_RDG_UNIFORM_BUFFER(UniformType, MemberName) \
-	TRDGUniformBufferRef<UniformType> MemberName; \
-	static auto GetShaderParameterMemberMetadata(TShaderParameterTag<__COUNTER__>) -> FShaderParameterMemberMetadata \
-	{ \
-		return {.Name = #MemberName, .Offset = offsetof(FParameters, MemberName), .Size = sizeof(decltype(MemberName)), \
-			.ArraySize = 1, .Type = ERHIBindingType::UniformBuffer, .bGraphResource = true}; \
-	}
-
 // These declarations live inside a shader class. Each field contributes one
 // record at the actual member offset in the same RDG and shader parameter object.
 #define BEGIN_RDG_SHADER_PARAMETER_STRUCT(Shader, GraphStructName, Domain) \
@@ -117,34 +108,33 @@ public: \
 	static constexpr auto DescribeField(RDGPrivate::TShaderFieldTag<__COUNTER__>) -> RDGPrivate::FRDGShaderField \
 	{ \
 		return {.Shader = {.Name = #MemberName, .Offset = offsetof(FParameters, MemberName), .Size = sizeof(decltype(MemberName)), \
-				.Type = ERHIBindingType::UniformBuffer, .bGraphResource = true}, \
-			.GetGraphMember = [] { return WithRDGShaderBinding(MakeRDGUniformBufferMetadata<UniformType>( \
-				#MemberName, offsetof(FParameters, MemberName)), ERHIBindingType::UniformBuffer); }}; \
+				.Type = EShaderParameterType::GraphUniformBuffer}, \
+			.GetGraphMember = [] { return MakeRDGUniformBufferMetadata<UniformType>( \
+				#MemberName, offsetof(FParameters, MemberName)); }}; \
 	}
 
 #define RDG_SHADER_TEXTURE_SRV(MemberName, SlangType) \
 	FRDGTextureSRVRef MemberName = nullptr; \
+	PRIVATE_RDG_SHADER_TEXTURE_SRV(MemberName, 1, SlangType)
+
+#define RDG_SHADER_TEXTURE_SRV_ARRAY(MemberName, Count, SlangType) \
+	std::array<FRDGTextureSRVRef, Count> MemberName{}; \
+	PRIVATE_RDG_SHADER_TEXTURE_SRV(MemberName, Count, SlangType)
+
+#define PRIVATE_RDG_SHADER_TEXTURE_SRV(MemberName, Count, SlangType) \
 	static constexpr auto DescribeField(RDGPrivate::TShaderFieldTag<__COUNTER__>) -> RDGPrivate::FRDGShaderField \
 	{ \
 		constexpr uint32 Offset = offsetof(FParameters, MemberName); \
-		return {MakeRDGTextureSRVMetadata<FParameters, decltype(MemberName), PassDomain>(#MemberName, Offset), \
-			{.Name = #MemberName, .Offset = Offset, .Size = sizeof(decltype(MemberName)), .ArraySize = 1, \
-				.Type = ERHIBindingType::Texture, .bGraphResource = true, .ShaderType = SlangType}}; \
-	}
-
-#define RDG_SHADER_TEXTURE_READ(Name) \
-	FRDGTextureParameter Name; \
-	static constexpr auto DescribeField(RDGPrivate::TShaderFieldTag<__COUNTER__>) -> RDGPrivate::FRDGShaderField \
-	{ \
-		return {MakeRDGTextureReadMetadata<FParameters, decltype(Name), PassDomain>( \
-			#Name, offsetof(FParameters, Name)), {}}; \
+		return {MakeRDGTextureSRVMetadata<FParameters, decltype(MemberName)>(#MemberName, Offset), \
+			{.Name = #MemberName, .Offset = Offset, .Size = sizeof(decltype(MemberName)), .ArraySize = Count, \
+				.Type = EShaderParameterType::GraphTexture, .ShaderType = SlangType}}; \
 	}
 
 #define RDG_SHADER_STORAGE_BUFFER(MemberName, Use) \
-	PRIVATE_RDG_SHADER_BUFFER(MemberName, Use, ERHIBindingType::BufferSRV, ERHIBindingType::BufferUAV)
+	PRIVATE_RDG_SHADER_BUFFER(MemberName, Use, EShaderParameterType::GraphBufferSRV, EShaderParameterType::GraphBufferUAV)
 
 #define RDG_SHADER_TEXEL_BUFFER(MemberName, Use) \
-	PRIVATE_RDG_SHADER_BUFFER(MemberName, Use, ERHIBindingType::TexelBufferSRV, ERHIBindingType::TexelBufferUAV)
+	PRIVATE_RDG_SHADER_BUFFER(MemberName, Use, EShaderParameterType::GraphTexelBufferSRV, EShaderParameterType::GraphTexelBufferUAV)
 
 #define PRIVATE_RDG_SHADER_BUFFER(MemberName, Use, ReadType, WriteType) \
 	std::conditional_t<Use == ERDGUse::Read, FRDGBufferSRVRef, FRDGBufferUAVRef> MemberName = nullptr; \
@@ -152,12 +142,10 @@ public: \
 	{ \
 		static_assert(PassDomain == ERDGPassType::Compute || (PassDomain == ERDGPassType::Graphics && Use == ERDGUse::Read)); \
 		constexpr uint32 Offset = offsetof(FParameters, MemberName); \
-		constexpr auto Access = PassDomain == ERDGPassType::Graphics ? ERHIAccess::GraphicsShaderRead : Use == ERDGUse::Read ? ERHIAccess::ComputeShaderRead : ERHIAccess::ComputeShaderReadWrite; \
-		return {WithRDGShaderBinding(MakeRDGResourceParameterMemberMetadata<FParameters, decltype(MemberName), decltype(MemberName)>( \
-			#MemberName, Offset, Use == ERDGUse::Read ? ERDGParameterMemberKind::BufferSRV : ERDGParameterMemberKind::BufferUAV, ERDGResourceKind::Buffer, \
-			ERDGParameterRangeKind::BufferBytes, Use, Access), Use == ERDGUse::Read ? ReadType : WriteType), \
+		return {MakeRDGResourceMetadata<FParameters, decltype(MemberName)>( \
+			#MemberName, Offset, Use, ERHIAccess::None), \
 			{.Name = #MemberName, .Offset = Offset, .Size = sizeof(decltype(MemberName)), .ArraySize = 1, \
-				.Type = Use == ERDGUse::Read ? ReadType : WriteType, .bGraphResource = true}}; \
+				.Type = Use == ERDGUse::Read ? ReadType : WriteType}}; \
 	}
 
 #define RENDER_TARGET_BINDING_SLOTS() \
@@ -177,9 +165,9 @@ public: \
 	{ \
 		static_assert(PassDomain == ERDGPassType::Compute); \
 		constexpr uint32 Offset = offsetof(FParameters, MemberName); \
-		return {MakeRDGComputeTextureUAVMetadata<FParameters, decltype(MemberName)>(#MemberName, Offset, Use, Discard), \
+		return {MakeRDGTextureUAVMetadata<FParameters, decltype(MemberName)>(#MemberName, Offset, Use, Discard), \
 			{.Name = #MemberName, .Offset = Offset, .Size = sizeof(decltype(MemberName)), .ArraySize = 1, \
-				.Type = ERHIBindingType::StorageImage, .bGraphResource = true, .ShaderType = SlangType}}; \
+				.Type = EShaderParameterType::GraphStorageImage, .ShaderType = SlangType}}; \
 	}
 
 #define RDG_SHADER_UNIFORM_BUFFER_LAYOUT(Name, Payload) \

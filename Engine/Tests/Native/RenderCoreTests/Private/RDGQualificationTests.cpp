@@ -136,10 +136,8 @@ namespace Durin
 					ERDGUse::Read, ERHIAccess::ComputeShaderRead};
 				Parameters->Inputs[1] = FRDGTextureAccess{SceneDepth, BaselineDepthRange(),
 					ERDGUse::Read, ERHIAccess::ComputeShaderRead};
-				Parameters->Arguments = FRDGBufferAccess{CullArguments, 0, sizeof(FRHIDispatchIndirectArguments),
-					ERDGUse::Write, ERHIAccess::ComputeShaderReadWrite};
-				Parameters->Visibility = FRDGBufferAccess{Visibility, 0, 1024,
-					ERDGUse::Write, ERHIAccess::ComputeShaderReadWrite};
+				Parameters->Arguments = FRDGBufferAccess{CullArguments, ERDGUse::Write, ERHIAccess::ComputeShaderReadWrite};
+				Parameters->Visibility = FRDGBufferAccess{Visibility, ERDGUse::Write, ERHIAccess::ComputeShaderReadWrite};
 				Builder.AddPass("Scene.Cull", ERDGPassType::Compute,
 					Parameters,
 					[](FRHICommandList&,
@@ -202,10 +200,8 @@ namespace Durin
 				// depth-aspect read rather than an attachment binding.
 				Parameters->Inputs[5] = FRDGTextureAccess{Shadow, BaselineDepthRange(),
 					ERDGUse::Read, ERHIAccess::ComputeShaderRead};
-				Parameters->Arguments = {CullArguments, 0, sizeof(FRHIDispatchIndirectArguments),
-					ERDGUse::Read, ERHIAccess::IndirectArgumentRead};
-				Parameters->Visibility = FRDGBufferAccess{Visibility, 0, 1024,
-					ERDGUse::Read, ERHIAccess::ComputeShaderRead};
+				Parameters->Arguments = {CullArguments, ERDGUse::Read, ERHIAccess::IndirectArgumentRead};
+				Parameters->Visibility = FRDGBufferAccess{Visibility, ERDGUse::Read, ERHIAccess::ComputeShaderRead};
 				Parameters->Outputs[0] = FRDGTextureAccess{SceneColor,
 					BaselineMipRange(0), ERDGUse::Write,
 					ERHIAccess::ComputeShaderReadWrite, true};

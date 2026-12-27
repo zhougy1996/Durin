@@ -13,7 +13,6 @@ namespace Durin
 	public:
 		FRDGPassResources(const FRDGPassResources&) = delete;
 		auto operator=(const FRDGPassResources&) -> FRDGPassResources& = delete;
-		auto GetTextureViewCache(FRDGTextureRef Handle) const -> FRHITextureViewCache&;
 		auto GetTexture(FRDGTextureRef Handle) const -> FRHITexture*;
 		auto GetBuffer(FRDGBufferRef Handle) const -> FRHIBuffer*;
 
@@ -25,21 +24,21 @@ namespace Durin
 		{
 		}
 		friend class FRDGRecordingScope;
-		friend auto RDGPrivate::GetUniformBufferRHI(const void* Data) -> FRHIUniformBuffer*;
+		friend class FRDGUniformBufferRef;
 		template<ERDGResourceKind> friend class TRDGResource;
 		friend struct FRDGColorAttachmentBinding;
 		friend struct FRDGDepthStencilAttachmentBinding;
 		friend class FRDGBufferView;
 		friend class FRDGTextureView;
-		auto ValidateReadback(const FRDGBufferAccess& Source) const -> void;
 		template<ERDGResourceKind Kind>
-		auto GetDeclaredResource(const TRDGResource<Kind>* Resource) const -> typename TRDGResource<Kind>::FNative*;
+		auto GetDeclaredResource(const TRDGResource<Kind>* Resource, ERHIAccess RequiredAccess = ERHIAccess::None) const
+			-> typename TRDGResource<Kind>::FNative*;
 		friend struct FGraphUniformBuffer;
 		auto GetDeclaredBufferView(const FRDGBufferView* View) const -> FRHIView*;
 		auto GetDeclaredTextureView(const FRDGTextureView* View) const -> FRHIView*;
 		auto DeclaresTextureView(const FRDGTextureView* View) const -> bool;
 		auto ApplyStaticUniformBuffers(FRHIComputeCommandList& Target) const -> void;
-		auto GetDeclaredUniformBuffer(const void* Data) const -> FRHIUniformBuffer*;
+		auto GetDeclaredUniformBuffer(const FGraphUniformBuffer* Uniform) const -> FRHIUniformBuffer*;
 
 		const FRDGBuilder::FState& Graph;
 		uint32 PassIndex = 0;
@@ -59,12 +58,13 @@ namespace Durin
 		auto operator=(FRDGRecordingScope&&)
 			-> FRDGRecordingScope& = delete;
 
-		auto GetTextureViewCache(FRDGTextureRef Handle) const -> FRHITextureViewCache& { return Resources.GetTextureViewCache(Handle); }
-		auto ValidateReadback(const FRDGBufferAccess& Source) const -> void { Resources.ValidateReadback(Source); }
+		auto GetReadbackBuffer(FRDGBufferRef Buffer) const -> FRHIBuffer*
+		{
+			return Resources.GetDeclaredResource(Buffer, ERHIAccess::TransferRead);
+		}
 		auto GetPassName() const -> std::string_view { return PassName; }
 		auto GetPassType() const -> ERDGPassType { return PassType; }
-		auto GetShaderParameterLayout(const void* Data, const FRDGParametersMetadata* Metadata) const
-			-> const FRDGParameterLayout&;
+		void ValidateShaderParameters(const void* Data, const FRDGParametersMetadata* Metadata) const;
 
 	private:
 		friend class FRDGBuilder;
@@ -73,7 +73,7 @@ namespace Durin
 		friend struct FRDGDepthStencilAttachmentBinding;
 		friend class FRDGBufferView;
 		friend class FRDGTextureView;
-		friend auto RDGPrivate::GetUniformBufferRHI(const void* Data) -> FRHIUniformBuffer*;
+		friend class FRDGUniformBufferRef;
 		explicit FRDGRecordingScope(
 			FRHIComputeCommandList& InCommands, const FRDGPassResources& InResources,
 			const FRDGParameterStruct& InParameters, std::string_view InPassName,

@@ -42,10 +42,12 @@ parameter group at its actual C++ offset. Included leaves keep their shader
 binding names and their full member paths in the schema. A collision reports
 both paths. Data-driven nested structures prefix emitted names with the parent
 member. Whole-layout aliases can reuse the original parameter type.
-In an RDG pass, a reflected graph resource requires a matching declared graph
-field. An ordinary binding reads the draw payload even when the pass declares
-a resource with the same shader name. Graph resource pruning follows the same
-source rule.
+Shader member types identify the host representation and determine the RHI
+descriptor type. Ordinary resources and graph views share one offset-ordered
+resource sequence in RDG shaders. Uniform ranges and graph uniform references
+have separate binding lists. Pruning compares view offsets directly. During
+recording, graph members read the registered pass and ordinary members read
+the draw payload when supplied.
 Metadata and referenced member storage must remain immutable and outlive users.
 `FShaderParametersMetadataBuilder` owns data-driven names/member storage; nested
 metadata still requires an independent owner.
@@ -63,8 +65,7 @@ return an error before insertion. Registration keeps no instance allocations.
 map, typed bindings, resource index, type, permutation, optional VF and domain
 parameters. The parameter map and domain inputs are borrowed during construction.
 The shader owns its bindings and uses the shader map and resource index for
-lazy device creation. RDG checks the indexed stage when empty bindings could
-hide untyped resources. Constructors never submit RHI work.
+lazy device creation. Constructors never submit RHI work.
 
 The registered `EShaderTypeCategory` determines which construction inputs
 are valid. Ordinary and global types reject material inputs. Material and
@@ -99,7 +100,6 @@ Use `SetShaderParameters(CommandList, ShaderRef, Parameters)` with the same
 retained shader-map generation used to build the pipeline. Every resource in the selected shader bindings must be valid at submission.
 Graph resource declarations and ordinary fields with optional metadata may be
 absent from reflection. Arrays must match reflected extent.
-The reflection adapter `BuildShaderParameterBindings` shares map/binding logic.
 
 Uniform payloads use explicit `FRHIUniformBufferRange` snapshots; host parameter
 structs are not byte-upload blocks. `SHADER_PARAMETER_UNIFORM_BUFFER_LAYOUT`
@@ -142,30 +142,20 @@ declares a graph uniform in both layouts. Plain CPU fields need no metadata. Def
 fullscreen shaders use these declarations to read the view, uniform ranges
 and samplers from the same pass object.
 
-For a shader with separate pass and draw parameters, declare a graph uniform
-with `SHADER_PARAMETER_RDG_UNIFORM_BUFFER(UniformType, View)`. The pass declares
-a `TRDGUniformBufferRef<UniformType>` using `MakeRDGUniformBufferMetadata`
-annotated with `WithRDGShaderBinding` for `UniformBuffer`. The shader
-binding resolves the declared native uniform during pass recording. Its
-nested resources still contribute their usual graph uses. Per-draw uniform
-ranges continue to use `SHADER_PARAMETER_UNIFORM_BUFFER`.
+The graph owns uniform objects for the lifetime of their recording tasks.
+Uniform layouts assign resource indices in declaration order, excluding
+the constant block. Local light volumes use the pass's GBuffer and View
+references with a per-draw Volume uniform range.
 
 Cloud composite binds one reflected `CloudTexture` SRV. Graph setup selects the
 prepared reconstruction target or the current spatial texture. The temporal
 status uniform is used by the history debug view.
 
-Shader creation resolves each graph binding to its member and byte offset in
-the registered pass layout. For separate draw storage, declare `FPassParameters`
-on the shader class. Otherwise the shader's RDG `FParameters` supplies the
-layout. The binding step checks names, types and array extents. Uniform buffer
-contents belong to the uniform's own layout. A pass binds the uniform reference
-itself. Submission and pruning use the prepared offsets. No graph handles or
-resource values are stored on the shader. Domain, callback scope, backing and access remain
-execution checks. A required reflected resource cannot use an absent optional.
-Ordinary fallback storage is permitted only for non-graph bindings. Temporary
-resource/view storage preserves exact-view lifetime and atomic publication; the
-existing immutable RHI batch is a replay owner, not reusable resolution scratch.
-Buffer-only submissions allocate no exact-view staging.
+Shader registration computes host offsets, including nested structures.
+Shader creation selects reflected fields and assigns descriptor coordinates.
+Submission reads the typed views at those offsets. Pruning uses the same
+offsets and leaves uniform references intact. Command list, domain, pass
+identity and resource availability are checked at execution.
 
 Shader submission checks the command list and frozen pass parameters against the current recording scope. Captures expose the declared fields and their
 parameter paths. Shader reflection supplies descriptor coordinates. Graph

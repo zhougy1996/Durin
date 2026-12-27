@@ -12,8 +12,17 @@
 namespace Durin
 {
 	class FRDGPassResources;
+	struct FRDGBufferTransfer final
+	{
+		uint32 DestinationOffset = 0;
+		uint32 SourceOffset = 0;
+		uint32 NumBytes = 0;
+		std::shared_ptr<const FRHIBufferUploadData> Payload;
+	};
+
 	struct FGraphUniformBuffer final
 	{
+		uint64 Owner;
 		FRDGParameterStruct Parameters;
 		TRefCountPtr<FRHIUniformBuffer> Native;
 		auto CreateRHI(FRHICommandListBase& Commands, const FRDGPassResources& Resources) -> void;
@@ -99,7 +108,6 @@ namespace Durin::RDGPrivate
 		bool bStore = true;
 		bool bPassManagedTransition = false;
 		FRHITextureSubresourceRange TextureRange{};
-		FRDGBufferParameter BufferBinding;
 		const FRDGBufferView* BufferView = nullptr;
 		const FRDGTextureView* TextureView = nullptr;
 		bool bGraphAttachment = false;
@@ -207,9 +215,9 @@ namespace Durin::RDGPrivate
 	};
 
 	auto GetFieldPath(const FRDGPass& Pass, const void* Address) -> std::string;
-	auto MakeParameterUse(const FRDGParameterMemberMetadata& Member) -> FLoweredParameter;
+	auto MakeParameterUse(const FRDGParameterMemberMetadata& Member, ERDGPassType PassType) -> FLoweredParameter;
 	auto ResolveAttachment(const FRDGParameterMemberMetadata& Member, const void* Data, uint32 Slot) -> FAttachmentAccess;
-	auto ResolveResource(const FRDGParameterMemberMetadata& Member, const void* Data) -> FLoweredParameter;
+	auto ResolveResource(const FRDGParameterMemberMetadata& Member, ERDGPassType PassType, const void* Data) -> FLoweredParameter;
 
 	inline auto GetRasterAttachments(const FRDGPass& Pass)
 	{
@@ -235,7 +243,7 @@ namespace Durin::RDGPrivate
 			const auto& Layout = Parameters.GetLayout();
 			Parameters.Enumerate(Kind == ERDGResourceKind::Texture ? Layout.Textures : Layout.Buffers,
 				[&](const auto& Member, const void* Data) {
-					if (auto Use = ResolveResource(Member, Data); Use.Member) Visit(Use);
+					if (auto Use = ResolveResource(Member, Pass.Type, Data); Use.Member) Visit(Use);
 				});
 		};
 		for (const auto* Uniform : Pass.UniformBuffers) Enumerate(Uniform->Parameters);

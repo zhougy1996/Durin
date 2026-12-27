@@ -92,21 +92,21 @@ namespace Durin
 	{
 		using P = FGPUSceneResourceParameters;
 		static const std::array Members{
-#define GPU_SCENE_UNIFORM_PARAMETER(Owner, Name, ...) MakeMeshShaderBufferReadMetadata<P, decltype(Name)>(#Name, offsetof(P, Name)),
+#define GPU_SCENE_UNIFORM_PARAMETER(Owner, Name, ...) MakeRDGBufferSRVMetadata<P, decltype(Name)>(#Name, offsetof(P, Name)),
 #include "Material/GPUSceneUniformParameters.inl"
 #undef GPU_SCENE_UNIFORM_PARAMETER
 		};
-		static const auto Metadata = MakeInlineRDGParametersMetadata<P>("FGPUSceneResourceParameters", Members, true, ERHIUniformBufferStaticSlot::Scene);
+		static const FRDGUniformBufferLayout Layout(Members, ERHIUniformBufferStaticSlot::Scene);
+		static const auto Metadata = MakeInlineRDGParametersMetadata<P>("FGPUSceneResourceParameters", Members, &Layout);
 		return &Metadata;
 	}
-	auto RegisterGPUSceneBuffer(FRDGBuilder& Graph, const FBufferRHIRef& Buffer) -> FRDGBufferParameter
+	auto RegisterGPUSceneBuffer(FRDGBuilder& Graph, const FBufferRHIRef& Buffer) -> FRDGBufferRef
 	{
 		if (!Buffer) return {};
 		const auto Existing = Graph.FindExternalBuffer(Buffer);
 		const auto Name = Existing ? std::string{} : std::format("GPUScene.Read.{}", reinterpret_cast<uintptr_t>(Buffer.GetReference()));
 		// Every registration still validates external entrance/final access.
-		const auto Handle = Graph.RegisterExternalBuffer(Buffer, Name, ERHIAccess::GraphicsShaderRead, ERHIAccess::GraphicsShaderRead);
-		return FRDGBufferParameter{Handle, 0, Buffer->GetSize()};
+		return Graph.RegisterExternalBuffer(Buffer, Name, ERHIAccess::GraphicsShaderRead, ERHIAccess::GraphicsShaderRead);
 	}
 
 	auto FGPUSceneResourceParameters::Register(FRDGBuilder& Graph, const std::array<FBufferRHIRef, 3>& Buffers,
@@ -114,8 +114,8 @@ namespace Durin
 	{
 		FGPUSceneResourceParameters Result;
 		const auto RegisterSRV = [&](const FBufferRHIRef& Buffer) -> FRDGBufferSRVRef {
-			const auto Range = RegisterGPUSceneBuffer(Graph, Buffer);
-			return Range.GetBuffer() ? Graph.CreateSRV(Range) : nullptr;
+			const auto Handle = RegisterGPUSceneBuffer(Graph, Buffer);
+			return Handle ? Graph.CreateSRV(Handle) : nullptr;
 		};
 		Result.GPUScenePrimitiveSceneData = RegisterSRV(Buffers[0]);
 		Result.GPUSceneInstanceSceneData = RegisterSRV(Buffers[1]);
@@ -129,7 +129,7 @@ namespace Durin
 	auto FSceneUniformBuffer::GetBuffer(FRDGBuilder& GraphBuilder)
 		-> TRDGUniformBufferRef<FGPUSceneResourceParameters>
 	{
-		if (Buffer.operator->()) require(GraphBuilder.ContainsUniformBuffer(Buffer.operator->()));
+		if (Buffer) require(GraphBuilder.ContainsUniformBuffer(Buffer));
 		else if (GPUScene) Buffer = GraphBuilder.CreateUniformBuffer(GPUScene->GetShaderParameters(GraphBuilder));
 		return Buffer;
 	}

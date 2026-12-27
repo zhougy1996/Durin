@@ -91,10 +91,8 @@ namespace Durin
 		-> FRDGParameterMemberMetadata
 	{
 		static_assert(std::same_as<ParameterStruct, FRenderTargetBindingSlots>);
-		return MakeRDGResourceParameterMemberMetadata<ParameterStruct, MemberType,
-			FRDGColorAttachmentBinding>(Name, Offset, ERDGParameterMemberKind::ColorAttachmentBinding,
-			ERDGResourceKind::Texture, ERDGParameterRangeKind::TextureSubresource,
-			ERDGUse::Read, ERHIAccess::None);
+		static_assert(std::same_as<typename TRDGParameterMemberTraits<MemberType>::ValueType, FRDGColorAttachmentBinding>);
+		return MakeRDGResourceMetadata<ParameterStruct, MemberType>(Name, Offset, ERDGUse::Read, ERHIAccess::None);
 	}
 
 	template<typename ParameterStruct, typename MemberType>
@@ -102,10 +100,8 @@ namespace Durin
 		-> FRDGParameterMemberMetadata
 	{
 		static_assert(std::same_as<ParameterStruct, FRenderTargetBindingSlots>);
-		return MakeRDGResourceParameterMemberMetadata<ParameterStruct, MemberType,
-			FRDGDepthStencilAttachmentBinding>(Name, Offset, ERDGParameterMemberKind::DepthStencilAttachmentBinding,
-			ERDGResourceKind::Texture, ERDGParameterRangeKind::TextureSubresource,
-			ERDGUse::Read, ERHIAccess::None);
+		static_assert(std::same_as<typename TRDGParameterMemberTraits<MemberType>::ValueType, FRDGDepthStencilAttachmentBinding>);
+		return MakeRDGResourceMetadata<ParameterStruct, MemberType>(Name, Offset, ERDGUse::Read, ERHIAccess::None);
 	}
 
 	BEGIN_RDG_PARAMETERS(FRenderTargetBindingSlots, RENDERCORE_API)

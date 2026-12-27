@@ -207,7 +207,7 @@ namespace Durin
 			auto Add = [&](const char* Name, bool bAsync, ERHIAccess Access) {
 				const auto Pass = RDGTest::AddPass(Graph, Name,
 					Access == ReadG ? ERDGPassType::Graphics : ERDGPassType::Compute,
-					RDGTest::FBuffer{{Buffer, 0, 64, Access == Write ? ERDGUse::Write : ERDGUse::Read, Access, Access == Write}});
+					RDGTest::FBuffer{{Buffer, Access == Write ? ERDGUse::Write : ERDGUse::Read, Access, Access == Write}});
 				if (bAsync) Graph.SetPassAsyncComputeEligible(Pass);
 				return Pass;
 			};
@@ -370,7 +370,7 @@ namespace Durin
 			const auto Buffer = Graph.RegisterExternalBuffer(Physical, "Uniform", G, G);
 			auto Add = [&](const char* Name, ERHIAccess Access, bool bKeep = true) {
 				const auto Pass = RDGTest::AddPass(Graph, Name, Access == C ? ERDGPassType::Compute : ERDGPassType::Graphics,
-					RDGTest::FBuffer{{Buffer, 0, 64, ERDGUse::Read, Access}});
+					RDGTest::FBuffer{{Buffer, ERDGUse::Read, Access}});
 				if (Access == C) Graph.SetPassAsyncComputeEligible(Pass);
 				if (bKeep) Graph.MarkPassRoot(Pass);
 			};

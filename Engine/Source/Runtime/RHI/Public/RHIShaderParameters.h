@@ -20,6 +20,46 @@ namespace Durin
 		StructInclude
 	};
 
+	// Host field types distinguish graph references from direct RHI values sharing a descriptor type.
+	enum class EShaderParameterType : uint8
+	{
+		UniformBuffer = static_cast<uint8>(ERHIBindingType::UniformBuffer),
+		Texture = static_cast<uint8>(ERHIBindingType::Texture),
+		Sampler = static_cast<uint8>(ERHIBindingType::Sampler),
+		StorageImage = static_cast<uint8>(ERHIBindingType::StorageImage),
+		BufferSRV = static_cast<uint8>(ERHIBindingType::BufferSRV),
+		BufferUAV = static_cast<uint8>(ERHIBindingType::BufferUAV),
+		TexelBufferSRV = static_cast<uint8>(ERHIBindingType::TexelBufferSRV),
+		TexelBufferUAV = static_cast<uint8>(ERHIBindingType::TexelBufferUAV),
+		GraphUniformBuffer,
+		GraphTexture,
+		GraphStorageImage,
+		GraphBufferSRV,
+		GraphBufferUAV,
+		GraphTexelBufferSRV,
+		GraphTexelBufferUAV,
+	};
+
+	constexpr auto IsGraphParameter(EShaderParameterType Type) -> bool
+	{
+		return Type >= EShaderParameterType::GraphUniformBuffer;
+	}
+
+	constexpr auto GetBindingType(EShaderParameterType Type) -> ERHIBindingType
+	{
+		switch (Type)
+		{
+		case EShaderParameterType::GraphUniformBuffer: return ERHIBindingType::UniformBuffer;
+		case EShaderParameterType::GraphTexture: return ERHIBindingType::Texture;
+		case EShaderParameterType::GraphStorageImage: return ERHIBindingType::StorageImage;
+		case EShaderParameterType::GraphBufferSRV: return ERHIBindingType::BufferSRV;
+		case EShaderParameterType::GraphBufferUAV: return ERHIBindingType::BufferUAV;
+		case EShaderParameterType::GraphTexelBufferSRV: return ERHIBindingType::TexelBufferSRV;
+		case EShaderParameterType::GraphTexelBufferUAV: return ERHIBindingType::TexelBufferUAV;
+		default: return static_cast<ERHIBindingType>(Type);
+		}
+	}
+
 	// Identifies one reflected shader resource at its byte offset and descriptor location.
 	struct FShaderParameterBinding
 	{
@@ -27,9 +67,8 @@ namespace Durin
 		uint32 Offset = 0;
 		uint32 SetIndex = 0;
 		uint32 BindingIndex = 0;
-		ERHIBindingType Type = ERHIBindingType::UniformBuffer;
+		EShaderParameterType Type = EShaderParameterType::UniformBuffer;
 		uint32 ArraySize = 1;
-		bool bGraphResource = false;
 		std::string OwnerName;
 		EShaderParameterBindingScope Scope = EShaderParameterBindingScope::Draw;
 		auto operator==(const FShaderParameterBinding&) const -> bool = default;
@@ -42,10 +81,9 @@ namespace Durin
 		uint32 Offset = 0;
 		uint32 Size = 0;
 		uint32 ArraySize = 1;
-		ERHIBindingType Type = ERHIBindingType::UniformBuffer;
+		EShaderParameterType Type = EShaderParameterType::UniformBuffer;
 		EShaderParameterMemberKind Kind = EShaderParameterMemberKind::Resource;
 		bool bOptional = false;
-		bool bGraphResource = false;
 		// Nested metadata uses Offset relative to the containing structure.
 		const FShaderParametersMetadata* StructMetadata = nullptr;
 		const char* ShaderType = nullptr;

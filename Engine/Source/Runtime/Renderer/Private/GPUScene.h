@@ -35,7 +35,7 @@ namespace Durin
 	};
 
 	// Shared graph registration for scene snapshots and draw-mode ID dependencies.
-	RENDERER_API auto RegisterGPUSceneBuffer(FRDGBuilder& Graph, const FBufferRHIRef& Buffer) -> FRDGBufferParameter;
+	RENDERER_API auto RegisterGPUSceneBuffer(FRDGBuilder& Graph, const FBufferRHIRef& Buffer) -> FRDGBufferRef;
 
 	struct FGPUSceneResourceParameters
 	{

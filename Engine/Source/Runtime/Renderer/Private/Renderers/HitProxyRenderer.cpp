@@ -260,7 +260,7 @@ namespace Durin
 			const auto Buffer = Graph.CreateBuffer({.Buffer = FRHIBufferDesc(Bytes, 0,
 				EBufferUsageFlags::VertexBuffer | EBufferUsageFlags::DestinationCopy)}, "HitProxyOverlays");
 			Graph.QueueBufferUpload(Buffer, 0, std::as_bytes(std::span(Vertices)));
-			Pass->OverlayVertices = {Buffer, 0, Bytes, ERDGUse::Read, ERHIAccess::VertexBufferRead};
+			Pass->OverlayVertices = {Buffer, ERDGUse::Read, ERHIAccess::VertexBufferRead};
 		}
 		if (CommandPass.GetMaxNumDraws())
 		{
@@ -286,9 +286,9 @@ namespace Durin
 				Cmd.SetViewport(float(View.ViewRect.X), float(View.ViewRect.Y), 0.f, float(View.ViewRect.X + View.ViewRect.Width), float(View.ViewRect.Y + View.ViewRect.Height), 1.f);
 				if (!Picking.DrawScene(Cmd, CommandPass, View, Params.InstanceCulling))
 				{ bReady = false; return; }
-				if (Params.OverlayVertices.Binding.GetBuffer())
+				if (Params.OverlayVertices.Buffer)
 				{
-					Cmd.BindVertexBuffer(0, Params.OverlayVertices.Binding.GetBuffer()->GetRHI(), 0);
+					Cmd.BindVertexBuffer(0, Params.OverlayVertices.Buffer->GetRHI(), 0);
 					for (uint32 Foreground = 0; Foreground < 2; ++Foreground)
 					{
 						SetGraphicsPipelineState(Cmd, *OverlayPipelines[Foreground]);

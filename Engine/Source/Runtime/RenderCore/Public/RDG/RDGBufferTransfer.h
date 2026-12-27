@@ -7,18 +7,18 @@ namespace Durin
 {
 	class FRHIGPUBufferReadback;
 
-	constexpr auto RDGCopySource(FRDGBufferParameter Range) -> FRDGBufferAccess
+	constexpr auto RDGCopySource(FRDGBufferRef Buffer) -> FRDGBufferAccess
 	{
-		return {Range, ERDGUse::Read, ERHIAccess::TransferRead};
+		return {Buffer, ERDGUse::Read, ERHIAccess::TransferRead};
 	}
 
-	// Both ranges cover the same number of bytes. Only the destination interval is overwritten.
+	// Only the destination interval is overwritten.
 	RENDERCORE_API auto AddCopyBufferPass(FRDGBuilder& Graph, std::string_view Name,
-		FRDGBufferParameter Source, FRDGBufferParameter Destination) -> FRDGPassHandle;
+		FRDGBufferRef Destination, uint32 DestinationOffset, FRDGBufferRef Source, uint32 SourceOffset, uint32 NumBytes) -> FRDGPassHandle;
 
-	// Record after the caller's completion predicate succeeds. The source range must be covered by a transfer read declared by the executing pass.
+	// Record after the caller's completion predicate succeeds. The pass declares the source buffer for transfer read.
 	RENDERCORE_API auto EnqueueRDGBufferReadback(FRHICommandListImmediate& Commands,
-		const FRDGBufferAccess& Source, FRHIGPUBufferReadback& Request) -> void;
+		const FRDGBufferAccess& Source, FRHIGPUBufferReadback& Request, uint32 Offset, uint32 NumBytes) -> void;
 
 	BEGIN_RDG_PARAMETERS(FRDGBufferReadbackParameters, RENDERCORE_API)
 		RDG_PARAMETER_FIELD(Source, (FRDGBufferAccess), MakeRDGBufferAccessMetadata)

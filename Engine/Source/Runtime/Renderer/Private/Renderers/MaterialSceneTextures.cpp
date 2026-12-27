@@ -9,14 +9,14 @@ namespace Durin
 	{
 		using P = FMaterialSceneTexturePassParameters;
 		static const std::array Members{
-			MakeRDGTextureSRVMetadata<P, decltype(P::PostProcessInput0), ERDGPassType::Graphics>("PostProcessInput0", offsetof(P, PostProcessInput0)),
-			MakeRDGTextureSRVMetadata<P, FRDGTextureSRVRef, ERDGPassType::Graphics>("PostProcessInput2", offsetof(P, PostProcessInput2)),
-			MakeRDGTextureSRVMetadata<P, FRDGTextureSRVRef, ERDGPassType::Graphics>("PostProcessInput3", offsetof(P, PostProcessInput3)),
-			WithRDGShaderBinding(MakeRDGTextureSRVMetadata<P, decltype(P::SceneDepth), ERDGPassType::Graphics>("SceneDepth", offsetof(P, SceneDepth)), ERHIBindingType::Texture, "MaterialSceneDepth"),
-			MakeRDGTextureSRVMetadata<P, FRDGTextureSRVRef, ERDGPassType::Graphics>("MaterialGBufferMaterial", offsetof(P, MaterialGBufferMaterial)),
-			MakeRDGTextureSRVMetadata<P, FRDGTextureSRVRef, ERDGPassType::Graphics>("MaterialGBufferNormals", offsetof(P, MaterialGBufferNormals)),
-			MakeRDGTextureSRVMetadata<P, FRDGTextureSRVRef, ERDGPassType::Graphics>("MaterialGBufferSurface", offsetof(P, MaterialGBufferSurface)),
-			MakeRDGTextureSRVMetadata<P, FRDGTextureSRVRef, ERDGPassType::Graphics>("MaterialAmbientOcclusion", offsetof(P, MaterialAmbientOcclusion))};
+			MakeRDGTextureSRVMetadata<P, decltype(P::PostProcessInput0)>("PostProcessInput0", offsetof(P, PostProcessInput0)),
+			MakeRDGTextureSRVMetadata<P, FRDGTextureSRVRef>("PostProcessInput2", offsetof(P, PostProcessInput2)),
+			MakeRDGTextureSRVMetadata<P, FRDGTextureSRVRef>("PostProcessInput3", offsetof(P, PostProcessInput3)),
+			MakeRDGTextureSRVMetadata<P, FRDGTextureSRVRef>("MaterialSceneDepth", offsetof(P, MaterialSceneDepth)),
+			MakeRDGTextureSRVMetadata<P, FRDGTextureSRVRef>("MaterialGBufferMaterial", offsetof(P, MaterialGBufferMaterial)),
+			MakeRDGTextureSRVMetadata<P, FRDGTextureSRVRef>("MaterialGBufferNormals", offsetof(P, MaterialGBufferNormals)),
+			MakeRDGTextureSRVMetadata<P, FRDGTextureSRVRef>("MaterialGBufferSurface", offsetof(P, MaterialGBufferSurface)),
+			MakeRDGTextureSRVMetadata<P, FRDGTextureSRVRef>("MaterialAmbientOcclusion", offsetof(P, MaterialAmbientOcclusion))};
 		static const auto Metadata = MakeInlineRDGParametersMetadata<P>("FMaterialSceneTexturePassParameters", Members);
 		return &Metadata;
 	}
@@ -29,73 +29,59 @@ namespace Durin
 		std::span<const FMaterialShaderBinding> Bindings, const FMaterialSceneTexturePassParameters& Scene)
 		-> std::expected<FMaterialSceneTextureBindings, std::string>
 	{
-		FShaderParameterMap Map;
+		FMaterialSceneTextureBindings Result;
+		const auto Members = Scene.GetRDGParametersMetadata()->Members;
 		for (const auto& Binding : Bindings)
 		{
 			if (Binding.OwnerName != "SceneTextures") continue;
-			auto Added = Map.AddParameterAllocation(Binding.Name,
-				{Binding.SetIndex, Binding.BindingIndex, Binding.ArraySize, Binding.Type});
-			if (!Added) return std::unexpected(Added.error());
-		}
-		FShaderParameterBindings Resolved;
-		const auto* Metadata = FMaterialSceneTextureParameterOwner::GetParametersMetadata();
-		auto Bound = Resolved.Bind(Metadata, Map);
-		if (!Bound) return std::unexpected(Bound.error());
-		FMaterialSceneTextureBindings Result;
-		using FValues = FMaterialSceneTextureParameterOwner::FParameters;
-		FValues Values{};
-		if (Map.ContainsParameterAllocation("MaterialSceneTextures"))
-		{
-			Result.Uniform = Commands.CreateUniformBufferRange(&Scene.Uniform, sizeof(Scene.Uniform));
-			Values.MaterialSceneTextures = Result.Uniform;
-		}
-		for (uint32 I = 0; I < 2; ++I)
-		{
-			const auto Name = I == 0 ? "MaterialScenePointSampler" : "MaterialSceneLinearSampler";
-			if (!Map.ContainsParameterAllocation(Name)) continue;
-			auto Desc = FRHISamplerDesc::PointClamp();
-			if (I == 1) Desc.MinFilter = Desc.MagFilter = ESamplerFilter::Linear;
-			Result.Samplers[I] = GDynamicRHI->RHICreateSampler(Desc);
-		}
-		Values.MaterialScenePointSampler = Result.Samplers[0];
-		Values.MaterialSceneLinearSampler = Result.Samplers[1];
-		Result.Parameters = ResolveShaderParameterResources(*Metadata, Resolved.GetResources(), &Values);
-		using P = FMaterialSceneTexturePassParameters;
-		static constexpr std::pair<size_t, FRDGTextureSRVRef P::*> Fields[] = {
-			{offsetof(FValues, PostProcessInput0), &P::PostProcessInput0},
-			{offsetof(FValues, PostProcessInput2), &P::PostProcessInput2},
-			{offsetof(FValues, PostProcessInput3), &P::PostProcessInput3},
-			{offsetof(FValues, MaterialSceneDepth), &P::SceneDepth},
-			{offsetof(FValues, MaterialGBufferMaterial), &P::MaterialGBufferMaterial},
-			{offsetof(FValues, MaterialGBufferNormals), &P::MaterialGBufferNormals},
-			{offsetof(FValues, MaterialGBufferSurface), &P::MaterialGBufferSurface},
-			{offsetof(FValues, MaterialAmbientOcclusion), &P::MaterialAmbientOcclusion},
-		};
-		for (size_t I = 0; I < Resolved.GetResources().size(); ++I)
-		{
-			const auto Offset = Resolved.GetResources()[I].Offset;
-			for (const auto& [FieldOffset, Field] : Fields)
+			if (Binding.ArraySize != 1) return std::unexpected("Scene textures require scalar bindings");
+			if (Binding.Type == ERHIBindingType::Texture)
 			{
-				if (Offset != FieldOffset) continue;
-				if (!(Scene.*Field)) return std::unexpected("A required scene texture provider is unavailable");
-				Result.Textures.push_back({I, Field});
-				break;
+				const auto Field = std::ranges::find(Members, Binding.Name, &FRDGParameterMemberMetadata::Name);
+				if (Field == Members.end() || Field->Kind != ERDGParameterMemberKind::TextureSRV)
+					return std::unexpected("Unknown scene texture");
+				const auto View = *reinterpret_cast<const FRDGTextureSRVRef*>(
+					reinterpret_cast<const std::byte*>(&Scene) + Field->Offset);
+				if (!View) return std::unexpected("A required scene texture provider is unavailable");
+				Result.Textures.push_back({Binding.SetIndex, Binding.BindingIndex, View});
+				continue;
 			}
+
+			FRHIShaderParameterResource Parameter{
+				.SetIndex = Binding.SetIndex, .BindingIndex = Binding.BindingIndex, .Type = Binding.Type};
+			if (Binding.Type == ERHIBindingType::UniformBuffer && Binding.Name == "MaterialSceneTextures")
+			{
+				Result.Uniform = Commands.CreateUniformBufferRange(&Scene.Uniform, sizeof(Scene.Uniform));
+				Parameter.Resource = Result.Uniform.Buffer;
+				Parameter.Offset = Result.Uniform.Offset;
+				Parameter.Size = Result.Uniform.Size;
+			}
+			else if (Binding.Type == ERHIBindingType::Sampler
+				&& (Binding.Name == "MaterialScenePointSampler" || Binding.Name == "MaterialSceneLinearSampler"))
+			{
+				const bool Linear = Binding.Name == "MaterialSceneLinearSampler";
+				auto Desc = FRHISamplerDesc::PointClamp();
+				if (Linear) Desc.MinFilter = Desc.MagFilter = ESamplerFilter::Linear;
+				auto& Sampler = Result.Samplers[Linear];
+				Sampler = GDynamicRHI->RHICreateSampler(Desc);
+				Parameter.Resource = Sampler.GetReference();
+			}
+			else return std::unexpected("Invalid scene texture binding");
+			Result.Parameters.push_back(Parameter);
 		}
 		return Result;
 	}
 
 	auto ResolveMaterialSceneTextureViews(const FMaterialSceneTextureBindings& Bindings,
-		const FMaterialSceneTexturePassParameters& Scene,
 		std::vector<FRHIShaderParameterResource>& Parameters) -> void
 	{
-		const size_t Start = Parameters.size();
 		Parameters.insert(Parameters.end(), Bindings.Parameters.begin(), Bindings.Parameters.end());
-		for (const auto& [Index, Field] : Bindings.Textures)
+		for (const auto& [SetIndex, BindingIndex, View] : Bindings.Textures)
 		{
-			auto* Resource = (Scene.*Field)->GetRHI();
+			auto* Resource = View->GetRHI();
 			require(Resource);
-			Parameters[Start + Index].Resource = Resource;
+			Parameters.push_back({.Resource = Resource, .SetIndex = SetIndex, .BindingIndex = BindingIndex,
+				.Type = ERHIBindingType::Texture});
 		}
 	}
 
@@ -164,7 +150,7 @@ namespace Durin
 			return false;
 		if (Depth)
 		{
-			if (!Bind(Inputs.SceneDepth, EPixelFormat::D32, Uniform.DepthViewport, Uniform.DepthTextureSize, Parameters.SceneDepth)) return false;
+			if (!Bind(Inputs.SceneDepth, EPixelFormat::D32, Uniform.DepthViewport, Uniform.DepthTextureSize, Parameters.MaterialSceneDepth)) return false;
 			const FMatrix4f Projection(Inputs.ProjectionRows[0], Inputs.ProjectionRows[1], Inputs.ProjectionRows[2], Inputs.ProjectionRows[3]);
 			const auto Determinant = glm::determinant(Projection);
 			if (!std::isfinite(Determinant) || std::abs(Determinant) <= 1.e-30f) return false;

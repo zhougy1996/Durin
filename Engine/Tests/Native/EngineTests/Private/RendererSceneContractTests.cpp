@@ -1,4 +1,3 @@
-#include "../../TestShaderCode.h"
 #include "ShaderCore.h"
 #include "RenderingThreadTest.h"
 #include "BufferVisualizationData.h"
@@ -89,27 +88,6 @@ namespace
 	static_assert(!std::is_convertible_v<Durin::FLightComponentId, Durin::FPrimitiveComponentId>);
 	static_assert(!Durin::FPrimitiveComponentId{}.IsValid());
 	static_assert(!Durin::FLightComponentId{}.IsValid());
-
-	struct FInspectionOutputParameters final
-	{
-		Durin::FRDGBufferParameter Output;
-
-		static auto GetRDGParametersMetadata()
-			-> const Durin::FRDGParametersMetadata*
-		{
-			static const std::array Members{
-				Durin::MakeRDGResourceParameterMemberMetadata<
-					FInspectionOutputParameters, decltype(Output),
-					Durin::FRDGBufferParameter>("Output", offsetof(FInspectionOutputParameters, Output), Durin::ERDGParameterMemberKind::Buffer, Durin::ERDGResourceKind::Buffer, Durin::ERDGParameterRangeKind::BufferBytes, Durin::ERDGUse::Read, Durin::ERHIAccess::GraphicsShaderRead, false),
-			};
-			static const auto Metadata =
-				Durin::MakeInlineRDGParametersMetadata<
-					FInspectionOutputParameters>(
-					"FInspectionOutputParameters", Members
-				);
-			return &Metadata;
-		}
-	};
 
 } // namespace
 
@@ -260,19 +238,18 @@ TEST_F(FRendererSceneContractTests, DeferredFullscreenBindingsAddressTheExecutin
 	ASSERT_TRUE(Map.AddParameterAllocation("Lighting", {0, 1, 1, ERHIBindingType::UniformBuffer}));
 	ASSERT_TRUE(Map.AddParameterAllocation("EnvironmentSampler", {0, 2, 1, ERHIBindingType::Sampler}));
 
-	const auto CheckPass = [&]<typename Owner>() {
-		typename Owner::FParameters Pass{};
-		FShaderParameterBindings Bindings;
-		ASSERT_TRUE(Bindings.Bind(GetShaderParametersMetadataOrNull<Owner>(), Map));
-		const void* Fields[] = {&Pass.Deferred, &Pass.Inputs.Lighting, &Pass.Inputs.Environment.EnvironmentSampler};
-		ASSERT_EQ(Bindings.GetResources().size(), std::size(Fields));
-		for (const auto& Binding : Bindings.GetResources())
-		{
-			ASSERT_LT(Binding.BindingIndex, std::size(Fields));
-			EXPECT_EQ(reinterpret_cast<const std::byte*>(&Pass) + Binding.Offset, Fields[Binding.BindingIndex]) << Binding.Name;
-		}
+	const auto CheckField = [](const FShaderParameterBindings& Bindings, const auto& Pass,
+		std::string_view Name, const void* Field) {
+		const auto* Binding = Bindings.Find(Name);
+		ASSERT_NE(Binding, nullptr) << Name;
+		EXPECT_EQ(reinterpret_cast<const std::byte*>(&Pass) + Binding->Offset, Field) << Name;
 	};
-	CheckPass.operator()<FDeferredProductionFragmentShader>();
+	FDeferredProductionFragmentShader::FParameters Pass{};
+	FShaderParameterBindings Bindings;
+	ASSERT_TRUE(Bindings.Bind(GetShaderParametersMetadataOrNull<FDeferredProductionFragmentShader>(), Map));
+	CheckField(Bindings, Pass, "Deferred", &Pass.Deferred);
+	CheckField(Bindings, Pass, "Lighting", &Pass.Inputs.Lighting);
+	CheckField(Bindings, Pass, "EnvironmentSampler", &Pass.Inputs.Environment.EnvironmentSampler);
 
 	FShaderParameterMap LightMap;
 	ASSERT_TRUE(LightMap.AddParameterAllocation("Directional", {0, 0, 1, ERHIBindingType::UniformBuffer}));
@@ -281,22 +258,9 @@ TEST_F(FRendererSceneContractTests, DeferredFullscreenBindingsAddressTheExecutin
 	FShaderParameterBindings LightBindings;
 	ASSERT_TRUE(LightBindings.Bind(GetShaderParametersMetadataOrNull<FDeferredDirectionalLightPS>(), LightMap));
 	FDeferredDirectionalLightPS::FParameters Light{};
-	const void* Fields[] = {&Light.Directional, &Light.Lighting, &Light.Shadow.DirectionalShadowSampler};
-	ASSERT_EQ(LightBindings.GetResources().size(), std::size(Fields));
-	for (const auto& Binding : LightBindings.GetResources())
-	{
-		ASSERT_LT(Binding.BindingIndex, std::size(Fields));
-		EXPECT_EQ(reinterpret_cast<const std::byte*>(&Light) + Binding.Offset, Fields[Binding.BindingIndex]);
-	}
-}
-
-static auto MakeLocalLightsShader()
-{
-	using namespace Durin;
-	FShaderReflectionData Reflection;
-	const auto ShaderFrequency = EShaderFrequency::Fragment;
-	Reflection.ResourceBindings.push_back({"LocalLights", EShaderStageFlags::Fragment, 0, 19, ERHIBindingType::BufferSRV});
-	return MakeRefCount<FRHIShader>(Durin::Testing::MakeTestShaderCode(ShaderFrequency, {}, std::move(Reflection)));
+	CheckField(LightBindings, Light, "Directional", &Light.Directional);
+	CheckField(LightBindings, Light, "Lighting", &Light.Lighting);
+	CheckField(LightBindings, Light, "DirectionalShadowSampler", &Light.Shadow.DirectionalShadowSampler);
 }
 
 TEST_F(FRendererSceneContractTests, DeferredLocalLightsBindOnlyTheDeclaredRecordRange)
@@ -317,130 +281,22 @@ TEST_F(FRendererSceneContractTests, DeferredLocalLightsBindOnlyTheDeclaredRecord
 	auto Pass = Graph.AllocParameters<FDeferredLocalLightParameters::FParameters>();
 	Pass->LocalLights = Graph.CreateSRV({Imported, Offset, Size});
 	const auto Consumer = Graph.AddPass("DeferredLights", ERDGPassType::Graphics, Pass,
-		[&](FRHICommandListImmediate& Commands, const FDeferredLocalLightParameters::FParameters& P) {
-			FShaderParameterMap Map;
-			ASSERT_TRUE(Map.AddParameterAllocation("LocalLights", {0, 19, 1, ERHIBindingType::BufferSRV}));
-			FShaderParameterBindings Bindings;
-			ASSERT_TRUE(Bindings.Bind(GetShaderParametersMetadataOrNull<FDeferredLocalLightParameters>(), Map));
-			Bindings.BindGraphParameters(*GetRDGParameterLayout<FDeferredLocalLightParameters::FParameters>());
-			const auto Shader = MakeLocalLightsShader();
-			Commands.SwitchPipeline(ERHIPipeline::Graphics);
-			Commands.SetGraphicsPipelineState(*MakeRefCount<FRHIGraphicsPipelineState>(nullptr, Shader.GetReference()));
-			SetRDGShaderParametersImpl(Commands, Shader.GetReference(), "DeferredLights", EShaderFrequency::Fragment,
-				Bindings, P.GetRDGParametersMetadata(), nullptr, &P);
+		[&](FRHICommandListImmediate&, const FDeferredLocalLightParameters::FParameters& P) {
+			const auto* View = P.LocalLights->GetRHI();
+			ASSERT_NE(View, nullptr);
+			EXPECT_EQ(View->GetBuffer(), Buffer.GetReference());
+			EXPECT_EQ(View->GetDesc().Buffer.Offset, Offset);
+			EXPECT_EQ(View->GetDesc().Buffer.Size, Size);
 		});
 	Graph.MarkPassRoot(Consumer);
 	Graph.Execute(Executor.GetImmediateCommandList());
 	Executor.Submit(ERHISubmitFlags::None);
-	ASSERT_EQ(Context.ShaderResources.size(), 1u);
-	const auto& Bound = Context.ShaderResources.front();
-	EXPECT_EQ(Bound.BindingIndex, 19u);
-	EXPECT_EQ(Bound.Type, ERHIBindingType::BufferSRV);
-	ASSERT_TRUE(MatchesShaderView(Bound.Resource, Bound.Type));
-	const auto* View = static_cast<FRHIView*>(Bound.Resource);
-	EXPECT_EQ(View->GetBuffer(), Buffer.GetReference());
-	EXPECT_EQ(View->GetDesc().Buffer.Offset, Offset);
-	EXPECT_EQ(View->GetDesc().Buffer.Size, Size);
 	const auto Capture = Graph.Capture();
 	const auto Slot = std::ranges::find(Capture.Parameters, "LocalLights", &FRDGParameterCapture::ShaderBindingName);
 	ASSERT_NE(Slot, Capture.Parameters.end());
 	EXPECT_EQ(Slot->Kind, ERDGParameterMemberKind::BufferSRV);
 	EXPECT_EQ(Slot->BufferOffset, Offset);
 	EXPECT_EQ(Slot->BufferSize, Size);
-}
-
-namespace Durin
-{
-	namespace
-	{
-		struct FDrawLocalLightsFixture
-		{
-			BEGIN_SHADER_PARAMETERS(FDrawLocalLightsFixture)
-				SHADER_PARAMETER_BUFFER_SRV(LocalLights);
-			END_SHADER_PARAMETERS()
-		};
-	}
-}
-
-TEST_F(FRendererSceneContractTests, OrdinaryDrawResourceWinsOverSameNamedPassSRV)
-{
-	using namespace Durin;
-	const auto MakeBuffer = [](const char* Name) {
-		return MakeRefCount<FRHIBuffer>(FRHIBufferCreateDesc::Create(Name, 512, 16, EBufferUsageFlags::StructuredBuffer));
-	};
-	const auto GraphBuffer = MakeBuffer("GraphLights");
-	const auto DrawBuffer = MakeBuffer("DrawLights");
-	Testing::FVisibilityReadbackContext Context;
-	FRHICommandListExecutor Executor(Context);
-	FRDGBuilder Graph;
-	Executor.GetImmediateCommandList().SwitchPipeline(ERHIPipeline::Graphics);
-	Executor.GetImmediateCommandList().Transition({GraphBuffer.GetReference(), ERHIAccess::None, ERHIAccess::GraphicsShaderRead});
-	const auto Imported = Graph.RegisterExternalBuffer(GraphBuffer, "GraphLights", ERHIAccess::GraphicsShaderRead, ERHIAccess::GraphicsShaderRead);
-	auto Pass = Graph.AllocParameters<FDeferredLocalLightParameters::FParameters>();
-	Pass->LocalLights = Graph.CreateSRV({Imported, 256, 128});
-	const auto Consumer = Graph.AddPass("DrawLights", ERDGPassType::Graphics, Pass,
-		[&](FRHICommandListImmediate& Commands, const FDeferredLocalLightParameters::FParameters& P) {
-			const auto* Metadata = GetShaderParametersMetadataOrNull<FDrawLocalLightsFixture>();
-			FShaderParameterMap Map;
-			ASSERT_TRUE(Map.AddParameterAllocation("LocalLights", {0, 19, 1, ERHIBindingType::BufferSRV}));
-			FShaderParameterBindings Bindings;
-			ASSERT_TRUE(Bindings.Bind(Metadata, Map));
-			const auto Shader = MakeLocalLightsShader();
-			auto View = MakeRefCount<FRHIShaderResourceView>(DrawBuffer, FRHIViewDesc::CreateBufferSRV().SetOffsetInBytes(64).SetNumElements(2));
-			const FDrawLocalLightsFixture::FParameters Draw{.LocalLights = View.GetReference()};
-			Commands.SwitchPipeline(ERHIPipeline::Graphics);
-			Commands.SetGraphicsPipelineState(*MakeRefCount<FRHIGraphicsPipelineState>(nullptr, Shader.GetReference()));
-			SetRDGShaderParametersImpl(Commands, Shader.GetReference(), "DrawLights", EShaderFrequency::Fragment,
-				Bindings, P.GetRDGParametersMetadata(), Metadata, &P, &Draw);
-		});
-	Graph.MarkPassRoot(Consumer);
-	Graph.Execute(Executor.GetImmediateCommandList());
-	Executor.Submit(ERHISubmitFlags::None);
-	ASSERT_EQ(Context.ShaderResources.size(), 1u);
-	const auto& Bound = Context.ShaderResources.front();
-	EXPECT_EQ(Bound.BindingIndex, 19u);
-	ASSERT_TRUE(MatchesShaderView(Bound.Resource, Bound.Type));
-	const auto* View = static_cast<FRHIView*>(Bound.Resource);
-	EXPECT_EQ(View->GetBuffer(), DrawBuffer.GetReference());
-	EXPECT_EQ(View->GetDesc().Buffer.Offset, 64u);
-	EXPECT_EQ(View->GetDesc().Buffer.Size, 32u);
-}
-
-TEST_F(FRendererSceneContractTests, ContactShadowPilotsComposeExactGraphicsAndComputeShaderAuthority)
-{
-	using ERoute = Durin::ContactShadow::ERoute;
-	const auto* Graphics = Durin::GetContactShadowRDGParametersMetadata(ERoute::Fragment);
-	const auto* Compute = Durin::GetContactShadowRDGParametersMetadata(ERoute::Compute);
-	ASSERT_NE(Graphics, nullptr);
-	ASSERT_NE(Compute, nullptr);
-	ASSERT_EQ(Graphics->Members.size(), 6u);
-	ASSERT_EQ(Compute->Members.size(), 6u);
-	for (const auto* Metadata : {Graphics, Compute})
-	{
-		EXPECT_STREQ(Metadata->Members[4].Name, "Params");
-		EXPECT_EQ(Metadata->Members[4].Kind, Durin::ERDGParameterMemberKind::Opaque);
-		EXPECT_FALSE(Metadata->Members[4].bShaderBinding);
-	}
-	for (size_t Index = 0; Index < 4; ++Index)
-	{
-		EXPECT_TRUE(Graphics->Members[Index].bShaderBinding);
-		EXPECT_TRUE(Compute->Members[Index].bShaderBinding);
-		EXPECT_EQ(Graphics->Members[Index].ShaderBindingType, Durin::ERHIBindingType::Texture);
-		EXPECT_EQ(Compute->Members[Index].ShaderBindingType, Durin::ERHIBindingType::Texture);
-		EXPECT_EQ(Graphics->Members[Index].Kind, Durin::ERDGParameterMemberKind::TextureSRV);
-		EXPECT_EQ(Compute->Members[Index].Kind, Durin::ERDGParameterMemberKind::TextureSRV);
-		EXPECT_EQ(Graphics->Members[Index].Access, Durin::ERHIAccess::GraphicsShaderRead);
-		EXPECT_EQ(Compute->Members[Index].Access, Durin::ERHIAccess::ComputeShaderRead);
-	}
-	EXPECT_FALSE(Graphics->Members.back().bShaderBinding);
-	EXPECT_EQ(Graphics->Members.back().Kind, Durin::ERDGParameterMemberKind::Nested);
-	EXPECT_STREQ(Graphics->Members.back().Name, "RenderTargets");
-	EXPECT_EQ(Graphics->Members.back().NestedParameters, Durin::FRenderTargetBindingSlots::GetRDGParametersMetadata());
-	EXPECT_TRUE(Compute->Members.back().bShaderBinding);
-	EXPECT_EQ(Compute->Members.back().Kind, Durin::ERDGParameterMemberKind::TextureUAV);
-	EXPECT_STREQ(Compute->Members.back().ShaderBindingName, "ContactVisibilityOutput");
-	EXPECT_EQ(Compute->Members.back().ShaderBindingType, Durin::ERHIBindingType::StorageImage);
-	EXPECT_EQ(Compute->Members.back().Use, Durin::ERDGUse::Write);
 }
 
 TEST_F(FRendererSceneContractTests, AmbientOcclusionRequestCarriesQualityAndRequiresDeferredInputs)
@@ -517,7 +373,7 @@ TEST_F(FRendererSceneContractTests, DirectionalShadowPassAcceptsSharedGPUSceneRe
 		Cascade.InstanceIds = Buffers[3 + Index];
 	}
 	EXPECT_TRUE(Resources[1].InstanceCulling.Scene->GPUScenePrimitiveSceneData);
-	EXPECT_TRUE(Resources[2].InstanceCulling.InstanceIds.GetBuffer());
+	EXPECT_TRUE(Resources[2].InstanceCulling.InstanceIds);
 	for (size_t Index = 0; Index < Resources.size(); ++Index)
 		EXPECT_EQ(Resources[Index].InstanceCulling.Scene->GPUSceneNumAllocatedPrimitives, 10u + Index);
 	// The same resource must still be declared by every consuming logical pass.
@@ -1259,9 +1115,8 @@ TEST_F(FRendererSceneContractTests, SceneRenderGraphInspectionPublishesOwningSna
 			"Scene.Output", 4, 4, Durin::EBufferUsageFlags::ShaderResource));
 		const auto Output = Builder.RegisterExternalBuffer(Backing, "Scene.Output",
 			Durin::ERHIAccess::GraphicsShaderRead, Durin::ERHIAccess::GraphicsShaderRead);
-		auto Parameters = Builder.AllocParameters<FInspectionOutputParameters>();
-		Parameters->Output = {Output, 0, 4};
-		const auto Final = Builder.AddPass("Scene.FinalOutput", Durin::ERDGPassType::Graphics, Parameters, Durin::RDGTest::Noop);
+		const auto Final = Durin::RDGTest::AddPass(Builder, "Scene.FinalOutput", Durin::ERDGPassType::Graphics,
+			Durin::RDGTest::FBuffer{{Output, Durin::ERDGUse::Read, Durin::ERHIAccess::GraphicsShaderRead}});
 		Builder.MarkPassRoot(Final, "offscreen-output");
 		Durin::FRHICommandListExecutor Executor;
 		Builder.Execute(Executor.GetImmediateCommandList());
@@ -1270,9 +1125,9 @@ TEST_F(FRendererSceneContractTests, SceneRenderGraphInspectionPublishesOwningSna
 	}
 	ASSERT_EQ(Snapshot.Passes.size(), 1u);
 	EXPECT_EQ(Snapshot.Passes[0].Name, "Scene.FinalOutput");
-	EXPECT_EQ(Snapshot.Passes[0].ParameterStructName, "FInspectionOutputParameters");
+	EXPECT_EQ(Snapshot.Passes[0].ParameterStructName, "FBuffer");
 	ASSERT_EQ(Snapshot.Parameters.size(), 1u);
-	EXPECT_EQ(Snapshot.Parameters[0].FieldPath, "FInspectionOutputParameters.Output");
+	EXPECT_EQ(Snapshot.Parameters[0].FieldPath, "FBuffer.Buffer");
 	ASSERT_EQ(Snapshot.CullingDecisions.size(), 1u);
 	EXPECT_EQ(Snapshot.CullingDecisions[0].Reason, "offscreen-output");
 }

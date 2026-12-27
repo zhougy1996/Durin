@@ -62,9 +62,7 @@ namespace Durin::Testing
 
 		auto RHIBlockUntilGPUIdle() -> void override { ++GPUIdleWaits; }
 		uint32 GPUIdleWaits = 0;
-		std::vector<FRHIShaderParameterResource> ShaderResources;
-		auto RHISetShaderParameters(FRHIShader*, const std::span<const FRHIShaderParameterResource>& Parameters) -> void override
-		{ ShaderResources.assign(Parameters.begin(), Parameters.end()); }
+		auto RHISetShaderParameters(FRHIShader*, const std::span<const FRHIShaderParameterResource>&) -> void override {}
 		auto RHIDraw(const FRHIDrawArguments& Arguments) -> void override {  }
 		auto RHIDrawIndexed(const FRHIDrawIndexedArguments& Arguments) -> void override {  }
 		auto RHIEnqueueBufferReadback(FRHIBuffer*, uint32, uint32, std::shared_ptr<RHIPrivate::FReadbackState> Request) -> void override

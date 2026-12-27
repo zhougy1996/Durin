@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 
 #include "RDG/RDG.h"
+#include "RDG/RDGParameterStruct.h"
 
 namespace Durin
 {
@@ -40,52 +41,16 @@ namespace Durin
 		}
 	};
 
-	struct FInstanceShaderAccessParameters final
-	{
-		FRDGTextureAccess Texture;
-		FRDGBufferAccess Buffer;
-
-		static auto GetRDGParametersMetadata() -> const FRDGParametersMetadata*
-		{
-			static const std::array Members{
-				WithRDGShaderBinding(MakeRDGTextureAccessMetadata<FInstanceShaderAccessParameters, decltype(Texture)>(
-					"Texture", offsetof(FInstanceShaderAccessParameters, Texture)), ERHIBindingType::Texture, "Texture"),
-				WithRDGShaderBinding(MakeRDGBufferAccessMetadata<FInstanceShaderAccessParameters, decltype(Buffer)>(
-					"Buffer", offsetof(FInstanceShaderAccessParameters, Buffer)), ERHIBindingType::BufferSRV, "Buffer")};
-			static const auto Metadata = MakeInlineRDGParametersMetadata<FInstanceShaderAccessParameters>(
-				"FInstanceShaderAccessParameters", Members);
-			return &Metadata;
-		}
-	};
-
 	inline auto CreateTestWordBuffer(FRDGBuilder& Graph, std::string_view Name) -> FRDGBufferRef
 	{
 		return Graph.CreateBuffer({.Buffer = FRHIBufferDesc(4, 4,
 			EBufferUsageFlags::ShaderResource | EBufferUsageFlags::UnorderedAccess)}, Name);
 	}
 
-	struct FLargeBufferGraphParameters final
-	{
-		std::array<FRDGBufferParameter, 128> Buffers;
-
-		static auto GetRDGParametersMetadata()
-			-> const FRDGParametersMetadata*
-		{
-			static const std::array Members{
-				MakeRDGResourceParameterMemberMetadata<
-					FLargeBufferGraphParameters, decltype(Buffers),
-					FRDGBufferParameter>("Buffers",
-						offsetof(FLargeBufferGraphParameters, Buffers),
-						ERDGParameterMemberKind::Buffer,
-						ERDGResourceKind::Buffer,
-						ERDGParameterRangeKind::BufferBytes,
-						ERDGUse::Write, ERHIAccess::GraphicsShaderReadWrite, true),
-			};
-			static const auto Metadata =
-				MakeInlineRDGParametersMetadata<FLargeBufferGraphParameters>(
-					"FLargeBufferGraphParameters", Members);
-			return &Metadata;
-		}
-	};
+	BEGIN_RDG_PARAMETERS(FLargeBufferGraphParameters, inline)
+		RDG_PARAMETER_FIELD(Buffers, (std::array<FRDGBufferRef, 128>), MakeRDGResourceMetadata,
+			ERDGUse::Write, ERHIAccess::GraphicsShaderReadWrite, true)
+	END_RDG_PARAMETERS();
+	inline DEFINE_RDG_PARAMETERS(FLargeBufferGraphParameters)
 
 }

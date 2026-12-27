@@ -117,7 +117,7 @@ namespace Durin::Tests
 					const auto Buffer = Builder.CreateBuffer({.Buffer = FRHIBufferDesc(
 						Request.Megabytes * uint32(MiB), 4, EBufferUsageFlags::UnorderedAccess)}, Name);
 					RDGTest::AddPass(Builder, "Write" + Name, ERDGPassType::Compute,
-						RDGTest::FBuffer{{Buffer, 0, Request.Megabytes * MiB, ERDGUse::Write, ERHIAccess::ComputeShaderReadWrite, true}});
+						RDGTest::FBuffer{{Buffer, ERDGUse::Write, ERHIAccess::ComputeShaderReadWrite, true}});
 					if (Request.bExtracted)
 						Builder.QueueBufferExtraction(Buffer, &ExportedBuffers[Index - 1],
 							ERHIAccess::ComputeShaderReadWrite);
@@ -158,14 +158,14 @@ namespace Durin::Tests
 				const auto B = Graph.CreateBuffer({.Buffer = Desc}, "Later");
 				auto Write = [&](FRDGBufferRef Buffer) {
 					RDGTest::AddPass(Graph, "Write", ERDGPassType::Compute,
-						RDGTest::FBuffer{{Buffer, 0, 64, ERDGUse::Write, ERHIAccess::ComputeShaderReadWrite, true}});
+						RDGTest::FBuffer{{Buffer, ERDGUse::Write, ERHIAccess::ComputeShaderReadWrite, true}});
 				};
 				Write(A);
 				const auto Async = RDGTest::AddPass(Graph, "Compute", ERDGPassType::Compute,
-					RDGTest::FBuffer{{A, 0, 64, ERDGUse::Read, ERHIAccess::ComputeShaderRead}});
+					RDGTest::FBuffer{{A, ERDGUse::Read, ERHIAccess::ComputeShaderRead}});
 				Graph.SetPassAsyncComputeEligible(Async);
 				const auto Graphics = RDGTest::AddPass(Graph, "Graphics", ERDGPassType::Graphics,
-					RDGTest::FBuffer{{A, 0, 64, ERDGUse::Read, ERHIAccess::GraphicsShaderRead}});
+					RDGTest::FBuffer{{A, ERDGUse::Read, ERHIAccess::GraphicsShaderRead}});
 				// Even a wait covering both readers does not cover the terminal join.
 				Graph.AddPassDependency(Async, Graphics);
 				Write(B);
@@ -200,7 +200,7 @@ namespace Durin::Tests
 				{
 					const auto Buffer = Graph.CreateBuffer({.Buffer = FRHIBufferDesc(64, 4, EBufferUsageFlags::UnorderedAccess)}, std::format("Buffer{}", Index));
 					RDGTest::AddPass(Graph, std::format("Write{}", Index), ERDGPassType::Compute,
-						RDGTest::FBuffer{{Buffer, 0, 64, ERDGUse::Write, ERHIAccess::ComputeShaderReadWrite, true}},
+						RDGTest::FBuffer{{Buffer, ERDGUse::Write, ERHIAccess::ComputeShaderReadWrite, true}},
 						[&](FRHICommandListImmediate&) { ++Callbacks; });
 				}
 				Graph.Execute(Executor.GetImmediateCommandList(), &Allocator);

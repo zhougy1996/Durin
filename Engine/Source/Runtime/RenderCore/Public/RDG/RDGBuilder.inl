@@ -25,7 +25,8 @@ namespace Durin
 
 	template<typename ParameterStruct, typename ExecuteFunction>
 	auto FRDGBuilder::AddPassInternal(FRDGEventName Name, ERDGPassType Type,
-		const ParameterStruct* Parameters, ExecuteFunction&& Callback, const FRDGRasterPassOptions* Raster) -> FRDGPassHandle
+		const ParameterStruct* Parameters, ExecuteFunction&& Callback, const FRDGRasterPassOptions* Raster,
+		const FRDGBufferTransfer* Transfer) -> FRDGPassHandle
 	{
 		// Preserve the existing recording mode for callbacks accepting both forms.
 		constexpr bool bWithParameters = RDGPrivate::CPassRecorder<ExecuteFunction, const ParameterStruct&>;
@@ -38,6 +39,7 @@ namespace Durin
 			sizeof(FPass), alignof(FPass));
 		auto* Pass = std::construct_at(reinterpret_cast<FPass*>(Init.Storage), Init, std::forward<ExecuteFunction>(Callback));
 		if (Raster) Pass->Raster = *Raster;
+		Pass->BufferTransfer = Transfer;
 		return AddParameterizedPass(Pass);
 	}
 } // namespace Durin

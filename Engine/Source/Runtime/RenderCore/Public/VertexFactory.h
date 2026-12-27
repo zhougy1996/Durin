@@ -34,11 +34,6 @@ namespace Durin
 	using FGetPSOPrecacheVertexFetchElements = void (*)(EVertexInputStreamType, FVertexDeclarationElementList&);
 
 	class FVertexFactoryBinding;
-	struct FVertexFactoryShaderParameters
-	{
-		std::vector<FShaderParameterBinding> Fields;
-	};
-
 	template<EShaderFrequency Frequency, class FactoryClass>
 	struct TVertexFactoryParameterTraits;
 
@@ -52,7 +47,7 @@ namespace Durin
 		std::string_view MaterialEntryInclude;
 		FShouldCompilePermutationFunction ShouldCompile = nullptr;
 		FModifyCompilationEnvironmentFunction ModifyEnvironment = nullptr;
-		using FBindElement = bool (*)(const FVertexFactoryShaderParameters&,
+		using FBindElement = bool (*)(const FShaderParameterBindings&,
 			const FVertexFactoryBinding&, std::vector<FRHIShaderParameterResource>&);
 		std::array<const FShaderParametersMetadata*, size_t(EShaderFrequency::Count)> ParameterLayouts{};
 		std::array<FBindElement, size_t(EShaderFrequency::Count)> ElementBindings{};
@@ -62,12 +57,12 @@ namespace Durin
 		{
 			using Owner = typename TVertexFactoryParameterTraits<Frequency, FactoryClass>::ParameterClass;
 			ParameterLayouts[size_t(Frequency)] = Owner::GetParametersMetadata();
-			ElementBindings[size_t(Frequency)] = [](const FVertexFactoryShaderParameters& Parameters,
+			ElementBindings[size_t(Frequency)] = [](const FShaderParameterBindings& Parameters,
 				const FVertexFactoryBinding& Binding,
 				std::vector<FRHIShaderParameterResource>& Out) {
 				typename Owner::FParameters Values{};
 				if (!Owner::GetElementShaderBindings(Binding, Values)) return false;
-				auto Resources = ResolveShaderParameterResources(*Owner::GetParametersMetadata(), Parameters.Fields, &Values);
+				auto Resources = ResolveShaderParameterResources(*Owner::GetParametersMetadata(), Parameters, &Values);
 				if (std::ranges::any_of(Resources, [](const auto& Resource) { return !Resource.Resource; })) return false;
 				if (Out.empty()) Out = std::move(Resources);
 				else Out.insert(Out.end(), Resources.begin(), Resources.end());
@@ -88,14 +83,14 @@ namespace Durin
 		auto operator=(const FVertexFactoryType&) -> FVertexFactoryType& = delete;
 		auto GetShaderParameterLayout(EShaderFrequency Frequency) const -> const FShaderParametersMetadata*
 		{ return ShaderDescription.ParameterLayouts[size_t(Frequency)]; }
-		auto GetShaderParameterElementShaderBindings(EShaderFrequency Frequency, const FVertexFactoryShaderParameters& Parameters,
+		auto GetShaderParameterElementShaderBindings(EShaderFrequency Frequency, const FShaderParameterBindings& Parameters,
 			const FVertexFactoryBinding& Binding, std::vector<FRHIShaderParameterResource>& Out) const -> bool
 		{
 			const auto Bind = ShaderDescription.ElementBindings[size_t(Frequency)];
 			return !Bind || Bind(Parameters, Binding, Out);
 		}
 		RENDERCORE_API auto CreateShaderParameters(EShaderFrequency Frequency, const FShaderParameterMap& Map) const
-			-> std::optional<FVertexFactoryShaderParameters>;
+			-> std::optional<FShaderParameterBindings>;
 		auto GetShaderDescription() const -> const FVertexFactoryShaderDescription& { return ShaderDescription; }
 		auto ShouldCompilePermutation(const FShaderPermutationParameters& P) const -> bool
 		{ return !ShaderDescription.ShouldCompile || ShaderDescription.ShouldCompile(P); }

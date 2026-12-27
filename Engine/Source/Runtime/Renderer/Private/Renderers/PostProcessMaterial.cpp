@@ -156,8 +156,8 @@ namespace Durin
 		Graph.AddRasterPass(RDG_EVENT_NAME("Scene.PostProcessMaterial"), Effect,
 			[Material = std::move(Material), Bindings = std::move(*Bindings), &View, &Geometry,
 			 Format = Output.Texture->Desc.Format, Load = Output.LoadAction](FRHICommandListImmediate& Cmd,
-				const FMaterialEffectParameters& P) {
-				PostProcess::DrawMaterial(Cmd, Geometry, *Material, View, Bindings, P.Scene, Format, Load);
+				const FMaterialEffectParameters&) {
+				PostProcess::DrawMaterial(Cmd, Geometry, *Material, View, Bindings, Format, Load);
 			}, Raster);
 		return FScreenPassTexture{Output.Texture, Output.ViewMin, Output.ViewSize};
 	}

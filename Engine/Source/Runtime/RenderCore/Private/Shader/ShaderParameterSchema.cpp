@@ -108,15 +108,15 @@ namespace Durin
 						&& Member.Kind != EShaderParameterMemberKind::Value))
 						return std::unexpected("Invalid shader parameter member kind");
 					Schema.Fields.push_back({Path, ShaderName, Member.Kind,
-						Member.Type,
-						Member.ArraySize, Member.Kind == EShaderParameterMemberKind::Value ? Member.Size : 0, Member.bOptional || Member.bGraphResource,
+						GetBindingType(Member.Type),
+						Member.ArraySize, Member.Kind == EShaderParameterMemberKind::Value ? Member.Size : 0, Member.bOptional || IsGraphParameter(Member.Type),
 						Member.ShaderType ? Member.ShaderType : "", Member.OwnerName ? Member.OwnerName : "", Member.Scope});
 					if (HostBindings && Member.Kind == EShaderParameterMemberKind::Resource)
 						HostBindings->push_back({Schema.Fields.back().ShaderName, Offset + Member.Offset,
-							0, 0, Member.Type, Member.ArraySize, Member.bGraphResource,
+							0, 0, Member.Type, Member.ArraySize,
 							Member.OwnerName ? Member.OwnerName : "", Member.Scope});
 					Schema.Fields.back().ResourceShape = InferShaderParameterResourceShape(
-						Schema.Fields.back().ShaderType, Member.Type);
+						Schema.Fields.back().ShaderType, GetBindingType(Member.Type));
 					Schema.Fields.back().ConstantBufferSize = Member.ConstantBufferSize;
 					Schema.Fields.back().ConstantMembers.assign(Member.ConstantMembers.begin(), Member.ConstantMembers.end());
 				}
@@ -143,6 +143,12 @@ namespace Durin
 		std::vector<const FShaderParametersMetadata*> Stack;
 		auto Result = Collect(Metadata, {}, {}, Stack, Schema, 0, &HostBindings);
 		if (!Result) return std::unexpected(Result.error());
+		if (std::ranges::any_of(HostBindings, [](const auto& Field) { return IsGraphParameter(Field.Type); }))
+		{
+			for (size_t Index = 1; Index < HostBindings.size(); ++Index)
+				if (HostBindings[Index - 1].Offset >= HostBindings[Index].Offset)
+					return std::unexpected(std::format("RDG shader member '{}' is out of order", HostBindings[Index].Name));
+		}
 		return Canonicalize(std::move(Schema));
 	}
 

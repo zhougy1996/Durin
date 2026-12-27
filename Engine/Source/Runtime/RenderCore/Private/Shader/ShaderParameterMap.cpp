@@ -1,32 +1,7 @@
 #include "Shader/ShaderParameterMap.h"
-#include "RDG/RDGParameters.h"
 
 namespace Durin
 {
-	void FShaderParameterBindings::BindGraphParameters(const FRDGParameterLayout& Layout)
-	{
-		GraphLayout = &Layout;
-		GraphMembers.clear();
-		GraphMembers.reserve(Resources.size());
-		for (auto& Binding : Resources)
-		{
-			const FRDGParameterMemberMetadata* Member = nullptr;
-			if (Binding.bGraphResource)
-			{
-				Layout.EnumerateShaderBindings([&](const auto& Field) {
-					if (Binding.Name != Field.Member->ShaderBindingName) return;
-					requiref(!Member, "Ambiguous graph binding '{}'", Binding.Name);
-					Member = Field.Member;
-					Binding.Offset = Field.Offset;
-				});
-				requiref(Member, "binding '{}' has no composed graph member", Binding.Name);
-				requiref(Member->ShaderBindingType == Binding.Type, "binding '{}' type does not match", Binding.Name);
-				requiref(Member->ArraySize == Binding.ArraySize, "binding '{}' array extent does not match", Binding.Name);
-			}
-			GraphMembers.push_back(Member);
-		}
-	}
-
 	auto FShaderParameterMap::AddParameterAllocation(std::string_view Name, const FParameterAllocation& Allocation)
 		-> FShaderOperationResult
 	{
@@ -69,6 +44,27 @@ namespace Durin
 		return Map;
 	}
 
+	auto FShaderParameterBindings::Find(std::string_view Name) const -> const FShaderParameterBinding*
+	{
+		for (const auto& List : {GetResources(), GetUniformBuffers(), GetGraphUniformBuffers()})
+		{
+			const auto It = std::ranges::find(List, Name, &FShaderParameterBinding::Name);
+			if (It != List.end()) return &*It;
+		}
+		return nullptr;
+	}
+
+	auto FShaderParameterBindings::Add(FShaderParameterBinding Binding) -> void
+	{
+		DescriptorCount += Binding.ArraySize;
+		switch (Binding.Type)
+		{
+		case EShaderParameterType::UniformBuffer: UniformBuffers.push_back(std::move(Binding)); break;
+		case EShaderParameterType::GraphUniformBuffer: GraphUniformBuffers.push_back(std::move(Binding)); break;
+		default: Resources.push_back(std::move(Binding)); break;
+		}
+	}
+
 	auto FShaderParameterBindings::BindRegistered(std::span<const FShaderParameterBinding> Fields,
 		const FShaderParameterMap& Map) -> void
 	{
@@ -77,18 +73,15 @@ namespace Durin
 			{
 				Binding.SetIndex = Allocation->SetIndex;
 				Binding.BindingIndex = Allocation->BaseIndex;
-				Resources.push_back(std::move(Binding));
+				Add(std::move(Binding));
 			}
 	}
 
 	auto FShaderParameterBindings::Bind(const FShaderParametersMetadata* Metadata, const FShaderParameterMap& ParameterMap)
 		-> FShaderOperationResult
 	{
-		Resources.clear();
-		GraphMembers.clear();
-		GraphLayout = nullptr;
+		*this = {};
 		if (!Metadata) return {};
-		std::vector<FShaderParameterBinding> Candidate;
 		std::vector<const FShaderParametersMetadata*> Stack;
 		std::map<std::string, std::string> Paths;
 		auto Visit = [&](auto&& Self, const FShaderParametersMetadata& Struct, uint32 Offset,
@@ -126,19 +119,19 @@ namespace Durin
 				const auto* Allocation = ParameterMap.FindParameterAllocation(Name);
 				if (!Allocation)
 				{
-					if (Member.bOptional || Member.bGraphResource) continue;
+					if (Member.bOptional || IsGraphParameter(Member.Type)) continue;
 					return std::unexpected(std::format("Shader parameter '{}' was not found in compiler allocations", Name));
 				}
-				if (Allocation->Type != Member.Type || Allocation->Size != Member.ArraySize)
+				if (Allocation->Type != GetBindingType(Member.Type) || Allocation->Size != Member.ArraySize)
 					return std::unexpected(std::format("Shader parameter '{}' kind or array does not match compiler allocation", Name));
-				Candidate.push_back({Name, Offset + Member.Offset, Allocation->SetIndex, Allocation->BaseIndex,
-					Member.Type, Allocation->Size, Member.bGraphResource, Member.OwnerName ? Member.OwnerName : "", Member.Scope});
+				Add({Name, Offset + Member.Offset, Allocation->SetIndex, Allocation->BaseIndex,
+					Member.Type, Allocation->Size, Member.OwnerName ? Member.OwnerName : "", Member.Scope});
 			}
 			Stack.pop_back();
 			return {};
 		};
 		auto Result = Visit(Visit, *Metadata, 0, {}, {});
-		if (Result) Resources = std::move(Candidate);
+		if (!Result) *this = {};
 		return Result;
 	}
 }

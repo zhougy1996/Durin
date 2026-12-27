@@ -4,7 +4,7 @@
 #include "Containers/InlineAllocator.h"
 #include "RHITransition.h"
 #include "RHITextureReference.h"
-#include "RDGTextureView.h"
+#include "RHIResources.h"
 #include "Experimental/RHITransientAliasing.h"
 #include "RHICommandList.h"
 #include "Misc/Time.h"
@@ -17,7 +17,7 @@
 
 namespace Durin::RDGPrivate
 {
-	auto GetOrCreateShaderTextureView(FRHICommandListBase& Commands, FRHITextureViewCache& Cache, FRHITexture* Texture,
+	static auto GetOrCreateShaderTextureView(FRHICommandListBase& Commands, FRHITextureViewCache& Cache, FRHITexture* Texture,
 		const FRHITextureSubresourceRange& Range, ERHITextureViewUsage Usage) -> TRefCountPtr<FRHIView>
 	{
 		if (Texture && Texture->GetResourceType() == ERHIResourceType::TextureReference)
@@ -98,32 +98,19 @@ namespace Durin
 
 	auto FGraphUniformBuffer::CreateRHI(FRHICommandListBase& Commands, const FRDGPassResources& Resources) -> void
 	{
-		const auto& Type = *Parameters.GetMetadata();
-		FRHIUniformBufferLayout UniformLayout;
-		UniformLayout.StaticSlot = Type.StaticSlot;
+		const auto& Layout = *Parameters.GetMetadata()->UniformLayout;
+		const auto* Data = static_cast<const std::byte*>(Parameters.GetContents());
 		FByteView Constants;
+		if (Layout.Constants) Constants = FByteView(Data + Layout.Constants->Offset, Layout.RHI.ConstantBufferSize);
 		std::vector<FRHIResource*> References;
-		for (const auto& Member : Type.Members)
+		References.reserve(Layout.Resources.size());
+		for (const auto* Member : Layout.Resources)
 		{
-			if (!Member.bShaderBinding) continue;
-			require(Member.ArraySize == 1);
-			const auto* Address = static_cast<const std::byte*>(Parameters.GetContents()) + Member.Offset;
-			if (Member.Kind == ERDGParameterMemberKind::Opaque && Member.ShaderBindingType == ERHIBindingType::Sampler)
-			{
-				require(Member.ElementSize == sizeof(FRHISampler*));
+			const auto* Address = Data + Member->Offset;
+			if (Member->Kind == ERDGParameterMemberKind::Sampler)
 				References.push_back(*reinterpret_cast<FRHISampler* const*>(Address));
-			}
-			else if (Member.Kind == ERDGParameterMemberKind::Opaque)
+			else if (Member->Kind == ERDGParameterMemberKind::TextureSRV)
 			{
-				// One inline constant block shares the uniform buffer with its resource table.
-				require(Member.ShaderBindingType == ERHIBindingType::UniformBuffer && Constants.empty());
-				UniformLayout.ConstantBufferSize = Member.ElementSize;
-				Constants = FByteView(Address, Member.ElementSize);
-				continue;
-			}
-			else if (Member.Kind == ERDGParameterMemberKind::TextureSRV)
-			{
-				require(Member.ShaderBindingType == ERHIBindingType::Texture);
 				const auto View = *reinterpret_cast<const FRDGTextureSRVRef*>(Address);
 				auto* Texture = View ? Resources.GetDeclaredTextureView(View) : nullptr;
 				require(!View || Texture);
@@ -131,15 +118,13 @@ namespace Durin
 			}
 			else
 			{
-				require(Member.Kind == ERDGParameterMemberKind::BufferSRV && Member.ShaderBindingType == ERHIBindingType::BufferSRV);
 				const auto View = *reinterpret_cast<const FRDGBufferSRVRef*>(Address);
-				auto* StorageView = View ? Resources.GetDeclaredBufferView(View) : nullptr;
-				require(!View || StorageView);
-				References.push_back(StorageView);
+				auto* Buffer = View ? Resources.GetDeclaredBufferView(View) : nullptr;
+				require(!View || Buffer);
+				References.push_back(Buffer);
 			}
-			UniformLayout.Resources.push_back({Member.ShaderBindingType});
 		}
-		Native = Commands.CreateUniformBuffer(UniformLayout, ERHIBufferLifetimeUsage::SingleFrame, Constants, References);
+		Native = Commands.CreateUniformBuffer(Layout.RHI, ERHIBufferLifetimeUsage::SingleFrame, Constants, References);
 		require(Native);
 	}
 
@@ -489,10 +474,7 @@ namespace Durin
 				if (View->Native) continue;
 				auto* Buffer = View->GetBuffer()->Native;
 				auto& Views = State->Execution.Backings[View->GetBuffer()->Index].BufferViews;
-				const bool Read = View->ViewKind == ERDGParameterMemberKind::BufferSRV;
-				const auto Type = View->Format == EPixelFormat::Unknown
-					? (Read ? ERHIBindingType::BufferSRV : ERHIBindingType::BufferUAV)
-					: (Read ? ERHIBindingType::TexelBufferSRV : ERHIBindingType::TexelBufferUAV);
+				const auto Type = View->GetBindingType();
 				const auto Range = View->GetRange();
 				auto Native = CreateShaderBufferView(CommandList, Buffer, Type,
 					static_cast<uint32>(Range.Offset), static_cast<uint32>(Range.Size), View->Format);
@@ -501,7 +483,7 @@ namespace Durin
 			}
 			for (auto* Uniform : State->Compiled->RuntimePasses[Index].Declaration.UniformBuffers)
 			{
-				if (Uniform->Native || !Uniform->Parameters.GetMetadata()->bResourceUniformBuffer) continue;
+				if (Uniform->Native) continue;
 				Uniform->CreateRHI(CommandList, FRDGPassResources(*State, Index));
 				++State->Execution.AllocationStatistics.UniformBuffersCreated;
 			}
@@ -899,23 +881,9 @@ namespace Durin
 				Defaults[Slot] ? Defaults[Slot]->Native.GetReference() : nullptr);
 	}
 
-	auto FRDGPassResources::ValidateReadback(const FRDGBufferAccess& Source) const -> void
-	{
-		const auto SourceRange = Source.Binding.GetRange();
-		require(Source.Binding.GetBuffer()->Owner == Graph.Owner);
-		const auto& Pass = Graph.Compiled->RuntimePasses[PassIndex].Declaration;
-		bool bDeclared = false;
-		EnumerateResources(Pass, ERDGResourceKind::Buffer, [&](const FLoweredParameter& Use) {
-			const auto Range = Use.BufferBinding.GetRange();
-			bDeclared |= Use.ResourceIndex == Source.Binding.GetBuffer()->Index && Use.Access == ERHIAccess::TransferRead
-				&& Use.Use == ERDGUse::Read && SourceRange.Offset >= Range.Offset && SourceRange.Size <= Range.Size
-				&& SourceRange.Offset - Range.Offset <= Range.Size - SourceRange.Size;
-		});
-		requiref(bDeclared, "RDG pass '{}' readback exceeds its declared transfer read.", Pass.Name);
-	}
-
 	template<ERDGResourceKind Kind>
-	auto FRDGPassResources::GetDeclaredResource(const TRDGResource<Kind>* Resource) const -> typename TRDGResource<Kind>::FNative*
+	auto FRDGPassResources::GetDeclaredResource(const TRDGResource<Kind>* Resource, ERHIAccess RequiredAccess) const
+		-> typename TRDGResource<Kind>::FNative*
 	{
 		requiref(Resource && Resource->Owner == Graph.Owner, "RDG resource belongs to a different graph.");
 		const auto& Pass = Graph.Compiled->Passes[PassIndex];
@@ -927,7 +895,7 @@ namespace Durin
 				});
 			else
 				return std::ranges::any_of(Declaration.BufferStates, [&](const auto& State) {
-					return State.Buffer == Resource && State.bDirectAccess;
+					return State.Buffer == Resource && State.bDirectAccess && EnumHasAllFlags(State.State.Access, RequiredAccess);
 				});
 		}();
 		requiref(bDeclared,
@@ -953,17 +921,10 @@ namespace Durin
 		return std::ranges::contains(Graph.Compiled->RuntimePasses[PassIndex].Declaration.TextureViews, View);
 	}
 
-	auto FRDGPassResources::GetDeclaredUniformBuffer(const void* Data) const -> FRHIUniformBuffer*
+	auto FRDGPassResources::GetDeclaredUniformBuffer(const FGraphUniformBuffer* Uniform) const -> FRHIUniformBuffer*
 	{
-		for (const auto* Uniform : Graph.Compiled->RuntimePasses[PassIndex].Declaration.UniformBuffers)
-			if (Uniform->Parameters.GetContents() == Data) return Uniform->Native.GetReference();
-		return nullptr;
-	}
-
-	auto FRDGPassResources::GetTextureViewCache(FRDGTextureRef Handle) const -> FRHITextureViewCache&
-	{
-		GetTexture(Handle);
-		return *Graph.Execution.Backings[Handle->Index].TextureViews;
+		const auto& Declared = Graph.Compiled->RuntimePasses[PassIndex].Declaration.UniformBuffers;
+		return std::ranges::contains(Declared, Uniform) ? Uniform->Native.GetReference() : nullptr;
 	}
 
 	auto FRDGPassResources::GetTexture(FRDGTextureRef Texture) const -> FRHITexture*

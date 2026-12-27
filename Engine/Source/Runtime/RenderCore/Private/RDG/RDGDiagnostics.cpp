@@ -19,15 +19,16 @@ namespace Durin
 			const std::string& Prefix) -> void {
 			for (const auto& Member : Type.Members)
 			{
-				if (Member.Kind == ERDGParameterMemberKind::Opaque) continue;
+				using enum ERDGParameterMemberKind;
+				if (IsRDGNonResource(Member.Kind)) continue;
 				for (uint32 Slot = 0; Slot < Member.ArraySize; ++Slot)
 				{
 					auto Path = Prefix + "." + Member.Name;
 					if (Member.ArraySize > 1) Path += std::format("[{}]", Slot);
 					const auto* Data = Base ? Base + Member.Offset + Slot * Member.ElementSize : nullptr;
-					if (Member.Kind == ERDGParameterMemberKind::Nested)
+					if (Member.Kind == Nested || Member.Kind == UniformBuffer)
 					{
-						if (Data && Member.ReadUniform) Data = static_cast<const std::byte*>(Member.ReadUniform(Data));
+						if (Data && Member.Kind == UniformBuffer) Data = static_cast<const std::byte*>(reinterpret_cast<const FRDGUniformBufferRef*>(Data)->GetContents());
 						Self(Self, *Member.NestedParameters, Data, Path);
 						continue;
 					}
@@ -54,7 +55,8 @@ namespace Durin
 		auto* Result = Diagnostics.get();
 		for (uint32 Index = 0; Index < State->Passes.size(); ++Index)
 		{
-			EnumerateDiagnosticFields(State->Passes[Index]->GetParameters(),
+			const auto& Pass = *State->Passes[Index];
+			EnumerateDiagnosticFields(Pass.GetParameters(),
 				[&](const auto& Member, uint32 Slot, const void* Data, const std::string& Path) {
 					FAttachmentAccess Uses;
 					if (Data)
@@ -62,18 +64,28 @@ namespace Durin
 						if (Member.Kind == ERDGParameterMemberKind::ColorAttachmentBinding
 							|| Member.Kind == ERDGParameterMemberKind::DepthStencilAttachmentBinding)
 							Uses = ResolveAttachment(Member, Data, Slot);
-						else Uses.Primary = ResolveResource(Member, Data);
+						else Uses.Primary = ResolveResource(Member, Pass.Type, Data);
 					}
 					const bool bPresent = Uses.Primary.Member != nullptr;
-					if (!bPresent) Uses.Primary = MakeParameterUse(Member);
+					if (!bPresent) Uses.Primary = MakeParameterUse(Member, Pass.Type);
 					const auto Capture = [&](const FLoweredParameter& Use, std::string FieldPath) {
-						const auto Range = bPresent && Use.Kind == ERDGResourceKind::Buffer
-							? Use.BufferBinding.GetRange() : FRDGBufferInterval{};
+						FRDGBufferInterval Range;
+						if (bPresent && Use.Kind == ERDGResourceKind::Buffer)
+						{
+							if (const auto* Transfer = State->Passes[Index]->BufferTransfer)
+								Range = {Use.Use == ERDGUse::Read ? Transfer->SourceOffset : Transfer->DestinationOffset, Transfer->NumBytes};
+							else if (Use.BufferView) Range = Use.BufferView->GetRange();
+							else Range.Size = State->Resources[Use.ResourceIndex].GraphBuffer->GetDesc().Size;
+						}
+						std::optional<ERHIBindingType> BindingType;
+						if (Use.BufferView) BindingType = Use.BufferView->GetBindingType();
+						else if (Member.Kind == ERDGParameterMemberKind::TextureSRV) BindingType = ERHIBindingType::Texture;
+						else if (Member.Kind == ERDGParameterMemberKind::TextureUAV) BindingType = ERHIBindingType::StorageImage;
 						Result->Parameters.push_back({
 							.PassDeclarationIndex = Index,
 							.FieldPath = std::move(FieldPath),
 							.Kind = Member.Kind,
-							.ResourceKind = Member.ResourceKind,
+							.ResourceKind = Use.Kind,
 							.bPresent = bPresent,
 							.ResourceId = bPresent ? Use.ResourceIndex : std::numeric_limits<uint32>::max(),
 							.Use = Use.Use,
@@ -85,8 +97,8 @@ namespace Durin
 							.bStore = Use.bStore,
 							.bPassManagedTransition = Use.bPassManagedTransition,
 							.ResultAccess = Use.ResultAccess,
-							.ShaderBindingName = Member.bShaderBinding ? Member.ShaderBindingName : "",
-							.ShaderBindingType = Member.bShaderBinding ? std::optional(Member.ShaderBindingType) : std::nullopt,
+							.ShaderBindingName = IsRDGShaderView(Member.Kind) ? Member.Name : "",
+							.ShaderBindingType = BindingType,
 							.LoadAction = Use.LoadAction,
 							.StoreAction = Use.bStore ? ERHIRenderTargetStoreAction::Store : ERHIRenderTargetStoreAction::DontCare});
 					};

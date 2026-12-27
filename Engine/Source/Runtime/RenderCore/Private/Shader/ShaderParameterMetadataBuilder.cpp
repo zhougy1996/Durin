@@ -34,7 +34,7 @@ namespace Durin
 		if (ArraySize > std::numeric_limits<uint32>::max() / ElementSize)
 			return std::unexpected("Data-driven resource array exceeds supported size");
 		auto Added = AddMember(Name, {.Size = ElementSize * ArraySize, .ArraySize = ArraySize,
-			.Type = Type, .bOptional = bOptional, .Scope = Scope}, Alignment);
+			.Type = static_cast<EShaderParameterType>(Type), .bOptional = bOptional, .Scope = Scope}, Alignment);
 		if (Added) { ShaderTypes.back() = ShaderType; Owners.back() = OwnerName; }
 		return Added;
 	}

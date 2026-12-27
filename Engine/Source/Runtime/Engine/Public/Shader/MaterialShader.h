@@ -59,7 +59,7 @@ namespace Durin
 	{
 		explicit FMaterialShaderParameters(std::span<const FMaterialShaderBinding> InBindings) : Bindings(InBindings) {}
 		std::span<const FMaterialShaderBinding> Bindings;
-		ENGINE_API auto Validate(const FShaderParameterMap& Map, std::span<const FShaderParameterBinding> Fields,
+		ENGINE_API auto Validate(const FShaderParameterMap& Map, const FShaderParameterBindings& Fields,
 			EShaderTypeCategory Category) const
 			-> FShaderOperationResult override;
 	};
@@ -140,7 +140,7 @@ namespace Durin
 			std::vector<FRHIShaderParameterResource>& Out) const -> bool;
 	private:
 		const FVertexFactoryType* Factory;
-		std::optional<FVertexFactoryShaderParameters> FactoryParameters;
+		std::optional<FShaderParameterBindings> FactoryParameters;
 	};
 
 	class FMeshMaterialShaderType final : public FShaderType

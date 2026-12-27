@@ -82,7 +82,7 @@ namespace Durin
 		struct FParameters
 		{
 			virtual ~FParameters() = default;
-			virtual auto Validate(const FShaderParameterMap& Map, std::span<const FShaderParameterBinding> Fields,
+			virtual auto Validate(const FShaderParameterMap& Map, const FShaderParameterBindings& Fields,
 			EShaderTypeCategory Category) const
 				-> FShaderOperationResult = 0;
 		};
@@ -142,7 +142,6 @@ namespace Durin
 		auto GetShaderMap() const -> FShaderMapBase* { return ShaderMap; }
 		auto GetResourceIndex() const -> uint32 { return ResourceIndex; }
 		auto GetBindings() const -> const FShaderParameterBindings& { return Bindings; }
-		auto GetParameterBindings() const -> std::span<const FShaderParameterBinding> { return Bindings.GetResources(); }
 
 		RENDERCORE_API auto GetOrCreateRHIShader(bool bRequired = true) -> FRHIShader*;
 		auto HasCompleteBindings() const -> bool { return true; }
@@ -157,10 +156,6 @@ namespace Durin
 	template<typename ShaderType>
 	auto CreateDefaultShaderInstance(FShaderCompiledShaderInitializerType&& Initializer) -> std::unique_ptr<FShader>
 	{
-		if constexpr (requires { typename ShaderType::FPassParameters; })
-			Initializer.Bindings.BindGraphParameters(*GetRDGParameterLayout<typename ShaderType::FPassParameters>());
-		else if constexpr (requires { typename ShaderType::FParameters; requires CRDGParameters<typename ShaderType::FParameters>; })
-			Initializer.Bindings.BindGraphParameters(*GetRDGParameterLayout<typename ShaderType::FParameters>());
 		auto Shader = std::make_unique<ShaderType>(std::move(Initializer));
 		if (!Shader->HasCompleteBindings()) return {};
 		return Shader;
@@ -275,7 +270,7 @@ namespace Durin
 	};
 
 	template<ERHIBindingType BindingType, typename MemberType,
-		bool bOptional = false, bool bGraphResource = false>
+		bool bOptional = false>
 	consteval auto MakeShaderParameterMemberMetadata(const char* Name, uint32 Offset) -> FShaderParameterMemberMetadata
 	{
 		using FExpectedType = typename TShaderParameterCppType<BindingType>::Type;
@@ -292,10 +287,9 @@ namespace Durin
 			.Offset = Offset,
 			.Size = static_cast<uint32>(sizeof(MemberType)),
 			.ArraySize = ArraySize,
-			.Type = BindingType,
+			.Type = static_cast<EShaderParameterType>(BindingType),
 			.Kind = EShaderParameterMemberKind::Resource,
-			.bOptional = bOptional,
-			.bGraphResource = bGraphResource
+			.bOptional = bOptional
 		};
 	}
 
@@ -342,21 +336,16 @@ namespace Durin
 		return &Storage.Metadata;
 	}
 
-	RENDERCORE_API auto BuildShaderParameterBindings(
-		const FShaderParametersMetadata* ParametersMetadata,
-		const FShaderReflectionData& Reflection,
-		std::vector<FShaderParameterBinding>& OutBindings) -> FShaderOperationResult;
-
 	// Resolves parameter values without allocating views or retaining resources.
 	RENDERCORE_API auto ResolveShaderParameterResources(const FShaderParametersMetadata& Metadata,
-		std::span<const FShaderParameterBinding> Bindings, const void* Data)
+		const FShaderParameterBindings& Bindings, const void* Data)
 		-> std::vector<FRHIShaderParameterResource>;
 
 	RENDERCORE_API auto SetShaderParametersImpl(
 		FRHIComputeCommandList& RHICmdList,
 		FRHIShader* RHIShader,
 		const FShaderParametersMetadata& ParametersMetadata,
-		std::span<const FShaderParameterBinding> ParameterBindings,
+		const FShaderParameterBindings& ParameterBindings,
 		const void* ParameterData
 	) -> void;
 
@@ -414,23 +403,6 @@ namespace Durin
 	#define SHADER_PARAMETER_STORAGE_IMAGE_VIEW(MemberName) \
 		PRIVATE_SHADER_PARAMETER(FRHIUnorderedAccessView*, MemberName, ERHIBindingType::StorageImage, false)
 
-	#define SHADER_PARAMETER_GRAPH_TEXTURE(MemberName, ...) \
-		FRHITexture* MemberName = nullptr; \
-		static auto GetShaderParameterMemberMetadata(TShaderParameterTag<__COUNTER__>) -> FShaderParameterMemberMetadata \
-		{ \
-			auto Member = MakeShaderParameterMemberMetadata<ERHIBindingType::Texture, decltype(FParameters::MemberName), false, true>( \
-				#MemberName, static_cast<uint32>(offsetof(FParameters, MemberName))); \
-			Member.ShaderType = "" __VA_ARGS__; return Member; \
-		}
-
-	#define SHADER_PARAMETER_GRAPH_TEXTURE_ARRAY(MemberName, ArrayCount) \
-		std::array<FRHITexture*, ArrayCount> MemberName{}; \
-		static auto GetShaderParameterMemberMetadata(TShaderParameterTag<__COUNTER__>) -> FShaderParameterMemberMetadata \
-		{ \
-			return MakeShaderParameterMemberMetadata<ERHIBindingType::Texture, decltype(FParameters::MemberName), false, true>( \
-				#MemberName, static_cast<uint32>(offsetof(FParameters, MemberName))); \
-		}
-
 	#define SHADER_PARAMETER_SAMPLER(MemberName) \
 		PRIVATE_SHADER_PARAMETER(FRHISampler*, MemberName, ERHIBindingType::Sampler, false)
 
@@ -445,15 +417,6 @@ namespace Durin
 
 	#define SHADER_PARAMETER_STORAGE_IMAGE_ARRAY(MemberName, ArrayCount) \
 		PRIVATE_SHADER_PARAMETER_ARRAY(FRHITexture*, MemberName, ArrayCount, ERHIBindingType::StorageImage, false)
-
-	#define SHADER_PARAMETER_GRAPH_STORAGE_IMAGE(MemberName, ...) \
-		FRHIUnorderedAccessView* MemberName = nullptr; \
-		static auto GetShaderParameterMemberMetadata(TShaderParameterTag<__COUNTER__>) -> FShaderParameterMemberMetadata \
-		{ \
-			auto Member = MakeShaderParameterMemberMetadata<ERHIBindingType::StorageImage, decltype(FParameters::MemberName), false, true>( \
-				#MemberName, static_cast<uint32>(offsetof(FParameters, MemberName))); \
-			Member.ShaderType = "" __VA_ARGS__; return Member; \
-		}
 
 	#define SHADER_PARAMETER_UNIFORM_BUFFER_LAYOUT(MemberName, PayloadType, BindingTypeValue) \
 		FRHIUniformBufferRange MemberName{}; \
@@ -512,14 +475,6 @@ namespace Durin
 
 	#define SHADER_PARAMETER_TEXEL_BUFFER_UAV_ARRAY(MemberName, ArrayCount) \
 		PRIVATE_SHADER_PARAMETER_ARRAY(FRHIUnorderedAccessView*, MemberName, ArrayCount, ERHIBindingType::TexelBufferUAV, false)
-
-	#define SHADER_PARAMETER_GRAPH_BUFFER_SRV(MemberName) \
-		FRHIShaderResourceView* MemberName; \
-		static auto GetShaderParameterMemberMetadata(TShaderParameterTag<__COUNTER__>) -> FShaderParameterMemberMetadata \
-		{ \
-			return MakeShaderParameterMemberMetadata<ERHIBindingType::BufferSRV, decltype(FParameters::MemberName), false, true>( \
-				#MemberName, static_cast<uint32>(offsetof(FParameters, MemberName))); \
-		}
 
 	#define END_SHADER_PARAMETERS() \
 		}; \
@@ -740,7 +695,7 @@ namespace Durin
 			"Shader '{}' parameter struct size mismatch",
 			ShaderContent->GetType() ? ShaderContent->GetType()->GetName() : "<unknown>"
 		);
-		SetShaderParametersImpl(RHICmdList, Shader.GetRHIShader(), *ParametersMetadata, ShaderContent->GetParameterBindings(), &Parameters);
+		SetShaderParametersImpl(RHICmdList, Shader.GetRHIShader(), *ParametersMetadata, ShaderContent->GetBindings(), &Parameters);
 	}
 
 	RENDERCORE_API auto BuildShaderMapCompileOptions(std::span<const FShaderType* const> ShaderTypes,

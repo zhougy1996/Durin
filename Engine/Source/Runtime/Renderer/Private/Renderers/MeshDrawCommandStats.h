@@ -89,8 +89,7 @@ namespace Durin::RendererPrivate
 					require(Input.Arguments.size_bytes() == Range.Size);
 					Query->CandidateCount = Input.Candidates;
 					Query->Expected.assign(Input.Arguments.begin(), Input.Arguments.end());
-					const auto Source = RDGCopySource({Parameters.Source.Binding.GetBuffer(), Range.Offset, Range.Size});
-					EnqueueRDGBufferReadback(Commands, Source, Query->Readback);
+					EnqueueRDGBufferReadback(Commands, Parameters.Source, Query->Readback, Range.Offset, Range.Size);
 				});
 			Graph.AddPassDependency(DrawPass, ReadbackPass);
 			Graph.MarkPassRoot(ReadbackPass, "Explicit mesh draw statistics observer");

@@ -44,7 +44,6 @@ namespace Durin
 		// Declared before all borrowers so their destructors run before arena release.
 		RDGPrivate::FRDGAllocator Root;
 		FExecutionState Execution;
-		std::unordered_map<const void*, FGraphUniformBuffer> UniformBuffers;
 		struct FTextureCapture
 		{
 			FRDGTextureCaptureRequest Request;

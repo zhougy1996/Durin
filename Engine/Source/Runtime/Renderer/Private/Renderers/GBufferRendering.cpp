@@ -161,7 +161,7 @@ namespace Durin
 					Width, Height, Commands.IsInsideRenderPass() ? nullptr : FRDGBuilder::GetRenderPassInfo(Commands), OverrideArgs);
 			}, Raster);
 		ResolvedMeshes.Observations.GBufferPass = GBufferPass;
-		if (Culling.ObservesVisibility() && DrawParams.DrawIndirectArgsBuffer.GetBuffer())
+		if (Culling.ObservesVisibility() && DrawParams.DrawIndirectArgsBuffer)
 			Inputs.Telemetry.View.GBuffer.GPUCullingVisibility = Inputs.MeshDrawCommandStats.QueueDrawRDGIndirectArgsReadback(
 				Graph, RendererPrivate::EMeshPipelinePass::GBuffer, DrawParams, GBufferPass,
 				[&Culling, &Observations = ResolvedMeshes.Observations, &Graph]() -> FGPUCullingVisibilityQuery::FInput {

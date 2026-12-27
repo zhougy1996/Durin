@@ -288,20 +288,6 @@ namespace Durin
 		return Prepared;
 	}
 
-	auto GetContactShadowRDGParametersMetadata(ContactShadow::ERoute Route)
-		-> const FRDGParametersMetadata*
-	{
-		switch (Route)
-		{
-		case ContactShadow::ERoute::Compute:
-			return FContactVisibilityComputeShader::FParameters::GetRDGParametersMetadata();
-		case ContactShadow::ERoute::Fragment:
-			return FContactVisibilityFragmentShader::FParameters::GetRDGParametersMetadata();
-		default:
-			return nullptr;
-		}
-	}
-
 	auto AddContactShadowVisibilityPasses(
 		FRDGBuilder& Graph, FRHICommandListImmediate& Commands, const FContactShadowFeatureInputs& Inputs) -> FContactShadowGraphOutput
 	{
@@ -390,7 +376,7 @@ namespace Durin
 			FillCommonParameters(*P);
 			P->ContactVisibilityOutput = Graph.CreateUAV(Visibility, ColorRange);
 			const auto& Draw = std::get<FPreparedContactShadow::FComputePayload>(Prepared->Draw);
-			ClearUnusedGraphResources(P, Draw.ComputeShader);
+			ClearUnusedGraphResources(Draw.ComputeShader, P);
 			const auto* Params = P;
 			const std::array<uint32, 3> GroupCount{ContactShadow::CalculateGroupCount(Width), ContactShadow::CalculateGroupCount(Height), 1};
 			const auto Pass = Graph.AddPass(RDG_EVENT_NAME(ContactShadowVisibilityPassName), ERDGPassType::Compute, P,
@@ -405,7 +391,7 @@ namespace Durin
 			FillCommonParameters(*P);
 			P->RenderTargets[0] = {Visibility, ColorRange, ERHIRenderTargetLoadAction::Clear, ERHIRenderTargetStoreAction::Store};
 			const auto& Draw = std::get<FPreparedContactShadow::FFragmentPayload>(Prepared->Draw);
-			ClearUnusedGraphResources(P, {Draw.VertexShader.GetShader(), Draw.FragmentShader.GetShader()});
+			ClearUnusedGraphResources(Draw.FragmentShader, P);
 			FRDGRasterPassOptions Options;
 			Options.ColorClearValues[0] = FClearValueBinding(1.0f, 1.0f, 1.0f, 1.0f);
 			const auto* Params = P;

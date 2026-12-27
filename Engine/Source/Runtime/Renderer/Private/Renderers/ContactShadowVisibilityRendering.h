@@ -100,8 +100,6 @@ namespace Durin
 	};
 
 	inline constexpr std::string_view ContactShadowVisibilityPassName = "Scene.ContactShadowVisibility";
-	RENDERER_API auto GetContactShadowRDGParametersMetadata(ContactShadow::ERoute Route)
-		-> const FRDGParametersMetadata*;
 	auto AddContactShadowVisibilityPasses(FRDGBuilder& Graph, FRHICommandListImmediate& Commands,
 		const FContactShadowFeatureInputs& Inputs)
 		-> FContactShadowGraphOutput;

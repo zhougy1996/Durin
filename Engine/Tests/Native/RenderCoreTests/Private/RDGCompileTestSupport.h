@@ -16,7 +16,7 @@ namespace Durin
 		for (uint32 Index = 0; Index < 128; ++Index)
 		{
 			RDGTest::AddPass(Builder, "Pass" + std::to_string(Index), ERDGPassType::Compute,
-				RDGTest::FBuffer{{Work, 0, 512, ERDGUse::Write, ERHIAccess::ComputeShaderReadWrite, Index == 0}});
+				RDGTest::FBuffer{{Work, ERDGUse::Write, ERHIAccess::ComputeShaderReadWrite, Index == 0}});
 		}
 	}
 }

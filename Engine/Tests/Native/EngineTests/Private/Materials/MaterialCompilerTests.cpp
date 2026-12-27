@@ -296,7 +296,7 @@ TEST(FMaterialShaderStageTests, RegisteredFactoryPolicyCompilesAndRejectsEntryOn
     ASSERT_NE(Offset, Bindings.end());
     EXPECT_FALSE(std::ranges::contains(Bindings, "M15Unused", &FShaderResourceBinding::Name));
     auto Buffer = MakeRefCount<FRHIBuffer>(FRHIBufferCreateDesc::Create("VFExtension", 64, 16, EBufferUsageFlags::UniformBuffer));
-    EXPECT_FALSE(std::ranges::contains(Runtime->GetParameterBindings(), std::string("M15Offset"), &FShaderParameterBinding::Name));
+    EXPECT_EQ(Runtime->GetBindings().Find("M15Offset"), nullptr);
     FM15Binding Element;
     std::vector<FRHIShaderParameterResource> Submitted;
     ASSERT_FALSE(Runtime->GetElementShaderBindings(Element, Submitted));

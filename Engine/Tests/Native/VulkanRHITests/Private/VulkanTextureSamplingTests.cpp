@@ -45,13 +45,13 @@ namespace Durin
 	{
 		BEGIN_RDG_PARAMETERS(FInteropInitializeParameters)
 			RDG_PARAMETER_FIELD(Buffer, (FRDGBufferAccess), MakeRDGBufferAccessMetadata)
-			RDG_PARAMETER_FIELD(Texture, (FRDGTextureUAVRef), MakeRDGComputeTextureUAVMetadata, ERDGUse::Write, true)
+			RDG_PARAMETER_FIELD(Texture, (FRDGTextureUAVRef), MakeRDGTextureUAVMetadata, ERDGUse::Write, true)
 		END_RDG_PARAMETERS();
 		DEFINE_RDG_PARAMETERS(FInteropInitializeParameters)
 
 		BEGIN_RDG_PARAMETERS(FInteropUpdateParameters)
 			RDG_PARAMETER_FIELD(Buffer, (FRDGBufferAccess), MakeRDGBufferAccessMetadata)
-			RDG_PARAMETER_FIELD(Texture, (FRDGTextureUAVRef), MakeRDGComputeTextureUAVMetadata, ERDGUse::ReadWrite, false)
+			RDG_PARAMETER_FIELD(Texture, (FRDGTextureUAVRef), MakeRDGTextureUAVMetadata, ERDGUse::ReadWrite, false)
 		END_RDG_PARAMETERS();
 		DEFINE_RDG_PARAMETERS(FInteropUpdateParameters)
 
@@ -1805,7 +1805,7 @@ namespace Durin
 					auto AddDispatch = [&](uint32 Index, auto Params)
 					{
 						const auto Use = Index == 0 ? ERDGUse::Write : ERDGUse::ReadWrite;
-						Params->Buffer = {GraphBuffer, 0, 16, Use, ERHIAccess::ComputeShaderReadWrite, Index == 0};
+						Params->Buffer = {GraphBuffer, Use, ERHIAccess::ComputeShaderReadWrite, Index == 0};
 						Params->Texture = ImageUAV;
 						const auto Pass = Graph.AddPass("Dispatch" + std::to_string(Index),
 							ERDGPassType::Compute, Params, [Pipeline, SecondPipeline, Shader, SecondShader, Index](FRHICommandListImmediate& List,
@@ -1813,9 +1813,9 @@ namespace Durin
 								List.SetComputePipelineState(Index == 0 ? *Pipeline : *SecondPipeline);
 								const std::array<uint32, 4> Increment{Index == 0 ? 0u : 1u};
 								const auto ParamsRange = List.CreateUniformBufferRange(Increment.data(), sizeof(Increment));
-								const auto Range = P.Buffer.Binding.GetRange();
-								const auto BufferUAV = CreateShaderBufferView(List, P.Buffer.Binding.GetBuffer()->GetRHI(),
-									ERHIBindingType::BufferUAV, Range.Offset, Range.Size);
+
+								const auto BufferUAV = CreateShaderBufferView(List, P.Buffer.Buffer->GetRHI(),
+									ERHIBindingType::BufferUAV, 0, 16);
 								std::array Parameters{
 									FRHIShaderParameterResource{.Resource = ParamsRange.Buffer, .BindingIndex = 2,
 										.Type = ERHIBindingType::UniformBuffer, .Offset = ParamsRange.Offset, .Size = ParamsRange.Size},
@@ -2525,15 +2525,15 @@ namespace Durin
 				auto AddDraw = [&](bool bStore, uint64 Offset, uint64 Size, float Left) {
 					auto P = Graph.AllocParameters<FRasterBufferParameters>();
 					P->RenderTargets[0] = {Color, Whole, bStore ? ERHIRenderTargetLoadAction::Clear : ERHIRenderTargetLoadAction::Load};
-					P->Words = {Words, Offset, Size, bStore ? ERDGUse::ReadWrite : ERDGUse::Read,
+					P->Words = {Words, bStore ? ERDGUse::ReadWrite : ERDGUse::Read,
 						bStore ? ERHIAccess::GraphicsShaderReadWrite : ERHIAccess::GraphicsShaderRead};
-					Graph.AddRasterPass(bStore ? "Store" : "Read", P, [&, bStore, Left](FRHICommandListImmediate& List, const FRasterBufferParameters& Params) {
+					Graph.AddRasterPass(bStore ? "Store" : "Read", P, [&, bStore, Left, Offset, Size](FRHICommandListImmediate& List, const FRasterBufferParameters& Params) {
 						List.SetGraphicsPipelineState(*(bStore ? StorePSO : ReadPSO));
 						List.SetViewport(Left, 0, 0, 4, 4, 1);
 						List.SetScissor(Left, 0, 4 - Left, 4);
 						const auto Type = bStore ? ERHIBindingType::BufferUAV : ERHIBindingType::BufferSRV;
-						const auto Range = Params.Words.Binding.GetRange();
-						const auto View = CreateShaderBufferView(List, Params.Words.Binding.GetBuffer()->GetRHI(), Type, Range.Offset, Range.Size);
+
+						const auto View = CreateShaderBufferView(List, Params.Words.Buffer->GetRHI(), Type, Offset, Size);
 						List.SetShaderParameters(bStore ? StoreWord : ReadWord, std::array{FRHIShaderParameterResource{
 							.Resource = View, .SetIndex = 0, .BindingIndex = bStore ? 3u : 4u, .Type = Type}});
 						List.Draw({.VertexCount = 3});

@@ -75,7 +75,7 @@ namespace Durin::RendererPrivate
 		const FSceneViewRect& OutputRect, FRDGRasterPassOptions Options = {})
 		-> FRDGPassHandle
 	{
-		ClearUnusedGraphResources(Parameters, {Draw.VertexShader.GetShader(), Draw.FragmentShader.GetShader()});
+		ClearUnusedGraphResources(Draw.FragmentShader, Parameters);
 		Options.Workload = 1;
 		return Graph.AddRasterPass(Name, Parameters,
 			[Vertices = Geometry.GetVertexBuffer_RenderThread(), Indices = Geometry.GetIndexBuffer_RenderThread(),

@@ -19,18 +19,14 @@ namespace Durin
 	}
 
 	auto FVertexFactoryType::CreateShaderParameters(EShaderFrequency Frequency, const FShaderParameterMap& Map) const
-		-> std::optional<FVertexFactoryShaderParameters>
+		-> std::optional<FShaderParameterBindings>
 	{
 		const auto* Metadata = GetShaderParameterLayout(Frequency);
-		FVertexFactoryShaderParameters Parameters;
-		if (!Metadata) return Parameters;
-		FShaderParameterBindings Bound;
-		if (!Bound.Bind(Metadata, Map)) return {};
-		for (const auto& Field : Bound.GetResources())
-		{
-			if (Field.OwnerName != "VertexFactory" || Field.Scope != EShaderParameterBindingScope::Draw) return {};
-			Parameters.Fields.push_back(Field);
-		}
+		FShaderParameterBindings Parameters;
+		if (!Parameters.Bind(Metadata, Map) || !Parameters.GetGraphUniformBuffers().empty()) return {};
+		for (const auto Fields : {Parameters.GetResources(), Parameters.GetUniformBuffers()})
+			for (const auto& Field : Fields)
+				if (Field.OwnerName != "VertexFactory" || Field.Scope != EShaderParameterBindingScope::Draw) return {};
 		return Parameters;
 	}
 

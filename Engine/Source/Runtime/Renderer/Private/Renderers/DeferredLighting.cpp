@@ -27,13 +27,6 @@ namespace Durin
 {
 	namespace
 	{
-		BEGIN_RDG_PARAMETERS(FDeferredLightVolumePassParameters)
-			RDG_PARAMETER_FIELD(View, (FViewUniformBufferRef), MakeViewUniformMetadata)
-			RDG_PARAMETER_FIELD(GBuffer, (FDeferredGBufferParameters), MakeRDGNestedFieldMetadata)
-			RDG_PARAMETER_FIELD(RenderTargets, (FRenderTargetBindingSlots), MakeRDGNestedFieldMetadata)
-		END_RDG_PARAMETERS();
-		DEFINE_RDG_PARAMETERS(FDeferredLightVolumePassParameters)
-
 		class FLightVolumeVS final : public FGlobalShader
 		{
 		public:
@@ -45,12 +38,12 @@ namespace Durin
 		class FLightVolumePS final : public FGlobalShader
 		{
 		public:
-			using FPassParameters = FDeferredLightVolumePassParameters;
-			BEGIN_SHADER_PARAMETERS(FLightVolumePS)
-				SHADER_PARAMETER_STRUCT_INCLUDE(FDeferredGBufferShaderParameters, GBuffer);
-				SHADER_PARAMETER_UNIFORM_BUFFER(Volume);
-				SHADER_PARAMETER_RDG_UNIFORM_BUFFER(FViewUniformShaderParameters, View);
-			END_SHADER_PARAMETERS();
+			BEGIN_RDG_SHADER_PARAMETER_STRUCT(FLightVolumePS, "FDeferredLightVolumePassParameters", ERDGPassType::Graphics)
+				RDG_SHADER_STRUCT_INCLUDE(FDeferredGBufferShaderParameters, GBuffer)
+				RDG_SHADER_UNIFORM_BUFFER(Volume)
+				RDG_SHADER_UNIFORM_BUFFER_REF(FViewUniformShaderParameters, View)
+				RENDER_TARGET_BINDING_SLOTS()
+			END_RDG_SHADER_PARAMETER_STRUCT()
 			DURIN_DECLARE_GLOBAL_SHADER(FLightVolumePS, FGlobalShader, "/Engine/DeferredLocalLight", EShaderFrequency::Fragment, "VolumePS");
 		};
 		DURIN_IMPLEMENT_GLOBAL_SHADER(FLightVolumeVS);
@@ -333,7 +326,7 @@ namespace Durin::DeferredLighting
 		const FDeferredLightingResources& Resources)
 	{
 		if (!View.NumStandardDeferredLights()) return;
-		auto Parameters = Graph.AllocParameters<FDeferredLightVolumePassParameters>();
+		auto Parameters = Graph.AllocParameters<FLightVolumePS::FParameters>();
 		Parameters->View = View.GetShaderParameters();
 		Parameters->GBuffer = View.DeferredLightingInputs.Composition.GBuffer;
 		Parameters->RenderTargets[0] = LoadSceneColor(SceneTextures);
@@ -399,7 +392,7 @@ namespace Durin::DeferredLighting
 		Graph.AddRasterPass(RDG_EVENT_NAME("Scene.DeferredLightVolumes"), Parameters,
 			[VolumeVS, VolumePS, &Resources, LightDraws = std::move(LightDraws),
 			 Rect = View.ViewRect, &Timing = View.Observation.SceneColorTiming](FRHICommandListImmediate& Cmd,
-				const FDeferredLightVolumePassParameters& Params) {
+				const FLightVolumePS::FParameters& Params) {
 				RendererPrivate::SetViewportAndScissor(Cmd, Rect);
 				FGraphicsPipelineStateInitializer Pipeline;
 				Cmd.ApplyCachedRenderTargets(Pipeline);

@@ -50,27 +50,6 @@ namespace Durin
 		const FVolumetricCloudPreparationInputs& Inputs, FVolumetricCloudRenderer& Renderer,
 		FVolumetricCloudShadowRenderer& ShadowRenderer) -> FPreparedVolumetricCloudPasses;
 
-	template<typename Owner, typename Member>
-	constexpr auto MakeCloudTextureAccessMetadata(const char* Name, uint32 Offset)
-	{
-		return WithRDGShaderBinding(MakeRDGTextureAccessMetadata<Owner, Member>(Name, Offset), ERHIBindingType::Texture);
-	}
-
-	template<typename Owner, typename Member>
-	constexpr auto MakeCloudGraphicsSRVMetadata(const char* Name, uint32 Offset)
-	{
-		return MakeRDGTextureSRVMetadata<Owner, Member, ERDGPassType::Graphics>(Name, Offset);
-	}
-
-	BEGIN_RDG_PARAMETERS(FVolumetricCloudSpatialPassParameters, RENDERER_API)
-		RDG_PARAMETER_FIELD(BaseDensity, (FRDGTextureAccess), MakeCloudTextureAccessMetadata)
-		RDG_PARAMETER_FIELD(DetailDensity, (FRDGTextureAccess), MakeCloudTextureAccessMetadata)
-		RDG_PARAMETER_FIELD(WeatherTexture, (FRDGTextureAccess), MakeCloudTextureAccessMetadata)
-		RDG_PARAMETER_FIELD(SceneDepth, (FRDGTextureAccess), MakeCloudTextureAccessMetadata)
-		RDG_PARAMETER_FIELD(RenderTargets, (FRenderTargetBindingSlots), MakeRDGNestedFieldMetadata)
-		RDG_PARAMETER_FIELD(CloudOutput, (FRDGTextureUAVRef), MakeRDGComputeTextureUAVMetadata, ERDGUse::Write, true)
-	END_RDG_PARAMETERS();
-
 	enum class ECloudHistoryStatus : int8 { Unavailable = -1, Rejected, Accepted };
 
 	struct FCloudTemporalGraphOutput
@@ -78,20 +57,6 @@ namespace Durin
 		FRDGTextureRef Cloud;
 		ECloudHistoryStatus Status = ECloudHistoryStatus::Unavailable;
 	};
-
-	BEGIN_RDG_PARAMETERS(FCloudTemporalPassParameters, RENDERER_API)
-		RDG_PARAMETER_FIELD(CurrentCloud, (FRDGTextureSRVRef), MakeCloudGraphicsSRVMetadata)
-		RDG_PARAMETER_FIELD(PreviousCloud, (FRDGTextureSRVRef), MakeCloudGraphicsSRVMetadata)
-		RDG_PARAMETER_FIELD(RenderTargets, (FRenderTargetBindingSlots), MakeRDGNestedFieldMetadata)
-	END_RDG_PARAMETERS();
-
-	BEGIN_RDG_PARAMETERS(FVolumetricCloudCompositePassParameters, RENDERER_API)
-		RDG_PARAMETER_FIELD(SceneColorTexture, (FRDGTextureSRVRef), MakeCloudGraphicsSRVMetadata)
-		RDG_PARAMETER_FIELD(CloudTexture, (FRDGTextureSRVRef), MakeCloudGraphicsSRVMetadata)
-		RDG_PARAMETER_FIELD(SceneDepthTexture, (FRDGTextureSRVRef), MakeCloudGraphicsSRVMetadata)
-		RDG_PARAMETER_FIELD(DebugTexture, (FRDGTextureSRVRef), MakeCloudGraphicsSRVMetadata)
-		RDG_PARAMETER_FIELD(RenderTargets, (FRenderTargetBindingSlots), MakeRDGNestedFieldMetadata)
-	END_RDG_PARAMETERS();
 
 	struct FCloudShadowGraphOutput final
 	{

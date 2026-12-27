@@ -11,6 +11,7 @@
 namespace Durin
 {
 	struct FGraphUniformBuffer;
+	struct FRDGBufferTransfer;
 
 	// Dynamic inputs are borrowed only until AddPass copies them into graph storage.
 	class FRDGEventName final
@@ -183,8 +184,7 @@ namespace Durin
 		// Declaration indices of live passes on the other logical queue, in graph order.
 		uint32 CrossPipelineProducer = UINT32_MAX;
 		RDGPrivate::TRDGArray<uint32> CrossPipelineConsumers;
-		// Nonzero only for owned upload helpers; declarations stay independently addressable.
-		const FRDGBufferParameter* BufferUpload = nullptr;
+		const FRDGBufferTransfer* BufferTransfer = nullptr;
 		bool bRoot = false;
 		bool bDispatchAfter = false;
 

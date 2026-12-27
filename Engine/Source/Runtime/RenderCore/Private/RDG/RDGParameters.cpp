@@ -10,6 +10,34 @@ namespace Durin::RDGPrivate
 {
 	namespace
 	{
+		auto GetResourceKind(ERDGParameterMemberKind Kind) -> ERDGResourceKind
+		{
+			using enum ERDGParameterMemberKind;
+			switch (Kind)
+			{
+			case Buffer:
+			case BufferAccess:
+			case BufferSRV:
+			case BufferUAV:
+				return ERDGResourceKind::Buffer;
+			case Texture:
+			case TextureAccess:
+			case TextureSRV:
+			case TextureUAV:
+			case ManagedTexture:
+			case ColorAttachmentBinding:
+			case DepthStencilAttachmentBinding:
+				return ERDGResourceKind::Texture;
+			case UniformBuffer:
+			case UniformConstants:
+			case Sampler:
+			case Nested:
+			case Opaque:
+				break;
+			}
+			std::unreachable();
+		}
+
 		auto ValidateParameterMetadata(
 			const FRDGParametersMetadata* Metadata,
 			uint32 ExpectedSize, uint32 ExpectedAlignment,
@@ -29,9 +57,7 @@ namespace Durin::RDGPrivate
 
 			uint64 PreviousEnd = 0;
 			std::vector<std::string_view> MemberNames;
-			std::vector<std::string_view> ShaderBindingNames;
 			MemberNames.reserve(Metadata->Members.size());
-			ShaderBindingNames.reserve(Metadata->Members.size());
 			for (const auto& Member : Metadata->Members)
 			{
 				requiref(Member.Name != nullptr && Member.Name[0] != '\0',
@@ -47,35 +73,18 @@ namespace Durin::RDGPrivate
 					"member offset invalid: {}.{}", Metadata->StructName, Member.Name);
 				PreviousEnd = End;
 
-				if (Member.Kind == ERDGParameterMemberKind::Opaque) continue;
-
-				if (Member.bShaderBinding)
+				using enum ERDGParameterMemberKind;
+				if (IsRDGNonResource(Member.Kind)) continue;
+				if (Member.Kind == Nested || Member.Kind == UniformBuffer)
 				{
-					requiref(Member.ShaderBindingName != nullptr
-						&& Member.ShaderBindingName[0] != '\0',
-						"shader binding name empty: {}.{}", Metadata->StructName, Member.Name);
-					requiref(!std::ranges::contains(ShaderBindingNames,
-						Member.ShaderBindingName),
-						"shader binding duplicate: {}.{}", Metadata->StructName, Member.Name);
-					ShaderBindingNames.emplace_back(Member.ShaderBindingName);
-				}
-				else
-				{
-					requiref(Member.ShaderBindingName == nullptr,
-						"shader binding authority missing: {}.{}", Metadata->StructName, Member.Name);
-				}
-
-				if (Member.Kind == ERDGParameterMemberKind::Nested)
-				{
-					requiref(Member.NestedParameters != nullptr
-						&& (Member.ReadUniform || Member.ElementSize == Member.NestedParameters->StructSize),
+					const bool bUniform = Member.Kind == UniformBuffer;
+					requiref(Member.NestedParameters && (bUniform
+						? Member.NestedParameters->UniformLayout && Member.ArraySize == 1 && Member.ElementSize == sizeof(FRDGUniformBufferRef)
+						: Member.ElementSize == Member.NestedParameters->StructSize),
 						"nested metadata invalid: {}.{}", Metadata->StructName, Member.Name);
-					const auto Alignment = Member.ReadUniform ? alignof(void*) : Member.NestedParameters->StructAlignment;
+					const auto Alignment = bUniform ? alignof(void*) : Member.NestedParameters->StructAlignment;
 					requiref(Alignment && Metadata->StructAlignment >= Alignment && Member.Offset % Alignment == 0,
 						"nested alignment invalid: {}.{}", Metadata->StructName, Member.Name);
-					requiref(!Member.bShaderBinding || (Member.ReadUniform && Member.NestedParameters->bResourceUniformBuffer
-						&& Member.ShaderBindingType == ERHIBindingType::UniformBuffer),
-						"uniform buffer shader binding invalid: {}.{}", Metadata->StructName, Member.Name);
 					ValidateParameterMetadata(Member.NestedParameters,
 						Member.NestedParameters->StructSize,
 						Member.NestedParameters->StructAlignment, Depth + 1);
@@ -88,196 +97,86 @@ namespace Durin::RDGPrivate
 						&& Metadata->StructAlignment >= alignof(T),
 						"wrapper layout mismatch: {}.{}", Metadata->StructName, Member.Name);
 				};
+				const bool bManaged = Member.Kind == ManagedTexture;
+				requiref(bManaged == (Member.ResultAccess != ERHIAccess::None),
+					"managed result access invalid: {}.{}", Metadata->StructName, Member.Name);
+				const auto CheckDynamic = [&] {
+					requiref(Member.Use == ERDGUse::Read && Member.Access == ERHIAccess::None && !Member.bDiscard,
+						"declaration semantics invalid: {}.{}", Metadata->StructName, Member.Name);
+				};
+				const auto CheckView = [&](bool bWrite) {
+					const bool bValidUse = bWrite
+						? Member.Use == ERDGUse::Write || (Member.Use == ERDGUse::ReadWrite && !Member.bDiscard)
+						: Member.Use == ERDGUse::Read && !Member.bDiscard;
+					requiref(bValidUse && Member.Access == ERHIAccess::None,
+						"shader declaration incompatible: {}.{}", Metadata->StructName, Member.Name);
+				};
 				switch (Member.Kind)
 				{
-				case ERDGParameterMemberKind::ColorAttachmentBinding:
+				case ColorAttachmentBinding:
 					CheckWrapper.operator()<FRDGColorAttachmentBinding>();
+					CheckDynamic();
 					break;
-				case ERDGParameterMemberKind::DepthStencilAttachmentBinding:
+				case DepthStencilAttachmentBinding:
 					CheckWrapper.operator()<FRDGDepthStencilAttachmentBinding>();
+					CheckDynamic();
 					break;
-				case ERDGParameterMemberKind::TextureAccess:
+				case TextureAccess:
 					CheckWrapper.operator()<FRDGTextureAccess>();
+					CheckDynamic();
 					break;
-				case ERDGParameterMemberKind::BufferAccess:
+				case BufferAccess:
 					CheckWrapper.operator()<FRDGBufferAccess>();
+					CheckDynamic();
 					break;
-				case ERDGParameterMemberKind::Texture:
+				case Texture:
 					CheckWrapper.operator()<FRDGTextureParameter>();
 					break;
-				case ERDGParameterMemberKind::TextureSRV:
-					CheckWrapper.operator()<FRDGTextureSRVRef>();
+				case Buffer:
+					CheckWrapper.operator()<FRDGBufferRef>();
 					break;
-				case ERDGParameterMemberKind::TextureUAV:
-					CheckWrapper.operator()<FRDGTextureUAVRef>();
-					break;
-				case ERDGParameterMemberKind::BufferSRV:
-					CheckWrapper.operator()<FRDGBufferSRVRef>();
-					break;
-				case ERDGParameterMemberKind::BufferUAV:
-					CheckWrapper.operator()<FRDGBufferUAVRef>();
-					break;
-				case ERDGParameterMemberKind::Buffer:
-					CheckWrapper.operator()<FRDGBufferParameter>();
-					break;
-				case ERDGParameterMemberKind::ManagedTexture:
+				case ManagedTexture:
 					CheckWrapper.operator()<FRDGManagedTextureParameter>();
 					break;
-				case ERDGParameterMemberKind::Opaque:
-				case ERDGParameterMemberKind::Nested: std::unreachable();
-				}
-				const bool bTextureKind = Member.ResourceKind
-					== ERDGResourceKind::Texture;
-				const bool bBufferKind = Member.ResourceKind
-					== ERDGResourceKind::Buffer;
-				bool bShapeValid = false;
-				switch (Member.Kind)
-				{
-				case ERDGParameterMemberKind::TextureAccess:
-				case ERDGParameterMemberKind::BufferAccess:
-				case ERDGParameterMemberKind::ColorAttachmentBinding:
-				case ERDGParameterMemberKind::DepthStencilAttachmentBinding:
-					bShapeValid = (Member.Kind != ERDGParameterMemberKind::BufferAccess
-						? bTextureKind && Member.RangeKind == ERDGParameterRangeKind::TextureSubresource
-						: bBufferKind && Member.RangeKind == ERDGParameterRangeKind::BufferBytes)
-						&& Member.Use == ERDGUse::Read && Member.Access == ERHIAccess::None
-						&& !Member.bDiscard && !Member.bPassManagedTransition
-						&& Member.ResultAccess == ERHIAccess::None;
+				case TextureSRV:
+					CheckWrapper.operator()<FRDGTextureSRVRef>();
+					CheckView(false);
 					break;
-				case ERDGParameterMemberKind::Texture:
-					bShapeValid = bTextureKind
-						&& Member.RangeKind == ERDGParameterRangeKind::TextureSubresource
-						&& !Member.bPassManagedTransition
-						&& Member.ResultAccess == ERHIAccess::None;
+				case TextureUAV:
+					CheckWrapper.operator()<FRDGTextureUAVRef>();
+					CheckView(true);
 					break;
-				case ERDGParameterMemberKind::TextureSRV:
-				case ERDGParameterMemberKind::TextureUAV:
-					bShapeValid = bTextureKind
-						&& Member.RangeKind == ERDGParameterRangeKind::TextureSubresource
-						&& !Member.bPassManagedTransition && Member.ResultAccess == ERHIAccess::None
-						&& Member.bShaderBinding;
-					if (Member.Kind == ERDGParameterMemberKind::TextureSRV)
-						bShapeValid = bShapeValid && Member.Use == ERDGUse::Read && !Member.bDiscard
-							&& (Member.Access == ERHIAccess::GraphicsShaderRead
-								|| Member.Access == ERHIAccess::ComputeShaderRead)
-							&& Member.ShaderBindingType == ERHIBindingType::Texture;
-					else
-						bShapeValid = bShapeValid && (Member.Use == ERDGUse::Write
-							|| (Member.Use == ERDGUse::ReadWrite && !Member.bDiscard))
-							&& Member.Access == ERHIAccess::ComputeShaderReadWrite
-							&& Member.ShaderBindingType == ERHIBindingType::StorageImage;
+				case BufferSRV:
+					CheckWrapper.operator()<FRDGBufferSRVRef>();
+					CheckView(false);
 					break;
-				case ERDGParameterMemberKind::BufferSRV:
-				case ERDGParameterMemberKind::BufferUAV:
-					bShapeValid = bBufferKind && Member.RangeKind == ERDGParameterRangeKind::BufferBytes
-						&& Member.bShaderBinding && IsBufferBinding(Member.ShaderBindingType)
-						&& IsBufferUAVBinding(Member.ShaderBindingType) == (Member.Kind == ERDGParameterMemberKind::BufferUAV)
-						&& !Member.bPassManagedTransition && Member.ResultAccess == ERHIAccess::None
-						&& (Member.Kind == ERDGParameterMemberKind::BufferSRV
-							? Member.Use == ERDGUse::Read && !Member.bDiscard
-								&& (Member.Access == ERHIAccess::ComputeShaderRead || Member.Access == ERHIAccess::GraphicsShaderRead)
-							: (Member.Use == ERDGUse::Write || (Member.Use == ERDGUse::ReadWrite && !Member.bDiscard))
-								&& (Member.Access == ERHIAccess::ComputeShaderReadWrite || Member.Access == ERHIAccess::GraphicsShaderReadWrite));
+				case BufferUAV:
+					CheckWrapper.operator()<FRDGBufferUAVRef>();
+					CheckView(true);
 					break;
-				case ERDGParameterMemberKind::Buffer:
-					bShapeValid = bBufferKind
-						&& Member.RangeKind == ERDGParameterRangeKind::BufferBytes
-						&& !Member.bPassManagedTransition
-						&& Member.ResultAccess == ERHIAccess::None;
-					break;
-				case ERDGParameterMemberKind::ManagedTexture:
-					bShapeValid = bTextureKind
-						&& Member.RangeKind == ERDGParameterRangeKind::TextureSubresource
-						&& Member.bPassManagedTransition
-						&& Member.ResultAccess != ERHIAccess::None;
-					break;
-				case ERDGParameterMemberKind::Opaque:
-				case ERDGParameterMemberKind::Nested: std::unreachable();
-				}
-				requiref(bShapeValid,
-					"declaration semantics invalid: {}.{}", Metadata->StructName, Member.Name);
-
-				if (Member.bShaderBinding)
-				{
-					const bool bInstanceAccess = Member.Kind == ERDGParameterMemberKind::TextureAccess
-						|| Member.Kind == ERDGParameterMemberKind::BufferAccess;
-					const bool bTextureBinding = (Member.Kind
-						== ERDGParameterMemberKind::Texture
-						|| Member.Kind == ERDGParameterMemberKind::TextureSRV
-						|| Member.Kind == ERDGParameterMemberKind::TextureUAV
-						|| Member.Kind == ERDGParameterMemberKind::TextureAccess)
-						&& (Member.ShaderBindingType == ERHIBindingType::Texture
-							|| Member.ShaderBindingType
-								== ERHIBindingType::StorageImage);
-					const bool bBufferBinding = (Member.Kind
-						== ERDGParameterMemberKind::Buffer
-						|| Member.Kind == ERDGParameterMemberKind::BufferSRV
-						|| Member.Kind == ERDGParameterMemberKind::BufferUAV
-						|| Member.Kind == ERDGParameterMemberKind::BufferAccess)
-						&& IsBufferBinding(Member.ShaderBindingType);
-					const bool bUav = Member.ShaderBindingType
-						== ERHIBindingType::StorageImage
-						|| IsBufferUAVBinding(Member.ShaderBindingType);
-					const ERHIAccess ShaderRead = ERHIAccess::GraphicsShaderRead
-						| ERHIAccess::ComputeShaderRead;
-					const ERHIAccess ShaderReadWrite =
-						ERHIAccess::GraphicsShaderReadWrite
-						| ERHIAccess::ComputeShaderReadWrite;
-					const bool bAccessCompatible = bUav
-						? Member.Use != ERDGUse::Read
-							&& EnumHasAnyFlags(Member.Access, ShaderReadWrite)
-						: Member.Use != ERDGUse::Write
-							&& EnumHasAnyFlags(Member.Access,
-								ShaderRead | ShaderReadWrite);
-					requiref((bTextureBinding || bBufferBinding)
-						&& (bInstanceAccess || bAccessCompatible),
-						"shader declaration incompatible: {}.{}", Metadata->StructName, Member.Name);
+				default:
+					requiref(false, "invalid resource member kind: {}.{}", Metadata->StructName, Member.Name);
 				}
 			}
 		}
-
-		auto ValidateShaderCompositionMetadata(
-			const FRDGParametersMetadata* Metadata)
-			-> void
-		{
-			std::vector<std::pair<std::string_view, std::string>> Bindings;
-			std::function<void(const FRDGParametersMetadata*,
-				const std::string&)> Traverse;
-			Traverse = [&](const FRDGParametersMetadata* StructMetadata,
-				const std::string& ParentPath) -> void {
-				for (const auto& Member : StructMetadata->Members)
-				{
-					const std::string Path = ParentPath.empty()
-						? std::string(StructMetadata->StructName) + "." + Member.Name
-						: ParentPath + "." + Member.Name;
-					if (Member.Kind == ERDGParameterMemberKind::Nested && !Member.ReadUniform)
-					{
-						Traverse(Member.NestedParameters, Path);
-						continue;
-					}
-					if (!Member.bShaderBinding) continue;
-					const auto Existing = std::ranges::find_if(Bindings,
-						[&](const auto& Binding) {
-							return Binding.first == Member.ShaderBindingName;
-						});
-					requiref(Existing == Bindings.end(),
-						"nested shader binding duplicate: struct-name={} member-name={} other-member-name={} binding-name={}",
-						Metadata->StructName, Path, Existing->second, Member.ShaderBindingName);
-					Bindings.emplace_back(Member.ShaderBindingName, Path);
-				}
-			};
-			Traverse(Metadata, {});
-		}
 	}
 
-	auto MakeParameterUse(const FRDGParameterMemberMetadata& Member) -> FLoweredParameter
+	auto MakeParameterUse(const FRDGParameterMemberMetadata& Member, ERDGPassType PassType) -> FLoweredParameter
 	{
 		FLoweredParameter Use;
-		Use.Kind = Member.ResourceKind;
+		Use.Kind = GetResourceKind(Member.Kind);
 		Use.Use = Member.Use;
 		Use.Access = Member.Access;
+		if (IsRDGShaderView(Member.Kind))
+		{
+			const bool bRead = Member.Use == ERDGUse::Read;
+			if (PassType == ERDGPassType::Compute)
+				Use.Access = bRead ? ERHIAccess::ComputeShaderRead : ERHIAccess::ComputeShaderReadWrite;
+			else if (PassType == ERDGPassType::Graphics && Member.Kind != ERDGParameterMemberKind::TextureUAV)
+				Use.Access = bRead ? ERHIAccess::GraphicsShaderRead : ERHIAccess::GraphicsShaderReadWrite;
+		}
 		Use.bDiscard = Member.bDiscard;
-		Use.bPassManagedTransition = Member.bPassManagedTransition;
+		Use.bPassManagedTransition = Member.Kind == ERDGParameterMemberKind::ManagedTexture;
 		Use.ResultAccess = Member.ResultAccess;
 		Use.Member = &Member;
 		return Use;
@@ -289,6 +188,28 @@ namespace Durin
 {
 	using namespace RDGPrivate;
 
+	FRDGUniformBufferLayout::FRDGUniformBufferLayout(std::span<const FRDGParameterMemberMetadata> Members,
+		ERHIUniformBufferStaticSlot Slot)
+	{
+		RHI.StaticSlot = Slot;
+		for (const auto& Member : Members)
+		{
+			using enum ERDGParameterMemberKind;
+			require(Member.ArraySize == 1);
+			if (Member.Kind == UniformConstants)
+			{
+				require(!Constants);
+				Constants = &Member;
+				RHI.ConstantBufferSize = Member.ElementSize;
+				continue;
+			}
+			require(Member.Kind == TextureSRV || Member.Kind == BufferSRV || Member.Kind == Sampler);
+			Resources.push_back(&Member);
+			RHI.Resources.push_back({Member.Kind == TextureSRV ? ERHIBindingType::Texture
+				: Member.Kind == BufferSRV ? ERHIBindingType::BufferSRV : ERHIBindingType::Sampler});
+		}
+	}
+
 	DEFINE_RDG_PARAMETERS(FRenderTargetBindingSlots)
 
 	auto RDGPrivate::ResolveAttachment(const FRDGParameterMemberMetadata& Member, const void* ElementData,
@@ -298,7 +219,7 @@ namespace Durin
 		auto& [Use, Secondary] = Result;
 		auto ReadAttachment = [&](FLoweredParameter& Out, FRDGTextureRef Texture, FRHITextureSubresourceRange Range,
 			ERHIAccess Access, ERHIRenderTargetLoadAction Load, ERHIRenderTargetStoreAction Store) {
-			Out = MakeParameterUse(Member);
+			Out = MakeParameterUse(Member, ERDGPassType::Graphics);
 			Out.Address = ElementData;
 			Out.SetResource(Texture);
 			Out.TextureRange = Range;
@@ -354,13 +275,13 @@ namespace Durin
 		}
 	}
 
-	auto RDGPrivate::ResolveResource(const FRDGParameterMemberMetadata& Member, const void* ElementData) -> FLoweredParameter
+	auto RDGPrivate::ResolveResource(const FRDGParameterMemberMetadata& Member, ERDGPassType PassType, const void* ElementData) -> FLoweredParameter
 	{
 		FLoweredParameter Use;
 		auto Visit = [&]<typename Wrapper>(auto&& ReadWrapper) {
 			const auto& Parameter = *static_cast<const Wrapper*>(ElementData);
 			if (!RDGPrivate::HasResource(Parameter)) return FLoweredParameter{};
-			Use = MakeParameterUse(Member);
+			Use = MakeParameterUse(Member, PassType);
 			Use.Address = ElementData;
 			ReadWrapper(Parameter);
 			return Use;
@@ -369,7 +290,6 @@ namespace Durin
 		auto ReadBufferView = [&](const auto* View) {
 			Use.BufferView = View;
 			Use.SetResource(View->GetBuffer());
-			Use.BufferBinding = *View;
 		};
 		auto ReadTextureView = [&](const auto& Handle) {
 			const auto* View = Handle;
@@ -392,8 +312,7 @@ namespace Durin
 		case ERDGParameterMemberKind::BufferAccess:
 			return Visit.template operator()<FRDGBufferAccess>(
 				[&](const auto& Value) {
-					Use.SetResource(Value.Binding.GetBuffer());
-					Use.BufferBinding = Value.Binding;
+					Use.SetResource(Value.Buffer);
 					Use.Use = Value.Use;
 					Use.Access = Value.Access;
 					Use.bDiscard = Value.bDiscard;
@@ -414,9 +333,8 @@ namespace Durin
 			return Visit.template operator()<FRDGBufferUAVRef>(ReadBufferView);
 		case ERDGParameterMemberKind::Buffer:
 			return Visit.template operator()<
-				FRDGBufferParameter>([&](const auto& Value) {
-					Use.SetResource(Value.GetBuffer());
-					Use.BufferBinding = Value;
+				FRDGBufferRef>([&](const auto& Value) {
+					Use.SetResource(Value);
 				});
 		case ERDGParameterMemberKind::ManagedTexture:
 			return Visit.template operator()<
@@ -520,7 +438,6 @@ namespace Durin
 		uint32 ExpectedSize, uint32 ExpectedAlignment) : Metadata(InMetadata)
 	{
 		ValidateParameterMetadata(Metadata, ExpectedSize, ExpectedAlignment);
-		ValidateShaderCompositionMetadata(Metadata);
 
 		const auto Flatten = [&](auto&& Self, const FRDGParametersMetadata* Type, uint32 Base) -> void {
 			if (Type == FRenderTargetBindingSlots::GetRDGParametersMetadata())
@@ -532,8 +449,9 @@ namespace Durin
 			for (const auto& Member : Type->Members)
 			{
 				const uint32 Offset = Base + Member.Offset;
-				if (Member.Kind == ERDGParameterMemberKind::Opaque) continue;
-				if (Member.ReadUniform)
+				using enum ERDGParameterMemberKind;
+				if (IsRDGNonResource(Member.Kind)) continue;
+				if (Member.Kind == UniformBuffer)
 					UniformBuffers.push_back({&Member, Offset});
 				else if (Member.Kind == ERDGParameterMemberKind::Nested)
 				{
@@ -544,7 +462,7 @@ namespace Durin
 				{
 					require(Member.Kind != ERDGParameterMemberKind::ColorAttachmentBinding
 						&& Member.Kind != ERDGParameterMemberKind::DepthStencilAttachmentBinding);
-					auto& Fields = Member.ResourceKind == ERDGResourceKind::Texture ? Textures : Buffers;
+					auto& Fields = GetResourceKind(Member.Kind) == ERDGResourceKind::Texture ? Textures : Buffers;
 					Fields.push_back({&Member, Offset});
 				}
 			}
@@ -591,9 +509,14 @@ namespace Durin
 		GExecutingPass = this;
 	}
 
-	auto RDGPrivate::GetUniformBufferRHI(const void* Data) -> FRHIUniformBuffer*
+	auto FRDGUniformBufferRef::GetContents() const -> const void*
 	{
-		return GExecutingPass ? GExecutingPass->Resources.GetDeclaredUniformBuffer(Data) : nullptr;
+		return Uniform ? Uniform->Parameters.GetContents() : nullptr;
+	}
+
+	auto FRDGUniformBufferRef::GetRHI() const -> FRHIUniformBuffer*
+	{
+		return Uniform && GExecutingPass ? GExecutingPass->Resources.GetDeclaredUniformBuffer(Uniform) : nullptr;
 	}
 
 	// Render-thread dispatch can outlive its caller. The graph owns pass parameters and names.
@@ -779,14 +702,12 @@ namespace Durin
 		return *GExecutingPass;
 	}
 
-	auto FRDGRecordingScope::GetShaderParameterLayout(
+	void FRDGRecordingScope::ValidateShaderParameters(
 		const void* Data, const FRDGParametersMetadata* InMetadata) const
-		-> const FRDGParameterLayout&
 	{
 		requiref(Data == Parameters.GetContents() && InMetadata == Parameters.GetMetadata(),
 			"Render graph pass '{}' attempted composed shader submission from a "
 			"copied or foreign parameter object.", PassName);
-		return Parameters.GetLayout();
 	}
 
 }

@@ -20,7 +20,6 @@ namespace Durin
 	struct FSceneViewRect;
 	struct FViewInfo;
 	class FRDGBuilder;
-	struct FMaterialSceneTexturePassParameters;
 	struct FMaterialSceneTextureBindings;
 	struct FRDGTextureParameter;
 	class FPostProcessVertexShader;
@@ -108,7 +107,7 @@ namespace Durin
 			const FSceneView& View, FRDGTextureSRVRef Bloom) -> void;
 		auto DrawMaterial(FRHICommandListImmediate& Commands, FFullscreenGeometryResources& FullscreenGeometry,
 			const FPreparedPostProcessMaterial& MaterialDraw, const FSceneView& View,
-			const FMaterialSceneTextureBindings& SceneBindings, const FMaterialSceneTexturePassParameters& SceneInputs,
+			const FMaterialSceneTextureBindings& SceneBindings,
 			EPixelFormat Format, ERHIRenderTargetLoadAction Load) -> void;
 	} // namespace PostProcess
 } // namespace Durin

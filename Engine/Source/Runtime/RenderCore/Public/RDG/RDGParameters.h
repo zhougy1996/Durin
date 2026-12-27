@@ -54,14 +54,7 @@ namespace Durin
 
 	struct FRDGBufferAccess final
 	{
-		constexpr FRDGBufferAccess() = default;
-		constexpr FRDGBufferAccess(FRDGBufferParameter InBinding, ERDGUse InUse, ERHIAccess InAccess, bool Discard = false)
-			: Binding(InBinding), Use(InUse), Access(InAccess), bDiscard(Discard) {}
-		constexpr FRDGBufferAccess(FRDGBufferRef Buffer, uint64 Offset, uint64 Size,
-			ERDGUse InUse, ERHIAccess InAccess, bool Discard = false)
-			: FRDGBufferAccess({Buffer, Offset, Size}, InUse, InAccess, Discard) {}
-
-		FRDGBufferParameter Binding;
+		FRDGBufferRef Buffer = nullptr;
 		ERDGUse Use = ERDGUse::Read;
 		ERHIAccess Access = ERHIAccess::None;
 		bool bDiscard = false;
@@ -116,17 +109,26 @@ namespace Durin
 		FRHITextureSubresourceRange Range{};
 	};
 
-	template<class T>
-	class TRDGUniformBufferRef
+	struct FGraphUniformBuffer;
+
+	class FRDGUniformBufferRef
 	{
 	public:
-		TRDGUniformBufferRef() = default;
-		// Returns null outside recording or when the current pass did not declare this reference.
-		auto GetRHI() const -> FRHIUniformBuffer*;
-		auto operator->() const -> const T* { return Data; }
+		explicit operator bool() const { return Uniform != nullptr; }
+		auto GetUniformBuffer() const -> FGraphUniformBuffer* { return Uniform; }
+		RENDERCORE_API auto GetRHI() const -> FRHIUniformBuffer*;
+		RENDERCORE_API auto GetContents() const -> const void*;
+
 	private:
 		friend class FRDGBuilder;
-		const T* Data = nullptr;
+		FGraphUniformBuffer* Uniform = nullptr;
+	};
+
+	template<class T>
+	class TRDGUniformBufferRef final : public FRDGUniformBufferRef
+	{
+	public:
+		auto operator->() const -> const T* { return static_cast<const T*>(GetContents()); }
 	};
 
 	// Describes one parameter field in stable declaration order.
@@ -136,23 +138,23 @@ namespace Durin
 		uint32 Offset = 0;
 		uint32 ElementSize = 0;
 		uint32 ArraySize = 1;
-		ERDGParameterMemberKind Kind =
-			ERDGParameterMemberKind::Texture;
-		ERDGResourceKind ResourceKind = ERDGResourceKind::Texture;
-		ERDGParameterRangeKind RangeKind =
-			ERDGParameterRangeKind::None;
+		ERDGParameterMemberKind Kind = ERDGParameterMemberKind::Opaque;
 		ERDGUse Use = ERDGUse::Read;
 		ERHIAccess Access = ERHIAccess::None;
 		bool bDiscard = false;
-		bool bPassManagedTransition = false;
 		ERHIAccess ResultAccess = ERHIAccess::None;
 		const FRDGParametersMetadata* NestedParameters = nullptr;
-		const void* (*ReadUniform)(const void*) = nullptr;
-		// When enabled, this exact graph member also supplies one reflected
-		// shader resource binding. Reflection still owns descriptor coordinates.
-		bool bShaderBinding = false;
-		const char* ShaderBindingName = nullptr;
-		ERHIBindingType ShaderBindingType = ERHIBindingType::Texture;
+	};
+
+	// Resources are in native table order. The constant block has no resource index.
+	struct FRDGUniformBufferLayout final
+	{
+		RENDERCORE_API explicit FRDGUniformBufferLayout(std::span<const FRDGParameterMemberMetadata> Members,
+			ERHIUniformBufferStaticSlot Slot = ERHIUniformBufferStaticSlot::Count);
+
+		FRHIUniformBufferLayout RHI;
+		const FRDGParameterMemberMetadata* Constants = nullptr;
+		std::vector<const FRDGParameterMemberMetadata*> Resources;
 	};
 
 	// Describes a complete graph-parameter structure without owning its members.
@@ -162,8 +164,7 @@ namespace Durin
 		uint32 StructSize = 0;
 		uint32 StructAlignment = 0;
 		std::span<const FRDGParameterMemberMetadata> Members;
-		bool bResourceUniformBuffer = false;
-		ERHIUniformBufferStaticSlot StaticSlot = ERHIUniformBufferStaticSlot::Count;
+		const FRDGUniformBufferLayout* UniformLayout = nullptr;
 	};
 
 	struct FRenderTargetBindingSlots;
@@ -182,14 +183,6 @@ namespace Durin
 		std::vector<FRDGParameterField> Buffers;
 		std::vector<FRDGParameterField> UniformBuffers;
 		uint32 RenderTargetsOffset = INDEX_NONE_U32;
-
-		template<typename F>
-		void EnumerateShaderBindings(F&& Visit) const
-		{
-			for (const auto* Fields : {&Textures, &Buffers, &UniformBuffers})
-				for (const auto& Field : *Fields)
-					if (Field.Member->bShaderBinding) Visit(Field);
-		}
 
 	private:
 		template<CRDGParameters T>
@@ -230,8 +223,8 @@ namespace Durin
 	template<typename ParameterStruct, size_t N>
 	constexpr auto MakeInlineRDGParametersMetadata(
 		std::string_view StructName,
-		const std::array<FRDGParameterMemberMetadata, N>& Members, bool bResourceUniformBuffer = false,
-		ERHIUniformBufferStaticSlot StaticSlot = ERHIUniformBufferStaticSlot::Count)
+		const std::array<FRDGParameterMemberMetadata, N>& Members,
+		const FRDGUniformBufferLayout* UniformLayout = nullptr)
 		-> FRDGParametersMetadata
 	{
 		return FRDGParametersMetadata{
@@ -239,8 +232,7 @@ namespace Durin
 			.StructSize = static_cast<uint32>(sizeof(ParameterStruct)),
 			.StructAlignment = static_cast<uint32>(alignof(ParameterStruct)),
 			.Members = Members,
-			.bResourceUniformBuffer = bResourceUniformBuffer,
-			.StaticSlot = StaticSlot,
+			.UniformLayout = UniformLayout,
 		};
 	}
 
@@ -288,33 +280,32 @@ namespace Durin
 		static constexpr uint32 ElementSize = sizeof(Value);
 	};
 
-	template<typename ParameterStruct, typename MemberType, typename ExpectedType>
-	constexpr auto MakeRDGResourceParameterMemberMetadata(
-		const char* Name, uint32 Offset, ERDGParameterMemberKind Kind,
-		ERDGResourceKind ResourceKind,
-		ERDGParameterRangeKind RangeKind, ERDGUse Use,
-		ERHIAccess Access, bool bDiscard = false,
-		bool bPassManagedTransition = false,
-		ERHIAccess ResultAccess = ERHIAccess::None)
-		-> FRDGParameterMemberMetadata
+	namespace RDGPrivate
+	{
+		template<typename T>
+		consteval auto ResourceMemberKind() -> ERDGParameterMemberKind
+		{
+			using enum ERDGParameterMemberKind;
+			if constexpr (std::same_as<T, FRDGTextureParameter>) return Texture;
+			else if constexpr (std::same_as<T, FRDGBufferRef>) return Buffer;
+			else if constexpr (std::same_as<T, FRDGTextureSRVRef>) return TextureSRV;
+			else if constexpr (std::same_as<T, FRDGTextureUAVRef>) return TextureUAV;
+			else if constexpr (std::same_as<T, FRDGBufferSRVRef>) return BufferSRV;
+			else if constexpr (std::same_as<T, FRDGBufferUAVRef>) return BufferUAV;
+			else if constexpr (std::same_as<T, FRDGTextureAccess>) return TextureAccess;
+			else if constexpr (std::same_as<T, FRDGBufferAccess>) return BufferAccess;
+			else if constexpr (std::same_as<T, FRDGColorAttachmentBinding>) return ColorAttachmentBinding;
+			else if constexpr (std::same_as<T, FRDGDepthStencilAttachmentBinding>) return DepthStencilAttachmentBinding;
+			else if constexpr (std::same_as<T, FRDGManagedTextureParameter>) return ManagedTexture;
+			else static_assert(false, "Unsupported RDG resource member type");
+		}
+	}
+
+	template<typename ParameterStruct, typename MemberType>
+	constexpr auto MakeRDGResourceMetadata(const char* Name, uint32 Offset, ERDGUse Use, ERHIAccess Access,
+		bool bDiscard = false, ERHIAccess ResultAccess = ERHIAccess::None) -> FRDGParameterMemberMetadata
 	{
 		using FTraits = TRDGParameterMemberTraits<MemberType>;
-		constexpr bool bExpectedWrapper =
-			std::same_as<ExpectedType, FRDGTextureParameter>
-			|| std::same_as<ExpectedType, FRDGTextureSRVRef>
-			|| std::same_as<ExpectedType, FRDGTextureUAVRef>
-			|| std::same_as<ExpectedType, FRDGBufferSRVRef>
-			|| std::same_as<ExpectedType, FRDGBufferUAVRef>
-			|| std::same_as<ExpectedType, FRDGBufferParameter>
-			|| std::same_as<ExpectedType, FRDGTextureAccess>
-			|| std::same_as<ExpectedType, FRDGBufferAccess>
-			|| std::same_as<ExpectedType, FRDGColorAttachmentBinding>
-			|| std::same_as<ExpectedType, FRDGDepthStencilAttachmentBinding>
-			|| std::same_as<ExpectedType, FRDGManagedTextureParameter>;
-		static_assert(bExpectedWrapper,
-			"Render graph resource metadata requires a typed graph wrapper");
-		static_assert(std::same_as<typename FTraits::ValueType, ExpectedType>,
-			"Render graph parameter member type does not match its declaration");
 		static_assert(std::is_standard_layout_v<ParameterStruct>,
 			"Render graph parameter structs must use standard layout");
 		static_assert(!FTraits::bOptional, "Graph resource fields use plain wrappers or arrays of wrappers");
@@ -323,13 +314,10 @@ namespace Durin
 			.Offset = Offset,
 			.ElementSize = FTraits::ElementSize,
 			.ArraySize = FTraits::ArraySize,
-			.Kind = Kind,
-			.ResourceKind = ResourceKind,
-			.RangeKind = RangeKind,
+			.Kind = RDGPrivate::ResourceMemberKind<typename FTraits::ValueType>(),
 			.Use = Use,
 			.Access = Access,
 			.bDiscard = bDiscard,
-			.bPassManagedTransition = bPassManagedTransition,
 			.ResultAccess = ResultAccess,
 		};
 	}
@@ -340,8 +328,7 @@ namespace Durin
 		auto HasResource(const Resource& Parameter) -> bool
 		{
 			if constexpr (requires { Parameter.Texture; }) return bool(Parameter.Texture);
-			else if constexpr (std::same_as<Resource, FRDGBufferParameter>) return Parameter.GetBuffer() != nullptr;
-			else if constexpr (std::same_as<Resource, FRDGBufferAccess>) return Parameter.Binding.GetBuffer() != nullptr;
+			else if constexpr (std::same_as<Resource, FRDGBufferAccess>) return Parameter.Buffer != nullptr;
 			else return bool(Parameter);
 		}
 	}
@@ -350,55 +337,45 @@ namespace Durin
 	constexpr auto MakeRDGTextureAccessMetadata(const char* Name, uint32 Offset)
 		-> FRDGParameterMemberMetadata
 	{
-		return MakeRDGResourceParameterMemberMetadata<ParameterStruct, MemberType,
-			FRDGTextureAccess>(Name, Offset, ERDGParameterMemberKind::TextureAccess,
-			ERDGResourceKind::Texture, ERDGParameterRangeKind::TextureSubresource,
-			ERDGUse::Read, ERHIAccess::None);
+		static_assert(std::same_as<typename TRDGParameterMemberTraits<MemberType>::ValueType, FRDGTextureAccess>);
+		return MakeRDGResourceMetadata<ParameterStruct, MemberType>(Name, Offset, ERDGUse::Read, ERHIAccess::None);
 	}
 
 	template<typename ParameterStruct, typename MemberType>
 	constexpr auto MakeRDGBufferAccessMetadata(const char* Name, uint32 Offset)
 		-> FRDGParameterMemberMetadata
 	{
-		return MakeRDGResourceParameterMemberMetadata<ParameterStruct, MemberType,
-			FRDGBufferAccess>(Name, Offset, ERDGParameterMemberKind::BufferAccess,
-			ERDGResourceKind::Buffer, ERDGParameterRangeKind::BufferBytes,
-			ERDGUse::Read, ERHIAccess::None);
+		static_assert(std::same_as<typename TRDGParameterMemberTraits<MemberType>::ValueType, FRDGBufferAccess>);
+		return MakeRDGResourceMetadata<ParameterStruct, MemberType>(Name, Offset, ERDGUse::Read, ERHIAccess::None);
 	}
 
-	// Common texture roles fix wrapper, range, use, and access as one contract.
+	// Common resource roles specify access and constrain the accepted wrapper.
 	template<typename ParameterStruct, typename MemberType, ERDGPassType Domain = ERDGPassType::Graphics>
 	constexpr auto MakeRDGTextureReadMetadata(const char* Name, uint32 Offset)
 		-> FRDGParameterMemberMetadata
 	{
 		static_assert(Domain == ERDGPassType::Graphics || Domain == ERDGPassType::Compute);
-		return MakeRDGResourceParameterMemberMetadata<ParameterStruct, MemberType,
-			FRDGTextureParameter>(Name, Offset, ERDGParameterMemberKind::Texture,
-			ERDGResourceKind::Texture, ERDGParameterRangeKind::TextureSubresource,
-			ERDGUse::Read, Domain == ERDGPassType::Graphics
-				? ERHIAccess::GraphicsShaderRead : ERHIAccess::ComputeShaderRead);
+		static_assert(std::same_as<typename TRDGParameterMemberTraits<MemberType>::ValueType, FRDGTextureParameter>);
+		return MakeRDGResourceMetadata<ParameterStruct, MemberType>(Name, Offset, ERDGUse::Read,
+			Domain == ERDGPassType::Graphics ? ERHIAccess::GraphicsShaderRead : ERHIAccess::ComputeShaderRead);
 	}
 
 	template<typename ParameterStruct, typename MemberType>
 	constexpr auto MakeRDGComputeTextureWriteMetadata(const char* Name, uint32 Offset)
 		-> FRDGParameterMemberMetadata
 	{
-		return MakeRDGResourceParameterMemberMetadata<ParameterStruct, MemberType,
-			FRDGTextureParameter>(Name, Offset, ERDGParameterMemberKind::Texture,
-			ERDGResourceKind::Texture, ERDGParameterRangeKind::TextureSubresource,
+		static_assert(std::same_as<typename TRDGParameterMemberTraits<MemberType>::ValueType, FRDGTextureParameter>);
+		return MakeRDGResourceMetadata<ParameterStruct, MemberType>(Name, Offset,
 			ERDGUse::Write, ERHIAccess::ComputeShaderReadWrite, true);
 	}
 
-	// Declares the exact fixed-function argument range consumed by one indirect
-	// draw or dispatch. It is deliberately not a reflected shader binding.
+	// Fixed-function commands supply their own argument offset.
 	template<typename ParameterStruct, typename MemberType>
 	constexpr auto MakeRDGIndirectArgumentMetadata(const char* Name, uint32 Offset)
 		-> FRDGParameterMemberMetadata
 	{
-		return MakeRDGResourceParameterMemberMetadata<ParameterStruct, MemberType,
-			FRDGBufferParameter>(Name, Offset, ERDGParameterMemberKind::Buffer,
-			ERDGResourceKind::Buffer, ERDGParameterRangeKind::BufferBytes,
-			ERDGUse::Read, ERHIAccess::IndirectArgumentRead);
+		static_assert(std::same_as<typename TRDGParameterMemberTraits<MemberType>::ValueType, FRDGBufferRef>);
+		return MakeRDGResourceMetadata<ParameterStruct, MemberType>(Name, Offset, ERDGUse::Read, ERHIAccess::IndirectArgumentRead);
 	}
 
 	// The pass owns internal transitions; RDG tracks the declared entry and exit.
@@ -407,52 +384,35 @@ namespace Durin
 		ERHIAccess EntryAccess, bool bDiscard, ERHIAccess ResultAccess)
 		-> FRDGParameterMemberMetadata
 	{
-		return MakeRDGResourceParameterMemberMetadata<ParameterStruct, MemberType,
-			FRDGManagedTextureParameter>(Name, Offset, ERDGParameterMemberKind::ManagedTexture,
-			ERDGResourceKind::Texture, ERDGParameterRangeKind::TextureSubresource,
-			ERDGUse::ReadWrite, EntryAccess, bDiscard, true, ResultAccess);
+		static_assert(std::same_as<typename TRDGParameterMemberTraits<MemberType>::ValueType, FRDGManagedTextureParameter>);
+		return MakeRDGResourceMetadata<ParameterStruct, MemberType>(Name, Offset,
+			ERDGUse::ReadWrite, EntryAccess, bDiscard, ResultAccess);
 	}
 
-	// Shader annotations decorate an existing semantic declaration without changing its use.
-	constexpr auto WithRDGShaderBinding(FRDGParameterMemberMetadata Metadata,
-		ERHIBindingType BindingType, const char* BindingName = nullptr)
-		-> FRDGParameterMemberMetadata
+	template<typename ParameterStruct, typename MemberType>
+	constexpr auto MakeRDGBufferSRVMetadata(const char* Name, uint32 Offset) -> FRDGParameterMemberMetadata
 	{
-		Metadata.bShaderBinding = true;
-		Metadata.ShaderBindingName = BindingName != nullptr ? BindingName : Metadata.Name;
-		Metadata.ShaderBindingType = BindingType;
-		return Metadata;
+		static_assert(std::same_as<typename TRDGParameterMemberTraits<MemberType>::ValueType, FRDGBufferSRVRef>);
+		return MakeRDGResourceMetadata<ParameterStruct, MemberType>(Name, Offset,
+			ERDGUse::Read, ERHIAccess::None);
 	}
 
-	template<typename ParameterStruct, typename MemberType, ERDGPassType Domain>
+	template<typename ParameterStruct, typename MemberType>
 	constexpr auto MakeRDGTextureSRVMetadata(const char* Name, uint32 Offset)
 		-> FRDGParameterMemberMetadata
 	{
-		static_assert(Domain == ERDGPassType::Graphics || Domain == ERDGPassType::Compute);
-		return WithRDGShaderBinding(MakeRDGResourceParameterMemberMetadata<
-			ParameterStruct, MemberType, FRDGTextureSRVRef>(
-				Name, Offset, ERDGParameterMemberKind::TextureSRV, ERDGResourceKind::Texture,
-				ERDGParameterRangeKind::TextureSubresource, ERDGUse::Read,
-				Domain == ERDGPassType::Graphics ? ERHIAccess::GraphicsShaderRead
-					: ERHIAccess::ComputeShaderRead), ERHIBindingType::Texture);
+		static_assert(std::same_as<typename TRDGParameterMemberTraits<MemberType>::ValueType, FRDGTextureSRVRef>);
+		return MakeRDGResourceMetadata<ParameterStruct, MemberType>(Name, Offset, ERDGUse::Read,
+			ERHIAccess::None);
 	}
 
 	template<typename ParameterStruct, typename MemberType>
-	constexpr auto MakeRDGComputeTextureSRVMetadata(const char* Name, uint32 Offset)
-		-> FRDGParameterMemberMetadata
-	{
-		return MakeRDGTextureSRVMetadata<ParameterStruct, MemberType, ERDGPassType::Compute>(Name, Offset);
-	}
-
-	template<typename ParameterStruct, typename MemberType>
-	constexpr auto MakeRDGComputeTextureUAVMetadata(const char* Name, uint32 Offset,
+	constexpr auto MakeRDGTextureUAVMetadata(const char* Name, uint32 Offset,
 		ERDGUse Use, bool bDiscard) -> FRDGParameterMemberMetadata
 	{
-		return WithRDGShaderBinding(MakeRDGResourceParameterMemberMetadata<
-			ParameterStruct, MemberType, FRDGTextureUAVRef>(
-				Name, Offset, ERDGParameterMemberKind::TextureUAV, ERDGResourceKind::Texture,
-				ERDGParameterRangeKind::TextureSubresource, Use,
-				ERHIAccess::ComputeShaderReadWrite, bDiscard), ERHIBindingType::StorageImage);
+		static_assert(std::same_as<typename TRDGParameterMemberTraits<MemberType>::ValueType, FRDGTextureUAVRef>);
+		return MakeRDGResourceMetadata<ParameterStruct, MemberType>(Name, Offset, Use,
+			ERHIAccess::None, bDiscard);
 	}
 
 	template<typename ParameterStruct, typename MemberType>
@@ -478,16 +438,12 @@ namespace Durin
 		};
 	}
 
-	template<class T, uint32 Count = 1>
+	template<class T>
 	auto MakeRDGUniformBufferMetadata(const char* Name, uint32 Offset) -> FRDGParameterMemberMetadata
 	{
 		using Ref = TRDGUniformBufferRef<T>;
-		return {.Name = Name, .Offset = Offset, .ElementSize = sizeof(Ref), .ArraySize = Count,
-			.Kind = ERDGParameterMemberKind::Nested, .NestedParameters = T::GetRDGParametersMetadata(),
-			.ReadUniform = [](const void* Address) -> const void* {
-				const auto& Uniform = *static_cast<const Ref*>(Address);
-				return Uniform.operator->();
-			}};
+		return {.Name = Name, .Offset = Offset, .ElementSize = sizeof(Ref),
+			.Kind = ERDGParameterMemberKind::UniformBuffer, .NestedParameters = T::GetRDGParametersMetadata()};
 	}
 
 	// Non-graph shader inputs participate in binding without a resource transition.
@@ -507,16 +463,19 @@ namespace Durin
 		};
 	}
 
-	class FRHICommandListBase;
-	class FRHISubCommandList;
-	namespace RDGPrivate
+	template<typename MemberType>
+	constexpr auto MakeRDGUniformConstantsMetadata(const char* Name, uint32 Offset) -> FRDGParameterMemberMetadata
 	{
-		RENDERCORE_API auto GetUniformBufferRHI(const void* Data) -> FRHIUniformBuffer*;
+		static_assert(std::is_trivially_copyable_v<MemberType>);
+		return {.Name = Name, .Offset = Offset, .ElementSize = sizeof(MemberType),
+			.Kind = ERDGParameterMemberKind::UniformConstants};
 	}
 
-	template<class T>
-	auto TRDGUniformBufferRef<T>::GetRHI() const -> FRHIUniformBuffer*
+	constexpr auto MakeRDGSamplerMetadata(const char* Name, uint32 Offset) -> FRDGParameterMemberMetadata
 	{
-		return RDGPrivate::GetUniformBufferRHI(Data);
+		return {.Name = Name, .Offset = Offset, .ElementSize = sizeof(FRHISampler*), .Kind = ERDGParameterMemberKind::Sampler};
 	}
+
+	class FRHICommandListBase;
+	class FRHISubCommandList;
 } // namespace Durin

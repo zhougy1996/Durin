@@ -334,7 +334,7 @@ namespace Durin::VulkanRHI
 			const auto T = Graph.RegisterExternalTexture(Output, "Output", ERHIAccess::TransferWrite, ERHIAccess::TransferRead);
 			const FByteBuffer Expected(256, std::byte{123});
 			const auto Producer = RDGTest::AddPass(Graph, "Producer", ERDGPassType::Copy,
-				RDGTest::FBuffer{{B, 256, 256, ERDGUse::Write, ERHIAccess::TransferWrite}},
+				RDGTest::FBuffer{{B, ERDGUse::Write, ERHIAccess::TransferWrite}},
 				[&](FRHICommandListImmediate& C) { C.WriteBuffer(Buffer, 256, Expected); });
 			Graph.MarkPassRoot(Producer, "native split producer");
 			for (uint32 I = 0; I < 7; ++I)
@@ -344,7 +344,7 @@ namespace Durin::VulkanRHI
 			}
 			const auto Consumer = RDGTest::AddPass(Graph, "Consumer", ERDGPassType::Copy,
 				RDGTest::FBufferTexture{
-					{B, 256, 256, ERDGUse::Read, ERHIAccess::TransferRead},
+					{B, ERDGUse::Read, ERHIAccess::TransferRead},
 					{T, Whole, ERDGUse::Write, ERHIAccess::TransferWrite}},
 				[&](FRHICommandListImmediate& C) { C.CopyBufferToTexture(Buffer, Output,
 					std::array{FRHIBufferTextureCopyRegion{.BufferOffset = 256, .TextureExtent = {8, 8, 1}}}); });

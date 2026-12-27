@@ -47,7 +47,7 @@ namespace Durin::RendererPrivate
 		const TShaderMapRef<ShaderType>& Shader, std::array<uint32, 3> GroupCount)
 		-> FRDGPassHandle
 	{
-		ClearUnusedGraphResources(Parameters, Shader);
+		ClearUnusedGraphResources(Shader, Parameters);
 		return Graph.AddPass(Name, ERDGPassType::Compute, Parameters,
 			[Shader, GroupCount, PipelineName = FName(Name)](FRHICommandListImmediate& Commands,
 				const typename ShaderType::FParameters& P) {
@@ -65,7 +65,7 @@ namespace Durin::RendererPrivate
 	{
 		requiref(Pipeline && Pipeline->GetState() == ERHIPipelineState::Ready,
 			"AddComputePass requires a ready compute pipeline");
-		ClearUnusedGraphResources(Parameters, Shader);
+		ClearUnusedGraphResources(Shader, Parameters);
 		return Graph.AddPass(Name, ERDGPassType::Compute, Parameters,
 			[Shader, Pipeline, GroupCount](FRHICommandListImmediate& Commands,
 				const typename ShaderType::FParameters& P) {

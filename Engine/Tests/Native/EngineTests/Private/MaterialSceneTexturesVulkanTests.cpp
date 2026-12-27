@@ -278,8 +278,8 @@ TEST(FMaterialSceneTextureVulkanTests, SourceFreeInputsOwnRDGLifetimesAcrossFilt
 			EXPECT_EQ(bool(Parameters->Scene.MaterialAmbientOcclusion), Id == IdType::AmbientOcclusion);
 			ASSERT_TRUE(Parameters->Scene.PostProcessInput0);
 			EXPECT_EQ(Parameters->Scene.PostProcessInput0->Texture, ColorHandle);
-			ASSERT_EQ(bool(Parameters->Scene.SceneDepth), Depth);
-			if (Depth) EXPECT_EQ(Parameters->Scene.SceneDepth->Texture, DepthHandle);
+			ASSERT_EQ(bool(Parameters->Scene.MaterialSceneDepth), Depth);
+			if (Depth) EXPECT_EQ(Parameters->Scene.MaterialSceneDepth->Texture, DepthHandle);
 			const auto OutputHandle = Parameters->RenderTargets[0].Texture;
 			const FShaderRHIRef Vertex(VertexMap.GetShader(VertexTypes[0])->GetOrCreateRHIShader());
 			const auto Fragment = GDynamicRHI->RHICreateShader(Program.CompiledShaders[0].Stage);
@@ -351,7 +351,7 @@ TEST(FMaterialSceneTextureVulkanTests, SourceFreeInputsOwnRDGLifetimesAcrossFilt
 			if (Depth)
 			{
 				MissingProvider = Parameters->Scene;
-				MissingProvider.SceneDepth = {};
+				MissingProvider.MaterialSceneDepth = {};
 				EXPECT_FALSE(PrepareMaterialSceneTextureBindings(Commands, Accepted, MissingProvider));
 			}
 			FMaterialRenderRepresentation Representation;
@@ -382,11 +382,11 @@ TEST(FMaterialSceneTextureVulkanTests, SourceFreeInputsOwnRDGLifetimesAcrossFilt
 				EXPECT_EQ(std::memcmp(Representation.GetUniformPayload().data() + MaterialUniformHeaderBytes,
 					NumericReference.data(), sizeof(NumericReference)), 0);
 			}
-			const auto Pass=Graph.AddRasterPass("Material.SceneTextures",Parameters,[&](FRHICommandListImmediate& Cmd,const FMaterialTestParameters& P) {
+			const auto Pass=Graph.AddRasterPass("Material.SceneTextures",Parameters,[&](FRHICommandListImmediate& Cmd,const FMaterialTestParameters&) {
 				RendererPrivate::FMaterialViewUniform View; View.Viewport={0,0,4,4}; View.ReciprocalViewport={.25f,.25f,0,0};
 				const auto ViewBuffer=Cmd.CreateUniformBufferRange(&View,sizeof(View));
 				std::vector<FRHIShaderParameterResource> Bindings;
-				ResolveMaterialSceneTextureViews(*SceneBindings, P.Scene, Bindings);
+				ResolveMaterialSceneTextureViews(*SceneBindings, Bindings);
 				const auto ViewBinding = std::ranges::find(Accepted, std::string("MaterialView"), &FMaterialShaderBinding::Name);
 				if (ViewBinding != Accepted.end())
 					Bindings.push_back({.Resource=ViewBuffer.Buffer,.SetIndex=ViewBinding->SetIndex,.BindingIndex=ViewBinding->BindingIndex,.Type=ViewBinding->Type,.Offset=ViewBuffer.Offset,.Size=ViewBuffer.Size});

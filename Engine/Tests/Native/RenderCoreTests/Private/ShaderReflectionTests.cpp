@@ -1039,12 +1039,11 @@ void ComputeMain(uint3 id : SV_DispatchThreadID)
             const std::array Entries{FShaderMapEntry{{&ReplayType}, 0}};
             auto Result = Map.InitializeSharedContent(Entries, {Runtime[Index]}, Library);
             ASSERT_TRUE(Result) << Result.error();
-            const auto Bindings = Map.GetShader(&ReplayType)->GetParameterBindings();
+            const auto Bindings = Map.GetShader(&ReplayType)->GetBindings().GetUniformBuffers();
             const auto Params = std::ranges::find(Bindings, "Params", &FShaderParameterBinding::Name);
             ASSERT_NE(Params, Bindings.end());
             EXPECT_EQ(Params->SetIndex, 2u); EXPECT_EQ(Params->BindingIndex, 11u);
             EXPECT_EQ(Params->Offset, offsetof(FReplayParameters, Params));
-            EXPECT_EQ(Bindings.size(), Index == 1 ? 5u : 6u);
         }
     }
 

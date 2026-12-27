@@ -358,9 +358,8 @@ namespace Durin
 		using P = FInstanceCullingDrawParams;
 		static const std::array Members{
 			MakeRDGUniformBufferMetadata<FGPUSceneResourceParameters>("Scene", offsetof(P, Scene)),
-			MakeRDGResourceParameterMemberMetadata<P, decltype(InstanceIds), FRDGBufferParameter>(
-				"InstanceIds", offsetof(P, InstanceIds), ERDGParameterMemberKind::Buffer, ERDGResourceKind::Buffer,
-				ERDGParameterRangeKind::BufferBytes, ERDGUse::Read, ERHIAccess::VertexBufferRead),
+			MakeRDGResourceMetadata<P, decltype(InstanceIds)>("InstanceIds", offsetof(P, InstanceIds),
+				ERDGUse::Read, ERHIAccess::VertexBufferRead),
 			MakeRDGIndirectArgumentMetadata<P, decltype(DrawIndirectArgsBuffer)>("DrawIndirectArgsBuffer", offsetof(P, DrawIndirectArgsBuffer))};
 		static const auto Metadata = MakeInlineRDGParametersMetadata<P>("FInstanceCullingDrawParams", Members);
 		return &Metadata;
@@ -370,13 +369,13 @@ namespace Durin
 		RendererPrivate::FMeshDrawCommandOverrideArgs Args;
 		if (P.Result.InstanceData.Size)
 		{
-			Args.InstanceBuffer = P.InstanceIds.GetBuffer()->GetRHI();
+			Args.InstanceBuffer = P.InstanceIds->GetRHI();
 			Args.InstanceData = P.Result.InstanceData;
 			require(Args.InstanceData.Fits(Args.InstanceBuffer->GetSize()));
 		}
 		if (P.Result.IndirectArgs.Size)
 		{
-			Args.IndirectArgsBuffer = P.DrawIndirectArgsBuffer.GetBuffer()->GetRHI();
+			Args.IndirectArgsBuffer = P.DrawIndirectArgsBuffer->GetRHI();
 			Args.IndirectArgs = P.Result.IndirectArgs;
 			require(Args.IndirectArgs.Fits(Args.IndirectArgsBuffer->GetSize()));
 		}
@@ -611,10 +610,8 @@ namespace Durin
 				return std::max<uint64>(1, Merged.Size.Instances);
 		});
 		// Vertex fetch can use the entire buffer. Only the GPU-written prefix needs a storage descriptor.
-		const auto VisibleUAV = Graph.CreateUAV(Graph.CreateBufferRange(Merged.VisibleInstances, [&Merged] {
-			const auto Slots = std::min<uint64>(Merged.MaxStorageBytes / sizeof(uint32), Merged.Size.Instances);
-			return FRDGBufferInterval{0, std::max<uint64>(1, Slots) * sizeof(uint32)};
-		}));
+		const auto VisibleUAV = Graph.CreateUAV(FRDGBufferViewDesc::Prefix(Merged.VisibleInstances,
+			Merged.MaxStorageBytes / sizeof(uint32) * sizeof(uint32)));
 		// One transfer declaration for the batch. Compute writes only the generated
 		// prefix of each view, preserving the CPU fallback tail.
 		auto UploadIds = Graph.AllocParameters<FInstanceIdUploadParameters>();
@@ -622,7 +619,7 @@ namespace Durin
 		Graph.AddPass("Scene.UploadFallbackInstanceIds", ERDGPassType::Copy, UploadIds,
 			[&Uploads = Merged.DirectUploads](FRHICommandList& Commands, const FInstanceIdUploadParameters& P) {
 				for (auto& Upload : Uploads)
-					Commands.WriteBuffer(P.Destination.Binding.GetBuffer()->GetRHI(), Upload.ByteOffset, std::move(Upload.Data));
+					Commands.WriteBuffer(P.Destination.Buffer->GetRHI(), Upload.ByteOffset, std::move(Upload.Data));
 			});
 		static constexpr std::array PassNames{"Forward", "SortedTranslucency", "ShadowDepth", "GBuffer", "HitProxy",
 			"SingleLayerWater", "SingleLayerWaterDepth", "Sky", "HybridSky"};
@@ -695,7 +692,7 @@ namespace Durin
 			if (DirectIds.empty()) return true;
 			Output.Result.InstanceData = {0, DirectIds.size() * sizeof(uint32)};
 			Output.InstanceIds = UploadInstanceIds(Graph, std::move(DirectIds));
-			return Output.InstanceIds.GetBuffer() != nullptr;
+			return Output.InstanceIds != nullptr;
 		}
 		InstanceCullingManager->AddBatch(*this, Output, Setup);
 		return true;

@@ -12,10 +12,6 @@
 
 namespace Durin
 {
-	DEFINE_RDG_PARAMETERS(FVolumetricCloudSpatialPassParameters)
-	DEFINE_RDG_PARAMETERS(FCloudTemporalPassParameters)
-	DEFINE_RDG_PARAMETERS(FVolumetricCloudCompositePassParameters)
-
 	auto DescribeCloudDensityReads(const FCloudDensityInputs& Density, const FRHITexture* BaseDensity,
 		const FRHITexture* DetailDensity, const FRHITexture* Weather) -> FCloudDensityReads
 	{

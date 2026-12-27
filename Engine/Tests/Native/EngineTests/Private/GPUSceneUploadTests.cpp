@@ -54,14 +54,14 @@ namespace Durin
 			const auto Destination = Graph.CreateBuffer({.Buffer = Desc}, "Partial.Destination");
 			Graph.QueueBufferUpload(Source, 0, std::as_bytes(std::span(Input)));
 			Graph.QueueBufferUpload(Destination, 0, std::as_bytes(std::span(Expected)));
-			AddCopyBufferPass(Graph, "Partial.Copy", {Source, 4, 12}, {Destination, 12, 12});
+			AddCopyBufferPass(Graph, "Partial.Copy", Destination, 12, Source, 4, 12);
 			FRHIGPUBufferReadback Completed, Canceled, Whole;
 			const auto Read = [&](const char* Name, FRHIGPUBufferReadback& Request, uint32 Offset, uint32 Size) {
 				auto Params = Graph.AllocParameters<FBufferReadbackParameters>();
-				Params->Source = RDGCopySource({Destination, Offset, Size});
+				Params->Source = RDGCopySource(Destination);
 				const auto Pass = Graph.AddPass(Name, ERDGPassType::Copy, Params,
-					[&Request](FRHICommandListImmediate& List, const FBufferReadbackParameters& P) {
-						EnqueueRDGBufferReadback(List, P.Source, Request);
+					[&Request, Offset, Size](FRHICommandListImmediate& List, const FBufferReadbackParameters& P) {
+						EnqueueRDGBufferReadback(List, P.Source, Request, Offset, Size);
 					});
 				Graph.MarkPassRoot(Pass, "Observe copied bytes");
 			};
@@ -102,8 +102,8 @@ namespace Durin
 			};
 			CheckRange("Partial.Copy", ERHIAccess::TransferRead, 4, 12);
 			CheckRange("Partial.Copy", ERHIAccess::TransferWrite, 12, 12);
-			CheckRange("Partial.Completed", ERHIAccess::TransferRead, 16, 8);
-			CheckRange("Partial.Canceled", ERHIAccess::TransferRead, 16, 8);
+			CheckRange("Partial.Completed", ERHIAccess::TransferRead, 0, 32);
+			CheckRange("Partial.Canceled", ERHIAccess::TransferRead, 0, 32);
 			CheckRange("Partial.Whole", ERHIAccess::TransferRead, 0, 32);
 			Allocator.Release_RenderThread();
 		}
@@ -162,16 +162,16 @@ namespace Durin
 							"GPUSceneReadback", Width, 1, EPixelFormat::RGBA8_UNORM)
 							.SetFlags(ETextureCreateFlags::SourceCopy | ETextureCreateFlags::DestinationCopy | ETextureCreateFlags::CPUReadback)}, std::format("GPUScene.Readback{}", Index));
 						auto Parameters = Graph.AllocParameters<FGPUSceneReadbackParameters>();
-						Parameters->Source = RDGCopySource(View);
+						Parameters->Source = RDGCopySource(View.GetBuffer());
 						Parameters->Destination = {Texture, {.Aspects = ERHITextureAspect::Color, .NumMips = 1, .NumArrayLayers = 1}, ERDGUse::Write, ERHIAccess::TransferWrite, true};
 						Graph.AddPass(std::format("GPUScene.Copy{}", Index), ERDGPassType::Copy, Parameters,
-							[Request = &BufferReadbacks[Index]](FRHICommandListImmediate& List, const FGPUSceneReadbackParameters& P) {
-								const std::array Regions{FRHIBufferTextureCopyRegion{.BufferOffset = P.Source.Binding.GetRange().Offset,
+							[Request = &BufferReadbacks[Index], Range = View.GetRange()](FRHICommandListImmediate& List, const FGPUSceneReadbackParameters& P) {
+								const std::array Regions{FRHIBufferTextureCopyRegion{.BufferOffset = Range.Offset,
 									.TextureAspect = P.Destination.Range.Aspects, .TextureMip = P.Destination.Range.FirstMip,
 									.TextureFirstArrayLayer = P.Destination.Range.FirstArrayLayer, .TextureNumArrayLayers = P.Destination.Range.NumArrayLayers,
-									.TextureExtent = {static_cast<uint32>(P.Source.Binding.GetRange().Size / 4), 1, 1}}};
-								List.CopyBufferToTexture(P.Source.Binding.GetBuffer()->GetRHI(), P.Destination.Texture->GetRHI(), Regions);
-								EnqueueRDGBufferReadback(List, P.Source, *Request);
+									.TextureExtent = {static_cast<uint32>(Range.Size / 4), 1, 1}}};
+								List.CopyBufferToTexture(P.Source.Buffer->GetRHI(), P.Destination.Texture->GetRHI(), Regions);
+								EnqueueRDGBufferReadback(List, P.Source, *Request, Range.Offset, Range.Size);
 							});
 						Graph.QueueTextureExtraction(Texture, &Readback[Index], ERHIAccess::TransferRead);
 					}

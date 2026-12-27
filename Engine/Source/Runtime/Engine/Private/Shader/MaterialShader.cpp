@@ -6,7 +6,7 @@
 
 namespace Durin
 {
-	auto FMaterialShaderParameters::Validate(const FShaderParameterMap& Map, std::span<const FShaderParameterBinding> Fields,
+	auto FMaterialShaderParameters::Validate(const FShaderParameterMap& Map, const FShaderParameterBindings& Fields,
 			EShaderTypeCategory Category) const
 		-> FShaderOperationResult
 	{
@@ -19,14 +19,14 @@ namespace Durin
 			if (!Slot || !Names.insert(Binding.Name).second || Slot->SetIndex != Binding.SetIndex
 				|| Slot->BaseIndex != Binding.BindingIndex || Slot->Size != Binding.ArraySize || Slot->Type != Binding.Type)
 				return std::unexpected(std::format("Invalid material allocation '{}'", Binding.Name));
-			const auto Field = std::ranges::find(Fields, Binding.Name, &FShaderParameterBinding::Name);
-			if (Field == Fields.end())
+			const auto Field = Fields.Find(Binding.Name);
+			if (!Field)
 			{
 				if (Category != EShaderTypeCategory::MeshMaterial && Binding.OwnerName == "VertexFactory")
 					return std::unexpected("Vertex factory field on a non-mesh shader");
 				continue;
 			}
-			if (Field->OwnerName != Binding.OwnerName || Field->Scope != Binding.Scope || Field->Type != Binding.Type)
+			if (Field->OwnerName != Binding.OwnerName || Field->Scope != Binding.Scope || GetBindingType(Field->Type) != Binding.Type)
 				return std::unexpected(std::format("Invalid material parameter ownership for '{}'", Binding.Name));
 		}
 		return {};
@@ -69,21 +69,21 @@ namespace Durin
 		, FactoryParameters(Factory->CreateShaderParameters(Initializer.Type->GetFrequency(), Initializer.ParameterMap))
 	{
 		if (!FactoryParameters) return;
-		const auto& Fields = FactoryParameters->Fields;
+		const auto& Fields = *FactoryParameters;
 		const auto& Parameters = static_cast<const FMaterialShaderParameters&>(*Initializer.Parameters);
 		size_t Count = 0;
 		for (const auto& B : Parameters.Bindings)
 		{
 			if (B.OwnerName != "VertexFactory" || B.Scope != EShaderParameterBindingScope::Draw) continue;
-			const auto Field = std::ranges::find(Fields, B.Name, &FShaderParameterBinding::Name);
-			if (Field == Fields.end() || Field->Type != B.Type)
+			const auto Field = Fields.Find(B.Name);
+			if (!Field || GetBindingType(Field->Type) != B.Type)
 			{
 				FactoryParameters.reset();
 				return;
 			}
 			++Count;
 		}
-		if (Count != Fields.size()) FactoryParameters.reset();
+		if (Count != Fields.GetResources().size() + Fields.GetUniformBuffers().size()) FactoryParameters.reset();
 	}
 
 	auto FMeshMaterialShader::GetElementShaderBindings(

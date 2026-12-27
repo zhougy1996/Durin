@@ -13,16 +13,10 @@ namespace Durin
 	struct FGBufferGraphOutput;
 	struct FPreparedPostProcess;
 
-	template<typename P, typename T>
-	constexpr auto MakePostProcessSRVMetadata(const char* Name, uint32 Offset)
-	{
-		return MakeRDGTextureSRVMetadata<P, T, ERDGPassType::Graphics>(Name, Offset);
-	}
-
 	BEGIN_RDG_PARAMETERS(FPostProcessPassResources, RENDERER_API)
 		RDG_PARAMETER_FIELD(RenderTargets, (FRenderTargetBindingSlots), MakeRDGNestedFieldMetadata)
-		RDG_PARAMETER_FIELD(SceneColor, (FRDGTextureSRVRef), MakePostProcessSRVMetadata)
-		RDG_PARAMETER_FIELD(Bloom, (FRDGTextureSRVRef), MakePostProcessSRVMetadata)
+		RDG_PARAMETER_FIELD(SceneColor, (FRDGTextureSRVRef), MakeRDGTextureSRVMetadata)
+		RDG_PARAMETER_FIELD(Bloom, (FRDGTextureSRVRef), MakeRDGTextureSRVMetadata)
 	END_RDG_PARAMETERS();
 
 	struct FPostProcessFeatureInputs final

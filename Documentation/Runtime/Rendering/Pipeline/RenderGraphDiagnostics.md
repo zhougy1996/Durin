@@ -32,12 +32,14 @@ outputs. Culling decisions remain empty until compilation succeeds.
 Compilation records authored parameter fields when capture is enabled.
 Allocation updates physical resource observations. Snapshots identify textures and buffers by graph-local compiler indices.
 
-`ShaderBindingType` is optional in parameter records. A static shader
-field carries its reflection name and descriptor type, even when an optional
-field is absent. Check `bPresent` before looking up its resource. An explicit
+Capture records the declared view name and infers its role from the member kind
+and buffer format. An absent buffer view has no exact descriptor type. This
+describes the declaration independently of shader use. Check `bPresent`
+before looking up the resource. An explicit
 access carries an empty binding name and no descriptor type. For example, a
-compute output can name a storage-buffer binding over bytes [0, 64), followed by
-an unnamed `IndirectArgumentRead` over [16, 36) on the same buffer.
+storage view can select bytes [0, 64). Direct buffer fields including
+`IndirectArgumentRead` report full capacity. Upload and copy fields show
+the actual operation interval when available.
 
 The Level Editor's selected pass shows one row per present declaration, including
 its field path and byte or texture range. The internal export node has no authored parameter fields. Authored passes with empty parameters retain their
@@ -102,7 +104,7 @@ and [resource recovery](RendererResourceRecovery.md).
 element of a parameterized pass, including fields on a culled pass and a
 disengaged optional. The pass declaration index and full field path form its
 stable identity. A present field names the canonical resource ID and preserves
-its declared member kind, use/access, exact range, discard/store intent,
+its declared member kind, use/access, resource or operation range, discard/store intent,
 managed-transition result, and optional shader binding. An absent field sets
 `bPresent` false and uses no synthetic resource ID.
 

@@ -37,24 +37,20 @@ namespace Durin
 	auto FBasePassUniformParameters::GetRDGParametersMetadata() -> const FRDGParametersMetadata*
 	{
 		using P = FBasePassUniformParameters;
-		constexpr auto Sampler = [](const char* Name, uint32 Offset) {
-			return WithRDGShaderBinding(MakeRDGOpaqueMemberMetadata<P, FRHISampler*>(Name, Offset), ERHIBindingType::Sampler);
-		};
 		constexpr auto Texture = [](const char* Name, uint32 Offset) {
-			return MakeRDGTextureSRVMetadata<P, FRDGTextureSRVRef, ERDGPassType::Graphics>(Name, Offset);
+			return MakeRDGTextureSRVMetadata<P, FRDGTextureSRVRef>(Name, Offset);
 		};
 		static const std::array Members{
-			WithRDGShaderBinding(MakeRDGOpaqueMemberMetadata<P, FViewLightingUniform>("Lighting", offsetof(P, Lighting)),
-				ERHIBindingType::UniformBuffer),
-			MakeMeshShaderBufferReadMetadata<P, FRDGBufferSRVRef>("LocalLights", offsetof(P, LocalLights)),
-			MakeMeshShaderBufferReadMetadata<P, FRDGBufferSRVRef>("SkyIrradianceSH", offsetof(P, SkyIrradianceSH)),
+			MakeRDGUniformConstantsMetadata<FViewLightingUniform>("Lighting", offsetof(P, Lighting)),
+			MakeRDGBufferSRVMetadata<P, FRDGBufferSRVRef>("LocalLights", offsetof(P, LocalLights)),
+			MakeRDGBufferSRVMetadata<P, FRDGBufferSRVRef>("SkyIrradianceSH", offsetof(P, SkyIrradianceSH)),
 			Texture("EnvironmentPrefiltered", offsetof(P, EnvironmentPrefiltered)),
 			Texture("EnvironmentBrdfLut", offsetof(P, EnvironmentBrdfLut)),
-			Sampler("EnvironmentSampler", offsetof(P, EnvironmentSampler)),
+			MakeRDGSamplerMetadata("EnvironmentSampler", offsetof(P, EnvironmentSampler)),
 			Texture("DirectionalShadowTexture", offsetof(P, DirectionalShadowTexture)),
-			Sampler("DirectionalShadowSampler", offsetof(P, DirectionalShadowSampler))};
-		static const auto Metadata = MakeInlineRDGParametersMetadata<P>("FBasePassUniformParameters", Members,
-			true, ERHIUniformBufferStaticSlot::BasePass);
+			MakeRDGSamplerMetadata("DirectionalShadowSampler", offsetof(P, DirectionalShadowSampler))};
+		static const FRDGUniformBufferLayout Layout(Members, ERHIUniformBufferStaticSlot::BasePass);
+		static const auto Metadata = MakeInlineRDGParametersMetadata<P>("FBasePassUniformParameters", Members, &Layout);
 		return &Metadata;
 	}
 

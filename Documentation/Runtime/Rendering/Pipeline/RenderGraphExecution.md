@@ -13,18 +13,19 @@ and buffer views, and graph uniform buffers with their static-slot defaults.
 Dependency analysis, retention, compatible read merging and lifetime collection
 use logical resource identities. Before barrier emission, compilation joins
 `Resources` setup tasks and runs buffer finalizers once in declaration order.
-Count multiplication, interval bounds, view interpretation and copy constraints
-are checked before allocation or publication. Passes with pending ranges
-validate buffer declarations even when culled. Only retained uses participate
-in allocation and alias planning. Recorders borrow the same declaration lists for view preparation
+Count multiplication, view interpretation and transfer bounds are checked
+on the individual operations before allocation, including those later culled.
+Finalizers never rescan pass declarations. Only retained uses participate in
+allocation and alias planning. Recorders borrow the declaration lists for view preparation
 and access checks. A view grants access to its declared range and leaves direct
 parent access subject to a separate declaration.
 
 The layout defines field order for setup and explicit capture. Dependency
 analysis and barrier planning traverse the same merged texture and buffer
 states in first-use order within each category.
-Readback checks enumerate buffer
-parameters only. Raster attachment indices address the immutable layout.
+Readback resolves the native buffer through its merged transfer-read state
+and checks the command interval against capacity. Raster passes use the
+render target slots directly.
 Export requests retain the final
 access and publication slot until compile constructs the terminal pass.
 
@@ -94,7 +95,7 @@ produces linear rather than all-pairs dependencies.
 
 Compilation checks resource producers and graph-wide limits before recording.
 
-Declare GPU-produced data with texture or buffer ranges. Prepare CPU inputs before recording callbacks that consume them.
+Declare GPU-produced data with texture subresources or whole buffers. Prepare CPU inputs before recording callbacks that consume them.
 
 Pass culling is opt-in. Each pass declaring a write or read-write to an imported
 texture or buffer is a root, even when a later pass overwrites the same range.
@@ -114,8 +115,9 @@ alone do not authorize physical aliasing; the
 additionally proves submission reachability.
 
 Compatible reads of the same resource may appear in multiple fields of one pass.
-Buffer tracking combines their access masks into one resource state while keeping
-each declared byte range and parameter path for capability checks and diagnostics.
+Buffer tracking combines their access masks into one resource state.
+Capture reports each field path and the range selected by its view or transfer.
+Direct buffer fields cover the entire resource.
 Texture reads may overlap when their combined access has one representable layout.
 Debug and Release diagnose conflicting managed transitions, overlapping writes and incompatible states;
 range, use/access and external-import validation precede this compatibility rule.
@@ -180,8 +182,8 @@ Unused texture subresources receive no final transition. Partial buffer discards
 preserve surrounding contents. Buffer barriers and queue handoffs cover the
 entire allocation, including indirect arguments. A buffer can still be a
 storage shader output across its full extent and an
-indirect command input for just one record. The two pass declarations retain
-their own byte ranges, access masks and diagnostic identities.
+indirect command input for just one record. The command supplies the record
+offset. Both declarations use the whole buffer for synchronization.
 
 Transitions are coalesced where they are generated. One use of a mip/layer range
 publishes one entry per contiguous run with identical access, discard intent,
@@ -199,8 +201,8 @@ and retains their ownership across graph retirement. For generated
 segments the resolver transfers source storage and declares the encoded
 size. The backend invokes the stateless encoder at replay with its mapping
 in scope. No graph pointer or mapped address crosses the recording boundary.
-Each creates a Copy recording pass with an exact `TransferWrite` byte
-use and an RHI `WriteBuffer` command. The destination must declare
+Each creates a Copy pass with whole-buffer `TransferWrite` access and
+an RHI `WriteBuffer` command with an exact byte count. The destination must declare
 `DestinationCopy`. Upload sources allocate on demand and share observational
 CPU byte accounting with pending uniform data and native upload commands.
 There is no per-upload, per-builder, or global fixed CPU payload quota.
@@ -216,8 +218,8 @@ nonzero multiple of the element stride.
 After culling and scheduling, consecutive buffer upload helpers on the same logical
 queue form one execution-plan submission and owned RHI command list, with
 at most 64 uploads and a 16 MiB grouping threshold. An upload larger than
-that threshold occupies its own list. Pass handles, exact
-uses, dependencies, and barriers between overlapping writes remain distinct.
+that threshold occupies its own list. Pass handles, transfer intervals,
+dependencies and barriers between writes remain distinct.
 Batching stops at other callbacks, queue changes, either limit, a producer
 release or a new dependency on a later compute prefix. Consecutive uploads
 can share the dependency already required by the first upload. This reduces RHI

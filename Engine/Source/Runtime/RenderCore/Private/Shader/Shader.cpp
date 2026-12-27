@@ -117,7 +117,7 @@ namespace Durin
 		if (Parameters)
 		{
 			if (auto Result = Bound.Bind(ParametersMetadata, *Map); !Result) return std::unexpected(Result.error());
-			if (auto Result = Parameters->Validate(*Map, Bound.GetResources(), Category); !Result) return std::unexpected(Result.error());
+			if (auto Result = Parameters->Validate(*Map, Bound, Category); !Result) return std::unexpected(Result.error());
 		}
 		else Bound.BindRegistered(ParameterHostBindings, *Map);
 

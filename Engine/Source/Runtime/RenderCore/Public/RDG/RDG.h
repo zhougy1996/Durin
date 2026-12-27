@@ -33,7 +33,7 @@ namespace Durin
 	enum class ERDGSetupTaskWaitPoint : uint8
 	{
 		Compile, // Produces data required by logical compilation.
-		Resources, // Produces immutable inputs to descriptor and range resolution.
+		Resources, // Produces inputs to buffer capacity and upload callbacks.
 		Execute  // Independent of compilation, required before resource preparation.
 	};
 
@@ -111,7 +111,7 @@ namespace Durin
 			std::span<const Tasks::FTask> Prerequisites, Tasks::ETaskPriority Priority = Tasks::ETaskPriority::Normal,
 			bool bCondition = true, ERDGSetupTaskWaitPoint WaitPoint = ERDGSetupTaskWaitPoint::Compile) -> Tasks::FTask;
 
-		RENDERCORE_API auto ContainsUniformBuffer(const void* Data) const -> bool;
+		RENDERCORE_API auto ContainsUniformBuffer(FRDGUniformBufferRef Ref) const -> bool;
 
 		// Graph objects may be destroyed on the delete task after the builder goes away.
 		template<class T, class... Args>
@@ -168,15 +168,12 @@ namespace Durin
 			std::string_view Name,
 			ERHIAccess FinalAccess = ERHIAccess::None)
 			-> FRDGBufferRef;
-		RENDERCORE_API auto CreateSRV(FRDGBufferParameter Binding, EPixelFormat Format = EPixelFormat::Unknown) -> FRDGBufferSRVRef;
-		RENDERCORE_API auto CreateUAV(FRDGBufferParameter Binding, EPixelFormat Format = EPixelFormat::Unknown) -> FRDGBufferUAVRef;
-		// Projections run once after Resources setup tasks, before physical planning.
-		RENDERCORE_API auto CreateBufferRange(FRDGBufferRef Buffer,
-			TMoveOnlyFunction<FRDGBufferInterval()> Resolve) -> FRDGBufferParameter;
+		RENDERCORE_API auto CreateSRV(FRDGBufferViewDesc Desc, EPixelFormat Format = EPixelFormat::Unknown) -> FRDGBufferSRVRef;
+		RENDERCORE_API auto CreateUAV(FRDGBufferViewDesc Desc, EPixelFormat Format = EPixelFormat::Unknown) -> FRDGBufferUAVRef;
 		RENDERCORE_API auto CreateBuffer(const FRDGBufferDesc& Desc, std::string_view Name,
 			uint32 BytesPerElement, TMoveOnlyFunction<uint64()> NumElements,
 			ERHIAccess FinalAccess = ERHIAccess::None) -> FRDGBufferRef;
-		// Declares an exact TransferWrite range and owns the bytes until recording.
+		// Declares TransferWrite on the buffer and retains the upload payload.
 		RENDERCORE_API auto QueueBufferUpload(FRDGBufferRef Buffer,
 			uint32 Offset, FByteView Data) -> FRDGPassHandle;
 		RENDERCORE_API auto QueueBufferUploadOwned(FRDGBufferRef Buffer,
@@ -210,7 +207,7 @@ namespace Durin
 		// must have valid stored contents; Destination is published only after success.
 		RENDERCORE_API auto QueueTextureExtraction(FRDGTextureRef Texture,
 			FTextureRHIRef* Destination, ERHIAccess FinalAccess) -> void;
-		// Requires prior stored writes or imported contents covering every byte.
+		// Requires a prior producer or valid imported contents.
 		// Partial writes retain earlier producers; publication occurs only after success.
 		RENDERCORE_API auto QueueBufferExtraction(FRDGBufferRef Buffer,
 			FBufferRHIRef* Destination, ERHIAccess FinalAccess) -> void;
@@ -228,8 +225,7 @@ namespace Durin
 		{
 			static_assert(std::is_standard_layout_v<T>);
 			TRDGUniformBufferRef<T> Ref;
-			Ref.Data = AllocObject<T>(Values);
-			RegisterUniformBuffer(Ref.Data, *GetRDGParameterLayout<T>());
+			Ref.Uniform = AllocUniformBuffer(AllocObject<T>(Values), *GetRDGParameterLayout<T>());
 			return Ref;
 		}
 
@@ -284,15 +280,16 @@ namespace Durin
 
 	private:
 		auto GetTextureUploadDesc(FRDGTextureRef Texture) -> const FRHITextureDesc&;
-		friend RENDERCORE_API auto AddCopyBufferPass(FRDGBuilder&, std::string_view, FRDGBufferParameter, FRDGBufferParameter) -> FRDGPassHandle;
+		friend RENDERCORE_API auto AddCopyBufferPass(FRDGBuilder&, std::string_view, FRDGBufferRef, uint32,
+			FRDGBufferRef, uint32, uint32) -> FRDGPassHandle;
 		auto ValidateBufferView(const FRDGBufferView* View, EBufferUsageFlags AllowedUsage) -> void;
 		auto DeclareBuffer(const FRDGBufferDesc& Desc, std::string_view Name, ERHIAccess FinalAccess) -> FRDGBuffer*;
 		auto ValidateTextureView(FRDGTextureRef Texture, const FRHITextureSubresourceRange& Range,
 			ETextureCreateFlags RequiredUsage) -> void;
 		auto QueueTextureUploadData(FRDGTextureRef Texture,
 			std::shared_ptr<const FRHITextureUploadData> Data) -> FRDGPassHandle;
-		auto QueueBufferUploadData(FRDGBufferParameter Binding,
-			const std::shared_ptr<const FRHIBufferUploadData>* Data) -> FRDGPassHandle;
+		auto QueueBufferUploadData(FRDGBufferRef Buffer, FRDGBufferTransfer* Upload,
+			TMoveOnlyFunction<std::shared_ptr<const FRHIBufferUploadData>()> Resolve = {}) -> FRDGPassHandle;
 		friend class FRDGBuilderTestAccessor;
 		friend class FRDGPassResources;
 		RENDERCORE_API auto RequireBuilding() const -> void;
@@ -307,7 +304,7 @@ namespace Durin
 		auto Record(FRHICommandListImmediate& CommandList,
 			FRDGResourceAllocator* Allocator) -> void;
 		struct FExecutionContext;
-		RENDERCORE_API auto RegisterUniformBuffer(const void* Data, const FRDGParameterLayout& Layout) -> void;
+		RENDERCORE_API auto AllocUniformBuffer(const void* Data, const FRDGParameterLayout& Layout) -> FGraphUniformBuffer*;
 		RENDERCORE_API auto AllocObjectStorage(size_t Size, size_t Alignment) -> void*;
 		RENDERCORE_API auto RegisterObjectDestructor(void* Object, void (*Destroy)(void*)) -> void;
 		void FinishAsyncRecording();
@@ -338,7 +335,7 @@ namespace Durin
 		template<typename ParameterStruct, typename ExecuteFunction>
 		auto AddPassInternal(FRDGEventName Name, ERDGPassType Type,
 			const ParameterStruct* Parameters, ExecuteFunction&& Callback,
-			const FRDGRasterPassOptions* Raster = nullptr) -> FRDGPassHandle;
+			const FRDGRasterPassOptions* Raster = nullptr, const FRDGBufferTransfer* Transfer = nullptr) -> FRDGPassHandle;
 		RENDERCORE_API auto PreparePass(FRDGEventName Name, ERDGPassType Type, const void* Parameters,
 			const FRDGParameterLayout& Layout,
 			size_t PassSize, size_t PassAlignment) -> FRDGPass::FInitializer;

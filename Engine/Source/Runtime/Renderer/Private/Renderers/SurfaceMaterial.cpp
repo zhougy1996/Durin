@@ -76,18 +76,18 @@ namespace Durin::RendererPrivate
             const auto* Uniform = B.OwnerName == "Scene" ? FGPUSceneResourceParameters::GetRDGParametersMetadata()
                 : bStaticView ? FViewUniformShaderParameters::GetRDGParametersMetadata()
                 : B.OwnerName == "WaterScene" ? FSingleLayerWaterPassUniformParameters::GetRDGParametersMetadata() : FBasePassUniformParameters::GetRDGParametersMetadata();
-            uint32 ResourceIndex = 0;
-            for (const auto& Member : Uniform->Members) {
-                if (!Member.bShaderBinding) continue;
-                if (B.ShaderName == Member.ShaderBindingName) {
-                    if (B.Type != Member.ShaderBindingType || B.ArraySize != Member.ArraySize) return false;
-                    B.StaticUniform.Slot = Uniform->StaticSlot;
-                    if (Member.ShaderBindingType != ERHIBindingType::UniformBuffer) B.StaticUniform.ResourceIndex = ResourceIndex;
-                    break;
-                }
-                if (Member.ShaderBindingType != ERHIBindingType::UniformBuffer) ++ResourceIndex;
+            const auto& Layout = *Uniform->UniformLayout;
+            if (B.ArraySize != 1 || B.Scope != EShaderParameterBindingScope::Pass) return false;
+            if (B.Type == ERHIBindingType::UniformBuffer) {
+                if (!Layout.Constants || B.ShaderName != Layout.Constants->Name) return false;
+            } else {
+                const auto Index = std::ranges::find_if(Layout.Resources, [&](const auto* Member) {
+                    return B.ShaderName == Member->Name;
+                }) - Layout.Resources.begin();
+                if (Index == Layout.Resources.size() || Layout.RHI.Resources[Index].Type != B.Type) return false;
+                B.StaticUniform.ResourceIndex = static_cast<uint32>(Index);
             }
-            if (B.StaticUniform.Slot == ERHIUniformBufferStaticSlot::Count || B.ArraySize != 1 || B.Scope != EShaderParameterBindingScope::Pass) return false;
+            B.StaticUniform.Slot = Layout.RHI.StaticSlot;
         }
         return true;
     }

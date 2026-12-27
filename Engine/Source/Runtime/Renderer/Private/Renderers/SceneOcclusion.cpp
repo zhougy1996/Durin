@@ -325,11 +325,11 @@ namespace Durin
 			TestShader, TestPipeline, {Count, 1, 1});
 		using P = FRDGBufferReadbackParameters;
 		auto Copy = Graph.AllocParameters<P>();
-		Copy->Source = RDGCopySource({Results, 0, ResultBytes});
+		Copy->Source = RDGCopySource(Results);
 		const auto Pass = Graph.AddPass(RDG_EVENT_NAME("Scene.Occlusion.Readback"), ERDGPassType::Copy, Copy,
-			[Feedback, &Meshes, &Graph](FRHICommandListImmediate& Commands, const P& Params) {
+			[Feedback, &Meshes, &Graph, ResultBytes](FRHICommandListImmediate& Commands, const P& Params) {
 				if (Meshes.CanPublishGBufferFeedback(Graph) && !Meshes.PersistentCommandMisses)
-					EnqueueRDGBufferReadback(Commands, Params.Source, Feedback->Readback);
+					EnqueueRDGBufferReadback(Commands, Params.Source, Feedback->Readback, 0, ResultBytes);
 			});
 		Graph.MarkPassRoot(Pass, "Persistent view occlusion feedback");
 		Graph.AddDispatchHint(Pass);

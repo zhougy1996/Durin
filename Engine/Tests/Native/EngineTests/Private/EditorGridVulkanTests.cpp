@@ -1437,7 +1437,7 @@ namespace Durin
 						FRDGBufferDesc{.Buffer = FRHIBufferDesc(
 							64, 4, EBufferUsageFlags::UnorderedAccess)}, "Buffer");
 					const auto Compute = RDGTest::AddPass(Builder, "Compute", ERDGPassType::Compute,
-						RDGTest::FBuffer{{Buffer, 0, 64, ERDGUse::Write, ERHIAccess::ComputeShaderReadWrite, true}});
+						RDGTest::FBuffer{{Buffer, ERDGUse::Write, ERHIAccess::ComputeShaderReadWrite, true}});
 					if (Index == 1)
 					{
 						Builder.QueueTextureExtraction(Texture, &ExportedTexture,

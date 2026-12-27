@@ -143,12 +143,6 @@ namespace Durin
 		END_RDG_PARAMETERS();
 		DEFINE_RDG_PARAMETERS(FWaterDepthParameters)
 
-		template<typename P, typename T>
-		constexpr auto WaterTextureSRV(const char* Name, uint32 Offset)
-		{
-			return MakeRDGTextureSRVMetadata<P, T, ERDGPassType::Graphics>(Name, Offset);
-		}
-
 		BEGIN_RDG_PARAMETERS(FWaterShadingParameters)
 			RDG_PARAMETER_FIELD(View, (FViewUniformBufferRef), MakeViewUniformMetadata)
 			RDG_PARAMETER_FIELD(SingleLayerWater, (FWaterPassUniformBufferRef), MakeWaterPassUniformMetadata)
@@ -164,13 +158,12 @@ namespace Durin
 	{
 		using P = FSingleLayerWaterPassUniformParameters;
 		static const std::array Members{
-			WaterTextureSRV<P, FRDGTextureSRVRef>("WaterBackgroundColor", offsetof(P, WaterBackgroundColor)),
-			WaterTextureSRV<P, FRDGTextureSRVRef>("WaterBackgroundDepth", offsetof(P, WaterBackgroundDepth)),
-			WaterTextureSRV<P, FRDGTextureSRVRef>("WaterCoverage", offsetof(P, WaterCoverage)),
-			WithRDGShaderBinding(MakeRDGOpaqueMemberMetadata<P, P::FWaterViewUniform>("WaterView", offsetof(P, WaterView)),
-				ERHIBindingType::UniformBuffer)};
-		static const auto Metadata = MakeInlineRDGParametersMetadata<P>("FSingleLayerWaterPassUniformParameters",
-			Members, true, ERHIUniformBufferStaticSlot::SingleLayerWater);
+			MakeRDGTextureSRVMetadata<P, FRDGTextureSRVRef>("WaterBackgroundColor", offsetof(P, WaterBackgroundColor)),
+			MakeRDGTextureSRVMetadata<P, FRDGTextureSRVRef>("WaterBackgroundDepth", offsetof(P, WaterBackgroundDepth)),
+			MakeRDGTextureSRVMetadata<P, FRDGTextureSRVRef>("WaterCoverage", offsetof(P, WaterCoverage)),
+			MakeRDGUniformConstantsMetadata<P::FWaterViewUniform>("WaterView", offsetof(P, WaterView))};
+		static const FRDGUniformBufferLayout Layout(Members, ERHIUniformBufferStaticSlot::SingleLayerWater);
+		static const auto Metadata = MakeInlineRDGParametersMetadata<P>("FSingleLayerWaterPassUniformParameters", Members, &Layout);
 		return &Metadata;
 	}
 

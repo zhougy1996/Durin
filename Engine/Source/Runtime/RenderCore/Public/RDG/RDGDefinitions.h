@@ -64,6 +64,9 @@ namespace Durin
 		DepthStencilAttachmentBinding,
 		ManagedTexture,
 		Nested,
+		UniformBuffer,
+		UniformConstants,
+		Sampler,
 		// Shader data without a graph resource transition.
 		Opaque,
 		TextureSRV,
@@ -72,13 +75,17 @@ namespace Durin
 		BufferUAV,
 	};
 
-	// Identifies where an exact runtime range is stored by a parameter wrapper.
-	enum class ERDGParameterRangeKind : uint8
+	constexpr bool IsRDGNonResource(ERDGParameterMemberKind Kind)
 	{
-		None,
-		TextureSubresource,
-		BufferBytes,
-	};
+		using enum ERDGParameterMemberKind;
+		return Kind == Opaque || Kind == UniformConstants || Kind == Sampler;
+	}
+
+	constexpr bool IsRDGShaderView(ERDGParameterMemberKind Kind)
+	{
+		using enum ERDGParameterMemberKind;
+		return Kind == TextureSRV || Kind == TextureUAV || Kind == BufferSRV || Kind == BufferUAV;
+	}
 
 	// Describes a graph-created texture without requiring physical backing.
 	struct FRDGTextureDesc final
@@ -396,36 +403,43 @@ namespace Durin
 		}
 	};
 
-	// Copies of a deferred binding share a graph-owned interval. Only the graph publishes it.
-	class FRDGBufferParameter
+	struct FRDGBufferViewDesc final
 	{
-	public:
-		constexpr FRDGBufferParameter() = default;
-		constexpr FRDGBufferParameter(FRDGBufferRef Parent) : Buffer(Parent), bWhole(true) {}
-		constexpr FRDGBufferParameter(FRDGBufferRef Parent, uint64 Offset, uint64 Size)
-			: Buffer(Parent), Literal{Offset, Size} {}
+		constexpr FRDGBufferViewDesc(FRDGBufferRef Parent) : Buffer(Parent) {}
+		constexpr FRDGBufferViewDesc(FRDGBufferRef Parent, uint64 Offset, uint64 Size)
+			: Buffer(Parent), Bytes{Offset, Size}, bPrefix(false) {}
 
-		auto IsResolved() const -> bool { return Buffer && Buffer->HasSize() && (!Deferred || Deferred->Size); }
-		auto GetRange() const -> FRDGBufferInterval
+		static constexpr auto Prefix(FRDGBufferRef Parent, uint64 MaxBytes) -> FRDGBufferViewDesc
 		{
-			requiref(IsResolved(), "RDG buffer range has not been resolved");
-			return bWhole ? FRDGBufferInterval{0, Buffer->GetDesc().Size} : Deferred ? *Deferred : Literal;
+			FRDGBufferViewDesc Desc(Parent);
+			Desc.Bytes.Size = MaxBytes;
+			return Desc;
 		}
 
-		auto GetBuffer() const -> FRDGBufferRef { return Buffer; }
-
 	private:
-		friend class FRDGBuilder;
-		FRDGBufferRef Buffer = nullptr;
-		FRDGBufferInterval Literal{};
-		const FRDGBufferInterval* Deferred = nullptr;
-		bool bWhole = false;
+		friend class FRDGBufferView;
+		FRDGBufferRef Buffer;
+		FRDGBufferInterval Bytes{0, UINT64_MAX};
+		bool bPrefix = true;
 	};
 
-	class FRDGBufferView : public FRDGBufferParameter
+	class FRDGBufferView
 	{
 	public:
 		const EPixelFormat Format;
+		auto GetBindingType() const -> ERHIBindingType
+		{
+			const bool Read = ViewKind == ERDGParameterMemberKind::BufferSRV;
+			return Format == EPixelFormat::Unknown
+				? (Read ? ERHIBindingType::BufferSRV : ERHIBindingType::BufferUAV)
+				: (Read ? ERHIBindingType::TexelBufferSRV : ERHIBindingType::TexelBufferUAV);
+		}
+		auto GetBuffer() const -> FRDGBufferRef { return Desc.Buffer; }
+		auto GetRange() const -> FRDGBufferInterval
+		{
+			if (!Desc.bPrefix) return Desc.Bytes;
+			return {0, std::min<uint64>(Desc.Bytes.Size, Desc.Buffer->GetDesc().Size)};
+		}
 		FRDGBufferView(const FRDGBufferView&) = delete;
 		RENDERCORE_API auto GetRHI() const -> FRHIView*;
 
@@ -437,7 +451,8 @@ namespace Durin
 		friend class FRDGPass;
 		mutable uint32 LastPass = UINT32_MAX;
 		const ERDGParameterMemberKind ViewKind;
-		FRDGBufferView(FRDGBufferParameter Binding, ERDGParameterMemberKind InKind, EPixelFormat InFormat);
+		const FRDGBufferViewDesc Desc;
+		FRDGBufferView(FRDGBufferViewDesc InDesc, ERDGParameterMemberKind InKind, EPixelFormat InFormat);
 		auto GetNativeDesc() const -> FRHIBufferViewDesc;
 	};
 
@@ -450,8 +465,8 @@ namespace Durin
 
 	private:
 		friend class FRDGBuilder;
-		TRDGBufferView(FRDGBufferParameter Binding, EPixelFormat Format)
-			: FRDGBufferView(Binding, Kind, Format) {}
+		TRDGBufferView(FRDGBufferViewDesc InDesc, EPixelFormat Format)
+			: FRDGBufferView(InDesc, Kind, Format) {}
 	};
 
 	using FRDGBufferSRV = TRDGBufferView<ERDGParameterMemberKind::BufferSRV>;
