@@ -58,9 +58,9 @@ namespace Durin
 			auto RHISetReplayStorageOwner(std::shared_ptr<void> Owner) -> void override
 			{
 				CheckRHIExecutionThread();
-				StorageOwner = std::move(Owner);
-				if (Active && StorageOwner)
-					Active->GetOwners().StorageOwners.push_back(StorageOwner);
+				ReplayOwner = std::move(Owner);
+				if (Active && ReplayOwner)
+					Active->GetOwners().RetainReplay(ReplayOwner);
 			}
 			auto RHIBeginGPUSubmission(const FRHIGPUSubmissionDesc& Desc) -> void override
 			{
@@ -704,7 +704,7 @@ namespace Durin
 			void BeginRecording()
 			{
 				requiref(State && !Active, "Metal GPU submissions cannot nest.");
-				Active.emplace(*State, StorageOwner);
+				Active.emplace(*State, ReplayOwner);
 			}
 
 			void SealRecording(const FRHIGPUSyncPointRef& Signal = FRHIGPUSyncPoint::Create())
@@ -751,12 +751,12 @@ namespace Durin
 				StateCache.ResetCompute();
 				Active.reset();
 				bImplicitRenderSubmission = false;
-				StorageOwner.reset();
+				ReplayOwner.reset();
 				bFrameOpen = false;
 			}
 		private:
 			std::shared_ptr<FMetalSubmissionState> State;
-			std::shared_ptr<void> StorageOwner;
+			std::shared_ptr<void> ReplayOwner;
 			std::optional<FMetalPendingSubmission> Active;
 			bool bImplicitRenderSubmission = false;
 			FMetalEncoderLabels Labels;

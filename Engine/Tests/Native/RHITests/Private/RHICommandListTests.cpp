@@ -2839,6 +2839,40 @@ namespace Durin::RHICommandListTest
 		EXPECT_EQ(Context.Calls, 1024u);
 	}
 
+	TEST(FRHICommandListTests, InterruptedBindingReplayReleasesOnlyUnsubmittedSlots)
+	{
+		struct FContext final : FRecordingCommandContext
+		{
+			void RHISetShaderParameters(FRHIShader*, const std::span<const FRHIShaderParameterResource>&) override
+			{
+				throw std::runtime_error("Interrupted binding");
+			}
+		} Context;
+		Context.bRetainGPUStorage = true;
+		auto Shader = MakeBindingShader(EShaderFrequency::Fragment, ERHIBindingType::Sampler, 0, 2);
+		auto Bound = MakeRefCount<FRHISampler>();
+		auto Pending = MakeRefCount<FRHISampler>();
+		{
+			FRHICommandListExecutor Executor(Context);
+			auto& Commands = Executor.GetImmediateCommandList();
+			Commands.SwitchPipeline(ERHIPipeline::Graphics);
+			Commands.SetGraphicsPipelineState(*MakeRefCount<FRHIGraphicsPipelineState>(nullptr, Shader.GetReference()));
+			FRHIShaderParameterResource Slots[]{
+				{.Resource = Bound.GetReference(), .Type = ERHIBindingType::Sampler},
+				{.Resource = Bound.GetReference(), .ArrayElement = 1, .Type = ERHIBindingType::Sampler}};
+			Commands.SetShaderParameters(Shader, Slots);
+			Slots[0].Resource = Pending.GetReference();
+			Commands.SetShaderParameters(Shader, std::span(Slots).first(1));
+
+			EXPECT_THROW(Executor.Submit(ERHISubmitFlags::None), std::runtime_error);
+			EXPECT_EQ(Pending->GetRefCount(), 1u);
+		}
+		// The validation context has released its slots. Only the simulated GPU lease remains.
+		EXPECT_GT(Bound->GetRefCount(), 1u);
+		Context.GPUStorage.clear();
+		EXPECT_EQ(Bound->GetRefCount(), 1u);
+	}
+
 	TEST(FRHICommandListTests, PartialBindingsRetainResolvedSlotsUntilStorageRetires)
 	{
 		FRecordingCommandContext Context;

@@ -231,6 +231,15 @@ detach. Command boundaries reset the span. Validation forwards both
 arguments. The default implementation delegates to
 `RHISetReplayStorageOwner` for contexts that consume an opaque lease.
 
+A shader parameter command holds a shader reference and one reference
+per non-null resolved slot, including repeated bindings. Execution moves
+the shader and adopts the slot references into `FRHIReplayResources`
+before calling the backend. The binding span still describes every slot.
+If transfer stops partway, the command destructor releases only the
+remaining suffix. A backend exception after transfer leaves the adopted
+references with the replay owner. Discard before execution releases the
+entire command.
+
 The recording owner keeps buffers, textures, views, shaders, pipeline
 wrappers, attachments, transitions, transfers, viewports and timing
 reservations alive during translation. Command nodes, parameter arrays,
@@ -1068,11 +1077,14 @@ blit encoder. A timing sample uses a dedicated blit encoder. Presentation
 ends its own copy before scheduling the drawable. Diagnostic groups follow
 encoder changes without forcing a split.
 
-A recording backed by replay storage uses a Metal command buffer with
-unretained references. Each replay segment keeps its attachments, pipelines,
-views, samplers and buffers alive. The submission owns upload staging,
+A recording backed by a replay resource owner uses a Metal command
+buffer with unretained references. The payload keeps one strong reference
+per distinct replay owner, even when translation reattaches that owner
+across slices. Each in-flight command buffer keeps its own references.
+The replay owners preserve attachments, pipelines, views, samplers and
+buffers after CPU command blocks retire. The submission owns upload staging,
 uniform allocation versions, readback leases and timing samples. Standalone
-commands and direct contexts without replay storage use Metal's retained
+commands and direct contexts without a replay owner use Metal's retained
 references, including the presentation copy across a viewport resize.
 
 Sealing moves the command buffer and its dependencies into the pending

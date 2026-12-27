@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Containers/InlineAllocator.h"
 #include "MetalAutoreleasePool.h"
 #include "MetalGPUTiming.h"
 #include "MetalDiagnostics.h"
@@ -65,7 +66,12 @@ namespace Durin
 		auto operator=(FMetalSubmissionOwners&&) -> FMetalSubmissionOwners& = default;
 		void Abandon();
 		void Retire(FMetalUploadPool& UploadPool, MTL::CommandBufferStatus Status, MTL::CommandBuffer* Completed);
-		std::vector<std::shared_ptr<void>> StorageOwners;
+		void RetainReplay(const std::shared_ptr<void>& Owner);
+
+	private:
+		TInlineArray<std::shared_ptr<void>, 1> ReplayOwners;
+
+	public:
 		// Replay owns stable handles. Staging and replaceable uniform versions
 		// have no stable owner in the recorded command list.
 		FMetalUploadPool::FBatch Uploads;
@@ -77,10 +83,10 @@ namespace Durin
 
 	struct FMetalPendingSubmission final
 	{
-		explicit FMetalPendingSubmission(const FMetalSubmissionState& State, std::shared_ptr<void> ReplayOwner = {})
+		explicit FMetalPendingSubmission(const FMetalSubmissionState& State, const std::shared_ptr<void>& ReplayOwner = {})
 			: Command(State.CreateCommandBuffer(ReplayOwner))
 		{
-			if (ReplayOwner) GetOwners().StorageOwners.push_back(std::move(ReplayOwner));
+			if (ReplayOwner) GetOwners().RetainReplay(ReplayOwner);
 		}
 		FMetalPendingSubmission(FMetalPendingSubmission&&) = default;
 		~FMetalPendingSubmission();

@@ -474,8 +474,18 @@ TEST(FMetalRHISubmissionTests, NativeFailureReleasesOwnersAndClosesTimeline)
 	ASSERT_TRUE(State.Timeline->MarkSubmitted(Signal));
 	auto Later = State.Timeline->Reserve();
 	FMetalSubmissionOwners Owners;
-	Owners.StorageOwners.push_back(std::make_shared<int>(1));
-	std::weak_ptr<void> Payload = Owners.StorageOwners.front();
+	auto First = std::make_shared<int>(1);
+	auto Second = std::make_shared<int>(2);
+	std::weak_ptr<void> Payload = First;
+	std::weak_ptr<void> Other = Second;
+	Owners.RetainReplay(First);
+	Owners.RetainReplay(Second);
+	Owners.RetainReplay(First);
+	EXPECT_EQ(First.use_count(), 2);
+	First.reset();
+	Second.reset();
+	EXPECT_FALSE(Payload.expired());
+	EXPECT_FALSE(Other.expired());
 	auto Request = std::make_shared<RHIPrivate::FReadbackState>();
 	Request->BeginCopy();
 	auto Lease = State.ReadbackPool.TryAcquireBuffer(4);
@@ -486,6 +496,7 @@ TEST(FMetalRHISubmissionTests, NativeFailureReleasesOwnersAndClosesTimeline)
 	State.PendingCallbacks = 1;
 	State.Complete(Signal, Owners, MTL::CommandBufferStatusError);
 	EXPECT_TRUE(Payload.expired());
+	EXPECT_TRUE(Other.expired());
 	FMetalSubmissionOwners Next;
 	EXPECT_NE(State.UploadPool.Reserve(Next.Uploads, 4), FailedUpload.get());
 	EXPECT_EQ(Request->GetState(), ERHIGPUReadbackState::Failed);

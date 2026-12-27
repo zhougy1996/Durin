@@ -27,8 +27,10 @@ allocation traffic in both sampled workloads. [Stage 7E](#stage-7e-evidence)
 unifies submission handoff and makes the queue the lifetime owner of both
 staging pools. The [Stage 7E Release comparison](#stage-7e-release-comparison)
 found no repeatable handoff or lease speedup. Dropping replay references
-accounted for most scene retirement time. Quiet timing qualification
-and the platform checks below remain open.
+accounted for most scene retirement time. [Stage 7F](#stage-7f-evidence)
+moves recorded shader references into replay and retains each replay
+owner once per Metal command buffer. Quiet timing qualification and the
+platform checks below remain open.
 [Stage 6 evidence](#stage-6-evidence) covers binding changes, allocation
 versions and atomic rejection in the native state cache.
 [Stage 5 evidence](#stage-5-evidence) covers encoder boundaries and native
@@ -342,7 +344,7 @@ for `commandBuffer()`. Stage 4 used that factory for all commands.
 
 | Dependency | Owner through execution and retirement |
 | --- | --- |
-| Command storage and logical RHI objects | Replay moves references into the attached RHI resource owner via `Retain` and `RetainBindings`. The payload keeps each replay segment crossing the recording, including pass attachments, views and pipelines. The translated command list itself can retire. |
+| Command storage and logical RHI objects | Replay moves references into the attached RHI resource owner via `Retain`. The payload keeps each distinct replay owner crossing the recording, including pass attachments, views and pipelines. The translated command list itself can retire. |
 | Encoded handles and staging | Replay owns the wrappers for stable native handles. The submission owns recorded upload staging. Metal buffer discard currently queues a staging blit to stable backing. Ordered copies observe each write. |
 | Uniform versions | Updates replace the allocation. The payload captures the immutable allocation and its resource table at parameter binding. Binding slots borrow that version until reset. |
 | Heap placements | Each placed native object carries its range via `RetainRange`. Replay owns the alias wrappers. A live native handle still prevents recycling after a wrapper is released. |
@@ -769,7 +771,7 @@ a second queue, a wait or an allocator callback.
 **Lifetime audit.** The recorded path uses
 `commandBufferWithUnretainedReferences()` when attaching the first replay
 owner. Later segments join the same payload. RHI `Retain` and
-`RetainBindings` cover pass attachments, pipelines, vertex/index and
+the shader parameter command cover pass attachments, pipelines, vertex/index and
 indirect buffers, shader resources, views and samplers, copy endpoints
 and both alias occupants. Uniform snapshots own their resource tables.
 Timing intervals own marker and counter storage. Readback leases own copy
@@ -1318,6 +1320,123 @@ Placement gate passed 200/200 times (`perf/placement-native.log`). All
 assertion changes. `MetalRHIHeadlessTests` and
 `MetalCookedScenePreparationTests` passed 71/71 (`perf/clean.xml`).
 Restored Release Tracy to AUTO.
+
+### Stage 7F: Separate replay capture retirement from command storage
+
+- [x] Trace CPU list destruction and GPU resource ownership against UE 5.8.4.
+- [x] Measure command block release, captured resources and repeated holds
+  separately on the current Stage 7E tree.
+- [x] Simplify lifetime transfer at its owner. Preserve failure, cancellation,
+  intermediate submissions, full binding commits and native Placement pins.
+- [x] Verify Release Placement under pressure and both replay modes.
+
+#### Stage 7F evidence
+
+**UE comparison.** In UE 5.8.4, `RHICommandList.cpp` executes and destroys
+each command. `Translate_ExecuteCommandList` deletes the translated list
+before chain close. `FRHICommandSetShaderParameters` in `RHICommandList.h`
+uses views of command data. Metal uses unretained native references by
+default on Mac and separates payload completion from deferred deletion.
+Durin also destroys the list in `TranslateSlice`. The linear blocks in
+`FRHICommandStorage` never reach Metal completion. The opaque lease
+measured in Stage 7E owns `FRHIReplayResources`. Durin needs those pins
+because replay can outlive callers and an intermediate submit can
+outlive translation. Native handles can independently pin Placement.
+
+**Ownership.** Both serial and parallel translators bind a resource owner
+before replay. Use the existing reference transfer for shaders and adopt
+each recorded slot reference through the same path. This removes a second
+AddRef/Release pair for each shader and non-null slot. Advance the owned
+span one slot at a time so interruption cannot release transferred slots
+twice. Preserve the complete binding span for backend execution.
+
+A Metal submission now stores its first replay owner inline and coalesces
+reattachments by shared ownership identity. Distinct owners still spill
+into the same payload. Never deduplicate across submissions. Cancellation
+and completion keep the Stage 7E release order. Uniform allocation versions
+remain separate. Keep compute and blit encoder reuse and full bindings.
+
+**Release diagnosis.** Apple M4, macOS arm64, threaded Metal,
+`MacOS-arm64-Release-DurinEditor` with Tracy, RHI validation, diagnostics
+and Metal API validation off. Remeasure the current Stage 7E base
+(`3322d39be`) because shared RHI sources changed since the earlier
+comparison. Run the cooked scene with pixel and shader checks, using
+three processes per variant, three rounds each, 30 warm-ups then 120
+iterations per round. Sum spans by iteration, then take the median of
+round medians and nearest-rank p95s, and the median across processes.
+
+| CPU interval, µs median / p95 | 7E base | 7F transfer | 7F with resource hash set |
+| --- | ---: | ---: | ---: |
+| List execution | 117.50 / 134.17 | 122.69 / 143.67 | 129.94 / 188.46 |
+| CPU command block free | 1.67 / 1.92 | 1.75 / 2.09 | 1.71 / 2.13 |
+| Shared owner clear | 1.75 / 2.04 | 1.75 / 2.00 | 1.75 / 2.33 |
+| Intrusive resource clear | 2.08 / 2.37 | 2.08 / 2.29 | 6.67 / 7.54 |
+| Metal replay owner drop | 5.38 / 5.96 | 5.12 / 5.54 | 9.87 / 11.63 |
+| Wall including waits | 1462 / 3462 | 1463 / 3395 | 1469 / 3193 |
+
+The median iteration freed 27 CPU blocks (432 KiB). Block free measures
+releasing the linear allocations and block vector. Typed command
+destructors run inside list execution. Shared and intrusive clear sum
+all resource sets, including the timer floor for empty sets. Isolating
+the populated set in 7F gives 1.67 µs for shared owners and 2.00 µs for
+intrusive references. Both include any final releases or deferred delete
+enqueue. Metal owner drop includes nested final release
+and container cleanup. These intervals overlap and cannot be added.
+Repeated list or resource addresses across lifetimes are not identities.
+
+**Duplicate census.** Separate passes counted 300 intrusive references to
+115 distinct resources and 13 shared captures without repeats. Within
+11 Metal command buffers, repeated replay holds went from three to zero
+(14 → 11 total). There were also 30 uniform allocation holds with ten
+within-payload repeats. Keep these distinct from replay captures. In the
+census only, moving later references to a separate vector and clearing
+it before the first holds in the populated set cost 0.17 / 0.88 µs
+on the base and 0.21 / 0.92 µs on 7F for all 185 repeats. This isolates non-final decrements with warmed
+metadata. It excludes classification and is not a predicted saving.
+
+**Decision.** Keep direct transfer and one pin per replay owner in each
+submission. Reject the temporary owning `std::unordered_set` in shared RHI.
+It cut 300 holds to 115 but increased both replay and node teardown time.
+The final vector preserves repeated logical slots. No general latency gain
+is established. Execution median rose 4.4% and the three 7F process medians
+ranged from 118 to 133 µs. Runs were grouped by build with other worktrees
+active. Two invocations with detected contention were excluded. Treat
+timings as diagnostic only. Local probes, process logs, raw native logs,
+XML, `results.csv` and `summary.csv` are under `Build/MetalArch/7F/`.
+
+**Correctness.** Restored uninstrumented code before testing. Release
+with validation and diagnostics off passed all six Metal targets and
+`RHICommandListTests`, `RHIThreadTests`, `RHIResourceTransitionValidationTests`,
+`RHIResourceViewValidationTests` and `RHITransferValidationTests` (399 cases).
+New coverage exercises interrupted binding replay with repeated slots,
+discard of the unexecuted suffix and the release of multiple replay owners
+on native failure. The original Placement gate passed 200/200 iterations
+(`placement-native.log`). All 400 inline/threaded handoffs blocked reuse
+while gated, preserved 17 and 29, and recovered the 32 MiB range on the
+first resource flush after completion. No retries or assertion changes.
+
+The combined `release.xml` includes the full Vulkan queue target. On Apple
+M4 MoltenVK (API 1.3.334, driver `0x28a1`), nine Vulkan cases passed and
+six failed at the unsupported `bSplitBarriers` prerequisite before binding
+replay. The Stage 2 volume, completion and aliasing selection passed 7/7
+in Release and Debug (`vulkan-release.xml`, `vulkan-debug.xml`).
+
+Debug enabled RHI validation, diagnostics and Metal API validation.
+All 399 Metal and RHI cases passed using the unaffected results in
+`debug.xml` and the final 249 command list cases in `rhi-debug.xml`.
+The first debug run exposed two additional validation slot owners in
+the new interruption test. Destroy the executor and its validation
+context before checking independent GPU ownership. The final reference
+count must still return to one. Reran the 249 cases in Release as well.
+
+The full `VulkanQueueQualificationTests` passed 15/15 in both configurations
+on SwiftShader Device (LLVM 10.0.0), API 1.3.0, driver `0x1400000`, one
+graphics/compute/transfer family with one queue (`swift-debug.xml`,
+`swift-release.xml`). The task-local manifest and library match the
+[recorded SwiftShader hashes](Archive/2026-10/RdgRhiMultiQueueExecution.md)
+(`icd.sha256`, `device.txt`). This covers native event semantics in software.
+Hardware native events and Windows coverage remain open. Restored
+Release Tracy to AUTO.
 
 ## Validation and handoff
 

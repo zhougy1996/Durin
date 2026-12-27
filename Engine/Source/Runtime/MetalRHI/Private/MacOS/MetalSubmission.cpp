@@ -23,6 +23,14 @@ namespace Durin
 		return Command;
 	}
 
+	void FMetalSubmissionOwners::RetainReplay(const std::shared_ptr<void>& Owner)
+	{
+		// Serial translation can reattach the same lease across slices of one recording.
+		for (const auto& Held : ReplayOwners.View())
+			if (!Held.owner_before(Owner) && !Owner.owner_before(Held)) return;
+		ReplayOwners.Push(Owner);
+	}
+
 	void FMetalSubmissionOwners::Retire(FMetalUploadPool& UploadPool, MTL::CommandBufferStatus Status, MTL::CommandBuffer* Completed)
 	{
 		for (auto& Readback : Readbacks)

@@ -161,22 +161,14 @@ namespace Durin
 	auto FRHICommandListBase::Retain(TRefCountPtr<T>& Reference) -> T*
 	{
 		auto* Resource = Reference.GetReference();
-		if (Resource && StorageOwner) StorageOwner->Resources.emplace_back(std::move(Reference));
+		if (Resource) ReplayResources->Resources.emplace_back(std::move(Reference));
 		return Resource;
 	}
 
 	template<typename T>
 	auto FRHICommandListBase::Retain(const std::shared_ptr<T>& Owner) -> void
 	{
-		if (Owner && StorageOwner) StorageOwner->RetainOwner(Owner);
-	}
-
-	auto FRHICommandListBase::RetainBindings(FRHIShader* Shader, std::span<const FRHIShaderParameterResource> Parameters) -> void
-	{
-		if (!StorageOwner) return;
-		if (Shader) StorageOwner->Resources.emplace_back(Shader);
-		for (const auto& Parameter : Parameters)
-			if (Parameter.Resource) StorageOwner->Resources.emplace_back(Parameter.Resource);
+		if (Owner) ReplayResources->RetainOwner(Owner);
 	}
 
 	auto FRHICommandListBase::SelectQueue(FRHIQueueId Queue) -> IRHICommandContext&
@@ -184,7 +176,7 @@ namespace Durin
 		require(!bParallelTranslate);
 		auto* Target = GetQueueContext().RHIGetQueueContext(Queue);
 		require(Target);
-		AttachStorage(*Target);
+		AttachReplayResources(*Target);
 		return *Target;
 	}
 
@@ -261,36 +253,36 @@ namespace Durin
 				Slot = ChildPass ? GDynamicRHI->RHIGetParallelCommandContext(*ChildPass)
 					: GDynamicRHI->RHIGetCommandContext(Pipeline);
 				require(Slot.Get());
-				AttachStorage(*Slot.Get());
+				AttachReplayResources(*Slot.Get());
 			}
 			return *Slot.Get();
 		}
 		check(GraphicsContextOverride || GDynamicRHI);
 		auto* Context = GraphicsContextOverride ? GraphicsContextOverride : GDynamicRHI->RHIGetDefaultContext();
 		check(Context);
-		AttachStorage(*Context);
+		AttachReplayResources(*Context);
 		if (Pipeline == ERHIPipeline::AsyncCompute)
 		{
 			Context = Context->RHIGetQueueContext(GDynamicRHI->RHIGetQueueCapabilities().Compute);
 			require(Context);
-			AttachStorage(*Context);
+			AttachReplayResources(*Context);
 		}
 		return *Context;
 	}
 
-	auto FRHICommandListBase::AttachStorage(IRHIComputeContext& Context) -> void
+	auto FRHICommandListBase::AttachReplayResources(IRHIComputeContext& Context) -> void
 	{
-		if (StorageOwner && !std::ranges::contains(StorageOwner->Attached, &Context))
+		if (ReplayResources && !std::ranges::contains(ReplayResources->Attached, &Context))
 		{
-			StorageOwner->Attached.push_back(&Context);
-			Context.RHISetReplayResourceView(StorageOwner, &StorageOwner->View);
+			ReplayResources->Attached.push_back(&Context);
+			Context.RHISetReplayResourceView(ReplayResources, &ReplayResources->View);
 		}
 	}
 
-	struct FReplayStorageScope
+	struct FReplayResourceScope
 	{
 		std::shared_ptr<FRHIReplayResources> Resources;
-		~FReplayStorageScope() { if (Resources) Resources->Detach(); }
+		~FReplayResourceScope() { if (Resources) Resources->Detach(); }
 	};
 
 	struct FRHIChildRecordingCounts
@@ -627,13 +619,14 @@ namespace Durin
 
 	auto FRHICommandListBase::Execute() -> void
 	{
+		check(ReplayResources);
 		// Keep the failed node and the unexecuted suffix owned if execution throws.
 		auto ExecuteUntil = [this](FRHICommandBase* End) {
 			while (Storage->Head != End)
 			{
 				auto* Next = Storage->Head->Next;
 				Storage->Head->ExecuteAndDestruct(*this);
-				if (StorageOwner) StorageOwner->View = {};
+				ReplayResources->View = {};
 				Storage->Head = Next;
 			}
 		};
@@ -1405,10 +1398,16 @@ namespace Durin
 
 			auto Execute(FRHICommandListBase& ExecutingList) -> void
 			{
-				ExecutingList.RetainBindings(Shader.GetReference(), Parameters);
-				ExecutingList
-					.GetComputeContext()
-					.RHISetShaderParameters(Shader.GetReference(), Parameters);
+				auto* Target = ExecutingList.Retain(Shader);
+				const auto Bindings = Parameters;
+				// Adopt each recorded reference before binding. Discard releases only the unprocessed suffix.
+				while (!Parameters.empty())
+				{
+					TRefCountPtr<FRHIResource> Resource(Parameters.front().Resource, false);
+					Parameters = Parameters.subspan(1);
+					ExecutingList.Retain(Resource);
+				}
+				ExecutingList.GetComputeContext().RHISetShaderParameters(Target, Bindings);
 			}
 
 			auto GetOwnedPayloadBytes() const -> size_t
@@ -1624,7 +1623,7 @@ namespace Durin
 
 			static auto Translate(FRHICommandList& List, FTranslateState& Chain) -> void
 			{
-				List.StorageOwner = Chain.Resources;
+				List.ReplayResources = Chain.Resources;
 				List.bParallelTranslate = true;
 				List.ChildPass = Chain.ChildPass;
 				List.TranslationContexts = &Chain.PipelineStates;
@@ -1643,16 +1642,16 @@ namespace Durin
 			{
 				const auto& Storage = *List.Storage;
 				const auto& Input = Storage.Resume ? Storage.Resume->Encoder : Encoder;
-				List.StorageOwner = Chain.Resources;
+				List.ReplayResources = Chain.Resources;
 				List.bParallelTranslate = false;
 				List.GraphicsContextOverride = Input.Override;
 				List.RequiredPipeline = Input.Required;
 				List.SubmissionContext = Input.Submission;
-				if (Input.Submission) List.AttachStorage(*Input.Submission);
+				if (Input.Submission) List.AttachReplayResources(*Input.Submission);
 				if (Storage.Resume || Storage.ImmediateOwner)
 				{
 					List.BindContext(Input.Pipeline, Input.Active);
-					if (Input.Active) List.AttachStorage(*Input.Active);
+					if (Input.Active) List.AttachReplayResources(*Input.Active);
 				}
 
 				Execute(List, Chain);
@@ -1926,7 +1925,7 @@ namespace Durin
 				DURIN_PROFILE_CPU_ZONE_NAMED("RHI.Commands.Replay");
 				DURIN_PROFILE_CPU_ZONE_TEXT(std::format("commands={}", std::accumulate(Slice.begin(), Slice.end(), size_t{},
 					[](size_t Total, const FOwner& List) { return Total + List->Storage->GetCommandCount(); })));
-				FReplayStorageScope Scope{Chain.Resources};
+				FReplayResourceScope Scope{Chain.Resources};
 				// Only children can arrive in slices. They use the parent graphics context
 				// without changing the immediate bindings. Commit only after successful replay.
 				auto Encoder = Pass ? FEncoderState{.Override = Pass->Encoder.Active} : Immediate;
@@ -2182,7 +2181,7 @@ namespace Durin
 				TGuardValue Executing(GExecutingRHICommands, true);
 				Retire();
 				{
-					FReplayStorageScope StorageOwnerScope{Resources};
+					FReplayResourceScope Scope{Resources};
 					SubmitCommands();
 				}
 				Resources.reset();
