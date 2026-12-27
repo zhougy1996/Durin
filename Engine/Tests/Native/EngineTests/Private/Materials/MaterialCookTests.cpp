@@ -25,6 +25,7 @@
 #include "Materials/MaterialParameterCollection.h"
 #include "Materials/MaterialExpressionCollectionParameter.h"
 #include "Materials/MaterialInstance.h"
+#include "MaterialDrawBindings.h"
 #include "Materials/MaterialShaderMap.h"
 #include "Materials/MaterialProgramCompiler.h"
 #include "Shader/ShaderCookedLibrary.h"
@@ -236,7 +237,9 @@ TEST(FMaterialCookTests, StaticSwitchAndTextureOverridesCookWithTheirDependencie
 			Expected += Map.ShaderMapId.ToString() + " ";
 			const auto* Stage = Map.FindCompiledShader({"FSurfaceFragmentShader", 0, "LocalVertexFactory"});
 			ASSERT_TRUE(Stage);
-			Expected += Stage->GetCodeHash().ToString() + "\n";
+			const auto Draw = Testing::DescribeDrawBindings(Map);
+			ASSERT_FALSE(Draw.empty());
+			Expected += Stage->GetCodeHash().ToString() + " " + Draw + "\n";
 		}
 		ASSERT_TRUE(FFileHelper::SaveArrayToFile(std::as_bytes(std::span(Expected)), Output / "expected-maps.txt"));
 	};
@@ -501,6 +504,20 @@ TEST(FMaterialCookTests, StaticSwitchAndTextureOverridesCookWithTheirDependencie
 	Inputs.Get(EMaterialProperty::MP_Opacity).SetConstant({.375f});
 	ASSERT_TRUE(Effect->SetMaterialExpressions({}, Inputs));
 	ASSERT_TRUE(SavePackage(Effect->GetPackage()));
+	{
+		FMaterialCompilerEnvironment Env;
+		ASSERT_TRUE(BuildDefaultMaterialCompilerEnvironment(Env, Target));
+		Env.bIncludeEditorPasses = false;
+		Env.FeatureLevel = ERHIFeatureLevel::ES3_1;
+		Env.BaseMaterialId = Effect->GetStateId();
+		auto Snapshot = SnapshotMaterialCompilerInput(*Effect, Env);
+		ASSERT_TRUE(Snapshot);
+		const auto Inline = Testing::CompileMaterial(*Snapshot.Snapshot);
+		ASSERT_TRUE(Inline);
+		const auto Draw = Testing::DescribeDrawBindings(*Inline);
+		ASSERT_FALSE(Draw.empty());
+		ASSERT_TRUE(FFileHelper::SaveArrayToFile(std::as_bytes(std::span(Draw)), Output / "expected-effect.txt"));
+	}
 	FPackagePath MapPath, FadePath;
 	ASSERT_TRUE(FPackagePath::TryCreate("/MaterialTests/Volumes", MapPath));
 	ASSERT_TRUE(FPackagePath::TryCreate("/MaterialTests/Fade", FadePath));

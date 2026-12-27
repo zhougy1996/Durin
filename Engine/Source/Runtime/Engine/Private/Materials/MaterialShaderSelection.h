@@ -16,6 +16,9 @@ namespace Durin
 	auto ResolveMaterialEntryRoots(const FMaterialShaderEntryDescriptor& Entry,
 		const FMaterialStaticProperties& Properties) -> FMaterialEntryRootSelection;
 
+	// Generated uniforms and the registered pass and factory declarations compose here.
+	auto BuildMaterialResourceDeclarations(const FUniformExpressionSet& Uniforms,
+		std::span<const FMaterialParameterCollectionLayout> Collections) -> std::vector<FShaderParameterField>;
 	auto MaterialBindingSignature(const FMaterialShaderEntryDescriptor& Descriptor, const FMaterialRenderLayout& Layout,
 		std::span<const FMaterialParameterCollectionLayout> Collections) -> FXxHash128;
 	auto CheckCookedMaterialEntries(FMaterialShaderMap& Map) -> FMaterialLayoutValidationResult;

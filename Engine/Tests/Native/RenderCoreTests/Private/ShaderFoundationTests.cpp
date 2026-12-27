@@ -152,6 +152,10 @@ namespace Durin
 				"main", {}, nullptr, {}, &Metadata);
 		};
 		FShaderBindingContent Content;
+		FShaderCode Stage;
+		const auto Resolve = [&](const FShaderType& Type, const FShaderBindingContent& Saved) {
+			return FShaderMapEntry{{&Type}, 0, Saved}.Resolve(Stage);
+		};
 		{
 			const auto Cook = Register();
 			FTestShaderParameters Fixture;
@@ -165,7 +169,9 @@ namespace Durin
 				Input.SourceEntryPoint = "main";
 				Input.Code = Testing::MakeTestShaderCode(Input.Frequency, {}).GetCode();
 				Testing::SetTestParameters(Input, Fixture);
-				return Cook.BindParameters(FShaderCompilerOutput::Finalize(std::move(Input)).value());
+				const auto Product = FShaderCompilerOutput::Finalize(std::move(Input)).value();
+				Stage = Product.GetShaderCode();
+				return Cook.BindParameters(Product);
 			};
 			auto Bound = Bind();
 			ASSERT_TRUE(Bound) << Bound.error();
@@ -179,37 +185,39 @@ namespace Durin
 		Members[1].Offset = 32;
 		{
 			const auto Target = Register();
-			const auto Bound = Target.ResolveParameters(Content);
+			const auto Bound = Resolve(Target, Content);
 			ASSERT_TRUE(Bound) << Bound.error();
-			ASSERT_EQ(Bound->GetResources().size(), 2u);
-			EXPECT_EQ(Bound->GetDescriptorCount(), 3u);
-			EXPECT_EQ(Bound->GetResources()[0], (FShaderParameterBinding{8, 2, 9, T::Sampler, 1}));
-			EXPECT_EQ(Bound->GetResources()[1], (FShaderParameterBinding{32, 1, 7, T::GraphTexture, 2}));
+			ASSERT_EQ(Bound->Common.GetResources().size(), 2u);
+			EXPECT_EQ(Bound->Common.GetDescriptorCount(), 3u);
+			EXPECT_EQ(Bound->Common.GetResources()[0], (FShaderParameterBinding{8, 2, 9, T::Sampler, 1}));
+			EXPECT_EQ(Bound->Common.GetResources()[1], (FShaderParameterBinding{32, 1, 7, T::GraphTexture, 2}));
 			auto Bad = Content;
 			Bad.Members.pop_back();
-			EXPECT_FALSE(Target.ResolveParameters(Bad));
+			EXPECT_FALSE(Resolve(Target, Bad));
 			Bad = Content;
-			Bad.Members[0].MemberIndex = 2;
-			EXPECT_FALSE(Target.ResolveParameters(Bad));
+			// The physical texture is unchanged, but a plain texture would bypass RDG tracking.
+			Bad.Members[0].Type = T::Texture;
+			EXPECT_FALSE(Resolve(Target, Bad));
+			Bad = Content;
 			Bad.Members[0].MemberIndex = 1;
-			EXPECT_FALSE(Target.ResolveParameters(Bad));
+			EXPECT_FALSE(Resolve(Target, Bad));
 			Bad = Content;
 			Bad.Members[0].ArraySize = 1;
-			EXPECT_FALSE(Target.ResolveParameters(Bad));
+			EXPECT_FALSE(Resolve(Target, Bad));
 			Bad = Content;
 			Bad.Members[0].SetIndex = 2;
 			Bad.Members[0].BindingIndex = 9;
-			EXPECT_FALSE(Target.ResolveParameters(Bad));
+			EXPECT_FALSE(Resolve(Target, Bad));
 		}
 		Child.Type = T::Texture;
 		Child.bOptional = true;
 		{
 			const auto Changed = Register();
 			ASSERT_NE((*Changed.GetParameterLayout())->Identity, Content.SchemaIdentity);
-			EXPECT_FALSE(Changed.ResolveParameters(Content));
+			EXPECT_FALSE(Resolve(Changed, Content));
 		}
 		Members[1].Name = "Other";
-		EXPECT_FALSE(Register().ResolveParameters(Content));
+		EXPECT_FALSE(Resolve(Register(), Content));
 		Members[1].Name = "Pass";
 		Child.Size = 8;
 		EXPECT_FALSE(Register().GetParameterLayout());

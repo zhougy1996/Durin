@@ -95,38 +95,24 @@ namespace Durin
 		if (ParameterLayout && ParameterLayout->Traversal.size() != ParameterLayout->Fields.size())
 			return std::unexpected("Registered resource layout required for " + Name);
 		const auto Fields = ParameterLayout ? std::span(ParameterLayout->Fields) : std::span<const FShaderParameterField>{};
-		auto Members = Output.BindParameters({Fields});
+		auto Members = Output.BindParameters({.Shader = Fields});
 		if (!Members) return std::unexpected(Members.error());
 		return FShaderBindingContent{ParameterLayout ? ParameterLayout->Identity : FXxHash128{}, std::move(*Members)};
 	}
 
 #endif
-	auto FShaderType::ResolveParameters(const FShaderBindingContent& Content) const
-		-> std::expected<FShaderParameterBindings, std::string>
-	{
-		if (!ParameterLayoutError.empty()) return std::unexpected(ParameterLayoutError);
-		if (!ParameterLayout)
-		{
-			if (!Content.SchemaIdentity.IsZero() || !Content.Members.empty())
-				return std::unexpected("Unexpected bindings for " + Name);
-			return FShaderParameterBindings{};
-		}
-		return FShaderParameterBindings::Resolve(*ParameterLayout, Content);
-	}
-
 	FShaderType::~FShaderType()
 	{
 		GetShaderTypeRegistry().Unregister(this);
 	}
 
 	auto FShaderType::CreateShaderInstance(FShaderMapBase& ShaderMap,
-		const FShaderMapEntry& Entry, FShaderParameterBindings Bound) const
+		const FShaderMapEntry& Entry, FResolvedShaderBindings Bound) const
 		-> std::expected<std::unique_ptr<FShader>, std::string>
 	{
-		if (bool(Entry.Key.Factory) != (Category == EShaderTypeCategory::MeshMaterial))
-			return std::unexpected("Shader construction data does not match the registered category");
-		auto Shader = Factory({this, ShaderMap, std::move(Bound), Entry.ResourceIndex, Entry.Key.PermutationId,
-			Entry.Key.Factory, Entry.SpecializedBindings});
+		FShaderCompiledShaderInitializerType Initializer{ShaderMap, Entry, std::move(Bound)};
+		auto Shader = Factory(std::move(Initializer));
+		if (!Initializer.Status) return std::unexpected(Initializer.Status.error());
 		if (!Shader) return std::unexpected("Incomplete shader bindings or invalid construction parameters");
 		return Shader;
 	}
@@ -171,10 +157,10 @@ namespace Durin
 	}
 
 	FShader::FShader(CompiledShaderInitializerType&& Initializer)
-		: Type(Initializer.Type)
+		: Type(Initializer.Entry.Key.Type)
 		, ShaderMap(&Initializer.ShaderMap)
-		, Bindings(std::move(Initializer.Bindings))
-		, ResourceIndex(Initializer.ResourceIndex)
+		, Bindings(std::move(Initializer.Bindings.Common))
+		, ResourceIndex(Initializer.Entry.ResourceIndex)
 	{
 	}
 

@@ -101,19 +101,22 @@ Anonymous physical descriptors remain valid in raw ShaderFormat artifacts.
 Material compilation binds generated resources, shader fields and factory
 fields as ordered groups against one compiler map. Cooked loading restores
 portable ranks from the package using the same binding content codec as DSLB.
-The material shader map prepares a draw layout for each logical record.
-The shader initializer carries the owning map, typed bindings, resource index,
-type, permutation, optional vertex factory and the resolved specialized layout.
-Each material instance retains its own layout even when multiple factories
-share the same code. Device creation remains lazy.
+RenderCore visits generated, registered shader and factory fields in the
+same order for emission and restoration. `FShaderMapEntry::Resolve` checks
+the schema, physical interface and every required declaration before calling
+the registered factory. Each owner receives its own declaration slots, with
+empty slots for pruned optional fields. No owner needs to interpret a prefix
+of another owner's portable ranks.
 
-Every mesh material instance requires a vertex
-factory, including fragments with no factory draw fields. All other categories
-reject the factory input. Logical instances may share one resource index.
-Factory draw fields live in the registered frequency's parameter class.
-Their host offsets belong to that class. Their portable ranks follow the resource and shader groups. Construction
-subtracts that prefix to recover local factory ranks. The same `FShaderParameterBindings::Resolve` handles
-ordinary and factory storage.
+The initializer supplies the logical entry, its owning map and resolved
+bindings. Ordinary and global shaders keep target-local parameter bindings.
+Material shaders project generated and pass slots into their own draw data.
+Every mesh material instance requires a concrete vertex factory, including
+fragments without factory fields. Other categories reject a factory.
+`FMeshMaterialShader` stores the factory parameters separately. Ordinary
+and factory relocation both follow the target registration's traversal.
+Temporary declarations and descriptor views expire after construction.
+Device creation remains lazy.
 
 Each [compiler output](ShaderCache.md#results-and-diagnostics) owns its
 immutable `FShaderParameterMap`. Slang publication and cache decoding reject

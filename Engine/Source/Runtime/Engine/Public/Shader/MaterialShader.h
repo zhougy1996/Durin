@@ -80,7 +80,7 @@ namespace Durin
 	ENGINE_API auto ResolveMaterialShaderEntry(const FMaterialShaderVariant& Variant)
 		-> std::optional<FMaterialShaderEntryDescriptor>;
 
-	class FMaterialShaderBindingLayout final : public FShaderBindingLayout
+	class FMaterialShaderBindingLayout final
 	{
 	public:
 		enum class EStorage : uint8 { Material, View, Texture, Sampler, Collection };
@@ -103,33 +103,28 @@ namespace Durin
 		auto UsesSceneProvider(EMaterialPassProvider Role) const -> bool
 		{ return (SceneMask & (1u << uint8(Role))) != 0; }
 		auto GetSceneEntries() const -> std::span<const FSceneEntry> { return SceneEntries; }
-		auto IsValid() const -> bool { return bValid; }
 		auto UsesMaterialView() const -> bool { return bUsesMaterialView; }
 		auto GetEntries() const -> std::span<const FEntry> { return Entries; }
 	private:
-		friend class FMaterialShaderMap;
-		friend class FMeshMaterialShader;
-		FShaderParameterBindings FactoryParameters;
-		bool bValid = false;
+		friend class FMaterialShader;
 		bool bUsesMaterialView = false;
 		std::vector<FEntry> Entries;
 		uint32 SceneMask = 0;
 		std::vector<FSceneEntry> SceneEntries;
-		auto Initialize(const FMaterialShaderEntryDescriptor& Descriptor, const FMaterialShaderEntryRequest& Entry,
-			const FMaterialRenderLayout& Layout, std::span<const FMaterialParameterCollectionLayout> Collections,
-			const FShaderCode& Stage) -> FShaderOperationResult;
+		auto Initialize(const FResolvedShaderBindings& Bindings, const FMaterialShaderEntryDescriptor& Descriptor,
+			const FMaterialShaderEntryRequest& Entry, const FMaterialRenderLayout& Layout,
+			std::span<const FMaterialParameterCollectionLayout> Collections) -> FShaderOperationResult;
 	};
 
 	class FMaterialShader : public FShader
 	{
 	public:
 		ENGINE_API FMaterialShader(CompiledShaderInitializerType&& Initializer);
-		auto GetMaterialBindingLayout() const -> const FMaterialShaderBindingLayout& { return *MaterialBindings; }
+		auto GetMaterialBindingLayout() const -> const FMaterialShaderBindingLayout& { return MaterialBindings; }
 		auto GetPermutationId() const -> uint32 { return PermutationId; }
-		auto HasCompleteBindings() const -> bool { return MaterialBindings && MaterialBindings->IsValid(); }
 	private:
 		uint32 PermutationId;
-		std::shared_ptr<const FMaterialShaderBindingLayout> MaterialBindings;
+		FMaterialShaderBindingLayout MaterialBindings;
 	};
 
 	struct FMaterialShaderCallbacks
@@ -185,6 +180,7 @@ namespace Durin
 			std::vector<FRHIShaderParameterResource>& Out) const -> bool;
 	private:
 		const FVertexFactoryType* Factory;
+		FShaderParameterBindings FactoryParameters;
 	};
 
 	class FMeshMaterialShaderType final : public FShaderType

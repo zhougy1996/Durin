@@ -76,42 +76,53 @@ namespace Durin
 		for (const auto& M : Members)
 		{
 			auto Slot = Slots.extract(std::pair{M.SetIndex, M.BindingIndex});
-			if (Slot.empty() || Slot.mapped()->Type != GetBindingType(M.Type) || Slot.mapped()->ArraySize != M.ArraySize)
+			if (M.SetIndex > 65535 || M.BindingIndex > 65535 || Slot.empty() || Slot.mapped()->Type != GetBindingType(M.Type) || Slot.mapped()->ArraySize != M.ArraySize)
 				return std::unexpected("Incompatible or duplicate shader descriptor");
 			Matched.push_back(Slot.mapped());
 		}
 		return Matched;
 	}
 
-	auto FShaderParameterBindings::Resolve(const FRegisteredShaderParameters& Layout, const FShaderBindingContent& Content)
-		-> std::expected<FShaderParameterBindings, std::string>
+	auto FShaderBindingContent::ResolveOwners(FShaderBindingOwners Owners, std::span<const FShaderDescriptor> Descriptors) const
+		-> std::expected<FShaderBindingSlots, std::string>
 	{
-		if (Layout.Identity != Content.SchemaIdentity
-			|| Layout.Traversal.size() != Layout.Fields.size())
-			return std::unexpected("Incompatible shader parameter layout");
-		std::vector<const FShaderBindingContent::FMember*> ByMember(Layout.Traversal.size());
-		std::set<std::pair<uint32, uint32>> Locations;
-		for (const auto& Member : Content.Members)
+		auto Facts = MatchDescriptors(Descriptors);
+		if (!Facts) return std::unexpected(Facts.error());
+		FShaderBindingSlots Result;
+		uint32 Rank = 0;
+		size_t Active = 0;
+		for (const auto& [Fields, Slots] : std::views::zip(Owners.InOrder(), Result.InOrder()))
 		{
-			if (Member.SetIndex > 65535 || Member.BindingIndex > 65535
-				|| Member.MemberIndex >= ByMember.size() || ByMember[Member.MemberIndex]
-				|| !Locations.emplace(Member.SetIndex, Member.BindingIndex).second)
-				return std::unexpected("Invalid or duplicate shader binding");
-			ByMember[Member.MemberIndex] = &Member;
+			Slots->reserve(Fields->size());
+			for (const auto& Field : *Fields)
+			{
+				const auto Index = Rank++;
+				if (Active == Members.size() || Members[Active].MemberIndex != Index)
+				{
+					if (!Field.bOptional) return std::unexpected("Missing shader binding " + Field.QualifiedName);
+					Slots->push_back(nullptr);
+					continue;
+				}
+				const auto& Member = Members[Active];
+				const auto* Fact = (*Facts)[Active++];
+				if (Member.Type != Field.Type || Member.ArraySize != Field.ArraySize || !Field.MatchesLayout(*Fact))
+					return std::unexpected("Incompatible shader binding " + Field.QualifiedName);
+				Slots->push_back(Fact);
+			}
 		}
+		if (Active != Members.size()) return std::unexpected("Unclaimed shader binding");
+		return Result;
+	}
 
+	auto FShaderParameterBindings::Relocate(const FRegisteredShaderParameters& Layout,
+		std::span<const FShaderDescriptor* const> Fields) -> FShaderOperationResult
+	{
+		if (Layout.Traversal.size() != Fields.size()) return std::unexpected("Missing shader parameter traversal");
 		// RDG pruning walks target offsets, independent of Cook layout and compiler order.
-		FShaderParameterBindings Bound;
 		for (const auto& Host : Layout.Traversal)
-		{
-			const auto& Field = Layout.Fields[Host.MemberIndex];
-			const auto* Member = ByMember[Host.MemberIndex];
-			if (!Member && Field.bOptional) continue;
-			if (!Member || Member->Type != Field.Type || Member->ArraySize != Field.ArraySize)
-				return std::unexpected("Missing or incompatible shader binding " + Field.QualifiedName);
-			Bound.Add({Host.Offset, Member->SetIndex, Member->BindingIndex, Field.Type, Member->ArraySize});
-		}
-		return Bound;
+			if (const auto* D = Fields[Host.MemberIndex])
+				Add({Host.Offset, D->SetIndex, D->BindingIndex, Layout.Fields[Host.MemberIndex].Type, D->ArraySize});
+		return {};
 	}
 
 	auto FShaderParameterBindings::Add(FShaderParameterBinding Binding) -> void

@@ -98,7 +98,6 @@ namespace Durin::RendererPrivate
         std::span<const FRHIUniformBufferRange> Collections,
         std::vector<FRHIShaderParameterResource>& Resources) -> bool
     {
-        if (!Layout.IsValid()) return false;
         const auto* Uniform = MaterialBuffer.Buffer && MaterialBuffer.Buffer->GetResourceType() == ERHIResourceType::UniformBuffer
             ? static_cast<const FRHIUniformBuffer*>(MaterialBuffer.Buffer) : nullptr;
         auto Member = [&](FRHIShaderParameterResource& Resource, uint32 Index) {

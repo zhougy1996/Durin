@@ -45,6 +45,18 @@ namespace Durin
 	class FBinaryReader;
 	class FBinaryWriter;
 
+	// The single portable ordering used by compiler emission and target restoration.
+	template<class T>
+	struct TShaderBindingOwners
+	{
+		T Generated;
+		T Shader;
+		T Factory;
+		auto InOrder() { return std::array{&Generated, &Shader, &Factory}; }
+	};
+	using FShaderBindingOwners = TShaderBindingOwners<std::span<const FShaderParameterField>>;
+	using FShaderBindingSlots = TShaderBindingOwners<std::vector<const FShaderDescriptor*>>;
+
 	// Member indices are ranks of qualified paths within the matching canonical schema.
 	struct FShaderBindingContent
 	{
@@ -66,6 +78,10 @@ namespace Durin
 		RENDERCORE_API auto MatchDescriptors(std::span<const FShaderDescriptor> Descriptors) const
 			-> std::expected<std::vector<const FShaderDescriptor*>, std::string>;
 
+		// One slot per owner-local declaration, null for an optimized-out optional member.
+		auto ResolveOwners(FShaderBindingOwners Owners, std::span<const FShaderDescriptor> Descriptors) const
+			-> std::expected<FShaderBindingSlots, std::string>;
+
 		FXxHash128 SchemaIdentity{};
 		std::vector<FMember> Members;
 		auto operator==(const FShaderBindingContent&) const -> bool = default;
@@ -75,13 +91,14 @@ namespace Durin
 	class FShaderParameterBindings
 	{
 	public:
-		RENDERCORE_API static auto Resolve(const FRegisteredShaderParameters& Layout, const FShaderBindingContent& Content)
-			-> std::expected<FShaderParameterBindings, std::string>;
 		auto GetResources() const -> std::span<const FShaderParameterBinding> { return Resources; }
 		auto GetUniformBuffers() const -> std::span<const FShaderParameterBinding> { return UniformBuffers; }
 		auto GetGraphUniformBuffers() const -> std::span<const FShaderParameterBinding> { return GraphUniformBuffers; }
 		auto GetDescriptorCount() const -> size_t { return DescriptorCount; }
 	private:
+		friend struct FShaderMapEntry;
+		auto Relocate(const FRegisteredShaderParameters& Layout, std::span<const FShaderDescriptor* const> Fields)
+			-> FShaderOperationResult;
 		auto Add(FShaderParameterBinding Binding) -> void;
 		std::vector<FShaderParameterBinding> Resources;
 		std::vector<FShaderParameterBinding> UniformBuffers;

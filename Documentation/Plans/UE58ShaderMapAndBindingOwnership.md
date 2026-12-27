@@ -9,11 +9,10 @@ Completed:
 
 ## Current Status
 
-Stage 0 landed in `509844d45` and Stage 1 in `cb3c1c4e9`. Stage 2 moves
-mesh pass selection to explicit Renderer registrations. Material records now
-carry the complete logical key and a physical resource reference. Stage 3
-is next. The specialized layout already belongs to the shader instance.
-Common owner resolution and portable rank interpretation remain separate.
+Stages 0, 1 and 2 landed in `509844d45`, `cb3c1c4e9` and `2590c809a`.
+Stage 3 unifies shader binding restoration in RenderCore. The registered
+shader owns its submission data. Stage 4 is next, starting with the
+relationship between generated declarations and uniform cache resources.
 The preceding
 [parameter architecture plan](UE58ShaderParameterArchitecture.md) established
 compiler-owned allocations, registered host layouts and reflection-free
@@ -272,23 +271,48 @@ remain unverified.
 Outcome: every shader is complete when constructed, independent of the concrete
 map class and the order in which other shaders are created.
 
-- [ ] Give the common initializer one validated logical record. Let registered
+- [x] Give the common initializer one validated logical record. Let registered
   shader construction consume common, material, collection, pass and VF portions
   through their owners. Keep specialized members on `FMaterialShader` and
   `FMeshMaterialShader`. Preserve target-local offsets and RDG traversal.
-- [ ] Consolidate matching and portable member emission in RenderCore. Remove
+- [x] Consolidate matching and portable member emission in RenderCore. Remove
   manual allocation conversion in `MaterialShaderMapValidation.cpp` and the
   second rank interpreter in `FMaterialShaderBindingLayout::Initialize`.
   Supply dynamic owners from Engine without casting physical types back to
   logical types. Validate exact owner coverage before exposing the instance.
-- [ ] Delete residual category skips in `CreateShaders`, map downcasts,
+- [x] Delete residual category skips in `CreateShaders`, map downcasts,
   `FMaterialShaderContent::Layouts`, borrowed layout pointers, obsolete map
   overloads and pointer-only `HasCompleteBindings` checks. Retain only
   specialized data that the shader needs at submission.
-- [ ] Compare inline and cooked bindings for every category after releasing
+- [x] Compare inline and cooked bindings for every category after releasing
   compiler and staging data. Verify owner-specific failure, shared-resource
   isolation, optional pruning, VF draw submission and safe map destruction.
   Remove tests coupled to backing arrays, pointer identity or category skips.
+
+#### Stage 3 findings and evidence
+
+The old material path reconstructed ranks a second time and checked generated
+uniform sizes without checking the complete constant layout. Both paths now
+use the same owner order for emission and restoration. RenderCore validates
+each live logical member against the physical facts and resolves ordinary
+and VF offsets in target traversal order. Engine supplies declarations for
+the admitted expression set and collections. Material shader construction
+checks live resources against entry requirements and projects pass providers.
+The mesh shader keeps its factory bindings. No construction context survives
+publication. The serialized order, identities and record formats are unchanged.
+
+The shared-resource test releases compiler products and restores ordinary
+and global owners with different host offsets. The material Cook fixture
+compares draw resources and provider roles for surface and post-process
+shaders by logical key across inline compilation and cooked replay. It does
+not depend on record order or the storage of discarded staging data.
+
+Windows MSVC x64 validation over `2590c809a` passed the 13 Stage 2 Editor
+test targets plus `RenderShaderCacheTests` and `RenderShaderBuilderTests`.
+`MaterialCookTests` produced `Build/Stage3OwnerReplay`. Vulkan
+`MaterialCookGameDrawTests` replayed it on `Win64-Debug-DurinEditor` and
+`Win64-Debug-DurinGame`. Game also passed `MaterialGamePreparationTests`.
+Editor `all` and Game `Sandbox` built. Native macOS and Metal remain unverified.
 
 ### Stage 4: Derive material and pass resources from owner metadata
 

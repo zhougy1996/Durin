@@ -20,6 +20,7 @@
 #include "Materials/MaterialRenderProxy.h"
 #include "Rendering/SceneInterface.h"
 #include "Materials/MaterialInstance.h"
+#include "MaterialDrawBindings.h"
 #include "Materials/MaterialShaderMap.h"
 #include "Misc/FileHelper.h"
 #include "Yaml/Yaml.h"
@@ -126,6 +127,9 @@ static void VerifyCookedInstanceDraws(const char* Snapshot, ECookedInstanceVaria
 		Effect->CacheResourceShadersForRendering(ERHIFeatureLevel::ES3_1, EMaterialQualityLevel::High, EMaterialShaderPrecompileMode::Synchronous);
 		const auto EffectMap = Effect->GetGameThreadShaderMap(ERHIFeatureLevel::ES3_1, EMaterialQualityLevel::High);
 		ASSERT_TRUE(EffectMap);
+		const auto Draw = FFileHelper::LoadFileToString(Output / "expected-effect.txt");
+		ASSERT_TRUE(Draw);
+		EXPECT_EQ(Testing::DescribeDrawBindings(*EffectMap), *Draw);
 		EXPECT_TRUE(EffectMap->IsComplete(EffectMap->RequiredEntries));
 		EXPECT_TRUE(FMaterialShaderMap::CanBlendPostProcessPrograms(EffectMap.get(), EffectMap.get()));
 		EXPECT_TRUE(EffectMap->GetCompilationOutput().StaticProperties.bBlendableOutputAlpha);
@@ -305,12 +309,10 @@ static void VerifyCookedInstanceDraws(const char* Snapshot, ECookedInstanceVaria
 		const auto Map = Material->GetGameThreadShaderMap(Level);
 		ASSERT_TRUE(Map) << FormatMaterialProgramDiagnostics(Material->GetMaterialResourceDiagnostics(ERHIFeatureLevel::ES3_1));
 		EXPECT_TRUE(Map->IsComplete(Map->RequiredEntries));
-		EXPECT_TRUE(Map->CompiledShaders.empty());
-		for (const auto& Entry : Map->GetCompilationOutput().Entries)
-			EXPECT_TRUE(Entry.Content.Members.empty());
 		EXPECT_EQ(Map->GetCompilationOutput().StaticProperties.bTwoSided, Index != Middle || !bSingleSided);
-		std::string Id, CodeHash;
-		ASSERT_TRUE(bool(ExpectedMaps >> Id >> CodeHash));
+		std::string Id, CodeHash, Draw;
+		ASSERT_TRUE(bool(ExpectedMaps >> Id >> CodeHash >> Draw));
+		EXPECT_EQ(Testing::DescribeDrawBindings(*Map), Draw);
 		EXPECT_EQ(Map->ShaderMapId.ToString(), Id);
 		const auto& Program = Map->GetUniformExpressionSet().Preshader;
 		ASSERT_EQ(Program.Loads.size(), 1u);

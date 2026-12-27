@@ -21,9 +21,21 @@ namespace Durin
 		auto operator<=>(const FShaderMapKey&) const = default;
 	};
 
-	struct FShaderBindingLayout
+	// Additional declarations supplied only during synchronous map construction.
+	struct FShaderBindingContext
 	{
-		virtual ~FShaderBindingLayout() = default;
+		virtual ~FShaderBindingContext() = default;
+		FXxHash128 Identity;
+		std::span<const FShaderParameterField> Generated;
+	};
+
+	struct FResolvedShaderBindings
+	{
+		FShaderParameterBindings Common;
+		FShaderParameterBindings Factory;
+		// Owner-local field indices, with null slots for pruned optional declarations.
+		std::vector<const FShaderDescriptor*> Generated;
+		std::vector<const FShaderDescriptor*> Pass;
 	};
 
 	struct FShaderMapEntry
@@ -31,9 +43,9 @@ namespace Durin
 		FShaderMapKey Key;
 		uint32 ResourceIndex = INDEX_NONE_U32;
 		FShaderBindingContent Bindings;
-		std::shared_ptr<const FShaderBindingLayout> SpecializedBindings;
+		std::shared_ptr<const FShaderBindingContext> Context;
 
-		RENDERCORE_API auto Resolve(const FShaderCode& Stage) const -> std::expected<FShaderParameterBindings, std::string>;
+		RENDERCORE_API auto Resolve(const FShaderCode& Stage) const -> std::expected<FResolvedShaderBindings, std::string>;
 	};
 
 	struct FShaderMapBuildContent

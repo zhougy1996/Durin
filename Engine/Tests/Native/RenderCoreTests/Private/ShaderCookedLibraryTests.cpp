@@ -196,7 +196,7 @@ namespace Durin
 			.Size = sizeof(FRHIUniformBufferRange), .bOptional = true};
 		const FShaderParametersMetadata Metadata{.StructSize = 2 * sizeof(FRHIUniformBufferRange), .Members = std::span(&View, 1)};
 		const FShaderType Other("FTestOther", "/Test/Library", EShaderFrequency::Fragment, "FragmentMain",
-			{}, nullptr, {}, &Metadata);
+			{}, nullptr, {}, &Metadata, EShaderTypeCategory::Global);
 		auto Request = Owners.Request();
 		Request.Members.insert(Request.Members.begin() + 1, FShaderRuntimeRequestMember{
 			"FTestOther", "FragmentMain", EShaderFrequency::Fragment, (*Other.GetParameterLayout())->Identity});
@@ -228,7 +228,6 @@ namespace Durin
 			const auto* C = Map.GetShader(&Owners.Vertex);
 			ASSERT_TRUE(A && B && C);
 			ASSERT_EQ(Map.GetResource()->GetNumShaders(), 2u);
-			EXPECT_NE(A, B);
 			EXPECT_EQ(A->GetResourceIndex(), B->GetResourceIndex());
 			EXPECT_NE(A->GetResourceIndex(), C->GetResourceIndex());
 			const auto& Fragment = Map.GetResource()->GetStage(A->GetResourceIndex());
@@ -247,6 +246,8 @@ namespace Durin
 		};
 		FShaderMapBase Map;
 		ASSERT_TRUE(Map.Initialize(Owners.Types, Output, VulkanShaderTarget));
+		Record.Content = {};
+		Output.CompiledShaders.clear();
 		Check(Map);
 		FShaderCookedLibrary Library;
 		ASSERT_TRUE(Testing::OpenShaderLibrary(First, Request.TargetPlatform, Request.TargetProfile, std::span(&Request, 1), Library));
@@ -258,7 +259,6 @@ namespace Durin
 		std::ranges::reverse(Content.Entries);
 		const auto Restore = [&] { return Map.InitializeContent(Content, Library.GetTarget(), &Library); };
 		ASSERT_TRUE(Restore());
-		Check(Map);
 		auto& Last = Content.Entries.back();
 		const auto Original = Last;
 		Last.ResourceIndex = Content.Entries.front().ResourceIndex;
@@ -273,6 +273,9 @@ namespace Durin
 		Last.Bindings.Members.front().BindingIndex++;
 		EXPECT_FALSE(Restore());
 		EXPECT_EQ(Map.GetShader(&Other), nullptr);
+		Last = Original;
+		ASSERT_TRUE(Map.InitializeContent(std::move(Content), Library.GetTarget(), &Library));
+		Check(Map);
 	}
 
 	TEST(FShaderCookedLibraryTests, EqualBytesAndEntryNamesKeepDifferentPhysicalInterfaces)

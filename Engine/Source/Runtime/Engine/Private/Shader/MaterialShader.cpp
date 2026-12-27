@@ -1,4 +1,5 @@
 #include "Materials/MaterialShaderMap.h"
+#include "Materials/MaterialShaderSelection.h"
 #include "ShaderCore.h"
 #include "CoreGlobals.h"
 #if DURIN_WITH_EDITOR
@@ -8,16 +9,41 @@
 
 namespace Durin
 {
+	namespace
+	{
+		struct FMaterialBindingContext final : FShaderBindingContext
+		{
+			FMaterialBindingContext(FMaterialShaderEntryDescriptor InDescriptor, const FMaterialShaderEntryRequest& InEntry,
+				const FMaterialRenderLayout& InLayout, std::span<const FMaterialParameterCollectionLayout> InCollections,
+				std::span<const FShaderParameterField> Fields)
+				: Descriptor(std::move(InDescriptor)), Entry(InEntry), Layout(InLayout), Collections(InCollections)
+			{
+				Identity = MaterialBindingSignature(Descriptor, Layout, Collections);
+				Generated = Fields;
+			}
+			FMaterialShaderEntryDescriptor Descriptor;
+			const FMaterialShaderEntryRequest& Entry;
+			const FMaterialRenderLayout& Layout;
+			std::span<const FMaterialParameterCollectionLayout> Collections;
+		};
+	}
+
 	FMaterialShader::FMaterialShader(CompiledShaderInitializerType&& Initializer)
 		: FShader(std::move(Initializer))
-		, PermutationId(Initializer.PermutationId)
-		, MaterialBindings(std::dynamic_pointer_cast<const FMaterialShaderBindingLayout>(std::move(Initializer.SpecializedBindings)))
+		, PermutationId(Initializer.Entry.Key.PermutationId)
 	{
+		const auto* Context = dynamic_cast<const FMaterialBindingContext*>(Initializer.Entry.Context.get());
+		if (!Context)
+			Initializer.Status = std::unexpected("Missing material binding owners");
+		else
+			Initializer.Status = MaterialBindings.Initialize(Initializer.Bindings, Context->Descriptor,
+				Context->Entry, Context->Layout, Context->Collections);
 	}
 
 	FMeshMaterialShader::FMeshMaterialShader(CompiledShaderInitializerType&& Initializer)
 		: FMaterialShader(std::move(Initializer))
-		, Factory(Initializer.VertexFactoryType)
+		, Factory(Initializer.Entry.Key.Factory)
+		, FactoryParameters(std::move(Initializer.Bindings.Factory))
 	{
 	}
 
@@ -25,7 +51,7 @@ namespace Durin
 		const FVertexFactoryBinding& Binding, std::vector<FRHIShaderParameterResource>& Out) const -> bool
 	{
 		if (&Binding.GetType() != Factory) return false;
-		return Factory->GetShaderParameterElementShaderBindings(GetType()->GetFrequency(), GetMaterialBindingLayout().FactoryParameters, Binding, Out);
+		return Factory->GetShaderParameterElementShaderBindings(GetType()->GetFrequency(), FactoryParameters, Binding, Out);
 	}
 
 	static auto MaterialPolicies() -> std::map<std::string_view, const FMaterialShaderPolicy*>&
@@ -365,18 +391,16 @@ namespace Durin
 		FShaderMapBuildContent Input;
 		Input.Resources = CompiledShaders;
 		Input.Entries.reserve(Entries.size());
+		const auto Fields = BuildMaterialResourceDeclarations(*UniformProgram, CompilationOutput.CollectionLayouts);
 		for (const auto& Entry : Entries)
 		{
-			const auto Descriptor = ResolveMaterialShaderEntry(Entry.GetVariant());
+			auto Descriptor = ResolveMaterialShaderEntry(Entry.GetVariant());
 			if (!Descriptor || Entry.ResourceIndex >= Input.Resources.size())
 				return std::unexpected("Missing registered material variant or invalid resource reference");
 			const auto& Registered = MaterialPolicies().at(Entry.Shader.ShaderType)->Type;
-			auto Draw = std::make_shared<FMaterialShaderBindingLayout>();
-			if (auto Result = Draw->Initialize(*Descriptor, Entry, UniformProgram->Layout,
-				CompilationOutput.CollectionLayouts, Input.Resources[Entry.ResourceIndex]); !Result)
-				return std::unexpected(std::format("{}: {}", Registered.GetName(), Result.error()));
 			Input.Entries.push_back({{&Registered, Entry.Shader.PermutationId, Descriptor->VertexFactory},
-				Entry.ResourceIndex, Entry.Content, std::move(Draw)});
+				Entry.ResourceIndex, Entry.Content, std::make_shared<FMaterialBindingContext>(std::move(*Descriptor),
+					Entry, UniformProgram->Layout, CompilationOutput.CollectionLayouts, Fields)});
 		}
 		if (auto Result = Content->InitializeContent(std::move(Input), Target, Library); !Result) return Result;
 		if (Library)

@@ -60,9 +60,6 @@ namespace Durin
 	auto ClearMaterialShaderMapLayouts() -> void;
 	ENGINE_API auto AcquireMaterialShaderMapLayout(const FMaterialStaticProperties& Properties, const FMaterialShaderSelectionContext& Context,
 		EMaterialDomain Domain) -> FMaterialShaderMapLayoutPtr;
-	// Generated uniforms and the registered pass and factory declarations compose here.
-	auto BuildMaterialResourceDeclarations(const FUniformExpressionSet& Uniforms,
-		std::span<const FMaterialParameterCollectionLayout> Collections) -> std::vector<FShaderParameterField>;
 	auto BuildMaterialShaderMapId(FMaterialCompilerEnvironment& OutEnvironment, const DMaterialInterface& Material,
 		const FMaterialCompilationConfiguration& Configuration, FMaterialShaderMapLayoutPtr& Selection,
 		std::optional<FShaderTargetIdentity> CookTarget = {}) -> std::expected<FMaterialShaderMapId, std::string>;

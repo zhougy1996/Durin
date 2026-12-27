@@ -5,6 +5,7 @@
 #include "ShaderCore.h"
 #include "Materials/MaterialAttributeDefinitionMap.h"
 #include "MaterialTranslatedProgram.h"
+#include "MaterialShaderSelection.h"
 
 namespace Durin
 {

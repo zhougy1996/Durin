@@ -290,7 +290,6 @@ namespace Durin::PostProcess
 		const auto Uniform = Cache.GetRetainedUniformRange(Program.get());
 		if (!Uniform.Buffer) return {};
 		const auto& Layout = Pixel.GetShader()->GetMaterialBindingLayout();
-		if (!Layout.IsValid()) return {};
 		MaterialDraw->Layout = &Layout;
 
 		const auto ViewBuffer = PrepareDirectViewUniform(Commands, View);

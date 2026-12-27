@@ -313,15 +313,20 @@ only live ranks and compiler locations. Game reads the same content codec
 as global shaders and checks the signature against current registrations
 and package layouts. Neither path needs a second material schema.
 
-Before publication the map resolves ranks to indexed material resources,
-collections, static slots, view constants, scene roles and factory bindings.
-Material and collection reads must belong to the entry's analyzed closure.
-Optimization may remove optional reads. Missing required members, unclaimed
-locations and incompatible resource types reject the whole candidate.
-Factory ranks resolve against the registered frequency layout. Each shader
-instance owns its resolved layout and material view requirement, including
-fragment instances that reference the same code. Post-processing retains
-the map and uses the selected layout's scene mask and registered offsets.
+Engine supplies the uniform expression set and collection declarations to
+RenderCore for both inline and cooked construction. RenderCore checks the
+registered shader and factory fields together with those declarations,
+including static membership, resource shape and constant layout. It resolves
+portable ranks once. Missing required members, unclaimed locations and
+incompatible resource types reject the whole candidate.
+
+`FMaterialShader` maps live owner slots to indexed material and collection
+resources, view constants and scene providers. Reads must belong to the
+entry's analyzed closure. Optimization may remove optional reads.
+Each shader owns its draw layout and material view requirement, including
+fragment instances that share code. `FMeshMaterialShader` owns the relocated
+parameters for its factory and frequency. Post-processing retains the map
+and uses the selected layout's scene mask and registered offsets.
 The graph supplies current resources at execution.
 The selected shader indexes its own resource code directly.
 Finalization works without a device.

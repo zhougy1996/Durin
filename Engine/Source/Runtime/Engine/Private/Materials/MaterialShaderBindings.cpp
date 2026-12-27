@@ -1,7 +1,4 @@
 #include "MaterialShaderSelection.h"
-#if DURIN_WITH_EDITOR
-#include "MaterialTranslatedProgram.h"
-#endif
 #include "Shader/MaterialShader.h"
 #include "Materials/MaterialShaderMap.h"
 #include "Hash/CanonicalHash.h"
@@ -75,7 +72,6 @@ namespace Durin
 		return Hash.Finalize();
 	}
 
-#if DURIN_WITH_EDITOR
 	auto BuildMaterialResourceDeclarations(const FUniformExpressionSet& Uniforms,
 		std::span<const FMaterialParameterCollectionLayout> Collections) -> std::vector<FShaderParameterField>
 	{
@@ -122,79 +118,40 @@ namespace Durin
 		return Fields;
 	}
 
-#endif
-	auto FMaterialShaderBindingLayout::Initialize(const FMaterialShaderEntryDescriptor& D,
-		const FMaterialShaderEntryRequest& Entry, const FMaterialRenderLayout& Layout,
-		std::span<const FMaterialParameterCollectionLayout> Collections, const FShaderCode& Stage) -> FShaderOperationResult
+	auto FMaterialShaderBindingLayout::Initialize(const FResolvedShaderBindings& Bindings,
+		const FMaterialShaderEntryDescriptor& D, const FMaterialShaderEntryRequest& Entry,
+		const FMaterialRenderLayout& Layout, std::span<const FMaterialParameterCollectionLayout> Collections)
+		-> FShaderOperationResult
 	{
-		const auto& Members = Entry.Content.Members;
 		const auto& Required = Entry.Requirements;
-		auto Descriptors = Entry.Content.MatchDescriptors(Stage->Descriptors);
-		if (!Descriptors) return std::unexpected(Descriptors.error());
-		auto Physical = Descriptors->begin();
-		auto Next = Members.begin();
-		uint32 Rank = 0;
+		auto Resource = Bindings.Generated.begin();
 		bool Valid = true;
-		const auto Consume = [&](EShaderParameterType Type, uint32 Count, bool Optional, auto&& Project) {
-			const uint32 Index = Rank++;
-			if (Next == Members.end() || Next->MemberIndex != Index)
-			{
-				if (!Optional) Valid = false;
-				return;
-			}
-			const auto& M = *Next++;
-			const auto& Fact = **Physical++;
-			if (M.Type != Type || M.ArraySize != Count || !Project(M, Fact))
-				Valid = false;
-		};
-		VisitResources(Layout, Collections.size(), [&](EStorage Storage, uint32 Index, EShaderParameterType Type) {
-			Consume(Type, 1, true, [&](const auto& M, const auto& Fact) {
-				if (Fact.StaticUniform.Slot != ERHIUniformBufferStaticSlot::Count) return false;
-				if (Storage == EStorage::Material && Fact.ConstantBufferSize != Layout.UniformPayloadSize) return false;
-				if (Storage == EStorage::Collection && (!std::ranges::contains(Required.CollectionIDs, Collections[Index].CollectionId)
-					|| Fact.ConstantBufferSize != Collections[Index].UniformLayout.UniformPayloadSize)) return false;
-				if ((Storage == EStorage::Sampler || Storage == EStorage::Texture)
-					&& !std::ranges::contains(Required.ResourceIndices, Index)) return false;
-				if (Storage == EStorage::Texture && Fact.ResourceShape != TextureShape(Layout.Resources[Index])) return false;
-				Entries.push_back({M.SetIndex, M.BindingIndex, Index, Fact.ConstantBufferSize, Fact.Type, Storage});
-				return true;
-			});
+		VisitResources(Layout, Collections.size(), [&](EStorage Storage, uint32 Index, EShaderParameterType) {
+			const auto* Fact = *Resource++;
+			if (!Fact) return;
+			if (Storage == EStorage::Collection)
+				Valid &= std::ranges::contains(Required.CollectionIDs, Collections[Index].CollectionId);
+			if (Storage == EStorage::Sampler || Storage == EStorage::Texture)
+				Valid &= std::ranges::contains(Required.ResourceIndices, Index);
+			Entries.push_back({Fact->SetIndex, Fact->BindingIndex, Index, Fact->ConstantBufferSize, Fact->Type, Storage});
 		});
-		for (uint32 Index = 0; Index < D.Fields().size(); ++Index)
+		if (!Valid) return std::unexpected("Material binding outside the entry resource requirements");
+		if (D.Providers.size() != Bindings.Pass.size()) return std::unexpected("Incomplete material pass providers");
+		for (const auto& [Provider, Fact] : std::views::zip(D.Providers, Bindings.Pass))
 		{
-			const auto& Field = D.Fields()[Index];
-			const auto Provider = D.Providers[Index];
-			Consume(Field.Type, Field.ArraySize, Field.bOptional, [&](const auto& M, const auto& Fact) {
-				if (Field.StaticUniform != Fact.StaticUniform || M.ArraySize != 1) return false;
-				if (Provider.Role == EProvider::Static) return true;
-				if (Provider.Role == EProvider::View)
-					Entries.push_back({M.SetIndex, M.BindingIndex, 0, Fact.ConstantBufferSize, Fact.Type, EStorage::View});
-				else
-				{
-					if (!UsesProvider(Provider.Role, Required)) return false;
-					SceneMask |= 1u << uint8(Provider.Role);
-					SceneEntries.push_back({Provider, M.SetIndex, M.BindingIndex, Fact.Type});
-				}
-				return true;
-			});
+			if (!Fact) continue;
+			if (Fact->ArraySize != 1) return std::unexpected("Unsupported material pass array");
+			if (Provider.Role == EProvider::Static) continue;
+			if (Provider.Role == EProvider::View)
+				Entries.push_back({Fact->SetIndex, Fact->BindingIndex, 0, Fact->ConstantBufferSize, Fact->Type, EStorage::View});
+			else
+			{
+				if (!UsesProvider(Provider.Role, Required)) return std::unexpected("Missing material pass provider");
+				SceneMask |= 1u << uint8(Provider.Role);
+				SceneEntries.push_back({Provider, Fact->SetIndex, Fact->BindingIndex, Fact->Type});
+			}
 		}
-		if (D.FactoryParameters)
-		{
-			FShaderBindingContent Factory{D.FactoryParameters->Identity};
-			const uint32 Base = Rank;
-			for (const auto& Field : D.FactoryFields())
-				Consume(Field.Type, Field.ArraySize, Field.bOptional, [&](auto M, const auto& Fact) {
-					M.MemberIndex -= Base;
-					Factory.Members.push_back(M);
-					return Fact.StaticUniform == Field.StaticUniform;
-				});
-			auto Resolved = FShaderParameterBindings::Resolve(*D.FactoryParameters, Factory);
-			if (!Resolved) return std::unexpected(Resolved.error());
-			FactoryParameters = std::move(*Resolved);
-		}
-		if (!Valid || Next != Members.end()) return std::unexpected("Invalid material binding or missing provider");
 		bUsesMaterialView = Required.Context.bMaterialView;
-		bValid = true;
 		return {};
 	}
 }

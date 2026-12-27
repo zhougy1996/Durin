@@ -1,5 +1,6 @@
 #include "../../../../../Source/Runtime/Engine/Private/Materials/MaterialUniformExpressionBuilder.h"
 #include "Materials/MaterialParameterCollection.h"
+#include "MaterialDrawBindings.h"
 #include "../../../../../Source/Runtime/Engine/Private/Materials/MaterialCookedProgram.h"
 #include "Serialization/BinaryFormat.h"
 #include "../../../../../Source/Runtime/Engine/Private/Materials/MaterialPreshaderSerialization.h"
@@ -304,6 +305,7 @@ TEST(FMaterialShaderStageTests, MeshPassSelectsExplicitVariantsAndBindsSharedFra
 	for (const auto* Factory : {&A, &B})
 	{
 		ASSERT_TRUE(Types.SelectMeshPass(*Factory, Forward));
+		EXPECT_FALSE(Map->TryGetShaders(Types, nullptr, Shaders));
 		ASSERT_TRUE(Map->TryGetShaders(Types, Factory, Shaders));
 		const auto* Vertex = Shaders.GetMeshShader(EShaderFrequency::Vertex);
 		EXPECT_EQ(Vertex->GetType(), &ForwardVS);
@@ -1434,9 +1436,11 @@ TEST(FMaterialVertexEvaluationTests, VertexResourcesAndPixelInterpolationCompile
 		const auto& Shader = Compiled->CompiledShaders[Entry.ResourceIndex];
 		EXPECT_EQ(Shader->SourceEntryPoint, Entry.Shader.EntryPoint);
 		EXPECT_EQ(Shader->Frequency, Entry.Shader.Frequency);
-		const auto& Members = Entry.Content.Members;
-		EXPECT_EQ(std::ranges::any_of(Members, [](const auto& M) { return M.MemberIndex == 0; }),
-			Shader->Frequency == EShaderFrequency::Vertex);
+		const auto Selected = Testing::SelectDrawShader(*Compiled, Entry);
+		ASSERT_TRUE(Selected);
+		const auto& Layout = Selected.GetShader(Shader->Frequency)->GetMaterialBindingLayout();
+		EXPECT_EQ(std::ranges::contains(Layout.GetEntries(), FMaterialShaderBindingLayout::EStorage::Material,
+			&FMaterialShaderBindingLayout::FEntry::Storage), Shader->Frequency == EShaderFrequency::Vertex);
 		if (Shader->Frequency == EShaderFrequency::Vertex)
 			EXPECT_TRUE(std::ranges::any_of(Shader->Descriptors, [](const auto& D) {
 				return D.StaticUniform.Slot == ERHIUniformBufferStaticSlot::View;
@@ -3687,8 +3691,11 @@ TEST(FMaterialTextureReadTests, ModesProduceDistinctSourceAndReflectActiveBindin
 		{
 			const auto& Shader = Compiled->CompiledShaders[Entry.ResourceIndex];
 			const bool PixelSurface = Shader->SourceEntryPoint == "FragmentMain" || Shader->SourceEntryPoint == "GeometryFragmentMain";
-			EXPECT_EQ(std::ranges::any_of(Entry.Content.Members,
-				[](const auto& M) { return M.MemberIndex == 1; }), PixelSurface);
+			const auto Selected = Testing::SelectDrawShader(*Compiled, Entry);
+			ASSERT_TRUE(Selected);
+			const auto& Layout = Selected.GetShader(Shader->Frequency)->GetMaterialBindingLayout();
+			EXPECT_EQ(std::ranges::contains(Layout.GetEntries(), FMaterialShaderBindingLayout::EStorage::Texture,
+				&FMaterialShaderBindingLayout::FEntry::Storage), PixelSurface);
 		}
 		Input.IR = Build(ReadMode, true, false);
 		const auto Vertex = Durin::Testing::TranslateMaterial(Input);
@@ -3698,9 +3705,14 @@ TEST(FMaterialTextureReadTests, ModesProduceDistinctSourceAndReflectActiveBindin
 			const auto VertexCompiled = Testing::CompileMaterial(Input);
 			ASSERT_TRUE(VertexCompiled);
 			for (const auto& Entry : VertexCompiled->GetCompilationOutput().Entries)
-				if (Entry.Shader.Frequency == EShaderFrequency::Vertex)
-					EXPECT_TRUE(std::ranges::any_of(Entry.Content.Members,
-				[](const auto& M) { return M.MemberIndex == 1; }));
+			{
+				if (Entry.Shader.Frequency != EShaderFrequency::Vertex) continue;
+				const auto Selected = Testing::SelectDrawShader(*VertexCompiled, Entry);
+				ASSERT_TRUE(Selected);
+				const auto& Layout = Selected.GetShader(Entry.Shader.Frequency)->GetMaterialBindingLayout();
+				EXPECT_TRUE(std::ranges::contains(Layout.GetEntries(), FMaterialShaderBindingLayout::EStorage::Texture,
+					&FMaterialShaderBindingLayout::FEntry::Storage));
+			}
 		}
 		Input.IR = Build(static_cast<Mode>(255), false, false);
 		EXPECT_FALSE(Durin::Testing::TranslateMaterial(Input));
@@ -4123,47 +4135,16 @@ TEST(FMaterialBindingContractTests, AdmissionPreservesCompilerAssignedLocations)
 	bool FoundMaterial = false;
 	for (const auto& Entry : Accepted.GetCompilationOutput().Entries)
 	{
-		for (const auto& Binding : Entry.Content.Members)
+		const auto Selected = Testing::SelectDrawShader(Accepted, Entry);
+		ASSERT_TRUE(Selected);
+		const auto& Layout = Selected.GetShader(Entry.Shader.Frequency)->GetMaterialBindingLayout();
+		for (const auto& Binding : Layout.GetEntries())
 		{
-			if (Binding.MemberIndex != 0) continue;
+			if (Binding.Storage != FMaterialShaderBindingLayout::EStorage::Material) continue;
 			FoundMaterial = true;
 			EXPECT_EQ(Binding.SetIndex, 2u);
 			EXPECT_EQ(Binding.BindingIndex, 11u);
 		}
 	}
 	EXPECT_TRUE(FoundMaterial);
-}
-
-TEST(FMaterialBindingContractTests, MeshBindingsRequireAnEligibleFactory)
-{
-    using namespace Durin;
-    auto Input = MakeSyntheticMaterialCompilerInput();
-    ASSERT_TRUE(BuildDefaultMaterialCompilerEnvironment(Input.Environment, VulkanShaderTarget));
-    const auto Compiled = Testing::CompileMaterial(Input);
-    ASSERT_TRUE(Compiled);
-    const auto& Map = *Compiled;
-    const auto Entry = std::ranges::find_if(Map.GetCompilationOutput().Entries, [](const auto& E) {
-        return E.Shader.Frequency == EShaderFrequency::Fragment && !E.Content.Members.empty();
-    });
-    ASSERT_NE(Entry, Map.GetCompilationOutput().Entries.end());
-    const auto& Types = FShaderType::GetTypeList();
-    const auto Type = std::ranges::find_if(Types, [&](const auto* T) { return T->GetName() == Entry->Shader.ShaderType; });
-    ASSERT_NE(Type, Types.end());
-    const FShaderType* RuntimeType = *Type;
-    ASSERT_EQ(RuntimeType->GetCategory(), EShaderTypeCategory::MeshMaterial);
-    const auto& Entries = Map.GetCompilationOutput().Entries;
-    const auto Vertex = std::ranges::find_if(Entries, [](const auto& E) {
-        return E.Shader.Frequency == EShaderFrequency::Vertex && !E.VertexFactoryType.empty();
-    });
-    ASSERT_NE(Vertex, Entries.end());
-    const auto Descriptor = ResolveMaterialShaderEntry(Vertex->GetVariant());
-    ASSERT_TRUE(Descriptor);
-    ASSERT_NE(Descriptor->VertexFactory, nullptr);
-    FMaterialShaderTypes Admission;
-    Admission.AddShaderType(RuntimeType, Entry->Shader.PermutationId);
-
-    FMaterialShaders RuntimeMap;
-    EXPECT_FALSE(Compiled->TryGetShaders(Admission, nullptr, RuntimeMap));
-    ASSERT_TRUE(Compiled->TryGetShaders(Admission, Descriptor->VertexFactory, RuntimeMap));
-
 }

@@ -1,5 +1,6 @@
 #include "Shader/Shader.h"
 #include "ShaderFormat.h"
+#include "VertexFactory.h"
 #include "ShaderCore.h"
 #include "DynamicRHI.h"
 #include "Shader/ShaderCookedLibrary.h"
@@ -125,25 +126,51 @@ namespace Durin
 	}
 #endif
 
-	auto FShaderMapEntry::Resolve(const FShaderCode& Stage) const -> std::expected<FShaderParameterBindings, std::string>
+	auto FShaderMapEntry::Resolve(const FShaderCode& Stage) const -> std::expected<FResolvedShaderBindings, std::string>
 	{
 		if (!Key.Type || !Stage || Stage->Frequency != Key.Type->GetFrequency()
 			|| (!Key.Type->GetEntryPoint().empty() && Stage->SourceEntryPoint != Key.Type->GetEntryPoint()))
 			return std::unexpected("Incompatible shader type, frequency or entry point");
-		// Material construction validates the joint material, pass and VF interface.
-		if (Key.Type->GetCategory() != EShaderTypeCategory::Ordinary && Key.Type->GetCategory() != EShaderTypeCategory::Global)
-			return {};
-		auto Facts = Bindings.MatchDescriptors(Stage->Descriptors);
-		if (!Facts) return std::unexpected(Facts.error());
+		const auto Category = Key.Type->GetCategory();
+		const bool Mesh = Category == EShaderTypeCategory::MeshMaterial;
+		if (bool(Key.Factory) != Mesh || bool(Context) != (Mesh || Category == EShaderTypeCategory::Material))
+			return std::unexpected("Binding owners do not match the registered shader category");
+
 		auto Layout = Key.Type->GetParameterLayout();
 		if (!Layout) return std::unexpected(Layout.error());
-		for (size_t I = 0; I < Bindings.Members.size(); ++I)
+		const auto Identity = Context ? Context->Identity : (*Layout ? (*Layout)->Identity : FXxHash128{});
+		if (Bindings.SchemaIdentity != Identity) return std::unexpected("Incompatible shader binding schema");
+		FShaderBindingOwners Owners;
+		if (Context) Owners.Generated = Context->Generated;
+		if (*Layout) Owners.Shader = (*Layout)->Fields;
+		const FRegisteredShaderParameters* Factory = nullptr;
+		if (Key.Factory)
 		{
-			const auto Index = Bindings.Members[I].MemberIndex;
-			if (!*Layout || Index >= (*Layout)->Fields.size() || !(*Layout)->Fields[Index].MatchesLayout(*(*Facts)[I]))
-				return std::unexpected("Incompatible registered shader resource layout");
+			const auto Registered = Key.Factory->GetShaderParameterLayout(Stage->Frequency);
+			if (!Registered) return std::unexpected(Registered.error());
+			Factory = *Registered;
+			if (Factory) Owners.Factory = Factory->Fields;
 		}
-		return Key.Type->ResolveParameters(Bindings);
+
+		auto Slots = Bindings.ResolveOwners(Owners, Stage->Descriptors);
+		if (!Slots) return std::unexpected(Slots.error());
+		FResolvedShaderBindings Result;
+		if (Context)
+		{
+			Result.Generated = std::move(Slots->Generated);
+			Result.Pass = std::move(Slots->Shader);
+		}
+		else if (*Layout)
+		{
+			auto Status = Result.Common.Relocate(**Layout, Slots->Shader);
+			if (!Status) return std::unexpected(Status.error());
+		}
+		if (Factory)
+		{
+			auto Status = Result.Factory.Relocate(*Factory, Slots->Factory);
+			if (!Status) return std::unexpected(Status.error());
+		}
+		return Result;
 	}
 
 #if DURIN_WITH_EDITOR

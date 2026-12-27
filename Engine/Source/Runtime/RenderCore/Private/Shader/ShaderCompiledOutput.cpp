@@ -242,7 +242,7 @@ namespace Durin
 		OutputHash = Hash.Finalize();
 	}
 
-	auto FShaderCompilerOutput::BindParameters(std::initializer_list<std::span<const FShaderParameterField>> Owners) const
+	auto FShaderCompilerOutput::BindParameters(FShaderBindingOwners Owners) const
 		-> std::expected<std::vector<FShaderBindingContent::FMember>, std::string>
 	{
 		const auto& Map = Parameters->ParameterMap;
@@ -251,24 +251,27 @@ namespace Durin
 		Matches.reserve(Map.size());
 		std::vector<bool> Claimed(Map.size());
 		uint32 Next = 0;
-		for (const auto& Field : Owners | std::views::join)
+		for (const auto* Fields : Owners.InOrder())
 		{
-			const auto Index = Next++;
-			const auto It = Map.find(Field.ShaderName);
-			if (It == Map.end())
+			for (const auto& Field : *Fields)
 			{
-				if (Field.bOptional) continue;
-				return std::unexpected("Missing required shader parameter " + Field.QualifiedName);
+				const auto Index = Next++;
+				const auto It = Map.find(Field.ShaderName);
+				if (It == Map.end())
+				{
+					if (Field.bOptional) continue;
+					return std::unexpected("Missing required shader parameter " + Field.QualifiedName);
+				}
+				const auto& [Allocation, FactIndex] = It->second;
+				if (Allocation.Type != GetBindingType(Field.Type) || Allocation.Size != Field.ArraySize)
+					return std::unexpected("Incompatible shader parameter " + Field.QualifiedName);
+				if (Claimed[FactIndex]) return std::unexpected("Duplicate shader parameter " + Field.ShaderName);
+				Claimed[FactIndex] = true;
+				const auto& Fact = Facts[FactIndex];
+				if (!Field.MatchesLayout(Fact))
+					return std::unexpected("Incompatible shader resource layout " + Field.QualifiedName);
+				Matches.push_back({Index, Field.Type, Allocation.SetIndex, Allocation.BaseIndex, Allocation.Size});
 			}
-			const auto& [Allocation, FactIndex] = It->second;
-			if (Allocation.Type != GetBindingType(Field.Type) || Allocation.Size != Field.ArraySize)
-				return std::unexpected("Incompatible shader parameter " + Field.QualifiedName);
-			if (Claimed[FactIndex]) return std::unexpected("Duplicate shader parameter " + Field.ShaderName);
-			Claimed[FactIndex] = true;
-			const auto& Fact = Facts[FactIndex];
-			if (!Field.MatchesLayout(Fact))
-				return std::unexpected("Incompatible shader resource layout " + Field.QualifiedName);
-			Matches.push_back({Index, Field.Type, Allocation.SetIndex, Allocation.BaseIndex, Allocation.Size});
 		}
 		if (Matches.size() != Map.size()) return std::unexpected("Unclaimed shader parameter allocation");
 		return Matches;

@@ -90,8 +90,6 @@ namespace Durin
 		RENDERCORE_API auto BindParameters(const FShaderCompilerOutput& Output) const
 			-> std::expected<FShaderBindingContent, std::string>;
 #endif
-		RENDERCORE_API auto ResolveParameters(const FShaderBindingContent& Content) const
-			-> std::expected<FShaderParameterBindings, std::string>;
 		auto GetParametersMetadata() const -> const FShaderParametersMetadata* { return ParametersMetadata; }
 		auto GetParameterMetadata() const -> std::span<const FShaderParameterMemberMetadata>
 		{
@@ -109,7 +107,7 @@ namespace Durin
 
 	private:
 		friend class FShaderMapBase;
-		auto CreateShaderInstance(FShaderMapBase& ShaderMap, const FShaderMapEntry& Entry, FShaderParameterBindings Bindings) const
+		auto CreateShaderInstance(FShaderMapBase& ShaderMap, const FShaderMapEntry& Entry, FResolvedShaderBindings Bindings) const
 			-> std::expected<std::unique_ptr<FShader>, std::string>;
 		std::unique_ptr<const FRegisteredShaderParameters> ParameterLayout;
 		std::string ParameterLayoutError;
@@ -127,13 +125,10 @@ namespace Durin
 
 	struct FShaderCompiledShaderInitializerType
 	{
-		const FShaderType* Type = nullptr;
 		FShaderMapBase& ShaderMap;
-		FShaderParameterBindings Bindings;
-		uint32 ResourceIndex = INDEX_NONE_U32;
-		uint32 PermutationId = 0;
-		const FVertexFactoryType* VertexFactoryType = nullptr;
-		std::shared_ptr<const FShaderBindingLayout> SpecializedBindings;
+		const FShaderMapEntry& Entry;
+		FResolvedShaderBindings Bindings;
+		FShaderOperationResult Status;
 	};
 
 	// Represents one typed shader instance backed by a compiled RHI shader.
@@ -150,7 +145,6 @@ namespace Durin
 		auto GetBindings() const -> const FShaderParameterBindings& { return Bindings; }
 
 		RENDERCORE_API auto GetOrCreateRHIShader(bool bRequired = true) -> FRHIShader*;
-		auto HasCompleteBindings() const -> bool { return true; }
 
 	private:
 		const FShaderType* Type;
@@ -162,9 +156,7 @@ namespace Durin
 	template<typename ShaderType>
 	auto CreateDefaultShaderInstance(FShaderCompiledShaderInitializerType&& Initializer) -> std::unique_ptr<FShader>
 	{
-		auto Shader = std::make_unique<ShaderType>(std::move(Initializer));
-		if (!Shader->HasCompleteBindings()) return {};
-		return Shader;
+		return std::make_unique<ShaderType>(std::move(Initializer));
 	}
 
 	template<typename ShaderType>
