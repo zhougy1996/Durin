@@ -254,6 +254,13 @@ identifies a member of its logical Uniform; canonicalization resolves that membe
 before recording the ordinary RHI parameter command. Direct resources use
 `INDEX_NONE_U32`. The index describes layout membership, not binding identity.
 
+Metal keeps the typed table on the logical Uniform. Recorded bindings
+retain the selected resources and transfer those references to replay.
+Replacing the table or rebinding only constants leaves those bindings
+intact. Metal allocation versions own their constant bytes and any
+untyped sidecars, which have no member index. They do not pin a second
+copy of the typed table.
+
 Material texture members name a texture or a stable texture reference.
 Recording resolves the current target once and retains it. Changing the
 target never rewrites previously recorded commands. A reset selects the

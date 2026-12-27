@@ -83,7 +83,8 @@ namespace Durin
 		const FMetalAutoreleasePool Pool;
 		auto Next = std::make_shared<FMetalUniformAllocation>();
 		Next->Handle = Buffers->Allocate(ERHIMemoryAllocationClass::DynamicUpload, Data.size(), Data.data());
-		for (auto* Reference : References) Next->References.emplace_back(Reference);
+		// Replay owns resolved typed members. Only opaque sidecars have no binding of their own.
+		if (GetLayout().Resources.empty()) Next->Sidecars.assign(References.begin(), References.end());
 		Allocation = std::move(Next);
 	}
 

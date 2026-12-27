@@ -806,13 +806,6 @@ TEST(FMetalRHIBufferTests, DeferredUniformVersionsReachSeparateDispatches)
 				auto Pipeline = Durin::GDynamicRHI->RHICreateComputePipelineState(
 					"MetalDeferredUniform", PipelineDesc);
 				ASSERT_TRUE(Pipeline);
-				std::array<uint32_t, 4> Values{7, 0, 0, 0};
-				auto Uniform = Commands.CreateUniformBuffer({16},
-					Durin::ERHIBufferLifetimeUsage::MultiFrame,
-					std::as_bytes(std::span{Values}));
-				ASSERT_TRUE(Uniform);
-				std::weak_ptr<Durin::FMetalUniformAllocation> Original =
-					static_cast<Durin::FMetalUniformBuffer*>(Uniform.GetReference())->GetAllocation();
 				const auto ResultDesc = Durin::FRHIBufferCreateDesc::Create(
 					"Metal deferred uniform result", 8, 4,
 					Durin::EBufferUsageFlags::StructuredBuffer
@@ -822,12 +815,23 @@ TEST(FMetalRHIBufferTests, DeferredUniformVersionsReachSeparateDispatches)
 				ASSERT_TRUE(Result);
 				auto View = Commands.CreateUnorderedAccessView(Result.GetReference(), Durin::FRHIViewDesc::CreateBufferUAV());
 				ASSERT_TRUE(View);
+				auto Unused = Durin::GDynamicRHI->RHICreateSampler(Durin::FRHISamplerDesc::PointClamp());
+				ASSERT_TRUE(Unused);
+				std::array<Durin::FRHIResource*, 2> Members{View.GetReference(), Unused.GetReference()};
+				std::array<uint32_t, 4> Values{7, 0, 0, 0};
+				auto Uniform = Commands.CreateUniformBuffer(
+					{16, {{Durin::ERHIBindingType::BufferUAV}, {Durin::ERHIBindingType::Sampler}}},
+					Durin::ERHIBufferLifetimeUsage::MultiFrame,
+					std::as_bytes(std::span{Values}), Members);
+				ASSERT_TRUE(Uniform);
+				std::weak_ptr<Durin::FMetalUniformAllocation> Original =
+					static_cast<Durin::FMetalUniformBuffer*>(Uniform.GetReference())->GetAllocation();
 				const std::array<Durin::FRHIShaderParameterResource, 2> Parameters{{
 					{.Resource = Uniform.GetReference(), .SetIndex = 0,
 						.BindingIndex = 0, .Type = Durin::ERHIBindingType::UniformBuffer,
 						.Size = 16},
-					{.Resource = View.GetReference(), .SetIndex = 0,
-						.BindingIndex = 1, .Type = Durin::ERHIBindingType::BufferUAV}}};
+					{.Resource = Uniform.GetReference(), .SetIndex = 0,
+						.BindingIndex = 1, .Type = Durin::ERHIBindingType::BufferUAV, .ResourceIndex = 0}}};
 				const auto Signal = Commands.BeginGPUSubmission(
 					{.Queue = Durin::GDynamicRHI->RHIGetQueueCapabilities().Compute});
 				Commands.SwitchPipeline(Durin::ERHIPipeline::Graphics);
@@ -839,8 +843,9 @@ TEST(FMetalRHIBufferTests, DeferredUniformVersionsReachSeparateDispatches)
 				Commands.Dispatch(1, 1, 1);
 				Values[0] = 13;
 				Values[1] = 1;
-				Commands.UpdateUniformBuffer(Uniform, std::as_bytes(std::span{Values}));
-				// Parameter binding captures an allocation; explicitly bind the new version.
+				// Clear both members before replay. Rebind only constants and keep the recorded UAV.
+				Members = {};
+				Commands.UpdateUniformBuffer(Uniform, std::as_bytes(std::span{Values}), Members);
 				Commands.SetShaderParameters(Shader.GetReference(), std::span(Parameters).first(1));
 				Commands.TransitionInternal({Result.GetReference(),
 					Durin::ERHIAccess::ComputeShaderReadWrite, Durin::ERHIAccess::ComputeShaderReadWrite});
@@ -851,6 +856,7 @@ TEST(FMetalRHIBufferTests, DeferredUniformVersionsReachSeparateDispatches)
 				View = nullptr;
 				Commands.GetExecutor().Submit(Durin::ERHISubmitFlags::FlushRHIThread);
 				EXPECT_FALSE(Original.expired());
+				EXPECT_EQ(Unused->GetRefCount(), 1u);
 				Commands.ImmediateFlush(Durin::EImmediateFlushType::FlushRHIThread,
 					Durin::ERHISubmitFlags::SubmitToGPU);
 				ASSERT_EQ(Durin::GDynamicRHI->RHIWaitForCompletion(Signal, 1'000'000'000),
@@ -869,6 +875,29 @@ TEST(FMetalRHIBufferTests, DeferredUniformVersionsReachSeparateDispatches)
 			});
 		}
 	}
+}
+
+TEST(FMetalRHIBufferTests, OpaqueSidecarsFollowCapturedUniformVersions)
+{
+	using namespace Durin;
+	const FMetalAutoreleasePool Pool;
+	FScopedEnvironmentVariable Backend("DURIN_RHI_BACKEND", "metal");
+	Testing::FScopedRHIEnvironment DeviceScope(ERHIInitializationMode::Headless);
+	Testing::RunOnRHIRenderingThreadForTests([] {
+		auto& Commands = FRHICommandListImmediate::Get();
+		auto Sampler = GDynamicRHI->RHICreateSampler(FRHISamplerDesc::PointClamp());
+		ASSERT_TRUE(Sampler);
+		const std::array<FRHIResource*, 1> Sidecars{Sampler.GetReference()};
+		const FByteBuffer Data(16);
+		auto Uniform = Commands.CreateUniformBuffer({16}, ERHIBufferLifetimeUsage::MultiFrame, Data, Sidecars);
+		ASSERT_TRUE(Uniform);
+		auto Version = static_cast<FMetalUniformBuffer*>(Uniform.GetReference())->GetAllocation();
+		Commands.UpdateUniformBuffer(Uniform, Data);
+		Commands.GetExecutor().Submit(ERHISubmitFlags::FlushRHIThread);
+		EXPECT_GT(Sampler->GetRefCount(), 1u);
+		Version.reset();
+		EXPECT_EQ(Sampler->GetRefCount(), 1u);
+	});
 }
 
 TEST(FMetalRHIBufferTests, ZeroSizeBufferTerminatesCreation)

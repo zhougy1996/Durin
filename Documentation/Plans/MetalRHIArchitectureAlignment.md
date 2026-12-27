@@ -33,7 +33,11 @@ owner once per Metal command buffer. [Stage 7G](#stage-7g-evidence)
 coalesces repeated uniform versions within each serial recording without
 a second lookup structure. The [Stage 7G Release comparison](#stage-7g-release-comparison)
 found lower completion costs under heavy repetition. Normal scene gains
-remain unconfirmed. Quiet timing qualification and the
+remain unconfirmed. [Stage 7H](#stage-7h-evidence) removes typed table
+copies from Metal allocation versions. Replay keeps the selected members
+alive. The [Stage 7H Release comparison](#stage-7h-release-comparison)
+confirmed lower table costs. Whole-version destruction and completion
+gains remain unconfirmed. Quiet timing qualification and the
 platform checks below remain open.
 [Stage 6 evidence](#stage-6-evidence) covers binding changes, allocation
 versions and atomic rejection in the native state cache.
@@ -350,7 +354,7 @@ for `commandBuffer()`. Stage 4 used that factory for all commands.
 | --- | --- |
 | Command storage and logical RHI objects | Replay moves references into the attached RHI resource owner via `Retain`. The payload keeps each distinct replay owner crossing the recording, including pass attachments, views and pipelines. The translated command list itself can retire. |
 | Encoded handles and staging | Replay owns the wrappers for stable native handles. The submission owns recorded upload staging. Metal buffer discard currently queues a staging blit to stable backing. Ordered copies observe each write. |
-| Uniform versions | Updates replace the allocation. The payload captures the immutable allocation and its resource table at parameter binding. Binding slots borrow that version until reset. |
+| Uniform versions | Updates replace the allocation. The payload captures immutable constants and opaque sidecars. Replay owns selected typed members (Stage 7H). Binding slots borrow that version until reset. |
 | Heap placements | Each placed native object carries its range via `RetainRange`. Replay owns the alias wrappers. A live native handle still prevents recycling after a wrapper is released. |
 | Presentation | The viewport snapshots the back buffer before the copy. The command retains the encoded textures across resize and the completion payload keeps the acquired drawable. |
 | Completion work | The payload owns readback leases, requests and timing intervals. The command's handler owns the payload without a reverse command reference. Release precedes timeline publication and callback drainage. |
@@ -777,7 +781,7 @@ a second queue, a wait or an allocator callback.
 owner. Later segments join the same payload. RHI `Retain` and
 the shader parameter command cover pass attachments, pipelines, vertex/index and
 indirect buffers, shader resources, views and samplers, copy endpoints
-and both alias occupants. Uniform snapshots own their resource tables.
+and both alias occupants. Stage 7H separates typed table ownership from uniform snapshots.
 Timing intervals own marker and counter storage. Readback leases own copy
 destinations. The payload now also owns temporary buffer and texture
 upload sources. Standalone commands and direct recordings without replay
@@ -1461,8 +1465,8 @@ through `FMetalStateCache::BindUniformBuffer`. Its stage slots and
 resource table. `PushToGPUBacking` defers deletion of the replaced backing.
 Durin records table members as ordinary parameters and publishes the
 logical table before ordered replay. A wrapper pin alone cannot preserve
-the old bytes or their reference snapshot. Keep the immutable allocation
-and its sidecar references together through retirement. Keep full binding
+the old bytes or their reference snapshot. Stage 7G kept the entire table with the allocation.
+[Stage 7H](#stage-7h-evidence) narrows this to opaque sidecars. Keep full binding
 commits and defer dirty binding submission.
 
 **Decision.** The state cache borrows the uniform during batch validation.
@@ -1590,6 +1594,157 @@ The unchanged Placement gate passed 200/200 iterations. All 400 inline
 and threaded handoffs blocked early reuse, returned 17 and 29 and
 recovered 32 MiB on the first resource flush after completion
 (`placement-native.log`). Restored Release Tracy to AUTO.
+
+### Stage 7H: Separate typed uniform members from Metal allocation ownership
+
+- [x] Trace recording, replay and version retirement against UE 5.8.4.
+- [x] Remove duplicate typed table ownership while preserving opaque sidecars,
+  bound resources and ordered constant versions.
+- [x] Verify member replacement and release in both replay modes, then run
+  the unchanged Placement gate. Keep full binding commits.
+- [x] Isolate typed table copying, counted references and version destruction
+  in Release and verify the uninstrumented build.
+
+#### Stage 7H evidence
+
+**UE comparison.** UE 5.8.4 `FMetalSuballocatedUniformBuffer::Update`
+copies the logical table in `MetalUniformBuffer.cpp`. `PushToGPUBacking`
+replaces the constant backing and defers its deletion separately.
+`MetalStateCache.cpp` uses `SetUniformBufferResourcesFromTables` to bind
+shader-selected members. Durin resolves them earlier, during recording.
+
+**Ownership.** This supersedes the full-table assumption in Stages 7B
+and 7G. Trace from `2d5d2c041` through these distinct lifetimes.
+
+| Owner | What must survive |
+| --- | --- |
+| Logical uniform | The current counted table for recording and cycle checks. An update publishes the new table before replay. |
+| Ordered update command | Its independent bytes and references until `UpdateContents` runs or the command is discarded. Other backends can consume them. |
+| Recorded parameters and replay | Static slots and explicit parameters both use `CanonicalizeShaderParameters`. Each selected member becomes an ordinary parameter, including the resolved target of a texture reference. `FSetShaderParametersCommand` transfers its counted references to replay before binding. Discard releases the unprocessed suffix. |
+| Metal submission | The immutable native constants selected at binding, plus opaque sidecars for layouts with no typed members. Replay separately pins the actual bound views and resources. |
+
+Metal never reads a typed table from a physical version. Creation and
+ordered replacement now skip the per-version vector allocation and
+reference increments for typed members. An unused member can be released
+after replacement once independent owners let go. The current logical
+table still owns all its members. Untyped sidecars cannot be selected
+by index, so they stay with the captured version. No new lookup, tracking
+or retirement path. Full commits and Stage 7G capture remain unchanged.
+
+**Regression.** On the original backend, the extended deferred uniform
+test observed two references to an unused sampler after table replacement
+in both inline and threaded Debug replay (`control-native.log`). The
+caller should be the only remaining owner. The test records a UAV by
+member index, clears the table and rebinds only constants. It releases
+the caller's view before submission. Check the unused sampler while the
+first allocation is still alive, then check its expiry and GPU values
+7 and 13 after completion. A separate case verifies that an opaque
+sidecar survives replacement until its captured version is released.
+
+**Verification.** Apple M4 arm64, all six Metal targets listed in the
+Stage 7G evidence passed 95/95 in both Debug (RHI validation, diagnostics
+and Metal API validation on) and Release (all off, Tracy off). The
+unchanged Release Placement gate passed 200/200 iterations. All 400
+inline/threaded handoffs blocked premature reuse, preserved 17 and 29
+and recovered 32 MiB on the first resource flush after completion.
+Restored Release Tracy to AUTO. Reports and native logs are under
+`Build/MetalArch/7H/` (`debug.xml`, `release.xml`, `placement-native.log`).
+These checks establish ownership and correctness only.
+
+#### Stage 7H Release comparison
+
+**Controls.** Apple M4, macOS 27.0.1 arm64, Apple Clang 21, threaded Metal,
+`MacOS-arm64-Release-DurinEditor`, Tracy, validation, diagnostics and
+Metal API validation off, one CTest job. On `a8fdc8534`, select one of
+three allocation paths in the same binary. All keep the 7G version
+capture policy and full binding commits.
+
+- A restores the 7G copy loop from `2d5d2c041` under the 7H field name.
+- N uses that loop with a null pointer for each typed entry in the
+  allocation copy only. The logical table, ordered update and binding
+  data remain intact. This preserves vector length, capacity and growth.
+  A to N estimates non-null reference work including pointer access and
+  branch effects. N to H estimates the remaining vector work.
+- H uses the final 7H policy. Repeat A in a fourth block to measure noise.
+
+For each workload and build, run six processes with alternating order,
+30 warm-ups and 120 measured iterations per block. Sum intervals per
+iteration and take the median across process medians and nearest-rank
+p95s. Version samples follow the allocation from creation to destruction,
+even across iteration boundaries. The first build measures the table
+loop, preparation from shared allocation creation through native buffer
+and table setup, table release including vector storage, and destruction
+including native handle release and autorelease pool drain. Destruction
+excludes the shared control block. The second build removes per-version
+probes and restores the original allocation layout. Use it for the CPU
+time of `FMetalSubmissionState::Complete` and elapsed times.
+
+**Observed ownership.** Each resident draw sequence in
+`MetalCookedScenePreparationTests` produced 18 new versions. Only four
+had typed tables, each with one non-null entry. All four died outside
+completion. The 11 payloads still held 20 allocation references. The
+scene checked prepared pixels and shader reuse on each iteration.
+
+A separate threaded workload extended the deferred uniform test with
+32 ordered updates and captures of one 16-byte uniform per submission.
+Each table contained 16 distinct samplers. Two dispatches checked
+iteration-specific first and last values. All 32 versions remained
+captured. Completion destroyed 31 and the wrapper kept the latest.
+A copied 512 entries and dropped 496 in the callback. H copied none.
+The first sampler's reference count after translation and before GPU
+submission fell from 34 to two (caller and logical table). After
+completion it fell from three to two across policies.
+
+| CPU interval, µs median / p95 | A · 7G | N · null copy | H · 7H |
+| --- | ---: | ---: | ---: |
+| Scene table copy | 0.374 / 0.500 | 0.354 / 0.479 | 0.052 / 0.126 |
+| Scene typed version preparation | 6.896 / 8.646 | 6.791 / 8.812 | 6.552 / 8.168 |
+| Scene table release | 0.124 / 0.168 | 0.084 / 0.167 | 0.042 / 0.125 |
+| Scene typed version destruction | 2.166 / 3.209 | 2.146 / 3.145 | 2.104 / 3.104 |
+| Scene completion | 7.021 / 8.460 | 7.011 / 8.187 | 6.968 / 8.646 |
+| Scene wall time | 1464 / 3147 | 1448 / 2677 | 1465 / 3316 |
+| 32 updates · table copy | 4.605 / 5.627 | 4.292 / 5.210 | 0.438 / 0.667 |
+| 32 updates · version preparation | 38.823 / 48.999 | 39.730 / 48.521 | 36.575 / 43.668 |
+| 32 updates · table release | 1.039 / 1.291 | 0.626 / 0.874 | 0.459 / 0.686 |
+| 32 updates · version destruction | 14.773 / 18.562 | 14.375 / 16.377 | 14.084 / 17.956 |
+| 32 updates · completion | 14.812 / 18.520 | 14.448 / 17.355 | 14.146 / 17.688 |
+| 32 updates · wall time | 260.781 / 337.438 | 260.989 / 302.520 | 255.698 / 312.625 |
+
+**Attribution.** In both workloads H reduced the table copy and release
+intervals in all six pairs. H still pays the probe clock and layout
+check. In the update workload, removing non-null references saved a
+paired median 0.272 µs on copy, within 0.503 µs maximum A/A variation.
+Skipping vector construction and growth saved another 3.855 µs.
+On release the larger component was dropping the counted references
+(0.415 µs) followed by vector storage (0.167 µs). The normal scene has
+too few entries to resolve individual reference operations reliably.
+Preparation includes table copying and destruction includes table release.
+Compare these overlapping intervals separately.
+
+**Decision.** Keep typed resource ownership in replay. The evidence
+supports less table work. Full destruction savings of 0.062 µs in the
+scene and 0.668 µs under updates stayed inside A/A variation of 0.209
+and 1.482 µs respectively. Without inner timers, completion improved
+in 3/6 and 4/6 pairs. Paired median savings of 0.041 and 0.615 µs
+were below maximum A/A spreads of 0.750 and 1.126 µs. No reliable
+whole-callback or end-to-end speedup. Keep native retirement, opaque
+sidecars and full bindings unchanged. Dirty binding submission stays
+deferred.
+
+These are diagnostic runs. Chrome was present with unchanged sampled GPU
+counters. Exclusive GPU access was unverified. Waited for competing jobs
+and excluded four busy setup runs. Scripts, patches, device and lane logs,
+native output, XML, `raw.csv`, `runs.csv` and `summary.txt` are under
+`Build/MetalArch/7H/perf/` and its `outer/` directory.
+
+**Clean verification.** Removed all probes and verified the original
+7H source tree. Release `MetalRHIHeadlessTests` and
+`MetalCookedScenePreparationTests` passed 72/72 (`clean.xml`), including
+the inline and threaded deferred dispatches, old version expiry and
+opaque sidecar retention. The unchanged Placement gate passed 200/200
+iterations (`placement-native.log`). All 400 handoffs blocked premature
+reuse, preserved 17 and 29 and recovered 32 MiB on the first resource
+flush after completion. Restored Release Tracy to AUTO.
 
 ## Validation and handoff
 

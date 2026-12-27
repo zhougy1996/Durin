@@ -28,7 +28,7 @@ namespace Durin
 	struct FMetalUniformAllocation
 	{
 		NS::SharedPtr<MTL::Buffer> Handle;
-		std::vector<TRefCountPtr<FRHIResource>> References;
+		std::vector<TRefCountPtr<FRHIResource>> Sidecars;
 		~FMetalUniformAllocation()
 		{
 			const FMetalAutoreleasePool Pool;
