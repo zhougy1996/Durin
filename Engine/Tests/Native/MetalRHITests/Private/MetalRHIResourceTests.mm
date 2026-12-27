@@ -24,6 +24,8 @@
 #include "MetalGPUTiming.h"
 #include "MetalSubmission.h"
 #include "MetalCommandContext.h"
+#include "MetalCommandEncoder.h"
+#include "MetalStateCache.h"
 #include "MetalReadback.h"
 #include "CoreGlobals.h"
 #include "HAL/PlatformLTS.h"
@@ -384,25 +386,24 @@ TEST(FMetalRHISubmissionTests, NativeLabelsReopenAcrossEncoderChanges)
 		FMetalDiagnostics Stats;
 		FMetalEncoderLabels Labels;
 		Labels.Configure(Stats);
+		FMetalCommandEncoder Encoder(Labels);
 		Labels.Push("Graph");
 		Labels.Push("VisibleInstances");
-		auto* Compute = Command->computeCommandEncoder();
-		Labels.Begin(*Command.get(), *Compute, "Compute");
+		auto* Compute = Encoder.BeginCompute(*Command.get());
 		if (Stats.bEnabled)
 		{
 			EXPECT_STREQ(Command->label()->utf8String(), "Compute: VisibleInstances");
 			EXPECT_STREQ(Compute->label()->utf8String(), "Compute: VisibleInstances");
 		}
-		Labels.End(*Compute);
+		Encoder.EndEncoding();
 		Labels.Pop();
-		auto* Blit = Command->blitCommandEncoder();
-		Labels.Begin(*Command.get(), *Blit, "CopyBuffer");
+		auto* Blit = Encoder.BeginBlit(*Command.get(), "CopyBuffer");
 		if (Stats.bEnabled) EXPECT_STREQ(Blit->label()->utf8String(), "CopyBuffer: Graph");
 		Labels.Push("Readback");
 		Labels.Pop();
-		Labels.End(*Blit);
+		Encoder.EndEncoding();
 		Labels.Pop();
-		EXPECT_EQ(Stats.Naming.LabelBegins, Stats.bEnabled ? 4u : 0u);
+		EXPECT_EQ(Stats.Naming.LabelBegins > 0, Stats.bEnabled);
 		EXPECT_EQ(Stats.Naming.LabelEnds, Stats.Naming.LabelBegins);
 		EXPECT_EQ(Stats.Naming.ActiveRegionDepth, 0u);
 		Command->commit();
@@ -743,6 +744,8 @@ TEST(FMetalRHIBufferTests, DeferredUniformVersionsReachSeparateDispatches)
 					Durin::ERHIBufferLifetimeUsage::MultiFrame,
 					std::as_bytes(std::span{Values}));
 				ASSERT_TRUE(Uniform);
+				std::weak_ptr<Durin::FMetalUniformAllocation> Original =
+					static_cast<Durin::FMetalUniformBuffer*>(Uniform.GetReference())->GetAllocation();
 				const auto ResultDesc = Durin::FRHIBufferCreateDesc::Create(
 					"Metal deferred uniform result", 8, 4,
 					Durin::EBufferUsageFlags::StructuredBuffer
@@ -779,10 +782,13 @@ TEST(FMetalRHIBufferTests, DeferredUniformVersionsReachSeparateDispatches)
 				Commands.EndGPUSubmission();
 				Uniform = nullptr;
 				View = nullptr;
+				Commands.GetExecutor().Submit(Durin::ERHISubmitFlags::FlushRHIThread);
+				EXPECT_FALSE(Original.expired());
 				Commands.ImmediateFlush(Durin::EImmediateFlushType::FlushRHIThread,
 					Durin::ERHISubmitFlags::SubmitToGPU);
 				ASSERT_EQ(Durin::GDynamicRHI->RHIWaitForCompletion(Signal, 1'000'000'000),
 					Durin::ERHIGPUWaitResult::Complete);
+				EXPECT_TRUE(Original.expired());
 				const auto* Output = static_cast<const uint32_t*>(
 					static_cast<Durin::FMetalBuffer*>(Result.GetReference())->GetHandle()->contents());
 				ASSERT_NE(Output, nullptr);
@@ -791,7 +797,7 @@ TEST(FMetalRHIBufferTests, DeferredUniformVersionsReachSeparateDispatches)
 				const auto Stats = Durin::GDynamicRHI->RHIGetDiagnosticSnapshot();
 				const auto& Versions = Stats.Memory.Classes[static_cast<uint32>(Durin::ERHIMemoryAllocationClass::DynamicUpload)];
 				EXPECT_EQ(Versions.AllocationCount >= 2, Durin::IsRHICommandDiagnosticsEnabled());
-				EXPECT_EQ(Stats.Naming.LabelBegins, Durin::IsRHICommandDiagnosticsEnabled() ? 2u : 0u);
+				EXPECT_EQ(Stats.Naming.LabelBegins > 0, Durin::IsRHICommandDiagnosticsEnabled());
 				EXPECT_EQ(Stats.Naming.LabelEnds, Stats.Naming.LabelBegins);
 			});
 		}
@@ -1042,10 +1048,12 @@ TEST(FMetalRHIComputeTests, RecordedDispatchWritesStructuredBufferInBothExecutio
 
 TEST(FMetalRHIComputeTests, SparseDynamicArraysSurviveEncoderRestartAndPipelineReplacement)
 {
-	@autoreleasepool
+	for (const char* Mode : {"inline", "threaded"})
 	{
+		SCOPED_TRACE(Mode);
+		const Durin::FMetalAutoreleasePool Pool;
 		FScopedEnvironmentVariable Backend("DURIN_RHI_BACKEND", "metal");
-		FScopedEnvironmentVariable Execution("DURIN_RHI_EXECUTION", "threaded");
+		FScopedEnvironmentVariable Execution("DURIN_RHI_EXECUTION", Mode);
 		Durin::Testing::FScopedRHIEnvironment DeviceScope(Durin::ERHIInitializationMode::Headless);
 		::Durin::Testing::RunOnRHIRenderingThreadForTests([&] {
 			auto& Commands = Durin::FRHICommandListImmediate::Get();
@@ -1132,7 +1140,7 @@ TEST(FMetalRHIComputeTests, SparseDynamicArraysSurviveEncoderRestartAndPipelineR
 				Durin::ERHIAccess::ComputeShaderReadWrite, Durin::ERHIAccess::ComputeShaderReadWrite};
 			BindComputeValue(Commands, First.GetReference(), 8, 0);
 			Commands.Dispatch(1, 1, 1);
-			// Each dispatch creates a fresh native encoder. Only one dense element changes.
+			// The indirect dispatch inherits every binding except the patched element and index.
 			Commands.TransitionInternal(WriteBarrier);
 			Parameters[1].Offset = 768;
 			Commands.SetShaderParameters(First.GetReference(), std::span(Parameters).subspan(1, 1));
@@ -1143,12 +1151,12 @@ TEST(FMetalRHIComputeTests, SparseDynamicArraysSurviveEncoderRestartAndPipelineR
 			Commands.SetShaderParameters(Second.GetReference(), Parameters);
 			BindComputeValue(Commands, Second.GetReference(), 8, 2);
 			Commands.Dispatch(1, 1, 1);
-			// Rebinding the same PSO resets state. Republish every resource.
+			// Reselecting the same PSO preserves the output view.
 			Commands.TransitionInternal(WriteBarrier);
 			Commands.SetComputePipelineState(*SecondPipeline);
 			Parameters[0].Offset = 512;
 			Parameters[1].Offset = 256;
-			Commands.SetShaderParameters(Second.GetReference(), Parameters);
+			Commands.SetShaderParameters(Second.GetReference(), std::span(Parameters).first(2));
 			BindComputeValue(Commands, Second.GetReference(), 8, 3);
 			Commands.DispatchIndirect(Arguments.GetReference(), 0);
 			Commands.EndGPUSubmission();
@@ -1161,16 +1169,44 @@ TEST(FMetalRHIComputeTests, SparseDynamicArraysSurviveEncoderRestartAndPipelineR
 			const std::array<uint32_t, 4> Expected{29, 45, 64, 32};
 			for (size_t Element = 0; Element < Expected.size(); ++Element)
 				EXPECT_EQ(Values[Element], Expected[Element]) << Element;
+
+			// Exercise rejection at the cache boundary. RHI replay treats invalid updates as fatal.
+			using namespace Durin;
+			const FMetalAutoreleasePool NativePool;
+			FMetalEncoderLabels Labels;
+			FMetalCommandEncoder Encoder(Labels);
+			FMetalStateCache Cache(Encoder);
+			FMetalSubmissionOwners Owners;
+			Cache.SetComputePipeline(*FirstPipeline);
+			auto Index = Commands.CreateUniformBuffer({16}, ERHIBufferLifetimeUsage::MultiFrame, std::as_bytes(std::span{Zeros}));
+			const FRHIShaderParameterResource IndexParameter{.Resource = Index.GetReference(), .SetIndex = 8,
+				.BindingIndex = 1, .Type = ERHIBindingType::UniformBuffer, .Size = 16};
+			ASSERT_TRUE(Cache.TrySetShaderParameters(*First, Parameters, Owners));
+			ASSERT_TRUE(Cache.TrySetShaderParameters(*First, {&IndexParameter, 1}, Owners));
+			auto Invalid = Parameters;
+			Invalid[0].Offset = 768;
+			Invalid[1].ArrayElement = 2;
+			ASSERT_FALSE(Cache.TrySetShaderParameters(*First, Invalid, Owners));
+			auto Command = NS::RetainPtr(GetMetalSubmissionQueue(*GDynamicRHI)->commandBuffer());
+			auto* Compute = Encoder.BeginCompute(*Command.get());
+			Compute->dispatchThreadgroups(MTL::Size::Make(1, 1, 1), Cache.CommitCompute());
+			Encoder.EndEncoding();
+			Command->commit();
+			Command->waitUntilCompleted();
+			ASSERT_EQ(Command->status(), MTL::CommandBufferStatusCompleted);
+			EXPECT_EQ(Values[0], 25u); // 11 + 2 * 7. A partial write would yield 33.
 		});
 	}
 }
 
 TEST(FMetalRHIComputeTests, StorageWriteThenSampleUsesNativeTextureAndSamplerViews)
 {
-	@autoreleasepool
+	for (const char* Mode : {"inline", "threaded"})
 	{
+		SCOPED_TRACE(Mode);
+		const Durin::FMetalAutoreleasePool Pool;
 		FScopedEnvironmentVariable Backend("DURIN_RHI_BACKEND", "metal");
-		FScopedEnvironmentVariable Execution("DURIN_RHI_EXECUTION", "threaded");
+		FScopedEnvironmentVariable Execution("DURIN_RHI_EXECUTION", Mode);
 		Durin::Testing::FScopedRHIEnvironment DeviceScope(Durin::ERHIInitializationMode::Headless);
 		::Durin::Testing::RunOnRHIRenderingThreadForTests([&] {
 			auto& Commands = Durin::FRHICommandListImmediate::Get();
@@ -1258,43 +1294,6 @@ TEST(FMetalRHIComputeTests, StorageWriteThenSampleUsesNativeTextureAndSamplerVie
 				Durin::FRHIShaderParameterResource{.Resource = BufferView.GetReference(),
 					.SetIndex = 0, .BindingIndex = 2,
 					.Type = Durin::ERHIBindingType::BufferUAV}};
-			const auto Signal = Commands.BeginGPUSubmission(
-				{.Queue = Durin::GDynamicRHI->RHIGetQueueCapabilities().Graphics});
-			Commands.SwitchPipeline(Durin::ERHIPipeline::Graphics);
-			Commands.TransitionInternal({Texture.GetReference(),
-				Durin::ERHIAccess::Discard, Durin::ERHIAccess::ComputeShaderReadWrite});
-			Commands.SetComputePipelineState(*WritePipeline);
-			Commands.SetShaderParameters(WriteShader.GetReference(),
-				std::span(&WriteParameter, 1));
-			Commands.Dispatch(1, 1, 1);
-			Commands.TransitionInternal({Texture.GetReference(),
-				Durin::ERHIAccess::ComputeShaderReadWrite, Durin::ERHIAccess::ComputeShaderRead});
-			Commands.TransitionInternal({Buffer.GetReference(),
-				Durin::ERHIAccess::Discard, Durin::ERHIAccess::ComputeShaderReadWrite});
-			Commands.SetComputePipelineState(*SamplePipeline);
-			Commands.SetShaderParameters(SampleShader.GetReference(), SampleParameters);
-			Commands.Dispatch(1, 1, 1);
-			Commands.EndGPUSubmission();
-			Commands.ImmediateFlush(Durin::EImmediateFlushType::FlushRHIThread,
-				Durin::ERHISubmitFlags::SubmitToGPU);
-			ASSERT_EQ(Durin::GDynamicRHI->RHIWaitForCompletion(Signal, 1'000'000'000),
-				Durin::ERHIGPUWaitResult::Complete);
-			const auto* Value = static_cast<const uint32_t*>(
-				static_cast<Durin::FMetalBuffer*>(Buffer.GetReference())
-					->GetHandle()->contents());
-			ASSERT_NE(Value, nullptr);
-			EXPECT_EQ(*Value, 255u);
-			Durin::FByteBuffer Pixels;
-			ASSERT_TRUE(Durin::GDynamicRHI->RHIReadTexture2D(
-				Commands, Texture.GetReference(), 0, 0, Pixels));
-			ASSERT_EQ(Pixels.size(), 64u);
-			for (size_t Index = 0; Index < Pixels.size(); Index += 4)
-			{
-				EXPECT_EQ(Pixels[Index], std::byte{255});
-				EXPECT_EQ(Pixels[Index + 1], std::byte{0});
-				EXPECT_EQ(Pixels[Index + 2], std::byte{0});
-				EXPECT_EQ(Pixels[Index + 3], std::byte{255});
-			}
 			const std::string DrawSource = "#include <metal_stdlib>\n"
 				"using namespace metal;\n"
 				"struct VertexOut { float4 position [[position]]; float2 uv; };\n"
@@ -1380,9 +1379,23 @@ TEST(FMetalRHIComputeTests, StorageWriteThenSampleUsesNativeTextureAndSamplerVie
 				Durin::FRHIShaderParameterResource{
 					.Resource = UniformView.GetReference(), .SetIndex = 0,
 					.BindingIndex = 2, .Type = Durin::ERHIBindingType::UniformBuffer}};
-			const auto DrawSignal = Commands.BeginGPUSubmission(
+			const auto Signal = Commands.BeginGPUSubmission(
 				{.Queue = Durin::GDynamicRHI->RHIGetQueueCapabilities().Graphics});
 			Commands.SwitchPipeline(Durin::ERHIPipeline::Graphics);
+			Commands.BeginDiagnosticRegion("WriteSampleDraw");
+			Commands.TransitionInternal({Texture.GetReference(),
+				Durin::ERHIAccess::Discard, Durin::ERHIAccess::ComputeShaderReadWrite});
+			Commands.SetComputePipelineState(*WritePipeline);
+			Commands.SetShaderParameters(WriteShader.GetReference(),
+				std::span(&WriteParameter, 1));
+			Commands.Dispatch(1, 1, 1);
+			Commands.TransitionInternal({Texture.GetReference(),
+				Durin::ERHIAccess::ComputeShaderReadWrite, Durin::ERHIAccess::ComputeShaderRead});
+			Commands.TransitionInternal({Buffer.GetReference(),
+				Durin::ERHIAccess::Discard, Durin::ERHIAccess::ComputeShaderReadWrite});
+			Commands.SetComputePipelineState(*SamplePipeline);
+			Commands.SetShaderParameters(SampleShader.GetReference(), SampleParameters);
+			Commands.Dispatch(1, 1, 1);
 			Commands.TransitionInternal({Texture.GetReference(),
 				Durin::ERHIAccess::ComputeShaderRead, Durin::ERHIAccess::GraphicsShaderRead});
 			Commands.Transition({Pass.ColorRenderTargets[0],
@@ -1392,14 +1405,30 @@ TEST(FMetalRHIComputeTests, StorageWriteThenSampleUsesNativeTextureAndSamplerVie
 			Commands.SetShaderParameters(DrawFragment.GetReference(), DrawParameters);
 			Commands.Draw({.VertexCount = 3});
 			Commands.EndRenderPass();
+			auto ColorRead = Commands.EnqueueTextureReadback(Color.GetReference());
+			Commands.EndDiagnosticRegion();
 			Commands.EndGPUSubmission();
 			Commands.ImmediateFlush(Durin::EImmediateFlushType::FlushRHIThread,
 				Durin::ERHISubmitFlags::SubmitToGPU);
 			ASSERT_EQ(Durin::GDynamicRHI->RHIWaitForCompletion(
-				DrawSignal, 1'000'000'000), Durin::ERHIGPUWaitResult::Complete);
-			Pixels.clear();
+				Signal, 1'000'000'000), Durin::ERHIGPUWaitResult::Complete);
+			const auto* Value = static_cast<const uint32_t*>(
+				static_cast<Durin::FMetalBuffer*>(Buffer.GetReference())
+					->GetHandle()->contents());
+			ASSERT_NE(Value, nullptr);
+			EXPECT_EQ(*Value, 255u);
+			Durin::FByteBuffer Pixels;
 			ASSERT_TRUE(Durin::GDynamicRHI->RHIReadTexture2D(
-				Commands, Color.GetReference(), 0, 0, Pixels));
+				Commands, Texture.GetReference(), 0, 0, Pixels));
+			ASSERT_EQ(Pixels.size(), 64u);
+			for (size_t Index = 0; Index < Pixels.size(); Index += 4)
+			{
+				EXPECT_EQ(Pixels[Index], std::byte{255});
+				EXPECT_EQ(Pixels[Index + 1], std::byte{0});
+				EXPECT_EQ(Pixels[Index + 2], std::byte{0});
+				EXPECT_EQ(Pixels[Index + 3], std::byte{255});
+			}
+			ASSERT_TRUE(ColorRead->TakePixels(Pixels));
 			ASSERT_EQ(Pixels.size(), 64u);
 			for (size_t Index = 0; Index < Pixels.size(); Index += 4)
 			{

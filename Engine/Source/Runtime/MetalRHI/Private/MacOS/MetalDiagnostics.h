@@ -67,8 +67,8 @@ namespace Durin
 		void Configure(FMetalDiagnostics& Stats) { Diagnostics = Stats.bEnabled ? &Stats : nullptr; }
 		void Push(std::string_view Name);
 		void Pop();
-		void Begin(MTL::CommandBuffer& Command, MTL::CommandEncoder& Encoder, const char* Kind, FName Pass = {});
-		void End(MTL::CommandEncoder& Encoder);
+		void Attach(MTL::CommandBuffer& Command, MTL::CommandEncoder& Encoder, const char* Kind, FName Pass = {});
+		void Detach();
 		void Reset();
 
 	private:

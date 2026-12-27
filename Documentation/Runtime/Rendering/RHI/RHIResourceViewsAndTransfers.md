@@ -476,10 +476,18 @@ A single snapshot over 64 MiB can use an exclusive dedicated range up to
 An offscreen loop can explicitly record `PollReadbacks`. Ordinary reads
 preserve their position in the command stream and reject excess work.
 
-Metal buffer readback permits eight requests / 64 MiB in flight; completed
-or unsubmitted-canceled buffers may enter an eight-buffer / 16 MiB cache. Failed
-submitted copies are not cached, and pool return occurs outside the cancellation
-lock. Capacity pressure rejects without a GPU wait; neither path waits for device idle.
+Metal uses the same texture layout and blit encoding for blocking reads
+and asynchronous requests. An asynchronous request joins an active recording
+or commits a standalone copy. A blocking read requires a closed recording
+and submits pending work before waiting for its own copy.
+
+Only buffer requests consume the Metal readback pool budget. The pool
+admits up to eight requests and 64 MiB in flight, charging the actual
+capacity of each leased buffer. Texture staging uses a separate allocation.
+Completed or unsubmitted canceled buffers can enter an eight-buffer, 16 MiB
+cache. Failed submitted copies bypass the cache. Pool return runs outside
+the cancellation lock. Admission rejects excess work without waiting for
+the GPU.
 
 ## Boundaries and Follow-ups
 

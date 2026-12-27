@@ -76,7 +76,8 @@ namespace Durin::Testing
 			return GDynamicRHI->RHICreateBuffer(Commands, Desc);
 		};
 		constexpr std::array Values{0x112200u, 0x334401u, 0x556602u};
-		auto Input = MakeBuffer("Original", EBufferUsageFlags::ShaderResource | EBufferUsageFlags::DestinationCopy, Values[0]);
+		auto Input = MakeBuffer("Original", EBufferUsageFlags::ShaderResource | EBufferUsageFlags::DestinationCopy
+			| EBufferUsageFlags::Dynamic | EBufferUsageFlags::CPUWriteDiscard, Values[0]);
 		auto Replacement = MakeBuffer("Replacement", EBufferUsageFlags::ShaderResource, Values[2]);
 		auto Output = MakeBuffer("Fragment writes", EBufferUsageFlags::UnorderedAccess, Sentinel);
 		const auto SRV = FRHIViewDesc::CreateBufferSRV().SetType(FRHIViewDesc::EBufferType::Typed)
@@ -119,26 +120,17 @@ namespace Durin::Testing
 		ColorDesc.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::CPUReadback);
 		std::array<TRefCountPtr<FRHITexture>, Values.size()> Targets;
 		for (auto& Target : Targets) Target = GDynamicRHI->RHICreateTexture(Commands, ColorDesc);
-		const auto Reads = Read->GetRefCount();
-		const auto Writes = Write->GetRefCount();
-		{
-			auto Recording = FRHICommandList::CreateRecording();
-			auto& List = Recording.second.Get();
-			List.SwitchPipeline(ERHIPipeline::Graphics);
-			Draw(List, Targets[0]);
-			EXPECT_GT(Read->GetRefCount(), Reads);
-			EXPECT_GT(Write->GetRefCount(), Writes);
-		}
-		EXPECT_EQ(Read->GetRefCount(), Reads);
-		EXPECT_EQ(Write->GetRefCount(), Writes);
-
-		const auto Signal = Commands.BeginGPUSubmission({.Queue = GDynamicRHI->RHIGetQueueCapabilities().Graphics});
+		// An implicit pass and the explicit recording that follows share one ordered batch.
 		Commands.SwitchPipeline(ERHIPipeline::Graphics);
 		Draw(Commands, Targets[0]);
+		const auto Signal = Commands.BeginGPUSubmission({.Queue = GDynamicRHI->RHIGetQueueCapabilities().Graphics});
 		constexpr auto Storage = ERHIAccess::GraphicsShaderReadWrite;
 		Commands.Transition({Output.GetReference(), Storage, Storage});
 		Commands.Transition({Input.GetReference(), ERHIAccess::GraphicsShaderRead, ERHIAccess::TransferWrite});
-		Commands.WriteBuffer(Input, &Values[1], sizeof(uint32), Offset);
+		// The first draw must still see the pre-discard word through the same view.
+		auto* Patch = Commands.LockBuffer(Input, Offset, sizeof(uint32), EResourceLockMode::WriteOnlyDiscard);
+		std::memcpy(Patch, &Values[1], sizeof(uint32));
+		Commands.UnlockBuffer(Input);
 		Commands.Transition({Input.GetReference(), ERHIAccess::TransferWrite, ERHIAccess::GraphicsShaderRead});
 		Draw(Commands, Targets[1]);
 		Commands.Transition({Output.GetReference(), Storage, Storage});

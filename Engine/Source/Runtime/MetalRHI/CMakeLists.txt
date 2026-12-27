@@ -20,6 +20,8 @@ if(APPLE)
 		Private/MacOS/MetalPipeline.cpp
 		Private/MacOS/MetalReadback.cpp
 		Private/MacOS/MetalSubmission.cpp
+		Private/MacOS/MetalCommandEncoder.cpp
+		Private/MacOS/MetalStateCache.cpp
 		Private/MacOS/MetalCommandContext.cpp
 		Private/MacOS/MetalDynamicRHI.cpp)
 	target_sources(MetalRHI PRIVATE ${_metal_sources})

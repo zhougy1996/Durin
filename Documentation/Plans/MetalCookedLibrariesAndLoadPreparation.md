@@ -2,7 +2,7 @@
 
 Summary: Cook Metal shader libraries and prepare retained Shader and PSO resources during loading through the same identities and creation paths used by rendering.
 
-Last reviewed: 2026-12-26
+Last reviewed: 2026-12-27
 
 Status: Active
 Completed:
@@ -16,6 +16,11 @@ and descriptors, retains their shared owners, and provides a cooked Game drawing
 barrier. MacOS package, workspace and functional correctness gates have passed.
 The plan remains Active for the complete phase baseline/numeric latency and RSS
 qualification and the unavailable Windows Vulkan receipt; these are not waived.
+
+The [Metal architecture comparison](MetalRHIArchitectureAlignment.md#stage-7-evidence)
+repeated the warm 96×64 cooked scene on Apple M4. Prepared and demand pixels
+matched, and the repeated draws recorded no shader creation. Those samples
+cover command encoding only. Loading latency and RSS still need separate runs.
 
 The host initially lacked a usable Metal compiler. Xcode's supported component
 installation reports Metal Toolchain `17F109`; `xcrun --toolchain Metal` resolves

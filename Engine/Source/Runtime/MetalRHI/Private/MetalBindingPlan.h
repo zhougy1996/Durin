@@ -82,36 +82,4 @@ namespace Durin
 		}
 		return Plan;
 	}
-
-	// Dense state owns each resource independently, so replacing one entry is O(1).
-	class FMetalParameterState
-	{
-	public:
-		auto Reset(std::shared_ptr<const FMetalBindingPlan> InPlan = {}) -> void
-		{
-			Plan = std::move(InPlan); Values.clear(); Owners.clear();
-			const size_t Count = Plan ? Plan->Parameters.size() : 0;
-			Values.resize(Count); Owners.resize(Count); Missing = Count;
-		}
-		auto Find(const FRHIShaderParameterResource& Parameter, EShaderStageFlags Stage) const -> std::optional<uint32>
-		{
-			return Plan && Parameter.Resource ? Plan->Find(Parameter, Stage) : std::nullopt;
-		}
-		auto Write(uint32 Index, const FRHIShaderParameterResource& Parameter) -> void
-		{
-			if (!Owners[Index]) --Missing;
-			Values[Index] = Parameter; Owners[Index] = Parameter.Resource;
-		}
-		auto IsComplete() const -> bool { return Plan && Missing == 0; }
-		auto Get(uint32 Index) const -> const FRHIShaderParameterResource& { return Values[Index]; }
-		auto OperationsForSubmission() const -> std::span<const FMetalBindingOperation>
-		{
-			return Plan->Operations;
-		}
-	private:
-		std::shared_ptr<const FMetalBindingPlan> Plan;
-		std::vector<FRHIShaderParameterResource> Values;
-		std::vector<TRefCountPtr<FRHIResource>> Owners;
-		size_t Missing = 0;
-	};
 }

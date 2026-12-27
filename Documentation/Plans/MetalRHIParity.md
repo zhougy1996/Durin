@@ -1768,6 +1768,11 @@ placement and the ordinary fallback. Local receipts and probes are in
 
 Requires Stages 4–6. Outcome is a justified shipping policy per device class.
 
+The [Metal architecture comparison](MetalRHIArchitectureAlignment.md#stage-7-evidence)
+kept per-operation compute and blit encoders and full binding submission.
+It measured work inside command buffers. Queue scheduling and device-class
+qualification remain open here.
+
 - [ ] Compare direct-queue batching and parallel recording first. Prototype a
   second queue only for measured independent work. Require GPU overlap traces,
   explicit signal/wait ownership, no circular waits, correct resource handoffs,

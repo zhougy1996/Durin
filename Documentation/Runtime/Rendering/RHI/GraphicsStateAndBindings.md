@@ -4,7 +4,7 @@ Summary: Define portable graphics-pipeline identity, draw submission, reflected 
 
 Modules: RHI, RenderCore, ShaderFormat, MetalRHI, VulkanRHI, Renderer
 
-Last reviewed: 2026-12-26
+Last reviewed: 2026-12-27
 
 ## Graphics Pipeline Contract
 
@@ -122,14 +122,22 @@ The device reuses live shader objects for equivalent compiled stages.
 Cache counters are available through `RHIGetPipelineCacheStatistics`.
 
 Metal pipelines merge the sorted compiler-agreed stage maps into immutable
-binding operations before publication. The
-operations contain dense parameter indices, stage visibility, native slots, and
-resource categories; sparse logical addresses do not size parameter storage.
-Updates use a sorted address index and replace only the affected retained owner
-and uniform-allocation snapshot. Pipeline selection resets parameter
-coverage state. Draw and indirect draw traverse prepared operations directly,
-including their first use, and re-emit native bindings for each encoder.
-Missing bindings fail before submission.
+binding operations before publication. Sparse logical addresses map to dense
+parameter slots. One slot can feed multiple stages at different native indices.
+
+`FMetalStateCache` resolves a whole graphics or compute update before replacing
+any slot. Each slot retains its logical resource. The submission keeps the
+uniform allocation selected at bind time alive through GPU completion.
+Updating a uniform buffer requires a rebind to select its new allocation.
+Changing PSOs clears parameter coverage for that bind point. Reselecting the
+same PSO keeps it. Vertex and index streams survive graphics PSO changes.
+
+Every draw and dispatch checks completeness and replays the prepared operations
+through `FMetalCommandEncoder`. Repeated draws emit every mapped operation,
+including all stage destinations of a shared slot. Restarts always rebind
+the full set. Compute bindings survive encoder restarts within
+a submission. Ending a render pass clears graphics state, sealing a submission
+clears compute state, and cancellation clears both.
 
 Vulkan command contexts preserve binding state across native command-buffer
 boundaries caused by submission. A new command buffer

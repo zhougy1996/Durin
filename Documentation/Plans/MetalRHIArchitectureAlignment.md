@@ -9,7 +9,17 @@ Completed:
 
 ## Current Status
 
-Stages 0–3 passed their local Metal gates on Apple M4. Stage 4 is next.
+Stages 0–6 passed their local Metal gates on Apple M4. The
+[Stage 7 comparison](#stage-7-evidence) retained the Stage 6 implementation.
+No candidate met all acceptance conditions. The local measurements are
+diagnostic because the GPU lane was shared. Final acceptance remains open
+for an exclusive Release repeat and the platform checks below.
+[Stage 6 evidence](#stage-6-evidence) covers binding changes, allocation
+versions and atomic rejection in the native state cache.
+[Stage 5 evidence](#stage-5-evidence) covers encoder boundaries and native
+API validation.
+The [ownership trace](#stage-4-ownership-trace) and [Stage 4 evidence](#stage-4-evidence)
+cover recording, cancellation and GPU retirement.
 [Stage 3 evidence](#stage-3-evidence) covers buffer capacity, retirement and
 texture ordering, including the [Stage 0 mixed requests](#stage-0-evidence).
 The [Stage 2 MoltenVK limitation](#stage-2-evidence) and native Windows
@@ -38,8 +48,8 @@ Use concrete private components. Add no parallel backend interface hierarchy.
 | --- | --- | --- |
 | RHI and validation decorator | Own payload construction, portable validation, ordered replay and access publication | RHI command list and validation layer |
 | ShaderFormat | Own compiled metadata and mapping rules. Keep Metal execution state downstream | `MetalShaders.cpp`, `Shaders/Types/Templates/MetalBaseShader.h` |
-| FMetalCommandContext | Coordinate RHI operations and pass boundaries | `MetalRHIContext.cpp`, `MetalCommands.cpp` |
-| FMetalCommandEncoder | Control native encoder changes and invalidate affected bindings | `MetalCommandEncoder.cpp`, `MetalRHIContext.cpp` |
+| FMetalCommandContext | Choose encoder boundaries and invalidate affected bindings | `MetalRHIContext.cpp`, `MetalCommands.cpp` |
+| FMetalCommandEncoder | Open and close native encoders and attach diagnostic groups | `MetalCommandEncoder.cpp`, `MetalRHIContext.cpp` |
 | FMetalStateCache | Resolve stage bindings and retain current allocation versions | `MetalStateCache.cpp` |
 | Metal transfer code and readback pool | Encode native copies and own staging leases | `MetalTexture.cpp`, `MetalRenderTarget.cpp`, `MetalRHIStagingBuffer.cpp` |
 | Metal submission state and completion payload | Own submission order, cancellation and GPU retirement | `MetalSubmission.cpp`, `MetalCommandQueue.cpp` |
@@ -80,7 +90,7 @@ No Sandbox override or independent raw caller was found.
 | Existing assertion | Surviving guarantee and replacement |
 | --- | --- |
 | Binding plan vector indices, capacity and synthetic visit counters | MetalBindingPlanTests compares logical element, stage and native slot independent of order. Check admitted format limits before expansion and observe real replay work separately. |
-| Exact resource reference counts | Observe destruction after replacement/reset in the host fixture and retained GPU output after caller release in typed Metal tests. |
+| Exact resource reference counts | Check old uniform allocation retirement after replacement and GPU completion, and retained GPU output after caller release in typed Metal tests. |
 | Global binary/function creation deltas | MetalRHIHeadlessTests checks binary output and rejection. MetalCookedScenePreparationTests and MetalSceneQualificationTests observe source attempts and unexpected creation within preparation/draw scopes, allowing reuse. |
 | Metal test manually combining validation helpers | RHIResourceTransitionValidationTests owns stale access, discard, exact ranges and unchanged state after batch rejection. Metal retains native identity and executed transfer checks. |
 | UploadChecksSourceFootprintBeforeForwarding | RHI packing tests reject 15 bytes for 2x2 RGBA8 and accept 16, with analogous pitched volume cases. Replay checks destination compatibility. |
@@ -292,14 +302,14 @@ MacOS-arm64-Debug-DurinEditor, reports under `Build/MetalArch/`:
 
 ### Stage 4: Unify recording and GPU retirement ownership
 
-- [ ] Trace command storage, RHI resource, native handle, uniform allocation,
+- [x] Trace command storage, RHI resource, native handle, uniform allocation,
   heap placement and drawable lifetimes from recording to completion. Document
   which versions can change and which Metal command buffer retention mode is
   actually used before removing any owner.
-- [ ] Share recording setup and sealing across explicit submissions and implicit
+- [x] Share recording setup and sealing across explicit submissions and implicit
   render passes. Preserve externally supplied signals, implicit reservations,
   standalone transfer ordering, present, end-frame and timing boundaries.
-- [ ] Give the completion payload responsibility for GPU dependencies. Remove
+- [x] Give the completion payload responsibility for GPU dependencies. Remove
   redundant per-draw retention only where an existing owner covers the same
   version and lifetime. Preserve release before completion publication,
   cancellation of unsubmitted work and callback drainage at shutdown.
@@ -309,13 +319,53 @@ replacement, buffer discard and heap reuse. Exercise cancellation before submit,
 failed completion, resize, present and shutdown with work pending. Verify no
 early recycling or surviving retired allocations.
 
+#### Stage 4 ownership trace
+
+The macOS SDK's `MTLCommandQueue.h` specifies strong resource references
+for `commandBuffer()`. MetalRHI uses that factory for recorded and standalone
+commands. Switching to unretained references would require a new lifetime audit.
+
+| Dependency | Owner through execution and retirement |
+| --- | --- |
+| Command storage and logical RHI objects | Replay moves references into the attached RHI resource owner via `Retain` and `RetainBindings`. The payload keeps each replay segment crossing the recording, including pass attachments, views and pipelines. The translated command list itself can retire. |
+| Encoded handles and staging | The retained command buffer keeps the actual resources encoded for draws, dispatches and blits. Metal buffer discard currently queues a staging blit to stable backing. Ordered copies observe each write. |
+| Uniform versions | Updates replace the allocation. The payload captures the immutable allocation and its resource table at parameter binding. Binding slots borrow that version until reset. |
+| Heap placements | Each placed native object carries its range via `RetainRange`. Replay owns the alias wrappers. A live native handle still prevents recycling after a wrapper is released. |
+| Presentation | The viewport snapshots the back buffer before the copy. The command retains the encoded textures across resize and the completion payload keeps the acquired drawable. |
+| Completion work | The payload owns readback leases, requests and timing intervals. The command's handler owns the payload without a reverse command reference. Release precedes timeline publication and callback drainage. |
+
+#### Stage 4 evidence
+
+Base `1cb24d0e7` plus this change, Apple M4, macOS 27.0.1,
+MacOS-arm64-Debug-DurinEditor. Reports and logs are under `Build/MetalArch/`.
+
+Both `s4-final-on.xml` and `s4-final-off.xml` passed MetalRHIHeadlessTests,
+MetalTypedGraphicsTests, MetalCookedScenePreparationTests,
+MetalSceneQualificationTests and MetalSkyLightingTests with RHI validation
+enabled and disabled respectively. These runs do not qualify native Metal
+API validation.
+
+- MetalTypedGraphicsTests replaces reference-count checks with an implicit
+  draw followed by two explicit draws. A discard patch through the original
+  typed view and a replacement view must yield three distinct pixels and
+  the matching UAV words after caller release. MetalRHIHeadlessTests checks
+  compute view replacement through shader output.
+- In both replay modes the original uniform version survives replay until
+  submission and expires by completion. The two dispatches write 7 and 13.
+  A gated placement handoff blocks recycling until completion, preserves
+  17 and 29, and allows allocation again after retirement.
+- Headless coverage also exercises pending readback cancellation, injected
+  completion failure, delayed GPU work during shutdown, timing boundaries,
+  presentation and resize from 8x8 to 12x10. Native command-buffer failure
+  is simulated at the completion boundary. No device loss or timing claim.
+
 ### Stage 5: Centralize Metal encoder transitions
 
-- [ ] Extract a private `FMetalCommandEncoder` from `MetalCommandContext.cpp`.
+- [x] Extract a private `FMetalCommandEncoder` from `MetalCommandContext.cpp`.
   Route render, compute, transfer, present blits and timing markers through
   one authority for beginning, switching and ending native encoders.
   Preserve current command boundaries during extraction.
-- [ ] Specify when render pass end, alias handoff, transition, timing sample,
+- [x] Specify when render pass end, alias handoff, transition, timing sample,
   command sealing and cancellation require ending an encoder or invalidating
   state. Preserve the tracked-heap handoff guarantee before enabling reuse.
   Keep diagnostic labels independent of encoder lifetime.
@@ -324,16 +374,54 @@ Exit when alternating render, compute and copy operations preserve attachments,
 UAV visibility, alias handoffs, query intervals and debug regions. Verify
 diagnostics on and off and inspect native Metal validation for encoder misuse.
 
+#### Stage 5 encoder boundaries
+
+As in UE's `MetalRHIContext.cpp`, the context decides when to change
+encoders. `FMetalCommandEncoder` owns one native encoder at a time. It
+requires the previous encoder to be closed before opening another. It has
+no submission, queue, binding-cache or scheduling policy.
+
+| Boundary | Context decision and resulting state |
+| --- | --- |
+| Render pass | Open with the resolved attachments. Keep the render encoder across draws. End before clearing graphics bindings and sealing an implicit recording. |
+| Compute and blit | Open and end per dispatch or transfer. Replay compute bindings on each dispatch. Finish the present blit before scheduling the drawable. |
+| Transition and alias handoff | RHI records barriers outside render passes. Compute and blit have already ended. The single queue tracks hazards. Transition preserves logical bindings. Handoff checks the shared heap placement and clears tracked access before reuse. |
+| Timing | Require a closed encoder. Emit one dedicated sampled blit with a marker fill. Keep interval membership and standalone sealing in the context. |
+| Seal and cancel | Seal only when closed, then discard compute bindings. Cancellation closes any open encoder, clears both binding sets and drops the unsubmitted recording. |
+| Diagnostics | Logical groups survive native encoder changes. Detach pops native groups before ending. Attach reopens them on the next encoder. Diagnostics never end encoding. |
+
+#### Stage 5 evidence
+
+Base `0aa0f3236` plus this change, Apple M4, macOS 27.0.1,
+MacOS-arm64-Debug-DurinEditor. All runs used `MTL_DEBUG_LAYER=1`.
+Reports and matching `*-native.log` files are under `Build/MetalArch/`.
+Each test process logged Metal API Validation Enabled. Inspection found
+no encoder validation errors.
+
+- `s5-on.xml` and `s5-off.xml` each passed 87 tests across MetalRHIHeadlessTests,
+  MetalTypedGraphicsTests, MetalCookedScenePreparationTests,
+  MetalSceneQualificationTests and MetalSkyLightingTests, with
+  `DURIN_RHI_DIAGNOSTICS` and `DURIN_RHI_VALIDATION` both on and both off.
+- `s5-diag-only.xml` and `s5-validation-only.xml` each passed five headless
+  cases with just the named RHI switch on. These covered nested native
+  labels, storage writes sampled by compute and graphics, nested timing,
+  gated heap handoff and viewport presentation across resize.
+- Inline and threaded replay each ran two compute dispatches, a render pass
+  and a readback blit in one submission under a logical region. The UAV
+  result was 255. All 16 source and rendered pixels had red values of 255
+  and 64 respectively. Label checks cover native names, nesting and balanced
+  groups without fixing how many encoders a logical region spans.
+
 ### Stage 6: Consolidate graphics and compute binding state
 
-- [ ] Move pipeline changes, binding completeness, allocation snapshots and
+- [x] Move pipeline changes, binding completeness, allocation snapshots and
   invalidation into a private `FMetalStateCache`. Keep shader metadata and
   immutable slot mapping independent of the Metal SDK.
-- [ ] Resolve each update once while preserving whole-batch rejection before
+- [x] Resolve each update once while preserving whole-batch rejection before
   mutation. Share texture, sampler and buffer resolution across graphics and
   compute. Keep stage-specific native setters in the encoder. Preserve offset,
   range, array and shared-stage semantics.
-- [ ] Cover pipeline replacement, encoder restart, repeated draw, partial
+- [x] Cover pipeline replacement, encoder restart, repeated draw, partial
   rebind, uniform version change and direct versus indirect dispatch. Verify
   a rejected batch leaves the prior usable state intact at its owning boundary.
 
@@ -341,23 +429,134 @@ Exit when actual draws and dispatches observe the correct resources across
 all invalidation cases. Confirm the context no longer duplicates binding
 resolution or maintains parallel allocation arrays outside the state owner.
 
+#### Stage 6 evidence
+
+Base `5b121f2ba` plus this change, Apple M4, macOS 27.0.1,
+MacOS-arm64-Debug-DurinEditor. Under `Build/MetalArch/`, `s6-final-on.xml`
+and `s6-final-off.xml` each passed 91 cases across MetalBindingPlanTests,
+MetalRHIHeadlessTests, MetalTypedGraphicsTests, MetalCookedScenePreparationTests,
+MetalSceneQualificationTests and MetalSkyLightingTests. The runs set
+`DURIN_RHI_VALIDATION` and `DURIN_RHI_DIAGNOSTICS` both on and both off,
+respectively. With `MTL_DEBUG_LAYER=1`, the matching `*-native.log` files
+confirmed Metal API validation in all five GPU targets with no validation errors.
+
+- The host fixture now checks only immutable maps and lookup rejection.
+  The native cache replaces the host fixture's mutable parameter state.
+  The context chooses pass and submission boundaries. The cache resolves
+  updates and checks completeness. The encoder executes native setters.
+- Inline and threaded graphics replay produced magenta, red, magenta across
+  three pixels with shared vertex and fragment slots, same-PSO reselection
+  and a partial array update. Direct and indirect dispatches produced
+  `29, 45, 64, 32` across encoder restarts and compute PSO replacement.
+  Reselecting either PSO preserves unchanged bindings.
+- A bad second array element rejected the whole update. Dispatch using the
+  prior state returned 25. Applying the valid prefix would have produced 33.
+  Deferred uniform replay also checked separate versions and release of
+  the old allocation after completion.
+
+Each draw and dispatch still emits all prepared bindings. The [Stage 7 comparison](#stage-7-evidence)
+evaluated skipping unchanged setters.
+
 ### Stage 7: Measure encoder reuse and close architecture acceptance
 
-- [ ] Compare consecutive compute and blit encoder reuse against Stage 0,
+- [x] Compare consecutive compute and blit encoder reuse against Stage 0,
   then evaluate dirty binding submission separately. Force full rebinding
   after invalidation. Never cross a required synchronization or timing boundary.
-- [ ] Compare matched CPU encoding time, GPU time, encoder changes, native
+- [x] Compare matched CPU encoding time, GPU time, encoder changes, native
   binding calls and retained memory. Keep only changes meeting the declared
   criteria with identical output. Record a decision to retain simpler behavior
   when benefit is absent. Remove experimental switches and temporary probes.
-- [ ] Reconcile final evidence with the linked plans and update the owning
+- [x] Reconcile final evidence with the linked plans and update the owning
   [command execution](../Runtime/Rendering/RHI/RHICommandExecution.md),
   [binding](../Runtime/Rendering/RHI/GraphicsStateAndBindings.md) and transfer
   documents for implemented behavior. Remove superseded contracts and tests.
+- [ ] Close final acceptance with quiet Release evidence and the outstanding
+  [Vulkan platform and consumer checks](#stage-2-evidence).
 
 Exit when all required platform and consumer results cover the final inputs,
 the mixed-request regression is closed and every retained optimization has
 reproducible evidence. Record remaining work in Current Status until then.
+
+#### Stage 7 evidence
+
+**Decision.** Keep one encoder per dispatch or transfer and emit all mapped
+bindings. The experiments used the [Stage 0 workloads](#stage-0-evidence)
+on `018e06793`. Stage 0 recorded functional output only, so each comparison
+used the current unoptimized path as its paired control. No historical
+timing comparison or scheduling change is implied.
+
+**Measurement receipt.** Apple M4, macOS 27.0.1 (26A434), Apple Clang
+21.0.0, MacOS-arm64-Release-DurinEditor. Tracy was explicitly off
+(`DURIN_WITH_TRACY=0` verified for the backend and fixture), then restored
+to AUTO. Threaded Metal replay, warm resources, RHI validation, diagnostics
+and Metal API validation off, one CTest job. Authority is diagnostic.
+Browser activity was visible in every run's process samples. The
+[quiet lane requirement](../Development/Build/NativeTestQualification.md#performance-qualification-and-concurrent-agents)
+prevents accepting these timings or setting a new threshold.
+
+Three A/A pairs preceded independent compute, blit and dirty binding trials.
+Each trial ran reference/candidate, candidate/reference, reference/candidate,
+with 30 warm-ups and 120 measured iterations per side. CPU spans recording
+after command buffer creation through encoder closure and compute state reset.
+GPU spans use Metal command buffer start/end times. Sum spans per iteration
+before computing the median and nearest-rank p95. The scene used 11 command
+buffers per iteration. The spans exclude frame latency outside those intervals.
+
+The table shows the median of the three run statistics in microseconds,
+reference → candidate. Calls count native encoders of the named type or
+shader resource setters for dirty binding trials.
+
+| Trial and workload | Calls | CPU median | CPU p95 | GPU median | GPU p95 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Compute, four independent outputs | 4 → 1 | 5.40 → 4.00 | 6.04 → 5.00 | 4.38 → 3.96 | 4.50 → 4.50 |
+| Compute, layered source | 2 → 2 | 13.96 → 13.79 | 16.17 → 16.88 | 9.71 → 9.79 | 10.96 → 10.83 |
+| Compute, layered library | 2 → 2 | 13.92 → 13.88 | 15.33 → 15.29 | 10.04 → 9.79 | 11.38 → 11.12 |
+| Compute, cooked scene | 5 → 5 | 145.54 → 149.02 | 168.67 → 167.88 | 868.94 → 870.12 | 1053.79 → 1049.42 |
+| Blit, 16×16 round trip | 4 → 3 | 12.12 → 11.81 | 13.54 → 13.17 | 9.25 → 9.04 | 9.33 → 9.38 |
+| Blit, textures first | 9 → 1 | 29.00 → 27.69 | 30.92 → 29.38 | 2.25 → 2.25 | 2.67 → 2.62 |
+| Blit, buffer first | 9 → 1 | 28.96 → 26.94 | 30.96 → 28.54 | 2.12 → 2.12 | 2.29 → 2.29 |
+| Blit, eight admitted buffers | 8 → 1 | 8.54 → 7.29 | 9.08 → 7.67 | 2.46 → 3.25 | 2.79 → 3.62 |
+| Blit, cooked scene | 15 → 14 | 148.25 → 148.19 | 167.46 → 174.62 | 879.02 → 867.67 | 1263.63 → 1187.63 |
+| Dirty, 3×1 shared stages | 12 → 6 | 7.12 → 6.92 | 8.46 → 8.33 | 11.50 → 11.50 | 12.54 → 12.46 |
+| Dirty, cooked scene | 146 → 141 | 149.50 → 146.83 | 182.17 → 169.38 | 876.96 → 879.40 | 1172.00 → 1156.79 |
+
+- Compute reuse stayed within consecutive dispatches on one PSO. Four
+  independent writes improved CPU medians in all pairs. The six-group
+  writer and two-group reader required transitions. Neither this case nor
+  the scene reduced encoder count.
+- Blit reuse preserved transitions, timing, pass, alias and command buffer
+  boundaries. The first pass covered copies and readbacks and left scene
+  counts unchanged. Adding uploads saved one scene encoder, but the first
+  pair increased median CPU by 4.6%. Textures first also increased by 0.6%
+  in one pair. Buffer-only GPU p95 increased by 38.8% in one pair versus
+  a maximum absolute A/A change of 7.2%.
+- Dirty slots were cleared after all stage destinations had been emitted.
+  Every new encoder rebound all resources. The first pass failed to improve
+  two draw medians. On repeat, one draw CPU p95 rose 53.1% against 2.1%
+  maximum absolute A/A variation. Scene CPU p95 rose 23.7% in one pair
+  against 22.7% A/A. No dirty flags or deferred encoder lifetimes remain.
+- Peak device allocation and per-command retained uniform and readback
+  capacity sampled at seal were unchanged within each comparison. The
+  scene reached 52,461,568 and 3,152 bytes respectively. Process heap
+  samples varied, including a rise from 15,791,392 to 15,809,504 bytes
+  for scene blits. These snapshots cannot establish whole-process peak
+  equivalence. A/A CPU p95 varied by up to 148% on the round trip.
+
+**Correctness and artifacts.** All trials checked output. Mixed reads
+returned the expected bytes in both orders and rejected only the ninth
+buffer. The warm 96×64 lit scene matched prepared pixels with no new shader
+creation. Under `Build/MetalArch/`, `s7-{a,c,b,d}-{head,scene}.xml`, logs
+and corresponding `*-native.log` files cover controls and the three trials
+in order. `s7-raw.csv` has 54,000 command records including warm-ups.
+`s7-pairs.csv` has 60 paired summaries. `s7-first/` preserves the initial
+comparison. The temporary probe patch and header are local artifacts only.
+
+Before instrumentation and after probe removal, `s7-release.xml` and `s7-final.xml`
+passed the six Stage 6 targets, 91 cases each. The Engine tree matches
+`018e06793`, so [Stage 6](#stage-6-evidence) still covers inline and
+threaded replay with validation on and off. No portable API or view rule
+changed. The [Stage 2 platform gap](#stage-2-evidence) still requires a
+native event-capable Vulkan implementation and Windows consumer results.
 
 ## Validation and handoff
 

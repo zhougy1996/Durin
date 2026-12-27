@@ -2,9 +2,9 @@
 
 Summary: Define recorded GPU command ownership, submission, synchronization, and RHI-thread execution.
 
-Modules: RHI, RenderCore
+Modules: RHI, RenderCore, MetalRHI
 
-Last reviewed: 2026-12-26
+Last reviewed: 2026-12-27
 
 Durin's renderer records backend-neutral RHI commands into owned command-list
 storage and replays them through one executor. The normal runtime uses one
@@ -1041,6 +1041,19 @@ declare dependencies. Record Begin before closing the producer scope and
 End before dependent work. Include resource ranges for an ownership
 handoff. An empty edge orders execution alone. A completion point cannot
 retroactively add a dependency to a closed producer.
+
+Metal uses one recording path for explicit scopes and implicit render passes.
+The context chooses encoder boundaries. A render encoder spans the pass.
+Each dispatch and transfer closes its encoder before the next operation.
+Transitions, alias handoffs, timing samples and presentation therefore start
+with no open encoder. Diagnostic groups follow encoder changes without
+forcing a split. A timing sample uses a dedicated blit encoder.
+
+Sealing moves the command buffer and its completion owners into the pending
+batch. Cancellation ends any open encoder and abandons unsubmitted requests.
+On completion Metal releases the captured uniform allocations and readback
+leases before publishing the signal. See [binding lifetime](GraphicsStateAndBindings.md)
+and [readback limits](RHIResourceViewsAndTransfers.md).
 
 Vulkan can coalesce consecutive scopes on one queue without interrupting
 diagnostic or GPU-timing scopes. Transition participants order cross-queue

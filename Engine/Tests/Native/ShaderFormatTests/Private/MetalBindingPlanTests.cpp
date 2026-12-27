@@ -7,12 +7,6 @@ namespace Durin
 {
 	namespace
 	{
-		class FBindingTestResource final : public FRHIResource
-		{
-		public:
-			FBindingTestResource() : FRHIResource(ERHIResourceType::Sampler) {}
-			std::shared_ptr<int> Lifetime = std::make_shared<int>();
-		};
 		struct FFixture
 		{
 			std::array<ShaderFormat::FMetalBindingMap, 2> Maps;
@@ -54,52 +48,18 @@ namespace Durin
 		EXPECT_TRUE(std::ranges::is_permutation(Actual, Expected));
 	}
 
-	TEST(FMetalBindingPlanTests, DenseUpdatesRetainOwnersAndResetOnPipelineReplacement)
+	TEST(FMetalBindingPlanTests, LookupRejectsWrongStageTypeAndArrayElement)
 	{
 		FFixture Fixture;
-		FMetalParameterState State;
 		ASSERT_TRUE(Fixture.Plan);
-		State.Reset(Fixture.Plan);
-		EXPECT_FALSE(State.IsComplete());
-		auto Resource = MakeRefCount<FBindingTestResource>();
-		auto Other = MakeRefCount<FBindingTestResource>();
-		FRHIShaderParameterResource Parameter{Resource.GetReference(), 7, 65000, 0, ERHIBindingType::UniformBuffer, 256, 64};
-		const auto Index = State.Find(Parameter, EShaderStageFlags::Vertex);
-		ASSERT_TRUE(Index);
-		State.Write(*Index, Parameter);
-		const auto Drain = [] {
-			std::vector<FRHIResource*> Pending;
-			FRHIResource::GatherResourcesToDelete(Pending);
-			FRHIResource::DeleteResources(Pending);
-		};
-		const std::weak_ptr<int> FirstLifetime = Resource->Lifetime;
-		const std::weak_ptr<int> OtherLifetime = Other->Lifetime;
-		Resource = nullptr;
-		Drain();
-		EXPECT_FALSE(FirstLifetime.expired());
-		Parameter.Offset = 512; Parameter.Resource = Other.GetReference();
-		State.Write(*Index, Parameter);
-		Drain();
-		EXPECT_TRUE(FirstLifetime.expired());
-		EXPECT_FALSE(State.IsComplete());
-		EXPECT_EQ(State.Get(*Index).Offset, 512u);
+		FRHIShaderParameterResource Parameter{.SetIndex = 7, .BindingIndex = 65535, .Type = ERHIBindingType::Sampler};
+		EXPECT_TRUE(Fixture.Plan->Find(Parameter, EShaderStageFlags::Fragment));
+		EXPECT_FALSE(Fixture.Plan->Find(Parameter, EShaderStageFlags::Vertex));
+		Parameter.Type = ERHIBindingType::Texture;
+		EXPECT_FALSE(Fixture.Plan->Find(Parameter, EShaderStageFlags::Fragment));
+		Parameter.Type = ERHIBindingType::Sampler;
 		Parameter.ArrayElement = 1;
-		State.Write(*State.Find(Parameter, EShaderStageFlags::Fragment), Parameter);
-		Parameter.Type = ERHIBindingType::Sampler; Parameter.ArrayElement = 0; Parameter.BindingIndex = 65535;
-		EXPECT_FALSE(State.Find(Parameter, EShaderStageFlags::Vertex));
-		State.Write(*State.Find(Parameter, EShaderStageFlags::Fragment), Parameter);
-		EXPECT_TRUE(State.IsComplete());
-		Parameter.ArrayElement = 1;
-		EXPECT_FALSE(State.Find(Parameter, EShaderStageFlags::Fragment));
-		Other = nullptr;
-		Drain();
-		EXPECT_FALSE(OtherLifetime.expired());
-		State.Reset(Fixture.Prepare());
-		EXPECT_FALSE(State.IsComplete());
-		Drain();
-		EXPECT_TRUE(OtherLifetime.expired());
-		State.Reset();
-		EXPECT_FALSE(State.IsComplete());
+		EXPECT_FALSE(Fixture.Plan->Find(Parameter, EShaderStageFlags::Fragment));
 	}
 
 	TEST(FMetalBindingPlanTests, ComputeStorageArraysMapElementsToNativeSlots)
@@ -110,24 +70,14 @@ namespace Durin
 		const auto Plan = PrepareMetalBindings({EShaderStageFlags::Compute, Map->Bindings});
 		ASSERT_TRUE(Plan);
 		ASSERT_EQ(Plan->Operations.size(), 2u);
-		FMetalParameterState State;
-		State.Reset(Plan);
-		auto Resource = MakeRefCount<FBindingTestResource>();
-		FRHIShaderParameterResource Value{Resource.GetReference(), 1, 65535, 0, ERHIBindingType::StorageImage};
-		for (uint32 Element = 0; Element < 2; ++Element)
-		{
-			Value.ArrayElement = Element;
-			EXPECT_FALSE(State.Find(Value, EShaderStageFlags::Fragment));
-			State.Write(*State.Find(Value, EShaderStageFlags::Compute), Value);
-		}
-		ASSERT_TRUE(State.IsComplete());
 		std::array<bool, 2> Seen{};
-		for (const auto& Operation : State.OperationsForSubmission())
+		for (const auto& Operation : Plan->Operations)
 		{
 			EXPECT_EQ(Operation.Stage, EShaderStageFlags::Compute);
 			ASSERT_LT(Operation.NativeSlot, Seen.size());
 			Seen[Operation.NativeSlot] = true;
-			EXPECT_EQ(State.Get(Operation.ParameterIndex).ArrayElement, Operation.NativeSlot);
+			ASSERT_LT(Operation.ParameterIndex, Plan->Parameters.size());
+			EXPECT_EQ(Plan->Parameters[Operation.ParameterIndex].ArrayElement, Operation.NativeSlot);
 		}
 		EXPECT_TRUE(Seen[0] && Seen[1]);
 	}

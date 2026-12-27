@@ -25,7 +25,7 @@ namespace Durin
 		}
 
 		auto GetPlacement() const -> const std::shared_ptr<FMetalPlacement>& { return Placement; }
-		// Borrows the wrapper's native owner; submissions retain a separate owner.
+		// Borrowed until encoding. The command buffer retains the encoded handle.
 		auto GetHandle() const -> MTL::Texture* { return Texture.get(); }
 		auto GetBackendAllocationBytes() const -> uint64 override
 		{ return Texture->allocatedSize(); }

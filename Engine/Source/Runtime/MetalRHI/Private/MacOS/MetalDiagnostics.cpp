@@ -45,7 +45,7 @@ namespace Durin
 		Groups.pop_back();
 	}
 
-	void FMetalEncoderLabels::Begin(MTL::CommandBuffer& Command, MTL::CommandEncoder& Encoder,
+	void FMetalEncoderLabels::Attach(MTL::CommandBuffer& Command, MTL::CommandEncoder& Encoder,
 		const char* Kind, FName Pass)
 	{
 		if (!Diagnostics) return;
@@ -66,20 +66,18 @@ namespace Durin
 		for (const auto& Group : Groups) PushNative(Group.get());
 	}
 
-	void FMetalEncoderLabels::End(MTL::CommandEncoder& Encoder)
+	void FMetalEncoderLabels::Detach()
 	{
-		if (Diagnostics)
-		{
-			require(Current == &Encoder);
-			std::lock_guard Lock(Diagnostics->Mutex);
-			for (size_t Index = Groups.size(); Index; --Index) PopNative();
-			Current = nullptr;
-		}
-		Encoder.endEncoding();
+		if (!Diagnostics) return;
+		require(Current);
+		std::lock_guard Lock(Diagnostics->Mutex);
+		for (size_t Index = Groups.size(); Index; --Index) PopNative();
+		Current = nullptr;
 	}
 
 	void FMetalEncoderLabels::Reset()
 	{
+		require(!Current);
 		Groups.clear();
 		Diagnostics = nullptr;
 	}
