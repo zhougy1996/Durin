@@ -122,8 +122,9 @@ Median recording time across the 330 asset samples was 0.061 ms against
 0.062 ms before removal. Both runs reported a stale Water plugin inventory.
 This idle comparison does not measure active graph gestures.
 
-Keep the [source-size popup](../Editor/Architecture/Materials/MaterialEditorLifecycle.md#reachable-parameter-views),
-active graph measurements and Windows recovery checks open for M5.
+The owner retired the ImGui `Measure source size` popup without a Mona
+replacement. Active graph measurements and Windows recovery checks remain
+open for M5.
 
 ## Remaining panel checks
 

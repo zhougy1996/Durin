@@ -143,8 +143,9 @@ The Diagnostics panel includes a Statistics section derived from Engine snapshot
 It labels the accepted program as current or last-known-good, shows the count of
 distinct live MIR values across selected entries, layout, resource, shader-code, dependency, and phase-timing facts, and reports
 variant counts and pending or failed owners in the loaded material family.
-Refreshing the panel is read-only. The former source-size popup remains a migration item.
-Inspection creates no ShaderBuild jobs. The compiler projects individual stages
+The code size reports compiled shader bytes. Refreshing the panel reads
+snapshots without generating Slang source or scheduling ShaderBuild jobs.
+The compiler projects individual stages
 from the same analyzed MIR as described in
 [Material Shader Stage Selection and Sharing](../../../Runtime/Rendering/Materials/MaterialShaderStages.md).
 
