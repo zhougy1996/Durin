@@ -216,15 +216,19 @@ the resolved root's read and waits only for that job. This follows UE's
 Durin keeps the job private. No manager or handle is required for a bare load.
 See [pump and backend limits](AssetStreaming.md#pump-and-backend-limits).
 
-The linker decides which dependencies to apply. A fresh blocking load reads
-only the packages reached through live imports. This avoids reading a whole
-catalog graph for properties discarded during authored load. Background
-requests prefetch hard dependencies so application can run on GameThread
-without waiting for missing main files. Catalog validation already requires
-external redirect destinations to appear among those dependencies.
+Both request modes predict hard dependencies from the same catalog snapshot,
+including external redirect destinations. Predictions can overlap root
+preparation. Only required edges gate application. Ordinary application schedules
+resolved linker imports. Authored native serializers can consume top-level
+fields that have no reflected declaration, so available targets of retired
+tags can still load. Missing authored names absent from the catalog fail if
+the archive consumes the reference. A scheduled dependency's read or load
+failure still fails the request. Refresh the catalog after replacing files
+externally so the next request budgets the current generation.
 
-As in UE AsyncLoading2, a direct request and an import can join the same
-in-flight package read. Each root still owns its diagnostics and publication.
+Direct requests and imports share in-flight execution, including failure and
+temporary retention of published exports for outstanding consumers. Each
+importer adds its own diagnostics to the shared result.
 Only import edges can use cyclic skeletons before component completion.
 A nested public load from `PostLoad` has its own request.
 
@@ -786,24 +790,23 @@ import-specific Registry rollback policy. Optional persistence uses `SavePackage
 or `FAssetSaveBatch`; a save failure retains the imported live graph for retry.
 
 Load checks the DAST summary, decodes the linker tables and validates the
-schema. The linker creates or reuses the package, validates and binds loose
-BulkData before constructing exports, follows hard dependencies and applies
-values through Archive. Each in-flight record owns a candidate until publication
-or rollback. Strong pins retain objects before restored fields reference them.
-The DFS completion stack supplies ordering.
+schema. The [package event graph](ObjectLoading.md#package-event-graph)
+orders components before object creation. Each component creates or reuses
+its packages and registers loose BulkData before constructing exports.
+Strong pins retain objects before restored fields reference them.
 
 Only internal dependency bindings can return skeletons. `FindResidentPackage`
 and ordinary residency enumeration exclude in-flight records; public package and
 object loads return `InUse` during package application. Raw Core object existence is
-not an asset readiness guarantee. In-flight records track construction, skeleton
-availability, value restoration, PostLoad and failure. Group validation finishes
+not an asset readiness guarantee. The component holds its private export and import tables through PostLoad.
+Group validation finishes
 before PostLoad begins. Completion removes the pending records. Loading restores
 Standalone from each serialized export.
 
 Hard-reference cycles form a strongly connected completion group. Every member
 restores values before any group graph validation, and every member validates
 before the first PostLoad. Dependencies complete before dependents; cyclic
-members use DFS completion order, with reverse object order within each package.
+members receive PostLoad in reverse discovery order, with reverse object order within each package.
 All members become publicly ready together. Failure retires incomplete members
 and their resources; independent completed dependencies and pre-existing residents
 remain valid. Explicit load scopes also record successful dependencies of a
@@ -836,7 +839,7 @@ Internal references use export indices. Cross-package hard imports target an
 exact top-level asset; cycles work because skeletons exist before values are
 applied. Missing fields keep constructor defaults. Authored fields absent from
 a known declaring type are discarded, including fields in nested structs and
-containers; dependencies referenced only by discarded fields are not loaded.
+containers. Discarding a tag suppresses assignment even when its import was scheduled.
 A current property or explicit historical route is never treated as removed
 when its type is incompatible. Unknown classes or declaring types,
 incompatible recursive types, duplicate Map keys, malformed references,

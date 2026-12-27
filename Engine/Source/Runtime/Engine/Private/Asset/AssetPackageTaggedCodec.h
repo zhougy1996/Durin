@@ -42,8 +42,6 @@ namespace Durin::AssetPrivate
 		bool bPrivateGraph = false;
 		DPackage* ExistingPackage = nullptr;
 		const std::unordered_set<DObject*>* ExistingObjects = nullptr;
-		// Ordinary loading transfers candidate completion to its component owner.
-		std::function<void(std::function<std::expected<void, Durin::UnifiedError::FError>()>, std::function<void()>)> DeferCompletion;
 		std::optional<FXxHash128> MainDigest;
 		std::string_view PhysicalPath;
 
@@ -65,6 +63,9 @@ namespace Durin::AssetPrivate
 	namespace TaggedPackage
 	{
 		auto ReadCookSource(const FAssetPackageReadContext& Context, FCookSource& Out)
+			-> std::expected<void, UnifiedError::FError>;
+		auto DecodeLinker(const FAssetPackageReadContext& Context, ObjectPackage::FLinkerTables& Out,
+			ObjectPackage::EExternalBulkPolicy Policy = ObjectPackage::EExternalBulkPolicy::Load)
 			-> std::expected<void, UnifiedError::FError>;
 		auto ReadLinker(const FAssetPackageReadContext& Context, ObjectPackage::FLinkerTables& Out,
 			ObjectPackage::EExternalBulkPolicy Policy = ObjectPackage::EExternalBulkPolicy::Load)

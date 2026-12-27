@@ -2,7 +2,7 @@
 
 Summary: Separate process service startup from project and scene opening, keep one responsive frame loop, and make activation, rendering readiness, and recovery explicit.
 
-Last reviewed: 2026-12-18
+Last reviewed: 2026-12-27
 
 Status: Active
 Completed:
@@ -693,6 +693,11 @@ second complete resource-preparation traversal on steady frames.
 
 Depends on Stages 1-5. Outcome: remaining nonpreemptible work is measured and
 startup responsiveness/termination has explicit acceptance evidence.
+
+The [Unified Package Loading plan](UnifiedPackageLoadingArchitecture.md)
+owns the loader work for detached decode, package publication and loading
+thread contracts. Verify those results here in startup and scene activation.
+This plan owns candidate scene registration, commit and presentation.
 
 - [x] Bound focused/background/minimized Editor frame admission, render offscreen views only on visible demand, and defer new optional thumbnail work during required scene loading.
 - [ ] Move detached immutable package decode/validation off GameThread where safe; keep reflection registration, live construction, serializers, and publication on their required owner thread.

@@ -1,3 +1,4 @@
+#include "Profiling/Profiling.h"
 #include "MaterialParameterValidation.h"
 #include "Texture/Texture.h"
 #include "DObject/ObjectDelegates.h"
@@ -873,6 +874,7 @@ namespace Durin
 
 	auto DMaterialInstance::PostLoad() -> void
 	{
+		DURIN_PROFILE_CPU_ZONE_NAMED("DMaterialInstance.PostLoad");
 		Super::PostLoad();
 		// Break corrupt parent chains before any parameter lookup can recurse.
 		if (WouldCreateParentCycle(this, Parent.Get()))
@@ -880,6 +882,7 @@ namespace Durin
 			DURIN_ERROR("PostLoad '{}': material instance parent cycle; clearing parent.", GetObjectPath());
 			Parent = nullptr;
 		}
+		if (Parent) Parent->ConditionalPostLoad();
 #if DURIN_WITH_EDITOR
 		RefreshParameterBindings();
 #endif

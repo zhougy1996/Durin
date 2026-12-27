@@ -48,7 +48,7 @@ namespace Durin
 	};
 
 	// Owns reusable asset collision independently from render data and component transforms.
-	DCLASS()
+	DCLASS(AsyncPostLoad)
 	class DBodySetup : public DObject
 	{
 		GENERATED_BODY()

@@ -12,7 +12,7 @@ namespace Durin
 	class FPackagePath;
 	class IAsyncReadRequest;
 
-	namespace AssetPrivate { struct FPackageResourceRequestState; }
+	namespace AssetPrivate { struct FPackageResourceRequestState; class FValidatedLoosePackage; }
 
 	// Owns one exactly-once package range result and an advisory cancellation request.
 	class FPackageResourceRequest
@@ -190,6 +190,7 @@ namespace Durin
 	private:
 		mutable std::mutex Mutex;
 		bool bShutdown = false;
+		friend class AssetPrivate::FValidatedLoosePackage;
 		class FLoosePackageResource;
 		std::unordered_map<std::string, std::shared_ptr<FLoosePackageResource>> Resources;
 	};

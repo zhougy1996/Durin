@@ -107,6 +107,8 @@ class TestReflectionAnnotation:
     @pytest.mark.parametrize(
         ("source", "diagnostic"),
         [
+            ("DCLASS(AsyncRestore, AsyncRestore) class FItem {};", "duplicate AsyncRestore class specifier"),
+            ("DCLASS(AsyncConstruct, AsyncConstruct) class FItem {};", "duplicate AsyncConstruct class specifier"),
             ("DCLASS(Abstract, Abstract) class FItem {};", "duplicate Abstract class specifier"),
             (
                 "DCLASS(NoClassDefaultObject, NoClassDefaultObject) class FItem {};",

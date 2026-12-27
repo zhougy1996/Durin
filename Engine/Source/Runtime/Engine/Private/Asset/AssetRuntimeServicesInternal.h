@@ -5,7 +5,9 @@
 #include "Asset/LoadErrors.h"
 
 #include "AssetSubsystemFwd.h"
+#include "DObject/Internal/ObjectLoading.h"
 #include "PackageRead.h"
+#include "PackageLoadGraph.h"
 #include "Asset/Load.h"
 #include "AssetRegistryOperationsInternal.h"
 #include "DObject/StrongObjectPtr.h"
@@ -15,7 +17,6 @@ namespace Durin
 	// Owns incomplete load components until publication or rollback.
 	class FAssetLoadService
 	{
-		struct FPendingLoad;
 
 	public:
 		explicit FAssetLoadService(FAssetRuntimeConfiguration& InRuntimeConfiguration)
@@ -35,54 +36,30 @@ namespace Durin
 			FSoftObjectPath& FinalPath) -> FLoadResult;
 		auto FinishTarget(const FSoftObjectPath& FinalPath,
 			const DClass* ExpectedClass, const FPackageResult& Package) -> FLoadResult;
-		auto ApplyPackage(const FPackagePath& Path, FPackageLoadInputs& Inputs,
-			FPendingLoad* Owner = nullptr) -> FPackageResult;
+		// An empty result means the next owner-thread event can resume later.
+		auto Advance(FPackageSchedule& Schedule) -> std::optional<FPackageResult>;
 		auto FindLoadedObject(const FSoftObjectPath& Path, const DClass* ExpectedClass,
 			DObject* Cached) -> DObject*;
 		auto FindResidentPackage(const FPackagePath& Path) const -> DPackage*;
 		auto IsPackageLoading(const FPackagePath& Path) const -> bool
 		{
-			return PendingLoads.contains(Path);
+			return FPackageLoadBatch::IsClaimed(Path);
 		}
 
 		auto IsIdle() const -> bool
 		{
-			return LoadDepth == 0 && PendingLoads.empty();
+			return FPackageLoadBatch::IsIdle();
 		}
 
 	private:
 		auto FindResidentObject(const FObjectPathResolveResult& Resolution) const -> DObject*;
-		auto CheckPackage(const FPackagePath& Path, FPendingLoad* Owner = nullptr) const -> FPackageResult;
-		enum class ELoadPhase : uint8
-		{
-			Constructing, Skeleton, ValuesRestored, PostLoading, Failed
-		};
-		struct FPendingLoad
-		{
-			FPackagePath Path;
-			TStrongObjectPtr<DPackage> Package;
-			bool bRestoring = false;
-			std::unordered_set<DObject*> ExistingObjects;
-			ELoadPhase Phase = ELoadPhase::Constructing;
-			uint64 Index = 0;
-			uint64 LowLink = 0;
-			std::function<std::expected<void, Durin::UnifiedError::FError>()> Validate;
-			std::function<void()> PostLoad;
-		};
-		auto ResolveDependencyPackage(FPendingLoad& Owner, FPackageLoadInputs& Inputs,
-			const FPackagePath& Path, DPackage*& OutPackage) -> std::expected<void, Durin::UnifiedError::FError>;
-		auto ResolveDependencyObject(FPendingLoad& Owner, FPackageLoadInputs& Inputs,
-			const FSoftObjectPath& Path, DObject*& OutObject) -> std::expected<void, Durin::UnifiedError::FError>;
-		auto CompleteComponent(FPendingLoad& Root) -> std::expected<void, Durin::UnifiedError::FError>;
-		auto DiscardIncomplete(uint64 FirstIndex) noexcept -> void;
-		auto LoadPackageInternal(FPendingLoad& Record, FPackageLoadInputs& Inputs)
-			-> std::expected<void, UnifiedError::FError>;
+		auto CheckPackage(const FPackagePath& Path, bool bImport = false) const -> FPackageResult;
+		using FStepResult = std::expected<void, UnifiedError::FError>;
+		auto PrepareSummary(const FPackagePath& Path, FInFlightPackage& Flight) -> FStepResult;
+		auto ApplyComponent(std::span<const FPackageLoadGraph::FVertex> Component, FPackageSchedule& Schedule)
+			-> FPackageResult;
 
 		FAssetRuntimeConfiguration& RuntimeConfiguration;
-		std::unordered_map<FPackagePath, std::shared_ptr<FPendingLoad>> PendingLoads;
-		std::vector<std::shared_ptr<FPendingLoad>> CompletionStack;
-		uint64 NextLoadIndex = 0;
-		uint32 LoadDepth = 0;
 
 		friend class FAssetMutationCoordinator;
 	};

@@ -28,12 +28,19 @@ namespace Durin::AssetPrivate::LinkerSchema
 	auto TypeKind(ObjectPackage::FPropertyTypeName Type) -> DurinCodeGen::EPropertyGenFlags;
 
 	// One package application owns the bindings. Native descriptors remain specific to each Serialize call.
+	using FBoundTypes = std::unordered_map<FName, DStructBase*>;
 	class FLoadSchema
 	{
 	public:
+		// Fixups precede object construction and preserve original identities as
+		// evidence. A failed candidate is discarded; evidence is replaced on success.
+		auto FixupSerializedNames(ObjectPackage::FLinkerTables& Linker,
+			uint64& OutCount, std::vector<FAssetCanonicalizationEvidence>* OutEvidence = nullptr) -> std::expected<void, Durin::UnifiedError::FError>;
 		auto FindOwner(FName Name) -> DStructBase*;
 		auto Resolve(const ObjectPackage::FPropertyTag& Tag) -> FPropertyLoadBinding;
 	private:
+		// Standalone archive reads have no linker. Linked reads use only owner-bound identities.
+		std::optional<FBoundTypes> Types;
 		// Adjacent native fields and repeated struct elements usually share an owner.
 		FName LastOwnerName;
 		DStructBase* LastOwner = nullptr;
@@ -47,11 +54,6 @@ namespace Durin::AssetPrivate::LinkerSchema
 	{
 		return {Tag.DeclaringType, Tag.FieldName};
 	}
-
-	// Fixups precede object construction and preserve original identities as
-	// evidence. A failed candidate is discarded; evidence is replaced on success.
-	auto FixupSerializedNames(ObjectPackage::FLinkerTables& Linker,
-		uint64& OutCount, std::vector<FAssetCanonicalizationEvidence>* OutEvidence = nullptr) -> std::expected<void, Durin::UnifiedError::FError>;
 
 	auto TypeSignature(ObjectPackage::FPropertyTypeName Type) -> std::string;
 

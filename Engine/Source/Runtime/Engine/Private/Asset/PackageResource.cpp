@@ -4,6 +4,7 @@
 #include "Threading/QueuedThreadPool.h"
 #include "Misc/PackageWriter.h"
 #include "Asset/PackageResource.h"
+#include "ValidatedLoosePackage.h"
 
 #include "AssetPackageTaggedCodec.h"
 #include "DObject/PackageLinker.h"
@@ -43,7 +44,7 @@ namespace Durin
 
 	namespace
 	{
-		constexpr size_t PackageValidationScratchBytes = 64 * 1024;
+		using AssetPrivate::PackageValidationScratchBytes;
 
 		auto Result(EPackageResourceReadStatus Status, FPackageResourceReadError Error = {})
 			-> FPackageResourceReadResult
@@ -756,32 +757,53 @@ namespace Durin
 	) -> FPackageResourceRegistrationResult
 	{
 		require(!LogicalPackageId.empty());
+		{
+			std::lock_guard Lock(Mutex);
+			if (bShutdown) return std::unexpected(FPackageResourceRegistrationError{.Code = EPackageResourceRegistrationError::ShuttingDown, .Message = std::format("Package resource manager is shut down. Path: {}.", PackagePath.generic_string())});
+		}
+		auto Validated = AssetPrivate::FValidatedLoosePackage::Prepare(PackagePath, Summary, Entries);
+		if (!Validated) return std::unexpected(std::move(Validated.error()));
+		return Validated->Register(*this, std::move(LogicalPackageId));
+	}
+
+	auto AssetPrivate::FValidatedLoosePackage::Prepare(const std::filesystem::path& PackagePath,
+		const FPackageBulkSegmentSummary& Summary, std::span<const FPackageBulkDataEntry> Entries)
+		-> std::expected<FValidatedLoosePackage, FPackageResourceRegistrationError>
+	{
 		auto Access = FPackageFileAccess::TryReadPackage(PackagePath);
 		if (!Access) return std::unexpected(FPackageResourceRegistrationError{.Code = EPackageResourceRegistrationError::PackageBusy, .Message = std::format("Package output is being written. Path: {}.", PackagePath.generic_string())});
 		if (Summary.Extent == 0) return std::unexpected(FPackageResourceRegistrationError{.Code = EPackageResourceRegistrationError::EmptySegment, .Message = std::format("Loose bulk registration requires a nonempty segment. Path: {}.", PackagePath.generic_string())});
 		if (auto Validation = ValidatePackageBulkDataMetadata(Summary, Entries); !Validation)
 			return std::unexpected(FPackageResourceRegistrationError{.Code = EPackageResourceRegistrationError::InvalidMetadata, .Message = std::format("{} Path: {}.", FormatBulkFailure(Validation.error()), PackagePath.generic_string())});
-		{
-			std::lock_guard Lock(Mutex);
-			if (bShutdown) return std::unexpected(FPackageResourceRegistrationError{.Code = EPackageResourceRegistrationError::ShuttingDown, .Message = std::format("Package resource manager is shut down. Path: {}.", PackagePath.generic_string())});
-		}
 		auto SegmentPath = PackageFiles::Bulk(PackagePath);
 		auto Primary = ValidateLoosePackageGeneration(SegmentPath, Summary, Entries);
 		if (!Primary)
 			return std::unexpected(FPackageResourceRegistrationError{.Code = EPackageResourceRegistrationError::InvalidGeneration, .Message = std::format("{} Path: {}.", Primary.error(), PackagePath.generic_string())});
 
+		FValidatedLoosePackage Result;
+		Result.Access = std::move(Access);
+		Result.SegmentPath = std::move(SegmentPath);
+		Result.Summary = Summary;
+		return Result;
+	}
+
+	auto AssetPrivate::FValidatedLoosePackage::Register(FPackageResourceManager& Manager, std::string LogicalPackageId) const
+		-> FPackageResourceRegistrationResult
+	{
+		using FLoosePackageResource = FPackageResourceManager::FLoosePackageResource;
+		require(Access && !LogicalPackageId.empty());
 		std::shared_ptr<FLoosePackageResource> Resource;
 		FPackageResourceHandle Previous;
 		{
-			std::lock_guard Lock(Mutex);
-			if (bShutdown)
+			std::lock_guard Lock(Manager.Mutex);
+			if (Manager.bShutdown)
 			{
-				return std::unexpected(FPackageResourceRegistrationError{.Code = EPackageResourceRegistrationError::ShuttingDown, .Message = std::format("Package resource manager is shut down. Path: {}.", PackagePath.generic_string())});
+				return std::unexpected(FPackageResourceRegistrationError{.Code = EPackageResourceRegistrationError::ShuttingDown, .Message = std::format("Package resource manager is shut down. Path: {}.", SegmentPath.generic_string())});
 			}
-			const auto It = Resources.find(LogicalPackageId);
-			if (It != Resources.end() && It->second->Matches(SegmentPath, Summary)) return It->second;
-			Resource = std::make_shared<FLoosePackageResource>(std::move(SegmentPath), Summary);
-			Previous = std::exchange(Resources[std::move(LogicalPackageId)], Resource);
+			const auto It = Manager.Resources.find(LogicalPackageId);
+			if (It != Manager.Resources.end() && It->second->Matches(SegmentPath, Summary)) return It->second;
+			Resource = std::make_shared<FLoosePackageResource>(SegmentPath, Summary);
+			Previous = std::exchange(Manager.Resources[std::move(LogicalPackageId)], Resource);
 		}
 		if (Previous) Previous->Retire();
 		return Resource;

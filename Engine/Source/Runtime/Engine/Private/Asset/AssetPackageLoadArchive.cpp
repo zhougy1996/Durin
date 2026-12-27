@@ -12,6 +12,7 @@
 #include "DObject/PackageTypeSignature.h"
 
 #include "DObject/Archive.h"
+#include "DObject/Internal/ObjectLoading.h"
 #include "DObject/AssetPath.h"
 #include "DObject/Class.h"
 #include "DObject/DurinPropertyTypes.h"
@@ -109,6 +110,13 @@ namespace Durin::AssetPrivate
 			auto Preload(DObject* Target) -> void override
 			{
 				if (IsError() || !Target) return;
+				if (!Private::IsObjectOwnerThread())
+				{
+					if (Target != &Object)
+						FailLoad(EArchiveFailureCode::InvalidObjectReference,
+							UnifiedError::FError{AssetLoadErrors::InUse, "Worker serializers cannot recursively preload peers."});
+					return;
+				}
 				PreloadPackageObject(LoadContext, Target);
 				if (LoadContext.IsError())
 					Fail(EArchiveFailureCode::InvalidObjectReference, "Referenced object preload failed.");
@@ -258,7 +266,7 @@ namespace Durin::AssetPrivate
 				}
 				if (Loaded && !Scope.Type.GetQualifiedName().empty())
 				{
-					DClass* Expected = FindClassByQualifiedName(FName(Scope.Type.GetQualifiedName()));
+					auto* Expected = Cast<DClass>(LoadContext.Schema.FindOwner(FName(Scope.Type.GetQualifiedName())));
 					if (Expected && !Loaded->IsA(Expected))
 					{ FailLoad(EArchiveFailureCode::InvalidData, Durin::UnifiedError::FError{Durin::AssetLoadErrors::TypeMismatch, "Resolved object has an incompatible class."}); return; }
 				}
@@ -617,6 +625,23 @@ namespace Durin::AssetPrivate
 		Failure = std::move(Error);
 	}
 
+	class FPackageExportRead
+	{
+	public:
+		FPackageExportRead(DObject& Object, std::span<const ObjectPackage::FPropertyTag> Fields,
+			const ObjectPackage::FLinkerTables& Linker, std::span<DObject* const> Objects,
+			const FPackageLoadBindings& Bindings, const FArchiveState& Context, FPackageOverrideRestore Restore,
+			FPackageLoadContext& Load)
+			: Object(Object), Restore(std::move(Restore)),
+			  Archive(Object, Fields, Linker, Objects, Bindings, Context, bool(this->Restore), Load),
+			  Scope(Archive.EnterObject(Object)) {}
+
+		DObject& Object;
+		FPackageOverrideRestore Restore;
+		FPackageLoadArchive Archive;
+		FArchiveObjectScope Scope;
+	};
+
 	auto FPackageLoadContext::SerializeExport(
 		DObject& Object,
 		std::span<const ObjectPackage::FPropertyTag> Fields,
@@ -627,26 +652,36 @@ namespace Durin::AssetPrivate
 		const FPackageOverrideRestore& OnValidatedValues) -> void
 	{
 		if (IsError()) return;
+		if (!Private::IsObjectOwnerThread()
+			&& !FLoadingObjectEvent::Allows(ELoadingOperation::Restore, Object.GetClass(), &Object))
+			return Fail(UnifiedError::FError{AssetLoadErrors::InUse, "Export restore requires loading access."});
+		FScopedObjectLoadPhase Timing(Linker.Metadata.PackagePath, EObjectLoadPhase::SerializeExports, 1, Fields.size());
+		FPackageExportRead Read(Object, Fields, Linker, Objects, Bindings, Context, OnValidatedValues, *this);
+		SerializeValues(Read);
+		FinishExport(Read);
+	}
+
+	auto FPackageLoadContext::BeginExport(DObject& Object, std::span<const ObjectPackage::FPropertyTag> Fields,
+		const ObjectPackage::FLinkerTables& Linker, std::span<DObject* const> Objects,
+		const FPackageLoadBindings& Bindings, const FArchiveState& Context, FPackageOverrideRestore Restore)
+		-> std::shared_ptr<FPackageExportRead>
+	{
+		return std::make_shared<FPackageExportRead>(Object, Fields, Linker, Objects, Bindings, Context,
+			std::move(Restore), *this);
+	}
+
+	auto FPackageLoadContext::InvokeExport(FPackageExportRead& Read, auto Callback) -> void
+	{
+		auto& Archive = Read.Archive;
 		struct FScopedObject
 		{
 			DObject*& Current;
 			DObject* Previous;
 			~FScopedObject() { Current = Previous; }
-		} ObjectScope{CurrentObject, std::exchange(CurrentObject, &Object)};
-		FScopedObjectLoadPhase Timing(Linker.Metadata.PackagePath, EObjectLoadPhase::SerializeExports, 1, Fields.size());
-		FPackageLoadArchive Archive(
-			Object, Fields, Linker, Objects, Bindings, Context, bool(OnValidatedValues), *this);
-		// The serializer/restoration callback boundary owns exception translation.
-		// Once recorded, failures travel through normal void returns and cleanup.
-		// Keep the object scope alive while translating callback exceptions, so
-		// scope-closing diagnostics cannot replace an exception thrown before base Serialize.
-		auto ArchiveScope = Archive.EnterObject(Object);
+		} ObjectScope{CurrentObject, std::exchange(CurrentObject, &Read.Object)};
 		try
 		{
-			if (Context.bCooking) Object.SerializeCooked(Archive);
-			else Object.Serialize(Archive);
-			ArchiveScope = {};
-			Archive.Complete(OnValidatedValues);
+			Callback(Archive);
 		}
 		catch (const std::exception& Error)
 		{
@@ -661,5 +696,21 @@ namespace Durin::AssetPrivate
 			if (IsError()) return;
 			Fail(UnifiedError::FError{AssetLoadErrors::InvalidObjectGraph, "Object load callback threw."});
 		}
+	}
+
+	auto FPackageLoadContext::SerializeValues(FPackageExportRead& Read) -> void
+	{
+		InvokeExport(Read, [&](auto& Archive) {
+			if (Archive.IsCooking()) Read.Object.SerializeCooked(Archive);
+			else Read.Object.Serialize(Archive);
+		});
+	}
+
+	auto FPackageLoadContext::FinishExport(FPackageExportRead& Read) -> void
+	{
+		InvokeExport(Read, [&](auto& Archive) {
+			Read.Scope = {};
+			Archive.Complete(Read.Restore);
+		});
 	}
 }

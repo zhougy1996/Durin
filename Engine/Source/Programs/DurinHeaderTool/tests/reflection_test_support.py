@@ -135,6 +135,18 @@ namespace Fixture
         GENERATED_BODY()
     };
 
+    DCLASS(AsyncConstruct, AsyncRestore)
+    class ALoadingBase : public Durin::DObject
+    {
+        GENERATED_BODY()
+    };
+
+    DCLASS(AsyncRestore, AsyncValidate, AsyncPostLoad)
+    class ALoadingChild : public ALoadingBase
+    {
+        GENERATED_BODY()
+    };
+
     DCLASS(NoClassDefaultObject)
     class AInfrastructure : public Durin::DObject
     {

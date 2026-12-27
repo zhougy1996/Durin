@@ -49,8 +49,7 @@ class _DMetaUse:
 
 @dataclass(frozen=True)
 class _ClassSpecifiers:
-    is_abstract: bool = False
-    no_class_default_object: bool = False
+    class_flags: tuple[str, ...] = ()
     display_name: str = ""
     default_object_name: str = ""
     legacy_names: tuple[str, ...] = ()
@@ -191,8 +190,7 @@ def _class_specifiers_from_payload(
     if not payload.strip():
         return _ClassSpecifiers()
 
-    is_abstract = False
-    no_class_default_object = False
+    class_flags: list[str] = []
     metadata: dict[str, str] = {}
     legacy_names: list[str] = []
     seen_metadata: set[str] = set()
@@ -202,16 +200,11 @@ def _class_specifiers_from_payload(
         if key.startswith("Script"):
             continue  # validated and retained by script_exposure
         if raw_value is None:
-            if key not in ("Abstract", "NoClassDefaultObject"):
+            if key not in ("Abstract", "NoClassDefaultObject", "AsyncConstruct", "AsyncRestore", "AsyncValidate", "AsyncPostLoad"):
                 raise ValueError(f"{location}: unsupported class specifier '{key}'")
-            if key == "Abstract":
-                if is_abstract:
-                    raise ValueError(f"{location}: duplicate Abstract class specifier")
-                is_abstract = True
-            else:
-                if no_class_default_object:
-                    raise ValueError(f"{location}: duplicate NoClassDefaultObject class specifier")
-                no_class_default_object = True
+            if key in class_flags:
+                raise ValueError(f"{location}: duplicate {key} class specifier")
+            class_flags.append(key)
             continue
 
         if key not in ("DisplayName", "DefaultObjectName", "LegacyNames"):
@@ -228,8 +221,7 @@ def _class_specifiers_from_payload(
         metadata[key] = _unescape_string_literal(match.group(1))
 
     return _ClassSpecifiers(
-        is_abstract=is_abstract,
-        no_class_default_object=no_class_default_object,
+        class_flags=tuple(class_flags),
         display_name=metadata.get("DisplayName", ""),
         default_object_name=metadata.get("DefaultObjectName", ""),
         legacy_names=tuple(legacy_names),

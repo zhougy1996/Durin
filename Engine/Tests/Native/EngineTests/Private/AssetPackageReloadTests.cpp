@@ -1,3 +1,9 @@
+#include "NativeAssetBaseline.h"
+#include "Asset/AssetPackageLinker.h"
+#include "StaticMesh/StaticMesh.h"
+#include "StaticMesh/StaticMeshCompilation.h"
+#include "Physics/BodySetup.h"
+#include "Profiling/Profiling.h"
 #include "NativeDerivedDataCacheEnvironment.h"
 #include "NativeTestEnvironments.h"
 #include "NativeRenderingThreadEnvironment.h"
@@ -186,6 +192,76 @@ namespace
 		Durin::Testing::FScopedMountRegistryFixture Mounts;
 		Durin::TStrongObjectPtr<Durin::DVolumetricCloudComponent> Cloud;
 	};
+}
+
+TEST_F(FAssetPackageReloadTests, AssetFamilyPostLoadCompletesSamePackageParentAndDefersResourceSubmission)
+{
+	using namespace Durin;
+	struct FReset { ~FReset() { AssetPrivate::SetExportHooksForTests({}); } } Reset;
+	FPackagePath Path;
+	ASSERT_TRUE(FPackagePath::TryCreate("/AssetDiscardTests/FamilyPostLoad", Path));
+	auto* Package = CreatePackage(Path);
+	ASSERT_NE(Package, nullptr);
+	auto* Base = NewObject<DMaterial>(Package, "Base", EObjectFlags::Public);
+	auto* Child = NewObject<DMaterialInstanceConstant>(Package, "Instance", EObjectFlags::Public);
+	ASSERT_TRUE(Child->SetParentEditorOnly(Base));
+	ASSERT_TRUE(Base->SetStaticProperties({.bTwoSided = true}));
+	auto* Texture = NewObject<DTexture2D>(Package, "Texture", EObjectFlags::Public);
+	std::string SourceError;
+	ASSERT_TRUE(SetSource(*Texture, std::byte{91}, SourceError)) << SourceError;
+	auto* Mesh = NewObject<DStaticMesh>(Package, "Mesh", EObjectFlags::Public);
+	FMeshDescription Geometry;
+	Geometry.PolygonGroups.push_back({"Material", 0, "Material"});
+	auto& Triangle = Geometry.Sections.emplace_back();
+	Triangle.Name = "Triangle";
+	Triangle.Positions = {{0, 0, 0}, {1, 0, 0}, {0, 1, 0}};
+	Triangle.Indices = {0, 1, 2};
+	FStaticMeshSource MeshSource;
+	ASSERT_TRUE(MeshSource.Initialize(std::move(Geometry)));
+	auto* Import = NewObject<DAssetImportData>(Mesh, "Import");
+	const auto Imported = Mesh->SetImportedSource(std::move(MeshSource), {{.Name = "Material", .SourceName = "Material"}}, *Import);
+	ASSERT_TRUE(Imported) << Imported.error();
+	NewObject<DBodySetup>(Package, "IndependentBody", EObjectFlags::Public);
+	ASSERT_TRUE(SavePackage(Package));
+	ASSERT_TRUE(Testing::EnsurePackageNotResident(Path));
+	ASSERT_TRUE(Testing::AwaitAssetBaselineCapture());
+	const auto* MeshType = DStaticMesh::StaticClass();
+	const auto* BodyType = DBodySetup::StaticClass();
+	std::atomic_int MeshChecks = 0, BodyCallbacks = 0;
+	AssetPrivate::SetExportHooksForTests({.ObserveWorker = [&](const auto&, const DClass* Type, ELoadingOperation Op, bool Begin) {
+		if (!Begin) return;
+		if (Op == ELoadingOperation::Validate)
+		{
+			EXPECT_EQ(Type, MeshType);
+			++MeshChecks;
+		}
+		if (Op == ELoadingOperation::PostLoad)
+		{
+			EXPECT_EQ(Type, BodyType);
+			++BodyCallbacks;
+		}
+	}});
+	for (int Pass = 1; Pass <= 2; ++Pass)
+	{
+		DURIN_PROFILE_CPU_ZONE_NAMED("Test.FamilyPostLoad");
+		std::optional<UnifiedError::FError> Error;
+		Package = LoadPackage(Path, &Error);
+		ASSERT_NE(Package, nullptr) << Error->ToString();
+		Base = Cast<DMaterial>(Package->FindTopLevelAsset("Base"));
+		Child = Cast<DMaterialInstanceConstant>(Package->FindTopLevelAsset("Instance"));
+		Texture = Cast<DTexture2D>(Package->FindTopLevelAsset("Texture"));
+		Mesh = Cast<DStaticMesh>(Package->FindTopLevelAsset("Mesh"));
+		ASSERT_TRUE(Base && Child && Texture && Mesh);
+		EXPECT_EQ(Child->GetParent(), Base);
+		EXPECT_TRUE(Base->GetStaticProperties().bTwoSided);
+		EXPECT_EQ(MeshChecks.load(), Pass);
+		EXPECT_EQ(BodyCallbacks.load(), Pass);
+		const std::array<DObject*, 4> Assets{Base, Child, Texture, Mesh};
+		FAssetCompilingManager::Get().FinishCompilationForObjects(Assets);
+		EXPECT_NE(Texture->GetPlatformData(), nullptr);
+		EXPECT_NE(Mesh->GetRenderData(), nullptr) << FormatStaticMeshCompilationDiagnostic(Mesh->GetCompilationDiagnostic());
+		ASSERT_TRUE(Testing::EnsurePackageNotResident(Path));
+	}
 }
 
 TEST_F(FAssetPackageReloadTests, Texture2DDiscardRestoresSceneReferenceAndPreservesSavedContent)

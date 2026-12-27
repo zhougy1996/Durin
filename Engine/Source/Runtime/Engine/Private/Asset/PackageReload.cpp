@@ -163,17 +163,18 @@ namespace Durin
 		{
 			uint64 CpuBytes = ClosureBytes;
 			uint64 GpuBytes = 0;
+			std::vector<std::vector<DObject*>> Hierarchies;
+			Hierarchies.reserve(Graphs.size());
 			for (auto& Graph : Graphs)
 			{
-				std::vector<DObject*> Objects;
+				auto& Objects = Hierarchies.emplace_back();
 				GatherHierarchy(Graph.GetPackage(), EObjectQueryScope::IncludeUnpublished, Objects);
+				for (size_t Index = 1; Index < Objects.size(); ++Index) Objects[Index]->MarkPendingPostLoad();
+			}
+			for (const auto& Objects : Hierarchies)
+			{
 				for (size_t Reverse = Objects.size(); Reverse > 1; --Reverse)
-				{
-					DObject* Object = Objects[Reverse - 1];
-					Object->PostLoad();
-					Object->ClearLoadedCustomVersions();
-					Object->ClearLoadedDeprecatedProperties();
-				}
+					Objects[Reverse - 1]->ConditionalPostLoad();
 				FAssetCompilingManager::Get().FinishCompilationForObjects(Objects);
 				for (DObject* Object : Objects)
 				{

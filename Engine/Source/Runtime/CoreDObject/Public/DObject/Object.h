@@ -180,6 +180,15 @@ namespace Durin
 		// before loading or duplication can dispatch graph callbacks.
 		COREDOBJECT_API virtual auto PostInitProperties() -> void;
 
+		// Owner-side readiness for an exact class with AsyncValidate or AsyncPostLoad.
+		// The class must account for every referenced object its worker callback reads.
+		virtual auto IsReadyForAsyncPostLoad() const -> bool { return true; }
+
+		// Mark the restored graph before notifying any owner. Dependencies can
+		// then complete a pending callback without replaying a finished one.
+		auto MarkPendingPostLoad() -> void { bNeedsPostLoad = true; }
+		COREDOBJECT_API auto ConditionalPostLoad() -> void;
+
 		// Completes loaded-object initialization. Recoverable failures are logged and
 		// leave safe object state; this notification does not reject or roll back a load.
 		COREDOBJECT_API virtual auto PostLoad() -> void;
@@ -249,6 +258,7 @@ namespace Durin
 
 		EObjectConstructionPurpose ConstructionPurpose = EObjectConstructionPurpose::RuntimeObject;
 
+		bool bNeedsPostLoad = false;
 		DObject* OuterPrivate = nullptr;
 
 		DClass* ClassPrivate = nullptr;
@@ -294,6 +304,7 @@ namespace Durin
 
 		friend COREDOBJECT_API auto Z_Construct_DClass_DObject_NoRegister() -> DClass*;
 		friend COREDOBJECT_API auto MarkAsGarbage(DObject* Object) -> void;
+		friend struct FNativeObjectConstruction;
 		friend COREDOBJECT_API auto StaticConstructObject(const FStaticConstructObjectParameters& Params) -> DObject*;
 		friend class DFunction;
 		friend class DPackage;

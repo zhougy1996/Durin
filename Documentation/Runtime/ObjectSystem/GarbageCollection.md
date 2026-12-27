@@ -145,6 +145,43 @@ a destruction flag that invalidates a live object also advance it. Prepared
 operations use this revision to detect stale membership. The separate name
 revision includes changes in display case that can affect asset ordering.
 
+## Loading access and collection
+
+The object owner is the game thread, or the object runtime initialization
+thread before game thread identity is available. It owns slot registration,
+name occupancy, Outer and class indexes, construction of default subobjects,
+reflection registration, PostInitProperties, publication and destruction.
+The loader resolves and retains exact class metadata on the owner before
+dispatch. Name interning does not confer permission to mutate object names.
+
+A package batch claims all requested paths under one mutex. Claim operations
+touch identities only. Release that mutex before accessing objects, pinning,
+taking the GC admission mutex, issuing work or calling observers. Reserve
+private roots on the owner. Public path lookup and ordinary enumeration omit
+these roots. Internal graph traversal can include them. Identity handles
+and raw pointers already entrusted to internal code are not discovery APIs.
+
+The owner can issue one borrow at a time per batch, only for a fresh private
+graph. Independent batches can overlap. Construction, restore, read-only
+graph validation and PostLoad require separate exact class permissions.
+For validation and PostLoad the owner also checks object readiness and each
+pending non-package Outer. An implementation requiring another object's
+state must prove that state is stable in its readiness query. The event pins its target on the
+owner. An issued event waiting in a queue does not block collection. A worker
+enters under the admission mutex, releases the mutex and runs the authorized
+operation once. Return and exception both clear thread-local access and
+decrement the active count. Never wait for owner work or request synchronous
+loads inside the borrow. Join before releasing the event or changing the
+graph. Cancellation before entry destroys the event on the owner. After
+entry, drain it before rollback.
+
+Every collection, reachability continuation, unhash and purge slice closes
+admission and waits for running borrows. The wait releases the mutex.
+`TryCollectGarbage` declines immediately if a worker is active. No borrow
+can start while incremental marking is pending. Issue new events only with
+no pending purge. Shutdown closes admission permanently and drains active
+borrows before releasing defaults or entering exit purge.
+
 ## Controlled Graph Replacement
 
 `ObjectGraphReplacement.h` supplies disk-independent package replacement on the

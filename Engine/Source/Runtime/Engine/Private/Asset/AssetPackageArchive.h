@@ -4,10 +4,10 @@
 #include "Misc/UnifiedError.h"
 #include "Asset/LoadErrors.h"
 #include "EngineAPI.h"
-#include "AssetPackageLinkerSchema.h"
 
 #include "AssetRegistry/Catalog.h"
 #include "Asset/PackageResource.h"
+#include "AssetPackageLinkerSchema.h"
 #include "DObject/Archive.h"
 #include "DObject/PackageLinker.h"
 #include "DObject/DObjectGlobals.h"
@@ -28,6 +28,7 @@ namespace Durin::AssetPrivate
 		std::function<std::expected<void, Durin::UnifiedError::FError>(const FSoftObjectPath&, DObject*&)> ResolveExternalObject;
 	};
 	class FPackageLoadContext;
+	class FPackageExportRead;
 	using FPackageOverrideRestore = std::function<void(FPackageLoadContext&, std::unique_ptr<FOverriddenPropertyRestoreContext>)>;
 
 	// One package application owns its first failure, including nested field reads.
@@ -56,7 +57,16 @@ namespace Durin::AssetPrivate
 			const FArchiveState& Context = {},
 			const FPackageOverrideRestore& OnValidatedValues = {}) -> void;
 
+		// Begin and finish retain the archive and override traversal on the owner.
+		auto BeginExport(DObject& Object, std::span<const ObjectPackage::FPropertyTag> Fields,
+			const ObjectPackage::FLinkerTables& Linker, std::span<DObject* const> Objects,
+			const FPackageLoadBindings& Bindings, const FArchiveState& Context, FPackageOverrideRestore Restore)
+			-> std::shared_ptr<FPackageExportRead>;
+		auto SerializeValues(FPackageExportRead& Read) -> void;
+		auto FinishExport(FPackageExportRead& Read) -> void;
+
 	private:
+		auto InvokeExport(FPackageExportRead& Read, auto Callback) -> void;
 		std::optional<UnifiedError::FError> Failure;
 		DObject* CurrentObject = nullptr;
 	};

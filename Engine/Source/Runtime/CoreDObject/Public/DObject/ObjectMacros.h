@@ -53,6 +53,12 @@ namespace Durin
 
 		// Class is a runtime or editor service owner rather than an authored object type.
 		NoClassDefaultObject = 1 << 3,
+
+		// Exact native class promises. Registration and PostInitProperties stay on the owner.
+		AsyncConstruct = 1 << 4,
+		AsyncRestore = 1 << 5,
+		AsyncValidate = 1 << 6,
+		AsyncPostLoad = 1 << 7,
 	};
 	ENUM_CLASS_FLAGS(EClassFlags);
 

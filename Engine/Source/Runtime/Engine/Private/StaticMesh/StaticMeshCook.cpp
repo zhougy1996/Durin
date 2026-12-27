@@ -1,3 +1,4 @@
+#include "Profiling/Profiling.h"
 #include "Physics/PhysicsDerivedData.h"
 #include "Physics/PhysicsCookHelper.h"
 #include "Physics/PhysicsMeshInputTask.h"
@@ -358,6 +359,14 @@ namespace Durin
 				.StoragePolicy = EArchiveBulkDataStoragePolicy::AllowExternal});
 		}
 	}
+	auto DStaticMesh::IsReadyForAsyncPostLoad() const -> bool
+	{
+		// Validation only compares the collision proxy identity. The import
+		// record is the sole referenced object whose contents it can inspect.
+		const auto* Import = GetAssetImportData();
+		return !Import || (IsValid(Import) && Import->GetOuter() == this);
+	}
+
 	auto DStaticMesh::ValidateLoadedObjectGraph(const FObjectGraphLoadContext& Context) const -> std::expected<void, FObjectValidationError>
 	{
 		if (auto Result = Super::ValidateLoadedObjectGraph(Context); !Result) return Result;
@@ -396,6 +405,7 @@ namespace Durin
 
 	auto DStaticMesh::PostLoad() -> void
 	{
+		DURIN_PROFILE_CPU_ZONE_NAMED("DStaticMesh.PostLoad");
 		std::string Error;
 		if (GetAssetRuntimeConfiguration().RequiresCookedPayload())
 		{

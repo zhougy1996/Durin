@@ -2329,13 +2329,14 @@ namespace Durin
 		{
 			auto& Entry = Entries[I - 1];
 			Entry.Next = std::exchange(First[Entry.Depth], &Entry);
+			if (auto* Object = Entry.Identity.ResolveObjectPtr()) Object->MarkPendingPostLoad();
 		}
 		while (Layers)
 			for (auto* Entry = First[--Layers]; Entry; Entry = Entry->Next)
 			{
 				const auto& Root = RootKeys[Entry->RootIndex];
 				if (!Root.ResolveObjectPtr()) return Retired();
-				if (auto* Object = Entry->Identity.ResolveObjectPtr()) Object->PostLoad();
+				if (auto* Object = Entry->Identity.ResolveObjectPtr()) Object->ConditionalPostLoad();
 				if (!Root.ResolveObjectPtr()) return Retired();
 			}
 		if (std::ranges::any_of(RootKeys, [](const auto& Key) { return !Key.ResolveObjectPtr(); })) return Retired();

@@ -238,14 +238,17 @@ class ReflectedClassInfo:
     has_default_constructor: bool = False
     has_object_initializer_constructor: bool = False
     has_destructor: bool = False
-    is_abstract: bool = False
-    no_class_default_object: bool = False
+    class_flags: tuple[str, ...] = ()
     display_name: str = ""
     default_object_name: str = ""
     legacy_names: list[str] = field(default_factory=list)
     properties: list[ReflectedPropertyInfo] = field(default_factory=list)
     functions: list[ReflectedFunctionInfo] = field(default_factory=list)
     script: dict = field(default_factory=dict)
+
+    @property
+    def is_abstract(self) -> bool:
+        return "Abstract" in self.class_flags
 
     def __post_init__(self) -> None:
         if not self.namespace_path:

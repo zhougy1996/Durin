@@ -1,3 +1,4 @@
+#include "DObject/Internal/ObjectLoading.h"
 #include "DObject/Package.h"
 #include "DObject/SoftObjectPathServices.h"
 
@@ -114,7 +115,14 @@ namespace Durin
 		require(Flags == EPackageFlags::None || Flags == EPackageFlags::CookGenerated);
 		PackageFlags = EPackageFlags::Asset | Flags;
 		RegisterPackage(this, RegisteredPath);
-		if (IsAssetPackage()) OnAssetPackagesChanged().Broadcast(&PackagePath);
+		if (!bGraphPrivate && IsAssetPackage()) OnAssetPackagesChanged().Broadcast(&PackagePath);
+	}
+
+	auto DPackage::OwnsPackageRegistration() const -> bool
+	{
+		if (!Private::IsObjectOwnerThread() || RegisteredPath.empty()) return false;
+		const auto It = GetPackageRegistry().find(RegisteredPath);
+		return It != GetPackageRegistry().end() && It->second == this;
 	}
 
 	auto DPackage::RetireGarbageRegistration() -> void
@@ -123,8 +131,7 @@ namespace Durin
 		GDObjectArray.UpdateObjectIdentity(this, nullptr, MakeUniqueObjectName(nullptr, StaticClass(), "/Temp/RetiredPackage"));
 		auto It = GetPackageRegistry().find(RegisteredPath);
 		if (It != GetPackageRegistry().end() && It->second == this) GetPackageRegistry().erase(It);
-		bGraphPrivate = true;
-		OnAssetPackagesChanged().Broadcast(&PackagePath);
+		if (!std::exchange(bGraphPrivate, true)) OnAssetPackagesChanged().Broadcast(&PackagePath);
 		Durin::Private::InvalidateSoftObjectCaches();
 	}
 
@@ -452,6 +459,7 @@ namespace Durin
 
 	auto GetLiveAssetPackages() -> std::vector<DPackage*>
 	{
+		if (!Private::IsObjectOwnerThread()) return {};
 		std::vector<DPackage*> Result;
 		for (const auto& [Path, Package] : GetPackageRegistry())
 			if (Package->IsAssetPackage() && !Package->IsGraphPrivate() && !Package->IsGarbage()) Result.push_back(Package);
@@ -479,6 +487,7 @@ namespace Durin
 	auto CreatePackage(const FPackagePath& Path, EPackageFlags Flags) -> DPackage*
 	{
 		if (!Path.IsValid() || (Flags != EPackageFlags::None && Flags != EPackageFlags::CookGenerated)) return nullptr;
+		if (!Private::IsObjectOwnerThread() || FPackageLoadBatch::IsClaimed(Path)) return nullptr;
 		if (auto* Existing = FindPackage(Path.GetView()))
 			return Flags == EPackageFlags::None && Existing->IsAssetPackage() && !Existing->IsGarbage() ? Existing : nullptr;
 		if (!IsRootNameAvailable(FName(Path.GetView()))) return nullptr;
@@ -491,6 +500,7 @@ namespace Durin
 
 	auto FindPackage(std::string_view PackagePath) -> DPackage*
 	{
+		if (!Private::IsObjectOwnerThread()) return nullptr;
 		auto It = GetPackageRegistry().find(std::string(PackagePath));
 		return It == GetPackageRegistry().end() || It->second->IsGraphPrivate() ? nullptr : It->second;
 	}

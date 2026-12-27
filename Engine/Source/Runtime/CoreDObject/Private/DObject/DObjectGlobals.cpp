@@ -1,3 +1,4 @@
+#include "DObject/Internal/ObjectLoading.h"
 #include "DObject/DObjectGlobals.h"
 #include "Threading/RunnableThread.h"
 #include "CoreGlobals.h"
@@ -729,6 +730,7 @@ namespace Durin
 	{
 		FCoreDelegates::OnExit.Remove(std::exchange(GDObjectExitHandle, {}));
 		FModuleManager::Get().SetProcessLoadedObjectsCallback({});
+		Private::ShutdownLoadingAccess();
 		FinalizeIncrementalReachabilityAnalysis();
 		if (IsDObjectInitialized())
 		{
@@ -747,6 +749,7 @@ namespace Durin
 	{
 		requiref(IsFNameInitialized() && !GDObjectRuntimePrepared,
 			"InitDObject must run once after FNameInit.");
+		Private::InitializeLoadingAccess();
 		GetTransientPackage();
 		FModuleManager::Get().SetProcessLoadedObjectsCallback(ProcessNewlyLoadedDObjects);
 		GDObjectExitHandle = FCoreDelegates::OnExit.AddStatic(ShutdownDObject);
@@ -795,8 +798,78 @@ namespace Durin
 		else MarkObjectHierarchyAsGarbage(Root);
 	}
 
+	// Both ordinary creation and a qualified loading event use these phases.
+	// Slot reuse and the related destruction callbacks are owner-only.
+	struct FNativeObjectConstruction
+	{
+		static auto ConflictsWithMap(DObject* Outer, const DClass* Type, EObjectFlags Flags, DObject* Replacing) -> bool
+		{
+			const auto* Package = Cast<DPackage>(Outer);
+			if (!Package || !Package->IsAssetPackage() || EnumHasAnyFlags(Flags, EObjectFlags::Transient)) return false;
+			const auto* Map = Package->GetMapAsset();
+			return Map && Map != Replacing && Type->IsChildOf(Map->GetMapAssetBaseClass());
+		}
+
+		static auto Construct(const FObjectInitializer& Init) -> void
+		{
+			Init.Class->ClassConstructor(Init);
+		}
+
+		static auto Register(DObject* Obj, std::optional<uint32> ReusedSlot = {},
+			EObjectInternalFlags PreservedFlags = EObjectInternalFlags::None, TStrongObjectPtr<DObject>* Pin = nullptr) -> void
+		{
+			require(Private::IsObjectOwnerThread());
+			Obj->AddObject(ReusedSlot, PreservedFlags);
+			if (Pin) Pin->Reset(Obj);
+			try
+			{
+				Obj->PostInitProperties();
+			}
+			catch (...)
+			{
+				// Construction succeeded: preserve the object's lifetime for normal
+				// virtual destruction, unlike a throwing native constructor above.
+				MarkFailedConstructionHierarchy(Obj);
+				throw;
+			}
+		}
+	};
+
+	auto FLoadingObjectEvent::TryConstruct(FName Name, EObjectFlags Flags) -> bool
+	{
+		if (Operation != ELoadingOperation::Construct || Name.IsNone()) return false;
+		return TryRun([&] {
+			const auto Alignment = Type->GetMinAlignment();
+			auto* Storage = StaticAllocateObject(Type->GetStructureSize(), Alignment);
+			try
+			{
+				FNativeObjectConstruction::Construct({.Obj = Storage, .Class = Type, .Outer = Target.Get(),
+					.Name = Name, .Flags = Flags, .Purpose = EObjectConstructionPurpose::AssetLoad});
+				Constructed.reset(Storage);
+			}
+			catch (...)
+			{
+				Private::FreeObjectStorage(Storage, Alignment);
+				throw;
+			}
+		});
+	}
+
+	auto FLoadingObjectEvent::RegisterConstructed() -> TStrongObjectPtr<DObject>
+	{
+		if (!Private::IsObjectOwnerThread() || State.load() != EState::Finished || !Constructed
+			|| !IsValid(Target.Get()) || !GDObjectArray.IsObjectNameAvailable(Target.Get(), Constructed->GetFName())
+			|| FNativeObjectConstruction::ConflictsWithMap(Target.Get(), Type, Constructed->GetObjectFlags(), nullptr))
+			return nullptr;
+		TStrongObjectPtr<DObject> Pin;
+		FNativeObjectConstruction::Register(Constructed.release(), {}, EObjectInternalFlags::None, &Pin);
+		DObjectForceRegistration(Pin.Get());
+		return Pin;
+	}
+
 	auto StaticConstructObject(const FStaticConstructObjectParameters& Params) -> DObject*
 	{
+		if (!Private::IsObjectOwnerThread()) return nullptr;
 		require(Params.Class);
 		assert(Params.Class->ClassConstructor);
 		if (Params.Outer && Params.Outer->HasAnyInternalFlags(EObjectInternalFlags::Unreachable)) return nullptr;
@@ -822,14 +895,10 @@ namespace Durin
 			requiref(std::ranges::none_of(Overwrite.Active, [&](const auto& Entry) {
 				return Entry.Outer == Params.Outer && Entry.Name == Params.Name;
 			}), "Recursive construction while overwriting '{}'.", Params.Name.ToString());
-			Obj = GDObjectArray.FindObjectWithOuter(Params.Outer, Params.Name);
+			Obj = GDObjectArray.FindNameOccupant(Params.Outer, Params.Name);
 		}
-		if (const auto* Package = Cast<DPackage>(Params.Outer); Package && Package->IsAssetPackage()
-			&& Params.Purpose != EObjectConstructionPurpose::Generated && !EnumHasAnyFlags(Params.Flags, EObjectFlags::Transient))
-		{
-			if (const auto* Map = Package->GetMapAsset(); Map && Map != Obj && Params.Class->IsChildOf(Map->GetMapAssetBaseClass()))
-				return nullptr;
-		}
+		if (Params.Purpose != EObjectConstructionPurpose::Generated
+			&& FNativeObjectConstruction::ConflictsWithMap(Params.Outer, Params.Class, Params.Flags, Obj)) return nullptr;
 		if (Obj)
 		{
 			requiref(Obj->IsA(Params.Class), "Cannot replace an object of a different class at '{}'.", Obj->GetObjectPath());
@@ -865,7 +934,7 @@ namespace Durin
 
 		try
 		{
-			Params.Class->ClassConstructor(ObjectInitializer);
+			FNativeObjectConstruction::Construct(ObjectInitializer);
 		}
 		catch (...)
 		{
@@ -882,20 +951,7 @@ namespace Durin
 			throw;
 		}
 
-		Obj->AddObject(ReusedSlot, PreservedFlags);
-		try
-		{
-			if (GIsGameThreadIdInitialized) CheckGameThread();
-			Obj->PostInitProperties();
-		}
-		catch (...)
-		{
-			// Construction succeeded: preserve the object's lifetime for normal
-			// virtual destruction, unlike a throwing native constructor above.
-			MarkFailedConstructionHierarchy(Obj);
-			throw;
-		}
-
+		FNativeObjectConstruction::Register(Obj, ReusedSlot, PreservedFlags);
 		return Obj;
 	}
 

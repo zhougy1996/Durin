@@ -15,6 +15,8 @@
 #include "AssetRegistry/Publication.h"
 #include "Asset/PackageResource.h"
 #include "AssetPackageTaggedCodec.h"
+#include "AssetPackageLinker.h"
+#include "CookedArchiveTarget.h"
 #include "CookedAssetRegistry.h"
 #include "Asset/Redirector.h"
 #include "AssetPackageArchive.h"
@@ -39,8 +41,16 @@ namespace Durin::AssetPrivate
 	std::atomic_uint64_t FAssetLiveLoadGuard::ActiveCount = 0;
 	std::atomic_uint64_t FAssetLiveLoadGuard::Rejections = 0;
 
-	FAssetLiveLoadGuard::FAssetLiveLoadGuard(bool bInEnabled) : bEnabled(bInEnabled)
+	thread_local FAssetLiveLoadGuard* FAssetLiveLoadGuard::WorkerGuard = nullptr;
+
+	FAssetLiveLoadGuard::FAssetLiveLoadGuard(bool bInEnabled, bool bWorker)
+		: bWorker(bWorker), bEnabled(bInEnabled)
 	{
+		if (bWorker)
+		{
+			Previous = std::exchange(WorkerGuard, this);
+			return;
+		}
 		if (bEnabled)
 		{
 			InitialRejections = Rejections.load();
@@ -50,11 +60,17 @@ namespace Durin::AssetPrivate
 
 	FAssetLiveLoadGuard::~FAssetLiveLoadGuard()
 	{
-		if (bEnabled) --ActiveCount;
+		if (bWorker) WorkerGuard = Previous;
+		else if (bEnabled) --ActiveCount;
 	}
 
 	auto FAssetLiveLoadGuard::Check() -> bool
 	{
+		if (WorkerGuard)
+		{
+			for (auto* Guard = WorkerGuard; Guard; Guard = Guard->Previous) Guard->bRejected = true;
+			return false;
+		}
 		if (ActiveCount.load() == 0) return true;
 		++Rejections;
 		return false;
@@ -62,6 +78,7 @@ namespace Durin::AssetPrivate
 
 	auto FAssetLiveLoadGuard::WasRejected() const -> bool
 	{
+		if (bWorker) return bRejected;
 		return bEnabled && Rejections.load() != InitialRejections;
 	}
 
@@ -80,6 +97,27 @@ namespace Durin
 	using AssetPrivate::FAssetLiveLoadGuard;
 	namespace
 	{
+		// The owner may synchronously load another graph from PostLoad. Track
+		// the whole notifying SCC, including ancestors of nested flushes.
+		struct FNotificationScope
+		{
+			std::span<const FPackageLoadGraph::FVertex> Members;
+			const FNotificationScope* Parent;
+			static thread_local const FNotificationScope* Current;
+			explicit FNotificationScope(std::span<const FPackageLoadGraph::FVertex> Members)
+				: Members(Members), Parent(std::exchange(Current, this)) {}
+			~FNotificationScope() { Current = Parent; }
+
+			static auto Contains(const FPackagePath& Path) -> bool
+			{
+				for (auto* Scope = Current; Scope; Scope = Scope->Parent)
+					if (std::ranges::find(Scope->Members, Path, &FPackageLoadGraph::FVertex::Path) != Scope->Members.end())
+						return true;
+				return false;
+			}
+		};
+		thread_local const FNotificationScope* FNotificationScope::Current = nullptr;
+
 		thread_local FAssetLoadAudit* GActiveAssetLoadAudit = nullptr;
 		thread_local std::vector<TWeakObjectPtr<DPackage>>* GOwnedLoadPackages = nullptr;
 
@@ -192,28 +230,23 @@ namespace Durin
 			// Retirement follows actual graph teardown, not release of a user's references.
 			auto* Package = Cast<DPackage>(&Object);
 			if (State == EState::Stopped || !Package || !Package->IsGarbage() || !Package->IsAssetPackage()
-				|| Package->IsGraphPrivate() || FindPackage(Package->GetPackagePath()) != Package) return;
+				|| !Package->OwnsPackageRegistration()) return;
 			GetPackageResourceManager().RetirePackage(Package->GetPackagePath());
 			Durin::Private::InvalidateSoftObjectCaches();
 		})
 	{
 	}
 
-	auto FAssetLoadService::CheckPackage(const FPackagePath& Path, FPendingLoad* Owner) const -> FPackageResult
+	auto FAssetLoadService::CheckPackage(const FPackagePath& Path, bool bImport) const -> FPackageResult
 	{
 		if (IsAssetRegistryProjectionFenced(Path)) return ProjectionPendingError(Path);
-		if (const auto It = PendingLoads.find(Path); It != PendingLoads.end())
-		{
-			// Only an import edge can join an unpublished component.
-			const auto& Target = *It->second;
-			if (!Owner || !Target.Package || Target.Phase == ELoadPhase::PostLoading || Target.Phase == ELoadPhase::Failed)
-				return Error(AssetLoadErrors::InUse, "The package is not ready for loading.");
-			Owner->LowLink = std::min(Owner->LowLink, Target.Index);
-			return Target.Package.Get();
-		}
+		if (FNotificationScope::Contains(Path))
+			return Error(AssetLoadErrors::CircularDependency, std::format("Nested load requires notifying package '{}'.", Path.GetView()));
+		if (IsPackageLoading(Path) && !FPackageLoadBatch::IsSuspended(Path))
+			return Error(AssetLoadErrors::InUse, "The package is not ready for loading.");
 		if (DPackage* Resident = FindResidentPackage(Path); Resident && Resident->IsFullyLoaded()) return Resident;
 		if (!Durin::FindPackageExact(Path))
-			return Error(Owner ? AssetLoadErrors::MissingDependency : AssetLoadErrors::NotFound,
+			return Error(bImport ? AssetLoadErrors::MissingDependency : AssetLoadErrors::NotFound,
 				"The package is not present in the registry.");
 		return nullptr;
 	}
@@ -267,240 +300,375 @@ namespace Durin
 		return CheckObject(Private::FindPackageObject(*Package, FinalPath), ExpectedClass);
 	}
 
-	auto FAssetLoadService::ApplyPackage(const FPackagePath& Path, FPackageLoadInputs& Inputs,
-		FPendingLoad* Owner) -> FPackageResult
+	// One owner continuation per execution. Cyclic groups complete inline, so
+	// only a singleton retains its own flight pointer across a yield.
+	struct FPackageApplication
 	{
-		// An earlier root may have published this package, or PostLoad may have closed admission.
+		FPackageLoadBatch Batch;
+		struct FCandidate
+		{
+			FPackageLoadGraph::FVertex Vertex;
+			DPackage* Package = nullptr;
+			DPackage* Existing = nullptr;
+			std::unordered_set<DObject*> ExistingObjects;
+			AssetPrivate::FBoundImports BoundImports;
+			std::vector<TStrongObjectPtr<DObject>> ImportPins;
+			std::shared_ptr<AssetPrivate::FLinkerEvents> Linker;
+		};
+		std::vector<FCandidate> Group;
+		enum class EPhase { CreateAndBind, Preload, Validate, PostLoad, DeferredPostLoad };
+		EPhase Phase = EPhase::CreateAndBind;
+		bool bPublished = false;
+
+		auto CanAdvance() const -> bool
+		{
+			return Group.empty() || !Group.front().Linker || AssetPrivate::CanAdvanceExports(*Group.front().Linker);
+		}
+
+		~FPackageApplication()
+		{
+			if (bPublished) return;
+			Batch.SetSuspended(false);
+			for (auto& Member : Group) Member.Linker.reset();
+			for (auto& Member : Group)
+				if (Member.Package && Member.Existing)
+					for (auto* Object : GDObjectArray.GetObjectHierarchy(Member.Existing, EObjectQueryScope::IncludeUnpublished))
+						if (!Object->IsGarbage() && !Member.ExistingObjects.contains(Object))
+							MarkObjectHierarchyAsGarbage(Object);
+		}
+	};
+
+	auto FInFlightPackage::CanAdvance() const -> bool
+	{
+		return !Application || Application->CanAdvance();
+	}
+
+	auto FAssetLoadService::Advance(FPackageSchedule& Schedule) -> std::optional<FPackageResult>
+	{
+		Schedule.bWaiting = false;
 		if (auto Admission = FAssetRuntimeState::Get().CheckRequestAdmission(); !Admission)
 			return std::unexpected(std::move(Admission.error()));
-		auto Existing = CheckPackage(Path, Owner);
-		if (!Existing || *Existing) return Existing;
+		if (Schedule.CatalogRevision != GetAssetCatalogRevision())
+			return Error(AssetLoadErrors::StaleData, "Asset catalog changed during loading. Retry the request.");
 
-		AssetPrivate::FScopedObjectLoadPhase LoadPhase(Path, AssetPrivate::EObjectLoadPhase::LoadPackage);
-		DURIN_PROFILE_CPU_ZONE_NAMED("Asset.Load");
-		TGuardValue Depth(LoadDepth, LoadDepth + 1);
-		auto Record = std::make_shared<FPendingLoad>();
-		Record->Path = Path;
-		if (DPackage* Resident = FindResidentPackage(Path))
-		{
-			Record->bRestoring = true;
-			Record->Package.Reset(Resident);
-			const auto Objects = GDObjectArray.GetObjectHierarchy(Resident, EObjectQueryScope::IncludeUnpublished);
-			Record->ExistingObjects.insert(Objects.begin(), Objects.end());
-		}
-		Record->Index = Record->LowLink = NextLoadIndex++;
-		bool bCompleted = false;
-		struct FDiscardScope
-		{
-			std::function<void()> Cleanup;
-			~FDiscardScope() { Cleanup(); }
-		} CandidateScope{[&] { if (!bCompleted) DiscardIncomplete(Record->Index); }};
+		const FPackagePath* Current = &Schedule.Root;
+		std::vector<FPackageLoadGraph::FVertex> Component;
+		auto Fail = [&](UnifiedError::FError Failure) -> FPackageResult {
+			if (!Component.empty()) Component.front().Flight->Application.reset();
+			for (const auto& Member : Component)
+				if (!Member.Flight->Failure) Member.Flight->Failure = Failure;
+			if (*Current != Schedule.Root) Failure.PushContext("dependency package", Current->ToString());
+			return std::unexpected(std::move(Failure));
+		};
 		try
 		{
-			CompletionStack.push_back(Record);
-			PendingLoads.emplace(Path, Record);
-			if (auto Load = LoadPackageInternal(*Record, Inputs); !Load)
-				return std::unexpected(std::move(Load.error()));
-			if (Record->LowLink == Record->Index)
+			if (Schedule.Ready.empty())
 			{
-				if (auto Complete = CompleteComponent(*Record); !Complete)
-					return std::unexpected(std::move(Complete.error()));
+				if (auto* Node = Schedule.NextSummary())
+				{
+					Current = &Node->Path;
+					auto Existing = CheckPackage(*Current, *Current != Schedule.Root);
+					if (!Existing) return Fail(std::move(Existing.error()));
+					if (*Existing)
+					{
+						Schedule.Publish(*Node);
+						if (*Current == Schedule.Root) return Existing;
+						return std::nullopt;
+					}
+					auto& Flight = *Node->Flight;
+					if (Flight.Failure) return Fail(*Flight.Failure);
+					if (!Flight.Linker && !Flight.Application)
+					{
+						DURIN_PROFILE_CPU_ZONE_NAMED("Asset.Load");
+						DURIN_PROFILE_CPU_ZONE_TEXT(std::format("request={} execution={} revision={} {}", Schedule.RequestId,
+							Flight.ExecutionId, Schedule.CatalogRevision, Current->GetView()));
+						if (auto Result = PrepareSummary(*Current, Flight); !Result)
+						{
+							Flight.Failure = Result.error();
+							return Fail(std::move(Result.error()));
+						}
+					}
+					Schedule.Discover(*Node);
+					return std::nullopt;
+				}
 			}
-			else if (Owner)
-				Owner->LowLink = std::min(Owner->LowLink, Record->LowLink);
-			bCompleted = true;
-			return Record->Package.Get();
+			if (!Schedule.Ready.empty()) Schedule.Pipeline.Reap();
+			auto& Applying = Schedule.Applying;
+			auto Runnable = std::ranges::find_if(Applying, [](auto* Node) {
+				return Node->Flight->CanAdvance();
+			});
+			if (Runnable != Applying.end())
+			{
+				auto* Node = *Runnable;
+				Component.push_back({Node->Path, 0, Node->Flight.get()});
+				Applying.erase(Runnable);
+			}
+			else if (Applying.size() < 8) Component = Schedule.NextComponent();
+			if (Component.empty())
+			{
+				if (Applying.empty() && Schedule.Reading.empty() && Schedule.Pending.empty())
+					return Error(AssetLoadErrors::InvalidObjectGraph, "No runnable package component remains.");
+				Schedule.bWaiting = true;
+				return std::nullopt;
+			}
+			Current = &Component.front().Path;
+			// A previously prepared job can rejoin here without another summary.
+			// This edge fails only the nested request, never the outer execution.
+			for (const auto& Member : Component)
+				if (FNotificationScope::Contains(Member.Path))
+					return Error(AssetLoadErrors::CircularDependency, std::format("Nested load requires notifying package '{}'.", Member.Path.GetView()));
+			auto Result = ApplyComponent(Component, Schedule);
+			if (!Result) return Fail(std::move(Result.error()));
+			if (!*Result)
+			{
+				auto& Node = Schedule.Nodes.at(*Current);
+				Node.State = FPackageSchedule::FNode::EState::Applying;
+				Applying.push_back(&Node);
+				return std::nullopt;
+			}
+			Component.front().Flight->Application.reset();
+			// Do not enqueue peers through internal edges of an already committed cycle.
+			for (const auto& Member : Component)
+				Schedule.Nodes.at(Member.Path).State = FPackageSchedule::FNode::EState::Published;
+			for (const auto& Member : Component)
+			{
+				Schedule.Publish(Schedule.Nodes.at(Member.Path));
+				if (Member.Flight->Work) Member.Flight->Work->ReleaseStorage();
+			}
+			if (*Current == Schedule.Root) return Result;
+			return std::nullopt;
 		}
 		catch (const std::exception& Exception)
 		{
-			return Error(Durin::AssetLoadErrors::InvalidObjectGraph, std::format("Package '{}': load callback failed: {}", Path.ToString(), Exception.what()));
+			return Fail(UnifiedError::FError{AssetLoadErrors::InvalidObjectGraph,
+				std::format("Package '{}': load callback failed: {}", Current->ToString(), Exception.what())});
 		}
 		catch (...)
 		{
-			return Error(Durin::AssetLoadErrors::InvalidObjectGraph, std::format("Package '{}': load callback threw an exception.", Path.ToString()));
+			return Fail(UnifiedError::FError{AssetLoadErrors::InvalidObjectGraph, "Package load callback threw an exception."});
 		}
 	}
 
-	auto FAssetLoadService::ResolveDependencyPackage(FPendingLoad& Owner, FPackageLoadInputs& Inputs,
-		const FPackagePath& Path, DPackage*& OutPackage) -> std::expected<void, Durin::UnifiedError::FError>
+	auto FAssetLoadService::PrepareSummary(const FPackagePath& Path, FInFlightPackage& Flight) -> FStepResult
 	{
-		auto Result = ApplyPackage(Path, Inputs, &Owner);
-		OutPackage = Result.value_or(nullptr);
-		if (!Result)
+		using namespace AssetPrivate;
+		FScopedObjectLoadPhase LoadPhase(Path, EObjectLoadPhase::LoadPackage);
+		if (!Flight.Work) return Error(AssetLoadErrors::StaleData, "Resident dependency retired during loading.");
+		auto& Work = *Flight.Work;
+		if (!Work.Result)
 		{
-			Result.error().PushContext("dependency package", Path.ToString());
-			return std::unexpected(std::move(Result.error()));
+			if (FindResidentPackage(Path) && (Work.Result.error().Is(AssetLoadErrors::NotFound)
+				|| Work.Result.error().Is(PackageReadErrors::CorruptFile)))
+				return Error(AssetLoadErrors::StaleData, "Package closure changed. Reload the full package.");
+			return Work.Result;
 		}
+		if (!Work.Tables) return Error(AssetLoadErrors::StaleData, "Prepared package was retired.");
+		const bool bCooked = RuntimeConfiguration.IsCooked();
+		if (bCooked)
+			if (auto Valid = FAssetRuntimeState::Get().ValidateCookedPackage(Path, Work.Digest); !Valid) return Valid;
+		const auto& Metadata = Work.Tables->Metadata;
+		if (!ValidateMapExports(Metadata.Summary.PackageFlags, Metadata.TopLevelAssets).value_or(true))
+			return Error(PackageReadErrors::CorruptFile, "Invalid map exports.");
+		auto Linker = MakeLinkerEvents();
+		if (auto Result = PrepareLinker(*Linker, std::move(*Work.Tables), bCooked); !Result) return Result;
+		Work.Tables.reset();
+
+		DURIN_PROFILE_CPU_ZONE_NAMED("Asset.ProcessDependencies");
+		FScopedObjectLoadPhase Timing(Path, EObjectLoadPhase::ResolveImports);
+		auto& Dependencies = Flight.Dependencies;
+		const auto& Tables = GetLinkerTables(*Linker);
+		if (bCooked) Dependencies.append_range(Tables.Metadata.HardPackageDependencies);
+		// Top-level native fields and retired reflected tags share the wire format.
+		// Schedule available imports, but diagnose missing authored targets on use.
+		for (const auto& Entry : Tables.Imports)
+		{
+			const auto& Import = Entry.ObjectPath;
+			if (Flight.Imports.contains(Import)) continue;
+			const auto Resolution = ResolveAssetObjectPathForOperation(Import);
+			if (!Resolution && !(Resolution.State == EAssetPathResolveState::NotFound
+				&& FindResidentPackage(Import.GetPackagePath())))
+			{
+				if (!bCooked && Resolution.State == EAssetPathResolveState::NotFound) continue;
+				auto Result = ObjectPathResolutionError(Resolution);
+				Result.error().PushContext("dependency object", Import.ToString());
+				Result.error().PushContext("dependency package", Import.GetPackagePath().ToString());
+				return std::unexpected(std::move(Result.error()));
+			}
+			const auto& Target = Resolution ? Resolution.FinalPath : Import;
+			Flight.Imports.emplace(Import, Target);
+			Dependencies.push_back(Target.GetPackagePath());
+		}
+		std::ranges::sort(Dependencies);
+		Dependencies.erase(std::ranges::unique(Dependencies).begin(), Dependencies.end());
+		Flight.Linker = std::move(Linker);
 		return {};
 	}
 
-	auto FAssetLoadService::ResolveDependencyObject(FPendingLoad& Owner, FPackageLoadInputs& Inputs,
-		const FSoftObjectPath& Path, DObject*& OutObject) -> std::expected<void, Durin::UnifiedError::FError>
+	auto FAssetLoadService::ApplyComponent(std::span<const FPackageLoadGraph::FVertex> Component,
+		FPackageSchedule& Schedule) -> FPackageResult
 	{
-		OutObject = nullptr;
-		const auto Resolution = Durin::ResolveAssetObjectPathForOperation(Path);
-		if (!Resolution)
+		using namespace AssetPrivate;
+		DURIN_PROFILE_CPU_ZONE_NAMED("Asset.ApplyComponent");
+		DURIN_PROFILE_CPU_ZONE_TEXT(std::format("request={} size={} {}", Schedule.RequestId,
+			Component.size(), Component.front().Path.GetView()));
+		auto& Saved = Component.front().Flight->Application;
+		if (Saved && !Saved->CanAdvance()) return nullptr;
+		const bool bStarting = !Saved;
+		if (bStarting) Saved = std::make_shared<FPackageApplication>();
+		auto& State = *Saved;
+		auto& Batch = State.Batch;
+		auto& Group = State.Group;
+		if (!bStarting) Batch.SetSuspended(false);
+		if (bStarting)
 		{
-			// Match the public object loader's resident fallback without bypassing load phases
-			// or projection fences. A catalog refresh need not evict completed objects.
-			if (Resolution.State == EAssetPathResolveState::NotFound
-				&& (IsPackageLoading(Path.GetPackagePath()) || FindResidentPackage(Path.GetPackagePath())))
+			Group.reserve(Component.size());
+			// A second root may have published this component since summary processing.
+			for (const auto& Vertex : Component)
 			{
-				DPackage* Resident = nullptr;
-				if (auto Result = ResolveDependencyPackage(Owner, Inputs, Path.GetPackagePath(), Resident); !Result)
-					return Result;
-				if (DObject* Object = Private::FindPackageObject(Resident, Path))
+				if (Vertex.Flight->Failure) return std::unexpected(*Vertex.Flight->Failure);
+				auto Existing = CheckPackage(Vertex.Path, true);
+				if (!Existing) return Existing;
+				if (*Existing) continue;
+				if (!Vertex.Flight->Linker || !Vertex.Flight->Work)
+					return Error(AssetLoadErrors::StaleData, "Published dependency retired during loading. Retry the request.");
+				auto& Member = Group.emplace_back(Vertex);
+				Member.Existing = FindResidentPackage(Vertex.Path);
+				if (Member.Existing)
 				{
-					OutObject = Object;
-					return {};
+					const auto Digest = Member.Existing->GetDiskImageDigest();
+					if (Digest != Vertex.Flight->Work->Digest)
+						return Error(AssetLoadErrors::StaleData, "Captured package image is stale. Reload the full package.");
+					const auto Objects = GDObjectArray.GetObjectHierarchy(Member.Existing, EObjectQueryScope::IncludeUnpublished);
+					Member.ExistingObjects.insert(Objects.begin(), Objects.end());
 				}
 			}
-			auto Result = ObjectPathResolutionError(Resolution);
-			Result.error().PushContext("dependency object", Path.ToString());
-			return Result;
-		}
-		DPackage* Package = nullptr;
-		if (auto Result = ResolveDependencyPackage(Owner, Inputs, Resolution.FinalPath.GetPackagePath(), Package); !Result)
-			return Result;
-		OutObject = Private::FindPackageObject(Package, Resolution.FinalPath);
-		if (!OutObject) return Error(AssetLoadErrors::MissingDependency,
-			std::format("Dependency object '{}' is absent from its package.", Resolution.FinalPath.ToString()));
-		return {};
-	}
+			if (Group.empty()) return FindResidentPackage(Component.front().Path);
 
-	auto FAssetLoadService::CompleteComponent(FPendingLoad& Root) -> std::expected<void, Durin::UnifiedError::FError>
-	{
-		// Pending DFS suffix is exactly this strongly connected component. Copy it
-		// because PostLoad may synchronously complete an independent component.
-		std::vector<std::shared_ptr<FPendingLoad>> Group;
-		for (auto It = CompletionStack.rbegin(); It != CompletionStack.rend(); ++It)
-		{
-			Group.push_back(*It);
-			if (It->get() == &Root) break;
+			std::vector<FPackagePath> Paths;
+			Paths.reserve(Group.size());
+			for (const auto& Member : Group) Paths.push_back(Member.Vertex.Path);
+			if (!Batch.TryClaim(Paths)) return Error(AssetLoadErrors::InUse, "A package identity is already claimed.");
+
+			for (auto& Member : Group)
+			{
+				Member.Package = Batch.Reserve(Member.Vertex.Path, Member.Existing);
+				if (!Member.Package) return Error(AssetLoadErrors::AlreadyExists, "Package identity changed before export creation.");
+				Member.Linker = std::move(Member.Vertex.Flight->Linker);
+			}
 		}
-		for (const auto& Member : Group)
+		// Recursive preload within a cycle needs every peer on the owner.
+		const auto& Execution = *Component.front().Flight;
+		FExportLanes Lanes{Batch, Schedule.Pipeline.Progress, Execution.ExecutionId, Execution.Priority};
+		auto* Slice = Component.size() == 1 && !Group.front().Existing ? &Lanes : nullptr;
+		auto SuspendExports = [&]() -> FPackageResult {
+			Batch.SetSuspended(true);
+			return nullptr;
+		};
+		const bool bCooked = RuntimeConfiguration.IsCooked();
+		using EPhase = FPackageApplication::EPhase;
+		if (State.Phase == EPhase::CreateAndBind)
 		{
-			if (Member->Phase != ELoadPhase::ValuesRestored || !Member->Validate || !Member->PostLoad)
-				return Error(Durin::AssetLoadErrors::InvalidObjectGraph, "Load component contains unrestored values.");
+			std::unordered_map<FPackagePath, DPackage*> Peers;
+			for (auto& Member : Group)
+			{
+				const auto& Flight = *Member.Vertex.Flight;
+				DURIN_PROFILE_CPU_ZONE_NAMED("Asset.CreateExports");
+				DURIN_PROFILE_CPU_ZONE_TEXT(std::format("execution={}", Flight.ExecutionId));
+				if (bStarting)
+					if (auto Valid = Flight.Work->CheckGeneration(); !Valid)
+						return std::unexpected(std::move(Valid.error()));
+				FLinkerLoadOptions Options{
+					.MainDigest = Flight.Work->Digest, .bCooked = bCooked,
+					.Target = bCooked ? CookedArchiveTarget(GetAssetRuntimeConfiguration()) : FArchiveTarget{},
+					.ValidatedBulk = Flight.Work->Bulk ? &*Flight.Work->Bulk : nullptr,
+					.ExistingPackage = Member.Existing, .ExistingObjects = Member.Existing ? &Member.ExistingObjects : nullptr};
+				if (auto Result = CreateExports(*Member.Linker, Member.Package, Options, Member.BoundImports, Slice); !Result)
+					return std::unexpected(std::move(Result.error()));
+				if (HasPendingExports(*Member.Linker)) return SuspendExports();
+				if (Group.size() > 1) Peers.emplace(Member.Vertex.Path, Member.Package);
+			}
+			for (auto& Member : Group)
+			{
+				DURIN_PROFILE_CPU_ZONE_NAMED("Asset.BindImports");
+				for (const auto& [Import, Target] : Member.Vertex.Flight->Imports)
+				{
+					const auto& Path = Target.GetPackagePath();
+					DPackage* Package = nullptr;
+					if (Path == Member.Vertex.Path) Package = Member.Package;
+					else if (auto Peer = Peers.find(Path); Peer != Peers.end()) Package = Peer->second;
+					else Package = FindResidentPackage(Path);
+					auto* Object = Package ? Private::FindPackageObject(Package, Target) : nullptr;
+					if (Object)
+					{
+						Member.BoundImports.emplace(Import, Object);
+						// Other request interests can disappear while an export is suspended.
+						if (Slice) Member.ImportPins.emplace_back(Object);
+					}
+					else if (bCooked)
+						return Error(AssetLoadErrors::MissingDependency, std::format("Missing cooked dependency '{}'.", Target.ToString()));
+				}
+			}
+			State.Phase = EPhase::Preload;
+		}
+		// Each pass finishes for the entire component before its successor.
+		// Only a singleton can suspend, with its cursor owned by the linker.
+		auto RunPass = [&](auto&& Members, auto Pass, EPhase Next) -> FPackageResult {
+			for (auto& Member : Members)
+			{
+				if (auto Result = Pass(*Member.Linker, Slice); !Result)
+					return std::unexpected(std::move(Result.error()));
+				if (HasPendingExports(*Member.Linker)) return SuspendExports();
+			}
+			State.Phase = Next;
+			return Group.front().Package;
+		};
+		if (State.Phase == EPhase::Preload)
+		{
+			DURIN_PROFILE_CPU_ZONE_NAMED("Asset.PreloadExports");
+			auto Result = RunPass(Group | std::views::reverse, PreloadExports, EPhase::Validate);
+			if (!Result || !*Result) return Result;
+		}
+		if (State.Phase == EPhase::Validate)
+		{
 			DURIN_PROFILE_CPU_ZONE_NAMED("Asset.ValidateComponent");
-			if (auto Result = Member->Validate(); !Result) return Result;
+			auto Result = RunPass(Group, ValidateExports, EPhase::PostLoad);
+			if (!Result || !*Result) return Result;
 		}
-		// Allocate the explicit operation's ownership entries before notifications.
+		if (State.Phase == EPhase::PostLoad)
+		{
+			DURIN_PROFILE_CPU_ZONE_NAMED("Asset.PostLoadComponent");
+			auto Result = RunPass(Group | std::views::reverse, PostLoadExports, EPhase::DeferredPostLoad);
+			if (!Result || !*Result) return Result;
+		}
 		if (GOwnedLoadPackages)
 		{
 			GOwnedLoadPackages->reserve(GOwnedLoadPackages->size() + Group.size());
 			for (const auto& Member : Group)
-				if (!Member->bRestoring) GOwnedLoadPackages->emplace_back(Member->Package.Get());
+				if (!Member.Existing) GOwnedLoadPackages->emplace_back(Member.Package);
 		}
-		for (const auto& Member : Group) Member->Phase = ELoadPhase::PostLoading;
-		for (const auto& Member : Group)
 		{
-			DURIN_PROFILE_CPU_ZONE_NAMED("Asset.PostLoadComponent");
-			Member->PostLoad();
-		}
-		for (const auto& Member : Group)
-		{
-			PendingLoads.erase(Member->Path);
-			CompletionStack.pop_back();
-		}
-		// Publication adds no cache owner and does not schedule global collection.
-		return {};
-	}
-
-	auto FAssetLoadService::DiscardIncomplete(uint64 FirstIndex) noexcept -> void
-	{
-		// Hide every candidate first. Physical retirement can run object callbacks.
-		for (const auto& Record : CompletionStack)
-			if (Record->Index >= FirstIndex)
+			FNotificationScope Notifications(Component);
+			for (auto& Member : Group | std::views::reverse)
 			{
-				Record->Phase = ELoadPhase::Failed;
-				if (DPackage* Package = Record->Package.Get())
-				{
-					if (Record->bRestoring)
-					{
-						for (auto* Object : GDObjectArray.GetObjectHierarchy(Package, EObjectQueryScope::IncludeUnpublished))
-							if (!Object->IsGarbage() && !Record->ExistingObjects.contains(Object))
-								MarkObjectHierarchyAsGarbage(Object);
-					}
-					else
-					{
-						MarkObjectHierarchyAsGarbage(Package);
-						Package->RetireGarbageRegistration();
-					}
-				}
+				DURIN_PROFILE_CPU_ZONE_NAMED("Asset.DeferredPostLoadComponent");
+				DURIN_PROFILE_CPU_ZONE_TEXT(std::format("execution={}", Member.Vertex.Flight->ExecutionId));
+				DeferredPostLoadExports(*Member.Linker);
 			}
-		while (!CompletionStack.empty() && CompletionStack.back()->Index >= FirstIndex)
-		{
-			PendingLoads.erase(CompletionStack.back()->Path);
-			CompletionStack.pop_back();
 		}
-	}
-
-	auto FAssetLoadService::LoadPackageInternal(FPendingLoad& Record, FPackageLoadInputs& Inputs)
-		-> std::expected<void, UnifiedError::FError>
-	{
-		const auto& Path = Record.Path;
-		AssetPrivate::FScopedObjectLoadPhase LoadPhase(Path, AssetPrivate::EObjectLoadPhase::ReadPackage);
-		DURIN_PROFILE_CPU_ZONE_NAMED("Asset.LoadPackage");
-		auto Read = Inputs.Get(Path);
-		if (!Read) return std::unexpected(std::move(Read.error()));
-		const auto& Input = **Read;
-		if (!Input.Result)
-		{
-			if (Record.bRestoring && Input.Result.error().Is(AssetLoadErrors::NotFound))
-				return Error(AssetLoadErrors::StaleData, "Package image is missing. Reload the full package.");
-			return Input.Result;
-		}
-		const auto& PhysicalPath = Input.PhysicalPath;
-		const FByteView Bytes = Input.Bytes;
-		const auto MainDigest = FXxHash128::HashBuffer(Bytes);
-		if (RuntimeConfiguration.IsCooked())
-		{
-			if (auto Valid = FAssetRuntimeState::Get().ValidateCookedPackage(Path, MainDigest); !Valid) return Valid;
-		}
-		if (Record.bRestoring)
-		{
-			const auto Expected = Record.Package->GetDiskImageDigest();
-			if (MainDigest != Expected)
-				return Error(Durin::AssetLoadErrors::StaleData, "Package image changed. Reload the full package.");
-			auto Current = FFileHelper::HashFileXx128(PhysicalPath);
-			if (!Current || *Current != Expected)
-				return Error(AssetLoadErrors::StaleData, "Captured package image is stale. Reload the full package.");
-		}
-		AssetPrivate::FAssetPackageReadContext ReadContext{
-			.PackageBytes = Bytes, .PackagePath = Path,
-			.PhysicalBulkBytes = Input.BulkBytes,
-			.bResourceBackedBulk = true,
-			.bCooked = RuntimeConfiguration.IsCooked(),
-			.MainDigest = MainDigest, .PhysicalPath = PhysicalPath};
-		{
-			ReadContext.ExistingPackage = Record.bRestoring ? Record.Package.Get() : nullptr;
-			ReadContext.ExistingObjects = Record.bRestoring ? &Record.ExistingObjects : nullptr;
-			ReadContext.DependencyLoadPolicy = AssetPrivate::FAssetPackageDependencyLoadPolicy{
-				.ResolvePackage = [this, &Record, &Inputs](const FPackagePath& Dependency, DPackage*& Out) {
-					return ResolveDependencyPackage(Record, Inputs, Dependency, Out);
-				},
-				.ResolveObject = [this, &Record, &Inputs](const FSoftObjectPath& Object, DObject*& Out) {
-					return ResolveDependencyObject(Record, Inputs, Object, Out);
-				},
-			};
-			ReadContext.DeferCompletion = [&Record](std::function<std::expected<void, Durin::UnifiedError::FError>()> Validate, std::function<void()> Notify) {
-				Record.Validate = std::move(Validate);
-				Record.PostLoad = std::move(Notify);
-				Record.Phase = ELoadPhase::ValuesRestored;
-			};
-			DPackage* Package = nullptr;
-			return AssetPrivate::TaggedPackage::Load(
-				ReadContext, Package,
-				[&](DPackage* LoadedPackage) -> std::expected<void, Durin::UnifiedError::FError> {
-					if (!LoadedPackage || FindPackage(Path.GetView()) != LoadedPackage || (Record.Package && Record.Package.Get() != LoadedPackage))
-						return Error(Durin::AssetLoadErrors::AlreadyExists, "The package skeleton is already resident.");
-					Record.Package.Reset(LoadedPackage);
-					Record.Phase = ELoadPhase::Skeleton;
-					return {};
-				},
-				{});
-		}
+		if (Schedule.CatalogRevision != GetAssetCatalogRevision())
+			return Error(AssetLoadErrors::StaleData, "Asset catalog changed during component notification. Retry the request.");
+		for (const auto& Member : Group)
+			if (auto Valid = Member.Vertex.Flight->Work->CheckGeneration(); !Valid)
+				return std::unexpected(std::move(Valid.error()));
+		// Transfer the skeleton's pins without a second object hierarchy walk.
+		for (auto& Member : Group)
+			Member.Vertex.Flight->PublishedPins = TakeExportPins(*Member.Linker);
+		// Publication observers can reenter the loader. Retire all archive routes first.
+		for (auto& Member : Group) Member.Linker.reset();
+		State.bPublished = true;
+		Batch.Publish();
+		return Group.front().Vertex.Flight == Component.front().Flight ? Group.front().Package
+			: FindResidentPackage(Component.front().Path);
 	}
 
 	auto FAssetLoadService::FindResidentPackage(const FPackagePath& Path) const -> DPackage*

@@ -162,6 +162,8 @@ namespace Durin
 			if (auto Ready = Runtime.CheckRequestAdmission(); !Ready) return {.Error = Ready.error()};
 			if (Runtime.GetRuntimeConfiguration().IsCooked())
 				return WriteFailure(AssetWriteErrors::ReadOnlyMode, "Cooked packages cannot be saved.");
+			if (Package && Package->IsGraphPrivate() && Package->OwnsPackageRegistration())
+				return WriteFailure(AssetLoadErrors::InUse, "An incomplete package cannot be saved.");
 			if (!Package || !Package->IsAssetPackage() || Package->IsGraphPrivate())
 				return WriteFailure(AssetWriteErrors::InvalidData, "A live persistent package is required.");
 			return {};

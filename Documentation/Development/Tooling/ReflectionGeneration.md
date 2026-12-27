@@ -253,6 +253,13 @@ owning namespace blocks before any `GENERATED_BODY()` expansion. It includes:
 
 ## Generated Source Contract
 
+The `DCLASS` specifiers `AsyncConstruct`, `AsyncRestore`, `AsyncValidate` and
+`AsyncPostLoad` declare independent native capabilities. DHT emits the
+corresponding `EClassFlags` only on the declaring class. Any combination is
+allowed. Duplicates are errors. An omitted flag leaves
+that operation on the object owner. See the
+[loading contract](../../Runtime/Assets/Packages/ObjectLoading.md#private-construction-and-restore).
+
 The generated source defines each per-type helper, statics record, and
 registration-info entity inside the same owning namespace. It includes:
 

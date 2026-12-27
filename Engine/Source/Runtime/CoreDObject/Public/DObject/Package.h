@@ -101,6 +101,8 @@ namespace Durin
 		// Withdraw a garbage-marked asset generation before physical GC.
 		// Keeps its diagnostic identity; later destruction cannot remove a replacement.
 		COREDOBJECT_API auto RetireGarbageRegistration() -> void;
+		// Registration owns the name and resources even before public lookup is enabled.
+		COREDOBJECT_API auto OwnsPackageRegistration() const -> bool;
 		auto IsGraphPrivate() const -> bool { return bGraphPrivate; }
 		auto IsPreparedAssetPackage() const -> bool { return bPrepared; }
 		COREDOBJECT_API auto RelocateAssetPackage(const FPackagePath& InPath, ERenameFlags Flags = ERenameFlags::None) -> bool;
@@ -135,6 +137,7 @@ namespace Durin
 		friend COREDOBJECT_API auto PublishNewPackages(std::span<DPackage* const> Packages) -> std::expected<void, UnifiedError::FError>;
 		auto CommitPreparedPackageRegistration(DPackage* Previous) noexcept -> void;
 		friend class FObjectGraphReplacement;
+		friend class FPackageLoadBatch;
 		// Mounted package identity; invalid only for compiled-in metadata packages.
 		FPackagePath PackagePath;
 

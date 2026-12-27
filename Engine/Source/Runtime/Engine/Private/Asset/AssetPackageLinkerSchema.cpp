@@ -227,6 +227,11 @@ namespace Durin::AssetPrivate::LinkerSchema
 
 	auto FLoadSchema::FindOwner(FName Name) -> DStructBase*
 	{
+		if (Types)
+		{
+			const auto It = Types->find(Name);
+			return It == Types->end() ? nullptr : It->second;
+		}
 		if (Name != LastOwnerName)
 		{
 			LastOwnerName = Name;
@@ -247,22 +252,30 @@ namespace Durin::AssetPrivate::LinkerSchema
 
 	namespace
 	{
-		// Registry lookups are local to this preprocessing pass. Evidence and the
-		// normalized tables use the same resolved identity, rather than two walks.
+		// Keep only canonical identities after normalizing stored aliases.
 		class FIdentityNormalizer
 		{
 		public:
+			explicit FIdentityNormalizer(FBoundTypes& Bound) : Bound(Bound) {}
 			auto Class(std::string& Name) -> DClass*
 			{
 				const auto [It, Added] = Classes.try_emplace(Name);
-				if (Added) It->second = FindClassBySerializedName(FName(Name));
+				if (Added)
+				{
+					It->second = FindClassBySerializedName(FName(Name));
+					if (It->second) Bound.emplace(It->second->GetQualifiedName(), It->second);
+				}
 				if (It->second) Name = It->second->GetQualifiedName().ToString();
 				return It->second;
 			}
 			auto Struct(std::string& Name) -> DStruct*
 			{
 				const auto [It, Added] = Structs.try_emplace(Name);
-				if (Added) It->second = FindStructBySerializedName(FName(Name));
+				if (Added)
+				{
+					It->second = FindStructBySerializedName(FName(Name));
+					if (It->second) Bound.emplace(It->second->GetQualifiedName(), It->second);
+				}
 				if (It->second) Name = It->second->GetQualifiedName().ToString();
 				return It->second;
 			}
@@ -281,6 +294,7 @@ namespace Durin::AssetPrivate::LinkerSchema
 				if (It->second) Name = It->second->NamePrivate.ToString();
 			}
 		private:
+			FBoundTypes& Bound;
 			std::unordered_map<std::string, DClass*> Classes;
 			std::unordered_map<std::string, DStruct*> Structs;
 			std::unordered_map<std::string, DEnum*> Enums;
@@ -288,11 +302,11 @@ namespace Durin::AssetPrivate::LinkerSchema
 		};
 	}
 
-	auto FixupSerializedNames(ObjectPackage::FLinkerTables& Linker,
+	auto FLoadSchema::FixupSerializedNames(ObjectPackage::FLinkerTables& Linker,
 		uint64& OutCount, std::vector<FAssetCanonicalizationEvidence>* OutEvidence) -> std::expected<void, Durin::UnifiedError::FError>
 	{
 		const auto& PackagePath = Linker.Metadata.PackagePath;
-		FIdentityNormalizer Normalize;
+		FIdentityNormalizer Normalize(Types.emplace());
 		std::vector<FAssetCanonicalizationEvidence> Evidence;
 		uint64 Count = 0;
 		using K = ObjectPackage::EValueKind;

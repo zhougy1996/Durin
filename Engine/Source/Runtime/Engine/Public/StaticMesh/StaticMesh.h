@@ -90,7 +90,7 @@ namespace Durin
 
 
 	// Owns imported mesh metadata, material slots, and rebuilt render resources.
-	DCLASS()
+	DCLASS(AsyncValidate)
 	class DStaticMesh : public DObject, public IInterface_CollisionDataProvider
 	{
 		GENERATED_BODY()
@@ -231,6 +231,7 @@ namespace Durin
 #endif
 		auto GetCookedRenderData() const -> const FBulkData& { return CookedRenderData; }
 		auto GetCookedCollisionData() const -> const FBulkData& { return CookedCollisionData; }
+		ENGINE_API auto IsReadyForAsyncPostLoad() const -> bool override;
 		ENGINE_API auto ValidateLoadedObjectGraph(const FObjectGraphLoadContext& Context) const -> std::expected<void, FObjectValidationError> override;
 		ENGINE_API auto PostLoad() -> void override;
 	private:

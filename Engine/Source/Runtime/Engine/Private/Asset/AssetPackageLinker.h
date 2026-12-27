@@ -1,10 +1,13 @@
 #pragma once
+#include "CoreMinimal.h"
 #include "PackageLoadTransaction.h"
 #include "Misc/UnifiedError.h"
 #include "Asset/LoadErrors.h"
 
-#include "CoreMinimal.h"
 #include "EngineAPI.h"
+#include "DObject/StrongObjectPtr.h"
+#include "DObject/Internal/ObjectLoading.h"
+#include "Threading/ThreadEvent.h"
 #include "DObject/PackageCapture.h"
 
 #include "AssetSubsystemFwd.h"
@@ -17,6 +20,22 @@
 
 namespace Durin::AssetPrivate
 {
+	class FValidatedLoosePackage;
+	struct FExportTestHooks
+	{
+		bool bOwnerOnly = false;
+		std::function<void(const FPackagePath&, const DClass*, ELoadingOperation, bool)> ObserveWorker;
+	};
+	ENGINE_API auto SetExportHooksForTests(FExportTestHooks Hooks) -> void;
+
+	struct FExportLanes
+	{
+		FPackageLoadBatch& Batch;
+		std::shared_ptr<FThreadEvent> Progress;
+		uint64 ExecutionId;
+		int32 Priority;
+	};
+
 	struct FLinkerLoadOptions
 	{
 		std::function<std::expected<void, Durin::UnifiedError::FError>(DPackage*)> OnSkeletonReady;
@@ -27,13 +46,12 @@ namespace Durin::AssetPrivate
 		FArchiveTarget Target;
 		FPackageResourceHandle BulkResource;
 		std::string_view LooseBulkPath;
+		const FValidatedLoosePackage* ValidatedBulk = nullptr;
 		std::optional<FAssetPackageDependencyLoadPolicy> DependencyLoadPolicy;
 		// Keep capture objects out of public package/object lookup. Requires a closed load policy.
 		bool bPrivateGraph = false;
 		DPackage* ExistingPackage = nullptr;
 		const std::unordered_set<DObject*>* ExistingObjects = nullptr;
-		// Ordinary loading transfers candidate completion to its component owner.
-		std::function<void(std::function<std::expected<void, Durin::UnifiedError::FError>()>, std::function<void()>)> DeferCompletion;
 	};
 
 	// A validated saved closure; the caller owns path admission and edit/save leases.
@@ -109,6 +127,24 @@ namespace Durin::AssetPrivate
 		DPackage* Package,
 		const FAssetPackageCaptureOptions& Options,
 		ObjectPackage::FLinkerTables& OutLinker) -> std::expected<void, FPackageCaptureError>;
+
+	// A validated summary has no live objects. A component owns all object
+	// work from CreateExports through publication or rollback.
+	struct FLinkerEvents;
+	using FLinkerResult = std::expected<void, UnifiedError::FError>;
+	auto PrepareLinker(FLinkerEvents& Events, ObjectPackage::FLinkerTables Linker, bool bCooked) -> FLinkerResult;
+	auto MakeLinkerEvents() -> std::shared_ptr<FLinkerEvents>;
+	auto GetLinkerTables(const FLinkerEvents& Events) -> const ObjectPackage::FLinkerTables&;
+	using FBoundImports = std::unordered_map<FSoftObjectPath, DObject*>;
+	auto CreateExports(FLinkerEvents& Events, DPackage*& OutPackage, const FLinkerLoadOptions& Options,
+		const FBoundImports& Imports, FExportLanes* Lanes) -> FLinkerResult;
+	auto HasPendingExports(const FLinkerEvents& Events) -> bool;
+	auto CanAdvanceExports(const FLinkerEvents& Events) -> bool;
+	auto TakeExportPins(FLinkerEvents& Events) -> std::vector<TStrongObjectPtr<DObject>>;
+	auto PreloadExports(FLinkerEvents& Events, FExportLanes* Lanes = nullptr) -> FLinkerResult;
+	auto ValidateExports(FLinkerEvents& Events, FExportLanes* Lanes = nullptr) -> FLinkerResult;
+	auto PostLoadExports(FLinkerEvents& Events, FExportLanes* Lanes = nullptr) -> FLinkerResult;
+	auto DeferredPostLoadExports(FLinkerEvents& Events) -> void;
 
 	auto ApplyLivePackageLinker(
 		ObjectPackage::FLinkerTables Linker,

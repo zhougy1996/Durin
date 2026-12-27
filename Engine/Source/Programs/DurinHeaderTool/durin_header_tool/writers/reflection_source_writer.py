@@ -249,11 +249,7 @@ def _class_definitions(class_info: ReflectedClassInfo, symbols: ExportedSymbols,
     builder: list[str] = []
     generated_statics_name = class_info.generated_statics_name
     constructor_mode = _constructor_mode(class_info)
-    class_flags = []
-    if class_info.is_abstract:
-        class_flags.append("Durin::EClassFlags::Abstract")
-    if class_info.no_class_default_object:
-        class_flags.append("Durin::EClassFlags::NoClassDefaultObject")
+    class_flags = [f"Durin::EClassFlags::{flag}" for flag in class_info.class_flags]
     class_flags_expression = " | ".join(class_flags) if class_flags else "Durin::EClassFlags::None"
     builder.append(f"Durin::FClassRegistrationInfo {class_info.registration_info_name};\n\n")
 

@@ -9,7 +9,7 @@
 namespace Durin
 {
 	// Owns a concrete scalar constant value.
-	DCLASS()
+	DCLASS(AsyncConstruct, AsyncRestore)
 	class DMaterialExpressionScalarConstant : public DMaterialExpression
 	{
 		GENERATED_BODY()
@@ -36,7 +36,7 @@ namespace Durin
 	};
 
 	// Owns a concrete vector2 constant value.
-	DCLASS()
+	DCLASS(AsyncConstruct, AsyncRestore)
 	class DMaterialExpressionVector2Constant : public DMaterialExpression
 	{
 		GENERATED_BODY()
@@ -64,7 +64,7 @@ namespace Durin
 	};
 
 	// Owns a concrete vector3 constant value.
-	DCLASS()
+	DCLASS(AsyncConstruct, AsyncRestore)
 	class DMaterialExpressionVector3Constant : public DMaterialExpression
 	{
 		GENERATED_BODY()
@@ -96,7 +96,7 @@ namespace Durin
 	};
 
 	// Owns a concrete vector4 constant value.
-	DCLASS()
+	DCLASS(AsyncConstruct, AsyncRestore)
 	class DMaterialExpressionVector4Constant : public DMaterialExpression
 	{
 		GENERATED_BODY()

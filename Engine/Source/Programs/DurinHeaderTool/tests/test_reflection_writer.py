@@ -130,13 +130,19 @@ class TestReflectionWriterIntegration:
         assert "DEFINE_DEFAULT_OBJECT_INITIALIZER_CONSTRUCTOR_CALL(AAbstractActor)" not in abstract_macros
 
 
+    def test_loading_capabilities_are_explicit_and_independent(self):
+        assert "Durin::EClassFlags::AsyncConstruct | Durin::EClassFlags::AsyncRestore," in self.generated_cpp
+        assert "Durin::EClassFlags::AsyncRestore | Durin::EClassFlags::AsyncValidate | Durin::EClassFlags::AsyncPostLoad," in self.generated_cpp
+        assert self.generated_cpp.count("Durin::EClassFlags::AsyncRestore") == 2
+        assert self.generated_cpp.count("Durin::EClassFlags::AsyncConstruct") == 1
+
     def test_no_class_default_object_emits_flag_with_constructor(self):
         class_info = next(
             class_info
             for class_info in self.header_info.classes
             if class_info.qualified_name == "Fixture::AInfrastructure"
         )
-        assert class_info.no_class_default_object
+        assert class_info.class_flags == ("NoClassDefaultObject",)
         definition = self.generated_cpp.split(
             "Durin::DClass* AInfrastructure::GetPrivateStaticClass()", 1
         )[1].split(

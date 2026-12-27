@@ -2,6 +2,7 @@
 #include "Misc/UnifiedError.h"
 #include "Asset/LoadErrors.h"
 #include "AssetPackageLinker.h"
+#include "ValidatedLoosePackage.h"
 #include "AssetPackageTaggedCodec.h"
 #include "AssetPackageLinkerSchema.h"
 #include "Engine/World.h"
@@ -24,6 +25,9 @@
 #include "DObject/PackageCapture.h"
 #include "DObject/StrongObjectPtr.h"
 #include "Threading/RunnableThread.h"
+#include "Tasks/Task.h"
+#include "Tasks/TaskScheduler.h"
+#include "Profiling/Profiling.h"
 
 namespace Durin::AssetPrivate
 {
@@ -115,6 +119,78 @@ namespace Durin::AssetPrivate
 			}
 		};
 
+		auto LexToString(ELoadingOperation Operation) -> std::string_view
+		{
+			switch (Operation)
+			{
+			case ELoadingOperation::Construct: return "create";
+			case ELoadingOperation::Restore: return "preload";
+			case ELoadingOperation::Validate: return "validate";
+			case ELoadingOperation::PostLoad: return "postload";
+			}
+			return "unknown";
+		}
+
+		FExportTestHooks ExportHooks;
+		constexpr size_t ExportsPerSlice = 32;
+
+		// The owner keeps the loader, bindings, archive and pin alive until Done.
+		// No object pointer or archive is released by a worker task.
+		struct FExportWork
+		{
+			std::unique_ptr<FLoadingObjectEvent> Access;
+			std::shared_ptr<FPackageExportRead> Read;
+			FThreadEvent Done;
+			std::exception_ptr Exception;
+			bool bRan = false;
+			bool bRejected = false;
+			bool bSubmitted = false;
+
+			auto Join() -> void { if (bSubmitted) Done.Wait(); }
+
+			template<ELoadingOperation Operation>
+			auto Launch(FExportLanes& Lanes, const FPackagePath& Path, size_t Index, DClass* Type, auto Body) -> void
+			{
+				(void)Tasks::Launch("Asset.Export", [this, Body, Path, Index, Type,
+					Id = Lanes.ExecutionId, Signal = Lanes.Progress, Observer = ExportHooks.ObserveWorker] {
+					try
+					{
+						DURIN_PROFILE_CPU_ZONE_NAMED("Asset.WorkerExport");
+						DURIN_PROFILE_CPU_ZONE_TEXT(std::format("execution={} export={} op={} type={} {}", Id, Index,
+							LexToString(Operation), Type->GetQualifiedName().ToString(), Path.GetView()));
+						FAssetLiveLoadGuard Guard(true, true);
+						if constexpr (Operation != ELoadingOperation::Construct)
+						{
+							bRan = Access->TryRunOnTarget([&](DObject&) {
+								if (Observer) Observer(Path, Type, Operation, true);
+								Body();
+								if (Observer) Observer(Path, Type, Operation, false);
+							});
+						}
+						else
+						{
+							if (Observer) Observer(Path, Type, Operation, true);
+							bRan = Body();
+							if (Observer) Observer(Path, Type, Operation, false);
+						}
+						bRejected = Guard.WasRejected();
+					}
+					catch (...) { Exception = std::current_exception(); }
+					Done.Trigger();
+					Signal->Trigger();
+				}, Lanes.Priority > 0 ? Tasks::ETaskPriority::High : Tasks::ETaskPriority::Normal);
+				bSubmitted = true;
+			}
+
+			auto Consume(FPackageLoadContext& Load) -> bool
+			{
+				require(Done.IsTriggered());
+				if (Exception) std::rethrow_exception(Exception);
+				if (bRejected) Load.Fail(FAssetLiveLoadGuard::RejectionError());
+				return bRan;
+			}
+		};
+
 		class FPackageLinkerLoader;
 		struct FObjectLoadBinding
 		{
@@ -133,14 +209,23 @@ namespace Durin::AssetPrivate
 			FPackageLinkerLoader() = default;
 			FPackageLinkerLoader(const FPackageLinkerLoader&) = delete;
 			auto operator=(const FPackageLinkerLoader&) -> FPackageLinkerLoader& = delete;
-			~FPackageLinkerLoader() { DetachExports(); }
+			~FPackageLinkerLoader() { if (Work) Work->Join(); DetachExports(); }
 
 			auto InspectValue(ObjectPackage::FPropertyTypeName Type, const ObjectPackage::FSerializedValue& Value,
 				const std::string* EvidencePath) -> void;
 			auto InitializePreload(const FLinkerLoadOptions& Options, FPackageLoadBindings InBindings) -> void;
 			auto DetachExports() -> void;
 			auto Preload(DObject* Object) -> void { PreloadPackageObject(Load, Object); }
-			auto PreloadExport(size_t Index) -> void;
+			auto PreloadExport(size_t Index, FExportLanes* Lanes = nullptr) -> void;
+			auto Issue(FExportLanes* Lanes, ELoadingOperation Operation, DClass* Type, DObject* Target) -> bool
+			{
+				if (!Lanes || ExportHooks.bOwnerOnly || !IsTaskSchedulerRunning()) return false;
+				auto Access = Lanes->Batch.TryIssue(Operation, Type, Target);
+				if (!Access) return false;
+				Work = std::make_unique<FExportWork>();
+				Work->Access = std::move(Access);
+				return true;
+			}
 			auto RestoreOverrides(size_t ObjectIndex, std::unique_ptr<FOverriddenPropertyRestoreContext> Restoration) -> void;
 
 			ObjectPackage::FLinkerTables Linker;
@@ -158,6 +243,11 @@ namespace Durin::AssetPrivate
 			FPackageLoadBindings Bindings;
 			FArchiveState Context;
 			std::function<bool()> IsCancelled;
+			size_t CreateIndex = 0;
+			size_t PreloadIndex = 0;
+			bool bYielded = false;
+			std::unordered_set<DObject*> Pinned;
+			std::unique_ptr<FExportWork> Work;
 		};
 
 		// Authored dependencies must be admitted before construction. Migration evidence
@@ -236,7 +326,7 @@ namespace Durin::AssetPrivate
 			{
 				return Load.Fail(UnifiedError::FError{Durin::PackageReadErrors::UnsupportedVersion, VersionError});
 			}
-			if (auto Result = LinkerSchema::FixupSerializedNames(
+			if (auto Result = Load.Schema.FixupSerializedNames(
 				Linker, Application.Compatibility.CanonicalizedIdentityCount,
 				Application.Compatibility.Details ? &Application.Compatibility.Details->CanonicalizationEvidence : nullptr); !Result)
 			{
@@ -277,7 +367,7 @@ namespace Durin::AssetPrivate
 			bool bHasWorld = false;
 			for (FExportView& Object : Exports)
 			{
-				DClass* Class = Object.Class = FindClassByQualifiedName(FName(Object.Export->ClassName));
+				DClass* Class = Object.Class = Cast<DClass>(Load.Schema.FindOwner(FName(Object.Export->ClassName)));
 				if (!Class)
 				{
 					return Load.Fail(UnifiedError::FError{Durin::AssetLoadErrors::UnknownClass, std::format("Serialized class '{}' is unavailable. Enable its required plugin and restart, or restore its native provider, before editing or saving this package.", Object.Export->ClassName)}, Object.Path);
@@ -335,7 +425,8 @@ namespace Durin::AssetPrivate
 			}
 		}
 
-		auto CreateLinkerSkeleton(FPackageLinkerLoader& Application, std::vector<TStrongObjectPtr<DObject>>& Pins) -> void
+		auto CreateLinkerSkeleton(FPackageLinkerLoader& Application, std::vector<TStrongObjectPtr<DObject>>& Pins,
+			FExportLanes* Lanes = nullptr) -> void
 		{
 			auto& Load = Application.Load;
 			if (Load.IsError()) return;
@@ -344,8 +435,11 @@ namespace Durin::AssetPrivate
 			auto& Objects = Application.Objects;
 			auto* Package = Application.Package;
 			const auto Scope = Package->IsGraphPrivate() ? EObjectQueryScope::IncludeUnpublished : EObjectQueryScope::LiveOnly;
-			std::unordered_set<DObject*> Pinned;
-			for (size_t Index = 0; Index < Exports.size(); ++Index)
+			auto& Pinned = Application.Pinned;
+			auto& Index = Application.CreateIndex;
+			const auto End = Lanes ? std::min(Exports.size(), Index + ExportsPerSlice) : Exports.size();
+			Application.bYielded = false;
+			for (; Index < End; ++Index)
 			{
 				if (Application.IsCancelled && Application.IsCancelled())
 					return Load.Fail(UnifiedError::FError{AssetLoadErrors::Cancelled, "Package graph preparation cancelled."});
@@ -357,7 +451,21 @@ namespace Durin::AssetPrivate
 				}
 				DObject* Outer = Descriptor.OuterId == 0 ? static_cast<DObject*>(Package)
 					: Objects[static_cast<size_t>(Descriptor.OuterId - 1)];
-				DObject* Object = FindExistingInner(Outer, Descriptor.Export->ObjectName, Scope);
+				const bool bResumed = bool(Application.Work);
+				TStrongObjectPtr<DObject> Handoff;
+				DObject* Object = nullptr;
+				if (auto Work = std::move(Application.Work))
+				{
+					if (Work->Consume(Load))
+					{
+						if (Load.IsError()) return;
+						Handoff = Work->Access->RegisterConstructed();
+						if (!Handoff) return Load.Fail(UnifiedError::FError{AssetLoadErrors::AlreadyExists,
+							"Export identity changed during construction."}, Descriptor.Path);
+						Object = Handoff.Get();
+					}
+				}
+				if (!Object) Object = FindExistingInner(Outer, Descriptor.Export->ObjectName, Scope);
 				if (Object && Object->GetClass() != Class)
 				{
 					return Load.Fail(UnifiedError::FError{Durin::AssetLoadErrors::TypeMismatch, "Existing default inner has a different class."}, Descriptor.Path);
@@ -368,10 +476,18 @@ namespace Durin::AssetPrivate
 						Class, Outer, FName(Descriptor.Export->ObjectName), Class->GetStructureSize(),
 						Descriptor.Export->ObjectFlags};
 					Parameters.Purpose = EObjectConstructionPurpose::AssetLoad;
+					if (!bResumed && Application.Issue(Lanes, ELoadingOperation::Construct, Class, Outer))
+					{
+						auto* Work = Application.Work.get();
+						Work->Launch<ELoadingOperation::Construct>(*Lanes, Application.Linker.Metadata.PackagePath, Index, Class,
+							[Work, Parameters] { return Work->Access->TryConstruct(Parameters.Name, Parameters.Flags); });
+						Application.bYielded = true;
+						return;
+					}
 					Object = StaticConstructObject(Parameters);
 					if (Object) DObjectForceRegistration(Object);
 				}
-				else if (!Application.IsExisting(Object))
+				else if (!Handoff && !Application.IsExisting(Object))
 				{
 					// The outer constructor may have created this default subobject already.
 					Object->ClearFlags(EObjectFlags::Standalone | EObjectFlags::Transactional | EObjectFlags::Public);
@@ -391,7 +507,8 @@ namespace Durin::AssetPrivate
 							if (Pinned.insert(Child).second) Pins.emplace_back(Child);
 				}
 			}
-			return;
+			Application.bYielded = Index != Exports.size();
+			if (!Application.bYielded) Pinned.clear();
 		}
 
 		auto FPackageLinkerLoader::InitializePreload(const FLinkerLoadOptions& Options, FPackageLoadBindings InBindings) -> void
@@ -472,8 +589,15 @@ namespace Durin::AssetPrivate
 			}
 		}
 
-		auto FPackageLinkerLoader::PreloadExport(size_t Index) -> void
+		auto FPackageLinkerLoader::PreloadExport(size_t Index, FExportLanes* Lanes) -> void
 		{
+			if (Lanes && Work)
+			{
+				auto Finished = std::move(Work);
+				if (!Finished->Consume(Load) && !Load.IsError()) Load.SerializeValues(*Finished->Read);
+				Load.FinishExport(*Finished->Read);
+				return;
+			}
 			if (Load.IsError() || !Exports[Index].bNeedsLoad) return;
 			// Clearing before recursion is UE's NeedLoad cycle break. Completion is
 			// established by returning from the package's synchronous export traversal.
@@ -486,6 +610,17 @@ namespace Durin::AssetPrivate
 			const FPackageOverrideRestore Restore = [this, Index](FPackageLoadContext&, std::unique_ptr<FOverriddenPropertyRestoreContext> Evidence) {
 				RestoreOverrides(Index, std::move(Evidence));
 			};
+			if (Issue(Lanes, ELoadingOperation::Restore, Object->GetClass(), Object))
+			{
+				Work->Read = Load.BeginExport(*Object, Exports[Index].Export->Properties, Linker, Objects, Bindings,
+					Context, Context.bCooking ? FPackageOverrideRestore{} : Restore);
+				auto* Pending = Work.get();
+				Work->Launch<ELoadingOperation::Restore>(*Lanes, Linker.Metadata.PackagePath, Index, Object->GetClass(), [this, Pending] {
+					Load.SerializeValues(*Pending->Read);
+				});
+				bYielded = true;
+				return;
+			}
 			Load.SerializeExport(*Object, Exports[Index].Export->Properties, Linker, Objects, Bindings, Context,
 				Context.bCooking ? FPackageOverrideRestore{} : Restore);
 		}
@@ -511,17 +646,21 @@ namespace Durin::AssetPrivate
 			return;
 		}
 
-		auto PreloadLinkerExports(FPackageLinkerLoader& Loader) -> void
+		auto PreloadLinkerExports(FPackageLinkerLoader& Loader, FExportLanes* Lanes = nullptr) -> void
 		{
 			uint64 PropertyCount = 0;
 			if (FObjectLoadTimingSession::IsActive())
 				for (const auto& Export : Loader.Exports) PropertyCount += Export.Export->Properties.size();
 			FScopedObjectLoadPhase Phase(Loader.Linker.Metadata.PackagePath, EObjectLoadPhase::Preload, Loader.Objects.size(), PropertyCount);
-			for (DObject* Object : Loader.Objects)
+			auto& Index = Loader.PreloadIndex;
+			const auto End = Lanes ? std::min(Loader.Objects.size(), Index + ExportsPerSlice) : Loader.Objects.size();
+			Loader.bYielded = false;
+			for (; Index < End; ++Index)
 			{
-				Loader.Preload(Object);
-				if (Loader.Load.IsError()) return;
+				Loader.PreloadExport(Index, Lanes);
+				if (Loader.bYielded || Loader.Load.IsError()) return;
 			}
+			Loader.bYielded = Index != Loader.Objects.size();
 			Loader.Compatibility.DiscardedFieldCount = Loader.Load.DiscardedFieldCount;
 		}
 
@@ -559,17 +698,20 @@ namespace Durin::AssetPrivate
 
 	namespace
 	{
-		auto ValidateLoadedGraphs(std::span<DObject* const> Objects, const FObjectGraphLoadContext& Context)
-			-> std::expected<void, Durin::UnifiedError::FError>
+		auto ValidateLoadedObject(const DObject& Object, const FObjectGraphLoadContext& Context) -> FLinkerResult
+		{
+			const auto Validation = Object.ValidateLoadedObjectGraph(Context);
+			if (!Validation)
+				return std::unexpected(UnifiedError::FError{AssetLoadErrors::InvalidObjectGraph, std::format(
+					"Loaded graph '{}': {}", Object.GetObjectPath(), ToString(Validation.error()))});
+			return {};
+		}
+
+		auto ValidateLoadedGraphs(std::span<DObject* const> Objects, const FObjectGraphLoadContext& Context) -> FLinkerResult
 		{
 			FAssetLiveLoadGuard Guard(true);
 			for (const DObject* Object : Objects)
-			{
-				const auto Validation = Object->ValidateLoadedObjectGraph(Context);
-				if (!Validation)
-					return std::unexpected(UnifiedError::FError{AssetLoadErrors::InvalidObjectGraph, std::format(
-						"Loaded graph '{}': {}", Object->GetObjectPath(), ToString(Validation.error()))});
-			}
+				if (auto Result = ValidateLoadedObject(*Object, Context); !Result) return Result;
 			if (Guard.WasRejected()) return std::unexpected(FAssetLiveLoadGuard::RejectionError());
 			return {};
 		}
@@ -797,48 +939,172 @@ namespace Durin::AssetPrivate
 		}
 	}
 
-	auto ApplyLivePackageLinker(ObjectPackage::FLinkerTables Linker,
-		const FPackagePath& PackagePath, DPackage*& OutPackage,
-		const FLinkerLoadOptions& Options) -> std::expected<void, Durin::UnifiedError::FError>
+	struct FLinkerEvents
 	{
-		OutPackage = nullptr;
-		FAssetLiveLoadGuard LiveLoadGuard(Options.DependencyLoadPolicy
-			&& Options.DependencyLoadPolicy->bRejectImplicitLiveLoads);
-		if (!PackagePath.IsValid())
-		{
-			return LinkerApplyError(UnifiedError::FError{Durin::AssetLoadErrors::InvalidPath, "Live linker application requires a validated package path."});
-		}
-		if (Options.bPrivateGraph && Options.ExistingPackage)
-			return LinkerApplyError(UnifiedError::FError{Durin::AssetLoadErrors::InvalidObjectGraph, "Private package loading requires a separate candidate."});
-		if (Options.bPrivateGraph && (!Options.DependencyLoadPolicy
-			|| !Options.DependencyLoadPolicy->bRejectImplicitLiveLoads))
-		{
-			return LinkerApplyError(UnifiedError::FError{Durin::AssetLoadErrors::InvalidObjectGraph, "Private package loading requires an explicit closed dependency policy."});
-		}
-		if (Options.DependencyLoadPolicy
-			&& (!Options.DependencyLoadPolicy->ResolvePackage
-				|| !Options.DependencyLoadPolicy->ResolveObject
-				|| (!Options.DeferCompletion && !Options.DependencyLoadPolicy->Rollback)))
-		{
-			return LinkerApplyError(UnifiedError::FError{Durin::AssetLoadErrors::InvalidObjectGraph, "An explicit dependency load policy requires package, object, and rollback callbacks."});
-		}
-		if (Linker.Metadata.PackagePath != PackagePath)
-		{
-			return LinkerApplyError(UnifiedError::FError{Durin::AssetLoadErrors::InvalidPath, "Linker package identity does not match the requested package path."});
-		}
-		if (FindPackage(PackagePath.GetView()) != Options.ExistingPackage)
-		{
-			return LinkerApplyError(UnifiedError::FError{Durin::AssetLoadErrors::AlreadyExists, std::format("A package with the requested path '{}' is already live.", PackagePath.ToString())});
-		}
+		// Keep exports pinned until the loader has joined any outstanding task.
+		std::vector<TStrongObjectPtr<DObject>> Pins;
 		FPackageLinkerLoader Application;
+		size_t ValidationIndex = 0;
+		size_t PostLoadIndex = 0;
+		FXxHash128 MainDigest{};
+		bool bCooked = false;
+		bool bPrivate = false;
+		bool bScheduled = false;
+	};
+
+	auto SetExportHooksForTests(FExportTestHooks Hooks) -> void { ExportHooks = std::move(Hooks); }
+
+	auto HasPendingExports(const FLinkerEvents& Events) -> bool { return Events.Application.bYielded; }
+	auto CanAdvanceExports(const FLinkerEvents& Events) -> bool
+	{
+		return !Events.Application.Work || Events.Application.Work->Done.IsTriggered();
+	}
+
+	auto MakeLinkerEvents() -> std::shared_ptr<FLinkerEvents> { return std::make_shared<FLinkerEvents>(); }
+
+	auto PrepareLinker(FLinkerEvents& Events, ObjectPackage::FLinkerTables Linker, bool bCooked) -> FLinkerResult
+	{
+		auto& Application = Events.Application;
+		Events.bCooked = bCooked;
 		Application.Linker = std::move(Linker);
-		ValidateLinker(Application, Options);
+		ValidateLinker(Application, {.bCooked = bCooked});
 		if (Application.Load.IsError()) return std::unexpected(Application.Load.GetError());
+		return {};
+	}
+
+	auto GetLinkerTables(const FLinkerEvents& Events) -> const ObjectPackage::FLinkerTables&
+	{
+		return Events.Application.Linker;
+	}
+
+	auto PreloadExports(FLinkerEvents& Events, FExportLanes* Lanes) -> FLinkerResult
+	{
+		auto& Application = Events.Application;
+		FAssetLiveLoadGuard Guard(Events.bScheduled);
+		PreloadLinkerExports(Application, Lanes);
+		if (Application.bYielded && !Guard.WasRejected()) return {};
+		Application.DetachExports();
+		if (Guard.WasRejected()) return std::unexpected(FAssetLiveLoadGuard::RejectionError());
+		if (Application.Load.IsError()) return std::unexpected(Application.Load.GetError());
+		return {};
+	}
+
+	auto ValidateExports(FLinkerEvents& Events, FExportLanes* Lanes) -> FLinkerResult
+	{
+		auto& Loader = Events.Application;
+		const FObjectGraphLoadContext Context{.bCooked = Events.bCooked, .bPrivateGraph = Events.bPrivate};
+		FScopedObjectLoadPhase Timing(Loader.Linker.Metadata.PackagePath,
+			EObjectLoadPhase::ValidateLoadedGraph, Events.ValidationIndex == 0 && !Loader.Work ? Loader.Objects.size() : 0);
+		FAssetLiveLoadGuard Guard(true);
+		Loader.bYielded = false;
+		auto& Index = Events.ValidationIndex;
+		for (; Index < Loader.Objects.size(); ++Index)
+		{
+			auto* Object = Loader.Objects[Index];
+			if (auto Finished = std::move(Loader.Work))
+			{
+				const bool bRan = Finished->Consume(Loader.Load);
+				if (Loader.Load.IsError()) return std::unexpected(Loader.Load.GetError());
+				if (bRan) continue;
+			}
+			else if (Loader.Issue(Lanes, ELoadingOperation::Validate, Object->GetClass(), Object))
+			{
+				Loader.Work->Launch<ELoadingOperation::Validate>(*Lanes, Loader.Linker.Metadata.PackagePath,
+					Index, Object->GetClass(), [&Loader, Object, Context] {
+						if (auto Result = ValidateLoadedObject(*Object, Context); !Result)
+							Loader.Load.Fail(std::move(Result.error()));
+					});
+				Loader.bYielded = true;
+				return {};
+			}
+			DURIN_PROFILE_CPU_ZONE_NAMED("Asset.ValidateExport");
+			DURIN_PROFILE_CPU_ZONE_TEXT(Object->GetClass()->GetQualifiedName().ToString());
+			if (auto Result = ValidateLoadedObject(*Object, Context); !Result) return Result;
+			if (Guard.WasRejected()) return std::unexpected(FAssetLiveLoadGuard::RejectionError());
+		}
+		return {};
+	}
+
+	static auto BeginPostLoad(FLinkerEvents& Events) -> void
+	{
+		auto& Application = Events.Application;
+		auto* Package = Application.Package;
+		auto& Objects = Application.Objects;
+		const auto& Metadata = Application.Linker.Metadata;
+		const bool bRestoring = Application.ExistingObjects != nullptr;
+#if DURIN_WITH_EDITORONLY_DATA
+		auto& Thumbnails = Application.Linker.Thumbnails;
+		if (!bRestoring)
+			Package->SetThumbnailMap(Thumbnails.empty() ? nullptr : std::make_unique<FThumbnailMap>(std::move(Thumbnails)));
+#endif
+		Package->RecordDiskExports(FPackageExportSnapshot(Objects), Events.MainDigest, Metadata.Summary.PackageFlags);
+		if (!bRestoring) Package->ClearDirty();
+		for (auto* Object : Objects)
+			if (!Application.IsExisting(Object)) Object->MarkPendingPostLoad();
+	}
+
+	auto PostLoadExports(FLinkerEvents& Events, FExportLanes* Lanes) -> FLinkerResult
+	{
+		auto& Loader = Events.Application;
+		auto& Index = Events.PostLoadIndex;
+		if (!Index) BeginPostLoad(Events);
+		if (!Lanes) return {};
+		Loader.bYielded = false;
+		if (auto Finished = std::move(Loader.Work))
+		{
+			Finished->Consume(Loader.Load);
+			if (Loader.Load.IsError()) return std::unexpected(Loader.Load.GetError());
+		}
+		// Advance before dispatch. If GC declines the borrow, the object's
+		// pending bit still admits it to the owner pass without resubmission.
+		while (Index < Loader.Objects.size())
+		{
+			const auto ExportIndex = Loader.Objects.size() - Index - 1;
+			++Index;
+			auto* Object = Loader.Objects[ExportIndex];
+			if (Loader.IsExisting(Object) || !Loader.Issue(Lanes, ELoadingOperation::PostLoad, Object->GetClass(), Object))
+				continue;
+			Loader.Work->Launch<ELoadingOperation::PostLoad>(*Lanes, Loader.Linker.Metadata.PackagePath,
+				ExportIndex, Object->GetClass(), [Object] { Object->ConditionalPostLoad(); });
+			Loader.bYielded = true;
+			break;
+		}
+		return {};
+	}
+
+	auto DeferredPostLoadExports(FLinkerEvents& Events) -> void
+	{
+		auto& Application = Events.Application;
+		auto* Package = Application.Package;
+		FScopedObjectLoadPhase Timing(Application.Linker.Metadata.PackagePath, EObjectLoadPhase::PostLoad, Application.Objects.size());
+		for (size_t Reverse = Application.Objects.size(); Reverse > 0; --Reverse)
+			Application.Objects[Reverse - 1]->ConditionalPostLoad();
+		auto& Report = Application.Compatibility;
+		Package->SetCanonicalResaveRecommended(Package->IsCanonicalResaveRecommended()
+			|| Report.CanonicalizedIdentityCount != 0
+			|| Report.DeprecatedFieldRouteCount != 0 || Report.DiscardedFieldCount != 0);
+		Report.TransferAudit();
+	}
+
+	auto TakeExportPins(FLinkerEvents& Events) -> std::vector<TStrongObjectPtr<DObject>>
+	{
+		return std::move(Events.Pins);
+	}
+
+	static auto ApplyLinker(FLinkerEvents& Events, DPackage*& OutPackage, const FLinkerLoadOptions& Options,
+		const FBoundImports* ScheduledImports, FExportLanes* Lanes = nullptr) -> FLinkerResult
+	{
+		const bool bScheduled = ScheduledImports != nullptr;
+		auto& Application = Events.Application;
 		auto& Exports = Application.Exports;
 		auto& Objects = Application.Objects;
-		auto& Report = Application.Compatibility;
-
-		DPackage* Package = Options.ExistingPackage ? Options.ExistingPackage
+		const auto& PackagePath = Application.Linker.Metadata.PackagePath;
+		Events.MainDigest = Options.MainDigest;
+		Events.bPrivate = Options.bPrivateGraph;
+		Events.bScheduled = bScheduled;
+		FAssetLiveLoadGuard LiveLoadGuard(Options.DependencyLoadPolicy
+			&& Options.DependencyLoadPolicy->bRejectImplicitLiveLoads);
+		DPackage* Package = bScheduled ? OutPackage : Options.ExistingPackage ? Options.ExistingPackage
 			: Options.bPrivateGraph ? CreatePreparedPackage(PackagePath) : CreatePackage(PackagePath);
 		if (!Package)
 		{
@@ -860,7 +1126,7 @@ namespace Durin::AssetPrivate
 					Options.OnSkeletonRollback(Package);
 			});
 			Cleanup([&] {
-				if (!Options.ExistingPackage && (!bSkeletonPublished || !Options.DeferCompletion))
+				if (!bScheduled && !Options.ExistingPackage)
 				{
 					MarkObjectHierarchyAsGarbage(Package);
 					if (Package->IsAssetPackage()) Package->RetireGarbageRegistration();
@@ -883,49 +1149,68 @@ namespace Durin::AssetPrivate
 		} Scope{Rollback};
 
 		// Install loose resources only once a live package owns their retirement.
-		auto BulkResource = Options.BulkResource;
-		if (!Options.LooseBulkPath.empty())
+		auto& BulkResource = Application.Bindings.BulkResource;
+		if (Objects.empty())
 		{
-			FScopedObjectLoadPhase BulkPhase(PackagePath, EObjectLoadPhase::InspectBulk);
-			const auto& Summary = Application.Linker.Metadata.Summary;
-			const auto Entries = TaggedPackage::CollectBulkEntries(Application.Linker);
-			auto Registration = GetPackageResourceManager().RegisterLoosePackage(
-				PackagePath.ToString(), std::filesystem::path(Options.LooseBulkPath),
-				{Summary.BulkDataSize, Summary.BulkDataHash}, Entries);
-			if (!Registration)
+			BulkResource = Options.BulkResource;
+			if (Options.ValidatedBulk || !Options.LooseBulkPath.empty())
 			{
-				const auto& Failure = Registration.error();
-				if (Options.ExistingPackage && Failure.Code == EPackageResourceRegistrationError::InvalidGeneration)
-					return LinkerApplyError(UnifiedError::FError{AssetLoadErrors::StaleData, "Bulk companion changed. Reload the full package."});
-				return LinkerApplyError(UnifiedError::FError{Failure.Code == EPackageResourceRegistrationError::ShuttingDown
-					? AssetLoadErrors::ShuttingDown : PackageReadErrors::CorruptFile, FormatPackageResourceRegistrationError(Failure)});
+				FScopedObjectLoadPhase BulkPhase(PackagePath, EObjectLoadPhase::InspectBulk);
+				const auto& Summary = Application.Linker.Metadata.Summary;
+				auto Registration = Options.ValidatedBulk
+					? Options.ValidatedBulk->Register(GetPackageResourceManager(), PackagePath.ToString())
+					: GetPackageResourceManager().RegisterLoosePackage(
+						PackagePath.ToString(), std::filesystem::path(Options.LooseBulkPath),
+						{Summary.BulkDataSize, Summary.BulkDataHash}, TaggedPackage::CollectBulkEntries(Application.Linker));
+				if (!Registration)
+				{
+					const auto& Failure = Registration.error();
+					if (Options.ExistingPackage && Failure.Code == EPackageResourceRegistrationError::InvalidGeneration)
+						return LinkerApplyError(UnifiedError::FError{AssetLoadErrors::StaleData, "Bulk companion changed. Reload the full package."});
+					return LinkerApplyError(UnifiedError::FError{Failure.Code == EPackageResourceRegistrationError::ShuttingDown
+						? AssetLoadErrors::ShuttingDown : PackageReadErrors::CorruptFile, FormatPackageResourceRegistrationError(Failure)});
+				}
+				BulkResource = std::move(*Registration);
 			}
-			BulkResource = std::move(*Registration);
+
+			if (Options.ExistingPackage) Application.ExistingObjects = Options.ExistingObjects;
+			Application.Package = Package;
+			Objects.resize(Exports.size(), nullptr);
+
+			auto& Pins = Events.Pins;
+			Pins.reserve(Objects.size() + 1);
+			Pins.emplace_back(Package);
+			if (Application.ExistingObjects)
+				for (DObject* Object : *Application.ExistingObjects) Pins.emplace_back(Object);
 		}
 
-		if (Options.ExistingPackage) Application.ExistingObjects = Options.ExistingObjects;
-		Application.Package = Package;
-		Objects.resize(Exports.size(), nullptr);
-
-		std::vector<TStrongObjectPtr<DObject>> Pins;
-		Pins.reserve(Objects.size() + 1);
-		Pins.emplace_back(Package);
-		if (Application.ExistingObjects)
-			for (DObject* Object : *Application.ExistingObjects) Pins.emplace_back(Object);
-
 		{
-			FAssetLiveLoadGuard Guard(bool(Options.DeferCompletion));
-			CreateLinkerSkeleton(Application, Pins);
+			FAssetLiveLoadGuard Guard(bScheduled);
+			CreateLinkerSkeleton(Application, Events.Pins, Lanes);
 			if (Guard.WasRejected()) Application.Load.Fail(FAssetLiveLoadGuard::RejectionError());
 		}
 		if (Application.Load.IsError()) return std::unexpected(Application.Load.GetError());
 
 		if (LiveLoadGuard.WasRejected()) return std::unexpected(FAssetLiveLoadGuard::RejectionError());
+		if (Application.bYielded)
+		{
+			bFinalized = true;
+			return {};
+		}
 		// Choose sources once for this package; object archives only consume them.
 		const FPackageLoadBindings Bindings{
 			.BulkResource = std::move(BulkResource),
-			.ResolveExternalObject = [Policy = Options.DependencyLoadPolicy](const FSoftObjectPath& Path, DObject*& Object)
+			.ResolveExternalObject = [ScheduledImports, Policy = Options.DependencyLoadPolicy](const FSoftObjectPath& Path, DObject*& Object)
 				-> std::expected<void, UnifiedError::FError> {
+				if (ScheduledImports)
+				{
+					const auto It = ScheduledImports->find(Path);
+					if (It == ScheduledImports->end())
+						return LinkerApplyError(UnifiedError::FError{AssetLoadErrors::MissingDependency,
+							std::format("Missing dependency '{}'.", Path.ToString())});
+					Object = It->second;
+					return {};
+				}
 				if (Policy) return Policy->ResolveObject(Path, Object);
 				auto Loaded = FAssetRuntimeState::Get().GetLoadService().LoadObjectDetailed(Path, nullptr);
 				Object = Loaded.value_or(nullptr);
@@ -933,7 +1218,7 @@ namespace Durin::AssetPrivate
 				return {};
 			}};
 		{
-			FAssetLiveLoadGuard Guard(bool(Options.DeferCompletion));
+			FAssetLiveLoadGuard Guard(bScheduled);
 			Application.InitializePreload(Options, Bindings);
 			if (Guard.WasRejected()) Application.Load.Fail(FAssetLiveLoadGuard::RejectionError());
 		}
@@ -947,6 +1232,14 @@ namespace Durin::AssetPrivate
 				return PublishResult;
 			}
 			bSkeletonPublished = true;
+		}
+
+		// Scheduled loads resume only after every peer has an initialized skeleton.
+		if (bScheduled)
+		{
+			OutPackage = Package;
+			bFinalized = true;
+			return {};
 		}
 
 		{
@@ -972,69 +1265,58 @@ namespace Durin::AssetPrivate
 
 		}
 
-		{
-			FAssetLiveLoadGuard Guard(bool(Options.DeferCompletion));
-			PreloadLinkerExports(Application);
-			if (Guard.WasRejected()) Application.Load.Fail(FAssetLiveLoadGuard::RejectionError());
-		}
-		if (Application.Load.IsError()) return std::unexpected(Application.Load.GetError());
-
+		if (auto Result = PreloadExports(Events); !Result) return Result;
 		if (LiveLoadGuard.WasRejected()) return std::unexpected(FAssetLiveLoadGuard::RejectionError());
-		// Both completion callbacks can outlive the linker. Keep the table and
-		// its pins together until the component finishes PostLoad.
-		struct FLoadedExports
-		{
-			std::vector<DObject*> Objects;
-			std::vector<TStrongObjectPtr<DObject>> Pins;
-		};
-		Application.DetachExports();
-		auto Loaded = std::make_shared<FLoadedExports>(std::move(Objects), std::move(Pins));
-		auto Validate = [Loaded, PackagePath, bCooked = Options.bCooked, bPrivate = Options.bPrivateGraph]() {
-			FScopedObjectLoadPhase Timing(PackagePath, EObjectLoadPhase::ValidateLoadedGraph, Loaded->Objects.size());
-			return ValidateLoadedGraphs(Loaded->Objects, {.bCooked = bCooked, .bPrivateGraph = bPrivate});
-		};
-		std::vector<DObject*> RestoredObjects;
-		if (Options.ExistingPackage)
-			for (auto* Object : Loaded->Objects)
-				if (!Application.IsExisting(Object)) RestoredObjects.push_back(Object);
-		auto Notify = [
-#if DURIN_WITH_EDITORONLY_DATA
-			Thumbnails = std::move(Application.Linker.Thumbnails),
-#endif
-			Loaded, RestoredObjects = std::move(RestoredObjects), Package, PackagePath, MainDigest = Options.MainDigest,
-			DiskFlags = Application.Linker.Metadata.Summary.PackageFlags, bRestoring = bool(Options.ExistingPackage)]() mutable {
-#if DURIN_WITH_EDITORONLY_DATA
-			if (!bRestoring)
-				Package->SetThumbnailMap(Thumbnails.empty() ? nullptr : std::make_unique<FThumbnailMap>(std::move(Thumbnails)));
-#endif
-			Package->RecordDiskExports(FPackageExportSnapshot(Loaded->Objects), MainDigest, DiskFlags);
-			const auto& Objects = bRestoring ? RestoredObjects : Loaded->Objects;
-			FScopedObjectLoadPhase Timing(PackagePath, EObjectLoadPhase::PostLoad, Objects.size());
-			if (!bRestoring) Package->ClearDirty();
-			for (size_t Reverse = Objects.size(); Reverse > 0; --Reverse)
-			{
-				DObject* Object = Objects[Reverse - 1];
-				Object->PostLoad();
-				Object->ClearLoadedCustomVersions();
-				Object->ClearLoadedDeprecatedProperties();
-			}
-		};
-		if (Options.DeferCompletion) Options.DeferCompletion(std::move(Validate), std::move(Notify));
-		else
-		{
-			if (auto Result = Validate(); !Result) return Result;
-			Notify();
-			// Closed private policies still reject forbidden live side effects.
-			if (LiveLoadGuard.WasRejected()) return std::unexpected(FAssetLiveLoadGuard::RejectionError());
-		}
-
+		if (auto Result = ValidateExports(Events); !Result) return Result;
+		if (auto Result = PostLoadExports(Events); !Result) return Result;
+		DeferredPostLoadExports(Events);
+		if (LiveLoadGuard.WasRejected()) return std::unexpected(FAssetLiveLoadGuard::RejectionError());
 		OutPackage = Package;
-		Package->SetCanonicalResaveRecommended(Package->IsCanonicalResaveRecommended()
-			|| Report.CanonicalizedIdentityCount != 0
-			|| Report.DeprecatedFieldRouteCount != 0 || Report.DiscardedFieldCount != 0);
-		Report.TransferAudit();
 		bFinalized = true;
 		return {};
+	}
+
+	auto CreateExports(FLinkerEvents& Events, DPackage*& OutPackage, const FLinkerLoadOptions& Options,
+		const FBoundImports& Imports, FExportLanes* Lanes) -> FLinkerResult
+	{
+		require(OutPackage && OutPackage->IsGraphPrivate()
+			&& OutPackage->GetPackagePathIdentity() == Events.Application.Linker.Metadata.PackagePath);
+		return ApplyLinker(Events, OutPackage, Options, &Imports, Lanes);
+	}
+
+	auto ApplyLivePackageLinker(ObjectPackage::FLinkerTables Linker,
+		const FPackagePath& PackagePath, DPackage*& OutPackage, const FLinkerLoadOptions& Options) -> FLinkerResult
+	{
+		OutPackage = nullptr;
+		if (!PackagePath.IsValid())
+		{
+			return LinkerApplyError(UnifiedError::FError{Durin::AssetLoadErrors::InvalidPath, "Live linker application requires a validated package path."});
+		}
+		if (Options.bPrivateGraph && Options.ExistingPackage)
+			return LinkerApplyError(UnifiedError::FError{Durin::AssetLoadErrors::InvalidObjectGraph, "Private package loading requires a separate candidate."});
+		if (Options.bPrivateGraph && (!Options.DependencyLoadPolicy
+			|| !Options.DependencyLoadPolicy->bRejectImplicitLiveLoads))
+		{
+			return LinkerApplyError(UnifiedError::FError{Durin::AssetLoadErrors::InvalidObjectGraph, "Private package loading requires an explicit closed dependency policy."});
+		}
+		if (Options.DependencyLoadPolicy
+			&& (!Options.DependencyLoadPolicy->ResolvePackage
+				|| !Options.DependencyLoadPolicy->ResolveObject
+				|| !Options.DependencyLoadPolicy->Rollback))
+		{
+			return LinkerApplyError(UnifiedError::FError{Durin::AssetLoadErrors::InvalidObjectGraph, "An explicit dependency load policy requires package, object, and rollback callbacks."});
+		}
+		if (Linker.Metadata.PackagePath != PackagePath)
+		{
+			return LinkerApplyError(UnifiedError::FError{Durin::AssetLoadErrors::InvalidPath, "Linker package identity does not match the requested package path."});
+		}
+		if (FindPackage(PackagePath.GetView()) != Options.ExistingPackage)
+		{
+			return LinkerApplyError(UnifiedError::FError{Durin::AssetLoadErrors::AlreadyExists, std::format("A package with the requested path '{}' is already live.", PackagePath.ToString())});
+		}
+		FLinkerEvents Events;
+		if (auto Result = PrepareLinker(Events, std::move(Linker), Options.bCooked); !Result) return Result;
+		return ApplyLinker(Events, OutPackage, Options, nullptr);
 	}
 
 }

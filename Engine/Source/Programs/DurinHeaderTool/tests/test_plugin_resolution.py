@@ -45,7 +45,8 @@ def test_shared_native_and_python_contract(case, tmp_path):
 
 @pytest.mark.parametrize("project,roots,editor", [
     ("Engine", ["DurinLauncher"],
-     ["AssetTools", "DurinEd", "MainFrame", "ContentBrowserData", "ContentBrowserAssetDataSource", "ContentBrowserFileDataSource", "ContentBrowser", "LevelEditor", "MaterialEditor",
+     ["GameplayAbilities", "GameplayActions", "GameplayTags", "AssetTools", "DurinEd", "EditorStyle",
+      "MainFrame", "ContentBrowserData", "ContentBrowserAssetDataSource", "ContentBrowserFileDataSource", "ContentBrowser", "LevelEditor", "MaterialEditor",
       "TextureEditor", "StaticMeshEditor", "AssetForgeBuiltins", "MeshBuilder", "DerivedDataCache",
       "TextureCompressor", "AssetMaintenance", "GameExport", "ShaderBuild", "TargetPlatform", "DurinMCP"]),
     ("Sandbox", ["Sandbox"], []),

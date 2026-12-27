@@ -197,8 +197,7 @@ def bind_reflection_header(
             if specifiers.export_only:
                 continue
             record = ReflectedClassInfo(
-                **identity, base_qualified_name=base, is_abstract=specifiers.is_abstract,
-                no_class_default_object=specifiers.no_class_default_object,
+                **identity, base_qualified_name=base, class_flags=specifiers.class_flags,
                 display_name=specifiers.display_name, default_object_name=specifiers.default_object_name,
                 legacy_names=list(specifiers.legacy_names),
             )

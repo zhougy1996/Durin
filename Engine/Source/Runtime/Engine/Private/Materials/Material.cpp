@@ -1,3 +1,4 @@
+#include "Profiling/Profiling.h"
 #include "MaterialParameterMutation.h"
 #include "Texture/Texture.h"
 #include "DObject/ObjectDelegates.h"
@@ -460,6 +461,7 @@ namespace Durin
 
 	auto DMaterial::PostLoad() -> void
 	{
+		DURIN_PROFILE_CPU_ZONE_NAMED("DMaterial.PostLoad");
 		Super::PostLoad();
 		StaticProperties.GeometryUsage &= uint8(~4u);
 #if DURIN_WITH_EDITORONLY_DATA

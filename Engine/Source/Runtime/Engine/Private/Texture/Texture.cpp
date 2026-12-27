@@ -1,3 +1,4 @@
+#include "Profiling/Profiling.h"
 #include "Texture/Texture.h"
 #include "EditorSupportDelegates.h"
 #include "Texture/VolumeTexture.h"
@@ -117,6 +118,7 @@ namespace Durin
 
 	auto DTexture::PostLoad() -> void
 	{
+		DURIN_PROFILE_CPU_ZONE_NAMED("DTexture.PostLoad");
 		if (IsPendingKill()) return;
 #if DURIN_WITH_EDITORONLY_DATA
 		Source.BindOwner(this);

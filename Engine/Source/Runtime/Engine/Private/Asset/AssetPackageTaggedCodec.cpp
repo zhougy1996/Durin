@@ -76,6 +76,15 @@ namespace Durin::AssetPrivate::TaggedPackage
 	{
 		if (!Context.PackagePath.IsValid())
 			return Error(Durin::AssetLoadErrors::InvalidPath, "DAST requires the mounted package identity.");
+		if (auto Read = DecodeLinker(Context, Out, Policy); !Read) return Read;
+		if (!ValidateMapExports(Out.Metadata.Summary.PackageFlags, Out.Metadata.TopLevelAssets).value_or(true))
+			return Error(PackageReadErrors::CorruptFile, "Invalid map exports.");
+		return {};
+	}
+
+	auto DecodeLinker(const FAssetPackageReadContext& Context, ObjectPackage::FLinkerTables& Out,
+		ObjectPackage::EExternalBulkPolicy Policy) -> std::expected<void, UnifiedError::FError>
+	{
 		const auto Diagnostic = Context.bResourceBackedBulk
 			? ObjectPackage::ReadPackageMetadata(Context.PackageBytes,
 				Context.PhysicalBulkBytes, Context.PackagePath, Out)
@@ -86,8 +95,7 @@ namespace Durin::AssetPrivate::TaggedPackage
 		if (!Context.PhysicalPath.empty() && ((!Context.bCooked && PackageFiles::CheckAlternate(Context.PhysicalPath))
 			|| !MatchesPackageExtension(Context.PhysicalPath, Out.Metadata.Summary.PackageFlags)))
 			return Error(PackageReadErrors::CorruptFile, "Conflicting package filename or package flags.");
-		if (!ValidateMapExports(Out.Metadata.Summary.PackageFlags, Out.Metadata.TopLevelAssets).value_or(true)
-			|| !ArePackageAssetsValid(Out.Metadata.TopLevelAssets, Context.PackagePath,
+		if (!ArePackageAssetsValid(Out.Metadata.TopLevelAssets, Context.PackagePath,
 			Out.Exports.size(), Out.Metadata.HardPackageDependencies))
 			return Error(PackageReadErrors::CorruptFile, "Invalid top-level package assets.");
 		return {};
@@ -341,8 +349,7 @@ namespace Durin::AssetPrivate::TaggedPackage
 				.DependencyLoadPolicy = Context.DependencyLoadPolicy,
 				.bPrivateGraph = Context.bPrivateGraph,
 				.ExistingPackage = Context.ExistingPackage,
-				.ExistingObjects = Context.ExistingObjects,
-				.DeferCompletion = Context.DeferCompletion});
+				.ExistingObjects = Context.ExistingObjects});
 	}
 
 	auto EncodeLinker(const ObjectPackage::FLinkerTables& Linker,

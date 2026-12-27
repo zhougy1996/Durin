@@ -1,3 +1,4 @@
+#include "DObject/Internal/ObjectLoading.h"
 #include "DObject/DObjectArray.h"
 
 #include "DObject/Class.h"
@@ -180,6 +181,7 @@ namespace Durin
 
 	auto FDObjectArray::Resolve(FObjectKey Key) const -> DObject*
 	{
+		if (!Private::IsObjectOwnerThread()) return {};
 		const auto* Slot = FindSlot(Key);
 		return Slot ? Slot->Object : nullptr;
 	}
@@ -320,6 +322,7 @@ namespace Durin
 	auto FDObjectArray::GetObjectsOfClass(const DClass* Class, EObjectQueryScope Scope, bool bIncludeDerivedClasses) const
 		-> std::vector<DObject*>
 	{
+		if (!Private::IsObjectOwnerThread()) return {};
 		std::vector<DObject*> Result;
 		if (!Class) return Result;
 		const auto Append = [&](std::span<DObject* const> Instances) {
@@ -342,6 +345,7 @@ namespace Durin
 
 	auto FDObjectArray::GetAll(EObjectQueryScope Scope) const -> std::vector<DObject*>
 	{
+		if (!Private::IsObjectOwnerThread()) return {};
 		if (Scope == EObjectQueryScope::IncludeUnpublished) return {Objects.View().begin(), Objects.View().end()};
 
 		std::vector<DObject*> Result;
@@ -357,6 +361,7 @@ namespace Durin
 		bool bIncludeGarbage
 	) const -> std::vector<DObject*>
 	{
+		if (!Private::IsObjectOwnerThread()) return {};
 		const auto Children = ChildrenOf(Outer);
 		std::vector<DObject*> Result;
 		Result.reserve(Children.size());
@@ -369,6 +374,7 @@ namespace Durin
 	auto FDObjectArray::GetObjectHierarchy(DObject* Root, EObjectQueryScope Scope, bool bIncludeGarbage) const
 		-> std::vector<DObject*>
 	{
+		if (!Private::IsObjectOwnerThread()) return {};
 		if (!Root || !Contains(Root)) return {};
 		if (Scope != EObjectQueryScope::IncludeUnpublished)
 			if (const auto* Package = Root->GetPackage(); Package && Package->IsGraphPrivate()) return {};
@@ -418,6 +424,7 @@ namespace Durin
 
 	auto FDObjectArray::FindByName(const DObject* Outer, FName Name, auto Accept) const -> DObject*
 	{
+		if (!Private::IsObjectOwnerThread()) return {};
 		if (HashOuter.empty()) return nullptr;
 		uint32 Index = HashOuter[NameBucket(Outer, Name)];
 		while (Index != DObject::InvalidInternalIndex)
@@ -439,6 +446,12 @@ namespace Durin
 
 	auto FDObjectArray::FindObjectWithOuter(const DObject* Outer, FName Name, const DObject* Ignore) const -> DObject*
 	{
+		auto* Found = FindNameOccupant(Outer, Name, Ignore);
+		return Found && MatchesScope(Found, EObjectQueryScope::IncludeTemplates) ? Found : nullptr;
+	}
+
+	auto FDObjectArray::FindNameOccupant(const DObject* Outer, FName Name, const DObject* Ignore) const -> DObject*
+	{
 		return FindByName(Outer, Name, [=](DObject* Object) {
 			if (Object == Ignore) return false;
 			const auto Flags = Object->GetInternalFlags();
@@ -448,15 +461,15 @@ namespace Durin
 				const auto* Package = Outer ? Outer->GetPackage() : nullptr;
 				if (!Package || !Package->IsAssetPackage()) return false;
 			}
-			// Prepared package roots have their own unpublished namespace.
+			// A private loading root already owns its name. A prepared replacement does not.
 			const auto* Package = Outer ? nullptr : Object->GetPackage();
-			return !Package || !Package->IsGraphPrivate();
+			return !Package || !Package->IsGraphPrivate() || Package->OwnsPackageRegistration();
 		});
 	}
 
 	auto FDObjectArray::IsObjectNameAvailable(const DObject* Outer, FName Name, const DObject* Ignore) const -> bool
 	{
-		return !FindObjectWithOuter(Outer, Name, Ignore) && std::ranges::none_of(Reconstructing, [&](const auto& Entry) {
+		return !FindNameOccupant(Outer, Name, Ignore) && std::ranges::none_of(Reconstructing, [&](const auto& Entry) {
 			return Entry.Outer == Outer && Entry.Name == Name && Entry.Object != Ignore;
 		});
 	}

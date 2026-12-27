@@ -29,6 +29,10 @@ durin_add_native_test(CoreObjectTests
 target_sources(CoreObjectTests PRIVATE "${_function_fixture_dir}/FunctionReflectionTestTypes.gen.cpp")
 target_include_directories(CoreObjectTests PRIVATE "${_function_fixture_dir}" "${CMAKE_CURRENT_SOURCE_DIR}/Private")
 target_compile_definitions(CoreObjectTests PRIVATE FUNCTIONFIXTURE_API=)
+if(MSVC)
+	set_property(SOURCE Private/ReflectionTypeTests.cpp APPEND PROPERTY COMPILE_OPTIONS /bigobj)
+endif()
+
 durin_add_native_test(CoreObjectReplacementTests
 	DOMAINS reflection
 	MODULES core-dobject

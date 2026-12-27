@@ -109,7 +109,7 @@ namespace Durin
 	};
 
 	// Stores editor-only source metadata shared by imported asset families.
-	DCLASS()
+	DCLASS(AsyncConstruct, AsyncRestore)
 	class DAssetImportData : public DObject
 	{
 		GENERATED_BODY()

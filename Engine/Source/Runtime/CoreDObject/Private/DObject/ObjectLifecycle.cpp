@@ -1,3 +1,4 @@
+#include "DObject/Internal/ObjectLoading.h"
 #include "DObject/ObjectLifecycle.h"
 
 #include "DObject/Class.h"
@@ -90,12 +91,14 @@ namespace Durin
 			FGarbageCollectionScope()
 			{
 				requiref(!GIsGarbageCollecting, "Garbage collection cannot be entered recursively.");
+				Private::SuspendLoadingAccess(true);
 				GIsGarbageCollecting = true;
 			}
 
 			~FGarbageCollectionScope()
 			{
 				GIsGarbageCollecting = false;
+				Private::ResumeLoadingAccess();
 			}
 		};
 
@@ -1091,7 +1094,9 @@ namespace Durin
 
 	auto TryCollectGarbage(EObjectFlags KeepFlags, bool bPerformFullPurge) -> bool
 	{
-		if (IsGarbageCollecting() || GDObjectArray.IsReconstructingObjects()) return false;
+		if (!Private::IsObjectOwnerThread() || IsGarbageCollecting() || GDObjectArray.IsReconstructingObjects()
+			|| !Private::SuspendLoadingAccess(false)) return false;
+		struct FResume { ~FResume() { Private::ResumeLoadingAccess(); } } Resume;
 		CollectGarbage(KeepFlags, bPerformFullPurge);
 		return true;
 	}

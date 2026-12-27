@@ -57,7 +57,8 @@ namespace Durin
 			for (const auto Name : Path.GetSubobjectNames())
 			{
 				if (!Object) return nullptr;
-				Object = GDObjectArray.FindObjectWithOuter(Object, FName(Name), EObjectQueryScope::LiveOnly);
+				Object = GDObjectArray.FindObjectWithOuter(Object, FName(Name),
+					Package->IsGraphPrivate() ? EObjectQueryScope::IncludeUnpublished : EObjectQueryScope::LiveOnly);
 			}
 			return Object;
 		}

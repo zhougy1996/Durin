@@ -8,7 +8,7 @@
 namespace Durin
 {
 	// Native subclasses supply bundle metadata through UpdateAssetBundleData.
-	DCLASS()
+	DCLASS(AsyncConstruct, AsyncRestore)
 	class DPrimaryDataAsset : public DObject
 	{
 		GENERATED_BODY()

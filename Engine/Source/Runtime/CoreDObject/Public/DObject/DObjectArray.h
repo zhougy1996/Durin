@@ -78,7 +78,7 @@ namespace Durin
 		// First matching direct child in the requested scope, excluding garbage.
 		COREDOBJECT_API auto FindObjectWithOuter(const DObject* Outer, FName Name, EObjectQueryScope Scope) const -> DObject*;
 
-		// Name occupancy for construction and rename includes retained garbage and templates.
+		// Public name lookup includes retained garbage and templates, excluding private graphs.
 		COREDOBJECT_API auto FindObjectWithOuter(const DObject* Outer, FName Name, const DObject* Ignore = nullptr) const -> DObject*;
 		COREDOBJECT_API auto IsObjectNameAvailable(const DObject* Outer, FName Name, const DObject* Ignore = nullptr) const -> bool;
 		auto IsReconstructingObject(const DObject* Object) const -> bool
@@ -149,6 +149,7 @@ namespace Durin
 		auto NameBucket(const DObject* Outer, FName Name) const -> size_t;
 		auto LinkName(FIndexedObject Entry) -> void;
 		auto UnlinkName(FIndexedObject Entry) -> void;
+		auto FindNameOccupant(const DObject* Outer, FName Name, const DObject* Ignore = nullptr) const -> DObject*;
 		auto FindByName(const DObject* Outer, FName Name, auto Accept) const -> DObject*;
 		auto ChildrenOf(const DObject* Outer) const -> std::span<DObject* const>;
 		auto UpdateObjectIdentity(DObject* Object, DObject* NewOuter, FName NewName) -> void;

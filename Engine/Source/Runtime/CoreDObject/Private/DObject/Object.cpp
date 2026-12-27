@@ -1,3 +1,4 @@
+#include "DObject/Internal/ObjectLoading.h"
 #include "DObject/Object.h"
 #include "DObject/ObjectDelegates.h"
 #include "DObject/SoftObjectPathServices.h"
@@ -19,6 +20,7 @@
 #include "Threading/RunnableThread.h"
 #include "DeferredRegistry.h"
 #include "Logging/LogMacros.h"
+#include "Profiling/Profiling.h"
 
 namespace Durin
 {
@@ -244,7 +246,7 @@ namespace Durin
 		CheckGameThread();
 		if (NamePrivate != Name || OuterPrivate != Outer)
 		{
-			if (auto* Occupant = GDObjectArray.FindObjectWithOuter(Outer, Name, this))
+			if (auto* Occupant = GDObjectArray.FindNameOccupant(Outer, Name, this))
 			{
 				if (Occupant->IsTemplateObject() || !Occupant->LowLevelRename(
 					MakeUniqueObjectName(Outer, Occupant->GetClass(), Name), Outer))
@@ -383,6 +385,17 @@ namespace Durin
 	}
 
 	auto DObject::PostInitProperties() -> void {}
+
+	auto DObject::ConditionalPostLoad() -> void
+	{
+		if (!bNeedsPostLoad) return;
+		bNeedsPostLoad = false;
+		DURIN_PROFILE_CPU_ZONE_NAMED("Object.PostLoad");
+		DURIN_PROFILE_CPU_ZONE_TEXT(GetClass()->GetQualifiedName().ToString());
+		PostLoad();
+		ClearLoadedCustomVersions();
+		ClearLoadedDeprecatedProperties();
+	}
 
 	auto DObject::PostLoad() -> void
 	{
@@ -634,6 +647,8 @@ namespace Durin
 
 	auto DObjectForceRegistration(DObject* Object) -> void
 	{
+		if (!Object) return;
+		require(Private::IsObjectOwnerThread());
 		std::unordered_map<DObject*, FPendingRegistrantInfo>& PendingRegistrants = FPendingRegistrantInfo::GetMap();
 		// See if this object is pending registration
 		auto It = PendingRegistrants.find(Object);

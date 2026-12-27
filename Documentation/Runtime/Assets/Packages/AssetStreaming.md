@@ -164,11 +164,15 @@ EngineLoop passes the host frame to `ProcessAsyncLoadingForFrame`. Repeated
 pumps for the same frame share one delay tick. Standalone tools and tests can
 use `ProcessAsyncLoading`, which advances one delegate frame per pump.
 Public completion delegates become eligible on the next frame, after the
-job releases its read leases. This follows the UE default.
+job drops its interests. Shared executions and canceled reads still finishing
+on a worker can hold their own leases beyond that point.
 All entry points check [resident targets](AssetResidency.md#runtime-ownership)
 and resolve redirects before scheduling reads. An asynchronous hit still
-defers the public delegate. Higher priority pending requests start first.
-Requests with equal priority keep their queue order.
+defers the public delegate. Pending requests and runnable roots compete by descending
+priority. Equal priorities use FIFO order. A root goes to the back after
+each event. Every eighth dispatch selects the oldest eligible turn across
+priorities. A cold request waiting for capacity retains its queue position.
+Other priority lanes can still join active roots or resolve resident hits.
 
 Requests for the same resolved root share one application job across
 managers and bare loads. A blocking request can complete the handles attached
@@ -176,31 +180,69 @@ to that root before returning. It does not pump pending requests, apply
 unrelated jobs, advance the delegate frame or deliver public callbacks.
 Requests still in the priority queue resolve normally on a later pump.
 
-Within a catalog revision, pending roots share each package's physical read,
-including a package requested both directly and through imports. The read
-owns the file lease, main bytes, bulk size and any I/O error. Each importer
-adds its own error context. Cancellation drops that root's interest and
-skips queued work that has no remaining consumer. Another root may still
-hold the lease when a completion delegate runs. The last root releases the
-read even if a handle keeps a loaded object alive. A retry then reads afresh.
+Each submitted target has a request ID. Resolved package paths share an
+in-flight execution within the catalog revision, including during nested
+loads while an outer job is applying. A weak table indexes these executions.
+The execution owns the read, file lease and application failure. Published
+packages and exports stay pinned while outstanding roots need them. The
+last consumer cancels outstanding work. In-progress file operations can
+finish before the next pump reaps them. Shutdown drains remaining workers.
+A later retry gets a new execution.
 
 The Core file I/O pool runs independently of the CPU task scheduler during
-startup. Up to two background roots prefetch hard dependencies, reserving
-at most 256 MiB of catalog main-file sizes per root. A shared file counts
-against both roots' budgets and occupies one buffer. Fully resident
-dependencies and their exports stay pinned through application. Excess
-imports fail with `InUse` only if the linker needs them. A changed catalog
-revision fails with `StaleData` before application. Background application
-never falls back to blocking I/O for uncaptured main files.
+startup. Up to eight background roots share eight preparation slots.
+Predictions can occupy the first six slots and background demand the first
+seven. A blocking flush can use all eight. Background roots predict one level of
+catalog dependencies as space allows. Its linker promotes actual imports
+to demand and drops unused hints. A missed prediction can issue a new
+worker read. A blocked read does not gate all summaries or ready siblings.
 
-A fresh synchronous load skips prefetch and joins or submits each demanded
-read at import time. A targeted flush of an existing background root drains
-its submitted work and can read required packages beyond the prefetch limit.
+The pipeline charges each execution once across roots. Background admission
+uses 256 MiB. Reserve the catalog main-file size and 64 KiB of scratch.
+After decoding, replace that reservation with estimated retained table
+storage, charging entry storage and scratch during streamed bulk validation.
+Release the table charge after component publication or teardown. This bounds
+accounted retention. Transient decode allocations, allocator overhead and live
+objects are outside that estimate. When admission stalls, process available
+work before failing required demand with `InUse`. A worker whose decoded
+result cannot fit also returns `InUse`. Background application never falls
+back to reading main files on the owner thread.
 
-Codec decoding, object construction/restoration, resource registration and
-validation/PostLoad still execute atomically on GameThread. The pump budget
-(default 2 ms, one completion unit) is checked between units, not inside a
-package component or callback. It is not a hard frame-time guarantee.
+A synchronous caller submits at highest priority and flushes its request ID.
+Demand raises the priority of required imports, including shared reads
+already queued on the file pool. Negative, zero and positive priorities map
+to low, normal and high I/O priority. Predictions start low. Positive priority
+also selects high priority at CPU task launch. Promotions last for the
+execution and do not preempt running work. The flush raises the admission limit
+for required work to 2 GiB and waits for progress only when no event can run.
+A completed failure stays shared until the last consumer releases it.
+Catalog changes and main files larger than their reservations fail with
+`StaleData`. A subsequent retry uses the latest revision.
+
+Tracy correlates `Asset.SubmitRequest` and `Asset.FlushRequest` with
+`Asset.PackageInterest`, `Asset.PackageIO` and summary processing in
+`Asset.Load` via request and execution IDs. Queue delays are in microseconds.
+Separate zones identify preparation waits, decode, bulk validation,
+component application, export creation, binding, preload and PostLoad.
+
+The GameThread pump resumes the [package event graph](ObjectLoading.md#package-event-graph)
+between summaries, dependency traversal and private export slices. Fresh
+singleton packages yield after at most 32 exports per construction or preload
+slice and after dispatching a worker operation. The `Asset.WorkerExport`
+zone identifies the execution, export index, operation, class and package.
+Graph validation and PostLoad can yield while a worker owns an export.
+The owner finishes [deferred callbacks](ObjectLoading.md#postload-and-deferred-work)
+for the component in one event. The pump checks
+the time budget (default 2 ms) between events, including within one root.
+Graph steps alternate with eligible delegates when both are available.
+Zero budget still permits one event. On budget exhaustion the Tracy zone
+`Asset.OwnerEvent` reports the event kind, duration and pump overrun in ms. The completion
+limit still counts completed jobs or callbacks. Import binding, a cycle,
+a partial restore or an individual callback can exceed the time budget.
+A targeted flush resumes the same graph to completion. Cancellation drops
+the request's interests. If the last interest leaves during worker execution,
+the pipeline retains the private application until an owner pump can retire
+it or another request rejoins the same revision.
 `CancelAsyncLoading` is the blocking shutdown/tools drain, while per-handle
 cancellation is the ordinary nonblocking feature operation. Reentrant async
 submission during a drain is rejected without callbacks, and nested drains are

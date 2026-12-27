@@ -10,7 +10,7 @@
 namespace Durin
 {
 	// Persists an old package identity as one hard reference to its canonical asset.
-	DCLASS()
+	DCLASS(AsyncConstruct, AsyncRestore)
 	class DAssetRedirector final : public DObject
 	{
 		GENERATED_BODY()
