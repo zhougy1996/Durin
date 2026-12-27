@@ -27,8 +27,6 @@ namespace Durin::MainFrame
 
 	namespace
 	{
-		using StringUtils::ContainsInsensitive;
-
 		constexpr size_t MaxCommandHistory = 100;
 
 		auto DrawToolbarIconButton(const char* Icon, const char* Id) -> bool
@@ -344,9 +342,8 @@ namespace Durin::MainFrame
 		const float InputHeight = ImGui::GetFrameHeightWithSpacing() + ImGui::GetStyle().ItemSpacing.y;
 		if (ImGui::BeginChild("ConsoleRecords", ImVec2(0, -InputHeight)))
 		{
-			// Sample after ImGui has applied this frame's wheel/scrollbar input, but before
-			// new records change the content extent, so scrolling up immediately breaks follow mode.
-			const bool bIsAtBottom = ImGui::GetScrollY() >= ImGui::GetScrollMaxY() - 2.0f;
+			const float ScrollY = ImGui::GetScrollY();
+			const float PreviousMaxY = ImGui::GetScrollMaxY();
 			RefreshVisibleRecords();
 			const float ContentWidth = std::max(1.0f, ImGui::GetContentRegionAvail().x);
 			const bool bLayoutChanged = RefreshVisibleRecordLayout(ContentWidth);
@@ -375,10 +372,10 @@ namespace Durin::MainFrame
 			else
 			{
 				const bool bShouldFollow = ScrollToLatestFrames > 0
-					|| (bAutoScroll && bIsAtBottom && (bReceivedRecords || bLayoutChanged));
+					|| ShouldFollowConsole(ScrollY, PreviousMaxY, bAutoScroll, bReceivedRecords || bLayoutChanged);
 				const float RecordsStartY = ImGui::GetCursorPosY();
 				const FConsoleVisibleRange Range = ResolveConsoleVisibleRange(
-					VisibleRecordOffsets, ImGui::GetScrollY(), ImGui::GetWindowHeight());
+					VisibleRecordOffsets, ScrollY, ImGui::GetWindowHeight());
 				for (size_t VisibleIndex = Range.Begin; VisibleIndex < Range.End; ++VisibleIndex)
 				{
 					ImGui::SetCursorPosY(RecordsStartY + VisibleRecordOffsets[VisibleIndex]);
@@ -528,7 +525,7 @@ namespace Durin::MainFrame
 		const std::deque<FConsoleRecord>& Records = State->Records.GetRecords();
 		VisibleRecordIndices.reserve(Records.size());
 		for (size_t Index = 0; Index < Records.size(); ++Index)
-			if (IsRecordVisible(Index)) VisibleRecordIndices.push_back(Index);
+			if (Records[Index].Matches(MinimumLogLevel, SearchText.data())) VisibleRecordIndices.push_back(Index);
 		bVisibleRecordsDirty = false;
 		bVisibleRecordLayoutDirty = true;
 	}
@@ -555,26 +552,12 @@ namespace Durin::MainFrame
 		return true;
 	}
 
-	auto FConsolePanel::IsRecordVisible(size_t Index) const -> bool
-	{
-		const FConsoleRecord& Record = State->Records.GetRecords()[Index];
-		if (Record.Type == EConsoleRecordType::Log)
-		{
-			if (Record.Log.Level < MinimumLogLevel || Record.Log.Level > ELogLevel::Fatal) return false;
-			return SearchText[0] == '\0' || ContainsInsensitive(Record.Log.Module, SearchText.data()) ||
-				ContainsInsensitive(Record.Log.CategoryOverride, SearchText.data()) || ContainsInsensitive(Record.Log.Message, SearchText.data());
-		}
-		return SearchText[0] == '\0' || ContainsInsensitive(Record.Text, SearchText.data());
-	}
-
 	auto FConsolePanel::CopyVisibleRecords() const -> void
 	{
 		std::string ClipboardText;
-		const std::deque<FConsoleRecord>& Records = State->Records.GetRecords();
-		for (size_t Index = 0; Index < Records.size(); ++Index)
+		for (const auto& Record : State->Records.GetRecords())
 		{
-			if (!IsRecordVisible(Index)) continue;
-			const FConsoleRecord& Record = Records[Index];
+			if (!Record.Matches(MinimumLogLevel, SearchText.data())) continue;
 			ClipboardText += FormatConsoleRecord(Record);
 			ClipboardText.push_back('\n');
 		}

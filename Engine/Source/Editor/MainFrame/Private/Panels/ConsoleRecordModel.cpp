@@ -1,7 +1,17 @@
 #include "Panels/ConsoleRecordModel.h"
+#include "Misc/StringHelper.h"
 
 namespace Durin::MainFrame
 {
+	auto FConsoleRecord::Matches(ELogLevel Minimum, std::string_view Search) const -> bool
+	{
+		using StringUtils::ContainsInsensitive;
+		if (Type != EConsoleRecordType::Log) return ContainsInsensitive(Text, Search);
+		if (Log.Level < Minimum || Log.Level > ELogLevel::Fatal) return false;
+		return ContainsInsensitive(Log.Module, Search) || ContainsInsensitive(Log.CategoryOverride, Search)
+			|| ContainsInsensitive(Log.Message, Search);
+	}
+
 	auto FConsoleRecordModel::AddLog(FLogRecord Record) -> void
 	{
 		Records.push_back({EConsoleRecordType::Log, std::move(Record), {}});

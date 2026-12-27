@@ -190,9 +190,9 @@ Win64 Debug Vulkan, Sandbox, GrayboxStage15. Local evidence under `Build/MonaEdi
 
 | M4 stage | Reusable evidence and outstanding work |
 | --- | --- |
-| 0 | Browser → toolkit activation traced here. Full entry matrix, Console trace, close paths and legacy budgets remain open. |
+| 0 | The [M4 inventory and replay set](MonaSharedToolsAndAssetEditors.md#stage-0-replay-set) now cover command routing, close paths and comparison budgets. Matched desktop measurements remain open. |
 | 1 | UX owns footer and focus routing. M4 owns Console and Activity bodies after invalidation Stage 6. |
-| 2 | Reuse `FMonaAssetEditorToolkit`. Resolve H1 here first. M4 still needs rollback, generation, dirty veto, reload, project switch and teardown proof. |
+| 2 | Reuse `FMonaAssetEditorToolkit`. The joint replay did not reproduce H1. Keep hidden-host servicing covered. M4 still needs rollback, generation, dirty veto, reload, project switch and teardown proof. |
 | 3 | Both texture kinds displayed pixels. Verify both browser routes, async failure/retry, save, replacement and reopen. |
 | 4 | Native inspector displayed collision and multiple statistics LODs. Verify material reveal, narrow layout, missing resources, reload and close with work pending. |
 

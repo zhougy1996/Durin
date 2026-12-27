@@ -38,7 +38,6 @@ namespace Durin::MainFrame
 		auto MarkRecordsChanged() -> void;
 		auto RefreshVisibleRecords() -> void;
 		auto RefreshVisibleRecordLayout(float ContentWidth) -> bool;
-		auto IsRecordVisible(size_t Index) const -> bool;
 		auto CopyVisibleRecords() const -> void;
 		auto ExecuteCommand(std::string CommandLine) -> void;
 		auto Clear() -> void;

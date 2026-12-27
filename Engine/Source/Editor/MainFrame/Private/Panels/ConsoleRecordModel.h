@@ -22,6 +22,8 @@ namespace Durin::MainFrame
 		EConsoleRecordType Type = EConsoleRecordType::Log;
 		FLogRecord Log;
 		std::string Text;
+
+		auto Matches(ELogLevel Minimum, std::string_view Search) const -> bool;
 	};
 
 	// Builds a bounded filtered view over editor console history.

@@ -1,4 +1,5 @@
 #include "Panels/ConsoleRecordModel.h"
+#include "Panels/ConsolePanelLayout.h"
 
 #include <gtest/gtest.h>
 
@@ -76,4 +77,37 @@ TEST(FConsoleRecordModelTests, KeepsHistoryGapVisibleAtCapacity)
 	ASSERT_EQ(Records.size(), Durin::MainFrame::FConsoleRecordModel::MaxRecords);
 	EXPECT_EQ(Records.front().Log.Sequence, 11u);
 	EXPECT_EQ(Records.back().Type, Durin::MainFrame::EConsoleRecordType::HistoryGap);
+}
+
+TEST(FConsoleRecordModelTests, BurstFiltersRetainedLogsAndKeepsManualScroll)
+{
+	using namespace Durin;
+	using namespace Durin::MainFrame;
+	FConsoleRecordModel Model;
+	for (size_t I = 1; I <= 6000; ++I)
+	{
+		FLogRecord Log;
+		Log.Sequence = I;
+		Log.Level = I % 10 == 0 ? ELogLevel::Error : ELogLevel::Info;
+		Log.Module = "Editor";
+		Log.CategoryOverride = "Preview";
+		Log.Message = "Missing texture";
+		Model.AddLog(std::move(Log));
+	}
+	const auto& Rows = Model.GetRecords();
+	ASSERT_EQ(Rows.size(), 5000u);
+	EXPECT_EQ(Rows.front().Log.Sequence, 1001u);
+	EXPECT_EQ(std::ranges::count_if(Rows, [](const auto& Row) {
+		return Row.Matches(ELogLevel::Error, "TEXTURE");
+	}), 500);
+	EXPECT_TRUE(Rows.front().Matches(ELogLevel::Info, "editor"));
+	EXPECT_TRUE(Rows.front().Matches(ELogLevel::Info, "preVIEW"));
+	EXPECT_FALSE(Rows.front().Matches(ELogLevel::Info, "mesh"));
+	Model.AddText(EConsoleRecordType::Result, "Completed");
+	EXPECT_TRUE(Rows.back().Matches(ELogLevel::Fatal, "complete"));
+	EXPECT_FALSE(Rows.back().Matches(ELogLevel::Trace, "texture"));
+	EXPECT_TRUE(ShouldFollowConsole(98, 100, true, true));
+	EXPECT_FALSE(ShouldFollowConsole(97, 100, true, true));
+	EXPECT_FALSE(ShouldFollowConsole(100, 100, false, true));
+	EXPECT_FALSE(ShouldFollowConsole(100, 100, true, false));
 }

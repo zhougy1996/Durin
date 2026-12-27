@@ -422,6 +422,31 @@ namespace
 		EXPECT_TRUE(Durin::Testing::GetReflectedEditors(AssetEditorSubsystem).empty());
 	}
 
+	TEST_F(FAssetEditorFamilyTests, RepeatedOpensReleaseNativeDocumentHostsAndAssociations)
+	{
+		for (DObject* Asset : std::array<DObject*, 2>{Fixtures.ParentTexture, Fixtures.StaticMesh})
+		{
+			ASSERT_TRUE(Asset);
+			SCOPED_TRACE(Asset->GetObjectPath());
+			for (int Cycle = 0; Cycle < 3; ++Cycle)
+			{
+				ASSERT_TRUE(Open(*Asset));
+				auto Toolkit = AssetEditorSubsystem->GetActiveAssetToolkit();
+				ASSERT_TRUE(Toolkit && Toolkit->UsesNativeWindow());
+				ASSERT_TRUE(Open(*Asset));
+				EXPECT_EQ(AssetEditorSubsystem->GetActiveAssetToolkit(), Toolkit);
+				ASSERT_EQ(FToolkitManager::Get().GetToolkits(AssetEditorSubsystem).size(), 1u);
+				ASSERT_TRUE(Toolkit->CloseWindow(EAssetEditorCloseReason::AssetEditorHostClosed));
+				EXPECT_TRUE(Toolkit->IsClosed());
+				EXPECT_FALSE(AssetEditorSubsystem->FindEditorForAsset(Asset, false));
+				EXPECT_TRUE(FToolkitManager::Get().GetToolkits(AssetEditorSubsystem).empty());
+				std::weak_ptr<FAssetEditorToolkit> Retired = Toolkit;
+				Toolkit.reset();
+				EXPECT_TRUE(Retired.expired());
+			}
+		}
+	}
+
 	TEST_F(FAssetEditorFamilyTests, MeshIsReadOnlyAndVolumeAndCollectionSupportView)
 	{
 		ASSERT_TRUE(Open(*Fixtures.StaticMesh));
