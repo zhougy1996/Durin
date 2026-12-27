@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Rendering/MonaRenderer.h"
+#include "Rendering/MonaSurfaceSubmission.h"
 
 namespace Durin::Mona
 {
