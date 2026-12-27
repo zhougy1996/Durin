@@ -529,17 +529,29 @@ namespace Durin
 	auto FDObjectArray::MarkGarbage(FDObjectItem& Item, bool bAllowTemplate) -> void
 	{
 		auto* Object = Item.Object;
-		const auto Flags = Item.GetFlags();
+		const auto Flags = GetInternalFlags(Item);
 		if (EnumHasAnyFlags(Flags, EObjectInternalFlags::Garbage) || Private::IsPermanentObject(Object)
 			|| (Object->IsTemplateObject() && !bAllowTemplate)) return;
+		// After mark closure an explicit request can precede the purge cursor.
+		if (EnumHasAnyFlags(Flags, EObjectInternalFlags::Unreachable))
+			if (auto* Owner = Object->GetPackage(); Owner && Owner != Object) Owner->RetireDiskExport(Item);
+		CommitGarbage(Item, Flags);
+	}
+
+	auto FDObjectArray::CommitGarbage(FDObjectItem& Item, EObjectInternalFlags Flags) -> void
+	{
+		auto* Object = Item.Object;
 		requiref(!EnumHasAnyFlags(Flags, EObjectInternalFlags::RootSet), "RemoveFromRoot before marking garbage.");
 
 		// Publish the complete state before export removal can notify observers.
 		Item.SetFlags(EObjectInternalFlags::Garbage);
 		++GarbageObjectCount;
 		++Revision;
-		if (auto* Package = Cast<DPackage>(Object->GetOuter()); Package && Package->IsAssetPackage())
-			Package->UnregisterTopLevelAsset(Object);
+		if (auto* Package = Object->GetExportPackage())
+		{
+			Package->UnregisterTopLevelAsset(Object, EnumHasAnyFlags(Flags, EObjectInternalFlags::Unreachable));
+			Package->NotifyExportsChanged();
+		}
 		NotifyPackageVisibilityChanged(Cast<DPackage>(Object));
 		NotifyObjectReferencesInvalidated(*Object);
 	}
@@ -567,11 +579,11 @@ namespace Durin
 
 		// A name or map collision must leave the object retired and invisible.
 		auto* Package = GetExportPackage();
-		if (Package && !Package->RegisterTopLevelAsset(this, false)) return;
+		if (Package && !Package->RegisterTopLevelAsset(this)) return;
 		Item->ClearFlags(EObjectInternalFlags::Garbage);
 		GDObjectArray.RemoveGarbage();
 		++GDObjectArray.Revision;
-		NotifyPackageVisibilityChanged(Package);
+		if (Package) Package->NotifyExportsChanged();
 		NotifyPackageVisibilityChanged(Cast<DPackage>(this));
 	}
 
@@ -736,6 +748,7 @@ namespace Durin
 			ChainBegin = ReverseEnd = 0;
 			End = GDObjectArray.Slots.Num();
 			Alternate = GDObjectArray.AlternateReachable.load(std::memory_order_relaxed);
+			++GDObjectArray.ReachabilityEpoch;
 			GDObjectArray.bGatheringUnreachable = true;
 		}
 
@@ -968,17 +981,16 @@ namespace Durin
 					if (!Slice.Take(Budget)) return false;
 					auto* Object = Gather.Order[Index++];
 					auto& Item = GDObjectArray.GetSlotChecked(Object);
-					if (EnumHasAnyFlags(Item.GetFlags(), EObjectInternalFlags::Garbage))
+					const auto Flags = Item.GetFlags();
+					if (EnumHasAnyFlags(Flags, EObjectInternalFlags::Garbage))
 					{
 						Previous = nullptr;
 						continue;
 					}
 					if (!Previous || Object->GetOuter() != Previous) Package = Object->GetPackage();
-					if (Package && Package != Object && Package->IsAssetPackage()
-						&& Package->HasAnyInternalFlags(EObjectInternalFlags::Reachable)
-						&& Package->HasDiskExport(FDObjectArray::MakeKey(Item)))
-						Package->MarkPartiallyLoaded();
-					GDObjectArray.MarkGarbage(Item);
+					if (Package && Package != Object)
+						Package->RetireDiskExport(Item);
+					if (!Object->IsTemplateObject()) GDObjectArray.CommitGarbage(Item, Flags);
 					Previous = Object;
 				}
 				return true;
@@ -1043,6 +1055,12 @@ namespace Durin
 		Options.ReachabilityTimeLimit = std::max(0.0, Options.ReachabilityTimeLimit);
 		Options.GatherTimeLimit = std::max(0.0, Options.GatherTimeLimit);
 		return std::exchange(GConfiguredOptions, Options);
+	}
+
+	auto Private::IsObjectRetirementPending() -> bool
+	{
+		CheckObjectThread();
+		return GPurge.Phase == EPurgePhase::Gather;
 	}
 
 	auto IsIncrementalUnhashPending() -> bool

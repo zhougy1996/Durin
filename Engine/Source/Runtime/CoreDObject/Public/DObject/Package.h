@@ -19,6 +19,7 @@
 namespace Durin
 {
 	class DPackage;
+	struct FDObjectItem;
 	COREDOBJECT_API auto GetLiveAssetPackages() -> std::vector<DPackage*>;
 	// Broadcast on the game thread after a persistent save, including saves of an older edit revision.
 	COREDOBJECT_API auto OnPackageSaved() -> TMulticastDelegate<void(DPackage&)>&;
@@ -26,6 +27,7 @@ namespace Durin
 	COREDOBJECT_API auto OnAssetPackagesChanged() -> TMulticastDelegate<void(const FPackagePath*)>&;
 	namespace Private
 	{
+		struct FObjectPurge;
 		COREDOBJECT_API auto NotifyAssetPackageChanged() -> void;
 	}
 
@@ -57,21 +59,16 @@ namespace Durin
 		// Temporary string spelling shared with compiled-in packages during migration.
 		auto GetPackagePath() const -> const std::string& { return RegisteredPath; }
 		auto GetPackagePathIdentity() const -> const FPackagePath& { return PackagePath; }
+		// Borrowed in name order until export membership, names or reachability change.
 		COREDOBJECT_API auto GetTopLevelAssets() const -> std::span<DObject* const>;
 		COREDOBJECT_API auto FindTopLevelAsset(FName Name) const -> DObject*;
 		COREDOBJECT_API auto IsFullyLoaded() const -> bool;
 		COREDOBJECT_API auto RecordDiskExports(std::vector<FObjectKey> Exports, FXxHash128 MainDigest, EPackageFlags DiskFlags) -> void;
 		auto GetDiskImageDigest() const -> FXxHash128 { return DiskImageDigest; }
 		auto HasDiskExport(FObjectKey Key) const -> bool { return std::ranges::binary_search(DiskExports, Key); }
-		auto MarkPartiallyLoaded() -> void { bFullyLoaded = false; }
 		auto IsDirty() const -> bool { return bDirty; }
 		auto IsCanonicalResaveRecommended() const -> bool { return bCanonicalResaveRecommended; }
-		auto GetMapAsset() const -> DObject*
-		{
-			const auto Assets = GetTopLevelAssets();
-			const auto It = std::ranges::find_if(Assets, &DObject::IsMapAsset);
-			return It == Assets.end() ? nullptr : *It;
-		}
+		auto GetMapAsset() const -> DObject* { return MapAsset && !MapAsset->IsGarbage() ? MapAsset : nullptr; }
 		auto ContainsMap() const -> bool { return GetMapAsset() != nullptr; }
 		auto GetPreferredExtension() const -> EPackageExtension
 		{
@@ -129,7 +126,10 @@ namespace Durin
 		FName PreparedPublicName;
 		bool bGraphPrivate = false;
 		bool bPrepared = false;
-		bool bFullyLoaded = true;
+		// Zero means partial until the next disk image is published.
+		mutable uint64 FullyLoadedEpoch = 1;
+		auto RetireDiskExport(const FDObjectItem& Item) -> void;
+		friend struct Private::FObjectPurge;
 		std::vector<FObjectKey> DiskExports;
 		FXxHash128 DiskImageDigest{};
 		friend COREDOBJECT_API auto PublishNewPackages(std::span<DPackage* const> Packages) -> std::expected<void, UnifiedError::FError>;
@@ -142,8 +142,10 @@ namespace Durin
 		DPROPERTY()
 		std::string RegisteredPath;
 
-		// Non-owning index. Garbage marking removes entries before destruction.
-		mutable std::vector<DObject*> TopLevelAssets;
+		// Non-owning. Zero invalidates the ordered view after a membership change.
+		DObject* MapAsset = nullptr;
+		mutable std::vector<DObject*> SortedExports;
+		mutable uint64 ExportEpoch = 0;
 
 		EPackageFlags PackageFlags = EPackageFlags::None;
 
@@ -155,8 +157,9 @@ namespace Durin
 		DPROPERTY(Transient)
 		bool bCanonicalResaveRecommended = false;
 
-		auto UnregisterTopLevelAsset(DObject* Asset) -> void;
-		auto RegisterTopLevelAsset(DObject* Asset, bool bNotifyRegistration = true) -> bool;
+		auto UnregisterTopLevelAsset(DObject* Asset, bool bUnreachable = false) -> void;
+		auto RegisterTopLevelAsset(DObject* Asset) -> bool;
+		auto NotifyExportsChanged() const -> void;
 
 
 		friend class DObject;

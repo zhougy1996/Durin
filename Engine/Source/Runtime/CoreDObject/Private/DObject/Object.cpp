@@ -170,28 +170,15 @@ namespace Durin
 
 	auto DObject::SetTransient(bool bTransient) -> void
 	{
-		if (HasAnyObjectFlags(EObjectFlags::Transient) == bTransient) return;
-		if (!bTransient && IsMapAsset())
-			if (const auto* Package = Cast<DPackage>(OuterPrivate); Package && Package->ContainsMap()) return;
-		if (bTransient) ObjectFlags |= EObjectFlags::Transient;
-		else ObjectFlags &= ~EObjectFlags::Transient;
-		UpdateTopLevelAssetRegistration();
+		if (bTransient) SetFlags(EObjectFlags::Transient);
+		else ClearFlags(EObjectFlags::Transient);
 	}
 
 	auto DObject::GetExportPackage() const -> DPackage*
 	{
-		if (IsTemplateObject() || HasAnyObjectFlags(EObjectFlags::Transient)) return nullptr;
+		if (HasAnyObjectFlags(NonExportFlags)) return nullptr;
 		auto* Package = Cast<DPackage>(GetOuter());
 		return Package && Package->IsAssetPackage() ? Package : nullptr;
-	}
-
-	auto DObject::UpdateTopLevelAssetRegistration(bool bNotifyRegistration) -> void
-	{
-		// Retired objects stay hidden. Revival uses the identity reached during replay.
-		if (IsGarbage()) return;
-		if (auto* Package = GetExportPackage()) require(Package->RegisterTopLevelAsset(this, bNotifyRegistration));
-		else if (auto* Outer = Cast<DPackage>(GetOuter()); Outer && Outer->IsAssetPackage())
-			Outer->UnregisterTopLevelAsset(this);
 	}
 
 	auto DObject::Rename(FName Name, DObject* NewOuter, ERenameFlags Flags) -> bool
@@ -227,7 +214,8 @@ namespace Durin
 
 	auto DObject::LowLevelRename(FName Name, DObject* Outer) -> bool
 	{
-		if (HasAnyInternalFlags(EObjectInternalFlags::Unreachable)
+		const auto State = GetInternalFlags();
+		if (EnumHasAnyFlags(State, EObjectInternalFlags::Unreachable)
 			|| (Outer && Outer->HasAnyInternalFlags(EObjectInternalFlags::Unreachable))) return false;
 		if (!Outer) Outer = OuterPrivate;
 		if (!Outer)
@@ -235,11 +223,13 @@ namespace Durin
 		if (Outer != OuterPrivate && IsMapAsset() && !HasAnyObjectFlags(EObjectFlags::Transient))
 			if (const auto* Package = Cast<DPackage>(Outer); Package && Package->ContainsMap()) return false;
 		auto* PreviousPackage = GetPackage();
-		if (auto* Previous = Cast<DPackage>(OuterPrivate); Previous && Previous->IsAssetPackage())
-			Previous->UnregisterTopLevelAsset(this);
+		const bool bLive = !EnumHasAnyFlags(State, EObjectInternalFlags::Garbage);
+		auto* Previous = bLive ? GetExportPackage() : nullptr;
 		GDObjectArray.UpdateObjectIdentity(this, Outer, Name);
-		// Publish the completed rename after registration, including dependent redirectors.
-		UpdateTopLevelAssetRegistration(false);
+		// Publish only the completed rename, including dependent redirectors.
+		if (Previous) Previous->UnregisterTopLevelAsset(this);
+		if (bLive)
+			if (auto* Package = GetExportPackage()) require(Package->RegisterTopLevelAsset(this));
 		Private::InvalidateSoftObjectCaches();
 		const auto IsPublicAssetPackage = [](const DPackage* Package) {
 			return Package && Package->IsAssetPackage() && !Package->IsGraphPrivate();
@@ -313,6 +303,7 @@ namespace Durin
 			requiref(Package->RegisterTopLevelAsset(this),
 				"Top-level asset name '{}' collides in package '{}'.",
 				GetName(), Package->GetPackagePath());
+			Package->NotifyExportsChanged();
 		}
 	}
 

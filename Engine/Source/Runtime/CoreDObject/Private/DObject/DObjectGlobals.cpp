@@ -845,9 +845,13 @@ namespace Durin
 			OnObjectsPendingDestruction().Broadcast(std::span(&Obj, 1));
 			Private::BeginObjectDestroy(Obj);
 			while (!Private::TryFinishObjectDestroy(Obj)) std::this_thread::yield();
-			if (auto* Package = Cast<DPackage>(Obj->GetOuter()); Package && !Obj->IsGarbage())
-				Package->UnregisterTopLevelAsset(Obj);
+			auto* Previous = Obj->IsGarbage() ? nullptr : Obj->GetExportPackage();
 			ReusedSlot = GDObjectArray.DetachForOverwrite(Obj);
+			if (Previous)
+			{
+				Previous->UnregisterTopLevelAsset(Obj);
+				Previous->NotifyExportsChanged();
+			}
 			Obj->~DObject();
 		}
 		else

@@ -89,6 +89,7 @@ namespace Durin
 	private:
 		static auto MakeKey(const FDObjectItem& Item) -> FObjectKey;
 		auto MarkGarbage(FDObjectItem& Item, bool bAllowTemplate = false) -> void;
+		auto CommitGarbage(FDObjectItem& Item, EObjectInternalFlags Flags) -> void;
 		auto RemoveGarbage() -> void;
 		friend struct Private::FObjectPurge;
 		friend auto Private::MarkTemplateObjectHierarchyAsGarbage(DObject* RootObject) -> void;
@@ -124,6 +125,7 @@ namespace Durin
 		FChunkedFixedDObjectArray Slots;
 		// Until gather materializes Unreachable on each slot, the closed mark defines it.
 		bool bGatheringUnreachable = false;
+		uint64 ReachabilityEpoch = 1;
 		friend struct FUnreachableObjectGather;
 		friend struct Private::FMarkCollector;
 		friend class Private::FReachabilityAnalysis;

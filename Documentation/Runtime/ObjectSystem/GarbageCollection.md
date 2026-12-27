@@ -92,7 +92,7 @@ for overwritten storage.
 
 `GetTransientPackage()` supplies the process-wide rooted package `/Engine/Transient`. Its children use normal GC ownership. It has no asset exports or package dirty checkpoints. Omitting the Outer in `NewObject<T>()` selects this package. Only a root `DPackage` with an explicit name accepts a null construction Outer. Callers creating independent temporary objects omit the Outer or pass the transient package. Passing `NAME_None` requests an available class-based name before the native constructor runs. Use an explicit name for intentional same-name reconstruction. Typed callers use `NewObject<T>(Outer, Name, Flags)`. Native construction that propagates a special purpose supplies it after the flags.
 
-Ordinary objects with a non-null Outer and an explicit name occupy that name under their Outer until they become unreachable, including transient objects and objects explicitly marked as garbage. A rename, reparent or retirement by GC releases the old name. Construction, rename and reparent use the same occupancy lookup for these objects. A native strong owner blocks overwrite before any destruction notification. An unpinned compatible occupant, including retained garbage, completes native destruction and is reconstructed at its original address and object-array slot. The slot keeps its serial number. Incompatible classes cause a construction fault. An asset package’s top-level asset list tracks visible exports, so unregistering an export alone does not free its name. Prepared packages use their own Outer for their children.
+Ordinary objects with a non-null Outer and an explicit name occupy that name under their Outer until they become unreachable, including transient objects and objects explicitly marked as garbage. A rename, reparent or retirement by GC releases the old name. Construction, rename and reparent use the same occupancy lookup for these objects. A native strong owner blocks overwrite before any destruction notification. An unpinned compatible occupant, including retained garbage, completes native destruction and is reconstructed at its original address and object-array slot. The slot keeps its serial number. Incompatible classes cause a construction fault. Hiding a package export alone does not free its name. Prepared packages use their own Outer for their children.
 
 The name index stores a power-of-two array of 32-bit bucket heads. Each
 registered slot carries two 32-bit links. Registration grows the array and
@@ -232,7 +232,7 @@ See [reflection registration](ReflectionSystem.md#runtime-type-data) for metadat
 
 After native construction, overwrite restores the prior root flag. Array
 insertion publishes the identity to indexes subject to query scope. Eligible
-top-level assets then join the package export list. The runtime calls virtual
+top-level assets then invalidate the package’s ordered export view. The runtime calls virtual
 `DObject::PostInitProperties` once before returning the object to its creator
 or loading graph values. Loaded and duplicated objects also
 receive this hook at allocation; `PostLoad` remains the later graph-completion
@@ -740,6 +740,12 @@ reconstruction and package export queries. They cannot be restored with
 The explicit garbage counter and invalidation notifications advance as the
 collector retires each object. Code must release borrowed pointers at the
 safe point even if BeginDestroy has not run yet.
+
+Mark closure advances the object array’s reachability epoch. A package with
+a cached export view can remove unreachable entries in name order on its
+first query during gather or unhash. Later retirement callbacks reuse that
+view. Retirement invalidates an older view before any object can detach.
+A replacement with the same name has its own identity and remains visible.
 
 The collector captures the slot high-water mark once and resumes by slot
 index. It derives `Unreachable` from the closed mark until it has stored the

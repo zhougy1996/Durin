@@ -4563,6 +4563,114 @@ namespace
 		EXPECT_FALSE(Fresh.ResolveObjectPtr());
 	}
 
+	TEST(FCoreDObjectReflectionTests, PackageExportsFollowLiveNamesAcrossIncrementalGather)
+	{
+		using namespace Durin;
+		EnsurePackageTestMount();
+		FPackagePath Path;
+		ASSERT_TRUE(FPackagePath::TryCreate("/CoreTests/LiveExports", Path));
+		TStrongObjectPtr<DPackage> Package(CreatePackage(Path));
+		TStrongObjectPtr<DObject> Last(NewObject<DObject>(Package.Get(), "Item_2"));
+		auto* Old = NewObject<DObject>(Package.Get(), "Hidden");
+		TStrongObjectPtr<DObject> First(NewObject<DObject>(Package.Get(), "Item_10"));
+		auto ExpectExports = [&](std::initializer_list<DObject*> Expected) {
+			EXPECT_TRUE(std::ranges::equal(Package->GetTopLevelAssets(), Expected));
+			for (auto* Object : Expected) EXPECT_EQ(Package->FindTopLevelAsset(Object->GetFName()), Object);
+		};
+		ExpectExports({Old, First.Get(), Last.Get()});
+		Last->SetFlags(EObjectFlags::Transient);
+		ExpectExports({Old, First.Get()});
+		EXPECT_EQ(Package->FindTopLevelAsset("Item_2"), nullptr);
+		Last->ClearFlags(EObjectFlags::Transient);
+		ASSERT_TRUE(First->Rename("Alpha"));
+		ExpectExports({First.Get(), Old, Last.Get()});
+
+		FScopedGCOptions Scope({.bAllowIncrementalGather = true, .bAllowParallelGC = false});
+		CollectGarbage(EObjectFlags::Standalone, false);
+		EXPECT_TRUE(IsIncrementalUnhashPending());
+		ExpectExports({First.Get(), Last.Get()});
+		EXPECT_EQ(Package->FindTopLevelAsset("Hidden"), nullptr);
+		auto* Replacement = NewObject<DObject>(Package.Get(), "Hidden");
+		ExpectExports({First.Get(), Replacement, Last.Get()});
+		IncrementalPurgeGarbage(false);
+		ExpectExports({First.Get(), Replacement, Last.Get()});
+
+		// Changing eligibility before retirement must also withdraw the cached entry
+		// when nobody reads the package during gather.
+		CollectGarbage(EObjectFlags::Standalone, false);
+		ASSERT_TRUE(IsIncrementalUnhashPending());
+		Replacement->SetTransient(true);
+		IncrementalPurgeGarbage(false);
+		ExpectExports({First.Get(), Last.Get()});
+	}
+
+	TEST(FCoreDObjectReflectionTests, DiskResidencyTracksNestedLossAndReplacementImages)
+	{
+		using namespace Durin;
+		EnsurePackageTestMount();
+		FPackagePath Path;
+		ASSERT_TRUE(FPackagePath::TryCreate("/CoreTests/DiskResidency", Path));
+		TStrongObjectPtr<DPackage> Package(CreatePackage(Path));
+		TStrongObjectPtr<DObject> Root(NewObject<DObject>(Package.Get(), "Root"));
+		TStrongObjectPtr<DObject> Child(NewObject<DObject>(Root.Get(), "Child"));
+		const FObjectKey RootKey(Root.Get()), ChildKey(Child.Get());
+		Package->RecordDiskExports({ChildKey, RootKey}, {}, EPackageFlags::None);
+		FScopedGCOptions Scope({.bAllowIncrementalGather = true});
+		(void)NewObject<DObject>(Root.Get(), "Unsaved");
+		CollectGarbage(EObjectFlags::Standalone, false);
+		ASSERT_TRUE(IsIncrementalUnhashPending());
+		EXPECT_TRUE(Package->IsFullyLoaded());
+		EXPECT_TRUE(Package->IsFullyLoaded());
+		IncrementalPurgeGarbage(false);
+		EXPECT_TRUE(Package->IsFullyLoaded());
+
+		Child.Reset();
+		CollectGarbage(EObjectFlags::Standalone, false);
+		ASSERT_TRUE(IsIncrementalUnhashPending());
+		EXPECT_FALSE(Package->IsFullyLoaded());
+		IncrementalPurgeGarbage(false);
+		EXPECT_FALSE(Package->IsFullyLoaded());
+		EXPECT_TRUE(Package->HasDiskExport(ChildKey));
+		auto* Replacement = NewObject<DObject>(Root.Get(), "Child");
+		const FObjectKey NewKey(Replacement);
+		EXPECT_FALSE(Package->HasDiskExport(NewKey));
+		Package->RecordDiskExports({RootKey, NewKey}, {}, EPackageFlags::None);
+		EXPECT_FALSE(Package->HasDiskExport(ChildKey));
+		EXPECT_TRUE(Package->IsFullyLoaded());
+		// An explicit request after closure cannot turn the loss into an edit.
+		CollectGarbage(EObjectFlags::Standalone, false);
+		ASSERT_TRUE(IsIncrementalUnhashPending());
+		Replacement->MarkAsGarbage();
+		IncrementalPurgeGarbage(false);
+		EXPECT_FALSE(Package->IsFullyLoaded());
+
+		// Without an early query, retirement must still record the loss.
+		auto* Final = NewObject<DObject>(Root.Get(), "Child");
+		Package->RecordDiskExports({RootKey, FObjectKey(Final)}, {}, EPackageFlags::None);
+		CollectGarbage(EObjectFlags::Standalone);
+		EXPECT_FALSE(Package->IsFullyLoaded());
+	}
+
+	TEST(FCoreDObjectReflectionTests, EditedDiskExportsDoNotCausePartialLoadingDuringGather)
+	{
+		using namespace Durin;
+		EnsurePackageTestMount();
+		FPackagePath Path;
+		ASSERT_TRUE(FPackagePath::TryCreate("/CoreTests/EditedDiskExports", Path));
+		TStrongObjectPtr<DPackage> Package(CreatePackage(Path));
+		auto* Deleted = NewObject<DObject>(Package.Get(), "Deleted");
+		auto* Moved = NewObject<DObject>(Package.Get(), "Moved");
+		Package->RecordDiskExports({FObjectKey(Deleted), FObjectKey(Moved)}, {}, EPackageFlags::None);
+		Deleted->MarkAsGarbage();
+		ASSERT_TRUE(Moved->Rename("MovedExport", GetTransientPackage()));
+		FScopedGCOptions Scope({.bAllowIncrementalGather = true});
+		CollectGarbage(EObjectFlags::Standalone, false);
+		ASSERT_TRUE(IsIncrementalUnhashPending());
+		EXPECT_TRUE(Package->IsFullyLoaded());
+		IncrementalPurgeGarbage(false);
+		EXPECT_TRUE(Package->IsFullyLoaded());
+	}
+
 	TEST(FCoreDObjectReflectionTests, GatherClosesWeakAndStrongAdmissionBeforeScanningAndExcludesNewSlots)
 	{
 		using namespace Durin;

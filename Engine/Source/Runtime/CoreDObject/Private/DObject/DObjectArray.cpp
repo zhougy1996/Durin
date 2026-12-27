@@ -96,16 +96,30 @@ namespace Durin
 	auto DObject::SetFlags(EObjectFlags Flags) -> void
 	{
 		const EObjectFlags Added = Flags & ~ObjectFlags;
+		if (Added == EObjectFlags::NoFlags) return;
+		auto* Previous = InternalIndex != InvalidInternalIndex && EnumHasAnyFlags(Added, NonExportFlags) ? GetExportPackage() : nullptr;
 		ObjectFlags |= Flags;
-		if (Added != EObjectFlags::NoFlags && IsIncrementalReachabilityAnalysisPending())
-			Private::MarkNewKeepFlags(this, Added);
+		if (IsIncrementalReachabilityAnalysisPending()) Private::MarkNewKeepFlags(this, Added);
 		if (InternalIndex != InvalidInternalIndex && EnumHasAnyFlags(Added, EObjectFlags::Standalone | EObjectFlags::Intrinsic))
 			GDObjectArray.TrackRootCandidate(InternalIndex);
+		// An unreachable object may still be awaiting export withdrawal in Retire.
+		if (Previous && !HasAnyInternalFlags(EObjectInternalFlags::Garbage))
+		{
+			Previous->UnregisterTopLevelAsset(this);
+			Previous->NotifyExportsChanged();
+		}
 	}
 
 	auto DObject::ClearFlags(EObjectFlags Flags) -> void
 	{
+		const auto Removed = ObjectFlags & Flags;
 		ObjectFlags &= ~Flags;
+		if (InternalIndex == InvalidInternalIndex || !EnumHasAnyFlags(Removed, NonExportFlags)) return;
+		if (auto* Package = GetExportPackage(); Package && !IsGarbage())
+		{
+			if (Package->RegisterTopLevelAsset(this)) Package->NotifyExportsChanged();
+			else ObjectFlags |= Removed & NonExportFlags;
+		}
 	}
 
 	auto DObject::GetInternalFlags() const -> EObjectInternalFlags

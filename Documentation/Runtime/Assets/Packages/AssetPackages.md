@@ -161,6 +161,13 @@ Use `ExistingOrDestination` for previews and creation checks that supply an
 explicit extension when both files are absent.
 
 A package admits at most one top-level World and may contain other assets.
+The package tracks the World directly. `FindTopLevelAsset` uses the shared
+Outer and name index, including for a prepared package queried directly.
+`GetTopLevelAssets` builds a borrowed view from the package’s direct children,
+excluding templates, transient objects, garbage and unreachable objects.
+It sorts by full display name on demand and reuses the result. Release the
+view before export changes, renames or a GC safe point.
+
 `PackageExtension` selects `.dmap` for `ContainsMap` without `CookGenerated`,
 including streaming maps. All other packages use `.dasset`. A mismatched
 filename fails validation. Content Browser uses the whole live package for

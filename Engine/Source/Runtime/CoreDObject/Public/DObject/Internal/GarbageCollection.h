@@ -12,6 +12,9 @@ namespace Durin::Private
 	COREDOBJECT_API auto CollectGarbageWithPostReachability(EObjectFlags KeepFlags, bool bPerformFullPurge,
 		const std::function<void()>& PostReachability) -> void;
 
+	// The mark has closed but some unreachable objects still await retirement.
+	auto IsObjectRetirementPending() -> bool;
+
 	auto MarkNewObject(uint32 Index, FDObjectItem& Item) -> void;
 
 	// Only flags retained by the current snapshot can create late roots.

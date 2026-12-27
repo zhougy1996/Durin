@@ -259,6 +259,29 @@ TEST_F(FPrimaryAssetTests, PrimaryDataAssetsAndMapsPublishNativeIdsOnSave)
 	EXPECT_FALSE(FindPackageExact(Path("Data").GetPackagePath())->ContainsMap());
 }
 
+TEST_F(FPrimaryAssetTests, OnlyOneLiveWorldCanBeAnExport)
+{
+	TStrongObjectPtr<DPackage> Package(CreatePackage(Path("Maps").GetPackagePath()));
+	auto* First = NewObject<DWorld>(Package.Get(), "First", EObjectFlags::Public);
+	auto* Other = NewObject<DWorld>(Package.Get(), "Other", EObjectFlags::Transient);
+	ASSERT_EQ(Package->GetMapAsset(), First);
+	Other->ClearFlags(EObjectFlags::Transient);
+	EXPECT_TRUE(Other->HasAnyObjectFlags(EObjectFlags::Transient));
+	EXPECT_EQ(Package->FindTopLevelAsset("Other"), nullptr);
+	First->MarkAsGarbage();
+	EXPECT_FALSE(Package->ContainsMap());
+	Other->SetTransient(false);
+	First->ClearGarbage();
+	EXPECT_TRUE(First->IsGarbage());
+	EXPECT_EQ(Package->GetMapAsset(), Other);
+	EXPECT_EQ(Package->FindTopLevelAsset("First"), nullptr);
+	Other->SetTransient(true);
+	First->ClearGarbage();
+	EXPECT_EQ(Package->GetMapAsset(), First);
+	ASSERT_EQ(Package->GetTopLevelAssets().size(), 1u);
+	EXPECT_EQ(Package->GetTopLevelAssets().front(), First);
+}
+
 TEST_F(FPrimaryAssetTests, MovingWorldSwitchesOwnedMainFileInBothDirections)
 {
 	TStrongObjectPtr<DPackage> Source(CreatePackage(Path("Source").GetPackagePath()));
