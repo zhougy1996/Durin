@@ -170,13 +170,11 @@ namespace Durin
 
 			auto Trace(DObject* Object) -> void
 			{
-				const auto* Type = Object->GetClass();
-				if (Type && Type->UsesDefaultReferenceCollector(*Object)
-					&& Private::FGCReferenceSchemaRegistry::CanVisitInParallel(Type))
+				if (const auto* Schema = Private::FGCReferenceSchemaRegistry::GetParallelSchema(*Object))
 				{
 					Enqueue(Object->GetOuter());
 					NeedsElimination = false;
-					ForEachObjectReference(Object, *this);
+					Private::FGCReferenceSchemaRegistry::Visit(*Schema, Object, *this);
 					if (!NeedsElimination) return;
 				}
 				// Replay only read-only walks requiring writeback. Native callbacks run once.

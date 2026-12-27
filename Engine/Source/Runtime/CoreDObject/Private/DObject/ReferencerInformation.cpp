@@ -4,7 +4,6 @@
 #include "DObject/Function.h"
 #include "DObject/ObjectLifecycle.h"
 #include "DObject/Package.h"
-#include "DObject/Property.h"
 #include "DObject/StrongObjectPtr.h"
 #include "GCReferenceSchema.h"
 #include "Threading/RunnableThread.h"
@@ -34,6 +33,12 @@ namespace Durin
 			int32 Count = 0;
 			bool IncludePackageOwner = false;
 		} Collector(Object);
+		FReferencerInformation Info;
+		const std::function<void(FProperty*)> RecordMember = [&](FProperty* Property) {
+			if (!Collector.Count) return;
+			Info.ReferencingProperties.push_back(Property);
+			Info.TotalReferences += std::exchange(Collector.Count, 0);
+		};
 		bool Native = false;
 		const auto Objects = GDObjectArray.GetAll(EObjectQueryScope::LiveOnly);
 		for (auto* Owner : Objects)
@@ -47,22 +52,24 @@ namespace Durin
 					if (Root && Seen.insert(Root).second && Root->Get() == Owner) ++Excluded;
 				Native |= GDObjectArray.GetStrongReferenceCount(Owner) > Excluded;
 			}
-			Collector.Count = 0;
-			// A package's export table is ownership, not a referencer to its exports.
-			if (Cast<DPackage>(Owner)) ForEachObjectReference(Owner, Collector);
-			else Owner->AddReferencedObjects(Collector);
-			if (!Collector.Count) continue;
-			FReferencerInformation Info{.Referencer = FWeakObjectPtr(Owner), .TotalReferences = Collector.Count};
-			Owner->GetClass()->ForEachProperty([&](FProperty* Property) {
-				Collector.Count = 0;
-				for (uint32 Index = 0; Index < Property->GetArrayDim(); ++Index)
-					Private::FGCReferenceSchemaRegistry::VisitProperty(Property, Owner, Index, Collector);
-				if (Collector.Count) Info.ReferencingProperties.push_back(Property);
-			});
+			// Package exports are ownership. Only custom collectors can contribute
+			// additional references that have no corresponding reflected member.
+			const auto* Class = Owner->GetClass();
+			int32 CustomCount = 0;
+			if (!Cast<DPackage>(Owner) && (!Class || !Class->UsesDefaultReferenceCollector(*Owner)))
+			{
+				Owner->AddReferencedObjects(Collector);
+				CustomCount = std::exchange(Collector.Count, 0);
+				if (!CustomCount) continue;
+			}
+			Private::FGCReferenceSchemaRegistry::VisitMembers(*Owner, Collector, RecordMember);
+			if (CustomCount) Info.TotalReferences = CustomCount;
+			if (!Info.TotalReferences) continue;
+			Info.Referencer = FWeakObjectPtr(Owner);
 			const bool Internal = std::ranges::any_of(DeletionRoots, [&](auto* Root) { return Inside(Owner, Root); });
 			(Internal ? Out.InternalReferences : Out.ExternalReferences).push_back(std::move(Info));
+			Info = {};
 		}
-		Collector.Count = 0;
 		Collector.IncludePackageOwner = true;
 		Private::AddFunctionParameterReferences(Collector);
 		return Native || Collector.Count != 0;

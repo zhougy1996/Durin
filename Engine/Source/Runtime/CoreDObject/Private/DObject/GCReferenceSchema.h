@@ -6,6 +6,7 @@
 
 namespace Durin
 {
+	class DObject;
 	class DStructBase;
 	class DStruct;
 	class FProperty;
@@ -22,14 +23,17 @@ namespace Durin
 		public:
 			static auto CompileParameters(const DStructBase& Type) -> std::shared_ptr<const FGCReferenceSchema>;
 			static auto Visit(const FGCReferenceSchema& Schema, void* Instance, FReferenceCollector& Collector) -> void;
-			static auto CanVisitInParallel(const DStructBase* Type) -> bool;
+			static auto GetParallelSchema(const DObject& Object) -> const FGCReferenceSchema*;
 			static auto CompileMembers(const DStructBase& Type) -> std::shared_ptr<const FGCReferenceSchema>;
-			static auto HasReferences(const DStruct* Type) -> bool;
 			static auto Visit(const DStructBase* Type, void* Instance, FReferenceCollector& Collector) -> void;
 			static auto Visit(const DStruct* Type, void* Instance, FReferenceCollector& Collector) -> void;
-			static auto VisitProperty(
-				FProperty* Property, void* Container, uint32 ArrayIndex, FReferenceCollector& Collector,
-				bool bIncludeRawObjectReferences = false) -> void;
+			// Report each top-level member after visiting all of its elements and descendants.
+			static auto VisitMembers(DObject& Object, FReferenceCollector& Collector,
+				const std::function<void(FProperty*)>& OnMemberVisited) -> void;
+
+		private:
+			static auto GetMemberSchema(const DStructBase* Type) -> const FGCReferenceSchema*;
+			struct FPropertyCompiler;
 		};
 	}
 }

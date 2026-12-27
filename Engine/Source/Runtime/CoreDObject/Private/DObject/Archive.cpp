@@ -1689,11 +1689,13 @@ namespace Durin
 			return SnapshotFailure(EPropertySnapshotError::InvalidArrayIndex, Property, ArrayIndex, Operation);
 		}
 
-		class FSnapshotWriter final : public FObjectMemoryWriter
+		class FSnapshotWriter final : public FObjectMemoryWriter, private FReferenceCollector
 		{
 		public:
-			FSnapshotWriter(FByteBuffer& InBytes, std::vector<FObjectKey>& InReferences, std::vector<size_t>& InWeakOffsets, bool bTransacting)
-				: FObjectMemoryWriter(InBytes, bTransacting ? EArchivePurpose::Transaction : EArchivePurpose::PropertySnapshot), References(InReferences), WeakOffsets(InWeakOffsets)
+			explicit FSnapshotWriter(FPropertyValueSnapshotPayload& Payload)
+				: FObjectMemoryWriter(Payload.Bytes, Payload.bTransacting ? EArchivePurpose::Transaction : EArchivePurpose::PropertySnapshot)
+				, References(Payload.ReferencedObjectKeys)
+				, WeakOffsets(Payload.WeakReferenceOffsets)
 			{
 				EnableCapabilities(EArchiveCapability::ObjectReferences);
 			}
@@ -1722,7 +1724,29 @@ namespace Durin
 				FObjectKey Handle = Value.GetKey();
 				Handle.SerializeForSnapshot(*this);
 			}
+			auto AppendStructReferences() -> void
+			{
+				// Serialized IDs are positional. Append GC-only references after all IDs are assigned.
+				for (FObjectKey Key : StructReferences)
+					if (!std::ranges::contains(References, Key)) References.push_back(Key);
+			}
 		private:
+			auto OnReflectedPropertyValue(FProperty& Field, const void* Storage, uint32 Index) -> void override
+			{
+				if (IsTransacting() || Field.GetKind() != DurinCodeGen::EPropertyGenFlags::Struct) return;
+				// The outermost struct's schema already covers nested fields, including
+				// omitted members and native references invisible to serialization.
+				for (const auto& Segment : GetSerializedPropertyChain().GetSegments())
+					if (Segment.Kind == EPropertyVisitorSegmentKind::Field) return;
+				auto* Struct = static_cast<FStructProperty&>(Field).GetStruct();
+				Private::FGCReferenceSchemaRegistry::Visit(Struct, Field.GetValuePtr(const_cast<void*>(Storage), Index), *this);
+			}
+			auto AddReferencedObject(DObject*& Object) -> void override
+			{
+				const FObjectKey Key(Object);
+				if (!Key.IsNull() && !std::ranges::contains(StructReferences, Key)) StructReferences.push_back(Key);
+			}
+			std::vector<FObjectKey> StructReferences;
 			std::vector<FObjectKey>& References;
 			std::vector<size_t>& WeakOffsets;
 		};
@@ -1730,33 +1754,13 @@ namespace Durin
 		FPropertyValueSnapshotPayload Payload;
 		Payload.Property = Property;
 		Payload.bTransacting = bTransacting;
-		FSnapshotWriter Writer(Payload.Bytes, Payload.ReferencedObjectKeys, Payload.WeakReferenceOffsets, bTransacting);
+		FSnapshotWriter Writer(Payload);
 		SerializePropertyValue(Writer, const_cast<FProperty*>(Property), const_cast<void*>(Container), ArrayIndex, true);
 		if (Writer.IsError())
 		{
 			return SnapshotArchiveFailure(Writer, Property, ArrayIndex, Operation);
 		}
-		class FSnapshotReferenceCollector final : public FReferenceCollector
-		{
-		public:
-			explicit FSnapshotReferenceCollector(std::vector<FObjectKey>& InReferences)
-				: References(InReferences) {}
-			auto AddReferencedObject(DObject*& Object) -> void override
-			{
-				const FObjectKey Handle = FObjectKey(Object);
-				if (!Handle.IsNull()
-					&& !std::ranges::contains(References, Handle))
-				{
-					References.push_back(Handle);
-				}
-			}
-		private:
-			std::vector<FObjectKey>& References;
-		};
-		FSnapshotReferenceCollector ReferenceCollector(Payload.ReferencedObjectKeys);
-		if (!bTransacting)
-			Private::FGCReferenceSchemaRegistry::VisitProperty(
-				const_cast<FProperty*>(Property), const_cast<void*>(Container), ArrayIndex, ReferenceCollector);
+		Writer.AppendStructReferences();
 		OutPayload = std::move(Payload);
 		return {};
 	}

@@ -1825,6 +1825,7 @@ namespace
 		std::vector<std::vector<Durin::TObjectPtr<Durin::DObject>>> NestedArrays;
 		TTestMap<std::string, Durin::TObjectPtr<Durin::DObject>> DirectMap;
 		TTestMap<FGCReferenceLeafForTest, Durin::TObjectPtr<Durin::DObject>> StructKeyMap;
+		TTestMap<FGCReferenceLeafForTest, int32> KeyOnlyMap;
 		TTestMap<std::string, std::vector<Durin::TObjectPtr<Durin::DObject>>> ArrayMap;
 		Durin::TObjectPtr<Durin::DObject> DuplicateReference;
 		Durin::TSoftObjectPtr<Durin::DObject> SoftReference;
@@ -1888,6 +1889,13 @@ namespace
 				&GMapPropertyHelper<FGCReferenceLeafForTest, Durin::TObjectPtr<Durin::DObject>>
 			};
 
+			static const FInt32PropertyParams KeyOnlyValue = {"KeyOnlyMap_Value", Durin::EPropertyFlags::None, 1, 0};
+			static const Durin::DurinCodeGen::FMapPropertyParams KeyOnlyMap = {
+				"KeyOnlyMap", Durin::EPropertyFlags::None, 1,
+				STRUCT_OFFSET_UINT16(DGCReferenceSchemaDerivedForTest, KeyOnlyMap),
+				&StructArrayInner, &KeyOnlyValue, &GMapPropertyHelper<FGCReferenceLeafForTest, int32>
+			};
+
 			static const Durin::DurinCodeGen::FStringPropertyParams ArrayMapKey = {
 				"ArrayMap_Key", Durin::EPropertyFlags::None, 1, 0
 			};
@@ -1922,7 +1930,7 @@ namespace
 				);
 
 			static const Durin::DurinCodeGen::FPropertyParamsBase* const Properties[] = {
-				&Nested, &StructArray, &NestedArrays, &DirectMap, &StructKeyMap, &ArrayMap, &DuplicateReference,
+				&Nested, &StructArray, &NestedArrays, &DirectMap, &StructKeyMap, &KeyOnlyMap, &ArrayMap, &DuplicateReference,
 				&SoftReference
 			};
 			static const Durin::DurinCodeGen::FClassParams Params = {
@@ -5244,11 +5252,44 @@ namespace
 		CollectGarbage(EObjectFlags::Standalone);
 	}
 
+	TEST(FCoreDObjectReflectionTests, ParallelMarkDoesNotRetainValuesBehindEliminatedStructKeys)
+	{
+		using namespace Durin;
+		FGCWorkers Workers;
+		ASSERT_TRUE(Workers.Started);
+		FScopedGCOptions Scope({.bAllowParallelGC = true});
+		auto* RemovedKey = NewObject<DObject>();
+		auto* LiveKey = NewObject<DObject>();
+		auto* RemovedValue = NewObject<DObject>();
+		auto* LiveValue = NewObject<DObject>();
+		const FObjectKey Removed(RemovedValue);
+		const FObjectKey Live(LiveValue);
+		std::vector<TStrongObjectPtr<DGCReferenceSchemaDerivedForTest>> Owners;
+		for (size_t Index = 0; Index < 512; ++Index)
+		{
+			auto& Owner = Owners.emplace_back(NewObject<DGCReferenceSchemaDerivedForTest>());
+			Owner->StructKeyMap.emplace(FGCReferenceLeafForTest{RemovedKey}, RemovedValue);
+			Owner->StructKeyMap.emplace(FGCReferenceLeafForTest{LiveKey}, LiveValue);
+		}
+		MarkAsGarbage(RemovedKey);
+		CollectGarbage(EObjectFlags::Standalone);
+		EXPECT_EQ(GDObjectArray.Resolve(Removed), nullptr);
+		ASSERT_EQ(Live.ResolveObjectPtr(), LiveValue);
+		for (const auto& Owner : Owners)
+		{
+			ASSERT_EQ(Owner->StructKeyMap.size(), 1u);
+			EXPECT_EQ(Owner->StructKeyMap.at(FGCReferenceLeafForTest{LiveKey}).Get(), LiveValue);
+		}
+	}
+
 	TEST(FCoreDObjectReflectionTests, ForcedCollectionRemovesStructKeysAndClearsMappedValues)
 	{
 		using namespace Durin;
 		TStrongObjectPtr<DGCReferenceSchemaDerivedForTest> Owner(NewObject<DGCReferenceSchemaDerivedForTest>());
 		auto& Map = Owner->StructKeyMap;
+		auto* KeyOnly = NewObject<DObject>();
+		const FObjectKey KeyOnlyIdentity(KeyOnly);
+		Owner->KeyOnlyMap.emplace(FGCReferenceLeafForTest{KeyOnly}, 42);
 		auto* First = NewObject<DObject>();
 		auto* Second = NewObject<DObject>();
 		auto* Survivor = NewObject<DObject>();
@@ -5260,15 +5301,53 @@ namespace
 
 		CollectGarbage(EObjectFlags::Standalone);
 		ASSERT_EQ(Map.size(), 4u);
+		ASSERT_EQ(KeyOnlyIdentity.ResolveObjectPtr(), KeyOnly);
+		MarkAsGarbage(KeyOnly);
 		ASSERT_EQ(SurvivorKey.ResolveObjectPtr(), Survivor);
 		MarkAsGarbage(First);
 		MarkAsGarbage(Second);
 		CollectGarbage(EObjectFlags::Standalone);
 		ASSERT_EQ(Map.size(), 2u);
+		EXPECT_TRUE(Owner->KeyOnlyMap.empty());
+		EXPECT_EQ(GDObjectArray.Resolve(KeyOnlyIdentity), nullptr);
 		EXPECT_TRUE(Map.contains(FGCReferenceLeafForTest{}));
 		ASSERT_EQ(SurvivorKey.ResolveObjectPtr(), Survivor);
 		ASSERT_TRUE(Map.contains(FGCReferenceLeafForTest{Survivor}));
 		EXPECT_EQ(Map.at(FGCReferenceLeafForTest{Survivor}).Get(), nullptr);
+	}
+
+	TEST(FCoreDObjectReflectionTests, ReferencerQueryCountsEdgesAndReportsEachOwningMemberOnce)
+	{
+		using namespace Durin;
+		auto* Target = NewObject<DObject>();
+		auto* Owner = NewObject<DGCReferenceSchemaDerivedForTest>();
+		Owner->BaseReference = Target;
+		Owner->RawReference = Target;
+		Owner->StructArray.resize(2);
+		Owner->StructArray[0].StaticReferences[1] = Target;
+		Owner->StructArray[1].Reference = Target;
+		Owner->ArrayMap["Values"].emplace_back(Target);
+		auto* Custom = NewObject<DLifecycleReferenceOwnerForTest>();
+		Custom->NativeReference = Target;
+		Custom->ObjectPtrReference = Target;
+
+		FReferencerInformationList References;
+		const std::array<DObject*, 1> Roots{Custom};
+		FindObjectReferencers(Target, Roots, References);
+		ASSERT_EQ(References.ExternalReferences.size(), 1u);
+		const auto& External = References.ExternalReferences.front();
+		EXPECT_EQ(External.Referencer.Get(), Owner);
+		EXPECT_EQ(External.TotalReferences, 4);
+		EXPECT_EQ(External.ReferencingProperties, (std::vector<const FProperty*>{
+			Owner->GetClass()->FindPropertyByName("BaseReference"),
+			Owner->GetClass()->FindPropertyByName("StructArray"),
+			Owner->GetClass()->FindPropertyByName("ArrayMap")}));
+		ASSERT_EQ(References.InternalReferences.size(), 1u);
+		const auto& Internal = References.InternalReferences.front();
+		EXPECT_EQ(Internal.Referencer.Get(), Custom);
+		EXPECT_EQ(Internal.TotalReferences, 2);
+		EXPECT_EQ(Internal.ReferencingProperties, (std::vector<const FProperty*>{
+			Custom->GetClass()->FindPropertyByName("ObjectPtrReference")}));
 	}
 
 	TEST(FCoreDObjectReflectionTests, CompiledReferenceSchemaTraversesInheritanceStructsArraysAndMaps)

@@ -490,6 +490,14 @@ No diagnostic-output overload remains. Copy failure context survives detached
 storage cleanup; failed attempts to construct into live storage preserve its
 value. Pending Archive and editor contracts format explicitly at their adapters.
 
+Ordinary property snapshots record serialized hard references as the writer
+assigns object IDs. For each outermost struct value encountered, including
+array elements and map entries, the writer also visits the struct's linked
+member schema and native collector. This covers references omitted by the
+serializer. The writer appends missing keys after serialization to preserve
+the IDs in the byte stream. Snapshot capture needs no temporary GC schema
+for the selected property.
+
 Transaction snapshot capture opts into `EArchivePurpose::Transaction` through
 `CapturePropertyValuePayload(..., true)`. The payload preserves that mode during
 restore, and `FArchive::IsTransacting()` exposes it to serializers. Reflected

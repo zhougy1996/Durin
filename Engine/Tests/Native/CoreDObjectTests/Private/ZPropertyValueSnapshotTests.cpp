@@ -122,14 +122,12 @@ namespace Durin
 	struct TDStructOpsTraits<StructConsumerTest::FHiddenReference>
 		: TDStructOpsTraitsBase<StructConsumerTest::FHiddenReference>
 	{
-		static inline int CollectCount = 0;
 		static constexpr bool bWithReferenceCollector = true;
 		static auto CollectReferences(
 			StructConsumerTest::FHiddenReference& Value,
 			FReferenceCollector& Collector
 		) -> void
 		{
-			++CollectCount;
 			DObject* Object = Value.Hidden.Get();
 			Collector.AddReferencedObject(Object);
 		}
@@ -1195,22 +1193,27 @@ TEST(FReflectedContainerOpsTests, CopyCapabilitiesRejectNestedMoveOnlyElementsAn
 			sizeof(FHiddenReference), alignof(FHiddenReference), Durin::EObjectFlags::Transient
 		);
 		Struct.InitializeOps(&Durin::GetDStructOps<FHiddenReference>());
-		Durin::FStructProperty Property(
-			Durin::FFieldVariant(), Durin::FName("Hidden"), Durin::EObjectFlags::NoFlags,
-			Durin::EPropertyFlags::None, 1, 0, &Struct
-		);
-		Durin::DObject* Referenced = Durin::NewObject<Durin::DObject>();
+		using FValues = std::vector<FHiddenReference>;
+		Durin::FArrayProperty Property({}, "Hidden", Durin::EObjectFlags::NoFlags,
+			Durin::EPropertyFlags::None, 2, 0, sizeof(FValues), Durin::DurinCodeGen::EPropertyGenFlags::Array,
+			nullptr, GSnapshotVectorHelper<FHiddenReference>());
+		Durin::FStructProperty Inner(Durin::FFieldVariant(&Property), "Element", Durin::EObjectFlags::NoFlags,
+			Durin::EPropertyFlags::None, 1, 0, &Struct);
+		Property.SetInner(&Inner);
+		auto* Referenced = Durin::NewObject<Durin::DObject>();
 		const Durin::FObjectKey ReferencedKey(Referenced);
-		FHiddenReference Value{Referenced};
-		Durin::TDStructOpsTraits<FHiddenReference>::CollectCount = 0;
+		FValues Values[2];
+		Values[0].push_back({Durin::NewObject<Durin::DObject>()});
+		Values[1] = {{Referenced}, {Referenced}};
 		Durin::FPropertyValueSnapshot Snapshot;
-		std::string Error;
-
-		ASSERT_TRUE((SnapshotResult = Durin::CapturePropertyValue(&Property, &Value, 0, Snapshot))) << Durin::ToString(SnapshotResult.error());
+		ASSERT_TRUE((SnapshotResult = Durin::CapturePropertyValue(&Property, Values, 1, Snapshot))) << Durin::ToString(SnapshotResult.error());
 		ASSERT_EQ(Snapshot.GetReferencedObjects().size(), 1u);
 		EXPECT_EQ(Snapshot.GetReferencedObjects()[0], Referenced);
-		EXPECT_EQ(Durin::TDStructOpsTraits<FHiddenReference>::CollectCount, 1);
-		Value.Hidden.Reset();
+		Durin::FPropertyValueSnapshotPayload Transaction;
+		ASSERT_TRUE(Durin::CapturePropertyValuePayload(&Property, Values, 1, Transaction, true));
+		EXPECT_TRUE(Transaction.GetReferencedObjectKeys().empty());
+		Values[0].clear();
+		Values[1].clear();
 		Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 		EXPECT_EQ(Durin::GDObjectArray.Resolve(ReferencedKey), Referenced);
 

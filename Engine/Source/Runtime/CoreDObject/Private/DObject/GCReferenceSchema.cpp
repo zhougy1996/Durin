@@ -8,29 +8,20 @@ namespace Durin::Private
 {
 	namespace
 	{
-		enum class EGCReferenceOperation : uint8
-		{
-			Object,
-			Struct,
-			Array,
-			Map
-		};
-
+		// Preorder layout: a container is followed by its children, map key first.
+		// Relative lengths survive vector growth and copying a superclass prefix.
 		struct FGCReferenceOperation
 		{
-			EGCReferenceOperation Kind;
-			FProperty* Property = nullptr;
-			std::shared_ptr<const FGCReferenceOperation> Inner;
-			std::shared_ptr<const FGCReferenceOperation> Key;
-			std::shared_ptr<const FGCReferenceOperation> Value;
+			FProperty* Property;
+			uint32 SubtreeSize = 1;
+			uint32 KeySize = 0;
 		};
 
-		auto CompileProperty(FProperty* Property, bool bIncludeRawObjectReferences = false) -> std::shared_ptr<const FGCReferenceOperation>;
-		auto VisitOperation(const FGCReferenceOperation& Operation, void* Container, FReferenceCollector& Collector) -> void;
+		auto VisitOperation(const FGCReferenceOperation* Operation, void* Container, FReferenceCollector& Collector) -> void;
 
 		struct FArrayReferenceVisitContext
 		{
-			const FGCReferenceOperation& Inner;
+			const FGCReferenceOperation* Inner;
 			FReferenceCollector& Collector;
 		};
 
@@ -58,7 +49,8 @@ namespace Durin::Private
 
 		struct FMapReferenceVisitContext
 		{
-			const FGCReferenceOperation& Operation;
+			const FGCReferenceOperation* Key;
+			const FGCReferenceOperation* Value;
 			FReferenceCollector& Collector;
 			std::vector<FReflectedValueStorage> RemovedKeys;
 		};
@@ -66,20 +58,20 @@ namespace Durin::Private
 		auto VisitMapReference(void* RawContext, const void* Key, void* Value) -> bool
 		{
 			auto& Context = *static_cast<FMapReferenceVisitContext*>(RawContext);
-			if (Context.Operation.Key)
+			if (Context.Key)
 			{
 				FKeyCollector Keys(Context.Collector);
-				VisitOperation(*Context.Operation.Key, const_cast<void*>(Key), Keys);
+				VisitOperation(Context.Key, const_cast<void*>(Key), Keys);
 				if (Keys.bChanged)
 				{
-					auto* Property = Context.Operation.Key->Property;
+					auto* Property = Context.Key->Property;
 					auto Copied = Context.RemovedKeys.emplace_back().CopyConstruct(Property, Property->GetValuePtr(Key));
 					require(Copied.has_value());
 					return true;
 				}
 			}
-			if (Context.Operation.Value)
-				VisitOperation(*Context.Operation.Value, Value, Context.Collector);
+			if (Context.Value)
+				VisitOperation(Context.Value, Value, Context.Collector);
 			return true;
 		}
 	}
@@ -87,30 +79,51 @@ namespace Durin::Private
 	class FGCReferenceSchema
 	{
 	public:
-		std::vector<std::shared_ptr<const FGCReferenceOperation>> Operations;
+		std::vector<FGCReferenceOperation> Operations;
+		bool bRequiresGameThread = false;
+
+		template<typename Visitor>
+		auto ForEachMember(Visitor&& Visit) const -> void
+		{
+			for (size_t Index = 0; Index < Operations.size(); Index += Operations[Index].SubtreeSize)
+				Visit(&Operations[Index]);
+		}
 	};
 
-	namespace
+	struct FGCReferenceSchemaRegistry::FPropertyCompiler
 	{
-		auto MakeOperation(EGCReferenceOperation Kind, FProperty* Property) -> std::shared_ptr<FGCReferenceOperation>
+		bool bIncludeRawObjectReferences = false;
+		FGCReferenceSchema Schema{};
+
+		// Reserve the parent before compiling children. Keep only indices across
+		// recursive calls, which can reallocate the operation buffer.
+		auto FinishContainer(size_t Start, size_t KeySize = 0) -> bool
 		{
-			auto Operation = std::make_shared<FGCReferenceOperation>();
-			Operation->Kind = Kind;
-			Operation->Property = Property;
-			return Operation;
+			auto& Operations = Schema.Operations;
+			const size_t Size = Operations.size() - Start;
+			if (Size == 1)
+			{
+				Operations.pop_back();
+				return false;
+			}
+			require(Size <= UINT32_MAX);
+			Operations[Start].SubtreeSize = static_cast<uint32>(Size);
+			Operations[Start].KeySize = static_cast<uint32>(KeySize);
+			return true;
 		}
 
-		auto CompileProperty(FProperty* Property, bool bIncludeRawObjectReferences) -> std::shared_ptr<const FGCReferenceOperation>
+		auto Compile(FProperty* Property) -> void
 		{
-			if (!Property) return nullptr;
-
+			if (!Property) return;
+			auto& Operations = Schema.Operations;
 			switch (Property->GetKind())
 			{
 			case DurinCodeGen::EPropertyGenFlags::Object:
 			{
 				auto* ObjectProperty = static_cast<FObjectProperty*>(Property);
-				return ObjectProperty->IsObjectPtrWrapper() || bIncludeRawObjectReferences
-					? MakeOperation(EGCReferenceOperation::Object, Property) : nullptr;
+				if (ObjectProperty->IsObjectPtrWrapper() || bIncludeRawObjectReferences)
+					Operations.push_back({Property});
+				return;
 			}
 			case DurinCodeGen::EPropertyGenFlags::Struct:
 			{
@@ -119,49 +132,71 @@ namespace Durin::Private
 				check(Struct && "Reflected struct properties must resolve their DStruct before GC schema assembly.");
 				// Parameter schemas retain a live struct operation, even before its ordinary
 				// member layout is registered. Visit reads the published schema.
-				if (bIncludeRawObjectReferences) return MakeOperation(EGCReferenceOperation::Struct, Property);
-				return FGCReferenceSchemaRegistry::HasReferences(Struct)
-					? MakeOperation(EGCReferenceOperation::Struct, Property)
-					: nullptr;
+				require(bIncludeRawObjectReferences || Struct->ArePropertiesLinked() || !Struct->GetChildProperties());
+				if (bIncludeRawObjectReferences || Struct->HasReferenceCollector()) Schema.bRequiresGameThread = true;
+				else
+				{
+					const auto& Nested = Struct->ReferenceSchema;
+					if (!Nested || Nested->Operations.empty()) return;
+					Schema.bRequiresGameThread |= Nested->bRequiresGameThread;
+				}
+				Operations.push_back({Property});
+				return;
 			}
 			case DurinCodeGen::EPropertyGenFlags::Array:
 			{
-				auto* ArrayProperty = static_cast<FArrayProperty*>(Property);
-				auto Inner = CompileProperty(ArrayProperty->GetInner(), bIncludeRawObjectReferences);
-				if (!Inner) return nullptr;
-				check(ArrayProperty->HasArrayOps()
-					&& ArrayProperty->HasCapability(EArrayOpsFlags::MutableTraversal)
-					&& "Reference-bearing reflected arrays require mutable traversal.");
-				auto Operation = MakeOperation(EGCReferenceOperation::Array, Property);
-				Operation->Inner = std::move(Inner);
-				return Operation;
+				auto* Array = static_cast<FArrayProperty*>(Property);
+				const size_t Start = Operations.size();
+				Operations.push_back({Property});
+				Compile(Array->GetInner());
+				if (FinishContainer(Start))
+					check(Array->HasArrayOps() && Array->HasCapability(EArrayOpsFlags::MutableTraversal)
+						&& "Reference-bearing reflected arrays require mutable traversal.");
+				return;
 			}
 			case DurinCodeGen::EPropertyGenFlags::Map:
 			{
-				auto* MapProperty = static_cast<FMapProperty*>(Property);
-				auto Key = CompileProperty(MapProperty->GetKeyProp(), bIncludeRawObjectReferences);
-				auto Value = CompileProperty(MapProperty->GetValueProp(), bIncludeRawObjectReferences);
-				if (!Key && !Value) return nullptr;
-				check(MapProperty->HasMapOps()
-					&& MapProperty->HasCapability(EMapOpsFlags::MutableMappedTraversal)
-					&& "Reference-bearing reflected maps require mutable value traversal.");
-				auto Operation = MakeOperation(EGCReferenceOperation::Map, Property);
-				Operation->Key = std::move(Key);
-				Operation->Value = std::move(Value);
-				return Operation;
+				auto* Map = static_cast<FMapProperty*>(Property);
+				const size_t Start = Operations.size();
+				Operations.push_back({Property});
+				Compile(Map->GetKeyProp());
+				const size_t KeySize = Operations.size() - Start - 1;
+				// Eliminating a key must skip its value before marking can retain it.
+				if (KeySize) Schema.bRequiresGameThread = true;
+				Compile(Map->GetValueProp());
+				if (FinishContainer(Start, KeySize))
+					check(Map->HasMapOps() && Map->HasCapability(EMapOpsFlags::MutableMappedTraversal)
+						&& "Reference-bearing reflected maps require mutable value traversal.");
+				return;
 			}
 			default:
-				return nullptr;
+				return;
 			}
 		}
 
-		auto VisitOperationValue(const FGCReferenceOperation& Operation, void* Container, uint32 ArrayIndex, FReferenceCollector& Collector) -> void
+		auto CompileDeclared(const DStructBase& Type, const DStructBase* Super = nullptr) -> std::shared_ptr<const FGCReferenceSchema>
 		{
-			switch (Operation.Kind)
+			Type.ForEachProperty([&](FProperty* Property) { Compile(Property); }, EPropertyScope::DeclaredOnly);
+			if (Super)
 			{
-			case EGCReferenceOperation::Object:
+				if (Schema.Operations.empty()) return Super->ReferenceSchema;
+				const auto& Parent = *Super->ReferenceSchema;
+				Schema.Operations.insert_range(Schema.Operations.begin(), Parent.Operations);
+				Schema.bRequiresGameThread |= Parent.bRequiresGameThread;
+			}
+			return std::make_shared<const FGCReferenceSchema>(std::move(Schema));
+		}
+	};
+
+	namespace
+	{
+		auto VisitOperationValue(const FGCReferenceOperation* Operation, void* Container, uint32 ArrayIndex, FReferenceCollector& Collector) -> void
+		{
+			switch (Operation->Property->GetKind())
 			{
-				auto* ObjectProperty = static_cast<FObjectProperty*>(Operation.Property);
+			case DurinCodeGen::EPropertyGenFlags::Object:
+			{
+				auto* ObjectProperty = static_cast<FObjectProperty*>(Operation->Property);
 				DObject* ReferencedObject = ObjectProperty->GetObjectPropertyValue(Container, ArrayIndex);
 				auto* Original = ReferencedObject;
 				Collector.AddReferencedObject(ReferencedObject);
@@ -169,27 +204,31 @@ namespace Durin::Private
 					ObjectProperty->SetObjectPropertyValue(Container, ReferencedObject, ArrayIndex);
 				break;
 			}
-			case EGCReferenceOperation::Struct:
+			case DurinCodeGen::EPropertyGenFlags::Struct:
 			{
-				auto* StructProperty = static_cast<FStructProperty*>(Operation.Property);
+				auto* StructProperty = static_cast<FStructProperty*>(Operation->Property);
 				void* StructValue = StructProperty->GetValuePtr(Container, ArrayIndex);
 				FGCReferenceSchemaRegistry::Visit(StructProperty->GetStruct(), StructValue, Collector);
 				break;
 			}
-			case EGCReferenceOperation::Array:
+			case DurinCodeGen::EPropertyGenFlags::Array:
 			{
-				auto* ArrayProperty = static_cast<FArrayProperty*>(Operation.Property);
-				FArrayReferenceVisitContext Context{*Operation.Inner, Collector};
+				auto* ArrayProperty = static_cast<FArrayProperty*>(Operation->Property);
+				FArrayReferenceVisitContext Context{Operation + 1, Collector};
 				const EContainerOpResult Result = ArrayProperty->VisitMutableElements(
 					Container, &VisitArrayReference, &Context, ArrayIndex);
 				checkf(Result == EContainerOpResult::Success,
 					"Reference-bearing reflected array traversal failed.");
 				break;
 			}
-			case EGCReferenceOperation::Map:
+			case DurinCodeGen::EPropertyGenFlags::Map:
 			{
-				auto* MapProperty = static_cast<FMapProperty*>(Operation.Property);
-				FMapReferenceVisitContext Context{Operation, Collector, {}};
+				auto* MapProperty = static_cast<FMapProperty*>(Operation->Property);
+				const auto ValueOffset = 1 + Operation->KeySize;
+				FMapReferenceVisitContext Context{
+					Operation->KeySize ? Operation + 1 : nullptr,
+					ValueOffset < Operation->SubtreeSize ? Operation + ValueOffset : nullptr,
+					Collector, {}};
 				const EContainerOpResult Result = MapProperty->VisitMutableEntries(
 					Container, &VisitMapReference, &Context, ArrayIndex);
 				checkf(Result == EContainerOpResult::Success,
@@ -201,78 +240,59 @@ namespace Durin::Private
 				}
 				break;
 			}
+			default:
+				check(false && "Invalid property in GC reference schema.");
 			}
 		}
 
-		auto VisitOperation(const FGCReferenceOperation& Operation, void* Container, FReferenceCollector& Collector) -> void
+		auto VisitOperation(const FGCReferenceOperation* Operation, void* Container, FReferenceCollector& Collector) -> void
 		{
-			for (uint32 ArrayIndex = 0; ArrayIndex < Operation.Property->GetArrayDim(); ++ArrayIndex)
+			for (uint32 ArrayIndex = 0; ArrayIndex < Operation->Property->GetArrayDim(); ++ArrayIndex)
 			{
 				VisitOperationValue(Operation, Container, ArrayIndex, Collector);
 			}
 		}
 	}
 
-	// A worker must never assemble a schema, call native struct code or trace
-	// a mapped value that would be discarded along with an eliminated key.
-	auto FGCReferenceSchemaRegistry::CanVisitInParallel(const DStructBase* Type) -> bool
+	auto FGCReferenceSchemaRegistry::GetParallelSchema(const DObject& Object) -> const FGCReferenceSchema*
 	{
-		if (!Type || !Type->ReferenceSchema) return false;
-		for (const auto& Root : Type->ReferenceSchema->Operations)
-		{
-			const auto* Op = Root.get();
-			while (Op->Kind == EGCReferenceOperation::Array || Op->Kind == EGCReferenceOperation::Map)
-			{
-				if (Op->Key) return false;
-				Op = Op->Inner ? Op->Inner.get() : Op->Value.get();
-			}
-			if (Op->Kind == EGCReferenceOperation::Struct)
-			{
-				const auto* Struct = static_cast<FStructProperty*>(Op->Property)->GetStruct();
-				if (Struct->HasReferenceCollector() || !CanVisitInParallel(Struct)) return false;
-			}
-		}
-		return true;
+		const auto* Type = Object.GetClass();
+		if (!Type || !Type->UsesDefaultReferenceCollector(Object)) return nullptr;
+		const auto* Schema = Type->ReferenceSchema.get();
+		return Schema && !Schema->bRequiresGameThread ? Schema : nullptr;
 	}
 
 	auto FGCReferenceSchemaRegistry::CompileParameters(const DStructBase& Type) -> std::shared_ptr<const FGCReferenceSchema>
 	{
-		auto Schema = std::make_shared<FGCReferenceSchema>();
-		Type.ForEachProperty([&](FProperty* Property) {
-			if (auto Operation = CompileProperty(Property, true)) Schema->Operations.push_back(std::move(Operation));
-		}, EPropertyScope::DeclaredOnly);
-		return Schema;
+		return FPropertyCompiler{.bIncludeRawObjectReferences = true}.CompileDeclared(Type);
 	}
 
 	auto FGCReferenceSchemaRegistry::Visit(const FGCReferenceSchema& Schema, void* Instance, FReferenceCollector& Collector) -> void
 	{
 		if (!Instance) return;
-		for (const auto& Operation : Schema.Operations) VisitOperation(*Operation, Instance, Collector);
+		Schema.ForEachMember([&](const auto* Operation) { VisitOperation(Operation, Instance, Collector); });
 	}
 
 	auto FGCReferenceSchemaRegistry::CompileMembers(const DStructBase& Type) -> std::shared_ptr<const FGCReferenceSchema>
 	{
-		const auto* Super = Type.GetSuperStructBase();
-		if (!Type.GetChildProperties() && Super) return Super->ReferenceSchema;
-
-		auto Schema = std::make_shared<FGCReferenceSchema>();
-		if (Super) Schema->Operations = Super->ReferenceSchema->Operations;
-		Type.ForEachProperty([&](FProperty* Property) {
-			if (auto Operation = CompileProperty(Property)) Schema->Operations.push_back(std::move(Operation));
-		}, EPropertyScope::DeclaredOnly);
-		return Schema;
+		return FPropertyCompiler{}.CompileDeclared(Type, Type.GetSuperStructBase());
 	}
 
-	auto FGCReferenceSchemaRegistry::Visit(const DStructBase* Type, void* Instance, FReferenceCollector& Collector) -> void
+	auto FGCReferenceSchemaRegistry::GetMemberSchema(const DStructBase* Type) -> const FGCReferenceSchema*
 	{
-		if (!Type || !Instance) return;
 		// Native classes without declared fields can inherit a linked layout directly.
 		while (Type && !Type->ReferenceSchema)
 		{
 			requiref(!Type->GetChildProperties(), "Unlinked reflected fields on '{}'.", Type->GetName());
 			Type = Type->GetSuperStructBase();
 		}
-		if (Type) Visit(*Type->ReferenceSchema, Instance, Collector);
+		return Type ? Type->ReferenceSchema.get() : nullptr;
+	}
+
+	auto FGCReferenceSchemaRegistry::Visit(const DStructBase* Type, void* Instance, FReferenceCollector& Collector) -> void
+	{
+		if (!Instance) return;
+		if (const auto* Schema = GetMemberSchema(Type)) Visit(*Schema, Instance, Collector);
 	}
 
 	auto FGCReferenceSchemaRegistry::Visit(
@@ -287,23 +307,15 @@ namespace Durin::Private
 		}
 	}
 
-	auto FGCReferenceSchemaRegistry::VisitProperty(
-		FProperty* Property,
-		void* Container,
-		uint32 ArrayIndex,
-		FReferenceCollector& Collector,
-		bool bIncludeRawObjectReferences) -> void
+	auto FGCReferenceSchemaRegistry::VisitMembers(DObject& Object, FReferenceCollector& Collector,
+		const std::function<void(FProperty*)>& OnMemberVisited) -> void
 	{
-		if (!Property || !Container || ArrayIndex >= Property->GetArrayDim()) return;
-		if (auto Operation = CompileProperty(Property, bIncludeRawObjectReferences))
+		if (const auto* Schema = GetMemberSchema(Object.GetClass()))
 		{
-			VisitOperationValue(*Operation, Container, ArrayIndex, Collector);
+			Schema->ForEachMember([&](const auto* Operation) {
+				VisitOperation(Operation, &Object, Collector);
+				OnMemberVisited(Operation->Property);
+			});
 		}
-	}
-
-	auto FGCReferenceSchemaRegistry::HasReferences(const DStruct* Type) -> bool
-	{
-		require(Type && (Type->ArePropertiesLinked() || !Type->GetChildProperties()));
-		return Type->HasReferenceCollector() || (Type->ReferenceSchema && !Type->ReferenceSchema->Operations.empty());
 	}
 }

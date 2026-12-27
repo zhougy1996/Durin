@@ -291,9 +291,18 @@ The base `DObject::AddReferencedObjects(...)` implementation executes the object
 
 [Reflection linking](ReflectionSystem.md#runtime-type-data) publishes an immutable
 schema after the superclass and embedded struct layouts are complete. A class
-with no declared fields shares its superclass schema. Other classes inherit the
-parent operations and append their own in declaration order. Wrapped object
-pointers, reference-bearing containers and structs with reference operations or
+that contributes no reference operations shares its superclass schema. Otherwise
+the parent operations precede the declared fields in one contiguous buffer.
+
+The schema owns the buffer. Each record borrows its linked property and stores
+the length of its subtree in records, including itself. Array elements follow
+their container immediately. Map keys precede values, with the key subtree
+length identifying the split. Either side can be empty. A traversal advances
+by the whole subtree after visiting a field, so nested operations run only
+through their container helpers. Copying an inherited prefix needs no pointer
+fixups or per-operation ownership.
+
+Wrapped object pointers, reference-bearing containers and structs with reference operations or
 native collectors participate. Raw reflected `DObject*` members are observers.
 An unresolved embedded type or missing mutable container helper fails linking.
 
@@ -302,12 +311,19 @@ generated container helpers. A fieldless native class can use the nearest
 linked ancestor. Visiting an unlinked type with declared fields fails instead
 of compiling or repairing metadata during collection.
 
+`FindObjectReferencers` uses the same member sequence to count strong edges
+and report each matching top-level property once, including inherited fields
+and nested containers. Package exports represent ownership. For custom
+`AddReferencedObjects` implementations, the callback supplies the total count
+and a schema walk identifies the reflected properties of matching owners.
+Native edges have no synthetic property.
+
 Owned function parameter buffers reuse a separate schema compiled at successful
 `DFunction::Link`, covering only local parameter and return fields. Its raw object
 slots, including container elements, are strong; weak and soft slots remain
 non-owning. Cached struct operations use the current ordinary struct schema and
 native collector, so later completion of provisional registration is visible.
-The buffer root pass executes cached operations without compiling property trees.
+The buffer root pass executes cached operations without recompiling properties.
 See [Function Reflection](FunctionReflection.md#parameter-storage) for aggregate
 lifetime, borrowed-call safe-point restrictions and parameter-specific reference policy.
 
@@ -681,11 +697,16 @@ preserves pin counts and unrelated flags. The game thread joins all blocks
 and merges their queues before checking the time budget. A large object or
 a slow block can exceed the remaining budget. No task spans frames.
 
-Only exact native types inheriting `DObject::AddReferencedObjects` qualify.
-Reflected object reads and container traversal must be safe on independent
-instances while the game thread freezes the graph. Missing schemas, native
-object or struct callbacks, and maps with reference-bearing keys require a
-game-thread walk. This avoids retaining a value through a discarded key.
+Member schema compilation inherits the superclass traversal restriction and
+propagates it through nested structs, arrays and map values. Native struct
+collectors and reference-bearing map keys require a game-thread walk. The
+collector must discard an eliminated key before tracing its mapped value.
+
+Workers check the published schema flag and the instance's exact native type.
+Only types inheriting `DObject::AddReferencedObjects` qualify. An absent schema
+or a custom object callback defers the object to the game thread. Reflected
+object reads and container traversal must be safe on independent instances
+while the game thread freezes the graph.
 Workers leave slots unchanged and defer owners requiring elimination for
 game-thread writeback. Suspended work includes both deferred owners and
 newly discovered targets. Overwrite removes an address from both queues.

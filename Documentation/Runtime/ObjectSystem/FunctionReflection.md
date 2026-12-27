@@ -269,8 +269,8 @@ still occurs through the normal GC safe point. Explicit garbage marking remains
 authoritative.
 
 Function Link compiles one immutable reference schema from its local parameters
-and return property. Every owned buffer reuses it; collection traverses values
-without rebuilding the property operation tree. This schema is separate from the
+and return property. Every owned buffer reuses the same contiguous operation
+sequence during collection. This schema is separate from the
 ordinary member schema because raw object parameter slots are strong. Cached
 struct operations consult the struct's current member schema and native collector,
 including when the member schema was empty or provisional at function linking.
