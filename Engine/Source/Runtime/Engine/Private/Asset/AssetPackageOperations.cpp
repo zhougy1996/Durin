@@ -16,7 +16,6 @@
 #include "AssetPackageLinker.h"
 #include "AssetPackageSaveInternal.h"
 #include "Asset/PackageResource.h"
-#include "DObject/DefaultDeltaPlan.h"
 
 #include "DObject/Package.h"
 #include "Misc/FileHelper.h"

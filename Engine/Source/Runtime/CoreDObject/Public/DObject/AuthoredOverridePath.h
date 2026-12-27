@@ -73,12 +73,6 @@ namespace Durin
 
 		auto Reset() -> void { *this = {}; }
 	};
-	struct FAuthoredOverrideValidationWork
-	{
-		uint64 FullCaptures = 0;
-		uint64 PathVisits = 0;
-	};
-
 	COREDOBJECT_API auto CompareAuthoredOverridePaths(
 		const FAuthoredOverridePath& Left,
 		const FAuthoredOverridePath& Right) -> std::strong_ordering;
@@ -89,9 +83,4 @@ namespace Durin
 		DObject* Object,
 		const FAuthoredOverridePath& Path,
 		FAuthoredOverrideDiagnostic* OutDiagnostic = nullptr) -> bool;
-	COREDOBJECT_API auto ValidateAuthoredOverrideEntries(
-		DObject* Object,
-		std::span<const FAuthoredOverrideEntry> Entries,
-		FAuthoredOverrideDiagnostic* OutDiagnostic = nullptr,
-		FAuthoredOverrideValidationWork* Work = nullptr) -> bool;
 }

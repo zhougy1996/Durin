@@ -290,8 +290,6 @@ namespace Durin
 		auto SetDuplicateMode(EDuplicateMode Mode) -> void { State.DuplicateMode = Mode; }
 		auto EnableCapabilities(EArchiveCapability Capabilities) -> void { State.Capabilities |= Capabilities; }
 		virtual auto GetPathString() const -> std::string { return {}; }
-		virtual CORE_API auto TryCaptureLogicalPrimitive(EArchiveLogicalPrimitiveKind Kind, const void* Value) -> bool;
-		virtual CORE_API auto TryCaptureLogicalText(EArchiveLogicalTextKind Kind, std::string_view Value) -> bool;
 		// Structured readers handle logical values here; byte archives retain canonical decoding.
 		// A handled read returns true even on failure, so malformed values cannot fall back to bytes.
 		virtual CORE_API auto TryLoadLogicalPrimitive(EArchiveLogicalPrimitiveKind Kind, void* Value) -> bool;

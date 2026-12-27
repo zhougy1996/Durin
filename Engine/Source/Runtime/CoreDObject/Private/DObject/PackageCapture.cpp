@@ -1,5 +1,10 @@
 #include "DObject/PackageCapture.h"
-#include "DefaultDeltaFields.h"
+#include "DObject/PackagePersistence.h"
+#include "PackageDefaults.h"
+#include "PropertyIdentityPrivate.h"
+#include "DObject/OverridableManager.h"
+#include "DObject/DurinPropertyTypes.h"
+#include "ArchiveFields.h"
 #include "DObject/PackageBulkStorage.h"
 #include "DObject/Class.h"
 #include "DObject/DObjectArray.h"
@@ -7,6 +12,7 @@
 #include "DObject/Package.h"
 #include "DObject/WeakObjectPtr.h"
 #include "CoreGlobals.h"
+#include "Serialization/BinaryFormat.h"
 #include "Threading/RunnableThread.h"
 
 namespace Durin::PackagePrivate
@@ -119,24 +125,7 @@ namespace Durin::PackagePrivate
 			return It == Roots.end() ? Object : It->second.ResolveObjectPtr();
 		}
 
-		enum class ENodeKind : uint8 { Field, Fixed, Array, MapKey, MapValue };
-		enum class ECapturedReference : uint8 { Null, Export, Import, ExistingImport };
-
-		struct FCapturedNode
-		{
-			ENodeKind Kind = ENodeKind::Field;
-			uint64 Index = 0;
-			FArchiveFieldDescriptor Field;
-			FProperty* ReflectedProperty = nullptr;
-			FByteBuffer Raw;
-			std::vector<FCapturedNode> Children;
-			FByteBuffer BulkBytes;
-			uint64 BulkElementSize = 1;
-			uint32 BulkAlignment = 1;
-			ObjectPackage::EBulkStorageKind BulkStorage = ObjectPackage::EBulkStorageKind::Unset;
-		};
-
-		struct FCapturedObject
+		struct FHarvestedObject
 		{
 			EObjectFlags ObjectFlags = EObjectFlags::NoFlags;
 			uint64 Id = 0;
@@ -144,18 +133,69 @@ namespace Durin::PackagePrivate
 			size_t ReferenceEnd = 0;
 			std::string ClassName;
 			std::string ObjectName;
-			std::vector<FCapturedNode> Fields;
+			size_t ScopeEnd = 0;
+			auto operator==(const FHarvestedObject&) const -> bool = default;
 		};
 
-		// Owns every value and dependency needed after live package capture ends.
-		struct FCapturedPackage
+		using K = FArchiveLogicalTypeDescriptor::EKind;
+
+		// A skipped reflected field advances the flat schema in constant time.
+		struct FSchemaPosition
 		{
+			size_t Fields = 0;
+			size_t Scopes = 0;
+			size_t Counts = 0;
+			size_t Keys = 0;
+			size_t KeyBytes = 0;
+		};
+
+		struct FSubtree
+		{
+			bool Required = false;
+			bool HardReference = false;
+			bool Bulk = false;
+		};
+
+		struct FHarvestedField
+		{
+			FArchiveFieldDescriptor Descriptor;
+			FProperty* Property;
+			size_t Parent;
+			// Only composite values need a jump past children or container counts.
+			size_t EndIndex = 0;
+			FSubtree Subtree;
+		};
+
+		struct FHarvestedKey
+		{
+			size_t Scope;
+			uint64 Index;
+			size_t Size;
+			auto operator==(const FHarvestedKey&) const -> bool = default;
+		};
+
+		// Only named scopes, container lengths and canonical keys survive harvest.
+		// In particular, scalar array elements have no individual records.
+		struct FPackageHarvest
+		{
+			bool bDelta = false;
 			std::vector<FCustomVersion> CustomVersions;
-			std::vector<FCapturedObject> Objects;
+			std::vector<FHarvestedObject> Objects;
 			std::vector<FPackagePath> Dependencies;
 			std::vector<FSoftObjectPath> HardReferenceTargets;
 			std::vector<FPackageBulkStorageDescriptor> BulkFields;
 			std::vector<uint64> InternalReferences;
+			std::deque<FHarvestedField> Fields;
+			std::vector<FSchemaPosition> CompositeEnds;
+			std::vector<uint64> Counts;
+			std::vector<FHarvestedKey> MapKeys;
+			FByteBuffer Keys;
+		};
+
+		struct FExportWriter
+		{
+			ObjectPackage::FLinkerTables& Linker;
+			std::span<const uint64> ExportIds;
 		};
 
 		auto ResolveFieldProperty(const FArchiveFieldView& Field) -> FProperty*
@@ -166,515 +206,9 @@ namespace Durin::PackagePrivate
 			return Owner ? Owner->FindPropertyByName(Field.Name, EPropertyScope::DeclaredOnly) : nullptr;
 		}
 
-		auto EqualNode(const FCapturedNode& A, const FCapturedNode& B) -> bool
-		{
-			if (A.Kind != B.Kind || A.Index != B.Index || A.Children.size() != B.Children.size()) return false;
-			if (A.Kind == ENodeKind::Field && !Private::DescriptorEquivalent(A.Field, B.Field)) return false;
-			for (size_t Index = 0; Index < A.Children.size(); ++Index)
-				if (!EqualNode(A.Children[Index], B.Children[Index])) return false;
-			return true;
-		}
-
-		auto EqualManifest(const FCapturedPackage& A, const FCapturedPackage& B) -> bool
-		{
-			if (A.CustomVersions != B.CustomVersions || A.Dependencies != B.Dependencies
-				|| A.HardReferenceTargets != B.HardReferenceTargets
-				|| A.InternalReferences != B.InternalReferences
-				|| A.Objects.size() != B.Objects.size()
-				|| A.BulkFields != B.BulkFields) return false;
-			for (size_t ObjectIndex = 0; ObjectIndex < A.Objects.size(); ++ObjectIndex)
-			{
-				const auto& Left = A.Objects[ObjectIndex];
-				const auto& Right = B.Objects[ObjectIndex];
-				if (Left.Id != Right.Id || Left.OuterId != Right.OuterId || Left.ReferenceEnd != Right.ReferenceEnd
-					|| Left.ClassName != Right.ClassName || Left.ObjectName != Right.ObjectName
-					|| Left.Fields.size() != Right.Fields.size()) return false;
-				for (size_t FieldIndex = 0; FieldIndex < Left.Fields.size(); ++FieldIndex)
-					if (!EqualNode(Left.Fields[FieldIndex], Right.Fields[FieldIndex])) return false;
-			}
-			return true;
-		}
-
-		class FAuthoredCaptureArchive final : public FObjectArchive
-		{
-		public:
-			FAuthoredCaptureArchive(
-				const FCaptureGraph& InGraph,
-				const FPackageCaptureOptions& InOptions,
-				bool bInCapturePayload)
-				: FObjectArchive(MakeArchiveState(InOptions, bInCapturePayload), FArchiveVersionContext{
-						std::vector<FArchiveFormatVersion>{FArchiveFormatVersion{FName("DAST"), ObjectPackage::DastFormatVersion}}, {}})
-				, Graph(InGraph), Options(InOptions), bCapturePayload(bInCapturePayload)
-			{
-				Package.Objects.reserve(Graph.Objects.size());
-				EnableCapabilities(EArchiveCapability::StructuredFields | EArchiveCapability::RawBytes
-					| EArchiveCapability::CanonicalMapOrder | EArchiveCapability::ObjectReferences
-					| EArchiveCapability::SoftObjectReferences | EArchiveCapability::MultiPassDiscovery);
-			}
-
-			FPackageCaptureError CaptureFailure;
-			auto FailCapture(EPackageCaptureReason Reason, EArchiveFailureCode Code) -> void
-			{
-				if (IsError()) return;
-				CaptureFailure.Reason = Reason;
-				CaptureFailure.ArchiveCode = Code;
-				if (CurrentDObject && CaptureFailure.ObjectPath.empty()) CaptureFailure.ObjectPath = CurrentDObject->GetObjectPath();
-				Fail(Code, ToString(CaptureFailure));
-			}
-
-			auto TakePackage() -> FCapturedPackage
-			{
-				Package.Dependencies.assign(Dependencies.begin(), Dependencies.end());
-				std::ranges::sort(Package.Dependencies, {}, [](const FPackagePath& Path) {
-					return Path.GetView();
-				});
-				Package.HardReferenceTargets.assign(
-					HardReferenceTargets.begin(), HardReferenceTargets.end());
-				std::ranges::sort(Package.HardReferenceTargets);
-				return std::move(Package);
-			}
-
-			auto SerializeRawBytes(FMutableByteView Bytes) -> void override
-			{
-				if (NodeStack.empty() || !NodeStack.back())
-				{
-					if (SuppressedDepth == 0)
-						FailCapture(EPackageCaptureReason::RawOutsideField, EArchiveFailureCode::MalformedSerializer);
-					return;
-				}
-				if (!bCapturePayload) return;
-				NodeStack.back()->Raw.insert(
-					NodeStack.back()->Raw.end(), Bytes.begin(), Bytes.end());
-			}
-
-			auto SerializeBulkData(
-				FArchiveBulkDataValue& Value,
-				const FArchiveBulkDataParameters& Parameters) -> void override
-			{
-				if (IsError() || SuppressedDepth != 0) return;
-				const bool bCooked = IsCooking();
-				const uint64 FieldIndex = Package.BulkFields.size() + 1;
-				if (bCooked && !Value.PayloadId.IsValid())
-					Value.PayloadId = {0x434f4f4bu, static_cast<uint32>(FieldIndex >> 32),
-						static_cast<uint32>(FieldIndex), 0x4649454cu};
-				if (bCooked && Value.ContentHash.IsZero()
-					&& Value.Buffer.GetSize() == Value.LogicalSize)
-					Value.ContentHash = FXxHash128::HashBuffer(Value.Buffer.GetBytes());
-				if (!Value.PayloadId.IsValid() || Value.LogicalSize != Value.StoredSize
-					|| (bCapturePayload && (Value.Buffer.GetSize() != Value.LogicalSize
-						|| FXxHash128::HashBuffer(Value.Buffer.GetBytes()) != Value.ContentHash)))
-				{
-					CaptureFailure.Actual = Value.Buffer.GetSize();
-					CaptureFailure.Expected = Value.LogicalSize;
-					FailCapture(EPackageCaptureReason::BulkMetadata, EArchiveFailureCode::InvalidData);
-					return;
-				}
-				const bool bExternal = Value.LogicalSize > EditorBulkDataExternalThreshold
-					&& Parameters.StoragePolicy != EArchiveBulkDataStoragePolicy::ForceInline;
-				const uint32 RequestedAlignment = bCooked
-					? Parameters.Alignment : EditorBulkDataExternalAlignment;
-				const uint32 Alignment = bExternal ? RequestedAlignment : 1;
-				if (bExternal && (Alignment == 0 || Alignment > 4096
-					|| (Alignment & (Alignment - 1)) != 0))
-				{
-					CaptureFailure.Actual = Alignment;
-					CaptureFailure.Expected = 4096;
-					FailCapture(EPackageCaptureReason::BulkAlignment, EArchiveFailureCode::InvalidAlignment);
-					return;
-				}
-				const uint64 SegmentOffset = bExternal
-					? (NextExternalOffset + Alignment - 1) & ~static_cast<uint64>(Alignment - 1)
-					: 0;
-				if (bExternal)
-				{
-					if (SegmentOffset > PackageBulkDataMaximumSegmentBytes
-						|| Value.StoredSize > PackageBulkDataMaximumSegmentBytes - SegmentOffset)
-					{
-						CaptureFailure.Actual = Value.StoredSize;
-						CaptureFailure.Expected = PackageBulkDataMaximumSegmentBytes;
-						FailCapture(EPackageCaptureReason::BulkLimit, EArchiveFailureCode::LimitExceeded);
-						return;
-					}
-					NextExternalOffset = SegmentOffset + Value.StoredSize;
-				}
-				Value.StorageKind = bExternal
-					? EArchiveBulkDataStorageKind::External
-					: EArchiveBulkDataStorageKind::Inline;
-				Package.BulkFields.push_back({
-					.PayloadId = Value.PayloadId,
-					.LogicalByteCount = Value.LogicalSize,
-					.StoredByteCount = Value.StoredSize,
-					.ContentHash = Value.ContentHash,
-					.StorageKind = bExternal ? EPackageBulkStorageKind::External
-						: EPackageBulkStorageKind::Inline,
-					.SegmentOffset = SegmentOffset,
-					.Alignment = Alignment});
-				if (NodeStack.empty() || !NodeStack.back())
-				{
-					FailCapture(EPackageCaptureReason::BulkOutsideValue, EArchiveFailureCode::MalformedSerializer);
-					return;
-				}
-				FCapturedNode& Node = *NodeStack.back();
-				if (bCapturePayload)
-					Node.BulkBytes.assign(Value.Buffer.GetBytes().begin(), Value.Buffer.GetBytes().end());
-				Node.BulkElementSize = Parameters.ElementSize;
-				Node.BulkAlignment = Alignment;
-				Node.BulkStorage = bExternal ? ObjectPackage::EBulkStorageKind::External : ObjectPackage::EBulkStorageKind::Inline;
-			}
-
-			auto SerializeWeakObjectReference(FWeakObjectPtr& Reference) -> void override
-			{
-				if (IsError() || SuppressedDepth != 0) return;
-				auto* Value = Reference.Get();
-				if (Options.bCooking || !Value) return SerializeObjectReference(Value);
-				if (const auto It = Graph.ObjectIds.find(Value); It != Graph.ObjectIds.end())
-					return SerializeExport(It->second);
-
-				const auto* Owner = Value->GetPackage();
-				if (!CurrentDObject || !Owner || Owner == &Graph.Package || IsTransientObjectGraph(Value))
-					return Append(ECapturedReference::Null);
-				if (const auto& Roots = Options.ExternalPackageRoots)
-				{
-					const auto* Root = LogicalRoot(CurrentDObject, *Roots);
-					if (Root && Root == LogicalRoot(Value, *Roots))
-						return SerializeObjectReference(Value);
-				}
-
-				// Ordinary weak references can reuse an import harvested by a later
-				// field, but never create one. Resolve against the final object table.
-				if (!bCapturePayload) return;
-				Append(ECapturedReference::ExistingImport);
-				AppendString(Value->GetObjectPath());
-			}
-
-			auto SerializeExport(uint64 Id) -> void
-			{
-				if (!CurrentObject)
-					return FailCapture(EPackageCaptureReason::ReferenceOutsideObject, EArchiveFailureCode::MalformedSerializer);
-				Package.InternalReferences.push_back(Id);
-				Append(ECapturedReference::Export);
-				Append(Id);
-			}
-
-			auto SerializeObjectReference(DObject*& Value) -> void override
-			{
-				if (IsError() || SuppressedDepth != 0) return;
-				if (!Value) return Append(ECapturedReference::Null);
-				// Selected exports already passed the inherited save and cook policy.
-				if (const auto It = Graph.ObjectIds.find(Value); It != Graph.ObjectIds.end())
-					return SerializeExport(It->second);
-
-				if (Options.bCooking && !IsObjectIncludedForCook(Value, Options.TargetPlatform))
-					return Append(ECapturedReference::Null);
-				if (Options.ObjectFilter && !Options.ObjectFilter(Value))
-				{
-					if (std::ranges::any_of(NodeStack, [](const FCapturedNode* Node) {
-						return Node && Node->ReflectedProperty && Node->ReflectedProperty->HasAnyPropertyFlags(EPropertyFlags::EditorOnly);
-					})) return Append(ECapturedReference::Null);
-					CaptureFailure.ObjectPath = Value->GetObjectPath();
-					for (const auto* Node : NodeStack) if (Node && Node->Kind == ENodeKind::Field)
-						CaptureFailure.Route.push_back(Node->Field.Name.ToString());
-					if (!CaptureFailure.Route.empty()) CaptureFailure.FieldName = CaptureFailure.Route.front();
-					return FailCapture(EPackageCaptureReason::InvalidHardReference, EArchiveFailureCode::InvalidObjectReference);
-				}
-				if (!Options.bCooking && IsTransientObjectGraph(Value)) return Append(ECapturedReference::Null);
-
-				// An omitted local export cannot become an import of its own package.
-				const auto* Owner = Value->GetPackage();
-				const auto Path = Value->GetObjectPath();
-				FSoftObjectPath TargetPath;
-				const auto PathResult = FSoftObjectPath::TryCreateWithDiagnostic(Path, TargetPath);
-				if (!Owner || Owner == &Graph.Package || !PathResult)
-				{
-					CaptureFailure.ObjectPath = Path;
-					if (!PathResult) CaptureFailure.Cause = PathResult.error();
-					return FailCapture(EPackageCaptureReason::InvalidHardReference, EArchiveFailureCode::InvalidObjectReference);
-				}
-				Dependencies.insert(TargetPath.GetPackagePath());
-				HardReferenceTargets.insert(TargetPath);
-				Append(ECapturedReference::Import);
-				if (bCapturePayload) AppendString(TargetPath.ToString());
-			}
-
-			auto SerializeSoftObjectValue(FSoftObjectPath& Value) -> void override
-			{
-				if (IsError() || SuppressedDepth != 0) return;
-				const uint8 Kind = Value.IsValid() ? 1 : 0;
-				Append(Kind);
-				if (Kind == 0) return;
-				const std::string Path = Value.ToString();
-				if (Path.empty() || Path.size() > MaximumPackageStringBytes)
-				{
-					CaptureFailure.ObjectPath = Path;
-					CaptureFailure.Actual = Path.size();
-					CaptureFailure.Expected = MaximumPackageStringBytes;
-					FailCapture(EPackageCaptureReason::SoftPathLimit, EArchiveFailureCode::InvalidPath);
-					return;
-				}
-				AppendString(Path);
-			}
-
-		protected:
-			auto OnResolvePropertySaveValue(
-				FProperty& Property,
-				const void* Container,
-				uint32 ArrayIndex,
-				FArchivePropertySaveValue& OutValue) -> EArchivePropertySaveDisposition override
-			{
-				OutValue = {Container, ArrayIndex};
-				if (!CurrentOverride) return EArchivePropertySaveDisposition::LiveValue;
-				const auto It = CurrentOverride->Properties.find(&Property);
-				if (It == CurrentOverride->Properties.end())
-					return EArchivePropertySaveDisposition::LiveValue;
-				if (!It->second) return EArchivePropertySaveDisposition::Omit;
-
-				auto [StorageIt, Added] = ReplacementValues.try_emplace(&Property);
-				auto& Storage = StorageIt->second;
-				if (Added)
-				{
-					const auto ValueResult = Storage.DefaultConstruct(&Property, ArrayIndex);
-					if (!ValueResult)
-					{
-						CaptureFailure.Cause = ValueResult.error();
-						FailCapture(EPackageCaptureReason::ReplacementValue, EArchiveFailureCode::InvalidData);
-						return EArchivePropertySaveDisposition::Omit;
-					}
-					const auto SnapshotResult = RestorePropertyValue(&Property, Storage.GetContainer(), ArrayIndex, *It->second);
-					if (!SnapshotResult)
-					{
-						CaptureFailure.Cause = SnapshotResult.error();
-						FailCapture(EPackageCaptureReason::ReplacementValue, EArchiveFailureCode::InvalidData);
-						return EArchivePropertySaveDisposition::Omit;
-					}
-				}
-				OutValue = {Storage.GetContainer(), Storage.GetArrayIndex()};
-				return EArchivePropertySaveDisposition::ReplacementValue;
-			}
-
-			auto OnEnterObject(DObject& Object) -> void override
-			{
-				CurrentDObject = &Object;
-				CurrentOverride = Options.SaveOverrides ? Options.SaveOverrides->FindObject(Object) : nullptr;
-				if (Package.Objects.size() >= Graph.Objects.size() || Graph.Objects[Package.Objects.size()] != &Object)
-				{
-					FailCapture(EPackageCaptureReason::ObjectOutsideGraph, EArchiveFailureCode::InvalidObjectReference);
-					return;
-				}
-				FCapturedObject& Record = Package.Objects.emplace_back();
-				Record.Id = Package.Objects.size();
-				Record.ClassName = Object.GetClass()->GetQualifiedName().ToString();
-				Record.ObjectName = Object.GetName();
-				Record.ObjectFlags = Object.GetObjectFlags() & ObjectPackage::PackageLoadFlags;
-				if (Object.GetOuter() != &Graph.Package)
-				{
-					auto OuterIt = Graph.ObjectIds.find(Object.GetOuter());
-					if (OuterIt == Graph.ObjectIds.end())
-					{
-						FailCapture(EPackageCaptureReason::OuterOutsideGraph, EArchiveFailureCode::InvalidObjectReference);
-						return;
-					}
-					Record.OuterId = OuterIt->second;
-				}
-				CurrentObject = &Record;
-			}
-
-			auto OnLeaveObject() -> void override
-			{
-				if (CurrentObject) CurrentObject->ReferenceEnd = Package.InternalReferences.size();
-				CurrentObject = nullptr;
-				CurrentOverride = nullptr;
-				ReplacementValues.clear();
-				NodeStack.clear();
-			}
-
-			auto OnEnterField(const FArchiveFieldView& Field) -> void override
-			{
-				const bool bTopLevel = NodeStack.empty();
-				FProperty* Property = ResolveFieldProperty(Field);
-				const bool bSuppress = SuppressedDepth != 0 || (bTopLevel && Property
-					&& Options.PropertyFilter && !Options.PropertyFilter(CurrentDObject, Property));
-				if (bSuppress)
-				{
-					++SuppressedDepth;
-					NodeStack.push_back(nullptr);
-					return;
-				}
-				if (!CurrentObject)
-				{
-					FailCapture(EPackageCaptureReason::FieldOutsideObject, EArchiveFailureCode::MalformedSerializer);
-					NodeStack.push_back(nullptr);
-					return;
-				}
-				auto& Children = NodeStack.empty() ? CurrentObject->Fields : NodeStack.back()->Children;
-				FCapturedNode& Node = Children.emplace_back();
-				Node.Kind = ENodeKind::Field;
-				Node.Field = Field.MakeDescriptor();
-				Node.ReflectedProperty = Property;
-				NodeStack.push_back(&Node);
-			}
-
-			auto OnLeaveField() -> void override
-			{
-				if (NodeStack.empty()) return;
-				if (!NodeStack.back() && SuppressedDepth != 0) --SuppressedDepth;
-				NodeStack.pop_back();
-			}
-
-			auto OnEnterFixedArrayElement(uint64 Index) -> void override { PushPath(ENodeKind::Fixed, Index); }
-			auto OnEnterArrayElement(uint64 Index) -> void override { PushPath(ENodeKind::Array, Index); }
-			auto OnEnterMapKey(uint64 Index) -> void override { PushPath(ENodeKind::MapKey, Index); }
-			auto OnEnterMapValue(uint64 Index) -> void override { PushPath(ENodeKind::MapValue, Index); }
-			auto OnLeavePath() -> void override
-			{
-				if (!NodeStack.empty()) NodeStack.pop_back();
-			}
-
-		private:
-			static auto MakeArchiveState(
-				const FPackageCaptureOptions& InOptions,
-				bool bInCapturePayload) -> FArchiveState
-			{
-				const bool bCooked = InOptions.bCooking;
-				return {
-					.Direction = EArchiveDirection::Save,
-					.Purpose = bCooked ? EArchivePurpose::CookedPackage
-						: (bInCapturePayload ? EArchivePurpose::AuthoredPackage
-							: EArchivePurpose::Discovery),
-					.Capabilities = EArchiveCapability::None,
-					.bPersistent = bCooked,
-					.bCooking = bCooked,
-					.bFilterEditorOnly = bCooked && !InOptions.bRetainEditorOnlyData,
-					.Target = InOptions.Target};
-			}
-
-			template<typename T> auto Append(const T& Value) -> void
-			{
-				if (!bCapturePayload || SuppressedDepth != 0) return;
-				if (NodeStack.empty() || !NodeStack.back())
-				{
-					FailCapture(EPackageCaptureReason::ValueOutsideField, EArchiveFailureCode::MalformedSerializer);
-					return;
-				}
-				const auto Bytes = std::as_bytes(std::span{&Value, 1});
-				NodeStack.back()->Raw.insert(
-					NodeStack.back()->Raw.end(), Bytes.begin(), Bytes.end());
-			}
-
-			auto AppendString(std::string_view Value) -> void
-			{
-				Append(uint64(Value.size()));
-				if (!bCapturePayload || SuppressedDepth != 0 || NodeStack.empty() || !NodeStack.back()) return;
-				const auto Bytes = std::as_bytes(std::span(Value));
-				NodeStack.back()->Raw.insert(
-					NodeStack.back()->Raw.end(), Bytes.begin(), Bytes.end());
-			}
-
-			auto PushPath(ENodeKind Kind, uint64 Index) -> void
-			{
-				if (NodeStack.empty() || !NodeStack.back())
-				{
-					NodeStack.push_back(nullptr);
-					return;
-				}
-				FCapturedNode& Node = NodeStack.back()->Children.emplace_back();
-				Node.Kind = Kind;
-				Node.Index = Index;
-				NodeStack.push_back(&Node);
-			}
-
-			const FCaptureGraph& Graph;
-			const FPackageCaptureOptions& Options;
-			bool bCapturePayload = false;
-			FCapturedPackage Package;
-			FCapturedObject* CurrentObject = nullptr;
-			DObject* CurrentDObject = nullptr;
-			std::vector<FCapturedNode*> NodeStack;
-			uint32 SuppressedDepth = 0;
-			std::unordered_set<FPackagePath> Dependencies;
-			std::unordered_set<FSoftObjectPath> HardReferenceTargets;
-			const FObjectSaveOverride* CurrentOverride = nullptr;
-			std::unordered_map<const FProperty*, FReflectedValueStorage> ReplacementValues;
-			uint64 NextExternalOffset = 0;
-		};
-
-		auto TranslateArchiveFailure(const FAuthoredCaptureArchive& Archive, const DObject& Object) -> std::expected<void, FPackageCaptureError>
-		{
-			const FArchiveFailure* Failure = Archive.GetFailure();
-			if (!Failure) return {};
-			FPackageCaptureError Error = Archive.CaptureFailure;
-			if (Error.ObjectPath.empty()) Error.ObjectPath = Object.GetObjectPath();
-			if (Error.Reason == EPackageCaptureReason::None) Error.Reason = EPackageCaptureReason::ArchiveFailure;
-			Error.ArchiveCode = Failure->Code;
-			Error.ArchivePath = Failure->Path;
-			if (std::holds_alternative<std::monostate>(Error.Cause))
-				std::visit([&](const auto& Cause) { Error.Cause = Cause; }, Archive.GetValueFailureCause());
-			if (Error.Message.empty() && std::holds_alternative<std::monostate>(Error.Cause)) Error.Message = Failure->Message;
-			return std::unexpected(std::move(Error));
-		}
-
-		auto PruneUnreachableCookedObjects(const FCapturedPackage& Discovery, FCaptureGraph& Graph)
-			-> std::expected<bool, FPackageCaptureError>
-		{
-			const auto& Records = Discovery.Objects;
-			if (Records.empty() || Records.size() != Graph.Objects.size())
-				return std::unexpected(FPackageCaptureError{.Reason = EPackageCaptureReason::CookGraph});
-
-			// Each source owns a contiguous run of references. Queue each target
-			// and its Outer chain once, including independently rooted assets.
-			std::vector<uint8> Reachable(Records.size());
-			std::vector<size_t> Pending;
-			for (size_t Index = 0; Index < Records.size(); ++Index)
-				if (!Records[Index].OuterId)
-				{
-					Reachable[Index] = 1;
-					Pending.push_back(Index);
-				}
-			while (!Pending.empty())
-			{
-				const size_t Source = Pending.back();
-				Pending.pop_back();
-				const size_t Begin = Source ? Records[Source - 1].ReferenceEnd : 0;
-				for (size_t Edge = Begin; Edge < Records[Source].ReferenceEnd; ++Edge)
-				{
-					uint64 Id = Discovery.InternalReferences[Edge];
-					while (Id && !Reachable[Id - 1])
-					{
-						Reachable[Id - 1] = 1;
-						Pending.push_back(Id - 1);
-						Id = Records[Id - 1].OuterId;
-					}
-				}
-			}
-			return Graph.Filter([&](DObject*, size_t Index) { return Reachable[Index]; });
-		}
-
-		auto CapturePackage(
-			const FCaptureGraph& Graph,
-			const FPackageCaptureOptions& Options,
-			bool bCapturePayload,
-			FCapturedPackage& OutPackage) -> std::expected<void, FPackageCaptureError>
-		{
-			FAuthoredCaptureArchive Archive(Graph, Options, bCapturePayload);
-			for (DObject* Object : Graph.Objects)
-			{
-				{
-					auto Scope = Archive.EnterObject(*Object);
-					if (Options.bCooking)
-						Object->SerializeCooked(Archive);
-					else Object->Serialize(Archive);
-				}
-				if (Archive.IsError()) return TranslateArchiveFailure(Archive, *Object);
-			}
-			OutPackage = Archive.TakePackage();
-			OutPackage.CustomVersions = Archive.GetVersionContext().CustomVersions;
-			std::ranges::sort(OutPackage.CustomVersions);
-			return {};
-		}
-
 		auto AdaptLinkerType(const FArchiveLogicalTypeDescriptor& Input,
 			ObjectPackage::FPropertyTypeName& OutType, FPackageCaptureError& OutError) -> bool
 		{
-			using K = FArchiveLogicalTypeDescriptor::EKind;
 			using O = ObjectPackage::EValueKind;
 			O Kind{};
 			std::string Name;
@@ -739,248 +273,907 @@ namespace Durin::PackagePrivate
 			return false;
 		}
 
-		template<typename T>
-		auto ReadCaptured(FByteView Bytes, size_t& Offset, T& Out) -> bool
+		// Shared serializer protocol. The harvest owns the schema, the writer
+		// targets detached linker values directly, including nested containers.
+		class FPackageArchive final : public FObjectArchive
 		{
-			if (sizeof(T) > Bytes.size() - Offset) return false;
-			std::memcpy(&Out, Bytes.data() + Offset, sizeof(T)); Offset += sizeof(T); return true;
-		}
+			enum class EEmission : uint8 { Explicit, Forced, IfNonempty, VerifyOnly };
 
-		auto ReadCapturedString(FByteView Bytes, size_t& Offset, std::string& Out) -> bool
-		{
-			uint64 Size = 0;
-			if (!ReadCaptured(Bytes, Offset, Size) || Size > Bytes.size() - Offset) return false;
-			Out.assign(reinterpret_cast<const char*>(Bytes.data() + Offset), size_t(Size)); Offset += size_t(Size); return true;
-		}
-
-		struct FPropertyMaterializer
-		{
-			const FCapturedPackage& Package;
-			std::span<const uint64> InternalReferenceIds;
-			ObjectPackage::FLinkerTables& Linker;
-			FPackageCaptureError& OutError;
-
-			auto MaterializeProperties(std::span<FCapturedNode> Fields,
-				const std::vector<FDefaultDeltaFieldPlan>* Plan,
-				std::vector<ObjectPackage::FPropertyTag>& Properties) -> bool;
-
-		private:
-			auto MaterializeValue(FCapturedNode& Node, const FArchiveLogicalTypeDescriptor& Type,
-				const FDefaultDeltaNode* DeltaNode, ObjectPackage::FSerializedValue& Out) -> bool;
-		};
-
-		auto FPropertyMaterializer::MaterializeValue(FCapturedNode& Node, const FArchiveLogicalTypeDescriptor& Type,
-			const FDefaultDeltaNode* DeltaNode, ObjectPackage::FSerializedValue& Out) -> bool
-		{
-			using K = FArchiveLogicalTypeDescriptor::EKind;
-			auto Invalid = [&]() {
-				OutError = {.Reason = EPackageCaptureReason::ValueManifest, .SchemaName = Type.QualifiedType.ToString(), .FieldName = Node.Field.Name.ToString(), .Actual = Node.Raw.size()}; return false;
-			};
-			if (Type.Kind == K::FixedArray || Type.Kind == K::Array || Type.Kind == K::Map)
+			struct FFieldSave
 			{
-				uint64 Count = Type.Kind == K::FixedArray ? Type.FixedArrayDimension : 0;
-				if (Type.Kind != K::FixedArray)
-				{
-					size_t Offset = 0; if (!ReadCaptured(std::span(Node.Raw), Offset, Count) || Offset != Node.Raw.size()) return Invalid();
-				}
-				const uint64 ExpectedChildren = Type.Kind == K::Map ? Count * 2 : Count;
-				if (Node.Children.size() != ExpectedChildren)
-				{
-					Invalid(); OutError.Actual = Node.Children.size(); OutError.Expected = ExpectedChildren; return false;
-				}
-				for (size_t Index = 0; Index < Node.Children.size(); ++Index)
-				{
-					const auto* ChildType = Type.Kind == K::Map ? (Index % 2 == 0 ? Type.KeyType.get() : Type.ValueType.get()) : Type.ElementType.get();
-					if (!ChildType) return Invalid();
-					ObjectPackage::FSerializedValue Child;
-					const bool Map = Type.Kind == K::Map;
-					const size_t Slot = Map ? Index / 2 : Index;
-					const auto* ChildDelta = DeltaNode && (!Map || Index % 2) && Slot < DeltaNode->Elements.size()
-						? &DeltaNode->Elements[Slot] : nullptr;
-					if (!MaterializeValue(Node.Children[Index], *ChildType, ChildDelta, Child))
-					{
-						OutError.Route.insert(OutError.Route.begin(), std::to_string(Index)); return false;
-					}
-					Out.Elements.push_back(std::move(Child));
-				}
+				const void* Defaults = nullptr;
+				EEmission Emission = EEmission::Explicit;
+				bool RelativeElements = false;
+				bool OverriddenChildren = false;
+			};
+
+			struct FScope
+			{
+				const FArchiveLogicalTypeDescriptor& Type;
+				size_t Id;
+				size_t PathLength;
+				FHarvestedField* Field = nullptr;
+				ObjectPackage::FSerializedValue* Output = nullptr;
+				FFieldSave Save;
+				FSubtree Subtree;
+				// Position within this value (element slot, text byte or GUID word).
+				size_t Cursor = 0;
+				std::optional<uint64> Expected;
+				bool bAssigned = false;
+			};
+
+		public:
+			FPackageArchive(const FCaptureGraph& InGraph, const FPackageCaptureOptions& InOptions,
+				FPackageHarvest& InHarvest, FExportWriter* InWriter)
+				: FObjectArchive(MakeArchiveState(InOptions, InWriter != nullptr), FArchiveVersionContext{
+					std::vector<FArchiveFormatVersion>{FArchiveFormatVersion{FName("DAST"), ObjectPackage::DastFormatVersion}}, {}})
+				, Graph(InGraph), Options(InOptions), Harvest(InHarvest), Writer(InWriter)
+			{
+				if (Writer) SeenImports.resize(Harvest.HardReferenceTargets.size());
+				else Harvest.Objects.reserve(Graph.Objects.size());
+				EnableCapabilities(EArchiveCapability::StructuredFields | EArchiveCapability::RawBytes
+					| EArchiveCapability::CanonicalMapOrder | EArchiveCapability::ObjectReferences
+					| EArchiveCapability::SoftObjectReferences | EArchiveCapability::MultiPassDiscovery);
+			}
+
+			FPackageCaptureError CaptureFailure;
+			auto FailCapture(EPackageCaptureReason Reason, EArchiveFailureCode Code) -> void
+			{
+				if (IsError()) return;
+				CaptureFailure.Reason = Reason;
+				CaptureFailure.ArchiveCode = Code;
+				if (CurrentDObject && CaptureFailure.ObjectPath.empty()) CaptureFailure.ObjectPath = CurrentDObject->GetObjectPath();
+				if (CaptureFailure.Route.empty())
+					for (const auto& Scope : Stack)
+						if (Scope.Field) CaptureFailure.Route.push_back(Scope.Field->Descriptor.Name.ToString());
+				if (CaptureFailure.FieldName.empty() && !CaptureFailure.Route.empty())
+					CaptureFailure.FieldName = CaptureFailure.Route.front();
+				Fail(Code, ToString(CaptureFailure));
+			}
+
+			auto Finish() -> bool
+			{
+				auto Versions = GetVersionContext().CustomVersions;
+				std::ranges::sort(Versions);
+				if (Writer)
+					return Position.Fields == Harvest.Fields.size() && Position.Counts == Harvest.Counts.size()
+						&& Position.Keys == Harvest.MapKeys.size() && ReferenceIndex == Harvest.InternalReferences.size()
+						&& BulkIndex == Harvest.BulkFields.size() && Versions == Harvest.CustomVersions
+						&& std::ranges::find(SeenImports, uint8(0)) == SeenImports.end();
+
+				Harvest.CustomVersions = std::move(Versions);
+				Harvest.Dependencies.assign(Dependencies.begin(), Dependencies.end());
+				std::ranges::sort(Harvest.Dependencies, {}, [](const FPackagePath& Path) {
+					return Path.GetView();
+				});
+				Harvest.HardReferenceTargets.assign(HardReferenceTargets.begin(), HardReferenceTargets.end());
+				std::ranges::sort(Harvest.HardReferenceTargets);
 				return true;
 			}
-			if (Type.Kind == K::Struct)
+
+			auto SerializeRawBytes(FMutableByteView Bytes) -> void override
 			{
-				if (!Node.Raw.empty()) return Invalid();
-				Out.Baseline = !DeltaNode || DeltaNode->Baseline == EDefaultDeltaBaselineKind::None
-					? EArchiveStructBaseline::Complete
-					: DeltaNode->Baseline == EDefaultDeltaBaselineKind::StructTypeDefault
-						? EArchiveStructBaseline::TypeDefault : EArchiveStructBaseline::Parent;
-				return MaterializeProperties(Node.Children, DeltaNode ? &DeltaNode->Fields : nullptr, Out.Properties);
+				if (IsError() || SuppressedDepth) return;
+				if (Stack.empty())
+					return FailCapture(EPackageCaptureReason::RawOutsideField, EArchiveFailureCode::MalformedSerializer);
+				// FArchive emits canonical little-endian words. Only the active
+				// scope needs a cursor, even for strings and composite GUIDs.
+				auto& Scope = Stack.back();
+				switch (Scope.Type.Kind)
+				{
+				case K::Bytes:
+					if (Scope.Output) Scope.Output->Bytes.insert(Scope.Output->Bytes.end(), Bytes.begin(), Bytes.end());
+					break;
+				case K::Array: case K::Map: case K::String: case K::Name:
+				{
+					if (Scope.Expected)
+					{
+						if (Scope.Type.Kind != K::String && Scope.Type.Kind != K::Name) return InvalidValue();
+						if (Bytes.size() > *Scope.Expected - Scope.Cursor) return InvalidValue();
+						if (Scope.Output && !Bytes.empty()) Scope.Output->Text.append(reinterpret_cast<const char*>(Bytes.data()), Bytes.size());
+						Scope.Cursor += Bytes.size();
+						return;
+					}
+					uint64 Count;
+					if (Bytes.size() != sizeof(Count) || !ReadLittleEndianAt(Bytes, 0, Count)) return InvalidValue();
+					if (Scope.Type.Kind == K::String || Scope.Type.Kind == K::Name)
+					{
+						Scope.Expected = Count;
+						return;
+					}
+					const uint64 Width = Scope.Type.Kind == K::Map ? 2 : 1;
+					if (Count > ArchiveMaxFields / Width) return Limit(Count, ArchiveMaxFields / Width);
+					Observe(Harvest.Counts, Position.Counts, Count);
+					Scope.Expected = Count * Width;
+					break;
+				}
+				case K::Guid:
+				{
+					uint32 Word;
+					if (Bytes.size() != sizeof(Word) || Scope.Cursor >= 4 || !ReadLittleEndianAt(Bytes, 0, Word))
+						return InvalidValue();
+					if (Scope.Output)
+					{
+						auto& Guid = Scope.Output->Guid;
+						uint32* Words[]{&Guid.A, &Guid.B, &Guid.C, &Guid.D};
+						*Words[Scope.Cursor] = Word;
+					}
+					++Scope.Cursor;
+					break;
+				}
+				case K::Enum: case K::Scalar:
+					if (!Assign(Scope.Type.Kind)) return;
+					if (Bytes.size() > sizeof(uint64) || Scope.Type.BitWidth != Bytes.size() * 8) return InvalidValue();
+					if (Scope.Output && !WriteNumber(Scope, Bytes)) return InvalidValue();
+					break;
+				default: InvalidValue();
+				}
 			}
 
-			size_t Offset = 0;
-			switch (Type.Kind)
+			auto SerializeBulkData(
+				FArchiveBulkDataValue& Value,
+				const FArchiveBulkDataParameters& Parameters) -> void override
 			{
-			case K::Enum:
-			case K::Scalar:
-			{
-				if (Type.Kind == K::Scalar && Node.Kind == ENodeKind::Field && Node.ReflectedProperty
-					&& Node.ReflectedProperty->GetKind() == DurinCodeGen::EPropertyGenFlags::Bool)
+				if (IsError() || SuppressedDepth != 0) return;
+				const bool bCooked = IsCooking();
+				const uint64 PayloadIndex = BulkIndex + 1;
+				if (bCooked && !Value.PayloadId.IsValid())
+					Value.PayloadId = {0x434f4f4bu, static_cast<uint32>(PayloadIndex >> 32),
+						static_cast<uint32>(PayloadIndex), 0x4649454cu};
+				if (bCooked && Value.ContentHash.IsZero()
+					&& Value.Buffer.GetSize() == Value.LogicalSize)
+					Value.ContentHash = FXxHash128::HashBuffer(Value.Buffer.GetBytes());
+				if (!Value.PayloadId.IsValid() || Value.LogicalSize != Value.StoredSize
+					|| (Writer && (Value.Buffer.GetSize() != Value.LogicalSize
+						|| FXxHash128::HashBuffer(Value.Buffer.GetBytes()) != Value.ContentHash)))
 				{
-					uint8 Encoded = 0; if (!ReadCaptured(std::span(Node.Raw), Offset, Encoded) || Encoded > 1) return Invalid();
-					Out.Bool = Encoded != 0; break;
+					CaptureFailure.Actual = Value.Buffer.GetSize();
+					CaptureFailure.Expected = Value.LogicalSize;
+					FailCapture(EPackageCaptureReason::BulkMetadata, EArchiveFailureCode::InvalidData);
+					return;
 				}
-				if (Type.bFloating)
+				const bool bExternal = Value.LogicalSize > EditorBulkDataExternalThreshold
+					&& Parameters.StoragePolicy != EArchiveBulkDataStoragePolicy::ForceInline;
+				const uint32 RequestedAlignment = bCooked
+					? Parameters.Alignment : EditorBulkDataExternalAlignment;
+				const uint32 Alignment = bExternal ? RequestedAlignment : 1;
+				if (bExternal && (Alignment == 0 || Alignment > 4096
+					|| (Alignment & (Alignment - 1)) != 0))
 				{
-					if (Type.BitWidth == 32) { uint32 Bits = 0; if (!ReadCaptured(std::span(Node.Raw), Offset, Bits)) return Invalid(); Out.FloatingBits = Bits; }
-					else if (!ReadCaptured(std::span(Node.Raw), Offset, Out.FloatingBits)) return Invalid();
+					CaptureFailure.Actual = Alignment;
+					CaptureFailure.Expected = 4096;
+					FailCapture(EPackageCaptureReason::BulkAlignment, EArchiveFailureCode::InvalidAlignment);
+					return;
 				}
-				else if (Type.BitWidth == 8) { uint8 Bits = 0; if (!ReadCaptured(std::span(Node.Raw), Offset, Bits)) return Invalid(); if (Type.bSigned) Out.Signed = int8(Bits); else Out.Unsigned = Bits; }
-				else if (Type.BitWidth == 16) { uint16 Bits = 0; if (!ReadCaptured(std::span(Node.Raw), Offset, Bits)) return Invalid(); if (Type.bSigned) Out.Signed = int16(Bits); else Out.Unsigned = Bits; }
-				else if (Type.BitWidth == 32) { uint32 Bits = 0; if (!ReadCaptured(std::span(Node.Raw), Offset, Bits)) return Invalid(); if (Type.bSigned) Out.Signed = int32(Bits); else Out.Unsigned = Bits; }
-				else { uint64 Bits = 0; if (!ReadCaptured(std::span(Node.Raw), Offset, Bits)) return Invalid(); if (Type.bSigned) Out.Signed = int64(Bits); else Out.Unsigned = Bits; }
-				break;
-			}
-			case K::String: case K::Name:
-				if (!ReadCapturedString(Node.Raw, Offset, Out.Text)) return Invalid();
-				break;
-			case K::Guid:
-				if (!ReadCaptured(std::span(Node.Raw), Offset, Out.Guid.A) || !ReadCaptured(std::span(Node.Raw), Offset, Out.Guid.B)
-					|| !ReadCaptured(std::span(Node.Raw), Offset, Out.Guid.C) || !ReadCaptured(std::span(Node.Raw), Offset, Out.Guid.D)) return Invalid();
-				break;
-			case K::Bytes:
-				Out.Bytes = Node.Raw; Offset = Node.Raw.size(); break;
-			case K::BulkData:
-				if (Node.BulkStorage == ObjectPackage::EBulkStorageKind::Unset
-					|| Node.BulkElementSize == 0 || Node.BulkAlignment == 0) return Invalid();
-				Out.Bytes = std::move(Node.BulkBytes);
-				Out.BulkElementSize = static_cast<uint32>(Node.BulkElementSize);
-				Out.BulkAlignment = Node.BulkAlignment;
-				Out.BulkStorage = Node.BulkStorage;
-				break;
-			case K::Object:
-			case K::WeakObject:
-			{
-				ECapturedReference ReferenceTag;
-				if (!ReadCaptured(std::span(Node.Raw), Offset, ReferenceTag) || ReferenceTag > ECapturedReference::ExistingImport
-					|| (ReferenceTag == ECapturedReference::ExistingImport && Type.Kind != K::WeakObject)) return Invalid();
-				if (ReferenceTag == ECapturedReference::Export)
+				const uint64 SegmentOffset = bExternal
+					? (NextExternalOffset + Alignment - 1) & ~static_cast<uint64>(Alignment - 1)
+					: 0;
+				if (bExternal)
 				{
-					uint64 CapturedId = 0;
-					if (!ReadCaptured(std::span(Node.Raw), Offset, CapturedId) || CapturedId == 0
-						|| CapturedId > InternalReferenceIds.size()) return Invalid();
-					if (!ObjectPackage::FPackageIndex::TryExport(
-						InternalReferenceIds[CapturedId - 1] - 1, Out.Reference)) return Invalid();
-				}
-				if (ReferenceTag == ECapturedReference::Import || ReferenceTag == ECapturedReference::ExistingImport)
-				{
-					std::string Path; if (!ReadCapturedString(Node.Raw, Offset, Path)) return Invalid();
-					const auto It = std::ranges::find_if(Package.HardReferenceTargets,
-						[&](const FSoftObjectPath& Value) { return Value.ToString() == Path; });
-					if (It == Package.HardReferenceTargets.end())
+					if (SegmentOffset > PackageBulkDataMaximumSegmentBytes
+						|| Value.StoredSize > PackageBulkDataMaximumSegmentBytes - SegmentOffset)
 					{
-						if (ReferenceTag == ECapturedReference::ExistingImport) break;
-						return Invalid();
+						CaptureFailure.Actual = Value.StoredSize;
+						CaptureFailure.Expected = PackageBulkDataMaximumSegmentBytes;
+						FailCapture(EPackageCaptureReason::BulkLimit, EArchiveFailureCode::LimitExceeded);
+						return;
 					}
-					if (!ObjectPackage::FPackageIndex::TryImport(
-						std::distance(Package.HardReferenceTargets.begin(), It), Out.Reference)) return Invalid();
+					NextExternalOffset = SegmentOffset + Value.StoredSize;
 				}
-				break;
-			}
-			case K::SoftObject:
-			{
-				uint8 ReferenceTag = 0;
-				if (!ReadCaptured(std::span(Node.Raw), Offset, ReferenceTag) || ReferenceTag > 1) return Invalid();
-				if (ReferenceTag == 1)
+				Value.StorageKind = bExternal
+					? EArchiveBulkDataStorageKind::External
+					: EArchiveBulkDataStorageKind::Inline;
+				Observe(Harvest.BulkFields, BulkIndex, {
+					.PayloadId = Value.PayloadId,
+					.LogicalByteCount = Value.LogicalSize,
+					.StoredByteCount = Value.StoredSize,
+					.ContentHash = Value.ContentHash,
+					.StorageKind = bExternal ? EPackageBulkStorageKind::External
+						: EPackageBulkStorageKind::Inline,
+					.SegmentOffset = SegmentOffset,
+					.Alignment = Alignment});
+				if (Stack.empty())
+					return FailCapture(EPackageCaptureReason::BulkOutsideValue, EArchiveFailureCode::MalformedSerializer);
+				if (!Parameters.ElementSize || Parameters.ElementSize > std::numeric_limits<uint32>::max()) return InvalidValue();
+				if (!Assign(K::BulkData)) return;
+				if (auto* Out = Stack.back().Output)
 				{
-					if (!ReadCapturedString(Node.Raw, Offset, Out.Text)) return Invalid();
-					FSoftObjectPath Path;
-					if (const auto PathResult = FSoftObjectPath::TryCreateWithDiagnostic(Out.Text, Path); !PathResult)
-					{
-						Invalid(); OutError.Cause = PathResult.error(); return false;
-					}
-					Linker.Metadata.SoftPackageDependencies.push_back(Path.GetPackagePath());
+					Out->Bytes.assign(Value.Buffer.GetBytes().begin(), Value.Buffer.GetBytes().end());
+					Out->BulkElementSize = static_cast<uint32>(Parameters.ElementSize);
+					Out->BulkAlignment = Alignment;
+					Out->BulkStorage = bExternal ? ObjectPackage::EBulkStorageKind::External : ObjectPackage::EBulkStorageKind::Inline;
 				}
-				break;
 			}
-			default: return Invalid();
-			}
-			return Offset == Node.Raw.size() || Invalid();
-		}
 
-		auto FPropertyMaterializer::MaterializeProperties(std::span<FCapturedNode> Fields,
-			const std::vector<FDefaultDeltaFieldPlan>* Plan, std::vector<ObjectPackage::FPropertyTag>& Properties) -> bool
-		{
-			using Private::FDeltaFieldKey;
-			size_t Next = 0;
-			for (auto& Field : Fields)
+			auto SerializeWeakObjectReference(FWeakObjectPtr& Reference) -> void override
 			{
-				const FDefaultDeltaFieldPlan* Delta = nullptr;
-				if (Plan)
+				if (IsError() || SuppressedDepth || !Assign(K::WeakObject)) return;
+				ReferenceValue(Reference.Get(), true);
+			}
+
+			auto SerializeObjectReference(DObject*& Value) -> void override
+			{
+				if (IsError() || SuppressedDepth || !Assign(K::Object)) return;
+				ReferenceValue(Value, false);
+			}
+
+			auto ReferenceValue(DObject* Value, bool Weak) -> void
+			{
+				if (!Value) return;
+				auto* Out = Stack.back().Output;
+				if (const auto It = Graph.ObjectIds.find(Value); It != Graph.ObjectIds.end())
 				{
-					// Native serializers can reorder fields and save filters can skip
-					// them. Resume sequential matching at the next canonical field.
-					const auto Key = FDeltaFieldKey::From(Field.Field);
-					Delta = Key.Find(*Plan, Next);
-					if (!Delta)
-					{
-						OutError = {.Reason = EPackageCaptureReason::MissingDeltaField,
-							.SchemaName = Key.DeclaringType.ToString(), .FieldName = Key.Name.ToString()};
-						return false;
-					}
-					Next = static_cast<size_t>(Delta - Plan->data()) + 1;
-					if (Delta->Disposition == EDefaultDeltaDisposition::Omitted) continue;
+					Observe(Harvest.InternalReferences, ReferenceIndex, It->second);
+					if (Out && !ObjectPackage::FPackageIndex::TryExport(Writer->ExportIds[It->second - 1] - 1, Out->Reference))
+						InvalidValue();
+					return;
 				}
-				ObjectPackage::FPropertyTag Tag{.DeclaringType = Field.Field.DeclaringType.ToString(),
-					.FieldName = Field.Field.Name.ToString(),
-					.Provenance = Delta && Delta->Disposition == EDefaultDeltaDisposition::Forced
-						? ObjectPackage::EPropertyProvenance::Forced : ObjectPackage::EPropertyProvenance::Explicit};
-				if (Field.ReflectedProperty && Field.ReflectedProperty->GetKind() == DurinCodeGen::EPropertyGenFlags::Bool)
+				// Ordinary authored weak references can reuse a later hard import.
+				if (Weak && !IsCooking())
+				{
+					if (!Value->GetPackage() || Value->GetPackage() == &Graph.Package || IsTransientObjectGraph(Value)) return;
+					const auto& Roots = Options.ExternalPackageRoots;
+					const auto* Root = Roots ? LogicalRoot(CurrentDObject, *Roots) : nullptr;
+					if (!Root || Root != LogicalRoot(Value, *Roots))
+					{
+						FSoftObjectPath Path;
+						if (Out && FSoftObjectPath::TryCreateWithDiagnostic(Value->GetObjectPath(), Path))
+							WriteImport(Path, Out, true);
+						return;
+					}
+				}
+				if (Options.bCooking && !IsObjectIncludedForCook(Value, Options.TargetPlatform))
+					return;
+				if (Options.ObjectFilter && !Options.ObjectFilter(Value))
+				{
+					if (std::ranges::any_of(Stack, [](const FScope& Node) {
+						return Node.Field && Node.Field->Property && Node.Field->Property->HasAnyPropertyFlags(EPropertyFlags::EditorOnly);
+					})) return;
+					CaptureFailure.ObjectPath = Value->GetObjectPath();
+					return FailCapture(EPackageCaptureReason::InvalidHardReference, EArchiveFailureCode::InvalidObjectReference);
+				}
+				if (!Options.bCooking && IsTransientObjectGraph(Value)) return;
+
+				// An omitted local export cannot become an import of its own package.
+				const auto* Owner = Value->GetPackage();
+				const auto Path = Value->GetObjectPath();
+				FSoftObjectPath TargetPath;
+				const auto PathResult = FSoftObjectPath::TryCreateWithDiagnostic(Path, TargetPath);
+				if (!Owner || Owner == &Graph.Package || !PathResult)
+				{
+					CaptureFailure.ObjectPath = Path;
+					if (!PathResult) CaptureFailure.Cause = PathResult.error();
+					return FailCapture(EPackageCaptureReason::InvalidHardReference, EArchiveFailureCode::InvalidObjectReference);
+				}
+				if (Writer) WriteImport(TargetPath, Out, false);
+				else if (HardReferenceTargets.insert(TargetPath).second)
+					Dependencies.insert(TargetPath.GetPackagePath());
+			}
+
+			auto WriteImport(const FSoftObjectPath& Path, ObjectPackage::FSerializedValue* Out, bool Optional) -> void
+			{
+				const auto& Imports = Harvest.HardReferenceTargets;
+				auto It = std::ranges::lower_bound(Imports, Path);
+				if (It == Imports.end() || *It != Path)
+				{
+					if (!Optional) Mutation();
+					return;
+				}
+				const size_t Index = It - Imports.begin();
+				if (!Optional) SeenImports[Index] = 1;
+				if (Out && !ObjectPackage::FPackageIndex::TryImport(Index, Out->Reference)) InvalidValue();
+			}
+
+			auto SerializeSoftObjectValue(FSoftObjectPath& Value) -> void override
+			{
+				if (IsError() || SuppressedDepth || !Assign(K::SoftObject) || !Value.IsValid()) return;
+				const std::string Path = Value.ToString();
+				if (Path.empty() || Path.size() > MaximumPackageStringBytes)
+				{
+					CaptureFailure.ObjectPath = Path;
+					CaptureFailure.Actual = Path.size();
+					CaptureFailure.Expected = MaximumPackageStringBytes;
+					FailCapture(EPackageCaptureReason::SoftPathLimit, EArchiveFailureCode::InvalidPath);
+					return;
+				}
+				if (auto* Out = Stack.back().Output)
+				{
+					Out->Text = Path;
+					Writer->Linker.Metadata.SoftPackageDependencies.push_back(Value.GetPackagePath());
+				}
+			}
+
+		protected:
+			auto OnResolvePropertySaveValue(
+				FProperty& Property,
+				const void* Container,
+				uint32 ArrayIndex,
+				FArchivePropertySaveValue& OutValue) -> EArchivePropertySaveDisposition override
+			{
+				OutValue = {Container, ArrayIndex};
+				if (SuppressedDepth) return EArchivePropertySaveDisposition::Omit;
+				if (!ArrayIndex && Stack.empty() && Options.PropertyFilter && !Options.PropertyFilter(CurrentDObject, &Property))
+					return EArchivePropertySaveDisposition::Omit;
+				const auto Disposition = ResolveOverride(Property, ArrayIndex, OutValue);
+				if (Disposition == EArchivePropertySaveDisposition::Omit) return Disposition;
+				if (!ArrayIndex && Writer && (Defaults.GetObject() || Overrides) && !SelectField(Property, OutValue.Container))
+					return EArchivePropertySaveDisposition::Omit;
+				return Disposition;
+			}
+
+			auto ResolveOverride(FProperty& Property, uint32 ArrayIndex, FArchivePropertySaveValue& OutValue)
+				-> EArchivePropertySaveDisposition
+			{
+				if (!CurrentOverride) return EArchivePropertySaveDisposition::LiveValue;
+				const auto It = CurrentOverride->Properties.find(&Property);
+				if (It == CurrentOverride->Properties.end())
+					return EArchivePropertySaveDisposition::LiveValue;
+				if (!It->second) return EArchivePropertySaveDisposition::Omit;
+
+				auto [StorageIt, Added] = ReplacementValues.try_emplace(&Property);
+				auto& Storage = StorageIt->second;
+				if (Added)
+				{
+					const auto ValueResult = Storage.DefaultConstruct(&Property, ArrayIndex);
+					if (!ValueResult)
+					{
+						CaptureFailure.Cause = ValueResult.error();
+						FailCapture(EPackageCaptureReason::ReplacementValue, EArchiveFailureCode::InvalidData);
+						return EArchivePropertySaveDisposition::Omit;
+					}
+					const auto SnapshotResult = RestorePropertyValue(&Property, Storage.GetContainer(), ArrayIndex, *It->second);
+					if (!SnapshotResult)
+					{
+						CaptureFailure.Cause = SnapshotResult.error();
+						FailCapture(EPackageCaptureReason::ReplacementValue, EArchiveFailureCode::InvalidData);
+						return EArchivePropertySaveDisposition::Omit;
+					}
+				}
+				OutValue = {Storage.GetContainer(), Storage.GetArrayIndex()};
+				return EArchivePropertySaveDisposition::ReplacementValue;
+			}
+
+			auto OnReflectedPropertyValue(FProperty& Property, const void*, uint32) -> void override
+			{
+				if (IsError() || SuppressedDepth || Property.GetKind() != DurinCodeGen::EPropertyGenFlags::Struct) return;
+				const auto* Struct = static_cast<FStructProperty&>(Property).GetStruct();
+				if (!Struct || !Struct->HasCompleteAuthoredFields() || Struct->HasSerializer())
+					return FailCapture(EPackageCaptureReason::InvalidFieldType, EArchiveFailureCode::UnsupportedOperation);
+				if (Stack.empty()) return;
+				auto& Scope = Stack.back();
+				if (!Scope.Field && Scope.Output && Scope.Save.RelativeElements)
+				{
+					Scope.Save.Defaults = Struct->GetDefaultValue();
+					if (!Scope.Save.Defaults)
+					{
+						CaptureFailure.SchemaName = Struct->GetQualifiedName().ToString();
+						return FailCapture(EPackageCaptureReason::MissingStructDefault, EArchiveFailureCode::InvalidData);
+					}
+					Scope.Output->Baseline = EArchiveStructBaseline::TypeDefault;
+				}
+			}
+
+			auto OnEnterObject(DObject& Object) -> void override
+			{
+				CurrentDObject = &Object;
+				CurrentOverride = Options.SaveOverrides ? Options.SaveOverrides->FindObject(Object) : nullptr;
+				if (ObjectIndex >= Graph.Objects.size() || Graph.Objects[ObjectIndex] != &Object)
+				{
+					FailCapture(EPackageCaptureReason::ObjectOutsideGraph, EArchiveFailureCode::InvalidObjectReference);
+					return;
+				}
+				FHarvestedObject& Record = CurrentObject;
+				Record.Id = ObjectIndex + 1;
+				Record.ClassName = Object.GetClass()->GetQualifiedName().ToString();
+				Record.ObjectName = Object.GetName();
+				Record.ObjectFlags = Object.GetObjectFlags() & ObjectPackage::PackageLoadFlags;
+				if (Object.GetOuter() != &Graph.Package)
+				{
+					auto OuterIt = Graph.ObjectIds.find(Object.GetOuter());
+					if (OuterIt == Graph.ObjectIds.end())
+					{
+						FailCapture(EPackageCaptureReason::OuterOutsideGraph, EArchiveFailureCode::InvalidObjectReference);
+						return;
+					}
+					Record.OuterId = OuterIt->second;
+				}
+				ObjectFields = 0;
+				if (!Writer) return;
+				const size_t Index = Record.Id - 1;
+				Export = &Writer->Linker.Exports[Writer->ExportIds[Index] - 1];
+				if (Harvest.bDelta)
+				{
+					FDefaultObjectGraphDiagnostic Diagnostic;
+					if (!Defaults.Enter(&Object, Diagnostic))
+					{
+						CaptureFailure.Cause = std::move(Diagnostic);
+						return FailCapture(EPackageCaptureReason::DefaultObjectGraphFailure, EArchiveFailureCode::InvalidData);
+					}
+					Export->bUseClassDefaults = Defaults.GetObject() != nullptr;
+				}
+				if (!IsCooking()) Overrides = FOverridableManager::GetOverriddenProperties(Object);
+			}
+
+			auto OnLeaveObject() -> void override
+			{
+				CurrentObject.ReferenceEnd = ReferenceIndex;
+				CurrentObject.ScopeEnd = Position.Scopes;
+				if (!IsError()) Observe(Harvest.Objects, ObjectIndex, std::move(CurrentObject));
+				CurrentObject = {};
+				CurrentDObject = nullptr;
+				CurrentOverride = nullptr;
+				ReplacementValues.clear();
+			}
+
+			auto OnEnterField(const FArchiveFieldView& Field) -> void override
+			{
+				if (IsError()) return;
+				if (!CurrentDObject)
+					return FailCapture(EPackageCaptureReason::FieldOutsideObject, EArchiveFailureCode::MalformedSerializer);
+				const auto* Property = !Field.Property && !SuppressedDepth && Stack.empty() && Options.PropertyFilter
+					? ResolveFieldProperty(Field) : nullptr;
+				if (SuppressedDepth || (Property && !Options.PropertyFilter(CurrentDObject, Property)))
+				{
+					++SuppressedDepth;
+					return;
+				}
+				auto* Parent = Stack.empty() ? nullptr : &Stack.back();
+				if (Parent && Parent->Type.Kind != K::Struct) return InvalidValue();
+				if (++ObjectFields > ArchiveMaxFields) return Limit(ObjectFields, ArchiveMaxFields);
+				const size_t Length = (Parent ? Parent->PathLength : CurrentObject.ObjectName.size())
+					+ 1 + (Field.Name.HasNumber() ? Field.Name.ToString().size() : Field.Name.GetPlainNameView().size());
+				if (Length > ArchiveMaxPathLength) return Limit(Length, ArchiveMaxPathLength);
+
+				const size_t Owner = Parent ? Parent->Id : 0;
+				if (!Writer)
+					Harvest.Fields.push_back({Field.MakeDescriptor(), Field.Property, Owner});
+				else
+				{
+					if (Position.Fields >= Harvest.Fields.size()) return Mutation();
+					const auto& Expected = Harvest.Fields[Position.Fields];
+					if (Expected.Parent != Owner || Expected.Property != Field.Property
+						|| !Private::DescriptorEquivalent(Expected.Descriptor, Field.MakeDescriptor())) return Mutation();
+				}
+				auto& Schema = Harvest.Fields[Position.Fields++];
+				FScope Scope{Schema.Descriptor.LogicalType, ++Position.Scopes, Length, &Schema};
+				if (Writer)
+				{
+					Scope.Save = std::exchange(Pending, {});
+					if (Scope.Save.Emission != EEmission::VerifyOnly && (!Parent || Parent->Output))
+						OpenTag(Scope, Parent);
+				}
+				else if (Harvest.bDelta) Scope.Subtree.Required = EnumHasAnyFlags(Schema.Descriptor.PropertyFlags, EPropertyFlags::AlwaysSerialize);
+				Push(Scope);
+			}
+
+			auto OnLeaveField() -> void override { Close(); }
+			auto OnEnterFixedArrayElement(uint64 Index) -> void override { Element(K::FixedArray, Index); }
+			auto OnEnterArrayElement(uint64 Index) -> void override { Element(K::Array, Index); }
+			auto OnEnterMapKey(uint64 Index) -> void override { Element(K::Map, Index); }
+			auto OnEnterMapValue(uint64 Index) -> void override { Element(K::Map, Index, true); }
+			auto OnLeavePath() -> void override { Close(); }
+
+			auto OnCanonicalMapKey(uint64 Index, FByteView Token) -> void override
+			{
+				if (IsError() || SuppressedDepth) return;
+				if (Stack.empty() || Stack.back().Type.Kind != K::Map || Index >= ArchiveMaxFields / 2
+					|| Stack.back().Cursor != Index * 2 || Token.empty()) return InvalidValue();
+				Observe(Harvest.MapKeys, Position.Keys, {Stack.back().Id, Index, Token.size()});
+				if (IsError()) return;
+				if (!Writer) Harvest.Keys.insert(Harvest.Keys.end(), Token.begin(), Token.end());
+				else if (Token.size() > Harvest.Keys.size() - Position.KeyBytes ||
+					!std::ranges::equal(Token, FByteView(Harvest.Keys).subspan(Position.KeyBytes, Token.size()))) return Mutation();
+				Position.KeyBytes += Token.size();
+			}
+
+		private:
+			static auto MakeArchiveState(
+				const FPackageCaptureOptions& InOptions,
+				bool bWriting) -> FArchiveState
+			{
+				const bool bCooked = InOptions.bCooking;
+				return {
+					.Direction = EArchiveDirection::Save,
+					.Purpose = bCooked ? EArchivePurpose::CookedPackage
+						: (bWriting ? EArchivePurpose::AuthoredPackage
+							: EArchivePurpose::Discovery),
+					.Capabilities = EArchiveCapability::None,
+					.bPersistent = bCooked,
+					.bCooking = bCooked,
+					.bFilterEditorOnly = bCooked && !InOptions.bRetainEditorOnlyData,
+					.Target = InOptions.Target};
+			}
+
+			auto Mutation() -> void
+			{
+				FailCapture(EPackageCaptureReason::EmissionMutation, EArchiveFailureCode::MalformedSerializer);
+			}
+
+			auto Limit(uint64 Actual, uint64 Expected) -> void
+			{
+				CaptureFailure.Actual = Actual;
+				CaptureFailure.Expected = Expected;
+				FailCapture(EPackageCaptureReason::ValueManifest, EArchiveFailureCode::LimitExceeded);
+			}
+
+			auto InvalidValue() -> void
+			{
+				FailCapture(EPackageCaptureReason::ValueManifest, EArchiveFailureCode::MalformedSerializer);
+			}
+
+			template<typename T>
+			auto Observe(std::vector<T>& Values, size_t& Index, T Value) -> void
+			{
+				if (!Writer) Values.push_back(std::move(Value));
+				else if (Index >= Values.size() || Values[Index] != Value) return Mutation();
+				++Index;
+			}
+
+			auto Assign(K Kind) -> bool
+			{
+				if (Stack.empty())
+				{
+					FailCapture(CurrentDObject ? EPackageCaptureReason::ValueOutsideField : EPackageCaptureReason::ReferenceOutsideObject, EArchiveFailureCode::MalformedSerializer);
+					return false;
+				}
+				auto& Scope = Stack.back();
+				if (Scope.Type.Kind != Kind || Scope.bAssigned)
+				{
+					InvalidValue();
+					return false;
+				}
+				Scope.bAssigned = true;
+				return true;
+			}
+
+			// Called by SerializeReflectedFields before opening the tag. Native
+			// EnterField calls have no reflected default-copy contract.
+			auto SelectField(FProperty& Property, const void* Container) -> bool
+			{
+				const auto* Parent = Stack.empty() ? nullptr : &Stack.back();
+				if (Parent && !Parent->Output) return true;
+				if (Position.Fields >= Harvest.Fields.size() || Harvest.Fields[Position.Fields].Property != &Property
+					|| Harvest.Fields[Position.Fields].Parent != (Parent ? Parent->Id : 0))
+				{
+					Mutation();
+					return false;
+				}
+				const auto& Field = Harvest.Fields[Position.Fields];
+				if (Overrides && (!Parent || Parent->Save.OverriddenChildren))
+				{
+					auto Path = GetSerializedPropertyChain().GetVisitorPath().ToDurablePath();
+					if (Path)
+					{
+						Path->push_back(FAuthoredOverridePathToken::Field(Field.Descriptor.DeclaringType, Field.Descriptor.Name));
+						const auto Intent = Overrides->GetOverriddenPropertyOperation(*Path);
+						if (Intent.Operation == EOverriddenPropertyOperation::Replace && !Intent.bInherited)
+							Pending.Emission = EEmission::Forced;
+						Pending.OverriddenChildren = Intent.bHasOverriddenDescendants;
+					}
+				}
+				const void* Baseline = Parent ? Parent->Save.Defaults : Defaults.GetObject();
+				if (!Baseline || Pending.Emission == EEmission::Forced || Property.HasAnyPropertyFlags(EPropertyFlags::AlwaysSerialize))
+					return true;
+				// The entire reference-bearing field is complete at this boundary.
+				if (Parent && Parent->Output->Baseline == EArchiveStructBaseline::TypeDefault
+					&& Field.Subtree.HardReference) return true;
+				Pending.RelativeElements = true;
+				const bool Required = Field.Subtree.Required || Pending.OverriddenChildren;
+				if (Field.Descriptor.LogicalType.Kind == K::Struct)
+				{
+					Pending.Defaults = Property.GetValuePtr(Baseline, 0);
+					const auto* Struct = static_cast<FStructProperty&>(Property).GetStruct();
+					if (!Struct->HasIdentical())
+					{
+						// Ordinary structs compare their fields once. An empty
+						// parent patch disappears when the last child closes.
+						if (!Required) Pending.Emission = EEmission::IfNonempty;
+						return true;
+					}
+				}
+				if (Required) return true;
+
+				FPropertyIdentityDiagnostic Diagnostic;
+				switch (Private::ComparePersistentProperty(Property, Container, Baseline, Defaults.GetGraph(), Diagnostic))
+				{
+				case EPropertyIdentityResult::Different: return true;
+				case EPropertyIdentityResult::Unsupported:
+					CaptureFailure.Cause = std::move(Diagnostic);
+					FailCapture(EPackageCaptureReason::UnsupportedIdentity, EArchiveFailureCode::InvalidData);
+					return false;
+				case EPropertyIdentityResult::Identical:
+					Pending = {};
+					// Even omitted references and bulk must verify the harvested
+					// import set, graph edges and physical descriptors.
+					if (Field.Subtree.HardReference || Field.Subtree.Bulk)
+					{
+						Pending.Emission = EEmission::VerifyOnly;
+						return true;
+					}
+					if (Field.EndIndex) Position = Harvest.CompositeEnds[Field.EndIndex - 1];
+					else
+					{
+						++Position.Fields;
+						++Position.Scopes;
+					}
+					return false;
+				}
+				return false;
+			}
+
+			auto OpenTag(FScope& Scope, FScope* Parent) -> void
+			{
+				const auto& Field = *Scope.Field;
+				const auto& Descriptor = Field.Descriptor;
+				auto& Properties = Parent ? Parent->Output->Properties : Export->Properties;
+				auto& Tag = Properties.emplace_back();
+				Tag.DeclaringType = Descriptor.DeclaringType.ToString();
+				Tag.FieldName = Descriptor.Name.ToString();
+				Tag.Provenance = Scope.Save.Emission == EEmission::Forced
+					? ObjectPackage::EPropertyProvenance::Forced : ObjectPackage::EPropertyProvenance::Explicit;
+				if (Field.Property && Field.Property->GetKind() == DurinCodeGen::EPropertyGenFlags::Bool)
 					Tag.Type = ObjectPackage::FPropertyTypeName::TryIntern(ObjectPackage::EValueKind::Bool);
-				else if (!AdaptLinkerType(Field.Field.LogicalType, Tag.Type, OutError))
+				else if (!AdaptLinkerType(Scope.Type, Tag.Type, CaptureFailure))
 				{
-					OutError.SchemaName = Tag.DeclaringType;
-					OutError.FieldName = Tag.FieldName;
-					return false;
+					CaptureFailure.SchemaName = Tag.DeclaringType;
+					CaptureFailure.FieldName = Tag.FieldName;
+					return FailCapture(CaptureFailure.Reason, EArchiveFailureCode::InvalidData);
 				}
-				if (!MaterializeValue(Field, Field.Field.LogicalType, Delta ? &Delta->Value : nullptr, Tag.Value))
-				{
-					OutError.Route.insert(OutError.Route.begin(), Tag.FieldName);
-					return false;
-				}
-				Properties.push_back(std::move(Tag));
+				Scope.Output = &Tag.Value;
 			}
-			return true;
+
+			auto Push(FScope Scope) -> void
+			{
+				if (Stack.size() >= ArchiveMaxDepth) return Limit(Stack.size() + 1, ArchiveMaxDepth);
+				if (Scope.Type.Kind == K::FixedArray)
+				{
+					Scope.Expected = Scope.Type.FixedArrayDimension;
+					if (*Scope.Expected > ArchiveMaxFields) return Limit(*Scope.Expected, ArchiveMaxFields);
+				}
+				if (Scope.Output && Scope.Type.Kind == K::Struct && Scope.Save.Defaults)
+					Scope.Output->Baseline = EArchiveStructBaseline::Parent;
+				if (!Writer && Harvest.bDelta)
+				{
+					Scope.Subtree.HardReference = Scope.Type.Kind == K::Object || Scope.Type.Kind == K::WeakObject;
+					Scope.Subtree.Bulk = Scope.Type.Kind == K::BulkData;
+				}
+				Stack.push_back(Scope);
+			}
+
+			auto Element(K Kind, uint64 Index, bool MapValue = false) -> void
+			{
+				if (IsError()) return;
+				if (SuppressedDepth) { ++SuppressedDepth; return; }
+				if (Stack.empty()) return InvalidValue();
+				auto& Parent = Stack.back();
+				const bool Map = Kind == K::Map;
+				if (Parent.Type.Kind != Kind || !Parent.Expected || Parent.Cursor >= *Parent.Expected
+					|| Index != Parent.Cursor / (Map ? 2 : 1) || (Map && MapValue != bool(Parent.Cursor % 2)))
+					return InvalidValue();
+				++Parent.Cursor;
+				const auto* Type = !Map ? Parent.Type.ElementType.get()
+					: MapValue ? Parent.Type.ValueType.get() : Parent.Type.KeyType.get();
+				if (!Type) return InvalidValue();
+				FScope Scope{*Type, ++Position.Scopes, Parent.PathLength};
+				if (Parent.Output) Scope.Output = &Parent.Output->Elements.emplace_back();
+				Scope.Save.RelativeElements = Parent.Save.RelativeElements && (!Map || MapValue);
+				Push(Scope);
+			}
+
+			auto Close() -> void
+			{
+				if (IsError()) return;
+				if (SuppressedDepth) { --SuppressedDepth; return; }
+				if (Stack.empty()) return InvalidValue();
+				const auto& Scope = Stack.back();
+				switch (Scope.Type.Kind)
+				{
+				case K::String: case K::Name: case K::FixedArray: case K::Array: case K::Map:
+					if (Scope.Expected != Scope.Cursor) return InvalidValue();
+					break;
+				case K::Guid:
+					if (Scope.Cursor != 4) return InvalidValue();
+					break;
+				case K::Enum: case K::Scalar:
+				case K::Object: case K::WeakObject: case K::SoftObject: case K::BulkData:
+					if (!Scope.bAssigned) return InvalidValue();
+					break;
+				case K::Bytes: case K::Struct: break;
+				}
+				auto* Parent = Stack.size() > 1 ? &Stack[Stack.size() - 2] : nullptr;
+				if (!Writer && Harvest.bDelta)
+				{
+					if (Scope.Field)
+					{
+						Scope.Field->Subtree = Scope.Subtree;
+						if (Scope.Field->Property && !Scope.Subtree.Required && !Scope.Subtree.HardReference
+							&& !Scope.Subtree.Bulk && (Scope.Id != Position.Scopes
+								|| Scope.Type.Kind == K::Array || Scope.Type.Kind == K::Map))
+						{
+							Harvest.CompositeEnds.push_back(Position);
+							Scope.Field->EndIndex = Harvest.CompositeEnds.size();
+						}
+					}
+					if (Parent)
+					{
+						Parent->Subtree.Required |= Scope.Subtree.Required;
+						Parent->Subtree.HardReference |= Scope.Subtree.HardReference;
+						Parent->Subtree.Bulk |= Scope.Subtree.Bulk;
+					}
+				}
+				else if (Scope.Save.Emission == EEmission::IfNonempty && Scope.Output && Scope.Output->Properties.empty())
+				{
+					auto& Properties = Parent ? Parent->Output->Properties : Export->Properties;
+					Properties.pop_back();
+				}
+				Stack.pop_back();
+			}
+
+			static auto WriteNumber(const FScope& Scope, FByteView Bytes) -> bool
+			{
+				auto& Out = *Scope.Output;
+				if (Scope.Field && Scope.Field->Property
+					&& Scope.Field->Property->GetKind() == DurinCodeGen::EPropertyGenFlags::Bool)
+				{
+					if (Bytes.size() != 1 || Bytes.front() > std::byte{1}) return false;
+					Out.Bool = Bytes.front() != std::byte{0};
+					return true;
+				}
+				auto Decode = [&](auto Bits) {
+					if (!ReadLittleEndianAt(Bytes, 0, Bits)) return false;
+					if (Scope.Type.bFloating) Out.FloatingBits = Bits;
+					else if (Scope.Type.bSigned) Out.Signed = static_cast<std::make_signed_t<decltype(Bits)>>(Bits);
+					else Out.Unsigned = Bits;
+					return true;
+				};
+				switch (Scope.Type.BitWidth)
+				{
+				case 8: return !Scope.Type.bFloating && Decode(uint8{});
+				case 16: return !Scope.Type.bFloating && Decode(uint16{});
+				case 32: return Decode(uint32{});
+				case 64: return Decode(uint64{});
+				default: return false;
+				}
+			}
+
+			const FCaptureGraph& Graph;
+			const FPackageCaptureOptions& Options;
+			FPackageHarvest& Harvest;
+			FExportWriter* Writer;
+			ObjectPackage::FPackageExport* Export = nullptr;
+			Private::FPackageDefaults Defaults;
+			FFieldSave Pending;
+			FSchemaPosition Position;
+			std::shared_ptr<const FOverriddenPropertySet> Overrides;
+			FHarvestedObject CurrentObject;
+			std::vector<uint8> SeenImports;
+			size_t ObjectIndex = 0;
+			size_t ReferenceIndex = 0;
+			size_t BulkIndex = 0;
+			DObject* CurrentDObject = nullptr;
+			std::vector<FScope> Stack;
+			size_t ObjectFields = 0;
+			uint32 SuppressedDepth = 0;
+			std::unordered_set<FPackagePath> Dependencies;
+			std::unordered_set<FSoftObjectPath> HardReferenceTargets;
+			const FObjectSaveOverride* CurrentOverride = nullptr;
+			std::unordered_map<const FProperty*, FReflectedValueStorage> ReplacementValues;
+			uint64 NextExternalOffset = 0;
+		};
+
+		auto TranslateArchiveFailure(const FPackageArchive& Archive, const DObject& Object) -> std::expected<void, FPackageCaptureError>
+		{
+			const FArchiveFailure* Failure = Archive.GetFailure();
+			if (!Failure) return {};
+			FPackageCaptureError Error = Archive.CaptureFailure;
+			if (Error.ObjectPath.empty()) Error.ObjectPath = Object.GetObjectPath();
+			if (Error.Reason == EPackageCaptureReason::None) Error.Reason = EPackageCaptureReason::ArchiveFailure;
+			Error.ArchiveCode = Failure->Code;
+			Error.ArchivePath = Failure->Path;
+			if (std::holds_alternative<std::monostate>(Error.Cause))
+				std::visit([&](const auto& Cause) { Error.Cause = Cause; }, Archive.GetValueFailureCause());
+			if (Error.Message.empty() && std::holds_alternative<std::monostate>(Error.Cause)) Error.Message = Failure->Message;
+			return std::unexpected(std::move(Error));
 		}
 
-		auto BuildLinkerTables(FCapturedPackage& Captured, const FPackageCaptureOptions& Options,
+		auto PruneUnreachableCookedObjects(const FPackageHarvest& Discovery, FCaptureGraph& Graph)
+			-> std::expected<bool, FPackageCaptureError>
+		{
+			const auto& Records = Discovery.Objects;
+			if (Records.empty() || Records.size() != Graph.Objects.size())
+				return std::unexpected(FPackageCaptureError{.Reason = EPackageCaptureReason::CookGraph});
+
+			// Each source owns a contiguous run of references. Queue each target
+			// and its Outer chain once, including independently rooted assets.
+			std::vector<uint8> Reachable(Records.size());
+			std::vector<size_t> Pending;
+			for (size_t Index = 0; Index < Records.size(); ++Index)
+				if (!Records[Index].OuterId)
+				{
+					Reachable[Index] = 1;
+					Pending.push_back(Index);
+				}
+			while (!Pending.empty())
+			{
+				const size_t Source = Pending.back();
+				Pending.pop_back();
+				const size_t Begin = Source ? Records[Source - 1].ReferenceEnd : 0;
+				for (size_t Edge = Begin; Edge < Records[Source].ReferenceEnd; ++Edge)
+				{
+					uint64 Id = Discovery.InternalReferences[Edge];
+					while (Id && !Reachable[Id - 1])
+					{
+						Reachable[Id - 1] = 1;
+						Pending.push_back(Id - 1);
+						Id = Records[Id - 1].OuterId;
+					}
+				}
+			}
+			return Graph.Filter([&](DObject*, size_t Index) { return Reachable[Index]; });
+		}
+
+		auto SerializeExports(FCaptureGraph& Graph, const FPackageCaptureOptions& Options,
+			FPackageHarvest& Harvest, FExportWriter* Writer) -> std::expected<void, FPackageCaptureError>
+		{
+			FPackageArchive Archive(Graph, Options, Harvest, Writer);
+			for (DObject* Object : Graph.Objects)
+			{
+				{
+					auto Scope = Archive.EnterObject(*Object);
+					if (Options.bCooking)
+						Object->SerializeCooked(Archive);
+					else Object->Serialize(Archive);
+				}
+				if (Archive.IsError()) return TranslateArchiveFailure(Archive, *Object);
+			}
+			if (!Graph.IsUnchanged())
+				return std::unexpected(FPackageCaptureError{.Reason = Writer
+					? EPackageCaptureReason::EmissionMutation : EPackageCaptureReason::DiscoveryMutation});
+			if (!Archive.Finish())
+				return std::unexpected(FPackageCaptureError{.Reason = EPackageCaptureReason::EmissionMutation});
+			return {};
+		}
+
+		auto HarvestPackage(FCaptureGraph& Graph, const FPackageCaptureOptions& Options, FPackageHarvest& Harvest)
+			-> std::expected<void, FPackageCaptureError>
+		{
+			auto Result = SerializeExports(Graph, Options, Harvest, nullptr);
+			if (!Result || !Options.bCooking || Options.bRetainEditorOnlyData) return Result;
+			const auto Pruned = PruneUnreachableCookedObjects(Harvest, Graph);
+			if (!Pruned) return std::unexpected(Pruned.error());
+			if (!*Pruned) return {};
+			// Dropped objects may have contributed imports, bulk fields or versions.
+			Harvest = {};
+			return SerializeExports(Graph, Options, Harvest, nullptr);
+		}
+
+		auto WriteExports(FPackageHarvest& Harvest, const FPackageCaptureOptions& Options,
 			const FPackagePath& PackagePath,
-			const FCaptureGraph& Graph, const FDefaultDeltaPlan& DeltaPlan,
-			ObjectPackage::FLinkerTables& Out, FPackageCaptureError& OutError) -> bool
+			FCaptureGraph& Graph)
+			-> std::expected<ObjectPackage::FLinkerTables, FPackageCaptureError>
 		{
 			ObjectPackage::FLinkerTables Linker;
 			Linker.Metadata.PackagePath = PackagePath;
-			Linker.Metadata.HardPackageDependencies = Captured.Dependencies;
-			for (const FSoftObjectPath& Target : Captured.HardReferenceTargets)
+			Linker.Metadata.HardPackageDependencies = std::move(Harvest.Dependencies);
+			Linker.Imports.reserve(Harvest.HardReferenceTargets.size());
+			Linker.Exports.reserve(Harvest.Objects.size());
+			for (const FSoftObjectPath& Target : Harvest.HardReferenceTargets)
 				Linker.Imports.push_back({.ObjectPath = Target});
-			Linker.Metadata.CustomVersions = std::move(Captured.CustomVersions);
-			std::vector<std::string> Paths(Captured.Objects.size());
-			for (const auto& Object : Captured.Objects)
+			std::vector<std::string> Paths(Harvest.Objects.size());
+			for (const auto& Object : Harvest.Objects)
 			{
-				if (Object.Id == 0 || Object.Id > Captured.Objects.size() || Object.OuterId >= Object.Id)
+				if (Object.Id == 0 || Object.Id > Harvest.Objects.size() || Object.OuterId >= Object.Id)
 				{
-					OutError = {.Reason = EPackageCaptureReason::ObjectTopology, .ObjectPath = Object.ObjectName, .Actual = Object.Id, .Expected = Captured.Objects.size()}; return false;
+					return std::unexpected(FPackageCaptureError{.Reason = EPackageCaptureReason::ObjectTopology, .ObjectPath = Object.ObjectName, .Actual = Object.Id, .Expected = Harvest.Objects.size()});
 				}
-				const std::string OuterPath = Object.OuterId == 0 ? std::string{} : Paths[Object.OuterId - 1];
-				const std::string Path = OuterPath.empty() ? Object.ObjectName : OuterPath + "/" + Object.ObjectName;
-				Paths[Object.Id - 1] = Path;
+				Paths[Object.Id - 1] = Object.OuterId == 0 ? Object.ObjectName
+					: Paths[Object.OuterId - 1] + "/" + Object.ObjectName;
 			}
-			if (Graph.Objects.size() != Captured.Objects.size() || DeltaPlan.Objects.size() != Captured.Objects.size())
-			{
-				OutError = {.Reason = EPackageCaptureReason::DeltaGraph, .Actual = DeltaPlan.Objects.size(), .Expected = Captured.Objects.size()}; return false;
-			}
-			std::vector<size_t> CanonicalOrder(Captured.Objects.size());
+			std::vector<size_t> CanonicalOrder(Harvest.Objects.size());
 			for (size_t Index = 0; Index < CanonicalOrder.size(); ++Index) CanonicalOrder[Index] = Index;
 			std::ranges::sort(CanonicalOrder, [&](size_t LeftIndex, size_t RightIndex) {
-				const auto& Left = Captured.Objects[LeftIndex];
-				const auto& Right = Captured.Objects[RightIndex];
+				const auto& Left = Harvest.Objects[LeftIndex];
+				const auto& Right = Harvest.Objects[RightIndex];
 				const std::string_view LeftOuter = Left.OuterId == 0 ? std::string_view{} : Paths[Left.OuterId - 1];
 				const std::string_view RightOuter = Right.OuterId == 0 ? std::string_view{} : Paths[Right.OuterId - 1];
 				if (LeftOuter.empty() != RightOuter.empty()) return LeftOuter.empty();
@@ -988,18 +1181,18 @@ namespace Durin::PackagePrivate
 				if (Left.ClassName != Right.ClassName) return Left.ClassName < Right.ClassName;
 				return Left.ObjectName < Right.ObjectName;
 			});
-			std::vector<uint64> InternalReferenceIds(Captured.Objects.size());
+			std::vector<uint64> InternalReferenceIds(Harvest.Objects.size());
 			for (size_t CanonicalIndex = 0; CanonicalIndex < CanonicalOrder.size(); ++CanonicalIndex)
 				InternalReferenceIds[CanonicalOrder[CanonicalIndex]] = CanonicalIndex + 1;
 			for (size_t CanonicalIndex = 0; CanonicalIndex < CanonicalOrder.size(); ++CanonicalIndex)
 			{
 				const size_t SourceIndex = CanonicalOrder[CanonicalIndex];
-				const auto& Object = Captured.Objects[SourceIndex];
+				const auto& Object = Harvest.Objects[SourceIndex];
 				ObjectPackage::FPackageIndex Outer;
 				if (Object.OuterId != 0 && !ObjectPackage::FPackageIndex::TryExport(
 					InternalReferenceIds[Object.OuterId - 1] - 1, Outer))
 				{
-					OutError = {.Reason = EPackageCaptureReason::OuterTopology, .ObjectPath = Object.ObjectName, .Actual = Object.OuterId}; return false;
+					return std::unexpected(FPackageCaptureError{.Reason = EPackageCaptureReason::OuterTopology, .ObjectPath = Object.ObjectName, .Actual = Object.OuterId});
 				}
 				Linker.Exports.push_back({.ObjectName = Object.ObjectName,
 					.ClassName = Object.ClassName, .Outer = Outer, .ObjectFlags = Object.ObjectFlags});
@@ -1007,7 +1200,7 @@ namespace Durin::PackagePrivate
 
 			for (size_t SourceIndex = 0; SourceIndex < Graph.Objects.size(); ++SourceIndex)
 			{
-				if (Captured.Objects[SourceIndex].OuterId) continue;
+				if (Harvest.Objects[SourceIndex].OuterId) continue;
 				auto* Asset = Graph.Objects[SourceIndex];
 				ObjectPackage::FPackageIndex Export;
 				FTopLevelAssetPath AssetPath;
@@ -1016,9 +1209,9 @@ namespace Durin::PackagePrivate
 				if (!ObjectPackage::FPackageIndex::TryExport(
 						InternalReferenceIds[SourceIndex] - 1, Export) || !PathResult)
 				{
-					OutError = {.Reason = EPackageCaptureReason::AssetIdentity, .ObjectPath = Asset->GetObjectPath()};
-					if (!PathResult) OutError.Cause = PathResult.error();
-					return false;
+					FPackageCaptureError Error{.Reason = EPackageCaptureReason::AssetIdentity, .ObjectPath = Asset->GetObjectPath()};
+					if (!PathResult) Error.Cause = PathResult.error();
+					return std::unexpected(std::move(Error));
 				}
 				if (const auto It = Options.RedirectDestinations.find(Asset);
 					It != Options.RedirectDestinations.end()) RedirectDestination = It->second;
@@ -1035,29 +1228,15 @@ namespace Durin::PackagePrivate
 			std::ranges::sort(Linker.Metadata.TopLevelAssets,
 				[](const auto& Left, const auto& Right) { return Left.AssetPath < Right.AssetPath; });
 
-			FPropertyMaterializer Materializer{Captured, InternalReferenceIds, Linker, OutError};
-			for (size_t CanonicalIndex = 0; CanonicalIndex < CanonicalOrder.size(); ++CanonicalIndex)
-			{
-				const size_t SourceIndex = CanonicalOrder[CanonicalIndex];
-				auto& Object = Captured.Objects[SourceIndex];
-				const auto& DeltaObject = DeltaPlan.Objects[SourceIndex];
-				if (DeltaObject.Object != Graph.Objects[SourceIndex])
-				{
-					OutError = {.Reason = EPackageCaptureReason::DeltaObject, .ObjectPath = Paths[SourceIndex]};
-					return false;
-				}
-				Linker.Exports[CanonicalIndex].bUseClassDefaults = DeltaObject.ClassDefaultObject != nullptr;
-				if (!Materializer.MaterializeProperties(Object.Fields, &DeltaObject.Fields, Linker.Exports[CanonicalIndex].Properties))
-				{
-					OutError.ObjectPath = Paths[SourceIndex];
-					return false;
-				}
-			}
+			FExportWriter Writer{Linker, InternalReferenceIds};
+			if (auto Result = SerializeExports(Graph, Options, Harvest, &Writer); !Result)
+				return std::unexpected(std::move(Result.error()));
+			Linker.Metadata.CustomVersions = std::move(Harvest.CustomVersions);
 			std::ranges::sort(Linker.Metadata.SoftPackageDependencies);
 			Linker.Metadata.SoftPackageDependencies.erase(std::ranges::unique(
 				Linker.Metadata.SoftPackageDependencies).begin(),
 				Linker.Metadata.SoftPackageDependencies.end());
-			Out = std::move(Linker); return true;
+			return Linker;
 		}
 
 	}
@@ -1066,44 +1245,16 @@ namespace Durin::PackagePrivate
 
 namespace Durin
 {
-	static auto FormatCaptureDeltaFailure(const FDefaultDeltaDiagnostic& DeltaDiagnostic) -> std::string
-	{
-		auto ReasonName = [](EDefaultDeltaFailureReason Reason) -> std::string_view {
-			switch (Reason)
-			{
-			case EDefaultDeltaFailureReason::InvalidInput: return "InvalidInput";
-			case EDefaultDeltaFailureReason::MissingClassDefault: return "MissingClassDefault";
-			case EDefaultDeltaFailureReason::DefaultObjectGraphFailure: return "DefaultObjectGraphFailure";
-			case EDefaultDeltaFailureReason::ArchiveFailure: return "ArchiveFailure";
-			case EDefaultDeltaFailureReason::ManifestMismatch: return "ManifestMismatch";
-			case EDefaultDeltaFailureReason::DuplicateField: return "DuplicateField";
-			case EDefaultDeltaFailureReason::UnsupportedLogicalType: return "UnsupportedLogicalType";
-			case EDefaultDeltaFailureReason::UnsupportedIdentity: return "UnsupportedIdentity";
-			case EDefaultDeltaFailureReason::MissingStructDefault: return "MissingStructDefault";
-			case EDefaultDeltaFailureReason::DepthLimit: return "DepthLimit";
-			case EDefaultDeltaFailureReason::FieldLimit: return "FieldLimit";
-			case EDefaultDeltaFailureReason::PathLimit: return "PathLimit";
-			case EDefaultDeltaFailureReason::AuthoredOverrideFailure: return "AuthoredOverrideFailure";
-			default: return "Unknown";
-			}
-		};
-		std::string Message = std::format(
-			"Default-relative logical planning failed: reason={}, path='{}'",
-			ReasonName(DeltaDiagnostic.Reason), DeltaDiagnostic.LogicalPath);
-		if (DeltaDiagnostic.ApplicableLimit != 0)
-			Message += std::format(", observed={}, limit={}",
-				DeltaDiagnostic.ObservedValue, DeltaDiagnostic.ApplicableLimit);
-		Message += ".";
-		return Message;
-	}
-
 	auto ToString(const FPackageCaptureError& Error) -> std::string
 	{
 		if (!std::holds_alternative<std::monostate>(Error.Cause))
 			return std::visit([](const auto& Cause) -> std::string {
 				using T = std::decay_t<decltype(Cause)>;
 				if constexpr (std::is_same_v<T, std::monostate>) return {};
-				else if constexpr (std::is_same_v<T, FDefaultDeltaDiagnostic>) return FormatCaptureDeltaFailure(Cause);
+				else if constexpr (std::is_same_v<T, FDefaultObjectGraphDiagnostic>)
+					return std::format("Default object graph mismatch at {} (reason {}).", Cause.LogicalPath, static_cast<uint32>(Cause.Reason));
+				else if constexpr (std::is_same_v<T, FPropertyIdentityDiagnostic>)
+					return std::format("Unsupported property comparison at {} (reason {}).", Cause.PropertyPath, static_cast<uint32>(Cause.Reason));
 				else return ToString(Cause);
 			}, Error.Cause);
 		if (!Error.Message.empty()) return Error.Message;
@@ -1124,11 +1275,8 @@ namespace Durin
 		case EPackageCaptureReason::ValueOutsideField: return "Authored values require an active named field.";
 		case EPackageCaptureReason::ValueManifest: return "Captured Archive events do not match their frozen logical type.";
 		case EPackageCaptureReason::ObjectTopology: return "Captured object ids are not topological.";
-		case EPackageCaptureReason::DeltaGraph: return "Delta plan object graph differs from Archive discovery.";
-		case EPackageCaptureReason::DeltaObject: return "Delta plan object does not match the captured export.";
 		case EPackageCaptureReason::OuterTopology: return "Captured object has invalid Outer topology.";
 		case EPackageCaptureReason::AssetIdentity: return "A top-level asset has invalid linker identity.";
-		case EPackageCaptureReason::MissingDeltaField: return "Delta plan is missing an Archive field.";
 		case EPackageCaptureReason::PackageType: return "Only asset packages can be serialized.";
 		case EPackageCaptureReason::MissingAssets: return "Package has no top-level assets.";
 		case EPackageCaptureReason::CookTarget: return "Cooked package serialization requires an explicit target platform and profile.";
@@ -1145,7 +1293,9 @@ namespace Durin
 			return "The save override replacement could not be materialized.";
 		case EPackageCaptureReason::ArchiveFailure:
 			return std::format("Package Archive failed at '{}', code={}." , Error.ArchivePath, static_cast<uint32>(Error.ArchiveCode.value_or(EArchiveFailureCode::InvalidData)));
-		case EPackageCaptureReason::DefaultDelta: return "Default-relative logical planning failed.";
+		case EPackageCaptureReason::DefaultObjectGraphFailure: return "Default object graph mismatch.";
+		case EPackageCaptureReason::MissingStructDefault: return std::format("Missing struct default for {}.", Error.SchemaName);
+		case EPackageCaptureReason::UnsupportedIdentity: return "Unsupported property comparison.";
 		}
 		return {};
 	}
@@ -1159,6 +1309,7 @@ namespace Durin
 		case EPackageCaptureReason::PackagePath: case EPackageCaptureReason::SoftPathLimit: Code = "InvalidPath"; break;
 		case EPackageCaptureReason::MissingAssets: case EPackageCaptureReason::ClassDefaults:
 		case EPackageCaptureReason::OverrideOutsideGraph: case EPackageCaptureReason::OmittedAsset:
+		case EPackageCaptureReason::DefaultObjectGraphFailure:
 		case EPackageCaptureReason::CookGraph: Code = "InvalidObjectGraph"; break;
 		default:
 			if (Capture.ArchiveCode == EArchiveFailureCode::UnsupportedVersion) Code = "UnsupportedVersion";
@@ -1176,10 +1327,10 @@ namespace Durin
 		return Error;
 	}
 
-	auto CapturePackageLinker(DPackage* Package, EDefaultDeltaMode DeltaMode,
-		const FPackageCaptureOptions& Options,
-		ObjectPackage::FLinkerTables& OutLinker, FPackageExportSnapshot* OutExports) -> std::expected<void, FPackageCaptureError>
+	auto FSavePackageContext::Capture(DPackage* Package, ObjectPackage::FLinkerTables& OutLinker,
+		FPackageExportSnapshot* OutExports) const -> std::expected<void, FPackageCaptureError>
 	{
+		const auto& Policy = Options.Capture;
 		check(IsInGameThread());
 		if (Package && !Package->IsAssetPackage())
 		{
@@ -1189,8 +1340,8 @@ namespace Durin
 		{
 			return std::unexpected(FPackageCaptureError{.Reason = EPackageCaptureReason::MissingAssets});
 		}
-		if (Options.bCooking
-			&& (Options.Target.Platform.empty() || Options.Target.Profile.empty()))
+		if (Policy.bCooking
+			&& (Policy.Target.Platform.empty() || Policy.Target.Profile.empty()))
 		{
 			return std::unexpected(FPackageCaptureError{.Reason = EPackageCaptureReason::CookTarget});
 		}
@@ -1202,10 +1353,10 @@ namespace Durin
 
 		PackagePrivate::FCaptureGraph Graph(*Package);
 		const auto Included = [&](const DObject* Object) {
-			if (Options.SaveOverrides)
-				if (const auto* Override = Options.SaveOverrides->FindObject(*Object); Override && Override->OmitsObject())
+			if (Policy.SaveOverrides)
+				if (const auto* Override = Policy.SaveOverrides->FindObject(*Object); Override && Override->OmitsObject())
 					return false;
-			return Options.bCooking ? IsObjectIncludedForCook(Object, Options.TargetPlatform, Object->GetOuter())
+			return Policy.bCooking ? IsObjectIncludedForCook(Object, Policy.TargetPlatform, Object->GetOuter())
 				: !Object->HasAnyObjectFlags(EObjectFlags::Transient);
 		};
 		std::vector<FPackagePath> BuildDependencies;
@@ -1229,14 +1380,14 @@ namespace Durin
 				SkippedRoot = Graph.ObjectIds.at(Object);
 				continue;
 			}
-			if (Options.ObjectFilter && !Options.ObjectFilter(Object)) continue;
-			FObjectPreSaveContext Context{Options.TargetPlatform};
+			if (Policy.ObjectFilter && !Policy.ObjectFilter(Object)) continue;
+			FObjectPreSaveContext Context{Policy.TargetPlatform};
 			Object->PreSave(Context);
 			if (!Context.Result)
 				return std::unexpected(FPackageCaptureError{.Reason = EPackageCaptureReason::ArchiveFailure,
 					.ObjectPath = Object->GetObjectPath(), .ArchiveCode = EArchiveFailureCode::InvalidData,
 					.Message = std::move(Context.Result.Diagnostic)});
-			if (!Options.bCooking)
+			if (!Policy.bCooking)
 			{
 				FObjectCookContext Dependencies;
 				Dependencies.Package = Package->GetPackagePath();
@@ -1261,19 +1412,9 @@ namespace Durin
 		}
 		if (!Graph.IsUnchanged())
 			return std::unexpected(FPackageCaptureError{.Reason = EPackageCaptureReason::DiscoveryMutation});
-		const auto EffectiveDeltaMode = Options.bCooking || (Options.SaveOverrides && !Options.SaveOverrides->IsEmpty())
-			? EDefaultDeltaMode::NoDelta : DeltaMode;
-		if (EffectiveDeltaMode == EDefaultDeltaMode::Enabled)
+		if (Policy.SaveOverrides)
 		{
-			std::vector<DClass*> Classes;
-			Classes.reserve(Graph.Objects.size());
-			for (DObject* Object : Graph.Objects) Classes.push_back(Object->GetClass());
-			if (!Private::CreateClassDefaultObjectsForBatch(Classes))
-				return std::unexpected(FPackageCaptureError{.Reason = EPackageCaptureReason::ClassDefaults});
-		}
-		if (Options.SaveOverrides)
-		{
-			for (const auto& [Object, Override] : Options.SaveOverrides->GetObjects())
+			for (const auto& [Object, Override] : Policy.SaveOverrides->GetObjects())
 			{
 				if (!Graph.ObjectIds.contains(Object))
 				{
@@ -1289,55 +1430,29 @@ namespace Durin
 			auto* Outer = Object->GetOuter();
 			return (Outer == Package ? KeepPackage : Graph.ObjectIds.contains(Outer)) && Included(Object);
 		});
-		if (Options.ObjectFilter)
-			Graph.Filter([&](DObject* Object, size_t) { return Options.ObjectFilter(Object); });
-		PackagePrivate::FCapturedPackage Discovery;
-		auto Discover = [&]() -> std::expected<void, FPackageCaptureError> {
-			auto Result = PackagePrivate::CapturePackage(Graph, Options, false, Discovery);
-			if (!Result) return Result;
-			if (!Graph.IsUnchanged())
-				return std::unexpected(FPackageCaptureError{.Reason = EPackageCaptureReason::DiscoveryMutation});
-			return {};
-		};
-		if (auto Result = Discover(); !Result) return Result;
-		if (Options.bCooking && !Options.bRetainEditorOnlyData)
+		if (Policy.ObjectFilter)
+			Graph.Filter([&](DObject* Object, size_t) { return Policy.ObjectFilter(Object); });
+		if (Graph.Objects.size() > ArchiveMaxFields)
+			return std::unexpected(FPackageCaptureError{.Reason = EPackageCaptureReason::ObjectTopology,
+				.Actual = Graph.Objects.size(), .Expected = ArchiveMaxFields});
+		const bool bDelta = Options.Mode == EPackageSaveMode::Delta && !Policy.bCooking
+			&& (!Policy.SaveOverrides || Policy.SaveOverrides->IsEmpty());
+		if (bDelta)
 		{
-			const auto Pruned = PackagePrivate::PruneUnreachableCookedObjects(Discovery, Graph);
-			if (!Pruned) return std::unexpected(Pruned.error());
-			// Dropped objects may have contributed imports, bulk fields or versions.
-			if (*Pruned)
-				if (auto Result = Discover(); !Result) return Result;
+			std::vector<DClass*> Classes;
+			Classes.reserve(Graph.Objects.size());
+			for (DObject* Object : Graph.Objects) Classes.push_back(Object->GetClass());
+			if (!Private::CreateClassDefaultObjectsForBatch(Classes))
+				return std::unexpected(FPackageCaptureError{.Reason = EPackageCaptureReason::ClassDefaults});
 		}
-		PackagePrivate::FCapturedPackage Captured;
-		if (auto Result = PackagePrivate::CapturePackage(Graph, Options, true, Captured); !Result) return Result;
-		if (!Graph.IsUnchanged() || !PackagePrivate::EqualManifest(Discovery, Captured))
-		{
-			return std::unexpected(FPackageCaptureError{.Reason = EPackageCaptureReason::EmissionMutation});
-		}
+		PackagePrivate::FPackageHarvest Harvest{.bDelta = bDelta};
+		if (auto Result = PackagePrivate::HarvestPackage(Graph, Policy, Harvest); !Result) return Result;
 
-		FDefaultDeltaPlan DeltaPlan;
-		FDefaultDeltaDiagnostic DeltaDiagnostic;
-		FArchiveState DeltaContext;
-		if (Options.bCooking)
-		{
-			DeltaContext.bPersistent = true;
-			DeltaContext.bCooking = true;
-			DeltaContext.bFilterEditorOnly = !Options.bRetainEditorOnlyData;
-			DeltaContext.Target = Options.Target;
-		}
-		if (!BuildDefaultDeltaPlan(Graph.Objects, EffectiveDeltaMode, DeltaPlan, &DeltaDiagnostic, DeltaContext))
-		{
-			return std::unexpected(FPackageCaptureError{.Reason = EPackageCaptureReason::DefaultDelta, .Cause = DeltaDiagnostic});
-		}
-		if (!Graph.IsUnchanged())
-			return std::unexpected(FPackageCaptureError{.Reason = EPackageCaptureReason::EmissionMutation});
-		FPackageCaptureError LinkerError;
-		if (!PackagePrivate::BuildLinkerTables(Captured, Options, PackagePath, Graph, DeltaPlan, OutLinker, LinkerError))
-		{
-			return std::unexpected(std::move(LinkerError));
-		}
+		auto Written = PackagePrivate::WriteExports(Harvest, Policy, PackagePath, Graph);
+		if (!Written) return std::unexpected(std::move(Written.error()));
+		OutLinker = std::move(*Written);
 #if DURIN_WITH_EDITORONLY_DATA
-		if (Package->HasThumbnailMap() && (!Options.bCooking || Options.bRetainEditorOnlyData))
+		if (Package->HasThumbnailMap() && (!Policy.bCooking || Policy.bRetainEditorOnlyData))
 		{
 			const auto& Map = Package->GetThumbnailMap();
 			for (uint32 Index = 0; Index < OutLinker.Exports.size(); ++Index)
@@ -1356,5 +1471,4 @@ namespace Durin
 		if (OutExports) *OutExports = FPackageExportSnapshot(Graph.Objects);
 		return {};
 	}
-
 }

@@ -43,13 +43,9 @@ namespace Durin
 		COREDOBJECT_API auto Save(DPackage* Package) const -> FSavePackageResult;
 		COREDOBJECT_API auto SaveAsync(DPackage* Package) const
 			-> Tasks::TTask<FSavePackageResult>;
-		auto Capture(DPackage* Package, ObjectPackage::FLinkerTables& OutLinker,
+		COREDOBJECT_API auto Capture(DPackage* Package, ObjectPackage::FLinkerTables& OutLinker,
 			FPackageExportSnapshot* OutExports = nullptr) const
-			-> std::expected<void, FPackageCaptureError>
-		{
-			return CapturePackageLinker(Package, Options.Mode == EPackageSaveMode::Complete
-				? EDefaultDeltaMode::NoDelta : EDefaultDeltaMode::Enabled, Options.Capture, OutLinker, OutExports);
-		}
+			-> std::expected<void, FPackageCaptureError>;
 		// Detached callers supply file order and recovery paths; ownership transfers.
 		auto BeginWrite(std::vector<FPackageWriteFile> Files) const
 			-> std::unique_ptr<IPackageWriteOperation>

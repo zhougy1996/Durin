@@ -514,11 +514,11 @@ Ordinary `SavePackage(Package)` writes v18 deltas against paired class/default
 subobject values. `SavePackage(Package, {.Mode = EPackageSaveMode::Complete})` and
 `FAssetPackageSerializationOptions::Mode` explicitly select complete snapshots.
 Bundle saving propagates the same selection; cooked saves always emit complete
-values. A failed delta plan reports its reason without silently changing modes.
+values. A failed Delta save reports its reason and preserves the selected mode.
 
 Baseline tags, inherited Struct defaults, whole-container replacement, Forced
 intent, and explicit hard references follow
-[Default-relative logical planning](../../ObjectSystem/Serialization.md#default-relative-logical-planning).
+[Default-relative tagged properties](../../ObjectSystem/Serialization.md#default-relative-tagged-properties).
 The loader initializes unpublished delta objects from reflected defaults and
 remaps template references; explicit complete exports skip that initialization.
 Missing or incompatible constructor-created default children reject delta saves,
@@ -618,16 +618,14 @@ schemas, interpretation, and [data lifecycle](AssetDataLifecycle.md).
 
 ## Production Save And Load
 
-Engine's save boundary walks each live object's ordinary
-`DObject::Serialize(...)` Archive to discover and then capture the complete
-effective graph. It resolves defaults and authored provenance, freezes object
-and field manifests, converts every value into detached CoreDObject linker
-tables, and calls `WritePackage`. Encoding never dereferences the live graph.
-A graph, field, reference, version, or value first seen after discovery is a
-save failure.
+Engine passes its save policy to CoreDObject.
+[Package harvest and export writing](../../ObjectSystem/Serialization.md#package-harvest-and-export-writing)
+use the live serializer to collect schema and dependencies, then emit selected
+tags into the detached linker. `WritePackage` encodes that linker without
+dereferencing the live graph.
 
-CoreDObject walks the package in depth-first order once. PreSave, discovery,
-payload capture and delta planning share that order. Filtering compacts the
+CoreDObject walks the package in depth-first order once. PreSave, harvest and
+export writing share that order. Filtering compacts the
 selection and updates displaced IDs in the same reverse index. Only the first
 omission requires retaining a separate copy of the original membership.
 Array, name or reachability changes trigger an ordered membership check so

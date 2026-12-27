@@ -24,8 +24,7 @@ namespace Durin
 			EAuthoredOverrideProvenance Provenance = EAuthoredOverrideProvenance::Forced,
 			FAuthoredOverrideDiagnostic* OutDiagnostic = nullptr) -> bool;
 		static COREDOBJECT_API auto RestoreOverriddenPropertyOperation(DObject& Object,
-			std::span<const FAuthoredOverrideEntry> Entries, FAuthoredOverrideDiagnostic* OutDiagnostic = nullptr,
-			FAuthoredOverrideValidationWork* Work = nullptr) -> bool;
+			std::span<const FAuthoredOverrideEntry> Entries, FAuthoredOverrideDiagnostic* OutDiagnostic = nullptr) -> bool;
 		// Consumes sealed archive evidence. No caller-supplied paths or trust flags enter this route.
 		static COREDOBJECT_API auto RestoreOverriddenPropertyOperation(
 			std::unique_ptr<FOverriddenPropertyRestoreContext> Context,

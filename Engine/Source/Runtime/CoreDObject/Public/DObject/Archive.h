@@ -22,6 +22,10 @@ namespace Durin
 
 	enum class EArchiveObjectReferenceKind : uint8 { Null, Internal, External };
 
+	inline constexpr uint32 ArchiveMaxDepth = 64;
+	inline constexpr uint64 ArchiveMaxFields = 1'000'000;
+	inline constexpr size_t ArchiveMaxPathLength = 1024;
+
 	struct FArchiveLogicalTypeDescriptor
 	{
 		enum class EKind : uint8
@@ -56,6 +60,10 @@ namespace Durin
 		COREDOBJECT_API static auto Map(FArchiveLogicalTypeDescriptor Key, FArchiveLogicalTypeDescriptor Value) -> FArchiveLogicalTypeDescriptor;
 		COREDOBJECT_API static auto FixedArray(FArchiveLogicalTypeDescriptor Element, uint32 Dimension) -> FArchiveLogicalTypeDescriptor;
 	};
+
+	COREDOBJECT_API auto AreArchiveLogicalTypesEquivalent(
+		const FArchiveLogicalTypeDescriptor& Left,
+		const FArchiveLogicalTypeDescriptor& Right) -> bool;
 
 	struct FArchiveFieldDescriptor
 	{

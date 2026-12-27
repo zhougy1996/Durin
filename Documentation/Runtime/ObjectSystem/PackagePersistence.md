@@ -4,7 +4,7 @@ Summary: Define Engine-free reflected package capture, synchronous and asynchron
 
 Modules: Core, CoreDObject
 
-Last reviewed: 2026-12-20
+Last reviewed: 2026-12-27
 
 ## Ownership and Entry Points
 
@@ -52,10 +52,11 @@ even if backup cleanup fails.
 `Capture` applies the save mode and archive target. `BeginWrite` transfers detached
 file descriptors and buffers without recapturing objects.
 
-`CapturePackageLinker` captures reflected and native archive fields into the
-current DAST linker representation. It and `FSavePackageContext::Capture`
-return `std::expected<void, FPackageCaptureError>` without diagnostic output parameters. Errors own
-object/field identities, routes and numeric bounds, retain path, default-delta,
+`FSavePackageContext::Capture` uses the same [harvest and export path](Serialization.md#package-harvest-and-export-writing)
+for all saves. Delta compares reflected properties with paired defaults during
+export writing. Complete, cooked and substituted exports retain every selected value.
+Capture returns `std::expected<void, FPackageCaptureError>` without diagnostic output parameters. Errors own
+object/field identities, routes and numeric bounds, retain path, default graph, property identity,
 property-value and snapshot causes, and preserve Archive code/path. Capture
 publishes the Linker only on success. Internal container adaptation rejects missing
 child descriptors and propagates recursive failures. `ToString`
@@ -84,8 +85,7 @@ its cook enums and concrete redirector objects at this boundary. Bulk capture
 consumes immutable archive buffers and generic descriptors; family compilation,
 source-data preparation and asset dependency policy remain in Engine.
 
-Delta follows the existing paired default plan; Complete retains every selected
-value. Object identities, reference ordering, format version, bulk placement and
+Object identities, reference ordering, format version, bulk placement and
 hashing are unchanged. `ObjectPackage::ReadPackage` provides detached read-back;
 this API does not add a general object loader.
 

@@ -73,13 +73,13 @@
 #include "DObject/OverridableManager.h"
 #include "DObject/Class.h"
 #include "DObject/DObjectArray.h"
-#include "DObject/DefaultDeltaPlan.h"
 #include "DObject/DurinPropertyTypes.h"
 #include "DObject/MathStructs.h"
 #include "DObject/ObjectLifecycle.h"
 #include "DObject/Internal/GarbageCollection.h"
 #include "DObject/ObjectGraphReplacement.h"
 #include "DObject/Package.h"
+#include "DObject/PackagePersistence.h"
 #include "DObject/PackageFormat.h"
 #include "DObject/PropertyKindTraits.h"
 #include "DObject/WeakObjectPtr.h"
@@ -4208,6 +4208,28 @@ TEST_F(FPackageAssetTests, ObservedOverrideRestorationMatchesStrictAndRejectsFai
 	EXPECT_EQ(FOverridableManager::GetOverriddenProperties(*Fast), Published);
 }
 
+TEST_F(FPackageAssetTests, CompleteRoundTripLeavesClassDefaultsUninitialized)
+{
+	using namespace Durin;
+	InitializeAssetTests();
+	FPackagePath Path;
+	ASSERT_TRUE(FPackagePath::TryCreate("/TestAssets/CompleteContainers", Path));
+	DObservedMathAssetForTest* Source = nullptr;
+	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Source));
+	auto* Class = Source->GetClass();
+	ASSERT_EQ(Class->GetDefaultObjectState(), EClassDefaultObjectState::Uninitialized);
+	Source->Values = {FVector3(7.0, 8.0, 9.0)};
+	ASSERT_TRUE(SavePackage(Source->GetPackage(), {.Mode = EPackageSaveMode::Complete}));
+	ASSERT_TRUE(Testing::EnsurePackageNotResident(Path));
+	auto* Loaded = LoadObject<DObservedMathAssetForTest>(Testing::MakePackageLeafAssetObjectPathForTests(Path),
+		EObjectLoadFlags::NoWarn);
+	ASSERT_NE(Loaded, nullptr);
+	ASSERT_EQ(Loaded->Values.size(), 1u);
+	EXPECT_EQ(Loaded->Values.front(), FVector3(7.0, 8.0, 9.0));
+	EXPECT_EQ(Class->GetDefaultObjectState(), EClassDefaultObjectState::Uninitialized);
+	EXPECT_TRUE(Testing::RemoveAssetPackageForTests(Path));
+}
+
 TEST_F(FPackageAssetTests, ObservedNestedContainerReplacementsMatchStrictNormalization)
 {
 	using namespace Durin;
@@ -5227,6 +5249,104 @@ TEST_F(FPackageAssetTests, ExplicitLoadScopeRetainsIndependentDependenciesUntilR
 	ASSERT_TRUE(Testing::RemoveAssetPackageForTests(BulkPath));
 }
 
+TEST_F(FPackageAssetTests, DeltaReloadFollowsChangedDefaultsAndPreservesAuthoredSpellingAndIntent)
+{
+	using namespace Durin;
+	InitializeAssetTests();
+	FPackagePath Path, Target;
+	ASSERT_TRUE(FPackagePath::TryCreate("/TestAssets/DeltaIdentity", Path));
+	ASSERT_TRUE(FPackagePath::TryCreate("/TestAssets/DeltaSoftTarget", Target));
+	DSoftPackageAssetForTest* Asset = nullptr;
+	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Asset));
+	const std::array Classes{Asset->GetClass()};
+	ASSERT_TRUE(Private::CreateClassDefaultObjectsForBatch(Classes));
+	auto* Default = const_cast<DSoftPackageAssetForTest*>(
+		static_cast<const DSoftPackageAssetForTest*>(Classes.front()->GetDefaultObject()));
+	struct FRestoreDefaults
+	{
+		DSoftPackageAssetForTest* Object;
+		FName Name;
+		int32 Value;
+		std::string Label;
+		DSoftPackageAssetForTest::FWeak Weak;
+		~FRestoreDefaults()
+		{
+			Object->DisplayName = Name;
+			Object->Value = Value;
+			Object->Label = Label;
+			Object->Weak = Weak;
+		}
+	} Restore{Default, Default->DisplayName, Default->Value, Default->Label, Default->Weak};
+	Default->DisplayName = FName("DeltaCase_3");
+	Asset->DisplayName = FName("deltacase_3");
+	const auto* Name = Asset->GetClass()->FindPropertyByName("DisplayName", EPropertyScope::IncludeInherited);
+	ASSERT_NE(Name, nullptr);
+	EXPECT_EQ(ComparePropertyValues(Name, Asset, 0, Default, 0), EPropertyIdentityResult::Identical);
+	Default->Weak = Default->DefaultChild.Get();
+	Asset->Weak = Asset->DefaultChild.Get();
+	Asset->Direct = MakeFormerMainObjectPath(Target);
+	Default->Value = Asset->Value = 42;
+	Default->Label = Asset->Label = "Pinned";
+	const FAuthoredOverridePath Label{FAuthoredOverridePathToken::Field(
+		DPackageAssetForTest::StaticClass()->GetQualifiedName(), "Label")};
+	ASSERT_TRUE(FOverridableManager::OverrideProperty(*Asset, Label));
+	ASSERT_TRUE(SavePackage(Asset->GetPackage()));
+
+	ObjectPackage::FLinkerTables Linker;
+	ASSERT_TRUE(Testing::ReadTestLinker(Testing::GetTestWorkDirectory() / "Assets" / "DeltaIdentity.dasset", Path, Linker));
+	EXPECT_FALSE(Testing::FindTestTag(Linker, "Weak"));
+	EXPECT_FALSE(Testing::FindTestTag(Linker, "Value"));
+	ASSERT_NE(Testing::FindTestTag(Linker, "DisplayName"), nullptr);
+	const auto* Pinned = Testing::FindTestTag(Linker, "Label");
+	ASSERT_NE(Pinned, nullptr);
+	EXPECT_EQ(Pinned->Provenance, ObjectPackage::EPropertyProvenance::Forced);
+	EXPECT_EQ(Linker.Metadata.SoftPackageDependencies, std::vector{Target});
+
+	ASSERT_TRUE(Testing::EnsurePackageNotResident(Path));
+	Default->Value = 53;
+	Default->Label = "Changed";
+	auto* Loaded = LoadObject<DSoftPackageAssetForTest>(Testing::MakePackageLeafAssetObjectPathForTests(Path));
+	ASSERT_NE(Loaded, nullptr);
+	EXPECT_EQ(Loaded->Value, 53);
+	EXPECT_EQ(Loaded->Label, "Pinned");
+	EXPECT_EQ(Loaded->DisplayName.ToString(), "deltacase_3");
+	EXPECT_EQ(Loaded->Weak.Get(), Loaded->DefaultChild.Get());
+	EXPECT_EQ(Loaded->Direct.ToSoftObjectPath(), MakeFormerMainObjectPath(Target));
+	EXPECT_TRUE(Testing::RemoveAssetPackageForTests(Path));
+}
+
+TEST_F(FPackageAssetTests, OmittedDefaultReferenceStillContributesImportAndDependency)
+{
+	using namespace Durin;
+	InitializeAssetTests();
+	FPackagePath Path, External;
+	ASSERT_TRUE(FPackagePath::TryCreate("/TestAssets/DefaultImport", Path));
+	ASSERT_TRUE(FPackagePath::TryCreate("/TestAssets/DefaultTarget", External));
+	DPackageAssetForTest* Asset = nullptr;
+	DObject* Target = nullptr;
+	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Asset));
+	ASSERT_TRUE(CreatePackageLeafAssetForTesting(External, Target));
+	const std::array Classes{DPackageAssetForTest::StaticClass()};
+	ASSERT_TRUE(Private::CreateClassDefaultObjectsForBatch(Classes));
+	auto* Defaults = const_cast<DPackageAssetForTest*>(static_cast<const DPackageAssetForTest*>(Classes[0]->GetDefaultObject()));
+	struct FRestore
+	{
+		DPackageAssetForTest* Defaults;
+		DObject* Original;
+		~FRestore() { Defaults->ExternalReference = Original; }
+	} Restore{Defaults, Defaults->ExternalReference.Get()};
+	Defaults->ExternalReference = Target;
+	Asset->ExternalReference = Target;
+	ObjectPackage::FLinkerTables Linker;
+	ASSERT_TRUE(FSavePackageContext{}.Capture(Asset->GetPackage(), Linker));
+	ASSERT_FALSE(Linker.Exports.empty());
+	const auto& Fields = Linker.Exports.front().Properties;
+	EXPECT_EQ(std::ranges::find(Fields, "ExternalReference", &ObjectPackage::FPropertyTag::FieldName), Fields.end());
+	EXPECT_EQ(Linker.Metadata.HardPackageDependencies, std::vector{External});
+	ASSERT_EQ(Linker.Imports.size(), 1u);
+	EXPECT_EQ(Linker.Imports.front().ObjectPath, MakeFormerMainObjectPath(External));
+}
+
 TEST_F(FPackageAssetTests, TypeDefaultReferencesRemainExplicitAcrossReload)
 {
 	using namespace Durin;
@@ -5249,6 +5369,17 @@ TEST_F(FPackageAssetTests, TypeDefaultReferencesRemainExplicitAcrossReload)
 	Default->Reference = Dependency;
 	Default->Weak = Dependency;
 	Asset->References = {*Default};
+	// The parent array compares equal but a required descendant still needs a tag.
+	const std::array Classes{DMathStructAssetForTest::StaticClass()};
+	ASSERT_TRUE(Private::CreateClassDefaultObjectsForBatch(Classes));
+	auto* CDO = const_cast<DMathStructAssetForTest*>(static_cast<const DMathStructAssetForTest*>(Classes[0]->GetDefaultObject()));
+	struct FRestoreReferences
+	{
+		DMathStructAssetForTest* Target;
+		std::vector<AssetStructTest::FDefaultReferenceValue> Original;
+		~FRestoreReferences() { Target->References = std::move(Original); }
+	} RestoreReferences{CDO, std::move(CDO->References)};
+	CDO->References = Asset->References;
 	ASSERT_TRUE(SavePackage(Dependency->GetPackage()));
 	{ const auto Report = SavePackageDetailed(Asset->GetPackage()); ASSERT_TRUE(Report) << (Report.Error ? Report.Error->ToString() : std::string{}); }
 	FAssetPackageEncodedClosure Encoded;
@@ -5271,6 +5402,7 @@ TEST_F(FPackageAssetTests, TypeDefaultReferencesRemainExplicitAcrossReload)
 	Value.Properties.erase(Value.Properties.begin());
 	const std::array<DObject*, 1> Objects{Asset};
 	EXPECT_FALSE(ReadPackageExportForTest(*Asset, Linker.Exports.front().Properties, Linker, Objects, {}));
+	CDO->References.clear();
 	Default->Reference = nullptr;
 	Default->Weak = nullptr;
 	Default->Value = 13;
@@ -5323,12 +5455,6 @@ TEST_F(FPackageAssetTests, TypeDefaultContainersEvolveAndForcedSnapshotsRemainCo
 	Asset->VectorMap = {{"empty", *TypeDefault}, {"changed", Asset->Vectors[1]}};
 	Asset->Transforms.resize(1);
 	Asset->Transforms[0].Translation.x = 12.0;
-	FDefaultDeltaPlan Plan, Repeated;
-	FDefaultDeltaDiagnostic PlanDiagnostic;
-	const std::array<Durin::DObject*, 1> SelectedObjects{Asset};
-	ASSERT_TRUE(BuildDefaultDeltaPlan(SelectedObjects, EDefaultDeltaMode::Enabled, Plan, &PlanDiagnostic)) << int(PlanDiagnostic.Reason) << " " << PlanDiagnostic.LogicalPath;
-	ASSERT_TRUE(BuildDefaultDeltaPlan(SelectedObjects, EDefaultDeltaMode::Enabled, Repeated));
-	EXPECT_EQ(Plan, Repeated);
 	FAssetPackageEncodedClosure Sparse, Complete, Forced;
 	{ const auto Report = SavePackageDetailed(Asset->GetPackage()); ASSERT_TRUE(Report) << (Report.Error ? Report.Error->ToString() : std::string{}); }
 	ASSERT_TRUE(EncodeTestPackage(Asset->GetPackage(), Sparse));
@@ -5481,7 +5607,8 @@ TEST_F(FPackageAssetTests, DeltaSavePreservesDynamicOwnedObjectsAndRejectsMissin
 	Asset->DefaultChild->Rename("RenamedDefault");
 	auto Result = SavePackageDetailed(Asset->GetPackage());
 	EXPECT_FALSE(Result);
-	EXPECT_NE((Result.Error ? Result.Error->ToString() : std::string{}).find("DefaultObjectGraphFailure"), std::string::npos);
+	ASSERT_TRUE(Result.Error);
+	EXPECT_TRUE(Result.Error->Is({"PackageCapture", "InvalidObjectGraph"})) << Result.Error->ToString();
 	ASSERT_TRUE(SavePackage(Asset->GetPackage(), {.Mode = EPackageSaveMode::Complete}));
 	ASSERT_TRUE(Testing::RemoveAssetPackageForTests(Path));
 }
@@ -8459,6 +8586,35 @@ TEST_F(FPackageAssetTests, RedirectorsRoundTripAndResolveWithoutLoading)
 	));
 }
 
+TEST_F(FPackageAssetTests, HistoricalForcedNativeValueLoadsWithoutCreatingReflectedIntent)
+{
+	using namespace Durin;
+	InitializeAssetTests();
+	FPackagePath Path;
+	ASSERT_TRUE(FPackagePath::TryCreate("/TestAssets/ForcedNative", Path));
+	DAuthoredArchiveAssetForTest* Source = nullptr;
+	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Source));
+	Source->NativeValue = 512;
+	ASSERT_TRUE(SavePackage(Source->GetPackage()));
+	const auto File = Testing::GetTestWorkDirectory() / "Assets" / "ForcedNative.dasset";
+	ObjectPackage::FLinkerTables Linker;
+	ASSERT_TRUE(Testing::ReadTestLinker(File, Path, Linker));
+	ASSERT_EQ(Linker.Exports.size(), 1u);
+	auto& Fields = Linker.Exports.front().Properties;
+	auto It = std::ranges::find(Fields, "NativeValue", &ObjectPackage::FPropertyTag::FieldName);
+	ASSERT_NE(It, Fields.end());
+	EXPECT_EQ(It->Provenance, ObjectPackage::EPropertyProvenance::Explicit);
+	It->Provenance = ObjectPackage::EPropertyProvenance::Forced;
+	FByteBuffer Main, Bulk;
+	ASSERT_TRUE(ObjectPackage::WritePackage(Linker, Main, Bulk));
+	ASSERT_TRUE(Testing::EnsurePackageNotResident(Path));
+	WriteTestBytes(File, Main);
+	auto* Reloaded = LoadObject<DAuthoredArchiveAssetForTest>(MakeFormerMainObjectPath(Path));
+	ASSERT_NE(Reloaded, nullptr);
+	EXPECT_EQ(Reloaded->NativeValue, 512);
+	EXPECT_FALSE(FOverridableManager::HasOverriddenProperties(*Reloaded));
+}
+
 TEST_F(FPackageAssetTests, AuthoredArchiveFreezesNativeFieldsReferencesAndFailures)
 {
 	InitializeAssetTests();
@@ -8482,8 +8638,7 @@ TEST_F(FPackageAssetTests, AuthoredArchiveFreezesNativeFieldsReferencesAndFailur
 	ASSERT_TRUE(Durin::SerializeAssetPackageBytes(Source->GetPackage(), FirstBytes));
 	ASSERT_TRUE(Durin::SerializeAssetPackageBytes(Source->GetPackage(), SecondBytes));
 	EXPECT_EQ(FirstBytes, SecondBytes);
-	EXPECT_EQ(std::ranges::count(GAuthoredArchivePurposes, Durin::EArchivePurpose::Discovery), 6);
-	EXPECT_EQ(std::ranges::count(GAuthoredArchivePurposes, Durin::EArchivePurpose::AuthoredPackage), 6);
+	EXPECT_FALSE(GAuthoredArchiveFormatVersions.empty());
 	EXPECT_TRUE(std::ranges::all_of(GAuthoredArchiveFormatVersions, [](uint32 Version) {
 		return Version == Durin::ObjectPackage::DastFormatVersion;
 	}));

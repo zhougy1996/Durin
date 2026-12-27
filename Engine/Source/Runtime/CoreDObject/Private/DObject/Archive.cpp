@@ -9,7 +9,6 @@
 #include "DObject/Object.h"
 #include "DObject/ObjectKey.h"
 #include "DObject/OverridableManager.h"
-#include "DObject/DefaultDeltaPlan.h"
 #include "DObject/ObjectLifecycle.h"
 #include "DObject/ObjectGraphReplacement.h"
 #include "DObject/SoftObjectPtr.h"
@@ -18,6 +17,23 @@
 
 namespace Durin
 {
+	auto AreArchiveLogicalTypesEquivalent(
+		const FArchiveLogicalTypeDescriptor& Left,
+		const FArchiveLogicalTypeDescriptor& Right) -> bool
+	{
+		if (Left.Kind != Right.Kind || Left.bSigned != Right.bSigned
+			|| Left.bFloating != Right.bFloating || Left.BitWidth != Right.BitWidth
+			|| Left.QualifiedType != Right.QualifiedType
+			|| Left.NativeFieldVersion != Right.NativeFieldVersion
+			|| Left.FixedArrayDimension != Right.FixedArrayDimension) return false;
+		auto ChildEqual = [](const auto& A, const auto& B) {
+			return (!A && !B) || (A && B && AreArchiveLogicalTypesEquivalent(*A, *B));
+		};
+		return ChildEqual(Left.ElementType, Right.ElementType)
+			&& ChildEqual(Left.KeyType, Right.KeyType)
+			&& ChildEqual(Left.ValueType, Right.ValueType);
+	}
+
 	auto FArchiveSerializedPropertyChain::GetVisitorPath() const -> FPropertyVisitorPath
 	{
 		FPropertyVisitorPath Path;
@@ -1068,7 +1084,7 @@ namespace Durin
 		if (Context.Reason != EOverrideRestoreFallbackReason::None) return;
 		auto Path = PropertyChain.GetVisitorPath().ToDurablePath();
 		if (IsError() || ObjectScopes.empty() || !Path || Path->empty()
-			|| Path->size() > DefaultDeltaMaxDepth || Context.Candidates.size() >= DefaultDeltaMaxFields
+			|| Path->size() > ArchiveMaxDepth || Context.Candidates.size() >= ArchiveMaxFields
 			|| Path->back().Kind != EAuthoredOverridePathTokenKind::Field)
 		{
 			Context.Reason = EOverrideRestoreFallbackReason::UnsupportedPath;
@@ -2387,6 +2403,17 @@ namespace Durin
 			auto Value = [&]() -> std::expected<void, FObjectPropertyCopyError> {
 				switch (Property->GetKind())
 				{
+				case DurinCodeGen::EPropertyGenFlags::WeakObject:
+				{
+					auto* Weak = static_cast<FWeakObjectProperty*>(Property)->GetWeakObjectPtr(Container, Index);
+					if (!Weak) return Fail(E::ValueCopy, Property, Index);
+					// A copied weak handle still points at its template. Resolve it
+					// through the same exported pairs as hard references.
+					auto* Target = Weak->Get();
+					if (const auto It = ReferenceMap.find(Target); It != ReferenceMap.end()) *Weak = It->second;
+					else if (Target && Target->IsTemplateObject()) Weak->Reset();
+					return {};
+				}
 				case DurinCodeGen::EPropertyGenFlags::Object:
 				{
 					auto* ObjectProperty = static_cast<FObjectProperty*>(Property);

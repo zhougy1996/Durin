@@ -3,8 +3,7 @@
 #include "DObject/Class.h"
 #include "DObject/DurinPropertyTypes.h"
 
-#include "DObject/DefaultDeltaPlan.h"
-#include "DefaultDeltaFields.h"
+#include "ArchiveFields.h"
 #include "DObject/Object.h"
 
 namespace Durin
@@ -21,7 +20,7 @@ namespace Durin
 		std::unordered_set<DStructBase*> Visited;
 		std::function<void(FProperty*, uint32)> VisitProperty;
 		std::function<void(DStructBase*, uint32)> VisitType = [&](DStructBase* Type, uint32 Depth) {
-			if (Depth > DefaultDeltaMaxDepth || Visited.size() >= DefaultDeltaMaxFields)
+			if (Depth > ArchiveMaxDepth || Visited.size() >= ArchiveMaxFields)
 			{ Reason = R::UnprovenMetadata; return; }
 			if (Reason != R::None || !Type || !Visited.insert(Type).second) return;
 			const FObjectKey Key(Type);
@@ -42,7 +41,7 @@ namespace Durin
 		};
 		VisitProperty = [&](FProperty* Property, uint32 Depth) {
 			if (Reason != R::None) return;
-			if (Depth > DefaultDeltaMaxDepth) { Reason = R::UnprovenMetadata; return; }
+			if (Depth > ArchiveMaxDepth) { Reason = R::UnprovenMetadata; return; }
 			if (!Property) { Reason = R::UnsupportedPath; return; }
 			switch (Property->GetKind())
 			{
@@ -61,53 +60,186 @@ namespace Durin
 
 	namespace
 	{
-		// Published paths are canonical replacement boundaries. The required base field walk
-		// visits persistent reflected fields on every duplicate of this exact class.
-		auto HasStableReflectedPath(DClass& Class, const FAuthoredOverridePath& Path) -> bool
+		using EPathError = EAuthoredOverrideFailureReason;
+
+		auto ValidatePathTokens(const FAuthoredOverridePath& Path,
+			FAuthoredOverrideDiagnostic& Diagnostic) -> bool
 		{
-			DStructBase* Type = &Class;
+			if (Path.empty())
+			{
+				Diagnostic.Reason = EAuthoredOverrideFailureReason::EmptyPath;
+				return false;
+			}
+			if (Path.size() > ArchiveMaxDepth)
+			{
+				Diagnostic.Reason = EAuthoredOverrideFailureReason::DepthLimit;
+				return false;
+			}
+			size_t EncodedLength = 0;
+			auto NameLength = [](const FName& Name) {
+				return Name.HasNumber() ? Name.ToString().size() : Name.GetPlainNameView().size();
+			};
 			for (size_t Index = 0; Index < Path.size(); ++Index)
 			{
 				const auto& Token = Path[Index];
-				if (Token.Kind != EAuthoredOverridePathTokenKind::Field) return false;
-				auto* Field = Type->FindPropertyByName(Token.FieldName, Index == 0 ? EPropertyScope::IncludeInherited : EPropertyScope::DeclaredOnly);
-				if (!Field || Field->HasAnyPropertyFlags(EPropertyFlags::Transient | EPropertyFlags::Deprecated))
-					return false;
-				auto* Owner = Field->GetOwnerVariant().ToDObject();
-				if (Index == 0)
+				EncodedLength += NameLength(Token.DeclaringType) + NameLength(Token.FieldName)
+					+ Token.MapKeyToken.size() + sizeof(Token.Index) + 1;
+				const bool bValidField = Token.Kind == EAuthoredOverridePathTokenKind::Field
+					&& !Token.DeclaringType.IsNone() && !Token.FieldName.IsNone()
+					&& Token.Index == 0 && Token.MapKeyToken.empty();
+				const bool bValidIndex = (Token.Kind == EAuthoredOverridePathTokenKind::FixedArrayElement
+					|| Token.Kind == EAuthoredOverridePathTokenKind::ArrayElement)
+					&& Token.DeclaringType.IsNone() && Token.FieldName.IsNone() && Token.MapKeyToken.empty();
+				const bool bValidMap = Token.Kind == EAuthoredOverridePathTokenKind::MapValue
+					&& Token.DeclaringType.IsNone() && Token.FieldName.IsNone()
+					&& Token.Index == 0 && !Token.MapKeyToken.empty();
+				if ((!bValidField && !bValidIndex && !bValidMap) || (Index == 0 && !bValidField))
 				{
-					const auto* DeclaringClass = Cast<DClass>(Owner);
-					if (!DeclaringClass || DeclaringClass->GetQualifiedName() != Token.DeclaringType) return false;
-				}
-				else if (Owner != Type || static_cast<DStruct*>(Type)->GetQualifiedName() != Token.DeclaringType)
+					Diagnostic.Reason = EAuthoredOverrideFailureReason::InvalidToken;
 					return false;
-				if (Index + 1 == Path.size()) return true;
-				if (Field->GetArrayDim() != 1 || Field->GetKind() != DurinCodeGen::EPropertyGenFlags::Struct) return false;
-				auto* Struct = static_cast<FStructProperty*>(Field)->GetStruct();
-				if (!Struct || Struct->HasSerializer() || !Struct->HasCompleteAuthoredFields()) return false;
-				Type = Struct;
+				}
 			}
-			return false;
+			if (EncodedLength > ArchiveMaxPathLength)
+			{
+				Diagnostic.Reason = EAuthoredOverrideFailureReason::PathLimit;
+				return false;
+			}
+			return true;
 		}
 
-		auto ReplacementPath(const FAuthoredOverridePath& Path) -> FAuthoredOverridePath
+		auto ResolveMapValue(const FMapProperty& Map, const FByteBuffer& Token, uint32 ArrayIndex,
+			const void*& Container) -> EPathError
 		{
-			const auto End = std::ranges::find_if(Path, [](const auto& Token) {
+			struct FLookup
+			{
+				FProperty* Key;
+				const FByteBuffer& Token;
+				FByteBuffer Scratch;
+				const void* Match = nullptr;
+				EPathError Error = EPathError::None;
+			} Lookup{Map.GetKeyProp(), Token, {}};
+			const auto Visit = [](void* Context, const void* Key, const void* Value) {
+				auto& Search = *static_cast<FLookup*>(Context);
+				if (!BuildCanonicalMapKeyToken(Search.Key, Key, 0, Search.Scratch))
+					Search.Error = EPathError::MapKeyUnavailable;
+				else if (Search.Scratch == Search.Token)
+				{
+					if (Search.Match) Search.Error = EPathError::SchemaMismatch;
+					Search.Match = Value;
+				}
+				return Search.Error == EPathError::None;
+			};
+			const auto Result = Map.VisitEntries(Container, Visit, &Lookup, ArrayIndex);
+			if (Lookup.Error != EPathError::None) return Lookup.Error;
+			if (Result != EContainerOpResult::Success) return EPathError::MapKeyUnavailable;
+			if (!Lookup.Match) return EPathError::MapKeyNotFound;
+			Container = Lookup.Match;
+			return EPathError::None;
+		}
+
+		// Selectors are validated against live storage before replacement paths
+		// are reduced to the owning container. No serializer is invoked here.
+		auto ResolveOverridePath(DObject& Object, const FAuthoredOverridePath& Path) -> EPathError
+		{
+			using K = DurinCodeGen::EPropertyGenFlags;
+			using T = EAuthoredOverridePathTokenKind;
+			const void* Container = &Object;
+			FProperty* Field = nullptr;
+			uint32 ArrayIndex = 0;
+			bool bFixed = false;
+			for (const auto& Token : Path)
+			{
+				if (bFixed)
+				{
+					if (Token.Kind != T::FixedArrayElement) return EPathError::TypeMismatch;
+					if (Token.Index >= Field->GetArrayDim()) return EPathError::IndexOutOfRange;
+					ArrayIndex = static_cast<uint32>(Token.Index);
+					bFixed = false;
+					continue;
+				}
+				switch (Token.Kind)
+				{
+				case T::Field:
+				{
+					DStructBase* Type = Object.GetClass();
+					if (Field)
+					{
+						if (Field->GetKind() != K::Struct) return EPathError::TypeMismatch;
+						auto* Struct = static_cast<FStructProperty*>(Field)->GetStruct();
+						if (!Struct || Struct->HasSerializer() || !Struct->HasCompleteAuthoredFields())
+							return EPathError::SchemaMismatch;
+						if (!Struct->GetQualifiedName().Equals(Token.DeclaringType, ENameCase::CaseSensitive))
+							return EPathError::FieldNotFound;
+						Type = Struct;
+						Container = Field->GetValuePtr(Container, ArrayIndex);
+					}
+					else
+					{
+						auto* Class = Object.GetClass();
+						while (Class && !Class->GetQualifiedName().Equals(Token.DeclaringType, ENameCase::CaseSensitive))
+							Class = Class->GetSuperClass();
+						if (!Class) return EPathError::FieldNotFound;
+						Type = Class;
+					}
+					Field = Type->FindPropertyByName(Token.FieldName, EPropertyScope::DeclaredOnly);
+					if (!Field || Field->IsDeprecated() || !Field->NamePrivate.Equals(Token.FieldName, ENameCase::CaseSensitive)
+						|| Field->HasAnyPropertyFlags(EPropertyFlags::Transient | EPropertyFlags::Deprecated))
+						return EPathError::FieldNotFound;
+					bFixed = Field->GetArrayDim() > 1;
+					break;
+				}
+				case T::FixedArrayElement:
+					return EPathError::TypeMismatch;
+				case T::ArrayElement:
+				{
+					if (Field->GetKind() != K::Array) return EPathError::TypeMismatch;
+					auto* Array = static_cast<FArrayProperty*>(Field);
+					uint64 Count = 0;
+					if (Array->GetNum(Container, Count, ArrayIndex) != EContainerOpResult::Success)
+						return EPathError::ArchiveFailure;
+					if (Token.Index >= Count) return EPathError::IndexOutOfRange;
+					if (Array->GetElement(Container, Token.Index, &Container, ArrayIndex) != EContainerOpResult::Success)
+						return EPathError::ArchiveFailure;
+					Field = Array->GetInner();
+					break;
+				}
+				case T::MapValue:
+				{
+					if (Field->GetKind() != K::Map) return EPathError::TypeMismatch;
+					auto* Map = static_cast<FMapProperty*>(Field);
+					const auto Result = ResolveMapValue(*Map, Token.MapKeyToken, ArrayIndex, Container);
+					if (Result != EPathError::None) return Result;
+					Field = Map->GetValueProp();
+					break;
+				}
+				}
+				if (!Field || !Container) return EPathError::SchemaMismatch;
+				ArrayIndex = 0;
+			}
+			return EPathError::None;
+		}
+
+		auto ReplacementEnd(const FAuthoredOverridePath& Path)
+		{
+			return std::ranges::find_if(Path, [](const auto& Token) {
 				return Token.Kind != EAuthoredOverridePathTokenKind::Field;
 			});
-			return {Path.begin(), End};
 		}
 
-		auto CoalesceReplacements(std::vector<FAuthoredOverrideEntry>& Entries) -> void
+		auto PathLess(const FAuthoredOverrideEntry& Left, const FAuthoredOverrideEntry& Right) -> bool
 		{
-			for (auto& Entry : Entries) Entry.Path = ReplacementPath(Entry.Path);
-			std::ranges::sort(Entries, [](const auto& Left, const auto& Right) {
-				return CompareAuthoredOverridePaths(Left.Path, Right.Path) < 0;
-			});
+			return CompareAuthoredOverridePaths(Left.Path, Right.Path) < 0;
+		}
+
+		auto CoalesceSortedReplacements(std::vector<FAuthoredOverrideEntry>& Entries) -> void
+		{
 			size_t Count = 0;
 			for (size_t Index = 0; Index < Entries.size(); ++Index)
 			{
-				if (Count && IsAuthoredOverridePathPrefix(Entries[Count - 1].Path, Entries[Index].Path)) continue;
+				// Valid paths beneath a container are contiguous in path order.
+				auto& Path = Entries[Index].Path;
+				if (Count && IsAuthoredOverridePathPrefix(Entries[Count - 1].Path, Path)) continue;
+				Path.erase(ReplacementEnd(Path), Path.end());
 				if (Count != Index) Entries[Count] = std::move(Entries[Index]);
 				++Count;
 			}
@@ -119,8 +251,8 @@ namespace Durin
 		{
 			if (Left.Kind != Right.Kind) return Left.Kind < Right.Kind
 				? std::strong_ordering::less : std::strong_ordering::greater;
-			const Private::FDeltaFieldKey LeftKey{Left.DeclaringType, Left.FieldName};
-			const Private::FDeltaFieldKey RightKey{Right.DeclaringType, Right.FieldName};
+			const Private::FArchiveFieldKey LeftKey{Left.DeclaringType, Left.FieldName};
+			const Private::FArchiveFieldKey RightKey{Right.DeclaringType, Right.FieldName};
 			if (const auto Order = LeftKey <=> RightKey; Order != 0) return Order;
 			if (Left.Index != Right.Index) return Left.Index < Right.Index
 				? std::strong_ordering::less : std::strong_ordering::greater;
@@ -185,6 +317,17 @@ namespace Durin
 		return true;
 	}
 
+	auto ValidateAuthoredOverridePath(DObject* Object, const FAuthoredOverridePath& Path,
+		FAuthoredOverrideDiagnostic* OutDiagnostic) -> bool
+	{
+		FAuthoredOverrideDiagnostic Diagnostic;
+		if (!Object || !Object->GetClass()) Diagnostic.Reason = EPathError::InvalidObject;
+		else if (Object->IsTemplateObject()) Diagnostic.Reason = EPathError::TemplateObject;
+		else if (ValidatePathTokens(Path, Diagnostic)) Diagnostic.Reason = ResolveOverridePath(*Object, Path);
+		if (OutDiagnostic) *OutDiagnostic = Diagnostic;
+		return Diagnostic.Reason == EPathError::None;
+	}
+
 	auto FOverridableManager::OverrideProperty(DObject& Object, const FAuthoredOverridePath& Path,
 		EAuthoredOverrideProvenance Provenance, FAuthoredOverrideDiagnostic* OutDiagnostic) -> bool
 	{
@@ -201,12 +344,8 @@ namespace Durin
 			auto Next = Current ? std::make_shared<FOverriddenPropertySet>(*Current)
 				: std::make_shared<FOverriddenPropertySet>();
 			auto It = FindEntry(Next->Entries, Path);
-			if (It != Next->Entries.end() && CompareAuthoredOverridePaths(It->Path, Path) == 0)
-			{
-				if (Provenance == EAuthoredOverrideProvenance::Forced) It->Provenance = Provenance;
-			}
-			else Next->Entries.insert(It, {Path, Provenance});
-			CoalesceReplacements(Next->Entries);
+			Next->Entries.insert(It, {Path, Provenance});
+			CoalesceSortedReplacements(Next->Entries);
 			std::shared_ptr<const FOverriddenPropertySet> Published = std::move(Next);
 			if (std::atomic_compare_exchange_weak_explicit(&Object.OverriddenProperties, &Current, Published,
 				std::memory_order_release, std::memory_order_acquire))
@@ -218,10 +357,9 @@ namespace Durin
 	}
 
 	auto FOverridableManager::RestoreOverriddenPropertyOperation(DObject& Object, std::span<const FAuthoredOverrideEntry> Entries,
-		FAuthoredOverrideDiagnostic* OutDiagnostic, FAuthoredOverrideValidationWork* Work) -> bool
+		FAuthoredOverrideDiagnostic* OutDiagnostic) -> bool
 	{
-		std::vector<FAuthoredOverrideEntry> Sorted(Entries.begin(), Entries.end());
-		for (const FAuthoredOverrideEntry& Entry : Sorted)
+		for (const FAuthoredOverrideEntry& Entry : Entries)
 		{
 			if (Entry.Provenance != EAuthoredOverrideProvenance::Forced)
 			{
@@ -229,29 +367,15 @@ namespace Durin
 					.Reason = EAuthoredOverrideFailureReason::InvalidProvenance};
 				return false;
 			}
+			if (!ValidateAuthoredOverridePath(&Object, Entry.Path, OutDiagnostic)) return false;
 		}
-		if (Sorted.empty())
-		{
-			std::atomic_store_explicit(&Object.OverriddenProperties,
-				std::shared_ptr<const FOverriddenPropertySet>{}, std::memory_order_release);
-			if (OutDiagnostic) OutDiagnostic->Reset();
-			return true;
-		}
-		if (!ValidateAuthoredOverrideEntries(&Object, Sorted, OutDiagnostic, Work)) return false;
-		std::ranges::sort(Sorted, [](const FAuthoredOverrideEntry& Left, const FAuthoredOverrideEntry& Right) {
-			return CompareAuthoredOverridePaths(Left.Path, Right.Path) < 0;
-		});
+		std::vector<FAuthoredOverrideEntry> Sorted(Entries.begin(), Entries.end());
+		std::ranges::sort(Sorted, PathLess);
 		for (size_t Index = 1; Index < Sorted.size(); ++Index)
 		{
-			if (CompareAuthoredOverridePaths(Sorted[Index - 1].Path, Sorted[Index].Path) == 0)
-			{
-				if (OutDiagnostic)
-				{
-					OutDiagnostic->Reason = EAuthoredOverrideFailureReason::DuplicatePath;
-					OutDiagnostic->LogicalPath.clear();
-				}
-				return false;
-			}
+			if (CompareAuthoredOverridePaths(Sorted[Index - 1].Path, Sorted[Index].Path) != 0) continue;
+			if (OutDiagnostic) *OutDiagnostic = {.Reason = EPathError::DuplicatePath};
+			return false;
 		}
 		Publish(Object, std::move(Sorted));
 		if (OutDiagnostic) OutDiagnostic->Reset();
@@ -260,7 +384,7 @@ namespace Durin
 
 	auto FOverridableManager::Publish(DObject& Object, std::vector<FAuthoredOverrideEntry> Entries) -> void
 	{
-		CoalesceReplacements(Entries);
+		CoalesceSortedReplacements(Entries);
 		std::shared_ptr<const FOverriddenPropertySet> Published;
 		if (!Entries.empty())
 		{
@@ -289,6 +413,7 @@ namespace Durin
 			if (!Current) Current = FindStructByQualifiedName(Name);
 			if (!Current || Key.ResolveObjectPtr() != Current) return Fail(EAuthoredOverrideFailureReason::SchemaMismatch);
 		}
+		std::ranges::sort(Context->Candidates, PathLess);
 		Publish(*Object, std::move(Context->Candidates));
 		if (OutDiagnostic) OutDiagnostic->Reset();
 		return true;
@@ -297,7 +422,7 @@ namespace Durin
 	auto FOverridableManager::ClearOverriddenProperty(DObject& Object, const FAuthoredOverridePath& Path) -> bool
 	{
 		if (Path.empty()) return false;
-		const auto Boundary = ReplacementPath(Path);
+		const FAuthoredOverridePath Boundary(Path.begin(), ReplacementEnd(Path));
 		for (;;)
 		{
 			auto Current = std::atomic_load_explicit(&Object.OverriddenProperties, std::memory_order_acquire);
@@ -316,7 +441,7 @@ namespace Durin
 	auto FOverridableManager::ClearOverriddenPropertySubtree(DObject& Object, const FAuthoredOverridePath& Path) -> uint64
 	{
 		if (Path.empty()) return 0;
-		const auto Boundary = ReplacementPath(Path);
+		const FAuthoredOverridePath Boundary(Path.begin(), ReplacementEnd(Path));
 		if (Boundary.empty()) return 0;
 		for (;;)
 		{
@@ -353,7 +478,7 @@ namespace Durin
 		const auto State = GetOverriddenProperties(Source);
 		if (Mode == EDuplicateMode::PIE && Object.GetClass() && Object.GetClass() == Source.GetClass()
 			&& !Object.IsTemplateObject() && (!State || std::ranges::all_of(State->GetEntries(), [&](const auto& Entry) {
-				return HasStableReflectedPath(*Object.GetClass(), Entry.Path);
+				return ValidateAuthoredOverridePath(&Object, Entry.Path);
 			})))
 		{
 			// The set contains no object pointers. Each object's next edit publishes its own replacement.
