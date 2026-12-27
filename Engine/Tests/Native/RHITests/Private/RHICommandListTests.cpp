@@ -143,6 +143,19 @@ namespace Durin::RHICommandListTest
 		}
 	}
 
+	TEST(FRHICommandListTests, DiscardingAnOpenSubmissionCancelsOnlyItsLogicalSignal)
+	{
+		FRHIGPUSyncPointRef Signal;
+		{
+			FRHICommandList Commands;
+			Signal = Commands.BeginGPUSubmission({});
+			EXPECT_EQ(WaitForRHIGPUSyncPoint(Signal, 0), ERHIGPUWaitResult::Pending);
+		}
+		EXPECT_EQ(WaitForRHIGPUSyncPoint(Signal, 0), ERHIGPUWaitResult::Canceled);
+		EXPECT_TRUE(Signal.IsRetirementEligible());
+		EXPECT_FALSE(Signal.IsComplete());
+	}
+
 	TEST(FRHICommandListTests, UnwindingFinishedRecordingCancelsItsUnresolvedGPUSignal)
 	{
 		FRHIGPUSyncPointRef Signal;

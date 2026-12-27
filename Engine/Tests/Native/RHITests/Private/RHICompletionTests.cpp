@@ -17,7 +17,6 @@ namespace Durin
 		ASSERT_TRUE(Queue.MarkSubmittedInOrder(First, 1));
 		EXPECT_FALSE(Queue.MarkSubmittedInOrder(Last, 3));
 		ASSERT_TRUE(Queue.MarkSubmittedInOrder(Last, 2));
-		EXPECT_EQ(Queue.GetPendingCount(), 0u);
 		EXPECT_FALSE(Queue.ObserveCompletedInOrder(Last));
 		ASSERT_TRUE(Queue.ObserveCompletedInOrder(First));
 		EXPECT_TRUE(First.IsRetirementEligible());
@@ -62,7 +61,7 @@ namespace Durin
 		auto InFlight = Pool.TryAcquire(16, 16), Retained = Pool.TryAcquire(16, 16);
 		ASSERT_TRUE(InFlight && Retained);
 		FRHIGPUQueueTimeline Queue(FRHIQueueId{0});
-		auto Signal = Queue.Reserve();
+		auto Signal = Queue.CreateSyncPoint();
 		InFlight->AddGPUUse(Signal);
 		InFlight.reset();
 		EXPECT_FALSE(Pool.CanAcquire(16, 16));
@@ -108,7 +107,7 @@ namespace Durin
 		ASSERT_TRUE(Pool.AddPage(Memory, Memory->data(), 64));
 		auto First = Pool.TryAcquire(32, 16), Second = Pool.TryAcquire(32, 16);
 		FRHIGPUQueueTimeline Queue(FRHIQueueId{0});
-		auto Signal = Queue.Reserve();
+		auto Signal = Queue.CreateSyncPoint();
 		First->AddGPUUse(Signal);
 		First.reset();
 		FRHIDynamicBufferWritePoolSnapshot Snapshot;
@@ -161,7 +160,7 @@ namespace Durin
 		auto Memory = std::make_shared<std::array<std::byte, 32>>();
 		ASSERT_TRUE(Pool.AddPage(Memory, Memory->data(), 32));
 		FRHIGPUQueueTimeline FirstQueue(FRHIQueueId{0}), SecondQueue(FRHIQueueId{1});
-		auto First = FirstQueue.Reserve(), Second = SecondQueue.Reserve();
+		auto First = FirstQueue.CreateSyncPoint(), Second = SecondQueue.CreateSyncPoint();
 		auto Range = Pool.TryAcquire(32, 16);
 		Range->AddGPUUse(First); Range->AddGPUUse(Second); Range.reset();
 		ASSERT_TRUE(FirstQueue.MarkSubmitted(First));
@@ -198,7 +197,7 @@ namespace Durin
 		ASSERT_TRUE(Pool.AddPage(Memory, Memory->data(), 32));
 		FRHIGPUQueueTimeline Queue(FRHIQueueId{0});
 		auto Range = Pool.TryAcquire(32, 16);
-		Range->AddGPUUse(Queue.Reserve()); Range.reset(); Queue.Fail(true);
+		Range->AddGPUUse(Queue.CreateSyncPoint()); Range.reset(); Queue.Fail(true);
 		EXPECT_FALSE(Pool.TryAcquire(32, 16));
 	}
 
@@ -225,7 +224,7 @@ namespace Durin
 		ASSERT_TRUE(Pool.AddPage(Memory, Memory->data(), 8));
 		FRHIGPUQueueTimeline Graphics(FRHIQueueId{0});
 		FRHIGPUQueueTimeline Other(FRHIQueueId{1});
-		auto First = Graphics.Reserve(), Second = Other.Reserve();
+		auto First = Graphics.CreateSyncPoint(), Second = Other.CreateSyncPoint();
 		auto Range = Pool.TryAcquire(8, 1);
 		ASSERT_TRUE(Range);
 		Range->AddGPUUse(First);
@@ -252,7 +251,7 @@ namespace Durin
 			auto Memory = std::make_shared<std::array<std::byte, 8>>();
 			ASSERT_TRUE(Pool.AddPage(Memory, Memory->data(), 8));
 			FRHIGPUQueueTimeline Queue(FRHIQueueId{0});
-			auto Signal = Queue.Reserve();
+			auto Signal = Queue.CreateSyncPoint();
 			auto Range = Pool.TryAcquire(8, 1);
 			ASSERT_TRUE(Range);
 			Range->AddGPUUse(Signal);
@@ -292,7 +291,7 @@ namespace Durin
 		}
 		auto Retained = Pool.TryAcquire(8, 1), InFlight = Pool.TryAcquire(8, 1);
 		FRHIGPUQueueTimeline Queue(FRHIQueueId{0});
-		auto Signal = Queue.Reserve();
+		auto Signal = Queue.CreateSyncPoint();
 		InFlight->AddGPUUse(Signal);
 		InFlight.reset();
 		FRHIDynamicBufferWritePoolSnapshot Snapshot;
@@ -323,54 +322,46 @@ namespace Durin
 		const auto First = Queue.CreateSyncPoint(), Observer = First;
 		EXPECT_TRUE(Queue.Owns(Observer));
 		EXPECT_EQ(FRHIGPUSyncPointBackend::GetPoint(Observer).Value, 0u);
-		EXPECT_FALSE(Queue.CanSubmit(First));
-		EXPECT_FALSE(Foreign.AssignTimelineValue(First));
+		EXPECT_FALSE(Queue.MarkSubmitted({}));
+		EXPECT_FALSE(Foreign.MarkSubmitted(First));
 		ASSERT_TRUE(Queue.Cancel(Discarded));
-		EXPECT_FALSE(Queue.AssignTimelineValue(Discarded));
-		ASSERT_TRUE(Queue.AssignTimelineValue(First));
-		EXPECT_FALSE(Queue.AssignTimelineValue(Observer));
-		EXPECT_EQ(FRHIGPUSyncPointBackend::GetPoint(Observer).Value, 1u);
+		EXPECT_FALSE(Queue.MarkSubmitted(Discarded));
 		ASSERT_TRUE(Queue.MarkSubmitted(First));
+		EXPECT_FALSE(Queue.MarkSubmitted(Observer));
+		EXPECT_EQ(FRHIGPUSyncPointBackend::GetPoint(Observer).Value, 1u);
 		ASSERT_TRUE(Queue.ObserveCompleted(First));
 		EXPECT_TRUE(Observer.IsComplete());
 		EXPECT_FALSE(Last.IsRetirementEligible());
-		ASSERT_TRUE(Queue.AssignTimelineValue(Last));
-		EXPECT_EQ(FRHIGPUSyncPointBackend::GetPoint(Last).Value, 2u);
 		ASSERT_TRUE(Queue.MarkSubmitted(Last));
+		EXPECT_EQ(FRHIGPUSyncPointBackend::GetPoint(Last).Value, 2u);
 		ASSERT_TRUE(Queue.ObserveCompleted(Last));
 		EXPECT_TRUE(Last.IsRetirementEligible());
-		EXPECT_EQ(Queue.GetPendingCount(), 0u);
 		const auto Abandoned = Queue.CreateSyncPoint();
 		Queue.Fail(true);
 		EXPECT_EQ(Abandoned.GetState(), ERHIGPUSubmissionState::DeviceLost);
 		EXPECT_FALSE(Abandoned.IsRetirementEligible());
-		EXPECT_FALSE(Queue.AssignTimelineValue(Abandoned));
+		EXPECT_FALSE(Queue.MarkSubmitted(Abandoned));
 	}
 
-	TEST(FRHICompletionTests, PendingCountExcludesCanceledAndCoalescedRecordingsBeforeCompletion)
+	TEST(FRHICompletionTests, RejectedFIFOGroupLeavesEverySignalUnresolved)
 	{
-		FRHIGPUQueueTimeline Queue(FRHIQueueId{0});
-		std::vector<FRHIGPUSyncPointRef> Recordings;
-		for (uint32 Index = 0; Index < 4096; ++Index) Recordings.push_back(Queue.CreateSyncPoint());
-		EXPECT_EQ(Queue.GetPendingCount(), Recordings.size());
-		for (size_t Index = 1; Index + 1 < Recordings.size(); ++Index)
-			ASSERT_TRUE(Queue.Cancel(Recordings[Index]));
-		EXPECT_EQ(Queue.GetPendingCount(), 2u);
-		ASSERT_TRUE(Queue.MarkSubmittedInOrder(Recordings.back(), 1, std::span(Recordings).first(1)));
-		EXPECT_EQ(Queue.GetPendingCount(), 0u);
-		EXPECT_FALSE(Recordings.front().IsRetirementEligible());
-		ASSERT_TRUE(Queue.ObserveCompletedInOrder(Recordings.back()));
-		EXPECT_TRUE(Recordings.front().IsComplete());
+		FRHIGPUQueueTimeline Queue(FRHIQueueId{0}), Foreign(FRHIQueueId{0});
+		const auto First = Queue.CreateSyncPoint(), Other = Queue.CreateSyncPoint();
+		EXPECT_FALSE(Queue.MarkSubmittedInOrder(First, 1, std::array{Other, Foreign.CreateSyncPoint()}));
+		EXPECT_EQ(First.GetState(), ERHIGPUSubmissionState::Pending);
+		EXPECT_EQ(FRHIGPUSyncPointBackend::GetPoint(Other).Value, 0u);
+		ASSERT_TRUE(Queue.MarkSubmittedInOrder(Other, 1, std::array{First}));
+		ASSERT_TRUE(Queue.ObserveCompletedInOrder(Other));
+		EXPECT_TRUE(First.IsComplete());
 	}
 
-	TEST(FRHICompletionTests, EmptyRecordingTableAfterFailureDoesNotAuthorizeRetirement)
+	TEST(FRHICompletionTests, FailureBlocksBothSubmittedAndUnsubmittedRetirement)
 	{
 		FRHIGPUQueueTimeline Queue(FRHIQueueId{0});
 		const auto Submitted = Queue.CreateSyncPoint();
 		ASSERT_TRUE(Queue.MarkSubmittedInOrder(Submitted, 1));
 		const auto Recording = Queue.CreateSyncPoint();
 		Queue.Fail(true);
-		EXPECT_EQ(Queue.GetPendingCount(), 0u);
 		EXPECT_FALSE(Submitted.IsRetirementEligible());
 		EXPECT_FALSE(Recording.IsRetirementEligible());
 	}
@@ -382,7 +373,6 @@ namespace Durin
 		const auto Observer = Signal;
 		const auto Other = FRHIGPUSyncPoint::Create();
 		EXPECT_NE(Signal, Other);
-		EXPECT_EQ(Queue.GetPendingCount(), 0u);
 		EXPECT_EQ(WaitForRHIGPUSyncPoint(Signal, 0), ERHIGPUWaitResult::Pending);
 		ASSERT_TRUE(Queue.RegisterSyncPoint(Signal));
 		ASSERT_TRUE(Queue.RegisterSyncPoint(Other));
@@ -426,17 +416,17 @@ namespace Durin
 			FRHIGPUQueueTimeline Queue(FRHIQueueId{0});
 			for (int Index = 0; Index != 2048; ++Index)
 			{
-				auto Point = Queue.Reserve();
+				auto Point = Queue.CreateSyncPoint();
+				EXPECT_EQ(Point->GetRefCount(), 1u);
 				if (Index % 2) ASSERT_TRUE(Queue.Cancel(Point));
 				else
 				{
 					ASSERT_TRUE(Queue.MarkSubmitted(Point));
 					ASSERT_TRUE(Queue.ObserveCompleted(Point));
 				}
-				EXPECT_EQ(Queue.GetPendingCount(), 0u);
 				EXPECT_EQ(Point->GetRefCount(), 1u);
 			}
-			Observer = Queue.Reserve();
+			Observer = Queue.CreateSyncPoint();
 		}
 		EXPECT_FALSE(Observer->IsComplete());
 		EXPECT_EQ(WaitForRHIGPUSyncPoint(Observer, 0), ERHIGPUWaitResult::Failed);
@@ -454,6 +444,8 @@ namespace Durin
 			while (!Stop.load())
 			{
 				const auto State = Signal->GetState();
+				if (State != ERHIGPUSubmissionState::Pending
+					&& FRHIGPUSyncPointBackend::GetPoint(Signal).Value != 1) Invalid.store(true);
 				if (State != ERHIGPUSubmissionState::Pending && State != ERHIGPUSubmissionState::Submitted
 					&& State != ERHIGPUSubmissionState::Complete) Invalid.store(true);
 			}
@@ -467,29 +459,6 @@ namespace Durin
 		EXPECT_TRUE(Signal->IsComplete());
 	}
 
-	TEST(FRHICompletionTests, BatchPreflightRequiresAnOwnedOrderedPendingPrefixWithoutMutation)
-	{
-		FRHIGPUQueueTimeline Queue(FRHIQueueId{0}), Impostor(FRHIQueueId{0});
-		const auto First = Queue.Reserve(), Hole = Queue.Reserve(), Last = Queue.Reserve();
-		const auto Foreign = Impostor.Reserve();
-		EXPECT_FALSE(Queue.CanSubmitBatch(std::array{First, Last}));
-		EXPECT_FALSE(Queue.CanSubmitBatch(std::array{Hole, First, Last}));
-		EXPECT_FALSE(Queue.CanSubmitBatch(std::array{First, First}));
-		EXPECT_FALSE(Queue.CanSubmitBatch(std::array{Foreign}));
-		EXPECT_FALSE(Queue.CanSubmitBatch(std::array{FRHIGPUSyncPointRef{}}));
-		EXPECT_TRUE(Queue.CanSubmitBatch(std::array{First, Hole, Last}));
-		EXPECT_TRUE(Queue.CanSubmitBatch(std::array{First}));
-		EXPECT_EQ(First.GetState(), ERHIGPUSubmissionState::Pending);
-		ASSERT_TRUE(Queue.Cancel(Hole));
-		EXPECT_TRUE(Queue.CanSubmitBatch(std::array{First, Last}));
-		EXPECT_FALSE(Queue.CanSubmitBatch(std::array{First, Hole, Last}));
-		ASSERT_TRUE(Queue.MarkSubmitted(First));
-		EXPECT_TRUE(Queue.CanSubmitBatch(std::array{Last}));
-		EXPECT_FALSE(Queue.CanSubmitBatch(std::array{First, Last}));
-		Queue.Fail();
-		EXPECT_FALSE(Queue.CanSubmitBatch(std::array{Last}));
-	}
-
 	TEST(FRHICompletionTests, RecordedSignalTracksNativeAcceptanceAndFailure)
 	{
 		FRHIGPUQueueTimeline Queue(FRHIQueueId{0});
@@ -498,7 +467,7 @@ namespace Durin
 		EXPECT_EQ(FRHIGPUSyncPointBackend::GetPoint(Signal).Value, 0u);
 		EXPECT_FALSE(Queue.RegisterSyncPoint({}));
 		ASSERT_TRUE(Queue.RegisterSyncPoint(Signal));
-		ASSERT_TRUE(Queue.AssignTimelineValue(Signal));
+		EXPECT_EQ(FRHIGPUSyncPointBackend::GetPoint(Signal).Value, 0u);
 		EXPECT_FALSE(Queue.RegisterSyncPoint(Signal));
 		FRHIGPUSyncPointBackend::CancelUnassociated(Signal);
 		EXPECT_EQ(Signal.GetState(), ERHIGPUSubmissionState::Pending);
@@ -522,26 +491,30 @@ namespace Durin
 	TEST(FRHICompletionTests, PendingWorkCannotCompleteOrRetire)
 	{
 		FRHIGPUQueueTimeline Queue(FRHIQueueId{0});
-		const auto First = Queue.Reserve();
-		const auto Second = Queue.Reserve();
+		const auto First = Queue.CreateSyncPoint();
+		const auto Second = Queue.CreateSyncPoint();
 		EXPECT_FALSE(Queue.ObserveCompleted(First));
-		EXPECT_FALSE(Queue.MarkSubmitted(Second));
+		const auto Third = Queue.CreateSyncPoint();
 		EXPECT_FALSE(First.IsRetirementEligible());
 		EXPECT_TRUE(Queue.MarkSubmitted(First));
 		EXPECT_FALSE(Queue.Cancel(First));
-		EXPECT_TRUE(Queue.MarkSubmitted(Second));
+		ASSERT_TRUE(Queue.MarkSubmitted(Second));
+		ASSERT_TRUE(Queue.MarkSubmitted(Third));
 		EXPECT_TRUE(Queue.ObserveCompleted(Second));
 		EXPECT_FALSE(Second.IsRetirementEligible());
 		EXPECT_TRUE(Queue.ObserveCompleted(First));
 		EXPECT_TRUE(Second.IsRetirementEligible());
-		EXPECT_EQ(Queue.GetPendingCount(), 0u);
+		EXPECT_EQ(Queue.GetCompletedValue(), 2u);
+		EXPECT_FALSE(Third.IsRetirementEligible());
+		ASSERT_TRUE(Queue.ObserveCompleted(Third));
+		EXPECT_EQ(Queue.GetCompletedValue(), 3u);
 	}
 
-	TEST(FRHICompletionTests, CanceledMaximumDoesNotHideEarlierSubmittedUse)
+	TEST(FRHICompletionTests, CanceledRecordingDoesNotHideEarlierSubmittedUse)
 	{
 		FRHIGPUQueueTimeline Queue(FRHIQueueId{0});
-		const auto First = Queue.Reserve();
-		const auto Second = Queue.Reserve();
+		const auto First = Queue.CreateSyncPoint();
+		const auto Second = Queue.CreateSyncPoint();
 		FRHIRetirementPrerequisites Uses;
 		ASSERT_TRUE(Uses.Add(First));
 		ASSERT_TRUE(Uses.Add(Second));
@@ -549,17 +522,19 @@ namespace Durin
 		ASSERT_TRUE(Queue.MarkSubmitted(First));
 		ASSERT_TRUE(Queue.Cancel(Second));
 		EXPECT_EQ(Second.GetState(), ERHIGPUSubmissionState::Canceled);
+		EXPECT_TRUE(Second.IsRetirementEligible());
+		EXPECT_EQ(Queue.GetCompletedValue(), 0u);
 		EXPECT_FALSE(Uses.IsRetirementEligible());
 		ASSERT_TRUE(Queue.ObserveCompleted(First));
 		EXPECT_TRUE(Uses.IsRetirementEligible());
 		EXPECT_EQ(Second.GetState(), ERHIGPUSubmissionState::Canceled);
 	}
 
-	TEST(FRHICompletionTests, CanceledHolesDoNotSignalSuccessfulOutput)
+	TEST(FRHICompletionTests, CanceledRecordingsDoNotSignalSuccessfulOutput)
 	{
 		FRHIGPUQueueTimeline Queue(FRHIQueueId{0});
-		const auto Canceled = Queue.Reserve();
-		const auto Next = Queue.Reserve();
+		const auto Canceled = Queue.CreateSyncPoint();
+		const auto Next = Queue.CreateSyncPoint();
 		ASSERT_TRUE(Queue.Cancel(Canceled));
 		ASSERT_TRUE(Queue.MarkSubmitted(Next));
 		ASSERT_TRUE(Queue.ObserveCompleted(Next));
@@ -572,13 +547,13 @@ namespace Durin
 	{
 		FRHIGPUQueueTimeline Graphics(FRHIQueueId{0});
 		FRHIGPUQueueTimeline Compute(FRHIQueueId{1});
-		const auto Slow = Compute.Reserve();
+		const auto Slow = Compute.CreateSyncPoint();
 		ASSERT_TRUE(Compute.MarkSubmitted(Slow));
 		FRHIRetirementPrerequisites Uses;
 		ASSERT_TRUE(Uses.Add(Slow));
 		for (int Index = 0; Index < 20; ++Index)
 		{
-			const auto Fast = Graphics.Reserve();
+			const auto Fast = Graphics.CreateSyncPoint();
 			ASSERT_TRUE(Graphics.MarkSubmitted(Fast));
 			ASSERT_TRUE(Graphics.ObserveCompleted(Fast));
 			ASSERT_TRUE(Uses.Add(Fast));
@@ -593,8 +568,8 @@ namespace Durin
 	{
 		FRHIGPUQueueTimeline Old(FRHIQueueId{0});
 		FRHIGPUQueueTimeline Replacement(FRHIQueueId{0});
-		const auto OldUse = Old.Reserve();
-		const auto NewUse = Replacement.Reserve();
+		const auto OldUse = Old.CreateSyncPoint();
+		const auto NewUse = Replacement.CreateSyncPoint();
 		EXPECT_FALSE(Replacement.MarkSubmitted(OldUse));
 		EXPECT_FALSE(Replacement.Cancel(OldUse));
 		ASSERT_TRUE(Replacement.MarkSubmitted(NewUse));
@@ -611,15 +586,15 @@ namespace Durin
 		for (bool bDeviceLost : {false, true})
 		{
 			FRHIGPUQueueTimeline Queue(FRHIQueueId{0});
-			const auto Submitted = Queue.Reserve();
-			const auto Pending = Queue.Reserve();
+			const auto Submitted = Queue.CreateSyncPoint();
+			const auto Pending = Queue.CreateSyncPoint();
 			ASSERT_TRUE(Queue.MarkSubmitted(Submitted));
 			Queue.Fail(bDeviceLost);
 			const auto Expected = bDeviceLost ? ERHIGPUSubmissionState::DeviceLost
 				: ERHIGPUSubmissionState::Failed;
 			EXPECT_EQ(Submitted.GetState(), Expected);
 			EXPECT_EQ(Pending.GetState(), Expected);
-			EXPECT_EQ(Queue.Reserve().GetState(), ERHIGPUSubmissionState::Invalid);
+			EXPECT_EQ(Queue.CreateSyncPoint().GetState(), ERHIGPUSubmissionState::Invalid);
 			EXPECT_FALSE(Queue.ObserveCompleted(Submitted));
 			EXPECT_FALSE(Submitted.IsRetirementEligible());
 			EXPECT_FALSE(Pending.IsRetirementEligible());
@@ -629,9 +604,9 @@ namespace Durin
 	TEST(FRHICompletionTests, DuplicateQueueAuthorityCannotReplaceAnOutstandingUse)
 	{
 		FRHIGPUQueueTimeline Original(FRHIQueueId{0}), Duplicate(FRHIQueueId{0});
-		const auto Live = Original.Reserve();
-		const auto First = Duplicate.Reserve();
-		const auto Later = Duplicate.Reserve();
+		const auto Live = Original.CreateSyncPoint();
+		const auto First = Duplicate.CreateSyncPoint();
+		const auto Later = Duplicate.CreateSyncPoint();
 		ASSERT_TRUE(Duplicate.Cancel(First));
 		ASSERT_TRUE(Duplicate.Cancel(Later));
 		FRHIRetirementPrerequisites Uses;
@@ -646,10 +621,10 @@ namespace Durin
 		FRHIGPUSyncPointRef Done, Abandoned;
 		{
 			FRHIGPUQueueTimeline Queue(FRHIQueueId{0});
-			Done = Queue.Reserve();
+			Done = Queue.CreateSyncPoint();
 			ASSERT_TRUE(Queue.MarkSubmitted(Done));
 			ASSERT_TRUE(Queue.ObserveCompleted(Done));
-			Abandoned = Queue.Reserve();
+			Abandoned = Queue.CreateSyncPoint();
 		}
 		EXPECT_TRUE(Done.IsRetirementEligible());
 		EXPECT_EQ(Abandoned.GetState(), ERHIGPUSubmissionState::Failed);

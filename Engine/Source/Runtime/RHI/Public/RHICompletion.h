@@ -84,7 +84,8 @@ namespace Durin
 		// internally and remains Pending to callers until replay or discard.
 		auto GetTimeline() const -> const FRHIGPUTimelineState*;
 		std::shared_ptr<FRHIGPUTimelineState> Timeline;
-		std::atomic<uint64> Value = 0;
+		// Read only after acquiring Submitted. Immutable after publication.
+		uint64 Value = 0;
 		std::atomic<ERHIGPUSubmissionState> Status = ERHIGPUSubmissionState::Invalid;
 		bool bObserved = false;
 	};

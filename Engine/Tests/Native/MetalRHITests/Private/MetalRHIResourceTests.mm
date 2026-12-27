@@ -469,9 +469,9 @@ TEST(FMetalRHISubmissionTests, NativeFailureReleasesOwnersAndClosesTimeline)
 	using namespace Durin;
 	const FMetalAutoreleasePool Pool;
 	FMetalSubmissionState State(CreateMetalCppDeviceAndQueue().Queue);
-	auto Signal = State.Timeline->Reserve();
+	auto Signal = State.Timeline->CreateSyncPoint();
 	ASSERT_TRUE(State.Timeline->MarkSubmitted(Signal));
-	auto Later = State.Timeline->Reserve();
+	auto Later = State.Timeline->CreateSyncPoint();
 	FMetalSubmissionOwners Owners;
 	auto First = std::make_shared<int>(1);
 	auto Second = std::make_shared<int>(2);
@@ -681,6 +681,10 @@ TEST(FMetalRHIBufferTests, UploadThenCopyRetainsBuffersUntilGPUCompletion)
 				Upload.FinishRecording();
 				Commands.QueueCommandList(std::move(Upload));
 				const auto Signal = Commands.BeginGPUSubmission({.Queue = Queue});
+				// Retire the CPU segment containing Begin while the scope stays open.
+				Commands.GetExecutor().Submit(Durin::ERHISubmitFlags::FlushRHIThread);
+				EXPECT_EQ(Signal.GetState(), Durin::ERHIGPUSubmissionState::Pending);
+				EXPECT_EQ(Durin::FRHIGPUSyncPointBackend::GetPoint(Signal).Value, 0u);
 				Commands.Transition({Source.GetReference(),
 					Durin::ERHIAccess::TransferWrite, Durin::ERHIAccess::TransferRead});
 				const Durin::FRHIBufferCopyRegion Copy{.SourceOffset = 0,
@@ -691,6 +695,8 @@ TEST(FMetalRHIBufferTests, UploadThenCopyRetainsBuffersUntilGPUCompletion)
 				Source = nullptr;
 				Commands.GetExecutor().Submit(Durin::ERHISubmitFlags::FlushRHIThread);
 				EXPECT_EQ(Signal.GetState(), Durin::ERHIGPUSubmissionState::Pending);
+				EXPECT_EQ(Durin::FRHIGPUSyncPointBackend::GetPoint(Signal).Value, 0u);
+				EXPECT_EQ(Durin::FRHIGPUSyncPointBackend::GetPoint(Uploaded).Value, 0u);
 				Commands.ImmediateFlush(Durin::EImmediateFlushType::FlushRHIThread,
 					Durin::ERHISubmitFlags::SubmitToGPU);
 				ASSERT_EQ(Durin::GDynamicRHI->RHIWaitForCompletion(Signal, 1'000'000'000),

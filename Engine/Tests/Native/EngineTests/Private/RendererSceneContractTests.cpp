@@ -2297,7 +2297,7 @@ TEST_F(FRendererSceneContractTests, SkyLightingPublishesOnlyCompletedJobs)
     Scene.Published = Previous;
     auto Candidate = std::make_shared<FSkyLightingGeneration>();
     Candidate->Revision = 8;
-    auto Completion = Timeline.Reserve();
+    auto Completion = Timeline.CreateSyncPoint();
     Scene.Job = FSkyLightingJob{Candidate, Completion, {}};
     auto Status = std::make_shared<FSkyLightUpdateStatus>();
     EXPECT_FALSE(Scene.PollJob(true, Status, 1));
@@ -2326,7 +2326,7 @@ TEST_F(FRendererSceneContractTests, SkyLightingUntimedUpdateClearsPreviousMeasur
     FSkyLightingSceneState Scene;
     auto Status = std::make_shared<FSkyLightUpdateStatus>();
     Status->UpdateMilliseconds = 2.5;
-    const auto Completion = Timeline.Reserve();
+    const auto Completion = Timeline.CreateSyncPoint();
     auto Candidate = std::make_shared<FSkyLightingGeneration>();
     Scene.Job = FSkyLightingJob{Candidate, Completion, {}};
     ASSERT_TRUE(Timeline.MarkSubmitted(Completion));
@@ -2351,7 +2351,7 @@ TEST_F(FRendererSceneContractTests, SkyLightingFailuresReleaseSchedulingButPrese
         Scene.Published = Previous;
         auto Candidate = std::make_shared<FSkyLightingGeneration>();
         const std::weak_ptr<const FSkyLightingGeneration> Lease = Candidate;
-        auto Completion = Timeline.Reserve();
+        auto Completion = Timeline.CreateSyncPoint();
         Scene.Job = FSkyLightingJob{std::move(Candidate), Completion, {}};
         auto Status = std::make_shared<FSkyLightUpdateStatus>();
         Status->PublishedRevision = 7;
@@ -2376,7 +2376,7 @@ TEST_F(FRendererSceneContractTests, SkyLightingChangedAuthorityNeverPublishesCom
     using namespace Durin;
     FRHIGPUQueueTimeline Timeline(FRHIQueueId{0});
     FSkyLightingSceneState Scene;
-    const auto Completion = Timeline.Reserve();
+    const auto Completion = Timeline.CreateSyncPoint();
     Scene.Job = FSkyLightingJob{std::make_shared<FSkyLightingGeneration>(), Completion, {}};
     ASSERT_TRUE(Timeline.MarkSubmitted(Completion));
     ASSERT_TRUE(Timeline.ObserveCompleted(Completion));
@@ -2396,7 +2396,7 @@ TEST_F(FRendererSceneContractTests, RetirementReleasesCompletedWorkDuringCollect
     FRendererResourceRetirementQueue Retirement;
     auto Resource = std::make_shared<int>(7);
     const std::weak_ptr<int> Lease = Resource;
-    const auto Completion = Timeline.Reserve();
+    const auto Completion = Timeline.CreateSyncPoint();
     Retirement.Retire(std::move(Resource), Completion);
     ASSERT_TRUE(Timeline.MarkSubmitted(Completion));
     Retirement.Collect();
@@ -2413,7 +2413,7 @@ TEST_F(FRendererSceneContractTests, RetirementShutdownDrainsDeviceBeforeReleasin
     FRHICommandListExecutor Executor(Context);
     FRHIGPUQueueTimeline Timeline(FRHIQueueId{0});
     FRendererResourceRetirementQueue Retirement;
-    const auto Completion = Timeline.Reserve();
+    const auto Completion = Timeline.CreateSyncPoint();
     std::shared_ptr<int> Resource(new int(7), [&](int* Value) {
         EXPECT_EQ(Context.GPUIdleWaits, 1u);
         delete Value;
@@ -2429,23 +2429,24 @@ TEST_F(FRendererSceneContractTests, RetirementShutdownDrainsDeviceBeforeReleasin
     EXPECT_EQ(Context.GPUIdleWaits, 1u);
 }
 
-TEST_F(FRendererSceneContractTests, RetirementNeedsNeitherSceneNorNewWorkAndHonorsCanceledPrefix)
+TEST_F(FRendererSceneContractTests, DiscardReleasesOnlyItsOwnUseWithoutNewWork)
 {
     using namespace Durin;
     FRHIGPUQueueTimeline Timeline(FRHIQueueId{0});
     FRendererResourceRetirementQueue Retirement;
-    const auto Prior = Timeline.Reserve();
-    const auto Canceled = Timeline.Reserve();
+    const auto Prior = Timeline.CreateSyncPoint();
+    const auto Canceled = Timeline.CreateSyncPoint();
     ASSERT_TRUE(Timeline.MarkSubmitted(Prior));
     ASSERT_TRUE(Timeline.Cancel(Canceled));
     std::weak_ptr<int> Lease;
     {
         auto SceneOwned = std::make_shared<int>(42);
         Lease = SceneOwned;
+        Retirement.Retire(SceneOwned, Prior);
         Retirement.Retire(SceneOwned, Canceled);
     }
     Retirement.Collect();
-    EXPECT_FALSE(Lease.expired());
+    EXPECT_EQ(Lease.use_count(), 1);
     ASSERT_TRUE(Timeline.ObserveCompleted(Prior));
     Retirement.Collect();
     EXPECT_TRUE(Lease.expired());

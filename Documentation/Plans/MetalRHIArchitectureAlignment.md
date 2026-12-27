@@ -39,7 +39,10 @@ alive. The [Stage 7H Release comparison](#stage-7h-release-comparison)
 confirmed lower table costs. Whole-version destruction and completion
 gains remain unconfirmed. [Stage 7I](#stage-7i-evidence) ties the context
 to the device lifetime, orders discarded work before cancellation and
-consolidates per-buffer timing ownership. Quiet timing qualification and the
+consolidates per-buffer timing ownership. [Stage 7J](#stage-7j-evidence)
+moves physical signal publication to native acceptance and restricts
+cancellation to discarded recordings. The [SwiftShader baseline](#stage-7j-swiftshader-baseline)
+reproduced the three scene failures on Stage 7I. Quiet timing qualification and the
 platform checks below remain open.
 [Stage 6 evidence](#stage-6-evidence) covers binding changes, allocation
 versions and atomic rejection in the native state cache.
@@ -1823,6 +1826,138 @@ reuse, preserved 17 and 29 and reclaimed 32 MiB on the first resource
 flush after completion. Restored Release Tracy to AUTO. Local reports
 and logs are under `Build/MetalArch/7I/` (`final-debug.xml`, `release.xml`
 and `placement-native.log`). No performance claim.
+
+### Stage 7J: Resolve GPU signals at native submission
+
+- [x] Compare shared recording, submission and discard with UE 5.8.4.
+- [x] Transfer discard authority once and remove numbered pending work.
+- [x] Verify both queue models, renderer ownership and Placement retirement.
+
+#### Stage 7J evidence
+
+**UE comparison.** Starting at `921d291de`, compare UE 5.8.4
+`Apple/MetalRHI/Private/MetalSubmission.cpp`. The submission thread
+defers waits on unresolved sync points (339–352), chooses a completion
+value and fills `ResolvedFence` as it builds the queue batch (438–445),
+then encodes the native signal (512–529). CPU events follow result
+processing in the interrupt queue (829). Durin follows that division of
+responsibility. Its observable value stays zero until Metal commit returns
+or Vulkan accepts the native submit. Vulkan can prepare private semaphore
+values earlier.
+
+**Shared RHI.** Keep the logical identity returned by `BeginGPUSubmission`.
+RDG records dependencies before replay, retirement tracks exact uses,
+and Vulkan may have to wait on another queue's pending producer. A caller
+holding an observer cannot discard work. The open recorder transfers
+exclusive discard authority to End. Begin only needs pipeline and queue
+information. After replay binds the signal, the backend owns discard.
+A discarded recording can end without any native submission, so Durin
+keeps a terminal Canceled observation for that case. It cannot authorize
+RDG output reuse or advance a queue. Failure still blocks ordinary retirement.
+
+**Queue ownership.** Supersede the Stage 7I ordered preflight. Remove
+numbered reservations, the pending registry and its lock, duplicate batch
+signal storage, prefix scans and canceled holes. Metal records accepted
+signals in commit order and advances only across observed callbacks.
+Native and replay owners still retire before completion publication.
+Vulkan keeps its FIFO watermark and coalesced signals. A discarded payload
+returns command buffers and descriptor pools and releases allocations before
+canceling all its signals under one lock. A failed queue retains its failure
+outcome. See the [shared contract](../Runtime/Rendering/RHI/RHICommandExecution.md#recorded-gpu-submissions).
+
+**Coverage.** Migrate the three-value out-of-order watermark case from
+the application-hosted Vulkan fixture into shared RHI tests. Cover an
+abandoned open recorder, End discarded during unwinding, split Metal
+replay before End, sealed work before commit, rejected FIFO groups,
+concurrent observation and device failure. The renderer test now tracks
+both actual uses so discarding one cannot conceal an earlier GPU owner.
+Uniform tuning and dirty binding submission remain deferred.
+
+**Validation.** Apple M4, macOS arm64 DurinEditor. Reports and native logs
+are in `Build/MetalArch/7J/`. Debug enabled diagnostics, RHI validation and
+Metal API validation. Release disabled these switches and Tracy, then
+restored Tracy to AUTO. Vulkan queue fixtures request their own validation.
+
+- Debug `build all` passed (`final-build.log`). Both configurations passed
+  552 cases across the six Metal targets, RHI command list, thread,
+  transition, view and transfer validation, renderer scene and RDG allocator
+  targets (`debug.xml` excluding the separate Vulkan queue target,
+  `final-release.xml`). Scene comparisons ran with the default MoltenVK ICD.
+- On Apple M4 MoltenVK (API 1.3.334, driver `0x28a1`), the initial Debug
+  queue run passed nine cases and stopped six at the unsupported split
+  barrier prerequisite. The final native selection passed 9/9 per build,
+  covering discard order, pitched volume upload, readback and aliasing
+  (`molten-debug.xml`, `molten-release.xml`). On the hash-checked Stage 7F
+  SwiftShader ICD (API 1.3.0, driver `0x1400000`) the full queue target
+  passed 17/17 per build, including inline and threaded discard checks
+  (`queue-debug.xml`, `queue-release.xml`).
+- The first Release run applied SwiftShader to the scene comparisons too
+  (`release.xml`). Scene lighting pixels failed to differ, scene teardown
+  trapped and sky energy checks failed. These suites passed on the default
+  driver. See the baseline below for the remaining driver differences. Application-hosted
+  Vulkan tests, hardware split events and Windows remain unqualified.
+- The unchanged Release Placement test passed 200/200 repetitions. All
+  400 inline/threaded handoffs blocked early reuse, preserved 17 and 29,
+  and returned 32 MiB on the first resource flush after completion
+  (`placement-native.log`). No delay, retries or relaxed assertions.
+  This stage makes no performance claim.
+
+#### Stage 7J SwiftShader baseline
+
+- [x] Reproduce the Release failures on Stage 7I and isolate each cause
+  without changing acceptance assertions.
+
+**Result.** Stage 7I (`921d291de`) already exhibits the failures observed
+on Stage 7J (`97050b9cb`). A clean detached build ran
+`MetalSceneQualificationTests` and `MetalSkyLightingTests` with the same
+Apple M4, Release DurinEditor preset, disabled diagnostics, validation and
+Tracy, and Stage 7F SwiftShader environment script. The failure locations
+and counts matched. All 1,884 ordered sky actual/expected pairs and 390
+retained frame files matched exactly, including 174 SwiftShader files.
+Those are the final files per path retained at the abort, not a count of
+all draws. Both revisions passed all 17 cases on the default Metal and
+MoltenVK combination.
+
+**Wireframe spotlight.** The two-sided quad has a −X input normal and
+the light is on its +X side. A fragment probe encoded the facing bit and
+the signs of the input and shaded normals. The same line-mode triangle
+reported front-facing on SwiftShader (−X shaded normal) and back-facing
+on MoltenVK (+X). The existing two-sided flip in `SurfacePasses.slang`
+therefore leaves the SwiftShader receiver facing away from the spot.
+With only the opaque forward facing decision inverted for diagnosis,
+59 soft-cone and 26 hard-cone pixels differed from the reference
+without a spot in the inline run, up from zero. Both Vulkan graph cases passed. A
+blanket inversion broke the translucent route.
+
+**Sky energy.** Captured radiance stayed constant across the mip chain.
+For a constant red value of 2, sampling the +X face at the center,
+near an edge and near a corner produced 2, about 1 and about 0.5 on
+SwiftShader. MoltenVK returned 2 at all three sites. The loss follows
+linear filter footprints crossing cube faces. It also affects the
+specified 32-pixel cube sampled into a 128-pixel output at mip zero.
+Keeping the footprints inside each face restored the original energy
+checks. Substituting the pre-SH9 `370403f92` cube filter with the current
+operation mapping and separate BRDF entry reproduced all 1,884 deviations.
+This isolates the sampling behavior independently of SH projection.
+The probes identify the behavior of this ICD build. They do not identify
+an internal driver revision or establish a safe production workaround.
+
+**Culling and shutdown.** SwiftShader exposes `fillModeNonSolid` but lacks
+`shaderDrawParameters`. Vulkan disables indirect draws. All 13 observed
+culling checks reported one unsupported view, two or three direct draws
+and zero candidates. The offscreen qualification still requires indirect
+counts and a visibility readback. Its fatal missing-callback assertion
+exits before world cleanup, triggering the active-scene shutdown assertion.
+The separate fallback cases reached their direct-draw checks and failed
+only the shared spotlight assertions.
+
+**Receipts.** Under `Build/MetalArch/7J/baseline/`, compare `7i-native.log`
+with the parent `release-native.log`. See `matches.json`, `frames.zip`
+and `7i-molten.xml`. Temporary diagnostic logs use the prefixes `raw`,
+`face`, `mvk`, `wire`, `seams`, `mvkseams`, `historic`, `cube-only` and
+`fallback`. The diagnostic shaders were removed. SwiftShader scene parity
+remains open. Keep hardware indirect-draw and cross-face energy assertions
+intact and separate those gates from queue and direct-fallback coverage.
 
 ## Validation and handoff
 

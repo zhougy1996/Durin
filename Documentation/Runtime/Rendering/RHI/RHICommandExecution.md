@@ -772,36 +772,31 @@ result processing. `GetState()` distinguishes Pending, Submitted, Complete,
 Canceled, Failed and DeviceLost; an empty reference reports Invalid. Observers
 survive backend teardown without holding a native fence or backend pointer.
 
-The recording lease has one writer. Replay registers the original signal
-once with its physical queue. Final discard can cancel an unregistered
-signal only after replay is no longer possible. Registration publishes
-the immutable queue timeline before readers can observe the binding.
-Every signal holds its own value. A single queue watermark and failure
-state determine the outcome of submitted signals, including after device
-shutdown. An already completed prefix remains successful on later failure.
-The payload can own many distinct signals. Pending dependencies use signal
-identity because their values are still zero. Queue roles can share one
-physical queue. Foreign or replacement devices reject queries even if
-retained metadata reports completion.
+Replay binds the original logical signal once to its physical queue.
+The payload owns that pending signal. The queue keeps no recording registry.
+Dependencies use logical identity while the physical value is zero.
+Queue roles can share one physical queue. Foreign or replacement devices
+reject queries even if retained metadata reports completion.
 
-The general timeline supports assigned reservations and out-of-order
-observations. Only the submission owner calls `AssignTimelineValue` in
-physical queue order. `FRHIGPUQueueTimeline::CanSubmitBatch` checks the
-assigned prefix without mutating it. Native acceptance precedes
-`MarkSubmitted`.
+The submission owner publishes an immutable value with Submitted only after
+native acceptance. The queue watermark and failure state survive shutdown
+in shared metadata. Failure preserves a previously completed prefix.
 
-Vulkan uses the FIFO pair exclusively. Native submission uses private
-consecutive values. On success `MarkSubmittedInOrder` binds each value
-to every sync point on that payload. No assigned reservation deque is
-needed. One consumer calls `ObserveCompletedInOrder` in accepted order.
-Failure excludes both writers. Retained submitted signals observe
-failure through the shared timeline even after leaving the recording map.
+Metal calls `MarkSubmitted` in commit order under the same lock that
+publishes completion. Only accepted signals enter the queue. A callback
+can arrive out of order. `ObserveCompleted` advances through the contiguous
+observed prefix after each callback releases its GPU owners.
+
+Vulkan prepares private consecutive values for native submission. On success
+`MarkSubmittedInOrder` publishes one value for every logical signal in a
+submit info. One consumer calls `ObserveCompletedInOrder` in accepted order.
+Failure excludes both writers.
 
 `FRHIRetirementPrerequisites` retains exact deduplicated logical uses, including
 unassociated recordings. Adding a use may prune already retireable entries.
-Cancellation remains distinct from successful content production. An assigned
-canceled signal waits for its earlier queue prefix to retire. A recording
-canceled before assignment has no earlier physical prefix to wait for.
+A discarded recording has no queue position. Cancellation releases only its
+own retirement prerequisite and never certifies output or advances the
+watermark. Record each separate GPU use that can keep a resource live.
 Failure and device loss never authorize ordinary retirement. Success dependencies
 retain every producer and never replace failed/canceled output with a later value.
 
@@ -1046,16 +1041,14 @@ repeatedly for completion or retirement.
 `EndGPUSubmission` closes the scope; scopes cannot nest or cross a render-pass
 boundary. A regular recorder must close the scope before `FinishRecording`.
 The immediate recorder may replay or submit a CPU segment inside a scope.
-Both recorded boundary commands and the open scope share its cancellation
-lease, so retiring an early native payload cannot cancel the later signal.
-Discarding all executable owners cancels an unassociated signal.
+The open recorder owns the right to discard the signal and transfers it to
+the End command. Begin captures only the descriptor and pipeline state.
+Retiring an early replay segment cannot cancel a later signal.
 
-Backend replay binds each signal once to backend reservation metadata and the
-payload retains that same object. Callers never resolve a second handle. The
-recording lease's final detach cannot cancel a bound signal; its native owner
-now decides completion or failure. Canceling an unassociated recording never
-cancels already-submitted native work. Sync points certify covered GPU work,
-not the success of a graph callback.
+Discarding the recorder or End before queue association cancels the
+logical signal. Once replay binds the signal, only the backend can
+discard the unsubmitted payload. Accepted work must complete or fail.
+Sync points certify covered GPU work independently of graph callback success.
 
 Both direct callers and [RDG](../Pipeline/RenderGraphExecution.md#execution-plan-and-queue-policy)
 use [transitions](RHIResourceTransitions.md#split-transition-contract) to

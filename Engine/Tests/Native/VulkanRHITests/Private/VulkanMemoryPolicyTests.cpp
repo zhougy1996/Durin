@@ -1723,30 +1723,6 @@ namespace Durin::VulkanRHI
 		EXPECT_NE(Requirements, Changed);
 	}
 
-	TEST(FVulkanCompletionWatermarkTests,
-		AdvancesOnlyAcrossContiguousObservedTokens)
-	{
-		FRHIGPUQueueTimeline Timeline(FRHIQueueId{0});
-		const auto First = Timeline.Reserve();
-		const auto Second = Timeline.Reserve();
-		const auto Third = Timeline.Reserve();
-		EXPECT_EQ(FRHIGPUSyncPointBackend::GetPoint(First).Value, 1u);
-		EXPECT_EQ(FRHIGPUSyncPointBackend::GetPoint(Second).Value, 2u);
-		EXPECT_EQ(FRHIGPUSyncPointBackend::GetPoint(Third).Value, 3u);
-		ASSERT_TRUE(Timeline.MarkSubmitted(First));
-		ASSERT_TRUE(Timeline.MarkSubmitted(Second));
-		ASSERT_TRUE(Timeline.MarkSubmitted(Third));
-		EXPECT_FALSE(First.IsRetirementEligible());
-		ASSERT_TRUE(Timeline.ObserveCompleted(Second));
-		EXPECT_FALSE(Second.IsRetirementEligible());
-		ASSERT_TRUE(Timeline.ObserveCompleted(First));
-		EXPECT_TRUE(First.IsRetirementEligible());
-		EXPECT_TRUE(Second.IsRetirementEligible());
-		EXPECT_FALSE(Third.IsRetirementEligible());
-		ASSERT_TRUE(Timeline.ObserveCompleted(Third));
-		EXPECT_TRUE(Third.IsRetirementEligible());
-	}
-
 	TEST(FVulkanMemoryBaselineTrackerTests, DescriptorPeakSurvivesReleaseBeforeFirstSnapshot)
 	{
 		FVulkanMemoryBaselineTracker Tracker;

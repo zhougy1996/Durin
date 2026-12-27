@@ -322,7 +322,8 @@ namespace Durin
 		std::shared_ptr<FPipelineState> ActiveComputePipeline;
 		FRHIParallelRenderPassRef ActiveRenderPass;
 		bool bRenderPassChild = false;
-		std::shared_ptr<void> ActiveGPUSubmissionLease;
+		struct FGPUSubmissionRecording;
+		std::unique_ptr<FGPUSubmissionRecording> ActiveGPUSubmission;
 		uint32 DiagnosticRegionDepth = 0;
 		std::vector<FRHIGPUTimingQuery*> ActiveGPUTimingQueries;
 		std::vector<std::shared_ptr<void>> ActiveGPUTimingReservations;

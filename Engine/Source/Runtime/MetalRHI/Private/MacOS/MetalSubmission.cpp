@@ -108,7 +108,6 @@ namespace Durin
 		if (Stats.bEnabled)
 		{
 			std::lock_guard Lock(Stats.Mutex);
-			if (Producer) Stats.Completion.LastSubmittedToken = FRHIGPUSyncPointBackend::GetPoint(Producer).Value;
 			Stats.Memory.RetirementHighWater = std::max<uint64>(Stats.Memory.RetirementHighWater, State->PendingCallbacks);
 			Payload.CommitTime = FMetalDiagnostics::FClock::now();
 		}
@@ -151,23 +150,24 @@ namespace Durin
 		const FMetalAutoreleasePool Pool;
 		auto& Sealed = static_cast<FMetalPlatformCommandBatch&>(*Batches.front());
 		require(Sealed.State.get() == this);
-		std::vector<FRHIGPUSyncPointRef> Signals;
-		Signals.reserve(Sealed.Submissions.size());
-		for (const auto& Submission : Sealed.Submissions)
-			Signals.push_back(Submission.Producer);
 		{
+			// Append bound each signal once. Exclude completion and failure until
+			// every committed command has published its queue position.
 			std::lock_guard Lock(Mutex);
-			for (const auto& Signal : Signals)
-				require(Timeline->AssignTimelineValue(Signal));
-			requiref(Timeline->CanSubmitBatch(Signals),
-				"Metal queue submissions must form an ordered pending prefix.");
+			if (Sealed.Submissions.empty()) return;
+			require(Sealed.Submissions.front().Producer.GetState() == ERHIGPUSubmissionState::Pending);
 			for (auto& Submission : Sealed.Submissions)
 			{
 				const auto& Producer = Submission.Producer;
 				Submission.Track(Sealed.State);
 				Submission.Commit();
-				requiref(Timeline->MarkSubmitted(Producer),
-					"Metal queue lost an accepted GPU reservation.");
+				require(Timeline->MarkSubmitted(Producer));
+			}
+			if (Diagnostics->bEnabled)
+			{
+				std::lock_guard StatsLock(Diagnostics->Mutex);
+				Diagnostics->Completion.LastSubmittedToken =
+					FRHIGPUSyncPointBackend::GetPoint(Sealed.Submissions.back().Producer).Value;
 			}
 		}
 		Sealed.Submissions.clear();

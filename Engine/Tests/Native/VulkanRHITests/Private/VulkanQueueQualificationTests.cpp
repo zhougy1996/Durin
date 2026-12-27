@@ -22,6 +22,9 @@
 #include "RDG/RDGParameterStruct.h"
 #include "VulkanAliasImageAllocator.h"
 #include "VulkanDevice.h"
+#include "VulkanContext.h"
+#include "VulkanQueue.h"
+#include "VulkanSubmission.h"
 #include "VulkanBuffer.h"
 #include "VulkanTexture.h"
 #include "VulkanTransition.h"
@@ -114,6 +117,34 @@ namespace Durin::VulkanRHI
 				ASSERT_TRUE(GDynamicRHI->RHIReadTexture2D(Commands, Texture, 0, 0, Actual));
 				ASSERT_EQ(Actual, Expected);
 			}
+		});
+	}
+
+	TEST_P(FVulkanQueueQualificationTests, DiscardReleasesOwnersBeforeCancelingAllPayloadSignals)
+	{
+		Testing::RunOnRHIRenderingThreadForTests([] {
+			GCommandListExecutor.ExecuteSynchronousOperation(false, [] {
+				auto& Context = FVulkanCommandListContext::FromContext(*GDynamicRHI->RHIGetDefaultContext());
+				auto& Queue = *Context.GetQueue();
+				const auto Primary = Queue.CreateSyncPoint();
+				const auto Logical = FRHIGPUSyncPoint::Create();
+				{
+					FVulkanPayload Payload(Queue, Primary);
+					ASSERT_TRUE(Payload.AddSyncPoint(Logical));
+					struct FOwner
+					{
+						FRHIGPUSyncPointRef Primary, Logical;
+						~FOwner()
+						{
+							EXPECT_EQ(Primary.GetState(), ERHIGPUSubmissionState::Pending);
+							EXPECT_EQ(Logical.GetState(), ERHIGPUSubmissionState::Pending);
+						}
+					};
+					Payload.RetainAllocation(std::make_shared<FOwner>(Primary, Logical));
+				}
+				EXPECT_EQ(Primary.GetState(), ERHIGPUSubmissionState::Canceled);
+				EXPECT_EQ(Logical.GetState(), ERHIGPUSubmissionState::Canceled);
+			});
 		});
 	}
 

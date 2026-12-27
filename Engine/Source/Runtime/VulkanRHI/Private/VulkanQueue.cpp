@@ -144,7 +144,7 @@ namespace Durin::VulkanRHI
 
 			auto AddSignal = [&](const FRHIGPUSyncPointRef& Signal) {
 				if (!Owns(Signal) || Signal.GetState() != ERHIGPUSubmissionState::Pending
-					|| FRHIGPUSyncPointBackend::GetPoint(Signal).Value || !Signals.insert(Signal.GetReference()).second)
+					|| !Signals.insert(Signal.GetReference()).second)
 					throw std::runtime_error("Vulkan submission requires distinct unassigned queue signals.");
 			};
 			AddSignal(Payload->SyncPoint);
@@ -310,11 +310,13 @@ namespace Durin::VulkanRHI
 		return Signal;
 	}
 
-	auto FVulkanQueue::CancelUnsubmitted(const FRHIGPUSyncPointRef& SyncPoint) -> void
+	auto FVulkanQueue::CancelUnsubmitted(const FVulkanPayload& Payload) -> void
 	{
 		CheckRHIExecutionThread();
 		std::lock_guard Lock(SubmissionMutex);
-		require(Timeline.Cancel(SyncPoint));
+		if (bFailed) return;
+		require(Timeline.Cancel(Payload.SyncPoint));
+		for (const auto& Point : Payload.SyncPoints) require(Timeline.Cancel(Point));
 	}
 
 	auto FVulkanQueue::GetLastAssignedSyncPoint() const -> FRHIGPUSyncPointRef

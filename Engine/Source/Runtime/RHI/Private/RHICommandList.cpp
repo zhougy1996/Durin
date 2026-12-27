@@ -641,33 +641,32 @@ namespace Durin
 		Storage->Tail = nullptr;
 	}
 
+	// Only the open recorder or its end command can discard the logical signal.
+	struct FRHICommandListBase::FGPUSubmissionRecording final
+	{
+		FRHIQueueId Queue;
+		ERHIPipeline RequiredPipeline = ERHIPipeline::None;
+		std::optional<ERHIPipeline> PreviousPipeline;
+		FRHIGPUSyncPointRef Signal = FRHIGPUSyncPoint::Create();
+		~FGPUSubmissionRecording() { FRHIGPUSyncPointBackend::CancelUnassociated(Signal); }
+	};
+
 	struct FRHICommandListBase::FCommands
 	{
-		// Begin/end command nodes and the recorder share this lease. An early
-		// payload retirement cannot cancel an end marker still waiting for replay.
-		struct FGPUSubmissionRecordingLease final
-		{
-			FRHIQueueId Queue;
-			ERHIPipeline RequiredPipeline = ERHIPipeline::None;
-			std::optional<ERHIPipeline> PreviousPipeline;
-			FRHIGPUSyncPointRef Signal = FRHIGPUSyncPoint::Create();
-			~FGPUSubmissionRecordingLease() { FRHIGPUSyncPointBackend::CancelUnassociated(Signal); }
-		};
-
 		struct FBeginGPUSubmissionCommand final
 		{
 			FRHIGPUSubmissionDesc Desc;
 			ERHIPipeline Pipeline;
-			std::shared_ptr<FGPUSubmissionRecordingLease> Lease;
+			ERHIPipeline RequiredPipeline;
 			auto Execute(FRHICommandListBase& Context) -> void
-			{ Context.ExecuteBeginGPUSubmission(Desc, Pipeline, Lease->RequiredPipeline); }
+			{ Context.ExecuteBeginGPUSubmission(Desc, Pipeline, RequiredPipeline); }
 		};
 		struct FEndGPUSubmissionCommand final
 		{
 			ERHIPipeline Pipeline;
-			std::shared_ptr<FGPUSubmissionRecordingLease> Lease;
+			std::unique_ptr<FGPUSubmissionRecording> Recording;
 			auto Execute(FRHICommandListBase& Context) -> void
-			{ Context.ExecuteEndGPUSubmission(Lease->Signal, Pipeline); }
+			{ Context.ExecuteEndGPUSubmission(Recording->Signal, Pipeline); }
 		};
 
 		struct FSwitchPipelineCommand
@@ -1498,10 +1497,8 @@ namespace Durin
 			static auto GetScope(const FRHICommandListBase& Parent) -> EScope
 			{
 				if (Parent.DiagnosticRegionDepth || !Parent.ActiveGPUTimingQueries.empty()) return EScope::Serial;
-				if (!Parent.ActiveGPUSubmissionLease) return EScope::Unrestricted;
-				const auto& Lease = *static_cast<const FRHICommandListBase::FCommands::FGPUSubmissionRecordingLease*>(
-					Parent.ActiveGPUSubmissionLease.get());
-				return GDynamicRHI && Lease.Queue == GDynamicRHI->RHIGetQueueCapabilities().Graphics
+				if (!Parent.ActiveGPUSubmission) return EScope::Unrestricted;
+				return GDynamicRHI && Parent.ActiveGPUSubmission->Queue == GDynamicRHI->RHIGetQueueCapabilities().Graphics
 					? EScope::GraphicsSubmission : EScope::Serial;
 			}
 
@@ -2398,7 +2395,7 @@ namespace Durin
 		ActiveComputePipeline = std::move(Other.ActiveComputePipeline);
 		ActiveRenderPass = std::move(Other.ActiveRenderPass);
 		bRenderPassChild = Other.bRenderPassChild;
-		ActiveGPUSubmissionLease = std::move(Other.ActiveGPUSubmissionLease);
+		ActiveGPUSubmission = std::move(Other.ActiveGPUSubmission);
 		DiagnosticRegionDepth = Other.DiagnosticRegionDepth;
 		ActiveGPUTimingQueries = std::move(Other.ActiveGPUTimingQueries);
 		ActiveGPUTimingReservations =
@@ -2623,7 +2620,7 @@ namespace Durin
 			"FinishRecording requires a recording regular command list.");
 		checkf(!ActiveRenderPass || bRenderPassChild,
 			"FinishRecording cannot seal a command list inside a render pass.");
-		requiref(!ActiveGPUSubmissionLease, "FinishRecording requires a closed GPU submission.");
+		requiref(!ActiveGPUSubmission, "FinishRecording requires a closed GPU submission.");
 		if (DiagnosticRegionDepth != 0) RecordInvalidDiagnosticRegion();
 		while (DiagnosticRegionDepth != 0) EndDiagnosticRegion();
 		checkf(ActiveGPUTimingQueries.empty(),
@@ -2814,9 +2811,9 @@ namespace Durin
 	auto FRHICommandListBase::BeginGPUSubmission(const FRHIGPUSubmissionDesc& Desc)
 		-> FRHIGPUSyncPointRef
 	{
-		requiref(!ActiveRenderPass && !ActiveGPUSubmissionLease, "GPU submissions cannot nest or begin inside a render pass.");
-		auto Lease = std::make_shared<FCommands::FGPUSubmissionRecordingLease>();
-		Lease->Queue = Desc.Queue;
+		requiref(!ActiveRenderPass && !ActiveGPUSubmission, "GPU submissions cannot nest or begin inside a render pass.");
+		auto Recording = std::make_unique<FGPUSubmissionRecording>();
+		Recording->Queue = Desc.Queue;
 		// An explicit submission pins its physical queue. Scope any necessary
 		// pipeline change to the submission, including the replayed begin/end.
 		if (GDynamicRHI)
@@ -2824,26 +2821,24 @@ namespace Durin
 			const auto& Queues = GDynamicRHI->RHIGetQueueCapabilities();
 			if (Queues.HasIndependentComputeQueue())
 			{
-				Lease->RequiredPipeline = Desc.Queue == Queues.Compute ? ERHIPipeline::AsyncCompute : ERHIPipeline::Graphics;
-				if (Lease->RequiredPipeline == ERHIPipeline::AsyncCompute || ActivePipeline == ERHIPipeline::AsyncCompute)
+				Recording->RequiredPipeline = Desc.Queue == Queues.Compute ? ERHIPipeline::AsyncCompute : ERHIPipeline::Graphics;
+				if (Recording->RequiredPipeline == ERHIPipeline::AsyncCompute || ActivePipeline == ERHIPipeline::AsyncCompute)
 				{
-					Lease->PreviousPipeline = ActivePipeline;
-					SetActivePipeline(Lease->RequiredPipeline);
+					Recording->PreviousPipeline = ActivePipeline;
+					SetActivePipeline(Recording->RequiredPipeline);
 				}
 			}
 		}
-		RecordCommand<FCommands::FBeginGPUSubmissionCommand>(Desc, ActivePipeline, Lease);
-		ActiveGPUSubmissionLease = Lease;
-		return Lease->Signal;
+		RecordCommand<FCommands::FBeginGPUSubmissionCommand>(Desc, ActivePipeline, Recording->RequiredPipeline);
+		ActiveGPUSubmission = std::move(Recording);
+		return ActiveGPUSubmission->Signal;
 	}
 
 	auto FRHICommandListBase::EndGPUSubmission() -> void
 	{
-		requiref(!ActiveRenderPass && ActiveGPUSubmissionLease, "GPU submission end requires a matching begin outside a render pass.");
-		auto Lease = std::static_pointer_cast<FCommands::FGPUSubmissionRecordingLease>(ActiveGPUSubmissionLease);
-		if (Lease->PreviousPipeline) SetActivePipeline(*Lease->PreviousPipeline);
-		RecordCommand<FCommands::FEndGPUSubmissionCommand>(ActivePipeline, Lease);
-		ActiveGPUSubmissionLease.reset();
+		requiref(!ActiveRenderPass && ActiveGPUSubmission, "GPU submission end requires a matching begin outside a render pass.");
+		if (ActiveGPUSubmission->PreviousPipeline) SetActivePipeline(*ActiveGPUSubmission->PreviousPipeline);
+		RecordCommand<FCommands::FEndGPUSubmissionCommand>(ActivePipeline, std::move(ActiveGPUSubmission));
 	}
 
 	auto FRHICommandListBase::SwitchPipeline(ERHIPipeline Pipeline) -> ERHIPipeline
@@ -2858,8 +2853,8 @@ namespace Durin
 		}
 		else
 		{
-			const auto Required = ActiveGPUSubmissionLease
-				? std::static_pointer_cast<FCommands::FGPUSubmissionRecordingLease>(ActiveGPUSubmissionLease)->RequiredPipeline
+			const auto Required = ActiveGPUSubmission
+				? ActiveGPUSubmission->RequiredPipeline
 				: ERHIPipeline::None;
 			ValidatePipeline(Pipeline, Required);
 		}
@@ -3482,7 +3477,7 @@ namespace Durin
 	{
 		return !ActiveRenderPass
 			&& ActiveGPUTimingQueries.empty() && !HasOpenBufferLocks()
-			&& !ActiveGPUSubmissionLease;
+			&& !ActiveGPUSubmission;
 	}
 
 	auto FRHICommandListImmediate::QueueViewportRelease(FViewportRHIRef Viewport) -> void
