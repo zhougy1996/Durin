@@ -39,6 +39,8 @@ TEST(FConsoleRecordModelTests, RepresentsHistoryGapsAndFatalLogs)
 	ASSERT_EQ(Records.size(), 2u);
 	EXPECT_EQ(Records.front().Type, Durin::MainFrame::EConsoleRecordType::Log);
 	EXPECT_EQ(Records.front().Log.Level, Durin::ELogLevel::Fatal);
+	EXPECT_EQ(Records.front().Issue(), Durin::MainFrame::EConsoleIssue::Error);
+	EXPECT_EQ(Records.back().Issue(), Durin::MainFrame::EConsoleIssue::Warning);
 	EXPECT_EQ(Records.front().Log.Module, "Engine");
 	EXPECT_EQ(Records.front().Log.CategoryOverride, "Runtime");
 	EXPECT_EQ(Records.front().Log.GetCategory(), "Runtime");

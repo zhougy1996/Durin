@@ -45,6 +45,7 @@ namespace Durin
 			Theme.Input = 0xffffffff;
 			Theme.Separator = 0xff96918d;
 			Theme.Foreground = 0xff0b0908;
+			Theme.SecondaryText = 0xff1a1614;
 			Theme.Muted = 0xff282320;
 			Theme.Disabled = 0xff635d59;
 			Theme.Hover = 0xffe2c9ae;
@@ -73,6 +74,7 @@ namespace Durin
 			Widget("Input", Theme.Input);
 			Widget("Separator", Theme.Separator);
 			Widget("Foreground", Theme.Foreground);
+			Widget("SecondaryText", Theme.SecondaryText);
 			Widget("Muted", Theme.Muted);
 			Widget("Disabled", Theme.Disabled);
 			Widget("Hover", Theme.Hover);
@@ -102,7 +104,7 @@ namespace Durin
 			Visual("SelectionPrimary", Visuals.SelectionPrimary);
 			Visual("SelectionSecondary", Visuals.SelectionSecondary);
 		}
-		for (auto* Face : {&Theme.Body, &Theme.Heading, &Theme.Caption, &Theme.Numeric, &Theme.Shortcut})
+		for (auto* Face : {&Theme.Body, &Theme.Heading, &Theme.Compact, &Theme.Caption, &Theme.Numeric, &Theme.Shortcut})
 		{
 			Face->Size *= Scale;
 			Face->LineHeight *= Scale;
@@ -149,6 +151,7 @@ namespace Durin
 		};
 		Styles.Label = Label(Theme.Body, Theme.Spacing, Theme.Foreground);
 		Styles.Heading = Label(Theme.Heading, Theme.Spacing, Theme.Foreground);
+		Styles.SecondaryText = Label(Theme.Compact, (Theme.RowHeight - Theme.Compact.LineHeight) * 0.5f, Theme.SecondaryText);
 		Styles.Caption = Label(Theme.Caption, Theme.Spacing, Theme.Muted);
 		Styles.Shortcut = Label(Theme.Shortcut, Theme.Spacing, Theme.Muted);
 		Styles.Status = Label(Theme.Caption, Theme.Spacing, Theme.Foreground);

@@ -44,6 +44,9 @@ namespace Durin
 				EXPECT_FLOAT_EQ(Styles.GetVisuals().Pixels(40.f), 40.f * Scale);
 				const auto Published = Styles.GetSource()->Current;
 				const auto& Roles = Published->Values;
+				EXPECT_EQ(Roles.SecondaryText.Text.Foreground, Theme.SecondaryText);
+				EXPECT_FLOAT_EQ(Roles.SecondaryText.Text.FontSize, 13 * Scale);
+				EXPECT_FLOAT_EQ(Roles.SecondaryText.Text.LineHeight + 2 * Roles.SecondaryText.Padding, Theme.RowHeight);
 				EXPECT_EQ(Roles.SuccessMark.Tint, Theme.Success);
 				EXPECT_EQ(Roles.InfoMark.Tint, Theme.Info);
 				EXPECT_EQ(Roles.WarningMark.Tint, Theme.Warning);

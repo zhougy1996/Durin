@@ -171,6 +171,63 @@ namespace Durin::MainFrame
 		EXPECT_EQ(1, Calls);
 	}
 
+	TEST(FConsolePresentationTests, HiddenSourceRemainsSearchableAndCopyable)
+	{
+		FConsoleRecord Record;
+		Record.Log.Module = "Renderer";
+		Record.Log.CategoryOverride = "ShaderCache";
+		Record.Log.Message = "Loaded";
+		EXPECT_TRUE(Record.Matches(ELogLevel::Info, "shadercache"));
+		const auto Text = FormatConsoleRecord(Record);
+		EXPECT_TRUE(Text.contains("ShaderCache"));
+		EXPECT_TRUE(Text.contains("Renderer"));
+		EXPECT_TRUE(Text.ends_with("Loaded"));
+	}
+
+	TEST_F(FConsoleToolTests, IssueFilterCountsSearchMatchesAndCopiesOnlyVisibleRecords)
+	{
+		FConsoleSession Session(*Host);
+		Session.Clear();
+		Session.ExecuteCommand("missing_console_test_command");
+		Session.SetFilter("missing_console_test_command", ELogLevel::Fatal);
+		ASSERT_EQ(Session.GetErrorCount(), 1u);
+		EXPECT_EQ(Session.GetWarningCount(), 0u);
+		Session.SetIssueFilter(EConsoleIssue::Error);
+		ASSERT_EQ(Session.GetVisible().size(), 1u);
+		EXPECT_FALSE(Session.CopyText().contains("> missing_console_test_command"));
+		EXPECT_TRUE(Session.CopyText().contains("missing_console_test_command"));
+		Session.SetIssueFilter(EConsoleIssue::Warning);
+		EXPECT_TRUE(Session.CopyText().empty());
+		EXPECT_EQ(Session.GetErrorCount(), 1u);
+		Session.SetIssueFilter(EConsoleIssue::None);
+		EXPECT_EQ(Session.GetMinimum(), ELogLevel::Fatal);
+		EXPECT_EQ(Session.GetVisible().size(), 2u);
+		Session.SetFilter("no_match_for_console_test", ELogLevel::Debug);
+		EXPECT_EQ(Session.GetErrorCount(), 0u);
+	}
+
+	TEST_F(FConsoleToolTests, ConsoleReflowsLongCommandsWithoutSplittingRecords)
+	{
+		auto Session = std::make_shared<FConsoleSession>(*Host);
+		Session->Clear();
+		const std::string Command = "help " + std::string(180, 'w');
+		Session->ExecuteCommand(Command);
+		auto View = MConsole::Create(Session);
+		FMonaWidgetRoot Root;
+		ASSERT_TRUE(Root.SetSurface({600, 800}, 1) && Root.SetContent(View));
+		View->Refresh();
+		Root.Update();
+		const auto& List = View->GetList();
+		const auto First = List->GetItemsSource()->GetItems().front();
+		const auto Narrow = List->GetLineOffset(1);
+		ASSERT_TRUE(List->SetSelection(First));
+		ASSERT_TRUE(Root.SetSurface({1280, 800}, 1));
+		Root.Update();
+		EXPECT_GT(Narrow, List->GetLineOffset(1));
+		EXPECT_EQ(List->GetSelectedItems(), std::vector<FMonaListItemId>{First});
+		EXPECT_TRUE(Session->CopyText().contains(Command));
+	}
+
 	TEST_F(FConsoleToolTests, ConsoleBurstBoundsRowsAndKeepsManualScrollOnReopen)
 	{
 		auto Session = std::make_shared<FConsoleSession>(*Host);
@@ -199,14 +256,15 @@ namespace Durin::MainFrame
 		View->Refresh();
 		Root.Update();
 		EXPECT_FLOAT_EQ(240.f, List->GetScrollMetrics().Offset);
-		const auto Anchor = List->GetItemsSource()->GetItems()[10];
+		EXPECT_FALSE(Session->bAutoScroll);
+		const auto Anchor = List->GetItemsSource()->GetItems()[List->GetLineAtOffset(List->GetOffset())];
 		Tools()->TickTools();
 		Session->Tick();
 		View->Refresh();
 		Root.Update();
 		const auto Offset = List->GetScrollMetrics().Offset;
 		EXPECT_LT(Offset, 240.f);
-		EXPECT_EQ(Anchor, List->GetItemsSource()->GetItems()[static_cast<size_t>(Offset / List->GetLineHeight())]);
+		EXPECT_EQ(Anchor, List->GetItemsSource()->GetItems()[List->GetLineAtOffset(Offset)]);
 
 		Session->RequestScrollToLatest();
 		View->Refresh();
@@ -216,6 +274,10 @@ namespace Durin::MainFrame
 		View->Refresh();
 		Root.Update();
 		EXPECT_FLOAT_EQ(240.f, List->GetScrollMetrics().Offset);
+		List->SetScrollOffset(List->GetScrollMetrics().MaxOffset());
+		Root.Update();
+		View->Refresh();
+		EXPECT_TRUE(Session->bAutoScroll);
 	}
 
 	TEST_F(FConsoleToolTests, CompletingProgressDuringCancelPressCannotInvokeReplacementAction)

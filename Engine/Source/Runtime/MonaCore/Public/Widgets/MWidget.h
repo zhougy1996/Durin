@@ -599,6 +599,9 @@ namespace Durin
 		auto GetOffset() const -> float { return Offset; }
 		auto GetLineHeight() const -> float { return LineHeight; }
 		auto IsPendingRefresh() const -> bool { return bRefresh; }
+		// Measured lists use the line height as a minimum and an offscreen estimate.
+		MONACORE_API auto GetLineOffset(int32 Index) const -> float;
+		MONACORE_API auto GetLineAtOffset(float Position) const -> int32;
 		MONACORE_API auto GetContentHeight() const -> float;
 		MONACORE_API auto GetScrollMetrics() const -> FMonaTableScrollMetrics;
 		MONACORE_API auto SetScrollOffset(float Value) -> bool;
@@ -628,6 +631,9 @@ namespace Durin
 		MONACORE_API auto RevealRect(FMonaRect Target) -> float final;
 		auto HasDynamicChildren() const -> bool final { return true; }
 		auto ApplyOffset(float Value) -> bool;
+		friend class MListView;
+		// Empty for uniform tables. Otherwise includes a trailing total-height sentinel.
+		std::vector<float> LineOffsets;
 		const float LineHeight;
 		float Offset = 0, PublishedOffset = 0;
 		uint64 Generation = 0;
@@ -635,7 +641,7 @@ namespace Durin
 		FOnScrolled OnScrolled;
 	};
 
-	// Fixed-height rows. A generator receives only detached widgets for recycling.
+	// Fixed-height by default. A generator receives only detached widgets for recycling.
 	class MListView : public MTableViewBase
 	{
 	public:
@@ -648,6 +654,8 @@ namespace Durin
 		MONACORE_API auto RefreshItems(int32 Count) -> bool;
 		MONACORE_API virtual auto RefreshItems(FSource Items) -> bool;
 		auto GetItemsSource() const -> FSource { return Source; }
+		// Keyed lists can retain measured heights across source refreshes.
+		MONACORE_API auto EnableMeasuredRows() -> void;
 		MONACORE_API auto RebuildList() -> void;
 
 		using FSelectionChanged = std::function<void(const FMonaListSelectionModel&, EMonaSelectInfo)>;
@@ -721,6 +729,7 @@ namespace Durin
 		friend class MTableRowBase;
 		FOnMouseButtonDoubleClick OnMouseButtonDoubleClick;
 		uint64 RowInteractionRevision = 0;
+		auto MeasureRows() -> float;
 		auto UpdateRows(int32 Begin, int32 End, bool Reset) -> void;
 		auto SelectOnClick(FMonaListItemId Item, EKeyModFlags Mods) -> void;
 		auto RequestRefresh() -> void;

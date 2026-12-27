@@ -22,6 +22,8 @@ namespace Durin::MainFrame
 		Error
 	};
 
+	enum class EConsoleIssue { None, Warning, Error };
+
 	// Stores one timestamped, searchable console entry.
 	struct FConsoleRecord
 	{
@@ -30,6 +32,7 @@ namespace Durin::MainFrame
 		std::string Text;
 		uint64 Id = 0;
 
+		auto Issue() const -> EConsoleIssue;
 		auto Matches(ELogLevel Minimum, std::string_view Search) const -> bool;
 	};
 

@@ -7,9 +7,22 @@ namespace Durin
 	{
 	}
 
+	auto MTableViewBase::GetLineOffset(int32 Index) const -> float
+	{
+		Index = std::clamp(Index, 0, GetLineCount());
+		return LineOffsets.empty() ? std::min(std::numeric_limits<float>::max(), Index * LineHeight) : LineOffsets[Index];
+	}
+
+	auto MTableViewBase::GetLineAtOffset(float Position) const -> int32
+	{
+		if (!(Position > 0)) return 0;
+		if (LineOffsets.empty()) return static_cast<int32>(std::min(double(GetLineCount()), double(Position) / LineHeight));
+		return static_cast<int32>(std::upper_bound(LineOffsets.begin(), LineOffsets.end(), Position) - LineOffsets.begin() - 1);
+	}
+
 	auto MTableViewBase::GetContentHeight() const -> float
 	{
-		return std::min(std::numeric_limits<float>::max(), GetLineCount() * LineHeight);
+		return GetLineOffset(GetLineCount());
 	}
 
 	auto MTableViewBase::GetScrollMetrics() const -> FMonaTableScrollMetrics
@@ -21,8 +34,8 @@ namespace Durin
 	auto MTableViewBase::LineBounds(int32 Index) const -> FMonaRect
 	{
 		auto Row = GetArrangedBounds();
-		Row.Min.y += Index * LineHeight - Offset;
-		Row.Max.y = Row.Min.y + LineHeight;
+		Row.Max.y = Row.Min.y + GetLineOffset(Index + 1) - Offset;
+		Row.Min.y += GetLineOffset(Index) - Offset;
 		return Row;
 	}
 
@@ -98,12 +111,14 @@ namespace Durin
 		ApplyOffset(ResolveOffset(Reset));
 		const auto Clip = GetArrangedClip();
 		const double Top = static_cast<double>(Offset) - GetArrangedBounds().Min.y;
-		const double Count = GetLineCount();
-		auto ClampIndex = [Count](double Index) {
-			return static_cast<int32>(std::clamp(Index, 0., Count));
-		};
-		const int32 Begin = ClampIndex(std::floor((Top + Clip.Min.y) / LineHeight));
-		const int32 End = Clip.Max.y > Clip.Min.y ? ClampIndex(std::ceil((Top + Clip.Max.y) / LineHeight)) : Begin;
+		const int32 Begin = GetLineAtOffset(static_cast<float>(Top + Clip.Min.y));
+		int32 End = Begin;
+		if (Clip.Max.y > Clip.Min.y)
+		{
+			const float Bottom = static_cast<float>(Top + Clip.Max.y);
+			End = GetLineAtOffset(Bottom);
+			if (End < GetLineCount() && GetLineOffset(End) < Bottom) ++End;
+		}
 		const float Applied = Offset;
 		RegenerateItems(Begin, End, Reset);
 		if (bRefresh || Applied != Offset || PublishedOffset == Offset) return;

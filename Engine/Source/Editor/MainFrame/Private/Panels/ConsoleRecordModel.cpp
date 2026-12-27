@@ -3,6 +3,15 @@
 
 namespace Durin::MainFrame
 {
+	auto FConsoleRecord::Issue() const -> EConsoleIssue
+	{
+		if (Type == EConsoleRecordType::Error || (Type == EConsoleRecordType::Log && Log.Level >= ELogLevel::Error))
+			return EConsoleIssue::Error;
+		if (Type == EConsoleRecordType::HistoryGap || (Type == EConsoleRecordType::Log && Log.Level == ELogLevel::Warn))
+			return EConsoleIssue::Warning;
+		return EConsoleIssue::None;
+	}
+
 	auto FConsoleRecord::Matches(ELogLevel Minimum, std::string_view Search) const -> bool
 	{
 		using StringUtils::ContainsInsensitive;

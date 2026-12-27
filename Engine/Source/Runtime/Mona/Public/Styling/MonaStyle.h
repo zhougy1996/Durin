@@ -224,7 +224,7 @@ namespace Durin
 	{
 		std::optional<uint32> WindowBackground;
 		FMonaLabelStyle Label;
-		FMonaLabelStyle Heading, Caption, Shortcut, Status, Alert, ErrorText, OverlayText;
+		FMonaLabelStyle Heading, SecondaryText, Caption, Shortcut, Status, Alert, ErrorText, OverlayText;
 		FMonaFrameStyle Border;
 		FMonaButtonStyle Button;
 		FMonaButtonStyle Primary;

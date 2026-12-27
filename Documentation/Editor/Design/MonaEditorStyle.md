@@ -19,6 +19,8 @@ does not change the encoding. Missing or malformed colors keep their built-in
 defaults. Reapply appearance preferences or restart after editing a file.
 
 - `Widgets` supplies packed Mona tints for panels, controls and text.
+  `SecondaryText` gives Debug messages an intermediate emphasis between
+  `Foreground` and `Muted` using the Compact typeface.
 - `Visuals` supplies float RGBA for grids, selection, gizmos and component
   visualizers. Use `FEditorStyle::Get().GetVisuals()` at
   draw time. Use `Pixels` for measurements in base pixels that follow UI scale.
@@ -69,6 +71,7 @@ All distances are logical units measured from the top of the line. The editor re
 | Body | Segoe UI | 400 | 14 | 20 | 15 |
 | Heading | Segoe UI | 600 | 15 | 21 | 16 |
 | Caption | Segoe UI | 400 | 12 | 18 | 14 |
+| Compact | Segoe UI | 400 | 13 | 18 | 14 |
 | Numeric | Consolas | 400 | 14 | 20 | 15 |
 | Shortcut | Segoe UI | 400 | 13 | 18 | 14 |
 
@@ -96,7 +99,7 @@ Combo and tree disclosure are indicators within their named controls. Standalone
 
 Outliner rows reserve a 26-unit visibility gutter even on folders and the level root. The depth-aware expander precedes the centered 16-unit class icon and body label. At 360 units of inner width the muted type column takes 148 units at the right edge. Narrower rows return that space to the name. Both labels use end ellipsis. A hidden Actor retains a selectable row and shows a crossed eye and dimmed text. See [visibility commands](../Architecture/LevelEditing/ViewportEditing.md#outliner-visibility).
 
-Outliner and Details share Mona’s `MSearchBox`. Each host supplies the icon brushes and consumes the draft via `Refresh()`. The search strip has a magnifier, a muted hint and a clear affordance only when the query has text. Clearing restores input focus. Details places Favorites, Modified and Advanced below search using the checked tool style for active switches. Tab goes directly from search to results.
+Outliner, Details and Console share Mona’s `MSearchBox`. Each host supplies the icon brushes and consumes the draft via `Refresh()`. The search strip has a magnifier, a muted hint and a clear affordance only when the query has text. Clearing restores input focus. Details places Favorites, Modified and Advanced below search using the checked tool style for active switches. Tab goes directly from search to results.
 
 Details uses a full-width raised category band with three units above it and a one-unit grid line below. Nested groups use a transparent tool button. Filtered categories stay open without a disclosure arrow. Scalar and diagnostic rows use a nine-unit name inset, one unit above the editor and two below including the grid line. Hover spans the label and value. History tools appear together when available.
 
@@ -115,6 +118,19 @@ The tab well uses Input and the body uses Panel. A raised tab identifies the for
 [Document tabs](../../../Engine/Source/Editor/DurinEd/Private/Widgets/DocumentTabWell.cpp) reuse the dock tab button and close control. The current document keeps its underline when focus moves to Details. A separate asterisk and read-only label precede the ellipsized title. The Documents menu exposes the path for same-name documents and copies the current path without truncation. Use Tab to reach the menu, Enter to open it, the arrow keys to select an entry and Escape to dismiss it.
 
 A three-unit insertion line identifies the target tab edge. A translucent area with a focus outline shows the intended stack or split. A warning outline indicates an invalid target such as the source tab itself. The preview disappears on cancellation. Drop recomputes the proposal and the workspace rechecks the target before publication.
+
+## Console
+
+The toolbar caps search at 420 logical units. Warning and error counts use
+the corresponding mark tints. The follow toggle and clear action share
+[MIconButton](../../../Engine/Source/Runtime/Mona/Public/Widgets/MIconButton.h)
+with editor tools. The host supplies icon brushes, captions and checked state.
+
+Log levels, metadata, messages and command output share Compact metrics.
+At 100% scale the level column occupies 56 logical units. The first line
+uses 18 units plus three units of padding above and below. Each additional
+wrapped line adds 18 units. Level labels use weight 600. Fatal uses weight
+900 for its label and 700 for the message.
 
 ## Status bar
 

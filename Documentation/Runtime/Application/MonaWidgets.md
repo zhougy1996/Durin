@@ -68,7 +68,7 @@ Mounted containers with dynamic children update their child set after arrangemen
 
 ### Table viewport and pinned header
 
-[MTableViewBase](../../../Engine/Source/Runtime/MonaCore/Private/Widgets/MTableViewBase.cpp) owns a vertical, fixed-line viewport in MonaCore. A derived view supplies the line count and implements `RegenerateItems(begin, end, reset)` for the half-open range intersecting the current clip. A clipped view receives an empty range. The view decides how lines map to items, which widgets survive and how to resolve a pending scroll target. Keep the published line count nonnegative. `RequestListRefresh()` invalidates outstanding navigation requests and coalesces refreshes until layout. `IsPendingRefresh()` indicates an unpublished change.
+[MTableViewBase](../../../Engine/Source/Runtime/MonaCore/Private/Widgets/MTableViewBase.cpp) owns a vertical viewport in MonaCore. A derived view supplies the line count and implements `RegenerateItems(begin, end, reset)` for the half-open range intersecting the current clip. A clipped view receives an empty range. The view decides how lines map to items, which widgets survive and how to resolve a pending scroll target. Keep the published line count nonnegative. `RequestListRefresh()` invalidates outstanding navigation requests and coalesces refreshes until layout. `IsPendingRefresh()` indicates an unpublished change.
 
 The body owns the offset in logical units. `GetScrollMetrics()` reports the offset, viewport height and full content height, including unrealized lines. `Position()` maps the available travel to 0–1 and `ThumbFraction()` reports the visible proportion. `SetScrollOffset` and `ScrollBy` return whether the offset moved. Wheel input can bubble at either limit. Focus reveal, drag scrolling and manual scrolling share the same bounds. `SetOnScrolled` reports changed offsets after row regeneration, coalescing intermediate moves. The callback can publish another snapshot.
 
@@ -76,10 +76,17 @@ In Mona, mount [MTableView::Create(body, header)](../../../Engine/Source/Runtime
 
 ### Virtual list identity and data sources
 
-[MListView](../../../Engine/Source/Runtime/MonaCore/Private/Widgets/MListView.cpp) realizes fixed-height rows in the clipped viewport. The model owns item values, sorting and filtering. Choose one binding mode when constructing the view.
+[MListView](../../../Engine/Source/Runtime/MonaCore/Private/Widgets/MListView.cpp) realizes rows in the clipped viewport. Rows have a fixed height by default. The model owns item values, sorting and filtering. Choose one binding mode when constructing the view.
 
 - For an index generator, call `RefreshItems(count)` when the data changes. Indices identify positions until the next refresh. Each refresh discards the old bindings, even at the same count.
 - For stable items, pass a snapshot and a generator taking `FMonaListItemId` and a detached recycled row. `FMonaListItemsSource::Create` copies an ordered span of unique nonzero 64-bit IDs and builds a reverse index. Empty snapshots are valid. Zero, duplicates and counts beyond int32 return a null snapshot. `RefreshItems(snapshot)` rejects null and mismatched binding modes without disturbing the current view. Multiple lists can share a snapshot while keeping independent row widgets and scroll offsets.
+
+For wrapping content, call `EnableMeasuredRows()` on a keyed list with a
+source. The constructor height is the minimum and the estimate for unmeasured
+items. Layout measures realized rows and retains heights by item ID across
+refreshes. Use `GetLineAtOffset` and `GetLineOffset` for scroll anchors. The
+end of the content maps to the item count. Offscreen heights are estimates
+until the corresponding rows return to the viewport.
 
 Keep IDs stable across sorting and filtering. Use `FindIndex` on a snapshot for the current position. Bind callbacks to IDs by value and resolve the current model value when invoked. Publishing the same snapshot again is a no-op. Publishing a different snapshot preserves mounted rows with surviving IDs in the new viewport. The list adjusts its offset to keep a focused row at its previous screen position within scroll limits. Its exact focused descendant, draft and capture survive without another generator call. Removing an item, hiding the list or scrolling a row out cancels ownership before reuse. Returning an item later does not restore a cancelled interaction.
 

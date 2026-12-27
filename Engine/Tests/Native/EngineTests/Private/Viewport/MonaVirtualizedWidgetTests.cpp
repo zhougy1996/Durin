@@ -43,6 +43,33 @@ namespace
 		std::shared_ptr<MLabel> Name = std::make_shared<MLabel>("");
 	};
 
+	TEST(MonaVirtualizedWidgetTests, MeasuredRowsKeepHeightsByIdentityAndRespectExactEdges)
+	{
+		const FMonaListItemId Items[] = {{1}, {2}, {3}, {4}};
+		auto List = std::make_shared<MListView>(20.f, FMonaListItemsSource::Create(Items),
+			[](FMonaListItemId Id, std::shared_ptr<MWidget>) {
+				auto Box = std::make_shared<MSizeBox>();
+				Box->SetContent(std::make_shared<MLeafWidget>());
+				Box->SetConstraints({}, {.Override = Id.Value == 2 ? 60.f : 10.f});
+				return Box;
+			});
+		List->EnableMeasuredRows();
+		FMonaWidgetRoot Root;
+		ASSERT_TRUE(Root.SetSurface({300, 80}, 1) && Root.SetContent(List));
+		Root.Update();
+		EXPECT_FLOAT_EQ(List->GetContentHeight(), 120.f);
+		EXPECT_EQ(List->GetRealizedRows().size(), 2u);
+		EXPECT_EQ(List->GetLineAtOffset(79), 1);
+		EXPECT_EQ(List->GetLineAtOffset(80), 2);
+		const FMonaListItemId Reordered[] = {{2}, {4}, {1}};
+		ASSERT_TRUE(List->RefreshItems(FMonaListItemsSource::Create(Reordered)));
+		EXPECT_FLOAT_EQ(List->GetLineOffset(1), 60.f);
+		ASSERT_TRUE(List->RequestScrollIntoView({1}));
+		Root.Update();
+		EXPECT_FLOAT_EQ(List->GetOffset(), 20.f);
+		EXPECT_TRUE(List->GetVisibleRow(FMonaListItemId{1}));
+	}
+
 	TEST(MonaVirtualizedWidgetTests, RestoresViewportAcrossRefreshes)
 	{
 		const char* Path = std::getenv("DURIN_MONA_LIFECYCLE");

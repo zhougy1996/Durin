@@ -36,19 +36,6 @@ namespace Durin::ContentBrowser::Private
 		using EOrder = EMonaColumnSort;
 		constexpr std::array SortKeys{ESort::Name, ESort::Type, ESort::Size};
 
-		class MBrowserIcon final : public TMonaStyled<MImage, &FMonaStyles::Label>
-		{
-		public:
-			explicit MBrowserIcon(EEditorIcon Id) : Icon(Id) { InitializeStyle({}); }
-
-		private:
-			EEditorIcon Icon;
-			auto ApplyStyle(const FMonaLabelStyle& Style) -> void override
-			{
-				SetBrush(EditorIcon(Icon, Style.Text.Foreground));
-			}
-		};
-
 		auto ItemIcon(const FContentBrowserItem& Item) -> EEditorIcon
 		{
 			if (Item.IsFolder()) return EEditorIcon::Folder;
@@ -80,13 +67,6 @@ namespace Durin::ContentBrowser::Private
 			auto OnInput(const FMonaInput& Event) -> FMonaReply override { return {Handle(Event)}; }
 		};
 
-		class MSearchHint final : public MLabel
-		{
-		public:
-			MSearchHint() : MLabel("Search folder and subfolders", &FMonaStyles::Caption) {}
-			auto IsSelfHitTestVisible() const -> bool override { return false; }
-		};
-
 		class MFolderRow final : public MTableRow
 		{
 		public:
@@ -95,7 +75,7 @@ namespace Durin::ContentBrowser::Private
 			{
 				auto Line = std::make_shared<MHorizontalBox>();
 				Line->AddChild(std::make_shared<MTreeExpander>());
-				Line->AddChild(std::make_shared<MBrowserIcon>(EEditorIcon::Folder),
+				Line->AddChild(std::make_shared<MEditorIcon>(EEditorIcon::Folder),
 					{}, {.Padding = {2, 0, 5, 0}, .Vertical = EMonaAlign::Center});
 				Line->AddChild(Name, FMonaBoxSize::Fill(), {.Vertical = EMonaAlign::Center});
 				SetContent(Line, {.Padding = {4, 0, 4, 0}});
@@ -118,7 +98,7 @@ namespace Durin::ContentBrowser::Private
 				if (Column == "Name")
 				{
 					auto Line = std::make_shared<MHorizontalBox>();
-					Line->AddChild(std::make_shared<MBrowserIcon>(ItemIcon(Item)), {}, {.Padding = {0, 0, 5, 0}, .Vertical = EMonaAlign::Center});
+					Line->AddChild(std::make_shared<MEditorIcon>(ItemIcon(Item)), {}, {.Padding = {0, 0, 5, 0}, .Vertical = EMonaAlign::Center});
 					Line->AddChild(std::make_shared<MEllipsisLabel>(Item.GetItemName()), FMonaBoxSize::Fill(), {.Vertical = EMonaAlign::Center});
 					return Line;
 				}
@@ -197,7 +177,7 @@ namespace Durin::ContentBrowser::Private
 			Root->AddChild(Bar);
 			ResetSearch();
 			auto Options = std::make_shared<MEditorStrip>(&FMonaStyles::MenuBar);
-			Options->AddChild(std::make_shared<MBrowserIcon>(EEditorIcon::Search),
+			Options->AddChild(std::make_shared<MEditorIcon>(EEditorIcon::Search),
 				{}, {.Padding = {6, 0, 4, 0}, .Vertical = EMonaAlign::Center});
 			auto Field = std::make_shared<MOverlay>();
 			Field->AddChild(SearchSlot, 0);
@@ -1031,7 +1011,7 @@ namespace Durin::ContentBrowser::Private
 					Button->SetStyleRole(&FMonaStyles::Tool);
 					auto Group = std::make_shared<MHorizontalBox>();
 					Group->AddChild(Button);
-					Group->AddChild(std::make_shared<MBrowserIcon>(EEditorIcon::Expand), {}, {.Vertical = EMonaAlign::Center});
+					Group->AddChild(std::make_shared<MEditorIcon>(EEditorIcon::Expand), {}, {.Vertical = EMonaAlign::Center});
 					Parents->AddCommand(Group);
 				}
 				auto Menu = MMenuAnchor::CreateMenu("…", Destinations->size(),
@@ -1124,7 +1104,7 @@ namespace Durin::ContentBrowser::Private
 		bool Submitted = false;
 		std::shared_ptr<MSizeBox> Crumbs = std::make_shared<MSizeBox>();
 		std::shared_ptr<MEditorTool> Back, Forward, Import, Open, Clear, Info, Smaller, Larger, TilesButton, ListButton;
-		std::shared_ptr<MSearchHint> Hint = std::make_shared<MSearchHint>();
+		std::shared_ptr<MEditorFieldHint> Hint = std::make_shared<MEditorFieldHint>("Search folder and subfolders");
 		std::shared_ptr<MSplitter> Panes;
 		std::shared_ptr<MSizeBox> Body = std::make_shared<MSizeBox>();
 		std::shared_ptr<MTableView> Details;

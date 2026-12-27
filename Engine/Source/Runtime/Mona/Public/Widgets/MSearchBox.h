@@ -15,7 +15,10 @@ namespace Durin
 		MONA_API auto Refresh() -> std::string_view;
 
 	private:
+		MONA_API auto OnStyleChanged() -> void override;
+		MONA_API auto OnPaint(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void override;
 		std::shared_ptr<MEditableText> Input;
+		bool Focused = false;
 		std::shared_ptr<MWidget> Hint, Clear;
 	};
 }

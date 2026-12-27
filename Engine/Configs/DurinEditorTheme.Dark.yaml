@@ -6,6 +6,7 @@ Widgets:
   Input: "040506"
   Separator: "030303"
   Foreground: "CBD2D9"
+  SecondaryText: "9DA5AE"
   Muted: "6F7780"
   Disabled: "3C4149"
   Hover: "1E2329"

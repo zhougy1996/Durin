@@ -45,6 +45,7 @@ namespace Durin
 		uint32 Input = 0xff060504;
 		uint32 Separator = 0xff030303;
 		uint32 Foreground = 0xffd9d2cb;
+		uint32 SecondaryText = 0xffaea59d;
 		uint32 Muted = 0xff80776f;
 		uint32 Disabled = 0xff49413c;
 		uint32 Hover = 0xff29231e;
@@ -65,6 +66,7 @@ namespace Durin
 		float FocusWidth = 1.5f;
 		FEditorTypeface Body{"Segoe UI", 400, 14, 20, 15};
 		FEditorTypeface Heading{"Segoe UI", 600, 15, 21, 16};
+		FEditorTypeface Compact{"Segoe UI", 400, 13, 18, 14};
 		FEditorTypeface Caption{"Segoe UI", 400, 12, 18, 14};
 		FEditorTypeface Numeric{"Consolas", 400, 14, 20, 15};
 		FEditorTypeface Shortcut{"Segoe UI", 400, 13, 18, 14};

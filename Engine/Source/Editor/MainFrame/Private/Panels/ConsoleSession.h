@@ -10,6 +10,8 @@ namespace Durin::MainFrame
 	struct FConsoleSessionState;
 	class FConsoleToolAdapter;
 	auto LevelName(ELogLevel Level) -> const char*;
+	auto FormatTime(const FLogRecord& Record) -> std::array<char, 16>;
+	auto FormatConsoleMetadata(const FLogRecord& Record) -> std::string;
 	auto FormatConsoleRecord(const FConsoleRecord& Record) -> std::string;
 
 	// One log consumer for the editor session, including while the Console is hidden.
@@ -28,14 +30,21 @@ namespace Durin::MainFrame
 		auto GetRecords() const -> const std::deque<FConsoleRecord>&;
 		auto GetCommand() const -> std::string_view { return CommandText.data(); }
 		auto SetCommand(std::string_view Text) -> void;
-		auto CopyText() const -> std::string;
+		auto CopyText() -> std::string;
 		auto SetFilter(std::string_view Text, ELogLevel Minimum) -> void;
+		auto SetIssueFilter(EConsoleIssue Value) -> void;
+		auto GetIssueFilter() const -> EConsoleIssue { return IssueFilter; }
+		auto GetWarningCount() -> size_t { RefreshVisibleRecords(); return Warnings; }
+		auto GetErrorCount() -> size_t { RefreshVisibleRecords(); return Errors; }
 		auto GetFilter() const -> std::string_view { return SearchText.data(); }
 		auto GetMinimum() const -> ELogLevel { return MinimumLogLevel; }
 		auto GetRevision() const -> uint64 { return Revision; }
 		auto GetVisible() -> std::span<const size_t> { RefreshVisibleRecords(); return VisibleRecordIndices; }
 		auto ReadVisible() -> bool;
 		bool bAutoScroll = true;
+		bool bShowTime = false;
+		bool bShowSource = false;
+		bool bWrapLines = true;
 
 	private:
 		auto MarkRecordsChanged() -> void;
@@ -49,6 +58,8 @@ namespace Durin::MainFrame
 		uint64 EvictedLogRecordCount = 0;
 		std::array<char, 128> SearchText{};
 		std::array<char, 512> CommandText{};
+		EConsoleIssue IssueFilter = EConsoleIssue::None;
+		size_t Warnings = 0, Errors = 0;
 		ELogLevel MinimumLogLevel = ELogLevel::Debug;
 		std::vector<size_t> VisibleRecordIndices;
 		std::vector<std::string> History;

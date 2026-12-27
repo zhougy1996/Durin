@@ -33,12 +33,32 @@ namespace Durin
 	{
 		if (!CanChange() || !Items || !std::holds_alternative<FGenerateItem>(Generate)) return false;
 		if (Source == Items) return true;
+		if (!LineOffsets.empty())
+		{
+			std::vector<float> Next;
+			Next.reserve(Items->GetItems().size() + 1);
+			Next.push_back(0);
+			for (const auto Id : Items->GetItems())
+			{
+				const auto Old = Source->FindIndex(Id);
+				Next.push_back(Next.back() + (Old ? LineOffsets[*Old + 1] - LineOffsets[*Old] : GetLineHeight()));
+			}
+			LineOffsets = std::move(Next);
+		}
 		Source = std::move(Items);
 		if (!Source->FindIndex(LocalHighlight) || Source->IsSelectable(LocalHighlight)) LocalHighlight = {};
 		if (ScrollTarget && !Source->FindIndex(*ScrollTarget)) ScrollTarget.reset();
 		RequestRefresh();
 		NotifySelection(Selection.Reconcile(*Source), EMonaSelectInfo::Refresh);
 		return true;
+	}
+
+	auto MListView::EnableMeasuredRows() -> void
+	{
+		if (!CanChange() || !Source || !LineOffsets.empty()) return;
+		LineOffsets.resize(Source->GetItems().size() + 1);
+		for (size_t I = 0; I < LineOffsets.size(); ++I) LineOffsets[I] = I * GetLineHeight();
+		Invalidate(EMonaInvalidateWidgetReason::Arrange);
 	}
 
 	auto MListView::RebuildList() -> void
@@ -311,25 +331,54 @@ namespace Durin
 
 	auto MListView::OnArrangeChildren(FMonaRect Bounds, const FArrangeChild& Arrange) const -> void
 	{
-		float Y = Bounds.Min.y + First * GetLineHeight() - GetOffset();
+		int32 Index = First;
 		for (const auto& Child : GetChildren())
 		{
-			Arrange(*Child, {{Bounds.Min.x, Y}, {Bounds.Max.x, Y + GetLineHeight()}});
-			Y += GetLineHeight();
+			const auto Top = Bounds.Min.y + GetLineOffset(Index) - GetOffset();
+			const auto Bottom = Bounds.Min.y + GetLineOffset(++Index) - GetOffset();
+			Arrange(*Child, {{Bounds.Min.x, Top}, {Bounds.Max.x, Bottom}});
 		}
+	}
+
+	auto MListView::MeasureRows() -> float
+	{
+		const auto Rows = GetRealizedRows();
+		if (Rows.empty()) return GetOffset();
+		const auto Before = GetScrollMetrics();
+		const auto Anchor = GetLineAtOffset(Before.Offset);
+		const auto Within = Before.Offset - LineOffsets[Anchor];
+		float Delta = 0;
+		bool Changed = false;
+		size_t Index = First;
+		for (const auto& Row : Rows)
+		{
+			const float Height = std::max(GetLineHeight(), Row->GetCachedDesiredSize().y);
+			const float Bottom = LineOffsets[Index] + Height;
+			++Index;
+			Delta = Bottom - LineOffsets[Index];
+			Changed |= Delta != 0;
+			LineOffsets[Index] = Bottom;
+		}
+		if (!Changed) return Before.Offset;
+		Invalidate(EMonaInvalidateWidgetReason::Arrange);
+		if (Delta != 0)
+			for (++Index; Index < LineOffsets.size(); ++Index) LineOffsets[Index] += Delta;
+		if (Before.MaxOffset() > 0 && Before.Offset == Before.MaxOffset()) return GetScrollMetrics().MaxOffset();
+		return LineOffsets[Anchor] + Within;
 	}
 
 	auto MListView::ResolveOffset(bool Reset) -> float
 	{
 		const auto Clip = GetArrangedClip();
 		if (Clip.Max.y <= Clip.Min.y) return GetOffset();
+		const float Measured = LineOffsets.empty() || Reset ? GetOffset() : MeasureRows();
 		if (ScrollTarget)
 		{
 			const auto Index = Source->FindIndex(*ScrollTarget);
 			ScrollTarget.reset();
 			if (Index) return GetOffset() + RevealDelta(LineBounds(*Index));
 		}
-		else if (Reset && BoundSource && HasFocusWithin())
+		else if (Reset && BoundSource && HasFocusWithin() && LineOffsets.empty())
 		{
 			for (size_t I = 0; I < GetChildren().size(); ++I)
 			{
@@ -340,7 +389,7 @@ namespace Durin
 				break;
 			}
 		}
-		return GetOffset();
+		return Measured;
 	}
 
 	auto MListView::GenerateRow(int32 Index, std::shared_ptr<MWidget> Row) const -> std::shared_ptr<MWidget>

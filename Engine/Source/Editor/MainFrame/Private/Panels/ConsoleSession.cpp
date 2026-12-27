@@ -40,7 +40,7 @@ namespace Durin::MainFrame
 		}
 	}
 
-	static auto FormatTime(const FLogRecord& Record) -> std::array<char, 16>
+	auto FormatTime(const FLogRecord& Record) -> std::array<char, 16>
 	{
 		const std::time_t Time = std::chrono::system_clock::to_time_t(Record.Timestamp);
 		std::tm LocalTime{};
@@ -54,15 +54,22 @@ namespace Durin::MainFrame
 		return TimeText;
 	}
 
-	static auto FormatLog(const FLogRecord& Record) -> std::string
+	auto FormatConsoleMetadata(const FLogRecord& Record) -> std::string
 	{
-		const std::array<char, 16> TimeText = FormatTime(Record);
-		return std::format("[{}][{}][{}] {}", TimeText.data(), LevelName(Record.Level), Record.GetCategory(), Record.Message);
+		auto Text = std::format("[{}][{}][{}]", FormatTime(Record).data(), LevelName(Record.Level), Record.GetCategory());
+		if (!Record.CategoryOverride.empty() && Record.Module != Record.CategoryOverride && !Record.Module.empty())
+			Text += std::format(" [module {}]", Record.Module);
+		if (Record.ThreadId || !Record.ThreadName.empty())
+			Text += std::format(" [thread {} {}]", Record.ThreadId, Record.ThreadName);
+		if (!Record.File.empty()) Text += std::format(" [{}:{}]", Record.File, Record.Line);
+		if (!Record.Function.empty()) Text += std::format(" [{}]", Record.Function);
+		return Text;
 	}
 
 	auto FormatConsoleRecord(const FConsoleRecord& Record) -> std::string
 	{
-		return Record.Type == EConsoleRecordType::Log ? FormatLog(Record.Log) : Record.Text;
+		if (Record.Type != EConsoleRecordType::Log) return Record.Text;
+		return FormatConsoleMetadata(Record.Log) + " " + Record.Log.Message;
 	}
 
 	static auto CommonPrefix(const std::vector<std::string>& Values) -> std::string
@@ -199,8 +206,19 @@ namespace Durin::MainFrame
 		VisibleRecordIndices.clear();
 		const std::deque<FConsoleRecord>& Records = State->Records.GetRecords();
 		VisibleRecordIndices.reserve(Records.size());
+		Warnings = Errors = 0;
+		// Counts and shortcuts follow the search, independent of the saved minimum.
 		for (size_t Index = 0; Index < Records.size(); ++Index)
-			if (Records[Index].Matches(MinimumLogLevel, SearchText.data())) VisibleRecordIndices.push_back(Index);
+		{
+			const auto& Record = Records[Index];
+			if (!Record.Matches(ELogLevel::Trace, GetFilter())) continue;
+			const auto Issue = Record.Issue();
+			Warnings += Issue == EConsoleIssue::Warning;
+			Errors += Issue == EConsoleIssue::Error;
+			const bool PassesLevel = Record.Type != EConsoleRecordType::Log || Record.Log.Level >= MinimumLogLevel;
+			if (IssueFilter == EConsoleIssue::None ? PassesLevel : Issue == IssueFilter)
+				VisibleRecordIndices.push_back(Index);
+		}
 		bVisibleRecordsDirty = false;
 	}
 
@@ -288,6 +306,13 @@ namespace Durin::MainFrame
 		CommandText[Text.size()] = 0;
 	}
 
+	auto FConsoleSession::SetIssueFilter(EConsoleIssue Value) -> void
+	{
+		if (IssueFilter == Value) return;
+		IssueFilter = Value;
+		MarkRecordsChanged();
+	}
+
 	auto FConsoleSession::SetFilter(std::string_view Text, ELogLevel Minimum) -> void
 	{
 		Text = FitInput(Text, SearchText.size() - 1);
@@ -304,13 +329,13 @@ namespace Durin::MainFrame
 		return std::exchange(bScrollToLatest, false);
 	}
 
-	auto FConsoleSession::CopyText() const -> std::string
+	auto FConsoleSession::CopyText() -> std::string
 	{
 		std::string ClipboardText;
-		for (const auto& Record : GetRecords())
+		const auto& Records = GetRecords();
+		for (const auto Index : GetVisible())
 		{
-			if (!Record.Matches(MinimumLogLevel, SearchText.data())) continue;
-			ClipboardText += FormatConsoleRecord(Record);
+			ClipboardText += FormatConsoleRecord(Records[Index]);
 			ClipboardText.push_back('\n');
 		}
 		return ClipboardText;
