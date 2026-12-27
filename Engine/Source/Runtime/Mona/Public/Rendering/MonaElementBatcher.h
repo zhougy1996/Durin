@@ -5,6 +5,8 @@
 #include "Rendering/MonaArtworkAtlas.h"
 #include "Rendering/MonaSurfaceSubmission.h"
 
+namespace Durin { class FMonaWidgetRoot; }
+
 namespace Durin::Mona
 {
 	struct FMonaCachedFastPathRenderingData;
@@ -14,7 +16,7 @@ namespace Durin::Mona
 	public:
 		// One batcher per surface. Only immutable root publications may enter this path.
 		MONA_API auto AddCachedElements(const std::shared_ptr<const FMonaWindowElementList>& Elements,
-			FVector2f Logical, FVector2f Pixels) -> FMonaSurfaceSubmission;
+			FVector2f Logical, FVector2f Pixels, const FMonaWidgetRoot* Root = nullptr) -> FMonaSurfaceSubmission;
 
 		// Stateless full compilation for unretained lists and differential checks.
 		MONA_API static auto AddElements(const FMonaWindowElementList& Elements, FVector2f Logical, FVector2f Pixels,

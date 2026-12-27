@@ -32,7 +32,7 @@ namespace Durin
 
 	protected:
 		auto IsCurrent() const -> bool;
-		auto GetLastPaintStats() const { return Root.GetLastPaintStats(); }
+		auto GetWidgetRoot() const -> const FMonaWidgetRoot& { return Root; }
 		DGameEngine& Engine;
 		TWeakObjectPtr<DWorld> World;
 		TWeakObjectPtr<APlayerController> Player;

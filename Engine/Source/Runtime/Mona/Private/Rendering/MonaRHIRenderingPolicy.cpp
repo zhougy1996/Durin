@@ -150,6 +150,48 @@ namespace Durin::Mona
 		std::erase_if(Buffers.Textures, [](const auto& Pair) { return !Pair.second.bVisible; });
 	}
 
+	auto FSurfaceBuffers::UpdateInstances(FRHICommandListImmediate& Cmd, const FMonaBatchData& Batch) -> uint32
+	{
+		// Compare the final stream actually bound by this surface, after viewport compaction.
+		if (UploadedInstances == Batch.Instances) return 0;
+		const auto Previous = std::exchange(UploadedInstances, Batch.Instances);
+		const auto& Instances = Batch.GetQuads();
+		if (Instances.empty()) return 0;
+
+		constexpr uint32 Stride = sizeof(FMonaQuadInstance);
+		const auto Size = static_cast<uint32>(Instances.size()) * Stride;
+		if (Previous && Previous->size() == Instances.size())
+		{
+			// Keep one contiguous write even if several disjoint runs changed.
+			auto Unchanged = [&](size_t I) {
+				return std::memcmp(&(*Previous)[I], &Instances[I], Stride) == 0;
+			};
+			size_t First = 0, End = Instances.size();
+			while (First < End && Unchanged(First)) ++First;
+			while (First < End && Unchanged(End - 1)) --End;
+			if (First == End) return 0;
+			if (First || End < Instances.size())
+			{
+				const auto Bytes = static_cast<uint32>(End - First) * Stride;
+				Cmd.WriteBuffer(Quads, Instances.data() + First, Bytes, static_cast<uint32>(First) * Stride);
+				Cmd.Transition({Quads, ERHIAccess::TransferWrite, ERHIAccess::VertexBufferRead});
+				return Bytes;
+			}
+		}
+
+		if (!Quads || Quads->GetSize() < Size)
+		{
+			auto Desc = FRHIBufferCreateDesc::CreateVertex("MonaQuads", std::max(4096u, Size));
+			Desc.Usage |= EBufferUsageFlags::Dynamic | EBufferUsageFlags::CPUWriteDiscard;
+			Quads = GDynamicRHI->RHICreateBuffer(Cmd, Desc);
+		}
+		void* Data = GDynamicRHI->RHILockBuffer(Cmd, Quads, 0, Size, EResourceLockMode::WriteOnlyDiscard);
+		std::memcpy(Data, Instances.data(), Size);
+		GDynamicRHI->RHIUnlockBuffer(Cmd, Quads);
+		Cmd.Transition({Quads, ERHIAccess::Discard, ERHIAccess::VertexBufferRead});
+		return Size;
+	}
+
 	auto FMonaRHIRenderingPolicy::DrawElements(FRHICommandListImmediate& Cmd, FRHITexture* Back, FSurfaceResources& R,
 		FSurfaceBuffers& Buffers, const FMonaSurfaceSubmission& Submission, ERHIAccess Before, FConsumedViewportOutputs& Outputs) -> bool
 	{
@@ -181,23 +223,8 @@ namespace Durin::Mona
 			Pass.ColorClearValues[0] = FClearValueBinding(0.03f, 0.04f, 0.06f, 1.f);
 		auto Pipeline = R.Pipeline(Back->GetFormat(), Pass.RenderTargetLayout);
 		if (!Pipeline) return false;
-		const auto& Quads = Submission.BatchData.GetQuads();
 		const auto CopyStart = Review::Now();
-		auto& Buffer = Buffers.Quads[GRenderFrameCounterRenderThread % FrameInFlight];
-		if (!Quads.empty())
-		{
-			const auto Bytes = static_cast<uint32>(Quads.size() * sizeof(FMonaQuadInstance));
-			if (!Buffer || Buffer->GetSize() < Bytes)
-			{
-				auto Desc = FRHIBufferCreateDesc::CreateVertex("MonaQuads", std::max(4096u, Bytes));
-				Desc.Usage |= EBufferUsageFlags::Dynamic | EBufferUsageFlags::CPUWriteDiscard;
-				Buffer = GDynamicRHI->RHICreateBuffer(Cmd, Desc);
-			}
-			void* Data = GDynamicRHI->RHILockBuffer(Cmd, Buffer, 0, Bytes, EResourceLockMode::WriteOnlyDiscard);
-			std::memcpy(Data, Quads.data(), Bytes);
-			GDynamicRHI->RHIUnlockBuffer(Cmd, Buffer);
-			Cmd.Transition({Buffer, ERHIAccess::Discard, ERHIAccess::VertexBufferRead});
-		}
+		const auto GeometryBytes = Buffers.UpdateInstances(Cmd, Submission.BatchData);
 		const auto CopyEnd = Review::Now();
 		Cmd.Transition({Back, Before, ERHIAccess::ColorAttachmentReadWrite});
 		auto Probe = Review::CapturePasses ? Review::BeginPass(Cmd) : nullptr;
@@ -206,7 +233,7 @@ namespace Durin::Mona
 		{
 			Cmd.SetGraphicsPipelineState(*Pipeline);
 			Cmd.SetViewport(0, 0, 0, Submission.Pixels.x, Submission.Pixels.y, 1);
-			Cmd.BindVertexBuffer(0, Buffer, 0);
+			Cmd.BindVertexBuffer(0, Buffers.Quads, 0);
 			// State belongs to this pass. A skipped producer must not become
 			// the previous draw, even when it references an already bound page.
 			const FMonaScissorRect* LastScissor = nullptr;
@@ -255,12 +282,12 @@ namespace Durin::Mona
 			S.Copy = CopyEnd - CopyStart;
 			S.Prepare = Submission.PrepareMilliseconds;
 			S.BatchMilliseconds = Submission.BatchMilliseconds;
-			S.Reused = !Submission.PaintStats.Full;
-			S.Uploaded = TextureBytes + Quads.size() * sizeof(FMonaQuadInstance);
+			S.Reused = !Submission.PaintStats.Full && !Submission.PaintStats.Painted;
+			S.Uploaded = TextureBytes + GeometryBytes;
 			S.PaintItems = Submission.PaintItems;
 			S.Batches = Submission.BatchData.Batches.size();
 			S.Draws = Draws;
-			for (const auto& Slot : Buffers.Quads) if (Slot) S.Resident += Slot->GetSize();
+			if (Buffers.Quads) S.Resident += Buffers.Quads->GetSize();
 			for (const auto& Entry : Buffers.Textures) S.GlyphBytes += Entry.first->Pixels.size();
 			S.ArtworkBytes = Buffers.Images.GetPixelBytes();
 			S.Resident += (S.GlyphBytes + S.ArtworkBytes) * 2;
@@ -269,13 +296,14 @@ namespace Durin::Mona
 				Probe->Batches = Review::MeasureBatches(Submission, Bindings);
 				Probe->TextureUpload = TextureBytes;
 				Probe->FullUpdates = Submission.PaintStats.Full;
+				Probe->PartialUpdates = !Submission.PaintStats.Full && Submission.PaintStats.Painted != 0;
 				Probe->Visited = Submission.PaintStats.Visited;
 				Probe->Painted = Submission.PaintStats.Painted;
 				Probe->CompiledInstances = Submission.CompiledInstances;
 				Probe->ReusedRanges = Submission.ReusedRanges;
 				Probe->CachedBytes = Submission.CachedBytes;
 				Probe->ElementBytes = Submission.ElementBytes;
-				Probe->BatchBytes = Quads.capacity() * sizeof(FMonaQuadInstance)
+				Probe->BatchBytes = Submission.BatchData.GetQuads().capacity() * sizeof(FMonaQuadInstance)
 					+ Submission.BatchData.Batches.capacity() * sizeof(FMonaRenderBatch)
 					+ Submission.Resources.capacity() * sizeof(FMonaBatchResource) + Submission.Receipts.capacity() * sizeof(std::shared_ptr<FViewportOutputReceipt>);
 				Probe->TextureBytes = S.GlyphBytes + S.ArtworkBytes;

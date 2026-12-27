@@ -1,4 +1,5 @@
 #include "NativeDerivedDataCacheEnvironment.h"
+#include "Application/MonaApplication.h"
 #include "Rendering/MonaElementBatcher.h"
 #include "NativeTestEnvironments.h"
 #include "NativeAssetEnvironment.h"
@@ -379,6 +380,8 @@ namespace Durin
 				return Bytes;
 			};
 			const auto A = Render(Native, false);
+			EXPECT_EQ(Native.UploadedInstances, Packet.BatchData.Instances);
+			EXPECT_EQ(Render(Native, false), A);
 			const auto B = Render(Overlay, true);
 			ASSERT_EQ(A.size(), size_t(Size.x * Size.y) * 4);
 			EXPECT_EQ(A, B);
@@ -442,26 +445,35 @@ namespace Durin
 		auto NoImage = Shared, NoMask = Shared;
 		NoImage.Resources.at(Shared.BatchData.Batches.front().Image) = {};
 		NoMask.Resources.at(Shared.BatchData.Batches.front().Mask) = {};
-		FByteBuffer Actual, Expected, OnlyMask, OnlyImage;
+		Paint[2].Color = 0xff00ff00;
+		auto Changed = Mona::FMonaElementBatcher::AddElements(Paint, Size, Size, &Atlas);
+		FByteBuffer Actual, Expected, OnlyMask, OnlyImage, Partial, Reference, Restored;
 		EnqueueRenderCommand("MixedSurfaceReadback", [&](FRHICommandListImmediate& Cmd) {
 			FValidationFrame Frame(Cmd);
 			Mona::FSurfaceBuffers Buffers;
-			auto Render = [&](Mona::FMonaSurfaceSubmission& Packet, FByteBuffer& Bytes) {
+			auto Render = [&](Mona::FMonaSurfaceSubmission& Packet, FByteBuffer& Bytes, Mona::FSurfaceBuffers& Storage) {
 				auto Target = GDynamicRHI->RHICreateTexture(Cmd,
 					FRHITextureCreateDesc::Create2D("MixedSurface", 64, 16, EPixelFormat::RGBA8_UNORM)
 						.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::CPUReadback));
 				ASSERT_TRUE(Target);
 				FConsumedViewportOutputs Outputs;
-				ASSERT_TRUE(Mona::FMonaRHIRenderingPolicy::DrawElements(Cmd, Target, *Resources, Buffers, Packet, ERHIAccess::Discard, Outputs));
+				ASSERT_TRUE(Mona::FMonaRHIRenderingPolicy::DrawElements(Cmd, Target, *Resources, Storage, Packet, ERHIAccess::Discard, Outputs));
 				ASSERT_TRUE(GDynamicRHI->RHIReadTexture2D(Cmd, Target, 0, 0, Bytes));
 			};
-			Render(Separate, Expected);
-			Render(Shared, Actual);
-			Render(NoImage, OnlyMask);
-			Render(NoMask, OnlyImage);
+			Render(Separate, Expected, Buffers);
+			Render(Shared, Actual, Buffers);
+			Render(NoImage, OnlyMask, Buffers);
+			Render(NoMask, OnlyImage, Buffers);
+			Render(Changed, Partial, Buffers);
+			Render(Shared, Restored, Buffers);
+			Mona::FSurfaceBuffers Fresh;
+			Render(Changed, Reference, Fresh);
 		});
 		FlushRenderingCommands();
 		ASSERT_EQ(Actual.size(), 64u * 16 * 4);
+		EXPECT_NE(Actual, Partial);
+		EXPECT_EQ(Reference, Partial);
+		EXPECT_EQ(Actual, Restored);
 		ASSERT_EQ(Expected.size(), Actual.size());
 		ASSERT_EQ(OnlyMask.size(), Actual.size());
 		ASSERT_EQ(OnlyImage.size(), Actual.size());

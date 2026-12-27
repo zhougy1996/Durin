@@ -202,6 +202,13 @@ namespace Durin
 			auto& Leaves = Root->DirtyLeaves;
 			if (Leaves.empty() || Leaves.back() != this) Leaves.push_back(this);
 		}
+		if ((Reason == EMonaDirty::Paint || Reason == EMonaDirty::MeasureLeaf)
+			&& !Root->bPaint && GetArrangedGeometry().IsArranged())
+		{
+			Root->Entries[ArrangementIndex].bNeedsPaint = true;
+			Root->bPartialPaint = true;
+			return;
+		}
 		if (Reason == EMonaDirty::Layout)
 		{
 			// Virtual rows can change while sibling lists still need this arrangement.

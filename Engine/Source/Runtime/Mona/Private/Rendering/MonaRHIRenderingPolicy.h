@@ -12,7 +12,9 @@ namespace Durin::Mona
 {
 	struct FSurfaceBuffers
 	{
-		std::array<FBufferRHIRef, FrameInFlight> Quads;
+		FBufferRHIRef Quads;
+		std::shared_ptr<const std::vector<FMonaQuadInstance>> UploadedInstances;
+		auto UpdateInstances(FRHICommandListImmediate& Cmd, const FMonaBatchData& Batch) -> uint32;
 		FSurfaceImageCache Images;
 		struct FRun
 		{

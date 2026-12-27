@@ -289,6 +289,7 @@ namespace Durin
 		Widget.OnArrangeChildren(Geometry.Bounds, {[&](MWidget& Child, FMonaRect ChildBounds) {
 			if (Child.GetParent().get() == &Widget) Arrange(Child, Geometry.MakeChild(ChildBounds));
 		}});
+		if (Geometry.IsArranged()) Entries[Widget.ArrangementIndex].SubtreeEnd = Entries.size();
 	}
 
 	auto FMonaWidgetRoot::FWeakWidgetPath::Contains(const MWidget* Widget) const -> bool
@@ -556,7 +557,7 @@ namespace Durin
 				Leaf->Measure();
 				if (Leaf->Desired != Previous)
 				{
-					bLayout = bMeasure = true;
+					bPaint = bLayout = bMeasure = true;
 					break;
 				}
 			}
@@ -580,23 +581,58 @@ namespace Durin
 		if (bTraversing || bDispatch) return Snapshot;
 		LastPaint = {};
 		if (!Menus.PendingRow.expired()) Menus.UpdatePending(*this, TimeSeconds ? *TimeSeconds : FTime::Seconds());
-		if (!bPaint && !bRefreshHover && Style == RequestedStyle() && !IsDragDropping()) return Snapshot;
+		if (!bPaint && !bPartialPaint && !bRefreshHover && Style == RequestedStyle() && !IsDragDropping()) return Snapshot;
 		RefreshLayout();
 		if (IsDragDropping()) UpdateDrag(DeltaSeconds);
-		if (!bPaint) return Snapshot;
+		if (!bPaint && !bPartialPaint) return Snapshot;
 		bTraversing = true;
 		auto Output = std::make_shared<FMonaWindowElementList>();
 		if (Snapshot) Output->reserve(Snapshot->size());
-		LastPaint = {Entries.size(), 0, true};
-		auto Paint = [&](std::span<const FEntry> Range, FMonaWindowElementList& Out) {
-			for (const auto& Entry : Range)
-				if (auto Widget = Entry.Widget.lock())
-				{
-					++LastPaint.Painted;
-					Widget->OnPaint(Out, Entry.Geometry.Bounds, Entry.Geometry.PaintClip);
-				}
+
+		// Revisions identify a publication across roots without retaining widgets or snapshots.
+		static std::atomic<uint64> NextRevision{1};
+		const auto Revision = NextRevision.fetch_add(1, std::memory_order_relaxed);
+		const bool Retain = !GetMenuCount() && !IsDragDropping();
+		const bool Full = bPaint || !Retain || PaintRanges.empty();
+		LastPaint = {Entries.size(), 0, Full};
+		PaintRanges.resize(Retain ? PopupStart : 0);
+		auto Paint = [&](const FEntry& Entry, FMonaWindowElementList& Out) {
+			if (auto Widget = Entry.Widget.lock())
+			{
+				++LastPaint.Painted;
+				Widget->OnPaint(Out, Entry.Geometry.Bounds, Entry.Geometry.PaintClip);
+			}
 		};
-		Paint(std::span(Entries).first(PopupStart), *Output);
+
+		// Arrangement is depth first. A container can affect every descendant's paint
+		// (for example, inherited enabled state), but never a sibling subtree.
+		size_t DirtyEnd = Full ? PopupStart : 0;
+		size_t CopyFrom = 0;
+		auto CopyUntil = [&](size_t End) {
+			if (CopyFrom < End)
+				Output->insert(Output->end(), Snapshot->begin() + CopyFrom, Snapshot->begin() + End);
+		};
+		for (size_t I = 0; I < PopupStart; ++I)
+		{
+			auto& Entry = Entries[I];
+			if (std::exchange(Entry.bNeedsPaint, false)) DirtyEnd = std::max(DirtyEnd, Entry.SubtreeEnd);
+			auto* Cached = Retain ? &PaintRanges[I] : nullptr;
+			if (I >= DirtyEnd)
+			{
+				// Defer the copy so consecutive clean widgets share one insertion.
+				Cached->First = Output->size() + (Cached->First - CopyFrom);
+				continue;
+			}
+			if (!Full)
+			{
+				CopyUntil(Cached->First);
+				CopyFrom = Cached->First + Cached->Count;
+			}
+			const auto First = Output->size();
+			Paint(Entry, *Output);
+			if (Cached) *Cached = {First, Output->size() - First, Revision};
+		}
+		if (!Full) CopyUntil(Snapshot->size());
 		for (size_t I = 0; I < GetMenuCount(); ++I)
 		{
 			auto& Menu = Menus.Stack[I];
@@ -605,11 +641,11 @@ namespace Durin
 			Menu.Layer = {};
 			if (!PopupWorkArea)
 			{
-				Paint(Range, *Output);
+				for (const auto& Entry : Range) Paint(Entry, *Output);
 				continue;
 			}
 			auto Layer = std::make_shared<FMonaWindowElementList>();
-			Paint(Range, *Layer);
+			for (const auto& Entry : Range) Paint(Entry, *Layer);
 			const auto Bounds = Menu.Content->GetArrangedClip();
 			for (auto& Element : *Layer)
 			{
@@ -628,6 +664,7 @@ namespace Durin
 		if (IsDragDropping() && PointerPixels)
 			Session.Event.Operation->OnPaint(*Output, Session.Event.Pointer.Position, Surface.Clip);
 		Snapshot = std::move(Output);
+		bPartialPaint = false;
 		bPaint = false;
 		bTraversing = false;
 		return Snapshot;

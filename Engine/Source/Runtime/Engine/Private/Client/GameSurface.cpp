@@ -201,13 +201,13 @@ namespace Durin
 		const double Start = Mona::Review::Now();
 		auto List = Paint(Logical);
 		if (!List) return {};
-		auto Submission = Batcher.AddCachedElements(List, Logical, Viewport->GetDesiredSize());
+		auto Submission = Batcher.AddCachedElements(List, Logical, Viewport->GetDesiredSize(), &GetWidgetRoot());
 		if (Mona::Review::CaptureSurfaces)
 		{
 			Submission.PrepareMilliseconds = Mona::Review::Now() - Start;
 			Submission.SurfaceId = reinterpret_cast<uint64>(Viewport.get());
 			Submission.Generation = Generation;
-			Submission.PaintStats = GetLastPaintStats();
+			Submission.PaintStats = GetWidgetRoot().GetLastPaintStats();
 		}
 		auto Draw = Renderer.Prepare(std::move(Submission));
 		if (!Draw || !Presented) return Draw;

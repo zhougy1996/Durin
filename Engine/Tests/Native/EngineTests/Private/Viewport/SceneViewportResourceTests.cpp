@@ -289,7 +289,7 @@ namespace Durin
 		ASSERT_TRUE(Root.SetSurface(Size, 1.5f));
 		Mona::FMonaElementBatcher Batcher;
 		auto Submit = [&] {
-			return Batcher.AddCachedElements(Root.Update(0), Size, Size * 1.5f);
+			return Batcher.AddCachedElements(Root.Update(0), Size, Size * 1.5f, &Root);
 		};
 		const auto First = Submit();
 		ASSERT_EQ(First.Receipts.size(), 2u);
@@ -311,6 +311,33 @@ namespace Durin
 		EXPECT_EQ(Second.Receipts[0], First.Receipts[0]);
 		EXPECT_NE(First.Receipts[1], Second.Receipts[1]);
 		EXPECT_EQ(Second.Receipts[1], Camera->GetOutputReceipt());
+		Pane->Refresh(true, "Ready", 120);
+		const auto Updated = Root.Update(0);
+		ASSERT_NE(Updated, Elements);
+		EXPECT_FALSE(Root.GetLastPaintStats().Full);
+		EXPECT_EQ(Root.GetLastPaintStats().Painted, 1u);
+		ASSERT_EQ(Updated->size(), Elements->size());
+		size_t Changed = 0;
+		for (size_t I = 0; I < Updated->size(); ++I)
+			if ((*Updated)[I].Text != (*Elements)[I].Text) ++Changed;
+		EXPECT_EQ(Changed, 1u);
+		const auto Partial = Submit();
+		EXPECT_GT(Partial.CompiledInstances, 0u);
+		EXPECT_LT(Partial.CompiledInstances, Partial.BatchData.GetQuads().size());
+		EXPECT_GT(Partial.ReusedRanges, 0u);
+		EXPECT_EQ(Partial.Receipts, Second.Receipts);
+		EXPECT_TRUE(Main->ConsumeDisplayRequest());
+		EXPECT_TRUE(Camera->ConsumeDisplayRequest());
+		EXPECT_EQ(Root.Update(0), Updated);
+		Root.RequestFullRebuild();
+		const auto Rebuilt = Root.Update(0);
+		ASSERT_EQ(Updated->size(), Rebuilt->size());
+		for (size_t I = 0; I < Updated->size(); ++I)
+		{
+			EXPECT_EQ((*Updated)[I].Bounds.Min, (*Rebuilt)[I].Bounds.Min);
+			EXPECT_EQ((*Updated)[I].Bounds.Max, (*Rebuilt)[I].Bounds.Max);
+			EXPECT_EQ((*Updated)[I].Text, (*Rebuilt)[I].Text);
+		}
 		Pane->SetCamera({}, 0);
 		const auto Hidden = Submit();
 		EXPECT_TRUE(Main->ConsumeDisplayRequest());

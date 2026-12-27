@@ -47,7 +47,7 @@ namespace Durin::LevelEditor
 			}
 			Bar->AddChild(Status, FMonaBoxSize::Fill(), {.Padding = {4, 0, 6, 0},
 				.Horizontal = EMonaAlign::End, .Vertical = EMonaAlign::Center});
-			Bar->AddChild(FrameRate, {.Limits = {76, 76}}, {.Padding = {0, 0, 8, 0},
+			Bar->AddChild(FrameRate, {.Limits = {FrameRateWidth, FrameRateWidth}}, {.Padding = {0, 0, 8, 0},
 				.Horizontal = EMonaAlign::End, .Vertical = EMonaAlign::Center});
 			AddChild(Bar);
 
@@ -112,7 +112,26 @@ namespace Durin::LevelEditor
 		bool Compact = false;
 		bool AllowExecution = false;
 		int DisplayedFps = 0;
-		std::shared_ptr<MLabel> FrameRate = std::make_shared<MLabel>("-- FPS", &FMonaStyles::Label);
+		// Keep the toolbar geometry stable across digit changes, including 99 -> 100.
+		static constexpr float FrameRateWidth = 76;
+		class MFrameRateLabel final : public MLabel
+		{
+		public:
+			MFrameRateLabel() : MLabel("-- FPS", &FMonaStyles::Label) {}
+
+			auto ComputeDesiredSize() const -> FVector2f override
+			{
+				return {FrameRateWidth, MLabel::ComputeDesiredSize().y};
+			}
+
+			auto OnPaint(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void override
+			{
+				if (const auto& Run = GetTextLayout())
+					Bounds.Min.x = std::max(Bounds.Min.x, Bounds.Max.x - Run->Size.x - 2 * GetStyle().Insets().x);
+				MLabel::OnPaint(Out, Bounds, Clip);
+			}
+		};
+		std::shared_ptr<MFrameRateLabel> FrameRate = std::make_shared<MFrameRateLabel>();
 		std::shared_ptr<MLevelViewport> Scene;
 		std::shared_ptr<MViewport> Preview;
 		std::vector<std::shared_ptr<MEditorTool>> Tools;

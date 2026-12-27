@@ -95,6 +95,14 @@ namespace Durin
 
 	using FMonaWindowElementList = std::vector<FMonaDrawElement>;
 
+	// One range per arranged widget in paint order. A revision survives only while
+	// the widget's published elements are reused, even if preceding ranges move.
+	struct FMonaWidgetPaintRange
+	{
+		size_t First = 0, Count = 0;
+		uint64 Revision = 0;
+	};
+
 	struct FMonaPaintStats
 	{
 		uint64 Visited = 0, Painted = 0;

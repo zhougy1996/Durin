@@ -382,7 +382,7 @@ namespace Durin::Mona
 				PreparePopup();
 			}
 			if (!Surfaces.contains(Window.get())) continue;
-			Surface->Submission = Surface->Batcher.AddCachedElements(Paint, Surface->Logical, Pixels);
+			Surface->Submission = Surface->Batcher.AddCachedElements(Paint, Surface->Logical, Pixels, &Root);
 			if (const auto* Style = Surface->Root.GetPublishedStyle())
 				Surface->Submission->WindowBackground = Style->Values.WindowBackground;
 			if (Review::CaptureSurfaces)

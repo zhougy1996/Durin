@@ -78,6 +78,12 @@ namespace Durin
 		// Differential reference. Request before Update, outside traversal or dispatch.
 		auto RequestFullRebuild() -> void { bMeasure = bLayout = bPaint = true; }
 		auto GetLastPaintStats() const -> FMonaPaintStats { return LastPaint; }
+		// Borrowed until the next update. Composited lists do not share the root's ranges.
+		auto GetPaintRanges(const FMonaWindowElementList& List) const -> std::span<const FMonaWidgetPaintRange>
+		{
+			if (&List != Snapshot.get()) return {};
+			return PaintRanges;
+		}
 		auto GetSnapshot() const -> std::shared_ptr<const FMonaWindowElementList> { return Snapshot; }
 		auto GetPublishedStyle() const -> const FMonaStyleSet* { return Style.get(); }
 		auto GetStyleSource() const -> const std::shared_ptr<const FMonaStyleSource>& { return StyleSource; }
@@ -123,6 +129,8 @@ namespace Durin
 		{
 			std::weak_ptr<MWidget> Widget;
 			FMonaGeometry Geometry;
+			size_t SubtreeEnd = 0;
+			bool bNeedsPaint = false;
 		};
 
 		auto FlushEdits() -> void;
@@ -264,6 +272,8 @@ namespace Durin
 		bool bMeasure = true;
 		FMonaPaintStats LastPaint;
 		bool bPaint = true;
+		bool bPartialPaint = false;
+		std::vector<FMonaWidgetPaintRange> PaintRanges;
 		bool bTraversing = false;
 		bool bDispatch = false;
 		bool bFlushing = false;
