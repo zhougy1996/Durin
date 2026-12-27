@@ -1,7 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "RHIDefinitions.h"
+#include "Shader/ShaderParameterSchema.h"
 
 #include "Materials/MaterialCustomOutput.h"
 #include "Materials/MaterialPreshader.h"
@@ -72,8 +72,6 @@ namespace Durin
 	auto ValidateMaterialShaderBindings(const FShaderReflectionData& Reflection, const FShaderParameterSchema& Schema,
 		EShaderFrequency Frequency)
 		-> std::expected<std::vector<FMaterialShaderBinding>, std::string>;
-	auto FinalizeMaterialCompilationOutput(FMaterialCompilationOutput& Output, const FMaterialRenderLayout& Layout,
-		const FShaderTargetIdentity& Target, std::span<FMaterialCompiledShader> Stages, std::vector<FMaterialProgramDiagnostic>& Diagnostics, const FMaterialShaderMapLayout& Selected) -> bool;
 	auto BuildMaterialShaderMapId(FMaterialCompilerEnvironment& OutEnvironment, const DMaterialInterface& Material,
 		const FMaterialCompilationConfiguration& Configuration, FMaterialShaderMapLayoutPtr& Selection,
 		std::optional<FShaderTargetIdentity> CookTarget = {}) -> std::expected<FMaterialShaderMapId, std::string>;
@@ -130,10 +128,20 @@ namespace Durin
 		std::span<const FMaterialCompilerParameterDeclaration> Inputs, const FMaterialCompilerResourceLimits& Limits)
 		-> FUniformProgramResult;
 
+	struct FMaterialParameterSchemas
+	{
+		FShaderParameterSchema Base;
+		std::map<std::string, FShaderParameterSchema, std::less<>> ByType;
+
+		auto FindOrBuild(const std::string& Type, const FMaterialRenderLayout& Layout, std::span<const FMaterialParameterCollectionLayout> Collections)
+			-> std::expected<const FShaderParameterSchema*, std::string>;
+	};
+
 	// Detached CPU product. Shader binaries and publication success exist only in the map.
 	struct FMaterialTranslatedProgram : FMaterialCompilationOutput
 	{
 		FUniformProgram UniformProgram;
+		FMaterialParameterSchemas ParameterSchemas;
 		EMaterialProgramStatus Status = EMaterialProgramStatus::Error;
 		FMaterialShaderMapId Identity;
 		std::string CompilerIdentity;
@@ -171,8 +179,9 @@ namespace Durin
 
 	auto PrepareMaterialProgram(const MIR::FGraphSnapshot& Input, const FMaterialCompilerEnvironment& Environment,
 		const FMaterialShaderMapLayout& Selection) -> FMaterialProgramPreparationResult;
-	auto BuildMaterialCompilationOutput(const FMaterialRenderLayout& Layout,
+	auto FinalizeMaterialCompilationOutput(FMaterialTranslatedProgram& Output, std::span<FMaterialCompiledShader> Stages,
+		std::vector<FMaterialProgramDiagnostic>& Diagnostics) -> bool;
+	auto BuildMaterialCompilationOutput(FMaterialTranslatedProgram& Result, FUniformProgram Uniforms,
 		std::span<const FMaterialParameterCollectionLayout> Collections,
-		const FMaterialStaticProperties& Properties, const FMaterialCompilerEnvironment& Environment,
-		const FLinkedMaterialEvaluation& Evaluation, const FMaterialShaderMapLayout& Shaders) -> FMaterialCompilationOutput;
+		const FMaterialStaticProperties& Properties, const FMaterialCompilerEnvironment& Environment) -> FShaderOperationResult;
 }

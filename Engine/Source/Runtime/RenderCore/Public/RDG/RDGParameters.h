@@ -7,7 +7,6 @@
 
 namespace Durin
 {
-	struct FShaderParameterBinding;
 	struct FRHIShaderParameterResource;
 
 	// Carries a graph-local texture handle and its exact runtime subresource range.

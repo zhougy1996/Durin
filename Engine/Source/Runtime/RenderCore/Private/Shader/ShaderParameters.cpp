@@ -46,8 +46,8 @@ namespace Durin
 		{
 			checkf(Binding.ArraySize > 0 && Binding.Offset <= Bytes.size()
 				&& Binding.ArraySize <= (Bytes.size() - Binding.Offset) / sizeof(Element),
-				"Shader parameter binding '{}' is out of bounds (offset {}, array size {}, struct size {})",
-				Binding.Name, Binding.Offset, Binding.ArraySize, Bytes.size());
+				"Shader set {}, binding {} is out of bounds (offset {}, array size {}, struct size {})",
+				Binding.SetIndex, Binding.BindingIndex, Binding.Offset, Binding.ArraySize, Bytes.size());
 			for (uint32 Index = 0; Index < Binding.ArraySize; ++Index)
 			{
 				const auto* Address = Bytes.data() + Binding.Offset + Index * sizeof(Element);
@@ -75,7 +75,8 @@ namespace Durin
 			const auto* Views = reinterpret_cast<const Ref*>(Pass + Binding.Offset);
 			for (uint32 Index = 0; Index < Binding.ArraySize; ++Index)
 			{
-				requiref(Views[Index], "Parameter '{}[{}]' is unavailable for required shader", Binding.Name, Index);
+				requiref(Views[Index], "Shader set {}, binding {}, element {} is unavailable",
+					Binding.SetIndex, Binding.BindingIndex, Index);
 				auto* View = Views[Index]->GetRHI();
 				require(View);
 				Resources.push_back({.Resource = View, .SetIndex = Binding.SetIndex, .BindingIndex = Binding.BindingIndex,

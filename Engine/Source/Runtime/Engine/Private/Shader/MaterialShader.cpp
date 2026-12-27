@@ -6,46 +6,24 @@
 
 namespace Durin
 {
-	auto FMaterialShaderParameters::Validate(const FShaderParameterMap& Map, const FShaderParameterBindings& Fields,
-			EShaderTypeCategory Category) const
-		-> FShaderOperationResult
+	namespace
 	{
-		if (Bindings.size() != Map.GetParameterAllocations().size())
-			return std::unexpected("Incomplete material parameter map");
-		std::set<std::string_view> Names;
-		for (const auto& Binding : Bindings)
+		class FMaterialShaderContent final : public FShaderMapBase
 		{
-			const auto* Slot = Map.FindParameterAllocation(Binding.Name);
-			if (!Slot || !Names.insert(Binding.Name).second || Slot->SetIndex != Binding.SetIndex
-				|| Slot->BaseIndex != Binding.BindingIndex || Slot->Size != Binding.ArraySize || Slot->Type != Binding.Type)
-				return std::unexpected(std::format("Invalid material allocation '{}'", Binding.Name));
-			const auto Field = Fields.Find(Binding.Name);
-			if (!Field)
-			{
-				if (Category != EShaderTypeCategory::MeshMaterial && Binding.OwnerName == "VertexFactory")
-					return std::unexpected("Vertex factory field on a non-mesh shader");
-				continue;
-			}
-			if (Field->OwnerName != Binding.OwnerName || Field->Scope != Binding.Scope || GetBindingType(Field->Type) != Binding.Type)
-				return std::unexpected(std::format("Invalid material parameter ownership for '{}'", Binding.Name));
-		}
-		return {};
+		public:
+			std::vector<FMaterialShaderBindingLayout> Layouts;
+		};
 	}
 
 	FMaterialShaderBindingLayout::FMaterialShaderBindingLayout(std::span<const FMaterialShaderBinding> Bindings, EShaderTypeCategory Category)
 	{
-		std::set<std::pair<uint32, uint32>> Seen;
-		std::set<std::string> Names;
 		for (const auto& B : Bindings)
 		{
-			if (B.Name.empty() || B.OwnerName.empty() || !B.ArraySize || B.ArraySize > 1024
-				|| !IsValidBindingType(B.Type)
-				|| !Seen.emplace(B.SetIndex, B.BindingIndex).second || !Names.insert(B.Name).second) return;
 			// The material supplies only its own resources and fullscreen view constants.
 			const bool DirectView = B.OwnerName == "View" && Category == EShaderTypeCategory::Material;
 			if (B.OwnerName != "Material" && !DirectView) continue;
-			FEntry E;
-			static_cast<FMaterialShaderBinding&>(E) = B;
+			if (B.ArraySize != 1) return;
+			FEntry E{B.SetIndex, B.BindingIndex, B.ResourceIndex, B.ConstantBufferSize, B.Type};
 			if (DirectView) E.Storage = EStorage::View;
 			else if (B.QualifiedName.starts_with("Material.Texture.")) E.Storage = EStorage::Texture;
 			else if (B.QualifiedName.starts_with("Material.Sampler.")) E.Storage = EStorage::Sampler;
@@ -59,39 +37,22 @@ namespace Durin
 	FMaterialShader::FMaterialShader(CompiledShaderInitializerType&& Initializer)
 		: FShader(std::move(Initializer))
 		, PermutationId(Initializer.PermutationId)
-		, MaterialBindings(static_cast<const FMaterialShaderParameters&>(*Initializer.Parameters).Bindings, Initializer.Type->GetCategory())
 	{
+		if (const auto* Content = dynamic_cast<const FMaterialShaderContent*>(&Initializer.ShaderMap))
+			MaterialBindings = &Content->Layouts[Initializer.ResourceIndex];
 	}
 
 	FMeshMaterialShader::FMeshMaterialShader(CompiledShaderInitializerType&& Initializer)
 		: FMaterialShader(std::move(Initializer))
 		, Factory(Initializer.VertexFactoryType)
-		, FactoryParameters(Factory->CreateShaderParameters(Initializer.Type->GetFrequency(), Initializer.ParameterMap))
 	{
-		if (!FactoryParameters) return;
-		const auto& Fields = *FactoryParameters;
-		const auto& Parameters = static_cast<const FMaterialShaderParameters&>(*Initializer.Parameters);
-		size_t Count = 0;
-		for (const auto& B : Parameters.Bindings)
-		{
-			if (B.OwnerName != "VertexFactory" || B.Scope != EShaderParameterBindingScope::Draw) continue;
-			const auto Field = Fields.Find(B.Name);
-			if (!Field || GetBindingType(Field->Type) != B.Type)
-			{
-				FactoryParameters.reset();
-				return;
-			}
-			++Count;
-		}
-		if (Count != Fields.GetResources().size() + Fields.GetUniformBuffers().size()) FactoryParameters.reset();
 	}
 
 	auto FMeshMaterialShader::GetElementShaderBindings(
 		const FVertexFactoryBinding& Binding, std::vector<FRHIShaderParameterResource>& Out) const -> bool
 	{
 		if (&Binding.GetType() != Factory) return false;
-		const auto& Parameters = *FactoryParameters;
-		return Factory->GetShaderParameterElementShaderBindings(GetType()->GetFrequency(), Parameters, Binding, Out);
+		return Factory->GetShaderParameterElementShaderBindings(GetType()->GetFrequency(), GetMaterialBindingLayout().FactoryParameters, Binding, Out);
 	}
 
 	static auto MaterialPolicies() -> std::map<std::string_view, const FMaterialShaderPolicy*>&
@@ -364,30 +325,29 @@ namespace Durin
 		return Partitions;
 	}
 
-	auto FMaterialShaderMap::FinalizeContent(const FMaterialShaderMapLayout* Layout, const FShaderCookedLibrary* Library) -> FShaderOperationResult
+	auto FMaterialShaderMap::BuildShaderContent(const FMaterialShaderMapLayout* Layout,
+		const FShaderCookedLibrary* Library) -> FShaderOperationResult
 	{
 		// A copied candidate must not publish the source map's content on failure.
 		ShaderContent.reset();
 		if (!UniformProgram) return std::unexpected("Missing admitted material uniform program.");
 		const auto& Entries = CompilationOutput.Entries;
-		if (Entries.size() != CompiledShaders.size())
-			return std::unexpected("Material shader entry and code counts differ.");
 		FMaterialShaderMapLayout::FMeshPartitions Reconstructed;
 		if (!Layout)
 		{
-			FMaterialShaderEntrySet Variants;
-			for (const auto& Entry : Entries) Variants.push_back(Entry.GetVariant());
 			FMaterialCompilerEnvironment Environment;
 			Environment.Target = Target;
 			Environment.Quality = CompilationOutput.Quality;
 			Environment.FeatureLevel = CompilationOutput.FeatureLevel;
 			Environment.bIncludeEditorPasses = CompilationOutput.bIncludeEditorPasses;
-			Reconstructed = FMaterialShaderMapLayout::BuildMeshPartitions(Variants, CompilationOutput.StaticProperties, Environment);
+			Reconstructed = FMaterialShaderMapLayout::BuildMeshPartitions(RequiredEntries, CompilationOutput.StaticProperties, Environment);
 		}
 		const auto& Partitions = Layout ? Layout->MeshPartitions : Reconstructed;
 		const auto& Types = MaterialPolicies();
-		std::vector<FMaterialShaderParameters> Parameters;
-		Parameters.reserve(Entries.size());
+		auto Content = std::make_shared<FMaterialShaderContent>();
+		Content->Layouts.reserve(Entries.size());
+		std::vector<FShaderCode> Stages;
+		Stages.reserve(Entries.size());
 		std::vector<FShaderMapEntry> Keys;
 		Keys.reserve(Entries.size());
 		for (size_t Index = 0; Index < Entries.size(); ++Index)
@@ -395,30 +355,39 @@ namespace Durin
 			const auto& Entry = Entries[Index];
 			const auto& Code = CompiledShaders[Index];
 			const auto Type = Types.find(Entry.Shader.ShaderType);
-			if (Type == Types.end() || !Entry.MatchesVariant(Code.Variant) || Entry.Shader.Target != Target
-				|| !Code.Stage || Entry.Shader.Frequency != Code.Stage->Frequency || Entry.Shader.EntryPoint != Code.Stage->SourceEntryPoint)
-				return std::unexpected(std::format("Invalid material shader entry '{}'.", Entry.Shader.ShaderType));
+			if (Type == Types.end()) return std::unexpected("Missing registered material shader type");
 			const auto* Descriptor = Type->second->GetMaterialEntryDescriptor();
-			if (bool(Entry.Mesh) != bool(Descriptor && Descriptor->VertexFactory))
-				return std::unexpected(std::format("Unexpected factory qualification for '{}'.", Entry.Shader.ShaderType));
 			const auto& Registered = Type->second->Type;
-			const auto* Params = &Parameters.emplace_back(Entry.Bindings);
+			Stages.push_back(Code.Stage);
+			auto& Draw = Content->Layouts.emplace_back(Entry.Bindings, Registered.GetCategory());
+			if (!Draw.IsValid()) return std::unexpected("Invalid material draw layout");
+			const auto* Owner = Descriptor ? Descriptor->VertexFactory : nullptr;
+			if (Owner)
+				Draw.FactoryParameters = Owner->CreateShaderParameters(Registered.GetFrequency(), Code.Stage->Reflection);
 			const auto Add = [&](const FVertexFactoryType* Factory) {
-				Keys.push_back({{&Registered, Entry.Shader.PermutationId, Factory}, static_cast<uint32>(Index), Params});
+				Keys.push_back({{&Registered, Entry.Shader.PermutationId, Factory}, static_cast<uint32>(Index)});
 			};
 			if (Registered.GetCategory() == EShaderTypeCategory::MeshMaterial)
 			{
 				const auto It = Partitions.find(Code.Variant);
 				if (It == Partitions.end() || It->second.empty())
 					return std::unexpected(std::format("No eligible vertex factory for '{}'.", Registered.GetName()));
-				for (const auto* Factory : It->second) Add(Factory);
+				for (const auto* Factory : It->second)
+				{
+					if (Owner && Factory != Owner)
+						return std::unexpected("Incompatible vertex factory for material stage");
+					if (!Owner)
+					{
+						const auto Schema = Factory->GetShaderParameterSchema(Registered.GetFrequency());
+						if (!Schema) return std::unexpected(Schema.error());
+						if (*Schema && std::ranges::any_of((*Schema)->Fields, [](const auto& Field) { return !Field.bOptional; }))
+							return std::unexpected("Required factory draw fields need a factory-qualified stage");
+					}
+					Add(Factory);
+				}
 			}
 			else Add(nullptr);
 		}
-		auto Content = std::make_shared<FShaderMapBase>();
-		std::vector<FShaderCode> Stages;
-		Stages.reserve(CompiledShaders.size());
-		for (const auto& Product : CompiledShaders) Stages.push_back(Product.Stage);
 		if (Library)
 		{
 			if (auto Result = Content->InitializeSharedContent(Keys, std::move(Stages), *Library); !Result) return Result;

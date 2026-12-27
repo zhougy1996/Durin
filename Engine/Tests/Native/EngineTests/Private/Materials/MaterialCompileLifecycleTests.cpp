@@ -30,6 +30,7 @@
 #include "Materials/MaterialCompileLifecycle.h"
 #include "Materials/MaterialEditCompileQueue.h"
 #include "Shader/ShaderCompilingManager.h"
+#include "Shader/ShaderDiagnostics.h"
 #include "Materials/MaterialCompilationConfiguration.h"
 #include "Materials/MaterialProgramCompiler.h"
 #include "Materials/MaterialFunction.h"
@@ -477,6 +478,21 @@ TEST_F(FMaterialAsyncCompileTests, ResourcePropertiesFollowTheInstalledPermutati
 		Resource->GetGameThreadShaderMap()->GetCompilationOutput().StaticProperties);
 }
 
+static auto CompileResidentStages(const Durin::FMaterialTranslatedProgram& Translation)
+	-> Durin::FShaderCompilerOutput
+{
+	using namespace Durin;
+	FShaderCompilerOutput Products{.Status = EShaderBuildStatus::Ok};
+	for (auto& Job : Testing::InspectStageRequests(Translation))
+	{
+		auto Stage = FShaderCompilingManager::Get().CompileGeneratedSync(Job);
+		if (!Stage) return Stage;
+		if (Stage.CompiledShaders.size() != 1) return FShaderCompilerOutput::Failure("Expected one material stage.");
+		Products.CompiledShaders.push_back(std::move(Stage.CompiledShaders.front()));
+	}
+	return Products;
+}
+
 TEST_F(FMaterialAsyncCompileTests, InstalledShaderMapSurvivesResidentCacheEviction)
 {
 	using namespace Durin;
@@ -489,11 +505,20 @@ TEST_F(FMaterialAsyncCompileTests, InstalledShaderMapSurvivesResidentCacheEvicti
 	ASSERT_EQ(FMaterialShaderMap::FindId(Id), Program);
 
 	struct FClearCache { ~FClearCache() { FMaterialShaderMap::ClearCache(); } } Cleanup;
+	FMaterialCompilerEnvironment Environment;
+	ASSERT_TRUE(BuildDefaultMaterialCompilerEnvironment(Environment));
+	const auto Snapshot = SnapshotMaterialCompilerInput(*Material, std::move(Environment));
+	ASSERT_TRUE(Snapshot);
+	auto Translation = Testing::TranslateMaterial(Snapshot.Snapshot->Input);
+	ASSERT_TRUE(Translation);
+	const auto Products = CompileResidentStages(Translation);
+	ASSERT_TRUE(Products) << FormatShaderCompilerErrors(Products.Errors);
 	for (uint64 Index = 1; Index <= 128; ++Index)
 	{
-		auto Entry = std::make_shared<FMaterialShaderMap>(*Program);
-		Entry->ShaderMapId.Digest.HashLow = Index;
-		ASSERT_TRUE(Entry->FinalizeContent());
+		auto Entry = std::make_shared<FMaterialShaderMap>();
+		Translation.Identity.Digest.HashLow = Index;
+		std::vector<FMaterialProgramDiagnostic> Diagnostics;
+		ASSERT_EQ(Entry->ProcessCompilationResults(Translation, Products, Diagnostics), EMaterialProgramStatus::Ok);
 		ASSERT_EQ(FMaterialShaderMap::Register(Entry), Entry);
 	}
 	EXPECT_EQ(FMaterialShaderMap::FindId(Id), nullptr);
@@ -575,9 +600,14 @@ TEST_F(FMaterialAsyncCompileTests, AuthoredConsumerReusesCompleteResidentWithout
 	ASSERT_TRUE(Snapshot);
 	const auto Authored = Testing::CompileMaterial(Snapshot.Snapshot->Input);
 	ASSERT_TRUE(Authored);
-	auto Resident = std::make_shared<FMaterialShaderMap>(*Authored);
+	auto Translation = Testing::TranslateMaterial(Snapshot.Snapshot->Input);
+	ASSERT_TRUE(Translation);
+	auto Products = CompileResidentStages(Translation);
+	ASSERT_TRUE(Products) << FormatShaderCompilerErrors(Products.Errors);
+	auto Resident = std::make_shared<FMaterialShaderMap>();
+	std::vector<FMaterialProgramDiagnostic> Diagnostics;
+	ASSERT_EQ(Resident->ProcessCompilationResults(std::move(Translation), std::move(Products), Diagnostics), EMaterialProgramStatus::Ok);
 	Resident->LiveValueCount.reset();
-	ASSERT_TRUE(Resident->FinalizeContent());
 	FMaterialShaderMap::ClearCache();
 	ASSERT_EQ(FMaterialShaderMap::Register(Resident), Resident);
 	EXPECT_EQ(FMaterialShaderMap::Register(Authored), Resident);

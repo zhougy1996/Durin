@@ -504,7 +504,7 @@ TEST(FMaterialRenderRepresentationTests, CacheTracksProgramAndRecoversAfterArith
 	const auto Absent = std::make_shared<FMaterialShaderMap>();
 	EXPECT_FALSE(Cache.Evaluate(Absent, Values));
 	EXPECT_FALSE(Cache.IsEvaluatedFor(Direct.get()));
-	EXPECT_FALSE(Absent->FinalizeContent());
+	EXPECT_FALSE(FMaterialShaderMap::Register(Absent));
 	ASSERT_TRUE(Cache.Evaluate(Direct, Values));
 	ASSERT_TRUE(Cache.Evaluate(Computed, PreshaderInputs(Computed->GetUniformProgram(), 2.f)));
 	EXPECT_NE(First, Cache.GetRepresentation());

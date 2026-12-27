@@ -68,6 +68,7 @@ namespace Durin
 
 	static auto GenerateMaterialProgramSlangImpl(const MIR::FModule& IR,
 		const FUniformExpressionSet& Uniforms, std::span<const FMaterialParameterCollectionLayout> Collections,
+		const FShaderParameterSchema& MaterialParameters,
 		std::string& OutSource, const FLinkedMaterialEvaluation& Evaluation, const FMaterialShaderVariant* Variant = nullptr,
 		const FMaterialShaderMapLayout::FEntry* Resolved = nullptr) -> std::expected<void, std::string>
 	{
@@ -138,11 +139,9 @@ import SceneData;
 		if (PixelNeedsPrimitiveData) OutSource += std::format("    nointerpolation uint sceneInstanceId : TEXCOORD{}; ", CustomLocation);
 		OutSource += "\n#include \"Material/MaterialVertexOutput.slang\"\n#undef DURIN_MATERIAL_DYNAMIC_VARYINGS\n";
 		OutSource += CopyCustomData + "}\n";
-        const auto MaterialParameters = BuildMaterialBaseParameterSchema(Layout, Collections);
-        if (!MaterialParameters) return std::unexpected(MaterialParameters.error());
         auto Declaration = [&](std::string_view Name) {
-            const auto Field = std::ranges::find(MaterialParameters->Fields, Name, &FShaderParameterField::ShaderName);
-            return Field == MaterialParameters->Fields.end() ? std::string{} : GenerateShaderParameterDeclaration(Field->ShaderType, Field->ShaderName);
+            const auto Field = std::ranges::find(MaterialParameters.Fields, Name, &FShaderParameterField::ShaderName);
+            return Field == MaterialParameters.Fields.end() ? std::string{} : GenerateShaderParameterDeclaration(Field->ShaderType, Field->ShaderName);
         };
 		OutSource += "struct MaterialUniform\n{\n    // Reserved header; view/pass controls are independent parameter owners.\n    float4 Reserved;\n";
 		for (uint32 Index = 0; Index < Layout.OutputSlotCount(); ++Index)
@@ -662,7 +661,7 @@ float3x3 MaterialTangentToWorld(VSOutput input)
 		}
 		const auto Error = GenerateMaterialProgramSlangImpl(
 			Translation.IR, *Translation.UniformProgram, Translation.CollectionLayouts,
-			Result.Source, Translation.Evaluation);
+			Translation.ParameterSchemas.Base, Result.Source, Translation.Evaluation);
 		Result.bSucceeded = static_cast<bool>(Error);
 		if (!Error)
 		{
@@ -705,16 +704,14 @@ float3x3 MaterialTangentToWorld(VSOutput input)
 			if (IsMaterialEnvironment) Request.ExpectedSourceTree = std::move(Tree);
 			else Request.AdditionalSourceTrees.push_back(std::move(Tree));
 		}
+		const auto& Schema = Translation.ParameterSchemas.ByType.at(Contract.Shader.ShaderType);
 		if (const auto Generated = GenerateMaterialProgramSlangImpl(Translation.IR,
-			*Translation.UniformProgram, Translation.CollectionLayouts, Request.Source,
+			*Translation.UniformProgram, Translation.CollectionLayouts, Schema, Request.Source,
 			Translation.Evaluation, &Variant, &Resolved); !Generated)
 			return std::unexpected(Generated.error());
 		Request.VirtualPath = "/Generated/MaterialStages/" + FXxHash128::HashBuffer(Request.Source).ToString();
 		Request.EntryPoints = {Contract.Shader.EntryPoint}; Request.Frequencies = {Contract.Shader.Frequency};
-		auto Schema = BuildMaterialParameterSchema(Contract.Shader.ShaderType, Translation.UniformProgram->Layout,
-			Translation.CollectionLayouts);
-		if (!Schema) return std::unexpected(Schema.error());
-		for (const auto& Field : Schema->Fields)
+		for (const auto& Field : Schema.Fields)
 			if (Field.StaticUniform.Slot != ERHIUniformBufferStaticSlot::Count)
 				Request.StaticUniforms.emplace(Field.ShaderName, Field.StaticUniform);
 		Request.Macros = Resolved.Macros;

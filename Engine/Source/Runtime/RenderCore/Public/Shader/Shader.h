@@ -71,21 +71,13 @@ namespace Durin
 		auto GetFrequency() const -> EShaderFrequency { return Frequency; }
 		auto GetEntryPoint() const -> std::string_view { return EntryPoint; }
 		auto GetDebugName() const -> std::string_view { return DebugName; }
-		RENDERCORE_API auto GetParameterSchemaIdentity() const -> std::expected<FXxHash128, std::string>;
+		RENDERCORE_API auto GetParameterSchema() const -> std::expected<const FShaderParameterSchema*, std::string>;
 		auto GetParametersMetadata() const -> const FShaderParametersMetadata* { return ParametersMetadata; }
 		auto GetParameterMetadata() const -> std::span<const FShaderParameterMemberMetadata>
 		{
 			return ParametersMetadata ? ParametersMetadata->Members : std::span<const FShaderParameterMemberMetadata>{};
 		}
 
-		// Domain-specific data is borrowed only for admission and construction.
-		struct FParameters
-		{
-			virtual ~FParameters() = default;
-			virtual auto Validate(const FShaderParameterMap& Map, const FShaderParameterBindings& Fields,
-			EShaderTypeCategory Category) const
-				-> FShaderOperationResult = 0;
-		};
 		RENDERCORE_API auto ShouldCompilePermutation(const FShaderPermutationParameters& Parameters) const -> bool;
 		RENDERCORE_API auto ModifyCompilationEnvironment(const FShaderPermutationParameters& Parameters, FShaderCompileOptions& CompileOptions) const -> void;
 		// Idempotent parameter policy shared by direct, prepared and Cook requests.
@@ -99,12 +91,12 @@ namespace Durin
 	private:
 		friend class FShaderMapBase;
 		auto CreateShaderInstance(FShaderMapBase& ShaderMap, uint32 ResourceIndex, uint32 PermutationId,
-			const FVertexFactoryType* FactoryType, const FParameters* Parameters) const
+			const FVertexFactoryType* FactoryType) const
 			-> std::expected<std::unique_ptr<FShader>, std::string>;
 		const FVertexFactoryType* BoundFactory = nullptr;
 		std::unique_ptr<const FShaderParameterSchema> ParameterSchema;
 		std::string ParameterSchemaError;
-		std::vector<FShaderParameterBinding> ParameterHostBindings;
+		std::vector<FShaderParameterHostBinding> ParameterHostBindings;
 		std::string Name;
 		FName TypeName;
 		std::string VirtualShaderPath;
@@ -122,12 +114,10 @@ namespace Durin
 	{
 		const FShaderType* Type = nullptr;
 		FShaderMapBase& ShaderMap;
-		const FShaderParameterMap& ParameterMap;
 		FShaderParameterBindings Bindings;
 		uint32 ResourceIndex = INDEX_NONE_U32;
 		uint32 PermutationId = 0;
 		const FVertexFactoryType* VertexFactoryType = nullptr;
-		const FShaderType::FParameters* Parameters = nullptr;
 	};
 
 	// Represents one typed shader instance backed by a compiled RHI shader.
@@ -587,7 +577,6 @@ namespace Durin
 	{
 		FShaderMapKey Key;
 		uint32 ResourceIndex;
-		const FShaderType::FParameters* Parameters = nullptr;
 	};
 
 	// One lookup domain. Multiple domains may reference the same code and device slot.

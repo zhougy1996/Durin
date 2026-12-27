@@ -2929,10 +2929,15 @@ namespace Durin
 
 	TEST_F(FRDGTests, ShaderBindingRejectsMismatchedReflectionArrayExtent)
 	{
-		FShaderParameterMap Map;
-		ASSERT_TRUE(Map.AddParameterAllocation("Textures", {0, 0, 1, ERHIBindingType::Texture}));
-		FShaderParameterBindings Bindings;
-		EXPECT_FALSE(Bindings.Bind(GetShaderParametersMetadataOrNull<FTextureArrayShader>(), Map));
+		FShaderType Type("TextureArrayMismatch", "/Unit/Array", EShaderFrequency::Fragment, "main", {},
+			nullptr, nullptr, nullptr, GetShaderParametersMetadataOrNull<FTextureArrayShader>());
+		FShaderMapBase Map;
+		const std::array Entries{FShaderMapEntry{{&Type}, 0}};
+		FShaderReflectionData Reflection;
+		Reflection.ResourceBindings.push_back({.Name = "Textures", .StageFlags = EShaderStageFlags::Fragment,
+			.Type = ERHIBindingType::Texture, .ArraySize = 1});
+		EXPECT_FALSE(Map.InitializeContent(Entries,
+			{Testing::MakeTestShaderCode(EShaderFrequency::Fragment, {}, std::move(Reflection))}, VulkanShaderTarget));
 	}
 
 	TEST_F(FRDGTests, ShaderPruningKeepsInterleavedViewsAndCullsUnusedArrayProducer)
@@ -3053,7 +3058,7 @@ namespace Durin
 			});
 
 		EXPECT_DEATH(static_cast<void>(Builder.Execute(GetCommandList())),
-			"Textures\\[1\\].*is unavailable for required shader");
+			"set 0, binding 0, element 1.*unavailable");
 	}
 
 	TEST_F(FRDGTests, AllocatesAlignedParametersWithExactRuntimeValues)

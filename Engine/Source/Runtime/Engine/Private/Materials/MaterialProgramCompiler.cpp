@@ -436,14 +436,15 @@ namespace Durin
 			for (const auto& Slot : Family.Outputs) AppendGuid(Contract, Slot.Id);
 		}
 		AppendLittleEndian(Contract, static_cast<uint32>(Variants.size()));
+		FMaterialParameterSchemas Schemas;
 		for (const auto& Variant : Variants)
 		{
 			auto& Entry = Entries.at(Variant);
 			const auto& D = *Entry.Descriptor;
 			Entry.SourceRoots = GetMaterialShaderSourceRoots(&D);
 			SourceRoots.insert(Entry.SourceRoots.begin(), Entry.SourceRoots.end());
-			const auto Parameters = BuildMaterialParameterSchema(Variant.ShaderType, {}, {});
-			const auto Schema = Parameters ? Parameters->Identity : FXxHash128{};
+			const auto Parameters = Schemas.FindOrBuild(Variant.ShaderType, {}, {});
+			const auto Schema = Parameters ? (*Parameters)->Identity : FXxHash128{};
 			AppendString(Contract, D.ShaderType);
 			AppendString(Contract, D.Name);
 			AppendString(Contract, D.PassSource);

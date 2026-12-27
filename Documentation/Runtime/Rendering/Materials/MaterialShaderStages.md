@@ -258,9 +258,9 @@ Each parameter owner shares its declaration list between Slang and registered
 C++ parameter metadata: View, Primitive, Surface, GPUScene, Spline, HitProxy and
 SceneTextures. Members describe names, shader types, resource/runtime kinds,
 required/optional policy and Draw/Pass lifetime scope. They contain no descriptor
-numbers or ordinal pass masks. Material resources and collections use
-`FShaderParametersMetadataBuilder`. Material bindings use physical slot indices
-and collection bindings use GUIDs. Registered Shader and VF metadata compose
+numbers or ordinal pass masks. The material builds dynamic schema fields directly
+from the render layout and collection layouts. Material bindings use physical slot
+indices and collection bindings use GUIDs. Registered Shader and VF metadata compose
 with that dynamic schema before compilation. Extensions add owner metadata and source declarations
 without changing a global resource enum or material selection switch.
 
@@ -293,17 +293,15 @@ schemas so metadata edits invalidate translated products. Generated stage reques
 also include their exact composed schema identity. Parameter metadata does not
 introduce separate per-type backend macro variants.
 
-Compilation and cooked loading call `FMaterialShaderMap::FinalizeContent`
-before publication. Material construction receives the accepted allocations
-through `FMaterialShaderParameters`. It checks coverage, locations and typed
-field ownership against the parameter map. `FMaterialShader` builds one
-`FMaterialShaderBindingLayout` with Renderer metadata for pass slots and host
-structures. The render graph supplies scene textures separately. Post-process
-draws reuse this layout. `FMeshMaterialShader` additionally creates the
-factory's draw parameters from the same map. Neither shader retains a second
-copy of the accepted input array. A lookup uses the registered type,
-permutation and applicable vertex factory. The selected shader indexes its own resource code directly.
-Multiple passes can share one vertex shader. Resident hits reuse the same
+Compilation and Cooked loading validate each stage against its complete
+schema before constructing shader instances. Compilation reuses the same
+schema for request generation and admission. Cooked loading reconstructs it
+from the current declarations and checks the serialized bindings and identity.
+The shader map owns a compact draw layout per compiled stage. Factory-specific
+draw parameters use the compiler locations for that stage. Shared fragments
+reuse the layout across eligible factories. The graph supplies scene textures
+separately. Runtime lookup uses the registered type, permutation and factory.
+The selected shader indexes its own resource code directly.
 content. Finalization works without a device.
 
 Pass selection retains the typed shaders and one owning map. The first

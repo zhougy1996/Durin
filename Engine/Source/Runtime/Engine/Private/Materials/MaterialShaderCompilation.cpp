@@ -222,7 +222,7 @@ namespace Durin
 		Stages.reserve(Translation.Entries.size());
 		for (size_t Index = 0; Index < Translation.Entries.size(); ++Index)
 			Stages.push_back({std::move(Output.CompiledShaders[Index]), Translation.Entries[Index].GetVariant()});
-		if (!FinalizeMaterialCompilationOutput(Translation, Translation.UniformProgram->Layout, Translation.Target, Stages, Diagnostics, *Translation.Selection))
+		if (!FinalizeMaterialCompilationOutput(Translation, Stages, Diagnostics))
 			return EMaterialProgramStatus::Error;
 
 		UniformProgram = std::move(Translation.UniformProgram);
@@ -237,7 +237,7 @@ namespace Durin
 		LiveValueCount = static_cast<uint32>(Translation.Evaluation.LiveNodes.size());
 		CompiledShaders = std::move(Stages);
 		CompileTime = Translation.CompileTime;
-		if (auto Result = FinalizeContent(Translation.Selection.get()); !Result)
+		if (auto Result = BuildShaderContent(Translation.Selection.get(), nullptr); !Result)
 		{
 			UniformProgram.reset();
 			Diagnostics.push_back({.Message = std::move(Result.error())});

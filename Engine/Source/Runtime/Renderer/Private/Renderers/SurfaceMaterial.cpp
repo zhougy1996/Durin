@@ -117,7 +117,6 @@ namespace Durin::RendererPrivate
             FRHIShaderParameterResource R;
             R.SetIndex = E.SetIndex; R.BindingIndex = E.BindingIndex; R.Type = E.Type;
             using EStorage = FMaterialShaderBindingLayout::EStorage;
-            if (E.ArraySize != 1) return false;
             const uint32 I = E.ResourceIndex;
             if (E.Storage == EStorage::Texture || E.Storage == EStorage::Sampler) {
                 if (!Member(R, I * 2 + (E.Storage == EStorage::Sampler))) return false;

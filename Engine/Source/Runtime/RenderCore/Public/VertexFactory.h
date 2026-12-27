@@ -9,6 +9,7 @@
 #include "RenderResource.h"
 #include "Misc/EnumClassFlags.h"
 #include "Shader/Shader.h"
+#include "Shader/ShaderParameterSchema.h"
 
 namespace Durin
 {
@@ -49,15 +50,20 @@ namespace Durin
 		FModifyCompilationEnvironmentFunction ModifyEnvironment = nullptr;
 		using FBindElement = bool (*)(const FShaderParameterBindings&,
 			const FVertexFactoryBinding&, std::vector<FRHIShaderParameterResource>&);
-		std::array<const FShaderParametersMetadata*, size_t(EShaderFrequency::Count)> ParameterLayouts{};
-		std::array<FBindElement, size_t(EShaderFrequency::Count)> ElementBindings{};
+		struct FParameterLayout
+		{
+			RENDERCORE_API FParameterLayout(const FShaderParametersMetadata& Metadata, FBindElement InBind);
+			FBindElement Bind;
+			std::vector<FShaderParameterHostBinding> Fields;
+			std::expected<FShaderParameterSchema, std::string> Schema;
+		};
+		std::array<const FParameterLayout*, size_t(EShaderFrequency::Count)> ParameterLayouts{};
 
 		template<class FactoryClass, EShaderFrequency Frequency>
 		auto RegisterParameters() && -> FVertexFactoryShaderDescription
 		{
 			using Owner = typename TVertexFactoryParameterTraits<Frequency, FactoryClass>::ParameterClass;
-			ParameterLayouts[size_t(Frequency)] = Owner::GetParametersMetadata();
-			ElementBindings[size_t(Frequency)] = [](const FShaderParameterBindings& Parameters,
+			static const FParameterLayout Layout(*Owner::GetParametersMetadata(), [](const FShaderParameterBindings& Parameters,
 				const FVertexFactoryBinding& Binding,
 				std::vector<FRHIShaderParameterResource>& Out) {
 				typename Owner::FParameters Values{};
@@ -67,7 +73,8 @@ namespace Durin
 				if (Out.empty()) Out = std::move(Resources);
 				else Out.insert(Out.end(), Resources.begin(), Resources.end());
 				return true;
-			};
+			});
+			ParameterLayouts[size_t(Frequency)] = &Layout;
 			return std::move(*this);
 		}
 	};
@@ -81,16 +88,22 @@ namespace Durin
 			FVertexFactoryShaderDescription InShaderDescription = {});
 		FVertexFactoryType(const FVertexFactoryType&) = delete;
 		auto operator=(const FVertexFactoryType&) -> FVertexFactoryType& = delete;
-		auto GetShaderParameterLayout(EShaderFrequency Frequency) const -> const FShaderParametersMetadata*
-		{ return ShaderDescription.ParameterLayouts[size_t(Frequency)]; }
 		auto GetShaderParameterElementShaderBindings(EShaderFrequency Frequency, const FShaderParameterBindings& Parameters,
 			const FVertexFactoryBinding& Binding, std::vector<FRHIShaderParameterResource>& Out) const -> bool
 		{
-			const auto Bind = ShaderDescription.ElementBindings[size_t(Frequency)];
-			return !Bind || Bind(Parameters, Binding, Out);
+			const auto* Layout = ShaderDescription.ParameterLayouts[size_t(Frequency)];
+			return !Layout || Layout->Bind(Parameters, Binding, Out);
 		}
-		RENDERCORE_API auto CreateShaderParameters(EShaderFrequency Frequency, const FShaderParameterMap& Map) const
-			-> std::optional<FShaderParameterBindings>;
+		auto GetShaderParameterSchema(EShaderFrequency Frequency) const
+			-> std::expected<const FShaderParameterSchema*, std::string>
+		{
+			const auto* Layout = ShaderDescription.ParameterLayouts[size_t(Frequency)];
+			if (!Layout) return nullptr;
+			if (!Layout->Schema) return std::unexpected(Layout->Schema.error());
+			return &*Layout->Schema;
+		}
+		RENDERCORE_API auto CreateShaderParameters(EShaderFrequency Frequency, const FShaderReflectionData& Reflection) const
+			-> FShaderParameterBindings;
 		auto GetShaderDescription() const -> const FVertexFactoryShaderDescription& { return ShaderDescription; }
 		auto ShouldCompilePermutation(const FShaderPermutationParameters& P) const -> bool
 		{ return !ShaderDescription.ShouldCompile || ShaderDescription.ShouldCompile(P); }

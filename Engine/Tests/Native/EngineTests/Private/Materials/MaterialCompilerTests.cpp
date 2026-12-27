@@ -244,11 +244,10 @@ TEST(FMaterialShaderStageTests, SameTypePermutationsCompileReuseAndResolveIndepe
 
 	FMaterialShaderMap Prior(Map);
 	Prior.CompiledShaders.erase(Prior.CompiledShaders.begin() + *First);
-	EXPECT_FALSE(Prior.FinalizeContent());
+	EXPECT_FALSE(ValidateMaterialShaderMap(Prior));
 	FMaterialShaderMap Swapped(Map);
 	std::swap(Swapped.CompiledShaders[*First], Swapped.CompiledShaders[*Second]);
-	EXPECT_FALSE(Swapped.FinalizeContent());
-	EXPECT_FALSE(Swapped.IsComplete(Map.RequiredEntries));
+	EXPECT_FALSE(ValidateMaterialShaderMap(Swapped));
 }
 
 TEST(FMaterialShaderStageTests, RegisteredFactoryPolicyCompilesAndRejectsEntryOnlySubstitution)
@@ -282,6 +281,12 @@ TEST(FMaterialShaderStageTests, RegisteredFactoryPolicyCompilesAndRejectsEntryOn
 	ASSERT_NE(Entry, Map.GetCompilationOutput().Entries.end());
 	ASSERT_TRUE(Entry->Mesh);
 	EXPECT_EQ(Entry->Mesh->VertexFactoryType, "M15TestVertexFactory");
+	FMaterialShaderMap WrongOwner(Map);
+	auto& Fields = WrongOwner.CompilationOutput.Entries[Entry - Map.GetCompilationOutput().Entries.begin()].Bindings;
+	const auto FactoryField = std::ranges::find(Fields, "M15Offset", &FMaterialShaderBinding::Name);
+	ASSERT_NE(FactoryField, Fields.end());
+	FactoryField->OwnerName = "Material";
+	EXPECT_FALSE(ValidateMaterialShaderMap(WrongOwner));
 	const FShaderType* Type = &FM15TestVertexShader::StaticType();
 	FMaterialShaderTypes Admission;
 	Admission.AddShaderType(Type, 37);
@@ -296,7 +301,6 @@ TEST(FMaterialShaderStageTests, RegisteredFactoryPolicyCompilesAndRejectsEntryOn
     ASSERT_NE(Offset, Bindings.end());
     EXPECT_FALSE(std::ranges::contains(Bindings, "M15Unused", &FShaderResourceBinding::Name));
     auto Buffer = MakeRefCount<FRHIBuffer>(FRHIBufferCreateDesc::Create("VFExtension", 64, 16, EBufferUsageFlags::UniformBuffer));
-    EXPECT_EQ(Runtime->GetBindings().Find("M15Offset"), nullptr);
     FM15Binding Element;
     std::vector<FRHIShaderParameterResource> Submitted;
     ASSERT_FALSE(Runtime->GetElementShaderBindings(Element, Submitted));
@@ -4041,7 +4045,4 @@ TEST(FMaterialBindingContractTests, AdmissionRejectsInvalidReflectionAndBindingM
     ASSERT_NE(Multi, ReorderedMap->CompilationOutput.Entries.end());
     std::ranges::reverse(Multi->Bindings);
     EXPECT_FALSE(ValidateMaterialShaderMap(*ReorderedMap));
-    FShaderReflectionData Empty;
-    EXPECT_FALSE(ValidateMaterialShaderBindings(Empty, "FHitProxyFragmentShader", EShaderFrequency::Fragment, {}, {}));
-    EXPECT_FALSE(ValidateMaterialShaderBindings(Empty, "FPostProcessMaterialShader", EShaderFrequency::Fragment, {}, {}));
 }

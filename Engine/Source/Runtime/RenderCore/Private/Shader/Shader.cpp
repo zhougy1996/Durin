@@ -72,17 +72,19 @@ namespace Durin
 	{
 		if (ParametersMetadata)
 		{
-			auto Schema = Private::BuildRegisteredShaderParameterSchema(*ParametersMetadata, ParameterHostBindings);
+			auto Schema = Category == EShaderTypeCategory::Material || Category == EShaderTypeCategory::MeshMaterial
+				? BuildShaderParameterSchema(*ParametersMetadata)
+				: Private::BuildRegisteredShaderParameterSchema(*ParametersMetadata, ParameterHostBindings);
 			if (Schema) ParameterSchema = std::make_unique<const FShaderParameterSchema>(std::move(*Schema));
 			else ParameterSchemaError = Schema.error();
 		}
 		GetShaderTypeRegistry().Register(this);
 	}
 
-	auto FShaderType::GetParameterSchemaIdentity() const -> std::expected<FXxHash128, std::string>
+	auto FShaderType::GetParameterSchema() const -> std::expected<const FShaderParameterSchema*, std::string>
 	{
 		if (!ParameterSchemaError.empty()) return std::unexpected(ParameterSchemaError);
-		return ParameterSchema ? ParameterSchema->Identity : FXxHash128{};
+		return ParameterSchema.get();
 	}
 
 	auto FShaderType::BindVertexFactory(const FVertexFactoryType& FactoryType) -> void
@@ -100,29 +102,24 @@ namespace Durin
 	}
 
 	auto FShaderType::CreateShaderInstance(FShaderMapBase& ShaderMap,
-		uint32 ResourceIndex, uint32 PermutationId, const FVertexFactoryType* FactoryType, const FParameters* Parameters) const
+		uint32 ResourceIndex, uint32 PermutationId, const FVertexFactoryType* FactoryType) const
 		-> std::expected<std::unique_ptr<FShader>, std::string>
 	{
 		const bool Material = Category == EShaderTypeCategory::Material || Category == EShaderTypeCategory::MeshMaterial;
-		if (Material != bool(Parameters) || (bool(FactoryType) != (Category == EShaderTypeCategory::MeshMaterial)))
+		if (bool(FactoryType) != (Category == EShaderTypeCategory::MeshMaterial))
 			return std::unexpected("Shader construction data does not match the registered category");
-		// A material schema includes generated fields beyond the registered C++ projection.
-		if (!Parameters && !ParameterSchemaError.empty()) return std::unexpected(ParameterSchemaError);
-		const auto& Reflection = ShaderMap.GetResource()->GetStage(ResourceIndex)->Reflection;
-		auto Map = !Parameters && ParameterSchema
-			? Private::BuildShaderParameterMapFromCanonicalSchema(*ParameterSchema, Frequency, Reflection)
-			: FShaderParameterMap::FromReflection(Reflection);
-		if (!Map) return std::unexpected(Map.error());
 		FShaderParameterBindings Bound;
-		if (Parameters)
+		if (!Material)
 		{
-			if (auto Result = Bound.Bind(ParametersMetadata, *Map); !Result) return std::unexpected(Result.error());
-			if (auto Result = Parameters->Validate(*Map, Bound, Category); !Result) return std::unexpected(Result.error());
+			if (!ParameterSchemaError.empty()) return std::unexpected(ParameterSchemaError);
+			const auto& Reflection = ShaderMap.GetResource()->GetStage(ResourceIndex)->Reflection;
+			auto Map = ParameterSchema
+				? Private::BuildShaderParameterMapFromCanonicalSchema(*ParameterSchema, Frequency, Reflection)
+				: FShaderParameterMap::FromReflection(Reflection);
+			if (!Map) return std::unexpected(Map.error());
+			Bound.BindRegistered(ParameterHostBindings, *Map);
 		}
-		else Bound.BindRegistered(ParameterHostBindings, *Map);
-
-		auto Shader = Factory({this, ShaderMap, *Map, std::move(Bound),
-			ResourceIndex, PermutationId, FactoryType, Parameters});
+		auto Shader = Factory({this, ShaderMap, std::move(Bound), ResourceIndex, PermutationId, FactoryType});
 		if (!Shader) return std::unexpected("Incomplete shader bindings or invalid construction parameters");
 		return Shader;
 	}

@@ -49,27 +49,22 @@ have separate binding lists. Pruning compares view offsets directly. During
 recording, graph members read the registered pass and ordinary members read
 the draw payload when supplied.
 Metadata and referenced member storage must remain immutable and outlive users.
-`FShaderParametersMetadataBuilder` owns data-driven names/member storage; nested
-metadata still requires an independent owner.
 
 `FShaderType` collects its canonical schema and host-offset records once at
 registration. Compilation, Cook request identity and instance binding reuse them.
 Only the owning shader map calls `FShaderType::CreateShaderInstance`.
-Construction reads reflection from the indexed stage and builds a parameter map.
-Ordinary and global shaders validate the complete registered schema and apply
-compiler locations to its host fields. Material parameters supply the admitted
-dynamic schema alongside the registered host projection. Invalid candidates
-return an error before insertion. Registration keeps no instance allocations.
+Ordinary and global shaders build a parameter map from the indexed stage
+and apply compiler locations to their registered host fields. Each runtime
+record contains the byte offset, descriptor set and binding, host type and
+array extent. Names and ownership stay in the declarations and compilation data.
 
-`FShaderCompiledShaderInitializerType` carries the owning shader map, parameter
-map, typed bindings, resource index, type, permutation, optional VF and domain
-parameters. The parameter map and domain inputs are borrowed during construction.
-The shader owns its bindings and uses the shader map and resource index for
-lazy device creation. Constructors never submit RHI work.
+Material compilation and Cooked loading admit the complete material schema.
+The material shader map prepares the draw layout once per compiled product.
+Instances share the product's layout and code. The shader initializer carries
+the owning map, typed bindings, resource index, type, permutation and optional
+vertex factory. Device creation remains lazy.
 
-The registered `EShaderTypeCategory` determines which construction inputs
-are valid. Ordinary and global types reject material inputs. Material and
-mesh material types require validated material parameters. Every mesh material instance requires a vertex
+Every mesh material instance requires a vertex
 factory, including fragments with no factory draw fields. All other categories
 reject the factory input. Logical instances may share one resource index.
 Factory draw fields live in the registered frequency's parameter class.
@@ -82,10 +77,8 @@ out. Uniform ranges use the reflected uniform buffer type. Failure clears
 bindings. Complete maps publish atomically.
 
 Detached `FShaderParameterSchema` excludes C++ offsets and device resources.
-`BuildShaderParameterAllocationMap` adds exact target/type/VF/permutation/stage/
-compile-key context around the same map. External schemas and allocation
-candidates retain canonical identity validation. Both schema/envelope versions
-are 2. Material-specific composition and Cook acceptance belong to
+Ordinary shaders validate compiler locations against their registered schema
+during shader map initialization. Material-specific composition and Cook acceptance belong to
 [material binding ownership](../Materials/MaterialShaderStages.md#logical-bindings-and-runtime-projection).
 
 Registered graphics requests apply `DURIN_STAGE_PARAMETER_SPACES=1`: default-space

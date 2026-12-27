@@ -5,6 +5,7 @@
 #include "Serialization/BinaryFormat.h"
 #include "Shader/Shader.h"
 #include "Shader/ShaderCompiledOutput.h"
+#include "Shader/ShaderParameterSchema.h"
 
 namespace Durin
 {
@@ -297,9 +298,9 @@ namespace Durin
 					return std::unexpected("Material shaders must be cooked through their material shader map.");
 				Request.Members.push_back({std::string(Type->GetName()),
 					std::string(Type->GetEntryPoint()), Type->GetFrequency()});
-				const auto Identity = Type->GetParameterSchemaIdentity();
-				if (!Identity) return std::unexpected(Identity.error());
-				Request.Members.back().ParameterSchemaIdentity = *Identity;
+				const auto Schema = Type->GetParameterSchema();
+				if (!Schema) return std::unexpected(Schema.error());
+				if (*Schema) Request.Members.back().ParameterSchemaIdentity = (*Schema)->Identity;
 			}
 		}
 		else

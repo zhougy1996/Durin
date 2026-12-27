@@ -166,7 +166,7 @@ namespace Durin
 				return std::unexpected(std::format("Duplicate shader key for '{}'.", ShaderType->GetName()));
 			}
 			auto Shader = ShaderType->CreateShaderInstance(*this, ShaderIndex,
-				Entry.Key.PermutationId, Entry.Key.Factory, Entry.Parameters);
+				Entry.Key.PermutationId, Entry.Key.Factory);
 			if (!Shader)
 			{
 				Reset();

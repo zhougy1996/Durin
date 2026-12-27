@@ -3,79 +3,77 @@
 #include "MaterialTranslatedProgram.h"
 #include "Materials/MaterialProgramCompiler.h"
 #include "Shader/MaterialShader.h"
-#include "Shader/ShaderParameterMetadataBuilder.h"
 
 namespace Durin
 {
-    auto BuildMaterialBaseParameterSchema(const FMaterialRenderLayout& Layout,
-        std::span<const FMaterialParameterCollectionLayout> Collections) -> std::expected<FShaderParameterSchema, std::string>
+    static auto BuildMaterialBaseParameterSchema(const FMaterialRenderLayout& Layout,
+        std::span<const FMaterialParameterCollectionLayout> Collections) -> FShaderParameterSchema
     {
         FShaderParameterSchema Schema;
-        auto Add = [&](std::string Name, std::string Path, std::string Type, ERHIBindingType Kind) -> FShaderOperationResult {
-            FShaderParametersMetadataBuilder Builder;
-            auto Added = Builder.AddResourceParameter(Name, Kind, 1, true, Type, "Material");
-            if (!Added) return std::unexpected(Added.error());
-            auto Metadata = Builder.Build("MaterialParameters");
-            if (!Metadata) return std::unexpected(Metadata.error());
-            auto Projected = BuildShaderParameterSchema((*Metadata)->Metadata);
-            if (!Projected) return std::unexpected(Projected.error());
-            if (Projected->Fields.size() != 1) return std::unexpected("Material parameter projection requires one field");
-            auto Field = std::move(Projected->Fields.front()); Field.QualifiedName = std::move(Path);
-            Schema.Fields.push_back(std::move(Field));
-            return {};
+        Schema.Fields.reserve(1 + Layout.Resources.size() * 2 + Collections.size());
+        auto Add = [&](std::string Name, std::string Path, std::string Type, ERHIBindingType Kind,
+            uint32 Index = 0, EShaderResourceShape Shape = EShaderResourceShape::Unknown) -> FShaderParameterField& {
+            return Schema.Fields.emplace_back(FShaderParameterField{
+                .QualifiedName = std::move(Path), .ShaderName = std::move(Name), .Type = Kind,
+                .bOptional = true, .ShaderType = std::move(Type), .OwnerName = "Material",
+                .ProviderIndex = Index, .ResourceShape = Shape});
         };
-        if (auto Result = Add("Material", "Material.Uniform", "ConstantBuffer<MaterialUniform>", ERHIBindingType::UniformBuffer); !Result)
-            return std::unexpected(Result.error());
-        Schema.Fields.back().ConstantBufferSize = Layout.UniformPayloadSize;
-        if (Layout.UniformPayloadSize) {
-            Schema.Fields.back().ConstantMembers.push_back({"Reserved", 0, MaterialUniformHeaderBytes});
+
+        auto& Material = Add("Material", "Material.Uniform", "ConstantBuffer<MaterialUniform>", ERHIBindingType::UniformBuffer);
+        Material.ConstantBufferSize = Layout.UniformPayloadSize;
+        if (Layout.UniformPayloadSize)
+        {
+            Material.ConstantMembers.push_back({"Reserved", 0, MaterialUniformHeaderBytes});
             for (uint32 I = 0; I < Layout.OutputSlotCount(); ++I)
-                Schema.Fields.back().ConstantMembers.push_back({GetMaterialOutputName(I), MaterialUniformHeaderBytes + 16 * I, 16});
+                Material.ConstantMembers.push_back({GetMaterialOutputName(I), MaterialUniformHeaderBytes + 16 * I, 16});
         }
         for (uint32 Index = 0; Index < Layout.Resources.size(); ++Index)
         {
-            if (auto Result = Add(GetMaterialTextureParameterName(Index), "Material.Texture." + std::to_string(Index),
-                Layout.Resources[Index] == EMaterialTextureDimension::TextureCube ? "TextureCube<float4>" : "Texture2D<float4>", ERHIBindingType::Texture); !Result)
-                return std::unexpected(Result.error());
-            Schema.Fields.back().ProviderIndex = Index;
-            if (auto Result = Add(GetMaterialSamplerParameterName(Index), "Material.Sampler." + std::to_string(Index),
-                "SamplerState", ERHIBindingType::Sampler); !Result) return std::unexpected(Result.error());
-            Schema.Fields.back().ProviderIndex = Index;
+            const bool Cube = Layout.Resources[Index] == EMaterialTextureDimension::TextureCube;
+            Add(GetMaterialTextureParameterName(Index), "Material.Texture." + std::to_string(Index),
+                Cube ? "TextureCube<float4>" : "Texture2D<float4>", ERHIBindingType::Texture, Index,
+                Cube ? EShaderResourceShape::TextureCube : EShaderResourceShape::Texture2D);
+            Add(GetMaterialSamplerParameterName(Index), "Material.Sampler." + std::to_string(Index),
+                "SamplerState", ERHIBindingType::Sampler, Index);
         }
-        for (uint32 Index = 0; Index < Collections.size(); ++Index) {
-            if (auto Result = Add(GetMaterialCollectionParameterName(Index), "Material.Collection." + Collections[Index].CollectionId.ToString(),
-                std::format("ConstantBuffer<MaterialCollectionUniform{}>", Index), ERHIBindingType::UniformBuffer); !Result)
-                return std::unexpected(Result.error());
-            Schema.Fields.back().ProviderIndex = Index;
-            Schema.Fields.back().ConstantBufferSize = Collections[Index].UniformLayout.UniformPayloadSize;
-            Schema.Fields.back().ConstantMembers.push_back({"Reserved", 0, 16});
-            for (uint32 I = 0; I < Collections[Index].UniformLayout.Fields.size(); ++I)
-                Schema.Fields.back().ConstantMembers.push_back({std::format("Value{}", I), 16 + 16 * I, 16});
+        for (uint32 Index = 0; Index < Collections.size(); ++Index)
+        {
+            const auto& Collection = Collections[Index];
+            auto& Field = Add(GetMaterialCollectionParameterName(Index), "Material.Collection." + Collection.CollectionId.ToString(),
+                std::format("ConstantBuffer<MaterialCollectionUniform{}>", Index), ERHIBindingType::UniformBuffer, Index);
+            Field.ConstantBufferSize = Collection.UniformLayout.UniformPayloadSize;
+            Field.ConstantMembers.push_back({"Reserved", 0, 16});
+            for (uint32 I = 0; I < Collection.UniformLayout.Fields.size(); ++I)
+                Field.ConstantMembers.push_back({std::format("Value{}", I), 16 + 16 * I, 16});
         }
-        return CanonicalizeShaderParameterSchema(std::move(Schema));
+        return Schema;
     }
 
-    auto BuildMaterialParameterSchema(std::string_view ShaderType, const FMaterialRenderLayout& Layout,
-        std::span<const FMaterialParameterCollectionLayout> Collections) -> std::expected<FShaderParameterSchema, std::string>
+    auto FMaterialParameterSchemas::FindOrBuild(const std::string& TypeName, const FMaterialRenderLayout& Layout, std::span<const FMaterialParameterCollectionLayout> Collections)
+        -> std::expected<const FShaderParameterSchema*, std::string>
     {
-        auto Base = BuildMaterialBaseParameterSchema(Layout, Collections);
-        if (!Base) return std::unexpected(Base.error());
-        auto Schema = std::move(*Base);
+        if (const auto It = ByType.find(TypeName); It != ByType.end()) return &It->second;
+        if (Base.Fields.empty())
+            Base = BuildMaterialBaseParameterSchema(Layout, Collections);
+        auto Schema = Base;
         const auto& Types = FShaderType::GetTypeList();
-        const auto Type = std::ranges::find_if(Types, [&](const auto* T) { return T->GetName() == ShaderType; });
+        const auto Type = std::ranges::find_if(Types, [&](const auto* T) { return T->GetName() == TypeName; });
         if (Type == Types.end()) return std::unexpected("Registered parameter owner is missing");
-        const auto* Description = FindMaterialShaderEntry(ShaderType);
-        const auto* FactoryMetadata = Description && Description->VertexFactory
-            ? Description->VertexFactory->GetShaderParameterLayout(Description->Frequency) : nullptr;
-        for (const auto* Metadata : {(*Type)->GetParametersMetadata(), FactoryMetadata})
+        const auto* Description = FindMaterialShaderEntry(TypeName);
+        const auto ShaderSchema = (*Type)->GetParameterSchema();
+        if (!ShaderSchema) return std::unexpected(ShaderSchema.error());
+        const auto FactorySchema = Description && Description->VertexFactory
+            ? Description->VertexFactory->GetShaderParameterSchema(Description->Frequency) : nullptr;
+        if (!FactorySchema) return std::unexpected(FactorySchema.error());
+        for (const auto* Owned : {*ShaderSchema, *FactorySchema})
         {
-            if (!Metadata) continue;
-            auto Owned = BuildShaderParameterSchema(*Metadata);
-            if (!Owned) return std::unexpected(Owned.error());
+            if (!Owned) continue;
             for (auto Field : Owned->Fields)
             {
                 if (Field.OwnerName.empty() || Field.ShaderType.empty())
                     return std::unexpected("Material shader parameters require owning scope and shader type metadata");
+                if (Owned == *ShaderSchema && Field.OwnerName == "VertexFactory")
+                    return std::unexpected("Only vertex factory declarations can supply factory draw fields");
                 Field.QualifiedName = Field.OwnerName + "." + Field.QualifiedName;
                 const auto Existing = std::ranges::find(Schema.Fields, Field.ShaderName, &FShaderParameterField::ShaderName);
                 if (Existing != Schema.Fields.end())
@@ -93,12 +91,19 @@ namespace Durin
             for (auto& Field : Schema.Fields)
                 if (!Description->ResolveStaticUniform(Field))
                     return std::unexpected("Invalid static uniform member: " + Field.QualifiedName);
-        return CanonicalizeShaderParameterSchema(std::move(Schema));
+        auto Canonical = CanonicalizeShaderParameterSchema(std::move(Schema));
+        if (!Canonical) return std::unexpected(Canonical.error());
+        return &ByType.emplace(TypeName, std::move(*Canonical)).first->second;
     }
 
-    static auto DescribeCanonicalMaterialShaderBindings(const FShaderReflectionData& Reflection, const FShaderParameterSchema& Schema)
+    auto ValidateMaterialShaderBindings(const FShaderReflectionData& Reflection, const FShaderParameterSchema& Schema,
+        EShaderFrequency Frequency)
         -> std::expected<std::vector<FMaterialShaderBinding>, std::string>
     {
+        const auto Stage = Frequency == EShaderFrequency::Vertex ? EShaderStageFlags::Vertex : EShaderStageFlags::Fragment;
+        if ((Frequency != EShaderFrequency::Vertex && Frequency != EShaderFrequency::Fragment)
+            || std::ranges::any_of(Reflection.ResourceBindings, [&](const auto& B) { return B.StageFlags != Stage; }))
+            return std::unexpected("Material parameter stage is incompatible");
         if (Reflection.ResourceBindings.size() > 256)
             return std::unexpected("Unsupported material parameter layout");
         std::vector<FMaterialShaderBinding> Result;
@@ -122,36 +127,6 @@ namespace Durin
             if (!Field.bOptional && !Names.contains(Field.ShaderName)) return std::unexpected("Required shader parameter was optimized out or omitted");
         std::ranges::sort(Result, {}, &FMaterialShaderBinding::QualifiedName);
         return Result;
-    }
-
-    auto DescribeMaterialShaderBindings(const FShaderReflectionData& Reflection, const FShaderParameterSchema& Schema)
-        -> std::expected<std::vector<FMaterialShaderBinding>, std::string>
-    {
-        const auto Canonical = CanonicalizeShaderParameterSchema(Schema);
-        if (!Canonical || Canonical->Identity != Schema.Identity || Canonical->Fields != Schema.Fields)
-            return std::unexpected("Material parameter schema identity is invalid");
-        return DescribeCanonicalMaterialShaderBindings(Reflection, Schema);
-    }
-
-    auto ValidateMaterialShaderBindings(const FShaderReflectionData& Reflection, std::string_view ShaderType,
-        EShaderFrequency Frequency, const FMaterialRenderLayout& Layout,
-        std::span<const FMaterialParameterCollectionLayout> Collections)
-        -> std::expected<std::vector<FMaterialShaderBinding>, std::string>
-    {
-        auto Schema = BuildMaterialParameterSchema(ShaderType, Layout, Collections);
-        if (!Schema) return std::unexpected(Schema.error());
-        return ValidateMaterialShaderBindings(Reflection, *Schema, Frequency);
-    }
-
-    auto ValidateMaterialShaderBindings(const FShaderReflectionData& Reflection, const FShaderParameterSchema& Schema,
-        EShaderFrequency Frequency)
-        -> std::expected<std::vector<FMaterialShaderBinding>, std::string>
-    {
-        const auto Stage = Frequency == EShaderFrequency::Vertex ? EShaderStageFlags::Vertex : EShaderStageFlags::Fragment;
-        if ((Frequency != EShaderFrequency::Vertex && Frequency != EShaderFrequency::Fragment)
-            || std::ranges::any_of(Reflection.ResourceBindings, [&](const auto& B) { return B.StageFlags != Stage; }))
-            return std::unexpected("Material parameter stage is incompatible");
-        return DescribeCanonicalMaterialShaderBindings(Reflection, Schema);
     }
 
     auto GetMaterialParameterMapIdentity(const FMaterialShaderEntryRequest& Entry, const FShaderCode& Code) -> FXxHash128

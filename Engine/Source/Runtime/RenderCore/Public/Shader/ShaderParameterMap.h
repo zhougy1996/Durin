@@ -39,22 +39,27 @@ namespace Durin
 		FAllocationTable ParameterMap;
 	};
 
+	// Registration owns emitted names. Shader instances retain only resolved addresses.
+	struct FShaderParameterHostBinding
+	{
+		std::string Name;
+		uint32 Offset;
+		EShaderParameterType Type;
+	};
+
 	// Compiled bridge between a C++ parameter structure and compiler allocations.
 	class FShaderParameterBindings
 	{
 	public:
-		// Failure clears prior bindings; successful records own their emitted names.
-		RENDERCORE_API auto Bind(const FShaderParametersMetadata* Metadata, const FShaderParameterMap& ParameterMap)
-			-> FShaderOperationResult;
 		auto GetResources() const -> std::span<const FShaderParameterBinding> { return Resources; }
 		auto GetUniformBuffers() const -> std::span<const FShaderParameterBinding> { return UniformBuffers; }
 		auto GetGraphUniformBuffers() const -> std::span<const FShaderParameterBinding> { return GraphUniformBuffers; }
 		auto GetDescriptorCount() const -> size_t { return DescriptorCount; }
-		RENDERCORE_API auto Find(std::string_view Name) const -> const FShaderParameterBinding*;
 	private:
 		auto Add(FShaderParameterBinding Binding) -> void;
 		friend class FShaderType;
-		auto BindRegistered(std::span<const FShaderParameterBinding> Fields, const FShaderParameterMap& Map) -> void;
+		friend class FVertexFactoryType;
+		auto BindRegistered(std::span<const FShaderParameterHostBinding> Fields, const FShaderParameterMap& Map) -> void;
 		std::vector<FShaderParameterBinding> Resources;
 		std::vector<FShaderParameterBinding> UniformBuffers;
 		std::vector<FShaderParameterBinding> GraphUniformBuffers;

@@ -55,27 +55,26 @@ namespace Durin
 	ENGINE_API auto GetMaterialShaderEntries() -> std::vector<FMaterialShaderEntryDescriptor>;
 	ENGINE_API auto FindMaterialShaderEntry(std::string_view ShaderType) -> const FMaterialShaderEntryDescriptor*;
 
-	struct FMaterialShaderParameters final : FShaderType::FParameters
-	{
-		explicit FMaterialShaderParameters(std::span<const FMaterialShaderBinding> InBindings) : Bindings(InBindings) {}
-		std::span<const FMaterialShaderBinding> Bindings;
-		ENGINE_API auto Validate(const FShaderParameterMap& Map, const FShaderParameterBindings& Fields,
-			EShaderTypeCategory Category) const
-			-> FShaderOperationResult override;
-	};
-
 	class FMaterialShaderBindingLayout
 	{
 	public:
 		enum class EStorage : uint8 { Material, View, Texture, Sampler, Collection };
-		struct FEntry : FMaterialShaderBinding
+		struct FEntry
 		{
+			uint32 SetIndex;
+			uint32 BindingIndex;
+			uint32 ResourceIndex;
+			uint32 ConstantBufferSize;
+			ERHIBindingType Type;
 			EStorage Storage = EStorage::Material;
 		};
 		explicit FMaterialShaderBindingLayout(std::span<const FMaterialShaderBinding> Bindings, EShaderTypeCategory Category);
 		auto IsValid() const -> bool { return bValid; }
 		auto GetEntries() const -> std::span<const FEntry> { return Entries; }
 	private:
+		friend class FMaterialShaderMap;
+		friend class FMeshMaterialShader;
+		FShaderParameterBindings FactoryParameters;
 		bool bValid = false;
 		std::vector<FEntry> Entries;
 	};
@@ -84,12 +83,12 @@ namespace Durin
 	{
 	public:
 		ENGINE_API FMaterialShader(CompiledShaderInitializerType&& Initializer);
-		auto GetMaterialBindingLayout() const -> const FMaterialShaderBindingLayout& { return MaterialBindings; }
+		auto GetMaterialBindingLayout() const -> const FMaterialShaderBindingLayout& { return *MaterialBindings; }
 		auto GetPermutationId() const -> uint32 { return PermutationId; }
-		auto HasCompleteBindings() const -> bool { return MaterialBindings.IsValid(); }
+		auto HasCompleteBindings() const -> bool { return MaterialBindings != nullptr; }
 	private:
 		uint32 PermutationId;
-		FMaterialShaderBindingLayout MaterialBindings;
+		const FMaterialShaderBindingLayout* MaterialBindings = nullptr;
 	};
 
 	class FMaterialShaderPolicy
@@ -134,13 +133,11 @@ namespace Durin
 	{
 	public:
 		ENGINE_API FMeshMaterialShader(CompiledShaderInitializerType&& Initializer);
-		auto HasCompleteBindings() const -> bool { return FMaterialShader::HasCompleteBindings() && FactoryParameters.has_value(); }
 		auto GetVertexFactoryType() const -> const FVertexFactoryType* { return Factory; }
 		ENGINE_API auto GetElementShaderBindings(const FVertexFactoryBinding& Binding,
 			std::vector<FRHIShaderParameterResource>& Out) const -> bool;
 	private:
 		const FVertexFactoryType* Factory;
-		std::optional<FShaderParameterBindings> FactoryParameters;
 	};
 
 	class FMeshMaterialShaderType final : public FShaderType
@@ -222,13 +219,6 @@ namespace Durin
 	}
 
 	template<typename ShaderType>
-	auto CreateMaterialShaderInstance(FShaderCompiledShaderInitializerType&& Initializer) -> std::unique_ptr<FShader>
-	{
-		if (!dynamic_cast<const FMaterialShaderParameters*>(Initializer.Parameters)) return {};
-		return CreateDefaultShaderInstance<ShaderType>(std::move(Initializer));
-	}
-
-	template<typename ShaderType>
 	auto MakeMaterialShaderType(
 		std::string_view InName,
 		std::string_view InVirtualShaderPath,
@@ -240,7 +230,7 @@ namespace Durin
 		static_assert(std::derived_from<ShaderType, FMaterialShader> && !std::derived_from<ShaderType, FMeshMaterialShader>);
 		return FMaterialShaderType(
 			InName, InVirtualShaderPath, InFrequency, InEntryPoint,
-			&CreateMaterialShaderInstance<ShaderType>,
+			&CreateDefaultShaderInstance<ShaderType>,
 			&ShouldCompileMaterialShaderPermutation<ShaderType>,
 			&ModifyMaterialShaderCompilationEnvironment<ShaderType>,
 			InParametersMetadata, GetMaterialCompilationDescription<ShaderType>(),
@@ -281,7 +271,7 @@ namespace Durin
 		static_assert(std::derived_from<ShaderType, FMeshMaterialShader>);
 		return FMeshMaterialShaderType(
 			InName, InVirtualShaderPath, InFrequency, InEntryPoint,
-			&CreateMaterialShaderInstance<ShaderType>,
+			&CreateDefaultShaderInstance<ShaderType>,
 			&ShouldCompileMaterialShaderPermutation<ShaderType>,
 			&ModifyMaterialShaderCompilationEnvironment<ShaderType>,
 			InParametersMetadata, GetMaterialCompilationDescription<ShaderType>(),

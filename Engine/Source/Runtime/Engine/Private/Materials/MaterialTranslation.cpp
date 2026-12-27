@@ -20,11 +20,10 @@ namespace Durin::MaterialBuildPrivate
 			Product.Identity = AdmittedId;
 			Product.IR = Input.IR;
 			Product.Evaluation = std::move(Prepared.Evaluation);
-			Product.UniformProgram = std::move(Prepared.Uniforms);
-			static_cast<FMaterialCompilationOutput&>(Product) = BuildMaterialCompilationOutput(Product.UniformProgram->Layout,
-				Prepared.ActiveCollections, Input.StaticProperties, Environment,
-				Product.Evaluation, *Product.Selection);
-			Product.Status = EMaterialProgramStatus::Ok;
+			auto Built = BuildMaterialCompilationOutput(Product, std::move(Prepared.Uniforms),
+				Prepared.ActiveCollections, Input.StaticProperties, Environment);
+			if (!Built) Product.Diagnostics.push_back({.Message = Built.error()});
+			else Product.Status = EMaterialProgramStatus::Ok;
 		}
 		else Product.Diagnostics = std::move(Prepared.Diagnostics);
 		return Product;

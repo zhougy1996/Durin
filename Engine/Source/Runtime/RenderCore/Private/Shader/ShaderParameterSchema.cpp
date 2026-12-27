@@ -71,9 +71,29 @@ namespace Durin
 			return Schema;
 		}
 
+		auto InferShaderParameterResourceShape(std::string_view Type, ERHIBindingType Kind) -> EShaderResourceShape
+		{
+			using S = EShaderResourceShape;
+			if (IsTexelBufferBinding(Kind)) return S::Unknown;
+			if (IsBufferBinding(Kind)) return S::Buffer;
+			if (Kind != ERHIBindingType::Texture && Kind != ERHIBindingType::StorageImage) return S::Unknown;
+			if (Type.starts_with("RW")) Type.remove_prefix(2);
+			if (Type.starts_with("TextureCubeArray")) return S::TextureCubeArray;
+			if (Type.starts_with("TextureCube")) return S::TextureCube;
+			if (Type.starts_with("Texture2DMSArray")) return S::Texture2DMSArray;
+			if (Type.starts_with("Texture2DMS")) return S::Texture2DMS;
+			if (Type.starts_with("Texture2DArray")) return S::Texture2DArray;
+			if (Type.starts_with("Texture1DArray")) return S::Texture1DArray;
+			if (Type.starts_with("Texture2D")) return S::Texture2D;
+			if (Type.starts_with("Texture1D")) return S::Texture1D;
+			if (Type.starts_with("Texture3D")) return S::Texture3D;
+			if (Type.starts_with("Buffer")) return S::Buffer;
+			return S::Unknown;
+		}
+
 		auto Collect(const FShaderParametersMetadata& Metadata, std::string_view Prefix, std::string_view ShaderPrefix,
 			std::vector<const FShaderParametersMetadata*>& Stack, FShaderParameterSchema& Schema,
-			uint32 Offset = 0, std::vector<FShaderParameterBinding>* HostBindings = nullptr)
+			uint32 Offset = 0, std::vector<FShaderParameterHostBinding>* HostBindings = nullptr)
 			-> std::expected<void, std::string>
 		{
 			if (std::ranges::contains(Stack, &Metadata) || Stack.size() >= 64)
@@ -112,9 +132,7 @@ namespace Durin
 						Member.ArraySize, Member.Kind == EShaderParameterMemberKind::Value ? Member.Size : 0, Member.bOptional || IsGraphParameter(Member.Type),
 						Member.ShaderType ? Member.ShaderType : "", Member.OwnerName ? Member.OwnerName : "", Member.Scope});
 					if (HostBindings && Member.Kind == EShaderParameterMemberKind::Resource)
-						HostBindings->push_back({Schema.Fields.back().ShaderName, Offset + Member.Offset,
-							0, 0, Member.Type, Member.ArraySize,
-							Member.OwnerName ? Member.OwnerName : "", Member.Scope});
+						HostBindings->push_back({ShaderName, Offset + Member.Offset, Member.Type});
 					Schema.Fields.back().ResourceShape = InferShaderParameterResourceShape(
 						Schema.Fields.back().ShaderType, GetBindingType(Member.Type));
 					Schema.Fields.back().ConstantBufferSize = Member.ConstantBufferSize;
@@ -137,7 +155,7 @@ namespace Durin
 	}
 
 	auto Private::BuildRegisteredShaderParameterSchema(const FShaderParametersMetadata& Metadata,
-		std::vector<FShaderParameterBinding>& HostBindings) -> std::expected<FShaderParameterSchema, std::string>
+		std::vector<FShaderParameterHostBinding>& HostBindings) -> std::expected<FShaderParameterSchema, std::string>
 	{
 		FShaderParameterSchema Schema;
 		std::vector<const FShaderParametersMetadata*> Stack;
@@ -156,41 +174,6 @@ namespace Durin
 		-> std::expected<FShaderParameterSchema, std::string>
 	{
 		return Canonicalize(std::move(Schema));
-	}
-
-	auto InferShaderParameterResourceShape(std::string_view Type, ERHIBindingType Kind) -> EShaderResourceShape
-	{
-		using S = EShaderResourceShape;
-		if (IsTexelBufferBinding(Kind)) return S::Unknown;
-		if (IsBufferBinding(Kind)) return S::Buffer;
-		if (Kind != ERHIBindingType::Texture && Kind != ERHIBindingType::StorageImage) return S::Unknown;
-		if (Type.starts_with("RW")) Type.remove_prefix(2);
-		if (Type.starts_with("TextureCubeArray")) return S::TextureCubeArray;
-		if (Type.starts_with("TextureCube")) return S::TextureCube;
-		if (Type.starts_with("Texture2DMSArray")) return S::Texture2DMSArray;
-		if (Type.starts_with("Texture2DMS")) return S::Texture2DMS;
-		if (Type.starts_with("Texture2DArray")) return S::Texture2DArray;
-		if (Type.starts_with("Texture1DArray")) return S::Texture1DArray;
-		if (Type.starts_with("Texture2D")) return S::Texture2D;
-		if (Type.starts_with("Texture1D")) return S::Texture1D;
-		if (Type.starts_with("Texture3D")) return S::Texture3D;
-		if (Type.starts_with("Buffer")) return S::Buffer;
-		return S::Unknown;
-	}
-
-	auto ComposeShaderParameterSchemas(std::span<const FShaderParameterSchema> Schemas)
-		-> std::expected<FShaderParameterSchema, std::string>
-	{
-		FShaderParameterSchema Combined;
-		for (const auto& Schema : Schemas)
-		{
-			if (Schema.Version != Combined.Version) return std::unexpected("Unsupported shader parameter schema version");
-			auto Validated = Canonicalize(Schema);
-			if (!Validated || Validated->Identity != Schema.Identity)
-				return std::unexpected("Invalid shader parameter schema identity");
-			Combined.Fields.insert(Combined.Fields.end(), Schema.Fields.begin(), Schema.Fields.end());
-		}
-		return Canonicalize(std::move(Combined));
 	}
 
 	auto Private::BuildShaderParameterMapFromCanonicalSchema(const FShaderParameterSchema& Schema,
@@ -228,65 +211,6 @@ namespace Durin
 			if (!Field.bOptional && !Names.contains(Field.ShaderName))
 				return std::unexpected("Required shader parameter is absent from reflection");
 		}
-        return Map;
-    }
-
-	auto BuildShaderParameterMapFromSchema(const FShaderParameterSchema& Schema,
-		EShaderFrequency Frequency, const FShaderReflectionData& Reflection)
-		-> std::expected<FShaderParameterMap, std::string>
-	{
-		auto Canonical = Canonicalize(Schema);
-		if (!Canonical || Canonical->Identity != Schema.Identity || Canonical->Fields != Schema.Fields)
-			return std::unexpected("Invalid parameter schema");
-		return Private::BuildShaderParameterMapFromCanonicalSchema(Schema, Frequency, Reflection);
-	}
-
-    auto BuildShaderParameterAllocationMap(const FShaderParameterSchema& Schema,
-        const FShaderParameterProduct& Product, const FShaderReflectionData& Reflection)
-        -> std::expected<FShaderParameterAllocationMap, std::string>
-    {
-        if (Product.ShaderType.empty()) return std::unexpected("Parameter product has no shader type");
-        auto Parameters = BuildShaderParameterMapFromSchema(Schema, Product.Frequency, Reflection);
-        if (!Parameters) return std::unexpected(Parameters.error());
-        FShaderParameterAllocationMap Map;
-        Map.SchemaIdentity = Schema.Identity;
-        Map.Product = Product;
-        Map.Parameters = std::move(*Parameters);
-		FXxHash128Builder Hash;
-		const auto String = [&](std::string_view Value) {
-			Hash.UpdateValue(static_cast<uint32>(Value.size())); Hash.Update(Value);
-		};
-		Hash.UpdateValue(Map.Version);
-		Hash.UpdateValue(Map.SchemaIdentity.HashLow); Hash.UpdateValue(Map.SchemaIdentity.HashHigh);
-		Hash.UpdateValue(static_cast<uint32>(Product.Target.Platform));
-		Hash.UpdateValue(static_cast<uint32>(Product.Target.Backend));
-		Hash.UpdateValue(static_cast<uint32>(Product.Target.IntermediateFormat));
-		Hash.UpdateValue(static_cast<uint32>(Product.Target.OutputFormat));
-		Hash.UpdateValue(Product.Target.SettingsDigest.HashLow); Hash.UpdateValue(Product.Target.SettingsDigest.HashHigh);
-		String(Product.ShaderType); String(Product.VertexFactoryType);
-		Hash.UpdateValue(Product.PermutationId); Hash.UpdateValue(static_cast<uint8>(Product.Frequency));
-		Hash.UpdateValue(Product.CompileKey.HashLow); Hash.UpdateValue(Product.CompileKey.HashHigh);
-		Hash.UpdateValue(static_cast<uint32>(Map.Parameters.GetParameterAllocations().size()));
-		for (const auto& [Name, Allocation] : Map.Parameters.GetParameterAllocations())
-		{
-			String(Name);
-			Hash.UpdateValue(Allocation.SetIndex); Hash.UpdateValue(Allocation.BaseIndex);
-			Hash.UpdateValue(static_cast<uint8>(Allocation.Type)); Hash.UpdateValue(Allocation.Size);
-            Hash.UpdateValue(static_cast<uint8>(Allocation.ResourceShape)); Hash.UpdateValue(Allocation.ConstantBufferSize);
-            Hash.UpdateValue(static_cast<uint32>(Allocation.ConstantMembers.size()));
-            for (const auto& M : Allocation.ConstantMembers) { String(M.Name); Hash.UpdateValue(M.Offset); Hash.UpdateValue(M.Size); }
-		}
-		Map.Identity = Hash.Finalize();
 		return Map;
-	}
-
-	auto ValidateShaderParameterAllocationMap(const FShaderParameterSchema& Schema,
-		const FShaderParameterProduct& Product, const FShaderParameterAllocationMap& Map,
-		const FShaderReflectionData& Reflection) -> std::expected<void, std::string>
-	{
-		auto Expected = BuildShaderParameterAllocationMap(Schema, Product, Reflection);
-		if (!Expected) return std::unexpected(Expected.error());
-		if (Map != *Expected) return std::unexpected("Shader parameter allocation map does not match the accepted product");
-		return {};
 	}
 }

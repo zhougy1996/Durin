@@ -418,7 +418,7 @@ namespace Durin
 					return Fail("Invalid cooked material shader map or binding contract.");
 				const auto Library = GetCookedShaderLibrary();
 				if (!Library) return Fail(Library.error());
-				if (auto Result = Map->FinalizeContent(nullptr, &*Library); !Result) return Fail(std::move(Result.error()));
+				if (auto Result = Map->BuildShaderContent(nullptr, &*Library); !Result) return Fail(std::move(Result.error()));
 				DecodedMap = std::move(Map);
 			}
 		if (!RequireArchiveEnd(Ar) || !DecodedMap) return Fail("Missing cooked material configuration.");

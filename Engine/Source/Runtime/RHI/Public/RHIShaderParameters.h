@@ -63,14 +63,11 @@ namespace Durin
 	// Identifies one reflected shader resource at its byte offset and descriptor location.
 	struct FShaderParameterBinding
 	{
-		std::string Name;
 		uint32 Offset = 0;
 		uint32 SetIndex = 0;
 		uint32 BindingIndex = 0;
 		EShaderParameterType Type = EShaderParameterType::UniformBuffer;
 		uint32 ArraySize = 1;
-		std::string OwnerName;
-		EShaderParameterBindingScope Scope = EShaderParameterBindingScope::Draw;
 		auto operator==(const FShaderParameterBinding&) const -> bool = default;
 	};
 
@@ -108,8 +105,6 @@ namespace Durin
 	{
 		std::vector<FShaderParameterMemberMetadata> OwnedMembers;
 		FShaderParametersMetadata Metadata;
-		std::vector<std::string> OwnedNames;
-		std::string OwnedStructName;
 	};
 
 	// Carries one resolved RHI resource binding for command submission.

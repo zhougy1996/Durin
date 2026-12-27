@@ -1,5 +1,7 @@
 #pragma once
 #include "CoreMinimal.h"
+#include "Containers/ContainersFwd.h"
+#include "Misc/TargetIdentity.h"
 #include "RHIDefinitions.h"
 #include "EngineAPI.h"
 #include "Hash/XxHash.h"
@@ -31,6 +33,7 @@ namespace Durin
 	struct FMaterialCompilerEnvironment;
 	struct FMaterialShaderMapLayout;
 	struct FMaterialTranslatedProgram;
+	struct FMaterialCompilationConfiguration;
 	struct FShaderCompilerOutput;
 	class FShaderBuildHandle;
 	enum class EMaterialProgramStatus : uint8;
@@ -259,8 +262,6 @@ namespace Durin
 			-> std::shared_ptr<const FMaterialShaderMap>;
 		ENGINE_API static auto ClearCache() -> void;
 		ENGINE_API auto GetRetainedBytes() const -> uint64;
-		// Finalize generated stages on an unpublished map, without touching the device.
-		ENGINE_API auto FinalizeContent(const FMaterialShaderMapLayout* Layout = nullptr, const FShaderCookedLibrary* Library = nullptr) -> FShaderOperationResult;
 		// Called on an unpublished map during assembly.
 		ENGINE_API auto SetCollectionLayouts(std::span<const FMaterialParameterCollectionLayout> Collections) -> void;
 #if DURIN_WITH_EDITOR
@@ -290,6 +291,11 @@ namespace Durin
 		bool bFinalized = false;
 		bool Inline = false;
 #endif
+	private:
+		friend ENGINE_API auto DecodeMaterialCookedMap(FByteView, ECookTargetPlatform, const FMaterialCompilationConfiguration&,
+			std::vector<FMaterialParameterCollectionLayout>&, std::string&) -> std::shared_ptr<const FMaterialShaderMap>;
+		auto BuildShaderContent(const FMaterialShaderMapLayout* Layout, const FShaderCookedLibrary* Library)
+			-> FShaderOperationResult;
 	};
 }
 

@@ -1,5 +1,5 @@
 #include "VertexFactory.h"
-
+#include "Shader/ShaderParameterSchemaInternal.h"
 #include "DynamicRHI.h"
 #include "PipelineStateCache.h"
 #include "RHICommandList.h"
@@ -18,15 +18,36 @@ namespace Durin
 		checkf(!Name.empty(), "Vertex Factory type name must not be empty");
 	}
 
-	auto FVertexFactoryType::CreateShaderParameters(EShaderFrequency Frequency, const FShaderParameterMap& Map) const
-		-> std::optional<FShaderParameterBindings>
+	FVertexFactoryShaderDescription::FParameterLayout::FParameterLayout(
+		const FShaderParametersMetadata& Metadata, FBindElement InBind)
+		: Bind(InBind), Schema(Private::BuildRegisteredShaderParameterSchema(Metadata, Fields))
 	{
-		const auto* Metadata = GetShaderParameterLayout(Frequency);
+		if (!Schema) return;
+		for (const auto& Field : Schema->Fields)
+		{
+			if (Field.OwnerName != "VertexFactory" || Field.Scope != EShaderParameterBindingScope::Draw
+				|| Field.Kind != EShaderParameterMemberKind::Resource)
+			{
+				Schema = std::unexpected(std::format("Invalid vertex factory draw field '{}'", Field.ShaderName));
+				return;
+			}
+		}
+		if (std::ranges::any_of(Fields, [](const auto& Field) { return IsGraphParameter(Field.Type); }))
+			Schema = std::unexpected("Vertex factory draw parameters cannot reference graph resources");
+	}
+
+	auto FVertexFactoryType::CreateShaderParameters(EShaderFrequency Frequency, const FShaderReflectionData& Reflection) const
+		-> FShaderParameterBindings
+	{
 		FShaderParameterBindings Parameters;
-		if (!Parameters.Bind(Metadata, Map) || !Parameters.GetGraphUniformBuffers().empty()) return {};
-		for (const auto Fields : {Parameters.GetResources(), Parameters.GetUniformBuffers()})
-			for (const auto& Field : Fields)
-				if (Field.OwnerName != "VertexFactory" || Field.Scope != EShaderParameterBindingScope::Draw) return {};
+		const auto* Layout = ShaderDescription.ParameterLayouts[size_t(Frequency)];
+		if (!Layout) return Parameters;
+		for (const auto& Field : Layout->Fields)
+		{
+			const auto Slot = std::ranges::find(Reflection.ResourceBindings, Field.Name, &FShaderResourceBinding::Name);
+			if (Slot != Reflection.ResourceBindings.end())
+				Parameters.Add({Field.Offset, Slot->SetIndex, Slot->BindingIndex, Field.Type, Slot->ArraySize});
+		}
 		return Parameters;
 	}
 

@@ -230,39 +230,6 @@ TEST_F(FRendererSceneContractTests, DeferredCompositionResolvesAliasesAndOptiona
 	}
 }
 
-TEST_F(FRendererSceneContractTests, DeferredFullscreenBindingsAddressTheExecutingPass)
-{
-	using namespace Durin;
-	FShaderParameterMap Map;
-	ASSERT_TRUE(Map.AddParameterAllocation("Deferred", {0, 0, 1, ERHIBindingType::UniformBuffer}));
-	ASSERT_TRUE(Map.AddParameterAllocation("Lighting", {0, 1, 1, ERHIBindingType::UniformBuffer}));
-	ASSERT_TRUE(Map.AddParameterAllocation("EnvironmentSampler", {0, 2, 1, ERHIBindingType::Sampler}));
-
-	const auto CheckField = [](const FShaderParameterBindings& Bindings, const auto& Pass,
-		std::string_view Name, const void* Field) {
-		const auto* Binding = Bindings.Find(Name);
-		ASSERT_NE(Binding, nullptr) << Name;
-		EXPECT_EQ(reinterpret_cast<const std::byte*>(&Pass) + Binding->Offset, Field) << Name;
-	};
-	FDeferredProductionFragmentShader::FParameters Pass{};
-	FShaderParameterBindings Bindings;
-	ASSERT_TRUE(Bindings.Bind(GetShaderParametersMetadataOrNull<FDeferredProductionFragmentShader>(), Map));
-	CheckField(Bindings, Pass, "Deferred", &Pass.Deferred);
-	CheckField(Bindings, Pass, "Lighting", &Pass.Inputs.Lighting);
-	CheckField(Bindings, Pass, "EnvironmentSampler", &Pass.Inputs.Environment.EnvironmentSampler);
-
-	FShaderParameterMap LightMap;
-	ASSERT_TRUE(LightMap.AddParameterAllocation("Directional", {0, 0, 1, ERHIBindingType::UniformBuffer}));
-	ASSERT_TRUE(LightMap.AddParameterAllocation("Lighting", {0, 1, 1, ERHIBindingType::UniformBuffer}));
-	ASSERT_TRUE(LightMap.AddParameterAllocation("DirectionalShadowSampler", {0, 2, 1, ERHIBindingType::Sampler}));
-	FShaderParameterBindings LightBindings;
-	ASSERT_TRUE(LightBindings.Bind(GetShaderParametersMetadataOrNull<FDeferredDirectionalLightPS>(), LightMap));
-	FDeferredDirectionalLightPS::FParameters Light{};
-	CheckField(LightBindings, Light, "Directional", &Light.Directional);
-	CheckField(LightBindings, Light, "Lighting", &Light.Lighting);
-	CheckField(LightBindings, Light, "DirectionalShadowSampler", &Light.Shadow.DirectionalShadowSampler);
-}
-
 TEST_F(FRendererSceneContractTests, DeferredLocalLightsBindOnlyTheDeclaredRecordRange)
 {
 	using namespace Durin;
@@ -1876,37 +1843,6 @@ TEST_F(FRendererSceneContractTests, PrimitiveCollectionHasAnEmptyDefault)
 	FMeshBatchCollector Collector(EMeshCollectionPurpose::Receiver);
 	Proxy.CollectMeshBatches(FMeshCollectionContext{}, Collector);
 	EXPECT_TRUE(Collector.GetBatches().empty());
-}
-
-TEST_F(FRendererSceneContractTests, CompiledSurfaceLayoutsRejectUnsupportedContracts)
-{
-	using namespace Durin;
-	using namespace Durin::RendererPrivate;
-	FShaderReflectionData Reflection;
-	Reflection.ResourceBindings = {
-		{.Name = "MaterialView", .SetIndex = 3, .BindingIndex = 9, .Type = ERHIBindingType::UniformBuffer},
-		{.Name = "Material", .SetIndex = 2, .BindingIndex = 11, .Type = ERHIBindingType::UniformBuffer},
-	};
-	auto Schema = BuildShaderParameterSchema(*FSurfaceFragmentShader::GetParametersMetadata());
-    ASSERT_TRUE(Schema);
-    std::erase_if(Schema->Fields, [](const auto& F) { return F.ShaderName != "MaterialView" && F.ShaderName != "Material"; });
-    Schema = CanonicalizeShaderParameterSchema(std::move(*Schema));
-    ASSERT_TRUE(Schema);
-    const auto Accepted = DescribeMaterialShaderBindings(Reflection, *Schema);
-    ASSERT_TRUE(Accepted);
-	for (uint32 Mutation = 0; Mutation < 5; ++Mutation)
-	{
-		auto Invalid = Reflection;
-		switch (Mutation)
-		{
-		case 0: Invalid.ResourceBindings[0].Name = "Undeclared"; break;
-		case 1: Invalid.ResourceBindings[0].Type = ERHIBindingType::Texture; break;
-		case 2: Invalid.ResourceBindings[0].ArraySize = 2; break;
-		case 3: Invalid.ResourceBindings.push_back(Invalid.ResourceBindings[0]); break;
-		case 4: Invalid.ResourceBindings[0].SetIndex = 2; Invalid.ResourceBindings[0].BindingIndex = 11; break;
-		}
-		EXPECT_FALSE(DescribeMaterialShaderBindings(Invalid, *Schema)) << Mutation;
-	}
 }
 
 
