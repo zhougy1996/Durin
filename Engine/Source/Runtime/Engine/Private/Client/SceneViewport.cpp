@@ -93,6 +93,9 @@ namespace Durin
 			const auto Outcome = Result.Result;
 			OnRendered(std::move(Result), Target != nullptr);
 			if (WindowTarget) FinishWindowDraw(Commands, WindowTarget, Target, Outcome, Receipt, Generation, Overlay);
+			// Auxiliary views have no present boundary. Hand off each completed family
+			// before the next preview can exhaust a finite native command-buffer pool.
+			else Commands.ImmediateFlush(EImmediateFlushType::DispatchToRHIThread, ERHISubmitFlags::SubmitToGPU);
 		};
 		Renderer.BeginRenderingViewFamily(std::move(Family), std::move(Output), Viewport.get());
 	}
