@@ -189,7 +189,7 @@ namespace Durin
 			[&](const DMaterialInterface* Material) {
 				return std::ranges::any_of(Material->CompilationState.Resources, [&](const auto& Resource) {
 					const auto& Program = Resource->GetGameThreadShaderMap();
-					return Program && std::ranges::contains(Program->GetUniformExpressionSet().CollectionLayouts,
+					return Program && std::ranges::contains(Program->GetCompilationOutput().CollectionLayouts,
 						Collection.GetCollectionId(), &FMaterialParameterCollectionLayout::CollectionId);
 				});
 			});
@@ -398,7 +398,7 @@ namespace Durin
 			{
 				// Unpublished or inactive proxies may still hold values from a previous admission.
 				const auto Resource = Entry.Published ? Owner->FindMaterialResource(*Entry.Published) : nullptr;
-				Entry.Proxy->UpdateParameters_GameThread(Resource ? Owner->BuildMaterialRenderParameters(*Resource) : FMaterialInstanceParameterSet{});
+				Entry.Proxy->UpdateParameters_GameThread(Resource ? Owner->BuildMaterialRenderParameters(*Resource) : FMaterialUniformInputs{});
 			}
 		}
 	}
@@ -774,21 +774,21 @@ namespace Durin
 		const auto Config = GetRenderingConfiguration();
 		return GetMaterialResource(Config.FeatureLevel, Config.Quality);
 	}
-	auto DMaterialInterface::GetMaterialRenderParameters() const -> FMaterialInstanceParameterSet
+	auto DMaterialInterface::GetMaterialRenderParameters() const -> FMaterialUniformInputs
 	{
 		const auto* Resource = GetMaterialResource();
-		return Resource ? BuildMaterialRenderParameters(*Resource) : FMaterialInstanceParameterSet{};
+		return Resource ? BuildMaterialRenderParameters(*Resource) : FMaterialUniformInputs{};
 	}
 
-	auto DMaterialInterface::BuildMaterialRenderParameters(const FMaterialResource& Resource) const -> FMaterialInstanceParameterSet
+	auto DMaterialInterface::BuildMaterialRenderParameters(const FMaterialResource& Resource) const -> FMaterialUniformInputs
 	{
 		if (!Resource.ShaderMap) return {};
 		const auto& Uniforms = Resource.ShaderMap->GetUniformExpressionSet();
-		FMaterialInstanceParameterSet Values;
+		FMaterialUniformInputs Values(Resource.ShaderMap->GetUniformProgram());
 		Uniforms.VisitInputs([&](const FMaterialInputIndex& Input) {
 			const auto* Name = Input.Id.GetName();
 			FResolvedMaterialParameter Resolved;
-			if (Name && ResolveParameterValueByInfo({.Name = *Name}, Resolved) && Uniforms.Matches(Input, Resolved.Value))
+			if (Name && ResolveParameterValueByInfo({.Name = *Name}, Resolved))
 				Values.SetParameter(Input, Resolved.Value);
 		});
 		return Values;
@@ -927,17 +927,20 @@ namespace Durin
 		if (Changed.empty()) return;
 		auto Publish = [Changed](DMaterialInterface& Owner) {
 			Owner.UpdatePublishedParameters([&](FMaterialRenderProxy& Proxy, const FMaterialResource& Resource) {
-				// Publish a batch atomically. In particular, scene depth checks must
-				// never evaluate an intermediate combination of computed inputs.
-				if (Changed.size() == 1)
+				const auto& Program = Resource.ShaderMap->GetUniformProgram();
+				std::vector<FMaterialUniformInputs::FWrite> Writes;
+				for (const auto& Info : Changed)
 				{
-					const auto Input = Resource.ShaderMap->FindParameterInput(Changed.front());
-					if (!Input) return;
+					const auto Input = Resource.ShaderMap->FindParameterInput(Info);
+					if (!Input) continue;
 					FResolvedMaterialParameter Parameter;
-					if (Owner.ResolveParameterValueByInfo(Changed.front(), Parameter))
-						return Proxy.UpdateParameter_GameThread(*Input, Parameter.Value);
+					if (!Owner.ResolveParameterValueByInfo(Info, Parameter))
+						return Proxy.UpdateParameters_GameThread(Owner.BuildMaterialRenderParameters(Resource));
+					auto Write = FMaterialUniformInputs::Prepare(*Program, *Input, Parameter.Value);
+					if (!Write) return;
+					Writes.push_back(std::move(*Write));
 				}
-				Proxy.UpdateParameters_GameThread(Owner.BuildMaterialRenderParameters(Resource));
+				if (!Writes.empty()) Proxy.UpdateInputs_GameThread(Program, std::move(Writes));
 			});
 		};
 		// Dynamic instances cannot be parents. Avoid object discovery on gameplay writes.

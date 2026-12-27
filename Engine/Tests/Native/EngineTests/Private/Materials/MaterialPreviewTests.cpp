@@ -244,7 +244,7 @@ TEST_F(FMaterialSceneVulkanTests, PostProcessFadeSourcesPreserveCameraOrder)
 		EXPECT_EQ(Color, TintValue);
 		EnqueueRenderCommand("CheckBlendedPreshader", [Proxy = Mixed->GetRenderProxy(), AmountValue, TintValue](FRHICommandListImmediate&) {
 			ASSERT_TRUE(Proxy->EvaluateUniformExpressions_RenderThread());
-			const auto Bytes = Proxy->GetUniformExpressionCache().Representation.GetUniformPayload();
+			const auto Bytes = Proxy->GetUniformExpressionCache().GetRepresentation().GetUniformPayload();
 			std::array<float, 3> RGB;
 			ASSERT_GE(Bytes.size(), MaterialUniformHeaderBytes + sizeof(RGB));
 			std::memcpy(RGB.data(), Bytes.data() + MaterialUniformHeaderBytes, sizeof(RGB));

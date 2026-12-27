@@ -1,3 +1,4 @@
+#include "../../../../../Source/Runtime/Engine/Private/Materials/MaterialPreshaderValidation.h"
 #include "NativeDObjectTestSupport.h"
 #include "TypedMaterialGraphTestFixture.h"
 #include "DObject/Package.h"
@@ -114,7 +115,7 @@ TEST_F(FMaterialParameterCollectionTests, PublicationResolvesDefaultsAndRejectsM
 	const auto Live = Collection->BuildLayout();
 	ASSERT_TRUE(Live);
 	EXPECT_EQ(BoundCollections.front().DefaultPayload, Live->DefaultPayload);
-	EXPECT_TRUE(Map->CompilationOutput.UniformExpressionSet.CollectionLayouts.front().DefaultPayload.empty());
+	EXPECT_TRUE(Map->CompilationOutput.CollectionLayouts.front().DefaultPayload.empty());
 	auto ExpectFailure = [&](std::string_view Reason) {
 		ASSERT_FALSE(Bind(EMaterialCollectionSource::LiveObjects));
 		ASSERT_EQ(Diagnostics.size(), 1u);
@@ -331,7 +332,7 @@ TEST_F(FMaterialParameterCollectionTests,
 	const auto FirstBindings = Material->GetMaterialResource()->GetCollectionBindings();
 	ASSERT_TRUE(FirstBindings);
 	ASSERT_EQ(FirstBindings->size(), 1u);
-	ASSERT_EQ(First->GetUniformExpressionSet().CollectionLayouts.size(), 1u);
+	ASSERT_EQ(First->GetCompilationOutput().CollectionLayouts.size(), 1u);
 	{
 		std::vector<FMaterialParameterCollectionLayout> Bound;
 		std::vector<FMaterialProgramDiagnostic> Diagnostics;
@@ -346,14 +347,17 @@ TEST_F(FMaterialParameterCollectionTests,
 		Snapshot = *FirstBindings;
 		Snapshot.front().DefaultPayload.clear();
 		EXPECT_FALSE(Bind(Snapshot));
+		MaterialBuildPrivate::FScopedPreshaderAdmissions Admissions;
+		EXPECT_TRUE(Bind(*FirstBindings));
 		EXPECT_TRUE(Bind(*FirstBindings));
 		EXPECT_EQ(Bound, *FirstBindings);
+		EXPECT_EQ(Admissions.Count(), 0);
 	}
-	EXPECT_TRUE(First->GetUniformExpressionSet().CollectionLayouts.front().DefaultPayload.empty());
-	EXPECT_TRUE(First->GetUniformExpressionSet().CollectionLayouts.front().AssetPath.empty());
+	EXPECT_TRUE(First->GetCompilationOutput().CollectionLayouts.front().DefaultPayload.empty());
+	EXPECT_TRUE(First->GetCompilationOutput().CollectionLayouts.front().AssetPath.empty());
 	{
 		auto Incompatible = std::make_shared<FMaterialShaderMap>(*First);
-		++Incompatible->CompilationOutput.UniformExpressionSet.CollectionLayouts.front().SchemaVersion;
+		++Incompatible->CompilationOutput.CollectionLayouts.front().SchemaVersion;
 		std::vector<FMaterialParameterCollectionLayout> Bound;
 		std::vector<FMaterialProgramDiagnostic> Diagnostics;
 		EXPECT_FALSE(MaterialBuildPrivate::BindMaterialCollections(Bound, Incompatible, {},

@@ -432,6 +432,8 @@ TEST(FMaterialInstanceTests, InterpolationCommitsEachStepAndKeepsCopiedTextures)
 	const auto ReadRoughness = [&] {
 		float Value = 0.f;
 		EXPECT_TRUE(Result->GetScalarParameterValue(Roughness, Value));
+		const auto Field = Result->GetGameThreadShaderMap()->FindParameterInput({.Name = Roughness}).value();
+		EXPECT_FLOAT_EQ(Result->GetMaterialRenderParameters().FindNumeric(Field).value()[0], Value);
 		return Value;
 	};
 	EXPECT_FLOAT_EQ(ReadRoughness(), .25f);
@@ -822,8 +824,9 @@ TEST(FMaterialInstanceTests, DynamicNamedOverridesFollowInfoAcrossRecompilationA
 	ASSERT_TRUE(FinishMaterialCompileForTest(*Parent));
 	FMaterialParameterValue Actual;
 	EXPECT_TRUE(Dynamic->GetLocalParameterValueByInfo(Info, Actual));
-	ASSERT_TRUE(Dynamic->GetMaterialRenderParameters().GetParameterValue(Dynamic->GetGameThreadShaderMap()->FindParameterInput(Info).value(), Actual));
 	EXPECT_EQ(Actual, Value);
+	const auto Input = Dynamic->GetGameThreadShaderMap()->FindParameterInput(Info).value();
+	EXPECT_FLOAT_EQ(Dynamic->GetMaterialRenderParameters().FindNumeric(Input).value()[0], Value.GetScalar());
 
 	const FMaterialParameterInfo Renamed{.Name = "MetalAmount"};
 	Metallic->Metadata.Name = Renamed.Name;
@@ -953,25 +956,6 @@ TEST(FMaterialInstanceTests, SharedShaderMapKeepsProxyParameterValuesIndependent
 	CollectGarbage(EObjectFlags::Standalone);
 }
 
-TEST(FMaterialInstanceTests, TypedInputsAcceptUnsortedInitializationAndReplacement)
-{
-	using namespace Durin;
-	const FMaterialInputIndex First{1, EMaterialParameterType::Scalar, FGuid{1,0,0,1}};
-	const FMaterialInputIndex Last{9, EMaterialParameterType::Scalar, FGuid{2,0,0,1}};
-	FMaterialInstanceParameterSet Parameters;
-	Parameters.SetParameter(Last, 0.9f);
-	Parameters.SetParameter(First, 0.1f);
-	FMaterialParameterValue Value;
-	ASSERT_TRUE(Parameters.GetParameterValue(First, Value));
-	EXPECT_FLOAT_EQ(Value.GetScalar(), 0.1f);
-	Parameters.SetParameter(First, FMaterialParameterValue(0.4f));
-	EXPECT_EQ(Parameters.GetParameterCount(), 2u);
-	ASSERT_TRUE(Parameters.GetParameterValue(First, Value));
-	EXPECT_FLOAT_EQ(Value.GetScalar(), 0.4f);
-	ASSERT_TRUE(Parameters.GetParameterValue(Last, Value));
-	EXPECT_FLOAT_EQ(Value.GetScalar(), 0.9f);
-}
-
 // This layout test needs both SM5 and ES3_1, independently of the active device limit.
 TEST(FMaterialInstanceTests, MixedBatchResolvesOnlyActiveFieldsForEachPinnedLayout)
 {
@@ -1002,9 +986,7 @@ TEST(FMaterialInstanceTests, MixedBatchResolvesOnlyActiveFieldsForEachPinnedLayo
 		ASSERT_TRUE(Map);
 		const auto Field = Map->FindParameterInput({.Name = Name});
 		ASSERT_TRUE(Field);
-		FMaterialParameterValue Value;
-		ASSERT_TRUE(Child->GetMaterialRenderParameters(Level).GetParameterValue(*Field, Value));
-		EXPECT_FLOAT_EQ(Value.GetScalar(), Expected);
+		EXPECT_FLOAT_EQ(Child->GetMaterialRenderParameters(Level).FindNumeric(*Field).value()[0], Expected);
 	};
 	ASSERT_TRUE(Child->SetScalarParameterValue("Mobile", 0.75f));
 	Check(ERHIFeatureLevel::SM5, "Desktop", 0.5f);

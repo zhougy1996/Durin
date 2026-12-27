@@ -302,7 +302,7 @@ namespace Durin
 			if (!Material) return false;
 			const auto& Map = Material->GetRenderingThreadShaderMap();
 			if (!Map) return false;
-			const auto& Required = Map->GetUniformExpressionSet().CollectionLayouts;
+			const auto& Required = Map->GetCompilationOutput().CollectionLayouts;
 			return std::ranges::find(Required, CollectionId, &FMaterialParameterCollectionLayout::CollectionId) != Required.end();
 		};
 		// Pass selection can fall back after the batch captured its requested material.

@@ -69,7 +69,7 @@ namespace Durin::MIR
 		}
 		const auto& [X, Y, Z] = Values;
 		const auto InputWidth = static_cast<uint32>(Nodes[Node.GetUses().front()].ResultType) + 1;
-		const auto Out = MaterialNumeric::Evaluate(Operator->Op, InputWidth, X, Y, Z);
+		const auto Out = MaterialNumeric::FoldLiteral(Operator->Op, InputWidth, X, Y, Z);
 		if (!Out)
 			return std::unexpected("Expression constant folding encountered an invalid domain or non-finite result.");
 		return FMaterialProgramLiteral{(*Out)[0], (*Out)[1], (*Out)[2], (*Out)[3]};

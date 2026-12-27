@@ -621,7 +621,7 @@ namespace Durin
 		FShaderType& VertexType = FMaterialFixtureVertexShader::StaticType();
 		FShaderType& FragmentType = FMeshFixtureFragmentShader::StaticType();
 		const auto& VertexFactoryType = *GetFixtureFactory();
-		auto Accepted = std::make_shared<FMaterialShaderMap>();
+		auto Accepted = std::make_shared<FMaterialShaderMap>(FUniformExpressionBuilder{}.Finalize().value());
 		Accepted->ShaderMapId = {.Digest = {.HashLow = 11, .HashHigh = 12}};
 		Accepted->Target = Durin::VulkanShaderTarget;
 		const std::array<const FShaderType*, 2> TypesA{&VertexType, &FragmentType};
@@ -702,7 +702,7 @@ namespace Durin
 		FShaderType& FragmentType = FMaterialFixtureFragmentShader::StaticType();
 		FMaterialShaderTypes Types;
 		Types.AddShaderType(&FragmentType);
-		auto Accepted = std::make_shared<FMaterialShaderMap>();
+		auto Accepted = std::make_shared<FMaterialShaderMap>(FUniformExpressionBuilder{}.Finalize().value());
 		Accepted->ShaderMapId = {.Digest = {.HashLow = 2, .HashHigh = 2}};
 		Accepted->Target = Durin::VulkanShaderTarget;
 		Accepted->CompilationOutput.Entries.push_back({.Shader = {.ShaderType = std::string(FragmentType.GetName()),
@@ -716,6 +716,7 @@ namespace Durin
 		EXPECT_FALSE(Accepted->TryGetShaders(Types, GetFixtureFactory(), Map));
 		EXPECT_FALSE(Map);
 		auto Broken = std::make_shared<FMaterialShaderMap>(*Accepted);
+		EXPECT_FALSE(FMaterialShaderMap::Register(Broken));
 		Broken->CompiledShaders.front().Stage = MakeCompiledShader(EShaderFrequency::Fragment, "otherMain", "Other", 62);
 		EXPECT_FALSE(Broken->FinalizeContent());
 		EXPECT_FALSE(FMaterialShaderMap::Register(Broken));

@@ -1,4 +1,7 @@
 #include "MaterialCookedProgram.h"
+#include "MaterialPreshaderValidation.h"
+#include "DynamicRHI.h"
+#include "RHIGlobals.h"
 #include "Shader/MaterialShader.h"
 #include "ShaderFormat.h"
 #include "ShaderCore.h"
@@ -31,6 +34,11 @@ namespace Durin
 		}
 		if (Ar.IsLoading())
 		{
+			if (RecordBytes(Inputs, Literals, Ops, Outputs) > Ar.GetRemainingPayloadBytes())
+			{
+				Ar.Fail(EArchiveFailureCode::InvalidData, "Truncated cooked material preshader.");
+				return;
+			}
 			Loads.resize(Inputs);
 			Constants.resize(Literals);
 			Instructions.resize(Ops);
@@ -278,10 +286,16 @@ namespace Durin
 				<< Requirements.bVertexNormal;
 		}
 
-		auto SerializeMap(FArchive& Ar, FMaterialShaderMap& Map, std::vector<FMaterialParameterCollectionLayout>& Collections) -> void
+	}
+
+	struct FMaterialCookedMapCodec
+	{
+		static auto SerializeMap(FArchive& Ar, FMaterialShaderMap& Map, std::vector<FMaterialParameterCollectionLayout>& Collections) -> void
 		{
 			auto& Output = Map.CompilationOutput;
-			auto& Uniforms = Output.UniformExpressionSet;
+			FUniformExpressionBuilder Builder;
+			if (Ar.IsSaving()) Builder = FUniformExpressionBuilder(Map.GetUniformExpressionSet());
+			auto& Uniforms = Builder.Data;
 			SerializeHash(Ar, Map.ShaderMapId.Digest);
 			Ar << Map.PassContractVersion;
 			SerializeMaterialTarget(Ar, Map.Target);
@@ -312,9 +326,21 @@ namespace Durin
 					TransferMaterialVariant(Transfer, Shader.Variant);
 					SerializeShader(Stage, Shader.Stage);
 				});
-			if (Ar.IsLoading()) Map.SetCollectionLayouts(Collections);
+			if (Ar.IsLoading() && !Ar.IsError())
+			{
+				if (!RequireArchiveEnd(Ar)) return;
+				const auto Limits = GetMaterialResourceLimits(GDynamicRHI ? GDynamicRHI->RHIGetCapabilities() : nullptr);
+				auto Program = std::move(Builder).FinalizeDecoded(Limits);
+				if (!Program)
+				{
+					Ar.Fail(EArchiveFailureCode::InvalidData, "Invalid cooked material uniform program.");
+					return;
+				}
+				Map.UniformProgram = std::move(*Program);
+				Map.SetCollectionLayouts(Collections);
+			}
 		}
-	}
+	};
 
 	auto EncodeMaterialCookedMaps(std::span<const std::shared_ptr<FMaterialResource>> Resources, ECookTargetPlatform Platform,
 		FByteBuffer& Bytes) -> std::expected<void, std::string>
@@ -325,13 +351,13 @@ namespace Durin
 		for (const auto& Resource : Resources)
 		{
 			const auto& Program = Resource->GetGameThreadShaderMap();
-			if (!Program) return std::unexpected("Missing cooked material shader map.");
+			if (!Program || !Program->GetUniformProgram()) return std::unexpected("Missing cooked material shader map.");
 			FMaterialShaderMap Map(*Program);
 			std::vector<FMaterialParameterCollectionLayout> Collections;
 			if (const auto& Bound = Resource->GetCollectionBindings()) Collections = *Bound;
 			FByteBuffer Payload;
 			FCanonicalMemoryWriter Writer(Payload, EArchivePurpose::CookedPayload);
-			SerializeMap(Writer, Map, Collections);
+			FMaterialCookedMapCodec::SerializeMap(Writer, Map, Collections);
 			if (Writer.IsError()) return std::unexpected(Writer.GetFailure()->Message);
 			Ar << Map.CompilationOutput.FeatureLevel << Map.CompilationOutput.Quality;
 			SerializeByteBuffer(Ar, Payload, MaterialCookedProgramMaxPayloadBytes);
@@ -379,9 +405,9 @@ namespace Durin
 				if (Level != Key.FeatureLevel || Quality != Key.Quality) continue;
 				auto Map = std::make_shared<FMaterialShaderMap>();
 				FCanonicalMemoryReader Reader(Section, EArchivePurpose::CookedPayload);
-				SerializeMap(Reader, *Map, Collections);
+				FMaterialCookedMapCodec::SerializeMap(Reader, *Map, Collections);
 				if (Reader.IsError()) return Fail(Reader.GetFailure()->Message);
-				if (!RequireArchiveEnd(Reader) || Map->CompilationOutput.bIncludeEditorPasses
+				if (Map->CompilationOutput.bIncludeEditorPasses
 					|| Map->CompilationOutput.FeatureLevel != Level || Map->CompilationOutput.Quality != Quality
 					|| Map->Target != Target
 					|| !std::ranges::all_of(Collections, [](const auto& Collection) {

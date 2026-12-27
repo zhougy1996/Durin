@@ -1,6 +1,8 @@
 #include "Materials/MaterialCompiledLayout.h"
 #include "Materials/MaterialShaderMap.h"
 #include "Hash/CanonicalHash.h"
+#include "MaterialPreshaderValidation.h"
+#include "RHICapabilities.h"
 
 namespace Durin
 {
@@ -26,6 +28,16 @@ namespace Durin
 			return {CompiledMaterialRenderLayoutVersion,
 				{uint32(Digest.HashLow), uint32(Digest.HashLow >> 32), uint32(Digest.HashHigh), uint32(Digest.HashHigh >> 32)}};
 		}
+	}
+
+	auto GetEmptyMaterialRenderLayout() -> const FMaterialRenderLayout&
+	{
+		static const FMaterialRenderLayout Empty = [] {
+			FMaterialRenderLayout Layout;
+			Layout.Identity = LayoutIdentity(Layout.UniformPayloadSize, Layout.Resources);
+			return Layout;
+		}();
+		return Empty;
 	}
 
 	auto CompileCollectionLayout(std::span<const FMaterialCompilerParameterDeclaration> Parameters)
@@ -67,10 +79,11 @@ namespace Durin
 		return {};
 	}
 
-	auto FUniformExpressionSet::DeclareInputs(std::span<const FMaterialCompilerParameterDeclaration> Parameters)
-		-> std::expected<FUniformExpressionSet, FMaterialLayoutValidationResult>
+	auto FUniformExpressionBuilder::DeclareInputs(std::span<const FMaterialCompilerParameterDeclaration> Parameters)
+		-> std::expected<FUniformExpressionBuilder, FMaterialLayoutValidationResult>
 	{
-		FUniformExpressionSet Result;
+		FUniformExpressionBuilder Builder;
+		auto& Result = Builder.Data;
 		if (Parameters.size() > MaterialMaxParameterDefinitionCount)
 			return std::unexpected(FMaterialLayoutValidationResult{EMaterialLayoutError::ResourceLimit});
 		for (const auto& Parameter : Parameters)
@@ -87,29 +100,75 @@ namespace Durin
 				Result.NumericParameters.push_back({Parameter.Id, Parameter.Type});
 			}
 		}
-		return Result;
+		return Builder;
 	}
 
-	auto FUniformExpressionSet::Finalize(const FMaterialCompilerResourceLimits& Limits)
-		-> FMaterialLayoutValidationResult
+	auto GetMaterialResourceLimits(const FRHICapabilities* Capabilities) -> FMaterialCompilerResourceLimits
 	{
-		if (Preshader.OutputWidths.size() > (MaterialRenderMaxUniformPayloadBytes - MaterialUniformHeaderBytes) / 16)
-			return {EMaterialLayoutError::ResourceLimit};
-		Layout.UniformPayloadSize = MaterialUniformHeaderBytes + static_cast<uint32>(Preshader.OutputWidths.size()) * 16;
-		Layout.Identity = LayoutIdentity(Layout.UniformPayloadSize, Layout.Resources);
-		return Validate(Limits);
+		FMaterialCompilerResourceLimits Limits;
+		if (Capabilities)
+		{
+			Limits.SampledImages = std::min(Limits.SampledImages, Capabilities->MaxFragmentSampledImages);
+			Limits.Samplers = std::min(Limits.Samplers, Capabilities->MaxFragmentSamplers);
+			Limits.UniformBuffers = std::min(Limits.UniformBuffers, Capabilities->MaxFragmentUniformBuffers);
+			Limits.StageResources = std::min(Limits.StageResources, Capabilities->MaxFragmentResources);
+			Limits.UniformBufferBytes = std::min(Limits.UniformBufferBytes, Capabilities->MaxUniformBufferRange);
+		}
+		return Limits;
 	}
 
-	auto FUniformExpressionSet::Validate(const FMaterialCompilerResourceLimits& Limits) const -> FMaterialLayoutValidationResult
+#if DURIN_WITH_EDITOR
+	namespace MaterialBuildPrivate
+	{
+		static std::atomic<int32> Admissions{-1};
+
+		FScopedPreshaderAdmissions::FScopedPreshaderAdmissions()
+		{
+			const auto Previous = Admissions.exchange(0);
+			require(Previous == -1);
+		}
+
+		FScopedPreshaderAdmissions::~FScopedPreshaderAdmissions() { Admissions.store(-1); }
+		auto FScopedPreshaderAdmissions::Count() const -> int32 { return Admissions.load(); }
+	}
+#endif
+
+	auto FUniformExpressionBuilder::Finalize(const FMaterialCompilerResourceLimits& Limits) && -> FUniformProgramResult
+	{
+		const auto Slots = Data.Preshader.OutputWidths.size();
+		if (Slots > FMaterialPreshader::MaxOutputs)
+			return std::unexpected(FMaterialLayoutValidationResult{EMaterialLayoutError::ResourceLimit});
+		Data.Layout.UniformPayloadSize = MaterialUniformHeaderBytes + static_cast<uint32>(Slots) * 16;
+		Data.Layout.Identity = LayoutIdentity(Data.Layout.UniformPayloadSize, Data.Layout.Resources);
+		return std::move(*this).FinalizeDecoded(Limits);
+	}
+
+	auto FUniformExpressionBuilder::FinalizeDecoded(const FMaterialCompilerResourceLimits& Limits) && -> FUniformProgramResult
+	{
+		if (const auto Result = Data.Validate(Limits); !Result) return std::unexpected(Result);
+		return FUniformProgram(new const FUniformExpressionSet(std::move(Data)));
+	}
+
+	auto FUniformExpressionData::FitsResourceLimits(const FMaterialCompilerResourceLimits& Limits) const -> bool
 	{
 		const auto Resources = Layout.Resources.size();
+		return Resources + 4 <= Limits.SampledImages && Resources + 2 <= Limits.Samplers
+			&& Limits.UniformBuffers >= 5 && 2 * Resources + 13 <= Limits.StageResources
+			&& Layout.UniformPayloadSize <= Limits.UniformBufferBytes;
+	}
+
+	auto FUniformExpressionData::Validate(const FMaterialCompilerResourceLimits& Limits) const -> FMaterialLayoutValidationResult
+	{
+#if DURIN_WITH_EDITOR
+		auto& Counter = MaterialBuildPrivate::Admissions;
+		auto Count = Counter.load(std::memory_order_relaxed);
+		while (Count >= 0 && !Counter.compare_exchange_weak(Count, Count + 1, std::memory_order_relaxed)) {}
+#endif
+		const auto Resources = Layout.Resources.size();
 		if (InputCount() > MaterialMaxParameterDefinitionCount || Resources > MaterialRenderMaxResourceCount
-			|| Resources + 4 > Limits.SampledImages || Resources + 2 > Limits.Samplers
-			|| Limits.UniformBuffers < 5 || 2 * Resources + 13 > Limits.StageResources
-			|| Layout.UniformPayloadSize > MaterialRenderMaxUniformPayloadBytes || Layout.UniformPayloadSize > Limits.UniformBufferBytes)
+			|| Layout.UniformPayloadSize > MaterialRenderMaxUniformPayloadBytes || !FitsResourceLimits(Limits))
 			return {EMaterialLayoutError::ResourceLimit};
 		if (Layout.UniformPayloadSize < MaterialUniformHeaderBytes || Layout.UniformPayloadSize % 16
-			|| !RunPreshader(nullptr, {})
 			|| Resources != TextureParameters.size()) return {EMaterialLayoutError::InvalidField};
 		std::set<FMaterialFieldKey> Names;
 		for (const auto& P : NumericParameters)
@@ -128,12 +187,13 @@ namespace Durin
 			if (Layout.Resources[P.ResourceIndex] > EMaterialTextureDimension::TextureCube)
 				return {EMaterialLayoutError::InvalidType, P.Id};
 		}
+		if (!ValidatePreshader()) return {EMaterialLayoutError::InvalidField};
 		if (Layout.Identity != LayoutIdentity(Layout.UniformPayloadSize, Layout.Resources))
 			return {EMaterialLayoutError::InvalidIdentity};
 		return {};
 	}
 
-	auto FUniformExpressionSet::FindInput(const FMaterialFieldKey& Id) const -> std::optional<FMaterialInputIndex>
+	auto FUniformExpressionData::FindInput(const FMaterialFieldKey& Id) const -> std::optional<FMaterialInputIndex>
 	{
 		for (uint32 I = 0; I < NumericParameters.size(); ++I)
 			if (NumericParameters[I].Id == Id) return FMaterialInputIndex{I, NumericParameters[I].Type, Id};
@@ -142,7 +202,7 @@ namespace Durin
 		return {};
 	}
 
-	auto FUniformExpressionSet::Matches(const FMaterialInputIndex& Input, const FMaterialParameterValue& Value) const -> bool
+	auto FUniformExpressionData::Matches(const FMaterialInputIndex& Input, const FMaterialParameterValue& Value) const -> bool
 	{
 		if (Value.GetType() != Input.Type) return false;
 		if (!Input.IsTexture())

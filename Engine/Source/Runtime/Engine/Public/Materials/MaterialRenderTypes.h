@@ -12,7 +12,7 @@
 namespace Durin
 {
 	class FMaterialShaderMap;
-	struct FMaterialInstanceParameterSet;
+	struct FMaterialUniformInputs;
 	struct FUniformExpressionSet;
 	class FRHICommandListImmediate;
 
@@ -34,6 +34,7 @@ namespace Durin
 		FMaterialRenderRepresentation(const FMaterialRenderRepresentation&) = default;
 		auto operator=(const FMaterialRenderRepresentation&) -> FMaterialRenderRepresentation& = default;
 
+		ENGINE_API auto GetProgram() const -> const FUniformExpressionSet*;
 		ENGINE_API auto GetLayout() const -> const FMaterialRenderLayout&;
 		ENGINE_API auto GetUniformPayload() const -> FByteView;
 		ENGINE_API auto GetResources() const
@@ -43,42 +44,39 @@ namespace Durin
 	private:
 		friend struct FUniformExpressionSet;
 		friend struct FUniformExpressionCache;
-		auto BindResources(const FUniformExpressionSet& Expressions, const FMaterialInstanceParameterSet& Parameters) -> bool;
+		auto BindResources(const FMaterialUniformInputs& Parameters) -> void;
+		auto HasBindings() const -> bool { return Resources || GetLayout().Resources.empty(); }
 		std::shared_ptr<const std::vector<FMaterialRenderTexture>> Resources;
 		struct FStorage;
 		std::shared_ptr<const FStorage> Storage;
 	};
 
-	ENGINE_API auto MakeErrorMaterialRenderLayout() -> FMaterialRenderLayout;
-
 	struct FUniformExpressionCache
 	{
-		FMaterialRenderRepresentation Representation;
-		std::shared_ptr<FUniformBuffer> UniformBuffer;
+		auto GetRepresentation() const -> const FMaterialRenderRepresentation& { return Representation; }
 		ENGINE_API auto Evaluate(const std::shared_ptr<const FMaterialShaderMap>& Map,
-			const FMaterialInstanceParameterSet& Parameters) -> bool;
+			const FMaterialUniformInputs& Parameters) -> bool;
 		auto InvalidateUniformExpressionCache() -> void
 		{
 			bPublished = false;
+			EvaluatedMap.reset();
 			Representation = {};
 		}
 		auto InvalidateResources() -> void
 		{
+			if (!Representation.Resources) return;
 			bPublished = false;
 			Representation.Resources.reset();
 		}
-		auto RequiresNewBuffer(const FMaterialRenderLayout* Layout) const -> bool
-		{
-			return UniformBuffer && UniformBuffer->GetRHI() && (!Layout || Layout->Identity != PublishedLayout);
-		}
+		ENGINE_API void ReleaseIncompatibleBuffer(const FMaterialShaderMap* Map);
 		auto ReleaseRHI() -> void
 		{
 			if (UniformBuffer) UniformBuffer->ReleaseRHI();
 			InvalidateUniformExpressionCache();
 		}
-		auto GetRetainedUniformRange() const -> FRHIUniformBufferRange
+		auto GetRetainedUniformRange(const FMaterialShaderMap* Map) const -> FRHIUniformBufferRange
 		{
-			if (!bPublished || !UniformBuffer) return {};
+			if (!IsUpToDate(Map)) return {};
 			auto Range = UniformBuffer->GetRange();
 			Range.ResourceOwner = UniformBuffer->GetRHI();
 			return Range;
@@ -88,6 +86,10 @@ namespace Durin
 		ENGINE_API auto UpdateUniformBuffer(FRHICommandListImmediate& Commands, const std::shared_ptr<const FMaterialShaderMap>& Map,
 			std::span<FRHIResource* const> Resources = {}) -> void;
 	private:
+		auto HasNumericSnapshot(const FMaterialShaderMap* Map) const -> bool;
+		FMaterialRenderRepresentation Representation;
+		std::weak_ptr<const FMaterialShaderMap> EvaluatedMap;
+		std::shared_ptr<FUniformBuffer> UniformBuffer;
 		bool bPublished = false;
 		FMaterialRenderLayoutIdentity PublishedLayout;
 	};

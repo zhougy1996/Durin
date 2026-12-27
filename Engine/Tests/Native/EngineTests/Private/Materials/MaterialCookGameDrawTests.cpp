@@ -318,7 +318,7 @@ static void VerifyCookedInstanceDraws(const char* Snapshot, ECookedInstanceVaria
 				EXPECT_EQ(Installed->GetShadingModel(), Map->GetCompilationOutput().StaticProperties.ShadingModel);
 				if (bDepthWriteOverride)
 					EXPECT_EQ(Installed->GetDepthWritePolicy(), Index == Parent ? EMaterialDepthWritePolicy::Automatic : EMaterialDepthWritePolicy::Disabled);
-			const auto& Collections = Maps[Index]->GetUniformExpressionSet().CollectionLayouts;
+			const auto& Collections = Maps[Index]->GetCompilationOutput().CollectionLayouts;
 			ASSERT_EQ(Collections.size(), 1u);
 			const auto Default = DMaterialParameterCollection::FindDefaultResource(Collections.front());
 			EXPECT_TRUE(Default.Buffer);

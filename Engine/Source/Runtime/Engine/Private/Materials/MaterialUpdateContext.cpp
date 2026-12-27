@@ -73,6 +73,6 @@ namespace Durin
 	{
 		if (Resource) AddResource(Resource);
 		Proxies.emplace_back(&Proxy, Resource,
-			Resource ? Owner.BuildMaterialRenderParameters(*Resource) : FMaterialInstanceParameterSet{});
+			Resource ? Owner.BuildMaterialRenderParameters(*Resource) : FMaterialUniformInputs{});
 	}
 }

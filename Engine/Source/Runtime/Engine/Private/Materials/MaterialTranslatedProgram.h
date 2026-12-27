@@ -72,7 +72,7 @@ namespace Durin
 	auto ValidateMaterialShaderBindings(const FShaderReflectionData& Reflection, const FShaderParameterSchema& Schema,
 		EShaderFrequency Frequency)
 		-> std::expected<std::vector<FMaterialShaderBinding>, std::string>;
-	auto FinalizeMaterialCompilationOutput(FMaterialCompilationOutput& Output,
+	auto FinalizeMaterialCompilationOutput(FMaterialCompilationOutput& Output, const FMaterialRenderLayout& Layout,
 		const FShaderTargetIdentity& Target, std::span<FMaterialCompiledShader> Stages, std::vector<FMaterialProgramDiagnostic>& Diagnostics, const FMaterialShaderMapLayout& Selected) -> bool;
 	auto BuildMaterialShaderMapId(FMaterialCompilerEnvironment& OutEnvironment, const DMaterialInterface& Material,
 		const FMaterialCompilationConfiguration& Configuration, FMaterialShaderMapLayoutPtr& Selection,
@@ -128,11 +128,12 @@ namespace Durin
 
 	auto CompileMaterialPreshader(const MIR::FModule& IR, FLinkedMaterialEvaluation& Evaluation,
 		std::span<const FMaterialCompilerParameterDeclaration> Inputs, const FMaterialCompilerResourceLimits& Limits)
-		-> std::expected<FUniformExpressionSet, FMaterialLayoutValidationResult>;
+		-> FUniformProgramResult;
 
 	// Detached CPU product. Shader binaries and publication success exist only in the map.
 	struct FMaterialTranslatedProgram : FMaterialCompilationOutput
 	{
+		FUniformProgram UniformProgram;
 		EMaterialProgramStatus Status = EMaterialProgramStatus::Error;
 		FMaterialShaderMapId Identity;
 		std::string CompilerIdentity;
@@ -146,7 +147,7 @@ namespace Durin
 		std::vector<FMaterialProgramDiagnostic> Diagnostics;
 		FMaterialCompilerResourceLimits ResourceLimits;
 
-		explicit operator bool() const { return Status == EMaterialProgramStatus::Ok; }
+		explicit operator bool() const { return Status == EMaterialProgramStatus::Ok && UniformProgram; }
 	};
 
 	ENGINE_API auto GenerateWholeMaterialSlang(const FMaterialTranslatedProgram& Translation) -> FMaterialSourceGenerationResult;
@@ -161,7 +162,7 @@ namespace Durin
 	{
 		bool bSucceeded = false;
 		FLinkedMaterialEvaluation Evaluation;
-		FUniformExpressionSet Uniforms;
+		FUniformProgram Uniforms;
 		std::vector<FMaterialParameterCollectionLayout> ActiveCollections;
 		std::vector<FMaterialProgramDiagnostic> Diagnostics;
 
@@ -170,7 +171,7 @@ namespace Durin
 
 	auto PrepareMaterialProgram(const MIR::FGraphSnapshot& Input, const FMaterialCompilerEnvironment& Environment,
 		const FMaterialShaderMapLayout& Selection) -> FMaterialProgramPreparationResult;
-	auto BuildMaterialCompilationOutput(FUniformExpressionSet Uniforms,
+	auto BuildMaterialCompilationOutput(const FMaterialRenderLayout& Layout,
 		std::span<const FMaterialParameterCollectionLayout> Collections,
 		const FMaterialStaticProperties& Properties, const FMaterialCompilerEnvironment& Environment,
 		const FLinkedMaterialEvaluation& Evaluation, const FMaterialShaderMapLayout& Shaders) -> FMaterialCompilationOutput;

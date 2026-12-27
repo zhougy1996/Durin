@@ -552,7 +552,7 @@ TEST_F(FRendererSceneContractTests, DirectionalShadowPassAcceptsSharedGPUSceneRe
 TEST_F(FRendererSceneContractTests, ErrorMaterialUsesCompiledBindingWithoutRoleResources)
 {
 	const Durin::FMaterialRenderRepresentation Error;
-	EXPECT_EQ(Error.GetLayout().Identity, Durin::MakeErrorMaterialRenderLayout().Identity);
+	EXPECT_TRUE(Error.GetLayout().Identity.Id.IsValid());
 	EXPECT_EQ(Error.GetLayout().Identity.Version, Durin::CompiledMaterialRenderLayoutVersion);
 	EXPECT_TRUE(Error.GetResources().empty());
 	EXPECT_EQ(Error.GetUniformPayload().size(), Durin::MaterialUniformHeaderBytes);

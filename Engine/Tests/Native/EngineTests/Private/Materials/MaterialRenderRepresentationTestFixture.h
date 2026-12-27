@@ -26,13 +26,15 @@ namespace
 		return Material;
 	}
 
-	auto MakeRenderFixture() -> std::shared_ptr<Durin::FUniformExpressionSet>
+	auto MakeRenderFixture() -> Durin::FUniformProgram
 	{
 		using namespace Durin;
-		const std::array Parameters{
-			FMaterialCompilerParameterDeclaration{FGuid{1,0,0,1}, EMaterialParameterType::Vector},
-			FMaterialCompilerParameterDeclaration{FGuid{2,0,0,1}, EMaterialParameterType::Scalar}};
-		return std::make_shared<FUniformExpressionSet>(Testing::CompileDirectUniforms(Parameters).value());
+		FUniformExpressionData Data;
+		Data.NumericParameters = {{FGuid{1,0,0,1}, EMaterialParameterType::Vector},
+			{FGuid{2,0,0,1}, EMaterialParameterType::Scalar}};
+		Data.Preshader.OutputWidths = {4};
+		Data.Preshader.Loads = {{0, 0, 0, 3}, {1, 3, 0, 1}};
+		return FUniformExpressionBuilder(Data).Finalize().value();
 	}
 
 	auto ReadFloat(Durin::FByteView Bytes, uint32 Offset) -> float

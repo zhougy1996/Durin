@@ -1325,11 +1325,11 @@ TEST(FMaterialGraphPersistenceTests, ConfigurationsAndParameterValuesSurviveHist
 			const auto Field = Program->FindParameterInput({.Name = Material->FindParameterDefinition(Id)->Name});
 			ASSERT_EQ(Field.has_value(), Id == ColorId || Index < 2);
 			if (!Field) return;
-			FMaterialParameterValue Actual;
-			ASSERT_TRUE(Owner.GetMaterialRenderParameters().GetParameterValue(*Field, Actual));
-			ASSERT_EQ(Actual.GetType(), Expected.GetType());
-			if (Id == WeightId) EXPECT_FLOAT_EQ(Actual.GetScalar(), Expected.GetScalar());
-			else ExpectColorNear(FVector4f(Actual.GetVector4()), FVector4f(Expected.GetVector4()));
+			const auto Actual = Owner.GetMaterialRenderParameters().FindNumeric(*Field);
+			ASSERT_TRUE(Actual);
+			ASSERT_EQ(Field->Type, Expected.GetType());
+			if (Id == WeightId) EXPECT_FLOAT_EQ((*Actual)[0], Expected.GetScalar());
+			else ExpectColorNear(FVector4f((*Actual)[0], (*Actual)[1], (*Actual)[2], (*Actual)[3]), FVector4f(Expected.GetVector4()));
 		};
 		for (const auto Id : {WeightId,ColorId})
 		{

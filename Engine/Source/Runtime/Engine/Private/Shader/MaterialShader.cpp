@@ -368,6 +368,7 @@ namespace Durin
 	{
 		// A copied candidate must not publish the source map's content on failure.
 		ShaderContent.reset();
+		if (!UniformProgram) return std::unexpected("Missing admitted material uniform program.");
 		const auto& Entries = CompilationOutput.Entries;
 		if (Entries.size() != CompiledShaders.size())
 			return std::unexpected("Material shader entry and code counts differ.");

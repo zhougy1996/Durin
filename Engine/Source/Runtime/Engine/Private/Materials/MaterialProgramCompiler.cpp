@@ -9,6 +9,7 @@
 #include "MaterialTranslatedProgram.h"
 #include "Materials/MaterialShaderMap.h"
 #include "MaterialBuildVersion.h"
+#include "MaterialPreshaderValidation.h"
 #include "Hash/XxHash.h"
 #include "Misc/StringHelper.h"
 #include "Serialization/BinaryFormat.h"
@@ -201,12 +202,7 @@ namespace Durin
 		if (const auto* Capabilities = !Target && GDynamicRHI ? GDynamicRHI->RHIGetCapabilities() : nullptr)
 		{
 			Environment.FeatureLevel = Capabilities->FeatureLevel;
-			auto& Limits = Environment.ResourceLimits;
-			Limits.SampledImages = std::min(Limits.SampledImages, Capabilities->MaxFragmentSampledImages);
-			Limits.Samplers = std::min(Limits.Samplers, Capabilities->MaxFragmentSamplers);
-			Limits.UniformBuffers = std::min(Limits.UniformBuffers, Capabilities->MaxFragmentUniformBuffers);
-			Limits.StageResources = std::min(Limits.StageResources, Capabilities->MaxFragmentResources);
-			Limits.UniformBufferBytes = std::min(Limits.UniformBufferBytes, Capabilities->MaxUniformBufferRange);
+			Environment.ResourceLimits = GetMaterialResourceLimits(Capabilities);
 		}
 		const uint64 ShaderBuildVersion = ShaderBuild->GetBuildVersion();
 		if (!ShaderBuildVersion)

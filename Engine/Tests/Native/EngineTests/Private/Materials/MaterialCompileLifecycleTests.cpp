@@ -493,6 +493,7 @@ TEST_F(FMaterialAsyncCompileTests, InstalledShaderMapSurvivesResidentCacheEvicti
 	{
 		auto Entry = std::make_shared<FMaterialShaderMap>(*Program);
 		Entry->ShaderMapId.Digest.HashLow = Index;
+		ASSERT_TRUE(Entry->FinalizeContent());
 		ASSERT_EQ(FMaterialShaderMap::Register(Entry), Entry);
 	}
 	EXPECT_EQ(FMaterialShaderMap::FindId(Id), nullptr);
@@ -576,6 +577,7 @@ TEST_F(FMaterialAsyncCompileTests, AuthoredConsumerReusesCompleteResidentWithout
 	ASSERT_TRUE(Authored);
 	auto Resident = std::make_shared<FMaterialShaderMap>(*Authored);
 	Resident->LiveValueCount.reset();
+	ASSERT_TRUE(Resident->FinalizeContent());
 	FMaterialShaderMap::ClearCache();
 	ASSERT_EQ(FMaterialShaderMap::Register(Resident), Resident);
 	EXPECT_EQ(FMaterialShaderMap::Register(Authored), Resident);
@@ -895,7 +897,7 @@ TEST_F(FMaterialAsyncCompileTests, LatestGenerationReplacesTheAcceptedProgram)
 	const auto& Published = *First->GetGameThreadShaderMap();
 	EXPECT_EQ(Published.ShaderMapId, Expected.Identity);
 	EXPECT_EQ(Published.RequiredEntries, Expected.Selection->GetVariants());
-	EXPECT_EQ(Published.GetUniformExpressionSet().Layout, Expected.UniformExpressionSet.Layout);
+	EXPECT_EQ(Published.GetUniformExpressionSet().Layout, Expected.UniformProgram->Layout);
 	EXPECT_FALSE(Durin::GenerateMaterialProgramSlang(*First, InitialProgram->ShaderMapId));
 	EXPECT_EQ(Durin::GenerateMaterialProgramSlang(*First, Published.ShaderMapId).Source, Durin::Testing::InspectMaterialSource(Expected).Source);
 	EXPECT_NE(Expected.Identity, InitialProgram->ShaderMapId);
@@ -1341,15 +1343,12 @@ TEST_F(FMaterialAsyncCompileTests, FeatureLevelResourcesSelectBranchesWithoutRep
 	EXPECT_NE(LowMap->ShaderMapId, Default->ShaderMapId);
 	const auto Field = LowMap->FindParameterInput({.Name = Low->Metadata.Name});
 	ASSERT_TRUE(Field);
-	FMaterialParameterValue Value;
-	ASSERT_TRUE(Material->GetMaterialRenderParameters(ERHIFeatureLevel::ES3_1).GetParameterValue(*Field, Value));
-	EXPECT_FLOAT_EQ(Value.GetScalar(), 0.25f);
+	EXPECT_FLOAT_EQ(Material->GetMaterialRenderParameters(ERHIFeatureLevel::ES3_1).FindNumeric(*Field).value()[0], 0.25f);
 	auto* Dynamic = DMaterialInstanceDynamic::Create(Material);
 	ASSERT_NE(Dynamic, nullptr);
 	ASSERT_TRUE(Dynamic->SetScalarParameterValue("LowTierValue", 0.75f));
 	EXPECT_EQ(Dynamic->GetGameThreadShaderMap(ERHIFeatureLevel::ES3_1), LowMap);
-	ASSERT_TRUE(Dynamic->GetMaterialRenderParameters(ERHIFeatureLevel::ES3_1).GetParameterValue(*Field, Value));
-	EXPECT_FLOAT_EQ(Value.GetScalar(), 0.75f);
+	EXPECT_FLOAT_EQ(Dynamic->GetMaterialRenderParameters(ERHIFeatureLevel::ES3_1).FindNumeric(*Field).value()[0], 0.75f);
 	EXPECT_EQ(Dynamic->GetGameThreadShaderMap(ERHIFeatureLevel::SM5), Default);
 	Material->CacheResourceShadersForRendering(ERHIFeatureLevel::SM6, EMaterialShaderPrecompileMode::Synchronous);
 	EXPECT_EQ(Material->GetMaterialCompileStatus(ERHIFeatureLevel::SM6).State, EMaterialCompileState::Failed);
@@ -1374,13 +1373,12 @@ TEST_F(FMaterialAsyncCompileTests, FeatureLevelResourcesSelectBranchesWithoutRep
 	const auto* LowResource = Material->GetMaterialResource(ERHIFeatureLevel::ES3_1);
 	ASSERT_NE(LowResource, nullptr);
 	ASSERT_TRUE(LowResource->GetGameThreadShaderMap());
-	ASSERT_TRUE(Material->GetMaterialRenderParameters(ERHIFeatureLevel::ES3_1).GetParameterValue(*Field, Value));
-	EXPECT_FLOAT_EQ(Value.GetScalar(), 0.625f);
+	EXPECT_FLOAT_EQ(Material->GetMaterialRenderParameters(ERHIFeatureLevel::ES3_1).FindNumeric(*Field).value()[0], 0.625f);
 	Outputs.Get(EMaterialProperty::MP_Roughness) = {High};
 	const std::array<DMaterialExpression*, 1> RemainingExpressions{High};
 	ASSERT_TRUE(Material->SetMaterialExpressions(RemainingExpressions, Outputs));
 	EXPECT_FALSE(Material->GetGameThreadShaderMap(ERHIFeatureLevel::ES3_1));
-	EXPECT_TRUE(Material->GetMaterialRenderParameters(ERHIFeatureLevel::ES3_1).GetParameterCount() == 0);
+	EXPECT_TRUE(Material->GetMaterialRenderParameters(ERHIFeatureLevel::ES3_1).GetNumeric().empty());
 
 }
 
@@ -1562,7 +1560,7 @@ TEST_F(FMaterialAsyncCompileTests, ResourceQueriesDoNotSubmitOrScheduleEdits)
 	EXPECT_EQ(Material->GetMaterialResource(ERHIFeatureLevel::ES3_1, EMaterialQualityLevel::Low), nullptr);
 	(void)Resource->GetEffectiveProperties();
 	(void)Material->GetMaterialRenderParameters();
-	EXPECT_TRUE(Material->GetMaterialRenderParameters(ERHIFeatureLevel::ES3_1, EMaterialQualityLevel::Low).GetParameterCount() == 0);
+	EXPECT_TRUE(Material->GetMaterialRenderParameters(ERHIFeatureLevel::ES3_1, EMaterialQualityLevel::Low).GetNumeric().empty());
 	EXPECT_EQ(Material->GetMaterialResource(ERHIFeatureLevel::ES3_1, EMaterialQualityLevel::Low), nullptr);
 	const auto Status = Material->GetMaterialCompileStatus();
 	EXPECT_TRUE(Status.HasUnsubmittedEdits());

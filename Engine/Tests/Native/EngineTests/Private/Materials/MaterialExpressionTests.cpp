@@ -403,7 +403,7 @@ TEST(FMaterialExpressionTests, TypedSnapshotIsDetachedFromCopiedInputsAndLaterEd
 	const auto Direct = Durin::Testing::TranslateMaterial(Snapshot);
 	ASSERT_TRUE(Direct);
 	EXPECT_EQ(Direct.Identity, Before.Identity);
-	EXPECT_EQ(Direct.UniformExpressionSet.Layout, Before.UniformExpressionSet.Layout);
+	EXPECT_EQ(Direct.UniformProgram->Layout, Before.UniformProgram->Layout);
 	const auto RoughnessValue = [](const MIR::FModule& Module) {
 		const auto& Root = Module.GetAttribute(EMaterialProperty::MP_Roughness);
 		return Module.GetValues().at(Root.ExpressionIndex).Get<MIR::FConstant>().Literal.X;

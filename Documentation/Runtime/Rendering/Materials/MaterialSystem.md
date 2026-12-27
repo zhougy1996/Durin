@@ -526,12 +526,13 @@ edits schedule compilation through the material owner before publication.
 Compile completion and shader reload can submit the resulting state
 without scheduling another permutation.
 
-Resolve a single edit against each published configuration's active
-inputs. A batch that changes multiple parameters replaces the complete
-resolved input set in one command per proxy. Depth checks can then see
-only the final combination. Clearing an override writes the inherited
-value. An empty change set does nothing. A dynamic instance has no children
-and skips discovery. Ordinary writes leave compilation resources alone.
+Resolve each edit against the active declarations of each published
+configuration. The game thread resolves inheritance, including clears,
+and queues only the changed inputs in one command per proxy. The command
+retains its admitted program. The render thread discards writes for other
+programs, skips equal packed values and commits all changes between depth
+checks. A dynamic instance has no children and skips discovery. Ordinary
+writes leave compilation resources alone.
 First use and a default configuration switch install the complete current
 state. A missing program picks up intervening edits on installation.
 Declaration repair and asset replacement explicitly rebuild bindings.
@@ -546,8 +547,33 @@ their own GUID-based layout.
 
 ### Preshader evaluation
 
-The ShaderMap owns one immutable `FMaterialPreshader`. Its numeric loads
-read each declared input once. A physical range specifies a float offset
+MIR lowering and bounded Cook decoding build a private candidate with
+`FUniformExpressionBuilder`. Lowering derives the physical layout. Cook
+must validate the layout as stored. Both paths validate the candidate
+before moving its declarations, Preshader and layout into a read-only
+`FUniformExpressionSet`. A missing program cannot execute. An admitted
+empty program produces the reserved header. The fallback snapshot has no
+program. It obtains its header-only layout from the same layout identity
+function without admitting or executing a synthetic program. Collection schemas belong
+to the compilation output and remain independent of executable storage.
+
+Translation, the ShaderMap and retained CPU snapshots share the admitted
+program. CPU evaluation can precede GPU readiness. A copied map must
+finalize its own shader content before registration. Shader completion
+cannot replace an installed program. Shader completion can check tighter
+device limits against the layout alone. Map inspection, resident reuse
+and owner binding do not walk the program again.
+
+Each `FMaterialUniformInputs` set belongs to one admitted program, including
+empty programs. Publication checks the typed identity and converts each
+numeric value to four float lanes with unused components zeroed. Only
+finite values may be published. An unwritten first lane holds infinity
+until the first successful write decrements the missing count. This keeps
+zero distinct from absence without scanning inputs on each evaluation.
+Texture values occupy their own optional slots. Invalid deltas leave the
+previous values intact.
+
+The program's numeric loads read the packed lanes by index. A physical range specifies a float offset
 and a width of one to four lanes within a single float4. Output offsets
 start after the 16-byte reserved header. The occupied prefix of each
 output slot determines which lanes must be initialized. Padding stays
@@ -561,6 +587,13 @@ its result, so it may reuse the space of a last read. A read must fit
 within one initialized value, including when it selects a narrower view.
 Arithmetic uses finite float1–4 values, with scalar broadcasts expressed
 as swizzles or scalar interpolation weights.
+
+MIR describes folding and uniform eligibility separately. Lowering and
+admission share the arithmetic shape for each executable opcode. After
+gathering the operands, the interpreter dispatches once on that opcode
+and uses the admitted widths. Lerp selects the scalar weight or the
+corresponding vector lane. Dot and cross use the same numeric kernels as
+literal folding. The interpreter never translates back to a MIR operator.
 
 | Operation | Shape and numerical rule |
 | --- | --- |
@@ -576,13 +609,37 @@ collection values, time, geometry, view and scene inputs stay on the GPU.
 The compiler may extract supported operands of an unsupported operation.
 
 The program admits at most 128 material inputs including textures, 1,024
-constants, 4,096 instructions and 4,096 temporary float4 slots. The combined
-serialized program must also fit 64 KiB. A 16 KiB uniform ceiling includes
-the header and padding. Device limits can lower it. Compiler and Cook
-admission check the same counts, operand widths, initialized reads and
-output coverage. During execution a local arena serves lane ownership
-metadata and numeric scratch. Larger programs spill to temporary heap
-storage. No temporary bytes survive evaluation.
+constants and 4,096 temporary float4 slots. The 64 KiB envelope includes
+a 10-byte header, one byte per output slot, six per load, 19 per constant
+and 18 per instruction. This bounds the instruction count at 3,640 before
+accounting for other records. Cook checks counts, total size and remaining
+bytes before allocating record arrays. A 16 KiB uniform ceiling includes
+the reserved header and padding. Device limits can lower it.
+
+Only admission tracks lane ownership. Each write to scratch retires any
+overlapping value in full. A read may select a contiguous view of one
+current value. All reads precede a result write. Scratch slots can be
+unused and values may die unread. The MIR allocator proves last use.
+Output writes cannot overlap and must fill exactly the occupied prefixes.
+Unused operands, unused swizzle bits and constant padding stay zero.
+
+Evaluation requires the same program and complete numeric inputs. The
+interpreter checks span capacities, then writes directly into the zeroed
+snapshot after the header. Physical range checks are development assertions.
+Arithmetic must remain finite. Only successful evaluation publishes a
+snapshot. Resource refresh can rebind textures without rewriting the bytes.
+
+Scratch requires no initialization because admission proves every read
+follows a write. Empty programs and direct loads use zero scratch slots.
+Up to 32 slots fit in 512 bytes of local storage. Larger programs use one
+temporary array sized to the admitted slot count, at most 64 KiB. Scratch
+is private to one evaluation and never retained with the output.
+Admission separately tracks the live writer of each lane to prove
+initialization and safe reuse. Those tables are discarded before the
+program enters a ShaderMap. Retained program bytes cover declarations,
+records and layout. Per-proxy storage includes the packed inputs,
+output snapshot and texture bindings. An independently retained snapshot
+keeps its program alive without copying the records.
 
 The physical layout identifies the byte size and ordered texture dimensions.
 Two maps may share this layout while loading different inputs. Compile and
@@ -657,8 +714,9 @@ sets OutProxy to the proxy providing its parameters. An instance can use its
 parent's resource while retaining its own proxy. Both queries are read-only
 on the render thread and its joined mesh workers. Missing or incomplete
 maps select the feature-level default through `GetFallback`. Uniform
-evaluation and publication stay on the render thread. Invalid uniform
-values prevent binding until corrected without selecting another material.
+evaluation and publication stay on the render thread. Rejected writes leave the
+installed inputs intact. Incomplete numeric inputs or computed overflow
+prevent binding until corrected.
 An installed map stays drawable until retirement or replacement. Mesh drawing routes
 missing proxies to the same default. The default must be available when
 needed. Exhausting the chain is a contract violation. Shader publication
@@ -670,20 +728,32 @@ A mismatched shader layout or invalid recording scope violates the contract.
 The RHI owns allocation errors. Material and collection updates never queue
 a retry in response to an upload.
 
-Each proxy owns one `FUniformExpressionCache`. A CPU result is current for
-the exact evaluated ShaderMap. Each numeric snapshot retains an aliasing
-reference to its owning map's layout. The address identifies the owner
-even if different programs have equal layout descriptors. Numeric changes
-discard the snapshot. Texture-only edits release the cache's resource
-bindings and reuse the numeric bytes. Both hide the published range from
-new draws. Retained draws keep their references. Program installation compares the incoming
-layout with `PublishedLayout` to decide whether the RHI binding can survive.
-A failed evaluation exposes no partial results. Corrected inputs can retry.
-Only a successful buffer update marks the result published. RHI teardown
-releases the binding explicitly.
+Each proxy owns one `FUniformExpressionCache`. An immutable numeric
+snapshot retains the admitted program and obtains its layout from that
+program. The cache tracks the evaluated ShaderMap weakly. Reuse requires
+both the same live map and the same program. Even a copy of the map
+sharing the program needs its own evaluation. Replacing the material
+owner can preserve a result only when the same map stays installed with
+unchanged render state and resolved inputs. Separate proxies never share
+mutable cache state.
 
-CPU evaluation validates typed inputs against the installed expression set and
-can run before a map is complete for drawing. The deferred drain selects
+Numeric changes discard the snapshot. A program without texture slots
+needs no resource set. Otherwise an immutable binding set must be present
+before the CPU result is ready. Texture changes discard only those
+bindings and reuse numeric bytes. Depth checks can demand synchronous
+evaluation. A later deferred drain can publish that result without
+running the numeric program again.
+
+Invalidation hides the published range from new draws. Retained draws
+keep their references. New range acquisition checks the selected map,
+CPU readiness and RHI publication together. Failed evaluation exposes
+no partial result. Corrected inputs can retry. Only a successful uniform
+update marks the result published. Program installation compares the
+incoming layout with `PublishedLayout` even after the CPU result has been
+discarded. This permits reuse of a compatible logical buffer. Incompatible
+installation and RHI teardown release the binding explicitly.
+
+CPU evaluation can run before a map is complete for drawing. The deferred drain selects
 a complete map once and uses it for evaluation and publication outside
 render passes. A current GPU binding needs no further work.
 Failure prevents publication and selects fallback during mesh drawing.

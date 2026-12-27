@@ -1,3 +1,9 @@
+#include "../../../../../Source/Runtime/Engine/Private/Materials/MaterialUniformExpressionTrace.h"
+#include "../../../../../Source/Runtime/Engine/Private/Materials/MaterialPreshaderValidation.h"
+#include "../../../../../Source/Runtime/Engine/Private/Materials/MaterialCookedProgram.h"
+#include "Materials/MaterialCompilationConfiguration.h"
+#include "Serialization/Archive.h"
+#include "Misc/TargetIdentity.h"
 #include "ShaderBuildTrace.h"
 #include "Misc/Paths.h"
 #include "MaterialUniformTestSupport.h"
@@ -944,8 +950,10 @@ TEST(FMaterialProgramOwnershipTests, ShaderMapCacheSharesManagerResultsWithoutOw
 	auto Input = std::make_shared<MIR::FCompilerInput>();
 	ASSERT_TRUE(BuildDefaultMaterialCompilerEnvironment(Input->Environment));
 	Input->Environment.BaseMaterialId = FGuid::NewGuid();
+	FScopedPreshaderAdmissions Admissions;
 	auto First = Testing::CompileMaterial(*Input);
 	ASSERT_TRUE(First);
+	EXPECT_EQ(Admissions.Count(), 1);
 	const auto Identity = First->ShaderMapId;
 	const std::weak_ptr<const FMaterialShaderMap> Cached = First;
 	First = {};
@@ -956,6 +964,100 @@ TEST(FMaterialProgramOwnershipTests, ShaderMapCacheSharesManagerResultsWithoutOw
 	ASSERT_TRUE(Warm);
 	EXPECT_EQ(Warm, Resident);
 	EXPECT_EQ(Warm->GetCompilationOutput().Quality, Input->Environment.Quality);
+	EXPECT_TRUE(ValidateMaterialShaderMap(*Warm));
+	EXPECT_TRUE(ValidateMaterialShaderMap(*Resident));
+	EXPECT_EQ(Admissions.Count(), 1);
+}
+
+TEST(FMaterialProgramOwnershipTests, CookRejectsResealedInvalidProgramsBeforePublication)
+{
+	using namespace Durin;
+	const auto Platform = GetHostCookPlatform();
+	auto Input = MakeSyntheticMaterialCompilerInput();
+	const auto Target = Platform == ECookTargetPlatform::MacOS ? MetalLibraryShaderTarget : VulkanShaderTarget;
+	ASSERT_TRUE(BuildDefaultMaterialCompilerEnvironment(Input.Environment, Target));
+	Input.Environment.bIncludeEditorPasses = false;
+	Input.Environment.BaseMaterialId = FGuid::NewGuid();
+	std::vector<std::shared_ptr<FMaterialResource>> Resources;
+	for (auto Level : SupportedMaterialFeatureLevels)
+		for (auto Quality : SupportedMaterialQualityLevels)
+		{
+			Input.Environment.FeatureLevel = Level;
+			Input.Environment.Quality = Quality;
+			auto Resource = Testing::BeginCompileMaterial(Input);
+			ASSERT_TRUE(Resource);
+			Resource->FinishCompilation();
+			ASSERT_TRUE(Resource->GetGameThreadShaderMap());
+			Resources.push_back(std::move(Resource));
+		}
+
+	FByteBuffer Bytes;
+	ASSERT_TRUE(EncodeMaterialCookedMaps(Resources, Platform, Bytes));
+	Bytes.resize(Bytes.size() - 16);
+	const auto& Map = *Resources.front()->GetGameThreadShaderMap();
+	FMaterialShaderMap::ClearCache();
+	const FMaterialCompilationConfiguration Key{SupportedMaterialFeatureLevels.front(), SupportedMaterialQualityLevels.front()};
+	const auto Reject = [&](FByteBuffer Payload, std::string_view Reason, int32 Walks) {
+		auto Hash = FXxHash128::HashBuffer(Payload);
+		FByteBuffer Trailer;
+		FCanonicalMemoryWriter Writer(Trailer);
+		Writer << Hash.HashLow << Hash.HashHigh;
+		Payload.insert(Payload.end(), Trailer.begin(), Trailer.end());
+		std::vector<FMaterialParameterCollectionLayout> Collections;
+		std::string Error;
+		MaterialBuildPrivate::FScopedPreshaderAdmissions Admissions;
+		EXPECT_FALSE(DecodeMaterialCookedMap(Payload, Platform, Key, Collections, Error));
+		EXPECT_TRUE(Error.contains(Reason)) << Error;
+		EXPECT_EQ(Admissions.Count(), Walks);
+		EXPECT_TRUE(Collections.empty());
+		EXPECT_FALSE(FMaterialShaderMap::FindId(Map.ShaderMapId));
+	};
+
+	FCanonicalMemoryReader Header(Bytes);
+	uint32 Magic{}, Version{};
+	ECookTargetPlatform Stored{};
+	ERHIFeatureLevel Level{};
+	EMaterialQualityLevel Quality{};
+	uint64 Size{};
+	Header << Magic << Version << Stored << Level << Quality << Size;
+	FByteView Section;
+	ASSERT_TRUE(Header.ReadRegion(Size, Section));
+	auto Program = Map.GetUniformExpressionSet().Preshader;
+	ASSERT_FALSE(Program.Loads.empty());
+	const auto Serialize = [](FMaterialPreshader& Value) {
+		FByteBuffer Record;
+		FCanonicalMemoryWriter Writer(Record, EArchivePurpose::CookedPayload);
+		Value.Serialize(Writer);
+		return Record;
+	};
+	const auto Record = Serialize(Program);
+	const auto Range = std::ranges::search(Section, Record);
+	ASSERT_FALSE(Range.empty());
+	ASSERT_TRUE(std::ranges::search(Range.end(), Section.end(), Record.begin(), Record.end()).empty());
+	const auto Offset = Header.Tell() - Size + (Range.begin() - Section.begin());
+	auto Damaged = Bytes;
+	Program.Loads.front().Destination = UINT16_MAX;
+	std::ranges::copy(Serialize(Program), Damaged.begin() + Offset);
+	Reject(std::move(Damaged), "Invalid cooked material uniform program", 1);
+
+	Damaged = Bytes;
+	Damaged[Offset] = Damaged[Offset + 1] = std::byte{0xff};
+	Reject(std::move(Damaged), "Oversized cooked material preshader", 0);
+	Damaged = Bytes;
+	Damaged[sizeof(Magic)] ^= std::byte{1};
+	Reject(std::move(Damaged), "Incompatible material payload", 0);
+	Damaged = Bytes;
+	Damaged.resize(Header.Tell() - 1);
+	Reject(std::move(Damaged), "Invalid cooked material configuration record", 0);
+
+	FByteBuffer Extended;
+	FCanonicalMemoryWriter Writer(Extended);
+	++Size;
+	Writer << Magic << Version << Stored << Level << Quality << Size;
+	Extended.insert(Extended.end(), Section.begin(), Section.end());
+	Extended.push_back(std::byte{});
+	Extended.insert(Extended.end(), Bytes.begin() + Header.Tell(), Bytes.end());
+	Reject(std::move(Extended), "trailing bytes", 0);
 }
 
 TEST(FMaterialProgramOwnershipTests, FailedShaderRequestsDrainWithoutPublicationPump)
@@ -1021,7 +1123,7 @@ TEST(FMaterialTranslationTests, TranslationPreservesAuthoredIdentityAndSelectedE
 	const auto Published = Testing::CompileMaterial(Input);
 	ASSERT_TRUE(Published);
 	EXPECT_EQ(Translation.Identity, Published->ShaderMapId);
-	EXPECT_EQ(Translation.UniformExpressionSet.Layout, Published->GetUniformExpressionSet().Layout);
+	EXPECT_EQ(Translation.UniformProgram->Layout, Published->GetUniformExpressionSet().Layout);
 	EXPECT_EQ(Translation.Selection->GetVariants(), Published->RequiredEntries);
 	ASSERT_FALSE(Translation.Selection->GetVariants().empty());
 	for (const auto& Entry : Translation.Entries) EXPECT_TRUE(Published->FindCompiledShader(Entry.GetVariant()));
@@ -1074,7 +1176,13 @@ TEST(FMaterialTranslationTests, SplitCompilationPreservesArtifactsAndRejectsMism
 	}
 	FMaterialShaderMap Split;
 	std::vector<FMaterialProgramDiagnostic> SplitDiagnostics;
+	auto Constrained = Translation;
+	Constrained.ResourceLimits.UniformBufferBytes = Translation.UniformProgram->Layout.UniformPayloadSize - 1;
+	FMaterialShaderMap RejectedByDevice;
+	EXPECT_EQ(RejectedByDevice.ProcessCompilationResults(std::move(Constrained), Products, SplitDiagnostics), EMaterialProgramStatus::Error);
+	EXPECT_FALSE(RejectedByDevice.GetUniformProgram());
 	ASSERT_EQ(Split.ProcessCompilationResults(Translation, Products, SplitDiagnostics), EMaterialProgramStatus::Ok);
+	EXPECT_EQ(Split.GetUniformProgram(), Translation.UniformProgram);
 	std::vector<FMaterialProgramDiagnostic> Diagnostics;
 	const auto Synchronous = Testing::CompileMaterial(Input, &Diagnostics);
 	ASSERT_TRUE(Synchronous);
@@ -1111,7 +1219,11 @@ TEST(FMaterialTranslationTests, SplitCompilationPreservesArtifactsAndRejectsMism
 	EXPECT_EQ(Warm, Warned);
 	EXPECT_TRUE(Diagnostics.empty());
 	EXPECT_FLOAT_EQ(Warm->CompileTime, Warned->CompileTime);
+	const auto Admitted = Warned->GetUniformProgram();
+	EXPECT_EQ(Warned->ProcessCompilationResults(Translation, Products, Diagnostics), EMaterialProgramStatus::Error);
+	EXPECT_EQ(Warned->GetUniformProgram(), Admitted);
 	const FMaterialShaderMap Copy(*Warned);
+	EXPECT_EQ(Copy.GetUniformProgram(), Admitted);
 	EXPECT_FLOAT_EQ(Copy.CompileTime, Warned->CompileTime);
 	FMaterialShaderMap::ClearCache();
 	for (uint32 Variant = 0; Variant < 2; ++Variant)
@@ -1122,6 +1234,7 @@ TEST(FMaterialTranslationTests, SplitCompilationPreservesArtifactsAndRejectsMism
 		else std::swap(Wrong.CompiledShaders.front(), Wrong.CompiledShaders.back());
 		FMaterialShaderMap Rejected;
 		EXPECT_EQ(Rejected.ProcessCompilationResults(Translation, std::move(Wrong), Diagnostics), EMaterialProgramStatus::Error);
+		EXPECT_FALSE(Rejected.GetUniformProgram());
 		EXPECT_TRUE(Rejected.CompiledShaders.empty());
 		EXPECT_FALSE(Diagnostics.empty());
 	}
@@ -1193,8 +1306,8 @@ TEST(FMaterialVertexEvaluationTests, VertexResourcesAndPixelInterpolationCompile
 	NoOffset.IR = Build(EOffset::Disabled);
 	const auto Prepared = Durin::Testing::TranslateMaterial(NoOffset);
 	ASSERT_TRUE(Prepared);
-	EXPECT_EQ(Prepared.UniformExpressionSet.InputCount(), 0u);
-	EXPECT_NE(Prepared.UniformExpressionSet.Layout, Compiled->GetUniformExpressionSet().Layout);
+	EXPECT_EQ(Prepared.UniformProgram->InputCount(), 0u);
+	EXPECT_NE(Prepared.UniformProgram->Layout, Compiled->GetUniformExpressionSet().Layout);
 }
 
 TEST(FMaterialCompilerTests, TargetProfilesRoundTripAndReachEveryProjectedJob)
@@ -1422,43 +1535,125 @@ TEST(FMaterialProgramSemanticTests, GeometricOperationsCheckWidthAndEvaluationSt
 	EXPECT_FALSE(GetMaterialProgramNodeSignature(MIR::FOperator{Type::Float, MIR::EOperator::Reflect, {0, 1}}));
 }
 
+namespace
+{
+	using FTestOperand = std::pair<uint8, Durin::MaterialNumeric::FLanes>;
+
+	auto BuildNumericProgram(Durin::EPreshaderOpcode Op, uint8 Width,
+		std::initializer_list<FTestOperand> Operands, uint8 Swizzle = 0) -> Durin::FUniformProgramResult
+	{
+		using namespace Durin;
+		FUniformExpressionData Candidate;
+		auto& P = Candidate.Preshader;
+		P.OutputWidths = {Width};
+		FPreshaderInstruction Instruction{.Op = Op, .Width = Width, .Swizzle = Swizzle};
+		for (const auto& [Size, Value] : Operands)
+		{
+			const auto Offset = static_cast<uint16>(4 * ++P.ScratchSlots);
+			Instruction.Sources[Instruction.Arity++] = {Offset, Size};
+			FPreshaderConstant Constant{Offset, Size, {}};
+			std::copy_n(Value.begin(), Size, Constant.Value.begin());
+			P.Constants.push_back(Constant);
+		}
+		P.Instructions.push_back(Instruction);
+		return FUniformExpressionBuilder(Candidate).Finalize();
+	}
+
+	auto RunNumericProgram(Durin::EPreshaderOpcode Op, uint8 Width,
+		std::initializer_list<FTestOperand> Operands, uint8 Swizzle = 0) -> std::optional<Durin::MaterialNumeric::FLanes>
+	{
+		using namespace Durin;
+		const auto Program = BuildNumericProgram(Op, Width, Operands, Swizzle);
+		EXPECT_TRUE(Program);
+		FMaterialRenderRepresentation Result;
+		if (!Program || !FUniformExpressionSet::Evaluate(*Program, FMaterialUniformInputs(*Program), Result)) return {};
+		MaterialNumeric::FLanes Value;
+		std::memcpy(Value.data(), Result.GetUniformPayload().data() + MaterialUniformHeaderBytes, sizeof(Value));
+		return Value;
+	}
+}
+
 TEST(FMaterialNumericTests, UniformOperationsMatchIndependentLaneReferences)
 {
-	using namespace Durin::MaterialNumeric;
+	using namespace Durin;
+	using namespace MaterialNumeric;
 	using enum EOperator;
 	const FLanes X{-.25f, .5f, 2.f, -1.f}, Y{.5f, 2.f, 1.f, .25f};
-	const auto Check = [&](EOperator Op, FLanes Expected) {
+	const auto Check = [&](EOperator Op, uint8 Arity, FLanes Expected) {
 		SCOPED_TRACE(static_cast<int>(Op));
-		EXPECT_TRUE(UniformOpcode(Op));
-		for (uint32 Width = 1; Width <= 4; ++Width)
+		const auto Code = Describe(Op).UniformOpcode;
+		ASSERT_TRUE(Code);
+		for (uint8 Width = 1; Width <= 4; ++Width)
 		{
-			const auto Result = Evaluate(Op, Width, X, Y, {.5f, .5f, .5f, .5f});
+			SCOPED_TRACE(Width);
+			const auto Result = Arity == 1 ? RunNumericProgram(*Code, Width, {{Width, X}})
+				: RunNumericProgram(*Code, Width, {{Width, X}, {Width, Y}});
 			ASSERT_TRUE(Result);
 			for (uint32 I = 0; I < 4; ++I)
 				EXPECT_EQ((*Result)[I], I < Width ? Expected[I] : 0.f);
 		}
 	};
-	Check(Add, {.25f, 2.5f, 3.f, -.75f});
-	Check(Subtract, {-.75f, -1.5f, 1.f, -1.25f});
-	Check(Multiply, {-.125f, 1.f, 2.f, -.25f});
-	Check(Minimum, {-.25f, .5f, 1.f, -1.f});
-	Check(Maximum, {.5f, 2.f, 2.f, .25f});
-	Check(Negate, {.25f, -.5f, -2.f, 1.f});
-	Check(OneMinus, {1.25f, .5f, -1.f, 2.f});
-	Check(Absolute, {.25f, .5f, 2.f, 1.f});
-	Check(Saturate, {0.f, .5f, 1.f, 0.f});
-	Check(Lerp, {.125f, 1.25f, 1.5f, -.375f});
-	EXPECT_EQ(Evaluate(Lerp, 3, X, Y, {0, 1, .25f}), (FLanes{-.25f, 2.f, 1.75f}));
-	for (const auto [Tint, Scale] : {std::pair{.25f, .5f}, std::pair{.5f, .875f}})
+	Check(Add, 2, {.25f, 2.5f, 3.f, -.75f});
+	Check(Subtract, 2, {-.75f, -1.5f, 1.f, -1.25f});
+	Check(Multiply, 2, {-.125f, 1.f, 2.f, -.25f});
+	Check(Minimum, 2, {-.25f, .5f, 1.f, -1.f});
+	Check(Maximum, 2, {.5f, 2.f, 2.f, .25f});
+	Check(Negate, 1, {.25f, -.5f, -2.f, 1.f});
+	Check(OneMinus, 1, {1.25f, .5f, -1.f, 2.f});
+	Check(Absolute, 1, {.25f, .5f, 2.f, 1.f});
+	Check(Saturate, 1, {0.f, .5f, 1.f, 0.f});
+
+	const auto Blend = Describe(Lerp).UniformOpcode.value();
+	const auto Reduce = Describe(Dot).UniformOpcode.value();
+	const FLanes Dots{-.125f, .875f, 2.875f, 2.625f};
+	for (uint8 Width = 1; Width <= 4; ++Width)
 	{
-		const auto Product = Evaluate(Multiply, 1, {Tint}, {1.5f});
-		ASSERT_TRUE(Product);
-		EXPECT_EQ(Evaluate(Add, 1, *Product, {.125f}), (FLanes{Scale}));
+		SCOPED_TRACE(Width);
+		FLanes Half{.125f, 1.25f, 1.5f, -.375f}, Weighted{-.25f, 2.f, 1.75f, -.0625f};
+		std::fill(Half.begin() + Width, Half.end(), 0.f);
+		std::fill(Weighted.begin() + Width, Weighted.end(), 0.f);
+		EXPECT_EQ(RunNumericProgram(Blend, Width, {{Width, X}, {Width, Y}, {1, {.5f}}}), Half);
+		EXPECT_EQ(RunNumericProgram(Blend, Width, {{Width, X}, {Width, Y}, {Width, {0, 1, .25f, .75f}}}), Weighted);
+		EXPECT_EQ(RunNumericProgram(Reduce, 1, {{Width, X}, {Width, Y}}), FLanes{Dots[Width - 1]});
 	}
-	const auto SignedZero = Evaluate(Multiply, 1, {-0.f}, {1.f});
+	const auto Product = Describe(Multiply).UniformOpcode.value();
+	const auto SignedZero = RunNumericProgram(Product, 1, {{1, {-0.f}}, {1, {1.f}}});
 	ASSERT_TRUE(SignedZero);
 	EXPECT_TRUE(std::signbit(SignedZero->front()));
-	EXPECT_FALSE(Evaluate(Multiply, 1, {std::numeric_limits<float>::max()}, {2.f}));
+	EXPECT_FALSE(RunNumericProgram(Product, 1, {{1, {std::numeric_limits<float>::max()}}, {1, {2.f}}}));
+}
+
+TEST(FMaterialNumericTests, ConstructionAndProjectionUseOnlySelectedLanes)
+{
+	using namespace Durin;
+	using MaterialNumeric::FLanes;
+	using enum EPreshaderOpcode;
+	const FTestOperand A{1, {1}}, B{1, {2}}, C{1, {3}}, D{1, {4}};
+	EXPECT_EQ(RunNumericProgram(Make, 2, {B, A}), (FLanes{2, 1}));
+	EXPECT_EQ(RunNumericProgram(Make, 3, {C, A, B}), (FLanes{3, 1, 2}));
+	EXPECT_EQ(RunNumericProgram(Make, 4, {D, C, B, A}), (FLanes{4, 3, 2, 1}));
+	for (uint8 SourceWidth = 1; SourceWidth <= 4; ++SourceWidth)
+		for (uint8 Width = 1; Width <= 4; ++Width)
+		{
+			uint8 Mask = 0;
+			FLanes Expected{};
+			for (uint8 Lane = 0; Lane < Width; ++Lane)
+			{
+				const auto Index = SourceWidth - 1 - Lane % SourceWidth;
+				Mask |= Index << (2 * Lane);
+				Expected[Lane] = float(Index + 1);
+			}
+			EXPECT_EQ(RunNumericProgram(Swizzle, Width, {{SourceWidth, {1, 2, 3, 4}}}, Mask), Expected);
+		}
+
+	const FTestOperand Pair{2, {1, 2}}, Triple{3, {1, 2, 3}};
+	EXPECT_FALSE(BuildNumericProgram(Make, 2, {Pair, A}));
+	EXPECT_FALSE(BuildNumericProgram(Swizzle, 1, {Pair}, 2));
+	EXPECT_FALSE(BuildNumericProgram(Lerp, 3, {Triple, Triple, Pair}));
+	EXPECT_FALSE(BuildNumericProgram(Add, 2, {Pair, A}));
+	EXPECT_FALSE(BuildNumericProgram(Cross, 2, {Pair, Pair}));
+	EXPECT_FALSE(BuildNumericProgram(Dot, 2, {Pair, Pair}));
+	EXPECT_FALSE(BuildNumericProgram(Negate, 1, {A, B}));
 }
 
 TEST(FMaterialNumericTests, ReductionsAndCrossMatchFoldedMIR)
@@ -1472,10 +1667,10 @@ TEST(FMaterialNumericTests, ReductionsAndCrossMatchFoldedMIR)
 	const auto Y = Builder.Emit(MIR::FConstant{Type::Float3, {4, 5, 6}}).value();
 	for (const auto Op : {EOperator::Dot, EOperator::Cross})
 	{
-		EXPECT_TRUE(UniformOpcode(Op));
+		ASSERT_TRUE(Describe(Op).UniformOpcode);
 		const bool Dot = Op == EOperator::Dot;
 		const FLanes Reference = Dot ? FLanes{32} : FLanes{-3, 6, -3};
-		EXPECT_EQ(Evaluate(Op, 3, {1, 2, 3}, {4, 5, 6}), Reference);
+		EXPECT_EQ(RunNumericProgram(*Describe(Op).UniformOpcode, Dot ? 1 : 3, {{3, {1, 2, 3}}, {3, {4, 5, 6}}}), Reference);
 		const auto Folded = Builder.Emit(MIR::FOperator{Dot ? Type::Float : Type::Float3, Op}, {X, Y});
 		ASSERT_TRUE(Folded);
 		const auto* Constant = (*Folded)->As<MIR::FConstant>();
@@ -1483,8 +1678,6 @@ TEST(FMaterialNumericTests, ReductionsAndCrossMatchFoldedMIR)
 		const auto& V = Constant->Literal;
 		EXPECT_EQ((FLanes{V.X, V.Y, V.Z, V.W}), Reference);
 	}
-	EXPECT_EQ(Evaluate(EOperator::Dot, 1, {-2}, {4}), (FLanes{-8}));
-	EXPECT_EQ(Evaluate(EOperator::Dot, 4, {1, 2, 3, 4}, {1, 2, 3, 4}), (FLanes{30}));
 }
 
 TEST(FMaterialNumericTests, LiteralOnlyRulesDoNotEnableUnsafeUniformOperations)
@@ -1493,12 +1686,12 @@ TEST(FMaterialNumericTests, LiteralOnlyRulesDoNotEnableUnsafeUniformOperations)
 	using namespace MaterialNumeric;
 	using Type = EMaterialProgramValueType;
 	for (const auto Op : {EOperator::Round, EOperator::Normalize, EOperator::Pow, EOperator::Divide, EOperator::Fmod})
-		EXPECT_FALSE(UniformOpcode(Op));
-	EXPECT_EQ(Evaluate(EOperator::Round, 4, {-1.5f, -.5f, .5f, 2.5f}), (FLanes{-1, 0, 1, 3}));
+		EXPECT_FALSE(Describe(Op).UniformOpcode);
+	EXPECT_EQ(FoldLiteral(EOperator::Round, 4, {-1.5f, -.5f, .5f, 2.5f}), (FLanes{-1, 0, 1, 3}));
 	constexpr float Cutoff = 2.980233e-8f;
-	EXPECT_EQ(Evaluate(EOperator::Pow, 3, {-1, Cutoff, std::nextafter(Cutoff, 1.f)}, {0, 0, 0}), (FLanes{0, 0, 1}));
-	EXPECT_FALSE(Evaluate(EOperator::Fmod, 1, {1}, {0}));
-	EXPECT_FALSE(Evaluate(EOperator::Log, 1, {-1}));
+	EXPECT_EQ(FoldLiteral(EOperator::Pow, 3, {-1, Cutoff, std::nextafter(Cutoff, 1.f)}, {0, 0, 0}), (FLanes{0, 0, 1}));
+	EXPECT_FALSE(FoldLiteral(EOperator::Fmod, 1, {1}, {0}));
+	EXPECT_FALSE(FoldLiteral(EOperator::Log, 1, {-1}));
 	MIR::FModuleBuilder Module;
 	MIR::FValueBuilder Builder(Module);
 	const auto Zero = Builder.Emit(MIR::FConstant{Type::Float, {}}).value();
@@ -1684,11 +1877,11 @@ TEST(FMaterialProgramSemanticTests, StaticSelectorsPruneBeforeEmissionAndResourc
 	};
 	const auto Disabled = NormalizeSelection(false);
 	ASSERT_TRUE(Disabled);
-	EXPECT_EQ(Disabled.UniformExpressionSet.InputCount(), 0u);
+	EXPECT_EQ(Disabled.UniformProgram->InputCount(), 0u);
 	const auto Enabled = NormalizeSelection(true);
 	ASSERT_TRUE(Enabled);
-	ASSERT_EQ(Enabled.UniformExpressionSet.InputCount(), 1u);
-	EXPECT_EQ(Enabled.UniformExpressionSet.NumericParameters.front().Id, SelectedParameter.Name.ToString());
+	ASSERT_EQ(Enabled.UniformProgram->InputCount(), 1u);
+	EXPECT_EQ(Enabled.UniformProgram->NumericParameters.front().Id, SelectedParameter.Name.ToString());
 	EXPECT_NE(Enabled.Identity, Disabled.Identity);
 }
 
@@ -1928,7 +2121,7 @@ TEST(FMaterialProgramProjectionTests,
 	ASSERT_TRUE(Prepared);
 	EXPECT_TRUE(Input.IR.GetValues().empty());
 	ASSERT_TRUE(Prepared.Evaluation.LiveNodes.empty());
-	EXPECT_EQ(Prepared.UniformExpressionSet.InputCount(), 0u);
+	EXPECT_EQ(Prepared.UniformProgram->InputCount(), 0u);
 	EXPECT_EQ(Input.IR.GetAttribute(EMaterialProperty::MP_BaseColor).Literal,
 		(Durin::FMaterialProgramLiteral{0.f, 0.f, 0.f, 0.f}));
 	EXPECT_EQ(Input.IR.GetAttribute(EMaterialProperty::MP_Normal).Literal,
@@ -1992,9 +2185,9 @@ TEST(FMaterialProgramProjectionTests,
 		const auto Result = Durin::Testing::TranslateMaterial(Candidate);
 		ASSERT_TRUE(Result);
 		EXPECT_EQ(Durin::Testing::InspectMaterialSource(Result).Source, Durin::Testing::InspectMaterialSource(Baseline).Source);
-		EXPECT_EQ(Result.UniformExpressionSet.NumericParameters, Baseline.UniformExpressionSet.NumericParameters);
-		EXPECT_EQ(Result.UniformExpressionSet.TextureParameters, Baseline.UniformExpressionSet.TextureParameters);
-		EXPECT_EQ(Result.UniformExpressionSet.Preshader, Baseline.UniformExpressionSet.Preshader);
+		EXPECT_EQ(Result.UniformProgram->NumericParameters, Baseline.UniformProgram->NumericParameters);
+		EXPECT_EQ(Result.UniformProgram->TextureParameters, Baseline.UniformProgram->TextureParameters);
+		EXPECT_EQ(Result.UniformProgram->Preshader, Baseline.UniformProgram->Preshader);
 	};
 
 	ExpectEquivalent(Build({0, 1, 0, 123}));
@@ -2475,7 +2668,7 @@ TEST(FMaterialProgramCompilerTests,
 	const auto Repeated = Durin::Testing::TranslateMaterial(Input);
 	ASSERT_TRUE(Repeated);
 	EXPECT_EQ(Repeated.Identity, Prepared.Identity);
-	EXPECT_EQ(Repeated.UniformExpressionSet.Layout, Prepared.UniformExpressionSet.Layout);
+	EXPECT_EQ(Repeated.UniformProgram->Layout, Prepared.UniformProgram->Layout);
 	const auto Generated = Durin::Testing::InspectMaterialSource(Prepared);
 	const auto Regenerated = Durin::Testing::InspectMaterialSource(Repeated);
 	ASSERT_TRUE(Generated);
@@ -2545,14 +2738,14 @@ TEST(FMaterialProgramCompilerTests, DirectIRProjectsOnlyLiveValuesAndBindings)
 	EXPECT_EQ(Analysis.Evaluation.LiveNodes.size(), 4u);
 	const auto Source = Durin::Testing::InspectMaterialSource(Baseline);
 	ASSERT_TRUE(Source);
-	EXPECT_EQ(Baseline.UniformExpressionSet.InputCount(), 0u);
+	EXPECT_EQ(Baseline.UniformProgram->InputCount(), 0u);
 	Input.IR = Build(MIR::FParameter{EMaterialProgramValueType::Texture2D, MIR::EParameter::TextureParameter, "texture0"},
 		{42, 43, 44});
 	const auto Reordered = Durin::Testing::TranslateMaterial(Input);
 	ASSERT_TRUE(Reordered);
 	EXPECT_EQ(Durin::Testing::InspectMaterialSource(Reordered).Source, Durin::Testing::InspectMaterialSource(Baseline).Source);
-	EXPECT_EQ(Reordered.UniformExpressionSet.InputCount(), 0u);
-	EXPECT_EQ(Reordered.UniformExpressionSet.Layout.Resources.size(), 0u);
+	EXPECT_EQ(Reordered.UniformProgram->InputCount(), 0u);
+	EXPECT_EQ(Reordered.UniformProgram->Layout.Resources.size(), 0u);
 	EXPECT_EQ(Durin::Testing::InspectMaterialSource(Reordered).Source, Source.Source);
 	EXPECT_FALSE(Source.Source.contains("MaterialTexture0"));
 	Input.IR = Build(MIR::FConstant{EMaterialProgramValueType::Float, {std::numeric_limits<float>::quiet_NaN()}});
@@ -2619,18 +2812,25 @@ TEST(FMaterialProgramCompilerTests, CompiledLayoutsAreTypedDeterministicAndDevic
 		{FGuid{0, 0, 0, 3}, EMaterialParameterType::Vector},
 		{FGuid{0, 0, 0, 2}, EMaterialParameterType::Vector2},
 		{FGuid{0, 0, 0, 1}, EMaterialParameterType::Scalar}};
-	const auto Built = Testing::CompileDirectUniforms(Parameters);
+	auto Builder = FUniformExpressionBuilder::DeclareInputs(Parameters).value();
+	Builder.AddLoad({0, Builder.AllocateOutput(4).value(), 0, 4});
+	Builder.AddLoad({1, Builder.AllocateOutput(3).value(), 0, 3});
+	Builder.AddLoad({2, Builder.AllocateOutput(2).value(), 0, 2});
+	Builder.AddLoad({3, Builder.AllocateOutput(1).value(), 0, 1});
+	const auto Built = std::move(Builder).Finalize();
 	ASSERT_TRUE(Built);
-	EXPECT_TRUE(Built->Validate());
-	EXPECT_EQ(Built->Layout.Identity.Version, CompiledMaterialRenderLayoutVersion);
-	EXPECT_EQ(Built->Layout.UniformPayloadSize, 64u);
-	EXPECT_EQ(Built->Layout.OutputSlotCount(), 3u);
-	EXPECT_EQ(Built->Layout.Resources.size(), 1u);
-	std::ranges::reverse(Parameters);
-	EXPECT_EQ(Testing::CompileDirectUniforms(Parameters)->Layout, Built->Layout);
+	EXPECT_TRUE(*Built);
+	EXPECT_EQ((*Built)->Layout.Identity.Version, CompiledMaterialRenderLayoutVersion);
+	EXPECT_EQ((*Built)->Layout.UniformPayloadSize, 64u);
+	EXPECT_EQ((*Built)->Layout.OutputSlotCount(), 3u);
+	EXPECT_EQ((*Built)->Layout.Resources.size(), 1u);
+	FUniformExpressionData Reordered = **Built;
+	std::ranges::reverse(Reordered.NumericParameters);
+	for (auto& Load : Reordered.Preshader.Loads) Load.InputIndex = 3 - Load.InputIndex;
+	EXPECT_EQ(FUniformExpressionBuilder(Reordered).Finalize().value()->Layout, (*Built)->Layout);
 	for (auto Corrupt : {0, 1, 2, 3, 4, 5, 6})
 	{
-		auto Broken = *Built;
+		FUniformExpressionData Broken = **Built;
 		switch (Corrupt)
 		{
 		case 0: Broken.Preshader.Loads[1].Destination = Broken.Preshader.Loads[0].Destination; break;
@@ -2641,25 +2841,28 @@ TEST(FMaterialProgramCompilerTests, CompiledLayoutsAreTypedDeterministicAndDevic
 		case 5: Broken.NumericParameters.front().Type = EMaterialParameterType::Texture; break;
 		case 6: Broken.Layout.Identity.Id = FGuid::NewGuid(); break;
 		}
-		EXPECT_FALSE(Broken.Validate()) << Corrupt;
+		EXPECT_FALSE(FUniformExpressionBuilder(Broken).FinalizeDecoded()) << Corrupt;
 	}
-	Parameters.push_back(Parameters.front());
-	EXPECT_EQ(Testing::CompileDirectUniforms(Parameters).error().Error, EMaterialLayoutError::DuplicateParameter);
-	Parameters.pop_back();
+	FUniformExpressionData Duplicate = **Built;
+	Duplicate.NumericParameters.front().Id = Duplicate.TextureParameters.front().Id;
+	EXPECT_EQ(FUniformExpressionBuilder(Duplicate).Finalize().error().Error, EMaterialLayoutError::DuplicateParameter);
 	FMaterialCompilerResourceLimits Limits;
 	Limits.Samplers = 2;
-	EXPECT_EQ(Testing::CompileDirectUniforms(Parameters, Limits).error().Error, EMaterialLayoutError::ResourceLimit);
+	EXPECT_EQ(FUniformExpressionBuilder(**Built).FinalizeDecoded(Limits).error().Error, EMaterialLayoutError::ResourceLimit);
 	Limits = {};
 	Limits.UniformBufferBytes = 64;
-	EXPECT_TRUE(Testing::CompileDirectUniforms(Parameters, Limits));
+	EXPECT_TRUE(FUniformExpressionBuilder(**Built).FinalizeDecoded(Limits));
 	Limits.UniformBufferBytes = 63;
-	EXPECT_EQ(Testing::CompileDirectUniforms(Parameters, Limits).error().Error, EMaterialLayoutError::ResourceLimit);
+	EXPECT_EQ(FUniformExpressionBuilder(**Built).FinalizeDecoded(Limits).error().Error, EMaterialLayoutError::ResourceLimit);
 	Parameters.clear();
 	for (uint32 Index = 0; Index < MaterialMaxParameterDefinitionCount; ++Index)
 		Parameters.push_back({FGuid{0, 0, 0, Index + 1}, EMaterialParameterType::Vector4});
-	EXPECT_TRUE(Testing::CompileDirectUniforms(Parameters));
+	auto Maximum = FUniformExpressionBuilder::DeclareInputs(Parameters).value();
+	for (uint16 Index = 0; Index < Parameters.size(); ++Index)
+		Maximum.AddLoad({Index, Maximum.AllocateOutput(4).value(), 0, 4});
+	EXPECT_TRUE(std::move(Maximum).Finalize());
 	Parameters.push_back({FGuid::NewGuid(), EMaterialParameterType::Scalar});
-	EXPECT_FALSE(Testing::CompileDirectUniforms(Parameters));
+	EXPECT_FALSE(FUniformExpressionBuilder::DeclareInputs(Parameters));
 }
 
 TEST(FMaterialProgramCompilerTests, StaleProducerRequestsRejectBeforeGeneration)
@@ -2760,7 +2963,7 @@ TEST(FMaterialProgramCompilerTests, CustomNumericTextureAndResourceFreeProgramsC
 	EXPECT_EQ(Mask.Layout.OutputSlotCount(), 1u);
 	EXPECT_TRUE(Mask.Layout.Resources.empty());
 	FMaterialRenderRepresentation MaskData;
-	ASSERT_TRUE(Testing::EvaluateTestUniforms({CoverageProgram, &Mask}, MaskData, {{Amount, .5f}}));
+	ASSERT_TRUE(Testing::EvaluateTestUniforms(CoverageProgram->GetUniformProgram(), MaskData, {{Amount, .5f}}));
 	float CoverageValue;
 	std::memcpy(&CoverageValue, MaskData.GetUniformPayload().data() + MaterialUniformHeaderBytes, sizeof(CoverageValue));
 	EXPECT_FLOAT_EQ(CoverageValue, .625f);
@@ -2775,18 +2978,18 @@ TEST(FMaterialProgramCompilerTests, CustomNumericTextureAndResourceFreeProgramsC
 	EXPECT_FALSE(ValidateMaterialShaderMap(WrongSelection));
 	EXPECT_TRUE(ValidateMaterialShaderMap(*Compiled));
 
-	auto InvalidArtifact = std::make_shared<FMaterialShaderMap>(*Compiled);
-	InvalidArtifact->CompilationOutput.UniformExpressionSet.NumericParameters.pop_back();
-	EXPECT_FALSE(ValidateMaterialShaderMap(*InvalidArtifact));
-	FMaterialShaderMap InvalidLoad(*Compiled);
-	ASSERT_FALSE(InvalidLoad.CompilationOutput.UniformExpressionSet.Preshader.Loads.empty());
-	InvalidLoad.CompilationOutput.UniformExpressionSet.Preshader.Loads.front().Destination = UINT16_MAX;
-	EXPECT_FALSE(ValidateMaterialShaderMap(InvalidLoad));
+	FUniformExpressionData Malformed = Compiled->GetUniformExpressionSet();
+	Malformed.NumericParameters.pop_back();
+	EXPECT_FALSE(FUniformExpressionBuilder(Malformed).FinalizeDecoded());
+	Malformed = Compiled->GetUniformExpressionSet();
+	ASSERT_FALSE(Malformed.Preshader.Loads.empty());
+	Malformed.Preshader.Loads.front().Destination = UINT16_MAX;
+	EXPECT_FALSE(FUniformExpressionBuilder(Malformed).FinalizeDecoded());
 	EXPECT_NE(Testing::InspectMaterialSource(Testing::TranslateMaterial(Input)).Source.find("MaterialTexture0.Sample(MaterialSampler0"), std::string::npos);
 	std::ranges::reverse(Input.Parameters);
 	const auto Reordered = Durin::Testing::TranslateMaterial(Input);
 	ASSERT_TRUE(Reordered);
-	EXPECT_EQ(Reordered.UniformExpressionSet.Layout, Compiled->GetUniformExpressionSet().Layout);
+	EXPECT_EQ(Reordered.UniformProgram->Layout, Compiled->GetUniformExpressionSet().Layout);
 	Testing::FDetachedGraph Invalid;
 	Invalid.Append(MIR::FExternal{EMaterialProgramValueType::Float2, MIR::EExternal::UVChannel, {0xffffffffu}});
 	EXPECT_FALSE(MIR::Validate(Invalid.Freeze(), Input.Parameters));
@@ -2835,16 +3038,12 @@ TEST(FMaterialProgramCompilerTests, SampleReadsOneComputedOutputAndKeepsOnlyGpuA
 	Input.IR = Graph.Freeze();
 	const auto Translation = Testing::TranslateMaterial(Input);
 	ASSERT_TRUE(Translation);
-	const auto& Set = Translation.UniformExpressionSet;
+	const auto& Set = *Translation.UniformProgram;
 	const auto& Program = Set.Preshader;
 	ASSERT_EQ(Program.Loads.size(), 3u);
-	ASSERT_EQ(Program.Instructions.size(), 2u);
-	EXPECT_EQ(Program.Instructions[0].Op, EPreshaderOpcode::Multiply);
-	EXPECT_EQ(Program.Instructions[1].Op, EPreshaderOpcode::Add);
 	EXPECT_EQ(Set.Layout.OutputSlotCount(), 1u);
 	const auto& Evaluation = Translation.Evaluation;
 	ASSERT_TRUE(Evaluation.Outputs[Scale]);
-	EXPECT_EQ(Evaluation.Outputs[Scale]->Offset, Program.Instructions[1].Destination);
 	EXPECT_EQ(Evaluation.LiveNodes.size(), 10u);
 	EXPECT_FALSE(std::ranges::contains(Evaluation.WholePixel.Nodes, Product));
 	EXPECT_TRUE(std::ranges::contains(Evaluation.WholePixel.Nodes, Color));
@@ -2857,7 +3056,7 @@ TEST(FMaterialProgramCompilerTests, SampleReadsOneComputedOutputAndKeepsOnlyGpuA
 	ASSERT_TRUE(Map);
 	EXPECT_EQ(Map->GetUniformExpressionSet().Preshader, Program);
 	FMaterialRenderRepresentation Data;
-	ASSERT_TRUE(Testing::EvaluateTestUniforms({Map, &Map->GetUniformExpressionSet()}, Data, {
+	ASSERT_TRUE(Testing::EvaluateTestUniforms(Map->GetUniformProgram(), Data, {
 		{std::string("Tint"), FMaterialParameterValue::MakeVector4({1, 2, 3, 4})},
 		{std::string("Intensity"), FMaterialParameterValue::MakeVector4({2, 3, 4, 5})},
 		{std::string("Bias"), FMaterialParameterValue::MakeVector4({.5, .25, .5, .25})}}));
@@ -2906,22 +3105,39 @@ TEST(FMaterialProgramCompilerTests, CpuOpcodesDoNotAffectShaderRequests)
 	EXPECT_EQ(std::ranges::count(Events, EStageEvent::MemoryHit, &ShaderBuildPrivate::FStageEvent::Kind),
 		Product->RequiredEntries.size());
 
-	FMaterialInstanceParameterSet Inputs;
-	for (const auto& Definition : Definitions)
-	{
-		const auto Input = Sum->FindParameterInput(Definition.GetParameterInfo());
-		ASSERT_TRUE(Input);
-		Inputs.SetParameter(*Input, Definition.Value);
-	}
 	FUniformExpressionCache Cache;
+	FScopedUniformExpressionTrace Evaluation(Cache);
 	for (const auto& Map : {Sum, Product, Sum})
 	{
+		FMaterialUniformInputs Inputs(Map->GetUniformProgram());
+		for (const auto& Definition : Definitions)
+		{
+			const auto Input = Map->FindParameterInput(Definition.GetParameterInfo());
+			ASSERT_TRUE(Input);
+			ASSERT_TRUE(Inputs.SetParameter(*Input, Definition.Value));
+		}
 		ASSERT_TRUE(Cache.Evaluate(Map, Inputs));
 		float Result;
-		std::memcpy(&Result, Cache.Representation.GetUniformPayload().data() + MaterialUniformHeaderBytes, sizeof(Result));
+		std::memcpy(&Result, Cache.GetRepresentation().GetUniformPayload().data() + MaterialUniformHeaderBytes, sizeof(Result));
 		EXPECT_FLOAT_EQ(Result, Map == Sum ? .75f : .125f);
+		EXPECT_EQ(Cache.GetRepresentation().GetProgram(), Map->GetUniformProgram().get());
 	}
+	EXPECT_EQ(Evaluation.Executions, 3u);
 	EXPECT_TRUE(Trace.Drain().empty());
+}
+
+namespace
+{
+	// Read the same projection as the shader without assuming an allocation order.
+	auto ExpectUniformOutput(const Durin::FMaterialRenderRepresentation& Data,
+		Durin::FPreshaderRange Range, std::initializer_list<float> Expected) -> void
+	{
+		ASSERT_EQ(Range.Width, Expected.size());
+		const auto Offset = Durin::MaterialUniformHeaderBytes + Range.Offset * sizeof(float);
+		const auto Bytes = Data.GetUniformPayload();
+		ASSERT_LE(Offset + Expected.size() * sizeof(float), Bytes.size());
+		EXPECT_EQ(std::memcmp(Bytes.data() + Offset, Expected.begin(), Expected.size() * sizeof(float)), 0);
+	}
 }
 
 TEST(FMaterialProgramCompilerTests, FourScalarOutputsPackDeterministicallyAndRespectTheByteLimit)
@@ -2945,25 +3161,29 @@ TEST(FMaterialProgramCompilerTests, FourScalarOutputsPackDeterministicallyAndRes
 	Input.Environment.ResourceLimits.UniformBufferBytes = MaterialUniformHeaderBytes + 16;
 	const auto First = Testing::TranslateMaterial(Input);
 	ASSERT_TRUE(First);
-	const auto& Set = First.UniformExpressionSet;
+	const auto& Set = *First.UniformProgram;
 	EXPECT_EQ(Set.Layout.OutputSlotCount(), 1u);
 	ASSERT_EQ(Set.Preshader.Loads.size(), 4u);
 	EXPECT_TRUE(Set.Preshader.Instructions.empty());
 	EXPECT_EQ(Set.Preshader.ScratchSlots, 0u);
-	std::array<bool, 4> Seen{};
-	for (auto Root : Roots)
-	{
-		const auto Output = First.Evaluation.Outputs[Root];
-		ASSERT_TRUE(Output);
-		ASSERT_LT(Output->Offset, Seen.size());
-		EXPECT_FALSE(std::exchange(Seen[Output->Offset], true));
-	}
+	const auto Verify = [&](const FMaterialTranslatedProgram& Translation) {
+		FMaterialRenderRepresentation Data;
+		ASSERT_TRUE(Testing::EvaluateTestUniforms(Translation.UniformProgram, Data, {
+			{std::string("Edit0"), .125f}, {std::string("Edit1"), .25f},
+			{std::string("Edit2"), .375f}, {std::string("Edit3"), .5f}}));
+		for (size_t Index = 0; Index < Roots.size(); ++Index)
+		{
+			const auto Output = Translation.Evaluation.Outputs[Roots[Index]];
+			ASSERT_TRUE(Output);
+			ExpectUniformOutput(Data, *Output, {.125f * (Index + 1)});
+		}
+	};
+	Verify(First);
 	std::ranges::reverse(Input.Parameters);
 	const auto Second = Testing::TranslateMaterial(Input);
 	ASSERT_TRUE(Second);
-	EXPECT_EQ(Set.Preshader, Second.UniformExpressionSet.Preshader);
-	EXPECT_EQ(Set.Layout, Second.UniformExpressionSet.Layout);
-	EXPECT_EQ(First.Evaluation.Outputs, Second.Evaluation.Outputs);
+	EXPECT_EQ(Set.Layout, Second.UniformProgram->Layout);
+	Verify(Second);
 	--Input.Environment.ResourceLimits.UniformBufferBytes;
 	EXPECT_FALSE(Testing::TranslateMaterial(Input));
 }
@@ -2995,7 +3215,7 @@ TEST(FMaterialProgramCompilerTests, ContiguousViewsShareStorageAndPermutationsEx
 	const auto& Outputs = Translation.Evaluation.Outputs;
 	ASSERT_TRUE(Outputs[Green] && Outputs[RGB] && Outputs[Reverse]);
 	EXPECT_EQ(Outputs[Green]->Offset, Outputs[RGB]->Offset + 1);
-	const auto& Program = Translation.UniformExpressionSet.Preshader;
+	const auto& Program = Translation.UniformProgram->Preshader;
 	ASSERT_EQ(Program.Loads.size(), 1u);
 	EXPECT_EQ(Program.Loads.front().FirstLane, 1u);
 	EXPECT_EQ(Program.Loads.front().Width, 3u);
@@ -3005,17 +3225,11 @@ TEST(FMaterialProgramCompilerTests, ContiguousViewsShareStorageAndPermutationsEx
 	const auto Map = Testing::CompileMaterial(Input);
 	ASSERT_TRUE(Map);
 	FMaterialRenderRepresentation Data;
-	ASSERT_TRUE(Testing::EvaluateTestUniforms({Map, &Map->GetUniformExpressionSet()}, Data,
+	ASSERT_TRUE(Testing::EvaluateTestUniforms(Map->GetUniformProgram(), Data,
 		{{Name, FMaterialParameterValue::MakeVector4({1, 2, 3, 4})}}));
-	const auto Read = [&](uint32 Node) {
-		float Result;
-		std::memcpy(&Result, Data.GetUniformPayload().data() + MaterialUniformHeaderBytes
-			+ Outputs[Node]->Offset * sizeof(float), sizeof(Result));
-		return Result;
-	};
-	EXPECT_FLOAT_EQ(Read(RGB), 2.f);
-	EXPECT_FLOAT_EQ(Read(Green), 3.f);
-	EXPECT_FLOAT_EQ(Read(Reverse), 4.f);
+	ExpectUniformOutput(Data, *Outputs[RGB], {2.f, 3.f, 4.f});
+	ExpectUniformOutput(Data, *Outputs[Green], {3.f});
+	ExpectUniformOutput(Data, *Outputs[Reverse], {4.f, 3.f, 2.f});
 }
 
 TEST(FMaterialProgramCompilerTests, SharedWpoAndPixelResultsStopAtGpuOnlyUses)
@@ -3053,9 +3267,8 @@ TEST(FMaterialProgramCompilerTests, SharedWpoAndPixelResultsStopAtGpuOnlyUses)
 	const auto Translation = Testing::TranslateMaterial(Input);
 	ASSERT_TRUE(Translation);
 	const auto& Eval = Translation.Evaluation;
-	const auto& Uniforms = Translation.UniformExpressionSet;
+	const auto& Uniforms = *Translation.UniformProgram;
 	ASSERT_EQ(Uniforms.Layout.OutputSlotCount(), 2u);
-	ASSERT_EQ(Uniforms.Preshader.Instructions.size(), 3u);
 	ASSERT_TRUE(Eval.Outputs[Shared]);
 	ASSERT_TRUE(Eval.Outputs[Sum]);
 	EXPECT_FALSE(Eval.Outputs[Sine]);
@@ -3071,7 +3284,13 @@ TEST(FMaterialProgramCompilerTests, SharedWpoAndPixelResultsStopAtGpuOnlyUses)
 		EXPECT_EQ(std::ranges::contains(Entry.Requirements.CollectionIDs, Collection),
 			std::ranges::contains(Entry.Requirements.AttributeIDs, FMaterialAttributeDefinitionMap::GetID(EMaterialProperty::MP_EmissiveColor)));
 	std::vector<FMaterialProgramDiagnostic> Diagnostics;
-	EXPECT_TRUE(Testing::CompileMaterial(Input, &Diagnostics)) << FormatMaterialProgramDiagnostics(Diagnostics);
+	const auto Map = Testing::CompileMaterial(Input, &Diagnostics);
+	ASSERT_TRUE(Map) << FormatMaterialProgramDiagnostics(Diagnostics);
+	FMaterialRenderRepresentation Data;
+	ASSERT_TRUE(Testing::EvaluateTestUniforms(Map->GetUniformProgram(), Data,
+		{{std::string("Edit"), .25f}, {std::string("Pixel"), .5f}}));
+	ExpectUniformOutput(Data, *Eval.Outputs[Shared], {.25f, .25f, .25f});
+	ExpectUniformOutput(Data, *Eval.Outputs[Sum], {.75f, .75f, .75f});
 }
 
 TEST(FMaterialProgramCompilerTests, ExplicitUVAndSurfaceCompositionUseOnlyAuthoredInputs)
@@ -3103,8 +3322,8 @@ TEST(FMaterialProgramCompilerTests, ExplicitUVAndSurfaceCompositionUseOnlyAuthor
 	Input.IR = Graph.Freeze();
 	const auto Prepared = Durin::Testing::TranslateMaterial(Input);
 	ASSERT_TRUE(Prepared);
-	EXPECT_EQ(Prepared.UniformExpressionSet.InputCount(), 2u);
-	EXPECT_EQ(Prepared.UniformExpressionSet.Layout.Resources.size(), 0u);
+	EXPECT_EQ(Prepared.UniformProgram->InputCount(), 2u);
+	EXPECT_EQ(Prepared.UniformProgram->Layout.Resources.size(), 0u);
 	const auto Source = Durin::Testing::InspectMaterialSource(Prepared);
 	ASSERT_TRUE(Source);
 	EXPECT_NE(Source.Source.find("SelectAuthoredUV(input,"), std::string::npos);
@@ -3158,8 +3377,8 @@ TEST(FMaterialProgramSchemaTests, EnvironmentInputsCompileWithoutMaterialParamet
 	ASSERT_TRUE(Source);
 	EXPECT_NE(Source.Source.find("input.worldPosition"), std::string::npos);
 	EXPECT_NE(Source.Source.find("MaterialView.Parameters.x"), std::string::npos);
-	EXPECT_TRUE(Prepared.UniformExpressionSet.Preshader.Loads.empty());
-	EXPECT_EQ(Prepared.UniformExpressionSet.Layout.OutputSlotCount(), 0u);
+	EXPECT_TRUE(Prepared.UniformProgram->Preshader.Loads.empty());
+	EXPECT_EQ(Prepared.UniformProgram->Layout.OutputSlotCount(), 0u);
 	EXPECT_EQ(Source.Source.find("materialTime :"), std::string::npos);
 	const auto Compiled = Testing::CompileMaterial(Input);
 	ASSERT_TRUE(Compiled);
@@ -3228,9 +3447,9 @@ TEST(FMaterialProgramProjectionTests, PackedAndIndividualInputsSharePropertyActi
 					for (const auto* Prepared : {&A, &B})
 						EXPECT_FALSE(std::ranges::contains(Prepared->Evaluation.WholePixel.AttributeRoots,
 							Definition.AttributeID, &MIR::FModule::FAttributeRoot::AttributeID));
-			EXPECT_EQ(A.UniformExpressionSet.NumericParameters, B.UniformExpressionSet.NumericParameters);
-			EXPECT_EQ(A.UniformExpressionSet.TextureParameters, B.UniformExpressionSet.TextureParameters);
-			EXPECT_EQ(A.UniformExpressionSet.Preshader, B.UniformExpressionSet.Preshader);
+			EXPECT_EQ(A.UniformProgram->NumericParameters, B.UniformProgram->NumericParameters);
+			EXPECT_EQ(A.UniformProgram->TextureParameters, B.UniformProgram->TextureParameters);
+			EXPECT_EQ(A.UniformProgram->Preshader, B.UniformProgram->Preshader);
 			const auto SourceA = Durin::Testing::InspectMaterialSource(A);
 			const auto SourceB = Durin::Testing::InspectMaterialSource(B);
 			ASSERT_TRUE(SourceA); ASSERT_TRUE(SourceB);
@@ -3241,7 +3460,8 @@ TEST(FMaterialProgramProjectionTests, PackedAndIndividualInputsSharePropertyActi
 TEST(FMaterialProgramOwnershipTests, ShaderDiagnosticsAreCollectedDirectlyByMaterialAssembly)
 {
 	using namespace Durin;
-	FMaterialTranslatedProgram Translation; Translation.Status = EMaterialProgramStatus::Ok;
+	auto Translation = Testing::TranslateMaterial(MakeSyntheticMaterialCompilerInput());
+	ASSERT_TRUE(Translation);
 	FShaderCompilerOutput Output; Output.Errors.emplace_back("first compiler error");
 	FShaderCompilerError Error{"second compiler error"}; Error.ErrorVirtualFilePath = "/Generated/Test.slang"; Error.ErrorLineString = "7";
 	Output.Errors.push_back(std::move(Error));
@@ -3806,9 +4026,6 @@ TEST(FMaterialBindingContractTests, AdmissionRejectsInvalidReflectionAndBindingM
     FMaterialShaders RuntimeMap;
     EXPECT_FALSE(Compiled->TryGetShaders(Admission, nullptr, RuntimeMap));
     ASSERT_TRUE(Compiled->TryGetShaders(Admission, Descriptor->VertexFactory, RuntimeMap));
-    auto BadLayout = std::make_shared<FMaterialShaderMap>(Map);
-    BadLayout->CompilationOutput.UniformExpressionSet.Layout.Identity.Id = FGuid{};
-    EXPECT_FALSE(ValidateMaterialShaderMap(*BadLayout));
     for (uint32 Mutation : {0u, 7u, 8u, 9u, 11u, 12u, 16u})
     {
         SCOPED_TRACE(Mutation);

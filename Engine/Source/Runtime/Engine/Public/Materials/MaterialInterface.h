@@ -344,9 +344,9 @@ namespace Durin
 		ENGINE_API auto GetMaterialResource() const -> const FMaterialResource*;
 		ENGINE_API auto GetMaterialResource(ERHIFeatureLevel Level,
 			EMaterialQualityLevel Quality = GetMaterialQualityLevel()) const -> const FMaterialResource*;
-		ENGINE_API auto GetMaterialRenderParameters() const -> FMaterialInstanceParameterSet;
+		ENGINE_API auto GetMaterialRenderParameters() const -> FMaterialUniformInputs;
 		ENGINE_API auto GetMaterialRenderParameters(ERHIFeatureLevel Level,
-			EMaterialQualityLevel Quality = GetMaterialQualityLevel()) const -> FMaterialInstanceParameterSet;
+			EMaterialQualityLevel Quality = GetMaterialQualityLevel()) const -> FMaterialUniformInputs;
 		ENGINE_API auto GetGameThreadShaderMap(ERHIFeatureLevel FeatureLevel,
 			EMaterialQualityLevel Quality = GetMaterialQualityLevel()) const -> std::shared_ptr<const FMaterialShaderMap>;
 		ENGINE_API auto CacheResourceShadersForRendering(ERHIFeatureLevel FeatureLevel,
@@ -394,7 +394,7 @@ namespace Durin
 		ENGINE_API auto NotifyParameterChanges() -> void;
 
 	private:
-		auto BuildMaterialRenderParameters(const FMaterialResource& Resource) const -> FMaterialInstanceParameterSet;
+		auto BuildMaterialRenderParameters(const FMaterialResource& Resource) const -> FMaterialUniformInputs;
 		void CollectMaterialResources(FMaterialUpdateContext& Updates) const;
 		void CollectRenderProxies(FMaterialUpdateContext& Updates) const;
 		template<class F> void PublishParameterChanges(FObjectCacheContext& Context, F&& Publish);

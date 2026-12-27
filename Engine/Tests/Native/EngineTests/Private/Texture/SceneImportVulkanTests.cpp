@@ -733,16 +733,16 @@ TEST_F(FSceneImportVulkanTests, RendersReloadedSrgbTextureAndBaseColorFactor)
 		const auto PbrPixels = Capture(PbrMesh, PbrMaterial);
 		SaveImportedFunctionBaseline("imported-packed-source-independent-maps-uv1-mask", PbrPixels);
 		std::cout << "[FunctionMigrationBaseline] case=imported-packed-source-independent-maps-uv1-mask"
-			<< " resources=" << PbrProgram->CompilationOutput.UniformExpressionSet.Layout.Resources.size()
-			<< " uniform_fields=" << PbrProgram->CompilationOutput.UniformExpressionSet.Layout.OutputSlotCount()
-			<< " uniform_bytes=" << PbrProgram->CompilationOutput.UniformExpressionSet.Layout.UniformPayloadSize
+			<< " resources=" << PbrProgram->GetUniformExpressionSet().Layout.Resources.size()
+			<< " uniform_fields=" << PbrProgram->GetUniformExpressionSet().Layout.OutputSlotCount()
+			<< " uniform_bytes=" << PbrProgram->GetUniformExpressionSet().Layout.UniformPayloadSize
 			<< " generated_bytes=" << Durin::GenerateMaterialProgramSlang(*PbrMaterial, PbrProgram->ShaderMapId).Source.size() << '\n';
 		const auto ImportedProgram = ReloadedMaterial->GetGameThreadShaderMap();
 		ASSERT_NE(ImportedProgram, nullptr);
 		std::cout << "[FunctionMigrationBaseline] case=imported-texture-and-factor"
-			<< " resources=" << ImportedProgram->CompilationOutput.UniformExpressionSet.Layout.Resources.size()
-			<< " uniform_fields=" << ImportedProgram->CompilationOutput.UniformExpressionSet.Layout.OutputSlotCount()
-			<< " uniform_bytes=" << ImportedProgram->CompilationOutput.UniformExpressionSet.Layout.UniformPayloadSize
+			<< " resources=" << ImportedProgram->GetUniformExpressionSet().Layout.Resources.size()
+			<< " uniform_fields=" << ImportedProgram->GetUniformExpressionSet().Layout.OutputSlotCount()
+			<< " uniform_bytes=" << ImportedProgram->GetUniformExpressionSet().Layout.UniformPayloadSize
 			<< " generated_bytes=" << Durin::GenerateMaterialProgramSlang(*ReloadedMaterial, ImportedProgram->ShaderMapId).Source.size() << '\n';
 		ASSERT_TRUE(Durin::UnloadPackage(PbrMeshPath));
 		for (const auto& Output : PbrImport.Outputs)

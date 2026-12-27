@@ -79,23 +79,39 @@ namespace Durin
 		auto SetValue(const FMaterialParameterValue& InValue) -> void { Value = InValue.GetTexture(); }
 	};
 
-	// Numeric inputs precede sparse textures. Each group is ordered by its own input index.
-	struct FMaterialInstanceParameterSet
+	// Indexed by the declarations of one admitted program. Missing textures use slot fallbacks.
+	struct FMaterialUniformInputs
 	{
-		struct FEntry
+		using FLanes = std::array<float, 4>;
+		FMaterialUniformInputs() = default;
+		ENGINE_API explicit FMaterialUniformInputs(std::shared_ptr<const struct FUniformExpressionSet> Program);
+		ENGINE_API auto SetParameter(const FMaterialInputIndex& Input, const FMaterialParameterValue& Value) -> bool;
+		auto IsCompleteFor(const FUniformExpressionSet& Expressions) const -> bool
 		{
-			FMaterialInputIndex Input;
-			FMaterialParameterValue Value;
-			auto operator==(const FEntry&) const -> bool = default;
-		};
-		auto GetInputs() const -> std::span<const FEntry> { return Inputs; }
-		ENGINE_API auto SetParameter(const FMaterialInputIndex& Input, const FMaterialParameterValue& Value) -> void;
-		ENGINE_API auto GetParameterValue(const FMaterialInputIndex& Input, FMaterialParameterValue& OutValue) const -> bool;
-		auto GetParameterCount() const -> size_t { return Inputs.size(); }
-		auto operator==(const FMaterialInstanceParameterSet&) const -> bool = default;
+			return Program.get() == &Expressions && Missing == 0;
+		}
+		ENGINE_API auto FindNumeric(const FMaterialInputIndex& Input) const -> std::optional<FLanes>;
+		auto GetNumeric() const -> std::span<const FLanes> { return Numeric; }
+		auto GetTextures() const -> std::span<const std::optional<FMaterialTextureValue>> { return Textures; }
+		auto operator==(const FMaterialUniformInputs&) const -> bool = default;
 	private:
-		auto Find(const FMaterialInputIndex& Input) const -> std::vector<FEntry>::const_iterator;
-		std::vector<FEntry> Inputs;
+		friend class FMaterialRenderProxy;
+		friend class FMaterialUpdateContext;
+		friend class DMaterialInterface;
+		struct FWrite
+		{
+			uint32 Index;
+			std::variant<FLanes, FMaterialTextureValue> Value;
+		};
+		static auto Prepare(const FUniformExpressionSet& Expressions, const FMaterialInputIndex& Input,
+			const FMaterialParameterValue& Value) -> std::optional<FWrite>;
+		bool IsChanged(const FWrite& Write) const;
+		void Commit(FWrite&& Write);
+
+		std::shared_ptr<const FUniformExpressionSet> Program;
+		std::vector<FLanes> Numeric;
+		std::vector<std::optional<FMaterialTextureValue>> Textures;
+		size_t Missing = 0;
 	};
 
 	// Dispatches reflected scratch edits to the concrete record type.

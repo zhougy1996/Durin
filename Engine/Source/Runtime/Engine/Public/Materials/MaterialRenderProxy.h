@@ -32,8 +32,8 @@ namespace Durin
 			const std::function<void(const std::shared_ptr<const FMaterialShaderMap>&, FUniformExpressionCache&)>& Publish);
 		auto GetFriendlyName() const -> std::string override { return "MaterialRenderProxy"; }
 
-		ENGINE_API auto SetMaterial_GameThread(std::shared_ptr<const FMaterial> Material, FMaterialInstanceParameterSet Parameters) -> void;
-		ENGINE_API auto SetMaterial_RenderThread(std::shared_ptr<const FMaterial> Material, FMaterialInstanceParameterSet Parameters) -> void;
+		ENGINE_API auto SetMaterial_GameThread(std::shared_ptr<const FMaterial> Material, FMaterialUniformInputs Parameters) -> void;
+		ENGINE_API auto SetMaterial_RenderThread(std::shared_ptr<const FMaterial> Material, FMaterialUniformInputs Parameters) -> void;
 		ENGINE_API auto UpdateParameter_RenderThread(const FMaterialInputIndex& Input, FMaterialParameterValue Value) -> void;
 		ENGINE_API auto InvalidateUniformExpressionCache_GameThread() -> void;
 		ENGINE_API auto InvalidateUniformExpressionCache_RenderThread() -> void;
@@ -57,9 +57,11 @@ namespace Durin
 		friend class FMaterialUpdateContext;
 		friend class DMaterialInterface;
 		friend class FViewportClient;
-		template<class F> void ReplaceParameters(FMaterialInstanceParameterSet Parameters, F&& Notify);
-		auto UpdateParameters_GameThread(FMaterialInstanceParameterSet Parameters) -> void;
-		auto UpdateParameter_GameThread(const FMaterialInputIndex& Input, const FMaterialParameterValue& Value) -> void;
+		template<class F> void ReplaceParameters(FMaterialUniformInputs Parameters, F&& Notify);
+		auto UpdateParameters_GameThread(FMaterialUniformInputs Parameters) -> void;
+		using FInputWrite = FMaterialUniformInputs::FWrite;
+		void UpdateInputs_GameThread(std::shared_ptr<const FUniformExpressionSet> Program, std::vector<FInputWrite> Writes);
+		void ApplyInputs_RenderThread(const FUniformExpressionSet& Program, std::span<FInputWrite> Writes);
 		enum class EParameterChange { Resources, Numeric, DepthSafeNumeric };
 		template<class F> bool ChangeParameters(EParameterChange Change, F&& Write);
 		void InvalidateParameters_RenderThread(EParameterChange Change);
@@ -79,7 +81,7 @@ namespace Durin
 		mutable FUniformExpressionCache UniformExpressionCache;
 		std::shared_ptr<const FMaterial> MaterialResource;
 		auto GetShaderMap_RenderThread() const -> const FMaterialShaderMap*;
-		FMaterialInstanceParameterSet ParameterValues;
+		FMaterialUniformInputs ParameterValues;
 		auto InvalidateStaticDrawLists_RenderThread() -> void;
 		void NotifyScenes_RenderThread(bool RetireDraws);
 		std::unordered_map<FSceneInterface*, uint32> SceneReferences;

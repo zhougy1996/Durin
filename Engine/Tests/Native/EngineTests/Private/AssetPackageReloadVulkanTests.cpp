@@ -244,7 +244,7 @@ TEST(FAssetPackageReloadVulkanTests, DiscardRestoresRenderedWeatherAndVolumeFrom
 		ASSERT_TRUE(Reference && Resource);
 		EnqueueRenderCommand("CheckWeatherBinding", [Proxy = Consumer->GetRenderProxy(), Reference, Resource](FRHICommandListImmediate&) {
 			ASSERT_TRUE(Proxy->EvaluateUniformExpressions_RenderThread());
-			const auto Bindings = Proxy->GetUniformExpressionCache().Representation.GetResources();
+			const auto Bindings = Proxy->GetUniformExpressionCache().GetRepresentation().GetResources();
 			ASSERT_EQ(Bindings.size(), 1u);
 			EXPECT_EQ(Bindings.front().Reference.GetReference(), Reference.GetReference());
 			EXPECT_EQ(Bindings.front().Sampler.GetReference(), Resource->GetSamplerStateRHI());

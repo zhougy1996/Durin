@@ -1,4 +1,6 @@
 #include "MaterialExpressionRecipeTestSupport.h"
+#include "../../../../../Source/Runtime/Engine/Private/Materials/MaterialPreshaderValidation.h"
+#include "../../../../../Source/Runtime/Engine/Private/Materials/MaterialUniformExpressionTrace.h"
 #include "AssetForge/Builtins/PBRSurfaceMaterial.h"
 #include "NativeDObjectTestSupport.h"
 #include "MaterialCompileTestEnvironment.h"
@@ -98,7 +100,7 @@ TEST(FMaterialQualificationTests, ProxyPublicationAndResolveBaseline)
 		ASSERT_TRUE(Program);
 		const auto& Uniforms = Program->GetUniformExpressionSet();
 		ASSERT_EQ(Uniforms.InputCount(), Count);
-		FMaterialInstanceParameterSet Parameters;
+		FMaterialUniformInputs Parameters(Program->GetUniformProgram());
 		Uniforms.VisitInputs([&](const FMaterialInputIndex& Key) { Parameters.SetParameter(Key, float(Key.Index)); });
 		const auto First = Uniforms.FindInput(std::string("Input0")).value();
 		std::array<FMaterialRenderProxyOwner, 32> Proxies;
@@ -459,6 +461,48 @@ TEST(FMaterialQualificationTests, NumericUniformRefresh)
 		return std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - Start).count();
 	};
 	std::string Csv = "workload,sample,update_ns,refresh_ns,clean_ns,translate_ns\n";
+	// Isolate storage costs at both extremes, independent of compiler scheduling.
+	for (const bool Spill : {false, true})
+	{
+		FUniformExpressionBuilder Builder;
+		if (Spill)
+		{
+			constexpr uint16 Slots = FMaterialPreshader::MaxScratchSlots;
+			constexpr uint16 Last = Slots * 4 + 3;
+			Builder.SetScratchSlots(Slots);
+			const auto Output = Builder.AllocateOutput(1).value();
+			Builder.AddConstant({Last, 1, {1.f}});
+			Builder.AddInstruction({EPreshaderOpcode::Negate, 1, Output, {{{Last, 1}}}, 1});
+		}
+		const auto Map = std::make_shared<FMaterialShaderMap>(std::move(Builder).Finalize().value());
+		const FMaterialUniformInputs Inputs(Map->GetUniformProgram());
+		EnqueueRenderCommand("StorageExtremes", [&](FRHICommandListImmediate&) {
+			FUniformExpressionCache Cache;
+			for (int Sample = -8; Sample < 100; ++Sample)
+			{
+				Cache.InvalidateUniformExpressionCache();
+				const auto Start = Clock::now();
+				const bool Valid = Cache.Evaluate(Map, Inputs);
+				const auto Refresh = Elapsed(Start);
+				ASSERT_TRUE(Valid);
+				const auto CleanStart = Clock::now();
+				const bool Cached = Cache.Evaluate(Map, Inputs);
+				const auto Clean = Elapsed(CleanStart);
+				ASSERT_TRUE(Cached);
+				const auto Bytes = Cache.GetRepresentation().GetUniformPayload();
+				ASSERT_EQ(Bytes.size(), MaterialUniformHeaderBytes + (Spill ? 16 : 0));
+				if (Spill)
+				{
+					float Result;
+					std::memcpy(&Result, Bytes.data() + MaterialUniformHeaderBytes, sizeof(Result));
+					EXPECT_FLOAT_EQ(Result, -1.f);
+				}
+				if (Sample >= 0)
+					Csv += std::format("{},{},0,{},{},0\n", Spill ? "spill" : "empty", Sample, Refresh, Clean);
+			}
+		});
+		FlushRenderingCommands();
+	}
 	for (const std::string_view Workload : {"direct", "chain", "batch", "instances", "texture"})
 	{
 		SCOPED_TRACE(Workload);
@@ -535,7 +579,8 @@ TEST(FMaterialQualificationTests, NumericUniformRefresh)
 			<< Map->GetRetainedBytes() << ',' << Source.Source.size() << ','
 			<< Uniforms.Preshader.Instructions.size() << ',' << Uniforms.Preshader.ScratchSlots * 16 << ','
 			<< Uniforms.Preshader.Loads.size() << ',' << Uniforms.Layout.OutputSlotCount() << ','
-			<< sizeof(FMaterialRenderProxy) + sizeof(FMaterialInstanceParameterSet::FEntry) * Uniforms.InputCount()
+			<< sizeof(FMaterialRenderProxy) + sizeof(FMaterialUniformInputs::FLanes) * Uniforms.NumericParameters.size()
+				+ sizeof(std::optional<FMaterialTextureValue>) * Uniforms.TextureParameters.size()
 				+ Uniforms.Layout.UniformPayloadSize + sizeof(FMaterialRenderTexture) * Uniforms.Layout.Resources.size() << '\n';
 		FMaterialCompilerEnvironment Environment;
 		ASSERT_TRUE(BuildDefaultMaterialCompilerEnvironment(Environment));
@@ -578,7 +623,7 @@ TEST(FMaterialQualificationTests, NumericUniformRefresh)
 				ASSERT_TRUE(Valid);
 				if (Workload != "texture")
 				{
-					const auto Bytes = Proxies.front()->GetUniformExpressionCache().Representation.GetUniformPayload();
+					const auto Bytes = Proxies.front()->GetUniformExpressionCache().GetRepresentation().GetUniformPayload();
 					float Actual;
 					std::memcpy(&Actual, Bytes.data() + MaterialUniformHeaderBytes, sizeof(Actual));
 					float Expected = Amount;
@@ -596,10 +641,66 @@ TEST(FMaterialQualificationTests, NumericUniformRefresh)
 			const auto Translation = Testing::TranslateMaterial(Snapshot.Snapshot->Input);
 			const auto Translate = Elapsed(TranslateStart);
 			ASSERT_TRUE(Translation);
-			EXPECT_EQ(Translation.UniformExpressionSet.Preshader, Uniforms.Preshader);
+			EXPECT_EQ(Translation.UniformProgram->Preshader, Uniforms.Preshader);
 			if (Sample >= 0)
 				Csv += std::format("{},{},{},{},{},{}\n", Workload, Sample, Publish, Refresh, Clean, Translate);
 		}
+		// Keep component timings and correctness counters out of the end-to-end samples.
+		if (Workload == "direct" || Workload == "texture")
+		{
+			const bool Texture = Workload == "texture";
+			auto Inputs = Instances.front()->GetMaterialRenderParameters();
+			if (Texture)
+			{
+				EnqueueRenderCommand("MeasureResourceRebind", [&](FRHICommandListImmediate&) {
+					FUniformExpressionCache Cache;
+					ASSERT_TRUE(Cache.Evaluate(Map, Inputs));
+					for (int Sample = -8; Sample < 100; ++Sample)
+					{
+						Cache.InvalidateResources();
+						const auto Start = Clock::now();
+						const bool Valid = Cache.Evaluate(Map, Inputs);
+						const auto Duration = Elapsed(Start);
+						ASSERT_TRUE(Valid);
+						if (Sample >= 0) Csv += std::format("rebind,{},0,{},0,0\n", Sample, Duration);
+					}
+				});
+				FlushRenderingCommands();
+			}
+			else
+			{
+				const auto Input = Map->FindParameterInput({.Name = "Amount"}).value();
+				const std::array<FMaterialParameterValue, 2> Values{.25f, .5f};
+				for (int Sample = -8; Sample < 100; ++Sample)
+				{
+					bool Valid = true;
+					constexpr int Writes = 64;
+					const auto Start = Clock::now();
+					for (int I = 0; I < Writes; ++I) Valid &= Inputs.SetParameter(Input, Values[I & 1]);
+					const auto Duration = Elapsed(Start);
+					ASSERT_TRUE(Valid);
+					if (Sample >= 0) Csv += std::format("pack,{},{},0,0,0\n", Sample, Duration / Writes);
+				}
+			}
+		}
+
+		MaterialBuildPrivate::FScopedPreshaderAdmissions Admissions;
+		if (Workload == "texture")
+			ASSERT_TRUE(Instances.front()->SetTextureParameterValue("Image", B.Get()));
+		else
+			ASSERT_TRUE(Instances.front()->SetScalarParameterValue("Amount", .875f));
+		EnqueueRenderCommand("ObserveUniformRefresh", [&](FRHICommandListImmediate&) {
+			const auto* Proxy = Proxies.front();
+			FScopedUniformExpressionTrace Observation(Proxy->GetUniformExpressionCache());
+			ASSERT_TRUE(Proxy->EvaluateUniformExpressions_RenderThread());
+			ASSERT_TRUE(Proxy->EvaluateUniformExpressions_RenderThread());
+			EXPECT_EQ(Observation.Demands, 2u);
+			EXPECT_EQ(Observation.Executions, Workload == "texture" ? 0u : 1u);
+			EXPECT_EQ(Observation.Rebindings, Workload == "texture" ? 1u : 0u);
+			EXPECT_EQ(Observation.Publications, 0u);
+		});
+		FlushRenderingCommands();
+		EXPECT_EQ(Admissions.Count(), 0);
 		EXPECT_TRUE(Trace.Drain().empty());
 		for (auto* Instance : Instances) EXPECT_EQ(Instance->GetGameThreadShaderMap(), Map);
 	}

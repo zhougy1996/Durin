@@ -168,7 +168,7 @@ namespace Durin
 					const auto& SlotProxy = StaticMeshProxy->GetMaterialRenderProxy(0);
 					ASSERT_TRUE(SlotProxy);
 					ASSERT_TRUE(SlotProxy->EvaluateUniformExpressions_RenderThread());
-					for (const auto& Resource : SlotProxy->GetUniformExpressionCache().Representation.GetResources())
+					for (const auto& Resource : SlotProxy->GetUniformExpressionCache().GetRepresentation().GetResources())
 						EXPECT_FALSE(Resource.Reference);
 				});
 			FlushRenderingCommands();

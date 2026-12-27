@@ -161,12 +161,13 @@ Scene membership, visibility, transforms and instance updates advance the
 occlusion revision when depth coverage may change. Referenced material proxies
 and static mesh render data notify attached scenes through the same occlusion
 invalidation boundary. This includes program or static property changes,
-unknown parameter changes, mesh resource initialization and release, and
-published LOD readiness. A write preserves occlusion history when its numeric
-value fits the resolved uniform layout and the material is validated opaque
-without world-position offset. The write still invalidates the uniform cache.
-Bulk parameter replacement and writes that cannot be validated against the
-resolved layout invalidate occlusion history conservatively.
+mesh resource initialization and release, and published LOD readiness.
+Rejected or unchanged writes leave the uniform snapshot and occlusion
+history intact. A changed batch of direct numeric loads preserves history
+after opaque depth validation without world-position offset. It still
+invalidates the uniform cache. Computed values can overflow even with
+finite inputs. Such changes, texture edits and full replacements invalidate
+history conservatively.
 An explicit uniform cache refresh does not publish a depth change.
 Occlusion invalidation is independent of viewport picking invalidation. Explicit static
 mesh instances use the entire primitive's bounds. A partially exposed group

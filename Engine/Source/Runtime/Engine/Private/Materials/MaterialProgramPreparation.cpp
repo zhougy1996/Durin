@@ -257,10 +257,10 @@ namespace Durin
 		const auto Resource = DrawingOwner->GetCompilationResource(Key, false);
 		return Resource && Resource->ShaderMap == Program->ShaderMap ? Resource : nullptr;
 	}
-	auto DMaterialInterface::GetMaterialRenderParameters(ERHIFeatureLevel Level, EMaterialQualityLevel Quality) const -> FMaterialInstanceParameterSet
+	auto DMaterialInterface::GetMaterialRenderParameters(ERHIFeatureLevel Level, EMaterialQualityLevel Quality) const -> FMaterialUniformInputs
 	{
 		const auto* Resource = GetMaterialResource(Level, Quality);
-		return Resource ? BuildMaterialRenderParameters(*Resource) : FMaterialInstanceParameterSet{};
+		return Resource ? BuildMaterialRenderParameters(*Resource) : FMaterialUniformInputs{};
 	}
 
 	auto DMaterialInterface::GetMaterialCompileStatus(ERHIFeatureLevel Level, EMaterialQualityLevel Quality) const -> FMaterialCompileStatus

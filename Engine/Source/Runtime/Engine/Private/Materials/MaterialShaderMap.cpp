@@ -11,15 +11,16 @@
 namespace Durin
 {
 	FMaterialShaderMap::FMaterialShaderMap() = default;
+	FMaterialShaderMap::FMaterialShaderMap(FUniformProgram Program) { UniformProgram = std::move(Program); }
 	FMaterialShaderMap::~FMaterialShaderMap() = default;
 	FMaterialShaderMap::FMaterialShaderMap(const FMaterialShaderMap& Other)
-		: FMaterialShaderMapContent(Other) {}
+		: FMaterialShaderMapContent(Other) { ShaderContent.reset(); }
 	auto FMaterialShaderMap::HasCompatibleParameters(const DMaterialInterface& Owner) const -> bool
 	{
 		FResolvedMaterialProperties Properties;
 		if (!ResolveMaterialProperties(Owner, Properties)) return false;
 		const auto* Root = Cast<DMaterial>(Properties.Root.ResolveObjectPtr());
-		if (!Root || Root->GetDomain() != CompilationOutput.Domain) return false;
+		if (!UniformProgram || !Root || Root->GetDomain() != CompilationOutput.Domain) return false;
 		const auto& Uniforms = GetUniformExpressionSet();
 		bool Compatible = true;
 		Uniforms.VisitInputs([&](const FMaterialInputIndex& Input) {
@@ -53,6 +54,7 @@ namespace Durin
 	auto FMaterialShaderMap::FindParameterInput(const FMaterialParameterInfo& Info) const -> std::optional<FMaterialInputIndex>
 	{
 		if (!Info.IsGlobal()) return {};
+		if (!UniformProgram) return {};
 		return GetUniformExpressionSet().FindInput(Info.Name.ToString());
 	}
 	auto FMaterialShaderMap::CanBlendPostProcessPrograms(const FMaterialShaderMap* A, const FMaterialShaderMap* B) -> bool
@@ -69,8 +71,8 @@ namespace Durin
 	}
 	auto FMaterialShaderMap::SetCollectionLayouts(std::span<const FMaterialParameterCollectionLayout> Collections) -> void
 	{
-		CompilationOutput.UniformExpressionSet.CollectionLayouts.assign(Collections.begin(), Collections.end());
-		for (auto& Schema : CompilationOutput.UniformExpressionSet.CollectionLayouts) {
+		CompilationOutput.CollectionLayouts.assign(Collections.begin(), Collections.end());
+		for (auto& Schema : CompilationOutput.CollectionLayouts) {
 			Schema.AssetPath.clear(); Schema.AssetPath.shrink_to_fit();
 			Schema.DefaultPayload.clear(); Schema.DefaultPayload.shrink_to_fit();
 		}
@@ -100,22 +102,26 @@ namespace Durin
 
 	auto FMaterialShaderMap::GetRetainedBytes() const -> uint64
 	{
-		const auto& Uniforms = GetUniformExpressionSet();
 		uint64 Size = sizeof(*this) + CompilerIdentity.capacity()
-			+ CollectionBytes(CompilationOutput.UniformExpressionSet.CollectionLayouts)
-			+ Uniforms.NumericParameters.capacity() * sizeof(FMaterialNumericParameter)
-			+ Uniforms.TextureParameters.capacity() * sizeof(FMaterialTextureParameter)
-			+ Uniforms.Preshader.OutputWidths.capacity() * sizeof(uint8)
-			+ Uniforms.Preshader.Loads.capacity() * sizeof(FMaterialNumericLoad)
-			+ Uniforms.Preshader.Constants.capacity() * sizeof(FPreshaderConstant)
-			+ Uniforms.Preshader.Instructions.capacity() * sizeof(FPreshaderInstruction)
-			+ Uniforms.Layout.Resources.capacity() * sizeof(EMaterialTextureDimension)
+			+ CollectionBytes(CompilationOutput.CollectionLayouts)
 			+ CompiledShaders.capacity() * sizeof(FMaterialCompiledShader);
 		Size += RequiredEntries.capacity() * sizeof(FMaterialShaderVariant) + CompilationOutput.Entries.capacity() * sizeof(FMaterialShaderEntryRequest);
-		for (const auto& Parameter : Uniforms.NumericParameters)
-			if (const auto* Name = Parameter.Id.GetName()) Size += Name->capacity();
-		for (const auto& Parameter : Uniforms.TextureParameters)
-			if (const auto* Name = Parameter.Id.GetName()) Size += Name->capacity();
+		if (UniformProgram)
+		{
+			const auto& Uniforms = *UniformProgram;
+			Size += sizeof(Uniforms)
+				+ Uniforms.NumericParameters.capacity() * sizeof(FMaterialNumericParameter)
+				+ Uniforms.TextureParameters.capacity() * sizeof(FMaterialTextureParameter)
+				+ Uniforms.Preshader.OutputWidths.capacity() * sizeof(uint8)
+				+ Uniforms.Preshader.Loads.capacity() * sizeof(FMaterialNumericLoad)
+				+ Uniforms.Preshader.Constants.capacity() * sizeof(FPreshaderConstant)
+				+ Uniforms.Preshader.Instructions.capacity() * sizeof(FPreshaderInstruction)
+				+ Uniforms.Layout.Resources.capacity() * sizeof(EMaterialTextureDimension);
+			for (const auto& Parameter : Uniforms.NumericParameters)
+				if (const auto* Name = Parameter.Id.GetName()) Size += Name->capacity();
+			for (const auto& Parameter : Uniforms.TextureParameters)
+				if (const auto* Name = Parameter.Id.GetName()) Size += Name->capacity();
+		}
 		for (const auto& Variant : RequiredEntries) Size += Variant.ShaderType.capacity() + Variant.VertexFactoryType.capacity();
 		for (const auto& Entry : CompilationOutput.Entries)
 		{

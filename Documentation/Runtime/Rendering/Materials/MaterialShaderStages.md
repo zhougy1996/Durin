@@ -174,14 +174,20 @@ leave the shader evaluation order. The compiler counts reads through
 aliases and releases temporary ranges after their last use. It reserves
 all loads and constants before allocating instruction results and never
 reclaims an output. The map stores the resulting program and physical
-layout. Entry contracts retain resource indices without duplicating numeric
-input identities. The translation-only mapping is discarded.
+layout together in one immutable uniform expression set. Entry contracts
+retain resource indices without duplicating numeric input identities.
+The translation-only mapping and admission tables are discarded. Scratch
+contributes a slot count to the program. Its contents never enter a stage
+key, cooked record or retained snapshot.
 
 A change from add to multiply can change the CPU program while preserving
 the packed shader reads. The new ShaderMap owns that program. For unchanged
 source, bindings and compiler inputs, ShaderBuild can reuse each stage from
 memory or derived data. A dynamic edit touches only the instance inputs.
-The proxy checks exact map ownership even for identical stage products.
+CPU reuse requires both the evaluated ShaderMap and its exact uniform
+program. Identical stage products or matching layout identities alone
+cannot authorize it. The published layout determines whether the
+logical uniform buffer can survive a map replacement.
 See [Preshader evaluation](MaterialSystem.md#preshader-evaluation).
 
 Stage generation reads values from the captured module through the linked

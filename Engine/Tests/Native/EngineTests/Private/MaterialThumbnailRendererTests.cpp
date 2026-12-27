@@ -224,7 +224,7 @@ TEST(FMaterialThumbnailRendererTests, PreviewComponentResolvesInstanceInheritanc
 			const auto& Slot = Preview->GetMaterialRenderProxy(0);
 			ASSERT_TRUE(Slot);
 			ASSERT_TRUE(Slot->EvaluateUniformExpressions_RenderThread());
-			Result = Slot->GetUniformExpressionCache().Representation;
+			Result = Slot->GetUniformExpressionCache().GetRepresentation();
 		});
 		Durin::FlushRenderingCommands();
 		return Result;

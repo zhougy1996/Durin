@@ -164,6 +164,13 @@ namespace
 {
 	using namespace Durin::Tests::Preparation;
 
+	auto PublishedMaterialRange(const Durin::FMaterialRenderProxy& Proxy) -> Durin::FRHIUniformBufferRange
+	{
+		const auto* Material = Proxy.GetMaterialNoFallback(Proxy.GetFeatureLevel());
+		return Proxy.GetUniformExpressionCache().GetRetainedUniformRange(
+			Material ? Material->GetRenderingThreadShaderMap().get() : nullptr);
+	}
+
 	struct FScopedMeshDrawRecordingPolicy
 	{
 		std::string Previous;
@@ -2083,7 +2090,8 @@ TEST_F(FMaterialParameterCollectionVulkanTests,
 				auto Deleted = FMaterialRenderProxy::Create();
 				auto Resource = std::make_shared<FMaterialResource>(FMaterialCompilationConfiguration{});
 				Resource->SetRenderingThreadShaderMap(Resolved->GetRenderingThreadShaderMap(), Resolved->GetEffectiveProperties(), false);
-				Deleted->SetMaterial_RenderThread(Resource, {});
+				const FMaterialUniformInputs Bound(Resolved->GetRenderingThreadShaderMap()->GetUniformProgram());
+				Deleted->SetMaterial_RenderThread(Resource, Bound);
 				ASSERT_TRUE(Deleted->EvaluateUniformExpressions_RenderThread());
 				const auto* DeletedCache = &Deleted->GetUniformExpressionCache();
 				Deleted = nullptr;
@@ -2093,7 +2101,7 @@ TEST_F(FMaterialParameterCollectionVulkanTests,
 				auto Right = FMaterialRenderProxy::Create();
 				for (auto* Peer : {Left.get(), Right.get()})
 				{
-					Peer->SetMaterial_RenderThread(Resource, {});
+					Peer->SetMaterial_RenderThread(Resource, Bound);
 					ASSERT_TRUE(Peer->EvaluateUniformExpressions_RenderThread());
 				}
 				const auto* LeftCache = &Left->GetUniformExpressionCache();
@@ -2115,7 +2123,7 @@ TEST_F(FMaterialParameterCollectionVulkanTests,
 						Target.UpdateUniformBuffer(Commands, Map);
 						if (Refreshes == 1)
 						{
-							First = Target.GetRetainedUniformRange();
+							First = Target.GetRetainedUniformRange(Map.get());
 							Pending->InvalidateUniformExpressionCache_RenderThread();
 						}
 					});
@@ -2126,24 +2134,24 @@ TEST_F(FMaterialParameterCollectionVulkanTests,
 				Right = nullptr;
 				EXPECT_EQ(Refreshes, 0u);
 				// Installation alone must restore demand after the mapless drain.
-				Pending->SetMaterial_RenderThread(Resource, {});
+				Pending->SetMaterial_RenderThread(Resource, Bound);
 				Drain();
 				ASSERT_EQ(Refreshes, 1u);
-				EXPECT_FALSE(Cache->GetRetainedUniformRange().Buffer);
+				EXPECT_FALSE(Cache->GetRetainedUniformRange(Resource->GetRenderingThreadShaderMap().get()).Buffer);
 				ASSERT_TRUE(First.Buffer);
 				EXPECT_FALSE(Cache->IsUpToDate(Resource->GetRenderingThreadShaderMap().get()));
 				Drain();
 				Drain();
 				EXPECT_EQ(Refreshes, 2u);
 				EXPECT_TRUE(Cache->IsUpToDate(Resource->GetRenderingThreadShaderMap().get()));
-				EXPECT_EQ(Cache->GetRetainedUniformRange().Buffer, First.Buffer);
+				EXPECT_EQ(Cache->GetRetainedUniformRange(Resource->GetRenderingThreadShaderMap().get()).Buffer, First.Buffer);
 
 				// Program installation while the CPU snapshot is invalid still
 				// compares against the layout of the published Uniform.
 				Pending->InvalidateUniformExpressionCache_RenderThread();
-				Pending->SetMaterial_RenderThread(Resource, {});
+				Pending->SetMaterial_RenderThread(Resource, Bound);
 				Drain();
-				EXPECT_EQ(Cache->GetRetainedUniformRange().Buffer, First.Buffer);
+				EXPECT_EQ(Cache->GetRetainedUniformRange(Resource->GetRenderingThreadShaderMap().get()).Buffer, First.Buffer);
 
 				Tasks::FTaskEvent Gate("Material.Record");
 				FRHISubCommandList Child(std::make_shared<FRHIParallelRenderPassInfo>(FRHIRenderPassInfo{}, FName("MaterialReader")));
@@ -2156,13 +2164,13 @@ TEST_F(FMaterialParameterCollectionVulkanTests,
 				Gate.Trigger();
 				Pending->ReleaseResource();
 				EXPECT_TRUE(Reader.IsCompleted());
-				EXPECT_FALSE(Cache->GetRetainedUniformRange().Buffer);
+				EXPECT_FALSE(Cache->GetRetainedUniformRange(Resource->GetRenderingThreadShaderMap().get()).Buffer);
 				EXPECT_TRUE(First.ResourceOwner);
 				ASSERT_TRUE(Pending->EvaluateUniformExpressions_RenderThread());
 				Drain();
 				EXPECT_TRUE(Pending->IsInitialized());
 				EXPECT_EQ(Refreshes, 4u);
-				EXPECT_NE(Cache->GetRetainedUniformRange().Buffer, First.Buffer);
+				EXPECT_NE(Cache->GetRetainedUniformRange(Resource->GetRenderingThreadShaderMap().get()).Buffer, First.Buffer);
 				for (FScene* Scene : {RedWorld.Get(), GreenWorld.Get()})
 					AddCollectionGeometry(*Scene, Geometry, MaterialProxy);
 			});
@@ -2238,9 +2246,8 @@ TEST_F(FMaterialParameterCollectionVulkanTests,
 					ASSERT_TRUE(Owner->GetStaticMeshes());
 					const auto Selected = Scene->SelectStaticCommand(*Owner, *Owner->GetStaticMeshes(), 0,
 						EMeshPipelinePass::Forward);
-					const auto& MaterialData = MaterialProxy->GetUniformExpressionCache();
-					ASSERT_TRUE(MaterialData.UniformBuffer);
-					auto* Uniform = MaterialData.UniformBuffer->GetRHI();
+					const auto Published = PublishedMaterialRange(*MaterialProxy);
+					auto* Uniform = static_cast<FRHIUniformBuffer*>(Published.Buffer);
 					ASSERT_TRUE(Uniform);
 					if (!MaterialBuffer) MaterialBuffer = Uniform;
 					EXPECT_EQ(MaterialBuffer.GetReference(), Uniform);
@@ -2462,7 +2469,7 @@ TEST_F(FMaterialParameterCollectionVulkanTests,
 			Proxy->Geometry = Geometry;
 			Proxy->Materials = {MaterialProxy, OtherProxy};
 			for (const auto& Slot : Proxy->Materials) ASSERT_TRUE(Slot->EvaluateUniformExpressions_RenderThread());
-			EXPECT_EQ(Proxy->Materials[0]->GetUniformExpressionCache().Representation.GetLayout(), Proxy->Materials[1]->GetUniformExpressionCache().Representation.GetLayout());
+			EXPECT_EQ(Proxy->Materials[0]->GetUniformExpressionCache().GetRepresentation().GetLayout(), Proxy->Materials[1]->GetUniformExpressionCache().GetRepresentation().GetLayout());
 			ASSERT_TRUE(Proxy->PublishGeometry());
 			FSceneInterfaceTestAccess::AddPrimitiveProxy(*MixedWorld, FPrimitiveComponentId(902), std::move(Proxy), FMatrix(1.0));
 		});
@@ -2566,7 +2573,7 @@ TEST_F(FMaterialRenderingVulkanTests, TextureCompletionBatchRefreshesEffectiveUs
 		FMaterialRenderRepresentation OverrideBindings;
 		EnqueueRenderCommand("BeforeTextureBatch", [&](FRHICommandListImmediate&) {
 			ASSERT_TRUE(Proxies[2]->EvaluateUniformExpressions_RenderThread());
-			OverrideBindings = Proxies[2]->GetUniformExpressionCache().Representation;
+			OverrideBindings = Proxies[2]->GetUniformExpressionCache().GetRepresentation();
 			ASSERT_EQ(OverrideBindings.GetResources().size(), 2u);
 		});
 		FlushRenderingCommands();
@@ -2578,12 +2585,12 @@ TEST_F(FMaterialRenderingVulkanTests, TextureCompletionBatchRefreshesEffectiveUs
 		const auto LateProxy = Late->GetRenderProxy();
 		EnqueueRenderCommand("AfterTextureBatch", [&](FRHICommandListImmediate&) {
 			ASSERT_TRUE(Proxies[2]->EvaluateUniformExpressions_RenderThread());
-			EXPECT_TRUE(std::ranges::equal(Proxies[2]->GetUniformExpressionCache().Representation.GetResources(),
+			EXPECT_TRUE(std::ranges::equal(Proxies[2]->GetUniformExpressionCache().GetRepresentation().GetResources(),
 				OverrideBindings.GetResources()));
 			for (auto* Proxy : {Proxies[0], Proxies[1], LateProxy})
 			{
 				ASSERT_TRUE(Proxy->EvaluateUniformExpressions_RenderThread());
-				const auto Textures = Proxy->GetUniformExpressionCache().Representation.GetResources();
+				const auto Textures = Proxy->GetUniformExpressionCache().GetRepresentation().GetResources();
 				ASSERT_EQ(Textures.size(), 2u);
 				for (const auto& Binding : Textures)
 					EXPECT_EQ(Binding.Sampler, FTextureResource::GetOrCreateSamplerState(FRHISamplerDesc::PointRepeat()));
@@ -2665,7 +2672,7 @@ TEST_F(FMaterialRenderingVulkanTests, TextureCompletionBatchRefreshesEffectiveUs
 			Resource->SetRenderingThreadShaderMap(Map, Map->GetCompilationOutput().StaticProperties, false);
 			auto Check = [&](const FMaterialRenderProxy* Proxy, int ExpectedSurvivors) {
 				ASSERT_TRUE(Proxy->EvaluateUniformExpressions_RenderThread());
-				const auto Bindings = Proxy->GetUniformExpressionCache().Representation.GetResources();
+				const auto Bindings = Proxy->GetUniformExpressionCache().GetRepresentation().GetResources();
 				ASSERT_EQ(Bindings.size(), 2u);
 				EXPECT_EQ(std::ranges::count_if(Bindings, [&](const auto& Binding) {
 					return Binding.Reference == Surviving;
@@ -2800,9 +2807,8 @@ TEST_F(FMaterialRenderingVulkanTests, OrderedSamplerChangesPreserveCompatibleDra
 				const auto Selected = Scene->SelectStaticCommand(*Owner, *Owner->GetStaticMeshes(), 0, EMeshPipelinePass::Forward);
 				const auto* Command = Selected.Command;
 				ASSERT_TRUE(Command);
-				const auto& Cache = Proxy->GetUniformExpressionCache();
-				ASSERT_TRUE(Cache.UniformBuffer);
-				auto* Uniform = Cache.UniformBuffer->GetRHI();
+				const auto Published = PublishedMaterialRange(*Proxy);
+				auto* Uniform = static_cast<FRHIUniformBuffer*>(Published.Buffer);
 				ASSERT_TRUE(Uniform);
 				EXPECT_TRUE(std::ranges::any_of(Command->FragmentBindings.Parameters, [&](const auto& Parameter) {
 					return Parameter.Resource == Uniform && Parameter.ResourceIndex != INDEX_NONE_U32;
@@ -2822,7 +2828,7 @@ TEST_F(FMaterialRenderingVulkanTests, OrderedSamplerChangesPreserveCompatibleDra
 				{
 					EXPECT_NE(Initial.GetReference(), Uniform);
 					EXPECT_GT(Owner->GetStaticMeshCommandRevision(), Revision);
-					Range = Cache.GetRetainedUniformRange();
+					Range = Published;
 				}
 				else
 				{
@@ -3043,9 +3049,8 @@ TEST_F(FMaterialRenderingVulkanTests, CubeMaterialFacesMipsInstanceReplacementAn
 					EMeshPipelinePass::Forward);
 				const auto* Draw = Selected.Command;
 				ASSERT_TRUE(Draw);
-				const auto& Data = InstanceProxy->GetUniformExpressionCache();
-				ASSERT_TRUE(Data.UniformBuffer);
-				auto* Uniform = Data.UniformBuffer->GetRHI();
+				const auto Published = PublishedMaterialRange(*InstanceProxy);
+				auto* Uniform = static_cast<FRHIUniformBuffer*>(Published.Buffer);
 				ASSERT_TRUE(Uniform);
 				if (!Held)
 				{
@@ -3107,7 +3112,7 @@ TEST_F(FMaterialRenderingVulkanTests, CubeMaterialFacesMipsInstanceReplacementAn
 		const auto LoadingHandle = Loading->GetTextureReferenceRHI();
 		EnqueueRenderCommand("CheckPendingCubeBinding", [&](FRHICommandListImmediate&) {
 			ASSERT_TRUE(Held);
-			EXPECT_EQ(InstanceProxy->GetUniformExpressionCache().Representation.GetResources().front().Sampler,
+			EXPECT_EQ(InstanceProxy->GetUniformExpressionCache().GetRepresentation().GetResources().front().Sampler,
 				CubeProxy->GetSamplerStateRHI());
 			ASSERT_GE(Held->GetResourceTable().size(), 2u);
 			EXPECT_EQ(Held->GetResourceTable()[1].GetReference(), CubeProxy->GetSamplerStateRHI());
@@ -3128,7 +3133,7 @@ TEST_F(FMaterialRenderingVulkanTests, CubeMaterialFacesMipsInstanceReplacementAn
 			EXPECT_EQ(Real->GetSamplerStateRHI(), FTextureResource::GetOrCreateSamplerState(Desc));
 			ASSERT_TRUE(Held);
 			EXPECT_EQ(Held->GetResourceTable()[1].GetReference(), Real->GetSamplerStateRHI());
-			EXPECT_EQ(InstanceProxy->GetUniformExpressionCache().Representation.GetResources().front().Sampler,
+			EXPECT_EQ(InstanceProxy->GetUniformExpressionCache().GetRepresentation().GetResources().front().Sampler,
 				Real->GetSamplerStateRHI());
 		});
 		FlushRenderingCommands();

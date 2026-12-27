@@ -288,8 +288,8 @@ namespace Durin::PostProcess
 		MaterialDraw->PipelineInitializer = CreateScreenPassPipeline(MaterialDraw->Vertex, MaterialDraw->Fragment,
 			MaterialDraw->PipelineVertexDeclaration, Targets);
 		const auto& Cache = Proxy->GetUniformExpressionCache();
-		if (!Cache.IsUpToDate(Program.get())) return {};
-		const auto Uniform = Cache.GetRetainedUniformRange();
+		const auto Uniform = Cache.GetRetainedUniformRange(Program.get());
+		if (!Uniform.Buffer) return {};
 		const auto& Layout = Pixel.GetShader()->GetMaterialBindingLayout();
 		if (!Layout.IsValid()) return {};
 

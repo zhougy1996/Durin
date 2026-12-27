@@ -237,10 +237,11 @@ namespace Durin::RendererPrivate
 		const auto& Cache = Proxy.GetUniformExpressionCache();
 		const auto* Map = Material.GetShaderMapToUse();
 		if (auto* Counts = GetMeshWorkCounts()) ++Counts->MaterialChecks;
-		if (!Cache.IsUpToDate(Map)) return true;
+		const auto Uniform = Cache.GetRetainedUniformRange(Map);
+		if (!Uniform.Buffer) return true;
 		std::vector<FRHIUniformBufferRange> Collections;
 		if (!FSurfaceMaterialResources::ResolveCollectionUniforms(Scene, *Map, Collections)) return true;
-		if (!BuildMeshDrawCommands(Mesh, Mask, State, Shaders, Cache.GetRetainedUniformRange(), Collections))
+		if (!BuildMeshDrawCommands(Mesh, Mask, State, Shaders, Uniform, Collections))
 			DURIN_ERROR("Mesh command build failed for pass {}", static_cast<uint8>(GetPass()));
 		return true;
 	}

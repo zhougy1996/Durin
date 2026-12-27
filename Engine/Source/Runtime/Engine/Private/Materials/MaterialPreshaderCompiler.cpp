@@ -38,7 +38,7 @@ namespace Durin
 			if (Value.As<MIR::FParameter>()) return {EDependency::Parameter};
 			std::optional<EPreshaderOpcode> Op;
 			if (const auto* Arithmetic = Value.As<MIR::FOperator>())
-				Op = MaterialNumeric::UniformOpcode(Arithmetic->Op);
+				Op = MaterialNumeric::Describe(Arithmetic->Op).UniformOpcode;
 			else if (const auto* Composite = Value.As<MIR::FComposite>())
 				Op = Composite->Op >= MIR::EComposite::Splat2 ? EPreshaderOpcode::Swizzle : EPreshaderOpcode::Make;
 			else if (Value.As<MIR::FSwizzle>()) Op = EPreshaderOpcode::Swizzle;
@@ -110,7 +110,7 @@ namespace Durin
 		};
 
 		auto ResolveViews(const MIR::FValueList& Values, std::span<const uint32> Order,
-			std::span<FValuePlan> Plans, const FUniformExpressionSet& Uniforms) -> void
+			std::span<FValuePlan> Plans, const FUniformExpressionData& Uniforms) -> void
 		{
 			std::vector<std::optional<uint32>> Parameters(Uniforms.NumericParameters.size());
 			for (const auto Index : Order)
@@ -169,7 +169,7 @@ namespace Durin
 
 	auto CompileMaterialPreshader(const MIR::FModule& IR, FLinkedMaterialEvaluation& Evaluation,
 		std::span<const FMaterialCompilerParameterDeclaration> Inputs, const FMaterialCompilerResourceLimits& Limits)
-		-> std::expected<FUniformExpressionSet, FMaterialLayoutValidationResult>
+		-> FUniformProgramResult
 	{
 		const auto& Values = IR.GetValues();
 		std::vector<FValuePlan> Plans(Values.size());
@@ -184,41 +184,44 @@ namespace Durin
 				for (const auto Input : Values[Index].GetUses()) Plans[Input].bNeeded = true;
 		}
 
-		auto Uniforms = FUniformExpressionSet::DeclareInputs(Inputs);
-		if (!Uniforms) return Uniforms;
+		auto Builder = FUniformExpressionBuilder::DeclareInputs(Inputs);
+		if (!Builder) return std::unexpected(Builder.error());
+		const auto& Uniforms = Builder->GetData();
 		for (auto& [Variant, Entry] : Evaluation.Entries)
 			for (const auto Index : Entry.Nodes)
 				if (const auto* Parameter = Values[Index].As<MIR::FParameter>())
 				{
 					if (Parameter->Op != MIR::EParameter::TextureParameter) continue;
-					const auto Texture = Uniforms->FindInput(Parameter->GetId()).value();
-					Entry.Requirements.ResourceIndices.push_back(Uniforms->TextureParameters[Texture.Index].ResourceIndex);
+					const auto Texture = Uniforms.FindInput(Parameter->GetId()).value();
+					Entry.Requirements.ResourceIndices.push_back(Uniforms.TextureParameters[Texture.Index].ResourceIndex);
 				}
 
-		static_assert(MaterialFunctionMaxExpandedNodes * 4 <= UINT16_MAX);
-		ResolveViews(Values, Evaluation.LiveNodes, Plans, *Uniforms);
-		auto& Program = Uniforms->Preshader;
+		// MIR admission bounds the whole graph. Each owner takes at most one scratch slot.
+		static_assert(MaterialFunctionMaxExpandedNodes <= FMaterialPreshader::MaxScratchSlots);
+		ResolveViews(Values, Evaluation.LiveNodes, Plans, Uniforms);
 		for (uint8 Width = 4; Width > 0; --Width)
 			for (const auto Index : Evaluation.LiveNodes)
 			{
 				auto& Plan = Plans[Index];
-				if (Plan.Owner == Index && Plan.bOutput && Plan.Width == Width)
-					Plan.Offset = Program.AllocateOutput(Width);
+				if (Plan.Owner != Index || !Plan.bOutput || Plan.Width != Width) continue;
+				const auto Offset = Builder->AllocateOutput(Width);
+				if (!Offset) return std::unexpected(FMaterialLayoutValidationResult{EMaterialLayoutError::ResourceLimit});
+				Plan.Offset = *Offset;
 			}
 
 		// Loads and constants are resident together before the first operation.
-		FScratch Scratch{static_cast<uint16>(4 * Program.OutputWidths.size())};
+		FScratch Scratch{static_cast<uint16>(4 * Uniforms.Preshader.OutputWidths.size())};
 		for (const auto Index : Evaluation.LiveNodes)
 		{
 			auto& Plan = Plans[Index];
 			if (!Plan.Width || Plan.Owner != Index || Plan.Opcode) continue;
 			if (!Plan.bOutput) Plan.Offset = Scratch.Allocate(Plan.Width);
 			if (Plan.Input)
-				Program.Loads.push_back({*Plan.Input, Plan.Offset, Plan.FirstInputLane, Plan.Width});
+				Builder->AddLoad({*Plan.Input, Plan.Offset, Plan.FirstInputLane, Plan.Width});
 			else
 			{
 				const auto& V = Values[Index].Get<MIR::FConstant>().Literal;
-				Program.Constants.push_back({Plan.Offset, Plan.Width, {V.X, V.Y, V.Z, V.W}});
+				Builder->AddConstant({Plan.Offset, Plan.Width, {V.X, V.Y, V.Z, V.W}});
 			}
 		}
 
@@ -244,11 +247,10 @@ namespace Durin
 					Instruction.Swizzle |= Mask->Components[I] << (2 * I);
 			if (!Plan.bOutput) Plan.Offset = Scratch.Allocate(Plan.Width);
 			Instruction.Destination = Plan.Offset;
-			Program.Instructions.push_back(Instruction);
+			Builder->AddInstruction(Instruction);
 		}
-		Program.ScratchSlots = static_cast<uint16>(Scratch.Occupied.size());
-		if (const auto Valid = Uniforms->Finalize(Limits); !Valid) return std::unexpected(Valid);
-		return Uniforms;
+		Builder->SetScratchSlots(static_cast<uint16>(Scratch.Occupied.size()));
+		return std::move(*Builder).Finalize(Limits);
 	}
 }
 #endif

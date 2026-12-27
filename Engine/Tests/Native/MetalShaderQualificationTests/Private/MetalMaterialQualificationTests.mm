@@ -545,12 +545,12 @@ TEST(FMetalMaterialQualificationTests, MaskedMaterialSamplesTextureAndDiscardsBe
 		{
 			SCOPED_TRACE(bDiscard ? "masked fragment discarded" : "textured fragment retained");
 			const auto& Expressions = Compiled->GetUniformExpressionSet();
-			Durin::FMaterialInstanceParameterSet Values;
+			Durin::FMaterialUniformInputs Values(Compiled->GetUniformProgram());
 			Values.SetParameter(Expressions.FindInput(TintId).value(), Durin::FMaterialParameterValue::MakeVector4({1, .5, .25, 1}));
 			Values.SetParameter(Expressions.FindInput(UVId).value(), Durin::FMaterialParameterValue::MakeVector4({.5, .5, 0, 0}));
 			Values.SetParameter(Expressions.FindInput(MaskId).value(), bDiscard ? 0.f : 1.f);
 			Durin::FMaterialRenderRepresentation Result;
-			ASSERT_TRUE(Durin::FUniformExpressionSet::Evaluate({Compiled, &Expressions}, Values, Result));
+			ASSERT_TRUE(Durin::FUniformExpressionSet::Evaluate(Compiled->GetUniformProgram(), Values, Result));
 			const auto Uniform = Result.GetUniformPayload();
 			id<MTLBuffer> UniformBuffer = [Device newBufferWithBytes:Uniform.data()
 				length:Uniform.size() options:MTLResourceStorageModeShared];

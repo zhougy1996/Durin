@@ -67,12 +67,11 @@ namespace Durin
 	}
 
 	static auto GenerateMaterialProgramSlangImpl(const MIR::FModule& IR,
-		const FUniformExpressionSet& Uniforms,
+		const FUniformExpressionSet& Uniforms, std::span<const FMaterialParameterCollectionLayout> Collections,
 		std::string& OutSource, const FLinkedMaterialEvaluation& Evaluation, const FMaterialShaderVariant* Variant = nullptr,
 		const FMaterialShaderMapLayout::FEntry* Resolved = nullptr) -> std::expected<void, std::string>
 	{
 		const auto& Layout = Uniforms.Layout;
-		const auto& Collections = Uniforms.CollectionLayouts;
 		const auto* Entry = Resolved ? Resolved->Descriptor : nullptr;
 		OutSource.clear();
 		const bool VertexEntry = Entry && Entry->Frequency == EShaderFrequency::Vertex;
@@ -656,8 +655,13 @@ float3x3 MaterialTangentToWorld(VSOutput input)
 		-> FMaterialSourceGenerationResult
 	{
 		FMaterialSourceGenerationResult Result;
+		if (!Translation)
+		{
+			Result.Diagnostics.push_back(MakeDiagnostic("Material translation is unavailable."));
+			return Result;
+		}
 		const auto Error = GenerateMaterialProgramSlangImpl(
-			Translation.IR, Translation.UniformExpressionSet,
+			Translation.IR, *Translation.UniformProgram, Translation.CollectionLayouts,
 			Result.Source, Translation.Evaluation);
 		Result.bSucceeded = static_cast<bool>(Error);
 		if (!Error)
@@ -679,7 +683,6 @@ float3x3 MaterialTangentToWorld(VSOutput input)
 
 	auto FMaterialIRToSlangTranslation::Generate() const -> std::expected<FGeneratedShaderCompileRequest, std::string>
 	{
-		if (!Translation) return std::unexpected("Material translation is unavailable.");
 		const auto Variant = Contract.GetVariant();
 		const auto& Resolved = Translation.Selection->Entries.at(Variant);
 		FGeneratedShaderCompileRequest Request;
@@ -703,13 +706,13 @@ float3x3 MaterialTangentToWorld(VSOutput input)
 			else Request.AdditionalSourceTrees.push_back(std::move(Tree));
 		}
 		if (const auto Generated = GenerateMaterialProgramSlangImpl(Translation.IR,
-			Translation.UniformExpressionSet, Request.Source,
+			*Translation.UniformProgram, Translation.CollectionLayouts, Request.Source,
 			Translation.Evaluation, &Variant, &Resolved); !Generated)
 			return std::unexpected(Generated.error());
 		Request.VirtualPath = "/Generated/MaterialStages/" + FXxHash128::HashBuffer(Request.Source).ToString();
 		Request.EntryPoints = {Contract.Shader.EntryPoint}; Request.Frequencies = {Contract.Shader.Frequency};
-		auto Schema = BuildMaterialParameterSchema(Contract.Shader.ShaderType, Translation.UniformExpressionSet.Layout,
-			Translation.UniformExpressionSet.CollectionLayouts);
+		auto Schema = BuildMaterialParameterSchema(Contract.Shader.ShaderType, Translation.UniformProgram->Layout,
+			Translation.CollectionLayouts);
 		if (!Schema) return std::unexpected(Schema.error());
 		for (const auto& Field : Schema->Fields)
 			if (Field.StaticUniform.Slot != ERHIUniformBufferStaticSlot::Count)
@@ -723,6 +726,7 @@ float3x3 MaterialTangentToWorld(VSOutput input)
 
 	auto PrepareMaterialShaderJobs(const FMaterialTranslatedProgram& Translation) -> std::expected<std::vector<FGeneratedShaderCompileRequest>, std::string>
 	{
+		if (!Translation) return std::unexpected("Material translation is unavailable.");
 		std::vector<FGeneratedShaderCompileRequest> Jobs;
 		Jobs.reserve(Translation.Entries.size());
 		for (const auto& Contract : Translation.Entries)

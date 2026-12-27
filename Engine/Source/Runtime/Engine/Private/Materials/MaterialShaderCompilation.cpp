@@ -201,7 +201,7 @@ namespace Durin
 			return EMaterialProgramStatus::Canceled;
 
 		Diagnostics = std::move(Translation.Diagnostics);
-		if (!Translation) return EMaterialProgramStatus::Error;
+		if (UniformProgram || !Translation) return EMaterialProgramStatus::Error;
 		for (const auto& Diagnostic : Output.Errors) {
 			if (Diagnostics.size() >= MaterialProgramMaxDiagnosticCount) break;
 			Diagnostics.push_back({.Message = Diagnostic.GetErrorString()});
@@ -213,18 +213,19 @@ namespace Durin
 			Diagnostics.push_back({.Message = "Material shader results do not match the selected entries."});
 			return EMaterialProgramStatus::Error;
 		}
-		if (const auto Layout = Translation.UniformExpressionSet.Validate(Translation.ResourceLimits); !Layout)
+		if (!Translation.UniformProgram->FitsResourceLimits(Translation.ResourceLimits))
 		{
-			Diagnostics.push_back({.Message = std::format("{} [index {}]", GetMaterialLayoutErrorText(Layout.Error), Layout.FieldIndex)});
+			Diagnostics.push_back({.Message = std::string(GetMaterialLayoutErrorText(EMaterialLayoutError::ResourceLimit))});
 			return EMaterialProgramStatus::Error;
 		}
 		std::vector<FMaterialCompiledShader> Stages;
 		Stages.reserve(Translation.Entries.size());
 		for (size_t Index = 0; Index < Translation.Entries.size(); ++Index)
 			Stages.push_back({std::move(Output.CompiledShaders[Index]), Translation.Entries[Index].GetVariant()});
-		if (!FinalizeMaterialCompilationOutput(Translation, Translation.Target, Stages, Diagnostics, *Translation.Selection))
+		if (!FinalizeMaterialCompilationOutput(Translation, Translation.UniformProgram->Layout, Translation.Target, Stages, Diagnostics, *Translation.Selection))
 			return EMaterialProgramStatus::Error;
 
+		UniformProgram = std::move(Translation.UniformProgram);
 		CompilationOutput = std::move(static_cast<FMaterialCompilationOutput&>(Translation));
 		Dependencies = std::move(Translation.Dependencies);
 		// Registered maps already expose their admitted ID to game-thread reload checks.
@@ -238,6 +239,7 @@ namespace Durin
 		CompileTime = Translation.CompileTime;
 		if (auto Result = FinalizeContent(Translation.Selection.get()); !Result)
 		{
+			UniformProgram.reset();
 			Diagnostics.push_back({.Message = std::move(Result.error())});
 			return EMaterialProgramStatus::Error;
 		}

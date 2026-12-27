@@ -10,7 +10,7 @@ namespace Durin
 	struct FThumbnailMaterialSnapshot
 	{
 		std::shared_ptr<const FMaterialShaderMap> Program;
-		FMaterialInstanceParameterSet Parameters;
+		FMaterialUniformInputs Parameters;
 		FMaterialStaticProperties Properties;
 		std::vector<std::pair<FWeakObjectPtr, FTextureRHIRef>> Textures;
 		auto operator==(const FThumbnailMaterialSnapshot&) const -> bool = default;

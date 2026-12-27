@@ -2582,7 +2582,7 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, HiddenStaticMeshPublishesReadyLO
 		EXPECT_TRUE(Previous.IsValid());
 		EXPECT_FALSE(Previous.IsCompleted());
 		PendingGate.Trigger();
-		Material->SetMaterial_RenderThread(Ready, {});
+		Material->SetMaterial_RenderThread(Ready, FMaterialUniformInputs(Ready->GetRenderingThreadShaderMap()->GetUniformProgram()));
 		EXPECT_TRUE(Previous.IsCompleted());
 		EXPECT_EQ(CountSelectedCommands(), 0u);
 		// The next family must service exactly one newer request.

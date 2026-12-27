@@ -1428,24 +1428,24 @@ TEST(FDirectionalShadowBaselineVulkanTests, ConsumesReadyMainViewOcclusionAndKee
 			Change();
 			CheckFirstFrame();
 		};
-		CheckChange("unknown parameter publication invalidates ready history", [&] {
-			EnqueueRenderCommand("UpdateUnknownWallParameter", [WallMaterial](FRHICommandListImmediate&) {
-				WallMaterial->UpdateParameter_RenderThread({UINT32_MAX, EMaterialParameterType::Scalar, {}}, 0.5f);
-			});
-			FlushRenderingCommands();
+		// Rejected writes never publish a change to the wall or its depth coverage.
+		ASSERT_TRUE(RequireReadyHistory());
+		const auto BaseColor = FindWallInput(AssetForge::Builtins::MaterialParameters::BaseColorName());
+		ASSERT_TRUE(BaseColor);
+		EnqueueRenderCommand("RejectInvalidWallInputs", [&](FRHICommandListImmediate&) {
+			const auto Revision = Scene->GetOcclusionRevision_RenderThread();
+			const auto& Cache = WallMaterial->GetUniformExpressionCache();
+			const auto Before = Cache.GetRepresentation();
+			WallMaterial->UpdateParameter_RenderThread({UINT32_MAX, EMaterialParameterType::Scalar, {}}, 0.5f);
+			WallMaterial->UpdateParameter_RenderThread(*BaseColor,
+				FMaterialParameterValue::MakeVector4(FVector4(std::numeric_limits<double>::max())));
+			EXPECT_EQ(Scene->GetOcclusionRevision_RenderThread(), Revision);
+			EXPECT_EQ(Cache.GetRepresentation(), Before);
 		});
-		CheckChange("out-of-range uniform publication invalidates ready history", [&] {
-			const auto BaseColor = FindWallInput(AssetForge::Builtins::MaterialParameters::BaseColorName());
-			ASSERT_TRUE(BaseColor);
-			EnqueueRenderCommand("ShadowBaselineCapture", [&, BaseColor](FRHICommandListImmediate&) {
-				const uint64 Revision = Scene->GetOcclusionRevision_RenderThread();
-				WallMaterial->UpdateParameter_RenderThread(*BaseColor,
-					FMaterialParameterValue::MakeVector4(FVector4(std::numeric_limits<double>::max())));
-				EXPECT_NE(Scene->GetOcclusionRevision_RenderThread(), Revision);
-				WallMaterial->UpdateParameter_RenderThread(*BaseColor, FMaterialParameterValue::MakeVector4({0.7, 0.3, 0.1, 1}));
-			});
-			FlushRenderingCommands();
-		});
+		FlushRenderingCommands();
+		EXPECT_FALSE(Frame().empty());
+		EXPECT_EQ(GLastTelemetry.Visibility.OcclusionCulledPrimitives, 1u);
+		EXPECT_FALSE(ReceiverPresent);
 		auto ReadWallPublication = [&] {
 			std::pair<FGPUScenePrimitiveHandle, FBox> Result;
 			EnqueueRenderCommand("ShadowBaselineCapture", [&](FRHICommandListImmediate&) {

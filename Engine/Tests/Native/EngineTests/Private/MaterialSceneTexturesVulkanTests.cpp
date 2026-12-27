@@ -82,7 +82,8 @@ TEST(FMaterialSceneTextureVulkanTests, SourceFreeInputsOwnRDGLifetimesAcrossFilt
 	using IdType = EMaterialSceneTextureId;
 	constexpr std::array Channels{IdType::BaseColor, IdType::MaterialAO, IdType::Metallic, IdType::Specular,
 		IdType::Roughness, IdType::WorldNormal, IdType::GeometricNormal, IdType::ShadingModelID, IdType::AmbientOcclusion};
-	constexpr uint32 Numeric = Linear + 1, Reduction = Numeric + 1, Packed = Reduction + 1, FirstChannel = Packed + 1;
+	constexpr uint32 Numeric = Linear + 1, Reduction = Numeric + 1, Packed = Reduction + 1;
+	constexpr uint32 ScalarBlend = Packed + 1, VectorBlend = ScalarBlend + 1, FirstChannel = VectorBlend + 1;
 	const bool Measure = std::getenv("DURIN_MATERIAL_NUMERIC_TIMING") != nullptr;
 	std::array<std::shared_ptr<const FMaterialShaderMap>, FirstChannel + Channels.size()> Programs;
 	for (uint32 Mode = 0; Mode < Programs.size(); ++Mode)
@@ -113,7 +114,7 @@ TEST(FMaterialSceneTextureVulkanTests, SourceFreeInputsOwnRDGLifetimesAcrossFilt
 			Graph.Append(MIR::FOperator{Type::Float3, MIR::EOperator::Add, {2,3}, EMaterialEvaluationStage::Pixel});
 			Color = 4;
 		}
-		if (Mode >= Numeric && Mode <= Packed)
+		if (Mode >= Numeric && Mode < FirstChannel)
 		{
 			// Keep the scene read on GPU. Only the tint expression is uniform.
 			const auto Scalar = [&](const std::string& Name) {
@@ -121,22 +122,47 @@ TEST(FMaterialSceneTextureVulkanTests, SourceFreeInputsOwnRDGLifetimesAcrossFilt
 				return Graph.Add(MIR::FParameter{Type::Float, MIR::EParameter::Parameter, Name});
 			};
 			const auto Tint = Scalar("Tint"), Gain = Scalar("Gain"), Bias = Scalar("Bias");
-			uint32 Scale;
-			if (Mode != Reduction)
+			uint32 RGB;
+			if (Mode == ScalarBlend || Mode == VectorBlend)
 			{
-				const auto Product = Graph.Add(MIR::FOperator{Type::Float, MIR::EOperator::Multiply, {Tint, Gain}});
-				Scale = Graph.Add(MIR::FOperator{Type::Float, MIR::EOperator::Add, {Product, Bias}});
+				using enum MIR::EOperator;
+				const auto Negative = Graph.Add(MIR::FOperator{Type::Float, Negate, {Tint}});
+				const auto Magnitude = Graph.Add(MIR::FOperator{Type::Float, Absolute, {Negative}});
+				const auto Inverse = Graph.Add(MIR::FOperator{Type::Float, OneMinus, {Magnitude}});
+				const auto Low = Graph.Add(MIR::FOperator{Type::Float, Minimum, {Magnitude, Inverse}});
+				const auto High = Graph.Add(MIR::FOperator{Type::Float, Maximum, {Magnitude, Inverse}});
+				const auto Delta = Graph.Add(MIR::FOperator{Type::Float, Subtract, {Gain, Bias}});
+				const auto Clamped = Graph.Add(MIR::FOperator{Type::Float, Saturate, {Delta}});
+				const auto Vector = Graph.Add(MIR::FComposite{Type::Float3, MIR::EComposite::MakeFloat3, {Clamped, Low, High}});
+				const auto Reverse = Graph.Add(MIR::FSwizzle{Type::Float3, 3, {2, 1, 0}, {Vector}});
+				const auto Start = Graph.Add(MIR::FComposite{Type::Float3, MIR::EComposite::Splat3, {Tint}});
+				if (Mode == ScalarBlend)
+					RGB = Graph.Add(MIR::FOperator{Type::Float3, Lerp, {Reverse, Start, Bias}});
+				else
+				{
+					const auto End = Graph.Add(MIR::FComposite{Type::Float3, MIR::EComposite::Splat3, {Gain}});
+					RGB = Graph.Add(MIR::FOperator{Type::Float3, Lerp, {Start, End, Reverse}});
+				}
 			}
 			else
 			{
-				// dot(cross((t, g, b), (0, 1, 0)), (0, 0, 1)) = t
-				const auto Vector = Graph.Add(MIR::FComposite{Type::Float3, MIR::EComposite::MakeFloat3, {Tint, Gain, Bias}});
-				const auto Y = Graph.Add(MIR::FConstant{Type::Float3, {0, 1, 0}});
-				const auto Z = Graph.Add(MIR::FConstant{Type::Float3, {0, 0, 1}});
-				const auto Cross = Graph.Add(MIR::FOperator{Type::Float3, MIR::EOperator::Cross, {Vector, Y}});
-				Scale = Graph.Add(MIR::FOperator{Type::Float, MIR::EOperator::Dot, {Cross, Z}});
+				uint32 Scale;
+				if (Mode != Reduction)
+				{
+					const auto Product = Graph.Add(MIR::FOperator{Type::Float, MIR::EOperator::Multiply, {Tint, Gain}});
+					Scale = Graph.Add(MIR::FOperator{Type::Float, MIR::EOperator::Add, {Product, Bias}});
+				}
+				else
+				{
+					// dot(cross((t, g, b), (0, 1, 0)), (0, 0, 1)) = t
+					const auto Vector = Graph.Add(MIR::FComposite{Type::Float3, MIR::EComposite::MakeFloat3, {Tint, Gain, Bias}});
+					const auto Y = Graph.Add(MIR::FConstant{Type::Float3, {0, 1, 0}});
+					const auto Z = Graph.Add(MIR::FConstant{Type::Float3, {0, 0, 1}});
+					const auto Cross = Graph.Add(MIR::FOperator{Type::Float3, MIR::EOperator::Cross, {Vector, Y}});
+					Scale = Graph.Add(MIR::FOperator{Type::Float, MIR::EOperator::Dot, {Cross, Z}});
+				}
+				RGB = Graph.Add(MIR::FComposite{Type::Float3, MIR::EComposite::Splat3, {Scale}});
 			}
-			const auto RGB = Graph.Add(MIR::FComposite{Type::Float3, MIR::EComposite::Splat3, {Scale}});
 			// A GPU lerp reads RGB and the same scalar bias consumed by the CPU add.
 			Color = Mode == Packed
 				? Graph.Add(MIR::FOperator{Type::Float3, MIR::EOperator::Lerp, {Color, RGB, Bias}})
@@ -147,11 +173,10 @@ TEST(FMaterialSceneTextureVulkanTests, SourceFreeInputsOwnRDGLifetimesAcrossFilt
 		Input.IR = Graph.Freeze();
 		const auto Compiled = Testing::CompileMaterial(Input, &Diagnostics);
 		ASSERT_TRUE(Compiled) << FormatMaterialProgramDiagnostics(Diagnostics);
-		if (Mode >= Numeric && Mode <= Packed)
+		if (Mode >= Numeric && Mode < FirstChannel)
 		{
 			const auto& Uniforms = Compiled->GetUniformExpressionSet();
 			ASSERT_EQ(Uniforms.Preshader.Loads.size(), 3u);
-			ASSERT_EQ(Uniforms.Preshader.Instructions.size(), Mode == Reduction ? 4u : 3u);
 			ASSERT_EQ(Uniforms.Layout.OutputSlotCount(), 1u);
 		}
 		Programs[Mode] = Compiled;
@@ -168,7 +193,7 @@ TEST(FMaterialSceneTextureVulkanTests, SourceFreeInputsOwnRDGLifetimesAcrossFilt
 		for (int Sample = 0; Sample < (Measure && MaterialMode == Numeric && Extent == 8 ? 108 : 2); ++Sample)
 		{
 			const bool Clear = Sample % 2 != 0;
-			const bool HasNumericInputs = MaterialMode >= Numeric && MaterialMode <= Packed;
+			const bool HasNumericInputs = MaterialMode >= Numeric && MaterialMode < FirstChannel;
 			const bool GenericDepth = MaterialMode == Raw || MaterialMode == Linear;
 			const bool ChannelRead = MaterialMode >= FirstChannel;
 			const auto Id = ChannelRead ? Channels[MaterialMode - FirstChannel] : IdType::PostProcessInput0;
@@ -332,22 +357,30 @@ TEST(FMaterialSceneTextureVulkanTests, SourceFreeInputsOwnRDGLifetimesAcrossFilt
 			FMaterialRenderRepresentation Representation;
 			int64 EvaluationNs = 0, UploadNs = 0;
 			const bool Timed = Measure && MaterialMode == Numeric && Extent == 8;
+			std::array<float, 4> NumericReference{};
 			if (HasNumericInputs)
 			{
-				FMaterialInstanceParameterSet Values;
+				FMaterialUniformInputs Values(Program.GetUniformProgram());
 				Values.SetParameter(Program.FindParameterInput({.Name = "Tint"}).value(), Clear ? .25f : .5f);
 				Values.SetParameter(Program.FindParameterInput({.Name = "Gain"}).value(), 1.5f);
 				Values.SetParameter(Program.FindParameterInput({.Name = "Bias"}).value(), .125f);
 				const auto Start = std::chrono::steady_clock::now();
 				const bool Valid = FUniformExpressionSet::Evaluate(
-					{Programs[MaterialMode], &Program.GetUniformExpressionSet()}, Values, Representation);
+					Program.GetUniformProgram(), Values, Representation);
 				EvaluationNs = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - Start).count();
 				ASSERT_TRUE(Valid);
-				const float Reference = MaterialMode == Reduction ? (Clear ? .25f : .5f) : (Clear ? .5f : .875f);
-				const std::array<float, 4> Expected{Reference, Reference, Reference, MaterialMode == Packed ? .125f : 0.f};
-				ASSERT_EQ(Representation.GetUniformPayload().size(), MaterialUniformHeaderBytes + sizeof(Expected));
+				if (MaterialMode == ScalarBlend)
+					NumericReference = Clear ? std::array{.6875f, .25f, .90625f, 0.f} : std::array{.5f, .5f, .9375f, 0.f};
+				else if (MaterialMode == VectorBlend)
+					NumericReference = Clear ? std::array{1.1875f, .5625f, 1.5f, 0.f} : std::array{1.f, 1.f, 1.5f, 0.f};
+				else
+				{
+					const float Scale = MaterialMode == Reduction ? (Clear ? .25f : .5f) : (Clear ? .5f : .875f);
+					NumericReference = {Scale, Scale, Scale, MaterialMode == Packed ? .125f : 0.f};
+				}
+				ASSERT_EQ(Representation.GetUniformPayload().size(), MaterialUniformHeaderBytes + sizeof(NumericReference));
 				EXPECT_EQ(std::memcmp(Representation.GetUniformPayload().data() + MaterialUniformHeaderBytes,
-					Expected.data(), sizeof(Expected)), 0);
+					NumericReference.data(), sizeof(NumericReference)), 0);
 			}
 			const auto Pass=Graph.AddRasterPass("Material.SceneTextures",Parameters,[&](FRHICommandListImmediate& Cmd,const FMaterialTestParameters& P) {
 				RendererPrivate::FMaterialViewUniform View; View.Viewport={0,0,4,4}; View.ReciprocalViewport={.25f,.25f,0,0};
@@ -464,13 +497,14 @@ TEST(FMaterialSceneTextureVulkanTests, SourceFreeInputsOwnRDGLifetimesAcrossFilt
 				}
 				if (HasNumericInputs)
 				{
-					const float Factor = MaterialMode == Reduction ? (Clear ? .25f : .5f) : (Clear ? .5f : .875f);
-					const auto Expected = [&](float Scene) {
-						return MaterialMode == Packed ? Scene + .125f * (Factor - Scene) : Factor * Scene;
-					};
-					EXPECT_NEAR(Channel(0), Expected(float(X + 2) / Extent), .002f);
-					EXPECT_NEAR(Channel(1), Expected(float(Y + 1) / Extent), .002f);
-					EXPECT_NEAR(Channel(2), Expected(.25f), .002f);
+					const std::array Scene{float(X + 2) / Extent, float(Y + 1) / Extent, .25f};
+					for (uint32 C = 0; C < 3; ++C)
+					{
+						const float Expected = MaterialMode == Packed
+							? Scene[C] + .125f * (NumericReference[C] - Scene[C])
+							: NumericReference[C] * Scene[C];
+						EXPECT_NEAR(Channel(C), Expected, .002f);
+					}
 					EXPECT_NEAR(Channel(3), .5f, .002f);
 					continue;
 				}

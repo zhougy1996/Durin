@@ -17,7 +17,7 @@ namespace Durin
 {
 	class DMaterialInterface;
 	class FMaterialRenderRepresentation;
-	struct FMaterialInstanceParameterSet;
+	struct FMaterialUniformInputs;
 	class FShaderType;
 	class FShaderCookedLibrary;
 	class FShaderMapBase;
@@ -116,12 +116,8 @@ namespace Durin
 		auto operator==(const FMaterialShaderEntryRequest&) const -> bool = default;
 	};
 	// Shared uniform binding contract produced by material translation.
-	struct FUniformExpressionSet
+	struct FUniformExpressionData
 	{
-		// The evaluated snapshot shares the accepted layout's lifetime with the shader map.
-		ENGINE_API static auto Evaluate(std::shared_ptr<const FUniformExpressionSet> Expressions,
-			const FMaterialInstanceParameterSet& Parameters, FMaterialRenderRepresentation& Out) -> bool;
-
 		std::vector<FMaterialNumericParameter> NumericParameters;
 		std::vector<FMaterialTextureParameter> TextureParameters;
 		FMaterialPreshader Preshader;
@@ -135,22 +131,54 @@ namespace Durin
 		}
 		ENGINE_API auto FindInput(const FMaterialFieldKey& Id) const -> std::optional<FMaterialInputIndex>;
 		ENGINE_API auto Matches(const FMaterialInputIndex& Input, const FMaterialParameterValue& Value) const -> bool;
-		ENGINE_API auto Validate(const FMaterialCompilerResourceLimits& Limits = {}) const -> FMaterialLayoutValidationResult;
-		ENGINE_API static auto DeclareInputs(std::span<const FMaterialCompilerParameterDeclaration> Parameters)
-			-> std::expected<FUniformExpressionSet, FMaterialLayoutValidationResult>;
-		ENGINE_API auto Finalize(const FMaterialCompilerResourceLimits& Limits = {})
-			-> FMaterialLayoutValidationResult;
 		FMaterialRenderLayout Layout;
-		// Schemas only; paths and defaults belong to each requesting material.
-		std::vector<FMaterialParameterCollectionLayout> CollectionLayouts;
+		auto FitsResourceLimits(const FMaterialCompilerResourceLimits& Limits) const -> bool;
 	private:
-		// A null input set performs structural admission without executing arithmetic.
-		auto RunPreshader(const FMaterialInstanceParameterSet* Inputs, std::span<std::byte> Outputs) const -> bool;
+		friend class FUniformExpressionBuilder;
+		auto Validate(const FMaterialCompilerResourceLimits& Limits) const -> FMaterialLayoutValidationResult;
+		auto ValidatePreshader() const -> bool;
 	};
-	// Immutable analyzed module shared by translation and runtime artifacts.
+
+	using FUniformProgram = std::shared_ptr<const struct FUniformExpressionSet>;
+	using FUniformProgramResult = std::expected<FUniformProgram, FMaterialLayoutValidationResult>;
+
+	struct FUniformExpressionSet final : FUniformExpressionData
+	{
+		FUniformExpressionSet(const FUniformExpressionSet&) = delete;
+		ENGINE_API static auto Evaluate(FUniformProgram Expressions,
+			const FMaterialUniformInputs& Parameters, FMaterialRenderRepresentation& Out) -> bool;
+	private:
+		friend class FUniformExpressionBuilder;
+		auto RunPreshader(std::span<const std::array<float, 4>> Inputs, std::span<std::byte> Outputs,
+			std::span<std::array<float, 4>> Scratch) const -> bool;
+		explicit FUniformExpressionSet(FUniformExpressionData&& Data) : FUniformExpressionData(std::move(Data)) {}
+	};
+
+	// Never lend writable storage to an emitter. Import externally owned records by copy.
+	class FUniformExpressionBuilder
+	{
+	public:
+		FUniformExpressionBuilder() = default;
+		explicit FUniformExpressionBuilder(const FUniformExpressionData& Source) : Data(Source) {}
+		ENGINE_API static auto DeclareInputs(std::span<const FMaterialCompilerParameterDeclaration> Parameters)
+			-> std::expected<FUniformExpressionBuilder, FMaterialLayoutValidationResult>;
+		auto GetData() const -> const FUniformExpressionData& { return Data; }
+		auto AllocateOutput(uint8 Width) -> std::optional<uint16> { return Data.Preshader.AllocateOutput(Width); }
+		auto AddLoad(FMaterialNumericLoad Load) -> void { Data.Preshader.Loads.push_back(Load); }
+		auto AddConstant(FPreshaderConstant Constant) -> void { Data.Preshader.Constants.push_back(Constant); }
+		auto AddInstruction(FPreshaderInstruction Instruction) -> void { Data.Preshader.Instructions.push_back(Instruction); }
+		auto SetScratchSlots(uint16 Slots) -> void { Data.Preshader.ScratchSlots = Slots; }
+		ENGINE_API auto Finalize(const FMaterialCompilerResourceLimits& Limits = {}) && -> FUniformProgramResult;
+		ENGINE_API auto FinalizeDecoded(const FMaterialCompilerResourceLimits& Limits = {}) && -> FUniformProgramResult;
+	private:
+		friend struct FMaterialCookedMapCodec;
+		FUniformExpressionData Data;
+	};
+
 	struct FMaterialCompilationOutput
 	{
-		FUniformExpressionSet UniformExpressionSet;
+		// Schemas only. Paths and defaults belong to each requesting material.
+		std::vector<FMaterialParameterCollectionLayout> CollectionLayouts;
 		uint32 BindingSchemaVersion = MaterialBindingSchemaVersion;
 		EMaterialQualityLevel Quality = EMaterialQualityLevel::High;
 		ERHIFeatureLevel FeatureLevel = ERHIFeatureLevel::SM5;
@@ -183,6 +211,11 @@ namespace Durin
 		float CompileTime = 0;
 	private:
 		friend class FMaterialShaderMap;
+		friend struct FMaterialCookedMapCodec;
+		FMaterialShaderMapContent() = default;
+		FMaterialShaderMapContent(const FMaterialShaderMapContent&) = default;
+		auto operator=(FMaterialShaderMapContent&&) -> FMaterialShaderMapContent& = default;
+		FUniformProgram UniformProgram;
 		std::shared_ptr<const FShaderMapBase> ShaderContent;
 		bool bModifiesMeshPosition = false;
 	};
@@ -192,7 +225,8 @@ namespace Durin
 	public:
 		ENGINE_API FMaterialShaderMap();
 		ENGINE_API ~FMaterialShaderMap();
-		// Copies finalized program content.
+		ENGINE_API explicit FMaterialShaderMap(FUniformProgram Program);
+		// A copy shares the admitted CPU program but must finalize its own shader content.
 		ENGINE_API FMaterialShaderMap(const FMaterialShaderMap& Other);
 		auto operator=(const FMaterialShaderMap&) -> FMaterialShaderMap& = delete;
 		auto GetCompilationOutput() const -> const FMaterialCompilationOutput& { return CompilationOutput; }
@@ -207,7 +241,8 @@ namespace Durin
 			FMaterialShaders& Out) const -> bool;
 		ENGINE_API auto FindShaderIndex(const FShaderType& Type, const FVertexFactoryType* Factory,
 			uint32 PermutationId) const -> std::optional<size_t>;
-		auto GetUniformExpressionSet() const -> const FUniformExpressionSet& { return CompilationOutput.UniformExpressionSet; }
+		auto GetUniformProgram() const -> const FUniformProgram& { return UniformProgram; }
+		auto GetUniformExpressionSet() const -> const FUniformExpressionSet& { return *UniformProgram; }
 		ENGINE_API auto HasCompatibleParameters(const DMaterialInterface& Owner) const -> bool;
 		auto MaterialModifiesMeshPosition() const -> bool { return bModifiesMeshPosition; }
 		ENGINE_API auto IsCompleteDefaultSurface() const -> bool;

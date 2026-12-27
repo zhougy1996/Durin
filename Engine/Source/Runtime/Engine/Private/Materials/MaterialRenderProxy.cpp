@@ -3,7 +3,6 @@
 #include "Materials/MaterialRenderProxy.h"
 #include "Materials/MaterialUpdateContext.h"
 #include "Materials/MaterialShaderMap.h"
-#include "MaterialParameterValidation.h"
 #include "Materials/MaterialCompilationConfiguration.h"
 #include "Materials/MaterialInterface.h"
 
@@ -156,7 +155,8 @@ namespace Durin
 			{
 				const auto Current = Installed(*Old);
 				// Cached commands may still hold the old resource after the switch.
-				if (Current == Incoming(Material) && Current == Incoming(Old))
+				if (Current == Incoming(Material) && Current == Incoming(Old)
+					&& Current.ShaderMap && Current.ShaderMap->GetUniformProgram() == Parameters.Program)
 				{
 					// The old program can evaluate both sides of this value change.
 					Proxy->ReplaceParameters(std::move(Parameters), Collect);
@@ -180,10 +180,9 @@ namespace Durin
 			Proxy->MaterialResource = std::move(Material);
 			if (Reused.contains(Proxy)) continue;
 			const auto* Map = Proxy->GetShaderMap_RenderThread();
-			const auto* Layout = Map ? &Map->GetUniformExpressionSet().Layout : nullptr;
-			auto& Cache = Proxy->UniformExpressionCache;
-			if (Cache.RequiresNewBuffer(Layout)) Cache.UniformBuffer->ReleaseRHI();
-			Proxy->ParameterValues = std::move(Parameters);
+			Proxy->UniformExpressionCache.ReleaseIncompatibleBuffer(Map);
+			Proxy->ParameterValues = Map && Map->GetUniformProgram() == Parameters.Program
+				? std::move(Parameters) : FMaterialUniformInputs{};
 			Proxy->bHasValidatedOpaqueDepth = false;
 		}
 	}
@@ -204,7 +203,7 @@ namespace Durin
 	}
 
 	auto FMaterialRenderProxy::SetMaterial_GameThread(std::shared_ptr<const FMaterial> Material,
-		FMaterialInstanceParameterSet Parameters) -> void
+		FMaterialUniformInputs Parameters) -> void
 	{
 		QueueMaterialUpdate(this, [Material = std::move(Material), Parameters = std::move(Parameters)](auto& Proxy) mutable {
 			Proxy.SetMaterial_RenderThread(std::move(Material), std::move(Parameters));
@@ -212,25 +211,25 @@ namespace Durin
 	}
 
 	auto FMaterialRenderProxy::SetMaterial_RenderThread(std::shared_ptr<const FMaterial> Material,
-		FMaterialInstanceParameterSet Parameters) -> void
+		FMaterialUniformInputs Parameters) -> void
 	{
 		FMaterialUpdateContext::FProxy Item{this, std::move(Material), std::move(Parameters)};
 		FMaterialUpdateContext::FResources Resources;
 		FMaterialUpdateContext::Apply_RenderThread(std::span(&Item, 1), Resources);
 	}
 
-	template<class F> void FMaterialRenderProxy::ReplaceParameters(FMaterialInstanceParameterSet Parameters, F&& Notify)
+	template<class F> void FMaterialRenderProxy::ReplaceParameters(FMaterialUniformInputs Parameters, F&& Notify)
 	{
+		// Retirement clears even an inactive proxy that still owns texture references.
+		const auto* Map = GetShaderMap_RenderThread();
+		if (Parameters.Program && (!Map || Map->GetUniformProgram() != Parameters.Program)) return;
 		if (ParameterValues == Parameters) return;
-		const auto Numeric = [](const FMaterialInstanceParameterSet& Values) {
-			return Values.GetInputs() | std::views::take_while([](const auto& Entry) { return !Entry.Input.IsTexture(); });
-		};
-		const auto Change = std::ranges::equal(Numeric(ParameterValues), Numeric(Parameters))
+		const auto Change = ParameterValues.Program == Parameters.Program && ParameterValues.Numeric == Parameters.Numeric
 			? EParameterChange::Resources : EParameterChange::Numeric;
 		Notify(ChangeParameters(Change, [&] { ParameterValues = std::move(Parameters); }));
 	}
 
-	auto FMaterialRenderProxy::UpdateParameters_GameThread(FMaterialInstanceParameterSet Parameters) -> void
+	auto FMaterialRenderProxy::UpdateParameters_GameThread(FMaterialUniformInputs Parameters) -> void
 	{
 		if (!IsRenderingThreadRunning())
 		{
@@ -246,34 +245,43 @@ namespace Durin
 		});
 	}
 
-	auto FMaterialRenderProxy::UpdateParameter_GameThread(const FMaterialInputIndex& Input, const FMaterialParameterValue& Value) -> void
+	void FMaterialRenderProxy::UpdateInputs_GameThread(FUniformProgram Program, std::vector<FInputWrite> Writes)
 	{
-		QueueMaterialUpdate(this, [Input, Value](auto& Proxy) {
-			Proxy.UpdateParameter_RenderThread(Input, Value);
+		QueueMaterialUpdate(this, [Program = std::move(Program), Writes = std::move(Writes)](auto& Proxy) mutable {
+			Proxy.ApplyInputs_RenderThread(*Program, Writes);
 		});
 	}
 
 	auto FMaterialRenderProxy::UpdateParameter_RenderThread(const FMaterialInputIndex& Input, FMaterialParameterValue Value) -> void
 	{
-		if (bOwnerReleased) return;
 		CheckRenderingThread();
+		if (bOwnerReleased || !ParameterValues.Program) return;
+		const auto& Program = *ParameterValues.Program;
+		if (auto Write = FMaterialUniformInputs::Prepare(Program, Input, Value))
+			ApplyInputs_RenderThread(Program, std::span(&*Write, 1));
+	}
+
+	void FMaterialRenderProxy::ApplyInputs_RenderThread(const FUniformExpressionSet& Program, std::span<FInputWrite> Writes)
+	{
+		CheckRenderingThread();
+		if (bOwnerReleased || ParameterValues.Program.get() != &Program) return;
 		const auto* Map = GetShaderMap_RenderThread();
-		if (!Map || !Map->GetUniformExpressionSet().Matches(Input, Value))
-		{
-			bHasValidatedOpaqueDepth = false;
-			NotifyScenes_RenderThread(false);
-			return;
-		}
-		Private::NormalizeMaterialVector(Value);
-		FMaterialParameterValue Previous;
-		if (ParameterValues.GetParameterValue(Input, Previous) && Previous == Value) return;
-		std::array<float, 4> Packed;
-		// Finite inputs can still overflow a computed expression and change fallback eligibility.
-		auto Change = Input.IsTexture() ? EParameterChange::Resources : EParameterChange::Numeric;
-		if (bHasValidatedOpaqueDepth && Map->GetUniformExpressionSet().Preshader.Instructions.empty()
-			&& Private::PackMaterialUniform(Value, Packed)) Change = EParameterChange::DepthSafeNumeric;
+		if (!Map || Map->GetUniformProgram().get() != &Program) return;
+		const auto Unchanged = std::ranges::remove_if(Writes, [&](const FInputWrite& Write) {
+			return !ParameterValues.IsChanged(Write);
+		});
+		Writes = Writes.first(Unchanged.begin() - Writes.begin());
+		if (Writes.empty()) return;
+		const auto IsNumeric = [](const FInputWrite& Write) {
+			return std::holds_alternative<FMaterialUniformInputs::FLanes>(Write.Value);
+		};
+		const bool Numeric = std::ranges::any_of(Writes, IsNumeric);
+		auto Change = Numeric ? EParameterChange::Numeric : EParameterChange::Resources;
+		if (bHasValidatedOpaqueDepth && Program.Preshader.Instructions.empty() && std::ranges::all_of(Writes, IsNumeric))
+			Change = EParameterChange::DepthSafeNumeric;
+		// Scene depth checks may evaluate immediately. Publish the entire batch between checks.
 		const bool RetireDraws = ChangeParameters(Change, [&] {
-			ParameterValues.SetParameter(Input, Value);
+			for (auto& Write : Writes) ParameterValues.Commit(std::move(Write));
 		});
 		if (Change != EParameterChange::DepthSafeNumeric) NotifyScenes_RenderThread(RetireDraws);
 	}
@@ -373,7 +381,7 @@ namespace Durin
 	{
 		if (!UniformExpressionCache.Evaluate(Map, ParameterValues)) return false;
 		// CPU-only evaluation (e.g. mesh classification) needs no device teardown.
-		if (!IsInitialized() && std::ranges::any_of(UniformExpressionCache.Representation.GetResources(),
+		if (!IsInitialized() && std::ranges::any_of(UniformExpressionCache.GetRepresentation().GetResources(),
 			[](const auto& Binding) { return Binding.Reference || Binding.Sampler; }))
 			const_cast<FMaterialRenderProxy*>(this)->InitResource(FRHICommandListImmediate::Get());
 		return true;
@@ -389,7 +397,6 @@ namespace Durin
 		else
 		{
 			CancelCacheUniformExpressions();
-			// CPU-only evaluation can retain the shader map through its layout.
 			UniformExpressionCache.InvalidateUniformExpressionCache();
 		}
 		MaterialResource.reset();

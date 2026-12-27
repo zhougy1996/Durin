@@ -9,31 +9,79 @@
 #include "Materials/MaterialParameterValues.h"
 #include "DObject/ObjectLifecycle.h"
 #include "Materials/MaterialRenderTypes.h"
+#include "Materials/MaterialShaderMap.h"
 
 namespace Durin
 {
-	auto FMaterialInstanceParameterSet::Find(const FMaterialInputIndex& Input) const -> std::vector<FEntry>::const_iterator
+	FMaterialUniformInputs::FMaterialUniformInputs(FUniformProgram InProgram)
+		: Program(std::move(InProgram))
 	{
-		return std::ranges::lower_bound(Inputs, std::pair{Input.IsTexture(), Input.Index}, {}, [](const FEntry& Entry) {
-			return std::pair{Entry.Input.IsTexture(), Entry.Input.Index};
-		});
+		if (!Program) return;
+		// Finite publication reserves infinity for an unwritten input. It never reaches execution.
+		Missing = Program->NumericParameters.size();
+		Numeric.resize(Missing, FLanes{std::numeric_limits<float>::infinity()});
+		Textures.resize(Program->TextureParameters.size());
 	}
 
-	auto FMaterialInstanceParameterSet::SetParameter(const FMaterialInputIndex& Input, const FMaterialParameterValue& Value) -> void
+	auto FMaterialUniformInputs::FindNumeric(const FMaterialInputIndex& Input) const -> std::optional<FLanes>
 	{
-		auto Stored = Value;
-		Private::NormalizeMaterialVector(Stored);
-		const auto Position = Find(Input);
-		if (Position != Inputs.end() && Position->Input.Index == Input.Index && Position->Input.IsTexture() == Input.IsTexture())
-			Inputs[Position - Inputs.cbegin()] = {Input, std::move(Stored)};
-		else Inputs.insert(Position, {Input, std::move(Stored)});
+		if (!Program || Input.IsTexture() || Input.Index >= Numeric.size()) return {};
+		const auto& Declaration = Program->NumericParameters[Input.Index];
+		if (Declaration.Id != Input.Id || Declaration.Type != Input.Type || !std::isfinite(Numeric[Input.Index][0])) return {};
+		return Numeric[Input.Index];
 	}
 
-	auto FMaterialInstanceParameterSet::GetParameterValue(const FMaterialInputIndex& Input, FMaterialParameterValue& OutValue) const -> bool
+	auto FMaterialUniformInputs::Prepare(const FUniformExpressionSet& Expressions, const FMaterialInputIndex& Input,
+		const FMaterialParameterValue& Value) -> std::optional<FWrite>
 	{
-		const auto It = Find(Input);
-		if (It == Inputs.end() || It->Input != Input) return false;
-		OutValue = It->Value;
+		if (!Expressions.Matches(Input, Value)) return {};
+		if (Input.IsTexture())
+		{
+			const auto& Texture = Value.GetTexture();
+			if (!Texture.IsValid()) return {};
+			return FWrite{Input.Index, Texture};
+		}
+		FVector4 Vector;
+		switch (Input.Type)
+		{
+		case EMaterialParameterType::Scalar: Vector = FVector4(Value.GetScalar(), 0, 0, 0); break;
+		case EMaterialParameterType::Vector2: Vector = FVector4(Value.GetVector2(), 0, 0); break;
+		case EMaterialParameterType::Vector: Vector = FVector4(Value.GetVector(), 0); break;
+		case EMaterialParameterType::Vector4: Vector = Value.GetVector4(); break;
+		default: return {};
+		}
+		FLanes Packed;
+		for (uint32 Lane = 0; Lane < Packed.size(); ++Lane)
+		{
+			if (!(std::abs(Vector[Lane]) <= std::numeric_limits<float>::max())) return {};
+			Packed[Lane] = static_cast<float>(Vector[Lane]);
+		}
+		return FWrite{Input.Index, Packed};
+	}
+
+	bool FMaterialUniformInputs::IsChanged(const FWrite& Write) const
+	{
+		if (const auto* Packed = std::get_if<FLanes>(&Write.Value)) return Numeric[Write.Index] != *Packed;
+		return Textures[Write.Index] != std::get<FMaterialTextureValue>(Write.Value);
+	}
+
+	void FMaterialUniformInputs::Commit(FWrite&& Write)
+	{
+		const auto Index = Write.Index;
+		if (auto* Packed = std::get_if<FLanes>(&Write.Value))
+		{
+			if (!std::isfinite(Numeric[Index][0])) --Missing;
+			Numeric[Index] = *Packed;
+		}
+		else Textures[Index] = std::get<FMaterialTextureValue>(std::move(Write.Value));
+	}
+
+	auto FMaterialUniformInputs::SetParameter(const FMaterialInputIndex& Input, const FMaterialParameterValue& Value) -> bool
+	{
+		if (!Program) return false;
+		auto Write = Prepare(*Program, Input, Value);
+		if (!Write) return false;
+		Commit(std::move(*Write));
 		return true;
 	}
 

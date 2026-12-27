@@ -18,7 +18,7 @@ namespace Durin::MaterialBuildPrivate
 			return false;
 		}
 		std::vector<FMaterialParameterCollectionLayout> Bound;
-		const auto& Uniforms = ShaderMap->GetUniformExpressionSet();
+		const auto& Uniforms = ShaderMap->GetCompilationOutput();
 		std::vector<DObject*> Objects;
 		if (Source == EMaterialCollectionSource::LiveObjects && !ExpressionOwner && !Uniforms.CollectionLayouts.empty()) {
 			if (GIsGameThreadIdInitialized) CheckGameThread();

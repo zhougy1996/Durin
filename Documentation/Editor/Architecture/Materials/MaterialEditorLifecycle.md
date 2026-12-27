@@ -125,10 +125,13 @@ The Diagnostics panel includes a Statistics section derived from Engine snapshot
 Engine returns statistics only for a current installed map. The panel shows
 numeric inputs, texture-sampler pairs, Preshader instruction count,
 temporary bytes, output float4 count, total uniform bytes, shader bytes,
-dependencies and compilation time. A direct load counts as an input and
-can use zero instructions. Output slots include padding and exclude the
-reserved header. Uniform bytes include that header. Scratch reports the
-peak numeric storage of one evaluation and excludes validation metadata.
+dependencies and compilation time. Inputs count numeric declarations.
+Loads and constants precede arithmetic and do not count as instructions.
+A direct load can write an output with zero instructions and zero scratch.
+Output slots include padding and exclude the reserved header. Uniform
+bytes include that header. Scratch is the temporary float4 capacity of
+one execution. It excludes retained program and proxy bytes, local
+allocator overhead and the admission-only lane tracking tables.
 See [runtime ownership](../../../Runtime/Rendering/Materials/MaterialSystem.md#preshader-evaluation).
 A live MIR count appears only when the map provides it. Family counts include
 pending and failed owners even when the current program is unavailable.

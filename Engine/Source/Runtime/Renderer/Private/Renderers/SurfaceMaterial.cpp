@@ -32,7 +32,7 @@ namespace Durin::RendererPrivate
 
 	auto FSurfaceMaterialResources::Publish(FRHICommandListImmediate& Commands, const std::shared_ptr<const FMaterialShaderMap>& Map, FUniformExpressionCache& Cache) -> void
 	{
-		const auto Textures = Cache.Representation.GetResources();
+		const auto Textures = Cache.GetRepresentation().GetResources();
 		std::array<FRHIResource*, 2 * MaterialRenderMaxResourceCount> Resources;
 		require(Textures.size() <= MaterialRenderMaxResourceCount);
 		for (size_t Index = 0; Index < Textures.size(); ++Index)
@@ -137,7 +137,7 @@ namespace Durin::RendererPrivate
 		const FMaterialShaderMap& Map, std::vector<FRHIUniformBufferRange>& Ranges) -> bool
 	{
 		check(IsInRenderingThread() || IsInWorkerThread());
-		for (const auto& Required : Map.GetUniformExpressionSet().CollectionLayouts)
+		for (const auto& Required : Map.GetCompilationOutput().CollectionLayouts)
 		{
 			auto Override = Scene ? Scene->GetParameterCollectionBuffer(Required) : std::nullopt;
 			auto Range = Override ? std::move(*Override) : DMaterialParameterCollection::FindDefaultResource(Required);

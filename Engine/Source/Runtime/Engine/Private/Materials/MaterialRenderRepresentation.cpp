@@ -1,4 +1,5 @@
 #include "Materials/MaterialRenderTypes.h"
+#include "MaterialPreshaderValidation.h"
 #include "RHITextureReference.h"
 #include "RenderResource.h"
 #include "Texture/Texture.h"
@@ -10,16 +11,12 @@ namespace Durin
 {
 	struct FMaterialRenderRepresentation::FStorage
 	{
-		std::shared_ptr<const FMaterialRenderLayout> Layout;
+		FUniformProgram Program;
 		FByteBuffer UniformPayload;
 	};
 
-	static auto BindTexture(FMaterialRenderTexture& Binding, const FMaterialParameterValue& Value) -> bool
+	static auto BindTexture(FMaterialRenderTexture& Binding, const FMaterialTextureValue& Texture) -> void
 	{
-		const auto& Texture = Value.GetTexture();
-		if (!IsValidMaterialSampling(Texture.SamplerSource, Texture.TextureFallback)
-			|| Texture.Dimension > EMaterialTextureDimension::TextureCube
-			|| (Texture.Dimension == EMaterialTextureDimension::TextureCube && Texture.TextureFallback == EMaterialTextureFallback::FlatRGNormal)) return false;
 		Binding = {Texture.TextureReference, {}, Texture.Dimension, Texture.TextureFallback};
 		if (const auto* Asset = Texture.Texture.Get())
 		{
@@ -35,61 +32,62 @@ namespace Durin
 		if (Binding.Reference && !Binding.Sampler)
 			Binding.Sampler = FTextureResource::GetOrCreateSamplerState(Texture.SamplerSource == ESamplerSourceMode::SharedClamp
 				? FRHISamplerDesc::LinearClamp() : FRHISamplerDesc::LinearRepeat());
-		return true;
 	}
 
 	FMaterialRenderRepresentation::FMaterialRenderRepresentation()
 	{
 		static const auto Empty = std::make_shared<const FStorage>(FStorage{
-			std::make_shared<const FMaterialRenderLayout>(MakeErrorMaterialRenderLayout()),
+			nullptr,
 			FByteBuffer(MaterialUniformHeaderBytes, std::byte{0})});
 		Storage = Empty;
 	}
 
-	auto FUniformExpressionSet::Evaluate(std::shared_ptr<const FUniformExpressionSet> Expressions,
-		const FMaterialInstanceParameterSet& Parameters, FMaterialRenderRepresentation& Out) -> bool
+	auto FUniformExpressionSet::Evaluate(FUniformProgram Expressions,
+		const FMaterialUniformInputs& Parameters, FMaterialRenderRepresentation& Out) -> bool
 	{
 		Out = {};
-		if (!Expressions) return false;
+		if (!Expressions || !Parameters.IsCompleteFor(*Expressions)) return false;
 		const auto& Layout = Expressions->Layout;
-		const auto Inputs = Parameters.GetInputs();
-		const auto NumericCount = Expressions->NumericParameters.size();
-		if (Layout.UniformPayloadSize < MaterialUniformHeaderBytes || Layout.UniformPayloadSize > MaterialRenderMaxUniformPayloadBytes
-			|| Layout.UniformPayloadSize % 16 || Layout.Resources.size() > MaterialRenderMaxResourceCount
-			|| Inputs.size() < NumericCount || Inputs.size() > Expressions->InputCount()) return false;
 		auto Data = std::make_shared<FMaterialRenderRepresentation::FStorage>();
-		Data->Layout = std::shared_ptr<const FMaterialRenderLayout>(Expressions, &Layout);
 		Data->UniformPayload.resize(Layout.UniformPayloadSize);
-		if (!Expressions->RunPreshader(&Parameters, std::span(Data->UniformPayload).subspan(MaterialUniformHeaderBytes))
-			|| !Out.BindResources(*Expressions, Parameters)) return false;
+		const auto Outputs = std::span(Data->UniformPayload).subspan(MaterialUniformHeaderBytes);
+
+		// Only the zero-filled output snapshot survives evaluation. Scratch is write-before-read.
+		using FLanes = std::array<float, 4>;
+		const auto Count = Expressions->Preshader.ScratchSlots;
+		std::array<FLanes, 32> Local;
+		std::unique_ptr<FLanes[]> Spill;
+		if (Count > Local.size()) Spill = std::make_unique_for_overwrite<FLanes[]>(Count);
+		std::span<FLanes> Scratch(Spill ? Spill.get() : Local.data(), Count);
+		if (!Expressions->RunPreshader(Parameters.GetNumeric(), Outputs, Scratch)) return false;
+		Data->Program = std::move(Expressions);
 		Out.Storage = std::move(Data);
+		Out.BindResources(Parameters);
 		return true;
 	}
 
-	auto FMaterialRenderRepresentation::BindResources(const FUniformExpressionSet& Expressions,
-		const FMaterialInstanceParameterSet& Parameters) -> bool
+	auto FMaterialRenderRepresentation::BindResources(const FMaterialUniformInputs& Parameters) -> void
 	{
-		const auto Inputs = Parameters.GetInputs();
-		const auto NumericCount = Expressions.NumericParameters.size();
-		if (Inputs.size() < NumericCount || Inputs.size() > Expressions.InputCount()) return false;
+		const auto& Expressions = *Storage->Program;
 		const auto& Slots = Expressions.Layout.Resources;
-		if (Slots.empty()) return Inputs.size() == NumericCount;
+		if (Slots.empty()) return;
 		auto Bindings = std::make_shared<std::vector<FMaterialRenderTexture>>(Slots.size());
 		for (size_t I = 0; I < Slots.size(); ++I) (*Bindings)[I].Dimension = Slots[I];
-		for (const auto& Entry : Inputs.subspan(NumericCount))
-		{
-			if (!Entry.Input.IsTexture() || !Expressions.Matches(Entry.Input, Entry.Value)) return false;
-			const auto Resource = Expressions.TextureParameters[Entry.Input.Index].ResourceIndex;
-			if (!BindTexture((*Bindings)[Resource], Entry.Value)) return false;
-		}
+		const auto Textures = Parameters.GetTextures();
+		for (size_t I = 0; I < Textures.size(); ++I)
+			if (Textures[I]) BindTexture((*Bindings)[Expressions.TextureParameters[I].ResourceIndex], *Textures[I]);
 		Resources = std::move(Bindings);
-		return true;
+	}
+
+	auto FMaterialRenderRepresentation::GetProgram() const -> const FUniformExpressionSet*
+	{
+		return Storage->Program.get();
 	}
 
 	auto FMaterialRenderRepresentation::GetLayout() const
 		-> const FMaterialRenderLayout&
 	{
-		return *Storage->Layout;
+		return Storage->Program ? Storage->Program->Layout : GetEmptyMaterialRenderLayout();
 	}
 
 	auto FMaterialRenderRepresentation::GetUniformPayload() const

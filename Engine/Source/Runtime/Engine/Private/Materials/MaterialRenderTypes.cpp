@@ -1,30 +1,74 @@
 #include "Materials/MaterialRenderTypes.h"
 #include "Materials/MaterialShaderMap.h"
+#include "Materials/MaterialParameterValues.h"
+#include "MaterialUniformExpressionTrace.h"
 #include "RenderingThread.h"
 #include "RHICommandList.h"
 
 namespace Durin
 {
-	// The layout is an aliasing reference into the owning map. Its address
-	// identifies the program even when different maps have equal layouts.
+#if DURIN_WITH_EDITOR
+	static thread_local FScopedUniformExpressionTrace* Trace = nullptr;
+
+	FScopedUniformExpressionTrace::FScopedUniformExpressionTrace(const FUniformExpressionCache& Target) : Cache(Target)
+	{
+		require(!Trace);
+		Trace = this;
+	}
+
+	FScopedUniformExpressionTrace::~FScopedUniformExpressionTrace()
+	{
+		Trace = nullptr;
+	}
+#endif
+
+	void FUniformExpressionCache::ReleaseIncompatibleBuffer(const FMaterialShaderMap* Map)
+	{
+		if (UniformBuffer && UniformBuffer->GetRHI() && (!Map || !Map->GetUniformProgram()
+			|| PublishedLayout != Map->GetUniformExpressionSet().Layout.Identity))
+			UniformBuffer->ReleaseRHI();
+	}
+
+	auto FUniformExpressionCache::HasNumericSnapshot(const FMaterialShaderMap* Map) const -> bool
+	{
+		return Map && EvaluatedMap.lock().get() == Map && Representation.GetProgram() == Map->GetUniformProgram().get();
+	}
+
 	auto FUniformExpressionCache::IsEvaluatedFor(const FMaterialShaderMap* Map) const -> bool
 	{
-		return Map && &Representation.GetLayout() == &Map->GetUniformExpressionSet().Layout
-			&& Representation.GetResources().size() == Representation.GetLayout().Resources.size();
+		return HasNumericSnapshot(Map) && Representation.HasBindings();
 	}
 
 	auto FUniformExpressionCache::Evaluate(const std::shared_ptr<const FMaterialShaderMap>& Map,
-		const FMaterialInstanceParameterSet& Parameters) -> bool
+		const FMaterialUniformInputs& Parameters) -> bool
 	{
-		if (IsEvaluatedFor(Map.get())) return true;
-		if (Map && &Representation.GetLayout() == &Map->GetUniformExpressionSet().Layout)
+#if DURIN_WITH_EDITOR
+		auto* Observation = Trace && &Trace->Cache == this ? Trace : nullptr;
+		if (Observation) ++Observation->Demands;
+#endif
+		if (!Map || !Map->GetUniformProgram() || !Parameters.IsCompleteFor(Map->GetUniformExpressionSet()))
 		{
-			if (Representation.BindResources(Map->GetUniformExpressionSet(), Parameters)) return true;
 			InvalidateUniformExpressionCache();
 			return false;
 		}
+		if (HasNumericSnapshot(Map.get()))
+		{
+			if (!Representation.HasBindings())
+			{
+#if DURIN_WITH_EDITOR
+				if (Observation) ++Observation->Rebindings;
+#endif
+				Representation.BindResources(Parameters);
+			}
+			return true;
+		}
 		InvalidateUniformExpressionCache();
-		return Map && FUniformExpressionSet::Evaluate({Map, &Map->GetUniformExpressionSet()}, Parameters, Representation);
+#if DURIN_WITH_EDITOR
+		if (Observation) ++Observation->Executions;
+#endif
+		if (!FUniformExpressionSet::Evaluate(Map->GetUniformProgram(), Parameters, Representation)) return false;
+		EvaluatedMap = Map;
+		return true;
 	}
 
 	auto FUniformExpressionCache::UpdateUniformBuffer(FRHICommandListImmediate& Commands, const std::shared_ptr<const FMaterialShaderMap>& Map,
@@ -48,19 +92,11 @@ namespace Durin
 		require(Resources.size() == 2 * Material.GetResources().size() && Resources.size() <= Members.size());
 		// Retained commands share this logical binding. RHI replay owns the ordered physical versions.
 		if (!UniformBuffer) UniformBuffer = FUniformBuffer::Create();
+#if DURIN_WITH_EDITOR
+		if (Trace && &Trace->Cache == this) ++Trace->Publications;
+#endif
 		UniformBuffer->Update(Commands, Material.GetUniformPayload(), Resources, std::span(Members).first(Resources.size()));
 		PublishedLayout = Material.GetLayout().Identity;
 		bPublished = UniformBuffer->GetRHI() != nullptr;
 	}
-	auto MakeErrorMaterialRenderLayout() -> FMaterialRenderLayout
-	{
-		static const FMaterialRenderLayout Layout = [] {
-			FUniformExpressionSet Empty;
-			const auto Result = Empty.Finalize();
-			require(static_cast<bool>(Result));
-			return Empty.Layout;
-		}();
-		return Layout;
-	}
-
 }
