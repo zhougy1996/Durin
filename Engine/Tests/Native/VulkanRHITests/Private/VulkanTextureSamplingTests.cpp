@@ -1945,6 +1945,105 @@ namespace Durin
 		}
 	}
 
+	TEST_F(FVulkanThreadedTextureSamplingTests, CubeArrayFaceWriteCopyAndSample)
+	{
+		FShaderCompileOptions Options(VulkanShaderTarget);
+		Options.EntryPoints = {"WriteFace", "SampleCubes"};
+		Options.Frequencies = {EShaderFrequency::Compute, EShaderFrequency::Compute};
+		const auto Compiled = FSlangShaderCompiler().CompileSource("CubeArray", "/Unit/CubeArray.slang", R"(
+			[[vk::binding(0, 0)]] RWTexture2D<float4> Output;
+			[[vk::binding(1, 0)]] TextureCubeArray<float4> Cubes;
+			[[vk::binding(2, 0)]] TextureCube<float4> Second;
+			[[vk::binding(3, 0)]] SamplerState Point;
+			[[vk::binding(4, 0)]] TextureCubeArray<float4> Subarray;
+			[numthreads(1,1,1)]
+			void WriteFace() { Output[uint2(0,0)] = float4(0,0,2,1); }
+			[numthreads(1,1,1)]
+			void SampleCubes() {
+				Output[uint2(0,0)] = Cubes.SampleLevel(Point, float4(0,0,1,0), 1);
+				Output[uint2(1,0)] = Cubes.SampleLevel(Point, float4(0,0,1,1), 0);
+				Output[uint2(2,0)] = Cubes.SampleLevel(Point, float4(0,0,-1,1), 1);
+				Output[uint2(3,0)] = Cubes.SampleLevel(Point, float4(0,0,1,1), 1);
+				Output[uint2(4,0)] = Second.SampleLevel(Point, float3(0,0,1), 0);
+				Output[uint2(5,0)] = Subarray.SampleLevel(Point, float4(0,0,1,0), 0);
+			}
+		)", Options);
+		ASSERT_TRUE(Compiled) << FormatShaderCompilerErrors(Compiled.Errors);
+
+		VulkanRHI::RunVulkanTestFrame([&] {
+			if (!EnumHasAnyFlags(GDynamicRHI->RHIGetCapabilities()->SupportedTextureDimensions,
+				ERHITextureDimensionFlags::TextureCubeArray))
+				GTEST_SKIP() << "Device lacks imageCubeArray";
+			auto& Cmd = FRHICommandListImmediate::Get();
+			Cmd.SwitchPipeline(ERHIPipeline::Graphics);
+			const auto Desc = FRHITextureCreateDesc::CreateCubeArray("ReflectionCubes")
+				.SetExtent(2).SetNumMips(2).SetArraySize(12).SetFormat(EPixelFormat::RGBA16_FLOAT)
+				.SetFlags(ETextureCreateFlags::ShaderResource | ETextureCreateFlags::Storage
+					| ETextureCreateFlags::SourceCopy | ETextureCreateFlags::DestinationCopy);
+			ASSERT_TRUE(GDynamicRHI->RHIIsTextureSupported(Desc));
+			auto Cubes = GDynamicRHI->RHICreateTexture(Cmd, Desc);
+			const auto Readback = [&](const char* Name, int32 Width, ETextureCreateFlags Usage) {
+				return GDynamicRHI->RHICreateTexture(Cmd, FRHITextureCreateDesc::Create2D(Name, Width, 1,
+					EPixelFormat::RGBA16_FLOAT).SetFlags(Usage | ETextureCreateFlags::ShaderResource | ETextureCreateFlags::CPUReadback));
+			};
+			auto Copy = Readback("FaceCopy", 1, ETextureCreateFlags::DestinationCopy);
+			auto Samples = Readback("CubeSamples", 6, ETextureCreateFlags::Storage);
+
+			// Red base and green lower level on all faces. Only +Z of cube 1 becomes HDR blue.
+			using FPixel = std::array<uint16, 4>;
+			constexpr FPixel Red{0x3c00, 0, 0, 0x3c00}, Green{0, 0x3c00, 0, 0x3c00}, Blue{0, 0, 0x4000, 0x3c00};
+			const std::array Base{Red, Red, Red, Red};
+			for (uint32 Layer = 0; Layer < 12; ++Layer)
+			{
+				Cmd.UpdateTexture2D(Cubes, 0, Layer, {0, 0, 0, 0, 2, 2}, 16, std::as_bytes(std::span(Base)));
+				Cmd.UpdateTexture2D(Cubes, 1, Layer, {0, 0, 0, 0, 1, 1}, 8, std::as_bytes(std::span(Green)));
+			}
+			Cmd.Transition({Cubes, ERHIAccess::TransferWrite, ERHIAccess::ComputeShaderRead});
+			const FRHITextureSubresourceRange Face{ERHITextureAspect::Color, 1, 1, 10, 1};
+			auto Write = Cmd.CreateUnorderedAccessView(Cubes, FRHIViewDesc::CreateTextureUAV()
+				.SetDimension(ERHITextureViewDimension::Texture2D).SetMipLevel(1).SetArrayRange(10, 1));
+			const auto Dispatch = [&](uint32 Index, const auto& Bindings) {
+				auto Shader = GDynamicRHI->RHICreateShader(Compiled.CompiledShaders[Index]);
+				FComputePipelineStateInitializer Init;
+				Init.ComputeShader = Shader;
+				auto Pipeline = GDynamicRHI->RHICreateComputePipelineState("CubeArray", Init);
+				ASSERT_TRUE(Pipeline);
+				Cmd.SetComputePipelineState(*Pipeline);
+				Cmd.SetShaderParameters(Shader, Bindings);
+				Cmd.Dispatch(1, 1, 1);
+			};
+			Cmd.TransitionInternal({Cubes, Face, ERHIAccess::ComputeShaderRead, ERHIAccess::ComputeShaderReadWrite});
+			Dispatch(0, std::array{FRHIShaderParameterResource{.Resource = Write, .BindingIndex = 0, .Type = ERHIBindingType::StorageImage}});
+			Cmd.TransitionInternal({Cubes, Face, ERHIAccess::ComputeShaderReadWrite, ERHIAccess::TransferRead});
+			Cmd.Transition({Copy, ERHIAccess::Discard, ERHIAccess::TransferWrite});
+			Cmd.CopyTexture(Cubes, Copy, std::array{FRHITextureCopyRegion{
+				.SourceMip = 1, .SourceFirstArrayLayer = 10, .Extent = {1, 1, 1}}});
+			Cmd.TransitionInternal({Cubes, Face, ERHIAccess::TransferRead, ERHIAccess::ComputeShaderRead});
+			Cmd.Transition({Samples, ERHIAccess::Discard, ERHIAccess::ComputeShaderReadWrite});
+			auto Array = Cmd.CreateShaderResourceView(Cubes, FRHIViewDesc::CreateTextureSRV());
+			auto Subarray = Cmd.CreateShaderResourceView(Cubes, FRHIViewDesc::CreateTextureSRV().SetMipLevel(1).SetArrayRange(1, 1));
+			auto Second = Cmd.CreateShaderResourceView(Cubes, FRHIViewDesc::CreateTextureSRV()
+				.SetDimension(ERHITextureViewDimension::TextureCube).SetMipLevel(1).SetArrayRange(1, 1));
+			auto Sampler = GDynamicRHI->RHICreateSampler(FRHISamplerDesc{});
+			auto Output = Cmd.CreateUnorderedAccessView(Samples, FRHIViewDesc::CreateTextureUAV());
+			Dispatch(1, std::array{
+				FRHIShaderParameterResource{.Resource = Output, .BindingIndex = 0, .Type = ERHIBindingType::StorageImage},
+				FRHIShaderParameterResource{.Resource = Array, .BindingIndex = 1, .Type = ERHIBindingType::Texture},
+				FRHIShaderParameterResource{.Resource = Second, .BindingIndex = 2, .Type = ERHIBindingType::Texture},
+				FRHIShaderParameterResource{.Resource = Sampler, .BindingIndex = 3, .Type = ERHIBindingType::Sampler},
+				FRHIShaderParameterResource{.Resource = Subarray, .BindingIndex = 4, .Type = ERHIBindingType::Texture}});
+
+			const auto CheckPixels = [&](FRHITexture* Texture, const auto& Expected) {
+				FByteBuffer Bytes;
+				ASSERT_TRUE(GDynamicRHI->RHIReadTexture2D(Cmd, Texture, 0, 0, Bytes));
+				const auto Reference = std::as_bytes(std::span(Expected));
+				EXPECT_EQ(Bytes, FByteBuffer(Reference.begin(), Reference.end()));
+			};
+			CheckPixels(Copy, Blue);
+			CheckPixels(Samples, std::array{Green, Red, Green, Blue, Blue, Blue});
+		});
+	}
+
 	TEST_F(FVulkanThreadedTextureSamplingTests,
 		PublicTexture3DSamplingAndStorageWrites)
 	{

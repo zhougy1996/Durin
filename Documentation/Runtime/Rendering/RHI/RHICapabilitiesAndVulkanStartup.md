@@ -91,11 +91,17 @@ Creation uses the same `vk::ImageCreateInfo`. The public support-query and
 creation boundaries each validate and normalize their input once, then share
 an internal support query over the normalized description.
 
-Vulkan supports 2D arrays subject to the same exact query and rejects cube
-arrays. Its native mapping implements 2D as `e2D/e2D`, non-array 3D as
-`e3D/e3D`, and cube as an `e2D` cube-compatible image with an `eCube` default
-view. A 3D texture has one array layer and one sample; Z slices are texels within
-a mip rather than subresources. Sampled, storage, source-copy, and
+Vulkan enables `imageCubeArray` when exposed by the physical device and
+publishes `TextureCubeArray` only on those devices. Missing array support
+leaves regular cubes available. Both use cube-compatible `e2D` images with
+six physical layers per cube. The exact query and allocation use the same
+flags and layer count. An array must fit both `MaxTextureArrayLayers` and
+the format-specific limit. The [view contract](RHIResourceViewsAndTransfers.md)
+defines cube indexing and single-face writes.
+
+Vulkan also supports 2D arrays through the exact query. Non-array 3D uses
+`e3D/e3D`. A 3D texture has one array layer and one sample. Z slices are
+texels within a mip. Sampled, storage, source-copy, and
 destination-copy usages are admitted through the exact support query. 3D
 render/depth attachments, resolves, CPU readback, multisampling, cube
 compatibility and array semantics are rejected structurally.

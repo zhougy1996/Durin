@@ -11,7 +11,8 @@ Completed:
 
 Source audit at `2c13e67f3` against the local UE 5.8 tree is complete.
 [Shared environment sampling](../Plans/SharedEnvironmentSampling.md) completed P0.
-P1 is next. Vulkan cube array storage remains the first backend gate.
+[Cube array storage](../Plans/CubeArrayStorage.md) completed P1 on Vulkan.
+P2 is next.
 
 ## Outcome
 
@@ -30,7 +31,7 @@ hold and implementation starts. P0 through P5 are required.
   sampling conventions. Exit when deferred, forward and water preserve their
   sky response, a missing sky leaves a usable BRDF path, and refresh and
   teardown still pass under in-flight use.
-- [ ] P1: **Cube array storage**. Use P0's format and mip contract. Exit when
+- [x] P1: **Cube array storage**. Use P0's format and mip contract. Exit when
   the RHI and supported devices can write, copy and sample an isolated face
   and mip of a second cube without touching its neighbor, including transitions
   between writes and reads. Record backend coverage and remaining platform gates.
@@ -85,13 +86,11 @@ invalidation and retirement. Local probes can request the same lookup.
 
 ### Local storage and scene ownership
 
-`TextureCubeArray` exists in RHI descriptors and shader bindings. Vulkan's
-`VulkanDynamicRHI.cpp` and `VulkanTexture.cpp` exclude arrays from texture
-creation and cube-compatible allocation. A view enum alone cannot enable them.
-Check device feature enablement, limits, cube versus face indexing and subresource
-hazards in P1. Extend `RHITransferValidationTests` and actual device sampling.
-Metal's existing two-cube subview test covers only part of this gate. Avoid a
-fixed list of separately bound cubes or a backend-specific sampling path.
+P1 qualified Vulkan `TextureCubeArray` on an RTX 3090. Query the
+[device capability and exact texture support](../Runtime/Rendering/RHI/RHICapabilitiesAndVulkanStartup.md)
+before allocating local storage. Preserve sky-only rendering on unsupported
+devices. The existing Metal test covers RGBA8 subviews. Native Metal RGBA16F
+validation remains a platform gate. Avoid separately bound cubes.
 
 Engine components publish immutable capture descriptions. Renderer scene state
 owns registration, pending work and array allocation. Views read a consistent

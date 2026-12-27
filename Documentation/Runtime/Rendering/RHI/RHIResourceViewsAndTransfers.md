@@ -58,6 +58,11 @@ default for depth/stencil. Cube and cube-array views take cube indices
 in the builder. The resolved range counts physical faces. A single cube
 view can select one aligned six-face group from a cube array. Use a 2D
 view for one face and a 2D array for consecutive physical layers.
+Vulkan forwards the resolved physical range to `eCubeArray`, `eCube`,
+`e2DArray` or `e2D` views without rescaling. For example, cube index 1
+spans layers 6 through 11. Its +Z face is layer 10 for a 2D UAV, copy
+region or subresource barrier. Within a view restricted to that cube and
+mip 1, sampling starts at cube index 0 and LOD 0.
 
 A storage view selects one color mip, default zero. Cube resources default
 to a writable 2D array. RDG lowers one writable face to 2D and tracks

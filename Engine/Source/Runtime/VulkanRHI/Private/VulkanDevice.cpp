@@ -458,6 +458,7 @@ namespace Durin::VulkanRHI
 
 		vk::PhysicalDeviceFeatures DeviceFeatures;
 		const vk::PhysicalDeviceFeatures AvailableFeatures = Gpu.getFeatures();
+		DeviceFeatures.imageCubeArray = AvailableFeatures.imageCubeArray;
 		DeviceFeatures.fillModeNonSolid = AvailableFeatures.fillModeNonSolid;
 		DeviceFeatures.independentBlend = AvailableFeatures.independentBlend;
 		DeviceFeatures.depthClamp = AvailableFeatures.depthClamp;

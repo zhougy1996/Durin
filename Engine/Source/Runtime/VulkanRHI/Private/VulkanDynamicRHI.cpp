@@ -88,6 +88,9 @@ namespace Durin::VulkanRHI
 			| ERHITextureDimensionFlags::Texture2DArray
 			| ERHITextureDimensionFlags::Texture3D
 			| ERHITextureDimensionFlags::TextureCube;
+		const vk::PhysicalDeviceFeatures Features = Device->GetGpu().getFeatures();
+		if (Features.imageCubeArray)
+			CapabilityCandidate.SupportedTextureDimensions |= ERHITextureDimensionFlags::TextureCubeArray;
 		CapabilityCandidate.MaxTextureDimension2D = Limits.maxImageDimension2D;
 		CapabilityCandidate.MaxTextureDimension3D = Limits.maxImageDimension3D;
 		CapabilityCandidate.MaxTextureDimensionCube = Limits.maxImageDimensionCube;
@@ -122,7 +125,6 @@ namespace Durin::VulkanRHI
             && (Float16 & (Sampled | vk::FormatFeatureFlagBits::eStorageImage)) == (Sampled | vk::FormatFeatureFlagBits::eStorageImage)
             && Limits.maxComputeWorkGroupInvocations >= 64 && Limits.maxComputeWorkGroupSize[0] >= 8
             && Limits.maxComputeWorkGroupSize[1] >= 8 && Limits.maxImageDimensionCube >= 512;
-        const vk::PhysicalDeviceFeatures Features = Device->GetGpu().getFeatures();
 		CapabilityCandidate.bSupportsNonSolidFill = Features.fillModeNonSolid == vk::True;
 		CapabilityCandidate.bSupportsDepthClamp = Features.depthClamp == vk::True;
 		CapabilityCandidate.bSupportsWideLines = Features.wideLines == vk::True;

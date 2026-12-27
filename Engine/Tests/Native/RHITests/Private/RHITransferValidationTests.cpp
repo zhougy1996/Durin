@@ -224,6 +224,21 @@ namespace Durin
 		ASSERT_FALSE(BufferCopiesResult);
 	}
 
+	TEST(FRHITransferValidationTests, CopiesSingleCubeMipIntoSecondCubeSlot)
+	{
+		FRHITexture Source(FRHITextureCreateDesc::CreateCube("Filtered")
+			.SetExtent(8).SetNumMips(2).SetFormat(EPixelFormat::RGBA16_FLOAT)
+			.SetFlags(ETextureCreateFlags::SourceCopy));
+		FRHITexture Destination(FRHITextureCreateDesc::CreateCubeArray("Captures")
+			.SetExtent(8).SetNumMips(2).SetArraySize(12).SetFormat(EPixelFormat::RGBA16_FLOAT)
+			.SetFlags(ETextureCreateFlags::DestinationCopy));
+		std::array Regions{FRHITextureCopyRegion{.SourceMip = 1, .DestinationMip = 1,
+			.DestinationFirstArrayLayer = 6, .NumArrayLayers = 6, .Extent = {4, 4, 1}}};
+		EXPECT_TRUE(ValidateTextureCopies(&Source, &Destination, Regions));
+		++Regions[0].DestinationFirstArrayLayer;
+		EXPECT_FALSE(ValidateTextureCopies(&Source, &Destination, Regions));
+	}
+
 	TEST(FRHITransferValidationTests, AcceptsArrayTextureCopiesWithinLayerBounds)
 	{
 		for (const bool bCubeArray : {false, true})

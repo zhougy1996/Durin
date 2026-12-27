@@ -604,11 +604,11 @@ namespace Durin::VulkanRHI
 			const FRHICapabilities* Capabilities = GDynamicRHI->RHIGetCapabilities();
 			ASSERT_NE(Capabilities, nullptr);
 			EXPECT_EQ(Capabilities->FeatureLevel, ERHIFeatureLevel::ES3_1);
-			EXPECT_EQ(Capabilities->SupportedTextureDimensions,
+			EXPECT_TRUE(EnumHasAllFlags(Capabilities->SupportedTextureDimensions,
 				ERHITextureDimensionFlags::Texture2D
 					| ERHITextureDimensionFlags::Texture2DArray
 					| ERHITextureDimensionFlags::Texture3D
-					| ERHITextureDimensionFlags::TextureCube);
+					| ERHITextureDimensionFlags::TextureCube));
 			EXPECT_GE(Capabilities->MaxTextureDimension2D, 1u);
 			EXPECT_GE(Capabilities->MaxTextureDimension3D, 1u);
 			EXPECT_GE(Capabilities->MaxTextureDimensionCube, 1u);
@@ -658,23 +658,19 @@ namespace Durin::VulkanRHI
 					<< static_cast<uint32>(Format);
 			}
 
-			const std::array DeferredDescriptions{
-				FRHITextureCreateDesc::CreateCubeArray("DeferredCubeArray")
-					.SetExtent(4).SetFormat(EPixelFormat::RGBA8_UNORM),
-			};
-			FRHICommandListImmediate& RHICmdList = FRHICommandListImmediate::Get();
-			for (const FRHITextureCreateDesc& Desc : DeferredDescriptions)
-			{
-				SCOPED_TRACE(static_cast<uint32>(Desc.Dimension));
-				EXPECT_FALSE(GDynamicRHI->RHIIsTextureSupported(Desc));
-				EXPECT_DEATH((void)(GDynamicRHI->RHICreateTexture(RHICmdList, Desc)), "RHI terminal failure");
-			}
+			const auto Cubes = FRHITextureCreateDesc::CreateCubeArray("SampledCubes")
+				.SetExtent(4).SetArraySize(12).SetFormat(EPixelFormat::RGBA8_UNORM)
+				.SetFlags(ETextureCreateFlags::ShaderResource);
+			EXPECT_EQ(GDynamicRHI->RHIIsTextureSupported(Cubes), EnumHasAnyFlags(
+				Capabilities->SupportedTextureDimensions, ERHITextureDimensionFlags::TextureCubeArray));
 
+			FRHICommandListImmediate& RHICmdList = FRHICommandListImmediate::Get();
 			FRHITextureCreateDesc Oversized = Texture2D;
 			Oversized.SetExtent(static_cast<int32>(Capabilities->MaxTextureDimension2D + 1), 1);
 			const auto TextureCreateDescResult = ValidateTextureCreateDesc(Oversized);
 			ASSERT_TRUE(TextureCreateDescResult) << ToString(TextureCreateDescResult.error());
 			EXPECT_FALSE(GDynamicRHI->RHIIsTextureSupported(Oversized));
+			EXPECT_DEATH((void)GDynamicRHI->RHICreateTexture(RHICmdList, Oversized), "RHI terminal failure");
 
 			FTextureRHIRef Created2D = GDynamicRHI->RHICreateTexture(RHICmdList, Texture2D);
 			FTextureRHIRef Created2DArray =

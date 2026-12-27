@@ -44,10 +44,6 @@ namespace Durin::VulkanRHI
 	static auto BuildTextureImageCreateInfo(const FRHITextureCreateDesc& CreateDesc)
 		-> vk::ImageCreateInfo
 	{
-		check(CreateDesc.Dimension == ETextureDimension::Texture2D
-			|| CreateDesc.Dimension == ETextureDimension::Texture2DArray
-			|| CreateDesc.Dimension == ETextureDimension::Texture3D
-			|| CreateDesc.Dimension == ETextureDimension::TextureCube);
 		vk::ImageUsageFlags Usage{};
 		if (EnumHasAnyFlags(CreateDesc.Flags, ETextureCreateFlags::ShaderResource))
 		{
@@ -88,7 +84,7 @@ namespace Durin::VulkanRHI
 			.setUsage(Usage)
 			.setSharingMode(vk::SharingMode::eExclusive)
 			.setInitialLayout(vk::ImageLayout::eUndefined);
-		if (CreateDesc.Dimension == ETextureDimension::TextureCube)
+		if (CreateDesc.Dimension == ETextureDimension::TextureCube || CreateDesc.Dimension == ETextureDimension::TextureCubeArray)
 		{
 			Result.setFlags(vk::ImageCreateFlagBits::eCubeCompatible);
 		}
