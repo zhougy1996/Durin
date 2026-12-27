@@ -1,6 +1,8 @@
 #include "Workspace/WorkspaceShell.h"
 
 #include "Application/MonaApplication.h"
+#include "Panels/MConsole.h"
+#include "Panels/MActivityHistory.h"
 #include "Docking/DockProjection.h"
 #include "ContentBrowser/ContentBrowserTool.h"
 #include "EditorHostWindows.h"
@@ -25,6 +27,8 @@ namespace Durin::MainFrame
 				Session->SetPanelOpener({});
 				Session->PresentRetained(false);
 			}
+		if (ConsoleWindow) Retire(ConsoleWindow);
+		if (ActivityWindow) Retire(ActivityWindow);
 		for (const auto& Area : Areas) Retire(Area.Window);
 		if (PreviousContent)
 		{
@@ -165,6 +169,67 @@ namespace Durin::MainFrame
 		return true;
 	}
 
+	auto FWorkspaceShell::InitializeTools(const std::shared_ptr<FConsoleSession>& Session, DEditorEngine& Editor) -> void
+	{
+		const auto Enabled = [](const char* Key) {
+			const auto* Value = std::getenv(Key);
+			return Value && std::string_view(Value) == "1";
+		};
+		if (Session && Enabled("DURIN_MONA_CONSOLE"))
+		{
+			Console = MConsole::Create(Session);
+			ConsoleBody = std::make_shared<MWidgetDrawer>([Weak = weak_from_this()] {
+				auto Self = Weak.lock();
+				if (!Self) return false;
+				if (Self->ConsoleWindow) Self->bCloseConsole = true;
+				else Self->PendingBrowser = EBrowserRequest::Dismiss;
+				return true;
+			});
+			ConsoleBody->AddChild(Console, FMonaBoxSize::Fill());
+		}
+		if (Enabled("DURIN_MONA_ACTIVITY")) Activity = MActivityHistory::Create(Editor);
+	}
+
+	auto FWorkspaceShell::UpdateTools(bool& OpenConsole, bool& OpenActivity) -> void
+	{
+		auto Present = [&](std::shared_ptr<MWindow>& Window, const std::shared_ptr<MWidget>& Body,
+			const char* Title, bool& Open, bool FWorkspaceShell::*Closing) {
+			if (std::exchange(this->*Closing, false) && Window)
+			{
+				Window->SetContent({});
+				Retire(Window);
+				Window.reset();
+			}
+			if (!Open || !Body) return;
+			if (!Window)
+			{
+				auto Panel = std::make_shared<MWindow>();
+				Panel->SetTitle(Title);
+				if (!MountEditorWindow(Panel, Body, {840, 460}, {620, 240})) return;
+				Panel->SetCloseRequestHandler([Weak = weak_from_this(), Closing] {
+					if (auto Self = Weak.lock()) Self.get()->*Closing = true;
+				});
+				Window = std::move(Panel);
+			}
+			Open = false;
+			if (Window->IsMinimized()) Window->RestoreWindow();
+			Window->ShowWindow();
+			Window->GetNativeWindow()->Focus();
+		};
+		const bool FocusConsole = OpenConsole;
+		Present(ConsoleWindow, ConsoleBody, "Durin - Console", OpenConsole, &FWorkspaceShell::bCloseConsole);
+		if (FocusConsole && ConsoleWindow) Console->FocusInput();
+		if (OpenConsole)
+		{
+			ConsoleBody.reset();
+			Console.reset();
+		}
+		Present(ActivityWindow, Activity, "Durin - Activity History", OpenActivity, &FWorkspaceShell::bCloseActivity);
+		if (OpenActivity) Activity.reset();
+		if (Console && (bConsoleDrawer || ConsoleWindow)) Console->Refresh();
+		if (ActivityWindow) Activity->Refresh();
+	}
+
 	auto FWorkspaceShell::UpdateBrowser(EBrowserRequest Request, const std::function<Dock::FEnvironment()>& Environment) -> void
 	{
 		using enum EBrowserRequest;
@@ -173,7 +238,29 @@ namespace Durin::MainFrame
 		auto Edit = std::exchange(HostEdit, {});
 		const auto Native = Windows.Primary->GetNativeWindow();
 		bool FocusSearch = false;
-		if (!DrawerView && !IsDocked()) BrowserBody->RememberFocus(*HostSlot);
+		if (!DrawerView && !bConsoleDrawer) BrowserBody->RememberFocus(*HostSlot);
+		const bool OpenConsole = Request == ToggleConsole && !bConsoleDrawer;
+		if (OpenConsole && DrawerView && !Browser->CanYield()) Request = None;
+		else if (Request == ToggleConsole) Request = bConsoleDrawer ? Dismiss : SwitchTool;
+		auto FinishDrawer = [&] {
+			if (Request == ToggleDrawer || Request == Dismiss)
+			{
+				auto Previous = PreviousWindow.lock();
+				if (Previous && Previous != Native && Previous->IsVisible()) Previous->Focus();
+				else if (!BrowserBody->RestoreFocus(*HostSlot)) Focus(Preferred);
+			}
+			PreviousWindow.reset();
+			BrowserBody->ClearReturnFocus();
+		};
+		const bool LostFocus = !Native->IsFocused() || (!DrawerSlot->HasFocusWithin() && !StatusBar->IsChoosingDrawer());
+		const bool SwitchingToBrowser = bConsoleDrawer && (Request == ToggleDrawer || Request == Reveal) && !IsDocked();
+		if (bConsoleDrawer && (Request != None || Edit || LostFocus))
+		{
+			DrawerSlot->SetContent({});
+			DrawerSlot->SetCollapsed(true);
+			bConsoleDrawer = false;
+			if (!SwitchingToBrowser) FinishDrawer();
+		}
 		if (Request == ToggleDock)
 		{
 			if (IsDocked()) Edit = Dock::FEdit{Dock::EAction::Hide, BrowserKey};
@@ -191,22 +278,14 @@ namespace Durin::MainFrame
 			else FocusSearch = Edit->Action != Dock::EAction::Resize;
 		}
 		else if (DrawerView && (Request == ToggleDrawer || Request == Dismiss || Request == SwitchTool ||
-			(Request == None && Browser->CanYield() && (!Native->IsFocused() ||
-				(!DrawerSlot->HasFocusWithin() && !StatusBar->IsChoosingDrawer())))))
+			(Request == None && Browser->CanYield() && LostFocus)))
 		{
 			const FDockProjection::FTransfer Close{DrawerSlot.get(), DrawerView.get(), nullptr};
 			if (FDockProjection::Transfer({&Close, 1}, {}))
 			{
 				DrawerView.reset();
 				DrawerSlot->SetCollapsed(true);
-				if (Request == ToggleDrawer || Request == Dismiss)
-				{
-					auto Previous = PreviousWindow.lock();
-					if (Previous && Previous != Native && Previous->IsVisible()) Previous->Focus();
-					else if (!BrowserBody->RestoreFocus(*HostSlot)) Focus(Preferred);
-				}
-				PreviousWindow.reset();
-				BrowserBody->ClearReturnFocus();
+				if (!OpenConsole) FinishDrawer();
 			}
 		}
 		else if (Request == ToggleDrawer || Request == Reveal)
@@ -216,7 +295,7 @@ namespace Durin::MainFrame
 				auto Next = ProjectHost(Dock::Stack(BrowserKey), true);
 				if (Next && Next->Mount(*DrawerSlot))
 				{
-					PreviousWindow = Mona::FMonaApplication::Get().GetFocusedWindow();
+					if (!SwitchingToBrowser) PreviousWindow = Mona::FMonaApplication::Get().GetFocusedWindow();
 					DrawerView = std::move(Next);
 					DockButton->SetCollapsed(false);
 					DrawerSlot->SetCollapsed(false);
@@ -224,7 +303,16 @@ namespace Durin::MainFrame
 			}
 			FocusSearch = IsBrowsing();
 		}
-		if (DrawerView) DrawerSlot->SetConstraints({}, {.Override = std::min(Windows.Primary->GetWindowGeometryInScreen().GetLogicalSize().y * .55f, 440.f)});
+		if (OpenConsole && !DrawerView && !Edit && ConsoleBody && DrawerSlot->SetContent(ConsoleBody))
+		{
+			if (PreviousWindow.expired()) PreviousWindow = Mona::FMonaApplication::Get().GetFocusedWindow();
+			bConsoleDrawer = true;
+			DrawerSlot->SetCollapsed(false);
+			if (Windows.Primary->IsMinimized()) Windows.Primary->RestoreWindow();
+			if (!Native->IsFocused()) Native->Focus();
+			Console->FocusInput();
+		}
+		if (DrawerView || bConsoleDrawer) DrawerSlot->SetConstraints({}, {.Override = std::min(Windows.Primary->GetWindowGeometryInScreen().GetLogicalSize().y * .55f, 440.f)});
 		if (FocusSearch && Windows.Primary->IsMinimized()) Windows.Primary->RestoreWindow();
 		if (FocusSearch && !Native->IsFocused()) Native->Focus();
 		// Detached updates release cached preview bindings before the hidden controller tick.

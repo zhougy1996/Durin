@@ -15,7 +15,7 @@ namespace Durin::MainFrame
 	auto FConsoleRecordModel::AddLog(FLogRecord Record) -> void
 	{
 		Records.push_back({EConsoleRecordType::Log, std::move(Record), {}});
-		Trim();
+		FinishAppend();
 	}
 
 	auto FConsoleRecordModel::AddText(EConsoleRecordType Type, std::string Text) -> void
@@ -27,7 +27,7 @@ namespace Durin::MainFrame
 			std::string Line = Text.substr(LineStart, LineEnd - LineStart);
 			if (!Line.empty() && Line.back() == '\r') Line.pop_back();
 			Records.push_back({Type, {}, std::move(Line)});
-			Trim();
+			FinishAppend();
 			if (LineEnd == std::string::npos || LineEnd + 1 == Text.size()) break;
 			LineStart = LineEnd + 1;
 		}
@@ -45,8 +45,9 @@ namespace Durin::MainFrame
 		Records.clear();
 	}
 
-	auto FConsoleRecordModel::Trim() -> void
+	auto FConsoleRecordModel::FinishAppend() -> void
 	{
+		Records.back().Id = NextId++;
 		while (Records.size() > MaxRecords)
 			Records.pop_front();
 	}

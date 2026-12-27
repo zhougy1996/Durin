@@ -688,6 +688,9 @@ durin_add_native_test(EditorHostToolTests
 	SOURCES Private/ConsoleRecordModelTests.cpp Private/EditorHostToolTests.cpp Private/ConsoleToolAdapterTests.cpp Private/Editor/LevelAssetEditorTests.cpp
 	PRIVATE_SOURCES
 		${_durin_main_frame_private}/Panels/ConsoleRecordModel.cpp
+		${_durin_main_frame_private}/Panels/ConsoleSession.cpp
+		${_durin_main_frame_private}/Panels/MConsole.cpp
+		${_durin_main_frame_private}/Panels/MActivityHistory.cpp
 		${_durin_main_frame_private}/Panels/ConsoleToolAdapter.cpp
 		${_durin_main_frame_private}/Panels/ConsoleToolArguments.cpp
 		${_durin_main_frame_private}/Settings/EditorSettingsWindow.cpp

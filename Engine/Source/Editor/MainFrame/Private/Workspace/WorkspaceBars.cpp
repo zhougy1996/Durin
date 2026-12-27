@@ -93,6 +93,7 @@ namespace Durin::MainFrame
 		Panels.push_back({[] { return FMonaMenuEntry{"Reset Level Layout"}; },
 			[Weak] { if (auto Self = Weak.lock()) Self->Request({Dock::EAction::Reset}); }});
 		Panels.push_back({[] { return FMonaMenuEntry{"Editor Tools"}; }, Reveal});
+		if (Console) Panels.push_back(Command("MainFrame", "Console"));
 		if (Browser) Panels.push_back(Command("MainFrame", "Browser"));
 		Panels.push_back(Command("MainFrame", "SwitchWorkspace"));
 		Group("Window", std::move(Panels));

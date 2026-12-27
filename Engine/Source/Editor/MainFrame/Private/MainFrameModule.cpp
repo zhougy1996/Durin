@@ -197,7 +197,7 @@ namespace Durin::MainFrame
 		std::shared_ptr<FAssetCompatibilityWindow> AssetCompatibilityWindow;
 		FLevelEditorModule* LevelEditorModule = nullptr;
 		std::unique_ptr<ContentBrowser::IContentBrowserTool> ContentBrowserTool;
-		std::unique_ptr<FConsolePanel> Console;
+		std::shared_ptr<FConsolePanel> Console;
 		std::unique_ptr<FPythonScriptPanel> PythonScripts;
 		std::unique_ptr<FEditorNotificationOverlay> Activity;
 	};
@@ -402,7 +402,7 @@ namespace Durin::MainFrame
 							Drawer.IsOpen() && DrawerTool == EMainFrameDrawerTool::ContentBrowser;
 					});
 				Add("ConsoleDrawer", "Console", [this] { RequestedDrawer = EMainFrameDrawerTool::Console; }, {}, {},
-					[this] { return Drawer.IsOpen() && DrawerTool == EMainFrameDrawerTool::Console; });
+					[this] { return bConsoleDrawer || (Drawer.IsOpen() && DrawerTool == EMainFrameDrawerTool::Console); });
 				Add("Export", "Export Game...", [this] { bExportOpen = !bExportOpen; }, {}, {}, [this] { return bExportOpen; });
 				Add("SaveAll", "Save All Packages", [] { DEditorLoadingAndSavingUtils::SaveDirtyPackagesWithDialog(true, true); }, {},
 					[] { return GEditor && GEditor->GetCapabilities().bEditWorld && GEditor->CanTransact(); });
@@ -414,7 +414,10 @@ namespace Durin::MainFrame
 					if (bRetainedBrowser) bToggleDock = true;
 					else bContentBrowserOpen = !bContentBrowserOpen;
 				}, {}, {}, [this] { return bRetainedBrowser ? bRetainedBrowserDocked : bContentBrowserOpen; });
-				Add("Console", "Console", [this] { bConsoleOpen = !bConsoleOpen; }, {}, {}, [this] { return bConsoleOpen; });
+				Add("Console", "Console", [this] {
+					if (bRetainedConsole) bConsoleWindowRequested = true;
+					else bConsoleOpen = !bConsoleOpen;
+				}, {}, {}, [this] { return bConsoleOpen || bConsoleWindow; });
 				Add("Python", "Python Scripts", [this] { bPythonOpen = !bPythonOpen; }, {}, {}, [this] { return bPythonOpen; });
 				Add("Activity", "Activity History", [this] { bActivityHistoryRequested = true; });
 				auto& Status = *Context->StatusBar;
@@ -464,6 +467,10 @@ namespace Durin::MainFrame
 			bool bRetainedBrowserDocked = false;
 			bool bToggleDock = false;
 			bool bFocusContentBrowser = false;
+			bool bRetainedConsole = false;
+			bool bConsoleWindowRequested = false;
+			bool bConsoleDrawer = false;
+			bool bConsoleWindow = false;
 			bool bConsoleOpen = false;
 			bool bPythonOpen = false;
 			bool bActivityHistoryRequested = false;
@@ -522,6 +529,7 @@ namespace Durin::MainFrame
 					Browser = Context.ContentBrowserTool->CreateRetainedBrowser();
 					if (!Browser) return false;
 				}
+				Shell->InitializeTools(Browser ? Context.Console : nullptr, *GEditor);
 				if (!Shell->Mount(*Context.HostDock, std::move(Browser), Owner, DockEnvironment(*Context.Windows.Primary))) return false;
 				Context.Shell = std::move(Shell);
 				DURIN_INFO("Mounted Mona Level workspace.");
@@ -631,17 +639,34 @@ namespace Durin::MainFrame
 			}
 			// Service the shared controller even when Editor Tools will skip its ImGui frame.
 			const bool HadRetainedBrowser = ViewState.bRetainedBrowser;
+			const bool HadRetainedConsole = ViewState.bRetainedConsole;
+			ViewState.bRetainedConsole = Context.Shell && Context.Shell->HasConsole();
 			ViewState.bRetainedBrowser = Context.Shell && Context.Shell->HasBrowser();
 			if (ViewState.bRetainedBrowser)
 			{
 				using ERequest = FWorkspaceShell::EBrowserRequest;
 				auto Request = ERequest::None;
+				if (!HadRetainedConsole && ViewState.bRetainedConsole && ViewState.Drawer.IsOpen() &&
+					ViewState.DrawerTool == EMainFrameDrawerTool::Console)
+				{
+					ViewState.Drawer.Reset();
+					Request = ERequest::ToggleConsole;
+				}
 				if (ViewState.RequestedDrawer == EMainFrameDrawerTool::ContentBrowser)
 				{
 					ViewState.RequestedDrawer.reset();
 					Request = ERequest::ToggleDrawer;
 				}
+				else if (ViewState.bRetainedConsole && ViewState.RequestedDrawer == EMainFrameDrawerTool::Console)
+				{
+					ViewState.RequestedDrawer.reset();
+					if (Context.Shell->ShowsConsoleWindow()) ViewState.bConsoleWindowRequested = true;
+					else Request = ERequest::ToggleConsole;
+				}
 				else if (ViewState.RequestedDrawer || ViewState.bActivityHistoryRequested) Request = ERequest::SwitchTool;
+				if (ViewState.bRetainedConsole && std::exchange(ViewState.bConsoleOpen, false))
+					ViewState.bConsoleWindowRequested = true;
+				if (ViewState.bConsoleWindowRequested) Request = ERequest::SwitchTool;
 				if (std::exchange(ViewState.bToggleDock, false)) Request = ERequest::ToggleDock;
 				if (std::exchange(ViewState.bContentBrowserOpen, false) || (!HadRetainedBrowser &&
 					ViewState.Drawer.IsOpen() && ViewState.DrawerTool == EMainFrameDrawerTool::ContentBrowser))
@@ -660,11 +685,19 @@ namespace Durin::MainFrame
 				if (ViewState.bRetainedBrowserVisible != std::exchange(ViewState.bToggleDock, false)) Context.bRevealContentBrowser = true;
 				ViewState.bRetainedBrowserVisible = ViewState.bRetainedBrowserDocked = false;
 			}
+			if (Context.Shell && Context.Shell->HasActivity() && Context.Activity->TakeHistoryWindow())
+				ViewState.bActivityHistoryRequested = true;
+			if (Context.Shell)
+				Context.Shell->UpdateTools(ViewState.bConsoleWindowRequested, ViewState.bActivityHistoryRequested);
+			ViewState.bConsoleDrawer = Context.Shell && Context.Shell->ShowsConsoleDrawer();
+			ViewState.bConsoleWindow = Context.Shell && Context.Shell->ShowsConsoleWindow();
+			const bool FallbackConsole = std::exchange(ViewState.bConsoleWindowRequested, false);
+			if (FallbackConsole) ViewState.bConsoleOpen = true;
 			// Decide visibility before the immediate backend samples its windows.
 			const auto& Tools = Context.Windows.Tools;
 			const bool Hidden = !Tools->GetNativeWindow()->IsVisible() || Tools->IsMinimized();
 			const auto Closing = Editors.GetNextCloseToolkit();
-			if (ViewState.RequestedDrawer || Context.bRevealContentBrowser || ViewState.bActivityHistoryRequested
+			if (FallbackConsole || ViewState.RequestedDrawer || Context.bRevealContentBrowser || ViewState.bActivityHistoryRequested
 				|| (Hidden && Closing && !Closing->UsesNativeWindow()))
 			{
 				if (Hidden && ViewState.RequestedDrawer) ViewState.Drawer.Reset();
@@ -1466,7 +1499,8 @@ namespace Durin::MainFrame
 				// Reappearing toolkit windows take focus later in this frame. Let them
 				// restore their tabs before opening a drawer that dismisses on focus loss.
 				if (!ImGui::IsWindowAppearing() &&
-					(!ViewState.bRetainedBrowser || ViewState.RequestedDrawer != EMainFrameDrawerTool::ContentBrowser))
+					(!ViewState.bRetainedBrowser || ViewState.RequestedDrawer != EMainFrameDrawerTool::ContentBrowser) &&
+					(!ViewState.bRetainedConsole || ViewState.RequestedDrawer != EMainFrameDrawerTool::Console))
 					if (auto Tool = std::exchange(ViewState.RequestedDrawer, std::nullopt)) ToggleDrawer(*Tool);
 			}
 
@@ -1633,7 +1667,7 @@ namespace Durin
 			DURIN_WARN("Could not load the editor branding texture: {}", BrandTextureError);
 		Context.AssetCompatibilityWindow =
 			std::make_shared<FAssetCompatibilityWindow>();
-		Context.Console = std::make_unique<FConsolePanel>(Editor);
+		Context.Console = std::make_shared<FConsolePanel>(Editor);
 		Context.PythonScripts = std::make_unique<FPythonScriptPanel>(Editor);
 		Context.Activity = std::make_unique<FEditorNotificationOverlay>();
 		Context.Activity->Tick(Editor.GetNotificationManager(), *Editor.GetTransactor());
@@ -1814,6 +1848,7 @@ namespace Durin
 				.Type = ENotificationType::Warning, .Message = "Some asset editors could not be restored."});
 		}
 		ObserveMainWindowState(*Context->MainFrameSettings, *Context->Windows.Primary);
+		Context->Console->Tick();
 		Context->AssetCompatibilityWindow->Tick(FPaths::ProjectFile(), Editor->GetCapabilities().bEditWorld && Editor->CanTransact());
 		if (auto* Editors = Context->AssetEditors.Get(); Editors && Context->View)
 		{
@@ -1826,7 +1861,6 @@ namespace Durin
 			ProcessExit(*Context, true);
 		}
 		Context->PythonScripts->Tick();
-		Context->Console->Tick();
 		Context->Activity->Tick(Editor->GetNotificationManager(), *Editor->GetTransactor());
 	}
 

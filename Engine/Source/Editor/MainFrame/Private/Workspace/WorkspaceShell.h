@@ -8,6 +8,7 @@
 namespace Durin
 {
 	namespace ContentBrowser { class IRetainedBrowser; }
+	class DEditorEngine;
 	class FGenericWindow;
 	class FStatusBar;
 	class MWidgetDrawer;
@@ -21,6 +22,9 @@ namespace Durin
 namespace Durin::MainFrame
 {
 	class FEditorHostWindows;
+	class FConsoleSession;
+	class MConsole;
+	class MActivityHistory;
 
 	// Bound to one Level session. Window callbacks never own the session or the shell.
 	class FWorkspaceShell final : public std::enable_shared_from_this<FWorkspaceShell>
@@ -29,7 +33,13 @@ namespace Durin::MainFrame
 		FWorkspaceShell(FEditorHostWindows& InWindows, FDockSettings& InLevel)
 			: Windows(InWindows), Level(InLevel) {}
 		~FWorkspaceShell();
-		enum class EBrowserRequest { None, ToggleDrawer, ToggleDock, Reveal, Dismiss, SwitchTool };
+		enum class EBrowserRequest { None, ToggleConsole, ToggleDrawer, ToggleDock, Reveal, Dismiss, SwitchTool };
+		auto InitializeTools(const std::shared_ptr<FConsoleSession>& Session, DEditorEngine& Editor) -> void;
+		auto HasActivity() const -> bool { return Activity != nullptr; }
+		auto HasConsole() const -> bool { return Console != nullptr; }
+		auto ShowsConsoleDrawer() const -> bool { return bConsoleDrawer; }
+		auto ShowsConsoleWindow() const -> bool { return ConsoleWindow != nullptr; }
+		auto UpdateTools(bool& OpenConsole, bool& OpenActivity) -> void;
 		auto UpdateBrowser(EBrowserRequest Request, const std::function<Dock::FEnvironment()>& Environment) -> void;
 		auto ResetHost() -> void { HostEdit = Dock::FEdit{Dock::EAction::Reset}; }
 		auto HasBrowser() const -> bool { return Browser != nullptr; }
@@ -86,7 +96,13 @@ namespace Durin::MainFrame
 		std::weak_ptr<FGenericWindow> PreviousWindow;
 		std::shared_ptr<FStatusBar> StatusBar;
 		std::shared_ptr<MWidget> LevelBody;
-		std::shared_ptr<MWidgetDrawer> BrowserBody;
+		std::shared_ptr<MConsole> Console;
+		std::shared_ptr<MActivityHistory> Activity;
+		std::shared_ptr<MWidgetDrawer> ConsoleBody, BrowserBody;
+		std::shared_ptr<MWindow> ConsoleWindow, ActivityWindow;
+		bool bConsoleDrawer = false;
+		bool bCloseConsole = false;
+		bool bCloseActivity = false;
 		std::shared_ptr<MButton> DockButton;
 		std::shared_ptr<MSizeBox> HostSlot, DrawerSlot;
 		std::shared_ptr<FDockProjection> HostView, DrawerView;

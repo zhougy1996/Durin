@@ -1,58 +1,15 @@
-#include "Asset/Redirector.h"
-#include "Asset/Load.h"
-#include "DObject/Package.h"
 #include "Panels/ConsolePanel.h"
-#include "Panels/ConsoleToolAdapter.h"
-
-#include "AssetRegistry/Catalog.h"
-#include "AssetTools/IAssetTools.h"
-#include "Editor/EditorEngine.h"
-
 #include "Panels/ConsolePanelLayout.h"
-#include "Panels/ConsoleRecordModel.h"
-
 #include "Icons/FontAwesomeIcons.h"
-#include "Logging/Logger.h"
-#include "Misc/StringHelper.h"
 #include "MonaImGui.h"
 
 namespace Durin::MainFrame
 {
-	// Retains console input and filtering state across panel reconstruction.
-	struct FConsolePanelState
-	{
-		std::atomic<bool> bClearRequested = false;
-		FConsoleRecordModel Records;
-	};
-
 	namespace
 	{
-		constexpr size_t MaxCommandHistory = 100;
-
 		auto DrawToolbarIconButton(const char* Icon, const char* Id) -> bool
 		{
 			return MonaImGui::ToolbarIconButton(Icon, Id);
-		}
-
-		constexpr auto AccumulateConsoleUnreadImportantRecord(
-			uint32 CurrentCount, ELogLevel Level) -> uint32
-		{
-			if (Level < ELogLevel::Warn) return CurrentCount;
-			return CurrentCount >= 999 ? 999 : CurrentCount + 1;
-		}
-
-		auto LevelName(ELogLevel Level) -> const char*
-		{
-			switch (Level)
-			{
-			case ELogLevel::Trace: return "Trace";
-			case ELogLevel::Debug: return "Debug";
-			case ELogLevel::Info: return "Info";
-			case ELogLevel::Warn: return "Warn";
-			case ELogLevel::Error: return "Error";
-			case ELogLevel::Fatal: return "Fatal";
-			default: return "Unknown";
-			}
 		}
 
 		auto LevelInitial(ELogLevel Level) -> const char*
@@ -81,31 +38,6 @@ namespace Durin::MainFrame
 			case ELogLevel::Fatal: return MonaImGui::GetThemeColor(MonaImGui::EUIThemeColor::Error);
 			default: return {1.0f, 1.0f, 1.0f, 1.0f};
 			}
-		}
-
-		auto FormatTime(const FLogRecord& Record) -> std::array<char, 16>
-		{
-			const std::time_t Time = std::chrono::system_clock::to_time_t(Record.Timestamp);
-			std::tm LocalTime{};
-#ifdef _WIN32
-			localtime_s(&LocalTime, &Time);
-#else
-			localtime_r(&Time, &LocalTime);
-#endif
-			std::array<char, 16> TimeText{};
-			std::strftime(TimeText.data(), TimeText.size(), "%H:%M:%S", &LocalTime);
-			return TimeText;
-		}
-
-		auto FormatLog(const FLogRecord& Record) -> std::string
-		{
-			const std::array<char, 16> TimeText = FormatTime(Record);
-			return std::format("[{}][{}][{}] {}", TimeText.data(), LevelName(Record.Level), Record.GetCategory(), Record.Message);
-		}
-
-		auto FormatConsoleRecord(const FConsoleRecord& Record) -> std::string
-		{
-			return Record.Type == EConsoleRecordType::Log ? FormatLog(Record.Log) : Record.Text;
 		}
 
 		auto MeasureLogPrefixWidth(const FLogRecord& Record) -> float
@@ -202,88 +134,6 @@ namespace Durin::MainFrame
 			ImGui::PopStyleColor();
 		}
 
-		auto CommonPrefix(const std::vector<std::string>& Values) -> std::string
-		{
-			if (Values.empty()) return {};
-			std::string Prefix = Values.front();
-			for (size_t Index = 1; Index < Values.size(); ++Index)
-			{
-				size_t Length = 0;
-				while (Length < Prefix.size() && Length < Values[Index].size()
-					&& StringUtils::ToLowerAscii(Prefix[Length])
-						== StringUtils::ToLowerAscii(Values[Index][Length]))
-					++Length;
-				Prefix.resize(Length);
-			}
-			return Prefix;
-		}
-	} // namespace
-
-	FConsolePanel::FConsolePanel(DEditorEngine& Editor)
-		: ToolAdapter(std::make_unique<FConsoleToolAdapter>(Editor)), State(std::make_shared<FConsolePanelState>())
-	{
-		const std::weak_ptr<FConsolePanelState> WeakState = State;
-		ClearCommandHandle = FConsoleCommandRegistry::Get().RegisterCommand({"clear", "Clears the editor console.", "clear", [WeakState](std::span<const std::string> Args) {
-																				 if (!Args.empty()) return FConsoleCommandResult::Failure("Usage: clear");
-																				 if (const auto SharedState = WeakState.lock())
-																				 {
-																					 SharedState->bClearRequested.store(true, std::memory_order_release);
-																				 }
-																				 return FConsoleCommandResult::Success();
-											 }});
-		AssetFixUpCommandHandle = FConsoleCommandRegistry::Get().RegisterCommand({
-			"asset.fixup_redirectors",
-			"Fixes every project redirector without source-control automation.",
-			"asset.fixup_redirectors [rewrite-only|rewrite-and-delete]",
-			[](std::span<const std::string> Args) {
-				if (Args.size() > 1 || (!Args.empty() && Args[0] != "rewrite-only"
-					&& Args[0] != "rewrite-and-delete"))
-					return FConsoleCommandResult::Failure(
-						"Usage: asset.fixup_redirectors [rewrite-only|rewrite-and-delete]");
-				if (!GEditor)
-					return FConsoleCommandResult::Failure(
-						"The editor transactor is unavailable.");
-				std::vector<FPackagePath> Redirectors;
-				for (const auto& [Path, Data] : CaptureAssetCatalogSnapshot().Assets)
-					if ((!Data.TopLevelAssets.empty() && std::ranges::any_of(Data.TopLevelAssets, &FAssetData::IsRedirector)))
-						Redirectors.push_back(Path);
-				std::ranges::sort(Redirectors,
-					[](const FPackagePath& Left, const FPackagePath& Right) {
-						return Left.GetView() < Right.GetView();
-					});
-				const bool bDelete = Args.empty() || Args[0] == "rewrite-and-delete";
-				std::string ResultError;
-				FFeedbackContext ResultFeedback({}, [&](ELogLevel Level, std::string_view Message) {
-					if (Level >= ELogLevel::Error)
-					{
-						if (!ResultError.empty()) ResultError += "\n";
-						ResultError += Message;
-					}
-				});
-				FScopedFeedbackContext Scope(ResultFeedback);
-				std::vector<DAssetRedirector*> Objects;
-				for (const auto& Path : Redirectors) if (auto* Package = LoadPackage(Path))
-					for (auto* Asset : Package->GetTopLevelAssets()) if (auto* Alias = Cast<DAssetRedirector>(Asset)) Objects.push_back(Alias);
-				IAssetTools::Get().FixupReferencers(Objects, true, bDelete ? ERedirectFixupMode::DeleteFixedUpRedirectors : ERedirectFixupMode::LeaveFixedUpRedirectors);
-				return FConsoleCommandResult::Success("Redirector fix-up request handled; diagnostics report any backend failures.");
-			}});
-	}
-
-	FConsolePanel::~FConsolePanel()
-	{
-		FConsoleCommandRegistry::Get().UnregisterCommand(AssetFixUpCommandHandle);
-		FConsoleCommandRegistry::Get().UnregisterCommand(ClearCommandHandle);
-		State.reset();
-	}
-
-	auto FConsolePanel::Tick() -> void
-	{
-		for (auto& Result : ToolAdapter->Poll())
-		{
-			State->Records.AddText(Result.bSuccess ? EConsoleRecordType::Result : EConsoleRecordType::Error, std::move(Result.Message));
-			MarkRecordsChanged(); bHasNewConsoleRecords = true;
-		}
-		bHasNewConsoleRecords = PollLogRecords(true) || bHasNewConsoleRecords;
 	}
 
 	auto FConsolePanel::DrawContents() -> void
@@ -325,7 +175,7 @@ namespace Durin::MainFrame
 				if (ImGui::Selectable(LevelName(Level), bSelected))
 				{
 					MinimumLogLevel = Level;
-					bVisibleRecordsDirty = true;
+					MarkRecordsChanged();
 				}
 				ImGui::PopStyleColor();
 				if (bSelected) ImGui::SetItemDefaultFocus();
@@ -336,7 +186,7 @@ namespace Durin::MainFrame
 			ImGui::SetTooltip("Show logs at the selected level and above. Trace shows all logs.");
 		ImGui::SameLine();
 		ImGui::SetNextItemWidth(-1.0f);
-		if (ImGui::InputTextWithHint("###ConsoleSearch", "Search output...", SearchText.data(), SearchText.size())) bVisibleRecordsDirty = true;
+		if (ImGui::InputTextWithHint("###ConsoleSearch", "Search output...", SearchText.data(), SearchText.size())) MarkRecordsChanged();
 		ImGui::Separator();
 
 		const float InputHeight = ImGui::GetFrameHeightWithSpacing() + ImGui::GetStyle().ItemSpacing.y;
@@ -361,13 +211,13 @@ namespace Durin::MainFrame
 					{
 						const size_t VisibleIndex = static_cast<size_t>(Next - VisibleRecordOffsets.begin() - 1);
 						// Keep the clicked text even if incoming records move or evict the row.
-						ContextRecordText = FormatConsoleRecord(State->Records.GetRecords()[VisibleRecordIndices[VisibleIndex]]);
+						ContextRecordText = FormatConsoleRecord(GetRecords()[VisibleRecordIndices[VisibleIndex]]);
 					}
 				}
 			}
 			if (VisibleRecordIndices.empty())
 			{
-				ImGui::TextDisabled("%s", State->Records.GetRecords().empty() ? "No console records." : "No records match the current filters.");
+				ImGui::TextDisabled("%s", GetRecords().empty() ? "No console records." : "No records match the current filters.");
 			}
 			else
 			{
@@ -379,7 +229,7 @@ namespace Durin::MainFrame
 				for (size_t VisibleIndex = Range.Begin; VisibleIndex < Range.End; ++VisibleIndex)
 				{
 					ImGui::SetCursorPosY(RecordsStartY + VisibleRecordOffsets[VisibleIndex]);
-					DrawConsoleRecord(State->Records.GetRecords()[VisibleRecordIndices[VisibleIndex]]);
+					DrawConsoleRecord(GetRecords()[VisibleRecordIndices[VisibleIndex]]);
 				}
 				ImGui::SetCursorPosY(RecordsStartY + VisibleRecordOffsets.back());
 				ImGui::Dummy(ImVec2(0.0f, 0.0f));
@@ -421,113 +271,18 @@ namespace Durin::MainFrame
 		auto* Panel = static_cast<FConsolePanel*>(Data->UserData);
 		if (Data->EventFlag == ImGuiInputTextFlags_CallbackHistory)
 		{
-			const int PreviousPosition = Panel->HistoryPosition;
-			if (Data->EventKey == ImGuiKey_UpArrow)
+			if (const auto Text = Panel->Recall(Data->EventKey == ImGuiKey_UpArrow))
 			{
-				if (Panel->HistoryPosition == -1 && !Panel->History.empty())
-					Panel->HistoryPosition = static_cast<int>(Panel->History.size()) - 1;
-				else if (Panel->HistoryPosition > 0)
-					--Panel->HistoryPosition;
-			}
-			else if (Data->EventKey == ImGuiKey_DownArrow && Panel->HistoryPosition != -1)
-			{
-				if (++Panel->HistoryPosition >= static_cast<int>(Panel->History.size())) Panel->HistoryPosition = -1;
-			}
-			if (PreviousPosition != Panel->HistoryPosition)
-			{
-				const char* Text = Panel->HistoryPosition >= 0 ? Panel->History[Panel->HistoryPosition].c_str() : "";
 				Data->DeleteChars(0, Data->BufTextLen);
-				Data->InsertChars(0, Text);
+				Data->InsertChars(0, Text->c_str());
 			}
 		}
 		else if (Data->EventFlag == ImGuiInputTextFlags_CallbackCompletion)
 		{
-			const std::string_view Input(Data->Buf, static_cast<size_t>(Data->CursorPos));
-			const size_t Space = Input.find_first_of(" \t");
-			if (Space != std::string_view::npos) return 0;
-			const std::vector<std::string> Matches = Panel->ToolAdapter->FindCompletions(Input);
-			if (Matches.empty()) return 0;
-			const std::string Completion = Matches.size() == 1 ? Matches.front() + " " : CommonPrefix(Matches);
-			if (Completion.size() > Input.size()) Data->InsertChars(Data->CursorPos, Completion.data() + Input.size(), Completion.data() + Completion.size());
-			if (Matches.size() > 1)
-			{
-				std::string Text = "Matches:";
-				for (const std::string& Match : Matches)
-					Text += " " + Match;
-				Panel->State->Records.AddText(EConsoleRecordType::Result, std::move(Text));
-				Panel->MarkRecordsChanged();
-				Panel->bHasNewConsoleRecords = true;
-				Panel->ScrollToLatestFrames = 2;
-			}
+			const auto Suffix = Panel->Complete({Data->Buf, static_cast<size_t>(Data->CursorPos)});
+			Data->InsertChars(Data->CursorPos, Suffix.c_str());
 		}
 		return 0;
-	}
-
-	auto FConsolePanel::PollLogRecords(bool bCountUnread) -> bool
-	{
-		bool bChanged = ApplyPendingRequests();
-		FLogReadResult Read = FLogger::Get().ReadRecords(NextLogSequence);
-		// Being exactly one past the newest sequence means the reader is caught up, not that the logger restarted.
-		if (Read.NewestAvailableSequence != 0 && NextLogSequence > 1 && Read.NewestAvailableSequence < NextLogSequence - 1)
-		{
-			State->Records.Clear();
-			NextLogSequence = 1;
-			EvictedLogRecordCount = 0;
-			Read = FLogger::Get().ReadRecords(NextLogSequence);
-			bChanged = true;
-		}
-		if (Read.EvictedRecordCount > 0)
-		{
-			EvictedLogRecordCount += Read.EvictedRecordCount;
-			bChanged = true;
-		}
-		bool bAddedLogs = false;
-		for (FLogRecord& Log : Read.Records)
-		{
-			if (bCountUnread)
-				UnreadImportantRecordCount = AccumulateConsoleUnreadImportantRecord(
-					UnreadImportantRecordCount, Log.Level);
-			State->Records.AddLog(std::move(Log));
-			bAddedLogs = true;
-			bChanged = true;
-		}
-		if (EvictedLogRecordCount > 0 && (Read.EvictedRecordCount > 0 || bAddedLogs))
-		{
-			// Keep the diagnostic visible after a full retained-history batch fills the model.
-			State->Records.SetHistoryGap(EvictedLogRecordCount);
-		}
-		NextLogSequence = Read.NextSequence;
-		if (bChanged) MarkRecordsChanged();
-		return bChanged;
-	}
-
-	auto FConsolePanel::ApplyPendingRequests() -> bool
-	{
-		if (!State->bClearRequested.exchange(false, std::memory_order_acq_rel)) return false;
-		State->Records.Clear();
-		EvictedLogRecordCount = 0;
-		bHasNewConsoleRecords = false;
-		UnreadImportantRecordCount = 0;
-		MarkRecordsChanged();
-		return true;
-	}
-
-	auto FConsolePanel::MarkRecordsChanged() -> void
-	{
-		bVisibleRecordsDirty = true;
-		bVisibleRecordLayoutDirty = true;
-	}
-
-	auto FConsolePanel::RefreshVisibleRecords() -> void
-	{
-		if (!bVisibleRecordsDirty) return;
-		VisibleRecordIndices.clear();
-		const std::deque<FConsoleRecord>& Records = State->Records.GetRecords();
-		VisibleRecordIndices.reserve(Records.size());
-		for (size_t Index = 0; Index < Records.size(); ++Index)
-			if (Records[Index].Matches(MinimumLogLevel, SearchText.data())) VisibleRecordIndices.push_back(Index);
-		bVisibleRecordsDirty = false;
-		bVisibleRecordLayoutDirty = true;
 	}
 
 	auto FConsolePanel::RefreshVisibleRecordLayout(float ContentWidth) -> bool
@@ -539,7 +294,7 @@ namespace Durin::MainFrame
 		VisibleRecordOffsets.clear();
 		VisibleRecordOffsets.reserve(VisibleRecordIndices.size() + 1);
 		VisibleRecordOffsets.push_back(0.0f);
-		const std::deque<FConsoleRecord>& Records = State->Records.GetRecords();
+		const std::deque<FConsoleRecord>& Records = GetRecords();
 		for (const size_t RecordIndex : VisibleRecordIndices)
 		{
 			const float Height = MeasureConsoleRecordHeight(Records[RecordIndex], ContentWidth)
@@ -554,38 +309,6 @@ namespace Durin::MainFrame
 
 	auto FConsolePanel::CopyVisibleRecords() const -> void
 	{
-		std::string ClipboardText;
-		for (const auto& Record : State->Records.GetRecords())
-		{
-			if (!Record.Matches(MinimumLogLevel, SearchText.data())) continue;
-			ClipboardText += FormatConsoleRecord(Record);
-			ClipboardText.push_back('\n');
-		}
-		ImGui::SetClipboardText(ClipboardText.c_str());
+		ImGui::SetClipboardText(CopyText().c_str());
 	}
-
-	auto FConsolePanel::ExecuteCommand(std::string CommandLine) -> void
-	{
-		if (CommandLine.find_first_not_of(" \t\r\n") == std::string::npos) return;
-		State->Records.AddText(EConsoleRecordType::Command, "> " + CommandLine);
-		if (History.empty() || History.back() != CommandLine) History.push_back(CommandLine);
-		if (History.size() > MaxCommandHistory) History.erase(History.begin());
-		HistoryPosition = -1;
-		const FConsoleCommandResult Result = ToolAdapter->Execute(CommandLine);
-		(void)ApplyPendingRequests();
-		if (!Result.Message.empty()) State->Records.AddText(Result.bSuccess ? EConsoleRecordType::Result : EConsoleRecordType::Error, Result.Message);
-		MarkRecordsChanged();
-		bHasNewConsoleRecords = true;
-		ScrollToLatestFrames = 2;
-	}
-
-	auto FConsolePanel::Clear() -> void
-	{
-		State->bClearRequested.store(false, std::memory_order_release);
-		State->Records.Clear();
-		EvictedLogRecordCount = 0;
-		MarkRecordsChanged();
-		bHasNewConsoleRecords = false;
-		UnreadImportantRecordCount = 0;
-	}
-} // namespace Durin::MainFrame
+}

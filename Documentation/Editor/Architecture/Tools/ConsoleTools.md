@@ -4,7 +4,7 @@ Summary: Define Console discovery, typed Toolset invocation, explicit PIE contro
 
 Modules: MainFrame, LevelEditor, DurinEd, Core
 
-Last reviewed: 2026-12-16
+Last reviewed: 2026-12-27
 
 ## Ownership and Routing
 
@@ -13,7 +13,11 @@ MainFrame's private `FConsoleToolAdapter` merges the existing
 [tool catalog](EditorTools.md). MainFrame receives that editor explicitly through
 `IMainFrameModule::CreateDefaultMainFrame`; the adapter holds a weak object handle and a
 detached service endpoint, never a process-global editor lookup or cached provider.
-ConsolePanel uses the adapter for execution, help, completion, and receipt polling.
+MainFrame owns a single `FConsoleSession` for execution, help, completion and
+receipt polling. The ImGui panel and Mona view share its history, filters,
+command draft and bounded records. Mona identifies rows by monotonically
+assigned record ID so front eviction can preserve a manual scroll anchor.
+The drawer and window reuse one view. Only explicit submission executes a draft.
 Ordinary legacy commands retain their original argument parser and callbacks.
 
 Canonical addresses are `<toolset>/<tool>`, such as `editor.pie/status`. Toolset
@@ -72,9 +76,10 @@ Immediate successful tool calls render JSON data; failures render diagnostic
 codes, paths, and messages. Result display truncates at 64 KiB. Queued calls display a session/sequence receipt
 immediately. Console Tick polls up to 256 retained receipt identities and appends
 their completion, cancellation, or expiration without blocking GameThread.
-MainFrame invokes this polling from `TickMainFrame` after script and world
-updates, independently of rendering and Console visibility.
-Closing the panel cancels its queued submissions; running cancellation remains
+MainFrame invokes this polling once from `TickMainFrame` before refreshing
+the workspace, independently of rendering and Console visibility.
+Closing a drawer or window leaves the session and pending receipts alive.
+Destroying the adapter cancels its queued submissions. Running cancellation remains
 cooperative. Host shutdown closes admission and settles pending work through the
 tool service. A retained adapter remains safe after host GC and cannot retarget a
 replacement editor.

@@ -22,6 +22,7 @@ namespace Durin::MainFrame
 		EConsoleRecordType Type = EConsoleRecordType::Log;
 		FLogRecord Log;
 		std::string Text;
+		uint64 Id = 0;
 
 		auto Matches(ELogLevel Minimum, std::string_view Search) const -> bool;
 	};
@@ -40,8 +41,9 @@ namespace Durin::MainFrame
 		auto GetRecords() const -> const std::deque<FConsoleRecord>& { return Records; }
 
 	private:
-		auto Trim() -> void;
+		auto FinishAppend() -> void;
 
 		std::deque<FConsoleRecord> Records;
+		uint64 NextId = 1;
 	};
 } // namespace Durin::MainFrame

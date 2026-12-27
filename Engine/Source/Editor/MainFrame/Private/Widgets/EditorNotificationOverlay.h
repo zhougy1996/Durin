@@ -41,6 +41,11 @@ namespace Durin::MainFrame
 			uint32 ConsoleUnreadCount) -> EEditorStatusBarAction;
 		auto DrawToasts(FNotificationManager& Notifications) -> void;
 		auto OpenHistory() -> void;
+		auto TakeHistoryWindow() -> bool
+		{
+			bFocusHistoryRequested = false;
+			return std::exchange(bHistoryOpen, false);
+		}
 
 	private:
 		static auto DrawHistory(FNotificationManager& Notifications, bool* bOpen) -> void;
