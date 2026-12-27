@@ -3,6 +3,22 @@
 
 namespace Durin::ContentBrowser::Private
 {
+	auto FContentBrowserPanel::IsFavorite(std::string_view Path) const -> bool
+	{
+		return std::ranges::contains(PresentationSettings.FavoriteFolders, Path);
+	}
+
+	auto FContentBrowserPanel::SetFavorite(std::string Path, bool Favorite) -> void
+	{
+		if (AdmissionState != EAdmissionState::Accepting || Path.empty() || Path == "/") return;
+		if (!Path.ends_with('/')) Path += '/';
+		if (IsFavorite(Path) == Favorite) return;
+		auto Next = CurrentSettings();
+		if (Favorite) Next.FavoriteFolders.push_back(std::move(Path));
+		else std::erase(Next.FavoriteFolders, Path);
+		if (!ApplyPreferences(Next)) SetError("Could not save favorite folders.");
+	}
+
 	auto FContentBrowserPanel::CurrentSettings() const -> FPresentationSettings
 	{
 		FPresentationSettings NextSettings = PresentationSettings;
@@ -69,6 +85,7 @@ namespace Durin::ContentBrowser::Private
 	auto FContentBrowserPanel::ResetPreferences() -> bool
 	{
 		FPresentationSettings Next;
+		Next.FavoriteFolders = PresentationSettings.FavoriteFolders;
 		Next.LastDirectory = Model.GetCurrentPhysicalPath().empty() ? Model.GetCurrentVirtualPath() : Model.GetCurrentPhysicalPath();
 		return ApplyPreferences(Next);
 	}

@@ -145,25 +145,17 @@ namespace Durin::ContentBrowser::Private
 		};
 		if (bFolder)
 		{
-			// Raised tab, inset sheets and the rolled edge of the front pocket.
-			Box(-.47f, -.41f, .41f, .24f, 0xff3185db, .055f);
-			Box(-.47f, -.30f, .94f, .64f, 0xff3185db, .055f);
-			if (Side >= 40) Box(-.39f, -.24f, .78f, .31f, 0xffa3c7e7, .032f);
-			Box(-.43f, -.19f, .86f, .31f, 0xffe4f5ff, .032f);
-			Box(-.50f, -.10f, 1.f, .51f, 0xff3e9ce9, .065f);
-			Box(-.50f, -.12f, 1.f, .49f, 0xff86d5ff, .065f);
-			Box(-.50f, -.09f, 1.f, .46f, 0xff52affb, .065f);
+			constexpr uint32 Back = 0xff613416;
+			Box(-.50f, -.41f, .40f, .24f, Back, .055f);
+			Box(-.50f, -.29f, 1.f, .58f, Back, .06f);
+			Box(-.50f, -.17f, 1.f, .58f, 0xff8a542b, .06f);
 			return;
 		}
 
-		// A colored header distinguishes packaged assets from loose files.
-		const uint32 Accent = bAsset ? 0xffd57a35 : 0xff847567;
-		Box(-.36f, -.46f, .72f, .96f, 0xff887666, .06f);
-		Box(-.36f, -.50f, .72f, .96f, 0xfff5e7db, .06f);
-		Box(-.24f, -.36f, .28f, .08f, Accent, .025f);
-		Box(-.24f, -.105f, .48f, .045f, 0xff887260, .022f);
-		Box(-.24f, .025f, .48f, .045f, 0xff887260, .022f);
-		if (Side >= 40) Box(-.24f, .155f, .30f, .045f, 0xff887260, .022f);
+		const uint32 Ink = bAsset ? 0xff481c05 : 0xff312318;
+		Box(-.36f, -.50f, .72f, 1.f, 0xff86705c, .06f);
+		Box(-.22f, -.12f, .44f, .055f, Ink, .027f);
+		Box(-.22f, .06f, .29f, .055f, Ink, .027f);
 
 		const auto& Palette = FMonaStyleSet::Resolve(GetStyleSet());
 		// Marks occupy the empty corner of fallback artwork, never a live image.

@@ -915,7 +915,16 @@ namespace Durin
 		const auto NextPath = BuildPath(Next, EPathPurpose::Focus);
 		if (Next && NextPath.empty()) return false;
 		auto Previous = GetFocus();
-		if (Previous == Next) return true;
+		if (Previous == Next)
+		{
+			// Clicking a keyboard-focused control changes its focus cue without a focus transfer.
+			if (Next && Cause == EMonaFocusCause::Pointer && FocusCause != Cause)
+			{
+				FocusCause = Cause;
+				Invalidation.RequestFullPaint();
+			}
+			return true;
+		}
 		if (Click.Released || Click.Double) Click = {};
 		const auto Version = ++FocusVersion;
 		FocusCause = Cause;

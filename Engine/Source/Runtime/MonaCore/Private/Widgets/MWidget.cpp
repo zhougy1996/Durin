@@ -169,6 +169,10 @@ namespace Durin
 	}
 
 	auto MWidget::HasFocusWithin() const -> bool { return Root && Root->Focus.Contains(this); }
+	auto MWidget::ShouldShowFocusWithin() const -> bool
+	{
+		return HasFocusWithin() && Root->GetFocusCause() != EMonaFocusCause::Pointer;
+	}
 	auto MWidget::GetFocusedDescendant() const -> std::shared_ptr<MWidget>
 	{
 		return HasFocusWithin() ? Root->GetFocus() : nullptr;

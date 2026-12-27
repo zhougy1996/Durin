@@ -2191,6 +2191,7 @@ TEST_F(FMonaRetainedTests, DisabledBranchesOccludeAndLoseOwnershipWithoutRemeasu
 	ASSERT_TRUE(Root.Dispatch({EMonaInput::Down, {4, 4}}));
 	EXPECT_TRUE(Child->HasCapture() && Child->HasFocus());
 	EXPECT_TRUE(Front->HasFocusWithin());
+	EXPECT_FALSE(Front->ShouldShowFocusWithin());
 	EXPECT_FALSE(Front->HasFocus());
 	EXPECT_EQ(Root.GetFocusCause(), EMonaFocusCause::Pointer);
 	Front->SetEnabled(false);
@@ -2206,6 +2207,7 @@ TEST_F(FMonaRetainedTests, DisabledBranchesOccludeAndLoseOwnershipWithoutRemeasu
 	EXPECT_EQ(Child->Presses, 1);
 	ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Tab}));
 	EXPECT_EQ(Root.GetFocus(), Back);
+	EXPECT_TRUE(Back->ShouldShowFocusWithin());
 	Child->SetEnabled(false);
 	Front->SetEnabled(true);
 	EXPECT_FALSE(Child->IsEffectivelyEnabled());

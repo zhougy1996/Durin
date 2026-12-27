@@ -298,6 +298,7 @@ namespace Durin
 		MONACORE_API auto RequestFocus() -> void;
 		MONACORE_API auto HasFocus() const -> bool;
 		MONACORE_API auto HasFocusWithin() const -> bool;
+		MONACORE_API auto ShouldShowFocusWithin() const -> bool;
 		MONACORE_API auto GetFocusedDescendant() const -> std::shared_ptr<MWidget>;
 		MONACORE_API auto HasCapture() const -> bool;
 		MONACORE_API auto ContainsWidget(std::shared_ptr<MWidget> Target) const -> bool;

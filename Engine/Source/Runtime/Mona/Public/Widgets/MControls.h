@@ -287,6 +287,7 @@ namespace Durin
 
 	protected:
 		MMenuAnchor() = default;
+		MONA_API auto ApplyStyle(const FMonaComboStyle& Value) -> void override;
 		auto GetComboStyle() const -> const FMonaComboStyle& { return Style; }
 		using MBorder::SetContent;
 		using MWidget::DismissPopup;
@@ -310,11 +311,27 @@ namespace Durin
 		auto OpenMenu() -> void;
 		auto GetMenu() const -> std::shared_ptr<MMenu>;
 		MONA_API auto OnPopupDismissed() -> void override;
-		MONA_API auto ApplyStyle(const FMonaComboStyle& Value) -> void override;
 		FMonaComboStyle Style;
 		FQuery Query;
 		FCapture Capture;
 		FGuard Current;
+	};
+
+	// The first option represents an unfiltered view. An optional final command
+	// can reset additional filters owned by the host.
+	class MFilterButton final : public MMenuAnchor
+	{
+	public:
+		// A missing index requests a reset. Index zero only clears the type.
+		using FFilter = std::function<void(std::optional<size_t>)>;
+		MONA_API static auto Create(FMonaBrush Icon, std::vector<std::string> Labels, FFilter Select,
+			std::string ResetLabel = {}) -> std::shared_ptr<MFilterButton>;
+		MONA_API auto Refresh(size_t Index, bool Compact, bool CanReset) -> void;
+	private:
+		FMonaBrush Artwork;
+		std::shared_ptr<MImage> Image;
+		size_t FilterCount = 0;
+		MONA_API auto ApplyStyle(const FMonaComboStyle& Value) -> void override;
 	};
 
 	class MComboBox final : public MMenuAnchor
@@ -377,6 +394,13 @@ namespace Durin
 		MONA_API MEditableText(std::string Initial, FCommit OnCommit, std::optional<FMonaEditableStyle> Style = {});
 		MONA_API auto SetText(std::string Value) -> void;
 		MONA_API auto SetReadOnly(bool ReadOnly) -> void;
+		// External resets must discard a draft even when the committed text is unchanged.
+		auto ResetText(std::string Value) -> void
+		{
+			if (!CanChange()) return;
+			if (IsEditingText()) CancelText();
+			SetText(std::move(Value));
+		}
 		auto SetBubbleUnchangedEscape(bool Value) -> void { bBubbleUnchangedEscape = Value; }
 
 	protected:

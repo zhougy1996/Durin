@@ -51,6 +51,10 @@ namespace Durin
 			Theme.Hover = 0xffe2c9ae;
 			Theme.Pressed = 0xffcb9660;
 			Theme.InactiveSelection = 0xffc3b9ae;
+			Theme.Folder = 0xff371804;
+			Theme.SharedFolder = 0xff291b0d;
+			Theme.TreeGuide = 0xffaba39c;
+			Theme.TreeSelection = 0xffd4b289;
 			Theme.Selection = 0xffe59950;
 			Theme.Focus = 0xff8c3203;
 			Theme.Success = 0xff124606;
@@ -80,6 +84,10 @@ namespace Durin
 			Widget("Hover", Theme.Hover);
 			Widget("Pressed", Theme.Pressed);
 			Widget("InactiveSelection", Theme.InactiveSelection);
+			Widget("Folder", Theme.Folder);
+			Widget("SharedFolder", Theme.SharedFolder);
+			Widget("TreeGuide", Theme.TreeGuide);
+			Widget("TreeSelection", Theme.TreeSelection);
 			Widget("Handle", Theme.Handle);
 			Widget("Selection", Theme.Selection);
 			Widget("Focus", Theme.Focus);
@@ -233,6 +241,25 @@ namespace Durin
 		Styles.TableRow.Selector = FMonaBrush::Solid(Theme.Focus, {2, 2});
 		Styles.TableRow.DropAbove = Styles.TableRow.DropBelow = FMonaBrush::Solid(Theme.Focus, {0, 2});
 		Styles.TableRow.DropOnto = FMonaBrush::Rounded(0, Theme.CornerRadius, Theme.FocusWidth, Theme.Focus);
+
+		Styles.TreeRow = Styles.TableRow;
+		Styles.TreeRow.BackgroundInset = {4, 1};
+		Styles.TreeRow.Even = Styles.TreeRow.Odd = {};
+		Styles.TreeRow.Selector = {};
+		Styles.TreeRow.Hovered = FMonaBrush::Rounded(Theme.Raised, Theme.CornerRadius);
+		Styles.TreeRow.Active = FMonaBrush::Rounded(Theme.Selection, Theme.CornerRadius);
+		Styles.TreeRow.Inactive = FMonaBrush::Rounded(Theme.TreeSelection, Theme.CornerRadius);
+		Styles.TreeSplitter = Styles.Splitter;
+		Styles.TreeSplitter.Thickness = 1;
+		Styles.TreeSplitter.Normal = FMonaBrush::Solid(Theme.TreeGuide);
+		Styles.TreeSplitter.Hovered = FMonaBrush::Solid(Theme.Muted);
+		Styles.TreeGuide = FMonaBrush::Solid(Theme.TreeGuide, {1, 0});
+		auto Folder = [&](uint32 Tint) {
+			return FMonaIconStyle{EditorIcon(EEditorIcon::Folder, Tint),
+				EditorIcon(EEditorIcon::DirectoryOpen, Tint), Theme.Disabled};
+		};
+		Styles.Folder = Folder(Theme.Folder);
+		Styles.SharedFolder = Folder(Theme.SharedFolder);
 
 		auto Candidate = FMonaStyleSet::Create(std::move(Styles));
 		if (!Candidate->FallbackRoles.empty()) return false;

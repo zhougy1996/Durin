@@ -2,7 +2,7 @@
 
 Summary: Define light and dark themes and publication lifetime for retained editor windows.
 
-Modules: EditorStyle, MainFrame, LevelEditor, Mona, MonaCore
+Modules: EditorStyle, MainFrame, LevelEditor, ContentBrowser, Mona, MonaCore
 
 ## Ownership
 
@@ -49,9 +49,16 @@ and redundant type captions stay empty without changing row height. Compact card
 keep left-aligned text beside the preview. Selected cards use Status for the
 type line to increase contrast while retaining Caption metrics.
 
-Tree, breadcrumb, search and list icons inherit the Label foreground on
-each style publication. The editor supplies the icon identity. Mona retains
-the same logical image extent when only the tint changes.
+The retained directory tree puts the project root first and uses heading
+text for all roots. Engine and extension roots use SharedFolder. Other rows
+use Folder. The two roles share closed and open artwork. Rows are 26 units
+high, with 14 units per level and a six-unit gap between icon and name.
+TreeGuide colors the indentation lines and thin divider. The divider keeps
+the standard splitter hit area. TreeSelection preserves the current directory
+when focus moves to search or results. Hover uses Raised.
+
+The editor supplies the icon identity. Mona retains the same logical image
+extent when only the tint changes.
 
 Content browser list rows pair the name with a catalog icon and align
 binary sizes at the trailing edge. Header labels use the same horizontal
@@ -99,7 +106,9 @@ Combo and tree disclosure are indicators within their named controls. Standalone
 
 Outliner rows reserve a 26-unit visibility gutter even on folders and the level root. The depth-aware expander precedes the centered 16-unit class icon and body label. At 360 units of inner width the muted type column takes 148 units at the right edge. Narrower rows return that space to the name. Both labels use end ellipsis. A hidden Actor retains a selectable row and shows a crossed eye and dimmed text. See [visibility commands](../Architecture/LevelEditing/ViewportEditing.md#outliner-visibility).
 
-Outliner, Details and Console share Mona’s `MSearchBox`. Each host supplies the icon brushes and consumes the draft via `Refresh()`. The search strip has a magnifier, a muted hint and a clear affordance only when the query has text. Clearing restores input focus. Details places Favorites, Modified and Advanced below search using the checked tool style for active switches. Tab goes directly from search to results.
+Outliner, Details, Content Browser and Console share Mona’s `MSearchBox`. Each host supplies the icon brushes and consumes the draft via `Refresh()`. The search strip has a magnifier, a muted hint and a clear affordance only when the query has text. Clearing restores input focus. Details places Favorites, Modified and Advanced below search using the checked tool style for active switches. The clear button adds no Tab stop.
+
+Content Browser uses `MResponsiveToolbar` to keep navigation and actions on opposite ends. Search takes up to 320 logical units on a single row. When the middle group wraps, search fills the second row beside `MFilterButton`. The filter uses the checked tool style for active types and keeps the type in its tooltip when the caption is hidden.
 
 Details uses a full-width raised category band with three units above it and a one-unit grid line below. Nested groups use a transparent tool button. Filtered categories stay open without a disclosure arrow. Scalar and diagnostic rows use a nine-unit name inset, one unit above the editor and two below including the grid line. Hover spans the label and value. History tools appear together when available.
 

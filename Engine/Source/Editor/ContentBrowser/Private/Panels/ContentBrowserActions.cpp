@@ -218,6 +218,14 @@ namespace Durin::ContentBrowser::Private
 			Extensions(EExtensionCategory::Import, MakeExtensionContext(nullptr, Physical, Virtual), {});
 			return Actions;
 		}
+		if ((Tree || Folder) && !Virtual.empty() && Virtual != "/")
+		{
+			auto Path = Virtual;
+			if (!Path.ends_with('/')) Path += '/';
+			const bool AddFavorite = !IsFavorite(Path);
+			Add(AddFavorite ? "Add to Favorites" : "Remove from Favorites", true,
+				[this, Path, AddFavorite] { SetFavorite(Path, AddFavorite); });
+		}
 		Extensions(EExtensionCategory::ContextMenu, Tree ? MakeExtensionContext(nullptr, Physical, Virtual) : MakeExtensionContext(Primary), {});
 		if (!Primary || Folder)
 		{

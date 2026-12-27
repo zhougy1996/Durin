@@ -122,9 +122,8 @@ split in `MonaWorkspace/HostBrowser.dock`. The Level layout is independent. Use 
 the grid or list icon beside **Import**. Use Ctrl+wheel or the size buttons to resize unlocked
 tiles. When the result pane cannot fit a full tile row, it places names beside
 small previews and keeps the preferred size for taller panes. The browser footer shows size buttons
-in the regular grid at widths of at least 480 logical units. Below that width,
-Import keeps its icon, and Actions provides selection details and applicable
-open commands. The current folder remains visible beside the parent menu when
+in the regular grid at widths of at least 480 logical units. In narrow panels
+Import keeps its icon and the search and filter controls wrap together. The current folder remains visible beside the parent menu when
 the full path cannot fit.
 
 The retained browser sizes the tree automatically until the user commits a
@@ -133,7 +132,17 @@ a preference. Reset restores automatic sizing. Settings with no explicit
 `ManualTreeWidth` flag interpret the legacy 0.24 as automatic and preserve
 other valid ratios as manual.
 
-Search includes descendants. **Clear search and filters** clears the search
+The retained tree footer toggles a favorite for the current folder, reveals
+that folder, or collapses all branches without changing the directory.
+Folder context menus also toggle favorites. The collapsible Favorites group
+appears only when it has entries. Preferences store virtual folder paths,
+so a moved or unavailable folder can still be removed from the group by
+right-clicking its shortcut. With the tree focused, typing a name prefix
+selects a folder in the expanded tree, including rows outside the viewport.
+Repeating a single letter cycles through matches.
+
+Search includes descendants. The search field clears only its text. In the
+filter menu, **All content** removes the type filter and **Clear search and filters** clears the search
 text, type and category in one projection, preserving the directory and sort.
 An empty filtered result reports no matches. Loading and enumeration errors
 take precedence over this message.
@@ -148,8 +157,8 @@ focus with the new target. A docked browser does not consume drawer dismissal.
 Choose **Import** on the navigation bar to see importers for the current
 directory regardless of the selected item. The menu displays its destination.
 Right-click a tree folder, item or background, or choose the three-dot
-**Actions** button for the current selection. The circled **Info** button
-shows browser and extension details.
+**Actions** button for the current selection. This menu contains
+**Selection Details** and the applicable open commands.
 Ctrl+Shift+N starts a temporary folder. Use F2 to rename, Enter to confirm
 and Escape to cancel. **Move To...** and **Duplicate To...** open a folder
 picker inside the retained browser. Enter a folder to choose it. **Up** from

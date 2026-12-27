@@ -612,7 +612,12 @@ namespace Durin::ContentBrowser::Private
 			EXPECT_EQ(Split->GetShare(0), Accepted);
 			Root.SetSurface({900, 600}, 1.f);
 			Frame();
+			Panel.SetFavorite("/Handoff/Child", true);
+			Panel.SetFavorite("/Handoff/Child/", true);
+			ASSERT_EQ(Saved.FavoriteFolders, std::vector<std::string>{"/Handoff/Child/"});
 			Writable = false;
+			Panel.SetFavorite("/Handoff/Child/", false);
+			EXPECT_TRUE(Panel.IsFavorite("/Handoff/Child/"));
 			ASSERT_NO_FATAL_FAILURE(Resize(-50));
 			EXPECT_EQ(Split->GetShare(0), Accepted);
 			Writable = true;
@@ -631,6 +636,10 @@ namespace Durin::ContentBrowser::Private
 		Restart.Tick();
 		Access::FinishCapture(Restart);
 		EXPECT_EQ(Restart.CurrentSettings(), Saved);
+		EXPECT_TRUE(Restart.IsFavorite("/Handoff/Child/"));
+		Restart.SetFavorite("/Handoff/Child/", false);
+		EXPECT_TRUE(Saved.FavoriteFolders.empty());
+		EXPECT_TRUE(std::filesystem::is_directory(Child));
 		EXPECT_EQ(Restart.GetModel().GetCurrentVirtualPath(), "/Handoff/Child/");
 		EXPECT_TRUE(Restart.GetSelection().Selected.empty());
 		EXPECT_TRUE(Restart.GetModel().GetSearch().empty());
@@ -1369,7 +1378,7 @@ namespace Durin::ContentBrowser::Private
 			return std::ranges::any_of(*Root.GetSnapshot(), [&](const auto& Element) { return Element.Artwork == Pixels; });
 		};
 		for (auto Id : {EEditorIcon::Back, EEditorIcon::Forward, EEditorIcon::Grid, EEditorIcon::List,
-			EEditorIcon::Import, EEditorIcon::Open, EEditorIcon::More, EEditorIcon::Info})
+			EEditorIcon::Import, EEditorIcon::Search, EEditorIcon::Filter, EEditorIcon::More})
 			EXPECT_TRUE(HasIcon(Id)) << int(Id);
 		EXPECT_TRUE(FindTool("Import"));
 		auto GridButton = FindTool("Grid");
@@ -1492,12 +1501,27 @@ namespace Durin::ContentBrowser::Private
 		Panel.SetFilter(EContentBrowserTypeFilter::Levels);
 		View->Update(false);
 		Root.Update();
-		std::shared_ptr<MWidget> Clear;
-		for (float X = 4; X < 360 && !Clear; X += 6)
+		std::shared_ptr<MWidget> Filter;
+		for (float X = 4; X < 360 && !Filter; X += 6)
 			for (auto Node = Root.Pick({X, 54}); Node; Node = Node->GetParent())
-				if (Node->GetName() == FName("Clear search and filters")) Clear = Node;
-		ASSERT_TRUE(Clear);
-		ASSERT_TRUE(Root.SetFocus(Clear));
+				if (Node->GetName() == FName("Filter")) Filter = Node;
+		ASSERT_TRUE(Filter);
+		const auto Search = Root.GetFocus();
+		ASSERT_TRUE(Search);
+		const float WrappedY = Search->GetArrangedGeometry().Clip.Min.y;
+		Root.SetSurface({960, 320}, 1.f);
+		Root.Update();
+		View->Update(false);
+		Root.Update();
+		EXPECT_EQ(Root.GetFocus(), Search);
+		EXPECT_LT(Search->GetArrangedGeometry().Clip.Min.y, WrappedY);
+		EXPECT_EQ(Panel.GetModel().GetSearch(), "absent");
+		ASSERT_TRUE(Root.SetFocus(Filter));
+		ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Enter}));
+		Root.Update();
+		// The final command resets the query as well as the type.
+		for (size_t Step = 0; Step <= static_cast<size_t>(Panel.GetModel().GetTypeFilter()); ++Step)
+			ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Up}));
 		ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Enter}));
 		FContentBrowserPanelTestAccess::FinishCapture(Panel);
 		View->Update(false);

@@ -27,6 +27,7 @@ namespace Durin::ContentBrowser
 		bool bShowHiddenFiles = false;
 		std::string LastDirectory;
 		bool bSaveAssetsOnPaste = true;
+		std::vector<std::string> FavoriteFolders; // Ordered virtual directory paths.
 
 		auto operator==(const FPresentationSettings&) const -> bool = default;
 	};

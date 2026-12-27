@@ -37,6 +37,18 @@ namespace Durin::ContentBrowser
 			Settings.LastDirectory =
 				Node.GetView("LastDirectory").GetString();
 			Settings.bSaveAssetsOnPaste = Node.GetView("SaveAssetsOnPaste").GetBool(Settings.bSaveAssetsOnPaste);
+			const auto Favorites = Node.GetView("FavoriteFolders");
+			if (Favorites.IsSequence())
+			{
+				for (size_t I = 0; I < Favorites.Num(); ++I)
+				{
+					auto Path = Favorites.GetView(I).GetString();
+					if (Path.size() < 3 || !Path.starts_with('/') || !Path.ends_with('/')
+						|| Path.contains("//") || Path.contains("/../") || Path.contains("/./") || Path.contains('\\')) continue;
+					if (!std::ranges::contains(Settings.FavoriteFolders, Path))
+						Settings.FavoriteFolders.push_back(std::move(Path));
+				}
+			}
 			return Settings;
 		}
 	}
@@ -54,6 +66,8 @@ namespace Durin::ContentBrowser
 		Root.SetChildValue("ShowHiddenFiles", Settings.bShowHiddenFiles);
 		Root.SetChildValue("LastDirectory", Settings.LastDirectory);
 		Root.SetChildValue("SaveAssetsOnPaste", Settings.bSaveAssetsOnPaste);
+		auto Favorites = Root.AddSequence("FavoriteFolders");
+		for (const auto& Path : Settings.FavoriteFolders) Favorites.AppendValue(Path);
 		return Document.SaveToFile(
 			FPaths::LaunchConfigsDir() + SettingsFileName);
 	}

@@ -19,7 +19,7 @@ namespace Durin
 			const FMonaFrameStyle& Style, const MWidget& Widget, bool PressedInside) -> void
 		{
 			Style.Resolve(Widget, PressedInside).Paint(Out, Bounds, Clip);
-			if (Widget.HasFocusWithin()) Style.PaintFocus(Out, Bounds, Clip);
+			if (Widget.ShouldShowFocusWithin()) Style.PaintFocus(Out, Bounds, Clip);
 		}
 	}
 
@@ -97,6 +97,9 @@ namespace Durin
 	{
 		auto List = GetOwnerList();
 		if (!List) return;
+		Bounds.Min += Style.BackgroundInset;
+		Bounds.Max -= Style.BackgroundInset;
+		if (Bounds.Min.x >= Bounds.Max.x || Bounds.Min.y >= Bounds.Max.y) return;
 		const bool Selected = IsItemSelected();
 		Style.Background(Selected, Selected && List->HasFocusWithin(),
 			IsHovered() && IsEffectivelyEnabled() && IsItemSelectable(), *GetIndexInList() % 2 != 0).Paint(Out, Bounds, Clip);
@@ -114,7 +117,7 @@ namespace Durin
 			Style.DropAbove.Paint(Out, Bounds, Clip);
 			break;
 		case EMonaItemDropZone::OntoItem:
-			Style.DropOnto.Paint(Out, Bounds, Clip);
+			Style.DropOnto.Paint(Out, {Bounds.Min + Style.BackgroundInset, Bounds.Max - Style.BackgroundInset}, Clip);
 			break;
 		case EMonaItemDropZone::BelowItem:
 			Style.DropBelow.PaintBottom(Out, Bounds, Clip);
@@ -284,6 +287,56 @@ namespace Durin
 		if (!CanChange() || Checked == Value) return;
 		Checked = Value;
 		Indicator->SetAlternate(Value);
+	}
+
+	auto MFilterButton::Create(FMonaBrush Icon, std::vector<std::string> Labels, FFilter Select,
+		std::string ResetLabel) -> std::shared_ptr<MFilterButton>
+	{
+		if (Labels.empty()) return {};
+		auto Button = std::make_shared<MFilterButton>();
+		Button->Artwork = std::move(Icon);
+		Button->FilterCount = Labels.size();
+		for (auto& Label : Labels) Button->Options.push_back({std::move(Label)});
+		if (!ResetLabel.empty()) Button->Options.push_back({std::move(ResetLabel)});
+		Button->Select = [Count = Button->FilterCount, Choose = std::move(Select)](size_t Index) {
+			if (Choose) Choose(Index == Count ? std::nullopt : std::optional(Index));
+		};
+		Button->Row = std::make_shared<MHorizontalBox>();
+		Button->Image = std::make_shared<MImage>();
+		Button->ValueLabel = std::make_shared<MEllipsisLabel>("");
+		Button->Arrow = std::make_shared<MStateImage>();
+		Button->Row->AddChild(Button->Image, {}, {.Vertical = EMonaAlign::Center});
+		Button->Row->AddChild(Button->ValueLabel, FMonaBoxSize::Fill(), {.Padding = {.Left = 4}, .Vertical = EMonaAlign::Center});
+		Button->Row->AddChild(Button->Arrow);
+		Button->Refresh(0, false, false);
+		return Button;
+	}
+
+	auto MFilterButton::Refresh(size_t Index, bool Compact, bool CanReset) -> void
+	{
+		if (Index >= FilterCount) return;
+		if (Options.size() > FilterCount && Options.back().bEnabled != CanReset)
+		{
+			Options.back().bEnabled = CanReset;
+			DismissPopup();
+		}
+		ValueLabel->SetCollapsed(Compact || Index == 0);
+		if (Selected == Index) return;
+		DismissPopup();
+		Selected = Index;
+		ValueLabel->SetText(Options[Index].Label);
+		SetToolTipText(Options[Index].Label);
+		OnStyleChanged();
+	}
+
+	auto MFilterButton::ApplyStyle(const FMonaComboStyle& Value) -> void
+	{
+		auto Style = Value;
+		if (Selected.value_or(0)) Style.Button = FMonaStyleSet::Resolve(GetStyleSet()).CheckedTool;
+		MMenuAnchor::ApplyStyle(Style);
+		auto Brush = Artwork;
+		Brush.Tint = Style.Button.Label.Text.Foreground;
+		Image->SetBrush(std::move(Brush));
 	}
 
 	auto MComboBox::Create(std::string Caption, std::vector<std::string> Options, FSelect Select, std::optional<FMonaComboStyle> Style)
@@ -518,7 +571,7 @@ namespace Durin
 		Invalidate(EMonaInvalidateWidgetReason::Paint);
 		auto Text = Style.Button.Label;
 		const auto Pad = Text.TakePadding();
-		Caption->SetStyle(Text);
+		if (Caption) Caption->SetStyle(Text);
 		if (auto List = GetMenu()) List->ApplyStyle(Style);
 		if (!Row)
 		{
@@ -527,7 +580,7 @@ namespace Durin
 		}
 		ValueLabel->SetStyle(Text);
 		Arrow->SetStyle(Style.Arrow);
-		Row->SetSlot(Caption, {}, {.Padding = {.Right = Pad.Right}, .Vertical = EMonaAlign::Center});
+		if (Caption) Row->SetSlot(Caption, {}, {.Padding = {.Right = Pad.Right}, .Vertical = EMonaAlign::Center});
 		Row->SetSlot(Arrow, {}, {.Padding = {.Left = Pad.Left}, .Vertical = EMonaAlign::Center});
 		SetContent(Row, {.Padding = Pad});
 	}

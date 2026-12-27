@@ -81,6 +81,8 @@ namespace Durin::ContentBrowser::Private
 		auto SetFilter(EContentBrowserTypeFilter Filter, std::vector<std::string> Category = {}) -> void;
 		auto SetShowRedirectors(bool Show) -> void;
 		auto SetSort(EContentBrowserSortColumn Column, bool Ascending) -> void;
+		auto IsFavorite(std::string_view Path) const -> bool;
+		auto SetFavorite(std::string Path, bool Favorite) -> void;
 		auto CurrentSettings() const -> FPresentationSettings;
 		auto ApplyPreferences(const FPresentationSettings& Next) -> bool;
 		auto GetModel() const -> const FContentBrowserModel& { return Model; }

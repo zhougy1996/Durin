@@ -180,6 +180,7 @@ namespace Durin
 
 	struct FMonaTableRowStyle
 	{
+		FVector2f BackgroundInset{};
 		FMonaBrush Even, Odd;
 		FMonaBrush Hovered = FMonaBrush::Solid(0xff544330);
 		FMonaBrush Active = FMonaBrush::Solid(0xff786138);
@@ -245,6 +246,10 @@ namespace Durin
 		FMonaTableRowStyle TableRow;
 		FMonaTableScrollBarStyle TableScrollBar;
 		FMonaIconStyle TreeExpander = FMonaIconStyle::TreeArrow();
+		FMonaTableRowStyle TreeRow;
+		FMonaSplitterStyle TreeSplitter;
+		FMonaBrush TreeGuide;
+		FMonaIconStyle Folder, SharedFolder;
 	};
 
 	// Copy a parent's Values, edit typed roles, then publish a validated immutable set.

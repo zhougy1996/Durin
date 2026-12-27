@@ -47,6 +47,10 @@ namespace Durin
 				EXPECT_EQ(Roles.SecondaryText.Text.Foreground, Theme.SecondaryText);
 				EXPECT_FLOAT_EQ(Roles.SecondaryText.Text.FontSize, 13 * Scale);
 				EXPECT_FLOAT_EQ(Roles.SecondaryText.Text.LineHeight + 2 * Roles.SecondaryText.Padding, Theme.RowHeight);
+				EXPECT_EQ(Roles.Folder.Normal.Tint, Theme.Folder);
+				EXPECT_EQ(Roles.SharedFolder.Alternate.Tint, Theme.SharedFolder);
+				EXPECT_NE(Roles.TreeRow.Inactive.Tint, Roles.TreeRow.Hovered.Tint);
+				EXPECT_GT(Roles.TreeSplitter.HitWidth, Roles.TreeSplitter.Thickness);
 				EXPECT_EQ(Roles.SuccessMark.Tint, Theme.Success);
 				EXPECT_EQ(Roles.InfoMark.Tint, Theme.Info);
 				EXPECT_EQ(Roles.WarningMark.Tint, Theme.Warning);

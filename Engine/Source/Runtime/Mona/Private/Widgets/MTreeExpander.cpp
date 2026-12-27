@@ -40,16 +40,32 @@ namespace Durin
 	auto MTreeExpander::ArrowBounds(FMonaRect Bounds) const -> FMonaRect
 	{
 		const auto Size = Style.Extent();
-		const FVector2f Min{Bounds.Min.x + Depth * Indent, (Bounds.Min.y + Bounds.Max.y - Size.y) * 0.5f};
+		const float Offset = std::clamp(Bounds.Max.x - Bounds.Min.x - Size.x, 0.f, Depth * Indent);
+		const FVector2f Min{Bounds.Min.x + Offset, (Bounds.Min.y + Bounds.Max.y - Size.y) * 0.5f};
 		return {Min, Min + Size};
 	}
 
 	auto MTreeExpander::OnPaint(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void
 	{
+		const auto Arrow = ArrowBounds(Bounds);
+		const auto& Styles = FMonaStyleSet::Resolve(GetStyleSet());
+		const auto Bound = Guides ? Row.lock() : nullptr;
+		if (Bound && Depth && Indent > 0 && !Bound->IsItemSelected())
+		{
+			const auto& Guide = Styles.TreeGuide;
+			const float Step = (Arrow.Min.x - Bounds.Min.x) / Depth;
+			const float Center = (Style.Extent().x - Guide.Size.x) * .5f;
+			for (int32 I = 0; Step >= 6 && I < Depth; ++I)
+			{
+				const float X = Bounds.Min.x + Step * I + Center;
+				Guide.Paint(Out, {{X, Bounds.Min.y}, {X + Guide.Size.x, Bounds.Max.y}}, Clip);
+			}
+		}
 		if (!bBranch) return;
 		auto Brush = bExpanded ? Style.Alternate : Style.Normal;
 		if (!IsEffectivelyEnabled()) Brush.Tint = Style.DisabledTint;
-		Brush.Paint(Out, ArrowBounds(Bounds), Clip, GetSurfaceScale());
+		else if (IsHovered()) Brush.Tint = Styles.Label.Text.Foreground;
+		Brush.Paint(Out, Arrow, Clip, GetSurfaceScale());
 	}
 
 	auto MTreeExpander::OnInput(const FMonaInput& Event) -> FMonaReply
