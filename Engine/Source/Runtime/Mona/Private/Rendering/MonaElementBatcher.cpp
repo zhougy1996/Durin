@@ -150,7 +150,7 @@ namespace Durin::Mona
 			auto Shape = Box.Shape;
 			if (!Shape.IsPlain())
 			{
-				if (Box.Image || Box.Text || Box.Artwork || !Shape.IsValid()
+				if (Box.Text || Box.Artwork || !Shape.IsValid()
 					|| !std::isfinite(Half.x) || !std::isfinite(Half.y) || Half.x <= 0 || Half.y <= 0) return {};
 				const float Limit = std::min(Half.x, Half.y);
 				Shape.Radius = std::min(Shape.Radius, Limit);

@@ -77,7 +77,7 @@ namespace Durin::LevelEditor
 		}
 
 		CameraPreviewViewportClient = std::make_unique<FCameraPreviewViewportClient>();
-		CameraPreviewViewportWidget = std::make_shared<MViewport>();
+		CameraPreviewViewportWidget = std::make_shared<MCameraPreview>();
 		CameraPreviewSceneViewport = FSceneViewport::CreateOffscreen(CameraPreviewViewportClient.get());
 		CameraPreviewViewportWidget->SetDisplaySource(CameraPreviewSceneViewport);
 		if (EditorOwner.Get() != nullptr) EditorOwner.Get()->RegisterAuxiliarySceneViewport(CameraPreviewSceneViewport);

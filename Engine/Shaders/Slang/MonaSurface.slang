@@ -52,6 +52,12 @@ float coverage(float2 point, float2 extent, float radius, float pixel)
 [shader("fragment")]
 float4 FragmentMain(Pixel input) : SV_Target
 {
+    float4 color = input.color;
+    if (input.source > 1.5)
+        color *= Image.SampleLevel(ImageSampler, input.uv, 0);
+    else if (input.source > 0.5)
+        color.a *= Mask.SampleLevel(ImageSampler, input.uv, 0).r;
+
     float radius = input.box.z;
     float width = input.box.w;
     if (radius > 0 || width > 0)
@@ -66,14 +72,10 @@ float4 FragmentMain(Pixel input) : SV_Target
                 min(outer, coverage(input.local, extent - width, max(0, radius - width), pixel));
 
         // Partition coverage once, then return straight alpha to the shared blend state.
-        float fill = inner * input.color.a;
+        float fill = inner * color.a;
         float stroke = (outer - inner) * input.outline.a;
         float alpha = fill + stroke;
-        return float4((input.color.rgb * fill + input.outline.rgb * stroke) / max(alpha, 1e-6), alpha);
+        return float4((color.rgb * fill + input.outline.rgb * stroke) / max(alpha, 1e-6), alpha);
     }
-    // FMonaQuadInstance selects solid, coverage or color per instance.
-    if (input.source < 0.5) return input.color;
-    if (input.source < 1.5)
-        return input.color * float4(1, 1, 1, Mask.SampleLevel(ImageSampler, input.uv, 0).r);
-    return input.color * Image.SampleLevel(ImageSampler, input.uv, 0);
+    return color;
 }

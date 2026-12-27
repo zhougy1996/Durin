@@ -278,7 +278,7 @@ namespace Durin
 		Main->SetSceneGeneration(5);
 		Camera->SetSceneGeneration(7);
 		auto Scene = std::make_shared<MLevelViewport>();
-		auto Preview = std::make_shared<MViewport>();
+		auto Preview = std::make_shared<MCameraPreview>();
 		Scene->SetDisplaySource(Main);
 		Preview->SetDisplaySource(Camera);
 		auto Pane = std::make_shared<MLevelViewportPane>();
@@ -299,6 +299,14 @@ namespace Durin
 		EXPECT_TRUE(Main->ConsumeDisplayRequest());
 		EXPECT_TRUE(Camera->ConsumeDisplayRequest());
 		const auto Elements = Root.GetSnapshot();
+		const auto Quads = First.BatchData.GetQuads();
+		const auto PreviewQuad = std::ranges::find_if(Quads, [](const auto& Quad) {
+			return Quad.Source == Mona::FMonaQuadInstance::Image && Quad.Shape.Radius == 6;
+		});
+		ASSERT_NE(PreviewQuad, Quads.end());
+		EXPECT_TRUE(std::ranges::any_of(Quads, [](const auto& Quad) {
+			return Quad.Shape.Radius == 6 && Quad.Shape.OutlineWidth == 1 && Quad.Shape.OutlineColor != 0;
+		}));
 		const auto Texture = Camera->GetDisplayTexture();
 		Camera->SetSceneGeneration(8);
 		const auto Second = Submit();
@@ -362,7 +370,7 @@ namespace Durin
 		ASSERT_TRUE(Commands->Viewport.MapAction(Commands->FocusSelection, {[&] { ++Frames; }}));
 		auto Pane = std::make_shared<MLevelViewportPane>();
 		auto Scene = std::make_shared<MLevelViewport>();
-		auto Preview = std::make_shared<MViewport>();
+		auto Preview = std::make_shared<MCameraPreview>();
 		auto Options = std::make_shared<FViewportRenderOptions>([&] { return FViewportRenderTarget{&Client, &Client}; });
 		Pane->Build(Scene, Preview, Commands, Client.GetGizmoActions(), Options);
 		FMonaWidgetRoot Root;
@@ -464,7 +472,7 @@ namespace Durin
 		auto Options = std::make_shared<FViewportRenderOptions>([] { return FViewportRenderTarget{}; });
 		auto Pane = std::make_shared<MLevelViewportPane>();
 		auto Scene = std::make_shared<MLevelViewport>();
-		Pane->Build(Scene, std::make_shared<MViewport>(), {}, {}, Options);
+		Pane->Build(Scene, std::make_shared<MCameraPreview>(), {}, {}, Options);
 		FMonaWidgetRoot Root;
 		ASSERT_TRUE(Root.SetContent(Pane));
 		ASSERT_TRUE(Root.SetSurface({620, 450}, 1.5f));
@@ -588,7 +596,7 @@ namespace Durin
 		auto Options = std::make_shared<FViewportRenderOptions>([&] { return Target; });
 		auto Pane = std::make_shared<MLevelViewportPane>();
 		auto Scene = std::make_shared<MLevelViewport>();
-		Pane->Build(Scene, std::make_shared<MViewport>(), {}, {}, Options);
+		Pane->Build(Scene, std::make_shared<MCameraPreview>(), {}, {}, Options);
 		FMonaWidgetRoot Root;
 		ASSERT_TRUE(Root.SetContent(Pane));
 		ASSERT_TRUE(Root.SetSurface({720, 620}, 1.5f));
