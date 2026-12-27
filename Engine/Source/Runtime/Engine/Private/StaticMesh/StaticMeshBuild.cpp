@@ -11,10 +11,9 @@
 namespace Durin
 {
 #if DURIN_WITH_EDITORONLY_DATA
-	auto MakeStaticMeshBuildSettings(std::span<const FMeshMaterialSlotDefinition> MaterialSlots,
-		float NormalizedSize) -> FStaticMeshBuildSettings
+	auto MakeStaticMeshBuildSettings(std::span<const FMeshMaterialSlotDefinition> MaterialSlots) -> FStaticMeshBuildSettings
 	{
-		FStaticMeshBuildSettings Settings{.NormalizedSize = NormalizedSize};
+		FStaticMeshBuildSettings Settings;
 		Settings.MaterialSlots.reserve(MaterialSlots.size());
 		for (const auto& Slot : MaterialSlots)
 			Settings.MaterialSlots.push_back({Slot.Name, Slot.SourceName, Slot.SourceMaterialIndex});
@@ -26,8 +25,7 @@ namespace Durin
 	{
 		FStaticMeshReconciliationSnapshot Snapshot{
 			.MaterialSlots = std::vector<FMeshMaterialSlotDefinition>(
-				Mesh.GetMaterialSlots().begin(), Mesh.GetMaterialSlots().end()),
-			.NormalizedSize = Mesh.GetNormalizedSize()};
+				Mesh.GetMaterialSlots().begin(), Mesh.GetMaterialSlots().end())};
 #if DURIN_WITH_EDITORONLY_DATA
 		Snapshot.SourceIdentity = Mesh.GetSource().GetIdentity();
 #endif
@@ -57,7 +55,7 @@ namespace Durin
 		Mesh.BlockOnAnyAsyncBuild();
 		const auto Snapshot = CaptureStaticMeshReconciliation(Mesh);
 		const auto& Slots = Request.PreparedMaterialSlots ? *Request.PreparedMaterialSlots : Snapshot.MaterialSlots;
-		auto Render = BuildStaticMeshRenderData({.Settings = MakeStaticMeshBuildSettings(Slots, Snapshot.NormalizedSize), .Source = Request.Source,
+		auto Render = BuildStaticMeshRenderData({.Settings = MakeStaticMeshBuildSettings(Slots), .Source = Request.Source,
 			.bPersistDerivedData = Request.bPersistDerivedData});
 		if (!Render) return std::unexpected(Render.error());
 		if (const auto Applied = CommitStaticMeshBuild(Mesh, std::move(*Render), Request.Source, Snapshot,

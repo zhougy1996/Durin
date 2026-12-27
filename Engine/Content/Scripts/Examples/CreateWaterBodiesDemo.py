@@ -24,9 +24,7 @@ def create_water_bodies_demo():
     sky = load("/Engine/Renderer/DefaultStudioCube.DefaultStudioCube")
     ocean_waves = load("/Plugins/Water/Waves/CoastalSwell.CoastalSwell")
     lake_waves = load("/Plugins/Water/Waves/LakeRipples.LakeRipples")
-    side = box.GetNormalizedSize()
-    if not math.isfinite(side) or side <= 0:
-        raise RuntimeError("The Engine Box mesh must have a positive finite normalized size.")
+    side = 2.0  # Engine Box spans [-1, 1] on each axis.
 
     def xy(x, y):
         return types.FVector2(x=x, y=y)

@@ -139,12 +139,12 @@ TEST(FSplineMeshCollisionTests, CollisionLODUsesPrimaryCoordinatesAndClampsWitho
 	Mesh->SetLODForCollision(1);
 	const auto Input = Mesh->GetPhysicsTriMeshData();
 	ASSERT_TRUE(Input);
-	EXPECT_EQ(Input->Positions.front(), FVector3f(-0.375f, -0.375f, 0.1875f));
+	EXPECT_EQ(Input->Positions.front(), FVector3f(11, 11, 0.5f));
 	EXPECT_EQ(GetSplineCollision(Component).GetTriangleCount(), 1u);
 	EXPECT_EQ(Component->GetDerivedState(), State);
 	EXPECT_EQ(Mesh->GetRenderResourceStatus().Revision, RenderRevision);
-	EXPECT_DOUBLE_EQ(State->Params.SourceForwardMin, -0.75);
-	EXPECT_DOUBLE_EQ(State->Params.SourceForwardMax, 0.75);
+	EXPECT_DOUBLE_EQ(State->Params.SourceForwardMin, 10);
+	EXPECT_DOUBLE_EQ(State->Params.SourceForwardMax, 14);
 	Mesh->SetLODForCollision(-10);
 	EXPECT_EQ(GetSplineCollision(Component).GetTriangleCount(), 2u);
 	Mesh->SetLODForCollision(99);
@@ -176,7 +176,7 @@ TEST(FSplineMeshCollisionTests, CollisionLODDefersBodyReplacementAndRejectsPrior
 	EXPECT_EQ(Component->GetPhysicsTriMeshData()->Indices.size(), 3u);
 }
 
-TEST(FSplineMeshCollisionTests, ProxyDelegatesLODChoiceAndKeepsPrimaryNormalizationInOneHop)
+TEST(FSplineMeshCollisionTests, ProxyDelegatesLODChoiceInOneHop)
 {
 	auto [Component, Mesh] = MakeComponentWithMesh();
 	BuildCollisionLODs(Mesh);
@@ -189,8 +189,8 @@ TEST(FSplineMeshCollisionTests, ProxyDelegatesLODChoiceAndKeepsPrimaryNormalizat
 	const auto State = Component->GetDerivedState();
 	Proxy->SetLODForCollision(1);
 	EXPECT_EQ(GetSplineCollision(Component).GetTriangleCount(), 1u);
-	EXPECT_EQ(Mesh->GetPhysicsTriMeshData()->Positions.front(), FVector3f(-0.375f, -0.375f, 0.1875f));
-	EXPECT_NE(Mesh->GetPhysicsTriMeshData()->Positions, Proxy->GetPhysicsTriMeshData()->Positions);
+	EXPECT_EQ(Mesh->GetPhysicsTriMeshData()->Positions.front(), FVector3f(11, 11, 0.5f));
+	EXPECT_EQ(Mesh->GetPhysicsTriMeshData()->Positions, Proxy->GetPhysicsTriMeshData()->Positions);
 	EXPECT_EQ(Component->GetDerivedState(), State);
 	ASSERT_TRUE(Proxy->SetComplexCollisionMesh(NewObject<DStaticMesh>()));
 	EXPECT_EQ(GetSplineCollision(Component).GetTriangleCount(), 1u);
@@ -243,10 +243,10 @@ TEST(FSplineMeshCollisionTests, ComplexProxyUsesPrimarySourceCoordinatesAndPrese
 	const auto Data = Mesh->GetPhysicsTriMeshData();
 	ASSERT_TRUE(Data);
 	ASSERT_EQ(Data->Positions.size(), 3u);
-	EXPECT_EQ(Data->Positions[0], FVector3f(-0.375f, -0.375f, 0));
-	EXPECT_EQ(Data->Positions[1], FVector3f(0, -0.375f, 0));
-	EXPECT_EQ(Data->Positions[2], FVector3f(-0.375f, 0, 0));
-	EXPECT_NE(Data->Positions, Proxy->GetPhysicsTriMeshData()->Positions);
+	EXPECT_EQ(Data->Positions[0], FVector3f(11, 11, 0));
+	EXPECT_EQ(Data->Positions[1], FVector3f(12, 11, 0));
+	EXPECT_EQ(Data->Positions[2], FVector3f(11, 12, 0));
+	EXPECT_EQ(Data->Positions, Proxy->GetPhysicsTriMeshData()->Positions);
 	EXPECT_FALSE(Mesh->SetComplexCollisionMesh(Mesh));
 	EXPECT_EQ(Mesh->GetComplexCollisionMesh(), Proxy);
 	ASSERT_TRUE(Mesh->SetComplexCollisionMesh(nullptr));
@@ -349,7 +349,7 @@ TEST(FSplineMeshCollisionTests, ComplexProxyNeverFeedsConvexCookingAndTriangleBo
 		EPhysicsCookCompletionStatus::Cancelled);
 }
 
-TEST(FSplineMeshCollisionTests, PrimaryNormalizationChangesRemapProxyAndMirroredGeometrySupportsQueries)
+TEST(FSplineMeshCollisionTests, PrimaryResizePreservesProxyCoordinatesAndMirroredGeometrySupportsQueries)
 {
 	auto [Component, Mesh] = MakeComponentWithMesh();
 	BuildCollisionSourceTriangle(Mesh, 10, 4);
@@ -360,7 +360,7 @@ TEST(FSplineMeshCollisionTests, PrimaryNormalizationChangesRemapProxyAndMirrored
 	BuildCollisionSourceTriangle(Mesh, 10, 8);
 	const auto Input = Mesh->GetPhysicsTriMeshData();
 	ASSERT_TRUE(Input);
-	EXPECT_EQ(Input->Positions.front(), FVector3f(-0.5625f, -0.5625f, 0));
+	EXPECT_EQ(Input->Positions.front(), FVector3f(11, 11, 0));
 	auto Params = Component->GetSplineMeshParams();
 	Params.StartScale = {-1, 1};
 	Params.EndScale = {-1, 1};
@@ -442,8 +442,8 @@ TEST(FSplineMeshComponentTests, BuiltInSplineBoxProvidesLongitudinalDeformationS
 	std::set<float> LongitudinalSections;
 	for (const FVector3f& Position : Positions) LongitudinalSections.insert(Position.x);
 	EXPECT_EQ(LongitudinalSections.size(), 17u);
-	EXPECT_FLOAT_EQ(*LongitudinalSections.begin(), -0.75f);
-	EXPECT_FLOAT_EQ(*LongitudinalSections.rbegin(), 0.75f);
+	EXPECT_FLOAT_EQ(*LongitudinalSections.begin(), 0.f);
+	EXPECT_FLOAT_EQ(*LongitudinalSections.rbegin(), 1.f);
 	EXPECT_TRUE(UnloadPackage(
 		Path, EAssetPackageUnloadPolicy::DiscardUnsaved));
 }

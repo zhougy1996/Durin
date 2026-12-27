@@ -607,8 +607,11 @@ TEST_F(FSceneImportVulkanTests, RendersReloadedSrgbTextureAndBaseColorFactor)
 				true) {
 			Durin::FByteBuffer Pixels;
 			Pool.SetForceLOD0(bForceLOD0);
-			EXPECT_TRUE(Pool.SetMaterial(
-				Mesh, Material, Durin::FTransform()));
+			// Frame the unit triangle and the four-unit LOD fixture in the same preview.
+			Durin::FTransform Preview;
+			Preview.Scale3D = Durin::FVector3(Mesh == LODContractMesh ? 0.375 : 1.5);
+			Preview.Translation = -Mesh->GetLOD0LocalBounds()->GetCenter() * Preview.Scale3D;
+			EXPECT_TRUE(Pool.SetMaterial(Mesh, Material, Preview));
 			auto* PreviewWorld = Pool.GetPreviewScene().GetWorld();
 			auto* PreviewActor = Pool.GetPreviewActor();
 			auto* PreviewComponent = PreviewActor

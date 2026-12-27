@@ -229,8 +229,6 @@ namespace Durin
 #if DURIN_WITH_EDITORONLY_DATA
 		auto GetSource() const -> const FStaticMeshSource& { return Source; }
 #endif
-		DFUNCTION(ScriptCallable)
-		auto GetNormalizedSize() const -> float { return NormalizedSize; }
 		auto GetCookedRenderData() const -> const FBulkData& { return CookedRenderData; }
 		auto GetCookedCollisionData() const -> const FBulkData& { return CookedCollisionData; }
 		ENGINE_API auto ValidateLoadedObjectGraph(const FObjectGraphLoadContext& Context) const -> std::expected<void, FObjectValidationError> override;
@@ -260,7 +258,7 @@ namespace Durin
 			| EBodySetupChange::SourceRecipe | EBodySetupChange::QuerySettings) -> void;
 		auto NotifyCollisionSourceChanged(bool bRebuildComplexBody = false) -> void;
 		auto RefreshComplexCollisionSource() -> void;
-		auto CreateOwnPhysicsMeshInputTask(const DStaticMesh& NormalizationOwner, int32 LODIndex = 0) const
+		auto CreateOwnPhysicsMeshInputTask(int32 LODIndex = 0) const
 			-> std::expected<std::unique_ptr<FPhysicsMeshInputTask>, std::string>;
 		// Installs prepared values inside the caller's render-state recreate scope.
 		// The caller finishes related collision publication before refreshing consumers.
@@ -302,16 +300,12 @@ namespace Durin
 		bool bRefreshingCollisionSource = false;
 
 		DPROPERTY()
-		float NormalizedSize = 1.5f;
-
-		DPROPERTY()
 		std::vector<FMeshMaterialSlotDefinition> MaterialSlots;
 
 		DPROPERTY()
 		TObjectPtr<DBodySetup> BodySetup;
 
 		std::unique_ptr<FStaticMeshRenderData> RenderData;
-		float AcceptedGeometryNormalizedSize = 0;
 
 		FCookedMeshLoadError CookedLoadError;
 		FBulkData CookedRenderData;

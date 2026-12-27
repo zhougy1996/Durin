@@ -24,7 +24,6 @@ namespace Durin
 	struct FStaticMeshBuildSettings
 	{
 		std::vector<FStaticMeshBuildMaterialSlot> MaterialSlots;
-		float NormalizedSize = 1.5f;
 	};
 
 	// Borrowed geometry/settings and memory budget for one synchronous detached build.
@@ -32,10 +31,8 @@ namespace Durin
 	{
 		FMeshDescriptionReadHandle Geometry;
 		std::span<const FStaticMeshBuildMaterialSlot> MaterialSlots;
-		float NormalizedSize = 1.5f;
 		uint64 MaximumWorkingSetBytes = UINT64_MAX;
 		std::span<const FMeshDescriptionReadHandle> LODGeometries;
-		FMeshDescriptionReadHandle NormalizationGeometry;
 		std::function<bool()> ShouldCancel;
 	};
 

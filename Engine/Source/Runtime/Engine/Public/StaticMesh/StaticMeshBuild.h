@@ -15,7 +15,6 @@ namespace Durin
 	struct FStaticMeshReconciliationSnapshot
 	{
 		std::vector<FMeshMaterialSlotDefinition> MaterialSlots;
-		float NormalizedSize = 1.5f;
 		FXxHash128 SourceIdentity;
 	};
 
@@ -29,8 +28,7 @@ namespace Durin
 		DerivedData::FRequestOwner* RequestOwner = nullptr;
 	};
 
-	ENGINE_API auto MakeStaticMeshBuildSettings(std::span<const FMeshMaterialSlotDefinition> MaterialSlots,
-		float NormalizedSize = 1.5f) -> FStaticMeshBuildSettings;
+	ENGINE_API auto MakeStaticMeshBuildSettings(std::span<const FMeshMaterialSlotDefinition> MaterialSlots) -> FStaticMeshBuildSettings;
 
 	// Synchronous worker-safe construction runs to completion. Success owns a
 	// complete, non-null product; scheduling and result acceptance belong to the caller.

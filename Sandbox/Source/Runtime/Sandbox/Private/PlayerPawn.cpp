@@ -81,12 +81,10 @@ namespace Durin::Sandbox
             ? LoadObject<DPlayerPawnDefaults>(DefaultData, EObjectLoadFlags::NoWarn) : nullptr;
         if (Defaults && Defaults->Mesh)
         {
-            auto* Mesh = Defaults->Mesh.Get();
-            const double BoxSide = Mesh->GetNormalizedSize();
-            const double Diameter = 2.0 * GetCapsuleComponent()->GetCapsuleRadius();
-            const double Height = 2.0 * GetCapsuleComponent()->GetCapsuleHalfHeight();
-            VisualComponent->SetRelativeScale3D(FVector3(Diameter, Diameter, Height) / BoxSide);
-            VisualComponent->SetStaticMesh(Mesh);
+            // GrayboxPawn spans [-1, 1] on each axis, centered on the capsule.
+            const double Radius = GetCapsuleComponent()->GetCapsuleRadius();
+            VisualComponent->SetRelativeScale3D({Radius, Radius, GetCapsuleComponent()->GetCapsuleHalfHeight()});
+            VisualComponent->SetStaticMesh(Defaults->Mesh.Get());
         }
         else
             DURIN_WARN("Sandbox pawn defaults '{}' could not supply a mesh; the pawn remains playable without a visual.", DefaultData.ToString());

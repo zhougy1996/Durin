@@ -1,6 +1,7 @@
 #include "StaticMesh/StaticMeshBuild.h"
 #include "StaticMesh/IMeshBuilderModule.h"
 #include "StaticMeshBuildPrivate.h"
+#include "MeshDescription/MeshDescription.h"
 #include "Asset/AssetBuildTaskContext.h"
 #include "StaticMesh/StaticMeshCompilationTestSupport.h"
 
@@ -16,6 +17,17 @@
 
 namespace Durin
 {
+#if DURIN_WITH_EDITORONLY_DATA
+	auto StaticMeshPrivate::FitsRenderSource(const FStaticMeshSource& Source, size_t SlotCount, uint64 Budget) -> bool
+	{
+		FAssetBuildMemoryEstimate Memory{Budget};
+		return Memory.Add(Source.GetDecodedGeometrySize(), 8)
+			&& Memory.Add(Source.GetMeshCount(), sizeof(FMeshDescriptionSection))
+			&& Memory.Add(uint64(Source.GetMaterialSlotCount()) * Source.GetNumLODs(), 32768)
+			&& Memory.Add(SlotCount, 32768);
+	}
+#endif
+
 #if DURIN_WITH_EDITOR
 	namespace
 	{
@@ -74,14 +86,9 @@ namespace Durin
 		static auto GetRenderRequestError(const FStaticMeshBuildRequest& Request, uint64 MaximumWorkingSetBytes)
 			-> const char*
 		{
-			if (!Request.Source.IsValid() || !std::isfinite(Request.Settings.NormalizedSize)
-				|| Request.Settings.NormalizedSize <= 0)
-				return "StaticMesh render source or normalization is invalid.";
-			FAssetBuildMemoryEstimate SourceMemory{MaximumWorkingSetBytes};
-			if (!SourceMemory.Add(Request.Source.GetDecodedGeometrySize(), 8)
-				|| !SourceMemory.Add(Request.Source.GetMeshCount(), sizeof(FMeshDescriptionSection))
-				|| !SourceMemory.Add(uint64(Request.Source.GetMaterialSlotCount()) * Request.Source.GetNumLODs(), 32768)
-				|| !SourceMemory.Add(Request.Settings.MaterialSlots.size(), 32768))
+			if (!Request.Source.IsValid())
+				return "StaticMesh render source is invalid.";
+			if (!FitsRenderSource(Request.Source, Request.Settings.MaterialSlots.size(), MaximumWorkingSetBytes))
 				return "StaticMesh decoded source exceeds its reservation.";
 			if (Request.Settings.MaterialSlots.size() > MaximumMeshMaterialSlots)
 				return "StaticMesh material-slot input exceeds the slot limit.";

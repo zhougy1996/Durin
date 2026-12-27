@@ -35,10 +35,10 @@ namespace Durin::StaticMeshPrivate
 				: Geometry(Request.Source), SourceHash(Request.Source.GetIdentity()),
 				SlotCount(Request.Source.GetMaterialSlotCount()), MeshCount(Request.Source.GetMeshCount()),
 				LODCount(Request.Source.GetNumLODs()),
-				NormalizedSize(Request.Settings.NormalizedSize), Slots(Request.Settings.MaterialSlots)
+				Slots(Request.Settings.MaterialSlots)
 			{
 				Geometry.ReleaseGeometry();
-				ReconciliationHash = BuildStaticMeshReconciliationHash(Slots, NormalizedSize);
+				ReconciliationHash = BuildStaticMeshReconciliationHash(Slots);
 			}
 			auto ResolveInputMeta(const FBuildDefinition& Definition, IRequestOwner& Owner, FOnBuildInputMetaResolved&& OnResolved) const -> void override
 			{
@@ -70,7 +70,7 @@ namespace Durin::StaticMeshPrivate
 				FBinaryWriter SourceMetadata; SourceMetadata.WriteU32(SlotCount); SourceMetadata.WriteU32(MeshCount);
 				SourceMetadata.WriteU32(LODCount);
 				FBinaryWriter Settings({.MaximumTotalBytes = MaximumReconciliationBytes});
-				Settings.WriteFloat(NormalizedSize); Settings.WriteU32(uint32(Slots.size()));
+				Settings.WriteU32(uint32(Slots.size()));
 				for (const auto& Slot : Slots)
 				{
 					if (Owner.IsCanceled()) return OnResolved({{}, Owner.IsCanceled() ? EStatus::Canceled : EStatus::Error});
@@ -90,7 +90,6 @@ namespace Durin::StaticMeshPrivate
 			FStaticMeshSource Geometry;
 			FXxHash128 SourceHash, ReconciliationHash;
 			uint32 SlotCount, MeshCount, LODCount;
-			float NormalizedSize;
 			std::vector<FStaticMeshBuildMaterialSlot> Slots;
 		};
 		class FRenderFunction final : public IBuildFunction
@@ -122,9 +121,9 @@ namespace Durin::StaticMeshPrivate
 				if (BuildSourceIdentity(SlotCount, MeshCount, FXxHash128::HashBuffer(Bytes), LODCount) != Source->Identity.Identity)
 					return Fail("StaticMesh source semantic identity is invalid.");
 				FBinaryReader Reader(Settings->Values[0].Data.GetBytes(), {.MaximumTotalBytes = MaximumReconciliationBytes});
-				uint32 ActualCount = 0; float Size = 0;
-				if (!Reader.ReadFloat(Size) || !std::isfinite(Size) || Size <= 0 || !Reader.ReadU32(ActualCount) || ActualCount != *Count)
-					return Fail("StaticMesh normalization or material count is invalid.");
+				uint32 ActualCount = 0;
+				if (!Reader.ReadU32(ActualCount) || ActualCount != *Count)
+					return Fail("StaticMesh material count is invalid.");
 				std::vector<FStaticMeshBuildMaterialSlot> Slots;
 				std::unordered_set<FName> Names; std::unordered_set<uint32> Indices;
 				for (uint32 Index = 0; Index < ActualCount; ++Index)
@@ -137,14 +136,14 @@ namespace Durin::StaticMeshPrivate
 						return Fail("StaticMesh material names or source indices are ambiguous.");
 					Slots.push_back(std::move(Slot));
 				}
-				if (!Reader.IsAtEnd() || BuildStaticMeshReconciliationHash(Slots, Size) != Settings->Identity.Identity)
+				if (!Reader.IsAtEnd() || BuildStaticMeshReconciliationHash(Slots) != Settings->Identity.Identity)
 					return Fail("StaticMesh reconciliation semantic identity is invalid.");
 
 				auto Geometry = DecodeSourceLODs(Bytes, SlotCount, MeshCount);
 				if (!Geometry) return Fail(FormatStaticMeshSourceError(Geometry.error()));
 				if (Geometry->size() != LODCount) return Fail("StaticMesh LOD count does not match source metadata.");
 				auto Product = std::make_unique<FStaticMeshRenderData>();
-				const auto Built = Module->BuildMesh(*Product, {.Geometry = Geometry->front(), .MaterialSlots = Slots, .NormalizedSize = Size,
+				const auto Built = Module->BuildMesh(*Product, {.Geometry = Geometry->front(), .MaterialSlots = Slots,
 					.LODGeometries = *Geometry, .ShouldCancel = [&Context] { return Context.IsCanceled(); }});
 				if (Context.IsCanceled()) return;
 				if (!Built) return Context.FailExecution(Built.error());

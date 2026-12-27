@@ -2283,7 +2283,7 @@ TEST(FPhysicsWorldTests, QualifiedBoxUsesGeometryNotificationsAndRenderPublicati
 	ASSERT_TRUE(Component->GetPhysicsActorHandle().IsValid());
 	const auto Body = Component->GetPhysicsActorHandle();
 	const auto BodyRevision = Mesh->GetBodySetup()->GetRevision();
-	auto Render = BuildStaticMeshRenderData({.Settings = MakeStaticMeshBuildSettings(Mesh->GetMaterialSlots(), Mesh->GetNormalizedSize()), .Source = Mesh->GetSource()});
+	auto Render = BuildStaticMeshRenderData({.Settings = MakeStaticMeshBuildSettings(Mesh->GetMaterialSlots()), .Source = Mesh->GetSource()});
 	ASSERT_TRUE(Render);
 	ASSERT_TRUE(PublishStaticMeshRenderData(*Mesh, std::move(*Render)));
 	EXPECT_EQ(Component->GetPhysicsActorHandle(), Body);

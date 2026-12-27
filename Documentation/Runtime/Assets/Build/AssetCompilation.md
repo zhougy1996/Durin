@@ -518,7 +518,9 @@ worker. The worker holds the execution slot until its callable is released.
 The import session separately bounds products awaiting application.
 
 Each request still has a checked 512 MiB construction envelope. Render estimates
-use `1 MiB + 64 * canonical bytes + 1024 * mesh count + 32768 * slot count`.
+reserve `1 MiB + 64 * canonical bytes + 1024 * mesh count + 32768 * slot count * LOD count`
+up to that limit. A larger estimate reserves the full envelope. Decoded source,
+mesh building and render preparation still enforce their working-set checks.
 Authored collision estimates use `1 MiB + 64 * canonical bytes + 1024 * mesh count`
 without decoding on the owner thread. Source-less resident captures estimate
 `1 MiB + 512 * positions + 192 * indices`. Provider captures declare the complete

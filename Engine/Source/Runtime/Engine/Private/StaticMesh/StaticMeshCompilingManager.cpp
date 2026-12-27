@@ -125,8 +125,7 @@ namespace Durin
 			if (!Request.Source.IsValid()) return Reject("StaticMesh compilation requires valid canonical source metadata.");
 			const auto Snapshot = CaptureStaticMeshReconciliation(Mesh);
 			const auto& InputSlots = Request.PreparedMaterialSlots ? *Request.PreparedMaterialSlots : Snapshot.MaterialSlots;
-			if (!std::isfinite(Snapshot.NormalizedSize) || Snapshot.NormalizedSize <= 0
-				|| InputSlots.size() > MaximumMeshMaterialSlots)
+			if (InputSlots.size() > MaximumMeshMaterialSlots)
 				return Reject("StaticMesh compilation settings are invalid.");
 			std::unordered_set<FName> SlotNames;
 			for (size_t Index = 0; Index < InputSlots.size(); ++Index)
@@ -146,10 +145,13 @@ namespace Durin
 			}
 			const uint64 WireBytes = Request.Source.GetDecodedGeometrySize();
 			FAssetBuildMemoryEstimate Memory{MaximumAssetBuildRequestBytes, 1024 * 1024};
-			if (!Memory.Add(WireBytes, 64) || !Memory.Add(Request.Source.GetMeshCount(), 1024)
-				|| !Memory.Add(std::max<size_t>(Request.Source.GetMaterialSlotCount(), InputSlots.size()) * Request.Source.GetNumLODs(), 32768))
-				return Reject(std::format("StaticMesh compilation request exceeds its {} byte budget ({} x {} bytes rejected).", Memory.Limit, Memory.RejectedCount, Memory.RejectedWidth));
-			const uint64 Bytes = Memory.Bytes;
+			// Reserve the full envelope when the heuristic saturates. The build checks
+			// decoded input and render buffers against this reservation independently.
+			const bool Fits = Memory.Add(WireBytes, 64) && Memory.Add(Request.Source.GetMeshCount(), 1024)
+				&& Memory.Add(std::max<size_t>(Request.Source.GetMaterialSlotCount(), InputSlots.size()) * Request.Source.GetNumLODs(), 32768);
+			const uint64 Bytes = Fits ? Memory.Bytes : Memory.Limit;
+			if (!StaticMeshPrivate::FitsRenderSource(Request.Source, InputSlots.size(), Bytes))
+				return Reject("StaticMesh decoded source exceeds its reservation.");
 			auto Module = IMeshBuilderModule::Get();
 			if (!Module) return Reject("StaticMesh compilation requires the build module.");
 			const uint64 BuilderVersion = Module->GetBuildVersion();
@@ -165,7 +167,7 @@ namespace Durin
 			Record->Work = std::make_shared<FWork>();
 			Record->PreparedMaterialSlots = std::move(Request.PreparedMaterialSlots);
 			const auto& Slots = Record->PreparedMaterialSlots ? *Record->PreparedMaterialSlots : Snapshot.MaterialSlots;
-			Record->Work->Request = {.Settings = MakeStaticMeshBuildSettings(Slots, Snapshot.NormalizedSize), .Source = std::move(Request.Source)};
+			Record->Work->Request = {.Settings = MakeStaticMeshBuildSettings(Slots), .Source = std::move(Request.Source)};
 			Record->Work->Request.Source.ReleaseGeometry();
 			Record->Work->EstimatedWorkingSetBytes = Bytes;
 			Record->Work->Request.bPersistDerivedData = Request.bPersistDerivedData;
@@ -425,7 +427,7 @@ namespace Durin
 		{
 			const auto Current = CaptureStaticMeshReconciliation(Mesh);
 			const auto& Expected = Record.Snapshot;
-			if (Current.SourceIdentity != Expected.SourceIdentity || Current.NormalizedSize != Expected.NormalizedSize
+			if (Current.SourceIdentity != Expected.SourceIdentity
 				|| Current.MaterialSlots.size() != Expected.MaterialSlots.size()) return false;
 			for (size_t Index = 0; Index < Current.MaterialSlots.size(); ++Index)
 			{

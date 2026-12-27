@@ -11,16 +11,15 @@
 
 namespace Durin
 {
-	inline constexpr uint32 StaticMeshRenderBuildFunctionVersion = 3;
+	inline constexpr uint32 StaticMeshRenderBuildFunctionVersion = 4;
 	inline constexpr uint32 StaticMeshRenderConstantsSchemaVersion = 2;
 	inline constexpr std::string_view StaticMeshRenderOutputType = "StaticMesh.RenderOutput";
 	inline constexpr uint32 StaticMeshRenderOutputSchemaVersion = 2;
 
 	ENGINE_API auto BuildStaticMeshReconciliationHash(
-		std::span<const FMeshMaterialSlotDefinition> MaterialSlots,
-		float NormalizedSize) -> FXxHash128;
+		std::span<const FMeshMaterialSlotDefinition> MaterialSlots) -> FXxHash128;
 	ENGINE_API auto BuildStaticMeshReconciliationHash(
-		std::span<const FStaticMeshBuildMaterialSlot> MaterialSlots, float NormalizedSize) -> FXxHash128;
+		std::span<const FStaticMeshBuildMaterialSlot> MaterialSlots) -> FXxHash128;
 	ENGINE_API auto MakeStaticMeshSessionDefinition(uint32 MaterialSlotCount, uint64 BuilderVersion)
 		-> std::expected<DerivedData::FBuildDefinition, DerivedData::FBuildDefinitionError>;
 	ENGINE_API auto GetStaticMeshBuildDescriptor()

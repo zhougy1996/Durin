@@ -41,8 +41,7 @@ Single-LOD canonical bytes and identities remain unchanged;
 multi-LOD identity also qualifies the LOD count. Render expands instances into render vertices;
 collision maps triangle instances back to geometric vertices. Render borrows
 section attributes and indices, allocating only expanded positions before
-constructing output streams. Both use all source
-positions for identical normalization. Derived keys use the
+constructing output streams. Both preserve source positions in mesh-local space. Derived keys use the
 [shared build-action schema](../Build/DerivedDataBuild.md); render and collision have
 independent identities and separate registered shared-output sessions. Collision
 capture owns prepared arrays and computes identity before metadata-only lookup;
@@ -90,14 +89,15 @@ missing/invalid input preserves the accepted asset. Canonical data remains usabl
 after import files disappear. There is no automatic LOD generation.
 
 Each level produces its own sections, attributes, bounds and default screen-size
-threshold. All levels normalize using LOD0 source bounds and `NormalizedSize`,
-preserving relative placement rather than independently resizing lower levels.
+threshold. All levels share the authored origin and units. The importer owns axis and
+unit conversion. MeshBuilder preserves local coordinates and computes bounds from
+the expanded vertices. Scene components supply instance transforms.
 Shared DDC outputs and Cook retain all levels; lower-level edits change source
 and render build identity. The builder checks aggregate construction budgets.
 
 The module-private Developer `FStaticMeshBuilder::Build` receives
-`FStaticMeshBuildParameters` with immutable decoded LOD handles, fixed material slots,
-normalization and a working-set byte budget.
+`FStaticMeshBuildParameters` with immutable decoded LOD handles, fixed material slots
+and a working-set byte budget.
 `IMeshBuilderModule::BuildMesh(FStaticMeshRenderData& OutRenderData,
 const FStaticMeshBuildParameters& Parameters)` synchronously writes detached CPU
 render data and returns `std::expected<void, std::string>`. The output must have no initialized GPU resources
@@ -115,12 +115,12 @@ uses source identity even with unreadable canonical bulk; a miss resolves the
 captured canonical bytes and decodes them inside the registered function.
 `BuildStaticMeshRenderData` constructs owned, validated render data, including
 bounds. `CommitStaticMeshBuild` consumes that prepared
-render data on the owner thread after checking the captured source, normalization,
+render data on the owner thread after checking the captured source
 and material bindings. The owning operation checks cancellation before committing.
 It does no bounds or collision
 construction. Resource initialization precedes live mutation. Source, slots,
 render and prevalidated import provenance become current within one consumer
-refresh boundary. A changed accepted source or normalization invalidates derived
+refresh boundary. A change to the accepted source invalidates derived
 collision there; rebuilding the same accepted geometry preserves physics resources.
 `PublishStaticMeshRenderData` is a separate render-only entry point for a finalized
 projection of the current accepted geometry. It does not change source, BodySetup,
@@ -183,8 +183,7 @@ source readers may cache until `ReleaseGeometry`. Neither release nor successful
 publication removes unsaved authoritative bulk bytes. Cooked projection strips
 source, and cooked loading uses neither source acquisition nor a build module.
 
-Worker requests own `FStaticMeshBuildSettings`: material name/source/index values
-and normalization size. `MakeStaticMeshBuildSettings` captures these once from
+Worker requests own `FStaticMeshBuildSettings`: material name/source/index values. `MakeStaticMeshBuildSettings` captures these once from
 owner-side material slots. Publication reconciliation snapshots retain live
 material bindings and source identity separately; neither enters the worker
 settings. The DDC resolver copies already captured slot values without converting
@@ -314,12 +313,9 @@ without mutating it; moving a request transfers its arrays without copying.
 `CaptureStaticMeshReconciliation` records owner facts for render publication. Collision capture copies
 LOD0 streams only for source-less procedural/debug meshes. Authored collision uses
 `IInterface_CollisionDataProvider::CreatePhysicsMeshInputTask`: its typed task acquires canonical source
-and creates normalized positions/indices on the worker without RenderData or RHI.
-Both projections use `GetStaticMeshPositionNormalization` to preserve identical
-coordinates. No public combined render/collision build product exists.
-Optional independent complex collision input is resolved by StaticMesh using
-the primary source's normalization, while convex/simple input stays on the
-primary source. The resolved CPU triangles are persisted for runtime deformation;
+and assembles the selected LOD's positions and indices on the worker without
+RenderData or RHI. Independent complex collision input uses the same local space.
+Convex and simple collision stay on the primary source. The resolved CPU triangles are persisted for runtime deformation;
 the editor proxy reference contributes a direct Cook source-package dependency.
 See [collision sources](../../Physics/Collision.md#assets-and-components) for the
 coordinate, one-hop selection, and invalidation contracts.

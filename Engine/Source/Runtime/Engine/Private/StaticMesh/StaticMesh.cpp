@@ -370,17 +370,14 @@ namespace Durin
 		{
 #if DURIN_WITH_EDITORONLY_DATA
 			const bool bGeometryChanged = bAcceptGeometry && (!PreparedSource
-				|| Source.GetIdentity() != PreparedSource->GetIdentity()
-				|| AcceptedGeometryNormalizedSize != NormalizedSize);
+				|| Source.GetIdentity() != PreparedSource->GetIdentity());
 #else
 			if (PreparedSource || PreparedImportData)
 				return std::unexpected(std::string{
 					"Authored StaticMesh publication requires editor-only data support."});
-			const bool bGeometryChanged = bAcceptGeometry
-				&& AcceptedGeometryNormalizedSize != NormalizedSize;
+			const bool bGeometryChanged = bAcceptGeometry;
 #endif
 			if (bGeometryChanged) InvalidateCollisionData();
-			if (bAcceptGeometry) AcceptedGeometryNormalizedSize = NormalizedSize;
 			std::unique_ptr<FStaticMeshRenderData> OldRenderData =
 				std::move(RenderData);
 			if (InMaterialSlots != nullptr)
@@ -437,12 +434,11 @@ namespace Durin
 				return Fail(std::string{FormatAssetImportDataError(Validation.error())});
 		}
 		const auto Current = CaptureStaticMeshReconciliation(Mesh);
-		if (Current.SourceIdentity != Snapshot.SourceIdentity || Current.NormalizedSize != Snapshot.NormalizedSize
+		if (Current.SourceIdentity != Snapshot.SourceIdentity
 			|| Current.MaterialSlots.size() != Snapshot.MaterialSlots.size())
 			return Fail(std::string{std::format(
-				"StaticMesh owner '{}' changed during render construction (source changed {}, size {} -> {}, slots {} -> {}).",
+				"StaticMesh owner '{}' changed during render construction (source changed {}, slots {} -> {}).",
 				Mesh.GetObjectPath(), Current.SourceIdentity != Snapshot.SourceIdentity,
-				Snapshot.NormalizedSize, Current.NormalizedSize,
 				Snapshot.MaterialSlots.size(), Current.MaterialSlots.size())});
 		for (size_t Index = 0; Index < Snapshot.MaterialSlots.size(); ++Index)
 		{
@@ -581,8 +577,8 @@ namespace Durin
 		CheckStaticMeshUpdateThread();
 		if (AssetPrivate::IsStaticMeshCompilationMutationBlocked(*this))
 			return std::unexpected(std::string("StaticMesh mutation is retiring prior compilation."));
-		if (!InSource.IsValid() || !std::isfinite(NormalizedSize) || NormalizedSize <= 0)
-			return std::unexpected(std::string("StaticMesh import requires valid source and normalization."));
+		if (!InSource.IsValid())
+			return std::unexpected(std::string("StaticMesh import requires valid source."));
 		if (ImportData.GetOuter() != this)
 			return std::unexpected(std::string("StaticMesh import metadata must be owned by the mesh."));
 		if (const auto Valid = ImportData.Validate(); !Valid)
@@ -611,7 +607,6 @@ namespace Durin
 			Source = std::move(InSource);
 			MaterialSlots = std::move(Slots);
 			AssetImportData = &ImportData;
-			AcceptedGeometryNormalizedSize = NormalizedSize;
 			NotifyCollisionSourceChanged();
 		}
 		MarkPackageDirty();

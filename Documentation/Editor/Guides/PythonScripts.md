@@ -60,8 +60,8 @@ The Sandbox project enables the Water plugin. Save the generated level after the
 
 Load existing assets through `DAssetEditorSubsystem.LoadAsset(ObjectPath)` with
 a top-level object path such as `/Engine/Models/Box.Box`. An unresolved path
-returns `None`. On a loaded `DStaticMesh`, `GetNormalizedSize()` returns the mesh
-normalization size for scaling the asset to authored dimensions.
+returns `None`. Meshes retain authored dimensions. Use the actor transform
+to size an instance.
 
 For an explicit startup script, set `DURIN_PYTHON_SCRIPT` to its absolute path in
 the launching process before starting the editor. Unset it after the intended

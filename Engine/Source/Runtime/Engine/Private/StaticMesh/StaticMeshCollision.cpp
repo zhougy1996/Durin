@@ -1,5 +1,4 @@
 #include "StaticMesh/StaticMesh.h"
-#include "StaticMesh/StaticMeshGeometry.h"
 #include "Asset/Asset.h"
 #include "Asset/Load.h"
 
@@ -16,17 +15,6 @@
 
 namespace Durin
 {
-	auto GetStaticMeshPositionNormalization(const FBox& Bounds, float NormalizedSize)
-		-> std::optional<FStaticMeshPositionNormalization>
-	{
-		const FVector3f Min(Bounds.Min), Max(Bounds.Max);
-		const FVector3f Extent = Max - Min;
-		const float Dimension = std::max(Extent.x, std::max(Extent.y, Extent.z));
-		if (!Bounds.bIsValid || !Math::IsFinite(NormalizedSize) || NormalizedSize <= 0
-			|| !Math::IsFinite(Dimension) || Dimension <= 0) return std::nullopt;
-		return FStaticMeshPositionNormalization{(Min + Max) * 0.5f, NormalizedSize / Dimension};
-	}
-
 	auto DStaticMesh::ContainsPhysicsTriMeshData() const -> bool
 	{
 		if (bHasComplexCollisionSource)
@@ -52,11 +40,9 @@ namespace Durin
 		class FStaticMeshPhysicsInputTask final : public FPhysicsMeshInputTask
 		{
 		public:
-			FStaticMeshPhysicsInputTask(FStaticMeshSource InSource, FStaticMeshSource InNormalizationSource,
-				float InSize, uint64 InBytes, uint32 InLODIndex)
-				: Source(std::move(InSource)), NormalizationSource(std::move(InNormalizationSource)),
-				  Size(InSize), Bytes(InBytes), LODIndex(InLODIndex)
-			{ Source.ReleaseGeometry(); NormalizationSource.ReleaseGeometry(); }
+			FStaticMeshPhysicsInputTask(FStaticMeshSource InSource, uint64 InBytes, uint32 InLODIndex)
+				: Source(std::move(InSource)), Bytes(InBytes), LODIndex(InLODIndex)
+			{ Source.ReleaseGeometry(); }
 			auto GetWorkingSetBytes() const -> uint64 override { return Bytes; }
 			auto Execute(const FAssetBuildTaskContext& Control) const
 				-> std::expected<FTriMeshCollisionData, std::string> override
@@ -81,7 +67,6 @@ namespace Durin
 						return std::unexpected(MakeAssetBuildDiagnostic("Collision input exceeds the reservation.", "Input"));
 				}
 				Data.Positions.reserve(VertexCount); Data.Indices.reserve(IndexCount);
-				FBox Bounds;
 				uint64 Work = 0;
 				for (const auto& Mesh : (*Geometry)->Sections)
 				{
@@ -90,7 +75,7 @@ namespace Durin
 					for (const auto& Position : Mesh.Positions)
 					{
 						if ((++Work % 256) == 0 && Cancelled()) return {};
-						Data.Positions.push_back(Position); Bounds.AddPoint(FVector3(Position));
+						Data.Positions.push_back(Position);
 					}
 					for (uint32 Index : Mesh.Indices)
 					{
@@ -98,37 +83,11 @@ namespace Durin
 						Data.Indices.push_back(Base + Mesh.GetVertexIndex(Index));
 					}
 				}
-				// Proxy bounds must never recenter or resize the primary mesh's coordinate system.
-				if (NormalizationSource.IsValid() && (LODIndex != 0 || NormalizationSource.GetIdentity() != Source.GetIdentity()))
-				{
-					const auto Primary = NormalizationSource.AcquireGeometry(Cancelled);
-					if (Cancelled()) return {};
-					if (!Primary) return std::unexpected(FormatStaticMeshSourceError(Primary.error()));
-					Bounds = {};
-					for (const auto& Section : (*Primary)->Sections)
-						for (const auto& Position : Section.Positions)
-						{
-							if ((++Work % 256) == 0 && Cancelled()) return {};
-							Bounds.AddPoint(FVector3(Position));
-						}
-				}
-				const auto Normalization = NormalizationSource.IsValid()
-					? GetStaticMeshPositionNormalization(Bounds, Size)
-					: std::optional<FStaticMeshPositionNormalization>{{FVector3f(0), 1.0f}};
-				if (!Normalization)
-					return std::unexpected(MakeAssetBuildDiagnostic("Collision source has invalid normalization bounds.", "Input"));
-				for (auto& Position : Data.Positions)
-				{
-					if ((++Work % 256) == 0 && Cancelled()) return {};
-					Position = (Position - Normalization->Center) * Normalization->Scale;
-				}
 				if (Cancelled()) return {};
 				return Data;
 			}
 		private:
 			FStaticMeshSource Source;
-			FStaticMeshSource NormalizationSource;
-			float Size;
 			uint64 Bytes;
 			uint32 LODIndex;
 		};
@@ -141,13 +100,13 @@ namespace Durin
 	{
 		// A proxy replaces complex triangles only, never convex/simple source geometry.
 		if (BodySetup && BodySetup->GetCollisionSourceMode() == EBodySetupCollisionSourceMode::ConvexHullFromLOD0)
-			return CreateOwnPhysicsMeshInputTask(*this);
+			return CreateOwnPhysicsMeshInputTask();
 		if (bHasComplexCollisionSource)
 			return IInterface_CollisionDataProvider::CreatePhysicsMeshInputTask();
-		return CreateOwnPhysicsMeshInputTask(*this, LODForCollision);
+		return CreateOwnPhysicsMeshInputTask(LODForCollision);
 	}
 
-	auto DStaticMesh::CreateOwnPhysicsMeshInputTask(const DStaticMesh& NormalizationOwner, int32 LODIndex) const
+	auto DStaticMesh::CreateOwnPhysicsMeshInputTask(int32 LODIndex) const
 		-> std::expected<std::unique_ptr<FPhysicsMeshInputTask>, std::string>
 	{
 #if DURIN_WITH_EDITORONLY_DATA
@@ -157,12 +116,8 @@ namespace Durin
 			FAssetBuildMemoryEstimate Memory{MaximumAssetBuildRequestBytes, 1024 * 1024};
 			if (!Memory.Add(Source.GetDecodedGeometrySize(), 64) || !Memory.Add(Source.GetMeshCount(), 1024))
 				return std::unexpected(MakeAssetBuildDiagnostic("Collision source exceeds its working-set budget.", "Input"));
-			const auto& Primary = NormalizationOwner.GetSource();
-			if (Primary.IsValid() && Primary.GetIdentity() != Source.GetIdentity()
-				&& !Memory.Add(Primary.GetDecodedGeometrySize(), 64))
-				return std::unexpected("Collision normalization source exceeds its working-set budget.");
 			const auto SelectedLOD = static_cast<uint32>(std::clamp(LODIndex, 0, static_cast<int32>(Source.GetNumLODs()) - 1));
-			return std::make_unique<FStaticMeshPhysicsInputTask>(Source, Primary, NormalizationOwner.NormalizedSize, Memory.Bytes, SelectedLOD);
+			return std::make_unique<FStaticMeshPhysicsInputTask>(Source, Memory.Bytes, SelectedLOD);
 		}
 #endif
 		{
@@ -198,7 +153,7 @@ namespace Durin
 		const auto& Source = GetSource();
 		if (Source.IsValid())
 		{
-			auto Task = CreateOwnPhysicsMeshInputTask(*this, LODForCollision);
+			auto Task = CreateOwnPhysicsMeshInputTask(LODForCollision);
 			if (!Task) return std::unexpected(Task.error());
 			return (*Task)->Execute({.MaximumWorkingSetBytes = (*Task)->GetWorkingSetBytes()});
 		}
@@ -264,7 +219,7 @@ namespace Durin
 		if (!bHasComplexCollisionSource) return;
 		auto* Selected = ComplexCollisionMesh ? ComplexCollisionMesh.Get() : this;
 		if (ComplexCollisionMesh == this || !IsValid(Selected)) return;
-		auto Task = Selected->CreateOwnPhysicsMeshInputTask(*this, Selected->LODForCollision);
+		auto Task = Selected->CreateOwnPhysicsMeshInputTask(Selected->LODForCollision);
 		if (!Task) { DURIN_ERROR("Complex collision '{}': {}", GetObjectPath(), Task.error()); return; }
 		auto Input = (*Task)->Execute({.MaximumWorkingSetBytes = (*Task)->GetWorkingSetBytes()});
 		if (!Input) { DURIN_ERROR("Complex collision '{}': {}", GetObjectPath(), Input.error()); return; }

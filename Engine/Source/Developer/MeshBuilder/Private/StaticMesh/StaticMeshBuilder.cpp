@@ -1,4 +1,3 @@
-#include "StaticMesh/StaticMeshGeometry.h"
 #include "StaticMesh/StaticMeshBuilder.h"
 #include "StaticMesh/StaticMeshDerivedData.h"
 
@@ -345,24 +344,6 @@ namespace Durin
 					Positions.size(), Indices.size(), LOD.Sections.size()));
 			}
 
-			FBox SourceBounds;
-			const auto& Primary = Parameters.NormalizationGeometry ? *Parameters.NormalizationGeometry : ImportedData;
-			for (const auto& Section : Primary.Sections)
-				for (const auto& Position : Section.Positions)
-				{
-					SourceBounds.AddPoint(FVector3(Position));
-				}
-			const auto Normalization = GetStaticMeshPositionNormalization(SourceBounds, Parameters.NormalizedSize);
-			if (!Normalization)
-			{
-				return std::unexpected(std::format("StaticMesh render build: invalid bounds (valid {}, min [{}, {}, {}], max [{}, {}, {}], normalized size {}).",
-					SourceBounds.bIsValid, SourceBounds.Min.x, SourceBounds.Min.y, SourceBounds.Min.z,
-					SourceBounds.Max.x, SourceBounds.Max.y, SourceBounds.Max.z, Parameters.NormalizedSize));
-			}
-			for (FVector3f& Position : Positions)
-			{
-				Position = (Position - Normalization->Center) * Normalization->Scale;
-			}
 			LOD.LocalBounds.Reset();
 			for (const auto& Position : Positions)
 			{
@@ -416,7 +397,6 @@ namespace Durin
 			if (Parameters.ShouldCancel && Parameters.ShouldCancel()) return std::unexpected("StaticMesh build cancelled.");
 			FStaticMeshBuildParameters LODParameters = Parameters;
 			LODParameters.Geometry = Geometries[Index];
-			LODParameters.NormalizationGeometry = Geometries.front();
 			FBuildLOD Source;
 			if (auto Built = BuildLODStreams(LODParameters, Source, Parameters.MaximumWorkingSetBytes); !Built) return Built;
 			Product.LocalBounds.AddPoint(Source.LocalBounds.Min);

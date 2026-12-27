@@ -282,9 +282,8 @@ does not require editor geometry or GPU initialization. Collision enablement,
 query policy and default LOD0 behavior are unchanged.
 
 Authored proxies share the primary mesh's original source coordinate system.
-Their vertices use the primary source bounds and `NormalizedSize`, never their
-own bounds or size. Source-less procedural vertices are already canonical local
-coordinates and are copied unchanged. Resolved proxy positions and indices are
+The physics task reads only the selected geometry and copies its local
+positions unchanged. Resolved proxy positions and indices are
 persisted on the primary asset, including Cooked packages, for CPU-only runtime
 spline deformation without loading the proxy or editor source. Cook declares a
 direct source-package dependency and refreshes the resolved input before capture.

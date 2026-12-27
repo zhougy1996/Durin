@@ -144,7 +144,7 @@ namespace
 		const Durin::FCacheKeyProxy Key = Durin::Testing::BuildStaticMeshDerivedDataKey({
 			.SourceHash = Mesh.GetSource().GetIdentity(),
 			.ReconciliationHash = Durin::BuildStaticMeshReconciliationHash(
-				Mesh.GetMaterialSlots(), Mesh.GetNormalizedSize()),
+				Mesh.GetMaterialSlots()),
 			.BuilderVersion = Durin::IMeshBuilderModule::Get()->GetBuildVersion(),
 			.MaterialSlotCount = uint32(Mesh.GetMaterialSlots().size()),
 			.TargetPlatform = Durin::EAssetPayloadTargetPlatform::Win64}).value();
@@ -321,7 +321,7 @@ TEST(FStaticMeshLODTests, BuildAndCacheKeepSharedCoordinatesAndMaterialsAcrossLO
 	ASSERT_EQ(Render->LODResources.size(), 2u);
 	EXPECT_EQ(Render->LODResources[0].IndexBuffer.GetNumIndices(), 6u);
 	EXPECT_EQ(Render->LODResources[1].IndexBuffer.GetNumIndices(), 3u);
-	EXPECT_EQ(Render->LODResources[1].VertexBuffers.PositionVertexBuffer.GetPositions().front(), FVector3f(-0.375f, -0.375f, 0.1875f));
+	EXPECT_EQ(Render->LODResources[1].VertexBuffers.PositionVertexBuffer.GetPositions().front(), FVector3f(11, 11, 0.5f));
 	EXPECT_GT(Render->LODResources[0].ScreenSize, Render->LODResources[1].ScreenSize);
 	EXPECT_EQ(Render->MaterialSlots.size(), 2u);
 	EXPECT_EQ(Render->LODResources[1].Sections.front().MaterialSlotIndex, 1u);
@@ -429,8 +429,8 @@ TEST(FStaticMeshLODTests, CookedCollisionLODLoadsWithoutEditorSourceAndDrivesRun
 	Component->SetSplineMeshCollisionMode(ESplineMeshCollisionMode::DeformedTriangleMesh);
 	ASSERT_TRUE(Component->GetBodySetup()->GetResidentComplexGeometry());
 	EXPECT_EQ(Component->GetBodySetup()->GetResidentComplexGeometry().GetTriangleCount(), 1u);
-	EXPECT_DOUBLE_EQ(Component->GetDerivedState()->Params.SourceForwardMin, -0.75);
-	EXPECT_DOUBLE_EQ(Component->GetDerivedState()->Params.SourceForwardMax, 0.75);
+	EXPECT_DOUBLE_EQ(Component->GetDerivedState()->Params.SourceForwardMin, 10);
+	EXPECT_DOUBLE_EQ(Component->GetDerivedState()->Params.SourceForwardMax, 14);
 	EXPECT_EQ(Mesh->GetRenderData()->GetNumInitializedResources(), 0u);
 	Component->SetStaticMesh(nullptr);
 	MarkAsGarbage(Component);
@@ -534,7 +534,7 @@ TEST(FStaticMeshDerivedDataCacheTests, EngineProviderPathPreservesKeysAndRecover
 	ASSERT_NE(Fixture.Mesh, nullptr);
 	const std::string BaselineKey = GetStaticMeshKey(*Fixture.Mesh);
 	FStaticMeshBuildRequest Request{
-		.Settings = MakeStaticMeshBuildSettings(Fixture.Mesh->GetMaterialSlots(), Fixture.Mesh->GetNormalizedSize()),
+		.Settings = MakeStaticMeshBuildSettings(Fixture.Mesh->GetMaterialSlots()),
 		.Source = Fixture.Mesh->GetSource()};
 	std::expected<std::unique_ptr<FStaticMeshRenderData>, std::string> Product;
 	// The runtime loader carries only authored metadata until a cache miss.
@@ -1077,8 +1077,9 @@ TEST(FStaticMeshBuildModuleTests, ReturnsDetachedCPUStreamsAndDiscardsCancelledP
 	ASSERT_TRUE(Module);
 	FStaticMeshRenderData Product;
 	const auto Result = Module->BuildMesh(Product, {.Geometry = Source,
-		.MaterialSlots = std::array{FStaticMeshBuildMaterialSlot{FName("Material"), "Material", 0}}, .NormalizedSize = 2.0f});
+		.MaterialSlots = std::array{FStaticMeshBuildMaterialSlot{FName("Material"), "Material", 0}}});
 	ASSERT_TRUE(Result);
+	const auto ExpectedPositions = Source->Sections.front().Positions;
 	Source.reset();
 	ASSERT_EQ(Product.LODResources.size(), 1u);
 	EXPECT_FALSE(Product.LODResources.front().VertexBuffers.PositionVertexBuffer.IsInitialized());
@@ -1089,9 +1090,7 @@ TEST(FStaticMeshBuildModuleTests, ReturnsDetachedCPUStreamsAndDiscardsCancelledP
 	const auto Tangents = LOD.VertexBuffers.StaticMeshVertexBuffer.TangentsVertexBuffer.GetTangents();
 	const auto Colors = LOD.VertexBuffers.ColorVertexBuffer.GetColors();
 	ASSERT_EQ(Positions.size(), 3u);
-	EXPECT_EQ(Positions[0], FVector3f(-1, -1, 0));
-	EXPECT_EQ(Positions[1], FVector3f(1, -1, 0));
-	EXPECT_EQ(Positions[2], FVector3f(-1, 1, 0));
+	EXPECT_TRUE(std::ranges::equal(Positions, ExpectedPositions));
 	EXPECT_TRUE(std::ranges::equal(LOD.IndexBuffer.GetIndices(), std::vector<uint32>{0, 1, 2}));
 	EXPECT_EQ(Normals.size(), 3u);
 	EXPECT_EQ(Tangents.size(), 3u);
@@ -1103,7 +1102,7 @@ TEST(FStaticMeshBuildModuleTests, ReturnsDetachedCPUStreamsAndDiscardsCancelledP
 	EXPECT_EQ(LOD.ScreenSize, 0.0f);
 	ASSERT_EQ(LOD.Sections.size(), 1u);
 	EXPECT_EQ(LOD.Sections[0].Name, "Fixture");
-	EXPECT_EQ(LOD.Sections[0].LocalBounds.Min, FVector3(-1, -1, 0));
+	EXPECT_EQ(LOD.Sections[0].LocalBounds.Min, FVector3(0, 0, 0));
 	EXPECT_EQ(Product.LocalBounds.Max, FVector3(1, 1, 0));
 
 }
@@ -1316,7 +1315,7 @@ TEST(FStaticMeshSourceResidencyTests, WarmCacheSkipsBulkAndMissReadsOnce)
 	const auto Fixture = ImportCacheFixture("StaticMeshUnreadableResidency");
 	ASSERT_NE(Fixture.Mesh, nullptr);
 	EXPECT_FALSE(Fixture.Mesh->GetSource().IsGeometryResident());
-	FStaticMeshBuildRequest Request{.Settings = MakeStaticMeshBuildSettings(Fixture.Mesh->GetMaterialSlots(), Fixture.Mesh->GetNormalizedSize()),
+	FStaticMeshBuildRequest Request{.Settings = MakeStaticMeshBuildSettings(Fixture.Mesh->GetMaterialSlots()),
 		.Source = Fixture.Mesh->GetSource()};
 	Request.Source.ReleaseGeometry();
 	const auto Resource = Durin::Testing::AttachBuildSourceReadProbe(Request.Source, Request.Source.GetGeometryBulk(), "Geometry");
@@ -1532,7 +1531,7 @@ TEST(FStaticMeshAuthoredCompilationTests, PreparedRenderPublishesWithoutRebuildi
 	Mesh->GetBodySetup()->FinishPhysicsMeshes();
 	const auto PhysicsRevision = Mesh->GetBodySetup()->GetRevision();
 	const auto Snapshot = CaptureStaticMeshReconciliation(*Mesh);
-	auto Built = BuildStaticMeshRenderData({.Settings = MakeStaticMeshBuildSettings(Snapshot.MaterialSlots, Snapshot.NormalizedSize), .Source = Mesh->GetSource()});
+	auto Built = BuildStaticMeshRenderData({.Settings = MakeStaticMeshBuildSettings(Snapshot.MaterialSlots), .Source = Mesh->GetSource()});
 	ASSERT_TRUE(Built) << Built.error();
 	auto Candidate = std::move(*Built);
 	const auto Start = std::chrono::steady_clock::now();
@@ -1553,7 +1552,7 @@ TEST(FStaticMeshAuthoredCompilationTests, StaleRenderPreservesLiveState)
 	auto* Mesh = NewObject<DStaticMesh>(Durin::GetTransientPackage(), FName("PreparedRenderTest"));
 	ASSERT_TRUE(FStaticMeshTestAccess::Build(Mesh, MakeResidencyGeometry()));
 	const auto Snapshot = CaptureStaticMeshReconciliation(*Mesh);
-	auto Built = BuildStaticMeshRenderData({.Settings = MakeStaticMeshBuildSettings(Snapshot.MaterialSlots, Snapshot.NormalizedSize), .Source = Mesh->GetSource()});
+	auto Built = BuildStaticMeshRenderData({.Settings = MakeStaticMeshBuildSettings(Snapshot.MaterialSlots), .Source = Mesh->GetSource()});
 	ASSERT_TRUE(Built) << Built.error();
 	auto Candidate = std::move(*Built);
 	ASSERT_TRUE(Mesh->RenameMaterialSlot(0, FName("Changed")));
@@ -1811,7 +1810,7 @@ TEST(FStaticMeshAuthoredCompilationTests, ManagerQueuesBeyondFormerByteLimitAndR
 	FStaticMeshSource Source;
 	std::string Error;
 	ASSERT_TRUE(Source.Initialize(Geometry));
-	ASSERT_TRUE(AttachReservationSource(Source, 4800000));
+	ASSERT_TRUE(AttachReservationSource(Source, 9600000));
 	ASSERT_TRUE(Source.IsValid());
 	FStaticMeshWorkerBarrier Barrier;
 	constexpr uint32 Accepted = 6;
@@ -1819,11 +1818,11 @@ TEST(FStaticMeshAuthoredCompilationTests, ManagerQueuesBeyondFormerByteLimitAndR
 		ASSERT_TRUE(Mesh->BuildFromSource(EStaticMeshBuildMode::Asynchronous, {.Source = Source, .PreparedMaterialSlots = FStaticMeshTestAccess::MakeSlots(MakeResidencyGeometry())}));
 	const auto State = StaticMeshBuildTestSupport::GetMeshBuildDiagnosticsForTests();
 	EXPECT_EQ(Accepted, State.OutstandingRecords);
-	EXPECT_GT(State.EstimatedWorkingSetBytes, 1024ull * 1024 * 1024);
+	EXPECT_EQ(State.EstimatedWorkingSetBytes, Accepted * MaximumAssetBuildRequestBytes);
 	const auto Latest = InspectCompilationOperation(*Mesh).RequestId;
 	FStaticMeshSource Oversized;
 	ASSERT_TRUE(Oversized.Initialize(std::move(Geometry)));
-	ASSERT_TRUE(AttachReservationSource(Oversized, 9600000));
+	ASSERT_TRUE(AttachReservationSource(Oversized, MaximumAssetBuildRequestBytes / 8 + 1));
 	ASSERT_TRUE(Oversized.IsValid());
 	const auto Rejected = Mesh->BuildFromSource(EStaticMeshBuildMode::Asynchronous, {.Source = Oversized});
 	ASSERT_FALSE(Rejected);
@@ -1921,28 +1920,11 @@ TEST(FStaticMeshAuthoredCompilationTests, ManagerDoesNotKeepUnloadedPackageAlive
 	EXPECT_EQ(0u, StaticMeshBuildTestSupport::GetMeshBuildDiagnosticsForTests().EstimatedWorkingSetBytes);
 }
 
-TEST(FStaticMeshAuthoredCompilationTests, ManagerDiscardsSourceMutationAndAcceptsInitialCollisionEdits)
+TEST(FStaticMeshAuthoredCompilationTests, ManagerAcceptsInitialCollisionEdits)
 {
 	using namespace Durin;
-	FAssetCompilingManager::Get().FinishAllCompilation();
-	auto* Mesh = NewObject<DStaticMesh>();
 	FStaticMeshSource Source;
-	std::string Error;
 	ASSERT_TRUE(Source.Initialize(MakeResidencyGeometry()));
-	FStaticMeshWorkerBarrier Barrier;
-	FStaticMeshTestAccess::SetMaterialSlots(Mesh, FStaticMeshTestAccess::MakeSlots(MakeResidencyGeometry()));
-	ASSERT_TRUE(Mesh->BuildFromSource(EStaticMeshBuildMode::Asynchronous, {.Source = Source}));
-	ASSERT_TRUE(Barrier.Wait(1));
-	auto* Property = DStaticMesh::StaticClass()->FindPropertyByName("NormalizedSize");
-	ASSERT_NE(nullptr, Property);
-	*Property->ContainerPtrToValuePtr<float>(Mesh) = 3.0f;
-	Barrier.Release();
-	StaticMeshBuildTestSupport::FinishMeshBuildForTests(*Mesh);
-	EXPECT_EQ(EStaticMeshCompilationStatus::Cancelled, Mesh->GetCompilationDiagnostic().Status);
-	EXPECT_EQ(EStaticMeshCompilationStatus::Cancelled, InspectCompilationOperation(*Mesh).Status);
-	EXPECT_FLOAT_EQ(3.0f, Mesh->GetNormalizedSize());
-	EXPECT_EQ(nullptr, Mesh->GetRenderData());
-
 	auto* Initial = NewObject<DStaticMesh>();
 	FStaticMeshTestAccess::SetMaterialSlots(Initial, FStaticMeshTestAccess::MakeSlots(MakeResidencyGeometry()));
 	ASSERT_TRUE(Initial->BuildFromSource(EStaticMeshBuildMode::Asynchronous, {.Source = Source}));
@@ -2478,8 +2460,8 @@ TEST(FStaticMeshDerivedDataCacheTests, ColdAndWarmAssemblyRepairFiniteIncorrectB
 	{
 		auto Render = BuildRenderForTest({.Source = Source});
 		ASSERT_TRUE(Render) << Render.error();
-		EXPECT_EQ((*Render)->LocalBounds.Min, FVector3(-0.75, -0.75, 0));
-		EXPECT_EQ((*Render)->LocalBounds.Max, FVector3(0.75, 0.75, 0));
+		EXPECT_EQ((*Render)->LocalBounds.Min, FVector3(0, 0, 0));
+		EXPECT_EQ((*Render)->LocalBounds.Max, FVector3(1, 1, 0));
 		EXPECT_EQ((*Render)->LODResources.front().LocalBounds.Min, (*Render)->LocalBounds.Min);
 		EXPECT_EQ((*Render)->LODResources.front().Sections.front().LocalBounds.Max, (*Render)->LocalBounds.Max);
 	}
@@ -2588,11 +2570,6 @@ TEST(FStaticMeshAuthoredCompilationTests, BuildErrorsOwnInputAndRejectedReservat
 	FStaticMeshSource Source;
 	ASSERT_TRUE(Source.Initialize(MakeResidencyGeometry()));
 	FStaticMeshBuildRequest Request{.Source = Source};
-	Request.Settings.NormalizedSize = std::numeric_limits<float>::quiet_NaN();
-	const auto Invalid = BuildStaticMeshRenderData(Request);
-	Request.Settings.NormalizedSize = 1.5f;
-	ASSERT_FALSE(Invalid);
-	EXPECT_NE(Invalid.error().find("normalization is invalid"), std::string::npos);
 	const auto Budget = BuildStaticMeshRenderData(Request, 1);
 	Request.Source = {};
 	Source = {};
@@ -2616,7 +2593,7 @@ TEST(FStaticMeshAuthoredCompilationTests, ApplicationFailurePreservesSourceSlots
 	const auto OriginalRevision = Mesh->GetRenderResourceStatus().Revision;
 	const auto OriginalSource = Mesh->GetSource().GetIdentity();
 	const std::vector<FMeshMaterialSlotDefinition> Slots(Mesh->GetMaterialSlots().begin(), Mesh->GetMaterialSlots().end());
-	auto Render = BuildStaticMeshRenderData({.Settings = MakeStaticMeshBuildSettings(Slots, Mesh->GetNormalizedSize()), .Source = Mesh->GetSource(), .bPersistDerivedData = false});
+	auto Render = BuildStaticMeshRenderData({.Settings = MakeStaticMeshBuildSettings(Slots), .Source = Mesh->GetSource(), .bPersistDerivedData = false});
 	ASSERT_TRUE(Render);
 	const auto Rejected = CommitStaticMeshBuild(*Mesh, std::move(*Render), Mesh->GetSource(), CaptureStaticMeshReconciliation(*Mesh), false, ForeignImport);
 	ASSERT_FALSE(Rejected);
@@ -3234,17 +3211,18 @@ TEST(FPhysicsMeshLifecycleTests, PhysicsCompilationDoesNotDependOnRenderCompiler
 	MarkObjectHierarchyAsGarbage(Body);
 }
 
-TEST(FPhysicsMeshLifecycleTests, CollisionProjectionMatchesRenderNormalizationAndOwnsSource)
+TEST(FPhysicsMeshLifecycleTests, RenderAndCollisionPreserveSourceCoordinatesAndOwnTheirInputs)
 {
 	using namespace Durin;
 	auto* Mesh = NewObject<DStaticMesh>();
 	auto Geometry = MakeResidencyGeometry();
 	Geometry.Sections.front().Positions = {{-7, 2, 4}, {5, 2, 4}, {1, 8, 9}};
+	const auto ExpectedPositions = Geometry.Sections.front().Positions;
 	ASSERT_TRUE(FStaticMeshTestAccess::Build(Mesh, std::move(Geometry)));
 	auto Captured = Mesh->CreatePhysicsMeshInputTask();
 	ASSERT_TRUE(Captured);
 	const auto PositionsView = Mesh->GetRenderData()->LODResources.front().VertexBuffers.PositionVertexBuffer.GetPositions();
-	const std::vector<FVector3f> ExpectedPositions(PositionsView.begin(), PositionsView.end());
+	EXPECT_TRUE(std::ranges::equal(PositionsView, ExpectedPositions));
 	const auto IndicesView = Mesh->GetRenderData()->LODResources.front().IndexBuffer.GetIndices();
 	const std::vector<uint32> ExpectedIndices(IndicesView.begin(), IndicesView.end());
 	const auto Direct = Mesh->GetPhysicsTriMeshData();
@@ -3912,7 +3890,7 @@ TEST(FStaticMeshBuildModuleTests, SharedVerticesPreserveInstanceSeamsAndCollisio
 	using namespace Durin;
 	auto Description = MakeResidencyGeometry();
 	auto& Section = Description.Sections.front();
-	// An unused geometric vertex must affect both projections' normalization identically.
+	// An unused vertex must not shift or scale referenced positions.
 	Section.Positions.push_back({3, 3, 0});
 	Section.VertexInstanceVertices = {0, 1, 2, 0};
 	Section.Indices = {0, 1, 2, 3, 2, 1};
@@ -4071,14 +4049,13 @@ TEST(FStaticMeshDerivedDataCacheTests, WorkerSettingsCaptureOwnedValuesAndPreser
 {
 	using namespace Durin;
 	auto Slots = FStaticMeshTestAccess::MakeSlots(MakeResidencyGeometry());
-	const auto Expected = BuildStaticMeshReconciliationHash(Slots, 2.0f);
-	const auto Settings = MakeStaticMeshBuildSettings(Slots, 2.0f);
+	const auto Expected = BuildStaticMeshReconciliationHash(Slots);
+	const auto Settings = MakeStaticMeshBuildSettings(Slots);
 	Slots.front().Name = FName("ChangedOwnerSlot");
 	Slots.front().SourceName = "ChangedOwnerSource";
 	Slots.front().SourceMaterialIndex = 99;
-	EXPECT_EQ(Settings.NormalizedSize, 2.0f);
-	EXPECT_EQ(BuildStaticMeshReconciliationHash(Settings.MaterialSlots, Settings.NormalizedSize), Expected);
-	EXPECT_NE(BuildStaticMeshReconciliationHash(Slots, Settings.NormalizedSize), Expected);
+	EXPECT_EQ(BuildStaticMeshReconciliationHash(Settings.MaterialSlots), Expected);
+	EXPECT_NE(BuildStaticMeshReconciliationHash(Slots), Expected);
 }
 
 TEST(FPhysicsCookTests, BuildFunctionRejectsMismatchedIdentityBeforeRecipeDecoding)

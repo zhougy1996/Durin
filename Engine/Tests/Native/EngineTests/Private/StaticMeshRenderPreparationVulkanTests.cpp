@@ -3262,7 +3262,7 @@ TEST(FInstancedLevelTests, ReopensSandboxInstancesAndDrawsFromAuthoredCameras)
 	{
 		SCOPED_TRACE(I);
 		FStaticMeshRenderInstance Expected{.Id = I + 1};
-		Expected.LocalToPrimitive = Math::ScaleMatrix(FVector3(0.4 / Mesh->GetNormalizedSize()));
+		Expected.LocalToPrimitive = Math::ScaleMatrix(FVector3(0.4 / 1.5));
 		Expected.LocalToPrimitive[3] = FVector4(0, (I % 2 ? -7.0 : 7.0) + 0.6 * ((I / 2) % 4), 0.6 * (I / 8) - 2.1, 1);
 		Expected.CustomData.Values[0] = float(I + 1) / 64;
 		EXPECT_EQ(Instances[I], Expected);

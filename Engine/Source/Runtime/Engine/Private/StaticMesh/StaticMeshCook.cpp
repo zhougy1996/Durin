@@ -94,17 +94,16 @@ namespace Durin
 			const auto CollisionRevision = GetCollisionSourceRevision();
 #if DURIN_WITH_EDITORONLY_DATA
 			const auto SourceIdentity = GetSource().GetIdentity();
-			const auto Size = GetNormalizedSize();
 #endif
 			Context.ValidatePreparedInputs = [this, Metadata, RenderRevision, CollisionRevision
 #if DURIN_WITH_EDITORONLY_DATA
-				, SourceIdentity, Size
+				, SourceIdentity
 #endif
 			] {
 				return CollisionRevision == GetCollisionSourceRevision()
 					&& Metadata == BuildStaticCookedMetadataIdentity(*this) && RenderRevision == GetRenderResourceStatus().Revision
 #if DURIN_WITH_EDITORONLY_DATA
-					&& SourceIdentity == GetSource().GetIdentity() && Size == GetNormalizedSize()
+					&& SourceIdentity == GetSource().GetIdentity()
 #endif
 					;
 			};
@@ -229,7 +228,7 @@ namespace Durin
 #if DURIN_WITH_EDITORONLY_DATA
 			std::optional<FStaticMeshBuildRequest> Request;
 			if (Mesh.GetSource().IsValid()) {
-				Request.emplace(FStaticMeshBuildRequest{.Settings = MakeStaticMeshBuildSettings(Mesh.GetMaterialSlots(), Mesh.GetNormalizedSize()), .Source = Mesh.GetSource()});
+				Request.emplace(FStaticMeshBuildRequest{.Settings = MakeStaticMeshBuildSettings(Mesh.GetMaterialSlots()), .Source = Mesh.GetSource()});
 				Request->Source.ReleaseGeometry();
 			}
 #endif

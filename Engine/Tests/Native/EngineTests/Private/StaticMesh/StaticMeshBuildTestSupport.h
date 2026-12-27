@@ -277,7 +277,7 @@ namespace StaticMeshBuildTestSupport
 		const auto Snapshot = CaptureStaticMeshReconciliation(*Mesh);
 		auto Input = Snapshot;
 		Input.MaterialSlots = FStaticMeshTestAccess::MakeSlots(MakeResidencyGeometry());
-		auto Request = FStaticMeshBuildRequest{.Settings = MakeStaticMeshBuildSettings(Input.MaterialSlots, Input.NormalizedSize), .Source = Source};
+		auto Request = FStaticMeshBuildRequest{.Settings = MakeStaticMeshBuildSettings(Input.MaterialSlots), .Source = Source};
 		Request.bPersistDerivedData = false;
 		const auto Start = std::chrono::steady_clock::now();
 		auto Outcome = BuildStaticMeshRenderData(std::move(Request));

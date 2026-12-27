@@ -2,6 +2,13 @@
 
 #include "CoreMinimal.h"
 #include "StaticMesh/StaticMeshBuild.h"
+#if DURIN_WITH_EDITORONLY_DATA
+namespace Durin::StaticMeshPrivate
+{
+	auto FitsRenderSource(const FStaticMeshSource& Source, size_t SlotCount, uint64 Budget) -> bool;
+}
+#endif
+
 #if DURIN_WITH_EDITOR && DURIN_WITH_EDITORONLY_DATA
 #include "Asset/PreparedBuild.h"
 #include "DerivedDataBuildFunction.h"
