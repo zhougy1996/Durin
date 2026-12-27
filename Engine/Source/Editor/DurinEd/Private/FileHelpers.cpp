@@ -1,4 +1,5 @@
 #include "FileHelpers.h"
+#include "Profiling/Profiling.h"
 #include "Thumbnail/ThumbnailManager.h"
 #include "Editor/EditorEngine.h"
 #include "Engine/World.h"
@@ -90,6 +91,7 @@ namespace Durin
 		auto InternalSavePackages(std::span<DPackage* const> Input, const Files::FPromptForCheckoutAndSaveParams& Params)
 			-> Files::EPromptReturnCode
 		{
+			DURIN_PROFILE_CPU_ZONE_NAMED("Editor.Save.Batch");
 			CheckGameThread();
 			const auto Packages = FilterPackages(Input, Params.bCheckDirty);
 			if (Params.OutFailedPackages) Params.OutFailedPackages->clear();

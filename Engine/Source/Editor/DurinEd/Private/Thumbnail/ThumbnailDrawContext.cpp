@@ -1,4 +1,5 @@
 #include "Thumbnail/ThumbnailDrawContext.h"
+#include "Profiling/Profiling.h"
 #include "Tasks/TaskScheduler.h"
 #include "Thumbnail/ThumbnailRenderer.h"
 #include "DObject/Object.h"
@@ -33,6 +34,7 @@ namespace Durin
 	FThumbnailDrawContext::~FThumbnailDrawContext() = default;
 	auto FThumbnailDrawContext::GenerateForSave(DThumbnailRenderer& Renderer, DObject& Asset, FObjectThumbnail& Out) -> bool
 	{
+		DURIN_PROFILE_CPU_ZONE_NAMED("Thumbnail.Save.Generate");
 		FThumbnailDrawContext Draw(&Asset);
 		FAssetCompilingManager::Get().FinishCompilationForObject(Asset);
 		// A renderer may also be waiting on its preview mesh, shaders or GPU resources.

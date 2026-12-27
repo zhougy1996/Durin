@@ -197,6 +197,39 @@ If a connection fails:
    `.\DevTool.bat dependency prepare tracy tracy-tools`
    if tool status reports a missing or mismatched installation.
 
+## Asset production baselines
+
+Use the Release editor preset and a single positional case filter per
+[native test invocation](NativeTests.md#parameter-contract). Set
+`DURIN_ASSET_BASELINE=1` in the test process environment for the full size
+sweep. For phase attribution set it to `trace` instead and attach the managed
+capture tool to that test PID within 30 seconds. The wait is outside the sample.
+Unset the variable after the run. Keep disconnected timings separate.
+
+| Target and case | Workload |
+| --- | --- |
+| `AssetPackageTests FPackageAssetTests.EditorBatchSavesSharedDependenciesAndResaves` | Dirty content packages sharing one dependency, no renderer. Ordinary coverage uses 10 packages. The sweep adds 100, 500 and 2,000 in the same process, with separate paths per size. Each size has first write, edited resave and mixed resave with a 256 KiB string every 100 packages. The 10-package sweep also delays one leaf's save listener by 20 ms. |
+| `SceneImportTests FSceneImportTests.PreparedOutputsKeepPreviewIdentitiesAndReportProgress` | Prepared glTF import with automatic persistence. Tick time includes task pumping and compilation. The compilation sample sums ticks entered in that phase and can include transitions. |
+| `ThumbnailVulkanTests FEditorThumbnailVulkanTests.MeshBatchReusesSavedPreviews` | Ten tetrahedra saved through Engine without previews, then twice through the editor for cold and cached generated previews. Compare generation zones, since the first pass also creates files. Follow [GPU timing guidance](NativeTestQualification.md#performance-qualification-and-concurrent-agents). |
+
+After each successful run preserve `Testing/Temporary/LastTest.log` from
+the preset build directory before another CTest invocation overwrites it.
+Look for `[AssetBatch]`, `[AssetScene]` and `[AssetPreview]`. JUnit can truncate
+successful output. Keep logs, captures and `tracy-csvexport -u` event CSV
+under ignored build output. Group intervals by start and end time within
+`Editor.Save.Batch`. Its duration measures the synchronous caller stall.
+
+`Package.Save.Prepare` includes `Capture` and `Encode`. Its bytes field is
+detached main plus bulk size per operation. `Stage` includes writing and
+checking temporary files. `Commit` includes callbacks and finalization.
+`Catalog` measures metadata publication through notification return.
+`Admit` samples unfinished operations and their submitted sizes separately
+from charged slots and bytes awaiting host retirement. These are accounting
+values, not heap residency. `Thumbnail.Save.Generate` nests inside
+`Thumbnail.Save.Prepare`. `Scene.Import.Publish` includes graph preparation
+and commit. `ObjectGraph.Scan` counts reference scans, excluding separate
+pinning and retirement walks. Never add nested intervals to their parents.
+
 ## RenderTracing
 
 Use Tracy for CPU zones, waits and engine frames. For RDG and RHI dependency

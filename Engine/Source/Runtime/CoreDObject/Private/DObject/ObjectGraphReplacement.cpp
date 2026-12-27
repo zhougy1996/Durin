@@ -1,4 +1,5 @@
 #include "DObject/ObjectGraphReplacement.h"
+#include "Profiling/Profiling.h"
 #include "DObject/ObjectDelegates.h"
 #include "DObject/SoftObjectPathServices.h"
 
@@ -616,6 +617,7 @@ namespace Durin
 		auto Scan(const FObjectReplacementMap& Map,
 			std::span<const std::shared_ptr<IObjectReplacementParticipant>> Participants) -> std::expected<void, FObjectReplacementError>
 		{
+			DURIN_PROFILE_CPU_ZONE_NAMED("ObjectGraph.Scan");
 			for (DObject* Owner : GDObjectArray.GetAll(EObjectQueryScope::IncludeUnpublished))
 			{
 				if (!IsValid(Owner) || Map.Find(Owner)) continue;
@@ -710,6 +712,7 @@ namespace Durin
 		std::span<const std::shared_ptr<IObjectReplacementParticipant>> Participants,
 		const FObjectReplacementBudget& Budget) -> std::expected<void, FObjectReplacementError>
 	{
+		DURIN_PROFILE_CPU_ZONE_NAMED("ObjectGraph.Prepare");
 		CheckThread();
 		if (GReplacementActive || Impl->State != FImpl::EState::Empty) return Fail(E::Busy, R::AlreadyActive);
 		FExecutionScope Execution;
@@ -780,6 +783,7 @@ namespace Durin
 
 	auto FObjectGraphReplacement::TryCommit() -> std::expected<void, FObjectReplacementError>
 	{
+		DURIN_PROFILE_CPU_ZONE_NAMED("ObjectGraph.Commit");
 		CheckThread();
 		if (GReplacementExecuting || Impl->State != FImpl::EState::Prepared) return Fail(E::Busy, R::NotPrepared);
 		FExecutionScope Execution;
@@ -867,6 +871,7 @@ namespace Durin
 
 	auto FObjectGraphReplacement::Retire() -> bool
 	{
+		DURIN_PROFILE_CPU_ZONE_NAMED("ObjectGraph.Retire");
 		CheckThread();
 		if (GReplacementExecuting || Impl->State != FImpl::EState::Committed) return false;
 		FExecutionScope Execution;

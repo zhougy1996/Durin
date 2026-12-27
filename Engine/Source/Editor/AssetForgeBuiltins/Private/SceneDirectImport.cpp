@@ -1,4 +1,5 @@
 #include "Misc/FeedbackContext.h"
+#include "Profiling/Profiling.h"
 #include "Texture2DPreparation.h"
 #include "TextureSourceImport.h"
 #include "DObject/StrongObjectPtr.h"
@@ -273,6 +274,7 @@ static auto ResolveOutputs(FAssetImportPlan& Data, FAssetImportReport& Result,
 
 auto FSceneImportState::BuildProducts(const std::atomic<bool>& bCanceled) -> bool
 {
+	DURIN_PROFILE_CPU_ZONE_NAMED("Scene.Import.BuildProducts");
 	const TGuardValue CancellationScope(Private::GSceneImportCancellation, &bCanceled);
 	// Filtering is complete. Resolve dependencies to plan rows before creating any objects.
 	std::unordered_map<std::string_view, size_t> TextureRows;
@@ -391,6 +393,7 @@ auto FSceneImportState::UpdateOutputProgress(FAssetImportProgress& Progress) -> 
 
 auto FSceneImportState::MaterializeOutput(FSceneOutputData& Output) -> void
 {
+	DURIN_PROFILE_CPU_ZONE_NAMED("Scene.Import.MaterializeOutput");
 	std::string Error;
 	if (Output.Summary.Disposition == EImportOutputDisposition::Preserve)
 	{
@@ -478,6 +481,7 @@ auto FSceneImportState::Fail(EImportDiagnosticCategory Category, std::string Pha
 
 auto FSceneImportState::StartCompilation(FAssetImportProgress& Progress) -> void
 {
+	DURIN_PROFILE_CPU_ZONE_NAMED("Scene.Import.StartCompilation");
 	Progress = {EAssetImportPhase::Compiling, "Compiling materials"};
 	for (auto& Output : Data.Outputs)
 	{
@@ -499,6 +503,7 @@ auto FSceneImportState::StartCompilation(FAssetImportProgress& Progress) -> void
 
 auto FSceneImportState::ValidateCompiledMaterials() -> void
 {
+	DURIN_PROFILE_CPU_ZONE_NAMED("Scene.Import.ValidateCompiledMaterials");
 	for (auto *Object : Materials)
 		if (auto *Material = Cast<DMaterial>(Object))
 			Material->SetEditCompileMode(EMaterialEditCompileMode::Immediate);
@@ -520,6 +525,7 @@ auto FSceneImportState::ValidateCompiledMaterials() -> void
 
 auto FSceneImportState::Publish(FAssetImportProgress& Progress) -> void
 {
+	DURIN_PROFILE_CPU_ZONE_NAMED("Scene.Import.Publish");
 	for (auto& Output : Data.Outputs)
 	{
 		const auto& Path = Output.Summary.AssetPath;

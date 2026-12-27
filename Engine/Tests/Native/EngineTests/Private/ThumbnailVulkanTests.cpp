@@ -17,6 +17,7 @@
 #include "Tasks/TaskScheduler.h"
 #include "DObject/PackageFormat.h"
 #include "FileHelpers.h"
+#include "NativeAssetBaseline.h"
 #include "Materials/MaterialExpressionVector.h"
 #include "Materials/MaterialExpressionScene.h"
 #include "ThumbnailManagerTestSupport.h"
@@ -1139,6 +1140,49 @@ TEST_F(FThumbnailVulkanTests, MaterialSavePublishesStudioLightingWithoutAdvancin
 	ASSERT_TRUE(Owner->GetThumbnailMap().contains(Material->GetName()));
 	EXPECT_FALSE(Owner->GetThumbnailMap().at(Material->GetName()).CompressedImageData.empty());
 	ASSERT_TRUE(SavePackageDetailed(Owner));
+}
+
+TEST_F(FEditorThumbnailVulkanTests, MeshBatchReusesSavedPreviews)
+{
+	using namespace Durin;
+	ASSERT_TRUE(Testing::AwaitAssetBaselineCapture());
+	auto Registration = GetDefaultThumbnailManager().RegisterCustomRenderer(DStaticMesh::StaticClass(),
+		StaticMeshEditor::DStaticMeshThumbnailRenderer::StaticClass());
+	ASSERT_TRUE(Registration);
+	std::vector<DPackage*> Packages;
+	std::vector<TStrongObjectPtr<DStaticMesh>> Meshes;
+	for (int Index = 0; Index < 10; ++Index)
+	{
+		DStaticMesh* Mesh = nullptr;
+		ASSERT_TRUE(CreatePackageLeafAssetForTesting(Package(std::format("SM_Batch{}", Index).c_str()), Mesh));
+		ASSERT_TRUE(FStaticMeshTestAccess::Build(Mesh, MakeThumbnailTetrahedron()));
+		Meshes.emplace_back(Mesh);
+		Packages.push_back(Mesh->GetPackage());
+	}
+	for (const auto* Pass : {"disabled", "cold", "cached"})
+	{
+		const auto Start = std::chrono::steady_clock::now();
+		if (std::string_view(Pass) == "disabled")
+		{
+			ASSERT_TRUE(SavePackages(Packages));
+		}
+		else
+		{
+			ASSERT_TRUE(DEditorLoadingAndSavingUtils::SavePackages(Packages, false));
+		}
+		const double Ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - Start).count();
+		std::printf("[AssetPreview] count=%zu pass=%s ms=%.3f\n", Packages.size(), Pass, Ms);
+		for (const auto& Mesh : Meshes)
+		{
+			auto* Owner = Mesh->GetPackage();
+			if (std::string_view(Pass) == "disabled") EXPECT_FALSE(Owner->HasThumbnailMap());
+			else
+			{
+				ASSERT_TRUE(Owner->HasThumbnailMap());
+				EXPECT_FALSE(Owner->GetThumbnailMap().at(Mesh->GetName()).CompressedImageData.empty());
+			}
+		}
+	}
 }
 
 TEST_F(FThumbnailVulkanTests, EditorSaveGeneratesMissingAndDirtyPackageThumbnails)

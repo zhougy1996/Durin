@@ -1,4 +1,5 @@
 #include "DObject/PackagePersistence.h"
+#include "Profiling/Profiling.h"
 #include "Misc/PackageFilePath.h"
 #include "Misc/FileHelper.h"
 #include "DObject/PackageSaveOperation.h"
@@ -107,6 +108,7 @@ namespace Durin
 	}
 	auto FPackageSaveOperation::Stage() -> void
 	{
+		DURIN_PROFILE_CPU_ZONE_NAMED("Package.Save.Stage");
 		StageResult = Write->Stage();
 	}
 
@@ -126,6 +128,7 @@ namespace Durin
 
 	auto FPackageSaveOperation::Commit(FFilePublicationStamp* Stamp) -> FSavePackageResult
 	{
+		DURIN_PROFILE_CPU_ZONE_NAMED("Package.Save.Commit");
 		if (!StageResult) return std::move(StageResult);
 		if (!Package.IsValid() || Package->IsGarbage() || Package->IsGraphPrivate() || Package->GetPackagePathIdentity() != Identity)
 			return Fail(PackageSaveErrors::StaleData, "Package changed while saving.");
@@ -206,7 +209,22 @@ namespace Durin
 		check(IsInGameThread());
 		{
 			std::lock_guard Lock(AsyncSaveMutex);
+			DURIN_PROFILE_CPU_ZONE_NAMED("Package.Save.Admit");
 			AsyncSaves.push_back({DetachedBytes, std::move(Disk), std::move(Completion)});
+			// Admission charges completed entries until the host retires them.
+			DURIN_PROFILE_CPU_ZONE_TEXT([] {
+				uint64 Retained = 0;
+				uint64 Pending = 0;
+				size_t Count = 0;
+				for (const auto& Save : AsyncSaves)
+				{
+					Retained += Save.Bytes;
+					if (Save.Completion.IsCompleted()) continue;
+					Pending += Save.Bytes;
+					++Count;
+				}
+				return std::format("pending={} bytes={} retained={} charged={}", Count, Pending, AsyncSaves.size(), Retained);
+			}());
 		}
 		if (!bAuthoredSave || Context.Options.bKeepDirty) return;
 		bRestoreDirtyOnFailure = Package->IsDirty();
@@ -217,6 +235,7 @@ namespace Durin
 	auto FPackageSaveOperation::Prepare(DPackage* InPackage, FSavePackageContext InContext,
 		ObjectPackage::FPackageMetadata* Registry) -> FSavePackageResult
 	{
+		DURIN_PROFILE_CPU_ZONE_NAMED("Package.Save.Prepare");
 		check(IsInGameThread());
 		if (!InPackage || !InPackage->IsAssetPackage() || InPackage->IsGraphPrivate())
 			return {.Error = UnifiedError::FError{PackageSaveErrors::InvalidPackageType, "A live persistent package is required."}};
@@ -252,14 +271,20 @@ namespace Durin
 			|| !FFilePublicationStamp::Inspect(BulkFile.Destination, BulkStamp, &InspectionError))
 			return {.Error = ToError(*InspectionError)};
 		ObjectPackage::FLinkerTables Linker;
-		if (auto Capture = Context.Capture(InPackage, Linker, &DiskExports); !Capture)
-			return {.Error = ToError(Capture.error())};
+		{
+			DURIN_PROFILE_CPU_ZONE_NAMED("Package.Save.Capture");
+			if (auto Capture = Context.Capture(InPackage, Linker, &DiskExports); !Capture)
+				return {.Error = ToError(Capture.error())};
+		}
 		if (PackageFiles::ParseExtension(MainFile.Destination.extension().generic_string()) != PackageExtension(Linker.Metadata.Summary.PackageFlags))
 			return Fail(PackageSaveErrors::InvalidPackageType, "Package extension does not match captured package flags.");
 		// The writer rebuilds the canonical name table from the captured values.
 		Linker.Names.clear();
-		if (auto Encoded = ObjectPackage::WritePackage(Linker, Bytes, Bulk, Registry); !Encoded)
-			return {.Error = ObjectPackage::ToError(Encoded)};
+		{
+			DURIN_PROFILE_CPU_ZONE_NAMED("Package.Save.Encode");
+			if (auto Encoded = ObjectPackage::WritePackage(Linker, Bytes, Bulk, Registry); !Encoded)
+				return {.Error = ObjectPackage::ToError(Encoded)};
+		}
 		Context.Options.Destination = MainFile.Destination;
 		if (InPackage->GetPackagePathIdentity() != Identity)
 			return {.Error = UnifiedError::FError{PackageSaveErrors::StaleData, "Package changed during capture."}};
@@ -270,6 +295,7 @@ namespace Durin
 		if (!Bulk.empty()) BulkFile.Staged = BulkFile.Destination.string() + Suffix + ".stage.tmp";
 		MainDigest = FXxHash128::HashBuffer(Bytes);
 		DetachedBytes = Bytes.size() + Bulk.size();
+		DURIN_PROFILE_CPU_ZONE_TEXT(std::format("bytes={}", DetachedBytes));
 		std::vector<FPackageWriteFile> Files;
 		FFileReplacement Previous;
 		Previous.Destination = PackageFiles::Alternate(MainFile.Destination);

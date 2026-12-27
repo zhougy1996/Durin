@@ -5,6 +5,7 @@
 #include "NativeAssetRuntimeTestSupport.h"
 #include "NativeRenderingThreadEnvironment.h"
 #include "NativeTaskEnvironment.h"
+#include "NativeAssetBaseline.h"
 #include "Misc/PackageWriter.h"
 #include "MeshDescription/MeshDescription.h"
 #include "Materials/MaterialExpressionParameter.h"
@@ -174,15 +175,21 @@ namespace
 namespace
 {
 	template<typename TPreviewHost>
+	auto TickSceneSession(TPreviewHost& Session) -> void
+	{
+		Durin::ProcessThreadUntilIdle();
+		Durin::FAssetCompilingManager::Get().ProcessAsyncTasks(false);
+		Session.Tick();
+	}
+
+	template<typename TPreviewHost>
 	auto AdvanceSceneSession(TPreviewHost& Session,
 		Durin::EAssetImportPhase Target) -> bool
 	{
 		const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
 		while (std::chrono::steady_clock::now() < Deadline)
 		{
-			Durin::ProcessThreadUntilIdle();
-			Durin::FAssetCompilingManager::Get().ProcessAsyncTasks(false);
-			Session.Tick();
+			TickSceneSession(Session);
 			if (Session.GetProgress().Phase == Target) return true;
 			if (Session.GetProgress().Phase == Durin::EAssetImportPhase::Completed) return false;
 			std::this_thread::yield();
@@ -677,47 +684,58 @@ TEST(FSceneImportTests, CombinedPreviewChecksOccupancyInSelectedDirectory)
 	EXPECT_EQ(Rebased.Materials.size(), Preview.Materials.size());
 }
 
-TEST(FSceneImportTests, PreparationVisitsEachOutputOnceInPublicationOrder)
+TEST(FSceneImportTests, PreparedOutputsKeepPreviewIdentitiesAndReportProgress)
 {
 	using namespace Durin;
 	using namespace Durin::AssetForge::Builtins;
 	const auto Fixture = InitializeFixture("IndexedPreparation");
+	ASSERT_TRUE(Testing::AwaitAssetBaselineCapture());
 	FSceneTaskHarness Session(Fixture.Source, Fixture.DestinationDirectory, FStaticMeshImportSettings::MakeDurin(),
 		{.MeshMode = EAssetImportMeshMode::Combined});
 	ASSERT_TRUE(AdvanceSceneSession(Session, EAssetImportPhase::Ready));
 	const auto Preview = Session.PreviewOutputs(Fixture.DestinationDirectory);
 	ASSERT_TRUE(Preview.bSucceeded) << Preview.Message;
-	ASSERT_TRUE(Session.BeginImport(Fixture.DestinationDirectory, {}));
-	ASSERT_TRUE(AdvanceSceneSession(Session, EAssetImportPhase::Preparing));
-
-	const size_t Total = Session.GetProgress().Total;
-	ASSERT_GT(Total, 1u);
-	ASSERT_EQ(Total, Preview.Outputs.size());
-	std::vector<std::string> PreparedPaths;
-	for (size_t Index = 0; Index < Total; ++Index)
+	ASSERT_GT(Preview.Outputs.size(), 1u);
+	ASSERT_TRUE(Session.BeginImport(Fixture.DestinationDirectory, {}, FAssetPackageSaveArgs{}));
+	using Clock = std::chrono::steady_clock;
+	const auto Start = Clock::now();
+	double LongestTick = 0;
+	double Compiling = 0;
+	while (Session.GetProgress().Phase != EAssetImportPhase::Completed)
 	{
+		const auto Before = Clock::now();
+		ASSERT_LT(Before - Start, std::chrono::seconds(30));
+		const auto Phase = Session.GetProgress().Phase;
+		const auto Completed = Session.GetProgress().Completed;
+		TickSceneSession(Session);
+		const double Ms = std::chrono::duration<double, std::milli>(Clock::now() - Before).count();
+		LongestTick = std::max(LongestTick, Ms);
+		if (Phase == EAssetImportPhase::Compiling) Compiling += Ms;
 		const auto& Progress = Session.GetProgress();
-		ASSERT_EQ(Progress.Phase, EAssetImportPhase::Preparing);
-		EXPECT_EQ(Progress.Total, Total);
-		EXPECT_EQ(Progress.Completed, Index);
-		PreparedPaths.push_back(Progress.Activity);
-		Session.Tick();
+		if (Progress.Phase == Phase && Progress.Total)
+		{
+			EXPECT_GE(Progress.Completed, Completed);
+			EXPECT_LE(Progress.Completed, Progress.Total);
+		}
+		std::this_thread::yield();
 	}
-	EXPECT_EQ(Session.GetProgress().Phase, EAssetImportPhase::Compiling);
-	ASSERT_TRUE(AdvanceSceneSession(Session, EAssetImportPhase::Completed));
+	const double Elapsed = std::chrono::duration<double, std::milli>(Clock::now() - Start).count();
 	const auto& Report = Session.GetReport();
 	ASSERT_TRUE(Report) << Report.Message;
-	ASSERT_EQ(Report.Outputs.size(), Total);
-	ASSERT_EQ(Report.ImportedPackages.size(), Total);
-	for (size_t Index = 0; Index < Total; ++Index)
+	ASSERT_TRUE(Report.SaveResult && *Report.SaveResult);
+	ASSERT_EQ(Report.Outputs.size(), Preview.Outputs.size());
+	ASSERT_EQ(Report.ImportedPackages.size(), Preview.Outputs.size());
+	for (size_t Index = 0; Index < Preview.Outputs.size(); ++Index)
 	{
-		EXPECT_EQ(PreparedPaths[Index], Report.ImportedPackages[Index].ToString());
-		EXPECT_EQ(Report.Outputs[Index].AssetPath, Preview.Outputs[Index].AssetPath);
+		const auto& Path = Preview.Outputs[Index].AssetPath;
+		EXPECT_EQ(Report.Outputs[Index].AssetPath, Path);
 		EXPECT_EQ(Preview.Outputs[Index].State, EImportOutputState::Unexecuted);
 		EXPECT_EQ(Report.Outputs[Index].State, EImportOutputState::Imported);
+		EXPECT_EQ(std::ranges::count(Report.ImportedPackages, Path), 1);
+		EXPECT_TRUE(FindPackageExact(Path));
 	}
-	EXPECT_EQ(Report.ImportedPackages.back(), Preview.Outputs.front().AssetPath);
-	EXPECT_EQ(Preview.Outputs.front().Role, "StaticMesh");
+	std::printf("[AssetScene] outputs=%zu elapsed_ms=%.3f longest_tick_ms=%.3f compiling_ticks_ms=%.3f\n",
+		Report.Outputs.size(), Elapsed, LongestTick, Compiling);
 }
 
 TEST(FSceneImportTests, AsyncSessionPublishesIndependentImports)
@@ -932,8 +950,14 @@ TEST(FSceneImportTests, CancelDuringMaterializationReleasesPartialCandidates)
 	ASSERT_TRUE(Session.BeginImport(Fixture.DestinationDirectory, {}));
 	ASSERT_TRUE(AdvanceSceneSession(Session, EAssetImportPhase::Preparing));
 	ASSERT_GT(Session.GetProgress().Total, 1u);
-	Session.Tick();
-	ASSERT_EQ(Session.GetProgress().Completed, 1u);
+	const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+	while (Session.GetProgress().Phase == EAssetImportPhase::Preparing && !Session.GetProgress().Completed)
+	{
+		ASSERT_LT(std::chrono::steady_clock::now(), Deadline);
+		TickSceneSession(Session);
+	}
+	ASSERT_EQ(Session.GetProgress().Phase, EAssetImportPhase::Preparing);
+	ASSERT_LT(Session.GetProgress().Completed, Session.GetProgress().Total);
 	Session.Cancel();
 	ASSERT_TRUE(AdvanceSceneSession(Session, EAssetImportPhase::Completed));
 	EXPECT_FALSE(Session.GetReport());

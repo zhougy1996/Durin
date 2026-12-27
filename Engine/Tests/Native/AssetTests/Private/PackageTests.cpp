@@ -1,6 +1,11 @@
 #include "NativeCookFixture.h"
 #include "CookTestCapture.h"
 #include "NativeTaskEnvironment.h"
+#include "NativeAssetBaseline.h"
+#include "AssetRegistry/Catalog.h"
+#if DURIN_WITH_EDITOR
+#include "FileHelpers.h"
+#endif
 #include "Misc/PackageWriter.h"
 #include "NativePackageNotificationTestSupport.h"
 #include "Tasks/TaskScheduler.h"
@@ -6975,6 +6980,65 @@ TEST_F(FPackageAssetTests, BatchFailureKeepsEarlierCommitAndDoesNotAttemptLaterP
 	EXPECT_EQ(Retry.SavedPackages, (std::vector{Paths[0], Paths[1]}));
 	for (const auto& Path : Paths) ASSERT_TRUE(Testing::RemoveAssetPackageForTests(Path));
 }
+
+#if DURIN_WITH_EDITOR
+TEST_F(FPackageAssetTests, EditorBatchSavesSharedDependenciesAndResaves)
+{
+	using namespace Durin;
+	InitializeAssetTests();
+	ASSERT_TRUE(Testing::AwaitAssetBaselineCapture());
+	for (const int Count : {10, 100, 500, 2000})
+	{
+		if (Count > 10 && !std::getenv("DURIN_ASSET_BASELINE")) break;
+		std::vector<DPackage*> Packages;
+		std::vector<TStrongObjectPtr<DPackageAssetForTest>> Assets;
+		for (int Index = 0; Index < Count; ++Index)
+		{
+			FPackagePath Path;
+			ASSERT_TRUE(FPackagePath::TryCreate(std::format("/TestAssets/Batch{}/Leaf{}", Count, Index), Path));
+			DPackageAssetForTest* Asset = nullptr;
+			ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Asset));
+			if (Index) Asset->ExternalReference = Assets.front().Get();
+			Assets.emplace_back(Asset);
+			Packages.push_back(Asset->GetPackage());
+		}
+		for (const std::string_view Pass : {"first", "resave", "mixed", "slow"})
+		{
+			if (Pass == "slow" && (Count != 10 || !std::getenv("DURIN_ASSET_BASELINE"))) continue;
+			for (int Index = 0; Index < Count; ++Index)
+			{
+				++Assets[Index]->Value;
+				if (Pass == "mixed" && Index % 100 == 0)
+					Assets[Index]->Label.assign(256 * 1024, 'x');
+				Packages[Index]->MarkDirty();
+			}
+			// A slow listener on one leaf exposes head-of-line blocking without a fake writer.
+			const auto Listener = OnPackageSaved().AddLambda([&](DPackage& Package) {
+				if (Pass == "slow" && &Package == Packages[1])
+					std::this_thread::sleep_for(std::chrono::milliseconds(20));
+			});
+			size_t Broadcasts = 0;
+			const auto Handle = OnAssetCatalogChanged().AddLambda([&](const FContentChangeBatch&) { ++Broadcasts; });
+			const auto Start = std::chrono::steady_clock::now();
+			const bool Saved = DEditorLoadingAndSavingUtils::SavePackages(Packages, true);
+			const double Ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - Start).count();
+			OnAssetCatalogChanged().Remove(Handle);
+			OnPackageSaved().Remove(Listener);
+			ASSERT_TRUE(Saved);
+			uint64 Largest = 0;
+			for (const auto* Package : Packages)
+			{
+				ASSERT_FALSE(Package->IsDirty());
+				const auto Entry = FindPackageExact(Package->GetPackagePathIdentity());
+				ASSERT_TRUE(Entry);
+				Largest = std::max<uint64>(Largest, Entry->FileSize);
+			}
+			std::printf("[AssetBatch] count=%d pass=%s ms=%.3f per_sec=%.1f broadcasts=%zu largest_file=%llu\n",
+				Count, Pass.data(), Ms, 1000.0 * Count / Ms, Broadcasts, static_cast<unsigned long long>(Largest));
+		}
+	}
+}
+#endif
 
 TEST_F(FPackageAssetTests, BatchSaveFreezesInputOrderAcrossSaveCallbacks)
 {

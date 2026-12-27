@@ -1,4 +1,5 @@
 #include "Thumbnail/ThumbnailManager.h"
+#include "Profiling/Profiling.h"
 #include "DObject/Package.h"
 #include "DObject/ObjectDelegates.h"
 
@@ -265,6 +266,7 @@ namespace Durin
 
 	auto DThumbnailManager::PrepareThumbnailsForSave(DPackage& Package) -> void
 	{
+		DURIN_PROFILE_CPU_ZONE_NAMED("Thumbnail.Save.Prepare");
 #if DURIN_WITH_EDITORONLY_DATA
 		if (!GDynamicRHI || State->bShuttingDown || State->bPreparingForSave || State->Renderers.empty()) return;
 		const TGuardValue Preparing(State->bPreparingForSave, true);

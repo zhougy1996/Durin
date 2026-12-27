@@ -1,4 +1,5 @@
 #include "AssetPackageSaveInternal.h"
+#include "Profiling/Profiling.h"
 #include "Misc/UnifiedError.h"
 #include "Asset/LoadErrors.h"
 #include "Misc/MountPaths.h"
@@ -60,6 +61,7 @@ namespace Durin::AssetPrivate
 	auto PublishSavedPackage(DPackage* Package, const FAssetPackageHeader& Header,
 		const std::filesystem::path& Destination, const FFilePublicationStamp& Stamp) -> void
 	{
+		DURIN_PROFILE_CPU_ZONE_NAMED("Package.Save.Catalog");
 		std::vector<FPackageData> Saved;
 		Saved.push_back(BuildSavedAssetMetadata(Header, Destination, Stamp.Size, Stamp.Time));
 		AssetsSaved(std::move(Saved));
