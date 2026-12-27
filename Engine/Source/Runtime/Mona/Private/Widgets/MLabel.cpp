@@ -1,7 +1,7 @@
 #include "Widgets/MControls.h"
 
 #include "Fonts/MonaFontServices.h"
-#include "Misc/StringHelper.h"
+#include "Widgets/MonaTreeSearch.h"
 
 namespace Durin
 {
@@ -194,14 +194,14 @@ namespace Durin
 			}
 			const auto Tint = FMonaStyleSet::Resolve(GetStyleSet()).Alert.Text.Foreground;
 			const auto Mark = FMonaBrush::Solid((Tint & 0x00ffffff) | 0x30000000);
-			auto Equal = [](char A, char B) { return StringUtils::ToLowerAscii(A) == StringUtils::ToLowerAscii(B); };
-			for (auto Next = Text.begin(); Next != Text.end();)
+			for (size_t Next = 0; Next < Text.size();)
 			{
-				const auto Found = std::search(Next, Text.end(), Highlight.begin(), Highlight.end(), Equal);
-				if (Found == Text.end()) break;
+				const auto Offset = FMonaTreeSearch::Find(std::string_view(Text).substr(Next), Highlight);
+				if (Offset == std::string_view::npos) break;
+				const auto Found = Next + Offset;
 				Next = Found + Highlight.size();
-				const auto First = std::ranges::upper_bound(Stops, size_t(Found - Text.begin()), {}, &Mona::FCaretStop::Byte);
-				const auto Last = std::ranges::lower_bound(Stops, size_t(Next - Text.begin()), {}, &Mona::FCaretStop::Byte);
+				const auto First = std::ranges::upper_bound(Stops, Found, {}, &Mona::FCaretStop::Byte);
+				const auto Last = std::ranges::lower_bound(Stops, Next, {}, &Mona::FCaretStop::Byte);
 				if (First == Stops.begin() || Last == Stops.end()) continue;
 				const float Left = std::prev(First)->X;
 				const float Right = std::min(Last->X, Limit);

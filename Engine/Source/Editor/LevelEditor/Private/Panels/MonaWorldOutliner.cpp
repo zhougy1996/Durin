@@ -70,6 +70,7 @@ namespace Durin::LevelEditor
 				const auto* Node = Index == Model.InvalidNodeIndex ? nullptr : &Model.GetNodes()[Index];
 				SetItem(EditorIcon(IsLevel ? EEditorIcon::Level : Folder ? EEditorIcon::Folder : ActorMark(Actor)),
 					IsLevel ? LevelName : Node ? Node->Name : "", IsLevel ? "Level" : Node ? Node->TypeLabel : "");
+				SetHighlightText(IsLevel ? std::string_view{} : std::string_view(Model.GetFilter()));
 				Eye->Item = Actor ? std::optional{Id} : std::nullopt;
 				Eye->SetCollapsed(!Actor);
 				UpdateVisibility(Actor);
@@ -463,14 +464,14 @@ namespace Durin::LevelEditor
 			if (Search->GetInput()->HasFocus() && !Search->GetInput()->IsEditingText()) Tree->RequestFocus();
 			auto* Level = Context.GetLevel();
 			const auto Change = Hierarchy.Refresh(Level);
-			Hierarchy.SetFilter(Search->Refresh());
+			const bool FilterChanged = Hierarchy.SetFilter(Search->Refresh());
 			auto Name = LevelDisplayName(Level);
-			const bool Rebind = Change != FWorldOutlinerHierarchy::ERefresh::None || Name != LevelName;
+			const bool Rebind = FilterChanged || Change != FWorldOutlinerHierarchy::ERefresh::None || Name != LevelName;
 			LevelName = std::move(Name);
 			Hierarchy.RequestTreeRefresh(*Tree);
 			Selection->PreserveScroll(*Tree);
 			Selection->SynchronizeIfNeeded(*Tree);
-			// A label or visibility edit can leave both the order and all mounted row IDs intact.
+			// A search, label or visibility edit can leave both the order and all mounted row IDs intact.
 			for (const auto& Widget : Tree->GetRealizedRows())
 			{
 				auto& Row = static_cast<MOutlinerRow&>(*Widget);

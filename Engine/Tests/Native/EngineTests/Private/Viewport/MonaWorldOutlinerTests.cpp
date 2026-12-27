@@ -179,6 +179,28 @@ namespace Durin::LevelEditor
 			}
 		};
 
+		TEST_F(FMonaWorldOutlinerTests, SameActorUpdatesHighlightsAcrossNameAndTypeQueries)
+		{
+			auto* Actor = Context.GetLevel()->SpawnActor<ACameraActor>("Beacon");
+			ASSERT_TRUE(Actor && Actor->SetActorLabel("FooFOO"));
+			ASSERT_TRUE(Panel->Attach(Window));
+			Tick();
+			auto Search = Panel->GetSearch();
+			auto Paint = [&](const char* Query) {
+				Search->SetText(Query);
+				Tick();
+				EXPECT_TRUE(FindLabel("FooFOO"));
+				return Root.Update()->size();
+			};
+			const auto Single = Paint("foofoo");
+			EXPECT_EQ(Paint("foo"), Single + 1);
+			EXPECT_EQ(Paint("CAMERA"), Single);
+			EXPECT_EQ(Paint("FoO"), Single + 1);
+			Search->SetText("");
+			Tick();
+			EXPECT_TRUE(FindLabel("FooFOO"));
+		}
+
 		TEST_F(FMonaWorldOutlinerTests, NestedRowsSupportRangeSelectionAfterFilteringAndExpansion)
 		{
 			auto* Level = Context.GetLevel();

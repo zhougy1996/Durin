@@ -5,7 +5,6 @@
 #include "Components/MeshComponent.h"
 #include "Components/SceneComponent.h"
 #include "DObject/Class.h"
-#include "Misc/StringHelper.h"
 #include "Templates/GuardValue.h"
 #include "Widgets/MSearchBox.h"
 #include "Widgets/MTableView.h"
@@ -464,7 +463,7 @@ namespace Durin::LevelEditor
 		std::vector<FItem> Items{{Root, {}}};
 		for (auto& Entry : Components)
 		{
-			Entry.Match = EPartMatch::None;
+			Entry.Match = FMonaTreeSearch::EMatch::None;
 			const auto Parent = Ids.find(Entry.Parent);
 			Items.push_back({{Items.size() + 1}, Parent == Ids.end() ? Root : Parent->second});
 		}
@@ -476,9 +475,8 @@ namespace Durin::LevelEditor
 			{
 				auto* Part = Components[I].Key.ResolveObjectPtr();
 				if (!Part) continue;
-				if (StringUtils::ContainsInsensitive(Part->GetName(), ComponentFilter)) Components[I].Match = EPartMatch::Name;
-				else if (StringUtils::ContainsInsensitive(Part->GetClass()->GetDisplayName(), ComponentFilter)) Components[I].Match = EPartMatch::Type;
-				else continue;
+				Components[I].Match = FMonaTreeSearch::Match(Part->GetName(), Part->GetClass()->GetDisplayName(), ComponentFilter);
+				if (Components[I].Match == FMonaTreeSearch::EMatch::None) continue;
 				for (auto Id = Items[I + 1].Id; Id.Value && !Keep[Id.Value - 1]; Id = Items[Id.Value - 1].Parent)
 					Keep[Id.Value - 1] = true;
 			}
@@ -582,13 +580,13 @@ namespace Durin::LevelEditor
 		const auto Text = Part->GetName();
 		const bool IsRoot = Entry.Key == SceneRoot;
 		std::string Caption = IsRoot ? "Root" : "";
-		if (Entry.Match == EPartMatch::Type)
+		if (Entry.Match == FMonaTreeSearch::EMatch::Type)
 		{
 			if (IsRoot) Caption += " · ";
 			Caption += Part->GetClass()->GetDisplayName();
 		}
 		Row.SetItem(EditorIcon(ComponentIcon(*Part)), Text, std::move(Caption));
-		Row.SetHighlightText(Entry.Match == EPartMatch::None ? std::string_view{} : std::string_view(ComponentFilter));
+		Row.SetHighlightText(Entry.Match == FMonaTreeSearch::EMatch::None ? std::string_view{} : std::string_view(ComponentFilter));
 		Row.SetToolTipText(IsRoot ? Text + " (Root Component)" : Text);
 	}
 

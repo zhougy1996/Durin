@@ -1,6 +1,6 @@
 #include "Panels/WorldOutlinerHierarchyModel.h"
 
-#include "Misc/StringHelper.h"
+#include "Widgets/MonaTreeSearch.h"
 
 namespace Durin::LevelEditor
 {
@@ -203,8 +203,7 @@ namespace Durin::LevelEditor
 		for (uint32 Index = 0; Index < Nodes.size(); ++Index)
 		{
 			const auto& Node = Nodes[Index];
-			if (!StringUtils::ContainsInsensitive(Node.Name, Filter)
-				&& !StringUtils::ContainsInsensitive(Node.TypeLabel, Filter)) continue;
+			if (FMonaTreeSearch::Match(Node.Name, Node.TypeLabel, Filter) == FMonaTreeSearch::EMatch::None) continue;
 			if (!FilterVisibility[Index]) FilterVisibility[Index] = Visible;
 			for (uint32 Parent = Node.Parent; Parent != InvalidNodeIndex; Parent = Nodes[Parent].Parent)
 			{

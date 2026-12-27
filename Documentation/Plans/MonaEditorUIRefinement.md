@@ -98,6 +98,7 @@ Depends on 02–03 and the search behavior from Stage 1.
 - [x] Retain per-Actor expansion and scroll position across rebuilds. Restore the component selection, primary and range anchor on history replay.
 - [x] Resize the component area, scroll it independently, search component paths and share tree scroll anchors with the Outliner.
 - [x] Persist the component pane preference, double-click to fit rows, share divider gestures and highlight search results.
+- [x] Share tree search matching and highlight Actor and folder labels and types in the Outliner.
 
 #### Stage 2 evidence
 
@@ -190,6 +191,12 @@ Depends on 02–03 and the search behavior from Stage 1.
 - Compared UE 5.8.4 `SActorDetails`, `SSplitter` and `SSubobjectEditor`. The shared [Mona handle](../Runtime/Application/MonaWidgets.md) delegates double-click sizing to the owner. Details returns to fitting one to five rows. The workspace saves the manual fraction separately from the automatic flag.
 - Reused the `4b0d610db` TreeReview baseline above on macOS arm64 Debug with Metal. Drag from two to seven rows (230 screen pixels), select DirectionalLight and restart. The divider stayed at y=1325 with a saved ratio of 0.323391. Double-click returned it to y=1095 and automatic sizing survived restart. LevelEditor SHA-1 was `9272e18032c67752487ec7a780d33f2438e73d70`. Mona changed from `cae8e766fdfe1b39c0e942d9844142684a224d3f` to `9393d8e5a04fd5a33a909b7d8bfca756f71bde68` for a darker highlight. Repeat the Camera, Box and Sphere setup above. Paste box and append a space and component. The mark moved from the name to the type on the same row. Undo all seven edits and double-click the divider. The editor exited normally and the map matched Sandbox byte for byte.
 - Local `Build/MonaReview/stage2/` contains `preferences.html`, `MonaPreferences.zip`, `pref-reopen.log` and `pref5.xml`. ViewportTests, MonaViewportTests, EditorHostToolTests, EditorShellTests, EditorPropertyTests, ContentBrowserWorkflowTests and AssetEditorFamilyTests passed 743 cases including browser qualification. One mixed-DPI case required a second display. Windows remains unchecked.
+
+#### Stage 2 shared tree search
+
+- Compared UE 5.8.4 SceneOutliner `ActorTreeItem`, `ActorFolderTreeItem` and `SceneOutlinerActorInfoColumn` filter highlights. [Outliner](../Editor/Architecture/LevelEditing/ViewportEditing.md) and Details share [Mona tree matching](../Runtime/Application/MonaWidgets.md) while each view owns its query and hierarchy.
+- Captured `d153bc64e` and the updated TreeReview editor on macOS arm64 Debug with Metal at 3840 × 1920. LevelEditor SHA-1 changed from `9272e18032c67752487ec7a780d33f2438e73d70` to `e5f22197ebcae97e86386ddd6aee2909124b259e` and Mona from `9393d8e5a04fd5a33a909b7d8bfca756f71bde68` to `35decdaaf20e445749d1283e09c29dee3ff7d615`. Search wall and mesh to compare name and type hits. Search directional and append a space and light. Only the type remained marked. Select DirectionalLight and repeat the latter query in Details. Clearing Outliner kept selection and component highlights. Both sessions exited normally and the map matched Sandbox byte for byte.
+- Local `Build/MonaReview/stage2/` contains `outliner.html`, `OutlinerSearch.zip`, `actor-before.log`, `actor-after.log` and `actor1.xml`. ViewportTests, MonaViewportTests, EditorHierarchyTests and MonaCoreBoundaryTests passed 503 cases. Windows and mixed DPI remain unchecked.
 
 ### Stage 3: Distinguish assets in grid and list
 

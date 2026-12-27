@@ -215,11 +215,12 @@ namespace Durin::LevelEditor
 		return ERefresh::Full;
 	}
 
-	auto FWorldOutlinerHierarchy::SetFilter(std::string_view Filter) -> void
+	auto FWorldOutlinerHierarchy::SetFilter(std::string_view Filter) -> bool
 	{
-		if (Model.GetFilter() == Filter) return;
+		if (Model.GetFilter() == Filter) return false;
 		Model.SetFilter(Filter);
 		RevokeSource();
+		return true;
 	}
 
 	auto FWorldOutlinerHierarchy::RequestTreeRefresh(MTreeView& Tree) -> bool

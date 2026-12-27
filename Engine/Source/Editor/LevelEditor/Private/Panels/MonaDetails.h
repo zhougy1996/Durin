@@ -7,6 +7,7 @@
 #include "Panels/DetailsPanelTargeting.h"
 #include "LevelDetailCustomization.h"
 #include "Widgets/MTreeSelection.h"
+#include "Widgets/MonaTreeSearch.h"
 
 namespace Durin
 {
@@ -76,13 +77,12 @@ namespace Durin::LevelEditor
 		std::optional<DetailsPanelTargeting::FTarget> Locked;
 		std::weak_ptr<MWindow> Window;
 		DetailsPanelTargeting::FTarget Selection;
-		enum class EPartMatch { None, Name, Type };
 		struct FComponentOption
 		{
 			TObjectKey<DActorComponent> Key;
 			FName Name;
 			TObjectKey<DActorComponent> Parent;
-			EPartMatch Match = EPartMatch::None;
+			FMonaTreeSearch::EMatch Match = FMonaTreeSearch::EMatch::None;
 		};
 		std::vector<FComponentOption> Components;
 		std::weak_ptr<MTreeView> ComponentTree;
