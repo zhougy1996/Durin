@@ -1,4 +1,6 @@
 #include "Rendering/MeshGeometryRecord.h"
+#include "Rendering/MeshBatch.h"
+#include "Rendering/StaticMeshBatchBinding.h"
 #include "Materials/MaterialTypes.h"
 
 namespace Durin
@@ -15,111 +17,90 @@ namespace Durin
 	}
 
 	// Water and sorted translucency consume individual rows in authored order.
-	auto FMeshGeometryElement::SupportsSceneInstanceRangeFor(const FMaterialStaticProperties& Material) const -> bool
+	auto FMeshBatchElement::SupportsSceneInstanceRangeFor(const FVertexFactoryInput& Input, const FMaterialStaticProperties& Material) const -> bool
 	{
-		return SupportsSceneInstanceRange() && Material.BlendMode != EMaterialBlendMode::Translucent
+		return SupportsSceneInstanceRange(Input) && Material.BlendMode != EMaterialBlendMode::Translucent
 			&& Material.ShadingModel != EMaterialShadingModel::SingleLayerWater;
 	}
 
-	auto ValidateMeshGeometryElement(const FGeometryDrawRange& Draw,
-		const FGeometryBufferView& Vertices, const FGeometryBufferView& Indices,
-		std::span<const FGeometryBufferView> InstanceStreams) -> EGeometrySubmissionOutcome
+	namespace
 	{
-		const auto Outcome = Draw.Validate(Vertices.Range, Indices.Range);
-		if (Outcome != EGeometrySubmissionOutcome::Submitted) return Outcome;
-		if (Draw.bIndexed && Indices.Range.ByteOffset > std::numeric_limits<uint32>::max())
-			return EGeometrySubmissionOutcome::Unsupported;
-		if (!Vertices.IsValid() || (Draw.bIndexed && !Indices.IsValid()))
-			return EGeometrySubmissionOutcome::ResourceFailure;
-		if (Draw.bIndexed && Indices.Buffer->GetStride() != Indices.Range.ElementBytes)
-			return EGeometrySubmissionOutcome::InvalidSubmission;
-		if (!EnumHasAnyFlags(Vertices.Buffer->GetUsage(), EBufferUsageFlags::VertexBuffer)
-			|| (Draw.bIndexed && !EnumHasAnyFlags(Indices.Buffer->GetUsage(), EBufferUsageFlags::IndexBuffer)))
-			return EGeometrySubmissionOutcome::InvalidSubmission;
-		for (const auto& Stream : InstanceStreams)
+		auto PrepareElements(std::vector<FMeshBatchElement>& Elements, EGeometryTopology Topology,
+			const FVertexFactoryInput& Input) -> bool
 		{
-			if (!Stream.Range.Contains(Draw.FirstInstance, Draw.InstanceCount))
-				return EGeometrySubmissionOutcome::InvalidSubmission;
-			if (!Stream.IsValid()) return EGeometrySubmissionOutcome::ResourceFailure;
-			if (!EnumHasAnyFlags(Stream.Buffer->GetUsage(), EBufferUsageFlags::VertexBuffer))
-				return EGeometrySubmissionOutcome::InvalidSubmission;
+			std::unordered_set<uint64> Ids;
+			size_t Written = 0;
+			for (size_t Index = 0; Index < Elements.size(); ++Index)
+			{
+				auto& Element = Elements[Index];
+				const auto& Draw = Element.Draw;
+				const auto& Indices = Element.Indices;
+				if (Draw.IsEmpty()) continue;
+				if (!Draw.Validate(Topology, Input.NumVertices, Indices.Range)
+					|| uint64(Draw.FirstInstance) + Draw.InstanceCount > Input.NumInstances
+					|| Draw.FirstInstance > Input.MaxFirstInstance) return false;
+				if (Draw.bIndexed && (Indices.Range.ByteOffset > UINT32_MAX || !Indices.IsValid()
+					|| Indices.Buffer->GetStride() != Indices.Range.Stride
+					|| !EnumHasAnyFlags(Indices.Buffer->GetUsage(), EBufferUsageFlags::IndexBuffer))) return false;
+				if (Elements.size() > 1 && !Ids.insert(Element.ElementId).second) return false;
+				if (Written != Index) Elements[Written] = std::move(Element);
+				++Written;
+			}
+			Elements.resize(Written);
+			return Written != 0;
 		}
-		return EGeometrySubmissionOutcome::Submitted;
 	}
 
-	auto ValidateMeshGeometryInputs(const FVertexFactoryInputBinding& Binding,
-		const FGeometryDrawRange& Draw, const FGeometryBufferView& Vertices,
-		std::span<const FGeometryBufferView> InstanceStreams) -> EGeometrySubmissionOutcome
+	auto FMeshBatchCollector::Add(FDynamicMeshBatch Batch) -> void
 	{
-		const bool bResourceViewsMatch = std::ranges::any_of(Binding.Streams, [&](const auto& Stream) {
-			return Stream.VertexBuffer == Vertices.Buffer && Stream.Offset == Vertices.Range.ByteOffset
-				&& Stream.Stride == Vertices.Range.Stride;
-		}) && std::ranges::all_of(InstanceStreams, [&](const auto& Instance) {
-			return std::ranges::any_of(Binding.Streams, [&](const auto& Stream) {
-				return Stream.VertexBuffer == Instance.Buffer && Stream.Offset == Instance.Range.ByteOffset
-					&& Stream.Stride == Instance.Range.Stride
-					&& std::ranges::any_of(Binding.DeclarationElements, [&](const auto& Attribute) {
-						return Attribute.Type != EVertexElementType::None && Attribute.StreamIndex == Stream.StreamIndex
-							&& Attribute.InputRate == FRHIVertexElementIdentity::EInputRate::Instance;
-					});
-			});
-		});
-		return bResourceViewsMatch ? Binding.ValidateInputs(Draw) : EGeometrySubmissionOutcome::InvalidSubmission;
+		const bool bDynamic = Batch.PrimitiveIdMode == EPrimitiveIdMode::PrimID_DynamicPrimitiveShaderData;
+		if (bDynamic) Batch.Winding = GetMeshWinding(Batch.LocalToWorld);
+		if ((Purpose == EMeshCollectionPurpose::Receiver && !Batch.bUseForMaterial)
+			|| (Purpose == EMeshCollectionPurpose::Shadow && !Batch.CastShadow))
+			return;
+		if (Batch.SegmentIndex != INDEX_NONE_U32
+			&& (!Batch.GeometryRecord || Batch.SegmentIndex >= Batch.GeometryRecord->GetElements().size()))
+			return;
+		if (Batch.GeometryRecord && (!Batch.Elements.empty() || Batch.Binding != Batch.GeometryRecord->GetBinding()))
+			return;
+		if (!ValidateMeshBatchValues(Batch.WorldBounds, Batch.CustomPrimitiveData, Batch.CustomInstanceData))
+			return;
+		if (Batch.PrimitiveId == InvalidPrimitiveComponentId
+			|| !Batch.Winding
+			|| Batch.LODCount == 0 || Batch.RequestedLOD >= Batch.LODCount
+			|| Batch.SelectedLOD >= Batch.LODCount
+			|| !Batch.Binding)
+			return;
+		if (std::ranges::any_of(Batches, [&](const FMeshBatch& Existing) {
+			return Existing.PrimitiveId == Batch.PrimitiveId && Existing.BatchId == Batch.BatchId;
+		})) return;
+		if (!Batch.GeometryRecord && !PrepareElements(Batch.Elements, Batch.GetTopology(), Batch.Binding->GetInput())) return;
+		if (Batch.GetNumElements() > FMeshBatch::MaxElements) return;
+		NumDynamicPrimitives += bDynamic;
+		Batches.push_back(std::move(Batch));
 	}
 
 	auto FMeshGeometryRecord::Publish(std::unique_ptr<FVertexFactoryInputBinding> InBinding,
-		std::vector<FMeshGeometryElement> InElements) -> FResult
+		std::vector<FMeshBatchElement> InElements, EGeometryTopology InTopology) -> FRef
 	{
-		if (InElements.empty()) return std::unexpected(EGeometrySubmissionOutcome::Empty);
-		if (!InBinding || !InBinding->Declaration || InBinding->Streams.empty())
-			return std::unexpected(EGeometrySubmissionOutcome::ResourceFailure);
-		std::unordered_set<uint64> Ids;
-		bool bHasDraws = false;
-		for (const auto& Element : InElements)
-		{
-			if (!Ids.insert(Element.ElementId).second)
-				return std::unexpected(EGeometrySubmissionOutcome::InvalidSubmission);
-			const auto Outcome = ValidateMeshGeometryElement(Element.Draw, Element.Vertices,
-				Element.Indices, Element.InstanceStreams);
-			if (Outcome == EGeometrySubmissionOutcome::Empty) continue;
-			if (Outcome != EGeometrySubmissionOutcome::Submitted) return std::unexpected(Outcome);
-			const auto InputOutcome = ValidateMeshGeometryInputs(*InBinding, Element.Draw,
-				Element.Vertices, Element.InstanceStreams);
-			if (InputOutcome != EGeometrySubmissionOutcome::Submitted) return std::unexpected(InputOutcome);
-			bHasDraws = true;
-		}
-		if (!bHasDraws) return std::unexpected(EGeometrySubmissionOutcome::Empty);
-		// Keep the published span draw-only, including for mixed empty/nonempty inputs.
-		std::erase_if(InElements, [](const auto& Element) {
-			return Element.Draw.ElementCount == 0 || Element.Draw.InstanceCount == 0;
-		});
+		if (!InBinding || !PrepareElements(InElements, InTopology, InBinding->GetInput())) return {};
 		auto Result = std::shared_ptr<FMeshGeometryRecord>(new FMeshGeometryRecord);
 		Result->RecordId = Result->GeometryId = NextGeometryRecordId();
 		for (auto& Element : InElements)
-		{
-			if (!Element.Vertices.ResourceGeneration) Element.Vertices.ResourceGeneration = Result->GeometryId;
 			if (!Element.Indices.ResourceGeneration) Element.Indices.ResourceGeneration = Result->GeometryId;
-			for (auto& Stream : Element.InstanceStreams)
-				if (!Stream.ResourceGeneration) Stream.ResourceGeneration = Result->GeometryId;
-		}
+		Result->Topology = InTopology;
 		Result->Binding = std::move(InBinding);
-		Result->Elements = std::make_shared<const std::vector<FMeshGeometryElement>>(std::move(InElements));
+		Result->Elements = std::make_shared<const std::vector<FMeshBatchElement>>(std::move(InElements));
 		return Result;
 	}
 
-	auto FMeshGeometryRecord::WithBinding(std::unique_ptr<FVertexFactoryInputBinding> InBinding) const -> FResult
+	auto FMeshGeometryRecord::WithSplineUniform(TRefCountPtr<FRHIUniformBuffer> Uniform) const -> FRef
 	{
-		if (!InBinding || !InBinding->Declaration || InBinding->Streams.empty())
-			return std::unexpected(EGeometrySubmissionOutcome::ResourceFailure);
-		for (const auto& Element : *Elements)
-		{
-			const auto Outcome = ValidateMeshGeometryInputs(*InBinding, Element.Draw, Element.Vertices, Element.InstanceStreams);
-			if (Outcome != EGeometrySubmissionOutcome::Submitted) return std::unexpected(Outcome);
-		}
 		auto Result = std::shared_ptr<FMeshGeometryRecord>(new FMeshGeometryRecord);
 		Result->RecordId = NextGeometryRecordId();
 		Result->GeometryId = GeometryId;
-		Result->Binding = std::move(InBinding);
+		Result->Topology = Topology;
+		Result->Binding = std::make_shared<FSplineMeshBatchBinding>(*Binding, std::move(Uniform));
 		Result->Elements = Elements;
 		return Result;
 	}

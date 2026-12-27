@@ -107,20 +107,10 @@ namespace Durin::VulkanRHI
 					Parameters[1 - Index] = {.Resource = Uniforms[Index].Buffer, .SetIndex = 2, .BindingIndex = 5,
 						.ArrayElement = Index, .Type = ERHIBindingType::UniformBuffer,
 						.Offset = Uniforms[Index].Offset, .Size = Uniforms[Index].Size};
-				auto First = FRHIShaderParameterBatch::Create(Fragment, Parameters);
+				const auto First = Parameters;
 				Parameters[1].Resource = Uniforms[2].Buffer;
 				Parameters[1].Offset = Uniforms[2].Offset;
-				auto Second = FRHIShaderParameterBatch::Create(Fragment, Parameters);
-				ASSERT_TRUE(First && Second);
-				if (!Deferred)
-				{
-					const auto& A = First->GetParameters()[1];
-					const auto& B = Second->GetParameters()[1];
-					ASSERT_EQ(A.Resource, Uniforms[0].Buffer);
-					ASSERT_EQ(A.Resource, B.Resource);
-					ASSERT_EQ(A.Size, B.Size);
-					ASSERT_NE(A.Offset, B.Offset);
-				}
+				const auto& Second = Parameters;
 				Commands.SwitchPipeline(ERHIPipeline::Graphics);
 				if (!Deferred)
 					Commands.Transition({Buffer, ERHIAccess::TransferWrite, ERHIAccess::GraphicsUniformRead});
@@ -133,7 +123,7 @@ namespace Durin::VulkanRHI
 					List.BeginRenderPass(Pass, "DynamicOffsetArrays");
 					List.SetGraphicsPipelineState(*Pipeline);
 					List.SetViewport(0, 0, 0, 4, 8, 1);
-					List.SetPreparedShaderParameters(First);
+					List.SetShaderParameters(Fragment, First);
 					List.Draw({.VertexCount = 3});
 					if (!Order && !Deferred)
 						List.EnqueueLambda([&InitialCreations] {
@@ -150,7 +140,7 @@ namespace Durin::VulkanRHI
 						List.SetGraphicsPipelineState(*Pipeline);
 					}
 					List.SetViewport(4, 0, 0, 8, 8, 1);
-					List.SetPreparedShaderParameters(Second);
+					List.SetShaderParameters(Fragment, Second);
 					List.Draw({.VertexCount = 3});
 					if (!Order && !Deferred)
 						List.EnqueueLambda([&InitialCreations] {
@@ -203,8 +193,6 @@ namespace Durin::VulkanRHI
 					Target = std::move(Output);
 				}
 				// Submitted commands must retain the captured allocations after producer owners release them.
-				First.reset();
-				Second.reset();
 				Uniforms = {};
 				FByteBuffer Pixels;
 				ASSERT_TRUE(GDynamicRHI->RHIReadTexture2D(Commands, Target, 0, 0, Pixels));
@@ -295,17 +283,13 @@ namespace Durin::VulkanRHI
 					std::memcpy(Bytes, Colors[Index].data(), 16);
 					GDynamicRHI->RHIUnlockBuffer(Commands, Buffers[Index]);
 				}
-				auto MakeBatch = [&](FRHIShader* Shader, uint32 BufferIndex, uint32 Set, uint32 Binding) {
-					const FRHIShaderParameterResource Resource{.Resource = Buffers[BufferIndex].GetReference(),
-						.SetIndex = Set, .BindingIndex = Binding, .Type = ERHIBindingType::UniformBuffer, .Size = 16};
-					return FRHIShaderParameterBatch::Create(Shader, std::span<const FRHIShaderParameterResource>(&Resource, 1));
+				const auto UniformParameter = [&](uint32 BufferIndex, uint32 Set, uint32 Binding) {
+					return std::array{FRHIShaderParameterResource{.Resource = Buffers[BufferIndex].GetReference(),
+						.SetIndex = Set, .BindingIndex = Binding, .Type = ERHIBindingType::UniformBuffer, .Size = 16}};
 				};
-				auto Common = MakeBatch(Fragment, 0, 0, 3);
-				auto Red = MakeBatch(Fragment, 1, 2, 7);
-				auto Green = MakeBatch(Fragment, 2, 2, 7);
-				auto AlternateCommon = MakeBatch(AlternateFragment, 0, 0, 3);
-				auto AlternateRed = MakeBatch(AlternateFragment, 1, 2, 7);
-				ASSERT_TRUE(Common && Red && Green && AlternateCommon && AlternateRed);
+				const auto Common = UniformParameter(0, 0, 3);
+				auto Red = UniformParameter(1, 2, 7);
+				auto Green = UniformParameter(2, 2, 7);
 				Commands.SwitchPipeline(ERHIPipeline::Graphics);
 				for (auto& Buffer : Buffers)
 					Commands.Transition({Buffer, ERHIAccess::TransferWrite, ERHIAccess::GraphicsUniformRead});
@@ -316,27 +300,27 @@ namespace Durin::VulkanRHI
 				Commands.BeginRenderPass(Pass, "DynamicOffsetArrays");
 				Commands.SetGraphicsPipelineState(*Pipeline);
 				Commands.SetViewport(0, 0, 0, 2, 8, 1);
-				Commands.SetPreparedShaderParameters(Common);
-				Commands.SetPreparedShaderParameters(Red);
+				Commands.SetShaderParameters(Fragment, Common);
+				Commands.SetShaderParameters(Fragment, Red);
 				Commands.Draw({.VertexCount = 3});
 				Commands.SetViewport(2, 0, 0, 4, 8, 1);
-				Commands.SetPreparedShaderParameters(Green);
+				Commands.SetShaderParameters(Fragment, Green);
 				Commands.Draw({.VertexCount = 3});
 				Commands.SetGraphicsPipelineState(*Compatible);
 				Commands.SetGraphicsPipelineState(*Compatible);
 				Commands.SetViewport(4, 0, 0, 6, 8, 1);
-				Commands.SetPreparedShaderParameters(AlternateCommon);
-				Commands.SetPreparedShaderParameters(AlternateRed);
+				Commands.SetShaderParameters(AlternateFragment, Common);
+				Commands.SetShaderParameters(AlternateFragment, Red);
 				Commands.Draw({.VertexCount = 3});
 				Commands.SetGraphicsPipelineState(*Biased);
 				Commands.SetViewport(6, 0, 0, 8, 8, 1);
-				Commands.SetPreparedShaderParameters(AlternateCommon);
-				Commands.SetPreparedShaderParameters(AlternateRed);
+				Commands.SetShaderParameters(AlternateFragment, Common);
+				Commands.SetShaderParameters(AlternateFragment, Red);
 				Commands.Draw({.VertexCount = 3});
 				// Return to the first PSO in the same recording. Its old sets are no longer selectable.
 				Commands.SetGraphicsPipelineState(*Pipeline);
-				Commands.SetPreparedShaderParameters(Common);
-				Commands.SetPreparedShaderParameters(Green);
+				Commands.SetShaderParameters(Fragment, Common);
+				Commands.SetShaderParameters(Fragment, Green);
 				Commands.SetViewport(2, 0, 0, 4, 8, 1);
 				Commands.Draw({.VertexCount = 3});
 				Commands.EndRenderPass();
@@ -367,8 +351,8 @@ namespace Durin::VulkanRHI
 					Chunk.BeginRenderPass(Pass, "FrozenDescriptorChunk");
 					Chunk.SetGraphicsPipelineState(*Pipeline);
 					Chunk.SetViewport(0, 0, 0, 8, 8, 1);
-					Chunk.SetPreparedShaderParameters(Common);
-					Chunk.SetPreparedShaderParameters(Index == 1 ? Green : Red);
+					Chunk.SetShaderParameters(Fragment, Common);
+					Chunk.SetShaderParameters(Fragment, Index == 1 ? Green : Red);
 					Chunk.Draw({.VertexCount = 3});
 					Chunk.EndRenderPass();
 					Chunk.FinishRecording();
@@ -406,14 +390,8 @@ namespace Durin::VulkanRHI
 				ASSERT_TRUE(RedUniform && GreenUniform);
 				EXPECT_FALSE(RedUniform->GetPendingData());
 				EXPECT_FALSE(GreenUniform->GetPendingData());
-				auto MaterialBatch = [&](FRHIUniformBuffer* Uniform) {
-					const FRHIShaderParameterResource Resource{.Resource = Uniform,
-						.SetIndex = 2, .BindingIndex = 7, .Type = ERHIBindingType::UniformBuffer, .Size = 16};
-					return FRHIShaderParameterBatch::Create(Fragment, std::span{&Resource, 1});
-				};
-				Red = MaterialBatch(RedUniform);
-				Green = MaterialBatch(GreenUniform);
-				ASSERT_TRUE(Red && Green);
+				Red[0].Resource = RedUniform.GetReference();
+				Green[0].Resource = GreenUniform.GetReference();
 
 				// Child A covers the whole target, B only the right half. Reverse their
 				// input order on the last pass so both geometry and overlap are observable.
@@ -436,9 +414,9 @@ namespace Durin::VulkanRHI
 						auto& Child = *Children.emplace_back(std::make_unique<FRHIIndependentSubCommandList>(Info));
 						Child.SetGraphicsPipelineState(*Pipeline);
 						Child.SetViewport(0, 0, 0, 8, 8, 1);
-						if (Material == Green) Child.SetScissor(4, 0, 4, 8);
-						Child.SetPreparedShaderParameters(Common);
-						Child.SetPreparedShaderParameters(Material);
+						if (Material[0].Resource == GreenUniform.GetReference()) Child.SetScissor(4, 0, 4, 8);
+						Child.SetShaderParameters(Fragment, Common);
+						Child.SetShaderParameters(Fragment, Material);
 						Child.Draw({.VertexCount = 3});
 						Child.FinishRecording();
 					}
@@ -469,8 +447,8 @@ namespace Durin::VulkanRHI
 					List.BeginRenderPass(Info, "IndependentPrimary");
 					List.SetGraphicsPipelineState(*Pipeline);
 					List.SetViewport(0, 0, 0, 8, 8, 1);
-					List.SetPreparedShaderParameters(Common);
-					List.SetPreparedShaderParameters(Material);
+					List.SetShaderParameters(Fragment, Common);
+					List.SetShaderParameters(Fragment, Material);
 					List.Draw({.VertexCount = 3});
 					List.EndRenderPass();
 					List.FinishRecording();

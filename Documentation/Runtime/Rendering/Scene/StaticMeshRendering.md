@@ -319,13 +319,19 @@ LOD 0. `FSceneViewSettings::Mode.LODMode` selects automatic behavior or the qual
 forced-LOD-0 comparison path without process-global state.
 
 The view records requested and selected LOD in primitive relevance. A cached
-mesh contributes a command reference and an instance input to each eligible
-pass. Dynamic and uncached elements enter `FMeshPassProcessor::AddMeshBatch`
-with their original batch, first element and mask. Workers read the batch
-proxy after uniform publication. All views, including HitProxy
-and sky capture, dispatch the same pass setup for generation and ordering.
-Auxiliary views join dynamic work to check resource failures. Instance
-setup assigns ID offsets after ordering. Recording borrows the final draws.
+mesh contributes a visible command to each eligible pass. Visibility selects
+the uncached pass mask from published static relevance. Frame construction
+reuses the material classification. Expanded rows receive individual scene
+addresses. Dynamic batches select their pass mask once per batch.
+Water shading and depth can share a source. Dynamic and uncached elements enter
+`FMeshPassProcessor::AddMeshBatch` with their original batch and element mask. Workers read the batch proxy after
+uniform publication. HitProxy and sky capture use the same pass setup and
+instance ordering as the main view. Each draws available geometry, so missing
+batches contribute neither picking depth nor sky radiance. Cache miss counts
+are diagnostic and do not veto a capture. Invalid scene ownership, GPUScene
+allocation or upload failures and render graph execution failures still
+invalidate the affected work. Instance setup assigns ID offsets after ordering.
+Recording borrows the final draws.
 The pass set retains dynamic streams. Proxies and scenes own uniform buffers through recording.
 Scene publication owns retained static streams.
 
@@ -364,15 +370,14 @@ consecutive CPU-instanced submissions; see [GPUScene dynamic instancing](GPUScen
 Storage sharing leaves sorted translucent submissions separate. Staggered cascade
 updates remain outside this contract.
 
-View-local telemetry conserves visible candidates against prepared plus rejected
-primitives. Primitive relevance records requested and selected LOD.
-Selected section and triangle totals reconcile with their
-Opaque, Masked, and Translucent pass totals. Resource preparation and execution
-separately conserve attempted draws against successful plus rejected draws, so a
-failed shader, pipeline, sampler, or incomplete command remains attributable to
-its rejection phase. When a detailed
-telemetry sink is registered, Renderer publishes a snapshot for each successfully
-submitted view.
+Visibility counts a primitive once when it selects cached work or requests
+frame-local construction, including primitives that use both paths. Selection
+counts sections and triangles by base-pass bucket before shader selection.
+Water depth and shading share one logical section. Dynamic builds count requests
+per pass, including requests that emit no commands. Persistent command hits
+and misses cover only cache lookups. Draw execution reports actual attempts,
+successes and rejections separately. Renderer publishes a detailed snapshot
+for each successfully submitted view when a telemetry sink is registered.
 
 Receiver pass setup orders Opaque and Masked commands by base-pass bucket,
 then state bucket and original input order. Grouping stays within each

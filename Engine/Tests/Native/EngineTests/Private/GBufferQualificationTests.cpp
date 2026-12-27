@@ -2064,7 +2064,6 @@ TEST(FGBufferQualificationTests, StaticAndSplinePassValidatesRenderingAndMemoryA
 	GGPUCullingTimingQueries = nullptr;
 	EXPECT_EQ(DirectGPUCullingTelemetry.GBuffer.GPUCullingRequestedViews, 0u);
 	EXPECT_EQ(UnCulledTelemetry.GBuffer.GPUCullingRequestedViews, 1u);
-	EXPECT_EQ(UnCulledTelemetry.GBuffer.GPUCullingNoEligibleGroupViews, 0u);
 	EXPECT_EQ(UnCulledTelemetry.GBuffer.GPUCullingDispatchedViews, 1u);
 	EXPECT_EQ(UnCulledTelemetry.GBuffer.GPUCullingCandidates, 0u);
 	EXPECT_EQ(UnCulledTelemetry.GBuffer.GPUCullingIndirectDraws, 0u);

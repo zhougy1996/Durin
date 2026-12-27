@@ -82,8 +82,8 @@ stage. Each reflected static binding identifies the uniform slot and either
 the constant data or a resource table index. The RHI shader owns the runtime
 mapping. Creation needs no material instance or auxiliary binding array. The recording list applies all mapped slots on the first draw after
 a graphics pipeline bind. A later uniform replacement updates only its slot.
-The instance ID stream uses a separate dynamic offset on every draw, even
-when its uniform stays bound.
+[GPU Scene](../Scene/GPUScene.md) supplies instance IDs through a vertex stream.
+Each command list tracks the bound buffer and byte offset during mesh submission.
 
 Each draw or dispatch requires a complete reflected descriptor snapshot.
 Once complete, coverage remains valid
@@ -162,6 +162,10 @@ uniform alignment. The backend prepares dense slots in
 canonical set, binding and array order. A parameter update locates the
 binding within its set, indexes the array and replaces only that slot's
 owner and uniform allocation. No draw or dispatch sorts bindings.
+Each Vulkan shader stores its descriptor bindings in address order. Layout
+creation merges the stages, rejecting different types or array lengths at
+a shared address. Metal performs the same check when building its binding plan.
+RHI validation checks shared uniform layouts and resource shapes on update.
 Vulkan chooses dynamic uniform descriptors during native layout creation.
 Each binding consumes its entire array size from the device dynamic uniform
 budget or uses regular uniform descriptors with the effective buffer offset.

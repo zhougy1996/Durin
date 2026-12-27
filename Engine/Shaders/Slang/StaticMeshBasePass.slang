@@ -49,14 +49,14 @@ VSOutput EvaluateMeshGeometry(FLocalVertexFactoryInput input, uint instanceId)
 
 #if DURIN_SPLINE_MESH
 [shader("vertex")]
-VSOutput SplineVertexMain(FLocalVertexFactoryInput input, uint instanceId : SV_InstanceID, uint firstInstance : SV_StartInstanceLocation)
+VSOutput SplineVertexMain(FLocalVertexFactoryInput input)
 {
-    return EvaluateMeshGeometry(input, ResolveSceneInstanceId(instanceId, firstInstance));
+    return EvaluateMeshGeometry(input, input.sceneInstanceId);
 }
 #endif
 
 [shader("vertex")]
-VSOutput VertexMain(FLocalVertexFactoryInput input, uint instanceId : SV_InstanceID, uint firstInstance : SV_StartInstanceLocation)
+VSOutput VertexMain(FLocalVertexFactoryInput input)
 {
-    return EvaluateMeshGeometry(input, ResolveSceneInstanceId(instanceId, firstInstance));
+    return EvaluateMeshGeometry(input, input.sceneInstanceId);
 }

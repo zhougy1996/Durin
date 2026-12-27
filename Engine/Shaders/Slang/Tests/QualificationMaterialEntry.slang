@@ -3,8 +3,7 @@ struct DeformationData { float4 displacementScale; };
 ConstantBuffer<DeformationData> Deformation;
 
 [shader("vertex")]
-VSOutput VertexMain(FLocalVertexFactoryInput input, float4 instanceOffset : TEXCOORD4,
-    uint instanceId : SV_InstanceID, uint firstInstance : SV_StartInstanceLocation)
+VSOutput VertexMain(FLocalVertexFactoryInput input, float4 instanceOffset : TEXCOORD4)
 {
     FLocalVertexFactoryIntermediates vertex = GetLocalVertexFactoryIntermediates(input);
     vertex.localPosition = vertex.localPosition * Deformation.displacementScale.w
@@ -12,6 +11,6 @@ VSOutput VertexMain(FLocalVertexFactoryInput input, float4 instanceOffset : TEXC
 #ifdef QUALIFICATION_SHIFT_VERTEX
     vertex.localPosition.x += 0.25;
 #endif
-    return EvaluateGeneratedGeometry(vertex, ResolveSceneInstanceId(instanceId, firstInstance));
+    return EvaluateGeneratedGeometry(vertex, input.sceneInstanceId);
 }
 #endif

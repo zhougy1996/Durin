@@ -1,3 +1,4 @@
+#include "VulkanShader.h"
 #include "VulkanDescriptorSets.h"
 
 #include "Backend/RHICreation.h"
@@ -20,43 +21,38 @@ namespace Durin::VulkanRHI
 	}
 
 	FVulkanDescriptorSetsLayoutInfo::FVulkanDescriptorSetsLayoutInfo(FVulkanDevice& Device,
-		std::initializer_list<const FRHIShader*> Shaders)
+		const FRHIShader* First, const FRHIShader* Second)
 	{
 		const auto& Limits = Device.GetGpuProperties().limits;
-		for (const auto* Shader : Shaders)
-		for (const auto& Resource : Shader->GetReflection().ResourceBindings)
-		{
-			requiref(Resource.SetIndex < Limits.maxBoundDescriptorSets,
-				"Descriptor set {} exceeds maxBoundDescriptorSets {}", Resource.SetIndex, Limits.maxBoundDescriptorSets);
-			if (Resource.SetIndex >= SetLayouts.size()) SetLayouts.resize(Resource.SetIndex + 1);
-			SetLayouts[Resource.SetIndex].LayoutBindings.push_back({Resource.BindingIndex, Resource.ArraySize, Resource.Type,
-				ToVulkan_RHIBindingType(Resource.Type), Resource.StageFlags});
-		}
-
+		auto A = static_cast<const FVulkanShader*>(First)->GetBindings();
+		auto B = Second ? static_cast<const FVulkanShader*>(Second)->GetBindings() : std::span<const FVulkanShader::FDescriptorBinding>{};
 		uint32 DynamicUniformBudget = Limits.maxDescriptorSetUniformBuffersDynamic;
-		for (auto& SetLayout : SetLayouts)
+		while (!A.empty() || !B.empty())
 		{
-			auto& Bindings = SetLayout.LayoutBindings;
-			std::ranges::sort(Bindings, {}, &FBinding::Slot);
-			// Shared stage addresses have already passed interface compatibility checks.
-			size_t Count = 0;
-			for (const auto& Binding : Bindings)
+			if (A.empty() || (!B.empty() && B.front().Address() < A.front().Address()))
+				std::swap(A, B);
+			const auto& Resource = A.front();
+			auto Stages = Resource.Stage;
+			if (!B.empty() && B.front().Address() == Resource.Address())
 			{
-				if (Count && Bindings[Count - 1].Slot == Binding.Slot)
-					Bindings[Count - 1].Stages |= Binding.Stages;
-				else Bindings[Count++] = Binding;
+				requiref(B.front().Type == Resource.Type && B.front().Count == Resource.Count,
+					"Incompatible Vulkan descriptor set={} binding={}", Resource.Set, Resource.Slot);
+				Stages |= B.front().Stage;
+				B = B.subspan(1);
 			}
-			Bindings.resize(Count);
-			for (auto& Binding : Bindings)
-			{
+			requiref(Resource.Set < Limits.maxBoundDescriptorSets,
+				"Descriptor set {} exceeds maxBoundDescriptorSets {}", Resource.Set, Limits.maxBoundDescriptorSets);
+			if (Resource.Set >= SetLayouts.size()) SetLayouts.resize(Resource.Set + 1);
+			auto& Binding = SetLayouts[Resource.Set].LayoutBindings.emplace_back(
+				Resource.Slot, Resource.Count, Resource.Type, ToVulkan_RHIBindingType(Resource.Type), Stages);
+			A = A.subspan(1);
 				if (Binding.Type == ERHIBindingType::UniformBuffer && Binding.ArraySize <= DynamicUniformBudget)
 				{
 					Binding.DescriptorType = vk::DescriptorType::eUniformBufferDynamic;
 					DynamicUniformBudget -= Binding.ArraySize;
-				}
 			}
-			SetLayout.GenerateHash();
 		}
+		for (auto& SetLayout : SetLayouts) SetLayout.GenerateHash();
 	}
 
 	FVulkanDescriptorSetLayoutCache::~FVulkanDescriptorSetLayoutCache()

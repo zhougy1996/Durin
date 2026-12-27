@@ -47,12 +47,10 @@ namespace Durin::RendererPrivate
 		std::vector<FRecording> Recordings;
 		bool bDispatched = false;
 	};
-	// Runs are contiguous in visible-command order. Store the range rather than
-	// allocating a member vector for every singleton or compatible group.
+	// Contiguous range in the final visible command list.
 	struct FMeshDrawCommandRun
 	{
 		uint32 FirstCommand = 0;
 		uint32 NumCommands = 0;
-		auto GetDrawIndices() const { return std::views::iota(FirstCommand, FirstCommand + NumCommands); }
 	};
 }

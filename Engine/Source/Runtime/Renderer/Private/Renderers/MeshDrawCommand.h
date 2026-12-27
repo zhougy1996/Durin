@@ -15,7 +15,7 @@ namespace Durin
 {
 	class FVertexFactoryType;
 	class FVertexFactoryInputBinding;
-	struct FMeshBatchElementView;
+	struct FMeshBatchElement;
 }
 
 namespace Durin::RendererPrivate
@@ -32,16 +32,18 @@ namespace Durin::RendererPrivate
 	// Commands borrow pipeline state. Geometry and parameter resources belong to the sources.
 	struct FMeshDrawCommand
 	{
-		RENDERER_API auto SetDrawParameters(const FVertexFactoryInputBinding& Binding, const FMeshBatchElementView& Geometry) -> void;
+		RENDERER_API auto SetDrawParameters(const FVertexFactoryInputBinding& Binding, const FMeshBatchElement& Geometry) -> void;
 		RENDERER_API auto SubmitVisible(FRHICommandList& Commands, const FGraphicsMinimalPipelineStateSet& Pipelines,
 			const std::array<float, 3>& Bias, FMeshDrawCommandStateCache* Cache, const FMeshDrawCommandSceneArgs& SceneArgs) const -> bool;
 		RENDERER_API auto MatchesForDynamicInstancing(const FMeshDrawCommand& Other) const -> bool;
 		RENDERER_API auto GetDynamicInstancingHash() const -> uint32;
-		auto GetStateBucketHash(const FVertexDeclarationElementList& Elements) const -> std::optional<uint32>;
-		auto GetFirstInstance() const -> uint32
+		int32 PrimitiveIdStreamIndex = INDEX_NONE;
+		bool bHasInstanceStreams = false;
+		auto GetGeometryInstanceCount() const -> uint32
 		{
-			return std::visit([](const auto& Draw) { return Draw.FirstInstance; }, DrawParameters);
+			return std::visit([](const auto& Args) { return Args.InstanceCount; }, DrawParameters);
 		}
+		auto HasSingleInstance() const -> bool { return !bHasInstanceStreams && GetGeometryInstanceCount() == 1; }
 		using FVertexStream = FMeshDrawVertexStream;
 		std::vector<FVertexStream> VertexStreams;
 		FRHIBuffer* IndexBuffer = nullptr;

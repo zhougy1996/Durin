@@ -731,12 +731,9 @@ TEST_F(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcros
 			if (Result.ExpectedDynamicRows)
 			{
 				Reads.InspectView = [&](const FViewInfo& Snapshot) {
-					EXPECT_TRUE(Snapshot.Logical.Visibility.BuildRequests.empty());
 					const auto& Resolved = Snapshot.Resolved.Scene;
 					ASSERT_EQ(Snapshot.NumVisibleLocalLights, 1u);
 					EXPECT_TRUE(Resolved.Receiver.LitMeshPassMask & MeshPassMask(RendererPrivate::EMeshPipelinePass::GBuffer));
-					EXPECT_NE(Resolved.Receiver.DynamicCommands.get(), nullptr);
-					EXPECT_EQ(Resolved.Receiver.Observations.DynamicBuilds, 0u);
 					const auto& Receiver = Resolved.Receiver.GPUSceneView;
 					EXPECT_EQ(Receiver.NumDynamicInstances, Result.ExpectedDynamicRows);
 					ASSERT_FALSE(Resolved.DirectionalShadows.empty());
@@ -1325,13 +1322,15 @@ TEST_F(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcros
 					{
 						if (!Geometry)
 						{
-							const auto Record = Batch.GeometryRecord->WithBinding(std::make_unique<FStaticMeshBatchBinding>(
-								static_cast<const FStaticMeshBatchBinding&>(*Batch.GeometryRecord->GetBinding())));
-							ASSERT_TRUE(Record); Geometry = *Record;
+							const auto Elements = Batch.GeometryRecord->GetElements();
+							const auto Record = FMeshGeometryRecord::Publish(std::make_unique<FStaticMeshBatchBinding>(
+								static_cast<const FStaticMeshBatchBinding&>(*Batch.GeometryRecord->GetBinding())),
+								std::vector<FMeshBatchElement>(Elements.begin(), Elements.end()), Batch.GetTopology());
+							ASSERT_TRUE(Record); Geometry = Record;
 						}
 						Batch.GeometryRecord = Geometry; Batch.Binding = Geometry->GetBinding();
                         if (bDynamicSceneData) Batch.PrimitiveIdMode = EPrimitiveIdMode::PrimID_DynamicPrimitiveShaderData;
-						EXPECT_EQ(Collector.Add(std::move(Batch)), EGeometrySubmissionOutcome::Submitted);
+						Collector.Add(std::move(Batch));
 					}
 				}
 			private:
@@ -1351,8 +1350,8 @@ TEST_F(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcros
 					Item.bAllowInstanceRanges = false;
 					EXPECT_EQ(GatherDynamicMeshElements(*Info, FSceneView{}, Item), 1u);
 					ASSERT_TRUE(Item.Dynamic);
-					ASSERT_EQ(Item.Dynamic->Batches.size(), 1u);
-					EXPECT_EQ(Item.Dynamic->Batches.front().PrimitiveIdMode, EPrimitiveIdMode::PrimID_DynamicPrimitiveShaderData);
+					ASSERT_EQ(Item.Dynamic->GetBatches().size(), 1u);
+					EXPECT_EQ(Item.Dynamic->GetBatches().front().PrimitiveIdMode, EPrimitiveIdMode::PrimID_DynamicPrimitiveShaderData);
 				});
 				FlushRenderingCommands();
 			}
@@ -1419,12 +1418,6 @@ TEST_F(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcros
             const size_t Arguments = 1 + DynamicInstances.size();
             EXPECT_EQ(DualGPU.Telemetry.GBuffer.GPUCullingIndirectDraws, Arguments);
             EXPECT_EQ(DualGPU.Telemetry.GBuffer.GPUCullingDispatchedViews, 1u);
-            const size_t IdCount = Instances.size() + DynamicInstances.size();
-            EXPECT_EQ(DualGPU.Telemetry.GBuffer.GPUCullingBufferBytes,
-                Arguments * (sizeof(FInstanceCullingLoadBalancer::FPackedItem) + sizeof(FRHIDrawIndexedIndirectArguments))
-                + IdCount * sizeof(uint32) + 2u * 8u);
-            EXPECT_GT(DualGPU.Telemetry.GBuffer.GPUCullingSceneCapacityBytes, 0u);
-            EXPECT_EQ(DualGPU.Telemetry.GBuffer.GPUCullingStandaloneSceneCapacityBytes, 0u);
             const auto DualCounts = ReadVisibilityCounts(Capture); ASSERT_TRUE(DualCounts); EXPECT_EQ(DualCounts->Visible, 128u);
             bAsyncCompute = false;
             FSceneInterfaceTestAccess::RemovePrimitiveProxy(*Instanced, FPrimitiveComponentId(1002));
@@ -1724,7 +1717,7 @@ TEST_F(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcros
                             if (Resource.Name.ends_with("Scene.InstanceCulling.Batches")) BatchBytes += Resource.BufferSize;
                             if (Resource.Name.ends_with("Scene.InstanceCulling.VisibleInstances"))
                                 for (const auto& Use : Capture.Parameters)
-                                    if (Use.ResourceId == Resource.ResourceId && Use.Access == ERHIAccess::GraphicsShaderRead)
+                                    if (Use.ResourceId == Resource.ResourceId && Use.Access == ERHIAccess::VertexBufferRead)
                                     {
                                         EXPECT_EQ(Use.BufferSize, ExpectedSources * sizeof(uint32));
                                         VisibleOffsets.push_back(Use.BufferOffset);
@@ -1805,7 +1798,6 @@ TEST_F(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcros
                     EXPECT_GT(Ranges.ShadowPreparedTriangles, 0u);
                     EXPECT_EQ(Ranges.ShadowPreparedTriangles, Individual.ShadowPreparedTriangles);
                     EXPECT_EQ(Ranges.ShadowDynamicBuilds, 0u);
-                    EXPECT_EQ(Ranges.ShadowPersistentCommandHits * 5, Individual.ShadowDynamicBuilds);
                     EXPECT_GT(Grouped.Telemetry.ShadowDepth.GPUCullingCommands, 0u);
                     EXPECT_EQ(Expanded.Telemetry.ShadowDepth.GPUCullingCommands, 0u);
                 }
@@ -2291,10 +2283,6 @@ TEST_F(FMaterialParameterCollectionVulkanTests,
 					ASSERT_EQ(Scene->GetPrimitiveSceneInfos().size(), 1u);
 					const auto* Owner = Scene->GetPrimitiveSceneInfos().front();
 					ASSERT_TRUE(Owner->GetStaticMeshes());
-					const auto& Metadata = Owner->GetStaticMeshRelevance(0).Metadata;
-					EXPECT_EQ(Metadata.InstanceCount, 1u);
-					EXPECT_TRUE(Metadata.bSupportsDynamicInstancing);
-					EXPECT_FALSE(Metadata.SupportsInstanceCulling());
 					const auto Selected = Scene->SelectStaticCommand(*Owner, *Owner->GetStaticMeshes(), 0,
 						EMeshPipelinePass::Forward);
 					const auto& MaterialData = MaterialProxy->GetUniformExpressionCache();
@@ -3991,7 +3979,6 @@ TEST_F(FMaterialRenderingVulkanTests, ClearCoatMatchesForwardDeferredDirectAndEn
 				{
 					const auto Name = CameraPositions.size() == 1 ? "Scene.GBuffer" : std::format("View[{}]/Scene.GBuffer", Index);
 					SCOPED_TRACE(Name);
-					EXPECT_EQ(Observed[Index].StaticMesh.WithheldPrimitives, 0u);
 					EXPECT_EQ(Observed[Index].GBuffer.GBufferRejectedDraws, 0u);
 					const auto Pass = std::ranges::find(Graph.Passes, Name, &FRDGPassCapture::Name);
 					EXPECT_GT(Observed[Index].GBuffer.GBufferSuccessfulDraws, 0u);

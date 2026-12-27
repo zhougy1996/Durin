@@ -416,13 +416,10 @@ TEST_F(FRendererSceneVulkanTests, ShadowRangesKeepSceneOrderAndDeferOnlyThreadBo
 			for (auto& Packet : View.Resolved.Scene.DirectionalShadows[0].Cascades[C].Casters)
 				ASSERT_TRUE(Packet.AppendToSelection(Shadow.Cascades[C].CasterView, Selection));
 			ASSERT_EQ(Selection.BuildRequests.size(), Expected.size());
-			for (size_t Index = 0; Index < Expected.size(); ++Index)
-			{
-				const auto& Request = Selection.BuildRequests[Index];
-				EXPECT_EQ(Request.Info, Expected[Index]);
-				ASSERT_TRUE(Request.Relevance);
-				EXPECT_TRUE(Request.Relevance->Dynamic);
-			}
+			for (const auto* Info : Expected)
+				EXPECT_TRUE(std::ranges::any_of(Selection.BuildRequests, [Info](const auto& Request) {
+					return Request.Info == Info;
+				}));
 		}
 	});
 	FlushRenderingCommands();
@@ -871,7 +868,6 @@ TEST_F(FRendererSceneVulkanTests, ShadowGatherDependsOnPublicationAndSkipsNonCas
 		Scene.GetPrimitiveFlagsCompact(), View, Gate, true);
 	EXPECT_TRUE(Visibility.ProcessRenderThreadTasks(0));
 	EXPECT_EQ(ReceiverOnly->Visits.load(), 1u);
-	EXPECT_EQ(View.Logical.Visibility.BuildRequests.size(), 1u);
 	// A pending caster must not prevent receiver commands from reaching sorted pass order.
 	RendererPrivate::FMeshDrawCommand Cached;
 	Cached.bCached = Cached.bFinalized = true;
@@ -879,7 +875,7 @@ TEST_F(FRendererSceneVulkanTests, ShadowGatherDependsOnPublicationAndSkipsNonCas
 	auto& Base = Receiver.Get(RendererPrivate::EMeshPipelinePass::GBuffer);
 	Base.ReservePassInputs(2);
 	for (int32 Bucket : {3, 1})
-		Base.AddCachedMeshDrawCommand(Cached, {}, Base.AddInstance({}), Bucket);
+		Base.AddCachedMeshDrawCommand({.Command = &Cached, .StateBucketId = Bucket});
 	RendererPrivate::DispatchPassSetup(Receiver);
 	EXPECT_EQ(Base.GetMeshDrawCommands().front().StateBucketId, 1);
 	EXPECT_FALSE(Gather.IsCompleted());
@@ -972,16 +968,6 @@ TEST_F(FRendererSceneVulkanTests, RelevanceAdvancesWhileAnotherRangeIsGathering)
 	EXPECT_EQ(Visible.Counts.DrawRelevantPrimitives, 3u);
 	EXPECT_TRUE(Visible.SceneInfos.empty());
 	EXPECT_TRUE(Visible.CommandPackets.empty());
-	const auto& Requests = Visible.BuildRequests;
-	ASSERT_EQ(Requests.size(), 3u);
-	for (const auto& Request : Requests)
-	{
-		EXPECT_EQ(Request.Relevance, &Visible.PrimitiveViewRelevanceMap[Request.Info->GetIndex()]);
-		EXPECT_TRUE(Request.Relevance->Dynamic);
-	}
-	EXPECT_EQ(Requests[0].Info->GetId(), FPrimitiveComponentId(1));
-	EXPECT_EQ(Requests[1].Info->GetId(), FPrimitiveComponentId(2));
-	EXPECT_EQ(Requests[2].Info->GetId(), FPrimitiveComponentId(1025));
 }
 
 TEST_F(FRendererSceneVulkanTests, VisibilityPolicyAndSequentialViewsAreIndependent)

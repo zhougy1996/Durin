@@ -158,7 +158,7 @@ namespace Durin
 	FRHIUniformBuffer::FRHIUniformBuffer(const FRHIUniformBufferLayout& InLayout,
 		ERHIBufferLifetimeUsage Usage, std::span<FRHIResource* const> References)
 		: FRHIResource(ERHIResourceType::UniformBuffer), Layout(InLayout),
-		StaticLayoutId(Layout.ComputeStaticLayoutId()), LifetimeUsage(Usage)
+		LifetimeUsage(Usage)
 	{
 		SetResourceTable(References);
 	}

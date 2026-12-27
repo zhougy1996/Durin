@@ -21,7 +21,6 @@ namespace Durin::Testing
 			: Frequency == EShaderFrequency::Fragment ? EShaderStageFlags::Fragment : EShaderStageFlags::Compute;
 		for (auto& Binding : Input.Reflection.ResourceBindings)
 			Binding.StageFlags = Stage;
-		Input.Reflection.StaticSlotLayoutId = FRHIShaderStaticSlotLayout::ExpectedIdForReflection(Input.Reflection);
 		return ShaderFormat::FinalizeShaderCode(std::move(Input)).value();
 	}
 }

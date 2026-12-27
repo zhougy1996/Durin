@@ -2,6 +2,11 @@
 
 #include "CoreMinimal.h"
 
+namespace Durin
+{
+	enum class EMeshBasePass : uint8 { Opaque, Masked, Translucent };
+}
+
 namespace Durin::RendererPrivate
 {
 	enum class EMeshPipelinePass : uint8

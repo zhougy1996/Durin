@@ -1,3 +1,4 @@
+#include "Rendering/MeshGeometryRecord.h"
 #include "AssetForgeBuiltinsEnvironment.h"
 #include "EngineTestEnvironment.h"
 #include "DObject/Class.h"
@@ -372,6 +373,11 @@ TEST_F(FSceneImportVulkanTests, RendersReloadedSrgbTextureAndBaseColorFactor)
 			->LODVertexFactories[0].VertexFactory;
 	ASSERT_TRUE(LifecycleVertexFactory.IsReady());
 	ASSERT_NE(LifecycleVertexFactory.GetDeclaration(), nullptr);
+	Durin::FVertexDeclarationElementList Precache{};
+	Durin::FLocalVertexFactory::GetPSOPrecacheVertexFetchElements(Durin::EVertexInputStreamType::Default, Precache);
+	EXPECT_EQ(LifecycleVertexFactory.GetDeclaration()->GetElements(), Precache);
+	ASSERT_TRUE(LifecycleLOD.GeometryRecord);
+	EXPECT_EQ(LifecycleLOD.GeometryRecord->GetBinding()->GetInput().PrimitiveIdStreamIndex, LifecycleVertexFactory.GetPrimitiveIdStreamIndex());
 	ASSERT_EQ(LifecycleVertexFactory.GetStreams().size(), 4u);
 	EXPECT_EQ(
 		LifecycleVertexFactory.GetStreams()[0].VertexBuffer,
@@ -671,11 +677,6 @@ TEST_F(FSceneImportVulkanTests, RendersReloadedSrgbTextureAndBaseColorFactor)
 				Telemetry.StaticMesh.PreparedStaticMeshSections, ExpectedSections[Index]);
 			EXPECT_EQ(
 				Telemetry.StaticMesh.OpaqueStaticMeshSections, ExpectedSections[Index]);
-			EXPECT_EQ(Telemetry.StaticMesh.StaticMeshResourceAttemptedDraws,
-				ExpectedSections[Index]);
-			EXPECT_EQ(Telemetry.StaticMesh.StaticMeshResourceSuccessfulDraws,
-				ExpectedSections[Index]);
-			EXPECT_EQ(Telemetry.StaticMesh.StaticMeshResourceRejectedDraws, 0u);
 			EXPECT_EQ(Telemetry.StaticMesh.StaticMeshAttemptedDraws, 0u);
 			EXPECT_EQ(Telemetry.StaticMesh.StaticMeshSuccessfulDraws, 0u);
 			EXPECT_EQ(Telemetry.StaticMesh.StaticMeshRejectedDraws, 0u);

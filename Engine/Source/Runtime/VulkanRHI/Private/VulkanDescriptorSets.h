@@ -91,7 +91,7 @@ namespace Durin::VulkanRHI
 	class FVulkanDescriptorSetsLayoutInfo
 	{
 	public:
-		FVulkanDescriptorSetsLayoutInfo(FVulkanDevice& Device, std::initializer_list<const FRHIShader*> Shaders);
+		FVulkanDescriptorSetsLayoutInfo(FVulkanDevice& Device, const FRHIShader* First, const FRHIShader* Second);
 
 		struct FBinding
 		{

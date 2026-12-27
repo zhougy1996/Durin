@@ -28,6 +28,17 @@ namespace Durin
 		};
 	}
 
+	TEST(FMetalBindingPlanTests, SharedAddressRequiresMatchingDescriptorTypeAndCount)
+	{
+		FFixture Fixture;
+		auto& Shared = Fixture.Maps[1].Bindings.front();
+		Shared.Count = 1;
+		EXPECT_FALSE(Fixture.Prepare());
+		Shared.Count = 2;
+		Shared.Type = ERHIBindingType::BufferSRV;
+		EXPECT_FALSE(Fixture.Prepare());
+	}
+
 	TEST(FMetalBindingPlanTests, SparseArraysFanOutToCompilerAgreedStageSlots)
 	{
 		FFixture Fixture;

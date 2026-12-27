@@ -1,7 +1,6 @@
 #include "SlangShaderCompiler.h"
 
 #include "Hash/XxHash.h"
-#include "RHIResources.h"
 #include "ShaderCore.h"
 #include "MetalShaderTranslator.h"
 #include "SlangSessionEnvironment.h"
@@ -559,14 +558,9 @@ namespace Durin
 			for (auto& Binding : Reflection.ResourceBindings)
 			{
 				if (Binding.ArraySize != 1) continue;
-				Binding.StaticUniform = FRHIShaderStaticSlotLayout::GetInstanceCullingMember(Binding.Name, Binding.Type);
-				if (Binding.StaticUniform.Slot == ERHIUniformBufferStaticSlot::Count)
-				{
-					if (const auto It = Options.StaticUniforms.find(Binding.Name); It != Options.StaticUniforms.end())
-						Binding.StaticUniform = It->second;
-				}
+				if (const auto It = Options.StaticUniforms.find(Binding.Name); It != Options.StaticUniforms.end())
+					Binding.StaticUniform = It->second;
 			}
-			Reflection.StaticSlotLayoutId = FRHIShaderStaticSlotLayout::ExpectedIdForReflection(Reflection);
 			if (Options.Target == MetalShaderTarget)
 			{
 				if (auto Result = TranslateMetalShader(Stage); !Result)

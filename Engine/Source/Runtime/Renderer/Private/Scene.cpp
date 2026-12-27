@@ -433,14 +433,11 @@ namespace Durin
 	FStaticMeshBatch::FStaticMeshBatch(const FMeshBatch& MeshBatch)
 		: FMeshBatch(MeshBatch)
 	{
-		const auto& Input = GeometryRecord->GetBinding();
 		const auto& Element = GeometryRecord->GetElements()[SegmentIndex];
 		if (bViewDependentArguments || bHasExternalBindings || InstanceSceneDataId.IsValid()
-			|| Binding != Input || !Input || !Input->Declaration || Input->Streams.empty()
-			|| !Input->SupportsCachingMeshDrawCommands()) return;
+			|| !Binding->SupportsCachingMeshDrawCommands()) return;
 		bCacheEligible = !bFetchInstanceCountFromScene || ((Winding == 1 || Winding == -1)
-			&& Element.SupportsSceneInstanceRange()
-			&& RendererPrivate::HasSingleInstanceGeometry(Element.Draw.InstanceCount, Input->DeclarationElements));
+			&& Element.SupportsSceneInstanceRange(Binding->GetInput()));
 	}
 
 	auto FPrimitiveSceneInfo::AddStaticMeshes() -> void
@@ -452,8 +449,8 @@ namespace Durin
 			{
 				// Explicit runs belong to a frame. A retained range selects from the live scene.
 				require(Mesh.PrimitiveIdMode == EPrimitiveIdMode::PrimID_FromPrimitiveSceneInfo && !Mesh.InstanceRuns);
-				require(Mesh.GeometryRecord && Mesh.SegmentCount == 1 && Mesh.SegmentIndex < Mesh.GeometryRecord->GetElements().size());
-				require(Mesh.Elements.empty());
+				require(Mesh.GeometryRecord && Mesh.SegmentIndex < Mesh.GeometryRecord->GetElements().size());
+				require(Mesh.Elements.empty() && Mesh.Binding == Mesh.GeometryRecord->GetBinding());
 				require(Mesh.SelectedLOD < Mesh.LODCount && Mesh.RequestedLOD < Mesh.LODCount);
 				if (List.LODs.size() < Mesh.LODCount) List.LODs.resize(Mesh.LODCount);
 				List.LODs[Mesh.SelectedLOD].ScreenSize = ScreenSize;

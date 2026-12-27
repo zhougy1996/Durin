@@ -108,8 +108,8 @@ types always use the same typed command representation:
   dependencies and draw counts. It preserves the parent's single clear,
   load/store, diagnostic and timing scopes without a flush or GPU submission.
 - `FRHIIndependentSubCommandList` exposes draws, vertex/index buffers, dynamic
-  raster state, a ready native graphics pipeline and prepared graphics shader
-  bindings. Recording checks backend support for the canonical bindings before
+  raster state, a ready native graphics pipeline and graphics-stage
+  `SetShaderParameters`. Recording checks backend support for the canonical bindings before
   appending a binding command. `InsertIndependentRenderPass()` takes ownership
   of these restricted children and can start native translation after the first
   child publishes. A worker may finish its recorder after insertion and must
@@ -431,9 +431,8 @@ dependency scoped to the children of that pass.
 Recording retains the first reason a list requires ordered replay.
 Immediate segments, split parents, incompatible bindings and commands
 that depend on the owning context cannot regain parallel eligibility.
-Direct and prepared bindings use the same check while their parameters
-are available. Independent children reject incompatible commands at
-recording time.
+The command list snapshots parameter values and retains the resolved resources.
+Independent children reject incompatible bindings during recording.
 
 Ordinary lists track whether they contain a raster pass, buffer copy or
 independent barrier. Mixing copies and raster work requires ordered replay.

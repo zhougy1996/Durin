@@ -1,5 +1,4 @@
 #include "BuildServiceBackendPrivate.h"
-#include "RHIResources.h"
 
 #include "CacheDispatchPrivate.h"
 #include "ShaderBuildSession.h"
@@ -65,9 +64,8 @@ namespace Durin
 			FBinaryReader Reader(std::as_bytes(std::span(Bytes->data(), Bytes->size())), {.MaximumTotalBytes = 1024 * 1024});
 			std::string Path, Environment;
 			FShaderTargetIdentity Target;
-			uint32 Version = 0, Generated = 0, Count = 0; uint64 StaticLayoutId = 0;
+			uint32 Version = 0, Generated = 0, Count = 0;
 			if (!Reader.ReadU32(Version) || Version != ShaderCompileConstantsSchemaVersion
-				|| !Reader.ReadU64(StaticLayoutId) || StaticLayoutId != FRHIUniformBufferLayout::InstanceCulling().ComputeStaticLayoutId()
 				|| !Reader.ReadString(Path, ShaderCaptureLimits::MaximumPathBytes) || Path.empty()
 				|| !Reader.ReadString(Environment, 32768)) return {};
 			if (!ShaderCompiledOutput::ReadTarget(Reader, Target)) return {};
@@ -258,7 +256,6 @@ namespace Durin
 			const std::vector<std::string>& Roots, bool Generated) -> void
 		{
 			Writer.WriteU32(ShaderCompileConstantsSchemaVersion);
-			Writer.WriteU64(FRHIUniformBufferLayout::InstanceCulling().ComputeStaticLayoutId());
 			Writer.WriteString(Options.VirtualShaderPath); Writer.WriteString(Options.CompilerEnvironment);
 			ShaderCompiledOutput::WriteTarget(Writer, Options.Target);
 			Writer.WriteU32(Generated); Writer.WriteU32(uint32(Options.EntryPoints.size()));

@@ -45,23 +45,19 @@ namespace Durin
 	FVertexFactory::FVertexFactory() = default;
 	FVertexFactory::~FVertexFactory() = default;
 
-	auto FVertexFactory::InitRHI(FRHICommandListBase&) -> void
+	auto FVertexFactory::InitDeclaration(const FVertexDeclarationElementList& Elements, int32 InPrimitiveIdStreamIndex) -> void
 	{
 		check(IsInRenderingThread());
 		if (VertexDeclarationRHI != nullptr || GDynamicRHI == nullptr) return;
-		const bool bHasElements = std::ranges::any_of(
-			DeclarationElements,
-			[](const FVertexElement& Element) {
-				return Element.Type != EVertexElementType::None;
-			});
-		if (!bHasElements || Streams.empty()) return;
-		VertexDeclarationRHI = PipelineStateCache::GetOrCreateVertexDeclaration(DeclarationElements);
+		VertexDeclarationRHI = PipelineStateCache::GetOrCreateVertexDeclaration(Elements);
+		PrimitiveIdStreamIndex = InPrimitiveIdStreamIndex;
 	}
 
 	auto FVertexFactory::ReleaseRHI() -> void
 	{
 		check(IsInRenderingThread());
 		VertexDeclarationRHI = nullptr;
+		PrimitiveIdStreamIndex = INDEX_NONE;
 		Streams.clear();
 	}
 

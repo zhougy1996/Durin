@@ -35,22 +35,9 @@ namespace Durin
 			auto GetNumItems() const -> uint32 { return FirstAndCount & CountMask; }
 		};
 
-		struct FCheckpoint
+		void Add(uint32 Offset, uint32 Count, uint32 Payload)
 		{
-			uint32 Instances;
-			size_t NumItems;
-			FPackedItem LastItem;
-		};
-
-		auto ReserveStorage(size_t NumBatches, size_t NumItems) -> void
-		{
-			Batches.reserve(NumBatches);
-			Items.reserve(NumItems);
-		}
-
-		[[nodiscard]] auto Add(uint32 Offset, uint32 Count, uint32 Payload, size_t MaxItems = OffsetLimit) -> bool
-		{
-			check(uint64(Offset) + Count <= OffsetLimit && Payload < PayloadLimit && MaxItems <= OffsetLimit);
+			check(uint64(Offset) + Count <= OffsetLimit && Payload < PayloadLimit);
 			while (Count)
 			{
 				const uint32 Prefix = TotalInstances % ThreadGroupSize;
@@ -61,7 +48,6 @@ namespace Durin
 					Items.back().OffsetAndCount += Length;
 				else
 				{
-					if (Items.size() >= MaxItems) return false;
 					if (!Prefix) Batches.push_back({static_cast<uint32>(Items.size()) << CountBits});
 					Items.push_back({(Offset << CountBits) | Length, (Payload << PrefixBits) | Prefix});
 					++Batches.back().FirstAndCount;
@@ -70,34 +56,13 @@ namespace Durin
 				Offset += Length;
 				Count -= Length;
 			}
-			return true;
-		}
-
-		auto Checkpoint() const -> FCheckpoint
-		{
-			return {TotalInstances, Items.size(), Items.empty() ? FPackedItem{} : Items.back()};
-		}
-
-		// A rejected argument can extend the open batch and start several more.
-		auto Restore(FCheckpoint State) -> void
-		{
-			TotalInstances = State.Instances;
-			Items.resize(State.NumItems);
-			Batches.resize((TotalInstances + ThreadGroupSize - 1) / ThreadGroupSize);
-			if (Items.empty()) return;
-			Items.back() = State.LastItem;
-			const uint32 First = Batches.back().GetFirstItem();
-			Batches.back() = {(First << CountBits) | (static_cast<uint32>(Items.size()) - First)};
 		}
 
 		auto GetTotalNumInstances() const -> uint32 { return TotalInstances; }
 		// Item spans are setup-only. RDG takes their storage at resource
 		// resolution, while the compact batch table still describes the work.
 		auto TakeItems() -> std::vector<FPackedItem> { return std::move(Items); }
-		auto GetNumItems() const -> uint32
-		{
-			return Batches.empty() ? 0 : Batches.back().GetFirstItem() + Batches.back().GetNumItems();
-		}
+		auto GetNumItems() const -> uint32 { return static_cast<uint32>(Items.size()); }
 		auto GetItems() const -> std::span<const FPackedItem> { return Items; }
 		auto GetBatches() const -> std::span<const FPackedBatch> { return Batches; }
 
@@ -116,7 +81,6 @@ namespace Durin
 	public:
 		RENDERER_API static auto FillItems(std::span<const uint32> Source, std::span<std::byte> Destination) noexcept -> void;
 
-		auto ReserveStorage(size_t Size) -> void { Ids.reserve(Size); }
 		auto AddSingle(uint32 Id) -> void
 		{
 			check(Id < FBalancer::OffsetLimit && Count == Ids.size());

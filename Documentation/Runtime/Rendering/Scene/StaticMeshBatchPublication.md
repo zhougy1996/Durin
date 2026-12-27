@@ -59,10 +59,10 @@ draws. The combined batch reuses the LOD index buffer and the first compatible
 section's material proxy. It sets `bUseForMaterial` to false. The section batches
 then set `CastShadow` to false.
 
-Each `FMeshBatch` borrows one `MaterialRenderProxy` and owns a typed vertex
-factory input binding. All elements selected by a mask share both. Providers
-split geometry at material boundaries and can reuse the same geometry record
-for multiple batches. Static, dynamic and inline geometry follow this rule.
+Each `FMeshBatch` borrows one `MaterialRenderProxy` and shares one vertex
+factory input binding and primitive topology across all elements. Providers
+split batches at material or topology boundaries. Published sections use
+the record's topology. Inline elements use the batch's transient topology.
 
 Workers read the proxy and its published uniform cache directly. Passes
 query fallback proxies on demand and bind the selected proxy's parameters.
@@ -173,7 +173,7 @@ requires one indexed geometry instance at base instance zero without
 instance streams. Other geometry uses individual rows to preserve authored
 instance addressing. Range winding belongs to the mesh. Capturing the
 primitive transform must preserve it. Static publication and dynamic ISM
-share `FMeshGeometryElement::SupportsSceneInstanceRangeFor`. Publication
+share `FMeshBatchElement::SupportsSceneInstanceRangeFor`. Publication
 records the result for reuse by pass builders and view selection. Water
 and sorted translucency require individual rows for range inputs. One build request expands the logical section in
 authored order, resolves each stable row against GPUScene and skips inactive
@@ -186,8 +186,15 @@ Scene publication resolves cached material bindings before view selection.
 A single slot read identifies a direct command or its shared state bucket.
 Only the pass selects the slot. Water depth and shading have independent
 slots. Wireframe receivers take the frame path.
-Publication validates the pipeline, factory and declaration. Selection
-checks the live list and input without reconstructing the pass description.
+The immutable factory input owns the RHI declaration and geometry streams.
+Construction checks stream slots, strides and rates against the declaration
+once. It reserves the scene ID slot for submission and derives the minimum
+complete-stride capacity across streams of each rate. A stream may specify
+a logical end within its buffer. Geometry instance streams exclude command
+sharing and scene ranges. The reserved scene ID slot has no such effect.
+Each `FMeshBatchElement` supplies its draw range and optional index view.
+Spline uniform revisions share the original input and elements.
+Selection checks the live list and input without reconstructing the pass description.
 For a cacheable batch, registered cached pass and supported view mode,
 an empty slot contributes no draw. Pass rejection needs no separate bit.
 A later material or scene update can publish commands for the affected
@@ -230,11 +237,21 @@ can move the instance array during collection. At pass capture,
 `FGPUSceneView::GetPersistentInstance` resolves the stable ID and checks
 the current row together. Inactive instances are skipped individually.
 
-Purpose masks, publication/geometry/binding coherence, nonempty elements, IDs,
-LOD ranges, duplicate batches and dynamic element
-validation still run for each submission. LOD selection, readiness, visibility,
-material/resource resolution, sorting and shadow bias remain view/submission
-dependent.
+The collector checks purpose, binding identity, LOD, segment bounds and
+duplicate batches. Record publication and inline collection use the same
+admission step. It removes zero-count draws in order, preserves surviving
+element IDs and rejects the entire submission on duplicate drawable IDs or
+invalid draw ranges. Publication returns a null record on failure. Dynamic
+providers omit unavailable resources. `FMeshBatchCollector::Add` keeps only
+accepted batches. Skipped submissions consume no GPUScene row and do not
+affect other batches from the same primitive.
+The 64-bit mask limits each submitted batch to 64 drawable elements after
+empty draws are removed. Providers submit additional batches with distinct
+batch IDs for larger sets. A geometry record may contain more sections.
+A batch selects one section by index or submits the entire record subject
+to the same limit. The collector rejects oversized batches before GPUScene
+allocation. Pass setup consumes the admitted elements. Sorting, material resolution
+and shadow bias remain view dependent.
 
 ## Lifetime
 

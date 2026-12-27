@@ -123,15 +123,14 @@ namespace Durin
 			bool DrawScene(FRHICommandList& Commands, const FParallelMeshDrawCommandPass& Pass,
 				const FSceneView& View, const FInstanceCullingDrawParams& Instances)
 			{
-				const auto Sources = Pass.GetInstances();
 				const auto Draws = Pass.GetMeshDrawCommands();
 				FMeshDrawCommandStateCache Cache;
 				for (uint32 Index = 0; Index < Draws.size(); ++Index)
 				{
 					const auto& Draw = Draws[Index];
-					if (Draw.NumSourceDraws != 1 || Draw.FirstInstanceInput >= Sources.size()) return false;
+					if (Draw.NumSourceDraws != 1) return false;
 					// Tokens belong to this request. Unmapped primitives still write depth with token zero.
-					auto& Target = Targets[Sources[Draw.FirstInstanceInput].PrimitiveId];
+					auto& Target = Targets[Draw.PrimitiveId];
 					if (!Target.Uniform)
 					{
 						const FHitProxyUniform Id{{Target.Token, 0, 0, 0}, FVector4f(0.f)};

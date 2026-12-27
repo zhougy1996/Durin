@@ -341,7 +341,7 @@ namespace Durin
 		FShaderOperationResult Error;
 		ASSERT_TRUE((Error = ShaderCompiledOutput::Encode(Options, Output, Bytes))) << std::string(Error.error());
 		EXPECT_EQ(ToHex(Bytes),
-			"445348440c00000004030201000000000100000001000000010000000100000000000000000000000000000000000000010000000a000000000000005665727465784d61696e04000000000000006d61696e00000000010000000000000000000000000000000f000000000000005665727465784d61696e4465627567cf9a2d3c094317863728ab64520b8eeb140000000000000003022307000501000000000001000000000000000100000005000000000000005363656e650100000000000000010000000000000001000000000000000000000006000000ffffffff000000000000000000000000010000000000000000000000bdeda9d9ce28b7a23bece5fb3f6af563");
+			"445348440e00000004030201000000000100000001000000010000000100000000000000000000000000000000000000010000000a000000000000005665727465784d61696e04000000000000006d61696e00000000010000000000000000000000000000000f000000000000005665727465784d61696e4465627567cf9a2d3c094317863728ab64520b8eeb140000000000000003022307000501000000000001000000000000000100000005000000000000005363656e650100000000000000010000000000000001000000000000000000000005000000ffffffff00000000010000000000000000000000addceb7bb6de681c5016a5e4d23a828b");
 	}
 
 	TEST_F(FShaderDerivedDataTests, ShaderViewRolesSurviveBothPayloadsAndRejectLegacyStorage)
@@ -401,46 +401,6 @@ namespace Durin
 		EXPECT_NE(ShaderFormat::FinalizeShaderCode(Shader).value().GetShaderIdentity(), Scene);
 		Binding.StaticUniform = {ERHIUniformBufferStaticSlot::BasePass, 0};
 		EXPECT_NE(ShaderFormat::FinalizeShaderCode(Shader).value().GetShaderIdentity(), Scene);
-	}
-
-	TEST_F(FShaderDerivedDataTests, InstanceCullingLayoutSurvivesBothPayloadsAndRejectsStaleIdentity)
-	{
-		const auto Options = MakeOptions();
-		auto Product = MakeOutput();
-		const auto Expected = FRHIUniformBufferLayout::InstanceCulling().ComputeStaticLayoutId();
-		ASSERT_NE(Expected, 0u);
-		for (auto& Stage : Product.CompiledShaders)
-		{
-			FShaderCodeBuilder Shader;
-			Shader.SourceEntryPoint = Stage->SourceEntryPoint;
-			Shader.Frequency = Stage->Frequency;
-			Shader.Code = Stage.GetCode();
-			Shader.Reflection = Stage->Reflection;
-			auto& Reflection = Shader.Reflection;
-			Reflection.ResourceBindings.front().Name = "InstanceCullingDrawOffset";
-			Reflection.ResourceBindings.front().StaticUniform = {ERHIUniformBufferStaticSlot::InstanceCulling};
-			Reflection.ResourceBindings.front().ConstantBufferSize = 16;
-			Reflection.StaticSlotLayoutId = FRHIShaderStaticSlotLayout::ExpectedIdForReflection(Reflection);
-			EXPECT_EQ(Reflection.StaticSlotLayoutId, Expected);
-			Stage = ShaderFormat::FinalizeShaderCode(Shader).value();
-			Reflection.StaticSlotLayoutId ^= 1;
-			EXPECT_FALSE(ShaderFormat::FinalizeShaderCode(std::move(Shader)));
-		}
-		FByteBuffer Bytes;
-		ASSERT_TRUE(ShaderCompiledOutput::Encode(Options, Product, Bytes));
-		FShaderCompilerOutput Decoded;
-		ASSERT_TRUE(ShaderCompiledOutput::Decode(Bytes, Options, Decoded));
-		const auto Shared = Testing::WriteShaderOutput(Options, Product);
-		const auto Restored = ShaderSharedOutput::Assemble(Options, Shared);
-		ASSERT_TRUE(Restored);
-		for (size_t Stage = 0; Stage < Product.CompiledShaders.size(); ++Stage)
-		{
-			EXPECT_EQ(Decoded.CompiledShaders.at(Stage)->Reflection.StaticSlotLayoutId, Expected);
-			EXPECT_EQ(Restored.CompiledShaders.at(Stage)->Reflection.StaticSlotLayoutId, Expected);
-			const auto& Bindings = Product.CompiledShaders.at(Stage)->Reflection.ResourceBindings;
-			EXPECT_EQ(Decoded.CompiledShaders.at(Stage)->Reflection.ResourceBindings, Bindings);
-			EXPECT_EQ(Restored.CompiledShaders.at(Stage)->Reflection.ResourceBindings, Bindings);
-		}
 	}
 
 	TEST_F(FShaderDerivedDataTests, MetalComputeThreadGroupSurvivesBothPayloads)

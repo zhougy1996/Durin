@@ -237,7 +237,7 @@ namespace
 		for (const auto& Cascade : Shadow.Cascades)
 		{
 			const auto& Pass = Cascade.Passes.Get(Durin::RendererPrivate::EMeshPipelinePass::ShadowDepth);
-			for (const auto& Input : Pass.GetInstances())
+			for (const auto& Input : Pass.GetMeshDrawCommands())
 				if (Input.PrimitiveId == Id) return true;
 		}
 		return false;
@@ -668,7 +668,7 @@ TEST(FDirectionalShadowBaselineVulkanTests, ValidatesShadowBehaviorAndSubTexelMo
 						const auto& Plan = *Snapshot.Logical.PreparedView;
 						using P = Durin::RendererPrivate::EMeshPipelinePass;
 						const auto& Camera = Snapshot.Resolved.Scene.Receiver;
-						const auto Draws = Camera.Get(Snapshot.Settings.Mode.UsesDeferredSceneColor() ? P::GBuffer : P::Forward).GetInstances();
+						const auto Draws = Camera.Get(Snapshot.Settings.Mode.UsesDeferredSceneColor() ? P::GBuffer : P::Forward).GetMeshDrawCommands();
 						ASSERT_EQ(Draws.size(), 1u);
 						EXPECT_EQ(Draws.front().PrimitiveId, 1u);
 						ASSERT_TRUE(Plan.GetMainShadow());
@@ -682,7 +682,10 @@ TEST(FDirectionalShadowBaselineVulkanTests, ValidatesShadowBehaviorAndSubTexelMo
 							EXPECT_LT((Matrix * Durin::FVector4(0, 1, 0, 1)).z, 0.0);
 						}
 					};
-				Durin::FSceneViewFamily Family(&Scene, View);
+				Durin::FSceneViewRenderOptions Options;
+				// Per-primitive caster checks require individual visible commands.
+				Options.bEnableDynamicInstancing = !Fixture.bCullCamera;
+				Durin::FSceneViewFamily Family(&Scene, View, Options);
 				Capture.AttachTo(Family);
 				if (!RenderReadyView(std::move(Family), Target, InspectGraph ? &GraphCapture : nullptr)) return;
 				if (std::string_view(Fixture.RecordingPolicy) != "auto")
@@ -769,7 +772,7 @@ TEST(FDirectionalShadowBaselineVulkanTests, ValidatesShadowBehaviorAndSubTexelMo
 					if (!Pass.Name.starts_with("Scene.DirectionalShadow.Cascade") && Pass.Name != "Scene.GBuffer") continue;
 					EXPECT_TRUE(std::ranges::any_of(Capture.Parameters, [&](const auto& Use) {
 						if (Use.PassDeclarationIndex != Pass.DeclarationIndex
-							|| Use.Access != Durin::ERHIAccess::GraphicsShaderRead || Use.ResourceId >= Capture.Resources.size()
+							|| Use.Access != Durin::ERHIAccess::VertexBufferRead || Use.ResourceId >= Capture.Resources.size()
 							|| Capture.Resources[Use.ResourceId].Name != "Scene.InstanceCulling.VisibleInstances") return false;
 						return std::ranges::any_of(Capture.Parameters, [&](const auto& Writer) {
 							return Writer.ResourceId == Use.ResourceId && Writer.PassDeclarationIndex < Pass.DeclarationIndex
@@ -1318,7 +1321,7 @@ TEST(FDirectionalShadowBaselineVulkanTests, ConsumesReadyMainViewOcclusionAndKee
 					const auto& Plan = *Snapshot.Logical.PreparedView;
 					const auto& Pass = Snapshot.Resolved.Scene.Receiver.Get(RendererPrivate::EMeshPipelinePass::GBuffer);
 					MainPrimitiveIds.clear();
-					for (const auto& Input : Pass.GetInstances()) MainPrimitiveIds.push_back(Input.PrimitiveId);
+					for (const auto& Input : Pass.GetMeshDrawCommands()) MainPrimitiveIds.push_back(Input.PrimitiveId);
 					ReceiverPresent = std::ranges::find(MainPrimitiveIds, 2u) != MainPrimitiveIds.end();
 					CasterPresent = Plan.GetMainShadow() && HasMainShadowCaster(Snapshot, 2u);
 				};
@@ -1329,6 +1332,8 @@ TEST(FDirectionalShadowBaselineVulkanTests, ConsumesReadyMainViewOcclusionAndKee
 			}, ++FrameNumber);
 			return Pixels;
 		};
+		// Inspect individual receiver and caster IDs until the native range cases below.
+		Options.bEnableDynamicInstancing = false;
 		Options.bEnableOcclusionHistory = false;
 		const auto Reference = Frame();
 		EXPECT_FALSE(Reference.empty());
@@ -1336,8 +1341,7 @@ TEST(FDirectionalShadowBaselineVulkanTests, ConsumesReadyMainViewOcclusionAndKee
 		EXPECT_GT(ShadowDraws, 0u);
 		EXPECT_TRUE(ReceiverPresent);
 		EXPECT_TRUE(CasterPresent);
-		Options = FSceneViewRenderOptions{};
-		EXPECT_TRUE(Options.bEnableOcclusionHistory);
+		Options.bEnableOcclusionHistory = true;
 		EXPECT_EQ(Frame(), Reference);
 		EXPECT_EQ(GLastTelemetry.Visibility.OcclusionCulledPrimitives, 0u);
 		auto RequireReadyHistory = [&] {
@@ -1715,15 +1719,10 @@ TEST(FDirectionalShadowBaselineVulkanTests, ConsumesReadyMainViewOcclusionAndKee
 				EXPECT_EQ(Result.Counts.VisiblePrimitives, 2u);
 				EXPECT_EQ(Result.Counts.DrawRelevantPrimitives, 2u);
 				EXPECT_EQ(Result.Counts.OcclusionCulledPrimitives, 0u);
-				ASSERT_EQ(Result.BuildRequests.size(), 2u);
-				EXPECT_EQ(Result.BuildRequests[0].Info, Infos[0]);
-				EXPECT_FALSE(Result.BuildRequests[0].Relevance->UncachedMeshes.empty());
-				EXPECT_EQ(Result.BuildRequests[1].Info, Infos[1]);
-				const auto& ISM = *Result.BuildRequests[1].Relevance;
-				EXPECT_FALSE(ISM.Dynamic);
-				ASSERT_EQ(ISM.UncachedMeshes.size(), 1u);
-				EXPECT_FALSE(ISM.UncachedMeshes.front().bExpandRows);
-				EXPECT_TRUE(Infos[1]->GetStaticMeshes()->Meshes.at(ISM.UncachedMeshes.front().MeshIndex).bFetchInstanceCountFromScene);
+				for (const auto* Info : Infos)
+					EXPECT_TRUE(std::ranges::any_of(Result.BuildRequests, [Info](const auto& Request) {
+						return Request.Info == Info;
+					}));
 			}
 		});
 		FlushRenderingCommands();

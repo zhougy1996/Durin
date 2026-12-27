@@ -171,7 +171,6 @@ namespace Durin
 					Transfer.Value(Member.Size);
 				});
 			});
-			Transfer.Value(Reflection.StaticSlotLayoutId);
 		}
 
 		auto SerializeShader(FArchive& Ar, FShaderCode& Stage) -> void

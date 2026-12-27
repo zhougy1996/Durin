@@ -470,11 +470,8 @@ TEST(FStaticMeshPayloadCodecTests,
 		RenderData->LODVertexFactories[0].VertexFactory;
 	ASSERT_TRUE(VertexFactory.SetData(
 		RenderData->LODResources[0].VertexBuffers));
-	const FVertexDeclarationElementList Elements =
-		VertexFactory.GetDeclarationElements();
-	FVertexDeclarationElementList PrecacheElements{};
-	FLocalVertexFactory::GetPSOPrecacheVertexFetchElements(EVertexInputStreamType::Default, PrecacheElements);
-	EXPECT_EQ(PrecacheElements, Elements);
+	FVertexDeclarationElementList Elements{};
+	FLocalVertexFactory::GetPSOPrecacheVertexFetchElements(EVertexInputStreamType::Default, Elements);
 	EXPECT_EQ(VertexFactory.GetDeclaration(), nullptr);
 	EXPECT_EQ(RenderData->LODResources[0].VertexBuffers.PositionVertexBuffer.GetRHI(), nullptr);
 	constexpr uint16 PositionStride = sizeof(FVector3f);
@@ -513,8 +510,6 @@ TEST(FStaticMeshPayloadCodecTests,
 			EVertexElementType::UByte4N, 7, ColorStride)};
 	for (size_t Index = 0; Index < Expected.size(); ++Index)
 		EXPECT_EQ(Elements[Index], Expected[Index]);
-	for (size_t Index = Expected.size(); Index < Elements.size(); ++Index)
-		EXPECT_EQ(Elements[Index].Type, EVertexElementType::None);
 	EXPECT_EQ(VertexFactory.GetTypeName(), "FLocalVertexFactory");
 	EXPECT_EQ(
 		FLocalVertexFactory::GetShaderModuleName(),

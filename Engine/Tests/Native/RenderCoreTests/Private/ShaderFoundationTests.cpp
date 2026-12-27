@@ -993,7 +993,7 @@ namespace Durin
 	}
 
 
-	TEST_F(FShaderFoundationTests, PreparedBufferRangesRetainTheirResourcesAndOffsets)
+	TEST_F(FShaderFoundationTests, ResolvedBufferRangesPreserveResourcesAndOffsets)
 	{
 		struct FParameters
 		{
@@ -1023,14 +1023,12 @@ namespace Durin
 		auto First = MakeRefCount<FRHIShaderResourceView>(Storage, FRHIViewDesc::CreateBufferSRV().SetNumElements(4));
 		auto Second = MakeRefCount<FRHIShaderResourceView>(Storage, FRHIViewDesc::CreateBufferSRV().SetOffsetInBytes(16).SetNumElements(4));
 		FParameters Parameters{{Uniform.GetReference(), 16, 16}, {First.GetReference(), Second.GetReference()}};
-		const auto Shader = MakeRefCount<FRHIShader>(Durin::Testing::MakeTestShaderCode(EShaderFrequency::Vertex, FXxHash128{}));
-		const auto Batch = PrepareShaderParametersImpl(Shader, ParametersMetadata, Bindings, &Parameters);
-		ASSERT_TRUE(Batch);
+		const auto Resources = ResolveShaderParameterResources(ParametersMetadata, Bindings, &Parameters);
 		Parameters = {};
-		ASSERT_EQ(Batch->GetParameters().size(), 3u);
+		ASSERT_EQ(Resources.size(), 3u);
 		for (uint32 Index = 0; Index < 3; ++Index)
 		{
-			const auto& Parameter = Batch->GetParameters()[Index];
+			const auto& Parameter = Resources[Index];
 			if (Index == 0)
 			{
 				EXPECT_EQ(Parameter.Resource, Uniform.GetReference());
@@ -1046,10 +1044,9 @@ namespace Durin
 			}
 		}
 		EXPECT_EQ(Commands.WaitAndGetNumRecordedCommands(), 0u);
-		EXPECT_FALSE(PrepareShaderParametersImpl(Shader, ParametersMetadata, Bindings, &Parameters));
 	}
 
-	TEST_F(FShaderFoundationTests, PreparedTypedParametersSnapshotUniformArrays)
+	TEST_F(FShaderFoundationTests, ResolvedTypedParametersSnapshotUniformArrays)
 	{
 		struct FParameters { std::array<FRHIUniformBufferRange, 2> Transforms; };
 		const std::array Metadata = {
@@ -1064,16 +1061,14 @@ namespace Durin
 		ASSERT_TRUE(BuildShaderParameterBindings(&ParametersMetadata, Reflection, Bindings));
 		const auto Buffer = MakeRefCount<FRHIBuffer>(FRHIBufferCreateDesc::Create(
 			"PreparedTransforms", 128, 16, EBufferUsageFlags::UniformBuffer));
-		const auto Shader = MakeRefCount<FRHIShader>(Durin::Testing::MakeTestShaderCode(EShaderFrequency::Vertex, FXxHash128{}));
 		FParameters Parameters{{FRHIUniformBufferRange{Buffer.GetReference(), 16, 32},
 			FRHIUniformBufferRange{Buffer.GetReference(), 64, 32}}};
-		const auto Batch = PrepareShaderParametersImpl(Shader.GetReference(), ParametersMetadata, Bindings, &Parameters);
-		ASSERT_TRUE(Batch);
+		const auto Resources = ResolveShaderParameterResources(ParametersMetadata, Bindings, &Parameters);
 		Parameters.Transforms = {};
-		ASSERT_EQ(Batch->GetParameters().size(), 2u);
+		ASSERT_EQ(Resources.size(), 2u);
 		for (uint32 Index = 0; Index < 2; ++Index)
 		{
-			const auto& Resource = Batch->GetParameters()[Index];
+			const auto& Resource = Resources[Index];
 			EXPECT_EQ(Resource.SetIndex, 1u);
 			EXPECT_EQ(Resource.BindingIndex, 3u);
 			EXPECT_EQ(Resource.ArrayElement, Index);
@@ -1081,7 +1076,6 @@ namespace Durin
 			EXPECT_EQ(Resource.Resource, Buffer.GetReference());
 			EXPECT_EQ(Resource.Size, 32u);
 		}
-		EXPECT_FALSE(PrepareShaderParametersImpl(Shader.GetReference(), ParametersMetadata, Bindings, &Parameters));
 	}
 
 

@@ -55,7 +55,7 @@ namespace Durin
 			auto Publish = [&ResolvedView, &Telemetry, Statistics, Width, Height](
 				RendererPrivate::FMeshDrawCommandPassResult Result) {
 				auto& O = ResolvedView.Observations;
-				O.GBufferExpectedDraws = std::as_const(ResolvedView).Get(RendererPrivate::EMeshPipelinePass::GBuffer).GetInstances().size();
+				O.GBufferExpectedDraws = std::as_const(ResolvedView).Get(RendererPrivate::EMeshPipelinePass::GBuffer).GetNumSourceDraws();
 				if (Statistics) ReduceGBufferMeshDrawCommandStats(*Statistics, O);
 				O.GBufferAttemptedDraws += Result.Attempted; O.GBufferSuccessfulDraws += Result.Successful; O.GBufferRejectedDraws += Result.Rejected;
 				O.NativeDrawSubmissions += Result.NativeSubmissions; O.IndirectSubmissions += Result.IndirectSubmissions;

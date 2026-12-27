@@ -260,14 +260,6 @@ namespace Durin
 		return ResourceParameters;
 	}
 
-	auto PrepareShaderParametersImpl(FRHIShader* Shader,
-		const FShaderParametersMetadata& Metadata,
-		std::span<const FShaderParameterBinding> Bindings, const void* Data)
-		-> std::shared_ptr<const FRHIShaderParameterBatch>
-	{
-		return FRHIShaderParameterBatch::Create(Shader, ResolveShaderParameterResources(Metadata, Bindings, Data));
-	}
-
 	auto SetShaderParametersImpl(FRHIComputeCommandList& Commands, FRHIShader* Shader,
 		const FShaderParametersMetadata& Metadata,
 		std::span<const FShaderParameterBinding> Bindings, const void* Data) -> void

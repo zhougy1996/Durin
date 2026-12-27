@@ -16,6 +16,7 @@ namespace Durin::Tests
 	class FProceduralBinding final : public FVertexFactoryInputBinding
 	{
 	public:
+		using FVertexFactoryInputBinding::FVertexFactoryInputBinding;
 		std::shared_ptr<const FUniformBuffer> DeformationUniform;
 		bool bCustom = false;
 		bool bForwardOnly = false;
@@ -28,9 +29,7 @@ namespace Durin::Tests
 	struct FProceduralGeometry
 	{
 		std::shared_ptr<FProceduralBinding> Binding;
-		FGeometryBufferView Vertices;
 		FGeometryBufferView Indices;
-		FGeometryBufferView Instances;
 		struct FVertex
 		{
 			FVector3f Position;
@@ -39,6 +38,7 @@ namespace Durin::Tests
 			FVector2f UV[4]{};
 			FVector4f Color{1};
 		};
+		static constexpr uint8 PrimitiveIdStream = 2;
 		static auto GetVertexElements() -> FVertexDeclarationElementList
 		{
 			FVertexDeclarationElementList Elements{};
@@ -47,6 +47,7 @@ namespace Durin::Tests
 			Elements[2] = FVertexElement(0, offsetof(FVertex, Tangent), EVertexElementType::Float4, 2, sizeof(FVertex));
 			for (uint8 I = 0; I < 4; ++I) Elements[3 + I] = FVertexElement(0, offsetof(FVertex, UV) + I * sizeof(FVector2f), EVertexElementType::Float2, 3 + I, sizeof(FVertex));
 			Elements[7] = FVertexElement(0, offsetof(FVertex, Color), EVertexElementType::Float4, 7, sizeof(FVertex));
+			Elements[8] = FVertexFactoryInputBinding::PrimitiveIdElement(PrimitiveIdStream);
 			return Elements;
 		}
 
@@ -76,32 +77,29 @@ namespace Durin::Tests
 			auto Desc = FRHIBufferCreateDesc::Create("IndependentGeometry", sizeof(Data), sizeof(FVertex), EBufferUsageFlags::VertexBuffer | EBufferUsageFlags::Static);
 			Desc.InitialData = {Data.data(), sizeof(Data)};
 			FProceduralGeometry Result;
-			Result.Vertices = {GDynamicRHI->RHICreateBuffer(CommandList, Desc), {sizeof(Data), 0, sizeof(FVertex), sizeof(FVector3f)}, Generation};
+			std::vector<FVertexInputStream> Streams{{0, GDynamicRHI->RHICreateBuffer(CommandList, Desc), 0, sizeof(FVertex)}};
 			const std::array<uint32, 3> IndexData{0, 1, 2};
 			auto IndexDesc = FRHIBufferCreateDesc::CreateIndex("IndependentIndices", sizeof(IndexData), sizeof(uint32));
 			IndexDesc.Usage |= EBufferUsageFlags::Static;
 			IndexDesc.InitialData = {IndexData.data(), sizeof(IndexData)};
-			Result.Indices = {GDynamicRHI->RHICreateBuffer(CommandList, IndexDesc), {sizeof(IndexData), 0, sizeof(uint32), sizeof(uint32)}, Generation};
-			Result.Binding = std::make_shared<FProceduralBinding>();
-			auto& Binding = *Result.Binding;
-			Binding.bCustom = bCustom;
-			Binding.NumVertices = Data.size();
-			auto& Elements = Binding.DeclarationElements;
-			Elements = GetVertexElements();
-			Binding.Streams = {{0, Result.Vertices.Buffer, 0, sizeof(FVertex)}};
+			Result.Indices = {GDynamicRHI->RHICreateBuffer(CommandList, IndexDesc), {sizeof(IndexData), 0, sizeof(uint32)}, Generation};
+			auto Elements = GetVertexElements();
+			std::shared_ptr<FUniformBuffer> Deformation;
 			if (bCustom)
 			{
-				auto Deformation = FUniformBuffer::Create();
+				Deformation = FUniformBuffer::Create();
 				Deformation->Update(CommandList, std::as_bytes(std::span(&DisplacementScale, 1)));
-				Binding.DeformationUniform = std::move(Deformation);
 				const std::array<FVector4f, 4> InstanceData{{{0.5f,0,0,0}, {0.5f,0,0,0}, {0,0,0,0}, {0,0,0,0}}};
 				auto InstanceDesc = FRHIBufferCreateDesc::Create("IndependentInstances", sizeof(InstanceData), sizeof(FVector4f), EBufferUsageFlags::VertexBuffer | EBufferUsageFlags::Static);
 				InstanceDesc.InitialData = {InstanceData.data(), sizeof(InstanceData)};
-				Result.Instances = {GDynamicRHI->RHICreateBuffer(CommandList, InstanceDesc), {sizeof(InstanceData), 0, sizeof(FVector4f), sizeof(FVector4f)}, Generation};
-				Binding.Streams.push_back({1, Result.Instances.Buffer, 0, sizeof(FVector4f)});
-				Elements[8] = FVertexElement(1, 0, EVertexElementType::Float4, 8, sizeof(FVector4f), FRHIVertexElementIdentity::EInputRate::Instance);
+				Streams.push_back({1, GDynamicRHI->RHICreateBuffer(CommandList, InstanceDesc), 0, sizeof(FVector4f),
+					FRHIVertexElementIdentity::EInputRate::Instance});
+				Elements[9] = FVertexElement(1, 0, EVertexElementType::Float4, 9, sizeof(FVector4f), FRHIVertexElementIdentity::EInputRate::Instance);
 			}
-			Binding.Declaration = GDynamicRHI->RHICreateVertexDeclaration(Elements);
+			Result.Binding = std::make_shared<FProceduralBinding>(GDynamicRHI->RHICreateVertexDeclaration(Elements),
+				std::move(Streams), PrimitiveIdStream);
+			Result.Binding->bCustom = bCustom;
+			Result.Binding->DeformationUniform = std::move(Deformation);
 			return Result;
 		}
 	};
@@ -113,31 +111,17 @@ namespace Durin::Tests
 		std::array<FMaterialRenderProxy*, 2> Materials{};
 		auto GetUsedMaterials() const -> std::span<FMaterialRenderProxy* const> override { return Materials; }
 		bool bReverse = false;
-		uint32 ElementsPerBatch = 1;
-		std::optional<EMeshCollectionPurpose> FailedPurpose;
+		std::array<uint32, 2> ElementsPerBatch{1, 1};
 		std::array<FMeshGeometryRecord::FRef, 2> Publications;
 		auto PublishGeometry() -> bool
 		{
-			FProceduralProxy Source;
-			Source.Geometry = Geometry;
-			Source.ElementsPerBatch = ElementsPerBatch;
-			FMeshCollectionContext Context;
-			Context.PrimitiveId = FPrimitiveComponentId(1);
-			Context.WorldBounds = GetLocalBounds();
-			FMeshBatchCollector Collector(EMeshCollectionPurpose::Receiver);
-			Source.CollectMeshBatches(Context, Collector);
-			if (Collector.GetBatches().size() != Publications.size()) return false;
 			std::array<FMeshGeometryRecord::FRef, 2> Candidate;
 			for (size_t I = 0; I < Candidate.size(); ++I)
 			{
-				std::vector<FMeshGeometryElement> Elements;
-				for (const auto& Element : Collector.GetBatches()[I].Elements)
-					Elements.push_back({Element.ElementId, Element.Draw, Element.Vertices, Element.Indices,
-						Element.InstanceStreams, Element.LocalBounds, Element.MaterialSlotIndex});
 				auto Record = FMeshGeometryRecord::Publish(std::make_unique<FProceduralBinding>(*Geometry.Binding),
-					std::move(Elements));
+					MakeElements(I));
 				if (!Record) return false;
-				Candidate[I] = std::move(*Record);
+				Candidate[I] = std::move(Record);
 			}
 			Publications = std::move(Candidate);
 			return true;
@@ -148,42 +132,43 @@ namespace Durin::Tests
 			for (uint64 I = 0; I < 2; ++I)
 			{
 				const uint64 Index = bReverse ? 1 - I : I;
-				if (Index == 0 && FailedPurpose == Context.Purpose)
-				{
-					Collector.RecordOutcome(EGeometrySubmissionOutcome::ResourceFailure);
-					continue;
-				}
 				FDynamicMeshBatch Batch;
 				Batch.PrimitiveId = Context.PrimitiveId;
 				Batch.BatchId = (uint64{1} << 40) + Index;
 				Batch.LocalToWorld = Context.LocalToWorld;
 				Batch.WorldBounds = Context.WorldBounds;
-				Batch.Binding = Geometry.Binding;
 				Batch.CastShadow = Index == 0;
 				Batch.MaterialRenderProxy = Materials[Index];
 				if (Publications[Index])
 				{
 					Batch.GeometryRecord = Publications[Index];
 					Batch.Binding = Batch.GeometryRecord->GetBinding();
-					Collector.Add(std::move(Batch));
-					continue;
 				}
-				FMeshBatchElement Element;
-				Element.ElementId = (uint64{1} << 48) + Index;
-				Element.Draw.bIndexed = Index == 0;
-				Element.Draw.ElementCount = 3;
-				Element.Draw.FirstElement = Index == 0 ? 0 : 3;
-				Element.Draw.MaxVertexIndex = 2;
-				Element.Draw.FirstInstance = 2;
-				Element.Draw.InstanceCount = 2;
-				Element.Vertices = Geometry.Vertices;
-				Element.Indices = Geometry.Indices;
-				if (Geometry.Instances.Buffer) Element.InstanceStreams.push_back(Geometry.Instances);
-				Element.LocalBounds = GetLocalBounds();
-				Batch.Elements.assign(ElementsPerBatch, Element);
-				for (uint32 J = 0; J < ElementsPerBatch; ++J) Batch.Elements[J].ElementId += 2ull * J;
+				else
+				{
+					Batch.Binding = Geometry.Binding;
+					Batch.Elements = MakeElements(Index);
+				}
 				Collector.Add(std::move(Batch));
 			}
+		}
+
+	private:
+		auto MakeElements(size_t Index) const -> std::vector<FMeshBatchElement>
+		{
+			FMeshBatchElement Element;
+			Element.ElementId = (uint64{1} << 48) + Index;
+			Element.Draw.bIndexed = Index == 0;
+			Element.Draw.ElementCount = 3;
+			Element.Draw.FirstElement = Index == 0 ? 0 : 3;
+			Element.Draw.MaxVertexIndex = 2;
+			Element.Draw.FirstInstance = 2;
+			Element.Draw.InstanceCount = 2;
+			Element.Indices = Geometry.Indices;
+			Element.LocalBounds = GetLocalBounds();
+			std::vector<FMeshBatchElement> Elements(ElementsPerBatch[Index], Element);
+			for (size_t J = 0; J < Elements.size(); ++J) Elements[J].ElementId += 2ull * J;
+			return Elements;
 		}
 	};
 

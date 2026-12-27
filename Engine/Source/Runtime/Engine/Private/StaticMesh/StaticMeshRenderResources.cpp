@@ -355,7 +355,7 @@ namespace Durin
 			return bValidStreams && bValidIndices && bValidSections;
 		}
 
-		auto BuildUnifiedShadowGeometry(const FStaticMeshBatchBinding& Binding, std::span<const FMeshGeometryElement> Sections)
+		auto BuildUnifiedShadowGeometry(const FStaticMeshBatchBinding& Binding, std::span<const FMeshBatchElement> Sections)
 			-> FMeshGeometryRecord::FRef
 		{
 			if (Sections.size() < 2 || Sections.front().Draw.ElementCount == 0) return {};
@@ -374,8 +374,7 @@ namespace Durin
 				ShadowElement.LocalBounds.AddPoint(Section.LocalBounds.Min);
 				ShadowElement.LocalBounds.AddPoint(Section.LocalBounds.Max);
 			}
-			auto ShadowGeometry = FMeshGeometryRecord::Publish(std::make_unique<FStaticMeshBatchBinding>(Binding), {std::move(ShadowElement)});
-			return ShadowGeometry.value_or(nullptr);
+			return FMeshGeometryRecord::Publish(std::make_unique<FStaticMeshBatchBinding>(Binding), {std::move(ShadowElement)});
 		}
 	}
 
@@ -464,18 +463,14 @@ namespace Durin
 			auto& LOD = LODResources[Index];
 			if (LOD.bReadyForRendering && LOD.GeometryRecord) continue;
 			const auto& Factory = LODVertexFactories[Index].VertexFactory;
-			auto Binding = std::make_unique<FStaticMeshBatchBinding>();
-			Binding->Declaration = Factory.GetDeclaration();
-			Binding->DeclarationElements = Factory.GetDeclarationElements();
-			Binding->Streams = Factory.GetStreams();
-			Binding->NumVertices = LOD.GetNumVertices();
-			std::vector<FMeshGeometryElement> Elements;
+			auto Binding = std::make_unique<FStaticMeshBatchBinding>(Factory.GetDeclaration(),
+				Factory.GetStreams(), Factory.GetPrimitiveIdStreamIndex());
+			std::vector<FMeshBatchElement> Elements;
 			Elements.reserve(LOD.Sections.size());
-			const auto& Position = LOD.VertexBuffers.PositionVertexBuffer;
 			for (uint32 SectionIndex = 0; SectionIndex < LOD.Sections.size(); ++SectionIndex)
 			{
 				const auto& Section = LOD.Sections[SectionIndex];
-				FMeshGeometryElement Element;
+				FMeshBatchElement Element;
 				Element.ElementId = SectionIndex;
 				Element.LocalBounds = Section.LocalBounds;
 				Element.MaterialSlotIndex = Section.MaterialSlotIndex;
@@ -483,12 +478,9 @@ namespace Durin
 				Element.Draw.FirstElement = Section.FirstIndex;
 				Element.Draw.MinVertexIndex = Section.MinVertexIndex;
 				Element.Draw.MaxVertexIndex = Section.MaxVertexIndex;
-				Element.Vertices.Buffer = Position.GetRHI();
-				Element.Vertices.Range = {static_cast<uint64>(Position.GetNumVertices()) * Position.GetStride(),
-					0, Position.GetStride(), Position.GetStride()};
 				Element.Indices.Buffer = LOD.IndexBuffer.GetRHI();
 				Element.Indices.Range = {static_cast<uint64>(LOD.GetNumIndices()) * sizeof(uint32),
-					0, sizeof(uint32), sizeof(uint32)};
+					0, sizeof(uint32)};
 				Elements.push_back(std::move(Element));
 			}
 			LOD.ShadowGeometryRecord = BuildUnifiedShadowGeometry(*Binding, Elements);
@@ -498,7 +490,7 @@ namespace Durin
 				ReleaseResources();
 				return false;
 			}
-			LOD.GeometryRecord = std::move(*Record);
+			LOD.GeometryRecord = std::move(Record);
 			LOD.bReadyForRendering = true;
 			bPublishedGeometry = true;
 		}

@@ -76,16 +76,6 @@ namespace Durin
 
 	using FRHIParallelRenderPassRef = std::shared_ptr<const FRHIParallelRenderPassInfo>;
 
-	struct FRHIStaticUniformBufferBinding
-	{
-		TRefCountPtr<FRHIUniformBuffer> Uniform;
-		uint64 ByteOffset = 0;
-		FShaderResourceViewRHIRef NativeView;
-		// Resolve an aligned native descriptor and its remaining shader byte offset.
-		RHI_API auto ResolveStorageView(uint32 MemberIndex, uint32 ElementSize, FRHIAlignedBufferRange& Range,
-			uint32& ShaderByteOffset) const -> bool;
-	};
-
 	// Provides backend-neutral command recording shared by regular and immediate lists.
 	class FRHICommandListBase
 	{
@@ -324,7 +314,7 @@ namespace Durin
 		std::unique_ptr<FRHICommandStorage> Storage;
 		std::array<FShaderRHIRef, 2> GraphicsShaders;
 		uint32 DirtyGraphicsSlots = 0;
-		std::array<FRHIStaticUniformBufferBinding, static_cast<size_t>(ERHIUniformBufferStaticSlot::Count)> StaticUniformBuffers;
+		std::array<TRefCountPtr<FRHIUniformBuffer>, static_cast<size_t>(ERHIUniformBufferStaticSlot::Count)> StaticUniformBuffers;
 		ERecordingState RecordingState = ERecordingState::Recording;
 		ERHIPipeline ActivePipeline = ERHIPipeline::None;
 		bool bHasActiveGraphicsPipelineState = false;
@@ -363,11 +353,8 @@ namespace Durin
 		RHI_API auto DispatchIndirect(FRHIBuffer* ArgumentBuffer, uint64 Offset)
 			-> void;
 		RHI_API auto SetShaderParameters(FRHIShader* InShader, std::span<const FRHIShaderParameterResource> InResourceParameters) -> void;
-		RHI_API auto SetStaticUniformBufferNativeView(ERHIUniformBufferStaticSlot Slot, FRHIShaderResourceView* View) -> bool;
 		RHI_API auto SetStaticUniformBuffer(ERHIUniformBufferStaticSlot Slot, FRHIUniformBuffer* Uniform) -> void;
-		RHI_API auto SetUniformBufferDynamicOffset(ERHIUniformBufferStaticSlot Slot, uint64 ByteOffset) -> void;
-		RHI_API auto GetStaticUniformBuffer(ERHIUniformBufferStaticSlot Slot) const -> const FRHIStaticUniformBufferBinding&;
-		RHI_API auto SetPreparedShaderParameters(std::shared_ptr<const FRHIShaderParameterBatch> Batch) -> void;
+		RHI_API auto GetStaticUniformBuffer(ERHIUniformBufferStaticSlot Slot) const -> FRHIUniformBuffer*;
 #if ENABLE_RHI_VALIDATION
 		RHI_API void ValidatePoolEvent(FRHIResource* Resource, RHIValidation::EPoolEvent Event);
 #endif
@@ -434,7 +421,6 @@ namespace Durin
 			float SlopeFactor) -> void;
 		// Borrow until the next request on this list. SetShaderParameters copies the submitted span.
 		RHI_API auto GetScratchShaderParameters() -> std::vector<FRHIShaderParameterResource>&;
-		RHI_API auto UsesGraphicsStaticSlot(ERHIUniformBufferStaticSlot Slot) const -> bool;
 
 		// An owner may be dropped before publication. Once finished, a nonempty
 		// ordinary list must be submitted, including lists owned by value.
@@ -542,7 +528,7 @@ namespace Durin
 		auto AcquireWriter() -> TWriter<FRHIIndependentSubCommandList> { return TWriter<FRHIIndependentSubCommandList>(*this); }
 		auto SetGraphicsPipelineState(FRHIGraphicsPipelineState& State) -> void
 		{ FRHISubCommandList::SetGraphicsPipelineState(State); }
-		RHI_API auto SetPreparedShaderParameters(std::shared_ptr<const FRHIShaderParameterBatch> Batch) -> void;
+		RHI_API auto SetShaderParameters(FRHIShader* Shader, std::span<const FRHIShaderParameterResource> Parameters) -> void;
 	private:
 		friend class FRHICommandList;
 		friend class FRHICommandList::TWriter<FRHIIndependentSubCommandList>;

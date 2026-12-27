@@ -256,17 +256,6 @@ namespace Durin
 		ERHIBindingType Type;
 		uint32 ResourceIndex = INDEX_NONE_U32;
 	};
-	struct FRHIShaderStaticSlotLayout
-	{
-		struct FLocation { uint32 SetIndex, BindingIndex; };
-		ERHIUniformBufferStaticSlot Slot = ERHIUniformBufferStaticSlot::Count;
-		std::optional<FLocation> Storage, DrawOffset;
-		uint64 ExpectedLayoutId = 0;
-		RHI_API static auto GetInstanceCullingMember(std::string_view Name, ERHIBindingType Type) -> FShaderStaticUniformMember;
-		RHI_API static auto ExpectedIdForReflection(const FShaderReflectionData& Reflection) -> uint64;
-		RHI_API static auto FromReflection(const FShaderReflectionData& Reflection) -> FRHIShaderStaticSlotLayout;
-	};
-
 	// Represents backend shader code together with its stage and stable content hash.
 	class FRHIShader : public FRHIResource
 	{
@@ -274,46 +263,40 @@ namespace Durin
 		RHI_API explicit FRHIShader(const FShaderCode& Desc);
 		RHI_API ~FRHIShader() override;
 
-		auto GetFrequency() const -> EShaderFrequency { return Metadata->Frequency; }
+		auto GetFrequency() const -> EShaderFrequency { return Frequency; }
 		auto GetComputeThreadGroupSize() const -> std::array<uint32, 3>
-		{ return Metadata->ComputeThreadGroupSize; }
+		{ return ComputeThreadGroupSize; }
 
 		auto GetHash() const -> FXxHash128 { return CodeHash; }
 		auto GetTarget() const -> const FShaderTargetIdentity& { return Target; }
-		auto GetCodeFormat() const -> EShaderCodeFormat { return Target.OutputFormat; }
 		auto GetShaderIdentity() const -> FXxHash128 { return ShaderIdentity; }
-		RHI_API auto MatchesViewBinding(uint32 Set, uint32 Slot, uint32 Element, ERHIBindingType Type,
-			EShaderResourceShape Shape) const -> bool;
-		auto GetReflection() const -> const FShaderReflectionData& { return Metadata->Reflection; }
 		auto GetStaticBindings() const -> std::span<const FRHIStaticUniformBinding> { return StaticBindings; }
-		auto GetStaticSlotLayout() const -> const FRHIShaderStaticSlotLayout& { return StaticSlotLayout; }
-		auto GetEntryPoint() const -> std::string_view { return Metadata->BinaryEntryPoint; }
+		auto GetEntryPoint() const -> std::string_view { return EntryPoint; }
 
 	private:
 		friend class FRHIShaderCache;
 		class FRHIShaderCache* Cache = nullptr;
-		const FRHIShaderStaticSlotLayout StaticSlotLayout;
 		const FShaderTargetIdentity Target;
 		const FXxHash128 CodeHash;
 		const FXxHash128 ShaderIdentity;
-		const std::shared_ptr<const FShaderMetadata> Metadata;
+		const EShaderFrequency Frequency;
+		const std::array<uint32, 3> ComputeThreadGroupSize;
+		const std::string EntryPoint;
 		std::vector<FRHIStaticUniformBinding> StaticBindings;
-		struct FViewBinding
-		{
-			uint32 Set, Slot, Count;
-			ERHIBindingType Type;
-			EShaderResourceShape Shape;
-		};
-		std::vector<FViewBinding> ViewBindings;
 #if ENABLE_RHI_VALIDATION
 		friend class FValidationContext;
-		struct FUniformRequirement
+		friend struct FValidationBindings;
+		struct FBindingDeclaration
 		{
-			std::string Name;
-			uint32 SetIndex, BindingIndex, ArraySize, MinimumSize;
+			uint32 SetIndex, BindingIndex, ArraySize;
+			ERHIBindingType Type;
+			EShaderResourceShape Shape;
+			uint32 MinimumSize;
+			uint64 LayoutHash = 0;
+			std::string UniformName;
+			auto Address() const { return std::pair{SetIndex, BindingIndex}; }
 		};
-		std::string_view ValidationEntryPoint;
-		std::vector<FUniformRequirement> UniformRequirements;
+		std::vector<FBindingDeclaration> ValidationBindings;
 #endif
 	};
 
@@ -883,7 +866,6 @@ namespace Durin
 	{
 		FRHIShader* VertexShader = nullptr;
 		FRHIShader* FragmentShader = nullptr;
-		RHI_API auto HasCompatibleBindings() const -> bool;
 		auto operator==(const FBoundShaders&) const -> bool = default;
 	};
 
@@ -898,13 +880,6 @@ namespace Durin
 	};
 
 	// Native static-slot descriptor range after validating the logical SRV.
-	struct FRHIAlignedBufferRange
-	{
-		FRHIBuffer* Buffer = nullptr;
-		uint32 Offset = 0;
-		uint32 Size = 0;
-	};
-
 	// Selects texel reconstruction filtering for a sampler.
 	enum class ESamplerFilter : uint8
 	{
@@ -1614,7 +1589,6 @@ namespace Durin
 	struct FRHIUniformBufferResource
 	{
 		ERHIBindingType Type = ERHIBindingType::Texture;
-		std::string StaticMemberName;
 		auto operator==(const FRHIUniformBufferResource&) const -> bool = default;
 	};
 	struct FRHIUniformBufferLayout
@@ -1622,8 +1596,6 @@ namespace Durin
 		uint32 ConstantBufferSize = 0;
 		std::vector<FRHIUniformBufferResource> Resources;
 		ERHIUniformBufferStaticSlot StaticSlot = ERHIUniformBufferStaticSlot::Count;
-		RHI_API auto ComputeStaticLayoutId() const -> uint64;
-		RHI_API static auto InstanceCulling() -> const FRHIUniformBufferLayout&;
 		auto operator==(const FRHIUniformBufferLayout&) const -> bool = default;
 	};
 	struct FRHIBufferUploadStats
@@ -1686,7 +1658,6 @@ namespace Durin
 			ERHIBufferLifetimeUsage Usage, FByteView InitialData,
 			std::span<FRHIResource* const> References);
 		auto GetLayout() const -> const FRHIUniformBufferLayout& { return Layout; }
-		auto GetStaticLayoutId() const -> uint64 { return StaticLayoutId; }
 		auto GetSize() const -> uint32 { return Layout.ConstantBufferSize; }
 		auto GetLifetimeUsage() const -> ERHIBufferLifetimeUsage { return LifetimeUsage; }
 		auto GetResourceTable() const -> std::span<const TRefCountPtr<FRHIResource>> { return ResourceTable; }
@@ -1704,7 +1675,6 @@ namespace Durin
 		// Recording-thread values; accepted commands retain their own references.
 		RHI_API auto SetResourceTable(std::span<FRHIResource* const> References) -> void;
 		const FRHIUniformBufferLayout Layout;
-		const uint64 StaticLayoutId;
 		const ERHIBufferLifetimeUsage LifetimeUsage;
 		std::vector<TRefCountPtr<FRHIResource>> ResourceTable;
 		std::shared_ptr<const FRHIBufferUploadData> PendingData;

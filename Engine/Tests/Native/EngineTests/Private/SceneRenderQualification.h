@@ -1496,7 +1496,7 @@ namespace Durin
 		EXPECT_GT(GSceneCloudTelemetry.GBuffer.GBufferStaticMeshSuccessfulDraws, 0u);
 		EXPECT_GT(GSceneCloudTelemetry.StaticMesh.StaticMeshSuccessfulDraws, 0u);
 		EXPECT_GE(GSceneCloudTelemetry.GBuffer.GBufferStaticMeshSuccessfulDraws, 2u);
-		EXPECT_GT(GSceneCloudTelemetry.CombinedTranslucentGeometryDraws, 0u);
+		EXPECT_GT(GSceneCloudTelemetry.StaticMesh.TranslucentStaticMeshSections, 0u);
 		ExtraOptions = {};
 		bContactShadows = true;
 		const auto ExpectContactLightingRead = [&](std::string_view TextureName) {

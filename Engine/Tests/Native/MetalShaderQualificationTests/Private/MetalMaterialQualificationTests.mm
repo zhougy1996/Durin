@@ -144,8 +144,6 @@ namespace
 				else if (Resource.Name == "GPUScenePrimitiveSceneData") Binding.msl_buffer = 1;
 				else if (Resource.Name == "GPUSceneInstanceSceneData") Binding.msl_buffer = 3;
 				else if (Resource.Name == "GPUSceneInstancePayloadData") Binding.msl_buffer = 4;
-				else if (Resource.Name == "GPUSceneInstanceIds") Binding.msl_buffer = 5;
-				else if (Resource.Name == "InstanceCullingDrawOffset") Binding.msl_buffer = 6;
 				else
 				{
 					Binding.msl_buffer = NextBuffer;
@@ -367,6 +365,11 @@ TEST(FMetalMaterialQualificationTests, ProductionLitAndUnlitMaterialDrawProduceC
 				VertexDesc.attributes[Index].offset = Offsets[Index];
 				VertexDesc.attributes[Index].bufferIndex = 2;
 			}
+			VertexDesc.attributes[8].format = MTLVertexFormatUInt;
+			VertexDesc.attributes[8].bufferIndex = 5;
+			VertexDesc.layouts[5].stride = sizeof(uint32_t);
+			VertexDesc.layouts[5].stepFunction = MTLVertexStepFunctionPerInstance;
+			VertexDesc.layouts[5].stepRate = 1;
 			VertexDesc.layouts[2].stride = 96;
 			VertexDesc.layouts[2].stepFunction = MTLVertexStepFunctionPerVertex;
 			MTLRenderPipelineDescriptor* PipelineDesc = [MTLRenderPipelineDescriptor new];
@@ -403,7 +406,6 @@ TEST(FMetalMaterialQualificationTests, ProductionLitAndUnlitMaterialDrawProduceC
 			const auto Instance = Durin::FInstanceSceneShaderData::FromPrimitive(*Primitive, 0, 0);
 			const Durin::FPrimitiveCustomData Payload{};
 			const uint32_t InstanceId = 0;
-			const uint32_t DrawOffset[4] = {};
 			id<MTLBuffer> VertexBuffer = [Device newBufferWithBytes:Vertices
 				length:sizeof(Vertices) options:MTLResourceStorageModeShared];
 			ASSERT_NE(VertexBuffer, nil);
@@ -454,7 +456,6 @@ TEST(FMetalMaterialQualificationTests, ProductionLitAndUnlitMaterialDrawProduceC
 			[Encoder setVertexBytes:&Instance length:sizeof(Instance) atIndex:3];
 			[Encoder setVertexBytes:&Payload length:sizeof(Payload) atIndex:4];
 			[Encoder setVertexBytes:&InstanceId length:sizeof(InstanceId) atIndex:5];
-			[Encoder setVertexBytes:DrawOffset length:sizeof(DrawOffset) atIndex:6];
 			[Encoder setFragmentBuffer:ViewBuffer offset:0 atIndex:0];
 			[Encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
 			[Encoder endEncoding];

@@ -20,6 +20,15 @@ namespace Durin::VulkanRHI
 
 		auto GetShaderModule() const -> vk::ShaderModule { return ShaderModule; }
 
+		struct FDescriptorBinding
+		{
+			uint32 Set, Slot, Count;
+			ERHIBindingType Type;
+			EShaderStageFlags Stage;
+			auto Address() const { return std::pair{Set, Slot}; }
+		};
+		auto GetBindings() const -> std::span<const FDescriptorBinding> { return Bindings; }
+
 		auto HasReflectedVertexInputs() const -> bool
 		{
 			return bHasReflectedVertexInputs;
@@ -29,7 +38,8 @@ namespace Durin::VulkanRHI
 			return VertexInputLocations.contains(Location);
 		}
 
-	protected:
+	private:
+		std::vector<FDescriptorBinding> Bindings;
 		FVulkanDevice& Device;
 
 		bool bHasReflectedVertexInputs = false;

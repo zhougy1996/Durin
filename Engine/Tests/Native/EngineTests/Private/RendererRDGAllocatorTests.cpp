@@ -17,6 +17,24 @@ namespace Durin::Tests
 	{
 		constexpr uint64 MiB = 1024ull * 1024ull;
 
+		struct FDelayedQueue final : FBarrierRecordingContext
+		{
+			FRHIGPUQueueTimeline Timeline{FRHIQueueId{0}};
+			std::vector<FRHIGPUSyncPointRef> Submitted;
+			auto RHIGetQueueContext(FRHIQueueId) -> IRHICommandContext* override { return this; }
+			void RHIBeginGPUSubmission(const FRHIGPUSubmissionDesc&) override {}
+			void RHIBeginRenderPass(const FRHIRenderPassInfo&, FName) override {}
+			void RHIEndRenderPass() override {}
+			void RHIAliasingBarrier(const FRHITransientAliasingBarrier&) override {}
+			void RHIEndGPUSubmission(const FRHIGPUSyncPointRef& Signal) override
+			{
+				ASSERT_TRUE(Timeline.RegisterSyncPoint(Signal));
+				ASSERT_TRUE(Timeline.AssignTimelineValue(Signal));
+				ASSERT_TRUE(Timeline.MarkSubmitted(Signal));
+				Submitted.push_back(Signal);
+			}
+		};
+
 		struct FJoinRecordingContext final : FBarrierRecordingContext
 		{
 			uint32 Joins = 0;
@@ -235,23 +253,7 @@ namespace Durin::Tests
 			FRDGAllocationTestRHI RHI;
 			RHI.Queues = SubmissionQueues(false);
 			RHI.bSupportAliasing = true;
-			struct FDelayedQueue final : FBarrierRecordingContext
-			{
-				FRHIGPUQueueTimeline Timeline{FRHIQueueId{0}};
-				std::vector<FRHIGPUSyncPointRef> Submitted;
-				auto RHIGetQueueContext(FRHIQueueId) -> IRHICommandContext* override { return this; }
-				void RHIBeginGPUSubmission(const FRHIGPUSubmissionDesc&) override {}
-				void RHIBeginRenderPass(const FRHIRenderPassInfo&, FName) override {}
-				void RHIEndRenderPass() override {}
-				void RHIAliasingBarrier(const FRHITransientAliasingBarrier&) override {}
-				void RHIEndGPUSubmission(const FRHIGPUSyncPointRef& Signal) override
-				{
-					ASSERT_TRUE(Timeline.RegisterSyncPoint(Signal));
-					ASSERT_TRUE(Timeline.AssignTimelineValue(Signal));
-					ASSERT_TRUE(Timeline.MarkSubmitted(Signal));
-					Submitted.push_back(Signal);
-				}
-			} Backend;
+			FDelayedQueue Backend;
 			FRHICommandListExecutor Executor(Backend);
 			FRendererRDGAllocator Allocator;
 			auto Execute = [&](std::initializer_list<float> Clears) {

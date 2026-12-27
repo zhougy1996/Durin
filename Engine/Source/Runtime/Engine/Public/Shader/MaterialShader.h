@@ -404,16 +404,4 @@ namespace Durin
 		std::shared_ptr<const FShaderMapBase> Owner;
 		ShaderType* Shader = nullptr;
 	};
-
-	template<typename ShaderType>
-	auto PrepareShaderParameters(const TMaterialShaderRef<ShaderType>& Shader,
-		const typename ShaderType::FParameters& Parameters)
-		-> std::shared_ptr<const FRHIShaderParameterBatch>
-	{
-		const auto* Content = Shader.GetShader();
-		if (!Content || !Shader.GetRHIShader(false)) return {};
-		return PrepareShaderParametersImpl(Shader.GetRHIShader(false),
-			*ShaderType::GetParametersMetadata(), Content->GetParameterBindings(), &Parameters);
-	}
-
 }

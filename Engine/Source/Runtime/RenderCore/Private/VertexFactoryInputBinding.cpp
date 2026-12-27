@@ -3,72 +3,54 @@
 
 namespace Durin
 {
-	auto FVertexFactoryInputBinding::ValidateInputs(const FGeometryDrawRange& Draw) const
-		-> EGeometrySubmissionOutcome
+	FVertexFactoryInput::FVertexFactoryInput(FVertexDeclarationRHIRef InDeclaration,
+		std::vector<FVertexInputStream> InStreams, int32 InPrimitiveIdStreamIndex)
+		: Declaration(std::move(InDeclaration)), Streams(std::move(InStreams)),
+		  PrimitiveIdStreamIndex(InPrimitiveIdStreamIndex)
 	{
-		if (!Declaration || Streams.empty()) return EGeometrySubmissionOutcome::ResourceFailure;
-		for (size_t I = 0; I < Streams.size(); ++I)
+		if (!Declaration || Streams.empty()) return;
+		uint64 VertexCapacity = UINT64_MAX;
+		std::array<const FVertexInputStream*, 256> Slots{};
+		for (const auto& Stream : Streams)
 		{
-			const auto& Stream = Streams[I];
-			if (!Stream.VertexBuffer) return EGeometrySubmissionOutcome::ResourceFailure;
-			if (!Stream.Stride || !EnumHasAnyFlags(Stream.VertexBuffer->GetUsage(), EBufferUsageFlags::VertexBuffer))
-				return EGeometrySubmissionOutcome::InvalidSubmission;
-			for (size_t J = 0; J < I; ++J)
-				if (Streams[J].StreamIndex == Stream.StreamIndex) return EGeometrySubmissionOutcome::InvalidSubmission;
-		}
-		std::array<bool, 256> Attributes{};
-		bool bHasAttributes = false;
-		const auto& Actual = Declaration->GetElements();
-		for (size_t I = 0; I < DeclarationElements.size(); ++I)
-		{
-			const auto& Element = DeclarationElements[I];
-			if (Element.Type == EVertexElementType::None)
+			const auto& Buffer = Stream.VertexBuffer;
+			if (!Buffer) return;
+			if (Slots[Stream.StreamIndex] || Stream.StreamIndex == PrimitiveIdStreamIndex
+				|| !Stream.Stride || Stream.Offset % Stream.Stride
+				|| (Buffer->GetStride() && Buffer->GetStride() != Stream.Stride)
+				|| !EnumHasAnyFlags(Buffer->GetUsage(), EBufferUsageFlags::VertexBuffer)
+				|| Stream.BufferBytes > Buffer->GetSize()) return;
+			Slots[Stream.StreamIndex] = &Stream;
+			const FGeometryStreamRange Range{Stream.BufferBytes ? Stream.BufferBytes : Buffer->GetSize(),
+				Stream.Offset, Stream.Stride};
+			const uint64 Capacity = Range.Capacity();
+			if (!Capacity) return;
+			if (Stream.InputRate == FRHIVertexElementIdentity::EInputRate::Instance)
 			{
-				if (Actual[I].Type != EVertexElementType::None) return EGeometrySubmissionOutcome::InvalidSubmission;
+				NumInstances = std::min(NumInstances, Capacity);
+				// Draw commands fold FirstInstance into a 32-bit stream offset.
+				MaxFirstInstance = std::min(MaxFirstInstance, (UINT32_MAX - Stream.Offset) / Stream.Stride);
+			}
+			else VertexCapacity = std::min(VertexCapacity, Capacity);
+		}
+
+		bool bHasPrimitiveId = false;
+		std::array<bool, 256> Used{};
+		size_t UsedCount = 0;
+		for (const auto& Element : Declaration->GetElements())
+		{
+			if (Element.Type == EVertexElementType::None) break;
+			if (Element.StreamIndex == PrimitiveIdStreamIndex)
+			{
+				if (bHasPrimitiveId || Element != FVertexFactoryInputBinding::PrimitiveIdElement(Element.StreamIndex)) return;
+				bHasPrimitiveId = true;
 				continue;
 			}
-			if (!(Element == Actual[I]) || Attributes[Element.AttributeIndex]) return EGeometrySubmissionOutcome::InvalidSubmission;
-			Attributes[Element.AttributeIndex] = true;
-			bHasAttributes = true;
-			uint32 Bytes = 0;
-			switch (Element.Type)
-			{
-			case EVertexElementType::Float1: case EVertexElementType::PackedNormal:
-			case EVertexElementType::UByte4: case EVertexElementType::UByte4N:
-			case EVertexElementType::Color: case EVertexElementType::Short2:
-			case EVertexElementType::Short2N: case EVertexElementType::Half2:
-			case EVertexElementType::UShort2: case EVertexElementType::UShort2N:
-			case EVertexElementType::URGB10A2N: case EVertexElementType::UInt: Bytes = 4; break;
-			case EVertexElementType::Float2: case EVertexElementType::Short4:
-			case EVertexElementType::Half4: case EVertexElementType::Short4N:
-			case EVertexElementType::UShort4: case EVertexElementType::UShort4N: Bytes = 8; break;
-			case EVertexElementType::Float3: Bytes = 12; break;
-			case EVertexElementType::Float4: Bytes = 16; break;
-			default: return EGeometrySubmissionOutcome::Unsupported;
-			}
-			const auto Stream = std::ranges::find(Streams, Element.StreamIndex, &FVertexInputStream::StreamIndex);
-			if (Stream == Streams.end() || Stream->Stride != Element.Stride
-				|| static_cast<uint32>(Element.Offset) + Bytes > Element.Stride)
-				return EGeometrySubmissionOutcome::InvalidSubmission;
-			const FGeometryStreamRange Range{Stream->VertexBuffer->GetSize(),
-				static_cast<uint64>(Stream->Offset) + Element.Offset, Element.Stride, Bytes};
-			uint64 First = Draw.FirstElement, Count = Draw.ElementCount;
-			if (Element.InputRate == FRHIVertexElementIdentity::EInputRate::Instance)
-			{
-				First = Draw.FirstInstance;
-				Count = Draw.InstanceCount;
-			}
-			else if (Element.InputRate != FRHIVertexElementIdentity::EInputRate::Vertex)
-				return EGeometrySubmissionOutcome::Unsupported;
-			else if (Draw.bIndexed)
-			{
-				const int64 Min = static_cast<int64>(Draw.MinVertexIndex) + Draw.VertexOffset;
-				if (Min < 0 || Draw.MinVertexIndex > Draw.MaxVertexIndex) return EGeometrySubmissionOutcome::InvalidSubmission;
-				First = static_cast<uint64>(Min);
-				Count = static_cast<uint64>(Draw.MaxVertexIndex) - Draw.MinVertexIndex + 1;
-			}
-			if (!Range.Contains(First, Count)) return EGeometrySubmissionOutcome::InvalidSubmission;
+			const auto* Stream = Slots[Element.StreamIndex];
+			if (!Stream || Stream->Stride != Element.Stride || Stream->InputRate != Element.InputRate) return;
+			if (!std::exchange(Used[Element.StreamIndex], true)) ++UsedCount;
 		}
-		return bHasAttributes ? EGeometrySubmissionOutcome::Submitted : EGeometrySubmissionOutcome::InvalidSubmission;
+		if (UsedCount == Streams.size() && VertexCapacity != UINT64_MAX && bHasPrimitiveId == (PrimitiveIdStreamIndex != INDEX_NONE))
+			NumVertices = VertexCapacity;
 	}
 }

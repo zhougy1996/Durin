@@ -132,7 +132,7 @@ namespace Durin::VulkanRHI
 			-> vk::ResultValue<vk::Pipeline>;
 		auto CompileComputePipeline(const FVulkanComputePipelineInputs& Inputs, vk::PipelineLayout Layout)
 			-> vk::ResultValue<vk::Pipeline>;
-		auto FindOrAddLayout(std::initializer_list<const FRHIShader*> Shaders) -> const FVulkanLayout&;
+		auto FindOrAddLayout(const FRHIShader* First, const FRHIShader* Second = nullptr) -> const FVulkanLayout&;
 		template<typename TKey, typename TInitializer>
 		auto GetOrCreatePipeline(const TKey& Key, std::string_view DebugName, const TInitializer& Initializer,
 			EGraphicsPipelinePurpose Purpose = EGraphicsPipelinePurpose::Runtime, FVulkanCommandBuffer* Recording = nullptr);

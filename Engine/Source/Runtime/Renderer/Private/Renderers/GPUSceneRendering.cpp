@@ -56,7 +56,7 @@ namespace Durin
 			return {};
 		}
 		--Context->PendingInstances;
-		return {FirstDynamicInstance + NumDynamicInstances++};
+		return {.InstanceId = FirstDynamicInstance + NumDynamicInstances++, .bSceneRow = Batch.InstanceSceneDataId.IsValid()};
 	}
 
 	auto FGPUSceneDynamicContext::UploadInstanceIds(FRDGBuilder& Graph, std::span<const uint32> Ids) -> FRDGBufferRef
@@ -64,12 +64,12 @@ namespace Durin
 		if (Ids.empty() || Ids.size() > UINT32_MAX / sizeof(uint32)) return nullptr;
 		const auto Bytes = static_cast<uint32>(Ids.size_bytes());
 		const auto Buffer = Graph.CreateBuffer({.Buffer = FRHIBufferDesc(Bytes, sizeof(uint32),
-			EBufferUsageFlags::StructuredBuffer | EBufferUsageFlags::DestinationCopy)}, "GPUScene.InstanceIds");
+			EBufferUsageFlags::VertexBuffer | EBufferUsageFlags::DestinationCopy)}, "GPUScene.InstanceIds");
 		TrackInstanceIdUpload(Graph.QueueBufferUpload(Buffer, 0, std::as_bytes(Ids)), Bytes, true);
 		return Buffer;
 	}
 
-	FGPUSceneDynamicContext::FGPUSceneDynamicContext(std::shared_ptr<FGPUScene> InGPUScene) : GPUScene(InGPUScene ? InGPUScene : CreateRenderResource<FGPUScene>()), bStandaloneScene(!InGPUScene) {}
+	FGPUSceneDynamicContext::FGPUSceneDynamicContext(std::shared_ptr<FGPUScene> InGPUScene) : GPUScene(InGPUScene ? InGPUScene : CreateRenderResource<FGPUScene>()) {}
 	FGPUSceneDynamicContext::~FGPUSceneDynamicContext()
 	{
 		if (Allocations.empty()) return;
@@ -201,7 +201,7 @@ namespace Durin
 			: Info.InstanceSceneDataOffset;
 		if (Id == INDEX_NONE_U32) return std::unexpected(E::InvalidAddress);
 		if (Info.bHasInactiveInstances && !GPUScene.GetInstanceSceneData()[Id].IsActive()) return std::unexpected(E::Empty);
-		return FGPUScenePrimitiveData{Id};
+		return FGPUScenePrimitiveData{.InstanceId = Id, .bSceneRow = Mesh.InstanceSceneDataId.IsValid()};
 	}
 
 }

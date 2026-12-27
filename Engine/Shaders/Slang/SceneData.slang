@@ -59,11 +59,3 @@ public MaterialPrimitiveUniform GetMaterialPrimitiveData(uint instanceId)
         result.CustomInstanceData[slot] = GPUSceneInstancePayloadData[instance.InstancePayloadDataOffset + slot];
     return result;
 }
-
-public uint ResolveSceneInstanceId(uint instanceId, uint firstInstance)
-{
-    // Native mesh commands use the draw argument. RDG draws supply the selected slot offset,
-    // including the group base also present in the compute-generated indirect record.
-    uint baseInstance = InstanceCullingDrawOffset.UseStaticSlot != 0 ? InstanceCullingDrawOffset.ByteOffset / 4 : firstInstance;
-    return GPUSceneInstanceIds[instanceId + baseInstance];
-}

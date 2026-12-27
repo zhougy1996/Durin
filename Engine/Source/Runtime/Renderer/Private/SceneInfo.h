@@ -4,7 +4,6 @@
 
 #include "RendererAPI.h"
 #include "Renderers/CachedMeshDrawCommandInfo.h"
-#include "Renderers/MeshDrawCommandMetadata.h"
 #include "Renderers/MeshPassTypes.h"
 #include "GPUScene.h"
 
@@ -40,7 +39,7 @@ namespace Durin
 	{
 		uint64 CommandInfosMask = 0;
 		uint32 CommandInfosBase = 0;
-		RendererPrivate::FMeshDrawCommandMetadata Metadata;
+		EMeshBasePass BasePass = EMeshBasePass::Opaque;
 		uint32 Triangles = 0;
 		uint64 SectionId = 0;
 		std::optional<FVector3> LocalSortCenter;

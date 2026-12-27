@@ -1,6 +1,5 @@
 #include "ShaderFormat.h"
 #include "ShaderCore.h"
-#include "RHIResources.h"
 #include "MetalShaderFormat.h"
 #include "VulkanShaderFormat.h"
 #include "Hash/CanonicalHash.h"
@@ -102,7 +101,6 @@ namespace Durin::ShaderFormat
 		UpdateCanonicalHash(Hash, Target.SettingsDigest);
 		UpdateCanonicalHash(Hash, Target.OutputFormat);
 		UpdateCanonicalHash(Hash, Shader.PlatformDataVersion);
-		if (Shader.Reflection.StaticSlotLayoutId) UpdateCanonicalHash(Hash, Shader.Reflection.StaticSlotLayoutId);
 		UpdateCanonicalHash(Hash, Shader.Frequency);
 		for (const auto Size : Shader.ComputeThreadGroupSize) UpdateCanonicalHash(Hash, Size);
 		UpdateCanonicalHashString(Hash, Shader.BinaryEntryPoint);
@@ -134,7 +132,6 @@ namespace Durin::ShaderFormat
 
 	static auto ValidateShaderMetadata(const FShaderCodeBuilder& Shader) -> bool
 	{
-		if (Shader.Reflection.StaticSlotLayoutId != FRHIShaderStaticSlotLayout::ExpectedIdForReflection(Shader.Reflection)) return false;
 		if (!ValidateExecutionMetadata(Shader.Target, Shader.Frequency, Shader.ComputeThreadGroupSize)
 			|| Shader.CodeFormat != Shader.Target.OutputFormat
 			|| Shader.PlatformDataVersion != ShaderMetadataVersion || Shader.PlatformData.size() > MaximumMetadataBytes
@@ -150,9 +147,7 @@ namespace Durin::ShaderFormat
 				if (Index != INDEX_NONE_U32) return false;
 			}
 			else if (Binding.ArraySize != 1 || (Binding.Type == ERHIBindingType::UniformBuffer) != (Index == INDEX_NONE_U32)
-				|| (Index != INDEX_NONE_U32 && Index >= 65536)
-				|| (Slot == ERHIUniformBufferStaticSlot::InstanceCulling && Index != INDEX_NONE_U32
-					&& (Binding.Type != ERHIBindingType::BufferSRV || Index != 0))) return false;
+				|| (Index != INDEX_NONE_U32 && Index >= 65536)) return false;
 			std::set<std::string_view> Names;
 			uint32 End = 0;
 			for (const auto& M : Binding.ConstantMembers) {

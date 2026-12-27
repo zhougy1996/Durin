@@ -520,12 +520,12 @@ namespace Durin::VulkanRHI
 		Access.Get().ComputePipelines.Occupancy = ComputePipelineEntries.size();
 	}
 
-	auto FVulkanPipelineStateCacheManager::FindOrAddLayout(std::initializer_list<const FRHIShader*> Shaders)
+	auto FVulkanPipelineStateCacheManager::FindOrAddLayout(const FRHIShader* First, const FRHIShader* Second)
 		-> const FVulkanLayout&
 	{
 		// CreationMutex serializes lookup and construction. Publish a valid
 		// layout even if the subsequent PSO compilation fails.
-		const auto [It, Inserted] = LayoutMap.try_emplace(FVulkanDescriptorSetsLayoutInfo(Device, Shaders));
+		const auto [It, Inserted] = LayoutMap.try_emplace(FVulkanDescriptorSetsLayoutInfo(Device, First, Second));
 		if (Inserted) It->second.emplace(Device, It->first);
 		auto Access = Device.AccessPipelineCacheStatistics();
 		auto& Stats = Access.Get().StructuralLayouts;
@@ -605,10 +605,9 @@ namespace Durin::VulkanRHI
 			if constexpr (Graphics)
 			{
 				const auto& Shaders = Initializer.BoundShaders;
-				requiref(Shaders.HasCompatibleBindings(), "Incompatible vertex and fragment resources in {}", DebugName);
-				return FindOrAddLayout({Shaders.VertexShader, Shaders.FragmentShader});
+				return FindOrAddLayout(Shaders.VertexShader, Shaders.FragmentShader);
 			}
-			else return FindOrAddLayout({Initializer.ComputeShader});
+			else return FindOrAddLayout(Initializer.ComputeShader);
 		}();
 		const FInputs Inputs(Initializer, DebugName);
 		const auto Creation = [&] {

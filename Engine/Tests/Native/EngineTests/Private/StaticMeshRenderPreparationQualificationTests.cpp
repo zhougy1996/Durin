@@ -122,7 +122,7 @@ TEST(FStaticMeshRenderPreparationQualificationTests, SelectsCachedCommandsAcross
 				const auto& Mesh = Observed->StaticMesh;
 				EXPECT_EQ(Mesh.NativeDrawSubmissions, 1u + Dynamic);
 				EXPECT_EQ(Mesh.PersistentCommandHits, 1u);
-				EXPECT_EQ(Mesh.PersistentCommandMisses, Dynamic);
+				EXPECT_EQ(Mesh.PersistentCommandMisses, 0u);
 				EXPECT_EQ(Mesh.ReceiverDynamicBuilds, Dynamic);
 			}
 		});

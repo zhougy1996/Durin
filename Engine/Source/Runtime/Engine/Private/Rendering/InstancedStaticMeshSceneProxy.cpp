@@ -169,8 +169,9 @@ namespace Durin
 	{
 		if (!FStaticMeshSceneProxy::GetShadowMeshElement(LODIndex, Out)) return false;
 		const auto& Sections = GetRenderData()->LODResources[LODIndex].GeometryRecord->GetElements();
-		if (!Out.GeometryRecord->GetElements().front().SupportsSceneInstanceRange()
-			|| !std::ranges::all_of(Sections, &FMeshGeometryElement::SupportsSceneInstanceRange)) return false;
+		const auto& Input = Out.Binding->GetInput();
+		if (!Out.GeometryRecord->GetElements().front().SupportsSceneInstanceRange(Input)
+			|| !std::ranges::all_of(Sections, [&](const auto& Section) { return Section.SupportsSceneInstanceRange(Input); })) return false;
 		Out.bFetchInstanceCountFromScene = true;
 		return true;
 	}
@@ -193,7 +194,7 @@ namespace Durin
 			const FMaterialRenderProxy* Selected = nullptr;
 			const auto& Material = Proxy->GetMaterialWithFallback(GetFeatureLevel(), Selected);
 			return Batch.GeometryRecord->GetElements()[Batch.SegmentIndex].SupportsSceneInstanceRangeFor(
-				Material.GetEffectiveProperties());
+				Batch.Binding->GetInput(), Material.GetEffectiveProperties());
 		};
 		const bool Range = Context.bAllowInstanceRanges && (Groups || Context.bFetchInstanceCountFromScene)
 			&& Context.WorldBounds.bIsValid && SupportsRanges();

@@ -71,11 +71,6 @@ namespace Durin::RendererPrivate
 
     auto ResolveSurfaceStaticUniform(FShaderParameterField& B) -> bool
     {
-        if (B.OwnerName == "InstanceCulling") {
-            if (B.Scope != EShaderParameterBindingScope::Pass || B.ArraySize != 1) return false;
-            B.StaticUniform = FRHIShaderStaticSlotLayout::GetInstanceCullingMember(B.ShaderName, B.Type);
-            return B.StaticUniform.Slot == ERHIUniformBufferStaticSlot::InstanceCulling;
-        }
         const bool bStaticView = B.OwnerName == "View";
         if (B.OwnerName == "Scene" || bStaticView || B.OwnerName == "WaterScene" || B.OwnerName == "Pass") {
             const auto* Uniform = B.OwnerName == "Scene" ? FGPUSceneResourceParameters::GetRDGParametersMetadata()

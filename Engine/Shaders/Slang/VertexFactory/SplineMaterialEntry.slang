@@ -9,9 +9,9 @@
 #undef MATERIAL_PARAMETER
 
 [shader("vertex")]
-VSOutput SplineVertexMain(FLocalVertexFactoryInput input, uint instanceId : SV_InstanceID, uint firstInstance : SV_StartInstanceLocation)
+VSOutput SplineVertexMain(FLocalVertexFactoryInput input)
 {
-    return EvaluateGeneratedGeometry(GetSplineMeshVertexFactoryIntermediates(input, SplineMesh), ResolveSceneInstanceId(instanceId, firstInstance));
+    return EvaluateGeneratedGeometry(GetSplineMeshVertexFactoryIntermediates(input, SplineMesh), input.sceneInstanceId);
 }
 
 

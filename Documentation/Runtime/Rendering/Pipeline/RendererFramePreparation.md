@@ -43,8 +43,8 @@ launches shadow gathering for all views. Caster selection depends on scene
 publication and the light projection. It can overlap receiver relevance.
 `ProcessRenderThreadTasks` finishes each view's relevance work. Frustum
 workers project bounds and choose LODs. `ComputeRelevance` reads scene
-command slots after publication. It places visible cached commands and
-instance inputs in range-local pass lists. Primitives recovered from
+command slots after publication. It places visible cached commands in
+range-local pass lists. Primitives recovered from
 provisional culling use the same selection logic. An unavailable eligible
 slot stays pending until publication supplies it.
 `Finish` releases the visibility packets after collection has transferred
@@ -113,7 +113,7 @@ resolved once in the fitted view. Cascades write directly into resolved passes.
 Each receiver and cascade owns a `FMeshDrawCommandPassSet`. A successful
 processor invocation publishes a command directly to its pass. Pass setup
 orders receiver commands by pass category, state bucket or translucent
-depth and applies the same permutation to their instance inputs.
+depth. Each command carries its scene address through sorting.
 
 [Load preparation](LoadPreparation.md#activation-and-uncovered-work) shares
 resource identity and readiness with rendering. Test warmup submits a real
@@ -135,7 +135,7 @@ The current geometry implementation uses three boundaries.
    selection, they use the same eight-corner calculation as perspective views.
    View-dependent raster variants and unsupported cache paths build frame
    commands from selected meshes. Cascades borrow ShadowDepth commands
-   independently and supply their own instance inputs and raster bias.
+   independently and supply their own scene addresses and raster bias.
 2. A proxy deriving from `FParallelMeshBatchProvider` supplies immutable
    LODs, instance data and a reentrant collector. Workers gather batches in
    private collectors. `FinishGatherDynamicMeshElements` calls other providers on
@@ -165,10 +165,12 @@ Disable the probe for timing comparisons.
 
 LOD threshold equality selects higher detail. Invalid inputs request LOD zero.
 Availability searches lower detail before higher detail. Published
-`FMeshGeometryRecord` values retain checked ranges and bindings. Commands
-using a record must use its binding. Dynamic collection checks element ranges.
-For unpublished geometry the pass processor verifies the selected elements
-and their stream bindings before emitting any command in the mask. Spline
+`FMeshGeometryRecord` values retain checked draw and index ranges. Inline
+geometry follows the same [admission rules](../Scene/StaticMeshBatchPublication.md)
+during collection. Within each batch, opaque or masked elements share a
+pipeline ID across different instance counts and indexing modes.
+Translucent elements keep their own sort centers. Command construction
+visits each selected element once. Spline
 parameter updates keep the binding and commands when the effective raster
 state is stable. A raster transition invalidates commands. A new uniform
 requires publication. Material changes can also alter caster eligibility.
@@ -226,13 +228,15 @@ After receiver setup dispatch, each cascade hands off command lists and
 remaining build requests in packed order with its own bias. The packets
 expire at handoff. Cached selection and dynamic enqueue contribute to
 `LitMeshPassMask`. Local lighting reads that mask before generation completes.
-At view publication, statistics or a telemetry sink trigger reduction of
-receiver and cascade results by primitive range. Each selected mask has
-one result with separate success flags for water shading and depth.
-Passes that did not record may still need to finish setup. Reduction needs
-no visibility requests or scene primitive pointers. The shadow plan holds light and
-projection data. Picking IDs belong to the request. Sky capture passes the same
-publication dependency to all six faces and checks their draw results.
+Passes with frame-local work scan the same immutable source list in input
+order. Each source carries a pass mask and a separate batch element mask.
+Only matching passes reserve command capacity for that source.
+The pass set retains gathered batches and uncached geometry until all setup
+tasks drain, including passes that never record. View publication reads selection and execution totals without joining
+setup tasks for statistics. The shadow plan holds light and projection data.
+Picking IDs belong to the request. Sky capture shares the publication dependency
+across all six faces. Each face must execute and complete its draws. Clearing an
+empty face succeeds. Capture also requires successful GPUScene graph registration.
 
 ### Required recording and invalidation contracts
 

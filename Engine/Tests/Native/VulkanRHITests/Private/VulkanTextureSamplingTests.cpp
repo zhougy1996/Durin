@@ -1047,9 +1047,6 @@ namespace Durin
 				ASSERT_TRUE(Indirect);
 			}
 			const uint64 Before = GCommandListExecutor.GetStats().SynchronousOperationCount;
-			auto Batch = FRHIShaderParameterBatch::Create(Shaders[bCompute ? 0 : 2], Parameters);
-			ASSERT_TRUE(Batch);
-			EXPECT_EQ(GCommandListExecutor.GetStats().SynchronousOperationCount, Before);
 			if (bCompute)
 			{
 				Commands.SwitchPipeline(ERHIPipeline::Graphics);
@@ -1071,7 +1068,8 @@ namespace Durin
 				Commands.SetGraphicsPipelineState(*Graphics);
 				Commands.SetViewport(0, 0, 0, 4, 1, 1);
 			}
-			Commands.SetPreparedShaderParameters(Batch);
+			Commands.SetShaderParameters(Shaders[bCompute ? 0 : 2], Parameters);
+			EXPECT_EQ(GCommandListExecutor.GetStats().SynchronousOperationCount, Before);
 			for (uint32 Pixel = 0; Pixel < 4; ++Pixel)
 			{
 				if (Pixel == 1)
@@ -1109,7 +1107,7 @@ namespace Durin
 				}
 			}
 			if (!bCompute) Commands.EndRenderPass();
-			Batch.reset(); Uniform = nullptr; Storage = nullptr;
+			Uniform = nullptr; Storage = nullptr;
 			FByteBuffer Pixels;
 			ASSERT_TRUE(GDynamicRHI->RHIReadTexture2D(Commands, Output, 0, 0, Pixels));
 			EXPECT_EQ(Pixels, (FByteBuffer{std::byte{10}, std::byte{30}, std::byte{50}, std::byte{255},

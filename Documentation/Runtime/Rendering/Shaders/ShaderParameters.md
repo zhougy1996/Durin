@@ -116,9 +116,10 @@ integer, unsigned integer and floating-point results. Normalized formats
 produce floating-point shader values. Match the declared storage format
 when binding a writable view.
 `SHADER_PARAMETER_TEXTURE_VIEW` selects a texture SRV. Storage images take
-an explicit UAV. Prepared batches retain the selected views and snapshot
-uniform resource tables. Each array element must agree with the reflected
-role and extent. The former buffer wire value 4 is invalid.
+an explicit UAV. Command recording resolves uniform resource-table members
+and retains the selected resources and views until replay. RHI validation
+checks the declared role, shape and array extent. The former buffer wire
+value 4 is invalid.
 
 ## Render Graph Composed Submission
 

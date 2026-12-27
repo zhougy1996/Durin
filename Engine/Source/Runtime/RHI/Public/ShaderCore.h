@@ -48,7 +48,6 @@ namespace Durin
 	private:
 		friend class FShaderCodePublisher;
 		friend class FShaderOutputReader;
-		friend class FRHIShader;
 		FShaderCode(const FShaderTargetIdentity& InTarget, FXxHash128 InHash, FXxHash128 InIdentity,
 			std::shared_ptr<const FShaderMetadata> InMetadata, FSharedByteBuffer InCode)
 			: Target(InTarget), CodeHash(InHash), ShaderIdentity(InIdentity)

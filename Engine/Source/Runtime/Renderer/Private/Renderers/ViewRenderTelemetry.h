@@ -16,7 +16,6 @@ namespace Durin
 	// Reconciles one cascade's independent caster, draw, and fitting outcomes.
 	struct FDirectionalShadowCascadeTelemetry
 	{
-		size_t WithheldPrimitives = 0;
 		double NearDepth = 0.0;
 		double FarDepth = 0.0;
 		double TransitionStartDepth = 0.0;
@@ -40,7 +39,6 @@ namespace Durin
 	{
 		size_t ReceiverDynamicBuilds = 0;
 
-		size_t WithheldPrimitives = 0;
 		size_t VisibleStaticMeshCandidates = 0;
 		size_t PreparedStaticMeshPrimitives = 0;
 		size_t RejectedStaticMeshPrimitives = 0;
@@ -54,9 +52,6 @@ namespace Durin
 		size_t OpaqueStaticMeshTriangles = 0;
 		size_t MaskedStaticMeshTriangles = 0;
 		size_t TranslucentStaticMeshTriangles = 0;
-		size_t StaticMeshResourceAttemptedDraws = 0;
-		size_t StaticMeshResourceSuccessfulDraws = 0;
-		size_t StaticMeshResourceRejectedDraws = 0;
 		size_t StaticMeshAttemptedDraws = 0;
 		size_t StaticMeshSuccessfulDraws = 0;
 		size_t NativeDrawSubmissions = 0;
@@ -138,13 +133,10 @@ namespace Durin
 	struct FInstanceCullingTelemetry
 	{
 		size_t GPUCullingPolicyDisabledViews = 0;
-		size_t GPUCullingIncompatibleCandidates = 0;
-		size_t GPUCullingPreparationUnavailableCandidates = 0;
 		// Compiled logical roles are distinct from the backend physical topology.
 		size_t GPUCullingRequestedViews = 0;
 		size_t GPUCullingDispatchedViews = 0;
 		size_t GPUCullingUnsupportedViews = 0;
-		size_t GPUCullingNoEligibleGroupViews = 0;
 		size_t GPUCullingResourcesUnavailableViews = 0;
 		size_t GPUCullingCandidates = 0;
 		size_t GPUCullingCommands = 0;
@@ -152,11 +144,7 @@ namespace Durin
 		// Local direct submissions, including normal policy routing.
 		size_t GPUCullingDirectDraws = 0;
 		std::shared_ptr<const FGPUCullingVisibilityQuery> GPUCullingVisibility;
-		size_t GPUCullingOverflowCandidates = 0;
-		// Per-pass transient charge; scene capacity is observed separately, never multiplied into the budget.
 		size_t GPUCullingBufferBytes = 0;
-		size_t GPUCullingSceneCapacityBytes = 0;
-		size_t GPUCullingStandaloneSceneCapacityBytes = 0;
 		size_t GPUCullingAsyncComputeEligibleViews = 0;
 	};
 
@@ -248,7 +236,6 @@ namespace Durin
 		FAmbientOcclusionRenderTelemetry AmbientOcclusion;
 		FVolumetricCloudRenderTelemetry VolumetricCloud;
 		size_t LocalRecordUploadBytes = 0;
-		size_t CombinedTranslucentGeometryDraws = 0;
 	};
 
 	using FViewRenderTelemetrySink = void (*)(const FViewRenderTelemetry&);

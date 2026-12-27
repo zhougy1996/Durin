@@ -19,7 +19,7 @@ namespace Durin::RendererPrivate
 	// shader-owned objects only for the duration of this observation.
 	struct FMeshWorkCounts
 	{
-		std::atomic<size_t> UncachedStaticMeshes{}, InputChecks{}, MaterialChecks{};
+		std::atomic<size_t> UncachedStaticMeshes{}, MaterialChecks{};
 		std::atomic<size_t> StaticHits{}, DynamicBuilds{}, ShaderSelections{}, Bindings{}, Pipelines{};
 		FMeshWorkSample Last{};
 		std::mutex Mutex;
@@ -38,8 +38,8 @@ namespace Durin::RendererPrivate
 			Last = {GRenderFrameCounterRenderThread, UncachedStaticMeshes.exchange(0),
 				StaticHits.exchange(0), DynamicBuilds.exchange(0), ShaderSelections.exchange(0),
 				Bindings.exchange(0), Pipelines.exchange(0), MaterialChecks.exchange(0)};
-			DURIN_INFO("MeshWork frame={} uncached_static_meshes={} input_checks={} hits={} builds={} shaders={} bindings={} layouts={}"
-				" pipelines={} material_checks={}", Last.Frame, Last.UncachedStaticMeshes, InputChecks.exchange(0),
+			DURIN_INFO("MeshWork frame={} uncached_static_meshes={} hits={} builds={} shaders={} bindings={} layouts={}"
+				" pipelines={} material_checks={}", Last.Frame, Last.UncachedStaticMeshes,
 				Last.StaticHits, Last.DynamicBuilds, Last.ShaderSelections, Last.Bindings, VertexLayouts.size(),
 				Last.Pipelines, Last.MaterialChecks);
 			VertexLayouts.clear();

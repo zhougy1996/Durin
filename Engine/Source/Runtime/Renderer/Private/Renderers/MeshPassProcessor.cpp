@@ -25,43 +25,15 @@
 
 namespace Durin::RendererPrivate
 {
-	auto FMeshDrawInstance::SetTranslucentSortDepth(const FSceneView& View, FVector3 WorldCenter,
-		const FMatrix& LocalToWorld, const std::optional<FVector3>& LocalCenter) -> bool
+	auto GetMeshSortDepth(const FSceneView& View, FVector3 WorldCenter,
+		const FMatrix& LocalToWorld, const std::optional<FVector3>& LocalCenter) -> double
 	{
 		if (LocalCenter)
 		{
 			const auto World = LocalToWorld * FVector4(*LocalCenter, 1.0);
 			if (Math::IsFinite(World)) WorldCenter = FVector3(World);
 		}
-		SortDepth = ComputeTranslucentSortDepth(View, WorldCenter);
-		return std::isfinite(SortDepth);
-	}
-
-	auto GetMeshInstanceSource(const FMeshBatch& Mesh) -> EMeshInstanceSource
-	{
-		if (Mesh.bFetchInstanceCountFromScene || Mesh.InstanceRuns) return EMeshInstanceSource::SceneRange;
-		return Mesh.InstanceSceneDataId.IsValid() ? EMeshInstanceSource::SceneRow : EMeshInstanceSource::Primitive;
-	}
-
-	auto FMeshDrawCommandMetadata::Build(const FGeometryDrawRange& Draw, const FVertexDeclarationElementList& Elements,
-		EMaterialBlendMode Blend, EMeshInstanceSource Source, bool bSpline) -> FMeshDrawCommandMetadata
-	{
-		FMeshDrawCommandMetadata Result;
-		Result.InstanceCount = Draw.InstanceCount;
-		Result.BasePass = Blend == EMaterialBlendMode::Translucent ? EMeshBasePass::Translucent
-			: Blend == EMaterialBlendMode::Masked ? EMeshBasePass::Masked : EMeshBasePass::Opaque;
-		Result.bSpline = bSpline;
-		if (Source == EMeshInstanceSource::SceneRange)
-		{
-			// Dense and sparse ranges supply their own instance count; never merge their source draws.
-			if (Draw.bIndexed) Result.Culling = EMeshInstanceCulling::Required;
-			return Result;
-		}
-		Result.bSupportsDynamicInstancing = Result.BasePass != EMeshBasePass::Translucent && !bSpline
-			&& HasSingleInstanceGeometry(Draw.InstanceCount, Elements);
-		if (Draw.bIndexed && Source == EMeshInstanceSource::SceneRow && Result.bSupportsDynamicInstancing)
-			Result.Culling = EMeshInstanceCulling::Optional;
-		return Result;
+		return ComputeTranslucentSortDepth(View, WorldCenter);
 	}
 
 	auto FMeshDrawShaderBindings::SetOnCommandList(FRHICommandList& Commands, FShaderBindingState& State) const -> void
@@ -91,12 +63,13 @@ namespace Durin::RendererPrivate
 		return MinimalPipelineStatePassSet.FindOrAdd(Value);
 	}
 
-	auto FParallelMeshDrawCommandPass::AddCachedMeshDrawCommand(const FMeshDrawCommand& Command,
-		std::optional<std::array<float, 3>> Bias, uint32 FirstInstanceInput, int32 StateBucketId) -> void
+	auto FParallelMeshDrawCommandPass::AddCachedMeshDrawCommand(FVisibleMeshDrawCommand Draw,
+		std::optional<std::array<float, 3>> Bias) -> void
 	{
-		require(Command.bCached && Command.bFinalized && !Command.CachedPipelineId.IsLocal() && !SetupTask.IsValid() && !bFinalized);
-		VisibleMeshDrawCommands.push_back({.Command = &Command, .DepthBias = Bias.value_or(Command.DepthBias),
-			.StateBucketId = StateBucketId, .FirstInstanceInput = FirstInstanceInput});
+		require(Draw.Command && Draw.Command->bCached && Draw.Command->bFinalized
+			&& !Draw.Command->CachedPipelineId.IsLocal() && !SetupTask.IsValid() && !bFinalized);
+		Draw.DepthBias = Bias.value_or(Draw.Command->DepthBias);
+		VisibleMeshDrawCommands.push_back(std::move(Draw));
 	}
 	auto FDynamicPassMeshDrawListContext::AddCommand(FMeshDrawCommand& Initializer,
 		const FGraphicsMinimalPipelineStateInitializer& State) -> FMeshDrawCommand&
@@ -114,24 +87,31 @@ namespace Durin::RendererPrivate
 		require(!Pass.bFinalized);
 		if (Pass.GetPass() == EMeshPipelinePass::ShadowDepth && RasterBias) Command.DepthBias = *RasterBias;
 		Command.bFinalized = true;
-		auto Source = Instance;
-		Source.SectionId = SectionId;
-		const auto Index = Pass.AddInstance(std::move(Source));
 		Pass.VisibleMeshDrawCommands.push_back({.Command = &Command, .DepthBias = Command.DepthBias,
-			.FirstInstanceInput = Index});
+			.SceneData = Source.SceneData, .BasePass = Source.BasePass, .bSpline = Source.bSpline,
+			.SortDepth = Source.SortDepth, .PrimitiveId = Source.PrimitiveId, .SectionId = SectionId});
 	}
 
 
 	auto FMeshDrawCommand::SetDrawParameters(const FVertexFactoryInputBinding& Binding,
-		const FMeshBatchElementView& Description) -> void
+		const FMeshBatchElement& Description) -> void
 	{
 		require(!bFinalized);
+		bHasInstanceStreams = Binding.GetInput().HasInstanceData();
 		VertexStreams.clear();
-		for (const auto& Stream : Binding.Streams) VertexStreams.push_back({Stream.StreamIndex, Stream.VertexBuffer.GetReference(), Stream.Offset, Stream.Stride});
+		for (const auto& Stream : Binding.GetInput().Streams)
+		{
+			uint32 Offset = Stream.Offset;
+			if (Stream.InputRate == FRHIVertexElementIdentity::EInputRate::Instance)
+				Offset += Description.Draw.FirstInstance * Stream.Stride;
+			VertexStreams.push_back({Stream.StreamIndex, Stream.VertexBuffer.GetReference(), Offset, Stream.Stride});
+		}
 		IndexBuffer = Description.Draw.bIndexed ? Description.Indices.Buffer.GetReference() : nullptr;
 		IndexBufferOffset = IndexBuffer ? static_cast<uint32>(Description.Indices.Range.ByteOffset) : 0;
 		if (IndexBuffer) DrawParameters = Description.Draw.GetIndexedDrawArguments();
 		else DrawParameters = Description.Draw.GetDrawArguments();
+		// Geometry instance streams have already absorbed the source first instance.
+		std::visit([](auto& Args) { Args.FirstInstance = 0; }, DrawParameters);
 		IndirectArgs = {}; IndirectArgsOffset = 0;
 	}
 
@@ -140,6 +120,7 @@ namespace Durin::RendererPrivate
 		FMeshDrawCommandStateCache* StateCache, const FMeshDrawCommandSceneArgs& SceneArgs) const -> bool
 	{
 		if (!bFinalized || !Commands.IsInsideRenderPass() || !CachedPipelineId
+			|| (PrimitiveIdStreamIndex != INDEX_NONE && !SceneArgs.PrimitiveIdsBuffer)
 			|| !std::ranges::all_of(Bias, [](float Value) { return std::isfinite(Value); })) return false;
 		FMeshDrawCommandStateCache Local;
 		auto& Cache = StateCache ? *StateCache : Local;
@@ -181,29 +162,18 @@ namespace Durin::RendererPrivate
 			Cache.Vertex.UniformBuffers.clear(); Cache.Fragment.UniformBuffers.clear();
 			Cache.DepthBias.reset();
 		}
-		constexpr auto Slot = ERHIUniformBufferStaticSlot::InstanceCulling;
-		const bool bStaticSlot = Commands.UsesGraphicsStaticSlot(Slot);
-		if (bStaticSlot)
-		{
-			if (!SceneArgs.InstanceIdUniform.operator->() || !Cache.SelectInstanceIdUniform(Commands, SceneArgs.InstanceIdUniform)) return false;
-			const auto* View = SceneArgs.InstanceIdUniform->GPUSceneInstanceIds;
-			const auto Count = SceneArgs.NumInstances ? SceneArgs.NumInstances
-				: std::visit([](const auto& Draw) { return Draw.InstanceCount; }, DrawParameters);
-			if (!View || SceneArgs.InstanceIdByteOffset % sizeof(uint32)) return false;
-			const auto Size = View->GetRange().Size;
-			if (SceneArgs.InstanceIdByteOffset >= Size || uint64(Count) * sizeof(uint32) > Size - SceneArgs.InstanceIdByteOffset)
-				return false;
-			Commands.SetUniformBufferDynamicOffset(ERHIUniformBufferStaticSlot::InstanceCulling, SceneArgs.InstanceIdByteOffset);
-		}
 		VertexBindings.SetOnCommandList(Commands, Cache.Vertex);
 		FragmentBindings.SetOnCommandList(Commands, Cache.Fragment);
-		for (const auto& Stream : VertexStreams)
+		const auto BindStream = [&](const FMeshDrawVertexStream& Stream)
 		{
 			const auto Found = std::ranges::find(Cache.VertexStreams, Stream.StreamIndex, &FMeshDrawVertexStream::StreamIndex);
-			if (Found != Cache.VertexStreams.end() && *Found == Stream) continue;
+			if (Found != Cache.VertexStreams.end() && *Found == Stream) return;
 			Commands.BindVertexBuffer(Stream.StreamIndex, Stream.VertexBuffer, Stream.Offset);
 			if (Found == Cache.VertexStreams.end()) Cache.VertexStreams.push_back(Stream); else *Found = Stream;
-		}
+		};
+		for (const auto& Stream : VertexStreams) BindStream(Stream);
+		if (PrimitiveIdStreamIndex != INDEX_NONE)
+			BindStream({static_cast<uint8>(PrimitiveIdStreamIndex), SceneArgs.PrimitiveIdsBuffer, SceneArgs.PrimitiveIdOffset, sizeof(uint32)});
 		if (IndexBuffer && (Cache.IndexBuffer != IndexBuffer || Cache.IndexBufferOffset != IndexBufferOffset))
 		{
 			Commands.BindIndexBuffer(IndexBuffer, IndexBufferOffset);
@@ -220,8 +190,6 @@ namespace Durin::RendererPrivate
 			else Commands.DrawIndirect(ArgsBuffer, ArgsOffset);
 		}
 		else std::visit([&](auto Args) {
-			// The static slot already selects the scene IDs. FirstInstance addresses the geometry stream.
-			if (!bStaticSlot && SceneArgs.PrimitiveIdOffset != INDEX_NONE_U32) Args.FirstInstance = SceneArgs.PrimitiveIdOffset;
 			if (SceneArgs.NumInstances) Args.InstanceCount = SceneArgs.NumInstances;
 			if constexpr (std::is_same_v<decltype(Args), FRHIDrawIndexedArguments>) Commands.DrawIndexed(Args);
 			else Commands.Draw(Args);
@@ -327,10 +295,10 @@ namespace Durin::RendererPrivate
 		if (auto* Counts = GetMeshWorkCounts()) ++Counts->Pipelines;
 		auto* Vertex = Shaders.GetMeshShader(EShaderFrequency::Vertex);
 		auto* Fragment = Shaders.GetMeshShader(EShaderFrequency::Fragment);
-		const auto Element = Mesh.GetElement(std::countr_zero(BatchElementMask));
-		FGraphicsMinimalPipelineStateInitializer State{.PrimitiveTopology = Element.Draw.Topology, .RenderState = RenderState};
-		if (!State.SetupBoundShaderState(Binding.Declaration, Vertex, Fragment)) return false;
+		FGraphicsMinimalPipelineStateInitializer State{.PrimitiveTopology = Mesh.GetTopology(), .RenderState = RenderState};
+		if (!State.SetupBoundShaderState(Binding.GetInput().Declaration, Vertex, Fragment)) return false;
 		FMeshDrawCommand Shared;
+		Shared.PrimitiveIdStreamIndex = Binding.GetInput().PrimitiveIdStreamIndex;
 #if MESH_DRAW_COMMAND_DEBUG_DATA
 		Shared.DebugData = {.VertexFactoryType = Vertex->GetVertexFactoryType(), .PSOCollectorIndex = PSOCollectorIndex};
 #endif
@@ -347,26 +315,13 @@ namespace Durin::RendererPrivate
 		if (!PrepareCompiledSurfaceMaterial(FragmentLayout, Uniform, {}, Collections,
 			Shared.FragmentBindings.Parameters)) return false;
 
-		// Validate the complete mask before either context allocates a command.
-		for (auto Mask = BatchElementMask; Mask; Mask &= Mask - 1)
-		{
-			const auto Item = Mesh.GetElement(std::countr_zero(Mask));
-			if (Item.Draw.Topology != Element.Draw.Topology)
-				return false;
-			// Published records own immutable, validated elements and their binding.
-			if (Mesh.GeometryRecord) continue;
-			if (auto* Counts = GetMeshWorkCounts()) ++Counts->InputChecks;
-			if (ValidateMeshGeometryElement(Item.Draw, Item.Vertices, Item.Indices, Item.InstanceStreams) != EGeometrySubmissionOutcome::Submitted
-				|| ValidateMeshGeometryInputs(Binding, Item.Draw, Item.Vertices, Item.InstanceStreams) != EGeometrySubmissionOutcome::Submitted)
-				return false;
-		}
 		if (!Vertex->GetElementShaderBindings(Binding, Shared.VertexBindings.Parameters))
 			return false;
 		if (!Fragment->GetElementShaderBindings(Binding, Shared.FragmentBindings.Parameters))
 			return false;
 		for (auto Mask = BatchElementMask; Mask; Mask &= Mask - 1)
 		{
-			const auto Item = Mesh.GetElement(std::countr_zero(Mask));
+			const auto& Item = Mesh.GetElement(std::countr_zero(Mask));
 			auto& Command = DrawListContext->AddCommand(Shared, State);
 			Command.SetDrawParameters(Binding, Item);
 			DrawListContext->FinalizeCommand(Command, Item.ElementId);
@@ -405,19 +360,6 @@ namespace Durin::RendererPrivate
 	FRegisterPassProcessorCreateFunction::~FRegisterPassProcessorCreateFunction()
 	{
 		PassEntry(ShadingPath, Pass) = {};
-	}
-
-	auto FPassProcessorManager::GetCachedPassMask(EShadingPath ShadingPath) -> uint16
-	{
-		static_assert(MeshPassSlotCount <= 16);
-		uint16 Mask = 0;
-		for (size_t Index = 0; Index < MeshPassSlotCount; ++Index)
-		{
-			const auto Pass = static_cast<EMeshPipelinePass>(Index);
-			if (EnumHasAnyFlags(GetPassFlags(ShadingPath, Pass), EMeshPassFlags::CachedMeshCommands))
-				Mask |= MeshPassMask(Pass);
-		}
-		return Mask;
 	}
 
 	auto FPassProcessorManager::GetPassFlags(EShadingPath ShadingPath, EMeshPipelinePass Pass) -> EMeshPassFlags
@@ -486,15 +428,6 @@ namespace Durin::RendererPrivate
 namespace Durin
 {
 	using namespace RendererPrivate;
-	auto FMeshDrawCommandStateCache::SelectInstanceIdUniform(FRHICommandList& Commands, TRDGUniformBufferRef<FInstanceIdShaderParameters> Ids) -> bool
-	{
-		auto* Uniform = Ids.GetRHI();
-		if (!Uniform) return false;
-		constexpr auto Slot = ERHIUniformBufferStaticSlot::InstanceCulling;
-		if (Commands.GetStaticUniformBuffer(Slot).Uniform.GetReference() != Uniform)
-			Commands.SetStaticUniformBuffer(Slot, Uniform);
-		return true;
-	}
 	// Readback observers need the whole submitted batch. Lighting needs only the attachments.
 	auto FStaticMeshRenderObservations::CanPublishGBufferFeedback(FRDGBuilder& Graph) const -> bool
 	{

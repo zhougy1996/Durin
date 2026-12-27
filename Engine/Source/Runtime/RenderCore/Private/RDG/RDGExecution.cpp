@@ -136,8 +136,7 @@ namespace Durin
 				require(!View || StorageView);
 				References.push_back(StorageView);
 			}
-			UniformLayout.Resources.push_back({Member.ShaderBindingType,
-				Type.StaticSlot == ERHIUniformBufferStaticSlot::Count ? "" : Member.ShaderBindingName});
+			UniformLayout.Resources.push_back({Member.ShaderBindingType});
 		}
 		Native = Commands.CreateUniformBuffer(UniformLayout, ERHIBufferLifetimeUsage::SingleFrame, Constants, References);
 		require(Native);
@@ -461,7 +460,7 @@ namespace Durin
 		struct FRestoreStaticSlots
 		{
 			FRHICommandListImmediate& Commands;
-			std::array<FRHIStaticUniformBufferBinding, static_cast<size_t>(ERHIUniformBufferStaticSlot::Count)> Saved;
+			std::array<TRefCountPtr<FRHIUniformBuffer>, static_cast<size_t>(ERHIUniformBufferStaticSlot::Count)> Saved;
 			explicit FRestoreStaticSlots(FRHICommandListImmediate& InCommands) : Commands(InCommands)
 			{
 				for (size_t I = 0; I < Saved.size(); ++I)
@@ -470,16 +469,7 @@ namespace Durin
 			~FRestoreStaticSlots()
 			{
 				for (size_t I = 0; I < Saved.size(); ++I)
-				{
-					const auto Slot = static_cast<ERHIUniformBufferStaticSlot>(I);
-					const auto& Binding = Saved[I];
-					if (Binding.NativeView) Commands.SetStaticUniformBufferNativeView(Slot, Binding.NativeView);
-					else
-					{
-						Commands.SetStaticUniformBuffer(Slot, Binding.Uniform.GetReference());
-						if (Binding.ByteOffset) Commands.SetUniformBufferDynamicOffset(Slot, Binding.ByteOffset);
-					}
-				}
+					Commands.SetStaticUniformBuffer(static_cast<ERHIUniformBufferStaticSlot>(I), Saved[I].GetReference());
 			}
 		} RestoreStaticSlots(CommandList);
 		auto AcquirePass = [&](uint32 Index) {

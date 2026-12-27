@@ -33,10 +33,9 @@ namespace Durin
 
 	private:
 		friend class FInstanceCullingContext;
-		friend struct FInstanceCullingContextTestAccess;
 		auto PrepareResources(FInstanceCullingTelemetry& Stats) -> bool;
 		auto AddBatch(FInstanceCullingContext& Context, FInstanceCullingDrawParams& Output,
-			const Tasks::FTask& Setup, uint32 MaxInstances) -> void;
+			const Tasks::FTask& Setup) -> void;
 		auto DeclareBatch(FInstanceCullingMergedContext& Merged, RendererPrivate::EMeshPipelinePass Phase) -> void;
 		FSceneUniformBuffer& SceneUniforms;
 		FInstanceCullingMergedContext* DeferredContext = nullptr;

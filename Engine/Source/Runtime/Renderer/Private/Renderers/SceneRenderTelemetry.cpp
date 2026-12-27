@@ -109,8 +109,6 @@ namespace Durin
 		FViewRenderTelemetry& Telemetry
 	) -> void
 	{
-		Telemetry.CombinedTranslucentGeometryDraws = StaticMeshes.TranslucentSections;
-		Telemetry.StaticMesh.WithheldPrimitives = StaticMeshes.Withheld;
 		if (Telemetry.GBuffer.bDetailedDrawStats)
 		{
 			Telemetry.GBuffer.GBufferStaticMeshSkippedDraws = StaticMeshes.GBufferLocalSkippedDraws;
@@ -142,12 +140,6 @@ namespace Durin
 		Telemetry.StaticMesh.MaskedStaticMeshTriangles = StaticMeshes.MaskedTriangles;
 		Telemetry.StaticMesh.TranslucentStaticMeshTriangles =
 			StaticMeshes.TranslucentTriangles;
-		Telemetry.StaticMesh.StaticMeshResourceAttemptedDraws =
-			StaticMeshes.ResourcePreparationAttemptedDraws;
-		Telemetry.StaticMesh.StaticMeshResourceSuccessfulDraws =
-			StaticMeshes.ResourcePreparationSuccessfulDraws;
-		Telemetry.StaticMesh.StaticMeshResourceRejectedDraws =
-			StaticMeshes.ResourcePreparationRejectedDraws;
 		Telemetry.StaticMesh.StaticMeshAttemptedDraws = StaticMeshes.AttemptedDraws;
 		Telemetry.StaticMesh.StaticMeshSuccessfulDraws = StaticMeshes.SuccessfulDraws;
 		Telemetry.StaticMesh.StaticMeshRejectedDraws = StaticMeshes.RejectedDraws;
@@ -186,7 +178,6 @@ namespace Durin
 
 		if (!Sink && !OutStatistics) return;
 		auto& Resolved = RenderView.Resolved.Scene;
-		Resolved.Receiver.ReduceDynamicMeshStats();
 		if (!RenderView.Settings.Mode.UsesDeferredSceneColor())
 			View.Forward.GPUCullingIndirectDraws = Resolved.Receiver.Observations.IndirectSubmissions;
 		for (size_t I = 0; I < Resolved.DirectionalShadows.size(); ++I)
@@ -196,12 +187,9 @@ namespace Durin
 			auto& Stats = View.DirectionalShadow;
 			for (uint32 Index = 0; Index < Plan.View.CascadeCount; ++Index)
 			{
-				auto& Passes = Shadow.Cascades[Index].Passes;
-				Passes.ReduceDynamicMeshStats();
-				const auto& Meshes = Passes.Observations;
+				const auto& Meshes = Shadow.Cascades[Index].Passes.Observations;
 				Stats.ShadowDynamicBuilds += Meshes.DynamicBuilds;
 				auto& Cascade = Stats.ShadowCascades[Index];
-				if (Shadow.IsEnabled()) Cascade.WithheldPrimitives += Meshes.Withheld;
 				Cascade.PreparedStaticMeshCasters += Meshes.PreparedLocalPrimitives;
 				Cascade.PreparedSplineMeshCasters += Meshes.PreparedSplinePrimitives;
 				Cascade.PreparedTriangles += Meshes.SelectedTriangles;

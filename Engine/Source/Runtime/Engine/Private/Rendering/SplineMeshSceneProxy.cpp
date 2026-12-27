@@ -135,16 +135,8 @@ namespace Durin
 		auto& Cached = GeometryBindings[LODIndex];
 		if (Cached.GeometryRecordId == Geometry.GetRecordId() && Cached.Record)
 			return Cached.Record;
-		auto Binding = std::make_unique<FSplineMeshBatchBinding>();
-		Binding->Declaration = Geometry.GetBinding()->Declaration;
-		Binding->DeclarationElements = Geometry.GetBinding()->DeclarationElements;
-		Binding->Streams = Geometry.GetBinding()->Streams;
-		Binding->NumVertices = Geometry.GetBinding()->NumVertices;
 		if (!UniformBuffer || !UniformBuffer->GetRHI()) return {};
-		Binding->UniformBuffer = UniformBuffer->GetRHI();
-		auto Record = Geometry.WithBinding(std::move(Binding));
-		if (!Record) return {};
-		Cached = {Geometry.GetRecordId(), std::move(*Record)};
+		Cached = {Geometry.GetRecordId(), Geometry.WithSplineUniform(UniformBuffer->GetRHI())};
 		return Cached.Record;
 	}
 }

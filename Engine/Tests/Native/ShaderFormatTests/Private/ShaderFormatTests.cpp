@@ -49,7 +49,6 @@ namespace Durin
 		EXPECT_NE(Published.value().GetShaderIdentity(), Library.value().GetShaderIdentity());
 		EXPECT_EQ(Binary.value().GetShaderIdentity(), Library.value().GetShaderIdentity());
 		EXPECT_EQ(Library.value()->Reflection.ResourceBindings, Bindings);
-		EXPECT_EQ(Library.value()->Reflection.StaticSlotLayoutId, Published.value()->Reflection.StaticSlotLayoutId);
 		Shader.CodeFormat = EShaderCodeFormat::MslSource;
 		EXPECT_FALSE(ShaderFormat::FinalizeShaderCode(Shader));
 		Shader.CodeFormat = EShaderCodeFormat::MetalLibrary;

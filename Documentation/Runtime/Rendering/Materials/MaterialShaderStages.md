@@ -270,7 +270,7 @@ and resource indices by shader name. ShaderBuild annotates reflected members
 before publishing the stage identity. Material assembly validates these
 annotations without modifying the published reflection. Each
 `FMaterialCompiledShader` pairs its variant and dependency hashes with a
-published stage. Incremental reuse shares that stage with the prior map. Cooked map schema 10
+published stage. Incremental reuse shares that stage with the prior map. Cooked map schema 12
 preserves those annotations and checks them against the current schema before
 publication. Shader instances use their owning map to access stage data. Their
 material layouts retain direct material resources and fullscreen view constants.
@@ -367,7 +367,7 @@ inherited records without a stored program. Cooked publication transfers
 stage metadata to the shared map resource and discards the temporary stage
 records. Completeness follows the finalized slots and required variants.
 The runtime program inventory excludes material shader types. Library
-schema 15 requires rebuilding cooked packages together.
+schema 17 requires rebuilding cooked packages together.
 Reload replaces the publication as a unit. Retained selections keep their
 original map content alive through draw recording.
 

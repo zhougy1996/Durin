@@ -69,7 +69,7 @@ namespace Durin
 		auto operator==(const FShaderConstantMember&) const -> bool = default;
 	};
 
-	enum class ERHIUniformBufferStaticSlot : uint8 { InstanceCulling, View, Scene, BasePass, SingleLayerWater, HitProxy, Count };
+	enum class ERHIUniformBufferStaticSlot : uint8 { View, Scene, BasePass, SingleLayerWater, HitProxy, Count };
 
 	// INDEX_NONE_U32 selects the uniform constants. Other indices address the resource table.
 	struct FShaderStaticUniformMember
@@ -99,6 +99,5 @@ namespace Durin
 	struct FShaderReflectionData
 	{
 		std::vector<FShaderResourceBinding> ResourceBindings;
-		uint64 StaticSlotLayoutId = 0;
 	};
 }

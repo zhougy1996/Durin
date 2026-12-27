@@ -86,11 +86,6 @@ namespace Durin
 		RENDERER_API void SelectLOD(std::span<const FMeshLODSelectionEntry> LODs, bool bForceLOD0);
 	};
 
-	struct FDynamicMeshElements
-	{
-		std::vector<FDynamicMeshBatch> Batches;
-		bool bResourceFailure = false;
-	};
 	enum class ERenderPreparationMode : uint8;
 	struct FDrawCommandRelevancePacket;
 	struct FStaticMeshRenderObservations;
@@ -105,12 +100,11 @@ namespace Durin
 	struct FPrimitiveViewWork
 	{
 		FPrimitiveViewRelevance Flags;
-		bool bHasCachedCommands = false;
 		bool bAllowInstanceRanges = true;
 		uint64 PublicationRevision = 0;
 		std::vector<FPublishedMeshBuildRequest> UncachedMeshes;
 		FMeshViewPreparationFact ViewFact;
-		std::shared_ptr<FDynamicMeshElements> Dynamic;
+		std::shared_ptr<const FMeshBatchCollector> Dynamic;
 	};
 
 	// Borrowed until frame construction consumes this view's gathered elements.
@@ -182,7 +176,7 @@ namespace Durin
 		size_t InvalidBoundsFallbacks = 0;
 
 		RENDERER_API void AddPrimitive(const FPrimitiveSceneInfo& Info, const FSceneView& View,
-			FProjectedScreenSizeResult Projected, uint16 CachedPasses, bool bAllowInstanceRanges);
+			FProjectedScreenSizeResult Projected, bool bAllowInstanceRanges);
 		// Selection borrows Builds until the cascade has consumed its requests.
 		RENDERER_API bool AppendToSelection(const FSceneView& View, FSceneVisibilityResult& Selection);
 	};

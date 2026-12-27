@@ -201,15 +201,10 @@ namespace Durin::RendererPrivate
 	auto FParallelMeshDrawCommandPass::BuildRenderingCommands(FRDGBuilder& Graph, FInstanceCullingDrawParams& Output) -> bool
 	{
 		if (SetupGraph != &Graph || bCommandsBuilt) return false;
-		// A potentially oversized slice needs exact counts before RDG fixes the bindings.
-		const bool Defer = SetupTask.IsValid() && InstanceCullingContext.CanDefer(MaxInstances);
-		if (!Defer)
-		{
-			WaitForSetupTask();
-			if (!bValidIds) return false;
-		}
+		const bool Defer = SetupTask.IsValid() && InstanceCullingContext.UsesGeneratedIds();
+		if (!Defer) WaitForSetupTask();
 		bCommandsBuilt = InstanceCullingContext.BuildRenderingCommands(Graph, Output,
-			Defer ? SetupTask : Tasks::FTask{}, Defer ? static_cast<uint32>(MaxInstances) : 0);
+			Defer ? SetupTask : Tasks::FTask{});
 		return bCommandsBuilt;
 	}
 
@@ -229,64 +224,31 @@ namespace Durin::RendererPrivate
 			OverrideArgs, StartIndex, NumMeshDrawCommands, Commands, StateCache, Statistics);
 	}
 
-	void FParallelMeshDrawCommandPass::DispatchPassSetup(uint32 NumDynamicElements, TMoveOnlyFunction<void()> Generate, uint64 NumDynamicInstances)
+	void FParallelMeshDrawCommandPass::DispatchPassSetup(uint32 NumDynamicElements, TMoveOnlyFunction<void()> Generate)
 	{
 		require(!SetupGraph && !SetupTask.IsValid());
 		MaxNumDraws = static_cast<uint32>(VisibleMeshDrawCommands.size()) + NumDynamicElements;
-		// Freeze an upper bound before workers append dynamic inputs or reorder cached rows.
-		MaxInstances = NumDynamicElements && !NumDynamicInstances ? UINT64_MAX : NumDynamicInstances;
-		for (const auto& Instance : Instances)
-		{
-			if (!Instance.SceneData.HasInstanceId() || MaxInstances > UINT32_MAX / sizeof(uint32))
-			{
-				MaxInstances = UINT64_MAX;
-				break;
-			}
-			MaxInstances += std::max({1u, Instance.Metadata.InstanceCount, Instance.SceneData.GetInstanceCountOverride()});
-		}
 		auto Setup = [this, Generate = std::move(Generate)]() mutable {
 			DURIN_PROFILE_CPU_ZONE_NAMED("Renderer.MeshPassSetup");
 			if (Generate) Generate();
 			auto& Visible = VisibleMeshDrawCommands;
-			// Cached and successful dynamic elements append one source per visible command.
-			require(Visible.size() == Instances.size());
-			for (size_t Index = 0; Index < Visible.size(); ++Index)
-			{
-				auto& Item = Visible[Index];
-				check(Item.FirstInstanceInput == Index);
-				const auto& Source = Instances[Index];
-				Item.BasePass = Source.Metadata.BasePass;
-				Item.bSpline = Source.Metadata.bSpline;
-				Item.NumInstances = Source.SceneData.GetInstanceCountOverride();
-			}
+			NumSourceDraws = static_cast<uint32>(Visible.size());
 			if (Pass != EMeshPipelinePass::ShadowDepth)
 			{
 				// Dynamic builds and cached commands share a single pass order.
-				const auto Less = [&](const FVisibleMeshDrawCommand& A, const FVisibleMeshDrawCommand& B) {
+				const auto Less = [](const FVisibleMeshDrawCommand& A, const FVisibleMeshDrawCommand& B) {
 					if (A.BasePass != B.BasePass) return A.BasePass < B.BasePass;
-					const auto& X = Instances[A.FirstInstanceInput];
-					const auto& Y = Instances[B.FirstInstanceInput];
 					if (A.BasePass == EMeshBasePass::Translucent)
 					{
-						if (X.SortDepth != Y.SortDepth) return X.SortDepth > Y.SortDepth;
-						if (X.PrimitiveId != Y.PrimitiveId) return X.PrimitiveId < Y.PrimitiveId;
-						if (X.SectionId != Y.SectionId) return X.SectionId < Y.SectionId;
+						if (A.SortDepth != B.SortDepth) return A.SortDepth > B.SortDepth;
+						if (A.PrimitiveId != B.PrimitiveId) return A.PrimitiveId < B.PrimitiveId;
+						if (A.SectionId != B.SectionId) return A.SectionId < B.SectionId;
 					}
 					else if (A.StateBucketId != B.StateBucketId) return A.StateBucketId < B.StateBucketId;
-					return A.FirstInstanceInput < B.FirstInstanceInput;
+					return false;
 				};
 				if (!std::ranges::is_sorted(Visible, Less))
-				{
-					std::ranges::sort(Visible, Less);
-					std::vector<FMeshDrawInstance> Ordered;
-					Ordered.reserve(Visible.size());
-					for (auto& Item : Visible)
-					{
-						Ordered.push_back(std::move(Instances[Item.FirstInstanceInput]));
-						Item.FirstInstanceInput = static_cast<uint32>(Ordered.size() - 1);
-					}
-					Instances = std::move(Ordered);
-				}
+					std::ranges::stable_sort(Visible, Less);
 			}
 		};
 		if ((!NumDynamicElements && MaxNumDraws < 2) || !IsTaskSchedulerRunning()) Setup();
@@ -307,15 +269,7 @@ namespace Durin::RendererPrivate
 		InstanceCullingContext = std::move(Culling);
 		auto Setup = [this, &Submission, bMerge, InstanceCount] {
 			DURIN_PROFILE_CPU_ZONE_NAMED("Renderer.InstanceSetup");
-			bValidIds = InstanceCullingContext.SetupDrawCommands(VisibleMeshDrawCommands, Instances, Submission, bMerge, InstanceCount);
-			for (const auto& Item : VisibleMeshDrawCommands)
-				++BasePassRanges[static_cast<uint32>(Item.BasePass)].NumCommands;
-			uint32 Cursor = 0;
-			for (auto& Range : BasePassRanges)
-			{
-				Range.FirstCommand = Cursor;
-				Cursor += Range.NumCommands;
-			}
+			InstanceCullingContext.SetupDrawCommands(VisibleMeshDrawCommands, Submission, bMerge, InstanceCount);
 			bFinalized = true;
 		};
 		// RDG drains the continuation on abandonment. The submission also owns the later ID upload.

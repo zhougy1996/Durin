@@ -1,5 +1,4 @@
 #include "Renderers/CachedMeshDrawCommands.h"
-#include "Renderers/MeshDrawCommandMetadata.h"
 #include "PSOPrecache.h"
 #include "SceneInfo.h"
 #include "Scene.h"
@@ -30,6 +29,8 @@ namespace Durin::RendererPrivate
 		auto MatchesStreamsAndBindings(const FMeshDrawCommand& A, const FMeshDrawCommand& B) -> bool
 		{
 			return A.IndexBuffer == B.IndexBuffer && A.IndexBufferOffset == B.IndexBufferOffset
+				&& A.bHasInstanceStreams == B.bHasInstanceStreams
+				&& A.PrimitiveIdStreamIndex == B.PrimitiveIdStreamIndex
 				&& A.DepthBias == B.DepthBias && A.VertexStreams == B.VertexStreams
 				&& A.VertexBindings == B.VertexBindings && A.FragmentBindings == B.FragmentBindings;
 		}
@@ -55,6 +56,8 @@ namespace Durin::RendererPrivate
 	auto FMeshDrawCommand::GetDynamicInstancingHash() const -> uint32
 	{
 		size_t Hash = CachedPipelineId.GetHash();
+		Combine(Hash, PrimitiveIdStreamIndex);
+		Combine(Hash, bHasInstanceStreams);
 		Combine(Hash, BindingHash(VertexBindings)); Combine(Hash, BindingHash(FragmentBindings));
 		Combine(Hash, reinterpret_cast<uintptr_t>(IndexBuffer)); Combine(Hash, IndexBufferOffset);
 		for (const auto& Stream : VertexStreams)
@@ -71,13 +74,6 @@ namespace Durin::RendererPrivate
 		}, DrawParameters);
 		for (float Bias : DepthBias) Combine(Hash, std::hash<float>{}(Bias));
 		return uint32(Hash) ^ uint32(Hash >> 32);
-	}
-
-	auto FMeshDrawCommand::GetStateBucketHash(const FVertexDeclarationElementList& Elements) const -> std::optional<uint32>
-	{
-		const auto Count = std::visit([](const auto& Args) { return Args.InstanceCount; }, DrawParameters);
-		if (!HasSingleInstanceGeometry(Count, Elements)) return std::nullopt;
-		return GetDynamicInstancingHash();
 	}
 
 	auto FStateBucketMap::Acquire(FMeshDrawCommand&& Draw, uint32 Hash) -> int32

@@ -130,26 +130,6 @@ namespace Durin::RHICommandListTest
 		EXPECT_EQ(GDynamicRHI->RHIGetPipelineStateCache()->GetStatistics().NativeRequests, 0u);
 	}
 
-	TEST_F(FRHIPipelineCacheTests, GraphicsStagesMustAgreeOnSharedArraySize)
-	{
-		FTestGraphicsPipeline Draw;
-		const auto Stage = [](EShaderFrequency Frequency, uint32 Count) {
-			FShaderReflectionData Reflection;
-			const auto ShaderFrequency = Frequency;
-			const auto Visibility = Frequency == EShaderFrequency::Vertex ? EShaderStageFlags::Vertex : EShaderStageFlags::Fragment;
-			Reflection.ResourceBindings.push_back({.Name = "Textures", .StageFlags = Visibility,
-				.SetIndex = 2, .BindingIndex = 7, .Type = ERHIBindingType::Texture, .ArraySize = Count});
-			return MakeRefCount<FTestShader>(Durin::Testing::MakeTestShaderCode(ShaderFrequency, {}, std::move(Reflection)));
-		};
-		Draw.Vertex = Stage(EShaderFrequency::Vertex, 3);
-		Draw.Fragment = Stage(EShaderFrequency::Fragment, 3);
-		Draw.Initializer.BoundShaders = {Draw.Vertex, Draw.Fragment};
-		EXPECT_TRUE(Draw.Initializer.BoundShaders.HasCompatibleBindings());
-		Draw.Fragment = Stage(EShaderFrequency::Fragment, 5);
-		Draw.Initializer.BoundShaders.FragmentShader = Draw.Fragment;
-		EXPECT_FALSE(Draw.Initializer.BoundShaders.HasCompatibleBindings());
-	}
-
 	TEST_F(FRHIPipelineCacheTests, DistinctRasterStatesSeparatePipelinesWhileEquivalentDeclarationsShareCompilation)
 	{
 		FThreadEvent Entered, Release;

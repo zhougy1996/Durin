@@ -71,7 +71,7 @@ Compiled stages retain immutable code and opaque, versioned target metadata.
 ShaderFormat validates reflected bindings directly and owns the Metal metadata
 codec. ShaderBuild assigns stage spaces during compilation. RenderCore
 allocates no native slots.
-DSHD v12, shared compiler output v13, and DSLB v15 preserve those bytes.
+DSHD v14, shared compiler output v15, and DSLB v17 preserve those bytes.
 ShaderFormat publishes complete identity for the final compiler output and
 verifies it when external data is read. The identity covers target
 settings, format version, stage/group size, binary entry point, code, logical

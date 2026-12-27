@@ -2,7 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "Renderers/GraphicsMinimalPipelineState.h"
-#include "Renderers/MeshDrawCommandMetadata.h"
+#include "Renderers/MeshPassTypes.h"
 #include "RDG/RDGParameters.h"
 
 #include "Materials/MaterialRenderProxy.h"
@@ -20,7 +20,6 @@ namespace Durin
 		HitProxy,
 	};
 
-	class FRHIShaderParameterBatch;
 	namespace RendererPrivate
 	{
 		struct FMeshDrawCommandPassStats;
@@ -30,8 +29,6 @@ namespace Durin
 
 	class FRHICommandList;
 	class FRHIParallelRenderPassInfo;
-	template<typename T> class TRDGUniformBufferRef;
-	struct FInstanceIdShaderParameters;
 	struct FShaderBindingState
 	{
 		FRHIShader* Shader = nullptr;
@@ -49,7 +46,6 @@ namespace Durin
 	// any contributing pass or scene draw, or after foreign RHI state changes.
 	struct FMeshDrawCommandStateCache
 	{
-		RENDERER_API auto SelectInstanceIdUniform(FRHICommandList& Commands, TRDGUniformBufferRef<FInstanceIdShaderParameters> Ids) -> bool;
 		uint32 DrawCalls = 0;
 		RendererPrivate::FGraphicsMinimalPipelineStateId PipelineId;
 		const FRHICommandList* CommandList = nullptr;

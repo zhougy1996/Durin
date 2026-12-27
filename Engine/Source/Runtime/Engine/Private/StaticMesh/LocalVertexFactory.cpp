@@ -8,6 +8,7 @@
 
 namespace Durin
 {
+	static constexpr uint8 LocalPrimitiveIdStream = 4;
 	class FSplineMeshVertexFactoryShaderParameters
 	{
 	public:
@@ -102,38 +103,7 @@ namespace Durin
 				EVertexElementType::Float2, 3 + Channel, sizeof(FStaticMeshTexcoordVertex));
 		Elements[7] = FVertexElement(3, offsetof(FStaticMeshColorVertex, Color), EVertexElementType::UByte4N,
 			7, sizeof(FStaticMeshColorVertex));
-	}
-
-	auto FLocalVertexFactory::GetDeclarationElements() const
-		-> FVertexDeclarationElementList
-	{
-		FVertexDeclarationElementList Elements{};
-		if (Data.NumVertices == 0
-			|| !Data.PositionComponent.IsValid()
-			|| !Data.ColorComponent.IsValid()
-			|| !std::ranges::all_of(
-				Data.TangentBasisComponents,
-				[](const FVertexStreamComponent& Component) {
-					return Component.IsValid();
-				})
-			|| !std::ranges::all_of(
-				Data.TextureCoordinates,
-				[](const FVertexStreamComponent& Component) {
-					return Component.IsValid();
-				}))
-		{
-			return Elements;
-		}
-		Elements[0] = Data.PositionComponent.ToVertexElement();
-		Elements[1] = Data.TangentBasisComponents[0].ToVertexElement();
-		Elements[2] = Data.TangentBasisComponents[1].ToVertexElement();
-		for (uint8 Channel = 0; Channel < MaxStaticMeshUVChannels; ++Channel)
-		{
-			Elements[3 + Channel] =
-				Data.TextureCoordinates[Channel].ToVertexElement();
-		}
-		Elements[7] = Data.ColorComponent.ToVertexElement();
-		return Elements;
+		Elements[8] = FVertexFactoryInputBinding::PrimitiveIdElement(LocalPrimitiveIdStream);
 	}
 
 	auto FLocalVertexFactory::IsDataValid() const -> bool
@@ -187,11 +157,10 @@ namespace Durin
 	}
 
 	auto FLocalVertexFactory::InitRHI(
-		FRHICommandListBase& RHICmdList) -> void
+		FRHICommandListBase&) -> void
 	{
 		check(IsInRenderingThread());
 		if (!IsDataValid()) return;
-		SetDeclarationElements(GetDeclarationElements());
 		SetStreams({
 			{
 				.StreamIndex = Data.PositionComponent.StreamIndex,
@@ -223,7 +192,9 @@ namespace Durin
 				.Offset = 0,
 				.Stride = Data.ColorComponent.Stride,
 			}});
-		FVertexFactory::InitRHI(RHICmdList);
+		FVertexDeclarationElementList Elements{};
+		GetPSOPrecacheVertexFetchElements(EVertexInputStreamType::Default, Elements);
+		InitDeclaration(Elements, LocalPrimitiveIdStream);
 	}
 
 	auto FLocalVertexFactory::BindPositionStream(

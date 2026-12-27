@@ -13,22 +13,24 @@
 
 namespace Durin
 {
+	class FMeshBatchCollector;
 	namespace RendererPrivate
 	{
 		struct FParallelMeshDrawCommandPass;
 		struct FDynamicMeshCommandBuildContext;
 
-		inline auto SelectMeshPassForView(ERenderPreparationMode Mode, bool Deferred, bool Sky,
-			EMeshBasePass Bucket, bool Water) -> EMeshPipelinePass
+		inline auto SelectMeshPassMaskForView(ERenderPreparationMode Mode, bool Deferred, bool Sky,
+			EMeshBasePass Bucket, bool Water) -> uint64
 		{
 			using P = EMeshPipelinePass;
-			if (Mode == ERenderPreparationMode::ShadowDepth) return P::ShadowDepth;
-			if (Mode == ERenderPreparationMode::HitProxy) return P::HitProxy;
-			if (Mode == ERenderPreparationMode::SkyCapture) return P::Sky;
-			if (Sky) return Deferred ? P::HybridSky : P::Sky;
-			if (!Deferred) return P::Forward;
-			if (Bucket == EMeshBasePass::Translucent) return P::SortedTranslucency;
-			return Water ? P::SingleLayerWater : P::GBuffer;
+			if (Mode == ERenderPreparationMode::ShadowDepth) return MeshPassMask(P::ShadowDepth);
+			if (Mode == ERenderPreparationMode::HitProxy) return MeshPassMask(P::HitProxy);
+			if (Mode == ERenderPreparationMode::SkyCapture) return Sky ? MeshPassMask(P::Sky) : 0;
+			if (Sky) return MeshPassMask(Deferred ? P::HybridSky : P::Sky);
+			if (!Deferred) return MeshPassMask(P::Forward);
+			if (Bucket == EMeshBasePass::Translucent) return MeshPassMask(P::SortedTranslucency);
+			return Water ? MeshPassMask(P::SingleLayerWater) | MeshPassMask(P::SingleLayerWaterDepth)
+				: MeshPassMask(P::GBuffer);
 		}
 	}
 
@@ -73,13 +75,9 @@ namespace Durin
 		size_t OpaqueTriangles = 0;
 		size_t MaskedTriangles = 0;
 		size_t TranslucentTriangles = 0;
-		size_t Withheld = 0;
 		size_t DynamicBuilds = 0;
 		size_t PersistentCommandHits = 0;
 		size_t PersistentCommandMisses = 0;
-		size_t ResourcePreparationAttemptedDraws = 0;
-		size_t ResourcePreparationSuccessfulDraws = 0;
-		size_t ResourcePreparationRejectedDraws = 0;
 		size_t AttemptedDraws = 0;
 		size_t SuccessfulDraws = 0;
 		size_t NativeDrawSubmissions = 0;
@@ -120,7 +118,6 @@ namespace Durin
 		using FMeshPassPtr = std::unique_ptr<RendererPrivate::FParallelMeshDrawCommandPass, FMeshPassDeleter>;
 		RENDERER_API auto Get(RendererPrivate::EMeshPipelinePass Pass) -> RendererPrivate::FParallelMeshDrawCommandPass&;
 		RENDERER_API auto Get(RendererPrivate::EMeshPipelinePass Pass) const -> const RendererPrivate::FParallelMeshDrawCommandPass&;
-		void ReduceDynamicMeshStats();
 		uint64 LitMeshPassMask = 0;
 		RendererPrivate::FMeshDrawCommandPassStats* GBufferPassStats = nullptr;
 		auto Find(RendererPrivate::EMeshPipelinePass Pass) -> RendererPrivate::FParallelMeshDrawCommandPass*
@@ -129,7 +126,8 @@ namespace Durin
 		}
 		FGPUSceneView GPUSceneView;
 		std::shared_ptr<const FSkyLightingGeneration> Environment;
-		std::vector<std::shared_ptr<const struct FDynamicMeshElements>> DynamicMeshes;
+		// Draw commands borrow vertex and index buffers until recording completes.
+		std::vector<std::shared_ptr<const FMeshBatchCollector>> DynamicCollectors;
 		FStaticMeshRenderObservations Observations;
 		std::unique_ptr<RendererPrivate::FDynamicMeshCommandBuildContext, FMeshPassDeleter> DynamicCommands;
 		// Drain pass tasks before releasing their batch inputs on early exits.

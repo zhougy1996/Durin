@@ -499,7 +499,7 @@ TEST_F(FRendererSceneContractTests, DirectionalShadowPassAcceptsSharedGPUSceneRe
 	for (size_t Index = 0; Index < Buffers.size(); ++Index)
 	{
 		const auto Buffer = MakeRefCount<FRHIBuffer>(FRHIBufferCreateDesc::Create("ShadowRead", 64, 4,
-			EBufferUsageFlags::StructuredBuffer | EBufferUsageFlags::ShaderResource));
+			EBufferUsageFlags::StructuredBuffer | EBufferUsageFlags::ShaderResource | EBufferUsageFlags::VertexBuffer));
 		Buffers[Index] = Graph.RegisterExternalBuffer(Buffer, std::format("ShadowRead{}", Index),
 			ERHIAccess::GraphicsShaderRead, ERHIAccess::GraphicsShaderRead);
 	}
@@ -513,10 +513,10 @@ TEST_F(FRendererSceneContractTests, DirectionalShadowPassAcceptsSharedGPUSceneRe
 		Scene.GPUSceneInstancePayloadData = Graph.CreateSRV({Buffers[2], 0, 64});
 		Scene.GPUSceneNumAllocatedPrimitives = 10 + uint32(Index);
 		Cascade.Scene = Graph.CreateUniformBuffer(Scene);
-		Cascade.InstanceIds[0] = Graph.CreateUniformBuffer(FInstanceIdShaderParameters{Graph.CreateSRV({Buffers[3 + Index], 0, 64})});
+		Cascade.InstanceIds = {Buffers[3 + Index], 0, 64};
 	}
 	EXPECT_TRUE(Resources[1].InstanceCulling.Scene->GPUScenePrimitiveSceneData);
-	EXPECT_TRUE(Resources[2].InstanceCulling.InstanceIds[0]->GPUSceneInstanceIds);
+	EXPECT_TRUE(Resources[2].InstanceCulling.InstanceIds.GetBuffer());
 	for (size_t Index = 0; Index < Resources.size(); ++Index)
 		EXPECT_EQ(Resources[Index].InstanceCulling.Scene->GPUSceneNumAllocatedPrimitives, 10u + Index);
 	// The same resource must still be declared by every consuming logical pass.
@@ -536,7 +536,7 @@ TEST_F(FRendererSceneContractTests, DirectionalShadowPassAcceptsSharedGPUSceneRe
 	for (const auto& Use : Fields)
 	{
 		EXPECT_EQ(Use.Use, ERDGUse::Read);
-		EXPECT_EQ(Use.Access, ERHIAccess::GraphicsShaderRead);
+		EXPECT_EQ(Use.Access, Use.ResourceId < 3 ? ERHIAccess::GraphicsShaderRead : ERHIAccess::VertexBufferRead);
 		EXPECT_EQ(Use.BufferSize, 64u);
 		EXPECT_EQ(Use.BufferOffset, 0u);
 		if (Use.ResourceId < 3)
@@ -1736,13 +1736,25 @@ TEST_F(FRendererSceneContractTests, LocalLightGridSeparatesScreenAndDepthAndHono
 	EXPECT_TRUE(SpotInfo.ShouldRenderLight(View));
 }
 
+namespace
+{
+	class FPublicationTestDeclaration final : public Durin::FRHIVertexDeclaration
+	{
+	public:
+		Durin::FVertexDeclarationElementList Elements{};
+		auto GetElements() const -> const Durin::FVertexDeclarationElementList& override { return Elements; }
+	};
+}
+
 TEST_F(FRendererSceneContractTests, CollectsIndependentGeometrySnapshotsTransactionally)
 {
 	using namespace Durin;
 	class alignas(64) FTestBinding final : public FVertexFactoryInputBinding
 	{
 	public:
-		explicit FTestBinding(int& InDestructions) : Destructions(InDestructions) {}
+		FTestBinding(int& InDestructions, FVertexDeclarationRHIRef Declaration)
+			: FVertexFactoryInputBinding(Declaration, {{0, new FRHIBuffer(
+				FRHIBufferCreateDesc::CreateVertex("CollectionContract", 36)), 0, 12}}), Destructions(InDestructions) {}
 		~FTestBinding() override { ++Destructions; }
 		auto GetType() const -> const FVertexFactoryType& override { return *FStaticMeshBatchBinding::StaticType(); }
 	private:
@@ -1750,61 +1762,57 @@ TEST_F(FRendererSceneContractTests, CollectsIndependentGeometrySnapshotsTransact
 	};
 	int Destructions = 0;
 	{
-		auto Binding = std::make_shared<const FTestBinding>(Destructions);
+		auto* Declaration = new FPublicationTestDeclaration;
+		Declaration->Elements[0] = FVertexElement(0, 0, EVertexElementType::Float3, 0, 12);
+		auto Binding = std::make_shared<const FTestBinding>(Destructions, Declaration);
 		FDynamicMeshBatch Batch{{
 			.PrimitiveId = FPrimitiveComponentId(77),
 			.BatchId = 5,
 			.WorldBounds = FBox({-1.0, -1.0, -1.0}, {1.0, 1.0, 1.0}),
 			.Binding = Binding}};
 		FMeshBatchCollector Collector(EMeshCollectionPurpose::Receiver);
-		EXPECT_EQ(Collector.Add(Batch), EGeometrySubmissionOutcome::Empty);
-		EXPECT_EQ(Collector.GetOutcomeCount(EGeometrySubmissionOutcome::Empty), 1u);
+		Collector.Add(Batch);
 		FMeshBatchElement Element{
 			.ElementId = 8,
-			.Draw = {.bIndexed = false, .ElementCount = 3},
-			.Vertices = {
-				.Buffer = new FRHIBuffer(FRHIBufferCreateDesc::CreateVertex("CollectionContract", 36)),
-				.Range = {36, 0, 12, 12}}};
+			.Draw = {.bIndexed = false, .ElementCount = 3}};
 		Batch.Elements.push_back(Element);
 		Batch.Elements.push_back(Element);
 		Batch.Elements.back().ElementId = 9;
-		ASSERT_EQ(Collector.Validate(Batch), EGeometrySubmissionOutcome::Submitted);
 		Batch.WorldBounds.Min.x = 2.0;
-		EXPECT_EQ(Collector.Validate(Batch), EGeometrySubmissionOutcome::InvalidSubmission);
+		Collector.Add(Batch);
 		Batch.WorldBounds.Min.x = -1.0;
 		for (auto* Data : {&Batch.CustomPrimitiveData, &Batch.CustomInstanceData})
 		{
 			Data->Values.back() = std::numeric_limits<float>::quiet_NaN();
-			EXPECT_EQ(Collector.Validate(Batch), EGeometrySubmissionOutcome::InvalidSubmission);
+			Collector.Add(Batch);
 			Data->Values.back() = 0.f;
 		}
 		EXPECT_TRUE(Collector.GetBatches().empty());
-		EXPECT_EQ(Collector.GetOutcomeCount(EGeometrySubmissionOutcome::Submitted), 0u);
-		EXPECT_EQ(Collector.Add(Batch), EGeometrySubmissionOutcome::Submitted);
-		EXPECT_EQ(Collector.Validate(Batch), EGeometrySubmissionOutcome::InvalidSubmission);
-		EXPECT_EQ(Collector.Add(Batch), EGeometrySubmissionOutcome::InvalidSubmission);
+		Batch.Elements.insert(Batch.Elements.begin() + 1, FMeshBatchElement{.ElementId = 10});
+		Collector.Add(Batch);
+		ASSERT_EQ(Collector.GetBatches().size(), 1u);
+		const auto& Accepted = Collector.GetBatches().front().Elements;
+		ASSERT_EQ(Accepted.size(), 2u);
+		EXPECT_EQ(Accepted[0].ElementId, 8u);
+		EXPECT_EQ(Accepted[1].ElementId, 9u);
+		Collector.Add(Batch);
 		Batch.BatchId = 6;
 		Batch.Elements.back().Draw.ElementCount = 6;
-		EXPECT_EQ(Collector.Add(Batch), EGeometrySubmissionOutcome::InvalidSubmission);
+		Collector.Add(Batch);
 		EXPECT_EQ(Collector.GetBatches().size(), 1u);
 		EXPECT_EQ(Collector.GetNumDynamicPrimitives(), 1u);
 		Batch.Elements.back().Draw.ElementCount = 3;
-		Batch.Elements.back().Vertices.Buffer = nullptr;
-		EXPECT_EQ(Collector.Add(Batch), EGeometrySubmissionOutcome::ResourceFailure);
-		Batch.Elements.back().Vertices.Buffer = new FRHIBuffer(
-			FRHIBufferCreateDesc::CreateIndex("WrongVertexUsage", 36, 4));
-		EXPECT_EQ(Collector.Add(Batch), EGeometrySubmissionOutcome::InvalidSubmission);
-		Batch.Elements.back().Vertices = Element.Vertices;
 		Batch.bUseForMaterial = false;
-		EXPECT_EQ(Collector.Add(Batch), EGeometrySubmissionOutcome::Excluded);
+		Collector.Add(Batch);
 		Batch.bUseForMaterial = true;
 		Batch.LocalToWorld = FMatrix(0.0);
-		EXPECT_EQ(Collector.Add(Batch), EGeometrySubmissionOutcome::InvalidSubmission);
+		Collector.Add(Batch);
 		Batch.LocalToWorld = FMatrix(1.0);
-		EXPECT_EQ(Collector.Add(Batch), EGeometrySubmissionOutcome::Submitted);
+		ASSERT_EQ(Collector.GetBatches().size(), 1u);
+		Collector.Add(Batch);
 		Batch.WorldBounds = {};
 		Batch.BatchId = 7;
-		EXPECT_EQ(Collector.Add(Batch), EGeometrySubmissionOutcome::InvalidSubmission);
+		Collector.Add(Batch);
 		Batch = {};
 		Binding.reset();
 		EXPECT_EQ(Destructions, 0);
@@ -1820,34 +1828,29 @@ TEST_F(FRendererSceneContractTests, CollectsIndependentGeometrySnapshotsTransact
 
 namespace
 {
-	class FPublicationTestDeclaration final : public Durin::FRHIVertexDeclaration
-	{
-	public:
-		Durin::FVertexDeclarationElementList Elements;
-		auto GetElements() const -> const Durin::FVertexDeclarationElementList& override { return Elements; }
-	};
-
 	struct FGeometryPublicationFixture
 	{
-		Durin::FMeshGeometryElement Element;
+		Durin::FMeshBatchElement Element;
 		FGeometryPublicationFixture()
 		{
 			using namespace Durin;
 			Element.ElementId = 13;
 			Element.Draw = {.bIndexed = false, .ElementCount = 3};
-			Element.Vertices = {new FRHIBuffer(FRHIBufferCreateDesc::CreateVertex("PublishedGeometry", 36)), {36, 0, 12, 12}};
 		}
-		auto MakeBinding() const -> std::unique_ptr<Durin::FStaticMeshBatchBinding>
+		auto MakeBinding(bool bInstanced = false, uint16 Stride = 12, int32 PrimitiveId = -1) const -> std::unique_ptr<Durin::FStaticMeshBatchBinding>
 		{
 			using namespace Durin;
-			auto Binding = std::make_unique<FStaticMeshBatchBinding>();
 			auto* Declaration = new FPublicationTestDeclaration;
 			Declaration->Elements[0] = FVertexElement(0, 0, EVertexElementType::Float3, 0, 12);
-			Binding->Declaration = Declaration;
-			Binding->DeclarationElements = Declaration->Elements;
-			Binding->Streams = {{0, Element.Vertices.Buffer, 0, 12}};
-			Binding->NumVertices = 3;
-			return Binding;
+			std::vector<FVertexInputStream> Streams{{0, new FRHIBuffer(
+				FRHIBufferCreateDesc::CreateVertex("PublishedGeometry", 36)), 0, Stride}};
+			if (bInstanced)
+			{
+				constexpr auto Rate = FRHIVertexElementIdentity::EInputRate::Instance;
+				Declaration->Elements[1] = FVertexElement(1, 0, EVertexElementType::Float3, 1, 12, Rate);
+				Streams.push_back({1, Streams.front().VertexBuffer, 0, 12, Rate});
+			}
+			return std::make_unique<FStaticMeshBatchBinding>(Declaration, std::move(Streams), PrimitiveId);
 		}
 		~FGeometryPublicationFixture()
 		{
@@ -1863,32 +1866,106 @@ TEST_F(FRendererSceneContractTests, GeometryPublicationRejectsInvalidRangesInput
 {
 	using namespace Durin;
 	FGeometryPublicationFixture Fixture;
-	auto ExpectFailure = [](const FMeshGeometryRecord::FResult& Result, EGeometrySubmissionOutcome Outcome) {
-		EXPECT_FALSE(Result);
-		if (!Result) EXPECT_EQ(Result.error(), Outcome);
-	};
-	ExpectFailure(FMeshGeometryRecord::Publish({}, {Fixture.Element}), EGeometrySubmissionOutcome::ResourceFailure);
-	ExpectFailure(FMeshGeometryRecord::Publish(Fixture.MakeBinding(), {}), EGeometrySubmissionOutcome::Empty);
-	ExpectFailure(FMeshGeometryRecord::Publish(Fixture.MakeBinding(), {Fixture.Element, Fixture.Element}), EGeometrySubmissionOutcome::InvalidSubmission);
+	EXPECT_FALSE(FMeshGeometryRecord::Publish({}, {Fixture.Element}));
+	EXPECT_FALSE(FMeshGeometryRecord::Publish(Fixture.MakeBinding(), {}));
+	EXPECT_FALSE(FMeshGeometryRecord::Publish(Fixture.MakeBinding(), {Fixture.Element, Fixture.Element}));
 	auto Invalid = Fixture.Element;
 	Invalid.Draw.ElementCount = 6;
-	ExpectFailure(FMeshGeometryRecord::Publish(Fixture.MakeBinding(), {Invalid}), EGeometrySubmissionOutcome::InvalidSubmission);
-	Invalid = Fixture.Element;
-	Invalid.Vertices.Buffer = nullptr;
-	ExpectFailure(FMeshGeometryRecord::Publish(Fixture.MakeBinding(), {Invalid}), EGeometrySubmissionOutcome::ResourceFailure);
-	auto Binding = Fixture.MakeBinding();
-	Binding->Streams[0].Offset = 12;
-	ExpectFailure(FMeshGeometryRecord::Publish(std::move(Binding), {Fixture.Element}), EGeometrySubmissionOutcome::InvalidSubmission);
-	Binding = Fixture.MakeBinding();
-	Binding->DeclarationElements[0].Stride = 16;
-	ExpectFailure(FMeshGeometryRecord::Publish(std::move(Binding), {Fixture.Element}), EGeometrySubmissionOutcome::InvalidSubmission);
+	EXPECT_FALSE(FMeshGeometryRecord::Publish(Fixture.MakeBinding(), {Invalid}));
+	EXPECT_FALSE(FMeshGeometryRecord::Publish(Fixture.MakeBinding(false, 16), {Fixture.Element}));
+	EXPECT_FALSE(FMeshGeometryRecord::Publish(Fixture.MakeBinding(false, 12, 0), {Fixture.Element}));
+	auto* Declaration = new FPublicationTestDeclaration;
+	Declaration->Elements[0] = FVertexElement(0, 0, EVertexElementType::Float3, 0, 12);
+	Declaration->Elements[1] = FVertexElement(1, 0, EVertexElementType::Float3, 1, 12);
+	FBufferRHIRef Buffer = new FRHIBuffer(FRHIBufferCreateDesc::CreateVertex("AuxiliaryInput", 72));
+	std::vector<FVertexInputStream> Streams{{0, Buffer, 0, 12}, {1, Buffer, 36, 12}};
+	// Only two complete vertices fit within the auxiliary stream's logical end.
+	Streams.back().BufferBytes = 71;
+	EXPECT_FALSE(FMeshGeometryRecord::Publish(std::make_unique<FStaticMeshBatchBinding>(Declaration,
+		std::move(Streams)), {Fixture.Element}));
+	auto Instanced = Fixture.Element;
+	Instanced.Draw.FirstInstance = 2;
+	auto Record = FMeshGeometryRecord::Publish(Fixture.MakeBinding(true), {Instanced});
+	ASSERT_TRUE(Record);
+	EXPECT_TRUE(Record->GetBinding()->GetInput().HasInstanceData());
+	++Instanced.Draw.FirstInstance;
+	EXPECT_FALSE(FMeshGeometryRecord::Publish(Fixture.MakeBinding(true), {Instanced}));
 	Invalid = Fixture.Element;
 	Invalid.ElementId = 99;
 	Invalid.Draw.ElementCount = 0;
 	auto Published = FMeshGeometryRecord::Publish(Fixture.MakeBinding(), {Invalid, Fixture.Element});
 	ASSERT_TRUE(Published);
-	ASSERT_EQ((*Published)->GetElements().size(), 1u);
-	EXPECT_EQ((*Published)->GetElements()[0].ElementId, Fixture.Element.ElementId);
+	ASSERT_EQ(Published->GetElements().size(), 1u);
+	EXPECT_EQ(Published->GetElements()[0].ElementId, Fixture.Element.ElementId);
+}
+
+TEST_F(FRendererSceneContractTests, DynamicAndPublishedGeometryUseTheSameBatchTopology)
+{
+	using namespace Durin;
+	FGeometryPublicationFixture Fixture;
+	FDynamicMeshBatch Batch;
+	Batch.PrimitiveId = FPrimitiveComponentId(82);
+	Batch.WorldBounds = FBox(FVector3(-1.0), FVector3(1.0));
+	Batch.Binding = Fixture.MakeBinding();
+	Batch.Elements = {Fixture.Element};
+	FMeshBatchCollector Collector(EMeshCollectionPurpose::Receiver);
+	Batch.Elements.front().Draw.InstanceCount = 0;
+	Collector.Add(Batch);
+	Batch.Elements.front().Draw.InstanceCount = 1;
+	Batch.Elements.front().Draw.ElementCount = 2;
+	Collector.Add(Batch);
+	EXPECT_TRUE(Collector.GetBatches().empty());
+	Batch.TransientTopology = EGeometryTopology::LineList;
+	Collector.Add(Batch);
+	auto Record = FMeshGeometryRecord::Publish(Fixture.MakeBinding(), Batch.Elements, Batch.GetTopology());
+	ASSERT_TRUE(Record);
+	FDynamicMeshBatch Published;
+	Published.PrimitiveId = Batch.PrimitiveId;
+	Published.BatchId = 1;
+	Published.WorldBounds = Batch.WorldBounds;
+	Published.GeometryRecord = Record;
+	Published.Binding = Record->GetBinding();
+	Collector.Add(Published);
+	ASSERT_EQ(Collector.GetBatches().size(), 2u);
+	for (const auto& Mesh : Collector.GetBatches())
+		EXPECT_EQ(Mesh.GetTopology(), EGeometryTopology::LineList);
+}
+
+TEST_F(FRendererSceneContractTests, MeshBatchMaskLimitsDrawsAndCountsOnlyAdmittedDynamicPrimitives)
+{
+	using namespace Durin;
+	FGeometryPublicationFixture Fixture;
+	FDynamicMeshBatch Batch;
+	Batch.PrimitiveId = FPrimitiveComponentId(83);
+	Batch.WorldBounds = FBox(FVector3(-1.0), FVector3(1.0));
+	Batch.Binding = Fixture.MakeBinding();
+	Batch.Elements.assign(65, Fixture.Element);
+	for (size_t Index = 0; Index < Batch.Elements.size(); ++Index) Batch.Elements[Index].ElementId = Index;
+	auto Record = FMeshGeometryRecord::Publish(Fixture.MakeBinding(), Batch.Elements);
+	ASSERT_TRUE(Record);
+
+	FMeshBatchCollector Collector(EMeshCollectionPurpose::Receiver);
+	Collector.Add(Batch);
+	FDynamicMeshBatch Published;
+	Published.PrimitiveId = Batch.PrimitiveId;
+	Published.WorldBounds = Batch.WorldBounds;
+	Published.GeometryRecord = Record;
+	Published.Binding = Record->GetBinding();
+	Collector.Add(Published);
+	EXPECT_TRUE(Collector.GetBatches().empty());
+	EXPECT_EQ(Collector.GetNumDynamicPrimitives(), 0u);
+
+	// Empty elements consume no mask bits. A record can still hold more than one mask.
+	Batch.Elements.back().Draw.ElementCount = 0;
+	Collector.Add(std::move(Batch));
+	Published.BatchId = 1;
+	Published.SegmentIndex = 64;
+	Collector.Add(std::move(Published));
+	ASSERT_EQ(Collector.GetBatches().size(), 2u);
+	EXPECT_EQ(Collector.GetNumDynamicPrimitives(), 2u);
+	EXPECT_EQ(Collector.GetBatches()[0].GetNumElements(), 64u);
+	EXPECT_EQ(Collector.GetBatches()[1].GetNumElements(), 1u);
+	EXPECT_EQ(Collector.GetBatches()[1].GetElement(0).ElementId, 64u);
 }
 
 TEST_F(FRendererSceneContractTests, PublishedGeometryAdmissionRejectsMixedOrMismatchedSnapshots)
@@ -1900,55 +1977,31 @@ TEST_F(FRendererSceneContractTests, PublishedGeometryAdmissionRejectsMixedOrMism
 	FDynamicMeshBatch Batch;
 	Batch.PrimitiveId = FPrimitiveComponentId(81);
 	Batch.WorldBounds = FBox(FVector3(-1.0), FVector3(1.0));
-	Batch.GeometryRecord = *Published;
-	Batch.Binding = (*Published)->GetBinding();
+	Batch.GeometryRecord = Published;
+	Batch.Binding = Published->GetBinding();
 	FMeshBatchCollector Collector(EMeshCollectionPurpose::Receiver);
+	Batch.SegmentIndex = 1;
+	Collector.Add(Batch);
 	Batch.SegmentIndex = 0;
-	Batch.SegmentCount = 2;
-	EXPECT_EQ(Collector.Validate(Batch), EGeometrySubmissionOutcome::InvalidSubmission);
-	Batch.SegmentCount = 1;
 	Batch.Elements.emplace_back();
-	EXPECT_EQ(Collector.Add(Batch), EGeometrySubmissionOutcome::InvalidSubmission);
+	Collector.Add(Batch);
 	Batch.Elements.clear();
 	Batch.Binding = Fixture.MakeBinding();
-	EXPECT_EQ(Collector.Add(Batch), EGeometrySubmissionOutcome::InvalidSubmission);
-	Batch.Binding = (*Published)->GetBinding();
+	Collector.Add(Batch);
+	Batch.Binding = Published->GetBinding();
 	Batch.LocalToWorld = FMatrix(0.0);
-	EXPECT_EQ(Collector.Add(Batch), EGeometrySubmissionOutcome::InvalidSubmission);
+	Collector.Add(Batch);
 	Batch.LocalToWorld = FMatrix(1.0);
-	EXPECT_EQ(Collector.Add(Batch), EGeometrySubmissionOutcome::Submitted);
+	EXPECT_TRUE(Collector.GetBatches().empty());
+	Collector.Add(Batch);
 	ASSERT_EQ(Collector.GetBatches().size(), 1u);
 	EXPECT_TRUE(Collector.GetBatches()[0].Elements.empty());
-	const auto View = Collector.GetBatches()[0].GetElement(0);
-	EXPECT_EQ(&View.Draw, &(*Published)->GetElements()[0].Draw);
+	const auto& View = Collector.GetBatches()[0].GetElement(0);
+	EXPECT_EQ(&View.Draw, &Published->GetElements()[0].Draw);
 	Fixture.Element.Draw.ElementCount = 300;
 	EXPECT_EQ(View.Draw.ElementCount, 3u);
-	EXPECT_EQ(Collector.Add(Batch), EGeometrySubmissionOutcome::InvalidSubmission);
-}
-
-TEST_F(FRendererSceneContractTests, GeometryRebindingSharesStorageAndRetainsPriorRevision)
-{
-	using namespace Durin;
-	FGeometryPublicationFixture Fixture;
-	auto Published = FMeshGeometryRecord::Publish(Fixture.MakeBinding(), {Fixture.Element});
-	ASSERT_TRUE(Published);
-	const auto OldId = (*Published)->GetRecordId();
-	auto InvalidBinding = Fixture.MakeBinding();
-	InvalidBinding->Streams.clear();
-	auto Failed = (*Published)->WithBinding(std::move(InvalidBinding));
-	ASSERT_FALSE(Failed);
-	EXPECT_EQ(Failed.error(), EGeometrySubmissionOutcome::ResourceFailure);
-	EXPECT_EQ((*Published)->GetRecordId(), OldId);
-	auto Rebound = (*Published)->WithBinding(Fixture.MakeBinding());
-	ASSERT_TRUE(Rebound);
-	EXPECT_NE((*Rebound)->GetRecordId(), OldId);
-	EXPECT_EQ((*Rebound)->GetGeometryId(), (*Published)->GetGeometryId());
-	EXPECT_EQ((*Rebound)->GetElements().data(), (*Published)->GetElements().data());
-	EXPECT_NE((*Rebound)->GetBinding(), (*Published)->GetBinding());
-	std::weak_ptr<const FMeshGeometryRecord> Old = *Published;
-	Published->reset();
-	EXPECT_TRUE(Old.expired());
-	EXPECT_TRUE((*Rebound)->GetElements()[0].Vertices.IsValid());
+	Collector.Add(Batch);
+	EXPECT_EQ(Collector.GetBatches().size(), 1u);
 }
 
 TEST_F(FRendererSceneContractTests, PrimitiveCollectionHasAnEmptyDefault)

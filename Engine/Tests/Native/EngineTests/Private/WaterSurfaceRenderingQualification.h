@@ -483,7 +483,6 @@ static auto SingleLayerWaterSnapshotsAndKeepsNearestDepth(Durin::FRendererModule
 			EnqueueRenderCommand("StopObservingWater", [](FRHICommandListImmediate&) { SetViewRenderTelemetrySink(nullptr); });
 			FlushRenderingCommands();
 			EXPECT_EQ(Observed.Deferred.HybridDeferredEnabledViews, 1u);
-			EXPECT_EQ(Observed.StaticMesh.ReceiverDynamicBuilds, 0u);
 			EXPECT_EQ(Capture.Pixels, BedOnly.Pixels);
 			EXPECT_FALSE(std::ranges::any_of(Capture.Graph.Resources, [](const auto& R) { return R.Name.starts_with("Water."); }));
 		}

@@ -10,7 +10,6 @@
 #include "Tasks/TaskScheduler.h"
 #include "SceneInfo.h"
 #include "Renderers/ViewInfo.h"
-#include "Renderers/MeshPassProcessor.h"
 #include "Misc/Time.h"
 #include "Profiling/Profiling.h"
 
@@ -568,7 +567,6 @@ namespace Durin
 				bool bSucceeded = false;
 			};
 			std::vector<FRangeCounts> Ranges(Count);
-			const auto CachedPasses = RendererPrivate::FPassProcessorManager::GetCachedPassMask(EShadingPath::Deferred);
 			auto GatherRange = [&](uint64 Range) {
 				auto& Counts = Ranges[Range];
 				const size_t Begin = Range * ShadowPrimitivesPerPacket;
@@ -601,7 +599,7 @@ namespace Durin
 								Packet.InvalidBoundsFallbacks += Classification == EDirectionalShadowBoundsClassification::InvalidBoundsFallback;
 							}
 							Packet.AddPrimitive(Info, P.Shadow.CasterView, P.ScreenSize.Project(Info.GetWorldBounds()),
-								CachedPasses, View.Logical.bAllowInstanceRanges);
+								View.Logical.bAllowInstanceRanges);
 						}
 					}
 					Counts.bSucceeded = true;

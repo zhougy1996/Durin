@@ -8,6 +8,33 @@
 namespace Durin
 {
 #if ENABLE_RHI_VALIDATION
+	namespace
+	{
+		auto BufferBindingShape(const FRHIBufferViewDesc& Desc) -> EShaderResourceShape
+		{
+			if (Desc.Type != ERHIBufferViewType::Formatted) return EShaderResourceShape::Buffer;
+			const auto& Format = GetPixelFormatInfo(Desc.Format);
+			if (Format.Kind != EPixelFormatKind::Integer) return EShaderResourceShape::TexelFloat;
+			return Format.bIsSigned ? EShaderResourceShape::TexelInt : EShaderResourceShape::TexelUInt;
+		}
+
+		auto TextureBindingShape(const FRHITexture& Texture, const FRHITextureViewDesc& Desc) -> EShaderResourceShape
+		{
+			using S = EShaderResourceShape;
+			const bool MS = Texture.GetNumSamples() > 1;
+			switch (Desc.Dimension)
+			{
+			case ERHITextureViewDimension::Texture2D: return MS ? S::Texture2DMS : S::Texture2D;
+			case ERHITextureViewDimension::Texture2DArray: return MS ? S::Texture2DMSArray : S::Texture2DArray;
+			case ERHITextureViewDimension::Texture3D: return S::Texture3D;
+			case ERHITextureViewDimension::TextureCube: return S::TextureCube;
+			case ERHITextureViewDimension::TextureCubeArray: return S::TextureCubeArray;
+			}
+			return S::Unknown;
+		}
+
+	}
+
 	class FValidationCommandBatch final : public IRHIPlatformCommandBatch
 	{
 	public:
@@ -100,7 +127,7 @@ namespace Durin
 
 		void CheckComplete(const FRHIShader& Shader, FName PassName) const
 		{
-			for (const auto& Binding : Shader.GetReflection().ResourceBindings)
+			for (const auto& Binding : Shader.ValidationBindings)
 			{
 				const auto Address = std::pair{Binding.SetIndex, Binding.BindingIndex};
 				const auto First = std::ranges::lower_bound(Bindings, Address, {}, [](const FBinding& B) {
@@ -164,7 +191,8 @@ namespace Durin
 		FName PassName;
 		std::optional<FRHIRenderTargetLayout> PassLayout;
 
-		void CheckParameter(const FRHIShaderParameterResource& P, bool IsCompute, RHIValidation::FUAVWrites* Writes = nullptr)
+		void CheckParameter(const FRHIShaderParameterResource& P, bool IsCompute, RHIValidation::FUAVWrites* Writes,
+			const FRHIShader::FBindingDeclaration* Declaration = nullptr)
 		{
 			RHI_VALIDATION_CHECKF(P.Resource, "Null resource set={} binding={} pass={}", P.SetIndex, P.BindingIndex, PassName.ToString());
 			const auto Type = P.Resource->GetResourceType();
@@ -181,7 +209,12 @@ namespace Durin
 				auto* Texture = View ? View->GetTexture() : static_cast<FRHITexture*>(P.Resource);
 				const auto Usage = Sampled ? ERHITextureViewUsage::Sampled : ERHITextureViewUsage::Storage;
 				const auto Desc = View ? View->GetDesc().Texture : MakeDefaultTextureViewDesc(*Texture, Usage);
-				if (!Writes) RHI_VALIDATION_CHECK(IsTextureViewDescValid(Texture, Desc));
+				if (!Writes)
+				{
+					RHI_VALIDATION_CHECK(IsTextureViewDescValid(Texture, Desc));
+					RHI_VALIDATION_CHECKF(Declaration->Shape == EShaderResourceShape::Unknown || TextureBindingShape(*Texture, Desc) == Declaration->Shape,
+						"Texture shape mismatch set={} binding={}", P.SetIndex, P.BindingIndex);
+				}
 				else if (!Sampled) Writes->Resources.Push({Texture, Desc.Range});
 				else AssertAccess({Texture, Desc.Range}, IsCompute ? ERHIAccess::ComputeShaderRead : ERHIAccess::GraphicsShaderRead,
 					RHIValidation::EAccessCheck::Binding);
@@ -191,13 +224,20 @@ namespace Durin
 			if (Type == ERHIResourceType::UniformBuffer)
 			{
 				const auto Capacity = static_cast<FRHIUniformBuffer*>(P.Resource)->GetSize();
-				RHI_VALIDATION_CHECK(Uniform && P.Offset < Capacity && P.Size <= Capacity - P.Offset);
+				RHI_VALIDATION_CHECK(Uniform);
+				if (Declaration)
+				{
+					const uint64 Size = P.Size ? P.Size : Capacity - std::min<uint64>(Capacity, P.Offset);
+					ValidateUniformRange(*Declaration, P.ArrayElement, Capacity, P.Offset, Size);
+				}
 				return;
 			}
 			RHI_VALIDATION_CHECK(Uniform ? IsBufferResource(P.Resource) || Type == ERHIResourceType::UniformBufferView
 				: MatchesShaderView(P.Resource, P.Type));
 			const auto [Buffer, Range] = ResolveShaderBufferBinding(P);
 			const uint64 Offset = Range.Offset;
+			if (Uniform && Declaration)
+				ValidateUniformRange(*Declaration, P.ArrayElement, Buffer->GetSize(), Offset, Range.Size);
 			RHI_VALIDATION_CHECKF(Uniform == (Range.Type == ERHIBufferViewType::Uniform)
 				&& Range.Size && Offset <= Buffer->GetSize() && Range.Size <= Buffer->GetSize() - Offset,
 				"Invalid shader buffer range set={} binding={} offset={} size={} capacity={}",
@@ -205,11 +245,13 @@ namespace Durin
 			if (!Writes)
 			{
 				RHI_VALIDATION_CHECK(ValidateBufferViewDesc(Buffer, Range));
+				RHI_VALIDATION_CHECKF(Uniform || Declaration->Shape == EShaderResourceShape::Unknown || BufferBindingShape(Range) == Declaration->Shape,
+					"Buffer shape mismatch set={} binding={}", P.SetIndex, P.BindingIndex);
 				if (Uniform)
 				{
 					const auto* Caps = GDynamicRHI ? GDynamicRHI->RHIGetCapabilities() : nullptr;
 					const auto Alignment = std::max(16u, Caps ? Caps->MinUniformBufferOffsetAlignment : 0u);
-					RHI_VALIDATION_CHECKF(Range.Offset % Alignment == 0 && Offset % Alignment == 0
+					RHI_VALIDATION_CHECKF(Offset % Alignment == 0
 						&& (!Caps || !Caps->MaxUniformBufferRange || Range.Size <= Caps->MaxUniformBufferRange),
 						"Invalid uniform offset={} size={} alignment={}", Offset, Range.Size, Alignment);
 				}
@@ -297,38 +339,21 @@ namespace Durin
 					? RHIValidation::EAccessCheck::Binding : RHIValidation::EAccessCheck::Exact);
 		}
 
-		void ValidateUniform(const FRHIShader& Shader, const FRHIShaderParameterResource& Parameter) const
+		static auto FindBinding(const FRHIShader& Shader, const FRHIShaderParameterResource& Parameter)
+			-> const FRHIShader::FBindingDeclaration*
 		{
-			if (Parameter.Type != ERHIBindingType::UniformBuffer)
-				return;
-			const auto& Slots = Shader.UniformRequirements;
-			const auto Slot = std::ranges::find_if(Slots, [&](const auto& Item)
-			{
-				return Item.SetIndex == Parameter.SetIndex && Item.BindingIndex == Parameter.BindingIndex;
-			});
-			if (Slot == Slots.end()) return;
+			const auto Address = std::pair{Parameter.SetIndex, Parameter.BindingIndex};
+			const auto& Slots = Shader.ValidationBindings;
+			const auto Slot = std::ranges::lower_bound(Slots, Address, {}, &FRHIShader::FBindingDeclaration::Address);
+			return Slot != Slots.end() && Slot->Address() == Address ? &*Slot : nullptr;
+		}
 
-			uint64 Capacity, Offset, Size;
-			RHI_VALIDATION_CHECK(Parameter.Resource);
-			if (Parameter.Resource->GetResourceType() == ERHIResourceType::UniformBuffer)
-			{
-				Capacity = static_cast<const FRHIUniformBuffer*>(Parameter.Resource)->GetSize();
-				Offset = Parameter.Offset;
-				Size = Parameter.Size ? Parameter.Size : Capacity - std::min(Capacity, Offset);
-			}
-			else
-			{
-				RHI_VALIDATION_CHECK(IsBufferResource(Parameter.Resource) || Parameter.Resource->GetResourceType() == ERHIResourceType::UniformBufferView);
-				const auto [Buffer, Range] = ResolveShaderBufferBinding(Parameter);
-				Capacity = Buffer->GetSize();
-				Offset = Range.Offset;
-				Size = Range.Size;
-			}
-			RHI_VALIDATION_CHECKF((!Slot->ArraySize || Parameter.ArrayElement < Slot->ArraySize)
-				&& Offset <= Capacity && Size && Size <= Capacity - Offset && Size >= Slot->MinimumSize,
-				"SetShaderParameters invalid uniform range pass={} shader={} uniform={} set={} binding={} element={} offset={} required={} provided={} capacity={}",
-				PassName.ToString(), Shader.ValidationEntryPoint, Slot->Name, Slot->SetIndex, Slot->BindingIndex,
-				Parameter.ArrayElement, Offset, Slot->MinimumSize, Size, Capacity);
+		void ValidateUniformRange(const FRHIShader::FBindingDeclaration& Slot, uint32 Element,
+			uint64 Capacity, uint64 Offset, uint64 Size) const
+		{
+			RHI_VALIDATION_CHECKF(Offset <= Capacity && Size && Size <= Capacity - Offset && Size >= Slot.MinimumSize,
+				"SetShaderParameters invalid uniform range pass={} uniform={} set={} binding={} element={} offset={} required={} provided={} capacity={}",
+				PassName.ToString(), Slot.UniformName, Slot.SetIndex, Slot.BindingIndex, Element, Offset, Slot.MinimumSize, Size, Capacity);
 		}
 
 		void ValidateIndirect(FRHIBuffer* Buffer, uint64 Offset, uint32 Size)
@@ -411,21 +436,26 @@ namespace Durin
 				: GraphicsPSO->GetShaders()[Frequency == EShaderFrequency::Vertex ? 0 : 1].GetReference();
 			RHI_VALIDATION_CHECKF(BoundShader == InShader,
 				"Shader parameter update does not belong to active pipeline pass={} shader={}", PassName.ToString(), InShader->GetEntryPoint());
-			const auto& Declarations = InShader->GetReflection().ResourceBindings;
+			const auto* Other = IsCompute ? nullptr
+				: GraphicsPSO->GetShaders()[Frequency == EShaderFrequency::Vertex ? 1 : 0].GetReference();
 			for (const auto& Parameter : InResourceParameters)
 			{
-				const auto Match = std::ranges::find_if(Declarations, [&](const auto& Binding) {
-					return Binding.SetIndex == Parameter.SetIndex && Binding.BindingIndex == Parameter.BindingIndex;
-				});
-				RHI_VALIDATION_CHECKF(Match != Declarations.end() && Parameter.Type == Match->Type && Parameter.ArrayElement < Match->ArraySize,
+				const auto* Match = FindBinding(*InShader, Parameter);
+				RHI_VALIDATION_CHECKF(Match && Parameter.Type == Match->Type && Parameter.ArrayElement < Match->ArraySize,
 					"Invalid shader parameter update: set={} binding={} element={} pass={} shader={}",
 					Parameter.SetIndex, Parameter.BindingIndex, Parameter.ArrayElement, PassName.ToString(), InShader->GetEntryPoint());
-				ValidateUniform(*InShader, Parameter);
-				// A merged graphics slot must cover every stage that consumes it.
-				if (!IsCompute)
-					for (const auto& Shader : GraphicsPSO->GetShaders())
-						if (Shader && Shader.GetReference() != InShader) ValidateUniform(*Shader, Parameter);
-				CheckParameter(Parameter, IsCompute);
+				// The same descriptor also supplies the other graphics stage at a shared address.
+				if (const auto* Shared = Other ? FindBinding(*Other, Parameter) : nullptr)
+				{
+					RHI_VALIDATION_CHECK(Shared->Type == Match->Type && Shared->ArraySize == Match->ArraySize);
+					RHI_VALIDATION_CHECK(Match->Shape == EShaderResourceShape::Unknown
+						|| Shared->Shape == EShaderResourceShape::Unknown || Shared->Shape == Match->Shape);
+					RHI_VALIDATION_CHECKF(!Match->MinimumSize || !Shared->MinimumSize || Match->LayoutHash == Shared->LayoutHash,
+						"Shared uniform layout mismatch set={} binding={}", Parameter.SetIndex, Parameter.BindingIndex);
+					if ((Match->Shape == EShaderResourceShape::Unknown && Shared->Shape != EShaderResourceShape::Unknown)
+						|| (!Match->MinimumSize && Shared->MinimumSize)) Match = Shared;
+				}
+				CheckParameter(Parameter, IsCompute, nullptr, Match);
 			}
 			Bindings.Update(InResourceParameters);
 			WrappedContext->RHISetShaderParameters(InShader, InResourceParameters);

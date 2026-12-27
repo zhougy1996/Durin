@@ -102,7 +102,8 @@ conversion remains a separate recipe cost. Package decoding adopts decoded
 bytes without changing the package format.
 
 ShaderBuild finalizes each stage after parameter-space relocation, static
-uniform assignment and target translation. The ordered mapping from shader
+uniform assignment and target translation. Only explicit compile options assign
+static membership to reflected resources. The ordered mapping from shader
 names to static slots and resource indices participates in both the memory
 output key and the serialized compile options. A native Metal library is a new stage and gets its own identity.
 `ShaderFormat::FinalizeShaderCode` checks the final artifact and publishes
@@ -145,12 +146,12 @@ memory-cache identities include the composed build identity.
 
 The session carries a named 64-bit `BuilderVersion` constant and verifies it
 against the compiler service before decoding recipe options. Adapter function
-version 8, constants schema 5 and `Shader.Output` schema 13 have independent
+version 8, constants schema 7 and `Shader.Output` schema 15 have independent
 ownership. `GetCompileAdapterVersion()` exposes those contracts to authored
 Material fingerprints separately from the build identity. One descriptor supplies
 registration and test action construction.
-The `Options` byte constant has a 1 MiB bound. It stores the version, instance
-culling static layout ID, root virtual path, compiler environment, target
+The `Options` byte constant has a 1 MiB bound. It stores the version,
+root virtual path, compiler environment, target
 identity, generated-source flag, ordered entry-point/frequency
 pairs, up to 256 static uniform assignments in shader-name order, normalized
 macro name/value-presence/value triples, and ordered virtual search roots. Counts and integers are fixed-width little endian; strings are
@@ -180,7 +181,7 @@ base compiler-environment closure.
 
 ## Package compiled-output payload
 
-The separate `DSHD` schema-12 little-endian package codec contains the complete
+The separate `DSHD` schema-14 little-endian package codec contains the complete
 ordered `FShaderCompilerOutput`. The header contains magic, schema,
 endianness marker, a zero reserved field, target/profile, and entry count.
 Each `FShaderCode` entry stores source/binary entry points, stage/format/group
@@ -413,7 +414,7 @@ ShaderBuild to resolve each exact request through the ordinary memory/DDC/
 compiler path. It publishes `Shaders/ShaderLibrary.dslb` in the same Cook
 transaction as packages and records it in `CookManifest.bin`.
 
-`DSLB` schema 15 targets one platform and profile. Its sorted directory maps
+`DSLB` schema 17 targets one platform and profile. Its sorted directory maps
 runtime requests to ordered stage metadata and each distinct `CodeHash` to one
 binary shared by global, feature and material stages. Material packages carry
 their own map metadata. Incremental Cook verifies and carries forward the binary
@@ -458,7 +459,7 @@ Runtime request identity has its own hash version, independent of the DSLB file
 schema. Changing the container layout does not change request membership keys.
 Request identity version 6 includes each registered member's semantic parameter
 schema identity. Registered compile requests also include the schema identity in
-their macro keys. DSLB v15 separates metadata and stage bytes. Rebuild earlier libraries even
+their macro keys. DSLB v17 stores static membership with each binding. Rebuild earlier libraries even
 when shader types and entry names are unchanged. The compile algorithm revision is 8.
 
 DSHD and DSLB omit the producer version word. DSLB uses a 108-byte

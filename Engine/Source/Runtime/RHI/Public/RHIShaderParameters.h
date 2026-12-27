@@ -89,36 +89,4 @@ namespace Durin
 		auto operator==(const FRHIShaderParameterResource&) const -> bool = default;
 	};
 
-	// Reflection maps resource-table indices to the descriptor slots used by one shader stage.
-	struct FRHIShaderUniformBufferBinding
-	{
-		struct FSlot
-		{
-			uint32 ResourceIndex, SetIndex, BindingIndex;
-			ERHIBindingType Type;
-			auto operator==(const FSlot&) const -> bool = default;
-		};
-		std::vector<FSlot> Slots;
-		auto operator==(const FRHIShaderUniformBufferBinding&) const -> bool = default;
-		RHI_API auto Prepare(FRHIShader* Shader, FRHIUniformBuffer* Uniform) const
-			-> std::shared_ptr<const class FRHIShaderParameterBatch>;
-	};
-
-	// Counted resources and views retained by an immutable batch. Logical resources
-	// choose their allocation at shader-parameter bind replay. Creation is fallible.
-	class FRHIShaderParameterBatch final
-	{
-	public:
-		RHI_API static auto Create(FRHIShader* Shader, std::span<const FRHIShaderParameterResource> Parameters)
-			-> std::shared_ptr<const FRHIShaderParameterBatch>;
-		auto GetShader() const -> FRHIShader* { return Shader; }
-		auto GetParameters() const -> std::span<const FRHIShaderParameterResource> { return Parameters; }
-		RHI_API auto GetRetainedPayloadBytes() const -> size_t;
-	private:
-		FRHIShaderParameterBatch() = default;
-		FShaderRHIRef Shader;
-		std::vector<FRHIShaderParameterResource> Parameters;
-		std::vector<TRefCountPtr<FRHIResource>> Resources;
-	};
-
 } // namespace Durin

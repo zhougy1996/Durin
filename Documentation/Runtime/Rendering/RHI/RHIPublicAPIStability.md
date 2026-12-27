@@ -90,8 +90,9 @@ supported immutable profiles; common RHI does not interpret those settings.
 and canonical reflection by value. `FShaderCode` holds the target, code hash
 and shader identity by value and shares one immutable metadata object.
 A cooked stage can omit bytecode until the map resource verifies and resolves
-its library entry. An RHI shader keeps the identity and metadata independently
-of the stage's bytecode and map lifetime.
+its library entry. Native shader creation borrows that metadata. The RHI shader
+stores its identity, execution fields, binary entry point and static bindings.
+It can outlive the shader map without retaining the compiler reflection.
 ShaderFormat checks the target, entry point, execution metadata and interface
 at publication and verifies external products on read. Device lookup uses
 the published identity without hashing bytecode again. Vulkan reads
@@ -101,7 +102,9 @@ creations publish one object and release unused candidates through deferred
 deletion. The index holds no owning references. Once the last reference
 drops, the next request can publish a replacement. The old destructor
 removes an entry only if it still points to that object.
-Each shader retains its reflection through the immutable metadata owner.
+With RHI validation enabled, a sorted declaration table supplies binding
+addresses, shape checks, uniform range requirements and shared layout hashes.
+The shader retains neither the source platform blob nor constant member trees.
 Parameter updates use the shader object retained by the active PSO.
 
 Pipeline-key description fields retain shared immutable RHI-owned CPU data.

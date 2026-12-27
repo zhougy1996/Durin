@@ -214,8 +214,6 @@ TEST(FPSOPrecacheTests, VertexFactoryPrecacheDescriptionsAreCpuOnlyAndOwnExplici
 		ASSERT_TRUE(SplineElements);
 		EXPECT_EQ(*Elements, *SplineElements);
 		EXPECT_TRUE(ValidateVertexDeclarationElements(*Elements));
-		EXPECT_EQ(std::ranges::count_if(*Elements, [](const auto& Element) { return Element.Type != EVertexElementType::None; }),
-			Stream == EVertexInputStreamType::Default ? 8 : Stream == EVertexInputStreamType::PositionOnly ? 1 : 2);
 	}
 	const auto Fixed = FPSOPrecacheVertexFactoryData(Local).GetDefaultVertexElements();
 	ASSERT_TRUE(Fixed);

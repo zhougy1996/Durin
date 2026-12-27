@@ -251,7 +251,7 @@ RDG allocator. RDG retains the registered buffers through recording. Standalone
 consumers create a transient GPUScene through the same allocation/upload path.
 HitProxy and environment captures each own a local context for their graph.
 The six environment faces share one context. Each face and cascade validates its
-selection, binds the submission, resolves published instance inputs and
+selection, binds the submission, resolves scene addresses and
 builds uncached commands.
 The family uploads instance rows before culling and recording. Shadow depth
 passes supply no placeholder lighting uniform. After grouping, each pass
@@ -289,18 +289,24 @@ order. Picking uses direct instance ID setup through Instance Culling.
 It preserves native ISM ranges and disables merging across sources because
 the fragment token can differ between components.
 
-RDG draws select the ID list through the instance-culling static slot. Direct
-draws preserve `FirstInstance` for the geometry stream. Native draws without the
-slot use `FirstInstance` as the ID offset. Fragments needing object-space
-data receive a flat selected Instance ID; referenced custom channels can remain
+Mesh vertex factories declare the scene ID as a per-instance uint at attribute 8.
+The local and spline factories use stream 4. Custom factories can select a
+different stream even when they share a shader type. The factory publishes the
+stream index alongside the RHI declaration. Each batch copies that index into
+its shared draw command. Direct commands fold geometry
+`FirstInstance` into each geometry instance stream's byte offset at construction.
+The draw starts at instance zero and binds the scene ID stream at the visible
+command's offset. Fragments receive a flat selected ID. Custom channels can remain
 flat slot varyings. The picking request owns its per-component uniforms.
 
 ## CPU Dynamic Instancing
 
-During static publication, `GetDynamicInstancingHash` narrows bucket
-candidates. `FMeshDrawCommand::MatchesForDynamicInstancing` checks the
-pipeline ID, full draw arguments, streams, bindings and bias. Visibility
-copies the selected
+A cached command can share a state bucket when its draw arguments specify one
+instance and its geometry has no independent instance streams. During static publication,
+`GetDynamicInstancingHash` narrows bucket candidates. The hash and
+`FMeshDrawCommand::MatchesForDynamicInstancing` include the primitive ID stream
+index. Matching also checks the pipeline ID, full draw arguments, geometry
+streams, bindings and bias. Visibility copies the selected
 `StateBucketId` to `FVisibleMeshDrawCommand`. The ID belongs to one scene
 and mesh pass. No command hashing or full comparison occurs during grouping.
 
@@ -486,8 +492,8 @@ After binding, both paths use `FGPUSceneView::GetPersistentInstance`.
 The resolver returns resolved data or a typed error. `Empty` skips an
 inactive row or absent winding. `InvalidAddress` identifies conflicting
 address modes, unknown row IDs and invalid runs. `Stale` rejects a
-mismatched scene or submission revision. The pass retains resolved instance
-inputs alongside the borrowed commands. An explicit pass exclusion skips selection.
+mismatched scene or submission revision. Each visible command carries its resolved
+scene address and borrows the cached command. An explicit pass exclusion skips selection.
 Only uncached work enters the
 frame builder. Only scene changes request republication. Views resolve current
 instance IDs independently of command reuse.
@@ -495,13 +501,14 @@ Resource preparation and nested sky capture also borrow published commands. The 
 thread joins parallel recording before processing the next scene update or
 releasing the cache.
 
-Before instance setup, each cached or successfully built command has one
-instance input at the same pass-local index. Rejected elements leave no gaps.
-Receiver setup orders opaque inputs by pass category and state bucket and
-translucent inputs by view depth. It reorders the instance array only when
-the command order changes. Shadow depth preserves selection order.
-Each retained command identifies an interval of pass inputs. Direct ID
-assembly and culling read these ranges without traversing geometry again.
+Each accepted element publishes one visible command with its scene address,
+material category, deformation family and sort data. Receiver setup stably
+orders opaque commands by category and state bucket and translucent commands
+by view depth, primitive and section. Shadow depth preserves selection order.
+A primitive ID stream is required for merging. An individual scene row can
+use visibility testing, while a dense or sparse range supplies its own count.
+Geometry instances with independent streams retain their original order and
+repeat the scene ID for each geometry instance.
 
 A change between direct and per-instance visibility splits a group.
 Original multi-instance, spline, translucent and instance-frequency inputs
@@ -521,8 +528,7 @@ sequence with the family's queue policy. No pass list is collected.
 As in UE 5.8 with `r.DeferredMeshPassSetupTaskSync` enabled, a raster
 consumer can bind shared buffers while its setup task is running. The batch
 keeps the task and context in binding order. Passes without a culling manager join
-their own setup to upload CPU IDs. Missing scene storage or a bound larger
-than the storage limit also requires synchronous validation.
+their own setup to upload CPU IDs. Missing scene storage selects this direct path.
 
 The first participating context declares both Generic and UnCulled producers.
 A later context can use either kernel. Empty bins have one element of backing
@@ -557,7 +563,7 @@ Visibility workers read published commands after the cache task completes.
 
 Each setup task creates a processor for its scene and pass. Cached workers
 supply the static owner to `AddMeshBatch` alongside the batch and element mask.
-Dynamic workers bind the instance to the draw-list context for one batch.
+Dynamic workers bind the batch source to the draw-list context.
 Each pass [resolves the material](../Materials/MaterialShaderStages.md#atomic-admission)
 and determines its render state before `Process` selects shaders and reads
 the chosen proxy's uniform cache and the scene's collection buffers.
@@ -565,23 +571,20 @@ The pass writer interns the minimal state. Recording applies the active render
 targets before binding the full pipeline.
 
 Lighting preparation uses visible material relevance before shader lookup.
-Each pass keeps the indices of sources that emitted commands. After setup,
-statistics count each logical section once across water depth and shading.
+Selection counts each logical section once across water depth and shading.
 A skipped pass does not imply a uniform or geometry preparation failure.
 
-Bit `i` selects element `i` of the draw batch. After resolving GPUScene data
-once per submission, the renderer divides larger submissions into batches
-of at most 64 elements. They share the original primitive identity and retain
-their geometry through recording. Compatible
-published elements can share a shader binding initializer. Picking uses one
-ID range per element. Translucent elements use individual sort centers.
-The processor validates all selected elements before publishing any of them.
+Bit `i` selects element `i` of the [admitted batch](StaticMeshBatchPublication.md).
+The renderer resolves GPUScene data once per batch. Each accepted batch using
+dynamic primitive shader data consumes one row, regardless of the number of
+elements or passes. Persistent batches use their scene identity. The pass set
+keeps the original collector alive through recording so commands can borrow
+its buffers. Picking uses one ID range per element. Translucent elements use
+individual sort centers.
 The dynamic context interns the pipeline once per batch in the shared command
-initializer. For each selected element it appends an instance with the original
-element ID and publishes the visible command with the returned instance index.
-Invalid resources withhold that selection. Earlier commands and independent
-passes remain valid. Water depth and shading remain independently eligible.
-The view records one rejection when neither water pass can build.
+initializer. Each successful element publishes its original section ID
+and scene address directly on the visible command. Water depth and shading
+remain independently eligible.
 
 `FMeshDrawCommandPassSet` owns one optional pass per
 `EMeshPipelinePass` slot. Mutable lookup creates the pass on first use.
@@ -596,20 +599,23 @@ GPUScene allocation lifetime. Draws select their ID stream from the pass
 parameters. Dynamic visible entries borrow the command's binding value.
 Each pass dispatches generation and ordering when its inputs are complete.
 The culling continuation depends on this task even for a single dynamic
-element. Command builders record a source index. Only instance setup
-assigns the visible ID offset. Destruction drains tasks before releasing inputs.
+element. Instance setup assigns the visible ID offset. Destruction drains tasks
+before releasing inputs.
 
-`FInstanceCullingContext::SetupDrawCommands` compacts admitted GPU groups in the
-visible array. Exactly one submission-info entry corresponds to each final command;
-`Draw` start/count ranges index that final array. Setup computes base-pass
-ranges after compaction. Groups never cross base-pass buckets. Each
+`FInstanceCullingContext::SetupDrawCommands` visits each visible command once.
+It appends instance work in source order and compacts adjacent compatible
+commands in place. Each output keeps a bin-local offset. A merged
+command retains the leader's primitive ID and the logical source count. HitProxy
+keeps commands separate so each primitive can bind its own token.
+`Draw` start/count ranges index that final array. Setup counts base-pass
+ranges as it emits leaders. Groups never cross base-pass buckets. Each
 indirect group keeps its argument index and source count. Submission rejects an
 undispatched indirect group without drawing its leader as a direct command.
 
 Every nonempty `FParallelMeshDrawCommandPass::Draw` delegates its final
 range to `FInstanceCullingContext::SubmitDrawCommands`. A direct command
-clears indirect overrides and keeps the instance byte offset and pass
-parameters. It can use ordered CPU IDs or generated IDs. Both generated
+clears indirect overrides and keeps the pass parameters. It can use
+ordered CPU IDs or generated IDs. Both generated
 streams and indirect arguments require a successful dispatch. A rejected
 command contributes every represented source to the rejection count and
 leaves later commands eligible. Sorted translucency preserves setup order.
@@ -639,22 +645,12 @@ shader's static bindings on the first draw after a pipeline or slot change.
 Mesh recording compares only draw uniform bindings in stage order, including
 their byte ranges. It submits texture, sampler and view parameters directly.
 Each shadow cascade, HitProxy pass and environment capture declares its own
-pass resources. RDG installs a unique ID uniform in the command
-list's `InstanceCulling` static slot. A pass with an overflow binding
-selects the appropriate uniform when the draw changes views. Binding a UB resets its offset to zero.
-Each draw checks its ID range and sets the byte offset relative to that SRV.
-Each RHI shader owns an immutable instance ID mapping derived from its compiled
-reflection. The shader and the RDG ID uniform buffer share the declaration in
-`Material/InstanceCullingStaticSlot.inl`. Compiled shaders and shader caches
-carry the expected layout ID independently of descriptor set and binding.
-Before recording a direct or indirect draw, RHI checks the bound UB's complete
-layout against the stage's expected ID and reports both IDs on a mismatch.
-It applies the current list's slot to the stages used by the bound graphics PSO. It binds the aligned
-storage descriptor and writes the residual byte offset to the draw uniform.
-Direct draws use the visible command offset when supplied and otherwise use the geometry's first instance.
-For indirect draws, the argument record's first instance
-locates the compute output group and contributes once to the draw's byte
-offset. Each parallel recorder owns its slot and inherits the parent pass declarations until the command lists join. The indexed argument byte range
+pass resources. RDG tracks each ID slice as `VertexBufferRead`, including
+the transition from compute writes. Each recorder selects the generated or
+direct range and binds the stream through the ordinary vertex buffer cache.
+Indirect draws bind the start of the view slice. The argument record's
+`FirstInstance` selects the group within that slice exactly once.
+The indexed argument byte range
 remains an explicit `IndirectArgumentRead` and must contain the complete record.
 
 `FMeshDrawCommandPassResult` carries functional completion, source outcomes and
@@ -694,11 +690,9 @@ manager checks the family's capability snapshot and prepares both kernels
 once on success. Unsupported hardware and unavailable resources increment
 separate counters and retain direct submission. Only successful GPU
 preparation snapshots a view in RDG. The generated context borrows its view's
-telemetry through command recording. Setup workers write local diagnostics.
-The consumer adds admission statistics. Each view is counted once when its
+telemetry through command recording. The merge records the work retained
+after capacity checks. Each view is counted once when its
 last active kernel records.
-An empty GBuffer counts once. Empty Forward and shadow passes contribute
-nothing. All active cascades of one view share its shadow totals.
 
 The context enables visibility observation only for requested GBuffer
 culling on generated work. Observation requests copy usage before candidate counts are known. Collecting
@@ -709,14 +703,14 @@ owns its embedded context. Successful dispatch moves the selected value
 into the pass once. The graph binding guards against repeat dispatch.
 Rejection of a mismatched pass or graph leaves the caller's context intact.
 Each visible command carries one eight-byte `FMeshDrawCommandInfo`.
-Direct and UnCulled offsets index the same view-local slice unless a
-Direct draw needs the overflow binding.
+Direct and UnCulled offsets are local to their respective ID lists.
+Submission adds each list's base within the view slice.
 Indirect offsets index the pass context's argument records. Compaction
 moves this information with its leader. Only GPU paths need an RDG work
 record. `GPUCullingCommands` counts indirect argument records, independently
 of compute group count and actual submitted draws.
-Direct fallback generates CPU IDs during setup. The render graph consumes
-the completed decision without retrying resource creation.
+Setup emits CPU IDs for direct commands. Capacity fallback happens at
+resource resolution, before any command recording.
 
 The ISM component creates an `FInstancedStaticMeshSceneProxy` that inherits
 mesh resources, materials and LOD selection from `FStaticMeshSceneProxy`.
@@ -819,12 +813,15 @@ compute resources. During `EndInitViews`, all family uploads are queued before
 `GPUScene.GetShaderParameters(Graph)` supplies the family scene parameters.
 Draw setup supplies receiver views and directional shadow caster views.
 Only the selected mesh pass can generate IDs on the GPU. Other passes
-use ordered direct IDs in their own contexts. Setup reads immutable source
-metadata when deciding which draws need indirect arguments. The context
+use ordered direct IDs in their own contexts. Setup uses the command's draw
+arguments and scene address to choose indirect submission. The context
 freezes visibility observation during setup. Observed batches allow copies
 from both the indirect argument and visible ID buffers. GBuffer observation
-reads only arguments. The [large dispatch replay](../../../Plans/UE58RendererFrameFlow.md#stage-7-large-dispatch-replay)
-also checks visible IDs on verification frames.
+reads only arguments. The Vulkan dispatch test submits cached visible commands
+through mesh pass setup and reads back both IDs and indexed arguments. Its
+[large replay](../../../Plans/UE58RendererFrameFlow.md#stage-7-large-dispatch-replay)
+uses native device limits and compares an explicit phase split with one
+merged phase. Input generation and pass setup finish before timing begins.
 Each cascade uses its own context with visibility tests disabled. The existing
 CPU caster selection, winding, LOD and depth bias determine the shadow draws.
 The pass owns its final command mapping through the last serial or parallel
@@ -839,8 +836,8 @@ The family graph owns the manager and drains setup tasks before releasing
 storage on abandonment. The renderer keeps its views alive across that
 drain. A pass cannot be discarded while a batch still references its context.
 
-Setup borrows the submission, reads the manager's device limits and scene
-identity, and writes the context's own load balancers and indirect arguments.
+Setup borrows the submission, validates the scene identity and writes
+the context's own load balancers and indirect arguments.
 The context also borrows immutable graph view and scene parameters. Packing
 assigns the GPU view index. Direct passes carry empty containers and
 no batch reference. Generated passes need no separate work allocation.
@@ -852,7 +849,7 @@ byte offsets during merging. Its synchronous overload wraps draw parameters
 in an instance culling result. Durin has no caller for that separate output.
 
 Durin also appends a context when its consumer supplies draw parameters.
-The manager binds an SRV and indirect arguments with RDG-owned deferred
+The manager binds a vertex buffer and indirect arguments with RDG-owned deferred
 ranges. At resource resolution the batch waits for pending setup and computes
 exact bases in binding order. Copied parameters and readbacks reference the
 same intervals. Unlike UE, no callback needs a writable raster parameter
@@ -866,13 +863,10 @@ from overwriting the preceding view's CPU IDs. No placeholder CPU upload is
 needed. An empty copy pass can still cause a resource transition.
 Passes known to be CPU-only before batching upload a standalone buffer.
 
-UE 5.8 uses the same primitive ID binding for both draw modes in
-`FInstanceCullingContext::SubmitDrawCommands`. Durin additionally allows
-one group to fall back to CPU IDs when another uses GPU culling. When the
-source bound exceeds the storage descriptor limit, the pass first joins
-setup for exact counts. Only a mixed slice that actually exceeds the limit
-needs `InstanceIds[1]`. In that case the CPU group offsets start at zero in a
-separate upload, leaving the generated binding within its device limit.
+Each view binds one instance ID stream for all draw modes. The visible UAV
+covers at most the device storage range. Vertex fetch can also address CPU
+IDs beyond that range. A context that cannot fit its generated work uses
+the same stream layout with the IDs expanded on the CPU.
 
 The context keeps the initial indirect arguments and dispatch status.
 Visibility candidate count is the Generic instance count when culling is
@@ -886,8 +880,8 @@ Dense or sparse ISM ranges within that draw share the argument. Intervening
 draws with a different or missing bucket split runs.
 Direct grouping uses the graph's allocated instance count. Culling also
 bounds indices and ranges by the instance SRV size. Submissions from a
-different GPUScene are ineligible. Capacity statistics use the three scene
-SRV byte ranges. The Generic kernel binds the family graph's instance SRV,
+different GPUScene are ineligible. The Generic kernel binds the family
+graph's instance SRV,
 including the current graph's pending update during buffer growth.
 
 Forward, GBuffer and ShadowDepth record dispatch statistics independently.
@@ -895,27 +889,20 @@ Cascade consumers declare ID streams before the shared shadow timing
 interval. The manager groups consecutive participating contexts from the same
 family and pass. Unlike UE's uniform buffer view path, Durin uses structured
 storage and must respect each device's storage range for every binding.
-Batch totals use 64-bit arithmetic. Inline setup contributes exact counts.
-Scheduled tasks reserve the source instance bound in both bins and allow
-one indirect argument per instance, even if the worker has finished.
-The shared output reserves that instance bound once across both bins and
-CPU fallback. This
-keeps batch membership independent of thread timing. The bound includes
-cached ranges and requested dynamic elements before sorting, rejection or
-merging. Exceeding a storage, packed item or wrapped dispatch limit starts
-a new batch. A context whose bound alone exceeds a limit stays isolated. Setup still tests actual work against the device.
-This can produce more batches than waiting for compacted counts. UE's
-uniform-view draw splitting addresses a different limit, the platform's
-uniform buffer range. Each view rounds up the two 64-lane group counts
-independently. Both bins share the visible
-output. A draw group that cannot fit within its own context falls back
-intact to CPU IDs. No fixed per-context byte or instance cap
-applies.
+At buffer resolution the merged context waits for each setup task in
+binding order and checks actual instance, item, argument, view and group
+counts using 64-bit arithmetic. Each view rounds up the two 64-lane
+group counts independently. If adding a view would exceed a storage,
+packed item or wrapped dispatch limit, the view expands its packed ranges
+and ordered singletons into the CPU upload. Previously accepted views
+keep their GPU work. The indirect records still supply the original
+instance bases for direct submission. A view that exceeds the remaining
+32-bit RDG byte address space fails submission before any offsets wrap.
 
 RenderCore's `FComputeShaderUtils::GetGroupCountWrapped` keeps a linear
 dispatch while it fits X. Above that limit, groups wrap into rows of 128.
 If those rows exceed Y, each layer contains 128 rows. The manager snapshots
-all three device limits and passes the derived group capacity to setup.
+all three device limits and supplies the derived group capacity to the merge.
 At recording each populated bin derives its wrapped dimensions from the
 final group count and binds that count in a 16-byte uniform.
 The [ordinary payload](../Shaders/ShaderParameters.md) leaves the registered
@@ -927,15 +914,18 @@ per pass and excluded from per-context generated byte statistics.
 UE 5.8 creates a deferred context up front and calls `ProcessBatched` from
 RDG callbacks. Durin creates its first batch on demand so phases without
 participating consumers incur no culling resource cost. RDG resolves buffer sizes in declaration order.
-The visible buffer's size callback packs headers, views and initial arguments
-once for the graph-owned batch, before the table sizes and uploads are read.
-Per-pass setup stays parallel. Packing runs during resource resolution because
-a setup task launched at declaration could race with later appends. Each bin rebases its headers using cumulative item counts.
-At resource resolution, RDG takes Generic packed items and UnCulled
-32-bit scene IDs in input order. The [upload payload](../RHI/RHIResourceViewsAndTransfers.md) owns
-those allocations until replay or cancellation. The backend fills one
-contiguous GPU item table per populated bin without a merged CPU item
-array. Generic batch headers and the UnCulled source count survive transfer.
+The visible buffer's size callback visits batches once in binding order.
+After each setup completes, it checks capacity before transferring ownership.
+For admitted work it rebases headers, appends views and initial arguments,
+and moves each nonempty item allocation into the corresponding bin.
+Fallback consumes the original allocations locally. Waiting here lets pass
+setup run in parallel and keeps the batch list stable during the merge.
+
+Each bin hands its ordered segments to the [upload payload](../RHI/RHIResourceViewsAndTransfers.md)
+without revisiting the contexts. The payload owns the allocations until
+replay or cancellation. The backend copies Generic packed items and encodes
+UnCulled scene IDs directly into one contiguous GPU table per populated bin.
+Per-view instance counts remain available for raster ranges and statistics.
 The merged view table uses the same base indices as the draw parameters.
 Readback uses the raster pass's indirect range.
 Within each view, `Generic` uses the prefix for indirect draws and
@@ -947,8 +937,7 @@ candidate count to zero. The shader writes both intervals in order.
 
 Each pass context contains two load balancers. The Generic
 builder splits ranges at batch boundaries and coalesces adjacent rows
-with the same payload inside a batch. Rejecting an argument restores
-the preceding item and the open batch. An explicit run remains Generic
+with the same payload inside a batch. An explicit run remains Generic
 even when it contains one row. UnCulled retains one ID per eligible direct source and
 derives batch headers from the count. Adjacent IDs still occupy separate lanes. Neither builder
 reads another view's state.
@@ -965,7 +954,7 @@ component of the low origin is a visibility switch, so no floating-point
 instance count is needed. An UnCulled
 batch records its absolute output base so it needs no view lookup.
 No encoding task depends on another view. Offsets outside the packed
-range take the direct path. A merged item table splits before overflow.
+range take the direct path. Merging checks the combined packed item span.
 
 The Generic shader reads one item directly for a uniform batch or one per lane
 for 64 singletons. Two or three items use a short search. Larger mixed
@@ -975,13 +964,13 @@ visibility-tested lanes decode the 18-float4 instance ABI and high/low
 origins. Telemetry counts visibility candidates separately from item,
 batch and output buffer bytes.
 
-Statistics distinguish policy-disabled, unsupported, resources-unavailable
-and no-eligible-group views. Kernel availability is checked before scheduling. GPUCullingDirectDraws counts actual
+Statistics distinguish policy-disabled, unsupported and resources-unavailable
+views. Kernel availability is checked before scheduling. GPUCullingDirectDraws counts actual
 local direct submissions in all GBuffer views. Dispatch and indirect draw
 counters also include ID generation with visibility tests disabled. No aggregate fallback counter aliases those reasons.
 
 Setup selects direct submission for unavailable resources, unrepresentable
-view parameters and groups outside storage or encoding limits. Both GPU modes require a successful
+view parameters and groups outside encoding limits. Both GPU modes require a successful
 dispatch before drawing. Abandoned, rejected or allocation-
 failed graphs publish no GPU completion. Retry uses a fresh context/builder;
 post-recording submission failure is terminal and never redraws late.
@@ -992,9 +981,9 @@ Only populated bins dispatch. The UnCulled shader binds
 items, batches, dispatch constants and the shared visible UAV. Each lane checks the batch
 length before reading its item. A pure UnCulled submission needs only
 placeholder storage for the unused Generic bin. A mixed view counts once in dispatch
-telemetry. These transient charges exclude scene attribute capacity,
-which is observed once per referenced scene/view. Additional views do not upload
-unchanged attributes. Instance visibility tests remain disabled by default. See the
+telemetry. Transient charges exclude scene attribute capacity. Additional
+views do not upload unchanged attributes. Instance visibility tests remain
+disabled by default. See the
 [GPUScene plan](../../../Plans/Archive/2026-12/UEAlignedGPUScene.md).
 
 ## Update and memory observations

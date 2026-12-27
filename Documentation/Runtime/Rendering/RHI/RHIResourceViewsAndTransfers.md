@@ -235,8 +235,8 @@ See the
 `UpdateUniformBuffer` still copies complete replacement bytes and resource
 references into the command list. Uniform binding captures the current
 immutable physical allocation during replay; subsequent updates do not rewrite
-existing bindings. Rebind parameters, including a prepared batch, to select the
-new uniform allocation.
+existing bindings. Record another parameter update to select the new
+uniform allocation.
 
 `FRHIUniformBufferLayout::Resources` describes typed resource-table members.
 `GetResourceTable` exposes the logical Uniform's counted current references.

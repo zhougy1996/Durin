@@ -25,7 +25,6 @@ namespace Durin
 		auto IsFor(const FGPUScene& Scene) const -> bool { return GPUScene == &Scene; }
 		RENDERER_API auto GetBuffer(FRDGBuilder& GraphBuilder) -> TRDGUniformBufferRef<FGPUSceneResourceParameters>;
 	private:
-		friend struct FSceneUniformBufferTestAccess;
 		const FGPUScene* GPUScene = nullptr;
 		TRDGUniformBufferRef<FGPUSceneResourceParameters> Buffer;
 	};
@@ -37,6 +36,7 @@ namespace Durin
 		// this bounds the runs, while only dense draws use it as a draw count.
 		uint32 SceneInstanceCount = 0;
 		std::shared_ptr<const FMeshInstanceRuns> Runs;
+		bool bSceneRow = false;
 		auto HasInstanceId() const -> bool { return InstanceId != INDEX_NONE_U32; }
 		auto GetInstanceCountOverride() const -> uint32 { return Runs ? Runs->NumInstances : SceneInstanceCount; }
 		auto ForEachInstanceRange(auto&& Visit) const -> void
@@ -89,7 +89,6 @@ namespace Durin
 		{ InstanceIdUploads.push_back({Pass, Bytes, CreatesBuffer}); }
 		auto GetAttributeUploadRanges() const -> uint32 { return PendingUpdate.UploadRanges; }
 		auto GetGPUScene() const -> FGPUScene& { return *GPUScene; }
-		auto IsUsingPersistentGPUScene() const -> bool { return !bStandaloneScene; }
 		RENDERER_API auto Upload(FRDGBuilder& Graph) -> bool;
 
 	private:
@@ -98,7 +97,6 @@ namespace Durin
 		uint32 PendingInstances = 0;
 		std::shared_ptr<FGPUScene> GPUScene;
 		std::vector<FGPUSceneDynamicAllocation> Allocations;
-		bool bStandaloneScene = false;
 		enum class ECollectionState : uint8 { Empty, Collecting, Frozen };
 		ECollectionState CollectionState = ECollectionState::Empty;
 		FGPUSceneUpdateResult PendingUpdate;

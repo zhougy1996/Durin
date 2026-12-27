@@ -193,7 +193,7 @@ namespace Durin
 			uint32 Offset = 0;
 			for (const auto& Resource : Resources)
 			{
-				const uint32 Size = sizeof(FRHIAlignedBufferRange) * Resource.ArraySize;
+				const uint32 Size = sizeof(FRHIUniformBufferRange) * Resource.ArraySize;
 				Members.push_back({.Name = Resource.Name.c_str(), .Offset = Offset, .Size = Size,
 					.ArraySize = Resource.ArraySize, .Type = Resource.Type, .bGraphResource = Resource.bGraphResource});
 				EXPECT_TRUE(Map.AddParameterAllocation(Resource.Name, {Resource.SetIndex, Resource.BindingIndex, Resource.ArraySize, Resource.Type}));

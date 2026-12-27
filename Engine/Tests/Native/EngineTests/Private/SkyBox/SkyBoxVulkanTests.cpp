@@ -22,6 +22,7 @@
 #include "RenderResource.h"
 #include "AssetForge/Builtins/PBRMaterialParameters.h"
 #include "SkyMeshTestSupport.h"
+#include "Rendering/StaticMeshSceneProxy.h"
 #include "Resources/RendererResourceCoordinator.h"
 #include "Actors/SkyLightActor.h"
 #include "Components/SkyLightComponent.h"
@@ -1781,8 +1782,26 @@ static void ValidateDynamicSkyLighting(Durin::FRendererModule& Renderer, Durin::
         EXPECT_TRUE(WaitForSelectedSkyCapture());
         Pump(true);
         EXPECT_EQ(Half(After,(64*128+64)*4), 0.f);
-        Sky.Actor->SetActorHiddenInGame(false);
+        // A dynamic-only dome must publish a new capture even without a cached sky command.
+        struct FDynamicDome final : FStaticMeshSceneProxy
+        {
+            using FStaticMeshSceneProxy::FStaticMeshSceneProxy;
+            auto GetViewRelevance(const FSceneView& View) const -> FPrimitiveViewRelevance override
+            {
+                return FPrimitiveSceneProxy::GetViewRelevance(View);
+            }
+        };
         auto* Dome = Sky.Actor->GetStaticMeshComponent();
+        const FPrimitiveComponentId DynamicId(0x7fff0001);
+        FSceneInterfaceTestAccess::AddPrimitiveProxy(Scene, DynamicId,
+            std::make_unique<FDynamicDome>(Dome->GetStaticMesh()->GetRenderData(),
+                std::vector<FMaterialRenderProxy*>{Sky.Material->GetRenderProxy()}), FMatrix(1));
+        EXPECT_TRUE(WaitForSelectedSkyCapture());
+        Pump(true);
+        EXPECT_NEAR(Half(After,(64*128+64)*4), 2.f, 0.01f);
+        Sky.Actor->SetActorHiddenInGame(false);
+        EXPECT_TRUE(WaitForSelectedSkyCapture());
+        FSceneInterfaceTestAccess::RemovePrimitiveProxy(Scene, DynamicId);
         const auto Bounds = Dome->GetStaticMesh()->GetLOD0LocalBounds();
         ASSERT_TRUE(Bounds);
         // Only the projected mesh should cover the +Z face.

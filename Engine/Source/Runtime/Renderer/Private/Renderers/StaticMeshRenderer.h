@@ -43,7 +43,7 @@ namespace Durin
 			-> FStaticMeshRenderer& = delete;
 
 		auto ExecutePass_RenderThread(FRHICommandListImmediate& CommandList, FMeshDrawCommandPassSet& ResolvedView,
-			RendererPrivate::EMeshPipelinePass Pass, EMeshBasePass Bucket, const FSceneView& View, const FInstanceCullingDrawParams* PassParameters = nullptr) -> void;
+			RendererPrivate::EMeshPipelinePass Pass, EMeshBasePass Bucket, const FSceneView& View, const FInstanceCullingDrawParams* PassParameters = nullptr) -> bool;
 		auto FinalizeExecution_RenderThread(FMeshDrawCommandPassSet& ResolvedView)
 			-> void;
 		auto BuildMeshPasses(FScene& Scene, const FSceneView& View,

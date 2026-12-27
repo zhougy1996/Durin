@@ -155,14 +155,14 @@ namespace Durin
 	{
 		CheckRenderingThread();
 		if (!RenderData || !RenderData->HasValidLODLayout())
-			return Collector.RecordOutcome(EGeometrySubmissionOutcome::ResourceFailure);
+			return;
 		const auto& LODs = RenderData->LODResources;
 		const uint32 Requested = Context.PreparedLOD ? Context.PreparedLOD->Requested
 			: Context.bForceLOD0 ? 0u : SelectStaticMeshLOD(Context.NormalizedScreenSize, LODs);
 		const uint32 Selected = Context.PreparedLOD ? Context.PreparedLOD->Selected : ResolveAvailableStaticMeshLOD(Requested, LODs);
 		if (Requested >= LODs.size() || Selected >= LODs.size() || !LODs[Selected].IsReadyForRendering()
 			|| !LODs[Selected].GeometryRecord)
-			return Collector.RecordOutcome(EGeometrySubmissionOutcome::ResourceFailure);
+			return;
 		EnumerateLOD(Selected, [&](FMeshBatch& Element) {
 			if (Context.Purpose == EMeshCollectionPurpose::Shadow ? !Element.CastShadow : !Element.bUseForMaterial) return;
 			FDynamicMeshBatch Batch{std::move(Element)};

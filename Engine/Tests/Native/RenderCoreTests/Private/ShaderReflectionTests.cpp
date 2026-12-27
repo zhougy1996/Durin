@@ -881,16 +881,16 @@ void ComputeMain(uint3 id : SV_DispatchThreadID)
 		EXPECT_EQ(VertexShader->BinaryEntryPoint, "main");
 		EXPECT_EQ(
 			GetSpirvInputLocations(VertexShader),
-			(std::set<uint32>{0, 1, 2, 3, 4, 5, 6, 7})
+			(std::set<uint32>{0, 1, 2, 3, 4, 5, 6, 7, 8})
 		);
 
-		EXPECT_EQ(VertexShader->Reflection.StaticSlotLayoutId, FRHIUniformBufferLayout::InstanceCulling().ComputeStaticLayoutId());
-		ASSERT_EQ(VertexShader->Reflection.ResourceBindings.size(), 6u);
+		ASSERT_EQ(VertexShader->Reflection.ResourceBindings.size(), 4u);
 		for (const auto Name : {"MaterialView", "GPUScenePrimitiveSceneData", "GPUSceneInstanceSceneData",
-			"GPUSceneInstancePayloadData", "GPUSceneInstanceIds", "InstanceCullingDrawOffset"}) {
+			"GPUSceneInstancePayloadData"}) {
 			const auto* Binding = FindBinding(VertexShader, Name);
 			ASSERT_NE(Binding, nullptr) << Name;
-			EXPECT_EQ(Binding->Type, (std::string_view(Name) == "MaterialView" || std::string_view(Name) == "InstanceCullingDrawOffset") ? ERHIBindingType::UniformBuffer : ERHIBindingType::BufferSRV);
+			EXPECT_EQ(Binding->StaticUniform.Slot, ERHIUniformBufferStaticSlot::Count);
+			EXPECT_EQ(Binding->Type, std::string_view(Name) == "MaterialView" ? ERHIBindingType::UniformBuffer : ERHIBindingType::BufferSRV);
 			EXPECT_EQ(Binding->ArraySize, 1u);
 			EXPECT_EQ(Binding->StageFlags, EShaderStageFlags::Vertex);
 		}

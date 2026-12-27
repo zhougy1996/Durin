@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 
+#include "EngineAPI.h"
 #include "GeometrySubmission.h"
 #include "InstanceUniformShaderParameters.h"
 #include "Materials/MaterialRenderProxy.h"
@@ -164,40 +165,17 @@ namespace Durin
 		bool bFetchInstanceCountFromScene = false;
 	};
 
-	// One materialized element with explicit direct draw and stream ranges.
-	struct FMeshBatchElement
-	{
-		uint64 ElementId = 0;
-		FGeometryDrawRange Draw;
-		FGeometryBufferView Vertices;
-		FGeometryBufferView Indices;
-		std::vector<FGeometryBufferView> InstanceStreams;
-		FBox LocalBounds;
-		uint32 MaterialSlotIndex = 0;
-	};
-
-	struct FMeshBatchElementView
-	{
-		uint64 ElementId;
-		const FGeometryDrawRange& Draw;
-		const FGeometryBufferView& Vertices;
-		const FGeometryBufferView& Indices;
-		std::span<const FGeometryBufferView> InstanceStreams;
-		const FBox& LocalBounds;
-		uint32 MaterialSlotIndex;
-	};
-
 	// Value snapshots and retained bindings survive provider updates. Borrowed
 	// asset data inside a concrete binding still obeys its retirement fence.
 	struct FMeshBatch
 	{
+		static constexpr size_t MaxElements = std::numeric_limits<uint64>::digits;
 		FPrimitiveCustomData CustomPrimitiveData;
 		FPrimitiveCustomData CustomInstanceData;
 		FPrimitiveComponentId PrimitiveId = InvalidPrimitiveComponentId;
 		uint64 BatchId = 0;
 		// A record without a segment selection exposes all its elements.
 		uint32 SegmentIndex = INDEX_NONE_U32;
-		uint32 SegmentCount = 1;
 		EPrimitiveIdMode PrimitiveIdMode = EPrimitiveIdMode::PrimID_DynamicPrimitiveShaderData;
 		FPrimitiveInstanceId InstanceSceneDataId;
 		int8 Winding = 1;
@@ -210,6 +188,8 @@ namespace Durin
 		bool bViewDependentArguments = false;
 		bool bHasExternalBindings = false;
 		bool bFetchInstanceCountFromScene = false;
+		// Inline geometry only. Published sections use their record's topology.
+		EGeometryTopology TransientTopology = EGeometryTopology::TriangleList;
 		std::vector<FMeshBatchElement> Elements;
 		// All elements share one proxy. Providers split batches at material boundaries.
 		const FMaterialRenderProxy* MaterialRenderProxy = nullptr;
@@ -224,22 +204,19 @@ namespace Durin
 			return MaterialRenderProxy ? MaterialRenderProxy : FMaterialRenderProxy::GetDefaultMaterial_RenderThread(Level);
 		}
 
+		auto GetTopology() const -> EGeometryTopology
+		{
+			return GeometryRecord ? GeometryRecord->GetTopology() : TransientTopology;
+		}
 		auto GetNumElements() const -> size_t
 		{
 			if (!GeometryRecord) return Elements.size();
-			return SegmentIndex == INDEX_NONE_U32 ? GeometryRecord->GetElements().size() : SegmentCount;
+			return SegmentIndex == INDEX_NONE_U32 ? GeometryRecord->GetElements().size() : 1;
 		}
-		auto GetElement(size_t Index) const -> FMeshBatchElementView
+		auto GetElement(size_t Index) const -> const FMeshBatchElement&
 		{
-			if (GeometryRecord)
-			{
-				const auto& Element = GeometryRecord->GetElements()[SegmentIndex == INDEX_NONE_U32 ? Index : SegmentIndex + Index];
-				return {Element.ElementId, Element.Draw, Element.Vertices, Element.Indices,
-					Element.InstanceStreams, Element.LocalBounds, Element.MaterialSlotIndex};
-			}
-			const auto& Element = Elements[Index];
-			return {Element.ElementId, Element.Draw, Element.Vertices, Element.Indices,
-				Element.InstanceStreams, Element.LocalBounds, Element.MaterialSlotIndex};
+			if (!GeometryRecord) return Elements[Index];
+			return GeometryRecord->GetElements()[SegmentIndex == INDEX_NONE_U32 ? Index : SegmentIndex];
 		}
 	};
 
@@ -272,76 +249,12 @@ namespace Durin
 	public:
 		explicit FMeshBatchCollector(EMeshCollectionPurpose InPurpose) : Purpose(InPurpose) {}
 
-		auto Add(FDynamicMeshBatch Batch) -> EGeometrySubmissionOutcome
-		{
-			if (Batch.PrimitiveIdMode == EPrimitiveIdMode::PrimID_DynamicPrimitiveShaderData)
-				Batch.Winding = GetMeshWinding(Batch.LocalToWorld);
-			const auto Outcome = Validate(Batch);
-			if (Outcome == EGeometrySubmissionOutcome::Submitted)
-			{
-				NumDynamicPrimitives += Batch.PrimitiveIdMode == EPrimitiveIdMode::PrimID_DynamicPrimitiveShaderData;
-				Batches.push_back(std::move(Batch));
-			}
-			RecordOutcome(Outcome);
-			return Outcome;
-		}
-
-		auto RecordOutcome(EGeometrySubmissionOutcome Outcome) -> void
-		{
-			++OutcomeCounts[static_cast<size_t>(Outcome)];
-		}
-		auto GetOutcomeCount(EGeometrySubmissionOutcome Outcome) const -> size_t
-		{
-			return OutcomeCounts[static_cast<size_t>(Outcome)];
-		}
+		ENGINE_API auto Add(FDynamicMeshBatch Batch) -> void;
 		auto GetNumDynamicPrimitives() const -> size_t { return NumDynamicPrimitives; }
 		auto GetBatches() const -> std::span<const FDynamicMeshBatch> { return Batches; }
-		// Transfers checked snapshots to the frame builder without copying materials.
-		auto TakeBatches() && -> std::vector<FDynamicMeshBatch> { return std::move(Batches); }
-
-		// Check admission against the collected batches without taking ownership.
-		auto Validate(const FMeshBatch& Batch) const -> EGeometrySubmissionOutcome
-		{
-			if ((Purpose == EMeshCollectionPurpose::Receiver && !Batch.bUseForMaterial)
-				|| (Purpose == EMeshCollectionPurpose::Shadow && !Batch.CastShadow))
-				return EGeometrySubmissionOutcome::Excluded;
-			if (Batch.SegmentIndex != INDEX_NONE_U32 && (!Batch.GeometryRecord || !Batch.SegmentCount
-				|| uint64(Batch.SegmentIndex) + Batch.SegmentCount > Batch.GeometryRecord->GetElements().size()))
-				return EGeometrySubmissionOutcome::InvalidSubmission;
-			if (Batch.GeometryRecord && (!Batch.Elements.empty() || Batch.Binding != Batch.GeometryRecord->GetBinding()))
-				return EGeometrySubmissionOutcome::InvalidSubmission;
-			if (Batch.GetNumElements() == 0) return EGeometrySubmissionOutcome::Empty;
-			if (!ValidateMeshBatchValues(Batch.WorldBounds, Batch.CustomPrimitiveData, Batch.CustomInstanceData))
-				return EGeometrySubmissionOutcome::InvalidSubmission;
-			if (Batch.PrimitiveId == InvalidPrimitiveComponentId
-				|| !Batch.Winding
-				|| Batch.LODCount == 0 || Batch.RequestedLOD >= Batch.LODCount
-				|| Batch.SelectedLOD >= Batch.LODCount
-				|| !Batch.Binding)
-				return EGeometrySubmissionOutcome::InvalidSubmission;
-			if (std::ranges::any_of(Batches, [&](const FMeshBatch& Existing) {
-				return Existing.PrimitiveId == Batch.PrimitiveId && Existing.BatchId == Batch.BatchId;
-			})) return EGeometrySubmissionOutcome::InvalidSubmission;
-			if (Batch.GeometryRecord) return EGeometrySubmissionOutcome::Submitted;
-			bool bHasDraws = false;
-			for (size_t Index = 0; Index < Batch.Elements.size(); ++Index)
-			{
-				const auto& Element = Batch.Elements[Index];
-				for (size_t Previous = 0; Previous < Index; ++Previous)
-					if (Batch.Elements[Previous].ElementId == Element.ElementId)
-						return EGeometrySubmissionOutcome::InvalidSubmission;
-				const auto Outcome = ValidateMeshGeometryElement(Element.Draw, Element.Vertices,
-					Element.Indices, Element.InstanceStreams);
-				if (Outcome == EGeometrySubmissionOutcome::Empty) continue;
-				if (Outcome != EGeometrySubmissionOutcome::Submitted) return Outcome;
-				bHasDraws = true;
-			}
-			return bHasDraws ? EGeometrySubmissionOutcome::Submitted : EGeometrySubmissionOutcome::Empty;
-		}
 
 	private:
 		size_t NumDynamicPrimitives = 0;
-		std::array<size_t, 6> OutcomeCounts{};
 		EMeshCollectionPurpose Purpose;
 		std::vector<FDynamicMeshBatch> Batches;
 	};

@@ -348,11 +348,6 @@ namespace Durin
 		std::span<const FShaderParameterBinding> Bindings, const void* Data)
 		-> std::vector<FRHIShaderParameterResource>;
 
-	RENDERCORE_API auto PrepareShaderParametersImpl(FRHIShader* Shader,
-		const FShaderParametersMetadata& Metadata,
-		std::span<const FShaderParameterBinding> Bindings, const void* Data)
-		-> std::shared_ptr<const FRHIShaderParameterBatch>;
-
 	RENDERCORE_API auto SetShaderParametersImpl(
 		FRHIComputeCommandList& RHICmdList,
 		FRHIShader* RHIShader,

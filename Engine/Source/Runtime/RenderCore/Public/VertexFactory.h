@@ -13,8 +13,6 @@
 namespace Durin
 {
 	class FRHICommandListImmediate;
-	struct FGeometryDrawRange;
-	enum class EGeometrySubmissionOutcome : uint8;
 
 	enum class EVertexInputStreamType : uint8
 	{
@@ -136,13 +134,6 @@ namespace Durin
 				&& Offset <= std::numeric_limits<uint8>::max()
 				&& Type != EVertexElementType::None;
 		}
-		auto ToVertexElement() const -> FVertexElement
-		{
-			check(IsValid());
-			return FVertexElement(
-				StreamIndex, static_cast<uint8>(Offset), Type,
-				AttributeIndex, Stride);
-		}
 	};
 
 	struct FVertexInputStream
@@ -151,6 +142,9 @@ namespace Durin
 		FBufferRHIRef VertexBuffer;
 		uint32 Offset = 0;
 		uint16 Stride = 0;
+		FRHIVertexElementIdentity::EInputRate InputRate = FRHIVertexElementIdentity::EInputRate::Vertex;
+		// Optional logical end for suballocated vertex buffers.
+		uint64 BufferBytes = 0;
 	};
 
 	// Immutable, naturally aligned factory payload retained by collected frames.
@@ -163,16 +157,38 @@ namespace Durin
 		virtual auto SupportsCachingMeshDrawCommands() const -> bool { return false; }
 	};
 
-	// Immutable input snapshot shared by geometry providers and pass resolution.
-	// Additional deformation parameters live in factory-owned derived bindings.
+	// Shared across sections, shadow geometry and deformation-only revisions.
+	struct FVertexFactoryInput
+	{
+		RENDERCORE_API FVertexFactoryInput(FVertexDeclarationRHIRef InDeclaration,
+			std::vector<FVertexInputStream> InStreams, int32 InPrimitiveIdStreamIndex);
+		FVertexDeclarationRHIRef Declaration;
+		std::vector<FVertexInputStream> Streams;
+		int32 PrimitiveIdStreamIndex;
+		// Only publish a drawable capacity after the complete input has been checked.
+		uint64 NumVertices = 0;
+		uint64 NumInstances = UINT64_MAX;
+		uint32 MaxFirstInstance = UINT32_MAX;
+
+		auto HasInstanceData() const -> bool { return NumInstances != UINT64_MAX; }
+	};
+
 	class FVertexFactoryInputBinding : public FVertexFactoryBinding
 	{
 	public:
-		FVertexDeclarationRHIRef Declaration;
-		FVertexDeclarationElementList DeclarationElements;
-		std::vector<FVertexInputStream> Streams;
-		uint32 NumVertices = 0;
-		RENDERCORE_API auto ValidateInputs(const FGeometryDrawRange& Draw) const -> EGeometrySubmissionOutcome;
+		// Mesh shaders consume a view-local scene ID after the eight local vertex attributes.
+		static auto PrimitiveIdElement(uint8 Stream) -> FVertexElement
+		{
+			return {Stream, 0, EVertexElementType::UInt, 8, sizeof(uint32), FRHIVertexElementIdentity::EInputRate::Instance};
+		}
+		FVertexFactoryInputBinding(FVertexDeclarationRHIRef Declaration, std::vector<FVertexInputStream> Streams,
+			int32 PrimitiveIdStreamIndex = INDEX_NONE)
+			: Input(std::make_shared<const FVertexFactoryInput>(std::move(Declaration), std::move(Streams), PrimitiveIdStreamIndex)) {}
+
+		auto GetInput() const -> const FVertexFactoryInput& { return *Input; }
+
+	private:
+		const std::shared_ptr<const FVertexFactoryInput> Input;
 	};
 
 	// Owns vertex declaration lifetime and draw-facing stream bindings.
@@ -182,8 +198,7 @@ namespace Durin
 		RENDERCORE_API FVertexFactory();
 		RENDERCORE_API ~FVertexFactory() override;
 
-		RENDERCORE_API auto InitRHI(
-			FRHICommandListBase& RHICmdList) -> void override;
+		auto GetPrimitiveIdStreamIndex() const -> int32 { return PrimitiveIdStreamIndex; }
 		RENDERCORE_API auto ReleaseRHI() -> void override;
 		auto GetFriendlyName() const -> std::string override
 		{
@@ -215,18 +230,14 @@ namespace Durin
 			FRHICommandListImmediate& CommandList) const -> void;
 
 	protected:
-		auto SetDeclarationElements(
-			FVertexDeclarationElementList InElements) -> void
-		{
-			DeclarationElements = std::move(InElements);
-		}
+		RENDERCORE_API auto InitDeclaration(const FVertexDeclarationElementList& Elements, int32 InPrimitiveIdStreamIndex) -> void;
 		auto SetStreams(std::vector<FVertexInputStream> InStreams) -> void
 		{
 			Streams = std::move(InStreams);
 		}
 
 	private:
-		FVertexDeclarationElementList DeclarationElements{};
+		int32 PrimitiveIdStreamIndex = INDEX_NONE;
 		FVertexDeclarationRHIRef VertexDeclarationRHI;
 		std::vector<FVertexInputStream> Streams;
 	};

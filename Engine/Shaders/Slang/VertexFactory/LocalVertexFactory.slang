@@ -13,6 +13,7 @@ public struct FLocalVertexFactoryInput
     public float2 texCoord2 : TEXCOORD2;
     public float2 texCoord3 : TEXCOORD3;
     public float4 packedColor : COLOR;
+    public uint sceneInstanceId : TEXCOORD5;
 };
 
 public struct FLocalVertexFactoryIntermediates

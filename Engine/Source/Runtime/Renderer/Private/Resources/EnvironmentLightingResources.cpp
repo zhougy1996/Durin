@@ -157,6 +157,7 @@ namespace Durin
             {
                 FSceneView View;
                 FMeshDrawCommandPassSet Resolved;
+                bool bComplete = false;
                 TRDGParametersRef<FSkyMeshCaptureParameters> Parameters;
             };
             std::array<FCaptureFace, 6> Faces;
@@ -228,16 +229,14 @@ namespace Durin
                 Desc.Range = Parameters->RenderTargets[0].Range;
                 if (!IsTextureViewDescValid(Cube, Desc)) return {};
                 Graph.AddRasterPass(std::format("Sky.MeshCapture.Face{}", Face), Parameters,
-                    [&Meshes, &View, &Resolved, Params = &Parameters.Get()](FRHICommandListImmediate& Cmd) {
+                    [&Meshes, &View, &Resolved, &Complete = Faces[Face].bComplete, Params = &Parameters.Get()](FRHICommandListImmediate& Cmd) {
                         RendererPrivate::SetViewportAndScissor(Cmd, View.ViewRect);
-                        Meshes.ExecutePass_RenderThread(Cmd, Resolved, RendererPrivate::EMeshPipelinePass::Sky,
+                        Complete = Meshes.ExecutePass_RenderThread(Cmd, Resolved, RendererPrivate::EMeshPipelinePass::Sky,
                             EMeshBasePass::Opaque, View, &Params->InstanceCulling);
                     }, Raster);
             }
             Graph.Execute(Commands, &Allocator);
-            if (!Dynamic.RegisterGraphUse(Graph) || !std::ranges::all_of(Faces, [](const FCaptureFace& Face) {
-                return Face.Resolved.Observations.SuccessfulDraws == Face.Resolved.Observations.ResourcePreparationSuccessfulDraws;
-            }))
+            if (!Dynamic.RegisterGraphUse(Graph) || !std::ranges::all_of(Faces, &FCaptureFace::bComplete))
             {
                 if (Query) Commands.EndGPUTimingQuery(Query);
                 return {};

@@ -48,6 +48,7 @@ namespace Durin
 	{
 		switch (Type)
 		{
+		case EVertexElementType::UInt: return MTL::VertexFormatUInt;
 		case EVertexElementType::Float1: return MTL::VertexFormatFloat;
 		case EVertexElementType::Float2: return MTL::VertexFormatFloat2;
 		case EVertexElementType::Float3: return MTL::VertexFormatFloat3;
@@ -176,7 +177,7 @@ namespace Durin
 		auto* Fragment = dynamic_cast<FMetalShader*>(
 			Initializer.BoundShaders.FragmentShader
 		);
-		if (!Vertex || !Fragment || !Initializer.BoundShaders.HasCompatibleBindings())
+		if (!Vertex || !Fragment)
 			RHITerminateOnFailure("native resource creation", "invalid or unsupported creation request");
 		auto Bindings = PrepareMetalBindings({EShaderStageFlags::Vertex, Vertex->GetMetalBindings()},
 			{EShaderStageFlags::Fragment, Fragment->GetMetalBindings()});
@@ -250,6 +251,7 @@ namespace Durin
 			auto* Layout = VertexDesc->layouts()->object(Element.StreamIndex);
 			Layout->setStride(Element.Stride);
 			Layout->setStepFunction(Element.InputRate == FRHIVertexElementIdentity::EInputRate::Instance ? MTL::VertexStepFunctionPerInstance : MTL::VertexStepFunctionPerVertex);
+		Layout->setStepRate(1);
 		}
 		Desc->setVertexDescriptor(VertexDesc.get());
 		NS::Error* Error = nullptr;

@@ -106,6 +106,10 @@ namespace Durin::VulkanRHI
 		, Device(InDevice)
 	{
 		const auto& Shader = InCreateDesc.GetMetadata();
+		Bindings.reserve(Shader.Reflection.ResourceBindings.size());
+		for (const auto& Resource : Shader.Reflection.ResourceBindings)
+			Bindings.push_back({Resource.SetIndex, Resource.BindingIndex, Resource.ArraySize, Resource.Type, Resource.StageFlags});
+		std::ranges::sort(Bindings, {}, &FDescriptorBinding::Address);
 		vk::ShaderModuleCreateInfo createInfo;
 		// The shader code is expected to be in SPIR-V bytecode format, which is a binary format where each instruction is 4 bytes (32 bits) long. Therefore, the size of the code should be a multiple of 4 bytes.
 		check(InCreateDesc.GetCode().size() % sizeof(uint32) == 0);

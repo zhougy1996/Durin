@@ -20,57 +20,6 @@
 
 namespace Durin
 {
-	auto FRHIUniformBufferLayout::InstanceCulling() -> const FRHIUniformBufferLayout&
-	{
-		static const FRHIUniformBufferLayout Layout{0, {
-#define INSTANCE_CULLING_DRAW_OFFSET(Name)
-#define INSTANCE_CULLING_ID_SRV(Name) {ERHIBindingType::BufferSRV, #Name},
-#include "Material/InstanceCullingStaticSlot.inl"
-#undef INSTANCE_CULLING_ID_SRV
-#undef INSTANCE_CULLING_DRAW_OFFSET
-		}, ERHIUniformBufferStaticSlot::InstanceCulling};
-		return Layout;
-	}
-
-	auto FRHIUniformBufferLayout::ComputeStaticLayoutId() const -> uint64
-	{
-		if (StaticSlot == ERHIUniformBufferStaticSlot::Count) return 0;
-		FXxHash128Builder Hash;
-		if (StaticSlot == ERHIUniformBufferStaticSlot::InstanceCulling)
-		{
-			UpdateCanonicalHashString(Hash, "InstanceCulling.StructuredUint32.v1");
-#define INSTANCE_CULLING_DRAW_OFFSET(Name) UpdateCanonicalHashString(Hash, #Name);
-#define INSTANCE_CULLING_ID_SRV(Name)
-#include "Material/InstanceCullingStaticSlot.inl"
-#undef INSTANCE_CULLING_ID_SRV
-#undef INSTANCE_CULLING_DRAW_OFFSET
-		}
-		else UpdateCanonicalHashString(Hash, "StaticUniformBuffer.v1");
-		UpdateCanonicalHash(Hash, StaticSlot);
-		UpdateCanonicalHash(Hash, ConstantBufferSize);
-		UpdateCanonicalHash(Hash, uint64(Resources.size()));
-		for (const auto& Member : Resources)
-		{
-			UpdateCanonicalHashString(Hash, Member.StaticMemberName);
-			UpdateCanonicalHash(Hash, Member.Type);
-		}
-		return Hash.Finalize().HashLow;
-	}
-
-	auto FRHIShader::MatchesViewBinding(uint32 Set, uint32 Slot, uint32 Element, ERHIBindingType Type,
-		EShaderResourceShape Shape) const -> bool
-	{
-		// Native-only fixtures may supply a pipeline layout without shader reflection.
-		if (ViewBindings.empty()) return true;
-		for (const auto& Binding : ViewBindings)
-		{
-			if (Binding.Set == Set && Binding.Slot == Slot)
-				return Binding.Type == Type && Element < Binding.Count
-					&& (Binding.Shape == EShaderResourceShape::Unknown || Binding.Shape == Shape);
-		}
-		return false;
-	}
-
 	auto FRHIShaderCache::Find(FXxHash128 Identity) -> TRefCountPtr<FRHIShader>
 	{
 		std::lock_guard Lock(Mutex);
@@ -114,63 +63,46 @@ namespace Durin
 
 	FRHIShader::FRHIShader(const FShaderCode& Desc)
 		: FRHIResource(ERHIResourceType::Shader)
-		, StaticSlotLayout(FRHIShaderStaticSlotLayout::FromReflection(Desc->Reflection))
 		, Target(Desc.GetTarget())
 		, CodeHash(Desc.GetCodeHash())
 		, ShaderIdentity(Desc.GetShaderIdentity())
-		, Metadata(Desc.Metadata)
+		, Frequency(Desc->Frequency)
+		, ComputeThreadGroupSize(Desc->ComputeThreadGroupSize)
+		, EntryPoint(Desc->BinaryEntryPoint)
 	{
-		for (const auto& Binding : GetReflection().ResourceBindings)
+#if ENABLE_RHI_VALIDATION
+		const bool Validate = RHIValidation::IsEnabled();
+		if (Validate) ValidationBindings.reserve(Desc->Reflection.ResourceBindings.size());
+#endif
+		for (const auto& Binding : Desc->Reflection.ResourceBindings)
 		{
 			const auto [Slot, Index] = Binding.StaticUniform;
-			if (Slot != ERHIUniformBufferStaticSlot::Count && Slot != ERHIUniformBufferStaticSlot::InstanceCulling)
-				StaticBindings.push_back({Slot, Binding.SetIndex, Binding.BindingIndex,
-					Binding.Type, Index});
-			if (IsBufferBinding(Binding.Type) || Binding.Type == ERHIBindingType::Texture || Binding.Type == ERHIBindingType::StorageImage)
-				ViewBindings.push_back({Binding.SetIndex, Binding.BindingIndex, Binding.ArraySize, Binding.Type, Binding.ResourceShape});
+			if (Slot != ERHIUniformBufferStaticSlot::Count)
+				StaticBindings.push_back({Slot, Binding.SetIndex, Binding.BindingIndex, Binding.Type, Index});
+#if ENABLE_RHI_VALIDATION
+			if (Validate)
+			{
+				auto& Decl = ValidationBindings.emplace_back(Binding.SetIndex, Binding.BindingIndex, Binding.ArraySize,
+					Binding.Type, Binding.ResourceShape, Binding.ConstantBufferSize);
+				if (Binding.Type == ERHIBindingType::UniformBuffer)
+				{
+					Decl.UniformName = Binding.Name;
+					FXxHash128Builder Hash;
+					UpdateCanonicalHash(Hash, Binding.ConstantBufferSize);
+					for (const auto& Member : Binding.ConstantMembers)
+					{
+						UpdateCanonicalHashString(Hash, Member.Name);
+						UpdateCanonicalHash(Hash, Member.Offset);
+						UpdateCanonicalHash(Hash, Member.Size);
+					}
+					Decl.LayoutHash = Hash.Finalize().HashLow;
+				}
+			}
+#endif
 		}
 #if ENABLE_RHI_VALIDATION
-		if (!RHIValidation::IsEnabled()) return;
-		ValidationEntryPoint = Metadata->SourceEntryPoint.empty() ? GetEntryPoint() : std::string_view(Metadata->SourceEntryPoint);
-		for (const auto& Binding : GetReflection().ResourceBindings)
-		{
-			if (Binding.Type == ERHIBindingType::UniformBuffer)
-				UniformRequirements.push_back({Binding.Name, Binding.SetIndex, Binding.BindingIndex,
-					Binding.ArraySize, Binding.ConstantBufferSize});
-		}
+		std::ranges::sort(ValidationBindings, {}, &FBindingDeclaration::Address);
 #endif
-	}
-
-	auto FRHIShaderStaticSlotLayout::GetInstanceCullingMember(std::string_view Name, ERHIBindingType Type)
-		-> FShaderStaticUniformMember
-	{
-#define INSTANCE_CULLING_ID_SRV(Field) if (Name == #Field && Type == ERHIBindingType::BufferSRV) return {ERHIUniformBufferStaticSlot::InstanceCulling, 0};
-#define INSTANCE_CULLING_DRAW_OFFSET(Field) if (Name == #Field && Type == ERHIBindingType::UniformBuffer) return {ERHIUniformBufferStaticSlot::InstanceCulling};
-#include "Material/InstanceCullingStaticSlot.inl"
-#undef INSTANCE_CULLING_ID_SRV
-#undef INSTANCE_CULLING_DRAW_OFFSET
-		return {};
-	}
-
-	auto FRHIShaderStaticSlotLayout::ExpectedIdForReflection(const FShaderReflectionData& Reflection) -> uint64
-	{
-		static const auto Id = FRHIUniformBufferLayout::InstanceCulling().ComputeStaticLayoutId();
-		return FromReflection(Reflection).DrawOffset ? Id : 0;
-	}
-
-	auto FRHIShaderStaticSlotLayout::FromReflection(const FShaderReflectionData& Reflection) -> FRHIShaderStaticSlotLayout
-	{
-		FRHIShaderStaticSlotLayout Layout;
-		for (const auto& Binding : Reflection.ResourceBindings)
-		{
-			if (Binding.StaticUniform.Slot != ERHIUniformBufferStaticSlot::InstanceCulling) continue;
-			const FLocation Location{Binding.SetIndex, Binding.BindingIndex};
-			if (Binding.StaticUniform.ResourceIndex == INDEX_NONE_U32) Layout.DrawOffset = Location;
-			else Layout.Storage = Location;
-		}
-		if (Layout.DrawOffset) Layout.Slot = ERHIUniformBufferStaticSlot::InstanceCulling;
-		Layout.ExpectedLayoutId = Reflection.StaticSlotLayoutId;
-		return Layout;
 	}
 
 	FTextureRHIRef FRHITextureReference::DefaultTexture;
@@ -468,26 +400,6 @@ namespace Durin
 		return ValidateTextureViewDesc(Texture, Desc).has_value();
 	}
 
-	auto FBoundShaders::HasCompatibleBindings() const -> bool
-	{
-		if (!VertexShader || !FragmentShader) return false;
-		const auto& Vertex = VertexShader->GetReflection().ResourceBindings;
-		const auto& Fragment = FragmentShader->GetReflection().ResourceBindings;
-		for (const auto& A : Vertex)
-		{
-			const auto It = std::ranges::find_if(Fragment, [&](const auto& B) {
-				return A.SetIndex == B.SetIndex && A.BindingIndex == B.BindingIndex;
-			});
-			if (It == Fragment.end()) continue;
-			if (A.Type != It->Type || A.ArraySize != It->ArraySize) return false;
-			if (A.ResourceShape != EShaderResourceShape::Unknown && It->ResourceShape != EShaderResourceShape::Unknown
-				&& A.ResourceShape != It->ResourceShape) return false;
-			if (A.ConstantBufferSize && It->ConstantBufferSize
-				&& (A.ConstantBufferSize != It->ConstantBufferSize || A.ConstantMembers != It->ConstantMembers)) return false;
-		}
-		return true;
-	}
-
 	static auto ValidateGraphicsPipelineInitializer(
 		const FGraphicsPipelineStateInitializer& Initializer,
 		const FRHICapabilities* Capabilities) -> std::expected<void, ERHIGraphicsPipelineError>
@@ -539,11 +451,7 @@ namespace Durin
 			|| Initializer.BoundShaders.FragmentShader->GetFrequency() != EShaderFrequency::Fragment)
 			return std::unexpected(ERHIGraphicsPipelineError::ShaderStageMismatch);
 		if (Initializer.BoundShaders.VertexShader->GetTarget()
-				!= Initializer.BoundShaders.FragmentShader->GetTarget()
-			|| Initializer.BoundShaders.VertexShader->GetCodeFormat()
-				!= Initializer.BoundShaders.FragmentShader->GetCodeFormat()
-			|| Initializer.BoundShaders.VertexShader->GetCodeFormat()
-				!= Initializer.BoundShaders.VertexShader->GetTarget().OutputFormat)
+				!= Initializer.BoundShaders.FragmentShader->GetTarget())
 			return std::unexpected(ERHIGraphicsPipelineError::ShaderTargetMismatch);
 
 		if (!Initializer.RenderTargetLayout.IsValid())
@@ -720,7 +628,7 @@ namespace Durin
 
 			FGraphicsPipelineStateKey Key;
 			Key.Target = Initializer.BoundShaders.VertexShader->GetTarget();
-			Key.CodeFormat = Initializer.BoundShaders.VertexShader->GetCodeFormat();
+			Key.CodeFormat = Key.Target.OutputFormat;
 			Key.VertexShaderHash = Initializer.BoundShaders.VertexShader->GetHash();
 			Key.FragmentShaderHash = Initializer.BoundShaders.FragmentShader->GetHash();
 			Key.VertexShaderIdentity = Initializer.BoundShaders.VertexShader->GetShaderIdentity();
@@ -845,9 +753,6 @@ namespace Durin
 			return std::unexpected(ERHIComputePipelineError::MissingShader);
 		if (Initializer.ComputeShader->GetFrequency() != EShaderFrequency::Compute)
 			return std::unexpected(ERHIComputePipelineError::ShaderStageMismatch);
-		if (Initializer.ComputeShader->GetCodeFormat()
-			!= Initializer.ComputeShader->GetTarget().OutputFormat)
-			return std::unexpected(ERHIComputePipelineError::ShaderTargetMismatch);
 		if (Capabilities && std::ranges::any_of(
 			Capabilities->MaxComputeWorkGroupCount,
 			[](uint32 Limit) { return Limit == 0; }))
@@ -872,7 +777,7 @@ namespace Durin
 
 			FComputePipelineStateKey Key;
 			Key.Target = Initializer.ComputeShader->GetTarget();
-			Key.CodeFormat = Initializer.ComputeShader->GetCodeFormat();
+			Key.CodeFormat = Key.Target.OutputFormat;
 			Key.ComputeShaderHash = Initializer.ComputeShader->GetHash();
 			Key.ComputeThreadGroupSize = Initializer.ComputeShader->GetComputeThreadGroupSize();
 			Key.ShaderIdentity = Initializer.ComputeShader->GetShaderIdentity();
