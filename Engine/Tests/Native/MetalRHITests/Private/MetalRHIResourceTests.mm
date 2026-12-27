@@ -1249,17 +1249,39 @@ TEST(FMetalRHIComputeTests, SparseDynamicArraysSurviveEncoderRestartAndPipelineR
 			FMetalEncoderLabels Labels;
 			FMetalCommandEncoder Encoder(Labels);
 			FMetalStateCache Cache(Encoder);
-			std::vector<std::shared_ptr<FMetalUniformAllocation>> Uniforms;
+			FMetalUniformAllocations Uniforms;
 			Cache.SetComputePipeline(*FirstPipeline);
 			auto Index = Commands.CreateUniformBuffer({16}, ERHIBufferLifetimeUsage::MultiFrame, std::as_bytes(std::span{Zeros}));
 			const FRHIShaderParameterResource IndexParameter{.Resource = Index.GetReference(), .SetIndex = 8,
 				.BindingIndex = 1, .Type = ERHIBindingType::UniformBuffer, .Size = 16};
+			// Interleaved slots share a version within each submission. Reverse the order for the next one.
+			auto Other = Commands.CreateUniformBuffer({16}, ERHIBufferLifetimeUsage::MultiFrame, std::as_bytes(std::span{Zeros}));
+			std::array Pair{Parameters[0], Parameters[1]};
+			Pair[0].Resource = Index.GetReference();
+			Pair[1].Resource = Other.GetReference();
+			Pair[0].Offset = Pair[1].Offset = 0;
+			FMetalUniformAllocations Previous;
+			Pair[1].ArrayElement = 2;
+			ASSERT_FALSE(Cache.TrySetShaderParameters(*First, Pair, Previous));
+			EXPECT_TRUE(Previous.empty());
+			Pair[1].ArrayElement = 1;
+			ASSERT_TRUE(Cache.TrySetShaderParameters(*First, Pair, Previous));
+			ASSERT_TRUE(Cache.TrySetShaderParameters(*First, {&IndexParameter, 1}, Previous));
+			ASSERT_EQ(Previous.size(), 2u);
+			Cache.ResetCompute();
+			Cache.SetComputePipeline(*FirstPipeline);
+			std::swap(Pair[0].Resource, Pair[1].Resource);
+			ASSERT_TRUE(Cache.TrySetShaderParameters(*First, Pair, Uniforms));
+			ASSERT_EQ(Uniforms.size(), 2u);
+			EXPECT_TRUE(std::ranges::is_permutation(Uniforms, Previous));
+
 			ASSERT_TRUE(Cache.TrySetShaderParameters(*First, Parameters, Uniforms));
 			ASSERT_TRUE(Cache.TrySetShaderParameters(*First, {&IndexParameter, 1}, Uniforms));
 			auto Invalid = Parameters;
 			Invalid[0].Offset = 768;
 			Invalid[1].ArrayElement = 2;
 			ASSERT_FALSE(Cache.TrySetShaderParameters(*First, Invalid, Uniforms));
+			EXPECT_EQ(Uniforms.size(), 2u);
 			auto Command = NS::RetainPtr(GetMetalSubmissionQueue(*GDynamicRHI)->commandBuffer());
 			auto* Compute = Encoder.BeginCompute(*Command.get());
 			Compute->dispatchThreadgroups(MTL::Size::Make(1, 1, 1), Cache.CommitCompute());

@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "Containers/InlineAllocator.h"
 #include "MetalAutoreleasePool.h"
+#include "MetalBuffer.h"
 #include "MetalGPUTiming.h"
 #include "MetalDiagnostics.h"
 #include "MetalReadback.h"
@@ -17,8 +18,6 @@
 namespace Durin
 {
 	class FDynamicRHI;
-	class FMetalSharedBuffers;
-	struct FMetalUniformAllocation;
 	struct FMetalSubmissionOwners;
 	struct FMetalSubmissionState final : IRHICommandSubmission
 	{
@@ -75,7 +74,7 @@ namespace Durin
 		// Replay owns stable handles. Staging and replaceable uniform versions
 		// have no stable owner in the recorded command list.
 		FMetalUploadPool::FBatch Uploads;
-		std::vector<std::shared_ptr<FMetalUniformAllocation>> Uniforms;
+		FMetalUniformAllocations Uniforms;
 		std::vector<FReadback> Readbacks;
 		std::vector<FTimingSample> TimingSamples;
 		NS::SharedPtr<CA::MetalDrawable> Drawable;

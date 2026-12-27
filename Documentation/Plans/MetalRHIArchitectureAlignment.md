@@ -29,7 +29,11 @@ staging pools. The [Stage 7E Release comparison](#stage-7e-release-comparison)
 found no repeatable handoff or lease speedup. Dropping replay references
 accounted for most scene retirement time. [Stage 7F](#stage-7f-evidence)
 moves recorded shader references into replay and retains each replay
-owner once per Metal command buffer. Quiet timing qualification and the
+owner once per Metal command buffer. [Stage 7G](#stage-7g-evidence)
+coalesces repeated uniform versions within each serial recording without
+a second lookup structure. The [Stage 7G Release comparison](#stage-7g-release-comparison)
+found lower completion costs under heavy repetition. Normal scene gains
+remain unconfirmed. Quiet timing qualification and the
 platform checks below remain open.
 [Stage 6 evidence](#stage-6-evidence) covers binding changes, allocation
 versions and atomic rejection in the native state cache.
@@ -1437,6 +1441,155 @@ graphics/compute/transfer family with one queue (`swift-debug.xml`,
 (`icd.sha256`, `device.txt`). This covers native event semantics in software.
 Hardware native events and Windows coverage remain open. Restored
 Release Tracy to AUTO.
+
+### Stage 7G: Consolidate uniform allocation capture per submission
+
+- [x] Compare UE uniform binding and backing replacement with Metal replay.
+- [x] Count repeated allocation owners independently of replay and slot owners.
+- [x] Simplify capture without a second lookup structure. Preserve atomic
+  rejection, independent submissions, version replacement and full commits.
+- [x] Verify both replay modes and immediate Placement reuse under pressure.
+- [x] Compare borrowed resolution, version coalescing and callback costs
+  in Release and rerun the unchanged Placement gate.
+
+#### Stage 7G evidence
+
+**UE comparison.** UE 5.8.4 `MetalCommands.cpp` routes logical bindings
+through `FMetalStateCache::BindUniformBuffer`. Its stage slots and
+`ActiveUniformBuffers` set track wrappers. In `MetalUniformBuffer.cpp`,
+`FMetalSuballocatedUniformBuffer::Update` refreshes constants and the
+resource table. `PushToGPUBacking` defers deletion of the replaced backing.
+Durin records table members as ordinary parameters and publishes the
+logical table before ordered replay. A wrapper pin alone cannot preserve
+the old bytes or their reference snapshot. Keep the immutable allocation
+and its sidecar references together through retirement. Keep full binding
+commits and defer dirty binding submission.
+
+**Decision.** The state cache borrows the uniform during batch validation.
+Creation and ordered updates publish a complete allocation or fail terminally.
+Only after the whole batch passes does the wrapper retain its version in
+the submission. No update can interleave on the execution thread. The
+wrapper remembers one vector index and checks both bounds and allocation
+identity in the destination. A new payload, changed slot order or replacement
+version needs no explicit invalidation. The index owns nothing and survives
+vector growth. Avoid a set, an unbounded scan and submission back-pointers.
+This assumes serial capture. Revisit the hint before parallel translation.
+Independent sealed submissions still own their versions. Abandonment,
+failure and completion follow the existing payload lifetime. Completion
+drops those pins before timeline publication.
+
+**Release census.** On Apple M4, compare `54ee54573` and 7G over 12
+repetitions each of the resident demand draw in
+`MetalCookedScenePreparationTests`. RHI validation, diagnostics and Metal
+API validation were off, Tracy AUTO. A temporary probe assigned each
+version its first position inside the payload at callback registration.
+All iterations matched the prepared pixels. Per iteration, six of 11
+payloads had no uniforms. The five populated vectors went from
+1 / 6 / 1 / 13 / 9 to 1 / 3 / 1 / 7 / 8. Adjacent comparisons alone
+would catch five of ten repeats. Total strong entries fell from 360 to
+240 across 132 payloads per build. No remaining within-payload repeats
+were observed. The census measures ownership only. Native allocation
+counts and timing remain unqualified. Local artifacts are under `Build/MetalArch/7G/`
+(`probe.py`, `before-native.log`, `after-native.log` and XML reports).
+
+**Correctness.** Removed the probes. All 94 cases passed in each of
+Release (validation and diagnostics off) and Debug (RHI validation,
+diagnostics and Metal API validation on). The six targets cover binding
+plans, headless Metal, typed graphics, cooked scene preparation, scene
+qualification and sky lighting (`release.xml`, `debug.xml`). Both replay
+modes cover rejected batches, interleaved uniform slots, reversed capture
+order in a second payload, separate GPU outputs 7 and 13 across an update
+and expiry of the original allocation at completion. The unchanged Release
+Placement test passed 200/200 iterations (`placement-native.log`). All 400
+inline/threaded handoffs prevented premature reuse, preserved 17 and 29
+and recovered 32 MiB on the first resource flush after completion.
+
+#### Stage 7G Release comparison
+
+**Scope.** Apple M4, macOS 27.0.1 (26A434), Apple Clang 21,
+`MacOS-arm64-Release-DurinEditor`, threaded Metal, one CTest job.
+Tracy, RHI validation, diagnostics and Metal API validation off.
+The temporary probe used the 7G tree (`17b9a212a`) and selected one
+of three compiled state-cache bodies outside the timer in the same binary.
+
+- A uses the 7F update path (`54ee54573`). Resolve takes a strong reference
+  and moves it into the payload on acceptance.
+- B borrows during resolution and copies once per accepted uniform into
+  the payload. A and B acquire the same number of strong references for
+  valid batches. Their difference includes smaller update records, move
+  and destruction work and the timing of the reference increment.
+- G uses the final 7G path. B to G isolates the checked index and
+  reduced vector traffic together. A second invocation of A controls
+  for repeatability. All variants share the 7G wrapper layout.
+
+**Method.** Repeat the resident demand draw in
+`MetalCookedScenePreparationTests`. Each process runs all four blocks,
+alternating forward and reverse order over six processes per workload.
+Each block has 30 warm-ups and 120 measured iterations. A normal draw
+sequence makes 26 parameter updates covering 123 parameters, including
+30 uniform bindings across five of 11 payloads. Stress repeats each
+state-cache update 64 times with the same arguments before continuing
+replay. This amplifies CPU work without adding draws, dispatches or
+submissions. Both workloads check pixels and shader creation each time.
+
+Sum intervals per iteration. Report the median of six process medians
+and of six nearest-rank p95s in µs. Binding covers the entire accepted
+update including scratch destruction. Completion covers the CPU call
+to `FMetalSubmissionState::Complete` through resource retirement and
+timeline publication. It excludes GPU execution and callback scheduling.
+The first build also timed the move assignment that clears each populated
+uniform vector in its original retirement order. The second build removed
+that nested timer, reversed function layout and counterbalanced run order.
+Use the second build for whole-path timings.
+
+| Interval, median / p95 (µs) | A · 7F | B · borrow only | G · 7G |
+| --- | ---: | ---: | ---: |
+| Scene binding | 6.833 / 8.853 | 6.469 / 7.520 | 6.446 / 7.852 |
+| Scene uniform release (first build) | 0.729 / 0.958 | 0.750 / 0.978 | 0.479 / 0.709 |
+| Scene completion | 6.719 / 8.292 | 6.771 / 8.686 | 6.688 / 8.832 |
+| Scene GPU command time | 710 / 2185 | 708 / 2048 | 705 / 2586 |
+| Scene wall time | 1479 / 2769 | 1466 / 2749 | 1479 / 3317 |
+| 64× binding | 268.509 / 306.814 | 258.323 / 294.084 | 252.541 / 285.394 |
+| 64× uniform release (first build) | 13.000 / 14.750 | 13.073 / 14.646 | 0.499 / 0.708 |
+| 64× completion | 17.917 / 23.544 | 18.197 / 22.687 | 6.771 / 8.686 |
+
+**Binding.** G reduced normal scene owner entries from 30 to 20 and
+summed vector capacity from 42 to 22 slots. Binding was faster in 5/6
+pairs in each build. The second build's paired median saving of 0.373 µs
+falls inside the maximum A/A spread of 1.107 µs. Under 64× repetition,
+A and B held 1,920 entries while G still held 20. Borrowing lowered
+binding time in all 12 stress pairs across the builds. The additional
+index check and coalescing lowered it in 3/6 and 5/6 pairs respectively.
+The stress result supports cheaper resolution under repetition. The
+independent binding benefit of coalescing remains uncertain.
+
+**Completion.** B to G reduced vector release time in 6/6 pairs for
+each workload. The normal scene's A to G paired median release saving
+was 0.270 µs against 0.460 µs maximum A/A variation. Whole completion
+improved in only 2/6 normal pairs without the nested timer. Its p95
+increased by 0.540 µs. Under stress all six pairs saved 10.50–11.77 µs
+on whole completion, exceeding the 4.228 µs maximum A/A variation.
+The benefit follows the reduction in reference drops and vector storage.
+Borrowing alone showed no corresponding retirement benefit. Release
+times from the first build cannot be subtracted from second-build totals.
+
+**Decision.** Retain the checked index and borrowed resolution. The
+ordinary workload establishes fewer owners without a second lookup
+structure. It establishes no whole-frame or callback speedup. Continue
+full binding commits. GPU and wall tails varied substantially. Chrome
+GPU activity was observed, so these runs are diagnostic only. Excluded
+six measured invocations with detected contention and two setup runs.
+Scripts, patches, lane samples, native logs, XML, `raw.csv`, `runs.csv`
+and `summary.txt` are under `Build/MetalArch/7G/perf/` and its `outer/`
+subdirectory.
+
+**Clean verification.** Removed both probes and verified a clean 7G
+source tree. Release `MetalRHIHeadlessTests` and
+`MetalCookedScenePreparationTests` passed 71/71 (`clean.xml`).
+The unchanged Placement gate passed 200/200 iterations. All 400 inline
+and threaded handoffs blocked early reuse, returned 17 and 29 and
+recovered 32 MiB on the first resource flush after completion
+(`placement-native.log`). Restored Release Tracy to AUTO.
 
 ## Validation and handoff
 

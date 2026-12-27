@@ -18,7 +18,7 @@ namespace Durin
 		void SetIndexBuffer(FRHIBuffer* Resource, uint32 Offset);
 		auto AllowsDepthBias() const -> bool;
 		auto TrySetShaderParameters(FRHIShader& Shader, std::span<const FRHIShaderParameterResource> Parameters,
-			std::vector<std::shared_ptr<FMetalUniformAllocation>>& Uniforms) -> bool;
+			FMetalUniformAllocations& Uniforms) -> bool;
 
 		auto CommitGraphics() const -> MTL::PrimitiveType;
 		auto CommitCompute() const -> MTL::Size;

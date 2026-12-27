@@ -24,7 +24,7 @@ namespace Durin
 		std::shared_ptr<FMetalDiagnostics> Diagnostics;
 	};
 
-	// Immutable native parameter data retained by bindings and GPU submissions.
+	// Immutable native parameter data. Slots borrow the handle from a captured version.
 	struct FMetalUniformAllocation
 	{
 		NS::SharedPtr<MTL::Buffer> Handle;
@@ -36,7 +36,9 @@ namespace Durin
 		}
 	};
 
-	// Uniform updates replace the allocation; bindings retain the allocation they captured.
+	using FMetalUniformAllocations = std::vector<std::shared_ptr<FMetalUniformAllocation>>;
+
+	// Only ordered RHI execution replaces or captures the current version.
 	class FMetalUniformBuffer final : public FRHIUniformBuffer
 	{
 	public:
@@ -44,10 +46,18 @@ namespace Durin
 			ERHIBufferLifetimeUsage Usage, FByteView Data, std::span<FRHIResource* const> References);
 		auto UpdateContents(FByteView Data, std::span<FRHIResource* const> References) -> void override;
 		auto GetAllocation() const -> const std::shared_ptr<FMetalUniformAllocation>& { return Allocation; }
+		void RetainAllocation(FMetalUniformAllocations& Owners)
+		{
+			// The index is only a hint. Another submission or version can occupy the same slot.
+			if (LastCaptureIndex < Owners.size() && Owners[LastCaptureIndex] == Allocation) return;
+			LastCaptureIndex = Owners.size();
+			Owners.push_back(Allocation);
+		}
 	private:
 		auto Allocate(FByteView Data, std::span<FRHIResource* const> References) -> void;
 		std::shared_ptr<FMetalSharedBuffers> Buffers;
 		std::shared_ptr<FMetalUniformAllocation> Allocation;
+		size_t LastCaptureIndex = 0;
 	};
 
 	class FMetalBuffer final : public FRHIBuffer
