@@ -554,11 +554,11 @@ if(NOT APPLE OR DURIN_ENABLE_APPLICATION_TESTS)
 		EXECUTION_HOST application
 		${_durin_vulkan_test_options}
 		DOMAINS renderer viewport
-		MODULES engine renderer vulkan-rhi
+		MODULES engine renderer vulkan-rhi mona durin-ed
 		BACKENDS vulkan
 		TIMEOUT 900
 		SOURCES Private/EditorGridVulkanTests.cpp
-		LIBRARIES NativeShaderTestDependencies Core CoreDObject Engine ApplicationCore RenderCore Renderer VulkanRHI Vulkan::Vulkan Mona MonaCore EditorStyle
+		LIBRARIES NativeShaderTestDependencies Core CoreDObject Engine ApplicationCore RenderCore Renderer VulkanRHI Vulkan::Vulkan Mona MonaCore EditorStyle DurinEd
 		INCLUDE_DIRECTORIES
 			${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Mona/Private
 			${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Renderer/Private

@@ -9,9 +9,9 @@ Completed:
 
 ## Current Status
 
-Stages 0 through 3 are complete. Stage 4 is next. Whole-list reuse is enabled. See [Stage 2 evidence](#stage-2-evidence) for the timing limits. The [submission contract](../Runtime/Application/MonaWidgets.md#native-surfaces) keeps frame resources outside compiled batches. This is the [shared rendering prerequisite](../Roadmaps/MonaRetainedEditorUI.md#milestones) for [M4 panel migration](MonaSharedToolsAndAssetEditors.md#stage-1-move-console-and-activity-history). M4 inventory and legacy captures can continue. Preserve the Windows default, ImGui rollback, feature freeze and existing M2 and M3 qualification decisions.
+Stages 0 through 4 are complete. Stage 5 is next. Whole-list and per-widget reuse are enabled. See [Stage 2 evidence](#stage-2-evidence) for the timing limits. The [submission contract](../Runtime/Application/MonaWidgets.md#native-surfaces) keeps frame resources outside compiled batches. This is the [shared rendering prerequisite](../Roadmaps/MonaRetainedEditorUI.md#milestones) for [M4 panel migration](MonaSharedToolsAndAssetEditors.md#stage-1-move-console-and-activity-history). M4 inventory and legacy captures can continue. Preserve the Windows default, ImGui rollback, feature freeze and existing M2 and M3 qualification decisions.
 
-Since Stage 2, `50d25a356` added stable-size FPS repaint and upload reuse, `858398bec` narrowed changed instance uploads, and `b2b9e8256` reused widget geometry across publications. Stage 3 retained these paths. The Stage 2 full-window FPS observation describes that baseline only. Stage 4 still needs differential paint and batch coverage, Stage 5 needs volatile scheduling and Stage 6 needs new paired measurements.
+Since Stage 2, `50d25a356` added stable-size FPS repaint and upload reuse, `858398bec` narrowed changed instance uploads, and `b2b9e8256` reused widget geometry across publications. Stage 3 retained these paths. The Stage 2 full-window FPS observation describes that baseline only. Stage 4 verified local paint and batch parity. Stage 5 needs volatile scheduling and Stage 6 needs new paired measurements.
 
 ## Goal
 
@@ -136,9 +136,16 @@ Diagnostics under `Build/MonaInvalidation/d8a085374/<case>/review.csv`. Same exe
 
 ### Stage 4: Repaint and recompile affected widgets
 
-- [ ] Publish per-widget element lists and reuse clean lists in paint order. Preserve parent paint before and after descendants, overlays, drag feedback and popup order. Repair downstream layer ranges when a subtree changes its output length.
-- [ ] Recompile changed ranges and recheck batch boundaries across clean neighbors. Keep [interaction clips](../Runtime/Application/MonaWidgets.md#layout-and-publication) distinct from paint clips. Test fractional DPI, overlapping translucent siblings and paint overflow.
-- [ ] Exit when a paint-only leaf change leaves unrelated siblings unpainted and uncompiled. Expand a middle Details group and compare geometry, hit targets, pixels and batch order with the full path.
+- [x] Publish per-widget element lists and reuse clean lists in paint order. Preserve parent paint before and after descendants, overlays, drag feedback and popup order. Repair downstream layer ranges when a subtree changes its output length.
+- [x] Recompile changed ranges and recheck batch boundaries across clean neighbors. Keep [interaction clips](../Runtime/Application/MonaWidgets.md#layout-and-publication) distinct from paint clips. Test fractional DPI, overlapping translucent siblings and paint overflow.
+- [x] Exit when a paint-only leaf change leaves unrelated siblings unpainted and uncompiled. Expand a middle Details group and compare geometry, hit targets, pixels and batch order with the full path.
+
+### Stage 4 evidence
+
+- [Widget paint lists](../Runtime/Application/MonaWidgets.md#native-surfaces) use separate before-child and after-child slots. The root packs each list into the immutable snapshot so retained lists do not duplicate element storage. The batcher matches handles across empty phases and skipped submissions before merging adjacent ranges. No old paint range symbols remain in Engine or Sandbox source or tests.
+- [Sparse phase coverage](../../Engine/Tests/Native/EngineTests/Private/Viewport/ViewportDisplaySourceTests.cpp) at 125% verified parent decorations, overlapping translucent siblings, overflow outside the hit area and a one-to-three-to-one batch transition. Inserting a draw compiled one instance and reused three ranges. Removing it compiled none and reused three.
+- [Vulkan readback](../../Engine/Tests/Native/EngineTests/Private/EditorGridVulkanTests.cpp) used a retained Details view with three custom groups at 400 × 480 logical units and 125% scale. Expanding the middle group used the structural fallback and moved the last row. A subsequent color edit painted one widget and compiled one instance. Both states matched forced rebuilds for row geometry, hit targets, batch order, scissor and resource slots, and RGBA pixels.
+- Win64 Debug at `f8bb8fd79` plus Stage 4, process-local MSVC `/bigobj`. Editor all and game SandboxGameReceipt, SandboxPluginBuild and EnginePluginBuild passed. All 11 Stage 3 native targets passed with 879 cases passed and seven opt-in browser, Details and Outliner diagnostics skipped. See `Build/mona-stage4-tests.log`, `Build/mona-stage4-editor.log` and `Build/mona-stage4-game.log`. These are correctness results. The Stage 6 timing and desktop matrix remains open.
 
 ### Stage 5: Isolate volatile work
 

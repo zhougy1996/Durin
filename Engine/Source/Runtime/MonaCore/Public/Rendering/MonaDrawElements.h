@@ -95,12 +95,36 @@ namespace Durin
 
 	using FMonaWindowElementList = std::vector<FMonaDrawElement>;
 
-	// One range per arranged widget in paint order. A revision survives only while
-	// the widget's published elements are reused, even if preceding ranges move.
-	struct FMonaWidgetPaintRange
+	// Slots follow paint order, including empty phases. Repainting revokes the old handle.
+	struct FMonaCachedElementsHandle
 	{
-		size_t First = 0, Count = 0;
-		uint64 Revision = 0;
+		size_t Slot;
+		uint64 Revision;
+		auto operator==(const FMonaCachedElementsHandle&) const -> bool = default;
+	};
+
+	// One nonempty widget phase. Its elements live in the immutable publication.
+	struct FMonaCachedElementList
+	{
+		FMonaCachedElementsHandle Handle;
+		size_t First, Count;
+
+		// Both publication and compilation walk slots in increasing order.
+		static auto Consume(std::span<const FMonaCachedElementList>& Remaining, size_t Slot) -> const FMonaCachedElementList*
+		{
+			while (!Remaining.empty() && Remaining.front().Handle.Slot < Slot) Remaining = Remaining.subspan(1);
+			if (Remaining.empty() || Remaining.front().Handle.Slot != Slot) return nullptr;
+			const auto* List = Remaining.data();
+			Remaining = Remaining.subspan(1);
+			return List;
+		}
+	};
+
+	struct FMonaCachedElementData
+	{
+		std::shared_ptr<const FMonaWindowElementList> Snapshot;
+		std::vector<FMonaCachedElementList> Lists;
+		bool bRetained = false;
 	};
 
 	struct FMonaPaintStats

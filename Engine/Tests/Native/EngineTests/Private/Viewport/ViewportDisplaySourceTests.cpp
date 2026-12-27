@@ -6628,6 +6628,85 @@ TEST(FMonaSurfaceTests, BatchesAdjacentQuadsWithoutLosingClipOrStacking)
 	EXPECT_TRUE(Mona::FMonaElementBatcher::AddElements({Box}, {100, 50}, {}).BatchData.Batches.empty());
 }
 
+TEST(FMonaSurfaceTests, SparseWidgetPhasesRepairOffsetsAndBatchBoundariesAcrossSkippedFrames)
+{
+	using namespace Durin;
+	struct MFrame final : MPanel
+	{
+		auto OnPaint(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void override
+		{
+			Out.push_back({Bounds, Clip, 0x80000011});
+		}
+		auto OnPaintAfterChildren(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void override
+		{
+			EXPECT_TRUE(Out.empty());
+			Out.push_back({Bounds, Clip, 0x80000044});
+		}
+	};
+	struct MOverflow final : MLeafWidget
+	{
+		bool Visible = false;
+		auto Toggle() -> void
+		{
+			Visible = !Visible;
+			Invalidate(EMonaInvalidateWidgetReason::Paint);
+		}
+		auto OnPaint(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void override
+		{
+			if (!Visible) return;
+			Bounds.Max.x += 5;
+			Clip.Max.y -= 2;
+			Out.push_back({Bounds, Clip, 0x80000022});
+		}
+	};
+	const FVector2f Logical{80, 40};
+	const auto Pixels = Logical * 1.25f;
+	auto Frame = std::make_shared<MFrame>();
+	auto Overlay = std::make_shared<MOverlay>();
+	auto Changing = std::make_shared<MOverflow>();
+	auto Sibling = std::make_shared<MBox>(Logical, 0x80000033);
+	ASSERT_TRUE(Overlay->AddChild(Changing, 0, {.Padding = {0, 0, 10, 0}}));
+	ASSERT_TRUE(Overlay->AddChild(Sibling, 1, {.Padding = {0, 0, 10, 0}}));
+	ASSERT_TRUE(Frame->AddChild(Overlay));
+	FMonaWidgetRoot Root;
+	Root.SetSurface(Logical, 1.25f);
+	Root.SetContent(Frame);
+	Mona::FMonaElementBatcher Batcher;
+	auto Submit = [&] { return Batcher.AddCachedElements(Root.Update(), Logical, Pixels, &Root); };
+	const auto Initial = Submit();
+	ASSERT_EQ(Initial.BatchData.Batches.size(), 1u);
+	const auto Old = Root.GetSnapshot();
+	Changing->Toggle();
+	const auto Split = Submit();
+	EXPECT_TRUE(Root.GetCachedElementLists(*Old).empty());
+	EXPECT_EQ(Root.GetLastPaintStats().Painted, 1u);
+	EXPECT_EQ(Split.CompiledInstances, 1u);
+	EXPECT_EQ(Split.ReusedRanges, 3u);
+	ASSERT_EQ(Split.BatchData.Batches.size(), 3u);
+	const auto& Quads = Split.BatchData.GetQuads();
+	ASSERT_EQ(Quads.size(), 4u);
+	EXPECT_EQ(Quads[0].Color, 0x80000011u);
+	EXPECT_EQ(Quads[1].Color, 0x80000022u);
+	EXPECT_EQ(Quads[2].Color, 0x80000033u);
+	EXPECT_EQ(Quads[3].Color, 0x80000044u);
+	EXPECT_EQ(Root.GetSnapshot()->at(1).Bounds.Max.x, 75.f);
+	EXPECT_EQ(Root.Pick({72 * 1.25f, 5}), Overlay);
+	Changing->Toggle();
+	Root.Update();
+	Changing->Toggle();
+	const auto Restored = Submit();
+	EXPECT_EQ(Restored.CompiledInstances, 1u);
+	EXPECT_EQ(Restored.ReusedRanges, 3u);
+	Changing->Toggle();
+	const auto Merged = Submit();
+	EXPECT_EQ(Merged.CompiledInstances, 0u);
+	EXPECT_EQ(Merged.ReusedRanges, 3u);
+	ASSERT_EQ(Merged.BatchData.Batches.size(), 1u);
+	EXPECT_EQ(Merged.BatchData.Batches.front().Count, 3u);
+	EXPECT_EQ(Merged.BatchData.GetQuads().back().Color, 0x80000044u);
+	EXPECT_EQ(Old->size(), 3u);
+}
+
 TEST(FMonaSurfaceTests, WidgetRangesSurviveMultipleEditsSkippedPublicationsAndChangingElementCounts)
 {
 	using namespace Durin;

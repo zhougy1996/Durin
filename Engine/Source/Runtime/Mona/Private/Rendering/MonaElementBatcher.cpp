@@ -15,7 +15,7 @@ namespace Durin::Mona
 		std::vector<FMonaBatchResource> Resources;
 		std::vector<size_t> ViewportElements;
 		// Widget ranges index the unmerged batches. Both views share one immutable quad array.
-		std::vector<FMonaWidgetPaintRange> Widgets;
+		std::vector<FMonaCachedElementList> Widgets;
 		std::vector<FMonaRenderBatch> Elements;
 		uint64 ClipRuns = 0, CompiledInstances = 0, ReusedRanges = 0;
 
@@ -23,7 +23,7 @@ namespace Durin::Mona
 		{
 			return sizeof(*this) + Quads.capacity() * sizeof(FMonaQuadInstance)
 				+ Ranges.capacity() * sizeof(FMonaRenderBatch) + Resources.capacity() * sizeof(FMonaBatchResource)
-				+ Widgets.capacity() * sizeof(FMonaWidgetPaintRange) + Elements.capacity() * sizeof(FMonaRenderBatch)
+				+ Widgets.capacity() * sizeof(FMonaCachedElementList) + Elements.capacity() * sizeof(FMonaRenderBatch)
 				+ ViewportElements.capacity() * sizeof(size_t);
 		}
 	};
@@ -165,7 +165,7 @@ namespace Durin::Mona
 		}
 
 		auto Compile(const FMonaWindowElementList& Paint, FVector2f Logical, FVector2f Pixels, FArtworkAtlas* Atlas,
-			std::span<const FMonaWidgetPaintRange> Widgets = {}, const FMonaCachedFastPathRenderingData* Previous = nullptr)
+			std::span<const FMonaCachedElementList> Widgets = {}, const FMonaCachedFastPathRenderingData* Previous = nullptr)
 			-> std::shared_ptr<const FMonaCachedFastPathRenderingData>
 		{
 			auto Result = std::make_shared<FMonaCachedFastPathRenderingData>();
@@ -234,13 +234,16 @@ namespace Durin::Mona
 			};
 			if (Widgets.empty())
 				for (size_t I = 0; I < Paint.size(); ++I) AddElement(I, nullptr);
-			for (size_t I = 0; I < Widgets.size(); ++I)
+			// Empty phases have no storage. A phase can appear or disappear without
+			// changing the identities of the following clean lists.
+			std::span<const FMonaCachedElementList> Remaining;
+			if (Previous) Remaining = Previous->Widgets;
+			for (const auto& List : Widgets)
 			{
-				const auto& Widget = Widgets[I];
-				const auto* Old = Previous && I < Previous->Widgets.size() ? &Previous->Widgets[I] : nullptr;
-				const bool Reuse = Old && Old->Revision == Widget.Revision;
-				for (size_t J = 0; J < Widget.Count; ++J)
-					AddElement(Widget.First + J, Reuse ? &Previous->Elements[Old->First + J] : nullptr);
+				const auto* Old = FMonaCachedElementList::Consume(Remaining, List.Handle.Slot);
+				const bool Reuse = Old && Old->Handle == List.Handle;
+				for (size_t J = 0; J < List.Count; ++J)
+					AddElement(List.First + J, Reuse ? &Previous->Elements[Old->First + J] : nullptr);
 			}
 			FlushCopy();
 			return Result;
@@ -338,7 +341,7 @@ namespace Durin::Mona
 		const bool Hit = SameExtent && Publication.lock() == Paint;
 		if (!Hit)
 		{
-			const auto Widgets = Root ? Root->GetPaintRanges(*Paint) : std::span<const FMonaWidgetPaintRange>{};
+			const auto Widgets = Root ? Root->GetCachedElementLists(*Paint) : std::span<const FMonaCachedElementList>{};
 			Cached = Compile(*Paint, Logical, Pixels, &Atlas, Widgets, SameExtent ? Cached.get() : nullptr);
 			Publication = Paint;
 		}

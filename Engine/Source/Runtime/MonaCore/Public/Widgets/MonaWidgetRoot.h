@@ -80,12 +80,12 @@ namespace Durin
 		auto GetInvalidationFallbackCount() const -> uint64 { return Invalidation.GetFallbackCount(); }
 		auto GetLastPaintStats() const -> FMonaPaintStats { return LastPaint; }
 		// Borrowed until the next update. Composited lists do not share the root's ranges.
-		auto GetPaintRanges(const FMonaWindowElementList& List) const -> std::span<const FMonaWidgetPaintRange>
+		auto GetCachedElementLists(const FMonaWindowElementList& List) const -> std::span<const FMonaCachedElementList>
 		{
-			if (&List != Snapshot.get()) return {};
-			return PaintRanges;
+			if (&List != CachedElements.Snapshot.get()) return {};
+			return CachedElements.Lists;
 		}
-		auto GetSnapshot() const -> std::shared_ptr<const FMonaWindowElementList> { return Snapshot; }
+		auto GetSnapshot() const -> std::shared_ptr<const FMonaWindowElementList> { return CachedElements.Snapshot; }
 		auto GetPublishedStyle() const -> const FMonaStyleSet* { return Style.get(); }
 		auto GetStyleSource() const -> const std::shared_ptr<const FMonaStyleSource>& { return StyleSource; }
 		struct FToolTipTarget
@@ -266,12 +266,11 @@ namespace Durin
 			auto Cell(FVector2f Position) const -> size_t;
 		} HitGrid;
 		std::vector<std::shared_ptr<MWidget>> DynamicParents;
-		std::shared_ptr<const FMonaWindowElementList> Snapshot;
+		FMonaCachedElementData CachedElements;
 		// Focus requests must be revocable even if the same row is immediately recycled.
 		std::deque<std::variant<std::function<void()>, std::weak_ptr<MWidget>>> Pending;
 		FMonaGeometry Surface;
 		FMonaPaintStats LastPaint;
-		std::vector<FMonaWidgetPaintRange> PaintRanges;
 		bool bTraversing = false;
 		bool bDispatch = false;
 		bool bFlushing = false;

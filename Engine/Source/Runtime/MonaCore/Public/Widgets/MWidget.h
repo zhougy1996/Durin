@@ -369,7 +369,9 @@ namespace Durin
 		// Runs outside traversal with an empty clip for hidden widgets.
 		virtual auto UpdateChildrenAfterLayout() -> void {}
 		virtual auto GetClipping() const -> EMonaClipping { return EMonaClipping::Inherit; }
+		// Each phase appends to its own list. Invalidate the parent when its decoration changes.
 		virtual auto OnPaint(FMonaWindowElementList&, FMonaRect, FMonaRect) const -> void {}
+		virtual auto OnPaintAfterChildren(FMonaWindowElementList&, FMonaRect, FMonaRect) const -> void {}
 		virtual auto OnInput(const FMonaInput&) -> FMonaReply { return {}; }
 		virtual auto GetCommandList() const -> std::shared_ptr<const FMonaUICommandList> { return {}; }
 		virtual auto OnDragEnter(const FMonaDragDropEvent&) -> void {}

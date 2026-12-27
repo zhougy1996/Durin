@@ -544,6 +544,7 @@ namespace Durin
 
 	auto FMonaWidgetRoot::Update(float DeltaSeconds, std::optional<double> TimeSeconds) -> std::shared_ptr<const FMonaWindowElementList>
 	{
+		const auto& Snapshot = CachedElements.Snapshot;
 		if (bTraversing || bDispatch) return Snapshot;
 		LastPaint = {};
 		if (!Menus.PendingRow.expired()) Menus.UpdatePending(*this, TimeSeconds ? *TimeSeconds : FTime::Seconds());
@@ -561,60 +562,81 @@ namespace Durin
 		const auto Revision = NextRevision.fetch_add(1, std::memory_order_relaxed);
 		const bool Retain = !GetMenuCount() && !IsDragDropping();
 		auto& Entries = Invalidation.Widgets.Proxies;
-		const bool Full = Invalidation.ConsumeFullPaint() || !Retain || PaintRanges.empty();
+		const bool Full = Invalidation.ConsumeFullPaint() || !Retain || !CachedElements.bRetained;
 		LastPaint = {Entries.size(), 0, Full};
-		PaintRanges.resize(Retain ? PopupStart : 0);
-		auto Paint = [&](const FMonaWidgetProxy& Entry, FMonaWindowElementList& Out) {
-			if (auto Widget = Entry.Widget.lock())
-			{
-				++LastPaint.Painted;
-				Widget->OnPaint(Out, Entry.Geometry.Bounds, Entry.Geometry.PaintClip);
-			}
-		};
+		FMonaCachedElementData Next;
+		Next.bRetained = Retain;
+		if (Retain) Next.Lists.reserve(Full ? PopupStart : CachedElements.Lists.size());
 
-		// Arrangement is depth first. A container can affect every descendant's paint
-		// (for example, inherited enabled state), but never a sibling subtree.
-		size_t DirtyEnd = Full ? PopupStart : 0;
-		size_t CopyFrom = 0;
+		// Build each phase independently, then pack it into the new snapshot. Only
+		// offsets survive publication, so clean lists never pin an older window.
+		FMonaWindowElementList Scratch;
+		std::span<const FMonaCachedElementList> Remaining;
+		if (!Full) Remaining = CachedElements.Lists;
+		size_t Slot = 0, CopyFrom = 0;
 		auto CopyUntil = [&](size_t End) {
 			if (CopyFrom < End)
 				Output->insert(Output->end(), Snapshot->begin() + CopyFrom, Snapshot->begin() + End);
 		};
-		for (size_t I = 0; I < PopupStart; ++I)
-		{
-			auto& Entry = Entries[I];
-			if (std::exchange(Entry.Work, EMonaWidgetUpdateFlags::None) != EMonaWidgetUpdateFlags::None)
-				DirtyEnd = std::max(DirtyEnd, Entry.SubtreeEnd);
-			auto* Cached = Retain ? &PaintRanges[I] : nullptr;
-			if (I >= DirtyEnd)
+		auto PaintPhase = [&](const FMonaWidgetProxy& Entry, FMonaWindowElementList& Out, bool Repaint, bool After) {
+			const auto Current = Slot++;
+			const auto* Previous = FMonaCachedElementList::Consume(Remaining, Current);
+			if (!Repaint)
 			{
-				// Defer the copy so consecutive clean widgets share one insertion.
-				Cached->First = Output->size() + (Cached->First - CopyFrom);
-				continue;
+				// Coalesce adjacent clean lists into one copy even across empty slots.
+				if (Previous) Next.Lists.push_back({Previous->Handle, Out.size() + (Previous->First - CopyFrom), Previous->Count});
+				return;
 			}
 			if (!Full)
 			{
-				CopyUntil(Cached->First);
-				CopyFrom = Cached->First + Cached->Count;
+				const auto End = Previous ? Previous->First : Remaining.empty() ? Snapshot->size() : Remaining.front().First;
+				CopyUntil(End);
+				CopyFrom = End + (Previous ? Previous->Count : 0);
 			}
-			const auto First = Output->size();
-			Paint(Entry, *Output);
-			if (Cached) *Cached = {First, Output->size() - First, Revision};
-		}
+			auto Widget = Entry.Widget.lock();
+			if (!Widget) return;
+			Scratch.clear();
+			const auto& Geometry = Entry.Geometry;
+			if (After) Widget->OnPaintAfterChildren(Scratch, Geometry.Bounds, Geometry.PaintClip);
+			else
+			{
+				++LastPaint.Painted;
+				Widget->OnPaint(Scratch, Geometry.Bounds, Geometry.PaintClip);
+			}
+			if (Scratch.empty()) return;
+			const auto First = Out.size();
+			Out.insert(Out.end(), std::make_move_iterator(Scratch.begin()), std::make_move_iterator(Scratch.end()));
+			if (Retain) Next.Lists.push_back({{Current, Revision}, First, Scratch.size()});
+		};
+
+		// A dirty ancestor affects inherited state. A dirty child leaves both
+		// phases of a clean parent intact, even if its output changes length.
+		auto PaintTree = [&](auto&& Self, size_t I, size_t End, FMonaWindowElementList& Out, bool Inherited) -> void {
+			while (I < End)
+			{
+				auto& Entry = Entries[I];
+				const auto Work = std::exchange(Entry.Work, EMonaWidgetUpdateFlags::None);
+				const bool Repaint = Inherited || Work != EMonaWidgetUpdateFlags::None;
+				PaintPhase(Entry, Out, Repaint, false);
+				if (I + 1 < Entry.SubtreeEnd) Self(Self, I + 1, Entry.SubtreeEnd, Out, Repaint);
+				PaintPhase(Entry, Out, Repaint, true);
+				I = Entry.SubtreeEnd;
+			}
+		};
+		PaintTree(PaintTree, 0, PopupStart, *Output, Full);
 		if (!Full) CopyUntil(Snapshot->size());
 		for (size_t I = 0; I < GetMenuCount(); ++I)
 		{
 			auto& Menu = Menus.Stack[I];
 			const auto End = I + 1 < GetMenuCount() ? Menus.Stack[I + 1].Start : Entries.size();
-			const auto Range = std::span(Entries).subspan(Menu.Start, End - Menu.Start);
 			Menu.Layer = {};
 			if (!PopupWorkArea)
 			{
-				for (const auto& Entry : Range) Paint(Entry, *Output);
+				PaintTree(PaintTree, Menu.Start, End, *Output, true);
 				continue;
 			}
 			auto Layer = std::make_shared<FMonaWindowElementList>();
-			for (const auto& Entry : Range) Paint(Entry, *Layer);
+			PaintTree(PaintTree, Menu.Start, End, *Layer, true);
 			const auto Bounds = Menu.Content->GetArrangedClip();
 			for (auto& Element : *Layer)
 			{
@@ -632,7 +654,8 @@ namespace Durin
 		}
 		if (IsDragDropping() && PointerPixels)
 			Session.Event.Operation->OnPaint(*Output, Session.Event.Pointer.Position, Surface.Clip);
-		Snapshot = std::move(Output);
+		Next.Snapshot = std::move(Output);
+		CachedElements = std::move(Next);
 		bTraversing = false;
 		FlushEdits();
 		return Snapshot;
