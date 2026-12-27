@@ -204,7 +204,7 @@ record reproducible summaries in child plans. Follow the repository
   a detached representation. Prove byte equivalence and bounded memory first.
 - Keep general reimport, incremental import and source relocation separate from P4.
 - Run Bistro only after synthetic qualification and explicit selection. Its
-  source convention maps Specular RGB to occlusion, roughness and metallic,
-  BaseColor alpha to opacity and normals to DirectX orientation. Exercise this
+  5.2 preset uses Specular G for roughness and B for metallic, leaves AO at
+  one, and preserves BaseColor alpha and DirectX normals. Exercise this
   as an explicit preset alongside ordinary FBX specular inputs. Do not infer
   channel packing from filenames. Local Bistro files are never a CI dependency.

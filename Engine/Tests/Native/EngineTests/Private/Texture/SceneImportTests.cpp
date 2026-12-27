@@ -2233,7 +2233,7 @@ TEST(FSceneImportTests, SharedParentAndSurfaceBindingsReloadWithoutSourceFiles)
 				EXPECT_FALSE(std::ranges::any_of(Ordinary.Diagnostics, [](const auto& D) {
 					return D.OutputIdentity == "DiffuseColor" || D.OutputIdentity == "3dsMax|Parameters|metalness_map";
 				}));
-				EXPECT_EQ(std::ranges::count(Ordinary.Outputs, "Texture2D.OcclusionRoughnessMetallic", &FImportOutputSummary::Role), 0);
+				EXPECT_EQ(std::ranges::count(Ordinary.Outputs, "Texture2D.MetallicRoughness", &FImportOutputSummary::Role), 0);
 				ASSERT_TRUE(Session.SetOptions({.bBistroSurface = true}));
 				ASSERT_TRUE(AdvanceSceneSession(Session, EAssetImportPhase::Ready));
 			}
@@ -2243,7 +2243,7 @@ TEST(FSceneImportTests, SharedParentAndSurfaceBindingsReloadWithoutSourceFiles)
 			ASSERT_TRUE(Preview.bSucceeded) << Preview.Message;
 			EXPECT_EQ(std::ranges::count(Preview.Outputs, "MaterialParent", &FImportOutputSummary::Role), FBX ? 2 : 1);
 			EXPECT_EQ(std::ranges::count(Preview.Outputs, "MaterialInstance", &FImportOutputSummary::Role), FBX ? 3 : 1);
-			if (FBX) EXPECT_EQ(std::ranges::count(Preview.Outputs, "Texture2D.OcclusionRoughnessMetallic", &FImportOutputSummary::Role), 1);
+			if (FBX) EXPECT_EQ(std::ranges::count(Preview.Outputs, "Texture2D.MetallicRoughness", &FImportOutputSummary::Role), 1);
 			ASSERT_TRUE(Session.BeginImport(Fixture.DestinationDirectory, Options, FAssetPackageSaveArgs{}));
 			ASSERT_TRUE(AdvanceSceneSession(Session, EAssetImportPhase::Completed)) << Session.GetReport().Message;
 			const auto& Report = Session.GetReport();
@@ -2291,7 +2291,7 @@ TEST(FSceneImportTests, SharedParentAndSurfaceBindingsReloadWithoutSourceFiles)
 			};
 			Packed = Texture(MaterialParameters::MetallicTextureName());
 			EXPECT_EQ(Packed, Texture(MaterialParameters::RoughnessTextureName()));
-			if (FBX) EXPECT_EQ(Packed, Texture(MaterialParameters::AmbientOcclusionTextureName()));
+			if (FBX) EXPECT_FALSE(Instance->HasLocalParameterValueByInfo({.Name = MaterialParameters::AmbientOcclusionTextureName()}));
 			EXPECT_NE(Packed, Texture(MaterialParameters::NormalTextureName()));
 			EXPECT_NE(Packed, Texture(MaterialParameters::BaseColorTextureName()));
 			EXPECT_EQ(Instance->FindParameterDefinition(FName("OpacityMaskTexture")), nullptr);

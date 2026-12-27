@@ -142,7 +142,10 @@ namespace Durin::Image
 		uint32 Typed = Extended ? Word(128) : 0;
 		if (PixelFlags & FourCC)
 		{
-			if (PixelFlags != FourCC || !Code) return Invalid("DDS FourCC flags or value");
+			// NVTT marks XY normal maps without changing the two BC5 channels.
+			constexpr uint32 NormalFlag = 0x80000000u;
+			const bool NormalXY = PixelFlags == (FourCC | NormalFlag) && Code == Tag("ATI2") && Word(88) == Tag("A2XY");
+			if ((!NormalXY && PixelFlags != FourCC) || !Code) return Invalid("DDS FourCC flags or value");
 			if (Code == Tag("DXT2") || Code == Tag("DXT4")) return Unsupported("DDS premultiplied alpha");
 		}
 		else

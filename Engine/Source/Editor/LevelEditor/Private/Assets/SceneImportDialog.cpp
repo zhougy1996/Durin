@@ -90,7 +90,7 @@ namespace Durin::LevelEditor
 			ImGui::TextWrapped("One Actor per mesh instance. Shared meshes use one pivot. Undo removes Actors only.");
 		}
 		else ImGui::TextDisabled("Combine all instances into one Static Mesh asset without placing Actors.");
-		bOptionsChanged |= ImGui::Checkbox("Bistro surface preset (Specular RGB = ORM, base alpha = mask)", &bBistroSurface);
+		bOptionsChanged |= ImGui::Checkbox("Bistro surface preset (Specular G = roughness, B = metallic, base alpha = mask)", &bBistroSurface);
 		bOptionsChanged |= ImGui::Checkbox("Convert scene units to meters", &Geometry.bConvertSceneUnit);
 		ImGui::InputDouble("Import uniform scale", &Geometry.UniformScale, 0.0, 0.0, "%.9g");
 		bOptionsChanged |= ImGui::IsItemDeactivatedAfterEdit();

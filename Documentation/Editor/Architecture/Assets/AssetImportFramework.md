@@ -560,7 +560,9 @@ Scene asset, primary output, generated-output ownership record, reconciliation
 tombstone, or repair action. Model outputs reject destination reuse. Unrelated
 collisions fail, including outputs carrying matching legacy source receipts.
 
-FBX uses the private ufbx translator for static geometry. It reads the mesh
+FBX uses the private ufbx translator for static geometry. It keeps the authored
+default transforms and warns when skipping animation curves. Skin and blend
+deformers still fail static import. The translator reads the mesh
 table once. Each nonempty material part becomes a section with its authored
 slot number. A slot maps to a scene material independently of file declaration
 order. All mesh attributes of a node reference the corresponding resources,
@@ -577,9 +579,9 @@ FBX translates base color, opacity, emission, normals and available PBR
 metalness, roughness and occlusion inputs. Named UV sets use the common
 channel on bound meshes. Missing or conflicting channels warn and use UV0.
 Unsupported texture inputs are reported by property. Ordinary Phong specular
-maps have no implicit packing. The explicit Bistro preset takes occlusion,
-roughness and metallic from Specular RGB, keeps DirectX normal orientation
-and enables masking when the built base texture reports transparency or its
+maps have no implicit packing. The explicit Bistro 5.2 preset reads roughness from
+Specular G and metallic from B. Its empty red channel leaves material AO
+at the unoccluded default. The preset keeps DirectX normals and enables masking when the built base texture reports transparency or its
 alpha factor is below one. Explicit glTF alpha modes remain authoritative.
 Disabled FBX maps do not create texture dependencies. Only scaled normal
 and occlusion inputs still require derived images.

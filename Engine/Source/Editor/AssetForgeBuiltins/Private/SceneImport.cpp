@@ -319,8 +319,7 @@ namespace Durin::AssetForge::Builtins
 					&Private::FSurfaceProperty::Property);
 				require(Entry != Private::SurfaceProperties.end());
 				const auto Usage = Entry->Usage;
-				const std::string Role = Binding.Semantic == EImportedTextureSemantic::OcclusionRoughnessMetallic
-					? "OcclusionRoughnessMetallic" : Binding.Semantic == EImportedTextureSemantic::MetallicRoughness
+				const std::string Role = Binding.Semantic == EImportedTextureSemantic::MetallicRoughness
 					? "MetallicRoughness" : Entry->Name;
 				const FImportedImage& Image = Document->Images[Binding.ImageIndex];
 				if (Image.Encoding == EImportedImageEncoding::DDS && Derivation != ESceneTextureDerivation::None)
@@ -398,9 +397,6 @@ namespace Durin::AssetForge::Builtins
 						if (!AddTexture(Binding, Binding.Semantic == EImportedTextureSemantic::Metallic
 							? P::MP_Metallic : P::MP_Roughness)) return false;
 						break;
-					case EImportedTextureSemantic::OcclusionRoughnessMetallic:
-						if (!AddTexture(Binding, P::MP_AmbientOcclusion)) return false;
-						[[fallthrough]];
 					case EImportedTextureSemantic::MetallicRoughness:
 						if (!AddTexture(Binding, P::MP_Metallic)
 							|| !AddTexture(Binding, P::MP_Roughness)) return false;

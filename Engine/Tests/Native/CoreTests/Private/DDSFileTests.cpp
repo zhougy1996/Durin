@@ -86,6 +86,19 @@ namespace Durin::Image
 		}
 	}
 
+	TEST(DDSFileTests, NvttNormalXYUsesStandardBC5Storage)
+	{
+		auto Bytes = Header(1, 1);
+		Put(Bytes, 80, 0x80000004);
+		std::memcpy(Bytes.data() + 84, "ATI2A2XY", 8);
+		auto Info = FDDSFile::Inspect(Bytes);
+		ASSERT_TRUE(Info);
+		EXPECT_EQ(Info->Format, EDDSFormat::BC5);
+		EXPECT_EQ(Info->FileBytes, 128 + 16);
+		std::memcpy(Bytes.data() + 88, "A2YX", 4);
+		EXPECT_FALSE(FDDSFile::Inspect(Bytes));
+	}
+
 	TEST(DDSFileTests, TypedStorageAndTransfer)
 	{
 		struct FCase { uint32 Code; EDDSFormat Format; uint32 Size; bool SRGB = false; };

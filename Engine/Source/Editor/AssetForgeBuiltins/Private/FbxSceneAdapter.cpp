@@ -104,7 +104,8 @@ namespace Durin::AssetForge::Builtins::Private
 				else if (Opacity < 1.0) Material.AlphaMode = EImportedAlphaMode::Blend;
 				if (Emissive && (!Emission.has_value || (Bistro && Material.EmissiveFactor == FVector3f(0))))
 					Material.EmissiveFactor = FVector3f(1);
-				if (Bistro && Bind(Semantic::OcclusionRoughnessMetallic, FBX.specular_color, "SpecularColor"))
+				// Bistro 5.2 leaves Specular.R black. Only G and B carry surface data.
+				if (Bistro && Bind(Semantic::MetallicRoughness, FBX.specular_color, "SpecularColor"))
 				{
 					Material.MetallicFactor = Material.RoughnessFactor = 1.f;
 				}
@@ -236,8 +237,11 @@ namespace Durin::AssetForge::Builtins::Private
 		if (Scene->meshes.count > MaxImportedSourceMeshes || Scene->nodes.count > MaxImportedSceneNodes
 			|| Scene->materials.count > MaxImportedSourceMaterials)
 			return FailImport(Context, Category::ResourceLimitExceeded, "root", "FBX scene exceeds the resource limits.");
-		if (Scene->skin_deformers.count || Scene->blend_deformers.count || Scene->anim_curves.count)
-			return FailImport(Context, Category::UnsupportedFeature, "root", "Only static FBX geometry is supported.");
+		if (Scene->skin_deformers.count || Scene->blend_deformers.count)
+			return FailImport(Context, Category::UnsupportedFeature, "root", "Static FBX import does not support skin or blend deformers.");
+		if (Scene->anim_curves.count && !AddDiagnostic(Context.Document, EImportDiagnosticSeverity::Warning,
+			Category::UnsupportedFeature, "root", "Animation",
+			"Static FBX import uses authored default transforms. Animation curves are ignored.")) return false;
 		if (!ReadMaterials(Context, *Scene, bImportSurface)) return false;
 
 		auto& Document = Context.Document;

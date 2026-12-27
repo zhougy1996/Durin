@@ -493,6 +493,8 @@ namespace Durin::AssetForge::Builtins
 		ASSERT_TRUE(ImportDocumentFromFile(TestDataPath("StaticModelMaterials/SharedGeometry.fbx"), Document))
 			<< Document.Diagnostics.back().Message;
 		ASSERT_EQ(Document.Meshes.size(), 2u);
+		EXPECT_TRUE(HasDiagnostic(Document, EImportDiagnosticSeverity::Warning,
+			ESceneImportDiagnosticCategory::UnsupportedFeature, "Animation"));
 		const auto Pair = std::ranges::find(Document.Nodes, "Pair", &FImportedTransformNode::SourceName);
 		const auto Copy = std::ranges::find(Document.Nodes, "Copy", &FImportedTransformNode::SourceName);
 		ASSERT_NE(Pair, Document.Nodes.end());

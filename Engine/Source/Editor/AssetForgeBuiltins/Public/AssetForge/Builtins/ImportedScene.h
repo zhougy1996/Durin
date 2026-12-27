@@ -26,7 +26,7 @@ namespace Durin::AssetForge::Builtins
 	enum class EImportedImageEncoding : uint8 { Png, Jpeg, Bmp, Tga, DDS };
 	enum class EImportedTextureSemantic : uint8
 	{
-		BaseColor, MetallicRoughness, Normal, Occlusion, Emissive, Metallic, Roughness, OcclusionRoughnessMetallic
+		BaseColor, MetallicRoughness, Normal, Occlusion, Emissive, Metallic, Roughness
 	};
 	enum class EImportedSamplerFilter : uint8
 	{

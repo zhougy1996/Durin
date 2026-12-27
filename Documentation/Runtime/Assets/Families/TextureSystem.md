@@ -599,6 +599,9 @@ save workflows; the summary itself performs no mutation or source probing.
 | TextureCube long/lat | RGBA8 sRGB or finite RGBA32F linear | Source panorama is retained; projection regenerates faces | Six matching BC face chains |
 | VolumeTexture | R8, RG8, RGBA8, R16F, RGBA16F | Generates a full 3D box-filtered chain | Matching uncompressed portable format |
 
+Legacy ATI2 with the NVTT normal flag and A2XY channel tag uses ordinary
+BC5 UNORM storage. The import binding still selects normal usage.
+
 When several factories accept the extension, automatic file import uses a
 bounded header probe to select a unique candidate. The selected factory
 checks the captured snapshot again before decoding. Explicit factories
