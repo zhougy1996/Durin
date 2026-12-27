@@ -2,7 +2,7 @@
 
 Summary: Simplify RHI tests and transfer contracts, then align Metal recording, resource lifetime, encoder control and binding state with UE 5.8.4.
 
-Last reviewed: 2026-12-27
+Last reviewed: 2026-12-28
 
 Status: Active
 Completed:
@@ -52,8 +52,9 @@ The [ownership trace](#stage-4-ownership-trace) and [Stage 4 evidence](#stage-4-
 cover recording, cancellation and GPU retirement.
 [Stage 3 evidence](#stage-3-evidence) covers buffer capacity, retirement and
 texture ordering, including the [Stage 0 mixed requests](#stage-0-evidence).
-The [Stage 2 MoltenVK limitation](#stage-2-evidence) and native Windows
-Vulkan qualification remain open.
+[macOS Vulkan retirement](MacOSVulkanRetirement.md#stage-4-evidence)
+supersedes the Stage 2 MoltenVK follow-up. Native Windows Vulkan
+qualification remains open.
 
 ## Goal
 

@@ -15,7 +15,6 @@ namespace Durin::VulkanRHI
 	class FVulkanDevice;
 	class FVulkanCommandBufferPool;
 	class FVulkanPayload;
-	class FVulkanFence;
 	class FVulkanInterruptThread;
 
 	// One timeline and interrupt FIFO per physical queue, including aliased roles.
@@ -67,16 +66,10 @@ namespace Durin::VulkanRHI
 
 		friend class FVulkanInterruptThread;
 		friend bool TestVulkanInterruptFailure();
-		bool NeedsSubmitFence(const FVulkanPayload& Payload) const;
-		// Only the retirement consumer may borrow the head fence, until its next poll.
-		struct FPendingWait
-		{
-			uint64 Token = 0;
-			FVulkanFence* Fence = nullptr;
-		};
-		auto ProcessInterruptQueue() -> FPendingWait;
+		// Retire the ready prefix and return the next timeline value, or zero.
+		auto ProcessInterruptQueue() -> uint64;
 		bool WaitForPublication(uint64 Token, uint64 Timeout);
-		bool WaitNative(FPendingWait Next, uint64 Timeout);
+		bool WaitNative(uint64 Token, uint64 Timeout);
 		VULKANRHI_API void FailSubmission(bool bDeviceLost = false);
 		void ReleaseAfterDeviceStopped();
 

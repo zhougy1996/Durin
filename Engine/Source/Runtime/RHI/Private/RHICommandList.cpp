@@ -795,9 +795,7 @@ namespace Durin
 
 			auto Execute(FRHICommandListBase& ExecutingList) -> void
 			{
-				auto& Context = ExecutingList.GetContext();
-				Context.RHISubmitCommands(Context.RHIFinalizeBeforeBeginDrawingViewport());
-				Context.RHIBeginDrawingViewport(ExecutingList.Retain(Viewport), ExecutingList.Retain(RenderTargetTexture));
+				ExecutingList.GetContext().RHIBeginDrawingViewport(ExecutingList.Retain(Viewport), ExecutingList.Retain(RenderTargetTexture));
 			}
 
 			TRefCountPtr<FRHIViewport> Viewport;

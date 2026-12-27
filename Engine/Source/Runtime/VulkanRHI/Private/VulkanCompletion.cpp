@@ -3,7 +3,6 @@
 #include "RHICommandList.h"
 #include "VulkanDevice.h"
 #include "VulkanQueue.h"
-#include "VulkanMemory.h"
 #include "Threading/RunnableThread.h"
 #include "VulkanRHIPrivate.h"
 
@@ -75,8 +74,6 @@ namespace Durin::VulkanRHI
 		const auto Queues = Device.GetPhysicalQueues();
 		std::vector<vk::Semaphore> Semaphores(Queues.size() + 1);
 		std::vector<uint64> Values(Queues.size() + 1);
-		std::vector<vk::Fence> Fences;
-		Fences.reserve(Queues.size());
 		Semaphores[0] = Wake;
 		try
 		{
@@ -86,25 +83,13 @@ namespace Durin::VulkanRHI
 				Values[0] = WakeValue.load() + 1;
 				if (Stopping.load()) break;
 				uint32 Count = 1;
-				Fences.clear();
 				for (auto* Queue : Queues)
 				{
-					const auto Next = Queue->ProcessInterruptQueue();
-					if (Next.Fence) Fences.push_back(Next.Fence->GetHandle());
-					else if (Next.Token)
+					if (const uint64 Next = Queue->ProcessInterruptQueue())
 					{
 						Semaphores[Count] = Queue->GetTimelineSemaphore();
-						Values[Count++] = Next.Token;
+						Values[Count++] = Next;
 					}
-				}
-				// Vulkan has no mixed fence/semaphore wait. Once a marker's
-				// timeline has passed, wait for its callback instead of spinning.
-				// Limit the delay for other queues and shutdown.
-				constexpr uint64 Timeout = 10'000'000;
-				if (!Fences.empty())
-				{
-					(void)Device.GetHandle().waitForFences(Fences, false, Wake ? 1'000'000 : Timeout);
-					continue;
 				}
 				if (Count == 1)
 				{
@@ -115,6 +100,7 @@ namespace Durin::VulkanRHI
 				const vk::SemaphoreWaitInfo Info(vk::SemaphoreWaitFlagBits::eAny, Count - First,
 					Semaphores.data() + First, Values.data() + First);
 				// A bounded wait also permits shutdown if a lost device rejects the CPU signal.
+				constexpr uint64 Timeout = 10'000'000;
 				if (Device.GetGpuProperties().apiVersion >= VK_API_VERSION_1_2)
 					(void)Device.GetHandle().waitSemaphores(Info, Timeout);
 				else

@@ -645,16 +645,6 @@ namespace Durin::VulkanRHI
 		CommandBuffer->EndDiagnosticRegion();
 	}
 
-#ifdef __APPLE__
-	auto FVulkanCommandListContext::RHIFinalizeBeforeBeginDrawingViewport() -> std::unique_ptr<IRHIPlatformCommandBatch>
-	{
-		// MoltenVK obtains the Metal drawable while encoding the window render
-		// pass at native submission. Submit offscreen work first so drawable
-		// availability cannot delay that work or its GPU completion signals.
-		DURIN_PROFILE_CPU_ZONE_NAMED("Vulkan.Presentation.SubmitBeforeViewport");
-		return RHIFinalizePendingCommands();
-	}
-#endif
 	auto FVulkanCommandListContext::RHIBeginDrawingViewport(FRHIViewport* Viewport, FRHITexture* RenderTargetRHI) -> void
 	{
 		CheckRHIExecutionThread();

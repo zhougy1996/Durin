@@ -558,23 +558,6 @@ namespace Durin::VulkanRHI
 			Candidate.Input.bRequirePresentation = bRequirePresentation;
 			for (const vk::ExtensionProperties& Extension : Gpu.enumerateDeviceExtensionProperties())
 				Candidate.Input.AvailableExtensions.emplace_back(Extension.extensionName.data());
-#ifdef __APPLE__
-			Candidate.Input.bRequirePortabilitySubset = std::ranges::contains(
-				Candidate.Input.AvailableExtensions, "VK_KHR_portability_subset");
-			// Portability event features are neither required nor enabled by Durin's
-			// device chain; publish the conservative full-barrier fallback.
-			Candidate.Input.bEventsFeature = false;
-#endif
-
-			if (Properties.apiVersion >= VK_API_VERSION_1_2
-				|| std::ranges::contains(Candidate.Input.AvailableExtensions, VK_KHR_DRIVER_PROPERTIES_EXTENSION_NAME))
-			{
-				vk::PhysicalDeviceDriverProperties Driver;
-				vk::PhysicalDeviceProperties2 Extended;
-				Extended.pNext = &Driver;
-				Gpu.getProperties2(&Extended);
-				Candidate.Input.DriverId = Driver.driverID;
-			}
 			vk::PhysicalDeviceVulkan11Features Vulkan11Features;
 			vk::PhysicalDeviceFeatures2 Features2;
 			Features2.setPNext(&Vulkan11Features);

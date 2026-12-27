@@ -720,12 +720,6 @@ namespace Durin
 			return *Serial->Submission;
 		}
 
-		auto RHIFinalizeBeforeBeginDrawingViewport() -> std::unique_ptr<IRHIPlatformCommandBatch> override
-		{
-			auto Operations = Tracker().Finalize();
-			return FValidationCommandBatch::Wrap(std::move(Operations), WrappedContext->RHIFinalizeBeforeBeginDrawingViewport());
-		}
-
 		auto RHIFinalizeForPresent(FRHIViewport* Viewport) -> std::unique_ptr<IRHIPlatformCommandBatch> override
 		{
 			auto Operations = Tracker().Finalize();

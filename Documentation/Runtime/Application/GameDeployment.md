@@ -116,7 +116,9 @@ is `Binaries/MacOS/<ProjectName>` with its dylibs beside it. Launch it directly.
 There is no batch file. Stage checks arm64 Mach-O load commands and rejects
 absolute build or SDK search paths. Imports must resolve to declared colocated
 libraries or the system roots in the [macOS policy](../../../Engine/Source/Developer/GameExport/Contracts/macos-system-v1.json).
-The macOS RHI dependency is MetalRHI. ApplicationCore links GLFW without a Vulkan loader dependency.
+macOS Game uses MetalRHI. ApplicationCore links GLFW without a Vulkan loader
+dependency. Vulkan runtime files and their licenses belong only to Win64
+delivery. Keep licenses for shader tools shipped with each target.
 
 Content directories exist only when retained Cook outputs require them. Engine and
 project roots may both bind to `.`; consumers use explicit binary/config/content

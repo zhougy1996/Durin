@@ -1,9 +1,6 @@
 #pragma once
 
-// Vulkan
-#ifdef _WIN32
-	#define VK_USE_PLATFORM_WIN32_KHR
-#endif
+#define VK_USE_PLATFORM_WIN32_KHR
 
 // Use dynamic dispatch loader to load Vulkan functions at runtime.
 #ifndef VULKAN_HPP_DISPATCH_LOADER_DYNAMIC

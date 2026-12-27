@@ -137,5 +137,4 @@ durin_add_native_test(VulkanCreationQualificationTests
 	RESOURCE_LOCKS "durin-gpu;durin-rhi-lifecycle"
 	DATA_DIRECTORIES
 		"${CMAKE_CURRENT_SOURCE_DIR}/Data"
-		"${DURIN_PROJECT_ROOT_DIR}/Tests/Data/MetalShaderQualification"
 )

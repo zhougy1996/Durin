@@ -374,9 +374,7 @@ namespace Durin::VulkanRHI
 			GDynamicRHI->RHIBlockUntilGPUIdle();
 			const auto UploadReady = VulkanCreationTimestamp();
 			const auto Memory = MemorySampler.Stop();
-#ifdef _WIN32
 			EXPECT_TRUE(Memory.bAvailable);
-#endif
 			const auto After = GCommandListExecutor.GetStats();
 			Rounds << Round << ',' << Created - Start << ',' << UploadRecorded - UploadStart << ','
 				<< UploadReady - UploadRecorded << ',' << After.SynchronousOperationCount - Before.SynchronousOperationCount

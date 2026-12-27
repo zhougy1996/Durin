@@ -222,17 +222,6 @@ per payload and restrict wait reduction to that payload. The reference mode
 still batches consecutive infos into one call. Without timeline support each
 payload retains its own submit and pooled fence.
 
-On a driver reporting `VK_DRIVER_ID_MOLTENVK`, a timeline-enabled
-end-of-pipe marker closes the native call and owns its pooled fence.
-Ordinary payloads keep their timeline batching. The marker may follow
-earlier infos in the same call. No later work can delay its fence.
-The queue requires both the marker value and its fence before publishing
-that marker. [MoltenVK queue submission](https://github.com/KhronosGroup/MoltenVK/blob/main/MoltenVK/MoltenVK/GPUObjects/MVKQueue.mm)
-can encode semaphore signals on the GPU and signal the submission fence
-from the Metal command buffer completion handler. The GPU value alone can
-precede release of native references held for validation. This stronger
-boundary protects every deferred handle type without a device idle.
-
 The planner tracks the highest required value per physical producer within
 one call. Only backend-owned timelines waited at ALL_COMMANDS participate.
 A signal on the same timeline includes earlier producer work and an earlier
@@ -288,8 +277,8 @@ execution mode without an intervening device idle.
 
 In threaded timeline mode the device interrupt thread calls
 `FVulkanQueue::ProcessInterruptQueue` on each physical queue. That method
-retires the completed prefix and returns the next pending value, a borrowed
-head fence when its value has passed, or an empty result when idle.
+retires the completed prefix and returns the next timeline value or zero
+when idle. End-of-pipe markers follow the same rule as other payloads.
 The thread combines those values into a device wait set. Submission wakes the
 consumer at most once per batch when any empty queue gains a head.
 Appending behind an existing head cannot change the active wait set.
@@ -299,12 +288,13 @@ queues also use a CPU timeline semaphore so a new queue head can
 interrupt an existing wait. Single-queue devices omit that semaphore.
 With no work the thread sleeps on the host wake counter. The snapshot precedes the queue scan so a concurrent commit
 cannot be missed. The 10 ms native wait bound permits shutdown even when
-device loss prevents signaling. A pending native fence takes priority over
-already satisfied timeline values. The interrupt consumer waits for any
-such fence, then rescans all heads. With multiple queues this wait is
-bounded to 1 ms because a semaphore wake cannot interrupt a fence wait.
-Inline waits keep the caller's deadline and use the same pending fence.
-Only the retirement consumer borrows a fence until its next poll.
+device loss prevents signaling.
+
+Without timelines the RHI execution thread retires payloads in FIFO order
+in both execution modes. It waits on the head fence using the remaining
+deadline. The fence manager remembers a successful wait while timestamps
+are still pending. Only retirement publishes completion after releasing
+resources. Failed submissions keep their fences until device shutdown.
 
 The native submission owner is the sole FIFO producer. It reserves a reusable node
 before each native submit, links that group's payloads, then publishes

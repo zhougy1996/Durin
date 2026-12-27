@@ -213,7 +213,6 @@ namespace Durin
 		}
 		// Return the native prefix that must be submitted before the corresponding backend operation.
 		// An empty result requires no submission at that boundary.
-		virtual auto RHIFinalizeBeforeBeginDrawingViewport() -> std::unique_ptr<IRHIPlatformCommandBatch> { return {}; }
 		virtual auto RHIFinalizeForPresent(FRHIViewport*) -> std::unique_ptr<IRHIPlatformCommandBatch> { return {}; }
 		// EndFrame is a submission boundary. Backends may attach their frame retirement signal here.
 		virtual auto RHIFinalizeForEndFrame() -> std::unique_ptr<IRHIPlatformCommandBatch> { return RHIFinalizePendingCommands(); }

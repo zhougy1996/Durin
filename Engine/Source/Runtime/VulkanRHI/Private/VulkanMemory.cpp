@@ -428,7 +428,7 @@ namespace Durin::VulkanRHI
 
 	auto FVulkanFenceManager::WaitForFence(FVulkanFence* InFence, uint64 TimeoutInNanoseconds) -> bool
 	{
-		return InFence->Wait(TimeoutInNanoseconds);
+		return InFence->IsSignaled() || InFence->Wait(TimeoutInNanoseconds);
 	}
 
 	auto FVulkanFenceManager::ResetFence(FVulkanFence* InFence) -> void

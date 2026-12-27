@@ -2006,11 +2006,6 @@ namespace Durin::RHICommandListTest
 	{
 		class FBoundaryContext final : public FRecordingCommandContext
 		{
-			auto RHIFinalizeBeforeBeginDrawingViewport() -> std::unique_ptr<IRHIPlatformCommandBatch> override
-			{
-				Operations.emplace_back("SealOffscreen");
-				return std::make_unique<IRHIPlatformCommandBatch>();
-			}
 			auto RHIFinalizeForPresent(FRHIViewport*) -> std::unique_ptr<IRHIPlatformCommandBatch> override
 			{
 				Operations.emplace_back("SealPresent");
@@ -2045,7 +2040,7 @@ namespace Durin::RHICommandListTest
 			Executor.CreateFence().Wait();
 			EXPECT_EQ(Executor.GetFrameNumber(), 1u);
 			EXPECT_EQ(Context.Operations, (std::vector<std::string>{
-				"BeginFrame", "SealOffscreen", "SubmitToGPU", "BeginDrawingViewport", "BeginRenderPass", "PipelineState", "Draw3", "EndRenderPass",
+				"BeginFrame", "BeginDrawingViewport", "BeginRenderPass", "PipelineState", "Draw3", "EndRenderPass",
 				"SealPresent", "SubmitToGPU", "EndDrawingViewport", "EndDrawingViewport",
 				"SealFrame", "SubmitToGPU", "EndFrame"}));
 		});

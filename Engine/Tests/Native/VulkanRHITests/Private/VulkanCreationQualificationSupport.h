@@ -6,13 +6,11 @@
 #include "PCH.VulkanRHI.h"
 #include "VulkanExtensions.h"
 #include "VulkanValidationTestConfig.h"
-#ifdef _WIN32
 #include "Windows/WindowsPlatform.h"
 #include <dxgi1_4.h>
 #include <psapi.h>
 #include <wrl/client.h>
 #include <intrin.h>
-#endif
 
 namespace Durin::VulkanRHI
 {
@@ -27,7 +25,6 @@ namespace Durin::VulkanRHI
 	// layer until process exit so allocator state survives repeated RHI owner threads.
 	inline auto PrepareCreationQualificationValidationLayer() -> bool
 	{
-#ifdef _WIN32
 		if (!ResolveVulkanValidationPolicy(GetModuleConfig("VulkanRHI").GetView("Validation"),
 			DURIN_BUILD_SHIPPING != 0).bRequestDiagnostics) return true;
 		static const bool Prepared = [] {
@@ -54,9 +51,6 @@ namespace Durin::VulkanRHI
 			return (Result == VK_SUCCESS && Layer) || Result == VK_ERROR_LAYER_NOT_PRESENT;
 		}();
 		return Prepared;
-#else
-		return true;
-#endif
 	}
 
 	// Optional process-local qualification setting, identical in baseline and refactor runs.
@@ -64,16 +58,12 @@ namespace Durin::VulkanRHI
 	{
 		const char* Requested = std::getenv("DURIN_CREATION_QUALIFICATION_AFFINITY");
 		if (!Requested) return true;
-#ifdef _WIN32
 		char* End = nullptr;
 		const auto Mask = std::strtoull(Requested, &End, 0);
 		DWORD_PTR ProcessMask = 0, SystemMask = 0;
 		if (!Mask || !End || *End || !GetProcessAffinityMask(GetCurrentProcess(), &ProcessMask, &SystemMask)
 			|| (Mask & SystemMask) != Mask) return false;
 		return SetProcessAffinityMask(GetCurrentProcess(), static_cast<DWORD_PTR>(Mask)) != 0;
-#else
-		return false;
-#endif
 	}
 
 	inline auto ConfigureCreationQualificationHighQos() -> bool
@@ -81,16 +71,12 @@ namespace Durin::VulkanRHI
 		const char* Requested = std::getenv("DURIN_CREATION_QUALIFICATION_HIGH_QOS");
 		if (!Requested) return true;
 		if (std::string_view(Requested) != "1") return false;
-#ifdef _WIN32
 		PROCESS_POWER_THROTTLING_STATE State{};
 		State.Version = PROCESS_POWER_THROTTLING_CURRENT_VERSION;
 		State.ControlMask = PROCESS_POWER_THROTTLING_EXECUTION_SPEED;
 		// Explicit HighQoS; does not modify the system power plan or scheduling priority.
 		State.StateMask = 0;
 		return SetProcessInformation(GetCurrentProcess(), ProcessPowerThrottling, &State, sizeof(State)) != 0;
-#else
-		return false;
-#endif
 	}
 
 	// Sampled per-window peaks, distinct from Windows' process-lifetime commit high-water mark.
@@ -111,7 +97,6 @@ namespace Durin::VulkanRHI
 	public:
 		FCreationMemorySampler()
 		{
-#ifdef _WIN32
 			const auto Id = GetVulkanDeviceLuidForTiming();
 			Microsoft::WRL::ComPtr<IDXGIFactory4> Factory;
 			if (Id && SUCCEEDED(CreateDXGIFactory1(IID_PPV_ARGS(&Factory))))
@@ -122,7 +107,6 @@ namespace Durin::VulkanRHI
 				Factory->EnumAdapterByLuid(Luid, IID_PPV_ARGS(&Adapter));
 			}
 			Samples.bAvailable = Adapter != nullptr;
-#endif
 			Sample();
 			Worker = std::jthread([this](std::stop_token Token) {
 				while (!Token.stop_requested())
@@ -151,7 +135,6 @@ namespace Durin::VulkanRHI
 				std::max(Samples.MaxSampleGapNanoseconds, Now - LastSample);
 			LastSample = Now;
 			++Samples.SampleCount;
-#ifdef _WIN32
 			PROCESS_MEMORY_COUNTERS_EX Process{};
 			Process.cb = sizeof(Process);
 			if (K32GetProcessMemoryInfo(GetCurrentProcess(),
@@ -173,14 +156,11 @@ namespace Durin::VulkanRHI
 				}
 				else Samples.bAvailable = false;
 			}
-#endif
 		}
 		FCreationMemorySamples Samples;
 		bool bStopped = false;
 		uint64 LastSample = 0;
-#ifdef _WIN32
 		Microsoft::WRL::ComPtr<IDXGIAdapter3> Adapter;
-#endif
 		std::jthread Worker;
 	};
 
@@ -204,7 +184,6 @@ namespace Durin::VulkanRHI
 			const char* Value = std::getenv(Name);
 			Stream << Name << '=' << (Value ? Value : "<unset>") << '\n';
 		}
-#ifdef _WIN32
 		Stream << "validation_layer_lifetime=main_thread_bootstrap_process_if_available\n";
 		DWORD_PTR ProcessMask = 0, SystemMask = 0;
 		if (GetProcessAffinityMask(GetCurrentProcess(), &ProcessMask, &SystemMask))
@@ -222,7 +201,6 @@ namespace Durin::VulkanRHI
 		std::string BrandName(reinterpret_cast<const char*>(Brand.data()), 48);
 		if (const auto End = BrandName.find('\0'); End != std::string::npos) BrandName.resize(End);
 		Stream << "cpu=" << BrandName << '\n';
-#endif
 	}
 
 }
