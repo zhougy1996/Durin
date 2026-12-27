@@ -14,7 +14,7 @@ namespace Durin::MIR
 		check(IsInGameThread());
 	}
 
-	auto FGraphBuilderImpl::Fail(std::string Message) -> uint32
+	auto FGraphBuilderImpl::Fail(std::string Message) -> FValueRef
 	{
 		if (Result.Diagnostics.empty())
 		{
@@ -23,12 +23,12 @@ namespace Durin::MIR
 			if (Context->Current) Diagnostic.NodeId = Context->Current->first->Id;
 			if (Context->Function) Diagnostic.FunctionAssetPath = Functions.at(Context->Function).AssetPath;
 		}
-		return InvalidIndex;
+		return {};
 	}
 
 	auto FGraphBuilderImpl::BuildExpression(const DMaterialExpression& Expression, std::optional<int32> OutputIndex) -> FExpressionValue
 	{
-		if (!Result.Diagnostics.empty()) return InvalidIndex;
+		if (!Result.Diagnostics.empty()) return {};
 		const auto [Entry, Inserted] = Context->Expressions.try_emplace(&Expression);
 		// Entry pointers survive rehashing during recursive builds.
 		const TGuardValue Scope(Context->Current, &*Entry);
@@ -38,7 +38,7 @@ namespace Durin::MIR
 			if (TraversalDepth >= MaterialProgramMaxDepth) return Fail("Expression traversal depth exceeds the bound.");
 			const TGuardValue Depth(TraversalDepth, TraversalDepth + 1);
 			Expression.Build(Emitter);
-			if (!Result.Diagnostics.empty()) return InvalidIndex;
+			if (!Result.Diagnostics.empty()) return {};
 			State.bBuilt = true;
 		}
 		else if (!State.bBuilt)
@@ -55,18 +55,19 @@ namespace Durin::MIR
 	auto FGraphBuilderImpl::Resolve(const FMaterialExpressionInput& Input) -> FExpressionValue
 	{
 		check(IsInGameThread());
-		if (!Result.Diagnostics.empty()) return InvalidIndex;
+		if (!Result.Diagnostics.empty()) return {};
 		const auto* Source = Input.Expression.Get();
 		if (!IsValid(Source))
 			return Fail("Expression input is disconnected or refers to a missing expression.");
 		return BuildExpression(*Source, Input.OutputIndex);
 	}
 
-	auto FGraphBuilderImpl::BindRoot(uint32 Handle) -> uint32
+	auto FGraphBuilderImpl::BindRoot(FValueRef Root) -> std::optional<uint32>
 	{
-		if (Handle == InvalidIndex) return InvalidIndex;
-		const auto Index = Values.BindRoot(Handle);
-		return Index ? *Index : Fail("Material output exceeds the expanded link bound.");
+		if (!Root) return {};
+		const auto Index = Values.BindRoot(Root);
+		if (!Index) Fail("Material output exceeds the expanded link bound.");
+		return Index;
 	}
 
 	auto FGraphBuilderImpl::Finish(std::span<const FMaterialExpressionInput> Roots) -> FBuildResult
@@ -75,13 +76,12 @@ namespace Durin::MIR
 		for (const auto& Root : Roots)
 		{
 			if (!Result.Diagnostics.empty()) break;
-			const auto Index = BindRoot(Emitter.ResolveIndex(Root));
-			if (Index == InvalidIndex) break;
-			Result.Roots.push_back(Index);
+			const auto Index = BindRoot(Emitter.ResolveValue(Root));
+			if (!Index) break;
+			Result.Roots.push_back(*Index);
 		}
 		if (!Result.Diagnostics.empty())
 		{
-			Result.IR = {};
 			Result.Roots.clear();
 			Result.Parameters.clear();
 			Result.Collections.clear();
@@ -90,6 +90,7 @@ namespace Durin::MIR
 		{
 			std::ranges::sort(Result.Parameters, {}, &FMaterialCompilerParameterDeclaration::Id);
 			std::ranges::sort(Result.Collections, {}, &FMaterialParameterCollectionLayout::CollectionId);
+			Result.IR = std::move(Module).Freeze(ModuleRoots);
 			Result.bSucceeded = true;
 		}
 		return std::move(Result);

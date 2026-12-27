@@ -1,3 +1,4 @@
+#include "MaterialShaderTestOutput.h"
 #include "AssetForge/Builtins/PBRSurfaceMaterial.h"
 #include "Editor/EditorTransactionTestSupport.h"
 #include "Graph/MaterialEditingOperations.h"
@@ -1380,7 +1381,7 @@ TEST(FMaterialGraphOperationsTests, OutputModeKeepsRootPinsAndLinksAcrossUndoRed
 	TStrongObjectPtr<DMaterial> DefaultMaterial(NewObject<DMaterial>());
 	ASSERT_TRUE(CompileGraphAndWait(*DefaultMaterial));
 	ASSERT_TRUE(CompileGraphAndWait(*Material));
-	EXPECT_EQ(Material->GetGameThreadShaderMap()->MaterialIdentity, DefaultMaterial->GetGameThreadShaderMap()->MaterialIdentity);
+	EXPECT_EQ(Durin::Testing::StageCodeHashes(*Material->GetGameThreadShaderMap()), Durin::Testing::StageCodeHashes(*DefaultMaterial->GetGameThreadShaderMap()));
 	ASSERT_TRUE(MaterialEditing::SetUseMaterialAttributes(*Material, false, false));
 	auto Properties = Material->GetStaticProperties();
 	Properties.ShadingModel = EMaterialShadingModel::Unlit;

@@ -34,7 +34,7 @@ namespace Durin
 		IShaderBuildModule* Backend = nullptr;
 		mutable std::mutex Mutex;
 		std::condition_variable Condition;
-		std::vector<FShaderCompileJob> Jobs;
+		std::vector<FGeneratedShaderCompileRequest> Jobs;
 		std::vector<std::optional<FShaderCompilerOutput>> Outputs;
 		std::vector<std::shared_ptr<FShaderBuildHandle>> Handles;
 		std::string MountedPath;
@@ -102,16 +102,8 @@ namespace Durin
 					if (Bytes > MaximumBytes - Retained) Output = FShaderCompilerOutput::Failure(std::format("Shader job group exceeds retained-output byte limit: maximum {}, actual {}.", MaximumBytes, Retained + Bytes));
 					else Retained += Bytes;
 				}
-				if (Output && bMaterialCompilation)
-				{
-					if (Output.CompiledShaders.size() != 1)
-						Output = FShaderCompilerOutput::Failure("Expected one compiled shader per material job.");
-					else
-					{
-						Jobs[Index].MaterialStage->Stage = std::move(Output.CompiledShaders.front());
-						Output.CompiledShaders.clear();
-					}
-				}
+				if (Output && bMaterialCompilation && Output.CompiledShaders.size() != 1)
+					Output = FShaderCompilerOutput::Failure("Expected one compiled shader per material job.");
 				Outputs[Index] = std::move(Output); --Active;
 			}
 			Drive();
@@ -145,7 +137,7 @@ namespace Durin
 					else {
 						if (Canceled || Failed || Active == 2 || Next == Outputs.size()) { Dispatching = false; return; }
 						Index = Next++; ++Active;
-						Allowance = MountedPath.empty() ? std::min(Jobs[Index].Request.MaximumOutputBytes, MaximumBytes - Retained) : MaximumBytes;
+						Allowance = MountedPath.empty() ? std::min(Jobs[Index].MaximumOutputBytes, MaximumBytes - Retained) : MaximumBytes;
 						RequestOptions = Options;
 					}
 				}
@@ -166,8 +158,8 @@ namespace Durin
 				auto Complete = [Self = shared_from_this(), Index](FShaderCompilerOutput Output) { Self->FinishJob(Index, std::move(Output)); };
 				auto Submitted = [&] {
 					if (!MountedPath.empty()) return Backend->CompileMounted(MountedPath, *MountedOptions, std::move(RequestOptions), std::move(Complete));
-					Jobs[Index].Request.MaximumOutputBytes = Allowance;
-					return Backend->CompileGenerated(std::move(Jobs[Index].Request), std::move(RequestOptions), std::move(Complete));
+					Jobs[Index].MaximumOutputBytes = Allowance;
+					return Backend->CompileGenerated(std::move(Jobs[Index]), std::move(RequestOptions), std::move(Complete));
 				}();
 				auto Handle = std::make_shared<FShaderBuildHandle>(std::move(Submitted));
 				{ std::lock_guard Lock(Mutex); Handles.push_back(Handle); }
@@ -211,9 +203,7 @@ namespace Durin
 		FShaderBuildRequestOptions Options, FShaderBuildCompletion Completion) -> FShaderBuildHandle
 	{
 		auto Group = std::make_shared<FJobGroup>(); Group->Manager = this; Group->Outputs.resize(Jobs.size() <= 128 ? Jobs.size() : 0);
-		Group->Jobs.reserve(Group->Outputs.size());
-		if (!Group->Outputs.empty())
-			for (auto& Job : Jobs) Group->Jobs.push_back({std::move(Job)});
+		if (!Group->Outputs.empty()) Group->Jobs = std::move(Jobs);
 		Group->MaximumBytes = MaximumOutputBytes;
 		Group->Options = std::move(Options); Group->Completion = std::move(Completion);
 		require(Group->Completion);
@@ -289,19 +279,19 @@ namespace Durin
 	}
 #if DURIN_WITH_EDITOR
 	auto FShaderCompilingManager::SubmitCompileJobs(const std::shared_ptr<FMaterialShaderMap>& Map,
-		std::shared_ptr<FMaterialTranslatedProgram> Translation, const FMaterialShaderMap* Previous) -> void
+		std::shared_ptr<FMaterialTranslatedProgram> Translation) -> void
 	{
 		const auto Begin = std::chrono::steady_clock::now();
 		DerivedData::FRequestBarrier Submission(*Map->Owner, DerivedData::ERequestBarrierFlags::Priority);
 		const auto Priority = static_cast<EShaderBuildPriority>(Map->Owner->GetPriority());
 		auto Group = std::make_shared<FJobGroup>();
 		Group->Manager = &Get(); Group->bMaterialCompilation = true;
-		auto Pending = PrepareMaterialShaderJobs(*Translation, Previous);
+		auto Pending = PrepareMaterialShaderJobs(*Translation);
 		Group->Options = {.Priority = Priority, .IsCancelled = [Weak = std::weak_ptr(Map)] {
 			const auto Value = Weak.lock();
 			return !Value || Value->bCanceled;
 		}, .bInlineExecution = Map->Inline};
-		// Jobs write directly into the translation's stage records. Keep them alive through the final callback.
+		// The group delivers one product per request in entry order.
 		Group->Completion = [Map, Translation = std::move(Translation), Begin](FShaderCompilerOutput Output) {
 			Translation->CompileTime = std::chrono::duration<float>(std::chrono::steady_clock::now() - Begin).count();
 			LaunchTask(Map, [Map, Translation, Output = std::move(Output)]() mutable {
@@ -310,8 +300,7 @@ namespace Durin
 		};
 		if (!Pending || Pending->empty())
 		{
-			Group->Completion(Pending ? FShaderCompilerOutput{.Status = EShaderBuildStatus::Ok}
-				: FShaderCompilerOutput::Failure(Pending.error()));
+			Group->Completion(FShaderCompilerOutput::Failure(Pending ? "Empty material shader job set." : Pending.error()));
 			return;
 		}
 		Group->Jobs = std::move(*Pending);

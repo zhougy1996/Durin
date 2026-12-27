@@ -157,31 +157,17 @@ namespace Durin
 #endif
 	}
 #if DURIN_WITH_EDITOR
-	auto FMaterialShaderMap::CanReuseTranslation(const FMaterialGraphCapture& Capture,
-		const FMaterialCompilerEnvironment& Environment, const FMaterialShaderMapLayout& Layout) const -> bool
+	auto FMaterialShaderMap::Compile(const std::shared_ptr<FMaterialShaderMap>& Map, const FMaterialGraphCapture& Capture,
+		const FMaterialCompilerEnvironment& Environment, std::shared_ptr<const FMaterialShaderMapLayout> Selection) -> void
 	{
-		if (!HasAuthoredTranslation() || MaterialIdentity.IsZero()) return false;
-		const auto& Uniforms = GetUniformExpressionSet();
-		return TranslationData->InputIdentity == Capture.InputIdentity
-			&& GetCompilationOutput().Quality == Environment.Quality
-			&& GetCompilationOutput().FeatureLevel == Environment.FeatureLevel
-			&& TranslationData->ConfigurationIdentity == BuildMaterialConfigurationIdentity(Environment, Uniforms.CollectionLayouts, Uniforms.Layout, Layout);
-	}
-
-	auto FMaterialShaderMap::Compile(const std::shared_ptr<FMaterialShaderMap>& Map, const FMaterialCompilerEnvironment& Environment,
-		std::shared_ptr<const FMaterialShaderMapLayout> Selection, const FMaterialShaderMap* Previous) -> void
-	{
-		const auto& Capture = *Map->CompileInput;
-		const bool Reuse = Previous && Previous->CanReuseTranslation(Capture, Environment, *Selection);
-		auto Translation = TranslateValidatedMaterialGraph(Capture.Graph, Environment, std::move(Selection),
-			Capture.InputIdentity, Map->ShaderMapId, Reuse ? Previous : nullptr);
+		auto Translation = TranslateValidatedMaterialGraph(Capture.Graph, Environment, std::move(Selection), Map->ShaderMapId);
 		if (!Translation)
 		{
 			Map->CompileDiagnostics = std::move(Translation.Diagnostics);
 			return Map->CompleteCompilation(Translation.Status);
 		}
 		if (Map->bCanceled) return Map->CompleteCompilation(EMaterialProgramStatus::Canceled);
-		FShaderCompilingManager::SubmitCompileJobs(Map, std::make_shared<FMaterialTranslatedProgram>(std::move(Translation)), Previous);
+		FShaderCompilingManager::SubmitCompileJobs(Map, std::make_shared<FMaterialTranslatedProgram>(std::move(Translation)));
 	}
 
 	auto FMaterialShaderMap::CompleteCompilation(EMaterialProgramStatus Status) -> void
@@ -222,17 +208,21 @@ namespace Durin
 		}
 		if (!Output) return EMaterialProgramStatus::Error;
 
-		auto& Stages = Translation.CompiledShaders;
-		auto OrderedEntries = Translation.Selection ? Translation.Selection->GetVariants() : FMaterialShaderEntrySet{};
-		std::ranges::sort(OrderedEntries);
-		const auto Layout = ValidateCompiledMaterialLayout(Translation.UniformExpressionSet.Layout, Translation.ResourceLimits);
-		const auto Sequence = Layout ? ValidateMaterialStageSequence(Stages, OrderedEntries) : Layout;
-		if (!Sequence) {
-			Diagnostics.push_back({.Message = std::format("{}{} [index {}]", GetMaterialLayoutErrorText(Sequence.Error),
-				Sequence.ParameterId.IsValid() ? std::format(" [parameter {}]", Sequence.ParameterId.ToString()) : "", Sequence.FieldIndex)});
+		if (!Translation.Selection || Translation.Entries.size() != Output.CompiledShaders.size())
+		{
+			Diagnostics.push_back({.Message = "Material shader results do not match the selected entries."});
 			return EMaterialProgramStatus::Error;
 		}
-		if (!FinalizeMaterialCompilationOutput(Translation, Translation.Target, Stages, Diagnostics, Translation.Selection.get()))
+		if (const auto Layout = ValidateCompiledMaterialLayout(Translation.UniformExpressionSet.Layout, Translation.ResourceLimits); !Layout)
+		{
+			Diagnostics.push_back({.Message = std::format("{} [index {}]", GetMaterialLayoutErrorText(Layout.Error), Layout.FieldIndex)});
+			return EMaterialProgramStatus::Error;
+		}
+		std::vector<FMaterialCompiledShader> Stages;
+		Stages.reserve(Translation.Entries.size());
+		for (size_t Index = 0; Index < Translation.Entries.size(); ++Index)
+			Stages.push_back({std::move(Output.CompiledShaders[Index]), Translation.Entries[Index].GetVariant()});
+		if (!FinalizeMaterialCompilationOutput(Translation, Translation.Target, Stages, Diagnostics, *Translation.Selection))
 			return EMaterialProgramStatus::Error;
 
 		CompilationOutput = std::move(static_cast<FMaterialCompilationOutput&>(Translation));
@@ -242,9 +232,8 @@ namespace Durin
 		CompilerIdentity = std::move(Translation.CompilerIdentity);
 		Target = std::move(Translation.Target);
 		PassContractVersion = Translation.PassContractVersion;
-		if (Translation.Selection) RequiredEntries = Translation.Selection->GetVariants();
-		MaterialIdentity = Translation.MaterialIdentity;
-		TranslationData = std::move(Translation.TranslationData);
+		RequiredEntries = Translation.Selection->GetVariants();
+		LiveValueCount = static_cast<uint32>(Translation.Evaluation.LiveNodes.size());
 		CompiledShaders = std::move(Stages);
 		CompileTime = Translation.CompileTime;
 		if (auto Result = FinalizeContent(Translation.Selection.get()); !Result)

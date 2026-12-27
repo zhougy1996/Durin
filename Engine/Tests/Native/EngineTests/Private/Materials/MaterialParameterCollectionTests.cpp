@@ -380,7 +380,7 @@ TEST_F(FMaterialParameterCollectionTests,
 	FAssetCompilingManager::Get().FinishAllCompilation();
 	ASSERT_TRUE(Material->GetGameThreadShaderMap());
 	EXPECT_EQ(Material->GetGameThreadShaderMap()->ShaderMapId, LayoutIdentity);
-	EXPECT_NE(Material->GetGameThreadShaderMap()->MaterialIdentity, First->MaterialIdentity);
+	EXPECT_NE(Material->GetGameThreadShaderMap()->ShaderMapId, First->ShaderMapId);
 }
 
 TEST_F(FMaterialParameterCollectionTests,

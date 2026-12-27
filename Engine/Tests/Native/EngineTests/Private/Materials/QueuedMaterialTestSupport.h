@@ -14,6 +14,17 @@
 
 #include <gtest/gtest.h>
 
+namespace Durin
+{
+	struct FMaterialCompilationTestAccess
+	{
+		static auto ObserveCapture(const DMaterialInterface& Owner) -> std::weak_ptr<const FMaterialGraphCapture>
+		{
+			return Owner.GetMaterialResource()->PendingGraphCapture;
+		}
+	};
+}
+
 namespace Durin::Testing
 {
 // Keep submissions queued until all consumers have attached. A standard future
@@ -64,12 +75,15 @@ inline auto CheckQueuedMaterials(bool Shutdown) -> void
 	ASSERT_TRUE(Selected->SetParentEditorOnly(A));
 	FAssetCompilingManager::Get().FinishAllCompilation();
 	FMaterialShaderMap::ClearCache();
+	std::weak_ptr<const FMaterialGraphCapture> Capture;
 	{
 		FScopedBusyWorkers Workers;
 		ASSERT_TRUE(Workers.Occupy());
 		ASSERT_TRUE(RequestMaterialRecompile(*A));
 		ASSERT_TRUE(RequestMaterialRecompile(*B));
 		ASSERT_TRUE(RequestMaterialRecompile(*Selected));
+		Capture = FMaterialCompilationTestAccess::ObserveCapture(*A);
+		ASSERT_FALSE(Capture.expired());
 		ASSERT_TRUE(HasPendingMaterialCompilation(*B));
 		ASSERT_TRUE(HasPendingMaterialCompilation(*Selected));
 	}
@@ -94,5 +108,6 @@ inline auto CheckQueuedMaterials(bool Shutdown) -> void
 		ASSERT_TRUE(B->GetMaterialCompileStatus().IsCurrent());
 		EXPECT_EQ(A->GetMaterialCompileStatus().State, EMaterialCompileState::Canceled);
 	}
+	EXPECT_TRUE(Capture.expired());
 }
 }

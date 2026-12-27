@@ -5,7 +5,6 @@
 #include "Materials/MaterialExpressionPins.h"
 #include "MaterialCompileTypes.h"
 #include "MaterialTranslatedProgram.h"
-#include "MaterialInputFingerprint.h"
 #include "Materials/MaterialExpressionCollectionParameter.h"
 #include "Materials/MaterialParameterCollection.h"
 #include "Materials/MaterialExpressionFunctionCall.h"
@@ -29,10 +28,10 @@ namespace Durin
 	template<typename RootOwner>
 	auto MIR::FGraphBuilderImpl::FinishSurface(const RootOwner& Outputs,
 		EMaterialDomain Domain, const FMaterialGraphRoots* Demanded,
-		std::optional<uint32> PreviewOutput)
+		FValueRef PreviewOutput)
 		-> MIR::FBuildResult
 	{
-		Result.IR.Domain = Domain;
+		ModuleRoots.Domain = Domain;
 		const auto& Attributes = *Outputs.GetExpressionInputDescription(EMaterialProperty::MP_MaterialAttributes)->Connection;
 		const bool UseAttributes = Outputs.UsesMaterialAttributes();
 		if ((!Demanded || UseAttributes) && !Attributes.IsConnected() && Attributes.OutputIndex != 0)
@@ -43,8 +42,8 @@ namespace Durin
 		for (const auto& Definition : FMaterialAttributeDefinitionMap::GetDefinitions())
 		{
 			if (Demanded && !Demanded->Attributes.contains(Definition.AttributeID)) continue;
-			auto& Root = FModuleBuilder::Attribute(Result.IR, Definition.Property);
-			uint32 Index = MIR::InvalidIndex;
+			auto& Root = ModuleRoots.Attribute(Definition.Property);
+			FValueRef Ref = nullptr;
 			if (!UseAttributes || !Demanded)
 			{
 				const auto Description = Outputs.GetExpressionInputDescription(Definition.Property);
@@ -58,18 +57,18 @@ namespace Durin
 				{
 					if (SupportsMaterialRootConstant(Definition.Property) && Stored.UseConstant) Root.Literal = {Stored.Constant[0], Width > 1 ? Stored.Constant[1] : 0.f,
 						Width > 2 ? Stored.Constant[2] : 0.f, Width > 3 ? Stored.Constant[3] : 0.f};
-					if (Link.IsConnected()) Index = Emitter.ResolveIndex(Link);
+					if (Link.IsConnected()) Ref = Emitter.ResolveValue(Link);
 				}
 			}
-			if (Aggregate) Index = (*Aggregate)[uint32(Definition.Property)];
+			if (Aggregate) Ref = (*Aggregate)[uint32(Definition.Property)];
 			if (!UseAttributes && PreviewOutput && Definition.Property == EMaterialProperty::MP_EmissiveColor)
-				Index = *PreviewOutput;
-			if (Index == MIR::InvalidIndex || !Result.Diagnostics.empty()) continue;
+				Ref = PreviewOutput;
+			if (!Ref || !Result.Diagnostics.empty()) continue;
 			if (!UseAttributes && MaterialAttributeAllowsImplicitCast(Definition.Property)
-				&& CanValidCast(Emitter.GetValue(Index).ResultType, Root.Type))
-				Index = Emitter.ValidCast(Index, Root.Type);
-			if (Index == MIR::InvalidIndex) break;
-			const auto Actual = Emitter.GetValue(Index).GetSemantics();
+				&& CanValidCast(Ref->ResultType, Root.Type))
+				Ref = Emitter.ValidCast(Ref, Root.Type);
+			if (!Ref) break;
+			const auto Actual = Ref->GetSemantics();
 			const bool Compatible = Actual.Type == Definition.Semantics.Type && MaterialStagesContain(Actual.Stages, Definition.Semantics.Stages);
 			if (!Compatible)
 			{
@@ -80,8 +79,9 @@ namespace Durin
 					.AttributeID = Definition.AttributeID});
 				break;
 			}
-			Root.ExpressionIndex = BindRoot(Index);
-			if (Root.ExpressionIndex == InvalidIndex) break;
+			const auto Index = BindRoot(Ref);
+			if (!Index) break;
+			Root.ExpressionIndex = *Index;
 			Root.bExpression = true;
 		}
 		return Finish({});
@@ -100,27 +100,27 @@ namespace Durin
 	}
 
 #if DURIN_WITH_EDITORONLY_DATA
-	auto MIR::FGraphBuilderImpl::FunctionPreviewColor(const FExpressionValue& Value, EMaterialProgramValueType Type) -> uint32
+	auto MIR::FGraphBuilderImpl::FunctionPreviewColor(const FExpressionValue& Value, EMaterialProgramValueType Type) -> FValueRef
 	{
 		using T = EMaterialProgramValueType;
-		if (!Result.Diagnostics.empty()) return InvalidIndex;
-		const auto Index = Value.GetIndex();
-		if (Index == InvalidIndex) return Fail("The preview output has no renderable value.");
+		if (!Result.Diagnostics.empty()) return {};
+		const auto Ref = Value.GetRef();
+		if (!Ref) return Fail("The preview output has no renderable value.");
 		if (Type == T::Float2)
 		{
-			const auto X = Emitter.Channel(Index, 0);
-			const auto Y = Emitter.Channel(Index, 1);
+			const auto X = Emitter.Channel(Ref, 0);
+			const auto Y = Emitter.Channel(Ref, 1);
 			return Emitter.Vector3(X, Y, Emitter.Constant(0.f));
 		}
 		if (Type == T::Texture2D || Type == T::TextureCube)
 		{
 			const bool bCube = Type == T::TextureCube;
 			const auto Coordinate = bCube ? Emitter.Literal(std::array{1.f, 0.f, 0.f}) : Emitter.UVChannel(0);
-			const auto Sample = Emitter.Emit(FTextureRead{EMaterialTextureReadMode::Implicit,
-				bCube ? ETexture::TextureSampleCube : ETexture::TextureSample2D}, T::Float4, {Index, Coordinate});
+			const auto Sample = Emitter.Emit(FTextureRead{T::Float4, EMaterialTextureReadMode::Implicit,
+				bCube ? ETexture::TextureSampleCube : ETexture::TextureSample2D}, {Ref, Coordinate});
 			return Emitter.ValidCast(Sample, T::Float3);
 		}
-		return Emitter.ValidCast(Index, T::Float3);
+		return Emitter.ValidCast(Ref, T::Float3);
 	}
 
 	auto MIR::FGraphBuilderImpl::TakeFunctionOwners() -> std::vector<FMaterialFunctionOwnerStamp>
@@ -148,7 +148,7 @@ namespace Durin
 		const auto OutputValue = Resolve({Terminal});
 		FMaterialRootInputs Roots;
 		Roots.bUseMaterialAttributes = Output.Type == EMaterialProgramValueType::MaterialAttributes;
-		std::optional<uint32> PreviewValue;
+		FValueRef PreviewValue = nullptr;
 		if (Roots.bUseMaterialAttributes) Roots.Attributes = {Terminal};
 		else PreviewValue = FunctionPreviewColor(OutputValue, Output.Type);
 		if (!Result.Diagnostics.empty()) return Finish({});
@@ -156,9 +156,9 @@ namespace Durin
 	}
 #endif
 
-	auto MIR::BuildSurface(const FMaterialRootInputs& Outputs, FBuildEnvironment Environment) -> MIR::FBuildResult
+	auto MIR::BuildSurface(const FMaterialRootInputs& Outputs, FBuildEnvironment Environment, EMaterialDomain Domain) -> MIR::FBuildResult
 	{
-		return FGraphBuilderImpl(std::move(Environment)).FinishSurface(Outputs);
+		return FGraphBuilderImpl(std::move(Environment)).FinishSurface(Outputs, Domain);
 	}
 
 #if DURIN_WITH_EDITORONLY_DATA
@@ -462,10 +462,8 @@ namespace Durin
 #endif
 	}
 
-	FMaterialGraphCapture::FMaterialGraphCapture(MIR::FGraphSnapshot&& Input, const FMaterialCompilerEnvironment& Environment,
-		const FMaterialShaderMapLayout& Layout, std::weak_ptr<const FMaterialCachedExpressionData> Summary)
+	FMaterialGraphCapture::FMaterialGraphCapture(MIR::FGraphSnapshot&& Input, std::weak_ptr<const FMaterialCachedExpressionData> Summary)
 		: Graph(std::move(Input))
-		, InputIdentity(MaterialBuildPrivate::HashMaterialInput(Graph, Environment, Layout.GetVariants()))
 		, ExpressionData(std::move(Summary))
 	{
 	}
@@ -495,36 +493,23 @@ namespace Durin
 		return nullptr;
 	}
 
-	auto FindCapturedMaterialInput(const DMaterialInterface& Material, FXxHash128 GraphKey) -> std::shared_ptr<const FMaterialGraphCapture>
-	{
-#if DURIN_WITH_EDITORONLY_DATA
-		if (const auto* Base = FindExpressionOwner(Material))
-		{
-			const auto Summary = Base->GetCachedExpressionData();
-			const auto Found = Summary->Captures.find(GraphKey);
-			if (Found != Summary->Captures.end())
-				if (auto Capture = Found->second.lock()) return Capture;
-		}
-#endif
-		return {};
-	}
-
-	auto FMaterialResource::CaptureGraph(const DMaterialInterface& Owner, FXxHash128 GraphKey,
+	auto FMaterialResource::CaptureGraph(const DMaterialInterface& Owner, FXxHash128 MapKey,
 		FMaterialCompilerEnvironment& Environment, FMaterialShaderMapLayoutPtr& Selection,
 		std::vector<FMaterialProgramDiagnostic>& Diagnostics) const -> std::shared_ptr<const FMaterialGraphCapture>
 	{
 #if DURIN_WITH_EDITORONLY_DATA
 		const auto* Base = GetMaterial();
 		if (!Base) { Diagnostics.push_back({.Message = "Material has no typed expression owner."}); return {}; }
+		const auto Summary = Base->GetCachedExpressionData();
+		if (const auto Found = Summary->Captures.find(MapKey); Found != Summary->Captures.end())
+			if (auto Capture = Found->second.lock()) return Capture;
 		auto Snapshot = SnapshotMaterialCompilerInput(Owner, std::move(Environment), Selection);
 		if (!Snapshot) { Diagnostics = std::move(Snapshot.Diagnostics); return {}; }
 		auto& Captured = Snapshot.Snapshot->Input;
 		Environment = std::move(Captured.Environment);
-		const auto Summary = Base->GetCachedExpressionData();
-		auto Cached = std::make_shared<const FMaterialGraphCapture>(std::move(Captured), Environment, *Selection, Summary);
-		if (Cached->InputIdentity.IsZero()) { Diagnostics.push_back({.Message = "Material input exceeds the fingerprint bounds."}); return {}; }
+		auto Cached = std::make_shared<const FMaterialGraphCapture>(std::move(Captured), Summary);
 		std::erase_if(Summary->Captures, [](const auto& Pair) { return Pair.second.expired(); });
-		Summary->Captures.insert_or_assign(GraphKey, Cached);
+		Summary->Captures.insert_or_assign(MapKey, Cached);
 		return Cached;
 #else
 		Diagnostics.push_back({.Message = "Material has no typed expression owner."});

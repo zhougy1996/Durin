@@ -9,22 +9,22 @@ namespace Durin::WaterMaterialInputs
 	namespace Layout = WaterSurfaceData;
 
 	// All returned values are MIR indices in the current expression build.
-	inline auto ReadZoneXY(MIR::FEmitter& E) -> uint32
+	inline auto ReadZoneXY(MIR::FEmitter& E) -> MIR::FValueRef
 	{
 		return E.UVChannel(Layout::ZoneXY);
 	}
 
-	inline auto ReadSteepness(MIR::FEmitter& E) -> uint32
+	inline auto ReadSteepness(MIR::FEmitter& E) -> MIR::FValueRef
 	{
 		return E.Channel(E.UVChannel(Layout::SteepnessAndTravelTime), Layout::Steepness);
 	}
 
-	inline auto ReadTangentFlow(MIR::FEmitter& E) -> uint32
+	inline auto ReadTangentFlow(MIR::FEmitter& E) -> MIR::FValueRef
 	{
 		return E.UVChannel(Layout::TangentFlow);
 	}
 
-	inline auto ReadRiverSpeed(MIR::FEmitter& E) -> uint32
+	inline auto ReadRiverSpeed(MIR::FEmitter& E) -> MIR::FValueRef
 	{
 		return E.Channel(E.UVChannel(Layout::DistanceAndSpeed), Layout::Speed);
 	}
@@ -33,14 +33,14 @@ namespace Durin::WaterMaterialInputs
 	{
 	public:
 		explicit FMouth(MIR::FEmitter& Emitter)
-			: E(Emitter), Color(E.Emit(MIR::EExternal::VertexColor, EMaterialProgramValueType::Float4))
+			: E(Emitter), Color(E.Emit(MIR::FExternal{EMaterialProgramValueType::Float4, MIR::EExternal::VertexColor}))
 		{}
 
-		auto OceanWeight() const -> uint32 { return E.Channel(Color, Layout::OceanWeight); }
-		auto OutsideMask() const -> uint32 { return E.Channel(Color, Layout::OutsideMouth); }
+		auto OceanWeight() const -> MIR::FValueRef { return E.Channel(Color, Layout::OceanWeight); }
+		auto OutsideMask() const -> MIR::FValueRef { return E.Channel(Color, Layout::OutsideMouth); }
 
 		// Detail blending only needs the weights. Emit gradient decoding on demand.
-		auto Gradient(uint8 Axis) const -> uint32
+		auto Gradient(uint8 Axis) const -> MIR::FValueRef
 		{
 			const auto Packed = E.Channel(Color, Layout::GradientChannels[Axis]);
 			return E.Multiply(E.Subtract(Packed, E.Constant(Layout::GradientZero)), E.Constant(1.f / Layout::GradientScale));
@@ -48,6 +48,6 @@ namespace Durin::WaterMaterialInputs
 
 	private:
 		MIR::FEmitter& E;
-		uint32 Color;
+		MIR::FValueRef Color;
 	};
 }

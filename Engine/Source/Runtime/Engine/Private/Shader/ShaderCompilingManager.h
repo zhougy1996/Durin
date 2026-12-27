@@ -81,6 +81,6 @@ namespace Durin
 		auto GetNumRemainingMaterialCompilations() const -> uint64;
 		static auto LaunchTask(std::shared_ptr<FMaterialShaderMap> Compilation, std::function<void()> Work) -> void;
 		static auto SubmitCompileJobs(const std::shared_ptr<FMaterialShaderMap>& Map,
-			std::shared_ptr<FMaterialTranslatedProgram> Translation, const FMaterialShaderMap* Previous) -> void;
+			std::shared_ptr<FMaterialTranslatedProgram> Translation) -> void;
 	};
 }

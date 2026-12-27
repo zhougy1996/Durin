@@ -1,3 +1,4 @@
+#include "MaterialShaderTestOutput.h"
 #include "Materials/MaterialExpressionArithmetic.h"
 #include "Materials/MaterialFunctionValidation.h"
 #include "MaterialGraphPinTestSupport.h"
@@ -314,7 +315,7 @@ TEST(FMaterialFunctionEditingTests, CommandsAuthorFunctionPortsAndCompileASelect
 	ASSERT_TRUE(Testing::WriteConnection(Material, EMaterialProperty::MP_Roughness, FMaterialProgramLink{.SourceNodeId = Inserted.value(), .SourceOutputId = Output.Id}, true, true).DidChange());
 	ASSERT_TRUE(Material->CompileEdits());
 	ASSERT_TRUE(Material->GetGameThreadShaderMap());
-	const auto Identity = Material->GetGameThreadShaderMap()->MaterialIdentity;
+	const auto Identity = Durin::Testing::StageCodeHashes(*Material->GetGameThreadShaderMap());
 	auto Signature = Function->GetFunctionSignature();
 	for (auto& Port : Signature.Inputs) Port.DisplayOrder = -Port.DisplayOrder - 1;
 	for (auto& Port : Signature.Outputs) Port.DisplayOrder = -Port.DisplayOrder - 1;
@@ -331,7 +332,7 @@ TEST(FMaterialFunctionEditingTests, CommandsAuthorFunctionPortsAndCompileASelect
 		ASSERT_TRUE(PortNode->SetFunctionPort(Port));
 	}
 	ASSERT_TRUE(Material->CompileEdits());
-	EXPECT_EQ(Material->GetGameThreadShaderMap()->MaterialIdentity, Identity);
+	EXPECT_EQ(Durin::Testing::StageCodeHashes(*Material->GetGameThreadShaderMap()), Identity);
 	const auto CallId = Inserted.value();
 	ASSERT_TRUE(CallerAuthoringGraph->RemoveNodes(std::span(&CallId, 1), true));
 	EXPECT_TRUE(GetFunctionCalls(*Material).empty());

@@ -2,6 +2,7 @@
 #include "AssetForge/Builtins/PBRSurfaceMaterial.h"
 #include "NativeDObjectTestSupport.h"
 #include "MaterialCompileTestEnvironment.h"
+#include "ShaderBuildTrace.h"
 #include <gtest/gtest.h>
 #include "../../../MaterialTestCompilation.h"
 #include "MaterialGraph.h"
@@ -23,6 +24,7 @@
 #include "Asset/Load.h"
 #include "Materials/MaterialAttributeDefinitionMap.h"
 #include "Materials/MaterialShaderMap.h"
+#include "Materials/MaterialTranslatedProgram.h"
 
 #ifdef _WIN32
 #include "Windows/WindowsPlatform.h"
@@ -336,7 +338,7 @@ TEST(FMaterialQualificationTests, BoundedStaticSelectorVariantGrowth)
 	for (const uint32 DeclarationCount : {1u, 4u, 8u})
 	{
 		Testing::FTestMaterialExpressionGraph Graph;
-		auto& Base = Graph.Add(MIR::FConstant{}, Type::Float,
+		auto& Base = Graph.Add(MIR::EValueKind::Constant, Type::Float,
 			{}, {}, {.X = .05f});
 		DMaterialExpression* Chain = &Base;
 		std::vector<FMaterialStaticBoolValue> StaticBools;
@@ -349,7 +351,7 @@ TEST(FMaterialQualificationTests, BoundedStaticSelectorVariantGrowth)
 			Declaration->Name = FName(std::format("QualificationStatic{}", Index));
 			Declaration->DefaultValue = false;
 			StaticBools.push_back({Declaration->DeclarationId, false});
-			auto& Enabled = Graph.Add(MIR::FConstant{}, Type::Float,
+			auto& Enabled = Graph.Add(MIR::EValueKind::Constant, Type::Float,
 				{}, {}, {.X = .1f + .01f * static_cast<float>(Index)});
 			auto& SwitchNode = Graph.Add(Durin::Testing::EAuthoring::StaticSwitch,
 				Type::Float, {}, {}, {});
@@ -362,9 +364,9 @@ TEST(FMaterialQualificationTests, BoundedStaticSelectorVariantGrowth)
 		}
 		std::ranges::sort(StaticBools, {},
 			&FMaterialStaticBoolValue::DeclarationId);
-		auto& Low = Graph.Add(MIR::FConstant{}, Type::Float,
+		auto& Low = Graph.Add(MIR::EValueKind::Constant, Type::Float,
 			{}, {}, {.X = .2f});
-		auto& High = Graph.Add(MIR::FConstant{}, Type::Float,
+		auto& High = Graph.Add(MIR::EValueKind::Constant, Type::Float,
 			{}, {}, {.X = .3f});
 		auto& QualityNode = Graph.Add(Durin::Testing::EAuthoring::QualitySwitch,
 			Type::Float, {}, {}, {});
@@ -373,11 +375,11 @@ TEST(FMaterialQualificationTests, BoundedStaticSelectorVariantGrowth)
 		Quality->DefaultValue.Connection = Testing::MakeLink(Low);
 		Quality->Low = Testing::MakeLink(Low);
 		Quality->High = Testing::MakeLink(High);
-		auto& ES31 = Graph.Add(MIR::FConstant{}, Type::Float,
+		auto& ES31 = Graph.Add(MIR::EValueKind::Constant, Type::Float,
 			{}, {}, {.X = .4f});
-		auto& SM5 = Graph.Add(MIR::FConstant{}, Type::Float,
+		auto& SM5 = Graph.Add(MIR::EValueKind::Constant, Type::Float,
 			{}, {}, {.X = .5f});
-		auto& SM6 = Graph.Add(MIR::FConstant{}, Type::Float,
+		auto& SM6 = Graph.Add(MIR::EValueKind::Constant, Type::Float,
 			{}, {}, {.X = .6f});
 		auto& FeatureNode = Graph.Add(Durin::Testing::EAuthoring::FeatureLevelSwitch,
 			Type::Float, {}, {}, {});
@@ -387,13 +389,14 @@ TEST(FMaterialQualificationTests, BoundedStaticSelectorVariantGrowth)
 		Feature->ES3_1 = Testing::MakeLink(ES31);
 		Feature->SM5 = Testing::MakeLink(SM5);
 		Feature->SM6 = Testing::MakeLink(SM6);
-		auto& QualityFeature = Graph.Add(MIR::FOperator{MIR::EOperator::Add}, Type::Float,
+		auto& QualityFeature = Graph.Add(MIR::EOperator::Add, Type::Float,
 			{Testing::MakeLink(QualityNode), Testing::MakeLink(FeatureNode)}, {}, {});
-		auto& Result = Graph.Add(MIR::FOperator{MIR::EOperator::Add}, Type::Float,
+		auto& Result = Graph.Add(MIR::EOperator::Add, Type::Float,
 			{Testing::MakeLink(*Chain), Testing::MakeLink(QualityFeature)}, {}, {});
 		Graph.Outputs.Get(EMaterialProperty::MP_Roughness).Connection = Testing::MakeLink(Result);
 		FMaterialCompilerEnvironment BaseEnvironment;
 		ASSERT_TRUE(BuildDefaultMaterialCompilerEnvironment(BaseEnvironment));
+		BaseEnvironment.BaseMaterialId = FGuid::NewGuid();
 		std::vector<std::shared_ptr<const FMaterialShaderMap>> Programs;
 		uint64 MaximumGeneratedBytes = 0;
 		for (const auto QualityLevel : {EMaterialQualityLevel::Low,
@@ -412,7 +415,7 @@ TEST(FMaterialQualificationTests, BoundedStaticSelectorVariantGrowth)
 				auto Program = Testing::CompileMaterial(Input);
 				ASSERT_TRUE(Program);
 				MaximumGeneratedBytes = std::max<uint64>(MaximumGeneratedBytes,
-					Durin::GenerateMaterialProgramSlang(*Program).Source.size());
+					Testing::InspectMaterialSource(Testing::TranslateMaterial(Input)).Source.size());
 				Programs.push_back(std::move(Program));
 			}
 		std::unordered_set<FMaterialShaderMapId> Identities;
@@ -421,7 +424,7 @@ TEST(FMaterialQualificationTests, BoundedStaticSelectorVariantGrowth)
 			Identities.insert(Program->ShaderMapId);
 		}
 		EXPECT_EQ(Programs.size(), MaterialSupportedConfigurationCount);
-		EXPECT_LE(Identities.size(), Programs.size());
+		EXPECT_EQ(Identities.size(), MaterialSupportedConfigurationCount);
 		EXPECT_LE(MaximumGeneratedBytes, 256ull * 1024ull);
 		std::cout << "[MaterialSelectorGrowth] declarations=" << DeclarationCount
 			<< " requested_variants=" << Programs.size()
@@ -636,6 +639,24 @@ TEST(FMaterialQualificationTests, WarmInputTiming)
 	for (auto* Material : Materials) ASSERT_TRUE(RequestMaterialRecompile(*Material));
 	FAssetCompilingManager::Get().FinishAllCompilation();
 
+	for (auto* Material : Materials)
+	{
+		const auto Program = Material->GetGameThreadShaderMap();
+		ASSERT_TRUE(Program);
+		const auto Source = GenerateMaterialProgramSlang(*Material, Program->ShaderMapId);
+		ASSERT_TRUE(Source) << FormatMaterialProgramDiagnostics(Source.Diagnostics);
+		FMaterialCompilerEnvironment Environment;
+		ASSERT_TRUE(BuildDefaultMaterialCompilerEnvironment(Environment));
+		const auto Snapshot = SnapshotMaterialCompilerInput(*Material, std::move(Environment));
+		ASSERT_TRUE(Snapshot) << FormatMaterialProgramDiagnostics(Snapshot.Diagnostics);
+		const auto& Module = Snapshot.Snapshot->Input.IR;
+		std::cout << "[WarmMaterialInput] workload=" << (Material == Large.Get() ? "large" : "nested")
+			<< " live=" << Program->LiveValueCount.value() << " source_bytes=" << Source.Source.size()
+			<< " map_bytes=" << Program->GetRetainedBytes()
+			<< " stored=" << Module.GetValues().size() << " arena_blocks=" << Module.GetArenaBlockCount()
+			<< " module_bytes=" << Module.GetRetainedBytes() << '\n';
+	}
+	ShaderBuildPrivate::FScopedStageTrace Trace;
 	const auto Directory = Testing::CreateTestFixtureDirectory("WarmMaterialInput");
 	std::string Csv = "workload,sample,current_request_to_completion_us\n";
 	for (int Sample = -8; Sample < 100; ++Sample)
@@ -655,5 +676,6 @@ TEST(FMaterialQualificationTests, WarmInputTiming)
 					std::chrono::duration_cast<std::chrono::microseconds>(End - Begin).count());
 		}
 	ASSERT_TRUE(FFileHelper::SaveArrayToFile(std::as_bytes(std::span(Csv)), Directory / "samples.csv"));
+	EXPECT_TRUE(Trace.Drain().empty());
 	std::cout << "[WarmMaterialInput] csv=" << (Directory / "samples.csv").generic_string() << '\n';
 }

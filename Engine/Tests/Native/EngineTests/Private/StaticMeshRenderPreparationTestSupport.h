@@ -11,6 +11,7 @@
 
 namespace Durin::Tests::Preparation
 {
+#if DURIN_WITH_EDITOR
 	inline auto MakeMaterial(Durin::EMaterialBlendMode BlendMode, bool bTwoSided = false, Durin::EMaterialDepthWritePolicy DepthWrite = Durin::EMaterialDepthWritePolicy::Automatic)
 		-> Durin::FMaterialRenderProxy*
 	{
@@ -38,6 +39,7 @@ namespace Durin::Tests::Preparation
 		Material->CacheResourceShadersForRendering(Durin::EMaterialShaderPrecompileMode::Synchronous);
 		return Material->GetRenderProxy();
 	}
+#endif
 
 	inline auto MakeRenderData() -> std::unique_ptr<Durin::FStaticMeshRenderData>
 	{

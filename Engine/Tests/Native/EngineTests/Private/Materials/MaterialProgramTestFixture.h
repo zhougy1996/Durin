@@ -37,17 +37,16 @@ namespace
 		return Graph;
 	}
 
-	auto MakeDefaultMaterialCompilerIR() -> Durin::MIR::FModule
-	{
-		return Durin::MIR::BuildSurface({}).IR;
-	}
-
 	auto MakeSyntheticMaterialCompilerInput() -> Durin::MIR::FCompilerInput
 	{
 		auto Recipe = Durin::AssetForge::Builtins::MakePBRSurfaceMaterialMRExpressions();
 		auto Built = Durin::MIR::BuildSurface(Recipe.Outputs);
 		check(Built);
-		Durin::MIR::FCompilerInput Input{{.IR = std::move(Built.IR), .Parameters = std::move(Built.Parameters)}};
+		Durin::MIR::FCompilerInput Input{{
+			.IR = std::move(Built.IR),
+			.Parameters = std::move(Built.Parameters),
+			.StaticProperties = {}
+		}};
 		Input.Environment.CompilerIdentity = "slang-test-build;target=spirv;profile=spirv_1_5";
 		Input.Environment.Target = Durin::VulkanShaderTarget;
 		Input.Environment.Dependencies = {

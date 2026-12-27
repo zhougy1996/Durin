@@ -1,10 +1,8 @@
 #include "Materials/MaterialBindingSchema.h"
 #include "MaterialIRBuilder.h"
-#include "MaterialIRValidation.h"
 #include "Shader/MaterialShader.h"
 #include "ShaderCore.h"
 #include "MaterialTranslatedProgram.h"
-#include "Hash/CanonicalHash.h"
 #include "Materials/MaterialShaderMap.h"
 #include "Shader/ShaderCompilingManager.h"
 #include "Materials/MaterialProgramCompiler.h"
@@ -20,7 +18,7 @@ namespace Durin
 		auto UsesAuthoredSpecular(const MIR::FModule& IR, const MIR::FModule::FAttributeRoot& Root) -> bool
 		{
 			if (!Root.bExpression) return Root.Literal.X != .5f;
-			return !MIR::Matches(IR.GetValues()[Root.ExpressionIndex].GetOperation(), MIR::FConstant{})
+			return !IR.GetValues()[Root.ExpressionIndex].As<MIR::FConstant>()
 				|| IR.GetValues()[Root.ExpressionIndex].Get<MIR::FConstant>().Literal != FMaterialProgramLiteral{.5f};
 		}
 
@@ -101,7 +99,7 @@ namespace Durin
 		std::set<std::string_view> Modules, VertexIncludes, PassSources;
 		for (const auto& Descriptor : Descriptors)
 		{
-			if (Descriptor.Domain != IR.Domain) continue;
+			if (Descriptor.Domain != IR.GetDomain()) continue;
 			if (!Descriptor.PassSource.empty()) PassSources.insert(Descriptor.PassSource);
 			if (!Descriptor.VertexFactory) continue;
 			const auto& Factory = Descriptor.VertexFactory->GetShaderDescription();
@@ -208,7 +206,7 @@ float3x3 MaterialTangentToWorld(VSOutput input)
 		for (const auto Stage : {EMaterialEvaluationStage::Vertex, EMaterialEvaluationStage::Pixel})
 		{
 			const bool bVertex = Stage == EMaterialEvaluationStage::Vertex;
-			if (IR.Domain == EMaterialDomain::PostProcess && bVertex) continue;
+			if (IR.GetDomain() == EMaterialDomain::PostProcess && bVertex) continue;
 			if (Entry && VertexEntry != bVertex) continue;
 			const auto& EvaluationOrder = bVertex && !Entry ? Evaluation.VertexNodes : Plan.Nodes;
 			for (const auto Index : EvaluationOrder)
@@ -257,14 +255,15 @@ float3x3 MaterialTangentToWorld(VSOutput input)
 			for (const uint32 Index : EvaluationOrder)
 			{
 				const MIR::FValue& Node = IR.GetValues()[Index];
-				auto Input = [&](size_t Slot) -> const std::string& {
-					return Expressions[Node.GetUses()[Slot]];
+				const auto Uses = Node.GetUses();
+				const auto Input = [&](size_t Slot) -> const std::string& {
+					return Expressions[Uses[Slot]];
 				};
 				std::string Expression;
 				if (const auto* Call = Node.As<MIR::FShaderFunctionCall>())
 				{
 					Expression = std::format("MaterialFn_{}(", Call->GetIdentity());
-					for (size_t I = 0; I < Node.GetUses().size(); ++I)
+					for (size_t I = 0; I < Uses.size(); ++I)
 					{
 						if (I) Expression += ", ";
 						Expression += Input(I);
@@ -273,53 +272,52 @@ float3x3 MaterialTangentToWorld(VSOutput input)
 				}
 				else if (const auto* Operator = Node.As<MIR::FOperator>())
 				{
-					const auto& Op = static_cast<const MIR::FArithmetic&>(Node);
 					switch (Operator->Op)
 					{
-					case MIR::EOperator::Add: Expression = std::format("({} + {})", Expressions[Op.Left()], Expressions[Op.Right()]); break;
-					case MIR::EOperator::Subtract: Expression = std::format("({} - {})", Expressions[Op.Left()], Expressions[Op.Right()]); break;
-					case MIR::EOperator::Multiply: Expression = std::format("({} * {})", Expressions[Op.Left()], Expressions[Op.Right()]); break;
-					case MIR::EOperator::Divide: Expression = std::format("({} / {})", Expressions[Op.Left()], Expressions[Op.Right()]); break;
-					case MIR::EOperator::Minimum: Expression = std::format("min({}, {})", Expressions[Op.Left()], Expressions[Op.Right()]); break;
-					case MIR::EOperator::Maximum: Expression = std::format("max({}, {})", Expressions[Op.Left()], Expressions[Op.Right()]); break;
-					case MIR::EOperator::Negate: Expression = std::format("(-{})", Expressions[Op.Left()]); break;
-					case MIR::EOperator::OneMinus: Expression = std::format("(1.0 - {})", Expressions[Op.Left()]); break;
-					case MIR::EOperator::Absolute: Expression = std::format("abs({})", Expressions[Op.Left()]); break;
-					case MIR::EOperator::Saturate: Expression = std::format("saturate({})", Expressions[Op.Left()]); break;
+					case MIR::EOperator::Add: Expression = std::format("({} + {})", Input(0), Input(1)); break;
+					case MIR::EOperator::Subtract: Expression = std::format("({} - {})", Input(0), Input(1)); break;
+					case MIR::EOperator::Multiply: Expression = std::format("({} * {})", Input(0), Input(1)); break;
+					case MIR::EOperator::Divide: Expression = std::format("({} / {})", Input(0), Input(1)); break;
+					case MIR::EOperator::Minimum: Expression = std::format("min({}, {})", Input(0), Input(1)); break;
+					case MIR::EOperator::Maximum: Expression = std::format("max({}, {})", Input(0), Input(1)); break;
+					case MIR::EOperator::Negate: Expression = std::format("(-{})", Input(0)); break;
+					case MIR::EOperator::OneMinus: Expression = std::format("(1.0 - {})", Input(0)); break;
+					case MIR::EOperator::Absolute: Expression = std::format("abs({})", Input(0)); break;
+					case MIR::EOperator::Saturate: Expression = std::format("saturate({})", Input(0)); break;
 					case MIR::EOperator::Normalize: Expression = Node.ResultType == EMaterialProgramValueType::Float ? "1.0f" : Node.ResultType == EMaterialProgramValueType::Float3
-						? std::format("MaterialSafeNormalize({})", Expressions[Op.Left()]) : std::format("normalize({})", Expressions[Op.Left()]); break;
-					case MIR::EOperator::Clamp: Expression = std::format("clamp({}, {}, {})", Expressions[Op.Left()], Expressions[Op.Right()], Expressions[Op.Third()]); break;
-					case MIR::EOperator::Lerp: Expression = std::format("lerp({}, {}, {})", Expressions[Op.Left()], Expressions[Op.Right()], Expressions[Op.Third()]); break;
-					case MIR::EOperator::Sine: Expression = std::format("sin({})", Expressions[Op.Left()]); break;
-					case MIR::EOperator::Cosine: Expression = std::format("cos({})", Expressions[Op.Left()]); break;
+						? std::format("MaterialSafeNormalize({})", Input(0)) : std::format("normalize({})", Input(0)); break;
+					case MIR::EOperator::Clamp: Expression = std::format("clamp({}, {}, {})", Input(0), Input(1), Input(2)); break;
+					case MIR::EOperator::Lerp: Expression = std::format("lerp({}, {}, {})", Input(0), Input(1), Input(2)); break;
+					case MIR::EOperator::Sine: Expression = std::format("sin({})", Input(0)); break;
+					case MIR::EOperator::Cosine: Expression = std::format("cos({})", Input(0)); break;
 					case MIR::EOperator::Dot:
-						Expression = IR.GetValues()[Op.Left()].ResultType == EMaterialProgramValueType::Float
-							? std::format("({} * {})", Expressions[Op.Left()], Expressions[Op.Right()]) : std::format("dot({}, {})", Expressions[Op.Left()], Expressions[Op.Right()]);
+						Expression = IR.GetValues()[Uses[0]].ResultType == EMaterialProgramValueType::Float
+							? std::format("({} * {})", Input(0), Input(1)) : std::format("dot({}, {})", Input(0), Input(1));
 						break;
-					case MIR::EOperator::Cross: Expression = std::format("cross({}, {})", Expressions[Op.Left()], Expressions[Op.Right()]); break;
+					case MIR::EOperator::Cross: Expression = std::format("cross({}, {})", Input(0), Input(1)); break;
 					case MIR::EOperator::Length:
-						Expression = IR.GetValues()[Op.Left()].ResultType == EMaterialProgramValueType::Float
-							? std::format("abs({})", Expressions[Op.Left()]) : std::format("length({})", Expressions[Op.Left()]);
+						Expression = IR.GetValues()[Uses[0]].ResultType == EMaterialProgramValueType::Float
+							? std::format("abs({})", Input(0)) : std::format("length({})", Input(0));
 						break;
 					case MIR::EOperator::Distance:
-						Expression = IR.GetValues()[Op.Left()].ResultType == EMaterialProgramValueType::Float
-							? std::format("abs({} - {})", Expressions[Op.Left()], Expressions[Op.Right()]) : std::format("distance({}, {})", Expressions[Op.Left()], Expressions[Op.Right()]);
+						Expression = IR.GetValues()[Uses[0]].ResultType == EMaterialProgramValueType::Float
+							? std::format("abs({} - {})", Input(0), Input(1)) : std::format("distance({}, {})", Input(0), Input(1));
 						break;
-					case MIR::EOperator::Pow: Expression = std::format("select({0} <= 2.980233e-8f, 0.0f, pow({0}, {1}))", Expressions[Op.Left()], Expressions[Op.Right()]); break;
-					case MIR::EOperator::Sqrt: Expression = std::format("sqrt({})", Expressions[Op.Left()]); break;
-					case MIR::EOperator::Exp: Expression = std::format("exp({})", Expressions[Op.Left()]); break;
-					case MIR::EOperator::Log: Expression = std::format("log({})", Expressions[Op.Left()]); break;
-					case MIR::EOperator::Floor: Expression = std::format("floor({})", Expressions[Op.Left()]); break;
-					case MIR::EOperator::Ceil: Expression = std::format("ceil({})", Expressions[Op.Left()]); break;
-					case MIR::EOperator::Round: Expression = std::format("round({})", Expressions[Op.Left()]); break;
-					case MIR::EOperator::Frac: Expression = std::format("frac({})", Expressions[Op.Left()]); break;
-					case MIR::EOperator::Fmod: Expression = std::format("fmod({}, {})", Expressions[Op.Left()], Expressions[Op.Right()]); break;
-					case MIR::EOperator::Step: Expression = std::format("step({}, {})", Expressions[Op.Left()], Expressions[Op.Right()]); break;
-					case MIR::EOperator::SmoothStep: Expression = std::format("smoothstep({}, {}, {})", Expressions[Op.Left()], Expressions[Op.Right()], Expressions[Op.Third()]); break;
-					case MIR::EOperator::Sign: Expression = std::format("sign({})", Expressions[Op.Left()]); break;
-					case MIR::EOperator::Reflect: Expression = std::format("reflect({}, {})", Expressions[Op.Left()], Expressions[Op.Right()]); break;
-					case MIR::EOperator::DecodeNormalRG: Expression = std::format("DecodeTextureNormal({})", Expressions[Op.Left()]); break;
-					case MIR::EOperator::BlendNormalsRNM: Expression = std::format("BlendSurfaceNormalsRNM({}, {})", Expressions[Op.Left()], Expressions[Op.Right()]); break;
+					case MIR::EOperator::Pow: Expression = std::format("select({0} <= 2.980233e-8f, 0.0f, pow({0}, {1}))", Input(0), Input(1)); break;
+					case MIR::EOperator::Sqrt: Expression = std::format("sqrt({})", Input(0)); break;
+					case MIR::EOperator::Exp: Expression = std::format("exp({})", Input(0)); break;
+					case MIR::EOperator::Log: Expression = std::format("log({})", Input(0)); break;
+					case MIR::EOperator::Floor: Expression = std::format("floor({})", Input(0)); break;
+					case MIR::EOperator::Ceil: Expression = std::format("ceil({})", Input(0)); break;
+					case MIR::EOperator::Round: Expression = std::format("round({})", Input(0)); break;
+					case MIR::EOperator::Frac: Expression = std::format("frac({})", Input(0)); break;
+					case MIR::EOperator::Fmod: Expression = std::format("fmod({}, {})", Input(0), Input(1)); break;
+					case MIR::EOperator::Step: Expression = std::format("step({}, {})", Input(0), Input(1)); break;
+					case MIR::EOperator::SmoothStep: Expression = std::format("smoothstep({}, {}, {})", Input(0), Input(1), Input(2)); break;
+					case MIR::EOperator::Sign: Expression = std::format("sign({})", Input(0)); break;
+					case MIR::EOperator::Reflect: Expression = std::format("reflect({}, {})", Input(0), Input(1)); break;
+					case MIR::EOperator::DecodeNormalRG: Expression = std::format("DecodeTextureNormal({})", Input(0)); break;
+					case MIR::EOperator::BlendNormalsRNM: Expression = std::format("BlendSurfaceNormalsRNM({}, {})", Input(0), Input(1)); break;
 					}
 				}
 				else if (Node.As<MIR::FVertexInterpolator>())
@@ -327,9 +325,9 @@ float3x3 MaterialTangentToWorld(VSOutput input)
 				const auto Slot = std::ranges::find(Interpolators, Index, &FLinkedMaterialEvaluation::FInterpolator::ReadNode) - Interpolators.begin();
 					Expression = std::format("input.interpolator{}", Slot);
 				}
-				else if (const auto* External = Node.As<MIR::EExternal>())
+				else if (const auto* External = Node.As<MIR::FExternal>())
 				{
-					switch (*External)
+					switch (External->Op)
 					{
 					case MIR::EExternal::WorldPosition:
 					{
@@ -365,7 +363,7 @@ float3x3 MaterialTangentToWorld(VSOutput input)
 					}
 					case MIR::EExternal::UVChannel:
 					{
-						Expression = std::format("SelectAuthoredUV(input, {})", Expressions[static_cast<const MIR::TUnary<MIR::EExternal>&>(Node).Source()]); break;
+						Expression = std::format("SelectAuthoredUV(input, {})", Input(0)); break;
 					}
 					case MIR::EExternal::VertexColor: Expression = "input.color"; break;
 					case MIR::EExternal::ViewOriginHigh: Expression = "MaterialView.WorldOriginHigh.xyz"; break;
@@ -387,7 +385,7 @@ float3x3 MaterialTangentToWorld(VSOutput input)
 				}
 				else if (const auto* SceneRead = Node.As<MIR::FSceneTextureRead>())
 				{
-					const auto& Coordinates = Expressions[static_cast<const MIR::TUnary<MIR::FSceneTextureRead>&>(Node).Source()];
+					const auto& Coordinates = Input(0);
 					switch (SceneRead->Op)
 					{
 					case MIR::ESceneTexture::SceneTexture:
@@ -439,7 +437,7 @@ float3x3 MaterialTangentToWorld(VSOutput input)
 				else if (const auto* TransformInstruction = Node.As<MIR::FTransform>())
 				{
 					const auto& Transform = TransformInstruction->Spaces;
-					const auto& Value = Expressions[static_cast<const MIR::TUnary<MIR::FTransform>&>(Node).Source()];
+					const auto& Value = Input(0);
 					auto ToWorldDirection = [&](std::string_view InputValue) -> std::string {
 						switch (Transform.Source)
 						{
@@ -540,8 +538,7 @@ float3x3 MaterialTangentToWorld(VSOutput input)
 				}
 				else if (const auto* TextureRead = Node.As<MIR::FTextureRead>())
 				{
-					const auto& Sample = static_cast<const MIR::FSample&>(Node);
-					const auto& TextureNode = IR.GetValues()[Sample.Resource()];
+					const auto& TextureNode = IR.GetValues()[Uses[0]];
 					if (const auto* Field = FindField(TextureNode.Get<MIR::FParameter>().GetId()))
 					{
 						const auto Mode = TextureRead->Mode;
@@ -549,24 +546,24 @@ float3x3 MaterialTangentToWorld(VSOutput input)
 							: Mode == EMaterialTextureReadMode::Bias ? "SampleBias"
 							: Mode == EMaterialTextureReadMode::Grad ? "SampleGrad" : "Sample";
 						const auto Coordinates = TextureRead->Op == MIR::ETexture::TextureSampleCube
-							? std::format("((all(isfinite({0})) && dot({0}, {0}) > 0.0) ? {0} : float3(1,0,0))", Expressions[Sample.Coordinates()]) : Expressions[Sample.Coordinates()];
-						Expression = std::format("{}.{}(MaterialSampler{}, {}", Expressions[Sample.Resource()], Method, Field->CompactIndex, Coordinates);
+							? std::format("((all(isfinite({0})) && dot({0}, {0}) > 0.0) ? {0} : float3(1,0,0))", Input(1)) : Input(1);
+						Expression = std::format("{}.{}(MaterialSampler{}, {}", Input(0), Method, Field->CompactIndex, Coordinates);
 						if (Mode == EMaterialTextureReadMode::Grad)
-							Expression += ", " + Expressions[Sample.Ddx()] + ", " + Expressions[Sample.Ddy()];
-						else if (Mode != EMaterialTextureReadMode::Implicit) Expression += ", " + Expressions[Sample.Mip()];
+							Expression += ", " + Input(2) + ", " + Input(3);
+						else if (Mode != EMaterialTextureReadMode::Implicit) Expression += ", " + Input(2);
 						Expression += ")";
 					}
 				}
-				else if (const auto* Composite = Node.As<MIR::EComposite>())
+				else if (const auto* Composite = Node.As<MIR::FComposite>())
 				{
-					switch (*Composite)
+					switch (Composite->Op)
 					{
 					case MIR::EComposite::MakeFloat2:
 					case MIR::EComposite::MakeFloat3:
 					case MIR::EComposite::MakeFloat4:
 					{
 						Expression = std::format("{}(", SlangType(Node.ResultType));
-						for (size_t Slot = 0; Slot < Node.GetUses().size(); ++Slot)
+						for (size_t Slot = 0; Slot < Uses.size(); ++Slot)
 						{
 							if (Slot) Expression += ", ";
 							Expression += Input(Slot);
@@ -584,7 +581,7 @@ float3x3 MaterialTangentToWorld(VSOutput input)
 				else if (const auto* Mask = Node.As<MIR::FSwizzle>())
 				{
 					constexpr std::string_view Components = "xyzw";
-					Expression = Expressions[static_cast<const MIR::TUnary<MIR::FSwizzle>&>(Node).Source()] + ".";
+					Expression = Input(0) + ".";
 					for (uint8 Slot = 0; Slot < Mask->Length; ++Slot)
 						Expression += Components[Mask->Components[Slot]];
 				}
@@ -593,13 +590,14 @@ float3x3 MaterialTangentToWorld(VSOutput input)
 					OutSource.clear();
 					return std::unexpected(std::format("Material IR node cannot be generated. [index {}]", Index));
 				}
-				const auto SymbolIndex = LocalIndex++;
-				Expressions[Index] = std::format("n{}", SymbolIndex);
-				if (Node.ResultType != EMaterialProgramValueType::Texture2D && Node.ResultType != EMaterialProgramValueType::TextureCube)
-					OutSource += std::format("    {} n{} = {};\n",
-						SlangType(Node.ResultType), SymbolIndex, Expression);
-				else
+				if (Node.As<MIR::FConstant>() || Node.As<MIR::FSwizzle>()
+					|| Node.ResultType == EMaterialProgramValueType::Texture2D || Node.ResultType == EMaterialProgramValueType::TextureCube)
 					Expressions[Index] = std::move(Expression);
+				else
+				{
+					Expressions[Index] = std::format("n{}", LocalIndex++);
+					OutSource += std::format("    {} {} = {};\n", SlangType(Node.ResultType), Expressions[Index], Expression);
+				}
 			}
 			if (bVertex)
 			{
@@ -641,12 +639,12 @@ float3x3 MaterialTangentToWorld(VSOutput input)
 						OutSource += std::format("    customOutputs.value_{}{} = {};\n", Family.FunctionName, Slot, Value);
 					}
 				OutSource += "#if DURIN_MATERIAL_SHADING_MODEL != 2\n    result.clearCoat = 0.0;\n#endif\n";
-				OutSource += IR.Domain == EMaterialDomain::PostProcess ? "    return result;\n}\n" : "    return EvaluateMaterialSurface(result);\n}\n";
+				OutSource += IR.GetDomain() == EMaterialDomain::PostProcess ? "    return result;\n}\n" : "    return EvaluateMaterialSurface(result);\n}\n";
 				if (EmitCustom) OutSource += "FMaterialSurface EvaluateGeneratedMaterial(VSOutput input)\n{\n"
 					"    FMaterialCustomOutputs unused;\n    return EvaluateGeneratedMaterial(input, unused);\n}\n";
 			}
 		} // Stage-specific expression closures.
-		if (IR.Domain == EMaterialDomain::PostProcess) OutSource += "#define DURIN_GENERATED_MATERIAL_POSTPROCESS 1\n";
+		if (IR.GetDomain() == EMaterialDomain::PostProcess) OutSource += "#define DURIN_GENERATED_MATERIAL_POSTPROCESS 1\n";
 		else OutSource += std::format("#define DURIN_MATERIAL_AUTHORED_SPECULAR {}\n#define DURIN_GENERATED_MATERIAL 1\n#define DURIN_MATERIAL_VERTEX_STAGE {}\n#define DURIN_MATERIAL_PIXEL_STAGE {}\n#define DURIN_MATERIAL_PIXEL_PRIMITIVE_DATA {}\n#include \"Material/SurfacePasses.slang\"\n",
 			UsesAuthoredSpecular(IR, GetRoot(EMaterialProperty::MP_Specular)) ? 1 : 0, !Entry || VertexEntry ? 1 : 0,
 			!VertexEntry ? 1 : 0, PixelNeedsPrimitiveData ? 1 : 0);
@@ -664,21 +662,13 @@ float3x3 MaterialTangentToWorld(VSOutput input)
 		return {};
 	}
 
-	auto GenerateMaterialProgramSlang(const MIR::FModule& IR, const FMaterialRenderLayout& Layout)
-		-> FMaterialSourceGenerationResult
-	{
-		return GenerateMaterialProgramSlang(IR, Layout, {});
-	}
-
-	static auto GenerateWholeMaterialSlang(const MIR::FModule& IR,
-		const FMaterialRenderLayout& Layout,
-		std::span<const FMaterialParameterCollectionLayout> Collections,
-		const FLinkedMaterialEvaluation& Evaluation)
+	auto GenerateWholeMaterialSlang(const FMaterialTranslatedProgram& Translation)
 		-> FMaterialSourceGenerationResult
 	{
 		FMaterialSourceGenerationResult Result;
 		const auto Error = GenerateMaterialProgramSlangImpl(
-			IR, Layout, Collections, Result.Source, Evaluation);
+			Translation.IR, Translation.UniformExpressionSet.Layout, Translation.UniformExpressionSet.CollectionLayouts,
+			Result.Source, Translation.Evaluation);
 		Result.bSucceeded = static_cast<bool>(Error);
 		if (!Error)
 		{
@@ -688,118 +678,6 @@ float3x3 MaterialTangentToWorld(VSOutput input)
 		return Result;
 	}
 
-	auto GenerateMaterialProgramSlang(const MIR::FModule& IR) -> FMaterialSourceGenerationResult
-	{
-		std::vector<FMaterialCompilerParameterDeclaration> Parameters;
-		for (const auto& Node : IR.GetValues().View())
-			if (Node.As<MIR::FParameter>())
-			{
-				const auto Parameter = MaterialBuildPrivate::DescribeParameter(Node);
-				if (!std::ranges::contains(Parameters, Parameter)) Parameters.push_back(Parameter);
-			}
-		auto Validation = MIR::Validate(IR, Parameters);
-		if (!Validation) return {.Diagnostics = std::move(Validation.Diagnostics)};
-		auto Evaluation = AnalyzeMaterialEvaluation(IR, nullptr);
-		if (!Evaluation) return {.Diagnostics = {MakeDiagnostic(Evaluation.error())}};
-		const auto& Active = Evaluation->WholePixel.Requirements.ParameterIDs;
-		std::erase_if(Parameters, [&](const auto& Parameter) { return !std::ranges::contains(Active, Parameter.Id); });
-		const auto Layout = CompileMaterialLayout(Parameters);
-		if (!Layout) return {.Diagnostics = {MakeDiagnostic(std::string(GetMaterialLayoutErrorText(Layout.Validation.Error)))}};
-		return GenerateWholeMaterialSlang(IR, Layout.Layout, {}, *Evaluation);
-	}
-
-	auto GenerateMaterialProgramSlang(const MIR::FModule& IR,
-		const FMaterialRenderLayout& Layout, std::span<const FMaterialParameterCollectionLayout> Collections)
-		-> FMaterialSourceGenerationResult
-	{
-		auto Validation = MIR::Validate(IR, Layout);
-		if (!Validation) return {.Diagnostics = std::move(Validation.Diagnostics)};
-		auto Evaluation = AnalyzeMaterialEvaluation(IR, nullptr);
-		if (!Evaluation) return {.Diagnostics = {MakeDiagnostic(Evaluation.error())}};
-		return GenerateWholeMaterialSlang(IR, Layout, Collections, *Evaluation);
-	}
-
-	auto GenerateMaterialProgramSlang(const FMaterialProgramPreparationResult& Prepared) -> FMaterialSourceGenerationResult
-	{
-		if (!Prepared || !Prepared.TranslationData) return {.Diagnostics = Prepared.Diagnostics};
-		return GenerateWholeMaterialSlang(Prepared.TranslationData->IR, Prepared.Layout,
-			Prepared.ActiveCollections, Prepared.TranslationData->Evaluation);
-	}
-
-	auto GenerateMaterialProgramSlang(const FMaterialShaderMap& Map) -> FMaterialSourceGenerationResult
-	{
-		if (!Map.TranslationData)
-			return {.Diagnostics = {MakeDiagnostic("Whole-material source requires an authored translation.")}};
-		const auto& IR = Map.TranslationData->IR;
-		const auto& Uniforms = Map.GetUniformExpressionSet();
-		return GenerateWholeMaterialSlang(IR, Uniforms.Layout, Uniforms.CollectionLayouts, Map.TranslationData->Evaluation);
-	}
-
-	auto ValidateMaterialShaderMap(const FMaterialShaderMap& Artifact) -> FMaterialLayoutValidationResult
-	{
-		if (!Artifact.ShaderMapId.IsValid() || Artifact.PassContractVersion != MaterialPassContractVersion)
-			return {.Error = EMaterialLayoutError::InvalidIdentity};
-		const auto Expected = CompileMaterialLayout(Artifact.GetUniformExpressionSet().ActiveParameters);
-		if (!Expected) return Expected.Validation;
-		if (Expected.Layout != Artifact.GetUniformExpressionSet().Layout) return {.Error = EMaterialLayoutError::InvalidField};
-		const auto OutputContract = ValidateMaterialCompilationOutput(Artifact.GetCompilationOutput(), Artifact.Target, Artifact.CompiledShaders);
-		if (!OutputContract) return OutputContract;
-		auto OrderedEntries = Artifact.RequiredEntries;
-		std::ranges::sort(OrderedEntries);
-		return ValidateMaterialStageSequence(Artifact.CompiledShaders, OrderedEntries);
-	}
-
-	static auto CheckMaterialStageSequence(const auto& Stages,
-		const FMaterialShaderEntrySet& OrderedEntries)
-		-> FMaterialLayoutValidationResult
-	{
-		const auto Rejected = FMaterialLayoutValidationResult{.Error = EMaterialLayoutError::InvalidReflection};
-		if (OrderedEntries.empty() || Stages.size() != OrderedEntries.size()) return Rejected;
-		if (std::ranges::adjacent_find(OrderedEntries) != OrderedEntries.end()) return Rejected;
-		for (const auto& Entry : OrderedEntries) if (!FindMaterialShaderEntry(Entry.ShaderType)) return Rejected;
-		if (!std::ranges::any_of(OrderedEntries, [](const auto& E) { return FindMaterialShaderEntry(E.ShaderType)->Domain == EMaterialDomain::PostProcess; }) && (!std::ranges::any_of(OrderedEntries, [](auto E) { return FindMaterialShaderEntry(E.ShaderType)->Frequency == EShaderFrequency::Vertex; })
-			|| !std::ranges::any_of(OrderedEntries, [](auto E) { return FindMaterialShaderEntry(E.ShaderType)->Frequency == EShaderFrequency::Fragment; }))) return Rejected;
-		for (size_t Index = 0; Index < OrderedEntries.size(); ++Index)
-		{
-			const auto& Entry = *FindMaterialShaderEntry(OrderedEntries[Index].ShaderType);
-			const auto& Product = Stages[Index];
-			if (Product.Variant != OrderedEntries[Index]) return Rejected;
-			if (!Product.Stage || Product.Stage->SourceEntryPoint != Entry.Name
-				|| Product.Stage->Frequency != Entry.Frequency)
-				return {.Error = EMaterialLayoutError::InvalidReflection, .FieldIndex = static_cast<uint32>(Index)};
-		}
-		return {};
-	}
-
-	static auto CheckMaterialCompiledStages(const auto& Stages,
-		const FMaterialRenderLayout& Layout, const FMaterialCompilerResourceLimits& Limits,
-		std::span<const FMaterialParameterCollectionLayout> Collections, const FMaterialShaderEntrySet& RequiredEntries)
-		-> FMaterialLayoutValidationResult
-	{
-		auto Entries = RequiredEntries;
-		std::ranges::sort(Entries);
-		if (auto Valid = ValidateCompiledMaterialLayout(Layout, Limits); !Valid) return Valid;
-		if (auto Sequence = CheckMaterialStageSequence(Stages, Entries); !Sequence) return Sequence;
-		for (size_t Index = 0; Index < Entries.size(); ++Index)
-		{
-			const auto& Entry = *FindMaterialShaderEntry(Entries[Index].ShaderType);
-			if (!ValidateMaterialShaderBindings(Stages[Index].Stage->Reflection, Entry.ShaderType, Entry.Frequency, Layout, Collections))
-				return {.Error = EMaterialLayoutError::InvalidReflection, .FieldIndex = static_cast<uint32>(Index)};
-		}
-		return {};
-	}
-
-	auto ValidateMaterialStageSequence(std::span<const FMaterialCompiledShader> Stages,
-		const FMaterialShaderEntrySet& OrderedEntries)
-		-> FMaterialLayoutValidationResult
-	{ return CheckMaterialStageSequence(Stages, OrderedEntries); }
-
-	auto ValidateMaterialCompiledStages(std::span<const FMaterialCompiledShader> Stages,
-		const FMaterialRenderLayout& Layout, const FMaterialCompilerResourceLimits& Limits,
-		std::span<const FMaterialParameterCollectionLayout> Collections, const FMaterialShaderEntrySet& RequiredEntries)
-		-> FMaterialLayoutValidationResult
-	{ return CheckMaterialCompiledStages(Stages, Layout, Limits, Collections, RequiredEntries); }
-
 	// Both inspection and compilation project one linked entry with its frozen environment.
 	struct FMaterialIRToSlangTranslation
 	{
@@ -807,12 +685,11 @@ float3x3 MaterialTangentToWorld(VSOutput input)
 		const FMaterialShaderEntryRequest& Contract;
 
 		auto Generate() const -> std::expected<FGeneratedShaderCompileRequest, std::string>;
-		auto HashStageInput(const FGeneratedShaderCompileRequest& Request) const -> FXxHash128;
 	};
 
 	auto FMaterialIRToSlangTranslation::Generate() const -> std::expected<FGeneratedShaderCompileRequest, std::string>
 	{
-		if (!Translation.TranslationData) return std::unexpected("Material translation is unavailable.");
+		if (!Translation) return std::unexpected("Material translation is unavailable.");
 		const auto Variant = Contract.GetVariant();
 		const auto& Resolved = Translation.Selection->Entries.at(Variant);
 		FGeneratedShaderCompileRequest Request;
@@ -835,9 +712,9 @@ float3x3 MaterialTangentToWorld(VSOutput input)
 			if (IsMaterialEnvironment) Request.ExpectedSourceTree = std::move(Tree);
 			else Request.AdditionalSourceTrees.push_back(std::move(Tree));
 		}
-		if (const auto Generated = GenerateMaterialProgramSlangImpl(Translation.TranslationData->IR,
+		if (const auto Generated = GenerateMaterialProgramSlangImpl(Translation.IR,
 			Translation.UniformExpressionSet.Layout, Translation.UniformExpressionSet.CollectionLayouts, Request.Source,
-			Translation.TranslationData->Evaluation, &Variant, &Resolved); !Generated)
+			Translation.Evaluation, &Variant, &Resolved); !Generated)
 			return std::unexpected(Generated.error());
 		Request.VirtualPath = "/Generated/MaterialStages/" + FXxHash128::HashBuffer(Request.Source).ToString();
 		Request.EntryPoints = {Contract.Shader.EntryPoint}; Request.Frequencies = {Contract.Shader.Frequency};
@@ -854,70 +731,16 @@ float3x3 MaterialTangentToWorld(VSOutput input)
 		return Request;
 	}
 
-	auto FMaterialIRToSlangTranslation::HashStageInput(const FGeneratedShaderCompileRequest& Request) const -> FXxHash128
+	auto PrepareMaterialShaderJobs(const FMaterialTranslatedProgram& Translation) -> std::expected<std::vector<FGeneratedShaderCompileRequest>, std::string>
 	{
-		FXxHash128Builder Hash;
-		UpdateCanonicalHashString(Hash, Translation.CompilerIdentity);
-		UpdateCanonicalHashString(Hash, GetMaterialTargetLabel(Translation.Target));
-		UpdateCanonicalHash(Hash, Translation.PassContractVersion);
-		UpdateCanonicalHashString(Hash, Request.VirtualPath); // Content-addressed projected source.
-		UpdateCanonicalHashString(Hash, Contract.Shader.ShaderType);
-		UpdateCanonicalHashString(Hash, Contract.Shader.EntryPoint);
-		UpdateCanonicalHash(Hash, Contract.Shader.PermutationId);
-		UpdateCanonicalHash(Hash, Contract.Shader.Frequency);
-		UpdateCanonicalHash(Hash, uint64(Request.Macros.size()));
-		for (const auto& Macro : Request.Macros)
-		{
-			UpdateCanonicalHashString(Hash, Macro.Name);
-			UpdateCanonicalHash(Hash, Macro.HasValue());
-			if (Macro.Value) UpdateCanonicalHashString(Hash, *Macro.Value);
-		}
-		const auto AddTree = [&](const FShaderSourceTreeDescription& Tree) {
-			UpdateCanonicalHashString(Hash, Tree.VirtualPath);
-			UpdateCanonicalHash(Hash, Tree.ContentHash);
-		};
-		if (Request.ExpectedSourceTree) AddTree(*Request.ExpectedSourceTree);
-		for (const auto& Tree : Request.AdditionalSourceTrees) AddTree(Tree);
-		return Hash.Finalize();
-	}
-
-	auto MakeMaterialShaderStageRequests(const FMaterialTranslatedProgram& Translation) -> std::vector<FGeneratedShaderCompileRequest>
-	{
-		std::vector<FGeneratedShaderCompileRequest> Requests;
-		if (!Translation) return Requests;
+		std::vector<FGeneratedShaderCompileRequest> Jobs;
+		Jobs.reserve(Translation.Entries.size());
 		for (const auto& Contract : Translation.Entries)
 		{
-			auto Request = FMaterialIRToSlangTranslation{Translation, Contract}.Generate();
-			if (!Request) return {};
-			Requests.push_back(std::move(*Request));
-		}
-		return Requests;
-	}
-
-	auto PrepareMaterialShaderJobs(FMaterialTranslatedProgram& Translation,
-		const FMaterialShaderMap* Previous) -> std::expected<std::vector<FShaderCompileJob>, std::string>
-	{
-		std::vector<FShaderCompileJob> Jobs;
-		for (const auto& Contract : Translation.Entries)
-		{
-			const auto Variant = Contract.GetVariant();
-			const auto Product = std::ranges::find(Translation.CompiledShaders, Variant, &FMaterialCompiledShader::Variant);
-			if (Product == Translation.CompiledShaders.end()) return std::unexpected("Missing material shader entry: " + Variant.ShaderType);
-			const auto* Prior = Previous ? Previous->FindCompiledShader(Variant) : nullptr;
-			if (Prior && Translation.TranslationData && Translation.TranslationData == Previous->TranslationData
-				&& Product->DependencyHash == Prior->DependencyHash && !Prior->InputHash.IsZero())
-			{
-				*Product = *Prior;
-				continue;
-			}
 			const FMaterialIRToSlangTranslation Translator{Translation, Contract};
 			auto Request = Translator.Generate();
-			if (!Request) return std::unexpected("Failed to generate material shader entry: " + Variant.ShaderType + ". " + Request.error());
-			Product->InputHash = Translator.HashStageInput(*Request);
-			if (Prior && Prior->InputHash == Product->InputHash)
-				Product->Stage = Prior->Stage;
-			else
-				Jobs.push_back({std::move(*Request), &*Product});
+			if (!Request) return std::unexpected("Failed to generate material shader entry: " + Contract.Shader.ShaderType + ". " + Request.error());
+			Jobs.push_back(std::move(*Request));
 		}
 		return Jobs;
 	}

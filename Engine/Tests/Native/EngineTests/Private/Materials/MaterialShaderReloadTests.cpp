@@ -1,3 +1,4 @@
+#include "../../../../Source/Developer/ShaderBuild/Private/ShaderBuildTrace.h"
 #include "NativeDerivedDataCacheEnvironment.h"
 #include "NativeTestEnvironments.h"
 #include "NativeTaskEnvironment.h"
@@ -80,6 +81,7 @@ TEST(FMaterialShaderReloadTests, WaterLightingReloadUpdatesOnlyWaterZoneSurface)
 	auto Source = FFileHelper::LoadFileToString(Lighting);
 	ASSERT_TRUE(Source);
 	constexpr std::string_view Scattering = "return saturate(scattering *";
+	Durin::ShaderBuildPrivate::FScopedStageTrace Trace;
 	const auto Position = Source->find(Scattering);
 	ASSERT_NE(Position, std::string::npos);
 	Source->insert(Position + Scattering.size(), " 0.973f *");
@@ -95,10 +97,14 @@ TEST(FMaterialShaderReloadTests, WaterLightingReloadUpdatesOnlyWaterZoneSurface)
 	ASSERT_TRUE(Water->IsComplete());
 	const auto& NewWaterMap = *Water->GetGameThreadShaderMap();
 	const auto ReloadedWater = Water->GetGameThreadShaderMap();
-	EXPECT_EQ(NewWaterMap.MaterialIdentity, OriginalWaterMap.MaterialIdentity);
+	const auto Reload = Trace.Drain();
+	for (const auto& Event : Reload)
+		if (Event.Kind == ShaderBuildPrivate::EStageEvent::BackendCompile)
+			EXPECT_EQ(Event.Entry, "SingleLayerWaterFragmentMain");
+	EXPECT_NE(NewWaterMap.Dependencies, OriginalWaterMap.Dependencies);
 	EXPECT_NE(NewWaterMap.ShaderMapId, OriginalWaterMap.ShaderMapId);
-	EXPECT_EQ(NewWaterMap.TranslationData, OriginalWaterMap.TranslationData);
-	ASSERT_TRUE(NewWaterMap.HasAuthoredTranslation());
+	EXPECT_FALSE(GenerateMaterialProgramSlang(*Water, OriginalWaterMap.ShaderMapId));
+	EXPECT_TRUE(GenerateMaterialProgramSlang(*Water, NewWaterMap.ShaderMapId));
 	ASSERT_EQ(OriginalWaterMap.CompiledShaders.size(), NewWaterMap.CompiledShaders.size());
 	bool FoundColor = false, FoundDepth = false;
 	for (size_t Index = 0; Index < NewWaterMap.CompiledShaders.size(); ++Index)
@@ -109,13 +115,11 @@ TEST(FMaterialShaderReloadTests, WaterLightingReloadUpdatesOnlyWaterZoneSurface)
 		if (Stage.Stage->SourceEntryPoint == "SingleLayerWaterFragmentMain")
 		{
 			FoundColor = true;
-			EXPECT_NE(Stage.DependencyHash, Previous.DependencyHash);
 			EXPECT_NE(Stage.Stage.GetCodeHash(), Previous.Stage.GetCodeHash());
 		}
 		else
 		{
-			EXPECT_EQ(Stage.DependencyHash, Previous.DependencyHash) << Stage.Stage->SourceEntryPoint;
-			EXPECT_TRUE(Stage.Stage.GetCode().SharesStorageWith(Previous.Stage.GetCode())) << Stage.Stage->SourceEntryPoint;
+			EXPECT_EQ(Stage.Stage.GetCodeHash(), Previous.Stage.GetCodeHash()) << Stage.Stage->SourceEntryPoint;
 		}
 		FoundDepth |= Stage.Stage->SourceEntryPoint == "SingleLayerWaterDepthFragmentMain";
 	}
@@ -146,7 +150,8 @@ TEST(FMaterialShaderReloadTests, WaterLightingReloadUpdatesOnlyWaterZoneSurface)
 	const auto Shared = Shaders / "Material/MaterialVertexOutput.slang";
 	auto SharedSource = FFileHelper::LoadFileToString(Shared);
 	ASSERT_TRUE(SharedSource);
-	SharedSource->append("\n// Shared vertex output reload test.\n");
+	SharedSource->append(std::format("\n// Shared vertex output reload test {}.\n", FGuid::NewGuid().ToString()));
+	Trace.Drain();
 	ASSERT_TRUE(FFileHelper::SaveArrayToFile(std::as_bytes(std::span(*SharedSource)), Shared));
 	AdvanceShaderReloadGeneration();
 	NotifyMaterialShaderReload(EMaterialShaderReloadScope::Changed);
@@ -154,17 +159,21 @@ TEST(FMaterialShaderReloadTests, WaterLightingReloadUpdatesOnlyWaterZoneSurface)
 	FAssetCompilingManager::Get().FinishAllCompilation();
 	EXPECT_TRUE(Surface->IsComplete());
 	EXPECT_TRUE(Water->IsComplete());
+	const auto SharedEvents = Trace.Drain();
 	for (const auto& [Previous, Current] : {std::pair{SurfaceProgram, Surface->GetGameThreadShaderMap()},
 		std::pair{ReloadedWater, Water->GetGameThreadShaderMap()}})
 	{
 		ASSERT_TRUE(Current);
-		EXPECT_EQ(Current->TranslationData, Previous->TranslationData);
+		EXPECT_NE(Current->ShaderMapId, Previous->ShaderMapId);
 		ASSERT_EQ(Current->CompiledShaders.size(), Previous->CompiledShaders.size());
 		for (const auto& Stage : Current->CompiledShaders)
 		{
 			const auto* Old = Previous->FindCompiledShader(Stage.Variant);
 			ASSERT_TRUE(Old);
-			EXPECT_NE(Stage.DependencyHash, Old->DependencyHash) << Stage.Stage->SourceEntryPoint;
+			ASSERT_TRUE(Stage.Stage);
+			EXPECT_TRUE(std::ranges::any_of(SharedEvents, [&](const auto& Event) {
+				return Event.Kind == ShaderBuildPrivate::EStageEvent::BackendCompile && Event.Entry == Stage.Stage->SourceEntryPoint;
+			})) << Stage.Stage->SourceEntryPoint;
 		}
 	}
 
@@ -239,17 +248,16 @@ TEST(FMaterialShaderReloadTests, WaterLightingReloadUpdatesOnlyWaterZoneSurface)
 		const auto AfterShadow = Water->GetGameThreadShaderMap();
 		ASSERT_TRUE(AfterShadow);
 		EXPECT_NE(AfterShadow->ShaderMapId, BeforeShadow->ShaderMapId);
-		EXPECT_EQ(AfterShadow->TranslationData, BeforeShadow->TranslationData);
+		EXPECT_TRUE(GenerateMaterialProgramSlang(*Water, AfterShadow->ShaderMapId));
 		const auto AfterStage = FindStage(*AfterShadow);
 		ASSERT_NE(AfterStage, AfterShadow->CompiledShaders.end());
 		EXPECT_NE(AfterStage->Stage.GetCodeHash(), BeforeStage->Stage.GetCodeHash());
-		EXPECT_NE(AfterStage->InputHash, BeforeStage->InputHash);
 		for (const auto& Stage : BeforeShadow->CompiledShaders)
 		{
 			if (Stage.Stage->SourceEntryPoint == StageName) continue;
 			const auto* Current = AfterShadow->FindCompiledShader(Stage.Variant);
 			ASSERT_TRUE(Current);
-			EXPECT_TRUE(Current->Stage.GetCode().SharesStorageWith(Stage.Stage.GetCode())) << Stage.Stage->SourceEntryPoint;
+			EXPECT_EQ(Current->Stage.GetCodeHash(), Stage.Stage.GetCodeHash()) << Stage.Stage->SourceEntryPoint;
 		}
 		EXPECT_TRUE(std::filesystem::exists(Shaders / "ReloadShadowProbe.slang"));
 
@@ -273,7 +281,6 @@ TEST(FMaterialShaderReloadTests, WaterLightingReloadUpdatesOnlyWaterZoneSurface)
 			SCOPED_TRACE(OriginalStage.Variant.ShaderType);
 			const auto* RestoredStage = Restored->FindCompiledShader(OriginalStage.Variant);
 			ASSERT_TRUE(RestoredStage);
-			EXPECT_EQ(RestoredStage->InputHash, OriginalStage.InputHash);
 			EXPECT_EQ(RestoredStage->Stage.GetCodeHash(), OriginalStage.Stage.GetCodeHash());
 		}
 	}
@@ -294,7 +301,6 @@ TEST(FMaterialShaderReloadTests, WaterLightingReloadUpdatesOnlyWaterZoneSurface)
 		FAssetCompilingManager::Get().FinishAllCompilation();
 		ASSERT_TRUE(Water->IsComplete());
 		EXPECT_NE(Previous->ShaderMapId, Water->GetGameThreadShaderMap()->ShaderMapId);
-		EXPECT_NE(Previous->MaterialIdentity, Water->GetGameThreadShaderMap()->MaterialIdentity);
 		EXPECT_EQ(Surface->GetGameThreadShaderMap(), Unaffected);
 	}
 

@@ -4,7 +4,7 @@ Summary: Define material preview resources, compilation controls, Apply and Save
 
 Modules: MaterialEditor, Engine, DurinEd
 
-Last reviewed: 2026-12-20
+Last reviewed: 2026-12-27
 
 Expression ownership and command publication are defined in
 [Material Graph Operations](MaterialGraphOperations.md#ownership). Panels and
@@ -70,7 +70,9 @@ and expression inputs publish their shader changes on the property's final
 notification. Automatic dependency updates retain the Engine's 400 ms quiet period. Switching to manual clears the deadline.
 Enabling Auto Compile submits pending edits. Withdrawing an edit deadline
 does not deregister a FeatureLevel preparation already in progress. Semantic edits immediately detach obsolete default and FeatureLevel compile
-associations while retaining installed previews. Compile submits the
+associations and retire outdated maps. The preview can fall back until the
+current draft compiles. A failed analysis leaves the fallback in place.
+Compile submits the
 working material through ordinary cache reuse. Running indicators derive from
 live resource associations rather than a stored execution enum. Cancel Compile cancels its pending
 work without blocking for worker retirement. Engine pumps automatic deadlines even for hidden
@@ -120,13 +122,15 @@ working copy; they reach the source and its scene dependents only through Apply.
 ## Reachable parameter views
 
 The Diagnostics panel includes a Statistics section derived from Engine snapshots.
-It labels the accepted program as current or last-known-good, shows the count of
-distinct live MIR values across selected entries, layout, resource, shader-code, dependency, and phase-timing facts, and reports
-variant counts and pending or failed owners in the loaded material family.
-Refreshing the panel is read-only. **Measure source size**
-generates whole-material Slang on request from the accepted authored program.
-Inspection creates no ShaderBuild jobs. The compiler projects individual stages
-from the same analyzed MIR as described in
+Engine returns statistics only for a current installed map. The panel shows
+its layout, resource counts, shader bytes, dependencies and compilation time.
+A live MIR count appears only when the map provides it. Family counts include
+pending and failed owners even when the current program is unavailable.
+
+Refreshing the panel is read-only. **Measure source size** checks the displayed
+map ID, rebuilds the current request and generates whole-material Slang on
+demand. Stale or unavailable inputs produce no measurement. Inspection submits
+no ShaderBuild jobs. For the shared projection path, see
 [Material Shader Stage Selection and Sharing](../../../Runtime/Rendering/Materials/MaterialShaderStages.md).
 
 MaterialEditor consumes Engine's detached `InspectMaterialParameterDependencies`
@@ -307,7 +311,7 @@ depth-write override flags and values. Clearing a flag resumes inheritance while
 preserving its authored inactive value. Effective supplying-owner labels come
 from the bounded runtime resolver. Edits use the shared reflected whole-member
 transaction path, so Undo/Redo and direct setters trigger the same owner revision
-and variant rules. Toolbar cancellation/recompile, diagnostics, last-known-good
+and variant rules. Toolbar cancellation/recompile, diagnostics, current compile
 status and thumbnail readiness refer to the instance owner. Submitted work stays
 queued in the manager until execution; it never requires an editor capacity retry. Graph navigation still belongs
 to the root material Toolkit.

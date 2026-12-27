@@ -55,49 +55,46 @@ namespace
 {
 	// The UV stream retains the undisplaced XY position.
 	// Keep the proof independent of plugin code and renderer extensions.
-	auto MakeWaterPathInput(bool Displace) -> Durin::MIR::FCompilerInput
+	auto MakeWaterPathInput(bool Displace, bool Water = false) -> Durin::MIR::FCompilerInput
 	{
 		using namespace Durin;
 
 		using Type = EMaterialProgramValueType;
 		MIR::FCompilerInput Input;
-		Input.IR = MIR::BuildSurface({}).IR;
 		Input.StaticProperties.bTwoSided = true;
-		auto Add = [&](MIR::FPendingValue Node) {
-			std::vector<FMaterialValueSemantics> Arguments;
-			for (uint32 Index : Node->GetUses()) Arguments.push_back(Input.IR.GetValues()[Index].GetSemantics());
-			const auto Semantics = ResolveMaterialProgramNodeSemantics(Node->GetOperation(), Node->ResultType, Arguments);
-			check(Semantics.has_value());
-			Node->LegalStages = Semantics->Stages;
-			MIR::FModuleBuilder::Append(Input.IR, std::move(Node));
-			return uint32(Input.IR.GetValues().size() - 1);
-		};
-		auto Constant = [&](float Value) { return Add(MIR::MakeValue(MIR::FConstant{FMaterialProgramLiteral{Value}})); };
-		auto Binary = [&](MIR::FOperationView Code, uint32 A, uint32 B) { return Add(MIR::MakeValue(Code, Durin::EMaterialProgramValueType::Float, {A, B})); };
+		Testing::FDetachedGraph Graph;
+		if (Water)
+		{
+			Input.StaticProperties.ShadingModel = EMaterialShadingModel::SingleLayerWater;
+			Graph.Roots.Attribute(EMaterialProperty::MP_Opacity).Literal = {0};
+		}
+		auto Constant = [&](float Value) { return Graph.Add(MIR::FConstant{EMaterialProgramValueType::Float, FMaterialProgramLiteral{Value}}); };
+		auto Binary = [&](MIR::EOperator Code, uint32 A, uint32 B) { return Graph.Add(MIR::FOperator{Durin::EMaterialProgramValueType::Float, Code, {A, B}}); };
 		const auto Zero = Constant(0), One = Constant(1);
-		const auto UV = Add(MIR::MakeValue(MIR::EExternal::UVChannel, Type::Float2, {Zero}));
-		const auto X = Add(MIR::MakeValue(MIR::FSwizzle{1, {0}}, Durin::EMaterialProgramValueType::Float, {UV}));
-		const auto Time = Add(MIR::MakeValue(MIR::EExternal::Time));
-		const auto Phase = Binary(MIR::FOperator{MIR::EOperator::Subtract}, Binary(MIR::FOperator{MIR::EOperator::Multiply}, X, Constant(6)), Binary(MIR::FOperator{MIR::EOperator::Multiply}, Time, Constant(2)));
-		const auto Sine = Add(MIR::MakeValue(MIR::FOperator{MIR::EOperator::Sine}, Durin::EMaterialProgramValueType::Float, {Phase}));
-		const auto Cosine = Add(MIR::MakeValue(MIR::FOperator{MIR::EOperator::Cosine}, Durin::EMaterialProgramValueType::Float, {Phase}));
-		const auto Offset = Add(MIR::MakeValue(MIR::EComposite::MakeFloat3, Type::Float3, {Binary(MIR::FOperator{MIR::EOperator::Multiply}, Cosine, Constant(.04f)), Zero, Binary(MIR::FOperator{MIR::EOperator::Multiply}, Sine, Constant(.08f))}));
-		const auto Normal = Add(MIR::MakeValue(MIR::EComposite::MakeFloat3, Type::Float3, {Binary(MIR::FOperator{MIR::EOperator::Multiply}, Cosine, Constant(-.48f)), Zero,
-				Binary(MIR::FOperator{MIR::EOperator::Subtract}, One, Binary(MIR::FOperator{MIR::EOperator::Multiply}, Sine, Constant(.24f)))}));
-		const auto UnitNormal = Add(MIR::MakeValue(MIR::FOperator{MIR::EOperator::Normalize}, Type::Float3, {Normal}));
-		const auto NormalXY = Add(MIR::MakeValue(MIR::FSwizzle{2, {0, 1}}, Type::Float2, {UnitNormal}));
-		const auto Half = Add(MIR::MakeValue(MIR::FConstant{FMaterialProgramLiteral{.5f, .5f}}, Type::Float2));
-		const auto ScaledNormal = Add(MIR::MakeValue(MIR::FOperator{MIR::EOperator::Multiply}, Type::Float2, {NormalXY, Half}));
-		const auto EncodedNormal = Add(MIR::MakeValue(MIR::FOperator{MIR::EOperator::Add}, Type::Float2, {ScaledNormal, Half}));
+		const auto UV = Graph.Add(MIR::FExternal{Type::Float2, MIR::EExternal::UVChannel, {Zero}});
+		const auto X = Graph.Add(MIR::FSwizzle{Durin::EMaterialProgramValueType::Float, 1, {0}, {UV}});
+		const auto Time = Graph.Add(MIR::FExternal{EMaterialProgramValueType::Float, MIR::EExternal::Time, {}});
+		const auto Phase = Binary(MIR::EOperator::Subtract, Binary(MIR::EOperator::Multiply, X, Constant(6)), Binary(MIR::EOperator::Multiply, Time, Constant(2)));
+		const auto Sine = Graph.Add(MIR::FOperator{Durin::EMaterialProgramValueType::Float, MIR::EOperator::Sine, {Phase}});
+		const auto Cosine = Graph.Add(MIR::FOperator{Durin::EMaterialProgramValueType::Float, MIR::EOperator::Cosine, {Phase}});
+		const auto Offset = Graph.Add(MIR::FComposite{Type::Float3, MIR::EComposite::MakeFloat3, {Binary(MIR::EOperator::Multiply, Cosine, Constant(.04f)), Zero, Binary(MIR::EOperator::Multiply, Sine, Constant(.08f))}});
+		const auto Normal = Graph.Add(MIR::FComposite{Type::Float3, MIR::EComposite::MakeFloat3, {Binary(MIR::EOperator::Multiply, Cosine, Constant(-.48f)), Zero,
+				Binary(MIR::EOperator::Subtract, One, Binary(MIR::EOperator::Multiply, Sine, Constant(.24f)))}});
+		const auto UnitNormal = Graph.Add(MIR::FOperator{Type::Float3, MIR::EOperator::Normalize, {Normal}});
+		const auto NormalXY = Graph.Add(MIR::FSwizzle{Type::Float2, 2, {0, 1}, {UnitNormal}});
+		const auto Half = Graph.Add(MIR::FConstant{Type::Float2, FMaterialProgramLiteral{.5f, .5f}});
+		const auto ScaledNormal = Graph.Add(MIR::FOperator{Type::Float2, MIR::EOperator::Multiply, {NormalXY, Half}});
+		const auto EncodedNormal = Graph.Add(MIR::FOperator{Type::Float2, MIR::EOperator::Add, {ScaledNormal, Half}});
 		// DecodeNormalRG gives the analytic upward normal the material terminal's
 		// required Tangent/Normal semantics without adding a new expression type.
-		const auto SurfaceNormal = Add(MIR::MakeValue(MIR::FOperator{MIR::EOperator::DecodeNormalRG}, Type::Float3, {EncodedNormal}));
-		auto& NormalRoot = MIR::FModuleBuilder::Attribute(Input.IR, EMaterialProperty::MP_Normal);
+		const auto SurfaceNormal = Graph.Add(MIR::FOperator{Type::Float3, MIR::EOperator::DecodeNormalRG, {EncodedNormal}});
+		auto& NormalRoot = Graph.Roots.Attribute(EMaterialProperty::MP_Normal);
 		NormalRoot.bExpression = true; NormalRoot.ExpressionIndex = SurfaceNormal;
-		MIR::FModuleBuilder::Attribute(Input.IR, EMaterialProperty::MP_BaseColor).Literal = {.02f, .2f, .3f};
-		MIR::FModuleBuilder::Attribute(Input.IR, EMaterialProperty::MP_Roughness).Literal = {.25f};
-		MIR::FModuleBuilder::Attribute(Input.IR, EMaterialProperty::MP_WorldPositionOffset).bExpression = Displace;
-		MIR::FModuleBuilder::Attribute(Input.IR, EMaterialProperty::MP_WorldPositionOffset).ExpressionIndex = Offset;
+		Graph.Roots.Attribute(EMaterialProperty::MP_BaseColor).Literal = {.02f, .2f, .3f};
+		Graph.Roots.Attribute(EMaterialProperty::MP_Roughness).Literal = {.25f};
+		Graph.Roots.Attribute(EMaterialProperty::MP_WorldPositionOffset).bExpression = Displace;
+		Graph.Roots.Attribute(EMaterialProperty::MP_WorldPositionOffset).ExpressionIndex = Offset;
+		Input.IR = Graph.Freeze();
 		return Input;
 	}
 
@@ -269,21 +266,23 @@ static auto SingleLayerWaterSnapshotsAndKeepsNearestDepth(Durin::FRendererModule
 	Environment.Quality = GetMaterialQualityLevel();
 	const auto Material = [&](FMaterialStaticProperties Properties, FMaterialProgramLiteral Emissive, bool bMaskHole = false) {
 		MIR::FCompilerInput Input{{.StaticProperties = Properties}, Environment};
-		MIR::FModuleBuilder::Attribute(Input.IR, P::MP_EmissiveColor).Literal = Emissive;
+		Testing::FDetachedGraph Graph;
+		Graph.Roots.Attribute(P::MP_EmissiveColor).Literal = Emissive;
 		if (Properties.ShadingModel == EMaterialShadingModel::SingleLayerWater)
-			MIR::FModuleBuilder::Attribute(Input.IR, P::MP_Opacity).Literal = {0};
+			Graph.Roots.Attribute(P::MP_Opacity).Literal = {0};
 		if (bMaskHole)
 		{
 
 			using Type = EMaterialProgramValueType;
-			MIR::FModuleBuilder::Append(Input.IR, MIR::MakeValue(MIR::FConstant{FMaterialProgramLiteral{}}, Type::Float));
-			MIR::FModuleBuilder::Append(Input.IR, MIR::MakeValue(MIR::EExternal::UVChannel, Type::Float2, {0}));
-			MIR::FModuleBuilder::Append(Input.IR, MIR::MakeValue(MIR::FSwizzle{1, {0}}, Type::Float, {1}));
-			MIR::FModuleBuilder::Append(Input.IR, MIR::MakeValue(MIR::FOperator{MIR::EOperator::Step}, Type::Float, {0, 2}));
-			auto& Mask = MIR::FModuleBuilder::Attribute(Input.IR, P::MP_OpacityMask);
+			Graph.Append(MIR::FConstant{Type::Float, FMaterialProgramLiteral{}});
+			Graph.Append(MIR::FExternal{Type::Float2, MIR::EExternal::UVChannel, {0}});
+			Graph.Append(MIR::FSwizzle{Type::Float, 1, {0}, {1}});
+			Graph.Append(MIR::FOperator{Type::Float, MIR::EOperator::Step, {0, 2}});
+			auto& Mask = Graph.Roots.Attribute(P::MP_OpacityMask);
 			Mask.bExpression = true;
 			Mask.ExpressionIndex = 3;
 		}
+		Input.IR = Graph.Freeze();
 		const auto Compiled = Testing::CompileMaterial(Input);
 		EXPECT_TRUE(Compiled);
 		auto Proxy = FMaterialRenderProxy::Create();
@@ -298,10 +297,8 @@ static auto SingleLayerWaterSnapshotsAndKeepsNearestDepth(Durin::FRendererModule
 	const auto Water = Material({.ShadingModel = EMaterialShadingModel::SingleLayerWater, .bTwoSided = true}, {});
 	const auto Hole = Material({.BlendMode = EMaterialBlendMode::Masked,
 		.ShadingModel = EMaterialShadingModel::SingleLayerWater, .bTwoSided = true}, {}, true);
-	auto AnimatedInput = MakeWaterPathInput(true);
+	auto AnimatedInput = MakeWaterPathInput(true, true);
 	AnimatedInput.Environment = Environment;
-	AnimatedInput.StaticProperties.ShadingModel = EMaterialShadingModel::SingleLayerWater;
-	MIR::FModuleBuilder::Attribute(AnimatedInput.IR, P::MP_Opacity).Literal = {0};
 	const auto AnimatedProgram = Testing::CompileMaterial(AnimatedInput);
 	ASSERT_TRUE(AnimatedProgram);
 	auto Animated = FMaterialRenderProxy::Create();
@@ -593,7 +590,9 @@ static auto WaterVolumeMatchesThreeLinearHDRBedProbes(Durin::FRendererModule& Re
 	Environment.FeatureLevel = FSceneInterface::GetDefaultFeatureLevel();
 	Environment.Quality = GetMaterialQualityLevel();
 	MIR::FCompilerInput Input{{.StaticProperties = {.ShadingModel = EMaterialShadingModel::Unlit, .bTwoSided = true}}, Environment};
-	MIR::FModuleBuilder::Attribute(Input.IR, P::MP_EmissiveColor).Literal = {1, 1, 1};
+	MIR::FModuleRoots Roots;
+	Roots.Attribute(P::MP_EmissiveColor).Literal = {1, 1, 1};
+	Input.IR = MIR::FModuleBuilder{}.Freeze(Roots);
 	const auto BedProgram = Testing::CompileMaterial(Input);
 	ASSERT_TRUE(BedProgram);
 	auto Bed = FMaterialRenderProxy::Create();
@@ -601,13 +600,14 @@ static auto WaterVolumeMatchesThreeLinearHDRBedProbes(Durin::FRendererModule& Re
 
 	Input.StaticProperties.ShadingModel = EMaterialShadingModel::SingleLayerWater;
 	Input.StaticProperties.RefractionMethod = EMaterialRefractionMethod::IndexOfRefractionFromF0;
-	MIR::FModuleBuilder::Attribute(Input.IR, P::MP_EmissiveColor).Literal = {};
-	MIR::FModuleBuilder::Attribute(Input.IR, P::MP_Specular).Literal = {.25f};
-	MIR::FModuleBuilder::Attribute(Input.IR, P::MP_Roughness).Literal = {.1f};
-	MIR::FModuleBuilder::Attribute(Input.IR, P::MP_Opacity).Literal = {};
-	MIR::FModuleBuilder::CustomOutput(Input.IR, SingleLayerWater::Absorption).Literal = {1.f, 1.f, 1.f};
+	Roots.Attribute(P::MP_EmissiveColor).Literal = {};
+	Roots.Attribute(P::MP_Specular).Literal = {.25f};
+	Roots.Attribute(P::MP_Roughness).Literal = {.1f};
+	Roots.Attribute(P::MP_Opacity).Literal = {};
+	Roots.CustomOutput(SingleLayerWater::Absorption).Literal = {1.f, 1.f, 1.f};
 	auto Water = FMaterialRenderProxy::Create();
 	const auto PublishWater = [&] {
+		Input.IR = MIR::FModuleBuilder{}.Freeze(Roots);
 		const auto Program = Testing::CompileMaterial(Input);
 		ASSERT_TRUE(Program);
 		Durin::Testing::QueueTestShaderMap(*Water, Program, Input.StaticProperties);
@@ -697,33 +697,33 @@ static auto WaterVolumeMatchesThreeLinearHDRBedProbes(Durin::FRendererModule& Re
 
 	// Keep the same bed geometry and vary one material input at a time.
 	Input.StaticProperties.RefractionMethod = EMaterialRefractionMethod::None;
-	MIR::FModuleBuilder::CustomOutput(Input.IR, SingleLayerWater::Absorption).Literal = {};
+	Roots.CustomOutput(SingleLayerWater::Absorption).Literal = {};
 	PublishWater();
 	FByteBuffer HDR;
 	CaptureHDR(HDR);
 	ASSERT_FALSE(testing::Test::HasFailure());
 	CheckColor(HDR, 160, 195, FVector3f(1.0f));
-	MIR::FModuleBuilder::CustomOutput(Input.IR, SingleLayerWater::Absorption).Literal = {1.f, .5f, 0.0f};
+	Roots.CustomOutput(SingleLayerWater::Absorption).Literal = {1.f, .5f, 0.0f};
 	View.ClearColor = {.2f, .4f, .6f, 1.0f};
 	PublishWater();
 	CaptureHDR(HDR);
 	ASSERT_FALSE(testing::Test::HasFailure());
 	CheckColor(HDR, 160, 195, {std::exp(-.5f), std::exp(-.25f), 1.0f});
 	CheckColor(HDR, 160, 5, {0.0f, 0.0f, .6f});
-	MIR::FModuleBuilder::Attribute(Input.IR, P::MP_Opacity).Literal = {1.0f};
+	Roots.Attribute(P::MP_Opacity).Literal = {1.0f};
 	PublishWater();
 	CaptureHDR(HDR);
 	ASSERT_FALSE(testing::Test::HasFailure());
 	CheckColor(HDR, 160, 195, FVector3f(0.0f));
-	MIR::FModuleBuilder::Attribute(Input.IR, P::MP_Opacity).Literal = {};
-	MIR::FModuleBuilder::CustomOutput(Input.IR, SingleLayerWater::Absorption).Literal = {};
-	MIR::FModuleBuilder::CustomOutput(Input.IR, SingleLayerWater::ColorScale).Literal = {.5f, .5f, .5f};
+	Roots.Attribute(P::MP_Opacity).Literal = {};
+	Roots.CustomOutput(SingleLayerWater::Absorption).Literal = {};
+	Roots.CustomOutput(SingleLayerWater::ColorScale).Literal = {.5f, .5f, .5f};
 	PublishWater();
 	CaptureHDR(HDR);
 	ASSERT_FALSE(testing::Test::HasFailure());
 	CheckColor(HDR, 160, 195, FVector3f(.75f));
-	MIR::FModuleBuilder::CustomOutput(Input.IR, SingleLayerWater::ColorScale).Literal = {1.0f, 1.0f, 1.0f};
-	MIR::FModuleBuilder::CustomOutput(Input.IR, SingleLayerWater::Absorption).Literal = {1.f, 1.f, 1.f};
+	Roots.CustomOutput(SingleLayerWater::ColorScale).Literal = {1.0f, 1.0f, 1.0f};
+	Roots.CustomOutput(SingleLayerWater::Absorption).Literal = {1.f, 1.f, 1.f};
 	Add(715, 0.0, -.00005, .12, 1.0, Bed.get());
 	PublishWater();
 	CaptureHDR(HDR);
@@ -732,12 +732,14 @@ static auto WaterVolumeMatchesThreeLinearHDRBedProbes(Durin::FRendererModule& Re
 	FSceneInterfaceTestAccess::RemovePrimitiveProxy(*Scene, FPrimitiveComponentId(715));
 
 	Input.StaticProperties.RefractionMethod = EMaterialRefractionMethod::IndexOfRefractionFromF0;
-	MIR::FModuleBuilder::Attribute(Input.IR, P::MP_Normal).Literal = {0, .5f, .8660254f};
-	MIR::FModuleBuilder::CustomOutput(Input.IR, SingleLayerWater::Absorption).Literal = {};
+	Roots.Attribute(P::MP_Normal).Literal = {0, .5f, .8660254f};
+	Roots.CustomOutput(SingleLayerWater::Absorption).Literal = {};
 	// Expected native-resolution distortion for the half-strength normal at IOR 1.329431.
 	constexpr float Offset = 26.8772f;
 	MIR::FCompilerInput ForegroundInput{{.StaticProperties = {.ShadingModel = EMaterialShadingModel::Unlit, .bTwoSided = true}}, Environment};
-	MIR::FModuleBuilder::Attribute(ForegroundInput.IR, P::MP_EmissiveColor).Literal = {0, 1, 0};
+	MIR::FModuleRoots ForegroundRoots;
+	ForegroundRoots.Attribute(P::MP_EmissiveColor).Literal = {0, 1, 0};
+	ForegroundInput.IR = MIR::FModuleBuilder{}.Freeze(ForegroundRoots);
 	const auto ForegroundProgram = Testing::CompileMaterial(ForegroundInput);
 	ASSERT_TRUE(ForegroundProgram);
 	Durin::Testing::QueueTestShaderMap(*Foreground, ForegroundProgram, ForegroundInput.StaticProperties);
@@ -794,10 +796,10 @@ static auto WaterVolumeMatchesThreeLinearHDRBedProbes(Durin::FRendererModule& Re
 	FSceneInterfaceTestAccess::RemovePrimitiveProxy(*Scene, FPrimitiveComponentId(718));
 
 	Input.StaticProperties.RefractionMethod = EMaterialRefractionMethod::None;
-	MIR::FModuleBuilder::Attribute(Input.IR, P::MP_Normal).Literal = {0, 0, 1};
-	MIR::FModuleBuilder::Attribute(Input.IR, P::MP_Specular).Literal = {};
-	MIR::FModuleBuilder::CustomOutput(Input.IR, SingleLayerWater::Absorption).Literal = {.5f, .5f, .5f};
-	MIR::FModuleBuilder::CustomOutput(Input.IR, SingleLayerWater::Scattering).Literal = {.5f, .5f, .5f};
+	Roots.Attribute(P::MP_Normal).Literal = {0, 0, 1};
+	Roots.Attribute(P::MP_Specular).Literal = {};
+	Roots.CustomOutput(SingleLayerWater::Absorption).Literal = {.5f, .5f, .5f};
+	Roots.CustomOutput(SingleLayerWater::Scattering).Literal = {.5f, .5f, .5f};
 	FDirectionalLightSceneData Sun;
 	Sun.Direction = {std::sqrt(.75), 0.0, -.5};
 	Sun.Intensity = 1.0f;
@@ -811,52 +813,52 @@ static auto WaterVolumeMatchesThreeLinearHDRBedProbes(Durin::FRendererModule& Re
 	ASSERT_NE(PublishLightForTest<FDirectionalLightSceneProxy>(*Scene, FLightComponentId(719), Secondary), nullptr);
 	for (const auto& [Phase, Expected] : std::array{std::pair{-.5f, .095317f}, std::pair{0.0f, .079577f}, std::pair{.5f, .021784f}})
 	{
-		MIR::FModuleBuilder::CustomOutput(Input.IR, SingleLayerWater::PhaseG).Literal = {Phase};
+		Roots.CustomOutput(SingleLayerWater::PhaseG).Literal = {Phase};
 		PublishWater();
 		CaptureHDR(HDR);
 		ASSERT_FALSE(testing::Test::HasFailure());
 		CheckColor(HDR, 160, 120, FVector3f(.135335f + .316060f * Expected));
 	}
-	MIR::FModuleBuilder::CustomOutput(Input.IR, SingleLayerWater::Absorption).Literal = {};
-	MIR::FModuleBuilder::CustomOutput(Input.IR, SingleLayerWater::Scattering).Literal = {1.f, 1.f, 1.f};
-	MIR::FModuleBuilder::CustomOutput(Input.IR, SingleLayerWater::PhaseG).Literal = {};
+	Roots.CustomOutput(SingleLayerWater::Absorption).Literal = {};
+	Roots.CustomOutput(SingleLayerWater::Scattering).Literal = {1.f, 1.f, 1.f};
+	Roots.CustomOutput(SingleLayerWater::PhaseG).Literal = {};
 	PublishWater();
 	CaptureHDR(HDR);
 	ASSERT_FALSE(testing::Test::HasFailure());
 	CheckColor(HDR, 160, 120, FVector3f(.135335f + .632121f * .079577f));
 
 	// Transparent water retains the dielectric highlight without adding diffuse base color.
-	MIR::FModuleBuilder::CustomOutput(Input.IR, SingleLayerWater::Scattering).Literal = {};
-	MIR::FModuleBuilder::CustomOutput(Input.IR, SingleLayerWater::Absorption).Literal = {100.f, 100.f, 100.f};
-	MIR::FModuleBuilder::Attribute(Input.IR, P::MP_Specular).Literal = {.5f};
-	MIR::FModuleBuilder::Attribute(Input.IR, P::MP_Roughness).Literal = {.5f};
-	MIR::FModuleBuilder::Attribute(Input.IR, P::MP_BaseColor).Literal = {};
+	Roots.CustomOutput(SingleLayerWater::Scattering).Literal = {};
+	Roots.CustomOutput(SingleLayerWater::Absorption).Literal = {100.f, 100.f, 100.f};
+	Roots.Attribute(P::MP_Specular).Literal = {.5f};
+	Roots.Attribute(P::MP_Roughness).Literal = {.5f};
+	Roots.Attribute(P::MP_BaseColor).Literal = {};
 	PublishWater();
 	CaptureHDR(HDR);
 	ASSERT_FALSE(testing::Test::HasFailure());
 	const float Highlight = ReadChannel(HDR, 160, 120, 0);
 	EXPECT_GT(Highlight, 0.0f);
-	MIR::FModuleBuilder::Attribute(Input.IR, P::MP_BaseColor).Literal = {1, 0, 0};
+	Roots.Attribute(P::MP_BaseColor).Literal = {1, 0, 0};
 	PublishWater();
 	CaptureHDR(HDR);
 	ASSERT_FALSE(testing::Test::HasFailure());
 	for (uint32 Channel = 0; Channel < 3; ++Channel)
 		EXPECT_FLOAT_EQ(ReadChannel(HDR, 160, 120, Channel), Highlight);
-	MIR::FModuleBuilder::Attribute(Input.IR, P::MP_Opacity).Literal = {1};
+	Roots.Attribute(P::MP_Opacity).Literal = {1};
 	PublishWater();
 	CaptureHDR(HDR);
 	ASSERT_FALSE(testing::Test::HasFailure());
 	EXPECT_GT(ReadChannel(HDR, 160, 120, 0), Highlight + .1f);
 	EXPECT_FLOAT_EQ(ReadChannel(HDR, 160, 120, 1), Highlight);
 
-	MIR::FModuleBuilder::Attribute(Input.IR, P::MP_Opacity).Literal = {};
-	MIR::FModuleBuilder::Attribute(Input.IR, P::MP_BaseColor).Literal = {};
-	MIR::FModuleBuilder::Attribute(Input.IR, P::MP_Specular).Literal = {};
-	MIR::FModuleBuilder::CustomOutput(Input.IR, SingleLayerWater::Scattering).Literal = {20.f, 20.f, 20.f};
-	MIR::FModuleBuilder::CustomOutput(Input.IR, SingleLayerWater::Absorption).Literal = {};
+	Roots.Attribute(P::MP_Opacity).Literal = {};
+	Roots.Attribute(P::MP_BaseColor).Literal = {};
+	Roots.Attribute(P::MP_Specular).Literal = {};
+	Roots.CustomOutput(SingleLayerWater::Scattering).Literal = {20.f, 20.f, 20.f};
+	Roots.CustomOutput(SingleLayerWater::Absorption).Literal = {};
 	for (float Phase : {-1.f, -.97f, .97f, 1.f})
 	{
-		MIR::FModuleBuilder::CustomOutput(Input.IR, SingleLayerWater::PhaseG).Literal = {Phase};
+		Roots.CustomOutput(SingleLayerWater::PhaseG).Literal = {Phase};
 		PublishWater();
 		CaptureHDR(HDR);
 		ASSERT_FALSE(testing::Test::HasFailure());
@@ -914,9 +916,11 @@ static auto WaterSkyReflectionCompositesOnlyTheNearestCoveredSurface(Durin::FRen
 		MIR::FCompilerInput Input{{.StaticProperties = {
 			.BlendMode = bMasked ? EMaterialBlendMode::Masked : EMaterialBlendMode::Opaque,
 			.ShadingModel = EMaterialShadingModel::SingleLayerWater, .bTwoSided = true}}, Environment};
-		MIR::FModuleBuilder::Attribute(Input.IR, P::MP_Roughness).Literal = {Roughness};
-		MIR::FModuleBuilder::Attribute(Input.IR, P::MP_Specular).Literal = {.25f};
-		if (bMasked) MIR::FModuleBuilder::Attribute(Input.IR, P::MP_OpacityMask).Literal = {};
+		Testing::FDetachedGraph Graph;
+		Graph.Roots.Attribute(P::MP_Roughness).Literal = {Roughness};
+		Graph.Roots.Attribute(P::MP_Specular).Literal = {.25f};
+		if (bMasked) Graph.Roots.Attribute(P::MP_OpacityMask).Literal = {};
+		Input.IR = Graph.Freeze();
 		const auto Program = Testing::CompileMaterial(Input);
 		ASSERT_TRUE(Program);
 		Durin::Testing::QueueTestShaderMap(*Water, Program, Input.StaticProperties);
@@ -1056,7 +1060,9 @@ static auto WaterSkyReflectionCompositesOnlyTheNearestCoveredSurface(Durin::FRen
 	Aim({0, 0, 3});
 	MIR::FCompilerInput ForegroundInput{{.StaticProperties = {
 		.ShadingModel = EMaterialShadingModel::Unlit, .bTwoSided = true}}, Environment};
-	MIR::FModuleBuilder::Attribute(ForegroundInput.IR, P::MP_EmissiveColor).Literal = {.3f, .2f, .1f};
+	MIR::FModuleRoots ForegroundRoots;
+	ForegroundRoots.Attribute(P::MP_EmissiveColor).Literal = {.3f, .2f, .1f};
+	ForegroundInput.IR = MIR::FModuleBuilder{}.Freeze(ForegroundRoots);
 	const auto ForegroundProgram = Testing::CompileMaterial(ForegroundInput);
 	ASSERT_TRUE(ForegroundProgram);
 	Durin::Testing::QueueTestShaderMap(*ForegroundMaterial, ForegroundProgram, ForegroundInput.StaticProperties);

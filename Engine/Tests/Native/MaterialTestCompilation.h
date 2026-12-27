@@ -1,24 +1,96 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include <gtest/gtest.h>
 #include "../../Source/Runtime/Engine/Private/Shader/ShaderCompilingManager.h"
 #include "Materials/MaterialInterface.h"
-#include "../../Source/Runtime/Engine/Private/Materials/MaterialTranslatedProgram.h"
+#include "../../Source/Runtime/Engine/Private/Materials/MaterialTranslation.h"
+#include "../../Source/Runtime/Engine/Private/Materials/MaterialIRBuilder.h"
 
 namespace Durin::Testing
 {
-	// Synthetic graphs have no asset state ID.
+	// Build each detached graph once. Append accepts malformed test inputs.
+	// Add infers legal stages from preceding values without folding or sharing.
+	struct FDetachedGraph
+	{
+		MIR::FModuleBuilder Module;
+		MIR::FModuleRoots Roots;
+
+		template<std::derived_from<MIR::FValue> T>
+		auto Append(T Value) -> uint32
+		{
+			const auto& Stored = Module.Append(std::move(Value));
+			return Module.GetValues().IndexOf(Stored).value();
+		}
+
+		template<std::derived_from<MIR::FValue> T>
+		auto Add(T Value) -> uint32
+		{
+			std::vector<FMaterialValueSemantics> Inputs;
+			for (const auto Index : Value.GetUses()) Inputs.push_back(Module.GetValues().at(Index).GetSemantics());
+			const auto Result = ResolveMaterialProgramNodeSemantics(Value, Inputs);
+			EXPECT_TRUE(Result.has_value()) << (Result ? "" : Result.error());
+			if (Result) Value.LegalStages = Result->Stages;
+			return Append(std::move(Value));
+		}
+
+		auto Freeze() -> MIR::FModule { return std::move(Module).Freeze(Roots); }
+	};
+
+	// Exercise the same request checks, registered selection and worker translation
+	// as an authored material. A detached fixture without an owner starts a new material revision.
+	inline auto SelectMaterialRequest(const MIR::FGraphSnapshot& Graph, FMaterialCompilerEnvironment& Environment)
+		-> FMaterialShaderMapLayoutPtr
+	{
+		if (!Environment.BaseMaterialId.IsValid()) Environment.BaseMaterialId = FGuid::NewGuid();
+		auto Selection = AcquireMaterialShaderMapLayout(Graph.StaticProperties, Environment, Graph.IR.GetDomain());
+		Selection->SelectDependencies(Environment);
+		return Selection;
+	}
+
+	inline auto TranslateMaterial(const MIR::FCompilerInput& Input) -> FMaterialTranslatedProgram
+	{
+		if (auto Error = ValidateMaterialCompileRequest(Input, Input.Environment); !Error.empty())
+			return {.Diagnostics = {{.Message = std::move(Error)}}};
+		auto Environment = Input.Environment;
+		auto Selection = SelectMaterialRequest(Input, Environment);
+		const auto Id = BuildAuthoredShaderMapId(Environment, *Selection);
+		return MaterialBuildPrivate::TranslateValidatedMaterialGraph(Input, Environment, std::move(Selection), Id);
+	}
+
+	inline auto InspectMaterialSource(const FMaterialTranslatedProgram& Translation) -> FMaterialSourceGenerationResult
+	{
+		if (!Translation) return {.Diagnostics = Translation.Diagnostics};
+		return GenerateWholeMaterialSlang(Translation);
+	}
+
+	inline auto InspectStageRequests(const FMaterialTranslatedProgram& Translation) -> std::vector<FGeneratedShaderCompileRequest>
+	{
+		if (!Translation)
+		{
+			ADD_FAILURE() << FormatMaterialProgramDiagnostics(Translation.Diagnostics);
+			return {};
+		}
+		auto Jobs = PrepareMaterialShaderJobs(Translation);
+		if (!Jobs)
+		{
+			ADD_FAILURE() << Jobs.error();
+			return {};
+		}
+		return std::move(*Jobs);
+	}
+
 	inline auto BeginCompileMaterial(MIR::FCompilerInput Input, std::vector<FMaterialProgramDiagnostic>* Diagnostics = nullptr)
 		-> std::shared_ptr<FMaterialResource>
 	{
-		auto Prepared = PrepareMaterialProgram(Input);
-		if (!Prepared)
+		if (auto Error = ValidateMaterialCompileRequest(Input, Input.Environment); !Error.empty())
 		{
-			if (Diagnostics) *Diagnostics = std::move(Prepared.Diagnostics);
+			if (Diagnostics) *Diagnostics = {{.Message = std::move(Error)}};
 			return {};
 		}
-		auto Layout = AcquireMaterialShaderMapLayout(Input.StaticProperties, Input.Environment, Input.IR.Domain);
-		return FShaderCompilingManager::BeginMaterialCook(std::move(Input), Prepared.Identity, std::move(Layout));
+		auto Selection = SelectMaterialRequest(Input, Input.Environment);
+		const auto Id = BuildAuthoredShaderMapId(Input.Environment, *Selection);
+		return FShaderCompilingManager::BeginMaterialCook(std::move(Input), Id, std::move(Selection));
 	}
 
 	inline auto CompileMaterial(const MIR::FCompilerInput& Input, std::vector<FMaterialProgramDiagnostic>* Diagnostics = nullptr)

@@ -88,26 +88,31 @@ TEST(FMaterialSceneTextureVulkanTests, SourceFreeInputsOwnRDGLifetimesAcrossFilt
 		const auto Id = Mode >= FirstChannel ? Channels[Mode - FirstChannel] : Mode == Raw ? EMaterialSceneTextureId::DeviceDepth
 			: Depth || Mode == Linear ? EMaterialSceneTextureId::SceneDepth : EMaterialSceneTextureId::PostProcessInput0;
 		SCOPED_TRACE(Mode);
-		MIR::FCompilerInput Input; Input.IR.Domain = EMaterialDomain::PostProcess;
+		MIR::FCompilerInput Input;
+		Testing::FDetachedGraph Graph;
+		Graph.Roots.Domain = EMaterialDomain::PostProcess;
 		Input.StaticProperties.ShadingModel = EMaterialShadingModel::Unlit;
 		const auto EnvironmentResult = BuildDefaultMaterialCompilerEnvironment(Input.Environment);
 		ASSERT_TRUE(EnvironmentResult) << EnvironmentResult.error();
-		MIR::FModuleBuilder::Append(Input.IR, Mode >= 2 && Mode <= 5
-			? MIR::MakeValue(MIR::FConstant{{Mode == 4 ? -1.f : .5f, Mode == 4 ? 2.f : .5f}}, Type::Float2)
-			: MIR::MakeValue(MIR::EExternal::ScreenPosition, Type::Float2, {}, EMaterialEvaluationStage::Pixel));
-		MIR::FModuleBuilder::Append(Input.IR, MIR::MakeValue(MIR::FSceneTextureRead{Id,
-					Id != IdType::PostProcessInput0 || Mode == 2 ? EMaterialSceneTextureFilter::Point : EMaterialSceneTextureFilter::Linear, Depth ? MIR::ESceneTexture::SceneDepth : MIR::ESceneTexture::SceneTexture}, Depth ? Type::Float3 : Type::Float4, {0}, EMaterialEvaluationStage::Pixel));
+		if (Mode >= 2 && Mode <= 5)
+			Graph.Append(MIR::FConstant{Type::Float2, {Mode == 4 ? -1.f : .5f, Mode == 4 ? 2.f : .5f}});
+		else
+			Graph.Append(MIR::FExternal{Type::Float2, MIR::EExternal::ScreenPosition, {}, EMaterialEvaluationStage::Pixel});
+		Graph.Append(MIR::FSceneTextureRead{
+				Depth ? Type::Float3 : Type::Float4, Id, Id != IdType::PostProcessInput0 || Mode == 2 ? EMaterialSceneTextureFilter::Point : EMaterialSceneTextureFilter::Linear,
+				Depth ? MIR::ESceneTexture::SceneDepth : MIR::ESceneTexture::SceneTexture, {0}, EMaterialEvaluationStage::Pixel});
 		uint32 Color = 1;
-		if (!Depth) { Color = 2; MIR::FModuleBuilder::Append(Input.IR, MIR::MakeValue(MIR::FSwizzle{3,{0,1,2}}, Type::Float3, {1}, EMaterialEvaluationStage::Pixel)); }
+		if (!Depth) { Color = 2; Graph.Append(MIR::FSwizzle{Type::Float3, 3,{0,1,2}, {1}, EMaterialEvaluationStage::Pixel}); }
 		// Preserve negative components through the nonnegative emissive output.
 		if (Id == IdType::WorldNormal || Id == IdType::GeometricNormal)
 		{
-			MIR::FModuleBuilder::Append(Input.IR, MIR::MakeValue(MIR::FConstant{FMaterialProgramLiteral{1.f,1.f,1.f}}, Type::Float3));
-			MIR::FModuleBuilder::Append(Input.IR, MIR::MakeValue(MIR::FOperator{MIR::EOperator::Add}, Type::Float3, {2,3}, EMaterialEvaluationStage::Pixel));
+			Graph.Append(MIR::FConstant{Type::Float3, FMaterialProgramLiteral{1.f,1.f,1.f}});
+			Graph.Append(MIR::FOperator{Type::Float3, MIR::EOperator::Add, {2,3}, EMaterialEvaluationStage::Pixel});
 			Color = 4;
 		}
-		auto& Root = MIR::FModuleBuilder::Attribute(Input.IR, EMaterialProperty::MP_EmissiveColor); Root.bExpression = true; Root.ExpressionIndex = Color;
+		auto& Root = Graph.Roots.Attribute(EMaterialProperty::MP_EmissiveColor); Root.bExpression = true; Root.ExpressionIndex = Color;
 		std::vector<FMaterialProgramDiagnostic> Diagnostics;
+		Input.IR = Graph.Freeze();
 		const auto Compiled = Testing::CompileMaterial(Input, &Diagnostics);
 		ASSERT_TRUE(Compiled) << FormatMaterialProgramDiagnostics(Diagnostics);
 		Programs[Mode] = Compiled;

@@ -3,7 +3,7 @@
 Summary: Material geometry and Pass usages select an atomic required stage set whose compatible binaries share independently through ShaderBuild.
 Modules: Engine, RenderCore, Renderer, RHI, ShaderBuild
 
-Last reviewed: 2026-12-24
+Last reviewed: 2026-12-27
 
 ## Declared usages
 
@@ -100,7 +100,22 @@ contribute additional usage bits.
 
 ## Independent stage products
 
-Detached translation retains generated evaluation source for diagnostics.
+The active translation owns the module and selected entry analysis. Published
+maps keep only runtime output, shader products, identities, dependencies and
+small statistics. The optional live value count can be absent on a cooked
+map. A missing count does not trigger compilation.
+
+The editor requests whole-material Slang with the material and displayed
+map ID. On the game thread, inspection checks current status and dependencies,
+rebuilds the request for the rendering configuration and compares its ID
+with the displayed ID. It captures and translates the current graph only on
+a match. Stale or unavailable inputs produce diagnostics and no source. Inspection submits no
+shader jobs and does not modify the installed map.
+
+`PrepareMaterialShaderJobs` reads the translation and produces one generated
+request per ordered entry. Generation failure or an empty group rejects the
+map before submission. No job holds a pointer into the translation.
+
 `Material/SurfacePasses.slang` owns fragment entry bodies, GBuffer packing and
 lighting execution; `Material/SurfacePassResources.slang` owns pass resource
 declarations. RenderCore's `FVertexFactoryShaderDescription` owns geometry module
@@ -135,8 +150,7 @@ roots in definition order and records dependencies before their users.
 Each entry references the original module. The union of live values determines
 the binding layout. Only live uses contribute domain restrictions and shared
 interpolator and custom-data slots. Preparation rejects excessive crossings
-before shader work. The selected digest covers the typed live values, their
-ordered references and each entry's projection, independent of capture indices.
+before shader work.
 Forward/GBuffer request applicable surface attributes. Unlit GBuffer evaluates emissive output and masked coverage. Shadow and HitProxy request only masked coverage. Vertex entries evaluate WPO and transport the union
 of interpolators needed by selected pixel passes. Pixel analysis stops at explicit
 VertexInterpolator boundaries. Each closure records active attribute/parameter IDs,
@@ -146,11 +160,11 @@ The whole-module layout and context are conservative; they do not replace these
 per-entry requirements or the pass adapter's own camera/lighting bindings.
 
 Stage generation reads values from the captured module through the linked
-plan. Authored maps retain the captured module, linked evaluation and
-translation identities together in immutable `TranslationData`. Compatible
-source-only reloads reuse the linked evaluation.
-Fresh and reused analysis produce the same semantic output before finalization
-checks reflection and installs bindings. Job inspection and compilation use
+plan. Source reloads that miss the registered map cache translate again
+and generate ordinary requests for every selected variant. ShaderBuild resolves
+each effective request through its memory cache, in-flight work or DDC.
+Only a miss or forced build requires local compilation. Finalization checks
+reflection and installs bindings. Job inspection and compilation use
 the same stage projection. Only explicit source inspection emits the whole
 material on demand. The returned source belongs to the caller. Cooked admission derives expected entry and root
 identities from descriptors and validates the stored contract and reflection.
@@ -167,25 +181,28 @@ independent of the text in the [input module](MaterialExpressionBuilding.md).
 
 Stage virtual paths derive from evaluation source content independently of the
 whole-material identity. ShaderBuild additionally keys entry/frequency, effective
-macros, target, compiler environment and immutable module dependencies. Vertex
+macros, static uniform bindings, target, compiler environment and immutable module dependencies. Vertex
 requests use neutral pixel macros plus the selected type/VF environment.
 
 ShaderBuild's existing bounded memory cache (128 outputs / 256 MiB) and DDC own
 stage retention. Immutable `FSharedByteBuffer` allocations share across accepted
-programs. Whole-material semantic joining and its existing retention bounds
+programs. Whole-map joining by authored ID and its existing retention bounds
 remain in place. The program compiling manager submits at most two selected stages
 concurrently through a reentrancy-safe dispatch loop, tracks each request in a
 plain compile record for cancellation/priority/draining, and never
 blocks a material worker on ShaderBuild I/O. The built-in default selects six requests; registered extensions may add
-requests within the existing bounded job/output limits. Completed stage metadata and backing capacities charge
-the existing aggregate 8 MiB material result cap before retention. Each submitted
-request receives the remaining aggregate output allowance; retained outputs plus
-the two live reservations total at most 16 MiB. This preserves the active-output
-allowance and separate 8 MiB assembly overlap. Results occupy canonical request
-slots, so arrival order cannot reorder the program. Failure stops new submissions
-and drains accepted requests before assembly; the first failing canonical slot
-selects the Shader diagnostic. Cancellation also drains accepted requests.
-Inline callbacks update slots without recursively submitting more work.
+requests within the selected entry limit. Each generated material request
+allows up to 8 MiB of output. The registry independently excludes maps with
+an estimated retained size above 8 MiB from resident caching.
+
+The manager keeps results in submission order even when callbacks arrive
+out of order. Failure stops new submissions and drains accepted requests.
+Cancellation also drains accepted requests. Assembly rejects missing or
+extra products and verifies the variant, target, entry point, frequency,
+schema and reflected bindings in each slot. Cooked admission checks the
+stored required variants against a fresh selection before validating the
+same output contract.
+
 On a generated material stage miss, ShaderBuild can supply serialized Slang
 imports to a fresh compiler session. Its process-local FIFO retains up to 128
 modules and 32 MiB of IR. Each stage compiles its own generated root and entry.
@@ -269,8 +286,8 @@ material parameter schema. Generated compile requests carry the static slots
 and resource indices by shader name. ShaderBuild annotates reflected members
 before publishing the stage identity. Material assembly validates these
 annotations without modifying the published reflection. Each
-`FMaterialCompiledShader` pairs its variant and dependency hashes with a
-published stage. Incremental reuse shares that stage with the prior map. Cooked map schema 12
+`FMaterialCompiledShader` pairs its variant with a published stage. Map dependencies
+remain available for reload tracking. Cooked map schema 12
 preserves those annotations and checks them against the current schema before
 publication. Shader instances use their owning map to access stage data. Their
 material layouts retain direct material resources and fullscreen view constants.

@@ -12,6 +12,7 @@
 #include "Materials/MaterialShaderMap.h"
 #include "MaterialEditCompileQueue.h"
 #include "MaterialTranslatedProgram.h"
+#include "MaterialTranslation.h"
 #include "RHIGlobals.h"
 #include "Materials/ObjectCacheContext.h"
 #include "Materials/MaterialUpdateContext.h"
@@ -249,19 +250,48 @@ namespace Durin
 		return {};
 	}
 
-	auto GetMaterialProgramStatistics(const DMaterialInterface& Material)
-		-> FMaterialProgramStatistics
+#if DURIN_WITH_EDITOR
+	auto GenerateMaterialProgramSlang(const DMaterialInterface& Material, FMaterialShaderMapId Displayed)
+		-> FMaterialSourceGenerationResult
 	{
 		CheckMaterialQueryThread();
-		FMaterialProgramStatistics Result;
+		const auto Unavailable = [](std::string Reason) -> FMaterialSourceGenerationResult {
+			return {.Diagnostics = {{.Message = std::move(Reason)}}};
+		};
 		const auto* Resource = Material.GetMaterialResource();
-		if (!Resource || !Resource->GetGameThreadShaderMap()) return Result;
+		if (!Resource || !Resource->GetCompileStatus().IsCurrent() || GetAssetRuntimeConfiguration().RequiresCookedPayload())
+			return Unavailable("Whole-material source requires a current authored request.");
+		const auto Map = Resource->GetGameThreadShaderMap();
+		if (!Map || Map->ShaderMapId != Displayed || !MaterialReload::AreCurrent(Map->Target, Map->Dependencies))
+			return Unavailable("The displayed material shader map is stale.");
+
+		FMaterialCompilerEnvironment Environment;
+		FMaterialShaderMapLayoutPtr Selection;
+		const auto Id = BuildMaterialShaderMapId(Environment, Material, Resource->Configuration, Selection);
+		if (!Id) return Unavailable(Id.error());
+		if (*Id != Displayed) return Unavailable("Current material inputs differ from the displayed shader map.");
+		auto Snapshot = SnapshotMaterialCompilerInput(Material, std::move(Environment), Selection);
+		if (!Snapshot) return {.Diagnostics = std::move(Snapshot.Diagnostics)};
+		const auto& Input = Snapshot.Snapshot->Input;
+		if (auto Error = ValidateMaterialCompileRequest(Input, Input.Environment); !Error.empty())
+			return Unavailable(std::move(Error));
+		auto Translation = MaterialBuildPrivate::TranslateValidatedMaterialGraph(Input, Input.Environment, std::move(Selection), *Id);
+		if (!Translation) return {.Diagnostics = std::move(Translation.Diagnostics)};
+		return GenerateWholeMaterialSlang(Translation);
+	}
+#endif
+
+	auto GetMaterialProgramStatistics(const DMaterialInterface& Material)
+		-> std::optional<FMaterialProgramStatistics>
+	{
+		CheckMaterialQueryThread();
+		const auto* Resource = Material.GetMaterialResource();
+		if (!Resource || !Resource->GetCompileStatus().IsCurrent()) return {};
 		const auto& Program = Resource->GetGameThreadShaderMap();
-		Result.State = Resource->GetCompileStatus().IsCurrent()
-			? EMaterialProgramStatisticsState::Current
-			: EMaterialProgramStatisticsState::LastKnownGood;
+		if (!Program) return {};
+		FMaterialProgramStatistics Result;
 		Result.ProgramIdentity = Program->ShaderMapId;
-		if (Program->TranslationData) Result.LiveValueCount = Program->TranslationData->Evaluation.LiveNodes.size();
+		Result.LiveValueCount = Program->LiveValueCount;
 		Result.ActiveParameterCount = Program->GetUniformExpressionSet().ActiveParameters.size();
 		Result.UniformPayloadBytes = Program->GetUniformExpressionSet().Layout.UniformPayloadSize;
 		Result.TextureCount = std::ranges::count_if(Program->GetUniformExpressionSet().Layout.Fields,
@@ -393,8 +423,7 @@ namespace Durin
 		FModuleManager::Get().LoadModule("RenderCore");
 		FMaterialCompilerEnvironment Environment;
 		FMaterialShaderMapLayoutPtr Selection;
-		FXxHash128 GraphKey{};
-		const auto Built = BuildMaterialShaderMapId(Environment, Owner, Configuration, Selection, {}, &GraphKey);
+		const auto Built = BuildMaterialShaderMapId(Environment, Owner, Configuration, Selection);
 		if (!Built)
 		{
 			BeginRequest(Owner);
@@ -414,17 +443,15 @@ namespace Durin
 			return true;
 		}
 		BeginRequest(Owner);
-		auto Snapshot = FindCapturedMaterialInput(Owner, GraphKey);
 #if DURIN_WITH_EDITOR && DURIN_WITH_EDITORONLY_DATA
-		if (auto Resident = FMaterialShaderMap::FindId(Id); Resident && Resident->HasAuthoredTranslation() && IsMaterialCompilationAcceptingRequests())
+		if (auto Resident = FMaterialShaderMap::FindId(Id); Resident && IsMaterialCompilationAcceptingRequests())
 		{
 			CacheInfo = {.bRetainedHit = true};
-			GraphCapture = Snapshot && Snapshot->InputIdentity == Resident->TranslationData->InputIdentity ? Snapshot : nullptr;
 			return SetGameThreadShaderMap(&Owner, std::move(Resident), Environment.Target, Selection->GetVariants(), {}, true, Context);
 		}
 #endif
 		std::vector<FMaterialProgramDiagnostic> CaptureErrors;
-		if (!Snapshot) Snapshot = CaptureGraph(Owner, GraphKey, Environment, Selection, CaptureErrors);
+		auto Snapshot = CaptureGraph(Owner, Id.Digest, Environment, Selection, CaptureErrors);
 		if (!Snapshot)
 		{
 			Diagnostics = std::move(CaptureErrors);

@@ -42,6 +42,8 @@ TEST(FMaterialProgramPublicationTests,
 	EXPECT_NE(ShaderChanged->ShaderMapId,
 		Initial->ShaderMapId);
 
+	const auto BeforeEdit = Durin::GenerateMaterialProgramSlang(*Base, ShaderChanged->ShaderMapId);
+	ASSERT_TRUE(BeforeEdit);
 	auto Edited = CaptureMaterialExpressions(*Base);
 	auto& Roughness = Edited.Outputs.Get(EMaterialProperty::MP_Roughness);
 	ASSERT_TRUE(Roughness.Connection.IsConnected());
@@ -51,10 +53,10 @@ TEST(FMaterialProgramPublicationTests,
 	ASSERT_TRUE(Connected);
 	EXPECT_NE(Connected->ShaderMapId,
 		ShaderChanged->ShaderMapId);
-	EXPECT_EQ(Connected->MaterialIdentity, ShaderChanged->MaterialIdentity);
-	const auto ConnectedSource = Durin::GenerateMaterialProgramSlang(*Connected);
+	const auto ConnectedSource = Durin::GenerateMaterialProgramSlang(*Base, Connected->ShaderMapId);
 	ASSERT_TRUE(ConnectedSource);
-	EXPECT_EQ(ConnectedSource.Source, Durin::GenerateMaterialProgramSlang(*ShaderChanged).Source);
+	EXPECT_EQ(ConnectedSource.Source, BeforeEdit.Source);
+	EXPECT_FALSE(Durin::GenerateMaterialProgramSlang(*Base, ShaderChanged->ShaderMapId));
 	Edited = CaptureMaterialExpressions(*Base);
 	Edited.Outputs.Get(EMaterialProperty::MP_Roughness).Connection = {};
 	ASSERT_TRUE(Edited.Apply(*Base));
@@ -62,8 +64,7 @@ TEST(FMaterialProgramPublicationTests,
 	ASSERT_TRUE(ProgramChanged);
 	EXPECT_NE(ProgramChanged->ShaderMapId,
 		Connected->ShaderMapId);
-	EXPECT_NE(ProgramChanged->MaterialIdentity, Connected->MaterialIdentity);
-	const auto DisconnectedSource = Durin::GenerateMaterialProgramSlang(*ProgramChanged);
+	const auto DisconnectedSource = Durin::GenerateMaterialProgramSlang(*Base, ProgramChanged->ShaderMapId);
 	ASSERT_TRUE(DisconnectedSource);
 	EXPECT_NE(DisconnectedSource.Source, ConnectedSource.Source);
 	EXPECT_EQ(ProgramChanged,

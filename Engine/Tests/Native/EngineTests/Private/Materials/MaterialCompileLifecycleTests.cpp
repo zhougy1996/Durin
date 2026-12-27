@@ -1,3 +1,4 @@
+#include "../../../MaterialTestCompilation.h"
 #include "MaterialExpressionRecipeTestSupport.h"
 #include "AssetForge/Builtins/PBRSurfaceMaterial.h"
 #include "NativeAssetRuntimeTestSupport.h"
@@ -191,7 +192,7 @@ auto QualifyEditScheduling() -> void
 	EXPECT_FALSE(Root->GetMaterialCompileStatus().HasScheduledEdits());
 	EXPECT_TRUE(Root->GetMaterialCompileStatus().HasUnsubmittedEdits());
 	EXPECT_FALSE(Root->IsComplete());
-	EXPECT_EQ(GetMaterialProgramStatistics(*Root).State, EMaterialProgramStatisticsState::Absent);
+	EXPECT_FALSE(GetMaterialProgramStatistics(*Root));
 }
 
 }
@@ -550,7 +551,7 @@ TEST_F(FMaterialAsyncCompileTests, CancelingCookLeavesSharedMaterialCompilationR
 		const auto* Resource = Material->GetMaterialResource();
 		ASSERT_TRUE(Resource);
 		auto& Input = Snapshot.Snapshot->Input;
-		auto Layout = AcquireMaterialShaderMapLayout(Input.StaticProperties, Input.Environment, Input.IR.Domain);
+		auto Layout = AcquireMaterialShaderMapLayout(Input.StaticProperties, Input.Environment, Input.IR.GetDomain());
 		auto Cook = FShaderCompilingManager::BeginMaterialCook(std::move(Input), Resource->GetShaderMapId(), std::move(Layout));
 		ASSERT_TRUE(Cook->HasPendingPreparation());
 		EXPECT_EQ(Cook->GetGameThreadCompilingShaderMapId(), Resource->GetGameThreadCompilingShaderMapId());
@@ -562,29 +563,42 @@ TEST_F(FMaterialAsyncCompileTests, CancelingCookLeavesSharedMaterialCompilationR
 	EXPECT_TRUE(Material->GetGameThreadShaderMap());
 }
 
-TEST_F(FMaterialAsyncCompileTests, ResidentMapGainsAuthoredTranslationWithoutChangingIdentity)
+TEST_F(FMaterialAsyncCompileTests, AuthoredConsumerReusesCompleteResidentWithoutEditorStatistics)
 {
 	using namespace Durin;
-	auto* Material = MakeObject<DMaterial>("ResidentMapTranslation");
-	ASSERT_TRUE(RequestMaterialRecompile(*Material));
-	ASSERT_TRUE(WaitForMaterialCompile(*Material));
-	const auto Authored = Material->GetGameThreadShaderMap();
-	ASSERT_TRUE(Authored->HasAuthoredTranslation());
-	auto Cooked = std::make_shared<FMaterialShaderMap>(*Authored);
-	Cooked->TranslationData.reset();
-	ASSERT_EQ(FMaterialShaderMap::Register(Cooked), Cooked);
-	EXPECT_EQ(FMaterialShaderMap::FindId(Authored->ShaderMapId), Cooked);
-	EXPECT_EQ(FMaterialShaderMap::Register(std::make_shared<FMaterialShaderMap>(*Cooked)), Cooked);
+	auto* Consumer = MakeObject<DMaterial>("ResidentConsumer");
+	Consumer->SetEditCompileMode(EMaterialEditCompileMode::Manual);
+	FMaterialCompilerEnvironment Environment;
+	ASSERT_TRUE(BuildDefaultMaterialCompilerEnvironment(Environment));
+	const auto Snapshot = SnapshotMaterialCompilerInput(*Consumer, std::move(Environment));
+	ASSERT_TRUE(Snapshot);
+	const auto Authored = Testing::CompileMaterial(Snapshot.Snapshot->Input);
+	ASSERT_TRUE(Authored);
+	auto Resident = std::make_shared<FMaterialShaderMap>(*Authored);
+	Resident->LiveValueCount.reset();
+	FMaterialShaderMap::ClearCache();
+	ASSERT_EQ(FMaterialShaderMap::Register(Resident), Resident);
+	EXPECT_EQ(FMaterialShaderMap::Register(Authored), Resident);
 
-	auto* Consumer = MakeObject<DMaterialInstanceConstant>("ResidentConsumer");
-	ASSERT_TRUE(Consumer->SetParentEditorOnly(Material));
+	ASSERT_FALSE(Consumer->GetGameThreadShaderMap());
 	ASSERT_TRUE(RequestMaterialRecompile(*Consumer));
-	ASSERT_TRUE(WaitForMaterialCompile(*Consumer));
-	const auto Recompiled = FMaterialShaderMap::FindId(Cooked->ShaderMapId);
-	ASSERT_TRUE(Recompiled);
-	EXPECT_EQ(Recompiled->ShaderMapId, Cooked->ShaderMapId);
-	EXPECT_TRUE(Recompiled->HasAuthoredTranslation());
-	EXPECT_FALSE(Cooked->HasAuthoredTranslation());
+	EXPECT_FALSE(HasPendingMaterialCompilation(*Consumer));
+	EXPECT_TRUE(Consumer->GetMaterialCompileDebugInfo().CacheInfo.bRetainedHit);
+	EXPECT_EQ(Consumer->GetGameThreadShaderMap(), Resident);
+	const auto Statistics = GetMaterialProgramStatistics(*Consumer);
+	ASSERT_TRUE(Statistics);
+	EXPECT_FALSE(Statistics->LiveValueCount.has_value());
+	const auto Request = Consumer->GetMaterialCompileDebugInfo().RequestId;
+	const auto Bytes = Resident->GetRetainedBytes();
+	const auto Source = GenerateMaterialProgramSlang(*Consumer, Resident->ShaderMapId);
+	ASSERT_TRUE(Source) << FormatMaterialProgramDiagnostics(Source.Diagnostics);
+	EXPECT_FALSE(Source.Source.empty());
+	EXPECT_EQ(Consumer->GetMaterialCompileDebugInfo().RequestId, Request);
+	EXPECT_EQ(Resident->GetRetainedBytes(), Bytes);
+	EXPECT_EQ(FMaterialShaderMap::FindId(Resident->ShaderMapId), Resident);
+	FMaterialShaderMap::ClearCache();
+	EXPECT_EQ(Consumer->GetGameThreadShaderMap(), Resident);
+	EXPECT_TRUE(Consumer->IsComplete());
 }
 
 TEST_F(FMaterialAsyncCompileTests, PublicationDeadlineLeavesQueuedResultsForTheNextPump)
@@ -736,10 +750,10 @@ TEST_F(FMaterialAsyncCompileTests, InstanceVariantsShareOnlyCompatiblePrograms)
 		if (Index != 0 && Index != 7)
 			ASSERT_TRUE(Instance->SetPropertyOverrides({true, true, true, true, true, Properties}));
 		Input.StaticProperties = Instance->GetStaticProperties();
-		const auto Normalized = Durin::PrepareMaterialProgram(Input);
-		ASSERT_TRUE(Normalized);
-		if (std::ranges::find(Identities, Normalized.Identity) == Identities.end())
-			Identities.push_back(Normalized.Identity);
+		const auto Translation = Durin::Testing::TranslateMaterial(Input);
+		ASSERT_TRUE(Translation);
+		if (std::ranges::find(Identities, Translation.Identity) == Identities.end())
+			Identities.push_back(Translation.Identity);
 		// Count complete accepted owners only after aggregate finish below.
 	}
 	ASSERT_TRUE(Instances[7]->SetParentEditorOnly(Instances[2]));
@@ -866,6 +880,7 @@ TEST_F(FMaterialAsyncCompileTests, LatestGenerationReplacesTheAcceptedProgram)
 	auto Validation = EditRoughnessDefault(*First, 0.03125f);
 	ASSERT_TRUE(Validation);
 	EXPECT_FALSE(First->GetGameThreadShaderMap());
+	EXPECT_FALSE(Durin::GenerateMaterialProgramSlang(*First, InitialProgram->ShaderMapId));
 	EXPECT_FALSE(First->GetMaterialCompileStatus().IsCurrent());
 	ASSERT_TRUE((Validation = EditRoughnessDefault(*First, 0.0625f)));
 	EXPECT_FALSE(First->GetGameThreadShaderMap());
@@ -873,11 +888,16 @@ TEST_F(FMaterialAsyncCompileTests, LatestGenerationReplacesTheAcceptedProgram)
 	ASSERT_TRUE(Durin::BuildDefaultMaterialCompilerEnvironment(Environment));
 	auto Latest = Durin::SnapshotMaterialCompilerInput(*First, std::move(Environment));
 	ASSERT_TRUE(Latest);
-	const auto Expected = Durin::PrepareMaterialProgram(Latest.Snapshot->Input);
+	const auto Expected = Durin::Testing::TranslateMaterial(Latest.Snapshot->Input);
 	ASSERT_TRUE(Expected);
 	Durin::FAssetCompilingManager::Get().FinishAllCompilation();
 	ASSERT_TRUE(First->GetGameThreadShaderMap());
-	EXPECT_EQ(First->GetGameThreadShaderMap()->ShaderMapId, Expected.Identity);
+	const auto& Published = *First->GetGameThreadShaderMap();
+	EXPECT_EQ(Published.ShaderMapId, Expected.Identity);
+	EXPECT_EQ(Published.RequiredEntries, Expected.Selection->GetVariants());
+	EXPECT_EQ(Published.GetUniformExpressionSet().Layout, Expected.UniformExpressionSet.Layout);
+	EXPECT_FALSE(Durin::GenerateMaterialProgramSlang(*First, InitialProgram->ShaderMapId));
+	EXPECT_EQ(Durin::GenerateMaterialProgramSlang(*First, Published.ShaderMapId).Source, Durin::Testing::InspectMaterialSource(Expected).Source);
 	EXPECT_NE(Expected.Identity, InitialProgram->ShaderMapId);
 	EXPECT_TRUE(First->GetMaterialCompileStatus().IsCurrent());
 }
@@ -890,6 +910,7 @@ TEST_F(FMaterialAsyncCompileTests, FailedEntryAnalysisLeavesNoPublishedMap)
 	ASSERT_TRUE(Material->CompileEdits());
 	ASSERT_TRUE(WaitForMaterialCompile(*Material));
 	ASSERT_TRUE(Material->GetGameThreadShaderMap());
+	const auto Displayed = Material->GetGameThreadShaderMap()->ShaderMapId;
 
 	auto* Depth = MakeObject<DMaterialExpressionSceneDepth>("SurfaceDepth");
 	Depth->Id = FGuid::NewGuid();
@@ -897,13 +918,25 @@ TEST_F(FMaterialAsyncCompileTests, FailedEntryAnalysisLeavesNoPublishedMap)
 	Outputs.Get(EMaterialProperty::MP_EmissiveColor) = {Depth};
 	const std::array<DMaterialExpression*, 1> Expressions{Depth};
 	ASSERT_TRUE(Material->SetMaterialExpressions(Expressions, Outputs));
+	FMaterialCompilerEnvironment Environment;
+	ASSERT_TRUE(BuildDefaultMaterialCompilerEnvironment(Environment));
+	const auto Snapshot = SnapshotMaterialCompilerInput(*Material, std::move(Environment));
+	ASSERT_TRUE(Snapshot);
+	const auto Rejected = Testing::TranslateMaterial(Snapshot.Snapshot->Input);
+	ASSERT_FALSE(Rejected);
+	ASSERT_FALSE(Rejected.Diagnostics.empty());
 	ASSERT_TRUE(Material->CompileEdits());
+	const auto Capture = FMaterialCompilationTestAccess::ObserveCapture(*Material);
+	ASSERT_FALSE(Capture.expired());
 	FAssetCompilingManager::Get().FinishAllCompilation();
+	EXPECT_TRUE(Capture.expired());
 	EXPECT_EQ(Material->GetMaterialCompileStatus().State, EMaterialCompileState::Failed);
 	ASSERT_FALSE(Material->GetMaterialCompileDiagnostics().empty());
 	EXPECT_TRUE(Material->GetMaterialCompileDiagnostics().front().Message.contains("PostProcess"));
+	EXPECT_EQ(Material->GetMaterialCompileDiagnostics().front().Message, Rejected.Diagnostics.front().Message);
 	EXPECT_FALSE(Material->GetGameThreadShaderMap());
-	EXPECT_EQ(GetMaterialProgramStatistics(*Material).State, EMaterialProgramStatisticsState::Absent);
+	EXPECT_FALSE(GenerateMaterialProgramSlang(*Material, Displayed));
+	EXPECT_FALSE(GetMaterialProgramStatistics(*Material));
 	EXPECT_FALSE(Material->IsComplete());
 }
 
@@ -915,6 +948,7 @@ TEST_F(FMaterialAsyncCompileTests, FailedCaptureRetiresOutputAndCanRecover)
 	ASSERT_TRUE(RequestMaterialRecompile(*Material));
 	ASSERT_TRUE(WaitForMaterialCompile(*Material));
 	ASSERT_TRUE(Material->GetGameThreadShaderMap());
+	const auto Displayed = Material->GetGameThreadShaderMap()->ShaderMapId;
 
 	auto* Call = MakeObject<DMaterialExpressionFunctionCall>("UnresolvedCall");
 	Call->Id = FGuid::NewGuid();
@@ -928,6 +962,7 @@ TEST_F(FMaterialAsyncCompileTests, FailedCaptureRetiresOutputAndCanRecover)
 	ASSERT_TRUE(Material->SetMaterialExpressions(Expressions, Outputs));
 	EXPECT_FALSE(Material->CompileEdits());
 	EXPECT_FALSE(Material->GetGameThreadShaderMap());
+	EXPECT_FALSE(GenerateMaterialProgramSlang(*Material, Displayed));
 	EXPECT_EQ(Material->GetMaterialCompileStatus().State, EMaterialCompileState::Failed);
 	EXPECT_FALSE(Material->GetMaterialCompileDiagnostics().empty());
 
@@ -935,7 +970,8 @@ TEST_F(FMaterialAsyncCompileTests, FailedCaptureRetiresOutputAndCanRecover)
 	ASSERT_TRUE(Material->CompileEdits());
 	ASSERT_TRUE(WaitForMaterialCompile(*Material));
 	EXPECT_TRUE(Material->GetMaterialCompileDiagnostics().empty());
-	EXPECT_TRUE(Material->GetGameThreadShaderMap());
+	ASSERT_TRUE(Material->GetGameThreadShaderMap());
+	EXPECT_TRUE(GenerateMaterialProgramSlang(*Material, Material->GetGameThreadShaderMap()->ShaderMapId));
 }
 
 TEST_F(FMaterialAsyncCompileTests, PendingSchemaReplacementUsesFallbackUntilCompletion)
@@ -956,7 +992,7 @@ TEST_F(FMaterialAsyncCompileTests, PendingSchemaReplacementUsesFallbackUntilComp
 	Definition.Name = "IndependentAmount";
 	Durin::Testing::FTestMaterialExpressionGraph Graph;
 	const std::array Definitions{Definition};
-	auto& Node = Graph.Add(Durin::MIR::FParameter{Durin::MIR::EParameter::Parameter, {}}, Durin::EMaterialProgramValueType::Float,
+	auto& Node = Graph.Add(Durin::MIR::EParameter::Parameter, Durin::EMaterialProgramValueType::Float,
 		{}, Definition.Id, {}, Definitions);
 	Graph.Outputs.Get(EMaterialProperty::MP_Roughness) = {&Node};
 	ASSERT_TRUE(Graph.Apply(*Root));
@@ -1171,26 +1207,26 @@ TEST(FMaterialCompileLifecycleTests,
 {
 	using namespace Durin;
 	auto* AbsentOwner = NewObject<DMaterialInstanceConstant>();
-	EXPECT_EQ(GetMaterialProgramStatistics(*AbsentOwner).State,
-		EMaterialProgramStatisticsState::Absent);
+	EXPECT_FALSE(GetMaterialProgramStatistics(*AbsentOwner));
 	auto* Root = NewObject<DMaterial>();
 	ASSERT_TRUE(Durin::AssetForge::Builtins::MakePBRSurfaceMaterialMRExpressions().Apply(*Root));
 	ASSERT_TRUE(WaitForMaterialCompile(*Root));
 	ASSERT_TRUE(Root->GetGameThreadShaderMap());
 	const auto Program = Root->GetGameThreadShaderMap();
-	const FMaterialProgramStatistics Current = GetMaterialProgramStatistics(*Root);
-	EXPECT_EQ(Current.State, EMaterialProgramStatisticsState::Current);
-	EXPECT_EQ(Current.ProgramIdentity, Program->ShaderMapId);
-	EXPECT_EQ(Current.LiveValueCount, Program->TranslationData->Evaluation.LiveNodes.size());
-	EXPECT_EQ(Current.ActiveParameterCount, Program->CompilationOutput.UniformExpressionSet.ActiveParameters.size());
-	EXPECT_EQ(Current.UniformPayloadBytes, Program->CompilationOutput.UniformExpressionSet.Layout.UniformPayloadSize);
-	EXPECT_EQ(Current.CompiledShaderCount, Program->CompiledShaders.size());
-	EXPECT_EQ(Current.DependencyCount, Program->Dependencies.size());
+	const auto Current = GetMaterialProgramStatistics(*Root);
+	ASSERT_TRUE(Current);
+	EXPECT_EQ(Current->ProgramIdentity, Program->ShaderMapId);
+	ASSERT_TRUE(Current->LiveValueCount.has_value());
+	EXPECT_GT(*Current->LiveValueCount, 0u);
+	EXPECT_EQ(Current->ActiveParameterCount, Program->CompilationOutput.UniformExpressionSet.ActiveParameters.size());
+	EXPECT_EQ(Current->UniformPayloadBytes, Program->CompilationOutput.UniformExpressionSet.Layout.UniformPayloadSize);
+	EXPECT_EQ(Current->CompiledShaderCount, Program->CompiledShaders.size());
+	EXPECT_EQ(Current->DependencyCount, Program->Dependencies.size());
 	uint64 ExpectedCodeBytes = 0;
 	for (const auto& Shader : Program->CompiledShaders)
 		ExpectedCodeBytes += !Shader.Stage.GetCode().IsEmpty() ? Shader.Stage.GetCode().size() : 0;
-	EXPECT_EQ(Current.CompiledCodeBytes, ExpectedCodeBytes);
-	EXPECT_FALSE(Current.bSizeOverflow);
+	EXPECT_EQ(Current->CompiledCodeBytes, ExpectedCodeBytes);
+	EXPECT_FALSE(Current->bSizeOverflow);
 
 	auto* Same = NewObject<DMaterialInstanceConstant>();
 	ASSERT_TRUE(Same->SetParentEditorOnly(Root));
@@ -1204,8 +1240,7 @@ TEST(FMaterialCompileLifecycleTests,
 	ASSERT_TRUE(WaitForMaterialCompile(*Variant));
 	auto* Dynamic = DMaterialInstanceDynamic::Create(Root, nullptr, "StatisticsDynamic");
 	ASSERT_TRUE(Dynamic);
-	EXPECT_EQ(GetMaterialProgramStatistics(*Dynamic).State,
-		EMaterialProgramStatisticsState::Current);
+	EXPECT_TRUE(GetMaterialProgramStatistics(*Dynamic));
 	const FLoadedMaterialFamilyStatistics Family =
 		GetLoadedMaterialFamilyStatistics(*Same);
 	EXPECT_EQ(Family.LoadedOwnerCount, 3u);
@@ -1217,9 +1252,7 @@ TEST(FMaterialCompileLifecycleTests,
 
 	Root->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 	ASSERT_TRUE(EditRoughnessDefault(*Root, 0.03125f));
-	const FMaterialProgramStatistics Stale = GetMaterialProgramStatistics(*Root);
-	EXPECT_EQ(Stale.State, EMaterialProgramStatisticsState::Absent);
-	EXPECT_FALSE(Stale.ProgramIdentity.IsValid());
+	EXPECT_FALSE(GetMaterialProgramStatistics(*Root));
 	EXPECT_TRUE(Root->GetMaterialCompileStatus().HasUnsubmittedEdits());
 
 	MarkAsGarbage(Dynamic);

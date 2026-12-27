@@ -43,7 +43,7 @@ namespace Durin
 		CheckMaterialCompileGameThread();
 		if (!Resource->HasPendingPreparation()) return 0;
 		Resource->PendingShaderMapLayout.reset();
-		Resource->GraphCapture.reset();
+		Resource->PendingGraphCapture.reset();
 		uint64 OrphanId = 0;
 #if DURIN_WITH_EDITOR
 		std::shared_ptr<FMaterialShaderMap> Orphan;
@@ -109,7 +109,7 @@ namespace Durin
 			else
 			{
 				Target->PendingShaderMapLayout.reset();
-				Target->GraphCapture.reset();
+				Target->PendingGraphCapture.reset();
 				Target->Outcome = EMaterialCompileState::Canceled;
 			}
 			++Consumed;

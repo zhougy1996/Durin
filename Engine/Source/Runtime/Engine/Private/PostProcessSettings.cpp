@@ -3,7 +3,7 @@
 #include "Threading/RunnableThread.h"
 #include "Engine/World.h"
 #include "Materials/MaterialInstance.h"
-#include "Materials/PostProcessMaterialCompatibility.h"
+#include "Materials/MaterialShaderMap.h"
 #include "Materials/Material.h"
 #include "Materials/MaterialRenderProxy.h"
 
@@ -115,7 +115,7 @@ namespace Durin
 			auto* MID = Cast<DMaterialInstanceDynamic>(Node.GetMaterial_GameThread());
 			if (!MID || MID->GetMaterial() != &Base) continue;
 			const auto Existing = MID->GetGameThreadShaderMap();
-			if (&Source == &Base || CanBlendPostProcessPrograms(Program.get(), Existing.get()))
+			if (FMaterialShaderMap::CanBlendPostProcessPrograms(Program.get(), Existing.get()))
 				return MID;
 		}
 		return nullptr;

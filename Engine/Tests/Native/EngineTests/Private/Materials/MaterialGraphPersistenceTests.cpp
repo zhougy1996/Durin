@@ -1,3 +1,4 @@
+#include "MaterialShaderTestOutput.h"
 #include "NativeDObjectTestSupport.h"
 #include "PropertyEditor/PropertyEditSession.h"
 #include "DObject/Package.h"
@@ -137,9 +138,9 @@ TEST(FMaterialGraphPersistenceTests, DisconnectedNormalIgnoresRetainedConstantAc
 	ASSERT_TRUE(Material->SetMaterialExpressions(std::array<DMaterialExpression*, 1>{Normal.Get()}, Inputs));
 	TStrongObjectPtr<DMaterial> DefaultMaterial(NewObject<DMaterial>());
 	ASSERT_TRUE(CompileGraphAndWait(*DefaultMaterial));
-	const auto FlatIdentity = DefaultMaterial->GetGameThreadShaderMap()->MaterialIdentity;
+	const auto FlatIdentity = Durin::Testing::StageCodeHashes(*DefaultMaterial->GetGameThreadShaderMap());
 	ASSERT_TRUE(CompileGraphAndWait(*Material));
-	const auto ConnectedIdentity = Material->GetGameThreadShaderMap()->MaterialIdentity;
+	const auto ConnectedIdentity = Durin::Testing::StageCodeHashes(*Material->GetGameThreadShaderMap());
 	EXPECT_NE(ConnectedIdentity, FlatIdentity);
 	{
 		TStrongObjectPtr<DMaterialGraph> Graph(DMaterialGraph::Create(*Material));
@@ -147,10 +148,10 @@ TEST(FMaterialGraphPersistenceTests, DisconnectedNormalIgnoresRetainedConstantAc
 		EXPECT_FALSE(Graph->GetRootNode()->InlineInputNode(Testing::ResolvePin(*Graph->GetRootNode(), Pin)));
 		Graph->GetSchema().BreakPinLinks(Testing::ResolvePin(*Graph, Pin));
 		ASSERT_TRUE(CompileGraphAndWait(*Material));
-		EXPECT_EQ(Material->GetGameThreadShaderMap()->MaterialIdentity, FlatIdentity);
+		EXPECT_EQ(Durin::Testing::StageCodeHashes(*Material->GetGameThreadShaderMap()), FlatIdentity);
 		ASSERT_TRUE(History->Undo());
 		ASSERT_TRUE(CompileGraphAndWait(*Material));
-		EXPECT_EQ(Material->GetGameThreadShaderMap()->MaterialIdentity, ConnectedIdentity);
+		EXPECT_EQ(Durin::Testing::StageCodeHashes(*Material->GetGameThreadShaderMap()), ConnectedIdentity);
 		ASSERT_TRUE(History->Redo());
 		ASSERT_TRUE(SavePackage(Material->GetPackage()));
 	}
@@ -159,7 +160,7 @@ TEST(FMaterialGraphPersistenceTests, DisconnectedNormalIgnoresRetainedConstantAc
 	ASSERT_TRUE(Material);
 	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 	ASSERT_TRUE(CompileGraphAndWait(*Material));
-	EXPECT_EQ(Material->GetGameThreadShaderMap()->MaterialIdentity, FlatIdentity);
+	EXPECT_EQ(Durin::Testing::StageCodeHashes(*Material->GetGameThreadShaderMap()), FlatIdentity);
 	const auto Stored = *Material->GetNumericInputForProperty(Property);
 	EXPECT_TRUE(Stored.UseConstant);
 	EXPECT_TRUE(std::ranges::equal(Stored.Constant, std::array{1.f, 0.f, 0.f}));
@@ -852,10 +853,10 @@ TEST(FMaterialGraphPersistenceTests, PackedFunctionAndRetainedIndividualInputsRo
 	ASSERT_TRUE(Material);
 	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 	ASSERT_TRUE(CompileGraphAndWait(*Material));
-	const auto Packed = Material->GetGameThreadShaderMap()->MaterialIdentity;
+	const auto Packed = Durin::Testing::StageCodeHashes(*Material->GetGameThreadShaderMap());
 	ASSERT_TRUE(MaterialEditing::SetUseMaterialAttributes(*Material, false, false));
 	ASSERT_TRUE(CompileGraphAndWait(*Material));
-	const auto Individual = Material->GetGameThreadShaderMap()->MaterialIdentity;
+	const auto Individual = Durin::Testing::StageCodeHashes(*Material->GetGameThreadShaderMap());
 	ASSERT_NE(Packed, Individual);
 
 	FPackagePath InstancePath;
@@ -884,11 +885,11 @@ TEST(FMaterialGraphPersistenceTests, PackedFunctionAndRetainedIndividualInputsRo
 
 	ASSERT_TRUE(CompileGraphAndWait(*Material));
 	ASSERT_TRUE(Instance->GetGameThreadShaderMap());
-	EXPECT_EQ(Instance->GetGameThreadShaderMap()->MaterialIdentity, Individual);
+	EXPECT_EQ(Durin::Testing::StageCodeHashes(*Instance->GetGameThreadShaderMap()), Individual);
 	ASSERT_TRUE(MaterialEditing::SetUseMaterialAttributes(*Material, true, false));
 	ASSERT_TRUE(CompileGraphAndWait(*Material));
 	ASSERT_TRUE(Instance->GetGameThreadShaderMap());
-	EXPECT_EQ(Instance->GetGameThreadShaderMap()->MaterialIdentity, Packed);
+	EXPECT_EQ(Durin::Testing::StageCodeHashes(*Instance->GetGameThreadShaderMap()), Packed);
 
 	ASSERT_TRUE(UnloadPackage(InstancePath));
 	ASSERT_TRUE(Testing::EnsurePackageNotResident(Fixture.MaterialPath, EAssetPackageUnloadPolicy::DiscardUnsaved));
@@ -933,7 +934,7 @@ TEST(FMaterialGraphPersistenceTests, PostProcessCompilesStoredRootModeAcrossDoma
 	const std::array<DMaterialExpression*, 3> Expressions{Call.Get(), Make.Get(), Glow.Get()};
 	ASSERT_TRUE(Material->SetMaterialExpressions(Expressions, Roots));
 	ASSERT_TRUE(CompileGraphAndWait(*Material));
-	const auto Original = Material->GetGameThreadShaderMap()->MaterialIdentity;
+	const auto Original = Durin::Testing::StageCodeHashes(*Material->GetGameThreadShaderMap());
 
 	ASSERT_TRUE(MaterialEditing::SetUseMaterialAttributes(*Material, true, false));
 	FMaterialConfiguration Effect{.Domain = EMaterialDomain::PostProcess};
@@ -960,12 +961,12 @@ TEST(FMaterialGraphPersistenceTests, PostProcessCompilesStoredRootModeAcrossDoma
 	Reference->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 	ASSERT_TRUE(Reference->SetMaterialConfiguration(Effect));
 	ASSERT_TRUE(CompileGraphAndWait(*Reference));
-	const auto DefaultEffect = Reference->GetGameThreadShaderMap()->MaterialIdentity;
+	const auto DefaultEffect = Durin::Testing::StageCodeHashes(*Reference->GetGameThreadShaderMap());
 	FMaterialRootInputs ReferenceInputs;
 	ReferenceInputs.Get(Emissive) = Roots.Get(Emissive);
 	ASSERT_TRUE(Reference->SetMaterialExpressions({}, ReferenceInputs));
 	ASSERT_TRUE(CompileGraphAndWait(*Reference));
-	const auto IndividualEffect = Reference->GetGameThreadShaderMap()->MaterialIdentity;
+	const auto IndividualEffect = Durin::Testing::StageCodeHashes(*Reference->GetGameThreadShaderMap());
 	ASSERT_NE(IndividualEffect, DefaultEffect);
 	auto* LoadedCall = Cast<DMaterialExpressionFunctionCall>(Hidden.Connection.Expression.Get());
 	ASSERT_TRUE(LoadedCall);
@@ -981,13 +982,13 @@ TEST(FMaterialGraphPersistenceTests, PostProcessCompilesStoredRootModeAcrossDoma
 		ReferenceInputs.Get(Emissive).Connection = {Glow.Get()};
 		ASSERT_TRUE(Reference->SetMaterialExpressions(std::array<DMaterialExpression*, 1>{Glow.Get()}, ReferenceInputs));
 		ASSERT_TRUE(CompileGraphAndWait(*Reference));
-		ASSERT_NE(Reference->GetGameThreadShaderMap()->MaterialIdentity, IndividualEffect);
+		ASSERT_NE(Durin::Testing::StageCodeHashes(*Reference->GetGameThreadShaderMap()), IndividualEffect);
 		ASSERT_TRUE(CompileGraphAndWait(*Material));
-		EXPECT_EQ(Material->GetGameThreadShaderMap()->MaterialIdentity, Reference->GetGameThreadShaderMap()->MaterialIdentity);
+		EXPECT_EQ(Durin::Testing::StageCodeHashes(*Material->GetGameThreadShaderMap()), Durin::Testing::StageCodeHashes(*Reference->GetGameThreadShaderMap()));
 		Tests::FTestEditorTransactorOwner History;
 		Graph->GetSchema().BreakPinLinks(Testing::ResolvePin(*Graph, PackedPin));
 		ASSERT_TRUE(CompileGraphAndWait(*Material));
-		EXPECT_EQ(Material->GetGameThreadShaderMap()->MaterialIdentity, DefaultEffect);
+		EXPECT_EQ(Durin::Testing::StageCodeHashes(*Material->GetGameThreadShaderMap()), DefaultEffect);
 		ASSERT_TRUE(History->Undo());
 		EXPECT_TRUE(Material->GetExpressionInputForProperty(PackedPin)->IsConnected());
 	}
@@ -1003,7 +1004,7 @@ TEST(FMaterialGraphPersistenceTests, PostProcessCompilesStoredRootModeAcrossDoma
 	ASSERT_TRUE(LoadedCall);
 	LoadedCall->Function = nullptr;
 	ASSERT_TRUE(CompileGraphAndWait(*Material));
-	EXPECT_EQ(Material->GetGameThreadShaderMap()->MaterialIdentity, IndividualEffect);
+	EXPECT_EQ(Durin::Testing::StageCodeHashes(*Material->GetGameThreadShaderMap()), IndividualEffect);
 	LoadedCall->Function = SavedFunction.Get();
 	ASSERT_TRUE(Material->SetMaterialConfiguration({}));
 	ASSERT_TRUE(MaterialEditing::SetUseMaterialAttributes(*Material, true, false));
@@ -1028,7 +1029,7 @@ TEST(FMaterialGraphPersistenceTests, PostProcessCompilesStoredRootModeAcrossDoma
 	}
 	LoadedCall->Function = SavedFunction.Get();
 	ASSERT_TRUE(CompileGraphAndWait(*Material));
-	EXPECT_EQ(Material->GetGameThreadShaderMap()->MaterialIdentity, Original);
+	EXPECT_EQ(Durin::Testing::StageCodeHashes(*Material->GetGameThreadShaderMap()), Original);
 	SavedFunction.Reset();
 	ASSERT_TRUE(Testing::EnsurePackageNotResident(MaterialPath, EAssetPackageUnloadPolicy::DiscardUnsaved));
 	ASSERT_TRUE(Testing::EnsurePackageNotResident(FunctionPath));
@@ -1221,7 +1222,7 @@ static void CheckSceneInputRoundTrip(EMaterialSceneTextureId Id, bool Legacy = f
 	ASSERT_TRUE(Material->SetMaterialConfiguration(Configuration));
 	ASSERT_TRUE(Material->CompileEdits());
 	ASSERT_TRUE(Material->GetGameThreadShaderMap());
-	EXPECT_NE(Material->GetGameThreadShaderMap()->MaterialIdentity, Before->MaterialIdentity);
+	EXPECT_NE(Durin::Testing::StageCodeHashes(*Material->GetGameThreadShaderMap()), Durin::Testing::StageCodeHashes(*Before));
 	ASSERT_TRUE(SavePackage(Material->GetPackage()));
 	ASSERT_TRUE(UnloadPackage(Path)); CollectGarbage(EObjectFlags::Standalone);
 }
@@ -1284,7 +1285,7 @@ TEST(FMaterialGraphPersistenceTests, ConfigurationsAndParameterValuesSurviveHist
 	Configurations[3].Properties.ShadingModel=EMaterialShadingModel::Unlit;
 	Configurations[3].Properties.BlendableLocation = EBlendableLocation::BL_SceneColorBeforeBloom;
 	Configurations[3].Properties.BlendablePriority = -7;
-	std::vector<FXxHash128> Identities;
+	std::vector<std::vector<FXxHash128>> Identities;
 	for (uint32 Index=0;Index<Configurations.size();++Index)
 	{
 		SCOPED_TRACE(Index);
@@ -1301,7 +1302,7 @@ TEST(FMaterialGraphPersistenceTests, ConfigurationsAndParameterValuesSurviveHist
 			EXPECT_TRUE(Changes.back().Has(EMaterialGraphChange::RootInputs));
 			ASSERT_TRUE(Transactions->Undo()); EXPECT_EQ(Material->GetDomain(),Previous.Domain); EXPECT_EQ(Material->GetStaticProperties(),Previous.Properties);
 			ASSERT_TRUE(Material->CompileEdits()); ASSERT_TRUE(Material->GetGameThreadShaderMap());
-			EXPECT_EQ(Material->GetGameThreadShaderMap()->MaterialIdentity,Identities.back());
+			EXPECT_EQ(Durin::Testing::StageCodeHashes(*Material->GetGameThreadShaderMap()),Identities.back());
 			ASSERT_TRUE(Transactions->Redo());
 		}
 		Material->GetGraphChanges().Unsubscribe(Subscription);
@@ -1316,7 +1317,7 @@ TEST(FMaterialGraphPersistenceTests, ConfigurationsAndParameterValuesSurviveHist
 		EXPECT_EQ(Material->GetMaterialContentRevision(), Revision);
 		ASSERT_TRUE(Material->CompileEdits()) << FormatMaterialProgramDiagnostics(Material->GetMaterialCompileDiagnostics());
 		const auto Program=Material->GetGameThreadShaderMap(); ASSERT_TRUE(Program);
-		EXPECT_FALSE(std::ranges::contains(Identities,Program->MaterialIdentity)); Identities.push_back(Program->MaterialIdentity);
+		EXPECT_FALSE(std::ranges::contains(Identities,Durin::Testing::StageCodeHashes(*Program))); Identities.push_back(Durin::Testing::StageCodeHashes(*Program));
 		EXPECT_EQ(Program->CompilationOutput.Domain,Configurations[Index].Domain);
 		const auto OriginalRevision=Material->GetMaterialContentRevision();
 		Material->SetEditCompileMode(EMaterialEditCompileMode::Immediate);
@@ -1385,7 +1386,7 @@ TEST(FMaterialGraphPersistenceTests, ConfigurationsAndParameterValuesSurviveHist
 	FAssetCompilingManager::Get().FinishCompilationForObject(*Material);
 	EXPECT_EQ(Material->GetMaterialContentRevision(),ImmediateRevision+1);
 	EXPECT_EQ(Notifications,1u); Material->GetGraphChanges().Unsubscribe(Subscription);
-	ASSERT_TRUE(Material->GetGameThreadShaderMap()); EXPECT_EQ(Material->GetGameThreadShaderMap()->MaterialIdentity,Identities.front());
+	ASSERT_TRUE(Material->GetGameThreadShaderMap()); EXPECT_EQ(Durin::Testing::StageCodeHashes(*Material->GetGameThreadShaderMap()),Identities.front());
 	ASSERT_TRUE(SavePackage(Material->GetPackage()));
 	ASSERT_TRUE(UnloadPackage(Path)); CollectGarbage(EObjectFlags::Standalone);
 }

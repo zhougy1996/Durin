@@ -210,7 +210,7 @@ TEST(FMaterialPackageTests, TypedExpressionsRoundTripDuplicateAndRejectMalformed
 	Testing::FTestMaterialExpressionGraph Authored;
 	auto& WorldPosition = Authored.Add(MIR::EExternal::WorldPosition,
 		EMaterialProgramValueType::Float3, {}, {}, {});
-	auto& Transform = Authored.Add(MIR::FTransform{MIR::ETransform::TransformPosition, {}},
+	auto& Transform = Authored.Add(MIR::ETransform::TransformPosition,
 		EMaterialProgramValueType::Float3, {Testing::MakeLink(WorldPosition)}, {}, {});
 	auto* TransformPosition = Cast<DMaterialExpressionTransformPosition>(&Transform);
 	ASSERT_NE(TransformPosition, nullptr);
@@ -219,7 +219,7 @@ TEST(FMaterialPackageTests, TypedExpressionsRoundTripDuplicateAndRejectMalformed
 	Authored.Outputs.Get(EMaterialProperty::MP_WorldPositionOffset).SetConstant({1.f, 2.f, 3.f});
 	const auto Time = Testing::MakeLink(Authored.Add(MIR::EExternal::Time,
 		EMaterialProgramValueType::Float, {}, {}, {}));
-	Authored.Outputs.Get(EMaterialProperty::MP_EmissiveColor) = Testing::MakeLink(Authored.Add(MIR::FVertexInterpolator{},
+	Authored.Outputs.Get(EMaterialProperty::MP_EmissiveColor) = Testing::MakeLink(Authored.Add(MIR::EValueKind::VertexInterpolator,
 		EMaterialProgramValueType::Float3, {Time}, {}, {}));
 	std::ranges::reverse(Authored.Expressions);
 	const auto LabelId = Authored.Expressions.front()->Id;
@@ -607,25 +607,25 @@ TEST(FMaterialPackageTests, AuthoredGraphVersionsLoadAfterRestartAndFunctionsDup
 	Testing::FTestMaterialExpressionGraph Graph;
 
 	using Type = EMaterialProgramValueType;
-	auto& Source = Graph.Add(MIR::FConstant{}, Type::Float3, {}, {}, {2, 3, 4});
-	auto& Power = static_cast<DMaterialExpressionPow&>(Graph.Add(MIR::FOperator{MIR::EOperator::Pow}, Type::Float3, {{&Source}}, {}, {}));
+	auto& Source = Graph.Add(MIR::EValueKind::Constant, Type::Float3, {}, {}, {2, 3, 4});
+	auto& Power = static_cast<DMaterialExpressionPow&>(Graph.Add(MIR::EOperator::Pow, Type::Float3, {{&Source}}, {}, {}));
 	Power.ConstExponent = 3.f;
-	auto& Mod = Graph.Add(MIR::FOperator{MIR::EOperator::Fmod}, Type::Float3, {{&Power}, {&Source}}, {}, {});
-	auto& Step = static_cast<DMaterialExpressionStep&>(Graph.Add(MIR::FOperator{MIR::EOperator::Step}, Type::Float3, {{&Mod}}, {}, {}));
+	auto& Mod = Graph.Add(MIR::EOperator::Fmod, Type::Float3, {{&Power}, {&Source}}, {}, {});
+	auto& Step = static_cast<DMaterialExpressionStep&>(Graph.Add(MIR::EOperator::Step, Type::Float3, {{&Mod}}, {}, {}));
 	Step.ConstX = .75f;
 	std::vector<FGuid> UnaryIds;
-	for (const auto Opcode : {MIR::FOperator{MIR::EOperator::OneMinus}, MIR::FOperator{MIR::EOperator::Absolute}, MIR::FOperator{MIR::EOperator::Sqrt}, MIR::FOperator{MIR::EOperator::Exp}, MIR::FOperator{MIR::EOperator::Log},
-		MIR::FOperator{MIR::EOperator::Floor}, MIR::FOperator{MIR::EOperator::Ceil}, MIR::FOperator{MIR::EOperator::Round}, MIR::FOperator{MIR::EOperator::Frac}, MIR::FOperator{MIR::EOperator::Sign}, MIR::FOperator{MIR::EOperator::Saturate}, MIR::FOperator{MIR::EOperator::Normalize}})
+	for (const auto Opcode : {MIR::EOperator::OneMinus, MIR::EOperator::Absolute, MIR::EOperator::Sqrt, MIR::EOperator::Exp, MIR::EOperator::Log,
+		MIR::EOperator::Floor, MIR::EOperator::Ceil, MIR::EOperator::Round, MIR::EOperator::Frac, MIR::EOperator::Sign, MIR::EOperator::Saturate, MIR::EOperator::Normalize})
 		UnaryIds.push_back(Graph.Add(Opcode, Type::Float3, {{&Source}}, {}, {}).Id);
-	auto& Sine = static_cast<DMaterialExpressionSine&>(Graph.Add(MIR::FOperator{MIR::EOperator::Sine}, Type::Float3, {{&Source}}, {}, {}));
-	auto& Cosine = static_cast<DMaterialExpressionCosine&>(Graph.Add(MIR::FOperator{MIR::EOperator::Cosine}, Type::Float3, {{&Source}}, {}, {}));
+	auto& Sine = static_cast<DMaterialExpressionSine&>(Graph.Add(MIR::EOperator::Sine, Type::Float3, {{&Source}}, {}, {}));
+	auto& Cosine = static_cast<DMaterialExpressionCosine&>(Graph.Add(MIR::EOperator::Cosine, Type::Float3, {{&Source}}, {}, {}));
 	Sine.Period = 4.f;
 	Cosine.Period = 0.f;
 	const std::array ProductIds{
-		Graph.Add(MIR::FOperator{MIR::EOperator::Dot}, Type::Float, {{&Sine}, {&Cosine}}, {}, {}).Id,
-		Graph.Add(MIR::FOperator{MIR::EOperator::Cross}, Type::Float3, {{&Sine}, {&Cosine}}, {}, {}).Id,
-		Graph.Add(MIR::FOperator{MIR::EOperator::Distance}, Type::Float, {{&Sine}, {&Cosine}}, {}, {}).Id};
-	const auto LengthId = Graph.Add(MIR::FOperator{MIR::EOperator::Length}, Type::Float, {{&Cosine}}, {}, {}).Id;
+		Graph.Add(MIR::EOperator::Dot, Type::Float, {{&Sine}, {&Cosine}}, {}, {}).Id,
+		Graph.Add(MIR::EOperator::Cross, Type::Float3, {{&Sine}, {&Cosine}}, {}, {}).Id,
+		Graph.Add(MIR::EOperator::Distance, Type::Float, {{&Sine}, {&Cosine}}, {}, {}).Id};
+	const auto LengthId = Graph.Add(MIR::EOperator::Length, Type::Float, {{&Cosine}}, {}, {}).Id;
 	const auto SineId = Sine.Id;
 	const auto CosineId = Cosine.Id;
 	const auto StepId = Step.Id;

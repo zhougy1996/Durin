@@ -1,9 +1,10 @@
 #include "Materials/MaterialAttributeDefinitionMap.h"
 #include "Materials/MaterialProgramCompiler.h"
+#include "MaterialIRBuilder.h"
 
 namespace Durin
 {
-	MIR::FModule::FModule()
+	MIR::FModuleRoots::FModuleRoots()
 	{
 		const auto AddRoot = [&](const FMaterialAttributeDefinition& Definition) {
 			AttributeRoots.push_back({.AttributeID = Definition.AttributeID,
@@ -11,12 +12,11 @@ namespace Durin
 				.Literal = Definition.DefaultValue});
 		};
 		for (const auto& Definition : FMaterialAttributeDefinitionMap::GetDefinitions()) AddRoot(Definition);
-
 	}
-	auto MIR::FModule::GetAttribute(EMaterialProperty Property) const -> const FAttributeRoot&
+	auto MIR::FModuleRoots::Attribute(EMaterialProperty Property) -> FAttributeRoot&
 	{
 		auto ID = FMaterialAttributeDefinitionMap::GetID(Property);
-		for (const auto& Root : AttributeRoots) if (Root.AttributeID == ID) return Root;
+		for (auto& Root : AttributeRoots) if (Root.AttributeID == ID) return Root;
 		check(false);
 		return AttributeRoots.front();
 	}

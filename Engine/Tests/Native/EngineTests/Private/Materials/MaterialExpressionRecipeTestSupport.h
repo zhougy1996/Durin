@@ -80,9 +80,8 @@ namespace Durin::Testing
 			std::span<const FMaterialParameterDefinition> Definitions = {}) -> DMaterialExpression&
 		{
 			const auto Is = [&]<class U>(const U& Pattern) {
-				if constexpr (std::same_as<T, EAuthoring> && std::same_as<U, EAuthoring>) return Opcode == Pattern;
-				else if constexpr (std::same_as<T, EAuthoring> || std::same_as<U, EAuthoring>) return false;
-				else return MIR::Matches(Opcode, Pattern);
+				if constexpr (std::same_as<T, U>) return Opcode == Pattern;
+				else return false;
 			};
 			DMaterialExpression* Expression = nullptr;
 			if (Is(MIR::EParameter::Parameter) || Is(MIR::EParameter::TextureParameter)
@@ -107,7 +106,7 @@ namespace Durin::Testing
 				Cast<DMaterialExpressionParameter>(Expression)->Metadata = {Definition->Id, Definition->Name, Definition->DisplayName,
 					Definition->GroupName, Definition->SortOrder, Definition->Presentation};
 			}
-			else if (Is(MIR::FConstant{}))
+			else if (Is(MIR::EValueKind::Constant))
 			{
 				if (Type == EMaterialProgramValueType::Float) { auto* E = NewObject<DMaterialExpressionScalarConstant>(); E->Value = Literal.X; Expression = E; }
 				if (Type == EMaterialProgramValueType::Float2) { auto* E = NewObject<DMaterialExpressionVector2Constant>(); E->Value = {Literal.X, Literal.Y}; Expression = E; }
@@ -244,7 +243,7 @@ namespace Durin::Testing
 				{
 					Expression = NewObject<DMaterialExpressionInstanceCustomData>(); break;
 				}
-				else if (Is(MIR::FVertexInterpolator{}))
+				else if (Is(MIR::EValueKind::VertexInterpolator))
 				{
 					Expression = NewObject<DMaterialExpressionVertexInterpolator>(); break;
 				}
@@ -320,7 +319,7 @@ namespace Durin::Testing
 				{
 					Expression = NewObject<DMaterialExpressionSubtract>(); break;
 				}
-				else if (Is(MIR::FSwizzle{}))
+				else if (Is(MIR::EValueKind::Swizzle))
 				{
 					{
 					auto* Mask = NewObject<DMaterialExpressionComponentMask>();

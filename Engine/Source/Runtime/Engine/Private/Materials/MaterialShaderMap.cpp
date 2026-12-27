@@ -1,7 +1,6 @@
 #include "MaterialCompileTypes.h"
 #include "Materials/MaterialShaderMap.h"
 #include "Materials/MaterialProgramCompiler.h"
-#include "MaterialTranslatedProgram.h"
 #include "Materials/Material.h"
 #include "Shader/MaterialShader.h"
 #include "Shader/ShaderData.h"
@@ -61,6 +60,27 @@ namespace Durin
 			if (const auto* Name = CompilationOutput.UniformExpressionSet.ActiveParameters[Index].Id.GetName(); Name && *Name == Info.Name) return Index;
 		return {};
 	}
+	auto FMaterialShaderMap::CanBlendPostProcessPrograms(const FMaterialShaderMap* A, const FMaterialShaderMap* B) -> bool
+	{
+		if (!A || !B || !A->ShaderContent || !B->ShaderContent || !A->ShaderMapId.IsValid() || !B->ShaderMapId.IsValid()
+			|| A->CompilationOutput.Domain != EMaterialDomain::PostProcess || B->CompilationOutput.Domain != EMaterialDomain::PostProcess)
+			return false;
+		if (A->ShaderMapId == B->ShaderMapId) return true;
+		const auto& Left = A->GetCompilationOutput();
+		const auto& Right = B->GetCompilationOutput();
+		if (A->Target != B->Target || A->RequiredEntries != B->RequiredEntries
+			|| CanonicalizeMaterialShaderProperties(Left.StaticProperties) != CanonicalizeMaterialShaderProperties(Right.StaticProperties)
+			|| Left.UniformExpressionSet.Layout != Right.UniformExpressionSet.Layout
+			|| Left.UniformExpressionSet.CollectionLayouts != Right.UniformExpressionSet.CollectionLayouts)
+			return false;
+		const auto* X = A->ShaderContent->GetResource();
+		const auto* Y = B->ShaderContent->GetResource();
+		if (X->GetNumShaders() != Y->GetNumShaders()) return false;
+		for (uint32 Index = 0; Index < X->GetNumShaders(); ++Index)
+			if (X->GetStage(Index).GetCodeHash() != Y->GetStage(Index).GetCodeHash()) return false;
+		return true;
+	}
+
 	auto FMaterialShaderMap::GetShaderMapId() const -> FMaterialShaderMapId
 	{
 		return ShaderMapId;
@@ -79,7 +99,6 @@ namespace Durin
 		std::mutex CacheMutex;
 		constexpr uint64 MaxMapBytes = 8ull * 1024 * 1024;
 		constexpr uint64 MaxCacheBytes = 256ull * 1024 * 1024;
-		// Equivalent raw requests can share a final map. Retain the most recent source remap.
 		struct FRetainedEntry {
 			std::shared_ptr<const FMaterialShaderMap> Map;
 			uint64 MapBytes;
@@ -87,37 +106,7 @@ namespace Durin
 		std::unordered_map<FMaterialShaderMapId, FRetainedEntry> Programs;
 		std::deque<FMaterialShaderMapId> Order;
 		uint64 Bytes = 0;
-	}
-	namespace
-	{
-		auto TranslationBytes(const FMaterialProgramTranslationData* Translation) -> uint64
-		{
-			if (!Translation) return 0;
-			const auto& IR = Translation->IR;
-			uint64 Bytes = sizeof(*Translation) + IR.GetValues().size() * sizeof(std::shared_ptr<const MIR::FValue>)
-				+ (IR.GetAttributeRoots().capacity() + IR.GetCustomOutputRoots().capacity()) * sizeof(MIR::FModule::FAttributeRoot);
-			for (const auto& Node : IR.GetValues().View())
-			{
-				Bytes += Node.GetSize();
-				if (const auto* Parameter = Node.As<MIR::FParameter>()) Bytes += Parameter->GetName().capacity();
-			}
-			const auto& Evaluation = Translation->Evaluation;
-			Bytes += (Evaluation.LiveNodes.capacity() + Evaluation.VertexNodes.capacity()) * sizeof(uint32)
-				+ Evaluation.Interpolators.capacity() * sizeof(FLinkedMaterialEvaluation::FInterpolator);
-			const auto EntryBytes = [](const FLinkedMaterialEntry& Entry) {
-				const auto& Q = Entry.Requirements;
-				return Entry.Nodes.capacity() * sizeof(uint32)
-					+ (Entry.AttributeRoots.capacity() + Entry.CustomOutputRoots.capacity()) * sizeof(MIR::FModule::FAttributeRoot)
-					+ (Q.AttributeIDs.capacity() + Q.CollectionIDs.capacity()) * sizeof(FGuid)
-					+ Q.ParameterIDs.capacity() * sizeof(FMaterialFieldKey)
-					+ Q.ResourceIndices.capacity() * sizeof(uint16) + Q.SceneTextures.capacity() * sizeof(FMaterialSceneTextureRequirement)
-					+ Q.Interpolators.capacity() * sizeof(FMaterialValueSemantics);
-			};
-			Bytes += EntryBytes(Evaluation.WholePixel);
-			for (const auto& [Variant, Entry] : Evaluation.Entries)
-				Bytes += sizeof(Variant) + Variant.ShaderType.capacity() + Variant.VertexFactoryType.capacity() + sizeof(Entry) + EntryBytes(Entry);
-			return Bytes;
-		}
+
 		auto CollectionBytes(std::span<const FMaterialParameterCollectionLayout> Collections) -> uint64
 		{
 			uint64 Bytes = 0;
@@ -129,7 +118,7 @@ namespace Durin
 
 	auto FMaterialShaderMap::GetRetainedBytes() const -> uint64
 	{
-		uint64 Size = sizeof(*this) + CompilerIdentity.capacity() + TranslationBytes(TranslationData.get())
+		uint64 Size = sizeof(*this) + CompilerIdentity.capacity()
 			+ CollectionBytes(CompilationOutput.UniformExpressionSet.CollectionLayouts)
 			+ CompilationOutput.UniformExpressionSet.ActiveParameters.capacity() * sizeof(FMaterialCompilerParameterDeclaration)
 			+ CompilationOutput.UniformExpressionSet.Layout.Fields.capacity() * sizeof(FMaterialRenderField) + CompiledShaders.capacity() * sizeof(FMaterialCompiledShader);
@@ -175,20 +164,14 @@ namespace Durin
 		return Found == Programs.end() ? nullptr : Found->second.Map;
 	}
 
-	auto FMaterialShaderMap::Register(std::shared_ptr<const FMaterialShaderMap> ShaderMap, bool Replace)
+	auto FMaterialShaderMap::Register(std::shared_ptr<const FMaterialShaderMap> ShaderMap)
 		-> std::shared_ptr<const FMaterialShaderMap>
 	{
 		if (!ShaderMap || !ShaderMap->ShaderMapId.IsValid() || !ShaderMap->ShaderContent) return {};
-		const auto Size = ShaderMap->GetRetainedBytes(); if (Size > MaxMapBytes) return ShaderMap;
+		const auto Size = ShaderMap->GetRetainedBytes();
 		std::lock_guard Lock(CacheMutex);
-		const auto Found = Programs.find(ShaderMap->ShaderMapId);
-		if (Found != Programs.end()) {
-			// The same process can load stripped packages and author the same shader ID.
-			// Keep one resident entry and preserve the data required by its current consumer.
-			const auto& Resident = Found->second.Map;
-			if (!Replace && ShaderMap->HasAuthoredTranslation() == Resident->HasAuthoredTranslation()) return Resident;
-			Bytes -= Found->second.MapBytes; Programs.erase(Found); std::erase(Order, ShaderMap->ShaderMapId);
-		}
+		if (const auto Found = Programs.find(ShaderMap->ShaderMapId); Found != Programs.end()) return Found->second.Map;
+		if (Size > MaxMapBytes) return ShaderMap;
 		while (!Order.empty() && (Programs.size() >= 128 || Bytes + Size > MaxCacheBytes)) {
 			const auto Old = Order.front(); Order.pop_front(); Bytes -= Programs.at(Old).MapBytes; Programs.erase(Old);
 		}

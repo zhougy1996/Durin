@@ -69,18 +69,10 @@ namespace Durin
 
 	// Detached facts derived from one owner's currently accepted program. This is
 	// a value snapshot: it never retains the material or compiler result.
-	enum class EMaterialProgramStatisticsState : uint8
-	{
-		Absent,
-		Current,
-		LastKnownGood,
-	};
-
 	struct FMaterialProgramStatistics
 	{
-		EMaterialProgramStatisticsState State = EMaterialProgramStatisticsState::Absent;
 		FMaterialShaderMapId ProgramIdentity;
-		uint64 LiveValueCount = 0;
+		std::optional<uint32> LiveValueCount;
 		uint64 ActiveParameterCount = 0;
 		uint64 UniformPayloadBytes = 0;
 		uint64 TextureCount = 0;

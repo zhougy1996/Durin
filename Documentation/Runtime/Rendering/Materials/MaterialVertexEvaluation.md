@@ -40,7 +40,7 @@ bounds for visibility and shadow culling.
 ## Compilation and execution
 
 MIR keeps WPO as a separate vertex root. Selected vertex entries contribute
-WPO to the active layout and program identity. Pixel evaluation stops at each
+WPO to the active layout and generated vertex source. Pixel evaluation stops at each
 explicit interpolator. Its first live use allocates a shared varying slot.
 Vertex entries evaluate the source of each slot alongside WPO. Traversal
 preserves operand order and tracks stage use independently. Shared expressions may
@@ -48,7 +48,10 @@ execute separately when both stages consume them.
 
 Accepted programs contain the exact declared geometry/Pass stage set, selected
 from four fragment entries and `VertexMain`/`SplineVertexMain`. Direct and
-indirect drawing share those geometry entries. Stage artifacts share independently through ShaderBuild;
+indirect drawing share those geometry entries. A pixel-only edit can reuse
+cached vertex products when the effective vertex requests stay identical.
+A change to a shared varying or uniform layout can invalidate both stages.
+ShaderBuild checks each request independently. For the key and entry rules,
 see [shader stage selection and sharing](MaterialShaderStages.md). Registered Shader types and VF descriptions own executable selection and
 geometry source imports. The immutable source capture remains conservative;
 [Shader/VF stage contracts](MaterialShaderStages.md) owns this boundary and its

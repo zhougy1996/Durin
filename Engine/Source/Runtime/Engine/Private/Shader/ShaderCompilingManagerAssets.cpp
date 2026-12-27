@@ -159,7 +159,7 @@ namespace Durin
 				{
 					Resource->GameThreadCompilingShaderMapId = 0;
 					Resource->PendingShaderMapLayout.reset();
-					Resource->GraphCapture.reset();
+					Resource->PendingGraphCapture.reset();
 					Resource->Outcome = EMaterialCompileState::Canceled;
 				}
 				Compilation->CompilingMaterialDependencies.clear();

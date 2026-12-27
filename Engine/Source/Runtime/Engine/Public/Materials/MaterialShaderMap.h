@@ -36,7 +36,6 @@ namespace Durin
 	namespace DerivedData { class FRequestOwner; }
 	struct FMaterialGraphCapture;
 
-	struct FMaterialProgramTranslationData;
 
 	struct FMaterialCompilerDependency
 	{
@@ -145,13 +144,7 @@ namespace Durin
 	{
 		FShaderCode Stage;
 		FMaterialShaderVariant Variant;
-		FXxHash128 DependencyHash{};
-		FXxHash128 InputHash{};
 	};
-
-	ENGINE_API auto ValidateMaterialCompilationOutput(const FMaterialCompilationOutput& Output,
-		const FShaderTargetIdentity& Target, std::span<const FMaterialCompiledShader> Stages)
-		-> FMaterialLayoutValidationResult;
 
 	// Only these fields cross the publication boundary.
 	struct FMaterialShaderMapContent
@@ -165,8 +158,7 @@ namespace Durin
 		FShaderTargetIdentity Target;
 		uint32 PassContractVersion = MaterialPassContractVersion;
 		FMaterialShaderEntrySet RequiredEntries;
-		std::shared_ptr<const FMaterialProgramTranslationData> TranslationData;
-		FXxHash128 MaterialIdentity{};
+		std::optional<uint32> LiveValueCount;
 		// Elapsed seconds for this map's shader-job stage; retained hits reuse this value.
 		float CompileTime = 0;
 	private:
@@ -184,7 +176,6 @@ namespace Durin
 		ENGINE_API FMaterialShaderMap(const FMaterialShaderMap& Other);
 		auto operator=(const FMaterialShaderMap&) -> FMaterialShaderMap& = delete;
 		auto GetCompilationOutput() const -> const FMaterialCompilationOutput& { return CompilationOutput; }
-		auto HasAuthoredTranslation() const -> bool { return TranslationData != nullptr; }
 
 		// Pass processors supply their selected shader type. Shared vertex entries serve multiple passes.
 		auto FindCompiledShader(const FMaterialShaderVariant& Variant) const -> const FMaterialCompiledShader*
@@ -203,12 +194,13 @@ namespace Durin
 		ENGINE_API auto IsComplete(const FMaterialShaderEntrySet& Required) const -> bool;
 		ENGINE_API auto CollectPSOPrecacheData(const FMaterialPSOPrecacheParams& Params) const -> std::vector<FPSOPrecacheData>;
 		ENGINE_API auto FindParameterField(const FMaterialParameterInfo& Info) const -> std::optional<uint32>;
+		ENGINE_API static auto CanBlendPostProcessPrograms(const FMaterialShaderMap* A, const FMaterialShaderMap* B) -> bool;
 		ENGINE_API auto GetShaderMapId() const -> FMaterialShaderMapId;
 		// Looks up a resident map. An invalid or evicted ID returns null.
 		ENGINE_API static auto FindId(FMaterialShaderMapId Identity) -> std::shared_ptr<const FMaterialShaderMap>;
 		// Returns the map to use, including when residency limits prevent retention.
 		// An absent map or invalid ID returns null.
-		ENGINE_API static auto Register(std::shared_ptr<const FMaterialShaderMap> ShaderMap, bool Replace = false)
+		ENGINE_API static auto Register(std::shared_ptr<const FMaterialShaderMap> ShaderMap)
 			-> std::shared_ptr<const FMaterialShaderMap>;
 		ENGINE_API static auto ClearCache() -> void;
 		ENGINE_API auto GetRetainedBytes() const -> uint64;
@@ -227,10 +219,9 @@ namespace Durin
 		// Lookup, registration and attachment share the manager lock with publication.
 		static auto FindCompiling(FMaterialShaderMapId Id) -> std::shared_ptr<FMaterialShaderMap>;
 		static auto AcquireCompilingId(const std::shared_ptr<FMaterialShaderMap>& Map) -> void;
-		auto CanReuseTranslation(const FMaterialGraphCapture& Capture, const FMaterialCompilerEnvironment& Environment,
-			const FMaterialShaderMapLayout& Layout) const -> bool;
-		static auto Compile(const std::shared_ptr<FMaterialShaderMap>& Map, const FMaterialCompilerEnvironment& Environment,
-			std::shared_ptr<const FMaterialShaderMapLayout> Selection, const FMaterialShaderMap* Previous) -> void;
+		static auto Compile(const std::shared_ptr<FMaterialShaderMap>& Map, const FMaterialGraphCapture& Capture,
+			const FMaterialCompilerEnvironment& Environment,
+			std::shared_ptr<const FMaterialShaderMapLayout> Selection) -> void;
 		auto CompleteCompilation(EMaterialProgramStatus Status) -> void;
 
 		// The manager holds this map until the last consumer detaches and all callbacks drain.
@@ -238,7 +229,6 @@ namespace Durin
 		std::vector<std::shared_ptr<FMaterial>> CompilingMaterialDependencies;
 		std::unique_ptr<DerivedData::FRequestOwner> Owner;
 		std::shared_ptr<FShaderBuildHandle> ShaderJobs;
-		std::shared_ptr<const FMaterialGraphCapture> CompileInput;
 		std::shared_ptr<const FMaterialShaderMap> FinalizedShaderMap;
 		std::vector<FMaterialProgramDiagnostic> CompileDiagnostics;
 		std::atomic_bool bCanceled = false;

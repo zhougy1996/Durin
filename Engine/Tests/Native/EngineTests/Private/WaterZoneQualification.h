@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../../MaterialTestCompilation.h"
 #include "NativeDerivedDataCacheEnvironment.h"
 #include "NativeTestEnvironments.h"
 #include "NativeTaskEnvironment.h"
@@ -19,7 +20,6 @@
 #include "DObject/DObjectGlobals.h"
 #include "GeometryDepthCaptureTestSupport.h"
 #include "LightSceneTestSupport.h"
-#include "Materials/MaterialTranslation.h"
 #include "Materials/MaterialInterface.h"
 #include "Materials/ObjectCacheContext.h"
 #include "Materials/MaterialInstance.h"
@@ -114,10 +114,10 @@ static auto QualifyWaterZone(Durin::ERHIBackend Backend) -> void
 			}
 		}
 		EXPECT_GT(Calls, 0u);
-		auto Translation = MaterialBuildPrivate::TranslateMaterialInput(Input);
+		auto Translation = Durin::Testing::TranslateMaterial(Input);
 		ASSERT_TRUE(Translation);
 		bool Vertex = false, Pixel = false;
-		for (const auto& Job : MakeMaterialShaderStageRequests(Translation))
+		for (const auto& Job : Durin::Testing::InspectStageRequests(Translation))
 		{
 			const bool UsesWaves = Job.Source.contains("WaterData[waterBodyIndex]");
 			if (Job.EntryPoints.front() == "VertexMain") Vertex |= UsesWaves;

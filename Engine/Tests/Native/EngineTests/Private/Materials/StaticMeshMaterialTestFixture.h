@@ -41,7 +41,7 @@ namespace
 		const FMaterialParameterDefinition Alpha{.Id = GetPBRParameterId("Opacity"), .Name = "Opacity",
 			.Value = FMaterialParameterValue::MakeScalar(1)};
 		Testing::FTestMaterialExpressionGraph Graph;
-		const MIR::FParameter Parameter{MIR::EParameter::Parameter, {}};
+		constexpr auto Parameter = MIR::EParameter::Parameter;
 		auto& Color = Graph.Add(Parameter, EMaterialProgramValueType::Float3, {}, BaseColor.Id, {}, std::span(&BaseColor, 1));
 		auto& Opacity = Graph.Add(Parameter, EMaterialProgramValueType::Float, {}, Alpha.Id, {}, std::span(&Alpha, 1));
 		Graph.Outputs.Get(EMaterialProperty::MP_BaseColor) = Testing::MakeLink(Color);

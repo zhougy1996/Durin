@@ -411,32 +411,32 @@ namespace
 				FMaterialParameterValue::MakeScalar(2.0f))};
 		const FGuid RustAmountId = Definitions[5].Id;
 		Testing::FTestMaterialExpressionGraph Graph;
-		auto Add = [&](MIR::FOperationView Opcode, EMaterialProgramValueType Type,
+		auto Add = [&](auto Opcode, EMaterialProgramValueType Type,
 			std::vector<FMaterialExpressionInput> Inputs = {}, FGuid ParameterId = {}) {
 			return Testing::MakeLink(Graph.Add(Opcode, Type, std::move(Inputs), ParameterId, {}, Definitions));
 		};
 		auto Swizzle = [&](FMaterialExpressionInput Input,
 			EMaterialProgramValueType Type, std::initializer_list<uint8> Channels) {
-			const auto Result = Add(MIR::FSwizzle{}, Type, {Input});
+			const auto Result = Add(MIR::EValueKind::Swizzle, Type, {Input});
 			std::array<bool, 4> Selected{};
 			for (uint8 Channel : Channels) Selected.at(Channel) = true;
 			Cast<DMaterialExpressionComponentMask>(Graph.Expressions.back().Get())->SetChannels(Selected);
 			return Result;
 		};
-		const auto Channel = Add(MIR::FConstant{},
+		const auto Channel = Add(MIR::EValueKind::Constant,
 			EMaterialProgramValueType::Float);
 		const auto UV = Add(MIR::EExternal::UVChannel,
 			EMaterialProgramValueType::Float2, {Channel});
-		const auto Tiling = Add(MIR::FParameter{MIR::EParameter::Parameter, {}},
+		const auto Tiling = Add(MIR::EParameter::Parameter,
 			EMaterialProgramValueType::Float, {}, Definitions[6].Id);
 		const auto Tiling2 = Add(MIR::EComposite::Splat2,
 			EMaterialProgramValueType::Float2, {Tiling});
-		const auto ScaledUV = Add(MIR::FOperator{MIR::EOperator::Multiply},
+		const auto ScaledUV = Add(MIR::EOperator::Multiply,
 			EMaterialProgramValueType::Float2, {UV, Tiling2});
 		auto Sample = [&](size_t DefinitionIndex) {
-			const auto Parameter = Add(MIR::FParameter{MIR::EParameter::TextureParameter, {}},
+			const auto Parameter = Add(MIR::EParameter::TextureParameter,
 				EMaterialProgramValueType::Texture2D, {}, Definitions[DefinitionIndex].Id);
-			return Add(MIR::FTextureRead{EMaterialTextureReadMode::Implicit, MIR::ETexture::TextureSample2D},
+			return Add(MIR::ETexture::TextureSample2D,
 				EMaterialProgramValueType::Float4, {Parameter, ScaledUV});
 		};
 		const auto MetalColor = Swizzle(Sample(0), EMaterialProgramValueType::Float3, {0, 1, 2});
@@ -444,15 +444,15 @@ namespace
 		const auto RustColor = Swizzle(Sample(2), EMaterialProgramValueType::Float3, {0, 1, 2});
 		auto RustNormal = Sample(3); RustNormal.OutputIndex = 1;
 		const auto RustMask = Swizzle(Sample(4), EMaterialProgramValueType::Float, {0});
-		const auto Amount = Add(MIR::FParameter{MIR::EParameter::Parameter, {}},
+		const auto Amount = Add(MIR::EParameter::Parameter,
 			EMaterialProgramValueType::Float, {}, RustAmountId);
-		const auto WeightedMask = Add(MIR::FOperator{MIR::EOperator::Multiply},
+		const auto WeightedMask = Add(MIR::EOperator::Multiply,
 			EMaterialProgramValueType::Float, {RustMask, Amount});
-		const auto Alpha = Add(MIR::FOperator{MIR::EOperator::Saturate},
+		const auto Alpha = Add(MIR::EOperator::Saturate,
 			EMaterialProgramValueType::Float, {WeightedMask});
-		Graph.Outputs.Get(EMaterialProperty::MP_BaseColor) = Add(MIR::FOperator{MIR::EOperator::Lerp},
+		Graph.Outputs.Get(EMaterialProperty::MP_BaseColor) = Add(MIR::EOperator::Lerp,
 			EMaterialProgramValueType::Float3, {MetalColor, RustColor, Alpha});
-		Graph.Outputs.Get(EMaterialProperty::MP_Normal) = Add(MIR::FOperator{MIR::EOperator::Lerp},
+		Graph.Outputs.Get(EMaterialProperty::MP_Normal) = Add(MIR::EOperator::Lerp,
 			EMaterialProgramValueType::Float3, {MetalNormal, RustNormal, Alpha});
 		return {std::move(Definitions), std::move(Graph)};
 	}

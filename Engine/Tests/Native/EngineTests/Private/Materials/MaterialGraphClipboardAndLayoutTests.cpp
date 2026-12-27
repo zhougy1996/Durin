@@ -1,3 +1,4 @@
+#include "MaterialShaderTestOutput.h"
 #include "DObject/Package.h"
 #include "Texture/Texture2D.h"
 #include "Editor/EditorTransactionTestSupport.h"
@@ -394,7 +395,7 @@ TEST(FMaterialGraphOperationsTests,
 		Material->GetMaterialGraphPresentation();
 	ASSERT_TRUE(FinishMaterialCompileForTest(*Material));
 	ASSERT_TRUE(Material->GetGameThreadShaderMap());
-	const auto BeforeIdentity = Material->GetGameThreadShaderMap()->MaterialIdentity;
+	const auto BeforeIdentity = Durin::Testing::StageCodeHashes(*Material->GetGameThreadShaderMap());
 	Durin::Tests::FTestEditorTransactorOwner Transactions;
 	auto InvalidPosition = *Payload;
 	InvalidPosition.Nodes.front().RelativeX = -1;
@@ -409,7 +410,7 @@ TEST(FMaterialGraphOperationsTests,
 		EXPECT_FALSE(OriginalIds.contains(Id));
 	ASSERT_TRUE(FinishMaterialCompileForTest(*Material));
 	ASSERT_TRUE(Material->GetGameThreadShaderMap());
-	EXPECT_EQ(Material->GetGameThreadShaderMap()->MaterialIdentity, BeforeIdentity);
+	EXPECT_EQ(Durin::Testing::StageCodeHashes(*Material->GetGameThreadShaderMap()), BeforeIdentity);
 	ASSERT_TRUE(Transactions->Undo());
 	for (const auto& Id : Pasted)
 		EXPECT_EQ(MaterialEditorGraph->FindNode(Id), nullptr);

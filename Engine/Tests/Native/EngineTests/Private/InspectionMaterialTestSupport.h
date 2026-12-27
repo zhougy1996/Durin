@@ -270,9 +270,7 @@ namespace Durin::Tests::Inspection
 			Material->CacheResourceShadersForRendering(Level, Quality, EMaterialShaderPrecompileMode::Synchronous);
 			const auto Map = Material->GetGameThreadShaderMap(Level, Quality);
 			ASSERT_TRUE(Map);
-#if !DURIN_WITH_EDITOR
-			EXPECT_FALSE(Map->HasAuthoredTranslation());
-#endif
+			EXPECT_TRUE(Map->IsComplete(Map->RequiredEntries));
 		}
 
 		FInputs Reference;

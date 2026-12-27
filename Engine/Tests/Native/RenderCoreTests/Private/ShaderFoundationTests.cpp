@@ -711,14 +711,14 @@ namespace Durin
 		FMaterialShaders Map;
 		EXPECT_FALSE(FMaterialShaderMap::Register(Accepted));
 		ASSERT_TRUE(Accepted->FinalizeContent());
-		ASSERT_EQ(FMaterialShaderMap::Register(Accepted, true), Accepted);
+		ASSERT_EQ(FMaterialShaderMap::Register(Accepted), Accepted);
 		ASSERT_TRUE(Accepted->TryGetShaders(Types, nullptr, Map));
 		EXPECT_FALSE(Accepted->TryGetShaders(Types, GetFixtureFactory(), Map));
 		EXPECT_FALSE(Map);
 		auto Broken = std::make_shared<FMaterialShaderMap>(*Accepted);
 		Broken->CompiledShaders.front().Stage = MakeCompiledShader(EShaderFrequency::Fragment, "otherMain", "Other", 62);
 		EXPECT_FALSE(Broken->FinalizeContent());
-		EXPECT_FALSE(FMaterialShaderMap::Register(Broken, true));
+		EXPECT_FALSE(FMaterialShaderMap::Register(Broken));
 		EXPECT_EQ(FMaterialShaderMap::FindId(Accepted->ShaderMapId), Accepted);
 		FMaterialShaderMap::ClearCache();
 	}

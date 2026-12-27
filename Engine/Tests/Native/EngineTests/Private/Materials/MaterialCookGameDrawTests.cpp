@@ -122,7 +122,8 @@ static void VerifyCookedInstanceDraws(const char* Snapshot, ECookedInstanceVaria
 		Effect->CacheResourceShadersForRendering(ERHIFeatureLevel::ES3_1, EMaterialQualityLevel::High, EMaterialShaderPrecompileMode::Synchronous);
 		const auto EffectMap = Effect->GetGameThreadShaderMap(ERHIFeatureLevel::ES3_1, EMaterialQualityLevel::High);
 		ASSERT_TRUE(EffectMap);
-		EXPECT_FALSE(EffectMap->HasAuthoredTranslation());
+		EXPECT_TRUE(EffectMap->IsComplete(EffectMap->RequiredEntries));
+		EXPECT_TRUE(FMaterialShaderMap::CanBlendPostProcessPrograms(EffectMap.get(), EffectMap.get()));
 		EXPECT_TRUE(EffectMap->GetCompilationOutput().StaticProperties.bBlendableOutputAlpha);
 		Inspection::FFixture Fixture;
 		ASSERT_NO_FATAL_FAILURE(Fixture.Init());
@@ -171,7 +172,6 @@ static void VerifyCookedInstanceDraws(const char* Snapshot, ECookedInstanceVaria
 			const auto& Default = Proxy->GetMaterialNoFallback(Proxy->GetFeatureLevel())->GetRenderingThreadShaderMap();
 			ASSERT_TRUE(Default);
 			EXPECT_TRUE(Default->IsCompleteDefaultSurface());
-			EXPECT_FALSE(Default->HasAuthoredTranslation());
 		});
 		FlushRenderingCommands();
 	}
@@ -277,7 +277,7 @@ static void VerifyCookedInstanceDraws(const char* Snapshot, ECookedInstanceVaria
 	{
 		const auto Map = Material->GetGameThreadShaderMap(ERHIFeatureLevel::ES3_1);
 		ASSERT_TRUE(Map) << FormatMaterialProgramDiagnostics(Material->GetMaterialCompileDiagnostics(ERHIFeatureLevel::ES3_1));
-		EXPECT_FALSE(Map->HasAuthoredTranslation());
+		EXPECT_TRUE(Map->IsComplete(Map->RequiredEntries));
 		EXPECT_EQ(Map->GetCompilationOutput().StaticProperties.bTwoSided, Index != Middle || !bSingleSided);
 		std::string Id, CodeHash;
 		ASSERT_TRUE(bool(ExpectedMaps >> Id >> CodeHash));

@@ -175,13 +175,13 @@ Replacing the expression graph or committing an expression edit advances the
 material state ID and invalidates dependent shader maps. This also covers edits
 to branches used by other quality levels, feature levels, or static overrides.
 An equivalent replacement can trigger a refresh. Direct parameter value changes
-and presentation edits have separate notification paths. The capture fingerprint guards
-translation reuse alongside the effective configuration. The selected program
-digest streams typed payloads, ordered local references and stable roots with
-the active layout and configuration. It excludes unused literal components,
-dead calculations and dynamic overrides. Inputs without an authored map ID
-combine that digest with stage dependencies. Reordering operands can change
-program identity even for a commutative operation.
+and presentation edits have separate notification paths. The authored map ID includes the base
+state ID, selected configuration, producer versions and source dependencies.
+It also keys weak capture sharing among concurrent requests on the same
+expression summary. No graph walk is needed to construct a second key.
+Detached validation checks declaration, instruction, text, depth, link and
+selection bounds directly. A shader-affecting edit advances the owner state
+even when the resulting stage requests can hit ShaderBuild's caches.
 Node GUIDs locate editor diagnostics. Function ports, static declarations and
 collection parameters retain their binding identities.
 
@@ -226,13 +226,13 @@ finishes, or cancels compilation on that resource. Asset compile queries report
 local requests and authored edit state. Code that needs draw readiness queries
 the resource returned by the render lookup, including inherited resources.
 
-1. The game thread captures effective properties, expression IR and dependency
-   fingerprints. Worker input is detached from mutable
-   authoring objects.
-2. Material resources and Cook resolve the shader-map ID before translation.
-   The ID accounts for base material state, effective static overrides,
-   referenced function and collection schema state, shader configuration
-   and dependencies. A compatible in-flight or resident map can be reused.
+1. The game thread resolves the shader-map ID from base material state,
+   effective static overrides, referenced functions and collection schemas,
+   shader configuration and dependencies. Authored requests check installed,
+   pending and registered maps before capturing expression IR.
+2. A miss captures detached graph values and declarations. The manager
+   rechecks the registered map and attaches to matching in-flight work
+   under the same lock used for publication.
 3. On a miss, material translation runs in memory. It follows each entry's roots
    in the captured module, derives active requirements and layout, and generates
    evaluation source. ShaderBuild compiles or reuses the required stage products.
@@ -249,10 +249,15 @@ The manager uses `FMaterialShaderMapId` to find work with matching content.
 It assigns a nonzero `CompilingId` to a writable `FMaterialShaderMap`. The
 map tracks its material dependencies, cancellation, job handle, diagnostics
 and request owner. Joining the map reuses its compile ID. The translation
-task captures the environment and layout. Slang jobs write directly to
-stage records that stay alive through the completion callback.
-The game thread installs complete resident maps immediately. A final cache
-lookup under the manager lock covers publication during graph capture.
+task captures the graph, environment and layout. Each job returns one shader.
+The manager aggregates results in request order. Finalization pairs each
+result with its entry and validates the entire group before publication.
+Cooked loading derives the expected entries from the registered permutations
+and applies the same contract checks to the serialized stages.
+The game thread installs complete resident maps immediately. Authored and
+cooked callers reuse a single registered map for an ID. Neither the graph
+nor its evaluation plan survives on that map. The editor can
+[reconstruct source on demand](MaterialShaderStages.md#independent-stage-products).
 A hit consumes no compile ID or delivery budget and emits no asset compilation
 notification. Cancellation cannot undo an installed map.
 
@@ -379,7 +384,7 @@ versions the pass contract shared by the compiler, shader maps and renderer.
 [`CurrentMaterialRenderLayoutVersion`](../../../../Engine/Source/Runtime/RenderCore/Public/Shader/MaterialShaderIdentity.h)
 versions the render layout independently.
 The packed render representation is transient. Cooked shader maps store
-the ShaderMap ID. They omit the in-memory selected program digest. Rebuild packages when the
+the ShaderMap ID. Rebuild packages when the
 [cooked map schema](MaterialShaderStages.md) changes. The loader verifies the payload checksum, layout, required variants,
 target, code and reflected bindings before publication.
 

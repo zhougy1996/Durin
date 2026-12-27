@@ -7,7 +7,7 @@
 #include "Materials/MaterialFunctionTypes.h"
 
 #include "Materials/MaterialExpressionBuild.h"
-#include "MaterialValueEmitter.h"
+#include "MaterialValueBuilder.h"
 
 namespace Durin { class DMaterialFunction; struct FMaterialGraphRoots; }
 
@@ -27,14 +27,14 @@ namespace Durin::MIR
 			const FMaterialGraphRoots* Demanded) -> FBuildResult;
 		template<typename RootOwner>
 		auto FinishSurface(const RootOwner& Outputs, EMaterialDomain Domain = EMaterialDomain::Surface,
-			const FMaterialGraphRoots* Demanded = nullptr, std::optional<uint32> PreviewOutput = {}) -> FBuildResult;
+			const FMaterialGraphRoots* Demanded = nullptr, FValueRef PreviewOutput = nullptr) -> FBuildResult;
 	private:
 		auto FunctionPreviewInput(EMaterialProgramValueType Type) -> FExpressionValue;
-		auto FunctionPreviewColor(const FExpressionValue& Value, EMaterialProgramValueType Type) -> uint32;
+		auto FunctionPreviewColor(const FExpressionValue& Value, EMaterialProgramValueType Type) -> FValueRef;
 		friend class FEmitter;
 		auto Resolve(const FMaterialExpressionInput& Input) -> FExpressionValue;
-		auto Fail(std::string Message) -> uint32;
-		auto BindRoot(uint32 Handle) -> uint32;
+		auto Fail(std::string Message) -> FValueRef;
+		auto BindRoot(FValueRef Root) -> std::optional<uint32>;
 		struct FSubgraphContext;
 		struct FExpressionState
 		{
@@ -59,7 +59,9 @@ namespace Durin::MIR
 		FEmitter Emitter{*this};
 		// Values borrow attributes across invocations. Appending must preserve their addresses.
 		std::deque<FAttributes> AttributeValues;
-		FValueEmitter Values{Result.IR};
+		FModuleBuilder Module;
+		FModuleRoots ModuleRoots;
+		FValueBuilder Values{Module};
 		std::map<const DMaterialFunction*, FMaterialFunctionOwnerStamp> Functions;
 		FSubgraphContext RootContext;
 		FSubgraphContext* Context = &RootContext;

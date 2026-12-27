@@ -967,15 +967,17 @@ namespace Durin
 		if (const auto* Directory = std::getenv("DURIN_LOCAL_LIGHT_CAPTURES"))
 		{
 			std::filesystem::create_directories(Directory);
+#if DURIN_WITH_EDITOR
 			const auto Program = LitMaterial->GetGameThreadShaderMap();
 			ASSERT_TRUE(Program);
-			const auto& Source = Durin::GenerateMaterialProgramSlang(*Program).Source;
+			const auto& Source = Durin::GenerateMaterialProgramSlang(*LitMaterial, Program->ShaderMapId).Source;
 			if (!Source.empty())
 			{
 				std::ofstream Shader(std::filesystem::path(Directory) / "ForwardMaterial.slang");
 				Shader << Source;
 				ASSERT_TRUE(Shader.good());
 			}
+#endif
 			std::vector<FLightSceneProxy*> Lights;
 			for (uint32 Count : {0u, 1u, 4u})
 			{

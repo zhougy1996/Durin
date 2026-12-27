@@ -26,13 +26,13 @@ namespace Durin
 	auto MIR::FEmitter::FunctionValue(FExpressionValue Value, const FMaterialFunctionPort& Port) -> FExpressionValue
 	{
 		const auto Type = Port.Type;
-		if (!Builder.Result.Diagnostics.empty()) return InvalidIndex;
-		if (const auto Index = Value.GetIndex(); Index != InvalidIndex)
+		if (!Builder.Result.Diagnostics.empty()) return {};
+		if (const auto Ref = Value.GetRef())
 		{
-			const auto Result = ValidCast(Index, Type);
-			if (Result != InvalidIndex && !MatchesMaterialFunctionValueConstraint(GetValue(Result).GetSemantics(), Port.Constraint))
+			const auto Result = ValidCast(Ref, Type);
+			if (Result && !MatchesMaterialFunctionValueConstraint(Result->GetSemantics(), Port.Constraint))
 				return Builder.Fail("Function port value has an incompatible evaluation stage.");
-			return Result == Index ? Value : FExpressionValue(Result);
+			return Result == Ref ? Value : FExpressionValue(Result);
 		}
 		if (Value.GetAttributes() && Type == EMaterialProgramValueType::MaterialAttributes) return Value;
 		return Builder.Fail("Function port value has an incompatible type.");

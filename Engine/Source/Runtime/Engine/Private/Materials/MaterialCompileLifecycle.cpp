@@ -176,7 +176,7 @@ namespace Durin
 	{
 		check(!GameThreadCompilingShaderMapId);
 		GameThreadCompilingShaderMapId = Map.CompilingId;
-		GraphCapture = std::move(Capture);
+		PendingGraphCapture = std::move(Capture);
 		PendingShaderMapLayout = std::move(Layout);
 		Map.CompilingMaterialDependencies.push_back(shared_from_this());
 	}
@@ -196,22 +196,16 @@ namespace Durin
 			return false;
 		};
 		if (auto Error = ValidateMaterialCompileRequest(Input, Environment); !Error.empty()) return Fail(std::move(Error));
-		if (!Id.IsValid() && Environment.BaseMaterialId.IsValid())
-			Id = BuildAuthoredShaderMapId(Environment, *Layout);
 		if (!Id.IsValid()) return Fail("Material compilation requires a valid shader map ID.");
-		if (Capture->InputIdentity.IsZero()) return Fail("Material input exceeds the fingerprint bounds.");
 		if (!Manager.Accepting) return Fail("Shader compilation manager is stopped.");
 
 		Manager.CleanupFinishedShaderMaps();
 		// A worker can publish during capture. Keep this final lookup and attachment atomic with publication.
 		std::unique_lock Lock(Manager.MaterialMutex);
-		if (auto Resident = FMaterialShaderMap::FindId(Id); Resident && Resident->HasAuthoredTranslation())
+		if (auto Resident = FMaterialShaderMap::FindId(Id))
 		{
 			Lock.unlock();
 			CacheInfo.bRetainedHit = true;
-#if DURIN_WITH_EDITORONLY_DATA
-			if (!bForCooking) GraphCapture = Capture;
-#endif
 			return SetGameThreadShaderMap(bForCooking ? nullptr : GetMaterialInterface(), std::move(Resident),
 				Layout->ManifestOptions.Target, Layout->GetVariants(), Input.Collections, true, Context);
 		}
@@ -221,7 +215,6 @@ namespace Durin
 		{
 			Map = std::make_shared<FMaterialShaderMap>();
 			Map->ShaderMapId = Id;
-			Map->CompileInput = Capture;
 			FMaterialShaderMap::AcquireCompilingId(Map);
 		}
 		CacheInfo.bSharedCompilation = Joined;
@@ -235,9 +228,9 @@ namespace Durin
 		{
 			DerivedData::FRequestBarrier Submission(*Map->Owner);
 			Track();
-			Manager.LaunchTask(Map, [Map, Previous = GetGameThreadShaderMap(), Environment = std::move(Environment),
-				Selection = PendingShaderMapLayout] {
-				FMaterialShaderMap::Compile(Map, Environment, Selection, Previous.get());
+			Manager.LaunchTask(Map, [Map, Environment = std::move(Environment),
+				Capture = PendingGraphCapture, Selection = PendingShaderMapLayout] {
+				FMaterialShaderMap::Compile(Map, *Capture, Environment, Selection);
 			});
 		}
 		if (!bForCooking && IsRenderingThreadRunning()) PublishShaderMap();
@@ -258,9 +251,9 @@ namespace Durin
 		FObjectCacheContext* Context) -> bool
 	{
 		CheckMaterialCompileGameThread();
-		check(!GameThreadCompilingShaderMapId && GraphCapture && PendingShaderMapLayout);
+		check(!GameThreadCompilingShaderMapId && PendingGraphCapture && PendingShaderMapLayout);
 		const auto Layout = std::move(PendingShaderMapLayout);
-		const auto Capture = std::move(GraphCapture);
+		const auto Capture = std::move(PendingGraphCapture);
 #if DURIN_WITH_EDITOR && DURIN_WITH_EDITORONLY_DATA
 		if (const auto* Base = Cast<DMaterial>(Material); Base && Base->GetFunctionPreviewOutput().IsValid()
 			&& !Capture->MatchesExpressionData(*Material))
@@ -291,9 +284,6 @@ namespace Durin
 			RetireProgram(Context);
 			return false;
 		}
-#if DURIN_WITH_EDITORONLY_DATA
-		if (!bForCooking) GraphCapture = Capture;
-#endif
 		return SetGameThreadShaderMap(Material, Result, Layout->ManifestOptions.Target,
 			Layout->GetVariants(), Input.Collections, true, Context);
 	}

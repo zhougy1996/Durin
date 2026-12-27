@@ -3,6 +3,8 @@
 Summary: Material expressions register outputs through an emitter; graph builders own traversal, invocation caches, validation, and detached result publication.
 Modules: Engine
 
+Last reviewed: 2026-12-27
+
 ## Header ownership
 
 `MaterialExpressionIO.h` declares graph connections, numeric defaults, attribute
@@ -21,35 +23,54 @@ properties, and graph ownership do not depend on this header partition.
 ## Expression emission
 
 The material intermediate layer lives in `Durin::MIR`. An `FExpressionValue`
-carries an emitted index, a static boolean or a borrowed collection of property
-indices during expression building. `GetIndex()` returns `InvalidIndex` for
-non-numeric outputs without a material value. `ResolveIndex` requires an
+carries a borrowed value reference, a static boolean or a borrowed collection of
+property values during expression building. `GetRef()` returns an empty
+reference for outputs without a material value. `ResolveValue` requires an
 emitted value. `ResolveAttributes` requires an attribute collection. Function
 ports apply type and stage constraints at the consumer. The first diagnostic
 records a build failure.
 
-An `FModule` owns address-stable values. A leaf such as a constant, parameter
-or time input derives from `FValue`. An `FInstruction` is a value with an
-ordered dependency list. For example, a texture sample names its resource,
-coordinates and mode-specific mip or gradient operands. Native calls accept
-a bounded argument range. Each value owns its typed payload, result type and
-legal stages. `FOperationView` borrows that payload for a query or an emission
-call. Consumers must not retain the view beyond the lifetime of its source.
+An `FModule` is a shared handle to frozen roots and address-stable values. Constants and parameters derive
+directly from `FValue`. Instructions derive from `FInstruction` and store
+their own ordered arguments. `FExternal` has one argument for UVChannel
+and none for inputs such as time. `FShaderFunctionCall` owns the detached
+function definition and the arguments for this invocation.
 
-`GetUses()` exposes the instruction's operands in signature order. Indices
+`As<T>()` checks the kind before returning a concrete value. `Visit` covers
+all kinds. `GetUses()` enumerates only the supplied operands, in signature
+order. The builder checks operand references and stores module indices
+before publishing the value. A signature rejects excess capacity, missing
+operands and extra operands before any slot is accessed. Published indices
 resolve only against earlier values in the same module. Emission checks the
-indices before following them. Graph walks and fingerprints use this same
-order. The compiler publishes a read-only value list and roots. Module copies
-share immutable values and own their root selections. Analysis keeps entry
-state separate, so concurrent readers can outlive the expression objects.
+indices before following them. Graph walks and local value hashing use this same
+order. `FValueList::IndexOf` checks both the stored ordinal and the address
+at that ordinal. Values from another module cannot supply references even
+when both lists use the same ordinal. Neither the address nor the storage
+ordinal is part of a persisted shader map key.
 
-`MIR::Validate` checks detached inputs, including unused values.
-`PrepareMaterialProgram` validates the environment, analyzes each shader
-entry against the captured module, builds the active layout and computes
-[program and map identities](MaterialSystem.md). Reflected expression
-descriptions supply the editor with creation and pin shapes.
+`FModuleBuilder` constructs accepted values in a monotonic arena. The
+pointer index can grow without moving values. `Freeze` consumes the builder,
+captures the domain and both root tables by value, and transfers the arena
+to the module. No mutable root reference points into the frozen tables.
+Capture, workers and translation share that storage. Per-entry selection
+belongs to analysis. A request can outlive the authored objects. Shader jobs
+receive generated source and the effective compilation environment. Neither
+the finished shader map nor the shader cache retains the MIR arena.
 
-The build session owns immutable property index collections shared by parent
+On abort or last release the index supplies the list of objects to destroy
+before the arena frees its pages. The retained estimate includes reserved
+arena bytes, index and root capacities, parameter names and native function
+bodies, parameter types and identities. A map holding translation includes
+that estimate once, irrespective of the number of entries.
+
+Request admission checks the configuration and producer versions.
+`MIR::Validate` checks detached inputs against explicit parameter declarations,
+including unused values. Entry analysis requires a registered shader map
+layout. Preparation walks the selected roots, builds the active binding layout
+and computes [program and map identities](MaterialSystem.md). Reflected
+expression descriptions supply the editor with creation and pin shapes.
+
+The build session owns immutable property value collections shared by parent
 and child invocations. Values borrow these collections until the session ends.
 Creation validates property types and stages once. Functions and Get reuse the
 same collection. Set forwards its prototype when no override is connected. Surface finalization publishes the
@@ -69,8 +90,8 @@ the resolved terminal and reads its value in the child invocation. The terminal 
 The virtual interface has no default arguments or output-selection
 state. Expressions may use the emitter only during their Build call.
 
-Native expressions can pass an immutable `MIR::FShaderFunctionCall` to
-`FEmitter::CallShaderFunction`. Define a pure Slang body in the owning module
+Native expressions pass a `MIR::FShaderFunctionCall` containing the definition
+and a separate span of operand references to `FEmitter::Emit`. Define a pure Slang body in the owning module
 with numeric parameters named `arg0`, `arg1`, etc. Supply up to 16 numeric
 inputs as explicit MIR operands. Functions may read pass resources already
 visible to the stage. Shader reflection selects the bindings.
@@ -175,8 +196,7 @@ constant, or cycle can remain in a draft until an output needs it. Compilation
 restricts material roots to the requested shader entries.
 Only expressions reached by the build contribute MIR nodes. The
 quality, feature level, and sorted effective static-bool set are explicit
-snapshot inputs; equivalent selected programs may reuse the same
-compiled result.
+snapshot inputs. Equivalent stage requests can reuse ShaderBuild products.
 
 ## Class-associated authoring descriptions
 
@@ -332,7 +352,7 @@ of a surface. Both use the same private builder for bounded depth-first
 traversal, function expansion, diagnostics and publication of detached results.
 `FEmitter` implements value operations, including input conversions, parameter
 reads, switches and attributes. It routes typed operations to one private
-`FValueEmitter` per build for validation, folding and sharing. Expressions
+`FValueBuilder` per build for validation, folding and sharing. Expressions
 use `Resolve`, `FunctionCall` and `Fail`
 to request graph traversal, subgraph expansion and diagnostics from the builder.
 
@@ -388,7 +408,7 @@ Builds run synchronously on the owning thread before graph edits or asynchronous
 Expression builders convert their operands before calling `FEmitter::Emit`.
 Emission checks the supplied operand types without inserting casts. Scalar
 expansion uses the same Splat2, Splat3 or Splat4 instruction as an explicit
-splat. Both forms produce identical MIR and fingerprints. Emission and
+splat. Both forms produce identical MIR. Emission and
 detached validation share operand order and type checks,
 depth accounting, literal and swizzle checks, and stage inference. The emitter
 records the inferred stages and folds eligible constant operators. Detached
@@ -401,35 +421,40 @@ names and native function body bytes per occurrence, including dead nodes,
 before live entry selection. [Generated Slang](MaterialShaderStages.md) has a
 separate limit.
 
-For example, Add calls `BinaryArithmetic` with ordered operands. A non-folded
-add produces an `FArithmetic` value. A texture sample emits an `FTextureRead`
-with resource, coordinates and mode-specific mip or gradient operands. Both
-follow the same module ownership and entry traversal rules. The generator
-reads these typed values directly and emits an addition or sampling expression
-using stage-local names.
+For example, `BinaryArithmetic` emits an `FOperator` with the Add selector
+and two ordered inputs. `FTextureRead` starts with the texture and coordinates.
+Level and Bias append one scalar. Grad appends DDX then DDY. Implicit sampling
+ends at the coordinates. The generator uses those same slots for `Sample`,
+`SampleLevel`, `SampleBias` and `SampleGrad`. A native call emits its arguments
+in declaration order, including repeated uses.
 
 Function calls to authored graphs, texture coordinate expansion, combined
 sample parameters, AppendVector and static selectors are resolved during
 expression building. They have no detached operation kind. UVChannel and
 DecodeNormalRG remain legal internal operations with no authoring class.
 
-During emission, numeric literals, numeric material parameters, arithmetic
-operators, pure native shader calls, vector constructors and swizzles share a
-module index when their payload, result semantics and ordered operand indices
-match. Each named parameter owns the case-insensitive binding key used by
-layout and generation. Hash matches require structural equality, including
-the native function definition. Comparison stops at operand indices.
-Texture samples and explicit interpolators keep distinct indices. Multiple
-users of the same sample may still share a channel projection. New operation
-kinds default to independent evaluation.
+All current MIR operations are pure, including native calls. The builder
+checks type and stage legality before eliminating exact multiplication by
+one or identity swizzles. It folds eligible operators only when doing so
+preserves their stage constraints. It never reorders operands. A hash match
+requires equal kind, result semantics, payload and ordered operand indices.
+Comparison includes native definitions and case-insensitive binding keys.
 
-Each emission returns a temporary handle recording the module index and the
-depth of this occurrence before folding. Two branches that produce the same
-constant can have different depths. Use `FEmitter::GetValue` to inspect the
-value during a build. The builder charges every operation, operand, root link
-and input text occurrence against expansion limits. It resolves handles to
-module indices when storing operands and roots. Only the module survives
-capture. The occurrence list and sharing table belong to the build.
+Equivalent texture reads share one value per module. Bindings select the
+resource and sampler. Coordinates, mode, level, bias and ordered gradients
+distinguish reads. Each stage entry evaluates its own live values. Equal
+interpolation crossings share a varying slot. Future effects or distinct
+evaluation contexts require explicit treatment before interning.
+Slang generation inlines literals and projections while retaining locals for
+expensive computations such as shared samples.
+
+Each emission returns an `FValueRef`, an alias for `const FValue*` that borrows
+a stable module value. Recursive expression traversal has its own limit.
+MIR depth is computed from stored operands only when inserting a new value.
+Folded paths and repeated references do not increase that depth.
+The builder charges every operation, operand and input text byte before
+simplification and charges each bound root separately. Only stored indices
+survive in operands and roots. The sharing table belongs to the build.
 Entry analysis preserves the original value indices and sharing.
 
 Detached MIR carries no editor node IDs or call paths. Expression diagnostics
@@ -480,7 +505,7 @@ The resolved shader selection records each entry's attribute and custom
 output roots. Capture requests the union of selected attributes and checks
 the shading model's required custom output families even when the color pass
 is excluded. Only entries that demand those outputs contribute their values
-to evaluation, bindings and selected identity. Missing slots in detached
+to evaluation, bindings and generated source. Missing slots in detached
 inputs use the declared defaults.
 PostProcess reads Emissive Color from the selected root mode. An open packed
 input supplies the default attribute set, whose Emissive Color is black.
@@ -488,11 +513,12 @@ After successful expansion, capture takes one owner stamp per traversed
 function and includes the preview root when present. A stamp records the object
 key, path and revision for freshness checks on the owning thread. A reloaded
 object can have the same path and revision as its predecessor.
-The owner retains a shared immutable `MIR::FGraphSnapshot` with the selected
-IR, declarations and collections. Reuse requires current
-function stamps, compatible collection data, roots and effective static state.
-Each request pairs the graph with its current environment and shader dependencies.
-Workers consume that detached data. Owner references stay on the owning thread.
+An active compilation owns a detached `MIR::FGraphSnapshot` containing
+the selected IR, declarations and collections. Matching concurrent requests
+can share it through a weak index on the current expression summary. The
+translation task and pending consumers retain their inputs independently.
+Each consumer releases its capture on delivery or cancellation. Owner
+references stay on the owning thread. Publication retains no graph data.
 A resident shader map can be installed without capturing the graph.
 
 Authoring parameter reachability uses the owner's stored mode independently of

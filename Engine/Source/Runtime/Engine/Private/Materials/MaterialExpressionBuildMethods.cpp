@@ -24,19 +24,11 @@
 namespace Durin
 {
 
-	namespace
-	{
-		auto BuildUnaryNumericInput(MIR::FEmitter& Emitter, MIR::FOperationView Instruction, const FMaterialNumericInput& Input) -> void
-		{
-			const auto Value = Emitter.ResolveNumericInput(Input);
-			if (Value == MIR::InvalidIndex) return;
-			Emitter.Output(0, Emitter.Emit(Instruction, Emitter.GetValue(Value).ResultType, {Value}));
-		}
-	}
-
 	auto DMaterialExpressionVertexInterpolator::Build(MIR::FEmitter& Emitter) const -> void
 	{
-		BuildUnaryNumericInput(Emitter, MIR::FVertexInterpolator{}, Input);
+		const auto Value = Emitter.ResolveNumericInput(Input);
+		if (!Value) return;
+		Emitter.Output(0, Emitter.Emit(MIR::FVertexInterpolator{Value->ResultType}, {Value}));
 	}
 
 	auto DMaterialExpressionScalarConstant::Build(MIR::FEmitter& Emitter) const -> void
@@ -73,10 +65,10 @@ namespace Durin
 		using Type = EMaterialProgramValueType;
 		const auto Value = Emitter.Parameter(Metadata.Name, EMaterialParameterType::Vector4);
 		Emitter.Output(5, Value);
-		if (Value == MIR::InvalidIndex) return;
+		if (!Value) return;
 		for (uint8 Channel = 0; Channel < 4; ++Channel)
-			Emitter.Output(Channel + 1, Emitter.Emit(MIR::FSwizzle{1, {Channel}}, Type::Float, {Value}));
-		Emitter.Output(0, Emitter.Emit(MIR::FSwizzle{3, {0, 1, 2}}, Type::Float3, {Value}));
+			Emitter.Output(Channel + 1, Emitter.Emit(MIR::FSwizzle{Type::Float, 1, {Channel}}, {Value}));
+		Emitter.Output(0, Emitter.Emit(MIR::FSwizzle{Type::Float3, 3, {0, 1, 2}}, {Value}));
 	}
 
 #if DURIN_WITH_EDITORONLY_DATA
@@ -195,7 +187,7 @@ namespace Durin
 
 	auto DMaterialExpressionNegate::Build(MIR::FEmitter& Emitter) const -> void
 	{
-		BuildUnaryNumericInput(Emitter, MIR::FOperator{MIR::EOperator::Negate}, Input);
+		Emitter.Output(0, Emitter.UnaryArithmetic(MIR::EOperator::Negate, Emitter.ResolveNumericInput(Input)));
 	}
 
 	auto DMaterialExpressionOneMinus::Build(MIR::FEmitter& Emitter) const -> void
@@ -208,7 +200,7 @@ namespace Durin
 		auto BuildTrigonometric(MIR::FEmitter& Emitter, MIR::EOperator Operation,
 			const FMaterialExpressionInput& Input, float Period) -> void
 		{
-			auto Angle = Emitter.ResolveIndex(Input);
+			auto Angle = Emitter.ResolveValue(Input);
 			if (Period > 0.f)
 			{
 				const float Scale = TwoPi / Period;
@@ -220,12 +212,12 @@ namespace Durin
 
 	auto DMaterialExpressionSaturate::Build(MIR::FEmitter& Emitter) const -> void
 	{
-		Emitter.Output(0, Emitter.UnaryArithmetic(MIR::EOperator::Saturate, Emitter.ResolveIndex(Input)));
+		Emitter.Output(0, Emitter.UnaryArithmetic(MIR::EOperator::Saturate, Emitter.ResolveValue(Input)));
 	}
 
 	auto DMaterialExpressionNormalize::Build(MIR::FEmitter& Emitter) const -> void
 	{
-		Emitter.Output(0, Emitter.UnaryArithmetic(MIR::EOperator::Normalize, Emitter.ResolveIndex(VectorInput)));
+		Emitter.Output(0, Emitter.UnaryArithmetic(MIR::EOperator::Normalize, Emitter.ResolveValue(VectorInput)));
 	}
 
 	auto DMaterialExpressionSine::Build(MIR::FEmitter& Emitter) const -> void
@@ -240,36 +232,37 @@ namespace Durin
 
 	auto DMaterialExpressionDot::Build(MIR::FEmitter& Emitter) const -> void
 	{
-		const auto Left = Emitter.ResolveIndex(A);
-		const auto Right = Emitter.ResolveIndex(B);
+		const auto Left = Emitter.ResolveValue(A);
+		const auto Right = Emitter.ResolveValue(B);
 		Emitter.Output(0, Emitter.BinaryArithmetic(MIR::EOperator::Dot, Left, Right));
 	}
 
 	auto DMaterialExpressionCross::Build(MIR::FEmitter& Emitter) const -> void
 	{
-		const auto Left = Emitter.ResolveIndex(A);
-		const auto Right = Emitter.ResolveIndex(B);
+		const auto Left = Emitter.ResolveValue(A);
+		const auto Right = Emitter.ResolveValue(B);
 		Emitter.Output(0, Emitter.BinaryArithmetic(MIR::EOperator::Cross, Left, Right));
 	}
 
 	auto DMaterialExpressionLength::Build(MIR::FEmitter& Emitter) const -> void
 	{
-		Emitter.Output(0, Emitter.UnaryArithmetic(MIR::EOperator::Length, Emitter.ResolveIndex(Input)));
+		Emitter.Output(0, Emitter.UnaryArithmetic(MIR::EOperator::Length, Emitter.ResolveValue(Input)));
 	}
 
 	auto DMaterialExpressionDistance::Build(MIR::FEmitter& Emitter) const -> void
 	{
-		const auto Left = Emitter.ResolveIndex(A);
-		const auto Right = Emitter.ResolveIndex(B);
-		if (Left == MIR::InvalidIndex || Right == MIR::InvalidIndex) return;
-		const auto Width = std::max(Emitter.GetValue(Left).ResultType, Emitter.GetValue(Right).ResultType);
+		const auto Left = Emitter.ResolveValue(A);
+		const auto Right = Emitter.ResolveValue(B);
+		if (!Left || !Right) return;
+		const auto Width = std::max(Left->ResultType, Right->ResultType);
 		if (Width > EMaterialProgramValueType::Float4) return Emitter.Fail("Distance requires numeric inputs.");
-		Emitter.Output(0, Emitter.Emit(MIR::FOperator{MIR::EOperator::Distance}, EMaterialProgramValueType::Float, {Emitter.CastNumericOperand(Left, Width), Emitter.CastNumericOperand(Right, Width)}));
+		Emitter.Output(0, Emitter.Emit(MIR::FOperator{EMaterialProgramValueType::Float, MIR::EOperator::Distance},
+			{Emitter.CastNumericOperand(Left, Width), Emitter.CastNumericOperand(Right, Width)}));
 	}
 
 	auto DMaterialExpressionPow::Build(MIR::FEmitter& Emitter) const -> void
 	{
-		const auto Left = Emitter.ResolveIndex(Base);
+		const auto Left = Emitter.ResolveValue(Base);
 		const auto Right = Emitter.InputDefaultFloat(Exponent, ConstExponent);
 		Emitter.Output(0, Emitter.BinaryArithmetic(MIR::EOperator::Pow, Left, Right));
 	}
@@ -277,7 +270,7 @@ namespace Durin
 #define DURIN_BUILD_MATERIAL_UNARY(ClassName, OpcodeName) \
 	auto ClassName::Build(MIR::FEmitter& Emitter) const -> void \
 	{ \
-		Emitter.Output(0, Emitter.UnaryArithmetic(MIR::EOperator::OpcodeName, Emitter.ResolveIndex(Input))); \
+		Emitter.Output(0, Emitter.UnaryArithmetic(MIR::EOperator::OpcodeName, Emitter.ResolveValue(Input))); \
 	}
 	DURIN_BUILD_MATERIAL_UNARY(DMaterialExpressionAbsolute, Absolute)
 	DURIN_BUILD_MATERIAL_UNARY(DMaterialExpressionSqrt, Sqrt)
@@ -292,8 +285,8 @@ namespace Durin
 
 	auto DMaterialExpressionFmod::Build(MIR::FEmitter& Emitter) const -> void
 	{
-		const auto Left = Emitter.ResolveIndex(A);
-		const auto Right = Emitter.ResolveIndex(B);
+		const auto Left = Emitter.ResolveValue(A);
+		const auto Right = Emitter.ResolveValue(B);
 		Emitter.Output(0, Emitter.BinaryArithmetic(MIR::EOperator::Fmod, Left, Right));
 	}
 
@@ -316,19 +309,20 @@ namespace Durin
 	{
 		auto I = Emitter.ResolveNumericInput(Incident);
 		auto N = Emitter.ResolveNumericInput(Normal);
-		if (I == MIR::InvalidIndex || N == MIR::InvalidIndex) return;
+		if (!I || !N) return;
 		using Type = EMaterialProgramValueType;
-		const auto Width = std::max({Type::Float2, Emitter.GetValue(I).ResultType, Emitter.GetValue(N).ResultType});
+		const auto Width = std::max({Type::Float2, I->ResultType, N->ResultType});
 		if (Width > Type::Float4) return Emitter.Fail("Reflect requires two vectors of equal width.");
-		if (!Incident.Connection.IsConnected() && Emitter.GetValue(I).ResultType == Type::Float) I = Emitter.ValidCast(I, Width);
-		if (!Normal.Connection.IsConnected() && Emitter.GetValue(N).ResultType == Type::Float) N = Emitter.ValidCast(N, Width);
-		Emitter.Output(0, Emitter.Emit(MIR::FOperator{MIR::EOperator::Reflect}, Width, {I, N}));
+		if (!Incident.Connection.IsConnected() && I->ResultType == Type::Float) I = Emitter.ValidCast(I, Width);
+		if (!Normal.Connection.IsConnected() && N->ResultType == Type::Float) N = Emitter.ValidCast(N, Width);
+		Emitter.Output(0, Emitter.Emit(MIR::FOperator{Width, MIR::EOperator::Reflect},
+			{I, N}));
 	}
 
 	auto DMaterialExpressionClamp::Build(MIR::FEmitter& Emitter) const -> void
 	{
 		if (!Input.IsConnected()) return Emitter.Fail("Clamp requires a connected Input.");
-		const auto Value = Emitter.ResolveIndex(Input);
+		const auto Value = Emitter.ResolveValue(Input);
 		switch (ClampMode)
 		{
 		case EMaterialClampMode::Clamp:
@@ -353,24 +347,27 @@ namespace Durin
 		Emitter.Output(0, Emitter.TernaryArithmetic(MIR::EOperator::Lerp, AValue, BValue, AlphaValue));
 	}
 
-	static auto ResolveScalar(MIR::FEmitter& Emitter, const FMaterialNumericInput& Input) -> uint32
+	static auto ResolveScalar(MIR::FEmitter& Emitter, const FMaterialNumericInput& Input) -> MIR::FValueRef
 	{
 		return Emitter.ValidCast(Emitter.ResolveNumericInput(Input, 1), EMaterialProgramValueType::Float);
 	}
 
 	auto DMaterialExpressionMakeVector2::Build(MIR::FEmitter& Emitter) const -> void
 	{
-		return Emitter.Output(0, Emitter.Emit(MIR::EComposite::MakeFloat2, EMaterialProgramValueType::Float2, {ResolveScalar(Emitter, X), ResolveScalar(Emitter, Y)}));
+		return Emitter.Output(0, Emitter.Emit(MIR::FComposite{EMaterialProgramValueType::Float2, MIR::EComposite::MakeFloat2},
+			{ResolveScalar(Emitter, X), ResolveScalar(Emitter, Y)}));
 	}
 
 	auto DMaterialExpressionMakeVector3::Build(MIR::FEmitter& Emitter) const -> void
 	{
-		return Emitter.Output(0, Emitter.Emit(MIR::EComposite::MakeFloat3, EMaterialProgramValueType::Float3, {ResolveScalar(Emitter, X), ResolveScalar(Emitter, Y), ResolveScalar(Emitter, Z)}));
+		return Emitter.Output(0, Emitter.Emit(MIR::FComposite{EMaterialProgramValueType::Float3, MIR::EComposite::MakeFloat3},
+			{ResolveScalar(Emitter, X), ResolveScalar(Emitter, Y), ResolveScalar(Emitter, Z)}));
 	}
 
 	auto DMaterialExpressionMakeVector4::Build(MIR::FEmitter& Emitter) const -> void
 	{
-		return Emitter.Output(0, Emitter.Emit(MIR::EComposite::MakeFloat4, EMaterialProgramValueType::Float4, {ResolveScalar(Emitter, X), ResolveScalar(Emitter, Y), ResolveScalar(Emitter, Z), ResolveScalar(Emitter, W)}));
+		return Emitter.Output(0, Emitter.Emit(MIR::FComposite{EMaterialProgramValueType::Float4, MIR::EComposite::MakeFloat4},
+			{ResolveScalar(Emitter, X), ResolveScalar(Emitter, Y), ResolveScalar(Emitter, Z), ResolveScalar(Emitter, W)}));
 	}
 
 	auto DMaterialExpressionSplat2::Build(MIR::FEmitter& Emitter) const -> void
@@ -390,19 +387,20 @@ namespace Durin
 
 	auto DMaterialExpressionBlendNormalsRNM::Build(MIR::FEmitter& Emitter) const -> void
 	{
-		return Emitter.Output(0, Emitter.Emit(MIR::FOperator{MIR::EOperator::BlendNormalsRNM}, EMaterialProgramValueType::Float3, {Emitter.ResolveNumericInput(Base, 3), Emitter.ResolveNumericInput(Detail, 3)}));
+		return Emitter.Output(0, Emitter.Emit(MIR::FOperator{EMaterialProgramValueType::Float3, MIR::EOperator::BlendNormalsRNM},
+			{Emitter.ResolveNumericInput(Base, 3), Emitter.ResolveNumericInput(Detail, 3)}));
 	}
 
 	static auto ResolveAttribute(MIR::FEmitter& Emitter, const FMaterialAttributeDefinition& Field,
-		const FMaterialExpressionInput* Input) -> uint32
+		const FMaterialExpressionInput* Input) -> MIR::FValueRef
 	{
 		if (Input && Input->IsConnected())
 		{
-			const auto Value = Emitter.ResolveIndex(*Input);
+			const auto Value = Emitter.ResolveValue(*Input);
 			return MaterialAttributeAllowsImplicitCast(Field.Property) ? Emitter.ValidCast(Value, Field.Semantics.Type) : Value;
 		}
 		if (Input && Input->OutputIndex != 0) Emitter.Fail("Disconnected attribute input has an output selector.");
-		return Emitter.Emit(MIR::FConstant{Field.DefaultValue}, Field.Semantics.Type);
+		return Emitter.Emit(MIR::FConstant{Field.Semantics.Type, Field.DefaultValue});
 	}
 
 	auto DMaterialExpressionMakeMaterialAttributes::Build(MIR::FEmitter& Emitter) const -> void
@@ -419,7 +417,7 @@ namespace Durin
 		const auto* Right = Emitter.ResolveAttributes(B);
 		if (!Left || !Right) return;
 		const auto Weight = ResolveScalar(Emitter, Alpha);
-		if (Weight == MIR::InvalidIndex) return;
+		if (!Weight) return;
 		MIR::FAttributes Values;
 		for (const auto& Field : FMaterialAttributeDefinitionMap::GetDefinitions())
 		{
@@ -512,21 +510,23 @@ namespace Durin
 
 	auto DMaterialExpressionAppendVector::Build(MIR::FEmitter& Emitter) const -> void
 	{
-		std::vector<uint32> Scalars;
+		std::vector<MIR::FValueRef> Scalars;
 		for (const auto* Input : {&A, &B})
 		{
 			if (Input == &B && !B.IsConnected() && B.OutputIndex == 0) break;
-			const auto Index = Emitter.ResolveIndex(*Input);
-			if (Index == MIR::InvalidIndex) return;
-			const auto Type = Emitter.GetValue(Index).ResultType;
+			const auto Ref = Emitter.ResolveValue(*Input);
+			if (!Ref) return;
+			const auto Type = Ref->ResultType;
 			if (Type > EMaterialProgramValueType::Float4) return Emitter.Fail("Append Vector requires numeric inputs totaling at most four components.");
 			const auto Width = static_cast<uint8>(Type) + 1;
 			if (Scalars.size() + Width > 4) return Emitter.Fail("Append Vector exceeds four components.");
 			for (uint8 Channel = 0; Channel < Width; ++Channel)
-				Scalars.push_back(Width == 1 ? Index : Emitter.Emit(MIR::FSwizzle{1, {Channel, 0, 0, 0}}, EMaterialProgramValueType::Float, {Index}));
+				Scalars.push_back(Width == 1 ? Ref : Emitter.Emit(MIR::FSwizzle{EMaterialProgramValueType::Float, 1, {Channel, 0, 0, 0}}, {Ref}));
 		}
 		if (Scalars.size() < 2) return Emitter.Fail("Append Vector requires at least two components.");
-		return Emitter.Output(0, Emitter.Emit(static_cast<MIR::EComposite>(static_cast<uint8>(MIR::EComposite::MakeFloat2) + Scalars.size() - 2), static_cast<EMaterialProgramValueType>(Scalars.size() - 1), std::move(Scalars)));
+		const auto Type = static_cast<EMaterialProgramValueType>(Scalars.size() - 1);
+		const auto Op = static_cast<MIR::EComposite>(static_cast<uint8>(MIR::EComposite::MakeFloat2) + Scalars.size() - 2);
+		Emitter.Output(0, Emitter.Emit(MIR::FComposite{Type, Op}, std::span<const MIR::FValueRef>(Scalars)));
 	}
 
 	#if DURIN_WITH_EDITORONLY_DATA
@@ -540,64 +540,67 @@ namespace Durin
 	auto DMaterialExpressionComponentMask::Build(MIR::FEmitter& Emitter) const -> void
 	{
 		const auto Channels = GetChannels();
-		MIR::FSwizzle Mask;
+		std::array<uint8, 4> Components{};
+		uint8 Length = 0;
 		for (uint8 Lane = 0; Lane < Channels.size(); ++Lane)
-			if (Channels[Lane]) Mask.Components[Mask.Length++] = Lane;
-		if (!Mask.Length) return Emitter.Fail("Component Mask requires at least one selected channel.");
-		Emitter.Output(0, Emitter.Emit(Mask, static_cast<EMaterialProgramValueType>(Mask.Length - 1), {Emitter.ResolveIndex(Input)}));
+			if (Channels[Lane]) Components[Length++] = Lane;
+		if (!Length) return Emitter.Fail("Component Mask requires at least one selected channel.");
+		Emitter.Output(0, Emitter.Emit(MIR::FSwizzle{static_cast<EMaterialProgramValueType>(Length - 1), Length, Components}, {Emitter.ResolveValue(Input)}));
 	}
 
 	auto DMaterialExpressionWorldPosition::Build(MIR::FEmitter& Emitter) const -> void
 	{
-		return Emitter.Output(0, Emitter.Emit(MIR::EExternal::WorldPosition, EMaterialProgramValueType::Float3));
+		return Emitter.Output(0, Emitter.Emit(MIR::FExternal{EMaterialProgramValueType::Float3, MIR::EExternal::WorldPosition}));
 	}
 
 	auto DMaterialExpressionPrimitiveCustomData::Build(MIR::FEmitter& Emitter) const -> void
 	{
 		const auto Type = GetReadType();
 		if (!Type) return Emitter.Fail("Custom data reads require one to four components.");
-		Emitter.Output(0, Emitter.Emit(MIR::FCustomDataRead{DataIndex, MIR::ECustomData::PrimitiveCustomData}, *Type));
+		Emitter.Output(0, Emitter.Emit(MIR::FCustomDataRead{*Type, DataIndex, MIR::ECustomData::PrimitiveCustomData}));
 	}
 
 	auto DMaterialExpressionInstanceCustomData::Build(MIR::FEmitter& Emitter) const -> void
 	{
 		const auto Type = GetReadType();
 		if (!Type) return Emitter.Fail("Custom data reads require one to four components.");
-		Emitter.Output(0, Emitter.Emit(MIR::FCustomDataRead{DataIndex, MIR::ECustomData::InstanceCustomData}, *Type));
+		Emitter.Output(0, Emitter.Emit(MIR::FCustomDataRead{*Type, DataIndex, MIR::ECustomData::InstanceCustomData}));
 	}
 
 	auto DMaterialExpressionTime::Build(MIR::FEmitter& Emitter) const -> void
 	{
-		return Emitter.Output(0, Emitter.Emit(MIR::EExternal::Time, EMaterialProgramValueType::Float));
+		return Emitter.Output(0, Emitter.Emit(MIR::FExternal{EMaterialProgramValueType::Float, MIR::EExternal::Time}));
 	}
 
 #define DURIN_DEFINE_MATERIAL_CONTEXT_BUILD(ClassName, OpcodeValue, TypeValue) \
 	auto ClassName::Build(MIR::FEmitter& Emitter) const -> void \
 	{ \
-		return Emitter.Output(0, Emitter.Emit(MIR::EExternal::OpcodeValue, EMaterialProgramValueType::TypeValue)); \
+		return Emitter.Output(0, Emitter.Emit(MIR::FExternal{EMaterialProgramValueType::TypeValue, MIR::EExternal::OpcodeValue})); \
 	}
 
 	namespace
 	{
-		auto SceneCoordinates(MIR::FEmitter& Emitter, const FMaterialNumericInput& Coordinates) -> uint32
+		auto SceneCoordinates(MIR::FEmitter& Emitter, const FMaterialNumericInput& Coordinates) -> MIR::FValueRef
 		{
 			if (!Coordinates.Connection.IsConnected() && Coordinates.Connection.OutputIndex != 0)
-			{ Emitter.Fail("Disconnected scene coordinates have an output selector."); return MIR::InvalidIndex; }
+			{ Emitter.Fail("Disconnected scene coordinates have an output selector."); return {}; }
 			if (Coordinates.Constant.size() != 2 || !std::ranges::all_of(Coordinates.Constant, [](float V) { return std::isfinite(V); }))
-			{ Emitter.Fail("Scene texture coordinates must be finite Float2."); return MIR::InvalidIndex; }
-			if (Coordinates.Connection.IsConnected()) return Emitter.ResolveIndex(Coordinates.Connection);
+			{ Emitter.Fail("Scene texture coordinates must be finite Float2."); return {}; }
+			if (Coordinates.Connection.IsConnected()) return Emitter.ResolveValue(Coordinates.Connection);
 			return Coordinates.UseConstant ? Emitter.Literal(Coordinates.Constant)
-				: Emitter.Emit(MIR::EExternal::ScreenPosition, EMaterialProgramValueType::Float2);
+				: Emitter.Emit(MIR::FExternal{EMaterialProgramValueType::Float2, MIR::EExternal::ScreenPosition});
 		}
 	}
 	auto DMaterialExpressionSceneTexture::Build(MIR::FEmitter& Emitter) const -> void
 	{
-		Emitter.Output(0, Emitter.Emit(MIR::FSceneTextureRead{SceneTextureId,
-				bFiltered ? EMaterialSceneTextureFilter::Linear : EMaterialSceneTextureFilter::Point, MIR::ESceneTexture::SceneTexture}, EMaterialProgramValueType::Float4, {SceneCoordinates(Emitter, Coordinates)}));
+		Emitter.Output(0, Emitter.Emit(MIR::FSceneTextureRead{EMaterialProgramValueType::Float4, SceneTextureId,
+			bFiltered ? EMaterialSceneTextureFilter::Linear : EMaterialSceneTextureFilter::Point,
+			MIR::ESceneTexture::SceneTexture}, {SceneCoordinates(Emitter, Coordinates)}));
 	}
 	auto DMaterialExpressionSceneDepth::Build(MIR::FEmitter& Emitter) const -> void
 	{
-		Emitter.Output(0, Emitter.Emit(MIR::FSceneTextureRead{EMaterialSceneTextureId::SceneDepth, EMaterialSceneTextureFilter::Point, MIR::ESceneTexture::SceneDepth}, EMaterialProgramValueType::Float3, {SceneCoordinates(Emitter, Coordinates)}));
+		Emitter.Output(0, Emitter.Emit(MIR::FSceneTextureRead{EMaterialProgramValueType::Float3, EMaterialSceneTextureId::SceneDepth,
+			EMaterialSceneTextureFilter::Point, MIR::ESceneTexture::SceneDepth}, {SceneCoordinates(Emitter, Coordinates)}));
 	}
 	DURIN_DEFINE_MATERIAL_CONTEXT_BUILD(DMaterialExpressionCameraPosition, CameraPosition, Float3)
 	DURIN_DEFINE_MATERIAL_CONTEXT_BUILD(DMaterialExpressionCameraVector, CameraVector, Float3)
@@ -634,7 +637,8 @@ namespace Durin
 			const FMaterialNumericInput& Input, EMaterialCoordinateSpace Source,
 			EMaterialCoordinateSpace Destination) -> void
 		{
-			Emitter.Output(0, Emitter.Emit(MIR::FTransform{Operation, {Source, Destination}}, EMaterialProgramValueType::Float3, {Emitter.ResolveNumericInput(Input, 3)}));
+			Emitter.Output(0, Emitter.Emit(MIR::FTransform{EMaterialProgramValueType::Float3, Operation, {Source, Destination}},
+				{Emitter.ResolveNumericInput(Input, 3)}));
 		}
 	}
 
@@ -655,41 +659,41 @@ namespace Durin
 
 	auto DMaterialExpressionTextureCoordinates::Build(MIR::FEmitter& Emitter) const -> void
 	{
-		return Emitter.Output(0, Emitter.Emit(MIR::EExternal::UVChannel, EMaterialProgramValueType::Float2, {ResolveScalar(Emitter, Channel)}));
+		return Emitter.Output(0, Emitter.Emit(MIR::FExternal{EMaterialProgramValueType::Float2, MIR::EExternal::UVChannel}, {ResolveScalar(Emitter, Channel)}));
 	}
 
 	namespace
 	{
-		auto ResolveUV(MIR::FEmitter& Emitter, const FMaterialNumericInput& UV) -> uint32
+		auto ResolveUV(MIR::FEmitter& Emitter, const FMaterialNumericInput& UV) -> MIR::FValueRef
 		{
 			const auto& Input = UV.Connection;
 			if (!Input.IsConnected() && Input.OutputIndex != 0)
 			{
 				Emitter.Fail("Disconnected UV input has an output selector.");
-				return MIR::InvalidIndex;
+				return {};
 			}
 			if (UV.Constant.size() != 2
 				|| !std::ranges::all_of(UV.Constant, [](float V) { return std::isfinite(V); }))
 			{
 				Emitter.Fail("Retained numeric default has an invalid width or non-finite component.");
-				return MIR::InvalidIndex;
+				return {};
 			}
-			return Input.IsConnected() ? Emitter.ResolveIndex(Input)
+			return Input.IsConnected() ? Emitter.ResolveValue(Input)
 				: UV.UseConstant ? Emitter.Literal(UV.Constant) : Emitter.UVChannel(0);
 		}
-		auto ResolveCubeDirection(MIR::FEmitter& Emitter, const FMaterialNumericInput& Direction) -> uint32
+		auto ResolveCubeDirection(MIR::FEmitter& Emitter, const FMaterialNumericInput& Direction) -> MIR::FValueRef
 		{
 			if (Direction.Constant.size() != 3 || !std::ranges::all_of(Direction.Constant, [](float V) { return std::isfinite(V); }))
 			{
 				Emitter.Fail("TextureCube direction requires a finite Float3 default.");
-				return MIR::InvalidIndex;
+				return {};
 			}
 			if (!Direction.Connection.IsConnected() && Direction.Connection.OutputIndex)
 			{
 				Emitter.Fail("Disconnected Cube direction has an output selector.");
-				return MIR::InvalidIndex;
+				return {};
 			}
-			return Direction.Connection.IsConnected() ? Emitter.ResolveIndex(Direction.Connection)
+			return Direction.Connection.IsConnected() ? Emitter.ResolveValue(Direction.Connection)
 				: Emitter.Literal(Direction.UseConstant ? Direction.Constant : std::vector<float>{1,0,0});
 		}
 
@@ -710,39 +714,40 @@ namespace Durin
 			{EMaterialSampleOutput::RGBA, "RGBA", EMaterialProgramValueType::Float4},
 		};
 
-		auto EmitSampleOutputs(MIR::FEmitter& Emitter, uint32 Sample, bool bDecodeNormal) -> void
+		auto EmitSampleOutputs(MIR::FEmitter& Emitter, MIR::FValueRef Sample, bool bDecodeNormal) -> void
 		{
-			if (Sample == MIR::InvalidIndex) return;
+			if (!Sample) return;
 			Emitter.Output(static_cast<uint8>(EMaterialSampleOutput::RGBA), Sample);
 			for (const auto& Output : SampleOutputs)
 			{
 				if (Output.Id == EMaterialSampleOutput::RGBA) continue;
 				const bool bDecode = bDecodeNormal && Output.Id == EMaterialSampleOutput::RGB;
 				const uint8 Width = bDecode ? 2 : static_cast<uint8>(Output.Type) + 1;
-				const auto Selected = Emitter.Emit(MIR::FSwizzle{Width, {Output.FirstComponent,
-						static_cast<uint8>(Width > 1 ? 1 : 0), static_cast<uint8>(Width > 2 ? 2 : 0)}}, static_cast<EMaterialProgramValueType>(Width - 1), {Sample});
+				const auto Selected = Emitter.Emit(MIR::FSwizzle{static_cast<EMaterialProgramValueType>(Width - 1), Width, {Output.FirstComponent,
+						static_cast<uint8>(Width > 1 ? 1 : 0), static_cast<uint8>(Width > 2 ? 2 : 0)}}, {Sample});
 				Emitter.Output(static_cast<uint8>(Output.Id), bDecode
-					? Emitter.Emit(MIR::FOperator{MIR::EOperator::DecodeNormalRG}, EMaterialProgramValueType::Float3, {Selected}) : Selected);
+					? Emitter.Emit(MIR::FOperator{EMaterialProgramValueType::Float3, MIR::EOperator::DecodeNormalRG},
+						{Selected}) : Selected);
 			}
 		}
 
 		template<class SampleExpression>
 		auto EmitTextureRead(MIR::FEmitter& Emitter, const SampleExpression& Expression,
-			MIR::FExpressionValue Resource, uint32 Coordinates) -> void
+			MIR::FExpressionValue Resource, MIR::FValueRef Coordinates) -> void
 		{
 			const auto Mode = Expression.ReadMode;
 			if (Mode > EMaterialTextureReadMode::Grad) return Emitter.Fail("Texture read mode is unsupported.");
 			constexpr bool bCube = requires { Expression.Direction; };
-			const MIR::FTextureRead Read{Mode, bCube ? MIR::ETexture::TextureSampleCube : MIR::ETexture::TextureSample2D};
-			const auto Texture = Resource.GetIndex();
+			const auto TextureOp = bCube ? MIR::ETexture::TextureSampleCube : MIR::ETexture::TextureSample2D;
+			const auto Texture = Resource.GetRef();
 			const auto Type = EMaterialProgramValueType::Float4;
-			uint32 Sample;
+			MIR::FValueRef Sample;
 			if (Mode == EMaterialTextureReadMode::Level || Mode == EMaterialTextureReadMode::Bias)
-				Sample = Emitter.Emit(Read, Type, {Texture, Coordinates, Emitter.ResolveNumericInput(Expression.MipValue, 1)});
+				Sample = Emitter.Emit(MIR::FTextureRead{Type, Mode, TextureOp}, {Texture, Coordinates, Emitter.ResolveNumericInput(Expression.MipValue, 1)});
 			else if (Mode == EMaterialTextureReadMode::Grad)
-				Sample = Emitter.Emit(Read, Type, {Texture, Coordinates, Emitter.ResolveNumericInput(Expression.DDX, bCube ? 3 : 2),
+				Sample = Emitter.Emit(MIR::FTextureRead{Type, Mode, TextureOp}, {Texture, Coordinates, Emitter.ResolveNumericInput(Expression.DDX, bCube ? 3 : 2),
 					Emitter.ResolveNumericInput(Expression.DDY, bCube ? 3 : 2)});
-			else Sample = Emitter.Emit(Read, Type, {Texture, Coordinates});
+			else Sample = Emitter.Emit(MIR::FTextureRead{Type, Mode, TextureOp}, {Texture, Coordinates});
 			EmitSampleOutputs(Emitter, Sample, !bCube && Resource.NeedsNormalDecode());
 		}
 

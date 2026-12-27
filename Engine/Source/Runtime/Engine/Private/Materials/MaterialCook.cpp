@@ -28,7 +28,7 @@ namespace Durin
 		const auto& Env = Input.Environment;
 		const auto Backend = IsMetalShaderTarget(Env.Target) ? ERHIBackend::Metal : ERHIBackend::Vulkan;
 		auto Resource = std::make_shared<FMaterialResource>(FMaterialCompilationConfiguration{Env.FeatureLevel, Env.Quality, Backend});
-		auto Capture = std::make_shared<const FMaterialGraphCapture>(std::move(Input), Env, *Layout);
+		auto Capture = std::make_shared<const FMaterialGraphCapture>(std::move(Input));
 		Resource->BeginCompileShaderMap(std::move(Capture), std::move(Input.Environment), nullptr, std::move(Layout), Id);
 		return Resource;
 	}

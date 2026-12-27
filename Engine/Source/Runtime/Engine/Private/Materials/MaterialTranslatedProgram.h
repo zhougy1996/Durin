@@ -50,7 +50,7 @@ namespace Durin
 		static auto BuildMeshPartitions(const FMaterialShaderEntrySet& Variants, const FMaterialStaticProperties& Properties,
 			const FMaterialCompilerEnvironment& Environment) -> FMeshPartitions;
 		auto GetVariants() const -> const FMaterialShaderEntrySet& { return Variants; }
-		auto SelectDependencies(FMaterialCompilerEnvironment& Environment) const -> void;
+		ENGINE_API auto SelectDependencies(FMaterialCompilerEnvironment& Environment) const -> void;
 		FXxHash128 ContractHash{};
 		FMaterialShaderMapLayout(const FMaterialStaticProperties& Properties, const FMaterialCompilerEnvironment& Environment,
 			EMaterialDomain Domain);
@@ -68,16 +68,14 @@ namespace Durin
 	auto ClearMaterialShaderMapLayouts() -> void;
 	ENGINE_API auto AcquireMaterialShaderMapLayout(const FMaterialStaticProperties& Properties, const FMaterialCompilerEnvironment& Env,
 		EMaterialDomain Domain) -> FMaterialShaderMapLayoutPtr;
-	auto ValidateMaterialStageSequence(std::span<const FMaterialCompiledShader> Stages, const FMaterialShaderEntrySet& OrderedEntries)
-		-> FMaterialLayoutValidationResult;
 	auto ValidateMaterialShaderBindings(const FShaderReflectionData& Reflection, const FShaderParameterSchema& Schema,
 		EShaderFrequency Frequency)
 		-> std::expected<std::vector<FMaterialShaderBinding>, std::string>;
 	auto FinalizeMaterialCompilationOutput(FMaterialCompilationOutput& Output,
-		const FShaderTargetIdentity& Target, std::span<FMaterialCompiledShader> Stages, std::vector<FMaterialProgramDiagnostic>& Diagnostics, const FMaterialShaderMapLayout* Selected) -> bool;
+		const FShaderTargetIdentity& Target, std::span<FMaterialCompiledShader> Stages, std::vector<FMaterialProgramDiagnostic>& Diagnostics, const FMaterialShaderMapLayout& Selected) -> bool;
 	auto BuildMaterialShaderMapId(FMaterialCompilerEnvironment& OutEnvironment, const DMaterialInterface& Material,
 		const FMaterialCompilationConfiguration& Configuration, FMaterialShaderMapLayoutPtr& Selection,
-		std::optional<FShaderTargetIdentity> CookTarget = {}, FXxHash128* GraphKey = nullptr) -> std::expected<FMaterialShaderMapId, std::string>;
+		std::optional<FShaderTargetIdentity> CookTarget = {}) -> std::expected<FMaterialShaderMapId, std::string>;
 	auto SnapshotMaterialCompilerInput(const DMaterialInterface& Material, FMaterialCompilerEnvironment Environment,
 		FMaterialShaderMapLayoutPtr& Selection) -> FMaterialCompilerSnapshotResult;
 	auto MakeMaterialShaderMacroOptions(FShaderTargetIdentity Target, const FMaterialStaticProperties& Properties) -> FShaderCompileOptions;
@@ -85,17 +83,14 @@ namespace Durin
 
 	struct FMaterialGraphCapture
 	{
-		FMaterialGraphCapture(MIR::FGraphSnapshot&& Input, const FMaterialCompilerEnvironment& Environment,
-			const FMaterialShaderMapLayout& Layout, std::weak_ptr<const FMaterialCachedExpressionData> Summary = {});
+		FMaterialGraphCapture(MIR::FGraphSnapshot&& Input, std::weak_ptr<const FMaterialCachedExpressionData> Summary = {});
 		auto MatchesExpressionData(const DMaterialInterface& Material) const -> bool;
 
 		MIR::FGraphSnapshot Graph;
-		FXxHash128 InputIdentity;
 		std::weak_ptr<const FMaterialCachedExpressionData> ExpressionData;
 	};
 	auto FindMaterialUniformCollection(const DMaterialInterface& Material, FGuid Id, std::string_view AssetPath)
 		-> DMaterialParameterCollection*;
-	auto FindCapturedMaterialInput(const DMaterialInterface& Material, FXxHash128 GraphKey) -> std::shared_ptr<const FMaterialGraphCapture>;
 
 	// Dependency order refers directly to the captured module. Only demanded roots are present.
 	struct FLinkedMaterialEntry
@@ -124,17 +119,8 @@ namespace Durin
 		bool bVertexSuppliesSceneInstanceId = false;
 		std::map<FMaterialShaderVariant, FLinkedMaterialEntry> Entries;
 	};
-	auto AnalyzeMaterialEvaluation(const MIR::FModule& IR, const FMaterialShaderMapLayout* Selection)
+	auto AnalyzeMaterialEvaluation(const MIR::FModule& IR, const FMaterialShaderMapLayout& Selection)
 		-> std::expected<FLinkedMaterialEvaluation, std::string>;
-
-	// Immutable CPU analysis shared by source-only recompiles. No owner or shader bindings.
-	struct FMaterialProgramTranslationData
-	{
-		MIR::FModule IR;
-		FLinkedMaterialEvaluation Evaluation;
-		FXxHash128 InputIdentity{};
-		FXxHash128 ConfigurationIdentity{};
-	};
 
 	// Detached CPU product. Shader binaries and publication success exist only in the map.
 	struct FMaterialTranslatedProgram : FMaterialCompilationOutput
@@ -146,9 +132,8 @@ namespace Durin
 		uint32 PassContractVersion = MaterialPassContractVersion;
 		FMaterialShaderMapLayoutPtr Selection;
 		std::vector<FMaterialCompilerDependency> Dependencies;
-		FXxHash128 MaterialIdentity{};
-		std::vector<FMaterialCompiledShader> CompiledShaders;
-		std::shared_ptr<const FMaterialProgramTranslationData> TranslationData;
+		MIR::FModule IR;
+		FLinkedMaterialEvaluation Evaluation;
 		float CompileTime = 0;
 		std::vector<FMaterialProgramDiagnostic> Diagnostics;
 		FMaterialCompilerResourceLimits ResourceLimits;
@@ -156,25 +141,28 @@ namespace Durin
 		explicit operator bool() const { return Status == EMaterialProgramStatus::Ok; }
 	};
 
-	ENGINE_API auto MakeMaterialShaderStageRequests(const FMaterialTranslatedProgram& Translation) -> std::vector<FGeneratedShaderCompileRequest>;
-	struct FShaderCompileJob
-	{
-		FGeneratedShaderCompileRequest Request;
-		// Owned by the in-flight translation until the job group has drained.
-		FMaterialCompiledShader* MaterialStage = nullptr;
-	};
-	ENGINE_API auto PrepareMaterialShaderJobs(FMaterialTranslatedProgram& Translation,
-		const FMaterialShaderMap* Previous) -> std::expected<std::vector<FShaderCompileJob>, std::string>;
-	auto BuildMaterialConfigurationIdentity(const FMaterialCompilerEnvironment& Environment, std::span<const FMaterialParameterCollectionLayout> ActiveCollections,
-		const FMaterialRenderLayout& Layout, const FMaterialShaderMapLayout& Selection) -> FXxHash128;
+	ENGINE_API auto GenerateWholeMaterialSlang(const FMaterialTranslatedProgram& Translation) -> FMaterialSourceGenerationResult;
+	ENGINE_API auto PrepareMaterialShaderJobs(const FMaterialTranslatedProgram& Translation)
+		-> std::expected<std::vector<FGeneratedShaderCompileRequest>, std::string>;
 	auto ResolveMaterialExpressionDependencies(const DMaterialInterface& Material, FMaterialCompilerEnvironment& Environment)
 		-> std::expected<void, std::string>;
-	auto BuildAuthoredShaderMapId(const FMaterialCompilerEnvironment& Environment, const FMaterialShaderMapLayout& Selection, FXxHash128* GraphKey = nullptr) -> FMaterialShaderMapId;
+	ENGINE_API auto BuildAuthoredShaderMapId(const FMaterialCompilerEnvironment& Environment, const FMaterialShaderMapLayout& Selection) -> FMaterialShaderMapId;
 
-	auto ValidateMaterialCompileRequest(const MIR::FGraphSnapshot& Input, const FMaterialCompilerEnvironment& Environment) -> std::string;
+	ENGINE_API auto ValidateMaterialCompileRequest(const MIR::FGraphSnapshot& Input, const FMaterialCompilerEnvironment& Environment) -> std::string;
+	struct FMaterialProgramPreparationResult
+	{
+		bool bSucceeded = false;
+		FLinkedMaterialEvaluation Evaluation;
+		std::vector<FMaterialCompilerParameterDeclaration> ActiveParameters;
+		std::vector<FMaterialParameterCollectionLayout> ActiveCollections;
+		FMaterialRenderLayout Layout;
+		std::vector<FMaterialProgramDiagnostic> Diagnostics;
+
+		explicit operator bool() const { return bSucceeded; }
+	};
+
 	auto PrepareMaterialProgram(const MIR::FGraphSnapshot& Input, const FMaterialCompilerEnvironment& Environment,
-		const FMaterialShaderMapLayout& Selection, std::vector<FMaterialCompiledShader>* Stages,
-		const FMaterialShaderMap* Reusable = nullptr, FMaterialShaderMapId AdmittedId = {}, FXxHash128 InputIdentity = {}) -> FMaterialProgramPreparationResult;
+		const FMaterialShaderMapLayout& Selection) -> FMaterialProgramPreparationResult;
 	auto BuildMaterialCompilationOutput(const FMaterialRenderLayout& Layout,
 		std::span<const FMaterialCompilerParameterDeclaration> Parameters, std::span<const FMaterialParameterCollectionLayout> Collections,
 		const FMaterialStaticProperties& Properties, const FMaterialCompilerEnvironment& Environment,

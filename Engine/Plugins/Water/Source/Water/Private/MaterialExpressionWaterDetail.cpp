@@ -9,19 +9,19 @@ namespace Durin
 
 	namespace
 	{
-		auto ReadScalar(MIR::FEmitter& E, const FMaterialExpressionInput& Input, float Default) -> uint32
+		auto ReadScalar(MIR::FEmitter& E, const FMaterialExpressionInput& Input, float Default) -> MIR::FValueRef
 		{
 			const auto Value = E.InputDefaultFloat(Input, Default);
-			if (Value != MIR::InvalidIndex && E.GetValue(Value).ResultType != Type::Float)
+			if (Value && Value->ResultType != Type::Float)
 				E.Fail("Water detail input must be a scalar.");
 			return Value;
 		}
 
-		auto WorldUV(MIR::FEmitter& E, uint32 Period) -> std::pair<uint32, uint32>
+		auto WorldUV(MIR::FEmitter& E, MIR::FValueRef Period) -> std::pair<MIR::FValueRef, MIR::FValueRef>
 		{
-			const auto Position = E.Emit(MIR::EExternal::WorldPosition, Type::Float3);
-			const auto High = E.Emit(MIR::EExternal::ViewOriginHigh, Type::Float3);
-			const auto Low = E.Emit(MIR::EExternal::ViewOriginLow, Type::Float3);
+			const auto Position = E.Emit(MIR::FExternal{Type::Float3, MIR::EExternal::WorldPosition});
+			const auto High = E.Emit(MIR::FExternal{Type::Float3, MIR::EExternal::ViewOriginHigh});
+			const auto Low = E.Emit(MIR::FExternal{Type::Float3, MIR::EExternal::ViewOriginLow});
 			const auto Axis = [&](uint8 I) {
 				// The low part can span multiple tiles at large origins. Reduce both
 				// parts before adding continuous pixel coordinates to preserve mip gradients.
@@ -32,14 +32,14 @@ namespace Durin
 			return {Axis(0), Axis(1)};
 		}
 
-		auto SampleNormal(MIR::FEmitter& E, uint32 Resource, uint32 UV) -> uint32
+		auto SampleNormal(MIR::FEmitter& E, MIR::FValueRef Resource, MIR::FValueRef UV) -> MIR::FValueRef
 		{
-			const auto Sampled = E.Emit(MIR::FTextureRead{EMaterialTextureReadMode::Implicit, MIR::ETexture::TextureSample2D}, Type::Float4, {Resource, UV});
+			const auto Sampled = E.Emit(MIR::FTextureRead{Type::Float4, EMaterialTextureReadMode::Implicit, MIR::ETexture::TextureSample2D}, {Resource, UV});
 			const auto RG = E.ValidCast(Sampled, Type::Float2);
 			return E.UnaryArithmetic(Op::DecodeNormalRG, RG);
 		}
 
-		auto OceanOrLakeWeight(MIR::FEmitter& E, uint32 Flow) -> uint32
+		auto OceanOrLakeWeight(MIR::FEmitter& E, MIR::FValueRef Flow) -> MIR::FValueRef
 		{
 			const auto One = E.Constant(1);
 			const auto River = E.BinaryArithmetic(Op::Step, E.Constant(.01f), E.BinaryArithmetic(Op::Dot, Flow, Flow));
@@ -47,7 +47,7 @@ namespace Durin
 			return E.LerpWithScalarWeight(Mouth.OceanWeight(), E.Subtract(One, River), Mouth.OutsideMask());
 		}
 
-		auto TangentNormal(MIR::FEmitter& E, uint32 Slope, uint32 Mask) -> uint32
+		auto TangentNormal(MIR::FEmitter& E, MIR::FValueRef Slope, MIR::FValueRef Mask) -> MIR::FValueRef
 		{
 			using Space = EMaterialCoordinateSpace;
 			const auto Masked = E.Multiply(Slope, E.ValidCast(Mask, Type::Float3));
@@ -67,9 +67,9 @@ namespace Durin
 
 	auto DMaterialExpressionWaterFourWay::Build(MIR::FEmitter& E) const -> void
 	{
-		const auto Resource = E.ResolveIndex(Texture);
+		const auto Resource = E.ResolveValue(Texture);
 		const auto Period = E.BinaryArithmetic(Op::Maximum, ReadScalar(E, RepeatMeters, 4.5f), E.Constant(.01f));
-		const auto Time = E.Emit(MIR::EExternal::Time);
+		const auto Time = E.Emit(MIR::FExternal{EMaterialProgramValueType::Float, MIR::EExternal::Time});
 		const auto Travel = E.Multiply(Time, ReadScalar(E, Speed, .043f));
 		const auto [U, V] = WorldUV(E, Period);
 		const auto Sample = [&](float X, float Y, float Phase) {
@@ -105,7 +105,7 @@ namespace Durin
 		const auto Positive = [&](const FMaterialExpressionInput& Input, float Default) {
 			return E.BinaryArithmetic(Op::Maximum, ReadScalar(E, Input, Default), E.Constant(.01f));
 		};
-		const auto Resource = E.ResolveIndex(Texture);
+		const auto Resource = E.ResolveValue(Texture);
 		const auto Repeat = Positive(RepeatMeters, 6.f);
 		const auto Cycle = Positive(CycleSeconds, 2.3f);
 		const auto [U, V] = WorldUV(E, Repeat);
@@ -122,15 +122,15 @@ namespace Durin
 		// wrapping the large-world origin cannot introduce a phase discontinuity.
 		const auto [X, Y] = WorldUV(E, Positive(NoiseScale, 9.f));
 		const auto Tau = E.Constant(6.28318530718f);
-		const auto Sin = [&](uint32 A) { return E.UnaryArithmetic(Op::Sine, A); };
+		const auto Sin = [&](MIR::FValueRef A) { return E.UnaryArithmetic(Op::Sine, A); };
 		const auto A = E.Multiply(Tau, X), B = E.Multiply(Tau, Y);
 		const auto Noise = E.Multiply(Half, E.Add(Sin(E.Add(A, Sin(B))), Sin(E.Subtract(B, Sin(E.Add(A, B))))));
-		const auto Time = E.Emit(MIR::EExternal::Time);
+		const auto Time = E.Emit(MIR::FExternal{EMaterialProgramValueType::Float, MIR::EExternal::Time});
 		const auto Clock = E.Multiply(Time, ReadScalar(E, SpeedMultiplier, 1.f));
 		const auto Phase = E.Add(E.Divide(Clock, Cycle), E.Multiply(Noise, ReadScalar(E, NoiseAmount, .32f)));
 		const auto First = E.UnaryArithmetic(Op::Frac, Phase);
 		const auto Second = E.UnaryArithmetic(Op::Frac, E.Add(First, Half));
-		const auto Sample = [&](uint32 T) {
+		const auto Sample = [&](MIR::FValueRef T) {
 			const auto Offset = E.Multiply(E.Subtract(T, Half), Travel);
 			const auto UV = E.Vector2(E.Subtract(U, E.Multiply(E.Channel(Direction, 0), Offset)),
 				E.Subtract(V, E.Multiply(E.Channel(Direction, 1), Offset)));
@@ -160,13 +160,13 @@ namespace Durin
 	auto DMaterialExpressionWaterDetailBlend::Build(MIR::FEmitter& E) const -> void
 	{
 		const auto One = E.Constant(1);
-		const auto Position = E.Emit(MIR::EExternal::WorldPosition, Type::Float3);
-		const auto Camera = E.Emit(MIR::EExternal::CameraPosition, Type::Float3);
+		const auto Position = E.Emit(MIR::FExternal{Type::Float3, MIR::EExternal::WorldPosition});
+		const auto Camera = E.Emit(MIR::FExternal{Type::Float3, MIR::EExternal::CameraPosition});
 		const auto Distance = E.UnaryArithmetic(Op::Length, E.Subtract(Position, Camera));
 		const auto Start = ReadScalar(E, StartMeters, 16.f);
 		const auto Length = E.BinaryArithmetic(Op::Maximum, E.Constant(.01f), ReadScalar(E, LengthMeters, 44.f));
 		const auto Weight = E.TernaryArithmetic(Op::SmoothStep, Start, E.Add(Start, Length), Distance);
-		const auto View = E.Emit(MIR::EExternal::CameraVector, Type::Float3);
+		const auto View = E.Emit(MIR::FExternal{Type::Float3, MIR::EExternal::CameraVector});
 		const auto Facing = E.UnaryArithmetic(Op::Saturate, E.UnaryArithmetic(Op::Absolute, E.Channel(View, 2)));
 		const auto Power = E.BinaryArithmetic(Op::Maximum, E.Constant(.01f), ReadScalar(E, FresnelPower, 4.f));
 		const auto Fresnel = E.BinaryArithmetic(Op::Pow, E.Subtract(One, Facing), Power);
@@ -174,8 +174,8 @@ namespace Durin
 		const auto ReadSlope = [&](const FMaterialExpressionInput& Input) {
 			if (Input.IsConnected())
 			{
-				const auto Value = E.ResolveIndex(Input);
-				if (Value != MIR::InvalidIndex && E.GetValue(Value).ResultType != Type::Float3)
+				const auto Value = E.ResolveValue(Input);
+				if (Value && Value->ResultType != Type::Float3)
 					E.Fail("Water slope must be a float3.");
 				return Value;
 			}

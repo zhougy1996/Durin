@@ -1,3 +1,4 @@
+#include "MaterialShaderTestOutput.h"
 #include <gtest/gtest.h>
 #include "NativeDObjectTestSupport.h"
 #include "Asset/OfflinePreparation.h"
@@ -33,7 +34,7 @@ TEST(FMaterialFunctionCookTests, NestedSurfaceReopensAndCooksFromTheMaterialRoot
 	auto* Material = Fixture.LoadMaterial();
 	ASSERT_TRUE(Material);
 	ASSERT_TRUE(FinishMaterialCompileForTest(*Material));
-	const auto Expected = Material->GetGameThreadShaderMap()->MaterialIdentity;
+	const auto Expected = Durin::Testing::StageCodeHashes(*Material->GetGameThreadShaderMap());
 	const auto OutputId = Material->CaptureRootInputs().Attributes.GetOutputId();
 	const auto SaveCaller = [](const FPackagePath& Path, const FPackagePath& Target) {
 		auto* Package = FindResidentPackage(Path);
@@ -56,7 +57,7 @@ TEST(FMaterialFunctionCookTests, NestedSurfaceReopensAndCooksFromTheMaterialRoot
 	ASSERT_TRUE(Material);
 	EXPECT_EQ(Material->CaptureRootInputs().Attributes.GetOutputId(), OutputId);
 	ASSERT_TRUE(FinishMaterialCompileForTest(*Material));
-	EXPECT_EQ(Material->GetGameThreadShaderMap()->MaterialIdentity, Expected);
+	EXPECT_EQ(Durin::Testing::StageCodeHashes(*Material->GetGameThreadShaderMap()), Expected);
 	ASSERT_NO_FATAL_FAILURE(Fixture.Unload());
 
 	const auto Output = Testing::CreateTestFixtureDirectory("NestedCook") / "Cooked";
@@ -157,7 +158,7 @@ TEST(FMaterialFunctionCookTests, StandardMaterialFixtureReopensWithFunctionAsset
 	ASSERT_TRUE(FinishMaterialCompileForTest(*Material));
 
 	ASSERT_TRUE(Material->GetGameThreadShaderMap());
-	const auto OriginalId = Material->GetGameThreadShaderMap()->MaterialIdentity;
+	const auto OriginalId = Durin::Testing::StageCodeHashes(*Material->GetGameThreadShaderMap());
 	const auto FunctionFile = Root / "Content/Materials/Functions/SampleNormal.dasset";
 	const auto ReloadCaller = [&] {
 		ASSERT_TRUE(Testing::EnsurePackageNotResident(MaterialPath));
@@ -169,11 +170,11 @@ TEST(FMaterialFunctionCookTests, StandardMaterialFixtureReopensWithFunctionAsset
 		ASSERT_TRUE(Material->GetGameThreadShaderMap());
 	};
 	ASSERT_NO_FATAL_FAILURE(ReloadCaller());
-	EXPECT_EQ(Material->GetGameThreadShaderMap()->MaterialIdentity, OriginalId);
+	EXPECT_EQ(Durin::Testing::StageCodeHashes(*Material->GetGameThreadShaderMap()), OriginalId);
 	std::filesystem::copy_file(std::filesystem::path(FPaths::EngineDir()) / "Content/Materials/Functions/SampleNormal.dasset",
 		FunctionFile, std::filesystem::copy_options::overwrite_existing);
 	ASSERT_NO_FATAL_FAILURE(ReloadCaller());
-	const auto ExpectedIdentity = Material->GetGameThreadShaderMap()->MaterialIdentity;
+	const auto ExpectedIdentity = Durin::Testing::StageCodeHashes(*Material->GetGameThreadShaderMap());
 	const auto SampleCalls = GetFunctionCalls(*Material);
 	ASSERT_EQ(SampleCalls.size(), 1u);
 	Function = Cast<DMaterialFunction>(SampleCalls.front()->Function.Get());
@@ -181,7 +182,7 @@ TEST(FMaterialFunctionCookTests, StandardMaterialFixtureReopensWithFunctionAsset
 	ASSERT_TRUE(SavePackage(Function->GetPackage()));
 	ASSERT_NO_FATAL_FAILURE(ReloadCaller());
 
-	EXPECT_EQ(Material->GetGameThreadShaderMap()->MaterialIdentity, ExpectedIdentity);
+	EXPECT_EQ(Durin::Testing::StageCodeHashes(*Material->GetGameThreadShaderMap()), ExpectedIdentity);
 }
 
 TEST(FMaterialFunctionCookTests, ReopensUVTransformCaller)
@@ -261,7 +262,7 @@ TEST(FMaterialFunctionCookTests, ReopensUVTransformCaller)
 	ASSERT_TRUE(FinishMaterialCompileForTest(*Material));
 	ASSERT_TRUE(Material->GetGameThreadShaderMap());
 	const auto ExpectedMap = Material->GetGameThreadShaderMap()->ShaderMapId;
-	const auto ExpectedContent = Material->GetGameThreadShaderMap()->MaterialIdentity;
+	const auto ExpectedContent = Durin::Testing::StageCodeHashes(*Material->GetGameThreadShaderMap());
 	ASSERT_TRUE(SavePackage(Material->GetPackage()));
 
 	const auto ReopenCaller = [&] {
@@ -276,7 +277,7 @@ TEST(FMaterialFunctionCookTests, ReopensUVTransformCaller)
 		const auto Map = Material->GetGameThreadShaderMap();
 		ASSERT_TRUE(Map);
 		EXPECT_EQ(Map->ShaderMapId, ExpectedMap);
-		EXPECT_EQ(Map->MaterialIdentity, ExpectedContent);
+		EXPECT_EQ(Durin::Testing::StageCodeHashes(*Map), ExpectedContent);
 	};
 	ASSERT_NO_FATAL_FAILURE(ReopenCaller());
 	Function = LoadObject<DMaterialFunction>(Testing::MakePackageLeafAssetObjectPathForTests(FunctionPath));
@@ -339,7 +340,7 @@ TEST(FMaterialFunctionCookTests, ShippedCubeSkyReopensWithTheSameShaderIdentity)
 	ASSERT_TRUE(FinishMaterialCompileForTest(*Material));
 	ASSERT_TRUE(Material->GetGameThreadShaderMap());
 	const auto ExpectedMap = Material->GetGameThreadShaderMap()->ShaderMapId;
-	const auto ExpectedContent = Material->GetGameThreadShaderMap()->MaterialIdentity;
+	const auto ExpectedContent = Durin::Testing::StageCodeHashes(*Material->GetGameThreadShaderMap());
 	ASSERT_TRUE(SavePackage(Material->GetPackage()));
 	ASSERT_TRUE(Testing::EnsurePackageNotResident(Path));
 	Material = Load();
@@ -348,7 +349,7 @@ TEST(FMaterialFunctionCookTests, ShippedCubeSkyReopensWithTheSameShaderIdentity)
 	const auto Map = Material->GetGameThreadShaderMap();
 	ASSERT_TRUE(Map);
 	EXPECT_EQ(Map->ShaderMapId, ExpectedMap);
-	EXPECT_EQ(Map->MaterialIdentity, ExpectedContent);
+	EXPECT_EQ(Durin::Testing::StageCodeHashes(*Map), ExpectedContent);
 }
 
 #if DURIN_MATERIAL_WATER_TESTS
@@ -454,7 +455,7 @@ TEST(FMaterialFunctionCookTests, ExistingWaterFunctionReopensTheSameCaller)
 	const auto Signature = Function->GetFunctionSignature();
 	ASSERT_TRUE(FinishMaterialCompileForTest(*Material));
 	ASSERT_TRUE(Material->GetGameThreadShaderMap());
-	const auto Expected = Material->GetGameThreadShaderMap()->MaterialIdentity;
+	const auto Expected = Durin::Testing::StageCodeHashes(*Material->GetGameThreadShaderMap());
 	const auto CheckWaterRoots = [&](const DMaterial& Mat) {
 		const auto Roots = Mat.CaptureRootInputs();
 		const auto& Refraction = Roots.Get(EMaterialProperty::MP_Refraction);
@@ -505,6 +506,6 @@ TEST(FMaterialFunctionCookTests, ExistingWaterFunctionReopensTheSameCaller)
 	ASSERT_NO_FATAL_FAILURE(CheckWaterRoots(*Material));
 	ASSERT_TRUE(FinishMaterialCompileForTest(*Material));
 	ASSERT_TRUE(Material->GetGameThreadShaderMap());
-	EXPECT_EQ(Material->GetGameThreadShaderMap()->MaterialIdentity, Expected);
+	EXPECT_EQ(Durin::Testing::StageCodeHashes(*Material->GetGameThreadShaderMap()), Expected);
 }
 #endif

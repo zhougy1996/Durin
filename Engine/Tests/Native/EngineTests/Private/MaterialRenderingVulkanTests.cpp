@@ -38,6 +38,7 @@
 #include "Materials/MaterialExpressionScene.h"
 #include "MaterialCollectionRenderTestSupport.h"
 #include "Materials/MaterialExpressionVector.h"
+#include "Materials/MaterialExpressionVertexInterpolator.h"
 #include "Materials/MaterialExpressionSwitch.h"
 #include "Materials/MaterialExpressionIO.h"
 #include "Materials/MaterialExpressionCustomData.h"
@@ -461,10 +462,17 @@ TEST_F(FMaterialAnimationVulkanTests, MaterialTimeChangesPixelsForPublishedDynam
 	{
 		TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
 		TStrongObjectPtr<DMaterialExpressionTime> Time(NewObject<DMaterialExpressionTime>());
-		Time->Id = FGuid::NewGuid();
+		TStrongObjectPtr<DMaterialExpressionVertexInterpolator> Red(NewObject<DMaterialExpressionVertexInterpolator>());
+		TStrongObjectPtr<DMaterialExpressionVertexInterpolator> Green(NewObject<DMaterialExpressionVertexInterpolator>());
+		TStrongObjectPtr<DMaterialExpressionMakeVector3> Color(NewObject<DMaterialExpressionMakeVector3>());
+		const std::array<DMaterialExpression*, 4> Expressions{Time.Get(), Red.Get(), Green.Get(), Color.Get()};
+		for (auto* Expression : Expressions) Expression->Id = FGuid::NewGuid();
+		Red->Input.Connection = Green->Input.Connection = {Time.Get()};
+		Color->X.Connection = {Red.Get()};
+		Color->Y.Connection = {Green.Get()};
+		Color->Z.Connection = {Time.Get()};
 		FMaterialRootInputs Outputs;
-		Outputs.Get(EMaterialProperty::MP_BaseColor) = {Time.Get()};
-		const std::array<DMaterialExpression*, 1> Expressions{Time.Get()};
+		Outputs.Get(EMaterialProperty::MP_BaseColor) = {Color.Get()};
 		ASSERT_TRUE(Material->SetMaterialExpressions(Expressions, Outputs));
 		Durin::FAssetCompilingManager::Get().FinishCompilationForObject(*Material);
 		ASSERT_EQ(Material->GetMaterialCompileStatus().State, EMaterialCompileState::Ready);
@@ -519,8 +527,14 @@ TEST_F(FMaterialAnimationVulkanTests, MaterialTimeChangesPixelsForPublishedDynam
 			EXPECT_EQ(Pixels[0], Pixels[2]);
 			size_t BrighterPixels = 0;
 			for (size_t Pixel = 0; Pixel < Pixels[0].size(); Pixel += 4)
-				BrighterPixels += std::to_integer<int>(Pixels[1][Pixel])
-					> std::to_integer<int>(Pixels[0][Pixel]) + 32;
+			{
+				const auto Channel = [&](size_t Lane) { return std::to_integer<int>(Pixels[1][Pixel + Lane]); };
+				if (Channel(0) <= std::to_integer<int>(Pixels[0][Pixel]) + 32) continue;
+				++BrighterPixels;
+				// Both vertex reads share one crossing. Blue reads time directly in the pixel stage.
+				ASSERT_NEAR(Channel(0), Channel(2), 1);
+				ASSERT_NEAR(Channel(1), Channel(2), 1);
+			}
 			EXPECT_GT(BrighterPixels, 1000u);
 		});
 		FlushRenderingCommands();
@@ -3327,7 +3341,7 @@ TEST_F(FMaterialRenderingVulkanTests, DefaultLitSpecularMatchesForwardDeferredDi
             Durin::FAssetCompilingManager::Get().FinishCompilationForObject(*Material);
             for (const auto& Diagnostic:Material->GetMaterialCompileDiagnostics()) ADD_FAILURE()<<Diagnostic.Message;
             ASSERT_TRUE(Material->GetGameThreadShaderMap());
-            EXPECT_EQ(Durin::GenerateMaterialProgramSlang(*Material->GetGameThreadShaderMap()).Source.find("#define DURIN_MATERIAL_AUTHORED_SPECULAR 1")!=std::string::npos,Variant!=2);
+            EXPECT_EQ(Durin::GenerateMaterialProgramSlang(*Material, Material->GetGameThreadShaderMap()->ShaderMapId).Source.find("#define DURIN_MATERIAL_AUTHORED_SPECULAR 1")!=std::string::npos,Variant!=2);
         }
         std::array<TStrongObjectPtr<DMaterialInstance>,2> Instances{
             TStrongObjectPtr<DMaterialInstance>(DMaterialInstanceDynamic::Create(Materials[0].Get())),
@@ -3841,7 +3855,7 @@ TEST_F(FMaterialRenderingVulkanTests, ClearCoatMatchesForwardDeferredDirectAndEn
 			for (const auto& Diagnostic : Material->GetMaterialCompileDiagnostics())
 				ADD_FAILURE() << Diagnostic.Message;
 			ASSERT_TRUE(Material->GetGameThreadShaderMap());
-			EXPECT_EQ(Durin::GenerateMaterialProgramSlang(*Material->GetGameThreadShaderMap()).Source.find("#define DURIN_MATERIAL_AUTHORED_SPECULAR 1") != std::string::npos, false);
+			EXPECT_EQ(Durin::GenerateMaterialProgramSlang(*Material, Material->GetGameThreadShaderMap()->ShaderMapId).Source.find("#define DURIN_MATERIAL_AUTHORED_SPECULAR 1") != std::string::npos, false);
 		}
 		std::array<TStrongObjectPtr<DMaterialInstance>, 2> Instances{
 			TStrongObjectPtr<DMaterialInstance>(DMaterialInstanceDynamic::Create(Materials[0].Get())),
@@ -5087,29 +5101,33 @@ TEST_F(FMaterialRenderingVulkanTests, PostProcessMaterialsRunBeforeDisplayMappin
 		for (uint32 Mode = 0; Mode < Programs.size(); ++Mode)
 		{
 			using Type = EMaterialProgramValueType;
-			MIR::FCompilerInput Input; Input.IR.Domain = EMaterialDomain::PostProcess;
+			MIR::FCompilerInput Input;
+			Testing::FDetachedGraph Graph;
+			Graph.Roots.Domain = EMaterialDomain::PostProcess;
 			Input.StaticProperties.ShadingModel = EMaterialShadingModel::Unlit;
 			ASSERT_TRUE(BuildDefaultMaterialCompilerEnvironment(Input.Environment));
-			MIR::FModuleBuilder::Append(Input.IR, MIR::MakeValue(MIR::EExternal::ScreenPosition, Type::Float2, {}, EMaterialEvaluationStage::Pixel));
-			MIR::FModuleBuilder::Append(Input.IR, MIR::MakeValue(MIR::FSceneTextureRead{
-						Sources[Mode],
-						Mode == 2 ? EMaterialSceneTextureFilter::Point : EMaterialSceneTextureFilter::Linear, Mode == 2 ? MIR::ESceneTexture::SceneDepth : MIR::ESceneTexture::SceneTexture}, Mode == 2 ? Type::Float3 : Type::Float4, {0}, EMaterialEvaluationStage::Pixel));
+			Graph.Append(MIR::FExternal{Type::Float2, MIR::EExternal::ScreenPosition, {}, EMaterialEvaluationStage::Pixel});
+			Graph.Append(MIR::FSceneTextureRead{
+				Mode == 2 ? Type::Float3 : Type::Float4, Sources[Mode],
+				Mode == 2 ? EMaterialSceneTextureFilter::Point : EMaterialSceneTextureFilter::Linear,
+				Mode == 2 ? MIR::ESceneTexture::SceneDepth : MIR::ESceneTexture::SceneTexture, {0}, EMaterialEvaluationStage::Pixel});
 			uint32 Color = 1;
 			if (Mode != 2)
 			{
-				Color = 2; MIR::FModuleBuilder::Append(Input.IR, MIR::MakeValue(MIR::FSwizzle{3,{0,1,2}}, Type::Float3, {1}, EMaterialEvaluationStage::Pixel));
+				Color = 2; Graph.Append(MIR::FSwizzle{Type::Float3, 3,{0,1,2}, {1}, EMaterialEvaluationStage::Pixel});
 				if (Mode == 1)
 				{
-					MIR::FModuleBuilder::Append(Input.IR, MIR::MakeValue(MIR::FConstant{FMaterialProgramLiteral{.5f,1.f,2.f}}, Type::Float3));
-					Color=4; MIR::FModuleBuilder::Append(Input.IR, MIR::MakeValue(MIR::FOperator{MIR::EOperator::Multiply}, Type::Float3, {2,3}, EMaterialEvaluationStage::Pixel));
+					Graph.Append(MIR::FConstant{Type::Float3, FMaterialProgramLiteral{.5f,1.f,2.f}});
+					Color=4; Graph.Append(MIR::FOperator{Type::Float3, MIR::EOperator::Multiply, {2,3}, EMaterialEvaluationStage::Pixel});
 				}
 			}
-			auto& Root=MIR::FModuleBuilder::Attribute(Input.IR, EMaterialProperty::MP_EmissiveColor); Root.bExpression=true; Root.ExpressionIndex=Color;
+			auto& Root=Graph.Roots.Attribute(EMaterialProperty::MP_EmissiveColor); Root.bExpression=true; Root.ExpressionIndex=Color;
 			if (Mode == 5)
 			{
 				Input.StaticProperties.bBlendableOutputAlpha = true;
-				MIR::FModuleBuilder::Attribute(Input.IR, EMaterialProperty::MP_Opacity).Literal = FMaterialProgramLiteral{.375f};
+				Graph.Roots.Attribute(EMaterialProperty::MP_Opacity).Literal = FMaterialProgramLiteral{.375f};
 			}
+			Input.IR = Graph.Freeze();
 			const auto Compiled=Testing::CompileMaterial(Input); ASSERT_TRUE(Compiled);
 			Programs[Mode] = Compiled;
 			EXPECT_FALSE(Programs[Mode]->GetCompilationOutput().Entries[0].Mesh);

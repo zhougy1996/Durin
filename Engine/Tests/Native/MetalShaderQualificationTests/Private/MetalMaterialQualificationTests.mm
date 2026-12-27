@@ -29,24 +29,15 @@ namespace
 	const std::string TextureId = "texture";
 	const std::string MaskId = "mask";
 
-	auto ResolveNodeSemantics(Durin::MIR::FModule& IR, Durin::MIR::FPendingValue& Node) -> void
-	{
-		std::vector<Durin::FMaterialValueSemantics> Inputs;
-		for (const auto Index : Node->GetUses()) Inputs.push_back(IR.GetValues().at(Index).GetSemantics());
-		const auto Result = Durin::ResolveMaterialProgramNodeSemantics(
-			Node->GetOperation(), Node->ResultType, Inputs);
-		if (!Result) return;
-		Node->LegalStages = Result->Stages;
-	}
-
-	auto CompileTestMaterial(bool bTextured, Durin::EMaterialShadingModel ShadingModel)
+	auto CompileTestMaterial(bool bTextured, Durin::EMaterialShadingModel ShadingModel,
+		Durin::FMaterialSourceGenerationResult* Source = nullptr)
 		-> std::shared_ptr<const Durin::FMaterialShaderMap>
 	{
 		using namespace Durin;
 		MIR::FCompilerInput Input;
-		Input.IR = MIR::BuildSurface({}).IR;
+		Testing::FDetachedGraph Graph;
 		Input.StaticProperties.ShadingModel = ShadingModel;
-		auto& Color = MIR::FModuleBuilder::Attribute(Input.IR, ShadingModel == EMaterialShadingModel::Unlit
+		auto& Color = Graph.Roots.Attribute(ShadingModel == EMaterialShadingModel::Unlit
 			? EMaterialProperty::MP_EmissiveColor : EMaterialProperty::MP_BaseColor);
 		if (!bTextured) Color.Literal = {.5f, .5f, .5f};
 		else
@@ -56,23 +47,18 @@ namespace
 				{UVId, EMaterialParameterType::Vector4},
 				{TextureId, EMaterialParameterType::Texture},
 				{MaskId, EMaterialParameterType::Scalar}};
-			auto Add = [&](MIR::FPendingValue Node) {
-				ResolveNodeSemantics(Input.IR, Node);
-				MIR::FModuleBuilder::Append(Input.IR, std::move(Node));
-				return static_cast<uint32>(Input.IR.GetValues().size() - 1);
-			};
-			const auto TintValue = Add(MIR::MakeValue(MIR::FParameter{MIR::EParameter::Parameter, TintId}, EMaterialProgramValueType::Float4));
-			const auto UVValue = Add(MIR::MakeValue(MIR::FParameter{MIR::EParameter::Parameter, UVId}, EMaterialProgramValueType::Float4));
-			const auto UV2 = Add(MIR::MakeValue(MIR::FSwizzle{2, {0, 1}}, EMaterialProgramValueType::Float2, {UVValue}));
-			const auto TextureValue = Add(MIR::MakeValue(MIR::FParameter{MIR::EParameter::TextureParameter, TextureId}, EMaterialProgramValueType::Texture2D));
-			const auto Sample = Add(MIR::MakeValue(MIR::FTextureRead{EMaterialTextureReadMode::Implicit, MIR::ETexture::TextureSample2D}, EMaterialProgramValueType::Float4, {TextureValue, UV2}));
-			const auto Color4 = Add(MIR::MakeValue(MIR::FOperator{MIR::EOperator::Multiply}, EMaterialProgramValueType::Float4, {TintValue, Sample}));
-			const auto Color3 = Add(MIR::MakeValue(MIR::FSwizzle{3, {0, 1, 2}}, EMaterialProgramValueType::Float3, {Color4}));
+			const auto TintValue = Graph.Add(MIR::FParameter{EMaterialProgramValueType::Float4, MIR::EParameter::Parameter, TintId});
+			const auto UVValue = Graph.Add(MIR::FParameter{EMaterialProgramValueType::Float4, MIR::EParameter::Parameter, UVId});
+			const auto UV2 = Graph.Add(MIR::FSwizzle{EMaterialProgramValueType::Float2, 2, {0, 1}, {UVValue}});
+			const auto TextureValue = Graph.Add(MIR::FParameter{EMaterialProgramValueType::Texture2D, MIR::EParameter::TextureParameter, TextureId});
+			const auto Sample = Graph.Add(MIR::FTextureRead{EMaterialProgramValueType::Float4, EMaterialTextureReadMode::Implicit, MIR::ETexture::TextureSample2D, {TextureValue, UV2}});
+			const auto Color4 = Graph.Add(MIR::FOperator{EMaterialProgramValueType::Float4, MIR::EOperator::Multiply, {TintValue, Sample}});
+			const auto Color3 = Graph.Add(MIR::FSwizzle{EMaterialProgramValueType::Float3, 3, {0, 1, 2}, {Color4}});
 			Color.bExpression = true;
 			Color.ExpressionIndex = Color3;
-			auto& Mask = MIR::FModuleBuilder::Attribute(Input.IR, EMaterialProperty::MP_OpacityMask);
+			auto& Mask = Graph.Roots.Attribute(EMaterialProperty::MP_OpacityMask);
 			Mask.bExpression = true;
-			Mask.ExpressionIndex = Add(MIR::MakeValue(MIR::FParameter{MIR::EParameter::Parameter, MaskId}, EMaterialProgramValueType::Float));
+			Mask.ExpressionIndex = Graph.Add(MIR::FParameter{EMaterialProgramValueType::Float, MIR::EParameter::Parameter, MaskId});
 		}
 		// The fixture translates SPIR-V itself, independently of the active RHI.
 		const auto Environment = BuildDefaultMaterialCompilerEnvironment(Input.Environment, VulkanShaderTarget);
@@ -82,6 +68,8 @@ namespace
 			return {};
 		}
 		std::vector<FMaterialProgramDiagnostic> Diagnostics;
+		Input.IR = Graph.Freeze();
+		if (Source) *Source = Testing::InspectMaterialSource(Testing::TranslateMaterial(Input));
 		auto Compiled = Durin::Testing::CompileMaterial(Input, &Diagnostics);
 		if (!Compiled) ADD_FAILURE() << FormatMaterialProgramDiagnostics(Diagnostics);
 		return Compiled;
@@ -244,10 +232,10 @@ TEST(FMetalMaterialQualificationTests, ProductionMaterialDirectMslCompiles)
 		ASSERT_NE(Device, nil);
 		for (const bool bTextured : {false, true})
 		{
+			Durin::FMaterialSourceGenerationResult Generated;
 			const auto Compiled = CompileTestMaterial(bTextured, bTextured
-				? Durin::EMaterialShadingModel::DefaultLit : Durin::EMaterialShadingModel::Unlit);
+				? Durin::EMaterialShadingModel::DefaultLit : Durin::EMaterialShadingModel::Unlit, &Generated);
 			ASSERT_TRUE(Compiled);
-			const auto Generated = Durin::GenerateMaterialProgramSlang(*Compiled);
 			ASSERT_TRUE(Generated) << Durin::FormatMaterialProgramDiagnostics(Generated.Diagnostics);
 			ASSERT_FALSE(Compiled->CompiledShaders.empty());
 			for (const auto& Product : Compiled->CompiledShaders)
@@ -291,8 +279,7 @@ TEST(FMetalMaterialQualificationTests, ProductionMaterialVariantsCompileAsMetalL
 			ASSERT_EQ(Compiled->CompiledShaders.size(), Compiled->RequiredEntries.size());
 			EXPECT_EQ(Compiled->GetUniformExpressionSet().Layout.ResourceFieldCount, bTextured ? 1u : 0u);
 			EXPECT_EQ(Compiled->GetUniformExpressionSet().Layout.Fields.size(), bTextured ? 4u : 0u);
-			ASSERT_TRUE(Durin::ValidateMaterialCompiledStages(
-				Compiled->CompiledShaders, Compiled->GetUniformExpressionSet().Layout, {}, {}, Compiled->RequiredEntries));
+			ASSERT_TRUE(Durin::ValidateMaterialShaderMap(*Compiled));
 			for (const auto& Product : Compiled->CompiledShaders)
 			{
 				const auto& Shader = Product.Stage;

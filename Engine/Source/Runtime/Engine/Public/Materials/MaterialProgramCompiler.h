@@ -71,21 +71,6 @@ namespace Durin
 		};
 	}
 
-	struct FMaterialProgramTranslationData;
-	struct FMaterialProgramPreparationResult
-	{
-		bool bSucceeded = false;
-		std::shared_ptr<const FMaterialProgramTranslationData> TranslationData;
-		std::vector<FMaterialCompilerParameterDeclaration> ActiveParameters;
-		std::vector<FMaterialParameterCollectionLayout> ActiveCollections;
-		FMaterialRenderLayout Layout;
-		FXxHash128 MaterialIdentity{};
-		FMaterialShaderMapId Identity;
-		std::vector<FMaterialProgramDiagnostic> Diagnostics;
-
-		explicit operator bool() const { return bSucceeded; }
-	};
-
 	enum class EMaterialProgramStatus : uint8 { Ok, Error, Canceled };
 	struct FMaterialCompilerSnapshot
 	{
@@ -114,12 +99,8 @@ namespace Durin
 	namespace MIR
 	{
 		[[nodiscard]] ENGINE_API auto Validate(const FModule& IR,
-			const FMaterialRenderLayout& Layout) -> FMaterialProgramValidationResult;
-		[[nodiscard]] ENGINE_API auto Validate(const FModule& IR,
 			std::span<const FMaterialCompilerParameterDeclaration> Parameters) -> FMaterialProgramValidationResult;
 	}
-
-	[[nodiscard]] ENGINE_API auto PrepareMaterialProgram(const MIR::FCompilerInput& Input) -> FMaterialProgramPreparationResult;
 
 	struct FMaterialSourceGenerationResult
 	{
@@ -129,26 +110,12 @@ namespace Durin
 		explicit operator bool() const { return bSucceeded; }
 	};
 
-	// Generates whole-material source on request from an authored shader map.
-	[[nodiscard]] ENGINE_API auto GenerateMaterialProgramSlang(const FMaterialShaderMap& Map) -> FMaterialSourceGenerationResult;
+#if DURIN_WITH_EDITOR
+	// Inspect only the displayed, current request. No shader jobs or publication.
+	[[nodiscard]] ENGINE_API auto GenerateMaterialProgramSlang(const DMaterialInterface& Material,
+		FMaterialShaderMapId Displayed) -> FMaterialSourceGenerationResult;
+#endif
 
 	[[nodiscard]] ENGINE_API auto ValidateMaterialShaderMap(
 		const FMaterialShaderMap& Result) -> FMaterialLayoutValidationResult;
-	[[nodiscard]] ENGINE_API auto GenerateMaterialProgramSlang(
-		const FMaterialProgramPreparationResult& Prepared) -> FMaterialSourceGenerationResult;
-	// Detached diagnostics without a shader map use all supplied roots.
-	[[nodiscard]] ENGINE_API auto GenerateMaterialProgramSlang(
-		const MIR::FModule& IR, const FMaterialRenderLayout& Layout) -> FMaterialSourceGenerationResult;
-	[[nodiscard]] ENGINE_API auto GenerateMaterialProgramSlang(
-		const MIR::FModule& IR, const FMaterialRenderLayout& Layout,
-		std::span<const FMaterialParameterCollectionLayout> Collections)
-		-> FMaterialSourceGenerationResult;
-	[[nodiscard]] ENGINE_API auto ValidateMaterialCompiledStages(
-		std::span<const FMaterialCompiledShader> Stages, const FMaterialRenderLayout& Layout,
-		const FMaterialCompilerResourceLimits& Limits = {},
-		std::span<const FMaterialParameterCollectionLayout> Collections = {},
-		const FMaterialShaderEntrySet& RequiredEntries = GetDefaultMaterialShaderEntries())
-		-> FMaterialLayoutValidationResult;
-	[[nodiscard]] ENGINE_API auto GenerateMaterialProgramSlang(
-		const MIR::FModule& IR) -> FMaterialSourceGenerationResult;
 }

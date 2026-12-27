@@ -81,51 +81,46 @@ namespace Durin::MaterialEditor
 			ImGui::Text("Retained hit: %s; shared: %s",
 				Debug.CacheInfo.bRetainedHit ? "yes" : "no",
 				Debug.CacheInfo.bSharedCompilation ? "yes" : "no");
-			const FMaterialProgramStatistics Statistics =
-				GetMaterialProgramStatistics(*Material);
+			const auto Statistics = GetMaterialProgramStatistics(*Material);
 			const FLoadedMaterialFamilyStatistics Family =
 				GetLoadedMaterialFamilyStatistics(*Material);
-			if (Statistics.State == EMaterialProgramStatisticsState::Absent)
+			if (!Statistics)
 			{
 				ImGui::TextDisabled("Accepted program: unavailable");
 			}
 			else
 			{
-				ImGui::Text("Accepted program: %s",
-					Statistics.State == EMaterialProgramStatisticsState::Current
-						? "current snapshot" : "last-known-good snapshot");
-				ImGui::Text("Live MIR values / active parameters: %llu / %llu",
-					static_cast<unsigned long long>(Statistics.LiveValueCount),
-					static_cast<unsigned long long>(Statistics.ActiveParameterCount));
+				ImGui::TextUnformatted("Accepted program: current snapshot");
+				if (Statistics->LiveValueCount) ImGui::Text("Live MIR values: %u", *Statistics->LiveValueCount);
+				ImGui::Text("Active parameters: %llu", static_cast<unsigned long long>(Statistics->ActiveParameterCount));
 				ImGui::Text("Uniform / textures / samplers: %llu B / %llu / %llu",
-					static_cast<unsigned long long>(Statistics.UniformPayloadBytes),
-					static_cast<unsigned long long>(Statistics.TextureCount),
-					static_cast<unsigned long long>(Statistics.SamplerCount));
+					static_cast<unsigned long long>(Statistics->UniformPayloadBytes),
+					static_cast<unsigned long long>(Statistics->TextureCount),
+					static_cast<unsigned long long>(Statistics->SamplerCount));
 				ImGui::Text("Shaders / code: %llu / %llu B%s",
-					static_cast<unsigned long long>(Statistics.CompiledShaderCount),
-					static_cast<unsigned long long>(Statistics.CompiledCodeBytes),
-					Statistics.bSizeOverflow ? " (overflow)" : "");
-				if (const auto Program = Material->GetGameThreadShaderMap(); Program && Program->TranslationData)
+					static_cast<unsigned long long>(Statistics->CompiledShaderCount),
+					static_cast<unsigned long long>(Statistics->CompiledCodeBytes),
+					Statistics->bSizeOverflow ? " (overflow)" : "");
+				ImGui::PushID(Statistics->ProgramIdentity.Digest.ToString().c_str());
+				auto* Storage = ImGui::GetStateStorage();
+				const auto SourceSize = ImGui::GetID("WholeMaterialSourceSize");
+				if (ImGui::Button("Measure source size"))
 				{
-					auto* Storage = ImGui::GetStateStorage();
-					const auto SourceSize = ImGui::GetID("WholeMaterialSourceSize");
-					if (ImGui::Button("Measure source size"))
-					{
-						const auto Generated = GenerateMaterialProgramSlang(*Program);
-						Storage->SetInt(SourceSize, Generated ? static_cast<int>(Generated.Source.size()) : -1);
-						ImGui::OpenPopup("WholeMaterialSourceSize");
-					}
-					if (ImGui::BeginPopup("WholeMaterialSourceSize"))
-					{
-						const int Size = Storage->GetInt(SourceSize, -1);
-						if (Size >= 0) ImGui::Text("Whole-material Slang: %d B", Size);
-						else ImGui::TextUnformatted("Whole-material Slang unavailable");
-						ImGui::EndPopup();
-					}
+					const auto Generated = GenerateMaterialProgramSlang(*Material, Statistics->ProgramIdentity);
+					Storage->SetInt(SourceSize, Generated ? static_cast<int>(Generated.Source.size()) : -1);
+					ImGui::OpenPopup("WholeMaterialSourceSize");
 				}
+				if (ImGui::BeginPopup("WholeMaterialSourceSize"))
+				{
+					const int Size = Storage->GetInt(SourceSize, -1);
+					if (Size >= 0) ImGui::Text("Whole-material Slang: %d B", Size);
+					else ImGui::TextUnformatted("Whole-material Slang unavailable");
+					ImGui::EndPopup();
+				}
+				ImGui::PopID();
 				ImGui::Text("Dependencies: %llu; compile: %.3f ms",
-					static_cast<unsigned long long>(Statistics.DependencyCount),
-					static_cast<double>(Statistics.CompileTime) * 1000.0);
+					static_cast<unsigned long long>(Statistics->DependencyCount),
+					static_cast<double>(Statistics->CompileTime) * 1000.0);
 			}
 			ImGui::Text("Loaded authored family: %llu owners, %llu programs, %llu static configurations",
 				static_cast<unsigned long long>(Family.LoadedOwnerCount),

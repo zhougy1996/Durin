@@ -445,9 +445,9 @@ The draw path does not perform parameter GUID or `FName` lookup and does not
 read reflected material objects or legacy fixed material fields. Dynamic
 uniform/resource bytes are not part of shader-map or pipeline cache keys, so
 dynamic edits reuse the existing identity while static-property edits select
-the corresponding cached shader/pipeline pair. The normalized program digest
-is part of shader-map, pipeline, diagnostic, and draw-sort identity; identical
-programs may reuse a candidate while distinct programs cannot alias. The effective pipeline key also
+the corresponding cached shader/pipeline pair. The authored shader map ID selects
+the material program. ShaderBuild can supply identical stage products to maps
+with different IDs. The effective pipeline key also
 contains polygon, cull, front-face, depth, and color-blend values, so mirrored
 winding, render mode, and every visible material policy select compatible PSOs.
 

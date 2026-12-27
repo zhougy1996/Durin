@@ -135,7 +135,7 @@ TEST(FMaterialCookTests, StaticSwitchAndTextureOverridesCookWithTheirDependencie
 	Cast<DMaterialExpressionTextureSampleParameter2D>(&Sample)->UV.SetConstant({1.255f, 0.5f});
 	Switch->FalseValue.SetConstant({-1, 1, 0});
 	Switch->TrueValue.SetConstant({0, 0, 0});
-	auto& Color = Graph.Add(MIR::FOperator{MIR::EOperator::Add}, EMaterialProgramValueType::Float3,
+	auto& Color = Graph.Add(MIR::EOperator::Add, EMaterialProgramValueType::Float3,
 		{{&Sample, 1}, Testing::MakeLink(Branch)}, {}, {});
 	auto& QualityNode = Graph.Add(Durin::Testing::EAuthoring::QualitySwitch, EMaterialProgramValueType::Float3, {}, {}, {});
 	auto* Quality = Cast<DMaterialExpressionQualitySwitch>(&QualityNode);

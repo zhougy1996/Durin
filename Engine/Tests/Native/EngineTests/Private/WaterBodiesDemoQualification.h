@@ -116,7 +116,7 @@ static auto QualifyWaterBodiesDemo(Durin::FRendererModule& Renderer, bool bCooke
 	Material->CacheResourceShadersForRendering(Feature, EMaterialShaderPrecompileMode::Synchronous);
 	const auto Map = Material->GetGameThreadShaderMap(Feature);
 	ASSERT_TRUE(Map) << FormatMaterialProgramDiagnostics(Material->GetMaterialCompileDiagnostics(Feature));
-	if (bCooked) EXPECT_FALSE(Map->HasAuthoredTranslation());
+	EXPECT_TRUE(Map->IsComplete(Map->RequiredEntries));
 
 	// A successful draw can still precede publication of the sky capture.
 	// Advance complete frames before both time samples and the dry control.
