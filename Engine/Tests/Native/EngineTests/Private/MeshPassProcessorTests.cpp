@@ -13,7 +13,6 @@
 #include "Renderers/GBufferRendering.h"
 #include "Renderers/MeshRendererShared.h"
 #include "Materials/MaterialRenderProxy.h"
-#include "Materials/MaterialBindingSchema.h"
 #include "Rendering/StaticMeshBatchBinding.h"
 
 #include "CoreGlobals.h"

@@ -1,6 +1,6 @@
 # Graphics State and Bindings
 
-Summary: Define portable graphics-pipeline identity, draw submission, reflected bindings, and bounded Vulkan and Metal cache behavior.
+Summary: Define portable graphics-pipeline identity, draw submission, physical bindings, and bounded Vulkan and Metal cache behavior.
 
 Modules: RHI, RenderCore, ShaderFormat, MetalRHI, VulkanRHI, Renderer
 
@@ -78,14 +78,14 @@ destruction. Vertex and index streams survive PSO changes. Frame reset
 drops both pipelines and all binding state.
 
 At first use the RHI shader resolves descriptor locations from its compiled
-stage. Each reflected static binding identifies the uniform slot and either
+stage. Each static assignment identifies the uniform slot and either
 the constant data or a resource table index. The RHI shader owns the runtime
 mapping. Creation needs no material instance or auxiliary binding array. The recording list applies all mapped slots on the first draw after
 a graphics pipeline bind. A later uniform replacement updates only its slot.
 [GPU Scene](../Scene/GPUScene.md) supplies instance IDs through a vertex stream.
 Each command list tracks the bound buffer and byte offset during mesh submission.
 
-Each draw or dispatch requires a complete reflected descriptor snapshot.
+Each draw or dispatch requires a complete physical descriptor snapshot.
 Once complete, coverage remains valid
 until a reset or insertion. Every replacement still validates its slot,
 role and range. Validation records the effective
@@ -150,7 +150,7 @@ Bound vertex/index buffers have context-owned references until replaced or
 unbound. Descriptor sets and dynamic draw state continue to be applied before
 draw/dispatch by their existing authorities.
 
-Each shader owns its reflected addresses and resource declarations.
+Each shader owns its physical addresses and resource declarations.
 Typed C++ parameter metadata supports scalars and fixed `std::array` resource
 members. RenderCore flattens arrays into deterministic
 `FRHIShaderParameterResource` records containing set, binding, and exact array
@@ -158,9 +158,9 @@ element. Resource retention and byte-range semantics follow the
 [binding contract](RHIResourceViewsAndTransfers.md#binding-and-attachment-ownership).
 
 Updates use the active PSO's shader for the selected stage. RHI validation
-checks that pointer before changing pending state. Updates must match reflected
+checks that pointer before changing pending state. Updates must match compiled
 set, binding, array extent, and type. Before descriptor allocation or the
-first write, draw preparation requires every reflected array element and
+first write, draw preparation requires every descriptor array element and
 scalar to be populated, validates view usage and ranges, and checks dynamic
 uniform alignment. The backend prepares dense slots in
 canonical set, binding and array order. A parameter update locates the
@@ -175,7 +175,7 @@ Each binding consumes its entire array size from the device dynamic uniform
 budget or uses regular uniform descriptors with the effective buffer offset.
 Dynamic offsets retain set, binding and array order. Buffer checks include
 the resolved range and dynamic offset. Images use the exact view range.
-Reflection distinguishes `BufferSRV` and `BufferUAV` even when Vulkan
+The descriptor type distinguishes `BufferSRV` and `BufferUAV` even when Vulkan
 encodes both as storage buffers. `TexelBufferSRV` and `TexelBufferUAV`
 use uniform and storage texel descriptors respectively. Each holds a
 native buffer view with its own format and byte range. A sampled `Texture` takes an SRV or an ordinary
@@ -200,7 +200,7 @@ the corresponding exact read-write access. Vulkan selects
 cache hit cannot skip the [ordered access check](RHIResourceTransitions.md#vulkan-state-authority).
 
 `FRHIBindingSet` is not part of the public model. Graphics and compute
-work share this reflected location and snapshot vocabulary.
+work share this physical location and snapshot vocabulary.
 
 Binding completeness diagnostic validation is pure and returns typed location
 errors. Writers count missing slots and run the diagnostic walk on

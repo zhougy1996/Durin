@@ -26,7 +26,6 @@ namespace Durin
 				.PassSource = "Material/GBufferPass"}; }
 
 			BEGIN_SHADER_PARAMETERS(FGBufferFragmentShader)
-				MATERIAL_PARAMETER(Material, Material, ConstantBuffer<MaterialUniform>, UniformBuffer, true, Draw);
 #include "Material/ViewParameters.inl"
 #include "Material/GPUSceneParameters.inl"
 			END_SHADER_PARAMETERS();

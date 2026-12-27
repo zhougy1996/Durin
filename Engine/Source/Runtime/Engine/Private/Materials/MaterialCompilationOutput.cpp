@@ -239,14 +239,16 @@ namespace Durin
 		for (const auto& Collection : Collections)
 			Schemas.push_back({.CollectionId = Collection.CollectionId, .UniformLayout = Collection.UniformLayout,
 				.SchemaVersion = Collection.SchemaVersion});
+		Result.ResourceDeclarations = BuildMaterialResourceDeclarations(*Result.UniformProgram, Schemas);
 		for (const auto& [Name, Plan] : Evaluation.Entries)
 		{
 			auto Entry = DescribeMaterialEntry(Name, *Shaders.Entries.at(Name).Descriptor, Properties, Environment.Target);
 			Entry.Requirements = Plan.Requirements;
 			FinalizeResources(Entry.Requirements);
-			const auto Schema = Result.ParameterSchemas.FindOrBuild(Name.ShaderType, Result.UniformProgram->Layout, Result.CollectionLayouts);
-			if (!Schema) return std::unexpected(Schema.error());
-			Entry.ParameterSchemaIdentity = (*Schema)->Identity;
+			const auto& Descriptor = *Shaders.Entries.at(Name).Descriptor;
+			if (Descriptor.ParameterSignature.IsZero())
+				return std::unexpected("Invalid material parameter registration: " + Name.ShaderType);
+			Entry.Content.SchemaIdentity = MaterialBindingSignature(Descriptor, Result.UniformProgram->Layout, Schemas);
 			Result.Entries.push_back(std::move(Entry));
 		}
 		std::ranges::sort(Result.Entries, [](const auto& A, const auto& B) { return MaterialShaderIdentityLess(A.Shader, B.Shader); });

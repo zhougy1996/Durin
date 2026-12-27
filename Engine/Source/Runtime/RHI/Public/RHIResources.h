@@ -293,7 +293,6 @@ namespace Durin
 			EShaderResourceShape Shape;
 			uint32 MinimumSize;
 			uint64 LayoutHash = 0;
-			std::string UniformName;
 			auto Address() const { return std::pair{SetIndex, BindingIndex}; }
 		};
 		std::vector<FBindingDeclaration> ValidationBindings;

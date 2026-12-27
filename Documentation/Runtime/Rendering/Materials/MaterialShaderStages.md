@@ -161,16 +161,17 @@ Before graph capture, `FMaterialShaderMapLayout` resolves the ordered variants,
 registered descriptors, factories, macros, source roots and attribute and custom
 output roots. The compiler binds current source fingerprints before sharing the
 immutable layout. Capture, identity, stage projection and finalization consume
-that layout. Finalization takes the selected variants and mesh partitions
-directly. Completed maps keep the required variants for completeness checks.
-The layout associates each mesh code variant with its eligible factories.
-Generated vertex permutations establish factory membership and pass masks.
-Independent factories register vertex source, pass masks and permutation
-IDs through the same material descriptors as Local and Spline. Shared fragments apply the registered permutation policies
-for each candidate. Cooked input validation independently derives expected
-variants and roots. Loading rebuilds the same partitions from the validated
-variant set and material settings. The source manifest uses a separate
-default surface inventory for its target across materials.
+that layout. Independent factories register vertex source, pass masks and
+permutation IDs through the same material descriptors as Local and Spline.
+Completed maps keep the required variants for completeness checks.
+During map construction each factory-qualified entry identifies its owner
+by the registered factory name. Vertex entries establish the active passes
+for each factory. A shared fragment records the first vertex resource index
+for each eligible factory, ordered by stable factory name. The Cooked reader
+checks the indices, exact membership and ordering against the registered
+policy. It installs the recorded associations directly. Several typed shader
+instances can therefore share one fragment resource and binding layout.
+The source manifest uses a separate default inventory across materials.
 
 During preparation, `AnalyzeMaterialEvaluation` visits each entry's demanded
 roots in definition order and records dependencies before their users.
@@ -221,11 +222,11 @@ Stage generation reads values from the captured module through the linked
 plan. Source reloads that miss the registered map cache translate again
 and generate ordinary requests for every selected variant. ShaderBuild resolves
 each effective request through its memory cache, in-flight work or DDC.
-Only a miss or forced build requires local compilation. Finalization checks
-reflection and installs bindings. Job inspection and compilation use
+Only a miss or forced build requires local compilation. Finalization binds the complete declaration set
+against each immutable stage parameter map before releasing compiler outputs. Job inspection and compilation use
 the same stage projection. Only explicit source inspection emits the whole
 material on demand. The returned source belongs to the caller. Cooked admission derives expected entry and root
-identities from descriptors and validates the stored contract and reflection.
+identities from descriptors and validates the stored contract and physical interface.
 Shadow and HitProxy entries only acquire bindings from their own expressions.
 Both vertex and pixel stages name temporary values in local dependency order.
 Changing another entry's local numbering leaves their source intact. The shared
@@ -257,8 +258,8 @@ The manager keeps results in submission order even when callbacks arrive
 out of order. Failure stops new submissions and drains accepted requests.
 Cancellation also drains accepted requests. Assembly rejects missing or
 extra products and verifies the variant, target, entry point, frequency,
-schema and reflected bindings in each slot. Cooked admission checks the
-stored required variants against a fresh selection before validating the
+binding signature and compiler allocations in each slot. Cooked admission checks the
+single canonical entry sequence against current registered selection before validating the
 same output contract.
 
 On a generated material stage miss, ShaderBuild can supply serialized Slang
@@ -285,11 +286,21 @@ Each parameter owner shares its declaration list between Slang and registered
 C++ parameter metadata: View, Primitive, Surface, GPUScene, Spline, HitProxy and
 SceneTextures. Members describe names, shader types, resource/runtime kinds,
 required/optional policy and Draw/Pass lifetime scope. They contain no descriptor
-numbers or ordinal pass masks. The material builds dynamic schema fields directly
-from the render layout and collection layouts. Material bindings use physical slot
-indices and collection bindings use GUIDs. Registered Shader and VF metadata compose
-with that dynamic schema before compilation. Extensions add owner metadata and source declarations
-without changing a global resource enum or material selection switch.
+numbers or ordinal pass masks.
+
+The uniform expression set and collection layouts define the first group
+of portable member ranks. The material uniform comes first, followed by a
+texture and sampler pair per physical slot, then collections in layout order.
+Render layout version 8 covers the uniform byte count and ordered resource
+dimensions. Parameter names and sampler overrides stay with uniform expressions.
+Translation generates one transient declaration list for both Slang generation
+and binding, including the reserved header and constant member offsets.
+
+Registered shader fields and then factory fields follow the resource ranks.
+One compiler map binds all three groups and checks completeness across them.
+The content signature combines shader identity, registered parameter and
+provider semantics, render layout identity and ordered collection GUIDs and
+layout identities. It excludes instance values and target host offsets.
 
 ShaderBuild reflects compiler allocation, resource dimensions and top-level
 constant member offsets/sizes. ShaderBuild owns the named graphics root-layout
@@ -297,39 +308,23 @@ exception: default-space graphics descriptors occupy set 0 for vertex products
 and set 1 for fragment products, keeping independently optimized stages disjoint.
 It rewrites SPIR-V and reflection together, rejects collisions and preserves
 explicit nonzero spaces. Resources within each stage retain compiler allocation.
-Render layout version 7 describes the uniform byte count and ordered texture
-dimensions. Admission checks the reserved header and output members against
-compiler reflection. Texture and sampler providers use physical resource
-indices. Parameter names belong to the uniform expression set.
 
-After reflection validation, each immutable entry publishes canonical logical
-`FMaterialShaderBinding` names, qualified identities, owner/provider references,
-runtime kind and lifetime scope together with the compiler's actual set, binding,
-resource kind, dimension, array size and constant-buffer size. Translation carries no accepted
-bindings. Final assembly requires the exact optimized binding
-sequence to match reflection, with no unknown, duplicate, mistyped, wrong-array or
-out-of-scope resource. Material/collection reads must belong to the analyzed entry
-closure. Conservative analysis can exceed optimized reads; mandatory HitProxy and
-PostProcess alpha/input resources must remain present. Semantic matching uses names
-and types. Binding schema version 9
-travels with compilation output and incompatible versions reject before publication.
-Each entry retains a semantic schema identity and a product-bound allocation
-identity covering Shader/VF/target/permutation, code, locations and constant layout.
-The material compiler environment hashes registered Shader/VF parameter-owner
-schemas so metadata edits invalidate translated products. Generated stage requests
-also include their exact composed schema identity. Parameter metadata does not
-introduce separate per-type backend macro variants.
+Each entry retains portable `FShaderBindingContent`. Compilation records
+only live ranks and compiler locations. Game reads the same content codec
+as global shaders and checks the signature against current registrations
+and package layouts. Neither path needs a second material schema.
 
-Compilation and Cooked loading validate each stage against its complete
-schema before constructing shader instances. Compilation reuses the same
-schema for request generation and admission. Cooked loading reconstructs it
-from the current declarations and checks the serialized bindings and identity.
-The shader map owns a compact draw layout per compiled stage. Factory-specific
-draw parameters use the compiler locations for that stage. Shared fragments
-reuse the layout across eligible factories. The graph supplies scene textures
-separately. Runtime lookup uses the registered type, permutation and factory.
+Before publication the map resolves ranks to indexed material resources,
+collections, static slots, view constants, scene roles and factory bindings.
+Material and collection reads must belong to the entry's analyzed closure.
+Optimization may remove optional reads. Missing required members, unclaimed
+locations and incompatible resource types reject the whole candidate.
+Factory ranks resolve against the registered frequency layout. Shared fragments
+reuse their compact layout across eligible factories. Post-processing retains
+the map and uses the selected layout's scene mask and registered offsets.
+The graph supplies current resources at execution.
 The selected shader indexes its own resource code directly.
-content. Finalization works without a device.
+Finalization works without a device.
 
 Pass selection retains the typed shaders and one owning map. The first
 RHI lookup uses the shader's resource index. The resource publishes one
@@ -340,14 +335,14 @@ references through command recording and submission.
 A pass retains the selected content. Backends prepare bindings from the
 selected stages at native PSO creation. Renderer uses the accepted physical locations.
 Renderer resolves static uniform membership from RDG metadata at shader
-registration. Engine composes the registered fields with the generated
-material declarations in a private material schema. Generated compile requests carry the static slots
-and resource indices by shader name. ShaderBuild annotates reflected members
-before publishing the stage identity. Material assembly validates these
-annotations without modifying the published reflection. Each
-`FMaterialCompiledShader` pairs its variant with a published stage. Map dependencies
-remain available for reload tracking. Cooked map schema 16
-stores those annotations, numeric and texture declarations, the Preshader
+registration. Generated compile requests carry the static slots
+and resource indices by shader name. ShaderBuild assigns static slots
+before publishing the stage identity. Material assembly matches every
+portable location to a unique physical descriptor. Each
+entry owns its full variant key once. The matching stage carries the code
+reference and any shared factory slots at the same ordinal. Map dependencies
+remain available for reload tracking. Cooked map schema 20
+stores bounded binding content per entry, numeric and texture declarations, the Preshader
 program, resource slots and collection layouts. The program header bounds
 output slot, load, constant, instruction and scratch counts and the total record bytes
 before allocation. Compile and Cook admission enforce the same operand
@@ -369,8 +364,8 @@ Admission checks the canonical full-key sequence, exact supported
 selection, target, pass/output ABI, factory and layout identity. Binary stages
 are paired with contracts in canonical full-key order and checked for entry and
 frequency agreement. Missing,
-extra, duplicate or mistyped entries reject the candidate. Reflection validates
-the closed pass allowlist and requires material resource/collection bindings to
+extra, duplicate or mistyped entries reject the candidate. Construction validates
+the registered pass providers and requires material resource/collection bindings to
 belong to that entry's analyzed closure. Optimization may remove conservative
 requirements; it may not introduce unrelated bindings. No partial set publishes.
 
@@ -387,7 +382,7 @@ A shared fragment has a separate instance in each eligible partition.
 These instances use the same resource
 index for their bytecode and lazy RHI shader. Cook and compilation operate on
 code variants, so adding a reference to existing code adds no compile job.
-Selection neither merges reflection nor creates device shaders. A successful
+Selection uses the prepared layout without creating device shaders. A successful
 query establishes stage availability. Cross-stage incompatibility can still
 reject pipeline preparation.
 
@@ -445,9 +440,11 @@ code hash across the library. Count the library once per Cook output.
 Measure package program records by logical bulk length, including zero for
 inherited records without a stored program. Cooked publication transfers
 stage metadata to the shared map resource and discards the temporary stage
-records. Completeness follows the finalized slots and required variants.
+records, factory indices and portable binding arrays. The published map keeps
+the resolved target layouts. Completeness follows the finalized slots and required variants.
 The runtime program inventory excludes material shader types. Library
-schema 18 requires rebuilding cooked packages together.
+schema 20 and the registered signature revision require rebuilding cooked
+packages and their library together.
 Reload replaces the publication as a unit. Retained selections keep their
 original map content alive through draw recording.
 
@@ -488,5 +485,5 @@ analysis to keep mutable assets off the compiler threads.
 lets a pixel edit reuse compatible vertex binaries and gives ShaderBuild a
 bounded job with explicit module dependencies. Slang reflection provides the
 physical allocations. Finalization checks those allocations against the
-logical parameter schema before publication. Cook retains the target-specific
+combined owner declarations before publication. Cook retains the target-specific
 stage products so Game can load them without authoring data or a compiler.

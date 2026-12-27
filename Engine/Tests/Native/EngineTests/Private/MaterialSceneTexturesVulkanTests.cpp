@@ -1,3 +1,4 @@
+#include "Shader/MaterialShader.h"
 #include "../../../../Source/Runtime/Engine/Private/Materials/MaterialIRBuilder.h"
 #include "Shader/Shader.h"
 #include "NativeDerivedDataCacheEnvironment.h"
@@ -258,20 +259,28 @@ TEST(FMaterialSceneTextureVulkanTests, SourceFreeInputsOwnRDGLifetimesAcrossFilt
 			Inputs.ProjectionRows = {FVector4f(1,0,0,0),FVector4f(0,1,0,0),FVector4f(.1f,0,.1f,1.1f),FVector4f(0,0,-1,0)};
 			if (GenericDepth) Inputs.ProjectionRows[2] = FVector4f(0, 0, .1f, Offset);
 			const auto& Program = *Programs[MaterialMode]; const auto& Entry = Program.GetCompilationOutput().Entries[0];
+			const auto& Types = FShaderType::GetTypeList();
+			const auto Found = std::ranges::find(Types, Entry.Shader.ShaderType, &FShaderType::GetName);
+			ASSERT_NE(Found, Types.end());
+			FMaterialShaderTypes Selection;
+			Selection.AddShaderType(*Found, Entry.Shader.PermutationId);
+			FMaterialShaders Shaders;
+			ASSERT_TRUE(Program.TryGetShaders(Selection, nullptr, Shaders));
+			const auto& Layout = Shaders.GetShader(EShaderFrequency::Fragment)->GetMaterialBindingLayout();
 			auto Parameters = MakeMaterialTestParameters(Graph);
-			auto Missing = Inputs; Missing.PostProcessInput0.reset(); EXPECT_FALSE(TryFillMaterialSceneTextureParameters(Graph, Entry, Missing, Parameters->Scene));
-			Missing = Inputs; Missing.SceneDepth.reset(); if (Depth) EXPECT_FALSE(TryFillMaterialSceneTextureParameters(Graph, Entry, Missing, Parameters->Scene));
-			Missing = Inputs; Missing.PostProcessInput0->ViewSize = {0,4}; EXPECT_FALSE(TryFillMaterialSceneTextureParameters(Graph, Entry, Missing, Parameters->Scene));
+			auto Missing = Inputs; Missing.PostProcessInput0.reset(); EXPECT_FALSE(TryFillMaterialSceneTextureParameters(Graph, Layout, Missing, Parameters->Scene));
+			Missing = Inputs; Missing.SceneDepth.reset(); if (Depth) EXPECT_FALSE(TryFillMaterialSceneTextureParameters(Graph, Layout, Missing, Parameters->Scene));
+			Missing = Inputs; Missing.PostProcessInput0->ViewSize = {0,4}; EXPECT_FALSE(TryFillMaterialSceneTextureParameters(Graph, Layout, Missing, Parameters->Scene));
 			FRDGBuilder Other; Missing = Inputs; Missing.PostProcessInput0->Texture = Other.CreateTexture({.Texture=FRHITextureCreateDesc::Create2D("Foreign",8,8,EPixelFormat::RGBA16_FLOAT)},"Foreign");
-			EXPECT_FALSE(TryFillMaterialSceneTextureParameters(Graph, Entry, Missing, Parameters->Scene));
+			EXPECT_FALSE(TryFillMaterialSceneTextureParameters(Graph, Layout, Missing, Parameters->Scene));
 			if (ChannelRead)
 			{
 				Missing = Inputs;
 				if (Id == IdType::AmbientOcclusion) Missing.AmbientOcclusion.reset();
 				else Missing.GBufferSurface.reset();
-				EXPECT_FALSE(TryFillMaterialSceneTextureParameters(Graph, Entry, Missing, Parameters->Scene));
+				EXPECT_FALSE(TryFillMaterialSceneTextureParameters(Graph, Layout, Missing, Parameters->Scene));
 			}
-			ASSERT_TRUE(TryFillMaterialSceneTextureParameters(Graph, Entry, Inputs, Parameters->Scene));
+			ASSERT_TRUE(TryFillMaterialSceneTextureParameters(Graph, Layout, Inputs, Parameters->Scene));
 			EXPECT_EQ(bool(Parameters->Scene.MaterialGBufferMaterial), Id == IdType::BaseColor || Id == IdType::MaterialAO);
 			EXPECT_EQ(bool(Parameters->Scene.MaterialGBufferNormals), Id == IdType::WorldNormal || Id == IdType::GeometricNormal);
 			EXPECT_EQ(bool(Parameters->Scene.MaterialGBufferSurface), ChannelRead && Id != IdType::AmbientOcclusion);
@@ -290,7 +299,8 @@ TEST(FMaterialSceneTextureVulkanTests, SourceFreeInputsOwnRDGLifetimesAcrossFilt
 			Init.RenderTargetLayout.NumColorRenderTargets=1;
 			Init.RenderTargetLayout.ColorAttachments[0].RenderTarget=MakeRDGAttachmentLayout(EPixelFormat::RGBA16_FLOAT,ERHIAccess::ColorAttachmentReadWrite,ERHIRenderTargetLoadAction::DontCare);
 			const auto Pipeline=GDynamicRHI->RHICreateGraphicsPipelineState("MaterialSceneInput",Init); ASSERT_TRUE(Pipeline);
-			const auto& Accepted = Entry.Bindings;
+			const auto Accepted = Layout.GetEntries();
+			using Storage = FMaterialShaderBindingLayout::EStorage;
 			FTextureRHIRef Independent, FloatOutput, Passthrough;
 			FSceneView View;
 			if (MaterialMode == 0 && !Clear)
@@ -309,6 +319,7 @@ TEST(FMaterialSceneTextureVulkanTests, SourceFreeInputsOwnRDGLifetimesAcrossFilt
 				EXPECT_TRUE(Request.Validate(Graph));
 				auto Prepared = std::make_shared<FPreparedPostProcessMaterial>();
 				Prepared->ShaderMap = Programs[MaterialMode];
+				Prepared->Layout = &Layout;
 				Prepared->PipelineInitializer = Init;
 				Prepared->Vertex = Vertex;
 				Prepared->Fragment = Fragment;
@@ -316,7 +327,7 @@ TEST(FMaterialSceneTextureVulkanTests, SourceFreeInputsOwnRDGLifetimesAcrossFilt
 				Uniform.Viewport = {2,1,4,4};
 				Uniform.ReciprocalViewport = {.25f,.25f,0,0};
 				const auto Buffer = Commands.CreateUniformBufferRange(&Uniform, sizeof(Uniform));
-				const auto Binding = std::ranges::find(Accepted, std::string("MaterialView"), &FMaterialShaderBinding::Name);
+				const auto Binding = std::ranges::find(Accepted, Storage::View, &FMaterialShaderBindingLayout::FEntry::Storage);
 				ASSERT_NE(Binding, Accepted.end());
 				Prepared->Bindings.push_back({.Resource=Buffer.Buffer,.SetIndex=Binding->SetIndex,.BindingIndex=Binding->BindingIndex,
 					.Type=Binding->Type,.Offset=Buffer.Offset,.Size=Buffer.Size});
@@ -343,16 +354,16 @@ TEST(FMaterialSceneTextureVulkanTests, SourceFreeInputsOwnRDGLifetimesAcrossFilt
 				ASSERT_EQ(Copy.Texture, Request.OverrideOutput.Texture);
 				Graph.QueueTextureExtraction(Copy.Texture, &Passthrough, ERHIAccess::TransferRead);
 			}
-			auto SceneBindings = PrepareMaterialSceneTextureBindings(Commands, Accepted, Parameters->Scene);
+			auto SceneBindings = PrepareMaterialSceneTextureBindings(Commands, Layout, Parameters->Scene);
 			ASSERT_TRUE(SceneBindings) << SceneBindings.error();
 			auto MissingProvider = Parameters->Scene;
 			MissingProvider.PostProcessInput0 = {};
-			EXPECT_FALSE(PrepareMaterialSceneTextureBindings(Commands, Accepted, MissingProvider));
+			EXPECT_FALSE(PrepareMaterialSceneTextureBindings(Commands, Layout, MissingProvider));
 			if (Depth)
 			{
 				MissingProvider = Parameters->Scene;
 				MissingProvider.MaterialSceneDepth = {};
-				EXPECT_FALSE(PrepareMaterialSceneTextureBindings(Commands, Accepted, MissingProvider));
+				EXPECT_FALSE(PrepareMaterialSceneTextureBindings(Commands, Layout, MissingProvider));
 			}
 			FMaterialRenderRepresentation Representation;
 			int64 EvaluationNs = 0, UploadNs = 0;
@@ -387,13 +398,13 @@ TEST(FMaterialSceneTextureVulkanTests, SourceFreeInputsOwnRDGLifetimesAcrossFilt
 				const auto ViewBuffer=Cmd.CreateUniformBufferRange(&View,sizeof(View));
 				std::vector<FRHIShaderParameterResource> Bindings;
 				ResolveMaterialSceneTextureViews(*SceneBindings, Bindings);
-				const auto ViewBinding = std::ranges::find(Accepted, std::string("MaterialView"), &FMaterialShaderBinding::Name);
+				const auto ViewBinding = std::ranges::find(Accepted, Storage::View, &FMaterialShaderBindingLayout::FEntry::Storage);
 				if (ViewBinding != Accepted.end())
 					Bindings.push_back({.Resource=ViewBuffer.Buffer,.SetIndex=ViewBinding->SetIndex,.BindingIndex=ViewBinding->BindingIndex,.Type=ViewBinding->Type,.Offset=ViewBuffer.Offset,.Size=ViewBuffer.Size});
 				FRHIUniformBufferRange Range;
 				if (HasNumericInputs)
 				{
-					const auto Binding = std::ranges::find(Accepted, std::string("Material"), &FMaterialShaderBinding::Name);
+					const auto Binding = std::ranges::find(Accepted, Storage::Material, &FMaterialShaderBindingLayout::FEntry::Storage);
 					ASSERT_NE(Binding, Accepted.end());
 					const auto Payload = Representation.GetUniformPayload();
 					const auto Start = std::chrono::steady_clock::now();

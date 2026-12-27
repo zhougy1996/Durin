@@ -7,6 +7,6 @@
 
 namespace Durin
 {
-	// Converts one reflected Slang SPIR-V stage to MSL with an explicit native slot map.
-	SHADERBUILD_API auto TranslateMetalShader(FShaderCodeBuilder& Shader) -> FShaderOperationResult;
+	// Converts one physical Slang SPIR-V stage to MSL with an explicit native slot map.
+	SHADERBUILD_API auto TranslateMetalShader(FShaderStageBuilder& Shader) -> FShaderOperationResult;
 }

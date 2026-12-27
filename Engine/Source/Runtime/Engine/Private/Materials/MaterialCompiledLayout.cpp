@@ -12,7 +12,6 @@ namespace Durin
 		{
 			FXxHash128Builder Hash;
 			UpdateCanonicalHash(Hash, CompiledMaterialRenderLayoutVersion);
-			UpdateCanonicalHash(Hash, MaterialBindingSchemaVersion);
 			UpdateCanonicalHash(Hash, Size);
 			for (const auto& Field : Fields)
 			{

@@ -619,11 +619,11 @@ namespace Durin
 
 			FTextureArrayFixture()
 			{
-				const std::array Entries{FShaderMapEntry{{&Type}, 0}};
-				FShaderReflectionData Reflection;
-				Reflection.ResourceBindings.push_back({.Name = "Textures", .Type = ERHIBindingType::Texture, .ArraySize = 2});
-				auto Result = Map.InitializeContent(Entries,
-					{Testing::MakeTestShaderCode(EShaderFrequency::Fragment, {}, std::move(Reflection))}, VulkanShaderTarget);
+				const std::array Entries{&Type};
+				FTestShaderParameters Fixture;
+				Fixture.push_back({.Name = "Textures", .Type = ERHIBindingType::Texture, .ArraySize = 2});
+				auto Result = Map.Initialize(Entries,
+					{EShaderBuildStatus::Ok, {FShaderCompilerOutput::Finalize(Testing::MakeTestShaderInput(EShaderFrequency::Fragment, {}, std::move(Fixture))).value()}}, VulkanShaderTarget);
 				require(Result.has_value());
 				Shader = {static_cast<FTextureArrayShader*>(Map.GetShader(&Type)), &Map};
 			}
@@ -2932,16 +2932,19 @@ namespace Durin
 		FShaderType Type("TextureArrayMismatch", "/Unit/Array", EShaderFrequency::Fragment, "main", {},
 			nullptr, nullptr, nullptr, GetShaderParametersMetadataOrNull<FTextureArrayShader>());
 		FShaderMapBase Map;
-		const std::array Entries{FShaderMapEntry{{&Type}, 0}};
-		FShaderReflectionData Reflection;
-		Reflection.ResourceBindings.push_back({.Name = "Textures", .StageFlags = EShaderStageFlags::Fragment,
+		const std::array Entries{&Type};
+		FTestShaderParameters Fixture;
+		Fixture.push_back({.Name = "Textures", .StageFlags = EShaderStageFlags::Fragment,
 			.Type = ERHIBindingType::Texture, .ArraySize = 1});
-		EXPECT_FALSE(Map.InitializeContent(Entries,
-			{Testing::MakeTestShaderCode(EShaderFrequency::Fragment, {}, std::move(Reflection))}, VulkanShaderTarget));
+		EXPECT_FALSE(Map.Initialize(Entries,
+			{EShaderBuildStatus::Ok, {FShaderCompilerOutput::Finalize(Testing::MakeTestShaderInput(EShaderFrequency::Fragment, {}, std::move(Fixture))).value()}}, VulkanShaderTarget));
 	}
 
 	TEST_F(FRDGTests, ShaderPruningKeepsInterleavedViewsAndCullsUnusedArrayProducer)
 	{
+		FTextureArrayFixture::FDevice Device;
+		TGuardValue<FDynamicRHI*> Override(GDynamicRHI, &Device);
+		const auto Sampler = MakeRefCount<FRHISampler>();
 		FRDGBuilder Builder;
 		Builder.BeginCapture();
 		Builder.Configure({.bEnablePassCulling = true});
@@ -2965,21 +2968,26 @@ namespace Durin
 		FShaderType Shader("Prune", "/Unit/Prune", EShaderFrequency::Fragment, "main", {},
 			&CreateDefaultShaderInstance<FPruningShader>, nullptr, nullptr, GetShaderParametersMetadataOrNull<FPruningShader>());
 		FShaderMapBase Map;
-		const std::array Entries{FShaderMapEntry{{&Shader}, 0}};
-		FShaderReflectionData Reflection;
-		Reflection.ResourceBindings.push_back({.Name = "SecondInput", .Type = ERHIBindingType::Texture});
-		Reflection.ResourceBindings.push_back({.Name = "InputBuffer", .BindingIndex = 1, .Type = ERHIBindingType::BufferSRV,
+		const std::array Entries{&Shader};
+		FTestShaderParameters Fixture;
+		Fixture.push_back({.Name = "SecondInput", .Type = ERHIBindingType::Texture});
+		Fixture.push_back({.Name = "InputBuffer", .BindingIndex = 1, .Type = ERHIBindingType::BufferSRV,
 			.ResourceShape = EShaderResourceShape::Buffer});
-		Reflection.ResourceBindings.push_back({.Name = "FirstInput", .BindingIndex = 2, .Type = ERHIBindingType::Texture});
-		Reflection.ResourceBindings.push_back({.Name = "InputSampler", .BindingIndex = 3, .Type = ERHIBindingType::Sampler});
-		auto Result = Map.InitializeContent(Entries,
-			{Testing::MakeTestShaderCode(EShaderFrequency::Fragment, {}, std::move(Reflection))}, VulkanShaderTarget);
+		Fixture.push_back({.Name = "FirstInput", .BindingIndex = 2, .Type = ERHIBindingType::Texture});
+		Fixture.push_back({.Name = "InputSampler", .BindingIndex = 3, .Type = ERHIBindingType::Sampler});
+		auto Result = Map.Initialize(Entries,
+			{EShaderBuildStatus::Ok, {FShaderCompilerOutput::Finalize(Testing::MakeTestShaderInput(EShaderFrequency::Fragment, {}, std::move(Fixture))).value()}}, VulkanShaderTarget);
 		ASSERT_TRUE(Result) << Result.error();
 
 		bool bExecuted = false;
 		ClearUnusedGraphResources(TShaderRef<FPruningShader>(static_cast<FPruningShader*>(Map.GetShader(&Shader)), &Map), Parameters);
 		const auto Consumer = Builder.AddPass("Consume", ERDGPassType::Graphics, Parameters,
-			[&](FRHICommandListImmediate&, const FPruningShader::FParameters& Frozen) {
+			[&](FRHICommandListImmediate& Commands, const FPruningShader::FParameters& Frozen) {
+				FPruningShader::FParameters Draw{};
+				Draw.InputSampler = Sampler.GetReference();
+				Commands.SwitchPipeline(ERHIPipeline::Graphics);
+				SetShaderParameters(Commands, TShaderRef<FPruningShader>(
+					static_cast<FPruningShader*>(Map.GetShader(&Shader)), &Map), Frozen, Draw);
 				for (const auto& Element : Frozen.Nested.Textures)
 					EXPECT_EQ(Element, nullptr);
 				EXPECT_EQ(Frozen.FirstInput, InputView);
@@ -3015,12 +3023,12 @@ namespace Durin
 		FShaderType Shader("PruneCompute", "/Unit/Prune", EShaderFrequency::Compute, "main", {},
 			&CreateDefaultShaderInstance<FComputeBufferShader>, nullptr, nullptr, Metadata);
 		FShaderMapBase Map;
-		const std::array Entries{FShaderMapEntry{{&Shader}, 0}};
-		FShaderReflectionData Reflection;
-		Reflection.ResourceBindings.push_back({.Name = "InputBuffer", .Type = ERHIBindingType::BufferSRV,
+		const std::array Entries{&Shader};
+		FTestShaderParameters Fixture;
+		Fixture.push_back({.Name = "InputBuffer", .Type = ERHIBindingType::BufferSRV,
 			.ResourceShape = EShaderResourceShape::Buffer});
-		auto Result = Map.InitializeContent(Entries,
-			{Testing::MakeTestShaderCode(EShaderFrequency::Compute, {}, std::move(Reflection))}, VulkanShaderTarget);
+		auto Result = Map.Initialize(Entries,
+			{EShaderBuildStatus::Ok, {FShaderCompilerOutput::Finalize(Testing::MakeTestShaderInput(EShaderFrequency::Compute, {}, std::move(Fixture))).value()}}, VulkanShaderTarget);
 		ASSERT_TRUE(Result) << Result.error();
 
 		bool bExecuted = false;

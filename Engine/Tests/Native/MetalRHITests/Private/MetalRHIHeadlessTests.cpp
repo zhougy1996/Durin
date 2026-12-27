@@ -126,7 +126,7 @@ TEST(FMetalRHIHeadlessTests, BinaryComputeWritesStorageInBothExecutionModes)
 			auto First = GDynamicRHI->RHICreateBuffer(Commands, Desc);
 			auto Second = GDynamicRHI->RHICreateBuffer(Commands, Desc);
 			ASSERT_TRUE(First && Second);
-			const auto& Binding = Built.CompiledShaders[0].GetShaderCode()->Reflection.ResourceBindings.front();
+			const auto& Binding = Built.CompiledShaders[0].GetShaderCode()->Descriptors.front();
 			const auto Signal = Commands.BeginGPUSubmission({.Queue = GDynamicRHI->RHIGetQueueCapabilities().Graphics});
 			Commands.SwitchPipeline(ERHIPipeline::Graphics);
 			constexpr auto Write = ERHIAccess::ComputeShaderReadWrite;
@@ -260,19 +260,18 @@ TEST(FMetalRHIHeadlessTests, TypedBuffersAndLayeredMipsRoundTripThroughCompiledS
 					.SetDimension(ERHITextureViewDimension::Texture2DArray).SetMipRange(1, 1).SetArrayRange(6, 6));
 				auto VolumeWrite = Commands.CreateUnorderedAccessView(Volume, FRHIViewDesc::CreateTextureUAV().SetMipLevel(1));
 				auto VolumeRead = Commands.CreateShaderResourceView(Volume, FRHIViewDesc::CreateTextureSRV().SetMipRange(1, 1));
-				const auto Dispatch = [](FRHICommandList& List, const FShaderCode& Code, uint32 Count,
+				const auto Dispatch = [](FRHICommandList& List, const FShaderCompilerOutput& Product, uint32 Count,
 					std::initializer_list<std::pair<std::string_view, FRHIResource*>> Views) {
-					auto Shader = GDynamicRHI->RHICreateShader(Code);
+					auto Shader = GDynamicRHI->RHICreateShader(Product.GetShaderCode());
 					FComputePipelineStateInitializer Init;
 					Init.ComputeShader = Shader;
 					auto Pipeline = GDynamicRHI->RHICreateComputePipelineState("Layered", Init);
 					std::vector<FRHIShaderParameterResource> Parameters;
 					for (const auto& [Name, View] : Views)
 					{
-						const auto& Bindings = Code->Reflection.ResourceBindings;
-						const auto It = std::ranges::find(Bindings, Name, &FShaderResourceBinding::Name);
-						ASSERT_NE(It, Bindings.end());
-						Parameters.push_back({.Resource = View, .SetIndex = It->SetIndex, .BindingIndex = It->BindingIndex, .Type = It->Type});
+						const auto* It = Product.GetParameterMap().FindParameterAllocation(Name);
+						ASSERT_NE(It, nullptr);
+						Parameters.push_back({.Resource = View, .SetIndex = It->SetIndex, .BindingIndex = It->BaseIndex, .Type = It->Type});
 					}
 					List.SetComputePipelineState(*Pipeline);
 					List.SetShaderParameters(Shader, Parameters);
@@ -293,7 +292,7 @@ TEST(FMetalRHIHeadlessTests, TypedBuffersAndLayeredMipsRoundTripThroughCompiledS
 				Commands.TransitionInternal({Samples.GetReference(), ERHIAccess::GraphicsShaderReadWrite, WriteAccess});
 				Commands.TransitionInternal({Cubes.GetReference(), FaceRange, ERHIAccess::Discard, WriteAccess});
 				Commands.TransitionInternal({Volume.GetReference(), VolumeRange, ERHIAccess::Discard, WriteAccess});
-				Dispatch(Commands, Writer.CompiledShaders.front().GetShaderCode(), 6, WriteViews);
+				Dispatch(Commands, Writer.CompiledShaders.front(), 6, WriteViews);
 				// A replacement binding must not redirect a dispatch already recorded.
 				auto Replacement = GDynamicRHI->RHICreateBuffer(Commands, FRHIBufferCreateDesc::Create("Replacement",
 					sizeof(Words), 4, EBufferUsageFlags::ShaderResource | EBufferUsageFlags::FormattedBuffer));
@@ -302,7 +301,7 @@ TEST(FMetalRHIHeadlessTests, TypedBuffersAndLayeredMipsRoundTripThroughCompiledS
 				OutputView = nullptr;
 				Commands.TransitionInternal({Cubes.GetReference(), FaceRange, WriteAccess, ReadAccess});
 				Commands.TransitionInternal({Volume.GetReference(), VolumeRange, WriteAccess, ReadAccess});
-				Dispatch(Commands, Reader.CompiledShaders.front().GetShaderCode(), 2, {{"Faces", FaceRead}, {"Cubes", CubeArray},
+				Dispatch(Commands, Reader.CompiledShaders.front(), 2, {{"Faces", FaceRead}, {"Cubes", CubeArray},
 					{"PointSampler", Sampler}, {"Volume", VolumeRead}, {"Samples", SampleView}});
 				Commands.EndGPUSubmission();
 				Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread, ERHISubmitFlags::SubmitToGPU);

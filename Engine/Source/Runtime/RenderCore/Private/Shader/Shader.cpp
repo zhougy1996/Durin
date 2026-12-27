@@ -94,70 +94,34 @@ namespace Durin
 		const auto& Code = Output.GetShaderCode();
 		if (Code->Frequency != Frequency || (!EntryPoint.empty() && Code->SourceEntryPoint != EntryPoint))
 			return std::unexpected("Wrong compiled stage for " + Name);
-		return BindParameters(Output.GetParameterMap(), Code->Reflection);
-	}
-
-	auto FShaderType::BindParameters(const FShaderParameterMap& Map, const FShaderReflectionData& Facts) const
-		-> std::expected<FShaderBindingContent, std::string>
-	{
-		if (!ParameterLayout || ParameterLayout->Traversal.size() != ParameterLayout->Fields.size())
+		if (!ParameterLayoutError.empty()) return std::unexpected(ParameterLayoutError);
+		if (!ParameterLayout) return FShaderBindingContent{};
+		if (ParameterLayout->Traversal.size() != ParameterLayout->Fields.size())
 			return std::unexpected("Registered resource layout required for " + Name);
+		auto Matches = Output.BindParameters({ParameterLayout->Fields});
+		if (!Matches) return std::unexpected(Matches.error());
 		FShaderBindingContent Content{ParameterLayout->Identity};
-		for (const auto& Host : ParameterLayout->Traversal)
+		std::vector<EShaderParameterType> Types(ParameterLayout->Fields.size());
+		for (const auto& Host : ParameterLayout->Traversal) Types[Host.MemberIndex] = Host.Type;
+		for (const auto& Match : *Matches)
 		{
-			const auto& Field = ParameterLayout->Fields[Host.MemberIndex];
-			const auto* Allocation = Map.FindParameterAllocation(Field.ShaderName);
-			if (!Allocation) continue;
-			if (Allocation->Type != Field.Type || Allocation->Size != Field.ArraySize)
-				return std::unexpected("Incompatible shader parameter " + Field.QualifiedName);
-			if (Field.ResourceShape != EShaderResourceShape::Unknown || Field.ConstantBufferSize
-				|| Field.StaticUniform.Slot != ERHIUniformBufferStaticSlot::Count)
-			{
-				const auto Fact = std::ranges::find(Facts.ResourceBindings, Field.ShaderName, &FShaderResourceBinding::Name);
-				if (Fact == Facts.ResourceBindings.end() || Fact->StaticUniform != Field.StaticUniform
-					|| (Field.ResourceShape != EShaderResourceShape::Unknown && Fact->ResourceShape != Field.ResourceShape)
-					|| (Field.ConstantBufferSize && (Fact->ConstantBufferSize != Field.ConstantBufferSize
-						|| Fact->ConstantMembers != Field.ConstantMembers)))
-					return std::unexpected("Incompatible shader resource layout " + Field.QualifiedName);
-			}
-			Content.Members.push_back({Host.MemberIndex, Host.Type, Allocation->SetIndex,
-				Allocation->BaseIndex, Allocation->Size});
+			const auto& A = Match.Allocation;
+			Content.Members.push_back({Match.MemberIndex, Types[Match.MemberIndex], A.SetIndex, A.BaseIndex, A.Size});
 		}
-		if (Content.Members.size() != Map.GetParameterAllocations().size())
-			return std::unexpected("Undeclared shader parameter for " + Name);
-		std::ranges::sort(Content.Members, {}, &FShaderBindingContent::FMember::MemberIndex);
 		return Content;
 	}
 
 	auto FShaderType::ResolveParameters(const FShaderBindingContent& Content) const
 		-> std::expected<FShaderParameterBindings, std::string>
 	{
-		if (!ParameterLayout || ParameterLayout->Identity != Content.SchemaIdentity
-			|| ParameterLayout->Traversal.size() != ParameterLayout->Fields.size())
-			return std::unexpected("Incompatible shader parameter layout for " + Name);
-		std::vector<const FShaderBindingContent::FMember*> ByMember(ParameterLayout->Traversal.size());
-		std::set<std::pair<uint32, uint32>> Locations;
-		for (const auto& Member : Content.Members)
+		if (!ParameterLayoutError.empty()) return std::unexpected(ParameterLayoutError);
+		if (!ParameterLayout)
 		{
-			if (Member.SetIndex > 65535 || Member.BindingIndex > 65535
-				|| Member.MemberIndex >= ByMember.size() || ByMember[Member.MemberIndex]
-				|| !Locations.emplace(Member.SetIndex, Member.BindingIndex).second)
-				return std::unexpected("Invalid or duplicate shader binding for " + Name);
-			ByMember[Member.MemberIndex] = &Member;
+			if (!Content.SchemaIdentity.IsZero() || !Content.Members.empty())
+				return std::unexpected("Unexpected bindings for " + Name);
+			return FShaderParameterBindings{};
 		}
-
-		// RDG pruning walks target offsets, independent of Cook layout and compiler order.
-		FShaderParameterBindings Bound;
-		for (const auto& Host : ParameterLayout->Traversal)
-		{
-			const auto& Field = ParameterLayout->Fields[Host.MemberIndex];
-			const auto* Member = ByMember[Host.MemberIndex];
-			if (!Member && Field.bOptional) continue;
-			if (!Member || Member->Type != Host.Type || Member->ArraySize != Field.ArraySize)
-				return std::unexpected("Missing or incompatible shader binding " + Field.QualifiedName);
-			Bound.Add({Host.Offset, Member->SetIndex, Member->BindingIndex, Host.Type, Member->ArraySize});
-		}
-		return Bound;
+		return FShaderParameterBindings::Resolve(*ParameterLayout, Content);
 	}
 
 	auto FShaderType::BindVertexFactory(const FVertexFactoryType& FactoryType) -> void
@@ -175,30 +139,11 @@ namespace Durin
 	}
 
 	auto FShaderType::CreateShaderInstance(FShaderMapBase& ShaderMap,
-		uint32 ResourceIndex, uint32 PermutationId, const FVertexFactoryType* FactoryType, const FShaderCompilerOutput* Output) const
+		uint32 ResourceIndex, uint32 PermutationId, const FVertexFactoryType* FactoryType, FShaderParameterBindings Bound) const
 		-> std::expected<std::unique_ptr<FShader>, std::string>
 	{
-		const bool Material = Category == EShaderTypeCategory::Material || Category == EShaderTypeCategory::MeshMaterial;
 		if (bool(FactoryType) != (Category == EShaderTypeCategory::MeshMaterial))
 			return std::unexpected("Shader construction data does not match the registered category");
-		FShaderParameterBindings Bound;
-		if (!Material)
-		{
-			if (!ParameterLayoutError.empty()) return std::unexpected(ParameterLayoutError);
-			if (ParameterLayout)
-			{
-				const auto& Facts = ShaderMap.GetResource()->GetStage(ResourceIndex)->Reflection;
-				// Code-only content still carries its named interface until the library cutover.
-				auto Content = Output ? BindParameters(Output->GetParameterMap(), Facts)
-					: FShaderParameterMap::FromReflection(Facts).and_then([&](const auto& Map) {
-						return BindParameters(Map, Facts);
-					});
-				if (!Content) return std::unexpected(Content.error());
-				auto Resolved = ResolveParameters(*Content);
-				if (!Resolved) return std::unexpected(Resolved.error());
-				Bound = std::move(*Resolved);
-			}
-		}
 		auto Shader = Factory({this, ShaderMap, std::move(Bound), ResourceIndex, PermutationId, FactoryType});
 		if (!Shader) return std::unexpected("Incomplete shader bindings or invalid construction parameters");
 		return Shader;

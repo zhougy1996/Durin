@@ -33,8 +33,10 @@ namespace Durin
 	};
 
 	class FMaterialShaderMap;
+	class FMaterialShaderBindingLayout;
 	struct FPreparedPostProcessMaterial
 	{
+		const FMaterialShaderBindingLayout* Layout = nullptr; // Pinned by ShaderMap.
 		std::shared_ptr<const FMaterialShaderMap> ShaderMap;
 		FShaderRHIRef Fragment;
 		FShaderRHIRef Vertex;

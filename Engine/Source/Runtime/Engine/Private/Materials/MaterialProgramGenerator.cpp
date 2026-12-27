@@ -1,5 +1,4 @@
 #if DURIN_WITH_EDITOR
-#include "Materials/MaterialBindingSchema.h"
 #include "MaterialIRBuilder.h"
 #include "Shader/MaterialShader.h"
 #include "ShaderCore.h"
@@ -68,11 +67,10 @@ namespace Durin
 
 	static auto GenerateMaterialProgramSlangImpl(const MIR::FModule& IR,
 		const FUniformExpressionSet& Uniforms, std::span<const FMaterialParameterCollectionLayout> Collections,
-		const FMaterialParameterSchema& MaterialParameters,
+		std::span<const FShaderParameterField> Declarations,
 		std::string& OutSource, const FLinkedMaterialEvaluation& Evaluation, const FMaterialShaderVariant* Variant = nullptr,
 		const FMaterialShaderMapLayout::FEntry* Resolved = nullptr) -> std::expected<void, std::string>
 	{
-		const auto& Layout = Uniforms.Layout;
 		const auto* Entry = Resolved ? Resolved->Descriptor : nullptr;
 		OutSource.clear();
 		const bool VertexEntry = Entry && Entry->Frequency == EShaderFrequency::Vertex;
@@ -139,29 +137,20 @@ import SceneData;
 		if (PixelNeedsPrimitiveData) OutSource += std::format("    nointerpolation uint sceneInstanceId : TEXCOORD{}; ", CustomLocation);
 		OutSource += "\n#include \"Material/MaterialVertexOutput.slang\"\n#undef DURIN_MATERIAL_DYNAMIC_VARYINGS\n";
 		OutSource += CopyCustomData + "}\n";
-        auto Declaration = [&](std::string_view Name) {
-            const auto Field = std::ranges::find(MaterialParameters.Fields, Name, &FShaderParameterField::ShaderName);
-            return Field == MaterialParameters.Fields.end() ? std::string{} : GenerateShaderParameterDeclaration(Field->ShaderType, Field->ShaderName);
-        };
-		OutSource += "struct MaterialUniform\n{\n    // Reserved header; view/pass controls are independent parameter owners.\n    float4 Reserved;\n";
-		for (uint32 Index = 0; Index < Layout.OutputSlotCount(); ++Index)
-			OutSource += std::format("    float4 {};\n", GetMaterialOutputName(Index));
-		OutSource += "};\n";
-		OutSource += Declaration("Material");
-		OutSource += std::string("#define MATERIAL_PARAMETER(Owner, Name, Type, BindingType, Optional, Usage) Type Name;\n#include \"Material/ViewParameters.inl\"\n#undef MATERIAL_PARAMETER\n");
-		for (uint32 Index = 0; Index < Layout.Resources.size(); ++Index)
+		for (const auto& Field : Declarations)
 		{
-			OutSource += Declaration(GetMaterialTextureParameterName(Index));
-            OutSource += Declaration(GetMaterialSamplerParameterName(Index));
+			if (Field.Type == ERHIBindingType::UniformBuffer)
+			{
+				OutSource += std::format("struct {}\n{{\n", Field.ShaderType);
+				for (const auto& Member : Field.ConstantMembers)
+					OutSource += std::format("    float4 {};\n", Member.Name);
+				OutSource += "};\n";
+			}
+			if (Field.Type == ERHIBindingType::UniformBuffer)
+				OutSource += std::format("ConstantBuffer<{}> {};\n", Field.ShaderType, Field.ShaderName);
+			else OutSource += std::format("{} {};\n", Field.ShaderType, Field.ShaderName);
 		}
-		for (uint32 Index = 0; Index < Collections.size(); ++Index)
-		{
-			OutSource += std::format("struct MaterialCollectionUniform{}\n{{\n    float4 Reserved;\n", Index);
-			for (uint32 Field = 0; Field < Collections[Index].UniformLayout.Fields.size(); ++Field)
-				OutSource += std::format("    float4 Value{};\n", Field);
-			OutSource += "};\n";
-            OutSource += Declaration(GetMaterialCollectionParameterName(Index));
-		}
+		OutSource += "#define MATERIAL_PARAMETER(Owner, Name, Type, BindingType, Optional, Usage) Type Name;\n#include \"Material/ViewParameters.inl\"\n#undef MATERIAL_PARAMETER\n";
 
 		const auto FindTexture = [&](const FMaterialFieldKey& Id) -> const FMaterialTextureParameter* {
 			const auto It = std::ranges::find(Uniforms.TextureParameters, Id, &FMaterialTextureParameter::Id);
@@ -255,7 +244,7 @@ float3x3 MaterialTangentToWorld(VSOutput input)
 				if (const auto Output = Evaluation.Outputs[Index])
 				{
 					constexpr std::string_view Components = "xyzw";
-					Expressions[Index] = std::format("Material.{}", GetMaterialOutputName(Output->Slot()));
+					Expressions[Index] = std::format("Material.Output{}", Output->Slot());
 					if (Output->Width < 4)
 						Expressions[Index] += std::format(".{}", Components.substr(Output->Lane(), Output->Width));
 					continue;
@@ -661,7 +650,7 @@ float3x3 MaterialTangentToWorld(VSOutput input)
 		}
 		const auto Error = GenerateMaterialProgramSlangImpl(
 			Translation.IR, *Translation.UniformProgram, Translation.CollectionLayouts,
-			Translation.ParameterSchemas.Base, Result.Source, Translation.Evaluation);
+			Translation.ResourceDeclarations, Result.Source, Translation.Evaluation);
 		Result.bSucceeded = static_cast<bool>(Error);
 		if (!Error)
 		{
@@ -704,19 +693,18 @@ float3x3 MaterialTangentToWorld(VSOutput input)
 			if (IsMaterialEnvironment) Request.ExpectedSourceTree = std::move(Tree);
 			else Request.AdditionalSourceTrees.push_back(std::move(Tree));
 		}
-		const auto& Schema = Translation.ParameterSchemas.ByType.at(Contract.Shader.ShaderType);
 		if (const auto Generated = GenerateMaterialProgramSlangImpl(Translation.IR,
-			*Translation.UniformProgram, Translation.CollectionLayouts, Schema, Request.Source,
+			*Translation.UniformProgram, Translation.CollectionLayouts, Translation.ResourceDeclarations, Request.Source,
 			Translation.Evaluation, &Variant, &Resolved); !Generated)
 			return std::unexpected(Generated.error());
 		Request.VirtualPath = "/Generated/MaterialStages/" + FXxHash128::HashBuffer(Request.Source).ToString();
 		Request.EntryPoints = {Contract.Shader.EntryPoint}; Request.Frequencies = {Contract.Shader.Frequency};
-		for (const auto& Field : Schema.Fields)
+		for (const auto& Field : Resolved.Descriptor->Fields())
 			if (Field.StaticUniform.Slot != ERHIUniformBufferStaticSlot::Count)
 				Request.StaticUniforms.emplace(Field.ShaderName, Field.StaticUniform);
 		Request.Macros = Resolved.Macros;
 		Request.ParameterSignatures.emplace(std::pair{Contract.Shader.EntryPoint, Contract.Shader.Frequency},
-			Contract.ParameterSchemaIdentity);
+			Contract.Content.SchemaIdentity);
 		if (!std::ranges::any_of(Request.Macros, [](const auto& M) { return M.Name == "DURIN_STAGE_PARAMETER_SPACES"; }))
 			Request.Macros.emplace_back("DURIN_STAGE_PARAMETER_SPACES", "1");
 		return Request;

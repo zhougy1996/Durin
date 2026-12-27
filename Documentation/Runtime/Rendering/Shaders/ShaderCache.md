@@ -103,7 +103,7 @@ RenderCore never constructs or observes that physical path; ShaderBuild uses
 the build protocol for compiled outputs.
 
 `FShaderCode::GetCode()` exposes an immutable `FSharedByteBuffer` by reference.
-Stage copies share metadata, reflection and bytecode. Compiler
+Stage copies share physical metadata and bytecode. Compiler
 output, LRU entries, single-flight results, cooked inputs and RHI readers share
 immutable bytecode. Slang adopts its copied blob buffer; its reflection word
 conversion remains a separate recipe cost. Package decoding adopts decoded
@@ -115,10 +115,10 @@ static membership to reflected resources. The ordered mapping from shader
 names to static slots and resource indices participates in both the memory
 output key and the serialized compile options. A native Metal library is a new stage and gets its own identity.
 `ShaderFormat::FinalizeShaderCode` checks the final artifact and publishes
-`CodeHash` and `ShaderIdentity`. It consumes an `FShaderCodeBuilder` and returns
+`CodeHash` and `ShaderIdentity`. It consumes an `FShaderStageBuilder` and returns
 a complete `FShaderCode` or an error. Published stages can only be replaced
 as a whole. Native Metal library production shares the immutable MSL metadata,
-including its embedded reflection and binding map. It retains separate library
+including physical descriptors and the native binding map. It retains separate library
 bytes, target and hashes. Neither stage depends on the other remaining alive.
 
 Paths and macros select compiler jobs. Each initialized map owns its resource
@@ -128,9 +128,11 @@ directly. Minimal pipeline IDs can still be reused within a mesh batch.
 ShaderBuild also provides the private `Shader.Output` representation.
 Bounded metadata describes ordered source/binary entries, frequencies and hashes;
 even indexed values retain code storage and odd indexed values hold the
-per-entry descriptor. Each named allocation is encoded once alongside
-the shape, static membership and bounded constant layout. Assembly reads
-allocations directly into a new map while decoding the physical interface.
+per-entry descriptor. Each compiler record stores the physical interface
+once, followed by parameter names in descriptor order and the compiler output
+hash. Assembly reconstructs the compiler map and validates its canonical
+allocations. Names affect compiler output identity. Changing a resource name
+alone leaves the physical shader identity unchanged.
 It retains shared code blocks, including cache-record subviews. Local and
 cached results use the same validator for code, interface, artifact identity
 and output hash before dispatch to subscribers.
@@ -155,7 +157,7 @@ memory-cache identities include the composed build identity.
 
 The session carries a named 64-bit `BuilderVersion` constant and verifies it
 against the compiler service before decoding recipe options. Adapter function
-version 9, constants schema 9 and `Shader.Output` schema 16 have independent
+version 9, constants schema 9 and `Shader.Output` schema 17 have independent
 ownership. `GetCompileAdapterVersion()` exposes those contracts to authored
 Material fingerprints separately from the build identity. One descriptor supplies
 registration and test action construction.
@@ -191,13 +193,14 @@ base compiler-environment closure.
 
 ## Package compiled-output payload
 
-The `DSHD` schema-15 little-endian header stores magic, schema, byte-order
+The `DSHD` schema-16 little-endian header stores magic, schema, byte-order
 marker, storage mode, target and entry count. Both modes store the ordered
-entry names, stage, code format, group size, debug name, byte digest, named
-interface, opaque platform bytes and complete shader identity. Inline mode
-also stores code and the compiler output hash, using the same descriptor
-codec as ShaderBuild. Shared mode references library bytes and decodes only
-stage metadata. See the
+entry names, stage, code format, group size, debug name, byte digest, physical
+descriptors, opaque platform bytes and complete shader identity. Each descriptor
+records visibility, set, binding, type, extent, shape, uniform minimum, static
+assignment and a constant layout digest. Inline mode adds code, parameter
+names and the compiler output hash. Shared mode references library bytes.
+Cooked material maps and shared DSHD use the same interface codec. See the
 [compiled-stage contract](GlobalShaders.md#global-shader-map-publication).
 
 The request supports 1–32 stages. A stage permits at most 64 MiB code, 65,536
@@ -205,11 +208,11 @@ resource bindings, 32 KiB per string and descriptor
 indices through 65,535. The whole
 compiled output permits at most 256 MiB. Decode validates header versions, request
 identity and ordering, enum masks, all counts and length arithmetic, reserved
-fields, target code shape, recomputed code hashes, reflection bounds, opaque
+fields, target code shape, recomputed code hashes, descriptor bounds, opaque
 metadata compatibility, complete shader identity, and complete byte consumption
 before publishing a candidate. ShaderFormat owns code and metadata admission.
 
-Archive decode failure leaves the caller output empty; code and reflection
+Archive decode failure leaves the caller output empty; code and stage metadata
 are never independently published or accepted. Session cache records instead
 use the shared-output validator; rejection triggers one uncached compile.
 
@@ -340,9 +343,9 @@ generated source, and the bounded file table. Cache dispatch has independent
 
 The ShaderBuild output LRU retains up to 128 entries and 256 MiB of output data.
 `MaximumOutputBytes` applies to the complete build product on both DDC and LRU
-paths through the same output-limit validation, including metadata/reflection.
+paths through the same output-limit validation, including descriptors and names.
 The LRU retains the immutable build output alongside the typed result and charges
-serialized data, typed reflection and Metal binding allocations.
+serialized data, physical descriptors and Metal binding allocations.
 Shader code buffers remain shared.
 Material scheduling coalesces consumers before launching work. Success and failure completion wake waiters and remove the record, allowing
 retries. Unexpected recipe exceptions become generic failure completions; source-preparation
@@ -393,7 +396,7 @@ reuses the ordinary MSL stage product, then submits an independent
 `Durin.Metal.Library` build action through a continuation. The native action
 keys explicit MSL bytes, immutable binary profile and compiler/SDK version and
 build provenance. Host installation/scratch paths are excluded. It stores one
-opaque library per stage in the Shader DDC bucket; logical reflection, entry
+opaque library per stage in the Shader DDC bucket; physical descriptors, entry
 and compact binding metadata remain with the final Shader artifact. Force
 bypasses both source and library reuse. Strict binary requests never substitute
 source output when native production fails.
@@ -422,10 +425,12 @@ ShaderBuild to resolve each exact request through the ordinary memory/DDC/
 compiler path. It publishes `Shaders/ShaderLibrary.dslb` in the same Cook
 transaction as packages and records it in `CookManifest.bin`.
 
-`DSLB` schema 18 targets one platform and profile. Its sorted directory maps
-runtime requests to ordered stage metadata and each distinct `CodeHash` to one
+`DSLB` schema 20 targets one platform and profile. Its sorted directory maps
+runtime requests to bound content and ordered stage metadata and each distinct `CodeHash` to one
 binary shared by global, feature and material stages. Material packages carry
-their own map metadata. Incremental Cook verifies and carries forward the binary
+their own map metadata including per-entry binding content v1. Registered
+parameter signature v3 removes the redundant provider index. Rebuild packages
+and libraries together after changing the physical interface codec. Incremental Cook verifies and carries forward the binary
 of each referenced hit. A missing or corrupt stage invalidates that hit.
 
 Open validates the header, directory digest, ranges, alignment and required
@@ -435,7 +440,7 @@ immutable bytes. A cooked `FShaderMapResource_SharedCode` pins the open library
 and reads a stage on the first unresolved device request. The read verifies its
 digest and releases the buffer after synchronous RHI creation. Concurrent cold
 lookups can read the same stage. Publication retains one device object per slot.
-The directory retains no payloads. Typed shaders and RHI reflection share
+The directory retains no payloads. Typed shaders and device creation share
 immutable metadata independently of bytecode.
 
 At RHI exit the Engine module clears resident material maps and releases
@@ -453,12 +458,12 @@ libraries and material programs from the former MSL profile require recooking.
 The native loader reads binary bytes and resolves the recorded function;
 `metallib` loading does not imply that device-specific PSOs are already created.
 
-Accepted compiler locations, resource shapes, stage identity and reflected
-constant layouts travel with each complete product through shared output, DDC
-and cooked payloads. Readers validate that product against its request and
-semantic schema; they must not reconstruct descriptor positions from names or
-a historical slot catalog. Runtime shader-map initialization joins the preserved
-allocations to typed host storage. See the
+Slang validates constant members before discarding its reflection. The
+uniform layout digest covers size and ordered member names, offsets and sizes.
+Static assignments, descriptor shape and uniform requirements survive Cook.
+Game checks the artifact identity using the recorded code digest before
+publication. It checks the actual code on demand. Bound member ranks resolve
+to typed target storage without reconstructing a compiler map. See the
 [parameter contract](ShaderParameters.md#registered-parameter-layouts).
 
 ## Compatibility
@@ -468,13 +473,16 @@ schema. Changing the container layout does not change request membership keys.
 Request identity version 6 includes each registered member's semantic parameter
 schema identity. Registered compile requests key the signature by entry point
 and frequency. Explicit zero signatures and signatures without a matching
-entry fail before cache lookup. DSLB v18 embeds DSHD v15 metadata. Rebuild earlier libraries even
+entry fail before cache lookup. DSLB v20 stores binding content v1 followed
+by DSHD v16 metadata. Each logical entry records the resource index, layout
+signature and ordered member ranks, host kinds, descriptor addresses and
+array extents. The payload digest covers both parts. Rebuild earlier libraries even
 when shader types and entry names are unchanged. The compile algorithm revision is 8.
 
 DSHD and DSLB omit the producer version word. DSLB uses a 108-byte
 header; older payloads and libraries require recook. Algorithm or compiler upgrades invalidate
 build/Cook identity without rejecting compatible existing payloads or libraries.
-Magic, schema, byte-order marker, target/code format, request membership, reflection
+Magic, schema, byte-order marker, target/code format, request membership, descriptor
 and binding-remap semantics, bounds and content digests remain validation gates.
 Cook input and library production identities include the compile build identity,
 private library production revision, adapter version/constants/output schemas,

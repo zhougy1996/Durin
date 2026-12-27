@@ -159,13 +159,13 @@ The creator list may be discarded before another list consumes the resource.
 Ordered update replay replaces the current allocation, preserving any versions
 already captured by bindings.
 
-In validation builds each shader keeps reflected uniform minima by set and
+In validation builds each shader keeps uniform descriptor minima by set and
 binding while RHI validation is enabled. SetShaderParameters checks each
 updated array element before forwarding the batch. A logical uniform or raw
 buffer supplies the explicit range or the remaining bytes at its offset.
 A view supplies its own size and base offset. Dynamic offsets move that range
-without enlarging it. Each range must fit its backing and cover the reflected
-constant bytes. Missing reflection supplies no extra minimum. A larger pool
+without enlarging it. Each range must fit its backing and cover the required
+constant bytes. A zero descriptor minimum adds no size constraint. A larger pool
 allocation cannot make an undersized binding valid.
 
 Structured and byte-address shader data use ordinary `FRHIBuffer` resources

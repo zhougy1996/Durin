@@ -70,7 +70,7 @@ namespace Durin::ShaderFormat
 	};
 
 	SHADERFORMAT_API auto BuildMetalBindingMap(EShaderFrequency Frequency,
-		std::span<const FShaderResourceBinding> Bindings)
+		std::span<const FShaderDescriptor> Bindings)
 		-> std::optional<FMetalBindingMap>;
 	SHADERFORMAT_API auto EncodeMetalMetadata(EShaderFrequency Frequency,
 		const FMetalBindingMap& Map) -> std::optional<FSharedByteBuffer>;

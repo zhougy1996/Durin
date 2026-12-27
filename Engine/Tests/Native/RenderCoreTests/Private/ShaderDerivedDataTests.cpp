@@ -90,8 +90,8 @@ namespace Durin
 			Shader.DebugName = std::string(EntryPoint) + "Debug";
 			Shader.Code = FSharedByteBuffer::Copy(std::as_bytes(std::span(Words)));
 
-			Shader.Reflection.ResourceBindings.push_back({
-				.Name = "Scene",
+			Shader.ParameterNames = {"Scene"};
+			Shader.Descriptors.push_back({
 				.StageFlags = Frequency == EShaderFrequency::Vertex
 					? EShaderStageFlags::Vertex : EShaderStageFlags::Fragment,
 				.SetIndex = 0,
@@ -120,14 +120,17 @@ namespace Durin
 				FShaderCodeBuilder Shader;
 				Shader.SourceEntryPoint = Stage.GetShaderCode()->SourceEntryPoint;
 				Shader.Frequency = Stage.GetShaderCode()->Frequency;
-				Shader.Reflection = Stage.GetShaderCode()->Reflection;
+				Shader.ParameterNames = {"Scene"};
+				Shader.Descriptors.push_back({
+					.StageFlags = Shader.Frequency == EShaderFrequency::Vertex ? EShaderStageFlags::Vertex : EShaderStageFlags::Fragment,
+					.BindingIndex = Stage.GetParameterMap().FindParameterAllocation("Scene")->BaseIndex});
 				Shader.Target = MetalShaderTarget;
 				Shader.CodeFormat = EShaderCodeFormat::MslSource;
 				Shader.BinaryEntryPoint = "main0";
 				const std::string Source = "#include <metal_stdlib>\nusing namespace metal;\nvoid main0() {}\n";
 				Shader.Code = FSharedByteBuffer::Copy(std::as_bytes(std::span(Source)));
 
-				auto Map = ShaderFormat::BuildMetalBindingMap(Shader.Frequency, Shader.Reflection.ResourceBindings);
+				auto Map = ShaderFormat::BuildMetalBindingMap(Shader.Frequency, Shader.Descriptors);
 				if (!Map) return FShaderCompilerResult::Failure("Metal shader binding remap exceeds or conflicts with native slots");
 				Shader.PlatformData = ShaderFormat::EncodeMetalMetadata(Shader.Frequency,
 					{std::move(Map->Bindings), Map->Identity}).value();
@@ -202,24 +205,33 @@ namespace Durin
 		FShaderCodeBuilder Input;
 		Input.SourceEntryPoint = "VertexMain";
 		Input.Code = Original.GetShaderCode().GetCode();
-		Input.Reflection = Original.GetShaderCode()->Reflection;
-		auto& Resources = Input.Reflection.ResourceBindings;
+		Input.ParameterNames = {"Scene"};
+		Input.Descriptors.push_back({ .StageFlags = EShaderStageFlags::Vertex});
+		auto& Resources = Input.Descriptors;
 		Resources.front().BindingIndex = 7;
 		const auto Changed = FShaderCompilerOutput::Finalize(Input);
 		ASSERT_TRUE(Changed);
 		EXPECT_EQ(Changed->GetShaderCode().GetCodeHash(), Original.GetShaderCode().GetCodeHash());
 		EXPECT_NE(Changed->GetOutputHash(), Original.GetOutputHash());
+		auto Renamed = Input;
+		Renamed.ParameterNames.front() = "RenamedCompilerParameter";
+		const auto Alias = FShaderCompilerOutput::Finalize(std::move(Renamed));
+		ASSERT_TRUE(Alias);
+		EXPECT_NE(Alias->GetOutputHash(), Changed->GetOutputHash());
+		EXPECT_EQ(Alias->GetShaderCode().GetShaderIdentity(), Changed->GetShaderCode().GetShaderIdentity());
 		Resources.push_back(Resources.front());
+		Input.ParameterNames.push_back("Scene");
 		Resources.back().BindingIndex = 9;
 		EXPECT_TRUE(ShaderFormat::FinalizeShaderCode(Input));
 		EXPECT_FALSE(FShaderCompilerOutput::Finalize(Input));
-		Resources.back().Name.clear();
+		Input.ParameterNames.back().clear();
 		EXPECT_TRUE(ShaderFormat::FinalizeShaderCode(Input));
 		EXPECT_FALSE(FShaderCompilerOutput::Finalize(Input));
-		Resources.back().Name = "Other";
+		Input.ParameterNames.back() = "Other";
 		const auto Ordered = FShaderCompilerOutput::Finalize(Input);
 		ASSERT_TRUE(Ordered);
 		std::ranges::reverse(Resources);
+		std::ranges::reverse(Input.ParameterNames);
 		const auto Reversed = FShaderCompilerOutput::Finalize(Input);
 		ASSERT_TRUE(Reversed);
 		EXPECT_EQ(Ordered->GetOutputHash(), Reversed->GetOutputHash());
@@ -246,6 +258,43 @@ namespace Durin
 		Product.CompiledShaders.pop_back();
 		EXPECT_FALSE(ShaderCompiledOutput::Encode(Options, Product, Bytes));
 		EXPECT_TRUE(Testing::WriteShaderOutput(Options, Product).GetValues().empty());
+	}
+
+	TEST_F(FShaderDerivedDataTests, SharedStagesExcludeCompilerNamesAndValidateMetadataBeforeCode)
+	{
+		const auto Options = MakeOptions();
+		auto Product = MakeOutput();
+		constexpr std::string_view Marker = "CompilerOnlyParameter_7346";
+		FShaderCodeBuilder Input;
+		static_cast<FShaderMetadata&>(Input) = Product.CompiledShaders.front().GetShaderCode().GetMetadata();
+		Input.Code = Product.CompiledShaders.front().GetShaderCode().GetCode();
+		Input.ParameterNames.emplace_back(Marker);
+		auto Renamed = FShaderCompilerOutput::Finalize(std::move(Input));
+		ASSERT_TRUE(Renamed);
+		Product.CompiledShaders.front() = std::move(*Renamed);
+		FByteBuffer Bytes;
+		ASSERT_TRUE(ShaderCompiledOutput::Encode(Options, Product, Bytes));
+		const auto Name = std::as_bytes(std::span(Marker));
+		EXPECT_FALSE(std::ranges::search(Bytes, Name).empty());
+		ASSERT_TRUE(ShaderCompiledOutput::Encode(Options, Product, Bytes, ShaderCompiledOutput::ECodeStorage::Shared));
+		EXPECT_TRUE(std::ranges::search(Bytes, Name).empty());
+		std::vector<FShaderCode> Stages;
+		ASSERT_TRUE(ShaderCompiledOutput::DecodeMetadata(Bytes, Options, Stages));
+		ASSERT_EQ(Stages.size(), Product.CompiledShaders.size());
+		EXPECT_TRUE(Stages.front().GetCode().IsEmpty());
+		EXPECT_EQ(Stages.front()->Descriptors, Product.CompiledShaders.front().GetShaderCode()->Descriptors);
+		const std::array Slots{FShaderDescriptor{.BindingIndex = 4}, FShaderDescriptor{.BindingIndex = 9}};
+		FShaderBindingContent Bound;
+		Bound.Members = {{0, EShaderParameterType::UniformBuffer, 0, 9, 1}, {1, EShaderParameterType::UniformBuffer, 0, 4, 1}};
+		const auto Matched = Bound.MatchDescriptors(Slots);
+		ASSERT_TRUE(Matched);
+		EXPECT_EQ(Matched->front(), &Slots[1]);
+		Bound.Members.back().BindingIndex = 9;
+		EXPECT_FALSE(Bound.MatchDescriptors(Slots));
+		Bytes.back() ^= std::byte{1};
+		Stages.clear();
+		EXPECT_FALSE(ShaderCompiledOutput::DecodeMetadata(Bytes, Options, Stages));
+		EXPECT_TRUE(Stages.empty());
 	}
 
 	TEST_F(FShaderDerivedDataTests, CompleteMultiStagePayloadRoundTrips)
@@ -289,8 +338,8 @@ namespace Durin
 			EXPECT_EQ(Actual->ComputeThreadGroupSize, Wanted->ComputeThreadGroupSize);
 			EXPECT_EQ(Actual.GetCodeHash(), Wanted.GetCodeHash());
 			EXPECT_TRUE(std::ranges::equal(Actual.GetCode().GetBytes(), Wanted.GetCode().GetBytes()));
-			EXPECT_EQ(Actual->Reflection.ResourceBindings,
-				Wanted->Reflection.ResourceBindings);
+			EXPECT_EQ(Actual->Descriptors,
+				Wanted->Descriptors);
 		}
 	}
 
@@ -398,7 +447,7 @@ namespace Durin
 		FShaderOperationResult Error;
 		ASSERT_TRUE((Error = ShaderCompiledOutput::Encode(Options, Output, Bytes))) << std::string(Error.error());
 		EXPECT_EQ(ToHex(Bytes),
-			"445348440f00000004030201000000000100000001000000010000000100000000000000000000000000000000000000010000000a000000000000005665727465784d61696e04000000000000006d61696e00000000010000000000000000000000000000000f000000000000005665727465784d61696e4465627567cf9a2d3c094317863728ab64520b8eeb140000000000000003022307000501000000000001000000000000000100000005000000000000005363656e650100000000000000010000000000000001000000000000000000000005000000ffffffff00000000010000000000000000000000addceb7bb6de681c5016a5e4d23a828bfde40b7ce170aa88ac57ffdc402cb867");
+			"445348441000000004030201000000000100000001000000010000000100000000000000000000000000000000000000010000000a000000000000005665727465784d61696e04000000000000006d61696e00000000010000000000000000000000000000000f000000000000005665727465784d61696e4465627567cf9a2d3c094317863728ab64520b8eeb14000000000000000302230700050100000000000100000000000000010000000100000000000000010000000000000001000000000000000000000005000000ffffffff00000000000000000100000000000000000000005c01f4ee36bd2febba9fff9be953878a05000000000000005363656e65fde40b7ce170aa88ac57ffdc402cb867");
 	}
 
 	TEST_F(FShaderDerivedDataTests, ShaderViewRolesSurviveBothPayloadsAndRejectLegacyStorage)
@@ -408,14 +457,15 @@ namespace Durin
 		FShaderCodeBuilder Shader;
 		Shader.SourceEntryPoint = Product.CompiledShaders.front().GetShaderCode()->SourceEntryPoint;
 		Shader.Code = Product.CompiledShaders.front().GetShaderCode().GetCode();
-		auto& Bindings = Shader.Reflection.ResourceBindings;
+		auto& Bindings = Shader.Descriptors;
 		Bindings.clear();
 		for (auto Type : {ERHIBindingType::BufferSRV, ERHIBindingType::BufferUAV,
 			ERHIBindingType::TexelBufferSRV, ERHIBindingType::TexelBufferUAV,
 			ERHIBindingType::Texture, ERHIBindingType::StorageImage})
 		{
 			const auto Slot = static_cast<uint32>(Bindings.size());
-			Bindings.push_back({.Name = std::format("View{}", Slot), .StageFlags = EShaderStageFlags::Vertex,
+			Shader.ParameterNames.push_back(std::format("View{}", Slot));
+			Bindings.push_back({.StageFlags = EShaderStageFlags::Vertex,
 				.BindingIndex = Slot, .Type = Type, .ArraySize = 2,
 				.ResourceShape = IsTexelBufferBinding(Type) ? EShaderResourceShape::TexelUInt
 					: IsBufferBinding(Type) ? EShaderResourceShape::Buffer : EShaderResourceShape::Texture2D});
@@ -425,11 +475,11 @@ namespace Durin
 		ASSERT_TRUE(ShaderCompiledOutput::Encode(Options, Product, Bytes));
 		FShaderCompilerResult Decoded;
 		ASSERT_TRUE(ShaderCompiledOutput::Decode(Bytes, Options, Decoded));
-		EXPECT_EQ(Decoded.CompiledShaders.front().GetShaderCode()->Reflection.ResourceBindings, Bindings);
+		EXPECT_EQ(Decoded.CompiledShaders.front().GetShaderCode()->Descriptors, Product.CompiledShaders.front().GetShaderCode()->Descriptors);
 		const auto Shared = Testing::WriteShaderOutput(Options, Product);
 		const auto Restored = ShaderSharedOutput::Assemble(Options, Shared);
 		ASSERT_TRUE(Restored);
-		EXPECT_EQ(Restored.CompiledShaders.front().GetShaderCode()->Reflection.ResourceBindings, Bindings);
+		EXPECT_EQ(Restored.CompiledShaders.front().GetShaderCode()->Descriptors, Product.CompiledShaders.front().GetShaderCode()->Descriptors);
 		Bytes[4] = std::byte{8};
 		EXPECT_FALSE(ShaderCompiledOutput::Decode(Bytes, Options, Decoded));
 		const auto Identity = Product.CompiledShaders.front().GetShaderCode().GetShaderIdentity();
@@ -446,8 +496,8 @@ namespace Durin
 	{
 		FShaderCodeBuilder Shader;
 		Shader.Code = MakeShader("VertexMain", EShaderFrequency::Vertex, 1).GetShaderCode().GetCode();
-		Shader.Reflection.ResourceBindings.push_back({.Name = "Scene", .StageFlags = EShaderStageFlags::Vertex});
-		auto& Binding = Shader.Reflection.ResourceBindings.front();
+		Shader.Descriptors.push_back({ .StageFlags = EShaderStageFlags::Vertex});
+		auto& Binding = Shader.Descriptors.front();
 		Binding.Type = ERHIBindingType::BufferSRV;
 		Binding.ResourceShape = EShaderResourceShape::Buffer;
 		const auto Direct = ShaderFormat::FinalizeShaderCode(Shader).value().GetShaderIdentity();
@@ -477,7 +527,7 @@ namespace Durin
 			"kernel void main0(uint3 tid [[thread_position_in_grid]]) {}\n";
 		Shader.Code = FSharedByteBuffer::Copy(std::as_bytes(std::span(Source)));
 
-		auto Map = ShaderFormat::BuildMetalBindingMap(Shader.Frequency, Shader.Reflection.ResourceBindings);
+		auto Map = ShaderFormat::BuildMetalBindingMap(Shader.Frequency, Shader.Descriptors);
 		ASSERT_TRUE(Map);
 		Shader.PlatformData = ShaderFormat::EncodeMetalMetadata(Shader.Frequency,
 			{std::move(Map->Bindings), Map->Identity}).value();
@@ -745,7 +795,7 @@ namespace Durin
 		EXPECT_EQ(Waiter.CompiledShaders[0].GetShaderCode().GetShaderIdentity(), MakeOutput().CompiledShaders[0].GetShaderCode().GetShaderIdentity());
 		EXPECT_EQ(FXxHash128::HashBuffer(Waiter.CompiledShaders[0].GetShaderCode().GetCode()), Waiter.CompiledShaders[0].GetShaderCode().GetCodeHash());
 		EXPECT_EQ(Waiter.CompiledShaders[0].GetShaderCode()->DebugName, Options.VirtualShaderPath + "::VertexMain");
-		EXPECT_EQ(Waiter.CompiledShaders[0].GetShaderCode()->Reflection.ResourceBindings, MakeOutput().CompiledShaders[0].GetShaderCode()->Reflection.ResourceBindings);
+		EXPECT_EQ(Waiter.CompiledShaders[0].GetShaderCode()->Descriptors, MakeOutput().CompiledShaders[0].GetShaderCode()->Descriptors);
 	}
 
 	TEST_F(FShaderDerivedDataTests, MetalSharedOutputRoundTripsAndRejectsStaleRemaps)

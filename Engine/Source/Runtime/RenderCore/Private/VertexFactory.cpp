@@ -36,22 +36,6 @@ namespace Durin
 			Parameters = std::unexpected("Vertex factory draw parameters cannot reference graph resources");
 	}
 
-	auto FVertexFactoryType::CreateShaderParameters(EShaderFrequency Frequency, const FShaderReflectionData& Reflection) const
-		-> FShaderParameterBindings
-	{
-		FShaderParameterBindings Parameters;
-		const auto* Layout = ShaderDescription.ParameterLayouts[size_t(Frequency)];
-		if (!Layout || !Layout->Parameters) return Parameters;
-		for (const auto& Field : Layout->Parameters->Traversal)
-		{
-			const auto Slot = std::ranges::find(Reflection.ResourceBindings,
-				Layout->Parameters->Fields[Field.MemberIndex].ShaderName, &FShaderResourceBinding::Name);
-			if (Slot != Reflection.ResourceBindings.end())
-				Parameters.Add({Field.Offset, Slot->SetIndex, Slot->BindingIndex, Field.Type, Slot->ArraySize});
-		}
-		return Parameters;
-	}
-
 	auto FVertexFactoryType::GetPSOPrecacheVertexFetchElements(EVertexInputStreamType StreamType,
 		FVertexDeclarationElementList& Elements) const -> void
 	{

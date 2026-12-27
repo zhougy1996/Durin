@@ -26,7 +26,7 @@ namespace Durin
 
 	struct FShaderMetadata : FShaderStageInfo
 	{
-		FShaderReflectionData Reflection;
+		std::vector<FShaderDescriptor> Descriptors;
 
 		RHI_API auto GetRetainedSize() const -> uint64;
 	};

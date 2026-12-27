@@ -29,7 +29,7 @@ namespace Durin
 	inline auto FinalizeMetalFixture(const FMetalShaderFixture& Fixture) -> std::expected<FShaderCode, std::string>
 	{
 		const auto& Desc = Fixture;
-		FShaderCodeBuilder Value;
+		FShaderStageBuilder Value;
 		Value.Target = Desc.Target; Value.CodeFormat = Desc.CodeFormat;
 		Value.Frequency = Desc.Frequency; Value.ComputeThreadGroupSize = Desc.ComputeThreadGroupSize;
 		Value.BinaryEntryPoint = Desc.EntryPoint ? Desc.EntryPoint : "";
@@ -43,7 +43,7 @@ namespace Durin
 		for (const auto& Binding : Fixture.Bindings)
 		{
 			if (Binding.SetIndex > 65535) continue;
-			Value.Reflection.ResourceBindings.push_back({"", Stage, Binding.SetIndex, Binding.BindingIndex, Binding.Type, Binding.Count});
+			Value.Descriptors.push_back({Stage, Binding.SetIndex, Binding.BindingIndex, Binding.Type, Binding.Count});
 		}
 		return ShaderFormat::FinalizeShaderCode(std::move(Value));
 	}

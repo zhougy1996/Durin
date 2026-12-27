@@ -2795,13 +2795,13 @@ namespace Durin::RHICommandListTest
 		EXPECT_EQ(Context.ObservedDrawIndexedArguments->IndexCount, 6u);
 	}
 
-	static auto MakeParameterShader(EShaderFrequency Frequency, std::initializer_list<FShaderResourceBinding> Bindings)
+	static auto MakeParameterShader(EShaderFrequency Frequency, std::initializer_list<FTestShaderParameter> Bindings)
 	{
-		FShaderReflectionData Reflection;
+		FTestShaderParameters Fixture;
 		const auto ShaderFrequency = Frequency;
-		Reflection.ResourceBindings = Bindings;
+		Fixture = Bindings;
 
-		return MakeRefCount<FRHIShader>(Durin::Testing::MakeTestShaderCode(ShaderFrequency, {}, std::move(Reflection)));
+		return MakeRefCount<FRHIShader>(Durin::Testing::MakeTestShaderCode(ShaderFrequency, {}, std::move(Fixture)));
 	}
 
 	static auto MakeBindingShader(EShaderFrequency Frequency, ERHIBindingType Type, uint32 Slot = 0, uint32 Count = 1)
@@ -5934,12 +5934,12 @@ namespace Durin::RHICommandListTest
 		auto& Commands = Executor.GetImmediateCommandList();
 		using ESlot = ERHIUniformBufferStaticSlot;
 		const auto MakePipeline = [](ESlot First, ESlot Second) {
-			FShaderReflectionData Reflection;
-			Reflection.ResourceBindings = {
+			FTestShaderParameters Fixture;
+			Fixture = {
 				{.SetIndex = 2, .BindingIndex = 3, .StaticUniform = {First}},
 				{.SetIndex = 2, .BindingIndex = 11, .StaticUniform = {Second}}};
 			const auto ShaderFrequency = EShaderFrequency::Vertex;
-			auto Desc = Durin::Testing::MakeTestShaderCode(ShaderFrequency, {}, std::move(Reflection));
+			auto Desc = Durin::Testing::MakeTestShaderCode(ShaderFrequency, {}, std::move(Fixture));
 			return MakeRefCount<FRHIGraphicsPipelineState>(MakeRefCount<FRHIShader>(Desc), nullptr);
 		};
 		const auto A = MakePipeline(ESlot::View, ESlot::BasePass);
@@ -5976,13 +5976,13 @@ namespace Durin::RHICommandListTest
 		References[0] = Parent.GetReference();
 		EXPECT_DEATH_IF_SUPPORTED(Commands.UpdateUniformBuffer(Parent, FByteBuffer(16), References), "");
 	}
-	TEST(FRHICommandListTests, ReflectedUniformMinimumUsesTheBoundRange)
+	TEST(FRHICommandListTests, UniformDescriptorMinimumUsesTheBoundRange)
 	{
-		FShaderReflectionData Reflection;
-		Reflection.ResourceBindings.push_back({.Name = "View", .SetIndex = 1, .BindingIndex = 2,
+		FTestShaderParameters Fixture;
+		Fixture.push_back({.Name = "View", .SetIndex = 1, .BindingIndex = 2,
 			.Type = ERHIBindingType::UniformBuffer, .ArraySize = 2, .ConstantBufferSize = 64});
 		const auto ShaderFrequency = EShaderFrequency::Fragment;
-		auto Desc = Durin::Testing::MakeTestShaderCode(ShaderFrequency, {}, std::move(Reflection));
+		auto Desc = Durin::Testing::MakeTestShaderCode(ShaderFrequency, {}, std::move(Fixture));
 		auto Shader = MakeRefCount<FRHIShader>(Desc);
 		auto Buffer = MakeRefCount<FRHIBuffer>(FRHIBufferCreateDesc::Create(
 			"Uniform", 256, 16, EBufferUsageFlags::UniformBuffer));
@@ -6006,7 +6006,7 @@ namespace Durin::RHICommandListTest
 		Last.Size = 48;
 		if (RHIValidation::IsEnabled())
 		{
-			EXPECT_DEATH(Bind(), "uniform=View set=1 binding=2 element=1 offset=192 required=64 provided=48");
+			EXPECT_DEATH(Bind(), "set=1 binding=2 element=1 offset=192 required=64 provided=48");
 			Last.Size = 80;
 			EXPECT_DEATH(Bind(), "provided=80 capacity=256");
 			Last.Size = 64;
@@ -6054,10 +6054,10 @@ namespace Durin::RHICommandListTest
 	{
 		if (!RHIValidation::IsEnabled()) return;
 		const auto MakeStage = [](EShaderFrequency Stage, uint32 Offset) {
-			FShaderReflectionData Reflection;
-			Reflection.ResourceBindings.push_back({.Name = "Shared", .Type = ERHIBindingType::UniformBuffer,
-				.ConstantBufferSize = 32, .ConstantMembers = {{"Color", Offset, 16}}});
-			return MakeRefCount<FRHIShader>(Testing::MakeTestShaderCode(Stage, {}, std::move(Reflection)));
+			FTestShaderParameters Fixture;
+			Fixture.push_back({.Name = "Shared", .Type = ERHIBindingType::UniformBuffer,
+				.ConstantBufferSize = 32, .LayoutHash = ShaderFormat::ConstantLayoutHash(32, std::array{FShaderConstantMember{"Color", Offset, 16}})});
+			return MakeRefCount<FRHIShader>(Testing::MakeTestShaderCode(Stage, {}, std::move(Fixture)));
 		};
 		auto Vertex = MakeStage(EShaderFrequency::Vertex, 0);
 		auto Fragment = MakeStage(EShaderFrequency::Fragment, 16);
@@ -6074,14 +6074,14 @@ namespace Durin::RHICommandListTest
 	TEST(FRHICommandListTests, ValidationChecksViewDimensionRoleAndElement)
 	{
 		if (!RHIValidation::IsEnabled()) return;
-		FShaderReflectionData Reflection;
-		Reflection.ResourceBindings = {
+		FTestShaderParameters Fixture;
+		Fixture = {
 			{.Name = "Input", .Type = ERHIBindingType::Texture, .ArraySize = 2,
 				.ResourceShape = EShaderResourceShape::Texture2D},
 			{.Name = "Samples", .BindingIndex = 1, .Type = ERHIBindingType::Texture, .ArraySize = 1,
 				.ResourceShape = EShaderResourceShape::Texture2DMS}};
 		const auto ShaderFrequency = EShaderFrequency::Fragment;
-		auto Desc = Durin::Testing::MakeTestShaderCode(ShaderFrequency, {}, std::move(Reflection));
+		auto Desc = Durin::Testing::MakeTestShaderCode(ShaderFrequency, {}, std::move(Fixture));
 		auto Shader = MakeRefCount<FRHIShader>(Desc);
 		auto Texture = MakeRefCount<FRHITexture>(FRHITextureCreateDesc::Create2D("Input", 8, 8, EPixelFormat::RGBA8_UNORM)
 			.SetFlags(ETextureCreateFlags::ShaderResource | ETextureCreateFlags::Storage));
@@ -6108,11 +6108,11 @@ namespace Durin::RHICommandListTest
 	TEST(FRHICommandListTests, TexelBindingsRequireMatchingRoleAndNumericClass)
 	{
 		if (!RHIValidation::IsEnabled()) return;
-		FShaderReflectionData Reflection;
-		Reflection.ResourceBindings = {
+		FTestShaderParameters Fixture;
+		Fixture = {
 			{.Name = "Input", .Type = ERHIBindingType::TexelBufferSRV, .ResourceShape = EShaderResourceShape::TexelFloat}};
 		const auto ShaderFrequency = EShaderFrequency::Fragment;
-		auto Desc = Durin::Testing::MakeTestShaderCode(ShaderFrequency, {}, std::move(Reflection));
+		auto Desc = Durin::Testing::MakeTestShaderCode(ShaderFrequency, {}, std::move(Fixture));
 		auto Shader = MakeRefCount<FRHIShader>(Desc);
 		auto Buffer = MakeRefCount<FRHIBuffer>(FRHIBufferCreateDesc::Create("Texels", 1024, 4,
 			EBufferUsageFlags::FormattedBuffer | EBufferUsageFlags::StructuredBuffer | EBufferUsageFlags::UnorderedAccess));

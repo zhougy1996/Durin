@@ -199,7 +199,7 @@ namespace Durin::ShaderSharedOutput
 		{
 			if (Cancel && Cancel()) return {.Status = EShaderBuildStatus::Canceled};
 			auto& Entry = (*Entries)[Index];
-			FShaderCodeBuilder Shader;
+			FShaderStageBuilder Shader;
 			Shader.Target = Options.Target; Shader.CodeFormat = Options.Target.OutputFormat;
 			Shader.Frequency = Entry.Frequency; Shader.SourceEntryPoint = std::move(Entry.SourceName);
 			Shader.ComputeThreadGroupSize = Entry.ComputeThreadGroupSize;

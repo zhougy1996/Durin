@@ -165,9 +165,11 @@ TEST(FMaterialShaderReloadTests, WaterLightingReloadUpdatesOnlyWaterZoneSurface)
 		ASSERT_TRUE(Current);
 		EXPECT_NE(Current->ShaderMapId, Previous->ShaderMapId);
 		ASSERT_EQ(Current->CompiledShaders.size(), Previous->CompiledShaders.size());
-		for (const auto& Stage : Current->CompiledShaders)
+		for (size_t I = 0; I < Current->CompiledShaders.size(); ++I)
 		{
-			const auto* Old = Previous->FindCompiledShader(Stage.Variant);
+			const auto& Stage = Current->CompiledShaders[I];
+			const auto Variant = Current->GetCompilationOutput().Entries[I].GetVariant();
+			const auto* Old = Previous->FindCompiledShader(Variant);
 			ASSERT_TRUE(Old);
 			ASSERT_TRUE(Stage.Stage);
 			EXPECT_TRUE(std::ranges::any_of(SharedEvents, [&](const auto& Event) {
@@ -251,10 +253,12 @@ TEST(FMaterialShaderReloadTests, WaterLightingReloadUpdatesOnlyWaterZoneSurface)
 		const auto AfterStage = FindStage(*AfterShadow);
 		ASSERT_NE(AfterStage, AfterShadow->CompiledShaders.end());
 		EXPECT_NE(AfterStage->Stage.GetCodeHash(), BeforeStage->Stage.GetCodeHash());
-		for (const auto& Stage : BeforeShadow->CompiledShaders)
+		for (size_t I = 0; I < BeforeShadow->CompiledShaders.size(); ++I)
 		{
+			const auto& Stage = BeforeShadow->CompiledShaders[I];
+			const auto Variant = BeforeShadow->GetCompilationOutput().Entries[I].GetVariant();
 			if (Stage.Stage->SourceEntryPoint == StageName) continue;
-			const auto* Current = AfterShadow->FindCompiledShader(Stage.Variant);
+			const auto* Current = AfterShadow->FindCompiledShader(Variant);
 			ASSERT_TRUE(Current);
 			EXPECT_EQ(Current->Stage.GetCodeHash(), Stage.Stage.GetCodeHash()) << Stage.Stage->SourceEntryPoint;
 		}
@@ -275,10 +279,12 @@ TEST(FMaterialShaderReloadTests, WaterLightingReloadUpdatesOnlyWaterZoneSurface)
 		ASSERT_TRUE(Restored);
 		EXPECT_EQ(Restored->ShaderMapId, BeforeShadow->ShaderMapId);
 		ASSERT_EQ(Restored->CompiledShaders.size(), BeforeShadow->CompiledShaders.size());
-		for (const auto& OriginalStage : BeforeShadow->CompiledShaders)
+		for (size_t I = 0; I < BeforeShadow->CompiledShaders.size(); ++I)
 		{
-			SCOPED_TRACE(OriginalStage.Variant.ShaderType);
-			const auto* RestoredStage = Restored->FindCompiledShader(OriginalStage.Variant);
+			const auto& OriginalStage = BeforeShadow->CompiledShaders[I];
+			const auto Variant = BeforeShadow->GetCompilationOutput().Entries[I].GetVariant();
+			SCOPED_TRACE(Variant.ShaderType);
+			const auto* RestoredStage = Restored->FindCompiledShader(Variant);
 			ASSERT_TRUE(RestoredStage);
 			EXPECT_EQ(RestoredStage->Stage.GetCodeHash(), OriginalStage.Stage.GetCodeHash());
 		}

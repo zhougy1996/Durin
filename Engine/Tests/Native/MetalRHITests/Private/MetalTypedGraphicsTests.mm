@@ -93,9 +93,9 @@ namespace Durin::Testing
 		Observed.Parent = (__bridge id<MTLBuffer>)static_cast<void*>(static_cast<FMetalBuffer*>(Input.GetReference())->GetHandle());
 		Observed.SRV = (__bridge id<MTLTexture>)static_cast<void*>(static_cast<FMetalSRV*>(Read.GetReference())->GetHandle());
 		Observed.UAV = (__bridge id<MTLTexture>)static_cast<void*>(static_cast<FMetalUAV*>(Write.GetReference())->GetHandle());
-		const auto& Bindings = Stages[1]->Reflection.ResourceBindings;
-		const auto Source = std::ranges::find(Bindings, "Words", &FShaderResourceBinding::Name);
-		const auto Result = std::ranges::find(Bindings, "Results", &FShaderResourceBinding::Name);
+		const auto& Bindings = Stages[1]->Descriptors;
+		const auto Source = std::ranges::find(Bindings, ERHIBindingType::TexelBufferSRV, &FShaderDescriptor::Type);
+		const auto Result = std::ranges::find(Bindings, ERHIBindingType::TexelBufferUAV, &FShaderDescriptor::Type);
 		ASSERT_NE(Source, Bindings.end());
 		ASSERT_NE(Result, Bindings.end());
 		ASSERT_EQ(Source->Type, ERHIBindingType::TexelBufferSRV);
@@ -199,8 +199,10 @@ namespace Durin::Testing
 			Build.EntryPoints.push_back(Member.EntryPoint);
 			Build.Frequencies.push_back(Member.Frequency);
 		}
+		FShaderType VertexType("FTypedVS", "/Test/Typed", EShaderFrequency::Vertex, "VertexMain");
+		FShaderType PixelType("FTypedWritePS", "/Test/Typed", EShaderFrequency::Fragment, "FragmentMain");
 		FShaderCookedLibraryRecord Record{Request, FXxHash128::HashBuffer(Build.Source),
-			FShaderCompilingManager::Get().CompileGeneratedSync(Build)};
+			FShaderCompilingManager::Get().CompileGeneratedSync(Build), {&VertexType, &PixelType}};
 		ASSERT_TRUE(Record.Output) << FormatShaderCompilerErrors(Record.Output.Errors);
 		FByteBuffer Bytes;
 		const auto Encoded = EncodeShaderCookedLibrary(Request.TargetPlatform, Request.TargetProfile,
@@ -230,13 +232,14 @@ namespace Durin::Testing
 		ASSERT_TRUE(Root && *Root) << "Set DURIN_TYPED_GRAPHICS_COOK_DIR to the MetalTypedGraphicsTests Editor output.";
 		const auto Path = std::filesystem::path(Root) / "MetalTypedGraphics" / ShaderCookedLibraryRelativePath;
 #endif
-		std::vector<FShaderCode> Stages;
+		FCookedShaderMapContent StagesContent;
+		auto& Stages = StagesContent.Stages;
 		{
 			FShaderCookedLibrary Library;
 			const auto Opened = FShaderCookedLibrary::Open(Path, Request.TargetPlatform, Request.TargetProfile,
 				std::span(&Request, 1), Library);
 			ASSERT_TRUE(Opened) << Opened.error();
-			const auto Loaded = Library.LoadMetadata(Request, Stages);
+			const auto Loaded = Library.LoadContent(Request, StagesContent);
 			ASSERT_TRUE(Loaded) << Loaded.error();
 			for (auto& Stage : Stages)
 			{

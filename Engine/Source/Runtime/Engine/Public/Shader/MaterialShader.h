@@ -7,7 +7,6 @@
 #include "Shader/MaterialShaderIdentity.h"
 #include "Shader/Shader.h"
 #include "VertexFactory.h"
-#include "Materials/MaterialBindingSchema.h"
 #include "Materials/MaterialProgramTypes.h"
 #include "Materials/MaterialTypes.h"
 #include "RHIFeatureLevel.h"
@@ -17,6 +16,22 @@ namespace Durin
 	class FMaterialShaderMap;
 	class FShaderMapBase;
 	struct FMaterialShaderEntryRequest;
+	struct FMaterialRenderLayout;
+	struct FMaterialParameterCollectionLayout;
+
+	// Renderer registers the provider and target offset once. Neither stores a frame value.
+	enum class EMaterialPassProvider : uint8
+	{
+		Invalid, Static, View, Uniform, PointSampler, LinearSampler,
+		PostProcessInput0, PostProcessInput2, PostProcessInput3, MaterialSceneDepth,
+		MaterialGBufferMaterial, MaterialGBufferNormals, MaterialGBufferSurface, MaterialAmbientOcclusion
+	};
+
+	struct FMaterialPassProvider
+	{
+		EMaterialPassProvider Role = EMaterialPassProvider::Invalid;
+		uint32 Offset = 0;
+	};
 
 	// Classification only. Persisted requests use Shader type/entry identities.
 	enum class EMaterialShaderEntry : uint8 { Forward, GBuffer, Shadow, HitProxy, LocalVertex, SplineVertex, PostProcess, SingleLayerWater, SingleLayerWaterDepth };
@@ -39,6 +54,15 @@ namespace Durin
 		std::string_view PassSource;
 		std::vector<uint32> AdditionalPermutationIds;
 		bool (*ResolveStaticUniform)(FShaderParameterField&) = nullptr;
+		FMaterialPassProvider (*ResolvePassProvider)(const FShaderParameterField&) = nullptr;
+		const FRegisteredShaderParameters* Parameters = nullptr;
+		const FRegisteredShaderParameters* FactoryParameters = nullptr;
+		std::vector<FMaterialPassProvider> Providers;
+		FXxHash128 ParameterSignature{};
+		auto Fields() const -> std::span<const FShaderParameterField>
+		{ return Parameters ? std::span(Parameters->Fields) : std::span<const FShaderParameterField>{}; }
+		auto FactoryFields() const -> std::span<const FShaderParameterField>
+		{ return FactoryParameters ? std::span(FactoryParameters->Fields) : std::span<const FShaderParameterField>{}; }
 	};
 	// Detached policy input; workers never consult authored objects or UI state.
 	struct FMaterialShaderPermutationParameters : FShaderPermutationParameters
@@ -68,7 +92,16 @@ namespace Durin
 			ERHIBindingType Type;
 			EStorage Storage = EStorage::Material;
 		};
-		explicit FMaterialShaderBindingLayout(std::span<const FMaterialShaderBinding> Bindings, EShaderTypeCategory Category);
+		struct FSceneEntry
+		{
+			FMaterialPassProvider Provider;
+			uint32 SetIndex;
+			uint32 BindingIndex;
+			ERHIBindingType Type;
+		};
+		auto UsesSceneProvider(EMaterialPassProvider Role) const -> bool
+		{ return (SceneMask & (1u << uint8(Role))) != 0; }
+		auto GetSceneEntries() const -> std::span<const FSceneEntry> { return SceneEntries; }
 		auto IsValid() const -> bool { return bValid; }
 		auto GetEntries() const -> std::span<const FEntry> { return Entries; }
 	private:
@@ -77,6 +110,11 @@ namespace Durin
 		FShaderParameterBindings FactoryParameters;
 		bool bValid = false;
 		std::vector<FEntry> Entries;
+		uint32 SceneMask = 0;
+		std::vector<FSceneEntry> SceneEntries;
+		auto Initialize(const FMaterialShaderEntryDescriptor& Descriptor, const FMaterialShaderEntryRequest& Entry,
+			const FMaterialRenderLayout& Layout, std::span<const FMaterialParameterCollectionLayout> Collections,
+			const FShaderCode& Stage) -> FShaderOperationResult;
 	};
 
 	class FMaterialShader : public FShader

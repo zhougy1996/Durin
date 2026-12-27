@@ -305,6 +305,9 @@ static void VerifyCookedInstanceDraws(const char* Snapshot, ECookedInstanceVaria
 		const auto Map = Material->GetGameThreadShaderMap(Level);
 		ASSERT_TRUE(Map) << FormatMaterialProgramDiagnostics(Material->GetMaterialResourceDiagnostics(ERHIFeatureLevel::ES3_1));
 		EXPECT_TRUE(Map->IsComplete(Map->RequiredEntries));
+		EXPECT_TRUE(Map->CompiledShaders.empty());
+		for (const auto& Entry : Map->GetCompilationOutput().Entries)
+			EXPECT_TRUE(Entry.Content.Members.empty());
 		EXPECT_EQ(Map->GetCompilationOutput().StaticProperties.bTwoSided, Index != Middle || !bSingleSided);
 		std::string Id, CodeHash;
 		ASSERT_TRUE(bool(ExpectedMaps >> Id >> CodeHash));

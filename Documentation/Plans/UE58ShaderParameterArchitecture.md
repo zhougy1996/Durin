@@ -13,9 +13,13 @@ Planning baseline `9c916f3af`. Stage 0 established the portable member contract
 on `dc67219b1` in `7067a65f5`. Stage 1 migrated per-entry publication, batch
 consumers and caches together in `99217a393`. Stage 2 unified registration
 and structured request keys. Registration checks full host ranges and map
-preparation checks shared static uniform declarations. Next is Stage 3 shader
-and VF construction.
-The generic library still constructs bindings on load until Stage 3. Material admission continues to use stage facts until Stage 4.
+preparation checks shared static uniform declarations. Stage 3 binds all
+applicable owners against one compiler map and restores ordinary and global
+content from DSLB. Stage 4 resolves material and scene providers during map
+construction and restores material binding content from packages. Stage 5
+moves all shader reflection processing to ShaderBuild. Runtime maps restore
+portable content and consume physical descriptors. Native macOS qualification
+remains open.
 Stages 1 through 5 correspond to A through E. Each stage replaces its old
 production path. A dependency that prevents replacement belongs in the owning
 stage. Record its cause, affected consumers and resolution before proceeding.
@@ -331,70 +335,196 @@ corpus at `Build/ShaderStageBRegistration`.
 Depends on A and B. Change `FShaderType::CreateShaderInstance`, the initializer,
 `FShaderParameterBindings`, material shader construction and `VertexFactory.cpp`.
 
-- [ ] Bind ordinary and global resources, material owners and VF fields from
+- [x] Bind ordinary and global resources, material owners and VF fields from
   the same const stage map. Preserve optimized-out optional views, array counts,
   static uniform roles, custom geometry and nested offsets. Skip automatic host
   binding when there is no declaration. Diagnose unclaimed named allocations
   only after all applicable owners have had a chance to bind.
-- [ ] Emit classified bindings in host offset order. Test RDG pruning with
+- [x] Emit classified bindings in host offset order. Test RDG pruning with
   interleaved resources in a different reflection order and independent draw
   and pass objects. Keep graph uniform ownership and asynchronous recording.
-- [ ] Remove ordinary `FromReflection`, `BuildShaderParameterMapFromCanonicalSchema`,
+- [x] Remove ordinary `FromReflection`, `BuildShaderParameterMapFromCanonicalSchema`,
   the old `BindRegistered` conversion and VF reflection scans. Drop unused map
   enumeration and equality interfaces. Keep published material layouts immutable.
-- [ ] Implement the shared content codec and switch ordinary/global Cook
+- [x] Implement the shared content codec and switch ordinary/global Cook
   writers and Game readers together. Restore categorized bindings directly.
   Do not land a Game path that creates a map from serialized reflection.
 
 Exit when all migrated owners use compiler assignments directly, bindings survive
 the compiler result's destruction, and shared stages do not mutate one another.
 
+#### Stage 3 evidence
+
+Starting revision `65ec651b5` (2026-12-28). Material finalization used to
+discard compiler maps before owner binding, forcing the factory to scan
+reflection. The complete declaration set now consumes one immutable output.
+Local claim tracking permits repeated use of a shared product. Compiler-only
+fact indices preserve canonical allocation hashing. Factory provider indices
+carry member ranks through material binding schema 10 and cooked map 17.
+Material admission still checks the stored projection against stage facts.
+Stage 4 retires that package representation.
+
+The ordinary Game loader previously rebuilt a map because the library had
+only stage metadata and code. [DSLB v19](../Runtime/Rendering/Shaders/ShaderCache.md#compatibility)
+requires registered owners during encoding and stores binding content v1.
+Tests cover producer destruction, target relocation, malformed member order,
+truncation, stale identities, lazy code reads and atomic rejection. The RDG
+pruning test submits distinct pass and draw objects in a different order
+from the compiler interface.
+
+Win64 Debug Editor passed the seven shader and six material/scene targets
+in final acceptance plus `VulkanRHIIntegrationTests`. The current registry
+names the Vulkan scene target `RendererSceneTests`. Game generation first
+failed because a relocated outliner fixture was missing from the non-Editor
+exclusion list. The independent source ownership fix in `19eeabcff` restored
+Game configuration and the Editor `ViewportTests` target built.
+
+After enforcing owner registration for every library writer, reran
+`RenderShaderContractTests`, `RenderShaderCookedLibraryTests`,
+`RenderShaderCookIntegrationTests` and `MaterialCookTests`. The final Editor
+run produced `Build/ShaderStageCFinal` via `DURIN_MATERIAL_GAME_CORPUS_DIR`.
+Win64 Debug Game passed `MaterialCookGameDrawTests`, `MaterialGamePreparationTests`
+and `RenderShaderCookedLibraryTests` against that corpus. Editor all and Game
+Sandbox built successfully. Native macOS, validation-off builds and the
+optional plugin project outside the workspace remain unverified.
+
 ### Stage 4: D — Resolve material resources and scene providers once
 
 Depends on B and C. Migrate `MaterialBindingSchema.cpp`, `MaterialProgramGenerator.cpp`,
 `MaterialCompilationOutput.cpp`, `MaterialShader.cpp` and `MaterialSceneTextures.cpp`.
 
-- [ ] Generate the entire material layout from uniform expressions, resource
+- [x] Generate the entire material layout from uniform expressions, resource
   dimensions and collections. Use it for source declarations and owner binding.
   Keep indexed providers, collection GUIDs, 2D/cube distinctions and sampler
   overrides. Do not restore per-field temporary metadata builders.
-- [ ] Resolve scene texture members, uniform and sampler roles at construction.
+- [x] Resolve scene texture members, uniform and sampler roles at construction.
   Pass the compact binding layout to post-processing. Resolve current RDG views
   and actual values at execution. Never persist graph objects or frame resources.
-- [ ] Replace free-form owner/name dispatch with registered owner projections.
+- [x] Replace free-form owner/name dispatch with registered owner projections.
   Retire long-lived `FMaterialShaderBinding` vectors, detached material schemas,
   `GetMaterialParameterMapIdentity` and public candidate revalidation once their
   final package consumers move. Switch material Cook and Game to the content
   codec from C with material-specific owner records in Engine.
-- [ ] Exercise local, spline and custom VF variants, shared fragments, collection
+- [x] Exercise local, spline and custom VF variants, shared fragments, collection
   updates, material instances, post-process scene textures and missing providers.
   Prove changing a value does not force recompilation of a compatible layout.
 
 Exit when no draw or pass preparation searches a binding by string, and each
 logical owner can restore its compact data without a compiler-side object.
 
+#### Stage 4 evidence
+
+Starting revision `832c84620` (2026-12-28). The separate material schema
+duplicated generated declarations and kept names for later provider dispatch.
+Translation now derives the declaration group from the uniform expression
+layout and ordered collections. The shader and VF groups claim the remaining
+compiler allocations in the same operation. Registered signatures v3 drop
+the redundant provider index. Render layout v8 and cooked map v18 require a
+fresh Cook with the matching library.
+
+The package stores binding content v1 per entry. Construction resolves the
+portable ranks against the current providers and verifies physical locations
+against stage facts. Scene input selection used to inspect entry requirements
+again during pass preparation. A live provider mask now drives graph setup.
+Only the selected layout stores target offsets. No graph resource is persisted.
+
+Win64 Debug Editor passed the seven shader and six material/scene targets
+in final acceptance plus `VulkanRHIIntegrationTests`, `MaterialRuntimeTests`,
+`MaterialSceneTests`, `MaterialPackageTests` and `MaterialShaderReloadTests`.
+Coverage includes shared instance maps with independent values, collection
+updates, relocated compiler allocations, missing scene inputs and resealed
+package corruption. A follow-up `MaterialCompilerTests` run verified that a
+separately compiled stage with a changed constant member and unchanged
+buffer size fails before publication. `MaterialCookTests` produced `Build/ShaderStageDVerified`
+via `DURIN_MATERIAL_GAME_CORPUS_DIR`. Win64 Debug Game passed
+`MaterialCookGameDrawTests`, `MaterialGamePreparationTests` and
+`RenderShaderCookedLibraryTests` against that corpus. Editor all and Game
+Sandbox built successfully. The Editor `ShaderBuildQualificationTests` and
+`WaterSurfaceRenderingTests` targets were build-only. Native Metal and
+validation-off coverage remain open.
+
 ### Stage 5: E — Complete Cooked content and backend separation
 
 Depends on A through D. Finish the coordinated format change in `ShaderData.cpp`,
 `ShaderCookedLibrary.cpp`, `MaterialCookedProgram.cpp` and both backend consumers.
 
-- [ ] Switch remaining producers and readers together. Validate bounded sizes,
+- [x] Switch remaining producers and readers together. Validate bounded sizes,
   duplicates, stable type and VF identities, resource indices, descriptor counts,
   provider references and target layout compatibility before atomic publication.
   Keep rejection of stale or corrupt content independent of compiler availability.
-- [ ] Restore typed instances from bound content. Remove Game schema composition,
+- [x] Restore typed instances from bound content. Remove Game schema composition,
   reflection-to-binding reconstruction and redundant binding/identity arrays.
   Confirm Game links without ShaderBuild, Slang or authored shader sources.
-- [ ] Publish Vulkan descriptor and stage data, Metal remaps, static uniform
+- [x] Publish Vulkan descriptor and stage data, Metal remaps, static uniform
   assignments and optional validation facts through their actual consumers.
   Remove retained full reflection from runtime code after the last reader moves.
   Preserve target validation, late resource resolution and device cache reuse.
-- [ ] Exercise clean and incremental Cook, library hits, changed dependencies,
+- [x] Exercise clean and incremental Cook, library hits, changed dependencies,
   same-code sharing, stale versions, missing/corrupt stages and late code failure.
   Confirm inline and shared content produce equivalent draws.
 
 Exit when Game restores bound content without traversing compiler reflection and
 no obsolete codec, compatibility flag or second binding path remains.
+
+#### Stage 5 evidence
+
+Starting revision `6d35f87d4` (2026-12-28). The former stage retained names
+and constant members so RHI could calculate uniform layout hashes and Metal
+could verify remaps. Slang now validates the members and computes the digest
+before discarding reflection. ShaderFormat validates physical descriptors and
+the native slot map, and verifies artifact v6 against the code digest without
+opening code ranges. Static assignments and uniform validation use descriptor
+facts. The binary digest remains the code sharing key.
+
+DSHD v16 and Shader.Output v17 encode names only for compiler results.
+DSLB v20 and cooked material map v20 share the physical interface codec.
+A repeated address could previously satisfy two lookups. Both owners now
+claim each address once. Name-only changes preserve the device identity
+while changing compiler output identity. Tests verify metadata-only reads,
+absence of a compiler-only marker, stale digests and duplicate addresses.
+
+The material package previously repeated each variant in two more arrays
+and regenerated shared fragment partitions at load. One canonical entry
+now pairs with its stage and ordered factory references. The six-resource
+fixture checks ten logical instances in two factory partitions. Resealed
+invalid references fail admission. Bound arrays and temporary stage records
+are released after shared content construction.
+
+Win64 Debug Editor passed all seven shader and six material/scene targets
+in final acceptance, plus `VulkanRHIIntegrationTests`, `MaterialRuntimeTests`,
+`MaterialSceneTests`, `MaterialPackageTests`, `MaterialShaderReloadTests`,
+`RHICommandListTests`, `RHIResourceViewValidationTests` and
+`EditorGridVulkanTests`. The DSHD golden record and range diagnostic now
+check physical metadata and addresses. An initial Game run used a different
+fixture path and failed before loading. The final Editor run exported seven
+snapshots under `Build/ShaderStageEContent` via `DURIN_MATERIAL_GAME_CORPUS_DIR`.
+Win64 Debug Game passed `MaterialCookGameDrawTests`, `MaterialGamePreparationTests`
+and `RenderShaderCookedLibraryTests` against that same fresh export.
+
+The unchanged Cook hit all six packages with byte-identical library output.
+In the same export the three `NoDepthWrite` records had two map identities
+and one fragment code hash. The `SingleSided` replay protected four unused
+stage ranges. Missing code failed preparation. A damaged referenced stage
+failed on first use. The Game draw tests verified pixels and dynamic updates
+after the portable input arrays were released.
+
+Win64 Debug Editor all and the additional fixture consumers
+`RHIPipelineCreationTests`, `StaticMeshRenderPreparationVulkanTests` and
+`ThumbnailVulkanTests` passed. The build-only targets were
+`ShaderBuildQualificationTests`, `WaterSurfaceRenderingTests`,
+`SceneRenderQualificationTests`, `ShaderDrawQualificationTests` and
+`VulkanQueueQualificationTests`. The queue fixture now prints the execution
+mode as text because GoogleTest could not stream the enum.
+
+Win64 Debug Game built Sandbox and refreshed `SandboxGameReceipt`. Its
+31-module receipt had no ShaderBuild or Slang dependency and no authored
+shader source input or product. Win64 Shipping Game built Sandbox,
+DurinLauncher, Renderer, VulkanRHI and Water with RHI validation compiled out.
+PE imports for 22 binaries in each configuration had no ShaderBuild or
+Slang dependency. Shipping coverage is build and link only. Source, test
+and contract searches found the full reflection types only inside the
+Slang producer. Native macOS Metal compilation, remaps and Game replay
+remain required for final acceptance.
 
 ## Blockers and root causes
 
@@ -435,15 +565,15 @@ no obsolete codec, compatibility flag or second binding path remains.
 Use the [build](../Agents/BuildAndRun.md) and [test](../Agents/Testing.md)
 workflows. Select affected targets per stage and reuse qualifying results.
 
-- [ ] Validate shared public header and ABI changes with the Editor all build
+- [x] Validate shared public header and ABI changes with the Editor all build
   and affected Game consumers across the workspace. Verify removal through
   source, test and active contract searches.
-- [ ] Cover compiler, cache, library and binding changes with `ShaderFormatTests`,
+- [x] Cover compiler, cache, library and binding changes with `ShaderFormatTests`,
   `RenderShaderBuilderTests`, `RenderShaderCacheTests`, `RenderShaderContractTests`,
   `RenderShaderCookIntegrationTests`, `RenderShaderCookedLibraryTests` and
   `RenderContractTests`. Check cold, shared waiter and warm cache paths.
-- [ ] Cover material and draw behavior with `MaterialCompilerTests`,
-  `MaterialCookTests`, `RendererSceneContractTests`, `RendererSceneVulkanTests`,
+- [x] Cover material and draw behavior with `MaterialCompilerTests`,
+  `MaterialCookTests`, `RendererSceneContractTests`, `RendererSceneTests`,
   `MaterialSceneTexturesVulkanTests` and `MaterialRenderingVulkanTests`.
   Use the [material Cook and Game workflow](../Runtime/Rendering/Materials/MaterialSystem.md)
   for fresh paired `MaterialCookGameDrawTests` and `MaterialGamePreparationTests`.
@@ -451,7 +581,7 @@ workflows. Select affected targets per stage and reuse qualifying results.
 - [ ] Qualify native Metal compilation, resource remaps and Game restoration on
   macOS because Windows validation cannot cover native Metal or target ABI.
   Include backend validation enabled and disabled for the changed interfaces.
-- [ ] Record revisions, presets, selected tests, fixture provenance, observed
+- [x] Record revisions, presets, selected tests, fixture provenance, observed
   sharing and code-load behavior, and remaining platform limitations here.
   Compare fixed inputs and stable material identities. Do not infer ShaderMap
   equality from separately generated material GUIDs or bytecode equality alone.

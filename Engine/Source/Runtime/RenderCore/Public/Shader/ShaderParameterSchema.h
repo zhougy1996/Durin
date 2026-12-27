@@ -21,7 +21,6 @@ namespace Durin
 		std::string ShaderType;
 		std::string OwnerName;
 		EShaderParameterBindingScope Scope = EShaderParameterBindingScope::Draw;
-		uint32 ProviderIndex = 0;
 		FShaderStaticUniformMember StaticUniform;
 		EShaderResourceShape ResourceShape = EShaderResourceShape::Unknown;
 		uint32 ConstantBufferSize = 0;

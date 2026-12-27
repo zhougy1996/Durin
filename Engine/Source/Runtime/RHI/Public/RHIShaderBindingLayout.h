@@ -53,8 +53,8 @@ namespace Durin
 		Last = TexelFloat
 	};
 
-	// Serialized shader reflection must carry a numeric class for each texel descriptor.
-	constexpr auto IsValidReflectedShape(ERHIBindingType Type, uint32 Shape) -> bool
+	// Physical shader descriptors must carry a numeric class for each texel descriptor.
+	constexpr auto IsValidDescriptorShape(ERHIBindingType Type, uint32 Shape) -> bool
 	{
 		return Shape <= uint32(EShaderResourceShape::Last)
 			&& IsTexelBufferBinding(Type) == (Shape >= uint32(EShaderResourceShape::TexelUInt));
@@ -79,10 +79,9 @@ namespace Durin
 		auto operator==(const FShaderStaticUniformMember&) const -> bool = default;
 	};
 
-	// Describes one resource binding reflected from a compiled shader stage.
-	struct FShaderResourceBinding
+	// Device-facing locations, static assignments and validation facts only.
+	struct FShaderDescriptor
 	{
-		std::string Name;
 		EShaderStageFlags StageFlags = EShaderStageFlags::None;
 		uint32 SetIndex = 0;
 		uint32 BindingIndex = 0;
@@ -90,14 +89,9 @@ namespace Durin
 		uint32 ArraySize = 1;
 		EShaderResourceShape ResourceShape = EShaderResourceShape::Unknown;
 		uint32 ConstantBufferSize = 0;
-		std::vector<FShaderConstantMember> ConstantMembers;
+		uint64 LayoutHash = 0;
 
 		FShaderStaticUniformMember StaticUniform;
-		auto operator==(const FShaderResourceBinding&) const -> bool = default;
-	};
-
-	struct FShaderReflectionData
-	{
-		std::vector<FShaderResourceBinding> ResourceBindings;
+		auto operator==(const FShaderDescriptor&) const -> bool = default;
 	};
 }

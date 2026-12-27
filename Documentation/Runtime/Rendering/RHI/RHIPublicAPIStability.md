@@ -53,7 +53,7 @@ through Lock/Unlock; texture clients retain TakePixels.
 incomplete types and `RHIResources.h` for concrete resource definitions.
 `RHITextureReference.h` defines the counted texture indirection.
 
-`RHIShaderBindingLayout.h` defines reflected bindings. RHI owns
+`RHIShaderBindingLayout.h` defines physical descriptors. RHI owns
 `ShaderCore.h` so ShaderFormat, RenderCore and native backends
 can share `FShaderCode` without depending on a higher-level module.
 `RHICreateShader` accepts a published `const FShaderCode&`. Consumers include
@@ -87,7 +87,8 @@ versioned RHI client binaries.
 settings-profile digest. ShaderFormat owns language/remap options and their
 supported immutable profiles; common RHI does not interpret those settings.
 `FShaderMetadata` contains entry points, execution information, platform data
-and canonical reflection by value. `FShaderCode` holds the target, code hash
+and a vector of `FShaderDescriptor` records. ShaderBuild owns transient Slang
+reflection. No resource names or constant member lists reach RHI shaders. `FShaderCode` holds the target, code hash
 and shader identity by value and shares one immutable metadata object.
 A cooked stage can omit bytecode until the map resource verifies and resolves
 its library entry. Native shader creation borrows that metadata. The RHI shader
@@ -152,7 +153,7 @@ contracts, including:
 - exact buffer and texture transitions, copies, uploads, and readbacks;
 - single-command indirect draw, indexed draw, and dispatch argument records,
   validation, recording, replay, and conservative capability fields;
-- reflected shader parameters and descriptor arrays,
+- resolved shader parameters and descriptor arrays,
 - viewport presentation, initialization, capabilities, diagnostics, and
   typed pipeline-cache identities, descriptor-based binding helpers, and explicit
   pipeline-creation requests for preparation and backend qualification; and

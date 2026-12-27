@@ -79,8 +79,8 @@ the reconstructed view Z. Projection rows must be finite and nonsingular.
 
 ## RDG Inputs and Binding
 
-`TryFillMaterialSceneTextureParameters` validates the material's PostProcess entry
-against the current view. On success it fills `FMaterialSceneTexturePassParameters`
+`TryFillMaterialSceneTextureParameters` reads the selected layout's scene mask
+and checks the current view. On success it fills `FMaterialSceneTexturePassParameters`
 with the Input0 read, any required depth read and the scene texture uniform.
 Input0 is the composed RGBA16F scene color. Depth comes from
 completed geometry and excludes depthless translucency. Both reads use the base
@@ -90,8 +90,11 @@ In hybrid deferred views, a base scene failure known during graph setup omits
 the material pass, its output texture and downstream Bloom. Sorted translucency records available draws. Forward and water passes that can
 fail during recording gate only the affected view’s downstream output.
 
-Before declaring an output, the renderer validates the reflected bindings and
-required graph inputs and prepares the scene uniform and samplers. Rejection
+Registration associates scene roles with RDG member offsets. Map construction
+selects the live roles and locations once. Before declaring an output, the
+renderer checks required graph inputs and prepares the scene uniform and samplers.
+Recording reads current views at the resolved offsets. No graph object or
+frame resource enters the shader map. Rejection
 returns the original screen texture, including its view rectangle. Cropping,
 split views and a subsequent Bloom pass all accept that input directly.
 
@@ -106,9 +109,9 @@ SRVs through `GetRHI()`. Native view creation follows the
 [required-success RHI contract](../RHI/RHICommandExecution.md#required-success-resource-creation).
 The output selected during graph construction remains fixed.
 
-Set 0 reserves binding 40 for scene uniforms, 41 for Input0, 42 for depth,
-and 43/44 for Point/Linear. MaterialView and set-1 material/collection bindings
-stay separate.
+The compiler assigns locations for scene uniforms, textures and samplers.
+Provider roles distinguish them from MaterialView and material or collection
+resources regardless of descriptor set or binding number.
 
 See [Render Graph](../Pipeline/RenderGraph.md) for pass resource access and backing
 retirement, and [Material System](MaterialSystem.md) for material publication.

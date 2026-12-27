@@ -3,11 +3,14 @@
 #include "Asset/CookedPreparation.h"
 #endif
 #include "Misc/TargetIdentity.h"
+#include "MaterialShaderSelection.h"
+#include "Serialization/BinaryFormat.h"
 #include "MaterialPreshaderValidation.h"
 #include "DynamicRHI.h"
 #include "RHIGlobals.h"
 #include "Shader/MaterialShader.h"
 #include "ShaderFormat.h"
+#include "Shader/ShaderCompiledOutput.h"
 #include "ShaderCore.h"
 #include "Materials/MaterialCompilationConfiguration.h"
 #include "Materials/MaterialShaderMap.h"
@@ -128,17 +131,67 @@ namespace Durin
 				<< Requirements.bVertexNormal;
 		}
 
-		auto SerializeVariant(FArchive& Ar, FMaterialShaderVariant& Variant) -> void
+		struct FEntryArchiveTransfer
 		{
-			SerializeBoundedString(Ar, Variant.ShaderType, 128);
-			Ar << Variant.PermutationId;
-			SerializeBoundedString(Ar, Variant.VertexFactoryType, 128);
+			FArchive& Ar;
+			auto IsLoading() const -> bool { return Ar.IsLoading(); }
+			auto Check(bool Condition) -> void { if (!Condition) Ar.Fail(EArchiveFailureCode::InvalidData, "Invalid typed material entry."); }
+			template<class T> auto Value(T& V) -> void { Ar << V; }
+			template<class T> auto Value(const T& V) -> void { auto Scalar = V; Ar << Scalar; }
+			auto Value(FXxHash128& V) -> void { Ar << V.HashLow << V.HashHigh; }
+			auto String(std::string& V, uint32 Limit) -> void { SerializeBoundedString(Ar, V, Limit); }
+			auto String(const std::string& V, uint32 Limit) -> void { auto Text = V; String(Text, Limit); }
+			template<class T, class F> auto Sequence(const std::vector<T>& V, uint32 Limit, F&& Visit) -> void
+			{
+				Check(Ar.IsSaving() && V.size() <= Limit);
+				uint64 Count = V.size();
+				Ar << Count;
+				for (const auto& Item : V)
+				{
+					if (Ar.IsError()) return;
+					Visit(Item);
+				}
+			}
+			template<class T, class F> auto Sequence(T& V, uint32 Limit, F&& Visit) -> void
+			{ SerializeBoundedSequence(Ar, V, Limit, [&](FArchive&, auto& Item) { Visit(Item); }); }
+		};
+		auto TransferMaterialCompilationEntries(FEntryArchiveTransfer& Transfer, FMaterialCompilationOutput& Output) -> void
+		{
+			Transfer.Value(Output.Domain); Transfer.Value(Output.Quality); Transfer.Value(Output.FeatureLevel); Transfer.Value(Output.bIncludeEditorPasses);
+			Transfer.Sequence(Output.Entries, MaterialProgramMaxShaderEntries, [&](auto& Entry) {
+				auto& Key = Entry.Shader;
+				Transfer.String(Key.ShaderType, 128); Transfer.String(Key.EntryPoint, 128); SerializeMaterialTarget(Transfer.Ar, Key.Target);
+				Transfer.Value(Key.PermutationId); Transfer.Value(Key.Frequency); Transfer.Value(Key.PassContractVersion);
+				Transfer.Value(Key.OutputLayout.Version); Transfer.Value(Key.OutputLayout.Id);
+				bool Mesh = Entry.Mesh.has_value(); Transfer.Value(Mesh);
+				if (Mesh)
+				{
+					if (!Entry.Mesh) Entry.Mesh.emplace();
+					Transfer.String(Entry.Mesh->VertexFactoryType, 128);
+					Transfer.Value(Entry.Mesh->MeshPassKey); Transfer.Value(Entry.Mesh->MeshPermutationId);
+				}
+				else Entry.Mesh.reset();
+				auto& Requirements = Entry.Requirements;
+				Transfer.Sequence(Requirements.AttributeIDs, 64, [&](auto& V) { Transfer.Value(V); });
+				Transfer.Sequence(Requirements.ResourceIndices, MaterialRenderMaxResourceCount, [&](auto& V) { Transfer.Value(V); });
+				Transfer.Sequence(Requirements.CollectionIDs, MaterialParameterCollectionMaxPerMaterial, [&](auto& V) { Transfer.Value(V); });
+				Transfer.Sequence(Requirements.SceneTextures, 2 * std::size(MaterialSceneTextures),
+					[&](auto& V) { Transfer.Value(V.InputId); Transfer.Value(V.Filter); Transfer.Value(V.bRequired); });
+				Transfer.Sequence(Requirements.Interpolators, MaterialProgramMaxVertexInterpolators, [&](auto& V) {
+					Transfer.Value(V.Type); Transfer.Value(V.Stages);
+				});
+				Transfer.Value(Requirements.bUsesWPO); Transfer.Value(Requirements.bUsesMask);
+				auto& Q = Requirements.Context;
+				Transfer.Value(Q.bMaterialView); Transfer.Value(Q.bMaterialPrimitive); Transfer.Value(Q.bCameraPosition);
+				Transfer.Value(Q.bViewport); Transfer.Value(Q.bViewTransforms); Transfer.Value(Q.bObjectTransforms);
+				Transfer.Value(Q.bBoundsCenter); Transfer.Value(Q.bTangentFrame); Transfer.Value(Q.bVertexNormal);
+			});
 		}
 
 		constexpr uint64 MaterialCookedProgramMaxPayloadBytes = 64ull << 20;
 		constexpr uint32 MaterialCookedProgramMagic = 0x4d534d44; // DMSM
 		constexpr uint64 MaterialCookedProgramMaxStringBytes = 4096;
-		constexpr uint64 MaterialCookedProgramMaxBindingsPerStage = 128;
+		constexpr uint64 MaterialCookedProgramMaxBindingsPerStage = 256;
 
 		auto SerializeHash(FArchive& Ar, FXxHash128& Hash) -> void
 		{
@@ -152,70 +205,21 @@ namespace Durin
 				<< Properties.bTwoSided << Properties.bBlendableOutputAlpha << Properties.DepthWritePolicy;
 		}
 
-		auto SerializeEntry(FArchive& Ar, FMaterialShaderEntryRequest& Entry) -> void
-		{
-			auto& Key = Entry.Shader;
-			SerializeBoundedString(Ar, Key.ShaderType, 128);
-			SerializeBoundedString(Ar, Key.EntryPoint, 128);
-			SerializeMaterialTarget(Ar, Key.Target);
-			Ar << Key.PermutationId << Key.Frequency << Key.PassContractVersion << Key.OutputLayout.Version << Key.OutputLayout.Id;
-			bool Mesh = Entry.Mesh.has_value();
-			Ar << Mesh;
-			if (Mesh)
-			{
-				if (Ar.IsLoading()) Entry.Mesh.emplace();
-				SerializeBoundedString(Ar, Entry.Mesh->VertexFactoryType, 128);
-				Ar << Entry.Mesh->MeshPassKey << Entry.Mesh->MeshPermutationId;
-			}
-			SerializeBoundedSequence(Ar, Entry.Bindings, 256, [](FArchive& Field, auto& Binding) {
-				SerializeBoundedString(Field, Binding.Name, 256);
-				SerializeBoundedString(Field, Binding.QualifiedName, 1024);
-				SerializeBoundedString(Field, Binding.OwnerName, 128);
-				Field << Binding.ResourceIndex << Binding.SetIndex << Binding.BindingIndex << Binding.Type
-					<< Binding.ArraySize << Binding.Scope << Binding.ResourceShape << Binding.ConstantBufferSize;
-			});
-			SerializeHash(Ar, Entry.ParameterSchemaIdentity);
-			SerializeHash(Ar, Entry.ParameterMapIdentity);
-			auto& Requirements = Entry.Requirements;
-			const auto Scalar = [](FArchive& Field, auto& Value) { Field << Value; };
-			SerializeBoundedSequence(Ar, Requirements.AttributeIDs, 64, Scalar);
-			SerializeBoundedSequence(Ar, Requirements.ResourceIndices, MaterialRenderMaxResourceCount, Scalar);
-			SerializeBoundedSequence(Ar, Requirements.CollectionIDs, MaterialParameterCollectionMaxPerMaterial, Scalar);
-			SerializeBoundedSequence(Ar, Requirements.SceneTextures, 2 * std::size(MaterialSceneTextures),
-				[](FArchive& Field, auto& Read) { Field << Read.InputId << Read.Filter << Read.bRequired; });
-			SerializeBoundedSequence(Ar, Requirements.Interpolators, MaterialProgramMaxVertexInterpolators,
-				[](FArchive& Field, auto& Value) { Field << Value.Type << Value.Stages; });
-			Ar << Requirements.bUsesWPO << Requirements.bUsesMask;
-			SerializeRequirements(Ar, Requirements.Context);
-		}
-
-		auto SerializeShaderReflection(FArchive& Ar, FShaderReflectionData& Reflection) -> void
-		{
-			SerializeBoundedSequence(Ar, Reflection.ResourceBindings, MaterialCookedProgramMaxBindingsPerStage,
-				[](FArchive& Field, auto& Binding) {
-					SerializeBoundedString(Field, Binding.Name, MaterialCookedProgramMaxStringBytes);
-					Field << Binding.StageFlags << Binding.SetIndex << Binding.BindingIndex << Binding.Type
-						<< Binding.ArraySize << Binding.ResourceShape << Binding.ConstantBufferSize
-						<< Binding.StaticUniform.Slot << Binding.StaticUniform.ResourceIndex;
-					SerializeBoundedSequence(Field, Binding.ConstantMembers, 2048, [](FArchive& Inner, auto& Member) {
-						SerializeBoundedString(Inner, Member.Name, 256);
-						Inner << Member.Offset << Member.Size;
-					});
-				});
-		}
-
 		auto SerializeShader(FArchive& Ar, FShaderCode& Stage) -> void
 		{
-			FShaderCodeBuilder Shader;
-			FXxHash128 CodeHash{}, Identity{};
+			FShaderStageBuilder Shader;
+			FXxHash128 CodeHash{};
 			if (Ar.IsSaving())
 			{
-				if (!Stage) { Ar.Fail(EArchiveFailureCode::InvalidData, "Missing shader stage."); return; }
-				static_cast<FShaderMetadata&>(Shader) = Stage.GetMetadata();
+				if (!Stage || Stage->Descriptors.size() > MaterialCookedProgramMaxBindingsPerStage)
+				{
+					Ar.Fail(EArchiveFailureCode::InvalidData, "Invalid material shader stage.");
+					return;
+				}
+				static_cast<FShaderStageInfo&>(Shader) = Stage.GetMetadata();
 				Shader.Target = Stage.GetTarget();
 				Shader.CodeFormat = Stage.GetCodeFormat();
 				CodeHash = Stage.GetCodeHash();
-				Identity = Stage.GetShaderIdentity();
 			}
 			Ar << Shader.Target.Platform << Shader.Target.Backend
 				<< Shader.Target.IntermediateFormat << Shader.Target.OutputFormat
@@ -230,15 +234,24 @@ namespace Durin
 			SerializeBoundedString(
 				Ar, Shader.DebugName, MaterialCookedProgramMaxStringBytes);
 			SerializeHash(Ar, CodeHash);
-			SerializeShaderReflection(Ar, Shader.Reflection);
-			Ar << Shader.PlatformDataVersion;
-			FByteBuffer Metadata = Ar.IsSaving() ? FByteBuffer(Shader.PlatformData.begin(), Shader.PlatformData.end()) : FByteBuffer{};
-			SerializeByteBuffer(Ar, Metadata, 4096);
-			SerializeHash(Ar, Identity);
+			FByteBuffer Interface;
+			if (Ar.IsSaving())
+			{
+				FBinaryWriter Writer;
+				ShaderCompiledOutput::WriteInterface(Writer, Stage);
+				Interface = Writer.TakeBytes();
+			}
+			SerializeByteBuffer(Ar, Interface, 16384);
 			if (Ar.IsLoading() && !Ar.IsError())
 			{
-				Shader.PlatformData = FSharedByteBuffer::Take(std::move(Metadata));
-				auto Result = ShaderFormat::DecodeShaderMetadata(std::move(Shader), CodeHash, Identity);
+				FBinaryReader Reader(Interface);
+				auto Identity = ShaderCompiledOutput::ReadInterface(Reader, Shader);
+				if (!Identity || !Reader.IsAtEnd() || Shader.Descriptors.size() > MaterialCookedProgramMaxBindingsPerStage)
+				{
+					Ar.Fail(EArchiveFailureCode::InvalidData, "Invalid material stage interface.");
+					return;
+				}
+				auto Result = ShaderFormat::DecodeShaderMetadata(std::move(Shader), CodeHash, *Identity);
 				if (!Result) Ar.Fail(EArchiveFailureCode::InvalidData, "Invalid cooked shader metadata.");
 				else Stage = std::move(*Result);
 			}
@@ -271,9 +284,8 @@ namespace Durin
 		Ar << Map.PassContractVersion;
 		SerializeMaterialTarget(Ar, Map.Target);
 		SerializeStaticProperties(Ar, Output.StaticProperties);
-		SerializeBoundedSequence(Ar, Map.RequiredEntries, MaterialProgramMaxShaderEntries, SerializeVariant);
-		Ar << Output.BindingSchemaVersion << Output.Domain << Output.Quality << Output.FeatureLevel << Output.bIncludeEditorPasses;
-		SerializeBoundedSequence(Ar, Output.Entries, MaterialProgramMaxShaderEntries, SerializeEntry);
+		FEntryArchiveTransfer Transfer{Ar};
+		TransferMaterialCompilationEntries(Transfer, Output);
 		SerializeRequirements(Ar, Output.Requirements);
 		auto& Layout = Uniforms.Layout;
 		Ar << Layout.Identity.Version << Layout.Identity.Id << Layout.UniformPayloadSize;
@@ -291,11 +303,54 @@ namespace Durin
 			});
 		Uniforms.Preshader.Serialize(Ar);
 		SerializeBoundedSequence(Ar, Collections, MaterialParameterCollectionMaxPerMaterial, SerializeCollectionLayout);
-		SerializeBoundedSequence(Ar, Map.CompiledShaders, MaterialProgramMaxShaderEntries,
-			[](FArchive& Stage, FMaterialCompiledShader& Shader) {
-				SerializeVariant(Stage, Shader.Variant);
-				SerializeShader(Stage, Shader.Stage);
+		if (Ar.IsLoading()) Map.CompiledShaders.resize(Output.Entries.size());
+		Transfer.Check(Map.CompiledShaders.size() == Output.Entries.size());
+		for (size_t I = 0; I < Output.Entries.size(); ++I)
+		{
+			auto& Entry = Output.Entries[I];
+			if (Ar.IsError()) return;
+			const auto* Descriptor = FindMaterialShaderEntry(Entry.Shader.ShaderType);
+			if (!Descriptor || Descriptor->ParameterSignature.IsZero())
+			{
+				Transfer.Check(false);
+				return;
+			}
+			const auto Signature = MaterialBindingSignature(*Descriptor, Layout, Collections);
+			FByteBuffer Bytes;
+			if (Ar.IsSaving())
+			{
+				Transfer.Check(Entry.Content.SchemaIdentity == Signature);
+				FBinaryWriter Writer;
+				Writer.WriteU32(FShaderBindingContent::Version);
+				Entry.Content.Write(Writer);
+				Transfer.Check(!Writer.HasError());
+				Bytes = Writer.TakeBytes();
+			}
+			SerializeByteBuffer(Ar, Bytes, 8192);
+			if (Ar.IsLoading() && !Ar.IsError())
+			{
+				FBinaryReader Reader(Bytes);
+				uint32 Version;
+				if (!Reader.ReadU32(Version) || Version != FShaderBindingContent::Version)
+				{
+					Transfer.Check(false);
+					return;
+				}
+				auto Content = FShaderBindingContent::Read(Reader, Signature);
+				if (!Content || !Reader.IsAtEnd() || Content->Members.size() > 256)
+				{
+					Transfer.Check(false);
+					return;
+				}
+				Entry.Content = std::move(*Content);
+			}
+			auto& Stage = Map.CompiledShaders[I];
+			Transfer.Sequence(Stage.FactorySlots, MaterialProgramMaxShaderEntries, [&](uint32& Slot) {
+				Transfer.Value(Slot);
+				Transfer.Check(Slot < Output.Entries.size());
 			});
+			SerializeShader(Ar, Stage.Stage);
+		}
 		if (Ar.IsLoading() && !Ar.IsError())
 		{
 			if (!RequireArchiveEnd(Ar)) return;
@@ -393,11 +448,11 @@ namespace Durin
 		if (Output.bIncludeEditorPasses || Output.FeatureLevel != Level || Output.Quality != Quality || Map->Target != Target
 			|| !std::ranges::all_of(Collections, [](const auto& Collection) {
 				return Collection.DefaultPayload.size() == Collection.UniformLayout.UniformPayloadSize;
-			}) || !ValidateMaterialShaderMap(*Map))
+			}) || !CheckCookedMaterialEntries(*Map))
 			return std::unexpected("Invalid cooked material shader map or binding contract.");
 		const auto Library = GetCookedShaderLibrary();
 		if (!Library) return std::unexpected(Library.error());
-		if (auto Result = Map->FinalizeContent(nullptr, &*Library); !Result) return std::unexpected(std::move(Result.error()));
+		if (auto Result = Map->BuildShaderContent(&*Library); !Result) return std::unexpected(std::move(Result.error()));
 		return FDecodedMaterialMap{std::move(Map), std::move(Collections)};
 	}
 }

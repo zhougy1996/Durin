@@ -113,11 +113,11 @@ namespace Durin::Testing
 			"AuthoredImGui", Initializer);
 		ASSERT_TRUE(Pipeline);
 		const auto Bind = [&](size_t Stage, std::string_view Name, FRHIResource* Resource) {
-			const auto& Bindings = Compiled.CompiledShaders[Stage].GetShaderCode()->Reflection.ResourceBindings;
-			const auto Found = std::ranges::find(Bindings, Name, &FShaderResourceBinding::Name);
-			requiref(Found != Bindings.end(), "Missing ImGui resource");
+			const auto& Bindings = Compiled.CompiledShaders[Stage].GetParameterMap();
+			const auto Found = Bindings.FindParameterAllocation(Name);
+			requiref(Found != nullptr, "Missing ImGui resource");
 			return FRHIShaderParameterResource{.Resource = Resource, .SetIndex = Found->SetIndex,
-				.BindingIndex = Found->BindingIndex, .Type = Found->Type};
+				.BindingIndex = Found->BaseIndex, .Type = Found->Type};
 		};
 		const std::array VertexParameters{Bind(0, "Projection", UniformView.GetReference())};
 		const std::array FragmentParameters{Bind(1, "FontTexture", FontView.GetReference()),
@@ -220,7 +220,7 @@ namespace Durin::Testing
 		auto Pipeline = GDynamicRHI->RHICreateGraphicsPipelineState(
 			"AuthoredHitProxy", Initializer);
 		ASSERT_TRUE(Pipeline);
-		const auto& Binding = Compiled.CompiledShaders[1].GetShaderCode()->Reflection.ResourceBindings.front();
+		const auto& Binding = Compiled.CompiledShaders[1].GetShaderCode()->Descriptors.front();
 		const std::array Parameters{FRHIShaderParameterResource{
 			.Resource = UniformView.GetReference(),
 			.SetIndex = Binding.SetIndex,

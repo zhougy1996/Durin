@@ -4,6 +4,7 @@
 
 #if DURIN_WITH_EDITOR
 #include "RHIDefinitions.h"
+#include "Shader/ShaderParameterSchema.h"
 
 #include "Materials/MaterialCustomOutput.h"
 #include "Materials/MaterialPreshader.h"
@@ -39,7 +40,6 @@ namespace Durin
 			}
 			std::vector<FShaderMacroDefinition> Macros;
 		};
-		FMaterialMeshPartitions MeshPartitions;
 		auto GetVariants() const -> const FMaterialShaderEntrySet& { return Variants; }
 		ENGINE_API auto SelectDependencies(FMaterialCompilerEnvironment& Environment) const -> void;
 		FXxHash128 ContractHash{};
@@ -59,6 +59,9 @@ namespace Durin
 	auto ClearMaterialShaderMapLayouts() -> void;
 	ENGINE_API auto AcquireMaterialShaderMapLayout(const FMaterialStaticProperties& Properties, const FMaterialShaderSelectionContext& Context,
 		EMaterialDomain Domain) -> FMaterialShaderMapLayoutPtr;
+	// Generated uniforms and the registered pass and factory declarations compose here.
+	auto BuildMaterialResourceDeclarations(const FUniformExpressionSet& Uniforms,
+		std::span<const FMaterialParameterCollectionLayout> Collections) -> std::vector<FShaderParameterField>;
 	auto BuildMaterialShaderMapId(FMaterialCompilerEnvironment& OutEnvironment, const DMaterialInterface& Material,
 		const FMaterialCompilationConfiguration& Configuration, FMaterialShaderMapLayoutPtr& Selection,
 		std::optional<FShaderTargetIdentity> CookTarget = {}) -> std::expected<FMaterialShaderMapId, std::string>;
@@ -119,7 +122,7 @@ namespace Durin
 	struct FMaterialTranslatedProgram : FMaterialCompilationOutput
 	{
 		FUniformProgram UniformProgram;
-		FMaterialParameterSchemas ParameterSchemas;
+		std::vector<FShaderParameterField> ResourceDeclarations;
 		EMaterialProgramStatus Status = EMaterialProgramStatus::Error;
 		FMaterialShaderMapId Identity;
 		FShaderTargetIdentity Target;
@@ -156,7 +159,8 @@ namespace Durin
 
 	auto PrepareMaterialProgram(const MIR::FGraphSnapshot& Input, const FMaterialCompilerEnvironment& Environment,
 		const FMaterialShaderMapLayout& Selection) -> FMaterialProgramPreparationResult;
-	auto FinalizeMaterialCompilationOutput(FMaterialTranslatedProgram& Output, std::span<FMaterialCompiledShader> Stages,
+	auto FinalizeMaterialCompilationOutput(FMaterialTranslatedProgram& Output, std::span<const FMaterialCompiledShader> Stages,
+		std::span<const FShaderCompilerOutput> Products,
 		std::vector<FMaterialProgramDiagnostic>& Diagnostics) -> bool;
 	auto BuildMaterialCompilationOutput(FMaterialTranslatedProgram& Result, FUniformProgram Uniforms,
 		std::span<const FMaterialParameterCollectionLayout> Collections,

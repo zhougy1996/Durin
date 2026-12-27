@@ -12,7 +12,7 @@ namespace Durin
 		std::map<std::string_view, std::string_view> ShaderPaths;
 		std::string_view Previous;
 		FXxHash128Builder Hash;
-		Hash.UpdateValue(uint32{2});
+		Hash.UpdateValue(uint32{3});
 		Hash.UpdateValue(static_cast<uint32>(Fields.size()));
 		for (const auto& Field : Fields)
 		{
@@ -57,7 +57,6 @@ namespace Durin
 			Hash.UpdateValue(Field.ValueSize);
 			Hash.UpdateValue(static_cast<uint8>(Field.bOptional));
 			Hash.UpdateValue(static_cast<uint8>(Field.Scope));
-			Hash.UpdateValue(Field.ProviderIndex);
 			Hash.UpdateValue(static_cast<uint8>(Field.StaticUniform.Slot));
 			Hash.UpdateValue(Field.StaticUniform.ResourceIndex);
 			Hash.UpdateValue(static_cast<uint8>(Field.ResourceShape)); Hash.UpdateValue(Field.ConstantBufferSize);

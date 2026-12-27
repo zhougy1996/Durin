@@ -57,7 +57,7 @@ namespace Durin
 		FPaths::SetDerivedDataCacheDir((Root / "DDC").generic_string());
 		const auto Producer = GetMetalLibraryProducerIdentity();
 		ASSERT_TRUE(Producer) << Producer.error();
-		FShaderCodeBuilder Shader;
+		FShaderStageBuilder Shader;
 		Shader.Target = MetalShaderTarget;
 		Shader.CodeFormat = EShaderCodeFormat::MslSource;
 		Shader.Frequency = EShaderFrequency::Vertex;

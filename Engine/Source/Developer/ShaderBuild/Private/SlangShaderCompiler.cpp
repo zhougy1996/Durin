@@ -11,6 +11,28 @@ namespace Durin
 {
 	namespace
 	{
+		// Describes one resource binding reflected from a compiled shader stage.
+		struct FShaderResourceBinding
+		{
+			std::string Name;
+			EShaderStageFlags StageFlags = EShaderStageFlags::None;
+			uint32 SetIndex = 0;
+			uint32 BindingIndex = 0;
+			ERHIBindingType Type = ERHIBindingType::UniformBuffer;
+			uint32 ArraySize = 1;
+			EShaderResourceShape ResourceShape = EShaderResourceShape::Unknown;
+			uint32 ConstantBufferSize = 0;
+			std::vector<FShaderConstantMember> ConstantMembers;
+
+			FShaderStaticUniformMember StaticUniform;
+			auto operator==(const FShaderResourceBinding&) const -> bool = default;
+		};
+
+		struct FShaderReflectionData
+		{
+			std::vector<FShaderResourceBinding> ResourceBindings;
+		};
+
 		auto ApplyGraphicsStageParameterSpaces(FShaderCodeBuilder& Shader) -> std::expected<void, std::string>
 		{
 			if (Shader.Frequency != EShaderFrequency::Vertex && Shader.Frequency != EShaderFrequency::Fragment)
@@ -31,9 +53,8 @@ namespace Durin
 				if (Op == 71 && Count == 4 && Words[I + 2] == 34 && Words[I + 3] == 0) Words[I + 3] = Space;
 				I += Count;
 			}
-			auto& Reflection = Shader.Reflection;
 			std::set<std::pair<uint32, uint32>> Locations;
-			for (auto& B : Reflection.ResourceBindings)
+			for (auto& B : Shader.Descriptors)
 			{
 				if (B.SetIndex == 0) B.SetIndex = Space;
 				if (!Locations.emplace(B.SetIndex, B.BindingIndex).second)
@@ -483,12 +504,31 @@ namespace Durin
 		}
 		OutCompiledShader.Code = FSharedByteBuffer::Take(std::move(Code));
 
-		if (auto Result = BuildReflectionData(ProgramLayout, Metadata.get(), 0, OutCompiledShader.Frequency, OutCompiledShader.Reflection); !Result)
+		FShaderReflectionData Reflection;
+		if (auto Result = BuildReflectionData(ProgramLayout, Metadata.get(), 0, OutCompiledShader.Frequency, Reflection); !Result)
 		{
 			Result.error() = std::format("Shader entry point '{}': {}", OutCompiledShader.SourceEntryPoint, Result.error());
 			return Result;
 		}
 
+		OutCompiledShader.Descriptors.reserve(Reflection.ResourceBindings.size());
+		for (auto& Binding : Reflection.ResourceBindings)
+		{
+			if (Binding.ConstantMembers.size() > 2048 || (!Binding.ConstantMembers.empty() && Binding.Type != ERHIBindingType::UniformBuffer))
+				return std::unexpected("Invalid shader constant layout");
+			std::set<std::string_view> Names;
+			uint32 End = 0;
+			for (const auto& M : Binding.ConstantMembers) {
+				if (M.Name.empty() || M.Name.size() > 256 || !Names.insert(M.Name).second || !M.Size || M.Offset < End
+					|| M.Offset > Binding.ConstantBufferSize || M.Size > Binding.ConstantBufferSize - M.Offset) return std::unexpected("Invalid shader constant member");
+				End = M.Offset + M.Size;
+			}
+			OutCompiledShader.ParameterNames.push_back(std::move(Binding.Name));
+			OutCompiledShader.Descriptors.push_back({Binding.StageFlags, Binding.SetIndex, Binding.BindingIndex, Binding.Type,
+				Binding.ArraySize, Binding.ResourceShape, Binding.ConstantBufferSize,
+				Binding.Type == ERHIBindingType::UniformBuffer ? ShaderFormat::ConstantLayoutHash(Binding.ConstantBufferSize, Binding.ConstantMembers) : 0,
+				Binding.StaticUniform});
+		}
 		return {};
 	}
 
@@ -554,11 +594,11 @@ namespace Durin
 				if (auto Result = ApplyGraphicsStageParameterSpaces(Stage); !Result)
 				{ Output.AddError(Result.error()); return Output; }
 			}
-			auto& Reflection = Stage.Reflection;
-			for (auto& Binding : Reflection.ResourceBindings)
+			for (size_t I = 0; I < Stage.Descriptors.size(); ++I)
 			{
+				auto& Binding = Stage.Descriptors[I];
 				if (Binding.ArraySize != 1) continue;
-				if (const auto It = Options.StaticUniforms.find(Binding.Name); It != Options.StaticUniforms.end())
+				if (const auto It = Options.StaticUniforms.find(Stage.ParameterNames[I]); It != Options.StaticUniforms.end())
 					Binding.StaticUniform = It->second;
 			}
 			if (Options.Target == MetalShaderTarget)

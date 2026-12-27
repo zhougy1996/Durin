@@ -147,7 +147,7 @@ namespace Durin::VulkanRHI
 		Testing::FScopedEnvironmentVariable Timeline("DURIN_VULKAN_TIMELINE_SEMAPHORES", "off");
 		for (auto Mode : {ERHIExecutionMode::Inline, ERHIExecutionMode::Threaded})
 		{
-			SCOPED_TRACE(Mode);
+			SCOPED_TRACE(Mode == ERHIExecutionMode::Inline ? "Inline" : "Threaded");
 			Testing::FScopedRHIEnvironment Device(Mode);
 			CheckReadbackPublication();
 		}
@@ -252,12 +252,12 @@ namespace Durin::VulkanRHI
 					FRHITransitionInfo{Readback, Whole, ERHIAccess::Discard, ERHIAccess::TransferWrite}});
 				Commands.SwitchPipeline(ERHIPipeline::Graphics);
 				Commands.SetComputePipelineState(*Pipeline);
-                const auto& Bindings = Code.CompiledShaders[0].GetShaderCode()->Reflection.ResourceBindings;
+                const auto& Bindings = Code.CompiledShaders[0].GetParameterMap();
                 const auto Bind = [&](std::string_view Name, FRHIResource* Resource) {
-                    const auto Found = std::ranges::find(Bindings, Name, &FShaderResourceBinding::Name);
-                    requiref(Found != Bindings.end(), "Queue fixture binding is missing");
+                    const auto Found = Bindings.FindParameterAllocation(Name);
+                    requiref(Found != nullptr, "Queue fixture binding is missing");
                     return FRHIShaderParameterResource{.Resource = Resource, .SetIndex = Found->SetIndex,
-                        .BindingIndex = Found->BindingIndex, .Type = Found->Type};
+                        .BindingIndex = Found->BaseIndex, .Type = Found->Type};
                 };
                 const auto ImageView = Commands.CreateUnorderedAccessView(Image, FRHIViewDesc::CreateTextureUAV());
                 const std::array Parameters{Bind("Values", View.GetReference()), Bind("Image", ImageView.GetReference())};

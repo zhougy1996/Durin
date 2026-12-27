@@ -80,7 +80,7 @@ namespace Durin
 			UpdateCanonicalHash(Production, ShaderCookedLibrarySchemaVersion);
 			for (const auto& Shader : Output.CompiledShaders)
 				Production.UpdateValue(Shader.GetOutputHash());
-			Records.push_back({Request, Production.Finalize(), std::move(Output)});
+			Records.push_back({Request, Production.Finalize(), std::move(Output), std::move(Types)});
 		}
 		FByteBuffer Candidate;
 		const auto Encoded = EncodeShaderCookedLibrary(TargetPlatform, TargetProfile, Records, Candidate, MaterialCode);

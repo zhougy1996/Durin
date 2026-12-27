@@ -438,7 +438,8 @@ bounded map reader. Opening the bulk data verifies the checksum, target,
 schema and ordered section table before decoding a map. A render request
 decodes only its feature level and quality. Uniform admission occurs once
 per decoded map. Validation checks the pass policy, required entries,
-reflection and layout before finalizing shared stage references. Package
+physical descriptors and portable bindings before finalizing shared stage
+references. All referenced hashes must exist in the shader library. Package
 and collection compatibility precede registration. Actual shader bytes
 are read on demand.
 

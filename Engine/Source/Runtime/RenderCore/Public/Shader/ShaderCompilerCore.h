@@ -88,6 +88,7 @@ namespace Durin
 	};
 
 	struct FShaderCodeBuilder;
+	struct FShaderStageBuilder;
 	class FBinaryReader;
 	class FBinaryWriter;
 
@@ -100,11 +101,13 @@ namespace Durin
 		RENDERCORE_API auto FinalizeMetalLibrary(FSharedByteBuffer Library) const
 			-> std::expected<FShaderCompilerOutput, std::string>;
 		auto GetShaderCode() const -> const FShaderCode& { return Shader; }
+		RENDERCORE_API auto BindParameters(std::initializer_list<std::span<const FShaderParameterField>> Owners) const
+			-> std::expected<std::vector<FShaderParameterMatch>, std::string>;
 		auto GetParameterMap() const -> const FShaderParameterMap& { return *Parameters; }
 		auto GetOutputHash() const -> FXxHash128 { return OutputHash; }
 
 		RENDERCORE_API auto WriteDescriptor(FBinaryWriter& Writer) const -> FShaderOperationResult;
-		RENDERCORE_API static auto ReadDescriptor(FBinaryReader& Reader, FShaderCodeBuilder Input, FXxHash128 CodeHash)
+		RENDERCORE_API static auto ReadDescriptor(FBinaryReader& Reader, FShaderStageBuilder Input, FXxHash128 CodeHash)
 			-> std::expected<FShaderCompilerOutput, std::string>;
 	private:
 		FShaderCompilerOutput(FShaderCode Code, std::shared_ptr<const FShaderParameterMap> Map);

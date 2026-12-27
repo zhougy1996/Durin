@@ -44,10 +44,10 @@ namespace Durin
 			}
 		}
 
-		auto RemapBindings(FShaderCodeBuilder& Shader, spvc_compiler Compiler,
+		auto RemapBindings(FShaderStageBuilder& Shader, spvc_compiler Compiler,
 			SpvExecutionModel Stage) -> FShaderOperationResult
 		{
-			auto Map = ShaderFormat::BuildMetalBindingMap(Shader.Frequency, Shader.Reflection.ResourceBindings);
+			auto Map = ShaderFormat::BuildMetalBindingMap(Shader.Frequency, Shader.Descriptors);
 			if (!Map) return std::unexpected(std::string("Metal shader binding remap exceeds or conflicts with native slots"));
 			for (const auto& Binding : Map->Bindings)
 			{
@@ -81,7 +81,7 @@ namespace Durin
 	}
 	#endif
 
-	auto TranslateMetalShader(FShaderCodeBuilder& Shader) -> FShaderOperationResult
+	auto TranslateMetalShader(FShaderStageBuilder& Shader) -> FShaderOperationResult
 	{
 	#if defined(__APPLE__)
 		const auto Settings = ShaderFormat::ResolveMetalCompileSettings(MetalShaderTarget);

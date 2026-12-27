@@ -6,7 +6,6 @@
 #include "Materials/Material.h"
 #include "Materials/MaterialInterface.h"
 #include "Materials/MaterialAttributeDefinitionMap.h"
-#include "Materials/MaterialBindingSchema.h"
 #include "MaterialTranslatedProgram.h"
 #include "Materials/MaterialShaderMap.h"
 #include "MaterialBuildVersion.h"
@@ -430,15 +429,13 @@ namespace Durin
 			for (const auto& Slot : Family.Outputs) AppendGuid(Contract, Slot.Id);
 		}
 		AppendLittleEndian(Contract, static_cast<uint32>(Variants.size()));
-		FMaterialParameterSchemas Schemas;
 		for (const auto& Variant : Variants)
 		{
 			auto& Entry = Entries.at(Variant);
 			const auto& D = *Entry.Descriptor;
 			Entry.SourceRoots = GetMaterialShaderSourceRoots(&D);
 			SourceRoots.insert(Entry.SourceRoots.begin(), Entry.SourceRoots.end());
-			const auto Parameters = Schemas.FindOrBuild(Variant.ShaderType, {}, {});
-			const auto Schema = Parameters ? (*Parameters)->Identity : FXxHash128{};
+			const auto Schema = D.ParameterSignature;
 			AppendString(Contract, D.ShaderType);
 			AppendString(Contract, D.Name);
 			AppendString(Contract, D.PassSource);

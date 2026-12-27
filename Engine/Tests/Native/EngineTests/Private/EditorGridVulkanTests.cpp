@@ -1185,16 +1185,16 @@ namespace Durin
 				auto Pipeline = GDynamicRHI->RHICreateGraphicsPipelineState(
 					"AuthoredImGui", Initializer);
 				ASSERT_TRUE(Pipeline);
-                const auto Bind = [&](size_t Stage, std::string_view Name, FRHIResource* Resource) {
-                    const auto& Bindings = Map.GetResource()->GetStage(Map.GetShader(Types[Stage])->GetResourceIndex())->Reflection.ResourceBindings;
-                    const auto Found = std::ranges::find(Bindings, Name, &FShaderResourceBinding::Name);
-                    requiref(Found != Bindings.end(), "Missing ImGui resource");
+                const auto Bind = [&](size_t Stage, ERHIBindingType Type, FRHIResource* Resource) {
+                    const auto& Slots = Map.GetResource()->GetStage(Map.GetShader(Types[Stage])->GetResourceIndex())->Descriptors;
+                    const auto Found = std::ranges::find(Slots, Type, &FShaderDescriptor::Type);
+                    requiref(Found != Slots.end(), "Missing ImGui resource");
                     return FRHIShaderParameterResource{.Resource = Resource, .SetIndex = Found->SetIndex,
-                        .BindingIndex = Found->BindingIndex, .Type = Found->Type};
+                        .BindingIndex = Found->BindingIndex, .Type = Type};
                 };
-                const std::array VertexParameters{Bind(0, "Projection", UniformView.GetReference())};
-                const std::array FragmentParameters{Bind(1, "FontTexture", FontView.GetReference()),
-                    Bind(1, "FontSampler", Sampler.GetReference())};
+                const std::array VertexParameters{Bind(0, ERHIBindingType::UniformBuffer, UniformView.GetReference())};
+                const std::array FragmentParameters{Bind(1, ERHIBindingType::Texture, FontView.GetReference()),
+                    Bind(1, ERHIBindingType::Sampler, Sampler.GetReference())};
 				const auto Signal = Commands.BeginGPUSubmission(
 					{.Queue = GDynamicRHI->RHIGetQueueCapabilities().Graphics});
 				Commands.Transition({Pass.ColorRenderTargets[0],

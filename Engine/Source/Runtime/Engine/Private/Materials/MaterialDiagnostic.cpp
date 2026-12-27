@@ -50,7 +50,7 @@ namespace Durin
 		case EMaterialLayoutError::ResourceLimit: return "The material layout exceeds the target uniform or descriptor budget.";
 		case EMaterialLayoutError::InvalidField: return "The material layout fields, counts or offsets do not match its deterministic schema.";
 		case EMaterialLayoutError::InvalidIdentity: return "The material layout version or identity does not match its schema.";
-		case EMaterialLayoutError::InvalidReflection: return "The compiled material reflection does not match the layout and pass contract.";
+		case EMaterialLayoutError::InvalidShaderInterface: return "The compiled material interface does not match the layout and pass contract.";
 		}
 		return "Unknown material layout error.";
 	}

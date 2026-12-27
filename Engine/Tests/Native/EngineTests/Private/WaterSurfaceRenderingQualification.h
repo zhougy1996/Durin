@@ -164,8 +164,8 @@ static auto FiniteGerstnerGridMatchesCPUAndRemainsSelectable(Durin::FRendererMod
 		ASSERT_TRUE(Animated);
 		ASSERT_TRUE(Reference);
 		const auto AnimatedProperties = AnimatedInput.StaticProperties, ReferenceProperties = ReferenceInput.StaticProperties;
-		ASSERT_TRUE(ValidateMaterialShaderMap(*Animated));
-		ASSERT_TRUE(ValidateMaterialShaderMap(*Reference));
+		ASSERT_TRUE(Animated->IsComplete(Animated->RequiredEntries));
+		ASSERT_TRUE(Reference->IsComplete(Reference->RequiredEntries));
 		auto AnimatedProxy = FMaterialRenderProxy::Create(), ReferenceProxy = FMaterialRenderProxy::Create();
 		Durin::Testing::QueueTestShaderMap(*AnimatedProxy, Animated, AnimatedProperties);
 		Durin::Testing::QueueTestShaderMap(*ReferenceProxy, Reference, ReferenceProperties);

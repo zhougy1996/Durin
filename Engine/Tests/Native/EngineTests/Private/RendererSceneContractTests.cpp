@@ -15,7 +15,6 @@
 #include "Renderers/MeshPassProcessor.h"
 #include "HitProxy.h"
 #include "Materials/MaterialCompiledLayout.h"
-#include "Materials/MaterialBindingSchema.h"
 #include "RHICapabilities.h"
 #include "PipelineStateCache.h"
 #include "Threading/ThreadEvent.h"

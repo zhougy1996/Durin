@@ -105,8 +105,6 @@ namespace Durin
 			if (!Layout->Parameters) return std::unexpected(Layout->Parameters.error());
 			return &*Layout->Parameters;
 		}
-		RENDERCORE_API auto CreateShaderParameters(EShaderFrequency Frequency, const FShaderReflectionData& Reflection) const
-			-> FShaderParameterBindings;
 		auto GetShaderDescription() const -> const FVertexFactoryShaderDescription& { return ShaderDescription; }
 		auto ShouldCompilePermutation(const FShaderPermutationParameters& P) const -> bool
 		{ return !ShaderDescription.ShouldCompile || ShaderDescription.ShouldCompile(P); }

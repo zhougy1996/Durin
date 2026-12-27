@@ -125,17 +125,16 @@ namespace Durin
 		FFullscreenGeometryResources& Geometry, const FSceneView& View, const FPostProcessMaterialInputs& Inputs,
 		std::shared_ptr<const FPreparedPostProcessMaterial> Material) -> std::expected<FScreenPassTexture, std::string>
 	{
-		if (!Material || !Material->ShaderMap || !Material->Fragment || !Material->Vertex)
+		if (!Material || !Material->Layout || !Material->ShaderMap || !Material->Fragment || !Material->Vertex)
 			return std::unexpected("Missing prepared post-process material");
 		const auto Color = Inputs.GetSceneColorOutput();
 		if (!Inputs.Validate(Graph) || Color.ViewMin != FIntPoint(View.ViewRect.X, View.ViewRect.Y)
 			|| Color.ViewSize != FIntPoint(View.ViewRect.Width, View.ViewRect.Height))
 			return std::unexpected("Invalid post-process input or output rectangle");
-		const auto& Entries = Material->ShaderMap->GetCompilationOutput().Entries;
 		auto Effect = Graph.AllocParameters<FMaterialEffectParameters>();
-		if (Entries.size() != 1 || !TryFillMaterialSceneTextureParameters(Graph, Entries.front(), Inputs.SceneTextures, Effect->Scene))
+		if (!TryFillMaterialSceneTextureParameters(Graph, *Material->Layout, Inputs.SceneTextures, Effect->Scene))
 			return std::unexpected("Unavailable post-process scene texture");
-		auto Bindings = PrepareMaterialSceneTextureBindings(Commands, Entries.front().Bindings, Effect->Scene);
+		auto Bindings = PrepareMaterialSceneTextureBindings(Commands, *Material->Layout, Effect->Scene);
 		if (!Bindings) return std::unexpected(Bindings.error());
 
 		auto Output = Inputs.OverrideOutput;

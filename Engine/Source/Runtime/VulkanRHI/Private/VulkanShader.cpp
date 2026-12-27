@@ -106,8 +106,8 @@ namespace Durin::VulkanRHI
 		, Device(InDevice)
 	{
 		const auto& Shader = InCreateDesc.GetMetadata();
-		Bindings.reserve(Shader.Reflection.ResourceBindings.size());
-		for (const auto& Resource : Shader.Reflection.ResourceBindings)
+		Bindings.reserve(Shader.Descriptors.size());
+		for (const auto& Resource : Shader.Descriptors)
 			Bindings.push_back({Resource.SetIndex, Resource.BindingIndex, Resource.ArraySize, Resource.Type, Resource.StageFlags});
 		std::ranges::sort(Bindings, {}, &FDescriptorBinding::Address);
 		vk::ShaderModuleCreateInfo createInfo;

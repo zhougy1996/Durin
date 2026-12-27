@@ -171,7 +171,7 @@ namespace Durin
 		ResourceLimit,
 		InvalidField,
 		InvalidIdentity,
-		InvalidReflection,
+		InvalidShaderInterface,
 	};
 
 	struct FMaterialLayoutValidationResult

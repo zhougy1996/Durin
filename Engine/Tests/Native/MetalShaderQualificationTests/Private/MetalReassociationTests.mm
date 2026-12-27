@@ -42,14 +42,14 @@ namespace
 		const auto& Code = Output.CompiledShaders.front().GetShaderCode();
 		const auto Map = ShaderFormat::DecodeMetalMetadata(Frequency, Code->PlatformData.GetBytes());
 		ASSERT_TRUE(Map);
-		for (const auto& Resource : Code->Reflection.ResourceBindings)
-		{
+		const auto& Parameters = Output.CompiledShaders.front().GetParameterMap();
+		Parameters.ForEachParameter([&](const auto& Name, const FParameterAllocation& Resource) {
 			const auto Binding = std::ranges::find_if(Map->Bindings, [&](const auto& Item) {
-				return Item.SetIndex == Resource.SetIndex && Item.BindingIndex == Resource.BindingIndex;
+				return Item.SetIndex == Resource.SetIndex && Item.BindingIndex == Resource.BaseIndex;
 			});
 			ASSERT_NE(Binding, Map->Bindings.end());
-			Stage.Slots.emplace(Resource.Name, Binding->Slot);
-		}
+			Stage.Slots.emplace(Name, Binding->Slot);
+		});
 		const std::string Source(reinterpret_cast<const char*>(Code.GetCode().data()), Code.GetCode().size());
 		constexpr std::string_view Order = "#pragma clang fp reassociate(off)";
 		const auto Offset = Source.find(Order);

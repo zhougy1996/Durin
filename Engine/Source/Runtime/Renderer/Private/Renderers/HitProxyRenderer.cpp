@@ -54,7 +54,6 @@ namespace Durin
 				.GetRequiredProperties = MaterialShaderInputs::OpacityMask, .GeometryUsage = 255, .PassUsage = 8, .bEditorOnly = true}; }
 
 			BEGIN_SHADER_PARAMETERS(FHitProxyFragmentShader)
-				MATERIAL_PARAMETER(Material, Material, ConstantBuffer<MaterialUniform>, UniformBuffer, true, Draw);
 #include "Material/ViewParameters.inl"
 #include "Material/GPUSceneParameters.inl"
 #include "Material/HitProxyParameters.inl"

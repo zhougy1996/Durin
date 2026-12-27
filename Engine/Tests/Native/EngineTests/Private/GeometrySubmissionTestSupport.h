@@ -228,7 +228,6 @@ namespace Durin::Tests
 				.GeometryUsage = 1, .PassUsage = 15, .VertexFactory = GetQualificationType(), .AdditionalPermutationIds = {1}};
 		}
 		BEGIN_SHADER_PARAMETERS(FQualificationVertexShader)
-			MATERIAL_PARAMETER(Material, Material, ConstantBuffer<MaterialUniform>, UniformBuffer, true, Draw);
 #include "Material/ViewParameters.inl"
 #include "Material/GPUSceneParameters.inl"
 		END_SHADER_PARAMETERS();

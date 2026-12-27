@@ -205,8 +205,8 @@ namespace Durin
 		std::vector<FMaterialCompiledShader> Stages;
 		Stages.reserve(Translation.Entries.size());
 		for (size_t Index = 0; Index < Translation.Entries.size(); ++Index)
-			Stages.push_back({Output.CompiledShaders[Index].GetShaderCode(), Translation.Entries[Index].GetVariant()});
-		if (!FinalizeMaterialCompilationOutput(Translation, Stages, Diagnostics))
+			Stages.push_back({Output.CompiledShaders[Index].GetShaderCode()});
+		if (!FinalizeMaterialCompilationOutput(Translation, Stages, Output.CompiledShaders, Diagnostics))
 			return EMaterialProgramStatus::Error;
 
 		UniformProgram = std::move(Translation.UniformProgram);
@@ -220,7 +220,7 @@ namespace Durin
 		LiveValueCount = static_cast<uint32>(Translation.Evaluation.LiveNodes.size());
 		CompiledShaders = std::move(Stages);
 		CompileTime = Translation.CompileTime;
-		if (auto Result = FinalizeContent(&Translation.Selection->MeshPartitions); !Result)
+		if (auto Result = BuildShaderContent(nullptr); !Result)
 		{
 			UniformProgram.reset();
 			Diagnostics.push_back({.Message = std::move(Result.error())});

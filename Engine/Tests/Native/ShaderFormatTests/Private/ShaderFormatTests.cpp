@@ -19,16 +19,16 @@ namespace Durin
 		Bytes[0] = std::byte{'M'}; Bytes[1] = std::byte{'T'};
 		Bytes[2] = std::byte{'L'}; Bytes[3] = std::byte{'B'};
 		Bytes[16] = std::byte{88};
-		FShaderCodeBuilder Shader;
+		FShaderStageBuilder Shader;
 		Shader.Target = MetalLibraryShaderTarget;
 		Shader.CodeFormat = EShaderCodeFormat::MetalLibrary;
 		Shader.Frequency = EShaderFrequency::Fragment;
 		// An opaque library need not contain the entry name as plain text.
 		Shader.BinaryEntryPoint = "fragment_entry_not_in_bytes";
 		Shader.Code = FSharedByteBuffer::Copy(Bytes);
-		Shader.Reflection.ResourceBindings.push_back({.Name = "Texture", .StageFlags = EShaderStageFlags::Fragment,
+		Shader.Descriptors.push_back({.StageFlags = EShaderStageFlags::Fragment,
 			.SetIndex = 2, .BindingIndex = 31, .Type = ERHIBindingType::Texture, .ArraySize = 2});
-		const auto Bindings = Shader.Reflection.ResourceBindings;
+		const auto Bindings = Shader.Descriptors;
 		const auto Map = ShaderFormat::BuildMetalBindingMap(Shader.Frequency, Bindings);
 		ASSERT_TRUE(Map);
 		const auto Metadata = ShaderFormat::EncodeMetalMetadata(Shader.Frequency, *Map);
@@ -36,7 +36,7 @@ namespace Durin
 		Shader.PlatformData = *Metadata;
 		auto Binary = ShaderFormat::FinalizeShaderCode(Shader);
 		ASSERT_TRUE(Binary);
-		FShaderCodeBuilder Msl = Shader;
+		FShaderStageBuilder Msl = Shader;
 		Msl.Target = MetalShaderTarget;
 		Msl.CodeFormat = EShaderCodeFormat::MslSource;
 		const std::string Source = "#include <metal_stdlib>\nfragment void fragment_entry_not_in_bytes() {}\n";
@@ -48,14 +48,14 @@ namespace Durin
 		EXPECT_EQ(Published.value().GetTarget(), MetalShaderTarget);
 		EXPECT_NE(Published.value().GetShaderIdentity(), Library.value().GetShaderIdentity());
 		EXPECT_EQ(Binary.value().GetShaderIdentity(), Library.value().GetShaderIdentity());
-		EXPECT_EQ(Library.value()->Reflection.ResourceBindings, Bindings);
+		EXPECT_EQ(Library.value()->Descriptors, Published.value()->Descriptors);
 		Shader.CodeFormat = EShaderCodeFormat::MslSource;
 		EXPECT_FALSE(ShaderFormat::FinalizeShaderCode(Shader));
 		Shader.CodeFormat = EShaderCodeFormat::MetalLibrary;
 		Shader.Target = MetalShaderTarget;
 		EXPECT_FALSE(ShaderFormat::FinalizeShaderCode(Shader));
 		Shader.Target = MetalLibraryShaderTarget;
-		Shader.Reflection.ResourceBindings[0].ArraySize = 3;
+		Shader.Descriptors[0].ArraySize = 3;
 		EXPECT_FALSE(ShaderFormat::FinalizeShaderCode(Shader));
 		for (size_t Size = 0; Size < Bytes.size(); ++Size)
 			EXPECT_FALSE(ShaderFormat::ValidateMetalLibrary(FByteView(Bytes).first(Size)));
@@ -69,10 +69,10 @@ namespace Durin
 	{
 		for (const auto Frequency : {EShaderFrequency::Vertex, EShaderFrequency::Fragment, EShaderFrequency::Compute})
 		{
-			std::vector<FShaderResourceBinding> Bindings{
-				{"", EShaderStageFlags::None, 7, 65000, ERHIBindingType::Texture, 2},
-				{"", EShaderStageFlags::None, 0, 99, ERHIBindingType::UniformBuffer},
-				{"", EShaderStageFlags::None, 7, 65535, ERHIBindingType::Sampler, 2}};
+			std::vector<FShaderDescriptor> Bindings{
+				{EShaderStageFlags::None, 7, 65000, ERHIBindingType::Texture, 2},
+				{EShaderStageFlags::None, 0, 99, ERHIBindingType::UniformBuffer},
+				{EShaderStageFlags::None, 7, 65535, ERHIBindingType::Sampler, 2}};
 			const auto Map = ShaderFormat::BuildMetalBindingMap(Frequency, Bindings);
 			ASSERT_TRUE(Map);
 			EXPECT_EQ(Map->Bindings[0].Slot, Frequency == EShaderFrequency::Vertex ? 16u : 0u);
@@ -97,7 +97,7 @@ namespace Durin
 
 	TEST(FShaderFormatTests, RejectsEveryTruncationCorruptFieldAndWrongStage)
 	{
-		const std::array Bindings{FShaderResourceBinding{"", EShaderStageFlags::Compute, 0, 8, ERHIBindingType::BufferSRV}};
+		const std::array Bindings{FShaderDescriptor{EShaderStageFlags::Compute, 0, 8, ERHIBindingType::BufferSRV}};
 		const auto Map = ShaderFormat::BuildMetalBindingMap(EShaderFrequency::Compute, Bindings);
 		ASSERT_TRUE(Map);
 		const auto Encoded = ShaderFormat::EncodeMetalMetadata(EShaderFrequency::Compute, *Map);
@@ -135,13 +135,13 @@ namespace Durin
 
 	TEST(FShaderFormatTests, RejectsLogicalCollisionsOverflowAndArtifactInterfaceMismatch)
 	{
-		std::vector<FShaderResourceBinding> Bindings{
-			{"", EShaderStageFlags::Compute, 0, 65535, ERHIBindingType::Texture, 128}};
+		std::vector<FShaderDescriptor> Bindings{
+			{EShaderStageFlags::Compute, 0, 65535, ERHIBindingType::Texture, 128}};
 		EXPECT_TRUE(ShaderFormat::BuildMetalBindingMap(EShaderFrequency::Compute, Bindings));
 		Bindings[0].ArraySize = 129;
 		EXPECT_FALSE(ShaderFormat::BuildMetalBindingMap(EShaderFrequency::Compute, Bindings));
 		Bindings[0].ArraySize = 1;
-		Bindings.push_back({"", EShaderStageFlags::Compute, 0, 65535, ERHIBindingType::Sampler});
+		Bindings.push_back({EShaderStageFlags::Compute, 0, 65535, ERHIBindingType::Sampler});
 		EXPECT_FALSE(ShaderFormat::BuildMetalBindingMap(EShaderFrequency::Compute, Bindings));
 		Bindings.pop_back();
 		const auto Map = ShaderFormat::BuildMetalBindingMap(EShaderFrequency::Compute, Bindings);
@@ -150,7 +150,7 @@ namespace Durin
 		ASSERT_TRUE(Bytes);
 		const std::string Source = "#include <metal_stdlib>\nkernel void main0() {}\n";
 		const auto Code = std::as_bytes(std::span(Source));
-		FShaderCodeBuilder Input;
+		FShaderStageBuilder Input;
 		Input.Target = MetalShaderTarget;
 		Input.CodeFormat = EShaderCodeFormat::MslSource;
 		Input.Frequency = EShaderFrequency::Compute;
@@ -158,12 +158,12 @@ namespace Durin
 		Input.BinaryEntryPoint = "main0";
 		Input.Code = FSharedByteBuffer::Copy(Code);
 		Input.PlatformData = *Bytes;
-		Input.Reflection.ResourceBindings = Bindings;
+		Input.Descriptors = Bindings;
 		auto Stage = ShaderFormat::FinalizeShaderCode(Input);
 		ASSERT_TRUE(Stage);
-		Input.Reflection.ResourceBindings[0].ArraySize = 2;
+		Input.Descriptors[0].ArraySize = 2;
 		EXPECT_FALSE(ShaderFormat::FinalizeShaderCode(Input));
-		Input.Reflection.ResourceBindings = Bindings;
+		Input.Descriptors = Bindings;
 		Input.PlatformDataVersion = 99;
 		EXPECT_FALSE(ShaderFormat::FinalizeShaderCode(Input));
 	}
@@ -171,7 +171,7 @@ namespace Durin
 	TEST(FShaderFormatTests, PublishedIdentityCoversExecutionDataAndRejectsDivergence)
 	{
 		const std::array<uint32, 5> Words{0x07230203u, 0x00010500u, 0, 1, 0};
-		FShaderCodeBuilder Value;
+		FShaderStageBuilder Value;
 		Value.BinaryEntryPoint = "main";
 		Value.Code = FSharedByteBuffer::Copy(std::as_bytes(std::span(Words)));
 
@@ -195,14 +195,14 @@ namespace Durin
 	TEST(FShaderFormatTests, RejectsInvalidLogicalInterfaces)
 	{
 		const std::array<uint32, 5> Words{0x07230203u, 0x00010500u, 0, 1, 0};
-		FShaderCodeBuilder Value;
+		FShaderStageBuilder Value;
 		Value.BinaryEntryPoint = "main"; Value.Frequency = EShaderFrequency::Fragment;
 		Value.Code = FSharedByteBuffer::Copy(std::as_bytes(std::span(Words)));
 
-		Value.Reflection.ResourceBindings.push_back({"", EShaderStageFlags::Fragment, 0, 65000, ERHIBindingType::Texture, 2});
+		Value.Descriptors.push_back({EShaderStageFlags::Fragment, 0, 65000, ERHIBindingType::Texture, 2});
 		ASSERT_TRUE(ShaderFormat::FinalizeShaderCode(Value));
 		const auto Reject = [&](const auto& Mutate) {
-			auto Invalid = Value; Mutate(Invalid.Reflection.ResourceBindings);
+			auto Invalid = Value; Mutate(Invalid.Descriptors);
 			EXPECT_FALSE(ShaderFormat::FinalizeShaderCode(Invalid));
 		};
 		Reject([](auto& L) { L.front().Type = ERHIBindingType(UINT32_MAX); });

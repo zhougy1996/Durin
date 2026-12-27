@@ -1,47 +1,70 @@
 #include "Renderers/MaterialSceneTextures.h"
-#include "Materials/MaterialShaderMap.h"
 #include "DynamicRHI.h"
 #include "RHICommandList.h"
 
 namespace Durin
 {
-	auto FMaterialSceneTexturePassParameters::GetRDGParametersMetadata() -> const FRDGParametersMetadata*
+	namespace
 	{
 		using P = FMaterialSceneTexturePassParameters;
-		static const std::array Members{
-			MakeRDGTextureSRVMetadata<P, decltype(P::PostProcessInput0)>("PostProcessInput0", offsetof(P, PostProcessInput0)),
-			MakeRDGTextureSRVMetadata<P, FRDGTextureSRVRef>("PostProcessInput2", offsetof(P, PostProcessInput2)),
-			MakeRDGTextureSRVMetadata<P, FRDGTextureSRVRef>("PostProcessInput3", offsetof(P, PostProcessInput3)),
-			MakeRDGTextureSRVMetadata<P, FRDGTextureSRVRef>("MaterialSceneDepth", offsetof(P, MaterialSceneDepth)),
-			MakeRDGTextureSRVMetadata<P, FRDGTextureSRVRef>("MaterialGBufferMaterial", offsetof(P, MaterialGBufferMaterial)),
-			MakeRDGTextureSRVMetadata<P, FRDGTextureSRVRef>("MaterialGBufferNormals", offsetof(P, MaterialGBufferNormals)),
-			MakeRDGTextureSRVMetadata<P, FRDGTextureSRVRef>("MaterialGBufferSurface", offsetof(P, MaterialGBufferSurface)),
-			MakeRDGTextureSRVMetadata<P, FRDGTextureSRVRef>("MaterialAmbientOcclusion", offsetof(P, MaterialAmbientOcclusion))};
+		using Role = EMaterialPassProvider;
+		struct FSceneMember
+		{
+			FRDGParameterMemberMetadata Field;
+			Role Provider;
+		};
+		auto SceneMembers()
+		{
+#define SCENE_MEMBER(Name) FSceneMember{MakeRDGTextureSRVMetadata<P, FRDGTextureSRVRef>(#Name, offsetof(P, Name)), Role::Name}
+			return std::array{
+				SCENE_MEMBER(PostProcessInput0), SCENE_MEMBER(PostProcessInput2), SCENE_MEMBER(PostProcessInput3),
+				SCENE_MEMBER(MaterialSceneDepth), SCENE_MEMBER(MaterialGBufferMaterial), SCENE_MEMBER(MaterialGBufferNormals),
+				SCENE_MEMBER(MaterialGBufferSurface), SCENE_MEMBER(MaterialAmbientOcclusion)};
+#undef SCENE_MEMBER
+		}
+	}
+
+	auto FMaterialSceneTexturePassParameters::GetRDGParametersMetadata() -> const FRDGParametersMetadata*
+	{
+		static const auto Members = [] {
+			const auto Scene = SceneMembers();
+			std::array<FRDGParameterMemberMetadata, Scene.size()> Fields{};
+			std::ranges::transform(Scene, Fields.begin(), &FSceneMember::Field);
+			return Fields;
+		}();
 		static const auto Metadata = MakeInlineRDGParametersMetadata<P>("FMaterialSceneTexturePassParameters", Members);
 		return &Metadata;
 	}
+
+	auto FMaterialSceneTexturePassParameters::ResolveProvider(const FShaderParameterField& Field) -> FMaterialPassProvider
+	{
+		if (Field.Scope != EShaderParameterBindingScope::Pass || Field.ArraySize != 1) return {};
+		if (Field.Type == ERHIBindingType::UniformBuffer && Field.ShaderName == "MaterialView") return {Role::View};
+		if (Field.Type == ERHIBindingType::UniformBuffer && Field.ShaderName == "MaterialSceneTextures") return {Role::Uniform};
+		if (Field.Type == ERHIBindingType::Sampler && Field.ShaderName == "MaterialScenePointSampler") return {Role::PointSampler};
+		if (Field.Type == ERHIBindingType::Sampler && Field.ShaderName == "MaterialSceneLinearSampler") return {Role::LinearSampler};
+		if (Field.Type == ERHIBindingType::Texture)
+			for (const auto& Member : SceneMembers())
+				if (Field.ShaderName == Member.Field.Name) return {Member.Provider, Member.Field.Offset};
+		return {};
+	}
+
 	auto MaterialSceneTextureUV(FVector2f UV, FIntPoint Extent, FIntPoint Min, FIntPoint Size) -> FVector2f
 	{
 		const auto Pixel = FVector2f(Min) + glm::clamp(UV, FVector2f(0), FVector2f(1)) * FVector2f(Size);
 		return glm::clamp(Pixel, FVector2f(Min) + .5f, FVector2f(Min + Size) - .5f) / FVector2f(Extent);
 	}
 	auto PrepareMaterialSceneTextureBindings(FRHICommandListImmediate& Commands,
-		std::span<const FMaterialShaderBinding> Bindings, const FMaterialSceneTexturePassParameters& Scene)
+		const FMaterialShaderBindingLayout& Layout, const FMaterialSceneTexturePassParameters& Scene)
 		-> std::expected<FMaterialSceneTextureBindings, std::string>
 	{
 		FMaterialSceneTextureBindings Result;
-		const auto Members = Scene.GetRDGParametersMetadata()->Members;
-		for (const auto& Binding : Bindings)
+		for (const auto& Binding : Layout.GetSceneEntries())
 		{
-			if (Binding.OwnerName != "SceneTextures") continue;
-			if (Binding.ArraySize != 1) return std::unexpected("Scene textures require scalar bindings");
 			if (Binding.Type == ERHIBindingType::Texture)
 			{
-				const auto Field = std::ranges::find(Members, Binding.Name, &FRDGParameterMemberMetadata::Name);
-				if (Field == Members.end() || Field->Kind != ERDGParameterMemberKind::TextureSRV)
-					return std::unexpected("Unknown scene texture");
 				const auto View = *reinterpret_cast<const FRDGTextureSRVRef*>(
-					reinterpret_cast<const std::byte*>(&Scene) + Field->Offset);
+					reinterpret_cast<const std::byte*>(&Scene) + Binding.Provider.Offset);
 				if (!View) return std::unexpected("A required scene texture provider is unavailable");
 				Result.Textures.push_back({Binding.SetIndex, Binding.BindingIndex, View});
 				continue;
@@ -49,17 +72,16 @@ namespace Durin
 
 			FRHIShaderParameterResource Parameter{
 				.SetIndex = Binding.SetIndex, .BindingIndex = Binding.BindingIndex, .Type = Binding.Type};
-			if (Binding.Type == ERHIBindingType::UniformBuffer && Binding.Name == "MaterialSceneTextures")
+			if (Binding.Provider.Role == Role::Uniform)
 			{
 				Result.Uniform = Commands.CreateUniformBufferRange(&Scene.Uniform, sizeof(Scene.Uniform));
 				Parameter.Resource = Result.Uniform.Buffer;
 				Parameter.Offset = Result.Uniform.Offset;
 				Parameter.Size = Result.Uniform.Size;
 			}
-			else if (Binding.Type == ERHIBindingType::Sampler
-				&& (Binding.Name == "MaterialScenePointSampler" || Binding.Name == "MaterialSceneLinearSampler"))
+			else if (Binding.Provider.Role == Role::PointSampler || Binding.Provider.Role == Role::LinearSampler)
 			{
-				const bool Linear = Binding.Name == "MaterialSceneLinearSampler";
+				const bool Linear = Binding.Provider.Role == Role::LinearSampler;
 				auto Desc = FRHISamplerDesc::PointClamp();
 				if (Linear) Desc.MinFilter = Desc.MagFilter = ESamplerFilter::Linear;
 				auto& Sampler = Result.Samplers[Linear];
@@ -85,33 +107,10 @@ namespace Durin
 		}
 	}
 
-	auto TryFillMaterialSceneTextureParameters(FRDGBuilder& Graph, const FMaterialShaderEntryRequest& Entry,
+	auto TryFillMaterialSceneTextureParameters(FRDGBuilder& Graph, const FMaterialShaderBindingLayout& Layout,
 		const FMaterialSceneTextureInputs& Inputs, FMaterialSceneTexturePassParameters& OutParameters) -> bool
 	{
-		if (Entry.Shader.ShaderType != "FPostProcessMaterialShader" || Entry.Shader.EntryPoint != "PostProcessMaterialMain"
-			|| Entry.Shader.Frequency != EShaderFrequency::Fragment || Entry.Shader.PassContractVersion != MaterialPassContractVersion || Entry.Mesh || Entry.Requirements.SceneTextures.empty())
-			return false;
-		bool Depth = false, Material = false, Normals = false, Surface = false, AO = false;
-		bool bReadsInput0 = false;
-		bool Input2 = false, Input3 = false;
-		std::optional<std::pair<EMaterialSceneTextureId, EMaterialSceneTextureFilter>> Previous;
-		for (const auto& Read : Entry.Requirements.SceneTextures)
-		{
-			const auto Key = std::pair{Read.InputId, Read.Filter};
-			if (!Read.bRequired || !IsValidMaterialSceneTextureRead(Read.InputId, Read.Filter)
-				|| (Previous && *Previous >= Key)) return false;
-			Previous = Key;
-			const auto Source = MaterialSceneTextures[size_t(Read.InputId)].GBuffer;
-			Surface |= Source != EMaterialGBufferRead::None;
-			Material |= Source == EMaterialGBufferRead::Material;
-			Normals |= Source == EMaterialGBufferRead::Normals;
-			Depth |= IsMaterialDepthTexture(Read.InputId);
-			AO |= Read.InputId == EMaterialSceneTextureId::AmbientOcclusion;
-			Input2 |= Read.InputId == EMaterialSceneTextureId::PostProcessInput2;
-			Input3 |= Read.InputId == EMaterialSceneTextureId::PostProcessInput3;
-			bReadsInput0 |= Read.InputId == EMaterialSceneTextureId::PostProcessInput0;
-		}
-		if (!bReadsInput0) return false;
+		if (!Layout.UsesSceneProvider(Role::PostProcessInput0)) return false;
 		FMaterialSceneTexturePassParameters Parameters;
 		auto& Uniform = Parameters.Uniform;
 		const auto Bind = [&](const std::optional<FScreenPassTexture>& Input, EPixelFormat Format,
@@ -137,7 +136,7 @@ namespace Durin
 		if (!Color || (Color->Format != EPixelFormat::RGBA16_FLOAT && Color->Format != EPixelFormat::RGBA32_FLOAT)
 			|| !Bind(Inputs.PostProcessInput0, Color->Format, Uniform.Input0Viewport, Uniform.Input0TextureSize, Parameters.PostProcessInput0))
 			return false;
-		if (Input2)
+		if (Layout.UsesSceneProvider(Role::PostProcessInput2))
 		{
 			if (!Inputs.PostProcessInput2) return false;
 			const auto Desc = Graph.GetTextureDesc(Inputs.PostProcessInput2->Texture);
@@ -146,9 +145,9 @@ namespace Durin
 			if (!Bind(Inputs.PostProcessInput2, Black ? EPixelFormat::RGBA8_UNORM : EPixelFormat::RGBA16_FLOAT,
 				Uniform.Input2Viewport, Uniform.Input2TextureSize, Parameters.PostProcessInput2)) return false;
 		}
-		if (Input3 && !Bind(Inputs.PostProcessInput3, EPixelFormat::RGBA16_FLOAT, Uniform.Input3Viewport, Uniform.Input3TextureSize, Parameters.PostProcessInput3))
+		if (Layout.UsesSceneProvider(Role::PostProcessInput3) && !Bind(Inputs.PostProcessInput3, EPixelFormat::RGBA16_FLOAT, Uniform.Input3Viewport, Uniform.Input3TextureSize, Parameters.PostProcessInput3))
 			return false;
-		if (Depth)
+		if (Layout.UsesSceneProvider(Role::MaterialSceneDepth))
 		{
 			if (!Bind(Inputs.SceneDepth, EPixelFormat::D32, Uniform.DepthViewport, Uniform.DepthTextureSize, Parameters.MaterialSceneDepth)) return false;
 			const FMatrix4f Projection(Inputs.ProjectionRows[0], Inputs.ProjectionRows[1], Inputs.ProjectionRows[2], Inputs.ProjectionRows[3]);
@@ -159,10 +158,10 @@ namespace Durin
 		const auto Packed = [&](const auto& Input, auto& Output) {
 			return Bind(Input, EPixelFormat::RGBA8_UNORM, Uniform.GBufferViewport, Uniform.GBufferTextureSize, Output);
 		};
-		if (Surface && !Packed(Inputs.GBufferSurface, Parameters.MaterialGBufferSurface)) return false;
-		if (Material && !Packed(Inputs.GBufferMaterial, Parameters.MaterialGBufferMaterial)) return false;
-		if (Normals && !Packed(Inputs.GBufferNormals, Parameters.MaterialGBufferNormals)) return false;
-		if (AO)
+		if (Layout.UsesSceneProvider(Role::MaterialGBufferSurface) && !Packed(Inputs.GBufferSurface, Parameters.MaterialGBufferSurface)) return false;
+		if (Layout.UsesSceneProvider(Role::MaterialGBufferMaterial) && !Packed(Inputs.GBufferMaterial, Parameters.MaterialGBufferMaterial)) return false;
+		if (Layout.UsesSceneProvider(Role::MaterialGBufferNormals) && !Packed(Inputs.GBufferNormals, Parameters.MaterialGBufferNormals)) return false;
+		if (Layout.UsesSceneProvider(Role::MaterialAmbientOcclusion))
 		{
 			if (!Inputs.AmbientOcclusion) return false;
 			const auto Desc = Graph.GetTextureDesc(Inputs.AmbientOcclusion->Texture);

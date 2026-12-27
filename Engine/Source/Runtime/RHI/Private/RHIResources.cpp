@@ -52,12 +52,7 @@ namespace Durin
 		uint64 Bytes = sizeof(*this)
 			+ SourceEntryPoint.capacity() + BinaryEntryPoint.capacity() + DebugName.capacity()
 			+ PlatformData.GetRetainedCapacityBytes()
-			+ Reflection.ResourceBindings.capacity() * sizeof(FShaderResourceBinding);
-		for (const auto& Binding : Reflection.ResourceBindings)
-		{
-			Bytes += Binding.Name.capacity() + Binding.ConstantMembers.capacity() * sizeof(FShaderConstantMember);
-			for (const auto& Member : Binding.ConstantMembers) Bytes += Member.Name.capacity();
-		}
+			+ Descriptors.capacity() * sizeof(FShaderDescriptor);
 		return Bytes;
 	}
 
@@ -72,9 +67,9 @@ namespace Durin
 	{
 #if ENABLE_RHI_VALIDATION
 		const bool Validate = RHIValidation::IsEnabled();
-		if (Validate) ValidationBindings.reserve(Desc->Reflection.ResourceBindings.size());
+		if (Validate) ValidationBindings.reserve(Desc->Descriptors.size());
 #endif
-		for (const auto& Binding : Desc->Reflection.ResourceBindings)
+		for (const auto& Binding : Desc->Descriptors)
 		{
 			const auto [Slot, Index] = Binding.StaticUniform;
 			if (Slot != ERHIUniformBufferStaticSlot::Count)
@@ -84,19 +79,7 @@ namespace Durin
 			{
 				auto& Decl = ValidationBindings.emplace_back(Binding.SetIndex, Binding.BindingIndex, Binding.ArraySize,
 					Binding.Type, Binding.ResourceShape, Binding.ConstantBufferSize);
-				if (Binding.Type == ERHIBindingType::UniformBuffer)
-				{
-					Decl.UniformName = Binding.Name;
-					FXxHash128Builder Hash;
-					UpdateCanonicalHash(Hash, Binding.ConstantBufferSize);
-					for (const auto& Member : Binding.ConstantMembers)
-					{
-						UpdateCanonicalHashString(Hash, Member.Name);
-						UpdateCanonicalHash(Hash, Member.Offset);
-						UpdateCanonicalHash(Hash, Member.Size);
-					}
-					Decl.LayoutHash = Hash.Finalize().HashLow;
-				}
+				Decl.LayoutHash = Binding.LayoutHash;
 			}
 #endif
 		}

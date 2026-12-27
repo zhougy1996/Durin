@@ -112,7 +112,7 @@ namespace
 		{
 			// Reserve the view, scene data, vertex stream and instance selection slots.
 			unsigned NextBuffer = 7, NextTexture = 0, NextSampler = 0;
-			for (const auto& Resource : Shader->Reflection.ResourceBindings)
+			for (const auto& Resource : Shader->Descriptors)
 			{
 				spvc_msl_resource_binding_2 Binding;
 				spvc_msl_resource_binding_init_2(&Binding);
@@ -281,7 +281,7 @@ TEST(FMetalMaterialQualificationTests, ProductionMaterialVariantsCompileAsMetalL
 			ASSERT_EQ(Compiled->CompiledShaders.size(), Compiled->RequiredEntries.size());
 			EXPECT_EQ(Compiled->GetUniformExpressionSet().Layout.Resources.size(), bTextured ? 1u : 0u);
 			EXPECT_EQ(Compiled->GetUniformExpressionSet().InputCount(), bTextured ? 4u : 0u);
-			ASSERT_TRUE(Durin::ValidateMaterialShaderMap(*Compiled));
+			ASSERT_TRUE(Compiled->IsComplete(Compiled->RequiredEntries));
 			for (const auto& Product : Compiled->CompiledShaders)
 			{
 				const auto& Shader = Product.Stage;

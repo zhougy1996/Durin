@@ -10,7 +10,7 @@ Last reviewed: 2026-12-28
 
 Declare `FParameters` with `BEGIN_SHADER_PARAMETERS` and typed resource
 macros; register it through the shader type. Compilation owns descriptor
-coordinates. Shader-map initialization admits reflection and caches
+coordinates. Shader-map initialization resolves bound content and caches
 `FShaderParameterBindings`. Ordinary `SetShaderParameters` reads those offsets;
 RHI receives resolved resources and retains their views/ranges through replay.
 
@@ -76,11 +76,14 @@ Ordinary layouts traverse resources by target byte offset. Layouts with graph
 resources must already declare them in offset order for RDG pruning. Resolution
 rejects a stale schema, unknown or repeated indices, repeated addresses,
 missing required members and incompatible extents or host types. It walks
-target registration order to derive byte offsets, categorized lists and
-descriptor count, without consulting compiler reflection. The current library
-still loads stage metadata and constructs the content during initialization.
+target offset order to derive categorized lists and descriptor count. The
+library stores bound content at Cook time. Game resolves the recorded indices
+against the target layout without creating a compiler map. A type with no
+parameter declaration has no automatic host bindings.
 
-Material compilation and Cooked loading admit the complete material schema.
+Material compilation binds generated resources, shader fields and factory
+fields as ordered groups against one compiler map. Cooked loading restores
+portable ranks from the package using the same binding content codec as DSLB.
 The material shader map prepares the draw layout once per compiled product.
 Instances share the product's layout and code. The shader initializer carries
 the owning map, typed bindings, resource index, type, permutation and optional
@@ -90,15 +93,20 @@ Every mesh material instance requires a vertex
 factory, including fragments with no factory draw fields. All other categories
 reject the factory input. Logical instances may share one resource index.
 Factory draw fields live in the registered frequency's parameter class.
-Their host offsets belong to that class.
+Their host offsets belong to that class. Their portable ranks follow the resource and shader groups. Construction
+subtracts that prefix to recover local factory ranks. The same `FShaderParameterBindings::Resolve` handles
+ordinary and factory storage.
 
 Each [compiler output](ShaderCache.md#results-and-diagnostics) owns its
 immutable `FShaderParameterMap`. Slang publication and cache decoding reject
 duplicate or empty names. Physical ShaderFormat input may be anonymous.
-Allocations carry no constant member lists and no mutable consumption state. Admission rejects unknown/duplicate
+A compiler-only index links each allocation to its validation facts. Binding
+checks the complete declaration set for a logical stage before reporting
+unclaimed allocations. Each use tracks claims locally. No mutable consumption
+state or constant member lists travel in the allocations. Admission rejects unknown/duplicate
 resources or locations, missing required fields, incompatible kind/shape/array/
 stage, and declared constant-layout mismatches. Optional fields may be optimized
-out. Uniform ranges use the reflected uniform buffer type. Failure clears
+out. Uniform ranges use the physical uniform buffer descriptor. Failure clears
 bindings. Complete maps publish atomically.
 
 Ordinary shaders validate compiler locations against their registered schema
@@ -116,7 +124,7 @@ Metal translation and is idempotent across direct, prepared and Cook requests.
 Use `SetShaderParameters(CommandList, ShaderRef, Parameters)` with the same
 retained shader-map generation used to build the pipeline. Every resource in the selected shader bindings must be valid at submission.
 Graph resource declarations and ordinary fields with optional metadata may be
-absent from reflection. Arrays must match reflected extent.
+absent from the compiler map. Arrays must match the descriptor extent.
 
 Uniform payloads use explicit `FRHIUniformBufferRange` snapshots; host parameter
 structs are not byte-upload blocks. `SHADER_PARAMETER_UNIFORM_BUFFER_LAYOUT`
@@ -169,13 +177,13 @@ prepared reconstruction target or the current spatial texture. The temporal
 status uniform is used by the history debug view.
 
 Shader registration computes host offsets, including nested structures.
-Shader creation selects reflected fields and assigns descriptor coordinates.
+Compiler binding records live member ranks and descriptor coordinates.
 Submission reads the typed views at those offsets. Pruning uses the same
 offsets and leaves uniform references intact. Command list, domain, pass
 identity and resource availability are checked at execution.
 
 Shader submission checks the command list and frozen pass parameters against the current recording scope. Captures expose the declared fields and their
-parameter paths. Shader reflection supplies descriptor coordinates. Graph
+parameter paths. Bound shader content supplies descriptor coordinates. Graph
 capabilities and nullable resource handling belong to
 [Render Graph](../Pipeline/RenderGraph.md#reflected-shader-composition).
 
@@ -191,7 +199,7 @@ See [GPUScene](../Scene/GPUScene.md) for packing, draw parameters and retirement
 `FRHICommandListBase::SetShaderParameters` receives resolved
 `FRHIShaderParameterResource` records. Ordinary feature code uses typed providers.
 Graphics/compute updates must target shaders owned by the active pipeline.
-Every reflected descriptor element is required before draw/dispatch.
+Every physical descriptor element is required before draw/dispatch.
 
 Vulkan merges snapshots by `(SetIndex, BindingIndex, ArrayElement)`; Metal consumes
 the compiler-agreed compact map. Native indices do not become portable resource

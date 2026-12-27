@@ -99,14 +99,20 @@ namespace Durin
 		Reset();
 		std::vector<FShaderCode> Stages;
 		Stages.reserve(ShaderTypes.size());
+		std::vector<FShaderBindingContent> Bindings;
 		for (const auto& Stage : Output.CompiledShaders)
 		{
 			if (Stage.GetShaderCode().GetTarget() != Target) return std::unexpected("Incorrect shader target");
-			Entries.push_back({{ShaderTypes[Stages.size()]}, static_cast<uint32>(Stages.size())});
+			const auto* Type = ShaderTypes[Stages.size()];
+			if (!Type) return std::unexpected("Missing shader type");
+			auto Bound = Type->BindParameters(Stage);
+			if (!Bound) return std::unexpected(std::format("{}: {}", Type->GetName(), Bound.error()));
+			Bindings.push_back(std::move(*Bound));
+			Entries.push_back({{Type}, static_cast<uint32>(Stages.size())});
 			Stages.push_back(Stage.GetShaderCode());
 		}
 		Resource = std::make_shared<FShaderMapResource_InlineCode>(std::move(Stages));
-		return CreateShaders(Entries, Output.CompiledShaders);
+		return CreateShaders(Entries, Bindings);
 	}
 
 	auto FShaderMapBase::InitializeContent(std::span<const FShaderMapEntry> Entries,
@@ -122,7 +128,8 @@ namespace Durin
 	}
 
 	auto FShaderMapBase::InitializeSharedContent(std::span<const FShaderMapEntry> Entries,
-		std::vector<FShaderCode> Stages, const FShaderCookedLibrary& Library) -> FShaderOperationResult
+		std::vector<FShaderCode> Stages, const FShaderCookedLibrary& Library,
+		std::span<const FShaderBindingContent> Bindings) -> FShaderOperationResult
 	{
 		Reset();
 		for (const auto& Stage : Stages)
@@ -133,12 +140,18 @@ namespace Durin
 				return std::unexpected(std::format("Missing cooked shader stage {}.", Stage.GetCodeHash().ToString()));
 		}
 		Resource = std::make_shared<FShaderMapResource_SharedCode>(std::move(Stages), Library);
-		return CreateShaders(Entries);
+		return CreateShaders(Entries, Bindings);
 	}
 
 	auto FShaderMapBase::CreateShaders(std::span<const FShaderMapEntry> Entries,
-		std::span<const FShaderCompilerOutput> Outputs) -> FShaderOperationResult
+		std::span<const FShaderBindingContent> Bindings) -> FShaderOperationResult
 	{
+		if (!Bindings.empty() && Bindings.size() != Entries.size())
+		{
+			Reset();
+			return std::unexpected("Incomplete shader map bindings");
+		}
+		size_t BindingIndex = 0;
 		FShaderOperationResult Result;
 		for (const auto& Entry : Entries)
 		{
@@ -175,8 +188,21 @@ namespace Durin
 				Reset();
 				return std::unexpected(std::format("Duplicate shader key for '{}'.", ShaderType->GetName()));
 			}
+			FShaderParameterBindings Resolved;
+			if (ShaderType->GetCategory() == EShaderTypeCategory::Ordinary || ShaderType->GetCategory() == EShaderTypeCategory::Global)
+			{
+				const FShaderBindingContent Empty{};
+				auto Bound = ShaderType->ResolveParameters(Bindings.empty() ? Empty : Bindings[BindingIndex]);
+				if (!Bound)
+				{
+					Reset();
+					return std::unexpected(std::format("{}: {}", ShaderType->GetName(), Bound.error()));
+				}
+				Resolved = std::move(*Bound);
+			}
+			++BindingIndex;
 			auto Shader = ShaderType->CreateShaderInstance(*this, ShaderIndex,
-				Entry.Key.PermutationId, Entry.Key.Factory, Outputs.empty() ? nullptr : &Outputs[ShaderIndex]);
+				Entry.Key.PermutationId, Entry.Key.Factory, std::move(Resolved));
 			if (!Shader)
 			{
 				Reset();

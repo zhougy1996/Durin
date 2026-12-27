@@ -98,27 +98,26 @@ namespace Durin::ShaderFormat
 	}
 
 
-	auto BuildMetalBindingMap(EShaderFrequency Frequency,
-		std::span<const FShaderResourceBinding> Bindings)
+	auto BuildMetalBindingMap(EShaderFrequency Frequency, std::span<const FShaderDescriptor> Bindings)
 		-> std::optional<FMetalBindingMap>
 	{
 		if (Frequency != EShaderFrequency::Vertex
 			&& Frequency != EShaderFrequency::Fragment
 			&& Frequency != EShaderFrequency::Compute)
 			return std::nullopt;
-		std::vector<const FShaderResourceBinding*> Reflected;
-		Reflected.reserve(Bindings.size());
-		for (const auto& Binding : Bindings) Reflected.push_back(&Binding);
-		std::ranges::sort(Reflected, {}, [](const auto* Binding) {
+		std::vector<const FShaderDescriptor*> Descriptors;
+		Descriptors.reserve(Bindings.size());
+		for (const auto& Binding : Bindings) Descriptors.push_back(&Binding);
+		std::ranges::sort(Descriptors, {}, [](const auto* Binding) {
 			return std::pair{Binding->SetIndex, Binding->BindingIndex};
 		});
 		FMetalBindingMap Result;
-		Result.Bindings.reserve(Reflected.size());
+		Result.Bindings.reserve(Descriptors.size());
 		uint32 NextBuffer = Frequency == EShaderFrequency::Vertex
 			? FirstMetalVertexResourceBuffer : 0;
 		uint32 NextTexture = 0;
 		uint32 NextSampler = 0;
-		for (const auto* Source : Reflected)
+		for (const auto* Source : Descriptors)
 		{
 			const auto& Binding = *Source;
 			if (Binding.ArraySize == 0 || Binding.SetIndex > 65535

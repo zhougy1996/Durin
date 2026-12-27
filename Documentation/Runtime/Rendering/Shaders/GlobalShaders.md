@@ -9,7 +9,7 @@ Last reviewed: 2026-12-28
 ## Category and Ownership
 
 `FGlobalShader` is the fixed, non-Material shader category. Its
-`FGlobalShaderType` reuses the ordinary compiler, reflection, parameter
+`FGlobalShaderType` reuses the ordinary compiler, binding content, parameter
 metadata, shader-map resource code, and lazy RHI shader implementation.
 Material programs use the sibling `FMaterialShader` category. Mesh passes
 select `FMeshMaterialShader` instances by type and permutation within a
@@ -55,9 +55,10 @@ shader can have different bindings. Compute uses its own shader.
 EditorGrid, Gizmo and
 SimpleElement programs are eligible only in editor profiles. In Authored mode
 set construction asks ShaderBuild for a complete output. In Cooked mode the
-same typed construction consumes ordered metadata from the qualified
-`DSLB` library. Parameter binding, lazy RHI creation,
-and atomic publication are shared after that data selection.
+same typed construction consumes ordered bound content from the qualified
+`DSLB` library. Material package entries use the same portable binding codec.
+Both paths resolve registered target offsets before publication
+and create RHI shaders on demand.
 
 Registered direct, prepared and Cook requests apply the same
 [parameter allocation policy](ShaderParameters.md#registered-parameter-layouts).
@@ -69,15 +70,18 @@ remain excluded from Game inventory; cooked initialization performs the same
 admission and layout construction without source compilation.
 
 Compiled stages retain immutable code and opaque, versioned target metadata.
-ShaderFormat validates reflected bindings directly and owns the Metal metadata
+ShaderFormat validates physical descriptors and owns the Metal metadata
 codec. ShaderBuild assigns stage spaces during compilation. RenderCore
 allocates no native slots.
-DSHD v15, shared compiler output v16, and DSLB v18 preserve those bytes.
+DSHD v16, shared compiler output v17, and DSLB v20 preserve those bytes.
+Cook binds each registered type against its immutable compiler output.
+Game loads the ordered binding content and resolves target offsets before
+publishing the set. Device bytecode remains independently addressable.
 ShaderFormat publishes complete identity for the final compiler output and
 verifies it when external data is read. The identity covers target
-settings, format version, stage/group size, binary entry point, code, logical
-reflection (including static uniform slots, resource indices, shapes and
-constant layouts), and execution metadata. `FShaderCode::GetCodeHash()` remains the separately
+settings, format version, stage/group size, binary entry point, code digest,
+physical descriptors, static uniform assignments, shape, constant layout
+digests and platform metadata. `FShaderCode::GetCodeHash()` remains the separately
 checked code-only hash. Obsolete cache values miss; incompatible cooked libraries
 require recooking. Material cooked payload/family schema v28 uses the same opaque
 metadata and shader validation rather than serializing Metal fields itself.

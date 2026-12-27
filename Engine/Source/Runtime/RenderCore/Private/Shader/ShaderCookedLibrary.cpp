@@ -127,6 +127,17 @@ namespace Durin
 			return Builder.Finalize();
 		}
 
+		auto WriteHash(FBinaryWriter& Writer, const FXxHash128& Hash) -> void
+		{
+			Writer.WriteU64(Hash.HashLow);
+			Writer.WriteU64(Hash.HashHigh);
+		}
+
+		auto ReadHash(FBinaryReader& Reader, FXxHash128& Hash) -> bool
+		{
+			return Reader.ReadU64(Hash.HashLow) && Reader.ReadU64(Hash.HashHigh);
+		}
+
 		auto MakeCompileOptions(
 			const FShaderRuntimeRequest& Request) -> FShaderCompileOptions
 		{
@@ -139,17 +150,6 @@ namespace Durin
 				OutOptions.Frequencies.push_back(Member.Frequency);
 			}
 			return OutOptions;
-		}
-
-		auto WriteHash(FBinaryWriter& Writer, const FXxHash128& Hash) -> void
-		{
-			Writer.WriteU64(Hash.HashLow);
-			Writer.WriteU64(Hash.HashHigh);
-		}
-
-		auto ReadHash(FBinaryReader& Reader, FXxHash128& Hash) -> bool
-		{
-			return Reader.ReadU64(Hash.HashLow) && Reader.ReadU64(Hash.HashHigh);
 		}
 	}
 
@@ -499,7 +499,25 @@ namespace Durin
 			{
 				return Result;
 			}
-			Item.Payload = FSharedByteBuffer::Take(std::move(Payload));
+			if (Record.Types.size() != Record.Request.Members.size())
+				return std::unexpected("Invalid cooked shader owner count");
+			FBinaryWriter Writer;
+			Writer.WriteU32(FShaderBindingContent::Version);
+			Writer.WriteU32(uint32(Record.Request.Members.size()));
+			for (uint32 Index = 0; Index < Record.Request.Members.size(); ++Index)
+			{
+				const auto& Member = Record.Request.Members[Index];
+				const auto* Type = Record.Types[Index];
+				if (!Type || Private::MakeShaderRuntimeRequestMember(*Type) != Member)
+					return std::unexpected("Cooked shader owner does not match request");
+				auto Bound = Type->BindParameters(Record.Output.CompiledShaders[Index]);
+				if (!Bound) return std::unexpected(std::format("{}: {}", Member.TypeName, Bound.error()));
+				Writer.WriteU32(Index);
+				Bound->Write(Writer);
+			}
+			Writer.WriteBytes(Payload);
+			if (Writer.HasError()) return std::unexpected("Cooked shader content exceeds payload limit");
+			Item.Payload = FSharedByteBuffer::Take(Writer.TakeBytes());
 			Item.ProductionIdentity = Record.ProductionIdentity;
 			Item.PayloadDigest = FXxHash128::HashBuffer(Item.Payload);
 			Item.Size = Item.Payload.size();
@@ -728,9 +746,9 @@ namespace Durin
 		return {};
 	}
 
-	auto FShaderCookedLibrary::LoadMetadata(const FShaderRuntimeRequest& Request, std::vector<FShaderCode>& OutStages) const -> FShaderOperationResult
+	auto FShaderCookedLibrary::LoadContent(const FShaderRuntimeRequest& Request, FCookedShaderMapContent& OutContent) const -> FShaderOperationResult
 	{
-		OutStages.clear();
+		OutContent = {};
 		if (!State) return std::unexpected(std::string("Shader library is not open."));
 		FXxHash128 Identity;
 		if (auto Result = BuildShaderRuntimeRequestIdentity(Request, Identity); !Result)
@@ -744,7 +762,35 @@ namespace Durin
 		if (Payload.IsEmpty())
 			return std::unexpected(std::move(Error));
 		auto Options = MakeCompileOptions(Request);
-		return ShaderCompiledOutput::DecodeMetadata(Payload, Options, OutStages);
+		FBinaryReader Reader(Payload.GetBytes());
+		uint32 Version, Count;
+		if (!Reader.ReadU32(Version) || Version != FShaderBindingContent::Version
+			|| !Reader.ReadU32(Count) || Count != Request.Members.size())
+			return std::unexpected("Incompatible shader map content");
+		FCookedShaderMapContent Candidate;
+		Candidate.Bindings.resize(Count);
+		for (uint32 Index = 0; Index < Count; ++Index)
+		{
+			uint32 Resource;
+			if (!Reader.ReadU32(Resource) || Resource != Index)
+				return std::unexpected("Invalid cooked shader resource index");
+			auto Content = FShaderBindingContent::Read(Reader, Request.Members[Index].ParameterSchemaIdentity);
+			if (!Content) return std::unexpected(Content.error());
+			Candidate.Bindings[Index] = std::move(*Content);
+		}
+		if (auto Result = ShaderCompiledOutput::DecodeMetadata(Payload.GetBytes().last(Reader.GetRemainingBytes()),
+			Options, Candidate.Stages); !Result) return Result;
+		for (uint32 Index = 0; Index < Count; ++Index)
+		{
+			const auto& Stage = Candidate.Stages[Index];
+			if (!ContainsShaderCode(Stage.GetCodeHash())) return std::unexpected("Missing cooked stage code");
+			const auto& Content = Candidate.Bindings[Index];
+			if (Content.SchemaIdentity.IsZero()) continue;
+			if (auto Matched = Content.MatchDescriptors(Stage->Descriptors); !Matched)
+				return std::unexpected(Matched.error());
+		}
+		OutContent = std::move(Candidate);
+		return {};
 	}
 
 	auto FShaderCookedLibrary::LoadShaderCode(FXxHash128 Hash, std::string* OutError) const -> FSharedByteBuffer

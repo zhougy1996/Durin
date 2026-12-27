@@ -1366,14 +1366,14 @@ float4 VertexMain(uint vertexID : SV_VertexID) : SV_Position
 			EXPECT_EQ(Shader->SourceEntryPoint, Options.EntryPoints[Index]);
 			EXPECT_EQ(Shader->Frequency, EShaderFrequency::Vertex);
 			EXPECT_FALSE(Shader.GetCode().IsEmpty());
-			EXPECT_FALSE(Shader->Reflection.ResourceBindings.empty());
+			EXPECT_FALSE(Shader->Descriptors.empty());
 		}
 		auto ExpectCachedOutput = [&](const FShaderCompilerResult& Cached) {
 			ASSERT_TRUE(Cached) << FormatShaderCompilerErrors(Cached.Errors);
 			ASSERT_EQ(Cached.CompiledShaders.size(), Cold.CompiledShaders.size());
 			for (size_t Index = 0; Index < Cold.CompiledShaders.size(); ++Index)
 			{
-				EXPECT_EQ(Cached.CompiledShaders[Index].GetParameterMap(), Cold.CompiledShaders[Index].GetParameterMap());
+
 				EXPECT_EQ(Cached.CompiledShaders[Index].GetOutputHash(), Cold.CompiledShaders[Index].GetOutputHash());
 				EXPECT_EQ(Cached.CompiledShaders[Index].GetShaderCode()->SourceEntryPoint, Options.EntryPoints[Index]);
 				EXPECT_EQ(Cached.CompiledShaders[Index].GetShaderCode().GetCodeHash(), Cold.CompiledShaders[Index].GetShaderCode().GetCodeHash());

@@ -193,11 +193,11 @@ namespace Durin
 		auto Library = State.Library;
 		auto Request = *Found;
 		Lock.unlock();
-		std::vector<FShaderCode> Stages;
-		if (auto Result = Library.LoadMetadata(Request, Stages); !Result) return Result;
+		FCookedShaderMapContent Content;
+		if (auto Result = Library.LoadContent(Request, Content); !Result) return Result;
 		std::vector<FShaderMapEntry> Entries;
 		for (auto* Type : ShaderTypes) Entries.push_back({{Type}, static_cast<uint32>(Entries.size())});
-		return Map.InitializeSharedContent(Entries, std::move(Stages), Library);
+		return Map.InitializeSharedContent(Entries, std::move(Content.Stages), Library, Content.Bindings);
 	}
 
 }

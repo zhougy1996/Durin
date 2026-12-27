@@ -43,22 +43,6 @@ namespace Durin
 
 	enum class EShaderTypeCategory : uint8 { Ordinary, Global, Material, MeshMaterial };
 
-	// Member indices are ranks of qualified paths within the matching canonical schema.
-	struct FShaderBindingContent
-	{
-		struct FMember
-		{
-			uint32 MemberIndex;
-			EShaderParameterType Type;
-			uint32 SetIndex;
-			uint32 BindingIndex;
-			uint32 ArraySize;
-			auto operator==(const FMember&) const -> bool = default;
-		};
-		FXxHash128 SchemaIdentity;
-		std::vector<FMember> Members;
-	};
-
 	// Registers a shader class's source, entry point, stage, and construction hooks.
 	class FShaderType
 	{
@@ -114,10 +98,8 @@ namespace Durin
 
 	private:
 		friend class FShaderMapBase;
-		auto BindParameters(const FShaderParameterMap& Map, const FShaderReflectionData& Facts) const
-			-> std::expected<FShaderBindingContent, std::string>;
 		auto CreateShaderInstance(FShaderMapBase& ShaderMap, uint32 ResourceIndex, uint32 PermutationId,
-			const FVertexFactoryType* FactoryType, const FShaderCompilerOutput* Output) const
+			const FVertexFactoryType* FactoryType, FShaderParameterBindings Bindings) const
 			-> std::expected<std::unique_ptr<FShader>, std::string>;
 		const FVertexFactoryType* BoundFactory = nullptr;
 		std::unique_ptr<const FRegisteredShaderParameters> ParameterLayout;
@@ -639,7 +621,8 @@ namespace Durin
 		RENDERCORE_API auto InitializeContent(std::span<const FShaderMapEntry> Entries,
 			std::vector<FShaderCode> Stages, const FShaderTargetIdentity& Target) -> FShaderOperationResult;
 		RENDERCORE_API auto InitializeSharedContent(std::span<const FShaderMapEntry> Entries,
-			std::vector<FShaderCode> Stages, const FShaderCookedLibrary& Library) -> FShaderOperationResult;
+			std::vector<FShaderCode> Stages, const FShaderCookedLibrary& Library,
+			std::span<const FShaderBindingContent> Bindings = {}) -> FShaderOperationResult;
 		auto GetContent(const FVertexFactoryType* Factory) const -> const FShaderMapContent*
 		{
 			if (!Factory) return &Content;
@@ -652,7 +635,7 @@ namespace Durin
 
 	private:
 		auto CreateShaders(std::span<const FShaderMapEntry> Entries,
-			std::span<const FShaderCompilerOutput> Outputs = {}) -> FShaderOperationResult;
+			std::span<const FShaderBindingContent> Bindings = {}) -> FShaderOperationResult;
 		std::shared_ptr<FShaderMapResource> Resource;
 		FShaderMapContent Content;
 		std::map<const FVertexFactoryType*, FShaderMapContent> MeshShaderMaps;

@@ -107,9 +107,9 @@ namespace Durin
 			static auto GetMaterialCompilationDescription() -> FMaterialShaderEntryDescriptor
 			{ return {.Entry = EMaterialShaderEntry::PostProcess,
 				.GetRequiredProperties = MaterialShaderInputs::PostProcess, .Domain = EMaterialDomain::PostProcess,
-				.PassSource = "Material/PostProcessPass"}; }
+				.PassSource = "Material/PostProcessPass",
+				.ResolvePassProvider = &FMaterialSceneTexturePassParameters::ResolveProvider}; }
 			BEGIN_SHADER_PARAMETERS(FPostProcessMaterialShader)
-				MATERIAL_PARAMETER(Material, Material, ConstantBuffer<MaterialUniform>, UniformBuffer, true, Draw);
 				MATERIAL_PARAMETER(View, MaterialView, ConstantBuffer<MaterialViewUniform>, UniformBuffer, true, Pass);
 #include "Material/SceneTexturesParameters.inl"
 			END_SHADER_PARAMETERS();
@@ -292,6 +292,7 @@ namespace Durin::PostProcess
 		if (!Uniform.Buffer) return {};
 		const auto& Layout = Pixel.GetShader()->GetMaterialBindingLayout();
 		if (!Layout.IsValid()) return {};
+		MaterialDraw->Layout = &Layout;
 
 		const auto ViewBuffer = PrepareDirectViewUniform(Commands, View);
 		if (!ViewBuffer.Buffer) return {};

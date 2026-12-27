@@ -5,13 +5,13 @@
 #include "RHIDefinitions.h"
 #include "EngineAPI.h"
 #include "Hash/XxHash.h"
-#include "Materials/MaterialBindingSchema.h"
 #include "Materials/MaterialCompiledLayout.h"
 #include "Materials/MaterialPreshader.h"
 #include "Materials/MaterialProgramTypes.h"
 #include "Materials/MaterialTypes.h"
 #include "RHIFeatureLevel.h"
 #include "ShaderCore.h"
+#include "Shader/ShaderParameterMap.h"
 #include "Shader/ShaderDiagnostics.h"
 #include "Shader/MaterialShaderIdentity.h"
 
@@ -74,7 +74,7 @@ namespace Durin
 		bool bRequired = true;
 		auto operator==(const FMaterialSceneTextureRequirement&) const -> bool = default;
 	};
-	// Conservative evaluation closure; reflection may remove, but never add, reads.
+	// Optimization may remove reads from this conservative evaluation closure.
 	struct FMaterialEntryRequirements
 	{
 		std::vector<FGuid> AttributeIDs;
@@ -108,9 +108,7 @@ namespace Durin
 		FMaterialShaderPermutationIdentity Shader;
 		std::optional<FMaterialMeshPermutation> Mesh;
 		FMaterialEntryRequirements Requirements;
-		std::vector<FMaterialShaderBinding> Bindings;
-		FXxHash128 ParameterSchemaIdentity{};
-		FXxHash128 ParameterMapIdentity{};
+		FShaderBindingContent Content;
 		auto MatchesVariant(const FMaterialShaderVariant& Variant) const -> bool
 		{
 			return Shader.ShaderType == Variant.ShaderType && Shader.PermutationId == Variant.PermutationId
@@ -192,13 +190,10 @@ namespace Durin
 	ENGINE_API auto SelectMaterialShaderEntries(const FMaterialStaticProperties& Properties, EMaterialDomain Domain,
 		const FMaterialShaderSelectionContext& Context) -> FMaterialShaderEntrySet;
 
-	using FMaterialMeshPartitions = std::map<FMaterialShaderVariant, std::vector<const FVertexFactoryType*>>;
-
 	struct FMaterialCompilationOutput
 	{
 		// Schemas only. Paths and defaults belong to each requesting material.
 		std::vector<FMaterialParameterCollectionLayout> CollectionLayouts;
-		uint32 BindingSchemaVersion = MaterialBindingSchemaVersion;
 		EMaterialQualityLevel Quality = EMaterialQualityLevel::High;
 		ERHIFeatureLevel FeatureLevel = ERHIFeatureLevel::SM5;
 		bool bIncludeEditorPasses = true;
@@ -215,7 +210,8 @@ namespace Durin
 	struct FMaterialCompiledShader
 	{
 		FShaderCode Stage;
-		FMaterialShaderVariant Variant;
+		// Shared fragment instances refer to the canonical vertex resource for each factory.
+		std::vector<uint32> FactorySlots;
 	};
 
 	// Only these fields cross the publication boundary.
@@ -261,8 +257,9 @@ namespace Durin
 		// Pass processors supply their selected shader type. Shared vertex entries serve multiple passes.
 		auto FindCompiledShader(const FMaterialShaderVariant& Variant) const -> const FMaterialCompiledShader*
 		{
-			const auto It = std::ranges::find(CompiledShaders, Variant, &FMaterialCompiledShader::Variant);
-			return It == CompiledShaders.end() ? nullptr : &*It;
+			for (size_t I = 0; I < CompiledShaders.size(); ++I)
+				if (CompilationOutput.Entries[I].MatchesVariant(Variant)) return &CompiledShaders[I];
+			return nullptr;
 		}
 		ENGINE_API auto TryGetShaders(const FMaterialShaderTypes& Types, const FVertexFactoryType* Factory,
 			FMaterialShaders& Out) const -> bool;
@@ -317,12 +314,10 @@ namespace Durin
 #endif
 	private:
 		friend struct FMaterialCookedMapCodec;
-		auto FinalizeContent(const FMaterialMeshPartitions* SelectedPartitions, const FShaderCookedLibrary* Library = nullptr)
+		auto BuildShaderContent(const FShaderCookedLibrary* Library)
 			-> FShaderOperationResult;
 	};
 
-	[[nodiscard]] ENGINE_API auto ValidateMaterialShaderMap(
-		const FMaterialShaderMap& Result) -> FMaterialLayoutValidationResult;
 }
 
 template<>

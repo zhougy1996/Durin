@@ -352,8 +352,8 @@ namespace Durin
 			uint64 Capacity, uint64 Offset, uint64 Size) const
 		{
 			RHI_VALIDATION_CHECKF(Offset <= Capacity && Size && Size <= Capacity - Offset && Size >= Slot.MinimumSize,
-				"SetShaderParameters invalid uniform range pass={} uniform={} set={} binding={} element={} offset={} required={} provided={} capacity={}",
-				PassName.ToString(), Slot.UniformName, Slot.SetIndex, Slot.BindingIndex, Element, Offset, Slot.MinimumSize, Size, Capacity);
+				"SetShaderParameters invalid uniform range pass={} set={} binding={} element={} offset={} required={} provided={} capacity={}",
+				PassName.ToString(), Slot.SetIndex, Slot.BindingIndex, Element, Offset, Slot.MinimumSize, Size, Capacity);
 		}
 
 		void ValidateIndirect(FRHIBuffer* Buffer, uint64 Offset, uint32 Size)

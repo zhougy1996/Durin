@@ -124,16 +124,14 @@ namespace Durin
 			if (Entry.Mesh) Size += Entry.Mesh->VertexFactoryType.capacity();
 			Size += (Q.AttributeIDs.capacity() + Q.CollectionIDs.capacity()) * sizeof(FGuid)
 				+ Q.ResourceIndices.capacity() * sizeof(uint16) + Q.SceneTextures.capacity() * sizeof(FMaterialSceneTextureRequirement)
-				+ Q.Interpolators.capacity() * sizeof(FMaterialValueSemantics) + Entry.Bindings.capacity() * sizeof(FMaterialShaderBinding);
-			for (const auto& Binding : Entry.Bindings)
-				Size += Binding.Name.capacity() + Binding.QualifiedName.capacity() + Binding.OwnerName.capacity();
+				+ Q.Interpolators.capacity() * sizeof(FMaterialValueSemantics) + Entry.Content.Members.capacity() * sizeof(FShaderBindingContent::FMember);
 		}
 #if DURIN_WITH_EDITOR
 		for (const auto& Dependency : Dependencies) Size += sizeof(Dependency) + Dependency.VirtualPath.capacity();
 #endif
 		for (const auto& Shader : CompiledShaders)
 		{
-			Size += Shader.Variant.ShaderType.capacity() + Shader.Variant.VertexFactoryType.capacity() + Shader.Stage.GetCode().GetRetainedCapacityBytes();
+			Size += Shader.FactorySlots.capacity() * sizeof(uint32) + Shader.Stage.GetCode().GetRetainedCapacityBytes();
 			if (!ShaderContent && Shader.Stage) Size += Shader.Stage->GetRetainedSize();
 		}
 		if (ShaderContent)

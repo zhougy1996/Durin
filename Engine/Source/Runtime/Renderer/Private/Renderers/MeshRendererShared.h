@@ -39,7 +39,6 @@ namespace Durin::RendererPrivate
 				.GetRequiredProperties = MaterialShaderInputs::WorldPositionOffset, .GeometryUsage = 1, .PassUsage = 31, .VertexFactory = FStaticMeshBatchBinding::StaticType()}; }
 
 		BEGIN_SHADER_PARAMETERS(FStaticMeshVertexShader)
-				MATERIAL_PARAMETER(Material, Material, ConstantBuffer<MaterialUniform>, UniformBuffer, true, Draw);
 #include "Material/ViewParameters.inl"
 #include "Material/GPUSceneParameters.inl"
 			END_SHADER_PARAMETERS();
@@ -61,7 +60,6 @@ namespace Durin::RendererPrivate
 				.GetRequiredProperties = MaterialShaderInputs::WorldPositionOffset, .GeometryUsage = 2, .PassUsage = 31, .VertexFactory = FSplineMeshBatchBinding::StaticType()}; }
 
 		BEGIN_SHADER_PARAMETERS(FSplineMeshVertexShader)
-				MATERIAL_PARAMETER(Material, Material, ConstantBuffer<MaterialUniform>, UniformBuffer, true, Draw);
 #include "Material/ViewParameters.inl"
 #include "Material/GPUSceneParameters.inl"
 			END_SHADER_PARAMETERS();

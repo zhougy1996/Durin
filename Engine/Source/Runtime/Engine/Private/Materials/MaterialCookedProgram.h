@@ -6,7 +6,7 @@
 
 namespace Durin
 {
-	inline constexpr uint32 MaterialCookedMapSchemaVersion = 16;
+	inline constexpr uint32 MaterialCookedMapSchemaVersion = 20;
 
 	inline constexpr auto MaterialCookedConfigurations = [] {
 		std::array<std::pair<ERHIFeatureLevel, EMaterialQualityLevel>, MaterialSupportedConfigurationCount> Keys{};

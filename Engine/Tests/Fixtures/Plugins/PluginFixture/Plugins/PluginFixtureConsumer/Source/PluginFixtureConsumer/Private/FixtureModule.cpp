@@ -38,8 +38,9 @@ namespace Durin
                 const auto Opened = FShaderCookedLibrary::Open(std::filesystem::path(RuntimePathBinding("Cook")) / ShaderCookedLibraryRelativePath,
                     EShaderTargetPlatform::Win64, EShaderTargetProfile::Game, Requests, Library);
                 if (!Opened) throw std::runtime_error(Opened.error());
-                std::vector<FShaderCode> Stages;
-                if (!Library.LoadMetadata(*Found, Stages) || Stages.empty())
+                FCookedShaderMapContent Content;
+                auto& Stages = Content.Stages;
+                if (!Library.LoadContent(*Found, Content) || Stages.empty())
                     throw std::runtime_error("Cooked native plugin Shader metadata could not load");
                 for (const auto& Stage : Stages)
                     if (Library.LoadShaderCode(Stage.GetCodeHash()).IsEmpty())

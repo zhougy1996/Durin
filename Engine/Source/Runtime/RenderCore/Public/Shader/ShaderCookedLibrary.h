@@ -11,7 +11,7 @@
 namespace Durin
 {
 	class FShaderType;
-	inline constexpr uint32 ShaderCookedLibrarySchemaVersion = 18;
+	inline constexpr uint32 ShaderCookedLibrarySchemaVersion = 20;
 	inline constexpr std::string_view ShaderCookedLibraryRelativePath =
 		"Shaders/ShaderLibrary.dslb";
 
@@ -125,6 +125,13 @@ namespace Durin
 		FShaderRuntimeRequest Request;
 		FXxHash128 ProductionIdentity;
 		FShaderCompilerResult Output;
+		std::vector<const FShaderType*> Types;
+	};
+
+	struct FCookedShaderMapContent
+	{
+		std::vector<FShaderCode> Stages;
+		std::vector<FShaderBindingContent> Bindings;
 	};
 
 	using FMaterialShaderCodeTable = std::map<FXxHash128, FSharedByteBuffer>;
@@ -148,7 +155,7 @@ namespace Durin
 			FShaderCookedLibrary& OutLibrary) -> FShaderOperationResult;
 		RENDERCORE_API auto ContainsShaderCode(FXxHash128 Hash) const -> bool;
 		RENDERCORE_API auto LoadShaderCode(FXxHash128 Hash, std::string* OutError = nullptr) const -> FSharedByteBuffer;
-		RENDERCORE_API auto LoadMetadata(const FShaderRuntimeRequest& Request, std::vector<FShaderCode>& OutStages) const -> FShaderOperationResult;
+		RENDERCORE_API auto LoadContent(const FShaderRuntimeRequest& Request, FCookedShaderMapContent& OutContent) const -> FShaderOperationResult;
 		[[nodiscard]] auto IsOpen() const -> bool { return State != nullptr; }
 
 	private:

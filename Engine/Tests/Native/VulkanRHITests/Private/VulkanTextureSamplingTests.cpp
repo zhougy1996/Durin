@@ -1131,10 +1131,10 @@ namespace Durin
 
 	static auto ReflectedSlot(const FShaderCompilerResult& Compiled, size_t Index, std::string_view Name)
 	{
-		const auto& Bindings = Compiled.CompiledShaders[Index].GetShaderCode()->Reflection.ResourceBindings;
-		const auto It = std::ranges::find(Bindings, Name, &FShaderResourceBinding::Name);
-		require(It != Bindings.end() && It->SetIndex == 0);
-		return It->BindingIndex;
+		const auto& Bindings = Compiled.CompiledShaders[Index].GetParameterMap();
+		const auto It = Bindings.FindParameterAllocation(Name);
+		require(It != nullptr && It->SetIndex == 0);
+		return It->BaseIndex;
 	}
 
 	TEST_F(FVulkanThreadedTextureSamplingTests, DiscardUpdatesBoundBuffersAndTypedWritesSurviveReadback)
@@ -1337,7 +1337,7 @@ namespace Durin
 				EBufferUsageFlags::Dynamic | EBufferUsageFlags::CPUWriteDiscard | EBufferUsageFlags::FormattedBuffer | EBufferUsageFlags::SourceCopy));
 			auto View = Cmd.CreateShaderResourceView(Buffer, FRHIViewDesc::CreateBufferSRV()
 				.SetType(FRHIViewDesc::EBufferType::Typed).SetFormat(EPixelFormat::RGBA8_UNORM));
-			const auto& Slot = PS->Reflection.ResourceBindings.at(0);
+			const auto& Slot = PS->Descriptors.at(0);
 			std::array<FTextureRHIRef, 2> Targets;
 			for (uint32 I = 0; I < Targets.size(); ++I)
 			{
