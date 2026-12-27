@@ -70,17 +70,6 @@ def resolve_cmake_executable(command: str, environment: Mapping[str, str]) -> st
     return str(Path(executable).resolve())
 
 
-def find_macos_vulkan_environment_script(
-    environment: Mapping[str, str],
-) -> Path | None:
-    sdk_value = environment.get("VULKAN_SDK", "").strip()
-    if not sdk_value:
-        return None
-    sdk = Path(sdk_value).expanduser().resolve()
-    candidate = sdk.parent / "setup-env.sh" if sdk.name == "macOS" else sdk / "setup-env.sh"
-    return candidate if candidate.is_file() else None
-
-
 def select_toolchain(
     repository_root: Path | None = None,
     *,
@@ -109,7 +98,6 @@ def select_toolchain(
         environment = capture_windows_environment(script, arguments)
         environment["VSLANG"] = "1033"
     elif sys.platform == "darwin":
-        script = script or find_macos_vulkan_environment_script(os.environ)
         arguments = tuple(
             environment_arguments
             if environment_arguments is not None

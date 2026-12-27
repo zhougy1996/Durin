@@ -11,8 +11,8 @@ Completed:
 
 Stages 0–2 are implemented. macOS now selects Metal for Editor, Game and
 headless devices. Win64 retains Vulkan. Interactive Cocoa and fresh Win64
-acceptance remain outstanding. Stage 3 owns SDK discovery, the remaining
-Game loader copy rule and clean delivery verification.
+acceptance remain outstanding. Stage 3 source changes are in place.
+Migration of shared machine settings and clean delivery verification are deferred.
 
 The [Stage 7J baseline](MetalRHIArchitectureAlignment.md#stage-7j-swiftshader-baseline)
 reproduced the same SwiftShader failures before and after the shared RHI
@@ -267,22 +267,35 @@ creation still require Windows validation.
 
 ### Stage 3: Remove SDK, build and delivery dependencies
 
-- [ ] Exclude VulkanRHI from macOS module generation and the build graph,
+- [x] Exclude VulkanRHI from macOS module generation and the build graph,
   including transitive runtime edges. Preserve its global project identity
   for Win64. Check generated module manifests and the test registry,
   not just `RHI.dmodule`.
 - [ ] Remove macOS `GLFW_INCLUDE_VULKAN` and `ApplicationCore` linkage to
   `Vulkan::Vulkan`. Restrict Vulkan discovery in `CMake/Config/Toolchains.cmake`
   to supported consumers. Remove remaining include, PCH and link leakage.
-- [ ] Delete the Apple Game loader staging include and `MacOSGame.cmake`,
+- [x] Delete the Apple Game loader staging include and `MacOSGame.cmake`,
   its thinning and copy rules, loader-specific export declarations and
   unreferenced license payload. Preserve general export and third-party
-  licensing rules. Verify fresh packages and upgrades from old outputs.
-- [ ] Remove macOS Vulkan checks and SDK script discovery in DevTool
+  licensing rules.
+- [ ] Verify fresh packages and upgrades from old outputs.
+- [x] Remove macOS Vulkan checks and SDK script discovery in DevTool
   bootstrap, local configuration defaults and setup tests. Keep Windows
   preflight intact. Migrate any required tools in `metal_routes.py` to
-  project-owned dependencies or delete unused probes. Update README,
+  project-owned dependencies or delete unused probes.
+- [ ] Update README,
   setup, worktree and build guidance in this stage.
+
+The Stage 2 Debug module maps and registries established the platform
+split. Stage 3 limits SDK discovery to Windows, removes the Game loader
+and license declarations and deletes the unused shader probe. DevTool
+bootstrap and toolchain tests passed 66 cases on macOS. Visual Studio
+discovery requires Windows. The CMake toolchain script passed with
+Vulkan package discovery disabled.
+
+Full SDK-free setup, builds, Cook, export and stale output cleanup remain
+pending. The shared local configuration still names the SDK setup script.
+Leave it unchanged until migration is coordinated across worktrees.
 
 Exit with fresh macOS setup, worktree preparation, configure, builds,
 shader compilation, Cook and Game export on a host without Vulkan installed.

@@ -132,41 +132,6 @@ def check_windows_vulkan_sdk(environment: Mapping[str, str]) -> str | None:
     return None
 
 
-def check_macos_vulkan_sdk(environment: Mapping[str, str]) -> str | None:
-    sdk_value = environment.get("VULKAN_SDK", os.environ.get("VULKAN_SDK", ""))
-    if not sdk_value:
-        return (
-            "VULKAN_SDK is not set. Source the selected LunarG macOS SDK "
-            "setup-env.sh in this terminal, then rerun DevTool setup."
-        )
-    sdk = Path(sdk_value)
-    required = [
-        ("Vulkan header", (sdk / "include/vulkan/vulkan.h",)),
-        ("VMA header", (sdk / "include/vma/vk_mem_alloc.h",)),
-        ("Vulkan loader", (sdk / "lib/libvulkan.dylib",)),
-        ("MoltenVK library", (sdk / "lib/libMoltenVK.dylib",)),
-        ("MoltenVK ICD manifest", (sdk / "share/vulkan/icd.d/MoltenVK_icd.json",)),
-    ]
-    missing = [
-        f"{label} ({' or '.join(path.as_posix() for path in candidates)})"
-        for label, candidates in required
-        if not any(path.is_file() for path in candidates)
-    ]
-    if missing:
-        return "The macOS Vulkan SDK is incomplete; missing: " + ", ".join(missing) + "."
-    return None
-
-
-def check_vulkan_sdk(
-    environment: Mapping[str, str],
-    *,
-    current_platform: str | None = None,
-) -> str | None:
-    if (current_platform or sys.platform) == "darwin":
-        return check_macos_vulkan_sdk(environment)
-    return check_windows_vulkan_sdk(environment)
-
-
 def check_macos_architecture(machine: str | None = None) -> str | None:
     detected = (machine or platform.machine()).lower()
     if detected == "arm64":
@@ -338,11 +303,9 @@ def collect_errors(
             errors.append(clang_error)
     if not toolchain_checked:
         errors.extend(toolchain_errors(repository, selected, current_platform=platform_name))
-    if vulkan_error := check_vulkan_sdk(
-        toolchain_environment,
-        current_platform=platform_name,
-    ):
-        errors.append(vulkan_error)
+    if platform_name == "win32":
+        if vulkan_error := check_windows_vulkan_sdk(toolchain_environment):
+            errors.append(vulkan_error)
     return errors
 
 

@@ -138,7 +138,7 @@ def select_windows_toolchain(
         arguments = tuple(configured_arguments) if configured_arguments and (configured_script is None or script == configured_script) else DEFAULT_ENVIRONMENT_ARGUMENTS
         environment = capture_windows_environment(script, arguments)
         environment["VSLANG"] = "1033"
-        if errors := compiler_environment_errors(environment):
+        if errors := compiler_environment_errors(environment, current_platform="win32"):
             raise PreflightError("\n".join(errors))
         return script, tuple(arguments), environment
 
