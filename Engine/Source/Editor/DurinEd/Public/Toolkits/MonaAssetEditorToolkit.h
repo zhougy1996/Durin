@@ -15,10 +15,11 @@ namespace Durin
 		std::shared_ptr<MWidget> Toolbar;
 		std::shared_ptr<MWidget> Preview;
 		std::shared_ptr<MWidget> DocumentStatus;
+		std::shared_ptr<MWidget> Inspector;
 	};
 
 	// Shared native presentation. Asset ownership and close admission remain in FAssetEditorToolkit.
-	class DURINED_API FMonaAssetEditorToolkit : public FBaseAssetToolkit
+	class DURINED_API FMonaAssetEditorToolkit : public FAssetEditorToolkit
 	{
 	public:
 		auto OnClose() -> void override;

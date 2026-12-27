@@ -39,7 +39,7 @@ namespace Durin::LevelEditor
 	struct FLevelEditorContext;
 
 	// Hosts the active level, panels, play controls, and project settings.
-	class FLevelEditorToolkit final : public FBaseAssetToolkit, public ILevelEditor, public IRetainedWorkspace
+	class FLevelEditorToolkit final : public FAssetEditorToolkit, public ILevelEditor, public IRetainedWorkspace
 	{
 	public:
 		FLevelEditorToolkit(std::shared_ptr<FLevelEditorWorkspaceSettings> InWorkspaceSettings,

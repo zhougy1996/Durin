@@ -46,6 +46,7 @@ namespace Durin::ContentBrowser::Private
 		auto NavigateToVirtual(std::string_view VirtualPath, bool bAddHistory = true) -> bool;
 		auto NavigateHistory(int32 Delta) -> bool;
 
+		auto ClearFilters() -> void;
 		auto SetSearch(std::string_view Search) -> void;
 		auto SetTypeFilter(EContentBrowserTypeFilter Filter) -> void;
 		auto SetCategoryPath(std::vector<std::string> Path) -> void;

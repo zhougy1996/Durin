@@ -4,7 +4,7 @@
 #include "DObject/ObjectLifecycle.h"
 #include "Viewport/ViewportPickingService.h"
 #include "Viewport/EditorPrimitiveDrawing.h"
-#include "MonaImGui.h"
+#include "EditorStyle.h"
 
 #include "Editor/EditorEngine.h"
 #include "Transactions/Transactor.h"
@@ -252,9 +252,10 @@ namespace Durin::LevelEditor
 		OutView.FarClipDistance = FarClip;
 		OutView.ViewFadeStart = ViewFadeStart;
 		OutView.ViewRenderDistance = ViewRenderDistance;
-		const ImVec4& GridColor = MonaImGui::GetThemeColor(MonaImGui::EUIThemeColor::ViewportText);
-		const ImVec4& AxisXColor = MonaImGui::GetThemeColor(MonaImGui::EUIThemeColor::AxisX);
-		const ImVec4& AxisYColor = MonaImGui::GetThemeColor(MonaImGui::EUIThemeColor::AxisY);
+		const auto& Style = FEditorStyle::Get().GetVisuals();
+		const auto& GridColor = Style.ViewportText;
+		const auto& AxisXColor = Style.AxisX;
+		const auto& AxisYColor = Style.AxisY;
 		OutView.EditorGrid = {
 			.bVisible = bShowGrid,
 			.Height = 0.0,
@@ -575,13 +576,13 @@ namespace Durin::LevelEditor
 
 	auto FLevelEditorViewportClient::AppendSelectionBounds(FSceneView& View) const -> void
 	{
+		const auto& Style = FEditorStyle::Get().GetVisuals();
 		for (const TObjectPtr<AActor>& ActorPtr : SelectedActors)
 		{
 			const AActor* Actor = ActorPtr.Get();
 			if (Actor == nullptr || Actor->IsHidden()) continue;
 			const bool bPrimary = Actor == PrimarySelectedActor.Get();
-			const ImVec4& ThemeColor = MonaImGui::GetThemeColor(bPrimary ? MonaImGui::EUIThemeColor::SelectionPrimary : MonaImGui::EUIThemeColor::SelectionSecondary);
-			const FVector4f Color{ThemeColor.x, ThemeColor.y, ThemeColor.z, ThemeColor.w};
+			const auto Color = bPrimary ? Style.SelectionPrimary : Style.SelectionSecondary;
 			for (const TObjectPtr<DActorComponent>& ComponentPtr : Actor->GetComponents())
 			{
 				const auto* Component = Cast<DStaticMeshComponent>(ComponentPtr.Get());
@@ -606,7 +607,8 @@ namespace Durin::LevelEditor
 			return;
 		}
 
-		if (Input.bRightMousePressed && Input.bHovered) bRightMouseNavigation = true;
+		// The image received the press. A fast drag can leave its bounds before the first sample.
+		if (Input.bRightMousePressed) bRightMouseNavigation = true;
 		if (Input.bLeftMousePressed && Input.bHovered && Input.bAlt && !TransformGizmo->IsDragging()) bOrbitNavigation = true;
 		if (Input.bMiddleMousePressed && Input.bHovered) bPanNavigation = true;
 		if (!Input.bRightMouseDown) bRightMouseNavigation = false;

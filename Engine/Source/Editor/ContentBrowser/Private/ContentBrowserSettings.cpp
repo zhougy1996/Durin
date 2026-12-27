@@ -25,16 +25,30 @@ namespace Durin::ContentBrowser
 				Node.GetView("IconSizeLocked").GetBool(false);
 			const double TreeWidth = Node.GetView("TreeWidth").GetDouble(
 				FPresentationSettings::DefaultTreeRatio);
-			Settings.TreeWidth = std::isfinite(TreeWidth)
-				? static_cast<float>(std::clamp(TreeWidth,
-					static_cast<double>(FPresentationSettings::MinimumTreeRatio),
-					static_cast<double>(FPresentationSettings::MaximumTreeRatio)))
-				: FPresentationSettings::DefaultTreeRatio;
+			// Legacy settings always wrote 0.24, even if the splitter had never moved.
+			const auto Manual = Node.GetView("ManualTreeWidth");
+			if (std::isfinite(TreeWidth) && Manual.GetBool(static_cast<float>(TreeWidth) != FPresentationSettings::DefaultTreeRatio))
+			{
+				const float Minimum = Manual.GetBool(false) ? 0.f : FPresentationSettings::MinimumTreeRatio;
+				Settings.TreeWidth = std::clamp(static_cast<float>(TreeWidth), Minimum, FPresentationSettings::MaximumTreeRatio);
+			}
 			Settings.bShowHiddenFiles =
 				Node.GetView("ShowHiddenFiles").GetBool(false);
 			Settings.LastDirectory =
 				Node.GetView("LastDirectory").GetString();
 			Settings.bSaveAssetsOnPaste = Node.GetView("SaveAssetsOnPaste").GetBool(Settings.bSaveAssetsOnPaste);
+			const auto Favorites = Node.GetView("FavoriteFolders");
+			if (Favorites.IsSequence())
+			{
+				for (size_t I = 0; I < Favorites.Num(); ++I)
+				{
+					auto Path = Favorites.GetView(I).GetString();
+					if (Path.size() < 3 || !Path.starts_with('/') || !Path.ends_with('/')
+						|| Path.contains("//") || Path.contains("/../") || Path.contains("/./") || Path.contains('\\')) continue;
+					if (!std::ranges::contains(Settings.FavoriteFolders, Path))
+						Settings.FavoriteFolders.push_back(std::move(Path));
+				}
+			}
 			return Settings;
 		}
 	}
@@ -47,10 +61,13 @@ namespace Durin::ContentBrowser
 		Root.SetChildValue("ViewMode", static_cast<int64>(Settings.ViewMode));
 		Root.SetChildValue("IconSize", static_cast<double>(Settings.IconSize));
 		Root.SetChildValue("IconSizeLocked", Settings.bIconSizeLocked);
-		Root.SetChildValue("TreeWidth", static_cast<double>(Settings.TreeWidth));
+		Root.SetChildValue("ManualTreeWidth", Settings.TreeWidth.has_value());
+		Root.SetChildValue("TreeWidth", static_cast<double>(Settings.TreeWidth.value_or(FPresentationSettings::DefaultTreeRatio)));
 		Root.SetChildValue("ShowHiddenFiles", Settings.bShowHiddenFiles);
 		Root.SetChildValue("LastDirectory", Settings.LastDirectory);
 		Root.SetChildValue("SaveAssetsOnPaste", Settings.bSaveAssetsOnPaste);
+		auto Favorites = Root.AddSequence("FavoriteFolders");
+		for (const auto& Path : Settings.FavoriteFolders) Favorites.AppendValue(Path);
 		return Document.SaveToFile(
 			FPaths::LaunchConfigsDir() + SettingsFileName);
 	}

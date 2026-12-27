@@ -20,7 +20,7 @@ namespace Durin::LevelEditor
 		auto operator=(const FWorldOutlinerHierarchy&) -> FWorldOutlinerHierarchy& = delete;
 
 		auto Refresh(DLevel* Level) -> ERefresh;
-		auto SetFilter(std::string_view Filter) -> void;
+		auto SetFilter(std::string_view Filter) -> bool;
 		auto SetExpanded(const FWorldOutlinerHierarchyModel::FKey& Key, bool Expanded) -> void { Model.SetExpanded(Key, Expanded); bRestoreExpansion = true; }
 		auto SetAllExpanded(bool Expanded) -> void { Model.SetAllExpanded(Expanded); bRestoreExpansion = true; }
 		auto GetTreeSource() -> std::shared_ptr<const FMonaTreeItemsSource>;

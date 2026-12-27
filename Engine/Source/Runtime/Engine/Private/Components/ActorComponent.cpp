@@ -22,6 +22,9 @@ namespace Durin
 	auto DActorComponent::PostInitProperties() -> void
 	{
 		Super::PostInitProperties();
+		// A transient duplicate is staged until its caller accepts the complete graph.
+		// Publishing here would leave failed copies in the live Actor's component list.
+		if (GetConstructionPurpose() == EObjectConstructionPurpose::Duplication && HasAnyObjectFlags(EObjectFlags::Transient)) return;
 		if (OwnerActorPrivate && CreationMethod != EComponentCreationMethod::Instance)
 			OwnerActorPrivate->AddOwnedComponent(this);
 	}

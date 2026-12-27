@@ -2,7 +2,7 @@
 
 #include "CoreMinimal.h"
 
-#include "PropertyEditor/PropertyView.h"
+#include "PropertyEditor/PropertyEditController.h"
 #include "Materials/MaterialTypes.h"
 #include "DObject/WeakObjectPtr.h"
 
@@ -68,9 +68,6 @@ namespace Durin::MaterialEditor
 			const FMaterialParameterValue& Value,
 			bool bContinuous
 		) const -> bool;
-		auto UpdateValueEdit(FPropertyView& PropertyView, const FPropertyViewContext& Context,
-			const FMaterialParameterPanelEntry& Entry, const MonaImGui::PropertyEdit::FPropertyInteractionState& Interaction,
-			const FMaterialParameterValue* ProposedValue = nullptr) const -> bool;
 		auto SetOverrideEnabled(
 			FPropertyEditController& PropertyView,
 			const FPropertyViewContext& Context,
@@ -84,8 +81,6 @@ namespace Durin::MaterialEditor
 		) const -> bool;
 
 	private:
-		auto PrepareValueEdit(const FMaterialParameterPanelEntry& Entry, const FMaterialParameterValue* Value,
-			FPropertyEditTarget& Target, std::function<void(FProperty*, void*, uint32)>& Assign) const -> bool;
 		std::shared_ptr<bool> Invalidated = std::make_shared<bool>(true);
 		TWeakObjectPtr<DMaterialInterface> ObservedMaterial;
 		FDelegateHandle ChangeHandle;

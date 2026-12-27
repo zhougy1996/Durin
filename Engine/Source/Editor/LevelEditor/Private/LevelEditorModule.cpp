@@ -16,7 +16,6 @@
 #include "Operations/ActorFactoryStaticMesh.h"
 
 #include "ContentBrowser/ContentBrowserContracts.h"
-#include "Icons/FontAwesomeIcons.h"
 
 #include "Asset/PackageSerialization.h"
 #include "Asset/Mutation.h"
@@ -259,7 +258,6 @@ namespace Durin
 					break;
 				}
 			},
-			.HostPhase = ContentBrowser::EHostPhase::Tick,
 			.PresentHost = [this](const ContentBrowser::FExtensionHost& Host, bool Allowed) {
 				Integration->SceneHost.Draw(Host, [&] {
 					auto Owner = Integration->SceneOwner.lock();

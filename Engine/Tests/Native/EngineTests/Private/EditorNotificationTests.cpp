@@ -359,6 +359,7 @@ TEST(FEditorStatusBarTests, RoutesCommandsOnlyWhileBoundAndKeepsTheBottomRowStab
 	FFeedbackContext Feedback;
 	State->Update(Notifications, Feedback, 3);
 	EXPECT_EQ(State->Unread, 3u);
+	EXPECT_EQ(State->ActiveTasks, 1u);
 	EXPECT_EQ(State->Message, "50%   Import");
 	EXPECT_EQ(State->Action, "Cancel");
 	State->Invoke = [&](FStatusBarAction Target) {
@@ -438,6 +439,7 @@ TEST(FEditorStatusBarTests, VisibleSlowTaskTemporarilyOwnsCancellation)
 		Task.SetProgress(0.25);
 		State.Update(Notifications, Feedback, 0);
 		EXPECT_TRUE(State.Message.starts_with("25%"));
+		EXPECT_EQ(State.ActiveTasks, 2u);
 		EXPECT_FALSE(Original.Execute(Notifications, Feedback));
 		EXPECT_TRUE(State.Target.Execute(Notifications, Feedback));
 		EXPECT_EQ(Cancelled, 0);
@@ -445,6 +447,7 @@ TEST(FEditorStatusBarTests, VisibleSlowTaskTemporarilyOwnsCancellation)
 	EXPECT_FALSE(State.Target.Execute(Notifications, Feedback));
 	State.Update(Notifications, Feedback, 0);
 	EXPECT_EQ(State.Target, Original);
+	EXPECT_EQ(State.ActiveTasks, 1u);
 	EXPECT_TRUE(State.Target.Execute(Notifications, Feedback));
 	EXPECT_EQ(Cancelled, 1);
 }

@@ -22,10 +22,12 @@ namespace Durin::ContentBrowser
 		uint8 ViewMode = 0;
 		float IconSize = DefaultIconSize;
 		bool bIconSizeLocked = false;
-		float TreeWidth = DefaultTreeRatio;
+		// Unset until a user commits a splitter drag. Never persist arranged widths.
+		std::optional<float> TreeWidth;
 		bool bShowHiddenFiles = false;
 		std::string LastDirectory;
 		bool bSaveAssetsOnPaste = true;
+		std::vector<std::string> FavoriteFolders; // Ordered virtual directory paths.
 
 		auto operator==(const FPresentationSettings&) const -> bool = default;
 	};
@@ -33,7 +35,7 @@ namespace Durin::ContentBrowser
 	using FSavePresentationSettings =
 		std::function<bool(const FPresentationSettings&)>;
 
-	// The host owns placement. Update replaces the immediate body tick for a mounted frame.
+	// The host owns placement. Update ticks the controller while the browser is visible.
 	class IRetainedBrowser
 	{
 	public:
@@ -49,11 +51,9 @@ namespace Durin::ContentBrowser
 	class IContentBrowserTool : public IContentBrowser
 	{
 	public:
-		// A presenter change must not discard an edit or a deferred user command.
 		virtual auto CreateRetainedBrowser() -> std::shared_ptr<IRetainedBrowser> = 0;
-		virtual auto TickWhenHidden() -> void = 0;
-		virtual auto DrawContents(bool bAllowAssetMutation) -> void = 0;
-		virtual auto DispatchHostPresenters(EHostPhase Phase, bool bAllowAssetMutation) -> void = 0;
+		virtual auto Tick() -> void = 0;
+		virtual auto DispatchHostPresenters(bool bAllowAssetMutation) -> void = 0;
 	};
 
 	CONTENTBROWSER_API auto CreateContentBrowserTool(

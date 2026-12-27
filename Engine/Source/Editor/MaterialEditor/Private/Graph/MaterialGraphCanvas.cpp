@@ -1,31 +1,8 @@
-#include "Graph/MaterialGraphNodeDisplay.h"
-#include "Graph/MaterialGraphInteraction.h"
-#include "Graph/MaterialGraphCatalog.h"
-#include "Materials/MaterialExpressionConstant.h"
-#include "Materials/MaterialExpressionFunctionCall.h"
-#include "Materials/MaterialExpressionFunctionIO.h"
-#include "Materials/MaterialExpressionIO.h"
-#include "Materials/MaterialExpressionMaterialAttributes.h"
-#include "Materials/MaterialExpressionParameter.h"
-#include "Materials/MaterialExpressionScene.h"
-#include "Materials/MaterialExpressionSwitch.h"
-#include "Materials/MaterialExpressionTextureCoordinates.h"
-#include "Materials/MaterialExpressionTextureSample.h"
-#include "Materials/MaterialExpressionVector.h"
-#include "DObject/Class.h"
-#include "Graph/MaterialGraphCreationShortcuts.h"
-#include "Graph/MaterialGraphValueTypes.h"
 #include "Graph/MaterialGraphCanvas.h"
+#include "Graph/MaterialGraphNodeDisplay.h"
 #include "Graph/MaterialEditingOperations.h"
-#include "MaterialGraphCommands.h"
-#include "MaterialGraphEditInternals.h"
-
-#include "Transactions/Transaction.h"
-#include "Transactions/Transactor.h"
-#include "MonaImGui.h"
-#include "Asset/Asset.h"
-#include "Asset/AssetDragDrop.h"
-#include "ThirdParty/ImGui/imgui_internal.h"
+#include "Materials/Material.h"
+#include "Materials/MaterialFunction.h"
 
 namespace Durin::MaterialEditor
 {
@@ -38,193 +15,30 @@ namespace Durin::MaterialEditor
 			if (const auto* Material = Cast<DMaterial>(&Owner)) return Material->GetMaterialContentRevision();
 			return Cast<DMaterialFunction>(&Owner)->GetFunctionRevision();
 		}
-		auto BroadcastHint(const FMaterialGraphPinView& Pin) -> const char*
-		{
-			return !Pin.AcceptedTypes.empty() && Pin.AcceptedTypes.front() > EMaterialProgramValueType::Float
-				&& Pin.AcceptedTypes.front() <= EMaterialProgramValueType::Float4
-				&& std::ranges::contains(Pin.AcceptedTypes, EMaterialProgramValueType::Float)
-				? "\nScalar inputs are copied to every component." : "";
-		}
-		auto ConstraintHint(EMaterialProgramValueType Type,
-			const FMaterialFunctionValueConstraint& Constraint) -> std::string
-		{
-			if (Constraint.Stages == EMaterialEvaluationStage::Both) return {};
-			return GetMaterialValueSemanticsName({Type, Constraint.Stages});
-		}
 		constexpr float PinExpansionHeight = 20.0f;
-
-		auto IsGraphTooltipHovered() -> bool
-		{
-			auto& Delay = ImGui::GetStyle().HoverDelayNormal;
-			const float PreviousDelay = std::exchange(Delay, 0.8f);
-			const bool bHovered = ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal
-				| ImGuiHoveredFlags_NoSharedDelay | ImGuiHoveredFlags_NoNavOverride);
-			Delay = PreviousDelay;
-			return bHovered;
-		}
-
-		auto InputLabel(const FMaterialGraphNodeView& Node, const FMaterialGraphPinView& Pin, const DMaterial* Material = nullptr) -> std::string
-		{
-			if (Pin.Link.SourceNodeId.IsValid() || IsCompactGraphOperation(Node)) return Pin.Name;
-			if (Node.Node.IsSampleUVInput(Pin.InputIndex) && !Pin.bUseConstant)
-			{
-				return "Mesh UV0";
-			}
-			const auto& Value = Pin.InlineDefault;
-			if (Value.Kind == EMaterialInputDefaultKind::Literal)
-			{
-				if (Value.Type == EMaterialProgramValueType::Float) return std::format("{}: {:g}", Pin.Name, Value.Literal.X);
-				if (Value.Type == EMaterialProgramValueType::Float2) return std::format("{}: {:g}, {:g}", Pin.Name, Value.Literal.X, Value.Literal.Y);
-				return std::format("{}: ({:g}, {:g}, {:g})", Pin.Name, Value.Literal.X, Value.Literal.Y, Value.Literal.Z);
-			}
-			return Pin.Name;
-		}
-
-		const auto& Metrics = FMaterialGraphGeometry::GetMetrics();
-		const float NodePadding = Metrics.BodyPadding;
-		// Reveal occluded wires without reducing text, pin or heading contrast.
-		constexpr int GraphNodeBodyAlpha = 230;
-		constexpr int GraphSelectedNodeBodyAlpha = 240;
-		constexpr float GraphBodyFontHeight = 14.0f;
-		constexpr float GraphTitleFontHeight = 16.0f;
-		constexpr float GraphSecondaryFontHeight = 13.0f;
-
-		auto Add(const ImVec2& A, const ImVec2& B) -> ImVec2
-		{
-			return {A.x + B.x, A.y + B.y};
-		}
-
-		auto Subtract(const ImVec2& A, const ImVec2& B) -> ImVec2
-		{
-			return {A.x - B.x, A.y - B.y};
-		}
-
-		auto Multiply(const ImVec2& Value, float Scale) -> ImVec2
-		{
-			return {Value.x * Scale, Value.y * Scale};
-		}
-
-		auto Contains(const ImVec2& Minimum, const ImVec2& Maximum,
-			const ImVec2& Point) -> bool
+		auto Contains(const FVector2f& Minimum, const FVector2f& Maximum,
+			const FVector2f& Point) -> bool
 		{
 			return Point.x >= Minimum.x && Point.y >= Minimum.y
 				&& Point.x <= Maximum.x && Point.y <= Maximum.y;
 		}
 
 		auto Intersects(
-			const ImVec2& AMin, const ImVec2& AMax,
-			const ImVec2& BMin, const ImVec2& BMax) -> bool
+			const FVector2f& AMin, const FVector2f& AMax,
+			const FVector2f& BMin, const FVector2f& BMax) -> bool
 		{
 			return AMin.x <= BMax.x && AMax.x >= BMin.x
 				&& AMin.y <= BMax.y && AMax.y >= BMin.y;
 		}
 
-		auto DrawCulledLink(ImDrawList& DrawList, const ImVec2& A, const ImVec2& B,
-			const ImVec2& CanvasMinimum, const ImVec2& CanvasMaximum,
-			ImU32 Color, float Thickness) -> void
-		{
-			const float Tangent = std::max(40.0f, std::abs(B.x - A.x) * 0.45f);
-			const ImVec2 ControlA = Add(A, {Tangent, 0.0f});
-			const ImVec2 ControlB = Subtract(B, {Tangent, 0.0f});
-			// The curve stays inside its control hull; include stroke and AA fringe.
-			const float Padding = Thickness * 0.5f + DrawList._FringeScale;
-			const ImVec2 Minimum(
-				std::min({A.x, ControlA.x, ControlB.x, B.x}) - Padding,
-				std::min({A.y, ControlA.y, ControlB.y, B.y}) - Padding);
-			const ImVec2 Maximum(
-				std::max({A.x, ControlA.x, ControlB.x, B.x}) + Padding,
-				std::max({A.y, ControlA.y, ControlB.y, B.y}) + Padding);
-			if (Intersects(Minimum, Maximum, CanvasMinimum, CanvasMaximum))
-				DrawList.AddBezierCubic(A, ControlA, ControlB, B, Color, Thickness);
-		}
-
-		auto NodeTitleColor(const DClass* ExpressionClass) -> ImU32
-		{
-			constexpr auto DefaultColor = IM_COL32(66, 72, 83, 255);
-			if (!ExpressionClass) return DefaultColor;
-			if (ExpressionClass->IsChildOf(DMaterialExpressionParameter::StaticClass())
-				&& !ExpressionClass->IsChildOf(DMaterialExpressionTextureSampleParameterCube::StaticClass()))
-				return IM_COL32(48, 100, 66, 255);
-
-			static const std::unordered_map<const DClass*, ImU32> Colors{
-				{DMaterialExpressionScalarConstant::StaticClass(), IM_COL32(44, 83, 126, 255)},
-				{DMaterialExpressionVector2Constant::StaticClass(), IM_COL32(44, 83, 126, 255)},
-				{DMaterialExpressionVector3Constant::StaticClass(), IM_COL32(44, 83, 126, 255)},
-				{DMaterialExpressionVector4Constant::StaticClass(), IM_COL32(44, 83, 126, 255)},
-				{DMaterialExpressionTextureCoordinates::StaticClass(), IM_COL32(44, 83, 126, 255)},
-				{DMaterialExpressionWorldPosition::StaticClass(), IM_COL32(44, 83, 126, 255)},
-				{DMaterialExpressionTime::StaticClass(), IM_COL32(44, 83, 126, 255)},
-				{DMaterialExpressionCameraPosition::StaticClass(), IM_COL32(44, 83, 126, 255)},
-				{DMaterialExpressionCameraVector::StaticClass(), IM_COL32(44, 83, 126, 255)},
-				{DMaterialExpressionObjectPosition::StaticClass(), IM_COL32(44, 83, 126, 255)},
-				{DMaterialExpressionVertexNormal::StaticClass(), IM_COL32(44, 83, 126, 255)},
-				{DMaterialExpressionScreenPosition::StaticClass(), IM_COL32(44, 83, 126, 255)},
-				{DMaterialExpressionViewSize::StaticClass(), IM_COL32(44, 83, 126, 255)},
-				{DMaterialExpressionTextureSample2D::StaticClass(), IM_COL32(114, 79, 43, 255)},
-				{DMaterialExpressionBlendNormalsRNM::StaticClass(), IM_COL32(114, 79, 43, 255)},
-				{DMaterialExpressionComponentMask::StaticClass(), IM_COL32(91, 65, 122, 255)},
-				{DMaterialExpressionAppendVector::StaticClass(), IM_COL32(91, 65, 122, 255)},
-				{DMaterialExpressionMakeVector2::StaticClass(), IM_COL32(91, 65, 122, 255)},
-				{DMaterialExpressionMakeVector3::StaticClass(), IM_COL32(91, 65, 122, 255)},
-				{DMaterialExpressionMakeVector4::StaticClass(), IM_COL32(91, 65, 122, 255)},
-				{DMaterialExpressionSplat2::StaticClass(), IM_COL32(91, 65, 122, 255)},
-				{DMaterialExpressionSplat3::StaticClass(), IM_COL32(91, 65, 122, 255)},
-				{DMaterialExpressionSplat4::StaticClass(), IM_COL32(91, 65, 122, 255)},
-				{DMaterialExpressionFunctionInput::StaticClass(), IM_COL32(39, 99, 105, 255)},
-				{DMaterialExpressionFunctionOutput::StaticClass(), IM_COL32(39, 99, 105, 255)},
-				{DMaterialExpressionFunctionCall::StaticClass(), IM_COL32(39, 99, 105, 255)},
-				{DMaterialExpressionStaticBool::StaticClass(), IM_COL32(112, 76, 142, 255)},
-				{DMaterialExpressionStaticSwitch::StaticClass(), IM_COL32(112, 76, 142, 255)},
-				{DMaterialExpressionQualitySwitch::StaticClass(), IM_COL32(112, 76, 142, 255)},
-				{DMaterialExpressionFeatureLevelSwitch::StaticClass(), IM_COL32(112, 76, 142, 255)},
-				{DMaterialExpressionMakeMaterialAttributes::StaticClass(), IM_COL32(119, 57, 60, 255)},
-				{DMaterialExpressionGetMaterialAttributes::StaticClass(), IM_COL32(119, 57, 60, 255)},
-				{DMaterialExpressionSetMaterialAttributes::StaticClass(), IM_COL32(119, 57, 60, 255)},
-			};
-			const auto Color = Colors.find(ExpressionClass);
-			return Color != Colors.end() ? Color->second : DefaultColor;
-		}
-
-		auto TypeColor(EMaterialProgramValueType Type) -> ImU32
-		{
-			switch (Type)
-			{
-			case EMaterialProgramValueType::Float: return IM_COL32(120, 200, 120, 255);
-			case EMaterialProgramValueType::Float2: return IM_COL32(100, 180, 220, 255);
-			case EMaterialProgramValueType::Float3: return IM_COL32(220, 170, 80, 255);
-			case EMaterialProgramValueType::Float4: return IM_COL32(210, 110, 180, 255);
-			case EMaterialProgramValueType::Texture2D:
-			case EMaterialProgramValueType::TextureCube: return IM_COL32(150, 110, 230, 255);
-			case EMaterialProgramValueType::MaterialAttributes: return IM_COL32(235, 155, 70, 255);
-			case EMaterialProgramValueType::StaticBool: return IM_COL32(188, 125, 225, 255);
-			}
-			return IM_COL32_WHITE;
-		}
-
-		auto WithAlpha(ImU32 Color, uint8 Alpha) -> ImU32
-		{
-			return (Color & IM_COL32(255, 255, 255, 0)) | IM_COL32(0, 0, 0, Alpha);
-		}
-
-		auto Ellipsize(std::string_view Text, float LogicalWidth) -> std::string
-		{
-			if (Text.empty()) return {};
-			const float CharacterWidth = std::max(ImGui::GetFontSize() * 0.52f, 1.0f);
-			const size_t Capacity = static_cast<size_t>(std::max(0.0f,
-				std::floor(LogicalWidth / CharacterWidth)));
-			if (Text.size() <= Capacity) return std::string(Text);
-			if (Capacity <= 3) return std::string(Capacity, '.');
-			return std::format("{}...", Text.substr(0, Capacity - 3));
-		}
-
 	}
 
-
 	FMaterialGraphCanvas::FMaterialGraphCanvas(DMaterialGraph& Graph, FMaterialGraphEditorServices InServices)
-		: EditorGraph(&Graph), Services(std::move(InServices)), Catalog(EnumerateCatalog()), PreviewParameters(Cast<DMaterial>(Graph.GetMaterialOrFunction()))
+		: EditorGraph(&Graph), Services(std::move(InServices))
 	{
 		if (const auto* Root = Graph.GetRootNode()) OutputNodeId = Root->GetView().Node.Id;
 		GraphSynchronizedHandle = Graph.Synchronized.AddLambda([this](const FMaterialGraphChangeSet& Changes) {
+			++Revision;
 			using N = EMaterialGraphNodeChange;
 			using G = EMaterialGraphChange;
 			bVisualGraphTopologyStale |= Changes.Has(G::Reset | G::RootInputs)
@@ -236,22 +50,6 @@ namespace Durin::MaterialEditor
 			else
 				for (const auto& Change : Changes.Nodes)
 					if ((Change.Flags & N::Removed) != N::None) SelectionManager.Remove(Change.NodeId);
-			const auto* Material = Cast<DMaterial>(EditorGraph->GetMaterialOrFunction());
-			if (!Material) return;
-			if (Changes.Has(G::Reset | G::RootInputs | G::ParameterDefinitions) ||
-				std::ranges::any_of(Changes.Nodes, [&](const FMaterialGraphNodeChange& Change) {
-					if ((Change.Flags & (N::Added | N::Removed | N::Interface | N::Inputs)) != N::None) return true;
-					if ((Change.Flags & N::ParameterValue) == N::None) return false;
-					const auto* Node = EditorGraph->FindNode(Change.NodeId);
-					if (!Node) return false;
-					const auto Id = Node->GetView().Node.GetParameterId();
-					if (!Id.IsValid()) return false;
-					const auto* Preview = PreviewParameters.Find(Id);
-					// A committed preview already holds the published default. An active draft still needs rebinding.
-					const auto* Definition = Material->FindParameterDefinition(Id);
-					return ParameterSession.IsActive() || !Preview || !Definition || Preview->GetValue() != Definition->Value;
-				}))
-				PreviewParameters.RegenerateArrays();
 		});
 	}
 
@@ -263,6 +61,14 @@ namespace Durin::MaterialEditor
 	auto FMaterialGraphCanvas::ReportError(std::string Message) const -> void
 	{
 		if (Services.ReportError) Services.ReportError(std::move(Message));
+	}
+
+	auto FMaterialGraphCanvas::ConvertConstant(FGuid Id) -> void
+	{
+		auto* Material = Cast<DMaterial>(EditorGraph->GetMaterialOrFunction());
+		FName Name("Parameter");
+		for (int I = 1; Material->FindParameterDefinition(Name); ++I) Name = FName(std::format("Parameter{}", I));
+		CheckCommand(MaterialEditing::ConvertConstantToParameter(*Material, Id, Name));
 	}
 
 	auto FMaterialGraphCanvas::CheckCommand(const FMaterialGraphCommandResult& Result) const -> bool
@@ -311,12 +117,8 @@ namespace Durin::MaterialEditor
 	auto FMaterialGraphCanvas::ValidateInteraction() -> void
 	{
 		std::erase_if(ExpandedPinNodes, [&](const auto& Id) { return !EditorGraph->FindNode(Id); });
-		if (const auto* Context = std::get_if<FContextMenuInteraction>(&Interaction);
-			Context && (!EditorGraph->FindNode(Context->ContextNode) || (Context->InputPin && !Context->InputPin->Resolve(*EditorGraph)))) ResetInteraction();
 		if (const auto* Link = std::get_if<FLinkingInteraction>(&Interaction);
 			Link && !Link->Source.Resolve(*EditorGraph)) ResetInteraction();
-		if (const auto* Menu = std::get_if<FNodeCreationMenuInteraction>(&Interaction);
-			Menu && Menu->Source && !Menu->Source->Resolve(*EditorGraph)) ResetInteraction();
 		if (const auto* Reconnect = std::get_if<FReconnectingInputInteraction>(&Interaction);
 			Reconnect && !Reconnect->Destination.Resolve(*EditorGraph)) ResetInteraction();
 	}
@@ -381,13 +183,13 @@ namespace Durin::MaterialEditor
 		return Result;
 	}
 
-	auto FMaterialGraphCanvas::ProjectGraphGeometry(FVisualGraph& Graph, const ImVec2& CanvasMinimum) const -> void
+	auto FMaterialGraphCanvas::ProjectGraphGeometry(FVisualGraph& Graph, const FVector2f& CanvasMinimum) const -> void
 	{
 		for (auto& Visual : Graph.Nodes)
 		{
 			const auto& Node = *Visual.View;
 			Visual.Minimum = GraphToScreen(Visual.GraphPosition, CanvasMinimum);
-			Visual.Maximum = Add(Visual.Minimum, Multiply(Visual.GraphSize, Zoom));
+			Visual.Maximum = Visual.Minimum + Visual.GraphSize * Zoom;
 			Visual.OutputPin = {
 				Visual.Maximum.x,
 				Visual.Minimum.y + GraphNodePinOffset(Node) * Zoom};
@@ -416,11 +218,11 @@ namespace Durin::MaterialEditor
 	}
 
 	auto FMaterialGraphCanvas::FrameNodes(
-		const ImVec2& CanvasSize, EFrameScope Scope) -> void
+		const FVector2f& CanvasSize, EFrameScope Scope) -> void
 	{
 		bool bFound = false;
-		ImVec2 Minimum{};
-		ImVec2 Maximum{};
+		FVector2f Minimum{};
+		FVector2f Maximum{};
 		for (const auto& Visual : UpdateGraphGeometry().Nodes)
 		{
 			if (Scope == EFrameScope::Selection && !IsNodeSelected(Visual.View->Node.Id)) continue;
@@ -428,7 +230,7 @@ namespace Durin::MaterialEditor
 			if (!bFound)
 			{
 				Minimum = Position;
-				Maximum = Add(Position, Visual.GraphSize);
+				Maximum = Position + Visual.GraphSize;
 				bFound = true;
 			}
 			else
@@ -440,87 +242,12 @@ namespace Durin::MaterialEditor
 			}
 		}
 		if (!bFound) return;
-		const ImVec2 Extent = Subtract(Maximum, Minimum);
-		Zoom = std::clamp(std::min(
+		const FVector2f Extent = Maximum - Minimum;
+		const float FrameZoom = std::clamp(std::min(
 			(CanvasSize.x - 80.0f) / std::max(Extent.x, 1.0f),
 			(CanvasSize.y - 80.0f) / std::max(Extent.y, 1.0f)), 0.25f, 1.5f);
-		const ImVec2 Center = Multiply(Add(Minimum, Maximum), 0.5f);
-		Pan = Subtract(Multiply(CanvasSize, 0.5f), Multiply(Center, Zoom));
-	}
-
-	auto FMaterialGraphCanvas::DrawLinks(
-		const FVisualGraph& VisualGraph,
-		const ImVec2& CanvasMinimum,
-		const ImVec2& CanvasMaximum,
-		ImDrawList& DrawList) const -> void
-	{
-		for (const auto& Node : EditorGraph->GetNodes())
-		{
-			const auto Visible = VisualGraph.Indices.find(Node->GetView().Node.Id);
-			if (Visible == VisualGraph.Indices.end()) continue;
-			const auto& Destination = VisualGraph.Nodes[Visible->second];
-			for (size_t I = 0; I < Destination.InputOrdinals.size(); ++I)
-			{
-				const auto Ordinal = Destination.InputOrdinals[I];
-				const auto& InputView = Destination.View->Inputs[Ordinal];
-				const auto* Input = Node->GetInputPin(static_cast<int32>(Ordinal));
-				if (!Input || Input->LinkedTo.empty()) continue;
-				const auto* Output = Input->LinkedTo.front();
-				const auto SourceId = Output->GetOwningNode()->GetView().Node.Id;
-				const auto Found = VisualGraph.Indices.find(SourceId);
-				if (Found == VisualGraph.Indices.end()) continue;
-				const auto& Source = VisualGraph.Nodes[Found->second];
-				const auto Pin = std::ranges::find(Source.OutputOrdinals, static_cast<size_t>(Output->DisplayIndex));
-				if (Pin == Source.OutputOrdinals.end()) continue;
-				const auto A = Source.OutputPins[Pin - Source.OutputOrdinals.begin()];
-				const bool Focused = !HasSelection() || IsNodeSelected(Node->GetView().Node.Id) || IsNodeSelected(SourceId);
-				const auto Color = InputView.bActive ? TypeColor(Source.View->Outputs[*Pin].Type) : IM_COL32(90, 95, 105, 255);
-				DrawCulledLink(DrawList, A, Destination.InputPins[I], CanvasMinimum, CanvasMaximum,
-					Focused ? Color : WithAlpha(Color, 72), Focused ? 3.0f : 1.5f);
-			}
-		}
-	}
-
-	auto FMaterialGraphCanvas::HandleKeyboardInput(
-		const ImVec2& CanvasMinimum,
-		const ImVec2& CanvasSize,
-		const ImVec2& Mouse,
-		bool bInputAvailable) -> void
-	{
-		if (!bInputAvailable || !std::holds_alternative<FIdleInteraction>(Interaction)) return;
-		const ImGuiIO& IO = ImGui::GetIO();
-		if (IO.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_A))
-		{
-			SelectionManager.Replace(EditorGraph->GetNodes() | std::views::transform([this](const auto& Node) {
-				return SelectionKey(Node->GetView().Node.Id);
-			}));
-		}
-		if (IO.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_C) && HasSelection())
-		{
-			const std::vector<FGuid> Selection = GetSelectedProgramNodes();
-			CopyNodes(Selection);
-		}
-		if (IO.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_X) && HasSelection())
-		{
-			const std::vector<FGuid> Selection = GetSelectedProgramNodes();
-			CutNodes(Selection);
-		}
-		if (IO.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_D) && HasSelection())
-		{
-			const std::vector<FGuid> Selection = GetSelectedProgramNodes();
-			DuplicateNodes(Selection);
-		}
-		if (IO.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_V) && GraphClipboard)
-		{
-			PasteNodes(ScreenToGraph(Mouse, CanvasMinimum));
-		}
-		if (ImGui::IsKeyPressed(ImGuiKey_Delete) && HasSelection())
-		{
-			const std::vector<FGuid> Selection = GetSelectedProgramNodes();
-			RemoveNodes(Selection);
-		}
-		if (ImGui::IsKeyPressed(ImGuiKey_F))
-			FrameNodes(CanvasSize, HasSelection() ? EFrameScope::Selection : EFrameScope::All);
+		const FVector2f Center = (Minimum + Maximum) * 0.5f;
+		SetViewport(FrameZoom, CanvasSize * 0.5f - Center * FrameZoom);
 	}
 
 	auto FMaterialGraphCanvas::CopyNodes(std::span<const FGuid> NodeIds) -> void
@@ -544,7 +271,7 @@ namespace Durin::MaterialEditor
 		ReplaceNodeSelection(Duplicated);
 	}
 
-	auto FMaterialGraphCanvas::PasteNodes(const ImVec2& GraphPosition) -> void
+	auto FMaterialGraphCanvas::PasteNodes(const FVector2f& GraphPosition) -> void
 	{
 		if (!GraphClipboard) return;
 		const bool bRepeated = LastPasteAnchor && LastPasteAnchor->x == GraphPosition.x && LastPasteAnchor->y == GraphPosition.y;
@@ -569,193 +296,8 @@ namespace Durin::MaterialEditor
 		return GraphClipboard.has_value();
 	}
 
-	auto FMaterialGraphCanvas::DrawContextMenu(DObject& Owner) -> void
-	{
-		auto* SurfaceMaterial = Cast<DMaterial>(&Owner);
-		if (!ImGui::BeginPopup("MaterialGraphContext"))
-		{
-			if (std::holds_alternative<FContextMenuInteraction>(Interaction))
-				ResetInteraction();
-			return;
-		}
-
-		const auto* Context = std::get_if<FContextMenuInteraction>(&Interaction);
-		const FGuid ContextNode = Context ? Context->ContextNode : FGuid{};
-		const auto* ContextPin = Context && Context->InputPin ? Context->InputPin->Resolve(*EditorGraph) : nullptr;
-		if (Context && Context->InputPin && !ContextPin)
-		{
-			ImGui::CloseCurrentPopup();
-			ImGui::EndPopup();
-			ResetInteraction();
-			return;
-		}
-		const auto ContextSurfaceOutput = ContextPin
-			? ContextPin->GetOwningNode()->GetView().Inputs[ContextPin->DisplayIndex].MaterialProperty : std::nullopt;
-		const auto* GraphNode = EditorGraph->FindNode(ContextNode);
-		const auto* ContextNodeView = GraphNode ? &GraphNode->GetView() : nullptr;
-		if (SurfaceMaterial && ContextPin && ContextPin->LinkedTo.empty()
-			&& ContextPin->GetOwningNode()->GetView().Inputs[ContextPin->DisplayIndex].SourceType <= EMaterialProgramValueType::Float4
-			&& (!ContextSurfaceOutput || MaterialEditing::CanPromoteSurfaceOutput(*SurfaceMaterial, *ContextSurfaceOutput))
-			&& ImGui::MenuItem("Promote to Parameter"))
-		{
-			CheckCommand(EditorGraph->PromoteInputToParameter(ContextPin));
-			ImGui::EndPopup();
-			return;
-		}
-		if (ContextNodeView && !ContextSurfaceOutput)
-		{
-			std::vector<FGuid> ContextSelection;
-			if (IsNodeSelected(ContextNodeView->Node.Id))
-				ContextSelection = GetSelectedProgramNodes();
-			else ContextSelection = {ContextNodeView->Node.Id};
-			const auto Edited = ContextNodeView->Node;
-			if (!Edited.bMaterialOutput && Edited.IsConstant() && ImGui::BeginMenu("Type"))
-			{
-				for (EMaterialProgramValueType Type : {EMaterialProgramValueType::Float,
-					EMaterialProgramValueType::Float2, EMaterialProgramValueType::Float3,
-					EMaterialProgramValueType::Float4})
-				{
-					if (ImGui::MenuItem(GetProgramTypeName(Type), nullptr, Edited.ResultType == Type))
-					{
-						if (auto* Node = EditorGraph->FindNode(Edited.Id))
-							CheckCommand(Node->SetConstantValue(MakeParameterValue(Type, Edited.GetConstantLiteral())));
-					}
-				}
-				ImGui::EndMenu();
-			}
-			if (EditorGraph->GetSchema().CanOwnParameters() && SurfaceMaterial && !Edited.bMaterialOutput && Edited.IsConstant() && ImGui::BeginMenu("Convert to Parameter"))
-			{
-				ImGui::InputTextWithHint("##ParameterName", "Parameter name", PromotionNameDraft.data(), PromotionNameDraft.size());
-				if (ImGui::MenuItem("Create / Reuse"))
-					CheckCommand(MaterialEditing::ConvertConstantToParameter(*SurfaceMaterial, Edited.Id, FName(PromotionNameDraft.data())));
-				ImGui::EndMenu();
-			}
-			if (ImGui::MenuItem("Copy"))
-				CopyNodes(ContextSelection);
-			if (ImGui::MenuItem("Duplicate"))
-				DuplicateNodes(ContextSelection);
-			if (ImGui::MenuItem("Cut"))
-				CutNodes(ContextSelection);
-			const bool CanRemoveSelection = std::ranges::none_of(ContextSelection, [&](const FGuid& Id) {
-				const auto* Node = EditorGraph->FindNode(Id);
-				return Node && !EditorGraph->GetSchema().CanRemove(Node->GetView().Node.bMaterialOutput);
-			});
-			if (ImGui::MenuItem("Delete", nullptr, false, CanRemoveSelection))
-				RemoveNodes(ContextSelection);
-		}
-		else if (SurfaceMaterial && ContextSurfaceOutput && ContextNodeView && ContextNodeView->Node.bMaterialOutput)
-		{
-			if (*ContextSurfaceOutput == EMaterialProperty::MP_MaterialAttributes)
-			{
-				if (ImGui::MenuItem("Disconnect Surface"))
-					EditorGraph->GetSchema().BreakPinLinks(ContextPin);
-			}
-			else
-			{
-				const FMaterialProgramLink& Link = GetMaterialSurfaceOutputLink(
-					EditorGraph->GetOutputs(), *ContextSurfaceOutput);
-				const ImVec2 SurfacePosition = ImVec2(static_cast<float>(ContextNodeView->Presentation.X), static_cast<float>(ContextNodeView->Presentation.Y));
-				const MaterialEditing::FMaterialGraphSurfaceNodeRequest NodeRequest{
-					.Output = *ContextSurfaceOutput,
-					.X = static_cast<int32>(std::round(SurfacePosition.x
-						- Metrics.NodeWidth - Metrics.ColumnGap)),
-					.Y = static_cast<int32>(std::round(SurfacePosition.y)),
-				};
-				if (Link.SourceNodeId.IsValid()
-					&& ImGui::MenuItem("Disconnect to Default"))
-					EditorGraph->GetSchema().BreakPinLinks(ContextPin);
-				if (ImGui::MenuItem("Reset Default"))
-					if (auto* Root = EditorGraph->FindNode(ContextNodeView->Node.Id))
-						CheckCommand(Root->SetPinUseConstant(EditorGraph->FindRootPin(*ContextSurfaceOutput), false));
-				if (MaterialEditing::SurfaceTextureOutput(*SurfaceMaterial, *ContextSurfaceOutput) && ImGui::MenuItem("Add Texture"))
-					CheckCommand(MaterialEditing::AddTextureToSurfaceOutput(*SurfaceMaterial, NodeRequest));
-			}
-		}
-		ImGui::EndPopup();
-	}
-
-	auto FMaterialGraphCanvas::DrawNodeHeading(const FVisualNode& Visual, ImDrawList& DrawList,
-		const DMaterial* Material) const -> void
-	{
-		const auto Display = MakeGraphNodeDisplay(*Visual.View, Material);
-		const float NodeWidth = GraphNodeWidth(*Visual.View);
-		const float NodeHeaderHeight = GraphNodeHeaderHeight(*Visual.View);
-		if (DetailLevel != EMaterialGraphDetailLevel::Overview)
-		{
-			const float FontSize = GraphTitleFontHeight * Zoom;
-			const std::string Label = Ellipsize(Display.Title,
-				(NodeWidth - NodePadding * 2.0f) * Zoom
-					* ImGui::GetFontSize() / FontSize);
-			const ImVec4 Clip(Visual.Minimum.x + 5.0f, Visual.Minimum.y,
-				Visual.Maximum.x - 5.0f,
-				Visual.Minimum.y + NodeHeaderHeight * Zoom);
-			DrawList.AddText(ImGui::GetFont(), FontSize,
-				Add(Visual.Minimum,
-					{8.0f * Zoom, (NodeHeaderHeight * Zoom - FontSize) * 0.5f}),
-				IM_COL32(235, 238, 242, 255), Label.c_str(), nullptr, 0.0f, &Clip);
-			if (!Display.Subtitle.empty()
-				&& !IsHeaderOnlyGraphNode(*Visual.View) && !IsCompactGraphOperation(*Visual.View)
-				&& !HasCompactTextureHeader(*Visual.View))
-			{
-				const bool bColor = Display.Value && (Visual.View->Node.ResultType == EMaterialProgramValueType::Float3
-					|| Visual.View->Node.ResultType == EMaterialProgramValueType::Float4);
-				const float ColorSpace = bColor ? 18.0f : 0.0f;
-				if (bColor)
-				{
-					const auto& Value = *Display.Value;
-					const ImVec2 Minimum = Add(Visual.Minimum, {8.0f * Zoom, (NodeHeaderHeight + 1.0f) * Zoom});
-					const ImVec2 Maximum = Add(Minimum, {12.0f * Zoom, 12.0f * Zoom});
-					DrawList.AddRectFilled(Minimum, Maximum, ImGui::ColorConvertFloat4ToU32(
-						{std::clamp(Value.X, 0.0f, 1.0f), std::clamp(Value.Y, 0.0f, 1.0f),
-							std::clamp(Value.Z, 0.0f, 1.0f), 1.0f}));
-					DrawList.AddRect(Minimum, Maximum, IM_COL32(150, 156, 168, 255));
-				}
-				const std::string Secondary = Ellipsize(Display.Subtitle,
-					(NodeWidth - NodePadding * 2.0f - ColorSpace) * Zoom
-						* ImGui::GetFontSize() / (GraphSecondaryFontHeight * Zoom));
-				const ImVec4 SecondaryClip(Visual.Minimum.x + 5.0f,
-					Visual.Minimum.y + NodeHeaderHeight * Zoom,
-					Visual.Maximum.x - 5.0f,
-					Visual.Minimum.y + (NodeHeaderHeight + Metrics.SecondaryHeight) * Zoom);
-				DrawList.AddText(ImGui::GetFont(), GraphSecondaryFontHeight * Zoom,
-					Add(Visual.Minimum, {(8.0f + ColorSpace) * Zoom, NodeHeaderHeight * Zoom}),
-					IM_COL32(165, 172, 186, 255), Secondary.c_str(), nullptr, 0.0f,
-					&SecondaryClip);
-			}
-		}
-	}
-
-	auto FMaterialGraphCanvas::HandleCreationShortcut(const ImVec2& Position) -> bool
-	{
-		const auto& IO = ImGui::GetIO();
-		if (!std::holds_alternative<FIdleInteraction>(Interaction) || IO.WantTextInput
-			|| IO.KeyCtrl || IO.KeyShift || IO.KeyAlt || IO.KeySuper
-			|| ImGui::IsMouseDown(ImGuiMouseButton_Middle) || ImGui::IsMouseDown(ImGuiMouseButton_Right)
-			|| !ImGui::IsMouseClicked(ImGuiMouseButton_Left)) return false;
-		for (const auto& Shortcut : MaterialGraphCreationShortcuts)
-		{
-			if (!ImGui::IsKeyDown(Shortcut.Key)) continue;
-			const auto Entry = std::ranges::find_if(Catalog, [&](const auto& Candidate) {
-				return Candidate.ExpressionClass == Shortcut.GetExpressionClass();
-			});
-			if (Entry == Catalog.end()) continue;
-			std::vector<DMaterialGraphNode*> AuxiliaryNodes;
-			const auto Created = MakeCreationAction(*Entry).PerformAction(*EditorGraph,
-				static_cast<int32>(std::round(Position.x)), static_cast<int32>(std::round(Position.y)), {}, true, &AuxiliaryNodes);
-			if (Created)
-			{
-				SelectionManager.SelectOnly(Created->GetView().Node.Id);
-				for (const auto* Node : AuxiliaryNodes) SelectionManager.Add(SelectionKey(Node->GetView().Node.Id));
-				RememberCreation(MakeCreationAction(*Entry));
-			}
-			return true;
-		}
-		return false;
-	}
-
-
-	auto FMaterialGraphCanvas::HitTest(const FVisualGraph& Graph, const ImVec2& Minimum,
-		const ImVec2& Maximum, const ImVec2& Mouse) const -> FPointerHit
+	auto FMaterialGraphCanvas::HitTest(const FVisualGraph& Graph, const FVector2f& Minimum,
+		const FVector2f& Maximum, const FVector2f& Mouse) const -> FPointerHit
 	{
 		if (!Contains(Minimum, Maximum, Mouse)) return {};
 		// Reverse paint order prevents pins on covered nodes from receiving a gesture.
@@ -767,9 +309,9 @@ namespace Durin::MaterialEditor
 			if (Contains(Visual.Minimum, Visual.Maximum, Mouse)) Hit.Node = &Visual;
 			if (DetailLevel != EMaterialGraphDetailLevel::Overview)
 			{
-				const auto FindNearestPin = [&](std::span<const ImVec2> Pins) -> std::optional<size_t> {
+				const auto FindNearestPin = [&](std::span<const FVector2f> Pins) -> std::optional<size_t> {
 					std::optional<size_t> Nearest;
-					float Distance = Metrics.MinimumHitDiameter * 0.5f;
+					float Distance = FMaterialGraphGeometry::GetMetrics().MinimumHitDiameter * 0.5f;
 					for (size_t Index = 0; Index < Pins.size(); ++Index)
 					{
 						const float Candidate = std::hypot(Mouse.x - Pins[Index].x, Mouse.y - Pins[Index].y);
@@ -799,564 +341,28 @@ namespace Durin::MaterialEditor
 		return {};
 	}
 
-	auto FMaterialGraphCanvas::GraphToScreen(const ImVec2& GraphPosition, const ImVec2& CanvasMinimum) const -> ImVec2
+	auto FMaterialGraphCanvas::GraphToScreen(const FVector2f& GraphPosition, const FVector2f& CanvasMinimum) const -> FVector2f
 	{
-		return Add(CanvasMinimum, Add(Pan, Multiply(GraphPosition, Zoom)));
+		return CanvasMinimum + Pan + GraphPosition * Zoom;
 	}
 
-	auto FMaterialGraphCanvas::ScreenToGraph(const ImVec2& ScreenPosition, const ImVec2& CanvasMinimum) const -> ImVec2
+	auto FMaterialGraphCanvas::ScreenToGraph(const FVector2f& ScreenPosition, const FVector2f& CanvasMinimum) const -> FVector2f
 	{
-		const auto Offset = Subtract(Subtract(ScreenPosition, CanvasMinimum), Pan);
+		const auto Offset = ScreenPosition - CanvasMinimum - Pan;
 		return {Offset.x / Zoom, Offset.y / Zoom};
 	}
 
-	auto FMaterialGraphCanvas::HandleViewportInput(const ImVec2& CanvasMinimum,
-		const ImVec2& Mouse, bool bHovered) -> void
+	auto FMaterialGraphCanvas::ResolveSingleSelectedNode() const -> DMaterialGraphNode*
 	{
-		if (bHovered && !ImGui::IsAnyItemActive() && ImGui::GetIO().MouseWheel != 0.0f)
-		{
-			const auto Anchor = ScreenToGraph(Mouse, CanvasMinimum);
-			Zoom = std::clamp(Zoom * (ImGui::GetIO().MouseWheel > 0 ? 1.12f : 0.89f), 0.25f, 2.0f);
-			Pan = Subtract(Subtract(Mouse, CanvasMinimum), Multiply(Anchor, Zoom));
-		}
-		if (bHovered && ImGui::IsMouseDragging(ImGuiMouseButton_Middle))
-			Pan = Add(Pan, ImGui::GetIO().MouseDelta);
-		DetailLevel = FMaterialGraphGeometry::SelectDetailLevel(Zoom, DetailLevel);
+		const auto Address = SelectionManager.GetSingle();
+		return Address ? EditorGraph->ResolveNode(*Address) : nullptr;
 	}
 
-	auto FMaterialGraphCanvas::HandlePointerInput(DObject& Owner, DTransactor& Transactions,
-		const FVisualGraph& VisualGraph, const FPointerHit& Hit,
-		const ImVec2& CanvasMinimum, const ImVec2& CanvasMaximum, const ImVec2& CanvasSize,
-		const ImVec2& Mouse, bool bPointerAvailable) -> void
+	auto FMaterialGraphCanvas::RememberCreation(const FMaterialGraphCreationAction& Node) -> void
 	{
-		if (Hit.bPinExpansion && bPointerAvailable
-			&& std::holds_alternative<FIdleInteraction>(Interaction)
-			&& ImGui::IsMouseClicked(ImGuiMouseButton_Left))
-		{
-			ToggleNodePins(Hit.Node->View->Node.Id);
-			return;
-		}
-		if (ImGui::BeginDragDropTargetCustom(ImRect(CanvasMinimum, CanvasMaximum), ImGui::GetID("MaterialFunctionDrop")))
-		{
-			if (const auto* Payload = ImGui::AcceptDragDropPayload(AssetDragDropPayloadType);
-				Payload && Payload->IsDelivery() && Payload->DataSize == sizeof(FAssetDragDropPayload))
-			{
-				const auto& Data = *static_cast<const FAssetDragDropPayload*>(Payload->Data);
-				FTopLevelAssetPath Path;
-				if (std::ranges::contains(Data.AssetPath, '\0')
-					&& FTopLevelAssetPath::TryCreate(Data.AssetPath.data(), Path))
-				{
-					const auto Position = ScreenToGraph(Mouse, CanvasMinimum);
-					const auto Created = MakeFunctionCreationAction(Path.ToString()).PerformAction(*EditorGraph,
-						static_cast<int32>(std::round(Position.x)), static_cast<int32>(std::round(Position.y)));
-					if (Created)
-					{
-						SelectionManager.SelectOnly(Created->GetView().Node.Id);
-						RememberCreation(MakeFunctionCreationAction(Path.ToString()));
-						ResetInteraction();
-					}
-				}
-				else ReportError("Drag a material function asset into the graph.");
-			}
-			ImGui::EndDragDropTarget();
-			if (bVisualGraphTopologyStale) return;
-		}
-		const auto* HoveredNode = Hit.Node;
-		const auto* HoveredInputNode = Hit.InputNode;
-		const auto* HoveredOutput = Hit.OutputNode;
-		const auto HoveredInputIndex = Hit.InputIndex;
-		const auto HoveredOutputIndex = Hit.OutputIndex;
-		auto* SurfaceMaterial = Cast<DMaterial>(&Owner);
-		const auto& VisualNodes = VisualGraph.Nodes;
-		const auto& VisualIndices = VisualGraph.Indices;
-		auto* DrawList = ImGui::GetWindowDrawList();
-
-		const bool bCanvasPointerInteractionAvailable = bPointerAvailable;
-		const bool bCanvasKeyboardInteractionAvailable =
-			bCanvasPointerInteractionAvailable && !ImGui::GetIO().WantTextInput;
-		if (bCanvasPointerInteractionAvailable
-			&& (ImGui::IsMouseClicked(ImGuiMouseButton_Left)
-				|| ImGui::IsMouseClicked(ImGuiMouseButton_Middle)
-				|| ImGui::IsMouseClicked(ImGuiMouseButton_Right)))
-			ImGui::SetWindowFocus();
-		bool bCreationShortcutHandled = false;
-		const auto& IO = ImGui::GetIO();
-		if (bCanvasKeyboardInteractionAvailable
-			&& std::holds_alternative<FIdleInteraction>(Interaction)
-			&& !IO.KeyCtrl && !IO.KeyShift && !IO.KeyAlt && !IO.KeySuper
-			&& !HoveredNode && !HoveredOutput && !HoveredInputNode
-			&& !ImGui::IsMouseDown(ImGuiMouseButton_Middle)
-			&& !ImGui::IsMouseDown(ImGuiMouseButton_Right)
-			&& ImGui::IsMouseClicked(ImGuiMouseButton_Left))
-		{
-			bCreationShortcutHandled = HandleCreationShortcut(ScreenToGraph(Mouse, CanvasMinimum));
-		}
-		if (bVisualGraphTopologyStale) return;
-		const bool bOpenCreationMenuByDoubleClick = bCanvasPointerInteractionAvailable
-			&& !bCreationShortcutHandled
-			&& std::holds_alternative<FIdleInteraction>(Interaction)
-			&& ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)
-			&& !HoveredNode && !HoveredOutput && !HoveredInputNode;
-		if (bOpenCreationMenuByDoubleClick)
-		{
-			Interaction = FNodeCreationMenuInteraction{.GraphPosition = ScreenToGraph(Mouse, CanvasMinimum)};
-		}
-		if (bCanvasKeyboardInteractionAvailable && ImGui::IsKeyPressed(ImGuiKey_Escape))
-		{
-			ResetInteraction();
-		}
-
-		const auto* HoveredInput = HoveredInputNode ? EditorGraph->FindNode(HoveredInputNode->View->Node.Id) : nullptr;
-		const auto* HoveredInputPin = HoveredInput ? HoveredInput->FindInputPin(HoveredInputNode->View->Inputs[HoveredInputIndex]) : nullptr;
-		const auto* HoveredOutputPin = HoveredOutput ? EditorGraph->FindOutputGraphPin({HoveredOutput->View->Node.Id,
-			HoveredOutput->View->Outputs[HoveredOutputIndex].OutputIndex, HoveredOutput->View->Outputs[HoveredOutputIndex].PortId}) : nullptr;
-
-		if (bCanvasPointerInteractionAvailable && !bCreationShortcutHandled && !bOpenCreationMenuByDoubleClick
-			&& std::holds_alternative<FIdleInteraction>(Interaction)
-			&& ImGui::IsMouseClicked(ImGuiMouseButton_Left))
-		{
-			if (HoveredInputPin)
-			{
-				Interaction = FReconnectingInputInteraction{FPinHandle(*HoveredInputPin)};
-			}
-			else if (HoveredOutputPin)
-			{
-				Interaction = FLinkingInteraction{FPinHandle(*HoveredOutputPin)};
-			}
-
-			else if (HoveredNode)
-			{
-				const FGuid Id = HoveredNode->View->Node.Id;
-				const auto Address = SelectionKey(Id);
-				bool bRemovedFromSelection = false;
-				if (ImGui::GetIO().KeyCtrl)
-					bRemovedFromSelection = !SelectionManager.Toggle(Address);
-				else if (!SelectionManager.Contains(Address))
-					SelectionManager.SelectOnly(Address);
-				if (!bRemovedFromSelection)
-				{
-					if (ResolveEditorTransactor(true).value_or(nullptr) != &Transactions)
-						ReportError("The editor transactor is busy.");
-					else
-					{
-						FMovingInteraction Moving{.StartMouse = Mouse, .Transactor = FObjectKey(&Transactions),
-							.SemanticRevision = GraphSemanticRevision(Owner)};
-						for (const FVisualNode& Visual : VisualNodes)
-							if (IsNodeSelected(Visual.View->Node.Id))
-								Moving.StartPositions.push_back({SelectionKey(Visual.View->Node.Id), Visual.View->Presentation.X, Visual.View->Presentation.Y});
-						Interaction = std::move(Moving);
-					}
-				}
-			}
-			else
-			{
-				if (!ImGui::GetIO().KeyShift) SelectionManager.Clear();
-				Interaction = FMarqueeInteraction{Mouse};
-			}
-		}
-
-		if (auto* Moving = std::get_if<FMovingInteraction>(&Interaction))
-		{
-			if (Moving->SemanticRevision != GraphSemanticRevision(Owner)) ResetInteraction();
-			else if (!ImGui::IsMouseDown(ImGuiMouseButton_Left) || Moving->bReleased)
-			{
-				Moving->bReleased = true;
-				const auto Transactor = ResolveEditorTransactor(true);
-				if (Transactor && Transactions.CanTransact())
-				{
-					std::string Error;
-					if (FObjectKey(*Transactor) != Moving->Transactor)
-						ReportError("The graph move transaction owner changed.");
-					else if (!Moving->Draft.empty() && !EditorGraph->MoveSelection(Moving->Draft, true, &Error))
-						ReportError(std::move(Error));
-					ResetInteraction();
-				}
-			}
-			else if (ImGui::IsMouseDragging(ImGuiMouseButton_Left))
-			{
-				const ImVec2 Delta = Multiply(Subtract(Mouse, Moving->StartMouse), 1.0f / Zoom);
-				std::vector<FMaterialGraphNodePosition> Positions;
-				Positions.reserve(Moving->StartPositions.size());
-				for (const auto& Start : Moving->StartPositions)
-				{
-					const float X = std::round(Start.X + Delta.x);
-					const float Y = std::round(Start.Y + Delta.y);
-					if (!(std::abs(X) <= MaterialGraphPresentationCoordinateLimit && std::abs(Y) <= MaterialGraphPresentationCoordinateLimit))
-					{
-						ReportError("The graph move preview is outside the supported coordinate range.");
-						break;
-					}
-					Positions.push_back({Start.Node, static_cast<int32>(X), static_cast<int32>(Y)});
-				}
-				if (Positions.size() == Moving->StartPositions.size()) Moving->Draft = std::move(Positions);
-			}
-		}
-
-		if (const auto* Marquee = std::get_if<FMarqueeInteraction>(&Interaction))
-		{
-			const ImVec2 Minimum(std::min(Marquee->Start.x, Mouse.x),
-				std::min(Marquee->Start.y, Mouse.y));
-			const ImVec2 Maximum(std::max(Marquee->Start.x, Mouse.x),
-				std::max(Marquee->Start.y, Mouse.y));
-			DrawList->AddRectFilled(Minimum, Maximum, IM_COL32(70, 140, 220, 35));
-			DrawList->AddRect(Minimum, Maximum, IM_COL32(80, 160, 235, 180));
-			if (ImGui::IsMouseReleased(ImGuiMouseButton_Left))
-			{
-				for (const FVisualNode& Visual : VisualNodes)
-					if (Intersects(Minimum, Maximum, Visual.Minimum, Visual.Maximum))
-						SelectionManager.Add(SelectionKey(Visual.View->Node.Id));
-				ResetInteraction();
-			}
-		}
-
-		if (const auto* ActiveLink = std::get_if<FLinkingInteraction>(&Interaction))
-		{
-			const auto Handle = ActiveLink->Source;
-			const auto* Source = Handle.Resolve(*EditorGraph);
-			if (!Source) ResetInteraction();
-			else
-			{
-				const auto& SourceView = Source->GetOwningNode()->GetView();
-				const auto SourceIt = VisualIndices.find(SourceView.Node.Id);
-				if (SourceIt != VisualIndices.end())
-				{
-					const auto& Output = SourceView.Outputs[Source->DisplayIndex];
-					const auto A = VisualNodes[SourceIt->second].OutputPosition({SourceView.Node.Id, Output.OutputIndex, Output.PortId});
-					DrawList->AddBezierCubic(A, Add(A, {60.0f, 0.0f}), Subtract(Mouse, {60.0f, 0.0f}), Mouse,
-						TypeColor(SourceView.Outputs[Source->DisplayIndex].Type), 2.5f);
-				}
-				if (ImGui::IsMouseReleased(ImGuiMouseButton_Left))
-				{
-					ResetInteraction();
-					if (bPointerAvailable && HoveredInputPin)
-						EditorGraph->GetSchema().TryCreateConnection(HoveredInputPin, Source, ImGui::GetIO().KeyShift);
-					else if (bCanvasPointerInteractionAvailable && !HoveredNode && !HoveredOutput)
-						Interaction = FNodeCreationMenuInteraction{.Source = Handle,
-							.GraphPosition = ScreenToGraph(Mouse, CanvasMinimum)};
-				}
-			}
-		}
-		if (const auto* Reconnecting = std::get_if<FReconnectingInputInteraction>(&Interaction))
-		{
-			const auto* Input = Reconnecting->Destination.Resolve(*EditorGraph);
-			if (!Input) ResetInteraction();
-			else
-			{
-				const auto* Node = Input->GetOwningNode();
-				const auto Found = VisualIndices.find(Node->GetView().Node.Id);
-				if (Found != VisualIndices.end())
-				{
-					const auto& Destination = VisualNodes[Found->second];
-					const auto Pin = std::ranges::find(Destination.InputOrdinals, static_cast<size_t>(Input->DisplayIndex));
-					if (Pin != Destination.InputOrdinals.end())
-					{
-						const auto A = Destination.InputPins[Pin - Destination.InputOrdinals.begin()];
-						DrawList->AddBezierCubic(A, Subtract(A, {60.0f, 0.0f}), Add(Mouse, {60.0f, 0.0f}),
-							Mouse, IM_COL32(240, 210, 105, 255), 2.5f);
-					}
-				}
-				if (ImGui::IsMouseReleased(ImGuiMouseButton_Left))
-				{
-					ResetInteraction();
-					if (bPointerAvailable && HoveredOutputPin) EditorGraph->GetSchema().TryCreateConnection(Input, HoveredOutputPin, true);
-				}
-			}
-		}
-
-		if (!bVisualGraphTopologyStale && bCanvasPointerInteractionAvailable
-			&& std::holds_alternative<FIdleInteraction>(Interaction)
-			&& ImGui::IsMouseClicked(ImGuiMouseButton_Right))
-		{
-			if (!HoveredNode && !HoveredInputNode)
-			{
-				Interaction = FNodeCreationMenuInteraction{.GraphPosition = ScreenToGraph(Mouse, CanvasMinimum)};
-			}
-			else
-			{
-				Interaction = FContextMenuInteraction{
-					.ContextNode = HoveredNode ? HoveredNode->View->Node.Id
-						: HoveredInputNode ? HoveredInputNode->View->Node.Id : FGuid{},
-					.InputPin = HoveredInputPin
-						? std::optional{FPinHandle(*HoveredInputPin)} : std::nullopt};
-				ImGui::OpenPopup("MaterialGraphContext");
-			}
-		}
-		HandleKeyboardInput(CanvasMinimum, CanvasSize, Mouse, bCanvasKeyboardInteractionAvailable);
-		if (bCanvasKeyboardInteractionAvailable && std::holds_alternative<FIdleInteraction>(Interaction)
-			&& ImGui::IsKeyPressed(ImGuiKey_Space))
-		{
-			Interaction = FNodeCreationMenuInteraction{.GraphPosition = ScreenToGraph(Mouse, CanvasMinimum)};
-		}
-	}
-
-	auto FMaterialGraphCanvas::Draw(DTransactor& Transactions,
-		float Height) -> void
-	{
-		const auto& OpenFunction = Services.OpenFunction;
-		if (!EditorGraph->GetMaterialOrFunction()) { CancelPendingEdits(); return; }
-		auto& Owner = *EditorGraph->GetMaterialOrFunction();
-		auto* Material = Cast<DMaterial>(&Owner);
-		ImGui::PushID(this);
-		if (ImGui::BeginChild("MaterialGraph", ImVec2(0.0f, Height),
-			ImGuiChildFlags_None, ImGuiWindowFlags_NoScrollbar
-				| ImGuiWindowFlags_NoScrollWithMouse))
-		{
-			const bool bFrameAllRequested = ImGui::Button("Frame All");
-			if (ImGui::IsItemHovered()) ImGui::SetTooltip("Press F on the canvas to frame the selection, or the whole graph when nothing is selected.");
-			ImGui::SameLine();
-			if (ImGui::Button("Auto Layout"))
-			{
-				std::string Error;
-				if (!EditorGraph->Layout({}, true, &Error)) ReportError(std::move(Error));
-			}
-			ImGui::SameLine();
-			const char* DetailName = DetailLevel == EMaterialGraphDetailLevel::Overview ? "Overview" : "Editing";
-			ImGui::TextDisabled("%s", DetailName);
-			ImGui::SameLine();
-			ImGui::TextDisabled("(?)");
-			if (IsGraphTooltipHovered())
-				ImGui::SetTooltip("Wheel: zoom\nMMB: pan\nLMB: select / drag\nCtrl-click: toggle selection\nShift: add marquee selection / replace link");
-
-
-			const ImVec2 CanvasMinimum = ImGui::GetCursorScreenPos();
-			ImVec2 CanvasSize = ImGui::GetContentRegionAvail();
-			CanvasSize.x = std::max(CanvasSize.x, 64.0f);
-			CanvasSize.y = std::max(CanvasSize.y, 64.0f);
-			const ImVec2 CanvasMaximum = Add(CanvasMinimum, CanvasSize);
-			ImGui::InvisibleButton("##Canvas", CanvasSize,
-				ImGuiButtonFlags_MouseButtonLeft
-					| ImGuiButtonFlags_MouseButtonMiddle
-					| ImGuiButtonFlags_MouseButtonRight);
-			const bool bHovered = ImGui::IsItemHovered();
-			if (Material)
-			{
-				AcceptTextureDrop(*Material, Transactions, CanvasMinimum);
-				UpdateTexturePreviews(*Material);
-			}
-			ImDrawList* DrawList = ImGui::GetWindowDrawList();
-			DrawList->PushClipRect(CanvasMinimum, CanvasMaximum, true);
-			DrawList->AddRectFilled(CanvasMinimum, CanvasMaximum,
-				IM_COL32(24, 27, 32, 255));
-
-			const ImVec2 Mouse = ImGui::GetIO().MousePos;
-			HandleViewportInput(CanvasMinimum, Mouse, bHovered);
-			const float GraphBodyFontSize = GraphBodyFontHeight * Zoom;
-			const float GraphTitleFontSize = GraphTitleFontHeight * Zoom;
-			const float GraphSecondaryFontSize = GraphSecondaryFontHeight * Zoom;
-
-			const float GridStep = 32.0f * Zoom;
-			if (GridStep >= 16.0f)
-			{
-				for (float X = std::fmod(Pan.x, GridStep); X < CanvasSize.x; X += GridStep)
-					DrawList->AddLine(Add(CanvasMinimum, {X, 0.0f}),
-						Add(CanvasMinimum, {X, CanvasSize.y}), IM_COL32(48, 52, 60, 45));
-				for (float Y = std::fmod(Pan.y, GridStep); Y < CanvasSize.y; Y += GridStep)
-					DrawList->AddLine(Add(CanvasMinimum, {0.0f, Y}),
-						Add(CanvasMinimum, {CanvasSize.x, Y}), IM_COL32(48, 52, 60, 45));
-			}
-
-			auto& VisualGraph = UpdateGraphGeometry();
-			ProjectGraphGeometry(VisualGraph, CanvasMinimum);
-			const std::vector<FVisualNode>& VisualNodes = VisualGraph.Nodes;
-			const std::unordered_map<FGuid, size_t>& VisualIndices =
-				VisualGraph.Indices;
-
-			DrawLinks(VisualGraph, CanvasMinimum, CanvasMaximum, *DrawList);
-
-			const FLinkingInteraction* Linking =
-				std::get_if<FLinkingInteraction>(&Interaction);
-			const auto* LinkSource = Linking ? Linking->Source.Resolve(*EditorGraph) : nullptr;
-			const auto Hit = HitTest(VisualGraph, CanvasMinimum, CanvasMaximum, Mouse);
-			const auto* HoveredNode = Hit.Node;
-			const bool bOverNodeTitle = HoveredNode
-				&& Mouse.y < HoveredNode->Minimum.y + GraphNodeHeaderHeight(*HoveredNode->View) * Zoom;
-			const auto* HoverTarget = Hit.InputNode ? Hit.InputNode : Hit.OutputNode;
-			if (!HoverTarget && (bOverNodeTitle || Hit.bPinExpansion)) HoverTarget = HoveredNode;
-			bool bShowHoverTooltip = false;
-			if (bHovered && HoverTarget && DetailLevel != EMaterialGraphDetailLevel::Overview
-				&& std::holds_alternative<FIdleInteraction>(Interaction)
-				&& !ImGui::IsAnyMouseDown() && ImGui::GetIO().MouseWheel == 0.0f)
-			{
-				// Give each canvas hit target its own ImGui hover delay without adding a widget.
-				ImGui::PushID(HoverTarget->View->Node.Id.ToString().c_str());
-				ImGui::PushID(static_cast<int>(Hit.InputNode ? Hit.InputIndex : Hit.OutputIndex));
-				const ImGuiID HoverId = ImGui::GetID(Hit.InputNode ? "##InputTooltip"
-					: Hit.OutputNode ? "##OutputTooltip" : Hit.bPinExpansion ? "##PinExpansionTooltip" : "##NodeTooltip");
-				ImGui::PopID();
-				ImGui::PopID();
-				auto& LastItem = ImGui::GetCurrentContext()->LastItemData;
-				const ImGuiLastItemData PreviousItem = LastItem;
-				ImGui::ItemAdd({CanvasMinimum, CanvasMaximum}, HoverId, nullptr, ImGuiItemFlags_NoNav);
-				bShowHoverTooltip = IsGraphTooltipHovered();
-				LastItem = PreviousItem;
-			}
-			for (const FVisualNode& Visual : VisualNodes)
-			{
-				if (!Intersects(Visual.Minimum, Visual.Maximum,
-					CanvasMinimum, CanvasMaximum)) continue;
-			const bool bSelected = IsNodeSelected(Visual.View->Node.Id);
-				DrawList->AddRectFilled(Visual.Minimum, Visual.Maximum,
-					bSelected ? IM_COL32(55, 72, 94, GraphSelectedNodeBodyAlpha)
-						: IM_COL32(42, 46, 54, GraphNodeBodyAlpha),
-					6.0f);
-				DrawList->AddRectFilled(Visual.Minimum,
-					{Visual.Maximum.x, Visual.Minimum.y + GraphNodeHeaderHeight(*Visual.View) * Zoom},
-					NodeTitleColor(Visual.View->Node.ExpressionClass), 6.0f,
-					IsHeaderOnlyGraphNode(*Visual.View) ? ImDrawFlags_RoundCornersAll : ImDrawFlags_RoundCornersTop);
-				DrawList->AddRect(Visual.Minimum, Visual.Maximum,
-					bSelected ? IM_COL32(90, 170, 245, 255) : IM_COL32(78, 84, 96, 255),
-					6.0f, 0, bSelected ? 2.5f : 1.0f);
-				DrawNodeHeading(Visual, *DrawList, Material);
-				if (Visual.bCanExpand
-					&& DetailLevel != EMaterialGraphDetailLevel::Overview)
-				{
-					const bool bExpanded = ExpandedPinNodes.contains(Visual.View->Node.Id);
-					const bool bArrowHovered = bHovered && Hit.Node == &Visual && Hit.bPinExpansion;
-					const ImVec2 Center{(Visual.Minimum.x + Visual.Maximum.x) * 0.5f,
-						Visual.Maximum.y - PinExpansionHeight * 0.5f * Zoom};
-					const float Direction = bExpanded ? -1.0f : 1.0f;
-					const ImU32 Color = bArrowHovered ? IM_COL32(235, 240, 250, 255) : IM_COL32(155, 165, 180, 255);
-					const ImVec2 Tip{Center.x, Center.y + 2.5f * Zoom * Direction};
-					DrawList->AddLine({Center.x - 5.0f * Zoom, Center.y - 2.5f * Zoom * Direction}, Tip, Color, 1.5f);
-					DrawList->AddLine(Tip, {Center.x + 5.0f * Zoom, Center.y - 2.5f * Zoom * Direction}, Color, 1.5f);
-					if (bArrowHovered)
-					{
-						ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
-						if (bShowHoverTooltip) ImGui::SetTooltip(bExpanded ? "Collapse extra pins" : "Expand extra pins");
-					}
-				}
-				const float PinRadius = std::max(2.0f, 5.0f * Zoom);
-				const bool bTexturePreview = HasGraphTexturePreview(*Visual.View);
-				const float PreviewLeft = Visual.Minimum.x + NodePadding * Zoom;
-				if (bTexturePreview && DetailLevel != EMaterialGraphDetailLevel::Overview)
-					DrawTexturePreview(Visual.View->Node.Id, {PreviewLeft,
-						Visual.Minimum.y + GraphTexturePreviewTop(*Visual.View, Visual.InputPins.size()) * Zoom}, GraphTexturePreviewSize * Zoom);
-				const ImVec4 OutputTextClip{PreviewLeft + (GraphTexturePreviewSize + 4.0f) * Zoom,
-					Visual.Minimum.y, Visual.Maximum.x, Visual.Maximum.y};
-				const float FontScale = ImGui::GetFontSize() / GraphBodyFontSize;
-				for (size_t Index = 0; Index < Visual.OutputPins.size(); ++Index)
-					DrawList->AddCircleFilled(Visual.OutputPins[Index], PinRadius, TypeColor(Visual.View->Outputs[Visual.OutputOrdinals[Index]].Type));
-				if (DetailLevel == EMaterialGraphDetailLevel::Editing)
-				{
-					for (size_t Index = 0; Index < Visual.OutputPins.size(); ++Index)
-					{
-						const float LabelWidth = GraphNodeWidth(*Visual.View) * Zoom * 0.45f;
-						const std::string ResultLabel = Ellipsize(GraphOutputLabel(*Visual.View, Visual.OutputOrdinals[Index]), LabelWidth);
-						const float ResultLabelWidth = ImGui::GetFont()->CalcTextSizeA(
-							GraphBodyFontSize, FLT_MAX, 0.0f, ResultLabel.c_str()).x;
-						DrawList->AddText(ImGui::GetFont(), GraphBodyFontSize,
-							Add(Visual.OutputPins[Index],
-								{-8.0f * Zoom - ResultLabelWidth,
-									-GraphBodyFontSize * 0.5f}),
-							IM_COL32(185, 190, 202, 255), ResultLabel.c_str(), nullptr, 0.0f,
-							bTexturePreview ? &OutputTextClip : nullptr);
-					}
-				}
-				for (size_t Index = 0; Index < Visual.InputPins.size(); ++Index)
-				{
-					const auto& Pin = Visual.View->Inputs[Visual.InputOrdinals[Index]];
-					DrawList->AddCircleFilled(Visual.InputPins[Index], PinRadius,
-						Pin.bActive ? TypeColor(Pin.SourceType) : IM_COL32(90, 95, 105, 255));
-					if (DetailLevel == EMaterialGraphDetailLevel::Editing)
-					{
-						const float LabelWidth = (GraphNodeWidth(*Visual.View)
-							- (Index < Visual.OutputPins.size() && !GraphOutputLabel(*Visual.View, Visual.OutputOrdinals[Index]).empty() ? 85.f : 20.f)) * Zoom;
-						const auto Label = Ellipsize(InputLabel(*Visual.View, Pin, Material), LabelWidth * FontScale);
-						DrawList->AddText(ImGui::GetFont(), GraphBodyFontSize,
-							Add(Visual.InputPins[Index],
-								{9.0f * Zoom, -GraphBodyFontSize * 0.5f}),
-							Pin.bActive ? IM_COL32(205, 210, 220, 255) : IM_COL32(100, 105, 115, 255),
-							Label.c_str());
-					}
-					if (bHovered && (Linking || bShowHoverTooltip) && Hit.InputNode == &Visual && Hit.InputIndex == Visual.InputOrdinals[Index])
-					{
-						if (Linking)
-						{
-							const auto* Node = EditorGraph->FindNode(Visual.View->Node.Id);
-							const auto Response = EditorGraph->GetSchema().CanCreateConnection(LinkSource, Node ? Node->FindInputPin(Pin) : nullptr);
-							const bool Accepted = Response.Allows(ImGui::GetIO().KeyShift);
-							DrawList->AddCircle(Visual.InputPins[Index], 8.0f, Accepted ? IM_COL32(90, 220, 125, 230) : IM_COL32(235, 90, 90, 230));
-							const std::string_view Hint = Accepted ? "Connect" : Response.Reason;
-							ImGui::SetTooltip("%.*s", static_cast<int>(Hint.size()), Hint.data());
-						}
-						else if (!Pin.bActive) ImGui::SetTooltip("Inactive for the current material settings. Its connection and default are retained.");
-						else
-						{
-							std::string Default;
-							if (Pin.InlineDefault.Kind == EMaterialInputDefaultKind::Literal)
-								Default = "\n" + FormatGraphNumericValue(Pin.InlineDefault.Type, Pin.InlineDefault.Literal, 9);
-							else if (Pin.Default.IsSet())
-								Default = "\n" + DescribeFunctionDefault(Pin.Default);
-							const auto Constraint = ConstraintHint(
-								Pin.AcceptedTypes.empty() ? Pin.SourceType : Pin.AcceptedTypes.front(), Pin.Constraint);
-							ImGui::SetTooltip("%s%s%s%s%s%s", Pin.Name.c_str(), Pin.PortId.IsValid() && !Pin.Default.IsSet() ? " (required)" : "",
-								Default.c_str(), BroadcastHint(Pin), Constraint.empty() ? "" : "\n", Constraint.c_str());
-						}
-					}
-				}
-
-			}
-			const auto* Reconnect = std::get_if<FReconnectingInputInteraction>(&Interaction);
-			if (bHovered && (Reconnect || bShowHoverTooltip) && Hit.OutputNode)
-			{
-				const auto& Pin = Hit.OutputNode->View->Outputs[Hit.OutputIndex];
-				if (Reconnect)
-				{
-					const auto Response = EditorGraph->GetSchema().CanCreateConnection(Reconnect->Destination.Resolve(*EditorGraph),
-						EditorGraph->FindOutputGraphPin({Hit.OutputNode->View->Node.Id, Pin.OutputIndex, Pin.PortId}));
-					const std::string_view Hint = Response.Allows(true) ? "Connect" : Response.Reason;
-					ImGui::SetTooltip("%.*s", static_cast<int>(Hint.size()), Hint.data());
-				}
-				else
-				{
-					const char* Type = GetProgramTypeName(Pin.Type);
-					const bool bNamedPin = !Pin.Name.empty() && Pin.Name != Type;
-					const auto Constraint = ConstraintHint(Pin.Type, Pin.Constraint);
-					if (bNamedPin)
-					ImGui::SetTooltip("%s (%s)%s%s", Pin.Name.c_str(), Type, Constraint.empty() ? "" : "\n", Constraint.c_str());
-					else
-					ImGui::SetTooltip("%s%s%s", Type, Constraint.empty() ? "" : "\n", Constraint.c_str());
-				}
-			}
-			if (bShowHoverTooltip && bOverNodeTitle && !Hit.InputNode && !Hit.OutputNode && !Hit.bPinExpansion)
-			{
-				ImGui::BeginTooltip();
-				const auto& Node = *HoveredNode->View;
-				const auto Display = MakeGraphNodeDisplay(Node, Material);
-				const bool bConstant = !Node.Node.bMaterialOutput && Node.Node.IsConstant();
-				if (!bConstant) ImGui::TextUnformatted(Display.Title.c_str());
-				if (Display.Value)
-					ImGui::TextUnformatted(FormatGraphNumericValue(Node.Node.ResultType, *Display.Value, 9).c_str());
-				if ((bConstant || !Display.Value) && !Display.Subtitle.empty() && Display.Subtitle != Display.Title)
-					ImGui::TextDisabled("%s", Display.Subtitle.c_str());
-				if (!bConstant && Node.Node.ExpressionClass != DMaterialExpressionFunctionInput::StaticClass() && Node.Outputs.size() == 1)
-					ImGui::TextDisabled("Output: %s", GetProgramTypeName(Node.Outputs.front().Type));
-				ImGui::EndTooltip();
-			}
-			if (OpenFunction && bHovered && HoveredNode && !Hit.bPinExpansion && !Hit.InputNode && !Hit.OutputNode
-				&& std::holds_alternative<FIdleInteraction>(Interaction)
-				&& ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)
-				&& !HoveredNode->View->FunctionPath.empty())
-				OpenFunction(HoveredNode->View->FunctionPath);
-			if (!bVisualGraphTopologyStale) HandlePointerInput(Owner, Transactions, VisualGraph, Hit, CanvasMinimum,
-				CanvasMaximum, CanvasSize, Mouse, bHovered);
-			if (bFrameAllRequested)
-				FrameNodes(CanvasSize, EFrameScope::All);
-			if (const auto Target = std::exchange(PendingFrameTarget, std::nullopt);
-				Target && EditorGraph->ResolveNode(*Target))
-			{
-				SelectionManager.SelectOnly(*Target);
-				FrameNodes(CanvasSize, EFrameScope::Selection);
-			}
-
-			DetailLevel = FMaterialGraphGeometry::SelectDetailLevel(Zoom, DetailLevel);
-
-			DrawContextMenu(Owner);
-			DrawCreationMenu();
-
-			DrawList->PopClipRect();
-		}
-		ImGui::EndChild();
-		ImGui::PopID();
+		const std::string Key = Node.Id;
+		std::erase(RecentCreationMenuEntries, Key);
+		RecentCreationMenuEntries.insert(RecentCreationMenuEntries.begin(), Key);
+		if (RecentCreationMenuEntries.size() > 8) RecentCreationMenuEntries.resize(8);
 	}
 }

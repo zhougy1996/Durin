@@ -2,7 +2,7 @@
 
 Summary: Define application startup, frame execution, project admission, and shutdown ownership.
 
-Modules: Launch, Projects, ApplicationCore, Engine, MonaCore, Mona, MonaImGui
+Modules: Launch, Projects, ApplicationCore, Engine, MonaCore, Mona
 
 Last reviewed: 2026-12-28
 
@@ -170,19 +170,14 @@ to flush the log and terminates the process with a failure status. This bypasses
 `EngineLoop.Exit()` and exit delegates. Launch uses this path for required task
 services, ApplicationCore, primary window creation and exceptions during
 windowing and rendering startup. RHI uses it before primary window creation
-if the selected backend cannot start. Render thread creation and editor UI
-backend registration also require success.
+if the selected backend cannot start. Render thread creation also requires success.
 Mona uses the ordinary render flush
 barrier before destroying windows. RenderCore treats a stopped queue as already
 drained, including before RHI startup. Repeated Mona shutdown is safe.
 
-Mona rendering initialization is backend-neutral. In an editor runtime, Launch
-then loads MonaImGui and requires it to install the active backend before
-`GEngine` initialization can submit UI frames. Mona application, rendering and editor backend
-initialization are one-shot operations with explicit ordering contracts.
-A game runtime selects no backend. Mona still owns application, window, input,
-resize, and RHI presentation, while its UI `NewFrame` and `Render` calls are
-explicit no-ops.
+Mona rendering initialization is backend-neutral. Launch initializes Mona once.
+MainFrame attaches a retained surface to the startup window and presents the editor
+without installing an immediate backend.
 
 Primary-window, platform-surface, and first-viewport ownership is defined by
 [Viewport Rendering](../Rendering/Pipeline/ViewportRendering.md). Vulkan instance,
@@ -241,7 +236,7 @@ runner checks presentation. For Editor it calls `DEditorEngine::QueryAutomationS
 It verifies that the actual editor World contains the configured Level. Load
 failure or replacing the initial map cannot be masked by a previously successful
 request receipt; closing a toolkit does not unload the World.
-The [editor primary](../../Editor/Architecture/Framework/WorkspaceFramework.md#startup-initialization) hosts the Mona Level workspace or standalone Project Browser. MainFrame binds the immediate viewport to a separate Editor Tools window.
+The [editor primary](../../Editor/Architecture/Framework/WorkspaceFramework.md#startup-initialization) hosts the Mona Level workspace or standalone Project Browser.
 
 Editor automation always checks that the primary shell has presented.
 With a World it also requires the current scene output on the window
@@ -465,15 +460,33 @@ components do not change
 `FEngineLoop::Exit()` ownership of explicit process shutdown ordering.
 
 During rendering, [Launch](../../../Engine/Source/Runtime/Launch/Private/EngineFrame.cpp)
-runs immediate window callbacks before preparing retained surfaces. This lets
-viewport input and model refresh reach the same frame's retained snapshot.
-Both steps precede scene submission. Retained packets are submitted after
-the immediate backend renders. A host without an immediate backend still
-prepares and submits its retained surfaces.
+calls `PrepareSurfaces` before scene submission so viewport layout and demand
+are current when the engine redraws viewports. It calls `SubmitSurfaces`
+after scene submission and before the render-frame end command. Both calls
+require a live Mona application.
+
+An explicit [MonaImGui](../../../Engine/Source/Runtime/MonaImGui/Public/MonaImGui.h)
+host owns initialization after Mona rendering starts, brackets its own draws
+with `MonaImGui::NewFrame` and `MonaImGui::Render`, and calls
+`MonaImGui::Shutdown` before Mona and the render services stop. Neither
+Launch nor the widget tree drives that lifecycle.
+
+The optional debug host keeps its application and the previous platform
+message handler alive through shutdown. Its [input adapter](../../../Engine/Source/Runtime/MonaImGui/Private/Backend/ImGuiMonaImpl.cpp)
+handles device input only for bound non-retained viewports in its current
+context. Other windows and modal routing stay with the previous handler.
+Window geometry and focus changes reach Mona as well. Shutdown restores the
+previous handler only if the adapter still owns the slot.
+
+MonaImGui owns its font atlas, shader map, pipeline cache, viewport draw
+snapshots and buffer rings. Its RHI adapter presents directly. Retained
+presentation receipts and review samples belong to Mona. The
+[shader source](../../../Engine/Shaders/Slang/ImGui.slang) also serves
+reflection and GPU qualification fixtures without linking the debug module.
 
 The [Level workspace](../../Editor/Architecture/Framework/WorkspaceFramework.md#level-workspace-startup) submits the scene on the native window containing the active Mona viewport.
 
-MonaCore owns the [retained widget tree](MonaWidgets.md), event, backend, and display-source
+MonaCore owns the [retained widget tree](MonaWidgets.md), event and display-source
 contracts. Mona owns the concrete application, native windows, window renderer,
 and higher-level viewport widgets. Engine exposes MonaCore display-source
 contracts publicly and links Mona privately for its concrete application and
@@ -594,8 +607,8 @@ depends on how far startup progressed.
 | --- | --- |
 | Close admission and retire feature work | Set the process exit request and close asynchronous save admission, then broadcast `FCoreDelegates::OnPreExit`. Feature owners can stop admission and drain their own work while host and asset services are live. |
 | Drain asset compilation and saves | After `OnPreExit` returns, call each compiler's `Shutdown()` in reverse canonical-name order. Wait for accepted package writes and their publication before retiring the host. |
-| Retire host services | After asset compilation retires, prepare the engine host before UI/backend, cooked-mesh and task teardown; see [Subsystems](../Engine/Subsystems.md). |
-| Detach render consumers | Shut down the selected UI backend, then Mona to destroy windows and viewports and detach world, preview, thumbnail, and scene consumers. |
+| Retire host services | After asset compilation retires, prepare the engine host before UI, cooked-mesh and task teardown; see [Subsystems](../Engine/Subsystems.md). |
+| Detach render consumers | Shut down Mona to destroy windows and viewports and detach world, preview, thumbnail, and scene consumers. |
 | Release Engine defaults | After Engine consumer detachment, stop default-material bindings and release the retained asset/proxy before Engine shutdown. |
 | Terminate DObject | Shut down asset services and broadcast `FCoreDelegates::OnExit`. The CoreDObject listener releases class and struct defaults, drains object destruction, and clears class readiness. |
 | Shut down modules | Call module Shutdown in reverse Startup-completion order after object cleanup; keep task executors and render/RHI threads available for module-owned waits. |

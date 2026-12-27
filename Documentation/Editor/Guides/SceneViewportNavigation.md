@@ -8,6 +8,14 @@ After opening or creating a level, move the pointer over the Scene Viewport. Som
 
 Editor navigation uses its own viewport transform.
 
+## Right-Click Menu
+
+Right-click an Actor to frame, copy, duplicate, hide, or delete it. Right-clicking a member of a multi-selection keeps the group selected. Right-clicking another Actor selects it alone. Review the Actor names before confirming deletion.
+
+Right-click empty space to search for an Actor type, paste Actors, or show all hidden Actors. Adding an Actor here uses the level origin. Press `Esc` to dismiss the menu. If the search text has changed, the first press cancels the edit.
+
+The menu opens on release. Dragging, using movement keys, or scrolling while holding the right button keeps the gesture in navigation mode.
+
 ## Free-Fly Navigation
 
 Hold the right mouse button to enter free-fly navigation:

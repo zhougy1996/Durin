@@ -174,8 +174,8 @@ The focused window offers a fresh press to session commands before gameplay,
 even with the mouse released or the world paused. A disabled command falls
 through, including Step while running. The host consumes the repeats and
 release of a claimed key. Escape normally reaches the existing mouse release
-policy. Characters are independent game input. Neither ordinary game keys nor
-play shortcuts enter the editor ImGui queue from this window.
+policy. Characters are independent game input. This window keeps ordinary game
+keys and play shortcuts separate from the editor widget tree.
 
 Teardown drops the list before retiring the viewport. The window retains
 only a weak reference. A queued close revokes command dispatch immediately.

@@ -1,8 +1,9 @@
 #include "Panels/MConsole.h"
-#include "Panels/ConsolePanelLayout.h"
 #include "Panels/ConsoleSession.h"
+#include "EditorToolbar.h"
 #include "Misc/Clipboard.h"
 #include "Widgets/MControls.h"
+#include "Widgets/MSearchBox.h"
 #include "Widgets/MTableView.h"
 
 namespace Durin::MainFrame
@@ -82,6 +83,92 @@ namespace Durin::MainFrame
 			const auto It = std::ranges::lower_bound(Records, Id, {}, &FConsoleRecord::Id);
 			return It != Records.end() && It->Id == Id ? &*It : nullptr;
 		}
+
+		class MConsoleLine final : public MHorizontalBox
+		{
+		public:
+			auto Initialize(const FConsoleRecord& Record, const FConsoleSession& Session) -> void
+			{
+				const bool Log = Record.Type == EConsoleRecordType::Log;
+				if (Log)
+				{
+					const auto& Entry = Record.Log;
+					Level = Entry.Level;
+					if (Session.bShowTime)
+					{
+						Time = std::make_shared<MLabel>(FormatTime(Entry).data());
+						AddChild(Time, {}, {.Padding = {0, 0, 6, 0}, .Vertical = EMonaAlign::Start});
+					}
+					LevelLabel = std::make_shared<MLabel>(LevelName(Level));
+					AddChild(LevelLabel);
+					if (Session.bShowSource && !Entry.GetCategory().empty())
+					{
+						auto Label = std::make_shared<MEllipsisLabel>(std::format("[{}]", Entry.GetCategory()));
+						Label->SetMiddleEllipsis(true);
+						Source = Label;
+						AddChild(Source, {.Limits = {.Max = 144.f}}, {.Padding = {2, 0, 4, 0}, .Vertical = EMonaAlign::Start});
+					}
+				}
+				else if (Record.Type == EConsoleRecordType::Error) Level = ELogLevel::Error;
+				else if (Record.Type == EConsoleRecordType::HistoryGap) Level = ELogLevel::Warn;
+
+				const auto& Text = Log ? Record.Log.Message : Record.Text;
+				if (Session.bWrapLines) Message = std::make_shared<MWrappedLabel>(Text);
+				else Message = std::make_shared<MEllipsisLabel>(Text);
+				AddChild(Message, FMonaBoxSize::Fill(), {.Vertical = EMonaAlign::Start});
+				OnStyleChanged();
+			}
+
+		private:
+			ELogLevel Level = ELogLevel::Info;
+			std::shared_ptr<MLabel> Time, LevelLabel, Source, Message;
+
+			auto OnStyleChanged() -> void override
+			{
+				const auto& Palette = FMonaStyleSet::Resolve(GetStyleSet());
+				// Keep the same metrics for every column, including wrapped continuations.
+				auto Text = Palette.SecondaryText;
+				Text.Text.Foreground = Palette.Caption.Text.Foreground;
+				if (Time) Time->SetStyle(Text);
+				if (Source) Source->SetStyle(Text);
+				uint32 Marker = Text.Text.Foreground;
+				auto& Body = Text.Text.Foreground;
+				switch (Level)
+				{
+				case ELogLevel::Trace: break;
+				case ELogLevel::Debug:
+					Marker = Palette.InfoMark.Tint;
+					Body = Palette.SecondaryText.Text.Foreground;
+					break;
+				case ELogLevel::Info:
+					Marker = Palette.SuccessMark.Tint;
+					Body = Palette.Label.Text.Foreground;
+					break;
+				case ELogLevel::Warn: Marker = Body = Palette.WarningMark.Tint; break;
+				case ELogLevel::Fatal: Text.Text.Weight = 700; [[fallthrough]];
+				case ELogLevel::Error: Marker = Body = Palette.ErrorMark.Tint; break;
+				}
+				Message->SetStyle(Text);
+				if (LevelLabel)
+				{
+					Text.Text.Foreground = Marker;
+					Text.Text.Weight = Level == ELogLevel::Fatal ? 900 : 600;
+					LevelLabel->SetStyle(Text);
+					const float Width = 56.f * Text.Text.FontSize / 13.f;
+					SetSlot(LevelLabel, {.Limits = {Width, Width}}, {.Vertical = EMonaAlign::Start});
+				}
+			}
+		};
+
+		auto ConsoleRow(const FConsoleRecord& Record, const FConsoleSession& Session) -> std::shared_ptr<MWidget>
+		{
+			auto Row = std::make_shared<MTableRow>();
+			if (Record.Type == EConsoleRecordType::Log) Row->SetToolTipText(FormatConsoleMetadata(Record.Log));
+			auto Line = std::make_shared<MConsoleLine>();
+			Line->Initialize(Record, Session);
+			Row->SetContent(Line, {.Padding = {6, 0, 8, 0}});
+			return Row;
+		}
 	}
 
 	auto MConsole::Create(const std::shared_ptr<FConsoleSession>& Session) -> std::shared_ptr<MConsole>
@@ -95,87 +182,199 @@ namespace Durin::MainFrame
 	{
 		Owner = Session;
 		const auto Weak = Owner;
-		auto Tools = std::make_shared<MHorizontalBox>();
+		auto Tools = std::make_shared<MEditorStrip>(&FMonaStyles::ToolBar);
+		Search = MSearchBox::Create(std::string(Session->GetFilter()), EditorIcon(EEditorIcon::Search),
+			EditorIcon(EEditorIcon::Close), "Search logs");
+		Search->GetInput()->SetName("Search logs");
+		Search->GetInput()->SetBubbleUnchangedEscape(true);
+		auto SearchSlot = std::make_shared<MSizeBox>();
+		SearchSlot->SetConstraints({.Override = 420.f}, {});
+		SearchSlot->SetContent(Search);
+		Tools->AddChild(SearchSlot, {.Rule = EMonaSizeRule::StretchContent, .Grow = 0}, {.Padding = {8, 4, 6, 4}});
+
 		std::vector<std::string> Levels;
 		for (size_t I = 0; I < FConsoleRecordModel::LogLevelCount; ++I)
-			Levels.emplace_back(LevelName(static_cast<ELogLevel>(I)));
-		auto Level = MComboBox::Create("Level", std::move(Levels), [Weak](size_t I) {
-			if (auto S = Weak.lock()) S->SetFilter(S->GetFilter(), static_cast<ELogLevel>(I));
+		{
+			const auto Value = static_cast<ELogLevel>(I);
+			Levels.emplace_back(std::string(LevelName(Value)) + (Value == ELogLevel::Fatal ? "" : "+"));
+		}
+		Level = MComboBox::Create("", std::move(Levels), [Weak](size_t I) {
+			if (auto S = Weak.lock())
+			{
+				S->SetIssueFilter(EConsoleIssue::None);
+				S->SetFilter(S->GetFilter(), static_cast<ELogLevel>(I));
+			}
 		});
 		Level->SetSelection(static_cast<size_t>(Session->GetMinimum()));
-		Tools->AddChild(Level);
-		Tools->AddChild(std::make_shared<MLabel>("Filter"), {}, {.Padding = {8, 0, 4, 0}, .Vertical = EMonaAlign::Center});
-		Search = std::make_shared<MEditableText>(std::string(Session->GetFilter()), MEditableText::FCommit{});
-		Search->SetBubbleUnchangedEscape(true);
-		Tools->AddChild(Search, FMonaBoxSize::Fill());
-		Tools->AddChild(MCheckBox::Create("Follow", Session->bAutoScroll, [Weak](bool Value) {
-			if (auto S = Weak.lock()) S->bAutoScroll = Value;
-		}));
-		Tools->AddChild(MButton::Create("Latest", [Weak] { if (auto S = Weak.lock()) S->RequestScrollToLatest(); }));
-		Tools->AddChild(MButton::Create("Copy visible", [Weak] { if (auto S = Weak.lock()) Clipboard::Copy(S->CopyText()); }));
-		Tools->AddChild(MButton::Create("Clear", [Weak] { if (auto S = Weak.lock()) S->Clear(); }));
+		Level->SetFitOptions(true);
+		Level->SetToolTipText("Show this log level and above");
+		Tools->AddChild(Level, {.Limits = {.Min = 92.f}}, {.Padding = {0, 4, 6, 4}});
+		auto Divider = [&] {
+			Tools->AddChild(std::make_shared<MSeparator>(), {}, {.Padding = {2, 0, 2, 0}, .Vertical = EMonaAlign::Center});
+		};
+		Divider();
+		auto IssueButton = [&](EConsoleIssue Issue, const char* Hint, EEditorIcon Icon, MIconButton::FTint Tint) {
+			auto Button = MIconButton::Create(EditorIcon(Icon), Hint, [Weak, Issue] {
+				if (auto S = Weak.lock())
+					S->SetIssueFilter(S->GetIssueFilter() == Issue ? EConsoleIssue::None : Issue);
+			}, Tint);
+			Tools->AddChild(Button, {}, {.Padding = {2, 4, 2, 4}});
+			return Button;
+		};
+		Warnings = IssueButton(EConsoleIssue::Warning, "Show only warnings", EEditorIcon::Warning, &FMonaStyles::WarningMark);
+		Errors = IssueButton(EConsoleIssue::Error, "Show errors and fatal records", EEditorIcon::Error, &FMonaStyles::ErrorMark);
+		Tools->AddChild(std::make_shared<MLeafWidget>(), {.Rule = EMonaSizeRule::StretchContent});
+
+		Follow = MIconButton::Create(EditorIcon(EEditorIcon::Follow), "Follow new records", [Weak] {
+			if (auto S = Weak.lock())
+			{
+				if (S->bAutoScroll) S->bAutoScroll = false;
+				else S->RequestScrollToLatest();
+			}
+		});
+		Follow->SetCaption("Follow");
+		Follow->SetName("Console follow");
+		Tools->AddChild(Follow, {}, {.Padding = {2, 4, 6, 4}});
+		Divider();
+		Clear = MIconButton::Create(EditorIcon(EEditorIcon::Trash), "Clear console", [Weak] {
+			if (auto S = Weak.lock()) S->Clear();
+		});
+		Tools->AddChild(Clear, {}, {.Padding = {2, 4, 0, 4}});
 		AddChild(Tools);
-		Empty = std::make_shared<MLabel>("No console records.", &FMonaStyles::Status);
-		AddChild(Empty);
+		Empty = std::make_shared<MLabel>("No console records.", &FMonaStyles::Caption);
+		AddChild(Empty, {}, {.Padding = {8, 6, 8, 0}});
 		List = std::make_shared<MListView>(24.f, FMonaListItemsSource::Create({}),
 			[Weak](FMonaListItemId Id, std::shared_ptr<MWidget>) -> std::shared_ptr<MWidget> {
 				const auto S = Weak.lock();
 				const auto* Record = S ? FindRecord(*S, Id.Value) : nullptr;
 				if (!Record) return std::make_shared<MLabel>("");
-				const bool Warning = Record->Type == EConsoleRecordType::Error || Record->Type == EConsoleRecordType::HistoryGap ||
-					(Record->Type == EConsoleRecordType::Log && Record->Log.Level >= ELogLevel::Warn);
-				return std::make_shared<MEllipsisLabel>(FormatConsoleRecord(*Record), Warning ? &FMonaStyles::Alert : &FMonaStyles::Label);
+				return ConsoleRow(*Record, *S);
 			});
+		List->EnableMeasuredRows();
 		List->SetControlSpaceSelectionEnabled(false);
 		List->SetSelectionMode(EMonaSelectionMode::Single);
-		Tools->AddChild(MButton::Create("Copy row", [Weak, Rows = std::weak_ptr(List)] {
-			auto S = Weak.lock();
-			auto View = Rows.lock();
+		const auto Rows = std::weak_ptr(List);
+		struct FDisplayOption
+		{
+			const char* Label;
+			bool FConsoleSession::* Flag;
+		};
+		static constexpr FDisplayOption Options[] = {
+			{"Show time", &FConsoleSession::bShowTime},
+			{"Show source", &FConsoleSession::bShowSource},
+			{"Wrap lines", &FConsoleSession::bWrapLines}
+		};
+		Actions = MMenuAnchor::CreateMenu("⋯", 2 + std::size(Options), [Weak, Rows](size_t Index) {
+			const auto S = Weak.lock();
+			const auto View = Rows.lock();
+			if (Index == 0) return FMonaMenuEntry{"Copy row", {}, View && !View->GetSelectedItems().empty()};
+			if (Index == 1) return FMonaMenuEntry{"Copy visible", {}, S && !S->GetVisible().empty()};
+			const auto& Option = Options[Index - 2];
+			return FMonaMenuEntry{Option.Label, {}, true, S && (*S).*Option.Flag};
+		}, [Weak, Rows](size_t Index) {
+			const auto S = Weak.lock();
+			const auto View = Rows.lock();
 			if (!S || !View) return;
-			for (auto Item : View->GetSelectedItems())
-				if (auto* Record = FindRecord(*S, Item.Value)) Clipboard::Copy(FormatConsoleRecord(*Record));
-		}));
+			if (Index == 0)
+			{
+				for (auto Item : View->GetSelectedItems())
+					if (auto* Record = FindRecord(*S, Item.Value)) Clipboard::Copy(FormatConsoleRecord(*Record));
+			}
+			else if (Index == 1) Clipboard::Copy(S->CopyText());
+			else
+			{
+				auto& Flag = (*S).*Options[Index - 2].Flag;
+				Flag = !Flag;
+				View->RebuildList();
+			}
+		});
+		Actions->SetName("Console actions");
+		Actions->SetToolTipText("Copy and display options");
+		Tools->AddChild(Actions, {.Limits = {.Min = 28.f}}, {.Padding = {4, 4, 8, 4}});
 		AddChild(MTableView::Create(List), FMonaBoxSize::Fill());
-		auto Input = std::make_shared<MHorizontalBox>();
-		Input->AddChild(std::make_shared<MLabel>("Command"), {}, {.Padding = {0, 0, 8, 0}, .Vertical = EMonaAlign::Center});
+		auto Input = std::make_shared<MEditorStrip>(&FMonaStyles::ToolBar);
+		Input->AddChild(std::make_shared<MEditorIcon>(EEditorIcon::Terminal),
+			{}, {.Padding = {8, 0, 4, 0}, .Vertical = EMonaAlign::Center});
 		Command = std::make_shared<MCommandLine>(Session);
 		Command->SetName("ConsoleInput");
 		Command->SetToolTipText("Enter to run, Tab to complete, Up and Down for history");
-		Input->AddChild(Command, FMonaBoxSize::Fill());
+		auto Prompt = std::make_shared<MOverlay>();
+		Prompt->AddChild(Command);
+		CommandHint = std::make_shared<MEditorFieldHint>("Enter command…");
+		Prompt->AddChild(CommandHint, 1, {.Padding = {.Left = 8}, .Vertical = EMonaAlign::Center});
+		Input->AddChild(Prompt, FMonaBoxSize::Fill(), {.Padding = {0, 4, 8, 4}});
+		Count = std::make_shared<MLabel>("", &FMonaStyles::Caption);
+		Input->AddChild(Count, {}, {.Padding = {0, 0, 8, 0}, .Vertical = EMonaAlign::Center});
 		AddChild(Input);
+	}
+
+	auto MConsole::FocusInput() -> void
+	{
+		Command->RequestFocus();
 	}
 
 	auto MConsole::Refresh() -> void
 	{
 		const auto S = Owner.lock();
 		if (!S || !IsMounted()) return;
-		S->SetFilter(Search->IsEditingText() ? Search->GetDraft() : std::string_view(Search->GetText()), S->GetMinimum());
-		const bool Latest = S->ReadVisible();
+		S->SetFilter(Search->Refresh(), S->GetMinimum());
+		CommandHint->SetCollapsed(Command->IsEditingText() ? !Command->GetDraft().empty() : !Command->GetText().empty());
+		Actions->RefreshMenu();
+		const bool Jump = S->ReadVisible();
 		const bool Changed = Revision != S->GetRevision();
-		if (!Changed && !Latest) return;
 		const auto Before = List->GetScrollMetrics();
+		const bool AtEnd = Before.Offset >= Before.MaxOffset() - 2.f;
+		// Observe user scrolls before appending. The same position can be away from
+		// the end after an append even when the user has not moved.
+		if (Jump || (Away && AtEnd)) S->bAutoScroll = true;
+		else if (!AtEnd) S->bAutoScroll = false;
+		Away = !AtEnd && !Jump;
+		if (S->bAutoScroll && !S->GetRecords().empty()) LastSeen = S->GetRecords().back().Id;
+		const bool Compact = GetArrangedGeometry().GetLocalSize().x < 600;
+		Follow->SetChecked(S->bAutoScroll);
+		Follow->SetToolTipText(Away ? "Jump to latest and resume following" :
+			S->bAutoScroll ? "Pause following new records" : "Follow new records");
+		if (!Away) Follow->SetCaption("Follow", Compact);
+		if (!Changed && !Jump && !Away) return;
 		const auto Old = List->GetItemsSource();
-		const auto Line = List->GetLineHeight();
-		const auto Index = static_cast<size_t>(Before.Offset / Line);
+		const auto Index = List->GetLineAtOffset(Before.Offset);
+		const float Within = Before.Offset - List->GetLineOffset(Index);
 		if (Changed)
 		{
 			const auto Visible = S->GetVisible();
+			const auto Issue = S->GetIssueFilter();
+			Warnings->SetCount(S->GetWarningCount(), Issue == EConsoleIssue::Warning);
+			Errors->SetCount(S->GetErrorCount(), Issue == EConsoleIssue::Error);
+			if (Issue == EConsoleIssue::None) Level->SetSelection(static_cast<size_t>(S->GetMinimum()));
+			else Level->SetSelection({}, Issue == EConsoleIssue::Warning ? "Warn" : "Error+");
+			Clear->SetEnabled(!S->GetRecords().empty());
 			std::vector<FMonaListItemId> Items;
 			Items.reserve(Visible.size());
 			for (auto I : Visible) Items.push_back({S->GetRecords()[I].Id});
 			List->RefreshItems(FMonaListItemsSource::Create(Items));
+			const auto Total = S->GetRecords().size();
+			Count->SetText(Items.size() == Total ? std::format("{} record{}", Total, Total == 1 ? "" : "s")
+				: std::format("{} of {}", Items.size(), Total));
 			Empty->SetText(S->GetRecords().empty() ? "No console records." : "No records match the current filters.");
 			Empty->SetCollapsed(!Items.empty());
 			Revision = S->GetRevision();
 		}
 		const auto Source = List->GetItemsSource();
-		if (Source->GetItems().empty()) return;
-		if (Latest || ShouldFollowConsole(Before.Offset, Before.MaxOffset(), S->bAutoScroll, Changed))
-			List->RequestScrollIntoView(Source->GetItems().back());
-		else if (Index < Old->GetItems().size())
+		const auto Items = Source->GetItems();
+		if (Items.empty()) return;
+		if (Away)
+		{
+			const auto New = std::ranges::upper_bound(Items, LastSeen, {}, &FMonaListItemId::Value);
+			const auto Pending = Items.end() - New;
+			Follow->SetCaption(Pending ? std::format("{} new", Pending) : "Latest", Compact && !Pending);
+		}
+		if (!Changed && !Jump) return;
+		if (Jump || ShouldFollowConsole(Before.Offset, Before.MaxOffset(), S->bAutoScroll, Changed))
+			List->RequestScrollIntoView(Items.back());
+		else if (static_cast<size_t>(Index) < Old->GetItems().size())
 		{
 			const auto Next = Source->FindIndex(Old->GetItems()[Index]);
-			List->SetScrollOffset(Next ? Before.Offset + (float(*Next) - float(Index)) * Line : 0.f);
+			List->SetScrollOffset(Next ? List->GetLineOffset(*Next) + Within : 0.f);
 		}
 	}
 }

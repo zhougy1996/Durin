@@ -23,7 +23,6 @@ namespace Durin
 		virtual auto RequestClose() -> bool = 0;
 		virtual auto IsAvailable() const -> bool = 0;
 		virtual auto GetStatusBarState() const -> std::weak_ptr<const FStatusBarState> { return {}; }
-		virtual auto OnRootWindowShown(uint32) -> void {}
 	};
 
 	// Semantic host for direct tests and non-window editing; dirty close can veto host closure.

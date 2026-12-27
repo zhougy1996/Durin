@@ -46,7 +46,7 @@ namespace Durin::LevelEditor
 		View->Original = *Name;
 		View->Field = std::make_shared<MNameField>(*Name);
 		View->InitialFocus = View->Field;
-		View->Error = std::make_shared<MWrappedLabel>("", &FMonaStyles::Alert);
+		View->Error = std::make_shared<MWrappedLabel>("", &FMonaStyles::ErrorText);
 		auto Form = MWorkspaceDialogForm::Create(View, 440.f, 208.f);
 		Form->AddChild(std::make_shared<MEllipsisLabel>(*Name, &FMonaStyles::Caption), {}, {.Padding = {12, 0, 12, 4}});
 		Form->AddChild(View->Field, {}, {.Padding = {12, 0, 12, 8}});

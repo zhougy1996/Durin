@@ -1,5 +1,6 @@
 #include "Assets/ContentBrowserThumbnailReferences.h"
 #include "Panels/ContentBrowserQuery.h"
+#include "ContentBrowserItemAttributeHelpers.h"
 #include "Panels/ContentBrowserDataTypes.h"
 #include "Assets/SourceImageThumbnailDecoder.h"
 
@@ -58,21 +59,18 @@ namespace Durin::ContentBrowser::Private
 		RequestedItems.insert(Identity);
 		if ((!Item.IsFolder() && !Item.IsAsset()))
 		{
-			FContentBrowserItemDataAttributeValue Extension, Size, Time;
+			FContentBrowserItemDataAttributeValue Extension, Time;
 			std::string Physical;
 			if (!Item.GetItemAttribute(ContentBrowserItemAttributes::Extension, Extension)
 				|| !Extension.GetValue<std::string>() || !IsSupportedSourceImageExtension(*Extension.GetValue<std::string>())
 				|| !Item.GetItemPhysicalPath(Physical)
-				|| !Item.GetItemAttribute(ContentBrowserItemAttributes::ItemDiskSize, Size)
 				|| !Item.GetItemAttribute(ContentBrowserItemAttributes::LastWriteTime, Time) || !Time.GetValue<int64>()) return;
-			const auto* UnsignedSize=Size.GetValue<uint64>();
-			const auto* SignedSize=Size.GetValue<int64>();
-			if (!UnsignedSize && (!SignedSize || *SignedSize<0)) return;
-			const auto Bytes=UnsignedSize ? *UnsignedSize : static_cast<uint64>(*SignedSize);
+			const auto Bytes = ItemAttributes::TryUnsigned(Item, ContentBrowserItemAttributes::ItemDiskSize);
+			if (!Bytes) return;
 			SourcePaths[Identity] = Physical;
 			SourceImages->Request({
 				.Identity = Physical, .PhysicalPath = std::move(Physical),
-				.FileSize = Bytes,
+				.FileSize = *Bytes,
 				.LastWriteTime = std::filesystem::file_time_type(std::filesystem::file_time_type::duration(*Time.GetValue<int64>())),
 				.Priority = Priority});
 			return;

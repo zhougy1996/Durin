@@ -98,7 +98,9 @@ namespace Durin
 
 	auto FMonaTableRowStyle::IsValid() const -> bool
 	{
-		return std::ranges::all_of(Brushes(), [](const auto* Brush) { return ValidBrush(*Brush); });
+		return std::isfinite(BackgroundInset.x) && BackgroundInset.x >= 0
+			&& std::isfinite(BackgroundInset.y) && BackgroundInset.y >= 0
+			&& std::ranges::all_of(Brushes(), [](const auto* Brush) { return ValidBrush(*Brush); });
 	}
 
 	auto FMonaSplitterStyle::IsValid() const -> bool
@@ -128,10 +130,12 @@ namespace Durin
 		};
 		Validate(&FMonaStyles::Label, "Label");
 		Validate(&FMonaStyles::Heading, "Heading");
+		Validate(&FMonaStyles::SecondaryText, "SecondaryText");
 		Validate(&FMonaStyles::Caption, "Caption");
 		Validate(&FMonaStyles::Shortcut, "Shortcut");
 		Validate(&FMonaStyles::Status, "Status");
 		Validate(&FMonaStyles::Alert, "Alert");
+		Validate(&FMonaStyles::ErrorText, "ErrorText");
 		Validate(&FMonaStyles::OverlayText, "OverlayText");
 		Validate(&FMonaStyles::Border, "Border");
 		Validate(&FMonaStyles::Button, "Button");
@@ -142,6 +146,10 @@ namespace Durin
 		Validate(&FMonaStyles::MenuBar, "MenuBar");
 		Validate(&FMonaStyles::ToolBar, "ToolBar");
 		Validate(&FMonaStyles::Separator, "Separator");
+		Validate(&FMonaStyles::SuccessMark, "SuccessMark");
+		Validate(&FMonaStyles::InfoMark, "InfoMark");
+		Validate(&FMonaStyles::WarningMark, "WarningMark");
+		Validate(&FMonaStyles::ErrorMark, "ErrorMark");
 		Validate(&FMonaStyles::RunningOutline, "RunningOutline");
 		Validate(&FMonaStyles::PausedOutline, "PausedOutline");
 		Validate(&FMonaStyles::Dock, "Dock");
@@ -153,6 +161,11 @@ namespace Durin
 		Validate(&FMonaStyles::TableRow, "TableRow");
 		Validate(&FMonaStyles::TableScrollBar, "TableScrollBar");
 		Validate(&FMonaStyles::TreeExpander, "TreeExpander");
+		Validate(&FMonaStyles::TreeRow, "TreeRow");
+		Validate(&FMonaStyles::TreeSplitter, "TreeSplitter");
+		Validate(&FMonaStyles::TreeGuide, "TreeGuide");
+		Validate(&FMonaStyles::Folder, "Folder");
+		Validate(&FMonaStyles::SharedFolder, "SharedFolder");
 		return std::shared_ptr<const FMonaStyleSet>(new FMonaStyleSet(std::move(Values), std::move(Errors)));
 	}
 
@@ -172,7 +185,8 @@ namespace Durin
 			&Values.Tool.Frame, &Values.CheckedTool.Frame, &Values.Menu.Button.Frame, &Values.Menu.Option.Frame,
 			&Values.Combo.Button.Frame, &Values.Combo.Option.Frame, &Values.Editable.Frame, &Values.Numeric.Field.Frame})
 			for (const auto* Brush : Frame->Brushes()) Add(*Brush);
-		for (const auto* IconStyle : {&Values.CheckBox.Indicator, &Values.Combo.Arrow, &Values.Menu.Arrow, &Values.TreeExpander})
+		for (const auto* IconStyle : {&Values.CheckBox.Indicator, &Values.Combo.Arrow, &Values.Menu.Arrow,
+			&Values.TreeExpander, &Values.Folder, &Values.SharedFolder})
 		{
 			Add(IconStyle->Normal);
 			Add(IconStyle->Alternate);
@@ -190,6 +204,13 @@ namespace Durin
 		Add(Values.MenuBar);
 		Add(Values.ToolBar);
 		Add(Values.Separator);
+		Add(Values.TreeGuide);
+		for (const auto* Brush : Values.TreeRow.Brushes()) Add(*Brush);
+		for (const auto* Brush : Values.TreeSplitter.Brushes()) Add(*Brush);
+		Add(Values.SuccessMark);
+		Add(Values.InfoMark);
+		Add(Values.WarningMark);
+		Add(Values.ErrorMark);
 		Add(Values.RunningOutline);
 		Add(Values.PausedOutline);
 		for (const auto* Brush : Values.Dock.Brushes()) Add(*Brush);

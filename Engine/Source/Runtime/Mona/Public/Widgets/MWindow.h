@@ -38,9 +38,6 @@ namespace Durin
 		auto IsRetainedSurface() const -> bool { return IsMounted() || bPopupWindow; }
 		auto IsPopupWindow() const -> bool { return bPopupWindow; }
 		auto IsInputTransparent() const -> bool { return bInputTransparent; }
-		MONA_API auto DrawImmediate() -> void;
-
-		MONA_API auto SetImmediateDrawCallback(std::function<void()> Callback) -> bool;
 
 		MONA_API auto IsWindow() -> bool override;
 
@@ -149,8 +146,6 @@ namespace Durin
 		bool bInputTransparent = false;
 
 	protected:
-		auto CanMount() const -> bool override { return !ImmediateDraw; }
-
 		FCommandSource CommandSource;
 		std::function<bool()> ActivationHandler;
 		std::function<void()> CloseRequestHandler;
@@ -174,8 +169,6 @@ namespace Durin
 		FVector2f ViewportSize = {};
 
 		EViewportPresentationPolicy ViewportPresentationPolicy = EViewportPresentationPolicy::FramePaced;
-
-		std::shared_ptr<std::function<void()>> ImmediateDraw;
 
 		// The Mona window owns its platform window for the same visible lifetime.
 		std::shared_ptr<FGenericWindow> NativeWindow;

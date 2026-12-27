@@ -53,20 +53,14 @@ namespace Durin::MaterialEditor
 	{
 		const auto& Descriptor = Node.Node;
 		if (const auto* Sample = std::get_if<FMaterialGraphSampleInfo>(&Descriptor.Data))
-			return Sample->Sample.bParameter && Sample->Sample.Dimension == EMaterialTextureDimension::Texture2D;
+			return Sample->Sample.bParameter;
 		return std::holds_alternative<FMaterialGraphParameterInfo>(Descriptor.Data)
 			&& (Descriptor.ResultType == EMaterialProgramValueType::Texture2D || Descriptor.ResultType == EMaterialProgramValueType::TextureCube);
 	}
 
-	inline auto HasCompactTextureHeader(const FMaterialGraphNodeView& Node) -> bool
-	{
-		if (const auto* Sample = std::get_if<FMaterialGraphSampleInfo>(&Node.Node.Data)) return Sample->Sample.bParameter;
-		return HasGraphTexturePreview(Node);
-	}
-
 	inline auto GraphNodeHeaderHeight(const FMaterialGraphNodeView& Node) -> float
 	{
-		return HasCompactTextureHeader(Node) ? 24.0f : FMaterialGraphGeometry::GetMetrics().HeaderHeight;
+		return HasGraphTexturePreview(Node) ? 24.0f : FMaterialGraphGeometry::GetMetrics().HeaderHeight;
 	}
 
 	inline auto GraphNodePinRowHeight(const FMaterialGraphNodeView& Node) -> float
@@ -80,7 +74,7 @@ namespace Durin::MaterialEditor
 		if (IsHeaderOnlyGraphNode(Node) || Node.Node.IsNumericParameter())
 			return Metrics.HeaderHeight * 0.5f;
 		return GraphNodeHeaderHeight(Node) + Metrics.BodyPadding
-			+ (IsCompactGraphOperation(Node) || HasCompactTextureHeader(Node) ? 0.0f : Metrics.SecondaryHeight);
+			+ (IsCompactGraphOperation(Node) || HasGraphTexturePreview(Node) ? 0.0f : Metrics.SecondaryHeight);
 	}
 
 	inline auto GraphTexturePreviewTop(const FMaterialGraphNodeView& Node, size_t InputCount) -> float

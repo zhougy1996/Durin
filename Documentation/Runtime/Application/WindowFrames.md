@@ -15,7 +15,7 @@ Modules: ApplicationCore, MonaCore, MonaImGui, MainFrame
 Requested and effective modes are distinct. Unsupported custom mode becomes
 effective `System`; callers branch layout from the effective mode so fallback
 never produces two title bars or no title bar. Runtime transitions are supported
-only between `System` and `None`. On Windows and macOS Editor Tools requests custom mode. The Mona primary uses a system frame. Detached ImGui viewports retain their prior policy.
+only between `System` and `None`. The Mona editor primary uses a system frame on Windows and macOS.
 
 ## Windows Message Bridge
 
@@ -35,12 +35,12 @@ a competing ApplicationCore hook.
 
 For uncaptured mouse buttons, ApplicationCore uses the current AppKit event position when the window, button and action match. This keeps the click in client points even if the cursor moves before dispatch. Other cases use the GLFW cursor position.
 
-The custom-frame editor host keeps a normal titled, closable, miniaturizable, resizable
+A custom-frame host keeps a normal titled, closable, miniaturizable, resizable
 `NSWindow`. An Apple-only Objective-C++ bridge adds the full-size-content-view
 style, hides the system title text, and makes the title-bar background
 transparent. AppKit retains and draws the standard close, minimize, and zoom
 traffic-light controls, including their fullscreen and accessibility behavior.
-Durin draws only the surrounding background, branding, project title, and menus.
+The client draws custom title content outside those controls.
 
 The bridge does not replace GLFW's `NSWindowDelegate`. It installs one local
 AppKit event monitor scoped to the exact native window and consumes only a
@@ -161,10 +161,10 @@ generation, the hidden window uses a conservative layout matching the configured
 title-bar metrics.
 
 On macOS, Cocoa points convert once from bottom-left window coordinates to the
-same top-left logical client coordinates published by MainFrame. Retina backing
+same top-left logical client coordinates published by a custom-frame client. Retina backing
 scale is not applied to these logical hit regions; framebuffer pixels remain a
 rendering concern. A reverse `FWindowTitleBarPlatformMetrics` snapshot reports
-the live native traffic-light exclusion rectangle. MainFrame reserves that
+the live native traffic-light exclusion rectangle. A custom-frame client reserves that
 leading region, publishes drag regions around it, and does not publish synthetic
 caption-button regions on macOS.
 
@@ -178,9 +178,7 @@ matched native caption-button press/release pair into exactly one corresponding
 `WM_SYSCOMMAND`; `HTMAXBUTTON` remains the hit-test result used for Snap Layout.
 
 On macOS, AppKit owns traffic-light hover/press/action, window drag, zoom,
-fullscreen, and accessibility. MainFrame never imitates or overlays the native
-controls. It draws Windows caption pixels from the interaction-state snapshot
-and draws only the macOS title/menu content outside the platform exclusion.
+fullscreen, and accessibility. Clients must leave the native controls unobstructed.
 
 The native title remains populated for task switching, system window menus,
 accessibility, and platform metadata. GLFW callbacks remain authoritative for
@@ -190,9 +188,7 @@ close, focus, position, window size, and framebuffer size.
 
 On Windows, resize thickness comes from `GetSystemMetricsForDpi` at hit-test
 time. Published render rectangles already use active client-pixel coordinates
-and receive no second DPI multiplication. MainFrame scales its 36-pixel base
-geometry through global editor UI scale and publishes the resulting actual
-rectangles.
+and receive no second DPI multiplication.
 
 macOS uses AppKit logical points for title-bar composition and queries the native
 control frames every rendered title-bar frame, so resize, zoom, fullscreen, and
@@ -204,7 +200,6 @@ bounds at the current DPI, includes the native frame, and caps the requested
 minimum at the monitor work area. Other GLFW hosts use platform window units.
 The requested client size and desktop position remain independent.
 
-The Windows custom editor frame enforces a 640 by 480 base minimum track size.
+The Windows custom frame enforces a 640 by 480 base minimum track size.
 The platform applies window DPI, while the published layout can raise the minimum
-width for editor UI scale. MainFrame removes the project title before menus or
-caption regions and preserves explicit drag space at supported widths.
+width for editor UI scale.

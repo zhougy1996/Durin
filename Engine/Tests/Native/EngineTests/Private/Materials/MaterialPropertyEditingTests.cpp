@@ -489,7 +489,7 @@ TEST(FMaterialPropertyEditingTests, ReflectedConstantValueEditPreservesExpressio
 	ASSERT_NE(Value, nullptr);
 	ASSERT_TRUE(Value->HasAnyPropertyFlags(EPropertyFlags::Edit));
 	Tests::FTestEditorTransactorOwner Transactions;
-	FPropertyView View;
+	FPropertyEditController View;
 	const auto Target = FPropertyEditTarget::ForMember(Constant, Value);
 	const auto Write = [&](float NewValue) {
 		return View.SubmitPropertyValueEdit({}, Target, [NewValue](FProperty* Property, void* Container, uint32 Index) {
@@ -515,7 +515,7 @@ TEST(FMaterialPropertyEditingTests, ReflectedParameterEditCoalescesAndInvalidate
 	const auto Target = MakeMaterialValueTarget(Material, Durin::AssetForge::Builtins::MaterialParameters::GetPBRParameterId("Opacity"), Durin::FName("ScalarValue"));
 	ASSERT_TRUE(Target.has_value());
 	Durin::Tests::FTestEditorTransactorOwner Transactions;
-	Durin::FPropertyView PropertyView;
+	Durin::FPropertyEditController PropertyView;
 	std::string Error;
 	Durin::FPropertyViewContext Context{
 		.ReportPropertyError = [&Error](std::string Message) { Error = std::move(Message); },
@@ -544,29 +544,26 @@ TEST(FMaterialPropertyEditingTests, ReflectedParameterEditCoalescesAndInvalidate
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 }
 
-TEST(FMaterialPropertyEditingTests, ReflectedPropertyViewTracksPresentedOwnerSeparatelyFromEditTarget)
+TEST(FMaterialPropertyEditingTests, OwnerChangeCommitsAnExpressionEdit)
 {
-	Durin::DMaterialInstance* Owner = Durin::NewObject<Durin::DMaterialInstanceConstant>();
 	Durin::DMaterial* Material = MakeExpandedMaterial("PropertyViewTarget");
 	const auto Target = MakeMaterialValueTarget(Material, Durin::AssetForge::Builtins::MaterialParameters::GetPBRParameterId("Opacity"), Durin::FName("ScalarValue"));
 	ASSERT_TRUE(Target.has_value());
 	Durin::Tests::FTestEditorTransactorOwner Transactions;
-	Durin::FPropertyView PropertyView;
+	Durin::FPropertyEditController PropertyView;
 	std::string Error;
 	Durin::FPropertyViewContext Context{
 		.ReportPropertyError = [&Error](std::string Message) { Error = std::move(Message); },
 	};
-	PropertyView.HandleOwnerContext(Context, Owner);
 	EXPECT_TRUE(PropertyView.SubmitPropertyValueEdit(Context, *Target,
 		[](Durin::FProperty* ValueProperty, void* Container, uint32 ArrayIndex) {
 			*ValueProperty->ContainerPtrToValuePtr<float>(Container, ArrayIndex) = 0.5f;
 		}, true));
 	EXPECT_TRUE(std::ranges::any_of(Material->GetExpressionCollection().Expressions,
 		[&](const auto& Expression) { return PropertyView.IsEditingObject(Expression.Get()); }));
-	PropertyView.HandleOwnerContext(Context, Owner);
 	EXPECT_TRUE(PropertyView.IsEditing());
 
-	PropertyView.HandleOwnerContext(Context, Material);
+	ASSERT_TRUE(PropertyView.FinishActiveEdit(&Context, Durin::PropertyEditor::EEditEndReason::OwnerChanged));
 	EXPECT_FALSE(PropertyView.IsEditing());
 	EXPECT_TRUE(Error.empty());
 	float Opacity = 0.0f;
@@ -578,7 +575,6 @@ TEST(FMaterialPropertyEditingTests, ReflectedPropertyViewTracksPresentedOwnerSep
 
 	Transactions->Reset();
 	Durin::MarkAsGarbage(Material);
-	Durin::MarkAsGarbage(Owner);
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 }
 

@@ -12,7 +12,12 @@ namespace Durin
 
 		auto ColumnSize(const FColumn& Column) -> FMonaBoxSize
 		{
-			if (Column.Size == EMonaColumnSize::Fill) return FMonaBoxSize::Fill(Column.Width);
+			if (Column.Size == EMonaColumnSize::Fill)
+			{
+				auto Fill = FMonaBoxSize::Fill(Column.Width);
+				Fill.Limits.Min = Column.MinWidth;
+				return Fill;
+			}
 			FMonaBoxSize Size;
 			Size.Limits = {Column.Width, Column.Width};
 			return Size;
@@ -21,7 +26,8 @@ namespace Durin
 		class MColumnGrip final : public MLeafWidget
 		{
 		public:
-			MColumnGrip(std::weak_ptr<MHeaderRow> InHeader, FName InId) : Header(std::move(InHeader)), Id(InId) {}
+			MColumnGrip(std::weak_ptr<MHeaderRow> InHeader, FName InId, bool Leading)
+				: Header(std::move(InHeader)), Id(InId), bLeading(Leading) {}
 
 		private:
 			auto ComputeDesiredSize() const -> FVector2f override { return {GripWidth, 0}; }
@@ -29,6 +35,11 @@ namespace Durin
 			{
 				const auto& Style = FMonaStyleSet::Resolve(GetStyleSet()).Splitter;
 				const auto& Brush = HasCapture() ? Style.Active : IsHovered() ? Style.Hovered : Style.Normal;
+				if (!HasCapture() && !IsHovered())
+				{
+					if (bLeading) Bounds.Max.x = Bounds.Min.x + 1;
+					else Bounds.Min.x = Bounds.Max.x - 1;
+				}
 				Brush.Paint(Out, Bounds, Clip);
 			}
 
@@ -53,13 +64,19 @@ namespace Durin
 					return {true};
 				}
 				if (Event.Type != EMonaInput::Move && Event.Type != EMonaInput::Up) return {};
-				Preview = std::max(GripWidth, Initial + (Event.Position.x - Origin));
+				float Available = Owner->GetArrangedGeometry().GetLocalSize().x;
+				for (const auto& Other : Columns)
+					if (Other.bVisible && Other.Id != Id)
+						Available -= Other.Size == EMonaColumnSize::Fill ? Other.MinWidth : Other.Width;
+				const float Delta = bLeading ? Origin - Event.Position.x : Event.Position.x - Origin;
+				Preview = std::clamp(Initial + Delta, std::max(GripWidth, It->MinWidth), std::max(Initial, Available));
 				Owner->SetColumnWidth(Id, Preview);
 				return {.bHandled = true, .bRelease = Event.Type == EMonaInput::Up};
 			}
 
 			std::weak_ptr<MHeaderRow> Header;
 			FName Id;
+			bool bLeading;
 			float Origin = 0, Initial = 0, Preview = 0;
 		};
 
@@ -67,30 +84,40 @@ namespace Durin
 		{
 		public:
 			auto Configure(const std::shared_ptr<MHeaderRow>& Header, const FColumn& Column,
-				std::string Text, std::function<void()> Sort) -> void
+				std::string Text, std::function<void()> Sort, bool Leading) -> void
 			{
 				const bool Manual = Column.Size == EMonaColumnSize::Manual;
-				if (Manual == bManual && bool(Sort) == bool(Button) && (Button || Label))
+				const FMonaSlot Slot{.Padding = {Column.CellSlot.Padding.Left, 0, Column.CellSlot.Padding.Right, 0},
+					.Horizontal = Column.CellSlot.Horizontal, .Vertical = EMonaAlign::Center};
+				if (Label && Manual == bManual && Leading == bLeading && bool(Sort) == bool(Button) && Slot == LabelSlot)
 				{
-					if (Button) Button->SetText(std::move(Text));
-					else Label->SetText(std::move(Text));
+					Label->SetText(std::move(Text));
 					return;
 				}
 				bManual = Manual;
+				bLeading = Leading;
+				LabelSlot = Slot;
 				auto Overlay = std::make_shared<MOverlay>();
+				Label = std::make_shared<MEllipsisLabel>(std::move(Text));
 				Button.reset();
-				Label.reset();
-				if (Sort) Overlay->AddChild(Button = MButton::Create(std::move(Text), std::move(Sort)));
-				else Overlay->AddChild(Label = std::make_shared<MLabel>(std::move(Text)));
+				if (Sort)
+				{
+					Button = std::make_shared<MButton>(std::move(Sort));
+					Button->SetContent(Label, Slot);
+					Overlay->AddChild(Button);
+				}
+				else Overlay->AddChild(Label, 0, Slot);
 				if (Manual)
-					Overlay->AddChild(std::make_shared<MColumnGrip>(Header, Column.Id), 1, {.Horizontal = EMonaAlign::End});
+					Overlay->AddChild(std::make_shared<MColumnGrip>(Header, Column.Id, Leading), 1,
+						{.Horizontal = Leading ? EMonaAlign::Start : EMonaAlign::End});
 				ReplaceContent(Overlay);
 			}
 
 		private:
 			std::shared_ptr<MButton> Button;
 			std::shared_ptr<MLabel> Label;
-			bool bManual = false;
+			FMonaSlot LabelSlot;
+			bool bManual = false, bLeading = false;
 		};
 	}
 
@@ -169,6 +196,8 @@ namespace Durin
 		for (const auto& Column : Value)
 		{
 			if (Column.Id.IsNone() || !Ids.insert(Column.Id).second || !ColumnSize(Column).IsValid()) return false;
+			if (!std::isfinite(Column.MinWidth) || Column.MinWidth < 0) return false;
+			if (Column.Size != EMonaColumnSize::Fill && Column.Width < Column.MinWidth) return false;
 			if (Column.Size == EMonaColumnSize::Manual && Column.Width < GripWidth) return false;
 			if (!Column.CellSlot.IsValid()) return false;
 			if (Column.Id == SortedColumn && Column.InitialSort != EMonaColumnSort::None) KeepSort = true;
@@ -233,6 +262,11 @@ namespace Durin
 	{
 		if (!std::exchange(bDirty, false)) return;
 		auto Self = std::static_pointer_cast<MHeaderRow>(shared_from_this());
+		// After the last fill column the right edges are anchored to the table.
+		auto RemainingFill = std::ranges::count_if(*Columns, [](const auto& Column) {
+			return Column.bVisible && Column.Size == EMonaColumnSize::Fill;
+		});
+		const bool HasFill = RemainingFill != 0;
 		Strip->Sync(Columns, true, [&](const FColumn& Column, std::shared_ptr<MWidget> Existing) {
 			auto Cell = std::static_pointer_cast<MHeaderCell>(Existing);
 			if (!Cell) Cell = std::make_shared<MHeaderCell>();
@@ -243,7 +277,9 @@ namespace Durin
 				Sort = [Weak = std::weak_ptr(Self), Id = Column.Id] {
 					if (auto Header = Weak.lock()) Header->RequestSort(Id);
 				};
-			Cell->Configure(Self, Column, std::move(Text), std::move(Sort));
+			if (Column.Size == EMonaColumnSize::Fill) --RemainingFill;
+			const bool Leading = Column.Size == EMonaColumnSize::Manual && HasFill && !RemainingFill;
+			Cell->Configure(Self, Column, std::move(Text), std::move(Sort), Leading);
 			return Cell;
 		});
 	}

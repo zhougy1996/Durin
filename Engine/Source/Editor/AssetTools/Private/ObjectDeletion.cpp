@@ -5,7 +5,7 @@
 #include "DObject/Package.h"
 #include "Misc/FeedbackContext.h"
 #include "Misc/ScopedSlowTask.h"
-#include "Feedback/SlowTaskWidget.h"
+#include "Feedback/SlowTaskDialog.h"
 #include "Threading/RunnableThread.h"
 
 namespace Durin::ObjectTools

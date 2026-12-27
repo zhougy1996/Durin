@@ -14,6 +14,9 @@ namespace Durin
 		auto GetClipping() const -> EMonaClipping override { return EMonaClipping::OnDemand; }
 
 	public:
+		// Custom painters use the same font cache and scale as labels.
+		MONA_API static auto ShapeText(const std::string& Text, const FMonaTextStyle& Style, float Scale)
+			-> std::shared_ptr<const FMonaTextLayout>;
 		explicit MTextBlock(std::string Value) : Text(std::move(Value)) {}
 		MONA_API auto SetText(std::string Value) -> void;
 		auto GetText() const -> const std::string& { return Text; }
@@ -28,7 +31,7 @@ namespace Durin
 		auto GetTextLayout() const -> const std::shared_ptr<const FMonaTextLayout>& { return Layout; }
 
 	private:
-		// Only labels that fit a prefix need cluster boundaries alongside the layout.
+		// Only labels that shorten text need cluster boundaries alongside the layout.
 		virtual auto ClusterStops() const -> std::vector<Mona::FCaretStop>* { return nullptr; }
 		std::string Text;
 		FMonaLabelStyle Style;
@@ -63,13 +66,37 @@ namespace Durin
 	};
 
 	// Single-line labels keep the full desired size and source text for search and rename.
-	class MEllipsisLabel final : public MLabel
+	class MEllipsisLabel : public MLabel
 	{
 	public:
 		using MLabel::MLabel;
+		MEllipsisLabel(std::string Text, FMonaLabelStyle FMonaStyles::* Role, EMonaAlign Align, float Padding)
+			: MLabel(std::move(Text), Role), Alignment(Align), PaddingOverride(Padding)
+		{
+			ApplyStyle(GetStyle());
+		}
+		// An optional ASCII separator gives the final segment priority over the prefix.
+		MONA_API auto SetMiddleEllipsis(bool Enabled, char Separator = 0) -> void;
 		MONA_API auto GetToolTip() const -> std::shared_ptr<const FMonaToolTip> override;
 
+	protected:
+		// Optional search paint uses the same shaped clusters as trailing ellipsis.
+		MONA_API auto PaintEllipsized(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect Clip,
+			std::string_view Highlight) const -> void;
+
 	private:
+		auto ApplyStyle(const FMonaLabelStyle& Value) -> void override
+		{
+			if (!PaddingOverride) return ApplyLabel(Value);
+			auto Style = Value;
+			Style.Padding = *PaddingOverride;
+			Style.HorizontalPadding.reset();
+			ApplyLabel(Style);
+		}
+		EMonaAlign Alignment = EMonaAlign::Start;
+		std::optional<float> PaddingOverride;
+		bool bMiddleEllipsis = false;
+		char TailSeparator = 0;
 		mutable std::shared_ptr<const FMonaToolTip> OverflowTip;
 		auto ClusterStops() const -> std::vector<Mona::FCaretStop>* override { return &Stops; }
 		auto FitText(float Available) const -> void;
@@ -260,6 +287,8 @@ namespace Durin
 
 	protected:
 		MMenuAnchor() = default;
+		MONA_API auto ApplyStyle(const FMonaComboStyle& Value) -> void override;
+		auto GetComboStyle() const -> const FMonaComboStyle& { return Style; }
 		using MBorder::SetContent;
 		using MWidget::DismissPopup;
 		std::vector<FMonaMenuEntry> Options;
@@ -282,11 +311,27 @@ namespace Durin
 		auto OpenMenu() -> void;
 		auto GetMenu() const -> std::shared_ptr<MMenu>;
 		MONA_API auto OnPopupDismissed() -> void override;
-		MONA_API auto ApplyStyle(const FMonaComboStyle& Value) -> void override;
 		FMonaComboStyle Style;
 		FQuery Query;
 		FCapture Capture;
 		FGuard Current;
+	};
+
+	// The first option represents an unfiltered view. An optional final command
+	// can reset additional filters owned by the host.
+	class MFilterButton final : public MMenuAnchor
+	{
+	public:
+		// A missing index requests a reset. Index zero only clears the type.
+		using FFilter = std::function<void(std::optional<size_t>)>;
+		MONA_API static auto Create(FMonaBrush Icon, std::vector<std::string> Labels, FFilter Select,
+			std::string ResetLabel = {}) -> std::shared_ptr<MFilterButton>;
+		MONA_API auto Refresh(size_t Index, bool Compact, bool CanReset) -> void;
+	private:
+		FMonaBrush Artwork;
+		std::shared_ptr<MImage> Image;
+		size_t FilterCount = 0;
+		MONA_API auto ApplyStyle(const FMonaComboStyle& Value) -> void override;
 	};
 
 	class MComboBox final : public MMenuAnchor
@@ -295,10 +340,19 @@ namespace Durin
 		MONA_API static auto Create(std::string Caption, std::vector<std::string> Options,
 			FSelect Select, std::optional<FMonaComboStyle> Style = {}) -> std::shared_ptr<MComboBox>;
 		MONA_API auto SetSelection(std::optional<size_t> Index, std::string_view Unknown = {}) -> void;
+		// Opt in for short, fixed option sets in auto-sized toolbars.
+		MONA_API auto SetFitOptions(bool Enabled) -> void;
 		auto GetSelection() const -> std::optional<size_t> { return Selected; }
 
 	private:
 		MComboBox() = default;
+		MONA_API auto ComputeDesiredSize() const -> FVector2f override;
+		struct FOptionMeasure
+		{
+			FMonaTextStyle Text;
+			float Scale = 0, Width = 0;
+		};
+		std::unique_ptr<FOptionMeasure> OptionMeasure;
 		std::string Unknown;
 	};
 
@@ -340,6 +394,13 @@ namespace Durin
 		MONA_API MEditableText(std::string Initial, FCommit OnCommit, std::optional<FMonaEditableStyle> Style = {});
 		MONA_API auto SetText(std::string Value) -> void;
 		MONA_API auto SetReadOnly(bool ReadOnly) -> void;
+		// External resets must discard a draft even when the committed text is unchanged.
+		auto ResetText(std::string Value) -> void
+		{
+			if (!CanChange()) return;
+			if (IsEditingText()) CancelText();
+			SetText(std::move(Value));
+		}
 		auto SetBubbleUnchangedEscape(bool Value) -> void { bBubbleUnchangedEscape = Value; }
 
 	protected:

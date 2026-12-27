@@ -5,7 +5,6 @@
 #include "LevelEditorAPI.h"
 #include "Math/MathFwd.h"
 #include "Viewport/EditorVisualization.h"
-#include "PropertyEditor/PropertyView.h"
 #include "Viewport/ViewportTransformDelta.h"
 
 namespace Durin

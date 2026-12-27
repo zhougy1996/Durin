@@ -119,10 +119,10 @@ namespace Durin::MainFrame
 		};
 	}
 
-	auto FHostDockPolicy::MakeProfile() const -> Dock::FProfile
+	auto MakeHostDockProfile() -> Dock::FProfile
 	{
 		Dock::FProfile Profile{"Host", 1, {{LevelEditor::LevelRootKey, true}}, Dock::Stack({"Host", LevelEditor::LevelRootKey})};
-		if (Retained) Profile.Panels.push_back({"Content Browser"});
+		Profile.Panels.push_back({"Content Browser"});
 		return Profile;
 	}
 

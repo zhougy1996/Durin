@@ -5,7 +5,6 @@
 #include "Profiling/Profiling.h"
 
 #include "Components/CameraComponent.h"
-#include "Asset/AssetDragDrop.h"
 #include "AssetRegistry/Catalog.h"
 #include "Editor/EditorEngine.h"
 #include "Transactions/Transaction.h"
@@ -78,7 +77,7 @@ namespace Durin::LevelEditor
 		}
 
 		CameraPreviewViewportClient = std::make_unique<FCameraPreviewViewportClient>();
-		CameraPreviewViewportWidget = std::make_shared<MViewport>();
+		CameraPreviewViewportWidget = std::make_shared<MCameraPreview>();
 		CameraPreviewSceneViewport = FSceneViewport::CreateOffscreen(CameraPreviewViewportClient.get());
 		CameraPreviewViewportWidget->SetDisplaySource(CameraPreviewSceneViewport);
 		if (EditorOwner.Get() != nullptr) EditorOwner.Get()->RegisterAuxiliarySceneViewport(CameraPreviewSceneViewport);
@@ -412,6 +411,7 @@ namespace Durin::LevelEditor
 		}
 		if (Pane)
 		{
+			Pane->ContextMenu.Refresh(Context, Visible && !Editor->IsPlaying());
 			if (Pane->TakeStatisticsToggle() && Visible) bShowStatistics = !bShowStatistics;
 			if (Pane->TakeDetailsRequest() && Visible && OpenRenderingDiagnostics) OpenRenderingDiagnostics();
 			if (Pane->ShowStatistics(Visible && bShowStatistics))
@@ -513,6 +513,7 @@ namespace Durin::LevelEditor
 	auto FSceneViewportPanel::ApplyInput(FLevelEditorContext& Context, FLevelEditorViewportInput Input) -> void
 	{
 		DTransactor* Transactions = Context.EditorHost != nullptr ? Context.EditorHost->GetTransactor() : nullptr;
+		const auto MenuPoint = ViewportWidget->TakeContextClick();
 		// Let the handle claim an Alt press before camera navigation starts orbiting.
 		const bool bOverview = ViewportClient->IsBufferVisualizationModeSelected({});
 		const bool bInspect = ViewportClient->GetViewSettings().bVisualizeBuffer && Input.bCtrl && Input.bLeftMousePressed
@@ -558,6 +559,14 @@ namespace Durin::LevelEditor
 		{
 			if (!Hovered.IsNone() && Input.bLeftMouseDoubleClicked && !Input.bAlt && !Input.bWantTextInput)
 				ViewportClient->ChangeBufferVisualizationMode(Hovered);
+			return;
+		}
+		if (MenuPoint && Input.bFocused && !ViewportClient->GetTransformGizmo().IsDragging())
+		{
+			const auto Geometry = ViewportWidget->GetArrangedGeometry();
+			const auto Pixel = Geometry.SurfaceToPixels(Geometry.SurfaceToLocal(*MenuPoint));
+			Pane->ContextMenu.Open(Context, ViewportClient->GetCommands(), ViewportWidget, *MenuPoint,
+				ViewportClient->PickViewport(Context.GetLevel(), SceneView, Pixel));
 			return;
 		}
 		if (!ViewportClient->GetTransformGizmo().IsDragging() && Input.bHovered)

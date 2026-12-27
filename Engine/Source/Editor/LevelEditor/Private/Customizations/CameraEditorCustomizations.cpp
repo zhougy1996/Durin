@@ -3,7 +3,7 @@
 #include "Engine/Actor.h"
 #include "Components/CameraComponent.h"
 #include "Math/Operations.h"
-#include "MonaImGui.h"
+#include "EditorStyle.h"
 #include "SceneViewProjection.h"
 
 namespace Durin::LevelEditor
@@ -20,22 +20,19 @@ namespace Durin::LevelEditor
 				AActor* Actor = Camera ? Camera->GetOwner() : nullptr;
 				if (!Camera || !Actor || Context.View.ViewRect.Height == 0) return;
 
-				const MonaImGui::EUIThemeColor ThemeColor = Context.bSelected ? MonaImGui::EUIThemeColor::SelectionPrimary
-					: MonaImGui::EUIThemeColor::ViewportText;
-				const ImVec4& ImColor = MonaImGui::GetThemeColor(ThemeColor);
-				const FVector4f Color{ImColor.x, ImColor.y, ImColor.z, ImColor.w};
-				const ImVec4& ImHoverColor = MonaImGui::GetThemeColor(MonaImGui::EUIThemeColor::Info);
+				const auto& Style = FEditorStyle::Get().GetVisuals();
+				const auto Color = Context.bSelected ? Style.SelectionPrimary : Style.ViewportText;
 				const std::optional<FVector4f> HoverColor = Context.bSelected
 					? std::nullopt
-					: std::optional<FVector4f>{{ImHoverColor.x, ImHoverColor.y, ImHoverColor.z, ImHoverColor.w}};
+					: std::optional<FVector4f>{Style.Info};
 
 				const FVector3 Origin = Camera->GetWorldLocation();
 				Collector.AddIcon({
 					.Icon = EEditorVisualizationIcon::Camera,
 					.WorldPosition = Origin,
 					.Color = Color,
-					.SizePixels = MonaImGui::ScaleUI(Context.bSelected ? 40.0f : 36.0f),
-					.HitPaddingPixels = MonaImGui::ScaleUI(4.0f),
+					.SizePixels = Style.Pixels(Context.bSelected ? 40.0f : 36.0f),
+					.HitPaddingPixels = Style.Pixels(4.0f),
 					.HitPriority = 100,
 					.Actor = Actor,
 					.Component = Camera,
@@ -82,9 +79,7 @@ namespace Durin::LevelEditor
 				}
 				// Keep the orientation cue stable in world space instead of tying it to the editor view distance.
 				const double DirectionLength = std::max(NearDistance, FarDistance * 0.1);
-				const ImVec4& ImForwardColor = MonaImGui::GetThemeColor(MonaImGui::EUIThemeColor::AxisX);
-				const FVector4f ForwardColor{ImForwardColor.x, ImForwardColor.y, ImForwardColor.z, ImForwardColor.w};
-				Collector.AddLine({Origin, Origin + Forward * DirectionLength, ForwardColor, 3.0f, 7.0f, 20, Actor, Camera});
+				Collector.AddLine({Origin, Origin + Forward * DirectionLength, Style.AxisX, 3.0f, 7.0f, 20, Actor, Camera});
 			}
 		};
 

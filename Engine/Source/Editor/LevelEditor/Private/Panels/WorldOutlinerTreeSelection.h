@@ -1,7 +1,7 @@
 #pragma once
 
 #include "Panels/WorldOutlinerHierarchy.h"
-#include "Panels/WorldOutlinerRangeSelection.h"
+#include "Widgets/MTreeSelection.h"
 #include "Panels/WorldOutlinerRowSelection.h"
 #include "Workspace/LevelEditorContext.h"
 #include "Templates/GuardValue.h"
@@ -18,21 +18,25 @@ namespace Durin::LevelEditor
 			std::function<bool()> BeforeSelection = {})
 			-> std::shared_ptr<FWorldOutlinerTreeSelection>
 		{
-			if (!Tree.SetSelectionMode(EMonaSelectionMode::Multi)) return {};
 			auto Bridge = std::make_shared<FWorldOutlinerTreeSelection>(Context.GetMutableSelectionSet(), Hierarchy);
 			const std::weak_ptr Weak = Bridge;
-			Tree.SetOnSelectionIntent([Weak, &Tree, &Context, Before = std::move(BeforeSelection)](auto Intent, auto Item, auto Mods) {
-				if (Before)
-				{
-					if (auto Owner = Weak.lock(); !Owner || !Owner->Current(Tree, Context)) return MListView::EPressResult::Reject;
-					if (!Before()) return MListView::EPressResult::Reject;
-				}
+			auto Apply = [Weak, &Tree, &Context, Before = std::move(BeforeSelection)](EGesture Gesture, auto Item) {
 				auto Owner = Weak.lock();
-				if (!Owner || !Owner->Current(Tree, Context)) return MListView::EPressResult::Reject;
-				return Owner->Input(Tree, Intent, Item, Mods);
-			});
+				if (!Owner || !Owner->Current(Tree, Context) || (Before && !Before())) return false;
+				return Owner->Current(Tree, Context) && Owner->Input(Tree, Gesture, Item);
+			};
+			// Filtered or collapsed members still participate in an Actor drag.
+			if (!FMonaTreeSelection::Bind(Tree, std::move(Apply), [Weak](auto Item) {
+				auto Owner = Weak.lock();
+				return Owner && Owner->Selection.GetSelectedActors().size() > 1
+					&& Owner->Selection.IsActorSelected(Owner->Hierarchy.Resolve(Item.Value));
+			})) return {};
 			Tree.SetOnItemsProjected([Weak, &Tree] {
-				if (auto Owner = Weak.lock()) Owner->Synchronize(Tree);
+				if (auto Owner = Weak.lock())
+				{
+					if (auto Anchor = std::exchange(Owner->PendingScroll, {})) Tree.RestoreScrollAnchor(*Anchor);
+					Owner->Synchronize(Tree);
+				}
 			});
 			Tree.SetOnExpansionChanged([Weak, &Hierarchy, &Tree](FMonaListItemId Item, bool Expanded) {
 				if (!Weak.expired()) Hierarchy.RecordExpansion(Tree, Item.Value, Expanded);
@@ -44,11 +48,17 @@ namespace Durin::LevelEditor
 			return Bridge;
 		}
 
+		auto PreserveScroll(MTreeView& Tree) -> void
+		{
+			if (Tree.IsTreeRefreshPending() && LocalLevel == Hierarchy.GetLevelKey())
+				PendingScroll = Tree.CaptureScrollAnchor();
+		}
+
 		auto SelectContext(MTreeView& Tree, FMonaListItemId Item) -> bool
 		{
 			if (!Current(Tree) || !Tree.GetItemsSource()->FindIndex(Item)) return false;
 			if (auto* Actor = Hierarchy.Resolve(Item.Value); Actor && Selection.IsActorSelected(Actor)) return true;
-			return Input(Tree, MListView::ESelectionIntent::Press, Item, {}) == MListView::EPressResult::Handle;
+			return Input(Tree, EGesture::Replace, Item);
 		}
 
 		auto GetRowSelection() -> FWorldOutlinerRowSelection& { return Rows; }
@@ -58,15 +68,15 @@ namespace Durin::LevelEditor
 			return Current(Tree) && Context.IsCurrentLevel(Hierarchy.GetLevelKey().ResolveObjectPtr());
 		}
 
-		enum class EGesture { Replace, Toggle, Range, SelectAll, Clear };
+		using EGesture = FMonaTreeSelection::EGesture;
 
 		FWorldOutlinerTreeSelection(FLevelEditorSelectionSet& InSelection, const FWorldOutlinerHierarchy& InHierarchy)
-			: Selection(InSelection), Hierarchy(InHierarchy), Range(Selection), Rows(Selection), Cursor(Selection.GetPrimarySelectedActor()), Reveal(Cursor)
+			: Selection(InSelection), Hierarchy(InHierarchy), Rows(Selection), Cursor(Selection.GetPrimarySelectedActor()), Anchor(Cursor), Reveal(Cursor)
 		{
 			Handle = Selection.OnActorSelectionApplied.AddLambda([this](AActor* Actor) {
 				ProjectedActorCount.reset();
-				Deferred = {};
 				Cursor = Actor ? TObjectKey<AActor>(Actor) : TObjectKey<AActor>{};
+				Anchor = Cursor;
 				Reveal = !bApplying && Actor && Selection.IsActorSelected(Actor) ? TObjectKey<AActor>(Actor) : TObjectKey<AActor>{};
 			});
 		}
@@ -89,20 +99,26 @@ namespace Durin::LevelEditor
 			case EGesture::Clear: Selection.ClearSelection(); break;
 			case EGesture::Replace: Selection.SelectActor(Actor); break;
 			case EGesture::Toggle: Selection.ToggleActorSelection(Actor); break;
+			case EGesture::Add:
+				if (Selection.IsActorSelected(Actor)) Cursor = TObjectKey<AActor>(Actor);
+				else Selection.ToggleActorSelection(Actor);
+				break;
 			case EGesture::SelectAll:
+			case EGesture::AddRange:
 			case EGesture::Range:
 			{
-				std::vector<AActor*> Visible;
-				Visible.reserve(Source->GetItems().size());
-				for (auto Id : Source->GetItems())
+				const auto Start = Anchor;
+				const bool All = Gesture == EGesture::SelectAll;
+				const auto Items = All ? Source->GetItems() : FMonaTreeSelection::Range(*Source,
+					{Hierarchy.FindId(Start.ResolveObjectPtr())}, Item);
+				std::vector<AActor*> Actors;
+				if (Gesture == EGesture::AddRange)
+					for (const auto& Entry : Selection.GetSelectedActors()) Actors.push_back(Entry.Get());
+				for (auto Id : Items)
 					if (Source->IsSelectable(Id))
-						if (auto* Entry = Hierarchy.Resolve(Id.Value)) Visible.push_back(Entry);
-				if (Gesture == EGesture::SelectAll) Selection.SetSelectedActors(Visible);
-				else
-				{
-					Range.RequestRange(Actor);
-					Range.ApplyPendingRange(Visible);
-				}
+						if (auto* Entry = Hierarchy.Resolve(Id.Value)) Actors.push_back(Entry);
+				Selection.SetSelectedActors(Actors, All ? nullptr : Actor);
+				if (!All && Items.size() > 1) Anchor = Start;
 				break;
 			}
 			}
@@ -163,15 +179,9 @@ namespace Durin::LevelEditor
 				&& Tree.GetSelection().GetMode() == EMonaSelectionMode::Multi;
 		}
 
-		auto Input(MTreeView& Tree, MListView::ESelectionIntent Intent, FMonaListItemId Item, EKeyModFlags Mods)
-			-> MListView::EPressResult
+		auto Input(MTreeView& Tree, EGesture Gesture, FMonaListItemId Item) -> bool
 		{
-			using EIntent = MListView::ESelectionIntent;
-			using EResult = MListView::EPressResult;
-			const auto Pending = std::exchange(Deferred, {});
-			const bool Shift = (Mods & EKeyModFlags::Shift) != EKeyModFlags::None;
-			const bool Control = (Mods & EKeyModFlags::Control) != EKeyModFlags::None;
-			if (Intent == EIntent::Press && Tree.GetItemsSource()->FindIndex(Item))
+			if (Item.Value && Tree.GetItemsSource()->FindIndex(Item))
 			{
 				if (auto Folder = Hierarchy.ResolveFolder(Item.Value))
 				{
@@ -182,52 +192,22 @@ namespace Durin::LevelEditor
 						else Rows.Select(FWorldOutlinerRowSelection::FLevelRoot{});
 					}
 					Synchronize(Tree);
-					return EResult::Handle;
-				}
-				// Hidden selected actors still participate in the drag.
-				if (!Shift && !Control && Selection.GetSelectedActors().size() > 1
-					&& Selection.IsActorSelected(Hierarchy.Resolve(Item.Value)))
-				{
-					Deferred = Item;
-					return EResult::Defer;
+					return true;
 				}
 			}
-
-			EGesture Gesture = EGesture::Replace;
-			if (Intent == EIntent::Clear) Gesture = EGesture::Clear;
-			else if (Intent == EIntent::SelectAll) Gesture = EGesture::SelectAll;
-			else if (Intent == EIntent::Release)
-			{
-				if (Pending != Item || Shift || Control) return EResult::Reject;
-			}
-			else if (Shift) Gesture = EGesture::Range;
-			else if ((Control && Intent == EIntent::Navigate) || (!Control && Intent == EIntent::Activate))
-			{
-				// Additive keyboard navigation never toggles a selected member off.
-				auto* Actor = Hierarchy.Resolve(Item.Value);
-				if (!Selection.CanSelectActor(Actor)) return EResult::Reject;
-				if (Selection.IsActorSelected(Actor))
-				{
-					Cursor = TObjectKey<AActor>(Actor);
-					Synchronize(Tree);
-					return EResult::Handle;
-				}
-				Gesture = EGesture::Toggle;
-			}
-			else if (Control) Gesture = EGesture::Toggle;
-			if (!Apply(Tree, Gesture, Item)) return EResult::Reject;
+			if (!Apply(Tree, Gesture, Item)) return false;
 			Synchronize(Tree);
-			return EResult::Handle;
+			return true;
 		}
 
 		FLevelEditorSelectionSet& Selection;
 		const FWorldOutlinerHierarchy& Hierarchy;
-		FWorldOutlinerRangeSelection Range;
 		FWorldOutlinerRowSelection Rows;
+		std::optional<MTreeView::FScrollAnchor> PendingScroll;
 		std::optional<size_t> ProjectedActorCount;
 		TObjectKey<DLevel> LocalLevel;
 		TObjectKey<AActor> Cursor;
-		FMonaListItemId Deferred;
+		TObjectKey<AActor> Anchor;
 		FDelegateHandle Handle;
 		TObjectKey<AActor> Reveal;
 		bool bApplying = false;

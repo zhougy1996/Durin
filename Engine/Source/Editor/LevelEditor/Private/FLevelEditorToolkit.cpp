@@ -58,7 +58,6 @@ namespace Durin::LevelEditor
 		MonaOutliner.reset();
 		if (MonaDetails) MonaDetails->Close();
 		MonaDetails.reset();
-		FBaseAssetToolkit::OnClose();
 		ViewportSettingsPage = {};
 		if (auto* Editor = EditorOwner.Get(); Editor && MapChangedHandle.IsValid())
 		{
@@ -249,7 +248,6 @@ namespace Durin::LevelEditor
 
 	auto FLevelEditorToolkit::PostInitAssetEditor() -> void
 	{
-		FBaseAssetToolkit::PostInitAssetEditor();
 		Commands->WorkspaceCommands = GetHistoryCommands().Actions;
 		const auto Map = [this](const char* Id, const char* Label, FMonaUIAction Action) {
 			const auto Handle = Commands->Bindings.RegisterCommand("LevelEditor", Id, {}, Label);
@@ -574,7 +572,14 @@ namespace Durin::LevelEditor
 				GetHistoryCommands(), PropertyEditor::FReferenceActions{
 					.SelectedAssets = ContentBrowserCallbacks.GetSelectedAssets,
 					.RevealAsset = ContentBrowserCallbacks.RevealAsset,
-					.FocusActor = [this](AActor* Actor) { SceneViewportPanel->FocusActor(Actor); } });
+					.FocusActor = [this](AActor* Actor) { SceneViewportPanel->FocusActor(Actor); } }, Commands);
+			const float Share = WorkspaceSettings.IsDetailsPaneAutoSized() ? 0 : WorkspaceSettings.GetDetailsPaneRatio();
+			MonaDetails->SetComponentLayout(Share, [this](float Value) {
+				WorkspaceSettings.SetDetailsPaneAutoSized(Value == 0);
+				if (Value > 0) WorkspaceSettings.SetDetailsPaneRatio(Value);
+				if (!WorkspaceSettings.Save(SceneViewportPanel.get()))
+					ReportEditError("Could not save the component tree layout.");
+			});
 		}
 		return *MonaDetails;
 	}

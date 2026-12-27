@@ -102,7 +102,6 @@ namespace Durin
 			auto* Focused = Object ? Object : GetActiveAsset();
 			if (Focused && !ActivateAsset(*Focused)) return;
 			FocusEditorView();
-			if (Focused) Tabs.RequestFocus(*Focused);
 			LastActivationTime = FTime::Seconds();
 			if (const auto CurrentHost = Host.lock(); CurrentHost && !UsesNativeWindow()) CurrentHost->FocusToolkit(*this);
 			FAssetOpenTarget Target;
@@ -423,19 +422,10 @@ namespace Durin
 		return TryCloseAsset(*Existing) ? ECloseResolution::Closed : ECloseResolution::Retry;
 	}
 
-	auto FAssetEditorToolkit::DrawAssetTabs(std::string_view RootKey,
-		const std::function<void(DObject&)>& DrawAsset,
-		const std::function<void(DObject&, bool)>& UpdateVisibility) -> bool
-	{
-		return Tabs.DrawAssets(*this, GetPresentationRootKey(RootKey), DrawAsset, UpdateVisibility);
-	}
-
 	auto FAssetEditorToolkit::InitAssetEditor(const FAssetEditorInitArgs& Args,
 		TStrongObjectPtr<DObject> Provider, DAssetEditor* Editor) -> bool
 	{
 		if (bInitialized || bClosed || !Args.OpenArgs.AssetEditors) return false;
-		checkf(Args.OpenArgs.OpenLocation == EAssetEditorOpenLocation::MainWindow
-			|| Args.OpenArgs.OpenLocation == EAssetEditorOpenLocation::NewWindow, "Unknown asset editor opening location");
 		bInitialized = true;
 		OwningAssetEditor.Reset(Editor);
 		AssetEditors = Args.OpenArgs.AssetEditors;
@@ -450,7 +440,6 @@ namespace Durin
 		const auto InitialHost = AssetEditors.Get()->CreateToolkitHost(Args.OpenArgs);
 		Host = InitialHost;
 		ToolkitMode = Args.OpenArgs.ToolkitMode;
-		OpenLocation = Args.OpenArgs.OpenLocation;
 		InstanceKey = Args.OpenArgs.GetNormalizedRole();
 		bPrimary = Args.OpenArgs.bPrimary;
 		static uint64 NextId = 1;
@@ -478,17 +467,6 @@ namespace Durin
 		return true;
 	}
 
-	auto FAssetEditorToolkit::DrawToolkit(bool bActive) -> bool
-	{
-		if (GIsGameThreadIdInitialized) CheckGameThread();
-		if (!IsEditorOpen() || UsesNativeWindow()) return false;
-		const auto Lease = weak_from_this().lock();
-		if (!Lease || !GetAssetEditorSubsystem()) return false;
-		const auto KeepAlive = OwningAssetEditor;
-		bool Activated = false;
-		GetAssetEditorSubsystem()->DispatchEditorCallback([&] { if (IsEditorOpen()) Activated = OnDrawToolkit(bActive); });
-		return Activated && IsEditorOpen();
-	}
 	auto FAssetEditorToolkit::ExecuteEditorCommand(const std::function<bool()>& Command) -> bool
 	{
 		if (GIsGameThreadIdInitialized) CheckGameThread();

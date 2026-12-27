@@ -53,7 +53,7 @@ namespace Durin
 		auto Serialize(FArchive& Ar) -> void override
 		{
 			Super::Serialize(Ar);
-			if (Ar.GetPurpose() != EArchivePurpose::EditableCopy) return;
+			if (Ar.GetPurpose() != EArchivePurpose::EditableCopy && Ar.GetPurpose() != EArchivePurpose::Duplicate) return;
 			auto* Value = Peer.Get();
 			SerializeArchiveObjectReference(Ar, Value);
 			if (Ar.IsLoading())
@@ -170,6 +170,227 @@ namespace
 		AActor* Actor = nullptr;
 		TStrongObjectPtr<DTransBuffer> Transactions;
 	};
+}
+
+TEST(FComponentMutationTests, InitialNameReplaysWithCreationOnlyWhileItIsTheLatestEdit)
+{
+	FComponentFixture F;
+	auto* Editor = F.Editor.GetActorEditor();
+	auto* Parent = F.Actor->GetRootComponent();
+	const auto Before = F.Transactions->GetQueueLength();
+	FComponentCreation Creation;
+	auto* Scene = Cast<DSceneComponent>(Editor->AddComponent(*F.Actor, DSceneComponent::StaticClass(), Parent, {false}, &Creation));
+	ASSERT_TRUE(Scene);
+	EXPECT_FALSE(F.Transactions->IsActive());
+	ASSERT_TRUE(Editor->RenameComponent(*F.Actor, Scene, "KeyCamera", {false}, &Creation));
+	EXPECT_EQ(F.Transactions->GetQueueLength(), Before + 1);
+	ASSERT_TRUE(F.Transactions->Undo());
+	EXPECT_FALSE(F.Actor->OwnsComponent(Scene));
+	ASSERT_TRUE(F.Transactions->Redo());
+	EXPECT_TRUE(F.Actor->IsInstanceComponent(Scene));
+	EXPECT_EQ(Scene->GetAttachParent(), Parent);
+	EXPECT_EQ(Scene->GetName(), "KeyCamera");
+	ASSERT_TRUE(Editor->RenameComponent(*F.Actor, Scene, "Later", {false}));
+	ASSERT_TRUE(F.Transactions->Undo());
+	EXPECT_EQ(Scene->GetName(), "KeyCamera");
+
+	auto* Other = Editor->AddComponent(*F.Actor, DSceneComponent::StaticClass(), Scene, {false}, &Creation);
+	ASSERT_TRUE(Other);
+	const auto Original = Other->GetName();
+	ASSERT_TRUE(Editor->RenameComponent(*F.Actor, Scene, "Independent", {false}));
+	ASSERT_TRUE(Editor->RenameComponent(*F.Actor, Other, "Second", {false}, &Creation));
+	ASSERT_TRUE(F.Transactions->Undo());
+	EXPECT_TRUE(F.Actor->OwnsComponent(Other));
+	EXPECT_EQ(Other->GetName(), Original);
+	EXPECT_EQ(Scene->GetName(), "Independent");
+	ASSERT_TRUE(F.Transactions->Undo());
+	EXPECT_EQ(Scene->GetName(), "KeyCamera");
+	ASSERT_TRUE(F.Transactions->Undo());
+	EXPECT_FALSE(F.Actor->OwnsComponent(Other));
+}
+
+TEST(FComponentMutationTests, ComponentClipboardIsASnapshotAndPastesUnderAnotherOwner)
+{
+	FComponentFixture F;
+	auto* Editor = F.Editor.GetActorEditor();
+	auto* Target = F.World->SpawnActor<AStaticMeshActor>("Destination");
+	auto* Scene = Cast<DSceneComponent>(F.Actor->AddInstanceComponent(DSceneComponent::StaticClass(), "Source"));
+	ASSERT_TRUE(Target && Scene);
+	Scene->SetRelativeLocation({2, 3, 4});
+	const auto Count = F.Transactions->GetQueueLength();
+	DActorComponent* Sources[]{Scene};
+	ASSERT_TRUE(Editor->CopyComponents(*F.Actor, Sources, {false}));
+	EXPECT_EQ(F.Transactions->GetQueueLength(), Count);
+	Scene->SetRelativeLocation({7, 8, 9});
+	ASSERT_TRUE(F.Actor->DestroyInstanceComponent(Scene));
+	EXPECT_TRUE(Editor->PasteComponents(*Target, F.Actor->GetRootComponent(), {false}).empty());
+	auto Parts = Editor->PasteComponents(*Target, nullptr, {false});
+	ASSERT_EQ(Parts.size(), 1u);
+	auto* Copy = Cast<DSceneComponent>(Parts.front());
+	ASSERT_TRUE(Copy);
+	EXPECT_EQ(Copy->GetOwner(), Target);
+	EXPECT_EQ(Copy->GetAttachParent(), Target->GetRootComponent());
+	EXPECT_EQ(Copy->GetRelativeLocation(), FVector3(2, 3, 4));
+	ASSERT_TRUE(F.Transactions->Undo());
+	EXPECT_FALSE(Target->OwnsComponent(Copy));
+	ASSERT_TRUE(F.Transactions->Redo());
+	EXPECT_TRUE(Target->OwnsComponent(Copy));
+	EXPECT_EQ(Copy->GetAttachParent(), Target->GetRootComponent());
+}
+
+TEST(FComponentMutationTests, BatchEditsRespectExplicitSelectionAndReplayAsOneStep)
+{
+	FComponentFixture F;
+	auto* Editor = F.Editor.GetActorEditor();
+	auto Add = [&](DSceneComponent* Parent) {
+		return Cast<FStructuralTestLight>(Editor->AddComponent(*F.Actor, FStructuralTestLight::StaticClass(), Parent, {false}));
+	};
+	auto* A = Add(F.Actor->GetRootComponent());
+	auto* B = Add(F.Actor->GetRootComponent());
+	auto* Child = Add(A);
+	auto* Leaf = Add(Child);
+	ASSERT_TRUE(A && B && Child && Leaf);
+	auto* Target = Add(F.Actor->GetRootComponent());
+	ASSERT_TRUE(Target);
+	Child->Peer = B;
+	B->Peer = Child;
+	Child->SetRelativeLocation({2, 3, 4});
+	Target->SetRelativeLocation({9, 8, 7});
+	auto World = Leaf->GetWorldLocation();
+	DActorComponent* Parts[]{Child, B, A, A};
+	DActorComponent* Mixed[]{B, F.Actor->GetRootComponent()};
+	ASSERT_TRUE(Editor->CopyComponents(*F.Actor, {Parts + 1, 1}, {false}));
+	const auto Count = F.Transactions->GetQueueLength();
+	EXPECT_FALSE(Editor->DeleteComponents(*F.Actor, Mixed, {false}));
+	EXPECT_TRUE(Editor->DuplicateComponents(*F.Actor, Mixed, {false}).empty());
+	EXPECT_FALSE(Editor->ReparentComponents(*F.Actor, Parts, Leaf, {false}));
+	EXPECT_EQ(B->GetAttachParent(), F.Actor->GetRootComponent());
+	EXPECT_EQ(F.Transactions->GetQueueLength(), Count);
+	ASSERT_TRUE(Editor->ReparentComponents(*F.Actor, Parts, Target, {false}));
+	EXPECT_EQ(F.Transactions->GetQueueLength(), Count + 1);
+	EXPECT_EQ(Child->GetAttachParent(), A);
+	EXPECT_EQ(A->GetAttachParent(), Target);
+	EXPECT_EQ(B->GetAttachParent(), Target);
+	EXPECT_EQ(Leaf->GetWorldLocation(), World);
+	ASSERT_TRUE(F.Transactions->Undo());
+	EXPECT_EQ(A->GetAttachParent(), F.Actor->GetRootComponent());
+	EXPECT_EQ(B->GetAttachParent(), F.Actor->GetRootComponent());
+	ASSERT_TRUE(F.Transactions->Redo());
+	auto Copies = Editor->DuplicateComponents(*F.Actor, Parts, {false});
+	ASSERT_EQ(Copies.size(), 3u);
+	EXPECT_EQ(F.Transactions->GetQueueLength(), Count + 2);
+	auto* Clone = Cast<FStructuralTestLight>(Copies[1]);
+	ASSERT_TRUE(Clone);
+	EXPECT_EQ(Clone->GetAttachParent(), Copies[0]);
+	EXPECT_EQ(Clone->Peer.Get(), Copies[2]);
+	EXPECT_EQ(Cast<FStructuralTestLight>(Copies[2])->Peer.Get(), Clone);
+	EXPECT_EQ(Cast<DSceneComponent>(Copies[0])->GetAttachParent(), Target);
+	EXPECT_TRUE(Clone->GetAttachChildren().empty());
+	ASSERT_TRUE(F.Transactions->Undo());
+	for (auto* Copy : Copies) EXPECT_FALSE(F.Actor->OwnsComponent(Copy));
+	ASSERT_TRUE(F.Transactions->Redo());
+	EXPECT_EQ(Clone->GetAttachParent(), Copies[0]);
+	ASSERT_TRUE(Editor->DeleteComponents(*F.Actor, Parts, {false}));
+	EXPECT_EQ(F.Transactions->GetQueueLength(), Count + 3);
+	for (auto* Part : Parts) EXPECT_FALSE(F.Actor->OwnsComponent(Part));
+	EXPECT_FALSE(Leaf->GetAttachParent());
+	EXPECT_EQ(Leaf->GetWorldLocation(), World);
+	ASSERT_TRUE(F.Transactions->Undo());
+	EXPECT_EQ(Leaf->GetAttachParent(), Child);
+	EXPECT_EQ(Child->GetAttachParent(), A);
+	EXPECT_EQ(A->GetAttachParent(), Target);
+	EXPECT_EQ(B->GetAttachParent(), Target);
+	ASSERT_TRUE(F.Transactions->Redo());
+	for (auto* Part : Parts) EXPECT_FALSE(F.Actor->OwnsComponent(Part));
+	EXPECT_EQ(Editor->PasteComponents(*F.Actor, Target, {false}).size(), 1u);
+}
+
+TEST(FComponentMutationTests, ClipboardRebuildsOverlappingBranchesAndCrossReferencesAsOneEdit)
+{
+	FComponentFixture F;
+	auto* Editor = F.Editor.GetActorEditor();
+	auto Add = [&](DSceneComponent* Parent) {
+		return Cast<FStructuralTestLight>(Editor->AddComponent(*F.Actor, FStructuralTestLight::StaticClass(), Parent, {false}));
+	};
+	auto* A = Add(F.Actor->GetRootComponent());
+	auto* B = Add(F.Actor->GetRootComponent());
+	auto* Child = Add(A);
+	auto* Leaf = Add(Child);
+	ASSERT_TRUE(A && B && Child && Leaf);
+	B->Peer = Leaf;
+	Leaf->Peer = B;
+	Child->SetRelativeLocation({1, 2, 3});
+	DActorComponent* Sources[]{Leaf, B, A, A};
+	ASSERT_TRUE(Editor->CopyComponents(*F.Actor, Sources, {false}));
+	ASSERT_FALSE(Editor->CopyComponents(*F.Actor, {}, {false}));
+	B->Peer = nullptr;
+	Child->SetRelativeLocation({4, 5, 6});
+	const auto Count = F.Transactions->GetQueueLength();
+	const auto Before = F.Actor->GetComponents();
+	{
+		const TGuardValue Reject(FStructuralTestLight::RejectRead, true);
+		EXPECT_TRUE(Editor->PasteComponents(*F.Actor, B, {false}).empty());
+	}
+	EXPECT_EQ(F.Actor->GetComponents(), Before);
+	EXPECT_EQ(F.Transactions->GetQueueLength(), Count);
+	auto Parts = Editor->PasteComponents(*F.Actor, B, {false});
+	ASSERT_EQ(Parts.size(), 4u);
+	EXPECT_EQ(F.Transactions->GetQueueLength(), Count + 1);
+	auto Check = [&] {
+		for (auto* Part : Parts) ASSERT_TRUE(F.Actor->IsInstanceComponent(Part));
+		EXPECT_EQ(Cast<DSceneComponent>(Parts[0])->GetAttachParent(), B);
+		EXPECT_EQ(Cast<DSceneComponent>(Parts[1])->GetAttachParent(), B);
+		EXPECT_EQ(Cast<DSceneComponent>(Parts[2])->GetAttachParent(), Parts[0]);
+		EXPECT_EQ(Cast<DSceneComponent>(Parts[2])->GetRelativeLocation(), FVector3(1, 2, 3));
+		EXPECT_EQ(Cast<DSceneComponent>(Parts[3])->GetAttachParent(), Parts[2]);
+		EXPECT_EQ(Cast<FStructuralTestLight>(Parts[1])->Peer.Get(), Parts[3]);
+		EXPECT_EQ(Cast<FStructuralTestLight>(Parts[3])->Peer.Get(), Parts[1]);
+	};
+	Check();
+	ASSERT_TRUE(F.Transactions->Undo());
+	for (auto* Part : Parts) EXPECT_FALSE(F.Actor->OwnsComponent(Part));
+	ASSERT_TRUE(F.Transactions->Redo());
+	Check();
+	auto Again = Editor->PasteComponents(*F.Actor, A, {false});
+	ASSERT_EQ(Again.size(), 4u);
+	EXPECT_EQ(Cast<FStructuralTestLight>(Again[1])->Peer.Get(), Again[3]);
+	EXPECT_NE(Again[3], Parts[3]);
+}
+
+TEST(FComponentMutationTests, RootPromotionRestoresNestedAndExternalAttachments)
+{
+	FComponentFixture F;
+	auto* Editor = F.Editor.GetActorEditor();
+	auto* External = F.World->SpawnActor<AStaticMeshActor>("External")->GetRootComponent();
+	auto* Root = F.Actor->GetRootComponent();
+	auto* Middle = Cast<DSceneComponent>(F.Actor->AddInstanceComponent(DSceneComponent::StaticClass(), "Middle"));
+	auto* Child = Cast<DSceneComponent>(F.Actor->AddInstanceComponent(DSceneComponent::StaticClass(), "Child"));
+	ASSERT_TRUE(Middle && Child);
+	ASSERT_TRUE(Root->AttachToComponent(External, EAttachmentTransformRule::KeepRelative));
+	ASSERT_TRUE(Child->AttachToComponent(Middle, EAttachmentTransformRule::KeepRelative));
+	Root->SetWorldLocation({10, 0, 0});
+	Middle->SetRelativeLocation({4, 0, 0});
+	Child->SetRelativeLocation({2, 0, 0});
+	auto Check = [&](bool Promoted) {
+		EXPECT_EQ(F.Actor->GetRootComponent(), Promoted ? Child : Root);
+		EXPECT_EQ(Root->GetAttachParent(), Promoted ? Child : External);
+		EXPECT_EQ(Middle->GetAttachParent(), Root);
+		EXPECT_EQ(Child->GetAttachParent(), Promoted ? External : Middle);
+		EXPECT_EQ(Root->GetWorldLocation(), FVector3(10, 0, 0));
+		EXPECT_EQ(Child->GetWorldLocation(), FVector3(16, 0, 0));
+	};
+	Check(false);
+	const auto Count = F.Transactions->GetQueueLength();
+	EXPECT_FALSE(Editor->MakeComponentRoot(*F.Actor, Root, {false}));
+	EXPECT_FALSE(Editor->MakeComponentRoot(*F.Actor, External, {false}));
+	EXPECT_FALSE(Editor->MakeComponentRoot(*F.Actor, Child, {true}));
+	ASSERT_TRUE(Editor->MakeComponentRoot(*F.Actor, Child, {false}));
+	Check(true);
+	EXPECT_EQ(F.Transactions->GetQueueLength(), Count + 1);
+	ASSERT_TRUE(F.Transactions->Undo());
+	Check(false);
+	ASSERT_TRUE(F.Transactions->Redo());
+	Check(true);
 }
 
 TEST(FComponentMutationTests, MembershipEditsCompleteAfterOwnerRecordingIsCanceled)

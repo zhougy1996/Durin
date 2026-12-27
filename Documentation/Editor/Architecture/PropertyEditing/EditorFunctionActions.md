@@ -14,11 +14,11 @@ searchable row. Explicit `AddFunction()` placement suppresses default duplicates
 by name. Category hiding applies to actions, and `ReplaceDefaultProperties()`
 only affects default properties.
 
-A click records an `FEditorFunctionRequest` with the exact object key, function
-name, and qualified declaring class. Native overrides inherit the same button
-and presentation. A second descriptor with that name fails class linking. Execute it after all rows and table closure. Successful
-invocation invalidates the cached layout and reports `bActionInvoked`, including
-when property values stay the same. `bChanged` reports property edits.
+Each action carries an `FEditorFunctionRequest` with the exact object key,
+function name and qualified declaring class. Native overrides inherit the
+same button and presentation. A second descriptor with that name fails class
+linking. The Mona button checks write admission before execution and requests
+a refresh after invocation, including when property values stay the same.
 
 ## Admission And Lifetime
 
@@ -49,7 +49,7 @@ model. See [Transactors](../Transactions/Transactors.md) for recording rules.
 ## Related Code
 
 - `Engine/Source/Editor/DurinEd/Private/PropertyEditor/EditorFunctionAction.cpp`
-- `Engine/Source/Editor/DurinEd/Private/PropertyEditor/DetailPanel.cpp`
+- `Engine/Source/Editor/DurinEd/Private/PropertyEditor/DetailFunctionRow.cpp`
 - `Engine/Tests/Native/EngineTests/Private/Editor/EditorFunctionActionTests.cpp`
 - [Reflected function flags and dispatch](../../../Runtime/ObjectSystem/FunctionReflection.md)
 - [Shared Details layout](PropertyDetailsViews.md#object-view-customization)

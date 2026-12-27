@@ -12,7 +12,7 @@
 
 namespace Durin::MainFrame
 {
-	struct FConsolePanelState
+	struct FConsoleSessionState
 	{
 		std::atomic<bool> bClearRequested = false;
 		FConsoleRecordModel Records;
@@ -54,15 +54,22 @@ namespace Durin::MainFrame
 		return TimeText;
 	}
 
-	static auto FormatLog(const FLogRecord& Record) -> std::string
+	auto FormatConsoleMetadata(const FLogRecord& Record) -> std::string
 	{
-		const std::array<char, 16> TimeText = FormatTime(Record);
-		return std::format("[{}][{}][{}] {}", TimeText.data(), LevelName(Record.Level), Record.GetCategory(), Record.Message);
+		auto Text = std::format("[{}][{}][{}]", FormatTime(Record).data(), LevelName(Record.Level), Record.GetCategory());
+		if (!Record.CategoryOverride.empty() && Record.Module != Record.CategoryOverride && !Record.Module.empty())
+			Text += std::format(" [module {}]", Record.Module);
+		if (Record.ThreadId || !Record.ThreadName.empty())
+			Text += std::format(" [thread {} {}]", Record.ThreadId, Record.ThreadName);
+		if (!Record.File.empty()) Text += std::format(" [{}:{}]", Record.File, Record.Line);
+		if (!Record.Function.empty()) Text += std::format(" [{}]", Record.Function);
+		return Text;
 	}
 
 	auto FormatConsoleRecord(const FConsoleRecord& Record) -> std::string
 	{
-		return Record.Type == EConsoleRecordType::Log ? FormatLog(Record.Log) : Record.Text;
+		if (Record.Type != EConsoleRecordType::Log) return Record.Text;
+		return FormatConsoleMetadata(Record.Log) + " " + Record.Log.Message;
 	}
 
 	static auto CommonPrefix(const std::vector<std::string>& Values) -> std::string
@@ -81,9 +88,9 @@ namespace Durin::MainFrame
 		return Prefix;
 	}
 	FConsoleSession::FConsoleSession(DEditorEngine& Editor)
-		: ToolAdapter(std::make_unique<FConsoleToolAdapter>(Editor)), State(std::make_shared<FConsolePanelState>())
+		: ToolAdapter(std::make_unique<FConsoleToolAdapter>(Editor)), State(std::make_shared<FConsoleSessionState>())
 	{
-		const std::weak_ptr<FConsolePanelState> WeakState = State;
+		const std::weak_ptr<FConsoleSessionState> WeakState = State;
 		ClearCommandHandle = FConsoleCommandRegistry::Get().RegisterCommand({"clear", "Clears the editor console.", "clear", [WeakState](std::span<const std::string> Args) {
 																				 if (!Args.empty()) return FConsoleCommandResult::Failure("Usage: clear");
 																				 if (const auto SharedState = WeakState.lock())
@@ -143,14 +150,14 @@ namespace Durin::MainFrame
 		{
 			State->Records.AddText(Result.bSuccess ? EConsoleRecordType::Result : EConsoleRecordType::Error, std::move(Result.Message));
 			MarkRecordsChanged();
-			bHasNewConsoleRecords = true;
 		}
-		bHasNewConsoleRecords = PollLogRecords() || bHasNewConsoleRecords;
+		PollLogRecords();
 	}
 
-	auto FConsoleSession::PollLogRecords() -> bool
+	auto FConsoleSession::PollLogRecords() -> void
 	{
-		bool bChanged = ApplyPendingRequests();
+		ApplyPendingRequests();
+		bool bChanged = false;
 		FLogReadResult Read = FLogger::Get().ReadRecords(NextLogSequence);
 		// Being exactly one past the newest sequence means the reader is caught up, not that the logger restarted.
 		if (Read.NewestAvailableSequence != 0 && NextLogSequence > 1 && Read.NewestAvailableSequence < NextLogSequence - 1)
@@ -166,37 +173,31 @@ namespace Durin::MainFrame
 			EvictedLogRecordCount += Read.EvictedRecordCount;
 			bChanged = true;
 		}
-		bool bAddedLogs = false;
 		for (FLogRecord& Log : Read.Records)
 		{
 			UnreadImportantRecordCount = AccumulateConsoleUnreadImportantRecord(
 				UnreadImportantRecordCount, Log.Level);
 			State->Records.AddLog(std::move(Log));
-			bAddedLogs = true;
 			bChanged = true;
 		}
-		if (EvictedLogRecordCount > 0 && (Read.EvictedRecordCount > 0 || bAddedLogs))
+		if (EvictedLogRecordCount > 0 && bChanged)
 		{
 			// Keep the diagnostic visible after a full retained-history batch fills the model.
 			State->Records.SetHistoryGap(EvictedLogRecordCount);
 		}
 		NextLogSequence = Read.NextSequence;
 		if (bChanged) MarkRecordsChanged();
-		return bChanged;
 	}
 
-	auto FConsoleSession::ApplyPendingRequests() -> bool
+	auto FConsoleSession::ApplyPendingRequests() -> void
 	{
-		if (!State->bClearRequested.exchange(false, std::memory_order_acq_rel)) return false;
-		ClearRecords();
-		return true;
+		if (State->bClearRequested.exchange(false, std::memory_order_acq_rel)) ClearRecords();
 	}
 
 	auto FConsoleSession::MarkRecordsChanged() -> void
 	{
 		++Revision;
 		bVisibleRecordsDirty = true;
-		bVisibleRecordLayoutDirty = true;
 	}
 
 	auto FConsoleSession::RefreshVisibleRecords() -> void
@@ -205,10 +206,20 @@ namespace Durin::MainFrame
 		VisibleRecordIndices.clear();
 		const std::deque<FConsoleRecord>& Records = State->Records.GetRecords();
 		VisibleRecordIndices.reserve(Records.size());
+		Warnings = Errors = 0;
+		// Counts and shortcuts follow the search, independent of the saved minimum.
 		for (size_t Index = 0; Index < Records.size(); ++Index)
-			if (Records[Index].Matches(MinimumLogLevel, SearchText.data())) VisibleRecordIndices.push_back(Index);
+		{
+			const auto& Record = Records[Index];
+			if (!Record.Matches(ELogLevel::Trace, GetFilter())) continue;
+			const auto Issue = Record.Issue();
+			Warnings += Issue == EConsoleIssue::Warning;
+			Errors += Issue == EConsoleIssue::Error;
+			const bool PassesLevel = Record.Type != EConsoleRecordType::Log || Record.Log.Level >= MinimumLogLevel;
+			if (IssueFilter == EConsoleIssue::None ? PassesLevel : Issue == IssueFilter)
+				VisibleRecordIndices.push_back(Index);
+		}
 		bVisibleRecordsDirty = false;
-		bVisibleRecordLayoutDirty = true;
 	}
 
 	auto FConsoleSession::ExecuteCommand(std::string CommandLine) -> void
@@ -219,11 +230,10 @@ namespace Durin::MainFrame
 		if (History.size() > MaxCommandHistory) History.erase(History.begin());
 		HistoryPosition = -1;
 		const FConsoleCommandResult Result = ToolAdapter->Execute(CommandLine);
-		(void)ApplyPendingRequests();
+		ApplyPendingRequests();
 		if (!Result.Message.empty()) State->Records.AddText(Result.bSuccess ? EConsoleRecordType::Result : EConsoleRecordType::Error, Result.Message);
 		MarkRecordsChanged();
-		bHasNewConsoleRecords = true;
-		ScrollToLatestFrames = 2;
+		bScrollToLatest = true;
 	}
 
 	auto FConsoleSession::Clear() -> void
@@ -237,7 +247,6 @@ namespace Durin::MainFrame
 		State->Records.Clear();
 		EvictedLogRecordCount = 0;
 		MarkRecordsChanged();
-		bHasNewConsoleRecords = false;
 		UnreadImportantRecordCount = 0;
 	}
 
@@ -278,8 +287,7 @@ namespace Durin::MainFrame
 				Text += " " + Match;
 			State->Records.AddText(EConsoleRecordType::Result, std::move(Text));
 			MarkRecordsChanged();
-			bHasNewConsoleRecords = true;
-			ScrollToLatestFrames = 2;
+			bScrollToLatest = true;
 		}
 		return Completion.size() > Input.size() ? Completion.substr(Input.size()) : "";
 	}
@@ -298,6 +306,13 @@ namespace Durin::MainFrame
 		CommandText[Text.size()] = 0;
 	}
 
+	auto FConsoleSession::SetIssueFilter(EConsoleIssue Value) -> void
+	{
+		if (IssueFilter == Value) return;
+		IssueFilter = Value;
+		MarkRecordsChanged();
+	}
+
 	auto FConsoleSession::SetFilter(std::string_view Text, ELogLevel Minimum) -> void
 	{
 		Text = FitInput(Text, SearchText.size() - 1);
@@ -311,17 +326,16 @@ namespace Durin::MainFrame
 	auto FConsoleSession::ReadVisible() -> bool
 	{
 		UnreadImportantRecordCount = 0;
-		bHasNewConsoleRecords = false;
-		return std::exchange(ScrollToLatestFrames, 0) > 0;
+		return std::exchange(bScrollToLatest, false);
 	}
 
-	auto FConsoleSession::CopyText() const -> std::string
+	auto FConsoleSession::CopyText() -> std::string
 	{
 		std::string ClipboardText;
-		for (const auto& Record : GetRecords())
+		const auto& Records = GetRecords();
+		for (const auto Index : GetVisible())
 		{
-			if (!Record.Matches(MinimumLogLevel, SearchText.data())) continue;
-			ClipboardText += FormatConsoleRecord(Record);
+			ClipboardText += FormatConsoleRecord(Records[Index]);
 			ClipboardText.push_back('\n');
 		}
 		return ClipboardText;

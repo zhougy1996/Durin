@@ -2,8 +2,6 @@
 
 #include "Application/MonaApplication.h"
 #include "Rendering/MonaRHIRenderer.h"
-#include "MonaUIBackend.h"
-#include "MonaCoreGlobals.h"
 #include "RHI.h"
 #include "ApplicationCore.h"
 
@@ -33,21 +31,4 @@ namespace Durin::Mona
 		return FMonaApplication::IsInitialized()
 			&& FMonaApplication::Get().GetRenderer() != nullptr;
 	}
-
-	auto NewFrame() -> void
-	{
-		if (IMonaUIBackend* Backend = GetActiveUIBackend())
-		{
-			Backend->NewFrame();
-		}
-	}
-
-	auto Render() -> void
-	{
-		if (IMonaUIBackend* Backend = GetActiveUIBackend())
-		{
-			Backend->Render();
-		}
-	}
-
 } // namespace Durin::Mona

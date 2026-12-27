@@ -9,7 +9,7 @@ target_include_directories(EngineGarbageCollectionTests PRIVATE "${CMAKE_SOURCE_
 
 durin_add_native_test(InputActionTests
 	DOMAINS input gameplay
-	MODULES engine mona mona-core mona-imgui
+	MODULES engine mona mona-core
 	SOURCES Private/Input/InputActionTests.cpp
 	LIBRARIES Core CoreDObject Engine
 )
@@ -123,7 +123,6 @@ set(_durin_viewport_test_sources
 	Private/Viewport/AssetPlacementTests.cpp
 	Private/Viewport/DetailsSelectionTests.cpp
 	Private/Viewport/MonaWorldOutlinerTests.cpp
-	Private/Viewport/WorldOutlinerPanel.cpp
 	Private/Viewport/MonaVirtualizedWidgetTests.cpp
 )
 set(_durin_viewport_private_sources
@@ -170,8 +169,6 @@ if(DURIN_WITH_EDITOR)
 			${CMAKE_CURRENT_SOURCE_DIR}/Private
 			${_durin_level_editor_private}
 			${CMAKE_SOURCE_DIR}/Engine/Source/Editor/LevelEditor/Public
-			${CMAKE_SOURCE_DIR}/Engine/Source
-			${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/MonaImGui/Private
 		COMPILE_DEFINITIONS LEVELEDITOR_EXPORTS
 		LIBRARIES
 			NativeShaderTestDependencies
@@ -186,7 +183,6 @@ if(DURIN_WITH_EDITOR)
 			ApplicationCore
 			MonaCore
 			Mona
-			MonaImGui
 			AssetForgeBuiltins
 			MeshBuilder
 			DurinEd

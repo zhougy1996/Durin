@@ -84,13 +84,16 @@ ports retain pin IDs through local reconstruction.
 ### Creation and replacement
 
 `FMaterialGraphCreationAction::PerformAction` resolves its graph and optional
-live source before creating a node. Single-node creation returns the created
+live pin before creating a node. Single-node creation returns the created
 node pointer, or null on failure. Catalog actions use a registered expression
 class. Function, port, and collection actions carry their typed context.
 `CanCreate` filters available actions, and execution validates the actual
-candidate, including the owner's `IsAllowedIn` policy. Creation with a source
-records the node and new connection together. Function insertion uses the
-first compatible signature input. [Expression descriptions](../../../Runtime/Rendering/Materials/MaterialExpressionBuilding.md#class-associated-authoring-descriptions)
+candidate, including the owner's `IsAllowedIn` policy. Creation from either pin
+records the node and new connection together. Dragging from an output supplies
+a source for the new expression or the first compatible function input.
+Dragging from an input selects the first compatible output on the new node.
+The structural edit stages any replaced link, including material root writes,
+before recording the transaction. [Expression descriptions](../../../Runtime/Rendering/Materials/MaterialExpressionBuilding.md#class-associated-authoring-descriptions)
 own names, aliases, and type constraints.
 
 New expressions receive fresh node GUIDs. Same-class replacement validates
@@ -250,33 +253,24 @@ operate without recording history.
   published edit remains applied. Canceling recording from a graph notification
   discards its undo record while leaving the write in place.
 
-The canvas settles controls once per frame. Completing a pointer gesture
-or closing a menu clears only the pointer interaction. Apply and Compile call
-`CommitPendingEdits()` before using the working copy. This flushes queued
-parameter and root input changes, commits valid text, literal and port drafts,
-and stops the dependent action on command failure. Deactivation and Discard
-use `CancelPendingEdits()` to drop unsubmitted drafts and restore previews.
-Unreleased node moves remain local and are discarded on either transition.
+Mona controls submit edits through graph commands. Apply, Compile and
+deactivation end the canvas interaction and clear any temporary parameter
+preview. Unreleased moves remain local. See the
+[editor lifecycle](MaterialEditorLifecycle.md#interactive-parameter-preview)
+for temporary overrides and release behavior.
 
-A parameter gesture records its transactional preview object and the shared
-declarations it updates. The preview carries the draft across frames. The
-material consumes the final value when the edit settles. Release, Escape, or
-hiding a scalar/vector control commits the current valid drag value. A graph
-color picker can commit on control release while the popup stays open, and
-explicit picker cancellation restores its original color. Returning to the
-original value leaves no gesture history. A stale binding rejects publication.
-See [reflected property edit sessions](../PropertyEditing/ReflectedPropertyEditing.md#edit-session-lifecycle)
-for control settlement and the [editor lifecycle](MaterialEditorLifecycle.md#document-and-asset-lifecycle)
-for working-copy dirty state and history.
+The parameter list and selected node details share
+`MaterialEditing::SetParameterDefault`. It resolves the working material's
+current definition by ID. The material validates the value and records all
+declaring expressions before changing their defaults. The graph publishes
+the settled edit once. Value-only changes preserve the compiled shader map
+across edit, undo and redo. Metadata changes still use the expression command.
 
-The canvas drag interaction captures the selected positions, semantic revision,
-and transactor at the start. Drag samples validate detached coordinates for
-drawing. On release the canvas submits the draft once through `MoveSelection()`
-using the original transaction service. A busy service leaves the draft pending
-for retry. Escape or a changed semantic revision discards the draft. Undo restores the
-recorded positions or the prior displayed placement when a node had no
-authored position. [Canvas interaction](MaterialGraphCanvas.md#canvas-and-diagnostics)
-owns input handling and document transitions.
+During a move the canvas keeps the selected starting positions and semantic
+revision. Release submits the new positions once through `MoveSelection()`.
+Escape, capture loss or a changed semantic revision discards the draft.
+See [canvas interaction](MaterialGraphCanvas.md#canvas-and-diagnostics)
+for input handling.
 
 ## Clipboard and layout
 

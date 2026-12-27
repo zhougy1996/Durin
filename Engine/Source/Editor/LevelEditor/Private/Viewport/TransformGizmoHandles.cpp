@@ -1,6 +1,6 @@
 #include "Viewport/TransformGizmoHandles.h"
 #include "Math/Operations.h"
-#include "MonaImGui.h"
+#include "EditorStyle.h"
 #include "SceneViewProjection.h"
 
 namespace Durin::LevelEditor
@@ -15,34 +15,24 @@ namespace Durin::LevelEditor
 		constexpr float HitRadiusPixels = 12.0f;
 		constexpr double GizmoTolerance = 1.e-8;
 
-		auto ThemeColor(MonaImGui::EUIThemeColor Color, float Alpha) -> FVector4f
-		{
-			const ImVec4& Value = MonaImGui::GetThemeColor(Color);
-			return {Value.x, Value.y, Value.z, Alpha};
-		}
-
-		auto MixedThemeColor(MonaImGui::EUIThemeColor A, MonaImGui::EUIThemeColor B, float Alpha) -> FVector4f
-		{
-			FVector4f Color = (ThemeColor(A, Alpha) + ThemeColor(B, Alpha)) * 0.5f;
-			Color.a = Alpha;
-			return Color;
-		}
-
 		auto ColorForHandle(ETransformGizmoHandle Handle, bool bHovered, bool bActive, float Alpha = 1.0f) -> FVector4f
 		{
-			if (bActive) return ThemeColor(MonaImGui::EUIThemeColor::Warning, Alpha);
-			FVector4f Color;
-			switch (Handle)
+			const auto& Style = FEditorStyle::Get().GetVisuals();
+			FVector4f Color = Style.Warning;
+			if (!bActive)
 			{
-			case ETransformGizmoHandle::X: Color = ThemeColor(MonaImGui::EUIThemeColor::AxisX, Alpha); break;
-			case ETransformGizmoHandle::Y: Color = ThemeColor(MonaImGui::EUIThemeColor::AxisY, Alpha); break;
-			case ETransformGizmoHandle::Z: Color = ThemeColor(MonaImGui::EUIThemeColor::AxisZ, Alpha); break;
-			case ETransformGizmoHandle::XY: Color = MixedThemeColor(MonaImGui::EUIThemeColor::AxisX, MonaImGui::EUIThemeColor::AxisY, Alpha); break;
-			case ETransformGizmoHandle::XZ: Color = MixedThemeColor(MonaImGui::EUIThemeColor::AxisX, MonaImGui::EUIThemeColor::AxisZ, Alpha); break;
-			case ETransformGizmoHandle::YZ: Color = MixedThemeColor(MonaImGui::EUIThemeColor::AxisY, MonaImGui::EUIThemeColor::AxisZ, Alpha); break;
-			default: Color = ThemeColor(MonaImGui::EUIThemeColor::ViewportText, Alpha); break;
+				switch (Handle)
+				{
+				case ETransformGizmoHandle::X: Color = Style.AxisX; break;
+				case ETransformGizmoHandle::Y: Color = Style.AxisY; break;
+				case ETransformGizmoHandle::Z: Color = Style.AxisZ; break;
+				case ETransformGizmoHandle::XY: Color = (Style.AxisX + Style.AxisY) * .5f; break;
+				case ETransformGizmoHandle::XZ: Color = (Style.AxisX + Style.AxisZ) * .5f; break;
+				case ETransformGizmoHandle::YZ: Color = (Style.AxisY + Style.AxisZ) * .5f; break;
+				default: Color = Style.ViewportText; break;
+				}
+				if (bHovered) Color = Math::Min(Color * 1.35f, FVector4f(1.f));
 			}
-			if (bHovered) Color = Math::Min(Color * FVector4f(1.35f, 1.35f, 1.35f, 1.0f), FVector4f(1.0f));
 			Color.a = Alpha;
 			return Color;
 		}

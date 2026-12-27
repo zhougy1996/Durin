@@ -1,57 +1,109 @@
 #include "MonaImGui.h"
 
-#include "Backend/MonaImGuiBackend.h"
-#include "Widgets/MWindow.h"
+#include "Backend/ImGuiMonaImpl.h"
+#include "Backend/ImGuiRHIImpl.h"
 #include "MonaGlobals.h"
-#include "Misc/StartupFailure.h"
-#include "MonaCoreGlobals.h"
-#include "ViewportClosePolicyPrivate.h"
+#include "Misc/Paths.h"
+#include "RHI.h"
+#include "RenderingThread.h"
+#include "Profiling/Profiling.h"
+#include "Widgets/MWindow.h"
 
 namespace Durin::MonaImGui
 {
-	namespace
+	static auto ShouldRenderMainViewport(ImGuiViewport* Viewport) -> bool
 	{
-		std::unique_ptr<FMonaImGuiBackend> Backend;
+		const auto Host = ImGuiMonaImpl_GetViewportWindow(Viewport);
+		const auto Native = Host ? Host->GetNativeWindow() : nullptr;
+		return Host && !Host->IsRetainedSurface() && Native && Native->IsVisible() && !Native->IsMinimized();
 	}
 
 	auto Initialize() -> void
 	{
-		requiref(Mona::IsRenderingInitialized(), "Mona rendering must start before MonaImGui.");
-		requiref(!Backend && !Mona::GetActiveUIBackend(), "A UI backend is already installed.");
-		Backend = std::make_unique<FMonaImGuiBackend>();
-		Backend->Initialize();
-		if (!Mona::RegisterUIBackend(*Backend))
-			ExitOnStartupFailure("MonaImGui", "Could not register the UI backend.");
+		requiref(Mona::IsRenderingInitialized() && GDynamicRHI, "Mona rendering must start before MonaImGui.");
+		requiref(!GMonaImGuiContext, "MonaImGui is already initialized.");
+		GMonaImGuiContext = ImGui::CreateContext();
+		ImGui::SetCurrentContext(GMonaImGuiContext);
+		static std::string GImGuiIniPath = FPaths::LaunchConfigsDir() + "imgui.ini";
+		// ImGui writes its own file and expects the parent directory to exist.
+		std::error_code Error;
+		std::filesystem::create_directories(FPaths::LaunchConfigsDir(), Error);
+		if (Error) DURIN_WARN("Cannot create ImGui settings directory: {}", Error.message());
+		ImGui::GetIO().IniFilename = Error ? nullptr : GImGuiIniPath.c_str();
+
+		ImGuiRHIImpl_Init();   // sets RendererHasTextures before InitFonts->Build()
+		ImGuiMonaImpl_Init();
 	}
 
 	auto Shutdown() -> void
 	{
-		ResetViewportClosePolicies();
-		if (!Backend) return;
-		try
-		{
-			Backend->Shutdown();
-		}
-		catch (...)
-		{
-			Mona::UnregisterUIBackend(*Backend);
-			Backend.reset();
-			throw;
-		}
-		if (!Mona::UnregisterUIBackend(*Backend))
-			throw std::runtime_error("MonaImGui no longer owns the active UI backend.");
-		Backend.reset();
+		if (!GMonaImGuiContext) return;
+		ImGui::SetCurrentContext(GMonaImGuiContext);
+
+		// Render commands retain non-owning pointers into viewport draw
+		// snapshots, render buffers, and texture backend data. Drain all
+		// previously accepted work before destroying those owners.
+		FlushRenderingCommands();
+
+		ImGui::DestroyPlatformWindows();
+
+		ImGuiMonaImpl_Shutdown();
+
+		ImGuiRHIImpl_Shutdown();
+		GMonaImGuiContext = nullptr;
+		ImGui::DestroyContext();
 	}
 
-	auto DrawTexture(const FRHITexture* Texture, const FVector2f& Size) -> void
+	auto NewFrame() -> void
 	{
-		ImGui::Image(reinterpret_cast<ImTextureID>(Texture), {Size.x, Size.y});
+		check(GMonaImGuiContext);
+		ImGui::SetCurrentContext(GMonaImGuiContext);
+
+		ImGuiMonaImpl_NewFrame();
+		{
+			DURIN_PROFILE_CPU_ZONE_NAMED("MonaImGui.NewFrame");
+			ImGui::NewFrame();
+		}
 	}
 
-	auto BindMainViewportToWindow(const std::shared_ptr<MWindow>& Window) -> void
+	auto Render() -> void
 	{
+		check(GMonaImGuiContext);
+		ImGui::SetCurrentContext(GMonaImGuiContext);
+		{
+			DURIN_PROFILE_CPU_ZONE_NAMED("MonaImGui.FinalizeDrawData");
+			ImGui::Render();
+		}
+
+		ImGuiIO& IO = ImGui::GetIO();
+
+		if (auto* MainViewport = ImGui::GetMainViewport(); MainViewport && ShouldRenderMainViewport(MainViewport))
+		{
+			DURIN_PROFILE_CPU_ZONE_NAMED("MonaImGui.SubmitMainViewport");
+			ImGuiRHIImpl_RenderMainViewport(MainViewport);
+		}
+
+		if ((IO.ConfigFlags & ImGuiConfigFlags_ViewportsEnable) != 0)
+		{
+			{
+				DURIN_PROFILE_CPU_ZONE_NAMED("MonaImGui.UpdatePlatformWindows");
+				ImGui::UpdatePlatformWindows();
+			}
+			{
+				DURIN_PROFILE_CPU_ZONE_NAMED("MonaImGui.SubmitPlatformWindows");
+				ImGui::RenderPlatformWindowsDefault();
+			}
+		}
+	}
+
+	auto BindMainViewportToWindow(const std::shared_ptr<MWindow>& Window) -> bool
+	{
+		if (!GMonaImGuiContext || !Window || Window->IsRetainedSurface()) return false;
+		auto* Viewport = ImGuiMonaImpl_BindMainViewport(Window);
+		if (!Viewport) return false;
 		Window->SetTitleBarDarkMode(GetColorTheme() == EColorTheme::Dark);
-		FMonaImGuiBackend::Get().BindMainViewportToWindow(Window);
+		ImGuiRHIImpl_EnsureMainViewportData(Viewport);
+		return true;
 	}
 
-} // namespace Durin::MonaImGui
+}

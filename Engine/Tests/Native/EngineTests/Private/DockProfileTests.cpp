@@ -14,6 +14,7 @@
 #include "EditorStyle.h"
 #include "Rendering/MonaSurfaceSubmission.h"
 #include "Widgets/MWindow.h"
+#include "Widgets/MControls.h"
 #include "Widgets/MonaWidgetRoot.h"
 #include "Widgets/MWidget.h"
 #include "gtest/gtest.h"
@@ -172,9 +173,9 @@ namespace Durin::MainFrame
 			};
 			Begin();
 			A.Dispatch({.Type = EMonaInput::Move, .Position = {200, 160}, .DesktopPosition = FVector2d{200, 160}});
-			EXPECT_EQ(A.Update()->back().Shape.OutlineColor, Theme.Warning);
+			EXPECT_EQ(A.Update()->back().Shape.OutlineColor, Theme.Error);
 			A.CancelDragDrop();
-			EXPECT_NE(A.Update()->back().Shape.OutlineColor, Theme.Warning);
+			EXPECT_NE(A.Update()->back().Shape.OutlineColor, Theme.Error);
 			EXPECT_FALSE(Edit);
 			Begin();
 			A.Dispatch({.Type = EMonaInput::Up, .Position = {500, 120}, .DesktopPosition = FVector2d{500, 120}});
@@ -436,27 +437,36 @@ namespace Durin::MainFrame
 			EXPECT_EQ(Read(), Saved);
 		}
 
-		TEST_F(FDockProfileTests, BrowserDefaultsToMonaAndKeepsExplicitFallbackIsolated)
+		TEST_F(FDockProfileTests, RenamingHostTabPreservesFocusAndDockIdentity)
 		{
-			auto Check = [&](const char* Override, bool Retained) {
-				const FHostDockPolicy Policy(Override);
-				EXPECT_EQ(Policy.UsesRetainedBrowser(), Retained);
-				EXPECT_STREQ(Policy.FileName(), Retained ? "HostBrowser.dock" : "Host.dock");
-				const auto Profile = Policy.MakeProfile();
-				FDockSettings Host(Directory / Policy.FileName(), Profile, Env);
-				const FEdit Show{EAction::Split, {"Host", "Content Browser"}, Profile.DefaultRoot.Selected, false, EKind::Vertical, .4};
-				EXPECT_EQ(Host.Preview(Env, Show).has_value(), Retained);
-			};
-			Check(nullptr, true);
-			Check("1", true);
-			Check("0", false);
-			Check("", false);
-			Check("invalid", false);
+			const auto Profile = MakeHostDockProfile();
+			const auto Key = Profile.DefaultRoot.Selected;
+			FMonaWidgetRoot Root;
+			ASSERT_TRUE(Root.SetSurface({800, 600}, 1));
+			auto Host = std::make_shared<MSizeBox>();
+			ASSERT_TRUE(Root.SetContent(Host));
+			auto Title = std::make_shared<MEllipsisLabel>("Sandbox");
+			std::optional<FEdit> Edit;
+			auto View = FDockProjection::Create(Profile, Profile.DefaultRoot,
+				[](const FKey&) { return std::make_shared<MSizeBox>(); },
+				[&](FEdit Request) { Edit = std::move(Request); }, {},
+				[&](const FKey& Tab) { return Tab == Key ? Title : nullptr; });
+			ASSERT_TRUE(View && View->Mount(*Host));
+			Root.Update();
+			ASSERT_TRUE(Title->IsMounted());
+			ASSERT_TRUE(View->Focus(Key));
+			Title->SetText("Updated Level");
+			Root.Update();
+			ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Enter}));
+			Root.Dispatch({EMonaInput::KeyUp, {}, EKey::Enter});
+			ASSERT_TRUE(Edit);
+			EXPECT_EQ(Edit->Action, EAction::Focus);
+			EXPECT_EQ(Edit->Key, Key);
 		}
 
 		TEST_F(FDockProfileTests, BrowserSplitPublishesOnceAndRestoresIndependently)
 		{
-			const auto Profile = FHostDockPolicy{}.MakeProfile();
+			const auto Profile = MakeHostDockProfile();
 			const FKey Browser{"Host", "Content Browser"};
 			const FEdit DockBrowser{EAction::Split, Browser, Profile.DefaultRoot.Selected, false, EKind::Vertical, .4};
 			FDockSettings Host(File, Profile, Env);
@@ -472,17 +482,15 @@ namespace Durin::MainFrame
 			EXPECT_EQ(Restart.GetLayout().Areas.front().Root, Profile.DefaultRoot);
 			EXPECT_TRUE(Restart.Commit(Env, DockBrowser));
 			EXPECT_EQ(Restart.GetLayout(), *Preview);
-			FDockSettings Legacy(Directory / "Legacy.dock", FHostDockPolicy{"0"}.MakeProfile(), Env);
-			EXPECT_FALSE(Legacy.Commit(Env, DockBrowser));
 		}
 
 		TEST_F(FDockProfileTests, BrowserProfileRecoveryRequiresResetAndPreservesLegacyLayout)
 		{
 			const auto LegacyFile = Directory / "Host.dock";
-			FDockSettings Legacy(LegacyFile, FHostDockPolicy{"0"}.MakeProfile(), Env);
+			FDockSettings Legacy(LegacyFile, MakeHostDockProfile(), Env);
 			ASSERT_TRUE(Legacy.Commit(Env, {EAction::Reset}));
 			const auto Original = FFileHelper::LoadFileToString(LegacyFile).value();
-			const auto Profile = FHostDockPolicy{}.MakeProfile();
+			const auto Profile = MakeHostDockProfile();
 			File = Directory / "HostBrowser.dock";
 			const FKey Browser{"Host", "Content Browser"};
 			const FEdit Show{EAction::Split, Browser, Profile.DefaultRoot.Selected, false, EKind::Vertical, .4};
@@ -506,7 +514,7 @@ namespace Durin::MainFrame
 
 		TEST_F(FDockProfileTests, IndependentResetAndInterruptedPublication)
 		{
-			auto Host = FHostDockPolicy{"0"}.MakeProfile();
+			auto Host = MakeHostDockProfile();
 			Host.Panels.push_back({"Optional"});
 			const auto HostFile = Directory / "Host.dock";
 			FDockSettings Root(HostFile, Host, Env);

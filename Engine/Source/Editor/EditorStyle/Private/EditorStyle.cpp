@@ -1,5 +1,8 @@
 #include "EditorStyle.h"
 #include "EditorIcons.h"
+#include "Misc/Paths.h"
+#include "Styling/MonaColor.h"
+#include "Yaml/Yaml.h"
 
 namespace Durin
 {
@@ -28,25 +31,88 @@ namespace Durin
 	auto FEditorTheme::ForPreferences(bool Light, float Scale) -> FEditorTheme
 	{
 		FEditorTheme Theme;
+		auto& Visuals = Theme.Visuals;
+		Visuals.Scale = Scale;
 		if (Light)
 		{
+			Visuals.ViewportText.a = .92f;
+			Visuals.Warning = {.68f, .38f, .04f, 1.f};
+			Visuals.Info = {.08f, .43f, .70f, 1.f};
+			Visuals.Success = {.12f, .50f, .22f, 1.f};
 			Theme.Panel = 0xffdedbd8;
 			Theme.Raised = 0xfff4f2f0;
 			Theme.Popup = 0xffefedeb;
 			Theme.Input = 0xffffffff;
 			Theme.Separator = 0xff96918d;
 			Theme.Foreground = 0xff0b0908;
+			Theme.SecondaryText = 0xff1a1614;
 			Theme.Muted = 0xff282320;
 			Theme.Disabled = 0xff635d59;
 			Theme.Hover = 0xffe2c9ae;
 			Theme.Pressed = 0xffcb9660;
 			Theme.InactiveSelection = 0xffc3b9ae;
+			Theme.Folder = 0xff371804;
+			Theme.SharedFolder = 0xff291b0d;
+			Theme.TreeGuide = 0xffaba39c;
+			Theme.TreeSelection = 0xffd4b289;
 			Theme.Selection = 0xffe59950;
 			Theme.Focus = 0xff8c3203;
-			Theme.Warning = 0xff06258a;
+			Theme.Success = 0xff124606;
+			Theme.Info = 0xff8c3203;
+			Theme.Warning = 0xff031860;
+			Theme.Error = 0xff090989;
 			Theme.Running = 0xff124606;
 		}
-		for (auto* Face : {&Theme.Body, &Theme.Heading, &Theme.Caption, &Theme.Numeric, &Theme.Shortcut})
+		FYamlDocument Config;
+		const auto File = Light ? "DurinEditorTheme.Light.yaml" : "DurinEditorTheme.Dark.yaml";
+		if (Config.LoadFromFile(FPaths::EngineDir() + "Configs/" + File))
+		{
+			const auto Widgets = Config.GetRootView().GetView("Widgets");
+			auto Widget = [&](std::string_view Name, uint32& Target) {
+				if (auto Value = ParseMonaTint(Widgets.GetView(Name).GetString())) Target = *Value;
+				else DURIN_WARN("Invalid or missing widget color '{}' in '{}', using default.", Name, File);
+			};
+			Widget("Panel", Theme.Panel);
+			Widget("Raised", Theme.Raised);
+			Widget("Popup", Theme.Popup);
+			Widget("Input", Theme.Input);
+			Widget("Separator", Theme.Separator);
+			Widget("Foreground", Theme.Foreground);
+			Widget("SecondaryText", Theme.SecondaryText);
+			Widget("Muted", Theme.Muted);
+			Widget("Disabled", Theme.Disabled);
+			Widget("Hover", Theme.Hover);
+			Widget("Pressed", Theme.Pressed);
+			Widget("InactiveSelection", Theme.InactiveSelection);
+			Widget("Folder", Theme.Folder);
+			Widget("SharedFolder", Theme.SharedFolder);
+			Widget("TreeGuide", Theme.TreeGuide);
+			Widget("TreeSelection", Theme.TreeSelection);
+			Widget("Handle", Theme.Handle);
+			Widget("Selection", Theme.Selection);
+			Widget("Focus", Theme.Focus);
+			Widget("Success", Theme.Success);
+			Widget("Info", Theme.Info);
+			Widget("Warning", Theme.Warning);
+			Widget("Error", Theme.Error);
+			Widget("Running", Theme.Running);
+
+			const auto Colors = Config.GetRootView().GetView("Visuals");
+			auto Visual = [&](std::string_view Name, FVector4f& Target) {
+				if (auto Value = ParseMonaColor(Colors.GetView(Name).GetString())) Target = *Value;
+				else DURIN_WARN("Invalid or missing visual color '{}' in '{}', using default.", Name, File);
+			};
+			Visual("Warning", Visuals.Warning);
+			Visual("Info", Visuals.Info);
+			Visual("Success", Visuals.Success);
+			Visual("AxisX", Visuals.AxisX);
+			Visual("AxisY", Visuals.AxisY);
+			Visual("AxisZ", Visuals.AxisZ);
+			Visual("ViewportText", Visuals.ViewportText);
+			Visual("SelectionPrimary", Visuals.SelectionPrimary);
+			Visual("SelectionSecondary", Visuals.SelectionSecondary);
+		}
+		for (auto* Face : {&Theme.Body, &Theme.Heading, &Theme.Compact, &Theme.Caption, &Theme.Numeric, &Theme.Shortcut})
 		{
 			Face->Size *= Scale;
 			Face->LineHeight *= Scale;
@@ -64,11 +130,17 @@ namespace Durin
 		return Application;
 	}
 
+	auto FEditorStyle::GetVisuals() const -> const FEditorVisualStyle&
+	{
+		static const FEditorVisualStyle Defaults;
+		return Active ? Active->Visuals : Defaults;
+	}
+
 	auto FEditorStyle::Publish(const FEditorTheme& Theme) -> bool
 	{
 		if (Active == Theme) return true;
 		if (!std::isfinite(Theme.Spacing) || Theme.Spacing < 0 || !std::isfinite(Theme.RowHeight)
-			|| !(Theme.FocusWidth > 0)) return false;
+			|| !std::isfinite(Theme.Visuals.Scale) || Theme.Visuals.Scale <= 0 || !(Theme.FocusWidth > 0)) return false;
 
 		FMonaStyles Styles;
 		Styles.WindowBackground = Theme.Panel;
@@ -87,10 +159,12 @@ namespace Durin
 		};
 		Styles.Label = Label(Theme.Body, Theme.Spacing, Theme.Foreground);
 		Styles.Heading = Label(Theme.Heading, Theme.Spacing, Theme.Foreground);
+		Styles.SecondaryText = Label(Theme.Compact, (Theme.RowHeight - Theme.Compact.LineHeight) * 0.5f, Theme.SecondaryText);
 		Styles.Caption = Label(Theme.Caption, Theme.Spacing, Theme.Muted);
 		Styles.Shortcut = Label(Theme.Shortcut, Theme.Spacing, Theme.Muted);
 		Styles.Status = Label(Theme.Caption, Theme.Spacing, Theme.Foreground);
 		Styles.Alert = Label(Theme.Body, Theme.Spacing, Theme.Warning);
+		Styles.ErrorText = Label(Theme.Body, Theme.Spacing, Theme.Error);
 		Styles.OverlayText = Label(Theme.Body, Theme.Spacing, Theme.Foreground);
 		Styles.Border = Frame(Theme.Panel, Theme.CornerRadius);
 		Styles.Button = {Styles.Label, Frame(Theme.Raised, Theme.CornerRadius)};
@@ -122,6 +196,10 @@ namespace Durin
 		Styles.Menu.Button = Styles.Tool;
 		Styles.Menu.Option.Frame.Disabled = Styles.Menu.Option.Frame.Background;
 		Styles.MenuBar = FMonaBrush::Solid(Theme.Input);
+		Styles.SuccessMark = FMonaBrush::Solid(Theme.Success);
+		Styles.InfoMark = FMonaBrush::Solid(Theme.Info);
+		Styles.WarningMark = FMonaBrush::Solid(Theme.Warning);
+		Styles.ErrorMark = FMonaBrush::Solid(Theme.Error);
 		Styles.ToolBar = FMonaBrush::Solid(Theme.Popup);
 		Styles.Separator = FMonaBrush::Solid(Theme.Handle, {1, 16});
 		Styles.RunningOutline = FMonaBrush::Rounded(0, 0, 2, Theme.Running);
@@ -130,19 +208,19 @@ namespace Durin
 		Dock.Body = FMonaBrush::Solid(Theme.Panel);
 		Dock.Well = FMonaBrush::Solid(Theme.Input);
 		Dock.Tab = Frame(Theme.Input, 0);
-		Dock.Foreground = Frame(Theme.Raised, 0);
+		Dock.Foreground = Frame(Theme.Popup, 0);
 		Dock.Close = EditorIcon(EEditorIcon::Close, Theme.Muted);
-		Dock.Active = FMonaBrush::Solid(Theme.Focus, {0, 2});
+		Dock.Active = FMonaBrush::Solid(Theme.Focus, {0, 1});
 		Dock.Insertion = FMonaBrush::Solid(Theme.Focus, {3, 0});
 		Dock.Preview = FMonaBrush::Rounded((Theme.Focus & 0xffffff) | 0x44000000, Theme.CornerRadius,
 			Theme.FocusWidth, Theme.Focus);
-		Dock.Invalid = FMonaBrush::Rounded(0, Theme.CornerRadius, Theme.FocusWidth, Theme.Warning);
+		Dock.Invalid = FMonaBrush::Rounded(0, Theme.CornerRadius, Theme.FocusWidth, Theme.Error);
 		Styles.Editable.Label = Styles.Button.Label;
 		Styles.Editable.Frame = Frame(Theme.Input, Theme.CornerRadius);
 		Styles.Editable.Frame.Background = FMonaBrush::Rounded(Theme.Input, Theme.CornerRadius, 1, Theme.Separator);
 		Styles.Editable.Frame.Hovered = FMonaBrush::Rounded(Theme.Input, Theme.CornerRadius, 1, Theme.Handle);
 		Styles.Editable.ReadOnly = FMonaBrush::Solid(Theme.Muted, {2, 0});
-		Styles.Editable.Error = FMonaBrush::Solid(Theme.Warning, {0, 2});
+		Styles.Editable.Error = FMonaBrush::Solid(Theme.Error, {0, 2});
 		Styles.Editable.Selection = FMonaBrush::Solid(Theme.Selection);
 		Styles.Editable.Caret = FMonaBrush::Solid(Theme.Foreground, {1, 0});
 		Styles.Numeric.Field = Styles.Editable;
@@ -163,6 +241,25 @@ namespace Durin
 		Styles.TableRow.Selector = FMonaBrush::Solid(Theme.Focus, {2, 2});
 		Styles.TableRow.DropAbove = Styles.TableRow.DropBelow = FMonaBrush::Solid(Theme.Focus, {0, 2});
 		Styles.TableRow.DropOnto = FMonaBrush::Rounded(0, Theme.CornerRadius, Theme.FocusWidth, Theme.Focus);
+
+		Styles.TreeRow = Styles.TableRow;
+		Styles.TreeRow.BackgroundInset = {4, 1};
+		Styles.TreeRow.Even = Styles.TreeRow.Odd = {};
+		Styles.TreeRow.Selector = {};
+		Styles.TreeRow.Hovered = FMonaBrush::Rounded(Theme.Raised, Theme.CornerRadius);
+		Styles.TreeRow.Active = FMonaBrush::Rounded(Theme.Selection, Theme.CornerRadius);
+		Styles.TreeRow.Inactive = FMonaBrush::Rounded(Theme.TreeSelection, Theme.CornerRadius);
+		Styles.TreeSplitter = Styles.Splitter;
+		Styles.TreeSplitter.Thickness = 1;
+		Styles.TreeSplitter.Normal = FMonaBrush::Solid(Theme.TreeGuide);
+		Styles.TreeSplitter.Hovered = FMonaBrush::Solid(Theme.Muted);
+		Styles.TreeGuide = FMonaBrush::Solid(Theme.TreeGuide, {1, 0});
+		auto Folder = [&](uint32 Tint) {
+			return FMonaIconStyle{EditorIcon(EEditorIcon::Folder, Tint),
+				EditorIcon(EEditorIcon::DirectoryOpen, Tint), Theme.Disabled};
+		};
+		Styles.Folder = Folder(Theme.Folder);
+		Styles.SharedFolder = Folder(Theme.SharedFolder);
 
 		auto Candidate = FMonaStyleSet::Create(std::move(Styles));
 		if (!Candidate->FallbackRoles.empty()) return false;

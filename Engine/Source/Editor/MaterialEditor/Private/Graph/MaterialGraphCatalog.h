@@ -5,6 +5,8 @@
 
 namespace Durin::MaterialEditor
 {
+	auto RankCreationActions(std::span<const FMaterialGraphCreationAction> Actions, std::string_view Query,
+		std::span<const std::string> Recent, size_t& RecentCount) -> std::vector<size_t>;
 	MATERIALEDITOR_API auto EnumerateCatalog()
 		-> std::vector<FMaterialGraphCatalogEntry>;
 	auto DefaultNodePresentation(const FMaterialGraphNodeDescriptor& Node, size_t Ordinal) -> FMaterialGraphNodePresentation;

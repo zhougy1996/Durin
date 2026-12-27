@@ -1,162 +1,24 @@
 #include "FMaterialInstanceEditor.h"
-#include "Texture/Texture.h"
-#include "Texture/TextureCube.h"
+#include "Widgets/MaterialControls.h"
 
 #include "Asset/Asset.h"
-#include "Asset/AssetPicker.h"
 #include "DObject/Class.h"
 #include "DObject/DurinPropertyTypes.h"
 #include "DObject/ObjectGraphReplacement.h"
 #include "DObject/Package.h"
 #include "MaterialEditorUI.h"
 #include "Materials/MaterialInstance.h"
-#include "MonaImGui.h"
+#include "Materials/MaterialCompileLifecycle.h"
 #include "Settings/MaterialEditorProfileSettings.h"
 #include "Subsystems/AssetEditorSubsystem.h"
-#include "Texture/Texture2D.h"
-#include "Widgets/MaterialDetailsStyle.h"
 #include "Widgets/MaterialParameterPanelModel.h"
 #include "Widgets/MaterialPreview.h"
-#include "Widgets/MonaImGuiPropertyTable.h"
 #include "Workspace/MaterialEditorWorkspace.h"
 
 namespace Durin::MaterialEditor
 {
-	namespace
-	{
-		constexpr float MaximumMaterialVectorWidthInEm = 30.0f;
-		auto FormatParameterSource(const FMaterialParameterPanelEntry& Entry) -> std::string
-		{
-			if (Entry.bHasLocalOverride) return "Local override";
-			if (!Entry.Source) return "Unresolved";
-			return std::format("Inherited from {}", Entry.Source->GetName());
-		}
-
-	}
-
-	class FMaterialParameterPanelCache
-	{
-	public:
-		auto Synchronize(DMaterialInterface* Material) -> const FMaterialParameterPanelModel&
-		{
-			if (Model && Model->GetMaterial() == Material && !Model->NeedsRefresh()) return *Model;
-
-			if (!Model || Model->GetMaterial() != Material)
-				Model = std::make_unique<FMaterialParameterPanelModel>(Material);
-			else
-				Model->Refresh();
-			std::vector<FSchemaNode> CurrentSchema;
-			const std::span Entries = Model->GetEntries();
-			CurrentSchema.reserve(Entries.size());
-			for (const FMaterialParameterPanelEntry& Entry : Entries)
-			{
-				CurrentSchema.push_back({
-					.ParameterId = Entry.ParameterId,
-					.GroupPath = Entry.Definition
-						? Entry.Definition->GroupName.ToString() : std::string{},
-					.bOrphan = Entry.bOrphan,
-				});
-			}
-			if (CurrentSchema != Schema)
-			{
-				Schema = std::move(CurrentSchema);
-				Root = {};
-				for (size_t Index = 0; Index < Entries.size(); ++Index)
-				{
-					AddParameterToGroupTree(Root, Entries[Index], Index);
-				}
-			}
-			return *Model;
-		}
-
-		auto GetRoot() const -> const FMaterialParameterGroup& { return Root; }
-
-	private:
-		struct FSchemaNode
-		{
-			FGuid ParameterId;
-			std::string GroupPath;
-			bool bOrphan = false;
-
-			auto operator==(const FSchemaNode&) const -> bool = default;
-		};
-
-		std::vector<FSchemaNode> Schema;
-		std::unique_ptr<FMaterialParameterPanelModel> Model;
-		FMaterialParameterGroup Root;
-	};
-
-	class FMaterialInstanceEditor::FMaterialParameterRowScope
-	{
-	public:
-		FMaterialParameterRowScope(
-			FMaterialInstanceEditor& InEditor,
-			const FMaterialParameterPanelModel& InModel,
-			const FMaterialParameterPanelEntry& InEntry
-		)
-			: Editor(InEditor)
-			, Model(InModel)
-			, Entry(InEntry)
-			, Instance(InModel.GetInstance())
-			, bOverrideEnabled(!Instance || Entry.bHasLocalOverride)
-		{
-			const FMaterialParameterDefinition& Definition = *Entry.Definition;
-			const std::string ParameterName = Definition.Name.ToString();
-			ImGui::PushID(ParameterName.c_str());
-			MonaImGui::PropertyEdit::BeginRow(Definition.DisplayName.c_str());
-			if (Instance)
-			{
-				if (ImGui::Checkbox("##Override", &bOverrideEnabled)
-					&& !Model.SetOverrideEnabled(Editor.PropertyView,
-						Editor.MakePropertyViewContext(), Entry, bOverrideEnabled))
-					bOverrideEnabled = !bOverrideEnabled;
-				ImGui::SameLine();
-				if (bOverrideEnabled && ImGui::SmallButton("Reset")
-					&& Model.SetOverrideEnabled(Editor.PropertyView,
-						Editor.MakePropertyViewContext(), Entry, false))
-					bOverrideEnabled = false;
-			}
-			if (!bOverrideEnabled)
-			{
-				ImGui::BeginDisabled();
-				bDisabled = true;
-			}
-		}
-
-		~FMaterialParameterRowScope()
-		{
-			if (bDisabled) ImGui::EndDisabled();
-			if (Instance) ImGui::TextDisabled("%s", FormatParameterSource(Entry).c_str());
-			MonaImGui::PropertyEdit::EndRow();
-			ImGui::PopID();
-		}
-
-		auto EditItem(bool bChanged, const FMaterialParameterValue& Value) -> void
-		{
-			Submit(bChanged, Value, MonaImGui::PropertyEdit::FPropertyInteractionState::FromLastItem(bChanged, bDisabled));
-		}
-
-		auto Submit(bool bChanged, const FMaterialParameterValue& Value,
-			const MonaImGui::PropertyEdit::FPropertyInteractionState& Interaction) -> void
-		{
-			if (bOverrideEnabled)
-				Model.UpdateValueEdit(Editor.PropertyView, Editor.MakePropertyViewContext(), Entry, Interaction, bChanged ? &Value : nullptr);
-		}
-
-		auto IsReadOnly() const -> bool { return bDisabled; }
-
-	private:
-		FMaterialInstanceEditor& Editor;
-		const FMaterialParameterPanelModel& Model;
-		const FMaterialParameterPanelEntry& Entry;
-		DMaterialInstance* Instance = nullptr;
-		bool bOverrideEnabled = false;
-		bool bDisabled = false;
-	};
-
 	FMaterialInstanceEditor::FMaterialInstanceEditor()
 		: ProfileSettings(std::make_unique<FMaterialEditorProfileSettings>())
-		, MaterialParameterPanelCache(std::make_unique<FMaterialParameterPanelCache>())
 	{
 	}
 
@@ -189,11 +51,12 @@ namespace Durin::MaterialEditor
 
 	auto FMaterialInstanceEditor::RequestDeactivate() -> bool
 	{
-		return FinishActivePropertyEdit(true);
+		return FinishParameterEdit(true);
 	}
 
 	auto FMaterialInstanceEditor::OnCloseAsset(DObject&) -> void
 	{
+		Parameters.reset();
 		Source.Reset();
 		ReleasePreview();
 	}
@@ -211,7 +74,7 @@ namespace Durin::MaterialEditor
 	auto FMaterialInstanceEditor::OnSaveAsset(DObject& Object) -> bool
 	{
 		const TStrongObjectPtr<DObject> Target(&Object);
-		return FinishActivePropertyEdit(false) && IsEditorOpen() && Source.Get() == Target.Get()
+		return FinishParameterEdit(false) && IsEditorOpen() && Source.Get() == Target.Get()
 			&& EditorSession.Save(Target.Get(), {}, [this](std::string Message) { SetError(std::move(Message)); });
 	}
 
@@ -277,18 +140,15 @@ namespace Durin::MaterialEditor
 		return Owner ? std::make_shared<FReloadParticipant>(std::move(Owner)) : nullptr;
 	}
 
-	auto FMaterialInstanceEditor::OnPackageReloaded(DPackage*, DPackage* Replacement) -> void
+	auto FMaterialInstanceEditor::OnAssetReloaded(DObject&) -> void
 	{
-		auto* Instance = Source.Get();
-		if (!Instance || Instance->GetPackage() != Replacement || !RequestDeactivate()) return;
-		MaterialParameterPanelCache = std::make_unique<FMaterialParameterPanelCache>();
+		Parameters.reset();
 		ReleasePreview();
-		OnActivateAsset(*Instance);
 	}
 
 	auto FMaterialInstanceEditor::PostInitAssetEditor() -> void
 	{
-		FBaseAssetToolkit::PostInitAssetEditor();
+		FMonaAssetEditorToolkit::PostInitAssetEditor();
 		if (auto* Editors = GetAssetEditorSubsystem()) EditorSession.BindEditor(Editors->GetEditor());
 		ProfileSettings->SelectStorage("MaterialEditor/Profiles/" + FXxHash128::HashBuffer(GetLayoutProfileKey()).ToString() + ".yaml");
 		SettingsPage = FEditorSettingsPageRegistration({
@@ -314,7 +174,7 @@ namespace Durin::MaterialEditor
 		ReleasePreview();
 		ProfileSettings->Save();
 		SettingsPage = {};
-		FBaseAssetToolkit::OnClose();
+		FMonaAssetEditorToolkit::OnClose();
 	}
 
 	auto FMaterialInstanceEditor::GetPreferencesPageId() const -> std::string
@@ -324,471 +184,11 @@ namespace Durin::MaterialEditor
 
 	auto FMaterialInstanceEditor::ReleasePreview() -> void
 	{
+		ParameterPreview.reset();
 		if (auto Current = std::exchange(Preview, {})) Current->SetVisible(false);
 	}
 
-	auto FMaterialInstanceEditor::ResetLayout() -> void
-	{
-		ProfileSettings->bPreviewVisible = true;
-		ProfileSettings->bDetailsVisible = true;
-		ProfileSettings->bParametersVisible = true;
-		ProfileSettings->bDiagnosticsVisible = false;
-		bPendingLayoutReset = true;
-	}
-
-	auto FMaterialInstanceEditor::OnDrawToolkit(bool bActive) -> bool
-	{
-		if (!bActive) RequestDeactivate();
-		if (!IsValid(Source.Get()))
-		{
-			CloseWindow(EAssetEditorCloseReason::AssetUnloadingOrInvalid);
-			return false;
-		}
-		return DrawAssetTabs(Workspace::RootKey,
-			[this](DObject& Object) {
-				const TStrongObjectPtr<DMaterialInstance> DrawingSource(Cast<DMaterialInstance>(&Object));
-				if (DrawingSource) DrawMaterialInstanceView(*DrawingSource);
-			},
-			[this](DObject&, bool bVisible) {
-				if (bVisible) return;
-				if (Preview) Preview->SetVisible(false);
-				const auto DockType = Workspace::MakeDockType(GetPresentationRootKey(Workspace::EditorViewLayoutSlot));
-				if (ImGui::DockBuilderGetNode(TabLayout::MakeDockSpaceId(DockType, Workspace::LayoutVersion)))
-					TabLayout::SubmitDockSpace(DockType, Workspace::LayoutVersion, {0.0f, 0.0f}, ImGuiDockNodeFlags_KeepAliveOnly);
-			});
-	}
-
-	auto FMaterialInstanceEditor::DrawToolbar(DMaterialInstance& Instance) -> void
-	{
-		if (ImGui::Button("Save")) SaveAsset(Instance);
-		if (!IsEditorOpen() || Source.Get() != &Instance) return;
-		ImGui::SameLine();
-		if (ImGui::Button("Compile")) RequestMaterialRecompile(Instance);
-		const auto& Status = Instance.GetMaterialResourceStatus();
-		if (Status.State == EMaterialResourceState::Preparing || Instance.HasScheduledEdits())
-		{
-			ImGui::SameLine();
-			if (ImGui::Button("Cancel Compile")) Instance.CancelEditCompilation();
-		}
-		if (Status.State == EMaterialResourceState::Preparing)
-		{
-			ImGui::SameLine();
-			ImGui::TextDisabled("Compiling material...");
-		}
-		ImGui::SameLine();
-		if (ImGui::Button("Window")) ImGui::OpenPopup("MaterialWindows");
-		if (ImGui::BeginPopup("MaterialWindows"))
-		{
-			ImGui::MenuItem("Preview", nullptr, &ProfileSettings->bPreviewVisible);
-			ImGui::MenuItem("Details", nullptr, &ProfileSettings->bDetailsVisible);
-			ImGui::MenuItem("Parameters", nullptr, &ProfileSettings->bParametersVisible);
-			ImGui::MenuItem("Diagnostics", nullptr, &ProfileSettings->bDiagnosticsVisible);
-			ImGui::Separator();
-			if (ImGui::MenuItem("Reset Layout")) ResetLayout();
-			ImGui::Separator();
-			if (ImGui::MenuItem("Material Editor Preferences..."))
-				FEditorSettingsRegistry::Get().RequestOpen(GetPreferencesPageId());
-			ImGui::EndPopup();
-		}
-	}
-
-	auto FMaterialInstanceEditor::DrawMaterialInstanceView(DMaterialInstance& Instance) -> void
-	{
-		DrawToolbar(Instance);
-		if (!IsEditorOpen() || Source.Get() != &Instance) return;
-		ImGui::Spacing();
-		const auto DockType = Workspace::MakeDockType(GetPresentationRootKey(Workspace::EditorViewLayoutSlot));
-		static constexpr std::string_view PanelIds[]{"Graph", "Preview", "Details", "Parameters", "Diagnostics"};
-		RestoreDockLayout(Workspace::EditorViewLayoutSlot, DockType, Workspace::LayoutVersion, PanelIds);
-		const ImVec2 Size = ImGui::GetContentRegionAvail();
-		if (Size.x <= 0.0f || Size.y <= 0.0f) return;
-		const bool bReset = std::exchange(bPendingLayoutReset, false);
-		if (bReset || !ImGui::DockBuilderGetNode(TabLayout::MakeDockSpaceId(DockType, Workspace::LayoutVersion)))
-			Workspace::BuildDefaultLayout(DockType, Size);
-		TabLayout::SubmitDockSpace(DockType, Workspace::LayoutVersion, Size);
-
-		const auto Panel = [&](const char* Label, const char* Id, bool* Open, auto Draw) {
-			if (Open && !*Open) return false;
-			const bool bVisible = TabLayout::BeginDockablePanel(DockType, Label, Id, Open,
-				ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings);
-			if (bVisible && IsEditorOpen() && Source.Get() == &Instance) Draw();
-			ImGui::End();
-			return bVisible;
-		};
-		Panel("Material Graph", "Graph", nullptr, [] {
-			ImGui::TextWrapped("Material instances inherit their graph from the root base material. Open the base material to author it.");
-		});
-		if (!Panel("Preview", "Preview", &ProfileSettings->bPreviewVisible, [&] {
-			if (!Preview) Preview = std::make_shared<FMaterialPreview>(GetWindowId());
-			const auto DrawingPreview = Preview;
-			DrawingPreview->Draw(&Instance);
-		}) && Preview) Preview->SetVisible(false);
-		Panel("Details", "Details", &ProfileSettings->bDetailsVisible, [&] {
-			MonaImGui::TextName(Instance.GetFName());
-			if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", Instance.GetObjectPath().c_str());
-			ImGui::TextDisabled("Material Instance");
-			ImGui::Spacing();
-			DrawMaterialInstance(&Instance);
-		});
-		Panel("Parameters", "Parameters", &ProfileSettings->bParametersVisible, [&] {
-			if (MonaImGui::PropertyEdit::BeginTable("MaterialInstanceParameters", DetailsStyle::MakeTableConfig()))
-			{
-				DrawMaterialParameters(&Instance);
-				MonaImGui::PropertyEdit::EndTable();
-			}
-		});
-		Panel("Diagnostics", "Diagnostics", &ProfileSettings->bDiagnosticsVisible, [&] {
-			DrawMaterialCompileStatus(&Instance, nullptr,
-				[this](const auto& Diagnostic) { NavigateToFunctionNode(*this, Diagnostic.FunctionAssetPath, Diagnostic.NodeId); });
-		});
-		SaveDockLayout(Workspace::EditorViewLayoutSlot, DockType, Workspace::LayoutVersion, PanelIds);
-		PropertyView.EndInteractionFrame(MakePropertyViewContext());
-		MonaImGui::ErrorDialog("Material Editor Error", ErrorMessage);
-	}
-
-	auto FMaterialInstanceEditor::DrawMaterialInstance(DMaterialInstance* Instance) -> void
-	{
-		if (auto* Parent = Instance->GetParent(); Parent && ImGui::Button("Open Parent Material"))
-			OpenReferencedMaterialAsset(*this, Parent->GetObjectPath(), Parent->GetClass()->GetQualifiedName().ToString());
-		ImGui::SeparatorText("Inheritance");
-		if (MonaImGui::PropertyEdit::BeginTable("MaterialInstanceParent", DetailsStyle::MakeTableConfig()))
-		{
-			DrawParentPicker(Instance);
-			MonaImGui::PropertyEdit::EndTable();
-		}
-		ImGui::SeparatorText("Rendering Overrides");
-		auto Overrides = Instance->GetPropertyOverrides();
-		const std::array<const char*, 5> Labels{"Blend mode", "Shading model", "Mask threshold", "Two sided", "Depth write"};
-		const std::array<bool*, 5> Flags{&Overrides.bOverrideBlendMode, &Overrides.bOverrideShadingModel,
-			&Overrides.bOverrideOpacityMaskThreshold, &Overrides.bOverrideTwoSided, &Overrides.bOverrideDepthWritePolicy};
-		FResolvedMaterialProperties Resolved;
-		std::expected<void, std::string> ResolveError;
-		const bool bResolved = static_cast<bool>(ResolveError = ResolveMaterialProperties(*Instance, Resolved));
-		bool bChanged = false;
-		if (MonaImGui::PropertyEdit::BeginTable("RenderingOverrides", DetailsStyle::MakeTableConfig()))
-		{
-			for (size_t Index = 0; Index < Labels.size(); ++Index)
-			{
-				ImGui::PushID(static_cast<int>(Index));
-				MonaImGui::PropertyEdit::BeginRow(Labels[Index]);
-				bChanged |= ImGui::Checkbox("##Override", Flags[Index]);
-				if (ImGui::IsItemHovered()) ImGui::SetTooltip("Override this property; clear to inherit.");
-				ImGui::SameLine();
-				ImGui::SetNextItemWidth(-FLT_MIN);
-				auto InheritedValues = bResolved ? Resolved.Properties : Overrides.Values;
-				auto& DisplayValues = *Flags[Index] ? Overrides.Values : InheritedValues;
-				ImGui::BeginDisabled(!*Flags[Index]);
-				if (Index == 0 || Index == 1 || Index == 4)
-				{
-					int Value = Index == 0 ? static_cast<int>(DisplayValues.BlendMode)
-						: Index == 1 ? static_cast<int>(DisplayValues.ShadingModel)
-						: static_cast<int>(DisplayValues.DepthWritePolicy);
-					const char* Items = Index == 0 ? "Opaque\0Masked\0Translucent\0"
-						: Index == 1 ? "DefaultLit\0Unlit\0ClearCoat\0Single Layer Water\0" : "Automatic\0Enabled\0Disabled\0";
-					if (ImGui::Combo("##Value", &Value, Items))
-					{
-						bChanged = true;
-						if (Index == 0) DisplayValues.BlendMode = static_cast<EMaterialBlendMode>(Value);
-						else if (Index == 1) DisplayValues.ShadingModel = static_cast<EMaterialShadingModel>(Value);
-						else DisplayValues.DepthWritePolicy = static_cast<EMaterialDepthWritePolicy>(Value);
-					}
-				}
-				else if (Index == 2)
-				{
-					float Threshold = DisplayValues.OpacityMaskThreshold;
-					if (ImGui::InputFloat("##Value", &Threshold, 0, 0, "%.3f") && DetailsStyle::NumericInputFinished())
-					{
-						DisplayValues.OpacityMaskThreshold = Threshold;
-						bChanged = true;
-					}
-				}
-				else bChanged |= ImGui::Checkbox("Enabled", &DisplayValues.bTwoSided);
-				ImGui::EndDisabled();
-				if (bResolved)
-				{
-					const auto* Source = Resolved.Sources[Index].ResolveObjectPtr();
-					ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
-					ImGui::TextWrapped("Source: %s", Source ? Source->GetObjectPath().c_str() : "unavailable");
-					ImGui::PopStyleColor();
-				}
-				MonaImGui::PropertyEdit::EndRow();
-				ImGui::PopID();
-			}
-			MonaImGui::PropertyEdit::EndTable();
-		}
-		ImGui::TextWrapped("Enable an override to edit; clear it to inherit.");
-		if (!bResolved) ImGui::TextWrapped("%s", ResolveError.error().c_str());
-		if (bChanged)
-		{
-			if (auto* Property = Instance->GetClass()->FindPropertyByName(FName("PropertyOverrides")))
-				PropertyView.SubmitPropertyValueEdit(MakePropertyViewContext(),
-					FPropertyEditTarget::ForMember(Instance, Property),
-					[Overrides](FProperty* ScratchProperty, void* ScratchContainer, uint32 ScratchArrayIndex) {
-						*ScratchProperty->ContainerPtrToValuePtr<FMaterialPropertyOverrides>(ScratchContainer, ScratchArrayIndex) = Overrides;
-					}, false);
-		}
-	}
-
-	auto FMaterialInstanceEditor::DrawParentPicker(DMaterialInstance* Instance) -> void
-	{
-		ImGui::PushID("MaterialParent");
-		MonaImGui::PropertyEdit::BeginRow("Parent");
-		DMaterialInterface* Current = Instance->GetParent();
-		const FAssetPickerResult PickerResult = AssetPicker::Draw({
-			.ComboId = "##Parent",
-			.SearchId = "##ParentSearch",
-			.SearchHint = "Search materials...",
-			.RequiredClass = DMaterialInterface::StaticClass(),
-			.ClassPolicy = EAssetClassPolicy::Derived,
-			.CurrentSelection = Current,
-			.SearchText = ParentSearchText,
-			.bAllowNone = true,
-			.AssignSelection = [this, Instance](DObject* Selection, std::string& OutError) {
-				DMaterialInterface* Parent = Cast<DMaterialInterface>(Selection);
-				if (Selection && !Parent)
-				{
-					OutError = "The selected asset is not a material.";
-					return false;
-				}
-				FProperty* Property = Instance->GetClass()->FindPropertyByName(FName("Parent"));
-				if (!Property)
-				{
-					OutError = "The reflected material parent property is unavailable.";
-					return false;
-				}
-				auto Context = MakePropertyViewContext();
-				Context.ReportPropertyError = [&](std::string Error) { OutError = std::move(Error); };
-				return PropertyView.SubmitPropertyValueEdit(Context,
-					FPropertyEditTarget::ForMember(Instance, Property), [Parent](FProperty* ScratchProperty, void* ScratchContainer, uint32 ScratchArrayIndex) {
-					static_cast<FObjectProperty*>(ScratchProperty)->SetObjectPropertyValue(ScratchContainer, Parent, ScratchArrayIndex);
-				}, false);
-			},
-		});
-		if (!PickerResult.Error.empty()) PropertyView.ReportEditError(MakePropertyViewContext(), PickerResult.Error);
-		MonaImGui::PropertyEdit::EndRow();
-		ImGui::PopID();
-	}
-
-	auto FMaterialInstanceEditor::DrawMaterialParameters(DMaterialInterface* Material) -> void
-	{
-		const FMaterialParameterPanelModel& Model = MaterialParameterPanelCache->Synchronize(Material);
-		const auto DrawGroup = [this, &Model](const auto& Self,
-			const FMaterialParameterGroup& Group, uint32 Depth) -> void {
-			for (const FMaterialParameterGroup& Child : Group.Children)
-			{
-				const std::string Id = "MaterialParameterGroup/" + Child.Path;
-				const ImGuiTreeNodeFlags Flags = Depth == 0
-					? ImGuiTreeNodeFlags_DefaultOpen : ImGuiTreeNodeFlags_None;
-				if (MonaImGui::PropertyEdit::BeginGroup(Id.c_str(), Child.Label.c_str(), Flags))
-				{
-					Self(Self, Child, Depth + 1);
-					MonaImGui::PropertyEdit::EndGroup();
-				}
-			}
-			const std::span Entries = Model.GetEntries();
-			for (size_t EntryIndex : Group.EntryIndices)
-			{
-				DrawMaterialParameter(Model, Entries[EntryIndex]);
-			}
-		};
-		const auto* Root = &MaterialParameterPanelCache->GetRoot();
-		// A sole container adds no grouping information; keep the actual parameter categories.
-		while (Root->EntryIndices.empty() && Root->Children.size() == 1
-			&& Root->Children.front().EntryIndices.empty())
-			Root = &Root->Children.front();
-		DrawGroup(DrawGroup, *Root, 0);
-	}
-
-	auto FMaterialInstanceEditor::DrawMaterialParameter(
-		const FMaterialParameterPanelModel& Model,
-		const FMaterialParameterPanelEntry& Entry
-	) -> void
-	{
-		if (Entry.bOrphan)
-		{
-			DrawOrphanParameter(Model, Entry);
-			return;
-		}
-		switch (Entry.Control)
-		{
-		case EMaterialParameterControlKind::Scalar:
-		case EMaterialParameterControlKind::RangedScalar:
-			DrawScalarParameter(Model, Entry);
-			break;
-		case EMaterialParameterControlKind::IntegerScalar:
-			DrawIntegerParameter(Model, Entry);
-			break;
-		case EMaterialParameterControlKind::Vector:
-			DrawVectorParameter(Model, Entry);
-			break;
-		case EMaterialParameterControlKind::Color:
-			DrawColorParameter(Model, Entry);
-			break;
-		case EMaterialParameterControlKind::AssetPicker:
-			DrawTextureParameter(Model, Entry);
-			break;
-		case EMaterialParameterControlKind::Unsupported:
-			MonaImGui::PropertyEdit::BeginRow(Entry.Definition->DisplayName.c_str(), true);
-			ImGui::TextDisabled("<unsupported parameter presentation>");
-			MonaImGui::PropertyEdit::EndRow(true);
-			break;
-		}
-	}
-
-	auto FMaterialInstanceEditor::DrawVectorParameter(
-		const FMaterialParameterPanelModel& Model,
-		const FMaterialParameterPanelEntry& Entry
-	) -> void
-	{
-		const FMaterialParameterDefinition& Definition = *Entry.Definition;
-		FMaterialParameterRowScope Row(*this, Model, Entry);
-		MonaImGui::PropertyEdit::FWidgetState WidgetState;
-		const MonaImGui::PropertyEdit::FValueWidgetConfig WidgetConfig{
-			.MaximumWidthInEm = MaximumMaterialVectorWidthInEm,
-			.bHasRange = Definition.bHasRange,
-			.MinimumValue = Definition.MinimumValue,
-			.MaximumValue = Definition.MaximumValue,
-			.Format = "%.3f",
-		};
-		FMaterialParameterValue Edited = Entry.Value;
-		FVector4& Value = Edited.GetVector4();
-		const bool bChanged = MonaImGui::PropertyEdit::EditVectorValue("##Value", Value, 0.01, &WidgetState, WidgetConfig);
-		Row.Submit(bChanged, Edited, MonaImGui::PropertyEdit::FPropertyInteractionState::FromGroup(
-			"##Value", WidgetState, bChanged, Row.IsReadOnly()));
-	}
-
-	auto FMaterialInstanceEditor::DrawColorParameter(
-		const FMaterialParameterPanelModel& Model,
-		const FMaterialParameterPanelEntry& Entry
-	) -> void
-	{
-		FMaterialParameterValue Edited = Entry.Value;
-		FVector4& Value = Edited.GetVector4();
-		FMaterialParameterRowScope Row(*this, Model, Entry);
-		using namespace MonaImGui::PropertyEdit;
-		FPropertyInteractionState Picker;
-		FLinearColor Color(static_cast<float>(Value.x), static_cast<float>(Value.y),
-			static_cast<float>(Value.z), static_cast<float>(Value.w));
-		const bool bChanged = DrawColorPicker(Color, EColorPickerMode::Linear, true, Row.IsReadOnly(), &Picker);
-		if (bChanged) Value = FVector4(Color.R, Color.G, Color.B, Color.A);
-		Row.Submit(bChanged, Edited, Picker);
-	}
-
-	auto FMaterialInstanceEditor::DrawScalarParameter(
-		const FMaterialParameterPanelModel& Model,
-		const FMaterialParameterPanelEntry& Entry
-	) -> void
-	{
-		const FMaterialParameterDefinition& Definition = *Entry.Definition;
-		FMaterialParameterValue Edited = Entry.Value;
-		float& Value = Edited.GetScalar();
-		FMaterialParameterRowScope Row(*this, Model, Entry);
-		ImGui::SetNextItemWidth(-FLT_MIN);
-		const float Minimum = Definition.bHasRange ? Definition.MinimumValue : 0.0f;
-		const float Maximum = Definition.bHasRange ? Definition.MaximumValue : 0.0f;
-		const ImGuiSliderFlags Flags = Definition.bHasRange ? ImGuiSliderFlags_AlwaysClamp : ImGuiSliderFlags_None;
-		const bool bChanged = ImGui::DragFloat("##Value", &Value, 0.01f,
-			Minimum, Maximum, "%.3f", Flags);
-		Row.EditItem(bChanged, Edited);
-	}
-
-	auto FMaterialInstanceEditor::DrawIntegerParameter(
-		const FMaterialParameterPanelModel& Model,
-		const FMaterialParameterPanelEntry& Entry
-	) -> void
-	{
-		const FMaterialParameterDefinition& Definition = *Entry.Definition;
-		FMaterialParameterRowScope Row(*this, Model, Entry);
-
-		float Scalar = std::isfinite(Entry.Value.GetScalar())
-			? Entry.Value.GetScalar() : Definition.Value.GetScalar();
-		if (Definition.bHasRange)
-			Scalar = std::clamp(Scalar, Definition.MinimumValue, Definition.MaximumValue);
-		int Value = static_cast<int>(std::floor(Scalar + 0.5f));
-		const int Minimum = Definition.bHasRange
-			? static_cast<int>(std::ceil(Definition.MinimumValue)) : 0;
-		const int Maximum = Definition.bHasRange
-			? static_cast<int>(std::floor(Definition.MaximumValue)) : 0;
-		ImGui::SetNextItemWidth(-FLT_MIN);
-		const ImGuiSliderFlags Flags = Definition.bHasRange
-			? ImGuiSliderFlags_AlwaysClamp : ImGuiSliderFlags_None;
-		const bool bChanged = ImGui::DragInt("##Value", &Value, 1.0f,
-			Minimum, Maximum, "%d", Flags);
-		FMaterialParameterValue Edited = Entry.Value;
-		if (bChanged) Edited.GetScalar() = static_cast<float>(Value);
-		Row.EditItem(bChanged, Edited);
-	}
-
-	auto FMaterialInstanceEditor::DrawTextureParameter(
-		const FMaterialParameterPanelModel& Model,
-		const FMaterialParameterPanelEntry& Entry
-	) -> void
-	{
-		const FMaterialParameterDefinition& Definition = *Entry.Definition;
-		DTexture* Texture = Entry.Value.GetTexture().Texture.Get();
-		FMaterialParameterRowScope Row(*this, Model, Entry);
-		const FAssetPickerResult PickerResult = AssetPicker::Draw({
-			.ComboId = "##Texture",
-			.SearchId = "##TextureSearch",
-			.SearchHint = "Search textures...",
-			.RequiredClass = Entry.Value.GetTexture().Dimension == EMaterialTextureDimension::TextureCube ? DTextureCube::StaticClass() : DTexture2D::StaticClass(),
-			.ClassPolicy = EAssetClassPolicy::Derived,
-			.CurrentSelection = Texture,
-			.SearchText = TextureSearchText,
-			.bAllowNone = true,
-			.AssignSelection = [this, &Model, Entry, Label = Definition.DisplayName](DObject* Selection, std::string& OutError) {
-				DTexture* Selected = Cast<DTexture>(Selection);
-				if (Selection && !Selected)
-				{
-					OutError = "The selected asset is not a texture.";
-					return false;
-				}
-				FMaterialParameterValue Edited = Entry.Value;
-				Edited.GetTexture().Texture = Selected;
-				auto Context = MakePropertyViewContext();
-				Context.ReportPropertyError = [&](std::string Error) { OutError = std::move(Error); };
-				return Model.SubmitValueEdit(PropertyView, Context, Entry, Edited, false);
-			},
-		});
-		if (!PickerResult.Error.empty()) PropertyView.ReportEditError(MakePropertyViewContext(), PickerResult.Error);
-		if (ImGui::TreeNode("Sampling"))
-		{
-			FMaterialParameterValue Edited = Entry.Value;
-			auto Combo = [](const char* Label, auto& Value, const char* Options) {
-				int Selected = static_cast<int>(Value);
-				ImGui::PushID(Label);
-				ImGui::TextUnformatted(Label);
-				ImGui::SetNextItemWidth(-FLT_MIN);
-				const bool bChanged = ImGui::Combo("##Value", &Selected, Options);
-				ImGui::PopID();
-				if (!bChanged) return false;
-				Value = static_cast<std::remove_reference_t<decltype(Value)>>(Selected);
-				return true;
-			};
-			bool Changed = Combo("Sampler Source", Edited.GetTexture().SamplerSource, "Texture Asset\0Shared Wrap\0Shared Clamp\0");
-			Changed |= Combo("Missing texture", Edited.GetTexture().TextureFallback, Edited.GetTexture().Dimension == EMaterialTextureDimension::TextureCube ? "White\0Black\0" : "White\0Black\0Flat normal (RG)\0");
-			if (Changed) Model.SubmitValueEdit(PropertyView, MakePropertyViewContext(), Entry, Edited, false);
-			ImGui::TreePop();
-		}
-	}
-
-	auto FMaterialInstanceEditor::DrawOrphanParameter(
-		const FMaterialParameterPanelModel& Model,
-		const FMaterialParameterPanelEntry& Entry
-	) -> void
-	{
-		const std::string Id = Entry.ParameterId.IsValid() ? Entry.ParameterId.ToString() : Entry.ParameterInfo.Name.ToString();
-		ImGui::PushID(Id.c_str());
-		MonaImGui::PropertyEdit::BeginRow("Orphan Override");
-		ImGui::TextDisabled("%s", Entry.ParameterInfo.IsGlobal() ? Entry.ParameterInfo.Name.ToString().c_str() : Id.c_str());
-		ImGui::SameLine();
-		if (ImGui::SmallButton("Remove"))
-			Model.RemoveOrphan(PropertyView, MakePropertyViewContext(), Entry);
-		MonaImGui::PropertyEdit::EndRow();
-		ImGui::PopID();
-	}
-
-	auto FMaterialInstanceEditor::FinishActivePropertyEdit(bool bCancel) -> bool
+	auto FMaterialInstanceEditor::FinishParameterEdit(bool bCancel) -> bool
 	{
 		const FPropertyViewContext Context = MakePropertyViewContext();
 		return PropertyView.FinishActiveEdit(&Context, bCancel ? PropertyEditor::EEditEndReason::Cancel : PropertyEditor::EEditEndReason::Commit);
@@ -805,5 +205,178 @@ namespace Durin::MaterialEditor
 	{
 		ErrorMessage = std::move(Message);
 		DURIN_ERROR("Material editor: {}", ErrorMessage);
+	}
+
+	auto FMaterialInstanceEditor::CreatePanels() -> FAssetEditorPanels
+	{
+		const auto Weak = std::weak_ptr(std::static_pointer_cast<FMaterialInstanceEditor>(shared_from_this()));
+		auto Scroll = std::make_shared<MScrollBox>();
+		Scroll->AddChild(Diagnostics = std::make_shared<MWrappedLabel>(""));
+		Measure = MButton::Create("Measure source size", [Weak] {
+			if (auto Self = Weak.lock(); Self && Self->IsActiveEditor()) Self->Statistics.RequestSourceSize();
+		});
+		Scroll->AddChild(Measure);
+		Scroll->AddChild(InspectorSlot = std::make_shared<MSizeBox>());
+		auto Bar = Controls::Toolbar(Weak);
+		Bar->AddChild(MButton::Create("Compile", [Weak] {
+			if (auto Self = Weak.lock(); Self && Self->IsActiveEditor() && Self->Source)
+				RequestMaterialRecompile(*Self->Source);
+		}));
+		Bar->AddChild(MButton::Create("Cancel compile", [Weak] {
+			if (auto Self = Weak.lock(); Self && Self->IsActiveEditor() && Self->Source)
+				Self->Source->CancelEditCompilation();
+		}));
+		Bar->AddChild(MButton::Create("Preferences", [Weak] {
+			if (auto Self = Weak.lock(); Self && Self->IsActiveEditor())
+				FEditorSettingsRegistry::Get().RequestOpen(Self->GetPreferencesPageId());
+		}));
+		return {Bar, PreviewSlot = std::make_shared<MSizeBox>(), Status = std::make_shared<MLabel>(""), Scroll};
+	}
+
+	auto FMaterialInstanceEditor::SuspendPreview() -> void
+	{
+		if (Preview) Preview->SetVisible(false);
+	}
+
+	auto FMaterialInstanceEditor::UpdatePanels(DObject& Asset) -> void
+	{
+		auto* Instance = Source.Get();
+		if (!Instance || Instance != &Asset) return;
+		if (ProfileSettings->bPreviewVisible && !Preview)
+		{
+			Preview = std::make_shared<FMaterialPreview>(GetWindowId());
+			PreviewSlot->SetContent(Preview->CreateWidget());
+		}
+		PreviewSlot->SetCollapsed(!ProfileSettings->bPreviewVisible);
+		if (ProfileSettings->bPreviewVisible) Preview->SetMaterial(ParameterPreview ? ParameterPreview->Resolve(Instance) : Instance);
+		else SuspendPreview();
+		std::string Message;
+		Measure->SetCollapsed(!ProfileSettings->bDiagnosticsVisible);
+		if (ProfileSettings->bDiagnosticsVisible) Message = Statistics.Describe(*Instance);
+		for (auto& Diagnostic : Instance->GetMaterialResourceDiagnostics()) Message += "\n" + Diagnostic.Message;
+		Diagnostics->SetText(Message);
+		Diagnostics->SetCollapsed(Message.empty());
+		std::string State = OnIsAssetDirty(Asset) ? "Unsaved changes" : "Saved";
+		if (Instance->GetMaterialResourceStatus().State == EMaterialResourceState::Preparing || Instance->HasScheduledEdits()) State += "   Compiling";
+		Status->SetText(ErrorMessage.empty() ? State : ErrorMessage);
+		if (ShownPreferences == ProfileSettings->Preferences() && Parameters && !Parameters->NeedsRefresh() && ContentRevision == Instance->GetMaterialContentRevision()) return;
+		ShownPreferences = ProfileSettings->Preferences();
+		ContentRevision = Instance->GetMaterialContentRevision();
+		if (!Parameters || Parameters->GetInstance() != Instance) Parameters = std::make_shared<FMaterialParameterPanelModel>(Instance);
+		else Parameters->Refresh();
+		++RowRevision;
+		ParameterPreview = std::make_shared<FMaterialParameterPreview>(Instance);
+		const auto Current = [Weak = std::weak_ptr(std::static_pointer_cast<FMaterialInstanceEditor>(shared_from_this())),
+			Revision = RowRevision]() -> std::shared_ptr<FMaterialInstanceEditor> {
+			auto Self = Weak.lock();
+			if (!Self || Revision != Self->RowRevision || !Self->Parameters || Self->Parameters->NeedsRefresh() || !Self->IsActiveEditor()
+				|| Self->IsReadOnly() || !Self->Source || Self->ContentRevision != Self->Source->GetMaterialContentRevision()) return {};
+			return Self;
+		};
+		auto Body = std::make_shared<MVerticalBox>();
+		auto Panel = std::make_shared<MVerticalBox>();
+		Panel->SetCollapsed(!ProfileSettings->bDetailsVisible);
+		Body->AddChild(Panel);
+		auto Error = [Current](std::string Message) { if (auto Self = Current()) Self->SetError(std::move(Message)); };
+		Panel->AddChild(Controls::Reference("Parent", DMaterialInterface::StaticClass(), Instance->GetParent(), [Current](DObject* Parent) {
+			auto Self = Current();
+			if (!Self) return false;
+			auto* Target = Self->Source.Get();
+			auto* Property = Target->GetClass()->FindPropertyByName(FName("Parent"));
+			return Property && Self->PropertyView.SubmitPropertyValueEdit(Self->MakePropertyViewContext(),
+				FPropertyEditTarget::ForMember(Target, Property), [Parent](FProperty* Field, void* Container, uint32 Index) {
+					static_cast<FObjectProperty*>(Field)->SetObjectPropertyValue(Container, Parent, Index);
+				}, false);
+		}, Error));
+
+		Panel->AddChild(std::make_shared<MLabel>("Rendering overrides", &FMonaStyles::Heading));
+		auto Overrides = Instance->GetPropertyOverrides();
+		auto Commit = [Current](FMaterialPropertyOverrides Next) {
+			auto Self = Current();
+			if (!Self) return false;
+			auto* Target = Self->Source.Get();
+			auto* Property = Target->GetClass()->FindPropertyByName(FName("PropertyOverrides"));
+			return Property && Self->PropertyView.SubmitPropertyValueEdit(Self->MakePropertyViewContext(),
+				FPropertyEditTarget::ForMember(Target, Property), [Next](FProperty* Field, void* Container, uint32 Index) {
+					*Field->ContainerPtrToValuePtr<FMaterialPropertyOverrides>(Container, Index) = Next;
+				}, false);
+		};
+		FResolvedMaterialProperties Resolved;
+		auto Result = ResolveMaterialProperties(*Instance, Resolved);
+		if (!Result) Panel->AddChild(std::make_shared<MWrappedLabel>(Result.error()));
+		auto Add = [&](size_t Index, std::string Label, auto Flag, auto Member, std::vector<std::string> Options = {}) {
+			using T = std::remove_cvref_t<decltype(Overrides.Values.*Member)>;
+			const T Value = (Overrides.*Flag || !Result ? Overrides.Values : Resolved.Properties).*Member;
+			auto Row = std::make_shared<MHorizontalBox>();
+			auto Toggle = MCheckBox::Create(Label, Overrides.*Flag, [=](bool Enabled) mutable {
+				Overrides.*Flag = Enabled;
+				Commit(Overrides);
+			});
+			Toggle->SetName(FName("Override " + Label));
+			Row->AddChild(Toggle, FMonaBoxSize::Fill());
+			auto Write = [=](auto Next) mutable {
+				Overrides.Values.*Member = static_cast<T>(Next);
+				return Commit(Overrides);
+			};
+			std::shared_ptr<MWidget> Field;
+			if constexpr (std::same_as<T, bool>) Field = MCheckBox::Create("Enabled", Value, Write);
+			else if constexpr (std::is_enum_v<T>) Field = Controls::Choice(Label, Options, size_t(Value), Write);
+			else Field = Controls::Number("", Value, Write);
+			Field->SetEnabled(Overrides.*Flag);
+			Row->AddChild(Field, FMonaBoxSize::Fill());
+			Panel->AddChild(Row);
+			if (Result && !(Overrides.*Flag))
+				if (auto* Owner = Resolved.Sources[Index].ResolveObjectPtr())
+					Panel->AddChild(std::make_shared<MLabel>("Inherited from " + Owner->GetName(), &FMonaStyles::Caption));
+		};
+		using O = FMaterialPropertyOverrides;
+		using V = decltype(Overrides.Values);
+		Add(0, "Blend mode", &O::bOverrideBlendMode, &V::BlendMode, {"Opaque", "Masked", "Translucent"});
+		Add(1, "Shading model", &O::bOverrideShadingModel, &V::ShadingModel, {"Default lit", "Unlit", "Clear coat", "Single layer water"});
+		Add(2, "Mask threshold", &O::bOverrideOpacityMaskThreshold, &V::OpacityMaskThreshold);
+		Add(3, "Two sided", &O::bOverrideTwoSided, &V::bTwoSided);
+		Add(4, "Depth write", &O::bOverrideDepthWritePolicy, &V::DepthWritePolicy, {"Automatic", "Enabled", "Disabled"});
+
+		Panel = std::make_shared<MVerticalBox>();
+		Panel->SetCollapsed(!ProfileSettings->bParametersVisible);
+		Body->AddChild(Panel);
+		Panel->AddChild(std::make_shared<MLabel>("Parameters", &FMonaStyles::Heading));
+		const auto Entries = Parameters->GetEntries();
+		FMaterialParameterGroup Root;
+		for (size_t Index = 0; Index < Entries.size(); ++Index) AddParameterToGroupTree(Root, Entries[Index], Index);
+		auto AddEntry = [&](const FMaterialParameterPanelEntry& Entry) {
+			auto Label = Entry.ParameterInfo.Name.ToString();
+			if (Entry.bOrphan)
+			{
+				Panel->AddChild(MButton::Create("Remove orphan " + Label, [Current, Entry] {
+					if (auto Self = Current()) Self->Parameters->RemoveOrphan(Self->PropertyView, Self->MakePropertyViewContext(), Entry);
+				}));
+				return;
+			}
+			if (!Entry.Definition) return;
+			if (!Entry.Definition->DisplayName.empty()) Label = Entry.Definition->DisplayName;
+			auto Toggle = MCheckBox::Create(Label, Entry.bHasLocalOverride, [Current, Entry](bool Enabled) {
+				if (auto Self = Current()) Self->Parameters->SetOverrideEnabled(Self->PropertyView, Self->MakePropertyViewContext(), Entry, Enabled);
+			});
+			Toggle->SetEnabled(Entry.bCanOverride);
+			Panel->AddChild(Toggle);
+			if (!Entry.bHasLocalOverride && Entry.Source)
+				Panel->AddChild(std::make_shared<MLabel>("Inherited from " + Entry.Source->GetName()));
+			auto Fields = std::make_shared<MVerticalBox>();
+			Controls::Parameter(*Fields, *Entry.Definition, Entry.Value, [Current, Entry](auto Value) {
+				auto Self = Current();
+				return Self && Self->Parameters->SubmitValueEdit(Self->PropertyView, Self->MakePropertyViewContext(), Entry, Value, false);
+			}, Error, ParameterPreview);
+			Fields->SetEnabled(Entry.bHasLocalOverride);
+			Panel->AddChild(Fields);
+		};
+		auto AddGroup = [&](auto& Visit, const FMaterialParameterGroup& Group) -> void {
+			if (!Group.Path.empty()) Panel->AddChild(std::make_shared<MLabel>(Group.Path, &FMonaStyles::Heading));
+			for (const auto Index : Group.EntryIndices) AddEntry(Entries[Index]);
+			for (const auto& Child : Group.Children) Visit(Visit, Child);
+		};
+		AddGroup(AddGroup, Root);
+		Body->SetEnabled(!IsReadOnly());
+		InspectorSlot->SetContent(Body);
 	}
 }

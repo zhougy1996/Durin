@@ -62,7 +62,7 @@ namespace Durin::TextureEditor
 		const ETextureEditorMode Mode;
 		struct FVolumePreviewState
 		{
-			std::unique_ptr<FTexturePreview> Preview = std::make_unique<FTexturePreview>(FTexturePreview::EPresentation::Retained);
+			std::unique_ptr<FTexturePreview> Preview = std::make_unique<FTexturePreview>();
 			EVolumeTexturePreviewAxis Axis = EVolumeTexturePreviewAxis::XY;
 			ETexturePreviewChannel Channel = ETexturePreviewChannel::RGBA;
 			uint32 Mip = 0;
@@ -82,7 +82,7 @@ namespace Durin::TextureEditor
 		// Retains the preview selection independently for each open texture.
 		struct FTexturePreviewState
 		{
-			std::unique_ptr<FTexturePreview> Preview = std::make_unique<FTexturePreview>(FTexturePreview::EPresentation::Retained);
+			std::unique_ptr<FTexturePreview> Preview = std::make_unique<FTexturePreview>();
 			uint32 SelectedMipIndex = 0;
 			uint32 LastUploadedMipIndex = UINT32_MAX;
 			std::weak_ptr<const FTexturePlatformData> PlatformInput;

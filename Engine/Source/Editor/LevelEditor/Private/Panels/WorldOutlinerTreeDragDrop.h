@@ -1,5 +1,6 @@
 #pragma once
 
+#include "CoreMinimal.h"
 #include "Workspace/ActorHierarchyDropTarget.h"
 #include "Actors/SceneOutlinerDragDrop.h"
 #include "Engine/Actor.h"
@@ -67,6 +68,8 @@ namespace Durin::LevelEditor
 			return Binding;
 		}
 
+		static constexpr std::array AttachNames{"Keep World", "Keep Relative", "Snap to Target"};
+		static constexpr std::array DetachNames{"Keep World", "Keep Relative"};
 		std::function<bool()> BeforeDrop;
 		EAttachmentTransformRule AttachmentRule = EAttachmentTransformRule::KeepWorld;
 		EDetachmentTransformRule DetachmentRule = EDetachmentTransformRule::KeepWorld;
@@ -88,7 +91,15 @@ namespace Durin::LevelEditor
 			Receiver.DetachmentRule = DetachmentRule;
 			if (Phase == EPhase::Drop) return Receiver.Deliver(Operation, Hierarchy, BeforeDrop);
 			const auto Validation = Receiver.Preview(Operation);
-			Validation.UpdateDecorator(Operation);
+			using EResult = ESceneOutlinerDropCompatibility;
+			if (auto* Drag = dynamic_cast<FActorDragDropOp*>(&Operation); Drag && (Validation.Result == EResult::Attach
+				|| (Validation.Result == EResult::MoveActors && Validation.IsLevelRoot)))
+			{
+				const auto* Rule = Validation.Result == EResult::Attach
+					? AttachNames[static_cast<size_t>(AttachmentRule)] : DetachNames[static_cast<size_t>(DetachmentRule)];
+				Drag->SetToolTip(std::format("{} · {}", Validation.GetText(), Rule));
+			}
+			else Validation.UpdateDecorator(Operation);
 			return Validation.IsValid();
 		}
 

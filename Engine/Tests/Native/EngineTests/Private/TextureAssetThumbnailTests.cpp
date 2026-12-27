@@ -36,7 +36,8 @@
 #include "Texture/TextureCube.h"
 #include "Texture/Texture2D.h"
 #include "Texture/VolumeTexture.h"
-#include "ThirdParty/ImGui/imgui.h"
+#include "Toolkits/MonaAssetEditorToolkit.h"
+#include "Widgets/MonaWidgetRoot.h"
 
 #include <gtest/gtest.h>
 
@@ -346,19 +347,16 @@ TEST(FTextureAssetThumbnailTests,
 		Durin::DTexture2D::StaticClass()->GetQualifiedName().ToString()));
 
 	const auto EditorInstance = Durin::Testing::GetReflectedEditors(TestHost.GetAssetEditorSubsystem()).front();
-	ImGuiContext* Context = ImGui::CreateContext();
-	ASSERT_NE(Context, nullptr);
-	ImGui::GetIO().IniFilename = nullptr;
-	ImGui::GetIO().DisplaySize = ImVec2(1280.0f, 720.0f);
-	ImGui::GetIO().DeltaTime = 1.0f / 60.0f;
-	ImGui::GetIO().Fonts->Build();
-	ImGui::NewFrame();
-	auto Workspace = EditorInstance->GetToolkit();
+	auto Workspace = std::dynamic_pointer_cast<Durin::FMonaAssetEditorToolkit>(EditorInstance->GetToolkit());
 	ASSERT_NE(Workspace, nullptr);
-	ImGui::SetNextWindowSize(ImVec2(1280.0f, 720.0f), ImGuiCond_Always);
-	EXPECT_NO_FATAL_FAILURE(EditorInstance->GetToolkit()->DrawToolkit(true));
-	ImGui::EndFrame();
-	ImGui::DestroyContext(Context);
+	Durin::FMonaWidgetRoot Root;
+	ASSERT_TRUE(Root.SetSurface({1280, 720}, 1));
+	ASSERT_TRUE(Root.SetContent(Workspace->GetWorkspaceContent()));
+	Workspace->RefreshWorkspace();
+	const auto Paint = Root.Update();
+	ASSERT_TRUE(Paint && !Paint->empty());
+	EXPECT_TRUE(Workspace->GetDetailsView()->AsWidget()->IsMounted());
+	Root.SetContent(nullptr);
 	ASSERT_TRUE(Workspace->CloseWindow(Durin::EAssetEditorCloseReason::AssetEditorHostClosed));
 	Workspace.reset();
 	TestHost.Shutdown();

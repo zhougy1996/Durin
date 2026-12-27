@@ -15,8 +15,6 @@
 #include "Engine/StreamableManager.h"
 
 #include "DynamicRHI.h"
-#include "MonaCoreGlobals.h"
-#include "MonaUIBackend.h"
 #include "RHICommandList.h"
 #include "Threading/Future.h"
 #include "RenderingThread.h"
@@ -279,14 +277,6 @@ namespace Durin
 				&& !QueueThumbnail(Id, Entry, Entry.bVisible ? EAssetThumbnailPriority::Visible : EAssetThumbnailPriority::Prefetch);
 		}
 
-		auto UnregisterTexture(FThumbnailInfo& Entry) -> void
-		{
-			if (Entry.Texture && Mona::GetActiveUIBackend())
-				Mona::GetActiveUIBackend()->UnregisterTexture(Entry.Texture);
-			Entry.Texture = nullptr;
-			if (Entry.State == EAssetThumbnailState::Ready) Entry.State = EAssetThumbnailState::None;
-		}
-
 		auto QueueUpload(
 			const FThumbnailRenderRequest& Request,
 			FByteBuffer Pixels,
@@ -337,8 +327,6 @@ namespace Durin
 
 		auto PublishTexture(FThumbnailInfo& Entry, FTextureRHIRef Texture, uint32 Width, uint32 Height) -> void
 		{
-			UnregisterTexture(Entry);
-			Mona::GetActiveUIBackend()->RegisterTexture(Texture);
 			Entry.Texture = std::move(Texture);
 			Entry.Width = Width;
 			Entry.Height = Height;
@@ -360,11 +348,9 @@ namespace Durin
 					Result.Error = "The thumbnail upload did not complete.";
 				}
 
-				if (Result.Texture == nullptr || !Mona::GetActiveUIBackend())
+				if (Result.Texture == nullptr)
 				{
-					Entry.Diagnostic = Result.Error.empty()
-						? "The UI backend is unavailable for rendered-asset thumbnails."
-						: std::move(Result.Error);
+					Entry.Diagnostic = std::move(Result.Error);
 					Entry.State = EAssetThumbnailState::Failed;
 					++UploadFailures;
 					continue;
@@ -393,11 +379,7 @@ namespace Durin
 					FailThumbnail(Work.GetId(), Texture.error());
 					return true;
 				}
-				if (Mona::GetActiveUIBackend())
-				{
-					PublishTexture(Entry, std::move(*Texture), Work.Output.Width, Work.Output.Height);
-				}
-				else FailThumbnail(Work.GetId(), "The UI backend is unavailable for rendered-asset thumbnails.");
+				PublishTexture(Entry, std::move(*Texture), Work.Output.Width, Work.Output.Height);
 				if (!Work.bCacheable) return true;
 				Job.bWaitingForCachePixels = true;
 				return false;
@@ -646,7 +628,6 @@ namespace Durin
 			{
 				if (auto It = Entries.find(Id); It != Entries.end())
 				{
-					UnregisterTexture(It->second);
 					CancelThumbnail(Id);
 					Entries.erase(It);
 					++GpuEvictions;
@@ -670,7 +651,6 @@ namespace Durin
 				if (auto It = Entries.find(Id); It != Entries.end())
 				{
 					const bool bHadTexture = It->second.Texture != nullptr;
-					UnregisterTexture(It->second);
 					CancelThumbnail(Id);
 					Entries.erase(It);
 					GpuEvictions += bHadTexture ? 1u : 0u;
@@ -734,7 +714,6 @@ namespace Durin
 		{
 			const uint32 ReferencerCount = Entry.ReferencerCount;
 			Impl->CancelThumbnail(Id);
-			Impl->UnregisterTexture(Entry);
 			Entry = {};
 			Entry.AssetData = Asset;
 			Entry.ReferencerCount = ReferencerCount;
@@ -852,7 +831,7 @@ namespace Durin
 				if (Changes.bFullRefresh || AffectsPackage(Id.AssetPath.GetPackagePath(), true)
 					|| std::ranges::any_of(Entry.Dependencies, [&](const auto& Dependency) { return AffectsPackage(Dependency, true); }))
 				{
-					Impl->UnregisterTexture(Entry);
+					Entry.Texture = nullptr;
 					Impl->CancelThumbnail(Id);
 					Entry.bNeedsRefresh = true;
 					Entry.bMissingPackageThumbnail = false;
@@ -913,8 +892,6 @@ namespace Durin
 	auto FAssetThumbnailPool::Clear() -> void
 	{
 		CancelPendingRequests();
-		for (auto& [Path, Entry] : Impl->Entries)
-			Impl->UnregisterTexture(Entry);
 		Impl->Entries.clear();
 	}
 

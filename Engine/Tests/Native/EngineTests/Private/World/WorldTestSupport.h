@@ -32,7 +32,7 @@
 #include "DObject/Property.h"
 #include "DObject/DurinPropertyTypes.h"
 #include "Transactions/Transaction.h"
-#include "PropertyEditor/PropertyView.h"
+#include "PropertyEditor/PropertyEditController.h"
 #include "Engine/Engine.h"
 #include "Engine/GameEngine.h"
 #include "Engine/Level.h"

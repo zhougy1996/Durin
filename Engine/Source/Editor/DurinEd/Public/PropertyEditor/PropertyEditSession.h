@@ -47,7 +47,6 @@ namespace Durin::PropertyEditor
 		auto ResolveTarget() const -> FPropertyEditTarget { return ActiveHandle ? ActiveHandle->ResolveTarget() : FPropertyEditTarget{}; }
 
 	private:
-		friend class ::Durin::FPropertyView;
 		friend class ::Durin::FPropertyEditController;
 		static constexpr auto InteractiveFlags = EPropertyValueSetFlags::InteractiveChange | EPropertyValueSetFlags::NotTransactable;
 		static auto Accepted(EFinishResult Result) -> bool

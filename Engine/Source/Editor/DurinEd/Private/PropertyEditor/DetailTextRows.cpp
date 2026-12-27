@@ -4,8 +4,6 @@
 #include "Widgets/MControls.h"
 #include "Misc/Clipboard.h"
 #include "Misc/StringHelper.h"
-#include "MonaImGui.h"
-#include "Widgets/MonaImGuiPropertyTable.h"
 
 namespace Durin
 {
@@ -29,7 +27,7 @@ namespace Durin
 			}
 		};
 
-		class MDetailTextRows final : public MVerticalBox
+		class MDetailTextRows final : public PropertyEditor::MDetailColumnGroup
 		{
 		public:
 			explicit MDetailTextRows(std::string_view InFilter) : Filter(InFilter) {}
@@ -57,8 +55,8 @@ namespace Durin
 					if (Inserted)
 					{
 						auto& Columns = Row.Columns;
-						Columns.Label = std::make_shared<MEllipsisLabel>(Name);
-						Columns.Grid->AddChild(Columns.Label);
+						if (!ColumnSize) ColumnSize = std::make_shared<PropertyEditor::FDetailColumnSizeData>();
+						Columns.SetLabel(std::make_shared<MEllipsisLabel>(Name), ColumnSize);
 						auto Line = std::make_shared<MHorizontalBox>();
 						Line->AddChild(Row.Value, FMonaBoxSize::Fill(), {.Vertical = EMonaAlign::Center});
 						auto Copy = MButton::Create("Copy", [Text = Row.Value] { Clipboard::Copy(Text->GetText()); });
@@ -66,15 +64,22 @@ namespace Durin
 						Copy->SetStyleRole(&FMonaStyles::Tool);
 						Line->AddChild(Copy);
 						Columns.Add(Line);
-						Grid->AddChild(Columns.Grid, {0, Index});
+						Row.Surface->ReplaceContent(Columns.Grid);
+						Row.Surface->Open = [Host = Menu, Copy, Text = Row.Value, Name](FVector2f Point) {
+							Host.Open(Point, Copy, {
+								{"Copy", [Text] { Clipboard::Copy(Text->GetText()); }},
+								{"Copy Display Name", [Name] { Clipboard::Copy(Name); }}
+							});
+						};
+						Grid->AddChild(Row.Surface, {0, Index});
 					}
-					else if (Row.Index != Index) Grid->SetSlot(Row.Columns.Grid, {0, Index});
+					else if (Row.Index != Index) Grid->SetSlot(Row.Surface, {0, Index});
 					Row.Index = Index++;
 					Row.Value->SetText(Value);
 				}
 				std::erase_if(Rows, [&](const auto& Pair) {
 					if (Pair.second.Seen == Revision) return false;
-					Grid->RemoveChild(Pair.second.Columns.Grid);
+					Grid->RemoveChild(Pair.second.Surface);
 					return true;
 				});
 				return true;
@@ -86,6 +91,7 @@ namespace Durin
 				uint64 Seen = 0;
 				int32 Index = 0;
 				PropertyEditor::FDetailColumns Columns;
+				std::shared_ptr<PropertyEditor::MDetailRow> Surface = std::make_shared<PropertyEditor::MDetailRow>();
 				std::shared_ptr<MEllipsisLabel> Value = std::make_shared<MEllipsisLabel>("");
 			};
 			auto HasDynamicChildren() const -> bool override { return true; }
@@ -105,16 +111,7 @@ namespace Durin
 		std::function<bool()> HasChanged) -> void
 	{
 		auto Source = std::make_shared<FDetailTextSource>(std::move(Read), std::move(HasChanged));
-		auto& Row = Category.AddCustomRow(Keywords, [Source](auto&, const auto&) {
-			Source->Update();
-			for (const auto& [Label, Value] : Source->Fields)
-			{
-				MonaImGui::PropertyEdit::BeginRow(Label.c_str(), true);
-				ImGui::TextUnformatted(Value.data(), Value.data() + Value.size());
-				MonaImGui::PropertyEdit::EndRow(true);
-			}
-			return false;
-		}, [Source] {
+		auto& Row = Category.AddCustomRow(Keywords, [Source] {
 			Source->Update();
 			std::string Terms;
 			for (const auto& [Name, Value] : Source->Fields) Terms += Name + '\n' + Value + '\n';

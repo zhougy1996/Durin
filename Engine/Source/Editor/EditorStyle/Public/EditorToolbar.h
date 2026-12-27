@@ -2,10 +2,30 @@
 
 #include "CoreMinimal.h"
 #include "EditorIcons.h"
-#include "Widgets/MControls.h"
+#include "Widgets/MIconButton.h"
 
 namespace Durin
 {
+	class MEditorIcon final : public TMonaStyled<MImage, &FMonaStyles::Label>
+	{
+	public:
+		explicit MEditorIcon(EEditorIcon Id) : Icon(Id) { InitializeStyle({}); }
+
+	private:
+		EEditorIcon Icon;
+		auto ApplyStyle(const FMonaLabelStyle& Style) -> void override
+		{
+			SetBrush(EditorIcon(Icon, Style.Text.Foreground));
+		}
+	};
+
+	class MEditorFieldHint final : public MLabel
+	{
+	public:
+		explicit MEditorFieldHint(std::string Text) : MLabel(std::move(Text), &FMonaStyles::Caption) {}
+		auto IsSelfHitTestVisible() const -> bool override { return false; }
+	};
+
 	class MEditorStrip final : public TMonaStyled<MHorizontalBox, &FMonaStyles::MenuBar>
 	{
 	public:
@@ -30,54 +50,30 @@ namespace Durin
 		std::function<void()> Execute;
 	};
 
-	class MEditorTool final : public TMonaStyled<MPressable, &FMonaStyles::Tool>
+	class MEditorTool final : public MIconButton
 	{
 	public:
-		MEditorTool(FEditorToolAction InEntry, EEditorIcon InIcon, EEditorIcon InChecked)
-			: Entry(std::move(InEntry)), Icon(InIcon), CheckedIcon(InChecked) {}
-		auto Initialize() -> void
+		MEditorTool(FEditorToolAction Entry, EEditorIcon InIcon, EEditorIcon InChecked)
+			: MIconButton(std::move(Entry.Execute)), Query(std::move(Entry.Query)), Icon(InIcon), CheckedIcon(InChecked) {}
+		using MIconButton::Initialize;
+		auto Refresh(bool Compact, bool AllowExecution = true, std::string_view Hint = {}) -> void
 		{
-			Row->AddChild(Image, {}, {.Vertical = EMonaAlign::Center});
-			Row->AddChild(Label, {}, {.Padding = {.Left = 4}, .Vertical = EMonaAlign::Center});
-			InitializeStyle({});
-		}
-		auto Refresh(bool Compact, bool AllowExecution = true) -> void
-		{
-			const auto State = Entry.Query();
-			SetToolTipText(State.Label, State.Shortcut);
+			auto State = Query();
+			SetToolTipText(Hint.empty() ? std::string_view(State.Label) : Hint, State.Shortcut);
 			const auto Next = State.bChecked ? CheckedIcon : Icon;
-			Label->SetCollapsed(Compact && Next != EEditorIcon::Count);
-			Image->SetCollapsed(Next == EEditorIcon::Count);
-			if (State.Label != Label->GetText())
-			{
-				SetName(FName(State.Label));
-				Label->SetText(State.Label);
-			}
 			const bool Enabled = AllowExecution && State.bEnabled;
 			if (Artwork != Next || IsEnabled() != Enabled)
 			{
 				Artwork = Next;
 				SetEnabled(Enabled);
-				OnStyleChanged();
+				SetIcon(Next == EEditorIcon::Count ? FMonaBrush{} : EditorIcon(Next));
 			}
-			SetStyleRole(State.bChecked ? &FMonaStyles::CheckedTool : &FMonaStyles::Tool);
+			if (GetCaption() != State.Label) SetName(FName(State.Label));
+			SetCaption(std::move(State.Label), Compact);
+			SetChecked(State.bChecked);
 		}
 	private:
-		FEditorToolAction Entry;
+		std::function<FMonaMenuEntry()> Query;
 		EEditorIcon Icon, CheckedIcon, Artwork = EEditorIcon::Count;
-		std::shared_ptr<MHorizontalBox> Row = std::make_shared<MHorizontalBox>();
-		std::shared_ptr<MImage> Image = std::make_shared<MImage>();
-		std::shared_ptr<MLabel> Label = std::make_shared<MLabel>("");
-		auto Activate(EMonaInputSource) -> void override { Entry.Execute(); }
-		auto ApplyStyle(const FMonaButtonStyle& Style) -> void override
-		{
-			ApplyFrame(Style.Frame);
-			auto Text = Style.Label;
-			const auto Padding = Text.TakePadding();
-			Label->SetStyle(Text);
-			if (Artwork != EEditorIcon::Count)
-				Image->SetBrush(EditorIcon(Artwork, IsEnabled() ? Text.Text.Foreground : Text.Disabled));
-			SetContent(Row, {.Padding = Padding, .Vertical = EMonaAlign::Center});
-		}
 	};
 }

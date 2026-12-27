@@ -179,13 +179,7 @@ namespace Durin::ContentBrowser::Private
 				SetError(Error.empty() ? "Cannot duplicate this asset in the chosen folder." : Error);
 			else if (Current()) NavigateToPhysical(Physical);
 		};
-		if (!Retained.expired()) ShowDestinationPicker(Duplicate, std::move(Submit));
-		else if (HostContext.ChooseMoveDirectory)
-		{
-			const auto Lifetime = std::weak_ptr<void>(ExtensionLifetime);
-			auto Chosen = HostContext.ChooseMoveDirectory(Model.GetCurrentPhysicalPath());
-			if (Chosen && !Lifetime.expired()) Submit(*Chosen, PhysicalToVirtualDirectory(*Chosen));
-		}
+		ShowDestinationPicker(Duplicate, std::move(Submit));
 	}
 
 	auto FContentBrowserPanel::BuildMenu(const FContentBrowserItem* Primary, std::string TreePath, EBrowserMenu Menu)
@@ -223,6 +217,14 @@ namespace Durin::ContentBrowser::Private
 		{
 			Extensions(EExtensionCategory::Import, MakeExtensionContext(nullptr, Physical, Virtual), {});
 			return Actions;
+		}
+		if ((Tree || Folder) && !Virtual.empty() && Virtual != "/")
+		{
+			auto Path = Virtual;
+			if (!Path.ends_with('/')) Path += '/';
+			const bool AddFavorite = !IsFavorite(Path);
+			Add(AddFavorite ? "Add to Favorites" : "Remove from Favorites", true,
+				[this, Path, AddFavorite] { SetFavorite(Path, AddFavorite); });
 		}
 		Extensions(EExtensionCategory::ContextMenu, Tree ? MakeExtensionContext(nullptr, Physical, Virtual) : MakeExtensionContext(Primary), {});
 		if (!Primary || Folder)
@@ -293,7 +295,7 @@ namespace Durin::ContentBrowser::Private
 			Command(EBrowserCommand::Copy, "Copy", "Ctrl+C");
 			Command(EBrowserCommand::Paste, Folder ? "Paste Into Folder" : "Paste", "Ctrl+V");
 			Command(EBrowserCommand::Rename, "Rename", "F2");
-			Add("Move To...", Edit && (!Retained.expired() || HostContext.ChooseMoveDirectory) && !SelectionState.Selected.empty(), [this] { ChooseDestination(false); });
+			Add("Move To...", Edit && !Retained.expired() && !SelectionState.Selected.empty(), [this] { ChooseDestination(false); });
 			Command(EBrowserCommand::Delete, "Delete", "Delete");
 			Add("Name", true, [this, Item] { CopyToClipboard(Item.GetItemName()); }, {}, "Copy Details");
 			if (Path.IsValid()) Add("Object Path", true, [this, Item] { CopyToClipboard(Item.GetVirtualPath()); }, {}, "Copy Details");

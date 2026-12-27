@@ -94,7 +94,7 @@ and GPU budget entry. `RefreshThumbnail` targets one size and
 
 Persistent keys use a canonical little-endian encoding of canonical asset path,
 exact asset class, reflected renderer class name, requested output settings and
-sorted package metadata for the root and dependencies. Private cache version 4
+sorted package metadata for the root and dependencies. The private `ThumbnailCacheVersion`
 covers both key encoding and preview implementation changes; bump it when fixture,
 shader or rendering behavior changes. This deliberately invalidates the shared
 thumbnail cache rather than exposing separate per-renderer version contracts.
@@ -120,7 +120,9 @@ Image captures use the same scheduler, cancellation, readback, and persistence
 budget as scene captures.
 
 DurinEd owns `FTexturePreview`, `FTexturePreviewOptions` and
-`RenderTexturePreview` in `Preview/TexturePreview.h`, under namespace `Durin`. Data
+`RenderTexturePreview` in `Preview/TexturePreview.h`, under namespace `Durin`.
+`FTexturePreview` owns the input and filtered output. Consumers acquire the
+current texture through `GetDisplayTexture()` without backend registration. Data
 selection (Built or explicit Source), interpretation (Auto, Raw, Normal), and
 channel inspection (RGBA/R/G/B/A) are independent. Auto reconstructs normal RG
 with the material decoder and maps signed XYZ to display RGB; individual channels
@@ -188,6 +190,8 @@ job keeps its exact snapshots through submission and readback. Validation runs
 when publishing the rendered texture and again when accepting readback pixels.
 
 Material draws validate the material before requesting the shared sphere.
+The camera fits the scaled sphere to 90% of the shorter output dimension using
+the perspective silhouette, leaving a margin around the full outline.
 Scene previews submit an ordinary view family once the preview assets are ready.
 The selected mesh passes resolve their shader maps through the scene renderer.
 On each draw, the image pass checks the published shader section and rebuilds
@@ -250,7 +254,7 @@ There is no named fixture map or create/destroy fallback.
 
 Each pool draw allocates a separate target. On render-thread success the job
 exposes the target through its move-only `FAsyncObjectThumbnail`. The pool
-validates the job and registers this texture for its asset and size. Later
+validates the job and retains this texture for its asset and size. Later
 draws cannot overwrite it. When pixels are requested, scene draws enqueue the copy in the view
 family finish callback; image draws enqueue it after the image callback
 succeeds. Jobs consume pixels independently of UI publication.
@@ -296,7 +300,9 @@ promise, pixels and RHI resources and only fulfills that future; it never writes
 back through a pool pointer, asset-path completion queue or request identifier.
 Refresh, cancellation, clear and renderer withdrawal discard the pending consumer.
 Later completion therefore only retires old resources. The pool polls futures
-it still owns and registers their textures with the UI on the game thread.
+it still owns and publishes their texture references on the game thread.
+Mona retains these references in draw packets. The asset pool and source image
+cache require no immediate UI backend registration.
 TextureCube and Texture2D supply image renderers that retain their built texture
 allocation. The shared capture implementation
 contains no concrete asset casts, readiness rules, framing rules, or feature diagnostics.
@@ -447,12 +453,8 @@ no separate dependency closure.
 
 MainFrame advances the shared asset pool once around workspace drawing, even
 when Content Browser is closed. Individual consumers do not advance that pool.
-AssetPicker requests only visible candidate rows and the hovered selection;
-rows show a small preview with the asset name and package path, while tooltips
-show a larger preview, exact identity, and class. These requests use the same
-default 256-pixel cached output as Content Browser and stay pinned by visible priority
-for the host frame. Pending, failed, and unsupported picker entries show a file
-icon without changing selection or synchronously loading candidates.
+DurinEd asset picker searches return catalog paths without scheduling
+thumbnail work. The view owns any thumbnail requests for those paths.
 
 Content Browser asset cards hold `FAssetThumbnail` references and submit only
 identity, visible/prefetch priority, refresh, and presentation requests. They do

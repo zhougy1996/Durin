@@ -4,7 +4,7 @@
 #include "Engine/Engine.h"
 #include "Engine/EngineGlobals.h"
 #include "Misc/Time.h"
-#include "Mona.h"
+#include "Application/MonaApplication.h"
 #include "Profiling/Profiling.h"
 #include "RHI.h"
 #include "RHICommandList.h"
@@ -63,11 +63,6 @@ namespace Durin
 			const double UIFrameBuildStarted = FTime::Seconds();
 			{
 				DURIN_PROFILE_CPU_ZONE_NAMED("EngineLoop.UIFrameBuild");
-				Mona::NewFrame();
-				// Immediate windows process viewport input and refresh retained models.
-				// Snapshot those edits in the same frame, still before scene submission.
-				if (Mona::GetActiveUIBackend() != nullptr)
-					Mona::FMonaApplication::Get().DrawWindows();
 				if (Mona::FMonaApplication::IsInitialized()) Mona::FMonaApplication::Get().PrepareSurfaces();
 			}
 			const double SceneSubmissionStarted = FTime::Seconds();
@@ -79,7 +74,6 @@ namespace Durin
 			const double UISubmissionStarted = FTime::Seconds();
 			{
 				DURIN_PROFILE_CPU_ZONE_NAMED("EngineLoop.UISubmission");
-				Mona::Render();
 				if (Mona::FMonaApplication::IsInitialized()) Mona::FMonaApplication::Get().SubmitSurfaces();
 			}
 			const double UISubmissionEnded = FTime::Seconds();

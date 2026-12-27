@@ -3,13 +3,19 @@
 #include "Panels/RetainedBrowserGrid.h"
 #include "Panels/ContentBrowserDrag.h"
 #include "Assets/ContentBrowserThumbnailReferences.h"
-#include "Panels/ContentBrowserPanelView.h"
 #include "ContentBrowserItemAttributeHelpers.h"
+#include "ContentBrowser/ContentBrowserContracts.h"
+#include "Misc/MountPaths.h"
+#include "Misc/StringHelper.h"
 #include "EditorToolbar.h"
+#include "Widgets/MClippingHorizontalBox.h"
 #include "Widgets/MControls.h"
+#include "Widgets/MonaTypeAhead.h"
+#include "Widgets/MResponsiveToolbar.h"
+#include "Widgets/MSearchBox.h"
 #include "Widgets/MTableView.h"
 #include "Widgets/MSplitter.h"
-#include "Widgets/MTreeExpander.h"
+#include "Widgets/MIconTreeRow.h"
 
 namespace Durin::ContentBrowser::Private
 {
@@ -30,14 +36,34 @@ namespace Durin::ContentBrowser::Private
 			return Button;
 		}
 
-		auto ItemIcon(bool Folder) -> FMonaBrush
+		using ESort = EContentBrowserSortColumn;
+		using EOrder = EMonaColumnSort;
+		constexpr std::array SortKeys{ESort::Name, ESort::Type, ESort::Size};
+
+		auto ItemIcon(const FContentBrowserItem& Item) -> EEditorIcon
 		{
-			return Folder ? EditorIcon(EEditorIcon::Folder, 0xff75c6f7) : EditorIcon(EEditorIcon::File);
+			if (Item.IsFolder()) return EEditorIcon::Folder;
+			if (Item.IsRedirector()) return EEditorIcon::Forward;
+			if (Item.IsAsset())
+			{
+				const auto Type = FindAssetTypePresentation(ItemAttributes::String(Item, ContentBrowserItemAttributes::Class));
+				if (Type)
+					for (const auto& Path : Type->CategoryPaths)
+					{
+						if (Path.empty()) continue;
+						if (Path.front() == "Meshes") return EEditorIcon::Mesh;
+						if (Path.front() == "Level") return EEditorIcon::Level;
+						if (Path.front() == "Texture") return EEditorIcon::Grid;
+						if (Path.front() == "Material") return EEditorIcon::Actor;
+					}
+			}
+			return EEditorIcon::File;
 		}
 
 		class MBrowserRoot final : public MVerticalBox
 		{
 		public:
+			auto Styles() const -> const FMonaStyles& { return FMonaStyleSet::Resolve(GetStyleSet()); }
 			std::function<bool(const FMonaInput&)> Handle;
 			std::function<bool(const FMonaDragDropEvent&, bool)> Receive;
 			auto OnDragOver(const FMonaDragDropEvent& Event) -> bool override { return Receive(Event, false); }
@@ -45,36 +71,38 @@ namespace Durin::ContentBrowser::Private
 			auto OnInput(const FMonaInput& Event) -> FMonaReply override { return {Handle(Event)}; }
 		};
 
-		class MBrowserRow final : public MTableRow
+		class MBrowserRow final : public MMultiColumnTableRow
 		{
 		public:
+			FContentBrowserItemRange Items;
 			std::function<std::shared_ptr<FMonaDragDropOperation>(FId)> BeginDrag;
 			auto OnDragDetected(const FMonaInput&) -> std::shared_ptr<FMonaDragDropOperation> override
 			{
 				return BeginDrag ? BeginDrag(GetItemId().value_or(FId{})) : nullptr;
 			}
-			std::shared_ptr<MEllipsisLabel> Name = std::make_shared<MEllipsisLabel>("");
-			std::shared_ptr<MImage> Icon;
-			std::shared_ptr<MEllipsisLabel> Type;
-			std::shared_ptr<MEllipsisLabel> Size;
 
-			auto Build(bool Folder) -> void
+			auto GenerateWidgetForColumn(FName Column, FId Id) -> std::shared_ptr<MWidget> override
 			{
-				auto Line = std::make_shared<MHorizontalBox>();
-				auto Title = std::make_shared<MHorizontalBox>();
-				if (Folder) Title->AddChild(std::make_shared<MTreeExpander>());
-				Icon = std::make_shared<MImage>(ItemIcon(Folder));
-				Title->AddChild(Icon, {}, {.Padding = {2, 0, 5, 0}, .Vertical = EMonaAlign::Center});
-				Title->AddChild(Name, FMonaBoxSize::Fill(), {.Vertical = EMonaAlign::Center});
-				Line->AddChild(Title, FMonaBoxSize::Fill(3));
-				if (!Folder)
+				const auto& Item = Items[Id.Value - 1];
+				if (Column == "Name")
 				{
-					Type = std::make_shared<MEllipsisLabel>("");
-					Size = std::make_shared<MEllipsisLabel>("");
-					Line->AddChild(Type, FMonaBoxSize::Fill(2), {.Vertical = EMonaAlign::Center});
-					Line->AddChild(Size, FMonaBoxSize::Fill(), {.Vertical = EMonaAlign::Center});
+					auto Line = std::make_shared<MHorizontalBox>();
+					Line->AddChild(std::make_shared<MEditorIcon>(ItemIcon(Item)), {}, {.Padding = {0, 0, 5, 0}, .Vertical = EMonaAlign::Center});
+					Line->AddChild(std::make_shared<MEllipsisLabel>(Item.GetItemName()), FMonaBoxSize::Fill(), {.Vertical = EMonaAlign::Center});
+					return Line;
 				}
-				SetContent(Line, {.Padding = {4, 0, 4, 0}});
+				if (Column == "Type")
+				{
+					auto Type = ContentBrowserQuery::TypeLabel(Item);
+					if (Item.IsAsset()) Type = Type == "Texture2D" ? "Texture 2D" : StringUtils::HumanizeName(Type);
+					return std::make_shared<MEllipsisLabel>(std::move(Type));
+				}
+				if (Column == "Size" && !Item.IsFolder())
+				{
+					const auto Size = ItemAttributes::TryUnsigned(Item, ContentBrowserItemAttributes::ItemDiskSize);
+					return std::make_shared<MEllipsisLabel>(Size ? StringUtils::FormatByteSize(*Size) : "—");
+				}
+				return {};
 			}
 		};
 	}
@@ -104,23 +132,23 @@ namespace Durin::ContentBrowser::Private
 				auto V = Weak.lock();
 				return V && V->Live() ? V->BeginDrag(Id) : nullptr;
 			};
-			auto Bar = std::make_shared<MEditorStrip>(&FMonaStyles::ToolBar);
+			auto Navigation = std::make_shared<MHorizontalBox>();
 			Back = BrowserTool("Back", EEditorIcon::Back, [Weak] {
 				if (auto V = Weak.lock(); V && V->Live()) V->Browser.NavigateHistory(-1);
 			});
 			Forward = BrowserTool("Forward", EEditorIcon::Forward, [Weak] {
 				if (auto V = Weak.lock(); V && V->Live()) V->Browser.NavigateHistory(1);
 			});
-			Bar->AddChild(Back);
-			Bar->AddChild(Forward);
-			Bar->AddChild(std::make_shared<MSeparator>(), {}, {.Vertical = EMonaAlign::Center});
-			Bar->AddChild(Crumbs, FMonaBoxSize::Fill(), {.Padding = {4, 0, 4, 0}});
-			auto Import = BrowserTool("Import", EEditorIcon::Import, [Weak] {
+			Navigation->AddChild(Back);
+			Navigation->AddChild(Forward);
+			Navigation->AddChild(std::make_shared<MSeparator>(), {}, {.Vertical = EMonaAlign::Center});
+			Navigation->AddChild(Crumbs, FMonaBoxSize::Fill(), {.Padding = {4, 0, 4, 0}});
+			Import = BrowserTool("Import", EEditorIcon::Import, [Weak] {
 				if (auto V = Weak.lock(); V && V->Live()) V->ShowMenu({}, {}, {}, EBrowserMenu::Import);
 			});
-			Import->Refresh(false);
-			Import->SetStyleRole(&FMonaStyles::Primary);
+			auto Bar = std::make_shared<MHorizontalBox>();
 			Bar->AddChild(Import, {}, {.Padding = {3, 0, 6, 0}});
+			Bar->AddChild(std::make_shared<MSeparator>(), {}, {.Padding = {0, 0, 4, 0}, .Vertical = EMonaAlign::Center});
 			auto ModeButton = [Weak, Bar](const char* Label, EEditorIcon Icon, EContentBrowserViewMode Mode) {
 				auto Button = BrowserTool(Label, Icon, [Weak, Mode] {
 					if (auto V = Weak.lock(); V && V->Live()) V->Browser.ViewMode = Mode;
@@ -135,69 +163,65 @@ namespace Durin::ContentBrowser::Private
 			ListButton = ModeButton("List", EEditorIcon::List, EContentBrowserViewMode::Details);
 			Smaller = BrowserTool("Smaller thumbnails", EEditorIcon::ZoomOut, [Weak] { if (auto V = Weak.lock()) V->Zoom(-1); });
 			Larger = BrowserTool("Larger thumbnails", EEditorIcon::ZoomIn, [Weak] { if (auto V = Weak.lock()) V->Zoom(1); });
-			Bar->AddChild(Smaller);
-			Bar->AddChild(Larger);
-			Root->AddChild(Bar);
-			ResetSearch();
-			auto Options = std::make_shared<MEditorStrip>(&FMonaStyles::MenuBar);
-			Options->AddChild(std::make_shared<MImage>(EditorIcon(EEditorIcon::Search)),
-				{}, {.Padding = {6, 0, 4, 0}, .Vertical = EMonaAlign::Center});
-			Options->AddChild(SearchSlot, FMonaBoxSize::Fill(2), {.Padding = {0, 2, 4, 2}});
-			Filter = MComboBox::Create("Filter", {"All", "Assets", "Files", "Levels", "Meshes", "Materials", "Textures", "Other", "Redirectors"},
-				[Weak](size_t Index) {
-					if (auto V = Weak.lock(); V && V->Live()) V->Browser.SetFilter(static_cast<EContentBrowserTypeFilter>(Index));
-				});
-			Options->AddChild(Filter, FMonaBoxSize::Fill(), {.Padding = {0, 2, 4, 2}});
-			Open = BrowserTool("Open", EEditorIcon::Open, [Weak] {
-				if (auto V = Weak.lock(); V && V->Live()) V->Browser.Execute(EBrowserCommand::Open);
-			});
+			auto Options = std::make_shared<MHorizontalBox>();
+			Search = MSearchBox::Create(Browser.Model.GetSearch(), EditorIcon(EEditorIcon::Search),
+				EditorIcon(EEditorIcon::Close), "Search assets…");
+			Search->GetInput()->SetName("Search folder and subfolders");
+			Search->GetInput()->SetToolTipText("Search this folder and its subfolders");
+			Search->GetInput()->SetBubbleUnchangedEscape(true);
+			constexpr float SearchWidth = 320.f, MinimumSearchWidth = 160.f;
+			auto Field = std::make_shared<MSizeBox>();
+			Field->SetConstraints({.Override = SearchWidth}, {});
+			Field->SetContent(Search);
+			Options->AddChild(Field, FMonaBoxSize::Fill(), {.Padding = {.Right = 6}});
+			Filter = MFilterButton::Create(EditorIcon(EEditorIcon::Filter),
+				{"All content", "Assets", "Files", "Levels", "Meshes", "Materials", "Textures", "Other", "Redirectors"},
+				[Weak](std::optional<size_t> Index) {
+					if (auto V = Weak.lock(); V && V->Live())
+					{
+						if (Index) V->Browser.SetFilter(static_cast<EContentBrowserTypeFilter>(*Index));
+						else V->Browser.ClearFilters();
+					}
+				}, "Clear search and filters");
+			Filter->SetName("Filter");
+			Options->AddChild(Filter);
 			auto Actions = BrowserTool("Actions", EEditorIcon::More, [Weak] {
 				if (auto V = Weak.lock(); V && V->Live()) V->ShowMenu(V->Cursor);
 			});
-			auto Info = BrowserTool("Info", EEditorIcon::Info, [Weak] {
-				if (auto V = Weak.lock(); V && V->Live()) V->ShowInfo();
-			});
 			Actions->Refresh(true);
-			Info->Refresh(true);
-			Options->AddChild(Open);
-			Options->AddChild(Actions);
-			Options->AddChild(Info);
-			Root->AddChild(Options);
+			Bar->AddChild(Actions, {}, {.Padding = {.Left = 4}});
+			auto Strip = std::make_shared<MEditorStrip>(&FMonaStyles::ToolBar);
+			Strip->AddChild(MResponsiveToolbar::Create(Navigation, Options, Bar, 156, SearchWidth - MinimumSearchWidth), FMonaBoxSize::Fill());
+			Root->AddChild(Strip);
 
-			auto Generate = [Weak](bool Folder) {
-				return [Weak, Folder](FId Id, std::shared_ptr<MWidget> Recycled) -> std::shared_ptr<MWidget> {
-					auto V = Weak.lock();
-					if (!V || V->Lifetime.expired() || !Id.Value) return {};
-					auto Row = std::static_pointer_cast<MBrowserRow>(Recycled);
-					if (!Row)
-					{
-						Row = std::make_shared<MBrowserRow>();
-						Row->Build(Folder);
-						if (!Folder) Row->BeginDrag = V->StartDrag;
-					}
-					const auto Index = Id.Value - 1;
-					if (Folder)
-					{
-						if (Index >= V->Paths.size()) return {};
-						const auto& Path = V->Paths[Index];
-						auto Label = V->Browser.PhysicalToVirtualDirectory(Path);
-						if (Label.empty()) Label = Path;
-						while (Label.size() > 1 && Label.back() == '/') Label.pop_back();
-						Row->Name->SetText(std::filesystem::path(Label).filename().generic_string());
-					}
-					else
-					{
-						if (Index >= V->Items.size()) return {};
-						const auto& Item = V->Items[Index];
-						Row->Icon->SetBrush(ItemIcon(Item.IsFolder()));
-						Row->Name->SetText(Item.GetItemName());
-						Row->Type->SetText(ContentBrowserQuery::TypeLabel(Item));
-						Row->Size->SetText(Item.IsFolder() ? "" : std::to_string(ItemAttributes::Unsigned(Item, ContentBrowserItemAttributes::ItemDiskSize)));
-					}
+			Tree = std::make_shared<MTreeView>(26.f, nullptr, [Weak](FId Id, std::shared_ptr<MWidget> Recycled) -> std::shared_ptr<MWidget> {
+				auto V = Weak.lock();
+				if (!V || V->Lifetime.expired() || !Id.Value) return {};
+				auto Row = Recycled ? std::static_pointer_cast<MIconTreeRow>(Recycled) : MIconTreeRow::Create(14);
+				if (Id == FavoritesGroup)
+				{
+					Row->SetToolTipText("Favorite folders");
+					Row->Bind("Favorites", nullptr, true);
 					return Row;
-				};
-			};
-			Tree = std::make_shared<MTreeView>(24.f, nullptr, Generate(true));
+				}
+				if (const auto* Favorite = V->FavoritePath(Id))
+				{
+					Row->SetToolTipText(*Favorite);
+					Row->Bind(FolderName(*Favorite), &FMonaStyles::Folder);
+					return Row;
+				}
+				if (Id.Value > V->Paths.size()) return {};
+				const auto& Path = V->Paths[Id.Value - 1];
+				const auto Mount = V->Browser.Model.ResolveMountPath(Path);
+				auto Label = Mount ? Mount.VirtualPath : Path;
+				Row->SetToolTipText(Label);
+				const bool RootFolder = Id.Value <= V->RootCount;
+				const bool Shared = RootFolder && Mount && (Mount.Mount->Owner == EMountOwner::Engine
+					|| Mount.Mount->Owner == EMountOwner::Extension);
+				Row->Bind(FolderName(Label),
+					Shared ? &FMonaStyles::SharedFolder : &FMonaStyles::Folder, RootFolder);
+				return Row;
+			});
 			Tree->SetOnExpansionChanged([Weak](FId, bool) {
 				if (auto V = Weak.lock()) V->FoldersDirty = true;
 			});
@@ -207,14 +231,18 @@ namespace Durin::ContentBrowser::Private
 				if (Info == EMonaSelectInfo::Direct || Info == EMonaSelectInfo::Refresh) return;
 				auto V = Weak.lock();
 				const auto Id = Selection.GetSelectorItem();
-				if (V && V->Live() && Id && Id->Value && Id->Value <= V->Paths.size()
-					&& !V->Browser.NavigateToPhysical(V->Paths[Id->Value - 1]))
-				{
-					V->Notice = "Folder is no longer available";
-					V->RevealFolder = V->FoldersDirty = true;
-				}
+				if (V && V->Live() && Id) V->OpenFolder(*Id);
 			});
-			List = std::make_shared<MListView>(24.f, FMonaListItemsSource::Create({}), Generate(false));
+			List = std::make_shared<MListView>(24.f, FMonaListItemsSource::Create({}),
+				[Weak](FId Id, std::shared_ptr<MWidget> Recycled) -> std::shared_ptr<MWidget> {
+					auto V = Weak.lock();
+					if (!V || V->Lifetime.expired() || !Id.Value || Id.Value > V->Items.size()) return {};
+					auto Row = std::static_pointer_cast<MBrowserRow>(Recycled);
+					if (!Row) Row = std::make_shared<MBrowserRow>();
+					Row->Items = V->Items;
+					Row->BeginDrag = V->StartDrag;
+					return Row;
+				});
 			List->SetControlSpaceSelectionEnabled(false);
 			List->SetSelectionMode(EMonaSelectionMode::Multi);
 			IntentHandler = [Weak](FIntent Intent, FId Id, EKeyModFlags Mods) {
@@ -226,41 +254,81 @@ namespace Durin::ContentBrowser::Private
 				if (auto V = Weak.lock(); V && V->Live()) V->OnItemDoubleClicked(Id);
 			};
 			List->SetOnMouseButtonDoubleClick(DoubleClickHandler);
-			Details = std::make_shared<MVerticalBox>();
-			auto Header = std::make_shared<MEditorStrip>(&FMonaStyles::ToolBar);
-			auto Column = [&](const char* Title, EContentBrowserSortColumn Key, float Weight) {
-				auto Button = MButton::Create(Title, [Weak, Key] {
-					if (auto V = Weak.lock(); V && V->Live())
-					{
-						const auto& Model = V->Browser.Model;
-						V->Browser.SetSort(Key, Model.GetSortColumn() != Key || !Model.IsSortAscending());
-					}
-				});
-				auto Content = std::make_shared<MHorizontalBox>();
-				auto Arrow = std::make_shared<MImage>();
-				Content->AddChild(std::make_shared<MEllipsisLabel>(Title), FMonaBoxSize::Fill(), {.Vertical = EMonaAlign::Center});
-				Content->AddChild(Arrow, {}, {.Vertical = EMonaAlign::Center});
-				Button->SetStyleRole(&FMonaStyles::Tool);
-				Button->SetContent(Content, {.Padding = {6, 2, 4, 2}});
-				Header->AddChild(Button, FMonaBoxSize::Fill(Weight));
-				Columns.push_back({Key, Arrow});
+			using ESize = EMonaColumnSize;
+			MHeaderRow::FColumns Columns{
+				{"Name", "Name", ESize::Fill, 1, true, EOrder::Ascending, {.Padding = {6, 0, 4, 0}, .Vertical = EMonaAlign::Center}, 160},
+				{"Type", "Type", ESize::Manual, 160, true, EOrder::Ascending, {.Padding = {6, 0, 4, 0}, .Vertical = EMonaAlign::Center}, 76},
+				{"Size", "Size", ESize::Manual, 96, true, EOrder::Ascending,
+					{.Padding = {4, 0, 6, 0}, .Horizontal = EMonaAlign::End, .Vertical = EMonaAlign::Center}, 80}
 			};
-			Column("Name", EContentBrowserSortColumn::Name, 3);
-			Column("Type", EContentBrowserSortColumn::Type, 2);
-			Column("Bytes", EContentBrowserSortColumn::Size, 1);
-			Details->AddChild(Header);
-			Details->AddChild(MTableView::Create(List), FMonaBoxSize::Fill());
-			const float Ratio = Browser.DirectoryTreeWidth;
+			std::vector<std::string> OptionsForSort;
+			for (const auto& Column : Columns)
+			{
+				OptionsForSort.push_back(Column.Label + " ▲");
+				OptionsForSort.push_back(Column.Label + " ▼");
+			}
+			auto Header = MHeaderRow::Create(std::move(Columns), [Weak](FName Id, EOrder Order) {
+				if (auto V = Weak.lock(); V && V->Live())
+				{
+					const auto& Fields = V->Details->GetHeaderRow()->GetColumns();
+					const auto Column = std::ranges::find(Fields, Id, &MHeaderRow::FColumn::Id);
+					if (Column != Fields.end()) V->Browser.SetSort(SortKeys[Column - Fields.begin()], Order == EOrder::Ascending);
+				}
+			});
+			Details = MTableView::Create(List, Header);
+			Sort = MComboBox::Create("", std::move(OptionsForSort), [Weak](size_t Index) {
+				if (auto V = Weak.lock(); V && V->Live()) V->Browser.SetSort(SortKeys[Index / 2], Index % 2 == 0);
+			});
+			Sort->SetFitOptions(true);
+			Sort->SetCollapsed(true);
+			const float Ratio = Browser.ManualTreeRatio.value_or(FPresentationSettings::DefaultTreeRatio);
+			auto Sidebar = std::make_shared<MSizeBox>();
+			Sidebar->SetContent(MTableView::Create(Tree), {.Padding = {.Top = 4, .Bottom = 4}});
 			Panes = MSplitter::Create(EMonaOrientation::Horizontal,
-				{{MTableView::Create(Tree), Ratio, 96.f}, {Body, 1.f - Ratio, 160.f}},
+				{{Sidebar, Ratio, 112.f}, {Body, 1.f - Ratio, 160.f}},
 				[Weak](size_t, float Left, size_t, float Right) {
 					if (auto V = Weak.lock(); V && V->Live() && Left + Right > 0)
-						V->Browser.DirectoryTreeWidth = std::clamp(Left / (Left + Right),
-							FPresentationSettings::MinimumTreeRatio, FPresentationSettings::MaximumTreeRatio);
+						V->Browser.ManualTreeRatio = std::min(Left / (Left + Right), FPresentationSettings::MaximumTreeRatio);
 				});
+			Panes->SetStyleRole(&FMonaStyles::TreeSplitter);
 			Root->AddChild(Panes, FMonaBoxSize::Fill());
 			auto Footer = std::make_shared<MEditorStrip>(&FMonaStyles::MenuBar);
+			FavoriteButton = BrowserTool("Favorite current folder", EEditorIcon::Favorite, [Weak] {
+				if (auto V = Weak.lock(); V && V->Live())
+				{
+					const auto& Current = V->Browser.Model.GetCurrentVirtualPath();
+					V->Browser.SetFavorite(Current, !V->Browser.IsFavorite(Current));
+				}
+			}, [Weak] {
+				auto V = Weak.lock();
+				return V && !V->Lifetime.expired() && V->Browser.IsFavorite(V->Browser.Model.GetCurrentVirtualPath());
+			});
+			auto Locate = BrowserTool("Show current folder in tree", EEditorIcon::Locate, [Weak] {
+				if (auto V = Weak.lock(); V && V->Live())
+				{
+					V->FoldersDirty = V->RevealFolder = true;
+					V->Tree->RequestFocus();
+				}
+			});
+			auto Collapse = BrowserTool("Collapse all folders", EEditorIcon::CollapseAll, [Weak] {
+				if (auto V = Weak.lock(); V && V->Live())
+				{
+					V->RevealFolder = false;
+					V->Expanded.clear();
+					V->Tree->ClearExpandedItems();
+					V->Tree->RequestFocus();
+				}
+			});
+			Locate->Refresh(true);
+			Collapse->Refresh(true);
+			Footer->AddChild(FavoriteButton, {}, {.Padding = {.Left = 4}});
+			Footer->AddChild(Locate);
+			Footer->AddChild(Collapse);
+			Footer->AddChild(std::make_shared<MSeparator>(), {}, {.Padding = {.Left = 4}, .Vertical = EMonaAlign::Center});
 			Footer->AddChild(Status, FMonaBoxSize::Fill(), {.Padding = {7, 1, 7, 1}});
+			Footer->AddChild(Sort);
+			Footer->AddChild(Smaller);
+			Footer->AddChild(Larger);
 			Root->AddChild(Footer);
 		}
 
@@ -281,8 +349,6 @@ namespace Durin::ContentBrowser::Private
 				return;
 			}
 			Suspended = false;
-			// Retained commands consult the live host policy independently of the last ImGui frame.
-			Browser.bAllowAssetMutation = true;
 			if (!HasActiveDrag()) ResetDrag();
 			Browser.Tick();
 			if (!Live()) return;
@@ -293,19 +359,23 @@ namespace Durin::ContentBrowser::Private
 			UpdateName();
 			if (!Live()) return;
 			auto& Model = Browser.Model;
+			const auto& Input = Search->GetInput();
 			if (Model.GetSearch() != LastQuery || Browser.PendingReveal.IsValid())
-			{
-				if (Search->IsEditingText() && Search->GetDraft() != Model.GetSearch()) ResetSearch();
-				else Search->SetText(Model.GetSearch());
-			}
-			else if (Search->IsEditingText() && Search->GetDraft() != Model.GetSearch()) Browser.SetSearch(Search->GetDraft());
-			else if (!Search->IsEditingText() && Search->GetText() != LastQuery) Browser.SetSearch(Search->GetText());
-			if (std::exchange(Browser.bFocusSearch, false) || FocusSearch) Search->RequestFocus();
+				Input->ResetText(Model.GetSearch());
+			if (std::exchange(Browser.bFocusSearch, false) || FocusSearch) Input->RequestFocus();
+			const auto Query = Search->Refresh();
+			if (Query != Model.GetSearch()) Browser.SetSearch(Query);
 			LastQuery = Model.GetSearch();
-			Filter->SetSelection(static_cast<size_t>(Model.GetTypeFilter()));
+			const bool Filtered = !LastQuery.empty() || Model.GetTypeFilter() != EContentBrowserTypeFilter::All;
+			const float ToolbarWidth = Root->GetArrangedGeometry().GetLocalSize().x;
+			Filter->Refresh(static_cast<size_t>(Model.GetTypeFilter()), ToolbarWidth < 700, Filtered);
+			Import->Refresh(ToolbarWidth < 760);
 			Back->Refresh(true, Model.GetHistoryIndex() > 0);
 			Forward->Refresh(true, Model.GetHistoryIndex() >= 0 && size_t(Model.GetHistoryIndex() + 1) < Model.GetHistory().size());
 			RefreshFolders();
+			if (!Tree->HasFocusWithin()) TypeAhead.Reset();
+			FavoriteButton->Refresh(true, !Directory.empty() && Directory != "/",
+				Browser.IsFavorite(Directory) ? "Remove from Favorites" : "Add to Favorites");
 			const bool Changed = Items.begin() != Model.GetItems().begin();
 			if (Changed)
 			{
@@ -323,12 +393,6 @@ namespace Durin::ContentBrowser::Private
 			}
 			if (DetailsDirty && Browser.ViewMode == EContentBrowserViewMode::Details)
 			{
-				for (const auto& Column : Columns)
-				{
-					const bool Sorted = Model.GetSortColumn() == Column.Key;
-					Column.Arrow->SetBrush(Sorted ? EditorIcon(Model.IsSortAscending()
-						? EEditorIcon::SortAscending : EEditorIcon::SortDescending) : FMonaBrush{});
-				}
 				std::vector<FId> Order(Items.size());
 				for (size_t I = 0; I < Order.size(); ++I) Order[I] = {I + 1};
 				List->RefreshItems(FMonaListItemsSource::Create(Order));
@@ -345,14 +409,18 @@ namespace Durin::ContentBrowser::Private
 			if (Model.IsLoading()) Message = "Loading content...";
 			else if (!Model.GetEnumerationDiagnostics().empty()) Message = Model.GetEnumerationDiagnostics().front().Message;
 			else if (Model.GetCurrentVirtualPath().empty()) Message = "Choose an available folder";
-			else if (Items.empty()) Message = LastQuery.empty() ? "This folder is empty" : "No matching items";
+			else if (Items.empty()) Message = Filtered ? "No matching items" : "This folder is empty";
 			if (!Browser.ErrorMessage.empty()) Notice = std::exchange(Browser.ErrorMessage, {});
 			else if (!Browser.WarningMessage.empty()) Notice = std::exchange(Browser.WarningMessage, {});
 			if (!Notice.empty()) Message = Notice;
 			Status->SetText(std::move(Message));
 			Browser.SaveViewSettings();
 			// A rejected preference write restores the previous controller value.
-			const auto Ratio = Browser.DirectoryTreeWidth;
+			const float Width = Panes->GetArrangedGeometry().GetLocalSize().x;
+			// Remount clears geometry. Keep the last split until the new width is known.
+			if (Width <= 0 && !Browser.ManualTreeRatio) return;
+			const float Ratio = Browser.ManualTreeRatio ? *Browser.ManualTreeRatio
+				: std::min(std::clamp(.2f * Width, 156.f, 240.f) / Width, FPresentationSettings::MaximumTreeRatio);
 			if (Panes->GetShare(0) != Ratio || Panes->GetShare(1) != 1.f - Ratio)
 			{
 				Panes->SetShare(0, Ratio);
@@ -536,6 +604,13 @@ namespace Durin::ContentBrowser::Private
 			auto Rows = std::make_shared<MScrollBox>();
 			std::shared_ptr<MButton> First;
 			auto Actions = Browser.BuildMenu(Primary(Id), Path, Menu);
+			if (Menu == EBrowserMenu::Context && Path.empty())
+			{
+				// Open already belongs to the context actions for the primary item.
+				Actions.insert(Actions.begin(), {"", "Selection Details", "", true, [Weak = weak_from_this()] {
+					if (auto V = Weak.lock(); V && V->Live()) V->ShowInfo();
+				}});
+			}
 			if (Menu == EBrowserMenu::Import)
 			{
 				Rows->AddChild(std::make_shared<MEllipsisLabel>("Import into " + Browser.Model.GetCurrentVirtualPath(), &FMonaStyles::Heading));
@@ -640,7 +715,19 @@ namespace Durin::ContentBrowser::Private
 				if (Tree->GetArrangedGeometry().Clip.Contains(Point))
 				{
 					const auto Id = Hit(*Tree, Point);
-					if (Id.Value && Id.Value <= Paths.size()) ShowMenu({}, Paths[Id.Value - 1], Point);
+					if (Id == FavoritesGroup) return true;
+					if (const auto* Favorite = FavoritePath(Id))
+					{
+						auto Remove = MButton::Create("Remove from Favorites", [Weak = weak_from_this(), Path = *Favorite] {
+							if (auto V = Weak.lock(); V && V->Live())
+							{
+								V->Browser.SetFavorite(Path, false);
+								V->Modal->Close();
+							}
+						});
+						Pending = [this, Remove, Point] { Modal->Open(Remove, Remove, Root, Tree, Point); };
+					}
+					else if (Id.Value && Id.Value <= Paths.size()) ShowMenu({}, Paths[Id.Value - 1], Point);
 					else ShowMenu({}, Browser.Model.GetCurrentPhysicalPath(), Point);
 				}
 				else if (Body->GetArrangedGeometry().Clip.Contains(Point))
@@ -652,6 +739,22 @@ namespace Durin::ContentBrowser::Private
 					ShowMenu(Id, {}, Point);
 				}
 				else return false;
+				return true;
+			}
+			if (const auto Codepoint = Tree->HasFocusWithin() ? TypeAhead.Read(Event) : 0)
+			{
+				auto Match = TypeAhead.Match(*Tree, Codepoint, [this](FId Id) {
+					if (const auto* Favorite = FavoritePath(Id)) return FolderName(*Favorite);
+					const auto& Path = Paths.at(Id.Value - 1);
+					auto Virtual = Id.Value <= RootCount ? Browser.PhysicalToVirtualDirectory(Path) : std::string{};
+					return FolderName(Virtual.empty() ? Path : Virtual);
+				});
+				if (Match.Value)
+				{
+					Tree->SetSelection(Match);
+					Tree->RequestScrollIntoView(Match);
+					OpenFolder(Match);
+				}
 				return true;
 			}
 			if (Event.Type != EMonaInput::KeyDown || Search->HasFocusWithin()) return false;
@@ -749,22 +852,71 @@ namespace Durin::ContentBrowser::Private
 				FPresentationSettings::MinimumIconSize, FPresentationSettings::MaximumIconSize);
 		}
 
+		auto UpdateColumns() -> void
+		{
+			const auto Header = Details->GetHeaderRow();
+			const auto& Columns = Header->GetColumns();
+			const float Width = List->GetArrangedGeometry().GetLocalSize().x;
+			if (Width > 0)
+			{
+				const float Remaining = Width - Columns[0].MinWidth;
+				const bool Type = Remaining >= Columns[1].Width;
+				const bool Size = Remaining >= Columns[1].Width + Columns[2].Width;
+				if (Type != Columns[1].bVisible || Size != Columns[2].bVisible)
+				{
+					auto Next = Columns;
+					Next[1].bVisible = Type;
+					Next[2].bVisible = Size;
+					Header->SetColumns(std::move(Next));
+				}
+				Sort->SetCollapsed(Size);
+			}
+			const auto& Model = Browser.Model;
+			const auto Key = std::ranges::find(SortKeys, Model.GetSortColumn());
+			std::optional<size_t> HiddenSort;
+			if (Key == SortKeys.end()) Header->SetSort({}, EOrder::None);
+			else
+			{
+				const size_t Index = Key - SortKeys.begin();
+				const auto& Field = Header->GetColumns()[Index];
+				Header->SetSort(Field.Id, Model.IsSortAscending() ? EOrder::Ascending : EOrder::Descending);
+				if (!Field.bVisible) HiddenSort = Index * 2 + !Model.IsSortAscending();
+			}
+			Sort->SetSelection(HiddenSort, "Sort by…");
+		}
+
 		auto UpdateBody(bool Changed) -> void
 		{
 			const bool Tiles = Browser.ViewMode == EContentBrowserViewMode::Grid;
+			if (Tiles) Sort->SetCollapsed(true);
+			else UpdateColumns();
 			TilesButton->Refresh(true);
 			ListButton->Refresh(true);
 			const auto Geometry = Body->GetArrangedGeometry();
 			const float Scale = Geometry.PixelScale > 0 ? Geometry.PixelScale : 1;
 			const float Size = std::round(Browser.IconSize * Scale) / Scale;
-			const auto Layout = Grid && !Geometry.IsArranged() ? Grid->Tile : FBrowserTileLayout::Fit(Size, Geometry.GetLocalSize().y);
+			const auto& Styles = Root->Styles();
+			const auto Fit = [&](float Extent) { return FBrowserTileLayout::Fit(Extent, Geometry.GetLocalSize().y, Styles); };
+			const auto Layout = Grid && !Geometry.IsArranged() ? Grid->Tile : Fit(Size);
 			const bool ShowZoom = Tiles && !Layout.Compact && Root->GetArrangedGeometry().GetLocalSize().x >= 480;
 			Smaller->SetCollapsed(!ShowZoom);
 			Larger->SetCollapsed(!ShowZoom);
 			Smaller->Refresh(true, !Browser.bIconSizeLocked && Browser.IconSize > FPresentationSettings::MinimumIconSize);
 			Larger->Refresh(true, !Browser.bIconSizeLocked && Browser.IconSize < FPresentationSettings::MaximumIconSize
-				&& !FBrowserTileLayout::Fit(std::min(Size + 8, FPresentationSettings::MaximumIconSize), Geometry.GetLocalSize().y).Compact);
+				&& !Fit(std::min(Size + 8, FPresentationSettings::MaximumIconSize)).Compact);
 			const bool Replace = Tiles ? !Grid || Grid->Tile != Layout : !Details->GetParent();
+			const float Width = Grid ? Grid->GetArrangedGeometry().GetLocalSize().x
+				: Geometry.GetLocalSize().x - Styles.TableScrollBar.Thickness;
+			const size_t Columns = Width > 0 ? Layout.Columns(Width) : (Grid ? Grid->GetColumns() : 1);
+			const bool Reflow = Tiles && (Replace || Changed || Grid->GetColumns() != Columns);
+			FId Target = Replace || Changed ? Cursor : FId{};
+			FId Anchor;
+			if (Reflow && Grid)
+			{
+				// Restore the first visible item by key. Only follow a cursor that was on screen.
+				if (const auto It = Indices.find(Grid->FirstVisibleKey()); It != Indices.end()) Anchor = It->second;
+				Target = Grid->IsCursorVisible() ? Cursor : FId{};
+			}
 			if (Replace)
 			{
 				const bool Focused = Body->HasFocusWithin();
@@ -789,14 +941,15 @@ namespace Durin::ContentBrowser::Private
 				}
 				if (Focused) (Grid ? std::static_pointer_cast<MListView>(Grid) : List)->RequestFocus();
 			}
-			bool Reflow = false;
 			if (Grid)
 			{
-				const float Width = Grid->GetArrangedGeometry().GetLocalSize().x;
-				Reflow = Grid->Reflow(Items, Width > 0 ? Width : Geometry.GetLocalSize().x);
+				if (Reflow)
+				{
+					Grid->Reflow(Items, Columns);
+					if (Anchor.Value) Grid->SetScrollOffset(float((Anchor.Value - 1) / Columns) * Grid->GetLineHeight());
+				}
 				Grid->Present(*Browser.ThumbnailReferences, Cursor);
 			}
-			FId Target = (Replace || Reflow || Changed) ? Cursor : FId{};
 			if (!Items.empty() && !Browser.Model.IsLoading() && Geometry.IsArranged())
 			{
 				if (const auto Index = Browser.TakeRevealIndex()) Target = {uint64(*Index) + 1};
@@ -808,17 +961,6 @@ namespace Durin::ContentBrowser::Private
 				if (Grid) Grid->Reveal(Target);
 				else List->RequestScrollIntoView(Target);
 			}
-		}
-
-		auto ResetSearch() -> void
-		{
-			const auto Weak = weak_from_this();
-			Search = std::make_shared<MEditableText>(Browser.Model.GetSearch(), [Weak](const std::string& Text, EMonaTextCommit) {
-				if (auto V = Weak.lock(); V && V->Live()) V->Browser.SetSearch(Text);
-				return true;
-			});
-			Search->SetBubbleUnchangedEscape(true);
-			SearchSlot->SetContent(Search);
 		}
 
 		auto Live() const -> bool { return !Lifetime.expired() && Root->IsMounted(); }
@@ -880,15 +1022,83 @@ namespace Durin::ContentBrowser::Private
 			if (Visible.empty()) Cursor = {};
 			else if (!std::ranges::contains(Visible, Cursor)) Cursor = Visible.front();
 			if (!DetailsDirty) List->SetSelectionProjection(Visible, Cursor);
-			Open->Refresh(Root->GetArrangedGeometry().GetLocalSize().x < 480, Visible.size() == 1 && Browser.SelectionState.Selected.size() == 1
-				&& Browser.CanExecute(EBrowserCommand::Open, &Items[Visible.front().Value - 1]));
+		}
+
+		auto BuildPath() -> void
+		{
+			auto Line = std::make_shared<MHorizontalBox>();
+			auto Navigate = [Weak = weak_from_this()](const std::string& Path) {
+				if (auto V = Weak.lock(); V && V->Live()) V->Browser.NavigateToPhysical(Path);
+			};
+			std::filesystem::path Path("/");
+			auto CurrentPath = std::filesystem::path(Directory);
+			if (!CurrentPath.has_filename()) CurrentPath = CurrentPath.parent_path();
+			if (CurrentPath.parent_path().has_relative_path())
+			{
+				auto Parents = std::make_shared<MClippingHorizontalBox>();
+				auto Destinations = std::make_shared<std::vector<std::string>>();
+				for (const auto& Part : CurrentPath.parent_path().relative_path())
+				{
+					Path /= Part;
+					const auto& Destination = Destinations->emplace_back(Path.generic_string());
+					auto Button = MButton::Create(Part.generic_string(),
+						[Navigate, Destination] { Navigate(Destination); });
+					Button->SetStyleRole(&FMonaStyles::Tool);
+					auto Group = std::make_shared<MHorizontalBox>();
+					Group->AddChild(Button);
+					Group->AddChild(std::make_shared<MEditorIcon>(EEditorIcon::Expand), {}, {.Vertical = EMonaAlign::Center});
+					Parents->AddCommand(Group);
+				}
+				auto Menu = MMenuAnchor::CreateMenu("…", Destinations->size(),
+					[Destinations](size_t Index) { return FMonaMenuEntry{Destinations->at(Index)}; },
+					[Navigate, Destinations](size_t Index) { Navigate(Destinations->at(Index)); });
+				Menu->SetToolTipText("Parent folders");
+				Parents->SetOverflow(Menu);
+				Line->AddChild(Parents, {.Rule = EMonaSizeRule::StretchContent, .Grow = 0, .Limits = {.Min = 32.f}});
+			}
+			auto Current = std::make_shared<MEllipsisLabel>(CurrentPath.filename().generic_string(), &FMonaStyles::Heading);
+			Current->SetToolTipText(Directory);
+			Line->AddChild(Current, {.Rule = EMonaSizeRule::StretchContent, .Grow = 0, .Shrink = .1f, .Limits = {.Min = 48.f}},
+				{.Padding = {4, 0, 0, 0}, .Vertical = EMonaAlign::Center});
+			Crumbs->SetContent(Line);
+		}
+
+		// Real tree IDs are one-based indices in Paths. Keep aliases outside that
+		// range so file operations can never act on a bookmark by accident.
+		static constexpr FId FavoritesGroup{uint64(1) << 32};
+
+		static auto FolderName(std::string_view Path) -> std::string
+		{
+			while (Path.ends_with('/')) Path.remove_suffix(1);
+			return std::string(Path.substr(Path.rfind('/') + 1));
+		}
+
+		auto FavoritePath(FId Id) const -> const std::string*
+		{
+			if (Id.Value <= FavoritesGroup.Value) return nullptr;
+			const auto Index = Id.Value - FavoritesGroup.Value - 1;
+			return Index < Favorites.size() ? &Favorites[Index] : nullptr;
+		}
+
+		auto OpenFolder(FId Id) -> void
+		{
+			const auto* Path = FavoritePath(Id);
+			if (!Path && Id.Value && Id.Value <= Paths.size()) Path = &Paths[Id.Value - 1];
+			if (!Path) return;
+			if (!Browser.NavigateToPhysical(*Path))
+			{
+				Notice = "Folder is no longer available";
+				RevealFolder = FoldersDirty = true;
+			}
 		}
 
 		auto RefreshFolders() -> void
 		{
 			auto& Model = Browser.Model;
 			const auto& Current = Model.GetCurrentVirtualPath();
-			if (!FoldersDirty && DirectoryRevision == Model.GetDirectoryRevision() && Current == Directory
+			const auto& Saved = Browser.PresentationSettings.FavoriteFolders;
+			const bool FavoritesChanged = Favorites != Saved;
+			if (!FavoritesChanged && !FoldersDirty && DirectoryRevision == Model.GetDirectoryRevision() && Current == Directory
 				&& ShowHidden == Model.IsShowingHiddenFiles()) return;
 			FoldersDirty = false;
 			DirectoryRevision = Model.GetDirectoryRevision();
@@ -897,21 +1107,7 @@ namespace Durin::ContentBrowser::Private
 			{
 				Directory = Current;
 				Notice.clear();
-				auto Line = std::make_shared<MHorizontalBox>();
-				std::filesystem::path Path("/");
-				for (const auto& Part : std::filesystem::path(Current).relative_path())
-				{
-					if (Part.empty()) continue;
-					Path /= Part;
-					if (Path.parent_path() != "/")
-						Line->AddChild(std::make_shared<MImage>(EditorIcon(EEditorIcon::Expand)), {}, {.Vertical = EMonaAlign::Center});
-					auto Crumb = MButton::Create(Part.generic_string(), [Weak = weak_from_this(), Path] {
-						if (auto V = Weak.lock(); V && V->Live()) V->Browser.NavigateToPhysical(Path.generic_string());
-					});
-					Crumb->SetStyleRole(&FMonaStyles::Tool);
-					Line->AddChild(Crumb, {.Rule = EMonaSizeRule::StretchContent, .Grow = 0});
-				}
-				Crumbs->SetContent(Line);
+				BuildPath();
 				RevealFolder = true;
 			}
 			for (size_t I = 0; I < Paths.size(); ++I)
@@ -932,6 +1128,12 @@ namespace Durin::ContentBrowser::Private
 				}
 			};
 			Append("/", {});
+			RootCount = Next.size();
+			// Root IDs are positional. Prioritize project content before assigning children.
+			auto Project = std::ranges::find_if(Next, [&](const auto& Path) {
+				return Browser.PhysicalToVirtualDirectory(Path) == FMountPaths::ProjectContentMountRoot;
+			});
+			if (Project != Next.end()) std::rotate(Next.begin(), Project, std::next(Project));
 			FId Selected;
 			for (size_t I = 0; I < Next.size(); ++I)
 			{
@@ -946,21 +1148,32 @@ namespace Durin::ContentBrowser::Private
 					Append(Path, Id);
 				}
 			}
-			if (Next != Paths)
+			const bool Rebuild = FavoritesChanged || Next != Paths;
+			if (Rebuild)
 			{
+				const bool ExpandFavorites = Favorites.empty() || Saved.size() > Favorites.size()
+					|| Tree->IsItemExpanded(FavoritesGroup);
 				Paths = std::move(Next);
-				RevealFolder = true;
+				Favorites = Saved;
+				if (!Favorites.empty())
+				{
+					Nodes.insert(Nodes.begin(), FMonaTreeItemsSource::FItem{FavoritesGroup, {}, false});
+					for (size_t I = 0; I < Favorites.size(); ++I)
+						Nodes.push_back({{FavoritesGroup.Value + I + 1}, FavoritesGroup});
+				}
 				Tree->RefreshTree(FMonaTreeItemsSource::Create(Nodes));
 				Tree->RebuildList();
+				if (!Favorites.empty()) Tree->SetItemExpansion(FavoritesGroup, ExpandFavorites);
 				for (size_t I = 0; I < Paths.size(); ++I)
 					Tree->SetItemExpansion({I + 1}, Expanded.contains(Paths[I]));
 			}
 			if (Selected.Value && RevealFolder)
 			{
 				Tree->RequestRevealItem(Selected);
-				Tree->SetSelection(Selected);
 				RevealFolder = false;
 			}
+			if (Selected.Value && Tree->GetItemsSource()->FindIndex(Selected)) Tree->SetSelection(Selected);
+			if (FavoritesChanged && !Favorites.empty()) Tree->RequestScrollIntoView(FavoritesGroup);
 		}
 
 		FContentBrowserPanel& Browser;
@@ -973,16 +1186,11 @@ namespace Durin::ContentBrowser::Private
 		std::function<void()> Pending;
 		bool Submitted = false;
 		std::shared_ptr<MSizeBox> Crumbs = std::make_shared<MSizeBox>();
-		std::shared_ptr<MEditorTool> Back, Forward, Open, Smaller, Larger, TilesButton, ListButton;
+		std::shared_ptr<MEditorTool> Back, Forward, Import, Smaller, Larger, TilesButton, ListButton;
 		std::shared_ptr<MSplitter> Panes;
 		std::shared_ptr<MSizeBox> Body = std::make_shared<MSizeBox>();
-		struct FSortColumn
-		{
-			EContentBrowserSortColumn Key;
-			std::shared_ptr<MImage> Arrow;
-		};
-		std::vector<FSortColumn> Columns;
-		std::shared_ptr<MVerticalBox> Details;
+		std::shared_ptr<MTableView> Details;
+		std::shared_ptr<MComboBox> Sort;
 		std::shared_ptr<MBrowserGrid> Grid;
 		bool Suspended = false;
 		MListView::FSelectionIntent IntentHandler;
@@ -994,10 +1202,13 @@ namespace Durin::ContentBrowser::Private
 		std::shared_ptr<FDragSnapshot> Drag;
 		std::weak_ptr<FMonaDragDropOperation> Operation;
 		bool DetailsDirty = true;
-		std::shared_ptr<MSizeBox> SearchSlot = std::make_shared<MSizeBox>();
-		std::shared_ptr<MEditableText> Search;
-		std::shared_ptr<MComboBox> Filter;
+		std::shared_ptr<MSearchBox> Search;
+		std::shared_ptr<MFilterButton> Filter;
 		std::shared_ptr<MTreeView> Tree;
+		std::shared_ptr<MEditorTool> FavoriteButton;
+		FMonaTypeAhead TypeAhead;
+		std::vector<std::string> Favorites;
+		size_t RootCount = 0;
 		std::shared_ptr<MListView> List;
 		std::shared_ptr<MEllipsisLabel> Status = std::make_shared<MEllipsisLabel>("", &FMonaStyles::Status);
 		std::string Directory, LastQuery, Notice;
@@ -1017,18 +1228,9 @@ namespace Durin::ContentBrowser::Private
 		if (auto View = Retained.lock()) View->ShowDestination(Duplicate, std::move(Submit));
 	}
 
-	auto FContentBrowserPanel::CanChangePresenter() const -> bool
-	{
-		if (!GetDataSubsystem() || PendingFolder || PendingItemAction || RenameTarget.IsValid()) return false;
-		if (const auto View = Retained.lock()) return View->CanYield();
-		return !Immediate || !Immediate->HasActiveDrag();
-	}
-
 	auto FContentBrowserPanel::CreateRetainedBrowser() -> std::shared_ptr<IRetainedBrowser>
 	{
-		if (!Retained.expired() || !CanChangePresenter()) return {};
-		if (Immediate) ThumbnailReferences->CancelPendingRequests();
-		Immediate.reset();
+		if (!Retained.expired() || !GetDataSubsystem() || PendingFolder || PendingItemAction || RenameTarget.IsValid()) return {};
 		auto View = std::make_shared<FRetainedBrowser>(*this);
 		View->Build();
 		Retained = View;

@@ -3,13 +3,13 @@
     "LinkType": "Shared",
     "PCH": "Self",
     "PrivateDependencies": [
-        "Core",
+        "MonaCore",
         "RHI",
         "RenderCore",
-		"Engine",
+        "Engine",
         "Mona"
     ],
     "PublicDependencies": [
-        "MonaCore"
+        "Core"
     ]
 }

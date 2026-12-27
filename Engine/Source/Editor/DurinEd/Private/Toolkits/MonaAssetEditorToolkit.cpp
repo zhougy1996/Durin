@@ -15,7 +15,6 @@ namespace Durin
 {
 	auto FMonaAssetEditorToolkit::PostInitAssetEditor() -> void
 	{
-		FBaseAssetToolkit::PostInitAssetEditor();
 		const auto Weak = std::weak_ptr(std::static_pointer_cast<FMonaAssetEditorToolkit>(shared_from_this()));
 		DetailsView = CreateDetailView({
 			.CustomizeLayout = [Weak](IDetailLayoutBuilder& Builder) {
@@ -119,7 +118,6 @@ namespace Durin
 		Tabs.reset();
 		Splitter.reset();
 		DetailsView.reset();
-		FBaseAssetToolkit::OnClose();
 	}
 
 	auto FMonaAssetEditorToolkit::FocusEditorView() -> void
@@ -182,6 +180,7 @@ namespace Durin
 	{
 		if (Root || !IsEditorOpen()) return Root;
 		auto Panels = CreatePanels();
+		auto Inspector = Panels.Inspector ? Panels.Inspector : DetailsView->AsWidget();
 		Root = std::make_shared<MVerticalBox>();
 		Root->AddChild(Tabs = std::make_shared<MDocumentTabWell>());
 		if (Panels.Toolbar)
@@ -193,10 +192,10 @@ namespace Durin
 		if (Panels.Preview)
 		{
 			Splitter = MSplitter::Create(EMonaOrientation::Horizontal, {
-				{Panels.Preview, 0.68f, 360}, {DetailsView->AsWidget(), 0.32f, 300}});
+				{Panels.Preview, 0.68f, 360}, {Inspector, 0.32f, 300}});
 			Root->AddChild(Splitter, FMonaBoxSize::Fill());
 		}
-		else Root->AddChild(DetailsView->AsWidget(), FMonaBoxSize::Fill());
+		else Root->AddChild(Inspector, FMonaBoxSize::Fill());
 		if (Panels.DocumentStatus)
 		{
 			auto Host = GetToolkitHost();

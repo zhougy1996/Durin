@@ -10,10 +10,7 @@ namespace Durin
 	class DObject;
 	class FTopLevelAssetPath;
 	struct FAssetData;
-}
 
-namespace Durin
-{
 	// Selects exact-class or derived-class filtering for asset candidates.
 	enum class EAssetClassPolicy : uint8
 	{
@@ -28,64 +25,21 @@ namespace Durin
 		AssetPath,
 	};
 
-	// Selects how an exact path-backed asset identity is presented to the user.
-	enum class EAssetPathDisplayMode : uint8
-	{
-		ExactAssetPath,
-		PackagePath,
-		AssetName,
-	};
-
-	// Defines an optional trailing action rendered beside the asset picker.
-	struct FAssetPickerAction
-	{
-		const char* Icon = nullptr;
-		const char* ButtonId = nullptr;
-		const char* Tooltip = nullptr;
-		bool bEnabled = true;
-		std::function<bool(std::string&)> Execute;
-	};
-
-	// Configures asset filtering, assignment, and retained search storage.
+	// Catalog filters and synchronous assignment callbacks for a picker session.
 	struct FAssetPickerConfig
 	{
-		const char* ComboId = "##Asset";
-		const char* SearchId = "##AssetSearch";
-		const char* SearchHint = "Search assets...";
 		const DClass* RequiredClass = nullptr;
 		EAssetClassPolicy ClassPolicy = EAssetClassPolicy::Derived;
 		EAssetAssignmentMode AssignmentMode = EAssetAssignmentMode::LoadedObject;
-		EAssetPathDisplayMode PathDisplayMode = EAssetPathDisplayMode::AssetName;
-		DObject* CurrentSelection = nullptr;
-		// Supplies the current asset identity when the owner stores a soft path
-		// instead of keeping the asset loaded.
-		std::string_view CurrentSelectionPath;
-		// Optional state suffix such as "Unloaded" or "Missing" for path-backed previews.
-		std::string_view CurrentSelectionStatus;
-		std::span<char> SearchText;
 		bool bAllowNone = true;
-		const char* NoneLabel = "None";
 		std::function<bool(DObject*, std::string&)> AssignSelection;
 		std::function<bool(std::string_view, std::string&)> AssignPathSelection;
-		// When present, the picker reserves stable trailing width and always draws
-		// the action, including its disabled state.
-		std::optional<FAssetPickerAction> TrailingAction;
-		std::span<const FAssetPickerAction> AdditionalTrailingActions;
 		// When non-empty, only paths that start with this prefix are shown.
 		std::string_view PathPrefixFilter;
-		// Bounds the cached matches for one search. ImGui virtualizes row submission,
-		// so every cached match remains scrollable without per-frame traversal.
+		// Bounds the cached matches for one search.
 		uint32 MaxSearchResults = 10000;
 		// Optional catalog-only predicate. Revalidate the loaded object on assignment.
 		bool (*AcceptsAsset)(const FAssetData&) = nullptr;
-	};
-
-	// Reports selection, trailing-action, and assignment-error outcomes.
-	struct FAssetPickerResult
-	{
-		bool bSelectionChanged = false;
-		bool bTrailingActionTriggered = false;
-		std::string Error;
 	};
 
 	namespace AssetPicker
@@ -113,15 +67,6 @@ namespace Durin
 			EAssetClassPolicy Policy
 		) -> bool;
 		DURINED_API auto GetAssetPathOrNone(const DObject* Object, std::string_view NoneLabel = "None") -> std::string;
-		DURINED_API auto GetAssetPathOrNone(
-			const DObject* Object,
-			std::string_view ObjectPath,
-			std::string_view NoneLabel
-		) -> std::string;
-		DURINED_API auto GetAssetPathDisplayName(
-			std::string_view ObjectPath,
-			EAssetPathDisplayMode DisplayMode
-		) -> std::string;
-		DURINED_API auto Draw(const FAssetPickerConfig& Config) -> FAssetPickerResult;
+		DURINED_API auto GetAssetPathDisplayName(std::string_view ObjectPath) -> std::string;
 	}
 }

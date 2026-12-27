@@ -49,6 +49,7 @@ namespace Durin::PropertyEditor
 		auto GetNodeBindings() const -> std::vector<FPropertyNodeBinding>;
 		auto GetChildHandle(FName Name) const -> std::shared_ptr<IPropertyHandle> override;
 		auto GetLayoutProperty() const -> FLayoutProperty;
+		auto DiffersFromDefault() const -> bool;
 		auto SetValueFromSnapshot(const FPropertyValueSnapshot& Value, EPropertyValueSetFlags::Type Flags = EPropertyValueSetFlags::DefaultFlags)
 			-> std::expected<bool, EPropertyWriteFailure> override;
 		auto GetLastError() const -> const std::string& override { return LastError; }

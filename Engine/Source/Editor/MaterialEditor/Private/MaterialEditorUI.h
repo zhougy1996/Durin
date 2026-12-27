@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Shader/MaterialShaderIdentity.h"
 
 namespace Durin
 {
@@ -28,9 +29,17 @@ namespace Durin::MaterialEditor
 	auto DescribeMaterialEditorPreferences(FMaterialEditorProfileSettings& Settings, ISettingsForm& Form,
 		std::function<void(bool)> OnCompileChanged = {}) -> void;
 	auto ResetMaterialEditorPreferences(FMaterialEditorProfileSettings& Settings) -> bool;
-	using FMaterialDiagnosticNavigation = std::function<void(const FMaterialProgramDiagnostic&)>;
-	auto DrawMaterialCompileStatus(DMaterialInterface* Material, const DMaterial* Source,
-		const FMaterialDiagnosticNavigation& NavigateFunction, const FMaterialDiagnosticNavigation& NavigateGraph = {}) -> void;
+	class FMaterialStatisticsView
+	{
+	public:
+		auto RequestSourceSize() -> void { bMeasure = true; }
+		auto Describe(const DMaterialInterface& Material) -> std::string;
+
+	private:
+		FMaterialShaderMapId Displayed;
+		bool bMeasure = false;
+		std::string Measurement;
+	};
 	auto OpenReferencedMaterialAsset(FAssetEditorToolkit& Toolkit, std::string_view Path, std::string_view ClassName) -> bool;
 	auto NavigateToFunctionNode(FAssetEditorToolkit& From, std::string_view Resource, const FGuid& NodeId) -> bool;
 }

@@ -4,7 +4,7 @@ Summary: Define detached property validation, stable edit targets, notifications
 
 Modules: DurinEd, CoreDObject
 
-Last reviewed: 2026-12-26
+Last reviewed: 2026-12-28
 
 ## Scope And Ownership
 
@@ -14,9 +14,7 @@ value, notify the object, and finalize one logical edit. Runtime assignments
 still use their own setters; `DObject` does not own editor history.
 
 `FPropertyEditController` owns explicit assignments, detached drafts and the
-continuous edit session. Use it for commands that have no ImGui frame.
-`FPropertyView` extends the controller with ImGui item observation, handoff
-and feedback. Retained controls can submit typed values directly through
+continuous edit session. Mona controls submit typed values directly through
 property handles.
 
 | Concern | Owner |
@@ -156,8 +154,7 @@ Call `IDetailLayoutBuilder::EnsureDataIsValid()` before passive refresh.
 The root polls tracked containers and defers size-driven branch rebuilds
 until traversal finishes. `ChildrenRebuilt` and `ArraySizeChanged` refresh
 Mona rows. `PropertiesChanged` and `ObjectInvalid` require a new layout.
-Mona defers row replacement during a captured map-key edit. The immediate
-Details view discards an invalid cached layout. Continue to notify structural
+Mona defers row replacement during a captured map-key edit. Continue to notify structural
 changes even when the element count stays the same.
 
 `FPropertyReadScope` spans root validation and passive display reads. A single-owner
@@ -261,34 +258,18 @@ diagnostics for the caller.
 
 A host owns one `FPropertyEditSession` per continuous edit. `Begin(Handle)`
 retains the handle and target owners without recording or notifying. Call
-`Update(Value)` for each proposal, then `Commit()` on release. No view or
-ImGui context is required. A successful update can be a no-op. Each update uses
+`Update(Value)` for each proposal, then `Commit()` on release. No window is required. A successful update can be a no-op. Each update uses
 `InteractiveChange | NotTransactable` inside the gesture transaction. On
 release, the handle sends one final `ValueSet` if an interactive change was
 published. It can finish with the same value as the last frame. Further
 identical writes are silent. Escape, a hidden control and owner changes end
 ordinary drags at the last published value. Undo reverses the whole drag.
 
-MonaImGui reads the last item, aggregates compound controls and tracks popup
-boundaries. The view adapts these observations to session calls. The session
-and transaction APIs have no ImGui dependencies.
+`SubmitPropertyValueEdit` publishes explicit commands synchronously. The
+target path and logical identity identify a continuous edit. A command for
+another target settles the previous edit first. The caller finishes the
+gesture when the interaction ends.
 
-Ordinary widgets, custom `EditItem` and `ColorPicker` calls and Map key
-renames share one `TPropertyControlFrame` per view. At frame end the view
-applies the outgoing final value and closes its gesture before applying the
-last eligible incoming assignment, independent of row order. Failed or
-reentrant settlement blocks the incoming write. The widget ID, popup boundary
-and target path together identify the gesture. The frame keeps the ImGui row ID stable
-during a rename. The property handle owns the current key.
-
-`SubmitPropertyValueEdit` settles queued widget input before an explicit
-command. Continuous explicit submissions use the target path and logical
-identity and publish synchronously. They have no widget ID. An empty draw
-frame leaves an explicit edit open until the caller finishes it or hands
-off to another edit. A later `EndInteractionFrame` still reports changes
-and failures from widget input flushed early by the command.
-
-Map key edits use the same frame and gesture as other continuous widgets.
 Settlement resolves the old key by snapshot in a fresh draft, so a change in
 iteration order cannot redirect a rename. A missing key fails the write.
 A duplicate leaves the last published key in place and the active input can
@@ -369,7 +350,7 @@ Stable item nodes cache the full display state, including hidden and disabled co
 - Numeric fields and literals accept `==`, `!=`, `<`, `<=`, `>` and `>=`. Use decimal or scientific notation without type suffixes. Integral comparisons preserve all 64 bits. Non-finite operands are invalid.
 - A false condition keeps the value visible unless `EditConditionHides` is set. Both operands must be valid even when one decides the logical result. Missing fields, self references, unknown enumerators, incompatible types and unsupported syntax leave the row read-only. Conditions do not call functions or evaluate arithmetic.
 
-`IPropertyHandle::CanResetToDefault` compares the live leaf with the corresponding class default through `FDefaultObjectGraphMap`. Native components use the owning Actor's default subobject. Instance components use their own class defaults. A missing template or an unsupported comparison suppresses reset. The operation covers supported scalar and reference leaves through fixed member and struct paths. Dynamic containers and whole structs need separate reset policies.
+`IPropertyHandle::CanResetToDefault` compares the live leaf with the corresponding class default through `FDefaultObjectGraphMap`. Native components use the owning Actor's default subobject. Instance components use their own class defaults. A missing template or an unsupported comparison suppresses reset. The operation covers supported scalar and reference leaves through fixed member and struct paths. Intrinsic vectors and quaternions also support a whole-property reset. Dynamic containers and other whole structs need separate reset policies.
 
 `ResetToDefault` resolves the target again, maps template references to live instances and submits a typed reference or a fresh draft of the live root. Restoring one coordinate preserves its siblings. The normal validation, notification and transaction paths handle the result. Unchanged values create no history.
 
@@ -391,8 +372,7 @@ ends. `Begin(Handle, false)` skips opening new history and still joins an
 existing batch. NonTransactional metadata excludes that member from history.
 
 When idle, the first update with a valid target opens history if requested.
-A rejected or identical proposal alone creates no Undo entry. Input queued
-by a widget cannot start a gesture in a recording active at delivery.
+A rejected or identical proposal alone creates no Undo entry.
 Commands issued during another view's property drag must wait for release.
 
 A normalized change calls `Modify()` before publication, or marks the package

@@ -2,7 +2,10 @@
 
 #include "CoreMinimal.h"
 #include "EditorToolbar.h"
+#include "Styling/MonaStyle.h"
+#include "Widgets/MViewport.h"
 #include "Viewport/MLevelViewport.h"
+#include "Viewport/ViewportContextMenu.h"
 #include "Viewport/ViewportStatistics.h"
 #include "Viewport/MBufferVisualizationOverlay.h"
 #include "Viewport/MViewportRenderOptions.h"
@@ -10,11 +13,24 @@
 
 namespace Durin::LevelEditor
 {
+	class MCameraPreview final : public MViewport
+	{
+	public:
+		static constexpr float Radius = 6;
+
+	private:
+		auto OnPaint(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void override
+		{
+			Out.push_back({.Bounds = Bounds, .Clip = Clip, .Color = 0xffffffffu,
+				.Image = GetDisplaySource(), .Shape = {Radius}});
+		}
+	};
+
 	// Toolbar controls sit outside the scene. Overlays leave its pixel extent unchanged.
 	class MLevelViewportPane final : public MVerticalBox
 	{
 	public:
-		auto Build(const std::shared_ptr<MLevelViewport>& Image, const std::shared_ptr<MViewport>& Camera,
+		auto Build(const std::shared_ptr<MLevelViewport>& Image, const std::shared_ptr<MCameraPreview>& Camera,
 			const std::shared_ptr<const FLevelEditorCommands>& Commands, std::weak_ptr<const FMonaUICommandList> Gizmo,
 			const std::shared_ptr<FViewportRenderOptions>& Options) -> void
 		{
@@ -68,8 +84,8 @@ namespace Durin::LevelEditor
 
 			Stack->AddChild(Scene);
 			Stack->AddChild(Buffers, 1);
-			auto Card = std::make_shared<MVerticalBox>();
-			auto Header = std::make_shared<MEditorStrip>(&FMonaStyles::ToolBar);
+			auto Card = std::make_shared<MCameraCard>();
+			auto Header = std::make_shared<MHorizontalBox>();
 			Header->AddChild(std::make_shared<MImage>(EditorIcon(EEditorIcon::Camera)), {},
 				{.Padding = {5, 0, 3, 0}, .Vertical = EMonaAlign::Center});
 			Header->AddChild(CameraName, FMonaBoxSize::Fill());
@@ -102,6 +118,7 @@ namespace Durin::LevelEditor
 			Summary->SetCollapsed(true);
 			Stack->AddChild(Summary, 1, {.Padding = {4, 4, 4, 4},
 				.Horizontal = EMonaAlign::End, .Vertical = EMonaAlign::Start});
+			Stack->AddChild(ContextMenu.Layer, 2);
 			AddChild(Stack, FMonaBoxSize::Fill());
 			Refresh(false, {});
 		}
@@ -140,6 +157,7 @@ namespace Durin::LevelEditor
 			});
 		}
 
+		FViewportContextMenu ContextMenu;
 		auto GetBuffers() -> MBufferVisualizationOverlay& { return *Buffers; }
 
 		auto SetCamera(std::string Name, float Aspect) -> void
@@ -149,6 +167,31 @@ namespace Durin::LevelEditor
 		}
 
 	private:
+		class MCameraCard final : public TMonaStyled<MVerticalBox, &FMonaStyles::Border>
+		{
+			FMonaFrameStyle Frame;
+			auto ApplyStyle(const FMonaFrameStyle& Value) -> void override
+			{
+				if (Frame == Value) return;
+				Frame = Value;
+				Invalidate(EMonaInvalidateWidgetReason::Paint);
+			}
+
+			auto OnPaint(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void override
+			{
+				const FVector2f Offset{0, 2};
+				FMonaBrush::Rounded(0x55000000, MCameraPreview::Radius).Paint(Out,
+					{Bounds.Min + Offset, Bounds.Max + Offset}, Clip);
+				FMonaBrush::Rounded(Frame.Background.Tint, MCameraPreview::Radius).Paint(Out, Bounds, Clip);
+			}
+
+			auto OnPaintAfterChildren(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void override
+			{
+				const auto Accent = Frame.Focus.Shape.OutlineWidth > 0 ? Frame.Focus.Shape.OutlineColor : Frame.Focus.Tint;
+				FMonaBrush::Rounded(0, MCameraPreview::Radius, 1, Accent).Paint(Out, Bounds, Clip);
+			}
+		};
+
 		auto ArrangeCamera() -> void
 		{
 			const auto Size = Scene->GetArrangedGeometry().GetLocalSize();
@@ -207,7 +250,7 @@ namespace Durin::LevelEditor
 		std::shared_ptr<MBufferVisualizationOverlay> Buffers = std::make_shared<MBufferVisualizationOverlay>();
 		std::weak_ptr<FViewportRenderOptions> RenderOptions;
 		std::shared_ptr<MLevelViewport> Scene;
-		std::shared_ptr<MViewport> Preview;
+		std::shared_ptr<MCameraPreview> Preview;
 		std::vector<std::shared_ptr<MEditorTool>> Tools;
 		std::shared_ptr<MEllipsisLabel> Status = std::make_shared<MEllipsisLabel>("", &FMonaStyles::Caption);
 		std::shared_ptr<MEllipsisLabel> CameraName = std::make_shared<MEllipsisLabel>("Camera Preview", &FMonaStyles::Caption);

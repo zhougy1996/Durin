@@ -34,7 +34,7 @@ Global sets and feature programs are registered by their owning modules:
 | Editor-only global | Texture2D preview, TextureCube projection and display | Declared by DurinEd, published by Engine and shared by the thumbnail and interactive preview |
 | Material | Post-process material fragments | Engine `FMaterialShaderMap` payloads built from Engine's accepted immutable compiler result |
 | Vertex-factory/mesh | Local and Spline forward, GBuffer, shadow and hit-proxy passes | The same exact typed map API using `FMeshMaterialShader` identity |
-| Finite Editor-only | Mona ImGui backend programs | Stable feature-program contributions owned by their defining modules; excluded from Game Cook |
+| Finite Editor-only | `MonaImGui.Main` | Registered when the optional debug module loads and excluded from Game Cook |
 
 Generated Material programs remain generated rather than global. No eligible
 fixed Renderer family retains a private-map compatibility path.

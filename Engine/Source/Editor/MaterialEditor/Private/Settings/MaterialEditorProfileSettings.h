@@ -2,7 +2,7 @@
 
 #include "CoreMinimal.h"
 
-#include "MonaImGui.h"
+#include "Math/Vector.h"
 #include "AssetRegistry/Catalog.h"
 
 namespace Durin::MaterialEditor
@@ -10,7 +10,7 @@ namespace Durin::MaterialEditor
 	struct FMaterialGraphViewportState
 	{
 		float Zoom = 1.0f;
-		ImVec2 Pan{40.0f, 40.0f};
+		FVector2f Pan{40.0f, 40.0f};
 	};
 
 	// Persists user-scoped material-editor layout and per-asset graph viewports.
@@ -38,8 +38,9 @@ namespace Durin::MaterialEditor
 		bool bParametersVisible = true;
 		bool bDiagnosticsVisible = false;
 
-	private:
 		auto Preferences() const -> std::array<bool, 5> { return {bAutoCompile, bPreviewVisible, bDetailsVisible, bParametersVisible, bDiagnosticsVisible}; }
+
+	private:
 		std::string FileName;
 		mutable std::array<bool, 5> SavedPreferences{true, true, true, true, false};
 		mutable std::unordered_set<std::string> DirtyViewports;

@@ -348,8 +348,8 @@ editor's tool subsystem. Initialization stays lazy unless `DURIN_PYTHON_SCRIPT`
 selects a trusted startup file. The subsystem submits that file once without a
 MainFrame or panel, and the ordinary script pump executes it after editor
 startup. The module retains its job identifier, selected path and admission
-error for presentation. Tools → Python Scripts and the Editor Tools Window menu
-share one MainFrame command and native Mona tool window. Run requests a lazy
+error for presentation. Tools → Python Scripts opens a native Mona tool window
+through MainFrame. Run requests a lazy
 runtime/session for its explicitly selected editor.
 MainFrame's Python presenter owns a scoped Content Browser context action for
 one ordinary `.py` file (case-insensitive extension). It declares content mutation

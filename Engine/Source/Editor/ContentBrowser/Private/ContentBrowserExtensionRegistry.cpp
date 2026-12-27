@@ -263,10 +263,9 @@ namespace Durin::ContentBrowser
 	}
 
 	auto DispatchHostPresentation(
-		const FExtensionDescriptor& Descriptor, EHostPhase Phase,
-		bool bAllowAssetMutation, const FExtensionHost& Host) -> bool
+		const FExtensionDescriptor& Descriptor, bool bAllowAssetMutation, const FExtensionHost& Host) -> bool
 	{
-		if (Phase != Descriptor.HostPhase || !Descriptor.PresentHost || Host.IsExpired()) return false;
+		if (!Descriptor.PresentHost || Host.IsExpired()) return false;
 		const auto State = GetRegistryState();
 		{
 			std::scoped_lock Lock(State->Mutex);

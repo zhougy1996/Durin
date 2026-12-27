@@ -2,7 +2,7 @@
 
 Summary: Decouple Mona workspaces from ImGui drawing, restore everyday interactions, add a retained status bar and simplify Level, Content Browser, texture and static mesh workspaces before Material Editor adoption.
 
-Last reviewed: 2026-12-27
+Last reviewed: 2026-12-28
 
 Status: Active
 Completed:
@@ -91,6 +91,8 @@ Based on `dcc6e3d6e`. Compared UE 5.8 SWidget, IToolTip, FSlateApplication, FSla
 Win64 Debug logs under `Build/MonaEditorUXPolish/`. The all build passed (`tooltip-recheck.log`). `tooltip-final.log` passed MonaCoreBoundaryTests, MonaViewportTests, EditorShellTests, ContentBrowserWorkflowTests, EditorPropertyTests, EditorHostToolTests, ViewportTests, InputActionTests and SandboxGameplayTests. Offscreen checks cover delay, motion, clipping, custom content, owner changes and input isolation. Desktop review and performance measurements remain open.
 
 ### Stage 4 Content Browser follow-up
+
+See [browser Stage 5](MonaContentBrowserPresentation.md#current-status) for macOS drawer and dock replay, live theme changes and surface counters. Browser-owned catalog icons now inherit foreground tint. Recheck modified-wheel routing, popup pointer selection and Windows appearance in the native host. Browser-only measurements do not qualify whole-workspace timing.
 
 Icon follow-up based on `2b5ea5fc2`. The grid enlarged a 16-unit folder glyph to approximately 63 logical units at default zoom. Folder tiles now use size-relative shapes. Navigation, view, zoom and action controls use shared editor tools. List rows, breadcrumb separators and sort directions use catalog artwork. Import keeps its caption.
 

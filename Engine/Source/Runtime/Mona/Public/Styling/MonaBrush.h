@@ -70,7 +70,7 @@ namespace Durin
 		MONA_API auto Paint(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect Clip, float Scale = 1) const -> void;
 	};
 
-	class MImage final : public MLeafWidget
+	class MImage : public MLeafWidget
 	{
 	public:
 		explicit MImage(FMonaBrush Value = {}) { SetBrush(std::move(Value)); }

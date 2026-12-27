@@ -8,7 +8,6 @@
 #include "Assets/ContentBrowserThumbnailReferences.h"
 #include "Misc/Paths.h"
 #include "Misc/MountPaths.h"
-#include "Panels/ContentBrowserPanelView.h"
 #include "Panels/ContentBrowserExtensionPresentation.h"
 #include "Profiling/Profiling.h"
 
@@ -28,16 +27,15 @@ namespace Durin::ContentBrowser::Private
 	}
 
 	auto FContentBrowserPanel::DispatchHostPresenters(
-		EHostPhase Phase, bool bInAllowAssetMutation) -> void
+		bool bInAllowAssetMutation) -> void
 	{
 		DURIN_PROFILE_CPU_ZONE_NAMED("ContentBrowser.HostPresenters");
 		if (AdmissionState != EAdmissionState::Accepting)
 			return;
-		bAllowAssetMutation = bInAllowAssetMutation;
 		const auto Presenters = CaptureHostPresenters();
 		for (const auto& Extension : *Presenters)
 			(void)DispatchHostPresentation(
-				Extension, Phase, bInAllowAssetMutation, {.Lifetime = ExtensionLifetime, .bHasLifetime = true,
+				Extension, bInAllowAssetMutation, {.Lifetime = ExtensionLifetime, .bHasLifetime = true,
 					.AssetEditors = HostContext.AssetEditors, .CanMutateContent = HostContext.CanMutateContent});
 	}
 
@@ -53,8 +51,7 @@ namespace Durin::ContentBrowser::Private
 			if (Entry == Entries.end() || Entry->RegistrationSerial != Serial) return;
 			const bool Destination = Category == EExtensionCategory::Create || Category == EExtensionCategory::Import;
 			if (Destination && !CanWriteDirectory(Context.PhysicalDirectory, Context.VirtualDirectory)) return;
-			const bool NeedsTools = Entry->HostPhase == EHostPhase::Draw && Entry->PresentHost;
-			const bool Invoked = InvokeExtension(*Entry, {
+			(void)InvokeExtension(*Entry, {
 				.Context = Context,
 				.bAllowAssetMutation = CanMutateContent(),
 				.RevealAsset = [this, Lifetime](std::string_view Path) { return !Lifetime.expired() && RevealAsset(Path); },
@@ -68,7 +65,6 @@ namespace Durin::ContentBrowser::Private
 						return !Lifetime.expired() && (Destination ? CanWriteDirectory(Physical, Virtual) : CanMutateContent());
 					}},
 			});
-			if (Invoked && NeedsTools && !Lifetime.expired() && HostContext.RevealTools) HostContext.RevealTools();
 		};
 	}
 
@@ -180,7 +176,7 @@ namespace Durin::ContentBrowser::Private
 	{
 		const std::weak_ptr<void> Lifetime = ExtensionLifetime;
 		InHost.CanMutateContent = [this, Lifetime, Allow = InHost.CanMutateContent] {
-			return !Lifetime.expired() && AdmissionState == EAdmissionState::Accepting && bAllowAssetMutation && (!Allow || Allow());
+			return !Lifetime.expired() && AdmissionState == EAdmissionState::Accepting && (!Allow || Allow());
 		};
 		InHost.ReportDiagnostic = [this, Lifetime](ELogLevel Level, std::string_view Message) {
 			DURIN_LOG(Level, "Content Browser: {}", Message);
@@ -474,6 +470,14 @@ namespace Durin::ContentBrowser::Private
 		RepairSelection();
 	}
 
+	auto FContentBrowserPanel::ClearFilters() -> void
+	{
+		if (AdmissionState != EAdmissionState::Accepting) return;
+		Model.ClearFilters();
+		RepairSelection();
+		bFocusSearch = true;
+	}
+
 	auto FContentBrowserPanel::SetSearch(std::string_view Text) -> void
 	{
 		if (AdmissionState != EAdmissionState::Accepting) return;
@@ -550,14 +554,12 @@ namespace Durin::ContentBrowser::Private
 			RenameBuffer.data(),
 			InitialName.data(),
 			std::min(InitialName.size(), RenameBuffer.size() - 1));
-		bFocusRename = true;
 	}
 
 	auto FContentBrowserPanel::CancelRename() -> void
 	{
 		PendingFolder.reset();
 		RenameTarget = {};
-		bFocusRename = false;
 	}
 
 	auto FContentBrowserPanel::CommitRename(const FContentBrowserItem& Item)
@@ -574,13 +576,11 @@ namespace Durin::ContentBrowser::Private
 			}
 			if (!PendingFolder->Context.ValidateItem(NewName, &PendingFolder->ValidationError))
 			{
-				bFocusRename = true;
 				return false;
 			}
 			FContentBrowserItemData Created;
 			if (!PendingFolder->Context.FinalizeItem(NewName, Created))
 			{
-				bFocusRename = true;
 				return false;
 			}
 			CancelRename();
@@ -617,8 +617,7 @@ namespace Durin::ContentBrowser::Private
 			Path.pop_back();
 		const auto Parent = std::filesystem::path(Path).parent_path().generic_string();
 		if (!NavigateToPhysical(Parent)) return false;
-		Model.SetSearch("");
-		Model.SetTypeFilter(EContentBrowserTypeFilter::All);
+		Model.ClearFilters();
 		ClearSelection();
 		SelectionState.Selected.insert(Item.GetItemKey());
 		return true;
@@ -728,7 +727,6 @@ namespace Durin::ContentBrowser::Private
 		RenameTarget = {};
 		RenameBuffer.fill(0);
 		std::memcpy(RenameBuffer.data(), Item.GetItemName().data(), std::min(Item.GetItemName().size(), RenameBuffer.size() - 1));
-		bFocusRename = true;
 		bResetContentScroll = true;
 	}
 
@@ -869,7 +867,6 @@ namespace Durin::ContentBrowser::Private
 		ExtensionLifetime.reset();
 		StopHostPresentations(Lifetime);
 		DataQuery.StopRequestAdmission();
-		if (Immediate) Immediate->ResetDrag();
 		ClearSelection();
 		Model.CancelPendingSnapshots();
 		PendingItemAction.reset();

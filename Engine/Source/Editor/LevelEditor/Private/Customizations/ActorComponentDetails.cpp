@@ -14,9 +14,7 @@
 #include "DObject/WeakObjectPtr.h"
 #include "Engine/Actor.h"
 #include "LevelEditorCustomizations.h"
-#include "MonaImGui.h"
 #include "StaticMesh/StaticMesh.h"
-#include "Widgets/MonaImGuiPropertyTable.h"
 
 namespace Durin::LevelEditor
 {
@@ -173,27 +171,20 @@ namespace Durin::LevelEditor
 			{
 				auto* Component = Cast<DSkyLightComponent>(Builder.GetObject());
 				if (!Component) return;
-				if (auto* Eligibility = Component->GetClass()->FindPropertyByName("EligibilityStatus"))
+				if (Component->GetClass()->FindPropertyByName("EligibilityStatus"))
 				{
 					Builder.HideProperty(Builder.GetProperty("EligibilityStatus"));
-					Builder.EditCategory("Diagnostics").AddCustomRow("EligibilityStatus Eligibility Status",
-						[Component, Eligibility](FPropertyView& View, const FPropertyViewContext& Context) {
-							Component->RefreshEligibilityDiagnostic();
-							return View.EditProperty(Context, Component, Eligibility);
-						}).ObjectText("SkyLight.Eligibility", *Component, "Eligibility Status", [](DObject& Object) {
+					Builder.EditCategory("Diagnostics").AddCustomRow("EligibilityStatus Eligibility Status")
+						.ObjectText("SkyLight.Eligibility", *Component, "Eligibility Status", [](DObject& Object) {
 							auto& Light = static_cast<DSkyLightComponent&>(Object);
 							Light.RefreshEligibilityDiagnostic();
 							return Light.GetEligibilityStatus();
 						});
 				}
-				Builder.EditCategory("Capture").AddCustomRow("Recapture Sky Light", [Component](auto&, const auto& Context) {
-					MonaImGui::PropertyEdit::BeginRow("Recapture", Context.bReadOnly);
-					if (ImGui::Button("Recapture Sky Light") && !Context.bReadOnly) Component->Recapture();
-					MonaImGui::PropertyEdit::EndRow(Context.bReadOnly);
-					return false;
-				}).ValueContent("Recapture", [Component](const FDetailWidgetContext& Context) {
-					return FDetailWidgetContent::Button(Context, "Recapture Sky Light", [Component] { Component->Recapture(); });
-				});
+				Builder.EditCategory("Capture").AddCustomRow("Recapture Sky Light")
+					.ValueContent("Recapture", [Component](const FDetailWidgetContext& Context) {
+						return FDetailWidgetContent::Button(Context, "Recapture Sky Light", [Component] { Component->Recapture(); });
+					});
 			}
 		};
 

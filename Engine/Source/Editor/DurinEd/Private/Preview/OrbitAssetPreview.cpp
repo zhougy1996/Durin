@@ -20,16 +20,33 @@ namespace Durin
 	{
 		const FVector3 Extent = Bounds.GetExtent();
 		const double Radius = std::hypot(Extent.x, Extent.y, Extent.z);
-		const auto Center = Bounds.GetCenter();
-		if (!Bounds.bIsValid || !Math::IsFinite(Center) || !std::isfinite(Radius) || Radius <= 0.0) return false;
-		FramedBounds = Bounds;
-		Target = Center;
-		Distance = std::clamp(Radius * 1.08
-			/ std::sin(Math::DegreesToRadians(FieldOfViewDegrees * 0.5)),
-			MinimumDistance, MaximumDistance);
+		return Bounds.bIsValid && SetFrame(Bounds.GetCenter(), Radius,
+			Radius * 1.08 / std::sin(Math::DegreesToRadians(FieldOfViewDegrees * 0.5)));
+	}
+
+	auto FOrbitAssetPreviewController::FrameSphere(const FVector3& Center, double Radius, double ScreenFraction) -> bool
+	{
+		if (!(ScreenFraction > 0 && ScreenFraction <= 1)) return false;
+		const double HalfAngle = std::atan(std::tan(Math::DegreesToRadians(FieldOfViewDegrees * 0.5)) * ScreenFraction);
+		return SetFrame(Center, Radius, Radius / std::sin(HalfAngle));
+	}
+
+	auto FOrbitAssetPreviewController::SetFrame(const FVector3& Center, double Radius, double FitDistance) -> bool
+	{
+		if (!Math::IsFinite(Center) || !std::isfinite(Radius) || Radius <= 0.0) return false;
+		FramedTarget = Center;
+		FramedRadius = Radius;
+		FramedDistance = std::clamp(FitDistance, MinimumDistance, MaximumDistance);
+		Reset();
+		return true;
+	}
+
+	auto FOrbitAssetPreviewController::Reset() -> void
+	{
+		Target = FramedTarget;
+		Distance = FramedDistance;
 		YawDegrees = -45.0;
 		PitchDegrees = 25.0;
-		return true;
 	}
 
 	auto FOrbitAssetPreviewController::Orbit(float DeltaX, float DeltaY) -> void
@@ -47,19 +64,32 @@ namespace Durin
 		Target += FVectorConstants::Up * (static_cast<double>(DeltaY) * Scale);
 	}
 
+	auto FOrbitAssetPreviewController::SetZoomRange(double Minimum, double Maximum) -> void
+	{
+		if (!(Minimum > 0 && Minimum <= 1 && Maximum >= 1)) return;
+		MinZoom = Minimum;
+		MaxZoom = Maximum;
+		Zoom(0);
+	}
+
 	auto FOrbitAssetPreviewController::Zoom(float WheelDelta) -> void
 	{
 		Distance = std::clamp(Distance * std::pow(ZoomScale, static_cast<double>(WheelDelta)),
-			MinimumDistance, MaximumDistance);
+			std::max(MinimumDistance, FramedDistance * MinZoom),
+			std::min(MaximumDistance, FramedDistance * MaxZoom));
 	}
 
-	auto FOrbitAssetPreviewController::Reset() -> void
+	auto FOrbitAssetPreviewController::GetViewDistance(double Aspect) const -> double
 	{
-		if (FramedBounds.bIsValid) FrameBounds(FramedBounds);
+		if (Aspect >= 1.0 || Aspect <= 0.0) return Distance;
+		// Scale the tangent length to the bounding sphere, keeping the user's zoom.
+		const double Ratio = std::min(1.0, FramedRadius / FramedDistance);
+		return Distance * std::sqrt(Ratio * Ratio + (1.0 - Ratio * Ratio) / (Aspect * Aspect));
 	}
 
 	auto FOrbitAssetPreviewController::ApplyInput(const FAssetPreviewViewportInput& Input) -> void
 	{
+		if (Input.bFrame) Reset();
 		if (Input.bLeftDragging) Orbit(Input.MouseDeltaX, Input.MouseDeltaY);
 		if (Input.bMiddleDragging) Pan(Input.MouseDeltaX, Input.MouseDeltaY);
 		if (Input.MouseWheel != 0.0f) Zoom(Input.MouseWheel);
@@ -71,9 +101,7 @@ namespace Durin
 		if (!IsPreviewEnabled() || Width == 0 || Height == 0) return false;
 		// Keep the bounding sphere inside the narrower field of view after a splitter drag.
 		const double Aspect = static_cast<double>(Width) / Height;
-		const double HalfFov = Math::DegreesToRadians(FieldOfViewDegrees * 0.5);
-		const double Distance = Aspect >= 1.0 ? Controller.GetDistance()
-			: Controller.GetDistance() * std::sin(HalfFov) / std::sin(std::atan(Aspect * std::tan(HalfFov)));
+		const double Distance = Controller.GetViewDistance(Aspect);
 		const double Yaw = Math::DegreesToRadians(Controller.GetYawDegrees());
 		const double Pitch = Math::DegreesToRadians(Controller.GetPitchDegrees());
 		const double CosPitch = std::cos(Pitch);

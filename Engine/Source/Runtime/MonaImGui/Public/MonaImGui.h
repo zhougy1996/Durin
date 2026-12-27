@@ -4,29 +4,27 @@
 
 #include "MonaImGuiAPI.h"
 #include "Style/MonaImGuiStyle.h"
-#include "Widgets/MonaImGuiBottomDrawer.h"
-#include "Widgets/MonaImGuiPropertyTable.h"
 #include "Widgets/MonaImGuiWidgets.h"
-#include "Math/MathFwd.h"
 // ReSharper disable once CppUnusedIncludeDirective
 #include "ImGui/ImGuiCommon.h"
 
 namespace Durin
 {
-	class FRHITexture;
 	class MWindow;
-	enum class EKey : uint16;
 
 	namespace MonaImGui
 	{
-		// Called on the game thread after Mona rendering startup.
+		// Explicit debug hosts only. Start after Mona rendering on the game thread.
+		// Keep the platform handler and application alive through Shutdown().
 		MONAIMGUI_API auto Initialize() -> void;
 		// Safe before initialization. Call before Mona and rendering services stop.
 		MONAIMGUI_API auto Shutdown() -> void;
 
-		MONAIMGUI_API auto GetPressedKeys() -> std::vector<EKey>;
-		MONAIMGUI_API auto DrawTexture(const FRHITexture* Texture, const FVector2f& Size) -> void;
-		MONAIMGUI_API auto BindMainViewportToWindow(const std::shared_ptr<MWindow>& Window) -> void;
+		// The owning host brackets its immediate drawing after initialization.
+		MONAIMGUI_API auto NewFrame() -> void;
+		MONAIMGUI_API auto Render() -> void;
+
+		MONAIMGUI_API auto BindMainViewportToWindow(const std::shared_ptr<MWindow>& Window) -> bool;
 		// Returns the medium-weight Latin UI font, or the default font when the
 		// authored font asset could not be loaded.
 		MONAIMGUI_API auto GetMediumUIFont() -> ImFont*;

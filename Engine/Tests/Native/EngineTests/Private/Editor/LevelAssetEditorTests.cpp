@@ -5,6 +5,7 @@
 #include "Tasks/TaskScheduler.h"
 #include "AssetEditorTestQueries.h"
 #include "LevelEditorModule.h"
+#include "Workspace/WorkspaceMenus.h"
 #include "LevelEditorSelectionSet.h"
 #include "ComponentElementSelection.h"
 #include "Components/SplineComponent.h"
@@ -45,7 +46,7 @@
 #include "WorldPartition/WorldPartitionDebug.h"
 #include "SceneView.h"
 #include "WorldPartition/RuntimeHashSet/RuntimePartitionLHGrid.h"
-#include "PropertyEditor/PropertyView.h"
+#include "PropertyEditor/PropertyEditController.h"
 #include "DObject/Property.h"
 #include "WorldPartition/WorldPartitionSubsystem.h"
 #include "DObject/DObjectArray.h"
@@ -477,6 +478,23 @@ namespace
 		EXPECT_FALSE(TakePendingEditorRelaunchArguments());
 	}
 
+	TEST_F(FLevelMapLifecycleTests, WorkspaceMenusReopenRecentLevelWithoutReplacingDirtyWorld)
+	{
+		ASSERT_TRUE(Editors->OpenAssets({.AssetEditors = Editors, .Assets = Targets}));
+		MainFrame::FWorkspaceAssetMenus Menus;
+		Menus.Capture(*Editors);
+		ASSERT_EQ(Menus.Editors->Count, 1u);
+		EXPECT_TRUE(Menus.Editors->Query(0).bEnabled);
+		EXPECT_EQ(Menus.Reset->Count, 0u);
+		ASSERT_GT(Menus.Recent->Count, 0u);
+		ASSERT_EQ(Menus.Recent->Query(0).Label, Target.AssetPath.ToString());
+		Menus.Recent->Select(0);
+		EXPECT_EQ(Host->GetEditorWorld(), World);
+		EXPECT_TRUE(Level->GetPackage()->IsDirty());
+		EXPECT_EQ(Actor->GetActorLabel(), "Unsaved edit");
+		EXPECT_EQ(Prompts, 0);
+	}
+
 	TEST_F(FLevelMapLifecycleTests, OpeningCurrentLevelPreservesDirtyWorld)
 	{
 		Actor->SetFlags(EObjectFlags::Transactional);
@@ -678,7 +696,7 @@ namespace
 		auto* Grid = Cast<DRuntimePartitionLHGrid>(World->GetWorldPartition()->GetRuntimePartition());
 		ASSERT_TRUE(Grid);
 		{
-			FPropertyView View;
+			FPropertyEditController View;
 			auto* Size = Grid->GetClass()->FindPropertyByName("CellSize");
 			ASSERT_TRUE(Size);
 			ASSERT_TRUE(View.SubmitPropertyValueEdit({}, FPropertyEditTarget::ForMember(Grid, Size),
@@ -694,7 +712,7 @@ namespace
 		auto* Partition = World->GetWorldPartition();
 		auto* Spatial = Actor->GetClass()->FindPropertyByName("bIsSpatiallyLoaded");
 		ASSERT_TRUE(Spatial && Actor->GetIsSpatiallyLoaded());
-		FPropertyView ActorView;
+		FPropertyEditController ActorView;
 		ASSERT_TRUE(ActorView.SubmitPropertyValueEdit({}, FPropertyEditTarget::ForMember(Actor, Spatial),
 			[](FProperty* Property, void* Storage, uint32 Index) {
 				*Property->ContainerPtrToValuePtr<bool>(Storage, Index) = false;
@@ -706,7 +724,7 @@ namespace
 		EXPECT_FALSE(Actor->GetIsSpatiallyLoaded());
 		auto* Limit = Partition->GetClass()->FindPropertyByName("MaxLoadingStreamingCells");
 		ASSERT_TRUE(Limit);
-		FPropertyView BudgetView;
+		FPropertyEditController BudgetView;
 		ASSERT_TRUE(BudgetView.SubmitPropertyValueEdit({}, FPropertyEditTarget::ForMember(Partition, Limit),
 			[](FProperty* Property, void* Storage, uint32 Index) {
 				*Property->ContainerPtrToValuePtr<uint32>(Storage, Index) = 7;
@@ -1977,7 +1995,10 @@ namespace
 		ASSERT_TRUE(Dialog);
 		EXPECT_EQ(Dialog->Title, "Root Map Game Mode");
 		EXPECT_FALSE(Actions->CanExecuteAction(GameMode));
+		EXPECT_EQ(LevelToolkit.RequestSaveAs(), EAssetCommandResult::Unhandled);
 		EXPECT_EQ(LevelToolkit.RequestCloseLevel(), EAssetCommandResult::Unhandled);
+		EXPECT_FALSE(Toolkit->PrepareForExit());
+		EXPECT_EQ(Session.GetDialog(), Dialog);
 		Dialog->bCancelled = true;
 		Session.UpdatePanels();
 		EXPECT_FALSE(Session.GetDialog());
@@ -1985,7 +2006,7 @@ namespace
 		EXPECT_EQ(Host->GetEditorWorld(), World);
 	}
 
-	TEST_F(FLevelMapLifecycleTests, RenameBlocksLevelTransitionsUntilTheWorkspaceDismissesIt)
+	TEST_F(FLevelMapLifecycleTests, ComponentRenameUsesTreeFocusWithoutOpeningAWorkspaceDialog)
 	{
 		auto* Selection = Module->FindLevelEditor(*Editors)->GetMutableSelectionSet();
 		ASSERT_TRUE(Selection);
@@ -1998,18 +2019,29 @@ namespace
 		ASSERT_TRUE(Surface.SetContent(Session.PanelContent({LevelEditor::Workspace::RootKey, "Details"})));
 		Session.UpdatePanels();
 		Surface.Update();
-		ASSERT_TRUE(Surface.Dispatch({EMonaInput::KeyDown, {}, EKey::Tab}));
+		// F2 belongs to the component tree. Other header controls can precede it.
+		const FName Tree("DetailsComponents");
+		for (int Step = 0; Step < 16; ++Step)
+		{
+			ASSERT_TRUE(Surface.Dispatch({EMonaInput::KeyDown, {}, EKey::Tab}));
+			if (Surface.GetFocus() && Surface.GetFocus()->GetName() == Tree) break;
+		}
+		ASSERT_TRUE(Surface.GetFocus());
+		ASSERT_EQ(Surface.GetFocus()->GetName(), Tree);
 		ASSERT_TRUE(Surface.Dispatch({EMonaInput::KeyDown, {}, EKey::F2}));
 		Session.UpdatePanels();
-		auto Dialog = Session.GetDialog();
-		ASSERT_TRUE(Dialog);
-		EXPECT_EQ(Dialog->Title, "Rename Component");
-		EXPECT_EQ(LevelToolkit.RequestSaveAs(), EAssetCommandResult::Unhandled);
-		EXPECT_EQ(LevelToolkit.RequestCloseLevel(), EAssetCommandResult::Unhandled);
-		EXPECT_FALSE(Toolkit->PrepareForExit());
-		EXPECT_EQ(Session.GetDialog(), Dialog);
-		Dialog->bCancelled = true;
+		Surface.Update();
+		ASSERT_FALSE(Session.GetDialog());
+		auto Entry = std::dynamic_pointer_cast<MTextEntry>(Surface.GetFocus());
+		ASSERT_TRUE(Entry);
+		EXPECT_EQ(Entry->GetDraft(), Component->GetName());
+		ASSERT_TRUE(Surface.Dispatch({.Type = EMonaInput::Character, .Codepoint = 'X'}));
+		ASSERT_TRUE(Surface.Dispatch({EMonaInput::KeyDown, {}, EKey::Escape}));
 		Session.UpdatePanels();
+		Surface.Update();
+		ASSERT_TRUE(Surface.GetFocus());
+		EXPECT_EQ(Surface.GetFocus()->GetName(), Tree);
+		EXPECT_EQ(Component->GetName(), "Root");
 		EXPECT_FALSE(Session.GetDialog());
 		EXPECT_TRUE(Toolkit->PrepareForExit());
 		EXPECT_EQ(Host->GetEditorWorld(), World);
@@ -2572,11 +2604,19 @@ namespace
 			EXPECT_TRUE(EditorInstances.front()->GetEditingObjects().empty());
 			if (Index == 0)
 			{
+				MainFrame::FWorkspaceAssetMenus Menus;
+				Menus.Capture(*AssetEditorSubsystem);
+				ASSERT_EQ(Menus.Editors->Count, 1u);
 				ClosedToolkit = EditorInstances.front()->GetToolkit();
 				EXPECT_TRUE(EditorInstances.front()->CloseWindow(EAssetEditorCloseReason::AssetEditorHostClosed));
 				auto* Reopened = Module.GetOrCreateLevelEditor(*AssetEditorSubsystem);
 				ASSERT_NE(nullptr, Reopened);
 				EXPECT_NE(EditorInstances.front().Get(), Reopened);
+				EXPECT_FALSE(Menus.Editors->Query(0).bEnabled);
+				Menus.Editors->Select(0);
+				Menus.Capture(*AssetEditorSubsystem);
+				ASSERT_EQ(Menus.Editors->Count, 1u);
+				EXPECT_TRUE(Menus.Editors->Query(0).bEnabled);
 				EXPECT_EQ(1u, Durin::Testing::GetReflectedEditors(AssetEditorSubsystem).size());
 				Module.ReleaseLevelEditor(*AssetEditorSubsystem);
 				Host->PreExit();
@@ -2585,7 +2625,6 @@ namespace
 		EXPECT_EQ(nullptr, Hosts.front()->GetMainSceneViewport());
 		EXPECT_NE(nullptr, Hosts.back()->GetMainSceneViewport());
 		EXPECT_FALSE(ClosedToolkit->IsEditorOpen());
-		EXPECT_FALSE(ClosedToolkit->DrawToolkit(true));
 		EXPECT_FALSE(ClosedToolkit->SaveCurrent());
 		EXPECT_EQ(1u, Durin::Testing::GetReflectedEditors(Hosts.back()->GetEditorSubsystem<DAssetEditorSubsystem>()).size());
 	}

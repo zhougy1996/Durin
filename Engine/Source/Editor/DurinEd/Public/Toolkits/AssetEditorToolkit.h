@@ -8,8 +8,6 @@
 #include "AssetDefinition/AssetOpenTypes.h"
 #include "DObject/WeakObjectPtr.h"
 #include "DObject/StrongObjectPtr.h"
-#include "Toolkits/ToolkitUI.h"
-#include "Framework/TabManager.h"
 #include "Toolkits/IAssetEditorInstance.h"
 
 namespace Durin { class DPackage; class IObjectReplacementParticipant; }
@@ -36,7 +34,6 @@ namespace Durin
 		DURINED_API auto GetAssetEditorSubsystem() const -> DAssetEditorSubsystem*;
 		DURINED_API auto GetToolkitHost() const -> std::shared_ptr<IToolkitHost>;
 		DURINED_API auto GetToolkitMode() const -> EToolkitMode;
-		auto GetOpenLocation() const -> EAssetEditorOpenLocation { return OpenLocation; }
 		DURINED_API auto GetInstanceKey() const -> std::string_view;
 		DURINED_API auto GetWindowId() const -> std::string_view;
 		auto GetInstanceId() const -> std::string_view override { return GetWindowId(); }
@@ -65,9 +62,6 @@ namespace Durin
 		virtual auto OnResourceIdRemapped(std::string_view, std::string_view) -> void {}
 		virtual auto GetUndoDescription() const -> std::string { return {}; }
 		virtual auto GetRedoDescription() const -> std::string { return {}; }
-		virtual auto DrawFileMenu() -> void {}
-		virtual auto DrawEditMenu() -> void {}
-		virtual auto DrawWindowMenu() -> void {}
 		virtual auto ResetLayout() -> void = 0;
 		DURINED_API auto GetActiveAsset() const -> DObject*;
 		DURINED_API auto ActivateAsset(DObject& Asset) -> bool;
@@ -88,7 +82,6 @@ namespace Durin
 		DURINED_API auto IsActiveEditor() const -> bool;
 		virtual auto GetNativeHandle() const -> void* { return nullptr; }
 		virtual auto UsesNativeWindow() const -> bool { return false; }
-		DURINED_API auto DrawToolkit(bool bActive) -> bool;
 		virtual auto GetLayoutVersion() const -> uint32 { return 1; }
 		virtual auto GetLayoutName() const -> std::string_view { return GetToolkitId().GetValue(); }
 		DURINED_API auto GetLayoutProfileKey() const -> std::string;
@@ -113,7 +106,6 @@ namespace Durin
 		virtual auto FocusEditorView() -> void {}
 		virtual auto PostInitAssetEditor() -> void {}
 		virtual auto OnTickToolkit(bool) -> void {}
-		virtual auto OnDrawToolkit(bool) -> bool { return false; }
 		virtual auto OnOpenAsset(DObject&) -> bool { return true; }
 		virtual auto OnActivateAsset(DObject&) -> void {}
 		// Check close admission and settle active edits before querying confirmation policy.
@@ -127,9 +119,6 @@ namespace Durin
 		virtual auto OnSaveAsset(DObject&) -> bool { return false; }
 		virtual auto OnDiscardAsset(DObject&) -> bool { return false; }
 		virtual auto OnIsAssetDirty(const DObject&) const -> bool { return false; }
-		DURINED_API auto DrawAssetTabs(std::string_view RootKey,
-			const std::function<void(DObject&)>& DrawAsset,
-			const std::function<void(DObject&, bool)>& UpdateVisibility = {}) -> bool;
 		virtual auto OnCanUndo() const -> bool { return false; }
 		virtual auto OnCanRedo() const -> bool { return false; }
 		virtual auto OnUndo() -> bool { return false; }
@@ -160,11 +149,9 @@ namespace Durin
 		TStrongObjectPtr<DAssetEditor> OwningAssetEditor;
 		std::vector<TStrongObjectPtr<DObject>> EditingAssets;
 		FObjectKey ActiveAsset;
-		FTabManager Tabs;
 		TStrongObjectPtr<DObject> DefinitionProvider;
 		EAssetOpenMethod OpenMethod = EAssetOpenMethod::Edit;
 		EToolkitMode ToolkitMode = EToolkitMode::Standalone;
-		EAssetEditorOpenLocation OpenLocation = EAssetEditorOpenLocation::MainWindow;
 		TWeakObjectPtr<DAssetEditorSubsystem> AssetEditors;
 		std::weak_ptr<IToolkitHost> Host;
 		// Set after attachment. Identity comparison only, including during host destruction.
@@ -185,37 +172,5 @@ namespace Durin
 		bool bPrimary = true;
 		bool bInitialized = false;
 		bool bClosed = false;
-	};
-
-	// Common panel defaults are opt-in; graph-only editors allocate no default viewport.
-	class FBaseAssetToolkit : public FAssetEditorToolkit
-	{
-	public:
-		DURINED_API FBaseAssetToolkit();
-		DURINED_API ~FBaseAssetToolkit() override;
-		DURINED_API auto RegisterUIExtension(FToolkitUIExtension Extension) -> FToolkitUIRegistration;
-		DURINED_API auto InvokeCommand(std::string_view Id) -> bool;
-		DURINED_API auto CanInvokeCommand(std::string_view Id) const -> bool;
-		// Changes the current window. User layout actions persist panel preferences separately.
-		DURINED_API auto SetPanelOpen(std::string_view Id, bool bOpen) -> void;
-		DURINED_API auto IsPanelOpen(std::string_view Id) const -> bool;
-		DURINED_API auto ResetPanels() -> void;
-		DURINED_API auto DrawRegisteredUI() -> void;
-		DURINED_API auto DrawWindowMenu() -> void override;
-		// Inject a storage file for host/test isolation; otherwise uses project launch settings.
-		DURINED_API auto RestorePanelLayout(std::string FilePath = {}) -> bool;
-		// Existing ImGui configuration stores named templates, never per-window snapshot state.
-		DURINED_API auto RestoreDockLayout(std::string_view Slot, const FAssetEditorToolkitId& DockType,
-			uint32 Version, std::span<const std::string_view> Panels) -> void;
-		DURINED_API auto SaveDockLayout(std::string_view Slot, const FAssetEditorToolkitId& DockType,
-			uint32 Version, std::span<const std::string_view> Panels) -> void;
-	protected:
-		DURINED_API auto OnClose() -> void override;
-		DURINED_API auto PostInitAssetEditor() -> void override;
-		virtual auto CreateDefaultViewportPanel() -> std::optional<FToolkitPanelSpawner> { return {}; }
-		virtual auto CreateDefaultDetailsPanel() -> std::optional<FToolkitPanelSpawner> { return {}; }
-	private:
-		std::shared_ptr<FToolkitUIState> UI;
-		FToolkitUIRegistration DefaultPanels;
 	};
 }

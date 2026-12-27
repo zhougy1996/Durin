@@ -7,7 +7,7 @@
 #include "Misc/StringHelper.h"
 #include "PropertyEditor/FixedArrayProperty.h"
 #include "PropertyEditor/PropertyRotation.h"
-#include "PropertyEditor/PropertyView.h"
+#include "PropertyEditor/PropertyLabel.h"
 
 namespace Durin::PropertyEditor
 {

@@ -27,7 +27,7 @@ namespace Durin::LevelEditor
 			Form->AddChild(View->Field, {}, {.Padding = {12, 0, 12, 8}});
 		}
 		else Details->AddChild(std::make_shared<MWrappedLabel>(std::move(UnsavedMessage)));
-		View->Error = std::make_shared<MWrappedLabel>("", &FMonaStyles::Alert);
+		View->Error = std::make_shared<MWrappedLabel>("", &FMonaStyles::ErrorText);
 		Details->AddChild(View->Error, {}, {.Padding = {0, 4, 0, 0}});
 		Scroll->AddChild(Details);
 		Form->AddChild(Scroll, FMonaBoxSize::Fill(), {.Padding = {12, 0, 12, 8}});

@@ -23,7 +23,7 @@ namespace Durin::MainFrame
 				static_cast<float>(Display.GetView("UIScale").GetDouble(Settings.GetUIScale()))
 			);
 			Settings.SetColorTheme(Display.GetView("ColorTheme").GetString("Dark") == "Light"
-				? MonaImGui::EColorTheme::Light : MonaImGui::EColorTheme::Dark);
+				? EEditorColorTheme::Light : EEditorColorTheme::Dark);
 			Settings.SetWindowMaximized(Display.GetView("WindowMaximized").GetBool(true));
 			Settings.SetFrameRateLimit(static_cast<int32>(std::clamp<int64>(Display.GetView("FrameRateLimit").GetInt(0), 0, std::numeric_limits<int32>::max())));
 			Settings.SetVSyncEnabled(Display.GetView("VSyncEnabled").GetBool(true));
@@ -36,9 +36,7 @@ namespace Durin::MainFrame
 	auto ApplyAppearanceSettings(const FMainFrameSettings& Settings) -> void
 	{
 		const float Scale = Settings.GetUIScale();
-		FEditorStyle::Get().Publish(FEditorTheme::ForPreferences(Settings.GetColorTheme() == MonaImGui::EColorTheme::Light, Scale));
-		MonaImGui::SetColorTheme(Settings.GetColorTheme());
-		MonaImGui::SetGlobalUIScale(Scale);
+		FEditorStyle::Get().Publish(FEditorTheme::ForPreferences(Settings.GetColorTheme() == EEditorColorTheme::Light, Scale));
 	}
 
 	auto ApplyDisplaySettings(const FMainFrameSettings& Settings, DEngine* Engine) -> void
@@ -83,7 +81,7 @@ namespace Durin::MainFrame
 		Display.SetChildValue("WindowWidth", WindowWidth);
 		Display.SetChildValue("WindowHeight", WindowHeight);
 		Display.SetChildValue("UIScale", static_cast<double>(UIScale));
-		Display.SetChildValue("ColorTheme", ColorTheme == MonaImGui::EColorTheme::Light ? "Light" : "Dark");
+		Display.SetChildValue("ColorTheme", ColorTheme == EEditorColorTheme::Light ? "Light" : "Dark");
 		Display.SetChildValue("WindowMaximized", bWindowMaximized);
 		Display.SetChildValue("VSyncEnabled", bVSyncEnabled);
 		Display.SetChildValue("FrameRateLimit", FrameRateLimit);

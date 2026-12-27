@@ -4,7 +4,6 @@
 #include "DObject/Package.h"
 #include "Editor/EditorTransactionTestSupport.h"
 #include "Graph/MaterialEditingOperations.h"
-#include "Graph/MaterialEditorPreviewParameter.h"
 #include "Graph/MaterialExpressionParameters.h"
 #include "Graph/MaterialGraphCommands.h"
 #include "Graph/MaterialGraphEditInternals.h"
@@ -172,11 +171,7 @@ TEST(FMaterialGraphOperationsTests, TexturePropertyHistoryRetainsOriginalAcrossC
 		.Name = FName("Texture"), .Type = EMaterialParameterType::Texture,
 		.Value = FMaterialParameterValue::MakeTexture(Original)}, false));
 	Tests::FTestEditorTransactorOwner History;
-	FMaterialEditorPreviewParameters Parameters(Material.Get());
-	auto Preview = Parameters.Find(Id);
-	ASSERT_TRUE(Preview);
-	const auto Handle = PropertyEditor::MakePropertyHandle(Preview->GetEditTarget());
-	ASSERT_EQ(Handle->SetValue(FMaterialParameterValue::MakeTexture(Replacement).GetTexture()), PropertyEditor::FPropertyAccess::Success);
+	ASSERT_TRUE(MaterialEditing::SetParameterDefault(*Material, Id, FMaterialParameterValue::MakeTexture(Replacement)));
 	CollectGarbage(Durin::EObjectFlags::Standalone);
 	ASSERT_TRUE(WeakOriginal.IsValid());
 	ASSERT_TRUE(History->Undo());
@@ -776,48 +771,6 @@ TEST(FMaterialGraphOperationsTests, BusyHistoryAllowsAnUnrecordedGraphEdit)
 	const auto* Restored = FindExpression<DMaterialExpressionScalarConstant>(*Material, NodeId);
 	ASSERT_NE(Restored, nullptr);
 	EXPECT_FLOAT_EQ(Restored->Value, .75f);
-}
-
-TEST(FMaterialGraphOperationsTests, CanceledParameterGestureExitsBeforeReplacement)
-{
-	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
-	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
-	FMaterialParameterDefinition Definition;
-	Definition.Name = "GestureValue";
-	Definition.Type = EMaterialParameterType::Scalar;
-	Definition.Value = FMaterialParameterValue::MakeScalar(.25f);
-	const auto* CreatedParameter = MaterialEditing::CreateParameter(*Material, Definition, false);
-	ASSERT_NE(CreatedParameter, nullptr);
-	const auto ParameterId = CreatedParameter->Metadata.Id;
-	Tests::FTestEditorTransactorOwner Transactions;
-	FMaterialEditorPreviewParameters Parameters(Material.Get());
-	auto Preview = Parameters.Find(ParameterId);
-	ASSERT_TRUE(Preview);
-	PropertyEditor::FPropertyEditSession Edit;
-	ASSERT_TRUE(Edit.Begin(Durin::PropertyEditor::MakePropertyHandle(Preview->GetEditTarget()), true));
-	ASSERT_TRUE(Edit.Update(.75f));
-	ASSERT_TRUE(Edit.Cancel());
-	EXPECT_FLOAT_EQ(Material->FindParameterDefinition(ParameterId)->Value.GetScalar(), .75f);
-	ASSERT_TRUE(Transactions->Undo());
-	EXPECT_FLOAT_EQ(Material->FindParameterDefinition(ParameterId)->Value.GetScalar(), .25f);
-	ASSERT_TRUE(Edit.Begin(Durin::PropertyEditor::MakePropertyHandle(Preview->GetEditTarget()), true));
-	ASSERT_TRUE(Edit.Update(.5f));
-	ASSERT_TRUE(Edit.Commit());
-	ASSERT_TRUE(Transactions->Undo());
-	EXPECT_FLOAT_EQ(Material->FindParameterDefinition(ParameterId)->Value.GetScalar(), .25f);
-
-	// Let the control unwind its canceled gesture before opening independent history.
-	Parameters.RegenerateArrays();
-	Preview = Parameters.Find(ParameterId);
-	ASSERT_TRUE(Preview);
-	ASSERT_TRUE(Edit.Begin(Durin::PropertyEditor::MakePropertyHandle(Preview->GetEditTarget()), true));
-	ASSERT_TRUE(Edit.Update(.9f));
-	Transactions->Cancel();
-	EXPECT_FALSE(Edit.Commit());
-	ASSERT_EQ(Transactions->Begin("test", "Replacement"), 0);
-	EXPECT_TRUE(Transactions->IsActive());
-	EXPECT_FLOAT_EQ(Material->FindParameterDefinition(ParameterId)->Value.GetScalar(), .25f);
-	ASSERT_EQ(Transactions->End(), 1);
 }
 
 TEST(FMaterialGraphOperationsTests, StandaloneGraphEditsAndNestedScopesUseAvailableHistory)

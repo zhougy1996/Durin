@@ -8,10 +8,6 @@
 #include "CoreGlobals.h"
 #include "HAL/PlatformLTS.h"
 #include "Misc/StringConvert.h"
-#include "MonaCoreGlobals.h"
-#include "MonaGlobals.h"
-#include "MonaUIBackend.h"
-#include "MonaTestFixtures.h"
 #include "MonaSettings.h"
 #include "Rendering/MonaRHIRenderer.h"
 #include "MonaViewportTestAccess.h"
@@ -28,6 +24,8 @@
 #include "Widgets/MSplitter.h"
 #include "Widgets/MTableView.h"
 #include "Widgets/MTreeExpander.h"
+#include "Widgets/MTreeRow.h"
+#include "Widgets/MTreeSelection.h"
 #include "Widgets/MViewport.h"
 #include "Widgets/MWindow.h"
 #include "Widgets/MonaWidgetRoot.h"
@@ -439,6 +437,10 @@ TEST(FMonaControls, EllipsisUsesAllocatedWidthAndReplacesEqualWidthText)
 		ASSERT_TRUE(Reference.SetSurface({256, 32}, Scale));
 		ASSERT_TRUE(Reference.SetContent(std::make_shared<MLabel>("置位…", Style)));
 		EXPECT_EQ(LineMask(*Reference.Update())->Pixels, LineMask(*Next)->Pixels);
+		Label->SetMiddleEllipsis(true);
+		ASSERT_TRUE(Reference.SetContent(std::make_shared<MLabel>("置…位", Style)));
+		EXPECT_EQ(LineMask(*Reference.Update())->Pixels, LineMask(*Root.Update())->Pixels);
+		EXPECT_EQ(Label->GetCachedDesiredSize(), Full);
 		ASSERT_TRUE(Root.SetSurface({256, 32}, Scale));
 		EXPECT_EQ(Root.Update()->front().Text->Size, Full);
 		ASSERT_TRUE(Root.SetSurface({2, 32}, Scale));
@@ -954,6 +956,171 @@ TEST(FMonaControls, MixedScriptLayoutDrivesPaintAndInvalidation)
 }
 #endif
 
+TEST(FMonaControls, TreeRowSearchPaintFollowsClustersAndClearsOnQueryChange)
+{
+	using namespace Durin;
+	auto Tree = std::make_shared<MTreeView>(MTreeRow::RegularHeight,
+		FMonaTreeItemsSource::Create(std::array{FMonaTreeItemsSource::FItem{{1}, {}}}),
+		[](FMonaListItemId, std::shared_ptr<MWidget>) {
+			auto Row = std::make_shared<MTreeRow>();
+			Row->BuildRow({});
+			Row->SetItem({}, "Box位置BOX", "Camera");
+			return Row;
+		});
+	FMonaWidgetRoot Root;
+	ASSERT_TRUE(Root.SetSurface({480, 80}, 1));
+	ASSERT_TRUE(Root.SetContent(Tree));
+	const auto Count = Root.Update()->size();
+	auto Row = std::static_pointer_cast<MTreeRow>(Tree->GetVisibleRow(FMonaListItemId{1}));
+	ASSERT_TRUE(Row);
+	Row->SetHighlightText("box");
+	EXPECT_EQ(Root.Update()->size(), Count + 2);
+	Row->SetHighlightText("位置");
+	EXPECT_EQ(Root.Update()->size(), Count + 1);
+	Row->SetHighlightText("CAM");
+	EXPECT_EQ(Root.Update()->size(), Count + 1);
+	Row->SetHighlightText("");
+	EXPECT_EQ(Root.Update()->size(), Count);
+}
+
+TEST(FMonaControls, HierarchyRowsDeferModifiedClicksAndResolveCurrentMenuTargets)
+{
+	using namespace Durin;
+	using FId = FMonaListItemId;
+	using EGesture = FMonaTreeSelection::EGesture;
+	std::vector<FMonaTreeItemsSource::FItem> Nodes{{{4}, {}}, {{8}, {}}, {{2}, {}}};
+	FId Context;
+	auto Tree = std::make_shared<MTreeView>(MTreeRow::RegularHeight, FMonaTreeItemsSource::Create(Nodes),
+		[&](FId Id, std::shared_ptr<MWidget> Recycled) {
+			auto Row = std::static_pointer_cast<MTreeRow>(Recycled);
+			if (!Row)
+			{
+				Row = std::make_shared<MTreeRow>();
+				Row->BuildRow([&](FId Current, FVector2f) { Context = Current; });
+			}
+			Row->SetItem({}, std::to_string(Id.Value));
+			return Row;
+		});
+	std::vector<EGesture> Seen;
+	ASSERT_TRUE(FMonaTreeSelection::Bind(*Tree, [&](EGesture Gesture, FId) {
+		Seen.push_back(Gesture);
+		return true;
+	}));
+	FMonaWidgetRoot Root;
+	ASSERT_TRUE(Root.SetSurface({240, 160}, 1));
+	ASSERT_TRUE(Root.SetContent(Tree));
+	Root.Update();
+	const auto Range = FMonaTreeSelection::Range(*Tree->GetItemsSource(), {2}, {4});
+	ASSERT_EQ(Range.size(), 3u);
+	EXPECT_EQ(Range[1].Value, 8u);
+	const FVector2f Point{120, 12};
+	ASSERT_TRUE(Root.Dispatch({.Type = EMonaInput::Down, .Position = Point, .Mods = EKeyModFlags::Control}));
+	EXPECT_TRUE(Seen.empty());
+	Root.Dispatch({EMonaInput::Move, {120, 60}});
+	Root.Dispatch({EMonaInput::Up, Point});
+	EXPECT_TRUE(Seen.empty());
+	ASSERT_TRUE(Root.Dispatch({.Type = EMonaInput::Down, .Position = Point, .Mods = EKeyModFlags::Control | EKeyModFlags::Shift}));
+	Root.Dispatch({EMonaInput::Up, Point});
+	ASSERT_EQ(Seen, std::vector{EGesture::AddRange});
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::ContextMenu, Point}));
+	EXPECT_EQ(Context.Value, 4u);
+	Nodes.front().Id = {10};
+	ASSERT_TRUE(Tree->RefreshTree(FMonaTreeItemsSource::Create(Nodes)));
+	Root.Update();
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::ContextMenu, Point}));
+	EXPECT_EQ(Context.Value, 10u);
+	EXPECT_EQ(Seen.size(), 1u);
+}
+
+TEST(FMonaControls, TreeMenuShowsOneHoveredOrPressedRowOnAStableSurface)
+{
+	using namespace Durin;
+	FMonaStyles Styles;
+	Styles.Tool.Frame.Background = Styles.Tool.Frame.Disabled = FMonaBrush::Solid(0);
+	Styles.Tool.Frame.Hovered = Styles.Border.Hovered;
+	auto Layer = std::make_shared<MModalLayer>();
+	auto Host = std::make_shared<MOverlay>();
+	auto Restore = MButton::Create("Scene", [] {});
+	Host->AddChild(Restore);
+	Host->AddChild(Layer, 1);
+	FMonaWidgetRoot Root;
+	Root.SetStyleSet(FMonaStyleSet::Create(Styles));
+	ASSERT_TRUE(Root.SetSurface({400, 300}, 1));
+	ASSERT_TRUE(Root.SetContent(Host));
+	Root.Update();
+	auto Menu = std::make_shared<MTreeMenu>();
+	auto Copy = Menu->MakeEntry("Copy", [] {});
+	auto Paste = Menu->MakeEntry("Paste", [] {}, false);
+	int Clicks = 0;
+	auto Duplicate = Menu->MakeEntry("Duplicate", [&] { ++Clicks; });
+	for (auto Row : {Copy, Paste, Duplicate}) Menu->AddChild(Row);
+	Menu->Open(Layer, Restore, Restore, {30, 30});
+	Root.Update();
+	auto Count = [&](uint32 Tint) {
+		return std::ranges::count_if(*Root.Update(), [Tint](const auto& Element) {
+			return !Element.Text && Element.Color == Tint;
+		});
+	};
+	auto Center = [](const auto& Row) {
+		const auto Bounds = Row->GetArrangedGeometry().Bounds;
+		return (Bounds.Min + Bounds.Max) * .5f;
+	};
+	const auto Point = Center(Duplicate);
+	Root.Dispatch({EMonaInput::Move, Point});
+	EXPECT_EQ(Count(Styles.Border.Background.Tint), 1);
+	EXPECT_EQ(Count(Styles.Border.Hovered.Tint), 0);
+	EXPECT_EQ(Count(Styles.Tool.Frame.Focus.Tint), 0);
+	EXPECT_EQ(Count(Styles.Menu.Option.Highlight.Tint), 1);
+	Root.Dispatch({EMonaInput::Down, Point});
+	EXPECT_EQ(Count(Styles.Menu.Option.Frame.Pressed.Tint), 1);
+	EXPECT_EQ(Count(Styles.Menu.Option.Highlight.Tint), 0);
+	Root.Dispatch({EMonaInput::Move, Center(Copy)});
+	EXPECT_EQ(Count(Styles.Menu.Option.Frame.Pressed.Tint), 0);
+	Root.Dispatch({EMonaInput::Up, Center(Copy)});
+	EXPECT_EQ(Clicks, 0);
+	Root.Dispatch({EMonaInput::Move, Center(Paste)});
+	EXPECT_EQ(Count(Styles.Menu.Option.Highlight.Tint), 0);
+	Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Up});
+	EXPECT_EQ(Root.GetFocus(), Copy);
+	EXPECT_EQ(Count(Styles.Tool.Frame.Focus.Tint), 1);
+	Root.Dispatch({EMonaInput::Move, Point});
+	EXPECT_EQ(Count(Styles.Tool.Frame.Focus.Tint), 0);
+	EXPECT_EQ(Count(Styles.Menu.Option.Highlight.Tint), 1);
+	Root.Dispatch({EMonaInput::Down, Point});
+	Root.Dispatch({EMonaInput::Up, Point});
+	EXPECT_EQ(Clicks, 1);
+	EXPECT_TRUE(Layer->IsCollapsed());
+}
+
+TEST(FMonaControls, TreeMenuSkipsDisabledCommandsAndRestoresFocus)
+{
+	using namespace Durin;
+	auto Layer = std::make_shared<MModalLayer>();
+	auto Host = std::make_shared<MOverlay>();
+	auto Restore = MButton::Create("Tree", [] {});
+	Host->AddChild(Restore);
+	Host->AddChild(Layer, 1);
+	FMonaWidgetRoot Root;
+	ASSERT_TRUE(Root.SetSurface({300, 240}, 1));
+	ASSERT_TRUE(Root.SetContent(Host));
+	Root.Update();
+	auto Menu = std::make_shared<MTreeMenu>();
+	auto First = Menu->MakeEntry("Copy", [] {});
+	auto Last = Menu->MakeEntry("Rename", [] {});
+	Menu->AddChild(First);
+	Menu->AddChild(Menu->MakeEntry("Paste", [] {}, false));
+	Menu->AddChild(Last);
+	Menu->Open(Layer, Restore, Restore, {280, 220});
+	Root.Update();
+	EXPECT_EQ(Root.GetFocus(), First);
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Down}));
+	EXPECT_EQ(Root.GetFocus(), Last);
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Escape}));
+	Root.Update();
+	EXPECT_TRUE(Layer->IsCollapsed());
+	EXPECT_EQ(Root.GetFocus(), Restore);
+}
+
 TEST(FMonaControls, TreeExpanderUsesTheBoundColumnRowAndTracksReparenting)
 {
 	using namespace Durin;
@@ -1202,6 +1369,18 @@ TEST(FMonaControls, HeaderSortIsOwnerControlledAndManualWidthTracksThePointer)
 	ASSERT_TRUE(Root.Dispatch({EMonaInput::Up, {129, 10}}));
 	EXPECT_EQ(Header->GetColumns()[0].Width, 130);
 	EXPECT_EQ(Requests.size(), 2u);
+	// A trailing manual column grows to the left and preserves the fill minimum.
+	ASSERT_TRUE(Header->SetColumns({{"Detail", "Detail", ESize::Fill, 1, true, ESort::None, {}, 120},
+		{"Name", "Name", ESize::Manual, 90, true, ESort::Ascending, {}, 60}}));
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::Down, {162, 10}}));
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::Move, {142, 10}}));
+	EXPECT_EQ(Header->GetColumns()[1].Width, 110);
+	Root.LoseCapture();
+	EXPECT_EQ(Header->GetColumns()[1].Width, 90);
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::Down, {162, 10}}));
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::Up, {20, 10}}));
+	EXPECT_EQ(Header->GetColumns()[1].Width, 130);
+	EXPECT_FALSE(Header->SetColumnWidth("Name", 59));
 	ASSERT_TRUE(Header->SetColumns({{"Detail", "Detail"}}));
 	EXPECT_EQ(Header->GetSortMode(), ESort::None);
 	EXPECT_TRUE(Header->GetSortedColumn().IsNone());
@@ -2787,6 +2966,29 @@ TEST(FMonaControls, InteractionDisablingCancelsNumericDragAndDraft)
 	EXPECT_EQ(Events.size(), 3u);
 }
 
+TEST(FMonaControls, ComboCanReserveItsWidestOptionAcrossSelectionChanges)
+{
+	using namespace Durin;
+	FMonaWidgetRoot Root;
+	auto Combo = MComboBox::Create("Type", {"All", "Very long category"}, {});
+	Combo->SetSelection(0);
+	Root.SetSurface({480, 60}, 1);
+	ASSERT_TRUE(Root.SetContent(Combo));
+	Root.Update();
+	const float Short = Combo->GetCachedDesiredSize().x;
+	Combo->SetFitOptions(true);
+	Root.Update();
+	const float Reserved = Combo->GetCachedDesiredSize().x;
+	EXPECT_GT(Reserved, Short);
+	Combo->SetSelection(1);
+	Root.Update();
+	EXPECT_EQ(Combo->GetCachedDesiredSize().x, Reserved);
+	Combo->SetFitOptions(false);
+	Combo->SetSelection(0);
+	Root.Update();
+	EXPECT_EQ(Combo->GetCachedDesiredSize().x, Short);
+}
+
 TEST(FMonaControls, CheckBoxAndComboBoxSeparateNavigationFromPublication)
 {
 	using namespace Durin;
@@ -3953,32 +4155,6 @@ TEST(FMonaControls, NumericChangesHaveOneTerminalEvent)
 	EXPECT_EQ(Drag->GetValue(), 6);
 }
 
-TEST(FMonaWindowTests, ImmediateCallbackKeepsStateAndCanClearItself)
-{
-	auto Window = std::make_shared<Durin::MWindow>();
-	auto Content = std::make_shared<Durin::MWidget>();
-	int Calls = 0;
-	ASSERT_TRUE(Window->SetImmediateDrawCallback([&, Count = 0]() mutable {
-		if (++Count == 2) Window->SetImmediateDrawCallback({});
-		Calls = Count;
-	}));
-	Durin::FMonaWidgetRoot Root;
-	EXPECT_FALSE(Root.SetContent(Window));
-	EXPECT_FALSE(Window->SetContent(Content));
-	Window->DrawImmediate();
-	Window->DrawImmediate();
-	Window->DrawImmediate();
-	EXPECT_EQ(Calls, 2);
-	ASSERT_TRUE(Window->SetContent(Content));
-	EXPECT_FALSE(Window->SetImmediateDrawCallback([] {}));
-	EXPECT_EQ(Content->GetParent(), Window);
-	ASSERT_TRUE(Window->SetContent(nullptr));
-	ASSERT_TRUE(Root.SetContent(Window));
-	EXPECT_FALSE(Window->SetImmediateDrawCallback([] {}));
-	ASSERT_TRUE(Root.SetContent(nullptr));
-	EXPECT_TRUE(Window->SetImmediateDrawCallback([] {}));
-}
-
 TEST(FMonaWindowTests, ReplacementDetachesOldTreeAndPreservesWindowLookup)
 {
 	using namespace Durin;
@@ -4052,48 +4228,6 @@ namespace
 		uint32 SubmittedCount = 0;
 		Durin::FVector2f LastDesiredSize = {};
 		mutable std::vector<std::string> Events;
-	};
-
-	class FTestUIBackend final : public Durin::Mona::IMonaUIBackend
-	{
-	public:
-		auto Initialize() -> void override {}
-		auto Shutdown() -> void override {}
-		auto NewFrame() -> void override { ++NewFrameCount; }
-		auto Render() -> void override { ++RenderCount; }
-		auto GetFramebufferScale() const -> Durin::FVector2f override { return FramebufferScale; }
-
-		auto RegisterTexture(const Durin::FTextureRHIRef& Texture) -> void override
-		{
-			Registered.emplace_back(Texture.GetReference());
-		}
-
-		auto UnregisterTexture(const Durin::FTextureRHIRef& Texture) -> void override
-		{
-			Unregistered.emplace_back(Texture.GetReference());
-		}
-
-		auto IsTextureRegistered(const Durin::FRHITexture* Texture) -> bool override
-		{
-			return std::ranges::find(Registered, Texture) != Registered.end()
-				&& std::ranges::find(Unregistered, Texture) == Unregistered.end();
-		}
-
-		auto DrawImage(const Durin::FRHITexture* Texture, const Durin::FVector2f& Size) -> bool override
-		{
-			Drawn.emplace_back(Texture);
-			LastDrawSize = Size;
-			return bDrawSucceeds;
-		}
-
-		std::vector<const Durin::FRHITexture*> Registered;
-		std::vector<const Durin::FRHITexture*> Unregistered;
-		std::vector<const Durin::FRHITexture*> Drawn;
-		Durin::FVector2f LastDrawSize = {};
-		Durin::FVector2f FramebufferScale = {1.0f, 1.0f};
-		bool bDrawSucceeds = true;
-		uint32 NewFrameCount = 0;
-		uint32 RenderCount = 0;
 	};
 
 }
@@ -4401,24 +4535,6 @@ TEST(FViewportPresentationTests, SceneOutputRequiresMatchingGenerationAndPresent
 	// A replacement producer has no receipt, even when it reuses the same texture.
 	FViewportOutputReceipt Replacement;
 	EXPECT_FALSE(Replacement.IsPresented(17, Primary.GetReference()));
-}
-
-TEST(FViewportDisplaySourceTests, BackendAbsentFramesAreNoOpsAndInstalledFramesForwardOnce)
-{
-	ASSERT_EQ(Durin::Mona::GetActiveUIBackend(), nullptr);
-	Durin::Mona::NewFrame();
-	Durin::Mona::Render();
-
-	FTestUIBackend Backend;
-	{
-		Durin::Tests::FScopedActiveUIBackend BackendScope(Backend);
-		Durin::Mona::NewFrame();
-		Durin::Mona::Render();
-	}
-
-	EXPECT_EQ(Backend.NewFrameCount, 1u);
-	EXPECT_EQ(Backend.RenderCount, 1u);
-	EXPECT_EQ(Durin::Mona::GetActiveUIBackend(), nullptr);
 }
 
 TEST(FViewportDisplaySourceTests, AppliesGlobalPresentationOverrideWithoutReportingRequestedModeAsActual)
@@ -5226,40 +5342,6 @@ TEST(FMonaSurfaceTests, DesktopDragTransfersPathsWithoutMovingNativeFocus)
 	Right->OnLeave = {};
 	EXPECT_EQ(Interrupted->Results, (std::vector{EMonaDropResult::Cancelled}));
 	EXPECT_FALSE(App.IsDragDropping());
-	auto Immediate = std::make_shared<MWindow>();
-	auto Native = std::make_shared<FWindow>();
-	Native->X = 200;
-	Immediate->SetNativeWindow(Native);
-	ASSERT_TRUE(Immediate->SetImmediateDrawCallback([] {}));
-	App.AddWindow(Immediate, false);
-	Input->OnWindowFocus(Native, true);
-	struct FSourceHandler final : Mona::FMonaEventHandler
-	{
-		int Releases = 0;
-		auto OnMouseUp(const std::shared_ptr<FGenericWindow>&, EMouseButton, FVector2d) -> bool override
-		{
-			++Releases;
-			return true;
-		}
-	};
-	auto Observer = std::make_unique<FSourceHandler>();
-	auto* SourceHandler = Observer.get();
-	App.SetMonaEventHandler(std::move(Observer));
-	auto External = std::make_shared<FOperation>();
-	App.OfferExternalDrag(External);
-	Input->OnMouseMove(Native, {-180, 20});
-	EXPECT_TRUE(App.IsDragDropping());
-	Input->OnMouseUp(Native, EMouseButton::Left, {-180, 20});
-	EXPECT_EQ(External->Results, (std::vector{EMonaDropResult::Accepted}));
-	EXPECT_EQ(App.GetFocusedWindow(), Native);
-	auto Cancel = std::make_shared<FOperation>();
-	App.OfferExternalDrag(Cancel);
-	Input->OnMouseMove(Native, {-180, 20});
-	Input->OnKeyDown(Native, EKey::Escape, EKeyModFlags::None, false);
-	Input->OnMouseUp(Native, EMouseButton::Left, {-180, 20});
-	EXPECT_EQ(Cancel->Results, (std::vector{EMonaDropResult::Cancelled}));
-	EXPECT_EQ(SourceHandler->Releases, 2);
-	Input->OnWindowFocus(A, true);
 	for (int Cause = 0; Cause < 4; ++Cause)
 	{
 		auto Cancelled = Begin();
@@ -5276,7 +5358,7 @@ TEST(FMonaSurfaceTests, DesktopDragTransfersPathsWithoutMovingNativeFocus)
 	}
 	EXPECT_EQ(Left->Enters, Left->Leaves);
 	EXPECT_EQ(Right->Enters, Right->Leaves);
-	EXPECT_EQ(Right->Drops, 2);
+	EXPECT_EQ(Right->Drops, 1);
 	EXPECT_EQ(Left->Drops, 0);
 }
 
@@ -5312,9 +5394,6 @@ TEST(FMonaSurfaceTests, HiddenStartupAttachmentRejectsOwnedTargetsAndRollsBackVi
 	Native->bVisible = true;
 	EXPECT_FALSE(App.AttachNativeSurface(Window, nullptr));
 	Native->bVisible = false;
-	ASSERT_TRUE(Window->SetImmediateDrawCallback([] {}));
-	EXPECT_FALSE(App.AttachNativeSurface(Window, nullptr));
-	ASSERT_TRUE(Window->SetImmediateDrawCallback({}));
 	Mona::FMonaViewportTestAccess::Register(Renderer, *Window, MakeRefCount<FTestPresentationViewport>());
 	EXPECT_FALSE(App.AttachNativeSurface(Window, nullptr));
 	Renderer.OnWindowDestroyed(Window);
@@ -5324,7 +5403,6 @@ TEST(FMonaSurfaceTests, HiddenStartupAttachmentRejectsOwnedTargetsAndRollsBackVi
 	EXPECT_FALSE(Window->IsRetainedSurface());
 	EXPECT_FALSE(Renderer.HasViewport(*Window));
 	EXPECT_EQ(App.FindWindowByPlatformWindow(Native), Window);
-	EXPECT_TRUE(Window->SetImmediateDrawCallback([] {}));
 }
 
 TEST(FMonaSurfaceTests, RoutesOnlyToOwnerAndDropsStaleAndClosedFrames)
@@ -5370,7 +5448,7 @@ TEST(FMonaSurfaceTests, RoutesOnlyToOwnerAndDropsStaleAndClosedFrames)
 			return {.bHandled = true};
 		}
 	};
-	struct FObserver final : Mona::FMonaEventHandler
+	struct FObserver final : Mona::FMonaGameEventHandler
 	{
 		int Down = 0, Up = 0;
 		int Characters = 0, Releases = 0;
@@ -5412,9 +5490,6 @@ TEST(FMonaSurfaceTests, RoutesOnlyToOwnerAndDropsStaleAndClosedFrames)
 	auto Game = std::make_unique<FObserver>();
 	auto* Gameplay = Game.get();
 	App.SetGameEventHandler(std::move(Game));
-	auto UI = std::make_unique<FObserver>();
-	auto* Immediate = UI.get();
-	App.SetMonaEventHandler(std::move(UI));
 
 	struct FVisibleWindow final : FTestClientAreaWindow
 	{
@@ -5442,20 +5517,14 @@ TEST(FMonaSurfaceTests, RoutesOnlyToOwnerAndDropsStaleAndClosedFrames)
 	FMonaStyles Palette;
 	Palette.Label.Text.Foreground = 0xff020304;
 	ASSERT_TRUE(App.SetSurfaceStyleSet(Window, FMonaStyleSet::Create(Palette)));
-	EXPECT_FALSE(Window->SetImmediateDrawCallback([] {}));
-	EXPECT_FALSE(Mona::GetActiveUIBackend());
-	int Draws = 0;
-	auto Legacy = std::make_shared<MWindow>();
-	Legacy->SetNativeWindow(std::make_shared<FTestClientAreaWindow>());
-	ASSERT_TRUE(Legacy->SetImmediateDrawCallback([&] { ++Draws; }));
-	App.AddWindow(Legacy, false);
+	auto OtherWindow = std::make_shared<MWindow>();
+	OtherWindow->SetNativeWindow(std::make_shared<FTestClientAreaWindow>());
+	App.AddWindow(OtherWindow, false);
 	auto Direct = std::make_shared<MWindow>();
 	Direct->SetNativeWindow(std::make_shared<FTestClientAreaWindow>());
 	App.AddWindow(Direct, false);
 	EXPECT_FALSE(App.AddNativeWindow(Direct, nullptr, false));
 	App.PrepareSurfaces();
-	App.DrawWindows();
-	EXPECT_EQ(Draws, 1);
 	App.SubmitSurfaces();
 	App.SubmitSurfaces();
 	EXPECT_EQ(Submits, 1);
@@ -5493,22 +5562,19 @@ TEST(FMonaSurfaceTests, RoutesOnlyToOwnerAndDropsStaleAndClosedFrames)
 	EXPECT_EQ(Probe->Losses, 0);
 	EXPECT_EQ(Gameplay->Down, 0);
 	EXPECT_EQ(Gameplay->Up, 1);
-	EXPECT_EQ(Immediate->Down + Immediate->Up, 0);
-	Handler->OnMouseDown(Legacy->GetNativeWindow(), EMouseButton::Left, {10, 10});
-	EXPECT_EQ(Immediate->Down, 1);
+	Handler->OnMouseDown(OtherWindow->GetNativeWindow(), EMouseButton::Left, {10, 10});
+	EXPECT_EQ(Gameplay->Down, 1);
 	EXPECT_EQ(Probe->Begins, 1);
 	Handler->OnMouseDown(Native, EMouseButton::Left, {10, 10});
 	EXPECT_TRUE(Handler->OnKeyChar(Native, 0x1f680));
 	EXPECT_TRUE(Handler->OnKeyChar(Native, 0xd800));
 	EXPECT_EQ(Probe->Characters, (std::vector<uint32>{0x1f680}));
-	EXPECT_EQ(Immediate->Characters + Gameplay->Characters, 0);
-	EXPECT_TRUE(Handler->OnKeyChar(Legacy->GetNativeWindow(), 'a'));
 	EXPECT_EQ(Gameplay->Characters, 0);
-	EXPECT_EQ(Immediate->Characters, 0);
+	EXPECT_TRUE(Handler->OnKeyChar(OtherWindow->GetNativeWindow(), 'a'));
+	EXPECT_EQ(Gameplay->Characters, 0);
 	Handler->OnKeyDown(Native, EKey::Escape, EKeyModFlags::Control, true);
 	Handler->OnKeyUp(Native, EKey::Escape, EKeyModFlags::None);
 	EXPECT_EQ(Gameplay->Releases, 1);
-	EXPECT_EQ(Immediate->Releases, 0);
 	Handler->OnMouseCaptureLost(Native);
 	EXPECT_EQ(Probe->Escapes, 1);
 	EXPECT_EQ(Probe->Losses, 0);
@@ -5518,13 +5584,12 @@ TEST(FMonaSurfaceTests, RoutesOnlyToOwnerAndDropsStaleAndClosedFrames)
 	EXPECT_EQ(Probe->Losses, 1);
 	Handler->OnMouseDown(Native, EMouseButton::Left, {10, 10});
 	Probe->OnLoss = [&] { Handler->OnWindowFocus(Direct->GetNativeWindow(), true); };
-	Handler->OnWindowFocus(Legacy->GetNativeWindow(), true);
+	Handler->OnWindowFocus(OtherWindow->GetNativeWindow(), true);
 	EXPECT_EQ(App.GetFocusedWindow(), Direct->GetNativeWindow());
 	EXPECT_EQ(App.GetActiveTopLevelWindow(), Direct);
 	EXPECT_FALSE(App.GetPointerCaptureWindow());
 	EXPECT_TRUE(Handler->OnKeyChar(Direct->GetNativeWindow(), 'a'));
 	EXPECT_EQ(Gameplay->Characters, 1);
-	EXPECT_EQ(Immediate->Characters, 0);
 	Direct->GetNativeWindow()->SetCursorMode(ECursorMode::Captured);
 	EXPECT_EQ(App.GetPointerCaptureWindow(), Direct->GetNativeWindow());
 	Direct->GetNativeWindow()->SetCursorMode(ECursorMode::Free);
@@ -7400,148 +7465,47 @@ TEST(FMonaSurfaceTests, CachedImageRenewsDemandAndRetainsOnlySubmittedTextures)
 	EXPECT_TRUE(Prepare().BatchData.Batches.empty());
 }
 
-TEST(FViewportDisplaySourceTests, PublishesSizeBeforeReadingTextureAndDoesNotRetainSource)
+TEST(FViewportDisplaySourceTests, RebindingAndDensityChangesUseTheCurrentRetainedSource)
 {
-	Durin::MViewport Widget;
-	Widget.SetDesiredSize({123.25f, 456.5f});
-	Widget.DrawImmediate();
-	EXPECT_FALSE(Widget.WasTextureDrawn());
+	using namespace Durin;
+	FMonaWidgetRoot Root;
+	auto View = std::make_shared<MViewport>();
+	auto A = std::make_shared<FTestDisplaySource>();
+	auto B = std::make_shared<FTestDisplaySource>();
+	A->Texture = new FTestTexture();
+	B->Texture = new FTestTexture();
+	const FVector2f Logical{320, 180};
+	View->SetDesiredSize(Logical);
+	View->SetDisplaySource(A);
+	ASSERT_TRUE(Root.SetSurface(Logical, 1));
+	ASSERT_TRUE(Root.SetContent(View));
+	auto Prepare = [&](FVector2f Pixels) {
+		return Mona::FMonaElementBatcher::AddElements(*Root.Update(), Logical, Pixels);
+	};
+	auto First = Prepare({640, 360});
+	ASSERT_EQ(First.BatchData.Batches.size(), 1u);
+	EXPECT_EQ(A->Events, (std::vector<std::string>{"prepare", "get"}));
+	EXPECT_EQ(A->LastDesiredSize, FVector2f(640, 360));
+	auto Snapshot = Root.GetSnapshot();
+	Prepare({480, 360});
+	EXPECT_EQ(Root.GetSnapshot(), Snapshot);
+	EXPECT_EQ(A->LastDesiredSize, FVector2f(480, 360));
+	EXPECT_EQ(A->SubmittedCount, 2u);
 
-	auto Source = std::make_shared<FTestDisplaySource>();
-	Widget.SetDisplaySource(Source);
-	EXPECT_EQ(Widget.GetDisplaySource(), Source);
-	Widget.DrawImmediate();
-	EXPECT_EQ(Source->Events, (std::vector<std::string>{"prepare", "get"}));
-	EXPECT_EQ(Source->LastDesiredSize, Durin::FVector2f(123.25f, 456.5f));
-	EXPECT_FALSE(Widget.WasTextureDrawn());
-
-	Source.reset();
-	EXPECT_EQ(Widget.GetDisplaySource(), nullptr);
-	Widget.DrawImmediate();
-	EXPECT_FALSE(Widget.WasTextureDrawn());
-}
-
-TEST(FViewportDisplaySourceTests, UsesCurrentWindowPixelDensityWithoutChangingLayoutSize)
-{
-	FTestUIBackend Backend;
-	Durin::Tests::FScopedActiveUIBackend BackendScope(Backend);
-	auto Source = std::make_shared<FTestDisplaySource>();
-	Source->Texture = new FTestTexture();
-	Durin::MViewport Widget;
-	Widget.SetDesiredSize({320.25f, 180.5f});
-	Widget.SetDisplaySource(Source);
-
-	Backend.FramebufferScale = {2.0f, 2.0f};
-	Widget.DrawImmediate();
-	EXPECT_EQ(Source->LastDesiredSize, Durin::FVector2f(640.5f, 361.0f));
-	EXPECT_EQ(Backend.LastDrawSize, Durin::FVector2f(320.25f, 180.5f));
-	EXPECT_EQ(Widget.GetDesiredSize(), Backend.LastDrawSize);
-
-	// Moving the panel to another window must update the producer without a layout resize.
-	Backend.FramebufferScale = {1.0f, 1.0f};
-	Widget.DrawImmediate();
-	EXPECT_EQ(Source->LastDesiredSize, Durin::FVector2f(320.25f, 180.5f));
-	EXPECT_EQ(Backend.LastDrawSize, Widget.GetDesiredSize());
-
-	Backend.FramebufferScale = {1.5f, 2.0f};
-	Widget.DrawImmediate();
-	EXPECT_EQ(Source->LastDesiredSize, Durin::FVector2f(480.375f, 361.0f));
-	EXPECT_EQ(Backend.LastDrawSize, Widget.GetDesiredSize());
-	EXPECT_EQ(Backend.Registered.size(), 1u);
-}
-
-TEST(FViewportDisplaySourceTests, OnlyVisibleImageSubmissionRequestsSceneWork)
-{
-	FTestUIBackend Backend;
-	Durin::Tests::FScopedActiveUIBackend BackendScope(Backend);
-	auto Source = std::make_shared<FTestDisplaySource>();
-	Source->Texture = new FTestTexture();
-	Durin::MViewport Widget;
-	Widget.SetDisplaySource(Source);
-	Widget.DrawImmediate();
-	EXPECT_EQ(Source->SubmittedCount, 1u);
-	Backend.bDrawSucceeds = false;
-	Widget.DrawImmediate();
-	EXPECT_EQ(Source->SubmittedCount, 1u);
-	Source->Texture = nullptr;
-	Backend.bDrawSucceeds = true;
-	Widget.DrawImmediate();
-	EXPECT_EQ(Source->SubmittedCount, 1u);
-}
-
-TEST(FViewportDisplaySourceTests, RegistersStableTextureOnceAndReplacesItExactly)
-{
-	FTestUIBackend Backend;
-	Durin::Tests::FScopedActiveUIBackend BackendScope(Backend);
-	auto FirstSource = std::make_shared<FTestDisplaySource>();
-	FirstSource->Texture = new FTestTexture();
-	auto SecondSource = std::make_shared<FTestDisplaySource>();
-	SecondSource->Texture = new FTestTexture();
-
-	{
-		Durin::MViewport Widget;
-		Widget.SetDesiredSize({320.0f, 180.0f});
-		Widget.SetDisplaySource(FirstSource);
-		Widget.DrawImmediate();
-		Widget.DrawImmediate();
-		ASSERT_EQ(Backend.Registered.size(), 1u);
-		EXPECT_EQ(Backend.Unregistered.size(), 0u);
-		EXPECT_EQ(Backend.Drawn.size(), 2u);
-		EXPECT_TRUE(Widget.WasTextureDrawn());
-
-		const Durin::FTextureRHIRef FirstTexture = FirstSource->Texture;
-		FirstSource->Texture = new FTestTexture();
-		Widget.DrawImmediate();
-		ASSERT_EQ(Backend.Registered.size(), 2u);
-		ASSERT_EQ(Backend.Unregistered.size(), 1u);
-		EXPECT_EQ(Backend.Unregistered[0], FirstTexture.GetReference());
-		EXPECT_EQ(Backend.Registered[1], FirstSource->Texture.GetReference());
-
-		Widget.SetDisplaySource(SecondSource);
-		ASSERT_EQ(Backend.Unregistered.size(), 2u);
-		EXPECT_EQ(Backend.Unregistered[1], FirstSource->Texture.GetReference());
-		Widget.DrawImmediate();
-		ASSERT_EQ(Backend.Registered.size(), 3u);
-		EXPECT_EQ(Backend.Registered[2], SecondSource->Texture.GetReference());
-
-		SecondSource->Texture = nullptr;
-		Widget.DrawImmediate();
-		ASSERT_EQ(Backend.Unregistered.size(), 3u);
-	}
-	EXPECT_EQ(Backend.Unregistered.size(), 3u);
-}
-
-TEST(FViewportDisplaySourceTests, HandlesExpirationDestructionAndUnavailableBackend)
-{
-	FTestUIBackend Backend;
-	Durin::Tests::FScopedActiveUIBackend BackendScope(Backend);
-	auto Source = std::make_shared<FTestDisplaySource>();
-	Source->Texture = new FTestTexture();
-
-	{
-		Durin::MViewport Widget;
-		Widget.SetDisplaySource(Source);
-		Widget.DrawImmediate();
-		Source.reset();
-		Widget.SetDisplaySource(nullptr);
-		EXPECT_EQ(Backend.Unregistered.size(), 1u);
-		Widget.DrawImmediate();
-	}
-
-	auto ShutdownSource = std::make_shared<FTestDisplaySource>();
-	ShutdownSource->Texture = new FTestTexture();
-	{
-		Durin::MViewport Widget;
-		Widget.SetDisplaySource(ShutdownSource);
-		Widget.DrawImmediate();
-		ASSERT_TRUE(Durin::Mona::UnregisterUIBackend(Backend));
-		Widget.DrawImmediate();
-		EXPECT_EQ(Backend.Unregistered.size(), 1u);
-		ASSERT_TRUE(Durin::Mona::RegisterUIBackend(Backend));
-		Widget.DrawImmediate();
-		EXPECT_EQ(Backend.Registered.size(), 3u);
-	}
-	EXPECT_EQ(Backend.Unregistered.size(), 2u);
+	View->SetDisplaySource(B);
+	auto Second = Prepare(Logical);
+	ASSERT_EQ(Second.BatchData.Batches.size(), 1u);
+	EXPECT_EQ(B->LastDesiredSize, Logical);
+	EXPECT_EQ(First.ResourceFor(First.BatchData.Batches[0].Image).Texture, A->Texture);
+	EXPECT_EQ(Second.ResourceFor(Second.BatchData.Batches[0].Image).Texture, B->Texture);
+	EXPECT_EQ(A->SubmittedCount, 2u);
+	View->SetDisplaySource({});
+	EXPECT_TRUE(Prepare(Logical).BatchData.Batches.empty());
+	EXPECT_EQ(B->SubmittedCount, 1u);
+	View->SetDisplaySource(A);
+	A.reset();
+	EXPECT_FALSE(View->GetDisplaySource());
+	EXPECT_TRUE(Prepare(Logical).BatchData.Batches.empty());
 }
 
 TEST(FViewportDisplaySourceTests, WindowOutputQueryIsReadOnlyAndValidatesWindowGenerationAndReplacement)

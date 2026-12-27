@@ -88,7 +88,7 @@ module and toolkit interfaces. `FLevelEditorToolkit` names Durin's controller
 role; UE's `SLevelEditor` is a Slate surface/host.
 
 Materials and material functions share the `FMaterialEditor` implementation.
-Material instances open a dedicated `FMaterialInstanceEditor`. 2D and volume
+Material instances open a dedicated `FMaterialInstanceEditor`. All three use native Mona windows and share the [material preview](../Materials/MaterialEditorLifecycle.md#preview-resources). 2D and volume
 textures share `FTextureEditorToolkit`. Family factories select an explicit controller
 mode while retaining their reflected editor classes and existing toolkit IDs.
 Shared C++ implementations do not share mutable session state or collapse
@@ -150,14 +150,9 @@ mode survives host destruction.
 MainFrame supplies a shared world-centric host and independent standalone hosts.
 Headless fallback hosts are reclaimed at the end of an admitted editor Tick when
 no managed toolkit references them, after initialization and close callbacks settle.
-`EToolkitMode` selects that host relationship, independently of initial tab
-placement. For immediate toolkits, `FAssetOpenArgs::OpenLocation` uses `EAssetEditorOpenLocation`:
-`MainWindow` (the default) opens in the main dock space; `NewWindow` starts
-undocked in a separate window. Both allow subsequent user docking and undocking.
-Opening an existing editor focuses it without changing its placement or identity.
-Session restoration requests `MainWindow` for immediate toolkits independently of their
-previous opening preference or manual moves. Internal panel layouts retain their
-editor-type templates; asset root-window geometry is not restored.
+`EToolkitMode` selects that host relationship. Native asset editors mount
+independent windows. Opening an existing editor focuses its current window.
+Session restoration creates primary editors without restoring window geometry.
 The native-window close policy requests host closure and allows the native
 window to close once the host reports completion. A pending confirmation keeps
 the window open until the existing close flow resumes.
@@ -171,8 +166,7 @@ request and leaves the remaining toolkits and host available.
 
 Each toolkit owns its pending close and validates the response against its request ID.
 The subsystem orders waiting toolkits by arrival. MainFrame presents the first
-request on the owning native window or delegates to the immediate toolkit's
-prompt. Only immediate requests can reveal Editor Tools. Closing an ordinary
+request on the owning native window. Closing an ordinary
 texture tab leaves dirty packages available for the separate exit decision. A failed
 Save, Apply, or Discard retains the same request. Cancellation withdraws the
 request and cancels an enclosing MainFrame
@@ -193,7 +187,7 @@ on a later GC pass.
 registered toolkits. `UsesNativeWindow` selects independent window ownership
 even before a native handle exists. `FMonaAssetEditorToolkit::OnTickToolkit`
 mounts and refreshes the workspace or suspends a minimized preview. Native focus
-targets that window directly. Immediate drawing skips these toolkits.
+targets that window directly.
 
 A native window acquires activation, command and close handlers only after
 mount succeeds and the registered toolkit still accepts the attachment.
@@ -242,7 +236,7 @@ and keep the document message. Each window uses its own guarded command list
 to reach the [shared tools](WorkspaceFramework.md#editor-host-presentation).
 Closing the window drops the presenter without closing the shared tools.
 
-Toolkit ticks, `DrawToolkit` and command boundaries establish the requesting editor's transaction
+Toolkit ticks and command boundaries establish the requesting editor's transaction
 context and retain active callback inputs. Nested contexts restore their caller
 without changing `GEditor`. Callbacks may close another editor or withdraw a
 subscription. They must not drive another frame, run PreExit or immediate GC,
@@ -251,22 +245,16 @@ their queried collections; asset operations must preserve borrowed inputs
 across callbacks and revalidate Toolkit ownership before continuing. Owners perform teardown and GC after the callback
 chain returns. See the [subsystem host contract](EditorSubsystems.md).
 
-## Panels And Tool Extensions
+## Native Panels And Layout Profiles
 
-Optional `CreateDefaultViewportPanel` and `CreateDefaultDetailsPanel` factories
-supply default panels. `RegisterUIExtension` atomically registers unique panel
-and command IDs; its scoped token withdraws only that generation. Commands require
-the active toolkit, mutating commands reject View, and execution rechecks
-membership after eligibility callbacks. Closing clears callbacks even if a caller
-retains the toolkit.
+Concrete asset editors supply their panels through `CreatePanels`. The native
+toolkit mounts them in its own window and refreshes them during toolkit ticks.
+Window command lists guard the active document and reject edits in View mode.
+The asset editor subsystem owns activation and close decisions.
 
-Runtime window and dock IDs belong to each `WindowId`. Stable layout profiles use
+Runtime window identity belongs to each `WindowId`. Stable layout profiles use
 `GetLayoutName`, `GetLayoutVersion`, and Edit/View method, excluding host mode,
-instance role, asset paths, and group hashes. `SetPanelOpen` changes visibility
-for the current window. Menu toggles, panel closes, and layout resets save the
-affected preferences under `AssetEditorPanels/` by merging edited keys. Named
-dock templates use ImGui settings, with only the active toolkit updating the
-shared template.
+instance role, asset paths, and group hashes.
 
 Material preferences and graph viewports use version-3 files under
 `MaterialEditor/Profiles/`, keyed by the same profile. Resource relocation rekeys
@@ -297,15 +285,13 @@ names. The Recent list also stores only paths and resolves types on load.
 Repeated instances of the same asset and method collapse to one entry, retaining
 their most recent toolkit activation order. Restoration creates ordinary primary
 editors through current definition/host policy; it does not recreate groups,
-roles, secondary instances, previous host modes, or opening locations. Unsupported
-session formats are ignored without restoring tabs. Internal panel templates are
-independent of the session format. No pointers, live IDs, leases, or geometry are saved.
+roles, secondary instances, or previous host modes. Unsupported
+session formats are ignored without restoring tabs. No pointers, live IDs, leases, or geometry are saved.
 
 MainFrame requests restoration after workspace initialization and performs it once
 on its first admitted Tick. Restore uses `OpenAssets` and reports missing
-assets/providers or rejected methods. The ordinary open path requests focus for
-the next toolkit-root draw; there is no separate restore-focus wait or later
-focus override. Level opts out so configured startup-Level loading
+assets/providers or rejected methods. The ordinary open path requests focus through the toolkit.
+Restoration never overrides focus on later ticks. Level opts out so configured startup-Level loading
 retains precedence. Interactive level activation submits a
 workspace request. Acceptance can precede a save decision and asynchronous
 loading.

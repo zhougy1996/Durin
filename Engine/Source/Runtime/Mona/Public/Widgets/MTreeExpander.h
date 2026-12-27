@@ -10,8 +10,8 @@ namespace Durin
 	class MTreeExpander final : public TMonaStyled<MLeafWidget, &FMonaStyles::TreeExpander>
 	{
 	public:
-		explicit MTreeExpander(float InIndent = 16.f)
-			: Indent(std::isfinite(InIndent) ? std::max(0.f, InIndent) : 16.f) { InitializeStyle({}); }
+		explicit MTreeExpander(float InIndent = 16.f, bool InGuides = false)
+			: Indent(std::isfinite(InIndent) ? std::max(0.f, InIndent) : 16.f), Guides(InGuides) { InitializeStyle({}); }
 
 	private:
 		auto GetClipping() const -> EMonaClipping override { return EMonaClipping::OnDemand; }
@@ -24,6 +24,7 @@ namespace Durin
 		auto ArrowBounds(FMonaRect Bounds) const -> FMonaRect;
 		FMonaIconStyle Style;
 		float Indent;
+		bool Guides;
 		int32 Depth = 0;
 		std::weak_ptr<MTableRowBase> Row;
 		bool bBranch = false;

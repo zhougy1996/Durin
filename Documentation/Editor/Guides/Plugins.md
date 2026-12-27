@@ -5,8 +5,7 @@ Modules: MainFrame, Projects
 
 Last reviewed: 2026-12-27
 
-Choose **Edit → Plugins...** in the workspace or Editor Tools. Both menus open
-the same native window for the current project. Search by name or plugin ID,
+Choose **Edit → Plugins...** in the workspace to open the native window for the current project. Search by name or plugin ID,
 then use the independent checkboxes to select the next-start requests. Hover a
 row to inspect its running state and build availability. A selected plugin with
 missing or incompatible build artifacts shows **Will be skipped on restart**; hover

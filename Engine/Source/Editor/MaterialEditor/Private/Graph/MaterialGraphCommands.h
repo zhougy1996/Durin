@@ -9,8 +9,25 @@
 #include "Materials/MaterialExpressionEditing.h"
 #include "Materials/MaterialExpressionFunctionCall.h"
 
+namespace Durin { class DMaterialParameterCollection; }
+
 namespace Durin::MaterialEditor::GraphEditInternals
 {
+	MATERIALEDITOR_API auto SetParameterDefinition(DMaterialGraphNode& Node, const FMaterialParameterDefinition& Definition)
+		-> FMaterialGraphCommandResult;
+	MATERIALEDITOR_API auto SetTextureReadMode(DMaterialGraphNode& Node, EMaterialTextureReadMode Mode)
+		-> FMaterialGraphCommandResult;
+	MATERIALEDITOR_API auto SetStaticBool(DMaterialGraphNode& Node, FName Name, bool Value)
+		-> FMaterialGraphCommandResult;
+	MATERIALEDITOR_API auto SetCustomData(DMaterialGraphNode& Node, uint32 Index, uint32 Count)
+		-> FMaterialGraphCommandResult;
+	MATERIALEDITOR_API auto SetCollectionInput(DMaterialGraphNode& Node, DMaterialParameterCollection* Collection, FGuid ParameterId)
+		-> FMaterialGraphCommandResult;
+	MATERIALEDITOR_API auto SetFunctionAsset(DMaterialGraphNode& Node, DMaterialFunctionInterface* Function)
+		-> FMaterialGraphCommandResult;
+	MATERIALEDITOR_API auto SetSceneInput(DMaterialGraphNode& Node, EMaterialSceneTextureId Id, bool Filtered)
+		-> FMaterialGraphCommandResult;
+
 	// Replacement is a private draft with the ID of a current member.
 	auto CommitExpressionReplacement(DObject& Owner, DMaterialExpression& Replacement, bool bShouldTransact)
 		-> FMaterialGraphCommandResult;

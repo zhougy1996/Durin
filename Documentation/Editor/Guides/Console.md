@@ -72,6 +72,40 @@ example plain "two words" 'three words' escaped\ value
 
 ## Output Controls
 
+In the Mona Console, **Search logs** filters sources, messages and command
+output as you type. The × clears the search and restores input focus. The
+minimum level defaults to **Debug+**. A plus includes more severe levels.
+The minimum leaves command output visible.
+
+The amber and red buttons count warnings and errors matching the search,
+regardless of the minimum level. Warnings include gaps in retained history.
+Errors include fatal logs and failed commands. Select a count to isolate
+that group. Select it again to restore the minimum, or choose another level
+to leave the group. The prompt shows the visible count against the total.
+
+By default, each log shows its full level name in a fixed-width column
+beside the message. Trace uses muted text. Debug uses a blue label and
+secondary text. Info uses a green label and normal text. Warn uses amber.
+Error and Fatal use red, with bold text for Fatal. All levels share the same
+font size and line spacing. Command echoes and results use the full row.
+
+Open the **⋯** menu to toggle **Show time** and **Show source** independently. The source
+appears in brackets before the message. **Wrap lines** is on by default.
+Turn it off to keep each record on one line. These choices last for the
+session. Hover a record for the timestamp, full level, category and available
+module, thread and source details. Hidden sources remain searchable and
+copies retain the metadata. Select a row and
+choose **⋯ → Copy row** for the full record. **Copy visible** includes
+all matching records, including those outside the viewport. The trash button
+clears the session display without deleting the log file.
+
+**Follow** starts on. Scroll up to pause following. While away from the
+bottom, the button changes to **Latest**, then shows the number of new
+matching records as they arrive. Select it to jump back and resume. Scrolling to the bottom
+also resumes following. Turn off **Follow** to hold the current position.
+
+### Legacy ImGui Console
+
 - **Search output** filters log messages, command echoes, results, and errors.
 - Log records use compact colored `T`, `D`, `I`, `W`, `E`, and `F` level
   initials centered in one fixed-width slot with a slightly emphasized weight.

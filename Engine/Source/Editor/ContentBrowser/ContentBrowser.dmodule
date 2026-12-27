@@ -10,7 +10,6 @@
         "ApplicationCore",
         "MonaCore",
         "Mona",
-        "MonaImGui",
         "EditorStyle",
         "AssetTools"
     ],

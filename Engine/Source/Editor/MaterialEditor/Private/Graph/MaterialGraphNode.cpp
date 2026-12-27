@@ -3,9 +3,16 @@
 #include "DObject/Package.h"
 #include "MaterialGraph.h"
 #include "MaterialGraphCommands.h"
+#include "MaterialEditingOperations.h"
 #include "Materials/MaterialExpressionConstant.h"
 #include "Materials/MaterialExpressionArithmetic.h"
 #include "Materials/MaterialExpressionParameter.h"
+#include "Materials/MaterialExpressionScene.h"
+#include "Materials/MaterialExpressionCustomData.h"
+#include "Materials/MaterialExpressionCollectionParameter.h"
+#include "Materials/MaterialExpressionSwitch.h"
+#include "Materials/MaterialParameterCollection.h"
+#include "Materials/MaterialFunctionValidation.h"
 #include "Materials/MaterialExpressionTextureParameter.h"
 #include "Materials/MaterialExpressionVector.h"
 #include "Materials/Material.h"
@@ -20,6 +27,22 @@ namespace Durin::MaterialEditor
 {
 	namespace
 	{
+		template<class T>
+		auto EditNodeExpression(DMaterialGraphNode& Node, auto Apply, bool Transact = true) -> FMaterialGraphCommandResult
+		{
+			using namespace GraphEditInternals;
+			if (!CanApplyEditorEdit()) return RejectCommand("Editor edits are unavailable.");
+			auto* Graph = Cast<DMaterialGraph>(Node.GetOuter());
+			auto* Source = Cast<T>(Node.GetMaterialExpression());
+			if (!Graph || !Graph->GetMaterialOrFunction() || !Source || Graph->FindNode(Source->Id) != &Node)
+				return RejectCommand("The expression is unavailable.");
+			const auto Copy = DuplicateObject(Source, GetTransientPackage(), NAME_None);
+			if (!Copy) return RejectCommand(ToString(Copy.error()));
+			TStrongObjectPtr<T> Draft(*Copy);
+			if (auto Result = Apply(*Draft); !Result) return Result;
+			return CommitExpressionReplacement(*Graph->GetMaterialOrFunction(), *Draft, Transact);
+		}
+
 		auto GetTerminalPort(DMaterialExpression* Expression) -> FMaterialFunctionPort*
 		{
 			if (auto* Input = Cast<DMaterialExpressionFunctionInput>(Expression)) return &Input->Port;
@@ -161,28 +184,117 @@ namespace Durin::MaterialEditor
 		}
 	}
 
+	auto GraphEditInternals::SetParameterDefinition(DMaterialGraphNode& Node, const FMaterialParameterDefinition& Definition)
+		-> FMaterialGraphCommandResult
+	{
+		auto* Graph = Cast<DMaterialGraph>(Node.GetOuter());
+		auto* Material = Graph ? Cast<DMaterial>(Graph->GetMaterialOrFunction()) : nullptr;
+		auto* Source = Cast<DMaterialExpressionParameter>(Node.GetMaterialExpression());
+		if (Material && Source && Graph->FindNode(Source->Id) == &Node)
+		{
+			auto Candidate = Source->GetParameterDefinition();
+			Candidate.Value = Definition.Value;
+			if (Candidate == Definition) return MaterialEditing::SetParameterDefault(*Material, Definition.Id, Definition.Value);
+		}
+		return EditNodeExpression<DMaterialExpressionParameter>(Node, [&](auto& Draft) -> FMaterialGraphCommandResult {
+			if (auto Applied = Draft.SetParameterDefinition(Definition); !Applied) return RejectCommand(Applied.error());
+			return {};
+		});
+	}
+
+	auto GraphEditInternals::SetTextureReadMode(DMaterialGraphNode& Node, EMaterialTextureReadMode Mode) -> FMaterialGraphCommandResult
+	{
+		return EditNodeExpression<DMaterialExpression>(Node, [&](auto& Draft) -> FMaterialGraphCommandResult {
+			auto* Read = Draft.GetTextureSampleReadMode();
+			if (!Read || Mode > EMaterialTextureReadMode::Grad) return RejectCommand("Invalid sampling mode.");
+			*Read = Mode;
+			return {};
+		});
+	}
+
+	auto GraphEditInternals::SetStaticBool(DMaterialGraphNode& Node, FName Name, bool Value) -> FMaterialGraphCommandResult
+	{
+		return EditNodeExpression<DMaterialExpressionStaticBool>(Node, [&](auto& Draft) -> FMaterialGraphCommandResult {
+			if (Name == NAME_None) return RejectCommand("A static boolean needs a name.");
+			for (const auto& Other : Cast<DMaterialGraph>(Node.GetOuter())->GetNodes())
+				if (const auto* Bool = Cast<DMaterialExpressionStaticBool>(Other->GetMaterialExpression());
+					Bool && Bool->Id != Draft.Id && Bool->Name == Name) return RejectCommand("That static boolean name is already in use.");
+			Draft.Name = Name;
+			Draft.DefaultValue = Value;
+			return {};
+		});
+	}
+
+	auto GraphEditInternals::SetCustomData(DMaterialGraphNode& Node, uint32 Index, uint32 Count) -> FMaterialGraphCommandResult
+	{
+		return EditNodeExpression<DMaterialExpressionCustomData>(Node, [&](auto& Draft) -> FMaterialGraphCommandResult {
+			Draft.ComponentCount = Count;
+			if (!Draft.GetReadType() || Index > std::numeric_limits<uint32>::max() - (Count - 1))
+				return RejectCommand("Invalid custom data range.");
+			if (auto* Primitive = Cast<DMaterialExpressionPrimitiveCustomData>(&Draft)) Primitive->DataIndex = Index;
+			else if (auto* Instance = Cast<DMaterialExpressionInstanceCustomData>(&Draft)) Instance->DataIndex = Index;
+			else return RejectCommand("Unknown custom data source.");
+			return {};
+		});
+	}
+
+	auto GraphEditInternals::SetCollectionInput(DMaterialGraphNode& Node, DMaterialParameterCollection* Collection, FGuid ParameterId)
+		-> FMaterialGraphCommandResult
+	{
+		if (!Collection || !Collection->FindDeclaration(ParameterId)) return RejectCommand("Choose a declared collection parameter.");
+		return EditNodeExpression<DMaterialExpressionCollectionParameter>(Node, [&](auto& Draft) -> FMaterialGraphCommandResult {
+			Draft.Collection = Collection;
+			Draft.ParameterId = ParameterId;
+			return {};
+		});
+	}
+
+	auto GraphEditInternals::SetFunctionAsset(DMaterialGraphNode& Node, DMaterialFunctionInterface* Function) -> FMaterialGraphCommandResult
+	{
+		if (!Function) return RejectCommand("Choose a material function.");
+		return EditNodeExpression<DMaterialExpressionFunctionCall>(Node, [&](auto& Draft) -> FMaterialGraphCommandResult {
+			if (Cast<DMaterial>(Cast<DMaterialGraph>(Node.GetOuter())->GetMaterialOrFunction()))
+			{
+				const std::array<DMaterialFunctionInterface*, 1> Roots{Function};
+				if (auto Valid = ValidateMaterialFunctionDependencies(Roots); !Valid)
+					return RejectCommand("The function dependencies are invalid.", std::move(Valid.Diagnostics));
+			}
+			if (!Draft.SetMaterialFunction(Function)) return RejectCommand("Cannot assign this material function.");
+			return {};
+		});
+	}
+
+	auto GraphEditInternals::SetSceneInput(DMaterialGraphNode& Node, EMaterialSceneTextureId Id, bool Filtered)
+		-> FMaterialGraphCommandResult
+	{
+		return EditNodeExpression<DMaterialExpressionSceneTexture>(Node, [&](auto& Draft) -> FMaterialGraphCommandResult {
+			if (!IsValidMaterialSceneTextureRead(Id, EMaterialSceneTextureFilter::Point)) return RejectCommand("Invalid scene input.");
+			Draft.SceneTextureId = Id;
+			Draft.bFiltered = Filtered && IsValidMaterialSceneTextureRead(Id, EMaterialSceneTextureFilter::Linear);
+			return {};
+		});
+	}
+
 	auto DMaterialGraphNode::SetTextureDimension(EMaterialTextureDimension Dimension, bool bShouldTransact) -> FMaterialGraphCommandResult
 	{
 		using namespace GraphEditInternals;
-		auto* Graph = Cast<DMaterialGraph>(GetOuter());
 		const auto* Parameter = Cast<DMaterialExpressionTextureParameter>(GetMaterialExpression());
-		if (!Graph || !Parameter || Parameter->GetTextureSampleInfo()) return RejectCommand("Select a texture object parameter.");
+		if (!Parameter || Parameter->GetTextureSampleInfo()) return RejectCommand("Select a texture object parameter.");
 		if (Dimension != EMaterialTextureDimension::Texture2D && Dimension != EMaterialTextureDimension::TextureCube)
 			return RejectCommand("Unknown texture dimension.");
 		if (Parameter->DefaultValue.Dimension == Dimension) return {.Status = EMaterialGraphCommandStatus::NoChange};
-		const auto Copy = DuplicateObject(Parameter, GetTransientPackage(), NAME_None);
-		if (!Copy) return RejectCommand(ToString(Copy.error()));
-		TStrongObjectPtr<DMaterialExpressionTextureParameter> Draft(*Copy);
-		auto& Value = Draft->DefaultValue;
-		Value.Dimension = Dimension;
-		Value.Texture = nullptr;
-		Value.TextureReference = {};
-		if (Dimension == EMaterialTextureDimension::TextureCube)
-		{
-			if (Draft->TextureUsage == ETextureUsage::Normal) Draft->TextureUsage = ETextureUsage::Color;
-			if (Value.TextureFallback == EMaterialTextureFallback::FlatRGNormal) Value.TextureFallback = EMaterialTextureFallback::White;
-		}
-		return Graph->ReplaceExpression(*Draft, bShouldTransact);
+		return EditNodeExpression<DMaterialExpressionTextureParameter>(*this, [&](auto& Draft) -> FMaterialGraphCommandResult {
+			auto& Value = Draft.DefaultValue;
+			Value.Dimension = Dimension;
+			Value.Texture = nullptr;
+			Value.TextureReference = {};
+			if (Dimension == EMaterialTextureDimension::TextureCube)
+			{
+				if (Draft.TextureUsage == ETextureUsage::Normal) Draft.TextureUsage = ETextureUsage::Color;
+				if (Value.TextureFallback == EMaterialTextureFallback::FlatRGNormal) Value.TextureFallback = EMaterialTextureFallback::White;
+			}
+			return {};
+		}, bShouldTransact);
 	}
 
 	auto DMaterialGraphNode::SetComponentMask(std::array<bool, 4> Channels, bool bShouldTransact) -> FMaterialGraphCommandResult

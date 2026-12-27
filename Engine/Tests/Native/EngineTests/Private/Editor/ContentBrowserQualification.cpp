@@ -1,7 +1,6 @@
 #include "Editor/ContentBrowserQualification.h"
 
 #include "Panels/ContentBrowserPanel.h"
-#include "Panels/ContentBrowserItemView.h"
 #include "Panels/RetainedBrowserGrid.h"
 #include "Widgets/MonaWidgetRoot.h"
 #include "Rendering/MonaReview.h"
@@ -11,7 +10,6 @@
 #include "Thumbnail/ThumbnailManager.h"
 #include "Thumbnail/AssetThumbnailPool.h"
 #include "AssetRegistry/Catalog.h"
-#include "imgui_internal.h"
 #include <gtest/gtest.h>
 #if defined(_WIN32)
 #include <Windows.h>
@@ -45,16 +43,7 @@ namespace Durin::ContentBrowser::Private
 			return {};
 		}
 
-		auto FindTable() -> ImGuiTable*
-		{
-			auto& UI = *ImGui::GetCurrentContext();
-			for (int I = 0; I < UI.Tables.GetMapSize(); ++I)
-				if (auto* Table = UI.Tables.TryGetMapData(I); Table && Table->LastFrameActive == UI.FrameCount
-					&& Table->ID == Table->OuterWindow->GetID("ContentBrowserGrid")) return Table;
-			return nullptr;
-		}
-
-		enum class EHost { Closed, ImGui, Mona };
+		enum class EHost { Closed, Mona };
 	}
 
 	auto CompareBrowserHosts(std::ostream& Out, DContentBrowserDataSubsystem* Data,
@@ -72,7 +61,7 @@ namespace Durin::ContentBrowser::Private
 		// Publish the fixture before the first timed refresh can change the catalog.
 		{
 			FContentBrowserPanel Bootstrap({.LastDirectory = (Root / "Mixed").generic_string()}, {}, {.DataSubsystem = Data});
-			Bootstrap.TickWhenHidden();
+			Bootstrap.Tick();
 			Bootstrap.Execute(EBrowserCommand::Refresh);
 			Data->Tick(0.f);
 			Settle(Bootstrap);
@@ -87,7 +76,7 @@ namespace Durin::ContentBrowser::Private
 		// application font service still alive. Reopen below reuses the same view.
 		struct FCase { EHost Host; const char* Name; };
 		constexpr FCase Cases[] = {
-			{EHost::Closed, "Closed"}, {EHost::ImGui, "ImGui"},
+			{EHost::Closed, "Closed"},
 			{EHost::Mona, "Mona"}, {EHost::Mona, "MonaWarm"}
 		};
 		for (const auto& [Host, Name] : Cases)
@@ -99,33 +88,20 @@ namespace Durin::ContentBrowser::Private
 			FMonaWidgetRoot Surface;
 			ASSERT_TRUE(Surface.SetSurface({1100, 800}, 1.f));
 			if (Retained) ASSERT_TRUE(View && Surface.SetContent(View->Content()));
-			ImGuiWindow* LegacyGrid = nullptr;
 			std::weak_ptr<MBrowserGrid> Grid;
 			auto Frame = [&](std::string_view Phase, auto Action, bool Wait = false, bool Hidden = false) {
 				const bool Visible = !Hidden && Host != EHost::Closed;
-				if (Host == EHost::ImGui && Visible)
-				{
-					ImGui::NewFrame();
-					ImGui::SetNextWindowSize(ImVec2(1100, 800));
-					ImGui::Begin("Browser qualification");
-				}
 				Mona::Review::FTextProbe Text;
 				const auto Start = FClock::now();
 				Action();
 				const auto Updated = FClock::now();
 				if (View) View->Update(false);
-				if (!Visible) Panel.TickWhenHidden();
-				else if (!View) Panel.DrawContents(true);
+				if (!Visible) Panel.Tick();
 				const auto Layout = FClock::now();
 				// Pick resolves pending measure and arrangement before building the paint list.
 				auto Hit = View && Visible ? Surface.Pick({600, 300}) : nullptr;
 				const auto Paint = FClock::now();
 				if (View) Surface.Update();
-				else if (Visible)
-				{
-					ImGui::End();
-					ImGui::Render();
-				}
 				const auto End = FClock::now();
 				const auto Count = Panel.GetModel().GetItems().size();
 				const auto Selected = Panel.GetSelection().Selected.size();
@@ -145,17 +121,6 @@ namespace Durin::ContentBrowser::Private
 						Scroll = std::to_string(Metrics.Offset);
 						Height = std::to_string(Metrics.Viewport);
 						EXPECT_LE(Current->GetRealizedRows().size(), size_t(std::ceil(Metrics.Viewport / Current->GetLineHeight())) + 2);
-					}
-				}
-				else if (Visible)
-				{
-					auto* Table = FindTable();
-					LegacyGrid = Table ? Table->InnerWindow : nullptr;
-					if (LegacyGrid)
-					{
-						Columns = std::to_string(Table->ColumnsCount);
-						Scroll = std::to_string(LegacyGrid->Scroll.y);
-						Height = std::to_string(LegacyGrid->InnerRect.GetHeight());
 					}
 				}
 				if (!Visible)
@@ -190,17 +155,12 @@ namespace Durin::ContentBrowser::Private
 			for (int I = 0; I < 10; ++I) Frame("idle", Idle);
 			ASSERT_EQ(Panel.GetModel().GetItems().size(), Files + 3);
 			if (Retained) ASSERT_FALSE(Grid.expired());
-			if (Host == EHost::ImGui) ASSERT_NE(LegacyGrid, nullptr);
 			for (int I = 1; I <= 30; ++I)
 				Frame("scroll", [&] {
 					if (auto Current = Grid.lock())
 						Current->SetScrollOffset(std::min(Current->GetScrollMetrics().MaxOffset() / 30, Current->GetLineHeight()) * I);
-					else if (LegacyGrid)
-						ImGui::SetScrollY(LegacyGrid, std::min(LegacyGrid->ScrollMax.y / 30,
-							ContentBrowserItemView::FGridMetrics::FromPreviewExtent(Panel.CurrentSettings().IconSize).RowHeight) * I);
 				});
 			if (Retained) { ASSERT_TRUE(Grid.lock()); EXPECT_GT(Grid.lock()->GetOffset(), 0); }
-			if (LegacyGrid) EXPECT_GT(LegacyGrid->Scroll.y, 0);
 			Frame("range", [&] { Panel.SelectItem(1, false, false); Panel.SelectItem(16, true, false); });
 			EXPECT_EQ(Panel.GetSelection().Selected.size(), 16u);
 			Frame("search", [&] { Panel.SetSearch("Sample1"); }, true);
@@ -216,18 +176,25 @@ namespace Durin::ContentBrowser::Private
 			ASSERT_EQ(Panel.GetModel().GetItems().size(), Files + 3);
 			Frame("returned", Idle);
 			size_t Columns = 0;
-			if (auto Current = Grid.lock()) Columns = Current->GetColumns();
+			if (Retained)
+			{
+				ASSERT_TRUE(Grid.lock());
+				Columns = Grid.lock()->GetColumns();
+			}
 			for (int I = 0; I < 5; ++I)
 			{
 				Frame("close", [&] { if (View) EXPECT_TRUE(Surface.SetContent(nullptr)); }, false, true);
 				Frame("hidden", Idle, false, true);
 				Frame("reopen", [&] { if (View) EXPECT_TRUE(Surface.SetContent(View->Content())); });
-				if (Retained)
-				{
-					ASSERT_TRUE(Grid.lock());
-					EXPECT_EQ(Grid.lock()->GetColumns(), Columns);
-				}
+				auto CheckColumns = [&] {
+					if (!Retained) return;
+					auto Current = Grid.lock();
+					ASSERT_TRUE(Current);
+					EXPECT_EQ(Current->GetColumns(), Columns);
+				};
+				CheckColumns();
 				Frame("resumed", Idle);
+				CheckColumns();
 			}
 			Frame("end", [&] { if (View) EXPECT_TRUE(Surface.SetContent(nullptr)); }, false, true);
 			View.reset();

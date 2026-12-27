@@ -7,7 +7,6 @@
 #include "Graph/MaterialGraphCanvas.h"
 
 #include "ContentBrowser/ContentBrowserContracts.h"
-#include "Icons/FontAwesomeIcons.h"
 
 #include "Asset/PackageSerialization.h"
 #include "Asset/Asset.h"

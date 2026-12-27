@@ -2,6 +2,66 @@
 
 namespace Durin
 {
+	auto MSplitterHandle::ApplyStyle(const FMonaSplitterStyle& Value) -> void
+	{
+		if (Style == Value) return;
+		Style = Value;
+		Invalidate(EMonaInvalidateWidgetReason::Layout);
+	}
+
+	auto MSplitterHandle::ComputeDesiredSize() const -> FVector2f
+	{
+		return Horizontal ? FVector2f{Style.HitWidth, 0} : FVector2f{0, Style.HitWidth};
+	}
+
+	auto MSplitterHandle::OnPaint(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void
+	{
+		const auto& Brush = HasCapture() ? Style.Active : IsHovered() ? Style.Hovered : Style.Normal;
+		float& Start = Horizontal ? Bounds.Min.x : Bounds.Min.y;
+		float& End = Horizontal ? Bounds.Max.x : Bounds.Max.y;
+		const float Center = (Start + End) * .5f;
+		const float Half = HasCapture() || IsHovered() ? Style.Thickness * .5f : Horizontal ? .5f : 1.f;
+		Start = Center - Half;
+		End = Center + Half;
+		Brush.Paint(Out, Bounds, Clip);
+	}
+
+	auto MSplitterHandle::IsCaptureGeometryValid() const -> bool
+	{
+		return Drag && !IsCollapsed() && GetArrangedGeometry().IsArranged() && GetRange().Extent == Drag->Range.Extent;
+	}
+
+	auto MSplitterHandle::OnInput(const FMonaInput& Event) -> FMonaReply
+	{
+		const float Position = Horizontal ? Event.Position.x : Event.Position.y;
+		if (Event.Type == EMonaInput::Down && !Drag && std::isfinite(Position))
+		{
+			if (Event.bDoubleClick && ResetShare())
+			{
+				Invalidate(EMonaInvalidateWidgetReason::Arrange);
+				return {.bHandled = true};
+			}
+			const auto Range = GetRange();
+			if (Range.Extent <= 0 || Range.Minimum >= Range.Maximum) return {};
+			Drag = FDrag{Position, Range};
+			Drag->Range.Current = std::clamp(Range.Current, Range.Minimum, Range.Maximum);
+			// Moving focus after the first release would invalidate the root's double-click candidate.
+			return {.bHandled = true, .bCapture = true};
+		}
+		if (!Drag) return {};
+		const bool Cancel = Event.Type == EMonaInput::CaptureLost || Event.IsCancel() || !std::isfinite(Position);
+		if (!Cancel && Event.Type != EMonaInput::Move && Event.Type != EMonaInput::Up) return {};
+		const auto Range = Drag->Range;
+		const float Delta = Position - Drag->Origin;
+		const float Share = Cancel || Delta == 0 ? Range.Preference
+			: std::clamp(Range.Current + Delta, Range.Minimum, Range.Maximum) / Range.Extent;
+		const bool Done = Cancel || Event.Type == EMonaInput::Up;
+		if (Done) Drag.reset();
+		ChangeShare(Share, Cancel ? EChange::Cancel : Done ? EChange::Commit : EChange::Preview);
+		Invalidate(EMonaInvalidateWidgetReason::Arrange);
+		return {.bHandled = true, .bFocus = !Done && Delta != 0 && SupportsKeyboardFocus(), .bRelease = Done};
+	}
+
 	class MSplitter::MHandle final : public MLeafWidget
 	{
 	public:

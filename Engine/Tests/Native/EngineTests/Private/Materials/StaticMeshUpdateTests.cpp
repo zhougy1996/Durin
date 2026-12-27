@@ -598,6 +598,8 @@ TEST_F(FStaticMeshSceneTests, PreviewTogglesWireframeAndReleasesItsWorld)
 		Root.LoseCapture();
 		EXPECT_FALSE(Root.GetCapture());
 		EXPECT_TRUE(Root.Dispatch({.Type = EMonaInput::Wheel, .Position = {20, 30}, .WheelDelta = 1}));
+		EXPECT_EQ(Root.GetFocus(), Viewport);
+		EXPECT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::F}));
 		EXPECT_FALSE(Preview.IsWireframe());
 		Preview.SetWireframe(true);
 		EXPECT_TRUE(Preview.IsWireframe());

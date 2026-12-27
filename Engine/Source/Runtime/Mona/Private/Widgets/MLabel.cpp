@@ -1,9 +1,16 @@
 #include "Widgets/MControls.h"
 
 #include "Fonts/MonaFontServices.h"
+#include "Widgets/MonaTreeSearch.h"
 
 namespace Durin
 {
+	auto MTextBlock::ShapeText(const std::string& Text, const FMonaTextStyle& Style, float Scale)
+		-> std::shared_ptr<const FMonaTextLayout>
+	{
+		return Mona::FMonaFontServices::Shape(Text, Style, Scale);
+	}
+
 	auto MTextBlock::SetText(std::string Value) -> void
 	{
 		if (!CanChange() || Text == Value) return;
@@ -99,6 +106,15 @@ namespace Durin
 		return OverflowTip;
 	}
 
+	auto MEllipsisLabel::SetMiddleEllipsis(bool Enabled, char Separator) -> void
+	{
+		if (!CanChange() || (bMiddleEllipsis == Enabled && TailSeparator == Separator)) return;
+		bMiddleEllipsis = Enabled;
+		TailSeparator = Separator;
+		Source.reset();
+		Invalidate(EMonaInvalidateWidgetReason::Paint);
+	}
+
 	auto MEllipsisLabel::FitText(float Available) const -> void
 	{
 		const auto& Full = GetTextLayout();
@@ -115,22 +131,84 @@ namespace Durin
 			Display.reset();
 			return;
 		}
-		// Keep combining sequences intact. Recheck ink bounds after shaping the new ending.
-		for (auto It = Stops.rbegin(); It != Stops.rend(); ++It)
+		if (Stops.size() < 2 || Stops.back().Byte != GetText().size()) return;
+
+		const float Budget = Width - Display->Size.x;
+		size_t Head = 0, Tail = Stops.size() - 1;
+		if (bMiddleEllipsis)
 		{
-			if (!It->Byte || It->X + Display->Size.x > Width) continue;
-			auto Short = Mona::FMonaFontServices::Shape(GetText().substr(0, It->Byte) + "…", Style, Full->Scale);
+			const auto& Text = GetText();
+			const auto Split = TailSeparator ? Text.rfind(TailSeparator) : std::string::npos;
+			const bool Segment = Split != std::string::npos && Split + 1 < Text.size();
+			// For unsegmented text reserve about a fifth for the prefix, but
+			// never at the expense of the last cluster.
+			const float Last = Stops.back().X - Stops[Tail - 1].X;
+			const float Limit = Segment ? Budget : std::min(Budget, std::max(Last, Budget * .8f));
+			while (Tail > 1 && (!Segment || Stops[Tail].Byte > Split + 1)
+				&& Stops.back().X - Stops[Tail - 1].X <= Limit)
+				--Tail;
+		}
+		const float Remaining = Budget - (Stops.back().X - Stops[Tail].X);
+		while (Head + 1 < Tail && Stops[Head + 1].X <= Remaining) ++Head;
+
+		// Joining the runs changes kerning and ink bounds. Trim the prefix first.
+		while (Head || Tail + 1 < Stops.size())
+		{
+			auto Text = GetText().substr(0, Stops[Head].Byte);
+			Text += "…";
+			Text.append(GetText(), Stops[Tail].Byte);
+			auto Short = Mona::FMonaFontServices::Shape(Text, Style, Full->Scale);
 			if (Short && Short->Size.x <= Width)
 			{
 				Display = std::move(Short);
-				break;
+				return;
 			}
+			if (Head) --Head;
+			else ++Tail;
 		}
 	}
 
 	auto MEllipsisLabel::OnPaint(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void
 	{
+		PaintEllipsized(Out, Bounds, Clip, {});
+	}
+
+	auto MEllipsisLabel::PaintEllipsized(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect Clip,
+		std::string_view Highlight) const -> void
+	{
 		FitText(std::floor(Bounds.Max.x - Bounds.Min.x - 2 * GetStyle().Insets().x));
+		if (!Display) return;
+		// Align the fitted run, keeping the full label available for hit testing.
+		const float Spare = Bounds.Max.x - Bounds.Min.x - 2 * GetStyle().Insets().x - Display->Size.x;
+		if (Alignment == EMonaAlign::Center) Bounds.Min.x += Spare * .5f;
+		else if (Alignment == EMonaAlign::End) Bounds.Min.x += Spare;
+		if (!Highlight.empty() && !bMiddleEllipsis && Stops.size() > 1)
+		{
+			const auto& Text = GetText();
+			const auto Start = Bounds.Min + GetStyle().Insets();
+			float Limit = Display->Size.x;
+			if (Display != GetTextLayout())
+			{
+				const auto Dots = Mona::FMonaFontServices::Shape("…", GetStyle().Text, Display->Scale);
+				if (Dots) Limit -= Dots->Size.x;
+			}
+			const auto Tint = FMonaStyleSet::Resolve(GetStyleSet()).Alert.Text.Foreground;
+			const auto Mark = FMonaBrush::Solid((Tint & 0x00ffffff) | 0x30000000);
+			for (size_t Next = 0; Next < Text.size();)
+			{
+				const auto Offset = FMonaTreeSearch::Find(std::string_view(Text).substr(Next), Highlight);
+				if (Offset == std::string_view::npos) break;
+				const auto Found = Next + Offset;
+				Next = Found + Highlight.size();
+				const auto First = std::ranges::upper_bound(Stops, Found, {}, &Mona::FCaretStop::Byte);
+				const auto Last = std::ranges::lower_bound(Stops, Next, {}, &Mona::FCaretStop::Byte);
+				if (First == Stops.begin() || Last == Stops.end()) continue;
+				const float Left = std::prev(First)->X;
+				const float Right = std::min(Last->X, Limit);
+				if (Left < Right)
+					Mark.Paint(Out, {{Start.x + Left, Start.y}, {Start.x + Right, Start.y + Display->Size.y}}, Clip);
+			}
+		}
 		PaintText(Out, Bounds, Clip, Display);
 	}
 }

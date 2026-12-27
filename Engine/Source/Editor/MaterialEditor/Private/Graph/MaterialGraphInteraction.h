@@ -27,7 +27,7 @@ namespace Durin::MaterialEditor
 		Editing,
 	};
 
-	// Provides deterministic presentation calculations without mutable ImGui state.
+	// Provides deterministic presentation calculations for layout and hit testing.
 	class FMaterialGraphGeometry
 	{
 	public:

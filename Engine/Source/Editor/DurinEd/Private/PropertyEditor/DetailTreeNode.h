@@ -31,17 +31,14 @@ namespace Durin
 			Path.push_back(this);
 		}
 		auto AddProperty(const std::shared_ptr<PropertyEditor::IPropertyHandle>& Handle,
-			const FPropertyViewOptions& Options, std::string_view SearchKeywords) -> bool override;
-		auto AddCustomRow(std::string_view SearchKeywords, FDetailRowDrawer Drawer,
-			FDetailRowSearchKeywords DynamicKeywords = {}) -> FDetailWidgetRow& override;
+			const FDetailPropertyOptions& Options, std::string_view SearchKeywords) -> bool override;
+		auto AddCustomRow(std::string_view SearchKeywords, FDetailRowSearchKeywords DynamicKeywords = {}) -> FDetailWidgetRow& override;
 		auto AddFunction(const DFunction& Function) -> void override;
 		auto SetSortOrder(int32 InOrder) -> void override;
-		auto SetTooltip(std::string_view InTooltip) -> void override { Tooltip = InTooltip; }
 		auto SetInitiallyCollapsed(bool bCollapsed) -> void override { bInitiallyCollapsed = bCollapsed; }
 		FDetailLayoutBuilderImpl& Owner;
 		std::string Name;
 		std::string Label;
-		std::string Tooltip;
 		std::vector<const FDetailCategoryImpl*> Path;
 		auto GetNodeType() const -> EDetailNodeType override { return EDetailNodeType::Category; }
 		auto GetGroup() const -> FDetailGroup override { return {"Category:" + Name, Label, bInitiallyCollapsed}; }
@@ -54,9 +51,7 @@ namespace Durin
 	struct FFunctionButton
 	{
 		FEditorFunctionRequest Request;
-		std::string Id;
 		std::string Label;
-		std::string Tooltip;
 	};
 
 	struct FFunctionGroup
@@ -68,24 +63,23 @@ namespace Durin
 
 	struct FDetailPropertyRow final : IDetailPropertyRow
 	{
-		FDetailPropertyRow(DObject* InObject, FProperty* InProperty, uint32 Index, FPropertyViewOptions InOptions,
+		FDetailPropertyRow(DObject* InObject, FProperty* InProperty, uint32 Index, FDetailPropertyOptions InOptions,
 			std::shared_ptr<PropertyEditor::IPropertyHandle> InHandle)
 			: Object(InObject), Property(InProperty), ArrayIndex(Index), Options(std::move(InOptions)), Handle(std::move(InHandle)) {}
 
 		auto GetPropertyHandle() const -> std::shared_ptr<PropertyEditor::IPropertyHandle> override { return Handle; }
 		auto GetArrayIndex() const -> uint32 override { return ArrayIndex; }
-		auto GetOptions() const -> const FPropertyViewOptions& override { return Options; }
+		auto GetOptions() const -> const FDetailPropertyOptions& override { return Options; }
 		DObject* Object;
 		FProperty* Property;
 		uint32 ArrayIndex;
-		FPropertyViewOptions Options;
+		FDetailPropertyOptions Options;
 		std::shared_ptr<PropertyEditor::IPropertyHandle> Handle;
 	};
 
 	struct FCustomRow
 	{
 		DObject* Owner;
-		FDetailRowDrawer Draw;
 		FDetailWidgetRow Widget;
 		FDetailRowSearchKeywords DynamicKeywords;
 	};

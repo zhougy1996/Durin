@@ -39,6 +39,7 @@ namespace Durin
 		bool bHovered = false;
 		bool bLeftDragging = false;
 		bool bMiddleDragging = false;
+		bool bFrame = false;
 	};
 
 	struct FAssetPreviewHostConfig
@@ -75,8 +76,6 @@ namespace Durin
 		// The retained view observes the scene. The host disconnects its input before scene teardown.
 		DURINED_API auto GetViewportWidget(std::function<void(const FAssetPreviewViewportInput&)> OnInput)
 			-> std::shared_ptr<MWidget>;
-		DURINED_API auto DrawViewport(float Width, float Height,
-			FAssetPreviewViewportInput* OutInput = nullptr) -> bool;
 
 	private:
 		class FImpl;

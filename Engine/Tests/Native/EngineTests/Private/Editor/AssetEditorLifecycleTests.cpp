@@ -23,9 +23,6 @@
 #include "Misc/MountPathTestSupport.h"
 #include "NativeTestSupport.h"
 #include "NativeDObjectTestSupport.h"
-#include "Framework/TabManager.h"
-#include "Framework/TabLayout.h"
-#include "ThirdParty/ImGui/imgui_internal.h"
 #include "AssetDefinition/AssetDefinition.h"
 #include "AssetDefinition/AssetDefinitionRegistry.h"
 #include "Toolkits/AssetEditorSession.h"
@@ -37,7 +34,7 @@
 
 namespace Durin
 {
-	class FLifecycleTestToolkit : public FBaseAssetToolkit
+	class FLifecycleTestToolkit : public FAssetEditorToolkit
 	{
 	public:
 		auto GetToolkitId() const -> const FAssetEditorToolkitId& override { return Type; }
@@ -45,24 +42,22 @@ namespace Durin
 		int ActiveTicks = 0;
 		auto UsesNativeWindow() const -> bool override { return Native; }
 		auto OnTickToolkit(bool Active) -> void override { if (Active) ++ActiveTicks; }
-		auto OnDrawToolkit(bool) -> bool override { return Drawing ? Drawing() : false; }
 		auto ResetLayout() -> void override {}
 		auto RequestDeactivate() -> bool override { return Deactivate ? Deactivate() : bCanDeactivate; }
 		auto OnRequestClose(EAssetEditorCloseReason Reason) -> bool override
 		{
 			++CloseRequests;
 			LastCloseReason = Reason;
-			return bAllowClose && FBaseAssetToolkit::OnRequestClose(Reason);
+			return bAllowClose && FAssetEditorToolkit::OnRequestClose(Reason);
 		}
 		auto OnClose() -> void override
 		{
 			++Closes;
 			if (Closing) Closing();
-			FBaseAssetToolkit::OnClose();
 		}
 		auto OnRequestCloseAsset(DObject& Asset) -> bool override
 		{
-			return CloseRequest ? CloseRequest(Asset) : FBaseAssetToolkit::OnRequestCloseAsset(Asset);
+			return CloseRequest ? CloseRequest(Asset) : FAssetEditorToolkit::OnRequestCloseAsset(Asset);
 		}
 		auto NeedsCloseConfirmation(const DObject& Asset) const -> bool override
 		{ return bConfirmClose || IsAssetDirty(Asset); }
@@ -86,7 +81,6 @@ namespace Durin
 		bool bDiscardSucceeds = true;
 		bool bCanDeactivate = true;
 		std::function<bool()> Deactivate;
-		std::function<bool()> Drawing;
 		std::function<void()> DirtyQuery;
 		std::function<bool(DObject&)> CloseRequest;
 		bool bConfirmClose = false;
@@ -394,7 +388,6 @@ namespace
 		EXPECT_TRUE(Toolkit->IsClosed());
 		EXPECT_EQ(1, Toolkit->Closes);
 		EXPECT_EQ(0, Toolkit->CloseRequests);
-		EXPECT_FALSE(Toolkit->DrawToolkit(true));
 	}
 
 	TEST_F(FAssetEditorLifecycleTests, DefinitionWithdrawalKeepsDirtyEditorAliveUntilItsOwnClose)
@@ -518,19 +511,14 @@ namespace
 		auto Registration = FAssetDefinitionRegistry::Get().RegisterAssetDefinition(*Definition);
 		ASSERT_TRUE(Registration);
 		auto Toolkit = std::make_shared<FReadOnlyDirectTestToolkit>();
-		int Draws = 0;
-		Toolkit->Drawing = [&] { ++Draws; return true; };
 		EXPECT_FALSE(Toolkit->IsEditorOpen());
-		EXPECT_FALSE(Toolkit->DrawToolkit(true));
 		EXPECT_FALSE(Toolkit->SaveCurrent());
 		auto* Object = Asset("FailedDirect");
 		const std::vector<DObject*> Objects{Object};
 		EXPECT_FALSE(AssetEditorSubsystem->InitializeDirectToolkit(Toolkit,
 			{.AssetEditors = AssetEditorSubsystem, .Host = std::make_shared<FRejectingHost>()}, Objects));
 		EXPECT_TRUE(Toolkit->IsClosed());
-		EXPECT_FALSE(Toolkit->DrawToolkit(true));
 		EXPECT_FALSE(Toolkit->SaveCurrent());
-		EXPECT_EQ(0, Draws);
 		EXPECT_TRUE(Durin::Testing::GetReflectedEditors(AssetEditorSubsystem).empty());
 		EXPECT_TRUE(Durin::FToolkitManager::Get().GetToolkits(AssetEditorSubsystem).empty());
 		EXPECT_TRUE(AssetEditorSubsystem->GetAllOpenEditors().empty());
@@ -566,25 +554,21 @@ namespace
 		CollectGarbage(Durin::EObjectFlags::Standalone);
 		EXPECT_EQ(Definition, Provider.ResolveObjectPtr());
 		EXPECT_TRUE(Toolkit->IsEditorOpen());
-		int Draws = 0;
-		Toolkit->Drawing = [&] { ++Draws; return true; };
-		EXPECT_TRUE(Toolkit->DrawToolkit(true));
-		EXPECT_EQ(1, Draws);
+		TickHost();
+		EXPECT_EQ(0, Toolkit->ActiveTicks);
 		EXPECT_TRUE(SemanticHost->RequestClose());
 		EXPECT_TRUE(Durin::FToolkitManager::Get().GetToolkits(AssetEditorSubsystem).empty());
 		EXPECT_TRUE(AssetEditorSubsystem->GetAllOpenEditors().empty());
 		for (const auto& Event : Events)
 			if (Event.Type == EAssetEditorEvent::Opened || Event.Type == EAssetEditorEvent::Focused || Event.Type == EAssetEditorEvent::Closed)
 				EXPECT_EQ(Toolkit->GetInstanceId(), Event.InstanceId);
-		EXPECT_FALSE(Toolkit->DrawToolkit(true));
 		EXPECT_FALSE(Toolkit->SaveCurrent());
-		EXPECT_EQ(1, Draws);
 		Toolkit.reset();
 		CollectGarbage(Durin::EObjectFlags::Standalone);
 		EXPECT_EQ(nullptr, Provider.ResolveObjectPtr());
 	}
 
-	TEST_F(FAssetEditorLifecycleTests, DirectToolkitRestoreReopensAssetsAsPrimaryTabsInMainWindow)
+	TEST_F(FAssetEditorLifecycleTests, DirectToolkitRestoreReopensAssetsAsPrimaryEditors)
 	{
 		auto* Definition = NewObject<FGenericEditorTestDefinition>();
 		auto Registration = FAssetDefinitionRegistry::Get().RegisterAssetDefinition(*Definition);
@@ -606,7 +590,7 @@ namespace
 		ASSERT_TRUE(SavePackage(Package.Get()));
 		ASSERT_TRUE(AssetEditorSubsystem->OpenAssets({.AssetEditors = AssetEditorSubsystem, .Assets = Targets,
 			.OpenMethod = EAssetOpenMethod::View, .ToolkitMode = EToolkitMode::WorldCentric,
-			.OpenLocation = EAssetEditorOpenLocation::NewWindow, .InstanceRole = "Inspect", .bPrimary = false,
+			.InstanceRole = "Inspect", .bPrimary = false,
 			.bCreateSingleEditor = true}));
 		ASSERT_TRUE(AssetEditorSubsystem->OpenAssets({.AssetEditors = AssetEditorSubsystem, .Assets = {Targets.front()}}));
 		ASSERT_EQ(2u, Durin::FToolkitManager::Get().GetToolkits(AssetEditorSubsystem).size());
@@ -626,7 +610,6 @@ namespace
 		for (const auto& Toolkit : Restored)
 		{
 			EXPECT_EQ(1u, Toolkit->GetEditingObjects().size());
-			EXPECT_EQ(EAssetEditorOpenLocation::MainWindow, Toolkit->GetOpenLocation());
 			EXPECT_EQ(EToolkitMode::Standalone, Toolkit->GetToolkitMode());
 			EXPECT_TRUE(Toolkit->IsPrimaryEditor());
 			EXPECT_TRUE(Toolkit->GetInstanceKey().empty());
@@ -763,32 +746,26 @@ namespace
 		EXPECT_EQ(1, Created);
 	}
 
-	TEST_F(FAssetEditorLifecycleTests, OpeningLocationIsIndependentOfHostModeAndExistingEditorIdentity)
+	TEST_F(FAssetEditorLifecycleTests, RepeatedOpenReusesTheToolkitInEachHostMode)
 	{
 		auto* Definition = NewObject<FGenericEditorTestDefinition>();
 		auto Registration = FAssetDefinitionRegistry::Get().RegisterAssetDefinition(*Definition);
 		ASSERT_TRUE(Registration);
-		auto* Object = Asset("OpeningLocation");
+		auto* Object = Asset("RepeatedOpen");
 		FSoftObjectPath Path;
 		ASSERT_TRUE(FSoftObjectPath::TryCreate(Object->GetObjectPath(), Path));
 		for (const auto Mode : {EToolkitMode::Standalone, EToolkitMode::WorldCentric})
-			for (const auto Location : {EAssetEditorOpenLocation::MainWindow, EAssetEditorOpenLocation::NewWindow})
-			{
-				FAssetOpenArgs Args{.AssetEditors = AssetEditorSubsystem,
-					.Assets = {{Path, Object->GetClass()->GetQualifiedName().ToString()}},
-					.ToolkitMode = Mode, .OpenLocation = Location};
-				ASSERT_TRUE(AssetEditorSubsystem->OpenAssets(Args));
-				const auto Toolkits = FToolkitManager::Get().GetToolkits(AssetEditorSubsystem);
-				ASSERT_EQ(1u, Toolkits.size());
-				EXPECT_EQ(Mode, Toolkits.front()->GetToolkitMode());
-				EXPECT_EQ(Location, Toolkits.front()->GetOpenLocation());
-				Args.OpenLocation = Location == EAssetEditorOpenLocation::MainWindow
-					? EAssetEditorOpenLocation::NewWindow : EAssetEditorOpenLocation::MainWindow;
-				ASSERT_TRUE(AssetEditorSubsystem->OpenAssets(Args));
-				EXPECT_EQ(Toolkits, FToolkitManager::Get().GetToolkits(AssetEditorSubsystem));
-				EXPECT_EQ(Location, Toolkits.front()->GetOpenLocation());
-				ASSERT_TRUE(AssetEditorSubsystem->CloseAllAssetEditors());
-			}
+		{
+			const FAssetOpenArgs Args{.AssetEditors = AssetEditorSubsystem,
+				.Assets = {{Path, Object->GetClass()->GetQualifiedName().ToString()}}, .ToolkitMode = Mode};
+			ASSERT_TRUE(AssetEditorSubsystem->OpenAssets(Args));
+			const auto Toolkits = FToolkitManager::Get().GetToolkits(AssetEditorSubsystem);
+			ASSERT_EQ(1u, Toolkits.size());
+			EXPECT_EQ(Mode, Toolkits.front()->GetToolkitMode());
+			ASSERT_TRUE(AssetEditorSubsystem->OpenAssets(Args));
+			EXPECT_EQ(Toolkits, FToolkitManager::Get().GetToolkits(AssetEditorSubsystem));
+			ASSERT_TRUE(AssetEditorSubsystem->CloseAllAssetEditors());
+		}
 	}
 
 	TEST_F(FAssetEditorLifecycleTests, CaptureOnlyIncludesAssetsPublishedOnDisk)
@@ -851,7 +828,7 @@ namespace
 		ASSERT_TRUE(SavePackage(Package.Get()));
 		ASSERT_TRUE(AssetEditorSubsystem->OpenAssets({.AssetEditors = AssetEditorSubsystem,
 			.Assets = {TargetA, TargetB}, .OpenMethod = EAssetOpenMethod::View,
-			.ToolkitMode = EToolkitMode::WorldCentric, .OpenLocation = EAssetEditorOpenLocation::NewWindow,
+			.ToolkitMode = EToolkitMode::WorldCentric,
 			.InstanceRole = "RestoreInspection", .bPrimary = false, .bCreateSingleEditor = true}));
 		ASSERT_EQ(1u, Durin::Testing::GetReflectedEditors(AssetEditorSubsystem).size());
 		EXPECT_EQ(2u, Durin::Testing::GetReflectedEditors(AssetEditorSubsystem).front()->GetEditingObjects().size());
@@ -878,7 +855,6 @@ namespace
 		for (const auto& Toolkit : FToolkitManager::Get().GetToolkits(AssetEditorSubsystem))
 		{
 			EXPECT_EQ(EAssetOpenMethod::View, Toolkit->GetOpenMethod());
-			EXPECT_EQ(EAssetEditorOpenLocation::MainWindow, Toolkit->GetOpenLocation());
 			EXPECT_EQ(EToolkitMode::Standalone, Toolkit->GetToolkitMode());
 			EXPECT_TRUE(Toolkit->GetInstanceKey().empty());
 			EXPECT_TRUE(Toolkit->IsPrimaryEditor());
@@ -930,202 +906,6 @@ namespace
 
 
 
-	TEST_F(FAssetEditorLifecycleTests, DefaultPanelFactoriesCreateVisiblePanels)
-	{
-		class FFactoryToolkit final : public FLifecycleTestToolkit
-		{
-		public:
-			FFactoryToolkit(int& Viewports, int& Details)
-				: Viewports(Viewports), Details(Details) {}
-		protected:
-			auto CreateDefaultViewportPanel() -> std::optional<FToolkitPanelSpawner> override
-			{ ++Viewports; return FToolkitPanelSpawner{"Viewport", "Viewport", [] {}}; }
-			auto CreateDefaultDetailsPanel() -> std::optional<FToolkitPanelSpawner> override
-			{ ++Details; return FToolkitPanelSpawner{"Details", "Details", [] {}}; }
-		private:
-			int& Viewports;
-			int& Details;
-		};
-		int Viewports = 0, Details = 0;
-		FLifecycleTestEditor::Factory = [&] { return std::make_shared<FFactoryToolkit>(Viewports, Details); };
-		auto* EditorInstance = Open({Asset("DefaultPanels")});
-		ASSERT_NE(nullptr, EditorInstance);
-		EXPECT_EQ(1, Viewports); EXPECT_EQ(1, Details);
-		const auto Toolkit = std::dynamic_pointer_cast<FBaseAssetToolkit>(EditorInstance->GetToolkit());
-		EXPECT_TRUE(Toolkit->IsPanelOpen("Viewport"));
-		EXPECT_TRUE(Toolkit->IsPanelOpen("Details"));
-	}
-
-	TEST_F(FAssetEditorLifecycleTests, ScopedToolsUseTheActiveCommandContextAndReleaseCallbacks)
-	{
-		auto* First = Open({Asset("ToolFirst")});
-		ASSERT_NE(nullptr, First);
-		const auto Toolkit = std::dynamic_pointer_cast<FBaseAssetToolkit>(First->GetToolkit());
-		auto Lifetime = std::make_shared<int>(0);
-		const std::weak_ptr<int> Weak = Lifetime;
-		int Calls = 0;
-		auto Tool = Toolkit->RegisterUIExtension({.Commands = {{.Id = "Tool.Action", .Label = "Action",
-			.Execute = [Lifetime, &Calls] { ++Calls; }}}});
-		Lifetime.reset();
-		ASSERT_TRUE(Tool);
-		EXPECT_TRUE(Toolkit->InvokeCommand("Tool.Action"));
-		auto* Second = Open({Asset("ToolSecond")});
-		ASSERT_NE(nullptr, Second);
-		EXPECT_FALSE(Toolkit->InvokeCommand("Tool.Action"));
-		First->FocusWindow();
-		EXPECT_TRUE(Toolkit->InvokeCommand("Tool.Action"));
-		Tool.Reset();
-		EXPECT_TRUE(Weak.expired());
-		EXPECT_FALSE(Toolkit->InvokeCommand("Tool.Action"));
-		EXPECT_EQ(2, Calls);
-	}
-
-	TEST_F(FAssetEditorLifecycleTests, ClosingEditorReleasesToolCallbacksEvenWithAFrameLease)
-	{
-		auto* EditorInstance = Open({Asset("ReleaseTool")});
-		ASSERT_NE(nullptr, EditorInstance);
-		const auto Toolkit = std::dynamic_pointer_cast<FBaseAssetToolkit>(EditorInstance->GetToolkit());
-		auto Lifetime = std::make_shared<int>(0);
-		const std::weak_ptr<int> Weak = Lifetime;
-		auto Tool = Toolkit->RegisterUIExtension({.Panels = {{"Tool.Panel", "Panel", [Lifetime] {}}}});
-		Lifetime.reset();
-		ASSERT_TRUE(Tool);
-		EXPECT_TRUE(EditorInstance->CloseWindow(EAssetEditorCloseReason::AssetEditorHostClosed));
-		EXPECT_TRUE(Weak.expired());
-		EXPECT_FALSE(Toolkit->RegisterUIExtension({.Commands = {{"Later", "Later", [] {}}}}));
-		Tool.Reset();
-	}
-
-	TEST_F(FAssetEditorLifecycleTests, PanelVisibilityRestoresAndDuplicateExtensionsAreAtomic)
-	{
-		auto* EditorInstance = Open({Asset("PanelLayout")});
-		ASSERT_NE(nullptr, EditorInstance);
-		const auto Toolkit = std::dynamic_pointer_cast<FBaseAssetToolkit>(EditorInstance->GetToolkit());
-		auto Panels = Toolkit->RegisterUIExtension({.Panels = {{"Preview", "Preview", [] {}}, {"Details", "Details", [] {}, false}}});
-		ASSERT_TRUE(Panels);
-		const auto Path = (Testing::GetTestWorkDirectory() / "editor-panel-layout.yaml").generic_string();
-		std::filesystem::remove(Path);
-		ASSERT_TRUE(Toolkit->RestorePanelLayout(Path));
-		Toolkit->SetPanelOpen("Preview", false);
-		EXPECT_FALSE(Toolkit->IsPanelOpen("Preview"));
-		EXPECT_FALSE(std::filesystem::exists(Path));
-
-		{
-			ImGuiContext* Context = ImGui::CreateContext();
-			std::unique_ptr<ImGuiContext, decltype(&ImGui::DestroyContext)> ContextGuard(Context, &ImGui::DestroyContext);
-			auto& IO = ImGui::GetIO();
-			IO.IniFilename = nullptr;
-			IO.DisplaySize = ImVec2(640, 480);
-			IO.Fonts->Build();
-			const auto DrawMenu = [&] {
-				ImGui::NewFrame();
-				ImGui::SetNextWindowPos(ImVec2(20, 20));
-				ImGui::SetNextWindowSize(ImVec2(280, 180));
-				ImGui::Begin("Panel menu");
-				Toolkit->DrawWindowMenu();
-				const auto Min = ImGui::GetItemRectMin();
-				const auto Max = ImGui::GetItemRectMax();
-				ImGui::End();
-				ImGui::Render();
-				return ImVec2((Min.x + Max.x) * 0.5f, (Min.y + Max.y) * 0.5f);
-			};
-			const auto DetailsItem = DrawMenu();
-			IO.AddMousePosEvent(DetailsItem.x, DetailsItem.y);
-			DrawMenu();
-			IO.AddMouseButtonEvent(ImGuiMouseButton_Left, true);
-			DrawMenu();
-			IO.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
-			DrawMenu();
-		}
-		ASSERT_TRUE(Toolkit->IsPanelOpen("Details"));
-		EXPECT_FALSE(Toolkit->IsPanelOpen("Preview"));
-		ASSERT_TRUE(std::filesystem::exists(Path));
-		FLifecycleTestToolkit Restored;
-		auto RestoredPanels = Restored.RegisterUIExtension({.Panels = {{"Preview", "Preview", [] {}}, {"Details", "Details", [] {}, false}}});
-		ASSERT_TRUE(RestoredPanels);
-		EXPECT_TRUE(Restored.RestorePanelLayout(Path));
-		EXPECT_TRUE(Restored.IsPanelOpen("Preview"));
-		EXPECT_TRUE(Restored.IsPanelOpen("Details"));
-		Restored.ResetPanels();
-		EXPECT_TRUE(Restored.IsPanelOpen("Preview"));
-		EXPECT_FALSE(Restored.IsPanelOpen("Details"));
-		EXPECT_TRUE(Toolkit->RestorePanelLayout(Path));
-		EXPECT_TRUE(Toolkit->IsPanelOpen("Preview"));
-		EXPECT_FALSE(Toolkit->IsPanelOpen("Details"));
-		EXPECT_FALSE(Toolkit->RegisterUIExtension({.Panels = {{"New", "New", [] {}}, {"Preview", "Duplicate", [] {}}}}));
-		Toolkit->SetPanelOpen("New", true);
-		EXPECT_FALSE(Toolkit->IsPanelOpen("New"));
-		std::filesystem::remove(Path);
-	}
-
-	TEST_F(FAssetEditorLifecycleTests, PanelVisibilityRequiresRegistrationAndSurvivesReregistration)
-	{
-		FLifecycleTestToolkit Toolkit;
-		const auto RegisterPanel = [&] {
-			return Toolkit.RegisterUIExtension({.Panels = {{"Details", "Details", [] {}, false}}});
-		};
-		auto Registration = RegisterPanel();
-		ASSERT_TRUE(Registration);
-		EXPECT_FALSE(Toolkit.IsPanelOpen("Details"));
-		Toolkit.SetPanelOpen("Details", true);
-		EXPECT_TRUE(Toolkit.IsPanelOpen("Details"));
-
-		Registration.Reset();
-		EXPECT_FALSE(Toolkit.IsPanelOpen("Details"));
-		Toolkit.SetPanelOpen("Details", false);
-
-		Registration = RegisterPanel();
-		ASSERT_TRUE(Registration);
-		EXPECT_TRUE(Toolkit.IsPanelOpen("Details"));
-	}
-
-	TEST_F(FAssetEditorLifecycleTests, ViewAllowsInspectionToolsButRejectsMutatingCommands)
-	{
-		auto* EditorInstance = Open({Asset("ViewTool")}, EAssetOpenMethod::View);
-		ASSERT_NE(nullptr, EditorInstance);
-		const auto Toolkit = std::dynamic_pointer_cast<FBaseAssetToolkit>(EditorInstance->GetToolkit());
-		int Calls = 0;
-		auto Tool = Toolkit->RegisterUIExtension({.Commands = {
-			{.Id = "Mutate", .Label = "Mutate", .Execute = [&] { ++Calls; }},
-			{.Id = "Inspect", .Label = "Inspect", .Execute = [&] { ++Calls; }, .bMutating = false}}});
-		ASSERT_TRUE(Tool);
-		EXPECT_FALSE(Toolkit->InvokeCommand("Mutate"));
-		EXPECT_TRUE(Toolkit->InvokeCommand("Inspect"));
-		EXPECT_EQ(1, Calls);
-	}
-
-	TEST_F(FAssetEditorLifecycleTests, AToolCanWithdrawItselfDuringCommandEligibility)
-	{
-		auto* EditorInstance = Open({Asset("ReentrantTool")});
-		ASSERT_NE(nullptr, EditorInstance);
-		const auto Toolkit = std::dynamic_pointer_cast<FBaseAssetToolkit>(EditorInstance->GetToolkit());
-		FToolkitUIRegistration Tool;
-		bool Executed = false;
-		Tool = Toolkit->RegisterUIExtension({.Commands = {{.Id = "Withdraw", .Label = "Withdraw",
-			.Execute = [&] { Executed = true; }, .CanExecute = [&] { Tool.Reset(); return true; }}}});
-		EXPECT_FALSE(Toolkit->InvokeCommand("Withdraw"));
-		EXPECT_FALSE(Executed);
-	}
-
-	TEST_F(FAssetEditorLifecycleTests, ReplacementDuringEligibilityRequiresANewInvocation)
-	{
-		auto* EditorInstance = Open({Asset("ReplacedTool")});
-		ASSERT_TRUE(EditorInstance);
-		auto Toolkit = std::dynamic_pointer_cast<FBaseAssetToolkit>(EditorInstance->GetToolkit());
-		FToolkitUIRegistration Registration;
-		int Calls = 0;
-		Registration = Toolkit->RegisterUIExtension({.Commands = {{"Replace", "Original", [&] { ++Calls; }, [&] {
-			Registration.Reset();
-			Registration = Toolkit->RegisterUIExtension({.Commands = {{"Replace", "Next", [&] { ++Calls; }}}});
-			return true;
-		}}}});
-		ASSERT_TRUE(Registration);
-		EXPECT_FALSE(Toolkit->InvokeCommand("Replace"));
-		EXPECT_EQ(Calls, 0);
-		EXPECT_TRUE(Toolkit->InvokeCommand("Replace"));
-		EXPECT_EQ(Calls, 1);
-	}
-
 	TEST_F(FAssetEditorLifecycleTests, HostFactoryIsEditorLocalAndFailedPresentationDoesNotPublish)
 	{
 		int Created = 0;
@@ -1143,29 +923,6 @@ namespace
 		EXPECT_EQ(2, Created);
 		EXPECT_EQ(1u, AssetEditorSubsystem->GetAllOpenEditors().size());
 		AssetEditorSubsystem->SetToolkitHostFactory({});
-	}
-
-	TEST_F(FAssetEditorLifecycleTests, ToolkitSessionReportsDocumentVisibilityBeforeDrawing)
-	{
-		auto* EditorInstance = Open({Asset("VisibleDocument")});
-		ASSERT_NE(nullptr, EditorInstance);
-		const auto Toolkit = EditorInstance->GetToolkit();
-		auto* Context = ImGui::CreateContext();
-		std::unique_ptr<ImGuiContext, decltype(&ImGui::DestroyContext)> Guard(Context, &ImGui::DestroyContext);
-		auto& IO = ImGui::GetIO();
-		IO.IniFilename = nullptr;
-		IO.DisplaySize = ImVec2(1280, 720);
-		IO.DeltaTime = 1.0f / 60;
-		IO.Fonts->Build();
-		FTabManager Tabs;
-		Tabs.RequestFocus(*Toolkit->GetActiveAsset());
-		std::vector<std::string> Events;
-		ImGui::NewFrame();
-		Tabs.DrawAssets(*Toolkit, Toolkit->GetPresentationRootKey("VisibilityTest"),
-			[&](const auto&) { Events.emplace_back("draw"); },
-			[&](const auto&, bool bVisible) { Events.emplace_back(bVisible ? "visible" : "hidden"); });
-		ImGui::Render();
-		EXPECT_EQ(Events, (std::vector<std::string>{"visible", "draw"}));
 	}
 
 	TEST_F(FAssetEditorLifecycleTests, FallbackHostsAreReclaimedAfterClose)
@@ -1224,64 +981,6 @@ namespace
 		EXPECT_FALSE(AssetEditorSubsystem->InitializeDirectToolkit(Duplicate,
 			{.AssetEditors = AssetEditorSubsystem}, Assets));
 		EXPECT_EQ(2u, FToolkitManager::Get().GetToolkits(AssetEditorSubsystem).size());
-	}
-
-	TEST_F(FAssetEditorLifecycleTests, GroupedEditorsUseOneRootEachAndIndependentPanelLayouts)
-	{
-		auto* Group = Open({Asset("GroupFirst"), Asset("GroupSecond")});
-		auto* Single = Open({Asset("OtherWindow")});
-		ASSERT_NE(nullptr, Group);
-		ASSERT_NE(nullptr, Single);
-		const auto First = std::dynamic_pointer_cast<FLifecycleTestToolkit>(Group->GetToolkit());
-		const auto Second = std::dynamic_pointer_cast<FLifecycleTestToolkit>(Single->GetToolkit());
-		FTabManager FirstTabs, SecondTabs;
-		auto Configure = [](FLifecycleTestToolkit& Toolkit, FTabManager& Tabs) {
-			Toolkit.Drawing = [&Toolkit, &Tabs] {
-				return Tabs.DrawAssets(Toolkit, Toolkit.GetPresentationRootKey("LifecycleTest"),
-					[](const auto&) { ImGui::TextUnformatted("Asset content"); }, {});
-			};
-		};
-		Configure(*First, FirstTabs);
-		Configure(*Second, SecondTabs);
-		int FirstPanels = 0, SecondPanels = 0;
-		auto FirstPanel = First->RegisterUIExtension({.Panels = {{"Details", "Details", [&] { ++FirstPanels; }}}});
-		auto SecondPanel = Second->RegisterUIExtension({.Panels = {{"Details", "Details", [&] { ++SecondPanels; }}}});
-		const auto LayoutFile = Testing::GetTestWorkDirectory() / "draw-panels.yaml";
-		std::filesystem::remove(LayoutFile);
-		ASSERT_TRUE(First->RestorePanelLayout(LayoutFile.generic_string()));
-		ASSERT_TRUE(Second->RestorePanelLayout(LayoutFile.generic_string()));
-		ImGuiContext* Context = ImGui::CreateContext();
-		std::unique_ptr<ImGuiContext, decltype(&ImGui::DestroyContext)> ContextGuard(Context, &ImGui::DestroyContext);
-		auto& IO = ImGui::GetIO();
-		IO.IniFilename = nullptr;
-		IO.DisplaySize = ImVec2(1200, 800);
-		IO.DeltaTime = 1.0f / 60;
-		IO.ConfigFlags |= ImGuiConfigFlags_DockingEnable;
-		IO.Fonts->Build();
-		for (int Frame = 0; Frame < 3; ++Frame)
-		{
-			ImGui::NewFrame();
-			ImGui::SetNextWindowSize(ImVec2(500, 500), ImGuiCond_Always);
-			Group->GetToolkit()->DrawToolkit(false);
-			ImGui::SetNextWindowSize(ImVec2(500, 500), ImGuiCond_Always);
-			Single->GetToolkit()->DrawToolkit(true);
-			ImGui::Render();
-			EXPECT_EQ(0, Context->ErrorCountCurrentFrame);
-		}
-		const auto FirstKey = First->GetPresentationRootKey("LifecycleTest");
-		const auto SecondKey = Second->GetPresentationRootKey("LifecycleTest");
-		const auto* FirstRoot = ImGui::FindWindowByName(TabLayout::MakeRootWindowName("", FirstKey).c_str());
-		const auto* SecondRoot = ImGui::FindWindowByName(TabLayout::MakeRootWindowName("", SecondKey).c_str());
-		ASSERT_NE(nullptr, FirstRoot);
-		ASSERT_NE(nullptr, SecondRoot);
-		EXPECT_NE(FirstRoot->ID, SecondRoot->ID);
-		EXPECT_GT(FirstPanels, 0);
-		EXPECT_GT(SecondPanels, 0);
-		const std::string Ini = ImGui::SaveIniSettingsToMemory();
-		EXPECT_EQ(std::string::npos, Ini.find(FirstKey));
-		EXPECT_EQ(std::string::npos, Ini.find(SecondKey));
-		ContextGuard.reset();
-		First->Drawing = {}; Second->Drawing = {};
 	}
 
 	TEST_F(FAssetEditorLifecycleTests, DefaultDefinitionCreatesAndReusesGenericEditAndViewEditors)
@@ -1788,24 +1487,6 @@ namespace
 		EXPECT_EQ(Group->GetToolkit(), AssetEditorSubsystem->GetActiveAssetToolkit());
 	}
 
-	TEST_F(FAssetEditorLifecycleTests, DrawCallbackCanCloseItsOwnEditorAndRetainedToolkitRejectsLaterFrames)
-	{
-		auto* EditorInstance = Open({Asset("SelfClosingFrame")});
-		ASSERT_NE(nullptr, EditorInstance);
-		auto Toolkit = std::dynamic_pointer_cast<FLifecycleTestToolkit>(EditorInstance->GetToolkit());
-		int Draws = 0;
-		Toolkit->Drawing = [&] {
-			++Draws;
-			EXPECT_TRUE(EditorInstance->CloseWindow(EAssetEditorCloseReason::AssetEditorHostClosed));
-			return true;
-		};
-		EXPECT_FALSE(EditorInstance->GetToolkit()->DrawToolkit(true));
-		EXPECT_EQ(1, Draws);
-		EXPECT_TRUE(Toolkit->IsClosed());
-		EXPECT_FALSE(Toolkit->DrawToolkit(true));
-		EXPECT_EQ(1, Draws);
-	}
-
 	TEST_F(FAssetEditorLifecycleTests, NonWindowHostClosesAfterDirtyCloseConfirmation)
 	{
 		const auto ToolkitHost = std::make_shared<FNonWindowToolkitHost>();
@@ -1894,8 +1575,6 @@ namespace
 		};
 		const auto Host = std::make_shared<FRejectingHost>();
 		const auto Escaped = std::make_shared<FLifecycleTestToolkit>();
-		int Draws = 0;
-		Escaped->Drawing = [&] { ++Draws; return true; };
 		FLifecycleTestEditor::Factory = [Escaped] { return Escaped; };
 		EXPECT_EQ(nullptr, Open({Asset("A")}, EAssetOpenMethod::Edit, true, Host));
 		EXPECT_EQ(0, Host->Finished);
@@ -1904,8 +1583,6 @@ namespace
 		EXPECT_FALSE(Escaped->IsEditorOpen());
 		EXPECT_FALSE(Escaped->SaveCurrent());
 		EXPECT_FALSE(Escaped->Undo());
-		EXPECT_FALSE(Escaped->DrawToolkit(true));
-		EXPECT_EQ(0, Draws);
 		EXPECT_TRUE(Durin::Testing::GetReflectedEditors(AssetEditorSubsystem).empty());
 		EXPECT_TRUE(AssetEditorSubsystem->GetAllOpenEditors().empty());
 	}
@@ -2111,17 +1788,15 @@ namespace
 		EXPECT_FALSE(Toolkit->Attach(Surface));
 	}
 
-	TEST_F(FAssetEditorLifecycleTests, NativeToolkitTicksAndResumesCloseWithoutImmediateDrawing)
+	TEST_F(FAssetEditorLifecycleTests, NativeToolkitTicksAndResumesClose)
 	{
 		auto Toolkit = std::make_shared<FLifecycleTestToolkit>();
 		Toolkit->Native = true;
-		Toolkit->Drawing = [] { ADD_FAILURE() << "Unexpected immediate draw"; return true; };
 		FLifecycleTestEditor::Factory = [Toolkit] { return Toolkit; };
 		auto* Editor = Open({Asset("Native")});
 		ASSERT_NE(nullptr, Editor);
 		TickHost();
 		EXPECT_EQ(1, Toolkit->ActiveTicks);
-		EXPECT_FALSE(Toolkit->DrawToolkit(true));
 		Toolkit->bDirty = true;
 		EXPECT_FALSE(Editor->CloseWindow(EAssetEditorCloseReason::AssetEditorHostClosed));
 		ASSERT_TRUE(ResolveClose(EAssetEditorCloseResponse::Cancel));
@@ -2134,6 +1809,7 @@ namespace
 		TickHost();
 		EXPECT_EQ(1, Toolkit->Saves);
 		EXPECT_EQ(1, Toolkit->Closes);
+		TickHost();
 		EXPECT_EQ(2, Toolkit->ActiveTicks);
 		EXPECT_FALSE(AssetEditorSubsystem->GetNextCloseToolkit());
 	}
@@ -2241,78 +1917,4 @@ namespace
 		EXPECT_TRUE(Existing->IsEditorOpen());
 		EXPECT_EQ(FToolkitManager::Get().GetToolkits(AssetEditorSubsystem).size(), 1u);
 	}
-
-	TEST_F(FAssetEditorLifecycleTests, NamedDockTemplateRestoresIntoIndependentRuntimeWindows)
-	{
-		auto* A = Open({Asset("DockTemplateA")}); auto* B = Open({Asset("DockTemplateB")});
-		ASSERT_NE(nullptr, A); ASSERT_NE(nullptr, B);
-		const auto First = std::dynamic_pointer_cast<FLifecycleTestToolkit>(A->GetToolkit());
-		const auto Second = std::dynamic_pointer_cast<FLifecycleTestToolkit>(B->GetToolkit());
-		ASSERT_EQ(First->GetLayoutProfileKey(), Second->GetLayoutProfileKey());
-		const FAssetEditorToolkitId TypeA(First->GetPresentationRootKey("Panels"));
-		const FAssetEditorToolkitId TypeB(Second->GetPresentationRootKey("Panels"));
-		const std::string_view Panels[]{"Graph", "Details"};
-		auto NewContext = [] {
-			ImGui::CreateContext(); auto& IO = ImGui::GetIO(); IO.IniFilename = nullptr;
-			IO.DisplaySize = ImVec2(1200, 800); IO.DeltaTime = 1.0f / 60;
-			IO.ConfigFlags |= ImGuiConfigFlags_DockingEnable; IO.Fonts->Build();
-		};
-		NewContext();
-		struct FContext { ~FContext() { if (ImGui::GetCurrentContext()) ImGui::DestroyContext(); } } Guard;
-		A->FocusWindow();
-		for (int Frame = 0; Frame < 3; ++Frame)
-		{
-			ImGui::NewFrame(); ImGui::Begin("Template host", nullptr, ImGuiWindowFlags_NoSavedSettings);
-			const auto Root = TabLayout::MakeDockSpaceId(TypeA, 1);
-			if (!ImGui::DockBuilderGetNode(Root))
-			{
-				ImGui::DockBuilderAddNode(Root, ImGuiDockNodeFlags_DockSpace);
-				ImGui::DockBuilderSetNodeSize(Root, ImVec2(800, 600));
-				ImGuiID Left, Right; ImGui::DockBuilderSplitNode(Root, ImGuiDir_Left, .3f, &Left, &Right);
-				ImGui::DockBuilderDockWindow(TabLayout::MakePanelWindowName("", TypeA, "Graph").c_str(), Left);
-				ImGui::DockBuilderDockWindow(TabLayout::MakePanelWindowName("", TypeA, "Details").c_str(), Right);
-				ImGui::DockBuilderFinish(Root);
-			}
-			TabLayout::SubmitDockSpace(TypeA, 1, ImVec2(800, 600));
-			for (auto Panel : Panels) { TabLayout::BeginDockablePanel(TypeA, Panel, Panel, nullptr, ImGuiWindowFlags_NoSavedSettings); ImGui::End(); }
-			First->SaveDockLayout("Document", TypeA, 1, Panels);
-			Second->RestoreDockLayout("Document", TypeB, 1, Panels);
-			TabLayout::SubmitDockSpace(TypeB, 1, ImVec2(800, 600));
-			for (auto Panel : Panels)
-			{
-				TabLayout::BeginDockablePanel(TypeB, Panel, Panel, nullptr, ImGuiWindowFlags_NoSavedSettings);
-				ImGui::End();
-			}
-			ImGui::End(); ImGui::Render();
-			EXPECT_EQ(0, ImGui::GetCurrentContext()->ErrorCountCurrentFrame);
-		}
-		const auto* RootA = ImGui::DockBuilderGetNode(TabLayout::MakeDockSpaceId(TypeA, 1));
-		const auto* RootB = ImGui::DockBuilderGetNode(TabLayout::MakeDockSpaceId(TypeB, 1));
-		ASSERT_NE(nullptr, RootA); ASSERT_NE(nullptr, RootB);
-		ASSERT_NE(nullptr, RootB->ChildNodes[0]); EXPECT_NE(RootA->ChildNodes[0]->ID, RootB->ChildNodes[0]->ID);
-		const std::string Ini = ImGui::SaveIniSettingsToMemory();
-		SCOPED_TRACE(Ini);
-		EXPECT_EQ(std::string::npos, Ini.find(".Window."));
-		EXPECT_NE(std::string::npos, Ini.find(First->GetLayoutProfileKey()));
-		ImGui::DestroyContext(); NewContext(); ImGui::LoadIniSettingsFromMemory(Ini.c_str(), Ini.size());
-		ImGui::NewFrame(); ImGui::Begin("Template restore", nullptr, ImGuiWindowFlags_NoSavedSettings);
-		Second->RestoreDockLayout("Document", TypeB, 1, Panels);
-		const auto* Restored = ImGui::DockBuilderGetNode(TabLayout::MakeDockSpaceId(TypeB, 1));
-		ASSERT_NE(nullptr, Restored);
-		ASSERT_NE(nullptr, Restored->ChildNodes[0]);
-		ASSERT_NE(nullptr, Restored->ChildNodes[1]);
-		EXPECT_EQ(ImGuiAxis_X, Restored->SplitAxis);
-		TabLayout::SubmitDockSpace(TypeB, 1, ImVec2(800, 600));
-		for (size_t Index = 0; Index < std::size(Panels); ++Index)
-		{
-			const auto Panel = Panels[Index];
-			TabLayout::BeginDockablePanel(TypeB, Panel, Panel, nullptr, ImGuiWindowFlags_NoSavedSettings);
-			EXPECT_EQ(Restored->ChildNodes[Index]->ID, ImGui::GetCurrentWindow()->DockId) << Panel;
-			ImGui::End();
-		}
-		ImGui::End(); ImGui::Render();
-		EXPECT_EQ(0, ImGui::GetCurrentContext()->ErrorCountCurrentFrame);
-	}
-
-
 }

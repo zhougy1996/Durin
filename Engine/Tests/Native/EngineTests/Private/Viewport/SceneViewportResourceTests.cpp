@@ -1,3 +1,4 @@
+#include "../MonaTestDrag.h"
 #include "NativeRenderingThreadEnvironment.h"
 #include "AssetRegistry/Scan.h"
 #include "BufferVisualizationData.h"
@@ -13,11 +14,11 @@
 #include "Editor/PlayWorldCommands.h"
 #include "DObject/DObjectGlobals.h"
 #include "DObject/WeakObjectPtr.h"
-#include "MonaTestFixtures.h"
 #include "Widgets/MViewport.h"
 #include "Widgets/MWindow.h"
 #include "Widgets/MonaWidgetRoot.h"
 #include "Viewport/MLevelViewport.h"
+#include "Viewport/ViewportContextMenu.h"
 #include "Viewport/MLevelViewportPane.h"
 #include "Panels/MRenderingDiagnostics.h"
 #include "Engine/EngineGlobals.h"
@@ -46,7 +47,6 @@
 #include "Rendering/MonaSurfaceSubmission.h"
 #include "Window/GenericWindow.h"
 #include "Rendering/ViewportPresentation.h"
-#include "Runtime/MonaImGui/Private/Backend/ImGuiRHIViewportData.h"
 
 namespace Durin
 {
@@ -225,7 +225,7 @@ namespace Durin
 
 	namespace
 	{
-		class FInputRecorder final : public Mona::FMonaEventHandler
+		class FInputRecorder final : public Mona::FMonaGameEventHandler
 		{
 		public:
 			std::vector<EKey> Down, Up;
@@ -249,7 +249,6 @@ namespace Durin
 				return true;
 			}
 
-			auto GetInputCapture(const std::shared_ptr<FGenericWindow>&) const -> Mona::FMonaInputCapture override { return {true, true}; }
 			auto OnKeyDown(const std::shared_ptr<FGenericWindow>&, EKey Key, EKeyModFlags, bool) -> bool override
 			{
 				Down.push_back(Key);
@@ -280,7 +279,7 @@ namespace Durin
 		Main->SetSceneGeneration(5);
 		Camera->SetSceneGeneration(7);
 		auto Scene = std::make_shared<MLevelViewport>();
-		auto Preview = std::make_shared<MViewport>();
+		auto Preview = std::make_shared<MCameraPreview>();
 		Scene->SetDisplaySource(Main);
 		Preview->SetDisplaySource(Camera);
 		auto Pane = std::make_shared<MLevelViewportPane>();
@@ -301,6 +300,14 @@ namespace Durin
 		EXPECT_TRUE(Main->ConsumeDisplayRequest());
 		EXPECT_TRUE(Camera->ConsumeDisplayRequest());
 		const auto Elements = Root.GetSnapshot();
+		const auto Quads = First.BatchData.GetQuads();
+		const auto PreviewQuad = std::ranges::find_if(Quads, [](const auto& Quad) {
+			return Quad.Source == Mona::FMonaQuadInstance::Image && Quad.Shape.Radius == 6;
+		});
+		ASSERT_NE(PreviewQuad, Quads.end());
+		EXPECT_TRUE(std::ranges::any_of(Quads, [](const auto& Quad) {
+			return Quad.Shape.Radius == 6 && Quad.Shape.OutlineWidth == 1 && Quad.Shape.OutlineColor != 0;
+		}));
 		const auto Texture = Camera->GetDisplayTexture();
 		Camera->SetSceneGeneration(8);
 		const auto Second = Submit();
@@ -364,7 +371,7 @@ namespace Durin
 		ASSERT_TRUE(Commands->Viewport.MapAction(Commands->FocusSelection, {[&] { ++Frames; }}));
 		auto Pane = std::make_shared<MLevelViewportPane>();
 		auto Scene = std::make_shared<MLevelViewport>();
-		auto Preview = std::make_shared<MViewport>();
+		auto Preview = std::make_shared<MCameraPreview>();
 		auto Options = std::make_shared<FViewportRenderOptions>([&] { return FViewportRenderTarget{&Client, &Client}; });
 		Pane->Build(Scene, Preview, Commands, Client.GetGizmoActions(), Options);
 		FMonaWidgetRoot Root;
@@ -466,7 +473,7 @@ namespace Durin
 		auto Options = std::make_shared<FViewportRenderOptions>([] { return FViewportRenderTarget{}; });
 		auto Pane = std::make_shared<MLevelViewportPane>();
 		auto Scene = std::make_shared<MLevelViewport>();
-		Pane->Build(Scene, std::make_shared<MViewport>(), {}, {}, Options);
+		Pane->Build(Scene, std::make_shared<MCameraPreview>(), {}, {}, Options);
 		FMonaWidgetRoot Root;
 		ASSERT_TRUE(Root.SetContent(Pane));
 		ASSERT_TRUE(Root.SetSurface({620, 450}, 1.5f));
@@ -590,7 +597,7 @@ namespace Durin
 		auto Options = std::make_shared<FViewportRenderOptions>([&] { return Target; });
 		auto Pane = std::make_shared<MLevelViewportPane>();
 		auto Scene = std::make_shared<MLevelViewport>();
-		Pane->Build(Scene, std::make_shared<MViewport>(), {}, {}, Options);
+		Pane->Build(Scene, std::make_shared<MCameraPreview>(), {}, {}, Options);
 		FMonaWidgetRoot Root;
 		ASSERT_TRUE(Root.SetContent(Pane));
 		ASSERT_TRUE(Root.SetSurface({720, 620}, 1.5f));
@@ -753,9 +760,149 @@ namespace Durin
 		EXPECT_FALSE(Image->Sample().bMoveForward);
 	}
 
-	TEST_F(FSceneViewportResourceTests, AssetDropIsScopedToTheImageSourceAndScene)
+	TEST_F(FSceneViewportResourceTests, RightClickRequiresReleaseWithoutNavigation)
 	{
 		FMonaWidgetRoot Root;
+		auto View = std::make_shared<LevelEditor::MLevelViewport>();
+		ASSERT_TRUE(Root.SetSurface({640, 360}, 2) && Root.SetContent(View));
+		Root.Update();
+		auto Press = [&] { Root.Dispatch({EMonaInput::ContextMenu, {100, 80}}); };
+		auto Release = [&] { Root.Dispatch({EMonaInput::RightUp, {100, 80}}); };
+		Press();
+		EXPECT_FALSE(View->TakeContextClick());
+		Root.Dispatch({EMonaInput::Move, {102, 80}});
+		EXPECT_EQ(View->Sample().MouseDelta, FVector2f(0));
+		Release();
+		EXPECT_EQ(View->TakeContextClick(), FVector2f(50, 40));
+		EXPECT_FALSE(View->TakeContextClick());
+
+		Press();
+		Root.Dispatch({EMonaInput::Move, {102, 80}});
+		Root.Dispatch({EMonaInput::Move, {108, 80}});
+		EXPECT_EQ(View->Sample().MouseDelta, FVector2f(8, 0));
+		Root.Dispatch({EMonaInput::Move, {100, 80}});
+		Release();
+		EXPECT_FALSE(View->TakeContextClick());
+		Press();
+		Root.Dispatch({EMonaInput::Wheel, {100, 80}, EKey::None, 1});
+		Release();
+		EXPECT_FALSE(View->TakeContextClick());
+		Press();
+		Root.Dispatch({EMonaInput::KeyDown, {}, EKey::W});
+		Root.Dispatch({EMonaInput::KeyUp, {}, EKey::W});
+		Release();
+		EXPECT_FALSE(View->TakeContextClick());
+		Root.Dispatch({EMonaInput::ContextMenu, {100, 80}, EKey::None, 0, EKeyModFlags::Alt});
+		Release();
+		EXPECT_FALSE(View->TakeContextClick());
+		Press();
+		Root.LoseCapture();
+		Release();
+		EXPECT_FALSE(View->TakeContextClick());
+		Press();
+		Release();
+		View->TakePlacement(2);
+		EXPECT_FALSE(View->TakeContextClick());
+		View->SetPlayState(LevelEditor::MLevelViewport::EPlayState::Running);
+		Press();
+		Release();
+		EXPECT_FALSE(View->TakeContextClick());
+	}
+
+	TEST_F(FSceneViewportResourceTests, ViewportMenuTargetsPickedActorsAndGuardsStaleCommands)
+	{
+		using namespace LevelEditor;
+		Tests::FActorEditorFixture Fixture;
+		FLevelEditorContext Context;
+		Context.EditorHost = Fixture.GetEditor();
+		Context.SynchronizeActiveWorld();
+		auto* A = Fixture.GetWorld()->SpawnActor<AActor>("First");
+		auto* B = Fixture.GetWorld()->SpawnActor<AActor>("Second");
+		auto& Selection = Context.GetMutableSelectionSet();
+		Selection.SelectActor(A);
+		const AActor* Framed = nullptr;
+		auto Commands = std::make_shared<FLevelEditorCommands>(Context, [&](const AActor* Actor) { Framed = Actor; });
+		FViewportContextMenu Menu;
+		auto View = std::make_shared<MLevelViewport>();
+		auto Stack = std::make_shared<MOverlay>();
+		Stack->AddChild(View);
+		Stack->AddChild(Menu.Layer, 2);
+		FEditorStyle Publisher;
+		FEditorTheme Theme;
+		ASSERT_TRUE(Publisher.Publish(Theme));
+		FMonaWidgetRoot Root;
+		Root.SetStyleSource(Publisher.GetSource());
+		ASSERT_TRUE(Root.SetSurface({640, 360}, 1) && Root.SetContent(Stack));
+		Root.Update();
+		auto Open = [&](FViewportPickResult Pick) {
+			Menu.Open(Context, Commands, View, {620, 350}, Pick);
+			Root.Update();
+		};
+		auto Key = [&](EKey K) {
+			Root.Dispatch({EMonaInput::KeyDown, {}, K});
+			Root.Dispatch({EMonaInput::KeyUp, {}, K});
+			Root.Update();
+		};
+		Open({EViewportPickStatus::Failed});
+		EXPECT_TRUE(Menu.Layer->IsCollapsed());
+		EXPECT_TRUE(Context.IsActorSelected(A));
+		FViewportPickHit Hit;
+		Hit.Actor = B;
+		Open({EViewportPickStatus::Completed, Hit});
+		ASSERT_FALSE(Menu.Layer->IsCollapsed());
+		EXPECT_EQ(Context.GetPrimarySelectedActor(), B);
+		EXPECT_FALSE(Context.IsActorSelected(A));
+		Key(EKey::Enter);
+		EXPECT_EQ(Framed, B);
+		EXPECT_TRUE(Menu.Layer->IsCollapsed());
+		EXPECT_TRUE(View->HasFocus());
+
+		Selection.ToggleActorSelection(A);
+		Open({EViewportPickStatus::Completed, Hit});
+		EXPECT_EQ(Context.GetSelectedActors().size(), 2u);
+		Selection.SelectActor(A);
+		Framed = nullptr;
+		Key(EKey::Enter);
+		EXPECT_EQ(Framed, nullptr);
+		Open({EViewportPickStatus::Completed, Hit});
+		auto ClickLabel = [&](std::string_view Text) {
+			for (float Y = 4; Y < 360; Y += 6)
+				for (float X = 4; X < 640; X += 12)
+				{
+					auto Label = std::dynamic_pointer_cast<MLabel>(Root.Pick({X, Y}));
+					if (!Label || Label->GetText() != Text) continue;
+					Root.Dispatch({EMonaInput::Move, {X, Y}});
+					const auto Bounds = Label->GetParent()->GetArrangedGeometry().Bounds;
+					auto Painted = [&](uint32 Tint) {
+						return std::ranges::any_of(*Root.Update(), [&](const auto& Element) {
+							return !Element.Text && Element.Bounds == Bounds && Element.Color == Tint;
+						});
+					};
+					EXPECT_TRUE(Painted(Text == "Cancel" ? Theme.Hover : Theme.Selection));
+					Root.Dispatch({EMonaInput::Down, {X, Y}});
+					EXPECT_TRUE(Painted(Theme.Pressed));
+					Root.Dispatch({EMonaInput::Up, {X, Y}});
+					Root.Update();
+					return true;
+				}
+			return false;
+		};
+		ASSERT_TRUE(ClickLabel("Delete..."));
+		ASSERT_TRUE(ClickLabel("Cancel"));
+		EXPECT_TRUE(Menu.Layer->IsCollapsed());
+		EXPECT_TRUE(Context.IsActorSelected(B));
+		Selection.SelectActor(A);
+		Open({EViewportPickStatus::Completed});
+		EXPECT_TRUE(Context.IsActorSelected(A));
+		EXPECT_TRUE(std::dynamic_pointer_cast<MEditableText>(Root.GetFocus()));
+		Key(EKey::Escape);
+		EXPECT_TRUE(Menu.Layer->IsCollapsed());
+	}
+
+	TEST_F(FSceneViewportResourceTests, AssetDropIsScopedToTheImageSourceAndScene)
+	{
+		Durin::Tests::FMonaTestDrag Gesture;
+		auto& Root = Gesture.Destination;
 		auto Image = std::make_shared<LevelEditor::MLevelViewport>();
 		auto Host = std::make_shared<MSizeBox>();
 		ASSERT_TRUE(Host->SetContent(Image, {.Padding = {10, 40, 10, 0}}));
@@ -771,7 +918,7 @@ namespace Durin
 			std::shared_ptr<FMonaDragDropOperation> Drag;
 			if (Multiple) Drag = std::make_shared<FAssetCollectionDragDropOp>(std::vector{Box, Sphere}, Current);
 			else Drag = std::make_shared<FAssetDragDropOp>(Box, Current);
-			ASSERT_TRUE(Root.BeginExternalDrag(Drag));
+			ASSERT_TRUE(Gesture.Start(Drag));
 			Root.Dispatch({EMonaInput::Move, Point});
 			Root.Dispatch({EMonaInput::Up, Point});
 		};
@@ -805,34 +952,94 @@ namespace Durin
 		EXPECT_FALSE(Image->TakePlacement(8));
 	}
 
-	TEST_F(FSceneViewportResourceTests, RetainedEmbeddedCaptureRoutesGameplayAndReturnsAfterPause)
+	namespace
 	{
-		ASSERT_FALSE(Mona::FMonaApplication::IsInitialized());
-		struct FRestoreApplication
+		struct FViewportApplication
 		{
 			std::shared_ptr<FGenericApplication> Previous = GApp;
 			bool Exit = GIsRequestingExit;
-			~FRestoreApplication() { Mona::FMonaApplication::Shutdown(); GApp = std::move(Previous); GIsRequestingExit = Exit; }
-		} Restore;
-		class FHost final : public FGenericWindow
+			FViewportApplication()
+			{
+				Mona::FMonaApplication::Create();
+				Mona::FMonaApplication::Get().InitializeRenderer(std::make_unique<Mona::FMonaNullRenderer>());
+			}
+			~FViewportApplication()
+			{
+				Mona::FMonaApplication::Shutdown();
+				GApp = std::move(Previous);
+				GIsRequestingExit = Exit;
+			}
+		};
+
+		struct FViewportHost final : FGenericWindow
 		{
-		public:
+			FVector2d Cursor{30, 40};
+			auto GetCursorPosition() const -> FVector2d override { return Cursor; }
+			auto SetCursorPosition(FVector2d Point) -> void override { Cursor = Point; }
 			auto IsFocused() const -> bool override { return true; }
 			auto IsVisible() const -> bool override { return true; }
 			auto GetWindowSize() const -> FIntPoint override { return {640, 360}; }
 			auto GetViewportSize() const -> FIntPoint override { return {640, 360}; }
 		};
-		Mona::FMonaApplication::Create();
+
+		auto MountViewport(const std::shared_ptr<FViewportHost>& Native,
+			const std::shared_ptr<LevelEditor::MLevelViewport>& View) -> bool
+		{
+			auto Window = std::make_shared<MWindow>();
+			Window->SetNativeWindow(Native);
+			return Window->SetContent(View) && Mona::FMonaApplication::Get().AddNativeWindow(Window, nullptr, false);
+		}
+	}
+
+	TEST_F(FSceneViewportResourceTests, RightDragCapturesBeyondTheWindowAndRestoresOnReleaseOrFocusLoss)
+	{
+		ASSERT_FALSE(Mona::FMonaApplication::IsInitialized());
+		FViewportApplication Restore;
 		auto& App = Mona::FMonaApplication::Get();
-		App.InitializeRenderer(std::make_unique<Mona::FMonaNullRenderer>());
+		auto Native = std::make_shared<FViewportHost>();
+		auto View = std::make_shared<LevelEditor::MLevelViewport>();
+		ASSERT_TRUE(MountViewport(Native, View));
+		auto* Input = App.GetMessageHandler();
+		Input->OnWindowFocus(Native, true);
+		Input->OnMouseDown(Native, EMouseButton::Right, Native->Cursor);
+		ASSERT_EQ(Native->GetCursorMode(), ECursorMode::Captured);
+		EXPECT_FALSE(View->TakeContextClick());
+		Input->OnMouseUp(Native, EMouseButton::Right, Native->Cursor);
+		EXPECT_EQ(Native->GetCursorMode(), ECursorMode::Free);
+		EXPECT_EQ(View->TakeContextClick(), FVector2f(30, 40));
+		EXPECT_FALSE(View->TakeContextClick());
+		View->Sample();
+		Input->OnMouseDown(Native, EMouseButton::Right, Native->Cursor);
+		Native->Cursor = {730, -60};
+		Input->OnMouseMove(Native, Native->Cursor);
+		Input->OnMouseWheel(Native, 0, 1);
+		Input->OnMouseUp(Native, EMouseButton::Right, Native->Cursor);
+		const auto Drag = View->Sample();
+		EXPECT_FALSE(View->TakeContextClick());
+		EXPECT_TRUE(Drag.bRightMousePressed && !Drag.bRightMouseDown);
+		EXPECT_EQ(Drag.MousePosition, FVector2f(30, 40));
+		EXPECT_EQ(Drag.MouseDelta, FVector2f(700, -100));
+		EXPECT_EQ(Drag.MouseWheel, 1);
+		EXPECT_EQ(Native->GetCursorMode(), ECursorMode::Free);
+		EXPECT_EQ(Native->Cursor, FVector2d(30, 40));
+		EXPECT_FALSE(App.GetPointerCaptureWindow());
+		Input->OnMouseDown(Native, EMouseButton::Right, Native->Cursor);
+		ASSERT_EQ(Native->GetCursorMode(), ECursorMode::Captured);
+		Input->OnWindowFocus(Native, false);
+		EXPECT_EQ(Native->GetCursorMode(), ECursorMode::Free);
+		EXPECT_FALSE(View->Sample().bRightMouseDown);
+	}
+
+	TEST_F(FSceneViewportResourceTests, RetainedEmbeddedCaptureRoutesGameplayAndReturnsAfterPause)
+	{
+		ASSERT_FALSE(Mona::FMonaApplication::IsInitialized());
+		FViewportApplication Restore;
+		auto& App = Mona::FMonaApplication::Get();
 		Tests::FActorEditorFixture Fixture;
 		auto* Editor = Fixture.GetEditor();
-		auto Window = std::make_shared<MWindow>();
-		auto Native = std::make_shared<FHost>();
-		Window->SetNativeWindow(Native);
+		auto Native = std::make_shared<FViewportHost>();
 		auto View = std::make_shared<LevelEditor::MLevelViewport>();
-		ASSERT_TRUE(Window->SetContent(View));
-		ASSERT_TRUE(App.AddNativeWindow(Window, nullptr, false));
+		ASSERT_TRUE(MountViewport(Native, View));
 		auto* Input = App.GetMessageHandler();
 		Input->OnWindowFocus(Native, true);
 		ASSERT_TRUE(Editor->StartPlaySession({.SourceLevel = Fixture.GetWorld()->GetPersistentLevel(), .GameMode = nullptr}));
@@ -881,11 +1088,8 @@ namespace Durin
 		auto* Editor = Fixture.GetEditor();
 		ASSERT_TRUE(Editor->StartPlaySession({.SourceLevel = Fixture.GetWorld()->GetPersistentLevel(), .GameMode = nullptr}));
 		auto Game = std::make_unique<FInputRecorder>();
-		auto UI = std::make_unique<FInputRecorder>();
 		auto* Gameplay = Game.get();
-		auto* Immediate = UI.get();
 		Application.SetGameEventHandler(std::move(Game));
-		Application.SetMonaEventHandler(std::move(UI));
 		auto* Input = Application.GetMessageHandler();
 		const auto Host = std::make_shared<FHost>();
 		const auto Other = std::make_shared<FHost>();
@@ -895,7 +1099,6 @@ namespace Durin
 		EXPECT_TRUE(Application.GetInputCapture(Host).bKeyboard);
 		Input->OnMouseWheel(Host, 0, 1);
 		EXPECT_EQ(Gameplay->Wheels, 0);
-		EXPECT_EQ(Immediate->Wheels, 1);
 		Input->OnMouseDown(Host, EMouseButton::Left, {}, None);
 		Editor->UpdateEmbeddedPlayMouseTarget(Host, true, true);
 		ASSERT_TRUE(Editor->IsPlayMouseCaptured());
@@ -903,10 +1106,9 @@ namespace Durin
 		EXPECT_FALSE(Application.GetInputCapture(Host).bKeyboard);
 		EXPECT_FALSE(Application.GetInputCapture(Host).bMouse);
 		Input->OnMouseUp(Host, EMouseButton::Left, {});
-		EXPECT_EQ(Immediate->Released, (std::vector{EMouseButton::Left}));
+		EXPECT_TRUE(Gameplay->Released.empty());
 		Input->OnMouseWheel(Host, 0, 1);
 		EXPECT_EQ(Gameplay->Wheels, 1);
-		EXPECT_EQ(Immediate->Wheels, 1);
 		Input->OnKeyDown(Host, EKey::W, None, false);
 		Input->OnKeyChar(Host, 'w');
 		Input->OnMouseDown(Host, EMouseButton::Right, {}, None);
@@ -922,13 +1124,11 @@ namespace Durin
 		}
 		Input->OnMouseUp(Host, EMouseButton::Right, {});
 		EXPECT_TRUE(Gameplay->Released.empty());
-		EXPECT_EQ(Immediate->Released.size(), 1u);
 		EXPECT_EQ(Gameplay->Down, (std::vector{EKey::W}));
 		EXPECT_EQ(Gameplay->Text, (std::vector<uint32>{'w'}));
-		EXPECT_TRUE(Immediate->Down.empty() && Immediate->Up.empty() && Immediate->Text.empty());
 		Input->OnKeyDown(Host, EKey::W, None, false);
 		Input->OnKeyUp(Host, EKey::W, None);
-		EXPECT_EQ(Immediate->Down, (std::vector{EKey::W}));
+		EXPECT_EQ(Gameplay->Down, (std::vector{EKey::W}));
 		Editor->SetPlaySessionPaused(false);
 		Editor->UpdateEmbeddedPlayMouseTarget(Host, true, false);
 		EXPECT_FALSE(Editor->IsPlayMouseCaptured());
@@ -955,7 +1155,6 @@ namespace Durin
 		Editor->Tick(0.01f, false);
 		EXPECT_FALSE(Editor->IsPlaying());
 		Input->OnMouseWheel(Other, 0, 1);
-		EXPECT_EQ(Immediate->Wheels, 2);
 		EXPECT_EQ(Gameplay->Wheels, 2);
 	}
 
@@ -1026,11 +1225,8 @@ namespace Durin
 		ASSERT_EQ(Application.GetWindows().size(), 1u);
 		const auto Native = Application.GetWindows().front()->GetNativeWindow();
 		auto Game = std::make_unique<FInputRecorder>();
-		auto UI = std::make_unique<FInputRecorder>();
 		auto* Gameplay = Game.get();
-		auto* Immediate = UI.get();
 		Application.SetGameEventHandler(std::move(Game));
-		Application.SetMonaEventHandler(std::move(UI));
 		Input->OnWindowFocus(Native, true);
 		ASSERT_TRUE(Registry.SetActiveChord(Play.Pause, {EKey::F8, EKeyModFlags::Control}));
 		auto Press = [&](EKey Key, EKeyModFlags Mods = EKeyModFlags::None) {
@@ -1066,7 +1262,6 @@ namespace Durin
 		EXPECT_TRUE(Editor->IsPlaying());
 		EXPECT_EQ(Gameplay->Down.size(), 5u);
 		EXPECT_EQ(Gameplay->Up.size(), 6u); // Physical release after focus loss.
-		EXPECT_TRUE(Immediate->Down.empty() && Immediate->Up.empty() && Immediate->Text.empty());
 		Editor->Tick(0.01f, false);
 		EXPECT_FALSE(Editor->IsPlaying());
 		Application.DestroyWindowsImmediately();
@@ -1416,16 +1611,17 @@ namespace Durin
 		auto Viewport = FSceneViewport::CreateOffscreen(&Client);
 		Engine.SetMainSceneViewport(Viewport);
 		Engine.InstallWorld(17);
-		Tests::FThumbnailTestUIBackend Backend;
-		Tests::FScopedActiveUIBackend Scope(Backend);
-		MViewport Widget;
-		Widget.SetDisplaySource(Viewport);
+		FMonaWidgetRoot Root;
+		auto Widget = std::make_shared<MViewport>();
+		Widget->SetDisplaySource(Viewport);
+		ASSERT_TRUE(Root.SetContent(Widget));
+		Mona::FMonaElementBatcher Batcher;
 		auto Draw = [&](FVector2f Size) {
-			Widget.SetDesiredSize(Size);
-			Widget.DrawImmediate();
-			ASSERT_TRUE(Widget.WasTextureDrawn());
-			const auto UITexture = Viewport->GetDisplayTexture();
-			ASSERT_TRUE(Backend.IsTextureRegistered(UITexture));
+			ASSERT_TRUE(Root.SetSurface(Size, 1));
+			auto Packet = Batcher.AddCachedElements(Root.Update(0), Size, Size, &Root);
+			ASSERT_EQ(Packet.BatchData.Batches.size(), 1u);
+			const auto UITexture = Packet.ResourceFor(Packet.BatchData.Batches.front().Image).Texture;
+			ASSERT_EQ(UITexture, Viewport->GetDisplayTexture());
 			const auto Before = Renderer.Targets.size();
 			Engine.RedrawViewports();
 			Engine.RedrawViewports(); // The first redraw consumed this UI frame's demand.
@@ -1451,7 +1647,6 @@ namespace Durin
 		Engine.InstallWorld(18);
 		ASSERT_NO_FATAL_FAILURE(Draw({128, 72}));
 		EXPECT_NE(Renderer.Targets.front(), Renderer.Targets.back());
-		EXPECT_FALSE(Backend.IsTextureRegistered(Renderer.Targets[0]));
 		EXPECT_EQ(OldReceipt->GetProduced(), 17u);
 		EXPECT_EQ(Viewport->GetOutputReceipt()->GetPresentation().first, 0u);
 		const auto Window = MakeRefCount<FPresentationTestViewport>();
@@ -1539,40 +1734,5 @@ namespace Durin
 		Unblock.join();
 		FlushRenderingCommands();
 		RHI.OnResize = {};
-	}
-
-	TEST_F(FSceneViewportResourceTests, ImGuiWindowDestructionDrainsBorrowedDrawSnapshots)
-	{
-		ImGuiContext* Context = ImGui::CreateContext();
-		for (int Cycle = 0; Cycle < 8; ++Cycle)
-		{
-			ImGuiViewport Viewport;
-			auto* Data = MonaImGui::CreateRendererViewportData(&Viewport);
-			ImDrawData* Snapshot = &Data->DrawDataSnapshots[0].DrawData;
-			Snapshot->DisplaySize = ImVec2(90.0f, 29.0f);
-			std::promise<void> Release;
-			auto Ready = Release.get_future().share();
-			std::atomic<bool> OwnerAlive{true};
-			std::atomic<bool> Consumed{false};
-			ENQUEUE_RENDER_COMMAND(ConsumeClosingImGuiWindow)(
-				[&OwnerAlive, &Consumed, Ready, Snapshot](FRHICommandListImmediate&) {
-					Ready.wait();
-					// Avoid dereferencing freed memory when exercising the regression.
-					if (OwnerAlive.load())
-						Consumed = Snapshot->DisplaySize.x == 90.0f
-							&& Snapshot->DisplaySize.y == 29.0f;
-				});
-			std::thread Unblock([&Release] {
-				std::this_thread::sleep_for(std::chrono::milliseconds(50));
-				Release.set_value();
-			});
-			MonaImGui::DestroyRendererViewportData(&Viewport);
-			OwnerAlive = false;
-			EXPECT_TRUE(Consumed.load());
-			EXPECT_EQ(Viewport.RendererUserData, nullptr);
-			Unblock.join();
-			FlushRenderingCommands();
-		}
-		ImGui::DestroyContext(Context);
 	}
 }

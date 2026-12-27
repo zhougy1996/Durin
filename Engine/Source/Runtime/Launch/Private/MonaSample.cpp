@@ -24,7 +24,7 @@
 namespace Durin::MonaSample
 {
 #if DURIN_BUILD_SHIPPING
-	auto InitializeBeforeBackend(const std::shared_ptr<MWindow>&) -> bool { return true; }
+	auto Initialize(const std::shared_ptr<MWindow>&) -> bool { return true; }
 	auto Tick() -> void {}
 	auto Shutdown() -> void {}
 #else
@@ -174,7 +174,7 @@ namespace Durin::MonaSample
 		}
 	}
 
-	auto InitializeBeforeBackend(const std::shared_ptr<MWindow>& Owner) -> bool
+	auto Initialize(const std::shared_ptr<MWindow>& Owner) -> bool
 	{
 		const auto* Mode = std::getenv("DURIN_MONA_SAMPLE");
 		if (!Mode) return true;
@@ -187,7 +187,7 @@ namespace Durin::MonaSample
 		if (GetShaderDataDomain() == EShaderDataDomain::Cooked
 			&& !FModuleManager::Get().LoadModule("Renderer")) return false;
 		auto Window = Open(Owner, ESample::Probe);
-		if (!Window || Mona::GetActiveUIBackend()) return false;
+		if (!Window || !Window->IsRetainedSurface()) return false;
 		auto& App = Mona::FMonaApplication::Get();
 		for (int Frame = 0; Frame < 3; ++Frame) RenderEngineFrame();
 		FlushRenderingCommands();

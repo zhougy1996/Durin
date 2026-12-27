@@ -334,6 +334,7 @@ namespace Durin
 	auto DEditorActorSubsystem::Deinitialize() noexcept -> void
 	{
 		Clipboard.reset();
+		ComponentClipboard.reset();
 	}
 
 	auto DEditorActorSubsystem::CopyActors(DLevel& Level, std::span<AActor* const> Actors, const FActorEditContext& Context) -> bool

@@ -383,7 +383,7 @@ TEST(FCameraEditingTests, SharedTransactionsPreserveAtomicProjectionSemanticsAnd
 	EXPECT_EQ(NearTarget.Path[1].Property, NearClip);
 
 	Durin::Tests::FTestEditorTransactorOwner Transactions;
-	Durin::FPropertyView View;
+	Durin::FPropertyEditController View;
 	std::string Error;
 	const Durin::FPropertyViewContext Context{
 		.ReportPropertyError = [&Error](std::string Message) { Error = std::move(Message); },

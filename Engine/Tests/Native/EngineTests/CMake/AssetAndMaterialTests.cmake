@@ -62,7 +62,7 @@ durin_add_native_test(EditorPropertyTests
 		Private/EditorPropertyTests/TestEnvironment.cpp
 		Private/Editor/SoftObjectPropertyViewTests.cpp
 		Private/Editor/DetailCustomizationTests.cpp
-	LIBRARIES Core CoreDObject Engine DurinEd
+	LIBRARIES Core CoreDObject Engine DurinEd MonaCore Mona
 	INCLUDE_DIRECTORIES
 		${CMAKE_SOURCE_DIR}/Engine/Source/Editor/DurinEd/Private
 		${CMAKE_CURRENT_SOURCE_DIR}/Private
@@ -85,7 +85,7 @@ durin_add_native_test(EditorObjectTests
 		Private/Editor/ReflectedPropertyContainerTests.cpp
 		Private/Editor/EditorFunctionActionTests.cpp
 		Private/ReflectedPropertyViewTests.cpp
-	LIBRARIES Core CoreDObject Engine DurinEd
+	LIBRARIES Core CoreDObject Engine DurinEd MonaCore
 	INCLUDE_DIRECTORIES
 		${CMAKE_SOURCE_DIR}/Engine/Source/Editor/DurinEd/Private
 		${CMAKE_CURRENT_SOURCE_DIR}/Private
@@ -143,7 +143,6 @@ durin_add_native_test(EditorAssetWorkflowTests
 		ApplicationCore
 		MonaCore
 		Mona
-		MonaImGui
 		AssetMaintenance
 		AssetTools
 		ContentBrowser
@@ -197,20 +196,17 @@ durin_add_native_test(ContentBrowserWorkflowTests
 		Private/Editor/ContentBrowserExtensionRegistryTests.cpp
 		Private/Editor/ContentBrowserPanelExtensionTests.cpp
 		Private/Editor/ContentBrowserQualification.cpp
-		Private/Editor/ContentBrowserItemViewTests.cpp
 		Private/Editor/ContentBrowserModelTests.cpp
 	PRIVATE_SOURCES
 		${_durin_content_browser_private}/ContentBrowserExtensionRegistry.cpp
 		${_durin_content_browser_private}/Panels/AssetCreationDialog.cpp
 		${_durin_content_browser_private}/Assets/SourceImageThumbnailDecoder.cpp
-		${_durin_content_browser_private}/Panels/ContentBrowserItemView.cpp
 		${_durin_content_browser_private}/Panels/ContentBrowserExtensionPresentation.cpp
 		${_durin_content_browser_private}/Panels/ContentBrowserPanel.cpp
 		${_durin_content_browser_private}/Panels/ContentBrowserActions.cpp
 		${_durin_content_browser_private}/Panels/RetainedBrowser.cpp
 		${_durin_content_browser_private}/Panels/RetainedBrowserGrid.cpp
 		${_durin_content_browser_private}/Panels/ContentBrowserPreferences.cpp
-		${_durin_content_browser_private}/Panels/ContentBrowserPanelView.cpp
 		${_durin_content_browser_private}/Assets/ContentBrowserThumbnailReferences.cpp
 		${_durin_content_browser_private}/Assets/SourceImageThumbnailCache.cpp
 		${_durin_content_browser_private}/Assets/SourceImageThumbnailDiskCache.cpp
@@ -224,7 +220,6 @@ durin_add_native_test(ContentBrowserWorkflowTests
 		ApplicationCore
 		MonaCore
 		Mona
-		MonaImGui
 		EditorStyle
 		DurinEd
 		ContentBrowser
@@ -308,7 +303,6 @@ durin_add_native_test(MaterialCompilerTests
 		AssetForgeBuiltins
 		MonaCore
 		Mona
-		MonaImGui
 		DurinEd
 		MeshBuilder
 	DATA_DIRECTORIES ${DURIN_PROJECT_ROOT_DIR}/Tests/Data/AssetImport ${CMAKE_CURRENT_SOURCE_DIR}/Data
@@ -340,7 +334,6 @@ durin_add_native_test(MaterialFunctionTests
 		AssetForgeBuiltins
 		MonaCore
 		Mona
-		MonaImGui
 		DurinEd
 		MaterialEditor
 		StaticMeshEditor
@@ -389,7 +382,6 @@ durin_add_native_test(MaterialGraphEditingTests
 		AssetForgeBuiltins
 		MonaCore
 		Mona
-		MonaImGui
 		DurinEd
 		MaterialEditor
 		StaticMeshEditor
@@ -411,7 +403,7 @@ durin_add_native_test(AssetEditorFamilyTests
 	INCLUDE_DIRECTORIES ${CMAKE_CURRENT_SOURCE_DIR}/Private
 		${_durin_material_editor_private}
 		${CMAKE_SOURCE_DIR}/Engine/Source/Editor/TextureEditor/Private
-	LIBRARIES NativeShaderTestDependencies Core CoreDObject Engine ApplicationCore RenderCore Renderer MonaCore Mona MonaImGui
+	LIBRARIES NativeShaderTestDependencies Core CoreDObject Engine ApplicationCore RenderCore Renderer MonaCore Mona
 		DurinEd AssetTools AssetForgeBuiltins MaterialEditor TextureEditor StaticMeshEditor MeshBuilder
 	DATA_DIRECTORIES ${DURIN_PROJECT_ROOT_DIR}/Tests/Data/AssetImport ${CMAKE_CURRENT_SOURCE_DIR}/Data
 	EDITOR_ONLY
@@ -440,7 +432,6 @@ set(_material_interaction_libraries
 	AssetForgeBuiltins
 	MonaCore
 	Mona
-	MonaImGui
 	DurinEd
 	MaterialEditor
 	StaticMeshEditor
@@ -462,8 +453,8 @@ durin_add_native_test(MaterialEditorInteractionTests
 		Private/MaterialParameterPanelModelTests.cpp
 	PRIVATE_SOURCES
 		${_durin_material_editor_private}/Graph/MaterialGraphCanvas.cpp
-		${_durin_material_editor_private}/Graph/MaterialGraphTexturePreviews.cpp
-		${_durin_material_editor_private}/Graph/MaterialGraphInputDetails.cpp
+		${_durin_material_editor_private}/Graph/MMaterialGraph.cpp
+		${_durin_material_editor_private}/Widgets/MaterialNodeDetails.cpp
 		${_durin_material_editor_private}/Graph/MaterialGraphCreationMenu.cpp
 		${_durin_material_editor_private}/Widgets/MaterialParameterPanelModel.cpp
 		${_durin_material_editor_private}/Settings/MaterialEditorProfileSettings.cpp
@@ -511,7 +502,6 @@ durin_add_native_test(MaterialEditingPersistenceTests
 		AssetForgeBuiltins
 		MonaCore
 		Mona
-		MonaImGui
 		DurinEd
 		MaterialEditor
 		StaticMeshEditor
@@ -562,6 +552,7 @@ durin_add_native_test(MaterialSceneTests
 		Private/Materials/MaterialRenderProxyTests.cpp
 		Private/Materials/MaterialPreviewTests.cpp
 	PRIVATE_SOURCES
+		${_durin_material_editor_private}/Widgets/MaterialParameterPanelModel.cpp
 		${_durin_material_editor_private}/Widgets/MaterialPreview.cpp
 		${_durin_material_editor_private}/Settings/MaterialEditorProfileSettings.cpp
 	RUNTIME_ONLY_TARGETS TextureCompressor ${_native_rhi}
@@ -585,9 +576,6 @@ durin_add_native_test(MaterialCompileLifecycleTests
 	PRIVATE_SOURCES
 		${_durin_material_editor_private}/Widgets/MaterialEditingSession.cpp
 		${_durin_material_editor_private}/Graph/MaterialGraphCanvas.cpp
-		${_durin_material_editor_private}/Graph/MaterialGraphTexturePreviews.cpp
-		${_durin_material_editor_private}/Graph/MaterialGraphInputDetails.cpp
-		${_durin_material_editor_private}/Graph/MaterialGraphCreationMenu.cpp
 	INCLUDE_DIRECTORIES
 		${CMAKE_SOURCE_DIR}/Engine/Source/Developer/ShaderBuild/Private
 		${CMAKE_CURRENT_SOURCE_DIR}/Private
@@ -611,7 +599,6 @@ durin_add_native_test(MaterialCompileLifecycleTests
 		AssetForgeBuiltins
 		MonaCore
 		Mona
-		MonaImGui
 		DurinEd
 		MaterialEditor
 		StaticMeshEditor
@@ -675,7 +662,6 @@ durin_add_native_test(MaterialCookTests
 		AssetForgeBuiltins
 		MonaCore
 		Mona
-		MonaImGui
 		DurinEd
 		MeshBuilder
 		$<TARGET_NAME_IF_EXISTS:Water>
@@ -740,7 +726,6 @@ durin_add_native_test(MaterialPackageTests
 		AssetForgeBuiltins
 		MonaCore
 		Mona
-		MonaImGui
 		DurinEd
 		MaterialEditor
 		StaticMeshEditor
@@ -780,7 +765,6 @@ durin_add_native_test(MaterialQualificationTests
 		AssetForgeBuiltins
 		MonaCore
 		Mona
-		MonaImGui
 		DurinEd
 		MaterialEditor
 		StaticMeshEditor

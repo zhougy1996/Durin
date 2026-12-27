@@ -22,7 +22,7 @@ MaterialEditor contributes Material, Material Instance, Material Function and
 Material Parameter Collection. WaterEditor contributes Water Waves.
 
 `RegisterAssetCreation` opens a synchronous [Mona naming dialog](../../../../Engine/Source/Editor/ContentBrowser/Private/Panels/AssetCreationDialog.cpp)
-in the chosen directory without revealing Editor Tools. The name field shares
+in the chosen directory in the workspace. The name field shares
 selection and keyboard handling with Rename and New Folder. The registration
 owns the creation callback. Retiring it or its requesting browser cancels the
 prompt. Submission rechecks current write access, the directory mapping, name
@@ -102,36 +102,50 @@ details, and unlocked Ctrl-wheel thumbnail resizing remain local browser control
 
 ## Panel and presenter lifetime
 
-`EHostPhase::Tick` runs native presenters from the editor tick, independently
-of Editor Tools. `EHostPhase::Draw` runs immediate presenters in the Tools
-window and requests that window on invocation. Both phases validate registration
-serial and host lifetime. Only the declared phase invokes a given presenter.
+MainFrame runs native extension presenters on the editor tick, independently
+of browser visibility. Each dispatch checks the registration
+serial and host lifetime.
 The browser supplies a live permission query for work spanning a picker or build.
 
 MainFrame submits one visible body or one hidden tick per tool per frame.
 The [panel controller](../../../../Engine/Source/Editor/ContentBrowser/Private/Panels/ContentBrowserPanel.h)
 owns the query, model, selection anchor, pending reveal, preferences and thumbnail
-references. The [ImGui presenter](../../../../Engine/Source/Editor/ContentBrowser/Private/Panels/ContentBrowserPanelView.h)
-borrows that state. It owns hover, popup, drag and traversal queues. Hiding
-releases the presenter once the active drag ends. Reopening preserves history
-and query state. A reveal is consumed once after the target projection settles.
-Removing the active mount clears both published ranges and the selection.
+references. Its [Mona view](../../../../Engine/Source/Editor/ContentBrowser/Private/Panels/RetainedBrowser.cpp)
+owns input, drag and modal state. Reopening preserves history and query state.
+A reveal is consumed once after the target projection settles. Removing the
+active mount clears both published ranges and the selection.
 
-Windows and macOS project sessions use the
-[retained view](../../../../Engine/Source/Editor/ContentBrowser/Private/Panels/RetainedBrowser.cpp)
-by default. Leave `DURIN_MONA_CONTENT_BROWSER` unset or set it to `1`. Set it to
-`0` before launch for the ImGui browser in Editor Tools while keeping Mona Level.
-Other explicit values also select ImGui.
-Use the bottom **Content Drawer** button, Ctrl+Space or **Tools > Content Drawer**. **Dock in Layout** moves the same
+Use the bottom **Browser** button, Ctrl+Space or **Tools > Browser**. **Dock in Layout** moves the same
 body to a split below Level. **Window > Content Browser** toggles the split.
 Close the docked tab and reopen the drawer to return. The retained host stores the
-split in `MonaWorkspace/HostBrowser.dock`. The fallback `Host.dock` and Level
-layout are independent. Use the left and right arrows for history. Choose
-the grid or list icon beside **Import**. The list header marks
-the sort direction. Use Ctrl+wheel or the size buttons to resize unlocked
+split in `MonaWorkspace/HostBrowser.dock`. The Level layout is independent. Use the left and right arrows for history. Choose
+the grid or list icon beside **Import**. Use Ctrl+wheel or the size buttons to resize unlocked
 tiles. When the result pane cannot fit a full tile row, it places names beside
-small previews and keeps the preferred size for taller panes. Size buttons
-appear in the regular grid when the browser is at least 480 logical units wide.
+small previews and keeps the preferred size for taller panes. The browser footer shows size buttons
+in the regular grid at widths of at least 480 logical units. In narrow panels
+Import keeps its icon and the search and filter controls wrap together. The current folder remains visible beside the parent menu when
+the full path cannot fit.
+
+The retained browser sizes the tree automatically until the user commits a
+splitter change. Only a manual ratio survives resizing and host transfer as
+a preference. Reset restores automatic sizing. Settings with no explicit
+`ManualTreeWidth` flag interpret the legacy 0.24 as automatic and preserve
+other valid ratios as manual.
+
+The retained tree footer toggles a favorite for the current folder, reveals
+that folder, or collapses all branches without changing the directory.
+Folder context menus also toggle favorites. The collapsible Favorites group
+appears only when it has entries. Preferences store virtual folder paths,
+so a moved or unavailable folder can still be removed from the group by
+right-clicking its shortcut. With the tree focused, typing a name prefix
+selects a folder in the expanded tree, including rows outside the viewport.
+Repeating a single letter cycles through matches.
+
+Search includes descendants. The search field clears only its text. In the
+filter menu, **All content** removes the type filter and **Clear search and filters** clears the search
+text, type and category in one projection, preserving the directory and sort.
+An empty filtered result reports no matches. Loading and enumeration errors
+take precedence over this message.
 
 The drawer uses the same browser projection above the footer. An active drag,
 a pending command or a modal edit delays automatic focus-loss dismissal.
@@ -143,28 +157,26 @@ focus with the new target. A docked browser does not consume drawer dismissal.
 Choose **Import** on the navigation bar to see importers for the current
 directory regardless of the selected item. The menu displays its destination.
 Right-click a tree folder, item or background, or choose the three-dot
-**Actions** button for the current selection. The circled **Info** button
-shows browser and extension details.
+**Actions** button for the current selection. This menu contains
+**Selection Details** and the applicable open commands.
 Ctrl+Shift+N starts a temporary folder. Use F2 to rename, Enter to confirm
 and Escape to cancel. **Move To...** and **Duplicate To...** open a folder
 picker inside the retained browser. Enter a folder to choose it. **Up** from
 a mount root lists writable content roots. Cancel or Escape leaves the
 browser location and selection intact. Approval rechecks the selection,
-the writable mount and the provider's permission. The immediate Move To
-presenter continues to use MainFrame's platform folder picker.
-Feature-owned dialogs may use Editor Tools or a standalone window. Drag from the
+the writable mount and the provider's permission.
+Drag from the
 grid or list to a folder, a retained reference field or the Level image.
 See [reference controls](../PropertyEditing/PropertyDetailsViews.md#reference-controls)
 for picker assignment and undo.
 
-The controller admits one presenter at a time. Both paths save the same tree
-width ratio. A failed save restores the last accepted split. Pending commands,
+The controller admits one presenter at a time. The controller stores the manual tree ratio. A failed save restores the last accepted split. Pending commands,
 rename, folder creation, active drag and retained modals prevent creation of a second presenter.
 Temporary detach keeps the grid rows for the same published order, withdraws
 thumbnail requests and releases card images. Remount reuses the column count
 until arrangement supplies a width. Retiring the view releases the grid.
 
-MainFrame processes retained requests before the Editor Tools visibility check.
+MainFrame processes retained requests on the editor tick.
 A failed transfer restores the previous projection. Search takes keyboard focus
 on explicit open. A pending reveal waits for publication and list geometry.
 Directory revisions invalidate the tree after asynchronous publication.
@@ -427,16 +439,55 @@ asset definitions. `MaterialEditor`, `TextureEditor`, and `StaticMeshEditor` reg
 their asset routes. Each StaticMesh asset opens in the **StaticMesh Inspector**
 workspace, which also supports grouped inspection. The static mesh importer runs on the browser host tick. Only a successful save triggers the browser reveal callback. A failed write leaves the [import form](AssetImportFramework.md) available for reading and copying the error.
 
+## Retained List
+
+The retained list uses a pinned [Mona table header](../../../Runtime/Application/MonaWidgets.md#header-and-multi-column-rows)
+above virtual rows. Name fills the space left by Type and Size, initially
+160 and 96 logical units. Drag their left edges to resize. The same header
+retains these widths through grid switches and temporary column hiding.
+As available width shrinks, the list hides Size and then Type to reserve
+160 units for Name. The footer sort menu takes over the indicator for a
+hidden key and offers both directions for every column. Header activation
+and the menu request a sort from the browser model. Only its accepted sort
+is displayed.
+
+Type labels such as Static Mesh are presentation text. Search and sorting
+keep the original provider values. Size sorts by raw bytes and uses binary
+units for display. Folders have blank size cells, unavailable sizes show
+an em dash and known empty files show `0 B`.
+
 ## Thumbnail Requests And Refresh
 
 The [retained grid](../../../../Engine/Source/Editor/ContentBrowser/Private/Panels/RetainedBrowserGrid.cpp)
 uses fixed-height virtual rows. The available logical width determines the
 column count. Preview size snaps to physical pixels at the current scale.
-A view switch or reflow resolves the active item in the new order before
-requesting its row. The [request service](../../../../Engine/Source/Editor/ContentBrowser/Private/Assets/ContentBrowserThumbnailReferences.cpp)
+On reflow, the grid maps the first visible item key to its new row. A cursor
+that was visible stays in view. Scrolling away from the selection keeps the
+cursor available for keyboard navigation without pulling the viewport back.
+Explicit reveals and directory scroll resets take priority.
+
+The [request service](../../../../Engine/Source/Editor/ContentBrowser/Private/Assets/ContentBrowserThumbnailReferences.cpp)
 assigns visible priority to realized rows and prefetch priority to at most
-two rows on each side for both presenters. MainFrame advances the shared
-pool once per retained frame even when Editor Tools is hidden.
+two rows on each side. MainFrame advances the shared
+pool once per retained frame.
+
+The tile layout reserves six units between cards and six from the square
+preview to the name slot. Folder, file and asset cards share the same row
+height at a given viewport and zoom. The directory contents do not affect
+the height. See [editor style](../../Design/MonaEditorStyle.md#roles) for
+artwork and caption alignment. The regular grid retains the preferred 56–160 unit
+preview (88 by default) and drops the type line first when height is limited.
+Shallower hosts use a 40-unit side preview with a type line when it fits,
+then a 24-unit name-only layout. Folders and items whose type matches the name omit the type caption.
+Hit testing uses the arranged card including both text lines and excludes inter-card gaps. Pending
+previews show three dots and failures show an exclamation mark on the fallback
+artwork. Ready images preserve their aspect ratio.
+
+Regular and compact grids prioritize the segment after the final underscore
+for non-folder names with a separator. Folder names, unsegmented names,
+type captions and list columns use end ellipsis. Each card binds the full
+name as its tooltip and clears it on release. The single-item
+selection summary uses the original name even when the card is narrow.
 
 Cards publish weak display sources. Each source retains one texture and never
 changes identity. Rebinding or closing releases the card's reference, so an
@@ -502,7 +553,7 @@ the alias closure rather than treating the path as vacant.
 
 Content-item drag and drop supports ordinary files, folders, and mixed selections.
 Pressing a selected group member defers selection collapse until release.
-Both presenters build a [drag snapshot](../../../../Engine/Source/Editor/ContentBrowser/Private/Panels/ContentBrowserDrag.h)
+The Mona view builds a [drag snapshot](../../../../Engine/Source/Editor/ContentBrowser/Private/Panels/ContentBrowserDrag.h)
 of provider items. The browser resolves tree, grid and list folder targets,
 checks write access and move capabilities and dispatches `MoveItems` after
 input routing. The data subsystem resolves source contributions again.
@@ -511,7 +562,6 @@ Mona targets receive only top-level asset paths. A mixed group with one asset
 still uses the collection operation and cannot assign a single property.
 A detached source, replaced item order or withdrawn provider invalidates the
 retained drag. The Level image records placement separately from file moves.
-The immediate adapter retains its serial and legacy asset payloads.
 
 Asset, file, and folder rename build a new destination name and use the same internal move commit
 path. Asset object names survive package rename; ordinary file rename retains the

@@ -203,7 +203,7 @@ namespace Durin
 	auto MWidget::ShowPopup(std::shared_ptr<MWidget> Content) -> bool
 	{
 		if (!Root || !CanChange() || !Root->Menus.InsertionIndex(shared_from_this()) || !Content || Content->Root
-			|| Content->GetParent() || Content->IsWindow() || !Content->CanMount()) return false;
+			|| Content->GetParent() || Content->IsWindow()) return false;
 		auto Attach = [Owner = Root, Self = shared_from_this(), Content] { Owner->Menus.Push(*Owner, Self, Content); };
 		if (Root->bDispatch) Root->Pending.emplace_back(std::move(Attach));
 		else Attach();
@@ -236,7 +236,7 @@ namespace Durin
 			return true;
 		}
 		if (Widget == Content) return true;
-		if (Widget && (Widget->Root || Widget->GetParent() || !Widget->CanMount())) return false;
+		if (Widget && (Widget->Root || Widget->GetParent())) return false;
 		// Reserve the incoming subtree before notifying callbacks on the outgoing tree.
 		if (Widget) Widget->SetRoot(this);
 		LoseOwnership(nullptr);
@@ -915,7 +915,16 @@ namespace Durin
 		const auto NextPath = BuildPath(Next, EPathPurpose::Focus);
 		if (Next && NextPath.empty()) return false;
 		auto Previous = GetFocus();
-		if (Previous == Next) return true;
+		if (Previous == Next)
+		{
+			// Clicking a keyboard-focused control changes its focus cue without a focus transfer.
+			if (Next && Cause == EMonaFocusCause::Pointer && FocusCause != Cause)
+			{
+				FocusCause = Cause;
+				Invalidation.RequestFullPaint();
+			}
+			return true;
+		}
 		if (Click.Released || Click.Double) Click = {};
 		const auto Version = ++FocusVersion;
 		FocusCause = Cause;

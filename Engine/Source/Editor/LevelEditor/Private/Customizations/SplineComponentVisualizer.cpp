@@ -5,7 +5,7 @@
 #include "DObject/Class.h"
 #include "Engine/Actor.h"
 #include "Math/Operations.h"
-#include "MonaImGui.h"
+#include "EditorStyle.h"
 #include "SceneViewProjection.h"
 #include "Viewport/LevelEditorViewportInput.h"
 #include "Viewport/TransformGizmoTypes.h"
@@ -17,12 +17,6 @@ namespace Durin::LevelEditor
 	namespace
 	{
 		constexpr double HandleScale = 1.0 / 3.0;
-
-		auto ToColor(MonaImGui::EUIThemeColor ThemeColor) -> FVector4f
-		{
-			const ImVec4& Color = MonaImGui::GetThemeColor(ThemeColor);
-			return {Color.x, Color.y, Color.z, Color.w};
-		}
 
 		auto LocalToWorld(const DSplineComponent& Spline, const FVector3& Position) -> FVector3
 		{
@@ -201,10 +195,8 @@ namespace Durin::LevelEditor
 		};
 
 		auto DrawSplineAttributeSamples(DSplineComponent& Spline, const FSplineEvaluationSegment& Segment,
-			AActor* Actor, FEditorVisualizationCollector& Collector) -> void
+			AActor* Actor, const FEditorVisualStyle& Style, FEditorVisualizationCollector& Collector) -> void
 		{
-			const FVector4f RightColor = ToColor(MonaImGui::EUIThemeColor::AxisY);
-			const FVector4f UpColor = ToColor(MonaImGui::EUIThemeColor::AxisZ);
 			constexpr double AxisLength = 0.4;
 			for (double T : {0.25, 0.5, 0.75})
 			{
@@ -213,9 +205,9 @@ namespace Durin::LevelEditor
 				const FVector3 Right = Frame.Rotation * FVector3(0.0, Frame.Scale3D.y * AxisLength, 0.0);
 				const FVector3 Up = Frame.Rotation * FVector3(0.0, 0.0, Frame.Scale3D.z * AxisLength);
 				Collector.AddLine({.Start = Frame.Translation - Right, .End = Frame.Translation + Right,
-					.Color = RightColor, .Actor = Actor, .Component = &Spline, .bHitTest = false});
+					.Color = Style.AxisY, .Actor = Actor, .Component = &Spline, .bHitTest = false});
 				Collector.AddLine({.Start = Frame.Translation, .End = Frame.Translation + Up,
-					.Color = UpColor, .Actor = Actor, .Component = &Spline, .bHitTest = false});
+					.Color = Style.AxisZ, .Actor = Actor, .Component = &Spline, .bHitTest = false});
 			}
 		}
 
@@ -534,8 +526,9 @@ namespace Durin::LevelEditor
 				auto* Spline = Cast<DSplineComponent>(Component);
 				AActor* Actor = Spline ? Spline->GetOwner() : nullptr;
 				if (!Spline || !Actor) return;
-				const FVector4f CurveColor = ToColor(Context.bSelected ? MonaImGui::EUIThemeColor::SelectionPrimary : MonaImGui::EUIThemeColor::ViewportText);
-				const FVector4f HoverColor = ToColor(MonaImGui::EUIThemeColor::Info);
+				const auto& Style = FEditorStyle::Get().GetVisuals();
+				const FVector4f CurveColor = Context.bSelected ? Style.SelectionPrimary : Style.ViewportText;
+				const FVector4f HoverColor = Style.Info;
 				const auto Evaluation = Spline->GetEvaluationData();
 				for (uint32 SegmentIndex = 0; SegmentIndex < Evaluation->GetNumSegments(); ++SegmentIndex)
 				{
@@ -565,15 +558,15 @@ namespace Durin::LevelEditor
 					if (Context.bComponentSelected
 						&& (IsSelected(Context.SelectedSubElements, SplineElement(EEditorSubElementKind::Point, SegmentIndex))
 							|| IsSelected(Context.SelectedSubElements, SplineElement(EEditorSubElementKind::Point, EndIndex))))
-						DrawSplineAttributeSamples(*Spline, Segment, Actor, Collector);
+						DrawSplineAttributeSamples(*Spline, Segment, Actor, Style, Collector);
 				}
 				for (uint32 PointIndex = 0; PointIndex < Spline->GetNumSplinePoints(); ++PointIndex)
 				{
 					const FSplinePoint* Point = Spline->GetSplinePoint(PointIndex);
 					if (!Point) continue;
 					const auto PointElement = SplineElement(EEditorSubElementKind::Point, PointIndex);
-					const FVector4f PointColor = ToColor(IsSelected(Context.SelectedSubElements, PointElement)
-						? MonaImGui::EUIThemeColor::SelectionPrimary : MonaImGui::EUIThemeColor::Success);
+					const FVector4f PointColor = IsSelected(Context.SelectedSubElements, PointElement)
+						? Style.SelectionPrimary : Style.Success;
 					const FVector3 WorldPoint = LocalToWorld(*Spline, Point->Position);
 					FEditorVisualizationBox PointBox{WorldPoint, PointColor, 12.0f, 5.0f, 80, Actor, Spline, true, HoverColor};
 					PointBox.Element = PointElement;
@@ -583,11 +576,11 @@ namespace Durin::LevelEditor
 					const FVector3 Leave = LocalToWorld(*Spline, Point->Position + Point->LeaveTangent * GetHandleScale(*Spline, PointIndex, false));
 					for (const auto& [Handle, Kind] : {std::pair{Arrive, EEditorSubElementKind::ArriveTangent}, std::pair{Leave, EEditorSubElementKind::LeaveTangent}})
 					{
-						FEditorVisualizationLine Stem{WorldPoint, Handle, ToColor(MonaImGui::EUIThemeColor::Info), 1.5f, 6.0f, 40, Actor, Spline};
+						FEditorVisualizationLine Stem{WorldPoint, Handle, Style.Info, 1.5f, 6.0f, 40, Actor, Spline};
 						Stem.Element = SplineElement(Kind, PointIndex);
 						Collector.AddLine(Stem);
 						FEditorVisualizationBox HandleBox{Handle, Stem.Color, 9.0f, 4.0f, 90, Actor, Spline, true,
-							ToColor(MonaImGui::EUIThemeColor::SelectionPrimary)};
+							Style.SelectionPrimary};
 						HandleBox.Element = Stem.Element;
 						Collector.AddBox(HandleBox);
 					}

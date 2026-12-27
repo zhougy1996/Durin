@@ -6,8 +6,6 @@
 #include "Assets/SourceImageThumbnailDiskCache.h"
 
 #include "DynamicRHI.h"
-#include "MonaCoreGlobals.h"
-#include "MonaUIBackend.h"
 #include "RHICommandList.h"
 #include "RenderingThread.h"
 #include "Thumbnail/ThumbnailStorage.h"
@@ -96,16 +94,9 @@ namespace Durin::ContentBrowser::Private
 		uint64 NextSerial = 1;
 		bool bShuttingDown = false;
 
-		auto UnregisterTexture(FEntry& Entry) -> void
-		{
-			if (Entry.Texture && Mona::GetActiveUIBackend())
-				Mona::GetActiveUIBackend()->UnregisterTexture(Entry.Texture);
-			Entry.Texture = nullptr;
-		}
-
 		auto ResetEntry(FEntry& Entry, uintmax_t FileSize, const std::filesystem::file_time_type& LastWriteTime) -> void
 		{
-			UnregisterTexture(Entry);
+			Entry.Texture = nullptr;
 			Entry.State = ESourceImageThumbnailState::NotRequested;
 			Entry.FileSize = FileSize;
 			Entry.LastWriteTime = LastWriteTime;
@@ -130,13 +121,12 @@ namespace Durin::ContentBrowser::Private
 				if (It == Entries.end() || It->second.Serial != Result.Serial || It->second.State != ESourceImageThumbnailState::Uploading)
 					continue;
 				FEntry& Entry = It->second;
-				if (!Result.Texture || !Mona::GetActiveUIBackend())
+				if (!Result.Texture)
 				{
 					Entry.State = ESourceImageThumbnailState::Failed;
 					Entry.Error = "Unable to create the preview texture.";
 					continue;
 				}
-				Mona::GetActiveUIBackend()->RegisterTexture(Result.Texture);
 				Entry.Texture = std::move(Result.Texture);
 				Entry.Width = Result.Width;
 				Entry.Height = Result.Height;
@@ -256,10 +246,7 @@ namespace Durin::ContentBrowser::Private
 			}
 			for (const std::string& Key : SelectThumbnailBudgetEvictions(BudgetEntries, ThumbnailMemoryBudget))
 				if (auto It = Entries.find(Key); It != Entries.end())
-				{
-					UnregisterTexture(It->second);
 					Entries.erase(It);
-				}
 		}
 	};
 
@@ -417,7 +404,6 @@ namespace Durin::ContentBrowser::Private
 	auto FSourceImageThumbnailCache::Clear() -> void
 	{
 		CancelPendingRequests();
-		for (auto& [Path, Entry] : Impl->Entries) Impl->UnregisterTexture(Entry);
 		Impl->Entries.clear();
 		Impl->IdentityToSource.clear();
 	}

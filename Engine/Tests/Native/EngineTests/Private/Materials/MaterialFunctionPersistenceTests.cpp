@@ -19,7 +19,8 @@
 #include "AssetRegistry/Catalog.h"
 #include "MaterialFunctionEditingSession.h"
 #include "MaterialEditorModule.h"
-#include "ThirdParty/ImGui/imgui.h"
+#include "Toolkits/MonaAssetEditorToolkit.h"
+#include "Widgets/MonaWidgetRoot.h"
 
 namespace
 {
@@ -99,29 +100,18 @@ namespace
 
 		auto AddConstant() -> void
 		{
-			const std::unique_ptr<ImGuiContext, decltype(&ImGui::DestroyContext)> Context(ImGui::CreateContext(), ImGui::DestroyContext);
-			auto& IO = ImGui::GetIO();
-			IO.IniFilename = nullptr;
-			IO.ConfigFlags |= ImGuiConfigFlags_DockingEnable;
-			IO.DisplaySize = {1280, 800};
-			IO.Fonts->Build();
-			const auto Frame = [&] {
-				ImGui::NewFrame();
-				ImGui::SetNextWindowPos({0, 0});
-				ImGui::SetNextWindowSize(IO.DisplaySize);
-				Toolkit->DrawToolkit(true);
-				ImGui::EndFrame();
-			};
-			// Use the graph's 1 + click shortcut in empty canvas space.
-			IO.AddMousePosEvent(1050, 630);
-			Frame();
-			Frame();
-			IO.AddKeyEvent(ImGuiKey_1, true);
-			IO.AddMouseButtonEvent(ImGuiMouseButton_Left, true);
-			Frame();
-			IO.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
-			IO.AddKeyEvent(ImGuiKey_1, false);
-			Frame();
+			auto Native = std::dynamic_pointer_cast<FMonaAssetEditorToolkit>(Toolkit);
+			ASSERT_TRUE(Native);
+			FMonaWidgetRoot Root;
+			ASSERT_TRUE(Root.SetSurface({1280, 800}, 1));
+			ASSERT_TRUE(Root.SetContent(Native->GetWorkspaceContent()));
+			Native->RefreshWorkspace();
+			Root.Update();
+			ASSERT_TRUE(Root.Dispatch({EMonaInput::Down, {560, 440}}));
+			ASSERT_TRUE(Root.Dispatch({EMonaInput::Up, {560, 440}}));
+			ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Num1}));
+			Native->RefreshWorkspace();
+			Root.Update();
 			ASSERT_TRUE(Toolkit->IsAssetDirty(*Source));
 			ASSERT_FALSE(Source->GetPackage()->IsDirty());
 		}

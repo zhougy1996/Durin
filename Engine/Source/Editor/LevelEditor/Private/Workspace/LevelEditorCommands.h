@@ -7,7 +7,7 @@
 #include "Misc/Guid.h"
 #include "Workspace/LevelEditorContext.h"
 
-namespace Durin { struct FAssetImportReport; }
+namespace Durin { struct FAssetImportReport; class FComponentCreation; }
 namespace Durin::AssetForge::Builtins { struct FSceneMeshInstance; }
 
 namespace Durin::LevelEditor
@@ -54,6 +54,7 @@ namespace Durin::LevelEditor
 		FMonaUICommand Translate, Rotate, Scale, Cancel, InsertElement;
 		FMonaUICommand FocusSelection, Search, ExpandAll, CollapseAll, ClearFilter, SelectAll;
 		FMonaUICommand Rename, ToggleVisibility, ShowAll, Copy, Paste, Duplicate, DeleteSelection;
+		FMonaUICommand ComponentSelectAll, ComponentRename, ComponentBackspace, ComponentDetach, ComponentMakeRoot, ComponentAdd;
 
 		auto ResolveActorEdit(const FMonaUICommand& Command) const -> std::optional<EActorSelectionEdit>
 		{
@@ -81,7 +82,8 @@ namespace Durin::LevelEditor
 		auto CreateFolder(FLevelEditorContext& Context, FWorldOutlinerHierarchy& Hierarchy, FWorldOutlinerRowSelection& Rows,
 			FOutlinerRowKey Source) const -> FGuid;
 		auto DeleteFolder(FLevelEditorContext& Context, TObjectKey<DLevel> Level, FWorldOutlinerRowSelection& Rows, FGuid Folder) const -> void;
-		auto CommitRename(FLevelEditorContext& Context, FLevelRenameTarget Target, std::string_view Name) const -> std::string;
+		auto CommitRename(FLevelEditorContext& Context, FLevelRenameTarget Target, std::string_view Name,
+			const FComponentCreation* Creation = nullptr) const -> std::string;
 
 		FLevelEditorCommands(FLevelEditorContext& Context, std::function<void(const AActor*)> Focus,
 			std::function<bool()> InBeforeEdit = {}, std::function<std::string(std::string_view)> InRenameLevel = {})
@@ -102,6 +104,13 @@ namespace Durin::LevelEditor
 			Paste = Bindings.RegisterCommand("LevelEditor", "Paste", {EKey::V, Ctrl});
 			Duplicate = Bindings.RegisterCommand("LevelEditor", "Duplicate", {EKey::D, Ctrl});
 			DeleteSelection = Bindings.RegisterCommand("LevelEditor", "Delete", {EKey::Delete});
+			Bindings.RegisterContext({"Components", "LevelEditor"});
+			ComponentSelectAll = Bindings.RegisterCommand("Components", "SelectAll", MonaSelectAllChord);
+			ComponentRename = Bindings.RegisterCommand("Components", "Rename", {EKey::F2});
+			ComponentBackspace = Bindings.RegisterCommand("Components", "Backspace", {EKey::Backspace});
+			ComponentDetach = Bindings.RegisterCommand("Components", "Detach", {}, "Detach (Keep World)");
+			ComponentMakeRoot = Bindings.RegisterCommand("Components", "MakeRoot", {}, "Make Root");
+			ComponentAdd = Bindings.RegisterCommand("Components", "Add", {}, "Add Component...");
 			auto Register = [this](const char* Name, FMonaInputChord Chord = {}) {
 				return Bindings.RegisterCommand("Outliner", Name, Chord);
 			};

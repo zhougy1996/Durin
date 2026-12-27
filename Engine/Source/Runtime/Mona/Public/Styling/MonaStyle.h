@@ -180,6 +180,7 @@ namespace Durin
 
 	struct FMonaTableRowStyle
 	{
+		FVector2f BackgroundInset{};
 		FMonaBrush Even, Odd;
 		FMonaBrush Hovered = FMonaBrush::Solid(0xff544330);
 		FMonaBrush Active = FMonaBrush::Solid(0xff786138);
@@ -224,13 +225,17 @@ namespace Durin
 	{
 		std::optional<uint32> WindowBackground;
 		FMonaLabelStyle Label;
-		FMonaLabelStyle Heading, Caption, Shortcut, Status, Alert, OverlayText;
+		FMonaLabelStyle Heading, SecondaryText, Caption, Shortcut, Status, Alert, ErrorText, OverlayText;
 		FMonaFrameStyle Border;
 		FMonaButtonStyle Button;
 		FMonaButtonStyle Primary;
 		FMonaButtonStyle Tool, CheckedTool;
 		FMonaComboStyle Menu;
 		FMonaBrush MenuBar, ToolBar, Separator;
+		FMonaBrush SuccessMark = FMonaBrush::Solid(0xff58b73a);
+		FMonaBrush InfoMark = FMonaBrush::Solid(0xffe48c23);
+		FMonaBrush WarningMark = FMonaBrush::Solid(0xff218aff);
+		FMonaBrush ErrorMark = FMonaBrush::Solid(0xff3842ea);
 		FMonaBrush RunningOutline, PausedOutline;
 		FMonaDockStyle Dock;
 		FMonaCheckBoxStyle CheckBox;
@@ -241,6 +246,10 @@ namespace Durin
 		FMonaTableRowStyle TableRow;
 		FMonaTableScrollBarStyle TableScrollBar;
 		FMonaIconStyle TreeExpander = FMonaIconStyle::TreeArrow();
+		FMonaTableRowStyle TreeRow;
+		FMonaSplitterStyle TreeSplitter;
+		FMonaBrush TreeGuide;
+		FMonaIconStyle Folder, SharedFolder;
 	};
 
 	// Copy a parent's Values, edit typed roles, then publish a validated immutable set.

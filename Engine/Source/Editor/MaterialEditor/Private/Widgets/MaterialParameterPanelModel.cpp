@@ -194,31 +194,9 @@ namespace Durin::MaterialEditor
 		bool bContinuous
 	) const -> bool
 	{
-		FPropertyEditTarget Target;
-		std::function<void(FProperty*, void*, uint32)> Assign;
-		return PrepareValueEdit(Entry, &Value, Target, Assign)
-			&& PropertyView.SubmitPropertyValueEdit(Context, Target, Assign, bContinuous);
-	}
-
-	auto FMaterialParameterPanelModel::UpdateValueEdit(FPropertyView& PropertyView, const FPropertyViewContext& Context,
-		const FMaterialParameterPanelEntry& Entry, const MonaImGui::PropertyEdit::FPropertyInteractionState& Interaction,
-		const FMaterialParameterValue* ProposedValue) const -> bool
-	{
-		FPropertyEditTarget Target;
-		std::function<void(FProperty*, void*, uint32)> Assign;
-		if (Interaction.Boundary == MonaImGui::PropertyEdit::EPropertyInteractionBoundary::Popup
-			&& (!Entry.Definition || Entry.Definition->Type != EMaterialParameterType::Vector4)) return false;
-		return PrepareValueEdit(Entry, ProposedValue, Target, Assign)
-			&& PropertyView.UpdatePropertyValueEdit(Context, Target, Interaction, Assign);
-	}
-
-	auto FMaterialParameterPanelModel::PrepareValueEdit(const FMaterialParameterPanelEntry& Entry,
-		const FMaterialParameterValue* Value, FPropertyEditTarget& Target,
-		std::function<void(FProperty*, void*, uint32)>& Assign) const -> bool
-	{
 		if (!Entry.Definition || Entry.bOrphan || !Material || !Instance || !Entry.bHasLocalOverride) return false;
-		if (Value && (Entry.Definition->Type != Value->GetType()
-			|| (Value->GetType() == EMaterialParameterType::Texture && !Value->GetTexture().IsValid()))) return false;
+		if (Entry.Definition->Type != Value.GetType()
+			|| (Value.GetType() == EMaterialParameterType::Texture && !Value.GetTexture().IsValid())) return false;
 		return VisitMaterialParameterValueType(Entry.Definition->Type, [&]<typename TRecord>() {
 			FArrayProperty* Property = FindArrayProperty(Instance, TRecord::PropertyName());
 			if (!Property || !Property->GetInner() || Property->GetInner()->GetKind() != DurinCodeGen::EPropertyGenFlags::Struct) return false;
@@ -230,19 +208,15 @@ namespace Durin::MaterialEditor
 			for (uint64 Index = 0; Index < Count; ++Index)
 			{
 				const auto* Row = static_cast<const TRecord*>(Property->GetMutableElementPtr(Instance, Index, 0));
-				if (!Row || Row->ParameterInfo != Entry.ParameterInfo) continue;
-				Target = FPropertyEditTarget::ForMember(Instance, Property).ForArrayElement(Record, Index).ForStructMember(Field);
+				if (!Row || Row->ParameterInfo != Entry.ParameterInfo || Row->ParameterId != Entry.ParameterId) continue;
+				auto Target = FPropertyEditTarget::ForMember(Instance, Property).ForArrayElement(Record, Index).ForStructMember(Field);
 				Target.BindArrayRow(&TRecord::ParameterInfo, Row->ParameterInfo, &TRecord::ParameterId, Row->ParameterId);
 				SetOverrideIdentity(Target, Entry.ParameterInfo, Row->ParameterId);
-				if (Value)
-				{
-					TRecord Proposed;
-					Proposed.SetValue(CanonicalizeValue(*Entry.Definition, *Value));
-					Assign = [Edited = Proposed.Value](FProperty*, void* Container, uint32) {
-						static_cast<TRecord*>(Container)->Value = Edited;
-					};
-				}
-				return true;
+				TRecord Proposed;
+				Proposed.SetValue(CanonicalizeValue(*Entry.Definition, Value));
+				return PropertyView.SubmitPropertyValueEdit(Context, Target, [Edited = Proposed.Value](FProperty*, void* Container, uint32) {
+					static_cast<TRecord*>(Container)->Value = Edited;
+				}, bContinuous);
 			}
 			return false;
 		});

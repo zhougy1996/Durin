@@ -13,7 +13,6 @@
         "Mona"
     ],
     "OptionalPrivateDependencies": [
-        "MonaImGui",
         "DurinEd",
         "DerivedDataCache"
     ]

@@ -3,6 +3,9 @@
 #include "Customizations/SplineEditorOperations.h"
 #include "LevelEditorModeTestHost.h"
 #include "ViewportTestSupport.h"
+#include "PropertyEditor/RetainedPropertyLayout.h"
+#include "Widgets/MControls.h"
+#include "Widgets/MonaWidgetRoot.h"
 #include "Viewport/SelectEdMode.h"
 #include "Viewport/TransformProxy.h"
 #include "IRendererModule.h"
@@ -119,7 +122,7 @@ TEST(FSplineDetailsCustomizationTests, PreservesComponentPropertiesAndHidesRawCu
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 }
 
-TEST(FSplineDetailsCustomizationTests, EmitsVisiblePropertyTableRows)
+TEST(FSplineDetailsCustomizationTests, BuildsPointControlsAndInvalidatesThemWhenSelectionChanges)
 {
 	auto* World = Durin::NewObject<Durin::DWorld>();
 	ASSERT_TRUE(World->InitWorld({.Type = Durin::EWorldType::Editor}));
@@ -139,30 +142,33 @@ TEST(FSplineDetailsCustomizationTests, EmitsVisiblePropertyTableRows)
 	const auto Builder = Durin::LevelEditor::CreateLevelDetailLayout(Editor);
 	Builder->ApplyCustomization(Spline, *Durin::LevelEditor::CreateSplineDetailsCustomization());
 
-	ImGuiContext* ImContext = ImGui::CreateContext();
-	ASSERT_NE(ImContext, nullptr);
-	ImGuiIO& IO = ImGui::GetIO();
-	IO.DisplaySize = {800.0f, 600.0f};
-	IO.DeltaTime = 1.0f / 60.0f;
-	IO.IniFilename = nullptr;
-	IO.Fonts->AddFontDefault();
-	IO.Fonts->Build();
-	ImGui::NewFrame();
-	ImGui::SetNextWindowSize({600.0f, 400.0f}, ImGuiCond_Always);
-	ImGui::Begin("Spline Details Test");
-	const bool bTableOpen = Durin::MonaImGui::PropertyEdit::BeginTable("SplineDetailsRows");
-	if (bTableOpen)
+	using namespace Durin::PropertyEditor;
+	const auto Rows = BuildVisibleDetailRows(*Builder);
+	ASSERT_EQ(Rows.size(), 1u);
+	const auto* Row = std::get_if<FRetainedCustomRow>(&Rows.front());
+	ASSERT_NE(Row, nullptr);
+	const Durin::FDetailWidgetContext WidgetContext{.IsCurrent = [] { return true; }};
+	auto Controls = Row->Content.Create(WidgetContext);
+	ASSERT_TRUE(Controls.Widget && Controls.Refresh && Controls.Refresh());
+	Durin::FMonaWidgetRoot Root;
+	ASSERT_TRUE(Root.SetSurface({640, 1200}, 1));
+	ASSERT_TRUE(Root.SetContent(Controls.Widget));
+	Root.Update();
+	std::unordered_set<const Durin::MWidget*> Visited;
+	int NumericFields = 0;
+	bool CanDuplicate = false;
+	while (Root.Dispatch({Durin::EMonaInput::KeyDown, {}, Durin::EKey::Tab}))
 	{
-		Durin::FPropertyView PropertyView;
-		const Durin::FDetailLayoutBuilderResult Result = Builder->DrawRows(PropertyView, {});
-		EXPECT_EQ(Result.VisibleRowCount, 1u);
-		EXPECT_GE(ImGui::TableGetRowIndex(), 11);
-		Durin::MonaImGui::PropertyEdit::EndTable();
+		const auto Focus = Root.GetFocus();
+		if (!Focus || !Visited.insert(Focus.get()).second) break;
+		if (std::dynamic_pointer_cast<Durin::MNumericDrag>(Focus)) ++NumericFields;
+		if (Focus->GetName() == Durin::FName("Duplicate")) CanDuplicate = true;
 	}
-	ImGui::End();
-	ImGui::Render();
-	ImGui::DestroyContext(ImContext);
-	EXPECT_TRUE(bTableOpen);
+	EXPECT_TRUE(CanDuplicate);
+	// Loop key, input key, position, rotation and scale.
+	EXPECT_GE(NumericFields, 11);
+	Context.ElementSelection.Clear();
+	EXPECT_FALSE(Controls.Refresh());
 
 	Durin::MarkObjectHierarchyAsGarbage(World);
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);

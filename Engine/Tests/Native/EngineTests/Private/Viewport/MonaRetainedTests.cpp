@@ -1,3 +1,4 @@
+#include "../MonaTestDrag.h"
 #include "gtest/gtest.h"
 
 #include "ApplicationCoreGlobals.h"
@@ -16,7 +17,6 @@ namespace
 		{
 			EXPECT_EQ(Durin::GApp, nullptr);
 			EXPECT_EQ(Durin::GDynamicRHI, nullptr);
-			EXPECT_EQ(Durin::Mona::GetActiveUIBackend(), nullptr);
 		}
 
 		void SetUp() override { CheckHeadless(); }
@@ -412,7 +412,8 @@ TEST_F(FMonaRetainedTests, RecycledRowsSubscribeOnlyForTheirCurrentItem)
 
 TEST_F(FMonaRetainedTests, DragDecoratorMovesAndRetiresWithoutRepaintingUnrelatedContent)
 {
-	FMonaWidgetRoot Root;
+	Durin::Tests::FMonaTestDrag Gesture;
+	auto& Root = Gesture.Destination;
 	auto Row = std::make_shared<MHorizontalBox>();
 	auto Target = std::make_shared<FDropTarget>();
 	auto Static = std::make_shared<FCountingBox>(FVector2f{40, 20}, 0xff112233);
@@ -422,7 +423,7 @@ TEST_F(FMonaRetainedTests, DragDecoratorMovesAndRetiresWithoutRepaintingUnrelate
 	Root.SetContent(Row);
 	Root.Update();
 	auto Drag = std::make_shared<FTestDrag>();
-	ASSERT_TRUE(Root.BeginExternalDrag(Drag));
+	ASSERT_TRUE(Gesture.Start(Drag));
 	for (float X : {5.f, 10.f, 14.f})
 	{
 		Root.Dispatch({EMonaInput::Move, {X, 5}});
@@ -656,6 +657,26 @@ TEST_F(FMonaRetainedTests, DragPayloadSurvivesRebindingTheSourceRow)
 	EXPECT_EQ(Source, List->GetVisibleRow(1));
 	EXPECT_EQ(Payload->Results, (std::vector{EMonaDropResult::Accepted}));
 	EXPECT_EQ(List->GetSelection().GetSelectedCount(), 2);
+}
+
+TEST_F(FMonaRetainedTests, TreeScrollAnchorFollowsStableIdsAndFallsBackToOffset)
+{
+	using FSource = FMonaTreeItemsSource;
+	auto Make = [](std::vector<FSource::FItem> Items) { return FSource::Create(Items); };
+	MTreeView Tree(20, Make({{{1}, {}}, {{2}, {}}, {{3}, {}}}), {});
+	ASSERT_TRUE(Tree.SetScrollOffset(27.5f));
+	auto Anchor = Tree.CaptureScrollAnchor();
+	EXPECT_EQ(Anchor.Item.Value, 2u);
+	ASSERT_TRUE(Tree.RefreshTree(Make({{{4}, {}}, {{1}, {}}, {{2}, {}}, {{3}, {}}})));
+	Tree.RestoreScrollAnchor(Anchor);
+	EXPECT_FLOAT_EQ(Tree.GetOffset(), 47.5f);
+	ASSERT_TRUE(Tree.RefreshTree(Make({{{4}, {}}, {{1}, {}}})));
+	Tree.RestoreScrollAnchor(Anchor);
+	EXPECT_FLOAT_EQ(Tree.GetOffset(), 27.5f);
+	ASSERT_TRUE(Tree.RefreshTree(Make({})));
+	Tree.RestoreScrollAnchor(Anchor);
+	EXPECT_FLOAT_EQ(Tree.GetOffset(), 0.f);
+	EXPECT_EQ(Tree.CaptureScrollAnchor().Item.Value, 0u);
 }
 
 TEST_F(FMonaRetainedTests, TreeProjectsStableOrderedForestsAndPrunesHiddenSelection)
@@ -2170,6 +2191,7 @@ TEST_F(FMonaRetainedTests, DisabledBranchesOccludeAndLoseOwnershipWithoutRemeasu
 	ASSERT_TRUE(Root.Dispatch({EMonaInput::Down, {4, 4}}));
 	EXPECT_TRUE(Child->HasCapture() && Child->HasFocus());
 	EXPECT_TRUE(Front->HasFocusWithin());
+	EXPECT_FALSE(Front->ShouldShowFocusWithin());
 	EXPECT_FALSE(Front->HasFocus());
 	EXPECT_EQ(Root.GetFocusCause(), EMonaFocusCause::Pointer);
 	Front->SetEnabled(false);
@@ -2185,6 +2207,7 @@ TEST_F(FMonaRetainedTests, DisabledBranchesOccludeAndLoseOwnershipWithoutRemeasu
 	EXPECT_EQ(Child->Presses, 1);
 	ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Tab}));
 	EXPECT_EQ(Root.GetFocus(), Back);
+	EXPECT_TRUE(Back->ShouldShowFocusWithin());
 	Child->SetEnabled(false);
 	Front->SetEnabled(true);
 	EXPECT_FALSE(Child->IsEffectivelyEnabled());

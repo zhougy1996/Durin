@@ -7,20 +7,12 @@
 #include "Engine/Actor.h"
 #include "Engine/Level.h"
 #include "LevelEditorCustomizations.h"
-#include "MonaImGui.h"
 #include "ILevelEditor.h"
 
 namespace Durin::LevelEditor
 {
 	namespace
 	{
-		auto DrawFact(const char* Label, std::string_view Value) -> void
-		{
-			MonaImGui::PropertyEdit::BeginRow(Label, true);
-			ImGui::TextWrapped("%.*s", static_cast<int>(Value.size()), Value.data());
-			MonaImGui::PropertyEdit::EndRow(true);
-		}
-
 		auto IsEligible(const DVolumetricCloudComponent* Component) -> bool
 		{
 			return Component && Component->IsRegistered() && Component->IsEnabled()
@@ -82,11 +74,8 @@ namespace Durin::LevelEditor
 					return GetCloudStatus(&Cloud, FindActive(Editor.GetLevel()));
 				};
 				Builder.EditCategory("Diagnostics").AddCustomRow(
-					"Volumetric Cloud Active Ignored Ineligible Eligibility Status",
-					[Status, Component](FPropertyView&, const FPropertyViewContext&) {
-						DrawFact("Cloud status", Status(*Component));
-						return false;
-					}).ObjectText("VolumetricCloud.Status", *Component, "Cloud status", Status);
+					"Volumetric Cloud Active Ignored Ineligible Eligibility Status")
+					.ObjectText("VolumetricCloud.Status", *Component, "Cloud status", Status);
 			}
 		};
 	}

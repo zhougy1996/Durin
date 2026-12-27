@@ -12,7 +12,6 @@
 namespace Durin
 {
 	class MWindow;
-	class MViewport;
 	class FSceneViewport;
 	struct FAssetData;
 	class AActor;
@@ -28,6 +27,7 @@ namespace Durin::LevelEditor
 	class FCameraPreviewViewportClient;
 	class FLevelEditorViewportClient;
 	struct FLevelViewportCameraState;
+	class MCameraPreview;
 	class MLevelViewport;
 	class MLevelViewportPane;
 	class FViewportRenderOptions;
@@ -93,7 +93,7 @@ namespace Durin::LevelEditor
 		std::weak_ptr<MWindow> DisplayWindow;
 		std::shared_ptr<FSceneViewport> SceneViewport;
 		std::unique_ptr<FCameraPreviewViewportClient> CameraPreviewViewportClient;
-		std::shared_ptr<MViewport> CameraPreviewViewportWidget;
+		std::shared_ptr<MCameraPreview> CameraPreviewViewportWidget;
 		std::shared_ptr<FSceneViewport> CameraPreviewSceneViewport;
 		FEditorModeTools& EditModeManager;
 		FPlayWorldCommands PlayCommands;

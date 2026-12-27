@@ -6,7 +6,7 @@
 #include "MonaFwd.h"
 #include "Application/GenericApplication.h"
 #include "Application/GenericApplicationMessageHandler.h"
-#include "Application/MonaEventHandler.h"
+#include "Application/MonaGameEventHandler.h"
 #include "Widgets/MonaWidgetRoot.h"
 #include "Widgets/MToolTip.h"
 
@@ -21,9 +21,8 @@ namespace Durin::Mona
 {
 	struct FNativeSurface;
 	struct FPopupWindow;
-	class FMonaEventHandler;
 
-	// An immediate or game window can occlude a retained surface without providing a widget path.
+	// A window without a widget root can occlude a retained surface without providing a widget path.
 	struct FMonaPointerHit
 	{
 		std::shared_ptr<MWindow> Window;
@@ -80,7 +79,7 @@ namespace Durin::Mona
 		MONA_API auto AttachNativeSurface(const std::shared_ptr<MWindow>& Window, FPrepareSurfaceShaders Prepare) -> bool;
 		// Restore this widget on activation when no control owns keyboard focus.
 		MONA_API auto SetSurfaceDefaultFocus(const std::shared_ptr<MWindow>& Window, const std::shared_ptr<MWidget>& Target) -> bool;
-		// Isolate a native game viewport from the immediate UI. Only the supplied host actions precede gameplay.
+		// Isolate a native game viewport from UI input. Only the supplied host actions precede gameplay.
 		MONA_API auto BindGameWindowInput(const std::shared_ptr<MWindow>& Window,
 			const std::shared_ptr<const FMonaUICommandList>& Commands) -> bool;
 		// A shared host loans both devices to its viewport only during capture.
@@ -120,14 +119,11 @@ namespace Durin::Mona
 
 		MONA_API auto GetRenderer() const -> FMonaRenderer*;
 
-		MONA_API auto DrawWindows() -> void;
-
 		MONA_API auto ProcessDeferredEvents() -> void override;
 
 		MONA_API auto FindWindowByNativeWindowHandle(void* InNativeWindowHandle) -> std::shared_ptr<FGenericWindow> override;
 
-		MONA_API auto SetMonaEventHandler(std::unique_ptr<FMonaEventHandler> InHandler) -> void;
-		MONA_API auto SetGameEventHandler(std::unique_ptr<FMonaEventHandler> InHandler) -> void;
+		MONA_API auto SetGameEventHandler(std::unique_ptr<FMonaGameEventHandler> InHandler) -> void;
 		// Query before gameplay evaluation; never use capture to drop physical releases.
 		MONA_API auto GetInputCapture(const std::shared_ptr<FGenericWindow>& Window) const -> FMonaInputCapture;
 
@@ -136,8 +132,6 @@ namespace Durin::Mona
 		MONA_API auto GetFocusedWindow() const -> std::shared_ptr<FGenericWindow>;
 		MONA_API auto LocateWindowUnderMouse(FVector2d DesktopPosition) -> FMonaPointerHit;
 		auto IsDragDropping() const -> bool { return User.Drag.IsActive(); }
-		// The immediate backend keeps native capture and receives the physical release.
-		MONA_API auto OfferExternalDrag(std::shared_ptr<FMonaDragDropOperation> Operation) -> void;
 		MONA_API auto CancelDragDrop() -> void;
 		MONA_API auto GetPointerCaptureWindow() const -> std::shared_ptr<FGenericWindow>;
 		MONA_API auto GetActiveTopLevelWindow() const -> std::shared_ptr<MWindow>;
@@ -206,7 +200,6 @@ namespace Durin::Mona
 			std::weak_ptr<FPopupWindow> ActiveToolTipWindow;
 			auto CloseToolTip() -> void;
 			FMonaDragDropSession Drag;
-			std::shared_ptr<FMonaDragDropOperation> ExternalDrag;
 			uint64 FocusVersion = 0;
 			bool bGameCapture = false;
 
@@ -253,15 +246,7 @@ namespace Durin::Mona
 		auto InputOwner(const std::shared_ptr<FGenericWindow>& Window) const -> EInputOwner;
 		auto DispatchInput(EInputOwner Owner, auto&& Deliver) -> bool;
 
-		auto ImmediateInput(const std::shared_ptr<FGenericWindow>& Window) const -> FMonaEventHandler*
-		{
-			const auto Owner = InputOwner(Window);
-			return Owner == EInputOwner::Editor || Owner == EInputOwner::Shared ? MonaEventHandler.get() : nullptr;
-		}
-
-		// UI event handler
-		std::unique_ptr<FMonaEventHandler> MonaEventHandler{};
-		std::unique_ptr<FMonaEventHandler> GameEventHandler{};
+		std::unique_ptr<FMonaGameEventHandler> GameEventHandler{};
 
 	};
 } // namespace Durin::Mona

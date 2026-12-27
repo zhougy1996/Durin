@@ -570,6 +570,35 @@ TEST(FTransformGizmoTests, ManipulatesGenericTargetsAndCommitsWithoutActorKnowle
 	EXPECT_TRUE(UnsupportedView.OverlayPrimitives.empty());
 }
 
+TEST(FLevelEditorViewportClientTests, RightDragSmoothsLookVelocityAndClearsItOnRelease)
+{
+	Durin::LevelEditor::FLevelEditorViewportClient Client;
+	const auto& Camera = Client.GetCameraTransform();
+	const auto Yaw = Camera.GetYaw();
+	const auto Pitch = Camera.GetPitch();
+	Durin::LevelEditor::FLevelEditorViewportInput Input;
+	Input.bFocused = Input.bHovered = Input.bRightMousePressed = Input.bRightMouseDown = true;
+	Input.DeltaSeconds = 1.f / 60;
+	Input.MouseDelta = {20, -10};
+	Client.Update(nullptr, nullptr, Input);
+	// Original 60 Hz response to a 3 degree yaw and 1.5 degree pitch step.
+	EXPECT_NEAR(Camera.GetYaw(), Yaw + .639184, 1.e-5);
+	EXPECT_NEAR(Camera.GetPitch(), Pitch + .319592, 1.e-5);
+
+	Input.bRightMousePressed = Input.bHovered = false;
+	Input.MouseDelta = {};
+	Client.Update(nullptr, nullptr, Input);
+	const auto Smoothed = Camera.GetYaw();
+	EXPECT_GT(Smoothed, Yaw + .639184);
+	EXPECT_LT(Smoothed, Yaw + 3);
+	Input.bRightMouseDown = false;
+	Client.Update(nullptr, nullptr, Input);
+	EXPECT_EQ(Camera.GetYaw(), Smoothed);
+	Input.bHovered = Input.bRightMousePressed = Input.bRightMouseDown = true;
+	Client.Update(nullptr, nullptr, Input);
+	EXPECT_EQ(Camera.GetYaw(), Smoothed);
+}
+
 TEST(FLevelEditorViewportClientTests, SmoothsCombinedFlyNavigationConsistentlyAcrossFrameRates)
 {
 	Durin::DWorld* World = Durin::NewObject<Durin::DWorld>();

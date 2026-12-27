@@ -158,6 +158,22 @@ namespace Durin::MaterialEditor
 		return Parameter.Get();
 	}
 
+	auto MaterialEditing::SetParameterDefault(DMaterial& Material, FGuid Id, const FMaterialParameterValue& Value, bool bShouldTransact)
+		-> FMaterialGraphCommandResult
+	{
+		const auto* Definition = Material.FindParameterDefinition(Id);
+		if (!Definition) return RejectCommand("The material parameter no longer exists.");
+		if (Definition->Value == Value) return {.Status = EMaterialGraphCommandStatus::NoChange};
+
+		// The material records every declaring expression and publishes a value-only change.
+		return RecordGraphObjects(Material, bShouldTransact, "Edit Parameter Default", {}, /*bBatchGraphChanges=*/true, [&]() -> FMaterialGraphCommandResult {
+			const auto* Current = Material.FindParameterDefinition(Id);
+			if (!Current || !Material.SetParameterValueEditorOnly(Current->Name, FMaterialParameterMetadata(Value)))
+				return RejectCommand("The material parameter default was rejected.");
+			return {};
+		});
+	}
+
 	auto MaterialEditing::RenameParameter(DMaterial& Material, const FGuid& ParameterId, FName Name, bool bShouldTransact)
 		-> FMaterialGraphCommandResult
 	{

@@ -1,8 +1,8 @@
 # Mona Editor Style
 
-Summary: Define the independent dark theme and publication lifetime for retained editor windows.
+Summary: Define light and dark themes and publication lifetime for retained editor windows.
 
-Modules: EditorStyle, MainFrame, LevelEditor, Mona, MonaCore
+Modules: EditorStyle, MainFrame, LevelEditor, ContentBrowser, Mona, MonaCore
 
 ## Ownership
 
@@ -10,9 +10,60 @@ Modules: EditorStyle, MainFrame, LevelEditor, Mona, MonaCore
 
 [EditorStyle](../../../Engine/Source/Editor/EditorStyle/Private/EditorStyle.cpp) builds a complete typed set on the UI thread. Publish only at a UI boundary. An invalid metric or any fallback role rejects the candidate. Equal themes retain the same revision. Shutdown drops the publisher's source. An existing surface can finish with its last revision without joining a subsequent host session.
 
+## Theme configuration
+
+[Dark](../../../Engine/Configs/DurinEditorTheme.Dark.yaml) and
+[Light](../../../Engine/Configs/DurinEditorTheme.Light.yaml) define two maps.
+Use quoted linear `RRGGBB` or `RRGGBBAA` values. The optional leading `#`
+does not change the encoding. Missing or malformed colors keep their built-in
+defaults. Reapply appearance preferences or restart after editing a file.
+
+- `Widgets` supplies packed Mona tints for panels, controls and text.
+  `SecondaryText` gives Debug messages an intermediate emphasis between
+  `Foreground` and `Muted` using the Compact typeface.
+- `Visuals` supplies float RGBA for grids, selection, gizmos and component
+  visualizers. Use `FEditorStyle::Get().GetVisuals()` at
+  draw time. Use `Pixels` for measurements in base pixels that follow UI scale.
+  Mona widget dimensions already include their preference scale.
+
+When migrating a customized theme, move matching scene colors from
+`SemanticColors` to `Visuals`. Legacy controls read `MonaImGui.*.yaml`
+independently. Their ImGui color names do not map directly to widget roles.
+
 ## Roles
 
 [FEditorTheme](../../../Engine/Source/Editor/EditorStyle/Public/EditorStyle.h) stores packed linear AABBGGRR tints and logical dimensions. Panel supplies the opaque window clear and tree background. Raised marks controls, Input marks editable areas and Popup separates options from the underlying panel. Selection fills an active row. Its selector and keyboard focus use Focus. Preserve a visible mark when foreground colors are similar.
+
+The Widgets palette defines Success, Info, Warning and Error independently of
+the Visuals palette. Each supplies a matching mark brush. Alert text uses
+Warning. ErrorText, invalid docking outlines and field validation use Error.
+
+The content browser paints folder and document artwork directly over the
+TableRow background so hover and selection remain visible around the silhouette.
+Pending previews use InfoMark and failed previews use ErrorMark. Cards inherit Label and
+Caption typography. Regular cards center each fitted line beneath the preview
+with one unit of label padding. All items share a square preview and the same name
+baseline. Leave six units between the preview and the name slot. Folder and
+document artwork fills 90% of the longer axis. Folder
+and redundant type captions stay empty without changing row height. Compact cards
+keep left-aligned text beside the preview. Selected cards use Status for the
+type line to increase contrast while retaining Caption metrics.
+
+The retained directory tree puts the project root first and uses heading
+text for all roots. Engine and extension roots use SharedFolder. Other rows
+use Folder. The two roles share closed and open artwork. Rows are 26 units
+high, with 14 units per level and a six-unit gap between icon and name.
+TreeGuide colors the indentation lines and thin divider. The divider keeps
+the standard splitter hit area. TreeSelection preserves the current directory
+when focus moves to search or results. Hover uses Raised.
+
+The editor supplies the icon identity. Mona retains the same logical image
+extent when only the tint changes.
+
+Content browser list rows pair the name with a catalog icon and align
+binary sizes at the trailing edge. Header labels use the same horizontal
+alignment as their cells. The active direction follows the label. Idle
+column dividers use the normal splitter brush and expand on hover or drag.
 
 Buttons and fields share CornerRadius. FocusWidth controls the inset ring. Editable fields have a one-unit separator outline. Popup options meet at square edges. A shared 17 × 17 alpha mask stretches across the popup with eight-unit margins. The mask is built during theme construction and retained by the style set and any outstanding snapshots.
 
@@ -27,6 +78,7 @@ All distances are logical units measured from the top of the line. The editor re
 | Body | Segoe UI | 400 | 14 | 20 | 15 |
 | Heading | Segoe UI | 600 | 15 | 21 | 16 |
 | Caption | Segoe UI | 400 | 12 | 18 | 14 |
+| Compact | Segoe UI | 400 | 13 | 18 | 14 |
 | Numeric | Consolas | 400 | 14 | 20 | 15 |
 | Shortcut | Segoe UI | 400 | 13 | 18 | 14 |
 
@@ -54,13 +106,19 @@ Combo and tree disclosure are indicators within their named controls. Standalone
 
 Outliner rows reserve a 26-unit visibility gutter even on folders and the level root. The depth-aware expander precedes the centered 16-unit class icon and body label. At 360 units of inner width the muted type column takes 148 units at the right edge. Narrower rows return that space to the name. Both labels use end ellipsis. A hidden Actor retains a selectable row and shows a crossed eye and dimmed text. See [visibility commands](../Architecture/LevelEditing/ViewportEditing.md#outliner-visibility).
 
-Details uses a raised category header with a disclosure arrow and a one-unit separator. Nested groups use a transparent tool button. Scalar rows reserve one third for the property name and two thirds for the value and reset action. Below 280 logical units the label moves above the value. Vector and rotation components share equal columns when each column has at least 116 logical units and fits the widest measured field, including padding, units and any reset action. Otherwise they stack in traversal order. Reflow waits for pointer capture to end. Collection actions occupy at most two columns. The reset arrow has a 26-unit target. See [Details ownership and history](../Architecture/LevelEditing/LevelEditorDetails.md#retained-component-pilot).
+Outliner, Details, Content Browser and Console share Mona’s `MSearchBox`. Each host supplies the icon brushes and consumes the draft via `Refresh()`. The search strip has a magnifier, a muted hint and a clear affordance only when the query has text. Clearing restores input focus. Details places Favorites, Modified and Advanced below search using the checked tool style for active switches. The clear button adds no Tab stop.
+
+Content Browser uses `MResponsiveToolbar` to keep navigation and actions on opposite ends. Search takes up to 320 logical units on a single row. When the middle group wraps, search fills the second row beside `MFilterButton`. The filter uses the checked tool style for active types and keeps the type in its tooltip when the caption is hidden.
+
+Details uses a full-width raised category band with three units above it and a one-unit grid line below. Nested groups use a transparent tool button. Filtered categories stay open without a disclosure arrow. Scalar and diagnostic rows use a nine-unit name inset, one unit above the editor and two below including the grid line. Hover spans the label and value. History tools appear together when available.
+
+Scalar and read-only text rows share a draggable divider. The initial split is equal, with at least 96 units for the name and 156 for the value. Resettable fields keep a 26-unit slot even when the arrow is hidden. Labels omit a repeated category prefix and keep the full name in search and help. Below 280 logical units the label moves above the value. Each vector or rotation has one 26-unit reset slot after the last field. Equal cells need at least 88 logical units each and must fit the widest measured field including its axis marker, padding and units. Keep the title on the same line when at least 100 units and its measured width remain. Otherwise move the title above the fields, then stack the fields in traversal order if needed. Red, green and blue supplement X, Y and Z. Mixed axis values display Mixed. Reflow waits for pointer capture to end. Collection actions occupy at most two columns. The reset arrow has a 26-unit target. See [Details ownership and history](../Architecture/LevelEditing/LevelEditorDetails.md#retained-component-pilot).
 
 The [Level viewport](../Architecture/Framework/WorkspaceFramework.md#level-surface-and-panel-lifetime) shares [editor strip and tool widgets](../../../Engine/Source/Editor/EditorStyle/Public/EditorToolbar.h) with MainFrame. Move, Rotate and Scale identify the active mode. Frame sits across a divider. Below 420 logical units the buttons retain their names and show only artwork. The status yields space to a fixed 76-unit [FPS readout](../Architecture/LevelEditing/ViewportRenderingDiagnostics.md#statistics-and-inspection) at the right edge. The camera preview uses a 24-unit title and a lower-right margin of 12. It retains the camera aspect ratio and hides if the image and title cannot fit. A two-unit outline uses Running during play and Warning during pause.
 
 ## Workspace and docking
 
-The menu strip uses Input. The tool strip uses Popup. A separator divides save and history from play controls. The Content Drawer lives in the footer. Level menu groups yield their trailing slots to a keyboard-accessible overflow menu when the measured contents no longer fit. A checked action can change caption and artwork while retaining its command identity. Checked menu entries have a separate mark column. The shortcut column follows the active binding. The compact icon row keeps command names on its controls and exposes the labeled actions in the menus. An action without artwork keeps its text even in compact mode.
+The menu strip uses Input. The tool strip uses Popup. A separator divides save and history from play controls. Level menu groups yield their trailing slots to a keyboard-accessible overflow menu when the measured contents no longer fit. A checked action can change caption and artwork while retaining its command identity. Checked menu entries have a separate mark column. The shortcut column follows the active binding. The compact icon row keeps command names on its controls and exposes the labeled actions in the menus. An action without artwork keeps its text even in compact mode.
 
 Use Status for high-contrast caption-sized feedback, Alert for warnings and errors and OverlayText for preview information. Errors include a text prefix. Use Heading for section labels. Texture source actions share a menu beside Save. Keep the build action visible. Use passive overlay captions for mesh statistics and texture dimensions. Apply the same roles to both asset toolkits so a theme publication reaches open windows.
 
@@ -69,6 +127,32 @@ The tab well uses Input and the body uses Panel. A raised tab identifies the for
 [Document tabs](../../../Engine/Source/Editor/DurinEd/Private/Widgets/DocumentTabWell.cpp) reuse the dock tab button and close control. The current document keeps its underline when focus moves to Details. A separate asterisk and read-only label precede the ellipsized title. The Documents menu exposes the path for same-name documents and copies the current path without truncation. Use Tab to reach the menu, Enter to open it, the arrow keys to select an entry and Escape to dismiss it.
 
 A three-unit insertion line identifies the target tab edge. A translucent area with a focus outline shows the intended stack or split. A warning outline indicates an invalid target such as the source tab itself. The preview disappears on cancellation. Drop recomputes the proposal and the workspace rechecks the target before publication.
+
+## Console
+
+The toolbar caps search at 420 logical units. Warning and error counts use
+the corresponding mark tints. The follow toggle and clear action share
+[MIconButton](../../../Engine/Source/Runtime/Mona/Public/Widgets/MIconButton.h)
+with editor tools. The host supplies icon brushes, captions and checked state.
+
+Log levels, metadata, messages and command output share Compact metrics.
+At 100% scale the level column occupies 56 logical units. The first line
+uses 18 units plus three units of padding above and below. Each additional
+wrapped line adds 18 units. Level labels use weight 600. Fatal uses weight
+900 for its label and 700 for the message.
+
+## Status bar
+
+The footer uses the menu surface and a one-unit top rule. Browser, Console
+and Activity use 16-unit catalog icons with Status text and a five-unit gap.
+The command frame supplies hover, focus, pressed and checked states. A vertical
+divider separates drawer commands from the center message. Ready uses muted
+Caption text and SuccessMark. Task and notification messages use Status text.
+Progress and informational messages share InfoMark. Success, warning and error
+notifications use SuccessMark, WarningMark and ErrorMark respectively.
+Keep progress, warning and error information in the message
+so the indicator is supplementary. See [host presentation](../Architecture/Framework/WorkspaceFramework.md#editor-host-presentation)
+for command routing and compact behavior.
 
 ## Icon authoring
 

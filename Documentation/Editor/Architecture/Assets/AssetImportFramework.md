@@ -761,7 +761,7 @@ of committed textures without starting new saves. Ordinary package lifetime rule
 
 StaticMeshEditor owns one non-modal native import window. The
 [browser tick phase](ContentBrowser.md#panel-and-presenter-lifetime) processes
-picker requests, cancellation and completion even with Editor Tools hidden.
+picker requests, cancellation and completion.
 The scrollable form keeps the actions outside the scroll area. The window owns system pickers.
 Escape bubbles from nested controls to cancel an idle form. Closing a focused child returns focus through Mona's parent window policy. Compilation blocks dismissal and duplicate submissions. Copy message retains the full diagnostic. A failed save keeps the imported package, shows the error and allows Close. Recovery uses package saving to avoid importing again. Recheck the project and live mutation permission
 after picker return and before saving. Permission loss pauses publication while
@@ -769,7 +769,7 @@ host retirement drains the operation without submitting a new save. FBX requires
 toolkit. glTF can run independently. Both use the same
 [Mona form](../../../../Engine/Source/Editor/AssetForgeBuiltins/Private/SceneImportWindow.cpp)
 in AssetForgeBuiltins. The browser ticks the windows so preview, cancellation
-and publication can advance while Editor Tools is hidden. The host owns
+and publication advance on the editor tick. The host owns
 terminal diagnostics and browser refresh and reveal actions.
 
 `DurinEd` supplies shared path text state and input-row presentation through

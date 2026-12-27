@@ -2,7 +2,7 @@
 
 #include "Components/DirectionalLightComponent.h"
 #include "Math/Operations.h"
-#include "MonaImGui.h"
+#include "EditorStyle.h"
 
 namespace Durin::LevelEditor
 {
@@ -18,20 +18,18 @@ namespace Durin::LevelEditor
 				AActor* Actor = Light ? Light->GetOwner() : nullptr;
 				if (!Light || !Actor || Context.View.ViewRect.Height == 0) return;
 
-				const MonaImGui::EUIThemeColor ThemeColor = Context.bSelected ? MonaImGui::EUIThemeColor::SelectionPrimary : MonaImGui::EUIThemeColor::Warning;
-				const ImVec4& ImColor = MonaImGui::GetThemeColor(ThemeColor);
-				const FVector4f Color{ImColor.x, ImColor.y, ImColor.z, ImColor.w};
-				const ImVec4& ImHoverColor = MonaImGui::GetThemeColor(MonaImGui::EUIThemeColor::Info);
+				const auto& Style = FEditorStyle::Get().GetVisuals();
+				const auto Color = Context.bSelected ? Style.SelectionPrimary : Style.Warning;
 				const std::optional<FVector4f> HoverColor = Context.bSelected
 					? std::nullopt
-					: std::optional<FVector4f>{{ImHoverColor.x, ImHoverColor.y, ImHoverColor.z, ImHoverColor.w}};
+					: std::optional<FVector4f>{Style.Info};
 				const FVector3 Origin = Light->GetWorldLocation();
 				Collector.AddIcon({
 					.Icon = EEditorVisualizationIcon::DirectionalLight,
 					.WorldPosition = Origin,
 					.Color = Color,
-					.SizePixels = MonaImGui::ScaleUI(Context.bSelected ? 40.0f : 36.0f),
-					.HitPaddingPixels = MonaImGui::ScaleUI(4.0f),
+					.SizePixels = Style.Pixels(Context.bSelected ? 40.0f : 36.0f),
+					.HitPaddingPixels = Style.Pixels(4.0f),
 					.HitPriority = 100,
 					.Actor = Actor,
 					.Component = Light,
@@ -52,9 +50,9 @@ namespace Durin::LevelEditor
 				const double HeadRadius = DirectionLength * 0.1;
 				const FVector3 Tip = Origin + Forward * DirectionLength;
 				const FVector3 HeadBase = Tip - Forward * HeadLength;
-				const float LineWidth = MonaImGui::ScaleUI(2.0f);
+				const float LineWidth = Style.Pixels(2.0f);
 				auto AddDirectionLine = [&](const FVector3& Start, const FVector3& End) {
-					Collector.AddLine({Start, End, Color, LineWidth, MonaImGui::ScaleUI(6.0f),
+					Collector.AddLine({Start, End, Color, LineWidth, Style.Pixels(6.0f),
 						80, Actor, Light});
 				};
 				AddDirectionLine(Origin, Tip);

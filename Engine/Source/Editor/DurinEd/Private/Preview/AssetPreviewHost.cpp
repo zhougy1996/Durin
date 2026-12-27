@@ -8,7 +8,6 @@
 #include "Engine/Engine.h"
 #include "Engine/World.h"
 #include "Math/Operations.h"
-#include "MonaImGui.h"
 #include "Preview/PreviewScene.h"
 #include "Rendering/SceneInterface.h"
 #include "RHITextureReference.h"
@@ -23,17 +22,23 @@ namespace Durin
 		{
 		public:
 			std::function<void(const FAssetPreviewViewportInput&)> Input;
+			auto SupportsKeyboardFocus() const -> bool override { return true; }
 
 		private:
 			auto OnInput(const FMonaInput& Event) -> FMonaReply override
 			{
 				if (Event.Type == EMonaInput::CaptureLost || Event.Type == EMonaInput::FocusLost) Drag.reset();
 				if (!Input || !GetDisplaySource()) return {};
+				if (Event.Type == EMonaInput::KeyDown && Event.Key == EKey::F && Event.Mods == EKeyModFlags::None && !Drag)
+				{
+					Input({.bFrame = true});
+					return {.bHandled = true};
+				}
 				if (Event.Type == EMonaInput::Down || Event.Type == EMonaInput::MiddleDown)
 				{
 					Drag = Event.Type;
 					Last = Event.Position;
-					return {.bHandled = true, .bCapture = true};
+					return {.bHandled = true, .bFocus = true, .bCapture = true};
 				}
 				if (Drag && (Event.Type == EMonaInput::Up || Event.Type == EMonaInput::MiddleUp))
 				{
@@ -153,8 +158,6 @@ namespace Durin
 		std::string Error;
 		bool bViewportRegistered = false;
 		bool bPlayBegun = false;
-		bool bLeftDragging = false;
-		bool bMiddleDragging = false;
 	};
 
 	FAssetPreviewHost::FAssetPreviewHost(
@@ -203,11 +206,6 @@ namespace Durin
 			Impl->PendingStudioLight->Recapture();
 			Impl->PendingStudioLight = nullptr;
 		}
-		if (!bVisible)
-		{
-			Impl->bLeftDragging = false;
-			Impl->bMiddleDragging = false;
-		}
 	}
 	auto FAssetPreviewHost::Tick(float DeltaSeconds) -> void
 	{
@@ -221,31 +219,4 @@ namespace Durin
 		return Impl->ViewportWidget;
 	}
 
-	auto FAssetPreviewHost::DrawViewport(float Width, float Height,
-		FAssetPreviewViewportInput* OutInput) -> bool
-	{
-		if (OutInput) *OutInput = {};
-		if (!IsAvailable()) return false;
-		Impl->ViewportWidget->SetDesiredSize({std::max(8.0f, Width), std::max(8.0f, Height)});
-		Impl->ViewportWidget->DrawImmediate();
-		if (!Impl->ViewportWidget->WasTextureDrawn()) return false;
-		if (OutInput)
-		{
-			OutInput->bHovered = ImGui::IsItemHovered();
-			if (OutInput->bHovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left))
-				Impl->bLeftDragging = true;
-			if (OutInput->bHovered && ImGui::IsMouseClicked(ImGuiMouseButton_Middle))
-				Impl->bMiddleDragging = true;
-			if (!ImGui::IsMouseDown(ImGuiMouseButton_Left)) Impl->bLeftDragging = false;
-			if (!ImGui::IsMouseDown(ImGuiMouseButton_Middle)) Impl->bMiddleDragging = false;
-
-			const ImGuiIO& IO = ImGui::GetIO();
-			OutInput->MouseDeltaX = IO.MouseDelta.x;
-			OutInput->MouseDeltaY = IO.MouseDelta.y;
-			OutInput->MouseWheel = OutInput->bHovered ? IO.MouseWheel : 0.0f;
-			OutInput->bLeftDragging = Impl->bLeftDragging;
-			OutInput->bMiddleDragging = Impl->bMiddleDragging;
-		}
-		return true;
-	}
 }
