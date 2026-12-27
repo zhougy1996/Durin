@@ -39,11 +39,11 @@ bounds for visibility and shadow culling.
 
 ## Compilation and execution
 
-MIR keeps WPO as a separate vertex root. Reachability, parameter and collection
-discovery, normalization and canonical identity include it regardless of Surface
-attribute mode or shading model. Canonical operand sorting also permutes scalar
-broadcast metadata. Pixel evaluation stops traversal at each interpolator;
-vertex evaluation traverses its input and the WPO root. Shared expressions may
+MIR keeps WPO as a separate vertex root. Selected vertex entries contribute
+WPO to the active layout and program identity. Pixel evaluation stops at each
+explicit interpolator. Its first live use allocates a shared varying slot.
+Vertex entries evaluate the source of each slot alongside WPO. Traversal
+preserves operand order and tracks stage use independently. Shared expressions may
 execute separately when both stages consume them.
 
 Accepted programs contain the exact declared geometry/Pass stage set, selected

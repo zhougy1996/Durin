@@ -80,7 +80,7 @@ namespace Durin
 	{
 		EMaterialProgramStatisticsState State = EMaterialProgramStatisticsState::Absent;
 		FMaterialShaderMapId ProgramIdentity;
-		uint64 NormalizedIRNodeCount = 0;
+		uint64 LiveValueCount = 0;
 		uint64 ActiveParameterCount = 0;
 		uint64 UniformPayloadBytes = 0;
 		uint64 TextureCount = 0;

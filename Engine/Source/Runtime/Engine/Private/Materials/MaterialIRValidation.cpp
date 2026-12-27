@@ -5,28 +5,48 @@
 
 namespace Durin
 {
+	auto MaterialBuildPrivate::DescribeParameter(const MIR::FValue& Node) -> FMaterialCompilerParameterDeclaration
+	{
+		const auto& Id = Node.Get<MIR::FParameter>().GetId();
+		switch (Node.ResultType)
+		{
+		case EMaterialProgramValueType::Float: return {Id, EMaterialParameterType::Scalar};
+		case EMaterialProgramValueType::Float2: return {Id, EMaterialParameterType::Vector2};
+		case EMaterialProgramValueType::Float3: return {Id, EMaterialParameterType::Vector};
+		case EMaterialProgramValueType::Float4: return {Id, EMaterialParameterType::Vector4};
+		case EMaterialProgramValueType::TextureCube: return {Id, EMaterialParameterType::Texture, EMaterialTextureDimension::TextureCube};
+		default: return {Id, EMaterialParameterType::Texture};
+		}
+	}
+
+	auto MaterialBuildPrivate::ChargeInputText(const MIR::FValue& Node, size_t& RemainingText) -> std::expected<void, std::string>
+	{
+		size_t TextSize = 0;
+		if (const auto* Parameter = Node.As<MIR::FParameter>())
+		{
+			if (Parameter->GetName().size() > FName::StringBufferSize)
+				return std::unexpected("Material IR parameter name exceeds the supported byte bound.");
+			TextSize = Parameter->GetName().size();
+		}
+		else if (const auto* Call = Node.As<MIR::FShaderFunctionCall>(); Call && Call->IsValid())
+			TextSize = Call->GetDefinition().Body.size();
+		if (TextSize > RemainingText)
+			return std::unexpected("Material IR input text exceeds the supported byte bound.");
+		RemainingText -= TextSize;
+		return {};
+	}
+
 	static auto ValidateGraphStructure(const MIR::FModule& IR) -> std::expected<void, std::string>
 	{
-		if (IR.Version != MaterialProgramFormatVersion || IR.GetValues().size() > MaterialFunctionMaxExpandedNodes)
-			return std::unexpected("Material IR version, node count, or surface output count is invalid.");
+		if (IR.GetValues().size() > MaterialFunctionMaxExpandedNodes)
+			return std::unexpected("Material IR exceeds the expanded value count bound.");
 
 		size_t RemainingText = MaterialProgramMaxInputTextBytes;
 		for (const auto& Node : IR.GetValues().View())
 		{
 			if (!Node.HasValidInstruction() || !IsValidMaterialValueSemantics(Node.GetSemantics()))
 				return std::unexpected("Material IR contains an invalid instruction or value semantics.");
-			size_t TextSize = 0;
-			if (const auto* Parameter = Node.As<MIR::FParameter>())
-			{
-				if (Parameter->Name.size() > FName::StringBufferSize)
-					return std::unexpected("Material IR parameter name exceeds the supported byte bound.");
-				TextSize = Parameter->Name.size();
-			}
-			else if (const auto* Call = Node.As<MIR::FShaderFunctionCall>(); Call && Call->IsValid())
-				TextSize = Call->GetDefinition().Body.size();
-			if (TextSize > RemainingText)
-				return std::unexpected("Material IR input text exceeds the supported byte bound.");
-			RemainingText -= TextSize;
+			if (auto Charge = MaterialBuildPrivate::ChargeInputText(Node, RemainingText); !Charge) return Charge;
 		}
 
 		if (IR.Domain > EMaterialDomain::PostProcess)
@@ -133,30 +153,20 @@ namespace Durin
 				Fail("Material IR input count exceeds the expanded graph bound.");
 				return Result;
 			}
-			const auto Stages = MaterialBuildPrivate::ValidateInstruction(Node, *Signature, IR.GetValues(),
-				std::span(Depth).first(Index), Depth[Index]);
+			const auto Path = MaterialBuildPrivate::InputDepth(Node.GetUses(), Index, [&](uint32 I) { return Depth[I]; });
+			if (!Path) { Fail(Path.error()); return Result; }
+			Depth[Index] = *Path;
+			const auto Stages = MaterialBuildPrivate::ValidateInstruction(Node, *Signature, IR.GetValues());
 			if (!Stages || *Stages != Node.LegalStages)
 			{
 				Fail(Stages ? "Material IR stage does not match its instruction." : Stages.error());
 				return Result;
 			}
-			if (MIR::Matches(Node.GetOperation(), MIR::EParameter::Parameter) || MIR::Matches(Node.GetOperation(), MIR::EParameter::TextureParameter))
+			if (Node.As<MIR::FParameter>())
 			{
-				const auto Field = std::ranges::find(Parameters, FMaterialFieldKey(Node.Get<MIR::FParameter>().Name), &FMaterialCompilerParameterDeclaration::Id);
-				const auto Expected = [&] {
-					switch (Node.ResultType)
-					{
-					case EMaterialProgramValueType::Float: return EMaterialParameterType::Scalar;
-					case EMaterialProgramValueType::Float2: return EMaterialParameterType::Vector2;
-					case EMaterialProgramValueType::Float3: return EMaterialParameterType::Vector;
-					case EMaterialProgramValueType::Float4: return EMaterialParameterType::Vector4;
-					default: return EMaterialParameterType::Texture;
-					}
-				}();
-				if (!FMaterialFieldKey(Node.Get<MIR::FParameter>().Name).IsValid() || Field == Parameters.end()
-					|| Field->Type != Expected || (Expected == EMaterialParameterType::Texture
-						&& Field->TextureDimension != (Node.ResultType == EMaterialProgramValueType::TextureCube
-							? EMaterialTextureDimension::TextureCube : EMaterialTextureDimension::Texture2D)))
+				const auto Expected = MaterialBuildPrivate::DescribeParameter(Node);
+				const auto Field = std::ranges::find(Parameters, Expected.Id, &FMaterialCompilerParameterDeclaration::Id);
+				if (Field == Parameters.end() || *Field != Expected)
 				{
 					Fail("Material IR parameter is missing or has an incompatible binding type.");
 					return Result;
@@ -165,7 +175,6 @@ namespace Durin
 		}
 		for (const auto& Input : IR.GetRoots())
 		{
-			const auto* Definition = FMaterialAttributeDefinitionMap::Find(Input.AttributeID);
 			if (Input.bExpression && !MaterialStagesContain(IR.GetValues()[Input.ExpressionIndex].LegalStages, Input.LegalStages))
 			{
 				Fail("Material IR root requires a value of the declared type and shader stage.");

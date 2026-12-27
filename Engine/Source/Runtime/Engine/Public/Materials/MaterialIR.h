@@ -22,9 +22,14 @@ namespace Durin::MIR
 	};
 	struct FParameter
 	{
+		FParameter(EParameter InOp, std::string_view Name) : Op(InOp), Id(Name) {}
 		EParameter Op;
-		std::string Name;
+		auto GetId() const -> const FMaterialFieldKey& { return Id; }
+		auto GetName() const -> const std::string& { return *Id.GetName(); }
 		auto operator==(const FParameter&) const -> bool = default;
+
+	private:
+		FMaterialFieldKey Id;
 	};
 	struct FCollectionParameter
 	{
@@ -73,6 +78,7 @@ namespace Durin::MIR
 		FMaterialValueSemantics Result;
 		std::vector<EMaterialProgramValueType> Parameters;
 		std::string Body;
+		auto operator==(const FShaderFunction&) const -> bool = default;
 	};
 
 	class FShaderFunctionCall
@@ -82,7 +88,11 @@ namespace Durin::MIR
 		auto GetDefinition() const -> const FShaderFunction& { return Data->Function; }
 		auto GetIdentity() const -> std::string_view { return Data ? std::string_view(Data->Identity) : std::string_view{}; }
 		auto IsValid() const -> bool { return Data != nullptr; }
-		auto operator==(const FShaderFunctionCall& Other) const -> bool { return GetIdentity() == Other.GetIdentity(); }
+		auto operator==(const FShaderFunctionCall& Other) const -> bool
+		{
+			return Data == Other.Data || (Data && Other.Data && Data->Identity == Other.Data->Identity
+				&& Data->Function == Other.Data->Function);
+		}
 
 	private:
 		struct FData { FShaderFunction Function; std::string Identity; };
@@ -248,25 +258,30 @@ namespace Durin::MIR
 	class FValueList
 	{
 	public:
-		auto size() const -> size_t { return Storage.size(); }
-		auto empty() const -> bool { return Storage.empty(); }
-		auto operator[](size_t Index) const -> const FValue& { return *Storage[Index]; }
-		auto at(size_t Index) const -> const FValue& { return *Storage.at(Index); }
-		auto back() const -> const FValue& { return *Storage.back(); }
-		auto front() const -> const FValue& { return *Storage.front(); }
+		auto size() const -> size_t { return Storage->size(); }
+		auto empty() const -> bool { return Storage->empty(); }
+		auto operator[](size_t Index) const -> const FValue& { return *(*Storage)[Index]; }
+		auto at(size_t Index) const -> const FValue& { return *Storage->at(Index); }
+		auto back() const -> const FValue& { return *Storage->back(); }
+		auto front() const -> const FValue& { return *Storage->front(); }
 		auto View() const
 		{
-			return Storage | std::views::transform([](const auto& Value) -> const FValue& { return *Value; });
+			return *Storage | std::views::transform([](const auto& Value) -> const FValue& { return *Value; });
 		}
 		auto operator==(const FValueList& Other) const -> bool { return std::ranges::equal(View(), Other.View()); }
 	private:
 		friend class FModuleBuilder;
-		std::vector<std::shared_ptr<const FValue>> Storage;
+		using FStorage = std::vector<std::shared_ptr<const FValue>>;
+		std::shared_ptr<FStorage> Storage = std::make_shared<FStorage>();
+		auto Edit() -> FStorage&
+		{
+			if (Storage.use_count() != 1) Storage = std::make_shared<FStorage>(*Storage);
+			return *Storage;
+		}
 	};
 
 	struct FModule
 	{
-		uint32 Version = MaterialProgramFormatVersion;
 		EMaterialDomain Domain = EMaterialDomain::Surface;
 		struct FAttributeRoot
 		{

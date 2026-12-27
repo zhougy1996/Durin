@@ -99,10 +99,10 @@ namespace Durin
 			for (const auto& Node : IR.GetValues().View())
 			{
 				Bytes += Node.GetSize();
-				if (const auto* Parameter = Node.As<MIR::FParameter>()) Bytes += Parameter->Name.capacity();
+				if (const auto* Parameter = Node.As<MIR::FParameter>()) Bytes += Parameter->GetName().capacity();
 			}
 			const auto& Evaluation = Translation->Evaluation;
-			Bytes += Evaluation.VertexNodes.capacity() * sizeof(uint32)
+			Bytes += (Evaluation.LiveNodes.capacity() + Evaluation.VertexNodes.capacity()) * sizeof(uint32)
 				+ Evaluation.Interpolators.capacity() * sizeof(FLinkedMaterialEvaluation::FInterpolator);
 			const auto EntryBytes = [](const FLinkedMaterialEntry& Entry) {
 				const auto& Q = Entry.Requirements;

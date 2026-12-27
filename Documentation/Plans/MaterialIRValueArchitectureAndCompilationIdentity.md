@@ -4,20 +4,113 @@ Summary: Build typed, module-owned material values, share pure computations duri
 
 Last reviewed: 2026-12-27
 
-Status: Active
-Completed:
+Status: Completed
+Completed: 2026-12-27
 
 ## Current Status
 
-Stage 2 complete on 2026-12-27. Stage 3 is next. Modules share immutable,
+Stage 5 completed on 2026-12-27. Validation used this commit's sources and fixtures
+on base `8f447db84`. The two workspace projects have no remaining consumers of
+the normalization APIs, legacy payloads, canonical byte fixtures or operand
+ordering rules. Add and texture sampling both flow through the emitter,
+typed module values, live entry walks and stage-local Slang generation.
+
+The transient module has no serialized format. Compiler revision 29 changes
+the builder identity used by translation, map lookup and Cook. The generator
+(41), adapter (28), pass contract (39) and cooked map schema (10) keep their
+versions because their formats and generated source did not change. A warm
+request cannot bypass producer or pass checks. The runtime reader checks the
+cooked product independently. No compatibility reader was added.
+
+Stage 5 supersedes the Stage 4 retention policy. Scheduling a shader edit
+clears the installation without attempting to rebind the previous graph.
+Current failures share the retirement path. Canceled and obsolete results
+remain distinct. This follows UE 5.8's failure behavior in `MaterialShared.cpp`
+and `ShaderCompiler.cpp`. Immediate invalidation on edit is a Durin decision.
+
+Windows MSVC validation used Vulkan and `Win64-Debug-DurinEditor` on
+2026-12-27. There is no aggregate `EngineTests` target in this preset. All
+89 ordinary targets registered under that directory plus
+`RenderShaderContractTests` passed (4,217 cases). This excludes separate
+characterization and performance suites. Five symlink cases lacked host
+privileges and seven optional UI diagnostics lacked output paths.
+
+- `MaterialCompilerTests` exercised independent 1 MiB input and generated
+  source limits at the boundary and one byte over, expanded graph limits,
+  stale producers, cold compilation, warm reuse and
+  `SplitCompilationPreservesArtifactsAndRejectsMismatchedStages`.
+- `MaterialCompileLifecycleTests`, `MaterialShaderReloadTests` and
+  `AssetPackageReloadTests` covered replacement after edits, invalidation,
+  failed analysis and recovery. The regular Vulkan run included material
+  scene, scene textures and rendering. The skipped
+  `FInstanceDispatchVulkanTests.WrappedDispatchAcrossViews` passed separately
+  with inline RHI and `DURIN_WRAPPED_DISPATCH_CSV` (diagnostic timings only).
+- `MaterialCookTests` compiled the SampleTint preview and verified that the
+  leaf shared the static parent's map while selecting its own blue texture.
+  With the fresh `DURIN_MATERIAL_GAME_CORPUS_DIR` export,
+  `Win64-Debug-DurinGame` passed all 10 cases in `MaterialCookGameDrawTests`
+  and `MaterialGamePreparationTests`, including Vulkan readback and missing
+  or corrupt stages. The Game build also caught an editor-only namespace
+  import, now scoped to the editor.
+- Built `Sandbox`, `MaterialQualificationTests`,
+  `MaterialCollectionRenderQualificationTests` and
+  `MaterialCreationQualificationTests`. No Windows material gates remain.
+  Metal requires macOS and was not run.
+
+Stage 4 completed on 2026-12-27. Preparation analyzes
+entry roots in definition order against the captured module. Pixel walks
+allocate shared crossings and vertex walks consume their inputs. The live
+union drives layout, context and statistics. Stage source uses local symbols.
+Selected identity hashes live values and projected references. Normalization
+revision 28 and generator revision 41 invalidate earlier derived products.
+
+Removing the second graph also retired `NormalizeSelectedGraph`, `MIR::Normalize`
+and `FNormalizationResult` ahead of Stage 5. Detached validation still rejects
+malformed unused values. Domain and varying limits apply to live uses.
+At this stage compatible installations survived failed analysis. Stage 5
+removed this exception. Tests now check selected identity, source, bindings,
+freshness and replacement instead of requiring rewritten roots or empty maps.
+
+Stage 4 validation used `8f447db84` on base `0c99867c7`,
+Windows MSVC `Win64-Debug-DurinEditor`, Vulkan, 2026-12-27.
+
+- 614 cases passed across `MaterialCompilerTests`, `MaterialCompileLifecycleTests`,
+  `MaterialShaderReloadTests`, `MaterialSceneVulkanTests`, `MaterialCookTests`,
+  `MaterialRuntimeTests`, `MaterialFunctionTests`, `MaterialPackageTests`,
+  `MaterialSceneTexturesVulkanTests`, `MaterialRenderingVulkanTests`,
+  `MaterialEditorInteractionTests`, `WaterSurfaceRenderingVulkanTests`,
+  `WaterZoneVulkanTests`, `AssetPackageReloadTests`, `MaterialEditingPersistenceTests`,
+  `MaterialGraphEditingTests` and `MaterialCompileShutdownTests`. The optional
+  `WrappedDispatchAcrossViews` replay skipped without `DURIN_WRAPPED_DISPATCH_CSV`.
+- Built `Sandbox`, `MaterialQualificationTests`, `StaticMeshTests`,
+  `StaticMeshMaterialTests`, `StaticMeshSceneVulkanTests` and `ThumbnailVulkanTests`.
+- Metal requires macOS. The full EngineTests run and editor-to-cooked smoke
+  test were deferred to Stage 5.
+
+Stage 3 completed on 2026-12-27. Each build owns one
+`FValueEmitter`. It validates operands and stages, charges expansion costs,
+folds eligible operations and interns pure values using ordered module indices.
+Build handles retain per-occurrence depth even when a deep folded branch and
+a shallow literal share storage. Root binding charges the final link and
+resolves the handle. Parameter values own their binding keys. Native calls
+compare definitions on identity matches. Normalization revision 27 removes
+post-build sharing. Stage 4 subsequently removed selection-time graph copying.
+
+Stage 3 tests cover independent reads, explicit interpolators, native body
+changes, restricted-stage scalar normalization and separate node, link, text
+and depth boundaries before simplification. The native source invalidation
+test now emits fresh calls for each body and checks the affected shader stages.
+
+Stage 2 completed on 2026-12-27. Modules share immutable,
 address-stable typed values across snapshots. Instruction operands refer to
 earlier values by module-local index. Named operands provide the ordered uses
 for traversal and hashing. Only the private builder assembles graphs.
-Normalization revision 26 accounts for the new value kinds. Ordered sharing
-remains in graph selection until Stage 3 moves it into emission.
+Normalization revision 26 introduced the new value kinds.
 
-Stage 2 validation used the sources and fixtures in this commit on base
-`ba8a6e54b`, Windows MSVC `Win64-Debug-DurinEditor`, Vulkan, 2026-12-27.
+Stages 2 and 3 each ran the following checks on Windows MSVC
+`Win64-Debug-DurinEditor`, Vulkan, 2026-12-27. Stage 2 tested `f69baf35a` on
+base `ba8a6e54b`. Stage 3 tested `0c99867c7` on base
+`f69baf35a`.
 
 - 422 cases passed across `MaterialCompilerTests`, `MaterialCompileLifecycleTests`,
   `MaterialShaderReloadTests`, `MaterialSceneVulkanTests`, `MaterialCookTests`,
@@ -189,19 +282,19 @@ and authored-only operation cases to the boundary that can receive them.
 
 Depends on Stage 2. Make the emitter the only owner of local simplification.
 
-- [ ] Route all legal construction paths through typed emission. Resolve
+- [x] Route all legal construction paths through typed emission. Resolve
   binding keys, unused components and swizzles once. Check types and legal
   stages before folding. Preserve finite-result checks and source locations.
-- [ ] Intern eligible values in module-local storage by kind, result semantics,
+- [x] Intern eligible values in module-local storage by kind, result semantics,
   meaningful payload and ordered operand references. Verify structural equality
   on hash matches. Avoid recursive child comparisons. Discard construction-only
   lookup state when freezing the module.
-- [ ] Share constants, numeric parameters, pure operators, constructors,
+- [x] Share constants, numeric parameters, pure operators, constructors,
   swizzles and explicitly pure native calls with matching function identity.
   Preserve distinct texture reads and explicit interpolation boundaries.
   Reuse an already shared read reference. Default new operations to independent
   evaluation until their sharing semantics are specified.
-- [ ] Charge expansion, links and depth before sharing or folding can hide
+- [x] Charge expansion, links and depth before sharing or folding can hide
   oversized inputs. Keep separate limits for generated output. Delete the
   post-build `PureValues` table, deduplication keys and remapping for sharing.
 
@@ -215,10 +308,10 @@ different operands, function bodies and interpolation boundaries. Keep
 
 **Acceptance**
 
-- [ ] Repeated pure subexpressions share a result within a module. Independent
+- [x] Repeated pure subexpressions share a result within a module. Independent
   reads remain independent. No sharing crosses modules. Folding cannot suppress
   a required diagnostic or consume an invalid operand.
-- [ ] Maximum legal fan-out and depth succeed. One-over-limit inputs fail
+- [x] Maximum legal fan-out and depth succeed. One-over-limit inputs fail
   before job submission even when all repeated expressions could collapse.
   No pass expands a shared DAG into a tree to compare or encode it.
 
@@ -227,15 +320,15 @@ different operands, function bodies and interpolation boundaries. Keep
 Depends on Stage 3. Replace graph reconstruction with analysis over the frozen
 module, using the existing ShaderMap layout and entry selection.
 
-- [ ] Select active attributes and required custom outputs, including defaults,
+- [x] Select active attributes and required custom outputs, including defaults,
   in stable definition order. Traverse each entry's live dependencies in
   deterministic dependency order. Track visited values per relevant entry and
   stage. Separate legal stages from actual use. Avoid graph copies and renumbering.
-- [ ] Resolve vertex-to-pixel crossings, interpolator budgets and resource
+- [x] Resolve vertex-to-pixel crossings, interpolator budgets and resource
   usage from those walks. Derive the active layout from the required union.
   Feed entry-local projections to Slang generation and selected identity
   computation. Keep unrelated entries independent of local numbering.
-- [ ] Remove duplicate liveness scans, root rewriting and graph-wide domain
+- [x] Remove duplicate liveness scans, root rewriting and graph-wide domain
   checks superseded by typed construction and entry analysis. Keep input
   admission separate from live-use checks. Report failures before scheduling.
 
@@ -249,11 +342,11 @@ Exercise `PackedAndIndividualInputsSharePropertyActivation`,
 
 **Acceptance**
 
-- [ ] Dead roots add no source, parameters or resources. Live illegal stage
+- [x] Dead roots add no source, parameters or resources. Live illegal stage
   uses fail. Defaults, custom outputs and shared vertex/pixel dependencies
   resolve correctly. A pixel-only edit preserves an unaffected vertex artifact.
   A change to a shared interface invalidates every affected entry.
-- [ ] Surface and post-process programs compile with deterministic projections.
+- [x] Surface and post-process programs compile with deterministic projections.
   No second selected MIR graph exists. Failed analysis submits no jobs and
   preserves the last valid published map.
 
@@ -261,18 +354,21 @@ Exercise `PackedAndIndividualInputsSharePropertyActivation`,
 
 Depends on Stage 4. Finish with a single preparation path and durable contracts.
 
-- [ ] Delete remaining `NormalizeSelectedGraph`, `MIR::Normalize`, normalization
-  result wrappers, redundant validation and obsolete format constants. Verify
+- [x] Remove the compatibility probe on shader-affecting edits. Retire a
+  failed current request through the same path as a failed capture. Verify
+  invalidation for manual edits, inherited resources, reload and async failure.
+- [x] Audit the removal of the normalization APIs in Stage 4. Delete any
+  remaining redundant validation and obsolete format constants. Verify
   Stage 1's retired encoders and byte fixtures have no remaining consumers.
-- [ ] Verify the independent input text and generated-source budgets at their
+- [x] Verify the independent input text and generated-source budgets at their
   owning boundaries. Check exact limits, one-over and failure publication.
   Retain independent string, resource, depth and expansion limits.
-- [ ] Audit build versions, adapter schemas and cooked readers. Verify an old
+- [x] Audit build versions, adapter schemas and cooked readers. Verify an old
   derived entry cannot satisfy a new request. Check cold compile, warm reuse,
   source reload, preview, cook and load from rebuilt products. Run
   `SplitCompilationPreservesArtifactsAndRejectsMismatchedStages` and cover
   asynchronous completion after material edits.
-- [ ] Update [expression building](../Runtime/Rendering/Materials/MaterialExpressionBuilding.md),
+- [x] Update [expression building](../Runtime/Rendering/Materials/MaterialExpressionBuilding.md),
   [material system](../Runtime/Rendering/Materials/MaterialSystem.md),
   [shader stages](../Runtime/Rendering/Materials/MaterialShaderStages.md) and
   [vertex evaluation](../Runtime/Rendering/Materials/MaterialVertexEvaluation.md)
@@ -280,11 +376,11 @@ Depends on Stage 4. Finish with a single preparation path and durable contracts.
 
 **Acceptance**
 
-- [ ] Search both workspace projects for retired API names, legacy payloads,
+- [x] Search both workspace projects for retired API names, legacy payloads,
   byte fixtures and ordering promises. No compatibility path or duplicate
   representation remains. Trace one arithmetic operation and one texture
   operation from construction to emitted source through the same architecture.
-- [ ] Complete the validation below and record evidence for all surviving
+- [x] Complete the validation below and record evidence for all surviving
   guarantees. Resolve regressions before marking the plan complete.
 
 ## Validation and handoff

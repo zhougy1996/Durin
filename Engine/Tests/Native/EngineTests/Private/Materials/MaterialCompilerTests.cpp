@@ -1,4 +1,5 @@
 #include "../../../../../Source/Runtime/Engine/Private/Materials/MaterialIRBuilder.h"
+#include "../../../../../Source/Runtime/Engine/Private/Materials/MaterialValueEmitter.h"
 #include "MaterialExpressionRecipeTestSupport.h"
 #include "AssetForge/Builtins/PBRSurfaceMaterial.h"
 #include "../../../MaterialTestCompilation.h"
@@ -88,6 +89,54 @@ TEST(FMaterialCompilerTests, DetachedTextBudgetAppliesBeforeDeadCodeElimination)
 	ASSERT_FALSE(Rejected);
 	ASSERT_FALSE(Rejected.Diagnostics.empty());
 	EXPECT_EQ(Rejected.Diagnostics.front().Message, "Material IR input text exceeds the supported byte bound.");
+}
+
+TEST(FMaterialCompilerTests, GeneratedSourceBudgetRejectsOneExtraByteWithoutPublishing)
+{
+	using namespace Durin;
+	using Type = EMaterialProgramValueType;
+	const auto Build = [](size_t Padding) {
+		auto Input = MakeSyntheticMaterialCompilerInput();
+		Input.IR = MakeDefaultMaterialCompilerIR();
+		Input.Parameters.clear();
+		MIR::FValueEmitter E(Input.IR);
+		uint32 Previous = MIR::InvalidIndex;
+		for (uint32 I = 0; I < MaterialProgramMaxDepth; ++I)
+		{
+			MIR::FShaderFunction Function{.Result = {Type::Float}};
+			if (I) Function.Parameters.push_back(Type::Float);
+			Function.Body = std::format("return {}; // {}", I ? "arg0" : "0.0", I);
+			const auto Count = std::min(Padding, MaterialProgramMaxStringBytes - Function.Body.size());
+			Function.Body.append(Count, ' ');
+			Padding -= Count;
+			const std::array Args{Previous};
+			Previous = E.Emit(MIR::FShaderFunctionCall(std::move(Function)), Type::Float, std::span(Args).first(I ? 1 : 0)).value();
+		}
+		EXPECT_EQ(Padding, 0u);
+		auto& Root = MIR::FModuleBuilder::Attribute(Input.IR, EMaterialProperty::MP_Roughness);
+		Root.bExpression = true;
+		Root.ExpressionIndex = E.ValueIndex(Previous);
+		return Input;
+	};
+	// Calibrate against the real generator so changes in boilerplate do not pin source bytes.
+	const auto Size = [](const MIR::FCompilerInput& Input) {
+		const auto Requests = MakeMaterialShaderStageRequests(MaterialBuildPrivate::TranslateMaterialInput(Input));
+		size_t Largest = 0;
+		for (const auto& Request : Requests) Largest = std::max(Largest, Request.Source.size());
+		return Largest;
+	};
+	const auto Base = Size(Build(0));
+	ASSERT_GT(Base, 0u);
+	ASSERT_LT(Base, MaterialProgramMaxSourceBytes);
+	const auto Padding = MaterialProgramMaxSourceBytes - Base;
+	EXPECT_EQ(Size(Build(Padding)), MaterialProgramMaxSourceBytes);
+	const auto Oversized = Build(Padding + 1);
+	ASSERT_TRUE(PrepareMaterialProgram(Oversized));
+	EXPECT_EQ(Size(Oversized), 0u);
+	std::vector<FMaterialProgramDiagnostic> Diagnostics;
+	EXPECT_FALSE(Testing::CompileMaterial(Oversized, &Diagnostics));
+	ASSERT_FALSE(Diagnostics.empty());
+	EXPECT_TRUE(Diagnostics.front().Message.contains("Generated material Slang exceeds"));
 }
 
 TEST(FMaterialAttributeContractTests, FrozenDefinitionsOwnTypesStagesDefaultsAndBlendPolicy)
@@ -330,22 +379,25 @@ TEST(FMaterialShaderFunctionTests, SharedCallsAreEmittedOnceAndSourceChangesInva
 	using Type = EMaterialProgramValueType;
 	MIR::FCompilerInput Input{{.IR = MakeDefaultMaterialCompilerIR()}};
 	ASSERT_TRUE(BuildDefaultMaterialCompilerEnvironment(Input.Environment));
-	const auto MakeCall = [](std::string Body) {
-		return MIR::FShaderFunctionCall({{Type::Float3}, {Type::Float}, std::move(Body)});
+	const auto Build = [&](std::string Body) {
+		Input.IR = MakeDefaultMaterialCompilerIR();
+		MIR::FValueEmitter E(Input.IR);
+		const auto Time = E.Emit(MIR::EExternal::Time, Type::Float, {}).value();
+		const auto Call = [&] {
+			return E.Emit(MIR::FShaderFunctionCall({{Type::Float3}, {Type::Float}, Body}), Type::Float3, std::array{Time}).value();
+		};
+		const auto Sum = E.Emit(MIR::FOperator{MIR::EOperator::Add}, Type::Float3, std::array{Call(), Call()}).value();
+		auto& Root = MIR::FModuleBuilder::Attribute(Input.IR, EMaterialProperty::MP_EmissiveColor);
+		Root.bExpression = true;
+		Root.ExpressionIndex = E.ValueIndex(Sum);
 	};
-	MIR::FModuleBuilder::Append(Input.IR, MIR::MakeValue(MIR::EExternal::Time));
-	MIR::FModuleBuilder::Append(Input.IR, MIR::MakeValue(MakeCall("return arg0.xxx;"), Type::Float3, {0}));
-	MIR::FModuleBuilder::Append(Input.IR, MIR::MakeValue(MakeCall("return arg0.xxx;"), Type::Float3, {0}));
-	MIR::FModuleBuilder::Append(Input.IR, MIR::MakeValue(MIR::FOperator{MIR::EOperator::Add}, Type::Float3, {1, 2}));
-	auto& Root = MIR::FModuleBuilder::Attribute(Input.IR, EMaterialProperty::MP_EmissiveColor);
-	Root.bExpression = true;
-	Root.ExpressionIndex = 3;
+	Build("return arg0.xxx;");
 	const auto Original = MaterialBuildPrivate::TranslateMaterialInput(Input);
 	ASSERT_TRUE(Original) << FormatMaterialProgramDiagnostics(Original.Diagnostics);
 	ASSERT_EQ(Original.TranslationData->IR.GetValues().size(), 3u);
 	const auto Before = MakeMaterialShaderStageRequests(Original);
 	ASSERT_FALSE(Before.empty());
-	for (const auto I : {1u, 2u}) MIR::FModuleBuilder::Replace(Input.IR, I, MIR::MakeValue(MakeCall("return -arg0.xxx;"), Type::Float3, {0}));
+	Build("return -arg0.xxx;");
 	const auto Changed = MaterialBuildPrivate::TranslateMaterialInput(Input);
 	ASSERT_TRUE(Changed);
 	EXPECT_NE(Original.Identity, Changed.Identity);
@@ -591,6 +643,13 @@ TEST(FMaterialShaderStageTests, PixelEditsShareVertexProductsAndRequiredSetsAdmi
 		return MakeMaterialShaderStageRequests(MaterialBuildPrivate::TranslateMaterialInput(Value));
 	};
 	const auto OriginalRequests = MakeRequests(Input);
+	auto SpecularChange = Input;
+	MIR::FModuleBuilder::Attribute(SpecularChange.IR, EMaterialProperty::MP_Specular).Literal.X = .25f;
+	const auto SpecularRequests = MakeRequests(SpecularChange);
+	ASSERT_EQ(SpecularRequests.size(), OriginalRequests.size());
+	for (size_t Index = 0; Index < OriginalRequests.size(); ++Index)
+		if (OriginalRequests[Index].Frequencies.front() == EShaderFrequency::Vertex)
+			EXPECT_EQ(OriginalRequests[Index].Source, SpecularRequests[Index].Source);
 	auto VertexChange = Input; MIR::FModuleBuilder::Attribute(VertexChange.IR, EMaterialProperty::MP_WorldPositionOffset).Literal.X = 0.125f;
 	const auto VertexRequests = MakeRequests(VertexChange);
 	for (size_t Index = 0; Index < OriginalRequests.size(); ++Index)
@@ -909,27 +968,27 @@ TEST(FMaterialTranslationTests, TranslationPreservesIdentityAndSelectedEntryHash
 	for (const auto BaseId : {FGuid{}, FGuid::NewGuid()})
 	{
 		Input.Environment.BaseMaterialId = BaseId;
-		const auto Normalized = PrepareMaterialProgram(Input);
-		ASSERT_TRUE(Normalized);
+		const auto Prepared = PrepareMaterialProgram(Input);
+		ASSERT_TRUE(Prepared);
 		const auto Translation = MaterialBuildPrivate::TranslateMaterialInput(Input);
 		ASSERT_TRUE(Translation);
-		EXPECT_EQ(Translation.Identity, Normalized.Identity);
+		EXPECT_EQ(Translation.Identity, Prepared.Identity);
 		ASSERT_FALSE(Translation.Selection->GetVariants().empty());
 		ASSERT_EQ(Translation.CompiledShaders.size(), Translation.Selection->GetVariants().size());
 		for (const auto& Stage : Translation.CompiledShaders) EXPECT_FALSE(Stage.DependencyHash.IsZero());
 	}
 }
 
-TEST(FMaterialTranslationTests, FailedNormalizationNeverConstructsShaderWork)
+TEST(FMaterialTranslationTests, FailedPreparationNeverConstructsShaderWork)
 {
 	using namespace Durin;
 	auto Input = MakeSyntheticMaterialCompilerInput();
-	Input.IR.Version = 0;
-	const auto Normalized = PrepareMaterialProgram(Input);
-	ASSERT_FALSE(Normalized);
+	MIR::FModuleBuilder::Attributes(Input.IR).pop_back();
+	const auto Prepared = PrepareMaterialProgram(Input);
+	ASSERT_FALSE(Prepared);
 	const auto Translation = MaterialBuildPrivate::TranslateMaterialInput(Input);
 	EXPECT_FALSE(Translation);
-	EXPECT_EQ(Translation.Diagnostics, Normalized.Diagnostics);
+	EXPECT_EQ(Translation.Diagnostics, Prepared.Diagnostics);
 	EXPECT_TRUE(MakeMaterialShaderStageRequests(Translation).empty());
 }
 
@@ -938,8 +997,8 @@ TEST(FMaterialTranslationTests, SplitCompilationPreservesArtifactsAndRejectsMism
 	using namespace Durin;
 	auto Input = MakeSyntheticMaterialCompilerInput();
 	ASSERT_TRUE(BuildDefaultMaterialCompilerEnvironment(Input.Environment));
-	const auto Normalized = PrepareMaterialProgram(Input);
-	ASSERT_TRUE(Normalized);
+	const auto Prepared = PrepareMaterialProgram(Input);
+	ASSERT_TRUE(Prepared);
 	auto Translation = MaterialBuildPrivate::TranslateMaterialInput(Input);
 	ASSERT_TRUE(Translation);
 	const auto Requests = MakeMaterialShaderStageRequests(Translation);
@@ -1091,10 +1150,10 @@ TEST(FMaterialVertexEvaluationTests, VertexResourcesAndPixelInterpolationCompile
 	EXPECT_FALSE(PrepareMaterialProgram(PixelOffset));
 	auto NoOffset = Input;
 	MIR::FModuleBuilder::Attribute(NoOffset.IR, EMaterialProperty::MP_WorldPositionOffset).bExpression = false;
-	const auto Normalized = PrepareMaterialProgram(NoOffset);
-	ASSERT_TRUE(Normalized);
-	EXPECT_TRUE(Normalized.ActiveParameters.empty());
-	EXPECT_NE(Normalized.Identity, Compiled->ShaderMapId);
+	const auto Prepared = PrepareMaterialProgram(NoOffset);
+	ASSERT_TRUE(Prepared);
+	EXPECT_TRUE(Prepared.ActiveParameters.empty());
+	EXPECT_NE(Prepared.Identity, Compiled->ShaderMapId);
 }
 
 TEST(FMaterialCompilerTests, TargetProfilesRoundTripAndReachEveryProjectedJob)
@@ -1185,17 +1244,19 @@ TEST(FMaterialVertexEvaluationTests, ReachableInterpolatorsHaveABoundedInterface
 		{
 			auto& Root = MIR::FModuleBuilder::Attribute(Input.IR, EMaterialProperty::MP_Roughness);
 			Root.bExpression = true; Root.ExpressionIndex = Sum;
-			const auto Normalized = PrepareMaterialProgram(Input);
-			ASSERT_TRUE(Normalized);
-			EXPECT_TRUE(GenerateMaterialProgramSlang(Normalized.IR, Normalized.Layout));
+			const auto Prepared = PrepareMaterialProgram(Input);
+			ASSERT_TRUE(Prepared);
+			EXPECT_TRUE(GenerateMaterialProgramSlang(Prepared));
 		}
 	}
 	MIR::FModuleBuilder::Attribute(Input.IR, EMaterialProperty::MP_Roughness).ExpressionIndex = Sum;
-	const auto Normalized = PrepareMaterialProgram(Input);
-	ASSERT_TRUE(Normalized);
-	const auto Rejected = GenerateMaterialProgramSlang(Normalized.IR, Normalized.Layout);
+	const auto Rejected = PrepareMaterialProgram(Input);
 	EXPECT_FALSE(Rejected);
-	EXPECT_TRUE(Rejected.Source.empty());
+	ASSERT_FALSE(Rejected.Diagnostics.empty());
+	EXPECT_TRUE(Rejected.Diagnostics.front().Message.contains("interpolator"));
+	const auto Translation = MaterialBuildPrivate::TranslateMaterialInput(Input);
+	EXPECT_FALSE(Translation);
+	EXPECT_TRUE(MakeMaterialShaderStageRequests(Translation).empty());
 }
 
 TEST(FMaterialVertexEvaluationTests, LiteralOffsetsParticipateInCanonicalIdentity)
@@ -1212,7 +1273,7 @@ TEST(FMaterialVertexEvaluationTests, LiteralOffsetsParticipateInCanonicalIdentit
 	EXPECT_NE(Zero.Identity, Offset.Identity);
 }
 
-TEST(FMaterialCompilerTests, NormalizedGraphIsIndependentOfBindingLimitsAndIdentity)
+TEST(FMaterialCompilerTests, DetachedValidationIsIndependentOfCompilerEnvironment)
 {
 	using namespace Durin;
 	auto Input = MakeSyntheticMaterialCompilerInput();
@@ -1221,9 +1282,7 @@ TEST(FMaterialCompilerTests, NormalizedGraphIsIndependentOfBindingLimitsAndIdent
 	Input.Environment.ResourceLimits.UniformBuffers = 0;
 	EXPECT_FALSE(PrepareMaterialProgram(Input));
 	Input.Environment.CompilerIdentity.clear();
-	const auto Graph = MIR::Normalize(Input);
-	ASSERT_TRUE(Graph) << FormatMaterialProgramDiagnostics(Graph.Diagnostics);
-	EXPECT_EQ(Graph.IR, Prepared.IR);
+	EXPECT_TRUE(MIR::Validate(Input.IR, Input.Parameters));
 	EXPECT_FALSE(PrepareMaterialProgram(Input));
 }
 
@@ -1232,12 +1291,10 @@ TEST(FMaterialDiagnosticTests, SynchronousResultsRequireExplicitCompletedSuccess
 	using namespace Durin;
 	static_assert(!std::is_convertible_v<MIR::FBuildResult, bool>);
 	static_assert(!std::is_convertible_v<FMaterialProgramValidationResult, bool>);
-	static_assert(!std::is_convertible_v<MIR::FNormalizationResult, bool>);
 	static_assert(!std::is_convertible_v<FMaterialProgramPreparationResult, bool>);
 	static_assert(!std::is_convertible_v<FMaterialSourceGenerationResult, bool>);
 	EXPECT_FALSE(MIR::FBuildResult{});
 	EXPECT_FALSE(FMaterialProgramValidationResult{});
-	EXPECT_FALSE(MIR::FNormalizationResult{});
 	EXPECT_FALSE(FMaterialProgramPreparationResult{});
 	EXPECT_FALSE(FMaterialSourceGenerationResult{});
 
@@ -1247,7 +1304,7 @@ TEST(FMaterialDiagnosticTests, SynchronousResultsRequireExplicitCompletedSuccess
 	EXPECT_TRUE(Built.IR.GetValues().empty());
 	EXPECT_TRUE(Built.Roots.empty());
 	MIR::FModule Invalid;
-	Invalid.Version = MaterialProgramFormatVersion - 1;
+	MIR::FModuleBuilder::Attributes(Invalid).clear();
 	auto Failed = GenerateMaterialProgramSlang(Invalid);
 	ASSERT_FALSE(Failed);
 	ASSERT_FALSE(Failed.Diagnostics.empty());
@@ -1478,7 +1535,7 @@ TEST(FMaterialProgramGeneratorTests, ContextAndSpatialTransformsCompileWithExact
 	EXPECT_FALSE(PrepareMaterialProgram(Rejected));
 }
 
-TEST(FMaterialProgramSemanticTests, StaticSelectorsPruneBeforeNormalizationAndResourceDiscovery)
+TEST(FMaterialProgramSemanticTests, StaticSelectorsPruneBeforeEmissionAndResourceDiscovery)
 {
 	using namespace Durin;
 	using Type = EMaterialProgramValueType;
@@ -1617,13 +1674,6 @@ TEST(FMaterialDiagnosticTests, InvalidGraphsDoNotPublishPartialSource)
 {
 	using namespace Durin;
 	MIR::FModule Invalid;
-	Invalid.Version = 0;
-	const auto Generated = GenerateMaterialProgramSlang(Invalid);
-	EXPECT_FALSE(Generated);
-	EXPECT_TRUE(Generated.Source.empty());
-	ASSERT_FALSE(Generated.Diagnostics.empty());
-
-	Invalid.Version = MaterialProgramFormatVersion;
 	MIR::FModuleBuilder::Attribute(Invalid, EMaterialProperty::MP_BaseColor).bExpression = true;
 	const auto InvalidRoot = GenerateMaterialProgramSlang(Invalid);
 	EXPECT_FALSE(InvalidRoot);
@@ -1724,7 +1774,7 @@ TEST(FMaterialProgramSchemaTests,
 	EXPECT_EQ(Base->CaptureRootInputs(), BeforeOutputs);
 }
 
-TEST(FMaterialProgramNormalizationTests,
+TEST(FMaterialProgramProjectionTests,
 	SnapshotIsDetachedAndExcludesDynamicParameterValues)
 {
 	auto* Material = MakeExpandedMaterial("CompilerSnapshotMaterial");
@@ -1763,25 +1813,25 @@ TEST(FMaterialProgramNormalizationTests,
 	EXPECT_EQ(Local.Source, Concurrent.Source);
 }
 
-TEST(FMaterialProgramNormalizationTests,
+TEST(FMaterialProgramProjectionTests,
 	DefaultProgramUsesLiteralSurfaceRootWithoutOrdinaryNodes)
 {
 	Durin::MIR::FCompilerInput Input = MakeSyntheticMaterialCompilerInput();
 	Input.IR = Durin::MIR::BuildSurface({}).IR;
 	Input.Parameters.clear();
-	const Durin::FMaterialProgramPreparationResult Normalized =
+	const Durin::FMaterialProgramPreparationResult Prepared =
 		Durin::PrepareMaterialProgram(Input);
-	ASSERT_TRUE(Normalized);
+	ASSERT_TRUE(Prepared);
 	EXPECT_TRUE(Input.IR.GetValues().empty());
-	ASSERT_TRUE(Normalized.IR.GetValues().empty());
-	EXPECT_TRUE(Normalized.ActiveParameters.empty());
-	EXPECT_EQ(Normalized.IR.GetAttribute(EMaterialProperty::MP_BaseColor).Literal,
+	ASSERT_TRUE(Prepared.TranslationData->Evaluation.LiveNodes.empty());
+	EXPECT_TRUE(Prepared.ActiveParameters.empty());
+	EXPECT_EQ(Input.IR.GetAttribute(EMaterialProperty::MP_BaseColor).Literal,
 		(Durin::FMaterialProgramLiteral{0.f, 0.f, 0.f, 0.f}));
-	EXPECT_EQ(Normalized.IR.GetAttribute(EMaterialProperty::MP_Normal).Literal,
+	EXPECT_EQ(Input.IR.GetAttribute(EMaterialProperty::MP_Normal).Literal,
 		(Durin::FMaterialProgramLiteral{0.0f, 0.0f, 1.0f, 0.0f}));
 	std::string Source;
 
-	const auto SourceGeneration = Durin::GenerateMaterialProgramSlang(Normalized.IR);
+	const auto SourceGeneration = Durin::GenerateMaterialProgramSlang(Prepared);
 	ASSERT_TRUE(SourceGeneration);
 	Source = SourceGeneration.Source;
 	EXPECT_EQ(Source.find("BaseColorTexture.Sample"), std::string::npos);
@@ -1794,7 +1844,7 @@ TEST(FMaterialProgramNormalizationTests,
 		ActiveBindings += Shader.Stage->Reflection.ResourceBindings.size();
 	std::cout << "[MaterialOutputDefaultBaseline] input_ir_nodes="
 		<< Input.IR.GetValues().size()
-		<< " ir_nodes=" << Normalized.IR.GetValues().size()
+		<< " ir_nodes=" << Prepared.TranslationData->Evaluation.LiveNodes.size()
 		<< " texture_samples=0 generated_bytes=" << Source.size()
 		<< " source_hash=" << Durin::FXxHash128::HashBuffer(Source).ToString()
 		<< " identity=" << Compiled->ShaderMapId.Digest.ToString()
@@ -1816,7 +1866,7 @@ TEST(FMaterialProgramSchemaTests, AggregateInputRequiresMaterialAttributesType)
 	EXPECT_EQ(Validation.Diagnostics.front().Message, "Aggregate material output requires a Surface expression.");
 }
 
-TEST(FMaterialProgramNormalizationTests,
+TEST(FMaterialProgramProjectionTests,
 	InactiveComponentsSignedZeroAndDeadNodesDoNotChangeProgram)
 {
 	auto BaselineInput = MakeSyntheticMaterialCompilerInput();
@@ -1847,13 +1897,14 @@ TEST(FMaterialProgramNormalizationTests,
 	ExpectEquivalent(std::move(WithDeadNode));
 }
 
-TEST(FMaterialProgramNormalizationTests, FreshGraphsPreserveIdentityAndSourceAcrossIndependentConstructionOrder)
+TEST(FMaterialProgramProjectionTests, FreshGraphsPreserveIdentityAndSourceAcrossIndependentConstructionOrder)
 {
 	using namespace Durin;
 	const auto Build = [](bool Reverse) {
 		auto Input = MakeSyntheticMaterialCompilerInput();
 		Input.IR = MakeDefaultMaterialCompilerIR();
 		const auto Constant = [&](float X) { return MIR::FModuleBuilder::Append(Input.IR, MIR::MakeValue(MIR::FConstant{{X}})); };
+		if (Reverse) Constant(99.f); // Shift every live value without changing the selected program.
 		const auto First = Constant(Reverse ? .25f : .75f);
 		const auto Second = Constant(Reverse ? .75f : .25f);
 		auto& Root = MIR::FModuleBuilder::Attribute(Input.IR, EMaterialProperty::MP_Metallic);
@@ -1867,14 +1918,14 @@ TEST(FMaterialProgramNormalizationTests, FreshGraphsPreserveIdentityAndSourceAcr
 	ASSERT_TRUE(A);
 	ASSERT_TRUE(B);
 	EXPECT_EQ(A.Identity, B.Identity);
-	const auto First = GenerateMaterialProgramSlang(A.IR, A.Layout);
-	const auto Second = GenerateMaterialProgramSlang(B.IR, B.Layout);
+	const auto First = GenerateMaterialProgramSlang(A);
+	const auto Second = GenerateMaterialProgramSlang(B);
 	ASSERT_TRUE(First);
 	ASSERT_TRUE(Second);
 	EXPECT_EQ(First.Source, Second.Source);
 }
 
-TEST(FMaterialProgramNormalizationTests, SubtractionPreservesOperandOrder)
+TEST(FMaterialProgramProjectionTests, SubtractionPreservesOperandOrder)
 {
 	using namespace Durin;
 	auto Input = MakeSyntheticMaterialCompilerInput();
@@ -1894,7 +1945,7 @@ TEST(FMaterialProgramNormalizationTests, SubtractionPreservesOperandOrder)
 	EXPECT_NE(A.MaterialIdentity, B.MaterialIdentity);
 }
 
-TEST(FMaterialProgramNormalizationTests, DuplicateOrderedProductsShareOneLiveComputation)
+TEST(FMaterialValueEmitterTests, DuplicateOrderedProductsShareOneLiveComputation)
 {
 	using namespace Durin;
 	using Type = EMaterialProgramValueType;
@@ -1902,151 +1953,121 @@ TEST(FMaterialProgramNormalizationTests, DuplicateOrderedProductsShareOneLiveCom
 	MIR::FCompilerInput Input{{.IR = MakeDefaultMaterialCompilerIR()}};
 	ASSERT_TRUE(BuildDefaultMaterialCompilerEnvironment(Input.Environment));
 	Input.Parameters = {{std::string("tint"), EMaterialParameterType::Vector4}, {std::string("strength"), EMaterialParameterType::Scalar}};
-	auto Add = [&](MIR::FPendingValue Node) {
-		ResolveNodeSemantics(Input.IR, Node);
-		return MIR::FModuleBuilder::Append(Input.IR, std::move(Node));
+	MIR::FValueEmitter E(Input.IR);
+	const auto Product = [&](const char* Name) {
+		const auto RGBA = E.Emit(MIR::FParameter{MIR::EParameter::Parameter, Name}, Type::Float4, {}).value();
+		const auto Tint = E.Emit(MIR::FSwizzle{3, {0, 1, 2}}, Type::Float3, std::array{RGBA}).value();
+		const auto Strength = E.Emit(MIR::FParameter{MIR::EParameter::Parameter, "strength"}, Type::Float, {}).value();
+		const auto Splat = E.Emit(MIR::EComposite::Splat3, Type::Float3, std::array{Strength}).value();
+		return E.Emit(MIR::FOperator{MIR::EOperator::Multiply}, Type::Float3, std::array{Tint, Splat}).value();
 	};
-	auto Product = [&](bool Uppercase) {
-		const auto RGBA = Add(MIR::MakeValue(MIR::FParameter{MIR::EParameter::Parameter, Uppercase ? "Tint" : "tint"}, Type::Float4));
-		const auto Tint = Add(MIR::MakeValue(MIR::FSwizzle{3, {0, 1, 2}}, Type::Float3, {RGBA}));
-		const auto Strength = Add(MIR::MakeValue(MIR::FParameter{MIR::EParameter::Parameter, "strength"}));
-		const auto Splat = Add(MIR::MakeValue(MIR::EComposite::Splat3, Type::Float3, {Strength}));
-		return Add(MIR::MakeValue(MIR::FOperator{MIR::EOperator::Multiply}, Type::Float3, {Tint, Splat}));
-	};
+	const auto A = Product("Tint"), B = Product("tint");
+	EXPECT_EQ(&E.GetValue(A), &E.GetValue(B));
+	EXPECT_EQ(Input.IR.GetValues().size(), 5u);
 	auto& Color = MIR::FModuleBuilder::Attribute(Input.IR, P::MP_BaseColor);
 	auto& Emissive = MIR::FModuleBuilder::Attribute(Input.IR, P::MP_EmissiveColor);
 	Color.bExpression = Emissive.bExpression = true;
-	Color.ExpressionIndex = Emissive.ExpressionIndex = Product(false);
-	const auto Shared = Input;
-	Emissive.ExpressionIndex = Product(true);
-
-	const auto A = PrepareMaterialProgram(Shared), B = PrepareMaterialProgram(Input);
-	ASSERT_TRUE(A) << FormatMaterialProgramDiagnostics(A.Diagnostics);
-	ASSERT_TRUE(B) << FormatMaterialProgramDiagnostics(B.Diagnostics);
-	EXPECT_EQ(A.Identity, B.Identity);
-	EXPECT_EQ(B.IR.GetValues().size(), 5u);
-	const auto Index = B.IR.GetAttribute(P::MP_BaseColor).ExpressionIndex;
-	EXPECT_EQ(Index, B.IR.GetAttribute(P::MP_EmissiveColor).ExpressionIndex);
-	const auto Baseline = MaterialBuildPrivate::TranslateMaterialInput(Shared);
-	ASSERT_TRUE(Baseline);
-	const auto SharedJobs = MakeMaterialShaderStageRequests(Baseline);
-	const auto Cold = MaterialBuildPrivate::TranslateMaterialInput(Input);
-	ASSERT_TRUE(Cold);
-	const auto Left = Testing::CompileMaterial(Shared), Right = Testing::CompileMaterial(Input);
-	ASSERT_TRUE(Left); ASSERT_TRUE(Right);
-	EXPECT_EQ(Left->MaterialIdentity, Right->MaterialIdentity);
-	EXPECT_EQ(Left->ShaderMapId, Right->ShaderMapId);
-
-	const auto CopiedJobs = MakeMaterialShaderStageRequests(Cold);
-	ASSERT_EQ(SharedJobs.size(), CopiedJobs.size());
-	ASSERT_EQ(SharedJobs.size(), Left->CompiledShaders.size());
-	for (size_t I = 0; I < SharedJobs.size(); ++I)
-	{
-		EXPECT_EQ(SharedJobs[I].Source, CopiedJobs[I].Source);
-		EXPECT_EQ(Left->CompiledShaders[I].InputHash, Right->CompiledShaders[I].InputHash);
-	}
+	Color.ExpressionIndex = E.ValueIndex(A);
+	Emissive.ExpressionIndex = E.ValueIndex(B);
+	const auto Program = PrepareMaterialProgram(Input);
+	ASSERT_TRUE(Program) << FormatMaterialProgramDiagnostics(Program.Diagnostics);
+	EXPECT_EQ(Input.IR.GetAttribute(P::MP_BaseColor).ExpressionIndex, Input.IR.GetAttribute(P::MP_EmissiveColor).ExpressionIndex);
 }
 
-TEST(FMaterialProgramNormalizationTests, DistinctCalculationsAndIndependentReadsKeepTheirIdentity)
+TEST(FMaterialValueEmitterTests, DistinctCalculationsAndIndependentReadsKeepTheirIdentity)
 {
 	using namespace Durin;
 	using Type = EMaterialProgramValueType;
-	using P = EMaterialProperty;
-	MIR::FCompilerInput Input{{.IR = MakeDefaultMaterialCompilerIR()}};
-	ASSERT_TRUE(BuildDefaultMaterialCompilerEnvironment(Input.Environment));
-	Input.Parameters = {{std::string("a"), EMaterialParameterType::Scalar}, {std::string("b"), EMaterialParameterType::Scalar},
-		{std::string("texture"), EMaterialParameterType::Texture}};
-	auto Add = [&](MIR::FPendingValue Node) {
-		ResolveNodeSemantics(Input.IR, Node);
-		return MIR::FModuleBuilder::Append(Input.IR, std::move(Node));
+	MIR::FModule Module, Other;
+	MIR::FValueEmitter E(Module), Independent(Other);
+	const auto Scalar = [&](MIR::FOperationView Op, std::initializer_list<uint32> Args = {}) {
+		return E.Emit(Op, Type::Float, Args).value();
 	};
-	const auto Distinct = [&](uint32 A, uint32 B) {
-		auto& X = MIR::FModuleBuilder::Attribute(Input.IR, P::MP_Metallic);
-		auto& Y = MIR::FModuleBuilder::Attribute(Input.IR, P::MP_Roughness);
-		X.bExpression = Y.bExpression = true; X.ExpressionIndex = A; Y.ExpressionIndex = B;
-		const auto Result = PrepareMaterialProgram(Input);
-		ASSERT_TRUE(Result);
-		EXPECT_NE(Result.IR.GetAttribute(P::MP_Metallic).ExpressionIndex, Result.IR.GetAttribute(P::MP_Roughness).ExpressionIndex);
+	const auto A = Scalar(MIR::FConstant{{.1f}}), B = Scalar(MIR::FParameter{MIR::EParameter::Parameter, "b"});
+	EXPECT_NE(&E.GetValue(A), &E.GetValue(B));
+	const auto Copy = Independent.Emit(MIR::FConstant{{.1f}}, Type::Float, {}).value();
+	EXPECT_NE(&E.GetValue(A), &Independent.GetValue(Copy));
+	const MIR::FOperator Subtract{MIR::EOperator::Subtract};
+	const auto Index = [&](uint32 Handle) { return E.ValueIndex(Handle); };
+	EXPECT_NE(Index(Scalar(Subtract, {A, B})), Index(Scalar(Subtract, {B, A})));
+	EXPECT_NE(Index(Scalar(MIR::FVertexInterpolator{}, {A})), Index(Scalar(MIR::FVertexInterpolator{}, {A})));
+	const auto Call = [&](std::string Body, uint32 Arg) {
+		return Index(Scalar(MIR::FShaderFunctionCall({{Type::Float}, {Type::Float}, std::move(Body)}), {Arg}));
 	};
-	const auto A = Add(MIR::MakeValue(MIR::FParameter{MIR::EParameter::Parameter, "a"}));
-	const auto B = Add(MIR::MakeValue(MIR::FParameter{MIR::EParameter::Parameter, "b"}));
-	Distinct(A, B);
-	Distinct(Add(MIR::MakeValue(MIR::FConstant{FMaterialProgramLiteral{.1f}})),
-		Add(MIR::MakeValue(MIR::FConstant{FMaterialProgramLiteral{.2f}})));
-	Distinct(Add(MIR::MakeValue(MIR::FOperator{MIR::EOperator::Subtract}, Durin::EMaterialProgramValueType::Float, {A, B})),
-		Add(MIR::MakeValue(MIR::FOperator{MIR::EOperator::Subtract}, Durin::EMaterialProgramValueType::Float, {B, A})));
-	Distinct(Add(MIR::MakeValue(MIR::FVertexInterpolator{}, Durin::EMaterialProgramValueType::Float, {A})),
-		Add(MIR::MakeValue(MIR::FVertexInterpolator{}, Durin::EMaterialProgramValueType::Float, {A})));
-	const auto Tex = Add(MIR::MakeValue(MIR::FParameter{MIR::EParameter::TextureParameter, "texture"}, Type::Texture2D));
-	const auto UV = Add(MIR::MakeValue(MIR::FConstant{}, Type::Float2));
-	const auto Read = [&] { return Add(MIR::MakeValue(MIR::FTextureRead{}, Type::Float4, {Tex, UV})); };
-	const auto Channel = [&](uint32 Sample, uint8 Component) {
-		return Add(MIR::MakeValue(MIR::FSwizzle{1, {Component}}, Durin::EMaterialProgramValueType::Float, {Sample}));
-	};
+	const auto FirstCall = Call("return arg0;", A);
+	EXPECT_EQ(FirstCall, Call("return arg0;", A));
+	EXPECT_NE(FirstCall, Call("return -arg0;", A));
+	EXPECT_NE(FirstCall, Call("return arg0;", B));
+	const auto Tex = E.Emit(MIR::FParameter{MIR::EParameter::TextureParameter, "texture"}, Type::Texture2D, {}).value();
+	const auto UV = E.Emit(MIR::FConstant{}, Type::Float2, {}).value();
+	const auto Read = [&] { return E.Emit(MIR::FTextureRead{}, Type::Float4, std::array{Tex, UV}).value(); };
+	const auto Channel = [&](uint32 Sample, uint8 Lane) { return Index(Scalar(MIR::FSwizzle{1, {Lane}}, {Sample})); };
 	const auto First = Read();
-	Distinct(Channel(First, 0), Channel(First, 1));
-	Distinct(Channel(First, 0), Channel(Read(), 0));
+	const auto Pixel = Scalar(MIR::FSwizzle{1, {0}}, {First});
+	const auto Unit = Scalar(MIR::FOperator{MIR::EOperator::Normalize}, {Pixel});
+	EXPECT_EQ(E.GetValue(Unit).LegalStages, EMaterialEvaluationStage::Pixel);
+	EXPECT_FALSE(E.Emit(MIR::FVertexInterpolator{}, Type::Float, std::array{Unit}));
+	EXPECT_EQ(Channel(First, 0), Channel(First, 0));
+	EXPECT_NE(Channel(First, 0), Channel(First, 1));
+	EXPECT_NE(Channel(First, 0), Channel(Read(), 0));
+	EXPECT_FALSE(E.Emit(MIR::FOperator{MIR::EOperator::Normalize}, Type::Float, std::array{Tex}));
+	EXPECT_FALSE(E.Emit(MIR::FOperator{MIR::EOperator::Sqrt}, Type::Float, std::array{MIR::InvalidIndex}));
 }
 
-TEST(FMaterialProgramNormalizationTests, MaximumExpandedGraphRespectsInputBudget)
+TEST(FMaterialValueEmitterTests, MaximumExpandedGraphRespectsInputBudget)
 {
 	using namespace Durin;
-	auto Input = MakeSyntheticMaterialCompilerInput();
-	Input.IR = MakeDefaultMaterialCompilerIR();
-	Input.Parameters.clear();
-	// A balanced tree reaches the expanded-node bound without exceeding depth.
-	for (uint32 Index = 0; Index < MaterialFunctionMaxExpandedNodes / 2; ++Index)
-		MIR::FModuleBuilder::Append(Input.IR, MIR::MakeValue(MIR::FConstant{FMaterialProgramLiteral{static_cast<float>(Index % 17) / 17.f}}));
-	for (uint32 Index = 0; Input.IR.GetValues().size() < MaterialFunctionMaxExpandedNodes - 1; Index += 2)
-		MIR::FModuleBuilder::Append(Input.IR, MIR::MakeValue(MIR::FOperator{MIR::EOperator::Add}, Durin::EMaterialProgramValueType::Float, {Index, Index + 1}));
-	MIR::FModuleBuilder::Attribute(Input.IR, EMaterialProperty::MP_Metallic).bExpression = true;
-	MIR::FModuleBuilder::Attribute(Input.IR, EMaterialProperty::MP_Metallic).ExpressionIndex = static_cast<uint32>(Input.IR.GetValues().size() - 1);
-	MIR::FModuleBuilder::Append(Input.IR, MIR::MakeValue(MIR::FConstant{FMaterialProgramLiteral{99.f}})); // Unreachable.
-	const auto Baseline = PrepareMaterialProgram(Input);
-	ASSERT_TRUE(Baseline);
-	auto Oversized = Input;
-	MIR::FModuleBuilder::Append(Oversized.IR, MIR::MakeValue(MIR::FConstant{}));
-	EXPECT_FALSE(PrepareMaterialProgram(Oversized));
-	const auto Reordered = PrepareMaterialProgram(Input);
-	ASSERT_TRUE(Reordered);
-	EXPECT_EQ(Reordered.Identity, Baseline.Identity);
+	using Type = EMaterialProgramValueType;
+	MIR::FModule Nodes, Links, Text;
+	MIR::FValueEmitter N(Nodes), L(Links), T(Text);
+	for (uint32 I = 0; I < MaterialFunctionMaxExpandedNodes; ++I)
+		ASSERT_TRUE(N.Emit(MIR::FConstant{}, Type::Float, {}));
+	EXPECT_EQ(Nodes.GetValues().size(), 1u);
+	EXPECT_FALSE(N.Emit(MIR::FConstant{}, Type::Float, {}));
+
+	const MIR::FShaderFunctionCall Wide({{Type::Float}, std::vector<Type>(MaterialProgramMaxNodeInputCount, Type::Float), "return arg0;"});
+	std::array<uint32, MaterialProgramMaxNodeInputCount> Args{};
+	ASSERT_TRUE(L.Emit(MIR::FConstant{}, Type::Float, {}));
+	for (uint32 I = 0; I < MaterialFunctionMaxExpandedLinks / Args.size(); ++I)
+		ASSERT_TRUE(L.Emit(Wide, Type::Float, Args));
+	EXPECT_EQ(Links.GetValues().size(), 2u);
+	EXPECT_FALSE(L.Emit(MIR::FOperator{MIR::EOperator::Sqrt}, Type::Float, std::array{0u}));
+	EXPECT_FALSE(L.BindRoot(0));
+
+	const MIR::FShaderFunctionCall Large({{Type::Float}, {}, std::string(MaterialProgramMaxStringBytes, ' ')});
+	for (uint32 I = 0; I < MaterialProgramMaxInputTextBytes / MaterialProgramMaxStringBytes; ++I)
+		ASSERT_TRUE(T.Emit(Large, Type::Float, {}));
+	EXPECT_EQ(Text.GetValues().size(), 1u);
+	EXPECT_FALSE(T.Emit(MIR::FParameter{MIR::EParameter::Parameter, "x"}, Type::Float, {}));
 }
 
-TEST(FMaterialProgramNormalizationTests, SharedDagAtMaximumDepthRemainsDeterministic)
+TEST(FMaterialValueEmitterTests, SharedDagAtMaximumDepthRemainsDeterministic)
 {
 	using namespace Durin;
-	auto Input = MakeSyntheticMaterialCompilerInput();
-	Input.IR = MIR::BuildSurface({}).IR;
-	Input.Parameters.clear();
-	// Independent equal DAGs force structural comparisons at the depth boundary.
-	std::array<uint32, 2> Roots;
-	for (uint32 Branch = 0; Branch < 2; ++Branch)
-	{
-		uint32 Previous = 0;
-		for (uint32 Level = 0; Level < MaterialProgramMaxDepth - 1; ++Level)
-		{
-			Previous = MIR::FModuleBuilder::Append(Input.IR, Level == 0
-				? MIR::MakeValue(MIR::FConstant{{.25f}})
-				: MIR::MakeValue(MIR::FOperator{MIR::EOperator::Add}, EMaterialProgramValueType::Float, {Previous, Previous}));
-		}
-		Roots[Branch] = Previous;
-	}
-	MIR::FModuleBuilder::Attribute(Input.IR, EMaterialProperty::MP_Metallic).bExpression = true;
-	MIR::FModuleBuilder::Attribute(Input.IR, EMaterialProperty::MP_Metallic).ExpressionIndex = static_cast<uint32>(Input.IR.GetValues().size());
-	MIR::FModuleBuilder::Append(Input.IR, MIR::MakeValue(MIR::FOperator{MIR::EOperator::Add}, Durin::EMaterialProgramValueType::Float, {Roots[0], Roots[1]}));
-	const auto Baseline = PrepareMaterialProgram(Input);
-	ASSERT_TRUE(Baseline);
-	EXPECT_EQ(Baseline.IR.GetValues().size(), MaterialProgramMaxDepth);
-	const auto Reordered = PrepareMaterialProgram(Input);
-	ASSERT_TRUE(Reordered);
-	EXPECT_EQ(Reordered.Identity, Baseline.Identity);
-	MIR::FModuleBuilder::Replace(Input.IR, 0, MIR::MakeValue(MIR::FConstant{{.5f}}));
-	const auto Changed = PrepareMaterialProgram(Input);
-	ASSERT_TRUE(Changed);
-	EXPECT_NE(Changed.Identity, Baseline.Identity);
+	using Type = EMaterialProgramValueType;
+	MIR::FModule Module;
+	MIR::FValueEmitter E(Module);
+	const auto Branch = [&] {
+		auto V = E.Emit(MIR::FParameter{MIR::EParameter::Parameter, "x"}, Type::Float, {}).value();
+		for (uint32 I = 1; I < MaterialProgramMaxDepth; ++I)
+			V = E.Emit(MIR::FOperator{MIR::EOperator::Add}, Type::Float, std::array{V, V}).value();
+		return V;
+	};
+	const auto A = Branch(), B = Branch();
+	EXPECT_EQ(E.ValueIndex(A), E.ValueIndex(B));
+	EXPECT_EQ(Module.GetValues().size(), MaterialProgramMaxDepth);
+	EXPECT_FALSE(E.Emit(MIR::FOperator{MIR::EOperator::Add}, Type::Float, std::array{A, B}));
+
+	const auto One = E.Emit(MIR::FConstant{{1.f}}, Type::Float, {}).value();
+	const auto Sqrt = [&](uint32 V) { return E.Emit(MIR::FOperator{MIR::EOperator::Sqrt}, Type::Float, std::array{V}); };
+	auto Folded = One;
+	for (uint32 I = 1; I < MaterialProgramMaxDepth; ++I) Folded = Sqrt(Folded).value();
+	EXPECT_EQ(E.ValueIndex(One), E.ValueIndex(Folded));
+	EXPECT_TRUE(Sqrt(One));
+	EXPECT_FALSE(Sqrt(Folded));
 }
 
-TEST(FMaterialProgramNormalizationTests,
+TEST(FMaterialProgramProjectionTests,
 	CodeAffectingInputsParticipateInIdentityAndRuntimeStateDoesNot)
 {
 	const Durin::MIR::FCompilerInput BaselineInput =
@@ -2069,12 +2090,6 @@ TEST(FMaterialProgramNormalizationTests,
 	Durin::MIR::FCompilerInput CompilerChange = BaselineInput;
 	CompilerChange.Environment.CompilerIdentity += ";revision=2";
 	ExpectDifferent(std::move(CompilerChange));
-	Durin::MIR::FCompilerInput BuilderChange = BaselineInput;
-	BuilderChange.Environment.BuilderVersion ^= uint64{1} << 48;
-	ExpectDifferent(std::move(BuilderChange));
-	Durin::MIR::FCompilerInput AdapterChange = BaselineInput;
-	AdapterChange.Environment.AdapterVersion++;
-	ExpectDifferent(std::move(AdapterChange));
 	Durin::MIR::FCompilerInput TargetChange = BaselineInput;
 	TargetChange.Environment.Target.SettingsDigest.HashLow ^= 1;
 	EXPECT_FALSE(Durin::PrepareMaterialProgram(TargetChange));
@@ -2082,10 +2097,6 @@ TEST(FMaterialProgramNormalizationTests,
 	OtherPlatform.Environment.Target = BaselineInput.Environment.Target == Durin::VulkanShaderTarget
 		? Durin::MetalLibraryShaderTarget : Durin::VulkanShaderTarget;
 	ExpectDifferent(std::move(OtherPlatform));
-	Durin::MIR::FCompilerInput PassChange = BaselineInput;
-	PassChange.Environment.PassContractVersion++;
-	ExpectDifferent(std::move(PassChange));
-
 	Durin::MIR::FCompilerInput BlendChange = BaselineInput;
 	BlendChange.StaticProperties.BlendMode =
 		Durin::EMaterialBlendMode::Masked;
@@ -2146,16 +2157,14 @@ TEST(FMaterialProgramCompilerTests,
 		&Durin::FMaterialCompilerDependency::VirtualPath);
 	ASSERT_NE(EnvironmentRoot, Input.Environment.Dependencies.end());
 	EXPECT_FALSE(EnvironmentRoot->ContentHash.IsZero());
-	const auto Normalized = Durin::PrepareMaterialProgram(Input);
-	ASSERT_TRUE(Normalized);
-	const Durin::MIR::FCompilerInput Direct{{.IR = Normalized.IR, .Parameters = Input.Parameters,
-		.StaticProperties = Input.StaticProperties}, Input.Environment};
-	const auto Repeated = Durin::PrepareMaterialProgram(Direct);
+	const auto Prepared = Durin::PrepareMaterialProgram(Input);
+	ASSERT_TRUE(Prepared);
+	const auto Repeated = Durin::PrepareMaterialProgram(Input);
 	ASSERT_TRUE(Repeated);
-	EXPECT_EQ(Repeated.Identity, Normalized.Identity);
-	EXPECT_EQ(Repeated.Layout, Normalized.Layout);
-	const auto Generated = Durin::GenerateMaterialProgramSlang(Normalized.IR);
-	const auto Regenerated = Durin::GenerateMaterialProgramSlang(Repeated.IR);
+	EXPECT_EQ(Repeated.Identity, Prepared.Identity);
+	EXPECT_EQ(Repeated.Layout, Prepared.Layout);
+	const auto Generated = Durin::GenerateMaterialProgramSlang(Prepared);
+	const auto Regenerated = Durin::GenerateMaterialProgramSlang(Repeated);
 	ASSERT_TRUE(Generated);
 	ASSERT_TRUE(Regenerated);
 	const auto& FirstSource = Generated.Source;
@@ -2168,7 +2177,7 @@ TEST(FMaterialProgramCompilerTests,
 
 	const auto Compiled = Durin::Testing::CompileMaterial(Input);
 	ASSERT_TRUE(Compiled);
-	EXPECT_EQ(Compiled->ShaderMapId, Normalized.Identity);
+	EXPECT_EQ(Compiled->ShaderMapId, Prepared.Identity);
 	ASSERT_EQ(Compiled->CompiledShaders.size(), Durin::GetDefaultMaterialShaderEntries().size());
 	const auto Translation = Durin::MaterialBuildPrivate::TranslateMaterialInput(Input);
 	ASSERT_TRUE(Translation);
@@ -2197,7 +2206,7 @@ TEST(FMaterialProgramCompilerTests,
 	EXPECT_FALSE(Diagnostics.empty());
 }
 
-TEST(FMaterialProgramCompilerTests, DirectIRNormalizationPrunesDeadCodeDeterministically)
+TEST(FMaterialProgramCompilerTests, DirectIRProjectsOnlyLiveValuesAndBindings)
 {
 	using namespace Durin;
 	MIR::FCompilerInput Input;
@@ -2213,13 +2222,24 @@ TEST(FMaterialProgramCompilerTests, DirectIRNormalizationPrunesDeadCodeDetermini
 	for (uint32 Index = 0; Index < 40; ++Index) Input.Parameters.push_back({std::format("texture{}", Index), EMaterialParameterType::Texture});
 	const auto Baseline = PrepareMaterialProgram(Input);
 	ASSERT_TRUE(Baseline);
-	EXPECT_EQ(Baseline.IR.GetValues().size(), 4u);
+	const auto& Analysis = *Baseline.TranslationData;
+	EXPECT_EQ(&Analysis.IR.GetValues()[0], &Input.IR.GetValues()[0]);
+	EXPECT_EQ(Analysis.Evaluation.LiveNodes.size(), 4u);
+	const auto Source = GenerateMaterialProgramSlang(Baseline);
+	ASSERT_TRUE(Source);
 	EXPECT_TRUE(Baseline.ActiveParameters.empty());
 	MIR::FModuleBuilder::Attribute(Input.IR, EMaterialProperty::MP_BaseColor).Literal = {42, 43, 44};
-	MIR::FModuleBuilder::Replace(Input.IR, 4, MIR::MakeValue(MIR::FConstant{{99.f}}));
+	MIR::FModuleBuilder::Replace(Input.IR, 4, MIR::MakeValue(MIR::FParameter{MIR::EParameter::TextureParameter, "texture0"},
+		EMaterialProgramValueType::Texture2D));
 	const auto Reordered = PrepareMaterialProgram(Input);
 	ASSERT_TRUE(Reordered);
 	EXPECT_EQ(Reordered.Identity, Baseline.Identity);
+	EXPECT_TRUE(Reordered.ActiveParameters.empty());
+	EXPECT_EQ(Reordered.Layout.ResourceFieldCount, 0u);
+	EXPECT_EQ(GenerateMaterialProgramSlang(Reordered).Source, Source.Source);
+	const auto DetachedSource = GenerateMaterialProgramSlang(Input.IR);
+	ASSERT_TRUE(DetachedSource);
+	EXPECT_FALSE(DetachedSource.Source.contains("MaterialTexture0"));
 	MIR::FModuleBuilder::Replace(Input.IR, 4, MIR::MakeValue(MIR::FConstant{{std::numeric_limits<float>::quiet_NaN()}}));
 	EXPECT_FALSE(PrepareMaterialProgram(Input));
 }
@@ -2326,12 +2346,16 @@ TEST(FMaterialProgramCompilerTests, CompiledLayoutsAreTypedDeterministicAndDevic
 TEST(FMaterialProgramCompilerTests, StaleProducerRequestsRejectBeforeGeneration)
 {
 	const auto Baseline = MakeSyntheticMaterialCompilerInput();
-	ASSERT_NE(Durin::GetMaterialBuildVersion(), uint64{0});
-	for (int Mutation = 0; Mutation < 2; ++Mutation)
+	const auto Current = Durin::Testing::CompileMaterial(Baseline);
+	ASSERT_TRUE(Current);
+	for (int Mutation = 0; Mutation < 3; ++Mutation)
 	{
 		auto Input = Baseline;
 		if (Mutation == 0) Input.Environment.BuilderVersion ^= uint64{1} << 48;
-		else Input.Environment.AdapterVersion++;
+		else if (Mutation == 1) --Input.Environment.AdapterVersion;
+		else --Input.Environment.PassContractVersion;
+		EXPECT_FALSE(Durin::PrepareMaterialProgram(Input));
+		EXPECT_FALSE(Durin::MaterialBuildPrivate::TranslateMaterialInput(Input));
 		std::vector<Durin::FMaterialProgramDiagnostic> Diagnostics;
 		EXPECT_FALSE(Durin::Testing::CompileMaterial(Input, &Diagnostics));
 		ASSERT_FALSE(Diagnostics.empty());
@@ -2399,7 +2423,7 @@ TEST(FMaterialProgramCompilerTests, CustomNumericTextureAndResourceFreeProgramsC
 		if (Mutation == 6) Map->CompilationOutput.Entries.front().Requirements.SceneTextures.push_back({});
 		if (Mutation == 7) Map->CompilationOutput.Entries.front().Requirements.bUsesMask = !Map->CompilationOutput.Entries.front().Requirements.bUsesMask;
 		if (Mutation == 8) Map->CompilationOutput.Entries.front().Requirements.Interpolators.push_back({.Type = EMaterialProgramValueType(255)});
-		if (Mutation == 9) Map->PassContractVersion = MaterialProgramFormatVersion - 1;
+		if (Mutation == 9) Map->PassContractVersion = MaterialPassContractVersion - 1;
 		EXPECT_FALSE(ValidateMaterialShaderMap(*Map)) << Mutation;
 	}
 	// A coverage-only build removes the unrelated base-color texture from its
@@ -2480,11 +2504,11 @@ TEST(FMaterialProgramCompilerTests, ExplicitUVAndSurfaceCompositionUseOnlyAuthor
 		Root.bExpression = true;
 		Root.ExpressionIndex = Color;
 	}
-	const auto Normalized = PrepareMaterialProgram(Input);
-	ASSERT_TRUE(Normalized);
-	EXPECT_EQ(Normalized.Layout.Fields.size(), 2u);
-	EXPECT_EQ(Normalized.Layout.ResourceFieldCount, 0u);
-	const auto Source = GenerateMaterialProgramSlang(Normalized.IR, Normalized.Layout);
+	const auto Prepared = PrepareMaterialProgram(Input);
+	ASSERT_TRUE(Prepared);
+	EXPECT_EQ(Prepared.Layout.Fields.size(), 2u);
+	EXPECT_EQ(Prepared.Layout.ResourceFieldCount, 0u);
+	const auto Source = GenerateMaterialProgramSlang(Prepared);
 	ASSERT_TRUE(Source);
 	EXPECT_NE(Source.Source.find("SelectAuthoredUV(input,"), std::string::npos);
 	EXPECT_EQ(Source.Source.find("MakeAuthoredSurface"), std::string::npos);
@@ -2528,9 +2552,9 @@ TEST(FMaterialProgramSchemaTests, EnvironmentInputsCompileWithoutMaterialParamet
 	auto InputCapture = SnapshotMaterialCompilerInput(*Material, Environment);
 	ASSERT_TRUE(InputCapture);
 	auto& Input = InputCapture.Snapshot->Input;
-	const auto Normalized = PrepareMaterialProgram(Input);
-	ASSERT_TRUE(Normalized);
-	const auto Source = GenerateMaterialProgramSlang(Normalized.IR, Normalized.Layout);
+	const auto Prepared = PrepareMaterialProgram(Input);
+	ASSERT_TRUE(Prepared);
+	const auto Source = GenerateMaterialProgramSlang(Prepared);
 	ASSERT_TRUE(Source);
 	EXPECT_NE(Source.Source.find("input.worldPosition"), std::string::npos);
 	EXPECT_NE(Source.Source.find("MaterialView.Parameters.x"), std::string::npos);
@@ -2551,7 +2575,7 @@ TEST(FMaterialProgramSchemaTests, EnvironmentInputsCompileWithoutMaterialParamet
 	EXPECT_FALSE(GetMaterialProgramNodeSignature(MIR::EExternal::Time, EMaterialProgramValueType::Float3));
 }
 
-TEST(FMaterialProgramNormalizationTests, PackedAndIndividualInputsSharePropertyActivation)
+TEST(FMaterialProgramProjectionTests, PackedAndIndividualInputsSharePropertyActivation)
 {
 	using namespace Durin;
 	auto* Make = NewObject<DMaterialExpressionMakeMaterialAttributes>();
@@ -2599,20 +2623,15 @@ TEST(FMaterialProgramNormalizationTests, PackedAndIndividualInputsSharePropertyA
 				continue;
 			}
 			ASSERT_TRUE(A); ASSERT_TRUE(B);
-			for (size_t Index = 0; Index < FMaterialAttributeDefinitionMap::GetDefinitions().size(); ++Index)
-			{
-				const bool bActive = IsMaterialSurfaceOutputActive(FMaterialAttributeDefinitionMap::GetDefinitions()[Index].Property, Individual.StaticProperties);
-				if (!bActive)
-				{
-					EXPECT_FALSE(A.IR.GetAttribute(FMaterialAttributeDefinitionMap::GetDefinitions()[Index].Property).bExpression);
-					EXPECT_FALSE(B.IR.GetAttribute(FMaterialAttributeDefinitionMap::GetDefinitions()[Index].Property).bExpression);
-				}
-			}
-			// Every inactive property's exclusive source is absent in both normalized graphs.
-			EXPECT_EQ(A.IR.GetValues().size(), B.IR.GetValues().size());
+			for (const auto& Definition : FMaterialAttributeDefinitionMap::GetDefinitions())
+				if (!IsMaterialSurfaceOutputActive(Definition.Property, Individual.StaticProperties))
+					for (const auto* Prepared : {&A, &B})
+						EXPECT_FALSE(std::ranges::contains(Prepared->TranslationData->Evaluation.WholePixel.AttributeRoots,
+							Definition.AttributeID, &MIR::FModule::FAttributeRoot::AttributeID));
+			EXPECT_EQ(A.ActiveParameters, B.ActiveParameters);
 			EXPECT_EQ(A.MaterialIdentity, B.MaterialIdentity);
-			const auto SourceA = GenerateMaterialProgramSlang(A.IR, A.Layout);
-			const auto SourceB = GenerateMaterialProgramSlang(B.IR, B.Layout);
+			const auto SourceA = GenerateMaterialProgramSlang(A);
+			const auto SourceB = GenerateMaterialProgramSlang(B);
 			ASSERT_TRUE(SourceA); ASSERT_TRUE(SourceB);
 			EXPECT_EQ(SourceA.Source, SourceB.Source);
 		}
@@ -2702,9 +2721,9 @@ TEST(FMaterialTextureReadTests, ModesProduceDistinctIdentitiesAndReflectActiveBi
 		const auto RGB = Add(MIR::MakeValue(MIR::FSwizzle{3, {0,1,2}}, Type::Float3, {Sample}));
 		auto& Emissive = MIR::FModuleBuilder::Attribute(Input.IR, EMaterialProperty::MP_EmissiveColor);
 		Emissive.bExpression = true; Emissive.ExpressionIndex = RGB;
-		const auto Normalized = PrepareMaterialProgram(Input);
-		ASSERT_TRUE(Normalized);
-		EXPECT_TRUE(Identities.insert(Normalized.Identity.Digest).second);
+		const auto Prepared = PrepareMaterialProgram(Input);
+		ASSERT_TRUE(Prepared);
+		EXPECT_TRUE(Identities.insert(Prepared.Identity.Digest).second);
 
 		const auto Compiled = Testing::CompileMaterial(Input);
 		ASSERT_TRUE(Compiled);
@@ -2794,10 +2813,10 @@ TEST(FMaterialSceneTextureTests, PostProcessReadsCompileWithExactSceneBindings)
 		EXPECT_TRUE(std::ranges::contains(Bindings, "PostProcessInput0", &FShaderResourceBinding::Name));
 		EXPECT_EQ(std::ranges::contains(Bindings, "MaterialSceneDepth", &FShaderResourceBinding::Name), Depth);
 		EXPECT_FALSE(std::ranges::contains(Bindings, "MaterialPrimitive", &FShaderResourceBinding::Name));
-		Input.IR.Domain = EMaterialDomain::Surface; EXPECT_FALSE(MIR::Normalize(Input));
+		Input.IR.Domain = EMaterialDomain::Surface; EXPECT_FALSE(PrepareMaterialProgram(Input));
         MIR::FModuleBuilder::Attribute(Input.IR, EMaterialProperty::MP_EmissiveColor).bExpression = false;
         auto& Inactive = MIR::FModuleBuilder::Attribute(Input.IR, EMaterialProperty::MP_BaseColor); Inactive.bExpression = true; Inactive.ExpressionIndex = Color;
-        EXPECT_TRUE(MIR::Normalize(Input)); // Unlit Surface does not execute BaseColor.
+        EXPECT_TRUE(PrepareMaterialProgram(Input)); // Unlit Surface does not execute BaseColor.
         Inactive.bExpression = false; MIR::FModuleBuilder::Attribute(Input.IR, EMaterialProperty::MP_EmissiveColor).bExpression = true;
 		Input.IR.Domain = EMaterialDomain::PostProcess;
 		const auto RejectRead = [&](EMaterialSceneTextureId Id, EMaterialSceneTextureFilter Filter) {
@@ -2805,7 +2824,7 @@ TEST(FMaterialSceneTextureTests, PostProcessReadsCompileWithExactSceneBindings)
 			Payload.SceneTextureId = Id;
 			Payload.Filter = Filter;
 			MIR::FModuleBuilder::Replace(Input.IR, Read, MIR::MakeValue(Payload, Input.IR.GetValues()[Read].ResultType, {UV}, EMaterialEvaluationStage::Pixel));
-			EXPECT_FALSE(MIR::Normalize(Input));
+			EXPECT_FALSE(PrepareMaterialProgram(Input));
 		};
 		RejectRead(EMaterialSceneTextureId::SceneDepth, EMaterialSceneTextureFilter::Linear);
 		RejectRead(EMaterialSceneTextureId::DeviceDepth, EMaterialSceneTextureFilter::Linear);
@@ -3061,7 +3080,7 @@ TEST(FMaterialSingleLayerWaterTests, TypedWaterOutputCompilesWithPassSpecificReq
 	const auto ShadowTranslation = MaterialBuildPrivate::TranslateMaterialInput(ShadowCapture.Snapshot->Input);
 	ASSERT_TRUE(ShadowTranslation);
 	EXPECT_FALSE(std::ranges::contains(ShadowTranslation.Selection->GetVariants(), "FSingleLayerWaterFragmentShader", &FMaterialShaderVariant::ShaderType));
-	EXPECT_TRUE(ShadowTranslation.TranslationData->IR.GetCustomOutput(SingleLayerWater::Absorption).bExpression);
+	EXPECT_TRUE(ShadowTranslation.TranslationData->Evaluation.WholePixel.CustomOutputRoots.empty());
 	for (const auto& Entry : ShadowTranslation.Entries)
 		EXPECT_FALSE(std::ranges::contains(Entry.Requirements.AttributeIDs, SingleLayerWater::Absorption));
 	ASSERT_TRUE(Material->SetStaticProperties(Properties));

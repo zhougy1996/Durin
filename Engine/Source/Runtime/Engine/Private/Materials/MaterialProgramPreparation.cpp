@@ -87,7 +87,7 @@ namespace Durin
 		Status.State = HasPendingPreparation() ? EMaterialCompileState::Running : Outcome;
 		if (bForCooking) { Status.bCurrent = Outcome == EMaterialCompileState::Ready; return Status; }
 		if (!IsValid(Owner)) return Status;
-		Status.bCurrent = ShaderMap && ShaderMap->ShaderMapId.IsValid()
+		Status.bCurrent = Outcome == EMaterialCompileState::Ready && ShaderMap && ShaderMap->ShaderMapId.IsValid()
 			&& (GetAssetRuntimeConfiguration().RequiresCookedPayload() || MaterialReload::AreCurrent(ShaderMap->Target, ShaderMap->Dependencies));
 		return Status;
 	}
@@ -442,7 +442,7 @@ namespace Durin
 					}
 					Resource->ShaderMap = Program->ShaderMap;
 					Resource->CollectionBindings = Program->CollectionBindings;
-					Resource->Outcome = EMaterialCompileState::Ready;
+					Resource->Outcome = Program->Outcome;
 				}
 			}
 			if (Resource->ShaderMap && !Resource->ShaderMap->HasCompatibleParameters(*this))

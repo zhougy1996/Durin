@@ -120,8 +120,8 @@ working copy; they reach the source and its scene dependents only through Apply.
 ## Reachable parameter views
 
 The Diagnostics panel includes a Statistics section derived from Engine snapshots.
-It labels the accepted program as current or last-known-good, shows exact IR,
-layout, resource, shader-code, dependency, and phase-timing facts, and reports
+It labels the accepted program as current or last-known-good, shows the count of
+distinct live MIR values across selected entries, layout, resource, shader-code, dependency, and phase-timing facts, and reports
 variant counts and pending or failed owners in the loaded material family.
 Refreshing the panel is read-only. **Measure source size**
 generates whole-material Slang on request from the accepted authored program.

@@ -168,7 +168,7 @@ the scene map. Persistent mesh commands borrow the buffers from their owners.
 combination together. Shader-affecting changes advance the authored generation
 and invalidate dependent resources. Root values and parameter identities
 survive changes in activation. Static, quality, and feature-level switches
-select branches before normalization, so only selected reachable expressions
+select branches before entry analysis, so only selected reachable expressions
 contribute requirements.
 
 Replacing the expression graph or committing an expression edit advances the
@@ -233,8 +233,8 @@ the resource returned by the render lookup, including inherited resources.
    The ID accounts for base material state, effective static overrides,
    referenced function and collection schema state, shader configuration
    and dependencies. A compatible in-flight or resident map can be reused.
-3. On a miss, material translation runs in memory. It normalizes the selected
-   roots, derives requirements and the uniform expression layout, and generates
+3. On a miss, material translation runs in memory. It follows each entry's roots
+   in the captured module, derives active requirements and layout, and generates
    evaluation source. ShaderBuild compiles or reuses the required stage products.
    The [shader cache contract](../Shaders/ShaderCache.md) owns persisted compiled
    stage data and repair after cache corruption.
@@ -301,12 +301,14 @@ shutdown also drain detached work before task-system teardown. See
 [asset compilation](../../Assets/Build/AssetCompilation.md) for aggregate
 finish, cancellation, and shutdown.
 
-An installed map can serve the same configuration during a compatible
-replacement. Structural edits that invalidate the installed contract clear
-incompatible resources and detach obsolete requests. An obsolete or canceled
-result cannot replace installed data. A current failure retires only its
-affected layer. A different configuration cannot inherit readiness from the
-previous selection. Changed shader sources refresh pending or actively
+Scheduling a shader-affecting edit detaches obsolete requests and reload
+subscriptions, clears the affected resources and updates their proxies.
+Manual and deferred edits can therefore show fallback before submission.
+Dynamic parameter updates keep their existing bindings. A recompile without a
+graph edit can use its installed map while pending. Capture, entry analysis
+or compilation failure retires the affected program and keeps diagnostics.
+Obsolete and canceled completions cannot retire a newer map.
+Changed shader sources refresh pending or actively
 bound resources. A full reload checks the complete shader map ID of prepared
 resources, including the compiler and permutation environment, even when
 source hashes match.
@@ -367,9 +369,13 @@ Authored serialization stores typed expressions, links, and overrides under the
 [material package version domains](../../ObjectSystem/Versioning.md#material-package-versions).
 The version table and its linked declarations are the source of truth for
 accepted authored versions.
-[`MaterialProgramFormatVersion`](../../../../Engine/Source/Runtime/Engine/Public/Materials/MaterialProgramTypes.h)
-versions MIR semantics, program identities, and shader pass contracts together.
-Bump it when a change in any of those contracts invalidates compiled material reuse.
+MIR lives only in memory. The
+[material build revisions](../../../../Engine/Source/Runtime/Engine/Private/Materials/MaterialBuildVersion.h)
+track compiler semantics and Slang generation in the builder identity, with a
+separate adapter version for request and result changes. Preparation and
+translation reject stale producer or pass versions before reuse.
+[`MaterialPassContractVersion`](../../../../Engine/Source/Runtime/Engine/Public/Materials/MaterialProgramTypes.h)
+versions the pass contract shared by the compiler, shader maps and renderer.
 [`CurrentMaterialRenderLayoutVersion`](../../../../Engine/Source/Runtime/RenderCore/Public/Shader/MaterialShaderIdentity.h)
 versions the render layout independently.
 The packed render representation is transient. Cooked shader maps store
@@ -587,7 +593,7 @@ on the render thread and its joined mesh workers. Missing or incomplete
 maps select the feature-level default through `GetFallback`. Uniform
 evaluation and publication stay on the render thread. Invalid uniform
 values prevent binding until corrected without selecting another material.
-An accepted map remains drawable during recompilation. Mesh drawing routes
+An installed map stays drawable until retirement or replacement. Mesh drawing routes
 missing proxies to the same default. The default must be available when
 needed. Exhausting the chain is a contract violation. Shader publication
 invalidates affected static draw lists.

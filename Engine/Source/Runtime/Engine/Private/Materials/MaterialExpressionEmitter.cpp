@@ -1,5 +1,6 @@
 #include "MaterialExpressionGraphBuilder.h"
 #include "MaterialIRValidation.h"
+#include "MaterialInputFingerprint.h"
 #include "MaterialIRBuilder.h"
 #include "Materials/MaterialAttributeDefinitionMap.h"
 #include "Materials/MaterialParameterCollection.h"
@@ -37,14 +38,15 @@ namespace Durin::MIR
 			if (Actual.Type != Slot.Semantics.Type
 				|| !MaterialStagesContain(Actual.Stages, Slot.Semantics.Stages))
 				return Fail(std::format("{} requires {}.", Slot.Name, GetMaterialValueSemanticsName(Slot.Semantics)));
+			Root.ExpressionIndex = Builder.BindRoot(Value);
+			if (Root.ExpressionIndex == InvalidIndex) return;
 			Root.bExpression = true;
-			Root.ExpressionIndex = Value;
 		}
 	}
 
 	auto FEmitter::Output(int32 Index, FExpressionValue Value) -> void
 	{
-		if (Index >= 0 && Value.IsValid(Builder.Result.IR.GetValues().size()))
+		if (Index >= 0 && Value.IsValid(Builder.Values.Count()))
 			Builder.Context->Current->second.Outputs.insert_or_assign(Index, std::move(Value));
 	}
 
@@ -176,7 +178,7 @@ namespace Durin::MIR
 	auto FEmitter::ValidCast(uint32 Code, EMaterialProgramValueType DestType) -> uint32
 	{
 		if (Code == InvalidIndex) return InvalidIndex;
-		if (Code >= Builder.Result.IR.GetValues().size()) return Builder.Fail("ValidCast requires an emitted value.");
+		if (Code >= Builder.Values.Count()) return Builder.Fail("ValidCast requires an emitted value.");
 		const auto SourceType = GetValue(Code).ResultType;
 		if (SourceType == DestType) return Code;
 		if (!CanValidCast(SourceType, DestType)) return Builder.Fail("Expression input has an incompatible type.");
@@ -195,7 +197,7 @@ namespace Durin::MIR
 		for (const auto& Field : Fields)
 		{
 			const auto Input = Values[uint32(Field.Property)];
-			if (Input >= Builder.Result.IR.GetValues().size() || GetValue(Input).ResultType != Field.Semantics.Type)
+			if (Input >= Builder.Values.Count() || GetValue(Input).ResultType != Field.Semantics.Type)
 				return Builder.Fail("Expression input has an incompatible type.");
 			if (!MaterialStagesContain(GetValue(Input).LegalStages, Field.Semantics.Stages))
 				return Builder.Fail("Material attribute has an incompatible evaluation stage.");
@@ -297,38 +299,67 @@ namespace Durin::MIR
 		return FMaterialProgramLiteral{Out[0], Out[1], Out[2], Out[3]};
 	}
 
-	auto FEmitter::Emit(FOperationView Operation, EMaterialProgramValueType Type, std::span<const uint32> Uses) -> uint32
+	static auto CanShare(const FValue& Value) -> bool
 	{
-		auto& Result = Builder.Result;
-		if (!Result.Diagnostics.empty()) return InvalidIndex;
-		auto Pending = MakeValue(Operation, Type, Uses);
-		if (!Pending) return Builder.Fail("Invalid material operation or operand count.");
-		auto& Node = *Pending;
-		const auto Signature = MaterialBuildPrivate::GetInstructionSignature(Node);
-		if (!Node.HasValidInstruction() || !Signature)
-			return Builder.Fail("Expression opcode, result width, or input count is invalid.");
+		// Native shader functions have a pure numeric contract. Reads and explicit
+		// interpolation boundaries require distinct evaluations by default.
+		return MatchesAny(Value.GetOperation(), FConstant{}, EParameter::Parameter, FSwizzle{})
+			|| Value.As<FOperator>() || Value.As<EComposite>() || Value.As<FShaderFunctionCall>();
+	}
 
-		if (Result.IR.GetValues().size() >= MaterialFunctionMaxExpandedNodes
-			|| Builder.LinkCount + Node.GetUses().size() > MaterialFunctionMaxExpandedLinks)
-			return Builder.Fail("Expression Build exceeds the expanded IR node or link bound.");
-		uint32 Depth;
-		const auto Stages = MaterialBuildPrivate::ValidateInstruction(Node, *Signature, Result.IR.GetValues(), Builder.Depths, Depth);
-		if (!Stages) return Builder.Fail(Stages.error());
-		Node.LegalStages = *Stages;
-		if (Matches(Node.GetOperation(), EOperator::Normalize) && Node.ResultType == EMaterialProgramValueType::Float)
-			return Constant(1.f);
-		if (const auto Folded = TryFoldOperator(Node, Result.IR.GetValues()))
+	auto FValueEmitter::Emit(FOperationView Operation, EMaterialProgramValueType Type, std::span<const uint32> Uses)
+		-> std::expected<uint32, std::string>
+	{
+		if (Count() >= MaterialFunctionMaxExpandedNodes || Uses.size() > MaterialFunctionMaxExpandedLinks - Links)
+			return std::unexpected("Expression Build exceeds the expanded IR node or link bound.");
+		if (Uses.size() > MaterialProgramMaxNodeInputCount)
+			return std::unexpected("Invalid material operand count.");
+		const auto Depth = MaterialBuildPrivate::InputDepth(Uses, Count(), [&](uint32 I) { return Occurrences[I].Depth; });
+		if (!Depth) return std::unexpected(Depth.error());
+		Links += Uses.size();
+		std::array<uint32, MaterialProgramMaxNodeInputCount> Indices;
+		std::ranges::transform(Uses, Indices.begin(), [&](uint32 I) { return ValueIndex(I); });
+		auto Pending = MakeValue(Operation, Type, std::span(Indices).first(Uses.size()));
+		if (!Pending || !Pending->HasValidInstruction()) return std::unexpected("Invalid material operation or operand count.");
+		const auto Signature = MaterialBuildPrivate::GetInstructionSignature(*Pending);
+		if (!Signature) return std::unexpected("Expression opcode, result width, or input count is invalid.");
+		const auto& Values = Module.GetValues();
+		const auto Stages = MaterialBuildPrivate::ValidateInstruction(*Pending, *Signature, Values);
+		if (!Stages) return std::unexpected(Stages.error());
+		Pending->LegalStages = *Stages;
+		if (auto Charge = MaterialBuildPrivate::ChargeInputText(*Pending, RemainingText); !Charge)
+			return std::unexpected(Charge.error());
+
+		if (*Stages == EMaterialEvaluationStage::Both && Matches(Operation, EOperator::Normalize) && Type == EMaterialProgramValueType::Float)
+			Pending = MakeValue(FConstant{{1.f}}, Type);
+		else if (const auto Folded = TryFoldOperator(*Pending, Values))
 		{
 			if (!std::isfinite(Folded->X) || !std::isfinite(Folded->Y) || !std::isfinite(Folded->Z) || !std::isfinite(Folded->W))
-				return Builder.Fail("Expression constant folding encountered an invalid domain or non-finite result.");
+				return std::unexpected("Expression constant folding encountered an invalid domain or non-finite result.");
 			Pending = MakeValue(FConstant{*Folded}, Type);
-			Depth = 1;
 		}
-		const auto Index = static_cast<uint32>(Result.IR.GetValues().size());
-		Builder.LinkCount += static_cast<uint32>(Uses.size());
-		FModuleBuilder::Append(Result.IR, std::move(Pending));
-		Builder.Depths.push_back(Depth);
-		return Index;
+
+		const auto Record = [&](uint32 Index) {
+			const auto Handle = static_cast<uint32>(Count());
+			Occurrences.push_back({Index, *Depth});
+			return Handle;
+		};
+		if (CanShare(*Pending))
+		{
+			const auto Key = MaterialBuildPrivate::HashMaterialNode(*Pending);
+			const auto [Begin, End] = Interned.equal_range(Key);
+			for (auto It = Begin; It != End; ++It)
+				if (Values[It->second] == *Pending) return Record(It->second);
+			Interned.emplace(Key, static_cast<uint32>(Values.size()));
+		}
+		return Record(FModuleBuilder::Append(Module, std::move(Pending)));
+	}
+
+	auto FEmitter::Emit(FOperationView Operation, EMaterialProgramValueType Type, std::span<const uint32> Uses) -> uint32
+	{
+		if (!Builder.Result.Diagnostics.empty()) return InvalidIndex;
+		auto Handle = Builder.Values.Emit(Operation, Type, Uses);
+		return Handle ? *Handle : Builder.Fail(std::move(Handle.error()));
 	}
 
 	auto FEmitter::Literal(std::span<const float> Components) -> uint32
@@ -344,7 +375,6 @@ namespace Durin::MIR
 	{
 		auto& Result = Builder.Result;
 		if (Name.IsNone()) return Builder.Fail("Parameter expression requires a name.");
-		const auto Id = StringUtils::FoldAscii(Name.ToString());
 		if (Dimension > EMaterialTextureDimension::TextureCube) return Builder.Fail("Texture parameter dimension is unsupported.");
 		EMaterialProgramValueType ValueType;
 		switch (Type)
@@ -356,11 +386,14 @@ namespace Durin::MIR
 		case EMaterialParameterType::Texture: ValueType = Dimension == EMaterialTextureDimension::TextureCube ? EMaterialProgramValueType::TextureCube : EMaterialProgramValueType::Texture2D; break;
 		default: return Builder.Fail("Parameter expression has an unsupported type.");
 		}
+		const auto Handle = Emit(FParameter{Type == EMaterialParameterType::Texture ? EParameter::TextureParameter : EParameter::Parameter, Name.ToString()}, ValueType);
+		if (Handle == InvalidIndex) return InvalidIndex;
+		const auto& Id = GetValue(Handle).Get<FParameter>().GetId();
 		const auto Existing = std::ranges::find(Result.Parameters, Id, &FMaterialCompilerParameterDeclaration::Id);
 		if (Existing != Result.Parameters.end() && (Existing->Type != Type || Existing->TextureDimension != Dimension)) return Builder.Fail("Parameter name has conflicting types.");
 		if (Existing == Result.Parameters.end()) Result.Parameters.push_back({Id, Type, Dimension});
 		if (Result.Parameters.size() > MaterialProgramMaxReferencedParameterCount) return Builder.Fail("Expression parameter count exceeds the bound.");
-		return Emit(FParameter{Type == EMaterialParameterType::Texture ? EParameter::TextureParameter : EParameter::Parameter, Id}, ValueType);
+		return Handle;
 	}
 
 	auto FEmitter::CollectionParameter(
@@ -461,7 +494,7 @@ namespace Durin::MIR
 
 	auto FEmitter::GetValue(uint32 Index) const -> const FValue&
 	{
-		return Builder.Result.IR.GetValues().at(Index);
+		return Builder.Values.GetValue(Index);
 	}
 
 }

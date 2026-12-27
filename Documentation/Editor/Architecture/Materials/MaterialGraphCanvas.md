@@ -311,9 +311,10 @@ payloads retain their serialized ordering and repetition until the mask is edite
 Dedicated Truncate expressions and compiler opcodes remain removed.
 
 
-Compile state is observational. Unsubmitted and pending states identify whether
-the preview shows last-known-good output; failed states show ErrorMaterial.
-Neither blocks canvas input or replaces the M6 publication policy. Display hints
+Compile state is observational. Shader-affecting edits retire the previous
+preview until a replacement is ready. Pending requests without a graph edit
+may still have a drawable map. Failed requests show fallback. Canvas input
+remains available throughout. Display hints
 derive from the accepted program and request freshness, rather than stored status
 flags. The Diagnostics panel frames a live expression by node ID and
 selects the material root for an output attribute error. Function errors

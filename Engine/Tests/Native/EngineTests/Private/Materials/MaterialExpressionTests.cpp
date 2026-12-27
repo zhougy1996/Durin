@@ -1321,7 +1321,7 @@ TEST(FMaterialExpressionTests, BuildSamplesAndSurfaceAttributesWithoutProgramNod
 	ASSERT_TRUE(CompilerEnvironmentResult) << CompilerEnvironmentResult.error();
 	const auto Normalized = PrepareMaterialProgram(CompilerInput);
 	ASSERT_TRUE(Normalized);
-	const auto Source = GenerateMaterialProgramSlang(Normalized.IR, Normalized.Layout);
+	const auto Source = GenerateMaterialProgramSlang(Normalized);
 	ASSERT_TRUE(Source);
 	EXPECT_NE(Source.Source.find("Sample("), std::string::npos);
 	const auto Compiled = Testing::CompileMaterial(CompilerInput);

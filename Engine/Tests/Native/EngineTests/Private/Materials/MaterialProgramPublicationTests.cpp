@@ -1,6 +1,6 @@
 #include "MaterialResourceTestSupport.h"
 #include "Materials/MaterialShaderMap.h"
-#include "Materials/MaterialTranslatedProgram.h"
+#include "Materials/MaterialProgramCompiler.h"
 #include "Materials/MaterialExpressionIO.h"
 #include "AssetForge/Builtins/PBRMaterialParameters.h"
 #include "MaterialProgramTestFixture.h"
@@ -51,9 +51,10 @@ TEST(FMaterialProgramPublicationTests,
 	ASSERT_TRUE(Connected);
 	EXPECT_NE(Connected->ShaderMapId,
 		ShaderChanged->ShaderMapId);
-	const auto& ConnectedIR = Connected->TranslationData->IR;
-	ASSERT_FALSE(ConnectedIR.GetValues().empty());
-	EXPECT_EQ(ConnectedIR, ShaderChanged->TranslationData->IR);
+	EXPECT_EQ(Connected->MaterialIdentity, ShaderChanged->MaterialIdentity);
+	const auto ConnectedSource = Durin::GenerateMaterialProgramSlang(*Connected);
+	ASSERT_TRUE(ConnectedSource);
+	EXPECT_EQ(ConnectedSource.Source, Durin::GenerateMaterialProgramSlang(*ShaderChanged).Source);
 	Edited = CaptureMaterialExpressions(*Base);
 	Edited.Outputs.Get(EMaterialProperty::MP_Roughness).Connection = {};
 	ASSERT_TRUE(Edited.Apply(*Base));
@@ -61,7 +62,10 @@ TEST(FMaterialProgramPublicationTests,
 	ASSERT_TRUE(ProgramChanged);
 	EXPECT_NE(ProgramChanged->ShaderMapId,
 		Connected->ShaderMapId);
-	EXPECT_NE(ProgramChanged->TranslationData->IR, ConnectedIR);
+	EXPECT_NE(ProgramChanged->MaterialIdentity, Connected->MaterialIdentity);
+	const auto DisconnectedSource = Durin::GenerateMaterialProgramSlang(*ProgramChanged);
+	ASSERT_TRUE(DisconnectedSource);
+	EXPECT_NE(DisconnectedSource.Source, ConnectedSource.Source);
 	EXPECT_EQ(ProgramChanged,
 		Instance->GetGameThreadShaderMap());
 

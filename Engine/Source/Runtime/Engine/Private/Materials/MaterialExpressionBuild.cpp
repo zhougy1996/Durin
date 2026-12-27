@@ -62,10 +62,23 @@ namespace Durin::MIR
 		return BuildExpression(*Source, Input.OutputIndex);
 	}
 
+	auto FGraphBuilderImpl::BindRoot(uint32 Handle) -> uint32
+	{
+		if (Handle == InvalidIndex) return InvalidIndex;
+		const auto Index = Values.BindRoot(Handle);
+		return Index ? *Index : Fail("Material output exceeds the expanded link bound.");
+	}
+
 	auto FGraphBuilderImpl::Finish(std::span<const FMaterialExpressionInput> Roots) -> FBuildResult
 	{
 		if (Roots.size() > MaterialFunctionMaxOutputs) Fail("Expression root count exceeds the bound.");
-		if (Result.Diagnostics.empty()) for (const auto& Root : Roots) Result.Roots.push_back(Emitter.ResolveIndex(Root));
+		for (const auto& Root : Roots)
+		{
+			if (!Result.Diagnostics.empty()) break;
+			const auto Index = BindRoot(Emitter.ResolveIndex(Root));
+			if (Index == InvalidIndex) break;
+			Result.Roots.push_back(Index);
+		}
 		if (!Result.Diagnostics.empty())
 		{
 			Result.IR = {};

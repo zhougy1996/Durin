@@ -12,6 +12,7 @@
 #include "Materials/MaterialExpressionFunctionIO.h"
 #include "Materials/MaterialExpressionIO.h"
 #include "Materials/MaterialExpressionConstant.h"
+#include "Materials/MaterialExpressionScene.h"
 #include "Materials/MaterialExpressionScalarParameter.h"
 #include "MaterialResourceTestSupport.h"
 #include "MetalShaderFormat.h"
@@ -188,8 +189,9 @@ auto QualifyEditScheduling() -> void
 	ASSERT_TRUE(EditRoughnessDefault(*Root, 0.01f));
 	FAssetCompilingManager::Get().MarkCompilationAsCanceled(*Root);
 	EXPECT_FALSE(Root->GetMaterialCompileStatus().HasScheduledEdits());
-	// No new request existed: canceling the edit deadline preserves the last outcome.
-	EXPECT_EQ(Root->GetMaterialCompileStatus().State, EMaterialCompileState::Ready);
+	EXPECT_TRUE(Root->GetMaterialCompileStatus().HasUnsubmittedEdits());
+	EXPECT_FALSE(Root->IsComplete());
+	EXPECT_EQ(GetMaterialProgramStatistics(*Root).State, EMaterialProgramStatisticsState::Absent);
 }
 
 }
@@ -880,7 +882,32 @@ TEST_F(FMaterialAsyncCompileTests, LatestGenerationReplacesTheAcceptedProgram)
 	EXPECT_TRUE(First->GetMaterialCompileStatus().IsCurrent());
 }
 
-TEST_F(FMaterialAsyncCompileTests, FailedCompilationRetiresOutputAndCanRecover)
+TEST_F(FMaterialAsyncCompileTests, FailedEntryAnalysisLeavesNoPublishedMap)
+{
+	using namespace Durin;
+	auto* Material = MakeObject<DMaterial>("RejectedSceneRead");
+	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
+	ASSERT_TRUE(Material->CompileEdits());
+	ASSERT_TRUE(WaitForMaterialCompile(*Material));
+	ASSERT_TRUE(Material->GetGameThreadShaderMap());
+
+	auto* Depth = MakeObject<DMaterialExpressionSceneDepth>("SurfaceDepth");
+	Depth->Id = FGuid::NewGuid();
+	FMaterialRootInputs Outputs;
+	Outputs.Get(EMaterialProperty::MP_EmissiveColor) = {Depth};
+	const std::array<DMaterialExpression*, 1> Expressions{Depth};
+	ASSERT_TRUE(Material->SetMaterialExpressions(Expressions, Outputs));
+	ASSERT_TRUE(Material->CompileEdits());
+	FAssetCompilingManager::Get().FinishAllCompilation();
+	EXPECT_EQ(Material->GetMaterialCompileStatus().State, EMaterialCompileState::Failed);
+	ASSERT_FALSE(Material->GetMaterialCompileDiagnostics().empty());
+	EXPECT_TRUE(Material->GetMaterialCompileDiagnostics().front().Message.contains("PostProcess"));
+	EXPECT_FALSE(Material->GetGameThreadShaderMap());
+	EXPECT_EQ(GetMaterialProgramStatistics(*Material).State, EMaterialProgramStatisticsState::Absent);
+	EXPECT_FALSE(Material->IsComplete());
+}
+
+TEST_F(FMaterialAsyncCompileTests, FailedCaptureRetiresOutputAndCanRecover)
 {
 	using namespace Durin;
 	auto* Material = MakeObject<DMaterial>("FailedGeneration");
@@ -1154,7 +1181,7 @@ TEST(FMaterialCompileLifecycleTests,
 	const FMaterialProgramStatistics Current = GetMaterialProgramStatistics(*Root);
 	EXPECT_EQ(Current.State, EMaterialProgramStatisticsState::Current);
 	EXPECT_EQ(Current.ProgramIdentity, Program->ShaderMapId);
-	EXPECT_EQ(Current.NormalizedIRNodeCount, Program->TranslationData->IR.GetValues().size());
+	EXPECT_EQ(Current.LiveValueCount, Program->TranslationData->Evaluation.LiveNodes.size());
 	EXPECT_EQ(Current.ActiveParameterCount, Program->CompilationOutput.UniformExpressionSet.ActiveParameters.size());
 	EXPECT_EQ(Current.UniformPayloadBytes, Program->CompilationOutput.UniformExpressionSet.Layout.UniformPayloadSize);
 	EXPECT_EQ(Current.CompiledShaderCount, Program->CompiledShaders.size());

@@ -130,11 +130,13 @@ variants and roots. Loading rebuilds the same partitions from the validated
 code inventory and material settings.
 The source manifest uses a separate default inventory across materials.
 
-After normalization, `LinkMaterialEvaluation` uses
-those roots to produce projected roots, ordered module-local MIR value indices and resource
-requirements. It also records the shared interpolator and custom-data slots. Slang emission
-uses the linked roots and evaluation order, and compilation output publishes
-the entry requirements from the same plan.
+During preparation, `AnalyzeMaterialEvaluation` visits each entry's demanded
+roots in definition order and records dependencies before their users.
+Each entry references the original module. The union of live values determines
+the binding layout. Only live uses contribute domain restrictions and shared
+interpolator and custom-data slots. Preparation rejects excessive crossings
+before shader work. The selected digest covers the typed live values, their
+ordered references and each entry's projection, independent of capture indices.
 Forward/GBuffer request applicable surface attributes. Unlit GBuffer evaluates emissive output and masked coverage. Shadow and HitProxy request only masked coverage. Vertex entries evaluate WPO and transport the union
 of interpolators needed by selected pixel passes. Pixel analysis stops at explicit
 VertexInterpolator boundaries. Each closure records active attribute/parameter IDs,
@@ -143,8 +145,8 @@ and material evaluation context. Logical scene inputs remain empty for Surface.
 The whole-module layout and context are conservative; they do not replace these
 per-entry requirements or the pass adapter's own camera/lighting bindings.
 
-Stage generation reads values from the normalized module through the linked
-plan. Authored maps retain the normalized module, linked evaluation and
+Stage generation reads values from the captured module through the linked
+plan. Authored maps retain the captured module, linked evaluation and
 translation identities together in immutable `TranslationData`. Compatible
 source-only reloads reuse the linked evaluation.
 Fresh and reused analysis produce the same semantic output before finalization
@@ -152,13 +154,16 @@ checks reflection and installs bindings. Job inspection and compilation use
 the same stage projection. Only explicit source inspection emits the whole
 material on demand. The returned source belongs to the caller. Cooked admission derives expected entry and root
 identities from descriptors and validates the stored contract and reflection.
-Shadow/HitProxy
-therefore do not gain bindings from unrelated surface expressions. Shared
-layout/varying changes and pixel IR symbol numbering can still invalidate a request. Vertex symbols use dense local
-indices, preserving reuse across pixel edits. Vertex and pixel requests retain
-the shared uniform layout and varying slot allocation; changing either can
-invalidate otherwise reusable products. Selected coverage-only programs also
+Shadow and HitProxy entries only acquire bindings from their own expressions.
+Both vertex and pixel stages name temporary values in local dependency order.
+Changing another entry's local numbering leaves their source intact. The shared
+uniform layout and varying slots can invalidate all affected requests. Selected coverage-only programs also
 remove unrelated parameters from their whole-module layout.
+
+Each generated Slang source, including its generated declarations and include
+directives, may contain up to 1 MiB. One byte over clears the source and fails
+request construction before job submission or publication. This limit is
+independent of the text in the [input module](MaterialExpressionBuilding.md).
 
 Stage virtual paths derive from evaluation source content independently of the
 whole-material identity. ShaderBuild additionally keys entry/frequency, effective

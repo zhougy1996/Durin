@@ -80,7 +80,6 @@ namespace Durin
 		std::optional<FShaderTargetIdentity> CookTarget = {}, FXxHash128* GraphKey = nullptr) -> std::expected<FMaterialShaderMapId, std::string>;
 	auto SnapshotMaterialCompilerInput(const DMaterialInterface& Material, FMaterialCompilerEnvironment Environment,
 		FMaterialShaderMapLayoutPtr& Selection) -> FMaterialCompilerSnapshotResult;
-	auto ValidateMaterialEvaluationDomain(const MIR::FModule& IR) -> std::expected<void, std::string>;
 	auto MakeMaterialShaderMacroOptions(FShaderTargetIdentity Target, const FMaterialStaticProperties& Properties) -> FShaderCompileOptions;
 	auto MakeMaterialShaderCompileOptions(FShaderTargetIdentity Target, const FMaterialStaticProperties& Properties) -> FShaderCompileOptions;
 
@@ -98,7 +97,7 @@ namespace Durin
 		-> DMaterialParameterCollection*;
 	auto FindCapturedMaterialInput(const DMaterialInterface& Material, FXxHash128 GraphKey) -> std::shared_ptr<const FMaterialGraphCapture>;
 
-	// Node indices refer to the normalized module used to link the plan.
+	// Dependency order refers directly to the captured module. Only demanded roots are present.
 	struct FLinkedMaterialEntry
 	{
 		std::vector<uint32> Nodes;
@@ -119,13 +118,14 @@ namespace Durin
 		// Positions in this vector define the shared varying slots.
 		std::vector<FInterpolator> Interpolators;
 		std::array<std::array<bool, 8>, 2> CustomDataSlots{};
+		std::vector<uint32> LiveNodes;
 		std::vector<uint32> VertexNodes;
 		FLinkedMaterialEntry WholePixel;
 		bool bVertexSuppliesSceneInstanceId = false;
 		std::map<FMaterialShaderVariant, FLinkedMaterialEntry> Entries;
 	};
-	auto LinkMaterialEvaluation(const MIR::FModule& IR, const FMaterialRenderLayout& Layout,
-		const FMaterialShaderMapLayout* Selection) -> FLinkedMaterialEvaluation;
+	auto AnalyzeMaterialEvaluation(const MIR::FModule& IR, const FMaterialShaderMapLayout* Selection)
+		-> std::expected<FLinkedMaterialEvaluation, std::string>;
 
 	// Immutable CPU analysis shared by source-only recompiles. No owner or shader bindings.
 	struct FMaterialProgramTranslationData
@@ -143,7 +143,7 @@ namespace Durin
 		FMaterialShaderMapId Identity;
 		std::string CompilerIdentity;
 		FShaderTargetIdentity Target;
-		uint32 PassContractVersion = MaterialProgramFormatVersion;
+		uint32 PassContractVersion = MaterialPassContractVersion;
 		FMaterialShaderMapLayoutPtr Selection;
 		std::vector<FMaterialCompilerDependency> Dependencies;
 		FXxHash128 MaterialIdentity{};
@@ -174,7 +174,7 @@ namespace Durin
 	auto ValidateMaterialCompileRequest(const MIR::FGraphSnapshot& Input, const FMaterialCompilerEnvironment& Environment) -> std::string;
 	auto PrepareMaterialProgram(const MIR::FGraphSnapshot& Input, const FMaterialCompilerEnvironment& Environment,
 		const FMaterialShaderMapLayout& Selection, std::vector<FMaterialCompiledShader>* Stages,
-		const FMaterialShaderMap* Reusable = nullptr, FMaterialShaderMapId AdmittedId = {}) -> FMaterialProgramPreparationResult;
+		const FMaterialShaderMap* Reusable = nullptr, FMaterialShaderMapId AdmittedId = {}, FXxHash128 InputIdentity = {}) -> FMaterialProgramPreparationResult;
 	auto BuildMaterialCompilationOutput(const FMaterialRenderLayout& Layout,
 		std::span<const FMaterialCompilerParameterDeclaration> Parameters, std::span<const FMaterialParameterCollectionLayout> Collections,
 		const FMaterialStaticProperties& Properties, const FMaterialCompilerEnvironment& Environment,

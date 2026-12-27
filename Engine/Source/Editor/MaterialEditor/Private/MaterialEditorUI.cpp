@@ -94,8 +94,8 @@ namespace Durin::MaterialEditor
 				ImGui::Text("Accepted program: %s",
 					Statistics.State == EMaterialProgramStatisticsState::Current
 						? "current snapshot" : "last-known-good snapshot");
-				ImGui::Text("IR nodes / active parameters: %llu / %llu",
-					static_cast<unsigned long long>(Statistics.NormalizedIRNodeCount),
+				ImGui::Text("Live MIR values / active parameters: %llu / %llu",
+					static_cast<unsigned long long>(Statistics.LiveValueCount),
 					static_cast<unsigned long long>(Statistics.ActiveParameterCount));
 				ImGui::Text("Uniform / textures / samplers: %llu B / %llu / %llu",
 					static_cast<unsigned long long>(Statistics.UniformPayloadBytes),

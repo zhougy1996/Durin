@@ -16,12 +16,11 @@ namespace Durin
 	struct FMaterialProgramValidationResult;
 	enum class EMaterialProperty : uint8;
 
-	// Bump when MIR semantics, program identity, or pass contracts invalidate compiled materials.
-	inline constexpr uint32 MaterialProgramFormatVersion = 39;
+	// Bump when the material pass or shader output contract changes.
+	inline constexpr uint32 MaterialPassContractVersion = 39;
 
 	inline constexpr uint32 MaterialProgramMaxVertexInterpolators = 8;
 	inline constexpr uint32 MaterialProgramMaxNodeCount = 256;
-	inline constexpr uint32 MaterialProgramMaxLinkCount = 1024;
 	inline constexpr uint32 MaterialProgramMaxReferencedParameterCount = 128;
 	inline constexpr uint32 MaterialProgramMaxNodeInputCount = 16;
 	inline constexpr uint32 MaterialProgramMaxDepth = 64;
@@ -44,7 +43,7 @@ namespace Durin
 		Texture2D,
 		TextureCube,
 		MaterialAttributes,
-		// Authoring-only selector value. Normalization must eliminate it.
+		// The graph builder resolves selectors before value emission.
 		StaticBool,
 	};
 

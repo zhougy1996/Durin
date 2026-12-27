@@ -7,6 +7,7 @@
 #include "Materials/MaterialFunctionTypes.h"
 
 #include "Materials/MaterialExpressionBuild.h"
+#include "MaterialValueEmitter.h"
 
 namespace Durin { class DMaterialFunction; struct FMaterialGraphRoots; }
 
@@ -33,6 +34,7 @@ namespace Durin::MIR
 		friend class FEmitter;
 		auto Resolve(const FMaterialExpressionInput& Input) -> FExpressionValue;
 		auto Fail(std::string Message) -> uint32;
+		auto BindRoot(uint32 Handle) -> uint32;
 		struct FSubgraphContext;
 		struct FExpressionState
 		{
@@ -57,8 +59,7 @@ namespace Durin::MIR
 		FEmitter Emitter{*this};
 		// Values borrow attributes across invocations. Appending must preserve their addresses.
 		std::deque<FAttributes> AttributeValues;
-		std::vector<uint32> Depths;
-		uint32 LinkCount = 0;
+		FValueEmitter Values{Result.IR};
 		std::map<const DMaterialFunction*, FMaterialFunctionOwnerStamp> Functions;
 		FSubgraphContext RootContext;
 		FSubgraphContext* Context = &RootContext;

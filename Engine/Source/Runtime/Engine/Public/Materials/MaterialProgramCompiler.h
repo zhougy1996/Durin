@@ -41,7 +41,7 @@ namespace Durin
 		uint64 BuilderVersion = GetMaterialBuildVersion();
 		uint32 AdapterVersion = GetMaterialCompileAdapterVersion();
 		FShaderTargetIdentity Target;
-		uint32 PassContractVersion = MaterialProgramFormatVersion;
+		uint32 PassContractVersion = MaterialPassContractVersion;
 		bool bIncludeEditorPasses = true;
 		EMaterialQualityLevel Quality = EMaterialQualityLevel::High;
 		ERHIFeatureLevel FeatureLevel = ERHIFeatureLevel::SM5;
@@ -55,15 +55,6 @@ namespace Durin
 
 	namespace MIR
 	{
-		struct FNormalizationResult
-		{
-			bool bSucceeded = false;
-			FModule IR;
-			std::vector<FMaterialProgramDiagnostic> Diagnostics;
-
-			explicit operator bool() const { return bSucceeded; }
-		};
-
 		// Graph data is immutable once published and can outlive a shader source revision.
 		struct FGraphSnapshot
 		{
@@ -80,14 +71,14 @@ namespace Durin
 		};
 	}
 
+	struct FMaterialProgramTranslationData;
 	struct FMaterialProgramPreparationResult
 	{
 		bool bSucceeded = false;
-		MIR::FModule IR;
+		std::shared_ptr<const FMaterialProgramTranslationData> TranslationData;
 		std::vector<FMaterialCompilerParameterDeclaration> ActiveParameters;
 		std::vector<FMaterialParameterCollectionLayout> ActiveCollections;
 		FMaterialRenderLayout Layout;
-		FXxHash128 ConfigurationIdentity{};
 		FXxHash128 MaterialIdentity{};
 		FMaterialShaderMapId Identity;
 		std::vector<FMaterialProgramDiagnostic> Diagnostics;
@@ -122,8 +113,6 @@ namespace Durin
 
 	namespace MIR
 	{
-		// Validates and normalizes the detached graph for the selected shader roots.
-		ENGINE_API auto Normalize(const FCompilerInput& Input) -> FNormalizationResult;
 		[[nodiscard]] ENGINE_API auto Validate(const FModule& IR,
 			const FMaterialRenderLayout& Layout) -> FMaterialProgramValidationResult;
 		[[nodiscard]] ENGINE_API auto Validate(const FModule& IR,
@@ -145,7 +134,9 @@ namespace Durin
 
 	[[nodiscard]] ENGINE_API auto ValidateMaterialShaderMap(
 		const FMaterialShaderMap& Result) -> FMaterialLayoutValidationResult;
-	// Aggregate authoring must be lowered by MIR::Normalize before source generation.
+	[[nodiscard]] ENGINE_API auto GenerateMaterialProgramSlang(
+		const FMaterialProgramPreparationResult& Prepared) -> FMaterialSourceGenerationResult;
+	// Detached diagnostics without a shader map use all supplied roots.
 	[[nodiscard]] ENGINE_API auto GenerateMaterialProgramSlang(
 		const MIR::FModule& IR, const FMaterialRenderLayout& Layout) -> FMaterialSourceGenerationResult;
 	[[nodiscard]] ENGINE_API auto GenerateMaterialProgramSlang(

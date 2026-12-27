@@ -598,7 +598,7 @@ namespace Durin
 			GetMaterialShaderIdentityHash(Later));
 		EXPECT_TRUE(MaterialShaderIdentityLess(First, Later));
 		EXPECT_FALSE(GetMaterialShaderIdentityText(First).empty());
-		auto NewPass = First; NewPass.PassContractVersion = MaterialProgramFormatVersion;
+		auto NewPass = First; NewPass.PassContractVersion = MaterialPassContractVersion;
 		EXPECT_NE(GetMaterialShaderIdentityHash(First), GetMaterialShaderIdentityHash(NewPass));
 		EXPECT_TRUE(MaterialShaderIdentityLess(First, NewPass));
 		auto NewOutput = NewPass; NewOutput.OutputLayout.Id = FGuid(1, 2, 3, 4);
@@ -628,7 +628,7 @@ namespace Durin
 		for (const auto* Type : TypesA)
 			Accepted->CompilationOutput.Entries.push_back({.Shader = {.ShaderType = std::string(Type->GetName()),
 				.EntryPoint = std::string(Type->GetEntryPoint()), .Target = Accepted->Target, .Frequency = Type->GetFrequency(),
-				.PassContractVersion = MaterialProgramFormatVersion}});
+				.PassContractVersion = MaterialPassContractVersion}});
 		Accepted->CompiledShaders = {
 			{MakeCompiledShader(EShaderFrequency::Vertex, "vertexMain", "MaterialVertex", 51), std::string(VertexType.GetName())},
 			{MakeCompiledShader(EShaderFrequency::Fragment, "fragmentMain", "MaterialFragment", 52), std::string(FragmentType.GetName())}};

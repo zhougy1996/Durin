@@ -43,9 +43,9 @@ order. The compiler publishes a read-only value list and roots. Module copies
 share immutable values and own their root selections. Analysis keeps entry
 state separate, so concurrent readers can outlive the expression objects.
 
-`MIR::Validate` checks detached inputs. `MIR::Normalize` returns the selected
-value graph and its roots. `PrepareMaterialProgram` validates the compiler
-environment and bindings, builds the active layout and computes
+`MIR::Validate` checks detached inputs, including unused values.
+`PrepareMaterialProgram` validates the environment, analyzes each shader
+entry against the captured module, builds the active layout and computes
 [program and map identities](MaterialSystem.md). Reflected expression
 descriptions supply the editor with creation and pin shapes.
 
@@ -53,7 +53,7 @@ The build session owns immutable property index collections shared by parent
 and child invocations. Values borrow these collections until the session ends.
 Creation validates property types and stages once. Functions and Get reuse the
 same collection. Set forwards its prototype when no override is connected. Surface finalization publishes the
-selected property roots. Normalization and source generation consume the same
+selected property roots. Entry analysis and source generation consume the same
 root representation for both material output modes.
 
 `DMaterialExpression::Build(MIR::FEmitter&) const` builds a node and registers
@@ -147,14 +147,14 @@ transforms, and normals use inverse-transpose transforms followed by finite,
 zero-safe normalization. Tangent conversions use the post-vertex-factory normal,
 orthonormalized tangent, and handed bitangent supplied by the active mesh pass.
 
-Compilation folds finite constant-only math and geometry subgraphs before
-normalization. A domain error, zero `Fmod` divisor, overflow, or non-finite folded
+Compilation folds finite constant-only math and geometry subgraphs during
+emission. A domain error, zero `Fmod` divisor, overflow, or non-finite folded
 component is a source-located compiler error; it never publishes partial IR.
 Zero-length `Length` and a zero normal in `Reflect` remain finite and deterministic.
 Authored graphs can retain domain-invalid literal values for repair. Folding runs
 when a preview or compiler build reaches the expression.
 
-Static selection is resolved by the graph builder before normalized IR and
+Static selection is resolved by the graph builder before entry analysis and
 resource discovery. `DMaterialExpressionStaticBool` names one root declaration
 by stable GUID. Starting from the base defaults, compilation applies enabled
 instance overrides by parameter info in parent-to-child order, then sorts the
@@ -175,7 +175,7 @@ constant, or cycle can remain in a draft until an output needs it. Compilation
 restricts material roots to the requested shader entries.
 Only expressions reached by the build contribute MIR nodes. The
 quality, feature level, and sorted effective static-bool set are explicit
-snapshot inputs; equivalent selected normalized programs may reuse the same
+snapshot inputs; equivalent selected programs may reuse the same
 compiled result.
 
 ## Class-associated authoring descriptions
@@ -319,7 +319,7 @@ Adaptive inputs retain their component widths and scalar broadcasting rules.
 Canonical inactive storage is finite zero with an appropriate input width; it
 does not define the fallback. Editing the retained constant of a connected material root changes
 the asset state ID and its shader map ID. The connection still supplies the
-value in normalized MIR. Disconnecting the root makes its enabled constant
+value in the active projection. Disconnecting the root makes its enabled constant
 effective. See the [material shader map identity contract](MaterialSystem.md).
 
 Vector parameter outputs use index 0 for RGB, 1 through 4 for R through A, and 5 for RGBA.
@@ -331,8 +331,9 @@ See [material package versions](../../ObjectSystem/Versioning.md#material-packag
 of a surface. Both use the same private builder for bounded depth-first
 traversal, function expansion, diagnostics and publication of detached results.
 `FEmitter` implements value operations, including input conversions, parameter
-reads, switches, attributes and constant folding. It emits typed instructions
-into the build's shared IR. Expressions use `Resolve`, `FunctionCall` and `Fail`
+reads, switches and attributes. It routes typed operations to one private
+`FValueEmitter` per build for validation, folding and sharing. Expressions
+use `Resolve`, `FunctionCall` and `Fail`
 to request graph traversal, subgraph expansion and diagnostics from the builder.
 
 An ordinary expression registers its outputs once per invocation. If a
@@ -397,25 +398,40 @@ inferred stages, including on unreachable instructions.
 Detached validation bounds node, link and depth counts and checks root
 semantics before indexed access. The 1 MiB input text budget counts parameter
 names and native function body bytes per occurrence, including dead nodes,
-before sharing. Generated Slang has a separate 1 MiB source limit.
+before live entry selection. [Generated Slang](MaterialShaderStages.md) has a
+separate limit.
+
+For example, Add calls `BinaryArithmetic` with ordered operands. A non-folded
+add produces an `FArithmetic` value. A texture sample emits an `FTextureRead`
+with resource, coordinates and mode-specific mip or gradient operands. Both
+follow the same module ownership and entry traversal rules. The generator
+reads these typed values directly and emits an addition or sampling expression
+using stage-local names.
 
 Function calls to authored graphs, texture coordinate expansion, combined
 sample parameters, AppendVector and static selectors are resolved during
 expression building. They have no detached operation kind. UVChannel and
 DecodeNormalRG remain legal internal operations with no authoring class.
 
-During normalization, reachable numeric literals, numeric material parameter
-references, arithmetic operators, pure native shader calls, vector constructors and swizzles share a MIR
-index when their effective payload, result semantics and ordered
-operand indices match. Numeric parameter names use the binding layout's
-case-insensitive key. Operators retain input order, including commutative
-operators. Sharing compares typed values after resolving their children.
-A matching hash alone cannot merge two values.
-Texture samples and explicit interpolators retain their individual indices, so
-expressions using different reads or interpolation boundaries remain distinct.
-Input node, link and depth limits apply to the original detached graph.
+During emission, numeric literals, numeric material parameters, arithmetic
+operators, pure native shader calls, vector constructors and swizzles share a
+module index when their payload, result semantics and ordered operand indices
+match. Each named parameter owns the case-insensitive binding key used by
+layout and generation. Hash matches require structural equality, including
+the native function definition. Comparison stops at operand indices.
+Texture samples and explicit interpolators keep distinct indices. Multiple
+users of the same sample may still share a channel projection. New operation
+kinds default to independent evaluation.
 
-Several authored nodes or function invocations may map to one normalized index.
+Each emission returns a temporary handle recording the module index and the
+depth of this occurrence before folding. Two branches that produce the same
+constant can have different depths. Use `FEmitter::GetValue` to inspect the
+value during a build. The builder charges every operation, operand, root link
+and input text occurrence against expansion limits. It resolves handles to
+module indices when storing operands and roots. Only the module survives
+capture. The occurrence list and sharing table belong to the build.
+Entry analysis preserves the original value indices and sharing.
+
 Detached MIR carries no editor node IDs or call paths. Expression diagnostics
 capture their locations during graph construction. Later compiler failures
 are reported at program level.
@@ -461,10 +477,11 @@ remains independent of later capture attempts or owner edits.
 On the owning thread, capture selects shader entries from the material domain,
 the requested instance's effective static properties and the compiler environment.
 The resolved shader selection records each entry's attribute and custom
-output roots. Capture and normalization share the union of selected attribute
-roots and the shading model's required custom output families. A required
-family still participates in capture and normalization when its color entry
-is excluded.
+output roots. Capture requests the union of selected attributes and checks
+the shading model's required custom output families even when the color pass
+is excluded. Only entries that demand those outputs contribute their values
+to evaluation, bindings and selected identity. Missing slots in detached
+inputs use the declared defaults.
 PostProcess reads Emissive Color from the selected root mode. An open packed
 input supplies the default attribute set, whose Emissive Color is black.
 After successful expansion, capture takes one owner stamp per traversed

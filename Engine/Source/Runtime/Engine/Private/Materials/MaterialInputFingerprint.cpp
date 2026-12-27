@@ -46,7 +46,7 @@ namespace Durin::MaterialBuildPrivate
 				if (Type >= EMaterialProgramValueType::Float4) Value(V.W);
 			}
 
-			auto Node(const MIR::FValue& Node) -> void
+			auto Node(const MIR::FValue& Node, std::span<const uint32> Slots = {}) -> void
 			{
 				Value(Node.GetKind());
 				Value(Node.ResultType);
@@ -55,7 +55,7 @@ namespace Durin::MaterialBuildPrivate
 					if constexpr (requires { V.Op; }) Value(V.Op);
 					if constexpr (std::is_enum_v<T>) Value(V);
 					else if constexpr (std::same_as<T, MIR::FConstant>) Literal(V.Literal, Node.ResultType);
-					else if constexpr (std::same_as<T, MIR::FParameter>) String(V.Name, FName::StringBufferSize);
+					else if constexpr (std::same_as<T, MIR::FParameter>) String(V.GetName(), FName::StringBufferSize);
 					else if constexpr (std::same_as<T, MIR::FShaderFunctionCall>) String(V.GetIdentity());
 					else if constexpr (std::same_as<T, MIR::FCustomDataRead>) Value(V.Index);
 					else if constexpr (std::same_as<T, MIR::FTextureRead>) Value(V.Mode);
@@ -70,21 +70,21 @@ namespace Durin::MaterialBuildPrivate
 					else static_assert(std::same_as<T, MIR::FOperator> || std::same_as<T, MIR::FVertexInterpolator>
 						|| std::same_as<T, std::monostate>);
 				});
-				Sequence(Node.GetUses(), MaterialProgramMaxNodeInputCount, [&](auto V) { Value(V); });
+				Sequence(Node.GetUses(), MaterialProgramMaxNodeInputCount, [&](auto V) { Value(Slots.empty() ? V : Slots[V]); });
 			}
 
-			auto Surface(const MIR::FModule::FAttributeRoot& Input) -> void
+			auto Surface(const MIR::FModule::FAttributeRoot& Input, std::span<const uint32> Slots = {}) -> void
 			{
 				Value(Input.AttributeID);
 				Value(Input.Type);
 				Value(Input.LegalStages);
 				Value(Input.bExpression);
-				if (Input.bExpression) Value(Input.ExpressionIndex);
+				if (Input.bExpression) Value(Slots.empty() ? Input.ExpressionIndex : Slots[Input.ExpressionIndex]);
 				else Literal(Input.Literal, Input.Type);
 			}
 			auto IR(const MIR::FModule& IR) -> void
 			{
-				Value(IR.Version); Value(IR.Domain); Sequence(IR.GetValues().View(), MaterialFunctionMaxExpandedNodes, [&](auto& V) { Node(V); });
+				Value(IR.Domain); Sequence(IR.GetValues().View(), MaterialFunctionMaxExpandedNodes, [&](auto& V) { Node(V); });
 				Sequence(IR.GetAttributeRoots(), UINT32_MAX, [&](auto& Input) { Surface(Input); });
 				Sequence(IR.GetCustomOutputRoots(), UINT32_MAX, [&](auto& Input) { Surface(Input); });
 			}
@@ -112,13 +112,24 @@ namespace Durin::MaterialBuildPrivate
 		return Hash.Finalize().HashLow;
 	}
 
-	auto HashSelectedMaterial(const MIR::FModule& Module, FXxHash128 Configuration) -> FXxHash128
+	auto HashSelectedMaterial(const MIR::FModule& Module, const FLinkedMaterialEvaluation& Evaluation, FXxHash128 Configuration) -> FXxHash128
 	{
 		FXxHash128Builder Hash;
 		UpdateCanonicalHashString(Hash, "Durin.SelectedMaterial");
 		UpdateCanonicalHash(Hash, Configuration);
 		FInputFingerprint Fingerprint{Hash};
-		Fingerprint.IR(Module);
+		Fingerprint.Value(Module.Domain);
+		// Local positions encode sharing without hashing capture indices or walking children again.
+		std::vector<uint32> Slots(Module.GetValues().size());
+		for (uint32 I = 0; I < Evaluation.LiveNodes.size(); ++I) Slots[Evaluation.LiveNodes[I]] = I;
+		Fingerprint.Sequence(Evaluation.LiveNodes, MaterialFunctionMaxExpandedNodes,
+			[&](uint32 I) { Fingerprint.Node(Module.GetValues()[I], Slots); });
+		for (const auto& [Variant, Entry] : Evaluation.Entries)
+		{
+			Fingerprint.Sequence(Entry.Nodes, MaterialFunctionMaxExpandedNodes, [&](uint32 I) { Fingerprint.Value(Slots[I]); });
+			for (const auto* Group : {&Entry.AttributeRoots, &Entry.CustomOutputRoots})
+				Fingerprint.Sequence(*Group, UINT32_MAX, [&](const auto& Root) { Fingerprint.Surface(Root, Slots); });
+		}
 		check(Fingerprint.Good);
 		return Hash.Finalize();
 	}

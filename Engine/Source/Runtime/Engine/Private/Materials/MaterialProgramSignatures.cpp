@@ -292,22 +292,18 @@ namespace Durin
 	}
 
 	auto MaterialBuildPrivate::ValidateInstruction(const MIR::FValue& Node, const FMaterialProgramNodeSignature& Signature,
-		const MIR::FValueList& Nodes, std::span<const uint32> PreviousDepths, uint32& Depth)
+		const MIR::FValueList& Nodes)
 		-> std::expected<EMaterialEvaluationStage, std::string>
 	{
 		std::array<FMaterialValueSemantics, MaterialProgramMaxNodeInputCount> Inputs;
-		Depth = 1;
 		for (uint32 Slot = 0; Slot < Node.GetUses().size(); ++Slot)
 		{
 			const auto Index = Node.GetUses()[Slot];
-			if (Index >= PreviousDepths.size()) return std::unexpected("Material IR inputs must refer to an earlier expression.");
 			const auto& Input = Nodes[Index];
 			if (!std::ranges::contains(Signature.Inputs[Slot], Input.ResultType))
 				return std::unexpected("Expression input has an incompatible type.");
-			Depth = std::max(Depth, PreviousDepths[Index] + 1);
 			Inputs[Slot] = Input.GetSemantics();
 		}
-		if (Depth > MaterialProgramMaxDepth) return std::unexpected("Expression Build exceeds the IR depth bound.");
 		if (const auto* Constant = Node.As<MIR::FConstant>())
 		{
 			const auto& V = Constant->Literal;

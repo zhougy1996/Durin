@@ -2,7 +2,6 @@
 
 #include "CoreMinimal.h"
 #include "Materials/MaterialIR.h"
-#include "Misc/StringHelper.h"
 
 namespace Durin::MIR
 {
@@ -92,13 +91,13 @@ namespace Durin::MIR
 		static auto Replace(FModule& Module, size_t Index, FPendingValue Value) -> void
 		{
 			check(Value);
-			Module.Values.Storage.at(Index) = std::move(Value);
+			Module.Values.Edit().at(Index) = std::move(Value);
 		}
 
 		static auto Append(FModule& Module, FPendingValue Value) -> uint32
 		{
 			check(Value);
-			auto& Values = Module.Values.Storage;
+			auto& Values = Module.Values.Edit();
 			const auto Index = static_cast<uint32>(Values.size());
 			Values.push_back(std::move(Value));
 			return Index;
@@ -154,8 +153,6 @@ namespace Durin::MIR
 					if (Type < EMaterialProgramValueType::Float2) V.Literal.Y = 0;
 					return std::make_unique<TLeaf<T>>(V, Result);
 				}
-				if constexpr (std::same_as<T, FParameter>)
-					return std::make_unique<TLeaf<T>>(FParameter{Data.Op, StringUtils::FoldAscii(Data.Name)}, Result);
 				return std::make_unique<TLeaf<T>>(Data, Result);
 			}
 		});

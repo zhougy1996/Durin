@@ -76,7 +76,8 @@ namespace Durin
 		class FGraphBuilderImpl;
 
 		// The graph builder owns this interface and the current expression identity.
-		// Register every output during Build; never retain the emitter beyond that call.
+		// Register every output during Build. Numeric handles identify build occurrences,
+		// not module indices. Resolve them with GetValue only during this build.
 		class FEmitter
 		{
 		public:

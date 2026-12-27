@@ -403,6 +403,17 @@ TEST(FMaterialCookTests, StaticSwitchAndTextureOverridesCookWithTheirDependencie
 	ASSERT_TRUE(Instance->SetPropertyOverrides({}));
 	ASSERT_TRUE(Instance->SetStaticBoolOverrideByInfo({.Name = "SampleTint"}, true));
 	ASSERT_TRUE(SavePackage(Instance->GetPackage()));
+	{
+		const auto Preview = Instance->RequestPreviewProgramCompile(EMaterialQualityLevel::High, ERHIFeatureLevel::ES3_1);
+		ASSERT_TRUE(Preview);
+		Preview->FinishCompilation();
+		const auto Map = Preview->GetGameThreadShaderMap();
+		ASSERT_TRUE(Map);
+		EXPECT_EQ(TextureInstance->GetGameThreadShaderMap(ERHIFeatureLevel::ES3_1, EMaterialQualityLevel::High), Map);
+		DTexture* Effective = nullptr;
+		ASSERT_TRUE(TextureInstance->GetTextureParameterValue(Tint.Name, Effective));
+		EXPECT_EQ(Effective, Blue);
+	}
 	ASSERT_TRUE(RefreshAssetRegistry(EAssetRegistryScanMode::FullValidation));
 	ASSERT_TRUE(FCookCoordinator().Run(Request, Result)) << FormatCookRunError(Result);
 	ASSERT_EQ(Result.Packages.size(), 6u);

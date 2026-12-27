@@ -2,12 +2,16 @@
 
 Summary: Evolve authored materials through compiled layouts, reusable graphs and instances to extensible material attributes and explicit execution contracts.
 
-Last reviewed: 2026-12-06
+Last reviewed: 2026-12-27
 
 Status: Active
 Completed:
 
 ## Current Status
+
+The [MIR architecture plan](../Plans/MaterialIRValueArchitectureAndCompilationIdentity.md)
+replaced whole-graph normalization with typed value emission and per-entry
+analysis. Selected program identity preserves declared operand order.
 
 Material Cook supports base materials and static-switch constant instances.
 Win64 Game qualification checks shader map identity, stage bytecode and Vulkan
@@ -40,7 +44,7 @@ contracts remain authoritative until implementation lands.
 
 The [Material Async Derived Data Build plan](../Plans/Archive/2026-10/MaterialAsyncDerivedDataBuild.md)
 implements detached cached translation, asynchronous ShaderBuild subscriptions and
-staged material assembly. GameThread captures authored graphs; normalization and
+staged material assembly. GameThread captures authored graphs. Entry analysis and
 cache waits now progress through detached continuations. Its acceptance evidence
 and completion status remain owned by that plan.
 
@@ -162,7 +166,7 @@ identities, and runtime consumers use matching code, layout and resource data.
   authoring and migration away from fixed role bindings, followed by reusable
   material functions with explicit inputs and outputs.
 - Material-program schema, typed expression graph, surface outputs, parameters,
-  deterministic validation, and normalized compiler IR.
+  deterministic validation, and typed compiler IR.
 - Generated shader source or modules, dependency-derived shader-map identity,
   pass/permutation integration, diagnostics, persistence, cooking, and reload.
 - Command-driven material graph operations, a human canvas and structured
@@ -197,7 +201,7 @@ identities, and runtime consumers use matching code, layout and resource data.
   migrates before compilation. Current correctness establishes the retained
   acceptance scope; historical baseline comparison was cancelled by the user.
 - Authored graph data belongs to Engine material assets. Engine owns validation,
-  normalization, material-specific IR and layout policy; RenderCore owns generic
+  entry analysis, material-specific IR and layout policy; RenderCore owns generic
   shader contracts and resource primitives; ShaderBuild owns live Slang
   compilation, dependency manifests and shader-artifact DDC;
   Renderer owns pass integration and fallback selection; MaterialEditor owns
@@ -212,20 +216,19 @@ identities, and runtime consumers use matching code, layout and resource data.
   UI-independent graph inspection and command surface. Screen-coordinate input
   is never the authority for graph mutation or verification.
 - Node presentation is authored package state but remains separate from graph
-  semantics and is excluded from normalized IR, compiler identity, compile
+  semantics and is excluded from MIR, compiler identity, compile
   snapshots, derived data, and cooked payloads.
 - Parameter GUIDs remain persistent identity. Display names and graph-node IDs
   do not replace parameter identity in instances, serialization, dependency
   keys, or render publication.
-- Compiler identity includes normalized program IR, reachable dependencies,
+- Compiler identity includes live program values, reachable dependencies,
   static material properties, compiler environment, and the exact requested
   shader/pass contract. Dynamic values never enter shader-map or PSO keys.
 - Workers operate on immutable, value-owned snapshots. They do not resolve or
   mutate `DObject` state. Game-thread publication and render-thread resource
   replacement retain the existing ownership boundaries.
-- A failed edit or compile never publishes a partial representation. The last
-  valid compiled result remains active when available; otherwise the existing
-  ErrorMaterial is the terminal fallback, with asset-qualified diagnostics.
+- Shader-affecting edits invalidate the installed program. Failed compilation
+  leaves diagnostics and fallback until the next successful publication.
 - Authored material data remains package state; rebuildable compiler artifacts
   remain derived data or cooked payloads. A plan must lock the exact boundary
   before adding persistent cache or cook formats.
@@ -359,8 +362,8 @@ program into a human canvas and structured automation workflow.
 | Area | Required evidence |
 | --- | --- |
 | Asset/schema | Deterministic round trip, bounded counts/depth, stable IDs, malformed/cyclic/type-invalid rejection, dependency enumeration, duplication, and strict compatibility behavior |
-| Compiler/IR | Schedule-independent normalization, stable keys, source/IR determinism, compiler/reflection failure diagnostics, dependency invalidation, and no reflected-object access outside the owning thread |
-| Renderer | Exact layout/binding validation, pending last-known-good and failed ErrorMaterial fallback, StaticMesh/SplineMesh parity, forward/GBuffer/shadow coverage, reload, and device recovery |
+| Compiler/IR | Stable selected keys, deterministic stage source for identical inputs, compiler/reflection failure diagnostics, dependency invalidation, and no reflected-object access outside the owning thread |
+| Renderer | Exact layout/binding validation, pending and failed material fallback, StaticMesh/SplineMesh parity, forward/GBuffer/shadow coverage, reload, and device recovery |
 | Async lifecycle | Coalescing, supersession, cancellation, stale-result rejection, bounded queues/storage, GameThread publication, module unload, and engine shutdown |
 | Cook/runtime | Warm and miss paths, artifact corruption recovery, cooked load without authored-only state, deterministic missing-artifact policy, and package dependency correctness |
 | Editor | Graph operations, Undo/Redo, save/reload, multi-document preview, diagnostic navigation, asset move/delete, and failure recovery |
@@ -379,15 +382,14 @@ targets, fixtures, profiles, budgets, and final evidence.
   shaders. M5 exits only through the shared surface contract; any ABI extension
   requires one versioned transition and the complete geometry/pass matrix.
 - **Identity ambiguity:** graph edits, includes, static properties, and compiler
-  environment can otherwise reuse stale artifacts. Normalized IR and complete
+  environment can otherwise reuse stale artifacts. Live program identity and complete
   dependency fingerprints are gates before cache persistence.
 - **Editor/runtime ownership leaks:** graph nodes or `DObject` pointers must not
   cross to Worker or rendering threads. Compilation inputs are immutable owned
   snapshots and publication returns through explicit owner-thread seams.
 - **Failure flicker or data loss:** async work can supersede a valid material.
-  Preserve last-known-good state while compiling, retire failed generations to
-  ErrorMaterial, separate authored dirty state from compiled readiness, and reject
-  stale generations before publication.
+  Retire invalidated programs, separate authored dirty state from compiled
+  readiness, and reject stale generations before publication.
 - **Semantic qualifier drift:** stage/space rules can diverge between root graphs,
   functions, the editor, and generated shaders. M12 must keep one detached value
   contract and one checker, with exact pass reflection and source diagnostics.

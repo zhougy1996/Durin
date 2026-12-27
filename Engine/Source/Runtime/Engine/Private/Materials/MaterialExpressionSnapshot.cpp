@@ -80,7 +80,9 @@ namespace Durin
 					.AttributeID = Definition.AttributeID});
 				break;
 			}
-			Root.bExpression = true; Root.ExpressionIndex = Index;
+			Root.ExpressionIndex = BindRoot(Index);
+			if (Root.ExpressionIndex == InvalidIndex) break;
+			Root.bExpression = true;
 		}
 		return Finish({});
 	}
@@ -599,7 +601,7 @@ namespace Durin
 			Visited[Index] = true;
 			const auto& Node = Snapshot.IR.GetValues()[Index];
 			if (const auto* Parameter = Node.As<MIR::FParameter>())
-				Result->ParameterNames.emplace(Parameter->Name);
+				Result->ParameterNames.emplace(Parameter->GetName());
 			Pending.insert(Pending.end(), Node.GetUses().begin(), Node.GetUses().end());
 		}
 		ParameterReachabilityProgram.reset();

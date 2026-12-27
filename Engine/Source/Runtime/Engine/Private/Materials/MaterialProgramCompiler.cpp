@@ -1,5 +1,4 @@
 #include "MaterialInputFingerprint.h"
-#include "MaterialIRBuilder.h"
 #include "Shader/ShaderData.h"
 #include "Shader/MaterialShader.h"
 #include "VertexFactory.h"
@@ -33,7 +32,7 @@ namespace Durin
 		static const uint64 Version = [] {
 			FBinaryWriter Writer;
 			Writer.WriteString("Durin.Engine.MaterialProgram");
-			Writer.WriteU32(MaterialBuildPrivate::NormalizationAlgorithmRevision);
+			Writer.WriteU32(MaterialBuildPrivate::MaterialCompilerRevision);
 			Writer.WriteU32(MaterialBuildPrivate::GeneratorAlgorithmRevision);
 			Writer.WriteU32(GLM_VERSION_MAJOR);
 			Writer.WriteU32(GLM_VERSION_MINOR);
@@ -136,8 +135,6 @@ namespace Durin
 		else for (const auto& D : GetMaterialShaderEntries()) AddEntry(D);
 		return {ExtraRoots.begin(), ExtraRoots.end()};
 	}
-
-	static auto ValidateMaterialCompilerEnvironment(const MIR::FGraphSnapshot& Input, const FMaterialCompilerEnvironment& Environment) -> std::string;
 
 	// Only permutation inputs belong here. File hashes are specific to a compilation.
 	using FLayoutKey = std::tuple<FMaterialStaticProperties, FShaderTargetIdentity, ERHIFeatureLevel,
@@ -275,27 +272,15 @@ namespace Durin
 
 	auto ValidateMaterialCompileRequest(const MIR::FGraphSnapshot& Input, const FMaterialCompilerEnvironment& Environment) -> std::string
 	{
-		if (auto Error = ValidateMaterialCompilerEnvironment(Input, Environment); !Error.empty()) return Error;
-		if (Environment.BuilderVersion != GetMaterialBuildVersion() || Environment.AdapterVersion != GetMaterialCompileAdapterVersion())
-			return "Material compiler environment identity, target, pass contract, or dependency bounds are invalid.";
-		return {};
-	}
-
-	static auto ValidateMaterialCompilerEnvironment(const MIR::FGraphSnapshot& Input, const FMaterialCompilerEnvironment& Environment) -> std::string
-	{
-		const auto StaticPropertiesError = ValidateMaterialStaticProperties(
-			Input.StaticProperties);
-		if (!StaticPropertiesError)
-		{
-			return StaticPropertiesError.error();
-		}
+		if (const auto Valid = ValidateMaterialConfiguration(Input.IR.Domain, Input.StaticProperties); !Valid)
+			return Valid.error();
 		if (Environment.CompilerIdentity.empty()
-			|| Environment.BuilderVersion == 0
-			|| Environment.AdapterVersion == 0
+			|| Environment.BuilderVersion != GetMaterialBuildVersion()
+			|| Environment.AdapterVersion != GetMaterialCompileAdapterVersion()
 			|| GetMaterialTargetLabel(Environment.Target).empty()
 			|| Environment.CompilerIdentity.size()
 				> MaterialProgramMaxStringBytes
-			|| Environment.PassContractVersion == 0
+			|| Environment.PassContractVersion != MaterialPassContractVersion
 			|| Environment.Dependencies.size() > 64)
 		{
 			return "Material compiler environment identity, target, pass contract, or dependency bounds are invalid.";
@@ -344,98 +329,9 @@ namespace Durin
 		return {};
 	}
 
-	namespace MIR { static auto NormalizeSelectedGraph(const FGraphSnapshot& Input, const FMaterialGraphRoots& Roots) -> FNormalizationResult; }
-
-	auto MIR::NormalizeSelectedGraph(const FGraphSnapshot& Input, const FMaterialGraphRoots& Roots) -> FNormalizationResult
-	{
-		FNormalizationResult Result;
-		auto Validation = MIR::Validate(Input.IR, Input.Parameters);
-		if (!Validation) { Result.Diagnostics = std::move(Validation.Diagnostics); return Result; }
-		const auto& Nodes = Input.IR.GetValues();
-		const auto Count = Nodes.size();
-		constexpr uint32 InvalidIndex = 0xffffffffu;
-		std::vector<uint32> Indices(Count, InvalidIndex);
-		MIR::FModule IR;
-		IR.Domain = Input.IR.Domain;
-		FModuleBuilder::Attributes(IR) = Input.IR.GetAttributeRoots();
-		for (const auto& Family : Roots.RequiredCustomOutputs)
-			for (const auto& Slot : Family.Outputs)
-			{
-				const auto& Sources = Input.IR.GetCustomOutputRoots();
-				const auto Source = std::ranges::find(Sources, Slot.Id, &MIR::FModule::FAttributeRoot::AttributeID);
-				if (Source != Sources.end()) FModuleBuilder::CustomOutputs(IR).push_back(*Source);
-				else FModuleBuilder::CustomOutputs(IR).push_back({.AttributeID = Slot.Id, .Type = Slot.Semantics.Type,
-					.LegalStages = Slot.Semantics.Stages, .Literal = Slot.DefaultValue});
-			}
-		std::unordered_multimap<uint64, uint32> PureValues;
-		std::function<uint32(uint32)> Emit = [&](uint32 Index) -> uint32 {
-			if (Indices[Index] != InvalidIndex) return Indices[Index];
-			const auto& Original = Nodes[Index];
-			std::array<uint32, MaterialProgramMaxNodeInputCount> Remapped;
-			std::ranges::transform(Original.GetUses(), Remapped.begin(), Emit);
-			const auto Uses = std::span(Remapped).first(Original.GetUses().size());
-			auto Pending = MIR::MakeValue(Original.GetOperation(), Original.ResultType, Uses, Original.LegalStages);
-			const auto& Node = *Pending;
-			const auto NewIndex = static_cast<uint32>(IR.GetValues().size());
-			if (MIR::MatchesAny(Node.GetOperation(), MIR::FConstant{}, MIR::EParameter::Parameter, MIR::FSwizzle{})
-				|| (Node.As<MIR::FShaderFunctionCall>() != nullptr)
-				|| (Node.As<MIR::FOperator>() != nullptr)
-				|| (Node.As<MIR::EComposite>() != nullptr))
-			{
-				const auto Key = MaterialBuildPrivate::HashMaterialNode(Node);
-				const auto [Begin, End] = PureValues.equal_range(Key);
-				for (auto It = Begin; It != End; ++It)
-					if (IR.GetValues()[It->second] == Node) return Indices[Index] = It->second;
-				PureValues.emplace(Key, NewIndex);
-			}
-			FModuleBuilder::Append(IR, std::move(Pending));
-			Indices[Index] = NewIndex;
-			return NewIndex;
-		};
-		for (auto& Root : FModuleBuilder::Attributes(IR))
-			if (const auto* Definition = FMaterialAttributeDefinitionMap::Find(Root.AttributeID);
-				Definition && !Roots.Attributes.contains(Root.AttributeID))
-			{
-				Root.bExpression = false;
-				Root.Literal = Definition->DefaultValue;
-			}
-
-		for (auto* RootGroup : {&FModuleBuilder::Attributes(IR), &FModuleBuilder::CustomOutputs(IR)})
-		{
-			std::ranges::sort(*RootGroup, {}, &MIR::FModule::FAttributeRoot::AttributeID);
-			for (auto& Root : *RootGroup)
-			{
-				if (Root.bExpression) { Root.ExpressionIndex = Emit(Root.ExpressionIndex); Root.Literal = {}; }
-				else
-				{
-					Root.ExpressionIndex = 0;
-					const std::array Components{&Root.Literal.X, &Root.Literal.Y, &Root.Literal.Z, &Root.Literal.W};
-					for (uint32 Index = static_cast<uint32>(Root.Type) + 1; Index < 4; ++Index) *Components[Index] = 0.f;
-				}
-			}
-		}
-
-		if (const auto Domain = ValidateMaterialEvaluationDomain(IR); !Domain)
-		{
-			Result.Diagnostics.push_back({.Message = Domain.error()});
-			return Result;
-		}
-		Result.IR = std::move(IR);
-		Result.bSucceeded = true;
-		return Result;
-	}
-
-	auto MIR::Normalize(const FCompilerInput& Input) -> FNormalizationResult
-	{
-		if (const auto Valid = ValidateMaterialConfiguration(Input.IR.Domain, Input.StaticProperties); !Valid)
-			return {.Diagnostics = {{.Message = Valid.error()}}};
-		const auto Selection = AcquireMaterialShaderMapLayout(Input.StaticProperties, Input.Environment, Input.IR.Domain);
-		return NormalizeSelectedGraph(Input, Selection->GraphRoots);
-	}
-
 	auto PrepareMaterialProgram(const MIR::FCompilerInput& Input) -> FMaterialProgramPreparationResult
 	{
-		if (auto Error = ValidateMaterialCompilerEnvironment(Input, Input.Environment); !Error.empty())
+		if (auto Error = ValidateMaterialCompileRequest(Input, Input.Environment); !Error.empty())
 			return {.Diagnostics = {{.Message = std::move(Error)}}};
 		const auto Layout = AcquireMaterialShaderMapLayout(Input.StaticProperties, Input.Environment, Input.IR.Domain);
 		auto Environment = Input.Environment;
@@ -443,18 +339,11 @@ namespace Durin
 		return PrepareMaterialProgram(Input, Environment, *Layout, nullptr);
 	}
 
-	static auto NormalizeMaterialProgram(const MIR::FGraphSnapshot& Input, const FMaterialCompilerEnvironment& Environment,
-		const FMaterialShaderMapLayout& Selection) -> FMaterialProgramPreparationResult
+	static auto AnalyzeMaterialProgram(const MIR::FGraphSnapshot& Input, const FMaterialCompilerEnvironment& Environment,
+		const FMaterialShaderMapLayout& Selection, FXxHash128 InputIdentity) -> FMaterialProgramPreparationResult
 	{
 		FMaterialProgramPreparationResult Result;
-		if (const auto Valid = ValidateMaterialConfiguration(Input.IR.Domain, Input.StaticProperties); !Valid)
-			return {.Diagnostics = {{.Message = Valid.error()}}};
 		if (Input.Collections.size() > MaterialParameterCollectionMaxPerMaterial)
-		{
-			Result.Diagnostics.push_back({.Message = "IR parameter declaration count exceeds its bound."});
-			return Result;
-		}
-		if (Input.Collections.size() + 5 > Environment.ResourceLimits.UniformBuffers)
 		{
 			Result.Diagnostics.push_back({.Message = "IR parameter declaration count exceeds its bound."});
 			return Result;
@@ -470,30 +359,31 @@ namespace Durin
 				Result.Diagnostics.push_back({.Message = "IR parameter declaration is invalid or duplicated."});
 				return Result;
 			}
-		auto Graph = MIR::NormalizeSelectedGraph(Input, Selection.GraphRoots);
-		if (!Graph) return {.Diagnostics = std::move(Graph.Diagnostics)};
-		auto& IR = Graph.IR;
-		for (const auto& Node : IR.GetValues().View())
-			if (MIR::Matches(Node.GetOperation(), MIR::EParameter::Parameter) || MIR::Matches(Node.GetOperation(), MIR::EParameter::TextureParameter))
+		auto Validation = MIR::Validate(Input.IR, Input.Parameters);
+		if (!Validation) return {.Diagnostics = std::move(Validation.Diagnostics)};
+		auto Evaluation = AnalyzeMaterialEvaluation(Input.IR, &Selection);
+		if (!Evaluation) return {.Diagnostics = {{.Message = Evaluation.error()}}};
+		for (const auto Index : Evaluation->LiveNodes)
+		{
+			const auto& Node = Input.IR.GetValues()[Index];
+			if (const auto* Binding = Node.As<MIR::FParameter>())
 			{
-				const auto Parameter = std::ranges::find(Input.Parameters, FMaterialFieldKey(Node.Get<MIR::FParameter>().Name), &FMaterialCompilerParameterDeclaration::Id);
-				if (!std::ranges::contains(Result.ActiveParameters, Parameter->Id, &FMaterialCompilerParameterDeclaration::Id))
-					Result.ActiveParameters.push_back(*Parameter);
+				const auto& Id = Binding->GetId();
+				if (!std::ranges::contains(Result.ActiveParameters, Id, &FMaterialCompilerParameterDeclaration::Id))
+					Result.ActiveParameters.push_back(*std::ranges::find(Input.Parameters, Id, &FMaterialCompilerParameterDeclaration::Id));
 			}
-		for (const auto& Node : IR.GetValues().View())
-			if (MIR::Matches(Node.GetOperation(), MIR::FCollectionParameter{}))
+			else if (const auto* Reference = Node.As<MIR::FCollectionParameter>())
 			{
-				const auto Reference = Node.Get<Durin::MIR::FCollectionParameter>();
 				const auto Collection = std::ranges::find(Input.Collections,
-					Reference.CollectionId, &FMaterialParameterCollectionLayout::CollectionId);
-				if (!Reference.CollectionId.IsValid() || !Reference.ParameterId.IsValid()
+					Reference->CollectionId, &FMaterialParameterCollectionLayout::CollectionId);
+				if (!Reference->CollectionId.IsValid() || !Reference->ParameterId.IsValid()
 					|| Collection == Input.Collections.end())
 				{
 					Result.Diagnostics.push_back({.Message = "Material IR parameter is missing or has an incompatible binding type."});
 					return Result;
 				}
 				const auto Field = std::ranges::find(Collection->UniformLayout.Fields,
-					Reference.ParameterId, &FMaterialRenderField::ParameterId);
+					Reference->ParameterId, &FMaterialRenderField::ParameterId);
 				const auto Expected = static_cast<EMaterialRenderValueType>(
 					Node.ResultType == EMaterialProgramValueType::Float ? EMaterialRenderValueType::Scalar
 					: Node.ResultType == EMaterialProgramValueType::Float2 ? EMaterialRenderValueType::Vector2
@@ -507,9 +397,12 @@ namespace Durin
 					return Result;
 				}
 				if (!std::ranges::contains(Result.ActiveCollections,
-					Reference.CollectionId, &FMaterialParameterCollectionLayout::CollectionId))
+					Reference->CollectionId, &FMaterialParameterCollectionLayout::CollectionId))
 					Result.ActiveCollections.push_back(*Collection);
 			}
+		}
+		if (Result.ActiveCollections.size() + 5 > Environment.ResourceLimits.UniformBuffers)
+			return {.Diagnostics = {{.Message = "Active material collections exceed the uniform buffer bound."}}};
 		std::ranges::sort(Result.ActiveParameters, {}, &FMaterialCompilerParameterDeclaration::Id);
 		std::ranges::sort(Result.ActiveCollections, {}, &FMaterialParameterCollectionLayout::CollectionId);
 		auto Layout = CompileMaterialLayout(Result.ActiveParameters, Environment.ResourceLimits);
@@ -519,10 +412,10 @@ namespace Durin
 			return Result;
 		}
 		Result.Layout = std::move(Layout.Layout);
-		Result.ConfigurationIdentity = BuildMaterialConfigurationIdentity(Environment,
-			Result.ActiveCollections, Result.Layout, Selection);
-		Result.MaterialIdentity = MaterialBuildPrivate::HashSelectedMaterial(IR, Result.ConfigurationIdentity);
-		Result.IR = std::move(IR);
+		const auto Configuration = BuildMaterialConfigurationIdentity(Environment, Result.ActiveCollections, Result.Layout, Selection);
+		Result.MaterialIdentity = MaterialBuildPrivate::HashSelectedMaterial(Input.IR, *Evaluation, Configuration);
+		Result.TranslationData = std::make_shared<const FMaterialProgramTranslationData>(
+			FMaterialProgramTranslationData{Input.IR, std::move(*Evaluation), InputIdentity, Configuration});
 		Result.bSucceeded = true;
 		return Result;
 	}
@@ -703,12 +596,13 @@ namespace Durin
 
 	auto PrepareMaterialProgram(const MIR::FGraphSnapshot& Input, const FMaterialCompilerEnvironment& Environment,
 		const FMaterialShaderMapLayout& Selection, std::vector<FMaterialCompiledShader>* Stages,
-		const FMaterialShaderMap* Reusable, FMaterialShaderMapId AdmittedId) -> FMaterialProgramPreparationResult
+		const FMaterialShaderMap* Reusable, FMaterialShaderMapId AdmittedId, FXxHash128 InputIdentity) -> FMaterialProgramPreparationResult
 	{
 		FMaterialProgramPreparationResult Result;
 		if (Reusable)
 		{
 			const auto& Uniforms = Reusable->GetUniformExpressionSet();
+			Result.TranslationData = Reusable->TranslationData;
 			Result.MaterialIdentity = Reusable->MaterialIdentity;
 			Result.Layout = Uniforms.Layout;
 			Result.ActiveParameters = Uniforms.ActiveParameters;
@@ -716,7 +610,7 @@ namespace Durin
 		}
 		else
 		{
-			Result = NormalizeMaterialProgram(Input, Environment, Selection);
+			Result = AnalyzeMaterialProgram(Input, Environment, Selection, InputIdentity);
 			if (!Result) return Result;
 		}
 		Result.Identity = ResolveMaterialShaderMapIdentity(Environment, Result.MaterialIdentity, Selection, Stages, AdmittedId);

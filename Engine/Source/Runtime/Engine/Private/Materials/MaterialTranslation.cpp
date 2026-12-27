@@ -25,18 +25,12 @@ namespace Durin::MaterialBuildPrivate
 		Product.CompilerIdentity = Environment.CompilerIdentity;
 		Product.Target = Environment.Target;
 		Product.PassContractVersion = Environment.PassContractVersion;
-		auto Prepared = PrepareMaterialProgram(Input, Environment, *Product.Selection, &Product.CompiledShaders, Reusable, AdmittedId);
+		auto Prepared = PrepareMaterialProgram(Input, Environment, *Product.Selection, &Product.CompiledShaders, Reusable, AdmittedId, InputIdentity);
 		if (Prepared)
 		{
 			Product.Identity = Prepared.Identity;
 			Product.MaterialIdentity = Prepared.MaterialIdentity;
-			if (Reusable) Product.TranslationData = Reusable->TranslationData;
-			else
-			{
-				auto Evaluation = LinkMaterialEvaluation(Prepared.IR, Prepared.Layout, Product.Selection.get());
-				Product.TranslationData = std::make_shared<const FMaterialProgramTranslationData>(
-					FMaterialProgramTranslationData{std::move(Prepared.IR), std::move(Evaluation), InputIdentity, Prepared.ConfigurationIdentity});
-			}
+			Product.TranslationData = std::move(Prepared.TranslationData);
 			static_cast<FMaterialCompilationOutput&>(Product) = BuildMaterialCompilationOutput(Prepared.Layout,
 				Prepared.ActiveParameters, Prepared.ActiveCollections, Input.StaticProperties, Environment,
 				Product.TranslationData->Evaluation, *Product.Selection);
