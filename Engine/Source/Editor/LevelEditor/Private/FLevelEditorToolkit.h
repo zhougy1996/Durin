@@ -35,7 +35,6 @@ namespace Durin::LevelEditor
 	class FEditorAssetMoveCoordinator;
 	class FSceneViewportPanel;
 	class FRenderingDiagnosticsPanel;
-	class FSceneImportDialog;
 	class FDetailsPanel;
 	class FMonaDetails;
 	class FMonaWorldOutliner;
@@ -104,15 +103,14 @@ namespace Durin::LevelEditor
 	private:
 		friend class ::Durin::FLevelEditorModule;
 
-		enum class ELevelOperation { OpenLevel, CloseLevel, OpenProject, SaveAs };
-		enum class ELevelRequestPhase { Preparing, ConfirmUnsaved, EnterSavePath };
+		enum class ELevelOperation { OpenLevel, CloseLevel, SaveAs };
 		struct FPendingLevelRequest
 		{
 			ELevelOperation Operation;
 			FObjectKey SourceLevel;
 			std::string TargetPath;
 			std::vector<TWeakObjectPtr<DPackage>> OtherDirtyMaps;
-			ELevelRequestPhase Phase = ELevelRequestPhase::Preparing;
+			std::shared_ptr<FLevelSaveDialog> Dialog;
 		};
 
 		auto InitializeContext() -> void;
@@ -123,20 +121,17 @@ namespace Durin::LevelEditor
 		auto ActivateCurrentLevel() -> void;
 		auto PrepareLevelViewForClose() -> bool;
 		auto ReleaseLevelView() -> void;
-		auto CreateImportDialogs() -> void;
-		auto RequestSceneImport(std::string_view Directory) -> void;
-		auto DrawSceneImport(bool bAllowAssetMutation) -> void;
-		auto DrawViewportPreferences(std::string& OutError) -> void;
+		auto DescribeViewportPreferences(ISettingsForm& Form) -> void;
 		auto ResetViewportPreferences() -> bool;
-		auto RequestOpenProject(std::string ProjectFile) -> void;
 		auto GetEditorLevel() const -> DLevel*;
 		auto GetCurrentLevelAsset() const -> DWorld*;
 		auto IsCurrentLevelDirty() const -> bool;
 		auto CanEditCurrentLevel() const -> bool;
 		auto SaveCurrentLevel() -> bool;
 		auto CloseCurrentLevel() -> bool;
-		auto DrawSaveDialogs() -> void;
-		auto IsAwaiting(ELevelRequestPhase Phase) const -> bool;
+		auto UpdateSaveDialog() -> void;
+		auto HasPendingOperation() const -> bool;
+		auto GetDialog() const -> std::shared_ptr<FWorkspaceDialog> override;
 		auto BeginTransition(ELevelOperation Operation, std::string Path = {}) -> void;
 		auto EnterUnsavedConfirmation() -> void;
 		auto EnterSaveAs() -> void;
@@ -170,9 +165,7 @@ namespace Durin::LevelEditor
 		FContentBrowserCallbacks ContentBrowserCallbacks;
 		std::function<void()> OpenProjectBrowser;
 		std::optional<FPendingLevelRequest> PendingLevelRequest;
-		FLevelSaveDialogs SaveDialogs;
 		std::unique_ptr<FEditorAssetMoveCoordinator> AssetMoveCoordinator;
-		std::unique_ptr<FSceneImportDialog> SceneImportDialog;
 		std::shared_ptr<FLevelEditorCommands> Commands;
 		std::vector<std::unique_ptr<ILevelEditorPanel>> Panels;
 		// Panel pointers are non-owning aliases into the Panels collection.

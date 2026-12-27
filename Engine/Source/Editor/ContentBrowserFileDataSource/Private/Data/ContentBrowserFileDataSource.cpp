@@ -471,6 +471,7 @@ namespace Durin
 		}
 		if (Selection.empty() || !ObjectTools::Private::ConfirmDelete(nullptr, Paths)) return false;
 		const auto Admitted = [&] {
+			if (!IsActive()) return false;
 			return std::ranges::all_of(Selection, [](const auto& Entry) {
 				const auto& Check = Entry.View.Host->CanMutateContent;
 				return !Check || Check();

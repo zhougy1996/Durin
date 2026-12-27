@@ -152,12 +152,14 @@ namespace Durin::LevelEditor
 		{
 		public:
 			MRenameEntry() : MTextEntry({}, {}) {}
-			FOutlinerRenameTarget Target;
+			FLevelRenameTarget Target;
+			std::string Original;
 			std::function<bool(const std::string&)> Commit;
 
-			auto Start(FOutlinerRenameTarget InTarget, const std::string& Name) -> void
+			auto Start(FLevelRenameTarget InTarget, const std::string& Name) -> void
 			{
 				Target = InTarget;
+				Original = Name;
 				BeginText(Name, true);
 				RequestFocus();
 			}
@@ -255,7 +257,7 @@ namespace Durin::LevelEditor
 
 		auto StartRename(FLevelEditorContext& Context, FOutlinerRowKey Item) -> void
 		{
-			FOutlinerRenameTarget Target{Hierarchy.GetLevelKey(), Item};
+			FLevelRenameTarget Target{Hierarchy.GetLevelKey(), Item};
 			if (auto Name = Target.CurrentName(Context))
 			{
 				RenameTitle->SetText(Target.Title());
@@ -454,7 +456,7 @@ namespace Durin::LevelEditor
 			auto BeginRename = [Weak, &Owner] {
 				auto Self = Weak.lock();
 				if (!Self || !Self->Selection->Current(*Self->Tree, Owner.Context)) return;
-				Self->StartRename(Owner.Context, FOutlinerRenameTarget::Selected(Owner.Context, Self->Selection->GetRowSelection()));
+				Self->StartRename(Owner.Context, FLevelRenameTarget::Selected(Owner.Context, Self->Selection->GetRowSelection()));
 			};
 			Root->TreeCommands->MapAction(Commands.Rename, {BeginRename});
 			Rename = MButton::Create("Rename", BeginRename);
@@ -464,6 +466,7 @@ namespace Durin::LevelEditor
 				if (!Self) return false;
 				auto Set = Owner.Commands.lock();
 				if (!Set) return false;
+				if (Self->Entry->Target.CurrentName(Owner.Context) != Self->Entry->Original) return false;
 				auto Error = Set->CommitRename(Owner.Context, Self->Entry->Target, Name);
 				if (Error.empty()) return true;
 				Self->RenameHint->SetText(std::move(Error));
@@ -583,7 +586,7 @@ namespace Durin::LevelEditor
 			const bool Editable = Commands.CanEditLevel(Context, Level);
 			const auto& Rows = Selection->GetRowSelection();
 			Rename->SetEnabled(Editable && (Context.GetPrimarySelectedActor() || Rows.IsLevelSelected() || Rows.GetSelectedFolder().IsValid()));
-			if (!RenameBox->IsCollapsed() && (!Entry->IsEditingText() || !Entry->Target.CurrentName(Context)))
+			if (!RenameBox->IsCollapsed() && (!Entry->IsEditingText() || Entry->Target.CurrentName(Context) != Entry->Original))
 			{
 				if (Entry->HasFocus()) Tree->RequestFocus();
 				RenameBox->SetCollapsed(true);

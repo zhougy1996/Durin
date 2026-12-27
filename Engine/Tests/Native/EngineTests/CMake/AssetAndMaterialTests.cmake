@@ -414,6 +414,7 @@ durin_add_native_test(AssetEditorFamilyTests
 	PRIVATE_SOURCE_OWNER TextureEditor
 	SOURCES Private/Editor/AssetEditorFamilyTests.cpp
 	INCLUDE_DIRECTORIES ${CMAKE_CURRENT_SOURCE_DIR}/Private
+		${_durin_material_editor_private}
 		${CMAKE_SOURCE_DIR}/Engine/Source/Editor/TextureEditor/Private
 	LIBRARIES NativeShaderTestDependencies Core CoreDObject Engine ApplicationCore RenderCore Renderer MonaCore Mona MonaImGui
 		DurinEd AssetTools AssetForgeBuiltins MaterialEditor TextureEditor StaticMeshEditor MeshBuilder

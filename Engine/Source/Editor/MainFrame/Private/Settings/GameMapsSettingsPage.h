@@ -22,7 +22,9 @@ namespace Durin::MainFrame
 
 	private:
 		auto Reload(bool bReadDisk = true) -> void;
-		auto Draw(std::string& OutError) -> void;
+		auto Describe(ISettingsForm& Form) -> void;
+		auto CanEdit() const -> bool;
+		auto Apply(std::string& Error) -> bool;
 
 		TWeakObjectPtr<DEditorEngine> Editor;
 		TStrongObjectPtr<DGameMapsSettings> Draft;
@@ -30,8 +32,6 @@ namespace Durin::MainFrame
 		FSoftObjectPath SavedDefaultMap;
 		std::string ProjectFile;
 		std::string LoadError;
-		std::array<char, 128> StartupSearch{};
-		std::array<char, 128> DefaultSearch{};
 		FEditorSettingsPageRegistration Registration;
 	};
 }

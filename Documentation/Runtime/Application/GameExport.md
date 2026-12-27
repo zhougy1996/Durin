@@ -109,13 +109,17 @@ DevTool export forwards the same protocol request through the existing worker
 client. Low-level stage/preview commands remain available with reuse-only policy
 and fresh-directory publication.
 
-The Editor File > Export Game action offers configuration, output, optional verify/
-archive, preview, progress and cancel. Save All and Export first settles/saves open
-documents through existing document managers; cancelled prompts, pending operations
-or save failure dispatch no worker. The UI owns a background process client, not a
-second export pipeline. Component lookup defaults beside the Editor executable;
-an explicit absolute DURIN_EXPORT_COMPONENT path can select an installed component.
-Editor shutdown cancels and joins it before session teardown.
+MainFrame opens **File > Export Game** in a native Mona `FEditorToolWindow`.
+The view owns pending confirmation. The MainFrame tick checks edit access and
+pending closes before allowing **Save All and Export**. Documents and dirty
+packages use the same save path as editor exit. A failed save blocks dispatch.
+
+`FExportWindow` owns one background GameExport client across view closes and
+reopens. Preview and export snapshot the options at dispatch. Completion waits
+for the client to validate the terminal event and process exit. Editor shutdown
+cancels and joins the worker before session teardown. Component lookup defaults
+beside the Editor executable. An absolute `DURIN_EXPORT_COMPONENT` path can
+select an installed component.
 
 Core ExecuteControlledProcess reuses structured process launch options and
 owns a Win64 Job Object or macOS process group for each controlled child.

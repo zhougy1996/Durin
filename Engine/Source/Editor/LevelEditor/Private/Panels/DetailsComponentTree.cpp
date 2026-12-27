@@ -1,4 +1,5 @@
 #include "Panels/DetailsComponentTree.h"
+#include "Widgets/EditorRenameDialog.h"
 #include "Panels/DetailsPanelTargeting.h"
 #include "Actors/EditorActorSubsystem.h"
 
@@ -7,6 +8,7 @@
 #include "DObject/Class.h"
 #include "DObject/DObjectGlobals.h"
 #include "Engine/Actor.h"
+#include "Engine/Level.h"
 #include "Editor/EditorEngine.h"
 #include "ILevelEditor.h"
 #include "LevelEditorSelectionSet.h"
@@ -24,14 +26,12 @@ namespace Durin::LevelEditor
 		constexpr const char* ComponentDragPayload = "DURIN_DETAILS_SCENE_COMPONENT";
 	} // namespace
 
-	auto FDetailsComponentTree::ResetRenameState() -> void
+	auto FDetailsComponentTree::ResetExpansion() -> void
 	{
-		RenamingComponent = nullptr;
 		PendingExpandComponent = nullptr;
-		RenameDialog.Cancel();
 	}
 
-	auto FDetailsComponentTree::Draw(ILevelEditor& Editor, AActor* Actor) -> void
+	auto FDetailsComponentTree::Draw(ILevelEditor& Editor, FLevelEditorContext& Context, AActor* Actor) -> void
 	{
 		auto* Selection = Editor.GetMutableSelectionSet();
 		if (!Selection) return;
@@ -75,8 +75,7 @@ namespace Durin::LevelEditor
 		auto BeginRenameComponent = [&](DActorComponent* Component) {
 			if (!Component) return;
 			Selection->SelectComponent(Component);
-			RenamingComponent = Component;
-			RenameDialog.Open(Component->GetName());
+			FEditorRenameDialog::Open(Context, {TObjectKey(Context.GetLevel()), TObjectKey(Actor), TObjectKey(Component)});
 		};
 		auto DuplicateComponent = [&](DActorComponent* Source) {
 			const auto Result = (Editor.GetActorEditor() ? Editor.GetActorEditor()->DuplicateComponent(*Actor, Source, {Editor.IsReadOnly()}) : nullptr);
@@ -253,8 +252,6 @@ namespace Durin::LevelEditor
 			bOpenAddPopup = false;
 			bOpenDeletePopup = false;
 			PendingDeleteComponent = nullptr;
-			RenamingComponent = nullptr;
-			RenameDialog.Cancel();
 		}
 
 		const ImGuiIO& IO = ImGui::GetIO();
@@ -272,11 +269,6 @@ namespace Durin::LevelEditor
 				bOpenDeletePopup = true;
 			}
 		}
-		DActorComponent* RenameTarget = RenamingComponent.Get();
-		const EEditorRenameDialogResult RenameResult = RenameDialog.Draw("Rename Component", RenameTarget ? RenameTarget->GetName() : std::string_view(), [&](std::string_view NewName) -> std::string {
-			return (Editor.GetActorEditor() ? Editor.GetActorEditor()->RenameComponent(*Actor, RenameTarget, FName(NewName), {Editor.IsReadOnly()}) : false) ? std::string{} : "Rename failed.";
-		});
-		if (RenameResult != EEditorRenameDialogResult::None) RenamingComponent = nullptr;
 		if (bOpenAddPopup) ImGui::OpenPopup("Add Component");
 		if (ImGui::BeginPopup("Add Component"))
 		{

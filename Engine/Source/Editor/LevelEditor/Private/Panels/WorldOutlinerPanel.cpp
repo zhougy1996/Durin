@@ -1,4 +1,5 @@
 #include "Panels/WorldOutlinerPanel.h"
+#include "Widgets/EditorRenameDialog.h"
 #include "Workspace/ActorHierarchyDropTarget.h"
 
 #include "Profiling/Profiling.h"
@@ -99,7 +100,7 @@ namespace Durin::LevelEditor
 			[this] { Commands->Viewport.TryExecuteAction(Commands->FocusSelection); },
 			[this] { return Commands->Viewport.CanExecuteAction(Commands->FocusSelection); }});
 		LocalActions.MapAction(Commands->Rename, {
-			[this, &Context] { BeginRename(Context, FOutlinerRenameTarget::Selected(Context, RowSelection)); },
+			[this, &Context] { BeginRename(Context, FLevelRenameTarget::Selected(Context, RowSelection)); },
 			[&Context] { return !Context.IsReadOnly(); }});
 		LocalActions.MapAction(Commands->DeleteSelection, {
 			[this, &Context] {
@@ -119,12 +120,7 @@ namespace Durin::LevelEditor
 
 	auto FWorldOutlinerPanel::BeginRename(FLevelEditorContext& Context, FOutlinerRowKey Item) -> void
 	{
-		FOutlinerRenameTarget Target{Hierarchy.GetLevelKey(), Item};
-		if (auto Name = Target.CurrentName(Context))
-		{
-			Renaming = Target;
-			RenameDialog.Open(*Name);
-		}
+		FEditorRenameDialog::Open(Context, {Hierarchy.GetLevelKey(), Item});
 	}
 
 	auto FWorldOutlinerPanel::CreateFolder(FLevelEditorContext& Context, FOutlinerRowKey Source) -> void
@@ -352,17 +348,6 @@ namespace Durin::LevelEditor
 			MonaImGui::RouteCommands(LocalActions);
 	}
 
-	auto FWorldOutlinerPanel::DrawRenameDialog(FLevelEditorContext& Context) -> void
-	{
-		if (!Renaming) return;
-		const auto Name = Renaming->CurrentName(Context);
-		if (!Name) RenameDialog.Cancel();
-		const auto Title = std::format("{}###OutlinerRename", Renaming->Title());
-		const auto Result = RenameDialog.Draw(Title.c_str(), Name.value_or(""), [&](std::string_view NewName) {
-			return Commands->CommitRename(Context, *Renaming, NewName);
-		});
-		if (!Name || Result != EEditorRenameDialogResult::None) Renaming.reset();
-	}
 
 	auto FWorldOutlinerPanel::DrawDeletePopup(FLevelEditorContext& Context) -> void
 	{
@@ -441,7 +426,6 @@ namespace Durin::LevelEditor
 			VisibleActors.clear();
 			PendingDelete = {};
 			RowSelection.Reset();
-			if (Renaming) DrawRenameDialog(Context);
 		}
 		if (const FGuid FolderId = RowSelection.GetSelectedFolder(); FolderId.IsValid() && !Hierarchy.GetModel().Contains(FolderId))
 			RowSelection.Reset();
@@ -487,7 +471,6 @@ namespace Durin::LevelEditor
 
 		RangeSelection.ApplyPendingRange(VisibleActors);
 		DrawShortcuts();
-		DrawRenameDialog(Context);
 		if (bRequestDelete)
 		{
 			PendingDelete = FOutlinerActorTargets::Capture(Context);

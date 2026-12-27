@@ -703,7 +703,7 @@ set_source_files_properties(Private/MCPIntegrationTests.cpp PROPERTIES SKIP_PREC
 
 durin_add_native_test(EditorHostToolTests
 	DOMAINS editor-shell
-	MODULES durin-ed main-frame level-editor material-editor asset-tools
+	MODULES durin-ed main-frame level-editor material-editor asset-tools gameexport
 	PRIVATE_SOURCE_OWNER MainFrame
 	SOURCES Private/ConsoleRecordModelTests.cpp Private/EditorHostToolTests.cpp Private/ConsoleToolAdapterTests.cpp Private/Editor/LevelAssetEditorTests.cpp
 	PRIVATE_SOURCES
@@ -713,11 +713,15 @@ durin_add_native_test(EditorHostToolTests
 		${_durin_main_frame_private}/Panels/MActivityHistory.cpp
 		${_durin_main_frame_private}/Panels/ConsoleToolAdapter.cpp
 		${_durin_main_frame_private}/Panels/ConsoleToolArguments.cpp
+		${_durin_main_frame_private}/ExportWindow.cpp
+		${_durin_main_frame_private}/ProjectBrowser.cpp
+		${_durin_main_frame_private}/PluginManagementWindow.cpp
 		${_durin_main_frame_private}/Settings/EditorSettingsWindow.cpp
+		${_durin_main_frame_private}/Settings/GameMapsSettingsPage.cpp
 		${_durin_main_frame_private}/Settings/MainFrameSettings.cpp
 		${_durin_main_frame_private}/AssetCompatibilityWindow.cpp
 		${_durin_main_frame_private}/Widgets/EditorNotificationOverlay.cpp
-	LIBRARIES Core CoreDObject Engine ApplicationCore MonaCore Mona MonaImGui DurinEd LevelEditor MainFrame MaterialEditor AssetMaintenance AssetTools ContentBrowserData ContentBrowserAssetDataSource
+	LIBRARIES Core CoreDObject Projects Engine GameExport ApplicationCore MonaCore Mona MonaImGui EditorStyle DurinEd LevelEditor MainFrame MaterialEditor AssetMaintenance AssetTools ContentBrowserData ContentBrowserAssetDataSource
 	INCLUDE_DIRECTORIES ${_durin_main_frame_private} ${_durin_level_editor_private}
 	COMPILE_DEFINITIONS MAINFRAME_EXPORTS
 	EDITOR_ONLY

@@ -2,6 +2,7 @@
 
 #include "Application/GenericApplication.h"
 #include "Engine/Engine.h"
+#include "EditorStyle.h"
 #include "Mona.h"
 #include "Misc/Paths.h"
 #include "Rendering/MonaRenderer.h"
@@ -30,6 +31,14 @@ namespace Durin::MainFrame
 			Settings.SetBackgroundFrameRateLimit(static_cast<int32>(std::clamp<int64>(
 				Display.GetView("BackgroundFrameRateLimit").GetInt(30), 1, std::numeric_limits<int32>::max())));
 		}
+	}
+
+	auto ApplyAppearanceSettings(const FMainFrameSettings& Settings) -> void
+	{
+		const float Scale = Settings.GetUIScale();
+		FEditorStyle::Get().Publish(FEditorTheme::ForPreferences(Settings.GetColorTheme() == MonaImGui::EColorTheme::Light, Scale));
+		MonaImGui::SetColorTheme(Settings.GetColorTheme());
+		MonaImGui::SetGlobalUIScale(Scale);
 	}
 
 	auto ApplyDisplaySettings(const FMainFrameSettings& Settings, DEngine* Engine) -> void

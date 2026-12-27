@@ -353,6 +353,11 @@ namespace Durin
 		}
 		else
 		{
+#if DURIN_WITH_EDITOR
+			// Failed editor admission still presents Project Browser. Modal frames do not dispatch requests.
+			if (bAdvanceHost && GEngine->GetStartupState() == EHostStartupState::Failed)
+				GEngine->Tick(DeltaSeconds, false);
+#endif
 			PumpCookedMeshLoadManager();
 		}
 		const float EngineTickMilliseconds = static_cast<float>(
@@ -389,6 +394,7 @@ namespace Durin
 	auto FEngineLoop::TickModalContinuation() -> void
 	{
 		DURIN_PROFILE_CPU_ZONE_NAMED("EngineLoop.ModalContinuation");
+		if (Mona::FMonaApplication::Get().GetActiveModalWindow()) return;
 		TryRunModalContinuationFrame(
 			bAllowModalContinuation,
 			IsEngineExitRequested(),

@@ -252,7 +252,7 @@ TEST(FActorComponentDetailsTests, RetainedActorUsesSharedGroupsSearchAndComponen
 
 	FEditorHistoryCommands Commands({[&] { EXPECT_TRUE(History->Undo()); }, [&] { return History->CanUndo(); }},
 		{[&] { EXPECT_TRUE(History->Redo()); }, [&] { return History->CanRedo(); }});
-	auto Details = std::make_shared<FMonaDetails>(Host, BuildVisibleDetailRows, [] { return true; }, Commands);
+	auto Details = std::make_shared<FMonaDetails>(Host, Context, BuildVisibleDetailRows, [] { return true; }, Commands);
 	auto Window = std::make_shared<MWindow>();
 	FMonaWidgetRoot Root;
 	ASSERT_TRUE(Root.SetSurface({420, 560}, 1));
@@ -395,7 +395,7 @@ TEST(FActorComponentDetailsTests, CustomRowsShareSearchOrderHostAdmissionAndHist
 	FEditorHistoryCommands Commands({[&] { History->Undo(); }, [&] { return History->CanUndo(); }},
 		{[&] { History->Redo(); }, [&] { return History->CanRedo(); }});
 	bool Allow = false;
-	auto Details = std::make_shared<FMonaDetails>(Host, BuildVisibleDetailRows, [&] { return Allow; }, Commands);
+	auto Details = std::make_shared<FMonaDetails>(Host, Context, BuildVisibleDetailRows, [&] { return Allow; }, Commands);
 	auto Window = std::make_shared<MWindow>();
 	FMonaWidgetRoot Root;
 	ASSERT_TRUE(Root.SetSurface({540, 620}, 1));
@@ -470,7 +470,7 @@ TEST(FActorComponentDetailsTests, RegisteredSplineAndMaterialDrawersRejectStaleC
 	Tests::FLevelEditorModeTestHost Host(Context);
 	FEditorHistoryCommands Commands({[&] { History->Undo(); }, [&] { return History->CanUndo(); }},
 		{[&] { History->Redo(); }, [&] { return History->CanRedo(); }});
-	auto Details = std::make_shared<FMonaDetails>(Host, BuildVisibleDetailRows, [] { return true; }, Commands);
+	auto Details = std::make_shared<FMonaDetails>(Host, Context, BuildVisibleDetailRows, [] { return true; }, Commands);
 	auto Window = std::make_shared<MWindow>();
 	FMonaWidgetRoot Root;
 	ASSERT_TRUE(Root.SetSurface({540, 620}, 1));
@@ -600,7 +600,7 @@ TEST(FActorComponentDetailsTests, CommonMaterialDrawerClearsExternalComponentsIn
 	FEditorHistoryCommands Commands({[&] { History->Undo(); }, [&] { return History->CanUndo(); }},
 		{[&] { History->Redo(); }, [&] { return History->CanRedo(); }});
 	bool Switch = false;
-	auto Details = std::make_shared<FMonaDetails>(Host, BuildVisibleDetailRows, [&] {
+	auto Details = std::make_shared<FMonaDetails>(Host, Context, BuildVisibleDetailRows, [&] {
 		if (Switch) Selection.SelectActor(B);
 		return true;
 	}, Commands);
@@ -664,7 +664,7 @@ TEST(FActorComponentDetailsTests, MultiSelectionArrayRowsFollowAllOwnersAndRetir
 	FEditorHistoryCommands Commands({[&] { EXPECT_TRUE(History->Undo()); }, [&] { return History->CanUndo(); }},
 		{[&] { EXPECT_TRUE(History->Redo()); }, [&] { return History->CanRedo(); }});
 	bool ChangeSelection = false;
-	auto Details = std::make_shared<FMonaDetails>(Host, BuildVisibleDetailRows, [&] {
+	auto Details = std::make_shared<FMonaDetails>(Host, Context, BuildVisibleDetailRows, [&] {
 		if (ChangeSelection) Selection.SelectActor(A);
 		return true;
 	}, Commands);
@@ -738,7 +738,7 @@ TEST(FActorComponentDetailsTests, ArrayButtonsRebuildTheFilteredFormAndUseWorksp
 	Tests::FLevelEditorModeTestHost Host(Context);
 	FEditorHistoryCommands Commands({[&] { EXPECT_TRUE(History->Undo()); }, [&] { return History->CanUndo(); }},
 		{[&] { EXPECT_TRUE(History->Redo()); }, [&] { return History->CanRedo(); }});
-	auto Details = std::make_shared<FMonaDetails>(Host, BuildVisibleDetailRows, [] { return true; }, Commands);
+	auto Details = std::make_shared<FMonaDetails>(Host, Context, BuildVisibleDetailRows, [] { return true; }, Commands);
 	auto Window = std::make_shared<MWindow>();
 	FMonaWidgetRoot Root;
 	ASSERT_TRUE(Root.SetSurface({540, 620}, 1));

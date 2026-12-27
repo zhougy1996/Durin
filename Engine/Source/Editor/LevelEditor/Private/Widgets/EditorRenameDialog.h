@@ -1,31 +1,24 @@
 #pragma once
 
-#include "CoreMinimal.h"
+#include "Framework/RetainedWorkspace.h"
+#include "Workspace/LevelEditorCommands.h"
+
+namespace Durin { class MLabel; }
 
 namespace Durin::LevelEditor
 {
-	// Reports whether a rename dialog is idle, accepted, or cancelled.
-	enum class EEditorRenameDialogResult : uint8
-	{
-		None,
-		Renamed,
-		Cancelled,
-	};
+	class MNameField;
 
-	// Owns modal rename input and validates the proposed asset name.
-	class FEditorRenameDialog
+	class FEditorRenameDialog final : public FWorkspaceDialog
 	{
 	public:
-		using FCommit = std::function<std::string(std::string_view)>;
-
-		auto Open(std::string_view InitialName) -> void;
-		auto Cancel() -> void;
-		auto Draw(const char* PopupTitle, std::string_view CurrentName, const FCommit& Commit) -> EEditorRenameDialogResult;
+		static auto Open(FLevelEditorContext& Context, FLevelRenameTarget Target) -> bool;
+		static auto Update(FLevelEditorContext& Context, const FLevelEditorCommands& Commands) -> void;
 
 	private:
-		std::array<char, 128> NameBuffer{};
-		std::string ValidationError;
-		bool bRequestOpen = false;
-		bool bActive = false;
+		FLevelRenameTarget Target;
+		std::string Original;
+		std::shared_ptr<MNameField> Field;
+		std::shared_ptr<MLabel> Error;
 	};
-} // namespace Durin::LevelEditor
+}

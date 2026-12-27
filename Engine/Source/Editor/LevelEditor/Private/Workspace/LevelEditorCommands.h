@@ -18,10 +18,11 @@ namespace Durin::LevelEditor
 	// An empty folder GUID denotes the level root. A retired Actor key stays an Actor.
 	using FOutlinerRowKey = std::variant<TObjectKey<AActor>, FGuid>;
 
-	struct FOutlinerRenameTarget
+	struct FLevelRenameTarget
 	{
 		TObjectKey<DLevel> Level;
 		FOutlinerRowKey Item;
+		TObjectKey<DActorComponent> Component;
 
 		static auto Selected(const FLevelEditorContext& Context, const FWorldOutlinerRowSelection& Rows) -> FOutlinerRowKey;
 		auto CurrentName(const FLevelEditorContext& Context) const -> std::optional<std::string>;
@@ -80,7 +81,7 @@ namespace Durin::LevelEditor
 		auto CreateFolder(FLevelEditorContext& Context, FWorldOutlinerHierarchy& Hierarchy, FWorldOutlinerRowSelection& Rows,
 			FOutlinerRowKey Source) const -> FGuid;
 		auto DeleteFolder(FLevelEditorContext& Context, TObjectKey<DLevel> Level, FWorldOutlinerRowSelection& Rows, FGuid Folder) const -> void;
-		auto CommitRename(FLevelEditorContext& Context, FOutlinerRenameTarget Target, std::string_view Name) const -> std::string;
+		auto CommitRename(FLevelEditorContext& Context, FLevelRenameTarget Target, std::string_view Name) const -> std::string;
 
 		FLevelEditorCommands(FLevelEditorContext& Context, std::function<void(const AActor*)> Focus,
 			std::function<bool()> InBeforeEdit = {}, std::function<std::string(std::string_view)> InRenameLevel = {})

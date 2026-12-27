@@ -296,9 +296,9 @@ namespace Durin::MaterialEditor
 			.Label = "Material Instance Editor" + (GetInstanceKey().empty() ? std::string{} : " [" + std::string(GetInstanceKey()) + "]"),
 			.Keywords = "preview details parameters diagnostics panels",
 			.Description = "Panel preferences for this material instance editor.",
-			.Draw = [Weak = weak_from_this()](std::string& Error) {
+			.Describe = [Weak = weak_from_this()](ISettingsForm& Form) {
 				if (const auto Toolkit = std::dynamic_pointer_cast<FMaterialInstanceEditor>(Weak.lock()); Toolkit && Toolkit->IsEditorOpen())
-					DrawMaterialEditorPreferences(*Toolkit->ProfileSettings, Error);
+					DescribeMaterialEditorPreferences(*Toolkit->ProfileSettings, Form);
 			},
 			.Reset = [Weak = weak_from_this()] {
 				const auto Toolkit = std::dynamic_pointer_cast<FMaterialInstanceEditor>(Weak.lock());

@@ -1,138 +1,146 @@
 #include "Panels/AssetCreationDialog.h"
-
+#include "Panels/BrowserName.h"
+#include "Application/MonaApplication.h"
+#include "CoreGlobals.h"
+#include "Editor/EditorWindowPresentation.h"
+#include "Framework/WorkspaceDialogForm.h"
 #include "Import/AssetDestinationValidation.h"
-#include "MonaImGui.h"
+#include "Widgets/MWindow.h"
 
 namespace Durin::ContentBrowser::Private
 {
-	FAssetCreationDialog::FAssetCreationDialog(FAssetCreationDescriptor InDescriptor)
-		: Descriptor(std::move(InDescriptor)),
-		  PopupTitle(std::format("Create {}###{}", Descriptor.Label, Descriptor.Id))
+	namespace
 	{
-	}
-
-	auto FAssetCreationDialog::Open(const FExtensionInvocation& InInvocation) -> void
-	{
-		Invocation = InInvocation;
-		Directory = Invocation.Context.VirtualDirectory;
-		if (!Directory.ends_with('/')) Directory += '/';
-		SetName(Descriptor.DefaultName);
-		bPending = true;
-		bOpenRequested = true;
-	}
-
-	auto FAssetCreationDialog::Cancel() -> void
-	{
-		Invocation = {};
-		bPending = false;
-		bOpenRequested = false;
-	}
-	auto FAssetCreationDialog::StopForHost(const std::weak_ptr<void>& Lifetime) -> void
-	{
-		if (Invocation.Host.bHasLifetime && Invocation.Host.Matches(Lifetime)) Cancel();
-	}
-
-	auto FAssetCreationDialog::SetName(std::string_view InName) -> void
-	{
-		Name.fill(0);
-		std::memcpy(Name.data(), InName.data(), std::min(InName.size(), Name.size() - 1));
-		Error.clear();
-	}
-
-	auto FAssetCreationDialog::Validate(FTopLevelAssetPath& OutPath, std::string& OutError) const -> bool
-	{
-		const auto Destination = InspectAssetDestination(Directory + Name.data());
-		OutError = FormatAssetDestinationValidation(Destination);
-		if (!Destination) return false;
-		const auto PathValidation = FTopLevelAssetPath::TryCreateWithDiagnostic(Destination.AssetPath, Name.data(), OutPath);
-		if (!PathValidation) OutError = ToString(PathValidation.error());
-		return PathValidation.has_value();
-	}
-
-	auto FAssetCreationDialog::Confirm(bool bAllowAssetMutation) -> bool
-	{
-		if (Invocation.Host.IsExpired()) { Cancel(); return false; }
-		if (!bPending || !bAllowAssetMutation || !Invocation.bAllowAssetMutation) return false;
-		FTopLevelAssetPath AssetPath;
-		if (!Validate(AssetPath, Error)) return false;
-		if (!Descriptor.Create(AssetPath, Error))
+		auto Validate(std::string_view Directory, std::string_view Name, FTopLevelAssetPath& Path) -> std::string
 		{
-			if (Error.empty()) Error = "Could not create the asset.";
-			return false;
+			if (Name.size() >= 256) return "Name is too long.";
+			const auto Destination = InspectAssetDestination(std::format("{}{}", Directory, Name));
+			if (!Destination) return FormatAssetDestinationValidation(Destination);
+			const auto Result = FTopLevelAssetPath::TryCreateWithDiagnostic(Destination.AssetPath, Name, Path);
+			return Result ? std::string{} : ToString(Result.error());
 		}
-		const std::string Path = AssetPath.ToString();
-		if (Invocation.RevealAsset) Invocation.RevealAsset(Path);
-		if (!Descriptor.AssetClassNameToOpen.empty() && Invocation.OpenAsset
-			&& !Invocation.OpenAsset(Path, Descriptor.AssetClassNameToOpen) && Invocation.ReportError)
-			Invocation.ReportError("The asset was created, but its editor could not be opened.");
-		Cancel();
-		return true;
-	}
 
-	auto FAssetCreationDialog::Draw(bool bAllowAssetMutation) -> void
-	{
-		if (Invocation.Host.IsExpired()) Cancel();
-		if (!bPending) return;
-		const bool bFocusName = std::exchange(bOpenRequested, false);
-		if (bFocusName) ImGui::OpenPopup(PopupTitle.c_str());
-		ImGui::SetNextWindowSize(ImVec2(MonaImGui::GetUIStyleMetrics().WidePopupWidth, 0.0f),
-			ImGuiCond_Appearing);
-		if (!ImGui::BeginPopupModal(PopupTitle.c_str(), nullptr,
-			ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoResize
-				| ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoSavedSettings)) return;
-		ImGui::TextUnformatted(Directory.c_str());
-		if (bFocusName) ImGui::SetKeyboardFocusHere();
-		const bool bSubmit = ImGui::InputText("Name", Name.data(), Name.size(),
-			ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_AutoSelectAll);
-		if (ImGui::IsItemEdited()) Error.clear();
-		FTopLevelAssetPath AssetPath;
-		std::string ValidationError;
-		const bool bValid = Validate(AssetPath, ValidationError);
-		if (!ValidationError.empty()) ImGui::TextWrapped("%s", ValidationError.c_str());
-		if (!Error.empty() && Error != ValidationError) ImGui::TextWrapped("%s", Error.c_str());
-		if (!bAllowAssetMutation) ImGui::TextUnformatted("Asset creation is unavailable during Play.");
-		ImGui::BeginDisabled(!bAllowAssetMutation || !bValid);
-		const bool bCreate = ImGui::Button("Create");
-		ImGui::EndDisabled();
-		if ((bCreate || bSubmit) && Confirm(bAllowAssetMutation)) ImGui::CloseCurrentPopup();
-		ImGui::SameLine();
-		if (MonaImGui::DialogButton("Cancel", true) || ImGui::IsKeyPressed(ImGuiKey_Escape))
+		struct FCreationPrompt : FWorkspaceDialog
 		{
-			Cancel();
-			ImGui::CloseCurrentPopup();
-		}
-		ImGui::EndPopup();
-	}
-}
+			bool bSubmit = false;
+		};
 
-namespace Durin::ContentBrowser
-{
-	auto RegisterAssetCreation(FAssetCreationDescriptor Descriptor, std::string& OutError)
-		-> FScopedExtensionRegistration
+		auto ShowCreationDialog(const FExtensionInvocation& Invocation, const std::weak_ptr<FAssetCreationDescriptor>& Provider,
+			const FMountCreationWindow& Mount) -> void
+		{
+			auto Descriptor = Provider.lock();
+			if (!Descriptor || !Mona::FMonaApplication::IsInitialized()) return;
+			auto& App = Mona::FMonaApplication::Get();
+			if (!App.CanAddModalWindow()) return;
+			auto Parent = App.GetActiveModalWindow();
+			if (!Parent) Parent = App.GetActiveTopLevelWindow();
+			auto Prompt = std::make_shared<FCreationPrompt>();
+			Prompt->Title = "Create " + Descriptor->Label;
+			auto Name = std::make_shared<MBrowserName>(Descriptor->DefaultName);
+			Descriptor.reset();
+			Name->Submit = [Weak = std::weak_ptr(Prompt)] { if (auto P = Weak.lock()) P->bSubmit = true; };
+			std::string Directory = Invocation.Context.VirtualDirectory;
+			if (!Directory.ends_with('/')) Directory += '/';
+			auto Form = MWorkspaceDialogForm::Create(Prompt, 460, 224);
+			auto Body = std::make_shared<MVerticalBox>();
+			Body->AddChild(std::make_shared<MWrappedLabel>(Directory, &FMonaStyles::Caption));
+			Body->AddChild(std::make_shared<MLabel>("Name"), {}, {.Padding = {0, 8, 0, 4}});
+			Body->AddChild(Name);
+			auto Issue = std::make_shared<MWrappedLabel>("", &FMonaStyles::Alert);
+			Body->AddChild(Issue, {}, {.Padding = {0, 6, 0, 0}});
+			auto Scroll = std::make_shared<MScrollBox>();
+			Scroll->AddChild(Body);
+			Form->AddChild(Scroll, FMonaBoxSize::Fill(), {.Padding = {12, 0, 12, 8}});
+			auto Buttons = std::make_shared<MHorizontalBox>();
+			auto Create = MButton::Create("Create", Name->Submit);
+			Create->SetStyleRole(&FMonaStyles::Primary);
+			Buttons->AddChild(Create);
+			Buttons->AddChild(MButton::Create("Cancel", [Weak = std::weak_ptr(Prompt)] {
+				if (auto P = Weak.lock()) P->bCancelled = true;
+			}), {}, {.Padding = {8, 0, 0, 0}});
+			Form->AddChild(Buttons, {}, {.Padding = {12, 0, 12, 8}, .Horizontal = EMonaAlign::End});
+
+			auto Window = std::make_shared<MWindow>();
+			Window->SetTitle(Prompt->Title);
+			const bool Mounted = Mount(Window, Prompt->Content);
+			std::string CreatedPath, ClassName, LastName;
+			bool WasAllowed = false;
+			const auto& Host = Invocation.Host;
+			const bool Opened = Mounted && App.AddModalWindow(Window, {.Parent = Parent, .InitialFocus = Name, .OnTick = [&] {
+				if (Prompt->bCancelled || Host.IsExpired() || Provider.expired()) return Window->RequestDestroyWindow();
+				const auto Draft = Name->CurrentName();
+				const bool Submit = std::exchange(Prompt->bSubmit, false);
+				const bool Allowed = Invocation.bAllowAssetMutation && (!Host.CanMutateContent || Host.CanMutateContent());
+				if (!Submit && Draft == LastName && Allowed == WasAllowed) return;
+				LastName = Draft;
+				WasAllowed = Allowed;
+				FTopLevelAssetPath Path;
+				auto Error = Allowed ? Validate(Directory, Draft, Path) : "Asset creation is currently disabled.";
+				Create->SetEnabled(Error.empty());
+				if (Submit && Error.empty())
+				{
+					auto Current = Provider.lock();
+					if (!Current || Host.IsExpired()) return Window->RequestDestroyWindow();
+					if (Current->Create(Path, Error))
+					{
+						CreatedPath = Path.ToString();
+						ClassName = Current->AssetClassNameToOpen;
+						return Window->RequestDestroyWindow();
+					}
+					if (Error.empty()) Error = "Could not create the asset.";
+				}
+				Issue->SetText(std::move(Error));
+			}});
+			if (!Opened)
+			{
+				if (Window->IsMounted()) Window->RequestDestroyWindow();
+				App.FlushPendingWindowDestroys();
+				if (Invocation.ReportError) Invocation.ReportError("Could not open the asset creation window.");
+				return;
+			}
+			// Restore focus before a newly opened asset editor takes ownership.
+			if (CreatedPath.empty() || Host.IsExpired() || IsEngineExitRequested()) return;
+			if (Invocation.RevealAsset) Invocation.RevealAsset(CreatedPath);
+			if (!Host.IsExpired() && !ClassName.empty() && Invocation.OpenAsset
+				&& !Invocation.OpenAsset(CreatedPath, ClassName) && Invocation.ReportError)
+				Invocation.ReportError("The asset was created, but its editor could not be opened.");
+		}
+	}
+
+	auto RegisterAssetCreationWithMount(FAssetCreationDescriptor Descriptor, std::string& OutError,
+		FMountCreationWindow Mount) -> FScopedExtensionRegistration
 	{
 		if (!Descriptor.Create || Descriptor.DefaultName.empty() || Descriptor.DefaultName.size() >= 256)
 		{
 			OutError = "Asset creation requires a default name and a creation callback.";
 			return {};
 		}
-		const std::string Id = Descriptor.Id;
-		const std::string Label = Descriptor.Label;
-		const int32 Order = Descriptor.Order;
-		const auto Dialog = std::make_shared<Private::FAssetCreationDialog>(std::move(Descriptor));
-		return RegisterExtension({
-			.Id = Id,
-			.Label = Label,
+		// Only the registration owns the provider. A menu snapshot or open dialog cannot keep it alive.
+		auto Provider = std::make_shared<FAssetCreationDescriptor>(std::move(Descriptor));
+		auto Registration = RegisterExtension({
+			.Id = Provider->Id,
+			.Label = Provider->Label,
 			.Category = EExtensionCategory::Create,
-			.Order = Order,
+			.Order = Provider->Order,
 			.Mutation = EContentMutation::MutatesContent,
-			.IsApplicable = [](const auto& Context) {
-				return !Context.VirtualDirectory.empty();
+			.IsApplicable = [](const auto& Context) { return !Context.VirtualDirectory.empty(); },
+			.Invoke = [Weak = std::weak_ptr(Provider), Mount = std::move(Mount)](const auto& Invocation) {
+				ShowCreationDialog(Invocation, Weak, Mount);
 			},
-			.Invoke = [Dialog](const auto& Invocation) { Dialog->Open(Invocation); },
-			.PresentHost = [Dialog](const FExtensionHost& Host, bool bAllowAssetMutation) {
-				if (Dialog->IsForHost(Host.Lifetime)) Dialog->Draw(bAllowAssetMutation);
-			},
-			.StopHostPresentation = [Dialog](const std::weak_ptr<void>& Lifetime) { Dialog->StopForHost(Lifetime); },
 		}, OutError);
+		if (!Registration.IsValid()) return {};
+		return FScopedExtensionRegistration([Provider, Handle = std::make_shared<FScopedExtensionRegistration>(std::move(Registration))] {
+			Handle->Reset();
+		});
+	}
+}
+
+namespace Durin::ContentBrowser
+{
+	auto RegisterAssetCreation(FAssetCreationDescriptor Descriptor, std::string& OutError) -> FScopedExtensionRegistration
+	{
+		return Private::RegisterAssetCreationWithMount(std::move(Descriptor), OutError, [](const auto& Window, const auto& Content) {
+			return MountEditorWindow(Window, Content, {460, 224}, {320, 180});
+		});
 	}
 }

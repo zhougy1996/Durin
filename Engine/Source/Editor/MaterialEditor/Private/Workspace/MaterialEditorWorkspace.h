@@ -11,10 +11,6 @@ namespace Durin::MaterialEditor::Workspace
 {
 	inline const FAssetEditorToolkitId Type("MaterialEditor");
 	inline constexpr std::string_view RootKey = "MaterialEditor";
-	inline const FAssetEditorToolkitId CollectionType(
-		"MaterialParameterCollectionEditor");
-	inline constexpr std::string_view CollectionRootKey =
-		"MaterialParameterCollectionEditor";
 	inline constexpr uint32 LayoutVersion = 4;
 	inline constexpr uint32 FunctionLayoutVersion = 5;
 	// Preserve the persisted layout slot across view renames.

@@ -16,6 +16,7 @@ namespace Durin
 	class FAssetEditorToolkit;
 	class FDockProjection;
 	class MButton;
+	class MModalLayer;
 	class MSizeBox;
 	class MWindow;
 }
@@ -48,7 +49,9 @@ namespace Durin::MainFrame
 		auto Owns(const std::shared_ptr<FAssetEditorToolkit>& Owner) const -> bool { return Toolkit.lock() == Owner; }
 		auto Request(Dock::FEdit Edit) -> void;
 		auto BeginFrame(const std::function<Dock::FEnvironment()>& Environment) -> void;
-		auto Refresh() -> void;
+		auto PollDialog() -> void;
+		auto Refresh(std::shared_ptr<FWorkspaceDialog> Next) -> void;
+		auto HasDialog() const -> bool { return Dialog != nullptr; }
 		auto FocusViewport() -> void { Focus({"LevelEditor", "Viewport"}); }
 
 	private:
@@ -95,6 +98,9 @@ namespace Durin::MainFrame
 		std::weak_ptr<FGenericWindow> PreviousWindow;
 		std::shared_ptr<FStatusBar> StatusBar;
 		std::shared_ptr<MWidget> LevelBody;
+		std::shared_ptr<MWidget> Frame;
+		std::shared_ptr<MModalLayer> Modal;
+		std::shared_ptr<FWorkspaceDialog> Dialog;
 		std::shared_ptr<MConsole> Console;
 		std::shared_ptr<MActivityToasts> Toasts;
 		std::shared_ptr<MWidgetDrawer> ConsoleBody, BrowserBody;

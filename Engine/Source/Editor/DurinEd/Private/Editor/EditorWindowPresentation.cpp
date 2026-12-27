@@ -5,7 +5,6 @@
 #include "Window/GenericWindow.h"
 #include "EditorStyle.h"
 #include "Widgets/MWindow.h"
-#include "Project/Project.h"
 #include "Shader/ShaderData.h"
 #include "Shader/ShaderMapPreparation.h"
 
@@ -59,8 +58,7 @@ namespace Durin
 	auto UseRetainedEditorRoot() -> bool
 	{
 #if defined(_WIN32) || defined(__APPLE__)
-		static const bool Enabled = HasCurrentProject();
-		return Enabled;
+		return true;
 #else
 		return false;
 #endif

@@ -5,6 +5,7 @@
 #include "DObject/Package.h"
 #include "Misc/FeedbackContext.h"
 #include "Misc/ScopedSlowTask.h"
+#include "Feedback/SlowTaskWidget.h"
 #include "Threading/RunnableThread.h"
 
 namespace Durin::ObjectTools
@@ -41,8 +42,10 @@ namespace Durin::ObjectTools
 		const bool CanCancel = AllowCancel == EAllowCancelDuringDelete::AllowCancel;
 		FScopedSlowTask Progress(1., "Verifying Delete");
 		Progress.MakeDialog(CanCancel);
+		FSlowTaskDialogPresenter Dialog;
 		while (Model.GetState() != FAssetDeleteModel::EState::Finished)
 		{
+			Dialog.TickBlocking(FFeedbackContext::Get());
 			if (CanCancel && Progress.ShouldCancel()) { Progress.Cancel(); return false; }
 			Model.Tick(0.f);
 			Progress.SetProgress(Model.GetProgress(), Model.GetProgressText());

@@ -76,8 +76,7 @@ namespace Durin
 		DURINED_API auto GetPendingClosePrompt() const -> std::optional<FAssetEditorClosePrompt>;
 		// Returns true when the response closes the asset or cancels its request.
 		DURINED_API auto ResolvePendingClose(uint64 RequestId, EAssetEditorCloseResponse Response) -> bool;
-		DURINED_API static auto DrawCloseConfirmation(std::shared_ptr<FAssetEditorToolkit> Toolkit,
-			const std::function<void()>& OnCancelled) -> void;
+		virtual auto GetClosePrimaryAction() const -> EAssetEditorCloseResponse { return EAssetEditorCloseResponse::Save; }
 		DURINED_API auto IsAssetDirty(const DObject& Asset) const -> bool;
 		DURINED_API auto CanSaveAsset(const DObject& Asset) const -> bool;
 		DURINED_API auto SaveAsset(DObject& Asset) -> bool;
@@ -120,8 +119,6 @@ namespace Durin
 		// Check close admission and settle active edits before querying confirmation policy.
 		DURINED_API virtual auto OnRequestCloseAsset(DObject& Asset) -> bool;
 		virtual auto NeedsCloseConfirmation(const DObject&) const -> bool { return false; }
-		virtual auto GetClosePrimaryAction() const -> EAssetEditorCloseResponse { return EAssetEditorCloseResponse::Save; }
-		DURINED_API virtual auto DrawClosePrompt(const FAssetEditorClosePrompt& Prompt) -> std::optional<EAssetEditorCloseResponse>;
 		virtual auto ApplyBeforeClose(DObject&) -> bool { return false; }
 		// An Apply prompt discards the working copy through the normal close callback.
 		virtual auto PrepareToDiscardDraft(DObject&) -> bool { return false; }

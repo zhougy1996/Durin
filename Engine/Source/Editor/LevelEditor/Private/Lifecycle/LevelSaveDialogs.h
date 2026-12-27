@@ -2,7 +2,9 @@
 
 #include "CoreMinimal.h"
 
-namespace Durin { class FPackagePath; }
+#include "Framework/RetainedWorkspace.h"
+
+namespace Durin { class FPackagePath; class MEditableText; class MLabel; }
 
 namespace Durin::LevelEditor
 {
@@ -15,22 +17,20 @@ namespace Durin::LevelEditor
 		Cancel
 	};
 
-	// Owns the presentation state of the level save dialogs. The toolkit owns the request.
-	class FLevelSaveDialogs
+	// Input only queues a choice. The owning toolkit resolves it on its next update.
+	class FLevelSaveDialog final : public FWorkspaceDialog
 	{
 	public:
-		using FResolve = std::function<bool(EUnsavedLevelDialogDecision)>;
-		using FSubmitPath = std::function<bool(const FPackagePath&)>;
-
-		auto PrepareUnsavedPrompt(std::string InMessage) -> void;
-		auto ResetSaveAsForm() -> void;
-		auto SetError(std::string InError) -> void { Error = std::move(InError); }
-		auto DrawUnsaved(bool bActive, const FResolve& Resolve) -> void;
-		auto DrawSaveAs(bool bActive, const FSubmitPath& Submit, const std::function<void()>& Cancel) -> void;
+		static auto Create(std::string UnsavedMessage = {}) -> std::shared_ptr<FLevelSaveDialog>;
+		auto SetError(std::string Message) -> void;
+		auto TakeDecision() -> EUnsavedLevelDialogDecision;
+		auto ReadPath(FPackagePath& Path) -> bool;
+		auto IsSaveAs() const -> bool { return Field != nullptr; }
 
 	private:
-		std::string Message;
-		std::string Error;
-		std::array<char, 512> PathInput{};
+		std::shared_ptr<MEditableText> Field;
+		std::shared_ptr<MLabel> Error;
+		std::string RejectedPath;
+		EUnsavedLevelDialogDecision Decision = EUnsavedLevelDialogDecision::None;
 	};
-} // namespace Durin::LevelEditor
+}

@@ -5,6 +5,7 @@
 #include "Components/SceneComponent.h"
 #include "ThirdParty/ImGui/imgui_internal.h"
 #include "Workspace/LevelEditorCommands.h"
+#include "Widgets/EditorRenameDialog.h"
 
 #include "Application/MonaApplication.h"
 #include "Rendering/MonaNullRenderer.h"
@@ -680,11 +681,19 @@ namespace Durin::LevelEditor
 			IO.AddKeyEvent(ImGuiKey_F2, false);
 			Frame();
 			Frame();
-			ASSERT_TRUE(IO.WantTextInput);
-			IO.AddInputCharactersUTF8("Updated");
-			Frame();
-			IO.AddKeyEvent(ImGuiKey_Enter, true);
-			Frame();
+			ASSERT_TRUE(Context.RenameDialog);
+			EXPECT_FALSE(ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId));
+			FMonaWidgetRoot Dialog;
+			ASSERT_TRUE(Dialog.SetSurface({480, 320}, 1));
+			ASSERT_TRUE(Dialog.SetContent(Context.RenameDialog->Content));
+			Dialog.Update();
+			ASSERT_TRUE(Dialog.SetFocus(Context.RenameDialog->InitialFocus));
+			for (char C : std::string_view("Updated"))
+				ASSERT_TRUE(Dialog.Dispatch({.Type = EMonaInput::Character, .Codepoint = uint32(C)}));
+			Dialog.Dispatch({EMonaInput::KeyDown, {}, EKey::Enter});
+			EXPECT_EQ(Actor->GetActorLabel(), "Original");
+			FEditorRenameDialog::Update(Context, *Commands);
+			EXPECT_FALSE(Context.RenameDialog);
 			Tick();
 			EXPECT_EQ(Actor->GetActorLabel(), "Updated");
 			EXPECT_TRUE(FindLabel("Updated"));
@@ -740,6 +749,25 @@ namespace Durin::LevelEditor
 			Tick();
 			EXPECT_EQ(B->GetActorLabel(), "灯光 Light");
 			EXPECT_TRUE(FindLabel("No matching actors or folders."));
+		}
+
+		TEST_F(FMonaWorldOutlinerTests, RenameCannotOverwriteAnExternalLabelChangeBeforeRefresh)
+		{
+			auto* Actor = Context.GetLevel()->SpawnActor<AActor>("Original");
+			ASSERT_TRUE(Actor);
+			Context.GetMutableSelectionSet().SelectActor(Actor);
+			ASSERT_TRUE(Panel->Attach(Window));
+			Tick();
+			PressKey(EKey::F2);
+			ASSERT_TRUE(FindLabel("Rename Actor"));
+			TypeName(U"Draft");
+			ASSERT_TRUE(Context.GetActorEditor()->SetActorLabel(*Context.GetLevel(), Actor, "External", {false}));
+			PressKey(EKey::Enter);
+			EXPECT_EQ(Actor->GetActorLabel(), "External");
+			EXPECT_FALSE(FindLabel("Rename Actor"));
+			EXPECT_TRUE(Panel->GetTree()->HasFocus());
+			ASSERT_TRUE(Editor.GetTransactions()->Undo());
+			EXPECT_EQ(Actor->GetActorLabel(), "Original");
 		}
 
 		TEST_F(FMonaWorldOutlinerTests, FolderRenameKeepsRejectedDraftAndUsesFolderHistory)

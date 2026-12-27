@@ -5,6 +5,8 @@
 #include "AssetCompatibilityAudit.h"
 #include "AssetMaintenance/CanonicalResave.h"
 
+namespace Durin { class MWidget; }
+
 namespace Durin::MainFrame
 {
 	// On-demand project upgrade flow; host updates advance work independently of visibility.
@@ -13,60 +15,38 @@ namespace Durin::MainFrame
 	public:
 		using FRevealAsset = std::function<void(const FPackagePath&)>;
 
-		auto Draw(bool& bOpen, const FRevealAsset& RevealAsset) -> void;
+		auto Open(FRevealAsset RevealAsset, std::function<void()> Close) -> std::shared_ptr<MWidget>;
 		// Updates jobs even while hidden; changing projects retires the previous work.
 		auto Tick(std::string_view ProjectFile, bool bAllowAssetWrites) -> void;
 		auto Defer() -> void;
-		auto ProjectChanged() -> void
-		{
-			Audit.ProjectChanged();
-			ReconciledCatalogRevision.reset();
-			SelectedPath = {};
-			PreviewMaintenancePlan.reset();
-			PreviewMaintenanceSelection.reset();
-			PreviewMaintenanceScope.clear();
-			PendingMaintenancePlan.reset();
-			MaintenanceCompleted = 0;
-			MaintenanceMessage.clear();
-			WindowMessage.clear();
-			bCancelMaintenance = false;
-			SummaryPresentationRevision.reset();
-			FilteredPresentationRevision.reset();
-		}
+		auto ProjectChanged() -> void;
 
 	private:
 		friend struct FAssetCompatibilityWindowTestAccess;
-		auto DrawDetails(const FRevealAsset& RevealAsset) -> void;
-		auto DrawMaintenancePlan() -> void;
-		auto DrawApplyConfirmation() -> void;
-		auto CopySelectedDiagnostics() const -> void;
-		auto CopyCheckReport() const -> void;
+		struct FView;
+		std::shared_ptr<FView> View;
+		auto SetPreview(FAssetCanonicalResavePlan Plan) -> void;
+		auto DiscardPreview() -> void;
+		auto CanApply() const -> bool;
 		auto RefreshCatalog() -> bool;
 		auto RunAudit() -> void;
-		auto PreviewCanonicalResave(
-			FAssetCanonicalResaveSelection Selection,
-			std::string Scope) -> void;
+		auto PreviewCanonicalResave() -> void;
 		auto BeginCanonicalResave() -> void;
 		auto TickCanonicalResave() -> void;
 
 		FAssetCompatibilityAuditModel Audit;
 		std::optional<uint64> ReconciledCatalogRevision;
-		std::optional<uint64> SummaryPresentationRevision;
-		std::optional<uint64> FilteredPresentationRevision;
-		FAssetCompatibilityAuditCounts PresentationCounts;
-		std::vector<size_t> FilteredRecordIndices;
-		size_t CanonicalDebt = 0;
 		FPackagePath SelectedPath;
 		std::string ActiveProjectFile;
 		std::string WindowMessage;
 		std::string MaintenanceMessage;
 		bool bShowUnchangedAssets = false;
-		bool bCachedShowUnchangedAssets = false;
 		bool bAllowAssetWrites = false;
 		std::optional<FAssetCanonicalResavePlan> PreviewMaintenancePlan;
 		std::optional<FAssetCanonicalResaveSelection> PreviewMaintenanceSelection;
-		std::string PreviewMaintenanceScope;
 		std::optional<FAssetCanonicalResavePlan> PendingMaintenancePlan;
+		size_t ReadyCount = 0;
+		size_t BlockedCount = 0;
 		size_t MaintenanceCompleted = 0;
 		bool bCancelMaintenance = false;
 	};

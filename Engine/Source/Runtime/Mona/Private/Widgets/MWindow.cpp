@@ -117,7 +117,9 @@ namespace Durin
 
 	auto MWindow::RequestDestroyWindow() -> void
 	{
-		Mona::FMonaApplication::Get().RequestDestroyWindow(SharedThis(this));
+		// A module may release its last window after the application has retired all surfaces.
+		if (Mona::FMonaApplication::IsInitialized())
+			Mona::FMonaApplication::Get().RequestDestroyWindow(SharedThis(this));
 	}
 
 	auto MWindow::GetTitle() const -> std::string

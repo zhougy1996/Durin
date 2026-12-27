@@ -241,7 +241,7 @@ runner checks presentation. For Editor it calls `DEditorEngine::QueryAutomationS
 It verifies that the actual editor World contains the configured Level. Load
 failure or replacing the initial map cannot be masked by a previously successful
 request receipt; closing a toolkit does not unload the World.
-Windows and macOS projects start with the Mona Level primary. The standalone project browser and other platforms use the single ImGui host. Launch resolves the [window policy](../../Editor/Architecture/Framework/WorkspaceFramework.md#startup-initialization) before applying decorations. MainFrame uses the same choice when binding the immediate viewport.
+Windows and macOS use a Mona primary for both Level and the standalone Project Browser. Other platforms keep the single ImGui workspace host. Launch resolves the [window policy](../../Editor/Architecture/Framework/WorkspaceFramework.md#startup-initialization) before applying decorations. MainFrame uses the same choice when binding the immediate viewport.
 
 Editor automation always checks that the primary shell has presented.
 With a World it also requires the current scene output on the window
@@ -302,7 +302,9 @@ exit request takes precedence when the process runner selects a startup result.
 `DEditorEngine::Start()` initializes project services and workspaces synchronously
 and publishes Ready or Failed. Recoverable project or workspace errors leave
 the shell available, so `Start()` returns true even when the workspace reports
-Failed. Editor loads
+Failed. On these failed editor frames, Launch allows MainFrame to service
+Project Browser and exit requests. Normal World, tool and script ticks stay
+disabled. Modal continuations do not dispatch browser requests. Editor loads
 `AssetForgeBuiltins` and project roots before the atomic catalog scan, then
 reconciles subsystems before creating workspace consumers. Project Browser skips
 project and workspace loading. Once Ready, Editor submits the ordinary optional

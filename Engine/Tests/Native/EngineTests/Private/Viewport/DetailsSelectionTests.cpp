@@ -3,6 +3,8 @@
 #include "Application/MonaApplication.h"
 #include "ApplicationCoreGlobals.h"
 #include "Panels/MonaDetails.h"
+#include "Widgets/EditorRenameDialog.h"
+#include "Widgets/MControls.h"
 #include "EditorStyle.h"
 #include "Viewport/TransformGizmoStateTarget.h"
 #include "Viewport/TransformProxy.h"
@@ -204,6 +206,114 @@ TEST(FDetailsPanelTargetingTests, RetainedComponentRequiresSingleExplicitEditabl
 	EXPECT_TRUE(ResolveTarget(&Selection, false).bMultiple);
 }
 
+TEST(FDetailsPanelTargetingTests, ComponentRenameUsesTheCapturedTargetAndWorkspaceHistory)
+{
+	using namespace Durin;
+	using namespace LevelEditor;
+	Tests::FActorEditorFixture Editor;
+	FLevelEditorContext Context;
+	Context.EditorHost = Editor.GetEditor();
+	Context.SynchronizeActiveWorld();
+	auto* Actor = Context.GetLevel()->SpawnActor<AActor>("Owner");
+	ASSERT_TRUE(Actor);
+	auto* Part = Actor->AddInstanceComponent(DActorComponent::StaticClass(), "Original");
+	ASSERT_TRUE(Part);
+	auto& Selection = Context.GetMutableSelectionSet();
+	Selection.SelectActor(Actor);
+	Selection.SelectComponent(Part);
+	Tests::FLevelEditorModeTestHost Host(Context);
+	auto History = MakeDetailsHistoryCommands(*Editor.GetTransactions());
+	bool Allow = true;
+	FLevelEditorCommands Commands(Context, {}, [&] { return Allow; });
+	auto Details = std::make_shared<FMonaDetails>(Host, Context, PropertyEditor::BuildVisibleDetailRows,
+		[] { return true; }, History);
+	auto Window = Details->Content(*Editor.GetTransactions());
+	auto Layer = std::make_shared<MModalLayer>();
+	auto Overlay = std::make_shared<MOverlay>();
+	Overlay->AddChild(Window);
+	Overlay->AddChild(Layer, 1);
+	FMonaWidgetRoot Root;
+	ASSERT_TRUE(Root.SetSurface({520, 480}, 1));
+	ASSERT_TRUE(Root.SetContent(Overlay));
+	Details->Refresh();
+	Root.Update();
+	auto Key = [&](EKey Code) {
+		Root.Dispatch({EMonaInput::KeyDown, {}, Code});
+		Root.Dispatch({EMonaInput::KeyUp, {}, Code});
+	};
+	auto Type = [&](std::string_view Name) {
+		for (char C : Name)
+			ASSERT_TRUE(Root.Dispatch({.Type = EMonaInput::Character, .Codepoint = uint32(C)}));
+	};
+	auto Present = [&] {
+		auto Dialog = Context.RenameDialog;
+		ASSERT_TRUE(Dialog);
+		ASSERT_EQ(Dialog->Title, "Rename Component");
+		Layer->Open(Dialog->Content, Dialog->InitialFocus, Window, Root.GetFocus());
+		Root.Update();
+		EXPECT_EQ(Root.GetFocus(), Dialog->InitialFocus);
+	};
+	Key(EKey::Tab);
+	auto Picker = Root.GetFocus();
+	ASSERT_TRUE(std::dynamic_pointer_cast<MComboBox>(Picker));
+	Key(EKey::F2);
+	ASSERT_NO_FATAL_FAILURE(Present());
+	Type("Cancelled");
+	Key(EKey::Escape);
+	FEditorRenameDialog::Update(Context, Commands);
+	ASSERT_FALSE(Context.RenameDialog);
+	Layer->Close();
+	Root.Update();
+	EXPECT_EQ(Root.GetFocus(), Picker);
+	Details->Refresh();
+	EXPECT_EQ(Part->GetName(), "Original");
+	Key(EKey::Tab);
+	auto Button = std::dynamic_pointer_cast<MButton>(Root.GetFocus());
+	ASSERT_TRUE(Button);
+	ASSERT_EQ(Button->GetCaption(), "Rename");
+	Key(EKey::Enter);
+	ASSERT_NO_FATAL_FAILURE(Present());
+	Key(EKey::Backspace);
+	Key(EKey::Enter);
+	FEditorRenameDialog::Update(Context, Commands);
+	ASSERT_TRUE(Context.RenameDialog);
+	Allow = false;
+	Type("Blocked");
+	Key(EKey::Enter);
+	FEditorRenameDialog::Update(Context, Commands);
+	ASSERT_TRUE(Context.RenameDialog);
+	EXPECT_EQ(Part->GetName(), "Original");
+	Allow = true;
+	Type("Updated");
+	Key(EKey::Enter);
+	FEditorRenameDialog::Update(Context, Commands);
+	ASSERT_FALSE(Context.RenameDialog);
+	Details->Refresh();
+	Layer->Close();
+	Root.Update();
+	ASSERT_TRUE(std::dynamic_pointer_cast<MComboBox>(Root.GetFocus()));
+	EXPECT_NE(Root.GetFocus(), Picker);
+	EXPECT_EQ(Part->GetName(), "Updated");
+	ASSERT_TRUE(Editor.GetTransactions()->Undo());
+	EXPECT_EQ(Part->GetName(), "Original");
+	ASSERT_TRUE(Editor.GetTransactions()->Redo());
+	EXPECT_EQ(Part->GetName(), "Updated");
+	Details->Refresh();
+	Root.Update();
+	Key(EKey::Tab);
+	Key(EKey::F2);
+	ASSERT_NO_FATAL_FAILURE(Present());
+	Type("Stale");
+	Key(EKey::Enter);
+	ASSERT_TRUE(Actor->DestroyInstanceComponent(Part));
+	auto* Replacement = Actor->AddInstanceComponent(DActorComponent::StaticClass(), "Replacement");
+	ASSERT_TRUE(Replacement);
+	FEditorRenameDialog::Update(Context, Commands);
+	EXPECT_FALSE(Context.RenameDialog);
+	EXPECT_EQ(Replacement->GetName(), "Replacement");
+	EXPECT_EQ(Actor->GetActorLabel(), "Owner");
+}
+
 TEST(FDetailsPanelTargetingTests, RetainedPickerRevalidatesOwnershipAndHandoffWithoutImmediateDetails)
 {
 	using namespace Durin;
@@ -222,7 +332,7 @@ TEST(FDetailsPanelTargetingTests, RetainedPickerRevalidatesOwnershipAndHandoffWi
 	Selection.SelectActor(Actor);
 	auto Commands = MakeDetailsHistoryCommands(*History.Get());
 	bool Allow = false;
-	auto Details = std::make_shared<FMonaDetails>(Host, PropertyEditor::BuildVisibleDetailRows,
+	auto Details = std::make_shared<FMonaDetails>(Host, Context, PropertyEditor::BuildVisibleDetailRows,
 		[&] { return Allow; }, Commands);
 	auto Window = std::make_shared<MWindow>();
 	FMonaWidgetRoot Root;
@@ -648,7 +758,7 @@ TEST(FDetailsPanelTargetingTests, ObjectReferenceUsesTypedHandleAndClearRespects
 	Context.GetMutableSelectionSet().SelectComponent(Sky);
 	Tests::FLevelEditorModeTestHost Host(Context);
 	auto Commands = MakeDetailsHistoryCommands(*History.Get());
-	auto Details = std::make_shared<LevelEditor::FMonaDetails>(Host, BuildVisibleDetailRows, [] { return true; }, Commands);
+	auto Details = std::make_shared<LevelEditor::FMonaDetails>(Host, Context, BuildVisibleDetailRows, [] { return true; }, Commands);
 	auto Window = std::make_shared<MWindow>();
 	FMonaWidgetRoot Root;
 	ASSERT_TRUE(Root.SetSurface({420, 560}, 1));
@@ -774,7 +884,7 @@ TEST(FDetailsPanelTargetingTests, ResetButtonRestoresOnlyTheSelectedComponentAxi
 	Context.GetMutableSelectionSet().SelectComponent(Camera);
 	auto Commands = MakeDetailsHistoryCommands(*History.Get());
 	bool Allow = false;
-	auto Details = std::make_shared<LevelEditor::FMonaDetails>(Host, BuildVisibleDetailRows, [&] { return Allow; }, Commands);
+	auto Details = std::make_shared<LevelEditor::FMonaDetails>(Host, Context, BuildVisibleDetailRows, [&] { return Allow; }, Commands);
 	auto Window = std::make_shared<MWindow>();
 	FMonaWidgetRoot Root;
 	ASSERT_TRUE(Root.SetSurface({420, 560}, 1));
@@ -872,7 +982,7 @@ TEST(FDetailsPanelTargetingTests, CommonRowsEditMixedValuesAndRejectStaleSelecti
 	Selection.SetSelectedActors({A, B}, A);
 	auto Commands = MakeDetailsHistoryCommands(*History.Get());
 	bool Switch = false;
-	auto Details = std::make_shared<LevelEditor::FMonaDetails>(Host, BuildVisibleDetailRows, [&] {
+	auto Details = std::make_shared<LevelEditor::FMonaDetails>(Host, Context, BuildVisibleDetailRows, [&] {
 		if (Switch) Selection.SetSelectedActors({A, C}, A);
 		return true;
 	}, Commands);
@@ -946,7 +1056,7 @@ TEST(FDetailsPanelTargetingTests, MixedControlsUseProductionLayoutAndTypedHistor
 	Selection.SelectComponent(Sky);
 	bool AllowEdit = true;
 	auto Commands = MakeDetailsHistoryCommands(*History.Get());
-	auto Details = std::make_shared<LevelEditor::FMonaDetails>(Host, BuildVisibleDetailRows, [&] { return AllowEdit; }, Commands);
+	auto Details = std::make_shared<LevelEditor::FMonaDetails>(Host, Context, BuildVisibleDetailRows, [&] { return AllowEdit; }, Commands);
 	auto Window = std::make_shared<MWindow>();
 	FMonaWidgetRoot Root;
 	ASSERT_TRUE(Root.SetSurface({380, 240}, 1));
@@ -1162,7 +1272,7 @@ TEST(FDetailsPanelTargetingTests, RetainedScalarsUseTheSameHostForUnrelatedCompo
 	Selection.SelectActor(Actor);
 	Selection.SelectComponent(Camera);
 	auto Commands = MakeDetailsHistoryCommands(*History.Get());
-	auto Details = std::make_shared<LevelEditor::FMonaDetails>(Host, BuildVisibleDetailRows, [] { return true; }, Commands);
+	auto Details = std::make_shared<LevelEditor::FMonaDetails>(Host, Context, BuildVisibleDetailRows, [] { return true; }, Commands);
 	auto Window = std::make_shared<MWindow>();
 	FMonaWidgetRoot Root;
 	ASSERT_TRUE(Root.SetSurface({380, 160}, 1));
@@ -1279,7 +1389,7 @@ TEST(FDetailsPanelTargetingTests, RetainedScalarsUseTheSameHostForUnrelatedCompo
 		Row.Owner = Layout.GetObject();
 		return std::vector<FRetainedDetailRow>{std::move(Row)};
 	};
-	Details = std::make_shared<LevelEditor::FMonaDetails>(Host, LockedLayout, [] { return true; }, Commands);
+	Details = std::make_shared<LevelEditor::FMonaDetails>(Host, Context, LockedLayout, [] { return true; }, Commands);
 	Details->Attach(Window, *History.Get());
 	Details->Refresh();
 	Root.Update();
@@ -1317,7 +1427,7 @@ TEST(FDetailsPanelTargetingTests, RetainedLocationFollowsViewportGizmoAndHistory
 	Context.GetMutableSelectionSet().SelectActor(Actor);
 	Context.GetMutableSelectionSet().SelectComponent(Component);
 	auto Commands = MakeDetailsHistoryCommands(*History.Get());
-	auto Details = std::make_shared<LevelEditor::FMonaDetails>(Host, PropertyEditor::BuildVisibleDetailRows,
+	auto Details = std::make_shared<LevelEditor::FMonaDetails>(Host, Context, PropertyEditor::BuildVisibleDetailRows,
 		[] { return true; }, Commands);
 	auto Window = std::make_shared<MWindow>();
 	FMonaWidgetRoot Root;
@@ -1457,7 +1567,7 @@ TEST(FDetailsPanelTargetingTests, SearchTemporarilyExpandsNestedGroups)
 	Context.GetMutableSelectionSet().SelectComponent(Scene);
 	Tests::FLevelEditorModeTestHost Host(Context);
 	auto Commands = MakeDetailsHistoryCommands(*History.Get());
-	auto Details = std::make_shared<LevelEditor::FMonaDetails>(Host, PropertyEditor::BuildVisibleDetailRows, [] { return true; }, Commands);
+	auto Details = std::make_shared<LevelEditor::FMonaDetails>(Host, Context, PropertyEditor::BuildVisibleDetailRows, [] { return true; }, Commands);
 	auto Window = std::make_shared<MWindow>();
 	FMonaWidgetRoot Root;
 	ASSERT_TRUE(Root.SetSurface({420, 560}, 1));
@@ -1661,7 +1771,7 @@ TEST(FDetailsPanelTargetingTests, RetainedRowsFollowSelectionHistoryAndWindowLif
 	Selection.SelectComponent(Camera);
 	int Prepared = 0;
 	auto Commands = MakeDetailsHistoryCommands(*History.Get());
-	auto Details = std::make_shared<LevelEditor::FMonaDetails>(Host, PropertyEditor::BuildVisibleDetailRows,
+	auto Details = std::make_shared<LevelEditor::FMonaDetails>(Host, Context, PropertyEditor::BuildVisibleDetailRows,
 		[&] { return ++Prepared > 1; }, Commands);
 	auto Window = std::make_shared<MWindow>();
 	FMonaWidgetRoot Root;

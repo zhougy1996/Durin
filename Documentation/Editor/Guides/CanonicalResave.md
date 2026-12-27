@@ -2,7 +2,7 @@
 
 Summary: Canonicalize reflected identities without reimporting source data.
 
-Last reviewed: 2026-12-20
+Last reviewed: 2026-12-27
 
 Use canonical resave when the Project Asset Upgrade window or a package context
 menu says **Resave recommended**. This is maintenance of serialized type names;
@@ -23,11 +23,15 @@ For project upgrades, open **Tools > Project Asset Upgrade...** and select
 package contents or rewrite assets. The explicit check refreshes the catalog and
 runs compatibility inspection asynchronously; its progress supports cancellation.
 Review recommendations and incompatible/unreadable assets separately, select
-**Preview Recommended Upgrades**, review the plan and blockers, then confirm
-application. The result list hides unchanged assets by default.
+**Preview Recommended Upgrades** and review the plan and blockers. Choose
+**Apply...** to review the number of files, then **Apply** to start writing or
+**Cancel** to return to the preview. If the catalog changes, choose **Re-plan**.
+The result list hides unchanged assets by default. Select a package to inspect
+diagnostics or reveal it in the Content Browser.
 
-**Later** closes the window and cancels an active check; during application,
-**Cancel and Close** stops before the next package. Reopen the same menu to review
+**Later** closes the window and cancels an active check. During application,
+**Cancel Upgrade** stops before the next package and keeps the window open.
+**Cancel and Close** also closes the window. Reopen the same menu to review
 retained results or check again. Work advances from editor updates, including
 when the window is collapsed, and switching projects clears old work and plans.
 Asset writes are unavailable during Play or when editor transaction admission

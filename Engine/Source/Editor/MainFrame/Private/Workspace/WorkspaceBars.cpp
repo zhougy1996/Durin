@@ -56,12 +56,14 @@ namespace Durin::MainFrame
 		const auto Undo = Command("EditorHistory", "Undo"), Redo = Command("EditorHistory", "Redo");
 		const auto Play = Command("PlayWorld", "Toggle"), Pause = Command("PlayWorld", "Pause");
 		const auto Step = Command("PlayWorld", "Step"), Drawer = Command("MainFrame", "ContentDrawer");
-		Group("File", {Save, Command("LevelEditor", "SaveLevelAs", true), Command("MainFrame", "SaveAll", true),
-			Command("LevelEditor", "OpenProject", true)});
-		Group("Edit", {Undo, Redo, Command("MainFrame", "Preferences", true), Command("MainFrame", "ProjectSettings", true)});
+		Group("File", {Save, Command("LevelEditor", "SaveLevelAs"), Command("MainFrame", "SaveAll"),
+			Command("LevelEditor", "CloseLevel"),
+			Command("LevelEditor", "OpenProject"), Command("MainFrame", "Export")});
+		Group("Edit", {Undo, Redo, Command("MainFrame", "Preferences"), Command("MainFrame", "ProjectSettings"),
+			Command("MainFrame", "Plugins")});
 		Group("Play", {Play, Pause, Step});
 		Group("Tools", {Drawer, Command("MainFrame", "ConsoleDrawer"), Command("MainFrame", "Activity"),
-			Command("MainFrame", "Upgrade", true), Command("MainFrame", "Python", true)});
+			Command("MainFrame", "Upgrade"), Command("MainFrame", "Python")});
 
 		std::vector<FEditorToolAction> Panels, Floats;
 		for (const auto& Panel : Level.GetProfile().Panels)
@@ -98,7 +100,7 @@ namespace Durin::MainFrame
 		Panels.push_back(Command("MainFrame", "SwitchWorkspace"));
 		Group("Window", std::move(Panels));
 		if (!Floats.empty()) Group("Float", std::move(Floats));
-		Group("Help", {Command("MainFrame", "About", true)});
+		Group("Help", {Command("MainFrame", "About")});
 		auto Overflow = Menu("Commands", Model(std::move(All)));
 		Commands->SetOverflow(Overflow);
 		auto Legacy = MButton::Create("Editor Tools", Reveal);

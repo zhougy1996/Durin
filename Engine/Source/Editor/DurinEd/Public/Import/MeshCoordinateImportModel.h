@@ -26,7 +26,6 @@ namespace Durin
 		auto GetPreset() const -> EPreset { return Preset; }
 		DURINED_API auto Reset() -> void;
 		DURINED_API auto SetPreset(EPreset InPreset) -> void;
-		DURINED_API auto Draw() -> void;
 		DURINED_API auto IsSettingsAreValid(std::optional<std::string>& OutInvalidReason) const -> bool;
 		auto GetSettings() -> FStaticMeshImportSettings& { return Settings; }
 		auto GetSettings() const -> const FStaticMeshImportSettings& { return Settings; }

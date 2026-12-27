@@ -783,6 +783,7 @@ namespace Durin
 			}
 		}
 		return ObjectTools::Private::DeleteObjects(Model, [&] {
+			if (!IsActive()) return false;
 			for (const auto& Policy : Policies) if (Policy->CanMutateContent && !Policy->CanMutateContent()) return false;
 			for (const auto& Item : Snapshot) if (Item.GetOwnerDataSource() != this) return false;
 			return true;

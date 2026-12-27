@@ -103,26 +103,33 @@ workspaces and ticks the immediate controller when Tools is hidden.
 
 ## Settings Window
 
-`MainFrame::FEditorSettingsWindow` presents editor preferences and project
-settings in one resizable window with a category sidebar and a content pane.
-`Edit > Editor Preferences` selects Appearance; the Level Editor's
-`Project Settings` command selects General and Startup. Search filters pages
-by category, setting keywords, description, and scope, including comma-separated
-alternatives and exclusions prefixed with `-`.
+[MainFrame](../../../../Engine/Source/Editor/MainFrame/Private/Settings/EditorSettingsWindow.cpp)
+presents local and project settings in one native Mona tool window. The workspace
+tick consumes each open request once, even when Editor Tools is hidden. Edit →
+Editor Preferences opens Appearance. Edit → Project Settings opens Maps.
+Direct requests clear the filter and focus the existing window. Search matches
+category, setting keywords, description and scope. Exclusions prefixed with
+`-` take precedence over comma-separated alternatives.
 
-`DurinEd` owns the game-thread-only `FEditorSettingsRegistry` and scoped
-`FEditorSettingsPageRegistration`. Feature widgets register stable page IDs,
-labels, descriptions, drawing callbacks, and optional reset/open callbacks.
-Registrations retire before their widgets' settings dependencies are destroyed;
-MainFrame does not own feature configuration or persist feature state.
+[DurinEd](../../../../Engine/Source/Editor/DurinEd/Public/Settings/EditorSettings.h)
+owns the game-thread registry and scoped page registrations. A contributor
+describes its current fields and operations through `ISettingsForm` and owns
+validation and persistence. MainFrame supplies the controls and rejects callbacks
+from an old form or registry revision. A replacement registration with the same
+page ID initializes a new session. Changing unrelated registrations preserves
+the current Maps draft.
 
-The built-in pages expose Appearance, Display (VSync), Viewport and Controls,
-Content Browser, Material Editor, and project General and Startup. Preferences
-apply and save immediately through their existing stores, with visible save
-errors. The Content Browser save callback returns success so failed writes from
-the preferences page do not change its active presentation. Project default-level
-edits use Apply and Revert and are disabled during Play. Selecting or reopening
-the project page initializes its draft from the saved default level.
+Appearance publishes the saved theme and scale to the shared Mona style source
+and updates the immediate host. Display applies VSync and frame limits after a
+successful write. Viewport and Controls, Content Browser, Material Editor and
+Material Instance Editor use their respective workspace or profile stores.
+Failed changes show an error and restore accepted values.
+
+Maps uses the retained object reference control with exact World matching.
+The editor startup map is restricted to the project mount. Both fields support
+clear and Browse to Target. Assignment changes the draft only. Revert reloads
+disk state and Apply submits the changed paths together. Play disables edits.
+Selecting or reopening the page initializes its draft from saved settings.
 
 Restore page defaults resets only the preferences on that page. It preserves
 window geometry, per-level cameras, browser navigation and pane widths, material
@@ -146,14 +153,15 @@ resizing. These controls continue to share the same state as their settings page
 [MainFrame window ownership](../../../../Engine/Source/Editor/MainFrame/Private/EditorHostWindows.cpp)
 uses Mona for Windows and macOS projects. Launch and MainFrame share the
 [process startup decision](../../../../Engine/Source/Editor/DurinEd/Private/Editor/EditorWindowPresentation.cpp).
-Launch fixes this choice after project admission. The standalone project browser
-and other platforms keep a single ImGui host. The live Level workspace switch
-remains available for the current session.
+On Windows and macOS the primary also hosts the Mona Project Browser when
+no project is active or startup fails. Editor Tools stays hidden in this mode.
+Other platforms keep a single immediate workspace host. The live Level
+workspace switch remains available for the current session.
 
 Both windows start with the configured dimensions and maximized state.
 The primary owns the persisted maximized state. It uses a system frame and
 presents the Level workspace. Editor Tools hosts the ImGui viewport, loading
-UI, legacy tools and their close prompts. After a successful Level mount with
+UI and legacy tools. After a successful Level mount with
 Level or a native toolkit active, MainFrame requests that the loading window hide through the
 normal close checks. **Editor Tools** reveals it again. Mount failure keeps
 the immediate host available. A fresh installation needs no dock files.
@@ -163,8 +171,9 @@ rendering. A separate Tools window can hide unless PIE, exit, pending close,
 a modal, a drag or deactivation veto prevents it. The immediate presenter
 reports modal and drag state after drawing. Hiding detaches its draw callback.
 Explicit reveal and immediate destinations restore it before showing Tools.
-The native primary owns application exit confirmation while the retained shell
-is mounted. Legacy exit and plugin restart keep their immediate prompts.
+MainFrame presents pending asset close and exit decisions on its tick through
+Mona's `AddModalWindow`. Cancel has initial focus. The exit policy owns Save All,
+discard and cancellation, including exit for a plugin restart.
 After approval, MainFrame requests engine exit even when independent asset
 windows remain open. Cancellation leaves the session intact. The engine loop
 lets the current callback return before PreExit closes toolkits and releases
@@ -224,6 +233,15 @@ Edit, Tools, Window, and Help as the compact top-level surface, including
 application-owned commands such as About. The Help → About Durin window
 shows the engine version and the active backend reported by RHI.
 
+**File → Open Project** asks MainFrame to open the same Project Browser
+in a separate Mona window. Enter or double-click opens a recent project.
+**Open Other Project** uses the system file picker. Removing a recent entry
+updates project history only. Escape, closing the window or choosing the
+current project returns to the workspace. MainFrame checks the selected
+descriptor before requesting a switch, waits for the normal document and
+package exit decision, then checks the descriptor again before relaunch.
+A pending asset close blocks a new switch. Cancellation preserves the session.
+
 Registered workspaces may contribute File, Edit, and Window subcommands but
 cannot add or replace top-level menus. Activating a document changes only the
 target of Save, Undo, and Redo. Workspace-local actions belong in that editor's
@@ -278,7 +296,8 @@ hosts and closes toolkits after exit/save policy settles, before feature service
 and rendering stop.
 
 Level uses a specialized reflected editor and level controller. Startup,
-scene activation, PIE, and project switching remain with Engine/Level services.
+scene activation and PIE remain with Engine/Level services. MainFrame owns
+project switching through the application exit flow.
 Feature modules register their own contributions and drain work before unloading;
 weak browser contexts reject callbacks after their host stops.
 
@@ -333,6 +352,15 @@ presents Save, Discard and Cancel for unsaved changes. Switching also
 includes dirty disk-backed map packages eligible for collection. The Toolkit
 keeps one pending request while awaiting a decision. Cancellation and save
 failure preserve the current level. An untitled level uses Save Level As.
+
+The pending request owns the Mona form exposed through
+`IRetainedWorkspace::GetDialog`. MainFrame presents it over the workspace,
+blocks background commands and restores focus on dismissal. The alternate
+workspace hosts the same form in a tool window. Input queues a choice for
+the next Toolkit update, even when Editor Tools is hidden. Save Level As
+validates the source level, edit access and destination before resuming
+a pending close or switch. A rejected path stays editable in the form.
+
 Editor startup uses the same map publication path once the startup map loads.
 Scripting `DLevelEditorSubsystem::LoadLevel` calls
 `DEditorLoadingAndSavingUtils::LoadMap`; true means the requested map is active.
@@ -377,7 +405,9 @@ while the current map remains active. The Editor continues to include dirty
 map packages in its application save workflow after the window closes.
 
 MainFrame startup presents inline bootstrap/presentation progress and observes
-the default thread-local feedback context for generic slow tasks. Editor map
+the default thread-local feedback context for
+[modal slow tasks](../../../Runtime/Core/SlowTasks.md#editor-presentation-and-execution)
+on editor ticks independently of the Tools window. Editor map
 loading is synchronous and has no cancelable modal or synthetic phase queue.
 Save confirmation precedes interactive loading. Preflight rejection preserves the
 previous document; an admitted load failure attempts a fresh untitled map, even
@@ -414,8 +444,10 @@ available on demand. Upgrade plans preserve revision, fingerprint, dirty-package
 and writable-mount checks in the Developer `AssetMaintenance` service shared
 with offline `DurinAssetTool` commands.
 
-Host document-operation updates reconcile and advance work outside ImGui draw.
-Closing defers the flow and requests cancellation before another package; a
+Both Tools menus open one native Mona window. MainFrame settles close requests
+before advancing the next package. The presenter retains the audit and outcomes
+independently of the widget tree and checks write permission and catalog revision
+again at confirmation. Closing defers the flow and requests cancellation before another package; a
 project identity change drains the old audit and clears old plans. Each package
 is atomically published, so already completed writes survive cancellation or
 later failure. Results remain available on reopening, and a new check is explicit.

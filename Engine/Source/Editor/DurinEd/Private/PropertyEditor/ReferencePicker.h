@@ -24,7 +24,8 @@ namespace Durin::PropertyEditor
 	class FReferencePicker
 	{
 	public:
-		FReferencePicker(const DClass* Required, const FReferenceValue& Empty, TObjectKey<AActor> Context);
+		FReferencePicker(const DClass* Required, const FReferenceValue& Empty, TObjectKey<AActor> Context,
+			FReferenceAssetFilter Filter = {});
 		auto Update(std::string_view Text) -> bool;
 		auto Labels() const -> std::vector<std::string>;
 		auto IsActorPicker() const -> bool { return bActors; }
@@ -48,6 +49,7 @@ namespace Durin::PropertyEditor
 		auto CommitAsset(const FTopLevelAssetPath* Path, FReferenceAssignment& Request) const -> bool;
 		auto SelectAsset(const FTopLevelAssetPath& Path, FReferenceAssignment* Request) const -> bool;
 		auto AssignObject(DObject* Object, FReferenceAssignment& Request) const -> bool;
+		std::string PathPrefix;
 		FAssetPickerConfig Config;
 		std::unique_ptr<AssetPicker::ISearch> Assets;
 		TObjectKey<AActor> Context;

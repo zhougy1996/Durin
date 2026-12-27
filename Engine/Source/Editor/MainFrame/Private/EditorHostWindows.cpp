@@ -27,20 +27,26 @@ namespace Durin::MainFrame
 		Close();
 	}
 
-	auto FEditorToolWindow::Open(const char* Title, const std::shared_ptr<MWidget>& Body) -> bool
+	auto FEditorToolWindow::Open(const char* Title, const std::shared_ptr<MWidget>& Body,
+		FVector2f Desired, FVector2f Minimum) -> bool
 	{
 		auto Focus = Mona::FMonaApplication::Get().GetFocusedWindow();
 		if (!Window)
 		{
 			auto Panel = std::make_shared<MWindow>();
 			Panel->SetTitle(Title);
-			if (!MountEditorWindow(Panel, Body, {840, 460}, {620, 240})) return false;
+			if (!MountEditorWindow(Panel, Body, Desired, Minimum)) return false;
 			Panel->SetCloseRequestHandler([this] { RequestClose(); });
 			Window = std::move(Panel);
 		}
 		if (Focus != Window->GetNativeWindow()) Previous = Focus;
 		Reveal(Window);
 		return true;
+	}
+
+	auto FEditorToolWindow::GetNativeHandle() const -> void*
+	{
+		return Window ? Window->GetNativeWindow()->GetOSNativeWindowHandle() : nullptr;
 	}
 
 	auto FEditorToolWindow::SettleClose() -> void

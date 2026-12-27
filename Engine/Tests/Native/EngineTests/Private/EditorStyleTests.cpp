@@ -17,6 +17,24 @@
 
 namespace Durin
 {
+	TEST(FEditorStyleTests, AppearancePresetsPublishAllRolesAtEverySettingsScale)
+	{
+		FEditorStyle Styles;
+		for (bool Light : {false, true})
+		{
+			for (float Scale : {0.75f, 1.f, 1.25f, 1.5f, 2.f})
+			{
+				const auto Theme = FEditorTheme::ForPreferences(Light, Scale);
+				EXPECT_FLOAT_EQ(Theme.Body.Size, 14 * Scale);
+				EXPECT_EQ(Theme.Panel == FEditorTheme{}.Panel, !Light);
+				ASSERT_TRUE(Styles.Publish(Theme));
+				const auto Published = Styles.GetSource()->Current;
+				ASSERT_TRUE(Styles.Publish(Theme));
+				EXPECT_EQ(Styles.GetSource()->Current, Published);
+			}
+		}
+	}
+
 	TEST(FEditorStyleTests, WindowPlacementUsesDesktopOriginAndLogicalWorkArea)
 	{
 		for (float Scale : {1.f, 1.25f, 1.5f, 2.f})

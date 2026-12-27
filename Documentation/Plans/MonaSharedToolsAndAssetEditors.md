@@ -9,7 +9,7 @@ Completed:
 
 ## Current Status
 
-[M4.1](../Roadmaps/MonaRetainedEditorUI.md#milestones) is complete through [Stage 1](#stage-1-evidence) in `273116fa5`. [M4.3](MonaMacOSWorkspace.md#stage-3-evidence) adopted common defaults and retired ImGui Activity History. M4.4 verified the [Stage 2 host](#stage-2-evidence), [Texture Editor](#stage-3-evidence) and [Static Mesh Editor](#stage-4-evidence) on macOS. Continue with [editor and project settings](#stage-5-adopt-editor-and-project-settings). [Remaining panel checks](../Roadmaps/MonaRetainedEditorUI.md#remaining-panel-checks) stay with their owners.
+[M4.1](../Roadmaps/MonaRetainedEditorUI.md#milestones) is complete through [Stage 1](#stage-1-evidence) in `273116fa5`. [M4.3](MonaMacOSWorkspace.md#stage-3-evidence) adopted common defaults and retired ImGui Activity History. M4.4 verified the [Stage 2 host](#stage-2-evidence), [Texture Editor](#stage-3-evidence), [Static Mesh Editor](#stage-4-evidence) and [settings](#stage-5-evidence) on macOS. [Stage 6](#stage-6-evidence) migrated Python Scripts, Plugins, Project Asset Upgrade, Export Game, About, Open Project (including recent projects), Save Level As, Close Level, unsaved map prompts, Level Editor rename, Save All with failure recovery, material reload, Content Browser delete confirmations and Move To / Duplicate To destination selection. Delete and Reload share synchronous Mona modal windows. Slow tasks now use Mona across editor frames and explicit blocking checkpoints. Create Asset uses a synchronous Mona name prompt across all six providers. Stage 6 closed on macOS with retained import forms, Details editors and close decisions. [Remaining panel checks](../Roadmaps/MonaRetainedEditorUI.md#remaining-panel-checks) stay with their owners.
 
 Implementation has advanced ahead of acceptance. Reuse the toolkit host, Texture and Static Mesh work from `e91cd6683` and `2befac523`. The [UX handoff](MonaEditorUXPolish.md#m4-handoff) records partial evidence for Stages 0–4. Use the existing native windows for Texture and Static Mesh. The [Stage 6 comparison](MonaSlateInvalidation.md#stage-6-evidence) cleared the rendering prerequisite for Console and Activity. The footer alone does not establish adoption.
 
@@ -64,19 +64,19 @@ Read the last column as target stage, current fallback and the specific proof ne
 | Project Asset Upgrade · MainFrame | Project audit, explicit resave confirmation and cancel between packages. Recheck edit permission on tick. | Selected project packages, Upgrade. | 6 · AssetCompatibilityWindow. Opening does no work, project change retires pending batch. |
 | File → Export Game · MainFrame / GameExport | Per-window worker, preview, save consent, output, verification, archive, cancel and join. | Fresh output and completion marker, Export. | 6 · ExportWindow. Failure or cancellation never marks success. |
 | Help → About · MainFrame | Local visibility, version and dismissal. No worker. | No write, shell open/close. | 6 · About dialog. Reopen and return focus. |
-| Open Project or recent project · LevelEditor / MainFrame | Project path and pending transition. Revalidate recent entry, negotiate dirty exit before relaunch. | Project history, Exit. | 6 · ProjectBrowser and OS picker. Cancel keeps original workspace. |
+| Open Project or recent project · MainFrame / Projects | Level requests the browser. MainFrame revalidates the target and negotiates dirty exit before relaunch. | Project history, Exit. | 6 · ProjectBrowser and OS picker. Cancel keeps original workspace. |
 | Save As, Close Level, unsaved map · LevelEditor | Current world and pending map action. Validate path and edit rights before commit. | Map package, Exit. | 6 · LevelSaveDialogs. Retry and cancel without replacing the live map. |
 | Rename · LevelEditor | Target identity and draft. Validate before commit, Escape cancels. | Owner transaction, Exit. | 6 · EditorRenameDialog. Reject stale target and restore focus. |
 | Save All, failed save, reload, delete, move and duplicate · MainFrame / DurinEd | Current package set, edit and transaction policy. Retry, skip, cancel and destination selection. | Disposable packages, Lifecycle and Browser. | 6 · current message and folder dialogs. Preserve refusal and partial-failure reporting. |
-| Close document, window, switch or exit · DurinEd / MainFrame | Ordered request ID, dirty package and draft. Save, discard, cancel or await completion. | Session snapshot, Lifecycle and Exit. | 2 and 6 · native prompt or immediate modal. Resume once, veto keeps the editor. |
-| Slow task and blocking feedback · DurinEd | Live task snapshot and modal ownership. Respect delay, input blocking and cancelability. | Transient progress, Activity. | 6 · SlowTaskWidget. Release input before next operation. |
-| Create asset · ContentBrowser and providers | Directory, name and descriptor. Level, Material, Instance, Function, Parameter Collection and Water Waves. Recheck write permission. | New package and optional open, Browser. | 6 · AssetCreationDialog where still immediate. Cancel writes nothing, expired provider cannot dispatch. |
-| Texture import and source reselection · TextureEditor / MainFrame | Browser file request, host lifetime, async file queue and notification. Pause on lost permission, cancel on expiry. | Destination packages and source metadata, Import. | 6 · platform picker and Draw-phase presenter. Verify hidden progress and no late publish. |
+| Close document, window, switch or exit · DurinEd / MainFrame | Ordered request ID, dirty package and draft. Save, discard, cancel or await completion. | Session snapshot, Lifecycle and Exit. | 2 and 6 · shared Mona decision window. Resume once, veto keeps the editor. |
+| Slow task and blocking feedback · DurinEd | Live task snapshot and modal ownership. Respect delay, input blocking and cancelability. | Transient progress, Activity. | 6 · SlowTaskDialog. Release input before next operation. |
+| Create asset · ContentBrowser and providers | Directory, name and descriptor. Level, Material, Instance, Function, Parameter Collection and Water Waves. Recheck write permission. | New package and optional open, Browser. | 6 · Mona AssetCreationDialog. Cancel writes nothing, expired provider cannot dispatch. |
+| Texture import and source reselection · TextureEditor / MainFrame | Browser file request, host lifetime, async file queue and notification. Pause on lost permission, cancel on expiry. | Destination packages and source metadata, Import. | 6 · platform picker and browser tick. Verify hidden progress and no late publish. |
 | Static mesh geometry import · StaticMeshEditor | Browser destination and scoped Tick presenter. Recheck permission after pick and before save. | Import settings and package, Mesh. | 6 · existing Mona form. Recheck hidden Tools, duplicate submit, Escape and save failure. |
-| Scene Source (FBX) · LevelEditor | Active level toolkit, virtual directory, options, mutation guard and scene work. | Disposable scene, Import. | 6 · Draw-phase SceneImportDialog. Cancel or reject without partial editor changes. |
-| glTF / GLB · AssetForgeBuiltins | Scoped browser host, selected inputs, options and import callbacks. Stop on host withdrawal. | Disposable outputs, Import. | 6 · Draw-phase GltfAssetImportDialog. Verify failed validation and teardown. |
-| Generic assets including Water Waves · DurinEd / WaterEditor | Default definition, asset tabs, property draft, Edit/View boundary. | Package and session, Lifecycle. | 6 · GenericAssetEditor. Verify plugin withdrawal, read-only and close veto. |
-| Material Parameter Collection · MaterialEditor | Dedicated Details toolkit, editable declarations, world overrides and reload. | Package and session, Families. | 6 · current ImGui property body. Discard must rebind replacement roots. |
+| Scene Source (FBX) · LevelEditor | Active level toolkit, virtual directory, options, mutation guard and scene work. | Disposable scene, Import. | 6 · shared Mona scene window. Cancel or reject without partial editor changes. |
+| glTF / GLB · AssetForgeBuiltins | Scoped browser host, selected inputs, options and import callbacks. Stop on host withdrawal. | Disposable outputs, Import. | 6 · shared Mona scene window. Verify failed validation and teardown. |
+| Generic assets including Water Waves · DurinEd / WaterEditor | Default definition, asset tabs, property draft, Edit/View boundary. | Package and session, Lifecycle. | 6 · Mona Details toolkit. Verify plugin withdrawal, read-only and close veto. |
+| Material Parameter Collection · MaterialEditor | Dedicated Details toolkit, editable declarations, world overrides and reload. | Package and session, Families. | 6 · customized Mona Details view. Discard must rebind replacement roots. |
 | Material and function graphs · MaterialEditor | Browser or graph reference, document graph, links, history and preview compilation. | Graph package, Families. | M5 · Material Editor. Prove node/link editing, graph navigation and preview before retirement. |
 | Material instance body · MaterialEditor | Parent reference, overrides and preview with independent editor identity. | Instance package, Families. | M5 · instance editor. Verify inheritance, save and preview recovery. |
 
@@ -90,7 +90,7 @@ M2 retains Level viewport, diagnostics, Outliner, Details, play and world comman
 
 **Browser through close.** [The asset data source](../../Engine/Source/Editor/ContentBrowserAssetDataSource/Private/Data/ContentBrowserAssetDataSource.cpp) resolves redirectors, prepares targets, loads them and checks that the source is still active. A handled activation ends dispatch. Otherwise the lifetime-checked host forwards path and class to [OpenAssets](../../Engine/Source/Editor/DurinEd/Private/Subsystems/AssetEditorOpen.cpp). Details, material references, OpenEditorForAsset and [session restore](../../Engine/Source/Editor/DurinEd/Private/Subsystems/AssetEditorLifecycle.cpp) can bypass browser UI. Validate method, mode, host, grouping and reentry. [Definition dispatch](../../Engine/Source/Editor/DurinEd/Private/AssetDefinition/AssetDefinition.cpp) focuses a matching editor or creates a reflected editor or direct toolkit. [ToolkitManager](../../Engine/Source/Editor/DurinEd/Private/Toolkits/ToolkitManager.cpp) retains registered instances. Prior deactivation may veto activation.
 
-Document close targets one asset. Native window close requests toolkit close. MainFrame handles the next prompt through TickNativeClose or the immediate host. [ResolvePendingClose](../../Engine/Source/Editor/DurinEd/Private/Toolkits/AssetEditorToolkit.cpp) validates the request ID and allowed response. Cancel aborts continuation, failed save or discard can retry, and ready requests resume on the subsystem ticker. Final closure notifies the host, unregisters the toolkit and releases reflected ownership and associations. Preserve separate exit, project switch and forced teardown paths.
+Document close targets one asset. Native window close requests toolkit close. MainFrame presents the next decision through ShowEditorDecision on its tick. [ResolvePendingClose](../../Engine/Source/Editor/DurinEd/Private/Toolkits/AssetEditorToolkit.cpp) validates the request ID and allowed response. Cancel aborts continuation, failed save or discard can retry, and ready requests resume on the subsystem ticker. Final closure notifies the host, unregisters the toolkit and releases reflected ownership and associations. Preserve separate exit, project switch and forced teardown paths.
 
 **Mount and rollback.** Keep [native asset toolkits](../../Engine/Source/Editor/DurinEd/Private/Toolkits/MonaAssetEditorToolkit.cpp) in independent windows. Inactive windows finish drafts and still refresh unless minimized. Hosted tools should borrow a slot from their existing host and command context. Keep non-window tests independent of UI. Choose a presenter by tool or settings page before mount. For a live switch, require a settled draft, no outstanding close, a valid registration and a recoverable previous view. Reject the switch if these conditions fail. Retire old callbacks only after successful attachment. This is a Stage 2 design decision. No new global switch or public API was introduced.
 
@@ -209,17 +209,366 @@ Seven rebuilt Metal runs used the same project and 2560 × 1640 preview surfaces
 
 ### Stage 5: Adopt editor and project settings
 
-- [ ] Migrate the [settings window](../../Engine/Source/Editor/MainFrame/Private/Settings/EditorSettingsWindow.cpp) and its registered pages. Separate page metadata and operations from drawing callbacks. Support incremental conversion with scoped withdrawal and a working destination for each unmigrated page.
-- [ ] Verify category search, exclusions, direct page opens, reset, invalid edits, failed persistence and restart. Cover Appearance, Display, Viewport and Controls, Content Browser, Material Editor preferences and [project startup](../../Engine/Source/Editor/MainFrame/Private/Settings/GameMapsSettingsPage.cpp), including exact World assignment, clear and reveal.
+- [x] Migrate the [settings window](../../Engine/Source/Editor/MainFrame/Private/Settings/EditorSettingsWindow.cpp) and its registered pages. Separate page metadata and operations from drawing callbacks. Support incremental conversion with scoped withdrawal and a working destination for each unmigrated page.
+- [x] Verify category search, exclusions, direct page opens, reset, invalid edits, failed persistence and restart. Cover Appearance, Display, Viewport and Controls, Content Browser, Material Editor preferences and [project startup](../../Engine/Source/Editor/MainFrame/Private/Settings/GameMapsSettingsPage.cpp), including exact World assignment, clear and reveal.
 
 Exit when every inventoried page opens through its original route and restores only accepted settings. Test disposable stores with EditorHostToolTests, EditorPropertyTests and ProjectAssetReferencesTests.
 
+#### Stage 5 evidence
+
+macOS arm64 Debug, 2026-12-27, base `e93fe449a` with Stage 5 changes. Local artifacts are under `Build/MonaSharedToolsAndAssetEditors/e93fe449a/settings/`.
+
+- All inventoried pages now use the [native settings window](../Editor/Architecture/Framework/WorkspaceFramework.md#settings-window). The original Edit, browser, snap, diagnostics and material commands still request their page IDs. All contributors migrated together, so no immediate settings fallback remains. The material graph itself stays with M5.
+- `final-ctest.log` records 843 passes across EditorHostToolTests, EditorPropertyTests, ProjectAssetReferencesTests, EditorShellTests, ContentBrowserWorkflowTests, MaterialEditorInteractionTests, AssetEditorFamilyTests, MonaViewportTests and ViewportTests. Both browser diagnostics ran. One shell and five viewport cases skipped. The final DurinEditor and MainFrame build passed.
+- [Host tests](../../Engine/Tests/Native/EngineTests/Private/EditorHostToolTests.cpp) cover direct requests, search alternatives and exclusions, layout at two pixel scales, registration withdrawal, stale callbacks, invalid numbers, rejected saves and reset. Style tests publish both palettes at all five scales. [Material sessions](../../Engine/Tests/Native/EngineTests/Private/Editor/AssetEditorFamilyTests.cpp) change diagnostics, close, reopen, restore and reset for both graph and instance owners.
+- The [Maps fixture](../../Engine/Tests/Native/EngineTests/Private/Editor/LevelAssetEditorTests.cpp) drives retained controls against a disposable project. It rejects a startup World outside the mount, changes both fields, reverts, preserves the draft across unrelated registrations, clears, applies, reloads, reveals and checks the Play guard. Project store tests cover wrong exports and failed writes.
+- The owner found collapsed map controls on the first interactive run. The rebuilt Metal window showed both paths and full-height empty search fields. Selecting NewLevel in both native menus and pressing Apply wrote both map keys while preserving the game module, mode, default data and export ID. The Display checkbox saved its default 60 FPS cap. After the final panel styling changes, a 180-tick restart added NewLevel to the Level viewport state and preserved both files byte for byte. `fixed2.log` and `restart.log` ended with zero live surface buffers. Windows and individual native shortcuts outside the Edit menu were not replayed.
+
 ### Stage 6: Migrate remaining simple tools
 
-- [ ] Work through Stage 0 rows one at a time. Candidates include Python Scripts, Plugins, Project Asset Upgrade, Export Game, About, import dialogs, slow tasks, confirmation windows and feature-owned browser dialogs. Trace each actual host before assigning work. Keep platform file dialogs and existing service boundaries.
-- [ ] Preserve progress, cancellation, modal ordering, validation, restart requirements and error recovery. Use disposable projects and fake endpoints for destructive, external or restart actions. Verify provider withdrawal, hidden-host servicing and late callbacks after close.
+- [x] Move Python Scripts to one retained window shared by the workspace, Editor Tools, the browser action and startup observation.
+- [x] Move Plugins to the native Edit menu and window. Keep startup edits in Projects and validate restart through the normal exit flow.
+- [x] Move Project Asset Upgrade to Mona. Keep checking explicit, guard confirmation and stop before the next package on close or lost edit access.
+- [x] Move Export Game to Mona. Keep preview read-only, require explicit save consent and retain the active worker across window closes.
+- [x] Move Help → About to a compact Mona tool window with the engine version and active RHI backend.
+- [x] Share the Mona Project Browser between startup recovery and File → Open Project. Revalidate recent projects and use the full editor exit policy when switching.
+- [x] Move Save Level As, Close Level and unsaved map prompts to Mona. Preserve the pending action across path errors and resume once after saving.
+- [x] Move Rename to Mona. Keep inline Outliner edits and route component and immediate panel requests through the workspace dialog. Recheck identity and permissions before committing.
+- [x] Move File > Save All Packages and failed-save prompts to Mona. Preserve dirty package filtering and retry, skip and cancel decisions across frames.
+- [x] Move dirty material and material function reload and Content Browser delete confirmations to Mona. Recheck the session, provider and confirmed content before execution.
+- [x] Use the retained Content Browser modal for Move To and Duplicate To. Preserve quick duplication, provider validation and the synchronous platform folder chooser for direct requests.
+- [x] Provide [synchronous modal windows](../Runtime/Application/MonaWidgets.md#synchronous-modal-windows) in Mona with nested input isolation and focus restoration.
+- [x] Route Delete through `AddModalWindow` and restore synchronous ObjectTools and provider dispatch.
+- [x] Confirm dirty material, function and direct package reloads through the synchronous Mona presenter shared with Delete. Remove workspace polling for content confirmations.
+- [x] Move slow task and blocking feedback to [Mona slow task windows](../Runtime/Application/MonaWidgets.md#slow-task-windows). Keep delay, cancellation and task execution with their owners.
+- [x] Move Create Asset to a synchronous Mona window. Recheck the browser, directory, provider and name before creation and release the modal before reveal and open.
+- [x] Keep native file selection for texture import and source replacement. Service the texture queue, static mesh and shared FBX/glTF windows with Tools hidden.
+- [x] Mount generic assets, Water Waves and Material Parameter Collections with retained Details. Rebind after reload.
+- [x] Use Mona modal decisions for pending asset close, exit and synchronous file prompts.
+- [x] Preserve progress, cancellation, modal ordering, validation, restart requirements and error recovery. Use disposable projects and fake endpoints for destructive, external or restart actions. Verify provider withdrawal, hidden-host servicing and late callbacks after close.
 
 Exit when every in-scope row has a retained default and tested recovery. List any complex editor dependency with its entry point, evidence and M5 owner.
+
+#### Stage 6 evidence
+
+Python Scripts on macOS arm64 Debug, baseline `b0c4e2f17`. Local reports are in
+`Build/MonaSharedToolsAndAssetEditors/b0c4e2f17/python/`. The default configuration
+passed PythonRuntimeUnavailableTests, EditorHostToolTests, EditorShellTests and
+ContentBrowserWorkflowTests (304 passed, three optional checks skipped).
+With an explicit CPython 3.13.15 SDK, PythonScriptPanelTests and PythonToolIntegrationTests
+passed 46 cases covering keyboard submission, queued cancellation, hidden completion,
+reopening, detached controls, scoped action retirement, provider withdrawal and
+startup observation. The operator confirmed the isolated Sandbox smoke check
+with `Smoke.py` (Run, reopen from Tools and the browser action). `native.log`
+records two successful jobs and zero live Mona surface buffers at exit. The
+SDK selection was temporary. Windows acceptance remains waived.
+
+Plugins on macOS arm64 Debug, baseline `062c3fd0c`. Local reports are in
+`Build/MonaSharedToolsAndAssetEditors/062c3fd0c/plugins/`. EditorHostToolTests,
+EditorShellTests and PluginResolutionTests passed 201 cases with one optional
+check skipped. The disposable project exercised search by ID and display name,
+locked providers, Cancel, failed refresh, Save, restart request consumption,
+external startup edits before approval, reload and detached controls. Restart
+was simulated without launching another process. The Mona workspace now handles
+restart confirmation even when Editor Tools is hidden. In the isolated Sandbox
+copy, disabling Water and saving showed Restart required. Reopening kept Water
+unchecked. Only the copy's plugin selection changed. The project descriptor
+matched the original and `native.log` recorded zero live Mona surface buffers
+at shutdown.
+
+Project Asset Upgrade on macOS arm64 Debug, baseline `fcdefcd7b`. Local reports
+are in `Build/MonaSharedToolsAndAssetEditors/fcdefcd7b/upgrade/`. MonaViewportTests,
+EditorHostToolTests, EditorShellTests and EditorAssetWorkflowTests covered native
+controls, explicit checking, stale plans, permission withdrawal, cancellation,
+project changes and package maintenance. The isolated Sandbox reported no
+upgrade recommendations. Confirmation and cancellation used a synthetic plan.
+The native check exercised the unchanged filter, package details and reopening.
+The macOS Core Text backend now draws each line of wrapped diagnostics.
+The final run passed 350 cases with one optional check skipped. After both
+native runs, all 107 files under Engine Content, Engine Plugins and Sandbox
+Content matched the initial SHA-256 inventory. Both runs exited with zero live
+Mona surface buffers.
+
+Export Game on macOS arm64 Debug, baseline `c9b605243`. Local evidence is in
+`Build/MonaSharedToolsAndAssetEditors/c9b605243/export/`. DurinEditor, MainFrame
+and ExportComponent built. In a disposable project the native File menu opened
+the Release default. Debug preview with startup verification and archiving
+showed all six planned phases through the real worker and created no output.
+Cancelling the save prompt returned to the window. Exit left zero live Mona
+surface buffers. The final layout separates the save button from the original
+export click and distinguishes preview completion from export completion.
+
+EditorHostToolTests, EditorShellTests and GameExportContractTests passed 221
+cases with one optional skip. Keyboard tests at 2× checked button separation,
+failed saves, consent dismissal, reopening during a job, cancellation and
+shutdown. Contract fixtures covered delivery and failure markers. The native
+session did not build or archive a full game.
+
+About on macOS arm64 Debug, baseline `b22f461f2`. EditorHostToolTests and
+EditorShellTests passed 182 cases with one optional skip. Reports are under
+`Build/MonaSharedToolsAndAssetEditors/b22f461f2/about/`. The shared tool host
+handles repeated opens and focus restoration. Native visual, reopen and focus
+checks were deferred at the owner's suggestion.
+
+Open Project and recent projects on macOS arm64 Debug, baseline `794ee1c96`.
+Reports and isolated runs are in `Build/MonaSharedToolsAndAssetEditors/794ee1c96/projects/`.
+DurinEditor built. EditorHostToolTests, EditorShellTests, EditorOperationTests,
+CoreFileSystemTests and LaunchArgumentTests passed 542 cases with one optional
+skip. Tests covered empty history, removal without deleting files, stale
+descriptors, pending asset close, cancelled switches and exactly one relaunch
+argument. A failed admission still serviced the browser.
+
+An invalid descriptor showed its diagnostic alongside available, invalid and
+missing entries. Double-clicking Sandbox relaunched the copy into Level.
+File → Open Project reopened without revealing Editor Tools. Initial focus
+was corrected and retested with Escape and Enter on the current project.
+Both workspace runs exited with zero live Mona surface buffers. The macOS
+file picker helper started but was outside the automation surface and had
+to be stopped. Selection, error and cancellation used simulated picker results.
+Direct system panel interaction remains unverified.
+
+Level save and close on macOS arm64 Debug, baseline `5e8b2a1c9`.
+Reports and the isolated Sandbox run are under
+`Build/MonaSharedToolsAndAssetEditors/5e8b2a1c9/level-save/`.
+DurinEditor built. EditorHostToolTests, EditorShellTests, EditorOperationTests
+and ViewportTests passed 725 cases with six skips. Tests exercised keyboard
+discard, Escape, focus transfers and closing an untitled map through an
+invalid path, a collision and a successful retry. Reload recovered its actor.
+
+In the native workspace, File → Save Level As rejected an occupied path
+and accepted a corrected one. Cancel kept the edited map open. Save from
+File → Close Level persisted the renamed actor and closed the map. Checksums
+of all eight pre-existing map files across both projects stayed unchanged.
+The editor exited with zero live Mona surface buffers. Windows and the
+alternate workspace were not exercised in this pass.
+
+Level Editor Rename on macOS arm64 Debug, baseline `0f5ff3bf9`.
+Reports and isolated runs are under
+`Build/MonaSharedToolsAndAssetEditors/0f5ff3bf9/rename/`. DurinEditor built.
+ViewportTests, EditorHostToolTests, EditorShellTests and EditorOperationTests
+passed 728 cases with six skips. Tests covered both Outliner entry points,
+stale labels, deleted components, F2, rejected drafts, undo and redo.
+A live toolkit refused Save As, Close Level, host changes and exit until
+the pending rename was dismissed.
+
+In the isolated Sandbox, Details selected the Turntable mesh component.
+Rename selected its name, accepted `StageSixPlatform` and refreshed Inspect.
+Undo restored the original name. Escape on reopen returned focus to Rename.
+After fixing focus loss during header replacement, Enter committed
+`StageSixFocus` and focused the rebuilt Inspect picker. Both runs exited
+with zero live Mona surface buffers. Checksums of all nine existing map
+files in the original and isolated projects stayed unchanged.
+Windows and the alternate workspace were not run interactively.
+
+**Save All and failed saves** (macOS arm64 Debug, baseline `4b69c55d8`).
+The DurinEditor build passed. EditorOperationTests, EditorHostToolTests,
+EditorShellTests and ViewportTests passed with 731 cases passing and six
+skipped. Reports are under `Build/MonaSharedToolsAndAssetEditors/4b69c55d8/save-all/`.
+Locked disposable maps covered retry without replaying successful writes,
+skip and cancellation. Tests also covered dismissal, lost edit access,
+nested prompts, moved packages and maps cleaned before confirmation.
+
+In the isolated Sandbox, File > Save All Packages listed GrayboxStage15,
+focused Cancel and reopened after Escape. Retry reproduced a capture error
+and Skip reported incomplete saving. After undoing the component rename,
+saving the Actor label `StageSixSavedFloor` changed only the isolated map.
+A second invocation found no dirty packages. The original maps retained
+their checksums and shutdown left zero live Mona surface buffers.
+Windows and the alternate workspace were not run interactively.
+
+Open persistence issue: renaming Turntable's native mesh component from
+`DStaticMeshComponent` to `StageSixSaveAll` caused `DefaultObjectGraphFailure`.
+The editor permits this edit but default graph matching looks up the
+template child's name under its instance owner. Undo the rename to save.
+Track native component rename and reload coverage separately.
+
+**Reload and Delete confirmations** (macOS arm64 Debug, baseline `5cb19d844`).
+The material and material function toolkits share a Reload from Disk action.
+The first version collected browser providers into one confirmation and
+kept the direct ObjectTools platform prompt. The synchronous Delete entry
+below supersedes both paths. The later synchronous Reload entry replaces the direct PackageTools platform prompt. Outliner actor deletion has its own workflow.
+
+EditorHostToolTests, ContentBrowserDataTests, ContentBrowserWorkflowTests,
+EditorOperationTests, EditorShellTests, MaterialEditorInteractionTests,
+AssetPackageReloadTests and AssetEditorFamilyTests passed 766 cases with
+three skips. StaticMeshThumbnailTests and PythonScriptPanelTests passed 17
+additional cases with the explicit CPython SDK. After restoring the default
+configuration, PythonRuntimeUnavailableTests passed and DurinEditor rebuilt.
+Reports are under `Build/MonaSharedToolsAndAssetEditors/5cb19d844/reload-delete/`.
+Native widget tests drove keyboard input on disposable content. Cancel
+kept a dirty material function, resetting the draft session invalidated a
+pending decision and Reload rebound the toolkit to the clean replacement.
+Delete preserved a changed file, rejected withdrawn permissions and an
+inactive provider, and removed the confirmed file and material package.
+The object deletion guard survived a pending prompt and released on dismissal.
+DurinEditor built and ran 100 ticks in an isolated Sandbox, exiting with zero
+live Mona surface buffers. Desktop placement, Windows and the alternate
+workspace were not exercised interactively.
+
+**Move To and Duplicate To** (macOS arm64 Debug, baseline `c3d146b17`).
+The retained browser owns the picker and reads the model's directory
+snapshots. The immediate Move To host and direct interactive
+`ObjectTools::DuplicateObjects` retain their synchronous platform dialogs.
+The provider and AssetTools interfaces are unchanged.
+
+DurinEditor built. ContentBrowserWorkflowTests, ContentBrowserDataTests
+and EditorShellTests passed 303 cases with three skips. Reports are under
+`Build/MonaSharedToolsAndAssetEditors/c3d146b17/destinations/`.
+The mounted Mona browser test used a disposable writable mount at scale 1.5.
+It exercised writable roots, parent and child navigation, initial Cancel
+focus, Escape after entering a folder, revoked edit permission, stale selection,
+an occupied target and a successful file move. Cancel left no asset copy.
+Local duplication selected a unique name and a different target received
+a dirty package without writing it to disk. No platform picker was invoked.
+Desktop placement and Windows were not exercised interactively.
+
+**Synchronous modal windows** (macOS arm64 Debug, baseline `c19f5afa4`).
+Reviewed UE 5.8.4 `Runtime/Slate/Private/Framework/Application/SlateApplication.cpp`
+and the synchronous Delete and Move Assets callers in UnrealEd.
+`FMonaApplication` owns nested modal sessions, input restrictions and focus
+restoration. Dialogs own their decisions. GLFW requires dispatch to return
+before another event pump starts. The dialog tick allows nested requests
+at that boundary. Slow task windows and migration of existing confirmations
+remain separate work. AssetTools and its callers are unchanged in this step.
+
+MonaViewportTests, ViewportTests, EditorShellTests, EditorHostToolTests,
+LaunchArgumentTests and NativeWindowModalLoopTests passed 620 cases.
+Six cases required mixed display scales or opt-in review output.
+Coverage includes nesting, rejected reentry, suspended submissions, close
+veto, owner destruction, exceptions and engine exit. DurinEditor and DurinGame
+built. DurinEditor ran the Metal presentation probe in an isolated Sandbox. The modal presented
+without advancing either engine frame counter. Shutdown reported zero live
+Mona surface buffers. Reports are under
+`Build/MonaSharedToolsAndAssetEditors/c19f5afa4/modal/`.
+Interactive desktop behavior and Windows were not exercised.
+
+**Synchronous Delete** (macOS arm64 Debug, baseline `bd8e2124a`).
+UE 5.8.4 `FAssetContextMenu::ExecuteDelete` groups by data source and
+calls `BulkDeleteItems` per group. Its asset path enters ObjectTools and
+`EditorAddModalWindow`. Durin retains explicit confirmation for ordinary
+files too. MainFrame presents each ObjectTools prompt through Mona
+`AddModalWindow`. The browser no longer collects deferred provider actions.
+The private AssetTools interface and implementation match the version
+before `c3d146b17`. Reload still used a workspace tick at this point.
+
+ContentBrowserWorkflowTests, ContentBrowserDataTests, EditorOperationTests,
+AssetEditorFamilyTests, EditorShellTests, MonaViewportTests,
+EditorAssetWorkflowTests, MaterialEditorInteractionTests and EditorHostToolTests
+passed 920 cases. Three skips require mixed display scales or opt-in browser
+diagnostics. Tests covered default Cancel, Escape, native close, confirmed
+file and asset removal, changed bytes, edit access loss, provider withdrawal,
+nested deletion rejection and independent mixed-selection decisions.
+
+A temporary probe in an isolated Sandbox drove the mounted Metal window
+through ObjectTools. Enter kept the disposable empty directory. Tab then
+Enter removed it on the second request. Both presentations left the logic
+and render frame counters unchanged. After removing the probe, DurinEditor,
+MainFrame, ContentBrowser, both native providers and MaterialEditor built
+and the editor exited after 50 ticks with zero live Mona surface buffers.
+Reports are under `Build/MonaSharedToolsAndAssetEditors/bd8e2124a/delete/`.
+Windows and manual desktop interaction were not exercised.
+
+**Synchronous Reload** (macOS arm64 Debug, baseline `48b4edcaf`).
+MainFrame supplies one synchronous Mona window presenter for Delete,
+interactive PackageTools reload and the material and function toolkits.
+`FContentConfirmation` retains no pending choice, dialog or completion
+callback. The material toolkit validates its session, identities and
+revisions on return before invoking PackageTools. AssetTools is unchanged.
+
+AssetEditorFamilyTests, MaterialEditorInteractionTests, ContentBrowserWorkflowTests,
+EditorHostToolTests, EditorShellTests, EditorOperationTests, AssetPackageReloadTests
+and MonaViewportTests passed 802 cases. Three skips require mixed display scales
+or opt-in browser diagnostics. A shared test host drove the actual modal loop.
+Coverage includes clean reload, absent presenter, Enter on Cancel, Escape,
+native close, draft session replacement, successful retry and Delete regression.
+
+A temporary probe in an isolated Sandbox marked the resident M_MetalRust package
+dirty and invoked interactive PackageTools reload. Metal presented both dialogs.
+Enter kept the same dirty package. Tab then Enter replaced it with a clean package.
+Logic and render frame counters stayed fixed during both waits. After removing
+the probe, DurinEditor, MainFrame and MaterialEditor built. The isolated editor
+ran 50 ticks and exited with zero live Mona surface buffers. Reports are under
+`Build/MonaSharedToolsAndAssetEditors/48b4edcaf/reload/`.
+Windows and manual desktop interaction were not exercised.
+
+**Slow tasks and blocking feedback** (macOS arm64 Debug, baseline `903557a60`).
+
+Reviewed UE 5.8.4 `FSlateApplication::AddModalWindow` and
+`FFeedbackContextEditor` in `UnrealEd/Private/FeedbackContextEditor.cpp`.
+Mona admits a slow task to the modal stack and returns to its owner.
+MainFrame observes progress across frames. During blocking work the delete
+reference scan calls DurinEd at explicit checkpoints. Core feedback remains
+UI-independent. A single uninterrupted step cannot refresh or process cancel.
+Startup and import forms retain their embedded progress indicators.
+
+DurinEditor, MainFrame, AssetTools and the DurinGame preset built.
+Ten native targets recorded 1,048 passes and eight skips for display-dependent
+and opt-in checks. A temporary isolated Sandbox probe verified Metal presentation,
+cancellation and input release across frames and during blocking work. The
+blocking path restored focus and kept logic and render frame counters fixed.
+After removing the probe and rebuilding, 50 editor ticks verified native,
+modal and scene presentation with zero live Mona surface buffers at shutdown.
+Reports are under `Build/MonaSharedToolsAndAssetEditors/903557a60/slow-task/`.
+Windows and manual desktop interaction were not exercised.
+
+**Create Asset** (macOS arm64 Debug, baseline `4f432af1a`).
+
+Reviewed UE 5.8.4 `SAssetView` deferred naming and the modal path from
+`UAssetToolsImpl::CreateAssetWithDialog` through `FContentBrowserSingleton`
+to Slate `AddModalWindow`. Durin keeps the browser destination and uses a
+synchronous [name prompt](../Editor/Architecture/Assets/ContentBrowser.md).
+The browser owns validation and reveal. Providers keep their creation and
+save policies. No AssetTools or public extension contract changes.
+
+ContentBrowserWorkflowTests passed 127 cases with replay and qualification
+enabled. The modal tests cover cancellation, focus, invalid and occupied
+names, a saved and reloaded level, failed creation followed by retry, stale
+host and registration, and live permission withdrawal through the menu with
+Tools hidden. AssetEditorFamilyTests, TextureImportWorkflowTests,
+SceneImportTests and StaticMeshTests passed another 287 cases.
+
+A temporary isolated Sandbox probe drove all six registered creation commands
+through Mona keyboard input. Metal presented each window with name focus.
+The probe verified one map and five asset files, six reveal callbacks and
+five editor-open requests. It recorded the requests without launching those
+editors. After removing the probe, DurinEditor, MainFrame, ContentBrowser,
+LevelEditor, MaterialEditor and WaterEditor built. The isolated editor ran
+50 ticks and exited with zero live Mona surface buffers. Reports are under
+`Build/MonaSharedToolsAndAssetEditors/4f432af1a/create-asset/`.
+Windows and manual desktop interaction were not exercised.
+
+**Imports, Details and close decisions.** macOS arm64 Debug, baseline
+`4d8cb21b3`. UE 5.8.4 references were AssetTools.cpp for parented desktop
+pickers, Editor.cpp for reimport, SimpleAssetEditor.cpp for Details binding
+and FbxMainImport.cpp for synchronous configuration. Mona uses
+`AddModalWindow` for decisions. The [import forms](../Editor/Architecture/Assets/AssetImportFramework.md)
+need editor ticks for preview, cancellation and publication. FBX and glTF now
+share one modeless window implementation. No AssetTools interface change.
+
+An isolated Sandbox probe ran 200 Metal ticks with Tools hidden. It supplied
+fixed picker results for Red.png and Reselected.png, verified the replacement
+path in the saved package and submitted MultiSection.gltf and PhongMaterial.fbx
+at tick 30. Both reported success. Metal presented all three import forms,
+Water Waves and Material Parameter Collection. Enter canceled dirty exit.
+Leaving static mesh import open exposed a shutdown focus lookup after Mona
+teardown. Guarding window destruction fixed the crash. The repeat run exited
+with zero live surface buffers. A permanent application lifetime test covers it.
+
+After removing the probe, `./DevTool test TextureImportWorkflowTests EditorAssetWorkflowTests EditorOperationTests AssetEditorFamilyTests ContentBrowserWorkflowTests SceneImportTests StaticMeshTests EditorShellTests EditorHostToolTests ViewportTests MonaViewportTests NativeWindowModalLoopTests MaterialEditingPersistenceTests TextureTests FileDialogContractTests EditorRenderingTests MaterialSceneVulkanTests MaterialEditorInteractionTests MaterialRuntimeTests`
+passed all 19 targets with 1,791 cases passed. Six cases skipped for mixed
+display scales, Windows row review and opt-in Outliner captures. DurinEditor,
+MainFrame, TextureEditor, AssetForgeBuiltins, StaticMeshEditor, LevelEditor,
+MaterialEditor and WaterEditor built. A clean 50-tick run verified native-only,
+modal and scene presentation and zero live surface buffers. Evidence is under
+`Build/MonaSharedToolsAndAssetEditors/4d8cb21b3/stage6/`. Interactive OS
+picker use and Windows were outside this run.
+
+**M5 handoff.** MaterialEditor owns browser and graph-reference opens through
+`FMaterialEditor.cpp` for material and function graphs and browser opens through
+`FMaterialInstanceEditor.cpp` for instances. Their immediate graph, preview and
+override controls remain. Material interaction, persistence and runtime tests
+cover the underlying operations. M5 must verify retained graph navigation,
+links, compilation, inherited overrides and preview recovery before retirement.
 
 ### Stage 7: Verify integrated adoption and hand off to M5
 

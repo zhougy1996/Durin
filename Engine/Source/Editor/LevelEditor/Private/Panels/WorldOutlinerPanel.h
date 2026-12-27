@@ -9,7 +9,6 @@
 #include "Panels/WorldOutlinerHierarchy.h"
 #include "Panels/WorldOutlinerRangeSelection.h"
 #include "Panels/WorldOutlinerRowSelection.h"
-#include "Widgets/EditorRenameDialog.h"
 #include "Workspace/LevelEditorCommands.h"
 
 namespace Durin
@@ -44,14 +43,11 @@ namespace Durin::LevelEditor
 		auto DrawLevelNode(FLevelEditorContext& Context, std::string_view LevelName) -> void;
 		auto DrawFolderDropTarget(FLevelEditorContext& Context, FGuid FolderId) -> void;
 		auto DrawShortcuts() -> void;
-		auto DrawRenameDialog(FLevelEditorContext& Context) -> void;
 		auto DrawDeletePopup(FLevelEditorContext& Context) -> void;
 		auto DrawAttachmentRuleMenu() -> void;
 
 		std::array<char, 128> SearchText{};
 		std::array<char, 128> ActorTypeSearchText{};
-		FEditorRenameDialog RenameDialog;
-		std::optional<FOutlinerRenameTarget> Renaming;
 		FOutlinerActorTargets PendingDelete;
 		std::vector<AActor*> VisibleActors;
 		FWorldOutlinerHierarchy Hierarchy;

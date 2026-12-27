@@ -190,9 +190,13 @@ namespace Durin
 			Toolbar->AddChild(Panels.Toolbar, FMonaBoxSize::Fill());
 			Root->AddChild(Toolbar);
 		}
-		Splitter = MSplitter::Create(EMonaOrientation::Horizontal, {
-			{Panels.Preview, 0.68f, 360}, {DetailsView->AsWidget(), 0.32f, 300}});
-		Root->AddChild(Splitter, FMonaBoxSize::Fill());
+		if (Panels.Preview)
+		{
+			Splitter = MSplitter::Create(EMonaOrientation::Horizontal, {
+				{Panels.Preview, 0.68f, 360}, {DetailsView->AsWidget(), 0.32f, 300}});
+			Root->AddChild(Splitter, FMonaBoxSize::Fill());
+		}
+		else Root->AddChild(DetailsView->AsWidget(), FMonaBoxSize::Fill());
 		if (Panels.DocumentStatus)
 		{
 			auto Host = GetToolkitHost();

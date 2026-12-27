@@ -1,3 +1,6 @@
+#include "Editor/ContentConfirmationTestHost.h"
+#include "Editor/ModalTestHost.h"
+#include "Panels/AssetCreationDialog.h"
 #include "ObjectTools.h"
 #include "Widgets/MonaWidgetRoot.h"
 #include "Widgets/MSplitter.h"
@@ -309,13 +312,7 @@ namespace Durin::ContentBrowser::Private
 		static auto Open(FContentBrowserPanel& Panel, const FContentBrowserItem& Item) -> void { Panel.OpenItem(Item); }
 		static auto Duplicate(FContentBrowserPanel& Panel, const FContentBrowserItem& Item) -> void { Panel.DuplicateItem(Item); }
 		static auto Move(FContentBrowserPanel& Panel, std::vector<FContentBrowserItem> Items, std::string Destination) -> bool { return Panel.MoveItems(std::move(Items), std::move(Destination)); }
-		static auto PrepareDelete(FContentBrowserPanel& Panel) -> void { Panel.RequestDeleteSelection(); }
-		static auto ExecuteDelete(FContentBrowserPanel& Panel) -> void { Panel.DeleteSelection(); }
-
-		static auto Delete(FContentBrowserPanel& Panel) -> void
-		{
-			Panel.RequestDeleteSelection();
-		}
+		static auto Delete(FContentBrowserPanel& Panel) -> void { Panel.Execute(EBrowserCommand::Delete); }
 		static auto SetMutationAllowed(FContentBrowserPanel& Panel, bool Allowed) -> void { Panel.bAllowAssetMutation = Allowed; }
 		static auto Count(const FContentBrowserPanel& Panel) -> size_t { return Panel.Model.GetItems().size(); }
 		static auto Search(FContentBrowserPanel& Panel, const char* Text) -> void
@@ -685,6 +682,42 @@ namespace Durin::ContentBrowser::Private
 		EXPECT_TRUE(Restart.GetModel().GetSearch().empty());
 	}
 
+	TEST_F(FContentBrowserPanelExtensionTests, CreateMenuRechecksLivePermissionWithoutRevealingTools)
+	{
+		const auto Root = Testing::CreateTestFixtureDirectory("BrowserCreate");
+		const std::array Mounts{FMountPoint{.VirtualRoot = "/BrowserCreate/", .Owner = EMountOwner::Test,
+			.Root = Root, .bAutoScan = true, .bContentWritable = true}};
+		Testing::FScopedMountRegistryFixture Registry(Mounts);
+		ASSERT_TRUE(Registry.IsValid());
+		Testing::FModalTestHost Modal;
+		bool Allowed = true;
+		int Calls = 0, Pumps = 0;
+		std::string Error, Clipboard;
+		auto Registration = RegisterAssetCreationWithMount({
+			.Id = "test.menu-create", .Label = "Menu Asset", .DefaultName = "DefaultAsset",
+			.Create = [&](const auto&, auto&) { ++Calls; return true; }}, Error,
+			[&](const auto& Window, const auto& Content) { return Modal.Mount(Window, Content); });
+		ASSERT_TRUE(Registration.IsValid()) << Error;
+		FContentBrowserHostContext Host{.DataSubsystem = BrowserData};
+		Host.CanMutateContent = [&] { return Allowed; };
+		Host.RevealTools = [] { ADD_FAILURE() << "Create should not reveal Editor Tools"; };
+		FContentBrowserPanel Panel({.LastDirectory = Root.generic_string()}, {}, Host, TestClipboard(Clipboard));
+		Panel.TickWhenHidden();
+		FContentBrowserPanelTestAccess::FinishCapture(Panel);
+		auto Actions = Panel.BuildMenu();
+		auto Create = std::ranges::find(Actions, "Menu Asset", &FBrowserAction::Label);
+		ASSERT_NE(Create, Actions.end());
+		ASSERT_TRUE(Create->Enabled);
+		Modal.Native->Pump = [&] {
+			Allowed = false;
+			Modal.Key(Modal.App.GetActiveModalWindow()->GetNativeWindow(), ++Pumps == 1 ? EKey::Enter : EKey::Escape);
+		};
+		Create->Run();
+		EXPECT_EQ(Pumps, 2);
+		EXPECT_EQ(Calls, 0);
+		EXPECT_FALSE(Modal.App.GetActiveModalWindow());
+	}
+
 	TEST_F(FContentBrowserPanelExtensionTests, RetainedActionsCancelRecheckAndCommitTemporaryNames)
 	{
 		const auto Directory = Testing::CreateTestFixtureDirectory("BrowserActions");
@@ -825,6 +858,132 @@ namespace Durin::ContentBrowser::Private
 		std::filesystem::rename(Child, Directory / "Moved");
 		Import.Run();
 		EXPECT_EQ(Calls, 1);
+	}
+
+	TEST_F(FContentBrowserPanelExtensionTests, MonaDestinationsKeepSelectionAndVerifyTransfers)
+	{
+		using Access = FContentBrowserPanelTestAccess;
+		const auto Directory = Testing::CreateTestFixtureDirectory("MonaDestinations");
+		const auto Target = Directory / "Target";
+		std::filesystem::create_directory(Target);
+		std::ofstream(Directory / "A.txt") << "data";
+		const std::array Mounts{FMountPoint{.VirtualRoot = "/Destinations/", .Owner = EMountOwner::Test,
+			.Root = Directory, .bAutoScan = true, .bContentWritable = true}};
+		Testing::FScopedMountRegistryFixture Registry(Mounts);
+		ASSERT_TRUE(Registry.IsValid());
+		FPackagePath SourcePath, CopyPath;
+		ASSERT_TRUE(FPackagePath::TryCreate("/Destinations/Original", SourcePath));
+		ASSERT_TRUE(FPackagePath::TryCreate("/Destinations/Target/Original", CopyPath));
+		DMaterial* Asset = nullptr;
+		ASSERT_TRUE(CreatePackageLeafAssetForTesting(SourcePath, Asset));
+		ASSERT_TRUE(SavePackage(Asset->GetPackage()));
+		bool Allowed = true;
+		FContentBrowserHostContext Host{.DataSubsystem = BrowserData};
+		Host.CanMutateContent = [&] { return Allowed; };
+		Host.ChooseMoveDirectory = [](std::string_view) -> std::optional<std::string> {
+			ADD_FAILURE() << "Unexpected platform chooser";
+			return {};
+		};
+		FContentBrowserPanel Panel({.LastDirectory = Directory.generic_string()}, {}, Host);
+		auto View = Panel.CreateRetainedBrowser();
+		ASSERT_TRUE(View);
+		FMonaWidgetRoot Root;
+		ASSERT_TRUE(Root.SetSurface({800, 360}, 1.5f));
+		ASSERT_TRUE(Root.SetContent(View->Content()));
+		auto Frame = [&] { View->Update(false); Root.Update(); };
+		auto Pump = [&] {
+			Frame();
+			Access::FinishCapture(Panel);
+			Frame();
+			Frame();
+		};
+		auto Key = [&](EKey Code) {
+			Root.Dispatch({EMonaInput::KeyDown, {}, Code});
+			Root.Dispatch({EMonaInput::KeyUp, {}, Code});
+		};
+		auto Choose = [&](std::string_view Label) {
+			for (int Step = 0; Step < 10; ++Step)
+			{
+				auto Button = std::dynamic_pointer_cast<MButton>(Root.GetFocus());
+				if (Button && Button->GetCaption() == Label)
+				{
+					Key(EKey::Enter);
+					Pump();
+					return;
+				}
+				Key(EKey::Tab);
+			}
+			FAIL() << "Missing button " << Label;
+		};
+		auto Open = [&](std::string_view Path, std::string_view Command) {
+			auto Item = Access::Select(Panel, Path);
+			ASSERT_FALSE(Item.InternalItems.empty());
+			auto Menu = Panel.BuildMenu(&Item);
+			auto Action = std::ranges::find(Menu, Command, &FBrowserAction::Label);
+			ASSERT_NE(Action, Menu.end());
+			ASSERT_TRUE(Action->Enabled);
+			Action->Run();
+			Pump();
+			ASSERT_FALSE(View->CanYield());
+			auto Focus = std::dynamic_pointer_cast<MButton>(Root.GetFocus());
+			ASSERT_TRUE(Focus);
+			EXPECT_EQ(Focus->GetCaption(), "Cancel");
+		};
+		Pump();
+		const auto File = "/Destinations/A.txt";
+		Open(File, "Move To...");
+		Choose("Target");
+		Key(EKey::Escape);
+		Pump();
+		EXPECT_TRUE(View->CanYield());
+		EXPECT_TRUE(Access::IsSelected(Panel, File));
+		Open(File, "Move To...");
+		Allowed = false;
+		Pump();
+		EXPECT_TRUE(View->CanYield());
+		Allowed = true;
+		Open(File, "Move To...");
+		Choose("Target");
+		Access::Select(Panel, Asset->GetObjectPath());
+		Choose("Move");
+		EXPECT_TRUE(std::filesystem::exists(Directory / "A.txt"));
+		std::ofstream(Target / "A.txt") << "existing";
+		Open(File, "Move To...");
+		Choose("Target");
+		Choose("Move");
+		EXPECT_TRUE(std::filesystem::exists(Directory / "A.txt"));
+		EXPECT_EQ(std::filesystem::file_size(Target / "A.txt"), 8u);
+		ASSERT_TRUE(std::filesystem::remove(Target / "A.txt"));
+		Open(File, "Move To...");
+		Choose("Up");
+		Choose("/Destinations/");
+		Choose("Target");
+		Choose("Up");
+		Choose("Target");
+		Choose("Move");
+		EXPECT_TRUE(std::filesystem::exists(Target / "A.txt"));
+		EXPECT_FALSE(std::filesystem::exists(Directory / "A.txt"));
+		BrowserData->Tick(0.f);
+		Pump();
+		Open(Asset->GetObjectPath(), "Duplicate To...");
+		Choose("Target");
+		Choose("Cancel");
+		EXPECT_EQ(nullptr, FindResidentPackage(CopyPath));
+		Open(Asset->GetObjectPath(), "Duplicate To...");
+		Choose("Duplicate");
+		FPackagePath LocalCopy;
+		ASSERT_TRUE(FPackagePath::TryCreate("/Destinations/Original1", LocalCopy));
+		ASSERT_NE(nullptr, FindResidentPackage(LocalCopy));
+		EXPECT_TRUE(FindResidentPackage(LocalCopy)->IsDirty());
+		BrowserData->Tick(0.f);
+		Pump();
+		Open(Asset->GetObjectPath(), "Duplicate To...");
+		Choose("Target");
+		Choose("Duplicate");
+		ASSERT_NE(nullptr, FindResidentPackage(CopyPath));
+		EXPECT_TRUE(FindResidentPackage(CopyPath)->IsDirty());
+		EXPECT_FALSE(std::filesystem::exists(Target / "Original.dasset"));
+		EXPECT_TRUE(std::filesystem::exists(Directory / "Original.dasset"));
 	}
 
 	TEST_F(FContentBrowserPanelExtensionTests, MovePickerRechecksDestinationAndSelectionAfterReturn)
@@ -2188,7 +2347,7 @@ namespace Durin::ContentBrowser::Private
 		FContentBrowserPanelTestAccess::FinishCapture(Panel);
 		EXPECT_TRUE(FContentBrowserPanelTestAccess::Items(Panel).empty());
 	}
-	TEST_F(FContentBrowserPanelExtensionTests, NativeDeletionRefreshesConfirmationBeforeRetry)
+	TEST_F(FContentBrowserPanelExtensionTests, MonaDeletionChecksTheConfirmedFileBeforeRetry)
 	{
 		const auto Root = Testing::CreateTestFixtureDirectory("PanelConfirmedDeletion");
 		std::ofstream(Root / "notes.txt") << "original";
@@ -2200,12 +2359,53 @@ namespace Durin::ContentBrowser::Private
 		FContentBrowserPanelTestAccess::FinishCapture(Panel);
 		auto Item = FContentBrowserPanelTestAccess::Select(Panel, "/PanelDeletion/notes.txt");
 		ASSERT_FALSE(Item.InternalItems.empty());
-		ObjectTools::SetDeletePrompt([&](auto*, auto, auto) { std::ofstream(Root / "notes.txt", std::ios::app) << "changed"; return true; });
-		FContentBrowserPanelTestAccess::ExecuteDelete(Panel);
+		Testing::FContentConfirmationTestHost Host("Delete Content");
+		using EChoice = Testing::FContentConfirmationTestHost::EChoice;
+		ObjectTools::SetDeletePrompt([&](auto* Model, auto Files, auto) {
+			Host.AfterDecision = [&, Model] {
+				EXPECT_TRUE(std::filesystem::exists(Root / (Model ? "Target.dasset" : "notes.txt")));
+			};
+			return FContentConfirmation::Confirm(FContentConfirmation::EAction::Delete, {Model ? "Target" : Files.front()});
+		});
+		auto Delete = [&](EChoice Action, std::function<void()> Before = {}) {
+			Host.Choice = Action;
+			Host.BeforeDecision = std::move(Before);
+			const int Previous = Host.Prompts;
+			FContentBrowserPanelTestAccess::Delete(Panel);
+			EXPECT_EQ(Host.Prompts, Previous + 1);
+		};
+		Delete(EChoice::Escape);
 		EXPECT_TRUE(std::filesystem::exists(Root / "notes.txt"));
-		ObjectTools::SetDeletePrompt([](auto*, auto, auto) { return true; });
-		FContentBrowserPanelTestAccess::ExecuteDelete(Panel);
+		Delete(EChoice::Cancel);
+		EXPECT_TRUE(std::filesystem::exists(Root / "notes.txt"));
+		Delete(EChoice::Close);
+		EXPECT_TRUE(FContentBrowserPanelTestAccess::Error(Panel).empty());
+		EXPECT_TRUE(std::filesystem::exists(Root / "notes.txt"));
+		Delete(EChoice::Accept, [&] { FContentBrowserPanelTestAccess::SetMutationAllowed(Panel, false); });
+		EXPECT_TRUE(std::filesystem::exists(Root / "notes.txt"));
+		FContentBrowserPanelTestAccess::SetMutationAllowed(Panel, true);
+		Delete(EChoice::Accept, [&] { std::ofstream(Root / "notes.txt", std::ios::app) << "changed"; });
+		EXPECT_TRUE(std::filesystem::exists(Root / "notes.txt"));
+		Delete(EChoice::Accept);
 		EXPECT_FALSE(std::filesystem::exists(Root / "notes.txt"));
+
+		FPackagePath Path;
+		ASSERT_TRUE(FPackagePath::TryCreate("/PanelDeletion/Target", Path));
+		DMaterial* Asset = nullptr;
+		ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Asset));
+		ASSERT_TRUE(SavePackage(Asset->GetPackage()));
+		FContentBrowserPanelTestAccess::Refresh(Panel);
+		FContentBrowserPanelTestAccess::FinishCapture(Panel);
+		ASSERT_FALSE(FContentBrowserPanelTestAccess::Select(Panel, Asset->GetObjectPath()).InternalItems.empty());
+		Delete(EChoice::Accept);
+		EXPECT_FALSE(std::filesystem::exists(Root / "Target.dasset"));
+
+		std::ofstream(Root / "notes.txt") << "withdrawn";
+		FContentBrowserPanelTestAccess::Refresh(Panel);
+		FContentBrowserPanelTestAccess::FinishCapture(Panel);
+		ASSERT_FALSE(FContentBrowserPanelTestAccess::Select(Panel, "/PanelDeletion/notes.txt").InternalItems.empty());
+		Delete(EChoice::Accept, [&] { EXPECT_TRUE(BrowserData->DeactivateDataSource(FName("File"))); });
+		EXPECT_TRUE(std::filesystem::exists(Root / "notes.txt"));
 	}
 
 	TEST_F(FContentBrowserPanelExtensionTests, UnrelatedUpdatesPreserveOtherView)

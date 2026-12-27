@@ -1,9 +1,9 @@
 #include "AssetCompatibilityWindow.h"
-#include "Feedback/SlowTaskWidget.h"
+#include "Widgets/MControls.h"
+#include "Widgets/MTableView.h"
 #include "AssetRegistry/Scan.h"
 
-#include "MonaImGui.h"
-#include "Misc/Paths.h"
+#include "Misc/Clipboard.h"
 #include "Misc/MountPaths.h"
 
 namespace Durin::MainFrame
@@ -89,6 +89,351 @@ namespace Durin::MainFrame
 		}
 	}
 
+	// The controller survives closing the tool. Only the currently mounted view can request work.
+	struct FAssetCompatibilityWindow::FView : std::enable_shared_from_this<FView>
+	{
+		explicit FView(FAssetCompatibilityWindow& InOwner) : Owner(InOwner) {}
+		FAssetCompatibilityWindow& Owner;
+		FRevealAsset Reveal;
+		std::function<void()> Close;
+		enum class EAction { None, Check, Preview, Discard, Confirm, Apply, Back };
+		EAction Action = EAction::None;
+		bool Confirming = false;
+		bool PreviewDirty = true;
+		std::shared_ptr<MVerticalBox> Root, Results, Preview, Confirmation;
+		std::shared_ptr<MButton> Check, Later, Cancel, Plan, Report, CopyResult, CopyDetails, Browse, Review, Replan, Apply;
+		std::shared_ptr<MLabel> Progress, Summary, Message, Details, PlanSummary, Warning, Question;
+		std::shared_ptr<MListView> List, Packages;
+		std::shared_ptr<MCheckBox> ShowAll;
+		std::optional<uint64> Revision;
+		std::vector<size_t> Indices;
+		size_t Recommended = 0;
+
+		auto Button(const char* Caption, EAction Request) -> std::shared_ptr<MButton>
+		{
+			return MButton::Create(Caption, [Weak = weak_from_this(), Request] {
+				if (auto V = Weak.lock()) V->Action = Request;
+			});
+		}
+
+		auto Build() -> void
+		{
+			const auto Weak = weak_from_this();
+			Root = std::make_shared<MVerticalBox>();
+			Results = std::make_shared<MVerticalBox>();
+			Preview = std::make_shared<MVerticalBox>();
+			Confirmation = std::make_shared<MVerticalBox>();
+			for (const auto& Page : {Results, Preview, Confirmation})
+				Root->AddChild(Page, FMonaBoxSize::Fill(), {.Padding = {12, 10, 12, 10}});
+
+			auto Tools = std::make_shared<MHorizontalBox>();
+			Check = Button("Check Project Assets", EAction::Check);
+			Check->SetStyleRole(&FMonaStyles::Primary);
+			Tools->AddChild(Check);
+			Progress = std::make_shared<MEllipsisLabel>("", &FMonaStyles::Status);
+			Tools->AddChild(Progress, FMonaBoxSize::Fill(), {.Padding = {10, 0, 6, 0}, .Vertical = EMonaAlign::Center});
+			Cancel = MButton::Create("Cancel Check", [Weak] {
+				if (auto V = Weak.lock())
+				{
+					if (V->Owner.PendingMaintenancePlan) V->Owner.bCancelMaintenance = true;
+					else V->Owner.Audit.Cancel();
+				}
+			});
+			Tools->AddChild(Cancel);
+			Later = MButton::Create("Later", [Weak] {
+				if (auto V = Weak.lock(); V && V->Close) V->Close();
+			});
+			Tools->AddChild(Later, {}, {.Padding = {6, 0, 0, 0}});
+			Results->AddChild(Tools);
+			Summary = std::make_shared<MEllipsisLabel>("");
+			Results->AddChild(Summary, {}, {.Padding = {0, 8, 0, 4}});
+			Message = std::make_shared<MEllipsisLabel>("", &FMonaStyles::Alert);
+			Results->AddChild(Message, {}, {.Padding = {0, 0, 0, 4}});
+			auto Panes = std::make_shared<MHorizontalBox>();
+			auto Left = std::make_shared<MVerticalBox>();
+			ShowAll = MCheckBox::Create("Show unchanged assets", Owner.bShowUnchangedAssets, [Weak](bool Show) {
+				if (auto V = Weak.lock())
+				{
+					V->Owner.bShowUnchangedAssets = Show;
+					V->Revision.reset();
+				}
+			});
+			Left->AddChild(ShowAll);
+			List = std::make_shared<MListView>(54.f, [Weak](int32 Index, std::shared_ptr<MWidget>) -> std::shared_ptr<MWidget> {
+				auto V = Weak.lock();
+				if (!V || size_t(Index) >= V->Indices.size()) return std::make_shared<MLabel>("");
+				const auto& Records = V->Owner.Audit.GetPresentationRecords();
+				const auto I = V->Indices[Index];
+				if (I >= Records.size()) return std::make_shared<MLabel>("");
+				const auto& R = Records[I];
+				auto Row = MButton::Create("", [Weak, Path = R.PackagePath] {
+					if (auto Current = Weak.lock())
+					{
+						Current->Owner.SelectedPath = Path;
+						Current->ShowDetails();
+					}
+				});
+				auto Text = std::make_shared<MVerticalBox>();
+				Text->AddChild(std::make_shared<MEllipsisLabel>(R.PackagePath.ToString()));
+				Text->AddChild(std::make_shared<MEllipsisLabel>(std::format("{} · {} · {} · {} findings · {} upgrades",
+					InspectionName(R.Inspection), CompatibilityName(R.Compatibility),
+					R.Freshness == EAssetCompatibilityFreshness::Current ? "Current" : "Stale",
+					R.Findings.size(), R.CanonicalizationEvidence.size() + R.DeprecatedRouteEvidence.size()), &FMonaStyles::Status));
+				Row->SetContent(Text);
+				return Row;
+			});
+			Left->AddChild(MTableView::Create(List), FMonaBoxSize::Fill(), {.Padding = {0, 4, 0, 0}});
+			Panes->AddChild(Left, FMonaBoxSize::Fill());
+			auto Right = std::make_shared<MVerticalBox>();
+			Right->AddChild(std::make_shared<MLabel>("Package details", &FMonaStyles::Heading));
+			auto Scroll = std::make_shared<MScrollBox>();
+			Details = std::make_shared<MWrappedLabel>("");
+			Scroll->AddChild(Details);
+			Right->AddChild(Scroll, FMonaBoxSize::Fill(), {.Padding = {0, 4, 0, 4}});
+			auto Links = std::make_shared<MHorizontalBox>();
+			CopyDetails = MButton::Create("Copy diagnostics", [Weak] {
+				if (auto V = Weak.lock())
+					if (const auto* R = V->Owner.Audit.FindRecord(V->Owner.SelectedPath))
+						Clipboard::Copy(FormatAssetCompatibilityAuditDiagnostics(*R));
+			});
+			Browse = MButton::Create("Show in Browser", [Weak] {
+				if (auto V = Weak.lock(); V && V->Reveal && V->Owner.Audit.FindRecord(V->Owner.SelectedPath))
+					V->Reveal(V->Owner.SelectedPath);
+			});
+			Links->AddChild(CopyDetails);
+			Links->AddChild(Browse, {}, {.Padding = {4, 0, 0, 0}});
+			Right->AddChild(Links);
+			Panes->AddChild(Right, FMonaBoxSize::Fill(), {.Padding = {12, 0, 0, 0}});
+			Results->AddChild(Panes, FMonaBoxSize::Fill());
+
+			auto Footer = std::make_shared<MHorizontalBox>();
+			Report = MButton::Create("Copy Check Report", [Weak] {
+				if (auto V = Weak.lock()) Clipboard::Copy(FormatAssetCompatibilityAuditReport(V->Owner.Audit.GetPresentationRecords()));
+			});
+			CopyResult = MButton::Create("Copy Upgrade Result", [Weak] {
+				if (auto V = Weak.lock()) Clipboard::Copy(V->Owner.MaintenanceMessage);
+			});
+			Footer->AddChild(Report);
+			Footer->AddChild(CopyResult, {}, {.Padding = {6, 0, 0, 0}});
+			Footer->AddChild(std::make_shared<MSizeBox>(), FMonaBoxSize::Fill());
+			Plan = Button("Preview Recommended Upgrades", EAction::Preview);
+			Footer->AddChild(Plan);
+			Results->AddChild(Footer, {}, {.Padding = {0, 8, 0, 0}});
+			BuildPreview();
+		}
+
+		auto BuildPreview() -> void
+		{
+			const auto Weak = weak_from_this();
+			PlanSummary = std::make_shared<MEllipsisLabel>("", &FMonaStyles::Heading);
+			Preview->AddChild(PlanSummary);
+			Warning = std::make_shared<MEllipsisLabel>("", &FMonaStyles::Alert);
+			Preview->AddChild(Warning);
+			Packages = std::make_shared<MListView>(52.f, [Weak](int32 Index, std::shared_ptr<MWidget>) -> std::shared_ptr<MWidget> {
+				auto V = Weak.lock();
+				if (!V || !V->Owner.PreviewMaintenancePlan || size_t(Index) >= V->Owner.PreviewMaintenancePlan->Packages.size())
+					return std::make_shared<MLabel>("");
+				const auto& P = V->Owner.PreviewMaintenancePlan->Packages[Index];
+				auto Row = std::make_shared<MVerticalBox>();
+				Row->AddChild(std::make_shared<MEllipsisLabel>(std::format("{}  ·  {}", CanonicalResaveStatusName(P.Status), P.PackagePath.ToString())));
+				Row->AddChild(std::make_shared<MEllipsisLabel>(P.Diagnostics.empty()
+					? std::format("{} identity updates", P.Evidence.size() + P.DeprecatedRouteEvidence.size())
+					: P.Diagnostics.front(), &FMonaStyles::Status));
+				return Row;
+			});
+			Preview->AddChild(MTableView::Create(Packages), FMonaBoxSize::Fill(), {.Padding = {0, 8, 0, 8}});
+			auto Actions = std::make_shared<MHorizontalBox>();
+			Actions->AddChild(Button("Discard Plan", EAction::Discard));
+			Actions->AddChild(MButton::Create("Copy Plan Report", [Weak] {
+				if (auto V = Weak.lock(); V && V->Owner.PreviewMaintenancePlan)
+					Clipboard::Copy(SerializeAssetCanonicalResavePlanReport(*V->Owner.PreviewMaintenancePlan));
+			}), {}, {.Padding = {6, 0, 6, 0}});
+			Replan = Button("Re-plan", EAction::Preview);
+			Actions->AddChild(Replan);
+			Actions->AddChild(std::make_shared<MSizeBox>(), FMonaBoxSize::Fill());
+			Review = Button("Apply...", EAction::Confirm);
+			Actions->AddChild(Review);
+			Preview->AddChild(Actions);
+
+			Question = std::make_shared<MWrappedLabel>("", &FMonaStyles::Heading);
+			Confirmation->AddChild(Question);
+			Confirmation->AddChild(std::make_shared<MWrappedLabel>(
+				"This rewrites authored package files. Check out the listed files first and review their diffs afterwards. "
+				"Cancelling stops before the next package. Completed changes remain on disk."), {}, {.Padding = {0, 10, 0, 16}});
+			auto Choice = std::make_shared<MHorizontalBox>();
+			Choice->AddChild(Button("Cancel", EAction::Back));
+			Apply = Button("Apply", EAction::Apply);
+			Choice->AddChild(Apply, {}, {.Padding = {8, 0, 0, 0}});
+			Confirmation->AddChild(Choice);
+		}
+
+		auto ShowDetails() -> void
+		{
+			const auto* R = Owner.SelectedPath.IsValid() ? Owner.Audit.FindRecord(Owner.SelectedPath) : nullptr;
+			CopyDetails->SetEnabled(R != nullptr);
+			Browse->SetEnabled(R && Reveal);
+			if (!R)
+			{
+				Details->SetText("Select a package to inspect its findings.");
+				return;
+			}
+			auto Text = FormatAssetCompatibilityAuditDiagnostics(*R);
+			if (auto Mount = FMountPaths::FindMountForVirtualPath(R->PackagePath.GetView()))
+				Text += std::format("\n{} mount · {}", MountOwnerName(Mount->Mount->Owner),
+					Mount->Mount->bContentWritable ? "writable" : "read-only");
+			for (const auto& Finding : R->Findings)
+			{
+				if (!Finding.ObjectPath.empty()) Text += "\nObject: " + Finding.ObjectPath;
+				if (!Finding.FieldName.empty()) Text += "\nField: " + Finding.DeclaringType + "::" + Finding.FieldName;
+			}
+			for (const auto& Evidence : R->DeprecatedRouteEvidence)
+				if (!Evidence.ObjectPath.empty()) Text += "\nObject: " + Evidence.ObjectPath;
+			Details->SetText(std::move(Text));
+		}
+
+		auto RefreshRows() -> void
+		{
+			const auto& Records = Owner.Audit.GetPresentationRecords();
+			Revision = Owner.Audit.GetPresentationRevision();
+			const auto Counts = CountAssetCompatibilityAuditRecords(Records);
+			Recommended = 0;
+			Indices.clear();
+			for (size_t I = 0; I < Records.size(); ++I)
+			{
+				const auto& R = Records[I];
+				const bool Upgrade = IsCanonicalResaveRecommended(R);
+				if (Upgrade) ++Recommended;
+				if (Owner.bShowUnchangedAssets || Upgrade || !R.Findings.empty()
+					|| R.Inspection != EAssetCompatibilityInspection::Ready
+					|| R.Compatibility != EAssetPackageCompatibility::Compatible
+					|| R.Freshness != EAssetCompatibilityFreshness::Current) Indices.push_back(I);
+			}
+			ShowAll->SetChecked(Owner.bShowUnchangedAssets);
+			List->RefreshItems(static_cast<int32>(Indices.size()));
+			Summary->SetText(std::format("Recommended {}   Incompatible {}   Unsupported {}   Failed {}   Stale {}",
+				Recommended, Counts.Incompatible, Counts.Unsupported, Counts.Failed, Counts.Stale));
+			ShowDetails();
+		}
+
+		auto Dispatch() -> void
+		{
+			switch (std::exchange(Action, EAction::None))
+			{
+			case EAction::None: break;
+			case EAction::Check: Owner.RunAudit(); break;
+			case EAction::Preview:
+				Owner.PreviewCanonicalResave();
+				break;
+			case EAction::Discard: Owner.DiscardPreview(); break;
+			case EAction::Confirm: Confirming = Owner.CanApply(); break;
+			case EAction::Back: Confirming = false; break;
+			case EAction::Apply:
+				if (Confirming) Owner.BeginCanonicalResave();
+				Confirming = false;
+				break;
+			}
+		}
+
+		auto Refresh() -> void
+		{
+			const auto& PlanData = Owner.PreviewMaintenancePlan;
+			if (PlanData && PreviewDirty)
+			{
+				Packages->RefreshItems(static_cast<int32>(PlanData->Packages.size()));
+				Packages->SetScrollOffset(0);
+				PlanSummary->SetText(std::format("Upgrade preview   Ready {}   Blocked {}   Skipped {}",
+					Owner.ReadyCount, Owner.BlockedCount, CountCanonicalResaveStatus(*PlanData, EAssetCanonicalResavePackageStatus::Skipped)));
+				Question->SetText(std::format("Confirm upgrade of {} {}?", Owner.ReadyCount, Owner.ReadyCount == 1 ? "package" : "packages"));
+				PreviewDirty = false;
+			}
+			const bool Allowed = Owner.CanApply();
+			if (!Allowed) Confirming = false;
+			Results->SetCollapsed(PlanData.has_value());
+			Preview->SetCollapsed(!PlanData || Confirming);
+			Confirmation->SetCollapsed(!Confirming);
+			if (PlanData)
+			{
+				Warning->SetText(!Owner.bAllowAssetWrites ? "Editing is unavailable. Stop Play before applying."
+					: PlanData->RegistryRevision != GetAssetCatalogRevision() ? "Asset catalog changed. Re-plan before applying."
+					: Owner.BlockedCount ? "Resolve all blockers and re-plan before applying."
+					: !Allowed ? "No packages ready to apply." : "Review the packages below before rewriting files.");
+				Replan->SetEnabled(Owner.bAllowAssetWrites);
+				Review->SetEnabled(Allowed);
+				Apply->SetEnabled(Allowed && Confirming);
+				return;
+			}
+
+			const auto& Audit = Owner.Audit;
+			if (Revision != Audit.GetPresentationRevision()) RefreshRows();
+			const auto State = Audit.GetState();
+			const bool Checking = State == EAssetCompatibilityAuditState::Running;
+			const bool Applying = Owner.PendingMaintenancePlan.has_value();
+			Check->SetText(State == EAssetCompatibilityAuditState::Idle ? "Check Project Assets" : "Check Again");
+			Check->SetEnabled(!Checking && !Applying);
+			Cancel->SetCollapsed(!Checking && !Applying);
+			Cancel->SetText(Applying ? "Cancel Upgrade" : "Cancel Check");
+			Later->SetText(Applying ? "Cancel and Close" : "Later");
+			if (Checking)
+			{
+				const auto P = Audit.GetProgress();
+				Progress->SetText(std::format("Checking {} / {} packages", P.Completed, P.Total));
+			}
+			else if (Applying)
+			{
+				Progress->SetText(std::format("Upgraded {} / {} packages", Owner.MaintenanceCompleted, Owner.ReadyCount));
+			}
+			else Progress->SetText(StateName(State));
+
+			const bool Completed = State == EAssetCompatibilityAuditState::Completed;
+			Report->SetEnabled(!Audit.GetPresentationRecords().empty());
+			Plan->SetEnabled(Completed && !Applying && Recommended && Owner.bAllowAssetWrites);
+			CopyResult->SetCollapsed(Owner.MaintenanceMessage.empty());
+			std::string Info = Owner.WindowMessage;
+			if (Info.empty() && !Owner.MaintenanceMessage.empty()) Info = Owner.MaintenanceMessage.substr(0, Owner.MaintenanceMessage.find('\n'));
+			if (Info.empty() && State == EAssetCompatibilityAuditState::Failed) Info = Audit.GetFailure();
+			if (Info.empty() && State == EAssetCompatibilityAuditState::Cancelled) Info = "Check cancelled. Completed results are retained.";
+			if (Info.empty() && Completed && !Owner.bAllowAssetWrites) Info = "Upgrades require permission to edit assets.";
+			Message->SetText(Info);
+			Message->SetCollapsed(Info.empty());
+			if (State == EAssetCompatibilityAuditState::Idle)
+				Summary->SetText("Run a read-only check, then preview recommended rewrites before applying.");
+			else if (Completed && Indices.empty())
+				Summary->SetText(Audit.GetPresentationRecords().empty() ? "No registered packages to check."
+					: "No upgrade recommendations or compatibility issues found.");
+		}
+	};
+
+	auto FAssetCompatibilityWindow::Open(FRevealAsset RevealAsset, std::function<void()> Close) -> std::shared_ptr<MWidget>
+	{
+		if (!View)
+		{
+			View = std::make_shared<FView>(*this);
+			View->Reveal = std::move(RevealAsset);
+			View->Close = std::move(Close);
+			View->Build();
+			View->Refresh();
+		}
+		return View->Root;
+	}
+
+	auto FAssetCompatibilityWindow::ProjectChanged() -> void
+	{
+		Audit.ProjectChanged();
+		ReconciledCatalogRevision.reset();
+		SelectedPath = {};
+		DiscardPreview();
+		PendingMaintenancePlan.reset();
+		MaintenanceCompleted = 0;
+		MaintenanceMessage.clear();
+		WindowMessage.clear();
+		bCancelMaintenance = false;
+		if (View)
+		{
+			View->Action = FView::EAction::None;
+			View->Revision.reset();
+		}
+	}
+
 	auto FAssetCompatibilityWindow::Tick(std::string_view ProjectFile, bool bInAllowAssetWrites) -> void
 	{
 		if (ActiveProjectFile != ProjectFile)
@@ -97,298 +442,37 @@ namespace Durin::MainFrame
 			ActiveProjectFile = ProjectFile;
 		}
 		bAllowAssetWrites = bInAllowAssetWrites;
-		if (Audit.GetState() == EAssetCompatibilityAuditState::Idle && !PendingMaintenancePlan) return;
-		Audit.Tick();
-		const uint64 Revision = GetAssetCatalogRevision();
-		if (!ReconciledCatalogRevision || *ReconciledCatalogRevision != Revision)
+		if (Audit.GetState() != EAssetCompatibilityAuditState::Idle || PendingMaintenancePlan)
 		{
-			const auto Snapshot = CaptureAssetCatalogSnapshot();
-			Audit.ReconcileAssetCatalog(Snapshot.Assets);
-			ReconciledCatalogRevision = Snapshot.Revision;
+			Audit.Tick();
+			if (ReconciledCatalogRevision != GetAssetCatalogRevision())
+			{
+				const auto Snapshot = CaptureAssetCatalogSnapshot();
+				Audit.ReconcileAssetCatalog(Snapshot.Assets);
+				ReconciledCatalogRevision = Snapshot.Revision;
+			}
+			if (PendingMaintenancePlan && !bAllowAssetWrites) bCancelMaintenance = true;
+			TickCanonicalResave();
 		}
-		if (PendingMaintenancePlan && !bAllowAssetWrites) bCancelMaintenance = true;
-		TickCanonicalResave();
+		if (View)
+		{
+			View->Dispatch();
+			View->Refresh();
+		}
+	}
+
+	auto FAssetCompatibilityWindow::DiscardPreview() -> void
+	{
+		PreviewMaintenancePlan.reset();
+		PreviewMaintenanceSelection.reset();
 	}
 
 	auto FAssetCompatibilityWindow::Defer() -> void
 	{
+		View.reset();
 		Audit.Cancel();
 		if (PendingMaintenancePlan) bCancelMaintenance = true;
-		PreviewMaintenancePlan.reset();
-		PreviewMaintenanceSelection.reset();
-		PreviewMaintenanceScope.clear();
-	}
-
-	auto FAssetCompatibilityWindow::Draw(bool& bOpen, const FRevealAsset& RevealAsset) -> void
-	{
-		if (!bOpen) return;
-		ImGui::SetNextWindowSize(ImVec2(MonaImGui::ScaleUI(1000.0f), MonaImGui::ScaleUI(680.0f)), ImGuiCond_FirstUseEver);
-		if (!ImGui::Begin("Project Asset Upgrade###Durin.AssetCompatibility", &bOpen))
-		{
-			if (!bOpen) Defer();
-			ImGui::End();
-			return;
-		}
-		const auto State = Audit.GetState();
-		const bool bChecking = State == EAssetCompatibilityAuditState::Running;
-		const bool bApplying = PendingMaintenancePlan.has_value();
-		ImGui::TextWrapped("Check this project's assets, review recommended upgrades, then confirm which files to rewrite. "
-			"Opening a project or this window does not scan or rewrite assets.");
-		ImGui::BeginDisabled(bChecking || bApplying || PreviewMaintenancePlan.has_value());
-		if (ImGui::Button(State == EAssetCompatibilityAuditState::Idle ? "Check Project Assets" : "Check Again"))
-		{
-			if (RefreshCatalog()) RunAudit();
-		}
-		ImGui::EndDisabled();
-		ImGui::SameLine();
-		if (ImGui::Button(bApplying ? "Cancel and Close" : "Later")) { Defer(); bOpen = false; }
-		if (bChecking)
-		{
-			ImGui::SameLine();
-			if (ImGui::Button("Cancel Check")) Audit.Cancel();
-			const auto Progress = Audit.GetProgress();
-			const auto Overlay = std::format("Checking {} / {} packages", Progress.Completed, Progress.Total);
-			ImGui::ProgressBar(Progress.Total ? float(Progress.Completed) / float(Progress.Total) : 0.0f,
-				ImVec2(-1.0f, 0.0f), Overlay.c_str());
-		}
-		else ImGui::TextDisabled("Check: %s", StateName(State));
-		if (!WindowMessage.empty()) ImGui::TextWrapped("%s", WindowMessage.c_str());
-		const auto& Records = Audit.GetPresentationRecords();
-		const uint64 Revision = Audit.GetPresentationRevision();
-		if (!SummaryPresentationRevision || *SummaryPresentationRevision != Revision)
-		{
-			PresentationCounts = CountAssetCompatibilityAuditRecords(Records);
-			CanonicalDebt = static_cast<size_t>(std::ranges::count_if(Records, IsCanonicalResaveRecommended));
-			SummaryPresentationRevision = Revision;
-		}
-		ImGui::Text("Upgrade recommended: %zu   Incompatible: %llu   Unsupported: %llu   Failed: %llu   Stale: %llu",
-			CanonicalDebt, static_cast<unsigned long long>(PresentationCounts.Incompatible),
-			static_cast<unsigned long long>(PresentationCounts.Unsupported), static_cast<unsigned long long>(PresentationCounts.Failed),
-			static_cast<unsigned long long>(PresentationCounts.Stale));
-		ImGui::TextDisabled("Recommendations are optional rewrites. Incompatible or unreadable assets require separate attention.");
-		if (bApplying)
-		{
-			const size_t Total = MaintenanceCompleted + CountCanonicalResaveStatus(*PendingMaintenancePlan, EAssetCanonicalResavePackageStatus::Ready);
-			const FSlowTaskSnapshot Progress{.Title = "Upgrading project assets",
-				.Message = std::format("Upgraded {} / {} packages", MaintenanceCompleted, Total),
-				.Fraction = Total ? double(MaintenanceCompleted) / double(Total) : 1.0,
-				.bCanCancel = true, .bCancelRequested = bCancelMaintenance};
-			if (DrawSlowTaskProgress(Progress, true, false)) bCancelMaintenance = true;
-		}
-		if (!MaintenanceMessage.empty())
-		{
-			ImGui::TextWrapped("%s", MaintenanceMessage.c_str());
-			if (ImGui::SmallButton("Copy Upgrade Result")) ImGui::SetClipboardText(MaintenanceMessage.c_str());
-		}
-		if (State == EAssetCompatibilityAuditState::Failed) ImGui::TextWrapped("Check failed: %s", Audit.GetFailure().c_str());
-		if (State == EAssetCompatibilityAuditState::Cancelled)
-			ImGui::TextDisabled("Check cancelled. Completed results are retained; unchecked assets cannot be upgraded.");
-		if (State == EAssetCompatibilityAuditState::Completed && Records.empty()) ImGui::TextDisabled("No registered packages to check.");
-		const bool bCanPlan = State == EAssetCompatibilityAuditState::Completed && !bApplying && !PreviewMaintenancePlan;
-		ImGui::BeginDisabled(!bCanPlan || CanonicalDebt == 0 || !bAllowAssetWrites);
-		if (ImGui::Button("Preview Recommended Upgrades"))
-		{
-			FAssetCanonicalResaveSelection Selection;
-			for (const auto& Record : Records)
-				if (IsCanonicalResaveRecommended(Record)) Selection.Packages.push_back(Record.PackagePath);
-			PreviewCanonicalResave(std::move(Selection), "project upgrade recommendations");
-		}
-		ImGui::EndDisabled();
-		if (!bAllowAssetWrites) ImGui::TextDisabled("Asset upgrades are unavailable while the editor cannot modify assets.");
-		if (PreviewMaintenancePlan) DrawMaintenancePlan();
-		ImGui::SeparatorText("Check Results");
-		ImGui::Checkbox("Show unchanged assets", &bShowUnchangedAssets);
-		if (!FilteredPresentationRevision || *FilteredPresentationRevision != Revision || bCachedShowUnchangedAssets != bShowUnchangedAssets)
-		{
-			FilteredRecordIndices.clear();
-			for (size_t Index = 0; Index < Records.size(); ++Index)
-			{
-				const auto& Record = Records[Index];
-				if (bShowUnchangedAssets || IsCanonicalResaveRecommended(Record) || !Record.Findings.empty()
-					|| Record.Inspection != EAssetCompatibilityInspection::Ready
-					|| Record.Compatibility != EAssetPackageCompatibility::Compatible || Record.Freshness != EAssetCompatibilityFreshness::Current)
-					FilteredRecordIndices.push_back(Index);
-			}
-			bCachedShowUnchangedAssets = bShowUnchangedAssets;
-			FilteredPresentationRevision = Revision;
-		}
-		if (ImGui::SmallButton("Copy Check Report")) CopyCheckReport();
-		if (State == EAssetCompatibilityAuditState::Completed && FilteredRecordIndices.empty())
-			ImGui::TextDisabled("No upgrade recommendations or compatibility issues were found.");
-		if (ImGui::BeginTable("CompatibilityRows", 5, ImGuiTableFlags_RowBg | ImGuiTableFlags_Borders | ImGuiTableFlags_ScrollY,
-			ImVec2(0.0f, -MonaImGui::ScaleUI(205.0f))))
-		{
-			for (const auto* Label : {"Package", "Inspection", "Compatibility", "Freshness", "Findings"}) ImGui::TableSetupColumn(Label);
-			ImGui::TableHeadersRow();
-			ImGuiListClipper Clipper;
-			Clipper.Begin(static_cast<int>(std::min(FilteredRecordIndices.size(), static_cast<size_t>(std::numeric_limits<int>::max()))));
-			while (Clipper.Step()) for (int Row = Clipper.DisplayStart; Row < Clipper.DisplayEnd; ++Row)
-			{
-				const auto& Record = Records[FilteredRecordIndices[static_cast<size_t>(Row)]];
-				ImGui::TableNextRow(); ImGui::TableSetColumnIndex(0);
-				if (ImGui::Selectable(Record.PackagePath.ToString().c_str(), Record.PackagePath == SelectedPath)) SelectedPath = Record.PackagePath;
-				ImGui::TableSetColumnIndex(1); ImGui::TextUnformatted(InspectionName(Record.Inspection));
-				ImGui::TableSetColumnIndex(2); ImGui::TextUnformatted(CompatibilityName(Record.Compatibility));
-				ImGui::TableSetColumnIndex(3); ImGui::TextUnformatted(Record.Freshness == EAssetCompatibilityFreshness::Current ? "Current" : "Stale");
-				ImGui::TableSetColumnIndex(4); ImGui::Text("%zu + %zu upgrade", Record.Findings.size(), Record.CanonicalizationEvidence.size() + Record.DeprecatedRouteEvidence.size());
-			}
-			ImGui::EndTable();
-		}
-		DrawDetails(RevealAsset);
-		DrawApplyConfirmation();
-		if (!bOpen) Defer();
-		ImGui::End();
-	}
-
-	auto FAssetCompatibilityWindow::DrawDetails(
-		const FRevealAsset& RevealAsset) -> void
-	{
-		const auto* Record = SelectedPath.IsValid() ? Audit.FindRecord(SelectedPath) : nullptr;
-		ImGui::SeparatorText("Details");
-		if (!Record) { ImGui::TextDisabled("Select a package to inspect its findings."); return; }
-		ImGui::TextUnformatted(Record->PackagePath.ToString().c_str());
-		const auto Mount =
-			FMountPaths::FindMountForVirtualPath(Record->PackagePath.GetView());
-		if (Mount)
-		{
-			ImGui::SameLine();
-			ImGui::TextDisabled("%s mount; content writes %s", MountOwnerName(Mount->Mount->Owner),
-				Mount->Mount->bContentWritable ? "writable" : "read-only");
-		}
-		ImGui::SameLine();
-		if (ImGui::SmallButton("Copy Diagnostics")) CopySelectedDiagnostics();
-		ImGui::SameLine();
-		if (ImGui::SmallButton("Show in Content Browser") && RevealAsset) RevealAsset(Record->PackagePath);
-		ImGui::BeginChild("CompatibilityFindingDetails", ImVec2(0.0f, 0.0f), ImGuiChildFlags_Borders);
-		if (Record->Findings.empty()) ImGui::TextDisabled("No compatibility findings.");
-		for (const auto& Finding : Record->Findings)
-		{
-			ImGui::SeparatorText(AssetCompatibilityFindingCodeName(Finding.Code).data());
-			if (!Finding.ObjectPath.empty()) ImGui::Text("Object: %s", Finding.ObjectPath.c_str());
-			if (!Finding.FieldName.empty()) ImGui::Text("Field: %s::%s", Finding.DeclaringType.c_str(), Finding.FieldName.c_str());
-			ImGui::TextWrapped("%s", Finding.Diagnostic.c_str());
-		}
-		for (const auto& Evidence : Record->CanonicalizationEvidence)
-		{
-			ImGui::SeparatorText("Canonical resave recommended");
-			ImGui::Text("%s -> %s", Evidence.StoredIdentity.c_str(), Evidence.CurrentIdentity.c_str());
-			ImGui::TextDisabled("%s", Evidence.LogicalPath.c_str());
-		}
-		for (const auto& Evidence : Record->DeprecatedRouteEvidence)
-		{
-			ImGui::SeparatorText("Canonical resave recommended");
-			ImGui::Text("%s::%s uses deprecated route %s", Evidence.DeclaringType.c_str(),
-				Evidence.StoredFieldName.c_str(), Evidence.DeprecatedPropertyName.c_str());
-			if (!Evidence.ObjectPath.empty()) ImGui::TextDisabled("%s", Evidence.ObjectPath.c_str());
-		}
-		ImGui::EndChild();
-	}
-
-	auto FAssetCompatibilityWindow::DrawMaintenancePlan() -> void
-	{
-		if (!PreviewMaintenancePlan) return;
-		const auto& Plan = *PreviewMaintenancePlan;
-		const size_t ReadyCount = CountCanonicalResaveStatus(
-			Plan, EAssetCanonicalResavePackageStatus::Ready);
-		const size_t BlockedCount = CountCanonicalResaveStatus(
-			Plan, EAssetCanonicalResavePackageStatus::Blocked);
-		const size_t SkippedCount = CountCanonicalResaveStatus(
-			Plan, EAssetCanonicalResavePackageStatus::Skipped);
-		const bool bPlanStale = Plan.RegistryRevision != GetAssetCatalogRevision();
-
-		ImGui::SeparatorText("Upgrade Preview");
-		ImGui::Text("Scope: %s", PreviewMaintenanceScope.c_str());
-		ImGui::SameLine();
-		ImGui::Text("Ready %zu   Blocked %zu   Skipped %zu", ReadyCount, BlockedCount, SkippedCount);
-		if (bPlanStale)
-			ImGui::TextDisabled("The asset catalog changed after this preview. Re-plan before applying.");
-		else if (BlockedCount != 0)
-			ImGui::TextDisabled("Resolve every blocker and re-plan; blocked plans cannot be applied.");
-		if (ImGui::BeginTable("CanonicalResavePlanRows", 3,
-			ImGuiTableFlags_RowBg | ImGuiTableFlags_Borders | ImGuiTableFlags_ScrollY,
-			ImVec2(0.0f, MonaImGui::ScaleUI(120.0f))))
-		{
-			ImGui::TableSetupColumn("Package", ImGuiTableColumnFlags_WidthStretch);
-			ImGui::TableSetupColumn("Status", ImGuiTableColumnFlags_WidthFixed, MonaImGui::ScaleUI(75.0f));
-			ImGui::TableSetupColumn("Plan details", ImGuiTableColumnFlags_WidthStretch);
-			ImGui::TableHeadersRow();
-			ImGuiListClipper Clipper;
-			Clipper.Begin(static_cast<int>(std::min(
-				Plan.Packages.size(), static_cast<size_t>(std::numeric_limits<int>::max()))));
-			while (Clipper.Step())
-				for (int RowIndex = Clipper.DisplayStart; RowIndex < Clipper.DisplayEnd; ++RowIndex)
-				{
-					const auto& Package = Plan.Packages[static_cast<size_t>(RowIndex)];
-					ImGui::TableNextRow();
-					ImGui::TableSetColumnIndex(0);
-					ImGui::TextUnformatted(Package.PackagePath.ToString().c_str());
-					ImGui::TableSetColumnIndex(1);
-					ImGui::TextUnformatted(CanonicalResaveStatusName(Package.Status));
-					ImGui::TableSetColumnIndex(2);
-					if (!Package.Diagnostics.empty()) ImGui::TextUnformatted(Package.Diagnostics.front().c_str());
-					else ImGui::Text("%zu identity update(s)",
-						Package.Evidence.size() + Package.DeprecatedRouteEvidence.size());
-				}
-			ImGui::EndTable();
-		}
-
-		ImGui::BeginDisabled(ReadyCount == 0 || BlockedCount != 0 || bPlanStale);
-		if (ImGui::Button(std::format("Apply {} Package(s)...", ReadyCount).c_str()))
-			ImGui::OpenPopup("Confirm Asset Upgrade");
-		ImGui::EndDisabled();
-		ImGui::SameLine();
-		if (ImGui::Button("Copy Plan Report"))
-		{
-			const std::string Report = SerializeAssetCanonicalResavePlanReport(Plan);
-			ImGui::SetClipboardText(Report.c_str());
-		}
-		ImGui::SameLine();
-		if (ImGui::Button("Re-plan") && PreviewMaintenanceSelection)
-		{
-			auto Selection = *PreviewMaintenanceSelection;
-			const std::string Scope = PreviewMaintenanceScope;
-			PreviewCanonicalResave(std::move(Selection), Scope);
-		}
-		ImGui::SameLine();
-		if (ImGui::Button("Discard Plan"))
-		{
-			PreviewMaintenancePlan.reset();
-			PreviewMaintenanceSelection.reset();
-			PreviewMaintenanceScope.clear();
-		}
-	}
-
-	auto FAssetCompatibilityWindow::DrawApplyConfirmation() -> void
-	{
-		if (!ImGui::BeginPopupModal("Confirm Asset Upgrade", nullptr,
-			ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoSavedSettings)) return;
-		const size_t ReadyCount = PreviewMaintenancePlan
-			? CountCanonicalResaveStatus(*PreviewMaintenancePlan,
-				EAssetCanonicalResavePackageStatus::Ready)
-			: 0;
-		ImGui::Text("Upgrade %zu package(s)?", ReadyCount);
-		ImGui::TextWrapped("This writes authored package files. Check out the listed files in source control "
-			"and review their diffs after completion.");
-		const bool bCanApply = bAllowAssetWrites && PreviewMaintenancePlan && ReadyCount != 0
-			&& PreviewMaintenancePlan->RegistryRevision == GetAssetCatalogRevision()
-			&& CountCanonicalResaveStatus(*PreviewMaintenancePlan,
-				EAssetCanonicalResavePackageStatus::Blocked) == 0;
-		ImGui::BeginDisabled(!bCanApply);
-		if (ImGui::Button("Apply"))
-		{
-			BeginCanonicalResave();
-			ImGui::CloseCurrentPopup();
-		}
-		ImGui::EndDisabled();
-		ImGui::SameLine();
-		if (ImGui::Button("Cancel")) ImGui::CloseCurrentPopup();
-		ImGui::EndPopup();
-	}
-
-	auto FAssetCompatibilityWindow::CopyCheckReport() const -> void
-	{
-		const std::string Report = FormatAssetCompatibilityAuditReport(Audit.GetPresentationRecords());
-		ImGui::SetClipboardText(Report.c_str());
+		DiscardPreview();
 	}
 
 	auto FAssetCompatibilityWindow::RefreshCatalog() -> bool
@@ -404,47 +488,55 @@ namespace Durin::MainFrame
 		const FAssetCatalogSnapshot Snapshot = CaptureAssetCatalogSnapshot();
 		Audit.ReconcileAssetCatalog(Snapshot.Assets);
 		ReconciledCatalogRevision = Snapshot.Revision;
-		WindowMessage = std::format("Catalog refreshed: {} assets reparsed, {} reused.",
-			Result.CatalogStats.Reparsed, Result.CatalogStats.Reused);
+		WindowMessage.clear();
 		return true;
 	}
 
 	auto FAssetCompatibilityWindow::RunAudit() -> void
 	{
-		PreviewMaintenancePlan.reset();
-		PreviewMaintenanceSelection.reset();
-		PreviewMaintenanceScope.clear();
+		if (PendingMaintenancePlan || PreviewMaintenancePlan ||
+			Audit.GetState() == EAssetCompatibilityAuditState::Running || !RefreshCatalog()) return;
 		MaintenanceMessage.clear();
-		WindowMessage.clear();
 		SelectedPath = {};
 		(void)Audit.RunCurrentProjectAudit();
 	}
 
-	auto FAssetCompatibilityWindow::PreviewCanonicalResave(
-		FAssetCanonicalResaveSelection Selection,
-		std::string Scope) -> void
+	auto FAssetCompatibilityWindow::PreviewCanonicalResave() -> void
 	{
-		if (PendingMaintenancePlan
-			|| Audit.GetState() != EAssetCompatibilityAuditState::Completed) return;
-		PreviewMaintenanceSelection = Selection;
-		PreviewMaintenanceScope = std::move(Scope);
-		PreviewMaintenancePlan = PlanAssetCanonicalResaves(
-			Audit.GetPresentationRecords(), Selection);
+		if (!bAllowAssetWrites || PendingMaintenancePlan || Audit.GetState() != EAssetCompatibilityAuditState::Completed) return;
+		if (!PreviewMaintenanceSelection)
+		{
+			FAssetCanonicalResaveSelection Selection;
+			for (const auto& Record : Audit.GetPresentationRecords())
+				if (IsCanonicalResaveRecommended(Record)) Selection.Packages.push_back(Record.PackagePath);
+			if (Selection.Packages.empty()) return;
+			PreviewMaintenanceSelection = std::move(Selection);
+		}
+		SetPreview(PlanAssetCanonicalResaves(Audit.GetPresentationRecords(), *PreviewMaintenanceSelection));
+	}
+
+	auto FAssetCompatibilityWindow::SetPreview(FAssetCanonicalResavePlan Plan) -> void
+	{
+		ReadyCount = CountCanonicalResaveStatus(Plan, EAssetCanonicalResavePackageStatus::Ready);
+		BlockedCount = CountCanonicalResaveStatus(Plan, EAssetCanonicalResavePackageStatus::Blocked);
+		PreviewMaintenancePlan = std::move(Plan);
+		if (View) View->PreviewDirty = true;
 		MaintenanceMessage.clear();
+	}
+
+	auto FAssetCompatibilityWindow::CanApply() const -> bool
+	{
+		return bAllowAssetWrites && PreviewMaintenancePlan
+			&& PreviewMaintenancePlan->Status == EAssetCanonicalResavePlanStatus::Completed
+			&& PreviewMaintenancePlan->RegistryRevision == GetAssetCatalogRevision()
+			&& BlockedCount == 0 && ReadyCount != 0;
 	}
 
 	auto FAssetCompatibilityWindow::BeginCanonicalResave() -> void
 	{
-		if (!bAllowAssetWrites || !PreviewMaintenancePlan) return;
-		if (PreviewMaintenancePlan->RegistryRevision != GetAssetCatalogRevision())
-		{
-			MaintenanceMessage = "The asset catalog changed after planning. Re-plan before applying.";
-			return;
-		}
-		if (CountCanonicalResaveStatus(*PreviewMaintenancePlan,
-			EAssetCanonicalResavePackageStatus::Blocked) != 0) return;
+		if (!CanApply()) return;
 		PendingMaintenancePlan = std::move(PreviewMaintenancePlan);
-		PreviewMaintenancePlan.reset();
+		DiscardPreview();
 		MaintenanceCompleted = 0;
 		bCancelMaintenance = false;
 		MaintenanceMessage.clear();
@@ -503,13 +595,5 @@ namespace Durin::MainFrame
 		}
 		PendingMaintenancePlan->RegistryRevision = GetAssetCatalogRevision();
 		++MaintenanceCompleted;
-	}
-
-	auto FAssetCompatibilityWindow::CopySelectedDiagnostics() const -> void
-	{
-		const auto* Record = Audit.FindRecord(SelectedPath);
-		if (!Record) return;
-		const std::string Text = FormatAssetCompatibilityAuditDiagnostics(*Record);
-		ImGui::SetClipboardText(Text.c_str());
 	}
 }

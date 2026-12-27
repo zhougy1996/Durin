@@ -2,7 +2,6 @@
 
 #include "Panels/SceneViewportPanel.h"
 #include "Settings/LevelEditorWorkspaceSettings.h"
-#include "MonaImGui.h"
 
 namespace Durin::LevelEditor
 {
@@ -38,38 +37,33 @@ namespace Durin::LevelEditor
 		}
 	}
 
-	auto FLevelEditorToolkit::DrawViewportPreferences(std::string& OutError) -> void
+	auto FLevelEditorToolkit::DescribeViewportPreferences(ISettingsForm& Form) -> void
 	{
-		if (!SceneViewportPanel) { ImGui::TextDisabled("The level viewport is unavailable."); return; }
-		const auto Previous = Capture(*SceneViewportPanel);
-		auto Next = Previous;
-		ImGui::SeparatorText("Navigation");
-		ImGui::SetNextItemWidth(MonaImGui::ScaleUI(220.0f));
-		bool bChanged = ImGui::DragFloat("Camera movement speed", &Next.CameraSpeed, 0.05f, 0.05f, 10000.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
-		ImGui::SeparatorText("Rendering");
-		bChanged |= ImGui::Checkbox("Occlusion Culling", &Next.bOcclusionCulling);
-		if (ImGui::IsItemHovered())
-			ImGui::SetTooltip("Use depth from earlier frames to cull hidden objects in the level viewport.");
-		ImGui::SeparatorText("Overlays");
-		bChanged |= ImGui::Checkbox("Show world grid", &Next.bGrid);
-		bChanged |= ImGui::Checkbox("Show viewport statistics", &Next.bStatistics);
-		ImGui::SeparatorText("Transform snapping");
-		ImGui::TextDisabled("Hold Ctrl while dragging for temporary snapping.");
-		bChanged |= ImGui::Checkbox("Enable snapping", &Next.Snap.bEnabled);
-		ImGui::SetNextItemWidth(MonaImGui::ScaleUI(220.0f));
-		bChanged |= ImGui::DragFloat("Translation step", &Next.Snap.Translation, 0.05f, 0.001f, 10000.0f, "%.3f", ImGuiSliderFlags_AlwaysClamp);
-		ImGui::SetNextItemWidth(MonaImGui::ScaleUI(220.0f));
-		bChanged |= ImGui::DragFloat("Rotation step (degrees)", &Next.Snap.RotationDegrees, 0.5f, 0.01f, 360.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
-		ImGui::SetNextItemWidth(MonaImGui::ScaleUI(220.0f));
-		bChanged |= ImGui::DragFloat("Scale step", &Next.Snap.Scale, 0.01f, 0.001f, 100.0f, "%.3f", ImGuiSliderFlags_AlwaysClamp);
-		if (!bChanged) return;
-		Apply(*SceneViewportPanel, Next);
-		if (!WorkspaceSettings.Save(SceneViewportPanel))
-		{
-			Apply(*SceneViewportPanel, Previous);
-			OutError = "Could not save viewport preferences.";
-		}
-		else OutError.clear();
+		if (!SceneViewportPanel) return Form.Note("The level viewport is unavailable.");
+		const auto Current = Capture(*SceneViewportPanel);
+		auto Edit = [this](auto Member) {
+			return [this, Member](auto Value) {
+				if (!SceneViewportPanel) return false;
+				const auto Previous = Capture(*SceneViewportPanel);
+				auto Next = Previous;
+				if constexpr (std::is_invocable_v<decltype(Member), FViewportPreferences&>)
+					Next.*Member = Value;
+				else Next.Snap.*Member = Value;
+				Apply(*SceneViewportPanel, Next);
+				if (WorkspaceSettings.Save(SceneViewportPanel)) return true;
+				Apply(*SceneViewportPanel, Previous);
+				return false;
+			};
+		};
+		Form.Number("Camera movement speed", Current.CameraSpeed, 0.05, 10000, Edit(&FViewportPreferences::CameraSpeed));
+		Form.Toggle("Occlusion culling", Current.bOcclusionCulling, Edit(&FViewportPreferences::bOcclusionCulling));
+		Form.Toggle("Show world grid", Current.bGrid, Edit(&FViewportPreferences::bGrid));
+		Form.Toggle("Show viewport statistics", Current.bStatistics, Edit(&FViewportPreferences::bStatistics));
+		Form.Note("Hold Ctrl while dragging for temporary snapping.");
+		Form.Toggle("Enable snapping", Current.Snap.bEnabled, Edit(&FTransformGizmoSnapSettings::bEnabled));
+		Form.Number("Translation step", Current.Snap.Translation, 0.001, 10000, Edit(&FTransformGizmoSnapSettings::Translation));
+		Form.Number("Rotation step (degrees)", Current.Snap.RotationDegrees, 0.01, 360, Edit(&FTransformGizmoSnapSettings::RotationDegrees));
+		Form.Number("Scale step", Current.Snap.Scale, 0.001, 100, Edit(&FTransformGizmoSnapSettings::Scale));
 	}
 
 	auto FLevelEditorToolkit::ResetViewportPreferences() -> bool

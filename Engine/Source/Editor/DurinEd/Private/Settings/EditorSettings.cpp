@@ -10,24 +10,20 @@ namespace Durin
 
 	auto FEditorSettingsRegistry::Register(FEditorSettingsPage Page) -> uint64
 	{
-		if (Page.Id.empty() || Page.Label.empty() || !Page.Draw
-			|| std::ranges::any_of(Pages, [&](const FEntry& Entry) { return Entry.Page.Id == Page.Id; }))
+		if (Page.Id.empty() || Page.Label.empty() || !Page.Describe
+			|| std::ranges::find(Pages, Page.Id, &FEditorSettingsPage::Id) != Pages.end())
 			return 0;
 		const uint64 Handle = NextHandle++;
-		Pages.push_back({Handle, std::move(Page)});
+		Page.RegistrationId = Handle;
+		Pages.push_back(std::move(Page));
+		++Revision;
 		return Handle;
 	}
 
 	auto FEditorSettingsRegistry::Unregister(uint64 Handle) -> void
 	{
-		std::erase_if(Pages, [Handle](const FEntry& Entry) { return Entry.Handle == Handle; });
-	}
-
-	auto FEditorSettingsRegistry::GetPages() const -> std::vector<FEditorSettingsPage>
-	{
-		std::vector<FEditorSettingsPage> Result;
-		for (const auto& Entry : Pages) Result.push_back(Entry.Page);
-		return Result;
+		if (!Handle) return;
+		if (std::erase_if(Pages, [Handle](const auto& Page) { return Page.RegistrationId == Handle; })) ++Revision;
 	}
 
 	auto FEditorSettingsRegistry::RequestOpen(std::string PageId) -> void

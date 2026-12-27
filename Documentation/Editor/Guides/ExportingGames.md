@@ -61,12 +61,17 @@ Only remove a Cook directory you own after all users have finished.
 The [cache and logs](../../Runtime/Assets/Build/Cooking.md#output-transaction)
 remain available outside that directory.
 
-In the Editor, open **File > Export Game**, choose the configuration and a new
-absolute output path, and select optional startup verification/archive. **Preview**
-checks configuration. **Export**, then **Save All and Export**, settles and saves
-open asset documents before starting an external worker. Resolve any save failure
-before retrying. **Cancel** stops an active job and its owned children; it can leave
-partial files for diagnosis.
+Open **File > Export Game** in the Editor. Choose Debug or Release, set an
+absolute path to a directory that does not exist yet and optionally enable
+startup verification and archiving. **New path** suggests a temporary location.
+**Preview** shows the planned phases without saving documents or creating output.
+
+Choose **Export...** and then **Save All and Export** to save open documents
+and dirty packages before starting the worker. Resolve any save failure before
+retrying. Closing the window dismisses an unanswered confirmation. An active job
+continues in the background. Reopen the window to check progress or use
+**Cancel** to stop the job and its child processes. Partial files may remain
+for diagnosis.
 
 An installed component supplies its own worker/backend metadata. Its currently
 supported capability is compatible prebuilt native and committed Cook reuse;

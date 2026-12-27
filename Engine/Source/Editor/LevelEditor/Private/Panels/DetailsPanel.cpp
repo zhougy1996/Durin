@@ -115,7 +115,7 @@ namespace Durin::LevelEditor
 				return;
 			}
 			PropertyActor = nullptr;
-			ComponentTree.ResetRenameState();
+			ComponentTree.ResetExpansion();
 			if (Partition)
 			{
 				ApplyPanelContentPadding();
@@ -139,7 +139,7 @@ namespace Durin::LevelEditor
 				return;
 			}
 			PropertyActor = Actor;
-			ComponentTree.ResetRenameState();
+			ComponentTree.ResetExpansion();
 		}
 
 		if (Editor.IsReadOnly()) ImGui::TextColored(MonaImGui::GetThemeColor(MonaImGui::EUIThemeColor::Warning), "Runtime values (read-only)");
@@ -185,7 +185,7 @@ namespace Durin::LevelEditor
 			ImGuiChildFlags_AlwaysUseWindowPadding))
 		{
 			DURIN_PROFILE_CPU_ZONE_NAMED("LevelEditor.Details.ComponentTree");
-			ComponentTree.Draw(Editor, Actor);
+			ComponentTree.Draw(Editor, Context, Actor);
 		}
 		ImGui::EndChild();
 

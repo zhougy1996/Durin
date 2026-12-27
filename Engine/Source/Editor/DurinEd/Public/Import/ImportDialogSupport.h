@@ -35,8 +35,6 @@ namespace Durin
 			std::string_view FallbackDirectory) const -> std::string;
 		DURINED_API auto SuggestPath(std::string_view SuggestedPath) -> void;
 		DURINED_API auto SetPath(std::string_view Path) -> bool;
-		DURINED_API auto DrawRow(const char* Label, const char* InputId, const char* Hint,
-			const char* BrowseLabel, float BrowseButtonWidth) -> bool;
 
 	protected:
 		std::array<char, PathCapacity> PathBuffer{};
@@ -68,19 +66,11 @@ namespace Durin
 		DURINED_API auto Inspect() const -> FContentDirectoryValidation;
 		DURINED_API auto Browse(std::string_view Title, std::string_view TooLongMessage,
 			std::string_view OutsideMountMessage,
-			const FImportDialogCallbacks& Callbacks) -> bool;
+			const FImportDialogCallbacks& Callbacks, void* ParentWindowHandle) -> bool;
 	};
 
-	// Tracks an immediate-mode import popup's deferred open request.
-	class FImportDialogModalState
-	{
-	public:
-		auto RequestOpen() -> void { bOpenRequested = true; }
-		DURINED_API auto OpenPopupIfRequested(const char* PopupName) -> void;
-
-	private:
-		bool bOpenRequested = false;
-	};
-
-	DURINED_API auto DrawImportDialogWarning(std::string_view Message) -> void;
+	class DObject;
+	// Resolve the handler's complete source set before dispatching any reimport.
+	DURINED_API auto SelectReimportFiles(const DObject& Object, void* ParentWindowHandle,
+		std::vector<std::string>& Files, std::string& Error) -> bool;
 } // namespace Durin

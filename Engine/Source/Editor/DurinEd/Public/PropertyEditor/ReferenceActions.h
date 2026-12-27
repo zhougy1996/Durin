@@ -6,6 +6,12 @@ namespace Durin { class AActor; }
 
 namespace Durin::PropertyEditor
 {
+	struct FReferenceAssetFilter
+	{
+		bool bExactClass = false;
+		std::string PathPrefix;
+	};
+
 	struct FReferenceActions
 	{
 		std::function<std::vector<FTopLevelAssetPath>()> SelectedAssets;

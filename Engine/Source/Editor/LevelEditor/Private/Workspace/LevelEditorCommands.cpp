@@ -7,6 +7,7 @@
 #include "Subsystems/PlacementSubsystem.h"
 #include "Actors/ActorHierarchyQuery.h"
 #include "Actors/EditorActorSubsystem.h"
+#include "Components/ActorComponent.h"
 #include "DObject/Class.h"
 #include "DObject/DObjectGlobals.h"
 #include "DObject/ObjectLifecycle.h"
@@ -198,20 +199,21 @@ namespace Durin::LevelEditor
 		else Context.SetError("Could not delete the folder.");
 	}
 
-	auto FOutlinerRenameTarget::Selected(const FLevelEditorContext& Context, const FWorldOutlinerRowSelection& Rows) -> FOutlinerRowKey
+	auto FLevelRenameTarget::Selected(const FLevelEditorContext& Context, const FWorldOutlinerRowSelection& Rows) -> FOutlinerRowKey
 	{
 		if (auto* Actor = Context.GetPrimarySelectedActor()) return TObjectKey<AActor>(Actor);
 		if (Rows.IsLevelSelected() || Rows.GetSelectedFolder().IsValid()) return Rows.GetSelectedFolder();
 		return TObjectKey<AActor>{};
 	}
 
-	auto FOutlinerRenameTarget::Title() const -> const char*
+	auto FLevelRenameTarget::Title() const -> const char*
 	{
+		if (!Component.IsNull()) return "Rename Component";
 		if (const auto* Folder = std::get_if<FGuid>(&Item)) return Folder->IsValid() ? "Rename Folder" : "Rename Level";
 		return "Rename Actor";
 	}
 
-	auto FOutlinerRenameTarget::CurrentName(const FLevelEditorContext& Context) const -> std::optional<std::string>
+	auto FLevelRenameTarget::CurrentName(const FLevelEditorContext& Context) const -> std::optional<std::string>
 	{
 		auto* Current = Level.ResolveObjectPtr();
 		if (!FLevelEditorCommands::CanEditLevel(Context, Current)) return {};
@@ -219,7 +221,11 @@ namespace Durin::LevelEditor
 		{
 			auto* Actor = Key->ResolveObjectPtr();
 			if (!Actor || !Current->ContainsActor(Actor)) return {};
-			return Actor->GetActorLabel();
+			if (Component.IsNull()) return Actor->GetActorLabel();
+			auto* Part = Component.ResolveObjectPtr();
+			if (!IsValid(Part) || Part->GetOwner() != Actor || !Actor->OwnsComponent(Part)
+				|| Part->IsTemplateObject() || Part->GetCreationMethod() == EComponentCreationMethod::Generated) return {};
+			return Part->GetName();
 		}
 		const auto Id = std::get<FGuid>(Item);
 		if (!Id.IsValid()) return LevelDisplayName(Current);
@@ -228,7 +234,7 @@ namespace Durin::LevelEditor
 		return {};
 	}
 
-	auto FLevelEditorCommands::CommitRename(FLevelEditorContext& Context, FOutlinerRenameTarget Target, std::string_view Name) const -> std::string
+	auto FLevelEditorCommands::CommitRename(FLevelEditorContext& Context, FLevelRenameTarget Target, std::string_view Name) const -> std::string
 	{
 		if (Name.empty()) return "Name cannot be empty.";
 		const auto Current = Target.CurrentName(Context);
@@ -239,8 +245,13 @@ namespace Durin::LevelEditor
 
 		auto* Editor = Context.GetActorEditor();
 		if (const auto* Key = std::get_if<TObjectKey<AActor>>(&Target.Item))
+		{
+			if (!Target.Component.IsNull())
+				return Editor && Editor->RenameComponent(*Key->ResolveObjectPtr(), Target.Component.ResolveObjectPtr(), FName(Name), {false})
+					? std::string{} : "Could not rename the component.";
 			return Editor && Editor->SetActorLabel(*Context.GetLevel(), Key->ResolveObjectPtr(), std::string(Name), {false})
 				? std::string{} : "Could not rename the Actor.";
+		}
 		const auto Folder = std::get<FGuid>(Target.Item);
 		if (Folder.IsValid())
 			return Editor && Editor->RenameActorFolder(*Context.GetLevel(), Folder, Name, {false})

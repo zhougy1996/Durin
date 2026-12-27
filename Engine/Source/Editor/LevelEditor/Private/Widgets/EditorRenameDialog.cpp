@@ -1,72 +1,89 @@
 #include "Widgets/EditorRenameDialog.h"
 
-#include "MonaImGui.h"
+#include "Widgets/MControls.h"
+#include "Framework/WorkspaceDialogForm.h"
 
 namespace Durin::LevelEditor
 {
-	auto FEditorRenameDialog::Open(std::string_view InitialName) -> void
+	class MNameField final : public MTextEntry
 	{
-		NameBuffer.fill(0);
-		std::memcpy(NameBuffer.data(), InitialName.data(), std::min(InitialName.size(), NameBuffer.size() - 1));
-		ValidationError.clear();
-		bRequestOpen = true;
-		bActive = true;
+	public:
+		explicit MNameField(const std::string& Name) : MTextEntry(Name, {}) {}
+		bool bSubmitted = false;
+
+		auto Retry() -> void
+		{
+			RequestFocus();
+			BeginText(GetText(), true);
+		}
+
+	private:
+		auto OnInput(const FMonaInput& Event) -> FMonaReply override
+		{
+			if (Event.IsCancel()) return {};
+			if (Event.Type == EMonaInput::FocusReceived || Event.Type == EMonaInput::Down)
+				BeginText(GetText(), true);
+			if (Event.IsSubmit()) bSubmitted = true;
+			return MTextEntry::OnInput(Event);
+		}
+
+		auto AcceptText(const std::string& Text, EMonaTextCommit) -> bool override
+		{
+			SetText(Text);
+			return true;
+		}
+	};
+
+	auto FEditorRenameDialog::Open(FLevelEditorContext& Context, FLevelRenameTarget Target) -> bool
+	{
+		if (Context.RenameDialog) return false;
+		auto Name = Target.CurrentName(Context);
+		if (!Name) return false;
+
+		auto View = std::make_shared<FEditorRenameDialog>();
+		View->Title = Target.Title();
+		View->Target = Target;
+		View->Original = *Name;
+		View->Field = std::make_shared<MNameField>(*Name);
+		View->InitialFocus = View->Field;
+		View->Error = std::make_shared<MWrappedLabel>("", &FMonaStyles::Alert);
+		auto Form = MWorkspaceDialogForm::Create(View, 440.f, 208.f);
+		Form->AddChild(std::make_shared<MEllipsisLabel>(*Name, &FMonaStyles::Caption), {}, {.Padding = {12, 0, 12, 4}});
+		Form->AddChild(View->Field, {}, {.Padding = {12, 0, 12, 8}});
+		auto Scroll = std::make_shared<MScrollBox>();
+		Scroll->AddChild(View->Error);
+		Form->AddChild(Scroll, FMonaBoxSize::Fill(), {.Padding = {12, 0, 12, 8}});
+		auto Buttons = std::make_shared<MHorizontalBox>();
+		Buttons->AddChild(MButton::Create("Cancel", [Weak = std::weak_ptr(View)] {
+			if (auto Owner = Weak.lock()) Owner->bCancelled = true;
+		}));
+		auto Rename = MButton::Create("Rename", [Field = View->Field] { Field->bSubmitted = true; });
+		Rename->SetStyleRole(&FMonaStyles::Primary);
+		Buttons->AddChild(Rename, {}, {.Padding = {8, 0, 0, 0}});
+		Form->AddChild(Buttons, {}, {.Padding = {12, 0, 12, 8}, .Horizontal = EMonaAlign::End});
+		Context.RenameDialog = std::move(View);
+		return true;
 	}
 
-	auto FEditorRenameDialog::Cancel() -> void
+	auto FEditorRenameDialog::Update(FLevelEditorContext& Context, const FLevelEditorCommands& Commands) -> void
 	{
-		bRequestOpen = false;
-		bActive = false;
-		ValidationError.clear();
+		auto View = Context.RenameDialog;
+		if (!View) return;
+		if (View->bCancelled || View->Target.CurrentName(Context) != View->Original)
+		{
+			Context.RenameDialog.reset();
+			return;
+		}
+		auto& Field = *View->Field;
+		if (Field.IsEditingText() && Field.GetDraft() != Field.GetText() && !View->Error->GetText().empty())
+			View->Error->SetText("");
+		if (!std::exchange(Field.bSubmitted, false)) return;
+		auto Error = Commands.CommitRename(Context, View->Target, Field.GetText());
+		if (Error.empty()) Context.RenameDialog.reset();
+		else
+		{
+			View->Error->SetText(std::move(Error));
+			Field.Retry();
+		}
 	}
-
-	auto FEditorRenameDialog::Draw(const char* PopupTitle, std::string_view CurrentName, const FCommit& Commit) -> EEditorRenameDialogResult
-	{
-		if (bRequestOpen)
-		{
-			ImGui::OpenPopup(PopupTitle);
-			bRequestOpen = false;
-		}
-
-		EEditorRenameDialogResult Result = EEditorRenameDialogResult::None;
-		ImGui::SetNextWindowPos(ImGui::GetWindowViewport()->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
-		if (!ImGui::BeginPopupModal(PopupTitle, nullptr, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoSavedSettings)) return Result;
-		if (!bActive)
-		{
-			ImGui::CloseCurrentPopup();
-			ImGui::EndPopup();
-			return EEditorRenameDialogResult::Cancelled;
-		}
-
-		ImGui::TextDisabled("Current name: %.*s", static_cast<int>(CurrentName.size()), CurrentName.data());
-		ImGui::SetNextItemWidth(MonaImGui::ScaleUI(320.0f));
-		if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
-		const bool bSubmitted = ImGui::InputText("Name", NameBuffer.data(), NameBuffer.size(), ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_AutoSelectAll);
-		if (!ValidationError.empty())
-			ImGui::TextColored(MonaImGui::GetThemeColor(MonaImGui::EUIThemeColor::Error), "%s", ValidationError.c_str());
-
-		const bool bRenameClicked = ImGui::Button("Rename");
-		ImGui::SameLine();
-		const bool bCancelClicked = ImGui::Button("Cancel");
-		if (bSubmitted || bRenameClicked)
-		{
-			const std::string_view NewName(NameBuffer.data());
-			ValidationError = NewName.empty() ? "Name cannot be empty." : Commit(NewName);
-			if (ValidationError.empty())
-			{
-				bActive = false;
-				Result = EEditorRenameDialogResult::Renamed;
-				ImGui::CloseCurrentPopup();
-			}
-		}
-		else if (bCancelClicked || ImGui::IsKeyPressed(ImGuiKey_Escape))
-		{
-			bActive = false;
-			Result = EEditorRenameDialogResult::Cancelled;
-			ImGui::CloseCurrentPopup();
-		}
-
-		ImGui::EndPopup();
-		return Result;
-	}
-} // namespace Durin::LevelEditor
+}

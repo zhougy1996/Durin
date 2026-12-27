@@ -1,43 +1,43 @@
 #pragma once
 
-#include "CoreMinimal.h"
-
+#include "Dialogs/FileDialog.h"
 #include "Project/ProjectHistory.h"
+#include "Widgets/MWidget.h"
 
 namespace Durin
 {
-	class FRHITexture;
+	class MLabel;
+	class MButton;
 }
 
 namespace Durin::MainFrame
 {
-	// Draws and owns state for the startup project-selection window.
-	class FProjectBrowser
+	class FProjectBrowser final : public MVerticalBox
 	{
 	public:
-		using FOpenProject = std::function<bool(std::string_view, std::string&)>;
-		using FClose = std::function<void()>;
-
-		FProjectBrowser();
-
-		auto SetOpenProject(FOpenProject InOpenProject) -> void { OpenProject = std::move(InOpenProject); }
-		auto SetClose(FClose InClose) -> void { Close = std::move(InClose); }
-		auto SetError(std::string InError) -> void { Error = std::move(InError); }
-		auto RecordCurrentProject() -> void;
-		auto Draw(const FRHITexture* BrandTexture, bool bCanClose = false, const std::string& StartupError = {}) -> void;
+		explicit FProjectBrowser(FProjectHistory InHistory) : History(std::move(InHistory)) {}
+		static auto Create(bool CanReturn, std::string StartupError = {},
+			FProjectHistory History = MakeDefaultProjectHistory()) -> std::shared_ptr<FProjectBrowser>;
+		static auto RecordCurrentProject() -> void;
+		auto FocusList() -> void { List->RequestFocus(); }
+		auto Tick(void* Parent, const std::function<decltype(OpenFileDialog)>& Picker = OpenFileDialog) -> std::optional<std::string>;
+		auto WantsClose() const -> bool { return Closing; }
+		auto SetError(std::string Text) -> void;
 
 	private:
-		auto DrawBrandPanel(bool bCompact, const FRHITexture* BrandTexture) -> void;
-		auto DrawProjectContent(bool bCanClose, const std::string& StartupError) -> void;
-		auto DrawRecentProjects(float Height) -> void;
-		auto DrawProjectRow(size_t Index, const FRecentProjectInfo& Project) -> bool;
-		auto OpenProjectFile(std::string_view ProjectFile) -> void;
-		auto BrowseForProject() -> void;
+		auto Load(std::string Selected = {}) -> void;
+		auto Select(FMonaListItemId Item) -> void;
+		auto OnInput(const FMonaInput& Event) -> FMonaReply override;
 
 		FProjectHistory History;
-		FOpenProject OpenProject;
-		FClose Close;
-		std::string Error;
-		int32 SelectedProject = -1;
+		std::shared_ptr<MListView> List;
+		std::shared_ptr<MButton> Open, Remove;
+		std::shared_ptr<MLabel> Message, Empty;
+		enum class EAction { None, Open, Remove, Browse };
+		auto Queue(EAction Action) -> void;
+		EAction Pending = EAction::None;
+		std::string Selection, PendingPath;
+		bool AllowClose = false;
+		bool Closing = false;
 	};
 }

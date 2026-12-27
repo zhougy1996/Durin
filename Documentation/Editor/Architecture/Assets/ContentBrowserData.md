@@ -257,19 +257,23 @@ Temporary items never enter the published snapshot or ordinary selection.
 Deletion uses `DeleteItem` and context-free `BulkDeleteItems`. Base bulk delegates
 to single actions and ORs results. Item and service partition immutable inputs by
 source and invoke admitted peers independently; a rejected provider does not
-veto another provider. The data-source feature version is 18. There is no public
-prepare, preview, request, validation, confirmation-context or lease protocol.
+veto another provider. Direct bulk calls report whether any provider
+committed a removal and keep their synchronous confirmation behavior.
 
-The panel passes its captured selection to the data service. For merged folders,
-the service dispatches asset-folder contributions first so the file provider can
-remove a selected directory that became empty during asset deletion. Each
-provider confirms its own batch. The aggregate result reports whether any
-provider committed a removal.
+The panel passes its captured selection to the same synchronous
+`BulkDeleteItems` route. The retained browser dispatches commands after
+native input returns. Asset and File each confirm their own batch through
+the [ObjectTools prompt](AssetTools.md). A mixed selection can produce two
+dialogs. Cancelling one batch grants no permission for another. Asset folders
+run first so File can remove a selected directory that became empty.
+Both providers recheck activity and edit permission after confirmation.
+A false bulk result can mean cancellation, so the panel leaves diagnostics
+to the providers.
 
 Asset resolves exact selected exports and the assets under selected folders.
-ObjectTools and `FAssetDeleteModel` own reference checks, confirmation and
-package removal, including managed companions. File captures the physical paths
-of its selected contributions. It confirms those paths without an asset model,
+ObjectTools and `FAssetDeleteModel` own reference checks and package removal,
+including managed companions. File captures the physical paths of its selected
+contributions. It confirms those paths without an asset model,
 checks writable mount boundaries, reparse points and companion ownership, and
 rechecks ordinary-file bytes before removal. It removes children before selected
 parents and publishes the paths actually removed. Unselected ordinary files

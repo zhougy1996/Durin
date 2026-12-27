@@ -4,7 +4,6 @@
 #include "Settings/MaterialEditorProfileSettings.h"
 #include "Widgets/MaterialEditingSession.h"
 #include "Materials/Material.h"
-#include "MonaImGui.h"
 
 namespace Durin::MaterialEditor
 {
@@ -47,27 +46,27 @@ namespace Durin::MaterialEditor
 			}
 	}
 
-	auto DrawMaterialEditorPreferences(FMaterialEditorProfileSettings& Settings, std::string& OutError) -> bool
+	auto DescribeMaterialEditorPreferences(FMaterialEditorProfileSettings& Settings, ISettingsForm& Form,
+		std::function<void(bool)> OnCompileChanged) -> void
 	{
-		const auto Previous = Capture(Settings);
-		auto Next = Previous;
-		ImGui::SeparatorText("Compilation");
-		bool bChanged = ImGui::Checkbox("Automatically compile preview", &Next.bAutoCompile);
-		ImGui::SeparatorText("Panels");
-		bChanged |= ImGui::Checkbox("Show preview", &Next.bPreview);
-		bChanged |= ImGui::Checkbox("Show details", &Next.bDetails);
-		bChanged |= ImGui::Checkbox("Show parameters", &Next.bParameters);
-		bChanged |= ImGui::Checkbox("Show diagnostics", &Next.bDiagnostics);
-		if (!bChanged) return false;
-		Apply(Settings, Next);
-		if (!Settings.Save())
-		{
-			Apply(Settings, Previous);
-			OutError = "Could not save Material Editor preferences.";
-			return false;
-		}
-		OutError.clear();
-		return true;
+		auto Toggle = [&](const char* Label, bool FMaterialEditorProfileSettings::* Member) {
+			Form.Toggle(Label, Settings.*Member, [&Settings, Member, OnCompileChanged](bool Value) {
+				const bool Previous = Settings.*Member;
+				Settings.*Member = Value;
+				if (!Settings.Save())
+				{
+					Settings.*Member = Previous;
+					return false;
+				}
+				if (Member == &FMaterialEditorProfileSettings::bAutoCompile && OnCompileChanged) OnCompileChanged(Value);
+				return true;
+			});
+		};
+		Toggle("Automatically compile preview", &FMaterialEditorProfileSettings::bAutoCompile);
+		Toggle("Show preview", &FMaterialEditorProfileSettings::bPreviewVisible);
+		Toggle("Show details", &FMaterialEditorProfileSettings::bDetailsVisible);
+		Toggle("Show parameters", &FMaterialEditorProfileSettings::bParametersVisible);
+		Toggle("Show diagnostics", &FMaterialEditorProfileSettings::bDiagnosticsVisible);
 	}
 
 	auto ResetMaterialEditorPreferences(FMaterialEditorProfileSettings& Settings) -> bool
@@ -78,9 +77,9 @@ namespace Durin::MaterialEditor
 		return true;
 	}
 
-	auto FMaterialEditor::DrawPreferences(std::string& OutError) -> void
+	auto FMaterialEditor::DescribePreferences(ISettingsForm& Form) -> void
 	{
-		if (DrawMaterialEditorPreferences(*ProfileSettings, OutError)) SetAutoCompile(ProfileSettings->bAutoCompile);
+		DescribeMaterialEditorPreferences(*ProfileSettings, Form, [this](bool Enabled) { SetAutoCompile(Enabled); });
 	}
 
 	auto FMaterialEditor::ResetPreferences() -> bool

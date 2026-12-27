@@ -284,7 +284,52 @@ For a dedicated game window, call `BindGameWindowInput` after native registratio
 
 `BindEmbeddedInput` keeps device input with the immediate UI until the viewport takes capture. `CaptureGameInput` checks the focused host and enables the same command and game route for either destination. The immediate UI still receives native focus notifications and releases matching editor presses. `ReleaseGameInputCapture` cancels outstanding game presses in either mode and restores immediate routing on the shared host. A fresh press can replace a cancelled press if the platform lost its release.
 
-The `Mona.Surface` program is registered for Game and Editor. The authored host supplies shader preparation. Cooked hosts load the registered program directly from the shader library. Non-Shipping Launch accepts `DURIN_MONA_SAMPLE=1` for a companion window or `verify` for an additional native-only startup probe. Neither is enabled by default.
+The `Mona.Surface` program is registered for Game and Editor. The authored host supplies shader preparation. Cooked hosts load the registered program directly from the shader library. Non-Shipping Launch accepts `DURIN_MONA_SAMPLE=1` for a companion window or `verify` to check native-only and synchronous modal presentation at startup. Neither is enabled by default.
+
+### Synchronous modal windows
+
+Call `FMonaApplication::AddModalWindow` on the game thread after renderer
+initialization. Pass a new retained `MWindow` and its shader preparation
+callback, or a hidden surface already mounted by the host. `Parent` sets the
+lifetime owner and defaults to the current modal when nested. `InitialFocus`
+must belong to the dialog. In synchronous mode a true return means the window was admitted and
+its modal session ended. Store the decision in the dialog, default it to
+cancel and request destruction after accepting. Native close still passes
+through the window's close request handler.
+
+Check `CanAddModalWindow()` before entering. GLFW cannot pump events
+recursively. Record requests from native input callbacks and open the
+dialog after dispatch returns. Layout and submission also reject entry.
+For a nested prompt, consume the request in the outer dialog's `OnTick`.
+This callback runs before each modal draw and may close the dialog.
+Use `GetActiveModalWindow()` to query the current innermost window.
+
+Mona pumps platform events and presents only the active modal and its
+descendants. Background input and native close requests are blocked.
+Suspended surfaces keep their prepared submissions. The loop waits for
+RHI submission without starting a second engine frame or advancing the
+world. Work that depends on an editor tick cannot complete in this loop.
+Hiding the window, destroying its owner or requesting engine exit also
+ends the session. On return Mona restores the previous modal and eligible
+focus target. Use a separate modeless window for ongoing background work.
+A feature may release a window after application shutdown. At that point
+`MWindow::RequestDestroyWindow` returns without consulting application focus.
+
+### Slow task windows
+
+Use `FMonaModalWindowArgs::bSlowTaskWindow` for work that must continue on
+the caller. `AddModalWindow` returns after showing the window and preserves
+the same modal input restrictions. Do not supply a synchronous `OnTick`.
+Ordinary frames continue. While performing synchronous work, the owner may
+call `TickModalWindow(Window)` between steps. This polls the platform once
+and submits retained UI without starting an engine frame. It ignores requests
+during dispatch or layout and requests from a covered window.
+
+The owner requests destruction and flushes pending window destruction when
+work ends. Mona keeps focus targets on the modal stack until retirement,
+including when a synchronous prompt temporarily takes precedence or an
+owner closes. See [editor feedback](../Core/SlowTasks.md#editor-presentation-and-execution)
+for cancellation and presentation timing.
 
 ### Surface review counters
 

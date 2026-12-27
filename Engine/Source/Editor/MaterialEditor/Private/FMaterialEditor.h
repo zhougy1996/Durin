@@ -33,6 +33,7 @@ namespace Durin::MaterialEditor
 	class FMaterialEditor final : public FBaseAssetToolkit
 	{
 	public:
+		MATERIALEDITOR_API auto RequestReload() -> void;
 		auto GetLastOperationError() const -> std::string override { return ErrorMessage; }
 		auto GetLayoutVersion() const -> uint32 override;
 		auto OnResourceIdRemapped(std::string_view Source, std::string_view Destination) -> void override;
@@ -56,7 +57,6 @@ namespace Durin::MaterialEditor
 		auto ApplyBeforeClose(DObject& Asset) -> bool override;
 		auto PrepareToDiscardDraft(DObject& Asset) -> bool override;
 		auto GetClosePrimaryAction() const -> EAssetEditorCloseResponse override { return EAssetEditorCloseResponse::Apply; }
-		auto DrawClosePrompt(const FAssetEditorClosePrompt& Prompt) -> std::optional<EAssetEditorCloseResponse> override;
 		MATERIALEDITOR_API auto OnCanSaveAsset(const DObject& Object) const -> bool override;
 		MATERIALEDITOR_API auto OnCanUndo() const -> bool override;
 		MATERIALEDITOR_API auto OnCanRedo() const -> bool override;
@@ -81,7 +81,7 @@ namespace Durin::MaterialEditor
 		auto DrawMaterialView(std::string_view Resource, DMaterialInterface* Material) -> void;
 		auto DrawToolbar(DMaterialInterface* Material) -> void;
 		auto DrawDraftActions() -> void;
-		auto DrawPreferences(std::string& OutError) -> void;
+		auto DescribePreferences(ISettingsForm& Form) -> void;
 		auto GetPreferencesPageId() const -> std::string;
 		auto SetAutoCompile(bool bEnabled) -> void;
 		auto ResetPreferences() -> bool;

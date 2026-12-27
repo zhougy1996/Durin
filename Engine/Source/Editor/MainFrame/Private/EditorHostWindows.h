@@ -19,8 +19,10 @@ namespace Durin::MainFrame
 		FEditorToolWindow(const FEditorToolWindow&) = delete;
 		auto operator=(const FEditorToolWindow&) -> FEditorToolWindow& = delete;
 		~FEditorToolWindow();
-		auto Open(const char* Title, const std::shared_ptr<MWidget>& Body) -> bool;
+		auto Open(const char* Title, const std::shared_ptr<MWidget>& Body,
+			FVector2f Desired = {840, 460}, FVector2f Minimum = {620, 240}) -> bool;
 		auto IsOpen() const -> bool { return Window != nullptr; }
+		auto GetNativeHandle() const -> void*;
 		auto RequestClose() -> void { bClosing = true; }
 		auto SettleClose() -> void;
 		auto Close() -> void;

@@ -258,7 +258,12 @@ Discard Draft rebuilds either editor's draft from the current in-memory source.
 Applied changes stay in
 memory and the source package remains available to Save. Reload from Disk uses
 package reload to restore the saved source after the user confirms any unsaved
-package changes. Both sessions expose the same reload operations for checking a
+package changes. Dirty packages open a synchronous
+[Mona modal window](../../../Runtime/Application/MonaWidgets.md#synchronous-modal-windows)
+focused on Cancel. The toolbar action checks approval before returning.
+No workspace tick holds a pending reload. Approval requires the same open, writable toolkit, active session, source and package
+identities, package path and unchanged source and draft revisions. Clean
+packages reload directly. Both sessions expose the same reload operations for checking a
 clean, idle draft and accepting a replacement source. The participant validates
 the captured draft and replacement revisions before committing. The Toolkit
 rebuilds the draft against the committed replacement.

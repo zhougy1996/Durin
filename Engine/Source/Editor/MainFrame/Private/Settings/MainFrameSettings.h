@@ -46,6 +46,8 @@ namespace Durin::MainFrame
 		MonaImGui::EColorTheme ColorTheme = MonaImGui::EColorTheme::Dark;
 	};
 
+	auto ApplyAppearanceSettings(const FMainFrameSettings& Settings) -> void;
+
 	// Applies the persisted presentation policy at startup, on edits, and on reset.
 	auto ApplyDisplaySettings(const FMainFrameSettings& Settings, DEngine* Engine) -> void;
 }

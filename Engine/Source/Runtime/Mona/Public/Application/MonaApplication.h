@@ -31,6 +31,17 @@ namespace Durin::Mona
 		std::vector<FMonaArrangedWidget> Path;
 	};
 
+	struct FMonaModalWindowArgs
+	{
+		std::shared_ptr<MWindow> Parent;
+		std::shared_ptr<MWidget> InitialFocus;
+		FPrepareSurfaceShaders Prepare = nullptr;
+		// Slow tasks retain modality across host frames. Their owner drives updates and destruction.
+		bool bSlowTaskWindow = false;
+		// Synchronous mode only. Runs outside platform dispatch and may open another modal.
+		std::function<void()> OnTick;
+	};
+
 	// Owns the Mona window set and coordinates platform events, UI, and rendering.
 	class FMonaApplication : public FGenericApplication, public FGenericApplicationMessageHandler
 	{
@@ -55,6 +66,13 @@ namespace Durin::Mona
 		MONA_API auto GetActiveTopLevelWindow() -> std::shared_ptr<MWindow>;
 
 		MONA_API auto AddWindow(std::shared_ptr<MWindow> InMonaWindow, bool bShowImmediately) -> std::shared_ptr<MWindow>;
+
+		// Reports admission. Ordinary dialogs wait for closure, slow task windows return immediately.
+		MONA_API auto CanAddModalWindow() const -> bool;
+		MONA_API auto AddModalWindow(std::shared_ptr<MWindow> Window, FMonaModalWindowArgs Args = {}) -> bool;
+		auto GetActiveModalWindow() const -> std::shared_ptr<MWindow> { return Modals.empty() ? nullptr : Modals.back().Window; }
+		// One non-waiting platform poll and retained presentation at an explicit blocking-work boundary.
+		MONA_API auto TickModalWindow(std::shared_ptr<MWindow> Window) -> void;
 
 		MONA_API auto AddNativeWindow(const std::shared_ptr<MWindow>& Window, FPrepareSurfaceShaders Prepare, bool bShow = true) -> bool;
 		// Mount an already registered hidden window before it acquires a presentation target.
@@ -161,6 +179,20 @@ namespace Durin::Mona
 
 		// Strong ownership keeps all registered top-level and child windows alive.
 		std::vector<std::shared_ptr<MWindow>> Windows;
+
+		struct FModalWindow
+		{
+			std::shared_ptr<MWindow> Window;
+			std::weak_ptr<FGenericWindow> Previous;
+			std::weak_ptr<MWidget> Restore;
+			bool bSlowTaskWindow;
+		};
+		std::vector<FModalWindow> Modals;
+		auto RetireModalWindows() -> void;
+		auto PresentModalWindow(const std::shared_ptr<MWindow>& Window) -> void;
+		mutable bool bModalEntryBlocked = false;
+		auto IsBlockedByModal(const std::shared_ptr<FGenericWindow>& Window) const -> bool;
+		auto RunModalLoop(const std::shared_ptr<MWindow>& Window, const std::function<void()>& OnTick) -> void;
 
 		// One desktop user, one primary pointer. Focus and drag paths can belong to different roots.
 		struct FMonaUser

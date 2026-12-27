@@ -1,3 +1,5 @@
+#include "Framework/EditorDecision.h"
+#include "Editor/ModalTestHost.h"
 #include "Toolkits/AssetEditor.h"
 #include "Editor/AssetEditorTestQueries.h"
 #include "Editor/AssetEditorTestHost.h"
@@ -64,8 +66,6 @@ namespace Durin
 		}
 		auto NeedsCloseConfirmation(const DObject& Asset) const -> bool override
 		{ return bConfirmClose || IsAssetDirty(Asset); }
-		auto DrawClosePrompt(const FAssetEditorClosePrompt& Prompt) -> std::optional<EAssetEditorCloseResponse> override
-		{ return ClosePromptResponse ? ClosePromptResponse : FBaseAssetToolkit::DrawClosePrompt(Prompt); }
 		auto OnIsAssetDirty(const DObject& Asset) const -> bool override
 		{ if (DirtyQuery) DirtyQuery(); return bDirty || DirtyAssets.contains(FObjectKey(&Asset)); }
 		auto OnSaveAsset(DObject& Asset) -> bool override
@@ -90,7 +90,6 @@ namespace Durin
 		std::function<void()> DirtyQuery;
 		std::function<bool(DObject&)> CloseRequest;
 		bool bConfirmClose = false;
-		std::optional<EAssetEditorCloseResponse> ClosePromptResponse;
 		int Saves = 0;
 		int Undos = 0;
 		bool bAllowClose = true;
@@ -1299,6 +1298,7 @@ namespace
 		auto* View = Durin::Testing::FindReflectedEditor(AssetEditorSubsystem, Object, EAssetOpenMethod::View);
 		ASSERT_NE(nullptr, View);
 		EXPECT_EQ("GenericAssetEditor", View->GetEditorName().ToString());
+		EXPECT_TRUE(View->GetToolkit()->UsesNativeWindow());
 		EXPECT_EQ(Flags, Object->GetObjectFlags());
 		EXPECT_FALSE(View->GetToolkit()->CanSaveCurrent());
 		EXPECT_FALSE(View->GetToolkit()->SaveCurrent());
@@ -1344,6 +1344,7 @@ namespace
 		auto* Editor = Durin::Testing::FindReflectedEditor(AssetEditorSubsystem, Object, EAssetOpenMethod::Edit);
 		ASSERT_NE(nullptr, Editor);
 		EXPECT_EQ(Flags, Object->GetObjectFlags());
+		EXPECT_TRUE(Editor->GetToolkit()->IsReadOnly());
 		EXPECT_FALSE(Editor->GetToolkit()->CanSaveCurrent());
 		EXPECT_FALSE(Editor->GetToolkit()->SaveCurrent());
 	}
@@ -2164,51 +2165,40 @@ namespace
 		EXPECT_FALSE(AssetEditorSubsystem->GetNextCloseToolkit());
 	}
 
-	TEST_F(FAssetEditorLifecycleTests, HostDrawsCloseConfirmationWithoutDrawingTheToolkitDocument)
+	TEST_F(FAssetEditorLifecycleTests, CloseDecisionDefaultsToCancelAndCannotResolveRetiredRequests)
 	{
+		Testing::FModalTestHost Host;
 		auto* Editor = Open({Asset("HiddenDocument")});
 		ASSERT_TRUE(Editor);
-		const auto Toolkit = std::dynamic_pointer_cast<FLifecycleTestToolkit>(Editor->GetToolkit());
+		auto Toolkit = std::dynamic_pointer_cast<FLifecycleTestToolkit>(Editor->GetToolkit());
 		ASSERT_TRUE(Toolkit);
 		Toolkit->bDirty = true;
-		EXPECT_FALSE(Editor->CloseWindow(EAssetEditorCloseReason::AssetEditorHostClosed));
-
-		auto* Context = ImGui::CreateContext();
-		std::unique_ptr<ImGuiContext, decltype(&ImGui::DestroyContext)> Guard(Context, &ImGui::DestroyContext);
-		auto& IO = ImGui::GetIO();
-		IO.IniFilename = nullptr;
-		IO.DisplaySize = ImVec2(1280, 720);
-		IO.DeltaTime = 1.0f / 60;
-		IO.Fonts->Build();
-		constexpr auto Popup = "Confirm Close Asset Editor###Durin.Editor.AssetCloseConfirmation";
-		ImGui::NewFrame();
-		int Cancellations = 0;
-		const auto OnCancelled = [&] { ++Cancellations; };
-		FAssetEditorToolkit::DrawCloseConfirmation(AssetEditorSubsystem->GetNextCloseToolkit(), OnCancelled);
-		EXPECT_TRUE(ImGui::IsPopupOpen(Popup));
-		ImGui::Render();
-
-		FToolkitManager::Get().CloseToolkit(*Toolkit);
-		ImGui::NewFrame();
-		FAssetEditorToolkit::DrawCloseConfirmation(AssetEditorSubsystem->GetNextCloseToolkit(), OnCancelled);
-		EXPECT_FALSE(ImGui::IsPopupOpen(Popup));
-		EXPECT_EQ(0, Cancellations);
-		ImGui::Render();
-
-		auto* Cancellable = Open({Asset("CancellableDocument")});
-		ASSERT_TRUE(Cancellable);
-		const auto CancellableToolkit = std::dynamic_pointer_cast<FLifecycleTestToolkit>(Cancellable->GetToolkit());
-		ASSERT_TRUE(CancellableToolkit);
-		CancellableToolkit->bDirty = true;
-		ASSERT_FALSE(Cancellable->CloseWindow(EAssetEditorCloseReason::AssetEditorHostClosed));
-		CancellableToolkit->ClosePromptResponse = EAssetEditorCloseResponse::Cancel;
-		ImGui::NewFrame();
-		FAssetEditorToolkit::DrawCloseConfirmation(AssetEditorSubsystem->GetNextCloseToolkit(), OnCancelled);
-		EXPECT_FALSE(ImGui::IsPopupOpen(Popup));
-		EXPECT_EQ(1, Cancellations);
-		EXPECT_FALSE(CancellableToolkit->GetPendingClosePrompt());
-		EXPECT_TRUE(CancellableToolkit->IsEditorOpen());
-		ImGui::Render();
+		ASSERT_FALSE(Editor->CloseWindow(EAssetEditorCloseReason::AssetEditorHostClosed));
+		auto Prompt = Toolkit->GetPendingClosePrompt();
+		ASSERT_TRUE(Prompt);
+		auto Choose = [&](int Tabs, EKey Key) {
+			int Pumps = 0;
+			Host.Native->Pump = [&] {
+				auto Window = Host.App.GetActiveModalWindow();
+				if (++Pumps > 1) return Window->RequestDestroyWindow();
+				for (int I = 0; I < Tabs; ++I) Host.Key(Window->GetNativeWindow(), EKey::Tab);
+				Host.Key(Window->GetNativeWindow(), Key);
+			};
+			auto Result = ShowEditorDecision("Close", Prompt->Label, "Save", "Discard",
+				[&](const auto& Window, const auto& Content) { return Host.Mount(Window, Content); });
+			Host.Native->Pump = {};
+			EXPECT_EQ(Pumps, 1);
+			return Result;
+		};
+		EXPECT_EQ(Choose(0, EKey::Enter), EEditorDecision::Cancel);
+		EXPECT_EQ(Choose(1, EKey::Escape), EEditorDecision::Cancel);
+		EXPECT_EQ(Choose(1, EKey::Enter), EEditorDecision::Secondary);
+		EXPECT_EQ(Choose(2, EKey::Enter), EEditorDecision::Primary);
+		EXPECT_TRUE(Toolkit->ResolvePendingClose(Prompt->RequestId, EAssetEditorCloseResponse::Cancel));
+		EXPECT_TRUE(Toolkit->IsEditorOpen());
+		EXPECT_FALSE(Toolkit->GetPendingClosePrompt());
+		EXPECT_FALSE(Toolkit->ResolvePendingClose(Prompt->RequestId, EAssetEditorCloseResponse::Save));
+		EXPECT_EQ(0, Toolkit->Saves);
 	}
 
 	TEST_F(FAssetEditorLifecycleTests, AdditionalEditorsRequireDistinctStableRoles)

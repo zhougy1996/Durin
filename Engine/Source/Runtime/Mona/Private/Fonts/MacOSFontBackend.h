@@ -41,18 +41,51 @@ namespace Durin::Mona
 			CFAttributedStringReplaceString(Attributed.get(), CFRangeMake(0, 0), Content.get());
 			const auto Length = CFStringGetLength(Content.get());
 			CFAttributedStringSetAttribute(Attributed.get(), CFRangeMake(0, Length), kCTFontAttributeName, Font.get());
-			const auto Line = AdoptCF(CTLineCreateWithAttributedString(Attributed.get()));
+			// CTLine draws one baseline. Wrapped labels supply explicit line breaks,
+			// while caret queries always measure a single editable line.
+			auto MakeLine = [&](CFRange Range) {
+				if (Range.length == Length) return AdoptCF(CTLineCreateWithAttributedString(Attributed.get()));
+				const auto Part = AdoptCF(CFAttributedStringCreateWithSubstring(nullptr, Attributed.get(), Range));
+				return AdoptCF(CTLineCreateWithAttributedString(Part.get()));
+			};
+			const bool Multiline = !Stops && Text.find('\n') != std::string::npos;
+			auto Next = [&](CFIndex Start) {
+				CFRange Break{};
+				if (Multiline && CFStringFindWithOptions(Content.get(), CFSTR("\n"), CFRangeMake(Start, Length - Start), 0, &Break))
+					return Break.location;
+				return Length;
+			};
+			double Left = 0, Width = 0, Height = 0;
+			auto Measure = [&](CTLineRef Run) {
+				CGFloat Ascent = 0, Descent = 0, Leading = 0;
+				const double Advance = CTLineGetTypographicBounds(Run, &Ascent, &Descent, &Leading);
+				auto Ink = CTLineGetBoundsWithOptions(Run, kCTLineBoundsUseGlyphPathBounds);
+				if (CGRectIsNull(Ink)) Ink = CGRectZero;
+				Left = std::max(Left, std::ceil(-CGRectGetMinX(Ink)));
+				Width = std::max({Width, Advance, CGRectGetMaxX(Ink)});
+				const double Baseline = std::max(Style.LineHeight ? Style.Baseline : Ascent, CGRectGetMaxY(Ink));
+				const double Offset = Height + Baseline;
+				const double LineHeight = Style.LineHeight ? Style.LineHeight : Ascent + Descent + Leading;
+				Height += std::ceil(std::max(LineHeight > 0 ? LineHeight : Style.FontSize, Baseline - CGRectGetMinY(Ink)));
+				return Offset;
+			};
+			auto End = Next(0);
+			const auto Line = MakeLine(CFRangeMake(0, End));
 			if (!Line) return {};
-			CGFloat Ascent = 0, Descent = 0, Leading = 0;
-			const double Width = CTLineGetTypographicBounds(Line.get(), &Ascent, &Descent, &Leading);
-			auto Ink = CTLineGetBoundsWithOptions(Line.get(), kCTLineBoundsUseGlyphPathBounds);
-			if (CGRectIsNull(Ink)) Ink = CGRectZero;
-			const double Left = std::ceil(std::max(0., -CGRectGetMinX(Ink)));
-			const double Baseline = std::max(Style.LineHeight ? Style.Baseline : Ascent, CGRectGetMaxY(Ink));
-			const double Height = std::max(Style.LineHeight ? Style.LineHeight : Ascent + Descent + Leading,
-				Baseline - CGRectGetMinY(Ink));
+			const double Baseline = Measure(Line.get());
+			using FLine = std::remove_const_t<decltype(Line)>;
+			std::vector<std::pair<FLine, double>> Remaining;
+			while (End < Length && Height < 1024)
+			{
+				const auto Start = End + 1;
+				End = Next(Start);
+				auto Run = MakeLine(CFRangeMake(Start, End - Start));
+				if (!Run) return {};
+				const auto Offset = Measure(Run.get());
+				Remaining.emplace_back(std::move(Run), Offset);
+			}
 			auto Result = std::make_shared<FMonaTextLayout>();
-			Result->Size = {std::clamp(float(std::ceil(Left + std::max(Width, CGRectGetMaxX(Ink)))), 1.f, 4096.f),
+			Result->Size = {std::clamp(float(std::ceil(Left + Width)), 1.f, 4096.f),
 				std::clamp(float(std::ceil(Height)), 1.f, 1024.f)};
 			Result->Scale = Scale;
 			const float Raster = Scale > 1 && Result->Size.x * Scale <= 4096 && Result->Size.y * Scale <= 1024 ? Scale : 1;
@@ -67,6 +100,11 @@ namespace Durin::Mona
 			CGContextScaleCTM(Context.get(), Raster, Raster);
 			CGContextSetTextPosition(Context.get(), Left, Mask->Height / Raster - Baseline);
 			CTLineDraw(Line.get(), Context.get());
+			for (const auto& [Run, Offset] : Remaining)
+			{
+				CGContextSetTextPosition(Context.get(), Left, Mask->Height / Raster - Offset);
+				CTLineDraw(Run.get(), Context.get());
+			}
 			Result->Mask = std::move(Mask);
 			if (Stops)
 			{

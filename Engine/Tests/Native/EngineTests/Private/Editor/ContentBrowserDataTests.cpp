@@ -2263,7 +2263,7 @@ namespace
 		ASSERT_TRUE(FileItem->GetOwnerDataSource()->DeleteItem(*FileItem));
 		EXPECT_FALSE(std::filesystem::exists(Root / "EmptyDelete"));
 	}
-	TEST_F(FContentBrowserDataTests, NativeAssetAndFileBatchSharesOneCopyAndConfirmedDelete)
+	TEST_F(FContentBrowserDataTests, NativeAssetAndFileBatchConfirmsEachProviderSeparately)
 	{
 		FPackagePath Path;
 		ASSERT_TRUE(FPackagePath::TryCreate("/ProviderTests/MixedAsset", Path));
@@ -2297,9 +2297,18 @@ namespace
 		EXPECT_TRUE(OpenedCopy);
 		EXPECT_TRUE(FindResidentPackage(CopiedPath)->IsDirty());
 		EXPECT_FALSE(std::filesystem::exists(Root / "Target/MixedAsset.dasset"));
+		int Assets = 0, Files = 0;
+		ObjectTools::SetDeletePrompt([&](auto* Model, auto Paths, auto) {
+			if (Model) { ++Assets; EXPECT_TRUE(Paths.empty()); return false; }
+			++Files;
+			EXPECT_EQ(Paths.size(), 1u);
+			return true;
+		});
 		EXPECT_TRUE(Data->BulkDeleteItems(Batch));
+		EXPECT_EQ(Assets, 1);
+		EXPECT_EQ(Files, 1);
 		EXPECT_FALSE(std::filesystem::exists(Root / "source.txt"));
-		EXPECT_FALSE(std::filesystem::exists(Root / "MixedAsset.dasset"));
+		EXPECT_TRUE(std::filesystem::exists(Root / "MixedAsset.dasset"));
 	}
 	TEST_F(FContentBrowserDataTests, NativeFolderTemporaryContextValidatesNamesAndStopsAfterWithdrawal)
 	{
@@ -2831,6 +2840,15 @@ namespace
 		const auto Rows = Enumerate();
 		const auto Folder = std::ranges::find_if(Rows, [](const auto& Row) { return Row.GetVirtualPath() == "/ProviderTests/Transient"; });
 		ASSERT_NE(Folder, Rows.end());
+		ObjectTools::SetDeletePrompt([&](auto* Model, auto, auto) {
+			EXPECT_NE(Model, nullptr);
+			EXPECT_TRUE(IsValid(Object));
+			EXPECT_EQ(ObjectTools::DeleteObjects(std::array<DObject*, 1>{Object}, false), 0);
+			return false;
+		});
+		EXPECT_FALSE(Data->BulkDeleteItems(Folder->GetInternalItems()));
+		EXPECT_TRUE(IsValid(Object));
+		ObjectTools::SetDeletePrompt([](auto*, auto, auto) { return true; });
 		ASSERT_TRUE(Data->BulkDeleteItems(Folder->GetInternalItems()));
 		EXPECT_FALSE(IsValid(Object));
 		EXPECT_FALSE(std::filesystem::exists(Root / "Transient"));

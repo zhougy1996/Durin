@@ -1,7 +1,7 @@
 #include "AssetTools/AssetImportAdapter.h"
 #include "Modules/ModuleManager.h"
 #include "AssetForgeBuiltinsAssetFeatures.h"
-#include "GltfAssetImportDialog.h"
+#include "AssetForge/Builtins/SceneImportDialogState.h"
 #include "ContentBrowser/ContentBrowserContracts.h"
 
 namespace Durin::AssetForge::Builtins { auto MakeSceneImportAdapter() -> std::unique_ptr<FAssetImportAdapterRegistration>; }
@@ -21,15 +21,20 @@ namespace Durin
 				.Id = "gltf.import-assets", .Label = "glTF / GLB Assets...",
 				.Category = ContentBrowser::EExtensionCategory::Import, .Order = 310,
 				.Mutation = ContentBrowser::EContentMutation::MutatesContent,
-				.IsApplicable = [](const auto& Context) { return !Context.VirtualDirectory.empty(); },
+				.IsApplicable = [this](const auto& Context) { return !ImportDialog && !Context.VirtualDirectory.empty(); },
 				.Invoke = [this](const auto& Invocation) {
 					Presentation.Bind(Invocation.Host);
-					ImportDialog = std::make_unique<FGltfAssetImportDialog>(ContentBrowser::MakeImportDialogCallbacks(Invocation, {}));
-					ImportDialog->Open(Invocation.Context.VirtualDirectory);
+					ImportDialog = AssetForge::Builtins::ISceneImportWindow::Open(AssetForge::Builtins::ESceneSource::Gltf,
+						Invocation.Context.VirtualDirectory, ContentBrowser::MakeImportDialogCallbacks(Invocation, {}), {});
 				},
-				.PresentHost = [this](const ContentBrowser::FExtensionHost& Host, bool bAllowed) {
-					Presentation.Draw(Host, [&] { if (ImportDialog) ImportDialog->Draw(bAllowed); },
-						[&] { ImportDialog.reset(); });
+				.HostPhase = ContentBrowser::EHostPhase::Tick,
+				.PresentHost = [this](const ContentBrowser::FExtensionHost& Host, bool Allowed) {
+					Presentation.Draw(Host, [&] {
+						auto Dialog = ImportDialog;
+						if (Dialog && !Dialog->Tick([&] {
+							return Allowed && !Host.IsExpired() && Dialog == ImportDialog && Host.CanMutateContent && Host.CanMutateContent();
+						}) && Dialog == ImportDialog) ImportDialog.reset();
+					}, [&] { ImportDialog.reset(); });
 				},
 				.StopHostPresentation = [this](const std::weak_ptr<void>& Lifetime) {
 					Presentation.Stop(Lifetime, [&] { ImportDialog.reset(); });
@@ -51,7 +56,7 @@ namespace Durin
 		AssetForge::Builtins::FAssetForgeBuiltinsAssetFeatures AssetFeatures;
 		FModularFeatureRegistration SaveReadinessRegistration;
 		ContentBrowser::FScopedHostPresentation Presentation;
-		std::unique_ptr<FGltfAssetImportDialog> ImportDialog;
+		std::shared_ptr<AssetForge::Builtins::ISceneImportWindow> ImportDialog;
 		ContentBrowser::FScopedExtensionRegistration ImportExtension;
 	};
 

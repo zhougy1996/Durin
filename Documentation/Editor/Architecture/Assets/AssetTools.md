@@ -237,9 +237,10 @@ entrypoint.
 Deletion follows the model-centered `Tick / CanDelete / DoDelete` roles.
 `FPendingDelete` retains selected objects; the model's private implementation owns
 file/folder confirmation snapshots, native authorization and committed-effect
-facts. There is no independent Plan/Operation service or caller-owned confirmation
-handle, and no prepare/execute/dismiss protocol. Browser File invokes a single
-private model-backed command and consumes its returned effects.
+facts. The browser asset provider keeps its model on the stack. The private
+synchronous `DeleteObjects` call holds the nested deletion guard through
+scanning, confirmation and execution. Browser File keeps its own captured
+paths and byte identities.
 
 Analysis and final native/file validation remain separate phases: analysis does
 not authorize later I/O without fresh scope, ownership and byte checks. Changed
@@ -250,9 +251,13 @@ model, but never restart the completed one or repeat its effects.
 
 All synchronous deletion paths share one model scan loop with scoped slow-task
 progress and the requested `AllowCancelDuringDelete` policy. Cancellation stops
-before destructive execution. The current native confirmation host remains
-synchronous; progress does not pump nested editor frames or promise responsive
-mid-call UI. See [slow-task execution](../../../Runtime/Core/SlowTasks.md#editor-presentation-and-execution).
+before destructive execution. MainFrame installs the ObjectTools prompt and
+presents a [Mona modal window](../../../Runtime/Application/MonaWidgets.md#synchronous-modal-windows)
+after scanning. Cancel has initial focus. Only explicit acceptance can
+authorize deletion. An unavailable host, failed window admission, Escape,
+window close or editor shutdown leaves the selection untouched. The scan explicitly
+refreshes the DurinEd progress window between model ticks and releases
+it before confirmation. It never advances a nested editor frame. See [slow-task execution](../../../Runtime/Core/SlowTasks.md#editor-presentation-and-execution).
 
 The model advances through Waiting, StartScanning, Scanning, UpdateActions and
 Finished on the owner thread. Pending assets retain their exact objects. Native
@@ -269,8 +274,8 @@ references. No deletion path forces garbage collection. Retired package identiti
 are withdrawn before deferred collection so a failed physical removal can be
 reloaded safely.
 
-Confirmation belongs to the model's host. MainFrame installs the interactive
-prompt; a missing required host rejects. Passing `bShowConfirmation=false` skips
+MainFrame uses the same synchronous Mona confirmation for browser and
+direct ObjectTools calls. A missing required host rejects. Passing `bShowConfirmation=false` skips
 presentation while retaining admission and final-validation checks. File owns
 ordinary-file and mixed-folder scope, byte identities and partial I/O facts.
 AssetTools exposes package companion ownership through
@@ -301,7 +306,9 @@ without offering another write. Failed packages populate `OutFailedPackages`.
 Noninteractive callers continue after
 independent failures. Successful retries leave no failed entry.
 
-**File > Save All Packages** confirms a fixed selection of dirty maps and
+MainFrame uses Mona `ShowEditorDecision` for save confirmation and Retry,
+Skip or Cancel. Cancel has initial focus. **File > Save All Packages**
+confirms a fixed selection of dirty maps and
 content and returns a batch to MainFrame. Frame ticks admit work within a
 soft 3 ms budget. Individual preparation, capture and separately pumped
 GameThread commits can exceed that budget. Progress cancellation stops
@@ -322,8 +329,14 @@ itself. Typed errors format at the owning presentation boundary.
 PackageTools unload keeps its dirty and transaction-buffer policies. Reload
 filters invalid/unsaved inputs, checks the retained identity after any prompt,
 resets the editor transaction buffer once after batch publication and waits for native reload retirement before
-returning. Interactive Dirty reload requires a positive host decision;
-AssumePositive and AssumeNegative are explicit caller policies. Protected native
+returning. Interactive Dirty reload requires a positive host decision.
+MainFrame lists the dirty packages in a synchronous Mona modal with Cancel
+focused. The material toolkit and direct PackageTools callers share the
+presenter with Delete. Each decision belongs to its own call. A missing
+presenter or a window that cannot open leaves the packages intact.
+AssumePositive and AssumeNegative are explicit caller policies. The material
+toolkit uses AssumePositive for a clean package or after rechecking its
+Mona approval against the captured editing session. Protected native
 owners can still reject replacement. Editor document Save/Discard continues to
 use native Engine mechanisms and document participants from DurinEd.
 

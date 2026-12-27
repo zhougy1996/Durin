@@ -32,6 +32,14 @@ The companion binds the shared editor style source. Standalone tests can install
 
 In the Windows Level Editor, **Window → Panels → Mona Details** opens or focuses a [native companion](../../../../Engine/Source/Editor/LevelEditor/Private/Panels/MonaDetails.cpp) owned by the main editor window. The existing Details panel remains the default. Select an Actor in the Outliner or viewport. The companion displays its label and offers **Inspect** for switching between the Actor and its live components. Selecting the Actor clears the explicit component, even when it has a scene root. A single Actor exposes its aggregate layout. Selecting a component shows its own layout. Generated components and read-only worlds block editing.
 
+For an editable component, choose **Rename** beside **Inspect** or press
+**F2** with the picker focused. The Mona workspace selects the current name.
+Enter or **Rename** submits the draft. Escape cancels it. The Level Editor
+checks the original level, owner, component and name before calling the
+[component rename transaction](#component-structure-history). A removed or
+replaced component cannot redirect a rename to its owner or another component.
+The immediate component tree opens the same form.
+
 With several Actors selected, Mona shows their count and the [common property rows](../PropertyEditing/ReflectedPropertyEditing.md#multiple-objects) from their registered layouts. A shared root transform edits each Actor's own component. The component picker returns with single selection. Search and locking cover the full selection. Replacing any selected Actor retires the previous controls, even when the primary Actor stays selected.
 
 [Dynamic array rows](../PropertyEditing/ReflectedPropertyEditing.md#container-edits) show the length range for a mixed selection. **Add** appends one default item per owner. **Clear** empties all selected arrays. When lengths agree, edit a common index or use **Insert**, **Remove**, **Up** and **Down**. Each command creates at most one history entry. Changing any owner's structure invalidates old controls, including after a same-length move.

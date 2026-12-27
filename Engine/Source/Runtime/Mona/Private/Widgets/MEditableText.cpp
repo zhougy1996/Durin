@@ -186,7 +186,12 @@ namespace Durin
 
 	auto MTextEntry::ComputeDesiredSize() const -> FVector2f
 	{
-		return Draft ? Draft->Measure(EditStyle, GetSurfaceScale()) : MTextBlock::ComputeDesiredSize();
+		auto Size = Draft ? Draft->Measure(EditStyle, GetSurfaceScale()) : MTextBlock::ComputeDesiredSize();
+		// An empty field has no shaped run but still needs a full line for the caret and hit target.
+		const auto& Label = EditStyle.Label;
+		const float Height = Label.Text.LineHeight > 0 ? Label.Text.LineHeight : Label.Text.FontSize;
+		Size.y = std::max(Size.y, Height + 2 * Label.Padding);
+		return Size;
 	}
 
 	auto MTextEntry::OnInput(const FMonaInput& Event) -> FMonaReply

@@ -21,6 +21,7 @@
 #include "Transactions/Transactor.h"
 #include "Toolkits/AssetEditor.h"
 #include "PackageTools.h"
+#include "Framework/ContentConfirmation.h"
 
 #include "Asset/Mutation.h"
 #include "Asset/Asset.h"
@@ -236,19 +237,6 @@ namespace Durin::MaterialEditor
 		if (RequestDeactivate()) return true;
 		SetError("Finish the active edit before closing the editor.");
 		return false;
-	}
-
-	auto FMaterialEditor::DrawClosePrompt(const FAssetEditorClosePrompt& Prompt) -> std::optional<EAssetEditorCloseResponse>
-	{
-		ImGui::TextWrapped("Apply the draft changes to \"%s\" before closing?", Prompt.Label.c_str());
-		if (!Prompt.Error.empty()) ImGui::TextWrapped("%s", Prompt.Error.c_str());
-		ImGui::Spacing();
-		const bool bApply = ImGui::Button("Apply and Close");
-		ImGui::SameLine();
-		const bool bDiscard = ImGui::Button("Discard Draft and Close");
-		if (bApply) return EAssetEditorCloseResponse::Apply;
-		if (bDiscard) return EAssetEditorCloseResponse::Discard;
-		return std::nullopt;
 	}
 
 	auto FMaterialEditor::OnIsAssetDirty(const DObject& Object) const -> bool
@@ -487,6 +475,43 @@ namespace Durin::MaterialEditor
 		DrawDraftActions();
 	}
 
+	auto FMaterialEditor::RequestReload() -> void
+	{
+		auto* Source = GetActiveAsset();
+		auto* Package = Source ? Source->GetPackage() : nullptr;
+		if (!Package || Package->IsNewlyCreated() || IsReadOnly() || HasUnappliedChanges()) return;
+		if (Package->IsDirty())
+		{
+			const auto Asset = FObjectKey(Source);
+			const auto Key = FObjectKey(Package);
+			const auto Path = Package->GetPackagePathIdentity();
+			const bool Accepted = std::visit([&](auto Session) {
+				if (!Session || Session->GetSource() != Source) return false;
+				const auto Draft = Session->GetReloadableDraftRevision();
+				if (!Draft) return false;
+				const auto Revision = Session->ReadSourceRevision(*Session->GetSource());
+				if (!FContentConfirmation::Confirm(FContentConfirmation::EAction::Reload, {Package->GetPackagePath()})) return false;
+
+				auto* Current = Session->GetSource();
+				if (!IsEditorOpen() || IsReadOnly() || ActiveSession != decltype(ActiveSession)(Session)
+					|| !Current || Current != GetActiveAsset() || FObjectKey(Current) != Asset
+					|| Current->GetPackage() != Package || FObjectKey(Package) != Key || Package->GetPackagePathIdentity() != Path
+					|| Session->ReadSourceRevision(*Current) != Revision || Session->GetReloadableDraftRevision() != Draft)
+				{
+					SetError("Reload cancelled because the editing session changed.");
+					return false;
+				}
+				return true;
+			}, ActiveSession);
+			if (!Accepted) return;
+		}
+
+		std::string Error;
+		if (DPackageTools::ReloadPackages(std::array{Package}, Error, EReloadPackagesInteractionMode::AssumePositive))
+			ErrorMessage.clear();
+		else if (!Error.empty()) SetError(std::move(Error));
+	}
+
 	auto FMaterialEditor::DrawDraftActions() -> void
 	{
 		auto* Source = GetActiveAsset();
@@ -510,8 +535,7 @@ namespace Durin::MaterialEditor
 		ImGui::EndDisabled();
 		if (bReload)
 		{
-			std::string Error;
-			if (!DPackageTools::ReloadPackages(std::array{Package}, Error) && !Error.empty()) SetError(std::move(Error));
+			RequestReload();
 			return;
 		}
 
@@ -972,8 +996,8 @@ namespace Durin::MaterialEditor
 			.Id = GetPreferencesPageId(), .Label = "Material Editor" + (GetOwningAssetEditor()->GetInstanceKey().empty() ? std::string{} : " [" + std::string(GetOwningAssetEditor()->GetInstanceKey()) + "]"),
 			.Keywords = "auto compile preview details parameters diagnostics panels",
 			.Description = "Compilation and panel preferences for this editing session.",
-			.Draw = [Weak = weak_from_this()](std::string& Error) {
-				if (auto Toolkit = std::dynamic_pointer_cast<FMaterialEditor>(Weak.lock()); Toolkit && Toolkit->IsEditorOpen()) Toolkit->DrawPreferences(Error);
+			.Describe = [Weak = weak_from_this()](ISettingsForm& Form) {
+				if (auto Toolkit = std::dynamic_pointer_cast<FMaterialEditor>(Weak.lock()); Toolkit && Toolkit->IsEditorOpen()) Toolkit->DescribePreferences(Form);
 			},
 			.Reset = [Weak = weak_from_this()] {
 				const auto Toolkit = std::dynamic_pointer_cast<FMaterialEditor>(Weak.lock());

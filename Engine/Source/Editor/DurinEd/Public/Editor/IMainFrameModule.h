@@ -18,7 +18,7 @@ namespace Durin
 		virtual auto LoadWorkspaceModules() -> bool = 0;
 		// Creates consumers after services are ready; clears OutError on success, fills it on failure.
 		virtual auto InitializeWorkspaces(std::string& OutError) -> bool = 0;
-		// Normal-frame updates after tool/script and world ticks; independent of drawing.
+		// After tool/script and world ticks, or only the project browser on failed startup.
 		virtual auto TickMainFrame(float DeltaSeconds) -> void = 0;
 	};
 }

@@ -105,13 +105,18 @@ namespace Durin::MainFrame
 		if (!HostView || !HostView->Mount(*HostSlot)) return false;
 		auto Primary = Windows.Primary;
 		auto Previous = Windows.StartupContent;
-		auto Frame = std::make_shared<MVerticalBox>();
-		Frame->AddChild(Overlay, FMonaBoxSize::Fill());
+		auto Body = std::make_shared<MVerticalBox>();
+		Body->AddChild(Overlay, FMonaBoxSize::Fill());
 		auto ToolkitHost = Owner->GetToolkitHost();
 		if (!ToolkitHost) return false;
 		StatusBar = FStatusBar::Create(ToolkitHost->GetStatusBarState(), Owner->GetHistoryCommands().Actions);
-		Frame->AddChild(StatusBar->AsWidget());
-		if (!Primary->SetContent(Frame)) return false;
+		Body->AddChild(StatusBar->AsWidget());
+		Frame = Body;
+		Modal = std::make_shared<MModalLayer>();
+		auto Root = std::make_shared<MOverlay>();
+		Root->AddChild(Frame);
+		Root->AddChild(Modal, 1);
+		if (!Primary->SetContent(Root)) return false;
 		PreviousContent = std::move(Previous);
 		Primary->SetActivationHandler([Weak] {
 			auto Self = Weak.lock();
@@ -580,13 +585,28 @@ namespace Durin::MainFrame
 		bFocusAfterRefresh = Edit && Edit->Action != EAction::Resize && Edit->Action != EAction::Hide;
 	}
 
-	auto FWorkspaceShell::Refresh() -> void
+	auto FWorkspaceShell::PollDialog() -> void
 	{
-		auto Session = Workspace.lock();
-		if (!Session) return;
-		Session->UpdatePanels();
+		// Outside clicks dismiss the layer before the next toolkit update.
+		if (Dialog && Modal->IsCollapsed()) Dialog->bCancelled = true;
+	}
+
+	auto FWorkspaceShell::Refresh(std::shared_ptr<FWorkspaceDialog> Next) -> void
+	{
+		if (Next != Dialog)
+		{
+			if (Dialog && !Modal->IsCollapsed()) Modal->Close();
+			Dialog = std::move(Next);
+			if (Dialog)
+			{
+				auto Previous = Frame->GetFocusedDescendant();
+				Modal->Open(Dialog->Content, Dialog->InitialFocus, Frame, Previous ? Previous : Tools);
+			}
+			Mona::FMonaApplication::Get().SetSurfaceDefaultFocus(Windows.Primary, Dialog ? Dialog->InitialFocus : Tools);
+			if (Dialog) Windows.Primary->GetNativeWindow()->Focus();
+		}
 		for (auto& Area : Areas) Area.RefreshBars();
 		StatusBar->Refresh(Windows.Primary->GetWindowGeometryInScreen().GetLogicalSize().x);
-		if (std::exchange(bFocusAfterRefresh, false)) Focus(Preferred);
+		if (std::exchange(bFocusAfterRefresh, false) && !Dialog) Focus(Preferred);
 	}
 }

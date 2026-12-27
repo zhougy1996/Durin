@@ -2,9 +2,9 @@
 
 Summary: Define shared slow-task progress, lexical work scopes, cancellation, and presentation snapshots without owning execution or an event loop.
 
-Modules: Core, DurinEd, MainFrame, LevelEditor, AssetForgeBuiltins
+Modules: Core, Mona, DurinEd, MainFrame, AssetTools, LevelEditor, AssetForgeBuiltins
 
-Last reviewed: 2026-11-16
+Last reviewed: 2026-12-27
 
 ## Ownership and Lifetimes
 
@@ -68,18 +68,27 @@ records the terminal result once cancellation has been handled.
 
 ## Editor Presentation and Execution
 
-`DurinEd` owns `Feedback/SlowTaskWidget.h`. `DrawSlowTaskProgress` renders the
-shared centered message, optional title/details, thin progress indicator, elapsed
-time, and optional cancellation control. `FSlowTaskDialogPresenter` adds a modal
-shell around an optional running snapshot and returns a cancel click to its
-owner. The modal uses a left-aligned primary title, muted wrapped status text,
-a rounded progress track, and a separate elapsed-time/cancel footer. Long text
-wraps within the content width; the modal stays centered as its height changes.
-Embedded presentations retain the compact centered layout. Missing or terminal
-snapshots close the modal. Its feedback-context
-overload obtains the eligible snapshot and forwards cancellation to that context.
-MainFrame continues to observe the default owner-thread context for generic slow
-tasks on ordinary UI frames.
+MainFrame samples the owner-thread feedback context on the normal editor
+tick, including when the immediate Tools window is hidden. DurinEd's
+[FSlowTaskDialogPresenter](../../../Engine/Source/Editor/DurinEd/Private/Feedback/SlowTaskDialog.cpp)
+opens a [Mona slow task window](../Application/MonaWidgets.md#slow-task-windows)
+only for an eligible task. Its scrollable body shows the title, status and
+details. The progress track shows a measured fraction or an animated segment
+for unknown work. The footer shows elapsed time and an optional Cancel button.
+
+Cancel, Escape and native close request cooperative cancellation. A request
+disables the control and leaves the window open until the task ends. A task
+that disallows cancellation ignores close. The presenter checks context and
+task identity before forwarding a request. A missing or terminal snapshot
+releases modality. A different task starts with fresh controls.
+
+Blocking editor work can scope a presenter around a loop and call
+`TickBlocking(Context)` between bounded steps on the game thread. The delete
+model scan uses this path. It polls platform events and presents the active
+modal at most 30 times a second for the same task. The caller checks
+`ShouldCancel()` after a refresh. Scope exit releases input before the next
+confirmation, including on early returns. A single long step cannot update
+the display until it returns control.
 
 Editor service and workspace initialization are synchronous. Default-Level and
 interactive Level activation use the map file utility, which owns the
@@ -95,17 +104,10 @@ admission is needed for this embedded presentation.
 
 FBX and glTF import dialogs use the pure `MakeAssetImportFeedback` function to
 project phase-local counts, activity, and cancellation from the session. They
-embed the shared widget and call `Session.Cancel()` directly. The session owns
-all execution, cleanup, terminal results, saved outputs, and cancellation state;
-its public tick publishes cancellation after phase transitions replace progress.
+embed `MProgressTrack` and direct cancellation to the preview session or,
+after submission, to the accepted execution. Continue in background releases
+the window while AssetTools retains the execution.
 There is no additional task lifecycle, modal, or cancellation latch in the form.
-
-The Canonical Resave window likewise projects its pending plan, completed count,
-and existing cancel flag directly into an inline snapshot. Cancellation is
-checked before admitting the next package. Plan validation, per-package atomic
-publication, partial results, the subsequent audit, and project-change cleanup
-remain business-state-machine responsibilities. No parallel feedback state is
-created or synchronized for these workflows.
 
 These interfaces follow the nesting and work-frame concepts of Unreal's
 [FScopedSlowTask](https://dev.epicgames.com/documentation/en-us/unreal-engine/API/Runtime/Core/FScopedSlowTask),
@@ -117,9 +119,8 @@ They are not an API-compatible implementation. Durin's context owns progress
 feedback; Unreal's output-device and warning-history responsibilities are outside
 this service. In particular, this engine supports persistent cross-frame task
 owners and detached snapshots. No `MakeDialog` or progress update pumps UI,
-tasks, or a nested engine tick. Main-thread work that blocks an entire host frame
-cannot refresh this UI mid-call: divide it across frames or publish progress from
-a worker through an explicit shared context. Execution remains governed by the
+tasks or a nested engine tick. Only the editor owner can explicitly refresh
+the modal at a safe boundary. Workers publish through a shared context. Execution remains governed by the
 [runtime lifecycle](../Application/RuntimeLifecycle.md).
 
 ## Example

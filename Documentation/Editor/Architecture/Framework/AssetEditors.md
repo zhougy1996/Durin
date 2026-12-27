@@ -122,7 +122,8 @@ the call returns. Both ask permission through `OnRequestClose`, whose default
 asks the Toolkit to close each edited asset. Dirty assets
 request Save, Discard, or Cancel when the Toolkit requires a package decision.
 Toolkits with private drafts and in-memory publication offer Apply and Close,
-Discard Draft and Close, or Cancel. A veto or pending confirmation keeps the editor open.
+Discard Draft, or Cancel. MainFrame uses `ShowEditorDecision` and resolves
+the response against the pending request ID. A veto or pending confirmation keeps the editor open.
 `FToolkitManager::CloseToolkit` commits closing in this order:
 
 1. Mark closed and invoke the Toolkit's asset and window close hooks.
@@ -222,6 +223,12 @@ preview attaches a new mesh or render revision only after it can frame the
 LOD 0 bounds. Missing resources or unusable bounds detach the previous mesh
 and disable the viewport. Material slots are read-only here. Level Editor
 component details own material overrides and asset reveal actions.
+
+Generic assets including Water Waves and Material Parameter Collections share
+`FDetailsAssetToolkit`. Without a preview, Details occupies the full document.
+The active tab supplies the object and edit permission. Reload rebinds the view
+to the replacement object. MaterialEditor owns collection customization and
+world overrides.
 
 A native toolkit may supply `FAssetEditorPanels::DocumentStatus` below the
 preview and Details splitter. Texture build state and mesh preview failures

@@ -17,8 +17,20 @@ registries, picker contracts, and thumbnail services remain in the flat
 `Durin` boundary or their runtime modules.
 
 Create, Import, Details, and Context Menu entries are deterministic scoped
-extensions ordered by `(Order, Id)`. LevelEditor contributes Level creation,
-and MaterialEditor contributes Material and Material Instance creation.
+extensions ordered by `(Order, Id)`. LevelEditor contributes Level creation.
+MaterialEditor contributes Material, Material Instance, Material Function and
+Material Parameter Collection. WaterEditor contributes Water Waves.
+
+`RegisterAssetCreation` opens a synchronous [Mona naming dialog](../../../../Engine/Source/Editor/ContentBrowser/Private/Panels/AssetCreationDialog.cpp)
+in the chosen directory without revealing Editor Tools. The name field shares
+selection and keyboard handling with Rename and New Folder. The registration
+owns the creation callback. Retiring it or its requesting browser cancels the
+prompt. Submission rechecks current write access, the directory mapping, name
+and package occupancy. A failed attempt keeps the draft and displays the error.
+Only the provider creates and saves the package. After the modal closes, the
+browser reveals the result and optionally requests its editor. An editor-open
+failure leaves the created asset intact.
+
 TextureEditor, StaticMeshEditor, and LevelEditor contribute the existing Import
 workflows and own their concrete modal state. ContentBrowser captures the live
 Import snapshot for a selected virtual directory; MainFrame neither enumerates
@@ -134,8 +146,12 @@ Right-click a tree folder, item or background, or choose the three-dot
 **Actions** button for the current selection. The circled **Info** button
 shows browser and extension details.
 Ctrl+Shift+N starts a temporary folder. Use F2 to rename, Enter to confirm
-and Escape to cancel. **Move To...** uses a MainFrame folder picker and
-checks the destination and selected sources again after the picker returns.
+and Escape to cancel. **Move To...** and **Duplicate To...** open a folder
+picker inside the retained browser. Enter a folder to choose it. **Up** from
+a mount root lists writable content roots. Cancel or Escape leaves the
+browser location and selection intact. Approval rechecks the selection,
+the writable mount and the provider's permission. The immediate Move To
+presenter continues to use MainFrame's platform folder picker.
 Feature-owned dialogs may use Editor Tools or a standalone window. Drag from the
 grid or list to a folder, a retained reference field or the Level image.
 See [reference controls](../PropertyEditing/PropertyDetailsViews.md#reference-controls)
@@ -354,13 +370,12 @@ interpret native recovery details. Explicit outputs drive reveal and selection.
 See the [provider contract](ContentBrowserData.md#operations-and-request-state)
 for result, binding and execution semantics.
 The data source never refreshes Model. Each view subscribes to item updates and explicit refresh events.
-The data service owns source ticking independently of views. Asset query subscriptions and File background reconciliation deliver updates with no open browser. **Duplicate** and `Ctrl+D` clone one
-selected real asset into the same writable folder, choosing `_Copy`, `_Copy2`,
-and later suffixes until both catalog and physical destinations are free. The
-complete persistent object graph is copied into live memory, then the browser
-explicitly requests saving. Duplication and save results are consumed separately.
-Save failure reports the save error and retains the copy, reveals its identity,
-and notifies the host about the live content change; ordinary Save retries it.
+The data service owns source ticking independently of views. Asset query subscriptions and File background reconciliation deliver updates with no open browser.
+**Duplicate** and `Ctrl+D` clone one selected real asset into the same
+writable folder with a unique name. **Duplicate To...** uses the same
+operation for the source folder. For another folder it invokes the item's
+Copy action, keeping the original name and refusing occupied destinations.
+Both paths leave the new asset dirty until explicitly saved.
 `Ctrl+C` and the Copy context action accept ordinary files, folders, and mixed
 selections. A single real asset retains its canonical top-level identity on the
 system clipboard. Other selections retain an owned in-process snapshot shared
