@@ -326,6 +326,7 @@ namespace
 			static_cast<uint16>(sizeof(Durin::FGuid)), Durin::DurinCodeGen::EPropertyGenFlags::Guid, nullptr
 		);
 		NestedStruct.SetChildProperties(&NestedValueProperty);
+		ASSERT_TRUE(NestedStruct.Link());
 		Durin::FStructProperty NestedProperty(
 			Durin::FFieldVariant(), Durin::FName("Nested"), Durin::EObjectFlags::NoFlags,
 			Durin::EPropertyFlags::None, 1, static_cast<uint16>(offsetof(FNestedGuidOwner, Nested)),
@@ -462,12 +463,12 @@ namespace
 		std::string Error;
 		ASSERT_TRUE((SnapshotResult = Durin::CapturePropertyValue(&ReferencesProperty, &Owner, 0, Snapshot))) << Durin::ToString(SnapshotResult.error());
 		ASSERT_EQ(Snapshot.GetReferencedObjects().size(), 2u);
-		EXPECT_EQ(Durin::Private::GetStrongObjectReferenceCount(FirstKey), 1u);
+		EXPECT_EQ(Durin::GDObjectArray.GetStrongReferenceCount(First), 1u);
 		Durin::FPropertyValueSnapshot Copy = Snapshot;
-		EXPECT_EQ(Durin::Private::GetStrongObjectReferenceCount(FirstKey), 2u);
+		EXPECT_EQ(Durin::GDObjectArray.GetStrongReferenceCount(First), 2u);
 		Snapshot = {};
 		Durin::FPropertyValueSnapshot SnapshotCopy = std::move(Copy);
-		EXPECT_EQ(Durin::Private::GetStrongObjectReferenceCount(FirstKey), 1u);
+		EXPECT_EQ(Durin::GDObjectArray.GetStrongReferenceCount(First), 1u);
 		EXPECT_FALSE(Copy.IsValid());
 		EXPECT_TRUE(Copy.GetReferencedObjects().empty());
 		ASSERT_EQ(SnapshotCopy.GetReferencedObjects().size(), 2u);
@@ -1374,6 +1375,7 @@ TEST(FPropertyValueSnapshotTests, SnapshotRestoreFailurePreservesDestination)
 	FNumericProperty Field(FFieldVariant(&Struct), "Value", EObjectFlags::NoFlags,
 		EPropertyFlags::None, 1, 0, sizeof(int32), DurinCodeGen::EPropertyGenFlags::Int32, nullptr);
 	Struct.SetChildProperties(&Field);
+	ASSERT_TRUE(Struct.Link());
 	FMapProperty Map({}, "Values", EObjectFlags::NoFlags, EPropertyFlags::None, 1, 0,
 		sizeof(M), DurinCodeGen::EPropertyGenFlags::Map, nullptr, ResolveMapOps<M>());
 	FNumericProperty Key(FFieldVariant(&Map), "Key", EObjectFlags::NoFlags,

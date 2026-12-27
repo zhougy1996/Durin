@@ -14,6 +14,16 @@
 
 namespace Durin::AssetPrivate
 {
+	// Only accepted parents enqueue their children. Roots still check the package.
+	static auto IncludeCookExport(const DObject* Object, const DPackage* Package,
+		const ITargetPlatform* Target, const FObjectSaveOverrides* Overrides) -> bool
+	{
+		const auto* Outer = Object->GetOuter();
+		if (!IsObjectIncludedForCook(Object, Target, Outer == Package ? nullptr : Outer)) return false;
+		const auto* Override = Overrides ? Overrides->FindObject(*Object) : nullptr;
+		return !Override || !Override->OmitsObject();
+	}
+
 	FPackageCookPreparation::~FPackageCookPreparation()
 	{
 		Cancel();
@@ -44,7 +54,7 @@ namespace Durin::AssetPrivate
 			if (Pending.size() > 65536) return Result = {EObjectCookError::Limit, "Cook object limit exceeded."};
 			if (Options.IsCancelled && Options.IsCancelled()) return Result = {EObjectCookError::Cancelled, {}};
 			auto* Object = Pending[Index];
-			if (!IsObjectIncludedForCook(Object, Platform) || IsPackageCaptureObjectOmitted(Object, Serialization.SaveOverrides.get())) continue;
+			if (!IncludeCookExport(Object, Package, Platform, Serialization.SaveOverrides.get())) continue;
 			const auto Children = GDObjectArray.GetObjectsWithOuter(Object, Package->IsGraphPrivate() ? EObjectQueryScope::IncludeUnpublished : EObjectQueryScope::LiveOnly);
 			Pending.insert(Pending.end(), Children.begin(), Children.end());
 			if (auto* Existing = FCookedPlatformData::Get(*Object, Platform)) {
@@ -123,7 +133,7 @@ namespace Durin::AssetPrivate
 		for (size_t Index = 0; Index < Pending.size(); ++Index) {
 			if (Pending.size() > 65536) return {EObjectCookError::Limit, "Cook object limit exceeded."};
 			auto* Object = Pending[Index];
-			if (!IsObjectIncludedForCook(Object, Platform) || IsPackageCaptureObjectOmitted(Object, Serialization.SaveOverrides.get())) continue;
+			if (!IncludeCookExport(Object, Package, Platform, Serialization.SaveOverrides.get())) continue;
 			Observed.insert(Object);
 			auto Children = GDObjectArray.GetObjectsWithOuter(Object, InPackage->IsGraphPrivate() ? EObjectQueryScope::IncludeUnpublished : EObjectQueryScope::LiveOnly);
 			Pending.insert(Pending.end(), Children.begin(), Children.end());

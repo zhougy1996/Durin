@@ -3050,16 +3050,16 @@ TEST_F(FAsyncAssetLoadTests, ManagerSharesOneStrongReferenceAcrossHandles)
 	const auto Path = Testing::MakePackageLeafAssetObjectPathForTests(PackagePath);
 	auto First = Manager.RequestSyncLoad(Path);
 	ASSERT_NE(First->GetLoadedAsset(), nullptr);
-	const FObjectKey Key(First->GetLoadedAsset());
-	const auto InitialCount = Private::GetStrongObjectReferenceCount(Key);
+	auto* Asset = First->GetLoadedAsset();
+	const auto InitialCount = GDObjectArray.GetStrongReferenceCount(Asset);
 	ASSERT_EQ(InitialCount, 1u);
 	auto Second = Manager.RequestSyncLoad(Path);
 	EXPECT_EQ(Second->GetLoadedAsset(), First->GetLoadedAsset());
-	EXPECT_EQ(Private::GetStrongObjectReferenceCount(Key), InitialCount);
+	EXPECT_EQ(GDObjectArray.GetStrongReferenceCount(Asset), InitialCount);
 	First->ReleaseHandle();
-	EXPECT_EQ(Private::GetStrongObjectReferenceCount(Key), InitialCount);
+	EXPECT_EQ(GDObjectArray.GetStrongReferenceCount(Asset), InitialCount);
 	Second->ReleaseHandle();
-	EXPECT_EQ(Private::GetStrongObjectReferenceCount(Key), 0u);
+	EXPECT_EQ(GDObjectArray.GetStrongReferenceCount(Asset), 0u);
 	CollectGarbage(EObjectFlags::Standalone);
 	EXPECT_EQ(FindResidentPackage(PackagePath), nullptr);
 }
@@ -4172,10 +4172,8 @@ TEST_F(FPackageAssetTests, ObservedOverrideRestorationMatchesStrictAndRejectsFai
 	ASSERT_TRUE(Published);
 	ASSERT_EQ(Published->GetEntries().size(), 1u);
 	EXPECT_EQ(CompareAuthoredOverridePaths(Published->GetEntries()[0].Path, Path), std::strong_ordering::equal);
-	FAuthoredOverrideValidationWork Work;
 	const std::array Entries{FAuthoredOverrideEntry{Path, EAuthoredOverrideProvenance::Forced}};
-	ASSERT_TRUE(FOverridableManager::RestoreOverriddenPropertyOperation(*Strict, Entries, &Diagnostic, &Work));
-	EXPECT_EQ(Work.FullCaptures, 2u);
+	ASSERT_TRUE(FOverridableManager::RestoreOverriddenPropertyOperation(*Strict, Entries, &Diagnostic));
 	const auto StrictState = FOverridableManager::GetOverriddenProperties(*Strict);
 	ASSERT_TRUE(StrictState);
 	EXPECT_EQ(CompareAuthoredOverridePaths(StrictState->GetEntries()[0].Path, Published->GetEntries()[0].Path), std::strong_ordering::equal);
@@ -4281,9 +4279,7 @@ TEST_F(FPackageAssetTests, ObservedNestedContainerReplacementsMatchStrictNormali
 	const auto Loaded = ReadPackageExportForTest(*Fast, Fields, Linker, Objects, {}, {}, Restore);
 	ASSERT_TRUE(Loaded) << (Loaded ? std::string{} : Loaded.error().ToString());
 	ASSERT_TRUE(ReadPackageExportForTest(*Strict, Fields, Linker, Objects, {}));
-	FAuthoredOverrideValidationWork Work;
-	ASSERT_TRUE(FOverridableManager::RestoreOverriddenPropertyOperation(*Strict, StrictEntries, nullptr, &Work));
-	EXPECT_EQ(Work.FullCaptures, 2u);
+	ASSERT_TRUE(FOverridableManager::RestoreOverriddenPropertyOperation(*Strict, StrictEntries));
 	const auto FastState = FOverridableManager::GetOverriddenProperties(*Fast);
 	const auto StrictState = FOverridableManager::GetOverriddenProperties(*Strict);
 	ASSERT_TRUE(FastState && StrictState);
@@ -5329,9 +5325,10 @@ TEST_F(FPackageAssetTests, TypeDefaultContainersEvolveAndForcedSnapshotsRemainCo
 	Asset->Transforms[0].Translation.x = 12.0;
 	FDefaultDeltaPlan Plan, Repeated;
 	FDefaultDeltaDiagnostic PlanDiagnostic;
-	ASSERT_TRUE(BuildDefaultDeltaPlan(Asset, EDefaultDeltaMode::Enabled, Plan, &PlanDiagnostic)) << int(PlanDiagnostic.Reason) << " " << PlanDiagnostic.LogicalPath;
-	ASSERT_TRUE(BuildDefaultDeltaPlan(Asset, EDefaultDeltaMode::Enabled, Repeated));
-	EXPECT_TRUE(AreDefaultDeltaPlansEquivalent(Plan, Repeated));
+	const std::array<Durin::DObject*, 1> SelectedObjects{Asset};
+	ASSERT_TRUE(BuildDefaultDeltaPlan(SelectedObjects, EDefaultDeltaMode::Enabled, Plan, &PlanDiagnostic)) << int(PlanDiagnostic.Reason) << " " << PlanDiagnostic.LogicalPath;
+	ASSERT_TRUE(BuildDefaultDeltaPlan(SelectedObjects, EDefaultDeltaMode::Enabled, Repeated));
+	EXPECT_EQ(Plan, Repeated);
 	FAssetPackageEncodedClosure Sparse, Complete, Forced;
 	{ const auto Report = SavePackageDetailed(Asset->GetPackage()); ASSERT_TRUE(Report) << (Report.Error ? Report.Error->ToString() : std::string{}); }
 	ASSERT_TRUE(EncodeTestPackage(Asset->GetPackage(), Sparse));
@@ -5350,6 +5347,23 @@ TEST_F(FPackageAssetTests, TypeDefaultContainersEvolveAndForcedSnapshotsRemainCo
 	EXPECT_EQ(Vectors->Value.Elements[1].Properties.front().FieldName, "x");
 	EXPECT_TRUE(Vectors->Value.Elements[2].Properties.empty());
 	for (const auto& Value : Vectors->Value.Elements) EXPECT_EQ(Value.Baseline, EArchiveStructBaseline::TypeDefault);
+	const auto Map = std::ranges::find(Properties, "VectorMap", &ObjectPackage::FPropertyTag::FieldName);
+	ASSERT_NE(Map, Properties.end());
+	const auto& Pairs = Map->Value.Elements;
+	ASSERT_EQ(Pairs.size(), 4u);
+	for (size_t Index = 0; Index < Pairs.size(); Index += 2)
+	{
+		const auto& Key = Pairs[Index].Text;
+		const auto& Value = Pairs[Index + 1];
+		EXPECT_EQ(Value.Baseline, EArchiveStructBaseline::TypeDefault);
+		if (Key == "empty") EXPECT_TRUE(Value.Properties.empty());
+		else
+		{
+			ASSERT_EQ(Key, "changed");
+			ASSERT_EQ(Value.Properties.size(), 1u);
+			EXPECT_EQ(Value.Properties.front().FieldName, "x");
+		}
+	}
 	auto Transforms = std::ranges::find(Properties, "Transforms", &ObjectPackage::FPropertyTag::FieldName);
 	ASSERT_NE(Transforms, Properties.end());
 	ASSERT_EQ(Transforms->Value.Elements[0].Properties.size(), 1u);

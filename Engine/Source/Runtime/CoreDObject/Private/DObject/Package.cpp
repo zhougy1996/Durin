@@ -4,7 +4,10 @@
 #include "DObject/DObjectGlobals.h"
 #include "DObject/DObjectArray.h"
 #include "DObject/Class.h"
+#include "DObject/Internal/GarbageCollection.h"
 #include "DObject/ObjectLifecycle.h"
+#include "CoreGlobals.h"
+#include "Threading/RunnableThread.h"
 #include "Misc/StringHelper.h"
 #include "Misc/ITransaction.h"
 #include "Profiling/Profiling.h"
@@ -257,15 +260,67 @@ namespace Durin
 		if (IsAssetPackage()) PackageFlags |= EPackageFlags::NewlyCreated;
 	}
 
-	auto DPackage::RecordDiskExports(std::vector<FObjectKey> Exports, FXxHash128 MainDigest, EPackageFlags DiskFlags) -> void
+	// Immutable after construction. In multi-entry tables an empty bucket terminates a miss, so
+	// insertion and lookup use the same probe and need no tombstones.
+	static auto FindExportBucket(std::span<const FObjectKey> Keys, FObjectKey Key) -> size_t
 	{
-		std::ranges::sort(Exports);
-		DiskExports = std::move(Exports);
+		if (Keys.size() == 1) return 0;
+		size_t Index = Key.GetHash() % Keys.size();
+		while (!Keys[Index].IsNull() && Keys[Index] != Key)
+			if (++Index == Keys.size()) Index = 0;
+		return Index;
+	}
+
+	FPackageExportSnapshot::FPackageExportSnapshot(std::span<DObject* const> Objects)
+	{
+		if (GIsGameThreadIdInitialized) CheckGameThread();
+		Revision = GDObjectArray.GetRevision();
+		ReachabilityEpoch = GDObjectArray.ReachabilityEpoch;
+		if (Objects.empty()) return;
+		// Odd capacity keeps consecutive slot indices distinct even with equal
+		// serials in the low 32 bits. Keep the table at most two thirds full.
+		const size_t Count = Objects.size();
+		const size_t Capacity = (Count + (Count + 1) / 2) | size_t{1};
+		Keys.resize(Count == 1 ? 1 : Capacity);
+		for (auto* Object : Objects)
+		{
+			const auto* Item = GDObjectArray.FindSlot(Object);
+			if (!Item)
+			{
+				ReachabilityEpoch = 0;
+				continue;
+			}
+			const auto Key = FDObjectArray::MakeKey(*Item);
+			Keys[FindExportBucket(Keys, Key)] = Key;
+			if (!GDObjectArray.IsLive(*Item)) Revision = 0;
+		}
+	}
+
+	auto DPackage::HasDiskExport(FObjectKey Key) const -> bool
+	{
+		return !Key.IsNull() && !DiskExports.empty() && DiskExports[FindExportBucket(DiskExports, Key)] == Key;
+	}
+
+	auto DPackage::RecordDiskExports(FPackageExportSnapshot&& Exports, FXxHash128 MainDigest, EPackageFlags DiskFlags) -> void
+	{
+		if (GIsGameThreadIdInitialized) CheckGameThread();
+		DiskExports = std::move(Exports.Keys);
 		DiskImageDigest = MainDigest;
 		PackageFlags = (PackageFlags & ~EPackageFlags::CookGenerated) | (DiskFlags & EPackageFlags::CookGenerated);
-		bFullyLoaded = std::ranges::all_of(DiskExports, [](const FObjectKey& Key) {
-			return Key.ResolveObjectPtr() != nullptr;
-		});
+		const uint64 Epoch = GDObjectArray.ReachabilityEpoch;
+		// A detached write may span collection, object replacement or revival.
+		FullyLoadedEpoch = Exports.ReachabilityEpoch ? Epoch : 0;
+		if (!FullyLoadedEpoch || (Exports.Revision == GDObjectArray.GetRevision() && Exports.ReachabilityEpoch == Epoch)) return;
+		for (auto Key : DiskExports)
+		{
+			if (Key.IsNull()) continue;
+			const auto* Item = GDObjectArray.FindSlot(Key);
+			if (!Item || !GDObjectArray.IsLive(*Item))
+			{
+				FullyLoadedEpoch = 0;
+				break;
+			}
+		}
 	}
 
 	auto DPackage::MarkAsPublished() -> void
@@ -304,53 +359,95 @@ namespace Durin
 
 	auto DPackage::GetTopLevelAssets() const -> std::span<DObject* const>
 	{
-		if (!IsIncrementalUnhashPending()) return TopLevelAssets;
-		// Keep the borrowed span and its name order while retirement callbacks
-		// still need the original entries for unregistration.
-		const auto Visible = [](DObject* Asset) {
-			return !Asset->HasAnyInternalFlags(EObjectInternalFlags::Unreachable);
-		};
-		auto First = std::ranges::find_if_not(TopLevelAssets, Visible);
-		if (std::any_of(First, TopLevelAssets.end(), Visible))
-			First = std::stable_partition(First, TopLevelAssets.end(), Visible);
-		return {TopLevelAssets.begin(), First};
+		if (!IsAssetPackage()) return {};
+		const uint64 Epoch = GDObjectArray.ReachabilityEpoch;
+		if (ExportEpoch == Epoch) return SortedExports;
+		if (!ExportEpoch)
+		{
+			SortedExports.clear();
+			for (auto* Child : GDObjectArray.ChildrenOf(this))
+				if (!Child->HasAnyObjectFlags(DObject::NonExportFlags) && !Child->IsGarbage()) SortedExports.push_back(Child);
+			std::ranges::sort(SortedExports, [](FName A, FName B) {
+				if (!A.HasNumber() && !B.HasNumber()) return A.GetPlainNameView() < B.GetPlainNameView();
+				return A.ToString() < B.ToString();
+			}, &DObject::GetFName);
+		}
+		else if (Private::IsObjectRetirementPending())
+		{
+			// Mark closure can only hide exports. Compact once, preserving name order.
+			// After retirement, every affected view has already been invalidated.
+			std::erase_if(SortedExports, [](const DObject* Asset) { return Asset->IsGarbage(); });
+		}
+		ExportEpoch = Epoch;
+		return SortedExports;
 	}
 
 	auto DPackage::IsFullyLoaded() const -> bool
 	{
-		if (!bFullyLoaded || !IsIncrementalUnhashPending()) return bFullyLoaded;
-		return std::ranges::none_of(DiskExports, [](const FObjectKey& Key) {
-			const auto* Object = GDObjectArray.Resolve(Key);
-			return Object && Object->HasAnyInternalFlags(EObjectInternalFlags::Unreachable);
-		});
+		const uint64 Epoch = GDObjectArray.ReachabilityEpoch;
+		if (!FullyLoadedEpoch) return false;
+		if (FullyLoadedEpoch == Epoch || DiskExports.empty()) return true;
+		if (!Private::IsObjectRetirementPending())
+		{
+			FullyLoadedEpoch = Epoch;
+			return true;
+		}
+
+		// Only a query ahead of retirement needs to inspect the closed mark.
+		// Explicit deletion and moving an export are edits, not lost residency.
+		for (const auto Key : DiskExports)
+		{
+			if (Key.IsNull()) continue;
+			const auto* Item = GDObjectArray.FindSlot(Key);
+			if (!Item) continue;
+			const auto Flags = GDObjectArray.GetInternalFlags(*Item);
+			if (EnumHasAnyFlags(Flags, EObjectInternalFlags::Unreachable)
+				&& !EnumHasAnyFlags(Flags, EObjectInternalFlags::Garbage) && Item->Object->GetPackage() == this)
+			{
+				FullyLoadedEpoch = 0;
+				return false;
+			}
+		}
+		FullyLoadedEpoch = Epoch;
+		return true;
+	}
+
+	auto DPackage::RetireDiskExport(const FDObjectItem& Item) -> void
+	{
+		// A checked image already accounts for all losses in this closed mark.
+		if (!FullyLoadedEpoch || FullyLoadedEpoch == GDObjectArray.ReachabilityEpoch || DiskExports.empty()) return;
+		if (HasDiskExport(FDObjectArray::MakeKey(Item))) FullyLoadedEpoch = 0;
 	}
 
 	auto DPackage::FindTopLevelAsset(FName Name) const -> DObject*
 	{
-		const auto Assets = GetTopLevelAssets();
-		const auto It = std::ranges::find(Assets, Name, &DObject::GetFName);
-		return It == Assets.end() ? nullptr : *It;
+		auto* Object = GDObjectArray.FindObjectWithOuter(this, Name, EObjectQueryScope::IncludeUnpublished);
+		return Object && Object->GetExportPackage() == this ? Object : nullptr;
 	}
 
-	auto DPackage::RegisterTopLevelAsset(DObject* InAsset, bool bNotifyRegistration) -> bool
+	auto DPackage::RegisterTopLevelAsset(DObject* InAsset) -> bool
 	{
-		if (!IsAssetPackage() || !InAsset || InAsset->GetOuter() != this
-			|| InAsset->IsTemplateObject()
-			|| EnumHasAnyFlags(InAsset->GetObjectFlags(), EObjectFlags::Transient)) return false;
-		if (std::ranges::contains(TopLevelAssets, InAsset)) return true;
-		if (InAsset->IsMapAsset() && ContainsMap()) return false;
+		check(InAsset && InAsset->GetExportPackage() == this);
 		if (InAsset->GetFName().IsNone() || !GDObjectArray.IsObjectNameAvailable(this, InAsset->GetFName(), InAsset)) return false;
-		TopLevelAssets.push_back(InAsset);
-		std::ranges::sort(TopLevelAssets, [](const DObject* Left, const DObject* Right) {
-			return Left->GetName() < Right->GetName();
-		});
-		if (bNotifyRegistration && !bGraphPrivate) OnAssetPackagesChanged().Broadcast(&PackagePath);
+		if (InAsset->IsMapAsset())
+		{
+			if (ContainsMap()) return false;
+			MapAsset = InAsset;
+		}
+		ExportEpoch = 0;
 		return true;
 	}
 
-	auto DPackage::UnregisterTopLevelAsset(DObject* InAsset) -> void
+	auto DPackage::UnregisterTopLevelAsset(DObject* InAsset, bool bUnreachable) -> void
 	{
-		if (std::erase(TopLevelAssets, InAsset) && !bGraphPrivate) OnAssetPackagesChanged().Broadcast(&PackagePath);
+		if (MapAsset == InAsset) MapAsset = nullptr;
+		// A view read since mark closure already excludes every retiring object.
+		if (!bUnreachable || ExportEpoch != GDObjectArray.ReachabilityEpoch) ExportEpoch = 0;
+	}
+
+	auto DPackage::NotifyExportsChanged() const -> void
+	{
+		if (!bGraphPrivate) OnAssetPackagesChanged().Broadcast(&PackagePath);
 	}
 
 	auto GetLiveAssetPackages() -> std::vector<DPackage*>

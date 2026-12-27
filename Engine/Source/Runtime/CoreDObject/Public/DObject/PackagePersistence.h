@@ -44,7 +44,7 @@ namespace Durin
 		COREDOBJECT_API auto SaveAsync(DPackage* Package) const
 			-> Tasks::TTask<FSavePackageResult>;
 		auto Capture(DPackage* Package, ObjectPackage::FLinkerTables& OutLinker,
-			std::vector<FObjectKey>* OutExports = nullptr) const
+			FPackageExportSnapshot* OutExports = nullptr) const
 			-> std::expected<void, FPackageCaptureError>
 		{
 			return CapturePackageLinker(Package, Options.Mode == EPackageSaveMode::Complete

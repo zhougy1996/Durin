@@ -116,7 +116,10 @@ to live ranges in offset order. First fit uses the native alignment and
 recovers adjacent holes and padding together. A copied block associated
 with each native resource retains the range until Metal releases the last
 handle, including handles retained independently of an RHI wrapper.
-Only the pool edits page lists. The final release needs no pool lock.
+[GPU completion](RHICommandExecution.md#recorded-gpu-submissions) retires
+the submission's references. The range becomes reusable only after deferred
+wrapper destruction and release of all independent native handles. Only
+the pool edits page lists. The final release needs no pool lock.
 
 Reclaim entirely empty pages of either type before refusing growth under
 budget pressure. Otherwise drop a page when two consecutive scans find
@@ -409,6 +412,18 @@ Vulkan respects the device's staging alignment and records the copy through
 the decorated context. Complete mip/face initialization and ImGui dirty-region
 batches transition to the consumer state after the complete batch.
 
+Each Metal queue owns separate upload and readback pools. Both allocate
+through the shared buffer allocator, which accounts for each transfer class
+and handles native allocation failure. Each buffer write or texture update
+reserves an exclusive upload buffer in its submission. The blit copies the requested
+bytes from offset zero. Requests up to 4 KiB use a whole 4 KiB block.
+Larger transfers allocate exactly the requested length and bypass reuse.
+A miss allocates outside the pool lock without waiting for the GPU.
+Only successful completion returns blocks to the submission queue's pool.
+At most 16 idle blocks (64 KiB of logical capacity) survive between
+submissions. Placement, readback admission and replaceable uniform
+allocations have separate lifetimes.
+
 Vulkan readback records the copy and host transition, then calls
 `RHISubmitCommands()` through the producing context and its validation
 decorator. Hit proxy output already has transfer-read access. Thumbnail
@@ -482,17 +497,28 @@ An offscreen loop can explicitly record `PollReadbacks`. Ordinary reads
 preserve their position in the command stream and reject excess work.
 
 Metal uses the same texture layout and blit encoding for blocking reads
-and asynchronous requests. An asynchronous request joins an active recording
-or commits a standalone copy. A blocking read requires a closed recording
-and submits pending work before waiting for its own copy.
+and asynchronous requests. Adjacent copies, uploads and queued reads within a
+recording share the [blit encoder](RHICommandExecution.md#recorded-gpu-submissions).
+Each read retains a staging lease until completion or cancellation. The
+lease borrows its pool. The recording context, sealed batch or completion
+handler keeps the queue alive until the lease returns. A blocking read
+returns its lease before leaving the context.
+Outside a recording, a texture upload or asynchronous read submits pending
+work before committing its standalone copy. A blocking read requires a
+closed recording and waits for its own copy.
 
-Only buffer requests consume the Metal readback pool budget. The pool
-admits up to eight requests and 64 MiB in flight, charging the actual
-capacity of each leased buffer. Texture staging uses a separate allocation.
-Completed or unsubmitted canceled buffers can enter an eight-buffer, 16 MiB
-cache. Failed submitted copies bypass the cache. Pool return runs outside
-the cancellation lock. Admission rejects excess work without waiting for
-the GPU.
+Only buffer requests consume Metal's admission budget of eight requests
+and 64 MiB in flight. Charge the actual leased capacity and refuse excess
+work without waiting. Texture copies remain admissible at either limit.
+
+Both kinds return idle shared staging to one cache capped at eight buffers
+and 16 MiB total. Texture copies take exact sizes. Buffer copies may also
+take a larger previous buffer allocation within the remaining budget.
+This keeps a large texture allocation from inflating a small buffer charge.
+The lease copies only the requested bytes. Blocking and asynchronous reads
+discard failed submitted copies. An unsubmitted canceled copy can return
+its staging. Native allocation and uncached release run outside the pool
+lock. Cancellation returns staging outside the submission lock.
 
 ## Boundaries and Follow-ups
 

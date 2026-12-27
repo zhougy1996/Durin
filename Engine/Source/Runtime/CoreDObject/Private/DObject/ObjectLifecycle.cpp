@@ -2,13 +2,11 @@
 
 #include "DObject/Class.h"
 #include "DObject/DObjectArray.h"
-#include "DObject/DObjectGlobals.h"
 #include "DObject/Function.h"
 #include "DObject/Internal/GarbageCollection.h"
 #include "DObject/Object.h"
 #include "DObject/ObjectDelegates.h"
 #include "DObject/Package.h"
-#include "DObject/StrongObjectPtr.h"
 #include "CoreGlobals.h"
 #include "Misc/Time.h"
 #include "Tasks/Task.h"
@@ -73,6 +71,11 @@ namespace Durin
 			FPhaseTiming Mark{};
 			FPhaseTiming Purge{};
 
+			auto CanRunParallel() const -> bool
+			{
+				return Options.bAllowParallelGC && !FDObjectArray::IsExitPurge() && GetTaskSchedulerWorkerCount();
+			}
+
 			auto CanDeferGather() const -> bool
 			{
 				return Options.bAllowIncrementalGather && Options.bIncrementalBeginDestroyEnabled;
@@ -101,103 +104,141 @@ namespace Durin
 			if (GIsGameThreadIdInitialized) CheckGameThread();
 		}
 
-		auto MarkGarbageInternal(DObject* Object, bool bAllowTemplate = false) -> void
+		auto NotifyPackageVisibilityChanged(DPackage* Package) -> void
 		{
-			if (!Object || !GDObjectArray.Contains(Object) || Private::IsPermanentObject(Object)
-				|| Object->HasAnyInternalFlags(EObjectInternalFlags::Garbage)
-				|| (Object->IsTemplateObject() && !bAllowTemplate)) return;
-			requiref(!Object->HasAnyInternalFlags(EObjectInternalFlags::RootSet), "RemoveFromRoot before marking garbage.");
-			Object->SetInternalFlags(EObjectInternalFlags::Garbage);
-			if (auto* Package = Cast<DPackage>(Object->GetOuter()); Package && Package->IsAssetPackage())
-			{
-				if (!Object->HasAnyInternalFlags(EObjectInternalFlags::Unreachable)
-					&& std::ranges::contains(Package->GetTopLevelAssets(), Object))
-					Object->SetInternalFlags(EObjectInternalFlags::WasRegisteredTopLevelAsset);
-				Package->UnregisterTopLevelAsset(Object);
-			}
-			if (const auto* Package = Cast<DPackage>(Object); Package && Package->IsAssetPackage() && !Package->IsGraphPrivate())
+			if (Package && Package->IsAssetPackage() && !Package->IsGraphPrivate())
 				OnAssetPackagesChanged().Broadcast(&Package->GetPackagePathIdentity());
-			GDObjectArray.NotifyObjectMarkedGarbage();
-			NotifyObjectReferencesInvalidated(*Object);
 		}
 
-		// Physical destruction is deliberately narrower than a public destruction
-		// request: GC must complete every lifecycle phase before reaching this point.
-		auto DetachObject(DObject* Object) -> void
-		{
-			check(Object);
-			check(GDObjectArray.Contains(Object));
-			check(Object->HasAnyInternalFlags(EObjectInternalFlags::BeginDestroyed));
-			check(Object->HasAnyInternalFlags(EObjectInternalFlags::FinishDestroyed));
+		Private::FReachabilityAnalysis* ActiveMarker = nullptr;
+	}
 
-			// A forcibly garbage Outer may still have a reachable child. Removing the
-			// Outer detaches such children instead of treating hierarchy as ownership.
-			for (DObject* Child : GDObjectArray.GetObjectsWithOuter(Object, EObjectQueryScope::IncludeUnpublished, true))
-			{
-				auto* Destination = GetTransientPackage();
-				const FName Name = GDObjectArray.IsObjectNameAvailable(Destination, Child->GetFName(), Child)
-					? Child->GetFName() : MakeUniqueObjectName(Destination, Child->GetClass());
-				require(Child->LowLevelRename(Name, Destination));
-			}
-			GDObjectArray.DetachForPurge(Object);
-		}
-
-		class FReachabilityAnalysis;
-		FReachabilityAnalysis* ActiveMarker = nullptr;
-
+	namespace Private
+	{
 		struct FMarkCollector : FReferenceCollector
 		{
-			std::vector<DObject*> Pending;
-			std::vector<DObject*> ChangedOwners;
+			using EMarkPolicy = FDObjectItem::EMarkPolicy;
+			using EMarkResult = FDObjectItem::EMarkResult;
+
+			// Only work that outlives the current binding needs a version check.
+			struct FMarkHandle
+			{
+				uint32 Index;
+				uint32 BindingVersion;
+
+				auto Resolve() const -> DObject*
+				{
+					const auto& Item = GDObjectArray.Slots[Index];
+					return Item.BindingVersion == BindingVersion ? Item.Object : nullptr;
+				}
+			};
+
+			std::vector<FMarkHandle> Pending;
+			std::vector<FMarkHandle> ChangedOwners;
 			bool bAllowElimination = true;
 			bool bEliminated = false;
 
-			auto Mark(DObject* Object) -> void
+			auto Mark(uint32 Index, FDObjectItem& Item, EMarkPolicy Policy) -> EMarkResult
 			{
-				if (Object && GDObjectArray.TryMarkReachable(Object)) Pending.push_back(Object);
+				const auto Result = Item.TryMarkReachable(GDObjectArray.AlternateReachable.load(std::memory_order_relaxed), Policy);
+				if (Result == EMarkResult::Marked) Pending.push_back({Index, Item.BindingVersion});
+				return Result;
 			}
 
-			auto MarkLive(DObject* Object) -> void
+			auto Mark(const DObject* Object, EMarkPolicy Policy) -> EMarkResult
 			{
-				if (Object && !Object->IsGarbage()) Mark(Object);
+				if (!Object) return EMarkResult::Unchanged;
+				const uint32 Index = Object->InternalIndex;
+				if (Index == DObject::InvalidInternalIndex)
+				{
+					// Detached objects report Unreachable while native hosts may have no slot.
+					return Policy == EMarkPolicy::LiveOnly && Object->IsGarbage()
+						? EMarkResult::Garbage : EMarkResult::Unchanged;
+				}
+				auto& Item = GDObjectArray.Slots[Index];
+				check(Item.Object == Object);
+				return Mark(Index, Item, Policy);
+			}
+
+			auto MarkOuter(const DObject& Child, EMarkPolicy Policy) -> bool
+			{
+				const uint32 Index = Child.OuterIndexOrAlignment;
+				if (Index == DObject::InvalidInternalIndex) return false;
+				auto& Item = GDObjectArray.Slots[Index];
+				return Item.Object == Child.GetOuter() && Mark(Index, Item, Policy) == EMarkResult::Marked;
 			}
 
 			auto AllowEliminatingReferences(bool bAllow) -> void final { bAllowElimination = bAllow; }
 			auto AddReferencedObject(DObject*& Object) -> void final
 			{
-				if (Object && bAllowElimination && Object->IsGarbage())
+				const auto Policy = bAllowElimination ? EMarkPolicy::LiveOnly : EMarkPolicy::IncludeGarbage;
+				if (Mark(Object, Policy) == EMarkResult::Garbage)
 				{
 					Object = nullptr;
 					bEliminated = true;
 				}
-				else Mark(Object);
-			}
-
-			auto FinishTrace(DObject* Object, bool bFinalScan = false) -> void
-			{
-				if (bEliminated && (!bFinalScan || !std::ranges::contains(ChangedOwners, Object)))
-					ChangedOwners.push_back(Object);
 			}
 		};
+	}
 
-		struct FMarkBlock final : FMarkCollector
+	namespace
+	{
+		struct FMarkBlock final : Private::FMarkCollector
 		{
-			std::vector<DObject*> Deferred;
+			size_t NumDeferred = 0;
 			Private::FDeferredReferenceClears Clears;
 
-			auto Trace(DObject* Object) -> void
+			auto Trace(std::span<FMarkHandle> Input) -> void
 			{
-				bEliminated = false;
-				if (!Private::FGCReferenceSchemaRegistry::TryVisitInParallel(*Object, *this, Clears))
+				// Each worker owns a disjoint range. Compact serial work into its consumed prefix.
+				NumDeferred = 0;
+				for (const auto Handle : Input)
 				{
-					Deferred.push_back(Object);
-					return;
+					auto* Object = Handle.Resolve();
+					if (!Object) continue;
+					bEliminated = false;
+					if (!Private::FGCReferenceSchemaRegistry::TryVisitInParallel(*Object, *this, Clears))
+					{
+						Input[NumDeferred++] = Handle;
+						continue;
+					}
+					MarkOuter(*Object, EMarkPolicy::LiveOnly);
+					if (bEliminated) ChangedOwners.push_back(Handle);
 				}
-				MarkLive(Object->GetOuter());
-				FinishTrace(Object);
 			}
 		};
 
+		struct FMarkSlice
+		{
+			double Start;
+			double Limit;
+			bool Resuming = IsIncrementalReachabilityAnalysisPending();
+			bool AllowParallel = GCycle.CanRunParallel();
+
+			auto IsIncremental() const -> bool { return Limit > 0.0; }
+			auto Expired() const -> bool { return IsIncremental() && FTime::Seconds() - Start >= Limit; }
+		};
+
+		// An absent limit drains synchronously. Zero still admits one unit per slice.
+		struct FPurgeSlice
+		{
+			std::optional<double> Limit;
+			double Start = FTime::Seconds();
+			bool Started = false;
+
+			auto Take() -> bool { return Take(Limit); }
+
+			auto Take(std::optional<double> Budget) -> bool
+			{
+				if (Started && Budget && FTime::Seconds() - Start >= *Budget) return false;
+				Started = true;
+				return true;
+			}
+		};
+	}
+
+	namespace Private
+	{
 		class FReachabilityAnalysis final : public FMarkCollector
 		{
 		public:
@@ -205,67 +246,70 @@ namespace Durin
 
 			auto RequestFinalReferenceScan() -> void override { bRescan = true; }
 
-			auto SeedRoots(EObjectFlags KeepFlags) -> void
-			{
-				RetentionFlags = KeepFlags | EObjectFlags::Intrinsic;
-				const auto Roots = GDObjectArray.BeginReachability(KeepFlags);
-				for (DObject* Object : Roots.Pinned) Mark(Object);
-				// Only native pins retain marked Outers.
-				for (size_t Index = 0; Index < Pending.size(); ++Index)
-					Mark(Pending[Index]->GetOuter());
+			auto SeedRoots(EObjectFlags KeepFlags) -> void;
 
-				Private::AddFunctionParameterReferences(*this);
-				for (DObject* Object : Roots.Ordinary) MarkLive(Object);
+			auto NotifyChanges() const -> void
+			{
+				std::vector<DObject*> Owners;
+				Owners.reserve(ChangedOwners.size());
+				for (auto Handle : ChangedOwners)
+					if (auto* Object = Handle.Resolve()) Owners.push_back(Object);
+				if (!Owners.empty()) OnObjectReferencesEliminated().Broadcast(Owners);
 			}
 
-			auto Forget(DObject* Object) -> void
-			{
-				std::erase(Pending, Object);
-				std::erase(Deferred, Object);
-				std::erase(ChangedOwners, Object);
-				std::erase(FinalOwners, Object);
-			}
-
-			auto Drain(double Start, double Limit) -> bool
+			auto Drain(const FMarkSlice& Slice) -> bool
 			{
 				TGuardValue TraceScope(ActiveMarker, this);
 				// Only owners visited before this slice could have changed between slices.
 				const size_t PreviousOwners = FinalOwners.size();
-				bool ReviewNativeReferences = IsIncrementalReachabilityAnalysisPending();
-				if (Limit > 0.0) Private::GIsIncrementalReachabilityPending.store(true, std::memory_order_relaxed);
-				for (;;)
-				{
-					while (!Pending.empty() || !Deferred.empty())
-					{
-						if (Deferred.empty() && GCycle.Options.bAllowParallelGC && Pending.size() >= 128 && bAllowElimination
-							&& !FDObjectArray::IsExitPurge() && GetTaskSchedulerWorkerCount())
-						{
-							TraceParallel(Limit > 0.0);
-						}
-						else
-						{
-							auto& Queue = Deferred.empty() ? Pending : Deferred;
-							DObject* Object = Queue.back();
-							Queue.pop_back();
-							MarkLive(Object->GetOuter());
-							Visit(Object);
-							if (bRescan && Limit > 0.0) FinalOwners.push_back(Object);
-						}
-						if ((!Pending.empty() || !Deferred.empty()) && Limit > 0.0 && FTime::Seconds() - Start >= Limit)
-							return false;
-					}
+				if (!DrainWork(Slice)) return false;
+				if (!Slice.Resuming) return true;
 
-					if (!ReviewNativeReferences) return true;
-					ReviewNativeReferences = false;
-					Private::AddFunctionParameterReferences(*this);
-					for (size_t Index = 0; Index < PreviousOwners; ++Index)
-						Visit(FinalOwners[Index], true);
-					if (Pending.empty()) return true;
-					if (Limit > 0.0 && FTime::Seconds() - Start >= Limit) return false;
-				}
+				ReviewNativeReferences(PreviousOwners);
+				// Review itself may exhaust the budget or publish more work.
+				if (!HasWork()) return true;
+				return !Slice.Expired() && DrainWork(Slice);
 			}
 
 		private:
+			auto HasWork() const -> bool { return !Deferred.empty() || !Pending.empty(); }
+
+			auto DrainWork(const FMarkSlice& Slice) -> bool
+			{
+				// Even a slice spent seeding roots must make progress before yielding.
+				const bool Incremental = Slice.IsIncremental();
+				do
+				{
+					if (!Deferred.empty()) TraceSerial(Deferred, Incremental);
+					else if (Pending.empty()) return true;
+					else if (Slice.AllowParallel && bAllowElimination && Pending.size() >= 128)
+						TraceParallel(Incremental);
+					else TraceSerial(Pending, Incremental);
+				} while (!Slice.Expired());
+				return !HasWork();
+			}
+
+			auto TraceSerial(std::vector<FMarkHandle>& Queue, bool Incremental) -> void
+			{
+				const auto Handle = Queue.back();
+				Queue.pop_back();
+				if (auto* Object = Handle.Resolve())
+				{
+					MarkOuter(*Object, EMarkPolicy::LiveOnly);
+					FOwner Owner{Handle};
+					Visit(Object, Owner);
+					if (bRescan && Incremental) FinalOwners.push_back(Owner);
+				}
+			}
+
+			auto ReviewNativeReferences(size_t PreviousOwners) -> void
+			{
+				Private::AddFunctionParameterReferences(*this);
+				for (auto& Owner : std::span(FinalOwners).first(PreviousOwners))
+					if (auto* Object = Owner.Handle.Resolve())
+						Visit(Object, Owner);
+			}
+
 			auto TraceParallel(bool Incremental) -> void
 			{
 				constexpr size_t BlockSize = 32;
@@ -274,13 +318,13 @@ namespace Durin
 				const size_t NumBlocks = (Count + BlockSize - 1) / BlockSize;
 				if (Blocks.size() < NumBlocks) Blocks.resize(NumBlocks);
 
-				// Freeze the input until all tasks join. No worker-owned state survives a slice.
+				auto Input = std::span(Pending).subspan(Begin);
 				Tasks::ParallelFor("GC.Reachability", NumBlocks, [&](size_t Index) {
-					auto& Block = Blocks[Index];
-					const size_t End = std::min(Count, (Index + 1) * BlockSize);
-					for (size_t I = Index * BlockSize; I < End; ++I)
-						Block.Trace(Pending[Begin + I]);
+					const size_t Offset = Index * BlockSize;
+					Blocks[Index].Trace(Input.subspan(Offset, std::min(BlockSize, Count - Offset)));
 				});
+				for (size_t I = 0; I < NumBlocks; ++I)
+					Deferred.append_range(Input.subspan(I * BlockSize, Blocks[I].NumDeferred));
 				Pending.resize(Begin);
 				auto Merge = [](auto& Destination, auto& Source) {
 					Destination.append_range(Source);
@@ -293,27 +337,39 @@ namespace Durin
 					Block.Clears.Apply();
 					Merge(ChangedOwners, Block.ChangedOwners);
 					Merge(Pending, Block.Pending);
-					Merge(Deferred, Block.Deferred);
 				}
 			}
 
-			auto Visit(DObject* Object, bool bFinalScan = false) -> void
+			struct FOwner
+			{
+				FMarkHandle Handle;
+				bool Reported = false;
+			};
+
+			auto Visit(DObject* Object, FOwner& Owner) -> void
 			{
 				bEliminated = false;
 				bRescan = false;
 				Object->AddReferencedObjects(*this);
-				FinishTrace(Object, bFinalScan);
+				if (bEliminated && !Owner.Reported)
+				{
+					ChangedOwners.push_back(Owner.Handle);
+					Owner.Reported = true;
+				}
 			}
 
 			bool bRescan = false;
 			std::vector<FMarkBlock> Blocks;
-			std::vector<DObject*> Deferred;
-			std::vector<DObject*> FinalOwners;
+			std::vector<FMarkHandle> Deferred;
+			std::vector<FOwner> FinalOwners;
 		};
+	}
 
-		std::optional<FReachabilityAnalysis> GMarker;
+	namespace
+	{
+		std::optional<Private::FReachabilityAnalysis> GMarker;
 
-		auto CurrentMarker() -> FReachabilityAnalysis*
+		auto CurrentMarker() -> Private::FReachabilityAnalysis*
 		{
 			if (ActiveMarker) return ActiveMarker;
 			return IsIncrementalReachabilityAnalysisPending() ? &*GMarker : nullptr;
@@ -325,137 +381,214 @@ namespace Durin
 		if (!IsIncrementalReachabilityAnalysisPending()) return;
 		// Independent worker copies are borrows. Only the game thread publishes graph edges.
 		if (GIsGameThreadIdInitialized && !IsInGameThread()) return;
-		GMarker->Mark(const_cast<DObject*>(this));
+		GMarker->Mark(this, FDObjectItem::EMarkPolicy::IncludeGarbage);
+	}
+
+	auto Private::MarkNewObject(uint32 Index, FDObjectItem& Item) -> void
+	{
+		GMarker->Mark(Index, Item, FDObjectItem::EMarkPolicy::IncludeGarbage);
 	}
 
 	auto Private::MarkNewKeepFlags(DObject* Object, EObjectFlags Added) -> void
 	{
-		if (EnumHasAnyFlags(Added, GMarker->RetentionFlags)) GMarker->MarkLive(Object);
+		if (EnumHasAnyFlags(Added, GMarker->RetentionFlags)) GMarker->Mark(Object, FDObjectItem::EMarkPolicy::LiveOnly);
 	}
 
-	auto Private::ForgetObjectForReachability(DObject* Object) -> void
+	auto Private::FReachabilityAnalysis::SeedRoots(EObjectFlags KeepFlags) -> void
 	{
-		if (IsIncrementalReachabilityAnalysisPending()) GMarker->Forget(Object);
-	}
-
-	auto FDObjectArray::BeginReachability(EObjectFlags KeepFlags) -> FRootSnapshot
-	{
+		RetentionFlags = KeepFlags | EObjectFlags::Intrinsic;
 		// The previous purge completed before this flip. Newly bound slots have
 		// neither mark, so they cannot inherit reachability from a prior cycle.
-		AlternateReachable.store(!AlternateReachable.load(std::memory_order_relaxed), std::memory_order_relaxed);
-		uint32 Index = DirtyRootHead.exchange(NoDirtyRoot, std::memory_order_acquire);
-		while (Index != NoDirtyRoot)
-		{
-			auto& Item = Slots[Index];
-			const uint32 Next = Item.NextDirtyRoot;
-			// Reopen admission before sampling. A racing change is either
-			// observed here or enqueued for the next snapshot.
-			Item.RootDirty.exchange(false, std::memory_order_acq_rel);
-			const auto State = Item.GetRootState();
-			auto* Object = Item.Object;
-			if (Object && (State.Pinned || State.Rooted || Object->HasAnyObjectFlags(EObjectFlags::Standalone)
-				|| Private::IsPermanentObject(Object)))
-				RootIndices.insert(Index);
-			else
-				RootIndices.erase(Index);
-			Index = Next;
-		}
+		auto& Alternate = GDObjectArray.AlternateReachable;
+		Alternate.store(!Alternate.load(std::memory_order_relaxed), std::memory_order_relaxed);
 
-		FRootSnapshot Result;
-		for (uint32 RootIndex : RootIndices)
+		auto& Slots = GDObjectArray.Slots;
+		auto& Candidates = GDObjectArray.RootIndices;
+		// Partition the retained prefix into ordinary roots and other candidates.
+		// Workers can drop pins but only the game thread can add candidates.
+		size_t Ordinary = 0;
+		size_t Kept = 0;
+		const bool KeepStandalone = EnumHasAnyFlags(KeepFlags, EObjectFlags::Standalone);
+		for (size_t Read = 0; Read < Candidates.size(); ++Read)
 		{
-			const auto& Item = Slots[RootIndex];
+			const uint32 Index = Candidates[Read];
+			auto& Item = Slots[Index];
 			auto* Object = Item.Object;
 			const auto State = Item.GetRootState();
-			if (State.Pinned) Result.Pinned.push_back(Object);
-			else if (State.Rooted || Object->HasAnyObjectFlags(KeepFlags) || Private::IsPermanentObject(Object))
-				Result.Ordinary.push_back(Object);
+			bool IsOrdinary = false;
+			if (State.Pinned)
+			{
+				// Before ordinary roots enter the queue, every mark implies pin closure.
+				if (Mark(Index, Item, EMarkPolicy::IncludeGarbage) == EMarkResult::Marked)
+					while (MarkOuter(*Object, EMarkPolicy::IncludeGarbage)) Object = Object->GetOuter();
+			}
+			else
+			{
+				const bool Standalone = Object && Object->HasAnyObjectFlags(EObjectFlags::Standalone);
+				IsOrdinary = Object && (State.Rooted || (Standalone && KeepStandalone) || IsPermanentObject(Object));
+				if (!IsOrdinary && !Standalone)
+				{
+					Slots.RootCandidate(Index) = false;
+					continue;
+				}
+			}
+
+			if (Kept != Read) Candidates[Kept] = Index;
+			if (IsOrdinary)
+			{
+				if (Ordinary != Kept) std::swap(Candidates[Ordinary], Candidates[Kept]);
+				++Ordinary;
+			}
+			++Kept;
 		}
+		Candidates.resize(Kept);
+
+		AddFunctionParameterReferences(*this);
+		for (uint32 Index : std::span(Candidates).first(Ordinary))
+			Mark(Index, Slots[Index], EMarkPolicy::LiveOnly);
 
 		const auto OtherFlags = KeepFlags & ~(EObjectFlags::Standalone | EObjectFlags::Intrinsic);
 		if (OtherFlags != EObjectFlags::NoFlags)
 		{
-			for (DObject* Object : Objects)
-				if (Object->HasAnyObjectFlags(OtherFlags)) Result.Ordinary.push_back(Object);
+			for (DObject* Object : GDObjectArray.Objects.View())
+				if (Object->HasAnyObjectFlags(OtherFlags)) Mark(Object, EMarkPolicy::LiveOnly);
 		}
-		return Result;
 	}
 
-	auto Private::CanAcquireStrongReference(const DObject* Object) -> bool
+	auto DObject::TryAddRef() const -> bool
 	{
-		// Raw pointers and object flags are game-thread only. Workers copy an
-		// existing owner, so their increments can never create a new root.
-		return (!GIsGameThreadIdInitialized || IsInGameThread()) && !FDObjectArray::IsExitPurge()
-			&& (!GIsGarbageCollecting || ActiveMarker) && IsValid(Object)
-			&& !GDObjectArray.IsReconstructingObject(Object);
-	}
+		// Only raw acquisitions can create a root. Reject workers before reading object state.
+		if ((GIsGameThreadIdInitialized && !IsInGameThread()) || FDObjectArray::IsExitPurge()
+			|| (GIsGarbageCollecting && !ActiveMarker)) return false;
+		auto* Item = GDObjectArray.FindLiveSlot(this);
+		if (!Item || GDObjectArray.IsReconstructingObject(this)) return false;
+		if (Item->AddRef() != 1) return true;
 
-	auto DObject::AddRef() const -> void
-	{
-		require(!FDObjectArray::IsExitPurge());
-		if (GDObjectArray.GetSlotChecked(this).AddRef() != 1) return;
-
-		require(Private::CanAcquireStrongReference(this));
-		GDObjectArray.MarkRootAsDirty(InternalIndex);
+		GDObjectArray.TrackRootCandidate(InternalIndex);
 		// The initial snapshot has already been seeded. Trace the new root and
 		// its full Outer chain before the worklist can close.
 		if (auto* Marker = CurrentMarker())
-			for (auto* Current = const_cast<DObject*>(this); Current; Current = Current->GetOuter())
-				Marker->Mark(Current);
+		{
+			Marker->Mark(InternalIndex, *Item, FDObjectItem::EMarkPolicy::IncludeGarbage);
+			for (auto* Outer = GetOuter(); Outer; Outer = Outer->GetOuter())
+				Marker->Mark(Outer, FDObjectItem::EMarkPolicy::IncludeGarbage);
+		}
+		return true;
+	}
+
+	auto DObject::SetInternalFlags(EObjectInternalFlags InFlags) -> void
+	{
+		require(!EnumHasAnyFlags(InFlags, EObjectInternalFlags::Garbage));
+		const bool bRoot = EnumHasAnyFlags(InFlags, EObjectInternalFlags::RootSet);
+		if (bRoot) CheckObjectThread();
+		auto* Item = bRoot ? GDObjectArray.FindSlot(this) : &GDObjectArray.GetSlotChecked(this);
+		if (!Item) return;
+		// Root eligibility applies only to the root bit in a combined update.
+		if (bRoot && (IsTemplateObject() || !GDObjectArray.IsLive(*Item) || EnumHasAnyFlags(InFlags, PendingKillFlags)))
+		{
+			InFlags &= ~EObjectInternalFlags::RootSet;
+			if (InFlags == EObjectInternalFlags::None) return;
+		}
+		const auto Added = Item->SetFlags(InFlags);
+		// Direct BeginDestroy can invalidate captured exports outside a GC cycle.
+		if (EnumHasAnyFlags(Added, PendingKillFlags)) ++GDObjectArray.Revision;
+		if (!EnumHasAnyFlags(Added, EObjectInternalFlags::RootSet)) return;
+
+		GDObjectArray.TrackRootCandidate(InternalIndex);
+		if (auto* Marker = CurrentMarker())
+			Marker->Mark(InternalIndex, *Item, FDObjectItem::EMarkPolicy::LiveOnly);
+	}
+
+	auto DObject::ClearInternalFlags(EObjectInternalFlags InFlags) -> void
+	{
+		require(!EnumHasAnyFlags(InFlags, EObjectInternalFlags::Garbage));
+		if (!EnumHasAnyFlags(InFlags, EObjectInternalFlags::RootSet))
+		{
+			GDObjectArray.GetSlotChecked(this).ClearFlags(InFlags);
+			return;
+		}
+
+		CheckObjectThread();
+		// Removal is valid during retirement. The next root scan prunes stale candidates.
+		if (auto* Item = GDObjectArray.FindSlot(this)) Item->ClearFlags(InFlags);
 	}
 
 	auto AddToRoot(DObject* Object) -> void
 	{
-		CheckObjectThread();
-		if (!IsValid(Object) || Object->IsTemplateObject()) return;
-		Object->SetInternalFlags(EObjectInternalFlags::RootSet);
-		if (auto* Marker = CurrentMarker()) Marker->MarkLive(Object);
+		if (Object) Object->SetInternalFlags(EObjectInternalFlags::RootSet);
 	}
 
 	auto RemoveFromRoot(DObject* Object) -> void
 	{
-		CheckObjectThread();
-		if (!GDObjectArray.Contains(Object)) return;
-		Object->ClearInternalFlags(EObjectInternalFlags::RootSet);
+		if (Object) Object->ClearInternalFlags(EObjectInternalFlags::RootSet);
 	}
 
-	auto IsValid(const DObject* Object) -> bool
+	auto FDObjectArray::MarkGarbage(FDObjectItem& Item, bool bAllowTemplate) -> void
 	{
-		return Object && GDObjectArray.Contains(Object) && !Object->IsPendingKill();
+		auto* Object = Item.Object;
+		const auto Flags = GetInternalFlags(Item);
+		if (EnumHasAnyFlags(Flags, EObjectInternalFlags::Garbage) || Private::IsPermanentObject(Object)
+			|| (Object->IsTemplateObject() && !bAllowTemplate)) return;
+		// After mark closure an explicit request can precede the purge cursor.
+		if (EnumHasAnyFlags(Flags, EObjectInternalFlags::Unreachable))
+			if (auto* Owner = Object->GetPackage(); Owner && Owner != Object) Owner->RetireDiskExport(Item);
+		CommitGarbage(Item, Flags);
+	}
+
+	auto FDObjectArray::CommitGarbage(FDObjectItem& Item, EObjectInternalFlags Flags) -> void
+	{
+		auto* Object = Item.Object;
+		requiref(!EnumHasAnyFlags(Flags, EObjectInternalFlags::RootSet), "RemoveFromRoot before marking garbage.");
+
+		// Publish the complete state before export removal can notify observers.
+		Item.SetFlags(EObjectInternalFlags::Garbage);
+		++GarbageObjectCount;
+		++Revision;
+		if (auto* Package = Object->GetExportPackage())
+		{
+			Package->UnregisterTopLevelAsset(Object, EnumHasAnyFlags(Flags, EObjectInternalFlags::Unreachable));
+			Package->NotifyExportsChanged();
+		}
+		NotifyPackageVisibilityChanged(Cast<DPackage>(Object));
+		NotifyObjectReferencesInvalidated(*Object);
 	}
 
 	auto MarkAsGarbage(DObject* Object) -> void
 	{
-		CheckObjectThread();
-		MarkGarbageInternal(Object);
+		if (Object) Object->MarkAsGarbage();
 	}
 
-	auto DObject::MarkAsGarbage() -> void { Durin::MarkAsGarbage(this); }
+	auto DObject::MarkAsGarbage() -> void
+	{
+		CheckObjectThread();
+		if (auto* Item = GDObjectArray.FindSlot(this)) GDObjectArray.MarkGarbage(*Item);
+	}
 
 	auto DObject::ClearGarbage() -> void
 	{
 		CheckObjectThread();
-		if (!IsGarbage() || IsGarbageCollecting() || IsTemplateObject()
-			|| HasAnyInternalFlags(EObjectInternalFlags::Unreachable | EObjectInternalFlags::BeginDestroyed | EObjectInternalFlags::FinishDestroyed)) return;
-		DPackage* RestoredPackage = nullptr;
-		if (HasAnyInternalFlags(EObjectInternalFlags::WasRegisteredTopLevelAsset))
-		{
-			RestoredPackage = Cast<DPackage>(GetOuter());
-			if (!RestoredPackage || !RestoredPackage->RegisterTopLevelAsset(this, false)) return;
-		}
-		ClearInternalFlags(EObjectInternalFlags::Garbage | EObjectInternalFlags::WasRegisteredTopLevelAsset);
-		check(GDObjectArray.GarbageObjectCount > 0);
-		--GDObjectArray.GarbageObjectCount;
-		if (RestoredPackage && !RestoredPackage->IsGraphPrivate())
-			OnAssetPackagesChanged().Broadcast(&RestoredPackage->GetPackagePathIdentity());
-		if (const auto* Package = Cast<DPackage>(this); Package && Package->IsAssetPackage() && !Package->IsGraphPrivate())
-			OnAssetPackagesChanged().Broadcast(&Package->GetPackagePathIdentity());
+		if (IsGarbageCollecting() || IsTemplateObject()) return;
+		auto* Item = GDObjectArray.FindSlot(this);
+		if (!Item) return;
+		const auto Flags = GDObjectArray.GetInternalFlags(*Item);
+		if (!EnumHasAnyFlags(Flags, EObjectInternalFlags::Garbage)
+			|| EnumHasAnyFlags(Flags, EObjectInternalFlags::Unreachable | EObjectInternalFlags::BeginDestroyed | EObjectInternalFlags::FinishDestroyed)) return;
+
+		// A name or map collision must leave the object retired and invisible.
+		auto* Package = GetExportPackage();
+		if (Package && !Package->RegisterTopLevelAsset(this)) return;
+		Item->ClearFlags(EObjectInternalFlags::Garbage);
+		GDObjectArray.RemoveGarbage();
+		++GDObjectArray.Revision;
+		if (Package) Package->NotifyExportsChanged();
+		NotifyPackageVisibilityChanged(Cast<DPackage>(this));
 	}
 
 	auto MarkObjectHierarchyAsGarbage(DObject* RootObject) -> void
 	{
 		CheckObjectThread();
-		if (!RootObject || !GDObjectArray.Contains(RootObject) || RootObject->IsTemplateObject()) return;
+		auto* Root = GDObjectArray.FindSlot(RootObject);
+		if (!Root || RootObject->IsTemplateObject()) return;
 
 		// Marking changes flags/counters only, so the Outer index remains stable.
 		// Follow its sibling back-pointers instead of allocating rollback storage or
@@ -463,18 +596,18 @@ namespace Durin
 		DObject* Current = RootObject;
 		for (;;)
 		{
-			MarkGarbageInternal(Current);
-			const auto Children = GDObjectArray.OuterToObjects.find(Current);
-			if (Children != GDObjectArray.OuterToObjects.end() && !Children->second.empty())
+			GDObjectArray.MarkGarbage(Current == RootObject ? *Root : GDObjectArray.GetSlotChecked(Current));
+			const auto Children = GDObjectArray.ChildrenOf(Current);
+			if (!Children.empty())
 			{
-				Current = Children->second.front();
+				Current = Children.front();
 				continue;
 			}
 			while (Current != RootObject)
 			{
-				const auto NextIndex = static_cast<size_t>(GDObjectArray.GetSlotChecked(Current).OuterIndex) + 1;
+				const auto NextIndex = static_cast<size_t>(GDObjectArray.Indexed(Current).Data.OuterIndex) + 1;
 				Current = Current->GetOuter();
-				const auto& Siblings = GDObjectArray.OuterToObjects.find(Current)->second;
+				const auto Siblings = GDObjectArray.ChildrenOf(Current);
 				if (NextIndex < Siblings.size())
 				{
 					Current = Siblings[NextIndex];
@@ -498,7 +631,7 @@ namespace Durin
 			if (!RootObject || !GDObjectArray.Contains(RootObject) || !RootObject->IsTemplateObject()) return;
 
 			for (auto* Object : GDObjectArray.GetObjectHierarchy(RootObject, EObjectQueryScope::IncludeUnpublished, true))
-				MarkGarbageInternal(Object, true);
+				GDObjectArray.MarkGarbage(GDObjectArray.GetSlotChecked(Object), true);
 		}
 	}
 
@@ -598,138 +731,156 @@ namespace Durin
 	auto IsGarbageCollecting() -> bool { CheckObjectThread(); return GIsGarbageCollecting; }
 	auto IsGarbageCollectionRequested() -> bool { CheckObjectThread(); return GCollectionRequest.has_value(); }
 	auto Private::IsFullPurgeRequested() -> bool { CheckObjectThread(); return GCollectionRequest.value_or(false); }
+
 	// Stable slots allow live objects to be reconstructed and new slots to be
 	// populated while this cursor is suspended. Never snapshot the dense array.
 	struct FUnreachableObjectGather
 	{
-		static constexpr uint32 WordsPerWindow = 128;
-		struct FWord
-		{
-			uint64 Candidates;
-			uint32 Retained;
-		};
-		std::array<FWord, WordsPerWindow> Words;
-		uint32 Next = 0;
-		uint32 End = 0;
-		uint32 Window = 0;
-		uint32 Word = 0;
-		uint32 Count = 0;
-		bool Alternate = false;
 		std::vector<DObject*> Order;
-		size_t ChainBegin = 0;
-		size_t ReverseEnd = 0;
 
 		auto Start() -> void
 		{
-			Next = Word = Count = 0;
+			check(Order.empty());
+			MaskBase = WindowEnd = 0;
 			ChainBegin = ReverseEnd = 0;
 			End = GDObjectArray.Slots.Num();
 			Alternate = GDObjectArray.AlternateReachable.load(std::memory_order_relaxed);
+			++GDObjectArray.ReachabilityEpoch;
 			GDObjectArray.bGatheringUnreachable = true;
 		}
 
-		// Workers read stable slots only. Each writes one disjoint mask and
-		// joins before any callbacks, index mutation or return to the host.
+		auto Advance(FPurgeSlice& Slice, std::optional<double> Budget) -> bool
+		{
+			if (!GDObjectArray.bGatheringUnreachable) return true;
+			while (MaskBase < End)
+			{
+				if (!Slice.Take(Budget)) return false;
+				if (MaskBase == WindowEnd) ScanWindow();
+				else OrderBatch();
+			}
+			GDObjectArray.bGatheringUnreachable = false;
+			return true;
+		}
+
+	private:
+		static constexpr auto Classified = EObjectInternalFlags::Reachable | EObjectInternalFlags::Unreachable;
+		static constexpr uint32 MasksPerWindow = 128;
+		static constexpr uint32 SlotsPerMask = 64;
+		static constexpr uint32 WindowSize = MasksPerWindow * SlotsPerMask;
+		std::array<uint64, MasksPerWindow> Masks;
+		uint32 MaskBase = 0;
+		uint32 WindowEnd = 0;
+		uint32 End = 0;
+		bool Alternate = false;
+
+		// Only the unfinished suffix of Order can be in child-first order.
+		size_t ChainBegin = 0;
+		size_t ReverseEnd = 0;
+
 		auto ScanWindow() -> void
 		{
-			Window = Next;
-			const uint32 Size = std::min(End - Next, WordsPerWindow * 64);
-			Next += Size;
-			Word = 0;
-			Count = (Size + 63) / 64;
-			auto Scan = [this, Size](uint64 Block) {
-				FWord Result{};
-				const uint32 Offset = static_cast<uint32>(Block) * 64;
-				for (uint32 Bit = 0; Bit < std::min(64u, Size - Offset); ++Bit)
+			const uint32 Size = std::min(End - MaskBase, WindowSize);
+			WindowEnd = MaskBase + Size;
+			const uint32 Count = (Size + SlotsPerMask - 1) / SlotsPerMask;
+			static_assert(FChunkedFixedDObjectArray::NumElementsPerChunk % WindowSize == 0);
+			const auto Window = GDObjectArray.Slots.ItemsInChunk(MaskBase, Size);
+			std::array<uint8, MasksPerWindow> Retained;
+			auto Scan = [this, Window, &Retained](uint64 Block) {
+				uint64 Candidates = 0;
+				uint8 Kept = 0;
+				const uint32 Offset = static_cast<uint32>(Block) * SlotsPerMask;
+				for (uint32 Bit = 0; Bit < std::min<size_t>(SlotsPerMask, Window.size() - Offset); ++Bit)
 				{
-					const auto& Item = GDObjectArray.Slots[Window + Offset + Bit];
+					const auto& Item = Window[Offset + Bit];
 					if (!Item.Object) continue;
 					const auto Flags = Item.GetFlags(Alternate);
-					if (!EnumHasAnyFlags(Flags, EObjectInternalFlags::Reachable))
-						Result.Candidates |= uint64{1} << Bit;
-					else if (EnumHasAnyFlags(Flags, EObjectInternalFlags::Garbage))
-						++Result.Retained;
+					if (!EnumHasAnyFlags(Flags, Classified))
+						Candidates |= uint64{1} << Bit;
+					else if (EnumHasAllFlags(Flags, EObjectInternalFlags::Reachable | EObjectInternalFlags::Garbage))
+						++Kept;
 				}
-				Words[Block] = Result;
+				Masks[Block] = Candidates;
+				Retained[Block] = Kept;
 			};
-			if (GCycle.Options.bAllowParallelGC && Count >= 32 && !FDObjectArray::IsExitPurge() && GetTaskSchedulerWorkerCount())
-			{
+			if (Count >= 32 && GCycle.CanRunParallel())
 				Tasks::ParallelFor("GC.GatherUnreachable", Count, 4, Scan);
-			}
-			else for (uint32 Block = 0; Block < Count; ++Block) Scan(Block);
+			else
+				for (uint32 Block = 0; Block < Count; ++Block) Scan(Block);
+
+			for (uint32 Block = 0; Block < Count; ++Block)
+				GLastGarbageCollectionStats.RetainedGarbageCount += Retained[Block];
 		}
 
-		auto Append(FDObjectItem& Item) -> void
+		auto TryAppend(FDObjectItem& Item) -> bool
 		{
+			// An earlier chain can claim an ancestor still present in a window mask.
+			if (Item.SetFlags(EObjectInternalFlags::Unreachable) == EObjectInternalFlags::None) return false;
 			check(!Private::IsPermanentObject(Item.Object));
-			Item.SetFlags(EObjectInternalFlags::Unreachable);
 			Order.push_back(Item.Object);
-			++GLastGarbageCollectionStats.CandidateObjectCount;
+			return true;
 		}
 
-		auto Step() -> bool
+		auto StartChain() -> bool
 		{
-			// Build each child-to-parent chain in the output itself. Reverse it
-			// incrementally so even a very deep hierarchy can yield mid-chain.
-			if (ReverseEnd)
+			auto& Mask = Masks[(MaskBase % WindowSize) / SlotsPerMask];
+			if (!Mask)
 			{
-				if (ChainBegin + 1 < ReverseEnd)
-					std::swap(Order[ChainBegin++], Order[--ReverseEnd]);
-				else
-				{
-					ChainBegin = Order.size();
-					ReverseEnd = 0;
-				}
-				return true;
+				MaskBase += std::min(SlotsPerMask, WindowEnd - MaskBase);
+				return false;
 			}
-			if (ChainBegin < Order.size())
-			{
-				const DObject* Child = Order.back();
-				if (Child->OuterIndexOrAlignment < End)
-				{
-					auto& Parent = GDObjectArray.Slots[Child->OuterIndexOrAlignment];
-					// Compare identity without dereferencing an expired native host.
-					if (Parent.Object == Child->GetOuter() && !EnumHasAnyFlags(Parent.GetFlags(Alternate),
-						EObjectInternalFlags::Reachable | EObjectInternalFlags::Unreachable))
-					{
-						Append(Parent);
-						return true;
-					}
-				}
-				if (ChainBegin + 1 == Order.size()) ++ChainBegin;
-				else ReverseEnd = Order.size();
-				return true;
-			}
+			auto& Item = GDObjectArray.Slots[MaskBase + std::countr_zero(Mask)];
+			Mask &= Mask - 1;
+			return TryAppend(Item);
+		}
 
-			if (Word == Count)
+		auto AppendOuter() -> bool
+		{
+			const DObject* Child = Order.back();
+			if (Child->OuterIndexOrAlignment >= End) return false;
+			auto& Parent = GDObjectArray.Slots[Child->OuterIndexOrAlignment];
+			// Compare identity without dereferencing an expired native host.
+			return Parent.Object == Child->GetOuter()
+				&& !EnumHasAnyFlags(Parent.GetFlags(Alternate), Classified)
+				&& TryAppend(Parent);
+		}
+
+		auto OrderBatch() -> void
+		{
+			// Keep the current mask until its last candidate's chain is ordered.
+			constexpr size_t BatchSize = 64;
+			for (size_t Work = 0; Work < BatchSize && MaskBase < WindowEnd; ++Work)
 			{
-				if (Next == End)
+				if (ChainBegin == Order.size() && !StartChain()) continue;
+				if (!ReverseEnd)
 				{
-					GDObjectArray.bGatheringUnreachable = false;
-					return false;
+					if (AppendOuter()) continue;
+					ReverseEnd = Order.size();
 				}
-				ScanWindow();
-				return true;
+
+				auto Chain = std::span(Order).subspan(ChainBegin, ReverseEnd - ChainBegin);
+				if (Chain.size() / 2 > BatchSize)
+				{
+					std::swap_ranges(Chain.begin(), Chain.begin() + BatchSize, Chain.rbegin());
+					ChainBegin += BatchSize;
+					ReverseEnd -= BatchSize;
+					break;
+				}
+				if (Chain.size() > 1) std::ranges::reverse(Chain);
+				ChainBegin = Order.size();
+				ReverseEnd = 0;
 			}
-			auto& Mask = Words[Word];
-			if (!Mask.Candidates)
-			{
-				GLastGarbageCollectionStats.RetainedGarbageCount += Mask.Retained;
-				++Word;
-				return true;
-			}
-			auto& Item = GDObjectArray.Slots[Window + Word * 64 + std::countr_zero(Mask.Candidates)];
-			Mask.Candidates &= Mask.Candidates - 1;
-			// An earlier chain may already have visited this parent.
-			if (!EnumHasAnyFlags(Item.GetFlags(Alternate), EObjectInternalFlags::Unreachable)) Append(Item);
-			return true;
+			GLastGarbageCollectionStats.CandidateObjectCount = Order.size();
 		}
 	};
 
 	namespace
 	{
-		enum class EPurgePhase { Idle, Gather, Retire, Notify, Begin, Finish, Detach, Delete };
+		enum class EPurgePhase { Gather, Notify, Begin, Finish, Detach, Delete, Idle };
+		enum class EPurgeTarget { Unhash, Destroy };
+	}
 
+	namespace Private
+	{
 		struct FObjectPurge
 		{
 			EPurgePhase Phase = EPurgePhase::Idle;
@@ -744,137 +895,144 @@ namespace Durin
 				Phase = EPurgePhase::Gather;
 			}
 
-			auto Advance(bool Limited, double Limit, double Start, bool UnhashOnly) -> void
-			{
-				auto& Order = Gather.Order;
-				const auto& Options = GCycle.Options;
-				const double GatherLimit = Options.GatherTimeLimit > 0 ? std::min(Limit, Options.GatherTimeLimit) : Limit;
-				bool DidWork = false;
-				size_t Polls = Waiting.size();
-				DPackage* Package = nullptr;
-				DObject* Previous = nullptr;
-				while (Phase != EPurgePhase::Idle)
-				{
-					const bool Gathering = Phase == EPurgePhase::Gather || Phase == EPurgePhase::Retire;
-					const bool Timed = Gathering ? GCycle.CanDeferGather() :
-						(Phase >= EPurgePhase::Finish || Options.bIncrementalBeginDestroyEnabled);
-					if (Limited && Timed && DidWork && FTime::Seconds() - Start >= (Gathering ? GatherLimit : Limit))
-						return;
+			auto IsUnhashPending() const -> bool { return Phase < EPurgePhase::Finish; }
 
-					switch (Phase)
+			auto Unhash(FPurgeSlice& Slice) -> void
+			{
+				const auto& Options = GCycle.Options;
+				if (Phase == EPurgePhase::Gather)
+				{
+					auto Budget = GCycle.CanDeferGather() ? Slice.Limit : std::nullopt;
+					if (Budget && Options.GatherTimeLimit > 0)
+						Budget = std::min(*Budget, Options.GatherTimeLimit);
+					if (!Gather.Advance(Slice, Budget) || !Retire(Slice, Budget)) return;
+					Index = 0;
+					Phase = EPurgePhase::Notify;
+				}
+
+				const auto Budget = Options.bIncrementalBeginDestroyEnabled ? Slice.Limit : std::nullopt;
+				auto& Order = Gather.Order;
+				if (Phase == EPurgePhase::Notify)
+				{
+					// Detach every render binding before the first resource release.
+					constexpr size_t NotificationBatchSize = 256;
+					while (Index < Order.size())
 					{
-					case EPurgePhase::Gather:
-						if (Gather.Step()) break;
-						Index = 0;
-						Phase = EPurgePhase::Retire;
-						continue;
-					case EPurgePhase::Retire:
-					{
-						if (Index == Order.size())
-						{
-							Index = 0;
-							Phase = EPurgePhase::Notify;
-							continue;
-						}
-						DObject* Object = Order[Index++];
-						// Reuse the package for adjacent parent/child entries within this
-						// slice. Looking up every ancestor makes long chains quadratic.
-						if (!Object->HasAnyInternalFlags(EObjectInternalFlags::Garbage))
-						{
-							if (!Previous || Object->GetOuter() != Previous) Package = Object->GetPackage();
-							if (Package && Package != Object && Package->IsAssetPackage()
-								&& Package->HasAnyInternalFlags(EObjectInternalFlags::Reachable)
-								&& Package->HasDiskExport(Object))
-								Package->MarkPartiallyLoaded();
-							MarkGarbageInternal(Object);
-							Previous = Object;
-						}
-						else Previous = nullptr;
-						break;
-					}
-					case EPurgePhase::Notify:
-					{
-						// Render bindings must all be detached before the first resource
-						// release. Bound listener traversal without interleaving BeginDestroy.
-						if (Index == Order.size())
-						{
-							Index = 0;
-							Phase = EPurgePhase::Begin;
-							continue;
-						}
-						constexpr size_t NotificationBatchSize = 256;
+						if (!Slice.Take(Budget)) return;
 						const size_t Remaining = Order.size() - Index;
-						const size_t Count = Limited && Options.bIncrementalBeginDestroyEnabled
-							? std::min(Remaining, NotificationBatchSize) : Remaining;
+						const size_t Count = Budget ? std::min(Remaining, NotificationBatchSize) : Remaining;
 						OnObjectsPendingDestruction().Broadcast(std::span<DObject* const>(Order).subspan(Index, Count));
 						Index += Count;
-						break;
 					}
-					case EPurgePhase::Begin:
-						if (Index == Order.size())
-						{
-							Phase = EPurgePhase::Finish;
-							if (UnhashOnly) return;
-							continue;
-						}
-						if (DObject* Object = Order[Index++]; !Object->HasAnyInternalFlags(EObjectInternalFlags::BeginDestroyed))
-							Private::BeginObjectDestroy(Object);
-						break;
-					case EPurgePhase::Finish:
-					{
-						// Walk the original batch once. Only blocked objects need a retry queue.
-						if (Index)
-						{
-							auto* Object = Order[--Index];
-							if (!Private::TryFinishObjectDestroy(Object)) Waiting.push_back(Object);
-							break;
-						}
-						if (Waiting.empty())
-						{
-							Index = Order.size();
-							Phase = EPurgePhase::Detach;
-							continue;
-						}
-						if (!Polls)
-						{
-							if (Limited) return;
-							std::this_thread::yield();
-							Polls = Waiting.size();
-						}
-						--Polls;
-						DObject* Object = Waiting.front();
-						Waiting.pop_front();
-						if (!Private::TryFinishObjectDestroy(Object)) Waiting.push_back(Object);
-						break;
-					}
-					case EPurgePhase::Detach:
-						// UE frees all indices before the first destructor. Reuse Order
-						// for detached allocations, preserving child-first destruction.
-						if (Index) DetachObject(Order[--Index]);
-						if (!Index) Phase = EPurgePhase::Delete;
-						break;
-					case EPurgePhase::Delete:
-						if (!Order.empty())
-						{
-							FDObjectArray::DestroyDetachedObject(Order.back());
-							Order.pop_back();
-						}
-						if (Order.empty()) Phase = EPurgePhase::Idle;
-						break;
-					case EPurgePhase::Idle:
-						break;
-					}
-					DidWork = true;
+					Index = 0;
+					Phase = EPurgePhase::Begin;
 				}
-			}
-		} GPurge;
 
-		auto PurgeGarbage(bool bUseTimeLimit, double TimeLimit, bool UnhashOnly = false) -> void
+				while (Index < Order.size())
+				{
+					if (!Slice.Take(Budget)) return;
+					// Shutdown may already have routed BeginDestroy before this sweep.
+					auto* Object = Order[Index++];
+					if (!Object->HasAnyInternalFlags(EObjectInternalFlags::BeginDestroyed))
+						Private::BeginObjectDestroy(Object);
+				}
+				Phase = EPurgePhase::Finish;
+			}
+
+			auto Destroy(FPurgeSlice& Slice) -> void
+			{
+				auto& Order = Gather.Order;
+				if (Phase == EPurgePhase::Finish)
+				{
+					if (!Finish(Slice)) return;
+					Index = Order.size();
+					Phase = EPurgePhase::Detach;
+				}
+				// Free every slot before the first destructor, then destroy children first.
+				if (Phase == EPurgePhase::Detach)
+				{
+					while (Index)
+					{
+						if (!Slice.Take()) return;
+						if (GDObjectArray.TryDetachForPurge(Order[Index - 1])) --Index;
+					}
+					Phase = EPurgePhase::Delete;
+				}
+				while (!Order.empty())
+				{
+					if (!Slice.Take()) return;
+					FDObjectArray::DestroyDetachedObject(Order.back());
+					Order.pop_back();
+				}
+				Phase = EPurgePhase::Idle;
+			}
+
+		private:
+			auto Retire(FPurgeSlice& Slice, std::optional<double> Budget) -> bool
+			{
+				// Cache only adjacent parent/child lookups within this slice.
+				DPackage* Package = nullptr;
+				DObject* Previous = nullptr;
+				while (Index < Gather.Order.size())
+				{
+					if (!Slice.Take(Budget)) return false;
+					auto* Object = Gather.Order[Index++];
+					auto& Item = GDObjectArray.GetSlotChecked(Object);
+					const auto Flags = Item.GetFlags();
+					if (EnumHasAnyFlags(Flags, EObjectInternalFlags::Garbage))
+					{
+						Previous = nullptr;
+						continue;
+					}
+					if (!Previous || Object->GetOuter() != Previous) Package = Object->GetPackage();
+					if (Package && Package != Object)
+						Package->RetireDiskExport(Item);
+					if (!Object->IsTemplateObject()) GDObjectArray.CommitGarbage(Item, Flags);
+					Previous = Object;
+				}
+				return true;
+			}
+
+			auto Finish(FPurgeSlice& Slice) -> bool
+			{
+				// A limited slice retries only objects already blocked on entry.
+				size_t Retries = Waiting.size();
+				while (Index)
+				{
+					if (!Slice.Take()) return false;
+					auto* Object = Gather.Order[--Index];
+					if (!Private::TryFinishObjectDestroy(Object)) Waiting.push_back(Object);
+				}
+				while (!Waiting.empty())
+				{
+					if (!Retries)
+					{
+						if (Slice.Limit) return false;
+						std::this_thread::yield();
+						Retries = Waiting.size();
+					}
+					if (!Slice.Take()) return false;
+					--Retries;
+					auto* Object = Waiting.front();
+					Waiting.pop_front();
+					if (!Private::TryFinishObjectDestroy(Object)) Waiting.push_back(Object);
+				}
+				return true;
+			}
+		};
+	}
+
+	namespace
+	{
+		Private::FObjectPurge GPurge;
+
+		auto PurgeGarbage(std::optional<double> Limit, EPurgeTarget Target = EPurgeTarget::Destroy) -> void
 		{
 			if (GPurge.Phase == EPurgePhase::Idle) return;
-			const double Start = FTime::Seconds();
-			GPurge.Advance(bUseTimeLimit, TimeLimit, Start, UnhashOnly);
-			GCycle.Purge.Record(Start);
+			FPurgeSlice Slice{Limit};
+			if (GPurge.IsUnhashPending()) GPurge.Unhash(Slice);
+			if (Target == EPurgeTarget::Destroy && !GPurge.IsUnhashPending()) GPurge.Destroy(Slice);
+			GCycle.Purge.Record(Slice.Start);
 			if (GPurge.Phase != EPurgePhase::Idle) return;
 			DURIN_INFO_CATEGORY(
 				"GC",
@@ -896,10 +1054,16 @@ namespace Durin
 		return std::exchange(GConfiguredOptions, Options);
 	}
 
+	auto Private::IsObjectRetirementPending() -> bool
+	{
+		CheckObjectThread();
+		return GPurge.Phase == EPurgePhase::Gather;
+	}
+
 	auto IsIncrementalUnhashPending() -> bool
 	{
 		CheckObjectThread();
-		return GPurge.Phase >= EPurgePhase::Gather && GPurge.Phase <= EPurgePhase::Begin;
+		return GPurge.IsUnhashPending();
 	}
 
 	auto UnhashUnreachableObjects(bool bUseTimeLimit, double TimeLimit) -> bool
@@ -907,7 +1071,7 @@ namespace Durin
 		if (!IsIncrementalUnhashPending()) return false;
 		if (GDObjectArray.IsReconstructingObjects()) return true;
 		const FGarbageCollectionScope CollectionScope;
-		PurgeGarbage(bUseTimeLimit, TimeLimit, true);
+		PurgeGarbage(bUseTimeLimit ? std::optional(TimeLimit) : std::nullopt, EPurgeTarget::Unhash);
 		return IsIncrementalUnhashPending();
 	}
 
@@ -922,7 +1086,7 @@ namespace Durin
 		CheckObjectThread();
 		if (GDObjectArray.IsReconstructingObjects()) return;
 		const FGarbageCollectionScope CollectionScope;
-		PurgeGarbage(bUseTimeLimit, TimeLimit);
+		PurgeGarbage(bUseTimeLimit ? std::optional(TimeLimit) : std::nullopt);
 	}
 
 	auto TryCollectGarbage(EObjectFlags KeepFlags, bool bPerformFullPurge) -> bool
@@ -938,8 +1102,12 @@ namespace Durin
 		const std::function<void()>& PostReachability) -> void
 	{
 		const double Limit = Mode == ECollectionMode::Configured ? GCycle.Options.ReachabilityTimeLimit : 0.0;
+		const FMarkSlice Slice{Start, Limit};
+		if (!Slice.Resuming && Slice.IsIncremental())
+			Private::GIsIncrementalReachabilityPending.store(true, std::memory_order_relaxed);
+
 		auto& Marker = *GMarker;
-		const bool Complete = Marker.Drain(Start, Limit);
+		const bool Complete = Marker.Drain(Slice);
 		GCycle.Mark.Record(Start);
 		if (!Complete) return;
 
@@ -947,13 +1115,13 @@ namespace Durin
 		GLastGarbageCollectionStats = {
 			.CollectionSerial = GLastGarbageCollectionStats.CollectionSerial + 1,
 			.CollectionFrame = GFrameCounter};
-		if (!Marker.ChangedOwners.empty()) OnObjectReferencesEliminated().Broadcast(Marker.ChangedOwners);
+		Marker.NotifyChanges();
 		GMarker.reset();
 		if (PostReachability) PostReachability();
 		GPurge.Start();
 		const bool bPerformFullPurge = Mode == ECollectionMode::FullPurge;
 		if (bPerformFullPurge || !GCycle.CanDeferGather())
-			PurgeGarbage(!bPerformFullPurge, DefaultPurgeTimeLimit);
+			PurgeGarbage(bPerformFullPurge ? std::nullopt : std::optional(DefaultPurgeTimeLimit));
 		GLastGarbageCollectionStats.CollectionTime = FTime::Seconds();
 		GLastGarbageCollectionStats.ObjectCountAfterCollection = GDObjectArray.GetNum();
 	}
@@ -987,7 +1155,7 @@ namespace Durin
 		FinalizeIncrementalReachabilityAnalysis();
 		const FGarbageCollectionScope CollectionScope;
 		if (!GCollectionRequest.value_or(false) || bPerformFullPurge) GCollectionRequest.reset();
-		PurgeGarbage(false, 0.0);
+		PurgeGarbage(std::nullopt);
 		const double Start = FTime::Seconds();
 		GCycle = {GConfiguredOptions, GDObjectArray.GetNum(), GetGarbageObjectCount()};
 		auto& Marker = GMarker.emplace();

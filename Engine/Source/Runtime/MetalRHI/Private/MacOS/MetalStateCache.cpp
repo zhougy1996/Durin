@@ -2,7 +2,6 @@
 #include "Backend/RHIShaderBufferBinding.h"
 #include "Containers/InlineAllocator.h"
 #include "MetalSampler.h"
-#include "MetalSubmission.h"
 #include "MetalTexture.h"
 
 namespace Durin
@@ -81,7 +80,7 @@ namespace Durin
 	}
 
 	auto FMetalStateCache::TrySetShaderParameters(FRHIShader& Shader, std::span<const FRHIShaderParameterResource> Parameters,
-		FMetalSubmissionOwners& Owners) -> bool
+		std::vector<std::shared_ptr<FMetalUniformAllocation>>& Uniforms) -> bool
 	{
 		const bool bGraphics = Encoder.GetRender() != nullptr;
 		const auto Frequency = Shader.GetFrequency();
@@ -107,7 +106,7 @@ namespace Durin
 			if (!Slot.Owner) --Bindings.Missing;
 			Slot.Owner = Update.Resource;
 			Slot.Value = Update.Value;
-			if (Update.Uniform) Owners.Uniforms.push_back(std::move(Update.Uniform));
+			if (Update.Uniform) Uniforms.push_back(std::move(Update.Uniform));
 		}
 		return true;
 	}

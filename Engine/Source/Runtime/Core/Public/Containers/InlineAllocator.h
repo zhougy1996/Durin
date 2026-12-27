@@ -106,6 +106,11 @@ namespace Durin
 			std::construct_at(Storage.Data() + Count, std::move_if_noexcept(Value));
 			++Count;
 		}
+		auto Pop() -> void
+		{
+			assert(Count);
+			std::destroy_at(Storage.Data() + --Count);
+		}
 		auto View() & -> std::span<T> { return {Storage.Data(), Count}; }
 		auto View() const & -> std::span<const T> { return {Storage.Data(), Count}; }
 		auto View() const && -> std::span<const T> = delete;

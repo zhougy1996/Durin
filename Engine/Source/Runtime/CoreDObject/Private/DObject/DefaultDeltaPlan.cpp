@@ -1,11 +1,10 @@
 #include "DObject/DefaultDeltaPlan.h"
+#include "DefaultDeltaFields.h"
 #include "DObject/OverridableManager.h"
 
 #include "DObject/Class.h"
-#include "DObject/DObjectArray.h"
 #include "DObject/DurinPropertyTypes.h"
 #include "DObject/Object.h"
-#include "DObject/Package.h"
 #include "DObject/ObjectPtr.h"
 
 namespace Durin
@@ -14,37 +13,131 @@ namespace Durin
 	{
 		using ETypeKind = FArchiveLogicalTypeDescriptor::EKind;
 
+		struct FLogicalField;
+
+		struct FLogicalValue
+		{
+			FLogicalValue() = default;
+			FLogicalValue(FLogicalValue&&) noexcept = default;
+			auto operator=(FLogicalValue&&) noexcept -> FLogicalValue& = default;
+
+			FArchiveLogicalTypeDescriptor LogicalType;
+			int64 SignedValue = 0;
+			uint64 UnsignedValue = 0;
+			uint64 FloatingBits = 0;
+			std::string TextValue;
+			FGuid GuidValue;
+			FByteBuffer ByteValue;
+			FByteBuffer CanonicalMapKeyToken;
+			DObject* ObjectValue = nullptr;
+			const void* SourceValue = nullptr;
+			DStruct* SourceStruct = nullptr;
+			bool bHasAtomicValue = false;
+			bool bRequired = false;
+			bool bHardReference = false;
+			std::vector<FLogicalField> Fields;
+			std::vector<FLogicalValue> Elements;
+		};
+
+		struct FLogicalField
+		{
+			FArchiveFieldDescriptor Descriptor;
+			bool bClassDefault = false;
+			// A struct comparison can reach a child before emission does. Reuse
+			// it only for the same baseline (container elements may switch defaults).
+			EPropertyIdentityResult Identity = EPropertyIdentityResult::Unsupported;
+			const FLogicalValue* ComparedDefault = nullptr;
+			FLogicalValue Value;
+
+			auto Key() const -> Private::FDeltaFieldKey { return Private::FDeltaFieldKey::From(Descriptor); }
+		};
+
+		using Private::FDeltaFieldKey;
+		using Private::DescriptorEquivalent;
+
+		// Parent indices precede their children. Scalar slots need no entries:
+		// their type comes from the container and their extent from its count.
+		struct FDiscoveryManifest
+		{
+			struct FEntry
+			{
+				size_t Parent;
+				size_t Index; // Descriptor index under a struct, element slot otherwise.
+				uint64 Extent = 0;
+				const FLogicalValue* Match = nullptr;
+			};
+			struct FMapKey
+			{
+				size_t Parent;
+				size_t Slot;
+				size_t End;
+			};
+
+			std::deque<FArchiveFieldDescriptor> Fields;
+			std::vector<FEntry> Entries{{0, 0}};
+			std::vector<FMapKey> Keys;
+			FByteBuffer KeyBytes;
+
+			auto Add(size_t Parent, size_t Index) -> size_t
+			{
+				Entries.push_back({Parent, Index});
+				return Entries.size() - 1;
+			}
+
+			auto Matches(const FLogicalValue& Root, uint64 FieldCount, size_t KeyCount) -> bool
+			{
+				if (Fields.size() != FieldCount || Keys.size() != KeyCount) return false;
+				Entries.front().Match = &Root;
+				for (auto& Entry : std::span(Entries).subspan(1))
+				{
+					const auto& Parent = *Entries[Entry.Parent].Match;
+					if (Parent.LogicalType.Kind == ETypeKind::Struct)
+					{
+						const auto& Descriptor = Fields[Entry.Index];
+						const auto It = std::ranges::lower_bound(Parent.Fields,
+							FDeltaFieldKey::From(Descriptor), {}, &FLogicalField::Key);
+						if (It == Parent.Fields.end() || !DescriptorEquivalent(Descriptor, It->Descriptor)) return false;
+						Entry.Match = &It->Value;
+					}
+					else
+					{
+						if (Entry.Index >= Parent.Elements.size()) return false;
+						Entry.Match = &Parent.Elements[Entry.Index];
+					}
+					if (Entry.Match->Elements.size() != Entry.Extent) return false;
+				}
+				size_t Begin = 0;
+				for (const auto& Key : Keys)
+				{
+					const auto& Token = Entries[Key.Parent].Match->Elements[Key.Slot].CanonicalMapKeyToken;
+					if (!std::ranges::equal(Token, FByteView(KeyBytes).subspan(Begin, Key.End - Begin))) return false;
+					Begin = Key.End;
+				}
+				return true;
+			}
+		};
+
+		struct FCaptureTarget
+		{
+			const FArchiveLogicalTypeDescriptor* Type = nullptr;
+			FLogicalValue* Node = nullptr;
+		};
+
 		struct FCaptureState
 		{
+			FCaptureTarget Target;
+			size_t Entry = 0;
+			uint64 Extent = 0;
 			bool bCountSeen = false;
 			uint64 ExpectedCount = 0;
 			uint64 NextImplicitElement = 0;
 		};
 
-		auto FieldLess(const FDefaultDeltaFieldPlan& Left, const FDefaultDeltaFieldPlan& Right) -> bool
-		{
-			return std::pair(
-				Left.Descriptor.DeclaringType.ToString(), Left.Descriptor.Name.ToString())
-				< std::pair(
-					Right.Descriptor.DeclaringType.ToString(), Right.Descriptor.Name.ToString());
-		}
-
-		auto DescriptorEquivalent(
-			const FArchiveFieldDescriptor& Left,
-			const FArchiveFieldDescriptor& Right) -> bool
-		{
-			return Left.DeclaringType == Right.DeclaringType
-				&& Left.Name == Right.Name
-				&& Left.ArrayDimension == Right.ArrayDimension
-				&& Left.PropertyFlags == Right.PropertyFlags
-				&& AreArchiveLogicalTypesEquivalent(Left.LogicalType, Right.LogicalType);
-		}
-
 		class FLogicalValueCaptureArchive final : public FObjectArchive
 		{
 		public:
 			explicit FLogicalValueCaptureArchive(
-				EArchivePurpose Purpose, const FArchiveState& Context = {})
+				EArchivePurpose Purpose, const FArchiveState& Context, FDiscoveryManifest& Manifest)
 				: FObjectArchive({
 					.Direction = EArchiveDirection::Save,
 					.Purpose = Purpose,
@@ -59,41 +152,28 @@ namespace Durin
 					.bFilterEditorOnly = Context.bFilterEditorOnly,
 					.BulkDataPolicy = EArchiveBulkDataPolicy::Skip,
 					.Target = Context.Target})
+				, Discovery(Purpose == EArchivePurpose::Discovery ? &Manifest : nullptr)
 			{
 			}
 
-			std::vector<FDefaultDeltaFieldPlan> RootFields;
+			std::vector<FLogicalField> RootFields;
+			size_t KeyCount = 0;
 
 			auto Finish() -> bool
 			{
-				if (IsError()) return false;
-				for (const auto& [Node, State] : CaptureStates)
-				{
-					if (!Node) continue;
-					if ((Node->LogicalType.Kind == ETypeKind::Array && State.bCountSeen
-							&& Node->Elements.size() != State.ExpectedCount)
-						|| (Node->LogicalType.Kind == ETypeKind::Map && State.bCountSeen
-							&& Node->Elements.size() != State.ExpectedCount * 2)
-						|| (Node->LogicalType.Kind == ETypeKind::FixedArray
-							&& Node->Elements.size() != Node->LogicalType.FixedArrayDimension))
-					{
-						Fail(EArchiveFailureCode::MalformedSerializer,
-							"Logical container capture count does not match its descriptor or authored count.");
-						return false;
-					}
-				}
-				return true;
+				return !IsError() && NodeStack.empty();
 			}
 
 			auto SerializeRawBytes(FMutableByteView Bytes) -> void override
 			{
-				FDefaultDeltaNode* Node = CurrentNode();
-				if (!Node || Node->LogicalType.Kind != ETypeKind::Bytes)
+				auto [Type, Node] = CurrentTarget();
+				if (!Type || Type->Kind != ETypeKind::Bytes)
 				{
 					Fail(EArchiveFailureCode::UnsupportedType,
 						"Raw logical capture is valid only for an authored Bytes field.");
 					return;
 				}
+				if (GetPurpose() != EArchivePurpose::AuthoredPackage) return;
 				Node->ByteValue.insert(Node->ByteValue.end(), Bytes.begin(), Bytes.end());
 				Node->bHasAtomicValue = true;
 			}
@@ -103,8 +183,8 @@ namespace Durin
 				const FArchiveBulkDataParameters& Parameters) -> void override
 			{
 				(void)Parameters;
-				FDefaultDeltaNode* Node = CurrentNode();
-				if (!Node || Node->LogicalType.Kind != ETypeKind::BulkData)
+				auto [Type, Node] = CurrentTarget();
+				if (!Type || Type->Kind != ETypeKind::BulkData)
 				{
 					Fail(EArchiveFailureCode::UnsupportedType,
 						"Bulk data does not match the active logical descriptor.");
@@ -116,6 +196,7 @@ namespace Durin
 						"Bulk data logical identity requires matching logical and stored sizes.");
 					return;
 				}
+				if (GetPurpose() != EArchivePurpose::AuthoredPackage) return;
 				const auto Append = [&Node](const auto& Part) {
 					const auto Bytes = std::as_bytes(std::span{&Part, 1});
 					Node->ByteValue.insert(Node->ByteValue.end(), Bytes.begin(), Bytes.end());
@@ -127,26 +208,28 @@ namespace Durin
 
 			auto SerializeObjectReference(DObject*& Value) -> void override
 			{
-				FDefaultDeltaNode* Node = ResolveAtomicTarget();
-				if (!Node || (Node->LogicalType.Kind != ETypeKind::Object && Node->LogicalType.Kind != ETypeKind::WeakObject))
+				auto [Type, Node] = ResolveAtomicTarget();
+				if (!Type || (Type->Kind != ETypeKind::Object && Type->Kind != ETypeKind::WeakObject))
 				{
 					Fail(EArchiveFailureCode::UnsupportedType,
 						"Object reference does not match the active logical descriptor.");
 					return;
 				}
+				if (!Node) return;
 				Node->ObjectValue = Value;
 				Node->bHasAtomicValue = true;
 			}
 
 			auto SerializeSoftObjectValue(FSoftObjectPath& Value) -> void override
 			{
-				FDefaultDeltaNode* Node = ResolveAtomicTarget();
-				if (!Node || Node->LogicalType.Kind != ETypeKind::SoftObject)
+				auto [Type, Node] = ResolveAtomicTarget();
+				if (!Type || Type->Kind != ETypeKind::SoftObject)
 				{
 					Fail(EArchiveFailureCode::UnsupportedType,
 						"Soft reference does not match the active logical descriptor.");
 					return;
 				}
+				if (GetPurpose() != EArchivePurpose::AuthoredPackage) return;
 				Node->TextValue = Value.IsValid() ? Value.ToString() : std::string{};
 				Node->bHasAtomicValue = true;
 			}
@@ -157,7 +240,7 @@ namespace Durin
 				const void* Container,
 				uint32 ArrayIndex) -> void override
 			{
-				FDefaultDeltaNode* Node = CurrentNode();
+				FLogicalValue* Node = CurrentTarget().Node;
 				if (!Node) return;
 				Node->SourceValue = Property.GetValuePtr(Container, ArrayIndex);
 				Node->SourceStruct = Property.GetKind() == DurinCodeGen::EPropertyGenFlags::Struct
@@ -166,33 +249,31 @@ namespace Durin
 
 			auto OnEnterField(const FArchiveFieldView& View) -> void override
 			{
-				auto Value = std::make_shared<FDefaultDeltaNode>();
-				FDefaultDeltaFieldPlan Field{
-					.Descriptor = View.MakeDescriptor(),
-					.Value = Value};
-				Value->LogicalType = Field.Descriptor.LogicalType;
-				if (FDefaultDeltaNode* Parent = CurrentNode())
+				auto [Type, Parent] = CurrentTarget();
+				if (Type && Type->Kind != ETypeKind::Struct)
 				{
-					if (Parent->LogicalType.Kind != ETypeKind::Struct)
-					{
-						Fail(EArchiveFailureCode::MalformedSerializer,
-							"Nested named fields require an active Struct descriptor.");
-						return;
-					}
-					Parent->Fields.push_back(std::move(Field));
-					NodeStack.push_back(Parent->Fields.back().Value.get());
+					Fail(EArchiveFailureCode::MalformedSerializer,
+						"Nested named fields require an active Struct descriptor.");
+					return;
 				}
-				else
+				if (Discovery)
 				{
-					RootFields.push_back(std::move(Field));
-					NodeStack.push_back(RootFields.back().Value.get());
+					const auto& Field = Discovery->Fields.emplace_back(View.MakeDescriptor());
+					const size_t Entry = Discovery->Add(NodeStack.empty() ? 0 : NodeStack.back().Entry,
+						Discovery->Fields.size() - 1);
+					NodeStack.push_back({{&Field.LogicalType}, Entry});
+					return;
 				}
+				auto& Field = (Parent ? Parent->Fields : RootFields).emplace_back();
+				Field.Descriptor = View.MakeDescriptor();
+				Field.Value.LogicalType = Field.Descriptor.LogicalType;
+				Field.bClassDefault = !Parent && View.Property
+					&& !View.Property->HasAnyPropertyFlags(EPropertyFlags::AlwaysSerialize)
+					&& Cast<DClass>(View.Property->GetOwnerVariant().ToDObject());
+				NodeStack.push_back({{&Field.Value.LogicalType, &Field.Value}});
 			}
 
-			auto OnLeaveField() -> void override
-			{
-				if (!NodeStack.empty()) NodeStack.pop_back();
-			}
+			auto OnLeaveField() -> void override { CloseNode(); }
 
 			auto OnEnterFixedArrayElement(uint64 Index) -> void override
 			{
@@ -216,30 +297,42 @@ namespace Durin
 
 			auto OnCanonicalMapKey(uint64 Index, FByteView Token) -> void override
 			{
-				FDefaultDeltaNode* Node = CurrentNode();
-				if (!Node || Node->LogicalType.Kind != ETypeKind::Map)
+				const auto* Type = CurrentTarget().Type;
+				if (!Type || Type->Kind != ETypeKind::Map)
 				{
 					Fail(EArchiveFailureCode::MalformedSerializer,
 						"Canonical Map key token has no active Map value.");
 					return;
 				}
-				MapKeyTokens[Node][Index].assign(Token.begin(), Token.end());
+				if (Index >= DefaultDeltaMaxFields / 2)
+					return Fail(EArchiveFailureCode::InvalidData, "Logical Map key exceeds the planner bound.");
+				const auto Key = MakeElement(Index * 2);
+				if (!Key.Type) return;
+				if (Discovery)
+				{
+					Discovery->KeyBytes.insert(Discovery->KeyBytes.end(), Token.begin(), Token.end());
+					Discovery->Keys.push_back({NodeStack.back().Entry, Index * 2, Discovery->KeyBytes.size()});
+				}
+				else
+				{
+					++KeyCount;
+					Key.Node->CanonicalMapKeyToken.assign(Token.begin(), Token.end());
+				}
 			}
 
 			auto OnLeavePath() -> void override
 			{
-				if (!NodeStack.empty()) NodeStack.pop_back();
+				CloseNode();
 			}
 
 			auto TryCaptureLogicalPrimitive(
 				EArchiveLogicalPrimitiveKind Kind,
 				const void* Value) -> bool override
 			{
-				FDefaultDeltaNode* Node = CurrentNode();
-				if (!Node) return false;
-				if ((Node->LogicalType.Kind == ETypeKind::Array
-						|| Node->LogicalType.Kind == ETypeKind::Map)
-					&& !CaptureStates[Node].bCountSeen)
+				const auto* Type = CurrentTarget().Type;
+				if (!Type) return false;
+				if ((Type->Kind == ETypeKind::Array || Type->Kind == ETypeKind::Map)
+					&& !NodeStack.back().bCountSeen)
 				{
 					if (Kind != EArchiveLogicalPrimitiveKind::UInt64)
 					{
@@ -247,19 +340,18 @@ namespace Durin
 							"Array and Map capture must begin with an unsigned 64-bit element count.");
 						return true;
 					}
-					auto& State = CaptureStates[Node];
+					auto& State = NodeStack.back();
 					State.bCountSeen = true;
 					State.ExpectedCount = *static_cast<const uint64*>(Value);
 					if (State.ExpectedCount > DefaultDeltaMaxFields)
 						Fail(EArchiveFailureCode::InvalidData, "Logical container exceeds the planner element bound.");
 					return true;
 				}
-				Node = ResolveAtomicTarget();
+				auto* Node = ResolveAtomicTarget().Node;
 				if (!Node) return true;
 				if (Kind == EArchiveLogicalPrimitiveKind::Bool)
 				{
-					Node->BoolValue = *static_cast<const bool*>(Value);
-					Node->UnsignedValue = Node->BoolValue ? 1 : 0;
+					Node->UnsignedValue = *static_cast<const bool*>(Value) ? 1 : 0;
 				}
 				else if (Kind >= EArchiveLogicalPrimitiveKind::Int8
 					&& Kind <= EArchiveLogicalPrimitiveKind::Int64)
@@ -299,107 +391,118 @@ namespace Durin
 				EArchiveLogicalTextKind Kind,
 				std::string_view Value) -> bool override
 			{
-				FDefaultDeltaNode* Node = ResolveAtomicTarget();
-				if (!Node) return CurrentNode() != nullptr;
+				auto [Type, Node] = ResolveAtomicTarget();
+				if (!Type) return !NodeStack.empty();
 				const ETypeKind Expected = Kind == EArchiveLogicalTextKind::String
 					? ETypeKind::String : ETypeKind::Name;
-				if (Node->LogicalType.Kind != Expected)
+				if (Type->Kind != Expected)
 				{
 					Fail(EArchiveFailureCode::UnsupportedType,
 						"Text value does not match the active logical descriptor.");
 					return true;
 				}
+				if (GetPurpose() != EArchivePurpose::AuthoredPackage) return true;
 				Node->TextValue.assign(Value);
 				Node->bHasAtomicValue = true;
 				return true;
 			}
 
 		private:
-			std::vector<FDefaultDeltaNode*> NodeStack;
-			std::unordered_map<FDefaultDeltaNode*, FCaptureState> CaptureStates;
-			std::unordered_map<FDefaultDeltaNode*,
-				std::unordered_map<uint64, FByteBuffer>> MapKeyTokens;
+			// Siblings can relocate when appended. Only the active ancestry is
+			// borrowed, and a child frame closes before its next sibling is added.
+			std::vector<FCaptureState> NodeStack;
+			FDiscoveryManifest* Discovery;
 
-			auto CurrentNode() -> FDefaultDeltaNode*
+			auto CurrentTarget() const -> FCaptureTarget
 			{
-				return NodeStack.empty() ? nullptr : NodeStack.back();
+				return NodeStack.empty() ? FCaptureTarget{} : NodeStack.back().Target;
 			}
 
-			auto MakeElement(FDefaultDeltaNode* Parent, uint64 Slot) -> FDefaultDeltaNode*
+			auto CloseNode() -> void
 			{
-				if (!Parent || Slot >= DefaultDeltaMaxFields)
+				if (NodeStack.empty()) return;
+				const auto State = NodeStack.back();
+				NodeStack.pop_back();
+				if (Discovery && State.Entry) Discovery->Entries[State.Entry].Extent = State.Extent;
+				const auto Kind = State.Target.Type->Kind;
+				if (IsError() || (!State.bCountSeen && Kind != ETypeKind::FixedArray)) return;
+				const uint64 Expected = Kind == ETypeKind::FixedArray ? State.Target.Type->FixedArrayDimension
+					: State.ExpectedCount * (Kind == ETypeKind::Map ? 2 : 1);
+				if (State.Extent != Expected)
+					Fail(EArchiveFailureCode::MalformedSerializer, "Logical container capture count does not match its descriptor or authored count.");
+			}
+
+			auto MakeElement(uint64 Slot) -> FCaptureTarget
+			{
+				if (Slot >= DefaultDeltaMaxFields)
 				{
 					Fail(EArchiveFailureCode::InvalidData, "Logical element slot exceeds the planner bound.");
-					return nullptr;
+					return {};
 				}
-				const FArchiveLogicalTypeDescriptor* ElementType = nullptr;
-				if (Parent->LogicalType.Kind == ETypeKind::Map)
-					ElementType = Slot % 2 == 0 ? Parent->LogicalType.KeyType.get() : Parent->LogicalType.ValueType.get();
-				else ElementType = Parent->LogicalType.ElementType.get();
-				if (!ElementType)
+				auto& State = NodeStack.back();
+				const auto& Type = *State.Target.Type;
+				const bool bMap = Type.Kind == ETypeKind::Map;
+				if (bMap ? (!Type.KeyType || !Type.ValueType) : !Type.ElementType)
 				{
 					Fail(EArchiveFailureCode::MalformedSerializer, "Logical container child type is missing.");
-					return nullptr;
+					return {};
 				}
-				while (Parent->Elements.size() <= Slot)
+				const auto ChildType = [&](uint64 Index) {
+					return (bMap ? (Index % 2 == 0 ? Type.KeyType : Type.ValueType) : Type.ElementType).get();
+				};
+				State.Extent = std::max(State.Extent, Slot + 1);
+				if (Discovery) return {ChildType(Slot)};
+				auto& Elements = State.Target.Node->Elements;
+				while (Elements.size() <= Slot)
 				{
-					auto Element = std::make_shared<FDefaultDeltaNode>();
-					Element->LogicalType = Parent->LogicalType.Kind == ETypeKind::Map
-						? ((Parent->Elements.size() % 2 == 0)
-							? *Parent->LogicalType.KeyType : *Parent->LogicalType.ValueType)
-						: *Parent->LogicalType.ElementType;
-					Parent->Elements.push_back(std::move(Element));
+					const auto* Child = ChildType(Elements.size());
+					Elements.emplace_back().LogicalType = *Child;
 				}
-				return Parent->Elements[Slot].get();
+				return {&Elements[Slot].LogicalType, &Elements[Slot]};
 			}
 
-			auto ResolveAtomicTarget() -> FDefaultDeltaNode*
+			auto ResolveAtomicTarget() -> FCaptureTarget
 			{
-				FDefaultDeltaNode* Node = CurrentNode();
-				if (!Node) return nullptr;
-				if (Node->LogicalType.Kind == ETypeKind::Array
-					|| Node->LogicalType.Kind == ETypeKind::FixedArray
-					|| Node->LogicalType.Kind == ETypeKind::Map)
-				{
-					auto& State = CaptureStates[Node];
-					return MakeElement(Node, State.NextImplicitElement++);
-				}
-				return Node;
+				const auto Target = CurrentTarget();
+				if (Target.Type && (Target.Type->Kind == ETypeKind::Array
+					|| Target.Type->Kind == ETypeKind::FixedArray || Target.Type->Kind == ETypeKind::Map))
+					return MakeElement(NodeStack.back().NextImplicitElement++);
+				return Target;
 			}
 
 			auto PushContainerElement(uint64 Index, bool bMapValue) -> void
 			{
-				FDefaultDeltaNode* Parent = CurrentNode();
+				const auto* Parent = CurrentTarget().Type;
 				if (!Parent)
 				{
 					Fail(EArchiveFailureCode::MalformedSerializer, "Container path has no active value.");
 					return;
 				}
 				uint64 Slot = Index;
-				if (Parent->LogicalType.Kind == ETypeKind::Map) Slot = Index * 2 + (bMapValue ? 1 : 0);
-				else if (bMapValue || (Parent->LogicalType.Kind != ETypeKind::Array
-					&& Parent->LogicalType.Kind != ETypeKind::FixedArray))
+				if (Parent->Kind == ETypeKind::Map)
+				{
+					if (Index >= DefaultDeltaMaxFields / 2)
+						return Fail(EArchiveFailureCode::InvalidData, "Logical Map index exceeds the planner bound.");
+					Slot = Index * 2 + (bMapValue ? 1 : 0);
+				}
+				else if (bMapValue || (Parent->Kind != ETypeKind::Array
+					&& Parent->Kind != ETypeKind::FixedArray))
 				{
 					Fail(EArchiveFailureCode::MalformedSerializer, "Container path kind mismatches its descriptor.");
 					return;
 				}
-				if (FDefaultDeltaNode* Element = MakeElement(Parent, Slot))
-				{
-					if (Parent->LogicalType.Kind == ETypeKind::Map)
-					{
-						const auto ParentIt = MapKeyTokens.find(Parent);
-						if (ParentIt != MapKeyTokens.end())
-						{
-							const auto TokenIt = ParentIt->second.find(Index);
-							if (TokenIt != ParentIt->second.end()) Element->CanonicalMapKeyToken = TokenIt->second;
-						}
-					}
-					NodeStack.push_back(Element);
-				}
+				const auto Element = MakeElement(Slot);
+				if (!Element.Type) return;
+				const auto Kind = Element.Type->Kind;
+				size_t Entry = 0;
+				if (Discovery && (Kind == ETypeKind::Struct || Kind == ETypeKind::Array
+					|| Kind == ETypeKind::Map || Kind == ETypeKind::FixedArray))
+					Entry = Discovery->Add(NodeStack.back().Entry, Slot);
+				NodeStack.push_back({Element, Entry});
 			}
 		};
 
-		auto SortCapturedNode(FDefaultDeltaNode& Node, FDefaultDeltaDiagnostic& Diagnostic,
+		auto SortCapturedNode(FLogicalValue& Node, FDefaultDeltaDiagnostic& Diagnostic,
 			std::string_view Path, uint64& FieldCount, uint32 Depth) -> bool
 		{
 			if (Depth > DefaultDeltaMaxDepth)
@@ -410,18 +513,18 @@ namespace Durin
 				Diagnostic.ApplicableLimit = DefaultDeltaMaxDepth;
 				return false;
 			}
-			std::ranges::sort(Node.Fields, FieldLess);
+			Node.bHardReference = Node.LogicalType.Kind == ETypeKind::Object || Node.LogicalType.Kind == ETypeKind::WeakObject;
+			std::ranges::sort(Node.Fields, {}, &FLogicalField::Key);
 			for (size_t Index = 1; Index < Node.Fields.size(); ++Index)
 			{
-				if (Node.Fields[Index - 1].Descriptor.DeclaringType == Node.Fields[Index].Descriptor.DeclaringType
-					&& Node.Fields[Index - 1].Descriptor.Name == Node.Fields[Index].Descriptor.Name)
+				if (Node.Fields[Index - 1].Key() == Node.Fields[Index].Key())
 				{
 					Diagnostic.Reason = EDefaultDeltaFailureReason::DuplicateField;
 					Diagnostic.LogicalPath.assign(Path);
 					return false;
 				}
 			}
-			for (FDefaultDeltaFieldPlan& Field : Node.Fields)
+			for (FLogicalField& Field : Node.Fields)
 			{
 				if (++FieldCount > DefaultDeltaMaxFields)
 				{
@@ -440,92 +543,111 @@ namespace Durin
 					Diagnostic.ApplicableLimit = DefaultDeltaMaxPathLength;
 					return false;
 				}
-				if (Field.Value && !SortCapturedNode(*Field.Value, Diagnostic, ChildPath, FieldCount, Depth + 1)) return false;
+				if (!SortCapturedNode(Field.Value, Diagnostic, ChildPath, FieldCount, Depth + 1)) return false;
+				Node.bRequired |= Field.Value.bRequired || EnumHasAnyFlags(Field.Descriptor.PropertyFlags, EPropertyFlags::AlwaysSerialize);
+				Node.bHardReference |= Field.Value.bHardReference;
 			}
-			for (const auto& Element : Node.Elements)
-				if (Element && !SortCapturedNode(*Element, Diagnostic, Path, FieldCount, Depth + 1)) return false;
+			for (auto& Element : Node.Elements)
+			{
+				if (!SortCapturedNode(Element, Diagnostic, Path, FieldCount, Depth + 1)) return false;
+				Node.bRequired |= Element.bRequired;
+				Node.bHardReference |= Element.bHardReference;
+			}
 			return true;
 		}
 
-		auto CaptureObject(DObject* Object, EArchivePurpose Purpose,
-			std::vector<FDefaultDeltaFieldPlan>& OutFields, FDefaultDeltaDiagnostic& Diagnostic,
-			const FArchiveState& Context = {}) -> bool
+		enum class ECaptureRoot { Object, TypeDefault };
+
+		auto CaptureWithDiscovery(ECaptureRoot Kind, std::string_view Path, const FArchiveState& Context,
+			FDefaultDeltaDiagnostic& Diagnostic, std::vector<FLogicalField>& Values, auto Serialize) -> bool
 		{
-			FLogicalValueCaptureArchive Archive(Purpose, Context);
-			{
-				auto Scope = Archive.EnterObject(*Object);
-				if (Context.bCooking) Object->SerializeCooked(Archive);
-				else Object->Serialize(Archive);
-			}
-			if (!Archive.Finish())
-			{
+			FDiscoveryManifest Manifest;
+			auto Run = [&](FLogicalValueCaptureArchive& Archive) {
+				Serialize(Archive);
+				if (Archive.Finish()) return true;
 				Diagnostic.Reason = EDefaultDeltaFailureReason::ArchiveFailure;
-				if (const FArchiveFailure* Failure = Archive.GetFailure())
+				if (const auto* Failure = Archive.GetFailure())
 				{
 					Diagnostic.ArchiveReason = Failure->Code;
 					Diagnostic.LogicalPath = Failure->Path;
 				}
 				return false;
+			};
+			{
+				FLogicalValueCaptureArchive Discovery(EArchivePurpose::Discovery, Context, Manifest);
+				if (!Run(Discovery)) return false;
 			}
-			OutFields = std::move(Archive.RootFields);
+
+			// TypeDefault wraps a single reflected value. Its synthetic field
+			// participates in matching but not the struct's planner limits.
+			const bool bWrapped = Kind == ECaptureRoot::TypeDefault;
+			const uint64 Discovered = Manifest.Fields.size();
+			if (Discovered > DefaultDeltaMaxFields + bWrapped)
+			{
+				Diagnostic.Reason = EDefaultDeltaFailureReason::FieldLimit;
+				Diagnostic.LogicalPath = Path;
+				Diagnostic.ObservedValue = Discovered - bWrapped;
+				Diagnostic.ApplicableLimit = DefaultDeltaMaxFields;
+				return false;
+			}
+			const auto Purpose = !bWrapped && Context.bCooking
+				? EArchivePurpose::CookedPackage : EArchivePurpose::AuthoredPackage;
+			FLogicalValueCaptureArchive Capture(Purpose, Context, Manifest);
+			if (!Run(Capture)) return false;
+			if (bWrapped && Capture.RootFields.size() != 1)
+			{
+				Diagnostic.Reason = EDefaultDeltaFailureReason::ArchiveFailure;
+				return false;
+			}
+			FLogicalValue Root;
+			Root.LogicalType.Kind = ETypeKind::Struct;
+			Root.Fields = std::move(Capture.RootFields);
 			uint64 FieldCount = 0;
-			FDefaultDeltaNode Root;
-			Root.LogicalType = FArchiveLogicalTypeDescriptor::Struct(Object->GetClass()->GetQualifiedName());
-			Root.Fields = std::move(OutFields);
-			if (!SortCapturedNode(Root, Diagnostic, Object->GetName(), FieldCount, 0)) return false;
-			OutFields = std::move(Root.Fields);
+			if (!SortCapturedNode(bWrapped ? Root.Fields.front().Value : Root, Diagnostic, Path, FieldCount, 0))
+				return false;
+			if (!Manifest.Matches(Root, FieldCount + bWrapped, Capture.KeyCount))
+			{
+				Diagnostic.Reason = EDefaultDeltaFailureReason::ManifestMismatch;
+				Diagnostic.LogicalPath = Path;
+				return false;
+			}
+			Values = std::move(Root.Fields);
 			return true;
 		}
 
-		auto ManifestEquivalent(const FDefaultDeltaNode& Left, const FDefaultDeltaNode& Right) -> bool;
+		auto CaptureChecked(DObject* Object, std::vector<FLogicalField>& Values,
+			FDefaultDeltaDiagnostic& Diagnostic, const FArchiveState& Context,
+			FAuthoredOverrideValidationWork* Work = nullptr) -> bool
+		{
+			auto Serialize = [&](FObjectArchive& Archive) {
+				if (Work && !Archive.IsDiscovering()) ++Work->FullCaptures;
+				auto Scope = Archive.EnterObject(*Object);
+				if (Context.bCooking) Object->SerializeCooked(Archive);
+				else Object->Serialize(Archive);
+			};
+			return CaptureWithDiscovery(ECaptureRoot::Object, Object->GetName(), Context, Diagnostic, Values, Serialize);
+		}
+
+		auto ManifestEquivalent(const FLogicalValue& Left, const FLogicalValue& Right) -> bool;
 
 		auto FieldsManifestEquivalent(
-			const std::vector<FDefaultDeltaFieldPlan>& Left,
-			const std::vector<FDefaultDeltaFieldPlan>& Right) -> bool
+			const std::vector<FLogicalField>& Left,
+			const std::vector<FLogicalField>& Right) -> bool
 		{
 			if (Left.size() != Right.size()) return false;
 			for (size_t Index = 0; Index < Left.size(); ++Index)
 			{
 				if (!DescriptorEquivalent(Left[Index].Descriptor, Right[Index].Descriptor)
-					|| !Left[Index].Value || !Right[Index].Value
-					|| !ManifestEquivalent(*Left[Index].Value, *Right[Index].Value)) return false;
+					|| !ManifestEquivalent(Left[Index].Value, Right[Index].Value)) return false;
 			}
 			return true;
 		}
 
-		auto ManifestEquivalent(const FDefaultDeltaNode& Left, const FDefaultDeltaNode& Right) -> bool
+		auto ManifestEquivalent(const FLogicalValue& Left, const FLogicalValue& Right) -> bool
 		{
 			if (!AreArchiveLogicalTypesEquivalent(Left.LogicalType, Right.LogicalType)) return false;
 			if (Left.LogicalType.Kind == ETypeKind::Struct)
 				return FieldsManifestEquivalent(Left.Fields, Right.Fields);
-			return true;
-		}
-
-		auto CaptureShapeEquivalent(const FDefaultDeltaNode& Left, const FDefaultDeltaNode& Right) -> bool
-		{
-			if (!AreArchiveLogicalTypesEquivalent(Left.LogicalType, Right.LogicalType)
-				|| Left.CanonicalMapKeyToken != Right.CanonicalMapKeyToken
-				|| Left.Fields.size() != Right.Fields.size()
-				|| Left.Elements.size() != Right.Elements.size()) return false;
-			for (size_t Index = 0; Index < Left.Fields.size(); ++Index)
-				if (!DescriptorEquivalent(Left.Fields[Index].Descriptor, Right.Fields[Index].Descriptor)
-					|| !Left.Fields[Index].Value || !Right.Fields[Index].Value
-					|| !CaptureShapeEquivalent(*Left.Fields[Index].Value, *Right.Fields[Index].Value)) return false;
-			for (size_t Index = 0; Index < Left.Elements.size(); ++Index)
-				if (!Left.Elements[Index] || !Right.Elements[Index]
-					|| !CaptureShapeEquivalent(*Left.Elements[Index], *Right.Elements[Index])) return false;
-			return true;
-		}
-
-		auto FieldsCaptureShapeEquivalent(
-			const std::vector<FDefaultDeltaFieldPlan>& Left,
-			const std::vector<FDefaultDeltaFieldPlan>& Right) -> bool
-		{
-			if (Left.size() != Right.size()) return false;
-			for (size_t Index = 0; Index < Left.size(); ++Index)
-				if (!DescriptorEquivalent(Left[Index].Descriptor, Right[Index].Descriptor)
-					|| !Left[Index].Value || !Right[Index].Value
-					|| !CaptureShapeEquivalent(*Left[Index].Value, *Right[Index].Value)) return false;
 			return true;
 		}
 
@@ -571,26 +693,24 @@ namespace Durin
 			return true;
 		}
 
-		auto FindPathField(const std::vector<FDefaultDeltaFieldPlan>& Fields,
-			const FAuthoredOverridePathToken& Token) -> const FDefaultDeltaFieldPlan*
+		auto FindPathField(const std::vector<FLogicalField>& Fields,
+			const FAuthoredOverridePathToken& Token) -> const FLogicalField*
 		{
-			const auto It = std::ranges::find_if(Fields, [&](const FDefaultDeltaFieldPlan& Field) {
-				return Field.Descriptor.DeclaringType == Token.DeclaringType
-					&& Field.Descriptor.Name == Token.FieldName;
-			});
-			return It == Fields.end() ? nullptr : &*It;
+			const FDeltaFieldKey Key{Token.DeclaringType, Token.FieldName};
+			const auto It = std::ranges::lower_bound(Fields, Key, {}, &FLogicalField::Key);
+			return It != Fields.end() && It->Key() == Key ? &*It : nullptr;
 		}
 
-		auto ValidatePathAgainstFields(const std::vector<FDefaultDeltaFieldPlan>& Fields,
+		auto ValidatePathAgainstFields(const std::vector<FLogicalField>& Fields,
 			const FAuthoredOverridePath& Path, FAuthoredOverrideDiagnostic& Diagnostic) -> bool
 		{
-			const FDefaultDeltaFieldPlan* Field = FindPathField(Fields, Path.front());
-			if (!Field || !Field->Value)
+			const FLogicalField* Field = FindPathField(Fields, Path.front());
+			if (!Field)
 			{
 				Diagnostic.Reason = EAuthoredOverrideFailureReason::FieldNotFound;
 				return false;
 			}
-			const FDefaultDeltaNode* Node = Field->Value.get();
+			const FLogicalValue* Node = &Field->Value;
 			for (size_t Index = 1; Index < Path.size(); ++Index)
 			{
 				const auto& Token = Path[Index];
@@ -603,12 +723,12 @@ namespace Durin
 						return false;
 					}
 					Field = FindPathField(Node->Fields, Token);
-					if (!Field || !Field->Value)
+					if (!Field)
 					{
 						Diagnostic.Reason = EAuthoredOverrideFailureReason::FieldNotFound;
 						return false;
 					}
-					Node = Field->Value.get();
+					Node = &Field->Value;
 					break;
 				case EAuthoredOverridePathTokenKind::FixedArrayElement:
 				case EAuthoredOverridePathTokenKind::ArrayElement:
@@ -620,12 +740,12 @@ namespace Durin
 						Diagnostic.Reason = EAuthoredOverrideFailureReason::TypeMismatch;
 						return false;
 					}
-					if (Token.Index >= Node->Elements.size() || !Node->Elements[Token.Index])
+					if (Token.Index >= Node->Elements.size())
 					{
 						Diagnostic.Reason = EAuthoredOverrideFailureReason::IndexOutOfRange;
 						return false;
 					}
-					Node = Node->Elements[Token.Index].get();
+					Node = &Node->Elements[Token.Index];
 					break;
 				case EAuthoredOverridePathTokenKind::MapValue:
 					if (Node->LogicalType.Kind != ETypeKind::Map)
@@ -635,24 +755,23 @@ namespace Durin
 					}
 					{
 						const auto It = std::ranges::find_if(Node->Elements, [&](const auto& Element) {
-							return Element && Element->CanonicalMapKeyToken == Token.MapKeyToken;
+							return Element.CanonicalMapKeyToken == Token.MapKeyToken;
 						});
 						if (It == Node->Elements.end())
 						{
 							const bool bAnyToken = std::ranges::any_of(Node->Elements,
-								[](const auto& Element) { return Element && !Element->CanonicalMapKeyToken.empty(); });
+								[](const auto& Element) { return !Element.CanonicalMapKeyToken.empty(); });
 							Diagnostic.Reason = bAnyToken ? EAuthoredOverrideFailureReason::MapKeyNotFound
 								: EAuthoredOverrideFailureReason::MapKeyUnavailable;
 							return false;
 						}
 						const size_t KeyIndex = static_cast<size_t>(std::distance(Node->Elements.begin(), It));
-						if ((KeyIndex % 2) != 0 || KeyIndex + 1 >= Node->Elements.size()
-							|| !Node->Elements[KeyIndex + 1])
+						if ((KeyIndex % 2) != 0 || KeyIndex + 1 >= Node->Elements.size())
 						{
 							Diagnostic.Reason = EAuthoredOverrideFailureReason::SchemaMismatch;
 							return false;
 						}
-						Node = Node->Elements[KeyIndex + 1].get();
+						Node = &Node->Elements[KeyIndex + 1];
 					}
 					break;
 				}
@@ -662,18 +781,17 @@ namespace Durin
 
 		struct FPlannerContext
 		{
-			FDefaultDeltaPlan& Plan;
 			FDefaultDeltaDiagnostic& Diagnostic;
 			const FDefaultObjectGraphMap* Graph = nullptr;
-			DObject* ScopeObject = nullptr;
 			std::span<const FAuthoredOverrideEntry> LedgerEntries;
-			std::unordered_map<DStruct*, std::shared_ptr<FDefaultDeltaNode>> TypeDefaults;
+			std::unordered_map<DStruct*, FLogicalValue> TypeDefaults;
 			FArchiveState ArchiveContext;
+			FAuthoredOverridePath Path;
 		};
 
 		// A descendant mark requires this field to be emitted, but does not replace it.
 		auto FindAuthoredIntent(std::span<const FAuthoredOverrideEntry> Entries,
-			const FAuthoredOverridePath& Path) -> std::optional<EDefaultDeltaProvenance>
+			const FAuthoredOverridePath& Path) -> std::optional<EDefaultDeltaDisposition>
 		{
 			const auto It = std::lower_bound(Entries.begin(), Entries.end(), Path,
 				[](const auto& Entry, const auto& Candidate) {
@@ -681,10 +799,10 @@ namespace Durin
 				});
 			if (It == Entries.end() || !IsAuthoredOverridePathPrefix(Path, It->Path)) return {};
 			return It->Path.size() == Path.size()
-				? EDefaultDeltaProvenance::Forced : EDefaultDeltaProvenance::Explicit;
+				? EDefaultDeltaDisposition::Forced : EDefaultDeltaDisposition::Explicit;
 		}
 
-		auto AppendContainerPath(const FDefaultDeltaNode& Parent, size_t ElementIndex,
+		auto AppendContainerPath(const FLogicalValue& Parent, size_t ElementIndex,
 			FAuthoredOverridePath& Path) -> bool
 		{
 			if (Parent.LogicalType.Kind == ETypeKind::FixedArray)
@@ -695,19 +813,31 @@ namespace Durin
 			{
 				if (ElementIndex % 2 == 0) return false;
 				const auto& Key = Parent.Elements[ElementIndex - 1];
-				if (!Key || Key->CanonicalMapKeyToken.empty()) return false;
-				Path.push_back(FAuthoredOverridePathToken::MapValue(Key->CanonicalMapKeyToken));
+				if (Key.CanonicalMapKeyToken.empty()) return false;
+				Path.push_back(FAuthoredOverridePathToken::MapValue(Key.CanonicalMapKeyToken));
 			}
 			else return false;
 			return true;
 		}
 
-		auto CompareNodes(const FDefaultDeltaNode& Left, const FDefaultDeltaNode& Right,
-			FPlannerContext& Context, uint32 Depth) -> EPropertyIdentityResult
+		auto CompareNodes(FLogicalValue& Left, const FLogicalValue& Right,
+			FPlannerContext& Context) -> EPropertyIdentityResult;
+
+		auto CompareField(FLogicalField& Field, const FLogicalValue& Default, FPlannerContext& Context)
+			-> EPropertyIdentityResult
 		{
-			++Context.Plan.ComparisonCount;
-			Context.Plan.MaximumDepth = std::max(Context.Plan.MaximumDepth, Depth);
-			if (Depth > DefaultDeltaMaxDepth || !AreArchiveLogicalTypesEquivalent(Left.LogicalType, Right.LogicalType))
+			if (Field.ComparedDefault != &Default)
+			{
+				Field.Identity = CompareNodes(Field.Value, Default, Context);
+				Field.ComparedDefault = &Default;
+			}
+			return Field.Identity;
+		}
+
+		auto CompareNodes(FLogicalValue& Left, const FLogicalValue& Right,
+			FPlannerContext& Context) -> EPropertyIdentityResult
+		{
+			if (!AreArchiveLogicalTypesEquivalent(Left.LogicalType, Right.LogicalType))
 				return EPropertyIdentityResult::Unsupported;
 			switch (Left.LogicalType.Kind)
 			{
@@ -753,10 +883,12 @@ namespace Durin
 					return Left.SourceStruct->GetOps().Identical(Left.SourceValue, Right.SourceValue)
 						? EPropertyIdentityResult::Identical : EPropertyIdentityResult::Different;
 				}
-				if (!FieldsManifestEquivalent(Left.Fields, Right.Fields)) return EPropertyIdentityResult::Unsupported;
+				if (Left.Fields.size() != Right.Fields.size()) return EPropertyIdentityResult::Unsupported;
 				for (size_t Index = 0; Index < Left.Fields.size(); ++Index)
 				{
-					const auto Result = CompareNodes(*Left.Fields[Index].Value, *Right.Fields[Index].Value, Context, Depth + 1);
+					if (!DescriptorEquivalent(Left.Fields[Index].Descriptor, Right.Fields[Index].Descriptor))
+						return EPropertyIdentityResult::Unsupported;
+					const auto Result = CompareField(Left.Fields[Index], Right.Fields[Index].Value, Context);
 					if (Result != EPropertyIdentityResult::Identical) return Result;
 				}
 				return EPropertyIdentityResult::Identical;
@@ -766,7 +898,7 @@ namespace Durin
 				if (Left.Elements.size() != Right.Elements.size()) return EPropertyIdentityResult::Different;
 				for (size_t Index = 0; Index < Left.Elements.size(); ++Index)
 				{
-					const auto Result = CompareNodes(*Left.Elements[Index], *Right.Elements[Index], Context, Depth + 1);
+					const auto Result = CompareNodes(Left.Elements[Index], Right.Elements[Index], Context);
 					if (Result != EPropertyIdentityResult::Identical) return Result;
 				}
 				return EPropertyIdentityResult::Identical;
@@ -774,57 +906,19 @@ namespace Durin
 			return EPropertyIdentityResult::Unsupported;
 		}
 
-		auto CloneNode(const FDefaultDeltaNode& Source) -> std::shared_ptr<FDefaultDeltaNode>
-		{
-			auto Result = std::make_shared<FDefaultDeltaNode>(Source);
-			Result->SourceValue = nullptr;
-			Result->SourceStruct = nullptr;
-			Result->Fields.clear();
-			Result->Elements.clear();
-			for (const FDefaultDeltaFieldPlan& Field : Source.Fields)
-			{
-				FDefaultDeltaFieldPlan Copy = Field;
-				Copy.Value = Field.Value ? CloneNode(*Field.Value) : nullptr;
-				Result->Fields.push_back(std::move(Copy));
-			}
-			for (const auto& Element : Source.Elements)
-				Result->Elements.push_back(Element ? CloneNode(*Element) : nullptr);
-			return Result;
-		}
-
-		auto ContainsRequiredField(const FDefaultDeltaNode& Node) -> bool
-		{
-			for (const auto& Field : Node.Fields)
-				if (EnumHasAnyFlags(Field.Descriptor.PropertyFlags, EPropertyFlags::AlwaysSerialize)
-					|| (Field.Value && ContainsRequiredField(*Field.Value))) return true;
-			for (const auto& Element : Node.Elements)
-				if (Element && ContainsRequiredField(*Element)) return true;
-			return false;
-		}
-
 		struct FPlanningBaseline
 		{
 			EDefaultDeltaBaselineKind Kind = EDefaultDeltaBaselineKind::None;
-			const FDefaultDeltaNode* Value = nullptr;
+			const FLogicalValue* Value = nullptr;
 			bool bAllowIndependent = false;
 			bool bTypeRelative = false;
 		};
 
-		auto ContainsHardReference(const FDefaultDeltaNode& Node) -> bool
-		{
-			if (Node.LogicalType.Kind == ETypeKind::Object || Node.LogicalType.Kind == ETypeKind::WeakObject) return true;
-			for (const auto& Field : Node.Fields)
-				if (Field.Value && ContainsHardReference(*Field.Value)) return true;
-			for (const auto& Element : Node.Elements)
-				if (Element && ContainsHardReference(*Element)) return true;
-			return false;
-		}
-
 		auto CaptureTypeDefault(DStruct* Struct, FPlannerContext& Context)
-			-> const FDefaultDeltaNode*
+			-> const FLogicalValue*
 		{
 			if (const auto It = Context.TypeDefaults.find(Struct); It != Context.TypeDefaults.end())
-				return It->second.get();
+				return &It->second;
 			const void* Value = Struct->GetDefaultValue();
 			if (!Value)
 			{
@@ -834,62 +928,33 @@ namespace Durin
 			}
 			FStructProperty Property(FFieldVariant(), FName("TypeDefault"), EObjectFlags::Transient,
 				EPropertyFlags::None, 1, 0, Struct);
-			auto Capture = [&](EArchivePurpose Purpose) -> std::shared_ptr<FDefaultDeltaNode> {
-				FLogicalValueCaptureArchive Archive(Purpose, Context.ArchiveContext);
-				SerializeReflectedPropertyValue(Archive, Property, const_cast<void*>(Value));
-				if (!Archive.Finish() || Archive.RootFields.size() != 1)
-				{
-					Context.Diagnostic.Reason = EDefaultDeltaFailureReason::ArchiveFailure;
-					if (const auto* Failure = Archive.GetFailure())
-					{
-						Context.Diagnostic.ArchiveReason = Failure->Code;
-						Context.Diagnostic.LogicalPath = Failure->Path;
-					}
-					return nullptr;
-				}
-				auto Node = Archive.RootFields.front().Value;
-				uint64 Count = 0;
-				if (!SortCapturedNode(*Node, Context.Diagnostic, Struct->GetQualifiedName().ToString(), Count, 0))
-					return nullptr;
-				return Node;
-			};
-			auto Discovery = Capture(EArchivePurpose::Discovery);
-			auto Captured = Capture(EArchivePurpose::AuthoredPackage);
-			if (!Discovery || !Captured) return nullptr;
-			if (!FieldsCaptureShapeEquivalent(Discovery->Fields, Captured->Fields))
-			{
-				Context.Diagnostic.Reason = EDefaultDeltaFailureReason::ManifestMismatch;
-				return nullptr;
-			}
-			return Context.TypeDefaults.emplace(Struct, std::move(Captured)).first->second.get();
+			std::vector<FLogicalField> Fields;
+			if (!CaptureWithDiscovery(ECaptureRoot::TypeDefault, Struct->GetQualifiedName().ToString(),
+				Context.ArchiveContext, Context.Diagnostic, Fields, [&](FObjectArchive& Archive) {
+					SerializeReflectedPropertyValue(Archive, Property, const_cast<void*>(Value));
+				})) return nullptr;
+			return &Context.TypeDefaults.emplace(Struct, std::move(Fields.front().Value)).first->second;
 		}
 
-		auto BuildPlannedValue(const FDefaultDeltaNode& Live, FPlannerContext& Context,
-			uint32 Depth, FPlanningBaseline Baseline, const FAuthoredOverridePath& Path)
-			-> std::shared_ptr<FDefaultDeltaNode>
+		auto PlanField(FLogicalField& Live, FPlannerContext& Context, FPlanningBaseline Baseline,
+			FDefaultDeltaFieldPlan& Out) -> bool;
+
+		auto BuildPlannedValue(FLogicalValue& Live, FPlannerContext& Context,
+			FPlanningBaseline Baseline, FDefaultDeltaNode& Out) -> bool
 		{
-			if (Depth > DefaultDeltaMaxDepth)
-			{
-				Context.Diagnostic.Reason = EDefaultDeltaFailureReason::DepthLimit;
-				return nullptr;
-			}
-			auto Planned = CloneNode(Live);
-			const auto NodeIntent = FindAuthoredIntent(Context.LedgerEntries, Path);
-			// Explicit replacement includes all descendants without manufacturing child marks.
-			if (NodeIntent == EDefaultDeltaProvenance::Forced) Baseline = {};
-			const FDefaultDeltaNode* Default = Baseline.Value;
+			const FLogicalValue* Default = Baseline.Value;
 			if (Default && Live.LogicalType.Kind == ETypeKind::Struct && !Live.SourceStruct
 				&& !FindStructByQualifiedName(Live.LogicalType.QualifiedType))
 			{
 				Context.Diagnostic.Reason = EDefaultDeltaFailureReason::MissingStructDefault;
-				return nullptr;
+				return false;
 			}
 			if (Live.LogicalType.Kind == ETypeKind::Struct && Live.SourceStruct
 				&& (!Live.SourceStruct->HasCompleteAuthoredFields() || Live.SourceStruct->HasSerializer()))
 			{
 				Context.Diagnostic.Reason = EDefaultDeltaFailureReason::UnsupportedLogicalType;
 				Context.Diagnostic.LogicalPath = Live.LogicalType.QualifiedType.ToString();
-				return nullptr;
+				return false;
 			}
 			if (Baseline.Kind == EDefaultDeltaBaselineKind::StructTypeDefault)
 			{
@@ -899,92 +964,93 @@ namespace Durin
 				{
 					Context.Diagnostic.Reason = EDefaultDeltaFailureReason::MissingStructDefault;
 					Context.Diagnostic.LogicalPath = Live.LogicalType.QualifiedType.ToString();
-					return nullptr;
+					return false;
 				}
-				if (!(Default = CaptureTypeDefault(Struct, Context))) return nullptr;
+				if (!(Default = CaptureTypeDefault(Struct, Context))) return false;
 			}
-			Context.Plan.MaximumDepth = std::max(Context.Plan.MaximumDepth, Depth);
-			Planned->Baseline = Baseline.Kind;
-			Planned->Disposition = EDefaultDeltaDisposition::Emitted;
-			Planned->Provenance = NodeIntent
-				? *NodeIntent : EDefaultDeltaProvenance::Explicit;
-			Planned->Identity = EPropertyIdentityResult::Different;
+			Out.Baseline = Baseline.Kind;
 			if (Live.LogicalType.Kind == ETypeKind::Struct)
 			{
-				Planned->Fields.clear();
-				if (Default)
+				if (Baseline.Kind == EDefaultDeltaBaselineKind::StructTypeDefault && !FieldsManifestEquivalent(Live.Fields, Default->Fields))
 				{
-					if (!FieldsManifestEquivalent(Live.Fields, Default->Fields))
-					{
-						Context.Diagnostic.Reason = EDefaultDeltaFailureReason::ManifestMismatch;
-						Context.Diagnostic.LogicalPath = Live.LogicalType.QualifiedType.ToString();
-						return nullptr;
-					}
+					Context.Diagnostic.Reason = EDefaultDeltaFailureReason::ManifestMismatch;
+					Context.Diagnostic.LogicalPath = Live.LogicalType.QualifiedType.ToString();
+					return false;
 				}
+				Out.Fields.reserve(Live.Fields.size());
 				for (size_t Index = 0; Index < Live.Fields.size(); ++Index)
 				{
-					FDefaultDeltaFieldPlan Field = Live.Fields[Index];
-					FAuthoredOverridePath ChildPath = Path;
-					ChildPath.push_back(FAuthoredOverridePathToken::Field(
-						Field.Descriptor.DeclaringType, Field.Descriptor.Name));
-					const auto Intent = FindAuthoredIntent(Context.LedgerEntries, ChildPath);
-					const bool bComplete = EnumHasAnyFlags(Field.Descriptor.PropertyFlags, EPropertyFlags::AlwaysSerialize)
-						|| (Baseline.bTypeRelative && ContainsHardReference(*Field.Value));
-					const auto* FieldDefault = Default && !bComplete ? Default->Fields[Index].Value.get() : nullptr;
-					Field.Baseline = FieldDefault
-						? EDefaultDeltaBaselineKind::ClassDefault : EDefaultDeltaBaselineKind::None;
-					Field.Identity = FieldDefault
-						? CompareNodes(*Live.Fields[Index].Value, *FieldDefault, Context, Depth + 1)
-						: EPropertyIdentityResult::Different;
-					if (Field.Identity == EPropertyIdentityResult::Unsupported)
-					{
-						Context.Diagnostic.Reason = EDefaultDeltaFailureReason::UnsupportedIdentity;
-						return nullptr;
-					}
-					Field.Disposition = Field.Identity == EPropertyIdentityResult::Identical && !Intent
-						&& !ContainsRequiredField(*Live.Fields[Index].Value)
-						? EDefaultDeltaDisposition::Omitted : EDefaultDeltaDisposition::Emitted;
-					Field.Provenance = Intent ? *Intent
-						: (Field.Disposition == EDefaultDeltaDisposition::Emitted
-							? EDefaultDeltaProvenance::Explicit : EDefaultDeltaProvenance::None);
-					Field.Value = Field.Disposition == EDefaultDeltaDisposition::Emitted
-						? BuildPlannedValue(*Live.Fields[Index].Value, Context, Depth + 1,
-							bComplete ? FPlanningBaseline{} : FPlanningBaseline{FieldDefault
-								? EDefaultDeltaBaselineKind::ClassDefault : EDefaultDeltaBaselineKind::None,
-								FieldDefault, Baseline.bAllowIndependent, Baseline.bTypeRelative}, ChildPath)
-						: nullptr;
-					if (Field.Disposition == EDefaultDeltaDisposition::Emitted && !Field.Value) return nullptr;
-					++Context.Plan.FieldCount;
-					if (Field.Disposition == EDefaultDeltaDisposition::Emitted) ++Context.Plan.EmittedFieldCount;
-					else ++Context.Plan.OmittedFieldCount;
-					Planned->Fields.push_back(std::move(Field));
+					auto& Field = Live.Fields[Index];
+					const bool Complete = EnumHasAnyFlags(Field.Descriptor.PropertyFlags, EPropertyFlags::AlwaysSerialize)
+						|| (Baseline.bTypeRelative && Field.Value.bHardReference);
+					const auto Child = Complete ? FPlanningBaseline{} : FPlanningBaseline{
+						Default ? EDefaultDeltaBaselineKind::ClassDefault : EDefaultDeltaBaselineKind::None,
+						Default ? &Default->Fields[Index].Value : nullptr, Baseline.bAllowIndependent, Baseline.bTypeRelative};
+					if (!PlanField(Field, Context, Child, Out.Fields.emplace_back())) return false;
 				}
+				return true;
 			}
-			else if (Live.LogicalType.Kind == ETypeKind::Array
-				|| Live.LogicalType.Kind == ETypeKind::Map
-				|| Live.LogicalType.Kind == ETypeKind::FixedArray)
+
+			// Atomic elements and map keys always serialize completely. Only
+			// containers leading to struct values need positional decisions.
+			if (Live.Elements.empty()) return true;
+			const auto* Type = &Live.LogicalType;
+			while (Type && Type->Kind != ETypeKind::Struct)
+				Type = Type->Kind == ETypeKind::Map ? Type->ValueType.get() : Type->ElementType.get();
+			if (!Type) return true;
+
+			const bool Map = Live.LogicalType.Kind == ETypeKind::Map;
+			Out.Elements.reserve(Map ? Live.Elements.size() / 2 : Live.Elements.size());
+			for (size_t Index = Map ? 1 : 0; Index < Live.Elements.size(); Index += Map ? 2 : 1)
 			{
-				Planned->Elements.clear();
-				for (size_t Index = 0; Index < Live.Elements.size(); ++Index)
-				{
-					const bool bMapKey = Live.LogicalType.Kind == ETypeKind::Map && Index % 2 == 0;
-					FAuthoredOverridePath ChildPath = Path;
-					if (!bMapKey && !AppendContainerPath(Live, Index, ChildPath))
-						ChildPath.push_back(FAuthoredOverridePathToken::MapValue({}));
-					auto Element = bMapKey ? CloneNode(*Live.Elements[Index])
-						: BuildPlannedValue(*Live.Elements[Index], Context, Depth + 1,
-							FPlanningBaseline{Baseline.bAllowIndependent && Live.Elements[Index]->LogicalType.Kind == ETypeKind::Struct
-								&& (Live.Elements[Index]->SourceStruct || FindStructByQualifiedName(Live.Elements[Index]->LogicalType.QualifiedType))
-								? EDefaultDeltaBaselineKind::StructTypeDefault : EDefaultDeltaBaselineKind::None,
-								nullptr, Baseline.bAllowIndependent, Baseline.bAllowIndependent}, ChildPath);
-					if (!Element) return nullptr;
-					Planned->Elements.push_back(std::move(Element));
-				}
+				auto& Element = Live.Elements[Index];
+				const bool TrackPath = !Context.LedgerEntries.empty();
+				if (TrackPath && !AppendContainerPath(Live, Index, Context.Path))
+					Context.Path.push_back(FAuthoredOverridePathToken::MapValue({}));
+				const bool Relative = Baseline.bAllowIndependent
+					&& (!TrackPath || FindAuthoredIntent(Context.LedgerEntries, Context.Path) != EDefaultDeltaDisposition::Forced);
+				const bool TypeDefault = Relative && Element.LogicalType.Kind == ETypeKind::Struct
+					&& (Element.SourceStruct || FindStructByQualifiedName(Element.LogicalType.QualifiedType));
+				const FPlanningBaseline Child{TypeDefault ? EDefaultDeltaBaselineKind::StructTypeDefault
+					: EDefaultDeltaBaselineKind::None, nullptr, Relative, Relative};
+				if (!BuildPlannedValue(Element, Context, Child, Out.Elements.emplace_back())) return false;
+				if (TrackPath) Context.Path.pop_back();
 			}
-			return Planned;
+			return true;
 		}
 
-		auto GatherValidReplacements(DObject* Live, const std::vector<FDefaultDeltaFieldPlan>& LiveValues,
+		auto PlanField(FLogicalField& Live, FPlannerContext& Context, FPlanningBaseline Baseline,
+			FDefaultDeltaFieldPlan& Out) -> bool
+		{
+			Out.DeclaringType = Live.Descriptor.DeclaringType;
+			Out.Name = Live.Descriptor.Name;
+			std::optional<EDefaultDeltaDisposition> Intent;
+			if (!Context.LedgerEntries.empty())
+			{
+				Context.Path.push_back(FAuthoredOverridePathToken::Field(Out.DeclaringType, Out.Name));
+				Intent = FindAuthoredIntent(Context.LedgerEntries, Context.Path);
+			}
+			if (Intent == EDefaultDeltaDisposition::Forced) Baseline = {};
+			if (Baseline.Value && !Intent && !Live.Value.bRequired)
+			{
+				const auto Identity = CompareField(Live, *Baseline.Value, Context);
+				if (Identity == EPropertyIdentityResult::Unsupported)
+				{
+					Context.Diagnostic.Reason = EDefaultDeltaFailureReason::UnsupportedIdentity;
+					Context.Diagnostic.LogicalPath = Out.Name.ToString();
+					return false;
+				}
+				if (Identity == EPropertyIdentityResult::Identical)
+					Out.Disposition = EDefaultDeltaDisposition::Omitted;
+			}
+			else if (Intent) Out.Disposition = *Intent;
+			if (Out.Disposition != EDefaultDeltaDisposition::Omitted
+				&& !BuildPlannedValue(Live.Value, Context, Baseline, Out.Value)) return false;
+			if (!Context.LedgerEntries.empty()) Context.Path.pop_back();
+			return true;
+		}
+
+		auto GatherValidReplacements(DObject* Live, const std::vector<FLogicalField>& LiveValues,
 			FDefaultDeltaDiagnostic& Diagnostic, std::vector<FAuthoredOverrideEntry>& Entries) -> bool
 		{
 			const auto State = FOverridableManager::GetOverriddenProperties(*Live);
@@ -1010,65 +1076,34 @@ namespace Durin
 			return true;
 		}
 
-		auto PlanObjectPair(DObject* Live, const DObject* Default, const FDefaultObjectGraphMap& Graph,
+		auto PlanObject(DObject* Live, const DObject* Default, const FDefaultObjectGraphMap* Graph,
 			FDefaultDeltaPlan& Plan, FDefaultDeltaDiagnostic& Diagnostic, const FArchiveState& ArchiveContext) -> bool
 		{
-			std::vector<FDefaultDeltaFieldPlan> LiveDiscovery, DefaultDiscovery, LiveValues, DefaultValues;
-			if (!CaptureObject(Live, EArchivePurpose::Discovery, LiveDiscovery, Diagnostic, ArchiveContext)
-				|| !CaptureObject(const_cast<DObject*>(Default), EArchivePurpose::Discovery, DefaultDiscovery, Diagnostic, ArchiveContext)
-				|| !CaptureObject(Live, EArchivePurpose::AuthoredPackage, LiveValues, Diagnostic, ArchiveContext)
-				|| !CaptureObject(const_cast<DObject*>(Default), EArchivePurpose::AuthoredPackage, DefaultValues, Diagnostic, ArchiveContext))
-				return false;
-			if (!FieldsCaptureShapeEquivalent(LiveDiscovery, LiveValues)
-				|| !FieldsCaptureShapeEquivalent(DefaultDiscovery, DefaultValues)
-				|| !FieldsManifestEquivalent(LiveValues, DefaultValues))
+			std::vector<FLogicalField> Values, Defaults;
+			if (!CaptureChecked(Live, Values, Diagnostic, ArchiveContext)) return false;
+			if (Default)
 			{
-				Diagnostic.Reason = EDefaultDeltaFailureReason::ManifestMismatch;
-				Diagnostic.LogicalPath = Live->GetName();
-				return false;
-			}
-			std::vector<FAuthoredOverrideEntry> ValidLedgerEntries;
-			if (!GatherValidReplacements(Live, LiveValues, Diagnostic, ValidLedgerEntries)) return false;
-			FDefaultDeltaObjectPlan ObjectPlan{.Object = Live, .ClassDefaultObject = Default};
-			FPlannerContext Context{Plan, Diagnostic, &Graph, Live, ValidLedgerEntries};
-			Context.ArchiveContext = ArchiveContext;
-			for (size_t Index = 0; Index < LiveValues.size(); ++Index)
-			{
-				FDefaultDeltaFieldPlan Field = LiveValues[Index];
-				const FAuthoredOverridePath Path{FAuthoredOverridePathToken::Field(
-					Field.Descriptor.DeclaringType, Field.Descriptor.Name)};
-				const auto Intent = FindAuthoredIntent(Context.LedgerEntries, Path);
-				const FProperty* Property = Live->GetClass()->FindPropertyByName(Field.Descriptor.Name);
-				const auto* DeclaringClass = Property ? Cast<DClass>(Property->GetOwnerVariant().ToDObject()) : nullptr;
-				const bool bReflectedBaseline = DeclaringClass
-					&& DeclaringClass->GetQualifiedName() == Field.Descriptor.DeclaringType
-					&& !Property->HasAnyPropertyFlags(EPropertyFlags::AlwaysSerialize);
-				Field.Baseline = bReflectedBaseline ? EDefaultDeltaBaselineKind::ClassDefault : EDefaultDeltaBaselineKind::None;
-				Field.Identity = bReflectedBaseline
-					? CompareNodes(*LiveValues[Index].Value, *DefaultValues[Index].Value, Context, 1)
-					: EPropertyIdentityResult::Different;
-				if (Field.Identity == EPropertyIdentityResult::Unsupported)
+				if (!CaptureChecked(const_cast<DObject*>(Default), Defaults, Diagnostic, ArchiveContext)) return false;
+				if (!FieldsManifestEquivalent(Values, Defaults))
 				{
-					Diagnostic.Reason = EDefaultDeltaFailureReason::UnsupportedIdentity;
-					Diagnostic.LogicalPath = Field.Descriptor.Name.ToString();
+					Diagnostic.Reason = EDefaultDeltaFailureReason::ManifestMismatch;
+					Diagnostic.LogicalPath = Live->GetName();
 					return false;
 				}
-				Field.Disposition = Field.Identity == EPropertyIdentityResult::Identical && !Intent
-					&& !ContainsRequiredField(*LiveValues[Index].Value)
-					? EDefaultDeltaDisposition::Omitted : EDefaultDeltaDisposition::Emitted;
-				Field.Provenance = Intent ? *Intent
-					: (Field.Disposition == EDefaultDeltaDisposition::Emitted
-						? EDefaultDeltaProvenance::Explicit : EDefaultDeltaProvenance::None);
-				Field.Value = Field.Disposition == EDefaultDeltaDisposition::Emitted
-					? BuildPlannedValue(*LiveValues[Index].Value, Context, 1, FPlanningBaseline{bReflectedBaseline ? EDefaultDeltaBaselineKind::ClassDefault : EDefaultDeltaBaselineKind::None,
-						 bReflectedBaseline ? DefaultValues[Index].Value.get() : nullptr, bReflectedBaseline}, Path) : nullptr;
-				if (Field.Disposition == EDefaultDeltaDisposition::Emitted && !Field.Value) return false;
-				++Plan.FieldCount;
-				if (Field.Disposition == EDefaultDeltaDisposition::Emitted) ++Plan.EmittedFieldCount;
-				else ++Plan.OmittedFieldCount;
-				ObjectPlan.Fields.push_back(std::move(Field));
 			}
-			Plan.Objects.push_back(std::move(ObjectPlan));
+			std::vector<FAuthoredOverrideEntry> Replacements;
+			if (!ArchiveContext.bCooking && !GatherValidReplacements(Live, Values, Diagnostic, Replacements)) return false;
+			FPlannerContext Context{.Diagnostic = Diagnostic, .Graph = Graph, .LedgerEntries = Replacements, .ArchiveContext = ArchiveContext};
+			auto& ObjectPlan = Plan.Objects.emplace_back(FDefaultDeltaObjectPlan{.Object = Live, .ClassDefaultObject = Default});
+			ObjectPlan.Fields.reserve(Values.size());
+			for (size_t Index = 0; Index < Values.size(); ++Index)
+			{
+				auto& Field = Values[Index];
+				const auto Baseline = Default && Field.bClassDefault
+					? FPlanningBaseline{EDefaultDeltaBaselineKind::ClassDefault, &Defaults[Index].Value, true}
+					: FPlanningBaseline{};
+				if (!PlanField(Field, Context, Baseline, ObjectPlan.Fields.emplace_back())) return false;
+			}
 			return true;
 		}
 	}
@@ -1122,20 +1157,12 @@ namespace Durin
 			if (!ValidatePathTokens(Entry.Path, Diagnostic)) return Fail();
 		}
 		FDefaultDeltaDiagnostic CaptureDiagnostic;
-		std::vector<FDefaultDeltaFieldPlan> Discovery, Values;
-		auto Capture = [&](EArchivePurpose Purpose, std::vector<FDefaultDeltaFieldPlan>& Fields) {
-			if (Work) ++Work->FullCaptures;
-			return CaptureObject(Object, Purpose, Fields, CaptureDiagnostic);
-		};
-		if (!Capture(EArchivePurpose::Discovery, Discovery) || !Capture(EArchivePurpose::AuthoredPackage, Values))
+		std::vector<FLogicalField> Values;
+		if (!CaptureChecked(Object, Values, CaptureDiagnostic, {}, Work))
 		{
-			Diagnostic.Reason = EAuthoredOverrideFailureReason::ArchiveFailure;
+			Diagnostic.Reason = CaptureDiagnostic.Reason == EDefaultDeltaFailureReason::ManifestMismatch
+				? EAuthoredOverrideFailureReason::SchemaMismatch : EAuthoredOverrideFailureReason::ArchiveFailure;
 			Diagnostic.LogicalPath = CaptureDiagnostic.LogicalPath;
-			return Fail();
-		}
-		if (!FieldsCaptureShapeEquivalent(Discovery, Values))
-		{
-			Diagnostic.Reason = EAuthoredOverrideFailureReason::SchemaMismatch;
 			return Fail();
 		}
 		for (const FAuthoredOverrideEntry& Entry : Entries)
@@ -1144,199 +1171,84 @@ namespace Durin
 		return true;
 	}
 
-	auto BuildDefaultDeltaPlanForObjects(std::span<DObject* const> IncludedObjects,
-		FDefaultDeltaPlan& OutPlan, FDefaultDeltaDiagnostic* OutDiagnostic,
-		const FArchiveState& Context) -> bool
+	static auto PlanOrderedObjects(std::span<DObject* const> Objects, EDefaultDeltaMode Mode,
+		FDefaultDeltaPlan& OutPlan, FDefaultDeltaDiagnostic& Diagnostic, const FArchiveState& Context) -> bool
 	{
 		OutPlan.Reset();
-		OutPlan.Mode = EDefaultDeltaMode::NoDelta;
-		FDefaultDeltaDiagnostic Diagnostic;
-		auto Fail = [&]() {
-			OutPlan.Reset();
-			if (OutDiagnostic) *OutDiagnostic = Diagnostic;
-			return false;
-		};
-		std::vector<DObject*> Objects(IncludedObjects.begin(), IncludedObjects.end());
+		OutPlan.Mode = Mode;
 		if (Objects.size() > DefaultDeltaMaxFields)
 		{
 			Diagnostic.Reason = EDefaultDeltaFailureReason::FieldLimit;
-			return Fail();
+			return false;
 		}
-		std::unordered_set<const DObject*> UniqueObjects;
-		for (const auto* Object : Objects)
-			if (!Object || Object->IsTemplateObject() || !Object->GetClass() || !UniqueObjects.insert(Object).second)
-			{
-				Diagnostic.Reason = EDefaultDeltaFailureReason::InvalidInput;
-				Diagnostic.LogicalPath = "<objects>";
-				return Fail();
-			}
-		std::ranges::sort(Objects, [](const DObject* Left, const DObject* Right) {
-			return Left->GetObjectPath() < Right->GetObjectPath();
-		});
-		for (DObject* Object : Objects)
+		if (std::ranges::any_of(Objects, [](const DObject* Object) {
+			return !Object || Object->IsTemplateObject() || !Object->GetClass();
+		}))
 		{
-			std::vector<FDefaultDeltaFieldPlan> Discovery, Values;
-			if (!CaptureObject(Object, EArchivePurpose::Discovery, Discovery, Diagnostic, Context)
-				|| !CaptureObject(Object, Context.bCooking ? EArchivePurpose::CookedPackage
-					: EArchivePurpose::AuthoredPackage, Values, Diagnostic, Context)) return Fail();
-			if (!FieldsCaptureShapeEquivalent(Discovery, Values))
-			{
-				Diagnostic.Reason = EDefaultDeltaFailureReason::ManifestMismatch;
-				return Fail();
-			}
-			std::vector<FAuthoredOverrideEntry> Replacements;
-			if (!Context.bCooking && !GatherValidReplacements(Object, Values, Diagnostic, Replacements)) return Fail();
-			FPlannerContext Planner{OutPlan, Diagnostic, nullptr, Object, Replacements};
-			FDefaultDeltaObjectPlan ObjectPlan{.Object = Object};
-			for (FDefaultDeltaFieldPlan& Field : Values)
-			{
-				const FAuthoredOverridePath Path{FAuthoredOverridePathToken::Field(
-					Field.Descriptor.DeclaringType, Field.Descriptor.Name)};
-				Field.Value = Field.Value
-					? BuildPlannedValue(*Field.Value, Planner, 1, {}, Path) : nullptr;
-				if (!Field.Value) return Fail();
-				Field.Baseline = EDefaultDeltaBaselineKind::None;
-				Field.Disposition = EDefaultDeltaDisposition::Emitted;
-				Field.Provenance = FindAuthoredIntent(Replacements, Path).value_or(EDefaultDeltaProvenance::Explicit);
-				Field.Identity = EPropertyIdentityResult::Different;
-				++OutPlan.FieldCount;
-				++OutPlan.EmittedFieldCount;
-				ObjectPlan.Fields.push_back(std::move(Field));
-			}
-			OutPlan.Objects.push_back(std::move(ObjectPlan));
+			Diagnostic.Reason = EDefaultDeltaFailureReason::InvalidInput;
+			Diagnostic.LogicalPath = "<objects>";
+			return false;
 		}
-		if (OutDiagnostic) OutDiagnostic->Reset();
+		OutPlan.Objects.reserve(Objects.size());
+
+		// Each dynamic root starts a new CDO correspondence. In pre-order, the
+		// next Outer either belongs to the current graph or resumes an ancestor.
+		struct FScope
+		{
+			DObject* Root;
+			FDefaultObjectGraphMap Graph;
+		};
+		std::vector<FScope> Scopes;
+		for (auto* Live : Objects)
+		{
+			if (Mode == EDefaultDeltaMode::NoDelta)
+			{
+				if (!PlanObject(Live, nullptr, nullptr, OutPlan, Diagnostic, Context)) return false;
+				continue;
+			}
+			const auto* Outer = Live->GetOuter();
+			while (!Scopes.empty() && Scopes.back().Root != Outer && !Scopes.back().Graph.FindTemplate(Outer))
+				Scopes.pop_back();
+
+			const auto* Default = Scopes.empty() ? nullptr : Scopes.back().Graph.FindTemplate(Live);
+			if (!Default)
+			{
+				auto& Scope = Scopes.emplace_back(FScope{.Root = Live});
+				Default = Live->GetClass()->GetDefaultObject();
+				if (!Default)
+				{
+					if (Live->GetClass() == DObject::StaticClass())
+					{
+						OutPlan.Objects.push_back({.Object = Live});
+						continue;
+					}
+					Diagnostic.Reason = EDefaultDeltaFailureReason::MissingClassDefault;
+					Diagnostic.LogicalPath = Live->GetClass()->GetQualifiedName().ToString();
+					return false;
+				}
+				FDefaultObjectGraphDiagnostic GraphDiagnostic;
+				if (!Scope.Graph.Build(Default, Live, &GraphDiagnostic))
+				{
+					Diagnostic.Reason = EDefaultDeltaFailureReason::DefaultObjectGraphFailure;
+					Diagnostic.GraphReason = GraphDiagnostic.Reason;
+					Diagnostic.LogicalPath = GraphDiagnostic.LogicalPath;
+					return false;
+				}
+			}
+			if (!PlanObject(Live, Default, &Scopes.back().Graph, OutPlan, Diagnostic, Context)) return false;
+		}
 		return true;
 	}
 
-	auto BuildDefaultDeltaPlan(DObject* RootObject, EDefaultDeltaMode Mode,
+	auto BuildDefaultDeltaPlan(std::span<DObject* const> Objects, EDefaultDeltaMode Mode,
 		FDefaultDeltaPlan& OutPlan, FDefaultDeltaDiagnostic* OutDiagnostic,
 		const FArchiveState& Context) -> bool
 	{
-		if (Context.bCooking) Mode = EDefaultDeltaMode::NoDelta;
-		OutPlan.Reset();
-		OutPlan.Mode = Mode;
 		FDefaultDeltaDiagnostic Diagnostic;
-		auto Fail = [&]() {
-			OutPlan.Reset();
-			if (OutDiagnostic) *OutDiagnostic = Diagnostic;
-			return false;
-		};
-		if (!RootObject || RootObject->IsTemplateObject() || !RootObject->GetClass())
-		{
-			Diagnostic.Reason = EDefaultDeltaFailureReason::InvalidInput;
-			Diagnostic.LogicalPath = "<root>";
-			return Fail();
-		}
-		if (Mode == EDefaultDeltaMode::NoDelta)
-		{
-			std::vector<DObject*> Objects{RootObject};
-			for (size_t Index = 0; Index < Objects.size(); ++Index)
-				for (DObject* Child : GDObjectArray.GetObjectsWithOuter(
-					Objects[Index], RootObject->GetPackage() && RootObject->GetPackage()->IsGraphPrivate()
-						? EObjectQueryScope::IncludeUnpublished : EObjectQueryScope::LiveOnly, false))
-					if (!Child->IsTemplateObject()) Objects.push_back(Child);
-			return BuildDefaultDeltaPlanForObjects(Objects, OutPlan, OutDiagnostic, Context);
-		}
-
-		std::vector<DObject*> Objects{RootObject};
-		for (size_t Index = 0; Index < Objects.size(); ++Index)
-		{
-			if (Objects.size() > DefaultDeltaMaxFields)
-			{ Diagnostic.Reason = EDefaultDeltaFailureReason::FieldLimit; return Fail(); }
-			for (DObject* Child : GDObjectArray.GetObjectsWithOuter(Objects[Index],
-				RootObject->GetPackage() && RootObject->GetPackage()->IsGraphPrivate()
-					? EObjectQueryScope::IncludeUnpublished : EObjectQueryScope::LiveOnly, false))
-				if (!Child->IsTemplateObject()) Objects.push_back(Child);
-		}
-		std::unordered_set<DObject*> PlannedObjects;
-		for (DObject* Root : Objects)
-		{
-			if (PlannedObjects.contains(Root)) continue;
-			const DObject* DefaultObject = Root->GetClass()->GetDefaultObject();
-			if (!DefaultObject)
-			{
-				// The intrinsic DObject identity node has no authored values or baseline.
-				if (Root->GetClass() == DObject::StaticClass())
-				{
-					OutPlan.Objects.push_back({.Object = Root});
-					PlannedObjects.insert(Root);
-					continue;
-				}
-				Diagnostic.Reason = EDefaultDeltaFailureReason::MissingClassDefault;
-				Diagnostic.LogicalPath = Root->GetClass()->GetQualifiedName().ToString();
-				return Fail();
-			}
-			FDefaultObjectGraphMap Graph;
-			FDefaultObjectGraphDiagnostic GraphDiagnostic;
-			if (!Graph.Build(DefaultObject, Root, &GraphDiagnostic))
-			{
-				Diagnostic.Reason = EDefaultDeltaFailureReason::DefaultObjectGraphFailure;
-				Diagnostic.GraphReason = GraphDiagnostic.Reason;
-				Diagnostic.LogicalPath = GraphDiagnostic.LogicalPath;
-				return Fail();
-			}
-			// Dynamic owned roots start their own CDO correspondence; their default
-			// children still inherit any changes made by that owning class.
-			for (DObject* Live : Objects)
-				if (const DObject* Default = Graph.FindTemplate(Live))
-				{
-					if (!PlanObjectPair(Live, Default, Graph, OutPlan, Diagnostic, Context)) return Fail();
-					PlannedObjects.insert(Live);
-				}
-		}
-		std::ranges::sort(OutPlan.Objects, [](const auto& Left, const auto& Right) {
-			return Left.Object->GetObjectPath() < Right.Object->GetObjectPath();
-		});
-		if (OutDiagnostic) OutDiagnostic->Reset();
-		return true;
-	}
-
-	auto AreDefaultDeltaPlansEquivalent(
-		const FDefaultDeltaPlan& Left,
-		const FDefaultDeltaPlan& Right) -> bool
-	{
-		std::function<bool(const FDefaultDeltaNode&, const FDefaultDeltaNode&)> NodesEqual;
-		std::function<bool(const FDefaultDeltaFieldPlan&, const FDefaultDeltaFieldPlan&)> FieldsEqual;
-		FieldsEqual = [&](const FDefaultDeltaFieldPlan& A, const FDefaultDeltaFieldPlan& B) {
-			return DescriptorEquivalent(A.Descriptor, B.Descriptor)
-				&& A.Baseline == B.Baseline && A.Disposition == B.Disposition
-				&& A.Provenance == B.Provenance && A.Identity == B.Identity
-				&& ((!A.Value && !B.Value) || (A.Value && B.Value && NodesEqual(*A.Value, *B.Value)));
-		};
-		NodesEqual = [&](const FDefaultDeltaNode& A, const FDefaultDeltaNode& B) {
-			if (!AreArchiveLogicalTypesEquivalent(A.LogicalType, B.LogicalType)
-				|| A.Baseline != B.Baseline || A.Disposition != B.Disposition
-				|| A.Provenance != B.Provenance || A.Identity != B.Identity
-				|| A.BoolValue != B.BoolValue || A.SignedValue != B.SignedValue
-				|| A.UnsignedValue != B.UnsignedValue || A.FloatingBits != B.FloatingBits
-				|| A.TextValue != B.TextValue || A.GuidValue != B.GuidValue
-				|| A.ByteValue != B.ByteValue || A.CanonicalMapKeyToken != B.CanonicalMapKeyToken
-				|| A.ObjectValue != B.ObjectValue
-				|| A.bHasAtomicValue != B.bHasAtomicValue
-				|| A.Fields.size() != B.Fields.size() || A.Elements.size() != B.Elements.size()) return false;
-			for (size_t Index = 0; Index < A.Fields.size(); ++Index)
-				if (!FieldsEqual(A.Fields[Index], B.Fields[Index])) return false;
-			for (size_t Index = 0; Index < A.Elements.size(); ++Index)
-				if ((!A.Elements[Index] != !B.Elements[Index])
-					|| (A.Elements[Index] && !NodesEqual(*A.Elements[Index], *B.Elements[Index]))) return false;
-			return true;
-		};
-		if (Left.Mode != Right.Mode || Left.FieldCount != Right.FieldCount
-			|| Left.EmittedFieldCount != Right.EmittedFieldCount
-			|| Left.OmittedFieldCount != Right.OmittedFieldCount
-			|| Left.ComparisonCount != Right.ComparisonCount
-			|| Left.MaximumDepth != Right.MaximumDepth
-			|| Left.Objects.size() != Right.Objects.size()) return false;
-		for (size_t ObjectIndex = 0; ObjectIndex < Left.Objects.size(); ++ObjectIndex)
-		{
-			const auto& A = Left.Objects[ObjectIndex];
-			const auto& B = Right.Objects[ObjectIndex];
-			if (A.Object != B.Object || A.ClassDefaultObject != B.ClassDefaultObject
-				|| A.Fields.size() != B.Fields.size()) return false;
-			for (size_t FieldIndex = 0; FieldIndex < A.Fields.size(); ++FieldIndex)
-				if (!FieldsEqual(A.Fields[FieldIndex], B.Fields[FieldIndex])) return false;
-		}
-		return true;
+		if (Context.bCooking) Mode = EDefaultDeltaMode::NoDelta;
+		const bool Success = PlanOrderedObjects(Objects, Mode, OutPlan, Diagnostic, Context);
+		if (!Success) OutPlan.Reset();
+		if (OutDiagnostic) *OutDiagnostic = std::move(Diagnostic);
+		return Success;
 	}
 }

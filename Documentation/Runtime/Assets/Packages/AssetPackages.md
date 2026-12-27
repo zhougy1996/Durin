@@ -161,6 +161,13 @@ Use `ExistingOrDestination` for previews and creation checks that supply an
 explicit extension when both files are absent.
 
 A package admits at most one top-level World and may contain other assets.
+The package tracks the World directly. `FindTopLevelAsset` uses the shared
+Outer and name index, including for a prepared package queried directly.
+`GetTopLevelAssets` builds a borrowed view from the package’s direct children,
+excluding templates, transient objects, garbage and unreachable objects.
+It sorts by full display name on demand and reuses the result. Release the
+view before export changes, renames or a GC safe point.
+
 `PackageExtension` selects `.dmap` for `ContainsMap` without `CookGenerated`,
 including streaming maps. All other packages use `.dasset`. A mismatched
 filename fails validation. Content Browser uses the whole live package for
@@ -618,6 +625,18 @@ and field manifests, converts every value into detached CoreDObject linker
 tables, and calls `WritePackage`. Encoding never dereferences the live graph.
 A graph, field, reference, version, or value first seen after discovery is a
 save failure.
+
+CoreDObject walks the package in depth-first order once. PreSave, discovery,
+payload capture and delta planning share that order. Filtering compacts the
+selection and updates displaced IDs in the same reverse index. Only the first
+omission requires retaining a separate copy of the original membership.
+Array, name or reachability changes trigger an ordered membership check so
+unrelated object creation can proceed. Canonical linker ordering is independent
+of these capture IDs.
+
+Cook follows internal references from each selected asset and retains the
+Outer chain of each target. It repeats discovery only when pruning removed
+objects that could have contributed imports, bulk data or custom versions.
 
 Save options select `Authored` or `Cooked`. Cooked capture carries the exact
 target profile and omits `EditorOnly` fields unless diagnostic retention is

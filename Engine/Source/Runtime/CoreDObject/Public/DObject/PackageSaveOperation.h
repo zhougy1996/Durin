@@ -49,7 +49,7 @@ namespace Durin
 		auto NotifySaved() -> void;
 		auto Commit(FFilePublicationStamp* Stamp) -> FSavePackageResult;
 		std::vector<TStrongObjectPtr<DObject>> Exports;
-		std::vector<FObjectKey> DiskExports;
+		FPackageExportSnapshot DiskExports;
 		FXxHash128 MainDigest{};
 		FPackagePath Identity;
 		uint64 DetachedBytes = 0;

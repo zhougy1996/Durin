@@ -19,6 +19,26 @@ for lookup and serialization. Unreferenced exports can be collected while the
 package remains resident. Collection removes dead exports
 from the index.
 
+Each successful load or authored save records the disk image’s export keys,
+including nested objects. The keys preserve slot serials. `HasDiskExport`
+checks membership in that image even when an export has since been collected.
+The package takes ownership of an immutable, open-addressed index built from
+the linker’s objects. Index order is independent of serialized export IDs.
+Only authored saves capture this index for publication. A staged save can
+outlive a nested object. If object membership or the closed GC mark has changed
+since capture, publication rechecks the captured identities against the slots.
+A new object with the same name cannot stand in for a collected export.
+
+Losing a recorded export to GC makes the package partial until a new image
+is recorded. Moving an export to another package or marking it as garbage
+before mark closure is an edit. Collection of an unsaved object leaves disk
+residency unchanged.
+
+During incremental gather, the first `IsFullyLoaded` query can observe a loss
+before the purge cursor reaches the export. The package reuses the result
+for that closed mark. For packages without an early query, retirement checks
+the known slot against disk keys and stops checking after the first loss.
+
 Direct loads, soft references and streamable object requests can reuse a live
 target even when another export has been collected. A hit leaves the package
 partial and preserves edits without reading its disk image. Registry fences,

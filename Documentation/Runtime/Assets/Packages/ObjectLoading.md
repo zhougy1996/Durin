@@ -111,7 +111,12 @@ Private preparation attaches every prepared loader before any export is read;
 its candidate graphs remain hidden from public asset lookup. Failed loaders do
 no further work and newly created loaders on the same identities can retry.
 
-The load service still coordinates dependency-component validation, PostLoad and
+After successful value restoration, the ordinary loader detaches its bindings
+and transfers the export table and its strong references to the completion
+callbacks. Validation and disk membership use the full table. During partial
+restoration only newly restored objects receive PostLoad.
+
+The load service coordinates dependency-component validation, PostLoad and
 publication after all member packages finish their export traversal. Private
 preparation restores the complete batch before graph validation and never runs
 candidate PostLoad. Neither a cleared NeedLoad flag nor a nested preload permits
@@ -170,7 +175,8 @@ graph validation and PostLoad retain their package identity.
 
 `ObjectLoadOverrideRestore`
 reports fast/fallback objects, full captures actually attempted by strict
-restoration and path-token visits. Fast restoration performs no such captures.
+restoration and path-token visits. Discovery only records the manifest and
+does not count as a full capture. Fast restoration performs no such captures.
 `ObjectLoadOverrideFallback` reports counts by `EOverrideRestoreFallbackReason`;
 diagnostics are bounded per package/reason, without per-field logging or a second
 object walk. Capture counts exclude default planning, duplication and other work

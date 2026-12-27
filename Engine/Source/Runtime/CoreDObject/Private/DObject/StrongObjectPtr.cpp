@@ -1,32 +1,20 @@
 #include "DObject/StrongObjectPtr.h"
 
-#include "CoreGlobals.h"
 #include "DObject/DObjectArray.h"
-#include "DObject/ObjectKey.h"
-#include "Threading/RunnableThread.h"
 
 namespace Durin
 {
-	auto DObject::ReleaseRef() const -> void
+	auto DObject::CopyRef() const -> void
 	{
-		// The allocation may die immediately after the last decrement.
-		const uint32 Index = InternalIndex;
-		if (GDObjectArray.GetSlotChecked(this).ReleaseRef()) GDObjectArray.MarkRootAsDirty(Index);
+		// A stable source owner guarantees a positive count, even after retirement.
+		require(!FDObjectArray::IsExitPurge());
+		const uint32 Count = GDObjectArray.GetSlotChecked(this).AddRef();
+		require(Count > 1);
 	}
 
-	namespace Private
+	auto DObject::ReleaseRef(const DObject* Object) -> void
 	{
-		auto ReleaseDObject(const DObject* Object) -> void
-		{
-			// A static owner can outlive both its object and the object array.
-			if (!FDObjectArray::IsExitPurge()) Object->ReleaseRef();
-		}
-
-		auto GetStrongObjectReferenceCount(FObjectKey Handle) -> uint32
-		{
-			if (GIsGameThreadIdInitialized) CheckGameThread();
-			const auto* Object = GDObjectArray.Resolve(Handle);
-			return Object ? GDObjectArray.GetStrongReferenceCount(Object) : 0;
-		}
+		// Static owners can outlive the array. Never touch the object after the decrement.
+		if (!FDObjectArray::IsExitPurge()) GDObjectArray.GetSlotChecked(Object).ReleaseRef();
 	}
 }

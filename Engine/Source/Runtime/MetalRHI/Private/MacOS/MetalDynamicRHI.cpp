@@ -59,6 +59,7 @@ namespace Durin
 			}
 			else ++Stats.AllocationFailureCount;
 		}
+		if (!Buffer) RHITerminateOnFailure("Metal shared buffer", "native allocation failed");
 		return Buffer;
 	}
 
@@ -82,7 +83,6 @@ namespace Durin
 		const FMetalAutoreleasePool Pool;
 		auto Next = std::make_shared<FMetalUniformAllocation>();
 		Next->Handle = Buffers->Allocate(ERHIMemoryAllocationClass::DynamicUpload, Data.size(), Data.data());
-		requiref(static_cast<bool>(Next->Handle), "Metal uniform allocation failed.");
 		for (auto* Reference : References) Next->References.emplace_back(Reference);
 		Allocation = std::move(Next);
 	}

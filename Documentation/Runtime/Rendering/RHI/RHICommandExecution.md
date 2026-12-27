@@ -1056,16 +1056,41 @@ handoff. An empty edge orders execution alone. A completion point cannot
 retroactively add a dependency to a closed producer.
 
 Metal uses one recording path for explicit scopes and implicit render passes.
-The context chooses encoder boundaries. A render encoder spans the pass.
-Each dispatch and transfer closes its encoder before the next operation.
-Transitions, alias handoffs, timing samples and presentation therefore start
-with no open encoder. Diagnostic groups follow encoder changes without
-forcing a split. A timing sample uses a dedicated blit encoder.
+The context selects the encoder when a command needs it. Within a command
+buffer, consecutive dispatches reuse the compute encoder and consecutive
+transfers reuse the blit encoder. Switching kinds closes the previous
+encoder. Selecting a compute PSO or changing parameters emits no commands
+until dispatch. A render encoder spans exactly one render pass.
 
-Sealing moves the command buffer and its completion owners into the pending
-batch. Cancellation ends any open encoder and abandons unsubmitted requests.
-On completion Metal releases the captured uniform allocations and readback
-leases before publishing the signal. See [binding lifetime](GraphicsStateAndBindings.md)
+Transitions (including same-access UAV barriers), alias handoffs, render
+pass entry, timing samples and submission sealing end any open compute or
+blit encoder. A timing sample uses a dedicated blit encoder. Presentation
+ends its own copy before scheduling the drawable. Diagnostic groups follow
+encoder changes without forcing a split.
+
+A recording backed by replay storage uses a Metal command buffer with
+unretained references. Each replay segment keeps its attachments, pipelines,
+views, samplers and buffers alive. The submission owns upload staging,
+uniform allocation versions, readback leases and timing samples. Standalone
+commands and direct contexts without replay storage use Metal's retained
+references, including the presentation copy across a viewport resize.
+
+Sealing moves the command buffer and its dependencies into the pending
+batch. Standalone copies and presentation use the same pending submission
+type without reserving a timeline signal. The context ends encoding and
+flushes validation. The submission moves its dependencies into the Metal
+handler, which also holds the queue state. No command buffer belongs to
+the handler payload. Blocking reads keep the lease on the calling stack
+and skip callback registration when diagnostics are disabled.
+
+Before taking the timeline lock, the handler resolves readbacks and timing,
+returns successful uploads in one batch and clears the payload, including
+replay references. Metal may still hold the handler after this point.
+Only then can the queue publish completion and notify waiters. Cancellation
+ends the encoder, abandons requests and releases the unsubmitted batch's
+dependencies before canceling its signals. Neither path holds the timeline
+lock while returning staging. Failed and abandoned uploads bypass reuse.
+Deferred RHI deletion can release the wrappers. See [binding lifetime](GraphicsStateAndBindings.md)
 and [readback limits](RHIResourceViewsAndTransfers.md).
 
 Vulkan can coalesce consecutive scopes on one queue without interrupting

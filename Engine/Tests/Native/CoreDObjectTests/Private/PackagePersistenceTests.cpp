@@ -1,5 +1,7 @@
 #include "NativePackageNotificationTestSupport.h"
 #include "DObject/Package.h"
+#include "DObject/PackageCapture.h"
+#include "DObject/ObjectKey.h"
 #include "Async/AsyncFileHandle.h"
 #include "Threading/QueuedThreadPool.h"
 #include "DObject/Class.h"
@@ -484,6 +486,52 @@ TEST_F(FPackagePersistenceTests, ExternalBulkRoundTripsAndObsoleteCompanionIsRem
 	ASSERT_TRUE(Package->Save(Options));
 	EXPECT_FALSE(std::filesystem::exists(Root / "Package.dbulk"));
 }
+TEST_F(FPackagePersistenceTests, AsyncPublicationKeepsCapturedIdentityAcrossNestedExportLoss)
+{
+	auto* Child = NewObject<DObject>(Asset, "Child");
+	Asset->Reference = Child;
+	const FObjectKey Captured(Child);
+	auto Operation = FSavePackageContext{Options}.SaveAsync(Package);
+	ASSERT_TRUE(Operation.IsValid());
+	DPackage::WaitForAsyncFileWrites();
+	Asset->Reference = nullptr;
+	CollectGarbage(EObjectFlags::Standalone);
+	EXPECT_EQ(Captured.ResolveObjectPtr(), nullptr);
+	auto* Replacement = NewObject<DObject>(Asset, "Child");
+	ASSERT_TRUE(FinishSave(Operation));
+	EXPECT_TRUE(Package->HasDiskExport(FObjectKey(Asset)));
+	EXPECT_TRUE(Package->HasDiskExport(Captured));
+	EXPECT_FALSE(Package->HasDiskExport(FObjectKey(Replacement)));
+	EXPECT_FALSE(Package->IsFullyLoaded());
+}
+
+TEST_F(FPackagePersistenceTests, PublicationDetectsDestructionBeforeCollection)
+{
+	auto* Child = NewObject<DObject>(Asset, "Child");
+	const FObjectKey Key(Child);
+	FPackageExportSnapshot Snapshot(std::array<DObject*, 2>{Asset, Child});
+	Child->SetInternalFlags(EObjectInternalFlags::BeginDestroyed);
+	Child->BeginDestroy();
+	Package->RecordDiskExports(std::move(Snapshot), {}, EPackageFlags::None);
+	EXPECT_TRUE(Package->HasDiskExport(Key));
+	EXPECT_FALSE(Package->IsFullyLoaded());
+}
+
+TEST_F(FPackagePersistenceTests, DiskMembershipFollowsThePublishedImage)
+{
+	std::vector<DObject*> Objects{Asset};
+	for (int Index = 0; Index < 64; ++Index)
+		Objects.push_back(NewObject<DObject>(Asset, FName(std::format("Child_{}", Index))));
+	std::ranges::reverse(Objects);
+	Package->RecordDiskExports(FPackageExportSnapshot(Objects), {}, EPackageFlags::None);
+	for (auto* Object : Objects) EXPECT_TRUE(Package->HasDiskExport(FObjectKey(Object)));
+	EXPECT_FALSE(Package->HasDiskExport(FObjectKey(Package)));
+	EXPECT_FALSE(Package->HasDiskExport({}));
+	Package->RecordDiskExports(FPackageExportSnapshot(std::array<DObject*, 1>{Asset}), {}, EPackageFlags::None);
+	EXPECT_TRUE(Package->HasDiskExport(FObjectKey(Asset)));
+	EXPECT_FALSE(Package->HasDiskExport(FObjectKey(Objects.front())));
+}
+
 TEST_F(FPackagePersistenceTests, AsyncSavePreservesEditsAndFinishesAfterHandleIsDropped)
 {
 	Testing::FScopedPackageNotificationCount Saved(OnPackageSaved(), Package);
@@ -924,6 +972,50 @@ TEST_F(FPackagePersistenceTests, CaptureRejectionTaskRetainsArchiveContext)
 	EXPECT_EQ(Admission.State, EPackageWriteState::NotCommitted);
 }
 
+TEST_F(FPackagePersistenceTests, FilteredCaptureMatchesReorderedNativeFieldsByDeclaringTypeAndName)
+{
+	using namespace ObjectPackage;
+	Options.Mode = EPackageSaveMode::Complete;
+	Options.Capture.PropertyFilter = [](const DObject*, const FProperty* Property) {
+		return Property->NamePrivate != FName("Reference");
+	};
+	Asset->CaptureHook = [](FArchive& Ar) {
+		auto* Archive = RequireObjectArchive(Ar);
+		ASSERT_NE(Archive, nullptr);
+		auto Write = [&](const char* Owner, const char* Name, int32 Value) {
+			auto Field = Archive->EnterField({.DeclaringType = FName(Owner), .Name = FName(Name),
+				.LogicalType = FArchiveLogicalTypeDescriptor::Scalar(true, 32, false)});
+			Ar << Value;
+		};
+		Write("ZBase", "Value", 99);
+		auto Struct = Archive->EnterField({.DeclaringType = FName("DPersistedObject"), .Name = FName("Data"),
+			.LogicalType = FArchiveLogicalTypeDescriptor::Struct(FName("NativeData"), 1)});
+		Write("NativeData", "Field_2", 2);
+		Write("NativeData", "Field_10", 10);
+		Write("NativeData", "Field_11", 11);
+		Write("NativeData", "Alpha", 1);
+	};
+	FLinkerTables Captured, Loaded;
+	const auto Result = FSavePackageContext{Options}.Capture(Package, Captured);
+	ASSERT_TRUE(Result) << ToString(Result.error());
+	FByteBuffer Main, Bulk;
+	ASSERT_TRUE(WritePackage(Captured, Main, Bulk));
+	ASSERT_TRUE(ReadPackage(Main, Bulk, Path, Loaded));
+	const auto& Fields = Loaded.Exports.front().Properties;
+	ASSERT_EQ(Fields.size(), 3u);
+	ASSERT_EQ(Fields[0].FieldName, "Data");
+	EXPECT_EQ(Fields[1].DeclaringType, "DPersistedObject");
+	EXPECT_EQ(Fields[1].Value.Signed, 7);
+	EXPECT_EQ(Fields[2].DeclaringType, "ZBase");
+	EXPECT_EQ(Fields[2].Value.Signed, 99);
+	const auto& Nested = Fields[0].Value.Properties;
+	ASSERT_EQ(Nested.size(), 4u);
+	EXPECT_EQ(Nested[0].Value.Signed, 1);
+	EXPECT_EQ(Nested[1].Value.Signed, 10);
+	EXPECT_EQ(Nested[2].Value.Signed, 11);
+	EXPECT_EQ(Nested[3].Value.Signed, 2);
+}
+
 TEST_F(FPackagePersistenceTests, TaggedCapturePreservesEnumSignAndNativeVersion)
 {
 	using namespace ObjectPackage;
@@ -952,6 +1044,108 @@ TEST_F(FPackagePersistenceTests, TaggedCapturePreservesEnumSignAndNativeVersion)
 	EXPECT_EQ(Data->Type.GetNumericParameter(), 7u);
 	EXPECT_EQ(Mode.Type.GetNumericParameter(), uint64(EValueKind::I16));
 	EXPECT_EQ(Mode.Value.Signed, -42);
+}
+
+TEST_F(FPackagePersistenceTests, SaveOverridesExcludeSubtreesAndKeepSiblingValuesIndependent)
+{
+	auto* Branch = NewObject<DPersistedObject>(Asset, "Branch");
+	auto* Leaf = NewObject<DPersistedObject>(NewObject<DObject>(Branch, "Inner"), "Leaf");
+	auto* Sibling = NewObject<DPersistedObject>(Asset, "Sibling");
+	Leaf->SaveHook = [](FObjectPreSaveContext&) { ADD_FAILURE() << "Omitted descendant reached PreSave"; };
+	auto Overrides = std::make_shared<FObjectSaveOverrides>();
+	const auto* Value = Asset->GetClass()->FindPropertyByName("Value");
+	ASSERT_NE(Value, nullptr);
+	ASSERT_TRUE(Overrides->AddObjectOmission(*Branch));
+	ASSERT_TRUE(Overrides->AddPropertyValue(*Asset, *Value, int32{31}));
+	ASSERT_TRUE(Overrides->AddPropertyValue(*Sibling, *Value, int32{47}));
+	Options.Capture.SaveOverrides = Overrides;
+	Asset->Reference = Sibling;
+	ObjectPackage::FLinkerTables Linker;
+	const auto Result = FSavePackageContext{Options}.Capture(Package, Linker);
+	ASSERT_TRUE(Result) << ToString(Result.error());
+	ASSERT_EQ(Linker.Exports.size(), 2u);
+	for (const auto& Export : Linker.Exports)
+	{
+		ASSERT_TRUE(Export.ObjectName == "Asset" || Export.ObjectName == "Sibling");
+		const auto It = std::ranges::find_if(Export.Properties, [](const auto& Tag) {
+			return Tag.FieldName == "Value";
+		});
+		ASSERT_NE(It, Export.Properties.end());
+		EXPECT_EQ(It->Value.Signed, Export.ObjectName == "Asset" ? 31 : 47);
+	}
+	EXPECT_EQ(Asset->Value, 7);
+	EXPECT_EQ(Sibling->Value, 7);
+	Asset->Reference = Leaf;
+	const auto Invalid = FSavePackageContext{Options}.Capture(Package, Linker);
+	ASSERT_FALSE(Invalid);
+	EXPECT_EQ(Invalid.error().Reason, EPackageCaptureReason::InvalidHardReference);
+	EXPECT_EQ(Linker.Exports.size(), 2u);
+}
+
+TEST_F(FPackagePersistenceTests, PreSaveTransientParentExcludesDescendantsAndNullsReferences)
+{
+	Options.Mode = EPackageSaveMode::Complete;
+	auto* Parent = NewObject<DPersistedObject>(Asset, "Parent");
+	auto* Leaf = NewObject<DPersistedObject>(Parent, "Leaf");
+	Parent->SaveHook = [Parent](FObjectPreSaveContext&) { Parent->SetTransient(true); };
+	Leaf->SaveHook = [](FObjectPreSaveContext&) { ADD_FAILURE() << "Transient descendant reached PreSave"; };
+	Asset->Reference = Leaf;
+	ObjectPackage::FLinkerTables Linker;
+	const auto Result = FSavePackageContext{Options}.Capture(Package, Linker);
+	ASSERT_TRUE(Result) << ToString(Result.error());
+	ASSERT_EQ(Linker.Exports.size(), 1u);
+	EXPECT_TRUE(Linker.Imports.empty());
+	const auto& Fields = Linker.Exports.front().Properties;
+	const auto It = std::ranges::find_if(Fields, [](const auto& Tag) { return Tag.FieldName == "Reference"; });
+	ASSERT_NE(It, Fields.end());
+	EXPECT_TRUE(It->Value.Reference.IsNull());
+	EXPECT_EQ(Asset->Reference.Get(), Leaf);
+}
+
+TEST_F(FPackagePersistenceTests, CookPrunesUnusedObjectsAndRemapsReachableCyclesAndOuters)
+{
+	Options.Capture.bCooking = true;
+	Options.Capture.Target = {"Windows", "Game"};
+	NewObject<DObject>(Asset, "Unused");
+	auto* Parent = NewObject<DObject>(Asset, "Parent");
+	auto* Leaf = NewObject<DPersistedObject>(Parent, "Leaf");
+	auto* Bridge = NewObject<DPersistedObject>(Asset, "Bridge");
+	NewObject<DPersistedObject>(Package, "Sibling", EObjectFlags::Public);
+	Asset->Reference = Bridge;
+	Bridge->Reference = Leaf;
+	Leaf->Reference = Bridge;
+
+	ObjectPackage::FLinkerTables Linker;
+	auto Capture = FSavePackageContext{Options}.Capture(Package, Linker);
+	ASSERT_TRUE(Capture) << ToString(Capture.error());
+	ASSERT_EQ(Linker.Exports.size(), 5u);
+	EXPECT_EQ(Linker.Metadata.TopLevelAssets.size(), 2u);
+	for (const auto& Export : Linker.Exports)
+	{
+		EXPECT_NE(Export.ObjectName, "Unused");
+		if (Export.ObjectName == "Sibling" || Export.ObjectName == "Parent") continue;
+		const auto It = std::ranges::find_if(Export.Properties, [](const auto& Tag) { return Tag.Value.Reference.IsExport(); });
+		ASSERT_NE(It, Export.Properties.end());
+		std::string Path;
+		ASSERT_TRUE(Linker.TryResolvePath(It->Value.Reference, Path));
+		EXPECT_TRUE(Path.ends_with(Export.ObjectName == "Bridge" ? "Leaf" : "Bridge"));
+	}
+}
+
+TEST_F(FPackagePersistenceTests, CaptureDistinguishesUnrelatedChangesFromExportMutation)
+{
+	Asset->SaveHook = [](FObjectPreSaveContext&) { (void)NewObject<DObject>(); };
+	ObjectPackage::FLinkerTables Linker;
+	ASSERT_TRUE(FSavePackageContext{Options}.Capture(Package, Linker));
+	Asset->SaveHook = {};
+	auto* Sibling = NewObject<DPersistedObject>(Package, "Sibling", EObjectFlags::Public);
+	Asset->CaptureHook = [Sibling](FArchive& Ar) {
+		if (Ar.GetPurpose() == EArchivePurpose::AuthoredPackage) Sibling->SetTransient(true);
+	};
+	const auto Result = FSavePackageContext{Options}.Capture(Package, Linker);
+	ASSERT_FALSE(Result);
+	EXPECT_EQ(Result.error().Reason, EPackageCaptureReason::EmissionMutation);
+	EXPECT_EQ(Linker.Exports.size(), 1u);
 }
 
 TEST_F(FPackagePersistenceTests, CaptureRetainsBulkBoundsAndFrozenManifestFailure)

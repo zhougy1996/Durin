@@ -50,6 +50,7 @@ namespace Durin
 			auto Configure(std::shared_ptr<FMetalSubmissionState> InState) -> void override
 			{
 				CheckRHIExecutionThread();
+				require(!Active && !Pending);
 				Labels.Reset();
 				State = std::move(InState);
 				if (State) Labels.Configure(*State->Diagnostics);
@@ -59,7 +60,7 @@ namespace Durin
 				CheckRHIExecutionThread();
 				StorageOwner = std::move(Owner);
 				if (Active && StorageOwner)
-					Active->Owners->StorageOwners.push_back(StorageOwner);
+					Active->GetOwners().StorageOwners.push_back(StorageOwner);
 			}
 			auto RHIBeginGPUSubmission(const FRHIGPUSubmissionDesc& Desc) -> void override
 			{
@@ -110,7 +111,7 @@ namespace Durin
 			{
 				CheckRHIExecutionThread();
 				auto* Timing = dynamic_cast<FMetalGPUTimingQuery*>(Query);
-				requiref(Timing && State && State->TimingPool && !CurrentEncoder.IsActive()
+				requiref(Timing && State && State->TimingPool
 					&& Timing->Pool->Diagnostics == State->Diagnostics,
 					"Metal timing requires a live device query outside a render pass.");
 				OpenTimingQueries.push_back(std::make_shared<FMetalTimingInterval>(Timing));
@@ -132,6 +133,7 @@ namespace Durin
 			{
 				CheckRHIExecutionThread();
 				const FMetalAutoreleasePool Pool;
+				EndNonRenderEncoding();
 				bImplicitRenderSubmission = !Active;
 				if (bImplicitRenderSubmission) BeginRecording();
 				const auto Pass = ResolveRenderPassAttachments(Info);
@@ -236,20 +238,19 @@ namespace Durin
 				if (Source->width() != Destination->width()
 					|| Source->height() != Destination->height()
 					|| Source->pixelFormat() != Destination->pixelFormat()) return;
-				auto Command = State->CreateCommandBuffer();
-				auto* Encoder = CurrentEncoder.BeginBlit(*Command.get(), "Present");
+				FMetalPendingSubmission Present(*State);
+				auto* Encoder = CurrentEncoder.BeginBlit(*Present.Command.get(), "Present");
 				Encoder->copyFromTexture(Source, 0, 0, MTL::Origin::Make(0, 0, 0),
 					MTL::Size::Make(Source->width(), Source->height(), 1), Destination, 0, 0,
 					MTL::Origin::Make(0, 0, 0));
 				CurrentEncoder.EndEncoding();
-				Command->presentDrawable(Drawable.get());
-				auto Owners = std::make_shared<FMetalSubmissionOwners>();
-				Owners->Drawable = std::move(Drawable);
+				Present.Command->presentDrawable(Drawable.get());
+				Present.GetOwners().Drawable = std::move(Drawable);
 				{
 					DURIN_PROFILE_CPU_ZONE_NAMED("Metal.Present.Commit");
-					CommitStandalone(Command, Owners);
+					CommitStandalone(Present);
 				}
-				MetalViewport->TrackPresent(Command);
+				MetalViewport->TrackPresent(Present.Command);
 				MetalViewport->RecordSuccessfulPresentation();
 				if (Profiling::RecordEditorShellFirstPresent())
 					DURIN_PROFILE_STARTUP_FIRST_PRESENT();
@@ -312,7 +313,7 @@ namespace Durin
 			auto RHISetComputePipelineState(FRHIComputePipelineState& State) -> void override
 			{
 				CheckRHIExecutionThread();
-				requiref(Active && !CurrentEncoder.IsActive(), "Metal compute requires a submission outside a render pass.");
+				requiref(Active && !CurrentEncoder.GetRender(), "Metal compute requires a submission outside a render pass.");
 				StateCache.SetComputePipeline(State);
 			}
 			auto RHIBindVertexBuffer(uint32 Stream, FRHIBuffer* Resource, uint32 Offset) -> void override
@@ -329,7 +330,9 @@ namespace Durin
 			void RHIAliasingBarrier(const FRHITransientAliasingBarrier& Barrier) override
 			{
 				CheckRHIExecutionThread();
-				require(Active && !CurrentEncoder.IsActive() && Barrier.Before != Barrier.After);
+				const FMetalAutoreleasePool Pool;
+				require(Active && Barrier.Before != Barrier.After);
+				EndNonRenderEncoding();
 				// Every encoder ends before handoff. The single direct queue tracks
 				// dependencies across all resources on this hazard-tracked heap.
 				const FMetalPlacement* Prior = nullptr;
@@ -348,6 +351,8 @@ namespace Durin
 			void RHITransition(std::span<const FRHITransitionInfo> Infos) override
 			{
 				CheckRHIExecutionThread();
+				const FMetalAutoreleasePool Pool;
+				EndNonRenderEncoding();
 				for (const auto& Info : Infos)
 				{
 					if (Info.Buffer)
@@ -365,7 +370,7 @@ namespace Durin
 					"Invalid Metal buffer copy recording.");
 				auto* SourceBuffer = static_cast<FMetalBuffer*>(Source);
 				auto* DestinationBuffer = static_cast<FMetalBuffer*>(Destination);
-				auto* Encoder = CurrentEncoder.BeginBlit(*Active->Command.get(), "CopyBuffer");
+				auto* Encoder = GetBlitEncoder(*Active->Command.get());
 				for (const auto& Region : Regions)
 					Encoder->copyFromBuffer(
 						SourceBuffer->GetHandle(),
@@ -373,7 +378,6 @@ namespace Durin
 						DestinationBuffer->GetHandle(),
 						Region.DestinationOffset,
 						Region.Size);
-				CurrentEncoder.EndEncoding();
 			}
 			auto RHICopyBufferToTexture(FRHIBuffer* Source, FRHITexture* Destination,
 			std::span<const FRHIBufferTextureCopyRegion> Regions) -> void override
@@ -384,7 +388,7 @@ namespace Durin
 					"Invalid Metal buffer-to-texture copy.");
 				auto* Buffer = static_cast<FMetalBuffer*>(Source);
 				auto* Texture = static_cast<FMetalTexture*>(Destination);
-				auto* Encoder = CurrentEncoder.BeginBlit(*Active->Command.get(), "CopyBufferToTexture");
+				auto* Encoder = GetBlitEncoder(*Active->Command.get());
 				for (const auto& Region : Regions)
 				{
 					const bool bVolume = Destination->GetDimension() == ETextureDimension::Texture3D;
@@ -398,7 +402,6 @@ namespace Durin
 								Region.TextureOffset.X, Region.TextureOffset.Y,
 								bVolume ? Region.TextureOffset.Z : 0));
 				}
-				CurrentEncoder.EndEncoding();
 			}
 			auto RHICopyTextureToBuffer(FRHITexture* Source, FRHIBuffer* Destination,
 			std::span<const FRHIBufferTextureCopyRegion> Regions) -> void override
@@ -409,7 +412,7 @@ namespace Durin
 					"Invalid Metal texture-to-buffer copy.");
 				auto* Texture = static_cast<FMetalTexture*>(Source);
 				auto* Buffer = static_cast<FMetalBuffer*>(Destination);
-				auto* Encoder = CurrentEncoder.BeginBlit(*Active->Command.get(), "CopyTextureToBuffer");
+				auto* Encoder = GetBlitEncoder(*Active->Command.get());
 				for (const auto& Region : Regions)
 				{
 					const bool bVolume = Source->GetDimension() == ETextureDimension::Texture3D;
@@ -422,7 +425,6 @@ namespace Durin
 								Region.TextureExtent.Height,
 								bVolume ? Region.TextureExtent.Depth : 1), Buffer->GetHandle(), Region.BufferOffset + Layer * ImagePitch, RowPitch, ImagePitch);
 				}
-				CurrentEncoder.EndEncoding();
 			}
 			auto RHICopyTexture(FRHITexture* Source, FRHITexture* Destination,
 			std::span<const FRHITextureCopyRegion> Regions) -> void override
@@ -436,7 +438,7 @@ namespace Durin
 					"Metal texture copy cannot mix volume and layered textures.");
 				auto* SourceTexture = static_cast<FMetalTexture*>(Source);
 				auto* DestinationTexture = static_cast<FMetalTexture*>(Destination);
-				auto* Encoder = CurrentEncoder.BeginBlit(*Active->Command.get(), "CopyTexture");
+				auto* Encoder = GetBlitEncoder(*Active->Command.get());
 				for (const auto& Region : Regions)
 				{
 					const bool bVolume = Source->GetDimension() == ETextureDimension::Texture3D;
@@ -447,27 +449,23 @@ namespace Durin
 								Region.DestinationOffset.Y,
 								bVolume ? Region.DestinationOffset.Z : 0));
 				}
-				CurrentEncoder.EndEncoding();
 			}
 			auto RHIWriteBuffer(FRHIBuffer* Buffer, uint32 Offset,
 			const FRHIBufferUploadData& Data) -> void override
 			{
 				CheckRHIExecutionThread();
 				const FMetalAutoreleasePool Pool;
-				requiref(State && !CurrentEncoder.IsActive() && Buffer
+				requiref(State && Buffer
 					&& Offset <= Buffer->GetSize()
 					&& Data.GetSize() <= Buffer->GetSize() - Offset,
 					"Metal buffer upload exceeds its target range.");
 				const bool bImplicitUpload = !Active;
 				if (bImplicitUpload) BeginRecording();
-				auto StagingOwner = State->SharedBuffers->Allocate(ERHIMemoryAllocationClass::TransferUpload, Data.GetSize());
-				auto* Staging = StagingOwner.get();
-				if (!Staging) RHITerminateOnFailure("Metal native allocation", "Metal buffer upload staging allocation failed.");
+				auto* Staging = State->UploadPool.Reserve(Active->GetOwners().Uploads, Data.GetSize());
 				Data.CopyTo(Staging->contents());
 				auto* Target = static_cast<FMetalBuffer*>(Buffer);
-				auto* Encoder = CurrentEncoder.BeginBlit(*Active->Command.get(), "UploadBuffer");
+				auto* Encoder = GetBlitEncoder(*Active->Command.get());
 				Encoder->copyFromBuffer(Staging, 0, Target->GetHandle(), Offset, Data.GetSize());
-				CurrentEncoder.EndEncoding();
 				State->Diagnostics->RecordTransfer(true, Data.GetSize());
 				RecordValidationAccess({Target}, ERHIAccess::TransferWrite);
 				if (bImplicitUpload) SealRecording();
@@ -493,27 +491,23 @@ namespace Durin
 				const auto& Region = Upload.GetRegion();
 				const auto& Layout = Upload.GetLayout();
 				const NS::UInteger ByteCount = Layout.Size;
-				auto StagingOwner = State->SharedBuffers->Allocate(ERHIMemoryAllocationClass::TransferUpload, ByteCount);
-				auto* Staging = StagingOwner.get();
-				if (!Staging) RHITerminateOnFailure("Metal native allocation", "Metal texture upload staging allocation failed.");
-				std::memcpy(Staging->contents(), Upload.GetData().data(), ByteCount);
-				if (!Active) RHISubmitCommands();
-				auto Command = Active ? Active->Command : State->CreateCommandBuffer();
-				auto* Encoder = CurrentEncoder.BeginBlit(*Command.get(), "UploadTexture");
-				auto* Native = static_cast<FMetalTexture&>(Texture).GetHandle();
-				Encoder->copyFromBuffer(
-					Staging,
-					0,
-					Layout.RowPitch,
-					Layout.DepthPitch,
-					MTL::Size::Make(Region.Width, Region.Height, Region.Depth),
-					Native,
-					Upload.GetLayer(),
-					Upload.GetMip(),
-					MTL::Origin::Make(Region.DestX, Region.DestY, Region.DestZ));
-				CurrentEncoder.EndEncoding();
-				State->Diagnostics->RecordTransfer(true, ByteCount);
-				if (!Active) CommitStandalone(Command, std::make_shared<FMetalSubmissionOwners>());
+				EncodeTextureTransfer([&](FMetalPendingSubmission& Work) {
+					auto* Staging = State->UploadPool.Reserve(Work.GetOwners().Uploads, ByteCount);
+					std::memcpy(Staging->contents(), Upload.GetData().data(), ByteCount);
+					auto* Encoder = GetBlitEncoder(*Work.Command.get());
+					auto* Native = static_cast<FMetalTexture&>(Texture).GetHandle();
+					Encoder->copyFromBuffer(
+						Staging,
+						0,
+						Layout.RowPitch,
+						Layout.DepthPitch,
+						MTL::Size::Make(Region.Width, Region.Height, Region.Depth),
+						Native,
+						Upload.GetLayer(),
+						Upload.GetMip(),
+						MTL::Origin::Make(Region.DestX, Region.DestY, Region.DestZ));
+					State->Diagnostics->RecordTransfer(true, ByteCount);
+				});
 			}
 			auto RHIReadTexture2D(FRHITexture* Texture, uint32 MipIndex,
 				uint32 ArraySlice, FByteBuffer& OutData) -> bool override
@@ -522,17 +516,19 @@ namespace Durin
 				const FMetalAutoreleasePool Pool;
 				OutData.clear();
 				if (!State || Active) return false;
-				auto Copy = FMetalTextureReadback::Prepare(*State->SharedBuffers, Texture, MipIndex, ArraySlice);
+				auto Copy = FMetalTextureReadback::Prepare(State->ReadbackPool, Texture, MipIndex, ArraySlice);
 				if (!Copy) return false;
 				RHISubmitCommands();
-				auto Command = State->CreateCommandBuffer();
-				if (!EncodeTextureReadback(Command, *Copy)) return false;
-				CommitStandalone(Command, State->Diagnostics->bEnabled ? std::make_shared<FMetalSubmissionOwners>() : nullptr);
+				FMetalPendingSubmission Read(*State);
+				auto* Encoder = CurrentEncoder.TryBeginBlit(*Read.Command.get(), "ReadTexture");
+				if (!Encoder) return false;
+				EncodeTextureReadback(*Encoder, *Copy);
+				CommitStandalone(Read);
 				{
 					const FMetalDiagnostics::FWait Wait(*State->Diagnostics);
-					Command->waitUntilCompleted();
+					Read.Command->waitUntilCompleted();
 				}
-				return Command->status() == MTL::CommandBufferStatusCompleted && Copy->Staging.CopyTo(OutData);
+				return Copy->Staging.Resolve(Read.Command->status(), OutData);
 			}
 			auto RHIEnqueueBufferReadback(FRHIBuffer* Source, uint32 Offset, uint32 NumBytes, std::shared_ptr<RHIPrivate::FReadbackState> Request) -> void override
 			{
@@ -542,14 +538,13 @@ namespace Durin
 				if (Request->GetState() != ERHIGPUReadbackState::Pending) { Request->Abandon(); return; }
 				if (!State || !Active || !Source || !NumBytes
 					|| Offset > Source->GetSize() || NumBytes > Source->GetSize() - Offset) { Request->Fail(); return; }
-				auto Lease = State->ReadbackPool->TryAcquire(NumBytes);
+				auto Lease = State->ReadbackPool.TryAcquireBuffer(NumBytes);
 				if (!Lease) { Request->Fail(); return; }
-				auto* Encoder = CurrentEncoder.BeginBlit(*Active->Command.get(), "ReadBuffer");
+				auto* Encoder = GetBlitEncoder(*Active->Command.get());
 				auto* Native = static_cast<FMetalBuffer*>(Source)->GetHandle();
 				Encoder->copyFromBuffer(Native, Offset, Lease->GetHandle(), 0, NumBytes);
-				CurrentEncoder.EndEncoding();
 				State->Diagnostics->RecordTransfer(false, NumBytes);
-				Active->Owners->Readbacks.push_back({std::move(*Lease), std::move(Request)});
+				Active->GetOwners().Readbacks.push_back({std::move(*Lease), std::move(Request)});
 			}
 			auto RHIWaitForBufferReadback(RHIPrivate::FReadbackState& Request) -> void override
 			{
@@ -570,16 +565,12 @@ namespace Durin
 				if (!Request) return;
 				if (Request->GetState() != ERHITextureReadbackState::Pending) { Request->Abandon(); return; }
 				if (!State) { Request->Fail(); return; }
-				auto Copy = FMetalTextureReadback::Prepare(*State->SharedBuffers, Texture, MipIndex, ArraySlice);
+				auto Copy = FMetalTextureReadback::Prepare(State->ReadbackPool, Texture, MipIndex, ArraySlice);
 				if (!Copy) { Request->Fail(); return; }
-				if (!Active) RHISubmitCommands();
-				auto Command = Active ? Active->Command : State->CreateCommandBuffer();
-				if (!EncodeTextureReadback(Command, *Copy))
-					RHITerminateOnFailure("Metal readback", "command or encoder allocation failed");
-
-				auto Owners = Active ? Active->Owners : std::make_shared<FMetalSubmissionOwners>();
-				Owners->Readbacks.push_back({std::move(Copy->Staging), std::move(Request)});
-				if (!Active) CommitStandalone(Command, Owners);
+				EncodeTextureTransfer([&](FMetalPendingSubmission& Work) {
+					EncodeTextureReadback(*GetBlitEncoder(*Work.Command.get()), *Copy);
+					Work.GetOwners().Readbacks.push_back({std::move(Copy->Staging), std::move(Request)});
+				});
 			}
 
 			auto RHIBlockUntilGPUIdle() -> void override
@@ -596,15 +587,20 @@ namespace Durin
 				const std::span<const FRHIShaderParameterResource>& Parameters) -> void override
 			{
 				CheckRHIExecutionThread();
-				requiref(Active && Shader && StateCache.TrySetShaderParameters(*Shader, Parameters, *Active->Owners),
+				requiref(Active && Shader && StateCache.TrySetShaderParameters(*Shader, Parameters, Active->GetOwners().Uniforms),
 					"Invalid Metal shader parameter update.");
 			}
 
 			auto BeginDispatch() -> std::pair<MTL::ComputeCommandEncoder*, MTL::Size>
 			{
 				CheckRHIExecutionThread();
-				require(Active && !CurrentEncoder.IsActive());
-				auto* Encoder = CurrentEncoder.BeginCompute(*Active->Command.get());
+				require(Active);
+				auto* Encoder = CurrentEncoder.GetCompute();
+				if (!Encoder)
+				{
+					EndNonRenderEncoding();
+					Encoder = CurrentEncoder.BeginCompute(*Active->Command.get());
+				}
 				return {Encoder, StateCache.CommitCompute()};
 			}
 			auto RHIDispatch(uint32 X, uint32 Y, uint32 Z) -> void override
@@ -613,7 +609,6 @@ namespace Durin
 				require(X && Y && Z);
 				const auto [Encoder, Group] = BeginDispatch();
 				Encoder->dispatchThreadgroups(MTL::Size::Make(X, Y, Z), Group);
-				CurrentEncoder.EndEncoding();
 			}
 			auto RHIDispatchIndirect(FRHIBuffer* ArgumentBuffer, uint64 Offset) -> void override
 			{
@@ -621,7 +616,6 @@ namespace Durin
 				auto* Arguments = GetIndirectArguments<FRHIDispatchIndirectArguments>(ArgumentBuffer, Offset);
 				const auto [Encoder, Group] = BeginDispatch();
 				Encoder->dispatchThreadgroups(Arguments, Offset, Group);
-				CurrentEncoder.EndEncoding();
 			}
 			auto RHIDraw(const FRHIDrawArguments& Args) -> void override
 			{
@@ -670,41 +664,61 @@ namespace Durin
 				return Buffer->GetHandle();
 			}
 
-			auto EncodeTextureReadback(const NS::SharedPtr<MTL::CommandBuffer>& Command, const FMetalTextureReadback& Copy) -> bool
+			// A render pass can only be ended by its matching RHI command or cancellation.
+			void EndNonRenderEncoding()
 			{
-				auto* Encoder = CurrentEncoder.TryBeginBlit(*Command.get(), "ReadTexture");
-				if (!Encoder) return false;
-				Copy.Encode(*Encoder);
-				CurrentEncoder.EndEncoding();
-				State->Diagnostics->RecordTransfer(false, Copy.Staging.GetSize());
-				return true;
+				require(!CurrentEncoder.GetRender());
+				if (CurrentEncoder.IsActive()) CurrentEncoder.EndEncoding();
 			}
 
-			void CommitStandalone(const NS::SharedPtr<MTL::CommandBuffer>& Command,
-				const std::shared_ptr<FMetalSubmissionOwners>& Owners)
+			auto GetBlitEncoder(MTL::CommandBuffer& Command) -> MTL::BlitCommandEncoder*
 			{
+				if (auto* Encoder = CurrentEncoder.GetBlit()) return Encoder;
+				EndNonRenderEncoding();
+				return CurrentEncoder.BeginBlit(Command, "Blit");
+			}
+
+			void EncodeTextureReadback(MTL::BlitCommandEncoder& Encoder, const FMetalTextureReadback& Copy)
+			{
+				Copy.Encode(Encoder);
+				State->Diagnostics->RecordTransfer(false, Copy.Staging.GetSize());
+			}
+
+			template<typename FEncode>
+			void EncodeTextureTransfer(FEncode&& Encode)
+			{
+				if (Active) return Encode(*Active);
+				RHISubmitCommands();
+				FMetalPendingSubmission Work(*State);
+				Encode(Work);
+				CommitStandalone(Work);
+			}
+
+			void CommitStandalone(FMetalPendingSubmission& Work)
+			{
+				EndNonRenderEncoding();
 				FlushValidationForSubmit();
-				CommitStandaloneMetalCommand(State, *Command.get(), Owners);
+				Work.CommitStandalone(State);
 			}
 
 			void BeginRecording()
 			{
 				requiref(State && !Active, "Metal GPU submissions cannot nest.");
-				Active.emplace(*State);
-				if (StorageOwner) Active->Owners->StorageOwners.push_back(StorageOwner);
+				Active.emplace(*State, StorageOwner);
 			}
 
 			void SealRecording(const FRHIGPUSyncPointRef& Signal = FRHIGPUSyncPoint::Create())
 			{
-				requiref(Active && !CurrentEncoder.IsActive(), "Metal submission requires a closed encoder.");
+				require(Active);
+				EndNonRenderEncoding();
 				for (const auto& Interval : OpenTimingQueries)
 				{
 					// A marker inside this buffer already defines a partial boundary.
-					if (std::ranges::any_of(Active->Owners->TimingSamples, [&](const auto& Sample) {
+					if (std::ranges::any_of(Active->GetOwners().TimingSamples, [&](const auto& Sample) {
 						return Sample.Interval == Interval;
 					})) continue;
 					Interval->AddSubmission();
-					Active->Owners->TimingSamples.push_back({Interval, true});
+					Active->GetOwners().TimingSamples.push_back({Interval, true});
 				}
 				StateCache.ResetCompute();
 				if (!Pending) Pending = std::make_unique<FMetalPlatformCommandBatch>(State);
@@ -715,12 +729,12 @@ namespace Durin
 			auto RecordTimingSample(FMetalGPUTimingQuery& Query, bool bEnd) -> void
 			{
 				const FMetalAutoreleasePool Pool;
-				requiref(State && !CurrentEncoder.IsActive(), "Metal timing samples require a closed encoder.");
+				EndNonRenderEncoding();
 				const bool bStandalone = !Active;
 				if (bStandalone) BeginRecording();
 				CurrentEncoder.EncodeTimestamp(*Active->Command.get(), Query, bEnd);
 				if (!bEnd) OpenTimingQueries.back()->AddSubmission();
-				Active->Owners->TimingSamples.push_back({OpenTimingQueries.back(), bStandalone});
+				Active->GetOwners().TimingSamples.push_back({OpenTimingQueries.back(), bStandalone});
 				if (bStandalone) SealRecording();
 			}
 		public:
@@ -729,11 +743,10 @@ namespace Durin
 				CheckRHIExecutionThread();
 				const FMetalAutoreleasePool Pool;
 				if (!State) return;
+				if (CurrentEncoder.IsActive()) CurrentEncoder.EndEncoding();
 				Pending.reset();
-				if (Active) Active->Owners->Abandon();
 				for (const auto& Interval : OpenTimingQueries) Interval->Complete(false);
 				OpenTimingQueries.clear();
-				if (CurrentEncoder.IsActive()) CurrentEncoder.EndEncoding();
 				StateCache.ResetGraphics();
 				StateCache.ResetCompute();
 				Active.reset();

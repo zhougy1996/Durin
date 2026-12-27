@@ -42,7 +42,6 @@
 #include "Texture/TextureCubeBuildOperations.h"
 #include "Texture/VolumeTextureBuildOperations.h"
 #include "Texture/VolumeTextureMipGenerator.h"
-#include "DObject/DefaultDeltaPlan.h"
 #include "Tasks/Task.h"
 #include "Tasks/TaskScheduler.h"
 #include "Threading/ThreadEvent.h"
@@ -1854,19 +1853,6 @@ TEST(FVolumeTextureTests, Large128CubedSourcePlansSavesAndReloadsAsAtomicBulkDat
 		std::make_unique<Durin::FVolumeTexturePlatformData>(Platform));
 	Texture->UpdateResource();
 
-	Durin::FDefaultDeltaPlan Plan;
-	Durin::FDefaultDeltaDiagnostic Diagnostic;
-	ASSERT_TRUE(Durin::BuildDefaultDeltaPlan(
-		Texture, Durin::EDefaultDeltaMode::Enabled, Plan, &Diagnostic))
-		<< "reason=" << static_cast<int>(Diagnostic.Reason)
-		<< " path=" << Diagnostic.LogicalPath;
-	EXPECT_LT(Plan.FieldCount, 100u);
-	Durin::FDefaultDeltaPlan NoDeltaPlan;
-	ASSERT_TRUE(Durin::BuildDefaultDeltaPlan(
-		Texture, Durin::EDefaultDeltaMode::NoDelta, NoDeltaPlan, &Diagnostic))
-		<< "reason=" << static_cast<int>(Diagnostic.Reason)
-		<< " path=" << Diagnostic.LogicalPath;
-	EXPECT_LT(NoDeltaPlan.FieldCount, 100u);
 	auto Saved = Durin::SavePackageDetailed(Texture->GetPackage());
 	ASSERT_TRUE(Saved) << (Saved.Error ? Saved.Error->ToString() : std::string{});
 	const Durin::FPackageCatalogEntry SavedData = Durin::FindPackageExact(AssetPath);

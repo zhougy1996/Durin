@@ -89,25 +89,12 @@ namespace Durin
 		}
 	}
 
-	enum class EPropertySaveOverrideKind : uint8
-	{
-		Omit,
-		Replace,
-	};
-
-	struct FPropertySaveOverride
-	{
-		const FProperty* Property = nullptr;
-		EPropertySaveOverrideKind Kind = EPropertySaveOverrideKind::Omit;
-		FPropertyValueSnapshot Replacement;
-	};
-
-	// Owns the effective reflected values and omissions for one object in one save.
+	// A record either omits the object or supplies property edits. A missing
+	// snapshot on a property means omit that property.
 	struct FObjectSaveOverride
 	{
-		const DObject* Object = nullptr;
-		bool bOmitObject = false;
-		std::vector<FPropertySaveOverride> Properties;
+		std::unordered_map<const FProperty*, std::optional<FPropertyValueSnapshot>> Properties;
+		auto OmitsObject() const -> bool { return Properties.empty(); }
 	};
 
 	enum class ESaveOverrideError : uint8
@@ -159,7 +146,7 @@ namespace Durin
 
 		COREDOBJECT_API auto FindObject(const DObject& Object) const -> const FObjectSaveOverride*;
 		COREDOBJECT_API auto IsEmpty() const -> bool { return Objects.empty(); }
-		auto GetObjects() const -> std::span<const FObjectSaveOverride> { return Objects; }
+		auto GetObjects() const -> const auto& { return Objects; }
 
 	private:
 		COREDOBJECT_API auto AddPropertyValueRaw(
@@ -171,9 +158,7 @@ namespace Durin
 			DurinCodeGen::EPropertyGenFlags ReplacementKind,
 			const DStruct* ReplacementStruct,
 			const DClass* ReplacementClass) -> std::expected<void, FSaveOverrideError>;
-		auto FindMutableObject(const DObject& Object) -> FObjectSaveOverride*;
-
-		std::vector<FObjectSaveOverride> Objects;
+		std::unordered_map<const DObject*, FObjectSaveOverride> Objects;
 	};
 
 }

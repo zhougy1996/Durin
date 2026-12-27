@@ -3,12 +3,21 @@
 #include "CoreMinimal.h"
 
 #include "CoreDObjectAPI.h"
+#include "Containers/InlineAllocator.h"
 #include "DObject/Internal/ChunkedObjectArray.h"
 #include "DObject/ObjectKey.h"
 #include "Misc/Name.h"
 
 namespace Durin
 {
+	namespace PackagePrivate { class FCaptureGraph; }
+	namespace Private
+	{
+		struct FMarkCollector;
+		class FReachabilityAnalysis;
+		struct FObjectPurge;
+		auto MarkTemplateObjectHierarchyAsGarbage(DObject* RootObject) -> void;
+	}
 	class DClass;
 	class DObject;
 	struct FStaticConstructObjectParameters;
@@ -25,7 +34,8 @@ namespace Durin
 	class FDObjectArray
 	{
 	public:
-		auto DetachForPurge(DObject* Object) -> void;
+		// One purge step moves a surviving child or releases the slot. True means detached.
+		auto TryDetachForPurge(DObject* Object) -> bool;
 		static auto DestroyDetachedObject(DObject* Object) -> void;
 		// Non-null raw inputs require readable storage. Capture a key before collection.
 		COREDOBJECT_API auto Contains(const DObject* Object) const -> bool;
@@ -33,17 +43,10 @@ namespace Durin
 		COREDOBJECT_API auto Resolve(FObjectKey Key) const -> DObject*;
 
 		// Registered objects only. Native owners are independent of the manual root flag.
-		auto GetStrongReferenceCount(const DObject* Object) -> uint32;
-		struct FRootSnapshot
-		{
-			std::vector<DObject*> Pinned;
-			std::vector<DObject*> Ordinary;
-		};
-		auto TryMarkReachable(DObject* Object) -> bool;
-		auto BeginReachability(EObjectFlags KeepFlags) -> FRootSnapshot;
+		COREDOBJECT_API auto GetStrongReferenceCount(const DObject* Object) -> uint32;
 		auto BeginExitPurge() -> void;
 		COREDOBJECT_API static auto IsExitPurge() -> bool;
-		auto GetNum() const -> uint64 { return static_cast<uint64>(Objects.size()); }
+		auto GetNum() const -> uint64 { return Objects.View().size(); }
 		auto GetRevision() const -> uint64 { return Revision; }
 		// A rename within one Outer leaves membership and replacement validation unchanged.
 		auto GetNameRevision() const -> uint64 { return NameRevision; }
@@ -84,9 +87,14 @@ namespace Durin
 		}
 		auto IsReconstructingObjects() const -> bool { return !Reconstructing.empty(); }
 
-		COREDOBJECT_API auto NotifyObjectMarkedGarbage() -> void;
-
 	private:
+		static auto MakeKey(const FDObjectItem& Item) -> FObjectKey;
+		auto MarkGarbage(FDObjectItem& Item, bool bAllowTemplate = false) -> void;
+		auto CommitGarbage(FDObjectItem& Item, EObjectInternalFlags Flags) -> void;
+		auto RemoveGarbage() -> void;
+		friend struct Private::FObjectPurge;
+		friend auto Private::MarkTemplateObjectHierarchyAsGarbage(DObject* RootObject) -> void;
+
 		struct FReconstruction
 		{
 			const DObject* Outer;
@@ -94,55 +102,65 @@ namespace Durin
 			DObject* Object;
 		};
 		std::vector<FReconstruction> Reconstructing;
+		auto FindSlot(const DObject* Object) const -> const FDObjectItem*;
+		auto FindSlot(const DObject* Object) -> FDObjectItem*;
+		auto FindSlot(FObjectKey Key) const -> const FDObjectItem*;
+		auto GetInternalFlags(const FDObjectItem& Item) const -> EObjectInternalFlags;
+		auto IsLive(const FDObjectItem& Item) const -> bool;
+		auto FindLiveSlot(const DObject* Object) -> FDObjectItem*;
 		auto GetSlotChecked(const DObject* Object) -> FDObjectItem&;
 		auto Add(DObject* Object, std::optional<uint32> ExistingSlot) -> void;
 		auto DetachFromSlot(DObject* Object) -> uint32;
 		auto DetachForOverwrite(DObject* Object) -> uint32;
-		auto ReleaseSlot(uint32 Index) -> size_t;
-		auto RemoveFromBucket(std::vector<DObject*>& Bucket, DObject* Object,
-			uint32 FDObjectItem::* Index, FDObjectItem& Slot) -> void;
+		auto ReleaseSlot(uint32 Index) -> uint32;
+		using FObjectBucket = TInlineArray<DObject*, 1>;
+		// Borrow once per registration, reparent or removal, never across callbacks.
+		struct FIndexedObject
+		{
+			DObject* Object;
+			FDObjectIndexData& Data;
+		};
+		auto Indexed(DObject* Object) -> FIndexedObject;
+		static auto AddToBucket(FObjectBucket& Bucket, FIndexedObject Entry, uint32 FDObjectIndexData::* Index) -> void;
+		auto RemoveFromBucket(FObjectBucket& Bucket, FIndexedObject Entry, uint32 FDObjectIndexData::* Index) -> void;
 		FChunkedFixedDObjectArray Slots;
 		// Until gather materializes Unreachable on each slot, the closed mark defines it.
 		bool bGatheringUnreachable = false;
+		uint64 ReachabilityEpoch = 1;
 		friend struct FUnreachableObjectGather;
-		static constexpr uint32 NoDirtyRoot = std::numeric_limits<uint32>::max();
-		std::atomic<uint32> DirtyRootHead{NoDirtyRoot};
-		std::unordered_set<uint32> RootIndices;
+		friend struct Private::FMarkCollector;
+		friend class Private::FReachabilityAnalysis;
+		// Game-thread candidates survive releases and slot reuse until the next mark.
+		std::vector<uint32> RootIndices;
 		std::atomic_bool AlternateReachable{false};
-		auto MarkRootAsDirty(uint32 Index) -> void;
+		auto TrackRootCandidate(uint32 Index) -> void;
 		std::vector<uint32> FreeSlots;
-		std::vector<DObject*> Objects;
+		FObjectBucket Objects;
 		// This is a non-owning query index. OuterPrivate remains the hierarchy source
 		// of truth, including for top-level objects indexed under nullptr.
-		std::unordered_map<const DObject*, std::vector<DObject*>> OuterToObjects;
-		std::unordered_map<const DClass*, std::vector<DObject*>> ClassToObjects;
+		std::unordered_map<const DObject*, FObjectBucket> OuterToObjects;
+		std::unordered_map<const DClass*, FObjectBucket> ClassToObjects;
 		uint64 GarbageObjectCount = 0;
 		uint64 Revision = 1;
 		uint64 NameRevision = 1;
 
-		// Equal identities can coexist during package publication and retirement.
-		struct FOuterName
-		{
-			const DObject* Outer;
-			FName Name;
-			auto operator==(const FOuterName&) const -> bool = default;
-		};
-		struct FOuterNameHash
-		{
-			auto operator()(const FOuterName& Key) const noexcept -> size_t
-			{
-				return GetTypeHash(Key.Name) + (reinterpret_cast<uintptr_t>(Key.Outer) >> 6);
-			}
-		};
-		using FNameIndex = std::unordered_multimap<FOuterName, DObject*, FOuterNameHash>;
-		FNameIndex HashOuter;
-		auto ExtractNameEntry(DObject* Object) -> FNameIndex::node_type;
+		// Bucket heads and links are slot indices. The object owns the only copy of its key.
+		std::vector<uint32> HashOuter;
+		auto NameBucket(const DObject* Outer, FName Name) const -> size_t;
+		auto LinkName(FIndexedObject Entry) -> void;
+		auto UnlinkName(FIndexedObject Entry) -> void;
+		auto FindByName(const DObject* Outer, FName Name, auto Accept) const -> DObject*;
+		auto ChildrenOf(const DObject* Outer) const -> std::span<DObject* const>;
 		auto UpdateObjectIdentity(DObject* Object, DObject* NewOuter, FName NewName) -> void;
-		auto AddToOuterIndex(DObject* Object, FDObjectItem& Slot) -> void;
-		auto RemoveFromOuterIndex(DObject* Object, FDObjectItem& Slot) -> void;
+		auto AddToOuterIndex(FIndexedObject Entry) -> void;
+		auto RemoveFromOuterIndex(FIndexedObject Entry) -> void;
 
 		friend class DObject;
+		friend class FObjectKey;
+		friend COREDOBJECT_API auto IsValid(const DObject* Object) -> bool;
 		friend class DPackage;
+		friend class FPackageExportSnapshot;
+		friend class PackagePrivate::FCaptureGraph;
 		friend COREDOBJECT_API auto MarkObjectHierarchyAsGarbage(DObject* RootObject) -> void;
 		friend COREDOBJECT_API auto StaticConstructObject(const FStaticConstructObjectParameters& Params) -> DObject*;
 	};

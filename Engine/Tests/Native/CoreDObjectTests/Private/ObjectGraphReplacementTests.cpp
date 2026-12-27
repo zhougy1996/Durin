@@ -563,15 +563,14 @@ TEST_F(FObjectGraphReplacementTests, ClaimedStrongOwnerMovesPreparedHandleWithou
 	Participant->Strong.Reset(Old);
 	const std::array<std::shared_ptr<IObjectReplacementParticipant>, 1> Participants{Participant};
 	ASSERT_TRUE(Operation->Prepare(std::span(&Pair, 1), Participants));
-	const FObjectKey OldKey(Old), NewKey(New);
-	EXPECT_EQ(Private::GetStrongObjectReferenceCount(OldKey), 2u);
-	EXPECT_EQ(Private::GetStrongObjectReferenceCount(NewKey), 2u);
+	EXPECT_EQ(GDObjectArray.GetStrongReferenceCount(Old), 2u);
+	EXPECT_EQ(GDObjectArray.GetStrongReferenceCount(New), 2u);
 	ASSERT_TRUE(Operation->TryCommit());
 	EXPECT_EQ(Participant->Strong.Get(), New);
-	EXPECT_EQ(Private::GetStrongObjectReferenceCount(OldKey), 1u);
+	EXPECT_EQ(GDObjectArray.GetStrongReferenceCount(Old), 1u);
 	EXPECT_TRUE(Operation->Retire());
-	EXPECT_EQ(Private::GetStrongObjectReferenceCount(OldKey), 0u);
-	EXPECT_EQ(Private::GetStrongObjectReferenceCount(NewKey), 1u);
+	EXPECT_EQ(GDObjectArray.GetStrongReferenceCount(Old), 0u);
+	EXPECT_EQ(GDObjectArray.GetStrongReferenceCount(New), 1u);
 }
 
 TEST_F(FObjectGraphReplacementTests, LateManualRootPreventsCommitAndRetirement)
@@ -598,11 +597,11 @@ TEST_F(FObjectGraphReplacementTests, ReusedSlotsNeverRedirectOldWeakHandles)
 		if (&Object != Old) return;
 		bSawFinalPin = true;
 		EXPECT_FALSE(Weak.IsValid());
-		EXPECT_EQ(Private::GetStrongObjectReferenceCount(OldHandle), 1u);
+		EXPECT_EQ(GDObjectArray.GetStrongReferenceCount(Old), 1u);
 	});
 	ASSERT_TRUE(Operation->Retire());
 	EXPECT_TRUE(bSawFinalPin);
-	EXPECT_EQ(Private::GetStrongObjectReferenceCount(OldHandle), 0u);
+	EXPECT_EQ(GDObjectArray.GetStrongReferenceCount(Old), 0u);
 	CollectGarbage(Durin::EObjectFlags::Standalone);
 
 	for (uint32 I = 0; I < 16; ++I)

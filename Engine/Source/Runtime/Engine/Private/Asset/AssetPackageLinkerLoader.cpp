@@ -22,6 +22,7 @@
 #include "DObject/DObjectGlobals.h"
 #include "DObject/Object.h"
 #include "DObject/Package.h"
+#include "DObject/PackageCapture.h"
 #include "DObject/StrongObjectPtr.h"
 #include "Threading/RunnableThread.h"
 
@@ -882,7 +883,7 @@ namespace Durin::AssetPrivate
 				PreloadLinkerExports(Application);
 				if (Application.Load.IsError())
 					return {.Status = bCancelled ? S::Cancelled : S::InvalidClosure, .PackagePath = CurrentPath, .Reason = R::ApplyValues, .Cause = Application.Load.GetError()};
-				Application.Package->RecordDiskExports({Application.Objects.begin(), Application.Objects.end()}, Sources[Index].Storage.GetMainDigest(), Application.Linker.Metadata.Summary.PackageFlags);
+				Application.Package->RecordDiskExports(FPackageExportSnapshot(Application.Objects), Sources[Index].Storage.GetMainDigest(), Application.Linker.Metadata.Summary.PackageFlags);
 				Application.Package->ClearDirty();
 				Application.Package->SetCanonicalResaveRecommended(Application.Package->IsCanonicalResaveRecommended()
 					|| Application.Compatibility.CanonicalizedIdentityCount != 0
@@ -1114,24 +1115,35 @@ namespace Durin::AssetPrivate
 		if (Application.Load.IsError()) return std::unexpected(Application.Load.GetError());
 
 		if (LiveLoadGuard.WasRejected()) return std::unexpected(FAssetLiveLoadGuard::RejectionError());
-		auto Validate = [Objects, Pins = std::move(Pins), PackagePath, bCooked = Options.bCooked, bPrivate = Options.bPrivateGraph]() {
-			FScopedObjectLoadPhase Timing(PackagePath, EObjectLoadPhase::ValidateLoadedGraph, Objects.size());
-			return ValidateLoadedGraphs(Objects, {.bCooked = bCooked, .bPrivateGraph = bPrivate});
+		// Both completion callbacks can outlive the linker. Keep the table and
+		// its pins together until the component finishes PostLoad.
+		struct FLoadedExports
+		{
+			std::vector<DObject*> Objects;
+			std::vector<TStrongObjectPtr<DObject>> Pins;
 		};
-		auto DiskExports = std::vector<FObjectKey>(Objects.begin(), Objects.end());
-		auto RestoredObjects = Objects;
-		std::erase_if(RestoredObjects, [&](DObject* Object) { return Application.IsExisting(Object); });
+		Application.DetachExports();
+		auto Loaded = std::make_shared<FLoadedExports>(std::move(Objects), std::move(Pins));
+		auto Validate = [Loaded, PackagePath, bCooked = Options.bCooked, bPrivate = Options.bPrivateGraph]() {
+			FScopedObjectLoadPhase Timing(PackagePath, EObjectLoadPhase::ValidateLoadedGraph, Loaded->Objects.size());
+			return ValidateLoadedGraphs(Loaded->Objects, {.bCooked = bCooked, .bPrivateGraph = bPrivate});
+		};
+		std::vector<DObject*> RestoredObjects;
+		if (Options.ExistingPackage)
+			for (auto* Object : Loaded->Objects)
+				if (!Application.IsExisting(Object)) RestoredObjects.push_back(Object);
 		auto Notify = [
 #if DURIN_WITH_EDITORONLY_DATA
 			Thumbnails = std::move(Application.Linker.Thumbnails),
 #endif
-			Objects = std::move(RestoredObjects), Package, PackagePath, DiskExports = std::move(DiskExports), MainDigest = Options.MainDigest,
+			Loaded, RestoredObjects = std::move(RestoredObjects), Package, PackagePath, MainDigest = Options.MainDigest,
 			DiskFlags = Application.Linker.Metadata.Summary.PackageFlags, bRestoring = bool(Options.ExistingPackage)]() mutable {
 #if DURIN_WITH_EDITORONLY_DATA
 			if (!bRestoring)
 				Package->SetThumbnailMap(Thumbnails.empty() ? nullptr : std::make_unique<FThumbnailMap>(std::move(Thumbnails)));
 #endif
-			Package->RecordDiskExports(std::move(DiskExports), MainDigest, DiskFlags);
+			Package->RecordDiskExports(FPackageExportSnapshot(Loaded->Objects), MainDigest, DiskFlags);
+			const auto& Objects = bRestoring ? RestoredObjects : Loaded->Objects;
 			FScopedObjectLoadPhase Timing(PackagePath, EObjectLoadPhase::PostLoad, Objects.size());
 			if (!bRestoring) Package->ClearDirty();
 			for (size_t Reverse = Objects.size(); Reverse > 0; --Reverse)

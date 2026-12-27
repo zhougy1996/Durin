@@ -295,13 +295,31 @@ supported Maps do not depend on bucket or insertion history.
 
 ### Default-Relative Logical Planning
 
-`BuildDefaultDeltaPlan(...)` consumes the same Archive field and logical-type
+`BuildDefaultDeltaPlan(...)` accepts a span of unique instances in depth-first
+pre-order and returns one plan per input in that order. The caller owns object
+selection. Dynamic subtrees use their own class defaults and resume the parent
+default graph on return. The planner consumes the same Archive field and logical-type
 descriptors as ordinary serialization and produces no package bytes. Discovery
-and value capture run over the same virtual `Serialize` entry; the manifest,
-types, container shapes, and canonical Map keys must agree before planning.
+and value capture use the same serialization entry. Discovery records a flat
+manifest of field descriptors, container extents and canonical Map key tokens.
+Scalar array elements need no individual entries. Only value capture builds
+and sorts the logical tree. Matching by parent and field identity permits
+different named-field order across passes while requiring identical types,
+container shapes and canonical keys before planning.
 Reflected and native named fields enter one canonical order by declaring type
-and field name. Captured values are detached logical nodes; published nodes do
-not retain source-memory pointers.
+and field name, using their full display spelling including numeric suffixes.
+Both planning modes consume that order directly. Logical values live in
+capture-local vectors. Closing a container validates its element count before
+another sibling can relocate it. The ordering pass also records required fields
+and hard references for each subtree. Comparisons can be reused only against
+the same default value.
+
+The published plan holds field keys, emission decisions, provenance and Struct
+baselines. The package archive owns the serialized payload. Atomic containers
+need no element plans. For Maps with structured values, plan slots correspond
+to values in canonical key order. Keys are always complete. Object and nested
+Struct capture preserve serializer order. Linker construction matches the next
+planned field directly and uses binary search after a filter or order change.
 
 A reflected Blob is one atomic logical `Bytes` node regardless of byte count.
 Equality is size plus exact byte equality and a changed or forced Blob emits as
@@ -312,7 +330,7 @@ allocation byte limits remain independent and authoritative.
 A reflected authored-bulk value is a distinct atomic logical `BulkData` node.
 Planning compares logical size and verified content identity, never domain
 schema, physical placement, or authority state. Multi-megabyte values still
-contribute one node in enabled and no-delta plans.
+contribute one field decision in enabled and no-delta plans.
 
 DAST v18 does not introduce a second logical Archive dialect. Engine captures
 the ordinary object-aware Archive graph into detached `FLinkerTables`, and

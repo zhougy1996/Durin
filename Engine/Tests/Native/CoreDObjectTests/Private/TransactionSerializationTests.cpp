@@ -269,9 +269,11 @@ TEST(FTransactionSerializationTests, CollectorOwnedStateRetainsHardAndWeakFieldT
 	auto State = CaptureSerializedObject(*Object); ASSERT_TRUE(State);
 	Owner->ManagedState = std::move(*State); Object->NativeHard = nullptr; Object->NativeWeak = nullptr;
 	CollectGarbage(Durin::EObjectFlags::Standalone);
-	EXPECT_NE(HardKey.ResolveObjectPtr(), nullptr); EXPECT_NE(WeakKey.ResolveObjectPtr(), nullptr);
-	EXPECT_EQ(Durin::Private::GetStrongObjectReferenceCount(HardKey), 0u);
-	EXPECT_EQ(Durin::Private::GetStrongObjectReferenceCount(WeakKey), 0u);
+	auto* Hard = HardKey.ResolveObjectPtr();
+	ASSERT_NE(Hard, nullptr);
+	ASSERT_EQ(WeakKey.ResolveObjectPtr(), Weak);
+	EXPECT_EQ(Durin::GDObjectArray.GetStrongReferenceCount(Hard), 0u);
+	EXPECT_EQ(Durin::GDObjectArray.GetStrongReferenceCount(Weak), 0u);
 	LoadSerializedObject(*Object, *Owner->ManagedState);
 	EXPECT_EQ(Object->NativeHard, HardKey.ResolveObjectPtr()); EXPECT_EQ(Object->NativeWeak.Get(), Weak);
 	EXPECT_EQ(Object->NativeWeak.GetBase().GetKey(), WeakKey);

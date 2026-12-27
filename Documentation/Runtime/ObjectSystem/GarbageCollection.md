@@ -12,7 +12,7 @@ Durin uses a non-moving mark-sweep collector with optional incremental reachabil
 
 `GDObjectArray` is the runtime object registry. It contains:
 
-- index-and-generation identities for weak pointers and keys. Slot addresses may move on growth
+- index-and-generation identities for weak pointers and keys
 - a dense array of live objects used for traversal
 - a non-owning `Outer -> Direct Children` query index
 - a non-owning hash index of objects by exact `(Outer, FName)`
@@ -21,21 +21,39 @@ Durin uses a non-moving mark-sweep collector with optional incremental reachabil
 
 Each `DObject` starts with an invalid private `InternalIndex`. Registration
 binds it to a slot. Membership and key capture check the index bounds and
-verify that the slot points back to the object. Each `FDObjectItem` owns
-its serial number and one lock-free atomic `uint64`. Internal flags occupy the
-high 32 bits and the native strong-reference count occupies the low 32 bits.
-A single load samples both manual root ownership and native pins. Flag
-updates preserve concurrent increments and releases.
+verify that the slot points back to the object. `IsValid(Object)` checks
+registration and liveness in one lookup. Weak resolution checks the public
+serial and tests liveness on that same slot. Both paths honor the closed
+mark during incremental gather, before every unreachable flag is written.
 
-`FChunkedFixedDObjectArray` allocates 65,536 items per chunk on demand.
+`FChunkedFixedDObjectArray` allocates 65,536 slots per chunk on demand. One
+allocation contains two contiguous arrays and a root candidate bitmap, all
+addressed by the same slot index. On 64-bit hosts the arrays use 48 bytes
+per slot. The bitmap adds one bit per slot (8 KiB per chunk).
+
+| Record | Bytes | Contents and access |
+| --- | ---: | --- |
+| `FDObjectItem` | 24 | Object pointer, atomic flags and pin count, public serial and mark binding version. Marking, weak resolution and gather use this array. |
+| `FDObjectIndexData` | 24 | Dense, Outer and class positions, two name links and original allocation alignment. The game thread maintains these during registry mutations. |
+
+The lock-free atomic `uint64` stores internal flags in the high 32 bits and
+the native strong-reference count in the low 32 bits. A single load samples
+both manual root ownership and native pins. Flag updates preserve concurrent
+increments and releases.
+
 The fixed directory spans the 32-bit index space, with the maximum index
 reserved for unregistered objects. The game thread initializes each chunk
 before publishing the new element count with release ordering. Readers
 acquire that count before indexing. Existing chunks remain at fixed addresses.
 The published count covers slot storage, including free slots. Object
 registration, key resolution and reuse remain game-thread operations.
-Swapping entries in dense, class or Outer buckets changes only their bucket
-positions. Keys and counts stay with the original slots.
+
+The dense list, direct-child buckets and exact-class buckets share the same
+contiguous pointer storage. Each bucket holds its first pointer inline and
+grows on demand. Swap removal repairs the moved object's position in that
+bucket. Keys and counts stay with their original slots. Internal child views
+borrow this storage only until the next membership change. Public queries
+return snapshots.
 
 A strong owner stores one `const DObject*`. The allocation stays at a fixed address
 while pinned, even when the slot array grows. Acquisition, copy and release
@@ -74,14 +92,19 @@ for overwritten storage.
 
 `GetTransientPackage()` supplies the process-wide rooted package `/Engine/Transient`. Its children use normal GC ownership. It has no asset exports or package dirty checkpoints. Omitting the Outer in `NewObject<T>()` selects this package. Only a root `DPackage` with an explicit name accepts a null construction Outer. Callers creating independent temporary objects omit the Outer or pass the transient package. Passing `NAME_None` requests an available class-based name before the native constructor runs. Use an explicit name for intentional same-name reconstruction. Typed callers use `NewObject<T>(Outer, Name, Flags)`. Native construction that propagates a special purpose supplies it after the flags.
 
-Ordinary objects with a non-null Outer and an explicit name occupy that name under their Outer until they become unreachable, including transient objects and objects explicitly marked as garbage. A rename, reparent or retirement by GC releases the old name. Construction, rename and reparent use the same occupancy lookup for these objects. A native strong owner blocks overwrite before any destruction notification. An unpinned compatible occupant, including retained garbage, completes native destruction and is reconstructed at its original address and object-array slot. The slot keeps its serial number. Incompatible classes cause a construction fault. An asset package’s top-level asset list tracks visible exports, so unregistering an export alone does not free its name. Prepared packages use their own Outer for their children.
+Ordinary objects with a non-null Outer and an explicit name occupy that name under their Outer until they become unreachable, including transient objects and objects explicitly marked as garbage. A rename, reparent or retirement by GC releases the old name. Construction, rename and reparent use the same occupancy lookup for these objects. A native strong owner blocks overwrite before any destruction notification. An unpinned compatible occupant, including retained garbage, completes native destruction and is reconstructed at its original address and object-array slot. The slot keeps its serial number. Incompatible classes cause a construction fault. Hiding a package export alone does not free its name. Prepared packages use their own Outer for their children.
 
-`FindObjectWithOuter(Outer, Name, Scope)` probes the name index and returns
-the first matching object visible in that scope. Lookups compare the full
-`FName`, including its numeric suffix, without converting to strings. Rename,
-reparent and package publication rekey the existing index entry. Detaching
-an object for overwrite or destruction removes only that object's entry.
-Scoped lookup applies the same
+The name index stores a power-of-two array of 32-bit bucket heads. Each
+registered slot carries two 32-bit links. Registration grows the array and
+rebuilds the chains when the number of objects would exceed the bucket
+count. No name-index node is allocated per object. Rename, reparenting and
+package publication relink the slot without growing the name index. Unlinking
+uses the slot's neighbors even when several objects share the same identity
+during retirement or publication.
+
+`FindObjectWithOuter(Outer, Name, Scope)` walks one chain and checks both
+the Outer pointer and the full `FName`, including its numeric suffix, before
+applying the visibility filter. Scoped lookup applies the same
 visibility and garbage filters as `GetObjectsWithOuter(Outer, Scope)`.
 Even `IncludeUnpublished` excludes garbage here. Construction and rename use
 the overload without a scope to check name occupancy, which can include
@@ -116,9 +139,11 @@ Both the Outer and class indexes borrow membership and create no GC roots.
 `EObjectQueryScope::IncludeUnpublished` is reserved for lifecycle and controlled
 replacement traversal. It includes templates and private package graphs in the
 same object array. Ordinary `LiveOnly` and `IncludeTemplates` queries exclude
-private graphs. Visibility changes never redirect an object key to another generation. The array revision changes on registration,
-removal, reparenting, and garbage marking so prepared operations can reject stale
-membership.
+private graphs. Visibility changes never redirect an object key to another generation. Registration, removal, reparenting, garbage marking and successful revival
+advance the array revision. Changes to export eligibility flags and setting
+a destruction flag that invalidates a live object also advance it. Prepared
+operations use this revision to detect stale membership. The separate name
+revision includes changes in display case that can affect asset ordering.
 
 ## Controlled Graph Replacement
 
@@ -209,7 +234,7 @@ See [reflection registration](ReflectionSystem.md#runtime-type-data) for metadat
 
 After native construction, overwrite restores the prior root flag. Array
 insertion publishes the identity to indexes subject to query scope. Eligible
-top-level assets then join the package export list. The runtime calls virtual
+top-level assets then invalidate the package’s ordered export view. The runtime calls virtual
 `DObject::PostInitProperties` once before returning the object to its creator
 or loading graph values. Loaded and duplicated objects also
 receive this hook at allocation; `PostLoad` remains the later graph-completion
@@ -229,9 +254,10 @@ stay invalid. This hook does not register render/physics state or begin play.
 
 The public lifecycle operations are:
 
-- `AddToRoot(DObject*)` and `RemoveFromRoot(DObject*)` idempotently set and clear
-  one UE-style manual root flag; repeated adds do not create independently owned
-  root references. Remove manual roots before marking any affected object or hierarchy. Adding a root to a retired object has no effect.
+- `AddToRoot(DObject*)` and `RemoveFromRoot(DObject*)` set and clear one
+  manual root flag on the game thread. Repeated adds require only one removal.
+  Templates and retired objects cannot acquire a manual root. Remove manual
+  roots before marking any affected object or hierarchy as garbage.
 - `TStrongObjectPtr<T>` owns one copyable, collector-visible native strong
   reference to an exact object generation.
 - `MarkAsGarbage(DObject*)` requests destruction of one object and immediately makes it logically invalid without physically removing it.
@@ -248,7 +274,23 @@ The public lifecycle operations are:
   Engine callbacks use `DEngine::ForceGarbageCollection()`.
 - `DObject::BeginDestroy()`, `IsReadyForFinishDestroy()`, and `FinishDestroy()` define the GC-controlled destruction phases.
 
-`MarkAsGarbage()` sets the garbage state, updates the garbage count, withdraws visible exports and notifies invalidation observers. It does not invoke lifecycle callbacks, unregister the object, alter the Outer index, run a destructor, or release memory. The object therefore remains discoverable through registry APIs that explicitly include garbage, and `GDObjectArray.Resolve(Key)` can inspect the allocation until slot detachment. Detachment invalidates the slot generation so an old key cannot resolve to a later object that reuses the slot.
+`MarkAsGarbage()` resolves the object slot once. The first transition sets
+`Garbage`, increments the garbage count and advances the array revision
+before withdrawing the export and notifying observers. Repeated requests
+have no effect. Generic internal flag setters cannot change `Garbage`.
+Detaching a marked slot removes it from the count even during named overwrite.
+
+`ClearGarbage()` can revive a registered object before it becomes unreachable
+or starts destruction. Replay can change its Outer, name or transient flag
+while it is hidden. The same rules used at construction determine whether
+its current identity requires a top-level export. A registration conflict
+leaves the object marked. On success, the object becomes live, the count
+decreases and the revision advances before package observers run.
+
+Marking leaves the Outer index, allocation and slot binding intact. Registry
+queries that include garbage and `GDObjectArray.Resolve(Key)` can inspect the
+allocation until detachment. Ordinary slot release advances the serial so an
+old key cannot resolve to a later occupant.
 
 There is no public immediate-destruction API. Systems that retire an independent object remove it from their own active data structures and call `MarkAsGarbage()`. Systems whose lifecycle contract owns a complete structural tree use `MarkObjectHierarchyAsGarbage()` instead of relying on sweep to infer descendants. Package failure rollback and deletion, transient World and Level retirement, PIE teardown, duplication rollback, and engine exit follow this rule. [Checked package unloading](../Assets/Packages/AssetResidency.md#checked-unloading)
 temporarily clears `Standalone` on selected objects. After reachability analysis
@@ -352,10 +394,12 @@ pointer for delayed access or an independent strong owner for retention.
 `TStrongObjectPtr<T>` stores a single `const DObject*` and pins one allocation
 until release or terminal exit. Use `TStrongObjectPtr<DObject>` for an untyped owner.
 Construct explicitly from a live pointer or call `Reset(ptr)` on the game thread.
-`DObject::AddRef` and `ReleaseRef` adjust the slot count via `InternalIndex`.
-New raw acquisitions fail for retired objects, overwrite reservations, workers,
-and collection outside active tracing. The first pin during tracing adds the
-object and its Outer chain to the current worklist. The collector visits its
+Raw acquisition uses the same live slot lookup as `IsValid(Object)` and
+increments that slot only after checking the thread, collection state and
+overwrite reservation. A failed reset to a different object releases the
+previous owner and leaves the pointer empty. Only the transition from zero
+to one pin registers a root candidate. During tracing that transition also
+adds the object and its Outer chain to the current worklist. The collector visits its
 outgoing references before closing reachability. A release after the root
 snapshot can leave the allocation alive until the next collection.
 
@@ -423,24 +467,30 @@ These rules keep structural containment separate from ownership. Systems that re
 
 ## Mark Phase
 
-`MarkRootAsDirty` queues a stable slot index for the next root snapshot.
-Bootstrap registrations, permanent objects, Standalone objects, changes to
-manual roots or residency flags, and native ownership transitions update this
-queue. Ordinary unowned allocations skip the queue after initialization. Repeated changes coalesce. The final release
-captures the index before decrementing, so the worker never follows the object
-address after its last pin goes away.
+The game thread records candidate slot indices in a dense vector. A bit in
+the owning chunk prevents duplicate entries. Bootstrap registration, permanent
+metadata, intrinsic and Standalone flags, manual rooting and the first native
+pin can admit a slot. A worker can copy an existing pin or drop the last pin.
+It only updates the packed word and never touches the object after decrementing.
 
-The game thread drains the queue before tracing. Each slot can be queued again
-before its current state is sampled. Detachment removes the index from the
-candidate set and leaves any queue link intact. If the game thread encounters
-a claimed link, it inserts the candidate directly so a worker still publishing
-an old release cannot delay a new root. Processing that index reads
-the current occupant, including after an overwrite or generation change.
-Candidates include manual roots, pinned allocations, permanent metadata,
-intrinsic objects and Standalone objects. The snapshot consults the current
-keep policy and packed ownership word. Only native pins retain garbage and
-expand through marked Outers. Ordinary roots and function parameters join
-the worklist after that expansion.
+Manual rooting, direct internal flag updates and root restoration after a
+named overwrite share the same `RootSet` transition. The atomic update reports
+which bits changed. Only a newly set root bit registers a candidate and
+runs the write barrier on the resolved slot during active or suspended
+tracing. Removing the root leaves native pins and the current mark intact.
+
+Root removal, release and detachment leave the index in the vector until
+the next collection. The mark pass samples the current occupant and its
+packed ownership word once per candidate, including after slot reuse.
+It clears stale membership bits and compacts the vector in place. A Standalone
+object remains a candidate even when the current keep policy omits that flag.
+
+The collector marks pinned slots directly and walks their Outer chains,
+including garbage. During seeding a shared ancestor already marked by a pin
+ends that walk. Ordinary roots wait at the front of the candidate vector
+until all pin chains are complete. The collector then adds function parameters
+and ordinary roots without allocating snapshot arrays. A first pin acquired
+later must walk the full chain because an ordinary mark can precede it.
 
 After the previous purge drains, the collector swaps the meaning of two mark
 bits. Newly bound slots have neither bit. Marking replaces the old bit and
@@ -450,6 +500,12 @@ clear marks while preserving post-reachability queries.
 Normal game and editor collections seed roots from the index. Other keep flags
 require a fallback scan. Gather still visits the slots to select destruction
 candidates.
+
+Root indices and newly registered objects supply their slots directly.
+A registered reference supplies its internal index. For an Outer edge the
+collector uses the child's cached Outer index and compares the occupant to
+the Outer pointer before following it. Native hosts can lack a slot.
+Only queued work carries a binding version across callbacks or slices.
 
 Draining the worklist follows live Outers and calls `AddReferencedObjects`
 to traverse class schemas and explicit native references. References
@@ -496,7 +552,18 @@ indexes and destroys the old object while reserving its slot, serial and
 storage. Children keep their Outer address across successful reconstruction.
 Incremental GC retains its [bounded retry policy](#pending-destruction).
 
-Gather walks the Outer chain iteratively to put parents before their independently selected children. BeginDestroy follows this order. Physical deletion reverses the order so children leave the index before their Outer. If a forcibly garbage Outer has a reachable child, GC chooses an available name in the transient package and calls `LowLevelRename` while the old Outer is still indexed. The child retains its key and the move leaves package dirty state intact. This preserves the rule that hierarchy is not ownership.
+Gather walks the Outer chain iteratively to put parents before their
+independently selected children. BeginDestroy follows this order. Physical
+deletion reverses it so children leave the index before their Outer.
+
+A forcibly garbage Outer can still have reachable children. Each purge step
+moves the last remaining child in the Outer index or releases the empty
+Outer's slot. The collector chooses an available name in the transient
+package and calls `LowLevelRename` while the old Outer is still indexed.
+The child retains its key and the move leaves package dirty state intact.
+The next step reads current membership from the index. No child snapshot
+or iterator survives a rename callback or a slice boundary, so a child
+reparented elsewhere between steps stays with its new Outer.
 
 ## Pointer And Handle Semantics
 
@@ -628,20 +695,33 @@ copying or assigning an `FObjectPtr` or `TObjectPtr` marks and queues the target
 The collector traces its outgoing edges before sweep, even if the owner has
 already been visited. New allocations, Outer changes, manual roots, retention
 flags and first native pins also participate. Dropping a reference can leave
-the old target alive until the next cycle. Overwriting an allocation removes
-the old address from suspended work before registering the replacement.
+the old target alive until the next cycle. Suspended work identifies a slot and its
+current binding version. Detachment advances that version even when named
+overwrite preserves the address and public key. Queues skip stale entries on
+consumption, so replacement does not search pending work or inherit a prior
+owner's elimination notification.
 
 For native storage, call `MarkAsReachable()` on each newly published target
 when a write bypasses the pointer wrapper. This includes moving or swapping
 whole containers without element assignments. Mutable native owners such as
 the transaction buffer can call `Collector.RequestFinalReferenceScan()` in
-`AddReferencedObjects` to have the collector revisit them at closure. Live
-function parameter frames are checked again as well. Worker copies of borrowed
+`AddReferencedObjects` to have the collector revisit them at closure. A
+revisited owner remembers whether it has already queued an elimination
+notification. Multiple clears across slices produce one notification per
+binding. Live function parameter frames are checked again as well. Worker copies of borrowed
 pointers cannot publish graph changes or extend lifetime.
 
-The budget is checked between objects. Root seeding, individual callbacks,
-and final native scans can exceed it. Gather and destruction have their own
-budget. When marking closes, `FGarbageCollectionStats` advances
+Each slice consumes at least one queued entry or parallel batch when work
+is available, even if root seeding used the budget. Once the queues drain,
+a resumed slice rechecks live parameter frames and only those native owners
+registered before the slice began. Newly discovered targets use the same
+queues and remaining budget. If the slice yields, the collector reviews
+native writes again when the queues next drain. Synchronous finalization follows the
+same steps without a time limit.
+
+Root seeding, individual callbacks, parallel batches and final native scans
+can exceed the budget. Gather and destruction have their own budget.
+When marking closes, `FGarbageCollectionStats` advances
 `CollectionSerial` and records `CollectionFrame`. After any immediate purge work,
 Core records `CollectionTime` and `ObjectCountAfterCollection`. Later purge
 steps leave these four fields unchanged.
@@ -663,15 +743,26 @@ The explicit garbage counter and invalidation notifications advance as the
 collector retires each object. Code must release borrowed pointers at the
 safe point even if BeginDestroy has not run yet.
 
+Mark closure advances the object array’s reachability epoch. A package with
+a cached export view can remove unreachable entries in name order on its
+first query during gather or unhash. Later retirement callbacks reuse that
+view. Retirement invalidates an older view before any object can detach.
+A replacement with the same name has its own identity and remains visible.
+
 The collector captures the slot high-water mark once and resumes by slot
 index. It derives `Unreachable` from the closed mark until it has stored the
 flag on every candidate. Allocations made during gather receive the current
 mark, including reuse of a slot below the high-water mark. They remain
 eligible for the next cycle. Gather also suspends while ordering deep Outer
 chains. All candidates are retired before the pending-destruction broadcast.
-All BeginDestroy callbacks precede readiness polling. Unready objects rotate
-to the back of the queue. Finished objects retain their storage until the last
-FinishDestroy completes. No callback runs twice except readiness polling.
+All pending-destruction notifications complete before GC routes BeginDestroy.
+Objects that already began destruction during shutdown skip that callback.
+Readiness polling starts only after the entire batch has begun destruction.
+Unready objects rotate to the back of the queue. A limited slice retries
+only entries that were waiting when it started, at most once each. Synchronous
+purge yields between retry passes until all objects are ready. The collector
+retains every allocation until the last FinishDestroy completes and detaches
+all slots before running the first destructor.
 
 `IsIncrementalUnhashPending()` covers gather through BeginDestroy.
 After marking closes, `UnhashUnreachableObjects(false)` completes those phases
@@ -682,9 +773,10 @@ the gate. The time-limited variant returns true while unhash work remains.
 native destruction and storage release.
 Engine advances at most one scheduled GC step per frame across hosts, including
 when automatic triggers are disabled. `IncrementalPurgeGarbage(true, TimeLimit)`
-shares a 0.002 second default budget across the phases. A positive gather limit
-can further cap discovery and retirement. A zero purge budget still permits
-progress. Individual callbacks and the pending-destruction broadcast can
+shares a 0.002 second default budget across the phases. Discovery and
+retirement share the smaller of the slice budget and any positive gather
+limit. Later phases use the remaining slice time. A zero purge budget still
+permits progress. Individual callbacks and the pending-destruction broadcast can
 exceed a slice budget.
 
 During gather, `CandidateObjectCount` and `RetainedGarbageCount` accumulate
@@ -703,8 +795,10 @@ objects. Each dispatch processes up to 512 objects in a budgeted slice or
 
 Serial marking and parallel blocks share one reference collector. It follows
 live Outers, marks ordinary references and clears garbage references unless
-the caller disabled elimination. The first thread to set the current slot
-mark queues the target locally. The atomic update
+the caller disabled elimination. The slot tests garbage and reachability
+from the same atomic word. Garbage takes precedence for eliminable edges,
+even when a native pin has already marked the target. The first thread
+to set the current mark queues the target locally. The atomic update
 preserves pin counts and unrelated flags. The game thread joins all blocks
 and merges their queues before checking the time budget. A large object or
 a slow block can exceed the remaining budget. No task spans frames.
@@ -726,24 +820,35 @@ the borrowed storage. Clearing several slots reports their owner once and
 requires no second traversal. The temporary storage scales with the number
 of slots cleared in a dispatch. Only unvisited owners requiring game-thread
 traversal and newly discovered targets can remain queued across slices.
-Overwrite removes an address from both queues.
+Each block compacts unvisited handles into its own input range. After the
+join, the game thread collects these handles into one serial queue and drains
+it before dispatching more parallel work.
 
 #### Parallel gather and storage release
 
 `CoreDObject.GC.AllowParallelGC` defaults to true. It controls both marking and
-gather. Gather processes windows of up to 8,192 slots. With a running scheduler
+gather. Each scan window covers up to 8,192 slots and fits within one chunk.
+Gather resolves the chunk once and shares a read-only span of `FDObjectItem`
+records with the workers. A full window spans 192 KiB on 64-bit hosts and
+does not read the index array or root candidate bitmap. With a running scheduler
 and at least 32 words, `Tasks::ParallelFor` reads the slots and writes one
 disjoint mask and retained count per 64 slots. The game thread joins the
 window before returning to the host. Smaller windows, terminal exit and
 hosts without workers use the serial path. The budget can be exceeded by a
 single window or its join.
 
-The game thread consumes masks and marks each visited slot. It follows the
-validated Outer slot links and reverses each chain in the output array,
-yielding between swaps. The same array drives notification, BeginDestroy,
-the first readiness pass, detachment and destruction. Only unready objects
-enter the retry queue. Temporary scan storage is fixed at 128 words with
-their counters. There is no per-candidate hash set or separate chain stack.
+The game thread sums retained counts at the join. Only the 128 candidate
+masks (1 KiB) persist across slices. The slot cursor selects the current
+mask and stays on it until the last candidate's Outer chain is ordered.
+The first visit sets the slot's unreachable flag. A shared ancestor can
+therefore enter the output only once, even across scan windows.
+
+Ordering follows validated Outer links and reverses each chain in place.
+The collector checks the budget between batches of up to 64 ordering steps.
+Long reversals swap up to 64 pairs at a time and resume from both ends of
+the unfinished range. No separate chain stack is needed. The same array
+drives notification, BeginDestroy, the first readiness pass, detachment and
+destruction. Only unready objects enter the retry queue.
 
 As in UE 5.8's `FObjectPurge::DestroyObjects`, the game thread releases every
 index in the batch before invoking the first destructor. Each deletion step

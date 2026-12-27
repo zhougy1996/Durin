@@ -298,7 +298,7 @@ namespace Durin
 		ObjectPackage::FLinkerTables Linker;
 		{
 			DURIN_PROFILE_CPU_ZONE_NAMED("Package.Save.Capture");
-			if (auto Capture = Context.Capture(InPackage, Linker, &DiskExports); !Capture)
+			if (auto Capture = Context.Capture(InPackage, Linker, bAuthoredSave ? &DiskExports : nullptr); !Capture)
 				return {.Error = ToError(Capture.error())};
 		}
 		if (PackageFiles::ParseExtension(MainFile.Destination.extension().generic_string()) != PackageExtension(Linker.Metadata.Summary.PackageFlags))

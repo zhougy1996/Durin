@@ -132,12 +132,13 @@ Updating a uniform buffer requires a rebind to select its new allocation.
 Changing PSOs clears parameter coverage for that bind point. Reselecting the
 same PSO keeps it. Vertex and index streams survive graphics PSO changes.
 
-Every draw and dispatch checks completeness and replays the prepared operations
-through `FMetalCommandEncoder`. Repeated draws emit every mapped operation,
-including all stage destinations of a shared slot. Restarts always rebind
-the full set. Compute bindings survive encoder restarts within
-a submission. Ending a render pass clears graphics state, sealing a submission
-clears compute state, and cancellation clears both.
+Every draw and dispatch checks completeness and replays all prepared
+operations through `FMetalCommandEncoder`, including every destination of
+a shared slot. Direct and indirect dispatches set the compute PSO and all
+resources even when they share a native encoder. Logical compute bindings
+survive [encoder switches](RHICommandExecution.md#recorded-gpu-submissions)
+within a submission. Ending a render pass clears graphics state, sealing a
+submission clears compute state, and cancellation clears both.
 
 Vulkan command contexts preserve binding state across native command-buffer
 boundaries caused by submission. A new command buffer

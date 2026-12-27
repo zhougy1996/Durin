@@ -21,6 +21,7 @@
 #include "DObject/Class.h"
 #include "DObject/DObjectArray.h"
 #include "DObject/DObjectGlobals.h"
+#include "DObject/ObjectKey.h"
 #include "DObject/ObjectLifecycle.h"
 #include "DObject/Package.h"
 #include "DObject/StrongObjectPtr.h"
@@ -391,7 +392,7 @@ namespace Durin
 					if (!Destination) return false;
 					auto* Target = Destination->GetPackage();
 					// A retry may select only the sibling whose destination already saved.
-					return Target && Target != Package && (Uncommitted.contains(Target) || !Target->HasDiskExport(Destination));
+					return Target && Target != Package && (Uncommitted.contains(Target) || !Target->HasDiskExport(FObjectKey(Destination)));
 				}))
 				{
 					FFeedbackContext::Get().Warning(Package->GetPackagePath() + ": Deferred redirectors until their destinations are saved.");

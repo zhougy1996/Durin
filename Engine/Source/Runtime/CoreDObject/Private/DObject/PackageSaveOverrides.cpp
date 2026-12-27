@@ -27,29 +27,17 @@ namespace Durin
 		}
 	}
 
-	auto FObjectSaveOverrides::FindMutableObject(const DObject& Object) -> FObjectSaveOverride*
-	{
-		auto It = std::ranges::find(Objects, &Object, &FObjectSaveOverride::Object);
-		return It == Objects.end() ? nullptr : &*It;
-	}
-
 	auto FObjectSaveOverrides::FindObject(const DObject& Object) const -> const FObjectSaveOverride*
 	{
-		auto It = std::ranges::find(Objects, &Object, &FObjectSaveOverride::Object);
-		return It == Objects.end() ? nullptr : &*It;
+		const auto It = Objects.find(&Object);
+		return It == Objects.end() ? nullptr : &It->second;
 	}
 
 	auto FObjectSaveOverrides::AddObjectOmission(
 		const DObject& Object) -> std::expected<void, FSaveOverrideError>
 	{
-		if (FObjectSaveOverride* Existing = FindMutableObject(Object))
-		{
-			if (Existing->bOmitObject || !Existing->Properties.empty())
-				return FailSaveOverride(ESaveOverrideError::ObjectConflict, Object);
-			Existing->bOmitObject = true;
-			return {};
-		}
-		Objects.push_back({.Object = &Object, .bOmitObject = true});
+		if (!Objects.try_emplace(&Object).second)
+			return FailSaveOverride(ESaveOverrideError::ObjectConflict, Object);
 		return {};
 	}
 
@@ -58,17 +46,9 @@ namespace Durin
 	{
 		if (!ObjectOwnsProperty(Object, Property))
 			return FailSaveOverride(ESaveOverrideError::ForeignOmissionProperty, Object, &Property);
-		FObjectSaveOverride* ObjectOverride = FindMutableObject(Object);
-		if (!ObjectOverride)
-		{
-			Objects.push_back({.Object = &Object});
-			ObjectOverride = &Objects.back();
-		}
-		if (ObjectOverride->bOmitObject
-			|| std::ranges::contains(ObjectOverride->Properties, &Property,
-				&FPropertySaveOverride::Property))
+		auto [It, Added] = Objects.try_emplace(&Object);
+		if ((!Added && It->second.OmitsObject()) || !It->second.Properties.try_emplace(&Property).second)
 			return FailSaveOverride(ESaveOverrideError::PropertyConflict, Object, &Property);
-		ObjectOverride->Properties.push_back({.Property = &Property});
 		return {};
 	}
 
@@ -117,10 +97,8 @@ namespace Durin
 			if (ReplacementClass) Result.error().ActualType = ReplacementClass->GetQualifiedName().ToString();
 			return Result;
 		}
-		FObjectSaveOverride* ObjectOverride = FindMutableObject(Object);
-		if (ObjectOverride && (ObjectOverride->bOmitObject
-			|| std::ranges::contains(ObjectOverride->Properties, &Property,
-				&FPropertySaveOverride::Property)))
+		const auto* Existing = FindObject(Object);
+		if (Existing && (Existing->OmitsObject() || Existing->Properties.contains(&Property)))
 			return FailSaveOverride(ESaveOverrideError::PropertyConflict, Object, &Property);
 
 		FReflectedValueStorage Storage;
@@ -137,15 +115,7 @@ namespace Durin
 			Result.error().Cause = SnapshotResult.error();
 			return Result;
 		}
-		if (!ObjectOverride)
-		{
-			Objects.push_back({.Object = &Object});
-			ObjectOverride = &Objects.back();
-		}
-		ObjectOverride->Properties.push_back({
-			.Property = &Property,
-			.Kind = EPropertySaveOverrideKind::Replace,
-			.Replacement = std::move(Snapshot)});
+		Objects[&Object].Properties.emplace(&Property, std::move(Snapshot));
 		return {};
 	}
 
