@@ -25,6 +25,7 @@ using Durin::Testing::FSceneTaskHarness;
 using Durin::Testing::ImportSceneForTest;
 #include "Misc/FeedbackContext.h"
 #include "Asset/Load.h"
+#include "AssetRegistry/Catalog.h"
 #include "Misc/UnifiedError.h"
 #include "NativeAssetBuildTestSupport.h"
 #include "NativePackageUnloadTestSupport.h"
@@ -121,20 +122,12 @@ namespace
 			DestinationDirectory(std::move(Other.DestinationDirectory)) {}
 	};
 
-	auto InitializeFixture(std::string_view Name,
-		std::string_view FixturePath = "StaticModelMaterials/RenderedOpaqueDataUri.gltf")
-		-> FSceneFixture
+	auto MountSceneContent(const std::filesystem::path& Root) -> FSceneFixture
 	{
 		Durin::FModuleManager::Get().LoadModuleChecked("ShaderBuild");
 		Durin::FModuleManager::Get().LoadModuleChecked("Renderer");
 		auto RenderingThread =
 			std::make_unique<Durin::Testing::FScopedRenderingThread>();
-		std::string Error;
-		const std::filesystem::path Root = Durin::Testing::GetTestWorkDirectory()
-			/ "SceneAssetForge" / std::string(Name);
-		Durin::Testing::RemoveTestWorkDirectory(Root);
-		std::filesystem::create_directories(Root / "Engine/Content");
-		std::filesystem::create_directories(Root / "Project/Content/Scenes");
 		auto Mounts = std::make_unique<Durin::Testing::FScopedMountRegistryFixture>(
 			std::vector<Durin::FMountPoint>{
 				{.VirtualRoot = "/Engine/", .Owner = Durin::EMountOwner::Test,
@@ -145,15 +138,28 @@ namespace
 					.bContentWritable = true, .Dependencies = {"/Engine/"}}});
 		EXPECT_TRUE(Mounts->IsValid()) << Mounts->GetError();
 		EXPECT_TRUE(Durin::RefreshAssetRegistry());
+		FSceneFixture Fixture;
+		Fixture.RenderingThread = std::move(RenderingThread);
+		Fixture.Mounts = std::move(Mounts);
+		return Fixture;
+	}
+
+	auto InitializeFixture(std::string_view Name,
+		std::string_view FixturePath = "StaticModelMaterials/RenderedOpaqueDataUri.gltf")
+		-> FSceneFixture
+	{
+		const std::filesystem::path Root = Durin::Testing::GetTestWorkDirectory()
+			/ "SceneAssetForge" / std::string(Name);
+		Durin::Testing::RemoveTestWorkDirectory(Root);
+		std::filesystem::create_directories(Root / "Engine/Content");
+		std::filesystem::create_directories(Root / "Project/Content/Scenes");
+		auto Fixture = MountSceneContent(Root);
 		const std::filesystem::path Input = std::filesystem::path(DURIN_TEST_DATA_DIR)
 			/ FixturePath;
 		const std::string Extension = Input.extension().generic_string();
 		std::filesystem::copy_file(Input,
 			Root / "Project/Content/Scenes" / (std::string(Name) + Extension),
 			std::filesystem::copy_options::overwrite_existing);
-		FSceneFixture Fixture;
-		Fixture.RenderingThread = std::move(RenderingThread);
-		Fixture.Mounts = std::move(Mounts);
 		Fixture.Source = (Root / "Project/Content/Scenes"
 			/ (std::string(Name) + Extension)).generic_string();
 		Fixture.DestinationDirectory = MakeAssetPath(std::format(
@@ -195,6 +201,71 @@ namespace
 			std::this_thread::yield();
 		}
 		return false;
+	}
+}
+
+TEST(FSceneImportTests, ReopensSavedScenesFromPreviousProcess)
+{
+	using namespace Durin;
+	const char* Previous = std::getenv("DURIN_ASSET_REOPEN_ROOT");
+	if (!Previous) GTEST_SKIP() << "Requires a preserved SceneImportTests writer run";
+
+	// Mount only saved content. The writer owns its sandbox and all source files.
+	const auto Root = Testing::GetTestWorkDirectory() / "Reopen";
+	const auto Content = Root / "Project/Content/SceneImport";
+	std::filesystem::create_directories(Root / "Engine/Content");
+	std::filesystem::create_directories(Content);
+	const std::pair<const char*, size_t> Scenes[] = {
+		{"IndexedPreparation", 3}, {"SplitPartial", 5}, {"AsyncStagedCancel", 20},
+		{"FbxLayout", 5}, {"PackedGLTF", 7}, {"PackedFBX", 9}};
+	for (const auto& [Name, Count] : Scenes)
+	{
+		const auto From = std::filesystem::path(Previous) / "SceneAssetForge" / Name
+			/ "Project/Content/SceneImport" / Name;
+		ASSERT_TRUE(std::filesystem::is_directory(From)) << From;
+		std::filesystem::copy(From, Content / Name, std::filesystem::copy_options::recursive);
+	}
+
+	const auto Fixture = MountSceneContent(Root);
+	const auto Catalog = CaptureAssetQuerySnapshot(EAssetQuerySource::OnDisk);
+	for (const auto& [Name, Count] : Scenes)
+	{
+		const auto Prefix = std::format("/SceneImportTests/SceneImport/{}/", Name);
+		std::vector<DObject*> Assets;
+		for (const auto& [Path, Data] : Catalog.Packages)
+		{
+			if (!Path.GetView().starts_with(Prefix)) continue;
+			SCOPED_TRACE(std::string(Path.GetView()));
+			auto* Asset = LoadObject<DObject>(Testing::MakePackageLeafAssetObjectPathForTests(Path));
+			ASSERT_NE(Asset, nullptr);
+			Assets.push_back(Asset);
+		}
+		ASSERT_EQ(Assets.size(), Count) << Name;
+		FAssetCompilingManager::Get().FinishCompilationForObjects(Assets);
+		for (auto* Asset : Assets)
+		{
+			SCOPED_TRACE(Asset->GetObjectPath());
+			EXPECT_FALSE(Asset->GetPackage()->IsDirty());
+			if (auto* Mesh = Cast<DStaticMesh>(Asset))
+			{
+				EXPECT_NE(Mesh->GetRenderData(), nullptr);
+				for (const auto& Slot : Mesh->GetMaterialSlots()) EXPECT_NE(Slot.DefaultMaterial.Get(), nullptr);
+			}
+			else if (auto* Material = Cast<DMaterialInterface>(Asset))
+			{
+				auto* Owner = Material->ResolveShaderResourceOwner();
+				ASSERT_NE(Owner, nullptr);
+				EXPECT_TRUE(Owner->GetMaterialCompileStatus().IsCurrent());
+				EXPECT_TRUE(Material->GetGameThreadShaderMap());
+				if (auto* Instance = Cast<DMaterialInstance>(Asset)) EXPECT_NE(Instance->GetParent(), nullptr);
+			}
+			else
+			{
+				auto* Texture = Cast<DTexture2D>(Asset);
+				ASSERT_NE(Texture, nullptr);
+				EXPECT_TRUE(Texture->GetSource().IsValid());
+			}
+		}
 	}
 }
 

@@ -4,8 +4,8 @@ Summary: Produce dependency-ready assets, publish new packages without global re
 
 Last reviewed: 2026-12-27
 
-Status: Active
-Completed:
+Status: Completed
+Completed: 2026-12-27
 
 ## Current Status
 
@@ -19,7 +19,11 @@ Fresh registration recorded zero global reference scans. [P4 Dependency-Driven A
 is complete. Partial results retain published assets. Each import starts a new request.
 [P5 Scene Geometry Identity](../Plans/SceneGeometryIdentity.md) and
 [P6 Surface Translation and Material Reuse](../Plans/SurfaceTranslationAndMaterialReuse.md)
-are complete. P7 is the next qualification gate.
+are complete. [P7 Asset Workflow Qualification](../Plans/AssetWorkflowQualification.md)
+passed the synthetic gates. A new process reopened 49 saved packages including
+cancelled and failed writes after retry. Median first-write throughput reached
+129.2 packages/s at 2,000 packages. Host load varied substantially. The
+measurements do not predict large-scene performance.
 The [import](../Editor/Architecture/Assets/AssetImportFramework.md),
 [editor save](../Editor/Architecture/Assets/AssetTools.md#saving-and-feedback)
 and [package persistence](../Runtime/ObjectSystem/PackagePersistence.md)
@@ -106,7 +110,7 @@ and translation can proceed independently after their stated prerequisites.
   diagnose losses by input and reuse compatible material parents. Keep texture
   decoding in [Texture Format and DDS Import](../Plans/TextureFormatAndDDSImport.md)
   and shader behavior in the [Material System roadmap](MaterialSystem.md).
-- [ ] P7: **Asset Workflow Qualification**. Requires P2, P4, P5 and P6.
+- [x] P7: **Asset Workflow Qualification**. Requires P2, P4, P5 and P6.
   Compare against P0 on the same workloads and exercise import, save, reopen,
   cancellation and save retry together. Exit when the correctness gates hold,
   measured results meet the budgets selected from P0, superseded paths are
