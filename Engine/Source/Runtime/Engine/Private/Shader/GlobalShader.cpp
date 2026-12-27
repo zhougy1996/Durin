@@ -65,12 +65,11 @@ namespace Durin
 		EShaderFrequency InFrequency,
 		std::string_view InEntryPoint,
 		FShaderFactoryFunction InFactory,
-		FShouldCompilePermutationFunction InShouldCompilePermutation,
-		FModifyCompilationEnvironmentFunction InModifyCompilationEnvironment,
+		FShaderTypeCallbacks InTypeCallbacks,
 		const FShaderParametersMetadata* InParametersMetadata)
 		: FShaderType(
 			InName, InVirtualShaderPath, InFrequency, InEntryPoint, {}, InFactory,
-			InShouldCompilePermutation, InModifyCompilationEnvironment,
+			InTypeCallbacks,
 			InParametersMetadata, EShaderTypeCategory::Global)
 	{
 		GetGlobalShaderTypeRegistry().Register(this);
@@ -89,13 +88,25 @@ namespace Durin
 			std::string Name;
 			std::string Error;
 			std::vector<const FShaderType*> Types;
+			std::shared_ptr<FShaderMapBase> Map = std::make_shared<FShaderMapBase>();
 #if DURIN_WITH_EDITOR
 			FShaderCompileOptions Options{GetRuntimeShaderTarget()};
 			std::shared_ptr<FShaderCompilerResult> Output;
-#endif
-			std::shared_ptr<FShaderMapBase> Map = std::make_shared<FShaderMapBase>();
-#if DURIN_WITH_EDITOR
 			FShaderBuildHandle Job;
+
+			auto BeginCompilation() -> FShaderOperationResult
+			{
+				if (auto Result = BuildShaderMapCompileOptions(Types, Options); !Result) return Result;
+				for (const auto* Type : Types)
+					Type->ModifyCompilationEnvironment({Type, Type->GetVirtualShaderPath(), Type->GetEntryPoint(),
+						Type->GetFrequency(), Options.Target}, Options);
+				auto& Manager = FShaderCompilingManager::Get();
+				Output = std::make_shared<FShaderCompilerResult>();
+				Job = Manager.PrepareJobs(Options.VirtualShaderPath, Options, {.Priority = EShaderBuildPriority::High},
+					[Dest = Output](FShaderCompilerResult Result) { *Dest = std::move(Result); });
+				Manager.SubmitJobs(Job);
+				return {};
+			}
 #endif
 		};
 		std::vector<FSection> Sections;
@@ -103,12 +114,8 @@ namespace Durin
 
 	void CompileGlobalShaderMap()
 	{
-#if DURIN_WITH_EDITOR
-		const bool bCooked = GetShaderDataDomain() == EShaderDataDomain::Cooked;
-#else
-		constexpr bool bCooked = true;
-#endif
 		auto Batch = std::make_shared<FGlobalShaderMap::FCompilation>();
+		const bool bCooked = GetShaderDataDomain() == EShaderDataDomain::Cooked;
 		const auto Profile = bCooked ? EShaderTargetProfile::Game : EShaderTargetProfile::EditorValidation;
 		const auto Requests = GetRegisteredShaderRuntimeRequests(Profile, EShaderRuntimeRequestCategory::GlobalSet);
 		if (const auto Duplicate = std::ranges::adjacent_find(Requests, {}, &FShaderRuntimeRequest::Name);
@@ -121,25 +128,15 @@ namespace Durin
 		{
 			auto& Section = Batch->Sections.emplace_back();
 			Section.Name = Request.Name;
-			auto& Types = Section.Types;
-#if DURIN_WITH_EDITOR
-			auto& Options = Section.Options;
-#endif
-			auto Result = GetShaderRuntimeRequestBuildTypes(Request, Types);
-			if (Result && bCooked) Result = LoadCookedShaderRuntimeRequest(Section.Name, Types, *Section.Map);
-#if DURIN_WITH_EDITOR
-			else if (Result && (Result = BuildShaderMapCompileOptions(Types, Options)))
+			auto Result = GetShaderRuntimeRequestBuildTypes(Request, Section.Types);
+			if (Result)
 			{
-				for (const auto* Type : Types)
-					Type->ModifyCompilationEnvironment({Type, Type->GetVirtualShaderPath(), Type->GetEntryPoint(),
-						Type->GetFrequency(), Options.Target}, Options);
-				auto& Manager = FShaderCompilingManager::Get();
-				Section.Output = std::make_shared<FShaderCompilerResult>();
-				Section.Job = Manager.PrepareJobs(Options.VirtualShaderPath, Options, {.Priority = EShaderBuildPriority::High},
-					[Dest = Section.Output](FShaderCompilerResult Output) { *Dest = std::move(Output); });
-				Manager.SubmitJobs(Section.Job);
-			}
+#if DURIN_WITH_EDITOR
+				if (!bCooked) Result = Section.BeginCompilation();
+				else
 #endif
+					Result = LoadCookedShaderRuntimeRequest(Section.Name, Section.Types, *Section.Map);
+			}
 			if (!Result) Section.Error = std::move(Result.error());
 		}
 		auto Publish = [Batch](FRHICommandListImmediate&) {

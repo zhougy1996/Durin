@@ -100,7 +100,6 @@ namespace Durin
 		return Fail("The preview input type is unsupported.");
 	}
 
-#if DURIN_WITH_EDITORONLY_DATA
 	auto MIR::FGraphBuilderImpl::FunctionPreviewColor(const FExpressionValue& Value, EMaterialProgramValueType Type) -> FValueRef
 	{
 		using T = EMaterialProgramValueType;
@@ -146,21 +145,18 @@ namespace Durin
 		if (!Result.Diagnostics.empty()) return Finish({});
 		return FinishSurface(Roots, EMaterialDomain::Surface, Demanded, PreviewValue);
 	}
-#endif
 
 	auto MIR::BuildSurface(const FMaterialRootInputs& Outputs, FBuildEnvironment Environment, EMaterialDomain Domain) -> MIR::FBuildResult
 	{
 		return FGraphBuilderImpl(std::move(Environment)).FinishSurface(Outputs, Domain);
 	}
 
-#if DURIN_WITH_EDITORONLY_DATA
 	static auto FindExpressionOwner(const DMaterialInterface& Material) -> const DMaterial*
 	{
 		const DMaterialInterface* Root = &Material;
 		for (uint32 Depth = 0; Root && Root->GetParent() && Depth < MaterialMaximumParentDepth; ++Depth) Root = Root->GetParent();
 		return Cast<DMaterial>(Root);
 	}
-#endif
 
 	enum class EMaterialCapturePurpose { Compilation, ParameterReachability };
 
@@ -170,10 +166,6 @@ namespace Durin
 	{
 		check(IsInGameThread());
 		FMaterialCompilerSnapshotResult Result;
-#if !DURIN_WITH_EDITORONLY_DATA
-		Result.Diagnostics.push_back({.Message = "Material has no typed expression owner."});
-		return Result;
-#else
 		const auto* Owner = FindExpressionOwner(Material);
 		if (!Owner)
 		{
@@ -233,7 +225,6 @@ namespace Durin
 			.StaticProperties = Properties}, std::move(Environment)};
 		Result.Snapshot.emplace(std::move(Snapshot));
 		return Result;
-#endif
 	}
 
 	auto SnapshotMaterialCompilerInput(const DMaterialInterface& Material, FMaterialCompilerEnvironment Environment)
@@ -250,7 +241,6 @@ namespace Durin
 	}
 
 
-#if DURIN_WITH_EDITORONLY_DATA
 	struct FMaterialCachedExpressionData
 	{
 		struct FCollection
@@ -413,12 +403,10 @@ namespace Durin
 		ScheduleMaterialEdit();
 		return {};
 	}
-#endif
 
 	auto ResolveMaterialExpressionDependencies(const DMaterialInterface& Material, FMaterialCompilerEnvironment& Environment)
 		-> std::expected<void, std::string>
 	{
-#if DURIN_WITH_EDITORONLY_DATA
 		const auto* Owner = FindExpressionOwner(Material);
 		if (!Owner) return std::unexpected("Material has no typed expression owner.");
 		const auto Summary = Owner->GetCachedExpressionData();
@@ -461,9 +449,6 @@ namespace Durin
 				Found->Value = Override.Value;
 			}
 		return {};
-#else
-		return std::unexpected("Material has no typed expression owner.");
-#endif
 	}
 
 	FMaterialGraphCapture::FMaterialGraphCapture(MIR::FGraphSnapshot&& Input, std::weak_ptr<const FMaterialCachedExpressionData> Summary)
@@ -474,18 +459,13 @@ namespace Durin
 
 	auto FMaterialGraphCapture::MatchesExpressionData(const DMaterialInterface& Material) const -> bool
 	{
-#if DURIN_WITH_EDITORONLY_DATA
 		const auto* Base = FindExpressionOwner(Material);
 		return Base && Base->GetCachedExpressionData() == ExpressionData.lock();
-#else
-		return false;
-#endif
 	}
 
 	auto FindMaterialUniformCollection(const DMaterialInterface& Material, FGuid Id, std::string_view AssetPath)
 		-> DMaterialParameterCollection*
 	{
-#if DURIN_WITH_EDITORONLY_DATA
 		if (const auto* Base = FindExpressionOwner(Material))
 		{
 			for (const auto& Stamp : Base->GetCachedExpressionData()->Collections)
@@ -493,7 +473,6 @@ namespace Durin
 					&& Collection->GetCollectionId() == Id && (AssetPath.empty() || Stamp.Path == AssetPath))
 					return Collection;
 		}
-#endif
 		return nullptr;
 	}
 
@@ -501,7 +480,6 @@ namespace Durin
 		FMaterialCompilerEnvironment& Environment, FMaterialShaderMapLayoutPtr& Selection,
 		std::vector<FMaterialProgramDiagnostic>& Diagnostics) const -> std::shared_ptr<const FMaterialGraphCapture>
 	{
-#if DURIN_WITH_EDITORONLY_DATA
 		const auto* Base = GetMaterial();
 		if (!Base) { Diagnostics.push_back({.Message = "Material has no typed expression owner."}); return {}; }
 		const auto Summary = Base->GetCachedExpressionData();
@@ -515,10 +493,6 @@ namespace Durin
 		std::erase_if(Summary->Captures, [](const auto& Pair) { return Pair.second.expired(); });
 		Summary->Captures.insert_or_assign(MapKey, Cached);
 		return Cached;
-#else
-		Diagnostics.push_back({.Message = "Material has no typed expression owner."});
-		return {};
-#endif
 	}
 
 	auto DMaterialInterface::GetAuthoredParameterReachability() const

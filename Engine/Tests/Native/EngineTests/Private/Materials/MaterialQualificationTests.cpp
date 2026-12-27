@@ -1,6 +1,5 @@
 #include "MaterialExpressionRecipeTestSupport.h"
-#include "../../../../../Source/Runtime/Engine/Private/Materials/MaterialPreshaderValidation.h"
-#include "../../../../../Source/Runtime/Engine/Private/Materials/MaterialUniformExpressionTrace.h"
+#include "MaterialUniformTestSupport.h"
 #include "AssetForge/Builtins/PBRSurfaceMaterial.h"
 #include "NativeDObjectTestSupport.h"
 #include "MaterialCompileTestEnvironment.h"
@@ -469,17 +468,17 @@ TEST(FMaterialQualificationTests, NumericUniformRefresh)
 	// Isolate storage costs at both extremes, independent of compiler scheduling.
 	for (const bool Spill : {false, true})
 	{
-		FUniformExpressionBuilder Builder;
+		FUniformExpressionData Data;
 		if (Spill)
 		{
 			constexpr uint16 Slots = FMaterialPreshader::MaxScratchSlots;
 			constexpr uint16 Last = Slots * 4 + 3;
-			Builder.SetScratchSlots(Slots);
-			const auto Output = Builder.AllocateOutput(1).value();
-			Builder.AddConstant({Last, 1, {1.f}});
-			Builder.AddInstruction({EPreshaderOpcode::Negate, 1, Output, {{{Last, 1}}}, 1});
+			Data.Preshader.ScratchSlots = Slots;
+			Data.Preshader.OutputWidths = {1};
+			Data.Preshader.Constants = {{Last, 1, {1.f}}};
+			Data.Preshader.Instructions = {{EPreshaderOpcode::Negate, 1, 0, {{{Last, 1}}}, 1}};
 		}
-		const auto Map = std::make_shared<FMaterialShaderMap>(std::move(Builder).Finalize().value());
+		const auto Map = std::make_shared<FMaterialShaderMap>(Testing::MakeUniformProgram(std::move(Data)).value());
 		const FMaterialUniformInputs Inputs(Map->GetUniformProgram());
 		EnqueueRenderCommand("StorageExtremes", [&](FRHICommandListImmediate&) {
 			FUniformExpressionCache Cache;
@@ -689,23 +688,20 @@ TEST(FMaterialQualificationTests, NumericUniformRefresh)
 			}
 		}
 
-		MaterialBuildPrivate::FScopedPreshaderAdmissions Admissions;
 		if (Workload == "texture")
 			ASSERT_TRUE(Instances.front()->SetTextureParameterValue("Image", B.Get()));
 		else
 			ASSERT_TRUE(Instances.front()->SetScalarParameterValue("Amount", .875f));
 		EnqueueRenderCommand("ObserveUniformRefresh", [&](FRHICommandListImmediate&) {
 			const auto* Proxy = Proxies.front();
-			FScopedUniformExpressionTrace Observation(Proxy->GetUniformExpressionCache());
 			ASSERT_TRUE(Proxy->EvaluateUniformExpressions_RenderThread());
+			const auto& Cache = Proxy->GetUniformExpressionCache();
+			const auto Snapshot = Cache.GetRepresentation();
+			EXPECT_EQ(Snapshot.GetProgram(), Map->GetUniformProgram().get());
 			ASSERT_TRUE(Proxy->EvaluateUniformExpressions_RenderThread());
-			EXPECT_EQ(Observation.Demands, 2u);
-			EXPECT_EQ(Observation.Executions, Workload == "texture" ? 0u : 1u);
-			EXPECT_EQ(Observation.Rebindings, Workload == "texture" ? 1u : 0u);
-			EXPECT_EQ(Observation.Publications, 0u);
+			EXPECT_EQ(Cache.GetRepresentation(), Snapshot);
 		});
 		FlushRenderingCommands();
-		EXPECT_EQ(Admissions.Count(), 0);
 		EXPECT_TRUE(Trace.Drain().empty());
 		for (auto* Instance : Instances) EXPECT_EQ(Instance->GetGameThreadShaderMap(), Map);
 	}

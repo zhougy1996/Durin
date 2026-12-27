@@ -47,8 +47,7 @@ namespace Durin
 			EShaderFrequency InFrequency,
 			std::string_view InEntryPoint,
 			FShaderFactoryFunction InFactory,
-			FShouldCompilePermutationFunction InShouldCompilePermutation,
-			FModifyCompilationEnvironmentFunction InModifyCompilationEnvironment,
+			FShaderTypeCallbacks InTypeCallbacks,
 			const FShaderParametersMetadata* InParametersMetadata = nullptr);
 
 		ENGINE_API static auto GetTypeList()
@@ -92,12 +91,11 @@ namespace Durin
 			InFrequency,
 			InEntryPoint,
 			&CreateDefaultShaderInstance<ShaderType>,
-			&ShouldCompileGlobalShaderPermutation<ShaderType>,
+			{&ShouldCompileGlobalShaderPermutation<ShaderType>,
 #if DURIN_WITH_EDITOR
-			&ModifyGlobalShaderCompilationEnvironment<ShaderType>,
-#else
-			nullptr,
+				&ModifyGlobalShaderCompilationEnvironment<ShaderType>,
 #endif
+			},
 			InParametersMetadata);
 	}
 

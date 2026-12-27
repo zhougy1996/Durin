@@ -1,4 +1,3 @@
-#include "../../../../../Source/Runtime/Engine/Private/Materials/MaterialPreshaderValidation.h"
 #include "NativeDObjectTestSupport.h"
 #include "TypedMaterialGraphTestFixture.h"
 #include "DObject/Package.h"
@@ -90,49 +89,49 @@ namespace
 	};
 }
 
-TEST_F(FMaterialParameterCollectionTests, PublicationResolvesDefaultsAndRejectsMissingPathsOrSchemas)
+TEST_F(FMaterialParameterCollectionTests, CookUsesCapturedDefaultsAndRenderingResolvesOnlyTheOwningGraph)
 {
-	using namespace Durin::MaterialBuildPrivate;
+	using MaterialBuildPrivate::BindCompiledCollections;
 	auto* Collection = Make<DMaterialParameterCollection>("PublicationCollection");
 	auto Declaration = MakeDeclaration("Exposure", EMaterialParameterType::Scalar, FVector4(1.0));
 	ASSERT_TRUE(Collection->SetDeclarations(std::array{Declaration}));
-	auto Expected = Collection->BuildLayout(); ASSERT_TRUE(Expected);
-	Declaration.DefaultValue = FVector4(2.0); ASSERT_TRUE(Collection->SetDeclarations(std::array{Declaration}));
-	auto Map = std::make_shared<FMaterialShaderMap>();
-	Map->SetCollectionLayouts(std::span(&*Expected, 1));
-	MIR::FCompilerInput Input;
-	Input.Collections = {*Expected};
-	std::vector<FMaterialParameterCollectionLayout> BoundCollections;
-	std::vector<FMaterialProgramDiagnostic> Diagnostics;
-	const auto Bind = [&](EMaterialCollectionSource Source) {
-		Diagnostics.clear();
-		return BindMaterialCollections(BoundCollections, Map, Input.Collections, Source, Diagnostics);
-	};
-	ASSERT_TRUE(Bind(EMaterialCollectionSource::RequestSnapshot));
-	EXPECT_EQ(BoundCollections.front().DefaultPayload, Expected->DefaultPayload);
-	ASSERT_TRUE(Bind(EMaterialCollectionSource::LiveObjects));
-	const auto Live = Collection->BuildLayout();
-	ASSERT_TRUE(Live);
-	EXPECT_EQ(BoundCollections.front().DefaultPayload, Live->DefaultPayload);
-	EXPECT_TRUE(Map->CompilationOutput.CollectionLayouts.front().DefaultPayload.empty());
-	auto ExpectFailure = [&](std::string_view Reason) {
-		ASSERT_FALSE(Bind(EMaterialCollectionSource::LiveObjects));
-		ASSERT_EQ(Diagnostics.size(), 1u);
-		EXPECT_NE(Diagnostics.front().Message.find(Reason), std::string::npos);
-		EXPECT_NE(Diagnostics.front().Message.find(Expected->CollectionId.ToString()), std::string::npos);
-	};
-	Input.Collections.front().AssetPath += "Missing";
-	ExpectFailure("live collection is missing");
-	Input.Collections.clear();
-	ExpectFailure("missing from compile request");
-	Input.Collections = {*Expected};
-	++Input.Collections.front().SchemaVersion;
-	ExpectFailure("request schema differs");
-	Input.Collections = {*Expected};
-	Declaration.Type = EMaterialParameterType::Vector4; ASSERT_TRUE(Collection->SetDeclarations(std::array{Declaration}));
-	ExpectFailure("live schema differs");
-	MarkAsGarbage(Collection);
-	ExpectFailure("live collection is missing");
+	auto Expected = Collection->BuildLayout();
+	ASSERT_TRUE(Expected);
+	FMaterialShaderMap Map;
+	Map.SetCollectionLayouts(std::span(&*Expected, 1));
+	auto* Material = Make<DMaterial>("CollectionOwner");
+	EXPECT_FALSE(BindCompiledCollections(Map, {}, Material));
+
+	auto* Expression = Make<DMaterialExpressionCollectionParameter>("ExposureInput");
+	Expression->Id = FGuid::NewGuid();
+	Expression->Collection = Collection;
+	Expression->ParameterId = Declaration.Id;
+	FMaterialRootInputs Outputs;
+	Outputs.Get(EMaterialProperty::MP_Roughness).Connection.Connect(0, Expression);
+	ASSERT_TRUE(Material->SetMaterialExpressions(std::array<DMaterialExpression*, 1>{Expression}, Outputs));
+	(void)FAssetCompilingManager::Get().FinishAllCompilation();
+	ASSERT_TRUE(Collection->SetDefaultValue(Declaration.Id, FVector4(2.0)));
+	auto Snapshot = std::array{*Expected};
+	const auto Cooked = BindCompiledCollections(Map, Snapshot, nullptr);
+	ASSERT_TRUE(Cooked);
+	EXPECT_EQ(Cooked->front().DefaultPayload, Expected->DefaultPayload);
+	const auto Current = Collection->BuildLayout();
+	ASSERT_TRUE(Current);
+	ASSERT_NE(Current->DefaultPayload, Expected->DefaultPayload);
+	const auto Resident = BindCompiledCollections(Map, {}, Material);
+	ASSERT_TRUE(Resident);
+	EXPECT_EQ(Resident->front().DefaultPayload, Current->DefaultPayload);
+	EXPECT_FALSE(BindCompiledCollections(Map, {}, nullptr));
+	Snapshot.front().AssetPath += "Missing";
+	EXPECT_FALSE(BindCompiledCollections(Map, Snapshot, Material));
+	Snapshot = {*Expected};
+	++Snapshot.front().SchemaVersion;
+	EXPECT_FALSE(BindCompiledCollections(Map, Snapshot, nullptr));
+	Snapshot = {*Expected};
+	Snapshot.front().DefaultPayload.clear();
+	EXPECT_FALSE(BindCompiledCollections(Map, Snapshot, nullptr));
+	++Map.CompilationOutput.CollectionLayouts.front().SchemaVersion;
+	EXPECT_FALSE(BindCompiledCollections(Map, {}, Material));
 }
 
 TEST_F(FMaterialParameterCollectionTests,
@@ -331,38 +330,8 @@ TEST_F(FMaterialParameterCollectionTests,
 	ASSERT_TRUE(FirstBindings);
 	ASSERT_EQ(FirstBindings->size(), 1u);
 	ASSERT_EQ(First->GetCompilationOutput().CollectionLayouts.size(), 1u);
-	{
-		std::vector<FMaterialParameterCollectionLayout> Bound;
-		std::vector<FMaterialProgramDiagnostic> Diagnostics;
-		const auto Bind = [&](std::span<const FMaterialParameterCollectionLayout> Collections) {
-			return MaterialBuildPrivate::BindMaterialCollections(Bound, First, Collections,
-				MaterialBuildPrivate::EMaterialCollectionSource::RequestSnapshot, Diagnostics);
-		};
-		EXPECT_FALSE(Bind({}));
-		auto Snapshot = *FirstBindings;
-		++Snapshot.front().SchemaVersion;
-		EXPECT_FALSE(Bind(Snapshot));
-		Snapshot = *FirstBindings;
-		Snapshot.front().DefaultPayload.clear();
-		EXPECT_FALSE(Bind(Snapshot));
-		MaterialBuildPrivate::FScopedPreshaderAdmissions Admissions;
-		EXPECT_TRUE(Bind(*FirstBindings));
-		EXPECT_TRUE(Bind(*FirstBindings));
-		EXPECT_EQ(Bound, *FirstBindings);
-		EXPECT_EQ(Admissions.Count(), 0);
-	}
 	EXPECT_TRUE(First->GetCompilationOutput().CollectionLayouts.front().DefaultPayload.empty());
 	EXPECT_TRUE(First->GetCompilationOutput().CollectionLayouts.front().AssetPath.empty());
-	{
-		auto Incompatible = std::make_shared<FMaterialShaderMap>(*First);
-		++Incompatible->CompilationOutput.CollectionLayouts.front().SchemaVersion;
-		std::vector<FMaterialParameterCollectionLayout> Bound;
-		std::vector<FMaterialProgramDiagnostic> Diagnostics;
-		EXPECT_FALSE(MaterialBuildPrivate::BindMaterialCollections(Bound, Incompatible, {},
-			MaterialBuildPrivate::EMaterialCollectionSource::LiveObjects, Diagnostics, Material));
-		ASSERT_EQ(Diagnostics.size(), 1u);
-		EXPECT_NE(Diagnostics.front().Message.find("live schema differs"), std::string::npos);
-	}
 	const auto FirstIdentity = First->ShaderMapId;
 	const auto FirstDefaults = FirstBindings->front().DefaultPayload;
 

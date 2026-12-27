@@ -24,7 +24,6 @@
 #include "SceneView.h"
 #include "Shader/Shader.h"
 #include "Shader/MaterialShader.h"
-#include "Shader/ShaderCompilerCore.h"
 #include "StaticMesh/StaticMeshResources.h"
 #include "StaticMesh/LocalVertexFactory.h"
 #include "Rendering/StaticMeshBatchBinding.h"

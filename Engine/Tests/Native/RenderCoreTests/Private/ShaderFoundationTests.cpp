@@ -21,6 +21,7 @@
 #include "RHIResources.h"
 #include "ShaderCore.h"
 #include "MetalShaderFormat.h"
+#include "ShaderFormat.h"
 #include "ShaderBuild/ShaderPaths.h"
 #include "Shader/ShaderMapPreparation.h"
 #include "Threading/Runnable.h"
@@ -41,7 +42,7 @@ namespace Durin
         const FShaderParametersMetadata Metadata{.StructName = "Ordinary", .StructSize = 16 + sizeof(FRHIUniformBufferRange),
             .StructAlignment = 8, .Members = Members};
         FShaderType Type("OrdinarySchemaAdmission", "/Unit/Schema", EShaderFrequency::Fragment, "main",
-            {}, nullptr, nullptr, nullptr, &Metadata);
+            {}, nullptr, {}, &Metadata);
         FTestShaderParameters Fixture;
         Fixture = {
             {.Name = "Input", .StageFlags = EShaderStageFlags::Fragment, .SetIndex = 2, .BindingIndex = 9,
@@ -76,7 +77,7 @@ namespace Durin
         ChangedMembers[0].ShaderType = "TextureCube";
         ChangedMetadata.Members = ChangedMembers;
         FShaderType ChangedType("OrdinarySchemaAdmissionChanged", "/Unit/Schema", EShaderFrequency::Fragment,
-            "main", {}, nullptr, nullptr, nullptr, &ChangedMetadata);
+            "main", {}, nullptr, {}, &ChangedMetadata);
         FShaderCompileOptions ChangedOptions(VulkanShaderTarget);
         ChangedType.ModifyCompilationEnvironment({}, ChangedOptions);
         EXPECT_NE(FirstKey, ChangedOptions.ParameterSignatures);
@@ -95,7 +96,7 @@ namespace Durin
 			.Kind = EShaderParameterMemberKind::Struct, .StructMetadata = &Nested}};
 		const auto Root = MakeInlineShaderParametersMetadata<FParameters>("Root", RootMembers);
 		FShaderType Type("TestBindings", "/Unit/Parameters", EShaderFrequency::Fragment,
-			"main", {}, nullptr, nullptr, nullptr, &Root);
+			"main", {}, nullptr, {}, &Root);
 		FShaderMapBase Map;
 		const std::array Entries{&Type};
 		FTestShaderParameters Fixture;
@@ -132,7 +133,7 @@ namespace Durin
 		const FShaderParametersMetadata Metadata{.StructSize = 48, .Members = Members};
 		const auto Register = [&] {
 			return FShaderType("PortableBindings", "/Unit/Portable", EShaderFrequency::Fragment,
-				"main", {}, nullptr, nullptr, nullptr, &Metadata);
+				"main", {}, nullptr, {}, &Metadata);
 		};
 		FShaderBindingContent Content;
 		{
@@ -209,7 +210,7 @@ namespace Durin
 			.Members = std::span(&Field, 1)};
 		const auto Register = [&] {
 			return FShaderType("StaticView", "/Unit/Static", EShaderFrequency::Fragment,
-				"Main", {}, nullptr, nullptr, nullptr, &Metadata, EShaderTypeCategory::Ordinary,
+				"Main", {}, nullptr, {}, &Metadata, EShaderTypeCategory::Ordinary,
 				[](FShaderParameterField& Member) {
 					Member.StaticUniform.Slot = ERHIUniformBufferStaticSlot::Scene;
 					return true;
@@ -242,10 +243,10 @@ namespace Durin
 			return true;
 		};
 		const FShaderType Vertex("StaticVertex", "/Unit/Shared", EShaderFrequency::Vertex,
-			"VS", {}, nullptr, nullptr, nullptr, &Metadata, EShaderTypeCategory::Ordinary, Scene);
+			"VS", {}, nullptr, {}, &Metadata, EShaderTypeCategory::Ordinary, Scene);
 		const auto Fragment = [&](FResolveShaderStaticUniform Resolve) {
 			return FShaderType("SharedFragment", "/Unit/Shared", EShaderFrequency::Fragment,
-				"PS", {}, nullptr, nullptr, nullptr, &Metadata, EShaderTypeCategory::Ordinary, Resolve);
+				"PS", {}, nullptr, {}, &Metadata, EShaderTypeCategory::Ordinary, Resolve);
 		};
 		FShaderCompileOptions Options(VulkanShaderTarget);
 		Options.StaticUniforms["Stale"] = {ERHIUniformBufferStaticSlot::View};
@@ -277,7 +278,7 @@ namespace Durin
 		const FShaderParametersMetadata Metadata{.StructSize = 24, .Members = Members};
 		const auto Register = [&] {
 			return FShaderType("ArrayStorage", "/Unit/Storage", EShaderFrequency::Fragment,
-				"PS", {}, nullptr, nullptr, nullptr, &Metadata);
+				"PS", {}, nullptr, {}, &Metadata);
 		};
 		EXPECT_FALSE(Register().GetParameterLayout());
 		Members[0].Type = T::GraphTexture;
@@ -305,7 +306,7 @@ namespace Durin
 		FShaderParametersMetadata Root{.StructSize = 16, .StructAlignment = 8, .Members = std::span(&Parent, 1)};
 		const auto Register = [&] {
 			return FShaderType("NestedRegistrationOffsets", "/Unit/Nested", EShaderFrequency::Fragment,
-				"Main", {}, nullptr, nullptr, nullptr, &Root);
+				"Main", {}, nullptr, {}, &Root);
 		};
 		{
 			const auto Type = Register();
@@ -740,7 +741,7 @@ namespace Durin
 				.SetIndex = 0, .BindingIndex = 3,
 				.Type = ERHIBindingType::Sampler, .ArraySize = 1}};
 		FShaderType Type("OptimizedViews", "/Unit/Graph", EShaderFrequency::Compute, "main",
-			{}, nullptr, nullptr, nullptr, Metadata);
+			{}, nullptr, {}, Metadata);
 		FShaderMapBase Map;
 		const std::array Entries{&Type};
 		const auto Result = Map.Initialize(Entries,
@@ -825,7 +826,7 @@ namespace Durin
 			.SetIndex = 0, .BindingIndex = 2, .Type = ERHIBindingType::Sampler,
 			.ArraySize = 2});
 		FShaderType Type("FixedArrays", "/Unit/Array", EShaderFrequency::Fragment, "main",
-			{}, nullptr, nullptr, nullptr, Metadata);
+			{}, nullptr, {}, Metadata);
 		FShaderMapBase Map;
 		const std::array Entries{&Type};
 		const auto Result = Map.Initialize(Entries,
@@ -851,7 +852,7 @@ namespace Durin
 				"Storage", static_cast<uint32>(offsetof(FParameters, Storage)))};
 		const auto ParametersMetadata = MakeTestParametersMetadata<FParameters>(Metadata);
 		FShaderType Type("TestBindings", "/Unit/Parameters", EShaderFrequency::Fragment,
-			"main", {}, nullptr, nullptr, nullptr, &ParametersMetadata);
+			"main", {}, nullptr, {}, &ParametersMetadata);
 		FShaderMapBase Map;
 		const std::array Entries{&Type};
 		FTestShaderParameters Fixture;
@@ -902,7 +903,7 @@ namespace Durin
 				"Transforms", static_cast<uint32>(offsetof(FParameters, Transforms)))};
 		const auto ParametersMetadata = MakeTestParametersMetadata<FParameters>(Metadata);
 		FShaderType Type("TestBindings", "/Unit/Parameters", EShaderFrequency::Fragment,
-			"main", {}, nullptr, nullptr, nullptr, &ParametersMetadata);
+			"main", {}, nullptr, {}, &ParametersMetadata);
 		FShaderMapBase Map;
 		const std::array Entries{&Type};
 		FTestShaderParameters Fixture;
@@ -950,8 +951,7 @@ namespace Durin
 			"fragmentMain",
 			{},
 			nullptr,
-			nullptr,
-			nullptr,
+			{},
 			&ParametersMetadata
 		);
 		std::array<const FShaderType*, 1> ShaderTypes = {&FragmentShaderType};
@@ -1743,7 +1743,7 @@ namespace Durin
 	{
 		const auto* Metadata = GetShaderParametersMetadataOrNull<FConflictingIncludes>();
 		FShaderType Type("ConflictingIncludes", "/Unit/Includes", EShaderFrequency::Fragment,
-			"Main", {}, nullptr, nullptr, nullptr, Metadata);
+			"Main", {}, nullptr, {}, Metadata);
 		const auto Schema = Type.GetParameterLayout();
 		ASSERT_FALSE(Schema);
 		EXPECT_NE(Schema.error().find("First.FontTexture"), std::string::npos);

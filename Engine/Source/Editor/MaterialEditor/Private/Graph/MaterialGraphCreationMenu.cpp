@@ -2,7 +2,6 @@
 #include "Graph/MaterialGraphCatalog.h"
 #include "Misc/UnifiedError.h"
 #include "Materials/Material.h"
-#include "Materials/MaterialExpressionDescription.h"
 #include "Materials/MaterialExpressionVector.h"
 #include "Graph/MaterialGraphValueTypes.h"
 #include "Graph/MaterialGraphCreationShortcuts.h"

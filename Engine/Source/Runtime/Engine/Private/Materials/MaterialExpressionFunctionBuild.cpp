@@ -42,7 +42,6 @@ namespace Durin
 	auto MIR::FEmitter::FunctionInput(const FMaterialFunctionPort& Port) -> MIR::FExpressionValue
 	{
 		if (!Builder.Context->Function) return Builder.Fail("Function input terminal has no owning invocation.");
-#if DURIN_WITH_EDITORONLY_DATA
 		if (const auto* Call = Builder.Context->Call)
 		{
 			const auto Index = Call->FindInputBindingIndex(Port.Id);
@@ -58,7 +57,6 @@ namespace Durin
 			}
 			if (Connected) return FunctionValue(Source, Port);
 		}
-#endif
 		FExpressionValue Value;
 		const auto& Default = Port.Default;
 		switch (Default.Kind)
@@ -72,7 +70,6 @@ namespace Durin
 			Value = Literal(std::span(Components).first(static_cast<size_t>(Port.Type) + 1));
 			break;
 		}
-#if DURIN_WITH_EDITORONLY_DATA
 		case EMaterialFunctionDefaultKind::Input:
 		{
 			auto* Referenced = Builder.Context->Function->FindInputTerminal(Default.InputId);
@@ -80,7 +77,6 @@ namespace Durin
 			Value = Resolve({Referenced});
 			break;
 		}
-#endif
 		case EMaterialFunctionDefaultKind::UV0:
 			Value = UVChannel(0);
 			break;
@@ -98,7 +94,6 @@ namespace Durin
 		Output(0, FunctionValue(Resolve(Terminal.Source), Terminal.Port));
 	}
 
-#if DURIN_WITH_EDITORONLY_DATA
 	auto MIR::FGraphBuilderImpl::RegisterFunction(const DMaterialFunction* Function) -> void
 	{
 		if (!Functions.insert(Function).second) return;
@@ -124,13 +119,9 @@ namespace Durin
 		const TGuardValue Callee(Context, &Child);
 		return Resolve({Terminal});
 	}
-#endif
 
 	auto MIR::FEmitter::FunctionCall(const DMaterialExpressionFunctionCall& Call) -> void
 	{
-#if !DURIN_WITH_EDITORONLY_DATA
-		return Fail("Function call has no available expression body.");
-#else
 		const auto* Function = IsValid(Call.Function.Get()) ? Cast<DMaterialFunction>(Call.Function.Get()) : nullptr;
 		if (!Function) return Fail("Function call has no available expression body.");
 		uint32 Depth = 0;
@@ -141,7 +132,6 @@ namespace Durin
 		auto* Parent = Builder.Context;
 		Parent->Current->second.Subgraph = std::make_unique<FGraphBuilderImpl::FSubgraphContext>(Parent, &Call, Function);
 		Builder.RegisterFunction(Function);
-#endif
 	}
 }
 #endif

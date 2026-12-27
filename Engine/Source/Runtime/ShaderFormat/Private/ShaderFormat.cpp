@@ -175,6 +175,7 @@ namespace Durin::ShaderFormat
 		return Hash.Finalize().HashLow;
 	}
 
+#if DURIN_WITH_EDITOR
 	auto FinalizeMetalLibrary(const FShaderCode& Source, FSharedByteBuffer Code) -> std::expected<FShaderCode, std::string>
 	{
 		if (!Source || Source.GetTarget() != MetalShaderTarget || Source.GetCode().IsEmpty())
@@ -195,6 +196,7 @@ namespace Durin::ShaderFormat
 		return Result;
 	}
 
+#endif
 	auto DecodeShaderMetadata(FShaderStageBuilder Input, FXxHash128 CodeHash, FXxHash128 Identity)
 		-> std::expected<FShaderCode, std::string>
 	{

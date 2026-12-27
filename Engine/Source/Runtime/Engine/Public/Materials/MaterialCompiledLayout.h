@@ -34,6 +34,7 @@ namespace Durin
 		auto operator<=>(const FMaterialFieldKey&) const = default;
 	};
 
+#if DURIN_WITH_EDITOR
 	struct FMaterialCompilerParameterDeclaration
 	{
 		FMaterialFieldKey Id;
@@ -47,6 +48,7 @@ namespace Durin
 		auto operator==(const FMaterialCompilerParameterDeclaration&) const
 			-> bool = default;
 	};
+#endif
 
 	inline constexpr uint32 MaterialRenderMaxResourceCount = 64;
 	inline constexpr uint32 MaterialRenderMaxUniformPayloadBytes = 16 * 1024;
@@ -152,14 +154,14 @@ namespace Durin
 	// Target policy, further clamped to the active device when one is available.
 	// Reserves four sampled images, two samplers and five uniform buffers for
 	// view/pass controls, lighting, material, geometry and deformation/selection.
-	struct FMaterialCompilerResourceLimits
+	struct FMaterialResourceLimits
 	{
 		uint32 SampledImages = 16;
 		uint32 Samplers = 16;
 		uint32 UniformBuffers = 12;
 		uint32 StageResources = 128;
 		uint32 UniformBufferBytes = MaterialRenderMaxUniformPayloadBytes;
-		auto operator==(const FMaterialCompilerResourceLimits&) const -> bool = default;
+		auto operator==(const FMaterialResourceLimits&) const -> bool = default;
 	};
 
 	enum class EMaterialLayoutError : uint8
@@ -182,11 +184,8 @@ namespace Durin
 		explicit operator bool() const { return Error == EMaterialLayoutError::None; }
 	};
 
-	[[nodiscard]] ENGINE_API auto CompileCollectionLayout(
-		std::span<const FMaterialCompilerParameterDeclaration> Parameters)
-		-> std::expected<FMaterialCollectionUniformLayout, FMaterialLayoutValidationResult>;
 	[[nodiscard]] ENGINE_API auto ValidateCollectionLayout(
 		const FMaterialCollectionUniformLayout& Layout,
-		const FMaterialCompilerResourceLimits& Limits = {}) -> FMaterialLayoutValidationResult;
+		const FMaterialResourceLimits& Limits = {}) -> FMaterialLayoutValidationResult;
 	ENGINE_API auto GetMaterialLayoutErrorText(EMaterialLayoutError Error) -> std::string_view;
 }

@@ -4,6 +4,7 @@
 
 #include "Materials/MaterialExpression.h"
 #include "Materials/MaterialExpressionIO.h"
+#include "Materials/MaterialProgramTypes.h"
 #include "Materials/MaterialExpressionTextureParameter.h"
 #include "Materials/MaterialTypes.h"
 
@@ -38,26 +39,24 @@ namespace Durin
 		DPROPERTY()
 		FMaterialNumericInput DDY{2};
 
+#if DURIN_WITH_EDITOR
 		auto GetTextureSampleInfo() const -> std::optional<FMaterialExpressionTextureSample> override { return Sample; }
 		ENGINE_API auto GetCreationName() const -> std::string_view override;
 		ENGINE_API auto GetCreationDescription() const -> std::string_view override;
 		ENGINE_API auto GetMenuCategory() const -> std::string_view override;
 		ENGINE_API auto GetInputInfo(int32 Index) const -> FMaterialExpressionInputInfo override;
-#if DURIN_WITH_EDITORONLY_DATA
 		auto IsInputConnectionRequired(int32 Index) const -> bool override
 		{
 			return Index != 1 && Super::IsInputConnectionRequired(Index);
 		}
+
 		auto GetTextureSampleReadMode() -> EMaterialTextureReadMode* override { return &ReadMode; }
 		ENGINE_API auto GetOutput(int32 Index) const -> std::optional<FMaterialExpressionOutput> override;
-#endif
-
-#if DURIN_WITH_EDITOR
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
-#endif
 
 	private:
 		static constexpr FMaterialExpressionTextureSample Sample{EMaterialTextureDimension::Texture2D, false};
+#endif
 	};
 
 	// Samples a connected resource using a Float3 direction source.
@@ -87,22 +86,19 @@ namespace Durin
 		DPROPERTY()
 		FMaterialNumericInput DDY{3};
 
+#if DURIN_WITH_EDITOR
 		auto GetTextureSampleInfo() const -> std::optional<FMaterialExpressionTextureSample> override { return Sample; }
 		ENGINE_API auto GetCreationName() const -> std::string_view override;
 		ENGINE_API auto GetCreationDescription() const -> std::string_view override;
 		ENGINE_API auto GetMenuCategory() const -> std::string_view override;
 		ENGINE_API auto GetInputInfo(int32 Index) const -> FMaterialExpressionInputInfo override;
-#if DURIN_WITH_EDITORONLY_DATA
 		auto GetTextureSampleReadMode() -> EMaterialTextureReadMode* override { return &ReadMode; }
 		ENGINE_API auto GetOutput(int32 Index) const -> std::optional<FMaterialExpressionOutput> override;
-#endif
-
-#if DURIN_WITH_EDITOR
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
-#endif
 
 	private:
 		static constexpr FMaterialExpressionTextureSample Sample{EMaterialTextureDimension::TextureCube, false};
+#endif
 	};
 
 	// A combined resource owner adds only UV sampling state.
@@ -129,26 +125,24 @@ namespace Durin
 		DPROPERTY()
 		FMaterialNumericInput DDY{2};
 
+#if DURIN_WITH_EDITOR
 		auto GetTextureSampleInfo() const -> std::optional<FMaterialExpressionTextureSample> override { return Sample; }
 		ENGINE_API auto GetCreationName() const -> std::string_view override;
 		ENGINE_API auto GetCreationDescription() const -> std::string_view override;
 		ENGINE_API auto GetMenuCategory() const -> std::string_view override;
 		ENGINE_API auto GetInputInfo(int32 Index) const -> FMaterialExpressionInputInfo override;
-#if DURIN_WITH_EDITORONLY_DATA
 		auto IsInputConnectionRequired(int32 Index) const -> bool override
 		{
 			return Index != 0 && Super::IsInputConnectionRequired(Index);
 		}
+
 		auto GetTextureSampleReadMode() -> EMaterialTextureReadMode* override { return &ReadMode; }
 		ENGINE_API auto GetOutput(int32 Index) const -> std::optional<FMaterialExpressionOutput> override;
-#endif
-
-#if DURIN_WITH_EDITOR
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
-#endif
 
 	private:
 		static constexpr FMaterialExpressionTextureSample Sample{EMaterialTextureDimension::Texture2D, true};
+#endif
 	};
 
 	// A combined resource owner owns Cube direction sampling state.
@@ -175,21 +169,18 @@ namespace Durin
 		DPROPERTY()
 		FMaterialNumericInput DDY{3};
 
+#if DURIN_WITH_EDITOR
 		auto GetTextureSampleInfo() const -> std::optional<FMaterialExpressionTextureSample> override { return Sample; }
 		ENGINE_API auto GetCreationName() const -> std::string_view override;
 		ENGINE_API auto GetCreationDescription() const -> std::string_view override;
 		ENGINE_API auto GetMenuCategory() const -> std::string_view override;
 		ENGINE_API auto GetInputInfo(int32 Index) const -> FMaterialExpressionInputInfo override;
-#if DURIN_WITH_EDITORONLY_DATA
 		auto GetTextureSampleReadMode() -> EMaterialTextureReadMode* override { return &ReadMode; }
 		ENGINE_API auto GetOutput(int32 Index) const -> std::optional<FMaterialExpressionOutput> override;
-#endif
-
-#if DURIN_WITH_EDITOR
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
-#endif
 
 	private:
 		static constexpr FMaterialExpressionTextureSample Sample{EMaterialTextureDimension::TextureCube, true};
+#endif
 	};
 }

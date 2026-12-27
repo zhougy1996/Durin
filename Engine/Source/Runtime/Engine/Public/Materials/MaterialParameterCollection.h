@@ -157,17 +157,6 @@ namespace Durin
 		}
 	};
 
-	struct FMaterialParameterCollectionCounters
-	{
-		uint64 SubmittedRecords = 0;
-		uint64 ChangedCommits = 0;
-		uint64 NoOpCommits = 0;
-		uint64 RejectedCommits = 0;
-		uint64 Publications = 0;
-		uint64 AssetRefreshPublications = 0;
-		uint64 PayloadBytes = 0;
-	};
-
 	DCLASS()
 	class DMaterialParameterCollectionSubsystem : public DWorldSubsystem
 	{
@@ -192,24 +181,21 @@ namespace Durin
 		// default edit. Unreferenced collections remain lazy.
 		ENGINE_API auto RefreshCollection(DMaterialParameterCollection& Collection)
 			-> std::expected<void, FMaterialParameterCollectionError>;
-		auto GetCounters() const -> FMaterialParameterCollectionCounters { return Counters; }
 		ENGINE_API auto AddReferencedObjects(FReferenceCollector& Collector) -> void override;
 		ENGINE_API auto Deinitialize() noexcept -> void override;
 
 	private:
-		enum class EPendingUpdate : uint8 { None, Override, Asset };
 		struct FState
 		{
 			TObjectPtr<DMaterialParameterCollection> Collection;
 			FMaterialParameterCollectionLayout Layout;
 			std::unordered_map<FGuid, FVector4> Overrides;
-			EPendingUpdate Pending = EPendingUpdate::None;
+			bool bPendingPublication = false;
 		};
 		auto FindOrCreateState(DMaterialParameterCollection& Collection)
 			-> std::expected<FState*, FMaterialParameterCollectionError>;
 		auto FlushDeferredUpdates(FSceneInterface& Scene) -> void;
 
 		std::unordered_map<FGuid, FState> States;
-		FMaterialParameterCollectionCounters Counters;
 	};
 }

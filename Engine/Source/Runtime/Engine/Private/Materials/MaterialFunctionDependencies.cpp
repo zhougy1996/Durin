@@ -1,3 +1,4 @@
+#if DURIN_WITH_EDITOR
 #include "Materials/MaterialFunctionValidation.h"
 #include "Materials/MaterialExpression.h"
 #include "Materials/MaterialExpressionFunctionCall.h"
@@ -15,7 +16,6 @@ namespace Durin
 			Visit(Index, FunctionInputs[Index].Input);
 	}
 
-#if DURIN_WITH_EDITORONLY_DATA
 	namespace
 	{
 		auto RefreshCall(DMaterialExpressionFunctionCall& Call, DMaterialFunctionInterface* Function,
@@ -206,5 +206,5 @@ namespace Durin
 		Result.bSucceeded = true;
 		return Result;
 	}
-#endif
 }
+#endif

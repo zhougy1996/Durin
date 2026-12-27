@@ -116,7 +116,10 @@ For numeric variation while sharing a material, use
 ### World-scoped parameter collections
 
 `DMaterialParameterCollection` owns numeric declarations, stable member GUIDs, and
-defaults. Each world has its own `DMaterialParameterCollectionSubsystem`.
+defaults. `BuildLayout` orders declarations by member GUID once and uses
+that order for both the field table and the default payload. Loading,
+world updates and binding use these runtime declarations directly.
+Each world has its own `DMaterialParameterCollectionSubsystem`.
 World updates resolve names to member IDs and validate the entire batch before
 changing overrides. Game-thread reads see the new values immediately. Members
 without overrides use asset defaults. Renaming a member on the same asset
@@ -126,15 +129,20 @@ writes to the old object.
 
 At [world publication](../../../../Engine/Source/Runtime/Engine/Private/Engine/WorldCore.cpp),
 `SendAllEndOfFrameUpdates` packs each dirty collection once for the target
-scene. Repeated writes before that point share one immutable render payload.
+scene. Override changes and refreshed defaults set the same pending flag.
+Empty, unchanged and rejected batches leave it untouched. Repeated writes
+before publication share one immutable render payload.
 Direct scene readers must publish first. Waiting for queued commands alone
 does not publish world changes. World teardown discards unpublished values.
 
 Collection layout changes invalidate dependent material configurations. Default
 and per-world value changes update the collection buffers without rebuilding
-shader maps, PSOs, or material proxies. Requests capture a detached collection
-layout. At installation the requesting resource resolves the live asset and
-checks layout compatibility. Renderer binds the accepted layout with the scene
+shader maps, PSOs, or material proxies. Cook uses the request's captured
+defaults. Authored rendering resolves collections through the owning graph,
+including resident map hits without a new capture. Cooked loading uses
+each serialized asset path and verifies the loaded collection ID and layout
+before registering the map. An unrelated loaded object cannot supply a
+missing binding. Renderer binds the accepted layout with the scene
 snapshot, using compatible defaults when world values are absent.
 
 The render thread publishes dirty world buffers during scene update, including
@@ -224,8 +232,17 @@ headless Editor tools produce maps without loading MaterialEditor UI.
 Game uses the same Engine product types for map admission, shared code,
 Preshader execution and PSO preparation. Missing or rejected data goes
 through resource diagnostics and fallback. Game never requests compilation.
+Material resource preparation selects the cooked reader from the asset
+payload policy. Editor can replay cooked packages without starting authored
+work. Global shader sets use the independently initialized shader data
+domain. Both material paths install accepted maps through the same resource
+and proxy publication code.
 Use the [binary audit](../../../Development/Build/BuildSystem.md#material-boundary-audit)
-to verify capability changes across variants.
+to verify capability changes across variants. Pair it with a fresh
+`MaterialCookTests` export and separate Editor and Game runs of
+`MaterialCookGameDrawTests` using the same `DURIN_MATERIAL_GAME_CORPUS_DIR`.
+A parameter override must reuse the immutable program and ShaderMap while
+changing the rendered result.
 
 Material selection, generated jobs, reload subscriptions, map validation and
 PSO preparation share the full `FShaderTargetIdentity`. Platform, backend,
@@ -595,10 +612,16 @@ their own GUID-based layout.
 
 ### Preshader evaluation
 
-MIR lowering and bounded Cook decoding build a private candidate with
-`FUniformExpressionBuilder`. Lowering derives the physical layout. Cook
-must validate the layout as stored. Both paths validate the candidate
-before moving its declarations, Preshader and layout into a read-only
+Only Editor MIR lowering uses `FUniformExpressionBuilder`. It allocates
+output lanes, emits bytecode and derives the physical layout and identity.
+The cooked reader decodes bounded fields directly into owned
+`FUniformExpressionData`. It preserves stored widths, payload size and
+identity for verification. The writer visits the immutable product in
+the same field order without cloning the map or the uniform program.
+
+Both paths transfer exclusive ownership to `FUniformProgramAdmission::Admit`.
+Candidates with outstanding writable references must be copied. Admission
+validates the complete candidate before publishing a read-only
 `FUniformExpressionSet`. A missing program cannot execute. An admitted
 empty program produces the reserved header. The fallback snapshot has no
 program. It obtains its header-only layout from the same layout identity

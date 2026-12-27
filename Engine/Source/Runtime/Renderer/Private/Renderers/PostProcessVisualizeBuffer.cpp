@@ -12,7 +12,6 @@
 #include "Renderers/ScreenPass.h"
 #include "Resources/RenderTargetLayouts.h"
 #include "RDG/RDGShaderParameterStruct.h"
-#include "Shader/ShaderCompilerCore.h"
 
 namespace Durin
 {

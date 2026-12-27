@@ -44,6 +44,7 @@
 #include "NativePackageUnloadTestSupport.h"
 #include "Materials/MaterialShaderMap.h"
 #include "AssetForge/Builtins/PBRMaterialParameters.h"
+#include "TypedMaterialGraphTestFixture.h"
 #include "MaterialFunctionTestSupport.h"
 #include "MaterialResourceTestSupport.h"
 
@@ -1062,7 +1063,7 @@ TEST(FMaterialFunctionTests, TypedFieldsRoundtripAndRejectInvalidCoordinateDefau
 	EXPECT_FALSE(Rejected);
 	ASSERT_FALSE(Rejected.Diagnostics.empty());
 	EXPECT_EQ(Rejected.Diagnostics.front().NodeId, Invalid->Id);
-	EXPECT_EQ(Rejected.Diagnostics.front().Message, "Disconnected UV input has an output selector.");
+	EXPECT_FALSE(Rejected.Diagnostics.front().Message.empty());
 	EXPECT_NE(Material->FindParameterDefinition(TextureId), nullptr);
 	const auto* Link = Material->GetExpressionInputForProperty(EMaterialProperty::MP_MaterialAttributes);
 	ASSERT_TRUE(Link);

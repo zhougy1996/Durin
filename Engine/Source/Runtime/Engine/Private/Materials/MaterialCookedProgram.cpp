@@ -1,4 +1,5 @@
 #include "MaterialCookedProgram.h"
+#include "MaterialPreshaderSerialization.h"
 #if DURIN_WITH_EDITOR
 #include "Asset/CookedPreparation.h"
 #endif
@@ -53,52 +54,32 @@ namespace Durin
 			.StoragePolicy = EArchiveBulkDataStoragePolicy::AllowExternal});
 	}
 
-	auto FMaterialPreshader::Serialize(FArchive& Ar) -> void
-	{
-		if (Ar.IsSaving() && !Fits(Loads.size(), Constants.size(), Instructions.size(), ScratchSlots, OutputWidths.size()))
-		{
-			Ar.Fail(EArchiveFailureCode::LimitExceeded, "Oversized material preshader.");
-			return;
-		}
-		uint16 Inputs = static_cast<uint16>(Loads.size()), Literals = static_cast<uint16>(Constants.size());
-		uint16 Ops = static_cast<uint16>(Instructions.size());
-		uint16 Outputs = static_cast<uint16>(OutputWidths.size());
-		Ar << Inputs << Literals << Ops << ScratchSlots << Outputs;
-		if (Ar.IsError()) return;
-		if (!Fits(Inputs, Literals, Ops, ScratchSlots, Outputs))
-		{
-			Ar.Fail(EArchiveFailureCode::LimitExceeded, "Oversized cooked material preshader.");
-			return;
-		}
-		if (Ar.IsLoading())
-		{
-			if (RecordBytes(Inputs, Literals, Ops, Outputs) > Ar.GetRemainingPayloadBytes())
-			{
-				Ar.Fail(EArchiveFailureCode::InvalidData, "Truncated cooked material preshader.");
-				return;
-			}
-			Loads.resize(Inputs);
-			Constants.resize(Literals);
-			Instructions.resize(Ops);
-			OutputWidths.resize(Outputs);
-		}
-		for (auto& Width : OutputWidths) Ar << Width;
-		for (auto& Load : Loads) Ar << Load.InputIndex << Load.Destination << Load.FirstLane << Load.Width;
-		for (auto& C : Constants)
-		{
-			Ar << C.Destination << C.Width;
-			for (auto& Lane : C.Value) Ar << Lane;
-		}
-		for (auto& I : Instructions)
-		{
-			Ar << I.Op << I.Width << I.Destination;
-			for (auto& Source : I.Sources) Ar << Source.Offset << Source.Width;
-			Ar << I.Arity << I.Swizzle;
-		}
-	}
+	using MaterialCookedPrivate::SerializeRecord;
+	using MaterialCookedPrivate::SerializeValues;
 
 	namespace
 	{
+		template<class T, class F>
+		auto SerializeRecords(FArchive& Ar, T& Records, uint64 Limit, F Visit) -> void
+		{
+			if constexpr (std::is_const_v<T>)
+			{
+				uint64 Count = Records.size();
+				if (Count > Limit)
+				{
+					Ar.Fail(EArchiveFailureCode::LimitExceeded, "Oversized cooked material sequence.");
+					return;
+				}
+				Ar << Count;
+				for (const auto& Record : Records)
+				{
+					if (Ar.IsError()) return;
+					SerializeRecord(Ar, Record, Visit);
+				}
+			}
+			else SerializeBoundedSequence(Ar, Records, Limit, Visit);
+		}
+
 		auto SerializeFieldName(FArchive& Ar, FMaterialFieldKey& Key) -> void
 		{
 			std::string Name;
@@ -155,22 +136,23 @@ namespace Durin
 			template<class T, class F> auto Sequence(T& V, uint32 Limit, F&& Visit) -> void
 			{ SerializeBoundedSequence(Ar, V, Limit, [&](FArchive&, auto& Item) { Visit(Item); }); }
 		};
-		auto TransferMaterialCompilationEntries(FEntryArchiveTransfer& Transfer, FMaterialCompilationOutput& Output) -> void
+		auto TransferMaterialCompilationEntries(FEntryArchiveTransfer& Transfer, auto& Output) -> void
 		{
 			Transfer.Value(Output.Domain); Transfer.Value(Output.Quality); Transfer.Value(Output.FeatureLevel); Transfer.Value(Output.bIncludeEditorPasses);
 			Transfer.Sequence(Output.Entries, MaterialProgramMaxShaderEntries, [&](auto& Entry) {
 				auto& Key = Entry.Shader;
-				Transfer.String(Key.ShaderType, 128); Transfer.String(Key.EntryPoint, 128); SerializeMaterialTarget(Transfer.Ar, Key.Target);
+				Transfer.String(Key.ShaderType, 128); Transfer.String(Key.EntryPoint, 128); SerializeRecord(Transfer.Ar, Key.Target, SerializeMaterialTarget);
 				Transfer.Value(Key.PermutationId); Transfer.Value(Key.Frequency); Transfer.Value(Key.PassContractVersion);
 				Transfer.Value(Key.OutputLayout.Version); Transfer.Value(Key.OutputLayout.Id);
 				bool Mesh = Entry.Mesh.has_value(); Transfer.Value(Mesh);
 				if (Mesh)
 				{
-					if (!Entry.Mesh) Entry.Mesh.emplace();
+					if constexpr (!std::is_const_v<std::remove_reference_t<decltype(Entry)>>)
+						Entry.Mesh.emplace();
 					Transfer.String(Entry.Mesh->VertexFactoryType, 128);
 					Transfer.Value(Entry.Mesh->MeshPassKey); Transfer.Value(Entry.Mesh->MeshPermutationId);
 				}
-				else Entry.Mesh.reset();
+				else if constexpr (!std::is_const_v<std::remove_reference_t<decltype(Entry)>>) Entry.Mesh.reset();
 				auto& Requirements = Entry.Requirements;
 				Transfer.Sequence(Requirements.AttributeIDs, 64, [&](auto& V) { Transfer.Value(V); });
 				Transfer.Sequence(Requirements.ResourceIndices, MaterialRenderMaxResourceCount, [&](auto& V) { Transfer.Value(V); });
@@ -272,38 +254,46 @@ namespace Durin
 			SerializeByteBuffer(Ar, Collection.DefaultPayload,
 				MaterialRenderMaxUniformPayloadBytes);
 		}
+
+		auto SerializeUniforms(FArchive& Ar, auto& Uniforms) -> void
+		{
+			auto& Layout = Uniforms.Layout;
+			SerializeValues(Ar, Layout.Identity.Version, Layout.Identity.Id, Layout.UniformPayloadSize);
+			SerializeRecords(Ar, Layout.Resources, MaterialRenderMaxResourceCount,
+				[](FArchive& Field, auto& Dimension) { Field << Dimension; });
+			SerializeRecords(Ar, Uniforms.NumericParameters, MaterialProgramMaxReferencedParameterCount,
+				[](FArchive& Field, auto& Parameter) {
+					SerializeFieldName(Field, Parameter.Id);
+					Field << Parameter.Type;
+				});
+			SerializeRecords(Ar, Uniforms.TextureParameters, MaterialRenderMaxResourceCount,
+				[](FArchive& Field, auto& Parameter) {
+					SerializeFieldName(Field, Parameter.Id);
+					Field << Parameter.ResourceIndex;
+				});
+			MaterialCookedPrivate::SerializePreshader(Ar, Uniforms.Preshader);
+		}
 	}
 
-	auto FMaterialCookedMapCodec::SerializeMap(FArchive& Ar, FMaterialShaderMap& Map, std::vector<FMaterialParameterCollectionLayout>& Collections) -> void
+	auto FMaterialCookedMapCodec::SerializeMap(FArchive& Ar, auto& Map, auto& Collections) -> void
 	{
+		constexpr bool Saving = std::is_const_v<std::remove_reference_t<decltype(Map)>>;
+		check(Ar.IsSaving() == Saving);
 		auto& Output = Map.CompilationOutput;
-		FUniformExpressionBuilder Builder;
-		if (Ar.IsSaving()) Builder = FUniformExpressionBuilder(Map.GetUniformExpressionSet());
-		auto& Uniforms = Builder.Data;
-		SerializeHash(Ar, Map.ShaderMapId.Digest);
-		Ar << Map.PassContractVersion;
-		SerializeMaterialTarget(Ar, Map.Target);
-		SerializeStaticProperties(Ar, Output.StaticProperties);
+		SerializeRecord(Ar, Map.ShaderMapId.Digest, SerializeHash);
+		SerializeValues(Ar, Map.PassContractVersion);
+		SerializeRecord(Ar, Map.Target, SerializeMaterialTarget);
+		SerializeRecord(Ar, Output.StaticProperties, SerializeStaticProperties);
 		FEntryArchiveTransfer Transfer{Ar};
 		TransferMaterialCompilationEntries(Transfer, Output);
-		SerializeRequirements(Ar, Output.Requirements);
-		auto& Layout = Uniforms.Layout;
-		Ar << Layout.Identity.Version << Layout.Identity.Id << Layout.UniformPayloadSize;
-		SerializeBoundedSequence(Ar, Layout.Resources, MaterialRenderMaxResourceCount,
-			[](FArchive& Field, auto& Dimension) { Field << Dimension; });
-		SerializeBoundedSequence(Ar, Uniforms.NumericParameters, MaterialProgramMaxReferencedParameterCount,
-			[](FArchive& Field, auto& Parameter) {
-				SerializeFieldName(Field, Parameter.Id);
-				Field << Parameter.Type;
-			});
-		SerializeBoundedSequence(Ar, Uniforms.TextureParameters, MaterialRenderMaxResourceCount,
-			[](FArchive& Field, auto& Parameter) {
-				SerializeFieldName(Field, Parameter.Id);
-				Field << Parameter.ResourceIndex;
-			});
-		Uniforms.Preshader.Serialize(Ar);
-		SerializeBoundedSequence(Ar, Collections, MaterialParameterCollectionMaxPerMaterial, SerializeCollectionLayout);
-		if (Ar.IsLoading()) Map.CompiledShaders.resize(Output.Entries.size());
+		SerializeRecord(Ar, Output.Requirements, SerializeRequirements);
+		FUniformExpressionData Decoded;
+		if constexpr (Saving)
+			SerializeUniforms(Ar, Map.GetUniformExpressionSet());
+		else SerializeUniforms(Ar, Decoded);
+		SerializeRecords(Ar, Collections, MaterialParameterCollectionMaxPerMaterial, SerializeCollectionLayout);
+		const auto& Layout = Saving ? Map.GetUniformExpressionSet().Layout : Decoded.Layout;
+		if constexpr (!Saving) Map.CompiledShaders.resize(Output.Entries.size());
 		Transfer.Check(Map.CompiledShaders.size() == Output.Entries.size());
 		for (size_t I = 0; I < Output.Entries.size(); ++I)
 		{
@@ -317,7 +307,7 @@ namespace Durin
 			}
 			const auto Signature = MaterialBindingSignature(*Descriptor, Layout, Collections);
 			FByteBuffer Bytes;
-			if (Ar.IsSaving())
+			if constexpr (Saving)
 			{
 				Transfer.Check(Entry.Content.SchemaIdentity == Signature);
 				FBinaryWriter Writer;
@@ -327,8 +317,9 @@ namespace Durin
 				Bytes = Writer.TakeBytes();
 			}
 			SerializeByteBuffer(Ar, Bytes, 8192);
-			if (Ar.IsLoading() && !Ar.IsError())
+			if constexpr (!Saving)
 			{
+				if (Ar.IsError()) return;
 				FBinaryReader Reader(Bytes);
 				uint32 Version;
 				if (!Reader.ReadU32(Version) || Version != FShaderBindingContent::Version)
@@ -345,17 +336,17 @@ namespace Durin
 				Entry.Content = std::move(*Content);
 			}
 			auto& Stage = Map.CompiledShaders[I];
-			Transfer.Sequence(Stage.FactorySlots, MaterialProgramMaxShaderEntries, [&](uint32& Slot) {
+			Transfer.Sequence(Stage.FactorySlots, MaterialProgramMaxShaderEntries, [&](auto& Slot) {
 				Transfer.Value(Slot);
 				Transfer.Check(Slot < Output.Entries.size());
 			});
-			SerializeShader(Ar, Stage.Stage);
+			SerializeRecord(Ar, Stage.Stage, SerializeShader);
 		}
-		if (Ar.IsLoading() && !Ar.IsError())
+		if constexpr (!Saving)
 		{
-			if (!RequireArchiveEnd(Ar)) return;
+			if (Ar.IsError() || !RequireArchiveEnd(Ar)) return;
 			const auto Limits = GetMaterialResourceLimits(GDynamicRHI ? GDynamicRHI->RHIGetCapabilities() : nullptr);
-			auto Program = std::move(Builder).FinalizeDecoded(Limits);
+			auto Program = FUniformProgramAdmission::Admit(std::move(Decoded), Limits);
 			if (!Program)
 			{
 				Ar.Fail(EArchiveFailureCode::InvalidData, "Invalid cooked material uniform program.");
@@ -383,14 +374,13 @@ namespace Durin
 			const auto& Output = Program->GetCompilationOutput();
 			if (MaterialCookedConfigurations[Index] != std::pair{Output.FeatureLevel, Output.Quality})
 				return std::unexpected("Unexpected cooked material configuration.");
-			FMaterialShaderMap Map(*Program);
-			std::vector<FMaterialParameterCollectionLayout> Collections;
-			if (const auto& Bound = Resource->GetCollectionBindings()) Collections = *Bound;
 			FByteBuffer Payload;
 			FCanonicalMemoryWriter Writer(Payload, EArchivePurpose::CookedPayload);
-			FMaterialCookedMapCodec::SerializeMap(Writer, Map, Collections);
+			const auto& Bound = Resource->GetCollectionBindings();
+			const std::vector<FMaterialParameterCollectionLayout> Empty;
+			SerializeMap(Writer, *Program, Bound ? *Bound : Empty);
 			if (Writer.IsError()) return std::unexpected(Writer.GetFailure()->Message);
-			Ar << Map.CompilationOutput.FeatureLevel << Map.CompilationOutput.Quality;
+			SerializeValues(Ar, Output.FeatureLevel, Output.Quality);
 			SerializeByteBuffer(Ar, Payload, MaterialCookedProgramMaxPayloadBytes);
 		}
 		if (Ar.IsError()) return std::unexpected(Ar.GetFailure()->Message);

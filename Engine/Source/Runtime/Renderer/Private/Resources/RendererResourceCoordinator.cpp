@@ -8,7 +8,6 @@
 #include "RHICommandList.h"
 #include "RenderingThread.h"
 #include "Shader/GlobalShader.h"
-#include "Shader/ShaderCompilerCore.h"
 
 namespace Durin
 {

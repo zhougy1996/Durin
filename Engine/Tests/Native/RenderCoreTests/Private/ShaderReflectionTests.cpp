@@ -9,7 +9,6 @@
 
 #include "Shader/Shader.h"
 #include "Shader/ShaderParameterSchema.h"
-#include "Shader/ShaderCompiledOutput.h"
 #include "Shader/ShaderCookedLibrary.h"
 #include "Misc/FileHelper.h"
 #include "Misc/ContentPathInspection.h"
@@ -989,10 +988,6 @@ void ComputeMain(uint3 id : SV_DispatchThreadID)
             EXPECT_EQ(Params->SetIndex, 2u);
             EXPECT_EQ(Params->BaseIndex, 11u);
         }
-        FByteBuffer Payload;
-        ASSERT_TRUE(ShaderCompiledOutput::Encode(Options, Warm, Payload));
-        FShaderCompilerResult Decoded;
-        ASSERT_TRUE(ShaderCompiledOutput::Decode(Payload, Options, Decoded));
         FShaderRuntimeRequest Request{.TargetPlatform = EShaderTargetPlatform::Win64,
             .TargetProfile = EShaderTargetProfile::Game, .Category = EShaderRuntimeRequestCategory::GlobalSet,
             .Owner = "ContactAllocationTest", .Name = "Contact.Allocation"};
@@ -1012,13 +1007,13 @@ void ComputeMain(uint3 id : SV_DispatchThreadID)
         const auto Metadata = MakeInlineShaderParametersMetadata<FReplayParameters>("Replay", Members);
         FShaderType First("Contact0", "/Unit/Replay", Options.Frequencies[0], Options.EntryPoints[0]);
         FShaderType Second("Contact1", "/Unit/Replay", Options.Frequencies[1], Options.EntryPoints[1],
-            {}, nullptr, nullptr, nullptr, &Metadata);
+            {}, nullptr, {}, &Metadata);
         FShaderType Third("Contact2", "/Unit/Replay", Options.Frequencies[2], Options.EntryPoints[2],
-            {}, nullptr, nullptr, nullptr, &Metadata);
+            {}, nullptr, {}, &Metadata);
         const std::vector<const FShaderType*> Types{&First, &Second, &Third};
         for (size_t Index : {1u, 2u})
             Request.Members[Index].ParameterSchemaIdentity = (*Types[Index]->GetParameterLayout())->Identity;
-        const FShaderCookedLibraryRecord Record{Request, {.HashLow = 17}, Decoded, Types};
+        const FShaderCookedLibraryRecord Record{Request, {.HashLow = 17}, Warm, Types};
         FByteBuffer LibraryBytes;
         ASSERT_TRUE(EncodeShaderCookedLibrary(EShaderTargetPlatform::Win64, EShaderTargetProfile::Game,
             std::span(&Record, 1), LibraryBytes));

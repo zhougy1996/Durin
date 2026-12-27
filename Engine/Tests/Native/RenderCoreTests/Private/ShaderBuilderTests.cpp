@@ -355,7 +355,7 @@ float4 VertexMain(uint vertexID : SV_VertexID) : SV_Position
 		auto Options = MakeCompileOptions();
 		const auto Compile = [&] {
 			FShaderType Type("RegisteredVertex", "/ShaderBuilderTests/Simple", EShaderFrequency::Vertex,
-				"VertexMain", {}, nullptr, nullptr, nullptr, &Metadata);
+				"VertexMain", {}, nullptr, {}, &Metadata);
 			Type.ApplyParameterCompilationEnvironment(Options);
 			return Builder->GetOrCompile("/ShaderBuilderTests/Simple", Options);
 		};

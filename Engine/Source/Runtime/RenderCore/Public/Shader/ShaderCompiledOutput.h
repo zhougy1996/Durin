@@ -4,9 +4,10 @@
 
 #include "Shader/ShaderDiagnostics.h"
 
-#include "Shader/ShaderCompilerCore.h"
+#include "ShaderCore.h"
+#include "RenderCoreAPI.h"
 
-namespace Durin { class FBinaryReader; }
+namespace Durin { class FBinaryReader; class FBinaryWriter; struct FShaderStageBuilder; }
 
 namespace Durin::ShaderCompiledOutput
 {
@@ -15,6 +16,7 @@ namespace Durin::ShaderCompiledOutput
 	inline constexpr uint32 MaximumEntryPoints = 32;
 	inline constexpr uint64 MaximumValueBytes = 256ull * 1024ull * 1024ull;
 
+#if DURIN_WITH_EDITOR
 	// Session options, shared outputs and cooked payloads share this field order.
 	template<class TWriter>
 	auto WriteTarget(TWriter& Writer, const FShaderTargetIdentity& Target) -> void
@@ -26,20 +28,9 @@ namespace Durin::ShaderCompiledOutput
 		Writer.WriteU64(Target.SettingsDigest.HashLow);
 		Writer.WriteU64(Target.SettingsDigest.HashHigh);
 	}
+#endif
 	RENDERCORE_API auto WriteInterface(FBinaryWriter& Writer, const FShaderCode& Shader) -> void;
 	RENDERCORE_API auto ReadInterface(FBinaryReader& Reader, FShaderStageBuilder& Shader)
 		-> std::expected<FXxHash128, std::string>;
 	RENDERCORE_API auto ReadTarget(FBinaryReader& Reader, FShaderTargetIdentity& Target) -> bool;
-
-	enum class ECodeStorage : uint32 { Inline, Shared };
-	RENDERCORE_API auto Encode(
-		const FShaderCompileOptions& Options,
-		const FShaderCompilerResult& Output,
-		FByteBuffer& OutBytes, ECodeStorage Storage = ECodeStorage::Inline) -> FShaderOperationResult;
-	RENDERCORE_API auto Decode(
-		FByteView Bytes,
-		const FShaderCompileOptions& Options,
-		FShaderCompilerResult& OutOutput) -> FShaderOperationResult;
-	RENDERCORE_API auto DecodeMetadata(FByteView Bytes, const FShaderCompileOptions& Options,
-		std::vector<FShaderCode>& OutStages) -> FShaderOperationResult;
 }

@@ -135,10 +135,10 @@ namespace Durin
 		ENGINE_API auto FindInput(const FMaterialFieldKey& Id) const -> std::optional<FMaterialInputIndex>;
 		ENGINE_API auto Matches(const FMaterialInputIndex& Input, const FMaterialParameterValue& Value) const -> bool;
 		FMaterialRenderLayout Layout;
-		auto FitsResourceLimits(const FMaterialCompilerResourceLimits& Limits) const -> bool;
+		auto FitsResourceLimits(const FMaterialResourceLimits& Limits) const -> bool;
 	private:
-		friend class FUniformExpressionBuilder;
-		auto Validate(const FMaterialCompilerResourceLimits& Limits) const -> FMaterialLayoutValidationResult;
+		friend struct FUniformProgramAdmission;
+		auto Validate(const FMaterialResourceLimits& Limits) const -> FMaterialLayoutValidationResult;
 		auto ValidatePreshader() const -> bool;
 	};
 
@@ -151,31 +151,10 @@ namespace Durin
 		ENGINE_API static auto Evaluate(FUniformProgram Expressions,
 			const FMaterialUniformInputs& Parameters, FMaterialRenderRepresentation& Out) -> bool;
 	private:
-		friend class FUniformExpressionBuilder;
+		friend struct FUniformProgramAdmission;
 		auto RunPreshader(std::span<const std::array<float, 4>> Inputs, std::span<std::byte> Outputs,
 			std::span<std::array<float, 4>> Scratch) const -> bool;
 		explicit FUniformExpressionSet(FUniformExpressionData&& Data) : FUniformExpressionData(std::move(Data)) {}
-	};
-
-	// Never lend writable storage to an emitter. Import externally owned records by copy.
-	class FUniformExpressionBuilder
-	{
-	public:
-		FUniformExpressionBuilder() = default;
-		explicit FUniformExpressionBuilder(const FUniformExpressionData& Source) : Data(Source) {}
-		ENGINE_API static auto DeclareInputs(std::span<const FMaterialCompilerParameterDeclaration> Parameters)
-			-> std::expected<FUniformExpressionBuilder, FMaterialLayoutValidationResult>;
-		auto GetData() const -> const FUniformExpressionData& { return Data; }
-		auto AllocateOutput(uint8 Width) -> std::optional<uint16> { return Data.Preshader.AllocateOutput(Width); }
-		auto AddLoad(FMaterialNumericLoad Load) -> void { Data.Preshader.Loads.push_back(Load); }
-		auto AddConstant(FPreshaderConstant Constant) -> void { Data.Preshader.Constants.push_back(Constant); }
-		auto AddInstruction(FPreshaderInstruction Instruction) -> void { Data.Preshader.Instructions.push_back(Instruction); }
-		auto SetScratchSlots(uint16 Slots) -> void { Data.Preshader.ScratchSlots = Slots; }
-		ENGINE_API auto Finalize(const FMaterialCompilerResourceLimits& Limits = {}) && -> FUniformProgramResult;
-		ENGINE_API auto FinalizeDecoded(const FMaterialCompilerResourceLimits& Limits = {}) && -> FUniformProgramResult;
-	private:
-		friend struct FMaterialCookedMapCodec;
-		FUniformExpressionData Data;
 	};
 
 	struct FMaterialShaderSelectionContext

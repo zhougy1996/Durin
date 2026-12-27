@@ -1,5 +1,6 @@
 #pragma once
 
+#if DURIN_WITH_EDITOR
 #include "CoreMinimal.h"
 #include "Materials/MaterialExpression.h"
 #include "Materials/MaterialExpressionIO.h"
@@ -20,3 +21,4 @@ namespace Durin
 		Expression.VisitStoredInputs([&](uint32, FMaterialExpressionInput& Input) { Visit(Input); });
 	}
 }
+#endif

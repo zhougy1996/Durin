@@ -1,6 +1,7 @@
 #include "ShaderFormat.h"
 #include "ShaderCore.h"
 #include "Shader/ShaderCompiledOutput.h"
+#include "ShaderLibraryMetadata.h"
 
 #include "Hash/XxHash.h"
 #include "Hash/CanonicalHash.h"
@@ -10,7 +11,7 @@ namespace Durin::ShaderCompiledOutput
 {
 	namespace
 	{
-		constexpr uint64 GMaximumCodeBytes = 64ull * 1024ull * 1024ull;
+		constexpr uint32 SharedCodeStorage = 1;
 		constexpr uint32 GMaximumDescriptors = 65536;
 		constexpr uint64 GMaximumStringBytes = 32768;
 		auto IsValidFrequency(uint32 Value) -> bool
@@ -25,26 +26,6 @@ namespace Durin::ShaderCompiledOutput
 				| static_cast<uint32>(EShaderStageFlags::Compute)
 				| static_cast<uint32>(EShaderStageFlags::Geometry);
 			return (Value & ~Mask) == 0;
-		}
-
-
-		auto IsValidRequest(const FShaderCompileOptions& Options) -> bool
-		{
-			if ((Options.Target != VulkanShaderTarget && !IsMetalShaderTarget(Options.Target))
-				|| Options.EntryPoints.empty()
-				|| Options.EntryPoints.size() != Options.Frequencies.size()
-				|| Options.EntryPoints.size() > MaximumEntryPoints) return false;
-			std::set<std::pair<std::string_view, uint32>> Entries;
-			for (size_t Index = 0; Index < Options.EntryPoints.size(); ++Index)
-			{
-				const std::string_view Name = Options.EntryPoints[Index];
-				const uint32 Frequency =
-					static_cast<uint32>(Options.Frequencies[Index]);
-				if (Name.empty() || Name.size() > GMaximumStringBytes
-					|| !IsValidFrequency(Frequency)
-					|| !Entries.emplace(Name, Frequency).second) return false;
-			}
-			return true;
 		}
 
 	}
@@ -126,29 +107,28 @@ namespace Durin::ShaderCompiledOutput
 			EShaderCodeFormat(Intermediate), EShaderCodeFormat(Output), Digest};
 		return true;
 	}
-	auto Encode(
-		const FShaderCompileOptions& Options,
-		const FShaderCompilerResult& Output,
-		FByteBuffer& OutBytes, ECodeStorage Storage) -> FShaderOperationResult
+
+#if DURIN_WITH_EDITOR
+	auto EncodeMetadata(const FShaderTargetIdentity& Target, std::span<const FShaderRuntimeRequestMember> Members,
+		const FShaderCompilerResult& Output, FByteBuffer& OutBytes) -> FShaderOperationResult
 	{
 		OutBytes.clear();
-		if (!Output || !IsValidRequest(Options)
-			|| Output.CompiledShaders.size() != Options.EntryPoints.size())
+		if (!Output || Output.CompiledShaders.size() != Members.size())
 			return std::unexpected(std::string("Shader payload request or output count is invalid."));
 
 		FBinaryWriter Writer;
 		Writer.WriteU32(PayloadMagic);
 		Writer.WriteU32(PayloadSchemaVersion);
 		Writer.WriteU32(BinaryFormatMarker);
-		Writer.WriteU32(uint32(Storage));
-		WriteTarget(Writer, Options.Target);
+		Writer.WriteU32(SharedCodeStorage);
+		WriteTarget(Writer, Target);
 		Writer.WriteU32(static_cast<uint32>(Output.CompiledShaders.size()));
 		for (size_t Index = 0; Index < Output.CompiledShaders.size(); ++Index)
 		{
 			const FShaderCode& Shader = Output.CompiledShaders[Index].GetShaderCode();
-			if (!Shader || Shader.GetCode().IsEmpty() || Shader.GetTarget() != Options.Target
-				|| Shader->SourceEntryPoint != Options.EntryPoints[Index]
-				|| Shader->Frequency != Options.Frequencies[Index]
+			if (!Shader || Shader.GetCode().IsEmpty() || Shader.GetTarget() != Target
+				|| Shader->SourceEntryPoint != Members[Index].EntryPoint
+				|| Shader->Frequency != Members[Index].Frequency
 				|| Shader->SourceEntryPoint.empty()
 				|| Shader->BinaryEntryPoint.empty()
 				|| Shader->SourceEntryPoint.size() > GMaximumStringBytes
@@ -165,32 +145,20 @@ namespace Durin::ShaderCompiledOutput
 			Writer.WriteString(Shader->DebugName);
 			Writer.WriteU64(Shader.GetCodeHash().HashLow);
 			Writer.WriteU64(Shader.GetCodeHash().HashHigh);
-			if (Storage == ECodeStorage::Inline)
-			{
-				Writer.WriteU64(static_cast<uint64>(Shader.GetCode().size()));
-				Writer.WriteBytes(Shader.GetCode());
-			}
-			if (Storage == ECodeStorage::Inline)
-			{
-				if (auto Result = Output.CompiledShaders[Index].WriteDescriptor(Writer); !Result) return Result;
-			}
-			else WriteInterface(Writer, Shader);
+			WriteInterface(Writer, Shader);
 		}
 		if (Writer.GetBytes().size() > MaximumValueBytes)
-			return std::unexpected(std::string("Shader payload exceeds its DDC value limit."));
+			return std::unexpected(std::string("Shader payload exceeds its size limit."));
 		OutBytes = Writer.TakeBytes();
 		return {};
 	}
+#endif
 
-	template<bool bInlineCode, typename TStage>
-	static auto DecodeStages(
-		FByteView Bytes,
-		const FShaderCompileOptions& Options,
-		std::vector<TStage>& OutStages) -> FShaderOperationResult
+	auto DecodeMetadata(FByteView Bytes, const FShaderTargetIdentity& ExpectedTarget,
+		std::span<const FShaderRuntimeRequestMember> Members, std::vector<FShaderCode>& OutStages) -> FShaderOperationResult
 	{
 		OutStages.clear();
-		if (Bytes.empty() || Bytes.size() > MaximumValueBytes
-			|| !IsValidRequest(Options))
+		if (Bytes.empty() || Bytes.size() > MaximumValueBytes)
 			return std::unexpected(std::string("Shader payload request or byte count is invalid."));
 
 		FBinaryReader Reader(Bytes);
@@ -202,14 +170,14 @@ namespace Durin::ShaderCompiledOutput
 			|| !Reader.ReadU32(Marker)
 			|| Magic != PayloadMagic || Schema != PayloadSchemaVersion
 			|| Marker != BinaryFormatMarker
-			|| !Reader.ReadU32(Storage) || Storage != uint32(bInlineCode ? ECodeStorage::Inline : ECodeStorage::Shared)
-			|| !ReadTarget(Reader, Target) || Target != Options.Target
+			|| !Reader.ReadU32(Storage) || Storage != SharedCodeStorage
+			|| !ReadTarget(Reader, Target) || Target != ExpectedTarget
 			|| !Reader.ReadU32(EntryCount)
-			|| EntryCount != Options.EntryPoints.size()
+			|| EntryCount != Members.size()
 			|| EntryCount > MaximumEntryPoints)
 			return std::unexpected(std::string("Shader payload header is incompatible or malformed."));
 
-		std::vector<TStage> Candidate;
+		std::vector<FShaderCode> Candidate;
 		Candidate.reserve(EntryCount);
 		for (uint32 Index = 0; Index < EntryCount; ++Index)
 		{
@@ -228,57 +196,27 @@ namespace Durin::ShaderCompiledOutput
 				|| !Reader.ReadString(Shader.DebugName, GMaximumStringBytes)
 				|| !Reader.ReadU64(HashLow) || !Reader.ReadU64(HashHigh)
 				|| !IsValidFrequency(Frequency)
-				|| Frequency != static_cast<uint32>(Options.Frequencies[Index])
-				|| Shader.SourceEntryPoint != Options.EntryPoints[Index]
+				|| Frequency != static_cast<uint32>(Members[Index].Frequency)
+				|| Shader.SourceEntryPoint != Members[Index].EntryPoint
 				|| Shader.BinaryEntryPoint.empty())
 				return std::unexpected(std::string("Shader payload entry identity is invalid."));
 			Shader.Frequency = static_cast<EShaderFrequency>(Frequency);
 			Shader.Target = Target;
 			Shader.CodeFormat = EShaderCodeFormat(Format);
-			if constexpr (bInlineCode)
-			{
-				uint64 CodeBytes = 0;
-				FByteBuffer Code;
-				if (!Reader.ReadU64(CodeBytes) || !Reader.ReadBytes(Code, CodeBytes, GMaximumCodeBytes))
-					return std::unexpected(std::string("Shader payload code is invalid."));
-				Shader.Code = FSharedByteBuffer::Take(std::move(Code));
-			}
-
-			if constexpr (bInlineCode)
-			{
-				auto Stage = FShaderCompilerOutput::ReadDescriptor(Reader, std::move(Shader), {HashLow, HashHigh});
-				if (!Stage) return std::unexpected(Stage.error());
-				Candidate.push_back(std::move(*Stage));
-			}
-			else
-			{
-				auto Identity = ReadInterface(Reader, Shader);
-				if (!Identity) return std::unexpected(Identity.error());
-				auto Stage = ShaderFormat::DecodeShaderMetadata(std::move(Shader), {HashLow, HashHigh}, *Identity);
-				if (!Stage) return std::unexpected(Stage.error());
-				Candidate.push_back(std::move(*Stage));
-			}
+			auto Identity = ReadInterface(Reader, Shader);
+			if (!Identity) return std::unexpected(Identity.error());
+			auto Stage = ShaderFormat::DecodeShaderMetadata(std::move(Shader), {HashLow, HashHigh}, *Identity);
+			if (!Stage) return std::unexpected(Stage.error());
+			Candidate.push_back(std::move(*Stage));
 		}
 		if (!Reader.IsAtEnd())
 			return std::unexpected(std::string("Shader payload contains trailing bytes."));
 		OutStages = std::move(Candidate);
 		return {};
 	}
-
-	auto Decode(FByteView Bytes, const FShaderCompileOptions& Options, FShaderCompilerResult& OutOutput) -> FShaderOperationResult
-	{
-		OutOutput = {};
-		auto Result = DecodeStages<true>(Bytes, Options, OutOutput.CompiledShaders);
-		if (Result) OutOutput.Status = EShaderBuildStatus::Ok;
-		return Result;
-	}
-
-	auto DecodeMetadata(FByteView Bytes, const FShaderCompileOptions& Options, std::vector<FShaderCode>& OutStages) -> FShaderOperationResult
-	{
-		return DecodeStages<false>(Bytes, Options, OutStages);
-	}
 }
 
+#if DURIN_WITH_EDITOR
 namespace Durin
 {
 	FShaderCompilerOutput::FShaderCompilerOutput(FShaderCode Code, std::shared_ptr<const FShaderParameterMap> Map)
@@ -392,3 +330,4 @@ namespace Durin
 		return Output;
 	}
 }
+#endif

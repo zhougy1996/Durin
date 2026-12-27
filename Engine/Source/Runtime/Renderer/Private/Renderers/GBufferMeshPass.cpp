@@ -9,7 +9,6 @@
 #include "Resources/RenderTargetLayouts.h"
 #include "RHI.h"
 #include "Shader/MaterialShader.h"
-#include "Shader/ShaderCompilerCore.h"
 #include "SceneView.h"
 
 namespace Durin

@@ -10,6 +10,8 @@
 #include "Misc/FileHelper.h"
 #include "Toolkits/AssetEditorToolkit.h"
 #include "MaterialGraph.h"
+#include "TypedMaterialGraphTestFixture.h"
+#include "MaterialFunctionPreview.h"
 #include "MaterialFunctionTestSupport.h"
 #include "Toolkits/ToolkitManager.h"
 #include "Asset/PackageReload.h"

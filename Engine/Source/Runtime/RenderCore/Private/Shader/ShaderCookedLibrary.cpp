@@ -6,6 +6,7 @@
 #include "Shader/Shader.h"
 #include "ShaderRuntimeRequestInternal.h"
 #include "Shader/ShaderCompiledOutput.h"
+#include "ShaderLibraryMetadata.h"
 #include "Shader/ShaderParameterSchema.h"
 
 namespace Durin
@@ -102,6 +103,7 @@ namespace Durin
 			Builder.Update(Value);
 		}
 
+#if DURIN_WITH_EDITOR
 		auto AlignUp(uint64 Value, uint64 Alignment, uint64& OutValue) -> bool
 		{
 			if (Alignment == 0 || Value > std::numeric_limits<uint64>::max()
@@ -116,6 +118,7 @@ namespace Durin
 			OutValue = Left + Right;
 			return true;
 		}
+#endif
 
 		auto HashDirectory(FByteView Header, FByteView Directory) -> FXxHash128
 		{
@@ -127,29 +130,17 @@ namespace Durin
 			return Builder.Finalize();
 		}
 
+#if DURIN_WITH_EDITOR
 		auto WriteHash(FBinaryWriter& Writer, const FXxHash128& Hash) -> void
 		{
 			Writer.WriteU64(Hash.HashLow);
 			Writer.WriteU64(Hash.HashHigh);
 		}
+#endif
 
 		auto ReadHash(FBinaryReader& Reader, FXxHash128& Hash) -> bool
 		{
 			return Reader.ReadU64(Hash.HashLow) && Reader.ReadU64(Hash.HashHigh);
-		}
-
-		auto MakeCompileOptions(
-			const FShaderRuntimeRequest& Request) -> FShaderCompileOptions
-		{
-			FShaderCompileOptions OutOptions(TargetForPlatform(Request.TargetPlatform, Request.TargetProfile));
-			OutOptions.EntryPoints.reserve(Request.Members.size());
-			OutOptions.Frequencies.reserve(Request.Members.size());
-			for (const auto& Member : Request.Members)
-			{
-				OutOptions.EntryPoints.push_back(Member.EntryPoint);
-				OutOptions.Frequencies.push_back(Member.Frequency);
-			}
-			return OutOptions;
 		}
 	}
 
@@ -240,14 +231,16 @@ namespace Durin
 				&& Request.Category != EShaderRuntimeRequestCategory::FeatureProgram)
 			|| Request.Owner.empty() || Request.Owner.size() > 256
 			|| Request.Name.empty() || Request.Name.size() > 512
-			|| Request.Members.empty() || Request.Members.size() > 32)
+			|| Request.Members.empty() || Request.Members.size() > ShaderCompiledOutput::MaximumEntryPoints)
 			return std::unexpected(std::string("Shader runtime request header is invalid."));
-		std::string Previous;
+		std::string_view Previous;
+		std::set<std::pair<std::string_view, EShaderFrequency>> Entries;
 		for (const FShaderRuntimeRequestMember& Member : Request.Members)
 		{
 			if (Member.TypeName.empty() || Member.TypeName.size() > 512
 				|| Member.EntryPoint.empty() || Member.EntryPoint.size() > 512
 				|| !IsValidFrequency(Member.Frequency)
+				|| !Entries.emplace(Member.EntryPoint, Member.Frequency).second
 				|| (!Previous.empty() && !(Previous < Member.TypeName)))
 				return std::unexpected(std::string("Shader runtime request members are invalid or non-canonical."));
 			Previous = Member.TypeName;
@@ -456,18 +449,7 @@ namespace Durin
 		return {};
 	}
 
-	auto ResetShaderRuntimeInventoryForTesting() -> void
-	{
-		FRegistry& State = Registry();
-		std::lock_guard Lock(State.Mutex);
-		State.Requests.clear();
-		State.FrozenRequests.clear();
-		State.FrozenPlatform = EShaderTargetPlatform::Invalid;
-		State.FrozenProfile = EShaderTargetProfile::Invalid;
-		State.NextHandle = 1;
-		State.bFrozen = false;
-	}
-
+#if DURIN_WITH_EDITOR
 	auto EncodeShaderCookedLibrary(
 		EShaderTargetPlatform TargetPlatform,
 		EShaderTargetProfile TargetProfile,
@@ -493,9 +475,9 @@ namespace Durin
 				return std::unexpected(std::string("Shader library record target or production identity is invalid."));
 			FEncodedRecord Item;
 			if (auto Result = BuildShaderRuntimeRequestIdentity(Record.Request, Item.RuntimeIdentity); !Result) return Result;
-			auto Options = MakeCompileOptions(Record.Request);
 			FByteBuffer Payload;
-			if (auto Result = ShaderCompiledOutput::Encode(Options, Record.Output, Payload, ShaderCompiledOutput::ECodeStorage::Shared); !Result)
+			if (auto Result = ShaderCompiledOutput::EncodeMetadata(
+				TargetForPlatform(TargetPlatform, TargetProfile), Record.Request.Members, Record.Output, Payload); !Result)
 			{
 				return Result;
 			}
@@ -609,6 +591,7 @@ namespace Durin
 
 		return {};
 	}
+#endif
 
 	auto FShaderCookedLibrary::Open(
 		const std::filesystem::path& Path,
@@ -761,7 +744,6 @@ namespace Durin
 		const auto Payload = State->LoadPayload(*Found, &Error);
 		if (Payload.IsEmpty())
 			return std::unexpected(std::move(Error));
-		auto Options = MakeCompileOptions(Request);
 		FBinaryReader Reader(Payload.GetBytes());
 		uint32 Version, Count;
 		if (!Reader.ReadU32(Version) || Version != FShaderBindingContent::Version
@@ -779,7 +761,7 @@ namespace Durin
 			Candidate.Bindings[Index] = std::move(*Content);
 		}
 		if (auto Result = ShaderCompiledOutput::DecodeMetadata(Payload.GetBytes().last(Reader.GetRemainingBytes()),
-			Options, Candidate.Stages); !Result) return Result;
+			TargetForPlatform(Request.TargetPlatform, Request.TargetProfile), Request.Members, Candidate.Stages); !Result) return Result;
 		for (uint32 Index = 0; Index < Count; ++Index)
 		{
 			const auto& Stage = Candidate.Stages[Index];

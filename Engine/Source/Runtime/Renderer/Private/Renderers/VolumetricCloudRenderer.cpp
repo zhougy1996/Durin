@@ -22,7 +22,6 @@
 #include "SceneView.h"
 #include "Renderers/SceneViewState.h"
 #include "Shader/GlobalShader.h"
-#include "Shader/ShaderCompilerCore.h"
 
 namespace Durin
 {

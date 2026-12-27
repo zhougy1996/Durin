@@ -10,6 +10,44 @@
 #include "Materials/MaterialShaderMap.h"
 #include "Shader/IShaderBuildModule.h"
 
+#include "Materials/ObjectCacheContext.h"
+#include "Materials/MaterialRenderProxy.h"
+
+namespace Durin
+{
+	auto DMaterialInterface::GetActiveRenderConfigurations() const -> std::vector<FMaterialCompilationConfiguration>
+	{
+		std::vector<FMaterialCompilationConfiguration> Result;
+		if (ResolveShaderResourceOwner() != this) return Result;
+		const auto Active = GetRenderingConfiguration();
+		// An instance can bind a parent's program without acquiring a proxy on the parent.
+		FObjectCacheContext Objects;
+		for (auto* Owner : Objects.GetMaterialsAffectedByMaterial(this))
+		{
+			if (Owner->RenderProxies.empty() || Owner->ResolveShaderResourceOwner() != this) continue;
+			for (const auto& [Pinned, Entry] : Owner->RenderProxies)
+			{
+				if (!Entry.Proxy->ActiveBindings.load(std::memory_order_relaxed)) continue;
+				const auto Key = Pinned.value_or(Active);
+				if (Key.Backend == Active.Backend && !std::ranges::contains(Result, Key)) Result.push_back(Key);
+			}
+		}
+		return Result;
+	}
+
+	auto DMaterialInterface::ReloadResourceShaders(const std::shared_ptr<FMaterial>& Resource,
+		EMaterialShaderReloadScope Scope, FObjectCacheContext& Objects) -> void
+	{
+		if (IsTemplateObject()) return;
+		if (Scope == EMaterialShaderReloadScope::Changed)
+		{
+			if (!Resource->HasPendingPreparation()
+				&& !std::ranges::contains(GetActiveRenderConfigurations(), Resource->Configuration)) return;
+		}
+		Resource->BeginCacheShaders(EMaterialShaderPrecompileMode::Background, &Objects);
+	}
+}
+
 namespace Durin::MaterialReload
 {
 	auto LoadFunctionBody(std::string_view Path) -> std::expected<std::string_view, std::string>

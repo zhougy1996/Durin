@@ -4,7 +4,7 @@ Summary: Define material and function graph ownership, commands, transaction rec
 
 Modules: MaterialEditor, Engine, DurinEd
 
-Last reviewed: 2026-12-14
+Last reviewed: 2026-12-28
 
 ## Task routing
 
@@ -21,7 +21,12 @@ Last reviewed: 2026-12-14
 
 ## Ownership
 
-`DMaterial` and `DMaterialFunction` own concrete expression children. Material
+Editor Engine owns expression creation metadata and pin semantics.
+MaterialEditor consumes them for palette entries, search and commands.
+Game retains reflected class identity without graph editing methods.
+Headless Cook uses Engine directly without the palette or graph UI.
+
+In authored assets, `DMaterial` and `DMaterialFunction` own concrete expression children. Material
 editor data owns the expression collection and typed root inputs. The material
 stores the root position and Material Attributes mode. Expressions store their
 positions and labels in `EditorLayout`. Each expression has a stable node GUID.

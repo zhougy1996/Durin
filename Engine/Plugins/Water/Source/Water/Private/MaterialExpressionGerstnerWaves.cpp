@@ -1,10 +1,9 @@
+#if DURIN_WITH_EDITOR
 #include "MaterialExpressionGerstnerWaves.h"
 
-#if DURIN_WITH_EDITOR
 #include "Materials/MaterialExpressionBuild.h"
 #include "WaterMaterialInputs.h"
 #include "WaterWaveTypes.h"
-#endif
 
 namespace Durin
 {
@@ -14,16 +13,13 @@ namespace Durin
 
 	using Type = EMaterialProgramValueType;
 
-#if DURIN_WITH_EDITORONLY_DATA
 	auto DMaterialExpressionGerstnerWaves::GetOutputs() const -> std::span<const FMaterialExpressionOutput>
 	{
 		static constexpr FMaterialExpressionOutput Outputs[]{
 			{"World Displacement", Type::Float3}, {"Tangent Normal", Type::Float3}};
 		return Outputs;
 	}
-#endif
 
-#if DURIN_WITH_EDITOR
 	using Op = MIR::EOperator;
 	auto DMaterialExpressionGerstnerWaves::Build(MIR::FEmitter& E) const -> void
 	{
@@ -57,5 +53,5 @@ namespace Durin
 		E.Output(0, E.Vector3(Zero, Zero, E.Multiply(WaveWeight, WaveHeight)));
 		E.Output(1, Normal);
 	}
-#endif
 }
+#endif

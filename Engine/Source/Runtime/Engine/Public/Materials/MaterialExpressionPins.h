@@ -1,5 +1,6 @@
 #pragma once
 
+#if DURIN_WITH_EDITOR
 #include "CoreMinimal.h"
 
 #include "Materials/MaterialProgramTypes.h"
@@ -41,3 +42,4 @@ namespace Durin
 		return Property != EMaterialProperty::MP_Normal && Property != EMaterialProperty::MP_WorldPositionOffset;
 	}
 }
+#endif

@@ -1,5 +1,6 @@
 #if DURIN_WITH_EDITOR
 #include "MaterialShaderReload.h"
+#include "MaterialCollectionBinding.h"
 #include "Materials/MaterialProgramCompiler.h"
 #include "Shader/ShaderCompilingManager.h"
 #include "MaterialEditCompileQueue.h"
@@ -19,7 +20,6 @@
 #include "Asset/AssetCompilingManager.h"
 #include "CoreGlobals.h"
 #include "Materials/Material.h"
-#include "Shader/ShaderCompilerCore.h"
 #include "DynamicRHI.h"
 #include "RHIGlobals.h"
 #include "RenderingThread.h"
@@ -48,6 +48,22 @@ namespace Durin
 			static FMaterialEditCompileQueue Queue;
 			return Queue;
 		}
+	}
+
+	auto FMaterial::PublishShaderMap() -> void
+	{
+		EnqueueRenderCommand("PublishMaterialShaderMap", [Material = shared_from_this(), Map = ShaderMap,
+			Properties = EffectiveProperties, Preparing = HasPendingPreparation()](FRHICommandListImmediate&) mutable {
+			Material->SetRenderingThreadShaderMap(std::move(Map), Properties, Preparing);
+		});
+	}
+
+	auto DMaterialInterface::CancelResourceCompilation() -> void
+	{
+		for (const auto& Resource : MaterialResources)
+			Resource->CancelCompilation();
+		Private::GetMaterialEditCompileQueue().Remove(FWeakObjectPtr(this));
+		CompilationState.EditCompileDeadline.reset();
 	}
 
 	auto FMaterial::CancelCompilation() -> void
@@ -99,6 +115,70 @@ namespace Durin
 			if (HasPendingPreparation()) continue;
 			return GetResourceStatus().IsReady();
 		}
+	}
+
+	auto FMaterial::InstallCompiledShaderMap(DMaterialInterface* Owner, std::shared_ptr<const FMaterialShaderMap> Map,
+		const FShaderTargetIdentity& Target, const FMaterialShaderEntrySet& RequiredEntries,
+		std::span<const FMaterialParameterCollectionLayout> Collections, FObjectCacheContext* Context) -> bool
+	{
+		const auto& Output = Map->GetCompilationOutput();
+		if (Output.Quality != Configuration.Quality || Output.FeatureLevel != Configuration.FeatureLevel
+			|| Map->Target != Target || !Map->IsComplete(RequiredEntries) || (Owner && !Map->HasCompatibleParameters(*Owner)))
+		{
+			Diagnostics.push_back({.Message = "Material parameters or compilation configuration differ from the shader map."});
+			RetireProgram(EMaterialResourceFailure::IncompatibleAsset, Context);
+			return false;
+		}
+		auto Bound = MaterialBuildPrivate::BindCompiledCollections(*Map, Collections, Owner);
+		if (!Bound)
+		{
+			Diagnostics.push_back({.Message = std::move(Bound.error())});
+			RetireProgram(EMaterialResourceFailure::IncompatibleAsset, Context);
+			return false;
+		}
+		SetGameThreadShaderMap(Owner, std::move(Map), std::move(*Bound), Context);
+		if (Owner) MaterialReload::Track(shared_from_this());
+		return true;
+	}
+
+	auto FMaterial::CacheAuthoredShaders(DMaterialInterface& Owner, FObjectCacheContext* Context) -> bool
+	{
+		FMaterialCompilerEnvironment Environment;
+		FMaterialShaderMapLayoutPtr Selection;
+		const auto Built = BuildMaterialShaderMapId(Environment, Owner, Configuration, Selection);
+		if (!Built)
+		{
+			BeginRequest(Owner);
+			MaterialReload::TrackFailedEnvironment(shared_from_this());
+			Diagnostics = {{.Message = Built.error()}};
+			RetireProgram(EMaterialResourceFailure::Compilation, Context);
+			return false;
+		}
+		const auto Id = *Built;
+		Owner.CompilationState.LastObservedShaderProperties = Selection->ShaderProperties;
+		if (HasPendingPreparation() && FShaderCompilingManager::Get().GetPendingShaderMapId(GameThreadCompilingShaderMapId) == Id)
+			return true;
+		if (ShaderMap && ShaderMap->ShaderMapId == Id)
+		{
+			if (HasPendingPreparation()) CancelCompilation();
+			return true;
+		}
+		BeginRequest(Owner);
+		if (auto Resident = FMaterialShaderMap::FindId(Id); Resident && IsMaterialCompilationAcceptingRequests())
+		{
+			CacheInfo = {.bRetainedHit = true};
+			return InstallCompiledShaderMap(&Owner, std::move(Resident), Environment.Target, Selection->GetVariants(), {}, Context);
+		}
+		std::vector<FMaterialProgramDiagnostic> CaptureErrors;
+		auto Snapshot = CaptureGraph(Owner, Id.Digest, Environment, Selection, CaptureErrors);
+		if (!Snapshot)
+		{
+			Diagnostics = std::move(CaptureErrors);
+			RetireProgram(EMaterialResourceFailure::Compilation, Context);
+			return false;
+		}
+		return BeginCompileShaderMap(std::move(Snapshot),
+			std::move(Environment), Context, std::move(Selection), Id);
 	}
 
 	auto FMaterial::BeginRequest(DMaterialInterface& Material) -> void
@@ -195,8 +275,8 @@ namespace Durin
 		{
 			Lock.unlock();
 			CacheInfo.bRetainedHit = true;
-			return SetGameThreadShaderMap(bForCooking ? nullptr : GetMaterialInterface(), std::move(Resident),
-				Layout->ManifestOptions.Target, Layout->GetVariants(), Input.Collections, true, Context);
+			return InstallCompiledShaderMap(bForCooking ? nullptr : GetMaterialInterface(), std::move(Resident),
+				Layout->ManifestOptions.Target, Layout->GetVariants(), Input.Collections, Context);
 		}
 		auto Map = FMaterialShaderMap::FindCompiling(Id);
 		const bool Joined = Map != nullptr;
@@ -237,14 +317,12 @@ namespace Durin
 		check(!GameThreadCompilingShaderMapId && PendingGraphCapture && PendingShaderMapLayout);
 		const auto Layout = std::move(PendingShaderMapLayout);
 		const auto Capture = std::move(PendingGraphCapture);
-#if DURIN_WITH_EDITOR && DURIN_WITH_EDITORONLY_DATA
 		if (const auto* Base = Cast<DMaterial>(Material); Base && Base->GetFunctionPreviewOutput().IsValid()
 			&& !Capture->MatchesExpressionData(*Material))
 		{
 			if (!bForCooking && IsRenderingThreadRunning()) PublishShaderMap();
 			return false;
 		}
-#endif
 		const auto& Result = CompilingMap.FinalizedShaderMap;
 		if (CompilingMap.bCanceled || (Material && Result && !MaterialReload::AreCurrent(Result->Target, Result->Dependencies)))
 		{
@@ -265,8 +343,8 @@ namespace Durin
 			RetireProgram(EMaterialResourceFailure::Compilation, Context);
 			return false;
 		}
-		return SetGameThreadShaderMap(Material, Result, Layout->ManifestOptions.Target,
-			Layout->GetVariants(), Input.Collections, true, Context);
+		return InstallCompiledShaderMap(Material, Result, Layout->ManifestOptions.Target,
+			Layout->GetVariants(), Input.Collections, Context);
 	}
 
 	auto IsMaterialCompilationAcceptingRequests() -> bool

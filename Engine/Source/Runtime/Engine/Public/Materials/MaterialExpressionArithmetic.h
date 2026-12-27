@@ -16,10 +16,12 @@ namespace Durin
 	public:
 		explicit DMaterialExpressionBinaryArithmetic(const FObjectInitializer& Initializer) : Super(Initializer) {}
 
+#if DURIN_WITH_EDITOR
 		auto GetInputInfo(int32 Index) const -> FMaterialExpressionInputInfo override
 		{
 			return GetNumericInputInfo(Index, {"A", "B"});
 		}
+#endif
 	};
 
 	DCLASS()
@@ -28,9 +30,6 @@ namespace Durin
 		GENERATED_BODY()
 	public:
 		explicit DMaterialExpressionAdd(const FObjectInitializer& Initializer) : Super(Initializer) {}
-
-		ENGINE_API auto GetCreationName() const -> std::string_view override;
-		ENGINE_API auto GetCreationDescription() const -> std::string_view override;
 
 		DPROPERTY()
 		FMaterialExpressionInput A;
@@ -44,6 +43,9 @@ namespace Durin
 		DPROPERTY()
 		float ConstB = 1.f;
 
+#if DURIN_WITH_EDITOR
+		ENGINE_API auto GetCreationName() const -> std::string_view override;
+		ENGINE_API auto GetCreationDescription() const -> std::string_view override;
 		using Super::GetScalarInputDefault;
 		auto GetScalarInputDefault(int32 Index) const -> const float* override
 		{
@@ -52,7 +54,6 @@ namespace Durin
 			return nullptr;
 		}
 
-#if DURIN_WITH_EDITOR
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
 #endif
 	};
@@ -63,9 +64,6 @@ namespace Durin
 		GENERATED_BODY()
 	public:
 		explicit DMaterialExpressionSubtract(const FObjectInitializer& Initializer) : Super(Initializer) {}
-
-		ENGINE_API auto GetCreationName() const -> std::string_view override;
-		ENGINE_API auto GetCreationDescription() const -> std::string_view override;
 
 		DPROPERTY()
 		FMaterialExpressionInput A;
@@ -79,6 +77,9 @@ namespace Durin
 		DPROPERTY()
 		float ConstB = 1.f;
 
+#if DURIN_WITH_EDITOR
+		ENGINE_API auto GetCreationName() const -> std::string_view override;
+		ENGINE_API auto GetCreationDescription() const -> std::string_view override;
 		using Super::GetScalarInputDefault;
 		auto GetScalarInputDefault(int32 Index) const -> const float* override
 		{
@@ -87,7 +88,6 @@ namespace Durin
 			return nullptr;
 		}
 
-#if DURIN_WITH_EDITOR
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
 #endif
 	};
@@ -98,9 +98,6 @@ namespace Durin
 		GENERATED_BODY()
 	public:
 		explicit DMaterialExpressionMultiply(const FObjectInitializer& Initializer) : Super(Initializer) {}
-
-		ENGINE_API auto GetCreationName() const -> std::string_view override;
-		ENGINE_API auto GetCreationDescription() const -> std::string_view override;
 
 		DPROPERTY()
 		FMaterialExpressionInput A;
@@ -114,6 +111,9 @@ namespace Durin
 		DPROPERTY()
 		float ConstB = 1.f;
 
+#if DURIN_WITH_EDITOR
+		ENGINE_API auto GetCreationName() const -> std::string_view override;
+		ENGINE_API auto GetCreationDescription() const -> std::string_view override;
 		using Super::GetScalarInputDefault;
 		auto GetScalarInputDefault(int32 Index) const -> const float* override
 		{
@@ -122,7 +122,6 @@ namespace Durin
 			return nullptr;
 		}
 
-#if DURIN_WITH_EDITOR
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
 #endif
 	};
@@ -133,9 +132,6 @@ namespace Durin
 		GENERATED_BODY()
 	public:
 		explicit DMaterialExpressionDivide(const FObjectInitializer& Initializer) : Super(Initializer) {}
-
-		ENGINE_API auto GetCreationName() const -> std::string_view override;
-		ENGINE_API auto GetCreationDescription() const -> std::string_view override;
 
 		DPROPERTY()
 		FMaterialExpressionInput A;
@@ -149,6 +145,9 @@ namespace Durin
 		DPROPERTY()
 		float ConstB = 2.f;
 
+#if DURIN_WITH_EDITOR
+		ENGINE_API auto GetCreationName() const -> std::string_view override;
+		ENGINE_API auto GetCreationDescription() const -> std::string_view override;
 		using Super::GetScalarInputDefault;
 		auto GetScalarInputDefault(int32 Index) const -> const float* override
 		{
@@ -157,7 +156,6 @@ namespace Durin
 			return nullptr;
 		}
 
-#if DURIN_WITH_EDITOR
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
 #endif
 	};
@@ -169,9 +167,6 @@ namespace Durin
 	public:
 		explicit DMaterialExpressionMinimum(const FObjectInitializer& Initializer) : Super(Initializer) {}
 
-		ENGINE_API auto GetCreationName() const -> std::string_view override;
-		ENGINE_API auto GetCreationDescription() const -> std::string_view override;
-
 		DPROPERTY()
 		FMaterialExpressionInput A;
 
@@ -184,6 +179,9 @@ namespace Durin
 		DPROPERTY()
 		float ConstB = 1.f;
 
+#if DURIN_WITH_EDITOR
+		ENGINE_API auto GetCreationName() const -> std::string_view override;
+		ENGINE_API auto GetCreationDescription() const -> std::string_view override;
 		using Super::GetScalarInputDefault;
 		auto GetScalarInputDefault(int32 Index) const -> const float* override
 		{
@@ -192,7 +190,6 @@ namespace Durin
 			return nullptr;
 		}
 
-#if DURIN_WITH_EDITOR
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
 #endif
 	};
@@ -204,9 +201,6 @@ namespace Durin
 	public:
 		explicit DMaterialExpressionMaximum(const FObjectInitializer& Initializer) : Super(Initializer) {}
 
-		ENGINE_API auto GetCreationName() const -> std::string_view override;
-		ENGINE_API auto GetCreationDescription() const -> std::string_view override;
-
 		DPROPERTY()
 		FMaterialExpressionInput A;
 
@@ -219,6 +213,9 @@ namespace Durin
 		DPROPERTY()
 		float ConstB = 1.f;
 
+#if DURIN_WITH_EDITOR
+		ENGINE_API auto GetCreationName() const -> std::string_view override;
+		ENGINE_API auto GetCreationDescription() const -> std::string_view override;
 		using Super::GetScalarInputDefault;
 		auto GetScalarInputDefault(int32 Index) const -> const float* override
 		{
@@ -227,7 +224,6 @@ namespace Durin
 			return nullptr;
 		}
 
-#if DURIN_WITH_EDITOR
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
 #endif
 	};
@@ -240,16 +236,14 @@ namespace Durin
 	public:
 		explicit DMaterialExpressionNegate(const FObjectInitializer& Initializer) : Super(Initializer) {}
 
-		ENGINE_API auto GetCreationName() const -> std::string_view override;
-		ENGINE_API auto GetCreationDescription() const -> std::string_view override;
-
 		DPROPERTY()
 		FMaterialNumericInput Input;
 
 #if DURIN_WITH_EDITOR
+		ENGINE_API auto GetCreationName() const -> std::string_view override;
+		ENGINE_API auto GetCreationDescription() const -> std::string_view override;
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
 #endif
-
 	};
 
 	DCLASS()
@@ -259,20 +253,15 @@ namespace Durin
 	public:
 		explicit DMaterialExpressionOneMinus(const FObjectInitializer& Initializer) : Super(Initializer) {}
 
-		ENGINE_API auto GetCreationName() const -> std::string_view override;
-		ENGINE_API auto GetCreationDescription() const -> std::string_view override;
-
 		DPROPERTY()
 		FMaterialExpressionInput Input;
 
-#if DURIN_WITH_EDITORONLY_DATA
-		auto IsInputConnectionRequired(int32) const -> bool override { return false; }
-#endif
-
 #if DURIN_WITH_EDITOR
+		ENGINE_API auto GetCreationName() const -> std::string_view override;
+		ENGINE_API auto GetCreationDescription() const -> std::string_view override;
+		auto IsInputConnectionRequired(int32) const -> bool override { return false; }
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
 #endif
-
 	};
 
 	DCLASS()
@@ -282,16 +271,14 @@ namespace Durin
 	public:
 		explicit DMaterialExpressionAbsolute(const FObjectInitializer& Initializer) : Super(Initializer) {}
 
-		ENGINE_API auto GetCreationName() const -> std::string_view override;
-		ENGINE_API auto GetCreationDescription() const -> std::string_view override;
-
 		DPROPERTY()
 		FMaterialExpressionInput Input;
 
 #if DURIN_WITH_EDITOR
+		ENGINE_API auto GetCreationName() const -> std::string_view override;
+		ENGINE_API auto GetCreationDescription() const -> std::string_view override;
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
 #endif
-
 	};
 
 	DCLASS()
@@ -301,13 +288,12 @@ namespace Durin
 	public:
 		explicit DMaterialExpressionSaturate(const FObjectInitializer& Initializer) : Super(Initializer) {}
 
-		ENGINE_API auto GetCreationName() const -> std::string_view override;
-		ENGINE_API auto GetCreationDescription() const -> std::string_view override;
-
 		DPROPERTY()
 		FMaterialExpressionInput Input;
 
 #if DURIN_WITH_EDITOR
+		ENGINE_API auto GetCreationName() const -> std::string_view override;
+		ENGINE_API auto GetCreationDescription() const -> std::string_view override;
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
 #endif
 	};
@@ -319,9 +305,6 @@ namespace Durin
 	public:
 		explicit DMaterialExpressionSine(const FObjectInitializer& Initializer) : Super(Initializer) {}
 
-		ENGINE_API auto GetCreationName() const -> std::string_view override;
-		ENGINE_API auto GetCreationDescription() const -> std::string_view override;
-
 		DPROPERTY()
 		FMaterialExpressionInput Input;
 
@@ -329,6 +312,8 @@ namespace Durin
 		float Period = 1.f;
 
 #if DURIN_WITH_EDITOR
+		ENGINE_API auto GetCreationName() const -> std::string_view override;
+		ENGINE_API auto GetCreationDescription() const -> std::string_view override;
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
 #endif
 	};
@@ -340,9 +325,6 @@ namespace Durin
 	public:
 		explicit DMaterialExpressionCosine(const FObjectInitializer& Initializer) : Super(Initializer) {}
 
-		ENGINE_API auto GetCreationName() const -> std::string_view override;
-		ENGINE_API auto GetCreationDescription() const -> std::string_view override;
-
 		DPROPERTY()
 		FMaterialExpressionInput Input;
 
@@ -350,6 +332,8 @@ namespace Durin
 		float Period = 1.f;
 
 #if DURIN_WITH_EDITOR
+		ENGINE_API auto GetCreationName() const -> std::string_view override;
+		ENGINE_API auto GetCreationDescription() const -> std::string_view override;
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
 #endif
 	};
@@ -361,12 +345,6 @@ namespace Durin
 	public:
 		explicit DMaterialExpressionPow(const FObjectInitializer& Initializer) : Super(Initializer) {}
 
-		ENGINE_API auto GetCreationName() const -> std::string_view override;
-		ENGINE_API auto GetCreationDescription() const -> std::string_view override;
-		auto GetInputInfo(int32 Index) const -> FMaterialExpressionInputInfo override
-		{
-			return GetNumericInputInfo(Index, {"Base", "Exponent"});
-		}
 		DPROPERTY()
 		FMaterialExpressionInput Base;
 		DPROPERTY()
@@ -375,6 +353,14 @@ namespace Durin
 		DPROPERTY()
 		float ConstExponent = 2.f;
 
+#if DURIN_WITH_EDITOR
+		ENGINE_API auto GetCreationName() const -> std::string_view override;
+		ENGINE_API auto GetCreationDescription() const -> std::string_view override;
+		auto GetInputInfo(int32 Index) const -> FMaterialExpressionInputInfo override
+		{
+			return GetNumericInputInfo(Index, {"Base", "Exponent"});
+		}
+
 		using Super::GetScalarInputDefault;
 		auto GetScalarInputDefault(int32 Index) const -> const float* override
 		{
@@ -382,7 +368,6 @@ namespace Durin
 			return nullptr;
 		}
 
-#if DURIN_WITH_EDITOR
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
 #endif
 	};
@@ -394,11 +379,12 @@ namespace Durin
 	public:
 		explicit DMaterialExpressionSqrt(const FObjectInitializer& Initializer) : Super(Initializer) {}
 
-		ENGINE_API auto GetCreationName() const -> std::string_view override;
-		ENGINE_API auto GetCreationDescription() const -> std::string_view override;
 		DPROPERTY()
 		FMaterialExpressionInput Input;
+
 #if DURIN_WITH_EDITOR
+		ENGINE_API auto GetCreationName() const -> std::string_view override;
+		ENGINE_API auto GetCreationDescription() const -> std::string_view override;
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
 #endif
 	};
@@ -410,11 +396,12 @@ namespace Durin
 	public:
 		explicit DMaterialExpressionExp(const FObjectInitializer& Initializer) : Super(Initializer) {}
 
-		ENGINE_API auto GetCreationName() const -> std::string_view override;
-		ENGINE_API auto GetCreationDescription() const -> std::string_view override;
 		DPROPERTY()
 		FMaterialExpressionInput Input;
+
 #if DURIN_WITH_EDITOR
+		ENGINE_API auto GetCreationName() const -> std::string_view override;
+		ENGINE_API auto GetCreationDescription() const -> std::string_view override;
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
 #endif
 	};
@@ -426,11 +413,12 @@ namespace Durin
 	public:
 		explicit DMaterialExpressionLog(const FObjectInitializer& Initializer) : Super(Initializer) {}
 
-		ENGINE_API auto GetCreationName() const -> std::string_view override;
-		ENGINE_API auto GetCreationDescription() const -> std::string_view override;
 		DPROPERTY()
 		FMaterialExpressionInput Input;
+
 #if DURIN_WITH_EDITOR
+		ENGINE_API auto GetCreationName() const -> std::string_view override;
+		ENGINE_API auto GetCreationDescription() const -> std::string_view override;
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
 #endif
 	};
@@ -442,11 +430,12 @@ namespace Durin
 	public:
 		explicit DMaterialExpressionFloor(const FObjectInitializer& Initializer) : Super(Initializer) {}
 
-		ENGINE_API auto GetCreationName() const -> std::string_view override;
-		ENGINE_API auto GetCreationDescription() const -> std::string_view override;
 		DPROPERTY()
 		FMaterialExpressionInput Input;
+
 #if DURIN_WITH_EDITOR
+		ENGINE_API auto GetCreationName() const -> std::string_view override;
+		ENGINE_API auto GetCreationDescription() const -> std::string_view override;
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
 #endif
 	};
@@ -458,11 +447,12 @@ namespace Durin
 	public:
 		explicit DMaterialExpressionCeil(const FObjectInitializer& Initializer) : Super(Initializer) {}
 
-		ENGINE_API auto GetCreationName() const -> std::string_view override;
-		ENGINE_API auto GetCreationDescription() const -> std::string_view override;
 		DPROPERTY()
 		FMaterialExpressionInput Input;
+
 #if DURIN_WITH_EDITOR
+		ENGINE_API auto GetCreationName() const -> std::string_view override;
+		ENGINE_API auto GetCreationDescription() const -> std::string_view override;
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
 #endif
 	};
@@ -474,11 +464,12 @@ namespace Durin
 	public:
 		explicit DMaterialExpressionRound(const FObjectInitializer& Initializer) : Super(Initializer) {}
 
-		ENGINE_API auto GetCreationName() const -> std::string_view override;
-		ENGINE_API auto GetCreationDescription() const -> std::string_view override;
 		DPROPERTY()
 		FMaterialExpressionInput Input;
+
 #if DURIN_WITH_EDITOR
+		ENGINE_API auto GetCreationName() const -> std::string_view override;
+		ENGINE_API auto GetCreationDescription() const -> std::string_view override;
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
 #endif
 	};
@@ -490,11 +481,12 @@ namespace Durin
 	public:
 		explicit DMaterialExpressionFrac(const FObjectInitializer& Initializer) : Super(Initializer) {}
 
-		ENGINE_API auto GetCreationName() const -> std::string_view override;
-		ENGINE_API auto GetCreationDescription() const -> std::string_view override;
 		DPROPERTY()
 		FMaterialExpressionInput Input;
+
 #if DURIN_WITH_EDITOR
+		ENGINE_API auto GetCreationName() const -> std::string_view override;
+		ENGINE_API auto GetCreationDescription() const -> std::string_view override;
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
 #endif
 	};
@@ -506,17 +498,19 @@ namespace Durin
 	public:
 		explicit DMaterialExpressionFmod(const FObjectInitializer& Initializer) : Super(Initializer) {}
 
+		DPROPERTY()
+		FMaterialExpressionInput A;
+		DPROPERTY()
+		FMaterialExpressionInput B;
+
+#if DURIN_WITH_EDITOR
 		ENGINE_API auto GetCreationName() const -> std::string_view override;
 		ENGINE_API auto GetCreationDescription() const -> std::string_view override;
 		auto GetInputInfo(int32 Index) const -> FMaterialExpressionInputInfo override
 		{
 			return GetNumericInputInfo(Index, {"A", "B"});
 		}
-		DPROPERTY()
-		FMaterialExpressionInput A;
-		DPROPERTY()
-		FMaterialExpressionInput B;
-#if DURIN_WITH_EDITOR
+
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
 #endif
 	};
@@ -528,12 +522,6 @@ namespace Durin
 	public:
 		explicit DMaterialExpressionStep(const FObjectInitializer& Initializer) : Super(Initializer) {}
 
-		ENGINE_API auto GetCreationName() const -> std::string_view override;
-		ENGINE_API auto GetCreationDescription() const -> std::string_view override;
-		auto GetInputInfo(int32 Index) const -> FMaterialExpressionInputInfo override
-		{
-			return GetNumericInputInfo(Index, {"Y", "X"});
-		}
 		DPROPERTY()
 		FMaterialExpressionInput Y;
 		DPROPERTY()
@@ -545,6 +533,14 @@ namespace Durin
 		DPROPERTY()
 		float ConstX = 1.f;
 
+#if DURIN_WITH_EDITOR
+		ENGINE_API auto GetCreationName() const -> std::string_view override;
+		ENGINE_API auto GetCreationDescription() const -> std::string_view override;
+		auto GetInputInfo(int32 Index) const -> FMaterialExpressionInputInfo override
+		{
+			return GetNumericInputInfo(Index, {"Y", "X"});
+		}
+
 		using Super::GetScalarInputDefault;
 		auto GetScalarInputDefault(int32 Index) const -> const float* override
 		{
@@ -553,7 +549,6 @@ namespace Durin
 			return nullptr;
 		}
 
-#if DURIN_WITH_EDITOR
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
 #endif
 	};
@@ -565,12 +560,6 @@ namespace Durin
 	public:
 		explicit DMaterialExpressionSmoothStep(const FObjectInitializer& Initializer) : Super(Initializer) {}
 
-		ENGINE_API auto GetCreationName() const -> std::string_view override;
-		ENGINE_API auto GetCreationDescription() const -> std::string_view override;
-		auto GetInputInfo(int32 Index) const -> FMaterialExpressionInputInfo override
-		{
-			return GetNumericInputInfo(Index, {"Min", "Max", "Value"});
-		}
 		DPROPERTY()
 		FMaterialExpressionInput Min;
 
@@ -589,6 +578,14 @@ namespace Durin
 		DPROPERTY()
 		float ConstValue = 0.f;
 
+#if DURIN_WITH_EDITOR
+		ENGINE_API auto GetCreationName() const -> std::string_view override;
+		ENGINE_API auto GetCreationDescription() const -> std::string_view override;
+		auto GetInputInfo(int32 Index) const -> FMaterialExpressionInputInfo override
+		{
+			return GetNumericInputInfo(Index, {"Min", "Max", "Value"});
+		}
+
 		using Super::GetScalarInputDefault;
 		auto GetScalarInputDefault(int32 Index) const -> const float* override
 		{
@@ -598,7 +595,6 @@ namespace Durin
 			return nullptr;
 		}
 
-#if DURIN_WITH_EDITOR
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
 #endif
 	};
@@ -610,11 +606,12 @@ namespace Durin
 	public:
 		explicit DMaterialExpressionSign(const FObjectInitializer& Initializer) : Super(Initializer) {}
 
-		ENGINE_API auto GetCreationName() const -> std::string_view override;
-		ENGINE_API auto GetCreationDescription() const -> std::string_view override;
 		DPROPERTY()
 		FMaterialExpressionInput Input;
+
 #if DURIN_WITH_EDITOR
+		ENGINE_API auto GetCreationName() const -> std::string_view override;
+		ENGINE_API auto GetCreationDescription() const -> std::string_view override;
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
 #endif
 	};
@@ -626,17 +623,19 @@ namespace Durin
 	public:
 		explicit DMaterialExpressionReflect(const FObjectInitializer& Initializer) : Super(Initializer) {}
 
+		DPROPERTY()
+		FMaterialNumericInput Incident;
+		DPROPERTY()
+		FMaterialNumericInput Normal;
+
+#if DURIN_WITH_EDITOR
 		ENGINE_API auto GetCreationName() const -> std::string_view override;
 		ENGINE_API auto GetCreationDescription() const -> std::string_view override;
 		auto GetInputInfo(int32 Index) const -> FMaterialExpressionInputInfo override
 		{
 			return GetNumericInputInfo(Index, {"Incident", "Normal"}, MaterialPins::Vector, false);
 		}
-		DPROPERTY()
-		FMaterialNumericInput Incident;
-		DPROPERTY()
-		FMaterialNumericInput Normal;
-#if DURIN_WITH_EDITOR
+
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
 #endif
 	};
@@ -652,16 +651,6 @@ namespace Durin
 		GENERATED_BODY()
 	public:
 		explicit DMaterialExpressionClamp(const FObjectInitializer& Initializer) : Super(Initializer) {}
-
-		ENGINE_API auto GetCreationName() const -> std::string_view override;
-		ENGINE_API auto GetCreationDescription() const -> std::string_view override;
-		auto GetInputInfo(int32 Index) const -> FMaterialExpressionInputInfo override
-		{
-			auto Info = GetNumericInputInfo(Index, {"Input", "Min", "Max"});
-			Info.bActive = !(Index == 1 && ClampMode == EMaterialClampMode::ClampMax)
-				&& !(Index == 2 && ClampMode == EMaterialClampMode::ClampMin);
-			return Info;
-		}
 
 		DPROPERTY()
 		FMaterialExpressionInput Input;
@@ -681,6 +670,17 @@ namespace Durin
 		DPROPERTY()
 		float MaxDefault = 1.f;
 
+#if DURIN_WITH_EDITOR
+		ENGINE_API auto GetCreationName() const -> std::string_view override;
+		ENGINE_API auto GetCreationDescription() const -> std::string_view override;
+		auto GetInputInfo(int32 Index) const -> FMaterialExpressionInputInfo override
+		{
+			auto Info = GetNumericInputInfo(Index, {"Input", "Min", "Max"});
+			Info.bActive = !(Index == 1 && ClampMode == EMaterialClampMode::ClampMax)
+				&& !(Index == 2 && ClampMode == EMaterialClampMode::ClampMin);
+			return Info;
+		}
+
 		using Super::GetScalarInputDefault;
 		auto GetScalarInputDefault(int32 Index) const -> const float* override
 		{
@@ -689,7 +689,6 @@ namespace Durin
 			return nullptr;
 		}
 
-#if DURIN_WITH_EDITOR
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
 #endif
 	};
@@ -700,13 +699,6 @@ namespace Durin
 		GENERATED_BODY()
 	public:
 		explicit DMaterialExpressionLerp(const FObjectInitializer& Initializer) : Super(Initializer) {}
-
-		ENGINE_API auto GetCreationName() const -> std::string_view override;
-		ENGINE_API auto GetCreationDescription() const -> std::string_view override;
-		auto GetInputInfo(int32 Index) const -> FMaterialExpressionInputInfo override
-		{
-			return GetNumericInputInfo(Index, {"A", "B", "Alpha"});
-		}
 
 		DPROPERTY()
 		FMaterialExpressionInput A;
@@ -726,6 +718,14 @@ namespace Durin
 		DPROPERTY()
 		float ConstAlpha = .5f;
 
+#if DURIN_WITH_EDITOR
+		ENGINE_API auto GetCreationName() const -> std::string_view override;
+		ENGINE_API auto GetCreationDescription() const -> std::string_view override;
+		auto GetInputInfo(int32 Index) const -> FMaterialExpressionInputInfo override
+		{
+			return GetNumericInputInfo(Index, {"A", "B", "Alpha"});
+		}
+
 		using Super::GetScalarInputDefault;
 		auto GetScalarInputDefault(int32 Index) const -> const float* override
 		{
@@ -735,7 +735,6 @@ namespace Durin
 			return nullptr;
 		}
 
-#if DURIN_WITH_EDITOR
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
 #endif
 	};

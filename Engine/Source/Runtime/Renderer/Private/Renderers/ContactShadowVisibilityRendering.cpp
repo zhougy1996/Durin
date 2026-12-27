@@ -20,7 +20,6 @@
 #include "RenderingThread.h"
 #include "SceneView.h"
 #include "Shader/GlobalShader.h"
-#include "Shader/ShaderCompilerCore.h"
 
 namespace Durin
 {

@@ -914,6 +914,16 @@ TEST(FWorldTests, EditorAndPlayPublishTheSameCollectionToSeparateScenes)
 		ASSERT_TRUE(State->SetValue(*Collection, Value.Name, FVector4(Final)));
 		World->SendAllEndOfFrameUpdates();
 		EXPECT_EQ(Scene->CollectionUpdates, 1u);
+		const auto Published = Scene->Collection;
+		const std::array Invalid{
+			FMaterialParameterCollectionUpdate::Set(Value.Name, FVector4(9.0)),
+			FMaterialParameterCollectionUpdate::Clear("Missing")};
+		EXPECT_FALSE(State->ApplyUpdates(*Collection, Invalid));
+		World->SendAllEndOfFrameUpdates();
+		EXPECT_EQ(Scene->Collection, Published);
+		FVector4 Current;
+		ASSERT_TRUE(State->GetValue(*Collection, Value.Name, Current));
+		EXPECT_EQ(Current.x, Final);
 	}
 	const auto EditorSnapshot = static_cast<FWorldSceneLifecycleTestScene*>(Editor->GetRenderScene())->Collection;
 	const auto PlaySnapshot = static_cast<FWorldSceneLifecycleTestScene*>(Play->GetRenderScene())->Collection;

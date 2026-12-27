@@ -6,6 +6,23 @@
 
 namespace Durin::Testing
 {
+	inline auto MakeLibraryRequest(std::string Name = "Tests.Primary")
+		-> FShaderRuntimeRequest
+	{
+		return {
+			.TargetPlatform = EShaderTargetPlatform::Win64,
+			.TargetProfile = EShaderTargetProfile::Game,
+			.Category = EShaderRuntimeRequestCategory::GlobalSet,
+			.Owner = "RenderCoreTests",
+			.Name = std::move(Name),
+			.Members = {
+				{"FTestFragment", "FragmentMain",
+					EShaderFrequency::Fragment},
+				{"FTestVertex", "VertexMain", EShaderFrequency::Vertex},
+			},
+		};
+	}
+
 	inline auto OpenShaderLibrary(FByteView Bytes, EShaderTargetPlatform Platform, EShaderTargetProfile Profile,
 		std::span<const FShaderRuntimeRequest> Requests, FShaderCookedLibrary& Library) -> FShaderOperationResult
 	{

@@ -4,6 +4,7 @@
 
 #include "Materials/MaterialExpression.h"
 #include "Materials/MaterialExpressionIO.h"
+#include "Materials/MaterialProgramTypes.h"
 #include "Materials/MaterialFunctionInterface.h"
 #include "Materials/MaterialFunctionTypes.h"
 
@@ -35,27 +36,7 @@ namespace Durin
 	public:
 		explicit DMaterialExpressionFunctionCall(const FObjectInitializer& Initializer) : Super(Initializer) {}
 
-		ENGINE_API auto GetCreationName() const -> std::string_view override;
-		ENGINE_API auto GetCreationDescription() const -> std::string_view override;
-		ENGINE_API auto GetMenuCategory() const -> std::string_view override;
-		auto RequiresAssetForCreation() const -> bool override { return true; }
-
 #if DURIN_WITH_EDITORONLY_DATA
-		ENGINE_API auto GetInputInfo(int32 Index) const -> FMaterialExpressionInputInfo override;
-		using Super::GetInput;
-		ENGINE_API auto GetInput(int32 Index) -> FMaterialExpressionInput* override;
-		auto IsInputConnectionRequired(int32 Index) const -> bool override
-		{
-			const auto* Port = GetInputInfo(Index).FunctionPort;
-			return Port && !Port->Default.IsSet();
-		}
-		ENGINE_API auto GetOutput(int32 Index) const -> std::optional<FMaterialExpressionOutput> override;
-		ENGINE_API auto FindInputInfo(FGuid PortId) const -> FMaterialExpressionInputInfo;
-		ENGINE_API auto GetInputPorts() const -> std::span<const FMaterialFunctionPort>;
-		ENGINE_API auto GetOutputPorts() const -> std::span<const FMaterialFunctionPort>;
-		ENGINE_API auto FindInputBindingIndex(FGuid PortId) const -> int32;
-		ENGINE_API auto FindOutputBindingIndex(FGuid PortId) const -> int32;
-
 		DPROPERTY(EditorOnly)
 		TObjectPtr<DMaterialFunctionInterface> Function;
 #endif
@@ -66,17 +47,32 @@ namespace Durin
 		DPROPERTY()
 		std::vector<FMaterialFunctionOutputBinding> FunctionOutputs;
 
-#if DURIN_WITH_EDITORONLY_DATA
+#if DURIN_WITH_EDITOR
+		ENGINE_API auto GetCreationName() const -> std::string_view override;
+		ENGINE_API auto GetCreationDescription() const -> std::string_view override;
+		ENGINE_API auto GetMenuCategory() const -> std::string_view override;
+		auto RequiresAssetForCreation() const -> bool override { return true; }
+		ENGINE_API auto GetInputInfo(int32 Index) const -> FMaterialExpressionInputInfo override;
+		using Super::GetInput;
+		ENGINE_API auto GetInput(int32 Index) -> FMaterialExpressionInput* override;
+		auto IsInputConnectionRequired(int32 Index) const -> bool override
+		{
+			const auto* Port = GetInputInfo(Index).FunctionPort;
+			return Port && !Port->Default.IsSet();
+		}
+
+		ENGINE_API auto GetOutput(int32 Index) const -> std::optional<FMaterialExpressionOutput> override;
+		ENGINE_API auto FindInputInfo(FGuid PortId) const -> FMaterialExpressionInputInfo;
+		ENGINE_API auto GetInputPorts() const -> std::span<const FMaterialFunctionPort>;
+		ENGINE_API auto GetOutputPorts() const -> std::span<const FMaterialFunctionPort>;
+		ENGINE_API auto FindInputBindingIndex(FGuid PortId) const -> int32;
+		ENGINE_API auto FindOutputBindingIndex(FGuid PortId) const -> int32;
 		// Returns whether bindings changed. Load and batched updates publish their owner separately.
 		ENGINE_API auto UpdateFromFunctionResource(bool bRecreateAndLinkNode = true) -> bool;
 		ENGINE_API auto SetMaterialFunction(DMaterialFunctionInterface* NewFunction) -> bool;
-#endif
 		ENGINE_API auto VisitStoredInputs(const FStoredInputVisitor& Visit) -> void override;
 		auto GetAuthoredInputCount() const -> uint32 override { return static_cast<uint32>(FunctionInputs.size()); }
-
-#if DURIN_WITH_EDITOR
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
 #endif
-
 	};
 }

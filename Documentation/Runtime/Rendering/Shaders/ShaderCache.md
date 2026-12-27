@@ -8,10 +8,13 @@ Last reviewed: 2026-12-28
 
 ShaderBuild owns Slang dependency resolution, compilation, request coalescing,
 dependency manifests, DDC orchestration, and cooked-library production.
-RenderCore owns source-independent request/value types, `DSHD` encoding, the
-`DSLB` cooked-library schema/reader, shader-map resource code and RHI publication.
-Engine owns typed Global/Material maps, their preparation, and the shared
-`FShaderCompilingManager` registered directly with the asset compilation framework.
+RenderCore owns runtime requests, the `DSLB` reader, shader-map resource
+code and RHI publication. Its compiler result conversion, `DSHD` encoding
+and cooked-library writer are Editor-only. ShaderFormat retains metadata
+decoding and shared code resolution in both variants. Cache decoding and
+Metal library conversion require Editor. Engine owns typed Global/Material
+maps and their preparation. Editor Engine registers `FShaderCompilingManager`
+directly with the asset compilation framework.
 DerivedDataCache owns immutable build definitions, build sessions, and the
 shared lookup/resolve/build/validate/cache protocol. Its public cache boundary
 uses structured `FCacheRecord` values; encoding, compression, validation, and byte
@@ -70,7 +73,12 @@ slots also retain cancellation separately, report no failure and permit retry.
 Binding may retain a valid prefix on failure; layouts and MaterialShaderMaps
 publish only complete candidates, and failed ShaderMap initialization resets
 the map. Payload codecs and cooked registration clear failed output; retirement
-after inventory freeze retains the registration handle on failure. Behavior tests assert completion state, publication, cancellation and structured
+after inventory freeze retains the registration handle on failure.
+The frozen target and requests survive `ShutdownShaderData` for the
+lifetime of the process. Tests that require a fresh inventory run in
+separate processes under `RenderShaderInventoryCharacterizationTests`.
+
+Behavior tests assert completion state, publication, cancellation and structured
 source locations. Text assertions are limited to diagnostic formatting and transport
 contracts; diagnostic wording never substitutes for a control-flow reason.
 
@@ -194,13 +202,13 @@ base compiler-environment closure.
 ## Package compiled-output payload
 
 The `DSHD` schema-16 little-endian header stores magic, schema, byte-order
-marker, storage mode, target and entry count. Both modes store the ordered
+marker, storage mode, target and entry count. The library stores the ordered
 entry names, stage, code format, group size, debug name, byte digest, physical
 descriptors, opaque platform bytes and complete shader identity. Each descriptor
 records visibility, set, binding, type, extent, shape, uniform minimum, static
-assignment and a constant layout digest. Inline mode adds code, parameter
-names and the compiler output hash. Shared mode references library bytes.
-Cooked material maps and shared DSHD use the same interface codec. See the
+assignment and a constant layout digest. The Editor writes shared metadata with
+references to library bytes. Compiler parameter names stay in the Editor.
+Cooked material maps and DSHD use the same interface codec. See the
 [compiled-stage contract](GlobalShaders.md#global-shader-map-publication).
 
 The request supports 1–32 stages. A stage permits at most 64 MiB code, 65,536

@@ -14,7 +14,7 @@
 #include "Materials/MaterialExpressionIO.h"
 #include "Materials/MaterialExpressionInputs.h"
 
-#include "TypedMaterialGraphTestFixture.h"
+#include "MaterialExpressionTestFactory.h"
 #include "MaterialTestSupport.h"
 #include "AssetForge/Builtins/ImportedSurfaceRecipe.h"
 #include "AssetForge/Builtins/PBRSurfaceMaterial.h"
@@ -26,7 +26,6 @@
 #include "Misc/MountPathTestSupport.h"
 #include "NativeAssetTestSupport.h"
 #include "NativeTestSupport.h"
-#include "MaterialFunctionPreview.h"
 #include "Thumbnail/ThumbnailManager.h"
 #include "Modules/ModuleTestSupport.h"
 #include "Editor/EditorTransactionTestSupport.h"

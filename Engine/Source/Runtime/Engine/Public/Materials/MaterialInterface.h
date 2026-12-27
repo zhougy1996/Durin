@@ -30,6 +30,7 @@ namespace Durin
 {
 #if DURIN_WITH_EDITOR
 	struct FCookedPlatformData;
+	struct FShaderTargetIdentity;
 	struct FMaterialCompilerEnvironment;
 	struct FMaterialGraphCapture;
 	struct FMaterialShaderMapLayout;
@@ -45,7 +46,6 @@ namespace Durin
 	class FVertexFactoryType;
 	struct FMaterialShaderTypes;
 	struct FMaterialShaders;
-	struct FShaderTargetIdentity;
 	struct FPSOPrecacheParams;
 	struct FPSOPrecacheVertexFactoryData;
 	enum class EPSOPrecachePriority : uint8;
@@ -215,11 +215,14 @@ namespace Durin
 			std::shared_ptr<const FMaterialShaderMapLayout> Layout) -> void;
 		auto ApplyCompilationResult(DMaterialInterface* Owner, const FMaterialShaderMap& CompilingMap, FObjectCacheContext* Context) -> bool;
 #endif
+		auto LoadCookedShaders(DMaterialInterface& Owner, FObjectCacheContext* Context) -> bool;
+		auto SetGameThreadShaderMap(DMaterialInterface* Owner, std::shared_ptr<const FMaterialShaderMap> Map,
+			std::vector<FMaterialParameterCollectionLayout> Bound, FObjectCacheContext* Context) -> void;
 		auto RetireProgram(EMaterialResourceFailure Reason, FObjectCacheContext* Context) -> void;
-		auto SetGameThreadShaderMap(DMaterialInterface* Owner, std::shared_ptr<const FMaterialShaderMap> ShaderMap,
-			const FShaderTargetIdentity& Target, const FMaterialShaderEntrySet& RequiredEntries, std::span<const FMaterialParameterCollectionLayout> Collections,
-			bool bFromMaterialGraph, FObjectCacheContext* Context) -> bool;
 #if DURIN_WITH_EDITOR
+		auto InstallCompiledShaderMap(DMaterialInterface* Owner, std::shared_ptr<const FMaterialShaderMap> Map,
+			const FShaderTargetIdentity& Target, const FMaterialShaderEntrySet& RequiredEntries,
+			std::span<const FMaterialParameterCollectionLayout> Collections, FObjectCacheContext* Context) -> bool;
 		virtual auto CaptureGraph(const DMaterialInterface& Owner, FXxHash128 MapKey,
 			FMaterialCompilerEnvironment& Environment, std::shared_ptr<const FMaterialShaderMapLayout>& Selection,
 			std::vector<FMaterialProgramDiagnostic>& Errors) const -> std::shared_ptr<const FMaterialGraphCapture> = 0;

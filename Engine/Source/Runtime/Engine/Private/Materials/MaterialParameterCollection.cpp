@@ -1,6 +1,7 @@
 #include "MaterialParameterValidation.h"
 #include "EditorSupportDelegates.h"
 #include "Materials/MaterialParameterCollection.h"
+#include "MaterialPreshaderValidation.h"
 #include "RenderingThread.h"
 #include "RDG/RDG.h"
 #include "RHICommandList.h"
@@ -247,11 +248,7 @@ namespace Durin
 		if (auto Validation = Validate(); !Validation)
 			return std::unexpected(std::move(Validation.error()));
 		const auto Ordered = CanonicalDeclarations(*this);
-		std::vector<FMaterialCompilerParameterDeclaration> Parameters;
-		Parameters.reserve(Ordered.size());
-		for (const auto& Declaration : Ordered)
-			Parameters.push_back({Declaration.Id, Declaration.Type});
-		auto Compiled = CompileCollectionLayout(Parameters);
+		auto Compiled = BuildCollectionUniformLayout(Ordered);
 		if (!Compiled)
 			return Error(
 				EMaterialParameterCollectionError::InvalidDeclaration, 0,
@@ -265,18 +262,17 @@ namespace Durin
 			&& ObjectPath.IsTopLevelAsset())
 			Result.AssetPath = ObjectPath.ToString();
 		Result.DefaultPayload.resize(Result.UniformLayout.UniformPayloadSize);
-		for (const auto& Declaration : Ordered)
+		for (size_t Index = 0; Index < Ordered.size(); ++Index)
 		{
-			const auto Field = std::ranges::find(Result.UniformLayout.Fields,
-				Declaration.Id, &FMaterialCollectionField::ParameterId);
-			check(Field != Result.UniformLayout.Fields.end());
+			const auto& Declaration = Ordered[Index];
+			const auto& Field = Result.UniformLayout.Fields[Index];
 			const std::array<float, 4> Components{
 				static_cast<float>(Declaration.DefaultValue.x),
 				static_cast<float>(Declaration.DefaultValue.y),
 				static_cast<float>(Declaration.DefaultValue.z),
 				static_cast<float>(Declaration.DefaultValue.w)};
-			std::memcpy(Result.DefaultPayload.data() + Field->Offset,
-				Components.data(), Field->Size);
+			std::memcpy(Result.DefaultPayload.data() + Field.Offset,
+				Components.data(), Field.Size);
 		}
 		return Result;
 	}
@@ -420,7 +416,7 @@ namespace Durin
 	{
 		for (auto& [Id, State] : States)
 		{
-			if (State.Pending == EPendingUpdate::None) continue;
+			if (!State.bPendingPublication) continue;
 			auto Snapshot = std::make_shared<FMaterialParameterCollectionSnapshot>();
 			Snapshot->Layout = State.Layout;
 			Snapshot->Payload = State.Layout.DefaultPayload;
@@ -434,10 +430,7 @@ namespace Durin
 					static_cast<float>(Value.z), static_cast<float>(Value.w)};
 				std::memcpy(Snapshot->Payload.data() + Field.Offset, Components.data(), Field.Size);
 			}
-			++Counters.Publications;
-			if (State.Pending == EPendingUpdate::Asset) ++Counters.AssetRefreshPublications;
-			Counters.PayloadBytes += Snapshot->Payload.size();
-			State.Pending = EPendingUpdate::None;
+			State.bPendingPublication = false;
 			Scene.UpdateMaterialParameterCollection(std::move(Snapshot));
 #if DURIN_WITH_EDITOR
 			FEditorSupportDelegates::RedrawAllViewports.Broadcast();
@@ -451,8 +444,7 @@ namespace Durin
 		-> std::expected<void, FMaterialParameterCollectionError>
 	{
 		check(IsInGameThread());
-		Counters.SubmittedRecords += Updates.size();
-		if (Updates.empty()) { ++Counters.NoOpCommits; return {}; }
+		if (Updates.empty()) return {};
 		std::unordered_set<FGuid> Seen;
 		std::vector<const FMaterialParameterCollectionDeclaration*> Members;
 		Members.reserve(Updates.size());
@@ -462,37 +454,29 @@ namespace Durin
 			const auto* Declaration = Collection.FindDeclaration(Update.ParameterName);
 			if (!Declaration)
 			{
-				++Counters.RejectedCommits;
 				return Error(EMaterialParameterCollectionError::DeclarationNotFound, Index, {},
 					std::format("Collection parameter '{}' was not found.", Update.ParameterName.ToString()));
 			}
 			if (!Seen.insert(Declaration->Id).second)
 			{
-				++Counters.RejectedCommits;
 				return Error(EMaterialParameterCollectionError::DuplicateUpdate,
 					Index, Declaration->Id, "A batch cannot update one declaration twice.");
 			}
 			if (Update.Operation != EMaterialParameterCollectionUpdateOperation::Clear
 				&& Update.Operation != EMaterialParameterCollectionUpdateOperation::Set)
 			{
-				++Counters.RejectedCommits;
 				return Error(EMaterialParameterCollectionError::InvalidState,
 					Index, Declaration->Id, "Unknown collection parameter operation.");
 			}
 			if (Update.Operation == EMaterialParameterCollectionUpdateOperation::Set && !IsFinite(Update.Value, Declaration->Type))
 			{
-				++Counters.RejectedCommits;
 				return Error(EMaterialParameterCollectionError::NonFiniteValue,
 					Index, Declaration->Id, "Runtime collection values must be finite.");
 			}
 			Members.push_back(Declaration);
 		}
 		auto StateResult = FindOrCreateState(Collection);
-		if (!StateResult)
-		{
-			++Counters.RejectedCommits;
-			return std::unexpected(StateResult.error());
-		}
+		if (!StateResult) return std::unexpected(StateResult.error());
 		auto* State = *StateResult;
 		auto Candidate = State->Overrides;
 		for (size_t Index = 0; Index < Updates.size(); ++Index)
@@ -502,14 +486,9 @@ namespace Durin
 			else
 				Candidate[Members[Index]->Id] = CanonicalValue(Updates[Index].Value, Members[Index]->Type);
 		}
-		if (Candidate == State->Overrides)
-		{
-			++Counters.NoOpCommits;
-			return {};
-		}
+		if (Candidate == State->Overrides) return {};
 		State->Overrides = std::move(Candidate);
-		State->Pending = EPendingUpdate::Override;
-		++Counters.ChangedCommits;
+		State->bPendingPublication = true;
 		return {};
 	}
 
@@ -564,7 +543,7 @@ namespace Durin
 		if (!State.Layout.HasCompatibleSchema(*Layout))
 			std::erase_if(State.Overrides, [&](const auto& Pair) { return !Collection.FindDeclaration(Pair.first); });
 		State.Layout = std::move(*Layout);
-		State.Pending = EPendingUpdate::Asset;
+		State.bPendingPublication = true;
 		return {};
 	}
 

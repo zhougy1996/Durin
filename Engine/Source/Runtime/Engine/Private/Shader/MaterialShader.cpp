@@ -50,14 +50,13 @@ namespace Durin
 		EShaderFrequency InFrequency,
 		std::string_view InEntryPoint,
 		FShaderFactoryFunction InFactory,
-		FShouldCompilePermutationFunction InShouldCompilePermutation,
-		FModifyCompilationEnvironmentFunction InModifyCompilationEnvironment,
+		FShaderTypeCallbacks InTypeCallbacks,
 		const FShaderParametersMetadata* InParametersMetadata,
 		std::optional<FMaterialShaderEntryDescriptor> InDescription,
 		FMaterialShaderCallbacks InCallbacks)
 		: FShaderType(
 			InName, InVirtualShaderPath, InFrequency, InEntryPoint, {}, InFactory,
-			InShouldCompilePermutation, InModifyCompilationEnvironment,
+			InTypeCallbacks,
 			InParametersMetadata, EShaderTypeCategory::Material,
 			InDescription ? InDescription->ResolveStaticUniform : nullptr)
 		, Policy(*this, std::move(InDescription), InCallbacks)
@@ -70,14 +69,13 @@ namespace Durin
 		EShaderFrequency InFrequency,
 		std::string_view InEntryPoint,
 		FShaderFactoryFunction InFactory,
-		FShouldCompilePermutationFunction InShouldCompilePermutation,
-		FModifyCompilationEnvironmentFunction InModifyCompilationEnvironment,
+		FShaderTypeCallbacks InTypeCallbacks,
 		const FShaderParametersMetadata* InParametersMetadata,
 		std::optional<FMaterialShaderEntryDescriptor> InDescription,
 		FMaterialShaderCallbacks InCallbacks)
 		: FShaderType(
 			InName, InVirtualShaderPath, InFrequency, InEntryPoint, {}, InFactory,
-			InShouldCompilePermutation, InModifyCompilationEnvironment,
+			InTypeCallbacks,
 			InParametersMetadata, EShaderTypeCategory::MeshMaterial,
 			InDescription ? InDescription->ResolveStaticUniform : nullptr)
 		, Policy(*this, std::move(InDescription), InCallbacks)

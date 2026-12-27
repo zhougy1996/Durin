@@ -1,22 +1,19 @@
-#include "MaterialShaderReload.h"
 #if DURIN_WITH_EDITOR
 #include "Materials/MaterialProgramCompiler.h"
 #include "MaterialEditCompileQueue.h"
-#include "Shader/ShaderCompilingManager.h"
+#include "MaterialTranslatedProgram.h"
+#include "MaterialTranslation.h"
 #endif
 #include "Materials/MaterialInterface.h"
 #include "Materials/MaterialRenderProxy.h"
 #include "Materials/MaterialExpressionFunctionCall.h"
 #include "Materials/MaterialExpressionEditing.h"
 #include "Materials/MaterialFunction.h"
-#include "Shader/ShaderCompilerCore.h"
 #include "Texture/Texture.h"
 #include "ShaderCore.h"
 #include "Components/PrimitiveComponent.h"
 #include "Materials/MaterialShaderMap.h"
 #include "Materials/MaterialCompilationConfiguration.h"
-#include "MaterialTranslatedProgram.h"
-#include "MaterialTranslation.h"
 #include "RHIGlobals.h"
 #include "Materials/ObjectCacheContext.h"
 #include "Materials/MaterialUpdateContext.h"
@@ -27,7 +24,6 @@
 #include "Asset/AssetImportData.h"
 #include "Asset/OfflinePreparation.h"
 #include "Asset/AssetCompilingManager.h"
-#include "Modules/ModuleManager.h"
 #include "CoreGlobals.h"
 #include "DObject/DObjectArray.h"
 #include "DObject/ObjectDelegates.h"
@@ -420,56 +416,12 @@ namespace Durin
 	}
 
 #if DURIN_WITH_EDITOR
-	auto FMaterial::CacheAuthoredShaders(DMaterialInterface& Owner, FObjectCacheContext* Context) -> bool
-	{
-		FModuleManager::Get().LoadModule("RenderCore");
-		FMaterialCompilerEnvironment Environment;
-		FMaterialShaderMapLayoutPtr Selection;
-		const auto Built = BuildMaterialShaderMapId(Environment, Owner, Configuration, Selection);
-		if (!Built)
-		{
-			BeginRequest(Owner);
-			MaterialReload::TrackFailedEnvironment(shared_from_this());
-			Diagnostics = {{.Message = Built.error()}};
-			RetireProgram(EMaterialResourceFailure::Compilation, Context);
-			return false;
-		}
-		const auto Id = *Built;
-		Owner.CompilationState.LastObservedShaderProperties = Selection->ShaderProperties;
-		if (HasPendingPreparation() && FShaderCompilingManager::Get().GetPendingShaderMapId(GameThreadCompilingShaderMapId) == Id)
-			return true;
-		if (ShaderMap && ShaderMap->ShaderMapId == Id)
-		{
-			if (HasPendingPreparation()) CancelCompilation();
-			return true;
-		}
-		BeginRequest(Owner);
-#if DURIN_WITH_EDITOR && DURIN_WITH_EDITORONLY_DATA
-		if (auto Resident = FMaterialShaderMap::FindId(Id); Resident && IsMaterialCompilationAcceptingRequests())
-		{
-			CacheInfo = {.bRetainedHit = true};
-			return SetGameThreadShaderMap(&Owner, std::move(Resident), Environment.Target, Selection->GetVariants(), {}, true, Context);
-		}
-#endif
-		std::vector<FMaterialProgramDiagnostic> CaptureErrors;
-		auto Snapshot = CaptureGraph(Owner, Id.Digest, Environment, Selection, CaptureErrors);
-		if (!Snapshot)
-		{
-			Diagnostics = std::move(CaptureErrors);
-			RetireProgram(EMaterialResourceFailure::Compilation, Context);
-			return false;
-		}
-		return BeginCompileShaderMap(std::move(Snapshot),
-			std::move(Environment), Context, std::move(Selection), Id);
-	}
-
 	auto DMaterialInterface::RequestPreviewProgramCompile(
 		EMaterialQualityLevel Quality, ERHIFeatureLevel FeatureLevel) -> std::shared_ptr<FMaterialResource>
 	{
 		if (!IsSupportedMaterialQualityLevel(Quality)
 			|| !IsSupportedMaterialFeatureLevel(FeatureLevel)
 			|| IsDynamicInstance() || GetAssetRuntimeConfiguration().RequiresCookedPayload()) return {};
-		FModuleManager::Get().LoadModule("RenderCore");
 		if (FeatureLevel > GetRenderingConfiguration().FeatureLevel) return {};
 		auto Resource = GetCompilationResource(FeatureLevel, Quality, true);
 		Resource->BeginCacheShaders(EMaterialShaderPrecompileMode::Background);

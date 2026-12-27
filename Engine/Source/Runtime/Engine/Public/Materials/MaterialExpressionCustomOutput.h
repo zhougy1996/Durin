@@ -15,6 +15,8 @@ namespace Durin
 		GENERATED_BODY()
 	public:
 		explicit DMaterialExpressionCustomOutput(const FObjectInitializer& Initializer) : Super(Initializer) {}
+
+#if DURIN_WITH_EDITOR
 		virtual auto GetOutputDefinition() const -> const FMaterialCustomOutputDefinition& = 0;
 		auto GetFunctionName() const -> std::string_view { return GetOutputDefinition().FunctionName; }
 		auto GetDisplayName() const -> std::string_view { return GetOutputDefinition().DisplayName; }
@@ -27,7 +29,6 @@ namespace Durin
 			return {Slots[Index].Name, Slots[Index].Semantics.Type};
 		}
 
-#if DURIN_WITH_EDITORONLY_DATA
 		// The active shading model validates these connections during compilation.
 		auto IsInputConnectionRequired(int32 Index) const -> bool override { return false; }
 #endif

@@ -15,7 +15,6 @@
 #include "Materials/MaterialCompiledLayout.h"
 #include "Materials/MaterialCustomOutput.h"
 #include "Shader/MaterialShaderIdentity.h"
-#include "Shader/ShaderCompilerCore.h"
 #include "Materials/MaterialShaderMap.h"
 
 namespace Durin
@@ -40,7 +39,7 @@ namespace Durin
 		ERHIFeatureLevel FeatureLevel = ERHIFeatureLevel::SM5;
 		std::vector<FMaterialStaticBoolValue> StaticBools;
 		std::vector<FMaterialCompilerDependency> Dependencies;
-		FMaterialCompilerResourceLimits ResourceLimits;
+		FMaterialResourceLimits ResourceLimits;
 
 		auto GetShaderSelection() const -> FMaterialShaderSelectionContext
 		{

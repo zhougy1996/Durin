@@ -17,29 +17,26 @@ namespace Durin
 	public:
 		explicit DMaterialExpressionTextureCoordinates(const FObjectInitializer& Initializer) : Super(Initializer) {}
 
-#if DURIN_WITH_EDITORONLY_DATA
+		DPROPERTY()
+		FMaterialNumericInput Channel;
+
+#if DURIN_WITH_EDITOR
 		auto GetOutput(int32 Index) const -> std::optional<FMaterialExpressionOutput> override
 		{
 			return SingleMaterialOutput(Index, EMaterialProgramValueType::Float2);
 		}
-#endif
+
 		ENGINE_API auto GetCreationName() const -> std::string_view override;
 		ENGINE_API auto GetCreationDescription() const -> std::string_view override;
 		ENGINE_API auto GetMenuCategory() const -> std::string_view override;
 		ENGINE_API auto GetKeywords() const -> std::string_view override;
-
 		auto GetInputInfo(int32 Index) const -> FMaterialExpressionInputInfo override
 		{
 			if (Index == 0) return {.Name = "Channel", .Type = EMaterialProgramValueType::Float, .bAllowImplicitCast = true};
 			return {};
 		}
 
-		DPROPERTY()
-		FMaterialNumericInput Channel;
-
-#if DURIN_WITH_EDITOR
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
 #endif
-
 	};
 }

@@ -1,3 +1,4 @@
+#if DURIN_WITH_EDITOR
 #include "Materials/MaterialExpressionArithmetic.h"
 #include "Materials/MaterialExpressionNumeric.h"
 #include "Materials/MaterialExpressionSwitch.h"
@@ -156,3 +157,4 @@ namespace Durin
 	auto DMaterialExpressionComponentMask::GetMenuCategory() const -> std::string_view { return "Channels"; }
 	auto DMaterialExpressionComponentMask::GetKeywords() const -> std::string_view { return "truncate"; }
 }
+#endif

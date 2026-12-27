@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "MaterialExpressionTestFactory.h"
 #include "Graph/MaterialGraphCatalog.h"
 #include "Materials/MaterialExpressionIO.h"
 #include "Materials/MaterialExpressionConstant.h"
@@ -42,12 +43,6 @@ namespace Durin::Testing
 		return nullptr;
 	}
 
-	template<class T> auto MakeGraphExpression(FGuid Id = FGuid::NewGuid()) -> TStrongObjectPtr<T>
-	{
-		TStrongObjectPtr<T> Expression(NewObject<T>());
-		Expression->Id = Id;
-		return Expression;
-	}
 	// Replay can rebuild graph nodes. Capture selection identities while the returned nodes are live.
 	inline auto GraphNodeId(MaterialEditor::DMaterialGraphNode* Node) -> FGuid { return Node->GetView().Node.Id; }
 	inline auto CreatedNodeId(MaterialEditor::DMaterialGraphNode* Node) -> std::optional<FGuid>

@@ -14,7 +14,6 @@ namespace Durin
 	{
 		thread_local std::vector<const IShaderBuildRequest*> ShaderGroupCallbacks;
 	}
-	#if DURIN_WITH_EDITOR
 	class FShaderJobsRequest final : public DerivedData::IRequest
 	{
 	public:
@@ -25,7 +24,6 @@ namespace Durin
 		auto SetPriority(DerivedData::ERequestPriority Priority) -> void override
 		{ Jobs->SetPriority(static_cast<EShaderBuildPriority>(Priority)); }
 	};
-	#endif
 	// One common dispatch window and ordered result set for a ShaderMap or global request.
 	struct FShaderCompilingManager::FJobGroup final : IShaderBuildRequest, std::enable_shared_from_this<FJobGroup>
 	{

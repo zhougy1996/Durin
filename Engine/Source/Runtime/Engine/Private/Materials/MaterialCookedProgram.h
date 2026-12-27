@@ -38,8 +38,7 @@ namespace Durin
 #endif
 
 	private:
-		static auto SerializeMap(FArchive& Ar, FMaterialShaderMap& Map,
-			std::vector<FMaterialParameterCollectionLayout>& Collections) -> void;
+		static auto SerializeMap(FArchive& Ar, auto& Map, auto& Collections) -> void;
 		FMaterialCookedMapCodec() = default;
 		ECookTargetPlatform Platform;
 		std::array<FByteView, MaterialSupportedConfigurationCount> Sections;

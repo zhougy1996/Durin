@@ -5,6 +5,7 @@
 #include "Materials/MaterialAttributeDefinitionMap.h"
 #include "Materials/MaterialExpression.h"
 #include "Materials/MaterialExpressionIO.h"
+#include "Materials/MaterialProgramTypes.h"
 #include "Materials/MaterialExpressionNumeric.h"
 
 #include "MaterialExpressionMaterialAttributes.gen.h"
@@ -47,11 +48,12 @@ namespace Durin
 		DPROPERTY()
 		FMaterialExpressionInput Refraction;
 
+		ENGINE_API auto Serialize(FArchive& Ar) -> void override;
 
+#if DURIN_WITH_EDITOR
 		ENGINE_API auto GetExpressionInputForProperty(EMaterialProperty Property) const -> const FMaterialExpressionInput*;
 		auto GetExpressionInputForProperty(EMaterialProperty Property) -> FMaterialExpressionInput*
 			{ return const_cast<FMaterialExpressionInput*>(std::as_const(*this).GetExpressionInputForProperty(Property)); }
-
 		ENGINE_API auto GetCreationName() const -> std::string_view override;
 		ENGINE_API auto GetCreationDescription() const -> std::string_view override;
 		ENGINE_API auto GetMenuCategory() const -> std::string_view override;
@@ -63,7 +65,7 @@ namespace Durin
 			return {.Name = Definition.Name, .Type = GetMaterialSurfaceOutputType(Definition.Property),
 				.bAllowImplicitCast = MaterialAttributeAllowsImplicitCast(Definition.Property)};
 		}
-#if DURIN_WITH_EDITORONLY_DATA
+
 		using Super::GetInput;
 		ENGINE_API auto GetInput(int32 Index) -> FMaterialExpressionInput* override;
 		auto IsInputConnectionRequired(int32 Index) const -> bool override { return false; }
@@ -71,15 +73,11 @@ namespace Durin
 		{
 			return SingleMaterialOutput(Index, EMaterialProgramValueType::MaterialAttributes);
 		}
-#endif
-		ENGINE_API auto Serialize(FArchive& Ar) -> void override;
+
 		ENGINE_API auto VisitStoredInputs(const FStoredInputVisitor& Visit) -> void override;
 		auto GetAuthoredInputCount() const -> uint32 override { return uint32(FMaterialAttributeDefinitionMap::GetDefinitions().size()); }
-
-#if DURIN_WITH_EDITOR
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
 #endif
-
 	};
 
 	// Selects stable output attributes from one aggregate surface.
@@ -95,9 +93,10 @@ namespace Durin
 
 		DPROPERTY()
 		std::vector<FGuid> AttributeIDs;
+
+#if DURIN_WITH_EDITOR
 		auto IsSelected(EMaterialProperty Property) const -> bool
 			{ return std::ranges::contains(AttributeIDs, FMaterialAttributeDefinitionMap::GetID(Property)); }
-
 		ENGINE_API auto GetCreationName() const -> std::string_view override;
 		ENGINE_API auto GetCreationDescription() const -> std::string_view override;
 		ENGINE_API auto GetMenuCategory() const -> std::string_view override;
@@ -108,7 +107,7 @@ namespace Durin
 					.CatalogAlias = "Attributes"};
 			return {};
 		}
-#if DURIN_WITH_EDITORONLY_DATA
+
 		auto GetOutput(int32 Index) const -> std::optional<FMaterialExpressionOutput> override
 		{
 			if (Index < 0) return {};
@@ -121,11 +120,9 @@ namespace Durin
 			}
 			return {};
 		}
-#endif
-#if DURIN_WITH_EDITOR
+
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
 #endif
-
 	};
 
 	DSTRUCT()
@@ -168,17 +165,17 @@ namespace Durin
 		DPROPERTY()
 		std::vector<FMaterialExpressionAttributeBinding> Attributes;
 
-#if DURIN_WITH_EDITORONLY_DATA
+		ENGINE_API auto Serialize(FArchive& Ar) -> void override;
+
+#if DURIN_WITH_EDITOR
 		using Super::GetInput;
 		ENGINE_API auto GetInput(int32 Index) -> FMaterialExpressionInput* override;
 		auto IsInputConnectionRequired(int32 Index) const -> bool override { return false; }
-#endif
-#if DURIN_WITH_EDITORONLY_DATA
 		auto GetOutput(int32 Index) const -> std::optional<FMaterialExpressionOutput> override
 		{
 			return SingleMaterialOutput(Index, EMaterialProgramValueType::MaterialAttributes);
 		}
-#endif
+
 		ENGINE_API auto GetCreationName() const -> std::string_view override;
 		ENGINE_API auto GetCreationDescription() const -> std::string_view override;
 		ENGINE_API auto GetMenuCategory() const -> std::string_view override;
@@ -197,14 +194,10 @@ namespace Durin
 				.bAllowImplicitCast = MaterialAttributeAllowsImplicitCast(Property)};
 		}
 
-		ENGINE_API auto Serialize(FArchive& Ar) -> void override;
 		ENGINE_API auto VisitStoredInputs(const FStoredInputVisitor& Visit) -> void override;
 		auto GetAuthoredInputCount() const -> uint32 override { return 1 + static_cast<uint32>(Attributes.size()); }
-
-#if DURIN_WITH_EDITOR
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
 #endif
-
 	};
 
 	DCLASS()
@@ -219,12 +212,13 @@ namespace Durin
 		FMaterialExpressionInput B;
 		DPROPERTY()
 		FMaterialNumericInput Alpha;
-#if DURIN_WITH_EDITORONLY_DATA
+
+#if DURIN_WITH_EDITOR
 		auto GetOutput(int32 Index) const -> std::optional<FMaterialExpressionOutput> override
 		{
 			return SingleMaterialOutput(Index, EMaterialProgramValueType::MaterialAttributes);
 		}
-#endif
+
 		ENGINE_API auto GetCreationName() const -> std::string_view override;
 		ENGINE_API auto GetCreationDescription() const -> std::string_view override;
 		ENGINE_API auto GetMenuCategory() const -> std::string_view override;
@@ -239,7 +233,7 @@ namespace Durin
 			default: return {};
 			}
 		}
-#if DURIN_WITH_EDITOR
+
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
 #endif
 	};

@@ -4,10 +4,29 @@
 #include "Materials/MaterialExpression.h"
 
 #include "MaterialEditorAPI.h"
-#include "Materials/MaterialExpressionDescription.h"
 
 namespace Durin::MaterialEditor
 {
+	// Process-lifetime class adapter. All class pointers are borrowed from reflection.
+	// Reflected descriptions copy immutable creation information from class defaults.
+	struct FMaterialExpressionDescription
+	{
+		DClass* ExpressionClass;
+		std::string_view Category;
+		std::string_view Name;
+		std::string_view Description;
+		std::string_view SearchKeywords;
+		std::optional<FMaterialExpressionTextureSample> TextureSample;
+		bool bRequiresAsset = false;
+		bool bShowInPalette = true;
+		bool bRegisterForEditorCreation = true;
+	};
+
+	MATERIALEDITOR_API auto GetMaterialExpressionInputFallback(const DMaterialExpression& Expression, int32 Index)
+		-> std::vector<float>;
+	MATERIALEDITOR_API auto GetMaterialExpressionDescriptions() -> std::span<const FMaterialExpressionDescription>;
+	MATERIALEDITOR_API auto FindMaterialExpressionDescription(const DClass* Class) -> const FMaterialExpressionDescription*;
+
 	inline auto CanCreateMaterialExpressionDirectly(const FMaterialExpressionDescription& Description) -> bool
 	{
 		return Description.bRegisterForEditorCreation && !Description.bRequiresAsset;

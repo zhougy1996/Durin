@@ -2,10 +2,45 @@
 #include "MaterialTranslatedProgram.h"
 #include "Materials/MaterialFunctionTypes.h"
 #include "MaterialNumericOperations.h"
-#include "Materials/MaterialShaderMap.h"
+#include "MaterialUniformExpressionBuilder.h"
+#include "MaterialPreshaderValidation.h"
 
 namespace Durin
 {
+	auto FUniformExpressionBuilder::DeclareInputs(std::span<const FMaterialCompilerParameterDeclaration> Parameters)
+		-> std::expected<FUniformExpressionBuilder, FMaterialLayoutValidationResult>
+	{
+		FUniformExpressionBuilder Builder;
+		auto& Result = Builder.Data;
+		if (Parameters.size() > MaterialMaxParameterDefinitionCount)
+			return std::unexpected(FMaterialLayoutValidationResult{EMaterialLayoutError::ResourceLimit});
+		for (const auto& Parameter : Parameters)
+		{
+			if (Parameter.Type == EMaterialParameterType::Texture)
+			{
+				Result.TextureParameters.push_back({Parameter.Id, static_cast<uint16>(Result.Layout.Resources.size())});
+				Result.Layout.Resources.push_back(Parameter.TextureDimension);
+			}
+			else
+			{
+				if (Parameter.TextureDimension != EMaterialTextureDimension::Texture2D)
+					return std::unexpected(FMaterialLayoutValidationResult{EMaterialLayoutError::InvalidType, Parameter.Id});
+				Result.NumericParameters.push_back({Parameter.Id, Parameter.Type});
+			}
+		}
+		return Builder;
+	}
+
+	auto FUniformExpressionBuilder::Finalize(const FMaterialResourceLimits& Limits) && -> FUniformProgramResult
+	{
+		const auto Slots = Data.Preshader.OutputWidths.size();
+		if (Slots > FMaterialPreshader::MaxOutputs)
+			return std::unexpected(FMaterialLayoutValidationResult{EMaterialLayoutError::ResourceLimit});
+		Data.Layout.UniformPayloadSize = MaterialUniformHeaderBytes + static_cast<uint32>(Slots) * 16;
+		Data.Layout.Identity = ComputeRenderLayoutIdentity(Data.Layout);
+		return FUniformProgramAdmission::Admit(std::move(Data), Limits);
+	}
+
 	namespace
 	{
 		enum class EDependency : uint8 { Shader, Literal, Parameter };
@@ -168,7 +203,7 @@ namespace Durin
 	}
 
 	auto CompileMaterialPreshader(const MIR::FModule& IR, FLinkedMaterialEvaluation& Evaluation,
-		std::span<const FMaterialCompilerParameterDeclaration> Inputs, const FMaterialCompilerResourceLimits& Limits)
+		std::span<const FMaterialCompilerParameterDeclaration> Inputs, const FMaterialResourceLimits& Limits)
 		-> FUniformProgramResult
 	{
 		const auto& Values = IR.GetValues();

@@ -1,187 +1,169 @@
-"""Qualify existing Win64 Ninja/MSVC material producers and cooked consumers."""
+"""Qualify existing Win64 material producers and cooked consumers."""
 
-import hashlib
 import json
 from pathlib import Path
 import re
-import subprocess
 import sys
 import tempfile
 
+from msvc_evidence import MsvcBuild, compile_flags, has_external, preprocess, require
+from target_receipt import publish
 
-GAME_MODULES = {"Engine", "RenderCore", "Renderer", "VulkanRHI", "Launch", "Water", "Sandbox", "DurinLauncher"}
-BUILD_MODULES = ("ShaderBuild", "DerivedDataCache")
+
+RUNTIME = {"Engine", "RenderCore", "Renderer", "ShaderFormat", "VulkanRHI", "Launch",
+           "Water", "Sandbox", "DurinLauncher"}
+PRODUCTION = {"MaterialEditor", "ShaderBuild", "DerivedDataCache"}
+EDITOR = {"Engine", "RenderCore", "ShaderFormat", "MaterialEditor", "ShaderBuild", "WaterEditor"}
+# Match capability families, independent of the expression catalog.
 PRODUCERS = (
-    b"@MIR@", b"?Build@DMaterialExpression", b"FMaterialCompilerEnvironment",
-    b"GenerateMaterialProgramSlang", b"BuildMaterialShaderMapId", b"PrepareMaterialShaderJobs",
-    b"SnapshotMaterialCompilerInput", b"TranslateValidatedMaterialGraph", b"FMaterialTranslatedProgram",
-    b"MaterialTranslationCodec", b"FShaderCompilingManager", b"FMaterialGraphCapture",
-    b"IShaderBuildModule", b"BeginMaterialCook", b"Encode@FMaterialCookedMapCodec",
-    b"PrepareAuthoredShaders", b"RequestMaterialRecompile", b"GetMaterialCompileStatus",
-    b"BuildCookedShaderLibrary", b"StartMaterialCompilerEnvironmentWarmup",
+    b"@MIR@", b"?Build@DMaterialExpression", b"?GetMenuCategory@DMaterialExpression",
+    b"?GetCreationName@DMaterialExpression", b"FUniformExpressionBuilder",
+    b"SnapshotMaterialCompilerInput", b"GenerateMaterialProgramSlang", b"FMaterialGraphCapture",
+    b"FMaterialCompilerEnvironment", b"PrepareMaterialShaderJobs", b"BuildMaterialShaderMapId",
+    b"PrepareAuthoredShaders", b"RequestMaterialRecompile", b"BeginMaterialCook", b"Encode@FMaterialCookedMapCodec",
+    b"IShaderBuildModule", b"FShaderCompilingManager", b"FShaderCompilerOutput",
+    b"FShaderCompilerError", b"FShaderCompileOptions", b"FShaderCookedLibraryRecord", b"EncodeShaderCookedLibrary",
+    b"EncodeMetadata@ShaderCompiledOutput", b"FinalizeMetalLibrary", b"DecodeShaderCode",
 )
-EXPRESSION_BUILD = b"?Build@DMaterialExpressionAdd@"
 DECODE = b"?Decode@FMaterialCookedMapCodec@"
-
-
-def require(condition, message):
-    if not condition:
-        raise RuntimeError(message)
 
 
 def reject_producers(data, origin):
     for marker in PRODUCERS:
-        require(marker not in data, f"{origin}: unexpected producer {marker.decode()}")
+        if marker in data:
+            raise RuntimeError(f"{origin}: unexpected producer {marker.decode()}")
 
 
-def probe_api(build, command, editor):
-    # Use Engine's real defines and include paths, without cached PCH content or object output.
-    prefix, separator, _ = command.partition(" /Yu")
-    require(separator and " /Fo" not in prefix, "Unrecognized MSVC compile command")
-    headers = Path("Engine/Source/Runtime/Engine/Public/Materials")
-    source = "".join(f'#include "Materials/{h.name}"\n' for h in sorted(headers.glob("*.h")))
-    source += '#include "Shader/IShaderBuildModule.h"\n'
-    with tempfile.TemporaryDirectory(dir=build) as directory:
-        probe = Path(directory) / "MaterialProbe.cpp"
-        probe.write_text(source, encoding="utf-8")
-        api = subprocess.check_output(f'{prefix} /Y- /EP "{probe}"', cwd=build)
-    for marker in (b"GetMaterialResourceStatus", b"DMaterialExpressionAdd", b"ValidateMaterialShaderMap"):
-        require(marker in api, f"Incomplete public API probe: missing {marker}")
-    mir = re.search(rb"\bMIR\s*::|namespace\s+(?:Durin::)?MIR\b", api)
-    if editor:
-        require(mir and b"GenerateMaterialProgramSlang" in api and b"MIR::FEmitter" in api,
-                "Missing Editor compiler API")
-    else:
-        require(not mir, "Active Game MIR declarations")
-        reject_producers(api, "Game headers")
-
-
-def link_inputs(build, config, modules):
-    # Only inspect objects selected for the actual link, never stale files in a build directory.
-    graph = (build / "build.ninja").read_text(encoding="utf-8")
-    rule = re.compile(rf": CXX_(?:SHARED_LIBRARY|EXECUTABLE)_LINKER__(\w+)_{config} ")
-    images = {}
-    objects = set()
-    for line in graph.splitlines():
-        match = rule.search(line)
-        if not match or match[1] not in modules:
-            continue
-        output = re.split(r"(?<!\$) ", line[6:match.start()])[0].replace("$:", ":").replace("$ ", " ")
-        images[match[1]] = build / output
-        inputs = line[match.end():].split(" |")[0]
-        paths = [Path(x.replace("$ ", " ")) for x in re.split(r"(?<!\$) ", inputs) if x.endswith(".obj")]
-        require(paths, f"No objects found for {match[1]}")
-        objects.update(paths)
-    require(images.keys() == modules, f"Missing link rules: {modules - images.keys()}")
-    return images, sorted(objects)
+def check_api(build, entry, editor, headers, shared, producers):
+    text = "".join(f'#include "{header}"\n' for header in headers)
+    api = preprocess(build.root, compile_flags(entry), entry["file"], text)
+    for token in shared:
+        require(token in api, f"Incomplete {entry['file']} API probe: missing {token}")
+    for token in producers:
+        require((token in api) == editor, f"{entry['file']}: unexpected visibility of {token}")
+    if not editor:
+        require(not re.search(rb"\bMIR\s*::|namespace\s+(?:Durin::)?MIR\b", api), "Active Game MIR declarations")
+        reject_producers(api, entry["file"])
 
 
 def check_sources(build, objects, variant, editor):
-    database = json.loads((build / "compile_commands.json").read_text(encoding="utf-8"))
-    commands = {Path(entry["output"]): entry for entry in database}
     sources = {}
     for obj in objects:
-        entry = commands[obj]
+        entry = build.commands[obj]
         path = Path(entry["file"])
-        command = entry["command"]
-        require(path.is_file(), f"Missing source {path}")
-        require(not re.search(r" [/-]GL\b", command), f"{obj}: LTO requires additional symbol evidence")
-        for flag in ("DURIN_WITH_EDITOR", "DURIN_WITH_EDITORONLY_DATA"):
-            require(f"-D{flag}={int(editor)}" in command, f"{path}: unexpected {flag}")
-        require(f'DURIN_RUNTIME_VARIANT=\\"{variant}\\"' in command, f"Wrong variant for {path}")
+        args = compile_flags(entry)
+        flags = {arg[2:] for arg in args if arg.startswith(("-D", "/D"))}
+        for key, value in (("DURIN_WITH_EDITOR", int(editor)), ("DURIN_WITH_EDITORONLY_DATA", int(editor)),
+                           ("DURIN_RUNTIME_VARIANT", f'"{variant}"')):
+            require({f for f in flags if f.partition("=")[0] == key} == {f"{key}={value}"},
+                    f"{path}: unexpected {key}")
+            require(not any(arg in (f"/U{key}", f"-U{key}") for arg in args), f"{path}: undefined {key}")
         if not editor:
-            for module in BUILD_MODULES:
-                require(f"/{module}/" not in command.replace("\\", "/"), f"{path} depends on {module}")
-        if path.name.startswith("Material"):
-            sources[path.name] = entry
-    generated_dir = Path(sources["MaterialExpression.gen.cpp"]["file"]).parent
+            for module in PRODUCTION:
+                require(f"/{module}/" not in entry["command"].replace("\\", "/"), f"{path} depends on {module}")
+        sources[path.name] = entry
+        if not editor and path.name.endswith(".gen.cpp"):
+            reject_producers(path.read_bytes(), path)
+            if path.name.startswith("Material"):
+                header = path.with_suffix(".h")
+                reject_producers(header.read_bytes(), header)
     for name in ("MaterialExpression", "MaterialFunction"):
         generated = Path(sources[name + ".gen.cpp"]["file"])
-        require(variant in generated.parts and f"Z_Construct_DClass_D{name}" in generated.read_text(),
+        require(variant in generated.parts and f"Z_Construct_DClass_D{name}" in generated.read_text(encoding="utf-8-sig"),
                 f"Missing {variant} registration in {generated}")
-    if not editor:
-        for path in generated_dir.glob("Material*.gen.*"):
-            data = path.read_bytes()
-            reject_producers(data, path)
-            require(b"MaterialIR.h" not in data and b"MIR::" not in data, f"MIR in {path}")
-    probe_api(build, sources["MaterialInterface.cpp"]["command"], editor)
+    materials = Path("Engine/Source/Runtime/Engine/Public/Materials")
+    check_api(build, sources["MaterialInterface.cpp"], editor,
+              [f"Materials/{h.name}" for h in sorted(materials.glob("*.h"))],
+              [b"GetMaterialResourceStatus", b"DMaterialExpression", b"IsCompleteDefaultSurface"],
+              [b"GetMenuCategory", b"GetCreationName", b"MIR::FEmitter", b"GenerateMaterialProgramSlang"])
+    check_api(build, sources["ShaderCookedLibrary.cpp"], editor,
+              ["Shader/" + name + ".h" for name in ("Shader", "ShaderBuildRequest", "ShaderCompilerCore",
+               "ShaderCompiledOutput", "ShaderCookedLibrary", "ShaderDiagnostics", "IShaderBuildModule")]
+              + ["ShaderFormat.h"],
+              [b"FShaderRuntimeRequest", b"DecodeShaderMetadata", b"ResolveSharedShaderCode"],
+              [b"FShaderCompilerOutput", b"FShaderCookedLibraryRecord", b"EncodeShaderCookedLibrary",
+               b"FinalizeMetalLibrary", b"DecodeShaderCode"])
 
 
-def check_objects(build, dumpbin, objects, editor):
-    defined = set()
-    unresolved = set()
+def check_objects(build, objects, editor):
     controls = {DECODE, b"StaticClass@DMaterialFunction@", b"StaticClass@DMaterialExpression@"}
     if editor:
-        controls.add(EXPRESSION_BUILD)
-    for start in range(0, len(objects), 12):
-        batch = objects[start:start + 12]
-        symbols = subprocess.check_output([dumpbin, "/nologo", "/symbols", *batch], cwd=build)
-        require(symbols.count(b"COFF SYMBOL TABLE") == len(batch), f"Incomplete COFF tables: {batch}")
+        controls.update((b"?Build@DMaterialExpression", b"?DeclareInputs@FUniformExpressionBuilder@"))
+    missing = controls.copy()
+    referenced = False
+    for batch, data in build.symbols(objects):
         if not editor:
-            reject_producers(symbols, batch)
-        for marker in controls:
-            if marker in symbols:
-                for line in symbols.splitlines():
-                    if marker in line and b"External " in line:
-                        if b" UNDEF " in line:
-                            unresolved.add(marker)
-                        elif b" SECT" in line:
-                            defined.add(marker)
-    require(controls <= defined, f"Missing definitions: {controls - defined}")
-    require(DECODE in unresolved, "Missing cooked map decode reference")
+            reject_producers(data, batch)
+        missing = {m for m in missing if not has_external(data, m, defined=True)}
+        referenced = referenced or has_external(data, DECODE, defined=False)
+    require(not missing, f"Missing definitions: {missing}")
+    require(referenced, "Missing cooked map decode reference")
 
 
-def check_images(dumpbin, images, variant, editor):
-    for module, image in images.items():
-        table = subprocess.check_output([dumpbin, "/nologo", "/imports", "/exports", image])
-        require(b".dll" in table, f"No imports in {image}")
+def check_images(build, modules, editor):
+    controls = {
+        "Engine": ([b"?GetMaterialResourceStatus@DMaterialInterface@", b"?IsComplete@FMaterialShaderMap@",
+                    b"?Evaluate@FUniformExpressionSet@"], [b"?GetMenuCategory@DMaterialExpression", b"@MIR@"]),
+        "RenderCore": ([b"LoadContent", b"LoadShaderCode"], [b"EncodeShaderCookedLibrary"]),
+        "ShaderFormat": ([b"DecodeShaderMetadata", b"ResolveSharedShaderCode"], [b"FinalizeMetalLibrary"]),
+    }
+    for module in sorted(modules):
+        imports, exports = build.image_tables(module)
         if not editor:
-            reject_producers(table, image)
-            for name in BUILD_MODULES:
-                require(f"-{name}.dll".encode() not in table, f"{image} imports {name}")
-        if module == "Engine":
-            for marker in (f"{variant}-Core.dll".encode(), b"?GetMaterialResourceStatus@DMaterialInterface@",
-                           b"?ValidateMaterialShaderMap@", b"?Evaluate@FUniformExpressionSet@"):
-                require(marker in table, f"{image}: missing {marker}")
-            if editor:
-                require(EXPRESSION_BUILD in table and b"@MIR@" in table, "Missing Editor MIR exports")
+            reject_producers(imports, module)
+            reject_producers(exports, module)
+            for name in re.findall(rb"DurinGame-([\w]+)\.dll", imports):
+                require(name.decode() in modules, f"{module}: undeclared runtime dependency {name}")
+            for name in PRODUCTION:
+                require(f"-{name}.dll".encode() not in imports, f"{module} imports {name}")
+        if module in controls:
+            shared, producers = controls[module]
+            for marker in shared + (producers if editor else []):
+                require(marker in exports, f"{module}: missing {marker}")
 
 
-def check_receipt(build, config, images):
-    # Workspace fingerprints also describe build tools. Only the deployed closure is authoritative.
-    path = build / "TargetReceipts" / "Sandbox" / config / "TargetReceipt.json"
-    receipt = json.loads(path.read_text(encoding="utf-8"))
+def check_receipt(build, config, modules):
+    # Recompute all product and input hashes using the publisher's root and plugin rules.
+    folder = build.root / "TargetReceipts" / "Sandbox" / config
+    receipt = json.loads((folder / "TargetReceipt.json").read_text(encoding="utf-8"))
+    project = Path.cwd() / "Sandbox"
+    with tempfile.TemporaryDirectory(dir=build.root) as directory:
+        expected = publish(folder / "Build.inputs", Path.cwd(), build.root, project / "Sandbox.dproject",
+                           project / "Intermediate/Build/Win64/DurinGame/PluginCatalog.json",
+                           Path(directory) / "TargetReceipt.json")
+    require(expected == receipt, f"Invalid or stale Sandbox receipt in {folder}")
     identity = receipt["Identity"]
-    require(identity["Configuration"] == config and identity["RuntimeVariant"] == "DurinGame",
-            f"Unexpected receipt identity: {path}")
-    modules = {entry["Name"] for entry in receipt["Modules"]}
-    require(images.keys() <= modules, f"Missing modules in {path}: {images.keys() - modules}")
-    for entry in receipt["Modules"]:
-        modules.update(entry["Linked"], entry["Dynamic"])
-    for name in BUILD_MODULES:
-        require(name not in modules and all(name not in item["Destination"] for item in receipt["Products"]),
-                f"{name} in {path}")
-    products = {(item["Module"], Path(item["Source"]["Path"]).name): item["Sha256"]
-                for item in receipt["Products"]}
-    for module, image in images.items():
-        digest = hashlib.sha256(image.read_bytes()).hexdigest()
-        require(products.get((module, image.name)) == digest, f"Stale or missing product for {image}")
+    require(identity["Configuration"] == config and identity["RuntimeVariant"] == "DurinGame"
+            and identity["Project"] == "Sandbox" and identity["Platform"] == "Win64", f"Wrong identity in {folder}")
+    deployed = {entry["Name"] for entry in receipt["Modules"]}
+    require(not PRODUCTION & deployed, f"Producer dependency: {PRODUCTION & deployed}")
+    binaries = {item["Module"]: item for item in receipt["Products"] if item["Kind"] in ("NativeLibrary", "Executable")}
+    require(modules <= binaries.keys(), f"Missing products: {modules - binaries.keys()}")
+    for module in modules:
+        ref = binaries[module]["Source"]
+        base = {"Project": project, "Engine": Path.cwd() / "Engine"}[ref["Root"]]
+        require(base / ref["Path"] == build.images[module], f"Wrong linked image: {module}")
+    for item in receipt["Products"]:
+        require(not any(name in item["Destination"] for name in PRODUCTION), f"Producer in {item['Destination']}")
+    print(f"Verified {len(receipt['Products'])} receipt products", flush=True)
 
 
-def audit(build, config, variant):
-    print(f"Checking {build}", flush=True)
+def audit(root, config, variant):
+    print(f"Checking {root}", flush=True)
     editor = variant == "DurinEditor"
-    cache = (build / "CMakeCache.txt").read_text(encoding="utf-8")
-    compiler = re.search(r"^CMAKE_CXX_COMPILER:FILEPATH=(.+)$", cache, re.MULTILINE)
-    require(compiler, f"Missing C++ compiler in {build}")
-    dumpbin = Path(compiler[1]).with_name("dumpbin.exe")
-    images, objects = link_inputs(build, config, {"Engine"} if editor else GAME_MODULES)
+    build = MsvcBuild(root, config, variant)
+    modules = EDITOR if editor else {m for m, p in build.images.items()
+                                     if p.name.startswith("DurinGame-") or p.name == "DurinGame.exe"}
+    if not editor:
+        require(RUNTIME <= modules, f"Missing runtime images: {RUNTIME - modules}")
+        require(not PRODUCTION & modules, f"Unexpected producer modules: {PRODUCTION & modules}")
+        if config != "Shipping":
+            check_receipt(build, config, modules)
+    objects = build.linked_objects(modules)
     check_sources(build, objects, variant, editor)
-    check_images(dumpbin, images, variant, editor)
-    check_objects(build, dumpbin, objects, editor)
-    if not editor and config != "Shipping":
-        check_receipt(build, config, images)
-    print(f"Verified {len(images)} linked images and {len(objects)} objects", flush=True)
+    check_images(build, modules, editor)
+    check_objects(build, objects, editor)
+    print(f"Verified {len(modules)} linked images and {len(objects)} objects", flush=True)
 
 
 if __name__ == "__main__":

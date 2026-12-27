@@ -164,8 +164,7 @@ namespace Durin
 			EShaderFrequency InFrequency,
 			std::string_view InEntryPoint,
 			FShaderFactoryFunction InFactory,
-			FShouldCompilePermutationFunction InShouldCompilePermutation,
-			FModifyCompilationEnvironmentFunction InModifyCompilationEnvironment,
+			FShaderTypeCallbacks InTypeCallbacks,
 			const FShaderParametersMetadata* InParametersMetadata = nullptr,
 			std::optional<FMaterialShaderEntryDescriptor> InDescription = {},
 			FMaterialShaderCallbacks InCallbacks = {});
@@ -194,8 +193,7 @@ namespace Durin
 			EShaderFrequency InFrequency,
 			std::string_view InEntryPoint,
 			FShaderFactoryFunction InFactory,
-			FShouldCompilePermutationFunction InShouldCompilePermutation,
-			FModifyCompilationEnvironmentFunction InModifyCompilationEnvironment,
+			FShaderTypeCallbacks InTypeCallbacks,
 			const FShaderParametersMetadata* InParametersMetadata = nullptr,
 			std::optional<FMaterialShaderEntryDescriptor> InDescription = {},
 			FMaterialShaderCallbacks InCallbacks = {});
@@ -277,12 +275,11 @@ namespace Durin
 		return FMaterialShaderType(
 			InName, InVirtualShaderPath, InFrequency, InEntryPoint,
 			&CreateDefaultShaderInstance<ShaderType>,
-			&ShouldCompileMaterialShaderPermutation<ShaderType>,
+			{&ShouldCompileMaterialShaderPermutation<ShaderType>,
 #if DURIN_WITH_EDITOR
-			&ModifyMaterialShaderCompilationEnvironment<ShaderType>,
-#else
-			nullptr,
+				&ModifyMaterialShaderCompilationEnvironment<ShaderType>,
 #endif
+			},
 			InParametersMetadata, GetMaterialCompilationDescription<ShaderType>(),
 			{&ShouldCompileMaterialPermutation<ShaderType>,
 #if DURIN_WITH_EDITOR
@@ -326,12 +323,11 @@ namespace Durin
 		return FMeshMaterialShaderType(
 			InName, InVirtualShaderPath, InFrequency, InEntryPoint,
 			&CreateDefaultShaderInstance<ShaderType>,
-			&ShouldCompileMaterialShaderPermutation<ShaderType>,
+			{&ShouldCompileMaterialShaderPermutation<ShaderType>,
 #if DURIN_WITH_EDITOR
-			&ModifyMaterialShaderCompilationEnvironment<ShaderType>,
-#else
-			nullptr,
+				&ModifyMaterialShaderCompilationEnvironment<ShaderType>,
 #endif
+			},
 			InParametersMetadata, GetMaterialCompilationDescription<ShaderType>(),
 			{&ShouldCompileMaterialPermutation<ShaderType>,
 #if DURIN_WITH_EDITOR

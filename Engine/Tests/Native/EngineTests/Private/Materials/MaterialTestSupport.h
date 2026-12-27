@@ -49,7 +49,6 @@
 #include "StaticMesh/StaticMesh.h"
 #include "StaticMesh/StaticMeshResources.h"
 #include "Texture/Texture2D.h"
-#include "Widgets/MaterialPreview.h"
 
 #include <gtest/gtest.h>
 

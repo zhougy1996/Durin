@@ -9,7 +9,6 @@
 #include "MaterialExpressionParameters.h"
 #include "Materials/MaterialExpressionInputs.h"
 #include "Materials/MaterialExpressionIO.h"
-#include "Materials/MaterialExpressionDescription.h"
 
 namespace Durin::MaterialEditor
 {

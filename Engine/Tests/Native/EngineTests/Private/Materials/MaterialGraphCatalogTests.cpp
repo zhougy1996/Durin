@@ -1,4 +1,5 @@
 #include "AssetForge/Builtins/PBRSurfaceMaterial.h"
+#include "Graph/MaterialGraphExpressionRegistry.h"
 #include "DObject/Class.h"
 #include "DObject/Package.h"
 #include "Editor/EditorTransactionTestSupport.h"
@@ -14,7 +15,6 @@
 #include "Materials/MaterialExpressionCollectionParameter.h"
 #include "Materials/MaterialExpressionConstant.h"
 #include "Materials/MaterialExpressionCustomData.h"
-#include "Materials/MaterialExpressionDescription.h"
 #include "Materials/MaterialExpressionFunctionCall.h"
 #include "Materials/MaterialExpressionFunctionIO.h"
 #include "Materials/MaterialExpressionIO.h"
@@ -32,6 +32,28 @@
 #if DURIN_MATERIAL_GRAPH_WATER_TESTS
 #include "MaterialExpressionGerstnerWaves.h"
 #endif
+
+TEST(FMaterialGraphOperationsTests, ReflectedCatalogDescribesConcreteExpressionDefaults)
+{
+	std::set<const DClass*> Classes;
+	for (const auto& Description : GetMaterialExpressionDescriptions())
+	{
+		ASSERT_NE(Description.ExpressionClass, nullptr);
+		EXPECT_TRUE(Classes.insert(Description.ExpressionClass).second);
+		EXPECT_FALSE(Description.Name.empty());
+		EXPECT_FALSE(Description.Description.empty());
+		const auto* Default = Cast<DMaterialExpression>(Description.ExpressionClass->GetDefaultObject());
+		ASSERT_NE(Default, nullptr);
+		EXPECT_EQ(Default->GetCreationName(), Description.Name);
+	}
+	EXPECT_FALSE(FindMaterialExpressionDescription(DMaterialExpression::StaticClass()));
+	const auto* UV = FindMaterialExpressionDescription(DMaterialExpressionTextureCoordinates::StaticClass());
+	ASSERT_NE(UV, nullptr);
+	EXPECT_TRUE(UV->SearchKeywords.contains("UV Channel"));
+	const auto* Blend = Cast<DMaterialExpression>(DMaterialExpressionBlendMaterialAttributes::StaticClass()->GetDefaultObject());
+	ASSERT_NE(Blend, nullptr);
+	EXPECT_EQ(GetMaterialExpressionInputFallback(*Blend, 2), (std::vector{0.f}));
+}
 
 TEST(FMaterialGraphOperationsTests, TextureSamplingPinsPreserveStoredOutputIndices)
 {

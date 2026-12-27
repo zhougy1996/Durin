@@ -2,7 +2,6 @@
 #include "Graph/MaterialGraphCatalog.h"
 #include "Materials/MaterialAttributeDefinitionMap.h"
 #include "Materials/MaterialExpression.h"
-#include "Materials/MaterialExpressionDescription.h"
 #include "Materials/MaterialExpressionNumeric.h"
 #include "Materials/MaterialExpressionVector.h"
 #include "Materials/MaterialExpressionMaterialAttributes.h"

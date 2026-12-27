@@ -395,7 +395,10 @@ namespace Durin
 	ENGINE_API auto GetMaterialSurfaceOutputDefault(
 		const FMaterialAttributeValues& Outputs, EMaterialProperty Output)
 		-> const FMaterialProgramLiteral&;
+#if DURIN_WITH_EDITOR
 	ENGINE_API auto SanitizeMaterialGraphPresentation(
 		const FMaterialGraphPresentation& Presentation,
 		std::span<const FGuid> ExpressionIds) -> FMaterialGraphPresentation;
+#endif
+
 }

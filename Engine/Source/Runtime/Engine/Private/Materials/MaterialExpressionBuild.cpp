@@ -47,9 +47,7 @@ namespace Durin::MIR
 			return Fail("Expression inputs contain a cycle.");
 
 		if (!OutputIndex) return {};
-#if DURIN_WITH_EDITORONLY_DATA
 		if (State.Subgraph) return ResolveFunctionOutput(*State.Subgraph, *OutputIndex);
-#endif
 		if (const auto Value = State.Outputs.find(*OutputIndex); Value != State.Outputs.end()) return Value->second;
 		return Fail(std::format("Expression did not register output {}.", *OutputIndex));
 	}

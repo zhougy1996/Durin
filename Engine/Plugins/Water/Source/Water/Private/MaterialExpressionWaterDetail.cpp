@@ -1,8 +1,7 @@
-#include "MaterialExpressionWaterDetail.h"
 #if DURIN_WITH_EDITOR
+#include "MaterialExpressionWaterDetail.h"
 #include "Materials/MaterialExpressionBuild.h"
 #include "WaterMaterialInputs.h"
-#endif
 
 namespace Durin
 {
@@ -35,7 +34,6 @@ namespace Durin
 		return Index >= 0 && size_t(Index) < std::size(Pins) ? Pins[Index] : FMaterialExpressionInputInfo{};
 	}
 
-#if DURIN_WITH_EDITOR
 	using Op = MIR::EOperator;
 
 	namespace
@@ -193,5 +191,5 @@ namespace Durin
 		const auto Flow = WaterMaterialInputs::ReadTangentFlow(E);
 		E.Output(0, TangentNormal(E, Slope, OceanOrLakeWeight(E, Flow)));
 	}
-#endif
 }
+#endif

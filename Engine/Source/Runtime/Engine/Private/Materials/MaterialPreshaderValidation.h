@@ -1,6 +1,7 @@
 #pragma once
 
-#include "Materials/MaterialCompiledLayout.h"
+#include "Materials/MaterialShaderMap.h"
+#include "Hash/CanonicalHash.h"
 
 namespace Durin
 {
@@ -8,21 +9,44 @@ namespace Durin
 
 	auto GetEmptyMaterialRenderLayout() -> const FMaterialRenderLayout&;
 
-	auto GetMaterialResourceLimits(const FRHICapabilities* Capabilities) -> FMaterialCompilerResourceLimits;
+	auto GetMaterialResourceLimits(const FRHICapabilities* Capabilities) -> FMaterialResourceLimits;
 
-#if DURIN_WITH_EDITOR
-	namespace MaterialBuildPrivate
+	struct FMaterialParameterCollectionDeclaration;
+	auto BuildCollectionUniformLayout(std::span<const FMaterialParameterCollectionDeclaration> Ordered)
+		-> std::expected<FMaterialCollectionUniformLayout, FMaterialLayoutValidationResult>;
+
+	namespace MaterialLayoutPrivate
 	{
-		// Counts semantic walks across compiler workers during one isolated observation.
-		class FScopedPreshaderAdmissions
+		auto LayoutIdentity(uint32 Size, const auto& Fields) -> FMaterialRenderLayoutIdentity
 		{
-		public:
-			ENGINE_API FScopedPreshaderAdmissions();
-			ENGINE_API ~FScopedPreshaderAdmissions();
-			FScopedPreshaderAdmissions(const FScopedPreshaderAdmissions&) = delete;
-			auto operator=(const FScopedPreshaderAdmissions&) -> FScopedPreshaderAdmissions& = delete;
-			ENGINE_API auto Count() const -> int32;
-		};
+			FXxHash128Builder Hash;
+			UpdateCanonicalHash(Hash, CompiledMaterialRenderLayoutVersion);
+			UpdateCanonicalHash(Hash, Size);
+			for (const auto& Field : Fields)
+			{
+				if constexpr (std::same_as<std::remove_cvref_t<decltype(Field)>, FMaterialCollectionField>)
+				{
+					for (uint32 Part : {Field.ParameterId.A, Field.ParameterId.B, Field.ParameterId.C, Field.ParameterId.D})
+						UpdateCanonicalHash(Hash, Part);
+					UpdateCanonicalHash(Hash, Field.Type);
+				}
+				else UpdateCanonicalHash(Hash, Field);
+			}
+			const auto Digest = Hash.Finalize();
+			return {CompiledMaterialRenderLayoutVersion,
+				{uint32(Digest.HashLow), uint32(Digest.HashLow >> 32), uint32(Digest.HashHigh), uint32(Digest.HashHigh >> 32)}};
+		}
 	}
-#endif
+
+	inline auto ComputeRenderLayoutIdentity(const FMaterialRenderLayout& Layout) -> FMaterialRenderLayoutIdentity
+	{
+		return MaterialLayoutPrivate::LayoutIdentity(Layout.UniformPayloadSize, Layout.Resources);
+	}
+
+	struct FUniformProgramAdmission
+	{
+		// Move only exclusively owned records. Copy candidates with outstanding mutable references.
+		ENGINE_API static auto Admit(FUniformExpressionData Data, const FMaterialResourceLimits& Limits = {})
+			-> FUniformProgramResult;
+	};
 }

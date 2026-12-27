@@ -34,18 +34,19 @@ namespace Durin
 		DPROPERTY()
 		FMaterialExpressionInput ColorScaleBehindWater;
 
+		ENGINE_API static auto GetStaticOutputDefinition() -> const FMaterialCustomOutputDefinition&;
+
+#if DURIN_WITH_EDITOR
 		ENGINE_API auto GetCreationName() const -> std::string_view override;
 		ENGINE_API auto GetCreationDescription() const -> std::string_view override;
 		ENGINE_API auto GetMenuCategory() const -> std::string_view override;
 		ENGINE_API auto GetKeywords() const -> std::string_view override;
-		ENGINE_API static auto GetStaticOutputDefinition() -> const FMaterialCustomOutputDefinition&;
 		auto GetOutputDefinition() const -> const FMaterialCustomOutputDefinition& override
 		{
 			return GetStaticOutputDefinition();
 		}
-#if DURIN_WITH_EDITOR
+
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
 #endif
-
 	};
 }

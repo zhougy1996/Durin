@@ -22,7 +22,6 @@
 #include "CoreGlobals.h"
 #include "SceneViewProjection.h"
 #include "Shader/GlobalShader.h"
-#include "Shader/ShaderCompilerCore.h"
 #include "Scene.h"
 #include "RHI.h"
 #include "RHICommandList.h"

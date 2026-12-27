@@ -8,11 +8,12 @@
 
 namespace Durin
 {
+#if DURIN_WITH_EDITOR
 	auto DMaterialExpressionSingleLayerWaterOutput::GetCreationName() const -> std::string_view { return GetDisplayName(); }
 	auto DMaterialExpressionSingleLayerWaterOutput::GetCreationDescription() const -> std::string_view { return "Sets Single Layer Water inputs. Scattering and absorption coefficients are per meter."; }
 	auto DMaterialExpressionSingleLayerWaterOutput::GetMenuCategory() const -> std::string_view { return "Surface"; }
 	auto DMaterialExpressionSingleLayerWaterOutput::GetKeywords() const -> std::string_view { return "water refraction volume"; }
-
+#endif
 	auto DMaterialExpressionSingleLayerWaterOutput::GetStaticOutputDefinition() -> const FMaterialCustomOutputDefinition&
 	{
 		using T = EMaterialProgramValueType;

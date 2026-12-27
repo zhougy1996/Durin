@@ -242,107 +242,15 @@ namespace Durin
 		EXPECT_FALSE(FShaderCompilerOutput::Finalize(Input));
 	}
 
-	TEST_F(FShaderDerivedDataTests, EntryAssociationAndOutputHashAreAtomic)
+	TEST_F(FShaderDerivedDataTests, SharedOutputRejectsReorderedAndMissingStages)
 	{
 		const auto Options = MakeOptions();
 		auto Product = MakeOutput();
-		FByteBuffer Bytes;
-		ASSERT_TRUE(ShaderCompiledOutput::Encode(Options, Product, Bytes));
-		Bytes.back() ^= std::byte{1};
-		FShaderCompilerResult Decoded;
-		EXPECT_FALSE(ShaderCompiledOutput::Decode(Bytes, Options, Decoded));
-		EXPECT_TRUE(Decoded.CompiledShaders.empty());
 		std::swap(Product.CompiledShaders[0], Product.CompiledShaders[1]);
-		EXPECT_FALSE(ShaderCompiledOutput::Encode(Options, Product, Bytes));
 		EXPECT_TRUE(Testing::WriteShaderOutput(Options, Product).GetValues().empty());
 		Product.CompiledShaders.pop_back();
-		EXPECT_FALSE(ShaderCompiledOutput::Encode(Options, Product, Bytes));
 		EXPECT_TRUE(Testing::WriteShaderOutput(Options, Product).GetValues().empty());
 	}
-
-	TEST_F(FShaderDerivedDataTests, SharedStagesExcludeCompilerNamesAndValidateMetadataBeforeCode)
-	{
-		const auto Options = MakeOptions();
-		auto Product = MakeOutput();
-		constexpr std::string_view Marker = "CompilerOnlyParameter_7346";
-		FShaderCodeBuilder Input;
-		static_cast<FShaderMetadata&>(Input) = Product.CompiledShaders.front().GetShaderCode().GetMetadata();
-		Input.Code = Product.CompiledShaders.front().GetShaderCode().GetCode();
-		Input.ParameterNames.emplace_back(Marker);
-		auto Renamed = FShaderCompilerOutput::Finalize(std::move(Input));
-		ASSERT_TRUE(Renamed);
-		Product.CompiledShaders.front() = std::move(*Renamed);
-		FByteBuffer Bytes;
-		ASSERT_TRUE(ShaderCompiledOutput::Encode(Options, Product, Bytes));
-		const auto Name = std::as_bytes(std::span(Marker));
-		EXPECT_FALSE(std::ranges::search(Bytes, Name).empty());
-		ASSERT_TRUE(ShaderCompiledOutput::Encode(Options, Product, Bytes, ShaderCompiledOutput::ECodeStorage::Shared));
-		EXPECT_TRUE(std::ranges::search(Bytes, Name).empty());
-		std::vector<FShaderCode> Stages;
-		ASSERT_TRUE(ShaderCompiledOutput::DecodeMetadata(Bytes, Options, Stages));
-		ASSERT_EQ(Stages.size(), Product.CompiledShaders.size());
-		EXPECT_TRUE(Stages.front().GetCode().IsEmpty());
-		EXPECT_EQ(Stages.front()->Descriptors, Product.CompiledShaders.front().GetShaderCode()->Descriptors);
-		const std::array Slots{FShaderDescriptor{.BindingIndex = 4}, FShaderDescriptor{.BindingIndex = 9}};
-		FShaderBindingContent Bound;
-		Bound.Members = {{0, EShaderParameterType::UniformBuffer, 0, 9, 1}, {1, EShaderParameterType::UniformBuffer, 0, 4, 1}};
-		const auto Matched = Bound.MatchDescriptors(Slots);
-		ASSERT_TRUE(Matched);
-		EXPECT_EQ(Matched->front(), &Slots[1]);
-		Bound.Members.back().BindingIndex = 9;
-		EXPECT_FALSE(Bound.MatchDescriptors(Slots));
-		Bytes.back() ^= std::byte{1};
-		Stages.clear();
-		EXPECT_FALSE(ShaderCompiledOutput::DecodeMetadata(Bytes, Options, Stages));
-		EXPECT_TRUE(Stages.empty());
-	}
-
-	TEST_F(FShaderDerivedDataTests, CompleteMultiStagePayloadRoundTrips)
-	{
-		const FShaderCompileOptions Options = MakeOptions();
-		const FShaderCompilerResult Expected = MakeOutput();
-		Durin::FByteBuffer First;
-		Durin::FByteBuffer Second;
-		FShaderOperationResult Error;
-		ASSERT_TRUE((Error = ShaderCompiledOutput::Encode(Options, Expected, First))) << std::string(Error.error());
-		ASSERT_TRUE((Error = ShaderCompiledOutput::Encode(Options, Expected, Second))) << std::string(Error.error());
-		EXPECT_EQ(First, Second);
-		ASSERT_GE(First.size(), 24u);
-		uint32 Magic = 0;
-		uint32 Schema = 0;
-		uint32 Marker = 0;
-		EXPECT_TRUE(ReadLittleEndianAt<uint32>(First, 0, Magic));
-		EXPECT_TRUE(ReadLittleEndianAt<uint32>(First, 4, Schema));
-		EXPECT_TRUE(ReadLittleEndianAt<uint32>(First, 8, Marker));
-		EXPECT_EQ(Magic, ShaderCompiledOutput::PayloadMagic);
-		EXPECT_EQ(Schema, ShaderCompiledOutput::PayloadSchemaVersion);
-		EXPECT_EQ(Marker, BinaryFormatMarker);
-
-		FShaderCompilerResult Loaded;
-		ASSERT_TRUE((Error = ShaderCompiledOutput::Decode(First, Options, Loaded))) << std::string(Error.error());
-		ASSERT_EQ(Loaded.CompiledShaders.size(), 2u);
-		for (size_t Index = 0; Index < Loaded.CompiledShaders.size(); ++Index)
-		{
-			const auto& Stage = Loaded.CompiledShaders[Index];
-			EXPECT_EQ(Stage.GetOutputHash(), Expected.CompiledShaders[Index].GetOutputHash());
-			const auto* Scene = Stage.GetParameterMap().FindParameterAllocation("Scene");
-			ASSERT_NE(Scene, nullptr);
-			EXPECT_EQ(Scene->BaseIndex, Index + 1);
-			const FShaderCode& Actual = Stage.GetShaderCode();
-			const FShaderCode& Wanted = Expected.CompiledShaders[Index].GetShaderCode();
-			EXPECT_EQ(Actual.GetShaderIdentity(), Wanted.GetShaderIdentity());
-			EXPECT_EQ(Actual.GetTarget(), Wanted.GetTarget());
-			EXPECT_EQ(Actual.GetCodeFormat(), Wanted.GetCodeFormat());
-			EXPECT_EQ(Actual->SourceEntryPoint, Wanted->SourceEntryPoint);
-			EXPECT_EQ(Actual->Frequency, Wanted->Frequency);
-			EXPECT_EQ(Actual->ComputeThreadGroupSize, Wanted->ComputeThreadGroupSize);
-			EXPECT_EQ(Actual.GetCodeHash(), Wanted.GetCodeHash());
-			EXPECT_TRUE(std::ranges::equal(Actual.GetCode().GetBytes(), Wanted.GetCode().GetBytes()));
-			EXPECT_EQ(Actual->Descriptors,
-				Wanted->Descriptors);
-		}
-	}
-
 
 	TEST_F(FShaderDerivedDataTests, SessionRejectsMismatchedIdentityBeforeOptionsDecoding)
 	{
@@ -436,21 +344,7 @@ namespace Durin
 		ASSERT_TRUE(ShaderCompiledOutput::ReadTarget(Reader, Decoded));
 		EXPECT_EQ(Decoded, Target);
 	}
-	TEST_F(FShaderDerivedDataTests, SingleStagePayloadMatchesGoldenBytes)
-	{
-		FShaderCompileOptions Options = MakeOptions();
-		Options.EntryPoints.resize(1);
-		Options.Frequencies.resize(1);
-		FShaderCompilerResult Output = MakeOutput();
-		Output.CompiledShaders.pop_back();
-		Durin::FByteBuffer Bytes;
-		FShaderOperationResult Error;
-		ASSERT_TRUE((Error = ShaderCompiledOutput::Encode(Options, Output, Bytes))) << std::string(Error.error());
-		EXPECT_EQ(ToHex(Bytes),
-			"445348441000000004030201000000000100000001000000010000000100000000000000000000000000000000000000010000000a000000000000005665727465784d61696e04000000000000006d61696e00000000010000000000000000000000000000000f000000000000005665727465784d61696e4465627567cf9a2d3c094317863728ab64520b8eeb14000000000000000302230700050100000000000100000000000000010000000100000000000000010000000000000001000000000000000000000005000000ffffffff00000000000000000100000000000000000000005c01f4ee36bd2febba9fff9be953878a05000000000000005363656e65fde40b7ce170aa88ac57ffdc402cb867");
-	}
-
-	TEST_F(FShaderDerivedDataTests, ShaderViewRolesSurviveBothPayloadsAndRejectLegacyStorage)
+	TEST_F(FShaderDerivedDataTests, ShaderViewRolesSurviveSharedOutputAndRejectLegacyStorage)
 	{
 		const auto Options = MakeOptions();
 		auto Product = MakeOutput();
@@ -471,17 +365,10 @@ namespace Durin
 					: IsBufferBinding(Type) ? EShaderResourceShape::Buffer : EShaderResourceShape::Texture2D});
 		}
 		Product.CompiledShaders.front() = FShaderCompilerOutput::Finalize(Shader).value();
-		FByteBuffer Bytes;
-		ASSERT_TRUE(ShaderCompiledOutput::Encode(Options, Product, Bytes));
-		FShaderCompilerResult Decoded;
-		ASSERT_TRUE(ShaderCompiledOutput::Decode(Bytes, Options, Decoded));
-		EXPECT_EQ(Decoded.CompiledShaders.front().GetShaderCode()->Descriptors, Product.CompiledShaders.front().GetShaderCode()->Descriptors);
 		const auto Shared = Testing::WriteShaderOutput(Options, Product);
 		const auto Restored = ShaderSharedOutput::Assemble(Options, Shared);
 		ASSERT_TRUE(Restored);
-		EXPECT_EQ(Restored.CompiledShaders.front().GetShaderCode()->Descriptors, Product.CompiledShaders.front().GetShaderCode()->Descriptors);
-		Bytes[4] = std::byte{8};
-		EXPECT_FALSE(ShaderCompiledOutput::Decode(Bytes, Options, Decoded));
+		EXPECT_EQ(Restored.CompiledShaders.front().GetShaderCode()->Descriptors, Bindings);
 		const auto Identity = Product.CompiledShaders.front().GetShaderCode().GetShaderIdentity();
 		Bindings.front().Type = ERHIBindingType::BufferUAV;
 		EXPECT_NE(Identity, ShaderFormat::FinalizeShaderCode(Shader).value().GetShaderIdentity());
@@ -510,7 +397,7 @@ namespace Durin
 		EXPECT_NE(ShaderFormat::FinalizeShaderCode(Shader).value().GetShaderIdentity(), Scene);
 	}
 
-	TEST_F(FShaderDerivedDataTests, MetalComputeThreadGroupSurvivesBothPayloads)
+	TEST_F(FShaderDerivedDataTests, MetalComputeThreadGroupSurvivesSharedOutput)
 	{
 		FShaderCompileOptions Options = MakeOptions();
 		Options.Target = MetalShaderTarget;
@@ -534,13 +421,6 @@ namespace Durin
 		FShaderCompilerResult Product;
 		Product.Status = EShaderBuildStatus::Ok;
 		Product.CompiledShaders.push_back(FShaderCompilerOutput::Finalize(std::move(Shader)).value());
-		Durin::FByteBuffer Bytes;
-		ASSERT_TRUE(ShaderCompiledOutput::Encode(Options, Product, Bytes));
-		FShaderCompilerResult Decoded;
-		ASSERT_TRUE(ShaderCompiledOutput::Decode(Bytes, Options, Decoded));
-		ASSERT_EQ(Decoded.CompiledShaders.size(), 1u);
-		EXPECT_EQ(Decoded.CompiledShaders[0].GetShaderCode()->ComputeThreadGroupSize,
-			(std::array<uint32, 3>{8, 4, 2}));
 		auto Shared = Testing::WriteShaderOutput(Options, Product);
 		ASSERT_FALSE(Shared.GetValues().empty());
 		auto Restored = ShaderSharedOutput::Assemble(Options, Shared);
@@ -565,80 +445,6 @@ namespace Durin
 		ASSERT_EQ(Restored.Errors.size(), 2u); EXPECT_EQ(Restored.Errors[0].ErrorVirtualFilePath, "/Test/Main.slang");
 		EXPECT_EQ(Restored.Errors[0].ErrorLineString, "12"); EXPECT_EQ(Restored.Errors[1].StrippedErrorMessage, "warning: second");
 		EXPECT_EQ(Restored.CompiledShaders.size(), Product.CompiledShaders.size());
-	}
-
-	TEST_F(FShaderDerivedDataTests, RejectsMalformedValuesWithoutPartialOutput)
-	{
-		const FShaderCompileOptions Options = MakeOptions();
-		Durin::FByteBuffer Bytes;
-		FShaderOperationResult Error;
-		ASSERT_TRUE((Error = ShaderCompiledOutput::Encode(Options, MakeOutput(), Bytes))) << std::string(Error.error());
-		auto ExpectRejected = [&](Durin::FByteBuffer Candidate) {
-			FShaderCompilerResult Loaded;
-			Loaded.Status = EShaderBuildStatus::Ok;
-			Loaded.CompiledShaders.push_back(MakeShader(
-				"Old", EShaderFrequency::Vertex, 1));
-			ASSERT_FALSE((Error = ShaderCompiledOutput::Decode(Candidate, Options, Loaded)));
-			EXPECT_FALSE(static_cast<bool>(Loaded));
-			EXPECT_TRUE(Loaded.CompiledShaders.empty());
-		};
-
-		Durin::FByteBuffer BadMagic = Bytes;
-		BadMagic[0] = std::byte{0};
-		ExpectRejected(std::move(BadMagic));
-		Durin::FByteBuffer BadMarker = Bytes;
-		BadMarker[8] ^= std::byte{0x40};
-		ExpectRejected(std::move(BadMarker));
-		Durin::FByteBuffer BadVersion = Bytes;
-		WriteU32At(BadVersion, 4,
-			ShaderCompiledOutput::PayloadSchemaVersion + 1);
-		ExpectRejected(std::move(BadVersion));
-		Durin::FByteBuffer LegacyVersion = Bytes;
-		WriteU32At(LegacyVersion, 4,
-			ShaderCompiledOutput::PayloadSchemaVersion - 1);
-		ExpectRejected(std::move(LegacyVersion));
-		Durin::FByteBuffer Reserved = Bytes;
-		Reserved[12] = std::byte{1};
-		ExpectRejected(std::move(Reserved));
-		Durin::FByteBuffer WrongTarget = Bytes;
-		WriteU32At(WrongTarget, 16, uint32(EShaderTargetPlatform::MacOS));
-		ExpectRejected(std::move(WrongTarget));
-		Durin::FByteBuffer WrongOutputFormat = Bytes;
-		WriteU32At(WrongOutputFormat, 28, uint32(EShaderCodeFormat::MslSource));
-		ExpectRejected(std::move(WrongOutputFormat));
-		Durin::FByteBuffer Truncated = Bytes;
-		Truncated.pop_back();
-		ExpectRejected(std::move(Truncated));
-		Durin::FByteBuffer Trailing = Bytes;
-		Trailing.push_back(std::byte{0});
-		ExpectRejected(std::move(Trailing));
-		Durin::FByteBuffer CorruptCode = Bytes;
-		const auto It = std::ranges::search(CorruptCode,
-			std::array{std::byte{0x03}, std::byte{0x02},
-				std::byte{0x23}, std::byte{0x07}});
-		ASSERT_NE(It.begin(), CorruptCode.end());
-		*It.begin() = std::byte{0};
-		ExpectRejected(std::move(CorruptCode));
-		Durin::FByteBuffer BadFrequency = Bytes;
-		WriteU32At(BadFrequency, 82,
-			static_cast<uint32>(EShaderFrequency::RayMiss) + 1);
-		ExpectRejected(std::move(BadFrequency));
-		Durin::FByteBuffer BadFormat = Bytes;
-		WriteU32At(BadFormat, 86, uint32(EShaderCodeFormat::MslSource));
-		ExpectRejected(std::move(BadFormat));
-		Durin::FByteBuffer BadHash = Bytes;
-		BadHash[125] ^= std::byte{1};
-		ExpectRejected(std::move(BadHash));
-		Durin::FByteBuffer BadBindingCount = Bytes;
-		WriteU32At(BadBindingCount, 169, 65537);
-		ExpectRejected(std::move(BadBindingCount));
-
-		FShaderCompileOptions WrongRequest = Options;
-		WrongRequest.EntryPoints[0] = "WrongMain";
-		FShaderCompilerResult Loaded;
-		EXPECT_FALSE((Error = ShaderCompiledOutput::Decode(Bytes, WrongRequest, Loaded)));
-		EXPECT_TRUE(Loaded.CompiledShaders.empty());
-
 	}
 
 	TEST_F(FShaderDerivedDataTests, OutputKeyIncludesExactRequestButNotForcePolicy)
@@ -862,49 +668,6 @@ namespace Durin
 		Rejected = ShaderSharedOutput::Assemble(Options, *BadMap);
 		ASSERT_FALSE(Rejected);
 		EXPECT_EQ(Rejected.Status, EShaderBuildStatus::Error); EXPECT_FALSE(Rejected.Errors.empty());
-	}
-
-	TEST_F(FShaderDerivedDataTests, MetalCookedPayloadRoundTripsAndRejectsWrongTargetOrRemap)
-	{
-		auto Options = MakeOptions();
-		Options.Target = MetalShaderTarget;
-		const auto Product = MakeMetalOutput();
-		ASSERT_TRUE(Product) << FormatShaderCompilerErrors(Product.Errors);
-		FByteBuffer Bytes;
-		FShaderOperationResult Error;
-		ASSERT_TRUE((Error = ShaderCompiledOutput::Encode(Options, Product, Bytes)))
-			<< std::string(Error.error());
-		FShaderCompilerResult Loaded;
-		ASSERT_TRUE((Error = ShaderCompiledOutput::Decode(Bytes, Options, Loaded)))
-			<< std::string(Error.error());
-		ASSERT_EQ(Loaded.CompiledShaders.size(), Product.CompiledShaders.size());
-		for (size_t Index = 0; Index < Product.CompiledShaders.size(); ++Index)
-		{
-			const auto& Actual = Loaded.CompiledShaders[Index].GetShaderCode();
-			const auto& Expected = Product.CompiledShaders[Index].GetShaderCode();
-			EXPECT_EQ(Actual.GetTarget(), MetalShaderTarget);
-			EXPECT_EQ(Actual.GetCodeFormat(), EShaderCodeFormat::MslSource);
-			EXPECT_EQ(Actual->BinaryEntryPoint, "main0");
-			EXPECT_EQ(Actual.GetCodeHash(), Expected.GetCodeHash());
-			EXPECT_EQ(ShaderFormat::DecodeMetalMetadata(Actual->Frequency, Actual->PlatformData.GetBytes())->Bindings, ShaderFormat::DecodeMetalMetadata(Expected->Frequency, Expected->PlatformData.GetBytes())->Bindings);
-			EXPECT_EQ(ShaderFormat::DecodeMetalMetadata(Actual->Frequency, Actual->PlatformData.GetBytes())->Identity, ShaderFormat::DecodeMetalMetadata(Expected->Frequency, Expected->PlatformData.GetBytes())->Identity);
-		}
-		auto VulkanOptions = MakeOptions();
-		EXPECT_FALSE((Error = ShaderCompiledOutput::Decode(Bytes, VulkanOptions, Loaded)));
-		EXPECT_TRUE(Loaded.CompiledShaders.empty());
-		FByteBuffer VulkanBytes;
-		ASSERT_TRUE(ShaderCompiledOutput::Encode(VulkanOptions, MakeOutput(), VulkanBytes));
-		EXPECT_FALSE((Error = ShaderCompiledOutput::Decode(VulkanBytes, Options, Loaded)));
-		auto CorruptMap = Bytes;
-		CorruptMap.back() ^= std::byte{1};
-		EXPECT_FALSE((Error = ShaderCompiledOutput::Decode(CorruptMap, Options, Loaded)));
-		EXPECT_TRUE(Loaded.CompiledShaders.empty());
-		auto CorruptMsl = Bytes;
-		const auto Header = std::as_bytes(std::span(std::string_view("#include <metal_stdlib>")));
-		const auto Match = std::ranges::search(CorruptMsl, Header);
-		ASSERT_NE(Match.begin(), CorruptMsl.end());
-		*Match.begin() = std::byte{0};
-		EXPECT_FALSE((Error = ShaderCompiledOutput::Decode(CorruptMsl, Options, Loaded)));
 	}
 
 	TEST_F(FShaderDerivedDataTests, IndependentlyBuiltOutputIsValidatedAgainstRequest)

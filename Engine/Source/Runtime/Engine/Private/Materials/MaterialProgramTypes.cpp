@@ -69,6 +69,7 @@ namespace Durin
 	auto GetMaterialSurfaceOutputDefault(const FMaterialAttributeValues& Outputs, EMaterialProperty Output) -> const FMaterialProgramLiteral&
 	{ return Outputs.Get(Output).Literal; }
 
+#if DURIN_WITH_EDITOR
 	auto SanitizeMaterialGraphPresentation(
 		const FMaterialGraphPresentation& Presentation,
 		std::span<const FGuid> ExpressionIds) -> FMaterialGraphPresentation
@@ -98,5 +99,6 @@ namespace Durin
 			&FMaterialGraphNodePresentation::NodeId);
 		return Result;
 	}
+#endif
 
 }

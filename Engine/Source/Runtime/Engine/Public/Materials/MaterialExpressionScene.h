@@ -4,6 +4,7 @@
 
 #include "Materials/MaterialExpression.h"
 #include "Materials/MaterialExpressionIO.h"
+#include "Materials/MaterialProgramTypes.h"
 
 #include "MaterialExpressionScene.gen.h"
 
@@ -16,16 +17,15 @@ namespace Durin
 	public:
 		explicit DMaterialExpressionWorldPosition(const FObjectInitializer& Initializer) : Super(Initializer) {}
 
-#if DURIN_WITH_EDITORONLY_DATA
+#if DURIN_WITH_EDITOR
 		auto GetOutput(int32 Index) const -> std::optional<FMaterialExpressionOutput> override
 		{
 			return SingleMaterialOutput(Index, EMaterialProgramValueType::Float3);
 		}
-#endif
+
 		ENGINE_API auto GetCreationName() const -> std::string_view override;
 		ENGINE_API auto GetCreationDescription() const -> std::string_view override;
 		ENGINE_API auto GetMenuCategory() const -> std::string_view override;
-#if DURIN_WITH_EDITOR
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
 #endif
 	};
@@ -37,16 +37,15 @@ namespace Durin
 	public:
 		explicit DMaterialExpressionTime(const FObjectInitializer& Initializer) : Super(Initializer) {}
 
-#if DURIN_WITH_EDITORONLY_DATA
+#if DURIN_WITH_EDITOR
 		auto GetOutput(int32 Index) const -> std::optional<FMaterialExpressionOutput> override
 		{
 			return SingleMaterialOutput(Index, EMaterialProgramValueType::Float);
 		}
-#endif
+
 		ENGINE_API auto GetCreationName() const -> std::string_view override;
 		ENGINE_API auto GetCreationDescription() const -> std::string_view override;
 		ENGINE_API auto GetMenuCategory() const -> std::string_view override;
-#if DURIN_WITH_EDITOR
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
 #endif
 	};
@@ -58,16 +57,15 @@ namespace Durin
 	public:
 		explicit DMaterialExpressionCameraPosition(const FObjectInitializer& Initializer) : Super(Initializer) {}
 
-#if DURIN_WITH_EDITORONLY_DATA
+#if DURIN_WITH_EDITOR
 		auto GetOutput(int32 Index) const -> std::optional<FMaterialExpressionOutput> override
 		{
 			return SingleMaterialOutput(Index, EMaterialProgramValueType::Float3);
 		}
-#endif
+
 		ENGINE_API auto GetCreationName() const -> std::string_view override;
 		ENGINE_API auto GetCreationDescription() const -> std::string_view override;
 		ENGINE_API auto GetMenuCategory() const -> std::string_view override;
-#if DURIN_WITH_EDITOR
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
 #endif
 	};
@@ -79,16 +77,15 @@ namespace Durin
 	public:
 		explicit DMaterialExpressionCameraVector(const FObjectInitializer& Initializer) : Super(Initializer) {}
 
-#if DURIN_WITH_EDITORONLY_DATA
+#if DURIN_WITH_EDITOR
 		auto GetOutput(int32 Index) const -> std::optional<FMaterialExpressionOutput> override
 		{
 			return SingleMaterialOutput(Index, EMaterialProgramValueType::Float3);
 		}
-#endif
+
 		ENGINE_API auto GetCreationName() const -> std::string_view override;
 		ENGINE_API auto GetCreationDescription() const -> std::string_view override;
 		ENGINE_API auto GetMenuCategory() const -> std::string_view override;
-#if DURIN_WITH_EDITOR
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
 #endif
 	};
@@ -100,16 +97,15 @@ namespace Durin
 	public:
 		explicit DMaterialExpressionObjectPosition(const FObjectInitializer& Initializer) : Super(Initializer) {}
 
-#if DURIN_WITH_EDITORONLY_DATA
+#if DURIN_WITH_EDITOR
 		auto GetOutput(int32 Index) const -> std::optional<FMaterialExpressionOutput> override
 		{
 			return SingleMaterialOutput(Index, EMaterialProgramValueType::Float3);
 		}
-#endif
+
 		ENGINE_API auto GetCreationName() const -> std::string_view override;
 		ENGINE_API auto GetCreationDescription() const -> std::string_view override;
 		ENGINE_API auto GetMenuCategory() const -> std::string_view override;
-#if DURIN_WITH_EDITOR
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
 #endif
 	};
@@ -121,16 +117,15 @@ namespace Durin
 	public:
 		explicit DMaterialExpressionVertexNormal(const FObjectInitializer& Initializer) : Super(Initializer) {}
 
-#if DURIN_WITH_EDITORONLY_DATA
+#if DURIN_WITH_EDITOR
 		auto GetOutput(int32 Index) const -> std::optional<FMaterialExpressionOutput> override
 		{
 			return SingleMaterialOutput(Index, EMaterialProgramValueType::Float3);
 		}
-#endif
+
 		ENGINE_API auto GetCreationName() const -> std::string_view override;
 		ENGINE_API auto GetCreationDescription() const -> std::string_view override;
 		ENGINE_API auto GetMenuCategory() const -> std::string_view override;
-#if DURIN_WITH_EDITOR
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
 #endif
 	};
@@ -142,29 +137,29 @@ namespace Durin
 	public:
 		explicit DMaterialExpressionSceneTexture(const FObjectInitializer& Initializer) : Super(Initializer) {}
 
-#if DURIN_WITH_EDITORONLY_DATA
-		auto GetOutput(int32 Index) const -> std::optional<FMaterialExpressionOutput> override
-		{
-			return SingleMaterialOutput(Index, EMaterialProgramValueType::Float4);
-		}
-#endif
-		ENGINE_API auto GetCreationName() const -> std::string_view override;
-		ENGINE_API auto GetCreationDescription() const -> std::string_view override;
-		ENGINE_API auto GetMenuCategory() const -> std::string_view override;
-		ENGINE_API auto GetKeywords() const -> std::string_view override;
-
-		auto GetInputInfo(int32 Index) const -> FMaterialExpressionInputInfo override
-		{
-			if (Index == 0) return {.Name = "Coordinates", .Type = EMaterialProgramValueType::Float2};
-			return {};
-		}
 		DPROPERTY()
 		FMaterialNumericInput Coordinates{2};
 		DPROPERTY(Edit)
 		EMaterialSceneTextureId SceneTextureId = EMaterialSceneTextureId::PostProcessInput0;
 		DPROPERTY(Edit)
 		bool bFiltered = true;
+
 #if DURIN_WITH_EDITOR
+		auto GetOutput(int32 Index) const -> std::optional<FMaterialExpressionOutput> override
+		{
+			return SingleMaterialOutput(Index, EMaterialProgramValueType::Float4);
+		}
+
+		ENGINE_API auto GetCreationName() const -> std::string_view override;
+		ENGINE_API auto GetCreationDescription() const -> std::string_view override;
+		ENGINE_API auto GetMenuCategory() const -> std::string_view override;
+		ENGINE_API auto GetKeywords() const -> std::string_view override;
+		auto GetInputInfo(int32 Index) const -> FMaterialExpressionInputInfo override
+		{
+			if (Index == 0) return {.Name = "Coordinates", .Type = EMaterialProgramValueType::Float2};
+			return {};
+		}
+
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
 #endif
 	};
@@ -177,25 +172,25 @@ namespace Durin
 	public:
 		explicit DMaterialExpressionSceneDepth(const FObjectInitializer& Initializer) : Super(Initializer) {}
 
-#if DURIN_WITH_EDITORONLY_DATA
+		DPROPERTY()
+		FMaterialNumericInput Coordinates{2};
+
+#if DURIN_WITH_EDITOR
 		auto GetOutput(int32 Index) const -> std::optional<FMaterialExpressionOutput> override
 		{
 			return SingleMaterialOutput(Index, EMaterialProgramValueType::Float3);
 		}
-#endif
+
 		ENGINE_API auto GetCreationName() const -> std::string_view override;
 		ENGINE_API auto GetCreationDescription() const -> std::string_view override;
 		ENGINE_API auto GetMenuCategory() const -> std::string_view override;
 		ENGINE_API auto GetKeywords() const -> std::string_view override;
-
 		auto GetInputInfo(int32 Index) const -> FMaterialExpressionInputInfo override
 		{
 			if (Index == 0) return {.Name = "Coordinates", .Type = EMaterialProgramValueType::Float2};
 			return {};
 		}
-		DPROPERTY()
-		FMaterialNumericInput Coordinates{2};
-#if DURIN_WITH_EDITOR
+
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
 #endif
 	};
@@ -207,16 +202,15 @@ namespace Durin
 	public:
 		explicit DMaterialExpressionScreenPosition(const FObjectInitializer& Initializer) : Super(Initializer) {}
 
-#if DURIN_WITH_EDITORONLY_DATA
+#if DURIN_WITH_EDITOR
 		auto GetOutput(int32 Index) const -> std::optional<FMaterialExpressionOutput> override
 		{
 			return SingleMaterialOutput(Index, EMaterialProgramValueType::Float2);
 		}
-#endif
+
 		ENGINE_API auto GetCreationName() const -> std::string_view override;
 		ENGINE_API auto GetCreationDescription() const -> std::string_view override;
 		ENGINE_API auto GetMenuCategory() const -> std::string_view override;
-#if DURIN_WITH_EDITOR
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
 #endif
 	};
@@ -228,16 +222,15 @@ namespace Durin
 	public:
 		explicit DMaterialExpressionViewSize(const FObjectInitializer& Initializer) : Super(Initializer) {}
 
-#if DURIN_WITH_EDITORONLY_DATA
+#if DURIN_WITH_EDITOR
 		auto GetOutput(int32 Index) const -> std::optional<FMaterialExpressionOutput> override
 		{
 			return SingleMaterialOutput(Index, EMaterialProgramValueType::Float2);
 		}
-#endif
+
 		ENGINE_API auto GetCreationName() const -> std::string_view override;
 		ENGINE_API auto GetCreationDescription() const -> std::string_view override;
 		ENGINE_API auto GetMenuCategory() const -> std::string_view override;
-#if DURIN_WITH_EDITOR
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
 #endif
 	};

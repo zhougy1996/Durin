@@ -62,9 +62,9 @@ and create RHI shaders on demand.
 
 Registered direct, prepared and Cook requests apply the same
 [parameter allocation policy](ShaderParameters.md#registered-parameter-layouts).
-Each authored shader instance binds its registered fields against the matching
-entry's immutable compiler map. Shape and constant-layout checks use the
-entry's compiler facts. Shared parameter owners
+The Editor adapter projects each compiler result into ordered `FShaderCode`
+stages. Both domains bind registered fields using the named allocations,
+shapes and constant layouts from each stage's reflection. Shared parameter owners
 share names and types, not descriptor coordinates. Editor-only finite programs
 remain excluded from Game inventory; cooked initialization performs the same
 admission and layout construction without source compilation.
@@ -109,7 +109,10 @@ the shader compiler with the asset compiling manager. Job submission,
 prepared source maps and source reload exist only in Editor. Game resolves
 registered sets through the cooked library and publishes them through the
 same render-thread map. An Editor process can also select cooked data when
-ShaderBuild is unloaded.
+ShaderBuild is unloaded. The frozen runtime request inventory survives
+shader data shutdown. A different target or profile requires a fresh
+process. In Game the registration still supplies permutation eligibility
+while the compilation environment callback is absent.
 
 `FShaderCompilingManager::PrepareJobs` creates an existing job-group control without
 starting compilation or invoking its completion. `SubmitJobs` returns `void` and

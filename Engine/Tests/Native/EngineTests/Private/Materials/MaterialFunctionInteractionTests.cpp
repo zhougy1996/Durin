@@ -4,6 +4,8 @@
 #include "Materials/MaterialExpression.h"
 #include "Materials/MaterialExpressionFunctionIO.h"
 #include "Materials/MaterialExpressionFunctionCall.h"
+#include "TypedMaterialGraphTestFixture.h"
+#include "MaterialFunctionPreview.h"
 #include "MaterialFunctionTestSupport.h"
 
 TEST(FMaterialFunctionInteractionTests, PreviewSnapshotsRequireResourcesForTextureInputs)

@@ -5,6 +5,7 @@
 #if DURIN_WITH_EDITOR
 #include "RHIDefinitions.h"
 #include "Shader/ShaderParameterSchema.h"
+#include "Shader/ShaderCompilerCore.h"
 
 #include "Materials/MaterialCustomOutput.h"
 #include "Materials/MaterialPreshader.h"
@@ -115,7 +116,7 @@ namespace Durin
 		-> std::expected<FLinkedMaterialEvaluation, std::string>;
 
 	auto CompileMaterialPreshader(const MIR::FModule& IR, FLinkedMaterialEvaluation& Evaluation,
-		std::span<const FMaterialCompilerParameterDeclaration> Inputs, const FMaterialCompilerResourceLimits& Limits)
+		std::span<const FMaterialCompilerParameterDeclaration> Inputs, const FMaterialResourceLimits& Limits)
 		-> FUniformProgramResult;
 
 	// Detached CPU product. Shader binaries and publication success exist only in the map.
@@ -133,7 +134,7 @@ namespace Durin
 		FLinkedMaterialEvaluation Evaluation;
 		float CompileTime = 0;
 		std::vector<FMaterialProgramDiagnostic> Diagnostics;
-		FMaterialCompilerResourceLimits ResourceLimits;
+		FMaterialResourceLimits ResourceLimits;
 
 		explicit operator bool() const { return Status == EMaterialProgramStatus::Ok && UniformProgram; }
 	};

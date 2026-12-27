@@ -282,7 +282,7 @@ durin_add_native_test(LevelMutationTests
 # Shared material domains select whole targets; each suite and native source has one owner.
 durin_add_native_test(MaterialCompilerTests
 	DOMAINS material material-compiler
-	MODULES engine material-editor renderer asset-tools asset-forge-builtins static-mesh-build
+	MODULES engine renderer asset-tools asset-forge-builtins static-mesh-build
 	TIMEOUT 300
 	SOURCES
 		Private/MaterialCompilerTests/TestEnvironment.cpp
@@ -292,8 +292,6 @@ durin_add_native_test(MaterialCompilerTests
 		${CMAKE_CURRENT_SOURCE_DIR}/Private
 		${_durin_level_editor_private}
 		${CMAKE_SOURCE_DIR}/Engine/Source/Editor/LevelEditor/Public
-		${_durin_material_editor_private}
-		${CMAKE_SOURCE_DIR}/Engine/Source/Editor/MaterialEditor/Public
 		${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Renderer/Private
 		${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Engine/Private
 	LIBRARIES
@@ -312,9 +310,6 @@ durin_add_native_test(MaterialCompilerTests
 		Mona
 		MonaImGui
 		DurinEd
-		MaterialEditor
-		StaticMeshEditor
-		TextureEditor
 		MeshBuilder
 	DATA_DIRECTORIES ${DURIN_PROJECT_ROOT_DIR}/Tests/Data/AssetImport ${CMAKE_CURRENT_SOURCE_DIR}/Data
 	EDITOR_ONLY
@@ -528,6 +523,13 @@ durin_add_native_test(MaterialEditingPersistenceTests
 	EDITOR_ONLY
 )
 
+durin_add_native_test(MaterialUniformProgramTests
+	DOMAINS material material-runtime
+	MODULES engine
+	SOURCES Private/Materials/MaterialUniformProgramTests.cpp
+	LIBRARIES Core CoreDObject Engine RenderCore
+)
+
 durin_add_native_test(MaterialRuntimeTests
 	DOMAINS material material-runtime
 	MODULES engine material-editor renderer asset-tools asset-forge-builtins static-mesh-build
@@ -650,7 +652,7 @@ durin_add_native_test(MaterialCompileShutdownTests
 durin_add_native_test(MaterialCookTests
 	${_water_fixture}
 	DOMAINS material material-cook
-	MODULES engine material-editor renderer asset-tools asset-forge-builtins static-mesh-build
+	MODULES engine renderer asset-tools asset-forge-builtins static-mesh-build
 	TIMEOUT 300
 	SOURCES
 		Private/MaterialCookTests/TestEnvironment.cpp
@@ -659,8 +661,6 @@ durin_add_native_test(MaterialCookTests
 		${CMAKE_CURRENT_SOURCE_DIR}/Private
 		${_durin_level_editor_private}
 		${CMAKE_SOURCE_DIR}/Engine/Source/Editor/LevelEditor/Public
-		${_durin_material_editor_private}
-		${CMAKE_SOURCE_DIR}/Engine/Source/Editor/MaterialEditor/Public
 		${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Renderer/Private
 		${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Engine/Private
 	LIBRARIES
@@ -677,9 +677,6 @@ durin_add_native_test(MaterialCookTests
 		Mona
 		MonaImGui
 		DurinEd
-		MaterialEditor
-		StaticMeshEditor
-		TextureEditor
 		MeshBuilder
 		$<TARGET_NAME_IF_EXISTS:Water>
 	RUNTIME_ONLY_TARGETS TextureCompressor

@@ -42,14 +42,13 @@ namespace Durin
 		GENERATED_BODY()
 	public:
 		explicit DMaterialExpressionParameter(const FObjectInitializer& Initializer) : Super(Initializer) {}
-		ENGINE_API auto IsAllowedIn(const DObject* MaterialOrFunction) const -> bool override;
 
 		DPROPERTY()
 		FMaterialExpressionParameterMetadata Metadata;
 
-#if DURIN_WITH_EDITORONLY_DATA
+#if DURIN_WITH_EDITOR
+		ENGINE_API auto IsAllowedIn(const DObject* MaterialOrFunction) const -> bool override;
 		virtual auto GetParameterDefinition() const -> FMaterialParameterDefinition = 0;
-
 		// Applies compatible shared fields without changing node identity or local sampling inputs.
 		ENGINE_API auto SetParameterDefinition(const FMaterialParameterDefinition& Definition) -> std::expected<void, std::string>;
 

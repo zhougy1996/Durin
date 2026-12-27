@@ -5,6 +5,9 @@
 
 namespace Durin
 {
+	using FShaderOperationResult = std::expected<void, std::string>;
+
+#if DURIN_WITH_EDITOR
 	inline constexpr size_t ShaderBuildDiagnosticMaxBytes = 4096;
 	inline constexpr size_t ShaderCompilerMaxDiagnostics = 128;
 
@@ -25,9 +28,6 @@ namespace Durin
 	};
 
 	RENDERCORE_API auto FormatShaderCompilerErrors(std::span<const FShaderCompilerError> Errors) -> std::string;
-
-	// Validation operations return their diagnostic directly; compilation owns an error array.
-	using FShaderOperationResult = std::expected<void, std::string>;
 	// Compiler outputs are terminal; Pending is used by nonblocking ShaderMap resolution.
 	enum class EShaderBuildStatus : uint8 { Ok, Error, Canceled };
 
@@ -48,4 +48,5 @@ namespace Durin
 		static auto Failure(std::string Text) -> FShaderCompletion { return {EShaderBuildStatus::Error, std::move(Text)}; }
 	};
 
+#endif
 }

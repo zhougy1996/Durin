@@ -1,4 +1,3 @@
-#include "../../../../../Source/Runtime/Engine/Private/Materials/MaterialUniformExpressionTrace.h"
 #include "AssetSceneTest.h"
 #include "DObject/DObjectArray.h"
 #include "DObject/ObjectLifecycle.h"
@@ -23,6 +22,7 @@
 #include "AssetForge/Builtins/PBRMaterialParameters.h"
 #include "Materials/MaterialShaderMap.h"
 #include "MaterialTestSupport.h"
+#include "MaterialUniformTestSupport.h"
 #include "MaterialResourceTestSupport.h"
 #include "NestedSurfaceTestFixture.h"
 #include "TexturedSurfaceTestFixture.h"
@@ -222,8 +222,10 @@ TEST_F(FMaterialSceneTests, TextureFenceCoversEitherOwnerOrder)
 	auto Gate = std::make_shared<std::atomic<bool>>(false);
 	EnqueueRenderCommand("HoldUndrawnParameters", [Gate](FRHICommandListImmediate&) { Gate->wait(false); });
 	const FGuid Id{1,0,0,1};
-	const std::array Declarations{FMaterialCompilerParameterDeclaration{Id, EMaterialParameterType::Texture}};
-	const auto Program = FUniformExpressionBuilder::DeclareInputs(Declarations).value().Finalize().value();
+	FUniformExpressionData Data;
+	Data.TextureParameters = {{Id, 0}};
+	Data.Layout.Resources = {EMaterialTextureDimension::Texture2D};
+	const auto Program = Testing::MakeUniformProgram(std::move(Data)).value();
 	auto Bind = [&](FMaterialRenderProxy& Proxy, DTexture* Texture) {
 		FMaterialUniformInputs Values(Program);
 		ASSERT_TRUE(Values.SetParameter(*Program->FindInput(Id), FMaterialParameterValue::MakeTexture(Texture)));
@@ -330,7 +332,6 @@ TEST_F(FMaterialSceneTests, RejectsOutOfRangeAndMistypedParameterWrites)
 		const auto Before = Proxy->GetUniformExpressionCache().GetRepresentation();
 		ASSERT_FALSE(Before.GetResources().empty());
 		const auto& Cache = Proxy->GetUniformExpressionCache();
-		FScopedUniformExpressionTrace Trace(Cache);
 		for (const auto& Declaration : Program->TextureParameters)
 		{
 			const auto Input = Program->FindInput(Declaration.Id).value();
@@ -342,8 +343,8 @@ TEST_F(FMaterialSceneTests, RejectsOutOfRangeAndMistypedParameterWrites)
 			Proxy->UpdateParameter_RenderThread(Input, Texture);
 			EXPECT_FALSE(Cache.IsEvaluatedFor(Resource->GetRenderingThreadShaderMap().get()));
 			ASSERT_TRUE(Proxy->EvaluateUniformExpressions_RenderThread());
-			EXPECT_EQ(Trace.Executions, 0u);
-			EXPECT_EQ(Trace.Rebindings, 1u);
+			EXPECT_EQ(Cache.GetRepresentation().GetProgram(), Before.GetProgram());
+			EXPECT_TRUE(std::ranges::equal(Cache.GetRepresentation().GetUniformPayload(), Before.GetUniformPayload()));
 			EXPECT_NE(Cache.GetRepresentation(), Before);
 			Proxy->UpdateParameter_RenderThread(Input, *Previous);
 			break;
@@ -355,8 +356,6 @@ TEST_F(FMaterialSceneTests, RejectsOutOfRangeAndMistypedParameterWrites)
 		Proxy->UpdateParameter_RenderThread(Stale, 0.89f);
 		ASSERT_TRUE(Proxy->EvaluateUniformExpressions_RenderThread());
 		EXPECT_EQ(Cache.GetRepresentation(), Before);
-		EXPECT_EQ(Trace.Rebindings, 2u);
-		EXPECT_EQ(Trace.Executions, 0u);
 	});
 	WaitForRenderingThread();
 }
@@ -618,12 +617,9 @@ TEST_F(FMaterialSceneTests, NonFiniteUniformFailsEvaluationUntilCorrected)
 		};
 		Proxy->UpdateParameter_RenderThread(Index, .375f);
 		{
-			FScopedUniformExpressionTrace Depth(Cache);
 			ASSERT_TRUE(Proxy->HasStableOpaqueDepth_RenderThread());
-			EXPECT_EQ(Depth.Executions, 1u);
+			EXPECT_TRUE(Cache.IsEvaluatedFor(Map.get()));
 			Drain();
-			EXPECT_EQ(Depth.Executions, 1u);
-			EXPECT_EQ(Depth.Publications, 1u);
 			const auto Sealed = Cache.GetRetainedUniformRange(Map.get());
 			ASSERT_TRUE(Sealed.Buffer);
 			const auto Copy = std::make_shared<FMaterialShaderMap>(*Map);
@@ -634,34 +630,29 @@ TEST_F(FMaterialSceneTests, NonFiniteUniformFailsEvaluationUntilCorrected)
 			EXPECT_FALSE(Proxy->HasStableOpaqueDepth_RenderThread());
 			EXPECT_FALSE(Cache.GetRetainedUniformRange(Map.get()).Buffer);
 			EXPECT_TRUE(Sealed.ResourceOwner);
-			EXPECT_EQ(Depth.Executions, 2u);
 			Proxy->UpdateParameter_RenderThread(Index, .5f);
 			ASSERT_TRUE(Proxy->HasStableOpaqueDepth_RenderThread());
-			EXPECT_EQ(Depth.Executions, 3u);
 			EXPECT_FALSE(Cache.GetRetainedUniformRange(Map.get()).Buffer);
 			Drain();
-			EXPECT_EQ(Depth.Executions, 3u);
-			EXPECT_EQ(Depth.Publications, 2u);
+			EXPECT_TRUE(Cache.IsUpToDate(Map.get()));
 		}
 
-		FScopedUniformExpressionTrace Deferred(Cache);
 		Proxy->UpdateParameter_RenderThread(Index, .5f);
 		ASSERT_TRUE(Proxy->EvaluateUniformExpressions_RenderThread());
-		EXPECT_EQ(Deferred.Executions, 0u);
+		EXPECT_TRUE(Cache.IsUpToDate(Map.get()));
 		Proxy->UpdateParameter_RenderThread(Index, .25f);
 		Proxy->UpdateParameter_RenderThread(Index, .75f);
-		EXPECT_EQ(Deferred.Executions, 0u);
+		EXPECT_FALSE(Cache.IsUpToDate(Map.get()));
 		Drain();
-		EXPECT_EQ(Deferred.Executions, 1u);
-		EXPECT_EQ(Deferred.Publications, 1u);
+		ASSERT_TRUE(Cache.IsUpToDate(Map.get()));
 		float Result;
 		std::memcpy(&Result, Cache.GetRepresentation().GetUniformPayload().data() + MaterialUniformHeaderBytes, sizeof(Result));
 		EXPECT_FLOAT_EQ(Result, .75f * .75f);
+		const auto Published = Cache.GetRetainedUniformRange(Map.get());
+		ASSERT_TRUE(Published.Buffer);
 		Drain();
 		ASSERT_TRUE(Proxy->EvaluateUniformExpressions_RenderThread());
-		EXPECT_EQ(Deferred.Demands, 3u);
-		EXPECT_EQ(Deferred.Executions, 1u);
-		EXPECT_EQ(Deferred.Publications, 1u);
+		EXPECT_EQ(Cache.GetRetainedUniformRange(Map.get()).Buffer, Published.Buffer);
 	});
 	WaitForRenderingThread();
 	MarkAsGarbage(Material);

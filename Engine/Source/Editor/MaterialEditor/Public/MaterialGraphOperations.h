@@ -8,7 +8,6 @@
 
 #include "MaterialEditorAPI.h"
 #include "Transactions/Transaction.h"
-#include "Materials/MaterialExpressionDescription.h"
 #include "DObject/WeakObjectPtr.h"
 
 namespace Durin

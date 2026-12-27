@@ -26,7 +26,6 @@
 #include "RHICommandList.h"
 #include "Math/Operations.h"
 #include "Shader/GlobalShader.h"
-#include "Shader/ShaderCompilerCore.h"
 
 namespace Durin
 {

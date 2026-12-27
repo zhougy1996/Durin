@@ -1,4 +1,6 @@
 #pragma once
+
+#if DURIN_WITH_EDITOR
 #include "CoreMinimal.h"
 #include "Shader/ShaderCompilerCore.h"
 
@@ -51,3 +53,4 @@ namespace Durin
 		std::shared_ptr<IShaderBuildRequest> Request;
 	};
 }
+#endif

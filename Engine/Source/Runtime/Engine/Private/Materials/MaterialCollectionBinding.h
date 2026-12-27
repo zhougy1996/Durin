@@ -1,14 +1,17 @@
 #pragma once
+
+#if DURIN_WITH_EDITOR
 #include "CoreMinimal.h"
 #include "Materials/MaterialShaderMap.h"
+
 namespace Durin { class DMaterialInterface; }
+
 namespace Durin::MaterialBuildPrivate
 {
-	enum class EMaterialCollectionSource { RequestSnapshot, LiveObjects };
-
-	// Fill one consumer's program from its request and the shared shader map.
-	ENGINE_API auto BindMaterialCollections(std::vector<FMaterialParameterCollectionLayout>& OutCollections, std::shared_ptr<const FMaterialShaderMap> ShaderMap,
-		std::span<const FMaterialParameterCollectionLayout> Collections,
-		EMaterialCollectionSource Source,
-		std::vector<FMaterialProgramDiagnostic>& Diagnostics, const DMaterialInterface* ExpressionOwner = nullptr) -> bool;
+	// Cook binds the captured defaults. Rendering resolves the current owner's defaults,
+	// including resident hits that have no graph capture.
+	ENGINE_API auto BindCompiledCollections(const FMaterialShaderMap& Map,
+		std::span<const FMaterialParameterCollectionLayout> Captured, const DMaterialInterface* Owner)
+		-> std::expected<std::vector<FMaterialParameterCollectionLayout>, std::string>;
 }
+#endif

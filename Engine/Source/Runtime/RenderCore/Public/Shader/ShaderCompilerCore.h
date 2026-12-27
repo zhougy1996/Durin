@@ -1,5 +1,6 @@
 #pragma once
 
+#if DURIN_WITH_EDITOR
 #include "CoreMinimal.h"
 
 #include "Shader/ShaderDiagnostics.h"
@@ -133,7 +134,6 @@ namespace Durin
 		{ FShaderCompilerResult Output; Output.AddError(std::move(Message)); return Output; }
 	};
 
-#if DURIN_WITH_EDITOR
 	struct FShaderSourceDependencyFingerprint
 	{
 		std::string VirtualPath;
@@ -193,5 +193,5 @@ namespace Durin
 	// shader reload advances it so the next request revalidates persisted state.
 	RENDERCORE_API auto GetShaderReloadGeneration() -> uint64;
 	RENDERCORE_API auto AdvanceShaderReloadGeneration() -> uint64;
-#endif
 }
+#endif

@@ -1,13 +1,10 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "EngineAPI.h"
 #include "Materials/MaterialCompiledLayout.h"
 
 namespace Durin
 {
-	class FArchive;
-
 	// Addresses count float lanes after the uniform header. Scratch begins
 	// at the first lane after the padded output slots. No range straddles slots.
 	struct FPreshaderRange
@@ -73,24 +70,7 @@ namespace Durin
 		std::vector<uint8> OutputWidths;
 		uint16 ScratchSlots = 0;
 
-		// First fit in a deterministic, widest-first traversal. Keep padding at the end of each slot.
-		auto AllocateOutput(uint8 Width) -> std::optional<uint16>
-		{
-			if (!Width || Width > 4) return {};
-			const auto It = std::ranges::find_if(OutputWidths, [Width](uint8 Used) { return Used + Width <= 4; });
-			if (It == OutputWidths.end())
-			{
-				if (OutputWidths.size() >= MaxOutputs) return {};
-				OutputWidths.push_back(Width);
-				return static_cast<uint16>(4 * (OutputWidths.size() - 1));
-			}
-			const auto Offset = static_cast<uint16>(4 * (It - OutputWidths.begin()) + *It);
-			*It += Width;
-			return Offset;
-		}
-
 		auto operator==(const FMaterialPreshader&) const -> bool = default;
-		ENGINE_API auto Serialize(FArchive& Ar) -> void;
 		// Five uint16 counts followed by fixed-width canonical records.
 		static constexpr auto RecordBytes(size_t Inputs, size_t Literals, size_t Ops, size_t Outputs) -> size_t
 		{

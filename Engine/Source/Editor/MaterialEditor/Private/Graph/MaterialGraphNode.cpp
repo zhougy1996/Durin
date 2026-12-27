@@ -1,4 +1,5 @@
 #include "Graph/MaterialGraphCatalog.h"
+#include "Graph/MaterialGraphExpressionRegistry.h"
 #include "DObject/Package.h"
 #include "MaterialGraph.h"
 #include "MaterialGraphCommands.h"
@@ -9,7 +10,6 @@
 #include "Materials/MaterialExpressionVector.h"
 #include "Materials/Material.h"
 #include "Materials/MaterialAttributeDefinitionMap.h"
-#include "Materials/MaterialExpressionDescription.h"
 #include "Materials/MaterialExpressionFunctionCall.h"
 #include "Materials/MaterialExpressionFunctionIO.h"
 #include "Materials/MaterialExpressionInputs.h"

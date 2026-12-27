@@ -1,5 +1,4 @@
-#include "NativeCookFixture.h"
-#include "Shader/ShaderData.h"
+#include "MaterialCookedShaderTestSupport.h"
 #include "Materials/Material.h"
 #include "Materials/MaterialInstance.h"
 #include "NativeAssetRuntimeTestSupport.h"
@@ -11,13 +10,10 @@ TEST(FMaterialGamePreparationTests, CookedOnlyPreparationReportsFailureOnTheRequ
 {
 	using namespace Durin;
 	Testing::InitializeAssetSystemForTests();
-	Testing::FScopedAssetRuntimeForTests Runtime;
 	const auto Root = std::filesystem::absolute(Testing::CreateTestFixtureDirectory("MaterialGamePreparation")).lexically_normal();
-	ASSERT_TRUE(Testing::WriteCookFixtureManifest(Root));
-	ASSERT_TRUE(Runtime.RestartCooked(Root));
-	const auto Shaders = InitializeShaderData(FShaderDataConfiguration::Cooked(Root));
+	Testing::FCookedMaterialShaderScope ShaderScope;
+	const auto Shaders = ShaderScope.Start(Root);
 	ASSERT_TRUE(Shaders) << Shaders.error();
-	struct FShaderScope { ~FShaderScope() { ShutdownShaderData(); } } ShaderScope;
 
 	auto* Material = NewObject<DMaterial>();
 	ASSERT_FALSE(Material->GetMaterialResource());

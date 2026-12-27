@@ -1,3 +1,4 @@
+#if DURIN_WITH_EDITOR
 #include "Materials/MaterialExpressionCollectionParameter.h"
 #include "Materials/MaterialExpressionConstant.h"
 #include "Materials/MaterialExpressionCustomData.h"
@@ -165,3 +166,4 @@ namespace Durin
 	auto DMaterialExpressionVertexInterpolator::GetCreationDescription() const -> std::string_view { return "Evaluates the input per vertex and interpolates its value to pixel calculations."; }
 	auto DMaterialExpressionVertexInterpolator::GetMenuCategory() const -> std::string_view { return "Vertex"; }
 }
+#endif

@@ -72,7 +72,6 @@ namespace Durin
 		Emitter.Output(0, Emitter.Emit(MIR::FSwizzle{Type::Float3, 3, {0, 1, 2}}, {Value}));
 	}
 
-#if DURIN_WITH_EDITORONLY_DATA
 	auto DMaterialExpressionVector4Parameter::GetOutputs() const -> std::span<const FMaterialExpressionOutput>
 	{
 		using Type = EMaterialProgramValueType;
@@ -81,9 +80,7 @@ namespace Durin
 			{"B", Type::Float}, {"A", Type::Float}, {"RGBA", Type::Float4}};
 		return Outputs;
 	}
-#endif
 
-#if DURIN_WITH_EDITORONLY_DATA
 	auto DMaterialExpressionTextureParameter::GetOutput(int32 Index) const -> std::optional<FMaterialExpressionOutput>
 	{
 		if (Index != 0) return {};
@@ -108,7 +105,6 @@ namespace Durin
 		}
 		return FMaterialExpressionOutput{.Name = {}, .Type = Result};
 	}
-#endif
 
 	static auto EmitTextureParameter(MIR::FEmitter& Emitter, const DMaterialExpressionTextureParameter& Parameter) -> MIR::FExpressionValue
 	{
@@ -414,7 +410,6 @@ namespace Durin
 		Emitter.Output(0, Emitter.MakeAttributes(std::move(Values)));
 	}
 
-#if DURIN_WITH_EDITORONLY_DATA
 	namespace
 	{
 		// The graph canvas displays the default compile environment (High quality, SM5).
@@ -492,7 +487,6 @@ namespace Durin
 	{
 		return GetDerivedNumericOutput(*this, Index);
 	}
-#endif
 
 	auto DMaterialExpressionAppendVector::Build(MIR::FEmitter& Emitter) const -> void
 	{
@@ -515,13 +509,11 @@ namespace Durin
 		Emitter.Output(0, Emitter.Emit(MIR::FComposite{Type, Op}, std::span<const MIR::FValueRef>(Scalars)));
 	}
 
-#if DURIN_WITH_EDITORONLY_DATA
 	auto DMaterialExpressionComponentMask::GetOutput(int32 Index) const -> std::optional<FMaterialExpressionOutput>
 	{
 		const auto Count = std::ranges::count(GetChannels(), true);
 		return SingleMaterialOutput(Index, Count ? static_cast<EMaterialProgramValueType>(Count - 1) : EMaterialProgramValueType::Float);
 	}
-#endif
 
 	auto DMaterialExpressionComponentMask::Build(MIR::FEmitter& Emitter) const -> void
 	{
@@ -741,7 +733,6 @@ namespace Durin
 
 	namespace
 	{
-#if DURIN_WITH_EDITORONLY_DATA
 		auto DescribeTextureSampleOutput(FMaterialExpressionTextureSample Sample, int32 Index) -> std::optional<FMaterialExpressionOutput>
 		{
 			if (Sample.bParameter && Index == std::ssize(SampleOutputs))
@@ -754,9 +745,7 @@ namespace Durin
 			const auto& Output = SampleOutputs[Index];
 			return FMaterialExpressionOutput{Output.Name, Output.Type, static_cast<uint8>(Output.Id)};
 		}
-#endif
 	}
-#if DURIN_WITH_EDITORONLY_DATA
 	auto DMaterialExpressionTextureSample2D::GetOutput(int32 Index) const -> std::optional<FMaterialExpressionOutput>
 	{
 		return DescribeTextureSampleOutput(Sample, Index);
@@ -777,7 +766,6 @@ namespace Durin
 		return DescribeTextureSampleOutput(Sample, Index);
 	}
 
-#endif
 
 	auto DMaterialExpressionTextureSample2D::Build(MIR::FEmitter& Emitter) const -> void
 	{

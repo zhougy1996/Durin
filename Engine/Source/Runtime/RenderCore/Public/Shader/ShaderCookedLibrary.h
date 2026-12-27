@@ -6,7 +6,11 @@
 #include "Serialization/SharedByteBuffer.h"
 
 #include "RenderCoreAPI.h"
+#include "ShaderCore.h"
+#include "Shader/ShaderParameterMap.h"
+#if DURIN_WITH_EDITOR
 #include "Shader/ShaderCompilerCore.h"
+#endif
 
 namespace Durin
 {
@@ -93,7 +97,6 @@ namespace Durin
 		EShaderTargetPlatform TargetPlatform,
 		EShaderTargetProfile TargetProfile,
 		std::vector<FShaderRuntimeRequest>& OutRequests) -> FShaderOperationResult;
-	RENDERCORE_API auto ResetShaderRuntimeInventoryForTesting() -> void;
 	RENDERCORE_API auto BuildShaderRuntimeRequestIdentity(
 		const FShaderRuntimeRequest& Request,
 		FXxHash128& OutIdentity) -> FShaderOperationResult;
@@ -119,6 +122,7 @@ namespace Durin
 		FShaderRequestRegistration Registration;
 	};
 
+#if DURIN_WITH_EDITOR
 	// Supplies one complete value and opaque production provenance to encoding.
 	struct FShaderCookedLibraryRecord
 	{
@@ -128,12 +132,6 @@ namespace Durin
 		std::vector<const FShaderType*> Types;
 	};
 
-	struct FCookedShaderMapContent
-	{
-		std::vector<FShaderCode> Stages;
-		std::vector<FShaderBindingContent> Bindings;
-	};
-
 	using FMaterialShaderCodeTable = std::map<FXxHash128, FSharedByteBuffer>;
 
 	RENDERCORE_API auto EncodeShaderCookedLibrary(
@@ -141,6 +139,13 @@ namespace Durin
 		EShaderTargetProfile TargetProfile,
 		std::span<const FShaderCookedLibraryRecord> Records,
 		FByteBuffer& OutBytes, const FMaterialShaderCodeTable& MaterialCode = {}) -> FShaderOperationResult;
+#endif
+
+	struct FCookedShaderMapContent
+	{
+		std::vector<FShaderCode> Stages;
+		std::vector<FShaderBindingContent> Bindings;
+	};
 
 	// Pins the open file and immutable directory. Callers own the bytes returned by reads.
 	class FShaderCookedLibrary final

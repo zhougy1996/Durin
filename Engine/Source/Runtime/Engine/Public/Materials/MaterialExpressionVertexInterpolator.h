@@ -16,13 +16,13 @@ namespace Durin
 	public:
 		explicit DMaterialExpressionVertexInterpolator(const FObjectInitializer& Initializer) : Super(Initializer) {}
 
+		DPROPERTY()
+		FMaterialNumericInput Input;
+
+#if DURIN_WITH_EDITOR
 		ENGINE_API auto GetCreationName() const -> std::string_view override;
 		ENGINE_API auto GetCreationDescription() const -> std::string_view override;
 		ENGINE_API auto GetMenuCategory() const -> std::string_view override;
-
-		DPROPERTY()
-		FMaterialNumericInput Input;
-#if DURIN_WITH_EDITOR
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
 #endif
 	};

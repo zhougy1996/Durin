@@ -6,7 +6,6 @@
 #include "Renderers/BaseSceneRendering.h"
 #include "Renderers/ScreenPass.h"
 #include "Resources/RenderTargetLayouts.h"
-#include "Shader/ShaderCompilerCore.h"
 #include "RHIResources.h"
 
 #include "RDG/RDG.h"

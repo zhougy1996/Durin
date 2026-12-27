@@ -25,12 +25,11 @@
 #include "Materials/MaterialFunction.h"
 #include "Materials/Material.h"
 #include "DObject/Property.h"
-#if DURIN_WITH_EDITORONLY_DATA
 #include "DObject/Archive.h"
-#endif
 
 namespace Durin
 {
+#if DURIN_WITH_EDITOR
 	auto DMaterialExpressionNumeric::GetInputInfo(int32 Index) const -> FMaterialExpressionInputInfo
 	{
 		return GetNumericInputInfo(Index, {});
@@ -182,7 +181,6 @@ namespace Durin
 			Visit(Index, *FixedInputs[Index].Connection);
 	}
 
-#if DURIN_WITH_EDITORONLY_DATA
 	auto DMaterialExpression::GetInput(int32 Index) -> FMaterialExpressionInput*
 	{
 		return Index >= 0 && static_cast<size_t>(Index) < FixedInputs.size() ? FixedInputs[Index].Connection : nullptr;
@@ -210,6 +208,7 @@ namespace Durin
 		return Input && !GetNumericInputDefault(Index);
 	}
 #endif
+
 	auto FMaterialPropertyInputs::Find(EMaterialProperty Property) const -> const FMaterialNumericInput*
 	{
 		switch (Property)
@@ -282,12 +281,11 @@ namespace Durin
 	{
 		return CaptureBindings(Root);
 	}
-#if DURIN_WITH_EDITORONLY_DATA
+#if DURIN_WITH_EDITOR
 	auto CaptureMaterialOutputBindings(const DMaterial& Material) -> FMaterialOutputBindings
 	{
 		return CaptureBindings(Material);
 	}
-#endif
 
 	namespace
 	{
@@ -341,7 +339,6 @@ namespace Durin
 		return Left.GetClass() == Right.GetClass() && SameAuthoredFields(*Left.GetClass(), &Left, &Right);
 	}
 
-#if DURIN_WITH_EDITORONLY_DATA
 	auto CaptureMaterialExpressionProperties(const DMaterialExpression& Expression,
 		std::vector<FPropertyValueSnapshotPayload>& OutProperties) -> bool
 	{
@@ -396,6 +393,7 @@ namespace Durin
 	{
 		for (const auto& Definition : FMaterialAttributeDefinitionMap::GetDefinitions()) AttributeIDs.push_back(Definition.AttributeID);
 	}
+#if DURIN_WITH_EDITOR
 	auto DMaterialExpressionMakeMaterialAttributes::GetExpressionInputForProperty(EMaterialProperty Property) const -> const FMaterialExpressionInput*
 	{
 		switch (Property)
@@ -429,6 +427,7 @@ namespace Durin
 		for (auto& Attribute : Attributes)
 			Visit(static_cast<uint32>(Attribute.GetProperty()) + 1, Attribute.Input);
 	}
+#endif
 
 	auto DMaterialExpressionSetMaterialAttributes::Serialize(FArchive& Ar) -> void
 	{
@@ -475,7 +474,7 @@ namespace Durin
 		return FMaterialAttributeDefinitionMap::Find(Property) ? ReadMaterialNumericDefault(Outputs.Get(Property), Property) : std::vector<float>{};
 	}
 
-#if DURIN_WITH_EDITORONLY_DATA
+#if DURIN_WITH_EDITOR
 	auto DMaterialExpression::PreEditChangeProperty(FPropertyEditProposal& Proposal) -> std::expected<void, FObjectValidationError>
 	{
 		if (auto Result = Super::PreEditChangeProperty(Proposal); !Result) return Result;

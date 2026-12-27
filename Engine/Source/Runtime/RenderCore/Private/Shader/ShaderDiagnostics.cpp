@@ -1,3 +1,5 @@
+
+#if DURIN_WITH_EDITOR
 #include "Shader/ShaderDiagnostics.h"
 #include "Shader/ShaderCompilerCore.h"
 #include "ShaderCore.h"
@@ -59,3 +61,4 @@ namespace Durin
 	}
 
 }
+#endif

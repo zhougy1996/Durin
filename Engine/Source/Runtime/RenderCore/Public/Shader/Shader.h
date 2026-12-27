@@ -13,7 +13,9 @@
 #include "RHIShaderParameters.h"
 #include "RDG/RDGParameterTraits.h"
 
+#if DURIN_WITH_EDITOR
 #include "ShaderCompilerCore.h"
+#endif
 
 namespace Durin
 {
@@ -39,7 +41,17 @@ namespace Durin
 	using FShaderFactoryFunction = std::unique_ptr<FShader> (*)(FShaderCompiledShaderInitializerType&&);
 
 	using FShouldCompilePermutationFunction = bool (*)(const FShaderPermutationParameters& Parameters);
+#if DURIN_WITH_EDITOR
 	using FModifyCompilationEnvironmentFunction = void (*)(const FShaderPermutationParameters& Parameters, FShaderCompileOptions& CompileOptions);
+#endif
+
+	struct FShaderTypeCallbacks
+	{
+		FShouldCompilePermutationFunction ShouldCompilePermutation = nullptr;
+#if DURIN_WITH_EDITOR
+		FModifyCompilationEnvironmentFunction ModifyCompilationEnvironment = nullptr;
+#endif
+	};
 
 	enum class EShaderTypeCategory : uint8 { Ordinary, Global, Material, MeshMaterial };
 
@@ -54,8 +66,7 @@ namespace Durin
 			std::string_view InEntryPoint,
 			std::string_view InDebugName = {},
 			FShaderFactoryFunction InFactory = nullptr,
-			FShouldCompilePermutationFunction InShouldCompilePermutation = nullptr,
-			FModifyCompilationEnvironmentFunction InModifyCompilationEnvironment = nullptr,
+			FShaderTypeCallbacks InTypeCallbacks = {},
 			const FShaderParametersMetadata* InParametersMetadata = nullptr,
 			EShaderTypeCategory InCategory = EShaderTypeCategory::Ordinary,
 			FResolveShaderStaticUniform ResolveStaticUniform = nullptr
@@ -74,8 +85,10 @@ namespace Durin
 		auto GetEntryPoint() const -> std::string_view { return EntryPoint; }
 		auto GetDebugName() const -> std::string_view { return DebugName; }
 		RENDERCORE_API auto GetParameterLayout() const -> std::expected<const FRegisteredShaderParameters*, std::string>;
+#if DURIN_WITH_EDITOR
 		RENDERCORE_API auto BindParameters(const FShaderCompilerOutput& Output) const
 			-> std::expected<FShaderBindingContent, std::string>;
+#endif
 		RENDERCORE_API auto ResolveParameters(const FShaderBindingContent& Content) const
 			-> std::expected<FShaderParameterBindings, std::string>;
 		auto GetParametersMetadata() const -> const FShaderParametersMetadata* { return ParametersMetadata; }
@@ -113,10 +126,7 @@ namespace Durin
 		const FShaderParametersMetadata* ParametersMetadata = nullptr;
 		EShaderTypeCategory Category;
 		FShaderFactoryFunction Factory = nullptr;
-		FShouldCompilePermutationFunction ShouldCompilePermutationFn = nullptr;
-#if DURIN_WITH_EDITOR
-		FModifyCompilationEnvironmentFunction ModifyCompilationEnvironmentFn = nullptr;
-#endif
+		FShaderTypeCallbacks Callbacks;
 	};
 
 	struct FShaderCompiledShaderInitializerType
@@ -177,8 +187,7 @@ namespace Durin
 			InEntryPoint,
 			InDebugName,
 			&CreateDefaultShaderInstance<ShaderType>,
-			nullptr,
-			nullptr,
+			{},
 			InParametersMetadata
 		);
 	}
@@ -613,10 +622,13 @@ namespace Durin
 		auto GetResource() const -> FShaderMapResource* { return Resource.get(); }
 		auto GetResourceRef() const -> std::shared_ptr<const FShaderMapResource> { return Resource; }
 
+#if DURIN_WITH_EDITOR
 		RENDERCORE_API auto Initialize(
 			std::span<const FShaderType* const> ShaderTypes,
 			const FShaderCompilerResult& Output,
 			const FShaderTargetIdentity& Target) -> FShaderOperationResult;
+#endif
+
 		// Content can span unrelated passes. Only selected stages share a pipeline layout.
 		RENDERCORE_API auto InitializeContent(std::span<const FShaderMapEntry> Entries,
 			std::vector<FShaderCode> Stages, const FShaderTargetIdentity& Target) -> FShaderOperationResult;

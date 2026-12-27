@@ -1,21 +1,20 @@
 # Material Expression Building
 
 Summary: Material expressions register outputs through an emitter; graph builders own traversal, invocation caches, validation, and detached result publication.
-Modules: Engine
+Modules: Engine, MaterialEditor, Water
 
 Last reviewed: 2026-12-28
 
 ## Header ownership
 
 Engine owns both reflected expression types and material compilation.
-Game retains class registration, input descriptions and the custom-output
+Game retains class registration, serialization and the static custom-output
 descriptors needed for cooked shader selection. The same boundary applies
 to Water plugin nodes. `DURIN_WITH_EDITORONLY_DATA` controls authored graph
-storage. `DURIN_WITH_EDITOR` controls the Build virtual interface and all
-overrides, graph capture, MIR definitions and algorithms, Preshader lowering,
-source generation and translation. Keep the guard on both declarations and
-implementations when adding an expression. Put shared pin descriptions and
-registration outside the compiler implementation.
+storage. `DURIN_WITH_EDITOR` controls creation metadata, input and output
+queries, the fixed input cache, graph editing, Build, graph capture, MIR,
+Preshader lowering and source generation. Guard base declarations, overrides
+and definitions together. Headless tools query expressions directly.
 
 Game preparation reads cooked ShaderMaps directly. Editor may select the
 same path through asset payload policy. The runtime executes admitted
@@ -228,8 +227,9 @@ snapshot inputs. Equivalent stage requests can reuse ShaderBuild products.
 
 ## Class-associated authoring descriptions
 
-`MaterialExpressionDescription.h` exposes immutable Engine class adapters through
-`GetMaterialExpressionDescriptions()` and `FindMaterialExpressionDescription()`.
+MaterialEditor owns discovery and lookup in its private
+`Graph/MaterialGraphExpressionRegistry.h`. Engine supplies expression
+semantics without depending on the catalog or initializing UI.
 Concrete reflected classes opt into discovery with a creation name on the class
 default object. The description caches menu text, visibility and texture sampling
 metadata for enumeration and class lookup. It is initialized once after reflection

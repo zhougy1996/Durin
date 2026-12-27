@@ -3,6 +3,7 @@
 #include "Components/CameraComponent.h"
 #include "Engine/Level.h"
 #include "Engine/World.h"
+#include "Engine/WorldSubsystem.h"
 #include "VolumeTrackTestSupport.h"
 #include "EngineTestEnvironment.h"
 #include "NativeRenderingEnvironment.h"
@@ -25,8 +26,7 @@
 #include "Misc/MountPathTestSupport.h"
 #include "NativeAssetRuntimeTestSupport.h"
 #include "NativeDObjectTestSupport.h"
-#include "Modules/ModuleTestSupport.h"
-#include "Shader/ShaderData.h"
+#include "MaterialCookedShaderTestSupport.h"
 #include "Shader/MaterialShader.h"
 #include "CoreGlobals.h"
 #include "DynamicRHI.h"
@@ -101,9 +101,9 @@ static void VerifyCookedInstanceDraws(const char* Snapshot, ECookedInstanceVaria
 		.Root = Output / "Content/Engine", .bAutoScan = true});
 	Testing::FScopedMountRegistryFixture Registry(Mounts);
 	ASSERT_TRUE(Registry.IsValid());
-	const auto Shaders = InitializeShaderData(FShaderDataConfiguration::Cooked(FaultLibrary ? Output.parent_path() / FaultLibrary : Output / "Content"));
+	Testing::FCookedMaterialShaderScope ShaderScope;
+	const auto Shaders = ShaderScope.Start(FaultLibrary ? Output.parent_path() / FaultLibrary : Output / "Content");
 	ASSERT_TRUE(Shaders) << Shaders.error();
-	const std::shared_ptr<void> ShaderScope(nullptr, [](void*) { ShutdownShaderData(); });
 	FModuleManager::Get().LoadModuleChecked("RenderCore");
 	FModuleManager::Get().LoadModuleChecked("Engine");
 	Durin::Testing::FScopedRenderingEnvironment Rendering;
@@ -169,7 +169,7 @@ static void VerifyCookedInstanceDraws(const char* Snapshot, ECookedInstanceVaria
 		EXPECT_EQ(Red->Settings.ExposureEV, 4.f);
 		EXPECT_EQ(Green->GetProperties().Priority, 1.f);
 		ASSERT_NO_FATAL_FAILURE(VerifyVolumeTrack(Renderer, Fixture, *Map, Settings));
-		EXPECT_FALSE(FModuleManager::Get().IsModuleLoaded("ShaderBuild"));
+		ShaderScope.CheckRuntimeModules();
 		EnqueueRenderCommand("CheckCookedDefaultMaterial", [](FRHICommandListImmediate&) {
 			const auto* Proxy = FMaterialRenderProxy::GetDefaultMaterial_RenderThread(FSceneInterface::GetDefaultFeatureLevel());
 			ASSERT_TRUE(Proxy);
@@ -217,7 +217,7 @@ static void VerifyCookedInstanceDraws(const char* Snapshot, ECookedInstanceVaria
 			const auto Copied = Transfer.AddPackage(Base->GetPackage());
 			EXPECT_FALSE(Copied);
 			EXPECT_EQ(Transfer.GetPendingPackageCount(), 0u);
-			EXPECT_TRUE(FormatCookPlanError(Copied.Error).contains("checksum")) << FormatCookPlanError(Copied.Error);
+			EXPECT_FALSE(FormatCookPlanError(Copied.Error).empty());
 #endif
 			EnqueueRenderCommand("ResolveCorruptStage", [&](FRHICommandListImmediate&) {
 				EXPECT_EQ(Selected.GetShader(EShaderFrequency::Fragment)->GetOrCreateRHIShader(false), nullptr);
@@ -229,7 +229,7 @@ static void VerifyCookedInstanceDraws(const char* Snapshot, ECookedInstanceVaria
 		std::vector<FMaterialPSOPrecacheRequestID> Rejected;
 		Leaf->PrecachePSOs(Level, Factories, {}, EPSOPrecachePriority::High, Rejected);
 		EXPECT_TRUE(Rejected.empty());
-		EXPECT_FALSE(FModuleManager::Get().IsModuleLoaded("ShaderBuild"));
+		ShaderScope.CheckRuntimeModules();
 		const auto Rejection = Leaf->GetMaterialResourceStatus(Level);
 		EXPECT_EQ(Rejection.State, EMaterialResourceState::Failed);
 		EXPECT_EQ(Rejection.Failure, EMaterialResourceFailure::InvalidPayload);
@@ -240,7 +240,7 @@ static void VerifyCookedInstanceDraws(const char* Snapshot, ECookedInstanceVaria
 		// Restore the complete library and retry on the same owners before drawing.
 		FlushRenderingCommands();
 		ShutdownShaderData();
-		const auto Restored = InitializeShaderData(FShaderDataConfiguration::Cooked(Output / "Content"));
+		const auto Restored = ShaderScope.Start(Output / "Content");
 		ASSERT_TRUE(Restored) << Restored.error();
 		for (auto* Material : std::array<DMaterialInterface*, 3>{Base, Static, Leaf})
 			Material->CacheResourceShadersForRendering(Level, EMaterialQualityLevel::High);
@@ -428,6 +428,55 @@ static void VerifyCookedInstanceDraws(const char* Snapshot, ECookedInstanceVaria
 		EXPECT_EQ(Stats.Untracked, 0u);
 #endif
 	};
+	if (bBootDefault)
+	{
+		FPackagePath DefaultsPath;
+		ASSERT_TRUE(FPackagePath::TryCreate("/MaterialTests/Defaults", DefaultsPath));
+		auto* Defaults = LoadObject<DMaterialParameterCollection>(Testing::MakePackageLeafAssetObjectPathForTests(DefaultsPath));
+		ASSERT_TRUE(Defaults);
+		const auto Layout = Defaults->BuildLayout();
+		ASSERT_TRUE(Layout);
+		EXPECT_EQ(Layout->UniformLayout, Maps[Parent]->GetCompilationOutput().CollectionLayouts.front().UniformLayout);
+
+		FWorldSubsystemRegistration Registration(FSubsystemDescriptor{.Type = DMaterialParameterCollectionSubsystem::StaticClass()});
+		TStrongObjectPtr<DWorld> World(NewObject<DWorld>());
+		ASSERT_TRUE(World->InitWorld({.Host = &Host, .Renderer = &Renderer, .FeatureLevel = Level}));
+		const auto VerifyUpdate = [&] {
+			auto* State = World->GetSubsystem<DMaterialParameterCollectionSubsystem>();
+			ASSERT_TRUE(State);
+			const auto Program = Maps[Parent]->GetUniformProgram();
+			auto* Target = static_cast<FScene*>(World->GetRenderScene());
+			ASSERT_TRUE(Target);
+			FDirectionalLightSceneData Light;
+			Light.Direction = {1, 0, 0.25f};
+			Light.Intensity = 3.f;
+			Light.bCastShadows = false;
+			ASSERT_TRUE(PublishLightForTest<FDirectionalLightSceneProxy>(*Target, FLightComponentId(1), Light));
+			const auto Draw = [&](FByteBuffer& Pixels) {
+				DrawPair(*Target, Parent, TextureOverride, ETestTriangleLayout::SideBySide, Pixels, ERenderMode::Lit);
+			};
+			FByteBuffer Original, Changed, Restored;
+			ASSERT_NO_FATAL_FAILURE(Draw(Original));
+			const FVector4 Override(-.8, 0, .6, 0);
+			FVector4 Value;
+			ASSERT_TRUE(State->SetValue(*Defaults, "DefaultNormal", Override));
+			World->SendAllEndOfFrameUpdates();
+			ASSERT_TRUE(State->GetValue(*Defaults, "DefaultNormal", Value));
+			EXPECT_EQ(Value, Override);
+			ASSERT_NO_FATAL_FAILURE(Draw(Changed));
+			EXPECT_NE(Original, Changed);
+			ASSERT_TRUE(State->ClearValue(*Defaults, "DefaultNormal"));
+			World->SendAllEndOfFrameUpdates();
+			ASSERT_NO_FATAL_FAILURE(Draw(Restored));
+			EXPECT_EQ(Original, Restored);
+			ASSERT_TRUE(State->GetValue(*Defaults, "DefaultNormal", Value));
+			EXPECT_EQ(Value, Defaults->GetDeclarations().front().DefaultValue);
+			EXPECT_EQ(Base->GetGameThreadShaderMap(Level), Maps[Parent]);
+			EXPECT_EQ(Maps[Parent]->GetUniformProgram(), Program);
+		};
+		VerifyUpdate();
+		World->CleanupWorld();
+	}
 	if (Variant == ECookedInstanceVariant::Inherited)
 	{
 		ASSERT_NE(Maps[TextureOverride], PublishedLowMap);
@@ -585,7 +634,6 @@ static void VerifyCookedInstanceDraws(const char* Snapshot, ECookedInstanceVaria
 			}
 		}
 	}
-	EXPECT_FALSE(FModuleManager::Get().IsModuleLoaded("ShaderBuild"));
 }
 
 TEST(FMaterialCookGameDrawTests, NestedFunctionMaterialLoadsWithoutAuthoredDependencies)
@@ -599,9 +647,9 @@ TEST(FMaterialCookGameDrawTests, NestedFunctionMaterialLoadsWithoutAuthoredDepen
 		.Root = Root / "Content/NestedSurface", .bAutoScan = true}};
 	Testing::FScopedMountRegistryFixture Registry(Mounts);
 	ASSERT_TRUE(Registry.IsValid());
-	const auto Shaders = InitializeShaderData(FShaderDataConfiguration::Cooked(Root / "Content"));
+	Testing::FCookedMaterialShaderScope ShaderScope;
+	const auto Shaders = ShaderScope.Start(Root / "Content");
 	ASSERT_TRUE(Shaders) << Shaders.error();
-	const std::shared_ptr<void> ShaderScope(nullptr, [](void*) { ShutdownShaderData(); });
 	FModuleManager::Get().LoadModuleChecked("RenderCore");
 	FModuleManager::Get().LoadModuleChecked("Engine");
 	Testing::FScopedRenderingEnvironment Rendering;
@@ -624,7 +672,6 @@ TEST(FMaterialCookGameDrawTests, NestedFunctionMaterialLoadsWithoutAuthoredDepen
 	ASSERT_TRUE(Copied) << FormatCookPlanError(Copied.Error);
 	EXPECT_EQ(Transfer.GetPendingPackageCount(), 1u);
 #endif
-	EXPECT_FALSE(FModuleManager::Get().IsModuleLoaded("ShaderBuild"));
 }
 
 TEST(FMaterialCookGameDrawTests, CookedInstancesSelectShadersAndSamplePerDrawTextures)

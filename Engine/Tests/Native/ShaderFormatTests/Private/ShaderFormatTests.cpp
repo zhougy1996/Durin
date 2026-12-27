@@ -36,6 +36,7 @@ namespace Durin
 		Shader.PlatformData = *Metadata;
 		auto Binary = ShaderFormat::FinalizeShaderCode(Shader);
 		ASSERT_TRUE(Binary);
+#if DURIN_WITH_EDITOR
 		FShaderStageBuilder Msl = Shader;
 		Msl.Target = MetalShaderTarget;
 		Msl.CodeFormat = EShaderCodeFormat::MslSource;
@@ -49,6 +50,7 @@ namespace Durin
 		EXPECT_NE(Published.value().GetShaderIdentity(), Library.value().GetShaderIdentity());
 		EXPECT_EQ(Binary.value().GetShaderIdentity(), Library.value().GetShaderIdentity());
 		EXPECT_EQ(Library.value()->Descriptors, Published.value()->Descriptors);
+#endif
 		Shader.CodeFormat = EShaderCodeFormat::MslSource;
 		EXPECT_FALSE(ShaderFormat::FinalizeShaderCode(Shader));
 		Shader.CodeFormat = EShaderCodeFormat::MetalLibrary;

@@ -78,7 +78,7 @@ namespace Durin
 						if (!Layout) return std::unexpected(FObjectReplacementError{.Code = EObjectReplacementError::Unsupported});
 						CollectionWrites.push_back({TStrongObjectPtr<DMaterialParameterCollectionSubsystem>(Subsystem), Id, State.Collection.Get(),
 							{.Collection = Replacement, .Layout = std::move(*Layout),
-								.Pending = DMaterialParameterCollectionSubsystem::EPendingUpdate::Asset},
+								.bPendingPublication = true},
 							Subsystem->States.size()});
 					}
 			}

@@ -9,6 +9,7 @@
 #include "Materials/MaterialExpressionInputs.h"
 #include "Materials/MaterialExpressionConstant.h"
 #include "Materials/MaterialShaderMap.h"
+#include "TypedMaterialGraphTestFixture.h"
 #include "MaterialFunctionTestSupport.h"
 
 TEST(FMaterialFunctionEditingTests, DuplicateUsesGraphOffsetsAndRejectsOutOfRangePositions)

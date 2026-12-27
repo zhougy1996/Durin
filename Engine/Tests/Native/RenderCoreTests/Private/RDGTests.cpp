@@ -612,7 +612,7 @@ namespace Durin
 			} Device;
 			TGuardValue<FDynamicRHI*> Override{GDynamicRHI, &Device};
 			FShaderType Type{"TextureArray", "/Unit/Array", EShaderFrequency::Fragment, "main", {},
-				&CreateDefaultShaderInstance<FTextureArrayShader>, nullptr, nullptr,
+				&CreateDefaultShaderInstance<FTextureArrayShader>, {},
 				GetShaderParametersMetadataOrNull<FTextureArrayShader>()};
 			FShaderMapBase Map;
 			TShaderRef<FTextureArrayShader> Shader;
@@ -2930,7 +2930,7 @@ namespace Durin
 	TEST_F(FRDGTests, ShaderBindingRejectsMismatchedReflectionArrayExtent)
 	{
 		FShaderType Type("TextureArrayMismatch", "/Unit/Array", EShaderFrequency::Fragment, "main", {},
-			nullptr, nullptr, nullptr, GetShaderParametersMetadataOrNull<FTextureArrayShader>());
+			nullptr, {}, GetShaderParametersMetadataOrNull<FTextureArrayShader>());
 		FShaderMapBase Map;
 		const std::array Entries{&Type};
 		FTestShaderParameters Fixture;
@@ -2966,7 +2966,7 @@ namespace Durin
 		Parameters->InputBuffer = Builder.CreateSRV(Buffer);
 
 		FShaderType Shader("Prune", "/Unit/Prune", EShaderFrequency::Fragment, "main", {},
-			&CreateDefaultShaderInstance<FPruningShader>, nullptr, nullptr, GetShaderParametersMetadataOrNull<FPruningShader>());
+			&CreateDefaultShaderInstance<FPruningShader>, {}, GetShaderParametersMetadataOrNull<FPruningShader>());
 		FShaderMapBase Map;
 		const std::array Entries{&Shader};
 		FTestShaderParameters Fixture;
@@ -3021,7 +3021,7 @@ namespace Durin
 		Parameters->OutputBuffer = Builder.CreateUAV(Unused);
 		const auto* Metadata = GetShaderParametersMetadataOrNull<FComputeBufferShader>();
 		FShaderType Shader("PruneCompute", "/Unit/Prune", EShaderFrequency::Compute, "main", {},
-			&CreateDefaultShaderInstance<FComputeBufferShader>, nullptr, nullptr, Metadata);
+			&CreateDefaultShaderInstance<FComputeBufferShader>, {}, Metadata);
 		FShaderMapBase Map;
 		const std::array Entries{&Shader};
 		FTestShaderParameters Fixture;

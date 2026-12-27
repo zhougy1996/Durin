@@ -54,8 +54,7 @@ namespace Durin
 		std::string_view InEntryPoint,
 		std::string_view InDebugName,
 		FShaderFactoryFunction InFactory,
-		FShouldCompilePermutationFunction InShouldCompilePermutation,
-		FModifyCompilationEnvironmentFunction InModifyCompilationEnvironment,
+		FShaderTypeCallbacks InTypeCallbacks,
 		const FShaderParametersMetadata* InParametersMetadata, EShaderTypeCategory InCategory,
 		FResolveShaderStaticUniform ResolveStaticUniform
 	)
@@ -68,10 +67,7 @@ namespace Durin
 		, ParametersMetadata(InParametersMetadata)
 		, Category(InCategory)
 		, Factory(InFactory ? InFactory : &CreateDefaultShaderInstance<FShader>)
-		, ShouldCompilePermutationFn(InShouldCompilePermutation)
-#if DURIN_WITH_EDITOR
-		, ModifyCompilationEnvironmentFn(InModifyCompilationEnvironment)
-#endif
+		, Callbacks(InTypeCallbacks)
 	{
 		if (ParametersMetadata)
 		{
@@ -88,6 +84,7 @@ namespace Durin
 		return ParameterLayout.get();
 	}
 
+#if DURIN_WITH_EDITOR
 	auto FShaderType::BindParameters(const FShaderCompilerOutput& Output) const
 		-> std::expected<FShaderBindingContent, std::string>
 	{
@@ -111,6 +108,7 @@ namespace Durin
 		return Content;
 	}
 
+#endif
 	auto FShaderType::ResolveParameters(const FShaderBindingContent& Content) const
 		-> std::expected<FShaderParameterBindings, std::string>
 	{
@@ -151,7 +149,7 @@ namespace Durin
 
 	auto FShaderType::ShouldCompilePermutation(const FShaderPermutationParameters& Parameters) const -> bool
 	{
-		return ShouldCompilePermutationFn ? ShouldCompilePermutationFn(Parameters) : true;
+		return Callbacks.ShouldCompilePermutation ? Callbacks.ShouldCompilePermutation(Parameters) : true;
 	}
 
 #if DURIN_WITH_EDITOR
@@ -175,9 +173,9 @@ namespace Durin
 
 	auto FShaderType::ModifyCompilationEnvironment(const FShaderPermutationParameters& Parameters, FShaderCompileOptions& CompileOptions) const -> void
 	{
-		if (ModifyCompilationEnvironmentFn)
+		if (Callbacks.ModifyCompilationEnvironment)
 		{
-			ModifyCompilationEnvironmentFn(Parameters, CompileOptions);
+			Callbacks.ModifyCompilationEnvironment(Parameters, CompileOptions);
 		}
 		ApplyParameterCompilationEnvironment(CompileOptions);
 	}

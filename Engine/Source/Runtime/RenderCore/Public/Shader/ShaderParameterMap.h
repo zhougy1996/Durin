@@ -29,7 +29,9 @@ namespace Durin
 		}
 		RENDERCORE_API auto FindParameterAllocation(std::string_view Name) const -> const FParameterAllocation*;
 	private:
+#if DURIN_WITH_EDITOR
 		friend class FShaderCompilerOutput;
+#endif
 		struct FEntry
 		{
 			FParameterAllocation Allocation;

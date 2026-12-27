@@ -85,7 +85,9 @@ namespace Durin
 		if (Params.Deadline && std::chrono::steady_clock::now() >= *Params.Deadline) return;
 		const auto Scope = GPendingShaderReloadScope.exchange(
 			EMaterialShaderReloadScope::None, std::memory_order_acq_rel);
-		if (Scope == EMaterialShaderReloadScope::Changed)
+		if (Scope != EMaterialShaderReloadScope::None && GetAssetRuntimeConfiguration().RequiresCookedPayload())
+			MaterialReload::TakeAffected();
+		else if (Scope == EMaterialShaderReloadScope::Changed)
 		{
 			FMaterialUpdateContext Updates;
 			FObjectCacheContext Cache(Updates);
@@ -103,7 +105,7 @@ namespace Durin
 			for (auto* Material : GDObjectArray.GetObjectsOfClass<DMaterialInterface>(EObjectQueryScope::LiveOnly))
 			{
 				if (!IsValid(Material)) continue;
-				if (Material->ResolveShaderResourceOwner() == Material && !GetAssetRuntimeConfiguration().RequiresCookedPayload())
+				if (Material->ResolveShaderResourceOwner() == Material)
 				{
 					Material->GetDefaultCompilationResource(true);
 					for (const auto& Key : Material->GetActiveRenderConfigurations())

@@ -6,7 +6,9 @@
 #include "DObject/ObjectPtr.h"
 #include "EngineAPI.h"
 #include "Materials/MaterialExpressionIO.h"
+#if DURIN_WITH_EDITOR
 #include "Materials/MaterialExpressionPins.h"
+#endif
 
 #include "MaterialExpression.gen.h"
 
@@ -15,7 +17,7 @@ namespace Durin
 	struct FMaterialParameterMetadata;
 	enum class EMaterialTextureReadMode : uint8;
 
-#if DURIN_WITH_EDITORONLY_DATA
+#if DURIN_WITH_EDITOR
 	enum class EMaterialExpressionSetParameterValueFlags : uint32
 	{
 		None = 0,
@@ -24,9 +26,7 @@ namespace Durin
 		AssignGroupAndSortPriority = 1 << 2,
 	};
 	ENUM_CLASS_FLAGS(EMaterialExpressionSetParameterValueFlags);
-#endif
 
-#if DURIN_WITH_EDITOR
 	namespace MIR
 	{
 		class FEmitter;
@@ -53,6 +53,7 @@ namespace Durin
 		auto operator==(const FMaterialExpressionLayout&) const -> bool = default;
 	};
 
+#if DURIN_WITH_EDITOR
 	struct FMaterialFunctionPort;
 
 	struct FMaterialExpressionOutput
@@ -87,6 +88,7 @@ namespace Durin
 		ENGINE_API auto AcceptsType(EMaterialProgramValueType Source) const -> bool;
 		ENGINE_API auto GetAcceptedValueTypes() const -> std::vector<EMaterialProgramValueType>;
 	};
+#endif
 
 	// Package-internal expression identity. Family-specific state lives in derived types.
 	DCLASS(Abstract, NoClassDefaultObject)
@@ -95,11 +97,20 @@ namespace Durin
 		GENERATED_BODY()
 	public:
 		explicit DMaterialExpression(const FObjectInitializer& Initializer) : Super(Initializer) {}
-		ENGINE_API auto PostInitProperties() -> void override;
+
 #if DURIN_WITH_EDITORONLY_DATA
+		// Authored presentation. An unset layout uses the graph's default position.
+		DPROPERTY(EditorOnly)
+		FMaterialExpressionLayout EditorLayout;
+#endif
+
+		DPROPERTY()
+		FGuid Id;
+
+#if DURIN_WITH_EDITOR
+		ENGINE_API auto PostInitProperties() -> void override;
 		ENGINE_API auto PreEditChangeProperty(FPropertyEditProposal& Proposal) -> std::expected<void, FObjectValidationError> override;
 		ENGINE_API auto PostEditChangeProperty(const FPropertyChangedEvent& Event) -> void override;
-#endif
 		virtual auto GetTextureSampleInfo() const -> std::optional<FMaterialExpressionTextureSample> { return {}; }
 		// A creation name opts the concrete class into reflection-based discovery.
 		virtual auto GetCreationName() const -> std::string_view { return {}; }
@@ -128,11 +139,6 @@ namespace Durin
 		// Enumerates authored storage slots, including disconnected fields and retained bindings.
 		// The callback must not change which slots exist during enumeration.
 		ENGINE_API virtual auto VisitStoredInputs(const FStoredInputVisitor& Visit) -> void;
-#if DURIN_WITH_EDITORONLY_DATA
-		// Authored presentation. An unset layout uses the graph's default position.
-		DPROPERTY(EditorOnly)
-		FMaterialExpressionLayout EditorLayout;
-
 		// Query indices describe the current instance. Persisted links may use other selectors.
 		ENGINE_API virtual auto GetInput(int32 Index) -> FMaterialExpressionInput*;
 		auto GetInput(int32 Index) const -> const FMaterialExpressionInput*
@@ -162,19 +168,13 @@ namespace Durin
 		virtual auto SetEditableName(std::string NewName) -> void {}
 		ENGINE_API auto PostTransacted(const FTransactionObjectEvent& Event) -> void override;
 		auto PostEditUndo() -> void override {}
-#endif
 		virtual auto GetAuthoredInputCount() const -> uint32 { return static_cast<uint32>(FixedInputs.size()); }
-
-		DPROPERTY()
-		FGuid Id;
 
 		// Native plugin function body, resolved on the game thread during capture.
 		virtual auto GetShaderFunctionSource() const -> std::string_view { return {}; }
 
 		// Emits this node once per graph invocation and registers all of its outputs.
-#if DURIN_WITH_EDITOR
 		ENGINE_API virtual auto Build(MIR::FEmitter& Emitter) const -> void = 0;
-#endif
 
 	private:
 		// Addresses of reflected fixed fields remain valid for the lifetime of this object.
@@ -184,8 +184,10 @@ namespace Durin
 			FMaterialNumericInput* Numeric;
 		};
 		std::vector<FFixedInput> FixedInputs;
+#endif
 	};
 
+#if DURIN_WITH_EDITOR
 	// Compare semantic fields across independently owned graphs using node identities.
 	ENGINE_API auto HaveSameMaterialExpressionFields(DMaterialExpression& Left, DMaterialExpression& Right) -> bool;
 
@@ -194,7 +196,7 @@ namespace Durin
 		const auto It = std::ranges::find_if(Nodes, [&](const auto& Node) { return Node && Node->Id == Id; });
 		return It != Nodes.end() ? It->Get() : nullptr;
 	}
-
+#endif
 	// The asset owns every expression referenced by this collection.
 	DSTRUCT()
 	struct FMaterialExpressionCollection

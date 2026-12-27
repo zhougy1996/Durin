@@ -84,6 +84,7 @@ namespace Durin
 		Reset();
 	}
 
+#if DURIN_WITH_EDITOR
 	auto FShaderMapBase::Initialize(
 		std::span<const FShaderType* const> ShaderTypes,
 		const FShaderCompilerResult& Output,
@@ -94,9 +95,9 @@ namespace Durin
 			Reset();
 			return std::unexpected("Shader type and stage counts differ.");
 		}
+		Reset();
 		std::vector<FShaderMapEntry> Entries;
 		Entries.reserve(ShaderTypes.size());
-		Reset();
 		std::vector<FShaderCode> Stages;
 		Stages.reserve(ShaderTypes.size());
 		std::vector<FShaderBindingContent> Bindings;
@@ -114,6 +115,7 @@ namespace Durin
 		Resource = std::make_shared<FShaderMapResource_InlineCode>(std::move(Stages));
 		return CreateShaders(Entries, Bindings);
 	}
+#endif
 
 	auto FShaderMapBase::InitializeContent(std::span<const FShaderMapEntry> Entries,
 		std::vector<FShaderCode> Stages, const FShaderTargetIdentity& Target) -> FShaderOperationResult

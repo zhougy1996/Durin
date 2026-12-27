@@ -51,10 +51,8 @@ namespace Durin::MIR
 			std::unordered_map<const DMaterialExpression*, FExpressionState> Expressions;
 			decltype(Expressions)::value_type* Current = nullptr;
 		};
-#if DURIN_WITH_EDITORONLY_DATA
 		auto RegisterFunction(const DMaterialFunction* Function) -> void;
 		auto ResolveFunctionOutput(FSubgraphContext& Child, int32 Index) -> FExpressionValue;
-#endif
 		FBuildEnvironment Environment;
 		FBuildResult Result;
 		FEmitter Emitter{*this};

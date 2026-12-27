@@ -62,7 +62,9 @@ shader name for a resource must agree on its static slot and resource index,
 including whether it is static. Invalid declarations fail before cache lookup.
 Only the owning shader map calls `FShaderType::CreateShaderInstance`.
 For registered ordinary and global parameters, `BindParameters` joins the
-stage map to registered fields and produces `FShaderBindingContent`. A member
+map derived from stage reflection to registered fields and produces
+`FShaderBindingContent`. This path is shared by inline and library-backed
+stages and requires no compiler result. A member
 index is the zero-based rank of its qualified path in the canonical schema.
 It is meaningful only within that schema identity and logical shader owner.
 An unnamed base include contributes its fields at the current path. Named

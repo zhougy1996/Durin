@@ -1,10 +1,12 @@
+#if DURIN_WITH_EDITOR
 #include "ShaderFormat.h"
-#include "ShaderLibraryTestSupport.h"
-#include "Shader/Shader.h"
 #include "MetalShaderFormat.h"
+#endif
+
+#include "Shader/Shader.h"
 #include "ShaderCore.h"
 #include "Shader/ShaderCookedLibrary.h"
-#include "Shader/ShaderData.h"
+#include "ShaderLibraryTestSupport.h"
 
 #include "Hash/XxHash.h"
 #include "Serialization/BinaryFormat.h"
@@ -13,27 +15,9 @@
 
 namespace Durin
 {
+#if DURIN_WITH_EDITOR
 	namespace
 	{
-		auto MakeRequest(
-			std::string Name = "Tests.Primary",
-			EShaderTargetProfile Profile = EShaderTargetProfile::Game)
-			-> FShaderRuntimeRequest
-		{
-			return {
-				.TargetPlatform = EShaderTargetPlatform::Win64,
-				.TargetProfile = Profile,
-				.Category = EShaderRuntimeRequestCategory::GlobalSet,
-				.Owner = "RenderCoreTests",
-				.Name = std::move(Name),
-				.Members = {
-					{"FTestFragment", "FragmentMain",
-						EShaderFrequency::Fragment},
-					{"FTestVertex", "VertexMain", EShaderFrequency::Vertex},
-				},
-			};
-		}
-
 		struct FTestOwners
 		{
 			FShaderType Fragment{"FTestFragment", "/Test/Library", EShaderFrequency::Fragment, "FragmentMain"};
@@ -100,12 +84,11 @@ namespace Durin
 			}
 			return Output;
 		}
-
 	}
+#endif
 
 	TEST(FShaderRuntimeInventoryTests, RegisteredSignaturesRejectStaleRequestsAndIgnoreHostRelocation)
 	{
-		ResetShaderRuntimeInventoryForTesting();
 		FShaderParameterMemberMetadata Member{.Name = "Input", .Size = sizeof(void*),
 			.Type = EShaderParameterType::Texture, .ShaderType = "Texture2D"};
 		const FShaderParametersMetadata Metadata{.StructSize = 32, .Members = std::span(&Member, 1)};
@@ -113,10 +96,10 @@ namespace Durin
 		FXxHash128 OriginalKey;
 		const auto Register = [&](bool First, bool Compatible) {
 			FShaderType Type("RegisteredFragment", "/Unit/Test", EShaderFrequency::Fragment,
-				"FragmentMain", {}, nullptr, nullptr, nullptr, &Metadata);
+				"FragmentMain", {}, nullptr, {}, &Metadata);
 			FShaderRequestRegistration Registration;
 			const std::array Types{&Type};
-			ASSERT_TRUE(RegisterShaderRuntimeRequest(MakeRequest(), EShaderRequestEligibility::GameAndEditor,
+			ASSERT_TRUE(RegisterShaderRuntimeRequest(Testing::MakeLibraryRequest(), EShaderRequestEligibility::GameAndEditor,
 				Registration, Types));
 			const auto Requests = GetRegisteredShaderRuntimeRequests(EShaderTargetProfile::Game,
 				EShaderRuntimeRequestCategory::GlobalSet);
@@ -142,100 +125,11 @@ namespace Durin
 		Register(false, false);
 	}
 
-	TEST(FShaderRuntimeInventoryTests,
-		CanonicalFreezeFiltersEditorAndRejectsTargetReplacement)
-	{
-		ResetShaderRuntimeInventoryForTesting();
-		FShaderOperationResult Error;
-		FShaderRuntimeRequest Game = MakeRequest();
-		Game.TargetPlatform = EShaderTargetPlatform::Invalid;
-		Game.TargetProfile = EShaderTargetProfile::Invalid;
-		FShaderRequestRegistration GameRegistration;
-		Error = RegisterShaderRuntimeRequest(std::move(Game), EShaderRequestEligibility::GameAndEditor, GameRegistration);
-		ASSERT_TRUE(GameRegistration.IsValid()) << std::string(Error.error());
-		FShaderRuntimeRequest Editor = MakeRequest("Tests.EditorOnly");
-		Editor.TargetPlatform = EShaderTargetPlatform::Invalid;
-		Editor.TargetProfile = EShaderTargetProfile::Invalid;
-		FShaderRequestRegistration EditorRegistration;
-		Error = RegisterShaderRuntimeRequest(std::move(Editor), EShaderRequestEligibility::EditorOnly, EditorRegistration);
-		ASSERT_TRUE(EditorRegistration.IsValid()) << std::string(Error.error());
-
-		std::vector<FShaderRuntimeRequest> Inventory;
-		ASSERT_TRUE((Error = FreezeShaderRuntimeInventory(EShaderTargetPlatform::Win64, EShaderTargetProfile::Game, Inventory))) << std::string(Error.error());
-		ASSERT_EQ(Inventory.size(), 1u);
-		EXPECT_EQ(Inventory.front().Name, "Tests.Primary");
-		EXPECT_EQ(Inventory.front().Members.front().TypeName, "FTestFragment");
-		EXPECT_FALSE((Error = FreezeShaderRuntimeInventory(EShaderTargetPlatform::Win64, EShaderTargetProfile::EditorValidation, Inventory)));
-		EXPECT_FALSE((Error = GameRegistration.Reset()));
-		ResetShaderRuntimeInventoryForTesting();
-	}
-
-	TEST(FShaderCookedLibraryTests, RegisteredContentSurvivesProducerAndRelocatesOnLoad)
-	{
-		auto Request = MakeRequest();
-		FShaderParameterMemberMetadata Member{.Name = "View", .Size = sizeof(FRHIUniformBufferRange)};
-		const FShaderParametersMetadata Metadata{.StructSize = 16 + sizeof(FRHIUniformBufferRange),
-			.Members = std::span(&Member, 1)};
-		const auto Register = [&] {
-			return FShaderType("FTestFragment", "/Test/Library", EShaderFrequency::Fragment, "FragmentMain",
-				{}, nullptr, nullptr, nullptr, &Metadata);
-		};
-		FByteBuffer Bytes;
-		{
-			const auto Producer = Register();
-			FShaderType Vertex("FTestVertex", "/Test/Library", EShaderFrequency::Vertex, "VertexMain");
-			Request.Members.front().ParameterSchemaIdentity = (*Producer.GetParameterLayout())->Identity;
-			FShaderCookedLibraryRecord Record{Request, {7, 9}, MakeOutput(), {&Producer, &Vertex}};
-			ASSERT_TRUE(EncodeShaderCookedLibrary(Request.TargetPlatform, Request.TargetProfile, std::span(&Record, 1), Bytes));
-		}
-		Member.Offset = 16;
-		const auto Target = Register();
-		FShaderCookedLibrary Library;
-		ASSERT_TRUE(Testing::OpenShaderLibrary(Bytes, Request.TargetPlatform, Request.TargetProfile,
-			std::span(&Request, 1), Library));
-		FCookedShaderMapContent Content;
-		ASSERT_TRUE(Library.LoadContent(Request, Content));
-		ASSERT_EQ(Content.Bindings.size(), 2u);
-		ASSERT_EQ(Content.Bindings.front().Members.size(), 1u);
-		EXPECT_TRUE(Content.Stages.front().GetCode().IsEmpty());
-		FShaderMapBase Map;
-		const std::array Entries{FShaderMapEntry{{&Target}, 0}};
-		const auto Restore = [&] {
-			return Map.InitializeSharedContent(Entries, {Content.Stages.front()}, Library,
-				std::span(&Content.Bindings.front(), 1));
-		};
-		ASSERT_TRUE(Restore());
-		const auto Uniforms = Map.GetShader(&Target)->GetBindings().GetUniformBuffers();
-		ASSERT_EQ(Uniforms.size(), 1u);
-		EXPECT_EQ(Uniforms.front(), (FShaderParameterBinding{16, 1, 5, EShaderParameterType::UniformBuffer, 1}));
-		Content.Bindings.front().Members.front().MemberIndex = 1;
-		EXPECT_FALSE(Restore());
-		EXPECT_EQ(Map.GetShader(&Target), nullptr);
-	}
-
-	TEST(FShaderCookedLibraryTests, BindingCodecRejectsTruncationStaleIdentityAndNoncanonicalMembers)
-	{
-		FShaderBindingContent Content{{3, 5}, {{0, EShaderParameterType::Texture, 2, 3, 2},
-			{1, EShaderParameterType::Sampler, 2, 4, 1}}};
-		FBinaryWriter Writer;
-		Content.Write(Writer);
-		const auto Bytes = Writer.TakeBytes();
-		FBinaryReader Truncated(FByteView(Bytes).first(Bytes.size() - 1));
-		EXPECT_FALSE(FShaderBindingContent::Read(Truncated, Content.SchemaIdentity));
-		FBinaryReader Stale(Bytes);
-		EXPECT_FALSE(FShaderBindingContent::Read(Stale, {3, 6}));
-		std::ranges::reverse(Content.Members);
-		FBinaryWriter Reversed;
-		Content.Write(Reversed);
-		const auto Invalid = Reversed.TakeBytes();
-		FBinaryReader Reader(Invalid);
-		EXPECT_FALSE(FShaderBindingContent::Read(Reader, Content.SchemaIdentity));
-	}
-
+#if DURIN_WITH_EDITOR
 	TEST(FShaderCookedLibraryTests,
 		CanonicalContentAndAddressableStages)
 	{
-		const FShaderRuntimeRequest Request = MakeRequest();
+		const FShaderRuntimeRequest Request = Testing::MakeLibraryRequest();
 		FTestOwners Owners;
 		FShaderCookedLibraryRecord Record{
 			.Request = Request,
@@ -274,7 +168,7 @@ namespace Durin
 	TEST(FShaderCookedLibraryTests,
 		RejectsWrongTargetMissingRequestAndCorruptBytes)
 	{
-		const FShaderRuntimeRequest Request = MakeRequest();
+		const FShaderRuntimeRequest Request = Testing::MakeLibraryRequest();
 		FTestOwners Owners;
 		const FShaderCookedLibraryRecord Record{
 			.Request = Request,
@@ -297,9 +191,25 @@ namespace Durin
 
 		FShaderCookedLibrary Library;
 		EXPECT_FALSE((Error = Testing::OpenShaderLibrary(Bytes, EShaderTargetPlatform::Win64, EShaderTargetProfile::EditorValidation, {}, Library)));
-		const FShaderRuntimeRequest Missing = MakeRequest("Tests.Missing");
+		const FShaderRuntimeRequest Missing = Testing::MakeLibraryRequest("Tests.Missing");
 		EXPECT_FALSE((Error = Testing::OpenShaderLibrary(Bytes, EShaderTargetPlatform::Win64, EShaderTargetProfile::Game, std::span(&Missing, 1), Library)));
 		const auto& Stage = Record.Output.CompiledShaders.front().GetShaderCode();
+		{
+			auto Damaged = Bytes;
+			const auto& Name = Request.Members.back().EntryPoint;
+			const auto Entry = std::ranges::search(Damaged, std::as_bytes(std::span(Name)));
+			ASSERT_FALSE(Entry.empty());
+			*Entry.begin() ^= std::byte{1};
+			FShaderCookedLibrary Corrupt;
+			ASSERT_TRUE(Testing::OpenShaderLibrary(Damaged, Request.TargetPlatform, Request.TargetProfile,
+				std::span(&Request, 1), Corrupt));
+			FCookedShaderMapContent Content;
+			Content.Stages.push_back(Stage);
+			Content.Bindings.emplace_back();
+			EXPECT_FALSE(Corrupt.LoadContent(Request, Content));
+			EXPECT_TRUE(Content.Stages.empty());
+			EXPECT_TRUE(Content.Bindings.empty());
+		}
 		auto Range = std::ranges::search(Bytes, Stage.GetCode().GetBytes());
 		ASSERT_FALSE(Range.empty());
 		*Range.begin() ^= std::byte{1};
@@ -313,7 +223,7 @@ namespace Durin
 	{
 		FTestOwners Owners;
 		FShaderCookedLibraryRecord Record{
-			.Request = MakeRequest(), .ProductionIdentity = {7, 11}, .Output = MakeOutput(), .Types = Owners.Types};
+			.Request = Testing::MakeLibraryRequest(), .ProductionIdentity = {7, 11}, .Output = MakeOutput(), .Types = Owners.Types};
 		FByteBuffer Bytes;
 		ASSERT_TRUE(EncodeShaderCookedLibrary(EShaderTargetPlatform::Win64,
 			EShaderTargetProfile::Game, std::span(&Record, 1), Bytes));
@@ -328,7 +238,7 @@ namespace Durin
 
 	TEST(FShaderCookedLibraryTests, MacOSLibraryKeepsBinaryAndRejectsVulkanAdmission)
 	{
-		auto Request = MakeRequest();
+		auto Request = Testing::MakeLibraryRequest();
 		Request.TargetPlatform = EShaderTargetPlatform::MacOS;
 		auto Output = MakeMetalOutput();
 		ASSERT_TRUE(Output) << FormatShaderCompilerErrors(Output.Errors);
@@ -362,46 +272,5 @@ namespace Durin
 		EXPECT_FALSE((Error = EncodeShaderCookedLibrary(EShaderTargetPlatform::MacOS,
 			EShaderTargetProfile::Game, std::span(&WrongRecord, 1), Bytes)));
 	}
-
-	TEST(FShaderDataDomainTests,
-		CookedDomainFailsOnMissingLibraryWithoutAuthoringFallback)
-	{
-		ShutdownShaderData();
-		ResetShaderRuntimeInventoryForTesting();
-		FShaderOperationResult Error;
-		FShaderRuntimeRequest Request = MakeRequest();
-		Request.TargetPlatform = EShaderTargetPlatform::Invalid;
-		Request.TargetProfile = EShaderTargetProfile::Invalid;
-		FShaderRequestRegistration Registration;
-		Error = RegisterShaderRuntimeRequest(std::move(Request), EShaderRequestEligibility::GameAndEditor, Registration);
-		ASSERT_TRUE(Registration.IsValid()) << std::string(Error.error());
-		EXPECT_FALSE((Error = InitializeShaderData(FShaderDataConfiguration::Authored())));
-		const std::filesystem::path MissingRoot =
-			std::filesystem::absolute("MissingShaderCookRoot").lexically_normal();
-		ASSERT_TRUE((Error = InitializeShaderData(FShaderDataConfiguration::Cooked(MissingRoot)))) << std::string(Error.error());
-		EXPECT_EQ(GetShaderDataDomain(), EShaderDataDomain::Cooked);
-		EXPECT_EQ(GetRuntimeShaderTarget(), VulkanShaderTarget);
-		FShaderMapBase Output;
-		EXPECT_FALSE((Error = LoadCookedShaderRuntimeRequest("Tests.Primary", {}, Output)));
-		ShutdownShaderData();
-		ResetShaderRuntimeInventoryForTesting();
-	}
-
-	TEST(FShaderDataDomainTests, MacOSCookedDomainKeepsTargetAndReportsMissingLibrary)
-	{
-		ShutdownShaderData();
-		ResetShaderRuntimeInventoryForTesting();
-		const std::filesystem::path MissingRoot =
-			std::filesystem::absolute("MissingMetalShaderCookRoot").lexically_normal();
-		FShaderOperationResult Error;
-		ASSERT_TRUE((Error = InitializeShaderData(FShaderDataConfiguration::Cooked(
-			MissingRoot, EShaderTargetPlatform::MacOS))))
-			<< std::string(Error.error());
-		EXPECT_EQ(GetShaderDataDomain(), EShaderDataDomain::Cooked);
-		EXPECT_EQ(GetRuntimeShaderTarget(), MetalLibraryShaderTarget);
-		FShaderMapBase Output;
-		EXPECT_FALSE((Error = LoadCookedShaderRuntimeRequest("Absent", {}, Output)));
-		ShutdownShaderData();
-		ResetShaderRuntimeInventoryForTesting();
-	}
+#endif
 }

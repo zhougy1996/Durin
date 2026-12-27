@@ -1,4 +1,5 @@
 #include "Materials/MaterialExpressionMaterialAttributes.h"
+#include "Graph/MaterialGraphExpressionRegistry.h"
 #include "Materials/MaterialExpressionArithmetic.h"
 #include "MaterialGraph.h"
 #include "Graph/MaterialEditingOperations.h"
