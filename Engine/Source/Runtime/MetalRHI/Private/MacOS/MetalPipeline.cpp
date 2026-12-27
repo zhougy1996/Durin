@@ -3,6 +3,7 @@
 #include "MetalDeviceProfile.h"
 #include "MetalShaderFormat.h"
 #include "MetalShaderStatistics.h"
+#include "Profiling/Profiling.h"
 #include "MetalPipeline.h"
 #include "Backend/RHICreation.h"
 #include "MetalResourceDescriptors.h"
@@ -14,16 +15,35 @@ namespace Durin
 {
 	namespace
 	{
-		std::atomic<uint64> SourceCompileAttempts = 0, BinaryLoadAttempts = 0, FunctionsCreated = 0;
-		std::atomic<uint64> GraphicsPipelinesCreated = 0, ComputePipelinesCreated = 0;
-		std::atomic<uint64> SourceLibraryMicroseconds = 0, BinaryLibraryMicroseconds = 0;
+		std::mutex ObservationMutex;
+		FMetalShaderCreationStatistics* Observation = nullptr;
+
+		void RecordCreation(uint64 FMetalShaderCreationStatistics::* Counter)
+		{
+			std::lock_guard Lock(ObservationMutex);
+			if (Observation) ++(Observation->*Counter);
+		}
 	}
-	auto GetMetalShaderCreationStatistics() -> FMetalShaderCreationStatistics
+
+	FMetalShaderCreationScope::FMetalShaderCreationScope()
 	{
-		return {SourceCompileAttempts.load(), BinaryLoadAttempts.load(), FunctionsCreated.load(),
-			GraphicsPipelinesCreated.load(), ComputePipelinesCreated.load(),
-			SourceLibraryMicroseconds.load(), BinaryLibraryMicroseconds.load()};
+		std::lock_guard Lock(ObservationMutex);
+		require(!Observation);
+		Observation = &Counts;
 	}
+
+	FMetalShaderCreationScope::~FMetalShaderCreationScope()
+	{
+		std::lock_guard Lock(ObservationMutex);
+		Observation = nullptr;
+	}
+
+	auto FMetalShaderCreationScope::Take() -> FMetalShaderCreationStatistics
+	{
+		std::lock_guard Lock(ObservationMutex);
+		return std::exchange(Counts, {});
+	}
+
 	auto ToMetalVertexFormat(EVertexElementType Type) -> MTL::VertexFormat
 	{
 		switch (Type)
@@ -262,7 +282,7 @@ namespace Durin
 		}
 		auto DepthStencil = NS::TransferPtr(Device->newDepthStencilState(DepthDesc.get()));
 		if (!DepthStencil) RHITerminateOnFailure("native resource creation", "invalid or unsupported creation request");
-		GraphicsPipelinesCreated.fetch_add(1, std::memory_order_relaxed);
+		RecordCreation(&FMetalShaderCreationStatistics::GraphicsPipelinesCreated);
 		return new FMetalGraphicsPipelineState(Vertex, Fragment, Initializer.VertexDeclaration, std::move(Pipeline),
 			std::move(*Key), bLineList ? MTL::PrimitiveTypeLine : MTL::PrimitiveTypeTriangle,
 			std::move(DepthStencil), std::move(Bindings));
@@ -288,7 +308,7 @@ namespace Durin
 		const auto Group = Shader->GetComputeThreadGroupSize();
 		if (uint64(Group[0]) * Group[1] * Group[2]
 			> Pipeline->maxTotalThreadsPerThreadgroup()) RHITerminateOnFailure("native resource creation", "invalid or unsupported creation request");
-		ComputePipelinesCreated.fetch_add(1, std::memory_order_relaxed);
+		RecordCreation(&FMetalShaderCreationStatistics::ComputePipelinesCreated);
 		return new FMetalComputePipelineState(Shader, std::move(Pipeline), std::move(Bindings));
 	}
 
@@ -303,17 +323,16 @@ namespace Durin
 		const FMetalAutoreleasePool Pool;
 		NS::Error* Error = nullptr;
 		NS::SharedPtr<MTL::Library> Library;
-		const auto LibraryBegin = std::chrono::steady_clock::now();
 		if (InDesc.GetCodeFormat() == EShaderCodeFormat::MetalLibrary)
 		{
 			// The default dispatch-data destructor copies these immutable bytes;
 			// Metal may retain the data independently of this creation descriptor.
 			const auto Data = dispatch_data_create(InDesc.GetCode().data(), InDesc.GetCode().size(), nullptr, DISPATCH_DATA_DESTRUCTOR_DEFAULT);
 			if (!Data) RHITerminateOnFailure("native resource creation", "invalid or unsupported creation request");
-			BinaryLoadAttempts.fetch_add(1, std::memory_order_relaxed);
+			DURIN_PROFILE_CPU_ZONE_NAMED("Metal.BinaryLibrary");
+			RecordCreation(&FMetalShaderCreationStatistics::BinaryLoadAttempts);
 			Library = NS::TransferPtr(Device->newLibrary(Data, &Error));
 			dispatch_release(Data);
-			BinaryLibraryMicroseconds.fetch_add(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - LibraryBegin).count(), std::memory_order_relaxed);
 		}
 		else
 		{
@@ -322,9 +341,9 @@ namespace Durin
 			if (!Text) RHITerminateOnFailure("native resource creation", "invalid or unsupported creation request");
 			auto Options = NS::TransferPtr(MTL::CompileOptions::alloc()->init());
 			Options->setLanguageVersion(MTL::LanguageVersion2_1);
-			SourceCompileAttempts.fetch_add(1, std::memory_order_relaxed);
+			DURIN_PROFILE_CPU_ZONE_NAMED("Metal.SourceLibrary");
+			RecordCreation(&FMetalShaderCreationStatistics::SourceCompileAttempts);
 			Library = NS::TransferPtr(Device->newLibrary(Text.get(), Options.get(), &Error));
-			SourceLibraryMicroseconds.fetch_add(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - LibraryBegin).count(), std::memory_order_relaxed);
 		}
 		if (!Library)
 		{
@@ -338,7 +357,7 @@ namespace Durin
 		const MTL::FunctionType Expected = Desc.Frequency == EShaderFrequency::Vertex ? MTL::FunctionTypeVertex : Desc.Frequency == EShaderFrequency::Fragment ? MTL::FunctionTypeFragment :
 																																								 MTL::FunctionTypeKernel;
 		if (Function->functionType() != Expected) RHITerminateOnFailure("native resource creation", "invalid or unsupported creation request");
-		FunctionsCreated.fetch_add(1, std::memory_order_relaxed);
+		RecordCreation(&FMetalShaderCreationStatistics::FunctionsCreated);
 		return Cache.Publish(new FMetalShader(InDesc, std::move(*Map), std::move(Library), std::move(Function)));
 	}
 }

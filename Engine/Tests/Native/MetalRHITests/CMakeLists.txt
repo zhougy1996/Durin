@@ -74,6 +74,7 @@ durin_add_native_test(MetalSceneQualificationTests
     SOURCES Private/MetalSceneQualificationTests.cpp
     LIBRARIES NativeShaderTestDependencies Core CoreDObject Engine ApplicationCore RenderCore Renderer MetalRHI VulkanRHI
     INCLUDE_DIRECTORIES
+        "${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/MetalRHI/Private/MacOS"
         "${CMAKE_SOURCE_DIR}/Engine/Tests/Native/EngineTests/Private"
         "${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Engine/Private"
         "${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Renderer/Private"
@@ -105,6 +106,7 @@ durin_add_native_test(MetalCookedScenePreparationTests
     SOURCES Private/MetalCookedScenePreparationTests.cpp
     LIBRARIES NativeShaderTestDependencies Core CoreDObject Engine ApplicationCore RenderCore Renderer MetalRHI
     INCLUDE_DIRECTORIES
+        "${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/MetalRHI/Private/MacOS"
         "${CMAKE_SOURCE_DIR}/Engine/Tests/Native/EngineTests/Private"
         "${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Engine/Private"
         "${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Renderer/Private"

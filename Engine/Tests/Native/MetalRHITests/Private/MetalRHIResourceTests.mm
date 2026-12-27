@@ -12,7 +12,6 @@
 #include "RHICapabilities.h"
 #include "MacOS/MacOSPresentationTarget.h"
 #include "MetalBuffer.h"
-#include "MetalResourceState.h"
 #include "Backend/RHIValidation.h"
 #include "RHIContext.h"
 #include "MetalCppDevice.h"
@@ -30,6 +29,8 @@
 #include "MetalTexture.h"
 #include "RHICommandList.h"
 #include "RHIGlobals.h"
+#include "RHIGPUReadback.h"
+#include "RHITextureReadback.h"
 #include "Profiling/Profiling.h"
 
 #include <gtest/gtest.h>
@@ -3607,73 +3608,87 @@ TEST(FMetalRHIViewportTests, CppLayerOwnershipSurvivesPresentationUntilTeardown)
 }
 
 
-TEST(FMetalRHITransitionTests, ExactRangesAndRejectedBatchesPreserveState)
+TEST(FMetalRHITransitionTests, RejectsForeignResourcesAtReplay)
 {
 	using namespace Durin;
 	FScopedEnvironmentVariable Backend("DURIN_RHI_BACKEND", "metal");
-	FScopedEnvironmentVariable Execution("DURIN_RHI_EXECUTION", "threaded");
-	Durin::Testing::FScopedRHIEnvironment DeviceScope(Durin::ERHIInitializationMode::Headless);
-	::Durin::Testing::RunOnRHIRenderingThreadForTests([&] {
-		auto& Commands = FRHICommandListImmediate::Get();
-		auto Buffer = GDynamicRHI->RHICreateBuffer(Commands, FRHIBufferCreateDesc::Create(
-			"transition ranges", 64, 1, EBufferUsageFlags::SourceCopy | EBufferUsageFlags::DestinationCopy));
-		ASSERT_TRUE(Buffer);
-		auto TextureDesc = FRHITextureCreateDesc::Create2D("transition subresources", 4, 4, EPixelFormat::RGBA8_UNORM);
-		TextureDesc.Dimension = ETextureDimension::Texture2DArray;
-		TextureDesc.ArraySize = 2;
-		TextureDesc.NumMips = 2;
-		TextureDesc.SetFlags(ETextureCreateFlags::SourceCopy | ETextureCreateFlags::DestinationCopy);
-		auto Texture = GDynamicRHI->RHICreateTexture(Commands, TextureDesc);
-		ASSERT_TRUE(Texture);
-		auto* NativeBuffer = static_cast<FMetalBuffer*>(Buffer.GetReference());
-		auto* NativeTexture = static_cast<FMetalTexture*>(Texture.GetReference());
-		const FRHITextureSubresourceRange First{ERHITextureAspect::Color, 0, 1, 0, 1};
-		const FRHITextureSubresourceRange Last{ERHITextureAspect::Color, 1, 1, 1, 1};
-		Commands.BeginGPUSubmission({.Queue = GDynamicRHI->RHIGetQueueCapabilities().Graphics});
-		Commands.TransitionInternal({Buffer.GetReference(), ERHIAccess::None, ERHIAccess::TransferRead});
-		const std::array TextureTransitions{
-			FRHITransitionInfo{Texture.GetReference(), First, ERHIAccess::None, ERHIAccess::TransferWrite},
-			FRHITransitionInfo{Texture.GetReference(), Last, ERHIAccess::None, ERHIAccess::TransferRead}};
-		Commands.TransitionInternal(TextureTransitions);
-		Commands.EndGPUSubmission();
-		Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
-		GCommandListExecutor.ExecuteSynchronousOperation(false, [&] {
-#if ENABLE_RHI_VALIDATION
-			if (!RHIValidation::IsEnabled()) return;
-			ERHIAccess Tracked = ERHIAccess::None;
-			EXPECT_TRUE(NativeBuffer->GetValidationState().Validate(ERHIAccess::TransferRead, Tracked));
-			EXPECT_FALSE(NativeBuffer->GetValidationState().Validate(ERHIAccess::TransferWrite, Tracked));
-			EXPECT_TRUE(NativeBuffer->GetValidationState().Validate(ERHIAccess::Discard, Tracked));
-			const std::array InvalidBuffers{
-				FRHITransitionInfo{Buffer.GetReference(), ERHIAccess::None, ERHIAccess::TransferWrite}};
-			auto Check = [](std::span<const FRHITransitionInfo> Infos) -> std::optional<std::string> {
-				if (auto Error = ValidateMetalTransitions(Infos)) return Error;
-				if (auto Valid = RHIValidation::FTransition::Capture(Infos, ERHIPipeline::Graphics).TryReplay(); !Valid)
-					return Valid.error();
-				return {};
-			};
-			const auto BufferError = Check(InvalidBuffers);
-			ASSERT_TRUE(BufferError);
-			EXPECT_NE(BufferError->find("buffer use mismatch"), std::string::npos);
-			EXPECT_TRUE(NativeBuffer->GetValidationState().Validate(ERHIAccess::TransferRead, Tracked));
-			const FRHITextureSubresourceRange Untouched{ERHITextureAspect::Color, 1, 1, 0, 1};
-			EXPECT_TRUE(NativeTexture->GetValidationState().Validate(Untouched, ERHIAccess::None, Tracked));
-			const std::array InvalidTextures{
-				FRHITransitionInfo{Texture.GetReference(), Untouched, ERHIAccess::None, ERHIAccess::TransferWrite},
-				FRHITransitionInfo{Texture.GetReference(), Last, ERHIAccess::None, ERHIAccess::TransferWrite, true}};
-			const auto TextureError = Check(InvalidTextures);
-			ASSERT_TRUE(TextureError);
-			EXPECT_NE(TextureError->find("layer=1+1"), std::string::npos);
-			// Content discard does not waive ExpectedBefore; no earlier entry was published.
-			EXPECT_TRUE(NativeTexture->GetValidationState().Validate(Untouched, ERHIAccess::None, Tracked));
-			EXPECT_TRUE(NativeTexture->GetValidationState().Validate(Last, ERHIAccess::TransferRead, Tracked));
-			const std::array Reset{FRHITransitionInfo{Texture.GetReference(),
-				{ERHITextureAspect::Color, 0, 2, 0, 2}, ERHIAccess::Discard, ERHIAccess::TransferRead}};
-			EXPECT_FALSE(Check(Reset));
-			EXPECT_TRUE(NativeTexture->GetValidationState().Validate({ERHITextureAspect::Color, 0, 2, 0, 2}, ERHIAccess::TransferRead, Tracked));
-#endif
-		});
-		Buffer = nullptr;
-		Texture = nullptr;
+	FScopedEnvironmentVariable Execution("DURIN_RHI_EXECUTION", "inline");
+	Testing::FScopedRHIEnvironment DeviceScope(ERHIInitializationMode::Headless);
+	Testing::RunOnRHIRenderingThreadForTests([] {
+		auto Buffer = MakeRefCount<FRHIBuffer>(FRHIBufferCreateDesc::Create("Foreign", 64, 4, EBufferUsageFlags::SourceCopy));
+		auto Texture = MakeRefCount<FRHITexture>(FRHITextureCreateDesc::Create2D("Foreign", 4, 4, EPixelFormat::RGBA8_UNORM)
+			.SetFlags(ETextureCreateFlags::SourceCopy));
+		auto Replay = [](const FRHITransitionInfo& Info) {
+			auto& Commands = FRHICommandListImmediate::Get();
+			Commands.BeginGPUSubmission({.Queue = GDynamicRHI->RHIGetQueueCapabilities().Graphics});
+			Commands.TransitionInternal(Info);
+			Commands.EndGPUSubmission();
+			Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
+		};
+		EXPECT_DEATH(Replay(FRHITransitionInfo::Whole(Buffer, ERHIAccess::Discard, ERHIAccess::TransferRead)), "native buffer");
+		EXPECT_DEATH(Replay(FRHITransitionInfo::Whole(Texture, ERHIAccess::Discard, ERHIAccess::TransferRead)), "native texture");
 	});
+}
+
+TEST(FMetalRHIBufferTests, TextureReadsDoNotConsumeBufferReadbackBudget)
+{
+	using namespace Durin;
+	FScopedEnvironmentVariable Backend("DURIN_RHI_BACKEND", "metal");
+	for (const char* Mode : {"inline", "threaded"})
+	{
+		SCOPED_TRACE(Mode);
+		FScopedEnvironmentVariable Execution("DURIN_RHI_EXECUTION", Mode);
+		Testing::FScopedRHIEnvironment DeviceScope(ERHIInitializationMode::Headless);
+		Testing::RunOnRHIRenderingThreadForTests([] {
+			auto& Commands = FRHICommandListImmediate::Get();
+			const uint32 Word = 0x12345678;
+			auto Desc = FRHIBufferCreateDesc::Create("Readback word", 4, 4, EBufferUsageFlags::SourceCopy);
+			Desc.InitialData = {.Data = &Word, .Size = sizeof(Word)};
+			auto Buffer = GDynamicRHI->RHICreateBuffer(Commands, Desc);
+			ASSERT_TRUE(Buffer);
+			auto Texture = GDynamicRHI->RHICreateTexture(Commands,
+				FRHITextureCreateDesc::Create2D("Readback pixel", 1, 1, EPixelFormat::RGBA8_UNORM)
+					.SetFlags(ETextureCreateFlags::DestinationCopy | ETextureCreateFlags::CPUReadback));
+			ASSERT_TRUE(Texture);
+			const uint8 Pixel[] = {1, 2, 3, 4};
+			Commands.UpdateTexture2D(Texture, 0, 0, {0, 0, 0, 0, 1, 1}, sizeof(Pixel), std::as_bytes(std::span{Pixel}));
+
+			struct FCase { const char* Name; int Before; int Textures; int After; };
+			for (const auto& Case : {FCase{"textures first", 0, 8, 1}, FCase{"buffer first", 1, 8, 0},
+				FCase{"buffer limit", 9, 0, 0}})
+			{
+				SCOPED_TRACE(Case.Name);
+				std::vector<FRHIGPUBufferReadback> Reads(Case.Before + Case.After);
+				std::vector<std::shared_ptr<FRHITextureReadback>> Pixels;
+				auto Signal = Commands.BeginGPUSubmission({.Queue = GDynamicRHI->RHIGetQueueCapabilities().Graphics});
+				for (auto& Read : std::span(Reads).first(Case.Before)) Read.EnqueueCopy(Commands, Buffer);
+				for (int i = 0; i < Case.Textures; ++i) Pixels.push_back(Commands.EnqueueTextureReadback(Texture));
+				for (auto& Read : std::span(Reads).last(Case.After)) Read.EnqueueCopy(Commands, Buffer);
+				Commands.EndGPUSubmission();
+				Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread, ERHISubmitFlags::SubmitToGPU);
+				ASSERT_EQ(GDynamicRHI->RHIWaitForCompletion(Signal, 5'000'000'000), ERHIGPUWaitResult::Complete);
+				for (auto& Request : Pixels)
+				{
+					FByteBuffer Bytes;
+					ASSERT_TRUE(Request->TakePixels(Bytes));
+					ASSERT_EQ(Bytes.size(), sizeof(Pixel));
+					EXPECT_EQ(std::memcmp(Bytes.data(), Pixel, sizeof(Pixel)), 0);
+				}
+				if (Reads.size() > 8)
+				{
+					EXPECT_EQ(Reads.back().GetState(), ERHIGPUReadbackState::Failed);
+					EXPECT_EQ(Reads.back().GetDataSize(), 0u);
+				}
+				for (auto& Read : std::span(Reads).first(std::min<size_t>(8, Reads.size())))
+				{
+					ASSERT_EQ(Read.GetState(), ERHIGPUReadbackState::Ready);
+					ASSERT_EQ(Read.GetDataSize(), sizeof(Word));
+					const auto* Data = Read.Lock(sizeof(Word));
+					ASSERT_NE(Data, nullptr);
+					EXPECT_EQ(std::memcmp(Data, &Word, sizeof(Word)), 0);
+					Read.Unlock();
+				}
+			}
+		});
+	}
 }

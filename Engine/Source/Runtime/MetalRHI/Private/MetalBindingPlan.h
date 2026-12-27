@@ -44,16 +44,15 @@ namespace Durin
 				|| !EnumHasAnyFlags(It->Stages, Stage)) return {};
 			return uint32(It - Parameters.begin());
 		}
-		auto RetainedBytes() const -> size_t
-		{
-			return sizeof(*this) + Parameters.capacity() * sizeof(FMetalParameterSlot)
-				+ Operations.capacity() * sizeof(FMetalBindingOperation);
-		}
 	};
 
 	inline auto PrepareMetalBindings(FMetalStageBindings A, FMetalStageBindings B = {}) -> std::shared_ptr<const FMetalBindingPlan>
 	{
-		// Each admitted map is already ordered by logical address.
+		// ShaderFormat validates slot ranges before publishing each ordered map.
+		// Each stage contributes at most one operation per slot and no more parameters.
+		constexpr size_t MaxOperations = 2 * ShaderFormat::MaximumMetalBindings;
+		static_assert(sizeof(FMetalBindingPlan) + MaxOperations *
+			(sizeof(FMetalParameterSlot) + sizeof(FMetalBindingOperation)) <= 1024 * 1024);
 		auto Plan = std::make_shared<FMetalBindingPlan>();
 		const auto Address = [](const FMetalShaderBinding& Binding) {
 			return std::pair{Binding.SetIndex, Binding.BindingIndex};
@@ -81,52 +80,38 @@ namespace Durin
 			}
 			A.Bindings = A.Bindings.subspan(1);
 		}
-		if (Plan->RetainedBytes() > 1024 * 1024) return {};
 		return Plan;
 	}
 
 	// Dense state owns each resource independently, so replacing one entry is O(1).
-	struct FMetalBindingStateCounters
-	{
-		uint64 ParameterLookups = 0;
-		uint64 MappingAllocations = 0;
-		uint64 SubmissionBatches = 0;
-		uint64 SubmittedOperations = 0;
-	};
 	class FMetalParameterState
 	{
 	public:
 		auto Reset(std::shared_ptr<const FMetalBindingPlan> InPlan = {}) -> void
 		{
-			Plan = std::move(InPlan); Values.clear(); Owners.clear(); Written.clear();
+			Plan = std::move(InPlan); Values.clear(); Owners.clear();
 			const size_t Count = Plan ? Plan->Parameters.size() : 0;
-			Counters.MappingAllocations += (Count > Values.capacity()) + (Count > Owners.capacity()) + (Count > Written.capacity());
-			Values.resize(Count); Owners.resize(Count); Written.resize(Count); Missing = Count;
+			Values.resize(Count); Owners.resize(Count); Missing = Count;
 		}
 		auto Find(const FRHIShaderParameterResource& Parameter, EShaderStageFlags Stage) const -> std::optional<uint32>
 		{
-			++Counters.ParameterLookups;
 			return Plan && Parameter.Resource ? Plan->Find(Parameter, Stage) : std::nullopt;
 		}
 		auto Write(uint32 Index, const FRHIShaderParameterResource& Parameter) -> void
 		{
+			if (!Owners[Index]) --Missing;
 			Values[Index] = Parameter; Owners[Index] = Parameter.Resource;
-			if (!Written[Index]) { Written[Index] = 1; --Missing; }
 		}
 		auto IsComplete() const -> bool { return Plan && Missing == 0; }
 		auto Get(uint32 Index) const -> const FRHIShaderParameterResource& { return Values[Index]; }
 		auto OperationsForSubmission() const -> std::span<const FMetalBindingOperation>
 		{
-			++Counters.SubmissionBatches; Counters.SubmittedOperations += Plan->Operations.size();
 			return Plan->Operations;
 		}
-		auto GetCounters() const -> const FMetalBindingStateCounters& { return Counters; }
 	private:
 		std::shared_ptr<const FMetalBindingPlan> Plan;
 		std::vector<FRHIShaderParameterResource> Values;
 		std::vector<TRefCountPtr<FRHIResource>> Owners;
-		std::vector<uint8> Written;
 		size_t Missing = 0;
-		mutable FMetalBindingStateCounters Counters;
 	};
 }

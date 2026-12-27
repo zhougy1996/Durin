@@ -4296,6 +4296,42 @@ namespace Durin::RHICommandListTest
 		EXPECT_EQ(State.Get(ERHITextureAspect::Depth, 1, 0), ERHIAccess::None);
 	}
 
+	TEST(FRHICommandListTests, TransitionDecoratorChecksStaleSourcesAndExactRangesAtSubmit)
+	{
+		using namespace RHIValidation;
+		if (!IsEnabled()) return;
+		FRecordingCommandContext Native;
+		FContextScope Scope;
+		auto* Context = Scope.Get(&Native);
+		auto Buffer = MakeRefCount<FRHIBuffer>(FRHIBufferCreateDesc::Create("Buffer", 64, 4,
+			EBufferUsageFlags::SourceCopy | EBufferUsageFlags::DestinationCopy));
+		auto Image = MakeRefCount<FRHITexture>(FRHITextureCreateDesc::Create2DArray("Layers")
+			.SetFormat(EPixelFormat::RGBA8_UNORM).SetExtent(4, 4).SetArraySize(2).SetNumMips(2)
+			.SetFlags(ETextureCreateFlags::SourceCopy | ETextureCreateFlags::DestinationCopy));
+		constexpr auto Read = ERHIAccess::TransferRead;
+		constexpr auto Write = ERHIAccess::TransferWrite;
+		constexpr auto Color = ERHITextureAspect::Color;
+		const std::array Init{
+			FRHITransitionInfo{Buffer, ERHIAccess::None, Read},
+			FRHITransitionInfo{Image, {Color, 0, 1, 0, 1}, ERHIAccess::None, Write},
+			FRHITransitionInfo{Image, {Color, 1, 1, 1, 1}, ERHIAccess::None, Read}};
+		Context->RHITransition(Init);
+		Context->RHISubmitCommands();
+		const auto& State = Image->GetValidationState();
+		EXPECT_EQ(State.Get(Color, 0, 0), Write);
+		EXPECT_EQ(State.Get(Color, 1, 1), Read);
+		EXPECT_EQ(State.Get(Color, 1, 0), ERHIAccess::None);
+		EXPECT_EQ(State.Get(Color, 0, 1), ERHIAccess::None);
+		auto Submit = [&](const FRHITransitionInfo& Entry) {
+			Context->RHITransition(std::array{Entry});
+			Context->RHISubmitCommands();
+		};
+		EXPECT_DEATH(Submit({Buffer, ERHIAccess::None, Write}), "buffer use mismatch");
+		EXPECT_DEATH(Submit({Image, {Color, 1, 1, 1, 1}, ERHIAccess::None, Write, true}), "texture use mismatch");
+		Submit(FRHITransitionInfo::Whole(Image, ERHIAccess::Discard, Read));
+		EXPECT_TRUE(FResourceIdentity(FRHITransitionInfo::Whole(Image, Read, Write)).Validate(Read, ERHIPipeline::Graphics));
+	}
+
 	TEST(FRHICommandListTests, SplitReplayRejectsTheEntireBatchWithoutChangingItsPrefix)
 	{
 		using namespace RHIValidation;

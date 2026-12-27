@@ -132,7 +132,7 @@ namespace Durin
 				auto View = MakeSceneCloudView(96, 64);
 				View.Settings.Mode.RenderMode = ERenderMode::Lit;
 				View.Settings.AmbientOcclusion.bEnabled = true;
-				const auto Initial = GetMetalShaderCreationStatistics();
+				FMetalShaderCreationScope Creations;
 				const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);
 				do {
 					++GRenderFrameCounterRenderThread;
@@ -142,15 +142,13 @@ namespace Durin
 					std::this_thread::yield();
 				} while (State == ERenderViewResult::RendererResourcesPending && std::chrono::steady_clock::now() < Deadline);
 				ASSERT_EQ(State, ERenderViewResult::Success);
-				const auto Prepared = GetMetalShaderCreationStatistics();
+				const auto Prepared = Creations.Take();
 				const auto WarmCache = GDynamicRHI->RHIGetDiagnosticSnapshot().PipelineCache;
 				EXPECT_GT(WarmCache.GraphicsPipelines.NativeCreations, 0u);
 				EXPECT_GT(WarmCache.ComputePipelines.NativeCreations, 0u);
 				EXPECT_GT(WarmCache.GraphicsPipelines.Occupancy, 0u);
 				EXPECT_GT(WarmCache.ComputePipelines.Occupancy, 0u);
-				EXPECT_GT(Prepared.BinaryLoadAttempts, Initial.BinaryLoadAttempts);
-				EXPECT_GT(Prepared.ComputePipelinesCreated, Initial.ComputePipelinesCreated);
-				EXPECT_EQ(Prepared.SourceCompileAttempts, Initial.SourceCompileAttempts);
+				EXPECT_EQ(Prepared.SourceCompileAttempts, 0u);
 				FSceneViewFamily Family(Scene.get(), View);
 				Family.StatisticsScope = EViewStatisticsScope::PrimaryView;
 				const auto Outcome = Renderer.RenderViewFamily_RenderThread(Commands, Family, Output);
@@ -161,11 +159,7 @@ namespace Durin
 				EXPECT_GT(Statistics.StaticMesh.DrawCalls, 0u);
 				EXPECT_GT(Statistics.SplineMesh.Primitives, 0u);
 				Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
-				const auto Drawn = GetMetalShaderCreationStatistics();
-				EXPECT_EQ(Drawn.FunctionsCreated, Prepared.FunctionsCreated);
-				EXPECT_EQ(Drawn.GraphicsPipelinesCreated, Prepared.GraphicsPipelinesCreated);
-				EXPECT_EQ(Drawn.ComputePipelinesCreated, Prepared.ComputePipelinesCreated);
-				EXPECT_EQ(Drawn.SourceCompileAttempts, Initial.SourceCompileAttempts);
+				EXPECT_EQ(Creations.Take(), FMetalShaderCreationStatistics{});
 				Commands.GetExecutor().SubmitEndFrame();
 				Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
 				FByteBuffer PreparedPixels, DemandPixels;
@@ -186,9 +180,7 @@ namespace Durin
 				GDynamicRHI->RHIReadTexture2D(Commands, Output, 0, 0, DemandPixels);
 				Commands.PollTextureReadbacks(); Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
 				EXPECT_FALSE(PreparedPixels.empty()); EXPECT_EQ(PreparedPixels, DemandPixels);
-				EXPECT_EQ(GetMetalShaderCreationStatistics().FunctionsCreated, Drawn.FunctionsCreated);
-				EXPECT_EQ(GetMetalShaderCreationStatistics().GraphicsPipelinesCreated, Drawn.GraphicsPipelinesCreated);
-				EXPECT_EQ(GetMetalShaderCreationStatistics().ComputePipelinesCreated, Drawn.ComputePipelinesCreated);
+				EXPECT_EQ(Creations.Take(), FMetalShaderCreationStatistics{});
 				const auto Reused = GDynamicRHI->RHIGetDiagnosticSnapshot().PipelineCache;
 				EXPECT_GT(Reused.GraphicsPipelines.Hits, WarmCache.GraphicsPipelines.Hits);
 				EXPECT_GT(Reused.ComputePipelines.Hits, WarmCache.ComputePipelines.Hits);

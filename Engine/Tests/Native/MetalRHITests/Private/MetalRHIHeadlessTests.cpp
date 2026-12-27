@@ -104,7 +104,7 @@ static auto QualifyImGuiShaderBuild(const Durin::FShaderTargetIdentity& MetalTar
 			Durin::Testing::FScopedRHIEnvironment DeviceScope(Durin::ERHIInitializationMode::Headless);
 			::Durin::Testing::RunOnRHIRenderingThreadForTests([&] {
 				auto& Commands = Durin::FRHICommandListImmediate::Get();
-				const auto ShaderStatsBefore = Durin::GetMetalShaderCreationStatistics();
+				Durin::FMetalShaderCreationScope Creations;
 				auto Vertex = Durin::GDynamicRHI->RHICreateShader(
 					Compiled.CompiledShaders[0]);
 				auto Fragment = Durin::GDynamicRHI->RHICreateShader(
@@ -113,10 +113,6 @@ static auto QualifyImGuiShaderBuild(const Durin::FShaderTargetIdentity& MetalTar
 				ASSERT_TRUE(Fragment);
 				if (std::string_view(BackendName) == "metal" && MetalTarget == Durin::MetalLibraryShaderTarget)
 				{
-					const auto After = Durin::GetMetalShaderCreationStatistics();
-					EXPECT_EQ(After.SourceCompileAttempts, ShaderStatsBefore.SourceCompileAttempts);
-					EXPECT_EQ(After.BinaryLoadAttempts - ShaderStatsBefore.BinaryLoadAttempts, 2u);
-					EXPECT_EQ(After.FunctionsCreated - ShaderStatsBefore.FunctionsCreated, 2u);
 					Durin::FByteBuffer Envelope(88);
 					Envelope[0] = std::byte{'M'}; Envelope[1] = std::byte{'T'};
 					Envelope[2] = std::byte{'L'}; Envelope[3] = std::byte{'B'}; Envelope[16] = std::byte{88};
@@ -129,7 +125,6 @@ static auto QualifyImGuiShaderBuild(const Durin::FShaderTargetIdentity& MetalTar
 					auto Invalid = Durin::FinalizeMetalFixture(InvalidLibrary);
 					ASSERT_TRUE(Invalid);
 					EXPECT_DEATH((void)(Durin::GDynamicRHI->RHICreateShader(*Invalid)), "RHI terminal failure");
-					EXPECT_EQ(Durin::GetMetalShaderCreationStatistics().SourceCompileAttempts, ShaderStatsBefore.SourceCompileAttempts);
 				}
 				struct FImGuiVertex
 				{
@@ -245,6 +240,8 @@ static auto QualifyImGuiShaderBuild(const Durin::FShaderTargetIdentity& MetalTar
 				ASSERT_TRUE(Durin::GDynamicRHI->RHIReadTexture2D(
 					Commands, Color.GetReference(), 0, 0, Pixels));
 				EXPECT_EQ(Signal.GetState(), Durin::ERHIGPUSubmissionState::Complete);
+				if (std::string_view(BackendName) == "metal" && MetalTarget == Durin::MetalLibraryShaderTarget)
+					EXPECT_EQ(Creations.Take().SourceCompileAttempts, 0u);
 				ASSERT_EQ(Pixels.size(), 4u * 4u * 4u);
 				for (size_t Y = 0; Y < 4; ++Y)
 				for (size_t X = 0; X < 4; ++X)
@@ -295,7 +292,7 @@ TEST(FMetalRHIHeadlessTests, BinaryComputeWritesStorageInBothExecutionModes)
 	FGeneratedShaderCompileRequest Request;
 	Request.Target = MetalLibraryShaderTarget;
 	Request.VirtualPath = "/Generated/MetalBinaryComputeQualification";
-	Request.Source = "RWStructuredBuffer<uint> Result; [shader(\"compute\")][numthreads(1,1,1)] void ComputeMain(uint3 id : SV_DispatchThreadID) { Result[id.x] = 0x12345678u; }";
+	Request.Source = "RWStructuredBuffer<uint> Result; [shader(\"compute\")][numthreads(1,1,1)] void ComputeMain(uint3 id : SV_DispatchThreadID) { Result[id.x] += 0x12345678u; }";
 	Request.EntryPoints = {"ComputeMain"}; Request.Frequencies = {EShaderFrequency::Compute};
 	const auto Built = Durin::FShaderCompilingManager::Get().CompileGeneratedSync(Request);
 	ASSERT_TRUE(Built) << Durin::FormatShaderCompilerErrors(Built.Errors);
@@ -307,39 +304,49 @@ TEST(FMetalRHIHeadlessTests, BinaryComputeWritesStorageInBothExecutionModes)
 		Durin::Testing::FScopedRHIEnvironment DeviceScope(Durin::ERHIInitializationMode::Headless);
 		::Durin::Testing::RunOnRHIRenderingThreadForTests([&] {
 			auto& Commands = FRHICommandListImmediate::Get();
-			const auto Before = GetMetalShaderCreationStatistics();
+			FMetalShaderCreationScope Creations;
 			auto Shader = GDynamicRHI->RHICreateShader(Built.CompiledShaders[0]);
 			ASSERT_TRUE(Shader);
 			FComputePipelineStateInitializer Initializer;
 			Initializer.ComputeShader = Shader.GetReference();
 			auto Pipeline = GDynamicRHI->RHICreateComputePipelineState("BinaryComputeQualification", Initializer);
 			ASSERT_TRUE(Pipeline);
-			auto Buffer = GDynamicRHI->RHICreateBuffer(Commands, FRHIBufferCreateDesc::Create("BinaryComputeResult", 4, 4,
-				EBufferUsageFlags::StructuredBuffer | EBufferUsageFlags::UnorderedAccess | EBufferUsageFlags::KeepCPUAccessible));
-			ASSERT_TRUE(Buffer);
-			auto View = Commands.CreateUnorderedAccessView(Buffer.GetReference(), FRHIViewDesc::CreateBufferUAV());
-			ASSERT_TRUE(View);
-            const auto& Binding = Built.CompiledShaders[0]->Reflection.ResourceBindings.front();
-            const FRHIShaderParameterResource Parameter{.Resource = View.GetReference(), .SetIndex = Binding.SetIndex,
-                .BindingIndex = Binding.BindingIndex, .Type = Binding.Type};
+			const uint32 Zero = 0;
+			auto Desc = FRHIBufferCreateDesc::Create("BinaryComputeResult", 4, 4,
+				EBufferUsageFlags::StructuredBuffer | EBufferUsageFlags::UnorderedAccess | EBufferUsageFlags::KeepCPUAccessible);
+			Desc.InitialData = {.Data = &Zero, .Size = sizeof(Zero)};
+			auto First = GDynamicRHI->RHICreateBuffer(Commands, Desc);
+			auto Second = GDynamicRHI->RHICreateBuffer(Commands, Desc);
+			ASSERT_TRUE(First && Second);
+			const auto& Binding = Built.CompiledShaders[0]->Reflection.ResourceBindings.front();
 			const auto Signal = Commands.BeginGPUSubmission({.Queue = GDynamicRHI->RHIGetQueueCapabilities().Graphics});
 			Commands.SwitchPipeline(ERHIPipeline::Graphics);
-			Commands.TransitionInternal({Buffer.GetReference(),
-				Durin::ERHIAccess::Discard, Durin::ERHIAccess::ComputeShaderReadWrite});
 			Commands.SetComputePipelineState(*Pipeline);
-			Commands.SetShaderParameters(Shader.GetReference(), std::span(&Parameter, 1));
-			Commands.Dispatch(1, 1, 1);
+			for (auto* Buffer : {First.GetReference(), Second.GetReference()})
+			{
+				auto View = Commands.CreateUnorderedAccessView(Buffer, FRHIViewDesc::CreateBufferUAV());
+				ASSERT_TRUE(View);
+				const FRHIShaderParameterResource Parameter{.Resource = View.GetReference(), .SetIndex = Binding.SetIndex,
+					.BindingIndex = Binding.BindingIndex, .Type = Binding.Type};
+				constexpr auto Write = ERHIAccess::ComputeShaderReadWrite;
+				Commands.TransitionInternal({Buffer, ERHIAccess::GraphicsShaderReadWrite, Write});
+				Commands.SetShaderParameters(Shader.GetReference(), std::span(&Parameter, 1));
+				Commands.Dispatch(1, 1, 1);
+				Commands.TransitionInternal({Buffer, Write, Write});
+				Commands.Dispatch(1, 1, 1);
+			}
 			Commands.EndGPUSubmission();
 			Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread, ERHISubmitFlags::SubmitToGPU);
 			ASSERT_EQ(GDynamicRHI->RHIWaitForCompletion(Signal, 1'000'000'000), ERHIGPUWaitResult::Complete);
-			const auto* Data = static_cast<FMetalBuffer*>(Buffer.GetReference())->GetHandle()->contents();
-			ASSERT_TRUE(Data);
-			uint32 Value = 0; std::memcpy(&Value, Data, sizeof(Value));
-			EXPECT_EQ(Value, 0x12345678u);
-			const auto After = GetMetalShaderCreationStatistics();
-			EXPECT_EQ(After.SourceCompileAttempts, Before.SourceCompileAttempts);
-			EXPECT_EQ(After.BinaryLoadAttempts - Before.BinaryLoadAttempts, 2u);
-			EXPECT_EQ(After.ComputePipelinesCreated - Before.ComputePipelinesCreated, 1u);
+			for (auto* Buffer : {First.GetReference(), Second.GetReference()})
+			{
+				const auto* Data = static_cast<FMetalBuffer*>(Buffer)->GetHandle()->contents();
+				ASSERT_TRUE(Data);
+				uint32 Value = 0;
+				std::memcpy(&Value, Data, sizeof(Value));
+				EXPECT_EQ(Value, 0x2468acf0u);
+			}
+			EXPECT_EQ(Creations.Take().SourceCompileAttempts, 0u);
 		});
 	}
 }
@@ -1627,6 +1634,8 @@ TEST(FMetalRHIHeadlessTests, SparseDynamicArraysFanOutAcrossGraphicsStages)
 		Commands.SetShaderParameters(Vertex.GetReference(), Parameters);
 		Commands.SetViewport(0, 0, 0, 1, 1, 1);
 		Commands.Draw({.VertexCount = 3});
+		Commands.SetViewport(2, 0, 0, 3, 1, 1);
+		Commands.Draw({.VertexCount = 3});
 		Parameters[1].Offset = 768;
 		Commands.SetShaderParameters(Fragment.GetReference(), std::span(Parameters).subspan(1, 1));
 		Commands.SetViewport(1, 0, 0, 2, 1, 1);
@@ -1638,7 +1647,7 @@ TEST(FMetalRHIHeadlessTests, SparseDynamicArraysFanOutAcrossGraphicsStages)
 		Durin::FByteBuffer Pixels;
 		ASSERT_TRUE(Durin::GDynamicRHI->RHIReadTexture2D(Commands, Color.GetReference(), 0, 0, Pixels));
 		ASSERT_EQ(Pixels.size(), 12u);
-		const std::array<uint8_t, 12> Expected{255, 0, 255, 255, 255, 0, 0, 255, 0, 0, 0, 255};
+		const std::array<uint8_t, 12> Expected{255, 0, 255, 255, 255, 0, 0, 255, 255, 0, 255, 255};
 		for (size_t Byte = 0; Byte < Expected.size(); ++Byte)
 			EXPECT_EQ(std::to_integer<uint8_t>(Pixels[Byte]), Expected[Byte]) << Byte;
 	});

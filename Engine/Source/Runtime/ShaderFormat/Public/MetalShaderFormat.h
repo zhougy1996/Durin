@@ -32,14 +32,6 @@ namespace Durin::ShaderFormat
 	inline constexpr uint32 MaximumMetalBindings = MaximumMetalBuffers + MaximumMetalTextures + MaximumMetalSamplers;
 	inline constexpr uint32 FirstMetalVertexResourceBuffer = 16;
 
-	// Per-thread qualification counters; snapshot on the command replay thread.
-	struct FMetalFormatWorkCounters
-	{
-		uint64 MapBuilds = 0;
-		uint64 MetadataDecodes = 0;
-	};
-	SHADERFORMAT_API auto GetMetalFormatWorkCounters() -> FMetalFormatWorkCounters&;
-
 	enum class EMetalBindingSpace : uint8 { Buffer, Texture, Sampler, Invalid };
 
 	constexpr auto MetalBindingSpace(ERHIBindingType Type) -> EMetalBindingSpace

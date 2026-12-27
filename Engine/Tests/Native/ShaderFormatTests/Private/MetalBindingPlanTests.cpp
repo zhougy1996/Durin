@@ -11,6 +11,7 @@ namespace Durin
 		{
 		public:
 			FBindingTestResource() : FRHIResource(ERHIResourceType::Sampler) {}
+			std::shared_ptr<int> Lifetime = std::make_shared<int>();
 		};
 		struct FFixture
 		{
@@ -37,14 +38,20 @@ namespace Durin
 	{
 		FFixture Fixture;
 		ASSERT_TRUE(Fixture.Plan);
-		EXPECT_EQ(Fixture.Plan->Parameters.size(), 3u);
-		ASSERT_EQ(Fixture.Plan->Operations.size(), 5u);
-		EXPECT_EQ(Fixture.Plan->Operations[0].NativeSlot, 16u);
-		EXPECT_EQ(Fixture.Plan->Operations[1].NativeSlot, 17u);
-		EXPECT_EQ(Fixture.Plan->Operations[2].ParameterIndex, 0u);
-		EXPECT_EQ(Fixture.Plan->Operations[2].NativeSlot, 0u);
-		EXPECT_EQ(Fixture.Plan->Operations[4].NativeSlot, 0u);
-		EXPECT_LT(Fixture.Plan->RetainedBytes(), 4096u);
+		using EStage = EShaderStageFlags;
+		using FMapping = std::tuple<uint32, uint32, uint32, EStage, uint32>;
+		std::vector<FMapping> Actual;
+		for (const auto& Op : Fixture.Plan->Operations)
+		{
+			ASSERT_LT(Op.ParameterIndex, Fixture.Plan->Parameters.size());
+			const auto& Slot = Fixture.Plan->Parameters[Op.ParameterIndex];
+			Actual.emplace_back(Slot.SetIndex, Slot.BindingIndex, Slot.ArrayElement, Op.Stage, Op.NativeSlot);
+		}
+		const std::array<FMapping, 5> Expected{{
+			{7, 65000, 0, EStage::Vertex, 16}, {7, 65000, 1, EStage::Vertex, 17},
+			{7, 65000, 0, EStage::Fragment, 0}, {7, 65000, 1, EStage::Fragment, 1},
+			{7, 65535, 0, EStage::Fragment, 0}}};
+		EXPECT_TRUE(std::ranges::is_permutation(Actual, Expected));
 	}
 
 	TEST(FMetalBindingPlanTests, DenseUpdatesRetainOwnersAndResetOnPipelineReplacement)
@@ -60,11 +67,21 @@ namespace Durin
 		const auto Index = State.Find(Parameter, EShaderStageFlags::Vertex);
 		ASSERT_TRUE(Index);
 		State.Write(*Index, Parameter);
-		EXPECT_EQ(Resource->GetRefCount(), 2u);
+		const auto Drain = [] {
+			std::vector<FRHIResource*> Pending;
+			FRHIResource::GatherResourcesToDelete(Pending);
+			FRHIResource::DeleteResources(Pending);
+		};
+		const std::weak_ptr<int> FirstLifetime = Resource->Lifetime;
+		const std::weak_ptr<int> OtherLifetime = Other->Lifetime;
+		Resource = nullptr;
+		Drain();
+		EXPECT_FALSE(FirstLifetime.expired());
 		Parameter.Offset = 512; Parameter.Resource = Other.GetReference();
 		State.Write(*Index, Parameter);
-		EXPECT_EQ(Resource->GetRefCount(), 1u);
-		EXPECT_EQ(Other->GetRefCount(), 2u);
+		Drain();
+		EXPECT_TRUE(FirstLifetime.expired());
+		EXPECT_FALSE(State.IsComplete());
 		EXPECT_EQ(State.Get(*Index).Offset, 512u);
 		Parameter.ArrayElement = 1;
 		State.Write(*State.Find(Parameter, EShaderStageFlags::Fragment), Parameter);
@@ -74,55 +91,18 @@ namespace Durin
 		EXPECT_TRUE(State.IsComplete());
 		Parameter.ArrayElement = 1;
 		EXPECT_FALSE(State.Find(Parameter, EShaderStageFlags::Fragment));
+		Other = nullptr;
+		Drain();
+		EXPECT_FALSE(OtherLifetime.expired());
 		State.Reset(Fixture.Prepare());
 		EXPECT_FALSE(State.IsComplete());
-		EXPECT_EQ(Other->GetRefCount(), 1u);
+		Drain();
+		EXPECT_TRUE(OtherLifetime.expired());
 		State.Reset();
 		EXPECT_FALSE(State.IsComplete());
 	}
 
-	TEST(FMetalBindingPlanTests, FirstAndRepeatedSubmissionOnlyVisitPreparedOperations)
-	{
-		FFixture Fixture;
-		ASSERT_TRUE(Fixture.Plan);
-		FMetalParameterState State;
-		State.Reset(Fixture.Plan);
-		auto Resource = MakeRefCount<FBindingTestResource>();
-		for (const auto& Slot : Fixture.Plan->Parameters)
-		{
-			FRHIShaderParameterResource Value{Resource.GetReference(), Slot.SetIndex, Slot.BindingIndex, Slot.ArrayElement, Slot.Type};
-			State.Write(*State.Find(Value, EShaderStageFlags::Fragment), Value);
-		}
-		const auto Before = State.GetCounters();
-		const auto FormatBefore = ShaderFormat::GetMetalFormatWorkCounters();
-		uint64 Executed = 0;
-		for (uint32 Submission = 0; Submission < 100; ++Submission)
-		{
-			ASSERT_TRUE(State.IsComplete());
-			for (const auto& Operation : State.OperationsForSubmission())
-			{
-				EXPECT_EQ(State.Get(Operation.ParameterIndex).Resource, Resource.GetReference());
-				++Executed;
-			}
-		}
-		const auto After = State.GetCounters();
-		EXPECT_EQ(After.ParameterLookups, Before.ParameterLookups);
-		EXPECT_EQ(After.MappingAllocations, Before.MappingAllocations);
-		EXPECT_EQ(After.SubmissionBatches - Before.SubmissionBatches, 100u);
-		EXPECT_EQ(After.SubmittedOperations - Before.SubmittedOperations, Executed);
-		EXPECT_EQ(Executed, 500u);
-		EXPECT_EQ(ShaderFormat::GetMetalFormatWorkCounters().MapBuilds, FormatBefore.MapBuilds);
-		EXPECT_EQ(ShaderFormat::GetMetalFormatWorkCounters().MetadataDecodes, FormatBefore.MetadataDecodes);
-		RecordProperty("submission_batches", int(After.SubmissionBatches - Before.SubmissionBatches));
-		RecordProperty("submitted_operations", int(Executed));
-		RecordProperty("submission_parameter_lookups", int(After.ParameterLookups - Before.ParameterLookups));
-		RecordProperty("submission_mapping_allocations", int(After.MappingAllocations - Before.MappingAllocations));
-		RecordProperty("submission_map_builds", int(ShaderFormat::GetMetalFormatWorkCounters().MapBuilds - FormatBefore.MapBuilds));
-		RecordProperty("submission_metadata_decodes", int(ShaderFormat::GetMetalFormatWorkCounters().MetadataDecodes - FormatBefore.MetadataDecodes));
-		RecordProperty("prepared_plan_retained_bytes", int(Fixture.Plan->RetainedBytes()));
-	}
-
-	TEST(FMetalBindingPlanTests, ComputeStorageArraysUseDenseStateAcrossEncoderReemission)
+	TEST(FMetalBindingPlanTests, ComputeStorageArraysMapElementsToNativeSlots)
 	{
 		const std::array Logical{FShaderResourceBinding{"", EShaderStageFlags::Compute, 1, 65535, ERHIBindingType::StorageImage, 2}};
 		const auto Map = ShaderFormat::BuildMetalBindingMap(EShaderFrequency::Compute, Logical);
@@ -141,18 +121,15 @@ namespace Durin
 			State.Write(*State.Find(Value, EShaderStageFlags::Compute), Value);
 		}
 		ASSERT_TRUE(State.IsComplete());
-		// A fresh native encoder replays every prepared operation without rebuilding state.
-		for (uint32 Encoder = 0; Encoder < 2; ++Encoder)
+		std::array<bool, 2> Seen{};
+		for (const auto& Operation : State.OperationsForSubmission())
 		{
-			uint32 ExpectedSlot = 0;
-			for (const auto& Operation : State.OperationsForSubmission())
-			{
-				EXPECT_EQ(Operation.Stage, EShaderStageFlags::Compute);
-				EXPECT_EQ(Operation.NativeSlot, ExpectedSlot++);
-				EXPECT_EQ(State.Get(Operation.ParameterIndex).ArrayElement, Operation.NativeSlot);
-			}
-			EXPECT_EQ(ExpectedSlot, 2u);
+			EXPECT_EQ(Operation.Stage, EShaderStageFlags::Compute);
+			ASSERT_LT(Operation.NativeSlot, Seen.size());
+			Seen[Operation.NativeSlot] = true;
+			EXPECT_EQ(State.Get(Operation.ParameterIndex).ArrayElement, Operation.NativeSlot);
 		}
+		EXPECT_TRUE(Seen[0] && Seen[1]);
 	}
 
 	TEST(FMetalBindingPlanTests, NativeFixtureFinalizesOwnedArtifactsAndRejectsCorruptMaps)

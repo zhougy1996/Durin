@@ -18,7 +18,6 @@
 #include "MetalTexture.h"
 #include "MetalViewport.h"
 #include "MetalResourceDescriptors.h"
-#include "MetalResourceState.h"
 #include "RHIShaderParameters.h"
 #include "RHIResources.h"
 #include "RHITransition.h"
@@ -500,8 +499,13 @@ namespace Durin
 			void RHITransition(std::span<const FRHITransitionInfo> Infos) override
 			{
 				CheckRHIExecutionThread();
-				const auto Error = ValidateMetalTransitions(Infos);
-				requiref(!Error, "{}", Error.value_or(""));
+				for (const auto& Info : Infos)
+				{
+					if (Info.Buffer)
+						requiref(dynamic_cast<FMetalBuffer*>(Info.Buffer), "Metal transition requires a native buffer.");
+					else
+						requiref(dynamic_cast<FMetalTexture*>(Info.Texture), "Metal transition requires a native texture.");
+				}
 			}
 			auto RHICopyBuffer(FRHIBuffer* Source, FRHIBuffer* Destination,
 			std::span<const FRHIBufferCopyRegion> Regions) -> void override
@@ -830,7 +834,7 @@ namespace Durin
 				if (!Request) return;
 				if (Request->GetState() != ERHIGPUReadbackState::Pending) { Request->Abandon(); return; }
 				if (!State || !Active || !Source || !NumBytes || NumBytes > 64u * 1024 * 1024
-					|| Offset > Source->GetSize() || NumBytes > Source->GetSize() - Offset || Active->Readbacks.size() >= 8) { Request->Fail(); return; }
+					|| Offset > Source->GetSize() || NumBytes > Source->GetSize() - Offset) { Request->Fail(); return; }
 				NS::SharedPtr<MTL::Buffer> Owner;
 				{
 					std::lock_guard Lock(State->Mutex);

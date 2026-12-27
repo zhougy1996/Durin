@@ -864,6 +864,9 @@ namespace Durin
 		if (Info.RequiredAfter == ERHIAccess::Tracked) Info.RequiredAfter = Published.Access;
 		require(Info.ExpectedBefore != ERHIAccess::Tracked && Info.RequiredAfter != ERHIAccess::Tracked
 			&& Info.RequiredAfter != ERHIAccess::None && Info.RequiredAfter != ERHIAccess::Discard);
+		// Recording checked the ranges. Only tracked access can change at replay.
+		if (Info.Buffer) require(ValidateBufferTransition(Info));
+		else require(ValidateTextureTransition(Info));
 		return Info;
 	}
 

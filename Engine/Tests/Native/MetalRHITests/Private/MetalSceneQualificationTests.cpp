@@ -45,15 +45,13 @@ namespace Durin
 
 	TEST_P(FMetalSceneQualificationTests, PreparedSceneFirstDrawReusesNativeShadersAndPipelines)
 	{
-		FMetalShaderCreationStatistics Before;
+		std::optional<FMetalShaderCreationScope> Draw;
 		QualifySceneRenderRoutes(false, false, false, [&](bool Starting) {
 			if (std::string_view(GetParam().Backend) != "metal") return;
-			if (Starting) { Before = GetMetalShaderCreationStatistics(); return; }
-			const auto After = GetMetalShaderCreationStatistics();
-			EXPECT_EQ(After.FunctionsCreated, Before.FunctionsCreated);
-			EXPECT_EQ(After.SourceCompileAttempts, Before.SourceCompileAttempts);
-			EXPECT_EQ(After.GraphicsPipelinesCreated, Before.GraphicsPipelinesCreated);
-			EXPECT_EQ(After.ComputePipelinesCreated, Before.ComputePipelinesCreated);
+			if (Starting) { Draw.emplace(); return; }
+			ASSERT_TRUE(Draw);
+			EXPECT_EQ(Draw->Take(), FMetalShaderCreationStatistics{});
+			Draw.reset();
 		});
 	}
 

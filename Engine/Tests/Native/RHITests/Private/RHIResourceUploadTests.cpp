@@ -76,7 +76,7 @@ namespace Durin::RHICommandListTest
 		TRefCountPtr<FTestBuffer> Buffer = MakeRefCount<FTestBuffer>(2048);
 		Durin::FByteBuffer BufferSource(2048, std::byte{7});
 		FRHITextureCreateDesc Desc = FRHITextureCreateDesc::Create2D(
-			"PayloadAccountingTexture", 32, 32, EPixelFormat::RGBA8_UNORM);
+			"PayloadAccountingTexture", 32, 32, EPixelFormat::RGBA8_UNORM).SetFlags(ETextureCreateFlags::DestinationCopy);
 		TRefCountPtr<FRHITexture> Texture = MakeRefCount<FRHITexture>(Desc);
 		Durin::FByteBuffer TextureSource(32 * 32 * 4, std::byte{9});
 		FUpdateTextureRegion2D Region(0, 0, 0, 0, 32, 32);
@@ -413,13 +413,13 @@ namespace Durin::RHICommandListTest
 	{
 		auto MakeUploadTexture2D(EPixelFormat Format = EPixelFormat::RGBA8_UNORM) -> FRHITextureCreateDesc
 		{
-			return FRHITextureCreateDesc::Create2D("UploadTexture", 2, 2, Format);
+			return FRHITextureCreateDesc::Create2D("UploadTexture", 2, 2, Format).SetFlags(ETextureCreateFlags::DestinationCopy);
 		}
 
 		auto MakeUploadVolume() -> FRHITextureCreateDesc
 		{
 			return FRHITextureCreateDesc::Create3D("VolumeUpload")
-				.SetExtent(2, 2).SetDepth(2).SetFormat(EPixelFormat::R8_UNORM);
+				.SetExtent(2, 2).SetDepth(2).SetFormat(EPixelFormat::R8_UNORM).SetFlags(ETextureCreateFlags::DestinationCopy);
 		}
 	}
 

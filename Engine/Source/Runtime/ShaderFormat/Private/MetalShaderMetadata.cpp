@@ -22,7 +22,6 @@ namespace Durin::ShaderFormat
 
 	auto DecodeMetalMetadata(EShaderFrequency Frequency, FByteView Bytes) -> std::optional<FMetalBindingMap>
 	{
-		++GetMetalFormatWorkCounters().MetadataDecodes;
 		FBinaryReader Reader(Bytes, {.MaximumTotalBytes = MaximumMetadataBytes});
 		uint32 Version = 0, Stage = 0, Count = 0;
 		FMetalBindingMap Map;

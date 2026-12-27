@@ -9,6 +9,30 @@ namespace Durin
 {
 	static_assert(!std::is_constructible_v<FRHITransitionInfo, FRHIBuffer*, ERHIAccess, ERHIAccess, bool>);
 
+	TEST(FRHIResourceTransitionValidationTests, ContentDiscardDoesNotCommitAStaleBatchPrefix)
+	{
+#if ENABLE_RHI_VALIDATION
+		using namespace RHIValidation;
+		if (!IsEnabled()) return;
+		auto Image = MakeRefCount<FRHITexture>(FRHITextureCreateDesc::Create2DArray("Layers")
+			.SetFormat(EPixelFormat::RGBA8_UNORM).SetExtent(4, 4).SetArraySize(2).SetNumMips(2)
+			.SetFlags(ETextureCreateFlags::SourceCopy | ETextureCreateFlags::DestinationCopy));
+		constexpr auto Graphics = ERHIPipeline::Graphics;
+		constexpr auto Read = ERHIAccess::TransferRead;
+		constexpr auto Write = ERHIAccess::TransferWrite;
+		const FRHITextureSubresourceRange Untouched{ERHITextureAspect::Color, 1, 1, 0, 1};
+		const FRHITextureSubresourceRange Last{ERHITextureAspect::Color, 1, 1, 1, 1};
+		Image->GetValidationState().Apply(Last, Read, Graphics);
+		const std::array Batch{
+			FRHITransitionInfo{Image, Untouched, ERHIAccess::None, Write},
+			FRHITransitionInfo{Image, Last, ERHIAccess::None, Write, true}};
+		// Nonfatal replay lets the test inspect both entries after rejection.
+		EXPECT_FALSE(FTransition::Capture(Batch, Graphics).TryReplay());
+		EXPECT_EQ(Image->GetValidationState().Get(ERHITextureAspect::Color, 1, 0), ERHIAccess::None);
+		EXPECT_TRUE(FResourceIdentity(Batch[1]).Validate(Read, Graphics));
+#endif
+	}
+
 	TEST(FRHIResourceTransitionValidationTests, DisjointViewsShareBufferState)
 	{
 #if ENABLE_RHI_VALIDATION

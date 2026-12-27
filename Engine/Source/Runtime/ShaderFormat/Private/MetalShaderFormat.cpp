@@ -70,11 +70,6 @@ namespace Durin
 
 namespace Durin::ShaderFormat
 {
-	auto GetMetalFormatWorkCounters() -> FMetalFormatWorkCounters&
-	{
-		thread_local FMetalFormatWorkCounters Counters;
-		return Counters;
-	}
 	auto ResolveMetalCompileSettings(const FShaderTargetIdentity& Target) -> std::optional<FMetalCompileSettings>
 	{
 		if (!IsMetalShaderTarget(Target)) return {};
@@ -107,7 +102,6 @@ namespace Durin::ShaderFormat
 		std::span<const FShaderResourceBinding> Bindings)
 		-> std::optional<FMetalBindingMap>
 	{
-		++GetMetalFormatWorkCounters().MapBuilds;
 		if (Frequency != EShaderFrequency::Vertex
 			&& Frequency != EShaderFrequency::Fragment
 			&& Frequency != EShaderFrequency::Compute)

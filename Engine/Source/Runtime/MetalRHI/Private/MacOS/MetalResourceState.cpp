@@ -1,24 +1,7 @@
 #include "MetalResourceState.h"
-#include "RHITransition.h"
-#include "Backend/RHIValidation.h"
-#include "MetalBuffer.h"
-#include "MetalTexture.h"
 
 namespace Durin
 {
-	auto ValidateMetalTransitions(std::span<const FRHITransitionInfo> Transitions) -> std::optional<std::string>
-	{
-		if (auto Valid = ValidateTransitions(Transitions); !Valid) return Valid.error();
-		for (const auto& Transition : Transitions)
-		{
-			if (Transition.Buffer && !dynamic_cast<FMetalBuffer*>(Transition.Buffer))
-				return "Metal buffer transition requires a native Metal buffer.";
-			if (Transition.Texture && !dynamic_cast<FMetalTexture*>(Transition.Texture))
-				return "Metal texture transition requires a native Metal texture.";
-		}
-		return {};
-	}
-
 	auto GetMetalCanonicalBufferAccess(EBufferUsageFlags Usage) -> ERHIAccess
 	{
 		if (EnumHasAnyFlags(Usage, EBufferUsageFlags::UnorderedAccess)) return ERHIAccess::GraphicsShaderReadWrite;

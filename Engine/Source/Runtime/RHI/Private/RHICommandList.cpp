@@ -1441,6 +1441,7 @@ namespace Durin
 					const std::array Infos{Before == Write
 						? FRHITransitionInfo{Target, {ERHITextureAspect::Color, Data->GetMip(), 1, Data->GetLayer(), 1}, Write, Write}
 						: FRHITransitionInfo::Whole(Target, Before, Write)};
+					require(ValidateTextureTransition(Infos.front()));
 					Context.RHITransition(Infos);
 					if (Before != Write)
 						Context.RHISetTrackedAccess(std::array{FRHITrackedAccessInfo{Target, Write, Context.GetPipeline()}});
