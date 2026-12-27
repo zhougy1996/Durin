@@ -11,6 +11,7 @@
 #include "Panels/WorldOutlinerTreeDragDrop.h"
 #include "Panels/WorldOutlinerTreeSelection.h"
 #include "Widgets/MControls.h"
+#include "Widgets/MSearchBox.h"
 #include "Widgets/MTableView.h"
 #include "Widgets/MTreeExpander.h"
 #include "Widgets/MWindow.h"
@@ -216,9 +217,9 @@ namespace Durin::LevelEditor
 		std::shared_ptr<FWorldOutlinerTreeSelection> Selection;
 		std::shared_ptr<FWorldOutlinerTreeDragDrop> DragDrop;
 		std::shared_ptr<MTreeView> Tree;
-		std::shared_ptr<MEditableText> Search = std::make_shared<MEditableText>("", MEditableText::FCommit{});
+		std::shared_ptr<MSearchBox> Search;
 		std::shared_ptr<MLabel> Status = std::make_shared<MEllipsisLabel>("", &FMonaStyles::Caption);
-		std::shared_ptr<MButton> ToggleVisibility, Clear;
+		std::shared_ptr<MButton> ToggleVisibility;
 		std::shared_ptr<MMenuAnchor> Options;
 		bool RulesEditable = false;
 		std::optional<FLevelRenameTarget> PendingRename;
@@ -490,10 +491,10 @@ namespace Durin::LevelEditor
 			DragDrop->BeforeDrop = Commands.BeforeEdit;
 			Root->Tree = Tree;
 			Root->PanelCommands->MapAction(Commands.Search, {[Weak] {
-				if (auto Self = Weak.lock()) Self->Search->RequestFocus();
+				if (auto Self = Weak.lock()) Self->Search->GetInput()->RequestFocus();
 			}});
 			Root->PanelCommands->MapAction(Commands.ClearFilter, {[Weak] {
-				if (auto Self = Weak.lock()) Self->Search->SetText("");
+				if (auto Self = Weak.lock()) Self->Search->GetInput()->SetText("");
 			}});
 			// Import only tree commands. Text editing retains its own shortcuts.
 			Root->TreeCommands->MapAction(Commands.FocusSelection, {
@@ -556,18 +557,13 @@ namespace Durin::LevelEditor
 				}});
 			}
 			auto Filter = std::make_shared<MHorizontalBox>();
-			Search->SetName("Search Outliner");
-			Search->SetToolTipText("Search actors and folders");
-			Filter->AddChild(std::make_shared<MImage>(EditorIcon(EEditorIcon::Search)), {},
-				{.Padding = {0, 0, 5, 0}, .Vertical = EMonaAlign::Center});
+			Search = MSearchBox::Create("", EditorIcon(EEditorIcon::Search), EditorIcon(EEditorIcon::Close),
+				"Search", [Weak, Command = Commands.ClearFilter] {
+					if (auto Self = Weak.lock()) Self->Root->PanelCommands->TryExecuteAction(Command);
+				});
+			Search->GetInput()->SetName("Search Outliner");
+			Search->GetInput()->SetToolTipText("Search actors and folders");
 			Filter->AddChild(Search, FMonaBoxSize::Fill());
-			Clear = Root->Button("", Commands.ClearFilter);
-			Clear->SetContent(std::make_shared<MImage>(EditorIcon(EEditorIcon::Close)),
-				{.Padding = {5, 0, 5, 0}, .Vertical = EMonaAlign::Center});
-			Clear->SetName("Clear filter");
-			Clear->SetToolTipText("Clear filter");
-			Clear->SetStyleRole(&FMonaStyles::Tool);
-			Filter->AddChild(Clear);
 			Options = BuildOptions(Commands);
 			Options->SetToolTipText("Expansion, visibility and drag rules");
 			Filter->AddChild(Options, {}, {.Padding = {4, 0, 0, 0}});
@@ -619,10 +615,10 @@ namespace Durin::LevelEditor
 					if (auto Button = Weak.lock()) Button->SetCollapsed(!StringUtils::ContainsInsensitive(Name, Query));
 			}
 			// Enter and Escape finish a draft. Pointer transfers and native focus loss already chose a destination.
-			if (Search->HasFocus() && !Search->IsEditingText()) Tree->RequestFocus();
+			if (Search->GetInput()->HasFocus() && !Search->GetInput()->IsEditingText()) Tree->RequestFocus();
 			auto* Level = Context.GetLevel();
 			const auto Change = Hierarchy.Refresh(Level);
-			Hierarchy.SetFilter(Search->IsEditingText() ? Search->GetDraft() : std::string_view(Search->GetText()));
+			Hierarchy.SetFilter(Search->Refresh());
 			auto Name = LevelDisplayName(Level);
 			const bool Rebind = Change != FWorldOutlinerHierarchy::ERefresh::None || Name != LevelName;
 			LevelName = std::move(Name);
@@ -649,7 +645,6 @@ namespace Durin::LevelEditor
 			}
 			const bool Editable = Commands.CanEditLevel(Context, Level);
 			RefreshRename(Context);
-			Clear->SetCollapsed(Hierarchy.GetModel().GetFilter().empty());
 			RulesEditable = Editable;
 			Options->RefreshMenu();
 			ToggleVisibility->SetCollapsed(Context.GetSelectedActors().empty() || Entry->IsMounted());
@@ -715,5 +710,5 @@ namespace Durin::LevelEditor
 	}
 
 	auto FMonaWorldOutliner::GetTree() const -> std::shared_ptr<MTreeView> { return View ? View->Tree : nullptr; }
-	auto FMonaWorldOutliner::GetSearch() const -> std::shared_ptr<MEditableText> { return View ? View->Search : nullptr; }
+	auto FMonaWorldOutliner::GetSearch() const -> std::shared_ptr<MEditableText> { return View && View->Search ? View->Search->GetInput() : nullptr; }
 }

@@ -10,20 +10,26 @@ namespace Durin
 	struct FEditorHistoryCommands;
 	class DTransactor;
 	class MWindow;
+	class MOverlay;
+	class MModalLayer;
+	class MTreeView;
+	class MHorizontalBox;
 }
 
 namespace Durin::LevelEditor
 {
 	class ILevelEditor;
+	class MComponentMenu;
 	struct FLevelEditorContext;
+	struct FLevelEditorCommands;
 
 	// Lives with the level toolkit. Widget callbacks only borrow the current binding.
 	class FMonaDetails final : public std::enable_shared_from_this<FMonaDetails>
 	{
 	public:
 		FMonaDetails(ILevelEditor& InEditor, FLevelEditorContext& InContext, FDetailsProjection InLayout, std::function<bool()> InPrepare, const FEditorHistoryCommands& InCommands,
-			PropertyEditor::FReferenceActions InActions = {})
-			: Editor(InEditor), Context(InContext), Layout(InLayout), Prepare(std::move(InPrepare)), Commands(InCommands), Actions(std::move(InActions)) {}
+			PropertyEditor::FReferenceActions InActions = {}, std::shared_ptr<FLevelEditorCommands> InWorkspace = {})
+			: Editor(InEditor), Context(InContext), Layout(InLayout), Prepare(std::move(InPrepare)), Commands(InCommands), Actions(std::move(InActions)), Workspace(std::move(InWorkspace)) {}
 		~FMonaDetails();
 		auto IsOpen() const -> bool { return View != nullptr; }
 		auto Content(DTransactor& History) -> std::shared_ptr<MWidget>;
@@ -35,7 +41,7 @@ namespace Durin::LevelEditor
 
 	private:
 		auto Selected() const -> DetailsPanelTargeting::FTarget;
-		auto ChooseComponent(size_t Index) -> void;
+		auto ChooseComponent(MTreeView& Tree, FMonaListItemId Id, EKeyModFlags Mods, bool All) -> void;
 		auto IsSelectionCurrent() const -> bool { return Selection == Selected(); }
 		auto IsHeaderCurrent() -> bool;
 		auto BuildHeader(const std::shared_ptr<MVerticalBox>& Header) -> FDetailsViewHeader;
@@ -44,9 +50,14 @@ namespace Durin::LevelEditor
 		FDetailsProjection Layout;
 		std::shared_ptr<IMonaDetailsView> View;
 		std::weak_ptr<MVerticalBox> CurrentHeader;
+		std::shared_ptr<MOverlay> Surface;
+		std::shared_ptr<MModalLayer> ComponentLayer;
+		std::weak_ptr<MComponentMenu> ActiveMenu;
+		std::weak_ptr<MWidget> AddButton;
 		std::function<bool()> Prepare;
 		const FEditorHistoryCommands& Commands;
 		PropertyEditor::FReferenceActions Actions;
+		std::shared_ptr<FLevelEditorCommands> Workspace;
 		std::optional<DetailsPanelTargeting::FTarget> Locked;
 		std::weak_ptr<MWindow> Window;
 		DetailsPanelTargeting::FTarget Selection;
@@ -54,10 +65,28 @@ namespace Durin::LevelEditor
 		{
 			TObjectKey<DActorComponent> Key;
 			FName Name;
+			TObjectKey<DActorComponent> Parent;
 		};
 		std::vector<FComponentOption> Components;
 		TObjectKey<DActorComponent> Renaming;
+		TObjectKey<DActorComponent> SceneRoot;
 		DetailsPanelTargeting::FComponentRevision ComponentRevision;
 		std::string ActorLabel;
+		bool FocusTree = false;
+		using FPart = TObjectKey<DActorComponent>;
+		enum class EPartAction { Add, Rename, Copy, Paste, Duplicate, Delete, Reparent, MakeRoot };
+		auto CanEditComponents() -> bool;
+		// The primary component follows the editor selection. Additional rows belong to this inspector.
+		std::vector<FPart> SelectedParts;
+		FPart RangeAnchor;
+		EKeyModFlags ComponentPressMods = EKeyModFlags::None;
+		bool PartsChanged = false;
+		auto SelectParts(std::vector<FPart> Parts, FPart Anchor = {}) -> void;
+		auto EditPart(EPartAction Action, FPart Part, FPart Parent = {}, TObjectKey<DClass> Type = {}) -> bool;
+		auto OpenComponents(FPart Part, bool Add, const std::shared_ptr<MWidget>& Restore, FVector2f Point, FPart DropRoot = {}) -> void;
+		auto BindComponentDrag(const std::shared_ptr<MTreeView>& Tree) -> void;
+		auto AddComponentButton(MHorizontalBox& Bar) -> void;
+		auto UpdateComponentMenu() -> void;
+		auto BuildTree(AActor& Actor, const std::shared_ptr<MVerticalBox>& Header) -> void;
 	};
 }

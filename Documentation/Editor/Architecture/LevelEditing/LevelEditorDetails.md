@@ -4,7 +4,7 @@ Summary: Define Actor/Component inspection targets, component aggregation, gener
 
 Modules: LevelEditor, DurinEd, Engine, Mona
 
-Last reviewed: 2026-12-26
+Last reviewed: 2026-12-28
 
 ## Host Ownership
 
@@ -21,25 +21,77 @@ distinguishes read-only, disabled and hidden fields. Generated components
 and read-only worlds retain inspection and search. Their Mona Details
 panels omit editing controls and history commands.
 
-Choose **Lock Details** in a reference row's **…** menu to keep inspecting
+Choose **Lock** in the header or **Lock Details** in a reference row's **…** menu to keep inspecting
 the current owner while selecting another Actor. Component switches stay
 local while locked. **Use Selected** reads the primary Actor from the live
-selection. **Unlock Details** resumes following selection. Losing the
+selection. Click **Locked** to resume following selection. Losing the
 inspected target releases the lock. **Browse to Target** frames an Actor
 or opens the Content Browser and scrolls to the referenced asset.
 
-The panel binds the shared editor style source. Standalone tests can install a local publisher. The title and top-level categories use Heading. The form reflows the existing name, value and reset widgets at the [panel breakpoints](../../Design/MonaEditorStyle.md#level-panels). The retained property layout marks intrinsic vectors and the rotation adapter as component groups. Each coordinate keeps its own handle, edit session and reset action. A width change updates grid slots in place and requests a reveal for the current focus. It preserves expansion, filtering and popup ownership. Field controls inherit their [typed surface roles](../../../Runtime/Application/MonaWidgets.md#typed-styles-and-surface-themes). Replacing a palette preserves the current binding, selection, drag preview and transaction. Presentation changes must never publish a property notification or append history. The [headless drag regression](../../../../Engine/Tests/Native/EngineTests/Private/Viewport/DetailsSelectionTests.cpp) swaps the pressed brush during a captured preview and checks both guarantees before cancelling the edit.
+The panel binds the shared editor style source. Standalone tests can install a local publisher. The selection summary and top-level categories use Heading. The form reflows the existing name, value and reset widgets at the [panel breakpoints](../../Design/MonaEditorStyle.md#level-panels). The retained property layout marks intrinsic vectors and the rotation adapter as component groups. Each coordinate keeps its own handle and edit session. The trailing reset button uses the parent property handle to restore all axes in one transaction. Right-click a changed coordinate to restore just that axis. A width change updates grid slots in place and requests a reveal for the current focus. It preserves expansion, filtering and popup ownership. Field controls inherit their [typed surface roles](../../../Runtime/Application/MonaWidgets.md#typed-styles-and-surface-themes). Replacing a palette preserves the current binding, selection, drag preview and transaction. Presentation changes must never publish a property notification or append history. The [headless drag regression](../../../../Engine/Tests/Native/EngineTests/Private/Viewport/DetailsSelectionTests.cpp) swaps the pressed brush during a captured preview and checks both guarantees before cancelling the edit.
 
-**Window → Details** opens or focuses the [Details panel](../../../../Engine/Source/Editor/LevelEditor/Private/Panels/MonaDetails.cpp). Select an Actor in the Outliner or viewport. The panel displays its label and offers **Inspect** for switching between the Actor and its live components. Selecting the Actor clears the explicit component, even when it has a scene root. A single Actor exposes its aggregate layout. Selecting a component shows its own layout. Generated components and read-only worlds block editing.
+**Window → Details** opens or focuses the [Details panel](../../../../Engine/Source/Editor/LevelEditor/Private/Panels/MonaDetails.cpp). Select an Actor in the Outliner or viewport. Edit a single Actor label in the top field. Enter submits through the same workspace rename command as the Outliner. Escape cancels the draft. Undo restores the previous label.
 
-For an editable component, choose **Rename** beside **Inspect** or press
-**F2** with the picker focused. The Mona workspace selects the current name.
+The **(Self)** row represents the Actor. The tree nests scene components under their attachment parents within this Actor. Other live components appear directly under the Actor. Expand or collapse branches and use the arrow keys to navigate. The tree shows one to five rows according to the available height. Selecting the Actor clears the explicit component, even when it has a scene root. A single Actor exposes its aggregate layout. Selecting a component shows its own layout. Generated components and read-only worlds block editing.
+
+Use **+ Add** on a single editable Actor to search registered, constructible
+component classes. Camera, Collision, Gameplay, Lights, Rendering and Scene
+group available types by ancestry. Search matches both category and type
+names. Empty groups disappear. Selecting a result inspects the new instance. Scene
+components attach to the inspected scene component or the Actor root.
+The first scene component on a rootless Actor becomes its root.
+
+Right-click **(Self)** to add or paste a component, including on an empty
+editable Actor. Component rows offer **Add Component**, **Rename**, **Copy**,
+**Paste**, **Duplicate**, **Make Root**, **Detach (Keep World)** and **Delete**
+as applicable. The menu acts on the clicked component, even
+when another row is selected. Deletion requires an instance. Duplication
+also excludes the root. Camera, light and mesh rows have class icons.
+
+Ctrl-click toggles a component. Shift-click selects a range in visible tree
+order. Ctrl+Shift adds that range and Ctrl+A selects visible editable rows.
+The inspector shows common properties, retaining one primary component for
+the level selection or panel lock. Selecting **(Self)** clears the group.
+Generated components remain individually inspectable. For a group, right-click
+a selected row to copy the selection. Single-component commands such as
+Rename, Make Root, Delete and drag reattachment require a single selection.
+
+With tree focus, Ctrl+C takes one snapshot of the selected components and
+their editable descendants on the same Actor, including collapsed branches.
+Overlapping branches appear once. Ctrl+V pastes under the primary scene
+component or the Actor root. Menu paste targets the clicked row. On an empty
+Actor the first pasted scene component becomes the root. The editor clipboard
+supports other Actors in the same Level. Copy records no history.
+
+Snapshot creation and paste each duplicate all components and owned objects
+in one identity map. Serialized object references between branches resolve
+to their new counterparts. Parent indices restore internal attachments in
+parent-first order with the original relative transforms. Paste assigns
+unique names, selects the pasted group and records one undoable edit.
+
+**Root** marks the scene component supplying the Actor transform. Choose
+**Make Root** on an eligible scene component to promote it. The previous
+root becomes its child. Both retain their world transforms and the new
+root inherits the Actor's external attachment. Dragging onto the root
+offers **Make Root** and, when it changes the parent, **Attach to Root**.
+The drag tooltip explains the proposed operation or why a drop is invalid.
+
+Drag a non-root scene component onto another scene component of the same
+Actor to change parents, or onto **(Self)** to detach. Both preserve the
+world transform. The tree defers click selection until release to keep
+the source alive during dragging. Preview and submission share
+`DEditorActorSubsystem::CanReparentComponent`. Cycles, self-attachment,
+generated targets and cross-Actor moves are rejected. See
+[component structure history](#component-structure-history) for replay.
+
+For an editable component, choose **Rename** beside the component tree or press
+**F2** with the tree focused. The Mona workspace selects the current name.
 Enter or **Rename** submits the draft. Escape cancels it. The Level Editor
 checks the original level, owner, component and name before calling the
 [component rename transaction](#component-structure-history). A removed or
 replaced component cannot redirect a rename to its owner or another component.
 
-With several Actors selected, Mona shows their count and the [common property rows](../PropertyEditing/ReflectedPropertyEditing.md#multiple-objects) from their registered layouts. A shared root transform edits each Actor's own component. The component picker returns with single selection. Search and locking cover the full selection. Replacing any selected Actor retires the previous controls, even when the primary Actor stays selected.
+With several Actors selected, Mona shows their count and the [common property rows](../PropertyEditing/ReflectedPropertyEditing.md#multiple-objects) from their registered layouts. A shared root transform edits each Actor's own component. The component tree returns with single selection. Search and locking cover the full selection. Replacing any selected Actor retires the previous controls, even when the primary Actor stays selected.
 
 [Dynamic array rows](../PropertyEditing/ReflectedPropertyEditing.md#container-edits) show the length range for a mixed selection. **Add** appends one default item per owner. **Clear** empties all selected arrays. When lengths agree, edit a common index or use **Insert**, **Remove**, **Up** and **Down**. Each command creates at most one history entry. Changing any owner's structure invalidates old controls, including after a same-length move.
 
@@ -47,13 +99,13 @@ Maps show only keys present in all targets. Editing a value, renaming a key, add
 
 Different values display a dash in the checkbox or **Multiple Values**. Activating a mixed checkbox requests unchecked for all targets. Undo restores the distinct values. Type an absolute number to replace the selected values. Multi-object numeric rows disable dragging even when all values agree. A field hidden on any target stays hidden. A disabled or read-only target prevents a batch write.
 
-[DetailsPanelTargeting](../../../../Engine/Source/Editor/LevelEditor/Private/Panels/DetailsPanelTargeting.cpp) resolves the primary Actor, component ownership and write access for both panels from the workspace selection set. Drawing or reopening a panel preserves an explicit component choice. The panel keeps object keys for the displayed choices, settles active edits and checks the target again after handoff. A stale menu cannot select a replacement by index. Switching targets cancels outstanding previews before rebuilding the form. Selection alone creates no property transaction.
+[DetailsPanelTargeting](../../../../Engine/Source/Editor/LevelEditor/Private/Panels/DetailsPanelTargeting.cpp) resolves the primary Actor, component ownership and write access for both panels from the workspace selection set. Drawing or reopening a panel preserves an explicit component choice. The panel keeps object keys for the displayed choices, settles active edits and checks the target again after handoff. A stale tree cannot select a replacement by index. Switching targets cancels outstanding previews before rebuilding the form. Selection alone creates no property transaction.
 
-`FMonaDetails` supplies the selection, lock, component picker, workspace commands and `FLevelDetailHostContext` to the [DurinEd view](../PropertyEditing/PropertyDetailsViews.md#mona-view). The view caches each object's layout with its registered customizations and default properties. [Actor aggregation](#actor-and-component-targets) determines the root transform and child layouts. DurinEd projects [supported retained rows](../PropertyEditing/ReflectedPropertyEditing.md#retained-property-rows) from the visible layout. Component, category and member groups form nested branches. Each panel remembers expansion by inspected class and group identifiers until close. Categories start with their declared collapse state. Search opens matching paths temporarily and leaves saved expansion unchanged. Relative location, rotation, scale and camera settings expand through shared struct child handles. Rotation shows Roll, Pitch and Yaw in degrees. Each angle uses the [quaternion projection](../PropertyEditing/ReflectedPropertyEditing.md#quaternion-editing) for preview, reset and history.
+`FMonaDetails` supplies the selection, lock, component tree, workspace commands and `FLevelDetailHostContext` to the [DurinEd view](../PropertyEditing/PropertyDetailsViews.md#mona-view). The view caches each object's layout with its registered customizations and default properties. [Actor aggregation](#actor-and-component-targets) determines the root transform and child layouts. DurinEd projects [supported retained rows](../PropertyEditing/ReflectedPropertyEditing.md#retained-property-rows) from the visible layout. Component, category and member groups form nested branches. Each panel remembers expansion by inspected class and group identifiers until close. Categories start with their declared collapse state. Search opens matching paths temporarily and leaves saved expansion unchanged. Relative location, rotation, scale and camera settings expand through shared struct child handles. Rotation displays X (Roll), Y (Pitch) and Z (Yaw) in degrees. Tooltips retain the angle names. Each angle uses the [quaternion projection](../PropertyEditing/ReflectedPropertyEditing.md#quaternion-editing) for preview, reset and history.
 
 LevelEditor supplies Mona widgets for all of its custom rows. The shared [custom row declarations](../PropertyEditing/PropertyDetailsViews.md#object-view-customization) supply sky light diagnostics and recapture, cloud status, spline point controls, spline mesh output and material slots. Spline edits check the evaluation snapshot and selected points before dispatching an existing spline command. Numeric spline drafts commit on acceptance. Material pickers use the shared reference control and material slot model. Clear resets the selected override to the inherited material. A mesh swap, slot change or history replay that changes the displayed bindings retires the old commands.
 
-Actor layouts and the component picker track the Actor's component revision and the object array's membership and name revisions. A changed revision triggers comparison of the relevant component identities, names and order before reuse. Unrelated object churn can trigger a check without rebuilding the form. The aggregate layout also checks the root directly and excludes generated components. The picker includes live generated components and checks the Actor label independently.
+Actor layouts and the component tree track the Actor's component revision and the object array's membership and name revisions. A changed revision triggers comparison of the relevant component identities, names and order before reuse. Unrelated object churn can trigger a check without rebuilding the form. The aggregate layout also checks the root directly and excludes generated components. The tree includes live generated components. It checks the Actor label and attachment parents independently because reattaching a component can preserve membership.
 
 The fixed search box applies its draft to the [shared filter](../PropertyEditing/PropertyDetailsViews.md#layout-cache-and-search). Only the scrollable results change during typing. Escape restores the committed query. The panel checks layout dependencies before refreshing or accepting edits. Each result reads and writes its actual owner, so editing a child through the Actor leaves workspace selection intact.
 
@@ -94,7 +146,7 @@ reconcile the current edit through owner-context handling.
 ## Component Structure History
 
 The component tree routes component addition, deletion, duplication, renaming,
-and reparenting through the host's `DEditorActorSubsystem` and application transactor.
+pasting, root promotion and reparenting through the host's `DEditorActorSubsystem` and application transactor.
 Each operation joins one application scope, with package dirty-state tracking and
 preflight rejection before writes. Generated components, read-only targets,
 and actors participating in play are rejected. Deletion and duplication require

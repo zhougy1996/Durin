@@ -112,16 +112,16 @@ namespace Durin::PropertyEditor
 		};
 
 		// A native component's constructor defaults belong to its owning actor's template graph.
-		auto FindChangedDefault(const FPropertyEditTarget& Target) -> std::optional<FDefaultLeaf>
+		auto FindChangedDefault(const FPropertyEditTarget& Target, bool RequireEditable = true) -> std::optional<FDefaultLeaf>
 		{
 			using Kind = DurinCodeGen::EPropertyGenFlags;
 			if (!Target.Object || Target.Object->IsTemplateObject() || !Target.Validate()
 				|| Target.SnapshotProperty != Target.MemberProperty || Target.SnapshotContainer != Target.Object
 				|| Target.Object->GetClass()->FindPropertyByName(Target.MemberProperty->NamePrivate) != Target.MemberProperty
-				|| Target.GetEditState() != EPropertyEditState::Editable) return {};
+				|| (RequireEditable && Target.GetEditState() != EPropertyEditState::Editable)) return {};
 			const auto* Field = Target.LeafProperty;
 			if (!IsSupportedMember(Field) || Field->GetKind() == Kind::Array || Field->GetKind() == Kind::Map
-				|| (Field->GetKind() == Kind::Struct && !MatchesValueType<FQuat>(Field))) return {};
+				|| (Field->GetKind() == Kind::Struct && !MatchesValueType<FQuat>(Field) && !IsVectorStruct(GetChildStruct(*Field)))) return {};
 			const DObject* Root = Target.Object;
 			if (const auto* Component = Cast<DActorComponent>(Root); Component && Component->GetOwner()
 				&& Component->GetCreationMethod() == EComponentCreationMethod::Native)
@@ -365,6 +365,15 @@ namespace Durin::PropertyEditor
 		if (!Parent || !Parent->GetObject()) return {};
 		auto Child = Parent->GetChildNode({std::move(Target)});
 		return std::make_shared<FPropertyHandleBase>(FPropertyNodeBinding{Child, PropertyValue.Binding.StandaloneRoot, PropertyValue.Binding.View});
+	}
+
+	// Filtering is a comparison, including for read-only or condition-disabled rows.
+	auto FPropertyHandleBase::DiffersFromDefault() const -> bool
+	{
+		if (PerObject.empty()) return FindChangedDefault(ResolveTarget(), false).has_value();
+		return std::ranges::any_of(PerObject, [](const auto& Child) {
+			return FindChangedDefault(Child->ResolveTarget(), false).has_value();
+		});
 	}
 
 	auto IPropertyHandle::CanResetToDefault() const -> bool

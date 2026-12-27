@@ -294,8 +294,12 @@ namespace Durin::PropertyEditor
 						Recurse(Recurse, Handle->GetChildHandle(Child.NamePrivate), MakeMemberLabel(Child), Query, Depth + 1);
 						return false;
 					});
-					if (Type == Z_Construct_DStruct_FLinearColor() && FirstChannel < Rows.size())
-						Rows[FirstChannel].ColorHandle = Handle;
+					if (Path.back().bInlineComponents)
+					{
+						for (auto I = FirstChannel; I < Rows.size(); ++I) Rows[I].StructHandle = Handle;
+					}
+					else if (Type == Z_Construct_DStruct_FLinearColor() && FirstChannel < Rows.size())
+						Rows[FirstChannel].StructHandle = Handle;
 					Path.pop_back();
 				}
 				else if (auto Binding = BindScalar(Handle)) Append(Name, std::move(*Binding));

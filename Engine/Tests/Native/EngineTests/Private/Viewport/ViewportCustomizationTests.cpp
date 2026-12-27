@@ -301,7 +301,7 @@ TEST(FActorComponentDetailsTests, RetainedActorUsesSharedGroupsSearchAndComponen
 	auto Refresh = [&] { Details->Refresh(); Root.Update(); };
 	auto Key = [&](EKey Code) { return Root.Dispatch({EMonaInput::KeyDown, {}, Code}); };
 	Refresh();
-	ASSERT_TRUE(Key(EKey::Tab));
+	ASSERT_TRUE(Key(EKey::Tab) && Key(EKey::Tab));
 	auto Picker = Root.GetFocus();
 	ASSERT_TRUE(Key(EKey::Tab));
 	auto Search = std::dynamic_pointer_cast<MEditableText>(Root.GetFocus());
@@ -446,7 +446,7 @@ TEST(FActorComponentDetailsTests, CustomRowsShareSearchOrderHostAdmissionAndHist
 	Refresh();
 	EXPECT_GE(Custom->Refreshed, 2);
 	const auto Old = Custom->Write;
-	ASSERT_TRUE(Key(EKey::Tab) && Key(EKey::Tab));
+	Details->Focus();
 	for (char C : std::string_view("apply"))
 	{
 		ASSERT_TRUE(Root.Dispatch({.Type = EMonaInput::Character, .Codepoint = uint32(C)}));
@@ -720,7 +720,7 @@ TEST(FActorComponentDetailsTests, MultiSelectionArrayRowsFollowAllOwnersAndRetir
 		return false;
 	};
 	Refresh();
-	ASSERT_TRUE(Key(EKey::Tab));
+	Details->Focus();
 	ASSERT_TRUE(std::dynamic_pointer_cast<MEditableText>(Root.GetFocus()));
 	for (const char C : std::string_view("WeightedBlendables"))
 		ASSERT_TRUE(Root.Dispatch({.Type = EMonaInput::Character, .Codepoint = uint32(C)}));
@@ -791,7 +791,7 @@ TEST(FActorComponentDetailsTests, ArrayButtonsRebuildTheFilteredFormAndUseWorksp
 		return false;
 	};
 	Refresh();
-	ASSERT_TRUE(Key(EKey::Tab) && Key(EKey::Tab));
+	Details->Focus();
 	ASSERT_TRUE(std::dynamic_pointer_cast<MEditableText>(Root.GetFocus()));
 	for (const char C : std::string_view("WeightedBlendables"))
 	{

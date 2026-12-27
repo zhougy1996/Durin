@@ -552,7 +552,7 @@ namespace Durin::LevelEditor
 				GetHistoryCommands(), PropertyEditor::FReferenceActions{
 					.SelectedAssets = ContentBrowserCallbacks.GetSelectedAssets,
 					.RevealAsset = ContentBrowserCallbacks.RevealAsset,
-					.FocusActor = [this](AActor* Actor) { SceneViewportPanel->FocusActor(Actor); } });
+					.FocusActor = [this](AActor* Actor) { SceneViewportPanel->FocusActor(Actor); } }, Commands);
 		}
 		return *MonaDetails;
 	}

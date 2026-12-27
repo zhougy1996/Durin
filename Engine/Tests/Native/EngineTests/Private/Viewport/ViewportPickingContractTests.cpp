@@ -476,10 +476,11 @@ TEST(FViewportPickingContractTests, ViewportPickAndRetainedOutlinerShareDetailsS
 	Details->Refresh();
 	DetailsRoot.Update();
 	ASSERT_TRUE(Key(EKey::Tab));
-	auto Picker = std::dynamic_pointer_cast<MComboBox>(DetailsRoot.GetFocus());
+	ASSERT_TRUE(Key(EKey::Tab));
+	auto Picker = std::dynamic_pointer_cast<MTreeView>(DetailsRoot.GetFocus());
 	ASSERT_TRUE(Picker);
-	EXPECT_EQ(Picker->GetSelection(), 0u);
-	ASSERT_TRUE(Key(EKey::Enter) && Key(EKey::Down) && Key(EKey::Enter));
+	EXPECT_EQ(Picker->GetSelectedItems(), std::vector<FMonaListItemId>{{1}});
+	ASSERT_TRUE(Key(EKey::Down));
 	Details->Refresh();
 	Panel->Refresh();
 	Root.Update();
@@ -492,7 +493,7 @@ TEST(FViewportPickingContractTests, ViewportPickAndRetainedOutlinerShareDetailsS
 	EXPECT_EQ(Context.GetPrimarySelectedActor(), First);
 	Details->Refresh();
 	EXPECT_FALSE(Selection.GetSelectedComponent());
-	ASSERT_TRUE(Key(EKey::Tab));
+	Details->Focus();
 	EXPECT_TRUE(std::dynamic_pointer_cast<MEditableText>(DetailsRoot.GetFocus()));
 	Panel->Refresh();
 	EXPECT_EQ(Events, 2);

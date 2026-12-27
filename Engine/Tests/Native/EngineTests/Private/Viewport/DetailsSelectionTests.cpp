@@ -1,6 +1,7 @@
 #include "Panels/DetailsPanelTargeting.h"
 #include "Math/Operations.h"
 #include "Application/MonaApplication.h"
+#include "Application/MonaDecoratedDragDropOp.h"
 #include "ApplicationCoreGlobals.h"
 #include "Panels/MonaDetails.h"
 #include "Widgets/EditorRenameDialog.h"
@@ -84,6 +85,28 @@ namespace
 			if (!Focus || (Focus->GetName() != FName("DetailsGroup") && Focus->GetName() != FName("ReferenceActions")
 				&& Focus->GetName() != FName("ResetToDefault"))) return true;
 		} while (Root.GetFocus() != Start);
+		return false;
+	}
+
+	auto FocusComponentTree(FMonaWidgetRoot& Root) -> std::shared_ptr<MTreeView>
+	{
+		Root.SetFocus(nullptr);
+		for (int Step = 0; Step < 5; ++Step)
+		{
+			if (!Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Tab})) break;
+			if (auto Tree = std::dynamic_pointer_cast<MTreeView>(Root.GetFocus())) return Tree;
+		}
+		return {};
+	}
+
+	auto ClickDetailsButton(FMonaWidgetRoot& Root, FName Name) -> bool
+	{
+		// Locate header and filter actions by their accessible names.
+		for (float Y = 4; Y < 90; Y += 8)
+			for (float X = 8; X < 460; X += 24)
+				for (auto Hit = Root.Pick({X, Y}); Hit; Hit = Hit->GetParent())
+					if (Hit->GetName() == Name)
+						return Root.Dispatch({EMonaInput::Down, {X, Y}}) && Root.Dispatch({EMonaInput::Up, {X, Y}});
 		return false;
 	}
 
@@ -206,6 +229,258 @@ TEST(FDetailsPanelTargetingTests, RetainedComponentRequiresSingleExplicitEditabl
 	EXPECT_TRUE(ResolveTarget(&Selection, false).bMultiple);
 }
 
+TEST(FDetailsPanelTargetingTests, ComponentMenusAndDropsUseCapturedTargetsAndHistory)
+{
+	using namespace Durin;
+	using namespace LevelEditor;
+	Tests::FActorEditorFixture Editor;
+	FLevelEditorContext Context;
+	Context.EditorHost = Editor.GetEditor();
+	Context.SynchronizeActiveWorld();
+	auto* Actor = Context.GetLevel()->SpawnActor<AActor>("Owner");
+	ASSERT_TRUE(Actor);
+	auto* Base = Cast<DSceneComponent>(Actor->AddInstanceComponent(DSceneComponent::StaticClass(), "Base"));
+	auto* Child = Cast<DSceneComponent>(Actor->AddInstanceComponent(DSceneComponent::StaticClass(), "Child"));
+	ASSERT_TRUE(Base && Child);
+	Actor->SetRootComponent(Base);
+	ASSERT_TRUE(Child->SetupAttachment(Base));
+	Child->SetRelativeLocation({4, 0, 0});
+	auto& Selection = Context.GetMutableSelectionSet();
+	Selection.SelectActor(Actor);
+	Tests::FLevelEditorModeTestHost Host(Context);
+	auto& History = *Editor.GetTransactions();
+	auto Commands = MakeDetailsHistoryCommands(History);
+	bool Allow = true;
+	auto Details = std::make_shared<FMonaDetails>(Host, Context, PropertyEditor::BuildVisibleDetailRows,
+		[&] { return Allow; }, Commands);
+	FMonaWidgetRoot Root;
+	ASSERT_TRUE(Root.SetSurface({460, 780}, 1));
+	struct FDragObserver final : MVerticalBox
+	{
+		std::shared_ptr<FMonaDecoratedDragDropOp> Drag;
+		auto OnDragEnter(const FMonaDragDropEvent& Event) -> void override
+		{
+			Drag = Event.GetOperationAs<FMonaDecoratedDragDropOp>();
+		}
+	};
+	auto Observer = std::make_shared<FDragObserver>();
+	Observer->AddChild(Details->Content(History), FMonaBoxSize::Fill());
+	ASSERT_TRUE(Root.SetContent(Observer));
+	FEditorStyle Theme;
+	ASSERT_TRUE(Theme.Publish({}));
+	Root.SetStyleSource(Theme.GetSource());
+	auto Refresh = [&] { Details->Refresh(); Root.Update(); };
+	auto Key = [&](EKey Code) { return Root.Dispatch({EMonaInput::KeyDown, {}, Code}); };
+	Refresh();
+	ASSERT_TRUE(ClickDetailsButton(Root, "AddComponent"));
+	Refresh();
+	ASSERT_TRUE(std::dynamic_pointer_cast<MEditableText>(Root.GetFocus()));
+	for (char C : std::string_view("camera"))
+		ASSERT_TRUE(Root.Dispatch({.Type = EMonaInput::Character, .Codepoint = uint32(C)}));
+	Refresh();
+	ASSERT_TRUE(Key(EKey::Tab));
+	auto Choice = std::dynamic_pointer_cast<MButton>(Root.GetFocus());
+	ASSERT_TRUE(Choice);
+	ASSERT_NE(Choice->GetCaption().find("Camera"), std::string::npos);
+	ASSERT_TRUE(Key(EKey::Enter));
+	Refresh();
+	auto* Camera = Cast<DCameraComponent>(Selection.GetSelectedComponent());
+	ASSERT_TRUE(Camera);
+	EXPECT_EQ(Camera->GetAttachParent(), Base);
+	auto Position = [&](uint64 Id) {
+		auto Tree = FocusComponentTree(Root);
+		auto Row = Tree ? Tree->GetVisibleRow(FMonaListItemId{Id}) : nullptr;
+		if (!Row) return FVector2f{};
+		const auto Clip = Row->GetArrangedGeometry().Clip;
+		return (Clip.Min + Clip.Max) * 0.5f;
+	};
+	auto Drop = [&](uint64 From, uint64 To, std::string_view Hint) {
+		const auto Origin = Position(From), End = Position(To);
+		ASSERT_TRUE(Root.Dispatch({EMonaInput::Down, Origin}));
+		Refresh();
+		ASSERT_TRUE(Root.Dispatch({EMonaInput::Move, End}));
+		ASSERT_TRUE(Root.IsDragDropping());
+		ASSERT_TRUE(Observer->Drag);
+		EXPECT_EQ(Observer->Drag->GetToolTip(), Hint);
+		Root.Dispatch({EMonaInput::Up, End});
+		Refresh();
+	};
+	const auto World = Camera->GetWorldLocation();
+	const auto Count = History.GetQueueLength();
+	Allow = false;
+	ASSERT_NO_FATAL_FAILURE(Drop(4, 3, "Attach to Child (Keep World)"));
+	EXPECT_EQ(Camera->GetAttachParent(), Base);
+	Allow = true;
+	ASSERT_NO_FATAL_FAILURE(Drop(4, 3, "Attach to Child (Keep World)"));
+	ASSERT_EQ(Camera->GetAttachParent(), Child);
+	EXPECT_EQ(Camera->GetWorldLocation(), World);
+	ASSERT_NO_FATAL_FAILURE(Drop(3, 4, "Cannot attach to a descendant"));
+	EXPECT_EQ(Child->GetAttachParent(), Base);
+	EXPECT_EQ(History.GetQueueLength(), Count + 1);
+	ASSERT_TRUE(History.Undo());
+	Refresh();
+	EXPECT_EQ(Camera->GetAttachParent(), Base);
+	ASSERT_TRUE(History.Redo());
+	Refresh();
+	ASSERT_NO_FATAL_FAILURE(Drop(4, 1, "Detach (Keep World)"));
+	EXPECT_FALSE(Camera->GetAttachParent());
+	auto Action = [&](uint64 Id, std::string_view Caption) {
+		ASSERT_TRUE(Root.Dispatch({EMonaInput::ContextMenu, Position(Id)}));
+		Refresh();
+		for (int I = 0; I < 10; ++I)
+		{
+			auto Button = std::dynamic_pointer_cast<MButton>(Root.GetFocus());
+			ASSERT_TRUE(Button);
+			if (Button->GetCaption() == Caption)
+			{
+				ASSERT_TRUE(Key(EKey::Enter));
+				Refresh();
+				return;
+			}
+			ASSERT_TRUE(Key(EKey::Down));
+		}
+		FAIL() << Caption;
+	};
+	ASSERT_NO_FATAL_FAILURE(Action(4, "Duplicate"));
+	auto* Copy = Selection.GetSelectedComponent();
+	ASSERT_TRUE(Copy && Copy != Camera);
+	ASSERT_NO_FATAL_FAILURE(Action(5, "Delete"));
+	EXPECT_FALSE(Actor->OwnsComponent(Copy));
+	ASSERT_TRUE(History.Undo());
+	Refresh();
+	EXPECT_TRUE(Actor->OwnsComponent(Copy));
+	ASSERT_NO_FATAL_FAILURE(Action(4, "Copy"));
+	ASSERT_NO_FATAL_FAILURE(Action(3, "Paste"));
+	auto* Pasted = Cast<DCameraComponent>(Selection.GetSelectedComponent());
+	ASSERT_TRUE(Pasted && Pasted != Camera);
+	EXPECT_EQ(Pasted->GetAttachParent(), Child);
+	ASSERT_TRUE(History.Undo());
+	Refresh();
+	ASSERT_NO_FATAL_FAILURE(Drop(4, 2, "Attach to Root or Make Root"));
+	auto First = std::dynamic_pointer_cast<MButton>(Root.GetFocus());
+	ASSERT_TRUE(First);
+	EXPECT_EQ(First->GetCaption(), "Attach to Root");
+	ASSERT_TRUE(Key(EKey::Down) && Key(EKey::Enter));
+	Refresh();
+	EXPECT_EQ(Actor->GetRootComponent(), Camera);
+	EXPECT_EQ(Base->GetAttachParent(), Camera);
+	ASSERT_TRUE(History.Undo());
+	Refresh();
+	EXPECT_EQ(Actor->GetRootComponent(), Base);
+	ASSERT_NO_FATAL_FAILURE(Action(3, "Make Root"));
+	EXPECT_EQ(Actor->GetRootComponent(), Child);
+	ASSERT_TRUE(FocusComponentTree(Root));
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::C, 0, EKeyModFlags::Control}));
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::V, 0, EKeyModFlags::Control}));
+	Refresh();
+	auto* NewChild = Cast<DSceneComponent>(Selection.GetSelectedComponent());
+	ASSERT_TRUE(NewChild && NewChild != Child);
+	EXPECT_EQ(NewChild->GetClass(), Child->GetClass());
+	EXPECT_EQ(NewChild->GetAttachParent(), Child);
+
+	auto Pick = [&](uint64 Id, EKeyModFlags Mods, size_t Expected) {
+		auto Point = Position(Id);
+		ASSERT_TRUE(Root.Dispatch({.Type = EMonaInput::Down, .Position = Point, .Mods = Mods}));
+		// The native window forwards modifiers only on mouse-down.
+		ASSERT_TRUE(Root.Dispatch({EMonaInput::Up, Point}));
+		Refresh();
+		auto Tree = FocusComponentTree(Root);
+		ASSERT_TRUE(Tree);
+		EXPECT_EQ(Tree->GetSelectedItems().size(), Expected);
+	};
+	ASSERT_EQ(FocusComponentTree(Root)->GetSelectedItems().size(), 2u);
+	ASSERT_TRUE(History.Undo());
+	Refresh();
+	ASSERT_NO_FATAL_FAILURE(Pick(3, EKeyModFlags::None, 1));
+	ASSERT_NO_FATAL_FAILURE(Pick(4, EKeyModFlags::Control, 2));
+	ASSERT_NO_FATAL_FAILURE(Pick(4, EKeyModFlags::Control, 1));
+	// The promoted root precedes Base in display order despite its larger stable id.
+	ASSERT_NO_FATAL_FAILURE(Pick(4, EKeyModFlags::Shift, 3));
+	ASSERT_NO_FATAL_FAILURE(Action(2, "Copy 3 selected"));
+	ASSERT_NO_FATAL_FAILURE(Action(1, "Paste"));
+	ASSERT_EQ(FocusComponentTree(Root)->GetSelectedItems().size(), 3u);
+	ASSERT_TRUE(History.Undo());
+	Refresh();
+	ASSERT_NO_FATAL_FAILURE(Pick(3, EKeyModFlags::None, 1));
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::C, 0, EKeyModFlags::Control}));
+
+	auto* Empty = Context.GetLevel()->SpawnActor<AActor>("Empty");
+	ASSERT_TRUE(Empty);
+	Selection.SelectActor(Empty);
+	Refresh();
+	ASSERT_NO_FATAL_FAILURE(Action(1, "Paste"));
+	ASSERT_TRUE(Empty->GetRootComponent());
+	EXPECT_EQ(Empty->GetRootComponent(), Selection.GetSelectedComponent());
+	ASSERT_TRUE(History.Undo());
+	Refresh();
+	EXPECT_FALSE(Empty->GetRootComponent());
+}
+
+TEST(FDetailsPanelTargetingTests, LockedHeaderEditsCapturedActorAndTracksSceneAttachments)
+{
+	using namespace Durin;
+	using namespace LevelEditor;
+	Tests::FActorEditorFixture Editor;
+	FLevelEditorContext Context;
+	Context.EditorHost = Editor.GetEditor();
+	Context.SynchronizeActiveWorld();
+	auto* Actor = Context.GetLevel()->SpawnActor<AActor>("Owner");
+	auto* Other = Context.GetLevel()->SpawnActor<AActor>("Other");
+	ASSERT_TRUE(Actor && Other);
+	auto* Base = Cast<DSceneComponent>(Actor->AddInstanceComponent(DSceneComponent::StaticClass(), "Base"));
+	auto* Child = Cast<DSceneComponent>(Actor->AddInstanceComponent(DSceneComponent::StaticClass(), "Child"));
+	ASSERT_TRUE(Base && Child);
+	ASSERT_TRUE(Child->SetupAttachment(Base));
+	auto& Selection = Context.GetMutableSelectionSet();
+	Selection.SelectActor(Actor);
+	Tests::FLevelEditorModeTestHost Host(Context);
+	auto History = MakeDetailsHistoryCommands(*Editor.GetTransactions());
+	auto Workspace = std::make_shared<FLevelEditorCommands>(Context, nullptr);
+	auto Details = std::make_shared<FMonaDetails>(Host, Context, PropertyEditor::BuildVisibleDetailRows,
+		[] { return true; }, History, PropertyEditor::FReferenceActions{}, Workspace);
+	FMonaWidgetRoot Root;
+	ASSERT_TRUE(Root.SetSurface({460, 640}, 1));
+	ASSERT_TRUE(Root.SetContent(Details->Content(*Editor.GetTransactions())));
+	auto Refresh = [&] { Details->Refresh(); Root.Update(); };
+	auto Key = [&](EKey Code) { return Root.Dispatch({EMonaInput::KeyDown, {}, Code}); };
+	Refresh();
+	ASSERT_TRUE(ClickDetailsButton(Root, "LockDetails"));
+	Refresh();
+	Selection.SelectActor(Other);
+	Refresh();
+	ASSERT_TRUE(Root.SetFocus(nullptr) && Key(EKey::Tab));
+	ASSERT_EQ(Root.GetFocus()->GetName(), FName("ActorLabel"));
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::A, 0, EKeyModFlags::Control}));
+	for (char C : std::string_view("Sun"))
+		ASSERT_TRUE(Root.Dispatch({.Type = EMonaInput::Character, .Codepoint = uint32(C)}));
+	ASSERT_TRUE(Key(EKey::Enter));
+	Refresh();
+	EXPECT_EQ(Actor->GetActorLabel(), "Sun");
+	EXPECT_EQ(Other->GetActorLabel(), "Other");
+	ASSERT_TRUE(Editor.GetTransactions()->Undo());
+	Refresh();
+	EXPECT_EQ(Actor->GetActorLabel(), "Owner");
+	auto Tree = FocusComponentTree(Root);
+	ASSERT_TRUE(Tree);
+	ASSERT_TRUE(Tree->GetRowInfo({3}));
+	EXPECT_EQ(Tree->GetRowInfo({3})->Depth, 2);
+	Child->DetachFromComponent();
+	Refresh();
+	Tree = FocusComponentTree(Root);
+	ASSERT_TRUE(Tree && Tree->GetRowInfo({3}));
+	EXPECT_EQ(Tree->GetRowInfo({3})->Depth, 1);
+	ASSERT_TRUE(Key(EKey::Down));
+	Refresh();
+	EXPECT_EQ(Selection.GetPrimarySelectedActor(), Other);
+	EXPECT_FALSE(Selection.GetSelectedComponent());
+	ASSERT_TRUE(ClickDetailsButton(Root, "UnlockDetails"));
+	Refresh();
+	ASSERT_TRUE(Root.SetFocus(nullptr) && Key(EKey::Tab));
+	auto Name = std::dynamic_pointer_cast<MEditableText>(Root.GetFocus());
+	ASSERT_TRUE(Name);
+	EXPECT_EQ(Name->GetText(), "Other");
+}
+
 TEST(FDetailsPanelTargetingTests, ComponentRenameUsesTheCapturedTargetAndWorkspaceHistory)
 {
 	using namespace Durin;
@@ -253,9 +528,8 @@ TEST(FDetailsPanelTargetingTests, ComponentRenameUsesTheCapturedTargetAndWorkspa
 		Root.Update();
 		EXPECT_EQ(Root.GetFocus(), Dialog->InitialFocus);
 	};
-	Key(EKey::Tab);
-	auto Picker = Root.GetFocus();
-	ASSERT_TRUE(std::dynamic_pointer_cast<MComboBox>(Picker));
+	auto Picker = FocusComponentTree(Root);
+	ASSERT_TRUE(Picker);
 	Key(EKey::F2);
 	ASSERT_NO_FATAL_FAILURE(Present());
 	Type("Cancelled");
@@ -291,7 +565,7 @@ TEST(FDetailsPanelTargetingTests, ComponentRenameUsesTheCapturedTargetAndWorkspa
 	Details->Refresh();
 	Layer->Close();
 	Root.Update();
-	ASSERT_TRUE(std::dynamic_pointer_cast<MComboBox>(Root.GetFocus()));
+	ASSERT_TRUE(std::dynamic_pointer_cast<MTreeView>(Root.GetFocus()));
 	EXPECT_NE(Root.GetFocus(), Picker);
 	EXPECT_EQ(Part->GetName(), "Updated");
 	ASSERT_TRUE(Editor.GetTransactions()->Undo());
@@ -300,7 +574,7 @@ TEST(FDetailsPanelTargetingTests, ComponentRenameUsesTheCapturedTargetAndWorkspa
 	EXPECT_EQ(Part->GetName(), "Updated");
 	Details->Refresh();
 	Root.Update();
-	Key(EKey::Tab);
+	ASSERT_TRUE(FocusComponentTree(Root));
 	Key(EKey::F2);
 	ASSERT_NO_FATAL_FAILURE(Present());
 	Type("Stale");
@@ -314,7 +588,7 @@ TEST(FDetailsPanelTargetingTests, ComponentRenameUsesTheCapturedTargetAndWorkspa
 	EXPECT_EQ(Actor->GetActorLabel(), "Owner");
 }
 
-TEST(FDetailsPanelTargetingTests, RetainedPickerRevalidatesOwnershipAndHandoffWithoutImmediateDetails)
+TEST(FDetailsPanelTargetingTests, ComponentTreeRevalidatesOwnershipAndHandoffWithoutImmediateDetails)
 {
 	using namespace Durin;
 	using namespace LevelEditor;
@@ -346,50 +620,54 @@ TEST(FDetailsPanelTargetingTests, RetainedPickerRevalidatesOwnershipAndHandoffWi
 	Refresh();
 	EXPECT_EQ(Inspect(), Actor);
 	ASSERT_TRUE(Key(EKey::Tab));
+	ASSERT_EQ(Root.GetFocus()->GetName(), FName("LockDetails"));
+	ASSERT_TRUE(Key(EKey::Tab));
 	EXPECT_TRUE(std::dynamic_pointer_cast<MEditableText>(Root.GetFocus()));
 	auto* Logic = Actor->AddInstanceComponent(DActorComponent::StaticClass(), "Logic");
 	auto* Camera = Actor->AddInstanceComponent(DCameraComponent::StaticClass(), "Camera");
 	ASSERT_TRUE(Logic && Camera);
 	Refresh();
-	ASSERT_TRUE(Key(EKey::Tab));
-	auto ChooseNext = [&] { return Key(EKey::Enter) && Key(EKey::Down) && Key(EKey::Enter); };
-	ASSERT_TRUE(ChooseNext());
+	auto FocusTree = [&] {
+		return Root.SetFocus(nullptr) && Key(EKey::Tab) && Key(EKey::Tab)
+			&& std::dynamic_pointer_cast<MTreeView>(Root.GetFocus()) != nullptr;
+	};
+	ASSERT_TRUE(FocusTree());
+	ASSERT_TRUE(Key(EKey::Down));
 	EXPECT_EQ(Inspect(), Actor);
 	Allow = true;
-	ASSERT_TRUE(ChooseNext());
+	ASSERT_TRUE(Key(EKey::Down));
 	EXPECT_EQ(Inspect(), Logic);
 	Refresh();
-	ASSERT_TRUE(Key(EKey::Tab) && Key(EKey::Enter) && Key(EKey::Down));
-	// A stale menu must not select the component now occupying the same slot.
+	ASSERT_TRUE(std::dynamic_pointer_cast<MTreeView>(Root.GetFocus()));
+	// A stale tree must not select the component now occupying the same slot.
 	ASSERT_TRUE(Actor->DestroyInstanceComponent(Camera));
 	auto* Replacement = Actor->AddInstanceComponent(DCameraComponent::StaticClass(), "Replacement");
 	ASSERT_TRUE(Replacement);
-	ASSERT_TRUE(Key(EKey::Enter));
+	ASSERT_TRUE(Key(EKey::Down));
 	EXPECT_EQ(Inspect(), Logic);
 	Refresh();
-	ASSERT_TRUE(Key(EKey::Tab) && ChooseNext());
+	ASSERT_TRUE(FocusTree() && Key(EKey::Down));
 	EXPECT_EQ(Inspect(), Replacement);
 	Replacement->SetCreationMethod(EComponentCreationMethod::Generated);
 	Refresh();
-	ASSERT_TRUE(Key(EKey::Tab));
-	ASSERT_TRUE(std::dynamic_pointer_cast<MComboBox>(Root.GetFocus()));
-	auto InspectMenu = Root.GetFocus();
+	ASSERT_TRUE(FocusTree());
+	auto Tree = Root.GetFocus();
 	ASSERT_TRUE(Key(EKey::Tab));
 	ASSERT_TRUE(std::dynamic_pointer_cast<MEditableText>(Root.GetFocus()));
-	ASSERT_TRUE(Root.SetFocus(InspectMenu));
+	ASSERT_TRUE(Root.SetFocus(Tree));
 	for (int Y = 0; Y < 480; ++Y) EXPECT_FALSE(PickNumber(Root, {30, float(Y)}));
-	ASSERT_TRUE(ChooseNext());
+	ASSERT_TRUE(Key(EKey::Home));
 	EXPECT_EQ(Inspect(), Actor);
 	Replacement->SetCreationMethod(EComponentCreationMethod::Instance);
 	Selection.SetSelectedActors({Actor, Other}, Actor);
 	Refresh();
-	ASSERT_TRUE(Key(EKey::Tab));
+	ASSERT_TRUE(Key(EKey::Tab) && Key(EKey::Tab));
 	EXPECT_TRUE(std::dynamic_pointer_cast<MEditableText>(Root.GetFocus()));
 	Selection.SelectActor(Actor);
 	Refresh();
-	ASSERT_TRUE(Key(EKey::Tab) && Key(EKey::Enter) && Key(EKey::Down));
+	ASSERT_TRUE(FocusTree());
 	Selection.SelectActor(Other);
-	ASSERT_TRUE(Key(EKey::Enter));
+	ASSERT_TRUE(Key(EKey::Down));
 	EXPECT_EQ(Inspect(), Other);
 	ASSERT_TRUE(Level->RemoveActor(Other));
 	EXPECT_FALSE(Inspect());
@@ -768,7 +1046,7 @@ TEST(FDetailsPanelTargetingTests, ObjectReferenceUsesTypedHandleAndClearRespects
 	auto Refresh = [&] { Details->Refresh(); Root.Update(); };
 	auto Key = [&](EKey Code) { return Root.Dispatch({EMonaInput::KeyDown, {}, Code}); };
 	Refresh();
-	ASSERT_TRUE(Key(EKey::Tab) && Key(EKey::Tab));
+	Details->Focus();
 	for (char Ch : std::string_view("TextureCube"))
 		ASSERT_TRUE(Root.Dispatch({.Type = EMonaInput::Character, .Codepoint = uint32(Ch)}));
 	Refresh();
@@ -864,7 +1142,7 @@ TEST(FDetailsPanelTargetingTests, ConditionsGateWritesAndResetAtSubmission)
 	EXPECT_EQ(Strength->GetEditState(), EPropertyEditState::Editable);
 }
 
-TEST(FDetailsPanelTargetingTests, ResetButtonRestoresOnlyTheSelectedComponentAxis)
+TEST(FDetailsPanelTargetingTests, OneVectorResetAndAxisContextActionRespectWriteGuards)
 {
 	using namespace Durin;
 	using namespace Durin::PropertyEditor;
@@ -893,10 +1171,20 @@ TEST(FDetailsPanelTargetingTests, ResetButtonRestoresOnlyTheSelectedComponentAxi
 	Details->Refresh();
 	Root.Update();
 	auto Key = [&](EKey Code) { return Root.Dispatch({EMonaInput::KeyDown, {}, Code}); };
-	ASSERT_TRUE(Key(EKey::Tab) && Key(EKey::Tab) && TabToField(Root));
+	Details->Focus();
+	ASSERT_TRUE(TabToField(Root));
 	auto X = std::dynamic_pointer_cast<MNumericDrag>(Root.GetFocus());
 	ASSERT_TRUE(X);
 	ASSERT_DOUBLE_EQ(X->GetNumber(), 42);
+	Root.Update();
+	const auto FieldWidth = X->GetArrangedGeometry().GetLocalSize().x;
+	for (double Value : {17., 3.})
+	{
+		ASSERT_TRUE(Key(EKey::Tab));
+		auto Axis = std::dynamic_pointer_cast<MNumericDrag>(Root.GetFocus());
+		ASSERT_TRUE(Axis);
+		EXPECT_DOUBLE_EQ(Axis->GetNumber(), Value);
+	}
 	ASSERT_TRUE(Key(EKey::Tab));
 	ASSERT_EQ(Root.GetFocus()->GetName(), FName("ResetToDefault"));
 	ASSERT_TRUE(Key(EKey::Enter));
@@ -904,16 +1192,73 @@ TEST(FDetailsPanelTargetingTests, ResetButtonRestoresOnlyTheSelectedComponentAxi
 	Allow = true;
 	ASSERT_TRUE(Key(EKey::Enter));
 	Details->Refresh();
-	EXPECT_EQ(Camera->GetRelativeLocation(), FVector3(Initial.x, 17, 3));
-	EXPECT_EQ(X->GetNumber(), Initial.x);
+	Root.Update();
+	EXPECT_EQ(X->GetArrangedGeometry().GetLocalSize().x, FieldWidth);
+	EXPECT_EQ(Camera->GetRelativeLocation(), Initial);
 	ASSERT_EQ(History->GetQueueLength(), 1u);
 	ASSERT_TRUE(History->Undo());
 	Details->Refresh();
-	EXPECT_EQ(X->GetNumber(), 42);
+	EXPECT_EQ(Camera->GetRelativeLocation(), FVector3(42, 17, 3));
 	ASSERT_TRUE(History->Redo());
 	Details->Refresh();
-	EXPECT_EQ(X->GetNumber(), Initial.x);
+	EXPECT_EQ(Camera->GetRelativeLocation(), Initial);
+	ASSERT_TRUE(History->Undo());
+	Details->Refresh();
+	Root.Update();
+	const auto Bounds = X->GetArrangedGeometry().Bounds;
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::ContextMenu, (Bounds.Min + Bounds.Max) * 0.5f}));
+	Root.Update();
+	const auto Action = std::dynamic_pointer_cast<MButton>(Root.GetFocus());
+	ASSERT_TRUE(Action);
+	EXPECT_EQ(Action->GetCaption(), "Reset X to Default");
+	ASSERT_TRUE(Key(EKey::Enter));
+	Details->Refresh();
+	Root.Update();
+	EXPECT_EQ(Root.GetFocus(), X);
+	EXPECT_EQ(Camera->GetRelativeLocation(), FVector3(Initial.x, 17, 3));
+	ASSERT_TRUE(History->Undo());
+	EXPECT_EQ(Camera->GetRelativeLocation(), FVector3(42, 17, 3));
 	Details->Close();
+}
+
+TEST(FDetailsPanelTargetingTests, CombinedTransformResetUsesEachDefaultAndOneUndoPerGroup)
+{
+	using namespace Durin;
+	using namespace Durin::PropertyEditor;
+	Tests::FTestEditorTransactorOwner History;
+	TStrongObjectPtr<DSceneComponent> A(NewObject<DSceneComponent>());
+	TStrongObjectPtr<DSceneComponent> B(NewObject<DSceneComponent>());
+	A->SetFlags(EObjectFlags::Transactional);
+	B->SetFlags(EObjectFlags::Transactional);
+	const auto ScaleA = A->GetRelativeScale3D();
+	const auto ScaleB = B->GetRelativeScale3D();
+	const auto RotationA = A->GetRelativeRotation();
+	const auto RotationB = B->GetRelativeRotation();
+	A->SetRelativeScale3D({-2, 3, 4});
+	B->SetRelativeScale3D({7, 5, 1});
+	A->SetRelativeRotation(Math::MakeQuaternionFromEulerDegrees({13., -11., 23.}));
+	const auto Rotated = A->GetRelativeRotation();
+	DObject* Objects[]{A.Get(), B.Get()};
+	auto Scale = MakePropertyHandle(Objects, "RelativeScale3D");
+	auto Rotation = MakePropertyHandle(Objects, "RelativeRotation");
+	ASSERT_TRUE(Scale && Rotation);
+	ASSERT_TRUE(Scale->CanResetToDefault());
+	ASSERT_TRUE(Scale->ResetToDefault().value_or(false));
+	EXPECT_EQ(A->GetRelativeScale3D(), ScaleA);
+	EXPECT_EQ(B->GetRelativeScale3D(), ScaleB);
+	EXPECT_EQ(A->GetRelativeRotation(), Rotated);
+	EXPECT_FALSE(Scale->CanResetToDefault());
+	EXPECT_FALSE(Scale->ResetToDefault().value_or(true));
+	ASSERT_TRUE(Rotation->ResetToDefault().value_or(false));
+	EXPECT_EQ(A->GetRelativeRotation(), RotationA);
+	EXPECT_EQ(B->GetRelativeRotation(), RotationB);
+	ASSERT_EQ(History->GetQueueLength(), 2u);
+	ASSERT_TRUE(History->Undo());
+	EXPECT_EQ(A->GetRelativeRotation(), Rotated);
+	EXPECT_EQ(A->GetRelativeScale3D(), ScaleA);
+	ASSERT_TRUE(History->Undo());
+	EXPECT_EQ(A->GetRelativeScale3D(), FVector3(-2, 3, 4));
+	EXPECT_EQ(B->GetRelativeScale3D(), FVector3(7, 5, 1));
 }
 
 TEST(FDetailsPanelTargetingTests, SkyRefreshConditionRechecksTheLiveOwnerBeforePublishing)
@@ -996,7 +1341,7 @@ TEST(FDetailsPanelTargetingTests, CommonRowsEditMixedValuesAndRejectStaleSelecti
 	auto Type = [&](std::string_view Text) {
 		for (char Ch : Text) ASSERT_TRUE(Root.Dispatch({.Type = EMonaInput::Character, .Codepoint = uint32(Ch)}));
 	};
-	ASSERT_TRUE(Key(EKey::Tab));
+	Details->Focus();
 	ASSERT_TRUE(std::dynamic_pointer_cast<MEditableText>(Root.GetFocus()));
 	Type("Blend Weight");
 	Details->Refresh();
@@ -1014,7 +1359,7 @@ TEST(FDetailsPanelTargetingTests, CommonRowsEditMixedValuesAndRejectStaleSelecti
 	Details->Close();
 	Details->Attach(Window, *History.Get());
 	Details->Refresh();
-	ASSERT_TRUE(Key(EKey::Tab));
+	Details->Focus();
 	Type("Enabled");
 	Details->Refresh();
 	ASSERT_TRUE(TabToField(Root));
@@ -1034,6 +1379,322 @@ TEST(FDetailsPanelTargetingTests, CommonRowsEditMixedValuesAndRejectStaleSelecti
 	Details->Refresh();
 	EXPECT_TRUE(History->CanRedo());
 	Details->Close();
+}
+
+TEST(FDetailsPanelTargetingTests, PropertyMenuRechecksClipboardAndWriteAccessAndSearchClearPreservesFocus)
+{
+	using namespace Durin;
+	using namespace Durin::PropertyEditor;
+	Tests::FTestEditorTransactorOwner History;
+	TStrongObjectPtr<DDirectionalLightComponent> Light(NewObject<DDirectionalLightComponent>());
+	Light->SetFlags(EObjectFlags::Transactional);
+	auto Index = FNumericPropertyEdit::BindScalar(MakePropertyHandle(*Light.Get(), "AtmosphereSunLightIndex"));
+	ASSERT_TRUE(Index);
+	bool Allow = true, ReadOnly = false;
+	std::string ClipboardText = "1";
+	FDetailsViewArgs Args;
+	Args.IsReadOnly = [&] { return ReadOnly; };
+	Args.PrepareWrite = [&] { return Allow; };
+	Args.BuildHeader = [&](const auto&) {
+		FDetailsViewHeader Header;
+		Header.ReferenceActions.Copy = [&](const std::string& Text) { ClipboardText = Text; return true; };
+		Header.ReferenceActions.Paste = [&] { return std::optional{ClipboardText}; };
+		return Header;
+	};
+	auto View = CreateDetailView(std::move(Args));
+	View->SetObject(Light.Get());
+	FMonaWidgetRoot Root;
+	ASSERT_TRUE(Root.SetSurface({460, 600}, 1));
+	ASSERT_TRUE(Root.SetContent(View->AsWidget()));
+	FEditorStyle Theme;
+	ASSERT_TRUE(Theme.Publish({}));
+	Root.SetStyleSource(Theme.GetSource());
+	auto Refresh = [&] { View->Tick(); Root.Update(); };
+	auto Key = [&](EKey Code) { return Root.Dispatch({EMonaInput::KeyDown, {}, Code}); };
+	auto Caption = [&] {
+		auto Button = std::dynamic_pointer_cast<MButton>(Root.GetFocus());
+		return Button ? Button->GetCaption() : std::string{};
+	};
+	auto FindIndex = [&]() -> std::optional<FVector2f> {
+		for (float Y = 5; Y < 1800; Y += 5)
+			for (auto Hit = Root.Pick({16, Y}); Hit; Hit = Hit->GetParent())
+				if (auto Label = std::dynamic_pointer_cast<MLabel>(Hit); Label && Label->GetText() == "Sun Light Index")
+					return FVector2f{16, Y};
+		return {};
+	};
+	auto Open = [&] {
+		auto Point = FindIndex();
+		if (!Point || !Root.Dispatch({EMonaInput::ContextMenu, *Point})) return false;
+		Root.Update();
+		return Caption() == "Copy";
+	};
+	Refresh();
+	View->FocusSearch();
+	for (char C : std::string_view("Atmosphere Sun Light Index"))
+		ASSERT_TRUE(Root.Dispatch({.Type = EMonaInput::Character, .Codepoint = uint32(C)}));
+	Refresh();
+	ASSERT_TRUE(Open() && Key(EKey::Tab));
+	ASSERT_EQ(Caption(), "Paste");
+	ClipboardText = "1invalid";
+	ASSERT_TRUE(Key(EKey::Enter));
+	Refresh();
+	EXPECT_FALSE(History->CanUndo());
+	ASSERT_TRUE(Open() && Key(EKey::Tab));
+	EXPECT_EQ(Caption(), "Copy Display Name");
+	ASSERT_TRUE(Key(EKey::Tab) && Key(EKey::Enter));
+	EXPECT_EQ(ClipboardText, "AtmosphereSunLightIndex");
+	ClipboardText = "1";
+	for (bool Accept : {false, true})
+	{
+		Refresh();
+		ASSERT_TRUE(Open() && Key(EKey::Tab));
+		ASSERT_EQ(Caption(), "Paste");
+		Allow = Accept;
+		ASSERT_TRUE(Key(EKey::Enter));
+		Refresh();
+		EXPECT_EQ(Index->Read(), FNumericValue(int(Accept)));
+	}
+	ASSERT_EQ(History->GetQueueLength(), 1u);
+	ASSERT_TRUE(History->Undo());
+	Refresh();
+	EXPECT_EQ(Index->Read(), FNumericValue(0));
+	View->FocusSearch();
+	const auto Search = std::dynamic_pointer_cast<MEditableText>(Root.GetFocus());
+	ASSERT_TRUE(Search);
+	ASSERT_EQ(Search->GetDraft(), "Atmosphere Sun Light Index");
+	const auto Bounds = Search->GetArrangedGeometry().Bounds;
+	const FVector2f Clear{Bounds.Max.x + 12, (Bounds.Min.y + Bounds.Max.y) * 0.5f};
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::Down, Clear}));
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::Up, Clear}));
+	Refresh();
+	EXPECT_EQ(Root.GetFocus(), Search);
+	EXPECT_TRUE(Search->GetDraft().empty());
+	ASSERT_TRUE(Root.SetSurface({460, 1800}, 1));
+	Root.Update();
+	ASSERT_FALSE(FindIndex());
+	ASSERT_TRUE(ClickDetailsButton(Root, "Advanced"));
+	Refresh();
+	ASSERT_TRUE(FindIndex());
+	View->FocusSearch();
+	ASSERT_TRUE(Key(EKey::Tab));
+	auto Category = Root.GetFocus();
+	ASSERT_TRUE(Category);
+	ASSERT_EQ(Category->GetName(), FName("DetailsGroup"));
+	const auto Header = Category->GetArrangedGeometry().Bounds;
+	const auto Point = (Header.Min + Header.Max) * 0.5f;
+	for (bool Collapse : {true, false})
+	{
+		ASSERT_TRUE(Root.Dispatch({EMonaInput::ContextMenu, Point}));
+		Root.Update();
+		ASSERT_EQ(Caption(), "Expand All Categories");
+		if (Collapse)
+		{
+			ASSERT_TRUE(Key(EKey::Down));
+			ASSERT_EQ(Caption(), "Collapse All Categories");
+		}
+		ASSERT_TRUE(Key(EKey::Enter));
+		Refresh();
+		EXPECT_EQ(Root.GetFocus(), Category);
+		EXPECT_EQ(FindIndex().has_value(), !Collapse);
+	}
+	ReadOnly = true;
+	Refresh();
+	View->FocusSearch();
+	for (char C : std::string_view("Atmosphere"))
+		ASSERT_TRUE(Root.Dispatch({.Type = EMonaInput::Character, .Codepoint = uint32(C)}));
+	Refresh();
+	ASSERT_TRUE(Open() && Key(EKey::Tab));
+	EXPECT_EQ(Caption(), "Copy Display Name");
+	ASSERT_TRUE(Key(EKey::Escape));
+	EXPECT_TRUE(History->CanRedo());
+	View->Close();
+}
+
+TEST(FDetailsPanelTargetingTests, SharedColumnsPreserveFullNamesAndSurviveSelectionChanges)
+{
+	using namespace Durin;
+	Tests::FTestEditorTransactorOwner History;
+	TStrongObjectPtr<DDirectionalLightComponent> A(NewObject<DDirectionalLightComponent>());
+	TStrongObjectPtr<DDirectionalLightComponent> B(NewObject<DDirectionalLightComponent>());
+	const auto View = CreateDetailView({});
+	View->SetObject(A.Get());
+	FMonaWidgetRoot Root;
+	ASSERT_TRUE(Root.SetSurface({460, 1800}, 1));
+	ASSERT_TRUE(Root.SetContent(View->AsWidget()));
+	FEditorStyle Theme;
+	ASSERT_TRUE(Theme.Publish({}));
+	Root.SetStyleSource(Theme.GetSource());
+	View->Tick();
+	Root.Update();
+	auto FindLabel = [&](std::string_view Text) -> std::shared_ptr<MLabel> {
+		for (float Y = 5; Y < 1800; Y += 5)
+			for (auto Hit = Root.Pick({12, Y}); Hit; Hit = Hit->GetParent())
+				if (auto Label = std::dynamic_pointer_cast<MLabel>(Hit); Label && Label->GetText() == Text) return Label;
+		return {};
+	};
+	ASSERT_FALSE(FindLabel("Sun Light Index"));
+	ASSERT_TRUE(ClickDetailsButton(Root, "Advanced"));
+	View->Tick();
+	Root.Update();
+	const auto Sun = FindLabel("Sun Light");
+	const auto Index = FindLabel("Sun Light Index");
+	ASSERT_TRUE(Sun && Index);
+	ASSERT_TRUE(Index->GetToolTip());
+	EXPECT_TRUE(Index->GetToolTip()->Text.starts_with("Atmosphere Sun Light Index"));
+	const auto Bounds = Sun->GetArrangedGeometry().Bounds;
+	const FVector2f Start{Bounds.Max.x + 5, (Bounds.Min.y + Bounds.Max.y) / 2};
+	const FVector2f End{Start.x + 36, Start.y};
+	auto Drag = [&] {
+		EXPECT_TRUE(Root.Dispatch({EMonaInput::Down, Start}));
+		EXPECT_TRUE(Root.Dispatch({EMonaInput::Move, End}));
+		Root.Update();
+		EXPECT_NEAR(Sun->GetArrangedGeometry().Bounds.Max.x, Bounds.Max.x + 36, 1);
+		EXPECT_EQ(Sun->GetArrangedGeometry().Bounds.Max.x, Index->GetArrangedGeometry().Bounds.Max.x);
+	};
+	Drag();
+	Root.LoseCapture();
+	Root.Update();
+	EXPECT_EQ(Sun->GetArrangedGeometry().Bounds.Max.x, Bounds.Max.x);
+	Drag();
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::Up, End}));
+	for (float Width : {279.f, 280.f, 281.f, 460.f})
+	{
+		ASSERT_TRUE(Root.SetSurface({Width, 1800}, 1));
+		Root.Update();
+		const auto Edge = Sun->GetArrangedGeometry().Bounds.Max.x;
+		if (Width < 280) EXPECT_GT(Edge, Width - 10);
+		else EXPECT_LE(Edge, Width - 156);
+	}
+	auto ScrollParent = [](std::shared_ptr<MWidget> Widget) -> std::shared_ptr<MScrollBox> {
+		for (; Widget; Widget = Widget->GetParent())
+			if (auto Scroll = std::dynamic_pointer_cast<MScrollBox>(Widget)) return Scroll;
+		return {};
+	};
+	ASSERT_TRUE(Root.SetSurface({460, 240}, 1));
+	Root.Update();
+	const auto FirstScroll = ScrollParent(Sun);
+	ASSERT_TRUE(FirstScroll);
+	FirstScroll->ScrollBy(120);
+	Root.Update();
+	ASSERT_GT(FirstScroll->GetOffset(), 0);
+	View->SetObject(B.Get());
+	View->Tick();
+	Root.Update();
+	const auto NextScroll = ScrollParent(Root.Pick({12, 100}));
+	ASSERT_TRUE(NextScroll);
+	EXPECT_EQ(NextScroll->GetOffset(), 0);
+	ASSERT_TRUE(Root.SetSurface({460, 1800}, 1));
+	Root.Update();
+	View->FocusSearch();
+	for (char Ch : std::string_view("Atmosphere Sun Light Index"))
+		ASSERT_TRUE(Root.Dispatch({.Type = EMonaInput::Character, .Codepoint = uint32(Ch)}));
+	View->Tick();
+	Root.Update();
+	EXPECT_FALSE(FindLabel("Sun Light"));
+	const auto Second = FindLabel("Sun Light Index");
+	ASSERT_TRUE(Second);
+	EXPECT_NEAR(Second->GetArrangedGeometry().Bounds.Max.x, Bounds.Max.x + 36, 1);
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Escape}));
+	View->Tick();
+	Root.Update();
+	EXPECT_TRUE(FindLabel("Sun Light"));
+	EXPECT_EQ(History->GetQueueLength(), 0u);
+	View->Close();
+}
+
+TEST(FDetailsPanelTargetingTests, FiltersComposeAndRecheckDefaultChangesAcrossSelection)
+{
+	using namespace Durin;
+	using namespace Durin::PropertyEditor;
+	Tests::FTestEditorTransactorOwner History;
+	TStrongObjectPtr<DDirectionalLightComponent> A(NewObject<DDirectionalLightComponent>());
+	TStrongObjectPtr<DDirectionalLightComponent> B(NewObject<DDirectionalLightComponent>());
+	A->SetFlags(EObjectFlags::Transactional);
+	B->SetFlags(EObjectFlags::Transactional);
+	auto View = CreateDetailView({});
+	View->SetObject(A.Get());
+	FMonaWidgetRoot Root;
+	ASSERT_TRUE(Root.SetSurface({460, 1800}, 1));
+	ASSERT_TRUE(Root.SetContent(View->AsWidget()));
+	FEditorStyle Theme;
+	ASSERT_TRUE(Theme.Publish({}));
+	Root.SetStyleSource(Theme.GetSource());
+	auto Tick = [&] { View->Tick(); Root.Update(); };
+	auto Find = [&](std::string_view Name) -> std::optional<FVector2f> {
+		for (float Y = 70; Y < 1800; Y += 6)
+			for (auto Hit = Root.Pick({18, Y}); Hit; Hit = Hit->GetParent())
+				if (auto Label = std::dynamic_pointer_cast<MLabel>(Hit); Label && Label->GetText() == Name)
+					return FVector2f{18, Y};
+		return {};
+	};
+	auto Toggle = [&](FName Name) {
+		EXPECT_TRUE(ClickDetailsButton(Root, Name));
+		Tick();
+	};
+	auto Favorite = [&](std::string_view Label, std::string_view Action) {
+		auto Point = Find(Label);
+		if (!Point || !Root.Dispatch({EMonaInput::ContextMenu, *Point})) return false;
+		Root.Update();
+		for (int I = 0; I < 8; ++I)
+		{
+			auto Button = std::dynamic_pointer_cast<MButton>(Root.GetFocus());
+			if (!Button) return false;
+			if (Button->GetCaption() == Action)
+			{
+				if (!Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Enter})) return false;
+				Tick();
+				return true;
+			}
+			if (!Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Down})) return false;
+		}
+		return false;
+	};
+	Tick();
+	ASSERT_TRUE(ClickDetailsButton(Root, "DetailsViewOptions"));
+	Root.Update();
+	auto First = std::dynamic_pointer_cast<MButton>(Root.GetFocus());
+	ASSERT_TRUE(First);
+	EXPECT_TRUE(First->GetCaption().ends_with("Show Only Favorites"));
+	for (int Step = 0; Step < 2; ++Step)
+		ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Down}));
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Enter}));
+	Tick();
+	EXPECT_TRUE(Find("Sun Light Index"));
+	Toggle("Advanced");
+	Tick();
+	EXPECT_FALSE(Find("Sun Light Index"));
+	Toggle("Advanced");
+	ASSERT_TRUE(Favorite("Sun Light Index", "Add to Favorites"));
+	Toggle("Advanced");
+	Toggle("Favorites");
+	ASSERT_TRUE(Find("★ Sun Light Index"));
+	EXPECT_FALSE(Find("Sun Light"));
+	Toggle("Modified");
+	EXPECT_FALSE(Find("★ Sun Light Index"));
+	A->SetAtmosphereSunLight(true, 1);
+	Tick();
+	EXPECT_TRUE(Find("★ Sun Light Index"));
+	A->SetAtmosphereSunLight(true, 0);
+	Tick();
+	EXPECT_FALSE(Find("★ Sun Light Index"));
+	B->SetAtmosphereSunLight(true, 1);
+	DObject* Objects[]{A.Get(), B.Get()};
+	View->SetObjects(Objects);
+	Tick();
+	ASSERT_TRUE(Find("★ Sun Light Index"));
+	ASSERT_FALSE(History->CanUndo());
+	auto Index = MakePropertyHandle(Objects, "AtmosphereSunLightIndex");
+	ASSERT_TRUE(Index->ResetToDefault().value_or(false));
+	Tick();
+	EXPECT_FALSE(Find("★ Sun Light Index"));
+	ASSERT_TRUE(History->Undo());
+	Tick();
+	ASSERT_TRUE(Favorite("★ Sun Light Index", "Remove from Favorites"));
+	EXPECT_FALSE(Find("★ Sun Light Index"));
+	Toggle("Favorites");
+	EXPECT_TRUE(Find("Sun Light Index"));
+	EXPECT_TRUE(History->CanRedo());
+	View->Close();
 }
 
 TEST(FDetailsPanelTargetingTests, MixedControlsUseProductionLayoutAndTypedHistory)
@@ -1082,7 +1743,7 @@ TEST(FDetailsPanelTargetingTests, MixedControlsUseProductionLayoutAndTypedHistor
 	{
 		EXPECT_NE(Row.Label, "bMeasureGPUTime");
 	}
-	ASSERT_TRUE(Key(EKey::Tab) && Key(EKey::Tab));
+	Details->Focus();
 	std::shared_ptr<MCheckBox> Check;
 	std::shared_ptr<MComboBox> Combo;
 	for (const auto& Row : Fields)
@@ -1117,7 +1778,7 @@ TEST(FDetailsPanelTargetingTests, MixedControlsUseProductionLayoutAndTypedHistor
 		auto Listener = OnObjectPropertyChanged().AddLambda([&](DObject& Changed, const FPropertyChangedEvent&) {
 			if (&Changed == &Owner) ++Changes;
 		});
-		for (float Width : {200.f, 720.f, 380.f})
+		for (float Width : {200.f, 279.f, 280.f, 281.f, 720.f, 380.f})
 		{
 			auto Theme = ThemePublisher.GetSource()->Current->Values;
 			if (Width < 380) Theme.Caption.Padding += 2;
@@ -1152,7 +1813,7 @@ TEST(FDetailsPanelTargetingTests, MixedControlsUseProductionLayoutAndTypedHistor
 	auto RefreshMode = [&](bool IntervalEditable) -> bool {
 		Details->Refresh();
 		Root.Update();
-		if (!Root.SetFocus(nullptr) || !Key(EKey::Tab) || !Key(EKey::Tab)) return false;
+		Details->Focus();
 		Check.reset();
 		Combo.reset();
 		for (size_t I = 0; I < Fields.size(); ++I)
@@ -1185,7 +1846,7 @@ TEST(FDetailsPanelTargetingTests, MixedControlsUseProductionLayoutAndTypedHistor
 	const auto Distance = FNumericPropertyEdit::BindScalar(MakePropertyHandle(*Cloud, "MaximumDistance"));
 	ASSERT_TRUE(Distance);
 	std::shared_ptr<MNumericDrag> Drag;
-	ASSERT_TRUE(Key(EKey::Tab) && Key(EKey::Tab));
+	Details->Focus();
 	for (const auto& Row : BuildComponentPropertyRows(*Cloud))
 	{
 		ASSERT_TRUE(TabToField(Root));
@@ -1284,8 +1945,7 @@ TEST(FDetailsPanelTargetingTests, RetainedScalarsUseTheSameHostForUnrelatedCompo
 	Details->Refresh();
 	auto Focus = [&](DSceneComponent& Owner, FName Name, std::string_view Group) -> std::shared_ptr<MNumericDrag> {
 		Root.Update();
-		Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Tab});
-		Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Tab});
+		Details->Focus();
 		const auto Field = FNumericPropertyEdit::BindScalar(MakePropertyHandle(Owner, Name));
 		for (const auto& Row : BuildComponentPropertyRows(Owner))
 		{
@@ -1393,8 +2053,7 @@ TEST(FDetailsPanelTargetingTests, RetainedScalarsUseTheSameHostForUnrelatedCompo
 	Details->Attach(Window, *History.Get());
 	Details->Refresh();
 	Root.Update();
-	ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Tab}));
-	ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Tab}));
+	Details->Focus();
 	ASSERT_TRUE(TabToField(Root));
 	auto Button = std::dynamic_pointer_cast<MButton>(Root.GetFocus());
 	ASSERT_TRUE(Button);
@@ -1439,8 +2098,7 @@ TEST(FDetailsPanelTargetingTests, RetainedLocationFollowsViewportGizmoAndHistory
 	Details->Attach(Window, *History.Get());
 	Details->Refresh();
 	Root.Update();
-	ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Tab}));
-	ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Tab}));
+	Details->Focus();
 	std::array<std::shared_ptr<MNumericDrag>, 3> Axes;
 	for (auto& Axis : Axes)
 	{
@@ -1577,7 +2235,7 @@ TEST(FDetailsPanelTargetingTests, SearchTemporarilyExpandsNestedGroups)
 	auto Refresh = [&] { Details->Refresh(); Root.Update(); };
 	auto Key = [&](EKey Code) { return Root.Dispatch({EMonaInput::KeyDown, {}, Code}); };
 	Refresh();
-	ASSERT_TRUE(Key(EKey::Tab) && Key(EKey::Tab));
+	Details->Focus();
 	auto Search = Root.GetFocus();
 	ASSERT_TRUE(Key(EKey::Tab));
 	auto Parent = Root.GetFocus();
@@ -1597,7 +2255,7 @@ TEST(FDetailsPanelTargetingTests, SearchTemporarilyExpandsNestedGroups)
 	Refresh();
 	bool FoundAxis = false;
 	for (int Y = 0; Y < 560 && !FoundAxis; ++Y)
-		FoundAxis = bool(PickNumber(Root, {60, float(Y)}));
+		FoundAxis = bool(PickNumber(Root, {145, float(Y)}));
 	ASSERT_TRUE(FoundAxis);
 	ASSERT_TRUE(Key(EKey::Escape));
 	Refresh();
@@ -1786,7 +2444,8 @@ TEST(FDetailsPanelTargetingTests, RetainedRowsFollowSelectionHistoryAndWindowLif
 	Details->Refresh();
 	EXPECT_EQ(Root.Update(), Initial);
 	auto Tab = [&] { return TabToField(Root); };
-	ASSERT_TRUE(Tab() && Tab() && Tab());
+	Details->Focus();
+	ASSERT_TRUE(Tab());
 	auto X = std::dynamic_pointer_cast<MNumericDrag>(Root.GetFocus());
 	ASSERT_TRUE(X);
 	// A refused handoff must leave both controls and history untouched.
@@ -1909,7 +2568,8 @@ TEST(FDetailsPanelTargetingTests, RetainedRowsFollowSelectionHistoryAndWindowLif
 	EXPECT_EQ(History.Get()->GetQueueLength(), 2u);
 	Selection.SelectComponent(Camera);
 	Details->Refresh();
-	ASSERT_TRUE(Tab() && Tab() && Tab());
+	Details->Focus();
+	ASSERT_TRUE(Tab());
 	X = std::dynamic_pointer_cast<MNumericDrag>(Root.GetFocus());
 	ASSERT_TRUE(X && StartDrag());
 	Window->RequestCloseWindow();
@@ -1918,7 +2578,8 @@ TEST(FDetailsPanelTargetingTests, RetainedRowsFollowSelectionHistoryAndWindowLif
 	EXPECT_EQ(History.Get()->GetQueueLength(), 2u);
 	Details->Attach(Window, *History.Get());
 	Details->Refresh();
-	ASSERT_TRUE(Tab() && Tab() && Tab());
+	Details->Focus();
+	ASSERT_TRUE(Tab());
 	X = std::dynamic_pointer_cast<MNumericDrag>(Root.GetFocus());
 	ASSERT_TRUE(X && StartDrag());
 	ASSERT_TRUE(Details->Settle(true));
@@ -1926,7 +2587,8 @@ TEST(FDetailsPanelTargetingTests, RetainedRowsFollowSelectionHistoryAndWindowLif
 	EXPECT_FALSE(Root.GetCapture());
 	EXPECT_DOUBLE_EQ(Camera->GetRelativeLocation().x, 1.1);
 	EXPECT_EQ(History.Get()->GetQueueLength(), 3u);
-	ASSERT_TRUE(Tab() && Tab() && Tab());
+	Details->Focus();
+	ASSERT_TRUE(Tab());
 	X = std::dynamic_pointer_cast<MNumericDrag>(Root.GetFocus());
 	ASSERT_TRUE(X && StartDrag());
 	// The document can detach while a drag still owns capture.
@@ -1941,7 +2603,8 @@ TEST(FDetailsPanelTargetingTests, RetainedRowsFollowSelectionHistoryAndWindowLif
 	Selection.SelectActor(Actor);
 	Selection.SelectComponent(Camera);
 	Details->Refresh();
-	ASSERT_TRUE(Tab() && Tab() && Tab());
+	Details->Focus();
+	ASSERT_TRUE(Tab());
 	X = std::dynamic_pointer_cast<MNumericDrag>(Root.GetFocus());
 	ASSERT_TRUE(X && StartDrag());
 	ASSERT_TRUE(Details->Settle(false));
@@ -1949,8 +2612,8 @@ TEST(FDetailsPanelTargetingTests, RetainedRowsFollowSelectionHistoryAndWindowLif
 	Selection.SelectComponent(nullptr);
 	Details->Refresh();
 	EXPECT_FALSE(Root.GetCapture());
-	ASSERT_TRUE(Tab());
-	EXPECT_TRUE(std::dynamic_pointer_cast<MComboBox>(Root.GetFocus()));
+	ASSERT_TRUE(Tab() && Tab());
+	EXPECT_TRUE(std::dynamic_pointer_cast<MTreeView>(Root.GetFocus()));
 	Root.Dispatch({EMonaInput::Up, {90, 20}});
 	EXPECT_EQ(History.Get()->GetQueueLength(), 3u);
 	Details->Close();

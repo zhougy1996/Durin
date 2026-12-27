@@ -13,6 +13,50 @@ Last reviewed: 2026-12-28
 Create a standalone view with `CreateDetailView({})`, call `SetObject` or
 `SetObjects`, mount `AsWidget()` and drive `Tick()` while the panel is open.
 The view retains weak targets in selection order and ignores duplicates.
+
+`MDetailsViewBase` owns one column preference shared by scalar and diagnostic rows.
+Dragging previews the split without changing property history. Losing capture
+restores the previous split. Narrow layouts constrain or stack the cells without
+changing the preference. A new selection starts at the top with the same split.
+Closing the view discards the preference.
+
+Right-click an unfiltered top-level category to expand or collapse all top-level
+categories. Nested expansion stays independent. Tab moves from search into the
+results. Escape cancels a draft or clears an unchanged committed query. The
+clear button returns focus to search.
+
+The **…** button next to search opens **View Options**. Its three checked
+actions share state with the filter strip. Expand and collapse actions
+reuse the category menu commands when categories can be toggled.
+Each Mona view keeps its filter switches across selection changes. Favorites
+and Modified intersect with each other and with text search. These filters
+temporarily open matching branches. Advanced includes fields marked
+`AdvancedDisplay=true` in the normal view. Search, Favorites and Modified
+already include matching advanced fields. Edit conditions still apply.
+Directional light marks AtmosphereSunLightIndex, CloudShadowStrength and
+CloudShadowOnSurfaceStrength as advanced.
+
+Right-click a property to change its favorite status. An inline vector or
+rotation uses one favorite for the group and all axes. Views share the
+qualified class and reflected property paths in `DetailsFavorites.txt` under
+the launch configuration directory. Fixed array slots have stable keys.
+Dynamic entries and collection controls have no favorite key.
+
+Modified compares supported values with their mapped defaults, including
+read-only values. A difference on any selected object qualifies. Reset
+still requires write access. The view watches excluded values for direct
+changes too. Custom text rows and containers without comparable defaults
+do not qualify as modified.
+
+[Detail row menus](../../../../Engine/Source/Editor/DurinEd/Private/PropertyEditor/DetailRowMenu.cpp)
+use a single modal layer per form. Opening a menu preserves the live search text
+before disabling the form. Up and Down move between enabled actions. Escape
+dismisses the menu. Numeric, boolean, enum, string and name fields support
+text transfer. Numeric copy uses the stored precision. The menu checks the
+clipboard on open and again on paste, then uses the existing write guard and
+binding. Mixed values cannot be copied as a single value. References keep
+their picker actions. Diagnostic rows offer value and display-name copy.
+
 A selection change or `ForceRefresh()` retires callbacks immediately and
 rebuilds on the next tick. Use `FDetailsViewArgs` to supply an optional header,
 reference actions, selection checks, write handoff or layout context.

@@ -18,4 +18,8 @@ namespace Durin
 	// subtrees resolve before validation and PostLoad on any member.
 	COREDOBJECT_API auto DuplicateObjectGroup(std::span<DObject* const> Roots, DObject& Destination,
 		std::unordered_map<DObject*, DObject*>& Copies, EDuplicateMode Mode = EDuplicateMode::Normal) -> std::expected<DObject*, FObjectGraphError>;
+
+	// Stage a group under explicit, collision-free names. Transient sources are valid snapshots.
+	COREDOBJECT_API auto DuplicateTransientObjectGroup(std::span<DObject* const> Roots, DObject& Destination,
+		std::span<const FName> Names, std::unordered_map<DObject*, DObject*>& Copies) -> std::expected<DObject*, FObjectGraphError>;
 }

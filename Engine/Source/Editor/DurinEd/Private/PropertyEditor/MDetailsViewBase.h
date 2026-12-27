@@ -2,6 +2,8 @@
 
 #include "CoreMinimal.h"
 #include "PropertyEditor/IDetailsViewPrivate.h"
+#include "PropertyEditor/DetailColumns.h"
+#include "PropertyEditor/DetailFilters.h"
 #include "PropertyEditor/MonaDetailsView.h"
 #include "Delegates/Delegate.h"
 
@@ -44,11 +46,13 @@ namespace Durin
 
 		std::vector<TWeakObjectPtr<DObject>> SelectedObjects;
 		std::shared_ptr<MDetailsForm> Form;
+		std::shared_ptr<PropertyEditor::FDetailColumnSizeData> ColumnSize = std::make_shared<PropertyEditor::FDetailColumnSizeData>();
 		bool bReadOnly = false;
 		bool bClosed = false;
 		bool bUpdating = false;
 		TObjectKey<AActor> ContextActor;
 		PropertyEditor::FReferenceActions Actions;
+		PropertyEditor::FDetailFilters Filters;
 		std::string Filter;
 		std::map<std::vector<std::string>, bool> Expansion;
 		TWeakObjectPtr<DTransactor> Transactions;

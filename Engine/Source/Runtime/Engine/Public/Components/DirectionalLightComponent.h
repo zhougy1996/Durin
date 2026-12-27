@@ -54,16 +54,16 @@ namespace Durin
 		DPROPERTY(Edit, Category = "Atmosphere")
 		bool bAtmosphereSunLight = true;
 
-		DPROPERTY(Edit, Category = "Atmosphere", ClampMin = "0", ClampMax = "1", MetaData = "EditCondition=bAtmosphereSunLight")
+		DPROPERTY(Edit, Category = "Atmosphere", ClampMin = "0", ClampMax = "1", MetaData = "AdvancedDisplay=true;EditCondition=bAtmosphereSunLight")
 		int32 AtmosphereSunLightIndex = 0;
 
 		DPROPERTY(Edit, Category = "Atmosphere")
 		bool bCastCloudShadows = false;
 
-		DPROPERTY(Edit, Category = "Atmosphere", ClampMin = "0", ClampMax = "1", MetaData = "EditCondition=bCastCloudShadows;EditConditionHides")
+		DPROPERTY(Edit, Category = "Atmosphere", ClampMin = "0", ClampMax = "1", MetaData = "AdvancedDisplay=true;EditCondition=bCastCloudShadows;EditConditionHides")
 		float CloudShadowStrength = 1.0f;
 
-		DPROPERTY(Edit, Category = "Atmosphere", ClampMin = "0", ClampMax = "1", MetaData = "EditCondition=bCastCloudShadows;EditConditionHides")
+		DPROPERTY(Edit, Category = "Atmosphere", ClampMin = "0", ClampMax = "1", MetaData = "AdvancedDisplay=true;EditCondition=bCastCloudShadows;EditConditionHides")
 		float CloudShadowOnSurfaceStrength = 1.0f;
 
 		DPROPERTY(Edit, Category = "Shadows")
@@ -72,12 +72,12 @@ namespace Durin
 		DPROPERTY(Edit, Category = "Shadows", DisplayName = "Cascade Count", ClampMin = "1", ClampMax = "3")
 		uint32 CascadeCount = DirectionalShadow::MaxCascades;
 
-		DPROPERTY(Edit, Category = "Advanced Shadows", DisplayName = "Cascade Distribution Exponent",
+		DPROPERTY(Edit, Category = "Cascaded Shadow Maps", DisplayName = "Cascade Distribution Exponent",
 			ClampMin = "1", ClampMax = "4", Step = "0.05", Precision = 2,
 			ToolTip = "Ratio of successive perspective cascade lengths. 1 splits evenly. Larger values favor nearby receivers.")
 		float CascadeDistributionExponent = DirectionalShadow::DefaultDistribution;
 
-		DPROPERTY(Edit, Category = "Advanced Shadows", DisplayName = "Cascade Transition Fraction",
+		DPROPERTY(Edit, Category = "Cascaded Shadow Maps", DisplayName = "Cascade Transition Fraction",
 			ClampMin = "0", ClampMax = "0.3", Step = "0.01", Precision = 2,
 			ToolTip = "Fraction of each cascade blended into the next at its far end. Zero switches without blending.")
 		float CascadeTransitionFraction = DirectionalShadow::DefaultTransition;

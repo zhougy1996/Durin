@@ -151,7 +151,8 @@ namespace Durin::PropertyEditor
 		std::string Label;
 		std::string ToolTip;
 		FBinding Binding;
-		std::shared_ptr<IPropertyHandle> ColorHandle;
+		// Parent of each inline axis, or the first channel of a color editor.
+		std::shared_ptr<IPropertyHandle> StructHandle;
 		TWeakObjectPtr<DObject> Owner;
 	};
 

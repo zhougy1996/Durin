@@ -2052,7 +2052,7 @@ namespace Durin
 	}
 
 	static auto DuplicateRoots(const FObjectDuplicationParameters& Parameters,
-		std::span<DObject* const> AdditionalRoots) -> std::expected<DObject*, FObjectGraphError>
+		std::span<DObject* const> AdditionalRoots, std::span<const FName> Names = {}) -> std::expected<DObject*, FObjectGraphError>
 	{
 		auto* RootObject = const_cast<DObject*>(Parameters.SourceObject);
 		if (!RootObject || (Parameters.PIEGraph && Parameters.DuplicateMode != EDuplicateMode::PIE))
@@ -2257,7 +2257,8 @@ namespace Durin
 		for (auto* Sibling : AdditionalRoots)
 		{
 			if (!Sibling || Sibling->GetOuter() != RootObject->GetOuter() || Sibling->IsTemplateObject()
-				|| Sibling->HasAnyObjectFlags(EObjectFlags::Transient) || !Writer.Ids.emplace(Sibling, 0).second)
+				|| (Sibling->HasAnyObjectFlags(EObjectFlags::Transient) && !EnumHasAnyFlags(Parameters.ApplyFlags, EObjectFlags::Transient))
+				|| !Writer.Ids.emplace(Sibling, 0).second)
 				return ObjectGraphFailure({.Code = EObjectGraphError::InvalidRoot});
 		}
 
@@ -2265,7 +2266,8 @@ namespace Durin
 		{
 			auto* Source = I ? AdditionalRoots[I - 1] : RootObject;
 			FName Name = I ? Source->GetFName() : RootName;
-			if (I && Source->GetOuter() == Parameters.DestOuter)
+			if (!Names.empty()) Name = Names[I];
+			else if (I && Source->GetOuter() == Parameters.DestOuter)
 				Name = MakeUniqueObjectName(Parameters.DestOuter, Source->GetClass(), Name);
 			if (!Name.IsNone() && Parameters.DestOuter && GDObjectArray.FindObjectWithOuter(Parameters.DestOuter, Name, EObjectQueryScope::LiveOnly))
 				return ObjectGraphFailure({.Code = EObjectGraphError::Construction, .ObjectName = Source->GetObjectPath()});
@@ -2352,6 +2354,16 @@ namespace Durin
 	auto StaticDuplicateObjectEx(const FObjectDuplicationParameters& Parameters) -> std::expected<DObject*, FObjectGraphError>
 	{
 		return DuplicateRoots(Parameters, {});
+	}
+
+	auto DuplicateTransientObjectGroup(std::span<DObject* const> Roots, DObject& Destination,
+		std::span<const FName> Names, std::unordered_map<DObject*, DObject*>& Copies) -> std::expected<DObject*, FObjectGraphError>
+	{
+		Copies.clear();
+		if (Roots.empty() || Roots.size() != Names.size() || std::ranges::any_of(Names, &FName::IsNone))
+			return ObjectGraphFailure({.Code = EObjectGraphError::InvalidRoot});
+		return DuplicateRoots({.SourceObject = Roots.front(), .DestOuter = &Destination, .CreatedObjects = &Copies,
+			.ApplyFlags = EObjectFlags::Transient}, Roots.subspan(1), Names);
 	}
 
 	auto DuplicateObjectGroup(std::span<DObject* const> Roots, DObject& Destination,

@@ -115,9 +115,16 @@ namespace Durin
 		DURINED_API auto MoveActorsToFolder(DLevel& Level, std::span<AActor* const> Actors, FGuid FolderId,
 			EDetachmentTransformRule Rule, const FActorEditContext& Context) -> bool;
 		DURINED_API auto AddComponent(AActor& Owner, DClass* Class, DSceneComponent* Parent, const FActorEditContext& Context) -> DActorComponent*;
+		DURINED_API auto CopyComponents(AActor& Owner, std::span<DActorComponent* const> Sources, const FActorEditContext& Context) -> bool;
+		DURINED_API auto CanPasteComponent(const AActor& Owner) const -> bool;
+		DURINED_API auto PasteComponents(AActor& Owner, DSceneComponent* Parent, const FActorEditContext& Context) -> std::vector<DActorComponent*>;
+		DURINED_API static auto CanMakeComponentRoot(AActor& Owner, DSceneComponent* Component) -> bool;
+		DURINED_API auto MakeComponentRoot(AActor& Owner, DSceneComponent* Component, const FActorEditContext& Context) -> bool;
 		DURINED_API auto DuplicateComponent(AActor& Owner, DActorComponent* Source, const FActorEditContext& Context) -> DActorComponent*;
 		DURINED_API auto DeleteComponent(AActor& Owner, DActorComponent* Component, const FActorEditContext& Context) -> bool;
 		DURINED_API auto RenameComponent(AActor& Owner, DActorComponent* Component, FName Name, const FActorEditContext& Context) -> bool;
+		// Structural eligibility shared by drag previews and transaction submission. A null parent detaches.
+		DURINED_API static auto CanReparentComponent(AActor& Owner, DSceneComponent* Component, DSceneComponent* Parent) -> bool;
 		DURINED_API auto ReparentComponent(AActor& Owner, DSceneComponent* Component, DSceneComponent* Parent, const FActorEditContext& Context) -> bool;
 	private:
 		friend class FActorFactory;
@@ -133,6 +140,8 @@ namespace Durin
 		template<typename F>
 		auto RunActorEdit(const FActorEditContext& Context, DLevel* Level, AActor* Owner, F Operation,
 			std::string* OutError = nullptr) -> std::invoke_result_t<F>;
+		struct FComponentCopy;
+		std::shared_ptr<const FComponentCopy> ComponentClipboard;
 		struct FActorCopy;
 		std::shared_ptr<const FActorCopy> Clipboard;
 		bool bEditing = false;
