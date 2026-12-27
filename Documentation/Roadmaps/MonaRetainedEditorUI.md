@@ -13,7 +13,7 @@ Completed:
 
 [M3 Content Browser](../Plans/Archive/2026-12/MonaContentBrowser.md) closed on 2026-12-26 with owner approval for the Windows Mona default. Keep ImGui available until [deferred M3 qualification](#deferred-m3-qualification) and retirement checks pass. [Mona Slate Invalidation](../Plans/MonaSlateInvalidation.md) passed [Stage 6](../Plans/MonaSlateInvalidation.md#stage-6-evidence) on 2026-12-27. The rendering prerequisite for M4 is satisfied. [M4.1](../Plans/MonaSharedToolsAndAssetEditors.md#stage-1-evidence) delivered opt-in Console and Activity History in `273116fa5`.
 
-[M4.2](../Plans/MonaMacOSWorkspace.md#stage-1-evidence) closed with the macOS Metal pilot and preserved Windows startup policy. [M4.3](../Plans/MonaMacOSWorkspace.md#stage-3-evidence) adopted common defaults and retired ImGui Activity History. The owner waived the Windows replay for this plan. [M4.4](../Plans/MonaSharedToolsAndAssetEditors.md#stage-7-evidence) completed macOS integration after rebase. The owner skipped the Windows replay. M5 is validating retained material workflows. The [feature freeze](#feature-freeze) and [remaining panel checks](#remaining-panel-checks) still apply.
+[M4.2](../Plans/MonaMacOSWorkspace.md#stage-1-evidence) closed with the macOS Metal pilot and preserved Windows startup policy. [M4.3](../Plans/MonaMacOSWorkspace.md#stage-3-evidence) adopted common defaults and retired ImGui Activity History. The owner waived the Windows replay for this plan. [M4.4](../Plans/MonaSharedToolsAndAssetEditors.md#stage-7-evidence) completed macOS integration after rebase. The owner skipped the Windows replay. [M5](#m5-material-migration) closed after the macOS active canvas comparison. The owner waived Windows recovery for M5. M6 owns the remaining legacy cleanup. The [feature freeze](#feature-freeze) and [remaining panel checks](#remaining-panel-checks) still apply.
 
 The owner waived Stage 5 of [surface rendering performance](../Plans/Archive/2026-12/MonaSurfaceRenderingPerformance.md). That decision applies only to the Debug rendering plan. The [supplementary measurements](../Plans/Archive/2026-12/MonaSurfaceRenderingPerformance.md#stage-5-evidence) separate first selection from steady scrolling.
 
@@ -64,7 +64,7 @@ This follow-up does not block subsequent functional migrations. Resolve it befor
 - [x] M4.2 — [macOS Mona workspace](../Plans/MonaMacOSWorkspace.md#stage-1-evidence). Verified opt-in project startup on Metal and preserved Windows default and rollback behavior.
 - [x] M4.3 — [Common defaults and first retirements](../Plans/MonaMacOSWorkspace.md#stage-3-evidence). Both platforms select Mona for projects. Both hosts open the same Activity History window. Forced ImGui startup was removed at the owner's request.
 - [x] M4.4 — [Shared tools and asset editors](../Plans/MonaSharedToolsAndAssetEditors.md#stage-7-evidence). Verified Console, browser, native editors and settings alongside the immediate Material Editor, including live switches, cancellation, restart and layout recovery.
-- [ ] M5 — Material Editor and complex tools. After M4, build graph controls against existing material editing needs. Verify node and connection editing, navigation, selection, history, previews, property changes and save/reopen. Exit when complex workflows are adopted and every production editor entry point has a retained destination.
+- [x] M5 — [Material Editor and complex tools](#m5-material-migration). Mona owns the production material editing entry points. Verified graph editing, navigation, selection, history, previews, property changes, save and reopen.
 - [ ] M6 — Legacy cleanup. After M5, close remaining retirement records, remove unused shell integration, switches and adapters, and audit consumers of MonaImGui. Exit when production editing runs without the immediate path and any remaining debug-only consumers have documented owners and scope.
 
 ### Deferred M3 qualification
@@ -123,8 +123,43 @@ Median recording time across the 330 asset samples was 0.061 ms against
 This idle comparison does not measure active graph gestures.
 
 The owner retired the ImGui `Measure source size` popup without a Mona
-replacement. Active graph measurements and Windows recovery checks remain
-open for M5.
+replacement and waived Windows recovery for M5.
+
+### Active canvas comparison
+
+On 2026-12-28 the full `MaterialEditorInteractionTests` target passed on
+Apple M4, macOS arm64 Debug, with production code at `1607fd41f`. To repeat
+the CPU comparison, run the following three times with distinct report names.
+
+```sh
+DURIN_TEST_KEEP_WORK=1 DURIN_MATERIAL_GRAPH_TIMINGS=1 ./DevTool test MaterialEditorInteractionTests '*ActiveCanvasRepaints*' --report Build/MonaMaterial/canvas1.xml
+```
+
+Each report identifies a test work directory containing `ActiveMaterialGraph`.
+Copies of the six raw CSVs and `summary.csv` are under
+`Build/MonaMaterial/active-canvas/`. Each 1100 × 700 scale-1 widget root
+starts with one connected pair of expressions, then repeats with an 8 × 8
+grid of pairs. Each run discards 16 warm-up updates per gesture and records
+128. The table gives pooled median / nearest-rank p95 in microseconds for
+384 updates per cell, from input dispatch through graph refresh and Mona
+paint list update. Drag samples cover pointer motion before release.
+The fixture excludes native event delivery, inspectors, preview rendering,
+GPU submission and display latency.
+
+| Gesture | Material, 2 | Material, 128 | Function, 2 | Function, 128 |
+| --- | ---: | ---: | ---: | ---: |
+| Pan | 10.5 / 10.9 | 94.9 / 109.6 | 10.3 / 10.8 | 93.3 / 107.6 |
+| Move node | 12.4 / 12.9 | 123.7 / 130.5 | 12.2 / 12.6 | 123.3 / 132.2 |
+| Drag wire | 12.2 / 12.6 | 124.3 / 134.1 | 12.9 / 13.3 | 123.2 / 134.9 |
+| Marquee | 11.4 / 11.9 | 121.9 / 130.9 | 12.2 / 12.8 | 121.4 / 131.2 |
+| Zoom | 9.7 / 11.9 | 103.4 / 113.7 | 9.6 / 10.0 | 103.1 / 110.4 |
+| Overview pan | — | 219.6 / 240.4 | — | 236.5 / 253.4 |
+
+Idle updates painted zero widgets. Every gesture sample repainted. Overview
+panning had the highest cost. On the function graph its median update spent
+234.6 µs in the widget root, 1.7 µs dispatching input and 0.2 µs refreshing
+the graph. These observations establish a local baseline without a timing
+threshold.
 
 ## Remaining panel checks
 

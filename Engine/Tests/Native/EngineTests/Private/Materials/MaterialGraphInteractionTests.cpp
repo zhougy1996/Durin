@@ -39,6 +39,7 @@
 #include "MaterialGraphTestSupport.h"
 #include "Settings/MaterialEditorProfileSettings.h"
 #include "Misc/Paths.h"
+#include "Misc/FileHelper.h"
 #include "Asset/PackageSerialization.h"
 
 namespace
@@ -839,6 +840,95 @@ TEST_P(FMonaMaterialGraphTests, CreationShortcutsRequireIdleCanvasAndRespectUndo
 		Widget->Refresh();
 		Root.Update();
 		EXPECT_EQ(Graph->GetNodes().size(), Count);
+	}
+}
+
+TEST_P(FMonaMaterialGraphTests, ActiveCanvasRepaintsDuringGesturesAndReusesIdlePaint)
+{
+	using Clock = std::chrono::steady_clock;
+	using Microseconds = std::chrono::duration<double, std::micro>;
+	const char* Timing = std::getenv("DURIN_MATERIAL_GRAPH_TIMINGS");
+	const bool Measure = Timing && std::string_view(Timing) == "1";
+	std::string Csv = "expressions,gesture,sample,dispatch_us,refresh_us,update_us,total_us,elements,painted\n";
+	Pointer(EMonaInput::Down, Output);
+	Pointer(EMonaInput::Up, Input);
+	ASSERT_EQ(Linked(), Id);
+	Transactions->Reset();
+
+	std::vector<FGuid> Expressions{Id, Target};
+	auto Replay = [&](std::string_view Gesture, auto EventAt) {
+		for (int Index = Measure ? -16 : 0; Index < (Measure ? 128 : 2); ++Index)
+		{
+			const auto Event = EventAt(Index + 16);
+			const auto Begin = Clock::now();
+			const bool Handled = !Event || Root.Dispatch(*Event);
+			const auto Dispatched = Clock::now();
+			Widget->Refresh();
+			const auto Refreshed = Clock::now();
+			const auto Paint = Root.Update();
+			const auto End = Clock::now();
+			ASSERT_TRUE(Handled) << Gesture;
+			ASSERT_TRUE(Paint && !Paint->empty());
+			const auto Painted = Root.GetLastPaintStats().Painted;
+			ASSERT_EQ(Painted > 0, Event.has_value()) << Gesture;
+			if (Measure && Index >= 0)
+				Csv += std::format("{},{},{},{:.3f},{:.3f},{:.3f},{:.3f},{},{}\n", Expressions.size(), Gesture, Index,
+					Microseconds(Dispatched - Begin).count(), Microseconds(Refreshed - Dispatched).count(),
+					Microseconds(End - Refreshed).count(), Microseconds(End - Begin).count(), Paint->size(), Painted);
+		}
+	};
+	auto Drag = [&](std::string_view Gesture, EMonaInput Down, FVector2f Start) {
+		Pointer(Down, Start);
+		Replay(Gesture, [Start](int Step) {
+			const float Offset = float(32 - std::abs(Step % 64 - 32));
+			return std::optional{FMonaInput{EMonaInput::Move, Start + FVector2f{Offset * 2, Offset}}};
+		});
+		if (Down == EMonaInput::MiddleDown) Pointer(EMonaInput::MiddleUp, Start);
+		else Root.LoseCapture();
+	};
+	for (int Count : {2, 128})
+	{
+		if (!Measure && Count > 2) break;
+		// Double the connected pairs in alternating axes to form an 8 by 8 grid.
+		for (int Step = 1; Expressions.size() < size_t(Count); Step *= 2)
+		{
+			for (auto [X, Y] : {std::pair{700 * Step, 0}, std::pair{0, 180 * Step}})
+			{
+				auto Copies = Graph->DuplicateNodes(Expressions, X, Y, false);
+				ASSERT_EQ(Copies.size(), Expressions.size());
+				Expressions.insert(Expressions.end(), Copies.begin(), Copies.end());
+			}
+		}
+		ASSERT_EQ(Expressions.size(), size_t(Count));
+		Widget->Refresh();
+		Root.Update();
+		const auto Before = Canvas->GetViewport();
+		Replay("idle", [](int) { return std::optional<FMonaInput>{}; });
+		Drag("pan", EMonaInput::MiddleDown, {500, 300});
+		EXPECT_EQ(Canvas->GetViewport(), Before);
+		Drag("node", EMonaInput::Down, {65, 52});
+		EXPECT_TRUE(Canvas->IsNodeSelected(Id));
+		Drag("wire", EMonaInput::Down, Output);
+		Drag("marquee", EMonaInput::Down, {20, 20});
+		Replay("zoom", [](int Step) {
+			return std::optional{FMonaInput{.Type = EMonaInput::Wheel, .Position = {550, 350}, .WheelDelta = Step % 2 ? -1.f : 1.f}};
+		});
+		EXPECT_NEAR(Canvas->GetViewport().first, Before.first, .0001f);
+		EXPECT_EQ(Graph->FindNode(Id)->GetView().Presentation.X, 0);
+		EXPECT_EQ(Linked(), Id);
+		EXPECT_FALSE(Transactions->CanUndo());
+		if (Count == 128)
+		{
+			Widget->Frame(false);
+			Root.Update();
+			ASSERT_LT(Canvas->GetViewport().first, Before.first);
+			Drag("overview_pan", EMonaInput::MiddleDown, {500, 300});
+		}
+	}
+	if (Measure)
+	{
+		const auto Directory = Testing::CreateTestWorkSubdirectory("ActiveMaterialGraph");
+		ASSERT_TRUE(FFileHelper::SaveArrayToFile(std::as_bytes(std::span(Csv)), Directory / (GetParam() ? "function.csv" : "material.csv")));
 	}
 }
 
