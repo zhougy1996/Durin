@@ -207,7 +207,16 @@ class ReviewTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 summarize(data, mode)
 
-    def test_editor_windows_stay_separate(self):
+    def test_editor_accepts_only_native_windows(self):
+        rows = list(capture())
+        for r in rows[1::2]:
+            r["kind"] = "native"
+        other = [dict(r, surface="8") for r in rows[1::2]]
+        self.assertEqual(len(summarize(rows + other, "editor")), 3)
+        with self.assertRaises(ValueError):
+            summarize(rows + [dict(r, kind="immediate") for r in other], "editor")
+
+    def test_legacy_details_windows_stay_separate(self):
         rows = list(capture())
         for r in rows[1::2]:
             r["kind"] = "immediate"

@@ -17,24 +17,19 @@ namespace Durin::Mona
 		bool bKeyboard = false;
 		bool bMouse = false;
 	};
-	// Defines overridable Mona-level handling for normalized window and input events.
-	class FMonaEventHandler
+
+	// Receives gameplay events after Mona routes widget and session input.
+	class FMonaGameEventHandler
 	{
 	public:
-		FMonaEventHandler() = default;
-		virtual ~FMonaEventHandler() = default;
+		FMonaGameEventHandler() = default;
+		virtual ~FMonaGameEventHandler() = default;
 
-		DURIN_NONCOPYABLE(FMonaEventHandler)
-
-		virtual auto GetInputCapture(const std::shared_ptr<FGenericWindow>& Window) const -> FMonaInputCapture { return {}; }
+		DURIN_NONCOPYABLE(FMonaGameEventHandler)
 
 		virtual auto OnWindowCloseRequested(const std::shared_ptr<FGenericWindow>& InPlatformWindow) -> bool { return false; }
 
 		virtual auto OnWindowFocused(const std::shared_ptr<FGenericWindow>& InPlatformWindow, bool bFocused) -> void {}
-
-		virtual auto OnWindowResized(const std::shared_ptr<FGenericWindow>& InPlatformWindow, int32 InWidth, int32 InHeight, bool bInWasMinimized) -> bool { return false; }
-
-		virtual auto OnWindowViewportResized(const std::shared_ptr<FGenericWindow>& InPlatformWindow, int32 InWidth, int32 InHeight, bool bInWasMinimized) -> bool { return false; }
 
 		virtual auto OnKeyDown(const std::shared_ptr<FGenericWindow>& InPlatformWindow, EKey Key, EKeyModFlags Mods, bool IsRepeat) -> bool { return false; }
 
@@ -52,7 +47,5 @@ namespace Durin::Mona
 		virtual auto OnMouseUp(const std::shared_ptr<FGenericWindow>& InPlatformWindow, EMouseButton Button, FVector2d CursorPos) -> bool { return false; }
 
 		virtual auto OnMouseWheel(const std::shared_ptr<FGenericWindow>& InPlatformWindow, double DeltaX, double DeltaY) -> bool { return false; }
-
-		virtual auto OnWindowMoved(const std::shared_ptr<FGenericWindow>& InPlatformWindow, int32 InX, int32 InY) -> bool { return false; }
 	};
 } // namespace Durin::Mona

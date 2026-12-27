@@ -10,7 +10,7 @@ Last reviewed: 2026-12-28
 
 An application-thread [FMonaWidgetRoot](../../../Engine/Source/Runtime/MonaCore/Public/Widgets/MonaWidgetRoot.h) holds one shared content widget. Panels own ordered children and compound widgets own one slot. Each [MWidget](../../../Engine/Source/Runtime/MonaCore/Public/Widgets/MWidget.h) tracks its parent weakly and its root separately. Detach before moving a subtree between roots. Internal child links survive detachment. A native window can be the root content but cannot occupy a child slot.
 
-[MWindow](../../../Engine/Source/Runtime/Mona/Private/Widgets/MWindow.cpp) accepts either a retained tree or a persistent immediate callback. Clear the current mode before switching. Immediate dispatch keeps the same closure alive through self-removal. Editor previews use [retained viewport images](../Rendering/Pipeline/ViewportRendering.md#retained-image-lifetime). A root produces logical boxes and image references without starting an application, backend or GPU.
+[MWindow](../../../Engine/Source/Runtime/Mona/Private/Widgets/MWindow.cpp) owns a single content slot. The application prepares and submits mounted surfaces. Editor previews use [retained viewport images](../Rendering/Pipeline/ViewportRendering.md#retained-image-lifetime). A root produces logical boxes and image references without starting an application, backend or GPU.
 
 ## Dock layout values
 
@@ -196,7 +196,7 @@ with `InitializeRenderer` before mounting retained content. The application owns
 the renderer through the final window retirement batch. `AddNativeWindow`
 registers a new window and mounts its root. Synthetic windows can supply
 geometry without an OS handle. Existing OS handles, registrations, retired
-windows, immediate callbacks and direct scene targets cannot be adopted.
+windows and direct scene targets cannot be adopted.
 Registration precedes viewport creation. Close cancels input and drops
 unsubmitted data before viewport retirement.
 
@@ -229,8 +229,7 @@ commands they enqueue before native teardown.
 
 `AttachNativeSurface` mounts an already registered hidden top-level window before
 its first viewport. The application rejects a visible, retiring, foreign,
-game-bound or already presented window and an immediate callback prevents
-mounting. Failed target or shader preparation unmounts the tree and releases
+game-bound or already presented window. Failed target or shader preparation unmounts the tree and releases
 any newly created target. The caller retains the hidden registration and
 decides when to show it. ImGui resolves its explicitly bound main viewport
 independently of window registration and focus order.
@@ -273,21 +272,21 @@ A transfer revokes the previous owner before callbacks. A nested transfer supers
 
 `MWindow::GetWindowGeometryInScreen()` describes the client origin and extent in platform screen units. Translate a source client point to the desktop before subtracting the destination origin. For hit testing, dispatch and drag transfer, convert the destination client point to framebuffer pixels. The destination root divides by its pixel scale to route in logical units. Native pointer events retain `DesktopPosition` through widget-local routing.
 
-`LocateWindowUnderMouse` returns a registered window, its client point and a leaf-first arranged path. The current platform hover wins when the cursor matches the query. Otherwise the application searches front to back, skipping hidden, minimized and retiring window families. A game or immediate window can block a hit with an empty path. A retained root indexes clipped layout entries by logical cell after arrangement. It scans candidates in reverse paint order, then resolves the eligible path. Small trees and excessive overlap use a reverse linear scan.
+`LocateWindowUnderMouse` returns a registered window, its client point and a leaf-first arranged path. The current platform hover wins when the cursor matches the query. Otherwise the application searches front to back, skipping hidden, minimized and retiring window families. A window without a mounted surface can block a hit with an empty path. A retained root indexes clipped layout entries by logical cell after arrangement. It scans candidates in reverse paint order, then resolves the eligible path. Small trees and excessive overlap use a reverse linear scan.
 
 Override `IsSelfHitTestVisible` for passive decorations. Both linear and indexed hit tests skip that widget. Its children retain their own policy. The widget still participates in layout and paint.
 
 Hit testing is independent of capture. A retained capture can borrow motion and a left release from a shared host. It keeps coordinates relative to the captor even outside the client. A different window covering the point suppresses local hover and drop targets. Hover transfers do not activate windows. Relative game input stays with its owner.
 
-Dedicated surfaces own keyboard and pointer input. Forward physical releases to game state and keep immediate handling on other windows. GLFW owns ordinary button capture. Unexpected Win32 capture loss cancels a still-captured gesture. Host focus loss, minimization and destruction also cancel interaction. The adapter routes left-button gestures, wheel events and keyboard input.
+Dedicated surfaces own keyboard and pointer input. Mona forwards physical releases to the [game handler](../../../Engine/Source/Runtime/Mona/Public/Application/MonaGameEventHandler.h) unless a tracked session command or cancelled press owns them. GLFW owns ordinary button capture. Unexpected Win32 capture loss cancels a still-captured gesture. Host focus loss, minimization and destruction also cancel interaction. The adapter routes left-button gestures, wheel events and keyboard input.
 
 When an approved close retires the window with native and routed focus, Mona requests native focus on the surviving visible, non-minimized parent of the closing hierarchy. Background closes and shutdown leave other windows alone. A focus change during teardown takes precedence. The platform focus notification establishes keyboard ownership.
 
 Call `SetSurfaceDefaultFocus(Window, Target)` with a mounted descendant to restore a keyboard target on native activation. The target is weak. Activation preserves existing widget focus. `MWidget::RequestFocus` changes focus inside the root only. Native keyboard ownership follows the individual window, even when several share a top-level owner. A focus gain cancels the previous retained interaction even if its loss event arrives later. Inactive surfaces discard delayed keyboard input while still forwarding physical key releases to game state.
 
-For a dedicated game window, call `BindGameWindowInput` after native registration and before showing it. The caller owns the host command list. The focused window checks it on initial key presses. A successful action owns the rest of that key press. Other keys, independent character events and pointer events go to the game handler without entering immediate UI input or capture. Losing focus cancels held presses and suppresses their remaining repeats and releases. The game still receives unmatched physical releases. Closing revokes the route, and late presses from a retired native window cannot run commands in its replacement.
+For a dedicated game window, call `BindGameWindowInput` after native registration and before showing it. The caller owns the host command list. The focused window checks it on initial key presses. A successful action owns the rest of that key press. Other keys, independent character events and pointer events go to the game handler without entering UI input or capture. Losing focus cancels held presses and suppresses their remaining repeats and releases. The game still receives unmatched physical releases. Closing revokes the route, and late presses from a retired native window cannot run commands in its replacement.
 
-`BindEmbeddedInput` keeps device input with the immediate UI until the viewport takes capture. `CaptureGameInput` checks the focused host and enables the same command and game route for either destination. The immediate UI still receives native focus notifications and releases matching editor presses. `ReleaseGameInputCapture` cancels outstanding game presses in either mode and restores immediate routing on the shared host. A fresh press can replace a cancelled press if the platform lost its release.
+`BindEmbeddedInput` keeps device input with the editor until the viewport takes capture. `CaptureGameInput` checks the focused host and enables the same command and game route for either destination. A release for a key or button pressed before embedded capture stays out of gameplay. `ReleaseGameInputCapture` cancels outstanding game presses in either mode and restores editor routing on the shared host. A fresh press can replace a cancelled press if the platform lost its release.
 
 The `Mona.Surface` program is registered for Game and Editor. The authored host supplies shader preparation. Cooked hosts load the registered program directly from the shader library. Non-Shipping Launch accepts `DURIN_MONA_SAMPLE=1` for a companion window or `verify` to check native-only and synchronous modal presentation at startup. Neither is enabled by default.
 
@@ -338,7 +337,7 @@ for cancellation and presentation timing.
 
 ### Surface review counters
 
-In a non-Shipping host set `DURIN_MONA_REVIEW` to a new CSV path. Leave `DURIN_MONA_FRAMES_ONLY` unset for surface evidence. [Review](../../../Engine/Source/Runtime/Mona/Private/Rendering/MonaReview.cpp) saves after render thread shutdown and before RHI shutdown. Reject captures at the 65,536-row limit. Join rows by render frame and keep each surface identity, generation and pixel extent separate. The [review tool](../../../Tools/MonaReview/review.py) checks foreground continuity for 180 warmup and 600 measured frames. Use `details` for a native Level window with the immediate tools host. Inspect first exposure separately.
+In a non-Shipping host set `DURIN_MONA_REVIEW` to a new CSV path. Leave `DURIN_MONA_FRAMES_ONLY` unset for surface evidence. [Review](../../../Engine/Source/Runtime/Mona/Private/Rendering/MonaReview.cpp) saves after render thread shutdown and before RHI shutdown. Reject captures at the 65,536-row limit. Join rows by render frame and keep each surface identity, generation and pixel extent separate. The [review tool](../../../Tools/MonaReview/review.py) checks foreground continuity for 180 warmup and 600 measured frames. Use `editor` for native workspace captures. The `details` and `idle-imgui` modes read historical comparison captures. Inspect first exposure separately.
 
 Frame times use milliseconds. `panel` sums game-thread panel updates reported by the host. In Level this includes active-world synchronization, retained scene update and Outliner and Details refresh. The frame counter `details_ms` measures only Mona Details refresh inside `panel`. Surface `prepare` includes root update and `batch_ms`. The latter covers cache lookup, any atlas work and instance compilation, live binding and ordered assembly. `record` covers render command recording. These scopes can overlap other frame counters. A reused snapshot still contributes its full `paint_items` count. `batches` counts prepared batches and `draws` counts submitted draws.
 
@@ -347,7 +346,7 @@ For native and overlay surfaces, `uploaded` counts quad bytes, changed R8 mask r
 Set `DURIN_MONA_REVIEW_PASSES=1` alongside surface capture for pass diagnostics. Leave it unset for ordinary timing. The extra CSV columns are blank on frame rows. `full_updates` and `partial_updates` count paint publications. `paint_visited` counts arranged entries examined during paint and `painted` counts widget OnPaint calls. `compiled_instances` counts new instances and `reused_ranges` counts cached ranges. `element_bytes` and `batch_bytes` report CPU vector capacity for the logical list and the submission including shared instances. `cached_bytes` estimates the current compiled generation including its vector capacities. It overlaps `batch_bytes` where the instances are shared. Pixel payloads and allocator overhead are separate. `texture_bytes` counts pixel payloads once. Subtract it from `resident` for estimated GPU bytes. Use `idle-mona` or `idle-imgui` in the review tool for one foreground surface. Check that the two frame groups have matching scene extents. Client extents can differ.
 
 - `clip_runs` counts consecutive logical clip runs in paint order. `scissor_runs` counts pixel scissor runs across resolved Mona batches. Each adjacent boundary contributes once to `clip_only`, `texture_only`, `both` or `neither`. Receipt changes are independent and can overlap these causes. `receipt_batches` includes skipped consumers. `mask_pages` and `art_pages` count distinct mask and resolved artwork identities, including standalone images. Texture boundaries compare both slots. `texture_upload` excludes quad data. These resource and boundary counters apply to Mona only.
-- `scissor_sets` and `parameter_sets` count renderer calls including resets. ImGui counts projection setup and fragment texture bindings. Its batches exclude callbacks and include clipped draw requests. `skipped` is logical batches minus submitted draws. Compare `recorded_draws` against draws using the independent command list delta. A blank delta means an unavailable count.
+- `scissor_sets` and `parameter_sets` count renderer calls including resets. `skipped` is logical batches minus submitted draws. Compare `recorded_draws` against draws using the independent command list delta. A blank delta means an unavailable count.
 - `rhi_ms` measures CPU elapsed between ordered command replay markers bracketing the UI render pass. It includes replay overhead and possible scheduling interruptions. It excludes viewport presentation and gives no GPU duration. `present_serial` is the viewport serial after successful presentation of this submission. Zero indicates no observed success. The tool rejects missing or discontinuous presents in measured idle frames.
 
 ## Game viewport overlay
@@ -652,12 +651,6 @@ On macOS the native Mona surface maps Command without Control to Control for ret
 
 ### Drag and drop
 
-An immediate editor window can offer a typed operation once at drag start
-through `FMonaApplication::OfferExternalDrag`. The first retained surface
-under the pointer admits it to the shared session. Normal drag routing then
-handles hover, drop and cancellation. The source keeps native focus and
-receives the original button release so it can finish its own gesture.
-
 The desktop user owns one `FMonaDragDropSession` for all registered retained surfaces. A standalone root uses its own session. The [root drag router](../../../Engine/Source/Runtime/MonaCore/Private/Widgets/MonaDragDrop.cpp) keeps the weak target path, scroll handler and clipped preview local to the current surface. The desktop user outlives every root that borrows its session. The [headless tests](../../../Engine/Tests/Native/EngineTests/Private/Viewport/MonaRetainedTests.cpp) exercise source recycling, nested targets, cancellation and reentrant teardown.
 
 1. Handle `Down` with `{.bHandled = true, .bDetectDrag = true}`. This requests capture. Once a move reaches five logical units from the press, the root sends the captor one internal `EMonaInput::DragDetected`. Hosts cannot inject this event. Return `{.bHandled = true, .DragDrop = Operation}` to begin. Table rows expose the same decision through `OnDragDetected`.
@@ -667,7 +660,7 @@ The desktop user owns one `FMonaDragDropSession` for all registered retained sur
 
 `PointerLeave` clears the drag path and hides the preview while preserving the operation for re-entry. Escape, semantic Back, `CancelDragDrop`, host capture loss, interaction cancellation and root content replacement cancel an active drag without dropping. Target removal withdraws that branch only. During a drag the root checks the source guard on each update, even with a stationary pointer. An expired tree snapshot cancels the gesture and clears its preview. Recycling a source row leaves a current snapshot usable. Use `IsDragDropping()` to distinguish an active operation from ordinary widget capture. The application query covers the whole desktop user. The root query identifies the surface currently routing the operation.
 
-The [application](../../../Engine/Source/Runtime/Mona/Private/Application/MonaApplication.cpp) keeps native capture and keyboard focus at the source. It resolves the physical hit again on the threshold move, each subsequent move and release. A transfer withdraws the old weak path using the current pointer in the old window, then projects the same desktop position through the destination scale. Only the destination receives drag feedback and paints the preview. Outside retained surfaces the path is empty and release rejects the drop. Closing the active destination, losing source focus or losing native source capture cancels the gesture. Native file exchange and drops into immediate or game windows are unsupported.
+The [application](../../../Engine/Source/Runtime/Mona/Private/Application/MonaApplication.cpp) keeps native capture and keyboard focus at the source. It resolves the physical hit again on the threshold move, each subsequent move and release. A transfer withdraws the old weak path using the current pointer in the old window, then projects the same desktop position through the destination scale. Only the destination receives drag feedback and paints the preview. Outside retained surfaces the path is empty and release rejects the drop. Closing the active destination, losing source focus or losing native source capture cancels the gesture. Only retained roots in the same session can transfer a drag. Native file exchange and drops into unmounted windows are unsupported.
 
 ### Focus and navigation
 

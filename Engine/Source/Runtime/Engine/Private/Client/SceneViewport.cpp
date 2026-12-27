@@ -209,7 +209,7 @@ namespace Durin
 				"SceneViewportRenderTarget", Width, Height, EPixelFormat::SRGBA8_UNORM);
 			Desc.AddFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource);
 			// Resource creation also touches the immediate timeline. Serialize it
-			// behind earlier render work (including ImGui's recorded buffer locks).
+			// behind earlier render work.
 			const auto Result = std::make_shared<FTextureRHIRef>();
 			ENQUEUE_RENDER_COMMAND(CreateSceneViewportRenderTarget)(
 				[Desc, Result](FRHICommandListImmediate& CommandList) {

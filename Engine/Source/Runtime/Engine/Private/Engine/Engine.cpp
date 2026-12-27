@@ -29,7 +29,7 @@
 #include "Interfaces/IProjectManager.h"
 #include "Profiling/Profiling.h"
 #include "Application/MonaApplication.h"
-#include "Application/MonaEventHandler.h"
+#include "Application/MonaGameEventHandler.h"
 #include "Asset/Asset.h"
 #include "Window/GenericWindow.h"
 
@@ -38,7 +38,7 @@
 
 namespace Durin
 {
-	class FEngineInputEventHandler final : public Mona::FMonaEventHandler
+	class FEngineInputEventHandler final : public Mona::FMonaGameEventHandler
 	{
 	public:
 		auto IsTarget(const std::shared_ptr<FGenericWindow>& Window) const -> bool

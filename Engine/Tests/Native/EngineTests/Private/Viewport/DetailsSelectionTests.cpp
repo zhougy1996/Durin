@@ -1,3 +1,4 @@
+#include "../MonaTestDrag.h"
 #include "Panels/DetailsPanelTargeting.h"
 #include "Math/Operations.h"
 #include "Application/MonaDecoratedDragDropOp.h"
@@ -139,7 +140,8 @@ TEST(FDetailsPanelTargetingTests, ActorReferenceSearchRejectsRetiredRowsAndKeeps
 			.FocusActor = [&](AActor* Actor) { Focused = Actor; },
 			.Copy = [&](const std::string& Text) { ClipboardText = Text; return true; },
 			.Paste = [&] { return std::optional{ClipboardText}; }});
-	FMonaWidgetRoot Root;
+	Durin::Tests::FMonaTestDrag Gesture;
+	auto& Root = Gesture.Destination;
 	ASSERT_TRUE(Root.SetSurface({500, 300}, 1));
 	ASSERT_TRUE(Root.SetContent(Row));
 	auto Key = [&](EKey Code) { return Root.Dispatch({EMonaInput::KeyDown, {}, Code}); };
@@ -182,7 +184,7 @@ TEST(FDetailsPanelTargetingTests, ActorReferenceSearchRejectsRetiredRowsAndKeeps
 	ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::V, 0, EKeyModFlags::Control}));
 	EXPECT_EQ(Assigned.Get(), Replacement);
 	auto Drop = [&](AActor* Actor) {
-		ASSERT_TRUE(Root.BeginExternalDrag(std::make_shared<FActorDragDropOp>(TObjectKey(Level),
+		ASSERT_TRUE(Gesture.Start(std::make_shared<FActorDragDropOp>(TObjectKey(Level),
 			std::vector{TObjectKey<AActor>(Actor)}, "Actor")));
 		ASSERT_TRUE(Root.Dispatch({EMonaInput::Move, {10, 10}}));
 		EXPECT_EQ(Assigned.Get(), Replacement);

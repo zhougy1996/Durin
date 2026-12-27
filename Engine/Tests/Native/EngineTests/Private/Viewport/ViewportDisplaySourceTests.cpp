@@ -8,9 +8,6 @@
 #include "CoreGlobals.h"
 #include "HAL/PlatformLTS.h"
 #include "Misc/StringConvert.h"
-#include "MonaCoreGlobals.h"
-#include "MonaGlobals.h"
-#include "MonaUIBackend.h"
 #include "MonaSettings.h"
 #include "Rendering/MonaRHIRenderer.h"
 #include "MonaViewportTestAccess.h"
@@ -4131,32 +4128,6 @@ TEST(FMonaControls, NumericChangesHaveOneTerminalEvent)
 	EXPECT_EQ(Drag->GetValue(), 6);
 }
 
-TEST(FMonaWindowTests, ImmediateCallbackKeepsStateAndCanClearItself)
-{
-	auto Window = std::make_shared<Durin::MWindow>();
-	auto Content = std::make_shared<Durin::MWidget>();
-	int Calls = 0;
-	ASSERT_TRUE(Window->SetImmediateDrawCallback([&, Count = 0]() mutable {
-		if (++Count == 2) Window->SetImmediateDrawCallback({});
-		Calls = Count;
-	}));
-	Durin::FMonaWidgetRoot Root;
-	EXPECT_FALSE(Root.SetContent(Window));
-	EXPECT_FALSE(Window->SetContent(Content));
-	Window->DrawImmediate();
-	Window->DrawImmediate();
-	Window->DrawImmediate();
-	EXPECT_EQ(Calls, 2);
-	ASSERT_TRUE(Window->SetContent(Content));
-	EXPECT_FALSE(Window->SetImmediateDrawCallback([] {}));
-	EXPECT_EQ(Content->GetParent(), Window);
-	ASSERT_TRUE(Window->SetContent(nullptr));
-	ASSERT_TRUE(Root.SetContent(Window));
-	EXPECT_FALSE(Window->SetImmediateDrawCallback([] {}));
-	ASSERT_TRUE(Root.SetContent(nullptr));
-	EXPECT_TRUE(Window->SetImmediateDrawCallback([] {}));
-}
-
 TEST(FMonaWindowTests, ReplacementDetachesOldTreeAndPreservesWindowLookup)
 {
 	using namespace Durin;
@@ -4230,17 +4201,6 @@ namespace
 		uint32 SubmittedCount = 0;
 		Durin::FVector2f LastDesiredSize = {};
 		mutable std::vector<std::string> Events;
-	};
-
-	class FTestUIBackend final : public Durin::Mona::IMonaUIBackend
-	{
-	public:
-		auto Initialize() -> void override {}
-		auto Shutdown() -> void override {}
-		auto NewFrame() -> void override { ++NewFrameCount; }
-		auto Render() -> void override { ++RenderCount; }
-		uint32 NewFrameCount = 0;
-		uint32 RenderCount = 0;
 	};
 
 }
@@ -4548,22 +4508,6 @@ TEST(FViewportPresentationTests, SceneOutputRequiresMatchingGenerationAndPresent
 	// A replacement producer has no receipt, even when it reuses the same texture.
 	FViewportOutputReceipt Replacement;
 	EXPECT_FALSE(Replacement.IsPresented(17, Primary.GetReference()));
-}
-
-TEST(FViewportDisplaySourceTests, BackendAbsentFramesAreNoOpsAndInstalledFramesForwardOnce)
-{
-	ASSERT_EQ(Durin::Mona::GetActiveUIBackend(), nullptr);
-	Durin::Mona::NewFrame();
-	Durin::Mona::Render();
-
-	FTestUIBackend Backend;
-	ASSERT_TRUE(Durin::Mona::RegisterUIBackend(Backend));
-	Durin::Mona::NewFrame();
-	Durin::Mona::Render();
-	EXPECT_TRUE(Durin::Mona::UnregisterUIBackend(Backend));
-	EXPECT_EQ(Backend.NewFrameCount, 1u);
-	EXPECT_EQ(Backend.RenderCount, 1u);
-	EXPECT_EQ(Durin::Mona::GetActiveUIBackend(), nullptr);
 }
 
 TEST(FViewportDisplaySourceTests, AppliesGlobalPresentationOverrideWithoutReportingRequestedModeAsActual)
@@ -5371,40 +5315,6 @@ TEST(FMonaSurfaceTests, DesktopDragTransfersPathsWithoutMovingNativeFocus)
 	Right->OnLeave = {};
 	EXPECT_EQ(Interrupted->Results, (std::vector{EMonaDropResult::Cancelled}));
 	EXPECT_FALSE(App.IsDragDropping());
-	auto Immediate = std::make_shared<MWindow>();
-	auto Native = std::make_shared<FWindow>();
-	Native->X = 200;
-	Immediate->SetNativeWindow(Native);
-	ASSERT_TRUE(Immediate->SetImmediateDrawCallback([] {}));
-	App.AddWindow(Immediate, false);
-	Input->OnWindowFocus(Native, true);
-	struct FSourceHandler final : Mona::FMonaEventHandler
-	{
-		int Releases = 0;
-		auto OnMouseUp(const std::shared_ptr<FGenericWindow>&, EMouseButton, FVector2d) -> bool override
-		{
-			++Releases;
-			return true;
-		}
-	};
-	auto Observer = std::make_unique<FSourceHandler>();
-	auto* SourceHandler = Observer.get();
-	App.SetMonaEventHandler(std::move(Observer));
-	auto External = std::make_shared<FOperation>();
-	App.OfferExternalDrag(External);
-	Input->OnMouseMove(Native, {-180, 20});
-	EXPECT_TRUE(App.IsDragDropping());
-	Input->OnMouseUp(Native, EMouseButton::Left, {-180, 20});
-	EXPECT_EQ(External->Results, (std::vector{EMonaDropResult::Accepted}));
-	EXPECT_EQ(App.GetFocusedWindow(), Native);
-	auto Cancel = std::make_shared<FOperation>();
-	App.OfferExternalDrag(Cancel);
-	Input->OnMouseMove(Native, {-180, 20});
-	Input->OnKeyDown(Native, EKey::Escape, EKeyModFlags::None, false);
-	Input->OnMouseUp(Native, EMouseButton::Left, {-180, 20});
-	EXPECT_EQ(Cancel->Results, (std::vector{EMonaDropResult::Cancelled}));
-	EXPECT_EQ(SourceHandler->Releases, 2);
-	Input->OnWindowFocus(A, true);
 	for (int Cause = 0; Cause < 4; ++Cause)
 	{
 		auto Cancelled = Begin();
@@ -5421,7 +5331,7 @@ TEST(FMonaSurfaceTests, DesktopDragTransfersPathsWithoutMovingNativeFocus)
 	}
 	EXPECT_EQ(Left->Enters, Left->Leaves);
 	EXPECT_EQ(Right->Enters, Right->Leaves);
-	EXPECT_EQ(Right->Drops, 2);
+	EXPECT_EQ(Right->Drops, 1);
 	EXPECT_EQ(Left->Drops, 0);
 }
 
@@ -5457,9 +5367,6 @@ TEST(FMonaSurfaceTests, HiddenStartupAttachmentRejectsOwnedTargetsAndRollsBackVi
 	Native->bVisible = true;
 	EXPECT_FALSE(App.AttachNativeSurface(Window, nullptr));
 	Native->bVisible = false;
-	ASSERT_TRUE(Window->SetImmediateDrawCallback([] {}));
-	EXPECT_FALSE(App.AttachNativeSurface(Window, nullptr));
-	ASSERT_TRUE(Window->SetImmediateDrawCallback({}));
 	Mona::FMonaViewportTestAccess::Register(Renderer, *Window, MakeRefCount<FTestPresentationViewport>());
 	EXPECT_FALSE(App.AttachNativeSurface(Window, nullptr));
 	Renderer.OnWindowDestroyed(Window);
@@ -5469,7 +5376,6 @@ TEST(FMonaSurfaceTests, HiddenStartupAttachmentRejectsOwnedTargetsAndRollsBackVi
 	EXPECT_FALSE(Window->IsRetainedSurface());
 	EXPECT_FALSE(Renderer.HasViewport(*Window));
 	EXPECT_EQ(App.FindWindowByPlatformWindow(Native), Window);
-	EXPECT_TRUE(Window->SetImmediateDrawCallback([] {}));
 }
 
 TEST(FMonaSurfaceTests, RoutesOnlyToOwnerAndDropsStaleAndClosedFrames)
@@ -5515,7 +5421,7 @@ TEST(FMonaSurfaceTests, RoutesOnlyToOwnerAndDropsStaleAndClosedFrames)
 			return {.bHandled = true};
 		}
 	};
-	struct FObserver final : Mona::FMonaEventHandler
+	struct FObserver final : Mona::FMonaGameEventHandler
 	{
 		int Down = 0, Up = 0;
 		int Characters = 0, Releases = 0;
@@ -5557,9 +5463,6 @@ TEST(FMonaSurfaceTests, RoutesOnlyToOwnerAndDropsStaleAndClosedFrames)
 	auto Game = std::make_unique<FObserver>();
 	auto* Gameplay = Game.get();
 	App.SetGameEventHandler(std::move(Game));
-	auto UI = std::make_unique<FObserver>();
-	auto* Immediate = UI.get();
-	App.SetMonaEventHandler(std::move(UI));
 
 	struct FVisibleWindow final : FTestClientAreaWindow
 	{
@@ -5587,20 +5490,14 @@ TEST(FMonaSurfaceTests, RoutesOnlyToOwnerAndDropsStaleAndClosedFrames)
 	FMonaStyles Palette;
 	Palette.Label.Text.Foreground = 0xff020304;
 	ASSERT_TRUE(App.SetSurfaceStyleSet(Window, FMonaStyleSet::Create(Palette)));
-	EXPECT_FALSE(Window->SetImmediateDrawCallback([] {}));
-	EXPECT_FALSE(Mona::GetActiveUIBackend());
-	int Draws = 0;
-	auto Legacy = std::make_shared<MWindow>();
-	Legacy->SetNativeWindow(std::make_shared<FTestClientAreaWindow>());
-	ASSERT_TRUE(Legacy->SetImmediateDrawCallback([&] { ++Draws; }));
-	App.AddWindow(Legacy, false);
+	auto OtherWindow = std::make_shared<MWindow>();
+	OtherWindow->SetNativeWindow(std::make_shared<FTestClientAreaWindow>());
+	App.AddWindow(OtherWindow, false);
 	auto Direct = std::make_shared<MWindow>();
 	Direct->SetNativeWindow(std::make_shared<FTestClientAreaWindow>());
 	App.AddWindow(Direct, false);
 	EXPECT_FALSE(App.AddNativeWindow(Direct, nullptr, false));
 	App.PrepareSurfaces();
-	App.DrawWindows();
-	EXPECT_EQ(Draws, 1);
 	App.SubmitSurfaces();
 	App.SubmitSurfaces();
 	EXPECT_EQ(Submits, 1);
@@ -5638,22 +5535,19 @@ TEST(FMonaSurfaceTests, RoutesOnlyToOwnerAndDropsStaleAndClosedFrames)
 	EXPECT_EQ(Probe->Losses, 0);
 	EXPECT_EQ(Gameplay->Down, 0);
 	EXPECT_EQ(Gameplay->Up, 1);
-	EXPECT_EQ(Immediate->Down + Immediate->Up, 0);
-	Handler->OnMouseDown(Legacy->GetNativeWindow(), EMouseButton::Left, {10, 10});
-	EXPECT_EQ(Immediate->Down, 1);
+	Handler->OnMouseDown(OtherWindow->GetNativeWindow(), EMouseButton::Left, {10, 10});
+	EXPECT_EQ(Gameplay->Down, 1);
 	EXPECT_EQ(Probe->Begins, 1);
 	Handler->OnMouseDown(Native, EMouseButton::Left, {10, 10});
 	EXPECT_TRUE(Handler->OnKeyChar(Native, 0x1f680));
 	EXPECT_TRUE(Handler->OnKeyChar(Native, 0xd800));
 	EXPECT_EQ(Probe->Characters, (std::vector<uint32>{0x1f680}));
-	EXPECT_EQ(Immediate->Characters + Gameplay->Characters, 0);
-	EXPECT_TRUE(Handler->OnKeyChar(Legacy->GetNativeWindow(), 'a'));
 	EXPECT_EQ(Gameplay->Characters, 0);
-	EXPECT_EQ(Immediate->Characters, 0);
+	EXPECT_TRUE(Handler->OnKeyChar(OtherWindow->GetNativeWindow(), 'a'));
+	EXPECT_EQ(Gameplay->Characters, 0);
 	Handler->OnKeyDown(Native, EKey::Escape, EKeyModFlags::Control, true);
 	Handler->OnKeyUp(Native, EKey::Escape, EKeyModFlags::None);
 	EXPECT_EQ(Gameplay->Releases, 1);
-	EXPECT_EQ(Immediate->Releases, 0);
 	Handler->OnMouseCaptureLost(Native);
 	EXPECT_EQ(Probe->Escapes, 1);
 	EXPECT_EQ(Probe->Losses, 0);
@@ -5663,13 +5557,12 @@ TEST(FMonaSurfaceTests, RoutesOnlyToOwnerAndDropsStaleAndClosedFrames)
 	EXPECT_EQ(Probe->Losses, 1);
 	Handler->OnMouseDown(Native, EMouseButton::Left, {10, 10});
 	Probe->OnLoss = [&] { Handler->OnWindowFocus(Direct->GetNativeWindow(), true); };
-	Handler->OnWindowFocus(Legacy->GetNativeWindow(), true);
+	Handler->OnWindowFocus(OtherWindow->GetNativeWindow(), true);
 	EXPECT_EQ(App.GetFocusedWindow(), Direct->GetNativeWindow());
 	EXPECT_EQ(App.GetActiveTopLevelWindow(), Direct);
 	EXPECT_FALSE(App.GetPointerCaptureWindow());
 	EXPECT_TRUE(Handler->OnKeyChar(Direct->GetNativeWindow(), 'a'));
 	EXPECT_EQ(Gameplay->Characters, 1);
-	EXPECT_EQ(Immediate->Characters, 0);
 	Direct->GetNativeWindow()->SetCursorMode(ECursorMode::Captured);
 	EXPECT_EQ(App.GetPointerCaptureWindow(), Direct->GetNativeWindow());
 	Direct->GetNativeWindow()->SetCursorMode(ECursorMode::Free);

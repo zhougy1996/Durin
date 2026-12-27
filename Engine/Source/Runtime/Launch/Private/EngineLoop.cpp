@@ -230,7 +230,7 @@ namespace Durin
 		// Start command admission before UI services publish render-thread work.
 		InitRenderingThread();
 		Mona::InitializeRendering();
-		if (!MonaSample::InitializeBeforeBackend(StartupWindow)) ExitOnStartupFailure("Mona", "Native surface did not present.");
+		if (!MonaSample::Initialize(StartupWindow)) ExitOnStartupFailure("Mona", "Native surface did not present.");
 		return StartupWindow;
 	}
 	catch (const std::exception& Exception)

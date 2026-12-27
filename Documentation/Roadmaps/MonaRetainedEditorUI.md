@@ -13,7 +13,9 @@ Completed:
 
 [M3 Content Browser](../Plans/Archive/2026-12/MonaContentBrowser.md) closed on 2026-12-26 with owner approval for the Windows Mona default. M6 retired the ImGui browser with [M3 qualification](#deferred-m3-qualification) still pending. [Mona Slate Invalidation](../Plans/MonaSlateInvalidation.md) passed [Stage 6](../Plans/MonaSlateInvalidation.md#stage-6-evidence) on 2026-12-27. The rendering prerequisite for M4 is satisfied. [M4.1](../Plans/MonaSharedToolsAndAssetEditors.md#stage-1-evidence) delivered opt-in Console and Activity History in `273116fa5`.
 
-[M4.2](../Plans/MonaMacOSWorkspace.md#stage-1-evidence) closed with the macOS Metal pilot and preserved Windows startup policy. [M4.3](../Plans/MonaMacOSWorkspace.md#stage-3-evidence) adopted common defaults and retired ImGui Activity History. The owner waived the Windows replay for this plan. [M4.4](../Plans/MonaSharedToolsAndAssetEditors.md#stage-7-evidence) completed macOS integration after rebase. The owner skipped the Windows replay. [M5](#m5-material-migration) closed after the macOS active canvas comparison. The owner waived Windows recovery for M5. [M6](#m6-dependency-audit) is active. DurinEd no longer depends on MonaImGui. The [feature freeze](#feature-freeze) and [remaining panel checks](#remaining-panel-checks) still apply.
+[M4.2](../Plans/MonaMacOSWorkspace.md#stage-1-evidence) closed with the macOS Metal pilot and preserved Windows startup policy. [M4.3](../Plans/MonaMacOSWorkspace.md#stage-3-evidence) adopted common defaults and retired ImGui Activity History. The owner waived the Windows replay for this plan. [M4.4](../Plans/MonaSharedToolsAndAssetEditors.md#stage-7-evidence) completed macOS integration after rebase. The owner skipped the Windows replay. [M5](#m5-material-migration) closed after the macOS active canvas comparison. The owner waived Windows recovery for M5.
+
+[M6](#m6-dependency-audit) closed on 2026-12-28 at `99a3ac738`. All production editor workflows and the shared shell have retired their immediate implementations. The [migration freeze](#feature-freeze) has ended for those workflows. The roadmap remains active for [M2 Release measurements](#p2-window-acceptance), [M3 qualification](#deferred-m3-qualification) and [remaining host checks](#remaining-panel-checks).
 
 The owner waived Stage 5 of [surface rendering performance](../Plans/Archive/2026-12/MonaSurfaceRenderingPerformance.md). That decision applies only to the Debug rendering plan. The [supplementary measurements](../Plans/Archive/2026-12/MonaSurfaceRenderingPerformance.md#stage-5-evidence) separate first selection from steady scrolling.
 
@@ -50,7 +52,7 @@ The owner accepted pilot performance on the current hosts. The uncapped mean fra
 
 - [ ] **Deferred M2 Release qualification.** When a stable host is available, run the [Stage 7 comparison](../Plans/Archive/2026-12/MonaEditorWorkspace.md#stage-7-measure-and-adopt-the-workspace) against the original [budgets](../Plans/Archive/2026-12/MonaEditorPanelAcceptance.md#measurement-contract). Preserve the M2 layout with M3 closed, record the tested revision and host state, and publish raw paths, scores and any regressions here. Revisit the [scroll and range-selection observations](../Plans/Archive/2026-12/MonaVirtualizedWidgetLifecycle.md#stage-4-evidence).
 
-This follow-up does not block subsequent functional migrations. Resolve it before retiring the affected fallback views or closing the roadmap.
+The fallback views have retired. Use the [last Level shell revision](#remaining-panel-checks) for the historical comparison. Release qualification remains open until the measurements are recorded.
 
 ### M1–M6 — Editor migration order
 
@@ -65,7 +67,7 @@ This follow-up does not block subsequent functional migrations. Resolve it befor
 - [x] M4.3 — [Common defaults and first retirements](../Plans/MonaMacOSWorkspace.md#stage-3-evidence). Both platforms select Mona for projects. Both hosts open the same Activity History window. Forced ImGui startup was removed at the owner's request.
 - [x] M4.4 — [Shared tools and asset editors](../Plans/MonaSharedToolsAndAssetEditors.md#stage-7-evidence). Verified Console, browser, native editors and settings alongside the immediate Material Editor, including live switches, cancellation, restart and layout recovery.
 - [x] M5 — [Material Editor and complex tools](#m5-material-migration). Mona owns the production material editing entry points. Verified graph editing, navigation, selection, history, previews, property changes, save and reopen.
-- [ ] M6 — Legacy cleanup. After M5, close remaining retirement records, remove unused shell integration, switches and adapters, and audit consumers of MonaImGui. Exit when production editing runs without the immediate path and any remaining debug-only consumers have documented owners and scope.
+- [x] M6 — [Legacy cleanup](#m6-dependency-audit). Retired the remaining shell, panel, input and rendering adapters. Verified production startup and restart without the optional ImGui backend.
 
 ### Deferred M3 qualification
 
@@ -163,6 +165,41 @@ threshold.
 
 ## M6 dependency audit
 
+### Closure evidence
+
+At `99a3ac738`, the macOS arm64 Debug editor build and 21 distinct native
+test targets passed. Eight input, widget and workspace targets from the
+unchanged build are recorded in `Build/MonaM6/debug-boundary.xml`. Thirteen
+additional targets exercised editor tools, asset editors, imports, browser
+workflows, material editing, rendering and thumbnails in `Build/MonaM6/close.xml`.
+The [module boundary check](../../CMake/Tests/MonaModuleBoundaryTests.cmake)
+passed. Only `MonaImGuiTests` links the optional module. Its
+[debug host contract](../Runtime/Application/RuntimeLifecycle.md#frame-lifecycle)
+covers input, rendering and teardown. Shader qualification tests consume
+the shared source independently.
+
+The isolated Sandbox retained the module descriptor referenced by
+`Engine.dproject`. Omitting that metadata in an initial trial made plugin
+discovery skip Water. That trial was excluded. Both accepted runs omitted
+the MonaImGui library, implementation, themes and ImGui shader source.
+The editor and 47 module libraries had no ImGui linkage. Dynamic loader
+logs confirmed that neither run loaded ImGui. Water, WaterEditor, MainFrame,
+LevelEditor, ContentBrowser and the material, mesh and texture editors loaded.
+
+Both runs opened `/Game/Levels/GrayboxStage15` on Metal with
+`--exit-after-ticks=120`, `DYLD_PRINT_LIBRARIES=1` and a separate
+`DURIN_MONA_REVIEW` CSV per run. The first used a fresh profile. On restart,
+the Level split of 0.68 changed the scene width from 2,911 to 2,605 pixels.
+The damaged host layout fell back to defaults and the original file survived
+unchanged. Workspace and browser settings matched the first exit.
+`DURIN_MONA_SAMPLE=verify` confirmed native, modal and scene presentation
+on restart. Each run recorded 122 primary surface samples with draws,
+exited successfully and reported zero live surface buffers. Logs, CSVs
+and fixture profiles are under `Build/MonaM6/99a3ac738/` as `baseline`
+and `restart` evidence. These are functional checks only.
+
+### Retirement history
+
 The 2026-12-28 audit covered Engine and Sandbox sources, plugins, native
 tests, module declarations and the macOS arm64 Debug editor link graph.
 No production module imports MonaImGui. No editor public header or shared
@@ -182,13 +219,11 @@ and 46 linked module libraries had zero direct consumers of MonaImGui.
 The 36 libraries reachable from MainFrame and Launch were free of ImGui linkage.
 `EditorShellTests`, `EditorHostToolTests` and `ExternalToolTests` also compile
 and link without it. `MonaImGuiTests` owns the backend style and draw tests.
-The Windows-only `ThumbnailVulkanTests` publication checks and native editor
-startup still need runtime verification without the backend.
+The [closure run](#closure-evidence) subsequently verified native macOS startup.
 
 After `5149d46e2`, `FTexturePreview` exposes its filtered texture directly.
 `MViewport` submits a weak display source through the [retained image path](../Runtime/Rendering/Pipeline/ViewportRendering.md#retained-image-lifetime).
-`IMonaUIBackend` now covers only the optional frame lifecycle. The external
-texture registry, deferred unregister queue, viewport observer map and fake
+The external texture registry, deferred unregister queue, viewport observer map and fake
 thumbnail backend retired together. The five material targets dropped their
 unused MonaImGui links.
 The macOS arm64 Debug build and 14 native test targets passed. The viewport
@@ -205,6 +240,32 @@ On macOS arm64 Debug, `ViewportTests`, `MonaImGuiTests`, `MonaViewportTests`
 and `EditorShellTests` passed. All 44 viewport compile blocks excluded ImGui,
 `nm -u` found no imported ImGui symbols, and the 25 reachable libraries had
 no ImGui linkage. Only `MonaImGuiTests` links MonaImGui in the native test graph.
+
+After `833c5eb6f`, MonaCore has no UI backend registry. Mona windows no
+longer dispatch immediate callbacks, and Launch only prepares and submits
+retained surfaces around scene submission. [MonaImGui](../Runtime/Application/RuntimeLifecycle.md#frame-lifecycle)
+owns its optional frame entry points and context. Window event routing
+remains independent of frame ownership. Only Core is a public module
+dependency of MonaImGui.
+
+The macOS arm64 Debug build passed. Seven native targets passed outside
+the sandbox with Cocoa event access. The editor and 47 other module libraries
+had no ImGui linkage. MonaCore, Mona and Launch had no global symbols for
+the retired registry or callbacks. Only `MonaImGuiTests` linked MonaImGui.
+
+After `347ae7eb2`, Mona owns the gameplay event sink and MonaCore owns
+widget gestures. Drag tests use source widgets and shared sessions. The
+global UI input slot, external drag bridge and immediate presentation
+measurements retired. [MonaImGui](../Runtime/Application/RuntimeLifecycle.md#frame-lifecycle)
+is an explicit debug module excluded from the default build. Its only
+linked consumer is `MonaImGuiTests`. Shader qualification fixtures share
+source without loading the module.
+
+The macOS arm64 Debug build, eight native targets, module boundary check
+and 15 review tool tests passed. The 51 Engine and Sandbox module
+descriptors had no downstream dependency on MonaImGui. The editor and
+47 other module libraries had no ImGui linkage. The optional library no
+longer imports retained presentation receipts or review instrumentation.
 
 The immediate toolkit draw loop, tab manager, panel registrations, dock
 templates, initial tab placement and viewport close policies retired after `ada800282`, along with
@@ -279,6 +340,11 @@ Remount now preserves the automatic split until the new width is available.
 The [M3 host checks](#deferred-m3-qualification) remain open.
 
 ## Remaining panel checks
+
+- [ ] On Windows verify startup and restart without the optional debug library
+  and run the Windows-only `ThumbnailVulkanTests` publication and texture
+  preview cases. Earlier Windows replay waivers apply only to their named
+  stages. The macOS Metal run provides no Vulkan evidence.
 
 [Activity History](../Plans/MonaMacOSWorkspace.md#stage-3-evidence) retired at M4.3. The last working fallback revision was `04860e93e`.
 

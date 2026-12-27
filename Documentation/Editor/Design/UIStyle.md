@@ -2,16 +2,16 @@
 
 Summary: Define editor visual tokens, spacing, typography, colors, icons, and interaction styling.
 
-Modules: MonaImGui, DurinEd
+Modules: MonaImGui
 
-The immediate controls in this document remain in native tests. The retained workspace uses
+These immediate controls belong to the optional debug module and its native tests. The retained workspace uses
 [Mona Editor Style](MonaEditorStyle.md).
 
-The editor uses three layers of styling and persistence:
+Debug hosts use the following styling and persistence rules.
 
 - `MonaImGui` owns shared design metrics, immediate UI scaling, semantic colors, and reusable controls.
 - `Engine/Configs/MonaImGui.*.yaml` owns ImGui and semantic theme colors only.
-- `LevelEditorWorkspace.yaml` and `imgui.ini` own user preferences and user-adjusted layout state.
+- `imgui.ini` stores layout state for an explicitly initialized debug host.
 
 ## Choosing Where A Value Lives
 

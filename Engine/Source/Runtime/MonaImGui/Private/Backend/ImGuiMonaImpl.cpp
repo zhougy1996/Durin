@@ -6,13 +6,15 @@
 #include "MonaImGui.h"
 
 #include "Application/MonaApplication.h"
-#include "Application/MonaEventHandler.h"
+#include "Application/GenericApplication.h"
+#include "Application/GenericApplicationMessageHandler.h"
 #include "Misc/Paths.h"
 #include "Widgets/MWindow.h"
 
 namespace Durin::MonaImGui
 {
 	ImGuiContext* GMonaImGuiContext = nullptr;
+	static std::unique_ptr<FGenericApplicationMessageHandler> GInput;
 	static ImFont* GMediumUIFont = nullptr;
 
 	auto GetMediumUIFont() -> ImFont*
@@ -20,19 +22,29 @@ namespace Durin::MonaImGui
 		return GMediumUIFont ? GMediumUIFont : ImGui::GetIO().FontDefault;
 	}
 
-	// Translates Mona application events into the active ImGui context.
-	class FMonaImGuiEventHandler : public Mona::FMonaEventHandler
+	// Only an explicitly running debug host interposes on platform delivery.
+	class FMonaImGuiEventHandler final : public FGenericApplicationMessageHandler
 	{
+		ImGuiContext* Context = ImGui::GetCurrentContext();
+		FGenericApplication& App;
+		FGenericApplicationMessageHandler& Next;
+		auto FindViewport(const std::shared_ptr<FGenericWindow>& Window) const -> ImGuiViewport*;
 	public:
-		FMonaImGuiEventHandler() = default;
-		~FMonaImGuiEventHandler() override = default;
-		auto GetInputCapture(const std::shared_ptr<FGenericWindow>& Window) const -> Mona::FMonaInputCapture override;
-
-		auto OnWindowCloseRequested(const std::shared_ptr<FGenericWindow>& InPlatformWindow) -> bool override;
-		auto OnWindowFocused(const std::shared_ptr<FGenericWindow>& InPlatformWindow, bool bFocused) -> void override;
-		auto OnWindowResized(const std::shared_ptr<FGenericWindow>& InPlatformWindow, int32 InWidth, int32 InHeight, bool bInWasMinimized) -> bool override;
-		auto OnWindowViewportResized(const std::shared_ptr<FGenericWindow>& InPlatformWindow, int32 InWidth, int32 InHeight, bool bInWasMinimized) -> bool override;
-		auto OnWindowMoved(const std::shared_ptr<FGenericWindow>& InPlatformWindow, int32 InX, int32 InY) -> bool override;
+		explicit FMonaImGuiEventHandler(FGenericApplication& InApp)
+			: App(InApp), Next(*App.GetMessageHandler())
+		{
+			App.SetMessageHandler(this);
+		}
+		~FMonaImGuiEventHandler() override
+		{
+			if (App.GetMessageHandler() == this) App.SetMessageHandler(&Next);
+		}
+		auto OnWindowCloseRequested(const std::shared_ptr<FGenericWindow>& Window) -> void override;
+		auto OnWindowFocus(const std::shared_ptr<FGenericWindow>& Window, bool Focused) -> void override;
+		auto OnWindowResize(const std::shared_ptr<FGenericWindow>& Window, int32 Width, int32 Height, bool Minimized) -> void override;
+		auto OnWindowViewportResize(const std::shared_ptr<FGenericWindow>& Window, int32 Width, int32 Height, bool Minimized) -> void override;
+		auto OnWindowMoved(const std::shared_ptr<FGenericWindow>& Window, int32 X, int32 Y) -> void override;
+		auto OnMouseCaptureLost(const std::shared_ptr<FGenericWindow>& Window) -> void override { Next.OnMouseCaptureLost(Window); }
 		auto OnKeyDown(const std::shared_ptr<FGenericWindow>& InPlatformWindow, EKey Key, EKeyModFlags Mods, bool IsRepeat) -> bool override;
 		auto OnKeyUp(const std::shared_ptr<FGenericWindow>& InPlatformWindow, EKey Key, EKeyModFlags Mods) -> bool override;
 		auto OnKeyChar(const std::shared_ptr<FGenericWindow>& InPlatformWindow, uint32 Codepoint) -> bool override;
@@ -43,8 +55,6 @@ namespace Durin::MonaImGui
 		auto OnMouseUp(const std::shared_ptr<FGenericWindow>& InPlatformWindow, EMouseButton Button, FVector2d CursorPos) -> bool override;
 		auto OnMouseWheel(const std::shared_ptr<FGenericWindow>& InPlatformWindow, double DeltaX, double DeltaY) -> bool override;
 	};
-
-	using FMonaBackendEventHandler = FMonaImGuiEventHandler;
 
 	// ---- Platform Viewport Data -----------------------------------------
 
@@ -280,23 +290,6 @@ namespace Durin::MonaImGui
 #if defined(_WIN32)
 		HookViewportWindow(Viewport);
 #endif
-	}
-
-	static auto BindMainViewportToWindowInternal(const std::shared_ptr<MWindow>& MainWindow) -> void
-	{
-		if (!MainWindow || MainWindow->IsRetainedSurface())
-		{
-			return;
-		}
-
-		ImGuiViewport* MainViewport = ImGui::GetMainViewport();
-		if (MainViewport == nullptr)
-		{
-			return;
-		}
-
-		BindViewportToWindow(MainViewport, MainWindow);
-		MainViewport->Flags |= ImGuiViewportFlags_OwnedByApp;
 	}
 
 	// ---- Monitors ------------------------------------------------------
@@ -909,11 +902,6 @@ namespace Durin::MonaImGui
 		return CursorPos;
 	}
 
-	static auto GetPlatformHandleForImGui(const std::shared_ptr<FGenericWindow>& InPlatformWindow) -> void*
-	{
-		return InPlatformWindow != nullptr ? InPlatformWindow.get() : nullptr;
-	}
-
 	static auto UpdateHoveredViewport(ImGuiIO& IO, const std::shared_ptr<FGenericWindow>& InPlatformWindow) -> void
 	{
 		if ((IO.ConfigFlags & ImGuiConfigFlags_ViewportsEnable) == 0)
@@ -921,111 +909,61 @@ namespace Durin::MonaImGui
 			return;
 		}
 
-		if (ImGuiViewport* Viewport = ImGui::FindViewportByPlatformHandle(GetPlatformHandleForImGui(InPlatformWindow)))
+		if (ImGuiViewport* Viewport = ImGui::FindViewportByPlatformHandle(GetImGuiPlatformHandle(InPlatformWindow)))
 		{
 			IO.AddMouseViewportEvent(Viewport->ID);
 		}
 	}
 
-	static auto GetPlatformViewport(const std::shared_ptr<FGenericWindow>& InPlatformWindow) -> ImGuiViewport*
+	auto FMonaImGuiEventHandler::FindViewport(const std::shared_ptr<FGenericWindow>& Window) const -> ImGuiViewport*
 	{
-		return ImGui::FindViewportByPlatformHandle(GetPlatformHandleForImGui(InPlatformWindow));
+		if (!Window || ImGui::GetCurrentContext() != Context
+			|| (Mona::FMonaApplication::IsInitialized() && Mona::FMonaApplication::Get().GetActiveModalWindow()))
+			return nullptr;
+		auto* Viewport = ImGui::FindViewportByPlatformHandle(Window.get());
+		const auto Host = Viewport ? GetViewportWindow(Viewport) : nullptr;
+		return Host && Host->IsRetainedSurface() ? nullptr : Viewport;
 	}
 
-	// ---- Event Handler Method Implementations ------------------------------
-
-	bool FMonaImGuiEventHandler::OnWindowCloseRequested(const std::shared_ptr<FGenericWindow>& InPlatformWindow)
+	auto FMonaImGuiEventHandler::OnWindowCloseRequested(const std::shared_ptr<FGenericWindow>& Window) -> void
 	{
-		if (InPlatformWindow == nullptr)
-		{
-			return false;
-		}
-
-		ImGuiViewport* Viewport = GetPlatformViewport(InPlatformWindow);
-		if (Viewport == nullptr || (Viewport->Flags & ImGuiViewportFlags_OwnedByApp) != 0)
-		{
-			return false;
-		}
-
+		auto* Viewport = FindViewport(Window);
+		if (!Viewport || (Viewport->Flags & ImGuiViewportFlags_OwnedByApp))
+			return Next.OnWindowCloseRequested(Window);
 		Viewport->PlatformRequestClose = true;
-
-		// Turn an OS-level close into an ImGui-managed close request
-		InPlatformWindow->SetShouldClose(false);
-		return true;
+		Window->SetShouldClose(false);
 	}
 
-	void FMonaImGuiEventHandler::OnWindowFocused(const std::shared_ptr<FGenericWindow>& InPlatformWindow, bool bFocused)
+	auto FMonaImGuiEventHandler::OnWindowFocus(const std::shared_ptr<FGenericWindow>& Window, bool Focused) -> void
 	{
-		auto& IO = GetImGuiIO(InPlatformWindow);
-		IO.AddFocusEvent(bFocused);
+		if (FindViewport(Window)) GetImGuiIO(Window).AddFocusEvent(Focused);
+		Next.OnWindowFocus(Window, Focused);
 	}
 
-	bool FMonaImGuiEventHandler::OnWindowResized(const std::shared_ptr<FGenericWindow>& InPlatformWindow, int32 InWidth, int32 InHeight, bool bInWasMinimized)
+	auto FMonaImGuiEventHandler::OnWindowResize(const std::shared_ptr<FGenericWindow>& Window, int32 Width, int32 Height, bool Minimized) -> void
 	{
-		if (bInWasMinimized)
-		{
-			return false;
-		}
-
-		if (ImGuiViewport* Viewport = GetPlatformViewport(InPlatformWindow))
-		{
-			if (!ShouldIgnoreWindowSizeEvent(Viewport))
-			{
-				Viewport->PlatformRequestResize = true;
-			}
-			return true;
-		}
-		return false;
+		if (auto* Viewport = FindViewport(Window); Viewport && !Minimized && !ShouldIgnoreWindowSizeEvent(Viewport))
+			Viewport->PlatformRequestResize = true;
+		Next.OnWindowResize(Window, Width, Height, Minimized);
 	}
 
-	bool FMonaImGuiEventHandler::OnWindowViewportResized(const std::shared_ptr<FGenericWindow>& InPlatformWindow, int32 InWidth, int32 InHeight, bool bInWasMinimized)
+	auto FMonaImGuiEventHandler::OnWindowViewportResize(const std::shared_ptr<FGenericWindow>& Window, int32 Width, int32 Height, bool Minimized) -> void
 	{
-		if (bInWasMinimized)
-		{
-			return false;
-		}
-
-		if (ImGuiViewport* Viewport = GetPlatformViewport(InPlatformWindow))
-		{
-			if (!ShouldIgnoreWindowSizeEvent(Viewport))
-			{
-				Viewport->PlatformRequestResize = true;
-			}
-			return true;
-		}
-		return false;
+		if (auto* Viewport = FindViewport(Window); Viewport && !Minimized && !ShouldIgnoreWindowSizeEvent(Viewport))
+			Viewport->PlatformRequestResize = true;
+		Next.OnWindowViewportResize(Window, Width, Height, Minimized);
 	}
 
-	bool FMonaImGuiEventHandler::OnWindowMoved(const std::shared_ptr<FGenericWindow>& InPlatformWindow, int32 InX, int32 InY)
+	auto FMonaImGuiEventHandler::OnWindowMoved(const std::shared_ptr<FGenericWindow>& Window, int32 X, int32 Y) -> void
 	{
-		if (ImGuiViewport* Viewport = GetPlatformViewport(InPlatformWindow))
-		{
-			if (!ShouldIgnoreWindowPosEvent(Viewport))
-			{
-				Viewport->PlatformRequestMove = true;
-			}
-			return true;
-		}
-		return false;
-	}
-
-	auto FMonaImGuiEventHandler::GetInputCapture(const std::shared_ptr<FGenericWindow>& Window) const -> Mona::FMonaInputCapture
-	{
-		if (!GMonaImGuiContext || !Window) return {};
-		auto& IO = GetImGuiIO(Window);
-		ImGuiContext* PreviousContext = ImGui::GetCurrentContext();
-		ImGui::SetCurrentContext(GMonaImGuiContext);
-		const bool bPopup = ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel);
-		ImGui::SetCurrentContext(PreviousContext);
-		const bool bCaptured = IsMouseCaptured(Window);
-		// A captured game viewport is not ImGui navigation. Text editing and
-		// popups still own input and can interrupt an already-held game action.
-		return {IO.WantTextInput || bPopup || (!bCaptured && IO.WantCaptureKeyboard),
-			bPopup || (!bCaptured && IO.WantCaptureMouse)};
+		if (auto* Viewport = FindViewport(Window); Viewport && !ShouldIgnoreWindowPosEvent(Viewport))
+			Viewport->PlatformRequestMove = true;
+		Next.OnWindowMoved(Window, X, Y);
 	}
 
 	bool FMonaImGuiEventHandler::OnKeyDown(const std::shared_ptr<FGenericWindow>& InPlatformWindow, EKey Key, EKeyModFlags Mods, bool IsRepeat)
 	{
+		if (!FindViewport(InPlatformWindow)) return Next.OnKeyDown(InPlatformWindow, Key, Mods, IsRepeat);
 		auto& IO = GetImGuiIO(InPlatformWindow);
 		IO.AddKeyEvent(ConvertKeyToImGuiType(Key), true);
 		UpdateKeyModifiers(IO, Mods);
@@ -1034,6 +972,7 @@ namespace Durin::MonaImGui
 
 	bool FMonaImGuiEventHandler::OnKeyUp(const std::shared_ptr<FGenericWindow>& InPlatformWindow, EKey Key, EKeyModFlags Mods)
 	{
+		if (!FindViewport(InPlatformWindow)) return Next.OnKeyUp(InPlatformWindow, Key, Mods);
 		auto& IO = GetImGuiIO(InPlatformWindow);
 		IO.AddKeyEvent(ConvertKeyToImGuiType(Key), false);
 		UpdateKeyModifiers(IO, Mods);
@@ -1042,6 +981,7 @@ namespace Durin::MonaImGui
 
 	bool FMonaImGuiEventHandler::OnKeyChar(const std::shared_ptr<FGenericWindow>& InPlatformWindow, uint32 Codepoint)
 	{
+		if (!FindViewport(InPlatformWindow)) return Next.OnKeyChar(InPlatformWindow, Codepoint);
 		auto& IO = GetImGuiIO(InPlatformWindow);
 		IO.AddInputCharacter(Codepoint);
 		return IO.WantTextInput;
@@ -1049,6 +989,7 @@ namespace Durin::MonaImGui
 
 	auto FMonaImGuiEventHandler::OnMouseMove(const std::shared_ptr<FGenericWindow>& InPlatformWindow, FVector2d CursorPos) -> bool
 	{
+		if (!FindViewport(InPlatformWindow)) return Next.OnMouseMove(InPlatformWindow, CursorPos);
 		if (IsMouseCaptured(InPlatformWindow)) return false;
 		auto& IO = GetImGuiIO(InPlatformWindow);
 		GMonaImGuiMouseState.MouseWindow = InPlatformWindow;
@@ -1061,6 +1002,7 @@ namespace Durin::MonaImGui
 
 	auto FMonaImGuiEventHandler::OnMouseEnter(const std::shared_ptr<FGenericWindow>& InPlatformWindow) -> void
 	{
+		if (!FindViewport(InPlatformWindow)) return Next.OnMouseEnter(InPlatformWindow);
 		if (IsMouseCaptured(InPlatformWindow)) return;
 		auto& IO = GetImGuiIO(InPlatformWindow);
 		GMonaImGuiMouseState.MouseWindow = InPlatformWindow;
@@ -1069,6 +1011,7 @@ namespace Durin::MonaImGui
 
 	auto FMonaImGuiEventHandler::OnMouseLeave(const std::shared_ptr<FGenericWindow>& InPlatformWindow) -> void
 	{
+		if (!FindViewport(InPlatformWindow)) return Next.OnMouseLeave(InPlatformWindow);
 		if (const std::shared_ptr<FGenericWindow> MouseWindow = GMonaImGuiMouseState.MouseWindow.lock())
 		{
 			if (MouseWindow == InPlatformWindow)
@@ -1085,6 +1028,7 @@ namespace Durin::MonaImGui
 
 	auto FMonaImGuiEventHandler::OnMouseDown(const std::shared_ptr<FGenericWindow>& InPlatformWindow, EMouseButton Button, FVector2d CursorPos, EKeyModFlags Mods) -> bool
 	{
+		if (!FindViewport(InPlatformWindow)) return Next.OnMouseDown(InPlatformWindow, Button, CursorPos, Mods);
 		if (IsMouseCaptured(InPlatformWindow)) return false;
 		auto& IO = GetImGuiIO(InPlatformWindow);
 		const FVector2d ImGuiCursorPos = ConvertMousePositionToImGuiSpace(InPlatformWindow, CursorPos);
@@ -1097,6 +1041,7 @@ namespace Durin::MonaImGui
 
 	auto FMonaImGuiEventHandler::OnMouseUp(const std::shared_ptr<FGenericWindow>& InPlatformWindow, EMouseButton Button, FVector2d CursorPos) -> bool
 	{
+		if (!FindViewport(InPlatformWindow)) return Next.OnMouseUp(InPlatformWindow, Button, CursorPos);
 		auto& IO = GetImGuiIO(InPlatformWindow);
 		if (IsMouseCaptured(InPlatformWindow))
 		{
@@ -1115,6 +1060,7 @@ namespace Durin::MonaImGui
 
 	bool FMonaImGuiEventHandler::OnMouseWheel(const std::shared_ptr<FGenericWindow>& InPlatformWindow, double DeltaX, double DeltaY)
 	{
+		if (!FindViewport(InPlatformWindow)) return Next.OnMouseWheel(InPlatformWindow, DeltaX, DeltaY);
 		if (IsMouseCaptured(InPlatformWindow)) return false;
 		auto& IO = GetImGuiIO(InPlatformWindow);
 		IO.AddMouseWheelEvent(static_cast<float>(DeltaX), static_cast<float>(DeltaY));
@@ -1161,15 +1107,13 @@ namespace Durin::MonaImGui
 		}
 		InitFonts();
 
-		auto& App = Mona::FMonaApplication::Get();
-		check(Mona::FMonaApplication::IsInitialized());
-		App.SetMonaEventHandler(ImGuiMonaImpl_CreateEventHandler());
+		GInput = ImGuiMonaImpl_InstallInput(Mona::FMonaApplication::Get());
 	}
 
 	auto ImGuiMonaImpl_Shutdown() -> void
 	{
-		auto& App = Mona::FMonaApplication::Get();
-		App.SetMonaEventHandler(nullptr);
+		GInput.reset();
+		GMediumUIFont = nullptr;
 		GMonaImGuiMouseState = {};
 
 		if (ImGuiViewport* MainViewport = ImGui::GetMainViewport())
@@ -1223,10 +1167,14 @@ namespace Durin::MonaImGui
 		}
 	}
 
-	auto ImGuiMonaImpl_BindMainViewport(const std::shared_ptr<MWindow>& Window) -> void
+	auto ImGuiMonaImpl_BindMainViewport(const std::shared_ptr<MWindow>& Window) -> ImGuiViewport*
 	{
 		ImGui::SetCurrentContext(GMonaImGuiContext);
-		BindMainViewportToWindowInternal(Window);
+		auto* Viewport = ImGui::GetMainViewport();
+		if (!Viewport) return nullptr;
+		BindViewportToWindow(Viewport, Window);
+		Viewport->Flags |= ImGuiViewportFlags_OwnedByApp;
+		return Viewport;
 	}
 
 	auto ImGuiMonaImpl_GetViewportWindow(ImGuiViewport* Viewport) -> std::shared_ptr<MWindow>
@@ -1234,8 +1182,9 @@ namespace Durin::MonaImGui
 		return GetViewportWindow(Viewport);
 	}
 
-	auto ImGuiMonaImpl_CreateEventHandler() -> std::unique_ptr<Mona::FMonaEventHandler>
+	auto ImGuiMonaImpl_InstallInput(FGenericApplication& App) -> std::unique_ptr<FGenericApplicationMessageHandler>
 	{
-		return std::make_unique<FMonaBackendEventHandler>();
+		requiref(ImGui::GetCurrentContext() && App.GetMessageHandler(), "The debug host requires a platform message handler.");
+		return std::make_unique<FMonaImGuiEventHandler>(App);
 	}
 }

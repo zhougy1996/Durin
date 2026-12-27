@@ -357,7 +357,6 @@ namespace Durin
 		MONACORE_API auto ReleaseFocus() -> void;
 		auto GetArrangedClip() const -> FMonaRect { return GetArrangedGeometry().Clip; }
 		auto GetArrangedBounds() const -> FMonaRect { return GetArrangedGeometry().Bounds; }
-		virtual auto CanMount() const -> bool { return true; }
 		MONACORE_API auto CanChange() const -> bool;
 		auto GetChildren() const -> const std::vector<std::shared_ptr<MWidget>>& { return Children; }
 		MONACORE_API auto Invalidate(EMonaInvalidateWidgetReason Reason) -> void;

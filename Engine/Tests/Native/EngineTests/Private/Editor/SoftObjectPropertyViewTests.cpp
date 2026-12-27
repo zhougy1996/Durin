@@ -1,3 +1,4 @@
+#include "../MonaTestDrag.h"
 #include "Editor/PropertyViewTestSupport.h"
 #include "Editor/EditorTransactionTestSupport.h"
 #include "Engine/GameMapsSettings.h"
@@ -63,7 +64,8 @@ TEST(FSoftObjectPropertyViewTests, ReferenceActionsUseExactAssetsWithoutLoadingA
 			.RevealAsset = [&](std::string_view Value) { Revealed = Value; return true; },
 			.Copy = [&](const std::string& Value) { Text = Value; return true; },
 			.Paste = [&] { return std::optional{Text}; }});
-	FMonaWidgetRoot Root;
+	Durin::Tests::FMonaTestDrag Gesture;
+	auto& Root = Gesture.Destination;
 	ASSERT_TRUE(Root.SetSurface({500, 300}, 1));
 	ASSERT_TRUE(Root.SetContent(Row));
 	auto Refresh = [&] { Row->Display(*Binding.Read()); Root.Update(); };
@@ -109,7 +111,7 @@ TEST(FSoftObjectPropertyViewTests, ReferenceActionsUseExactAssetsWithoutLoadingA
 	ASSERT_TRUE(Owner->SoftValues[0].IsNull());
 	bool Live = true;
 	auto Start = [&] {
-		ASSERT_TRUE(Root.BeginExternalDrag(std::make_shared<FAssetDragDropOp>(Path.GetAssetPath(), [&] { return Live; })));
+		ASSERT_TRUE(Gesture.Start(std::make_shared<FAssetDragDropOp>(Path.GetAssetPath(), [&] { return Live; })));
 		ASSERT_TRUE(Root.Dispatch({EMonaInput::Move, {10, 10}}));
 		EXPECT_TRUE(Owner->SoftValues[0].IsNull());
 		EXPECT_FALSE(FindResidentPackage(Package));
@@ -117,7 +119,7 @@ TEST(FSoftObjectPropertyViewTests, ReferenceActionsUseExactAssetsWithoutLoadingA
 	ASSERT_NO_FATAL_FAILURE(Start());
 	Root.CancelDragDrop();
 	EXPECT_TRUE(Owner->SoftValues[0].IsNull());
-	ASSERT_TRUE(Root.BeginExternalDrag(std::make_shared<FAssetCollectionDragDropOp>(
+	ASSERT_TRUE(Gesture.Start(std::make_shared<FAssetCollectionDragDropOp>(
 		std::vector{Path.GetAssetPath()}, [] { return true; })));
 	Root.Dispatch({EMonaInput::Move, {10, 10}});
 	Root.Dispatch({EMonaInput::Up, {10, 10}});

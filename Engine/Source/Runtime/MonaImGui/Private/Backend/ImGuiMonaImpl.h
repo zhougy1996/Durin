@@ -11,10 +11,8 @@ struct ImGuiViewport;
 namespace Durin
 {
 	class MWindow;
-	namespace Mona
-	{
-		class FMonaEventHandler;
-	}
+	class FGenericApplication;
+	class FGenericApplicationMessageHandler;
 }
 
 namespace Durin::MonaImGui
@@ -37,7 +35,7 @@ namespace Durin::MonaImGui
 	auto ImGuiMonaImpl_Shutdown() -> void;
 	auto ImGuiMonaImpl_NewFrame() -> void;
 	MONAIMGUI_API auto ImGuiMonaImpl_UpdateMouseData() -> void;
-	auto ImGuiMonaImpl_BindMainViewport(const std::shared_ptr<MWindow>& Window) -> void;
+	auto ImGuiMonaImpl_BindMainViewport(const std::shared_ptr<MWindow>& Window) -> ImGuiViewport*;
 	auto ImGuiMonaImpl_GetViewportWindow(ImGuiViewport* Viewport) -> std::shared_ptr<MWindow>;
-	MONAIMGUI_API auto ImGuiMonaImpl_CreateEventHandler() -> std::unique_ptr<Mona::FMonaEventHandler>;
+	MONAIMGUI_API auto ImGuiMonaImpl_InstallInput(FGenericApplication& App) -> std::unique_ptr<FGenericApplicationMessageHandler>;
 }

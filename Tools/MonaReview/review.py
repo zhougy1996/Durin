@@ -110,7 +110,7 @@ def summarize(rows, mode, start=180):
     kinds = {key[0] for key in groups}
     expected = {"direct": {"frame"}, "hud": {"frame", "overlay"},
                 "idle-mona": {"frame", "native"}, "idle-imgui": {"frame", "immediate"},
-                "editor": {"frame", "immediate"}, "details": {"frame", "immediate", "native"}}
+                "editor": {"frame", "native"}, "details": {"frame", "immediate", "native"}}
     if kinds != expected[mode]:
         raise ValueError(f"unexpected surface types {sorted(kinds)}")
     if mode == "hud" and len(groups) != 2:

@@ -9,7 +9,7 @@ target_include_directories(EngineGarbageCollectionTests PRIVATE "${CMAKE_SOURCE_
 
 durin_add_native_test(InputActionTests
 	DOMAINS input gameplay
-	MODULES engine mona mona-core mona-imgui
+	MODULES engine mona mona-core
 	SOURCES Private/Input/InputActionTests.cpp
 	LIBRARIES Core CoreDObject Engine
 )

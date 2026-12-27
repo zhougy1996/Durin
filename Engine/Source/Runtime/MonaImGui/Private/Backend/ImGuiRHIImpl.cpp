@@ -1,8 +1,6 @@
 #include "Shader/ShaderMapPreparation.h"
 #include "Shader/ShaderData.h"
 #include "ImGuiRHIImpl.h"
-#include "Rendering/ViewportPresentation.h"
-#include "Rendering/MonaReview.h"
 #include "ImGuiRHIDrawState.h"
 #include "ImGuiRHIBufferCapacity.h"
 #include "Profiling/Profiling.h"
@@ -144,7 +142,7 @@ namespace Durin::MonaImGui
 			return;
 		}
 
-		ImGuiRHIImpl_RenderDrawData(ViewportData.ViewportRHI, SnapshotDrawData, &ViewportData.RenderBuffers, bPresent);
+		ImGuiRHIImpl_RenderDrawData(ViewportData.ViewportRHI, SnapshotDrawData, ViewportData.RenderBuffers, bPresent);
 	}
 
 	static auto ResizeViewportToMatchWindow(ImGuiViewport* Viewport, ImVec2 Size) -> void
@@ -209,13 +207,15 @@ namespace Durin::MonaImGui
 		check(ViewportData != nullptr);
 		if (ViewportData->ViewportRHI != nullptr)
 		{
-			ImGuiRHIImpl_PresentViewport(ViewportData->ViewportRHI, ViewportData->RenderBuffers);
+			ENQUEUE_RENDER_COMMAND(PresentImGuiWindow)([ViewportRHI = ViewportData->ViewportRHI](FRHICommandListImmediate& CommandList) {
+				CommandList.EndDrawingViewport(ViewportRHI, true, false);
+			});
 		}
 	}
 
-	static auto ImGuiRHIImpl_CreateFontAtlasTexture() -> void
+	static auto ImGuiRHIImpl_CreateSampler() -> void
 	{
-		ENQUEUE_RENDER_COMMAND(CreateImGuiFontAtlas)([](FRHICommandListImmediate& CommandList) {
+		ENQUEUE_RENDER_COMMAND(CreateImGuiSampler)([](FRHICommandListImmediate& CommandList) {
 			FRHISamplerDesc SamplerCreateDesc = FRHISamplerDesc::LinearClamp();
 			GBackendState.LinearSampler = RHICreateSampler(SamplerCreateDesc);
 		});
@@ -291,7 +291,7 @@ namespace Durin::MonaImGui
 			CommandList.SwitchPipeline(ERHIPipeline::Graphics);
 		});
 		ImGuiRHIImpl_CreateMainPipeline();
-		ImGuiRHIImpl_CreateFontAtlasTexture();
+		ImGuiRHIImpl_CreateSampler();
 	}
 
 	static auto ImGuiRHIImpl_DestroyTexture(ImTextureData* InTex) -> void
@@ -315,7 +315,7 @@ namespace Durin::MonaImGui
 			ImGuiRHIImpl_DestroyTexture(Tex);
 		}
 
-		ENQUEUE_RENDER_COMMAND(CreateImGuiMainPipeline)([](FRHICommandListImmediate& CommandList) {
+		ENQUEUE_RENDER_COMMAND(ReleaseImGuiResources)([](FRHICommandListImmediate&) {
 			GBackendState.ShaderMap.reset();
 			GBackendState.VertexShader = {};
 			GBackendState.FragmentShader = {};
@@ -590,8 +590,7 @@ namespace Durin::MonaImGui
 		const ImDrawData* DrawData,
 		FImGuiRHIImpl_FrameRenderBuffers& RenderBuffers,
 		const FClearValueBinding& ClearValue,
-		const FGraphicsPipelineStateRHIRef& PipelineState,
-		FConsumedViewportOutputs& Consumed, Mona::Review::FSample* Sample
+		const FGraphicsPipelineStateRHIRef& PipelineState
 	) -> void
 	{
 		DURIN_PROFILE_CPU_ZONE_NAMED("MonaImGui.RHI.RenderDrawData");
@@ -605,9 +604,7 @@ namespace Durin::MonaImGui
 			return;
 
 		// Update vertex/index buffers
-		const double Start = Mona::Review::Now();
 		ImGuiRHIImplRT_UpdateBuffers(CommandList, DrawData, RenderBuffers);
-		if (Sample) Sample->Copy = Mona::Review::Now() - Start;
 
 		// Render pass
 		FRHIRenderPassInfo PassInfo{};
@@ -617,7 +614,6 @@ namespace Durin::MonaImGui
 		PassInfo.ColorClearValues[0] = ClearValue;
 		const FRHIUniformBufferRange ProjectionUniform = ImGuiRHIImplRT_CreateProjectionUniform(CommandList, DrawData);
 
-		if (Sample && Mona::Review::CapturePasses) Sample->Pass = Mona::Review::BeginPass(CommandList);
 		CommandList.BeginRenderPass(PassInfo, "ImGuiRenderPass");
 		ImGuiRHIImplRT_SetupRenderState(
 			CommandList, DrawData, RenderBuffers, ProjectionUniform, PipelineState);
@@ -702,23 +698,12 @@ namespace Durin::MonaImGui
 				GlobalIndexOffset += DrawList->IdxBuffer.Size;
 				GlobalVertexOffset += DrawList->VtxBuffer.Size;
 			}
-			if (Sample)
-			{
-				Sample->Draws = DrawCount;
-				if (Sample->Pass)
-				{
-					Sample->Batches = DrawCount + ClippedCount;
-					Sample->Pass->Scissors = ScissorCount;
-					Sample->Pass->Parameters = SetupCount + TextureBindCount;
-				}
-			}
 			DURIN_PROFILE_CPU_ZONE_TEXT(std::format("draws={} clipped={} callbacks={} setups={} scissors={} textureBinds={} vertices={} indices={}",
 				DrawCount, ClippedCount, CallbackCount, SetupCount, ScissorCount, TextureBindCount,
 				DrawData->TotalVtxCount, DrawData->TotalIdxCount));
 		}
 
 		CommandList.EndRenderPass();
-		if (Sample && Sample->Pass) Mona::Review::EndPass(CommandList, Sample->Pass, Consumed);
 	}
 
 	static auto ImGuiRHIImplRT_ClearViewport(
@@ -736,7 +721,7 @@ namespace Durin::MonaImGui
 		CommandList.EndRenderPass();
 	}
 
-	auto ImGuiRHIImpl_RenderDrawData(const FViewportRHIRef& InViewport, ImDrawData* DrawData, FImGuiRHIImpl_WindowRenderBuffers* WindowRenderBuffers, bool bPresent) -> void
+	auto ImGuiRHIImpl_RenderDrawData(const FViewportRHIRef& InViewport, ImDrawData* DrawData, FImGuiRHIImpl_WindowRenderBuffers& WindowRenderBuffers, bool bPresent) -> void
 	{
 		DURIN_PROFILE_CPU_ZONE_NAMED("MonaImGui.RHI.EnqueueViewport");
 		const bool bHasDrawData = DrawData != nullptr;
@@ -757,10 +742,9 @@ namespace Durin::MonaImGui
 		const ImVec4 WindowBgColor = ImGui::GetStyleColorVec4(ImGuiCol_WindowBg);
 		const FClearValueBinding ClearValue(WindowBgColor.x, WindowBgColor.y, WindowBgColor.z, 1.0f);
 
-		ENQUEUE_RENDER_COMMAND(RenderWindow)([ViewportRHI = InViewport, DrawData, WindowRenderBuffers, ClearValue, bPresent](FRHICommandListImmediate& CommandList) {
+		ENQUEUE_RENDER_COMMAND(RenderWindow)([ViewportRHI = InViewport, DrawData, &WindowRenderBuffers, ClearValue, bPresent](FRHICommandListImmediate& CommandList) {
 			DURIN_PROFILE_CPU_ZONE_NAMED("MonaImGui.RHI.RenderViewport");
-			check(WindowRenderBuffers != nullptr);
-			auto& RenderBuffersCurrentFrame = WindowRenderBuffers->FrameRenderBuffers[GRenderFrameCounterRenderThread % FrameInFlight];
+			auto& RenderBuffersCurrentFrame = WindowRenderBuffers.FrameRenderBuffers[GRenderFrameCounterRenderThread % FrameInFlight];
 			CommandList.SwitchPipeline(ERHIPipeline::Graphics);
 
 			{
@@ -781,7 +765,6 @@ namespace Durin::MonaImGui
 
 			const FGraphicsPipelineStateRHIRef PipelineState =
 				ImGuiRHIImplRT_GetPipeline(BackBuffer->GetFormat());
-			FConsumedViewportOutputs Consumed;
 			CommandList.Transition({BackBuffer.GetReference(),
 				ERHIAccess::Discard, ERHIAccess::ColorAttachmentReadWrite});
 			if (DrawData != nullptr
@@ -791,26 +774,8 @@ namespace Durin::MonaImGui
 				&& GBackendState.VertexShader
 				&& GBackendState.FragmentShader)
 			{
-				const auto Start = Mona::Review::Now();
-				Mona::Review::FSample Sample{GRenderFrameCounterRenderThread, "immediate"};
-				ImGuiRHIImplRT_RenderDrawData(
-					CommandList, BackBuffer, DrawData,
-					RenderBuffersCurrentFrame, ClearValue, PipelineState, Consumed,
-					Mona::Review::CaptureSurfaces ? &Sample : nullptr);
-				if (Mona::Review::CaptureSurfaces)
-				{
-					Sample.Record = Mona::Review::Now() - Start;
-					Sample.Surface = reinterpret_cast<uint64>(ViewportRHI.GetReference());
-					Sample.Width = BackBuffer->GetSizeX();
-					Sample.Height = BackBuffer->GetSizeY();
-					Sample.Uploaded = DrawData->TotalVtxCount * sizeof(ImDrawVert) + DrawData->TotalIdxCount * sizeof(ImDrawIdx);
-					for (const auto& Slot : WindowRenderBuffers->FrameRenderBuffers)
-					{
-						if (Slot.VertexBuffer) Sample.Resident += Slot.VertexBuffer->GetSize();
-						if (Slot.IndexBuffer) Sample.Resident += Slot.IndexBuffer->GetSize();
-					}
-					Mona::Review::Append(Sample);
-				}
+				ImGuiRHIImplRT_RenderDrawData(CommandList, BackBuffer, DrawData,
+					RenderBuffersCurrentFrame, ClearValue, PipelineState);
 			}
 			else
 			{
@@ -823,7 +788,7 @@ namespace Durin::MonaImGui
 			if (TracyIsConnected)
 			{
 				uint64 RingCapacityBytes = 0;
-				for (const auto& Buffers : WindowRenderBuffers->FrameRenderBuffers)
+				for (const auto& Buffers : WindowRenderBuffers.FrameRenderBuffers)
 				{
 					if (Buffers.VertexBuffer) RingCapacityBytes += Buffers.VertexBuffer->GetSize();
 					if (Buffers.IndexBuffer) RingCapacityBytes += Buffers.IndexBuffer->GetSize();
@@ -842,19 +807,8 @@ namespace Durin::MonaImGui
 
 			{
 				DURIN_PROFILE_CPU_ZONE_NAMED("MonaImGui.RHI.EndViewport");
-				if (!bPresent && Mona::Review::CapturePasses)
-					WindowRenderBuffers->PendingPresentationSerial = std::move(Consumed.PresentationSerial);
-				EndDrawingViewportWithReceipts(CommandList, ViewportRHI, bPresent, std::move(Consumed));
+				CommandList.EndDrawingViewport(ViewportRHI, bPresent, false);
 			}
-		});
-	}
-
-	auto ImGuiRHIImpl_PresentViewport(const FViewportRHIRef& InViewport, FImGuiRHIImpl_WindowRenderBuffers& Buffers) -> void
-	{
-		ENQUEUE_RENDER_COMMAND(PresentWindow)([ViewportRHI = InViewport, &Buffers](FRHICommandListImmediate& CommandList) {
-			FConsumedViewportOutputs Outputs;
-			Outputs.PresentationSerial = std::move(Buffers.PendingPresentationSerial);
-			EndDrawingViewportWithReceipts(CommandList, ViewportRHI, true, std::move(Outputs));
 		});
 	}
 

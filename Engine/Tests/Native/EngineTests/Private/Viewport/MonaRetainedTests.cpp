@@ -1,3 +1,4 @@
+#include "../MonaTestDrag.h"
 #include "gtest/gtest.h"
 
 #include "ApplicationCoreGlobals.h"
@@ -16,7 +17,6 @@ namespace
 		{
 			EXPECT_EQ(Durin::GApp, nullptr);
 			EXPECT_EQ(Durin::GDynamicRHI, nullptr);
-			EXPECT_EQ(Durin::Mona::GetActiveUIBackend(), nullptr);
 		}
 
 		void SetUp() override { CheckHeadless(); }
@@ -412,7 +412,8 @@ TEST_F(FMonaRetainedTests, RecycledRowsSubscribeOnlyForTheirCurrentItem)
 
 TEST_F(FMonaRetainedTests, DragDecoratorMovesAndRetiresWithoutRepaintingUnrelatedContent)
 {
-	FMonaWidgetRoot Root;
+	Durin::Tests::FMonaTestDrag Gesture;
+	auto& Root = Gesture.Destination;
 	auto Row = std::make_shared<MHorizontalBox>();
 	auto Target = std::make_shared<FDropTarget>();
 	auto Static = std::make_shared<FCountingBox>(FVector2f{40, 20}, 0xff112233);
@@ -422,7 +423,7 @@ TEST_F(FMonaRetainedTests, DragDecoratorMovesAndRetiresWithoutRepaintingUnrelate
 	Root.SetContent(Row);
 	Root.Update();
 	auto Drag = std::make_shared<FTestDrag>();
-	ASSERT_TRUE(Root.BeginExternalDrag(Drag));
+	ASSERT_TRUE(Gesture.Start(Drag));
 	for (float X : {5.f, 10.f, 14.f})
 	{
 		Root.Dispatch({EMonaInput::Move, {X, 5}});

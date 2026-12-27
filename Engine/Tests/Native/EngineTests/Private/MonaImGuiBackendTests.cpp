@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
-#include "Application/MonaEventHandler.h"
+#include "Application/GenericApplication.h"
+#include "Application/GenericApplicationMessageHandler.h"
 #include "MonaImGui.h"
 #include "NativeRenderingThreadEnvironment.h"
 #include "RHICommandList.h"
@@ -32,6 +33,54 @@ namespace
 	private:
 		std::vector<std::string> Operations;
 	};
+}
+
+TEST(FMonaImGuiLifecycleTests, ShutdownBeforeInitializationPreservesIndependentContext)
+{
+	auto* Context = ImGui::CreateContext();
+	ASSERT_EQ(ImGui::GetCurrentContext(), Context);
+	Durin::MonaImGui::Shutdown();
+	Durin::MonaImGui::Shutdown();
+	ASSERT_EQ(ImGui::GetCurrentContext(), Context);
+	ImGui::DestroyContext(Context);
+}
+
+TEST(FMonaImGuiInputTests, RoutesOnlyBoundWindowsAndRestoresThePlatformHandler)
+{
+	using namespace Durin;
+	struct FRecorder final : FGenericApplicationMessageHandler
+	{
+		int Keys = 0;
+		auto OnKeyChar(const std::shared_ptr<FGenericWindow>&, uint32) -> bool override
+		{
+			++Keys;
+			return true;
+		}
+	} Next, Replacement;
+	FGenericApplication App;
+	App.SetMessageHandler(&Next);
+	auto* Context = ImGui::CreateContext();
+	std::unique_ptr<ImGuiContext, decltype(&ImGui::DestroyContext)> Guard(Context, &ImGui::DestroyContext);
+	const auto Debug = std::make_shared<FTestImGuiCursorWindow>();
+	const auto Other = std::make_shared<FTestImGuiCursorWindow>();
+	ImGui::GetMainViewport()->PlatformHandle = Debug.get();
+	{
+		auto Input = MonaImGui::ImGuiMonaImpl_InstallInput(App);
+		EXPECT_TRUE(App.GetMessageHandler()->OnKeyChar(Other, 'a'));
+		EXPECT_EQ(Next.Keys, 1);
+		EXPECT_TRUE(Context->InputEventsQueue.empty());
+		App.GetMessageHandler()->OnKeyChar(Debug, 'b');
+		EXPECT_EQ(Next.Keys, 1);
+		ASSERT_EQ(Context->InputEventsQueue.Size, 1);
+		EXPECT_EQ(Context->InputEventsQueue[0].Text.Char, 'b');
+	}
+	EXPECT_EQ(App.GetMessageHandler(), &Next);
+	{
+		auto Input = MonaImGui::ImGuiMonaImpl_InstallInput(App);
+		App.SetMessageHandler(&Replacement);
+	}
+	EXPECT_EQ(App.GetMessageHandler(), &Replacement);
+	ImGui::GetMainViewport()->PlatformHandle = nullptr;
 }
 
 TEST(FMonaImGuiCursorTests, AppliesCursorChangesOncePerPlatformWindow)
@@ -90,15 +139,23 @@ TEST(FMonaImGuiInputTests, FindsDockDestinationWhenDragEventsStillBelongToSource
 	IO.DeltaTime = 1.0f / 60;
 	IO.BackendFlags |= ImGuiBackendFlags_HasMouseHoveredViewport;
 	IO.Fonts->Build();
-	const auto Handler = Durin::MonaImGui::ImGuiMonaImpl_CreateEventHandler();
+	Durin::FGenericApplication App;
+	Durin::FGenericApplicationMessageHandler Next;
+	App.SetMessageHandler(&Next);
+	const auto Handler = Durin::MonaImGui::ImGuiMonaImpl_InstallInput(App);
 	const auto Source = std::make_shared<FHoverWindow>();
 	const auto Destination = std::make_shared<FHoverWindow>();
-	ImGuiViewport SourceViewport;
+	ImGuiViewportP SourceViewport;
 	SourceViewport.ID = 123;
 	SourceViewport.PlatformHandle = Source.get();
 	SourceViewport.Flags |= ImGuiViewportFlags_NoInputs;
 	auto* DestinationViewport = ImGui::GetMainViewport();
 	DestinationViewport->PlatformHandle = Destination.get();
+	auto FromSource = [&](auto Deliver) {
+		Context->Viewports.push_back(&SourceViewport);
+		Deliver();
+		Context->Viewports.pop_back();
+	};
 	auto UpdateHover = [&](bool bDragging) {
 		Context->DragDropActive = bDragging;
 		ImGui::GetPlatformIO().Viewports.push_back(&SourceViewport);
@@ -111,12 +168,12 @@ TEST(FMonaImGuiInputTests, FindsDockDestinationWhenDragEventsStillBelongToSource
 	};
 	Destination->bHovered = true;
 	// Native capture still directs move/release events to the dragged source.
-	Handler->OnMouseMove(Source, {64, 48});
+	FromSource([&] { Handler->OnMouseMove(Source, {64, 48}); });
 	EXPECT_EQ(UpdateHover(true), DestinationViewport->ID);
 	EXPECT_EQ(Source->HoverQueries, 0);
 	EXPECT_EQ(Destination->HoverQueries, 1);
 	// Missing enter events and leaving every application window must also work.
-	Handler->OnMouseLeave(Source);
+	FromSource([&] { Handler->OnMouseLeave(Source); });
 	EXPECT_EQ(UpdateHover(true), DestinationViewport->ID);
 	Handler->OnMouseMove(Destination, {64, 48});
 	Destination->bHovered = false;
@@ -127,7 +184,7 @@ TEST(FMonaImGuiInputTests, FindsDockDestinationWhenDragEventsStillBelongToSource
 	Destination->bVisible = false;
 	EXPECT_EQ(UpdateHover(false), 0u);
 	Destination->bVisible = true;
-	Handler->OnMouseMove(Source, {64, 48});
+	FromSource([&] { Handler->OnMouseMove(Source, {64, 48}); });
 	EXPECT_EQ(UpdateHover(false), 0u);
 	EXPECT_EQ(Destination->HoverQueries, Queries);
 	// Viewport camera capture must remain isolated from UI input.
@@ -135,7 +192,7 @@ TEST(FMonaImGuiInputTests, FindsDockDestinationWhenDragEventsStillBelongToSource
 	Destination->bHovered = true;
 	EXPECT_EQ(UpdateHover(true), 0u);
 	EXPECT_EQ(Destination->HoverQueries, Queries);
-	Handler->OnMouseLeave(Source);
+	FromSource([&] { Handler->OnMouseLeave(Source); });
 	DestinationViewport->PlatformHandle = nullptr;
 }
 
@@ -149,10 +206,13 @@ TEST(FMonaImGuiInputTests, KeepsCapturedVirtualMouseEventsOutOfTheUI)
 	IO.DeltaTime = 1.0f / 60.0f;
 	IO.Fonts->Build();
 
-	const std::unique_ptr<Durin::Mona::FMonaEventHandler> Handler =
-		Durin::MonaImGui::ImGuiMonaImpl_CreateEventHandler();
+	Durin::FGenericApplication App;
+	Durin::FGenericApplicationMessageHandler Next;
+	App.SetMessageHandler(&Next);
+	const auto Handler = Durin::MonaImGui::ImGuiMonaImpl_InstallInput(App);
 	const std::shared_ptr<FTestImGuiCursorWindow> Window = std::make_shared<FTestImGuiCursorWindow>();
 
+	ImGui::GetMainViewport()->PlatformHandle = Window.get();
 	auto DrawFrame = [&]() {
 		ImGui::NewFrame();
 		ImGui::EndFrame();
@@ -186,6 +246,7 @@ TEST(FMonaImGuiInputTests, KeepsCapturedVirtualMouseEventsOutOfTheUI)
 	EXPECT_FLOAT_EQ(IO.MousePos.x, 12.0f);
 	EXPECT_FLOAT_EQ(IO.MousePos.y, 24.0f);
 
+	ImGui::GetMainViewport()->PlatformHandle = nullptr;
 	ImGui::DestroyContext(Context);
 }
 

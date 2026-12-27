@@ -1,3 +1,4 @@
+#include "../MonaTestDrag.h"
 #include "NativeRenderingThreadEnvironment.h"
 #include "AssetRegistry/Scan.h"
 #include "BufferVisualizationData.h"
@@ -224,7 +225,7 @@ namespace Durin
 
 	namespace
 	{
-		class FInputRecorder final : public Mona::FMonaEventHandler
+		class FInputRecorder final : public Mona::FMonaGameEventHandler
 		{
 		public:
 			std::vector<EKey> Down, Up;
@@ -248,7 +249,6 @@ namespace Durin
 				return true;
 			}
 
-			auto GetInputCapture(const std::shared_ptr<FGenericWindow>&) const -> Mona::FMonaInputCapture override { return {true, true}; }
 			auto OnKeyDown(const std::shared_ptr<FGenericWindow>&, EKey Key, EKeyModFlags, bool) -> bool override
 			{
 				Down.push_back(Key);
@@ -901,7 +901,8 @@ namespace Durin
 
 	TEST_F(FSceneViewportResourceTests, AssetDropIsScopedToTheImageSourceAndScene)
 	{
-		FMonaWidgetRoot Root;
+		Durin::Tests::FMonaTestDrag Gesture;
+		auto& Root = Gesture.Destination;
 		auto Image = std::make_shared<LevelEditor::MLevelViewport>();
 		auto Host = std::make_shared<MSizeBox>();
 		ASSERT_TRUE(Host->SetContent(Image, {.Padding = {10, 40, 10, 0}}));
@@ -917,7 +918,7 @@ namespace Durin
 			std::shared_ptr<FMonaDragDropOperation> Drag;
 			if (Multiple) Drag = std::make_shared<FAssetCollectionDragDropOp>(std::vector{Box, Sphere}, Current);
 			else Drag = std::make_shared<FAssetDragDropOp>(Box, Current);
-			ASSERT_TRUE(Root.BeginExternalDrag(Drag));
+			ASSERT_TRUE(Gesture.Start(Drag));
 			Root.Dispatch({EMonaInput::Move, Point});
 			Root.Dispatch({EMonaInput::Up, Point});
 		};
@@ -1087,11 +1088,8 @@ namespace Durin
 		auto* Editor = Fixture.GetEditor();
 		ASSERT_TRUE(Editor->StartPlaySession({.SourceLevel = Fixture.GetWorld()->GetPersistentLevel(), .GameMode = nullptr}));
 		auto Game = std::make_unique<FInputRecorder>();
-		auto UI = std::make_unique<FInputRecorder>();
 		auto* Gameplay = Game.get();
-		auto* Immediate = UI.get();
 		Application.SetGameEventHandler(std::move(Game));
-		Application.SetMonaEventHandler(std::move(UI));
 		auto* Input = Application.GetMessageHandler();
 		const auto Host = std::make_shared<FHost>();
 		const auto Other = std::make_shared<FHost>();
@@ -1101,7 +1099,6 @@ namespace Durin
 		EXPECT_TRUE(Application.GetInputCapture(Host).bKeyboard);
 		Input->OnMouseWheel(Host, 0, 1);
 		EXPECT_EQ(Gameplay->Wheels, 0);
-		EXPECT_EQ(Immediate->Wheels, 1);
 		Input->OnMouseDown(Host, EMouseButton::Left, {}, None);
 		Editor->UpdateEmbeddedPlayMouseTarget(Host, true, true);
 		ASSERT_TRUE(Editor->IsPlayMouseCaptured());
@@ -1109,10 +1106,9 @@ namespace Durin
 		EXPECT_FALSE(Application.GetInputCapture(Host).bKeyboard);
 		EXPECT_FALSE(Application.GetInputCapture(Host).bMouse);
 		Input->OnMouseUp(Host, EMouseButton::Left, {});
-		EXPECT_EQ(Immediate->Released, (std::vector{EMouseButton::Left}));
+		EXPECT_TRUE(Gameplay->Released.empty());
 		Input->OnMouseWheel(Host, 0, 1);
 		EXPECT_EQ(Gameplay->Wheels, 1);
-		EXPECT_EQ(Immediate->Wheels, 1);
 		Input->OnKeyDown(Host, EKey::W, None, false);
 		Input->OnKeyChar(Host, 'w');
 		Input->OnMouseDown(Host, EMouseButton::Right, {}, None);
@@ -1128,13 +1124,11 @@ namespace Durin
 		}
 		Input->OnMouseUp(Host, EMouseButton::Right, {});
 		EXPECT_TRUE(Gameplay->Released.empty());
-		EXPECT_EQ(Immediate->Released.size(), 1u);
 		EXPECT_EQ(Gameplay->Down, (std::vector{EKey::W}));
 		EXPECT_EQ(Gameplay->Text, (std::vector<uint32>{'w'}));
-		EXPECT_TRUE(Immediate->Down.empty() && Immediate->Up.empty() && Immediate->Text.empty());
 		Input->OnKeyDown(Host, EKey::W, None, false);
 		Input->OnKeyUp(Host, EKey::W, None);
-		EXPECT_EQ(Immediate->Down, (std::vector{EKey::W}));
+		EXPECT_EQ(Gameplay->Down, (std::vector{EKey::W}));
 		Editor->SetPlaySessionPaused(false);
 		Editor->UpdateEmbeddedPlayMouseTarget(Host, true, false);
 		EXPECT_FALSE(Editor->IsPlayMouseCaptured());
@@ -1161,7 +1155,6 @@ namespace Durin
 		Editor->Tick(0.01f, false);
 		EXPECT_FALSE(Editor->IsPlaying());
 		Input->OnMouseWheel(Other, 0, 1);
-		EXPECT_EQ(Immediate->Wheels, 2);
 		EXPECT_EQ(Gameplay->Wheels, 2);
 	}
 
@@ -1232,11 +1225,8 @@ namespace Durin
 		ASSERT_EQ(Application.GetWindows().size(), 1u);
 		const auto Native = Application.GetWindows().front()->GetNativeWindow();
 		auto Game = std::make_unique<FInputRecorder>();
-		auto UI = std::make_unique<FInputRecorder>();
 		auto* Gameplay = Game.get();
-		auto* Immediate = UI.get();
 		Application.SetGameEventHandler(std::move(Game));
-		Application.SetMonaEventHandler(std::move(UI));
 		Input->OnWindowFocus(Native, true);
 		ASSERT_TRUE(Registry.SetActiveChord(Play.Pause, {EKey::F8, EKeyModFlags::Control}));
 		auto Press = [&](EKey Key, EKeyModFlags Mods = EKeyModFlags::None) {
@@ -1272,7 +1262,6 @@ namespace Durin
 		EXPECT_TRUE(Editor->IsPlaying());
 		EXPECT_EQ(Gameplay->Down.size(), 5u);
 		EXPECT_EQ(Gameplay->Up.size(), 6u); // Physical release after focus loss.
-		EXPECT_TRUE(Immediate->Down.empty() && Immediate->Up.empty() && Immediate->Text.empty());
 		Editor->Tick(0.01f, false);
 		EXPECT_FALSE(Editor->IsPlaying());
 		Application.DestroyWindowsImmediately();

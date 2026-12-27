@@ -146,15 +146,13 @@ main-thread elapsed times for four non-overlapping call ranges:
 
 - `Engine tick`: `GEngine->Tick`, including editor/play world updates, before
   diagnostics, deferred work, async save polling, and asset compilation processing.
-- `UI frame build`: `Mona::NewFrame` initializes the platform/backend frame,
-  followed by an explicit `Application.DrawWindows` when a UI backend is active.
-  Window and panel construction stays before viewport redraw so scene submission
-  observes the sizes and visibility established by the UI.
+- `UI frame build` measures `FMonaApplication::PrepareSurfaces` before viewport
+  redraw so scene submission observes current viewport sizes and visibility.
 - `Scene submission`: `GEngine->RedrawViewports`, preparing scene views and
   queuing viewport render commands. Render-thread RDG construction, compilation,
   and execution are not measured by this main-thread range.
-- `UI submission`: `Mona::Render`, finalizing UI draw data and submitting the main
-  and platform windows, ending before the render-frame end command and frame sync.
+- `UI submission` measures `FMonaApplication::SubmitSurfaces` after scene
+  submission and before the render-frame end command and frame sync.
 
 These are elapsed times, including any waits or scheduling delays inside their
 boundaries, not CPU utilization or render-thread/GPU execution times. They do

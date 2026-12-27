@@ -9,7 +9,6 @@
 #include "DObject/AssetPath.h"
 #include "NativeTaskEnvironment.h"
 #include "RHIGlobals.h"
-#include "MonaCoreGlobals.h"
 #include "Materials/Material.h"
 #include "AssetRegistry/Publication.h"
 #include "Texture/TextureCube.h"
@@ -1009,7 +1008,6 @@ TEST_F(FThumbnailVulkanTests, SameSizeDrawsPublishIndependentUITexturesBeforePix
 	};
 	const auto A = Add("DisplayA"), B = Add("DisplayB");
 	ASSERT_TRUE(PublishAssetRegistryDelta(std::move(Delta)));
-	ASSERT_EQ(Mona::GetActiveUIBackend(), nullptr);
 	const auto Root = Testing::GetTestWorkDirectory() / "IndependentDisplay";
 	Testing::RemoveTestWorkDirectory(Root);
 	FAssetThumbnailPool Pool(Manager, {}, {.CacheRoot = Root});
@@ -1389,7 +1387,6 @@ TEST_F(FThumbnailVulkanTests, ColdGenerationReadsBackOnceAndWarmCacheSkipsRender
 	const std::filesystem::path ThumbnailCacheRoot =
 		Durin::Testing::GetTestWorkDirectory() / "StaticMeshRenderedCacheVulkan";
 	Durin::Testing::RemoveTestWorkDirectory(ThumbnailCacheRoot);
-	ASSERT_EQ(Durin::Mona::GetActiveUIBackend(), nullptr);
 	auto PumpCacheToReady = [&](Durin::FAssetThumbnailPool& Cache, bool bProbeAdmission = true) {
 		Durin::FAssetThumbnailView View;
 		bool bProbed = !bProbeAdmission;
@@ -1853,7 +1850,6 @@ TEST_F(FThumbnailVulkanTests, TexturePreviewPreservesRawChannelsSrgbAndAspectRat
 	FlushRenderingCommands();
 	ASSERT_NE(Input, nullptr);
 	{
-		ASSERT_EQ(Mona::GetActiveUIBackend(), nullptr);
 		FTexturePreview Preview;
 		ASSERT_TRUE(WaitForResourcePublication([&] {
 			Preview.SetTexture(Input, 64, 64);
