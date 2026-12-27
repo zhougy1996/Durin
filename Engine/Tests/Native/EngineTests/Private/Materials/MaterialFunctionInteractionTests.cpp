@@ -6,7 +6,7 @@
 #include "Materials/MaterialExpressionFunctionCall.h"
 #include "MaterialFunctionTestSupport.h"
 
-TEST(FMaterialFunctionInteractionTests, PreviewSnapshotsCompileEveryOutputTypeWithoutChangingTheFunction)
+TEST(FMaterialFunctionInteractionTests, PreviewSnapshotsRequireResourcesForTextureInputs)
 {
 	using namespace Durin;
 	using namespace Durin::MaterialEditor;
@@ -15,18 +15,11 @@ TEST(FMaterialFunctionInteractionTests, PreviewSnapshotsCompileEveryOutputTypeWi
 	auto* Preview = NewObject<DMaterial>(DMaterial::StaticClass(), GetTransientPackage(), NAME_None, EObjectFlags::Transient);
 	Preview->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 	constexpr auto LastOutputType = static_cast<uint32>(EMaterialProgramValueType::MaterialAttributes);
-	for (uint32 Index = 0; Index <= LastOutputType + 1; ++Index)
+	for (uint32 Index = 0; Index <= LastOutputType; ++Index)
 	{
-		const bool bNormalFallback = Index > LastOutputType;
-		const auto Type = bNormalFallback ? EMaterialProgramValueType::Texture2D : static_cast<EMaterialProgramValueType>(Index);
+		const auto Type = static_cast<EMaterialProgramValueType>(Index);
 		auto Input = Testing::MakeGraphExpression<DMaterialExpressionFunctionInput>();
 		Input->Port = FunctionPort(1, Type, "Input");
-		Input->Port.bRequired = !bNormalFallback;
-		if (bNormalFallback)
-		{
-			Input->Port.Default.Kind = EMaterialFunctionDefaultKind::Texture;
-			Input->Port.Default.TextureFallback = EMaterialTextureFallback::FlatRGNormal;
-		}
 		auto Output = Testing::MakeGraphExpression<DMaterialExpressionFunctionOutput>();
 		Output->Port = FunctionPort(2, Type, "Output");
 		Output->Source = {Input.Get()};
@@ -37,21 +30,21 @@ TEST(FMaterialFunctionInteractionTests, PreviewSnapshotsCompileEveryOutputTypeWi
 		EXPECT_TRUE(Preview->GetExpressionCollection().Expressions.empty());
 		EXPECT_EQ(Preview->GetFunctionPreviewSource(), Function);
 		EXPECT_EQ(Preview->GetFunctionPreviewOutput(), Output->Port.Id);
+		if (Type == EMaterialProgramValueType::Texture2D || Type == EMaterialProgramValueType::TextureCube)
+		{
+			EXPECT_FALSE(Preview->CompileEdits());
+			ASSERT_FALSE(Preview->GetMaterialCompileDiagnostics().empty());
+			EXPECT_EQ(Preview->GetMaterialCompileDiagnostics().front().NodeId, Input->Id);
+			continue;
+		}
 		ASSERT_TRUE(Preview->CompileEdits()) << "type " << Index << ": " << FormatMaterialProgramDiagnostics(Preview->GetMaterialCompileDiagnostics());
 		ASSERT_TRUE(Preview->GetGameThreadShaderMap());
-		if (bNormalFallback)
-		{
-			const auto Snapshot = SnapshotMaterialCompilerInput(*Preview, {.CompilerIdentity = "FunctionPreview"});
-			ASSERT_TRUE(Snapshot);
-			ASSERT_EQ(Snapshot.Snapshot->FunctionOwners.size(), 1u);
-			EXPECT_EQ(Snapshot.Snapshot->FunctionOwners.front().Owner, FObjectKey(Function));
-			const auto& IR = Snapshot.Snapshot->Input.IR;
-			const auto& Root = IR.GetAttribute(EMaterialProperty::MP_EmissiveColor);
-			ASSERT_TRUE(Root.bExpression);
-			EXPECT_TRUE(MIR::Matches(IR.Nodes.at(Root.ExpressionIndex).GetInstruction(), MIR::EOperator::DecodeNormalRG));
-		}
 		EXPECT_EQ(Function->GetFunctionRevision(), Revision);
 	}
+	const auto Snapshot = SnapshotMaterialCompilerInput(*Preview, {.CompilerIdentity = "FunctionPreview"});
+	ASSERT_TRUE(Snapshot);
+	ASSERT_EQ(Snapshot.Snapshot->FunctionOwners.size(), 1u);
+	EXPECT_EQ(Snapshot.Snapshot->FunctionOwners.front().Owner, FObjectKey(Function));
 	const auto BeforeOutput = Preview->GetFunctionPreviewOutput();
 	const auto Accepted = Preview->GetGameThreadShaderMap();
 	const auto Missing = BuildMaterialFunctionPreview(*Function, FGuid::NewGuid(), *Preview);
@@ -72,7 +65,6 @@ TEST(FMaterialFunctionInteractionTests, PreviewOnlyExpandsCallsNeededByTheSelect
 	TStrongObjectPtr<DMaterial> Preview(NewObject<DMaterial>(DMaterial::StaticClass(), GetTransientPackage(), NAME_None, EObjectFlags::Transient));
 	auto Input = Testing::MakeGraphExpression<DMaterialExpressionFunctionInput>();
 	Input->Port = FunctionPort(1, EMaterialProgramValueType::Float, "Value");
-	Input->Port.bRequired = true;
 	auto Valid = Testing::MakeGraphExpression<DMaterialExpressionFunctionOutput>();
 	Valid->Port = FunctionPort(2, Input->Port.Type, "Valid");
 	Valid->Source = {Input.Get()};

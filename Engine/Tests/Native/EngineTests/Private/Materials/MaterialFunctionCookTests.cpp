@@ -8,7 +8,9 @@
 #include "NativePackageUnloadTestSupport.h"
 #include "Materials/MaterialShaderMap.h"
 #include "Materials/MaterialCustomVersion.h"
+#include "Materials/MaterialExpressionConstant.h"
 #include "Materials/MaterialExpressionVector.h"
+#include "Materials/MaterialExpressionTextureParameter.h"
 #include "Materials/MaterialExpressionArithmetic.h"
 #include "Misc/Paths.h"
 #include "Modules/ModuleManager.h"
@@ -141,9 +143,14 @@ TEST(FMaterialFunctionCookTests, StandardMaterialFixtureReopensWithFunctionAsset
 	{
 		auto Call = Testing::MakeGraphExpression<DMaterialExpressionFunctionCall>();
 		ASSERT_TRUE(Call->SetMaterialFunction(Function));
+		auto Texture = Testing::MakeGraphExpression<DMaterialExpressionTextureParameter>();
+		Texture->Metadata = {.Id = FGuid::NewGuid(), .Name = "NormalTexture"};
+		Texture->TextureUsage = ETextureUsage::Normal;
+		ASSERT_TRUE(Call->GetInput(0));
+		*Call->GetInput(0) = {Texture.Get()};
 		FMaterialRootInputs Outputs;
 		Outputs.Get(EMaterialProperty::MP_Normal) = {Call.Get(), 0, Function->GetFunctionSignature().Outputs.front().Id};
-		ASSERT_TRUE(Material->SetMaterialExpressions(std::array<DMaterialExpression*, 1>{Call.Get()}, Outputs));
+		ASSERT_TRUE(Material->SetMaterialExpressions(std::array<DMaterialExpression*, 2>{Texture.Get(), Call.Get()}, Outputs));
 	}
 	ASSERT_TRUE(SavePackage(Material->GetPackage()));
 	ASSERT_EQ(GetFunctionCalls(*Material).size(), 1u);
@@ -211,8 +218,14 @@ TEST(FMaterialFunctionCookTests, ReopensUVTransformCaller)
 	const auto Rotation = Call->FindInputBindingIndex(RotationId);
 	ASSERT_GE(Offset, 0);
 	ASSERT_GE(Rotation, 0);
-	Call->FunctionInputs[Offset].InputDefault = {.25f, -.5f};
-	Call->FunctionInputs[Rotation].InputDefault = {.75f};
+	auto* OffsetValue = NewObject<DMaterialExpressionVector2Constant>();
+	OffsetValue->Id = {0x752c, 0, 0, 11};
+	OffsetValue->Value = FVector2(.25f, -.5f);
+	auto* RotationValue = NewObject<DMaterialExpressionScalarConstant>();
+	RotationValue->Id = {0x752c, 0, 0, 12};
+	RotationValue->Value = .75f;
+	Call->FunctionInputs[Offset].Input = {OffsetValue};
+	Call->FunctionInputs[Rotation].Input = {RotationValue};
 	auto* Green = NewObject<DMaterialExpressionComponentMask>();
 	Green->Id = {0x752c, 0, 0, 10};
 	Green->Input = {Call};
@@ -243,8 +256,8 @@ TEST(FMaterialFunctionCookTests, ReopensUVTransformCaller)
 	Clamp->Input = {Smooth};
 	Clamp->ClampMode = EMaterialClampMode::ClampMax;
 	Clamp->MaxDefault = .875f;
-	ASSERT_TRUE(Material->SetMaterialExpressions(std::array<DMaterialExpression*, 10>{
-		Call, Green, RGB, FreshAdd, FreshSubtract, Divide, Minimum, Maximum, Smooth, Clamp}, Outputs));
+	ASSERT_TRUE(Material->SetMaterialExpressions(std::array<DMaterialExpression*, 12>{
+		Call, Green, RGB, FreshAdd, FreshSubtract, Divide, Minimum, Maximum, Smooth, Clamp, OffsetValue, RotationValue}, Outputs));
 	ASSERT_TRUE(FinishMaterialCompileForTest(*Material));
 	ASSERT_TRUE(Material->GetGameThreadShaderMap());
 	const auto ExpectedMap = Material->GetGameThreadShaderMap()->ShaderMapId;
@@ -259,8 +272,6 @@ TEST(FMaterialFunctionCookTests, ReopensUVTransformCaller)
 		ASSERT_TRUE(Material);
 		const auto Calls = GetFunctionCalls(*Material);
 		ASSERT_EQ(Calls.size(), 1u);
-		EXPECT_TRUE(std::ranges::equal(Calls.front()->FindInputInfo(OffsetId).InlineDefault, std::array{.25f, -.5f}));
-		EXPECT_TRUE(std::ranges::equal(Calls.front()->FindInputInfo(RotationId).InlineDefault, std::array{.75f}));
 		ASSERT_TRUE(FinishMaterialCompileForTest(*Material));
 		const auto Map = Material->GetGameThreadShaderMap();
 		ASSERT_TRUE(Map);

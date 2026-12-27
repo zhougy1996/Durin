@@ -45,59 +45,42 @@ namespace Durin::MaterialEditor
 			return nullptr;
 		}
 
-		template<typename Enum>
-		auto DrawFunctionPortChoice(const char* Label, Enum& Value, const char* Options) -> bool
-		{
-			int Choice = static_cast<int>(Value);
-			if (!DetailsStyle::EditRow(Label, [&] { return ImGui::Combo("##Value", &Choice, Options); })) return false;
-			Value = static_cast<Enum>(Choice);
-			return true;
-		}
-
 		auto DrawFunctionPortDefault(FMaterialFunctionPort& Port, const FMaterialFunctionSignature& Signature,
-			bool& bActive) -> bool
+			bool& bActive) -> void
 		{
 			using Kind = EMaterialFunctionDefaultKind;
 			using Type = EMaterialProgramValueType;
 			auto& Default = Port.Default;
-			bool bChanged = DrawFunctionPortChoice("Default Kind", Default.Kind, "None\0Numeric\0Texture\0Surface\0Other Input\0UV0\0");
-			switch (Default.Kind)
-			{
-			case Kind::Numeric:
-				if (Port.Type <= Type::Float4)
-					bChanged |= DetailsStyle::EditRow("Default", [&] {
-						const bool bEdited = ImGui::InputScalarN("##Value", ImGuiDataType_Float, &Default.Numeric.X,
-							static_cast<int>(Port.Type) + 1);
-						bActive |= ImGui::IsItemActive();
-						return bEdited;
-					});
-				break;
-			case Kind::Input:
-				bChanged |= DetailsStyle::EditRow("Default Input", [&] {
-					if (!ImGui::BeginCombo("##Value", "Select input")) return false;
-					bool bSelected = false;
-					for (const auto& Input : Signature.Inputs)
-					{
-						if (Input.Type != Port.Type || Input.Id == Port.Id) continue;
-						ImGui::PushID(Input.Id.ToString().c_str());
-						if (ImGui::Selectable(Input.Name.c_str(), Input.Id == Default.InputId))
-						{
-							Default.InputId = Input.Id;
-							bSelected = true;
-						}
-						ImGui::PopID();
-					}
-					ImGui::EndCombo();
-					return bSelected;
+			DetailsStyle::EditRow("Default", [&] {
+				if (!ImGui::BeginCombo("##Value", DescribeFunctionDefault(Default).c_str())) return false;
+				const auto PreviousKind = Default.Kind;
+				const auto PreviousInput = Default.InputId;
+				if (ImGui::Selectable("Required input", !Default.IsSet())) Default = {};
+				if (Port.Type <= Type::Float4 && ImGui::Selectable("Numeric", Default.Kind == Kind::Numeric))
+					Default.Kind = Kind::Numeric;
+				if (Port.Type == Type::Float2 && ImGui::Selectable("UV channel 0", Default.Kind == Kind::UV0))
+					Default.Kind = Kind::UV0;
+				if (Port.Type == Type::MaterialAttributes && ImGui::Selectable("Surface", Default.Kind == Kind::MaterialAttributes))
+					Default.Kind = Kind::MaterialAttributes;
+				for (const auto& Input : Signature.Inputs)
+				{
+					if (Input.Type != Port.Type || Input.Id == Port.Id) continue;
+					ImGui::PushID(Input.Id.ToString().c_str());
+					if (ImGui::Selectable(("Use " + Input.Name).c_str(), Default.Kind == Kind::Input && Input.Id == Default.InputId))
+						Default = {.Kind = Kind::Input, .InputId = Input.Id};
+					ImGui::PopID();
+				}
+				ImGui::EndCombo();
+				return Default.Kind != PreviousKind || Default.InputId != PreviousInput;
+			});
+			if (Default.Kind == Kind::Numeric)
+				DetailsStyle::EditRow("Value", [&] {
+					const bool bEdited = ImGui::InputScalarN("##Value", ImGuiDataType_Float, &Default.Numeric.X,
+						static_cast<int>(Port.Type) + 1);
+					bActive |= ImGui::IsItemActive();
+					return bEdited;
 				});
-				break;
-			case Kind::Texture:
-			{
-				bChanged |= DrawFunctionPortChoice("Fallback", Default.TextureFallback,
-					Port.Type == Type::TextureCube ? "White\0Black\0" : "White\0Black\0Flat RG Normal\0");
-				break;
-			}
-			case Kind::MaterialAttributes:
+			else if (Default.Kind == Kind::MaterialAttributes)
 				for (const auto& Definition : FMaterialAttributeDefinitionMap::GetDefinitions())
 				{
 					auto Value = GetMaterialSurfaceOutputDefault(std::as_const(Default.Surface), Definition.Property);
@@ -107,17 +90,8 @@ namespace Durin::MaterialEditor
 							bActive |= ImGui::IsItemActive();
 							return bEdited;
 					}))
-					{
 						GetMaterialSurfaceOutputDefault(Default.Surface, Definition.Property) = Value;
-						bChanged = true;
-					}
 				}
-				break;
-			case Kind::None:
-			case Kind::UV0:
-				break;
-			}
-			return bChanged;
 		}
 
 	}
@@ -493,8 +467,6 @@ namespace Durin::MaterialEditor
 	{
 		if (MonaImGui::PropertyEdit::BeginTable("FunctionPortProperties", DetailsStyle::MakeTableConfig()))
 		{
-			using Type = EMaterialProgramValueType;
-			using Kind = EMaterialFunctionDefaultKind;
 			const FGuid NodeId = Node.GetView().Node.Id;
 			const bool bEditingPort = FunctionPortControlEdit && FunctionPortControlEdit->NodeId == NodeId
 				&& FunctionPortControlEdit->Baseline == Port;
@@ -507,12 +479,13 @@ namespace Durin::MaterialEditor
 				bActive |= ImGui::IsItemActive();
 				return bChanged;
 			})) Value.Name = Name.data();
-			if (DrawFunctionPortChoice("Type", Value.Type, "Float\0Float2\0Float3\0Float4\0Texture2D\0TextureCube\0Material Attributes\0"))
+			int Type = static_cast<int>(Value.Type);
+			if (DetailsStyle::EditRow("Type", [&] {
+				return ImGui::Combo("##Value", &Type, "Float\0Float2\0Float3\0Float4\0Texture2D\0TextureCube\0Material Attributes\0");
+			}))
 			{
-				Value.Default = {};
-				if (!bOutput && !Value.bRequired)
-					Value.Default.Kind = Value.Type <= Type::Float4 ? Kind::Numeric
-						: Value.Type <= Type::TextureCube ? Kind::Texture : Kind::MaterialAttributes;
+				Value.Type = static_cast<EMaterialProgramValueType>(Type);
+				if (Value.Default.IsSet()) Value.Default = {.Kind = InitialFunctionDefault(Value.Type)};
 			}
 			DetailsStyle::EditRow("Order", [&] {
 				const bool bChanged = ImGui::InputScalar("##Value", ImGuiDataType_S32, &Value.DisplayOrder);
@@ -522,9 +495,7 @@ namespace Durin::MaterialEditor
 			if (!bOutput)
 			{
 				DetailsStyle::EditRow("Advanced", [&] { return ImGui::Checkbox("##Value", &Value.bAdvanced); });
-				DetailsStyle::EditRow("Required", [&] { return ImGui::Checkbox("##Value", &Value.bRequired); });
-				if (Value.bRequired) Value.Default = {};
-				else DrawFunctionPortDefault(Value, Function.GetFunctionSignature(), bActive);
+				DrawFunctionPortDefault(Value, Function.GetFunctionSignature(), bActive);
 			}
 			MonaImGui::PropertyEdit::EndTable();
 
@@ -745,17 +716,9 @@ namespace Durin::MaterialEditor
 			if (Pin.SourceType > EMaterialProgramValueType::Float4 && !bRootAttributes) return;
 			ImGui::PushID(static_cast<int>(Pin.InputIndex));
 			auto Value = Pin.InlineDefault;
-			if (Value.Kind == EMaterialInputDefaultKind::None)
-			{
-				Value.Type = Pin.SourceType;
-				if (Pin.PortId.IsValid() && !Pin.bRequired && Pin.Default.Kind == EMaterialFunctionDefaultKind::Numeric)
-				{
-					Value.Kind = EMaterialInputDefaultKind::Literal;
-					Value.Literal = Pin.Default.Numeric;
-				}
-			}
-			const bool bInheritedDynamic = Pin.PortId.IsValid() && !Pin.bRequired
-				&& Value.Kind == EMaterialInputDefaultKind::None && Pin.Default.Kind != EMaterialFunctionDefaultKind::None;
+			if (Value.Kind == EMaterialInputDefaultKind::None) Value.Type = Pin.SourceType;
+			const bool bFunctionInput = Pin.PortId.IsValid();
+			const bool bInheritedDynamic = Pin.Default.IsSet() && Pin.Default.Kind != EMaterialFunctionDefaultKind::Numeric;
 			const auto* InputPin = SelectedNode->GetInputPin(static_cast<int32>(Index));
 			const auto* Upstream = InputPin->LinkedTo.empty() ? nullptr : InputPin->LinkedTo.front();
 			const bool bConnected = Upstream != nullptr;
@@ -775,7 +738,7 @@ namespace Durin::MaterialEditor
 					ImGui::TextUnformatted(Selected.Node.IsSampleUVInput(Pin.InputIndex) ? "Mesh UV0" : "Base Surface value");
 					return;
 				}
-				if (bInheritedDynamic)
+				if (bFunctionInput)
 				{
 					ImGui::TextWrapped("%s", DescribeFunctionDefault(Pin.Default).c_str());
 					return;
@@ -857,31 +820,27 @@ namespace Durin::MaterialEditor
 				if (!Changed && bConnected)
 				{
 					const bool bCanInline = !bVectorNodes || Upstream->GetOwningNode()->GetView().Outputs[Upstream->DisplayIndex].Type == EMaterialProgramValueType::Float;
-					if (ImGui::MenuItem("Inline constant", nullptr, false, bCanInline && !bRootNormal && !bRootAttributes)) Submit(SelectedNode->InlineInputNode(InputPin));
+					if (!bFunctionInput && ImGui::MenuItem("Inline constant", nullptr, false, bCanInline && !bRootNormal && !bRootAttributes)) Submit(SelectedNode->InlineInputNode(InputPin));
 					if (!Changed && ImGui::MenuItem("Disconnect"))
 					{
 						EditorGraph->GetSchema().BreakPinLinks(InputPin);
 						Changed = true;
 					}
 				}
+				else if (!Changed && bFunctionInput && InputPin->SourceIndex < 0)
+					ImGui::TextDisabled("Connect a node to bind this new input.");
 				else if (!Changed)
 				{
-					if (ImGui::MenuItem("Extract constant", nullptr, false, Pin.InlineDefault.Kind == EMaterialInputDefaultKind::Literal)) Changed = SelectedNode->ExtractInputDefault(InputPin) != nullptr;
+					const bool bCanCreate = bFunctionInput || Pin.InlineDefault.Kind == EMaterialInputDefaultKind::Literal;
+					if (ImGui::MenuItem(bFunctionInput ? "Connect constant" : "Extract constant", nullptr, false, bCanCreate))
+						Changed = SelectedNode->ExtractInputDefault(InputPin) != nullptr;
 					if (!Changed && Material && ImGui::MenuItem("Promote to parameter", nullptr, false, !bInheritedDynamic && !bInheritedContext
 						&& (!Pin.MaterialProperty || MaterialEditing::CanPromoteSurfaceOutput(*Material, *Pin.MaterialProperty))))
 						Submit(EditorGraph->PromoteInputToParameter(InputPin));
 				}
 				if (!Changed && Pin.bSupportsConstant && ImGui::MenuItem(Pin.bUseConstant ? "Use definition default" : "Use retained constant"))
 					Submit(SelectedNode->SetPinUseConstant(InputPin, !Pin.bUseConstant));
-				if (!Changed && bInheritedDynamic && ImGui::MenuItem("Override with constant"))
-				{
-					Value.Kind = EMaterialInputDefaultKind::Literal;
-					Submit(SelectedNode->PinDefaultValueChanged(InputPin, Value));
-				}
-				if (!Changed && Pin.PortId.IsValid() && !Pin.bRequired
-					&& Pin.InlineDefault.Kind != EMaterialInputDefaultKind::None && ImGui::MenuItem("Use function default"))
-					Submit(SelectedNode->PinDefaultValueChanged(InputPin, {}));
-				if (!Changed && bConnected && !bRootAttributes && ImGui::BeginMenu("When disconnected"))
+				if (!Changed && bConnected && !bFunctionInput && !bRootAttributes && ImGui::BeginMenu("When disconnected"))
 				{
 					ImGui::TextUnformatted("Value used after disconnecting");
 					EditValue(ImGui::GetFontSize() * 16.0f);

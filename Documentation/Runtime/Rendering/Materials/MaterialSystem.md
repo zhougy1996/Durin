@@ -698,9 +698,10 @@ an empty binding alongside the dimension-correct default texture.
 An external reference has no texture asset. Its implicit source resolves
 to SharedWrap. Explicit shared selections apply to external references too.
 Texture parameters and instance overrides store the source. Connected
-function inputs use the supplied texture parameter. An unconnected function
-default contributes only a typed fallback literal. Changing the source
-refreshes bindings without changing the shader map.
+function inputs use the supplied texture parameter. An unbound texture input
+fails when requested. A bound parameter with a missing asset still uses its
+typed fallback. Changing the source refreshes bindings without changing the
+shader map.
 
 Old authored fields without a source use FromTextureAsset. For custom
 legacy sampling, transfer filter and axis settings to the asset before

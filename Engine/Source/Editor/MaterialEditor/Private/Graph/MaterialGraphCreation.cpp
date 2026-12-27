@@ -116,10 +116,7 @@ namespace Durin::MaterialEditor
 				Port.Name = std::format("{} {}", Spec->bOutput ? "Output" : "Input", Index);
 				if (std::ranges::none_of(Ports, [&](const auto& Existing) { return Existing.Name == Port.Name; })) break;
 			}
-			if (!Spec->bOutput)
-				Port.Default.Kind = Port.Type == EMaterialProgramValueType::MaterialAttributes ? EMaterialFunctionDefaultKind::MaterialAttributes
-					: Port.Type == EMaterialProgramValueType::Texture2D ? EMaterialFunctionDefaultKind::Texture
-					: EMaterialFunctionDefaultKind::Numeric;
+			if (!Spec->bOutput) Port.Default.Kind = InitialFunctionDefault(Port.Type);
 			return Graph.AddPort(Spec->bOutput, Port, Source, X, Y, bShouldTransact);
 		}
 		if (const auto* Spec = std::get_if<
@@ -376,18 +373,11 @@ namespace Durin::MaterialEditor
 		for (const auto& Input : Inputs)
 		{
 			auto* Source = FindMaterialExpression(FMaterialExpressionEditing::GetExpressions(*Owner.Get()), Input.Source.SourceNodeId);
-			if (Input.Source.SourceNodeId.IsValid() && !Source) return nullptr;
+			if (!Source) return nullptr;
 			const auto Slot = std::ranges::find(Call->FunctionInputs, Input.InputId, &FMaterialExpressionFunctionInputBinding::InputId);
 			if (Slot == Call->FunctionInputs.end() || Slot->ExpectedType != Input.ExpectedType || !BoundInputs.insert(Input.InputId).second)
 				return nullptr;
 			Slot->Input = ResolveGraphOutput(Source, Input.Source.SourceOutputIndex, Input.Source.SourceOutputId, Outputs);
-			if (Input.Default.Kind != EMaterialInputDefaultKind::None)
-			{
-				const auto Count = static_cast<size_t>(Input.Default.Type) + 1;
-				const std::array Values{Input.Default.Literal.X, Input.Default.Literal.Y, Input.Default.Literal.Z, Input.Default.Literal.W};
-				if (Count > Values.size()) return nullptr;
-				Slot->InputDefault.assign(Values.begin(), Values.begin() + Count);
-			}
 		}
 		Candidate.Expressions.emplace_back(Call.Get());
 		SetNodeLayout(*Call, X, Y);

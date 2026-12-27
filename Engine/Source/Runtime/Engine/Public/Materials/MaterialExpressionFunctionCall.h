@@ -11,7 +11,6 @@
 
 namespace Durin
 {
-	// A call binding retains a numeric default only when present.
 	DSTRUCT()
 	struct FMaterialExpressionFunctionInputBinding
 	{
@@ -25,9 +24,6 @@ namespace Durin
 
 		DPROPERTY()
 		FMaterialExpressionInput Input;
-
-		DPROPERTY()
-		std::vector<float> InputDefault;
 		auto operator==(const FMaterialExpressionFunctionInputBinding&) const -> bool = default;
 	};
 
@@ -51,7 +47,7 @@ namespace Durin
 		auto IsInputConnectionRequired(int32 Index) const -> bool override
 		{
 			const auto* Port = GetInputInfo(Index).FunctionPort;
-			return Port && Port->bRequired;
+			return Port && !Port->Default.IsSet();
 		}
 		ENGINE_API auto GetOutput(int32 Index) const -> std::optional<FMaterialExpressionOutput> override;
 		ENGINE_API auto FindInputInfo(FGuid PortId) const -> FMaterialExpressionInputInfo;

@@ -327,7 +327,6 @@ TEST_F(FMaterialEditingSessionTests, ReconstructNodeReadsRenamedFunctionPinsAndR
 	TStrongObjectPtr<DMaterialGraph> FunctionAuthoringGraph(DMaterialGraph::Create(*Callee));
 	FMaterialFunctionPort Port{.Id = FGuid::NewGuid(), .Type = EMaterialProgramValueType::Float, .Name = "Value"};
 	FMaterialFunctionPort InputPort{.Id = FGuid::NewGuid(), .Type = EMaterialProgramValueType::Float, .Name = "Amount"};
-	InputPort.bRequired = true;
 	const auto SourceTerminal = Testing::CreatedNodeId(FunctionAuthoringGraph->AddPort(false, InputPort, {}, 0, 0, Mode));
 	ASSERT_TRUE(SourceTerminal);
 	const FMaterialProgramLink InternalLink{SourceTerminal.value()};

@@ -145,7 +145,7 @@ TEST(FMaterialGraphOperationsTests, PromoteInputUsesItsDefaultAndReplaysConnecti
 		ASSERT_NE(Restored, nullptr);
 		EXPECT_FALSE(Restored->Link.SourceNodeId.IsValid());
 		EXPECT_FALSE(History->CanUndo());
-		if (IsCall) EXPECT_TRUE(std::ranges::none_of(Call->FunctionInputs, [](const auto& Binding) { return Binding.Input.IsConnected() || !Binding.InputDefault.empty(); }));
+		if (IsCall) EXPECT_TRUE(std::ranges::none_of(Call->FunctionInputs, [](const auto& Binding) { return Binding.Input.IsConnected(); }));
 		ASSERT_TRUE(History->Redo());
 		CheckConnection();
 	}

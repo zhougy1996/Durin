@@ -769,7 +769,7 @@ TEST(FMaterialGraphOperationsTests, TypedInputDefaultsCoverWidthsCoordinatesAndF
 	const auto InputId = FGuid::NewGuid();
 	auto Input = Testing::MakeGraphExpression<DMaterialExpressionFunctionInput>();
 	Input->Port = {.Id = InputId, .Type = EMaterialProgramValueType::Float3, .Name = "Value",
-		.Default = {.Kind = EMaterialFunctionDefaultKind::Numeric}};
+		.Default = {.Kind = EMaterialFunctionDefaultKind::Numeric, .Numeric = {4, 5, 6}}};
 	auto Output = Testing::MakeGraphExpression<DMaterialExpressionFunctionOutput>();
 	Output->Port = {.Id = FGuid::NewGuid(), .Type = EMaterialProgramValueType::Float3, .Name = "Result"};
 	Output->Source = {Input.Get()};
@@ -778,8 +778,6 @@ TEST(FMaterialGraphOperationsTests, TypedInputDefaultsCoverWidthsCoordinatesAndF
 	const auto Created = Testing::CreatedNodeId(AuthoringGraph->InsertFunctionCall(*Function, 400, 100, false));
 	ASSERT_TRUE(Created);
 	const auto CallId = Created.value();
-	ASSERT_TRUE(Testing::WriteInputDefault(Material, Testing::ExpressionInput(CallId, 0, InputId), {.Kind = EMaterialInputDefaultKind::Literal,
-		.Type = EMaterialProgramValueType::Float3, .Literal = {4, 5, 6}}, false));
 	Transactions->Reset();
 	const auto FindCallInput = [&] { return Testing::ResolvePin(*AuthoringGraph, Testing::ExpressionInput(CallId, 0, InputId)); };
 	const auto BeforeExtract = Material->GetMaterialContentRevision();
@@ -788,22 +786,16 @@ TEST(FMaterialGraphOperationsTests, TypedInputDefaultsCoverWidthsCoordinatesAndF
 	EXPECT_EQ(Transactions->GetQueueLength(), 1u);
 	EXPECT_GT(Material->GetMaterialContentRevision(), BeforeExtract);
 	EXPECT_EQ(Material->GetExpressionCollection().Expressions.size(), 2u);
-	const auto BeforeInline = Material->GetMaterialContentRevision();
-	ASSERT_TRUE(AuthoringGraph->FindNode(CallId)->InlineInputNode(FindCallInput()));
-	EXPECT_EQ(Transactions->GetQueueLength(), 2u);
-	EXPECT_GT(Material->GetMaterialContentRevision(), BeforeInline);
-	EXPECT_EQ(Material->GetExpressionCollection().Expressions.size(), 1u);
-	ASSERT_TRUE(Transactions->Undo());
-	ASSERT_TRUE(AuthoringGraph->FindNode(*Extracted));
+	const auto* Constant = FindExpression<DMaterialExpressionVector3Constant>(*Material, *Extracted);
+	ASSERT_TRUE(Constant);
+	EXPECT_EQ(Constant->Value, FVector3(4, 5, 6));
 	EXPECT_EQ(FindCallInput()->LinkedTo.size(), 1u);
-	ASSERT_TRUE(Transactions->Redo());
+	ASSERT_TRUE(Transactions->Undo());
 	EXPECT_FALSE(AuthoringGraph->FindNode(*Extracted));
 	EXPECT_TRUE(FindCallInput()->LinkedTo.empty());
-	auto* Call = Cast<DMaterialExpressionFunctionCall>(AuthoringGraph->FindNode(CallId)->GetMaterialExpression());
-	ASSERT_TRUE(Call);
-	EXPECT_TRUE(std::ranges::equal(Call->FindInputInfo(InputId).InlineDefault, std::array{4.f, 5.f, 6.f}));
-	ASSERT_TRUE(Call->GetInput(0));
-	EXPECT_FALSE(Call->GetInput(0)->IsConnected());
+	ASSERT_TRUE(Transactions->Redo());
+	EXPECT_TRUE(AuthoringGraph->FindNode(*Extracted));
+	EXPECT_EQ(FindCallInput()->LinkedTo.size(), 1u);
 	MarkAsGarbage(Material);
 	MarkAsGarbage(Function);
 	CollectGarbage(Durin::EObjectFlags::Standalone);

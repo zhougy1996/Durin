@@ -8,14 +8,20 @@
 
 namespace Durin::MaterialEditor
 {
+	inline auto InitialFunctionDefault(EMaterialProgramValueType Type) -> EMaterialFunctionDefaultKind
+	{
+		using Kind = EMaterialFunctionDefaultKind;
+		if (Type <= EMaterialProgramValueType::Float4) return Kind::Numeric;
+		if (Type == EMaterialProgramValueType::MaterialAttributes) return Kind::MaterialAttributes;
+		return Kind::None;
+	}
+
 	inline auto DescribeFunctionDefault(const FMaterialFunctionDefault& Value) -> std::string
 	{
 		switch (Value.Kind)
 		{
-		case EMaterialFunctionDefaultKind::None: return "No default";
+		case EMaterialFunctionDefaultKind::None: return "Required input";
 		case EMaterialFunctionDefaultKind::Numeric: return std::format("Default: ({:g}, {:g}, {:g}, {:g})", Value.Numeric.X, Value.Numeric.Y, Value.Numeric.Z, Value.Numeric.W);
-		case EMaterialFunctionDefaultKind::Texture: return Value.TextureFallback == EMaterialTextureFallback::White ? "Default: white texture"
-			: Value.TextureFallback == EMaterialTextureFallback::Black ? "Default: black texture" : "Default: flat RG normal texture";
 		case EMaterialFunctionDefaultKind::MaterialAttributes: return "Default: declared Surface attributes";
 		case EMaterialFunctionDefaultKind::Input: return "Default: another function input";
 		case EMaterialFunctionDefaultKind::UV0: return "Default: UV channel 0";

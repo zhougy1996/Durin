@@ -424,11 +424,9 @@ namespace Durin::MaterialEditor
 			{
 				Pin.PortId = Port->Id;
 				Pin.SourceType = Port->Type;
-				Pin.bRequired = Port->bRequired;
 				Pin.Default = Port->Default;
 				Pin.Constraint = Port->Constraint;
 				Pin.bAdvanced = Port->bAdvanced;
-				Pin.InlineDefault = DefaultView(Info.InlineDefault);
 			}
 			else if (const auto Numeric = Expression->GetNumericInputDefault(Index))
 			{

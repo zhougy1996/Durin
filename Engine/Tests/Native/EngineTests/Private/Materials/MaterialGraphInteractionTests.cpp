@@ -365,76 +365,6 @@ TEST(FMaterialGraphInteractionTests, DuplicateMixedOutputSelectionPreservesCopie
 	Transactions->Reset();
 }
 
-TEST(FMaterialGraphInteractionTests, FunctionDefaultControlsPreserveInheritedComponentsAndUndo)
-{
-	struct FCase { const char* Name; EMaterialProgramValueType Type; FMaterialProgramLiteral Default; };
-	const std::array Cases{
-		FCase{"Scale", EMaterialProgramValueType::Float2, {1, 1}},
-		FCase{"Strength", EMaterialProgramValueType::Float, {1}},
-		FCase{"Normal", EMaterialProgramValueType::Float3, {0, 0, 1}},
-		FCase{"Roughness", EMaterialProgramValueType::Float, {.5f}},
-		FCase{"BaseColor", EMaterialProgramValueType::Float3, {.5f, .5f, .5f}}};
-	for (const auto& Case : Cases)
-	{
-		SCOPED_TRACE(Case.Name);
-		TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
-		Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
-		TStrongObjectPtr<DMaterialFunction> Function(NewObject<DMaterialFunction>(Durin::GetTransientPackage(), Case.Name));
-		const FGuid PortId = FGuid::NewGuid();
-		ASSERT_TRUE(DMaterialGraph::Create(*Function)->AddPort(false, {.Id = PortId, .Type = Case.Type, .Name = Case.Name,
-			.Default = {.Kind = EMaterialFunctionDefaultKind::Numeric, .Numeric = Case.Default}}, {}, 0, 0, false));
-		TStrongObjectPtr<DMaterialGraph> AuthoringGraph(DMaterialGraph::Create(*Material));
-		const auto Added = Testing::CreatedNodeId(AuthoringGraph->InsertFunctionCall(*Function, 0, 0, false));
-		ASSERT_TRUE(Added);
-		const auto CallId = Added.value();
-		Durin::Tests::FTestEditorTransactorOwner Transactions;
-		FMaterialGraphCanvas Canvas{*DMaterialGraph::Create(*Material), {.ReportError = [](std::string Error) { ADD_FAILURE() << Error; }}};
-		ASSERT_TRUE(Canvas.SelectAndFrame(CallId));
-		const auto Context = CreateTestImGuiContext();
-		auto& IO = ImGui::GetIO();
-		IO.DisplaySize = {800, 600}; IO.DeltaTime = 1.f / 60; IO.IniFilename = nullptr;
-		IO.Fonts->AddFontDefault(); IO.Fonts->Build();
-		ImVec2 Field;
-		const auto Frame = [&](bool Down = false) {
-			IO.AddMousePosEvent(Field.x, Field.y); IO.AddMouseButtonEvent(ImGuiMouseButton_Left, Down);
-			ImGui::NewFrame();
-			ImGui::SetNextWindowPos({0, 0}); ImGui::SetNextWindowSize({600, 500});
-			ImGui::Begin("Function defaults", nullptr, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize);
-			ImGui::PushID(CallId.ToString().c_str());
-			const auto TableId = ImGui::GetID("NodeProperties");
-			ImGui::PopID();
-			Canvas.DrawSelectionDetails();
-			Canvas.EndEditFrame();
-			const auto* Table = Context->Tables.GetByKey(TableId);
-			if (Table) Field = {Table->Columns[1].WorkMinX + 15,
-				Table->OuterRect.Min.y + DetailsStyle::MakeTableConfig().CellPadding.y + ImGui::GetFrameHeight() / 2};
-			else ADD_FAILURE() << "Missing Details table";
-			ImGui::End(); ImGui::Render();
-		};
-		Frame(); Frame();
-		EXPECT_EQ((Transactions->GetQueueLength() - Transactions->GetUndoCount()), 0u);
-		const auto* Call = FindExpression<DMaterialExpressionFunctionCall>(*Material, CallId);
-		ASSERT_NE(Call, nullptr);
-		EXPECT_TRUE(Call->FindInputInfo(PortId).InlineDefault.empty());
-		Frame(true); Frame();
-		const auto Modifier = IO.ConfigMacOSXBehaviors ? ImGuiMod_Super : ImGuiMod_Ctrl;
-		IO.AddKeyEvent(Modifier, true); IO.AddKeyEvent(ImGuiKey_A, true); Frame();
-		IO.AddKeyEvent(ImGuiKey_A, false); IO.AddKeyEvent(Modifier, false); Frame();
-		IO.AddInputCharactersUTF8("2"); Frame();
-		IO.AddKeyEvent(ImGuiKey_Enter, true); Frame();
-		IO.AddKeyEvent(ImGuiKey_Enter, false); Frame();
-		const std::array Expected{2.f, Case.Default.Y, Case.Default.Z, Case.Default.W};
-		EXPECT_TRUE(std::ranges::equal(Call->FindInputInfo(PortId).InlineDefault,
-			std::span(Expected).first(static_cast<size_t>(Case.Type) + 1)));
-		EXPECT_EQ((Transactions->GetQueueLength() - Transactions->GetUndoCount()), 1u);
-		ASSERT_TRUE(Transactions->Undo());
-		EXPECT_TRUE(Call->FindInputInfo(PortId).InlineDefault.empty());
-		Frame();
-		EXPECT_EQ((Transactions->GetQueueLength() - Transactions->GetUndoCount()), 0u);
-		Canvas.CancelPendingEdits();
-	}
-}
-
 TEST(FMaterialGraphInteractionTests, DiagnosticNavigationIsLocatedAndDocumentLocal)
 {
 	TStrongObjectPtr<DMaterial> FirstMaterial(NewObject<DMaterial>());
@@ -1398,7 +1328,7 @@ TEST(FMaterialGraphInteractionTests, FunctionCreationActionsShareCompatibilityAn
 
 	TStrongObjectPtr<DMaterialGraph> FunctionAuthoringGraph(DMaterialGraph::Create(*Callee));
 	FMaterialFunctionPort Port;
-	Port.Id = FGuid::NewGuid(); Port.Type = EMaterialProgramValueType::Float3; Port.Name = "Vector"; Port.bRequired = true; Port.DisplayOrder = 1;
+	Port.Id = FGuid::NewGuid(); Port.Type = EMaterialProgramValueType::Float3; Port.Name = "Vector"; Port.DisplayOrder = 1;
 	ASSERT_TRUE(FunctionAuthoringGraph->AddPort(false, Port, {}, 0, 0, false));
 	ASSERT_TRUE(SavePackage(Callee->GetPackage()));
 	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
@@ -1439,15 +1369,10 @@ TEST(FMaterialGraphInteractionTests, FunctionCreationActionsShareCompatibilityAn
 	EXPECT_EQ(ResolvedView.Name, "Renamed");
 	EXPECT_EQ(ResolvedView.Link.SourceNodeId, Scalar.value());
 	const auto Address = Testing::ExpressionInput(Id, 999, Port.Id);
-	FMaterialInputDefault Default;
-	Default.Kind = EMaterialInputDefaultKind::Literal; Default.Type = EMaterialProgramValueType::Float3;
-	Default.Literal = {.1f, .2f, .3f, 0.f};
-	ASSERT_TRUE(Testing::WriteInputDefault(Material.Get(), Testing::ExpressionInput(Id, 0, Port.Id), Default, false));
 	ASSERT_TRUE(Testing::WriteConnection(Material.Get(), Address, FMaterialProgramLink{}, true, true).DidChange());
 	const auto* Retained = Testing::InputView(*AuthoringGraph, Address);
 	ASSERT_NE(Retained, nullptr);
 	EXPECT_FALSE(Retained->Link.SourceNodeId.IsValid());
-	EXPECT_EQ(Retained->InlineDefault, Default);
 	ASSERT_TRUE(Transactions->Undo());
 	const auto* RestoredInput = Testing::InputView(*AuthoringGraph, Address);
 	ASSERT_NE(RestoredInput, nullptr);

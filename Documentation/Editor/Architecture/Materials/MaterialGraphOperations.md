@@ -146,7 +146,11 @@ changes through their own path.
 An explicit literal enables the constant even when its value equals the
 inherited default. Reset clears the flag while retaining the literal and any
 connection. Breaking or deleting a source exposes the enabled literal or the
-definition fallback. Function inputs address defaults by port GUID.
+definition fallback.
+
+Function calls store connections by port GUID. **Connect constant** creates a
+constant expression for a numeric input. Disconnecting restores the function's
+declared default or leaves a required input unbound.
 
 `ExtractInputDefault` creates an editable expression and retains the literal
 fallback. `InlineInputNode` copies a compatible constant into the input and

@@ -90,7 +90,7 @@ namespace Durin
 		constexpr std::array<float, 4> Zero{};
 		if (Type <= T::Float4) return Emitter.Literal(std::span(Zero).first(static_cast<size_t>(Type) + 1));
 		if (Type == T::Texture2D || Type == T::TextureCube)
-			return FTextureDefault{.Type = Type};
+			return Fail("Function preview requires a connected texture resource.");
 		if (Type == T::MaterialAttributes)
 			return Emitter.AttributeDefaults({});
 		return Fail("The preview input type is unsupported.");
@@ -101,16 +101,6 @@ namespace Durin
 	{
 		using T = EMaterialProgramValueType;
 		if (!Result.Diagnostics.empty()) return InvalidIndex;
-		if (const auto* Texture = Value.GetTextureDefault())
-		{
-			if (Texture->Fallback == EMaterialTextureFallback::FlatRGNormal)
-			{
-				const auto RG = Emitter.Literal(std::array{.5f, .5f});
-				return Emitter.Emit({.Instruction = FOperator{EOperator::DecodeNormalRG}, .ResultType = T::Float3, .Inputs = {RG}});
-			}
-			constexpr std::array White{1.f, 1.f, 1.f}, Black{0.f, 0.f, 0.f};
-			return Emitter.Literal(Texture->Fallback == EMaterialTextureFallback::White ? White : Black);
-		}
 		const auto Index = Value.GetIndex();
 		if (Index == InvalidIndex) return Fail("The preview output has no renderable value.");
 		if (Type == T::Float2)

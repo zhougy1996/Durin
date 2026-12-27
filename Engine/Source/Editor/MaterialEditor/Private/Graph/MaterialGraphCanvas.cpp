@@ -323,8 +323,7 @@ namespace Durin::MaterialEditor
 
 	auto FMaterialGraphCanvas::IsCollapsibleInput(const FMaterialGraphPinView& Pin) -> bool
 	{
-		return Pin.bAdvanced && !Pin.bRequired && !Pin.Link.SourceNodeId.IsValid()
-			&& Pin.InlineDefault.Kind == EMaterialInputDefaultKind::None;
+		return Pin.bAdvanced && Pin.Default.IsSet() && !Pin.Link.SourceNodeId.IsValid();
 	}
 
 	auto FMaterialGraphCanvas::IsCollapsibleOutput(const DMaterialGraphNode& Node, size_t Ordinal) -> bool
@@ -1286,11 +1285,11 @@ namespace Durin::MaterialEditor
 							std::string Default;
 							if (Pin.InlineDefault.Kind == EMaterialInputDefaultKind::Literal)
 								Default = "\n" + FormatGraphNumericValue(Pin.InlineDefault.Type, Pin.InlineDefault.Literal, 9);
-							else if (Pin.Default.Kind != EMaterialFunctionDefaultKind::None)
+							else if (Pin.Default.IsSet())
 								Default = "\n" + DescribeFunctionDefault(Pin.Default);
 							const auto Constraint = ConstraintHint(
 								Pin.AcceptedTypes.empty() ? Pin.SourceType : Pin.AcceptedTypes.front(), Pin.Constraint);
-							ImGui::SetTooltip("%s%s%s%s%s%s", Pin.Name.c_str(), Pin.bRequired ? " (required)" : "",
+							ImGui::SetTooltip("%s%s%s%s%s%s", Pin.Name.c_str(), Pin.PortId.IsValid() && !Pin.Default.IsSet() ? " (required)" : "",
 								Default.c_str(), BroadcastHint(Pin), Constraint.empty() ? "" : "\n", Constraint.c_str());
 						}
 					}

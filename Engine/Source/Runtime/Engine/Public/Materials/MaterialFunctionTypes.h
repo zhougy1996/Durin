@@ -35,8 +35,7 @@ namespace Durin
 	{
 		None,
 		Numeric,
-		Texture,
-		MaterialAttributes,
+		MaterialAttributes = 3, // Serialized value 2 was the resource-free texture default.
 		Input,
 		UV0,
 	};
@@ -82,9 +81,6 @@ namespace Durin
 		DPROPERTY()
 		FMaterialProgramLiteral Numeric;
 
-		DPROPERTY()
-		EMaterialTextureFallback TextureFallback = EMaterialTextureFallback::White;
-
 		// This value carries attributes only; links must be disconnected.
 
 		DPROPERTY()
@@ -92,6 +88,7 @@ namespace Durin
 
 		DPROPERTY()
 		FGuid InputId;
+		auto IsSet() const -> bool { return Kind != EMaterialFunctionDefaultKind::None; }
 		auto operator==(const FMaterialFunctionDefault&) const -> bool = default;
 	};
 
@@ -116,11 +113,7 @@ namespace Durin
 		DPROPERTY()
 		bool bAdvanced = false;
 
-		// Required/default apply only to inputs. Outputs have neither.
-
-		DPROPERTY()
-		bool bRequired = false;
-
+		// An input without a default requires a binding. Outputs have no default.
 		DPROPERTY()
 		FMaterialFunctionDefault Default;
 
@@ -155,9 +148,6 @@ namespace Durin
 
 		DPROPERTY()
 		FMaterialProgramLink Source;
-
-		DPROPERTY()
-		FMaterialInputDefault Default;
 		auto operator==(const FMaterialFunctionInputBinding&) const -> bool = default;
 	};
 

@@ -754,43 +754,14 @@ namespace Durin
 			const auto Mode = Expression.ReadMode;
 			if (Mode > EMaterialTextureReadMode::Grad) return Emitter.Fail("Texture read mode is unsupported.");
 			constexpr bool bCube = requires { Expression.Direction; };
-			constexpr auto Type = bCube ? EMaterialProgramValueType::TextureCube : EMaterialProgramValueType::Texture2D;
-			const auto* Default = Resource.GetTextureDefault();
-			const auto Index = Resource.GetIndex();
-			if (Index == MIR::InvalidIndex && (!Default || Default->Type != Type || (bCube && Default->Fallback == EMaterialTextureFallback::FlatRGNormal)))
-				return Emitter.Fail(bCube ? "Cube sample requires a Cube resource." : "Texture2D sample requires a 2D resource.");
 			MIR::FNode Node{.Instruction = MIR::FTextureRead{Mode, bCube ? MIR::ETexture::TextureSampleCube : MIR::ETexture::TextureSample2D},
-				.ResultType = EMaterialProgramValueType::Float4, .Inputs = {Index, Coordinates}};
+				.ResultType = EMaterialProgramValueType::Float4, .Inputs = {Resource.GetIndex(), Coordinates}};
 			if (Mode == EMaterialTextureReadMode::Level || Mode == EMaterialTextureReadMode::Bias)
 				Node.Inputs.push_back(Emitter.ResolveNumericInput(Expression.MipValue, 1));
 			else if (Mode == EMaterialTextureReadMode::Grad)
 			{
 				Node.Inputs.push_back(Emitter.ResolveNumericInput(Expression.DDX, bCube ? 3 : 2));
 				Node.Inputs.push_back(Emitter.ResolveNumericInput(Expression.DDY, bCube ? 3 : 2));
-			}
-			if (Default)
-			{
-				// A function's unbound texture folds to its constant fallback only after
-				// validating the same active operands as a real resource read.
-				std::vector<FMaterialValueSemantics> Semantics{{Type}};
-				for (size_t Slot = 1; Slot < Node.Inputs.size(); ++Slot)
-				{
-					if (Node.Inputs[Slot] == MIR::InvalidIndex) return;
-					Semantics.push_back(Emitter.GetNode(Node.Inputs[Slot]).GetSemantics());
-				}
-				if (!ResolveMaterialProgramNodeSemantics(Node.GetInstruction(), Node.ResultType, Semantics))
-					return Emitter.Fail("Texture read operands have incompatible types or evaluation stages.");
-				if constexpr (bCube)
-				{
-					const auto& Direction = Emitter.GetNode(Coordinates);
-					const auto V = Direction.GetLiteral();
-					if (MIR::Matches(Direction.GetInstruction(), MIR::FConstant{}) && V.X == 0 && V.Y == 0 && V.Z == 0)
-						return Emitter.Fail("TextureCube direction must be nonzero.");
-				}
-				constexpr std::array White{1.f, 1.f, 1.f, 1.f}, Black{0.f, 0.f, 0.f, 1.f}, Normal{.5f, .5f, 1.f, 1.f};
-				const bool Decode = Default->Fallback == EMaterialTextureFallback::FlatRGNormal;
-				const auto Sample = Emitter.Literal(Decode ? Normal : Default->Fallback == EMaterialTextureFallback::White ? White : Black);
-				return EmitSampleOutputs(Emitter, Sample, Decode);
 			}
 			const auto Sample = Emitter.Emit(std::move(Node));
 			EmitSampleOutputs(Emitter, Sample, !bCube && Resource.NeedsNormalDecode());

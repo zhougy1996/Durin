@@ -12,8 +12,6 @@ namespace Durin::AssetForge::Builtins
 		const auto Numeric = [](float X, float Y = 0, float Z = 0) -> FMaterialFunctionDefault {
 			return {.Kind = Kind::Numeric, .Numeric = {.X = X, .Y = Y, .Z = Z}};
 		};
-		const auto Texture = [](EMaterialTextureFallback Fallback = EMaterialTextureFallback::White)
-			-> FMaterialFunctionDefault { return {.Kind = Kind::Texture, .TextureFallback = Fallback}; };
 		const auto Input = [&](uint32 Slot, std::string Name, Type ValueType,
 			FMaterialFunctionDefault Default, bool bAdvanced = false) {
 			Result.Inputs.push_back({.Id = StandardMaterialPortId(Function, Slot), .Type = ValueType,
@@ -35,8 +33,7 @@ namespace Durin::AssetForge::Builtins
 			break;
 		case Entry::SampleNormal:
 		case Entry::SampleORM:
-			Input(1, "Texture", Type::Texture2D, Texture(Function == Entry::SampleNormal
-				? EMaterialTextureFallback::FlatRGNormal : EMaterialTextureFallback::White));
+			Input(1, "Texture", Type::Texture2D, {});
 			Input(2, "UV", Type::Float2, {.Kind = Kind::UV0});
 			if (Function == Entry::SampleNormal)
 			{

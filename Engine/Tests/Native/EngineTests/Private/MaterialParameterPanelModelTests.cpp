@@ -818,9 +818,9 @@ TEST(FMaterialParameterPanelModelTests, ReachabilitySharesFunctionOutputAnalysis
 	const auto A = FGuid::NewGuid(), B = FGuid::NewGuid();
 	const auto X = FGuid::NewGuid(), Y = FGuid::NewGuid();
 	auto InputA = Testing::MakeGraphExpression<DMaterialExpressionFunctionInput>();
-	InputA->Port = {.Id = A, .Type = EMaterialProgramValueType::Float, .Name = "A", .bRequired = true};
+	InputA->Port = {.Id = A, .Type = EMaterialProgramValueType::Float, .Name = "A"};
 	auto InputB = Testing::MakeGraphExpression<DMaterialExpressionFunctionInput>();
-	InputB->Port = {.Id = B, .Type = EMaterialProgramValueType::Float, .Name = "B", .bRequired = true};
+	InputB->Port = {.Id = B, .Type = EMaterialProgramValueType::Float, .Name = "B"};
 	auto OutputX = Testing::MakeGraphExpression<DMaterialExpressionFunctionOutput>();
 	OutputX->Port = {.Id = X, .Type = EMaterialProgramValueType::Float, .Name = "X"};
 	auto OutputY = Testing::MakeGraphExpression<DMaterialExpressionFunctionOutput>();

@@ -34,7 +34,6 @@ namespace Durin
 				return Builder.Fail("Function port value has an incompatible evaluation stage.");
 			return Result == Index ? Value : FValue(Result);
 		}
-		if (const auto* Texture = Value.GetTextureDefault(); Texture && Texture->Type == Type) return Value;
 		if (Value.GetAttributes() && Type == EMaterialProgramValueType::MaterialAttributes) return Value;
 		return Builder.Fail("Function port value has an incompatible type.");
 	}
@@ -48,29 +47,23 @@ namespace Durin
 			const auto Index = Call->FindInputBindingIndex(Port.Id);
 			const auto* Binding = Index >= 0 ? &Call->FunctionInputs[Index] : nullptr;
 			const bool Connected = Binding && Binding->Input.IsConnected();
-			const bool HasDefault = Binding && !Binding->InputDefault.empty();
 			FValue Source;
 			{
 				const TGuardValue Caller(Builder.Context, Builder.Context->Parent);
 				if (Binding && Binding->ExpectedType != Port.Type)
 					return Builder.Fail("Function call input binding does not match a typed port.");
 				if (Connected) Source = Resolve(Binding->Input);
-				else if (HasDefault)
-				{
-					if (Binding->InputDefault.size() != static_cast<size_t>(Port.Type) + 1)
-						return Builder.Fail("Function binding default has an invalid width.");
-				}
-				else if (Port.bRequired) return Builder.Fail("Required function input has no binding.");
+				else if (!Port.Default.IsSet()) return Builder.Fail("Required function input has no binding.");
 			}
 			if (Connected) return FunctionValue(Source, Port);
-			if (HasDefault) return FunctionValue(Literal(Binding->InputDefault), Port);
 		}
 #endif
-		if (Port.bRequired) return Builder.FunctionPreviewInput(Port.Type);
 		FValue Value;
 		const auto& Default = Port.Default;
 		switch (Default.Kind)
 		{
+		case EMaterialFunctionDefaultKind::None:
+			return Builder.FunctionPreviewInput(Port.Type);
 		case EMaterialFunctionDefaultKind::Numeric:
 		{
 			const std::array Components{Default.Numeric.X, Default.Numeric.Y, Default.Numeric.Z, Default.Numeric.W};
@@ -78,9 +71,6 @@ namespace Durin
 			Value = Literal(std::span(Components).first(static_cast<size_t>(Port.Type) + 1));
 			break;
 		}
-		case EMaterialFunctionDefaultKind::Texture:
-			Value = MIR::FTextureDefault{Default.TextureFallback, Port.Type};
-			break;
 #if DURIN_WITH_EDITORONLY_DATA
 		case EMaterialFunctionDefaultKind::Input:
 		{

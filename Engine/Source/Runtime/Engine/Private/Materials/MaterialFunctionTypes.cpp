@@ -56,10 +56,10 @@ namespace Durin
 				if (!IsValidMaterialFunctionValueConstraint(Port.Type, Port.Constraint))
 					Error("Function port has an invalid evaluation stage.");
 				const auto& Default = Port.Default;
-				if (!bInput || Port.bRequired)
+				if (!Default.IsSet()) continue;
+				if (!bInput)
 				{
-					if (Default.Kind != EMaterialFunctionDefaultKind::None || (!bInput && Port.bRequired))
-						Error("Outputs and required inputs cannot declare defaults.");
+					Error("Function outputs cannot declare defaults.");
 					continue;
 				}
 				bool bValid = false;
@@ -67,11 +67,6 @@ namespace Durin
 				{
 				case EMaterialFunctionDefaultKind::Numeric:
 					bValid = Port.Type <= EMaterialProgramValueType::Float4 && IsFinite(Default.Numeric);
-					break;
-				case EMaterialFunctionDefaultKind::Texture:
-					bValid = (Port.Type == EMaterialProgramValueType::Texture2D || Port.Type == EMaterialProgramValueType::TextureCube)
-						&& Default.TextureFallback <= EMaterialTextureFallback::FlatRGNormal
-						&& (Port.Type != EMaterialProgramValueType::TextureCube || Default.TextureFallback != EMaterialTextureFallback::FlatRGNormal);
 					break;
 				case EMaterialFunctionDefaultKind::MaterialAttributes:
 				{
@@ -94,7 +89,7 @@ namespace Durin
 					break;
 				default: break;
 				}
-				if (!bValid) Error("Optional function input has a missing or incompatible default.");
+				if (!bValid) Error("Function input has an incompatible default.");
 			}
 		std::vector<uint8> State(Signature.Inputs.size());
 		const auto Visit = [&](auto&& Self, size_t Index) -> void {
@@ -106,7 +101,7 @@ namespace Durin
 				return;
 			}
 			State[Index] = 1;
-			if (!Port.bRequired && Port.Default.Kind == EMaterialFunctionDefaultKind::Input)
+			if (Port.Default.Kind == EMaterialFunctionDefaultKind::Input)
 				if (const auto It = InputIndices.find(Port.Default.InputId); It != InputIndices.end())
 					Self(Self, It->second);
 			State[Index] = 2;

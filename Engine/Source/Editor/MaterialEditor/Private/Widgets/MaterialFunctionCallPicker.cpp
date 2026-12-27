@@ -14,9 +14,9 @@ namespace Durin::MaterialEditor
 		for (const auto& Pin : Node->GetView().Inputs)
 		{
 			ImGui::PushID(Pin.PortId.ToString().c_str());
-			ImGui::Text("%s%s", Pin.Name.c_str(), Pin.bRequired ? " (required)" : "");
+			ImGui::TextUnformatted(Pin.Name.c_str());
 			ImGui::TextDisabled("%s", DescribeFunctionDefault(Pin.Default).c_str());
-			if (Pin.Link.SourceNodeId.IsValid() && !Pin.bRequired && ImGui::SmallButton("Use Default"))
+			if (Pin.Link.SourceNodeId.IsValid() && Pin.Default.IsSet() && ImGui::SmallButton("Use Default"))
 			{
 				Disconnect = Node->FindInputPin(Pin);
 			}

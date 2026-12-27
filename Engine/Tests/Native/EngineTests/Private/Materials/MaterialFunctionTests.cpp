@@ -416,46 +416,6 @@ TEST(FMaterialFunctionTests, ResourceOutputSkipsOwnerUVAndSharesTextureAcrossSam
 	MarkAsGarbage(Material); MarkAsGarbage(Texture); CollectGarbage(Durin::EObjectFlags::Standalone);
 }
 
-TEST(FMaterialFunctionTests, InlineCallBindingsRespectFunctionDefaultsAndRequiredInputs)
-{
-	using namespace Durin;
-	auto* Function = NewObject<DMaterialFunction>();
-	auto* Input = NewObject<DMaterialExpressionFunctionInput>();
-	auto* Output = NewObject<DMaterialExpressionFunctionOutput>();
-	Input->Id = FGuid::NewGuid();
-	Input->Port = FunctionPort(1, EMaterialProgramValueType::Float, "Value");
-	Input->Port.Default = {.Kind = EMaterialFunctionDefaultKind::Numeric, .Numeric = {.X = .75f}};
-	Output->Id = FGuid::NewGuid();
-	Output->Port = FunctionPort(2, EMaterialProgramValueType::Float, "Result");
-	Output->Source = {Input};
-	std::vector<DMaterialExpression*> Body{Input, Output};
-	ASSERT_TRUE(Function->SetFunctionExpressions(Body));
-	auto* Call = NewObject<DMaterialExpressionFunctionCall>();
-	Call->Id = FGuid::NewGuid();
-	ASSERT_TRUE(Call->SetMaterialFunction(Function));
-	Call->FunctionInputs.front().InputDefault = {.25f};
-	const std::array<DMaterialExpression*, 1> Expressions{Call};
-	FMaterialRootInputs Outputs;
-	Outputs.Get(EMaterialProperty::MP_Roughness) = {Call, 0, Output->Port.Id};
-	FScopedOfflinePreparation Offline;
-	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
-	ASSERT_TRUE(ApplyAndCompile(*Material, Expressions, Outputs));
-	const auto Bound = Material->GetGameThreadShaderMap()->MaterialIdentity;
-	Call->FunctionInputs.front().InputDefault = {.75f};
-	ASSERT_TRUE(ApplyAndCompile(*Material, Expressions, Outputs));
-	const auto ExplicitDefault = Material->GetGameThreadShaderMap()->MaterialIdentity;
-	EXPECT_NE(ExplicitDefault, Bound);
-	Call->FunctionInputs.front().InputDefault.clear();
-	ASSERT_TRUE(ApplyAndCompile(*Material, Expressions, Outputs));
-	EXPECT_EQ(Material->GetGameThreadShaderMap()->MaterialIdentity, ExplicitDefault);
-	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
-	Input->Port.bRequired = true; Input->Port.Default = {};
-	ASSERT_TRUE(Function->SetFunctionExpressions(Body));
-	EXPECT_FALSE(Material->CompileEdits());
-	EXPECT_FALSE(Material->GetMaterialCompileDiagnostics().empty());
-	for (auto* Expression : Body) MarkAsGarbage(Expression);
-	MarkAsGarbage(Call); MarkAsGarbage(Function); CollectGarbage(Durin::EObjectFlags::Standalone);
-}
 
 TEST(FMaterialFunctionTests, DefaultsAreTypedAndInputReferencesRemainStable)
 {
@@ -480,12 +440,8 @@ TEST(FMaterialFunctionTests, DefaultsAreTypedAndInputReferencesRemainStable)
 	Signature.Inputs[1].Default.Kind = EMaterialFunctionDefaultKind::UV0;
 	Signature.Inputs.erase(Signature.Inputs.begin() + 1);
 	EXPECT_FALSE(ValidateMaterialFunctionSignature(Signature));
-	Signature.Inputs[0].Default.Kind = EMaterialFunctionDefaultKind::Texture;
-	EXPECT_FALSE(ValidateMaterialFunctionSignature(Signature));
 	Signature.Inputs[0].Type = EMaterialProgramValueType::Texture2D;
-	Signature.Inputs[0].Default.TextureFallback = EMaterialTextureFallback::FlatRGNormal;
-	ASSERT_TRUE(ValidateMaterialFunctionSignature(Signature));
-	Signature.Inputs[0].bRequired = true;
+	Signature.Inputs[0].Default.Kind = EMaterialFunctionDefaultKind::UV0;
 	EXPECT_FALSE(ValidateMaterialFunctionSignature(Signature));
 	Signature.Inputs[0].Default.Kind = EMaterialFunctionDefaultKind::None;
 	EXPECT_TRUE(ValidateMaterialFunctionSignature(Signature));
@@ -550,7 +506,6 @@ TEST(FMaterialFunctionTests, ExpansionDiagnosesStaleBindingsAtTheCall)
 	Reject();
 	Call->FunctionInputs.front() = Input;
 	auto Required = Function->GetFunctionSignature().Inputs.front();
-	Required.bRequired = true;
 	Required.Default = {};
 	ASSERT_TRUE(Testing::SetSurfacePassThrough(*Function, Required));
 	Reject();
@@ -713,7 +668,6 @@ TEST(FMaterialFunctionTests, ExpansionPreservesIndependentInputsMultipleOutputsA
 	auto* OriginalOutput = NewObject<DMaterialExpressionFunctionOutput>();
 	Value->Id = ValueId;
 	Value->Port = FunctionPort(1, EMaterialProgramValueType::Float, "Value");
-	Value->Port.bRequired = true;
 	Offset->Id = OffsetId;
 	Offset->Port = FunctionPort(2, EMaterialProgramValueType::Float, "Offset");
 	Offset->Port.Default = {.Kind = EMaterialFunctionDefaultKind::Numeric, .Numeric = {1}};
@@ -780,7 +734,6 @@ TEST(FMaterialFunctionTests, NestedPureMathCompilesWithBothDependencies)
 	auto* LeafOutput = NewObject<DMaterialExpressionFunctionOutput>();
 	LeafInput->Id = LeafInputId;
 	LeafInput->Port = FunctionPort(101, Type::Float3, "Vector");
-	LeafInput->Port.bRequired = true;
 	LeafInput->Port.Constraint.Mode = EMaterialFunctionValueConstraintMode::NonSpatial;
 	Length->Id = LengthId; Length->Input = {LeafInput};
 	LeafOutput->Id = FGuid::NewGuid();
@@ -799,7 +752,6 @@ TEST(FMaterialFunctionTests, NestedPureMathCompilesWithBothDependencies)
 	auto* WrapperOutput = NewObject<DMaterialExpressionFunctionOutput>();
 	WrapperInput->Id = WrapperInputId;
 	WrapperInput->Port = FunctionPort(103, Type::Float3, "Vector");
-	WrapperInput->Port.bRequired = true;
 	WrapperInput->Port.Constraint.Mode = EMaterialFunctionValueConstraintMode::NonSpatial;
 	NestedCall->Id = NestedCallId;
 	ASSERT_TRUE(NestedCall->SetMaterialFunction(Leaf.Get()));
@@ -847,7 +799,6 @@ TEST(FMaterialFunctionTests, VertexInterpolatorCompilesThroughAFunctionCall)
 	auto* Output = NewObject<DMaterialExpressionFunctionOutput>();
 	Input->Id = FGuid::NewGuid();
 	Input->Port = FunctionPort(1, Type::Float, "Value");
-	Input->Port.bRequired = true;
 	Interpolator->Id = FGuid::NewGuid(); Interpolator->Input = {Input};
 	Output->Id = FGuid::NewGuid();
 	Output->Port = FunctionPort(2, Type::Float, "Interpolated");
@@ -869,7 +820,7 @@ TEST(FMaterialFunctionTests, VertexInterpolatorCompilesThroughAFunctionCall)
 	ASSERT_TRUE(ApplyAndCompile(*Material, Expressions, Outputs));
 }
 
-TEST(FMaterialFunctionTests, NestedTextureDefaultsYieldToConnectedRootResource)
+TEST(FMaterialFunctionTests, NestedFunctionsShareConnectedRootTexture)
 {
 	using namespace Durin;
 	auto* Leaf = NewObject<DMaterialFunction>();
@@ -877,8 +828,6 @@ TEST(FMaterialFunctionTests, NestedTextureDefaultsYieldToConnectedRootResource)
 	const FGuid TextureId{31, 1, 1, 1}, UVId{31, 1, 1, 2}, SampleId{31, 1, 1, 3}, ColorId{31, 1, 1, 4};
 	auto TextureInput = Testing::MakeGraphExpression<DMaterialExpressionFunctionInput>(TextureId);
 	TextureInput->Port = FunctionPort(1, EMaterialProgramValueType::Texture2D, "Texture");
-	TextureInput->Port.Default = {.Kind = EMaterialFunctionDefaultKind::Texture,
-		.TextureFallback = EMaterialTextureFallback::Black};
 	auto UVInput = Testing::MakeGraphExpression<DMaterialExpressionFunctionInput>(UVId);
 	UVInput->Port = FunctionPort(2, EMaterialProgramValueType::Float2, "UV");
 	UVInput->Port.Default.Kind = EMaterialFunctionDefaultKind::UV0;
@@ -894,7 +843,6 @@ TEST(FMaterialFunctionTests, NestedTextureDefaultsYieldToConnectedRootResource)
 	auto OuterInput = Testing::MakeGraphExpression<DMaterialExpressionFunctionInput>();
 	OuterInput->Port = TextureInput->Port;
 	OuterInput->Port.Id = FGuid::NewGuid();
-	OuterInput->Port.Default.TextureFallback = EMaterialTextureFallback::FlatRGNormal;
 	const FGuid CallId{32, 1, 1, 1};
 	auto InnerCall = Testing::MakeGraphExpression<DMaterialExpressionFunctionCall>(CallId);
 	ASSERT_TRUE(InnerCall->SetMaterialFunction(Leaf));
@@ -915,14 +863,6 @@ TEST(FMaterialFunctionTests, NestedTextureDefaultsYieldToConnectedRootResource)
 	Outputs.Get(EMaterialProperty::MP_BaseColor) = {Call, 0, Terminal->Port.Id};
 	FScopedOfflinePreparation Offline;
 	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
-	ASSERT_TRUE(ApplyAndCompile(*Material, Expressions, Outputs));
-	const auto Default = Material->GetGameThreadShaderMap();
-	EXPECT_EQ(Default->GetUniformExpressionSet().Layout.ResourceFieldCount, 0u);
-	OuterInput->Port.Default.TextureFallback = EMaterialTextureFallback::Black;
-	ASSERT_TRUE(Wrapper->SetFunctionExpressions(std::array<DMaterialExpression*, 3>{
-		OuterInput.Get(), InnerCall.Get(), OuterTerminal.Get()}));
-	ASSERT_TRUE(FinishMaterialCompileForTest(*Material));
-	EXPECT_NE(Material->GetGameThreadShaderMap()->MaterialIdentity, Default->MaterialIdentity);
 	auto* Parameter = NewObject<DMaterialExpressionTextureParameter>();
 	Parameter->Id = ParameterNode; Parameter->Metadata = {.Id = ParameterId, .Name = "RootTexture"};
 	Expressions.push_back(Parameter);

@@ -77,7 +77,6 @@ namespace Durin
 		bool bAllowImplicitCast = false;
 		std::optional<int32> StoredIndex{};
 		const FMaterialFunctionPort* FunctionPort = nullptr;
-		std::span<const float> InlineDefault{};
 		// Overrides the creation catalog label while retaining the instance name.
 		std::string_view CatalogAlias{};
 		MaterialPins::FTypes AcceptedTypes = 0;

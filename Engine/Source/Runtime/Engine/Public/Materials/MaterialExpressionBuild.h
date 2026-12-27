@@ -19,19 +19,12 @@ namespace Durin
 	namespace MIR
 	{
 		inline constexpr uint32 InvalidIndex = 0xffffffffu;
-		struct FTextureDefault
-		{
-			EMaterialTextureFallback Fallback = EMaterialTextureFallback::White;
-			EMaterialProgramValueType Type = EMaterialProgramValueType::Texture2D;
-		};
-
 		// Attribute storage lives in the build session shared by all function invocations.
 		using FAttributes = std::vector<uint32>;
 		struct FValue
 		{
 			FValue() = default;
 			FValue(uint32 Index, bool bDecodeNormal = false) : Value(FNodeRef{Index, bDecodeNormal}) {}
-			FValue(FTextureDefault Texture) : Value(std::move(Texture)) {}
 			FValue(std::same_as<bool> auto bStaticBool) : Value(bStaticBool) {}
 			auto GetAttributes() const -> const FAttributes*
 			{
@@ -48,7 +41,6 @@ namespace Durin
 				const auto* Node = std::get_if<FNodeRef>(&Value);
 				return Node && Node->bDecodeNormal;
 			}
-			auto GetTextureDefault() const -> const FTextureDefault* { return std::get_if<FTextureDefault>(&Value); }
 			auto GetStaticBool() const -> const bool* { return std::get_if<bool>(&Value); }
 		private:
 			friend class FEmitter;
@@ -59,7 +51,7 @@ namespace Durin
 				return !Node || Node->Index < NodeCount;
 			}
 			struct FNodeRef { uint32 Index; bool bDecodeNormal; };
-			std::variant<FNodeRef, FTextureDefault, bool, const FAttributes*> Value = FNodeRef{InvalidIndex, false};
+			std::variant<FNodeRef, bool, const FAttributes*> Value = FNodeRef{InvalidIndex, false};
 		};
 
 		struct FBuildEnvironment

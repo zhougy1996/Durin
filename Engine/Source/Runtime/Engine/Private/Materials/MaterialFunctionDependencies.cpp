@@ -39,10 +39,7 @@ namespace Durin
 				const auto Id = OldId(Port, PreviousSignature ? &PreviousSignature->Inputs : nullptr);
 				const auto Old = std::ranges::find(Call.FunctionInputs, Id, &FMaterialExpressionFunctionInputBinding::InputId);
 				if (Old != Call.FunctionInputs.end())
-				{
 					Binding.Input = Old->Input;
-					if (Old->ExpectedType == Port.Type) Binding.InputDefault = Old->InputDefault;
-				}
 				Binding.InputId = Port.Id;
 				Binding.ExpectedType = Port.Type;
 			}
@@ -123,9 +120,7 @@ namespace Durin
 		const auto Ports = GetInputPorts();
 		if (Index < 0 || static_cast<size_t>(Index) >= Ports.size()) return {};
 		const auto& Port = Ports[Index];
-		const auto Binding = FindInputBindingIndex(Port.Id);
-		return {.Name = Port.Name, .Type = Port.Type, .bAllowImplicitCast = true, .StoredIndex = Binding, .FunctionPort = &Port,
-			.InlineDefault = Binding < 0 ? std::span<const float>{} : std::span<const float>(FunctionInputs[Binding].InputDefault)};
+		return {.Name = Port.Name, .Type = Port.Type, .bAllowImplicitCast = true, .StoredIndex = FindInputBindingIndex(Port.Id), .FunctionPort = &Port};
 #else
 		return {};
 #endif

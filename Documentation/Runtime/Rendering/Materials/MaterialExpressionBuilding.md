@@ -24,7 +24,7 @@ The material intermediate layer lives in `Durin::MIR`. Each `FNode` holds
 a typed `FInstruction` and its result and operand links. For example, an
 `FOperator` carries an `EOperator`, a `FTextureRead` carries its sampling
 mode, and an `FTransform` carries its coordinate spaces. `FValue` represents
-an emitted index, texture default, static boolean or collection of
+an emitted index, static boolean or collection of
 property indices. `GetIndex()` returns `InvalidIndex` for values without an IR
 node. The first diagnostic records a build failure.
 `ResolveIndex` requires an emitted value and `ResolveAttributes`
@@ -340,7 +340,10 @@ the call's saved binding to a terminal in that child. Requests for different
 outputs reuse the child's expression cache.
 
 An input terminal requests its connected value in the parent invocation.
-Only inputs reached by the selected output need bindings or defaults.
+Callers supply constants through ordinary expression connections. An unconnected
+input uses its declared default. An input with no declared default
+requires a binding only when the selected output reaches it. Outputs cannot
+declare defaults. Standalone preview values do not make an input optional.
 Each invocation tracks whether each visited expression has finished building.
 Re-entering an unfinished expression is a cycle, even if it has registered
 some outputs. Completed expressions can be reused without increasing the
@@ -418,7 +421,11 @@ heights to enforce depth limits even when callees are shared.
 
 Preview and compilation expand real calls. Expansion checks each referenced
 signature once and matches requested ports by ID and type. Only a standalone
-function preview supplies preview values for required inputs.
+function preview supplies numeric and attribute values for required inputs.
+Texture inputs need a connected resource when reached, including in previews.
+A same-type input reference can forward a resource. The retired texture default
+kind (2) is invalid. Recreate affected ports as required inputs and connect
+a texture parameter at the call site.
 
 `Finish` and `FinishSurface` publish detached results and consume the build session.
 They set an explicit completed success flag, including for a valid empty build.

@@ -7,6 +7,7 @@
 #include "DObject/Package.h"
 #include "MaterialTestSupport.h"
 #include "Materials/MaterialExpressionFunctionCall.h"
+#include "Materials/MaterialExpressionVector.h"
 #include "Materials/MaterialFunction.h"
 #include "Materials/MaterialInstance.h"
 #include "Materials/MaterialProgramCompiler.h"
@@ -215,6 +216,10 @@ TEST_F(FTexturedSurfaceTests, ReparentingToFunctionCallerPreservesIndependentUVO
 	const auto NormalInput = Call->FindInputBindingIndex(StandardMaterialPortId(SampleNormal, 4));
 	ASSERT_GE(NormalInput, 0);
 	auto& Normal = Recipe.Outputs.Get(EMaterialProperty::MP_Normal).Connection;
+	const auto* Blend = Cast<DMaterialExpressionBlendNormalsRNM>(Normal.Expression.Get());
+	ASSERT_NE(Blend, nullptr);
+	ASSERT_TRUE(Call->GetInput(0));
+	*Call->GetInput(0) = {Blend->Detail.Connection.Expression.Get(), static_cast<int32>(EMaterialSampleOutput::Texture)};
 	Call->FunctionInputs[NormalInput].Input = Normal;
 	Normal = {Call.Get(), 0, Function->GetFunctionSignature().Outputs.front().Id};
 	Recipe.Expressions.emplace_back(Call.Get());

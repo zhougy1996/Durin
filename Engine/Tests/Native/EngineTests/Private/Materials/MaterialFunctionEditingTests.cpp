@@ -101,7 +101,6 @@ TEST(FMaterialFunctionEditingTests, UnfinishedCallsRemainEditableAndCompileAfter
 	TStrongObjectPtr<DMaterialGraph> RootAuthoringGraph(DMaterialGraph::Create(*Material));
 	Tests::FTestEditorTransactorOwner Transactions;
 	auto Input = FunctionPort(401, EMaterialProgramValueType::Float, "Amount");
-	Input.bRequired = true;
 	const auto InputNode = Testing::CreatedNodeId(AuthoringGraph->AddPort(false, Input, {}, 0, 0, false));
 	ASSERT_TRUE(InputNode);
 	const auto Output = FunctionPort(402, EMaterialProgramValueType::Float, "Result");
@@ -160,7 +159,6 @@ TEST(FMaterialFunctionEditingTests, CallInsertionBindsRequiredInputsAndAdmitsNew
 	TStrongObjectPtr<DMaterialGraph> AuthoringGraph(DMaterialGraph::Create(*Function));
 	TStrongObjectPtr<DMaterialGraph> RootAuthoringGraph(DMaterialGraph::Create(*Material));
 	auto Port = FunctionPort(50, EMaterialProgramValueType::Float, "Required Amount");
-	Port.bRequired = true;
 	const auto Input = Testing::CreatedNodeId(AuthoringGraph->AddPort(false, Port, {}, 0, 0, false));
 	ASSERT_TRUE(Input);
 	const auto Constant = Testing::CreateGraphConstant(*RootAuthoringGraph, 0.6f);
@@ -195,7 +193,6 @@ TEST(FMaterialFunctionEditingTests, ConnectingFunctionCallsIsUndoable)
 
 	auto Input = FunctionPort(52, EMaterialProgramValueType::Float, "Amount");
 	Input.DisplayOrder = -1;
-	Input.bRequired = true;
 	auto Output = FunctionPort(53, EMaterialProgramValueType::Float, "Weight");
 	Output.DisplayOrder = -1;
 	const auto Terminal = Testing::CreatedNodeId(FunctionGraph->AddPort(false, Input, {}, 0, 0, false));

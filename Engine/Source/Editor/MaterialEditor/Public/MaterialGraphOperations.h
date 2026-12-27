@@ -65,7 +65,6 @@ namespace Durin::MaterialEditor
 		EMaterialProgramValueType SourceType = EMaterialProgramValueType::Float;
 		std::vector<EMaterialProgramValueType> AcceptedTypes;
 		FGuid PortId;
-		bool bRequired = false;
 		FMaterialFunctionDefault Default;
 		FMaterialFunctionValueConstraint Constraint;
 		FMaterialInputDefault InlineDefault;

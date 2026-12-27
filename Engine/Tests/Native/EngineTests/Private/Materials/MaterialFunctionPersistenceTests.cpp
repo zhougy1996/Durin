@@ -367,7 +367,6 @@ TEST_F(FMaterialFunctionDocumentTests, ApplyAllowsAnUnboundInputOnADisconnectedC
 	ASSERT_TRUE(Session.Initialize(*Source, Error)) << Error;
 	TStrongObjectPtr<DMaterialGraph> NestedGraph(DMaterialGraph::Create(*Nested));
 	auto Required = FunctionPort(90, EMaterialProgramValueType::Float, "Required value");
-	Required.bRequired = true;
 	ASSERT_TRUE(NestedGraph->AddPort(false, Required, {}, 0, 0, false));
 	TStrongObjectPtr<DMaterialGraph> DependencyGraph(DMaterialGraph::Create(*Dependency));
 	ASSERT_TRUE(DependencyGraph->InsertFunctionCall(*Nested, 100, 200, false));

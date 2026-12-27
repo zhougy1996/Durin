@@ -150,7 +150,7 @@ namespace Durin::MaterialEditor
 			for (uint32 Suffix = 1; std::ranges::any_of(Signature.Inputs,
 				[&](const auto& Input) { return Input.Name == Port.Name; }); ++Suffix)
 				Port.Name = std::format("Input{}", Suffix);
-			Port.Default.Kind = EMaterialFunctionDefaultKind::Numeric;
+			Port.Default.Kind = InitialFunctionDefault(Port.Type);
 			const auto Result = Session.Graph->AddPort(false, Port, {}, 0, static_cast<int32>(Signature.Inputs.size()) * 120);
 			if (Result) Session.Canvas->SelectAndFrame(Result->GetView().Node.Id);
 		}
@@ -164,7 +164,7 @@ namespace Durin::MaterialEditor
 					if (ImGui::Selectable(Label.c_str(), Session.Canvas->IsNodeSelected(Input->Id)))
 						Session.Canvas->SelectAndFrame(Input->Id);
 					if (ImGui::IsItemHovered())
-						ImGui::SetTooltip("%s", Port.bRequired ? "Required input" : DescribeFunctionDefault(Port.Default).c_str());
+						ImGui::SetTooltip("%s", DescribeFunctionDefault(Port.Default).c_str());
 					break;
 				}
 		}
