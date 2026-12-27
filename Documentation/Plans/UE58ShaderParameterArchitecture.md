@@ -11,9 +11,11 @@ Completed:
 
 Planning baseline `9c916f3af`. Stage 0 established the portable member contract
 on `dc67219b1` in `7067a65f5`. Stage 1 migrated per-entry publication, batch
-consumers and caches together. Next is Stage 2 registration and structured
-request keys. The generic library still constructs bindings on load until
-Stage 3. Material admission continues to use stage facts until Stage 4.
+consumers and caches together in `99217a393`. Stage 2 unified registration
+and structured request keys. Registration checks full host ranges and map
+preparation checks shared static uniform declarations. Next is Stage 3 shader
+and VF construction.
+The generic library still constructs bindings on load until Stage 3. Material admission continues to use stage facts until Stage 4.
 Stages 1 through 5 correspond to A through E. Each stage replaces its old
 production path. A dependency that prevents replacement belongs in the owning
 stage. Record its cause, affected consumers and resolution before proceeding.
@@ -186,7 +188,7 @@ identity, fix registration first.
   by owner name and frequency u32. Reject duplicate keys, wrong registrations,
   incompatible stage references and trailing data before publication.
   RenderCore owns block resolution using the
-  [portable member contract](../Runtime/Rendering/Shaders/ShaderParameters.md#detached-semantic-schemas-and-allocation-candidates).
+  [portable member contract](../Runtime/Rendering/Shaders/ShaderParameters.md#registered-parameter-layouts).
   Encode schema hash, count (at most 4096), then ascending canonical member
   index, host type, set, binding and extent, all u32. Array element indices
   are implicit from zero. Derive counts and categories once on load. VF keys
@@ -275,18 +277,54 @@ Native macOS compilation and validation-off coverage remain open.
 Depends on A. Cover `ShaderParameterSchema.cpp`, `Shader.cpp`, VF registration,
 runtime request keys and `SlangModuleCache.cpp`.
 
-- [ ] Derive semantic signatures and ordered host traversal from the owning
+- [x] Derive semantic signatures and ordered host traversal from the owning
   metadata. Handle nested names, includes, arrays, graph views, static uniforms,
   optional fields, cycles and conflicting declarations at registration.
-- [ ] Move identity-only schema macros into structured compilation keys. Keep
+- [x] Move identity-only schema macros into structured compilation keys. Keep
   source-affecting defines and module reuse behavior. Verify invalid metadata
   cannot select valid cached output.
-- [ ] Remove independent ordinary host-name copies and generic detached schema
+- [x] Remove independent ordinary host-name copies and generic detached schema
   APIs as consumers migrate. Keep material composition local until D. Replace
   offset-independent identity tests with separate semantic and relocation cases.
 
 Exit when registration has one declaration source, semantic changes invalidate
 the relevant requests, and offset-only changes resolve safely on the target.
+
+#### Stage 2 evidence
+
+Starting revision `99217a393`. Shader types and VF frequencies now own
+[registered layouts](../Runtime/Rendering/Shaders/ShaderParameters.md#registered-parameter-layouts).
+Material composition remains private to Engine. Resolving static slots during
+composition left registration unaware of the final semantic identity. Renderer
+now supplies the resolver at registration. Inventory lookup also compared only
+owner and name, accepting stale members. Full requests now match registered
+membership. Variant v11 and constants v9 carry per-entry signatures separately
+from source defines, removing the need to inspect Slang source for schema salts.
+
+Win64 Debug Editor all and Game Sandbox built successfully. The seven
+compiler/cache/contract targets and six material/scene Editor targets below
+passed together with `VulkanRHIIntegrationTests`. The Editor run produced
+`Build/ShaderStageBReplay` via `DURIN_MATERIAL_GAME_CORPUS_DIR`. Win64 Debug
+Game passed `MaterialCookGameDrawTests`, `MaterialGamePreparationTests` and
+`RenderShaderCookedLibraryTests` against the same corpus. Reran
+`RenderShaderBuilderTests` with a warm cache regression. Relocation reused
+the memory entry, a shape change requested a distinct DDC key, and invalid
+metadata failed without another lookup. Native macOS and validation-off
+coverage remain open.
+
+Follow-up on `d5801dd86` (2026-12-28). The map builder inherited stale
+static annotations and could overwrite a conflicting assignment by name.
+It now derives annotations from registration and rejects disagreements
+in either stage order. Checking only starting offsets also missed arrays
+overlapping the next resource. Registration checks full ranges and orders
+ordinary resources by offset while preserving RDG declaration checks.
+
+Win64 Debug Editor all and Game Sandbox built. Editor passed
+`RenderShaderContractTests`, `RenderShaderBuilderTests`,
+`RenderShaderCookIntegrationTests`, `RenderShaderCookedLibraryTests`,
+`RenderContractTests` and the six material/scene targets in final acceptance.
+Game passed the same three Game targets listed above with the fresh Editor
+corpus at `Build/ShaderStageBRegistration`.
 
 ### Stage 3: C — Unify shader and vertex factory construction
 

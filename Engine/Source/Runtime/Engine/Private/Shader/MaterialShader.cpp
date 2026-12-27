@@ -76,7 +76,8 @@ namespace Durin
 		: FShaderType(
 			InName, InVirtualShaderPath, InFrequency, InEntryPoint, {}, InFactory,
 			InShouldCompilePermutation, InModifyCompilationEnvironment,
-			InParametersMetadata, EShaderTypeCategory::Material)
+			InParametersMetadata, EShaderTypeCategory::Material,
+			InDescription ? InDescription->ResolveStaticUniform : nullptr)
 		, Policy(*this, std::move(InDescription), InMaterialPolicy, InMaterialEnvironment)
 	{
 	}
@@ -96,7 +97,8 @@ namespace Durin
 		: FShaderType(
 			InName, InVirtualShaderPath, InFrequency, InEntryPoint, {}, InFactory,
 			InShouldCompilePermutation, InModifyCompilationEnvironment,
-			InParametersMetadata, EShaderTypeCategory::MeshMaterial)
+			InParametersMetadata, EShaderTypeCategory::MeshMaterial,
+			InDescription ? InDescription->ResolveStaticUniform : nullptr)
 		, Policy(*this, std::move(InDescription), InMaterialPolicy, InMaterialEnvironment)
 	{
 		const auto* Entry = Policy.GetMaterialEntryDescriptor();
@@ -378,7 +380,7 @@ namespace Durin
 						return std::unexpected("Incompatible vertex factory for material stage");
 					if (!Owner)
 					{
-						const auto Schema = Factory->GetShaderParameterSchema(Registered.GetFrequency());
+						const auto Schema = Factory->GetShaderParameterLayout(Registered.GetFrequency());
 						if (!Schema) return std::unexpected(Schema.error());
 						if (*Schema && std::ranges::any_of((*Schema)->Fields, [](const auto& Field) { return !Field.bOptional; }))
 							return std::unexpected("Required factory draw fields need a factory-qualified stage");

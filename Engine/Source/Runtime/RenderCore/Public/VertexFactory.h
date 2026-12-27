@@ -54,8 +54,7 @@ namespace Durin
 		{
 			RENDERCORE_API FParameterLayout(const FShaderParametersMetadata& Metadata, FBindElement InBind);
 			FBindElement Bind;
-			std::vector<FShaderParameterHostBinding> Fields;
-			std::expected<FShaderParameterSchema, std::string> Schema;
+			std::expected<FRegisteredShaderParameters, std::string> Parameters;
 		};
 		std::array<const FParameterLayout*, size_t(EShaderFrequency::Count)> ParameterLayouts{};
 
@@ -94,13 +93,13 @@ namespace Durin
 			const auto* Layout = ShaderDescription.ParameterLayouts[size_t(Frequency)];
 			return !Layout || Layout->Bind(Parameters, Binding, Out);
 		}
-		auto GetShaderParameterSchema(EShaderFrequency Frequency) const
-			-> std::expected<const FShaderParameterSchema*, std::string>
+		auto GetShaderParameterLayout(EShaderFrequency Frequency) const
+			-> std::expected<const FRegisteredShaderParameters*, std::string>
 		{
 			const auto* Layout = ShaderDescription.ParameterLayouts[size_t(Frequency)];
 			if (!Layout) return nullptr;
-			if (!Layout->Schema) return std::unexpected(Layout->Schema.error());
-			return &*Layout->Schema;
+			if (!Layout->Parameters) return std::unexpected(Layout->Parameters.error());
+			return &*Layout->Parameters;
 		}
 		RENDERCORE_API auto CreateShaderParameters(EShaderFrequency Frequency, const FShaderReflectionData& Reflection) const
 			-> FShaderParameterBindings;

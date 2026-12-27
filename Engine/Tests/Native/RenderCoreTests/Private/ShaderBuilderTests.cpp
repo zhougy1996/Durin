@@ -5,6 +5,7 @@
 #include "CacheDispatchPrivate.h"
 #include "MetalShaderFormat.h"
 #include "ShaderBuild/ShaderPaths.h"
+#include "Shader/Shader.h"
 #include "Shader/ShaderCompilerCore.h"
 #include "Shader/IShaderBuildModule.h"
 
@@ -328,6 +329,47 @@ float4 VertexMain(uint vertexID : SV_VertexID) : SV_Position
 		EXPECT_EQ(GetInitialMetalLibraryBuildPolicy(false, false).GetFlags(), EBuildPolicy::Default);
 		EXPECT_EQ(GetInitialMetalLibraryBuildPolicy(true, false).GetFlags(), EBuildPolicy::Build | EBuildPolicy::CacheStore);
 		EXPECT_EQ(GetInitialMetalLibraryBuildPolicy(false, true).GetFlags(), EBuildPolicy::Cache);
+	}
+
+	TEST_F(FShaderBuilderTests, RegisteredLayoutControlsWarmLookupBeforeCacheAccess)
+	{
+		using namespace DerivedData;
+		struct FCache final : ICacheBackend
+		{
+			mutable std::vector<FCacheKey> Keys;
+			auto Get(const FCacheGetBackendRequest& Request) const -> FCacheGetResult override
+			{
+				Keys.push_back(Request.Key);
+				return std::optional<FCacheRecord>{};
+			}
+			auto Put(const FCachePutBackendRequest& Request) const -> FCachePutResult override
+			{
+				return Request.Record;
+			}
+		};
+		auto Cache = std::make_shared<FCache>();
+		Builder = std::make_unique<FShaderBuilder>(std::make_shared<FShaderBuildService>(Cache));
+		FShaderParameterMemberMetadata Member{.Name = "Input", .Size = sizeof(void*),
+			.Type = EShaderParameterType::Texture, .ShaderType = "Texture2D"};
+		const FShaderParametersMetadata Metadata{.StructSize = 32, .Members = std::span(&Member, 1)};
+		auto Options = MakeCompileOptions();
+		const auto Compile = [&] {
+			FShaderType Type("RegisteredVertex", "/ShaderBuilderTests/Simple", EShaderFrequency::Vertex,
+				"VertexMain", {}, nullptr, nullptr, nullptr, &Metadata);
+			Type.ApplyParameterCompilationEnvironment(Options);
+			return Builder->GetOrCompile("/ShaderBuilderTests/Simple", Options);
+		};
+		ASSERT_TRUE(Compile());
+		Member.Offset = 16;
+		ASSERT_TRUE(Compile());
+		ASSERT_EQ(Cache->Keys.size(), 1u);
+		Member.ShaderType = "TextureCube";
+		ASSERT_TRUE(Compile());
+		ASSERT_EQ(Cache->Keys.size(), 2u);
+		EXPECT_NE(Cache->Keys.front(), Cache->Keys.back());
+		Member.ArraySize = 0;
+		EXPECT_FALSE(Compile());
+		EXPECT_EQ(Cache->Keys.size(), 2u);
 	}
 
 	TEST_F(FShaderBuilderTests, MountedTypedInvalidHitRebuildsOnceAndClosedBuilderCancels)

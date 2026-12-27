@@ -56,7 +56,8 @@ namespace Durin
 		FShaderFactoryFunction InFactory,
 		FShouldCompilePermutationFunction InShouldCompilePermutation,
 		FModifyCompilationEnvironmentFunction InModifyCompilationEnvironment,
-		const FShaderParametersMetadata* InParametersMetadata, EShaderTypeCategory InCategory
+		const FShaderParametersMetadata* InParametersMetadata, EShaderTypeCategory InCategory,
+		FResolveShaderStaticUniform ResolveStaticUniform
 	)
 		: Name(InName)
 		, TypeName(Name)
@@ -72,19 +73,17 @@ namespace Durin
 	{
 		if (ParametersMetadata)
 		{
-			auto Schema = Category == EShaderTypeCategory::Material || Category == EShaderTypeCategory::MeshMaterial
-				? BuildShaderParameterSchema(*ParametersMetadata)
-				: Private::BuildRegisteredShaderParameterSchema(*ParametersMetadata, ParameterHostBindings);
-			if (Schema) ParameterSchema = std::make_unique<const FShaderParameterSchema>(std::move(*Schema));
-			else ParameterSchemaError = Schema.error();
+			auto Layout = Private::RegisterShaderParameters(*ParametersMetadata, ResolveStaticUniform);
+			if (Layout) ParameterLayout = std::make_unique<const FRegisteredShaderParameters>(std::move(*Layout));
+			else ParameterLayoutError = Layout.error();
 		}
 		GetShaderTypeRegistry().Register(this);
 	}
 
-	auto FShaderType::GetParameterSchema() const -> std::expected<const FShaderParameterSchema*, std::string>
+	auto FShaderType::GetParameterLayout() const -> std::expected<const FRegisteredShaderParameters*, std::string>
 	{
-		if (!ParameterSchemaError.empty()) return std::unexpected(ParameterSchemaError);
-		return ParameterSchema.get();
+		if (!ParameterLayoutError.empty()) return std::unexpected(ParameterLayoutError);
+		return ParameterLayout.get();
 	}
 
 	auto FShaderType::BindParameters(const FShaderCompilerOutput& Output) const
@@ -99,20 +98,21 @@ namespace Durin
 	auto FShaderType::BindParameters(const FShaderParameterMap& Map, const FShaderReflectionData& Facts) const
 		-> std::expected<FShaderBindingContent, std::string>
 	{
-		if (!ParameterSchema || ParameterHostBindings.size() != ParameterSchema->Fields.size())
+		if (!ParameterLayout || ParameterLayout->Traversal.size() != ParameterLayout->Fields.size())
 			return std::unexpected("Registered resource layout required for " + Name);
-		FShaderBindingContent Content{ParameterSchema->Identity};
-		for (const auto& Host : ParameterHostBindings)
+		FShaderBindingContent Content{ParameterLayout->Identity};
+		for (const auto& Host : ParameterLayout->Traversal)
 		{
-			const auto& Field = ParameterSchema->Fields[Host.MemberIndex];
-			const auto* Allocation = Map.FindParameterAllocation(Host.Name);
+			const auto& Field = ParameterLayout->Fields[Host.MemberIndex];
+			const auto* Allocation = Map.FindParameterAllocation(Field.ShaderName);
 			if (!Allocation) continue;
 			if (Allocation->Type != Field.Type || Allocation->Size != Field.ArraySize)
 				return std::unexpected("Incompatible shader parameter " + Field.QualifiedName);
-			if (Field.ResourceShape != EShaderResourceShape::Unknown || Field.ConstantBufferSize)
+			if (Field.ResourceShape != EShaderResourceShape::Unknown || Field.ConstantBufferSize
+				|| Field.StaticUniform.Slot != ERHIUniformBufferStaticSlot::Count)
 			{
-				const auto Fact = std::ranges::find(Facts.ResourceBindings, Host.Name, &FShaderResourceBinding::Name);
-				if (Fact == Facts.ResourceBindings.end()
+				const auto Fact = std::ranges::find(Facts.ResourceBindings, Field.ShaderName, &FShaderResourceBinding::Name);
+				if (Fact == Facts.ResourceBindings.end() || Fact->StaticUniform != Field.StaticUniform
 					|| (Field.ResourceShape != EShaderResourceShape::Unknown && Fact->ResourceShape != Field.ResourceShape)
 					|| (Field.ConstantBufferSize && (Fact->ConstantBufferSize != Field.ConstantBufferSize
 						|| Fact->ConstantMembers != Field.ConstantMembers)))
@@ -130,10 +130,10 @@ namespace Durin
 	auto FShaderType::ResolveParameters(const FShaderBindingContent& Content) const
 		-> std::expected<FShaderParameterBindings, std::string>
 	{
-		if (!ParameterSchema || ParameterSchema->Identity != Content.SchemaIdentity
-			|| ParameterHostBindings.size() != ParameterSchema->Fields.size())
+		if (!ParameterLayout || ParameterLayout->Identity != Content.SchemaIdentity
+			|| ParameterLayout->Traversal.size() != ParameterLayout->Fields.size())
 			return std::unexpected("Incompatible shader parameter layout for " + Name);
-		std::vector<const FShaderBindingContent::FMember*> ByMember(ParameterHostBindings.size());
+		std::vector<const FShaderBindingContent::FMember*> ByMember(ParameterLayout->Traversal.size());
 		std::set<std::pair<uint32, uint32>> Locations;
 		for (const auto& Member : Content.Members)
 		{
@@ -146,9 +146,9 @@ namespace Durin
 
 		// RDG pruning walks target offsets, independent of Cook layout and compiler order.
 		FShaderParameterBindings Bound;
-		for (const auto& Host : ParameterHostBindings)
+		for (const auto& Host : ParameterLayout->Traversal)
 		{
-			const auto& Field = ParameterSchema->Fields[Host.MemberIndex];
+			const auto& Field = ParameterLayout->Fields[Host.MemberIndex];
 			const auto* Member = ByMember[Host.MemberIndex];
 			if (!Member && Field.bOptional) continue;
 			if (!Member || Member->Type != Host.Type || Member->ArraySize != Field.ArraySize)
@@ -182,8 +182,8 @@ namespace Durin
 		FShaderParameterBindings Bound;
 		if (!Material)
 		{
-			if (!ParameterSchemaError.empty()) return std::unexpected(ParameterSchemaError);
-			if (ParameterSchema)
+			if (!ParameterLayoutError.empty()) return std::unexpected(ParameterLayoutError);
+			if (ParameterLayout)
 			{
 				const auto& Facts = ShaderMap.GetResource()->GetStage(ResourceIndex)->Reflection;
 				// Code-only content still carries its named interface until the library cutover.
@@ -209,20 +209,20 @@ namespace Durin
 
 	auto FShaderType::ApplyParameterCompilationEnvironment(FShaderCompileOptions& CompileOptions) const -> void
 	{
-		const auto SetMacro = [&](std::string MacroName, std::string Value) {
-			const auto Existing = std::ranges::find(CompileOptions.Macros, MacroName, &FShaderMacroDefinition::Name);
-			if (Existing == CompileOptions.Macros.end()) CompileOptions.Macros.emplace_back(std::move(MacroName), std::move(Value));
-			else Existing->Value = std::move(Value);
-		};
 		if (Frequency == EShaderFrequency::Vertex || Frequency == EShaderFrequency::Fragment)
-			SetMacro("DURIN_STAGE_PARAMETER_SPACES", "1");
-		if (ParametersMetadata)
 		{
-			// Invalid metadata is rejected at binding admission; its distinct key must
-			// never select a previously accepted valid schema.
-			const auto MacroName = std::format("DURIN_PARAMETER_SCHEMA_{}", FXxHash128::HashBuffer(Name).ToString());
-			SetMacro(MacroName, ParameterSchema ? std::format("\"{}\"", ParameterSchema->Identity.ToString()) : "invalid");
+			constexpr std::string_view Name = "DURIN_STAGE_PARAMETER_SPACES";
+			const auto Existing = std::ranges::find(CompileOptions.Macros, Name, &FShaderMacroDefinition::Name);
+			if (Existing == CompileOptions.Macros.end()) CompileOptions.Macros.emplace_back(Name, "1");
+			else Existing->Value = "1";
 		}
+		if (!ParametersMetadata) return;
+		// A present zero signature is invalid and cannot reach a flight or cache.
+		CompileOptions.ParameterSignatures[{EntryPoint, Frequency}] = ParameterLayout ? ParameterLayout->Identity : FXxHash128{};
+		if (ParameterLayout)
+			for (const auto& Field : ParameterLayout->Fields)
+				if (Field.StaticUniform.Slot != ERHIUniformBufferStaticSlot::Count)
+					CompileOptions.StaticUniforms.insert_or_assign(Field.ShaderName, Field.StaticUniform);
 	}
 
 	auto FShaderType::ModifyCompilationEnvironment(const FShaderPermutationParameters& Parameters, FShaderCompileOptions& CompileOptions) const -> void

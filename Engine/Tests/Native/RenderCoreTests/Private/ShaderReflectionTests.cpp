@@ -32,7 +32,7 @@ namespace Durin
 		Options.VirtualShaderPath = "/Generated/MaterialStages/Test";
 		Options.EntryPoints = {"Main"};
 		Options.Frequencies = {EShaderFrequency::Fragment};
-		Options.Macros = {{"VALUE_SCALE", "2"}, {"DURIN_MATERIAL_SHADING_MODEL", "0"}, {"DURIN_PARAMETER_SCHEMA", "1"}};
+		Options.Macros = {{"VALUE_SCALE", "2"}, {"DURIN_MATERIAL_SHADING_MODEL", "0"}};
 		const std::string Root = "import Shared; [shader(\"fragment\")] float4 Main() : SV_Target { return Shade(); }";
 		std::map<std::string, FSharedByteBuffer> Files;
 		const auto SetFile = [&](std::string Name, std::string_view Text) {
@@ -59,7 +59,7 @@ namespace Durin
 			EXPECT_EQ(Cache.Find(*Key).size(), 2u);
 		};
 		Verify(false, true);
-		Options.Macros[2].Value = "2"; // Unobserved schema salt changes the stage key only.
+		Options.ParameterSignatures[{"Main", EShaderFrequency::Fragment}] = {.HashLow = 2};
 		Verify(true, false);
 		Options.Macros[0].Value = "4";
 		Verify(false, true);
@@ -68,10 +68,6 @@ namespace Durin
 		SetFile("/Lib/Value.inl", "#define LEAF_VALUE 5.0\n");
 		Verify(false, true);
 		Verify(true, false);
-		SetFile("/Lib/Value.inl", "#define JOIN(a,b) a ## b\n#define LEAF_VALUE JOIN(DURIN_PARAMETER_,SCHEMA)\n");
-		Verify(false, true);
-		Options.Macros[2].Value = "7";
-		Verify(false, true);
 		Files.erase("/Lib/Value.inl");
 		Options.SourceArtifacts = std::make_shared<const FShaderSourceArtifacts>(Files, std::vector<std::string>{"/Lib"});
 		const auto Missing = Compiler.CompileSource("Test", Options.VirtualShaderPath, Root, Options, &Cache);

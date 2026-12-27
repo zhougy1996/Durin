@@ -14,7 +14,7 @@ namespace Durin::ShaderCompileUtilities
 	namespace
 	{
 		constexpr std::string_view GShaderSourceTreeSignatureVersion = "DurinShaderPortableSourceTree_v1";
-		constexpr std::string_view GShaderVariantKeyVersion = "DurinShaderVariantKey_v10";
+		constexpr std::string_view GShaderVariantKeyVersion = "DurinShaderVariantKey_v11";
 		constexpr std::string_view GShaderDependencyKeyVersion = "DurinShaderDependencyKey_v4";
 		auto HashTarget(FXxHash128Builder& Builder, const FShaderTargetIdentity& Target) -> void
 		{
@@ -141,29 +141,23 @@ namespace Durin::ShaderCompileUtilities
 		return {};
 	}
 
-	auto BuildVariantKey(
-		std::string_view VirtualShaderPath,
-		FXxHash128 SourceTreeSignature,
-		const std::vector<FShaderMacroDefinition>& Macros,
-		std::string_view CompilerEnvironment,
-		const FShaderTargetIdentity& Target,
-		FShaderVariantKey& OutVariantKey
-	) -> void
+	auto BuildVariantKey(const FShaderCompileOptions& Options, FXxHash128 SourceTreeSignature,
+			FShaderVariantKey& OutVariantKey) -> void
 	{
 		FXxHash128Builder Builder;
 		UpdateCanonicalHashString(Builder, GShaderVariantKeyVersion);
 		UpdateCanonicalHashString(Builder, FSlangSessionEnvironment::BackendName);
 		UpdateCanonicalHashString(Builder, FSlangSessionEnvironment::TargetFormatName);
 		UpdateCanonicalHashString(Builder, FSlangSessionEnvironment::TargetProfileName);
-		HashTarget(Builder, Target);
-		UpdateCanonicalHashString(Builder, CompilerEnvironment);
-		UpdateCanonicalHash(Builder, ShaderBuildPrivate::BuildVersion(CompilerEnvironment));
-		UpdateCanonicalHashString(Builder, VirtualShaderPath);
+		HashTarget(Builder, Options.Target);
+		UpdateCanonicalHashString(Builder, Options.CompilerEnvironment);
+		UpdateCanonicalHash(Builder, ShaderBuildPrivate::BuildVersion(Options.CompilerEnvironment));
+		UpdateCanonicalHashString(Builder, Options.VirtualShaderPath);
 		UpdateCanonicalHash(Builder, SourceTreeSignature);
 
-		const uint64 MacroCount = static_cast<uint64>(Macros.size());
+		const uint64 MacroCount = static_cast<uint64>(Options.Macros.size());
 		UpdateCanonicalHash(Builder, MacroCount);
-		for (const FShaderMacroDefinition& Macro : Macros)
+		for (const FShaderMacroDefinition& Macro : Options.Macros)
 		{
 			UpdateCanonicalHashString(Builder, Macro.Name);
 			UpdateCanonicalHash(Builder, Macro.HasValue());
@@ -173,6 +167,13 @@ namespace Durin::ShaderCompileUtilities
 			}
 		}
 
+		UpdateCanonicalHash(Builder, uint32(Options.ParameterSignatures.size()));
+		for (const auto& [Entry, Signature] : Options.ParameterSignatures)
+		{
+			UpdateCanonicalHashString(Builder, Entry.first);
+			UpdateCanonicalHash(Builder, Entry.second);
+			UpdateCanonicalHash(Builder, Signature);
+		}
 		OutVariantKey.Value = Builder.Finalize();
 	}
 

@@ -68,7 +68,7 @@ namespace Durin
 
 	static auto GenerateMaterialProgramSlangImpl(const MIR::FModule& IR,
 		const FUniformExpressionSet& Uniforms, std::span<const FMaterialParameterCollectionLayout> Collections,
-		const FShaderParameterSchema& MaterialParameters,
+		const FMaterialParameterSchema& MaterialParameters,
 		std::string& OutSource, const FLinkedMaterialEvaluation& Evaluation, const FMaterialShaderVariant* Variant = nullptr,
 		const FMaterialShaderMapLayout::FEntry* Resolved = nullptr) -> std::expected<void, std::string>
 	{
@@ -715,7 +715,8 @@ float3x3 MaterialTangentToWorld(VSOutput input)
 			if (Field.StaticUniform.Slot != ERHIUniformBufferStaticSlot::Count)
 				Request.StaticUniforms.emplace(Field.ShaderName, Field.StaticUniform);
 		Request.Macros = Resolved.Macros;
-		Request.Macros.emplace_back("DURIN_PARAMETER_SCHEMA", std::format("\"{}\"", Contract.ParameterSchemaIdentity.ToString()));
+		Request.ParameterSignatures.emplace(std::pair{Contract.Shader.EntryPoint, Contract.Shader.Frequency},
+			Contract.ParameterSchemaIdentity);
 		if (!std::ranges::any_of(Request.Macros, [](const auto& M) { return M.Name == "DURIN_STAGE_PARAMETER_SPACES"; }))
 			Request.Macros.emplace_back("DURIN_STAGE_PARAMETER_SPACES", "1");
 		return Request;

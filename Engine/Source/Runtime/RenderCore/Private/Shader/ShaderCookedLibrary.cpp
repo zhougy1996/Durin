@@ -4,6 +4,7 @@
 #include "HAL/PlatformFile.h"
 #include "Serialization/BinaryFormat.h"
 #include "Shader/Shader.h"
+#include "ShaderRuntimeRequestInternal.h"
 #include "Shader/ShaderCompiledOutput.h"
 #include "Shader/ShaderParameterSchema.h"
 
@@ -273,6 +274,17 @@ namespace Durin
 		return {};
 	}
 
+	auto Private::MakeShaderRuntimeRequestMember(const FShaderType& Type)
+		-> std::expected<FShaderRuntimeRequestMember, std::string>
+	{
+		if (Type.GetCategory() == EShaderTypeCategory::Material || Type.GetCategory() == EShaderTypeCategory::MeshMaterial)
+			return std::unexpected("Material shaders must be cooked through their material shader map.");
+		const auto Layout = Type.GetParameterLayout();
+		if (!Layout) return std::unexpected(Layout.error());
+		return FShaderRuntimeRequestMember{std::string(Type.GetName()), std::string(Type.GetEntryPoint()),
+			Type.GetFrequency(), *Layout ? (*Layout)->Identity : FXxHash128{}};
+	}
+
 	auto RegisterShaderRuntimeRequest(
 		FShaderRuntimeRequest Request,
 		EShaderRequestEligibility Eligibility,
@@ -294,13 +306,9 @@ namespace Durin
 			Request.Members.clear();
 			for (const FShaderType* Type : CanonicalBuildTypes)
 			{
-				if (Type->GetCategory() == EShaderTypeCategory::Material || Type->GetCategory() == EShaderTypeCategory::MeshMaterial)
-					return std::unexpected("Material shaders must be cooked through their material shader map.");
-				Request.Members.push_back({std::string(Type->GetName()),
-					std::string(Type->GetEntryPoint()), Type->GetFrequency()});
-				const auto Schema = Type->GetParameterSchema();
-				if (!Schema) return std::unexpected(Schema.error());
-				if (*Schema) Request.Members.back().ParameterSchemaIdentity = (*Schema)->Identity;
+				auto Member = Private::MakeShaderRuntimeRequestMember(*Type);
+				if (!Member) return std::unexpected(Member.error());
+				Request.Members.push_back(std::move(*Member));
 			}
 		}
 		else
@@ -332,24 +340,6 @@ namespace Durin
 			}
 		}
 		const uint64 Handle = State.NextHandle++;
-		if (!CanonicalBuildTypes.empty())
-		{
-			if (CanonicalBuildTypes.size() != Request.Members.size())
-			{
-				return std::unexpected(std::string("Shader request build-type count does not match its members."));
-			}
-			for (size_t Index = 0; Index < CanonicalBuildTypes.size(); ++Index)
-			{
-				const FShaderType* Type = CanonicalBuildTypes[Index];
-				const FShaderRuntimeRequestMember& Member = Request.Members[Index];
-				if (Type == nullptr || Type->GetName() != Member.TypeName
-					|| Type->GetEntryPoint() != Member.EntryPoint
-					|| Type->GetFrequency() != Member.Frequency)
-				{
-					return std::unexpected(std::string("Shader request build types do not match canonical members."));
-				}
-			}
-		}
 		State.Requests.push_back({Handle, std::move(Request),
 			std::move(CanonicalBuildTypes),
 			Eligibility});
@@ -371,6 +361,9 @@ namespace Durin
 			});
 		if (Found == State.Requests.end() || Found->BuildTypes.empty())
 			return std::unexpected(std::string("Shader request has no registered build-type contribution."));
+		if (!Request.Members.empty() && (Request.Members != Found->Request.Members
+			|| Request.Category != Found->Request.Category))
+			return std::unexpected("Shader request does not match the registered declarations.");
 		OutTypes = Found->BuildTypes;
 
 		return {};

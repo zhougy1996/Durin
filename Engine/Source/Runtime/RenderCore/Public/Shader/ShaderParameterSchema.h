@@ -8,7 +8,7 @@
 
 namespace Durin
 {
-	// Detached semantic metadata. Numeric descriptor allocation belongs to reflection.
+	// Semantic leaf shared by registered layouts and material declaration composition.
 	struct FShaderParameterField
 	{
 		std::string QualifiedName;
@@ -29,17 +29,23 @@ namespace Durin
 		auto operator==(const FShaderParameterField&) const -> bool = default;
 	};
 
-	// Owns canonical fields independently of registration and C++ structure lifetimes.
-	struct FShaderParameterSchema
+	using FResolveShaderStaticUniform = bool (*)(FShaderParameterField&);
+
+	// Registered once. The traversal indexes canonical fields in target offset order.
+	struct FRegisteredShaderParameters
 	{
-		uint32 Version = 2;
-		FXxHash128 Identity{};
+		struct FHostMember
+		{
+			uint32 Offset;
+			EShaderParameterType Type;
+			uint32 MemberIndex;
+		};
+		FXxHash128 Identity;
 		std::vector<FShaderParameterField> Fields;
+		std::vector<FHostMember> Traversal;
 	};
 
-	// Fails on invalid layout, cycles, or ambiguous qualified/emitted names.
-	RENDERCORE_API auto BuildShaderParameterSchema(const FShaderParametersMetadata& Metadata)
-		-> std::expected<FShaderParameterSchema, std::string>;
-	RENDERCORE_API auto CanonicalizeShaderParameterSchema(FShaderParameterSchema Schema)
-		-> std::expected<FShaderParameterSchema, std::string>;
+	// Validate the canonical path order and hash shader semantics, excluding host storage.
+	RENDERCORE_API auto ComputeShaderParameterSignature(std::span<const FShaderParameterField> Fields)
+		-> std::expected<FXxHash128, std::string>;
 }

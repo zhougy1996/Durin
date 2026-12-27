@@ -620,6 +620,15 @@ namespace Durin
 		auto OtherCompiler = Options;
 		OtherCompiler.CompilerEnvironment += "-other";
 		EXPECT_NE(Key(OtherCompiler), First);
+		auto Declared = Options;
+		auto& Signature = Declared.ParameterSignatures[{Options.EntryPoints.front(), Options.Frequencies.front()}];
+		EXPECT_FALSE(Key(Declared).IsValid());
+		Signature = {.HashLow = 42};
+		const auto DeclaredKey = Key(Declared);
+		ASSERT_TRUE(DeclaredKey.IsValid());
+		EXPECT_NE(DeclaredKey, First);
+		Declared.ParameterSignatures.emplace(std::pair{"Absent", EShaderFrequency::Vertex}, Signature);
+		EXPECT_FALSE(Key(Declared).IsValid());
 		auto StaticScene = Options;
 		StaticScene.StaticUniforms["Scene"] = {ERHIUniformBufferStaticSlot::Scene};
 		const auto StaticKey = Key(StaticScene);
@@ -657,14 +666,15 @@ namespace Durin
 		std::vector<FShaderMacroDefinition> Macros;
 		FShaderVariantKey FirstKey;
 		FShaderVariantKey SecondKey;
-		ShaderCompileUtilities::BuildVariantKey(
-			"/Engine/Test", First.SourceTreeSignature, Macros, "compiler", VulkanShaderTarget, FirstKey);
-		ShaderCompileUtilities::BuildVariantKey(
-			"/Engine/Test", Second.SourceTreeSignature, Macros, "compiler", VulkanShaderTarget, SecondKey);
+		FShaderCompileOptions Options(VulkanShaderTarget);
+		Options.VirtualShaderPath = "/Engine/Test";
+		Options.CompilerEnvironment = "compiler";
+		ShaderCompileUtilities::BuildVariantKey(Options, First.SourceTreeSignature, FirstKey);
+		ShaderCompileUtilities::BuildVariantKey(Options, Second.SourceTreeSignature, SecondKey);
 		EXPECT_EQ(FirstKey.Value, SecondKey.Value);
 		FShaderVariantKey MetalKey;
-		ShaderCompileUtilities::BuildVariantKey(
-			"/Engine/Test", First.SourceTreeSignature, Macros, "compiler", MetalShaderTarget, MetalKey);
+		Options.Target = MetalShaderTarget;
+		ShaderCompileUtilities::BuildVariantKey(Options, First.SourceTreeSignature, MetalKey);
 		EXPECT_NE(FirstKey.Value, MetalKey.Value);
 		FShaderDependencyKey VulkanDependency;
 		FShaderDependencyKey MetalDependency;

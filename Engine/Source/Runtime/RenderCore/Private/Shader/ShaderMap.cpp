@@ -263,6 +263,7 @@ namespace Durin
 
 			OutCompileOptions.EntryPoints.emplace_back(ShaderType->GetEntryPoint());
 			OutCompileOptions.Frequencies.push_back(ShaderType->GetFrequency());
+			if (auto Layout = ShaderType->GetParameterLayout(); !Layout) return std::unexpected(Layout.error());
 			ShaderType->ApplyParameterCompilationEnvironment(OutCompileOptions);
 
 			if (!InCompileOptions.EntryPoints.empty())
@@ -284,6 +285,24 @@ namespace Durin
 					return std::unexpected(std::format(
 				"Shader compile options frequency at index {} does not match shader type '{}'",
 				(ShaderTypeIndex), (std::string(ShaderType->GetName()))));
+				}
+			}
+		}
+
+		// Slang annotates every stage from one name table. A shared name must
+		// agree on static membership, including absence, in every declaration.
+		if (ShaderTypes.size() > 1 && !OutCompileOptions.StaticUniforms.empty())
+		{
+			for (const auto* Type : ShaderTypes)
+			{
+				const auto* Layout = *Type->GetParameterLayout();
+				if (!Layout) continue;
+				for (const auto& Field : Layout->Fields)
+				{
+					const auto It = OutCompileOptions.StaticUniforms.find(Field.ShaderName);
+					if (It != OutCompileOptions.StaticUniforms.end() && It->second != Field.StaticUniform)
+						return std::unexpected(std::format("Conflicting static uniform assignment for '{}' in '{}'",
+							Field.ShaderName, Type->GetName()));
 				}
 			}
 		}

@@ -64,21 +64,23 @@ namespace Durin
         Invalid = Reflection; Invalid.ResourceBindings.erase(Invalid.ResourceBindings.begin()); EXPECT_FALSE(Initialize(Invalid));
         FShaderCompileOptions Options(VulkanShaderTarget);
         Type.ModifyCompilationEnvironment({}, Options);
-        const auto FirstKey = Options.Macros;
-		Options.Macros.front().Value = "0";
-		Options.Macros.back().Value = "stale";
-		Type.ApplyParameterCompilationEnvironment(Options);
-		EXPECT_EQ(Options.Macros.front().Value, FirstKey.front().Value);
-		EXPECT_EQ(Options.Macros.back().Value, FirstKey.back().Value);
+        const auto FirstKey = Options.ParameterSignatures;
+        ASSERT_EQ(FirstKey.size(), 1u);
+        Options.Macros.front().Value = "0";
+        Options.ParameterSignatures.begin()->second = {};
+        Type.ApplyParameterCompilationEnvironment(Options);
+        EXPECT_EQ(Options.Macros.front().Value, "1");
+        EXPECT_EQ(Options.ParameterSignatures, FirstKey);
         auto ChangedMetadata = Metadata;
         auto ChangedMembers = Members;
         ChangedMembers[0].ShaderType = "TextureCube";
         ChangedMetadata.Members = ChangedMembers;
         FShaderType ChangedType("OrdinarySchemaAdmissionChanged", "/Unit/Schema", EShaderFrequency::Fragment,
-            "Main", {}, nullptr, nullptr, nullptr, &ChangedMetadata);
+            "main", {}, nullptr, nullptr, nullptr, &ChangedMetadata);
         FShaderCompileOptions ChangedOptions(VulkanShaderTarget);
         ChangedType.ModifyCompilationEnvironment({}, ChangedOptions);
-        EXPECT_NE(FirstKey.back().Value, ChangedOptions.Macros.back().Value);
+        EXPECT_NE(FirstKey, ChangedOptions.ParameterSignatures);
+        EXPECT_EQ(Options.Macros.size(), ChangedOptions.Macros.size());
     }
 
 	TEST(ShaderParameterBindings, NestedOffsetsAndCompilerLocationsDriveTypedSubmission)
@@ -187,20 +189,114 @@ namespace Durin
 		Child.bOptional = true;
 		{
 			const auto Changed = Register();
-			ASSERT_EQ((*Changed.GetParameterSchema())->Identity, Content.SchemaIdentity);
+			ASSERT_EQ((*Changed.GetParameterLayout())->Identity, Content.SchemaIdentity);
 			EXPECT_FALSE(Changed.ResolveParameters(Content));
 		}
 		Members[1].Name = "Other";
 		EXPECT_FALSE(Register().ResolveParameters(Content));
 		Members[1].Name = "Pass";
 		Child.Size = 8;
-		EXPECT_FALSE(Register().GetParameterSchema());
+		EXPECT_FALSE(Register().GetParameterLayout());
 		Child.Size = 16;
 		Child.Name = "Sampler";
-		EXPECT_FALSE(Register().GetParameterSchema());
+		EXPECT_FALSE(Register().GetParameterLayout());
 	}
 
-	TEST(ShaderParameterSchema, NestedFieldsAreQualifiedAndCyclesAreRejected)
+	TEST(ShaderParameterRegistration, CompileOptionsRejectInvalidLayoutsAndOwnStaticMembership)
+	{
+		FShaderParameterMemberMetadata Field{.Name = "View", .Size = sizeof(FRHIUniformBufferRange),
+			.Scope = EShaderParameterBindingScope::Pass};
+		const FShaderParametersMetadata Metadata{.StructSize = sizeof(FRHIUniformBufferRange),
+			.Members = std::span(&Field, 1)};
+		const auto Register = [&] {
+			return FShaderType("StaticView", "/Unit/Static", EShaderFrequency::Fragment,
+				"Main", {}, nullptr, nullptr, nullptr, &Metadata, EShaderTypeCategory::Ordinary,
+				[](FShaderParameterField& Member) {
+					Member.StaticUniform.Slot = ERHIUniformBufferStaticSlot::Scene;
+					return true;
+				});
+		};
+		FShaderCompileOptions Options(VulkanShaderTarget);
+		{
+			const auto Type = Register();
+			const std::array Types{&Type};
+			ASSERT_TRUE(BuildShaderMapCompileOptions(Types, Options));
+			EXPECT_EQ(Options.StaticUniforms.at("View").Slot, ERHIUniformBufferStaticSlot::Scene);
+			ASSERT_EQ(Options.ParameterSignatures.size(), 1u);
+			EXPECT_FALSE(Options.ParameterSignatures.begin()->second.IsZero());
+		}
+		Field.ArraySize = 0;
+		const auto Invalid = Register();
+		const std::array Types{&Invalid};
+		EXPECT_FALSE(BuildShaderMapCompileOptions(Types, Options));
+		Invalid.ApplyParameterCompilationEnvironment(Options);
+		EXPECT_TRUE(Options.ParameterSignatures.begin()->second.IsZero());
+	}
+
+	TEST(ShaderParameterRegistration, SharedNamesRequireConsistentStaticMembership)
+	{
+		const FShaderParameterMemberMetadata Field{.Name = "View", .Size = sizeof(FRHIUniformBufferRange)};
+		const FShaderParametersMetadata Metadata{.StructSize = sizeof(FRHIUniformBufferRange),
+			.Members = std::span(&Field, 1)};
+		const auto Scene = [](FShaderParameterField& Member) {
+			Member.StaticUniform.Slot = ERHIUniformBufferStaticSlot::Scene;
+			return true;
+		};
+		const FShaderType Vertex("StaticVertex", "/Unit/Shared", EShaderFrequency::Vertex,
+			"VS", {}, nullptr, nullptr, nullptr, &Metadata, EShaderTypeCategory::Ordinary, Scene);
+		const auto Fragment = [&](FResolveShaderStaticUniform Resolve) {
+			return FShaderType("SharedFragment", "/Unit/Shared", EShaderFrequency::Fragment,
+				"PS", {}, nullptr, nullptr, nullptr, &Metadata, EShaderTypeCategory::Ordinary, Resolve);
+		};
+		FShaderCompileOptions Options(VulkanShaderTarget);
+		Options.StaticUniforms["Stale"] = {ERHIUniformBufferStaticSlot::View};
+		{
+			const auto Pixel = Fragment(Scene);
+			ASSERT_TRUE(BuildShaderMapCompileOptions(std::array{&Vertex, &Pixel}, Options));
+			ASSERT_EQ(Options.StaticUniforms.size(), 1u);
+			EXPECT_EQ(Options.StaticUniforms.at("View").Slot, ERHIUniformBufferStaticSlot::Scene);
+		}
+		{
+			const auto Pixel = Fragment(nullptr);
+			EXPECT_FALSE(BuildShaderMapCompileOptions(std::array{&Vertex, &Pixel}, Options));
+			FShaderCompileOptions Reversed(VulkanShaderTarget);
+			EXPECT_FALSE(BuildShaderMapCompileOptions(std::array{&Pixel, &Vertex}, Reversed));
+		}
+		const auto Pixel = Fragment([](FShaderParameterField& Member) {
+			Member.StaticUniform.Slot = ERHIUniformBufferStaticSlot::View;
+			return true;
+		});
+		EXPECT_FALSE(BuildShaderMapCompileOptions(std::array{&Vertex, &Pixel}, Options));
+	}
+
+	TEST(ShaderParameterRegistration, ResourceArraysOwnTheirEntireHostRange)
+	{
+		using T = EShaderParameterType;
+		std::array Members{
+			FShaderParameterMemberMetadata{.Name = "Images", .Size = 16, .ArraySize = 2, .Type = T::Texture},
+			FShaderParameterMemberMetadata{.Name = "Sampler", .Offset = 8, .Size = 8, .Type = T::Sampler}};
+		const FShaderParametersMetadata Metadata{.StructSize = 24, .Members = Members};
+		const auto Register = [&] {
+			return FShaderType("ArrayStorage", "/Unit/Storage", EShaderFrequency::Fragment,
+				"PS", {}, nullptr, nullptr, nullptr, &Metadata);
+		};
+		EXPECT_FALSE(Register().GetParameterLayout());
+		Members[0].Type = T::GraphTexture;
+		EXPECT_FALSE(Register().GetParameterLayout());
+		Members[1].Offset = 16;
+		EXPECT_TRUE(Register().GetParameterLayout());
+		std::swap(Members[0], Members[1]);
+		EXPECT_FALSE(Register().GetParameterLayout());
+		Members[1].Type = T::Texture;
+		const auto Shader = Register();
+		const auto Layout = Shader.GetParameterLayout();
+		ASSERT_TRUE(Layout && *Layout);
+		ASSERT_EQ((*Layout)->Traversal.size(), 2u);
+		EXPECT_EQ((*Layout)->Traversal.front().Offset, 0u);
+		EXPECT_EQ((*Layout)->Traversal.back().Offset, 16u);
+	}
+
+	TEST(ShaderParameterRegistration, NestedFieldsAreQualifiedAndCyclesAreRejected)
 	{
 		FShaderParameterMemberMetadata Child{.Name = "Texture", .Offset = 0, .Size = 8,
 			.Type = EShaderParameterType::Texture};
@@ -208,23 +304,23 @@ namespace Durin
 		FShaderParameterMemberMetadata Parent{.Name = "Pass", .Offset = 8, .Size = 8,
 			.Kind = EShaderParameterMemberKind::Struct, .StructMetadata = &Nested};
 		FShaderParametersMetadata Root{.StructSize = 16, .StructAlignment = 8, .Members = std::span(&Parent, 1)};
-		auto Schema = BuildShaderParameterSchema(Root);
-		ASSERT_TRUE(Schema) << Schema.error();
-		ASSERT_EQ(Schema->Fields.size(), 1u);
-		EXPECT_EQ(Schema->Fields[0].QualifiedName, "Pass.Texture");
-		EXPECT_EQ(Schema->Fields[0].ShaderName, "Pass_Texture");
-		{
-			FShaderType Type("NestedRegistrationOffsets", "/Unit/Nested", EShaderFrequency::Fragment,
+		const auto Register = [&] {
+			return FShaderType("NestedRegistrationOffsets", "/Unit/Nested", EShaderFrequency::Fragment,
 				"Main", {}, nullptr, nullptr, nullptr, &Root);
-			const auto Registered = Type.GetParameterSchema();
-			ASSERT_TRUE(Registered && *Registered);
-			EXPECT_EQ((*Registered)->Identity, Schema->Identity);
+		};
+		{
+			const auto Type = Register();
+			const auto Layout = Type.GetParameterLayout();
+			ASSERT_TRUE(Layout && *Layout);
+			ASSERT_EQ((*Layout)->Fields.size(), 1u);
+			EXPECT_EQ((*Layout)->Fields[0].QualifiedName, "Pass.Texture");
+			EXPECT_EQ((*Layout)->Fields[0].ShaderName, "Pass_Texture");
 		}
 		Nested.IncludedParameters = &Root;
-		EXPECT_FALSE(BuildShaderParameterSchema(Root));
+		EXPECT_FALSE(Register().GetParameterLayout());
 		Nested.IncludedParameters = nullptr;
 		Parent.Offset = 9;
-		EXPECT_FALSE(BuildShaderParameterSchema(Root));
+		EXPECT_FALSE(Register().GetParameterLayout());
 	}
 
 		namespace
@@ -1647,7 +1743,9 @@ namespace Durin
 	TEST_F(FShaderFoundationTests, DuplicateIncludedBindingsReportBothMemberPaths)
 	{
 		const auto* Metadata = GetShaderParametersMetadataOrNull<FConflictingIncludes>();
-		const auto Schema = BuildShaderParameterSchema(*Metadata);
+		FShaderType Type("ConflictingIncludes", "/Unit/Includes", EShaderFrequency::Fragment,
+			"Main", {}, nullptr, nullptr, nullptr, Metadata);
+		const auto Schema = Type.GetParameterLayout();
 		ASSERT_FALSE(Schema);
 		EXPECT_NE(Schema.error().find("First.FontTexture"), std::string::npos);
 		EXPECT_NE(Schema.error().find("Second.FontTexture"), std::string::npos);
@@ -1668,7 +1766,7 @@ namespace Durin
 		EXPECT_STREQ(IncludeWithOwnType.GetParameterMetadata()[0].Name, "Common");
 		EXPECT_STREQ(IncludeWithOwnType.GetParameterMetadata()[1].Name, "Sampling");
 		EXPECT_EQ(IncludeWithOwnType.GetParametersMetadata()->IncludedParameters, nullptr);
-		EXPECT_TRUE(BuildShaderParameterSchema(*IncludeWithOwnType.GetParametersMetadata()));
+		EXPECT_TRUE(IncludeWithOwnType.GetParameterLayout());
 
 		FShaderReflectionData Reflection;
 		Reflection.ResourceBindings.push_back({

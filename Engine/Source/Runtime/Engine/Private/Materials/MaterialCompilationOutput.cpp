@@ -407,7 +407,7 @@ namespace Durin
 		std::string Diagnostic;
 		const auto& Selected = *Output.Selection;
 		const auto Validation = CheckMaterialCompilationOutput(Output, Output.UniformProgram->Layout, Output.ParameterSchemas, Output.Target, Stages, Selected.GetVariants(),
-			[&](FMaterialShaderEntryRequest& Entry, const FShaderCode& Shader, const FShaderParameterSchema& Schema) {
+			[&](FMaterialShaderEntryRequest& Entry, const FShaderCode& Shader, const FMaterialParameterSchema& Schema) {
 				auto Bindings = ValidateMaterialShaderBindings(Shader->Reflection, Schema, Entry.Shader.Frequency);
 				if (!Bindings) {
 					Diagnostic = std::format("{}: {}", Entry.Shader.ShaderType, Bindings.error());
@@ -431,7 +431,7 @@ namespace Durin
 			return {.Error = EMaterialLayoutError::InvalidIdentity};
 		FMaterialParameterSchemas Schemas;
 		return CheckMaterialCompilationOutput(Map.GetCompilationOutput(), Map.GetUniformExpressionSet().Layout, Schemas, Map.Target, Map.CompiledShaders, Map.RequiredEntries,
-			[&](const FMaterialShaderEntryRequest& Entry, const FShaderCode& Shader, const FShaderParameterSchema& Schema) {
+			[&](const FMaterialShaderEntryRequest& Entry, const FShaderCode& Shader, const FMaterialParameterSchema& Schema) {
 				const auto Bindings = ValidateMaterialShaderBindings(Shader->Reflection, Schema, Entry.Shader.Frequency);
 				return Bindings && *Bindings == Entry.Bindings
 					&& Entry.ParameterMapIdentity == GetMaterialParameterMapIdentity(Entry, Shader);

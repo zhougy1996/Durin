@@ -92,16 +92,43 @@ namespace Durin
 
 	}
 
-	TEST(FShaderRuntimeInventoryTests, RequestIdentityIncludesSemanticParameterSchema)
+	TEST(FShaderRuntimeInventoryTests, RegisteredSignaturesRejectStaleRequestsAndIgnoreHostRelocation)
 	{
-		FXxHash128 Identity;
-		const auto Result = BuildShaderRuntimeRequestIdentity(MakeRequest(), Identity);
-		ASSERT_TRUE(Result) << std::string(Result.error());
-		auto Changed = MakeRequest();
-        Changed.Members.front().ParameterSchemaIdentity = {.HashLow = 1};
-        FXxHash128 ChangedIdentity;
-        ASSERT_TRUE(BuildShaderRuntimeRequestIdentity(Changed, ChangedIdentity));
-        EXPECT_NE(Identity, ChangedIdentity);
+		ResetShaderRuntimeInventoryForTesting();
+		FShaderParameterMemberMetadata Member{.Name = "Input", .Size = sizeof(void*),
+			.Type = EShaderParameterType::Texture, .ShaderType = "Texture2D"};
+		const FShaderParametersMetadata Metadata{.StructSize = 32, .Members = std::span(&Member, 1)};
+		FShaderRuntimeRequest Original;
+		FXxHash128 OriginalKey;
+		const auto Register = [&](bool First, bool Compatible) {
+			FShaderType Type("RegisteredFragment", "/Unit/Test", EShaderFrequency::Fragment,
+				"FragmentMain", {}, nullptr, nullptr, nullptr, &Metadata);
+			FShaderRequestRegistration Registration;
+			const std::array Types{&Type};
+			ASSERT_TRUE(RegisterShaderRuntimeRequest(MakeRequest(), EShaderRequestEligibility::GameAndEditor,
+				Registration, Types));
+			const auto Requests = GetRegisteredShaderRuntimeRequests(EShaderTargetProfile::Game,
+				EShaderRuntimeRequestCategory::GlobalSet);
+			ASSERT_EQ(Requests.size(), 1u);
+			const auto& Request = Requests.front();
+			FXxHash128 Key;
+			ASSERT_TRUE(BuildShaderRuntimeRequestIdentity(Request, Key));
+			if (First)
+			{
+				Original = Request;
+				OriginalKey = Key;
+			}
+			EXPECT_EQ(Key == OriginalKey, Compatible);
+			std::vector<const FShaderType*> Found;
+			EXPECT_EQ(GetShaderRuntimeRequestBuildTypes(Original, Found).has_value(), Compatible);
+			EXPECT_EQ(Found.size(), Compatible ? 1u : 0u);
+			ASSERT_TRUE(Registration.Reset());
+		};
+		Register(true, true);
+		Member.Offset = 16;
+		Register(false, true);
+		Member.ShaderType = "TextureCube";
+		Register(false, false);
 	}
 
 	TEST(FShaderRuntimeInventoryTests,

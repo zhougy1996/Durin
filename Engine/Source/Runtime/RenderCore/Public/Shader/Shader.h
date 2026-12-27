@@ -5,6 +5,7 @@
 
 #include "Shader/ShaderDiagnostics.h"
 #include "Shader/ShaderParameterMap.h"
+#include "Shader/ShaderParameterSchema.h"
 #include "Hash/XxHash.h"
 
 #include "RenderCoreAPI.h"
@@ -18,7 +19,6 @@ namespace Durin
 {
 	class FRHIComputeCommandList;
 	class FShaderType;
-	struct FShaderParameterSchema;
 	class FShader;
 	class FShaderMapBase;
 	class FVertexFactoryType;
@@ -73,7 +73,8 @@ namespace Durin
 			FShouldCompilePermutationFunction InShouldCompilePermutation = nullptr,
 			FModifyCompilationEnvironmentFunction InModifyCompilationEnvironment = nullptr,
 			const FShaderParametersMetadata* InParametersMetadata = nullptr,
-			EShaderTypeCategory InCategory = EShaderTypeCategory::Ordinary
+			EShaderTypeCategory InCategory = EShaderTypeCategory::Ordinary,
+			FResolveShaderStaticUniform ResolveStaticUniform = nullptr
 		);
 
 		RENDERCORE_API ~FShaderType();
@@ -88,7 +89,7 @@ namespace Durin
 		auto GetFrequency() const -> EShaderFrequency { return Frequency; }
 		auto GetEntryPoint() const -> std::string_view { return EntryPoint; }
 		auto GetDebugName() const -> std::string_view { return DebugName; }
-		RENDERCORE_API auto GetParameterSchema() const -> std::expected<const FShaderParameterSchema*, std::string>;
+		RENDERCORE_API auto GetParameterLayout() const -> std::expected<const FRegisteredShaderParameters*, std::string>;
 		RENDERCORE_API auto BindParameters(const FShaderCompilerOutput& Output) const
 			-> std::expected<FShaderBindingContent, std::string>;
 		RENDERCORE_API auto ResolveParameters(const FShaderBindingContent& Content) const
@@ -117,9 +118,8 @@ namespace Durin
 			const FVertexFactoryType* FactoryType, const FShaderCompilerOutput* Output) const
 			-> std::expected<std::unique_ptr<FShader>, std::string>;
 		const FVertexFactoryType* BoundFactory = nullptr;
-		std::unique_ptr<const FShaderParameterSchema> ParameterSchema;
-		std::string ParameterSchemaError;
-		std::vector<FShaderParameterHostBinding> ParameterHostBindings;
+		std::unique_ptr<const FRegisteredShaderParameters> ParameterLayout;
+		std::string ParameterLayoutError;
 		std::string Name;
 		FName TypeName;
 		std::string VirtualShaderPath;

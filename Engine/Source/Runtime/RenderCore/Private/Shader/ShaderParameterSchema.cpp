@@ -4,74 +4,78 @@
 
 namespace Durin
 {
+	auto ComputeShaderParameterSignature(std::span<const FShaderParameterField> Fields)
+		-> std::expected<FXxHash128, std::string>
+	{
+		if (Fields.size() > 4096)
+			return std::unexpected("Unsupported or oversized shader parameter schema");
+		std::map<std::string_view, std::string_view> ShaderPaths;
+		std::string_view Previous;
+		FXxHash128Builder Hash;
+		Hash.UpdateValue(uint32{2});
+		Hash.UpdateValue(static_cast<uint32>(Fields.size()));
+		for (const auto& Field : Fields)
+		{
+			const auto [Existing, Inserted] = ShaderPaths.emplace(Field.ShaderName, Field.QualifiedName);
+			if (!Inserted)
+				return std::unexpected(std::format("Shader binding '{}' declared by both '{}' and '{}'",
+					Field.ShaderName, Existing->second, Field.QualifiedName));
+			if (Field.QualifiedName.empty() || Field.QualifiedName <= Previous
+				|| Field.QualifiedName.size() > 1024 || Field.QualifiedName.front() == '.'
+				|| Field.QualifiedName.back() == '.' || Field.QualifiedName.find("..") != std::string::npos
+				|| Field.ShaderName.empty() || !Field.ArraySize
+				|| !IsValidBindingType(Field.Type)
+				|| Field.Scope > EShaderParameterBindingScope::Pass
+				|| Field.ResourceShape > EShaderResourceShape::Last || Field.ConstantMembers.size() > 2048
+				|| Field.ConstantBufferSize > 16 * 1024 * 1024
+				|| (Field.Kind != EShaderParameterMemberKind::Resource && Field.Kind != EShaderParameterMemberKind::Value))
+				return std::unexpected("Invalid or ambiguous shader parameter field");
+			const auto [Slot, Index] = Field.StaticUniform;
+			if (Slot > ERHIUniformBufferStaticSlot::Count
+				|| (Slot == ERHIUniformBufferStaticSlot::Count ? Index != INDEX_NONE_U32
+					: Field.ArraySize != 1
+						|| (Field.Type == ERHIBindingType::UniformBuffer ? Index != INDEX_NONE_U32 : Index >= 65536)))
+				return std::unexpected("Invalid static uniform member " + Field.QualifiedName);
+			std::set<std::string_view> ConstantNames;
+			uint32 PreviousEnd = 0;
+			for (const auto& Member : Field.ConstantMembers) {
+				if (Member.Name.empty() || Member.Name.size() > 256 || !ConstantNames.insert(Member.Name).second
+					|| !Member.Size || Member.Offset < PreviousEnd || Member.Offset > Field.ConstantBufferSize
+					|| Member.Size > Field.ConstantBufferSize - Member.Offset)
+					return std::unexpected("Invalid shader constant member layout");
+				PreviousEnd = Member.Offset + Member.Size;
+			}
+			Previous = Field.QualifiedName;
+			for (const auto* Name : {&Field.QualifiedName, &Field.ShaderName})
+			{
+				Hash.UpdateValue(static_cast<uint32>(Name->size()));
+				Hash.Update(*Name);
+			}
+			Hash.UpdateValue(static_cast<uint8>(Field.Kind));
+			Hash.UpdateValue(static_cast<uint8>(Field.Type));
+			Hash.UpdateValue(Field.ArraySize);
+			Hash.UpdateValue(Field.ValueSize);
+			Hash.UpdateValue(static_cast<uint8>(Field.bOptional));
+			Hash.UpdateValue(static_cast<uint8>(Field.Scope));
+			Hash.UpdateValue(Field.ProviderIndex);
+			Hash.UpdateValue(static_cast<uint8>(Field.StaticUniform.Slot));
+			Hash.UpdateValue(Field.StaticUniform.ResourceIndex);
+			Hash.UpdateValue(static_cast<uint8>(Field.ResourceShape)); Hash.UpdateValue(Field.ConstantBufferSize);
+			Hash.UpdateValue(static_cast<uint32>(Field.ConstantMembers.size()));
+			for (const auto& M : Field.ConstantMembers) {
+				Hash.UpdateValue(static_cast<uint32>(M.Name.size())); Hash.Update(M.Name);
+				Hash.UpdateValue(M.Offset); Hash.UpdateValue(M.Size);
+			}
+			for (const auto* Text : {&Field.ShaderType, &Field.OwnerName})
+			{
+				Hash.UpdateValue(static_cast<uint32>(Text->size())); Hash.Update(*Text);
+			}
+		}
+		return Hash.Finalize();
+	}
+
 	namespace
 	{
-		auto Canonicalize(FShaderParameterSchema Schema)
-			-> std::expected<FShaderParameterSchema, std::string>
-		{
-			if (Schema.Version != 2 || Schema.Fields.size() > 4096)
-				return std::unexpected("Unsupported or oversized shader parameter schema");
-			std::ranges::sort(Schema.Fields, {}, &FShaderParameterField::QualifiedName);
-			std::map<std::string, std::string> ShaderPaths;
-			std::string Previous;
-			FXxHash128Builder Hash;
-			Hash.UpdateValue(Schema.Version);
-			Hash.UpdateValue(static_cast<uint32>(Schema.Fields.size()));
-			for (const auto& Field : Schema.Fields)
-			{
-				const auto [Existing, Inserted] = ShaderPaths.emplace(Field.ShaderName, Field.QualifiedName);
-				if (!Inserted)
-					return std::unexpected(std::format("Shader binding '{}' declared by both '{}' and '{}'",
-						Field.ShaderName, Existing->second, Field.QualifiedName));
-				if (Field.QualifiedName.empty() || Field.QualifiedName == Previous
-					|| Field.QualifiedName.size() > 1024 || Field.QualifiedName.front() == '.'
-					|| Field.QualifiedName.back() == '.' || Field.QualifiedName.find("..") != std::string::npos
-					|| Field.ShaderName.empty() || !Field.ArraySize
-					|| !IsValidBindingType(Field.Type)
-					|| Field.Scope > EShaderParameterBindingScope::Pass
-					|| Field.ResourceShape > EShaderResourceShape::Last || Field.ConstantMembers.size() > 2048
-					|| Field.ConstantBufferSize > 16 * 1024 * 1024
-					|| (Field.Kind != EShaderParameterMemberKind::Resource && Field.Kind != EShaderParameterMemberKind::Value))
-					return std::unexpected("Invalid or ambiguous shader parameter field");
-				std::set<std::string> ConstantNames;
-				uint32 PreviousEnd = 0;
-				for (const auto& Member : Field.ConstantMembers) {
-					if (Member.Name.empty() || Member.Name.size() > 256 || !ConstantNames.insert(Member.Name).second
-						|| !Member.Size || Member.Offset < PreviousEnd || Member.Offset > Field.ConstantBufferSize
-						|| Member.Size > Field.ConstantBufferSize - Member.Offset)
-						return std::unexpected("Invalid shader constant member layout");
-					PreviousEnd = Member.Offset + Member.Size;
-				}
-				Previous = Field.QualifiedName;
-				for (const auto* Name : {&Field.QualifiedName, &Field.ShaderName})
-				{
-					Hash.UpdateValue(static_cast<uint32>(Name->size()));
-					Hash.Update(*Name);
-				}
-				Hash.UpdateValue(static_cast<uint8>(Field.Kind));
-				Hash.UpdateValue(static_cast<uint8>(Field.Type));
-				Hash.UpdateValue(Field.ArraySize);
-				Hash.UpdateValue(Field.ValueSize);
-				Hash.UpdateValue(static_cast<uint8>(Field.bOptional));
-				Hash.UpdateValue(static_cast<uint8>(Field.Scope));
-				Hash.UpdateValue(Field.ProviderIndex);
-				Hash.UpdateValue(static_cast<uint8>(Field.StaticUniform.Slot));
-				Hash.UpdateValue(Field.StaticUniform.ResourceIndex);
-				Hash.UpdateValue(static_cast<uint8>(Field.ResourceShape)); Hash.UpdateValue(Field.ConstantBufferSize);
-				Hash.UpdateValue(static_cast<uint32>(Field.ConstantMembers.size()));
-				for (const auto& M : Field.ConstantMembers) {
-					Hash.UpdateValue(static_cast<uint32>(M.Name.size())); Hash.Update(M.Name);
-					Hash.UpdateValue(M.Offset); Hash.UpdateValue(M.Size);
-				}
-				for (const auto* Text : {&Field.ShaderType, &Field.OwnerName})
-				{
-					Hash.UpdateValue(static_cast<uint32>(Text->size())); Hash.Update(*Text);
-				}
-			}
-			Schema.Identity = Hash.Finalize();
-			return Schema;
-		}
-
 		auto InferShaderParameterResourceShape(std::string_view Type, ERHIBindingType Kind) -> EShaderResourceShape
 		{
 			using S = EShaderResourceShape;
@@ -92,9 +96,13 @@ namespace Durin
 			return S::Unknown;
 		}
 
+		auto ResourceStride(EShaderParameterType Type) -> size_t
+		{
+			return Type == EShaderParameterType::UniformBuffer ? sizeof(FRHIUniformBufferRange) : sizeof(void*);
+		}
+
 		auto Collect(const FShaderParametersMetadata& Metadata, std::string_view Prefix, std::string_view ShaderPrefix,
-			std::vector<const FShaderParametersMetadata*>& Stack, FShaderParameterSchema& Schema,
-			uint32 Offset = 0, std::vector<FShaderParameterHostBinding>* HostBindings = nullptr)
+			std::vector<const FShaderParametersMetadata*>& Stack, FRegisteredShaderParameters& Layout, uint32 Offset)
 			-> std::expected<void, std::string>
 		{
 			if (std::ranges::contains(Stack, &Metadata) || Stack.size() >= 64)
@@ -104,12 +112,12 @@ namespace Durin
 			{
 				if (Metadata.IncludedParameters->StructSize > Metadata.StructSize)
 					return std::unexpected("Included shader parameters exceed structure storage");
-				auto Result = Collect(*Metadata.IncludedParameters, Prefix, ShaderPrefix, Stack, Schema, Offset, HostBindings);
+				auto Result = Collect(*Metadata.IncludedParameters, Prefix, ShaderPrefix, Stack, Layout, Offset);
 				if (!Result) return Result;
 			}
 			for (const auto& Member : Metadata.Members)
 			{
-				if (!Member.Name || !*Member.Name || std::string_view(Member.Name).find('.') != std::string_view::npos
+				if (Layout.Fields.size() >= 4096 || !Member.Name || !*Member.Name || std::string_view(Member.Name).find('.') != std::string_view::npos
 					|| !Member.ArraySize || Member.Offset > Metadata.StructSize
 					|| Member.Size > Metadata.StructSize - Member.Offset)
 					return std::unexpected("Invalid shader parameter member layout or name");
@@ -120,7 +128,7 @@ namespace Durin
 					if (!Member.StructMetadata || Member.ArraySize != 1 || Member.StructMetadata->StructSize > Member.Size)
 						return std::unexpected("Invalid nested shader parameter metadata");
 					const auto ChildPrefix = Member.Kind == EShaderParameterMemberKind::StructInclude ? std::string(ShaderPrefix) : ShaderName + "_";
-					auto Result = Collect(*Member.StructMetadata, Path, ChildPrefix, Stack, Schema, Offset + Member.Offset, HostBindings);
+					auto Result = Collect(*Member.StructMetadata, Path, ChildPrefix, Stack, Layout, Offset + Member.Offset);
 					if (!Result) return Result;
 				}
 				else
@@ -128,24 +136,22 @@ namespace Durin
 					if (Member.StructMetadata || (Member.Kind != EShaderParameterMemberKind::Resource
 						&& Member.Kind != EShaderParameterMemberKind::Value))
 						return std::unexpected("Invalid shader parameter member kind");
-					Schema.Fields.push_back({Path, ShaderName, Member.Kind,
+					Layout.Fields.push_back({Path, ShaderName, Member.Kind,
 						GetBindingType(Member.Type),
 						Member.ArraySize, Member.Kind == EShaderParameterMemberKind::Value ? Member.Size : 0, Member.bOptional || IsGraphParameter(Member.Type),
 						Member.ShaderType ? Member.ShaderType : "", Member.OwnerName ? Member.OwnerName : "", Member.Scope});
-					if (HostBindings && Member.Kind == EShaderParameterMemberKind::Resource)
+					if (Member.Kind == EShaderParameterMemberKind::Resource)
 					{
-						const size_t Stride = Member.Type == EShaderParameterType::UniformBuffer
-							? sizeof(FRHIUniformBufferRange) : sizeof(void*);
 						if (Member.Type > EShaderParameterType::GraphTexelBufferUAV
-							|| Member.ArraySize > Member.Size / Stride || (Offset + Member.Offset) % alignof(void*)
+							|| Member.ArraySize > Member.Size / ResourceStride(Member.Type) || (Offset + Member.Offset) % alignof(void*)
 							|| (Member.Type == EShaderParameterType::GraphUniformBuffer && Member.ArraySize != 1))
 							return std::unexpected("Invalid shader parameter storage for " + Path);
-						HostBindings->push_back({ShaderName, Offset + Member.Offset, Member.Type});
+						Layout.Traversal.push_back({Offset + Member.Offset, Member.Type, uint32(Layout.Fields.size() - 1)});
 					}
-					Schema.Fields.back().ResourceShape = InferShaderParameterResourceShape(
-						Schema.Fields.back().ShaderType, GetBindingType(Member.Type));
-					Schema.Fields.back().ConstantBufferSize = Member.ConstantBufferSize;
-					Schema.Fields.back().ConstantMembers.assign(Member.ConstantMembers.begin(), Member.ConstantMembers.end());
+					Layout.Fields.back().ResourceShape = InferShaderParameterResourceShape(
+						Layout.Fields.back().ShaderType, GetBindingType(Member.Type));
+					Layout.Fields.back().ConstantBufferSize = Member.ConstantBufferSize;
+					Layout.Fields.back().ConstantMembers.assign(Member.ConstantMembers.begin(), Member.ConstantMembers.end());
 				}
 			}
 			Stack.pop_back();
@@ -153,42 +159,46 @@ namespace Durin
 		}
 	}
 
-	auto BuildShaderParameterSchema(const FShaderParametersMetadata& Metadata)
-		-> std::expected<FShaderParameterSchema, std::string>
+	auto Private::RegisterShaderParameters(const FShaderParametersMetadata& Metadata,
+		FResolveShaderStaticUniform ResolveStaticUniform) -> std::expected<FRegisteredShaderParameters, std::string>
 	{
-		FShaderParameterSchema Schema;
+		FRegisteredShaderParameters Layout;
 		std::vector<const FShaderParametersMetadata*> Stack;
-		auto Result = Collect(Metadata, {}, {}, Stack, Schema);
-		if (!Result) return std::unexpected(Result.error());
-		return Canonicalize(std::move(Schema));
-	}
+		if (auto Result = Collect(Metadata, {}, {}, Stack, Layout, 0); !Result)
+			return std::unexpected(Result.error());
 
-	auto Private::BuildRegisteredShaderParameterSchema(const FShaderParametersMetadata& Metadata,
-		std::vector<FShaderParameterHostBinding>& HostBindings) -> std::expected<FShaderParameterSchema, std::string>
-	{
-		FShaderParameterSchema Schema;
-		std::vector<const FShaderParametersMetadata*> Stack;
-		auto Result = Collect(Metadata, {}, {}, Stack, Schema, 0, &HostBindings);
-		if (!Result) return std::unexpected(Result.error());
-		if (std::ranges::any_of(HostBindings, [](const auto& Field) { return IsGraphParameter(Field.Type); }))
+		const bool HasGraphResources = std::ranges::any_of(Layout.Traversal,
+			[](const auto& Member) { return IsGraphParameter(Member.Type); });
+		if (!HasGraphResources)
+			std::ranges::sort(Layout.Traversal, {}, &FRegisteredShaderParameters::FHostMember::Offset);
+
+		size_t PreviousEnd = 0;
+		for (const auto& Member : Layout.Traversal)
 		{
-			for (size_t Index = 1; Index < HostBindings.size(); ++Index)
-				if (HostBindings[Index - 1].Offset >= HostBindings[Index].Offset)
-					return std::unexpected(std::format("RDG shader member '{}' is out of order", HostBindings[Index].Name));
+			const auto& Field = Layout.Fields[Member.MemberIndex];
+			if (Member.Offset < PreviousEnd)
+				return std::unexpected("Overlapping or out-of-order shader resource " + Field.QualifiedName);
+			PreviousEnd = Member.Offset + Field.ArraySize * ResourceStride(Member.Type);
 		}
-		auto Canonical = Canonicalize(std::move(Schema));
-		if (!Canonical) return Canonical;
-		std::map<std::string_view, uint32> Indices;
-		for (uint32 Index = 0; Index < Canonical->Fields.size(); ++Index)
-			Indices.emplace(Canonical->Fields[Index].ShaderName, Index);
-		for (auto& Host : HostBindings)
-			Host.MemberIndex = Indices.at(Host.Name);
-		return Canonical;
-	}
 
-	auto CanonicalizeShaderParameterSchema(FShaderParameterSchema Schema)
-		-> std::expected<FShaderParameterSchema, std::string>
-	{
-		return Canonicalize(std::move(Schema));
+		// Translate declaration indices once, without retaining a second set of names.
+		std::vector<uint32> Order;
+		for (uint32 Index = 0; Index < Layout.Fields.size(); ++Index) Order.push_back(Index);
+		std::ranges::sort(Order, {}, [&](uint32 Index) -> std::string_view { return Layout.Fields[Index].QualifiedName; });
+		auto Declarations = std::move(Layout.Fields);
+		Layout.Fields.reserve(Order.size());
+		std::vector<uint32> Ranks(Order.size());
+		for (uint32 Index : Order)
+		{
+			Ranks[Index] = uint32(Layout.Fields.size());
+			auto& Field = Layout.Fields.emplace_back(std::move(Declarations[Index]));
+			if (ResolveStaticUniform && !ResolveStaticUniform(Field))
+				return std::unexpected("Invalid static uniform member " + Field.QualifiedName);
+		}
+		for (auto& Member : Layout.Traversal) Member.MemberIndex = Ranks[Member.MemberIndex];
+		auto Signature = ComputeShaderParameterSignature(Layout.Fields);
+		if (!Signature) return std::unexpected(Signature.error());
+		Layout.Identity = *Signature;
+		return Layout;
 	}
 }

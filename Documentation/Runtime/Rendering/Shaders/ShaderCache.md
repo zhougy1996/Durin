@@ -150,19 +150,20 @@ ShaderBuild's `IShaderBuildModule::GetBuildVersion()` returns a nonzero opaque
 It combines private compile/reflection revisions with the Slang build tag and,
 on macOS, the SPIRV-Cross dependency and private Metal translation revision.
 Compiler environment text identifies the toolchain; algorithm revisions remain
-private to ShaderBuild. Variant (version 10), dependency (version 4), request and
+private to ShaderBuild. Variant (version 11), dependency (version 4), request and
 memory-cache identities include the composed build identity.
 
 The session carries a named 64-bit `BuilderVersion` constant and verifies it
 against the compiler service before decoding recipe options. Adapter function
-version 9, constants schema 8 and `Shader.Output` schema 16 have independent
+version 9, constants schema 9 and `Shader.Output` schema 16 have independent
 ownership. `GetCompileAdapterVersion()` exposes those contracts to authored
 Material fingerprints separately from the build identity. One descriptor supplies
 registration and test action construction.
 The `Options` byte constant has a 1 MiB bound. It stores the version,
 root virtual path, compiler environment, target
 identity, generated-source flag, ordered entry-point/frequency
-pairs, up to 256 static uniform assignments in shader-name order, normalized
+pairs with a 128-bit parameter signature per entry (zero on disk denotes
+absence), up to 256 static uniform assignments in shader-name order, normalized
 macro name/value-presence/value triples, and ordered virtual search roots. Counts and integers are fixed-width little endian; strings are
 length-prefixed. Force policy remains outside production identity.
 
@@ -458,15 +459,16 @@ and cooked payloads. Readers validate that product against its request and
 semantic schema; they must not reconstruct descriptor positions from names or
 a historical slot catalog. Runtime shader-map initialization joins the preserved
 allocations to typed host storage. See the
-[parameter contract](ShaderParameters.md#detached-semantic-schemas-and-allocation-candidates).
+[parameter contract](ShaderParameters.md#registered-parameter-layouts).
 
 ## Compatibility
 
 Runtime request identity has its own hash version, independent of the DSLB file
 schema. Changing the container layout does not change request membership keys.
 Request identity version 6 includes each registered member's semantic parameter
-schema identity. Registered compile requests also include the schema identity in
-their macro keys. DSLB v18 embeds DSHD v15 metadata. Rebuild earlier libraries even
+schema identity. Registered compile requests key the signature by entry point
+and frequency. Explicit zero signatures and signatures without a matching
+entry fail before cache lookup. DSLB v18 embeds DSHD v15 metadata. Rebuild earlier libraries even
 when shader types and entry names are unchanged. The compile algorithm revision is 8.
 
 DSHD and DSLB omit the producer version word. DSLB uses a 108-byte

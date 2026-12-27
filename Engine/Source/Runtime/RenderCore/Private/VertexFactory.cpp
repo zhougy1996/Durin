@@ -20,20 +20,20 @@ namespace Durin
 
 	FVertexFactoryShaderDescription::FParameterLayout::FParameterLayout(
 		const FShaderParametersMetadata& Metadata, FBindElement InBind)
-		: Bind(InBind), Schema(Private::BuildRegisteredShaderParameterSchema(Metadata, Fields))
+		: Bind(InBind), Parameters(Private::RegisterShaderParameters(Metadata))
 	{
-		if (!Schema) return;
-		for (const auto& Field : Schema->Fields)
+		if (!Parameters) return;
+		for (const auto& Field : Parameters->Fields)
 		{
 			if (Field.OwnerName != "VertexFactory" || Field.Scope != EShaderParameterBindingScope::Draw
 				|| Field.Kind != EShaderParameterMemberKind::Resource)
 			{
-				Schema = std::unexpected(std::format("Invalid vertex factory draw field '{}'", Field.ShaderName));
+				Parameters = std::unexpected(std::format("Invalid vertex factory draw field '{}'", Field.ShaderName));
 				return;
 			}
 		}
-		if (std::ranges::any_of(Fields, [](const auto& Field) { return IsGraphParameter(Field.Type); }))
-			Schema = std::unexpected("Vertex factory draw parameters cannot reference graph resources");
+		if (std::ranges::any_of(Parameters->Traversal, [](const auto& Field) { return IsGraphParameter(Field.Type); }))
+			Parameters = std::unexpected("Vertex factory draw parameters cannot reference graph resources");
 	}
 
 	auto FVertexFactoryType::CreateShaderParameters(EShaderFrequency Frequency, const FShaderReflectionData& Reflection) const
@@ -41,10 +41,11 @@ namespace Durin
 	{
 		FShaderParameterBindings Parameters;
 		const auto* Layout = ShaderDescription.ParameterLayouts[size_t(Frequency)];
-		if (!Layout) return Parameters;
-		for (const auto& Field : Layout->Fields)
+		if (!Layout || !Layout->Parameters) return Parameters;
+		for (const auto& Field : Layout->Parameters->Traversal)
 		{
-			const auto Slot = std::ranges::find(Reflection.ResourceBindings, Field.Name, &FShaderResourceBinding::Name);
+			const auto Slot = std::ranges::find(Reflection.ResourceBindings,
+				Layout->Parameters->Fields[Field.MemberIndex].ShaderName, &FShaderResourceBinding::Name);
 			if (Slot != Reflection.ResourceBindings.end())
 				Parameters.Add({Field.Offset, Slot->SetIndex, Slot->BindingIndex, Field.Type, Slot->ArraySize});
 		}

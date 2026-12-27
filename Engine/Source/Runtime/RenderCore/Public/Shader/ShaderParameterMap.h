@@ -38,15 +38,6 @@ namespace Durin
 		FAllocationTable ParameterMap;
 	};
 
-	// Registration owns emitted names. Shader instances retain only resolved addresses.
-	struct FShaderParameterHostBinding
-	{
-		std::string Name;
-		uint32 Offset;
-		EShaderParameterType Type;
-		uint32 MemberIndex = 0;
-	};
-
 	// Compiled bridge between a C++ parameter structure and compiler allocations.
 	class FShaderParameterBindings
 	{

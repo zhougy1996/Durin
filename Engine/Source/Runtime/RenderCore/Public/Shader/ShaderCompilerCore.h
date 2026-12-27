@@ -65,6 +65,9 @@ namespace Durin
 		const std::vector<std::string> SearchRoots;
 	};
 
+	// Only named declarations participate. Raw entry points have no signature.
+	using FShaderParameterSignatures = std::map<std::pair<std::string, EShaderFrequency>, FXxHash128>;
+
 	// Carries source identity, entry points, variants, and cache policy into compilation.
 	struct FShaderCompileOptions
 	{
@@ -76,6 +79,7 @@ namespace Durin
 		std::vector<std::string> EntryPoints;
 		std::vector<EShaderFrequency> Frequencies;
 		std::vector<FShaderMacroDefinition> Macros;
+		FShaderParameterSignatures ParameterSignatures;
 		std::map<std::string, FShaderStaticUniformMember> StaticUniforms;
 		// Backend/compiler build identity. The compile service fills this before cache lookup.
 		std::string CompilerEnvironment;
@@ -156,6 +160,7 @@ namespace Durin
 		std::vector<std::string> EntryPoints;
 		std::vector<EShaderFrequency> Frequencies;
 		std::vector<FShaderMacroDefinition> Macros;
+		FShaderParameterSignatures ParameterSignatures;
 		std::map<std::string, FShaderStaticUniformMember> StaticUniforms;
 		std::vector<std::string> AllowedImportVirtualPrefixes;
 		std::shared_ptr<const FShaderSourceArtifacts> SourceArtifacts;

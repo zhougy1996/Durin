@@ -69,7 +69,14 @@ namespace Durin
 	auto ClearMaterialShaderMapLayouts() -> void;
 	ENGINE_API auto AcquireMaterialShaderMapLayout(const FMaterialStaticProperties& Properties, const FMaterialCompilerEnvironment& Env,
 		EMaterialDomain Domain) -> FMaterialShaderMapLayoutPtr;
-	auto ValidateMaterialShaderBindings(const FShaderReflectionData& Reflection, const FShaderParameterSchema& Schema,
+	// Generated uniforms and the registered pass and factory declarations compose here.
+	struct FMaterialParameterSchema
+	{
+		FXxHash128 Identity{};
+		std::vector<FShaderParameterField> Fields;
+	};
+
+	auto ValidateMaterialShaderBindings(const FShaderReflectionData& Reflection, const FMaterialParameterSchema& Schema,
 		EShaderFrequency Frequency)
 		-> std::expected<std::vector<FMaterialShaderBinding>, std::string>;
 	auto BuildMaterialShaderMapId(FMaterialCompilerEnvironment& OutEnvironment, const DMaterialInterface& Material,
@@ -130,11 +137,11 @@ namespace Durin
 
 	struct FMaterialParameterSchemas
 	{
-		FShaderParameterSchema Base;
-		std::map<std::string, FShaderParameterSchema, std::less<>> ByType;
+		FMaterialParameterSchema Base;
+		std::map<std::string, FMaterialParameterSchema, std::less<>> ByType;
 
 		auto FindOrBuild(const std::string& Type, const FMaterialRenderLayout& Layout, std::span<const FMaterialParameterCollectionLayout> Collections)
-			-> std::expected<const FShaderParameterSchema*, std::string>;
+			-> std::expected<const FMaterialParameterSchema*, std::string>;
 	};
 
 	// Detached CPU product. Shader binaries and publication success exist only in the map.

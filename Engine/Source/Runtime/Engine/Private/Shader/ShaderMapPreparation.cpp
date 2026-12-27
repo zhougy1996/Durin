@@ -35,6 +35,8 @@ namespace Durin
 		{
 			if (State.Generation != GetShaderReloadGeneration() || State.Epoch != PreparationEpoch.load() || !std::ranges::equal(State.Types, Types)
 				|| State.Options.Target != Options.Target
+				|| State.Options.ParameterSignatures != Options.ParameterSignatures
+				|| State.Options.StaticUniforms != Options.StaticUniforms
 				|| State.Options.Macros.size() != Options.Macros.size()) return false;
 			for (size_t Index = 0; Index < Options.Macros.size(); ++Index)
 				if (State.Options.Macros[Index].Name != Options.Macros[Index].Name

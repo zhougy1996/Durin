@@ -7,9 +7,9 @@
 namespace Durin
 {
     static auto BuildMaterialBaseParameterSchema(const FMaterialRenderLayout& Layout,
-        std::span<const FMaterialParameterCollectionLayout> Collections) -> FShaderParameterSchema
+        std::span<const FMaterialParameterCollectionLayout> Collections) -> FMaterialParameterSchema
     {
-        FShaderParameterSchema Schema;
+        FMaterialParameterSchema Schema;
         Schema.Fields.reserve(1 + Layout.Resources.size() * 2 + Collections.size());
         auto Add = [&](std::string Name, std::string Path, std::string Type, ERHIBindingType Kind,
             uint32 Index = 0, EShaderResourceShape Shape = EShaderResourceShape::Unknown) -> FShaderParameterField& {
@@ -50,7 +50,7 @@ namespace Durin
     }
 
     auto FMaterialParameterSchemas::FindOrBuild(const std::string& TypeName, const FMaterialRenderLayout& Layout, std::span<const FMaterialParameterCollectionLayout> Collections)
-        -> std::expected<const FShaderParameterSchema*, std::string>
+        -> std::expected<const FMaterialParameterSchema*, std::string>
     {
         if (const auto It = ByType.find(TypeName); It != ByType.end()) return &It->second;
         if (Base.Fields.empty())
@@ -60,10 +60,10 @@ namespace Durin
         const auto Type = std::ranges::find_if(Types, [&](const auto* T) { return T->GetName() == TypeName; });
         if (Type == Types.end()) return std::unexpected("Registered parameter owner is missing");
         const auto* Description = FindMaterialShaderEntry(TypeName);
-        const auto ShaderSchema = (*Type)->GetParameterSchema();
+        const auto ShaderSchema = (*Type)->GetParameterLayout();
         if (!ShaderSchema) return std::unexpected(ShaderSchema.error());
         const auto FactorySchema = Description && Description->VertexFactory
-            ? Description->VertexFactory->GetShaderParameterSchema(Description->Frequency) : nullptr;
+            ? Description->VertexFactory->GetShaderParameterLayout(Description->Frequency) : nullptr;
         if (!FactorySchema) return std::unexpected(FactorySchema.error());
         for (const auto* Owned : {*ShaderSchema, *FactorySchema})
         {
@@ -87,16 +87,14 @@ namespace Durin
                 else Schema.Fields.push_back(std::move(Field));
             }
         }
-        if (Description && Description->ResolveStaticUniform)
-            for (auto& Field : Schema.Fields)
-                if (!Description->ResolveStaticUniform(Field))
-                    return std::unexpected("Invalid static uniform member: " + Field.QualifiedName);
-        auto Canonical = CanonicalizeShaderParameterSchema(std::move(Schema));
-        if (!Canonical) return std::unexpected(Canonical.error());
-        return &ByType.emplace(TypeName, std::move(*Canonical)).first->second;
+        std::ranges::sort(Schema.Fields, {}, &FShaderParameterField::QualifiedName);
+        auto Signature = ComputeShaderParameterSignature(Schema.Fields);
+        if (!Signature) return std::unexpected(Signature.error());
+        Schema.Identity = *Signature;
+        return &ByType.emplace(TypeName, std::move(Schema)).first->second;
     }
 
-    auto ValidateMaterialShaderBindings(const FShaderReflectionData& Reflection, const FShaderParameterSchema& Schema,
+    auto ValidateMaterialShaderBindings(const FShaderReflectionData& Reflection, const FMaterialParameterSchema& Schema,
         EShaderFrequency Frequency)
         -> std::expected<std::vector<FMaterialShaderBinding>, std::string>
     {

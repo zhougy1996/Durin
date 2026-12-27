@@ -11,26 +11,6 @@
 
 namespace Durin
 {
-	namespace
-	{
-		auto MakeCompileOptions(
-			std::span<const FShaderType* const> Types,
-			FShaderCompileOptions& OutOptions) -> bool
-		{
-			if (Types.empty() || Types.front() == nullptr) return false;
-			OutOptions.VirtualShaderPath = Types.front()->GetVirtualShaderPath();
-			for (const FShaderType* Type : Types)
-			{
-				if (Type == nullptr || Type->GetVirtualShaderPath()
-					!= OutOptions.VirtualShaderPath) return false;
-				OutOptions.EntryPoints.push_back(Type->GetEntryPoint().data());
-				OutOptions.Frequencies.push_back(Type->GetFrequency());
-				Type->ModifyCompilationEnvironment({Type, Type->GetVirtualShaderPath(), Type->GetEntryPoint(), Type->GetFrequency(), OutOptions.Target}, OutOptions);
-			}
-			return !OutOptions.VirtualShaderPath.empty();
-		}
-	}
-
 	auto ProduceCookedShaderLibrary(
 		FShaderBuilder& Builder,
 		EShaderTargetPlatform TargetPlatform,
@@ -68,9 +48,10 @@ namespace Durin
 			if (auto Result = GetShaderRuntimeRequestBuildTypes(Request, Types); !Result)
 				return Result;
 			FShaderCompileOptions Options(TargetProfile == EShaderTargetProfile::Game ? Resolved->GetCookedShaderTarget() : Resolved->GetShaderTarget());
-			if (!MakeCompileOptions(Types, Options))
-				return std::unexpected(std::string("Shader request build types do not match canonical members."));
-			Options.Target = TargetProfile == EShaderTargetProfile::Game ? Resolved->GetCookedShaderTarget() : Resolved->GetShaderTarget();
+			if (auto Result = BuildShaderMapCompileOptions(Types, Options); !Result) return Result;
+			for (const auto* Type : Types)
+				Type->ModifyCompilationEnvironment({Type, Type->GetVirtualShaderPath(), Type->GetEntryPoint(),
+					Type->GetFrequency(), Options.Target}, Options);
 			Options.SourceArtifacts = Artifacts;
 			FShaderCompilerResult Output = Builder.GetOrCompile(
 				Options.VirtualShaderPath, Options);

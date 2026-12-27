@@ -4,6 +4,7 @@
 #include "DynamicRHI.h"
 #include "RHIGlobals.h"
 #include "Shader/Shader.h"
+#include "ShaderRuntimeRequestInternal.h"
 #include "Shader/ShaderData.h"
 
 namespace Durin
@@ -168,11 +169,13 @@ namespace Durin
 			return std::unexpected(std::string("Cooked Shader request type count does not match registration."));
 		}
 		for (size_t Index = 0; Index < ShaderTypes.size(); ++Index)
-			if (!ShaderTypes[Index]
-				|| Found->Members[Index].TypeName != ShaderTypes[Index]->GetName())
-			{
-				return std::unexpected(std::string("Cooked Shader request types do not match registration."));
-			}
+		{
+			if (!ShaderTypes[Index]) return std::unexpected("Missing cooked shader type.");
+			const auto Member = Private::MakeShaderRuntimeRequestMember(*ShaderTypes[Index]);
+			if (!Member) return std::unexpected(Member.error());
+			if (*Member != Found->Members[Index])
+				return std::unexpected("Cooked shader declaration does not match registration.");
+		}
 		auto Library = State.Library;
 		auto Request = *Found;
 		Lock.unlock();

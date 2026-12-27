@@ -34,14 +34,8 @@ namespace Durin
 			FFileFingerprintCache& FileFingerprintCache,
 			FShaderMetaData& OutMetaData) -> FShaderOperationResult;
 
-		auto BuildVariantKey(
-			std::string_view VirtualShaderPath,
-			FXxHash128 SourceTreeSignature,
-			const std::vector<FShaderMacroDefinition>& Macros,
-			std::string_view CompilerEnvironment,
-			const FShaderTargetIdentity& Target,
-			FShaderVariantKey& OutVariantKey
-		) -> void;
+		auto BuildVariantKey(const FShaderCompileOptions& Options, FXxHash128 SourceTreeSignature,
+			FShaderVariantKey& OutVariantKey) -> void;
 
 		auto BuildDependencyKey(
 			std::string_view VirtualShaderPath,

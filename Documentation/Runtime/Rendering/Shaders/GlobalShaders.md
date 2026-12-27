@@ -60,7 +60,7 @@ same typed construction consumes ordered metadata from the qualified
 and atomic publication are shared after that data selection.
 
 Registered direct, prepared and Cook requests apply the same
-[parameter allocation policy](ShaderParameters.md#detached-semantic-schemas-and-allocation-candidates).
+[parameter allocation policy](ShaderParameters.md#registered-parameter-layouts).
 Each authored shader instance binds its registered fields against the matching
 entry's immutable compiler map. Shape and constant-layout checks use the
 entry's compiler facts. Shared parameter owners

@@ -83,6 +83,10 @@ namespace Durin
 				std::string Name; uint32 Frequency = 0;
 				if (!Reader.ReadString(Name, 32768) || Name.empty() || !Reader.ReadU32(Frequency)
 					|| Frequency > uint32(EShaderFrequency::RayMiss) || !UniqueEntries.emplace(Name, Frequency).second) return {};
+				FXxHash128 Signature;
+				if (!Reader.ReadU64(Signature.HashLow) || !Reader.ReadU64(Signature.HashHigh)) return {};
+				if (!Signature.IsZero())
+					Result.Value.ParameterSignatures.emplace(std::pair{Name, EShaderFrequency(Frequency)}, Signature);
 				Result.Value.EntryPoints.push_back(std::move(Name)); Result.Value.Frequencies.push_back(EShaderFrequency(Frequency));
 			}
 			if (!Reader.ReadU32(Count) || Count > 256) return {};
@@ -236,7 +240,8 @@ namespace Durin
 					UpdateCanonicalHash(Combined, FXxHash128::HashBuffer(Generated)); UpdateCanonicalHash(Combined, Meta.SourceTreeSignature);
 					Meta.SourceTreeSignature = Combined.Finalize();
 				}
-				FShaderVariantKey Variant; ShaderCompileUtilities::BuildVariantKey(Options->Value.VirtualShaderPath, Meta.SourceTreeSignature, Options->Value.Macros, Options->Value.CompilerEnvironment, Options->Value.Target, Variant);
+				FShaderVariantKey Variant;
+				ShaderCompileUtilities::BuildVariantKey(Options->Value, Meta.SourceTreeSignature, Variant);
 				if (Variant.Value != Input.Identity.Identity || Options->Value.CompilerEnvironment != Compiler->Environment)
 					return ShaderSharedOutput::SaveErrors(Context, FShaderCompilerResult::Failure("Shader virtual dependency resolves to conflicting content.").Errors);
 				Options->Value.SourceArtifacts = std::make_shared<const FShaderSourceArtifacts>(std::move(Files), std::move(Options->Roots));
@@ -263,7 +268,16 @@ namespace Durin
 			ShaderCompiledOutput::WriteTarget(Writer, Options.Target);
 			Writer.WriteU32(Generated); Writer.WriteU32(uint32(Options.EntryPoints.size()));
 			for (size_t Index = 0; Index < Options.EntryPoints.size(); ++Index)
-			{ Writer.WriteString(Options.EntryPoints[Index]); Writer.WriteU32(uint32(Options.Frequencies[Index])); }
+			{
+				const auto& Name = Options.EntryPoints[Index];
+				const auto Frequency = Options.Frequencies[Index];
+				Writer.WriteString(Name);
+				Writer.WriteU32(uint32(Frequency));
+				const auto It = Options.ParameterSignatures.find({Name, Frequency});
+				const auto Signature = It == Options.ParameterSignatures.end() ? FXxHash128{} : It->second;
+				Writer.WriteU64(Signature.HashLow);
+				Writer.WriteU64(Signature.HashHigh);
+			}
 			Writer.WriteU32(uint32(Options.StaticUniforms.size()));
 			for (const auto& [Name, Member] : Options.StaticUniforms)
 			{
@@ -309,6 +323,9 @@ namespace Durin
 				|| !UniqueEntries.emplace(Name, Options.Frequencies[Index]).second)
 				return std::unexpected(std::string("Shader entry-point request is invalid."));
 		}
+		for (const auto& [Entry, Signature] : Options.ParameterSignatures)
+			if (Signature.IsZero() || !UniqueEntries.contains({Entry.first, Entry.second}))
+				return std::unexpected("Invalid or unmatched shader parameter signature for " + Entry.first);
 		for (const auto& Root : Roots) if (Root.empty() || Root.size() > ShaderCaptureLimits::MaximumPathBytes)
 			return std::unexpected(std::string("Shader entry-point request is invalid."));
 		for (const auto& Macro : Options.Macros)

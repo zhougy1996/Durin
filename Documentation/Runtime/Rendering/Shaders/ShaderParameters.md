@@ -33,7 +33,7 @@ Material/ContactShadow relocation cases. Native MSL buffer/texture/sampler
 indices and synthetic reflection/negative inputs are not production conventions.
 The executable exception table is authoritative; there is no directory exemption.
 
-## Detached semantic schemas and allocation candidates
+## Registered parameter layouts
 
 `FShaderParametersMetadata` describes names, C++ offsets, kinds, array extents,
 optionality, owners and Draw/Pass scope. C++ offsets never choose GPU locations.
@@ -50,8 +50,16 @@ recording, graph members read the registered pass and ordinary members read
 the draw payload when supplied.
 Metadata and referenced member storage must remain immutable and outlive users.
 
-`FShaderType` collects its canonical schema and host-offset records once at
-registration. Compilation, Cook request identity and instance binding reuse them.
+Each `FShaderType` and each vertex factory frequency derives one
+`FRegisteredShaderParameters` from its metadata at registration. Fields in
+qualified-path order own the semantic names, resource shapes, array extents,
+optionality and static uniform assignments. The target traversal stores only
+member indices, host types and byte offsets. The semantic signature excludes
+host offsets and device resources. Compilation, Cook request identity and
+instance binding reuse this layout. ShaderMap compilation rebuilds static
+uniform assignments from the selected registrations. All stages sharing a
+shader name for a resource must agree on its static slot and resource index,
+including whether it is static. Invalid declarations fail before cache lookup.
 Only the owning shader map calls `FShaderType::CreateShaderInstance`.
 For registered ordinary and global parameters, `BindParameters` joins the
 stage map to registered fields and produces `FShaderBindingContent`. A member
@@ -63,7 +71,9 @@ includes keep the parent path even when the emitted name omits it.
 Each record covers one whole descriptor array. Element i maps to descriptor
 element i at the recorded set and binding. The host type distinguishes graph
 references from ordinary resources with the same physical descriptor type.
-Registration checks storage bounds and graph traversal order. Resolution
+Registration checks the full host range of every resource array for overlap.
+Ordinary layouts traverse resources by target byte offset. Layouts with graph
+resources must already declare them in offset order for RDG pruning. Resolution
 rejects a stale schema, unknown or repeated indices, repeated addresses,
 missing required members and incompatible extents or host types. It walks
 target registration order to derive byte offsets, categorized lists and
@@ -91,7 +101,6 @@ stage, and declared constant-layout mismatches. Optional fields may be optimized
 out. Uniform ranges use the reflected uniform buffer type. Failure clears
 bindings. Complete maps publish atomically.
 
-Detached `FShaderParameterSchema` excludes C++ offsets and device resources.
 Ordinary shaders validate compiler locations against their registered schema
 during shader map initialization. Material-specific composition and Cook acceptance belong to
 [material binding ownership](../Materials/MaterialShaderStages.md#logical-bindings-and-runtime-projection).

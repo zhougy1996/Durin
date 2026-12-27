@@ -244,9 +244,9 @@ On a generated material stage miss, ShaderBuild can supply serialized Slang
 imports to a fresh compiler session. Its process-local FIFO retains up to 128
 modules and 32 MiB of IR. Each stage compiles its own generated root and entry.
 Reuse requires the same compiler environment, target, ordered search roots,
-captured file paths and contents, and effective macros. Stage-specific parameter
-schema salts can share imported IR when the captured sources cannot reference
-those salts. The full macro set still participates in the stage key.
+captured file paths and contents, and effective macros. Parameter signatures
+participate in stage compilation keys only. Imported IR reuse includes every
+source macro and requires no source scan for identity-only defines.
 A failed or diagnostic-bearing compile with cached imports retries against the
 original sealed sources.
 
@@ -318,8 +318,9 @@ references through command recording and submission.
 
 A pass retains the selected content. Backends prepare bindings from the
 selected stages at native PSO creation. Renderer uses the accepted physical locations.
-The renderer projects static uniform membership from RDG metadata into the
-material parameter schema. Generated compile requests carry the static slots
+Renderer resolves static uniform membership from RDG metadata at shader
+registration. Engine composes the registered fields with the generated
+material declarations in a private material schema. Generated compile requests carry the static slots
 and resource indices by shader name. ShaderBuild annotates reflected members
 before publishing the stage identity. Material assembly validates these
 annotations without modifying the published reflection. Each
