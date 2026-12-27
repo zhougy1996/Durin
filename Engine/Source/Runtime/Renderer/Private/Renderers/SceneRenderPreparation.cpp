@@ -201,6 +201,7 @@ namespace Durin
 		FSceneRenderTelemetry& Telemetry = ViewInfo.Observation.Telemetry;
 		const FSceneView& View = ViewInfo;
 		ResolvedSceneResources.Receiver.Environment = SharedResources.EnvironmentLighting.GetSceneBinding_RenderThread(Scene);
+		if (Scene) ResolvedSceneResources.Reflections = Scene->EnvironmentLighting->Reflections.Published;
 		Timings.Next("DirectionalShadowResources");
 		for (size_t I = 0; I < PreparedView.DirectionalShadows.size(); ++I)
 		{

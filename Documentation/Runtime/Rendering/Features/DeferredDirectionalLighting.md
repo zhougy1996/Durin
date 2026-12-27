@@ -2,7 +2,7 @@
 
 Summary: Defines deferred lighting ownership, composition, shader inputs, lifecycle, memory and qualification.
 
-Modules: Renderer, RenderCore
+Modules: Engine, Renderer, RenderCore
 
 Last reviewed: 2026-12-27
 
@@ -113,6 +113,37 @@ Contact Shadow schedules visibility for views with admitted GBuffer draw command
 The texture dependency orders the lighting read after the contact draw or dispatch.
 An unavailable route or empty GBuffer selects the declared white texture, sets the
 contact factor to one and disables contact debug output.
+
+## Specified sphere reflections
+
+`ASphereReflectionCaptureActor` exposes a `DSphereReflectionCaptureComponent`.
+Supply a linear RGBA32_FLOAT cube up to 512² per face. The component's world
+location is both the projection and influence center. Radius is in world units.
+The cube uses world axes. Hidden owners and missing sources contribute nothing.
+
+The renderer admits up to 16 ready spheres per scene, smallest radius first,
+then object path. Equal source textures share one GGX-filtered slot per filter
+shader identity. Center, brightness and radius changes reuse the filtered data.
+The first eligible source allocates a 16-cube RGBA16_FLOAT array with 128² faces
+and eight mips (16,776,960 bytes before alignment). Check both the native array
+capability and the exact sampled/storage descriptor. The portable ES3_1 tier
+alone guarantees neither. Unsupported devices retain the sky shader.
+
+One filter submission at a time writes the selected slot's faces and mips.
+Views snapshot completed slots. The current selection omits unready sources,
+leaving their coverage to larger spheres and sky. Old views and GPU retirement
+keep slots alive. When all slots are held, defer production until one is free.
+Removing the last registration releases scene ownership of the array.
+
+With a nonempty snapshot, deferred lighting selects `DeferredReflectionLighting`
+in the existing fullscreen pass. Project the reflected ray to the positive
+sphere intersection. Multiply remaining coverage by
+`1 - smoothstep(0.6, 1, distance / radius)` for each sphere. Brightness scales
+radiance only. Specified RGB covers the sphere regardless of source alpha.
+Use the residual weight for sky specular, or black without a sky. Base and
+clear coat sample at their respective roughness and apply the integrated BRDF
+once per lobe. Sky diffuse SH is independent. Forward materials and water
+remain sky-only until they can select optional cube-array shader bindings.
 
 ## Shared lighting semantics
 

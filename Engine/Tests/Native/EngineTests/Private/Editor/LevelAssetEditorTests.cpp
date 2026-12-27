@@ -224,11 +224,13 @@ namespace
 		int SkyUpdates = 0;
 		int Adds = 0;
 		int Removes = 0;
-		auto UpdateSkyLighting() -> void override { ++SkyUpdates; }
+		auto UpdateEnvironmentLighting() -> void override { ++SkyUpdates; }
 		auto AddPrimitive(DPrimitiveComponent*) -> void override { ++Adds; }
 		auto RemovePrimitive(DPrimitiveComponent*) -> void override { ++Removes; }
 		auto AddLight(DLightComponent* Light) -> void override {}
 		auto RemoveLight(DLightComponent* Light) -> void override {}
+		auto UpdateReflectionCapture(const Durin::FReflectionCaptureProxy*,
+			std::shared_ptr<const Durin::FReflectionCaptureProxy>) -> void override {}
 		auto AddSkyLight(DSkyLightComponent* SkyLight) -> void override {}
 		auto RemoveSkyLight(DSkyLightComponent* SkyLight) -> void override {}
 		auto AddVolumetricCloud( DVolumetricCloudComponent* Cloud ) -> void override {}

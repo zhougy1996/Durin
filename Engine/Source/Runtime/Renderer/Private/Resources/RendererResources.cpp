@@ -62,11 +62,11 @@ namespace Durin
 		return Graph.CreateSRV(External);
 	}
 
-	auto FRendererResources::UpdateSkyLighting_RenderThread(FRHICommandListImmediate& Commands, FScene& Scene) -> void
+	auto FRendererResources::UpdateEnvironmentLighting_RenderThread(FRHICommandListImmediate& Commands, FScene& Scene) -> void
 	{
 		EnvironmentLighting.UpdateScene_RenderThread(Commands, Scene, *this);
-		if (Scene.SkyLighting->bUpdatePending) PendingSkyScenes.insert(&Scene);
-		else PendingSkyScenes.erase(&Scene);
+		if (Scene.EnvironmentLighting->Sky.bUpdatePending || Scene.EnvironmentLighting->bReflectionsPending) PendingEnvironmentScenes.insert(&Scene);
+		else PendingEnvironmentScenes.erase(&Scene);
 	}
 
 	auto FRendererResources::ReleaseDeviceResources_RenderThread() -> void

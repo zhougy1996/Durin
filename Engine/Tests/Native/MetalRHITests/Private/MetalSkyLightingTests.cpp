@@ -87,8 +87,8 @@ TEST(FMetalSkyLightingTests, CapturedAndSpecifiedSourcesMatchEnergyAcrossBackend
             World->Tick({.DeltaSeconds = 0.02f});
             EnqueueRenderCommand("EndMetalSkyFrame", [&](FRHICommandListImmediate& Cmd) {
                 Renderer.BeginFrame_RenderThread(Cmd);
-                Ready = bool(Scene.SkyLighting->Published);
-                Request = Ready ? Scene.SkyLighting->Published->Request : 0;
+                Ready = bool(Scene.EnvironmentLighting->Sky.Published);
+                Request = Ready ? Scene.EnvironmentLighting->Sky.Published->Request : 0;
                 if (Draw) Draw(Cmd);
                 Cmd.GetExecutor().SubmitEndFrame();
             });
@@ -105,8 +105,8 @@ TEST(FMetalSkyLightingTests, CapturedAndSpecifiedSourcesMatchEnergyAcrossBackend
         };
         const auto CheckEnergy = [&](const FVector3f& Radiance, bool Captured) {
             EnqueueRenderCommand("ReadMetalSkyEnergy", [&](FRHICommandListImmediate& Cmd) {
-                ASSERT_TRUE(Scene.SkyLighting->Published);
-                const auto& G = *Scene.SkyLighting->Published;
+                ASSERT_TRUE(Scene.EnvironmentLighting->Sky.Published);
+                const auto& G = *Scene.EnvironmentLighting->Sky.Published;
                 EXPECT_EQ(bool(G.Radiance), Captured);
                 EXPECT_EQ(G.Prefiltered->GetNumMips(), 8u);
                 const auto Check = [&](FRHITexture* Texture, uint32 Mip, uint32 Face, float Scale) {
@@ -176,9 +176,9 @@ TEST(FMetalSkyLightingTests, CapturedAndSpecifiedSourcesMatchEnergyAcrossBackend
         Sky.SetRadianceColors({4,2,1},{1,1,1},{0.125f,0.25f,0.5f},{0,0,0});
         RecaptureAndWait();
         EnqueueRenderCommand("CheckMetalSkyOrientation",[&](FRHICommandListImmediate& Cmd) {
-            ASSERT_TRUE(Scene.SkyLighting->Published);
+            ASSERT_TRUE(Scene.EnvironmentLighting->Sky.Published);
             FSkyIrradianceSH Rows{};
-            Testing::ReadSkySH(Cmd, *Scene.SkyLighting->Published, Rows);
+            Testing::ReadSkySH(Cmd, *Scene.EnvironmentLighting->Sky.Published, Rows);
             const auto Up = Testing::EvaluateSkySH(Rows, {0, 0, 1});
             const auto Down = Testing::EvaluateSkySH(Rows, {0, 0, -1});
             EXPECT_GT(Up.x, Down.x);
@@ -187,7 +187,7 @@ TEST(FMetalSkyLightingTests, CapturedAndSpecifiedSourcesMatchEnergyAcrossBackend
             for(uint32 Index=0;Index<2;++Index)
             {
                 FByteBuffer Pixels;
-                ASSERT_TRUE(GDynamicRHI->RHIReadTexture2D(Cmd,Scene.SkyLighting->Published->Radiance,0,4+Index,Pixels));
+                ASSERT_TRUE(GDynamicRHI->RHIReadTexture2D(Cmd,Scene.EnvironmentLighting->Sky.Published->Radiance,0,4+Index,Pixels));
                 ASSERT_EQ(Pixels.size(),128u*128u*8u);
                 for(uint32 Channel=0;Channel<3;++Channel)
                 {
@@ -242,9 +242,9 @@ TEST(FMetalSkyLightingTests, CapturedAndSpecifiedSourcesMatchEnergyAcrossBackend
         Sky.SetRadianceColors({0,0,0},{0,0,0},{0,0,0},{16,8,4});
         RecaptureAndWait();
         EnqueueRenderCommand("CheckObliqueSkySH", [&](FRHICommandListImmediate& Cmd) {
-            ASSERT_TRUE(Scene.SkyLighting->Published);
+            ASSERT_TRUE(Scene.EnvironmentLighting->Sky.Published);
             FSkyIrradianceSH Rows{};
-            Testing::ReadSkySH(Cmd, *Scene.SkyLighting->Published, Rows);
+            Testing::ReadSkySH(Cmd, *Scene.EnvironmentLighting->Sky.Published, Rows);
             const FVector3f X(1,0,0), Y(0,1,0), Z(0,0,1);
             float MaxError = 0;
             for (const auto N : {Sun, -Sun, X, -X, Y, -Y, Z, -Z,
@@ -315,8 +315,8 @@ TEST(FMetalSkyLightingTests, CapturedAndSpecifiedSourcesMatchEnergyAcrossBackend
         FlushRenderingCommands();
         Pump();
         EnqueueRenderCommand("CheckMetalSkyRetired", [&](FRHICommandListImmediate&) {
-            EXPECT_FALSE(Scene.SkyLighting->Published);
-            EXPECT_FALSE(Scene.SkyLighting->Job);
+            EXPECT_FALSE(Scene.EnvironmentLighting->Sky.Published);
+            EXPECT_FALSE(Scene.EnvironmentLighting->Sky.Job);
         });
         FlushRenderingCommands();
         World->CleanupWorld();

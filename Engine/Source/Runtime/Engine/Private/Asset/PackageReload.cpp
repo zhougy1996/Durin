@@ -14,6 +14,7 @@
 #include "Components/PrimitiveComponent.h"
 #include "Components/VolumetricCloudComponent.h"
 #include "Components/SkyLightComponent.h"
+#include "Components/SphereReflectionCaptureComponent.h"
 #include "DObject/Class.h"
 #include "DObject/DObjectArray.h"
 #include "DObject/DObjectGlobals.h"
@@ -279,6 +280,7 @@ namespace Durin
 			{
 				Gather(DVolumetricCloudComponent::StaticClass());
 				Gather(DSkyLightComponent::StaticClass());
+				Gather(DSphereReflectionCaptureComponent::StaticClass());
 			}
 			if (bMaterials)
 			{
@@ -323,6 +325,8 @@ namespace Durin
 					Cloud->RefreshReloadedAssetBindings();
 				else if (auto* SkyLight = Cast<DSkyLightComponent>(Object))
 					SkyLight->RefreshReloadedAssetBindings();
+				else if (auto* Capture = Cast<DSphereReflectionCaptureComponent>(Object))
+					Capture->RefreshReloadedAssetBindings();
 			}
 		}
 	}

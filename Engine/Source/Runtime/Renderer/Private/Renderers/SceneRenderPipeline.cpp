@@ -209,8 +209,8 @@ namespace Durin
 		if (!Scene) return ERenderViewResult::RendererResourcesUnavailable;
 		// A direct sky capture can publish scene updates itself. Finish it before
 		// visibility and shadow tasks borrow packed scene arrays.
-		if (Scene->SkyLighting->WorldUpdateFrame != GRenderFrameCounterRenderThread)
-			SharedResources.UpdateSkyLighting_RenderThread(Commands, *Scene);
+		if (Scene->EnvironmentLighting->WorldUpdateFrame != GRenderFrameCounterRenderThread)
+			SharedResources.UpdateEnvironmentLighting_RenderThread(Commands, *Scene);
 		auto Publication = Scene->UpdateAllPrimitiveSceneInfos(Graph, SharedResources);
 		// Freeze view inputs before either visibility or a fitted caster view reads them.
 		for (auto& ViewInfo : Views)
@@ -319,7 +319,7 @@ namespace Durin
 				SharedResources.FullscreenGeometry, ResolvedScene,
 				Family.Options.bEnableWaterReflections))
 				return ERenderViewResult::RendererResourcesUnavailable;
-			if (Index == 0) Result.bPrimaryViewHasEnvironment = ResolvedScene.Receiver.Environment != nullptr;
+			if (Index == 0) Result.bPrimaryViewHasEnvironment = ResolvedScene.Receiver.Environment || ResolvedScene.Reflections;
 			BeginTemporalState_RenderThread(View);
 		}
 

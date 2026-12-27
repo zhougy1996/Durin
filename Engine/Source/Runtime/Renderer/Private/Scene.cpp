@@ -89,13 +89,13 @@ namespace Durin
 		GAllocatedSceneCount.fetch_sub(1, std::memory_order_relaxed);
 	}
 
-    auto FScene::UpdateSkyLighting() -> void
+    auto FScene::UpdateEnvironmentLighting() -> void
     {
         require(IsInGameThread());
         if (auto* World = GetWorld()) World->SendAllEndOfFrameUpdates();
         if (Renderer && LifecycleState.load() == ELifecycleState::Active)
-            EnqueueRenderCommand("UpdateSkyLighting", [this](FRHICommandListImmediate& Commands) {
-                GetRendererResources().PendingSkyScenes.insert(this);
+            EnqueueRenderCommand("UpdateEnvironmentLighting", [this](FRHICommandListImmediate& Commands) {
+                GetRendererResources().PendingEnvironmentScenes.insert(this);
             });
     }
 
@@ -149,6 +149,24 @@ namespace Durin
 		Light->SceneProxy = nullptr;
 	}
 
+	auto FScene::UpdateReflectionCapture(const FReflectionCaptureProxy* Previous,
+		std::shared_ptr<const FReflectionCaptureProxy> Next) -> void
+	{
+		RequireActive("UpdateReflectionCapture");
+		EnqueueRenderCommand("UpdateReflectionCapture", [this, Previous, Next = std::move(Next)](FRHICommandListImmediate&) {
+			auto& Captures = EnvironmentLighting->Reflections.Registered;
+			if (Previous) std::erase_if(Captures, [Previous](const auto& Entry) { return Entry.get() == Previous; });
+			if (Next)
+			{
+				const auto At = std::ranges::lower_bound(Captures, Next, [](const auto& A, const auto& B) {
+					return std::tie(A->Radius, A->SelectionKey) < std::tie(B->Radius, B->SelectionKey);
+				});
+				Captures.insert(At, Next);
+			}
+			if (Renderer) GetRendererResources().PendingEnvironmentScenes.insert(this);
+		});
+	}
+
 	auto FScene::AddSkyLight(DSkyLightComponent* SkyLight) -> void
 	{
 		RequireComponentBoundary(SkyLight, "AddSkyLight");
@@ -158,7 +176,7 @@ namespace Durin
 		const auto* Token = Proxy.get();
 		EnqueueRenderCommand("AddSkyLight", [this, Proxy](FRHICommandListImmediate&) {
 			SkyLights.emplace(Proxy.get(), Proxy);
-			if (Renderer) GetRendererResources().PendingSkyScenes.insert(this);
+			if (Renderer) GetRendererResources().PendingEnvironmentScenes.insert(this);
 		});
 		SkyLight->SceneProxy = Token;
 	}
@@ -172,7 +190,7 @@ namespace Durin
 		if (!Token) return;
 		EnqueueRenderCommand("RemoveSkyLight", [this, Token](FRHICommandListImmediate&) {
 			SkyLights.erase(Token);
-			if (Renderer) GetRendererResources().PendingSkyScenes.insert(this);
+			if (Renderer) GetRendererResources().PendingEnvironmentScenes.insert(this);
 		});
 		SkyLight->SceneProxy = nullptr;
 	}
@@ -187,9 +205,7 @@ namespace Durin
 
 			if (bRequireSourceReady && Candidate->SourceMode == ESkyLightSourceMode::SpecifiedCube)
 			{
-				const auto* Texture = Candidate->Texture ? Candidate->Texture->GetReferencedTexture_RenderThread() : nullptr;
-				if (!Texture || Texture->GetDimension() != ETextureDimension::TextureCube
-					|| Texture->GetFormat() != EPixelFormat::RGBA32_FLOAT || Texture->GetSizeX() > 512) continue;
+				if (!ResolveSpecifiedEnvironmentCube_RenderThread(Candidate->Texture)) continue;
 			}
 			if (!Selected || Candidate->Priority > Selected->Priority
 				|| (Candidate->Priority == Selected->Priority
@@ -949,7 +965,7 @@ namespace Durin
 		CheckRenderingThread();
 		return PrimitiveInfosById.empty() && Primitives.empty() && PrimitiveBounds.empty() && PrimitiveFlagsCompact.empty()
 			   && Lights->Num() == 0
-			   && VolumetricClouds->Num() == 0 && SkyLights.empty()
+			   && VolumetricClouds->Num() == 0 && SkyLights.empty() && (!EnvironmentLighting || EnvironmentLighting->Reflections.Registered.empty())
 			   && MaterialParameterCollections.empty();
 	}
 
@@ -978,8 +994,8 @@ namespace Durin
 		Lights->Clear();
 		VolumetricClouds->Clear();
 		SkyLights.clear();
-		if (Renderer) GetRendererResources().PendingSkyScenes.erase(this);
-		SkyLighting = {};
+		if (Renderer) GetRendererResources().PendingEnvironmentScenes.erase(this);
+		EnvironmentLighting = {};
 		MaterialParameterCollections.clear();
 	}
 

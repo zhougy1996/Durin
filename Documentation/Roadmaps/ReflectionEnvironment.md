@@ -12,7 +12,8 @@ Completed:
 Source audit at `2c13e67f3` against the local UE 5.8 tree is complete.
 [Shared environment sampling](../Plans/SharedEnvironmentSampling.md) completed P0.
 [Cube array storage](../Plans/CubeArrayStorage.md) completed P1 on Vulkan.
-P2 is next.
+[Specified reflection environment](../Plans/SpecifiedReflectionEnvironment.md) completed P2 for deferred lighting on Vulkan.
+P3 is next for explicit six-face scene capture.
 
 ## Outcome
 
@@ -35,7 +36,7 @@ hold and implementation starts. P0 through P5 are required.
   the RHI and supported devices can write, copy and sample an isolated face
   and mip of a second cube without touching its neighbor, including transitions
   between writes and reads. Record backend coverage and remaining platform gates.
-- [ ] P2: **Reflection Environment**. With P0 and P1, consume specified cubemaps
+- [x] P2: **Reflection Environment**. With P0 and P1, consume specified cubemaps
   through scene-owned sphere captures and one indirect specular composition.
   Exit on parallax, overlapping volumes, local-only, sky-only and empty scenes,
   including replacement, removal and capacity pressure with outstanding views.
@@ -48,8 +49,8 @@ hold and implementation starts. P0 through P5 are required.
   Exit when hits track visible objects and misses, screen edges and rough
   surfaces return smoothly to the environment without feedback or double lighting.
 - [ ] P5: **Glass transmission**. Schedule after P4 to reuse scene-color handling.
-  The hard dependencies are P2's forward reflection inputs and a stable opaque
-  color and depth snapshot. Exit when an explicitly authored pane transmits and
+  First enable forward material selection for optional cube-array bindings
+  and provide a stable opaque color and depth snapshot. Exit when an explicitly authored pane transmits and
   reflects correctly with SSR disabled, without changing ordinary translucency or water.
 - [ ] P6: **Temporal SSR** (conditional). Open only if P4 motion sequences show
   objectionable instability and real motion vectors and view history are available.
@@ -72,7 +73,7 @@ cube descriptors. Preserve smooth material roughness through the
 numerical limits local to direct shading.
 
 `FSkyLightingSceneState` owns a published generation and one pending job.
-`FScene::UpdateSkyLighting` advances work independently of the view snapshot in
+`FScene::UpdateEnvironmentLighting` advances work independently of the view snapshot in
 `SceneRenderPreparation.cpp`. Preserve the no-world-tick path and coalescing.
 Do not advance jobs per eye or capture face. Keep the last valid result during
 same-source refresh, discard stale completions and invalidate removed sources.
@@ -91,6 +92,12 @@ P1 qualified Vulkan `TextureCubeArray` on an RTX 3090. Query the
 before allocating local storage. Preserve sky-only rendering on unsupported
 devices. The existing Metal test covers RGBA8 subviews. Native Metal RGBA16F
 validation remains a platform gate. Avoid separately bound cubes.
+
+[Specified sphere reflections](../Runtime/Rendering/Features/DeferredDirectionalLighting.md#specified-sphere-reflections)
+use a single optional deferred shader variant. Forward materials and water
+still sample sky only. Extend capability selection before requiring local
+arrays in material shaders. Keep the existing sky path on devices without
+`imageCubeArray`.
 
 Engine components publish immutable capture descriptions. Renderer scene state
 owns registration, pending work and array allocation. Views read a consistent

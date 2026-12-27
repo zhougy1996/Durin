@@ -58,8 +58,10 @@ namespace Durin
 		RENDERER_API auto RemoveVolumetricCloud(
 			DVolumetricCloudComponent* Cloud
 		) -> void override;
-		RENDERER_API auto UpdateSkyLighting() -> void override;
-		std::shared_ptr<FSkyLightingSceneState> SkyLighting = std::make_shared<FSkyLightingSceneState>();
+		RENDERER_API auto UpdateEnvironmentLighting() -> void override;
+		RENDERER_API auto UpdateReflectionCapture(const FReflectionCaptureProxy* Previous,
+			std::shared_ptr<const FReflectionCaptureProxy> Next) -> void override;
+		std::shared_ptr<FEnvironmentLightingSceneState> EnvironmentLighting = std::make_shared<FEnvironmentLightingSceneState>();
 		RENDERER_API auto WaitForCacheMeshDrawCommandsTask() -> void;
 		RENDERER_API auto CacheMeshDrawCommands(FRDGBuilder& Graph, std::span<FPrimitiveSceneInfo* const> Dirty,
 			const FSceneRenderPreparationConfig& Config, std::span<const Tasks::FTask> Prerequisites = {}) -> Tasks::FTask;

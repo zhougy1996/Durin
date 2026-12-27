@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 
 #include "GPUScene.h"
+#include "Resources/EnvironmentLightingResources.h"
 #include "RDG/RDGParameters.h"
 #include "Renderers/AmbientOcclusionRendering.h"
 #include "Renderers/ContactShadowVisibilityRendering.h"
@@ -58,6 +59,7 @@ namespace Durin
 		FPreparedVolumetricCloudPasses VolumetricCloudPasses;
 		std::optional<FPreparedWaterSnapshot> WaterSnapshot;
 		std::optional<FPreparedWaterReflection> WaterReflection;
+		std::shared_ptr<const FReflectionCaptureList> Reflections;
 		FViewLightingUniform Lighting{};
 		FMeshDrawCommandPassSet Receiver;
 		std::vector<FResolvedDirectionalShadow> DirectionalShadows;

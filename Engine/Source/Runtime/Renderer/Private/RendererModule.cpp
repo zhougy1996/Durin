@@ -80,11 +80,11 @@ namespace Durin
 		(void)GetGlobalShaderMap().ProcessCompilationResults_RenderThread();
 		Resources.Retirement.Collect();
 		// A sky update may requeue itself while dependencies are pending.
-		for (auto* Scene : std::exchange(Resources.PendingSkyScenes, {}))
+		for (auto* Scene : std::exchange(Resources.PendingEnvironmentScenes, {}))
 		{
 			Scene->UpdateAllPrimitiveSceneInfos();
-			Resources.UpdateSkyLighting_RenderThread(Commands, *Scene);
-			Scene->SkyLighting->WorldUpdateFrame = GRenderFrameCounterRenderThread;
+			Resources.UpdateEnvironmentLighting_RenderThread(Commands, *Scene);
+			Scene->EnvironmentLighting->WorldUpdateFrame = GRenderFrameCounterRenderThread;
 		}
 	}
 

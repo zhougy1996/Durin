@@ -208,7 +208,7 @@ namespace Durin
 			if (!IsLive()) return;
 		}
 		FTickableGameObject::TickObjects(this, IsGameWorld() ? LEVELTICK_All : LEVELTICK_ViewportsOnly, bPausedThisFrame, GameplayDelta);
-		if (IsLive() && RenderScene) RenderScene->UpdateSkyLighting();
+		if (IsLive() && RenderScene) RenderScene->UpdateEnvironmentLighting();
 	}
 
 	auto DWorld::EndPlay(EEndPlayReason Reason) -> void

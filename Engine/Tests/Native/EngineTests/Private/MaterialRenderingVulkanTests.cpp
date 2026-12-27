@@ -73,6 +73,8 @@
 #include "PBRLighting.h"
 #include "GBufferContract.h"
 #include "Actors/SkyLightActor.h"
+#include "Actors/SphereReflectionCaptureActor.h"
+#include "Components/SphereReflectionCaptureComponent.h"
 #include "Components/SkyLightComponent.h"
 #include <glm/gtc/packing.hpp>
 #include "Asset/AssetCompilingManager.h"
@@ -3378,6 +3380,7 @@ TEST_F(FMaterialRenderingVulkanTests, DefaultLitSpecularMatchesForwardDeferredDi
             const auto Result=RenderPreparedGeometryView(Renderer,*Scene,View,
                 FRHITextureCreateDesc::Create2D("SpecularOutput",96,96,EPixelFormat::SRGBA8_UNORM).SetFlags(ETextureCreateFlags::RenderTargetable|ETextureCreateFlags::ShaderResource|ETextureCreateFlags::SourceCopy),
                 [&] {
+                    Renderer.BeginFrame_RenderThread(FRHICommandListImmediate::Get());
                     Sink=&Observation;
                     SetViewRenderTelemetrySink(+[](const FViewRenderTelemetry& T) { Sink->Telemetry=T; });
                 }, {}, {.Readbacks = &Reads, .bCaptureFirstReadyFrame = true});
@@ -3422,7 +3425,7 @@ TEST_F(FMaterialRenderingVulkanTests, DefaultLitSpecularMatchesForwardDeferredDi
                 ASSERT_TRUE(FSceneInterfaceTestAccess::TryRemoveLightProxy(*Scene,SunToken)); SkyLight->SetEnabled(true); FlushRenderingCommands();
                 const auto Deadline=std::chrono::steady_clock::now()+std::chrono::seconds(30); bool Ready=false;
                 do { FObservation Warm; Render(Materials[2]->GetRenderProxy(),Materials[2]->GetRenderProxy(),Warm);
-                    EnqueueRenderCommand("SpecularSkyReady",[&](FRHICommandListImmediate&) { Ready=bool(Scene->SkyLighting->Published); }); FlushRenderingCommands();
+                    EnqueueRenderCommand("SpecularSkyReady",[&](FRHICommandListImmediate&) { Ready=bool(Scene->EnvironmentLighting->Sky.Published); }); FlushRenderingCommands();
                 } while(!Ready && std::chrono::steady_clock::now()<Deadline);
                 ASSERT_TRUE(Ready);
             }
@@ -3430,7 +3433,7 @@ TEST_F(FMaterialRenderingVulkanTests, DefaultLitSpecularMatchesForwardDeferredDi
             if(Environment) { EnqueueRenderCommand("SpecularEnvironmentReference",[&](FRHICommandListImmediate& C) {
                 auto* Brdf = FSceneInterfaceTestAccess::GetEnvironmentBrdf_RenderThread(C, *Scene);
                 ASSERT_TRUE(Brdf);
-                const auto& G=*Scene->SkyLighting->Published; LutWidth=Brdf->GetSizeX(); LutHeight=Brdf->GetSizeY();
+                const auto& G=*Scene->EnvironmentLighting->Sky.Published; LutWidth=Brdf->GetSizeX(); LutHeight=Brdf->GetSizeY();
                 ASSERT_TRUE(GDynamicRHI->RHIReadTexture2D(C,Brdf,0,0,Lut));
                 ASSERT_TRUE(GDynamicRHI->RHIReadTexture2D(C,G.Prefiltered,0,4,Prefiltered));
             }); FlushRenderingCommands(); }
@@ -3480,6 +3483,111 @@ TEST_F(FMaterialRenderingVulkanTests, DefaultLitSpecularMatchesForwardDeferredDi
         }
         if(const auto* Directory=std::getenv("DURIN_MATERIAL_SPECULAR_EVIDENCE_DIR"))
             ASSERT_TRUE(FFileHelper::SaveArrayToFile(std::as_bytes(std::span(Numerical)),std::filesystem::path(Directory)/"numerical.csv"));
+        // A metal isolates specular radiance. Compare the same pixel before and after coverage.
+        const FVector3 Point{26.5 / 48.0 - 1.0, 1.0 - 48.5 / 48.0, .5};
+        const auto Observe = [&]() {
+            FObservation Frame;
+            Render(Instances[0]->GetRenderProxy(), Instances[0]->GetRenderProxy(), Frame);
+            FVector3f RGB{};
+            if (!Frame.HDR.empty())
+                for (uint32 C = 0; C < 3; ++C) RGB[C] = Half(Frame.HDR, (48 * 96 + 26) * 4 + C);
+            return RGB;
+        };
+        const auto Baseline = Observe();
+        ASSERT_GT(Baseline.x, .01f);
+        const auto Spawn = [&](const char* Name, float Radius, float Brightness) {
+            auto* Capture = World->SpawnActor<ASphereReflectionCaptureActor>(Name)->GetSphereReflectionCaptureComponent();
+            Capture->SetWorldLocation(Point);
+            Capture->SetInfluenceRadius(Radius);
+            Capture->SetBrightness(Brightness);
+            Capture->SetSource(Sky.Get());
+            return Capture;
+        };
+        const auto Snapshot = [&]() {
+            std::shared_ptr<const FReflectionCaptureList> Result;
+            EnqueueRenderCommand("CaptureSnapshot", [&](FRHICommandListImmediate&) {
+                Result = Scene->EnvironmentLighting->Reflections.Published;
+            });
+            FlushRenderingCommands();
+            return Result;
+        };
+        auto* Large = Spawn("LargeSphere", 4, 2);
+        auto* Small = Spawn("SmallSphere", 1, 4);
+        for (int I = 0; I < 30 && !Snapshot(); ++I) Observe();
+        auto Pinned = Snapshot();
+        ASSERT_TRUE(Pinned);
+        ASSERT_EQ(Pinned->size(), 2u);
+        EXPECT_EQ(Pinned->front().Slot, Pinned->back().Slot);
+        EXPECT_NEAR(Observe().x / Baseline.x, 4.f, .04f);
+        Small->SetWorldLocation(Point + FVector3(.8, 0, 0));
+        EXPECT_NEAR(Observe().x / Baseline.x, 3.f, .04f);
+        Large->SetSource(nullptr);
+        EXPECT_NEAR(Observe().x / Baseline.x, 2.5f, .04f);
+        SkyLight->SetEnabled(false);
+        EXPECT_NEAR(Observe().x / Baseline.x, 2.f, .04f);
+        // Keep every previous view alive. Each new source must use another slot.
+        std::vector<std::shared_ptr<const FReflectionCaptureList>> Readers{Pinned};
+        TStrongObjectPtr<DTextureCube> Directional(NewObject<DTextureCube>());
+        const auto ReplaceCube = [&] {
+            auto Data = std::make_unique<FTextureCubePlatformData>();
+            Data->PixelFormat = EPixelFormat::RGBA32_FLOAT;
+            uint32 Index = 0;
+            for (auto& Face : Data->Faces)
+            {
+                Face.PixelFormat = Data->PixelFormat;
+                const std::array<float,4> Color{float(Index == 2), float(Index == 3), 0.f, 1.f};
+                FByteBuffer Bytes(sizeof(Color));
+                std::memcpy(Bytes.data(), Color.data(), sizeof(Color));
+                Face.Mips.push_back({FSharedByteBuffer::Take(std::move(Bytes)),1,1,16});
+                ++Index;
+            }
+            Directional->SetPlatformData(std::move(Data));
+            Directional->UpdateResource();
+            FlushRenderingCommands();
+        };
+        const auto AwaitCapture = [&] {
+            for (int I = 0; I < 30; ++I)
+            {
+                Observe();
+                if (auto Current = Snapshot()) return Current;
+            }
+            return std::shared_ptr<const FReflectionCaptureList>{};
+        };
+        ReplaceCube();
+        Small->SetSource(Directional.Get());
+        Small->SetWorldLocation(Point - FVector3(0, .75, 0));
+        auto Projected = AwaitCapture();
+        ASSERT_TRUE(Projected);
+        EXPECT_NE(Projected->front().Slot->Index, Pinned->front().Slot->Index);
+        const auto Positive = Observe();
+        Small->SetWorldLocation(Point + FVector3(0, .75, 0));
+        const auto Negative = Observe();
+        EXPECT_GT(Positive.x, Negative.x + .01f);
+        EXPECT_GT(Negative.y, Positive.y + .01f);
+        EXPECT_EQ(Snapshot()->front().Slot, Projected->front().Slot);
+        Readers.push_back(std::move(Projected));
+        while (Readers.size() < FReflectionEnvironmentSceneData::Capacity)
+        {
+            ReplaceCube();
+            auto Current = AwaitCapture();
+            ASSERT_TRUE(Current);
+            for (const auto& Reader : Readers)
+                EXPECT_NE(Reader->front().Slot->Index, Current->front().Slot->Index);
+            Readers.push_back(std::move(Current));
+        }
+        ReplaceCube();
+        Observe();
+        EXPECT_FALSE(Snapshot());
+        Readers.pop_back();
+        auto Recovered = AwaitCapture();
+        EXPECT_TRUE(Recovered);
+        Readers.clear();
+        Recovered.reset();
+        Small->SetSource(nullptr);
+        EXPECT_NEAR(Observe().x, 0.f, .001f);
+        Directional->ReleaseResource();
+        EXPECT_FALSE(Snapshot());
+        Pinned.reset();
         Sky->ReleaseResource(); FlushRenderingCommands();
     }
     CollectGarbage(EObjectFlags::Standalone); FlushRenderingCommands();
@@ -4044,7 +4152,7 @@ TEST_F(FMaterialRenderingVulkanTests, ClearCoatMatchesForwardDeferredDirectAndEn
 				{
 					FObservation Warm;
 					Render(Materials[2]->GetRenderProxy(), Materials[2]->GetRenderProxy(), Warm);
-					EnqueueRenderCommand("SpecularSkyReady", [&](FRHICommandListImmediate&) { Ready = bool(Scene->SkyLighting->Published); });
+					EnqueueRenderCommand("SpecularSkyReady", [&](FRHICommandListImmediate&) { Ready = bool(Scene->EnvironmentLighting->Sky.Published); });
 					FlushRenderingCommands();
 				} while (!Ready && std::chrono::steady_clock::now() < Deadline);
 				ASSERT_TRUE(Ready);
@@ -4054,7 +4162,7 @@ TEST_F(FMaterialRenderingVulkanTests, ClearCoatMatchesForwardDeferredDirectAndEn
 			if (Environment)
 			{
 				EnqueueRenderCommand("SpecularEnvironmentReference", [&](FRHICommandListImmediate& C) {
-					const auto& G = *Scene->SkyLighting->Published;
+					const auto& G = *Scene->EnvironmentLighting->Sky.Published;
 					auto* Brdf = FSceneInterfaceTestAccess::GetEnvironmentBrdf_RenderThread(C, *Scene);
 					ASSERT_TRUE(Brdf);
 					LutWidth = Brdf->GetSizeX();

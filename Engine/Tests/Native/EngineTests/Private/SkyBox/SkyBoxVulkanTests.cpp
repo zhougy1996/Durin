@@ -991,7 +991,7 @@ TEST_F(FSkyBoxVulkanTests, SamplesPanoramaFacesMipsBoundariesAndHdrOnSkyMesh)
 				EXPECT_GT(Stats.StaticMesh.DrawCalls, 0u);
 			}
 			EnqueueRenderCommand("CheckSkyUpdateAfterDraw", [&](FRHICommandListImmediate&) {
-				EXPECT_FALSE(Scene.SkyLighting->bUpdatePending);
+				EXPECT_FALSE(Scene.EnvironmentLighting->Sky.bUpdatePending);
 			});
 			FlushRenderingCommands();
 			EXPECT_NE(References[0], References[1]);
@@ -1464,7 +1464,7 @@ static void ValidateDynamicSkyLighting(Durin::FRendererModule& Renderer, Durin::
     auto& Scene = static_cast<FScene&>(*World->GetRenderScene());
     FTextureRHIRef SharedBrdf;
     EnqueueRenderCommand("CheckBrdfWithoutSky", [&](FRHICommandListImmediate& Cmd) {
-        ASSERT_FALSE(Scene.SkyLighting->Published);
+        ASSERT_FALSE(Scene.EnvironmentLighting->Sky.Published);
         SharedBrdf = FSceneInterfaceTestAccess::GetEnvironmentBrdf_RenderThread(Cmd, Scene);
         ASSERT_TRUE(SharedBrdf);
         FByteBuffer Pixels;
@@ -1519,10 +1519,10 @@ static void ValidateDynamicSkyLighting(Durin::FRendererModule& Renderer, Durin::
         OtherWorld->SendAllEndOfFrameUpdates();
         EnqueueRenderCommand("EndSkyTick",[&](FRHICommandListImmediate& Cmd) {
             Renderer.BeginFrame_RenderThread(Cmd);
-            Ready=bool(Scene.SkyLighting->Published);
+            Ready=bool(Scene.EnvironmentLighting->Sky.Published);
             if (Ready)
             {
-                const auto& G=*Scene.SkyLighting->Published;
+                const auto& G=*Scene.EnvironmentLighting->Sky.Published;
                 Revision=G.Revision;
                 PublishedRequest=G.Request;
                 if (G.Radiance) EXPECT_EQ(G.Radiance->GetNumMips(),8u);
@@ -1553,8 +1553,8 @@ static void ValidateDynamicSkyLighting(Durin::FRendererModule& Renderer, Durin::
     const auto ReadFilterOutputs = [&](bool bCaptured) {
         EnqueueRenderCommand("ReadSkyFilterSubresources", [&](FRHICommandListImmediate& Cmd) {
             FSkyValidationFrame Frame(Cmd);
-            ASSERT_TRUE(Scene.SkyLighting->Published);
-            const auto& Generation = *Scene.SkyLighting->Published;
+            ASSERT_TRUE(Scene.EnvironmentLighting->Sky.Published);
+            const auto& Generation = *Scene.EnvironmentLighting->Sky.Published;
             const auto Read = [&](const FTextureRHIRef& Texture, const char* Product, uint32 Size, uint32 Mips, uint32 Faces) {
                 ASSERT_TRUE(Texture) << Product;
                 ASSERT_EQ(Texture->GetFormat(), EPixelFormat::RGBA16_FLOAT);
@@ -1628,7 +1628,7 @@ static void ValidateDynamicSkyLighting(Durin::FRendererModule& Renderer, Durin::
         ASSERT_TRUE(WaitForSelectedSkyCapture());
         EnqueueRenderCommand("ValidateSkyHotspot",[&](FRHICommandListImmediate& Cmd) {
             Cmd.GetExecutor().SubmitBeginFrame();
-            const auto& G=*Scene.SkyLighting->Published;
+            const auto& G=*Scene.EnvironmentLighting->Sky.Published;
             FByteBuffer Pixels;
             FSkyIrradianceSH Rows{};
             Testing::ReadSkySH(Cmd, G, Rows);
@@ -1700,15 +1700,15 @@ static void ValidateDynamicSkyLighting(Durin::FRendererModule& Renderer, Durin::
         ASSERT_TRUE(WaitForSelectedSkyCapture());
         EnqueueRenderCommand("ValidateSkyEnergy",[&](FRHICommandListImmediate& Cmd) {
             Cmd.GetExecutor().SubmitBeginFrame();
-            EXPECT_TRUE(OtherScene.SkyLighting->Published);
-            if (OtherScene.SkyLighting->Published)
+            EXPECT_TRUE(OtherScene.EnvironmentLighting->Sky.Published);
+            if (OtherScene.EnvironmentLighting->Sky.Published)
             {
                 FSkyIrradianceSH OtherRows{};
-                Testing::ReadSkySH(Cmd, *OtherScene.SkyLighting->Published, OtherRows);
+                Testing::ReadSkySH(Cmd, *OtherScene.EnvironmentLighting->Sky.Published, OtherRows);
                 EXPECT_NEAR(Testing::EvaluateSkySH(OtherRows, {0, 0, 1}).x, 3.14159265f, 0.01f);
-                EXPECT_NE(OtherScene.SkyLighting->Published->Owner,Scene.SkyLighting->Published->Owner);
+                EXPECT_NE(OtherScene.EnvironmentLighting->Sky.Published->Owner,Scene.EnvironmentLighting->Sky.Published->Owner);
             }
-            const auto& G=*Scene.SkyLighting->Published;
+            const auto& G=*Scene.EnvironmentLighting->Sky.Published;
             FSkyIrradianceSH Rows{};
             Testing::ReadSkySH(Cmd, G, Rows);
             for(uint32 Face=0;Face<6;++Face)
@@ -1750,7 +1750,7 @@ static void ValidateDynamicSkyLighting(Durin::FRendererModule& Renderer, Durin::
         for(int Attempt=0;Attempt<8 && !Backpressured;++Attempt)
         {
             const uint64 BeforeRecapture=PublishedRequest;
-            EnqueueRenderCommand("RetainSkyConsumer",[&](FRHICommandListImmediate&) { Retained.push_back(Scene.SkyLighting->Published); });
+            EnqueueRenderCommand("RetainSkyConsumer",[&](FRHICommandListImmediate&) { Retained.push_back(Scene.EnvironmentLighting->Sky.Published); });
             FlushRenderingCommands();
             Light->Recapture();
             std::this_thread::sleep_for(std::chrono::milliseconds(270));
@@ -1766,7 +1766,7 @@ static void ValidateDynamicSkyLighting(Durin::FRendererModule& Renderer, Durin::
         }
         EXPECT_TRUE(Backpressured);
         EnqueueRenderCommand("CheckLastGoodSky",[&](FRHICommandListImmediate&) {
-            EXPECT_EQ(Scene.SkyLighting->Published,Retained.back());
+            EXPECT_EQ(Scene.EnvironmentLighting->Sky.Published,Retained.back());
             Retained.clear();
         });
         FlushRenderingCommands();
@@ -1841,7 +1841,7 @@ static void ValidateDynamicSkyLighting(Durin::FRendererModule& Renderer, Durin::
     }
     std::weak_ptr<const FSkyLightingGeneration> LastSceneLease;
     EnqueueRenderCommand("ObserveLastSkyLease", [&](FRHICommandListImmediate&) {
-        LastSceneLease = OtherScene.SkyLighting->Job ? OtherScene.SkyLighting->Job->Output : OtherScene.SkyLighting->Published;
+        LastSceneLease = OtherScene.EnvironmentLighting->Sky.Job ? OtherScene.EnvironmentLighting->Sky.Job->Output : OtherScene.EnvironmentLighting->Sky.Published;
     });
     FlushRenderingCommands();
     EXPECT_FALSE(LastSceneLease.expired());

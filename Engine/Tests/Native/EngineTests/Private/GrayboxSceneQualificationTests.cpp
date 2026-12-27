@@ -97,7 +97,7 @@ static void QualifyGraybox(Durin::FRendererModule& Renderer)
 			EnqueueRenderCommand("Graybox", [&](FRHICommandListImmediate& Cmd) {
 				std::optional<Tests::FSceneQualificationFrame> Frame(Cmd);
 				Renderer.BeginFrame_RenderThread(Cmd);
-				if (!Scene.SkyLighting->Published && std::string_view(Name) != "nosky") return;
+				if (!Scene.EnvironmentLighting->Sky.Published && std::string_view(Name) != "nosky") return;
 				auto Target = GDynamicRHI->RHICreateTexture(Cmd, FRHITextureCreateDesc::Create2D("Graybox", Width, Height, EPixelFormat::SRGBA8_UNORM)
 					.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource | ETextureCreateFlags::CPUReadback));
 				ASSERT_TRUE(Target);

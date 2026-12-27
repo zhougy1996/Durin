@@ -13,6 +13,7 @@
 
 #include "Resources/FullscreenGeometryResources.h"
 #include "Resources/DeferredLightingResources.h"
+#include "Resources/TextureSubresourceRange.h"
 #include "Resources/RenderTargetLayouts.h"
 #include "RHI.h"
 #include "RHICommandList.h"
@@ -73,6 +74,23 @@ namespace Durin
 	DURIN_IMPLEMENT_GLOBAL_SHADER(FDeferredProductionVertexShader);
 	DURIN_IMPLEMENT_GLOBAL_SHADER(FDeferredDirectionalLightPS);
 	DURIN_IMPLEMENT_GLOBAL_SHADER(FDeferredProductionFragmentShader);
+
+	class FDeferredReflectionPS final : public FGlobalShader
+	{
+	public:
+		BEGIN_RDG_SHADER_PARAMETER_STRUCT(FDeferredReflectionPS, "DeferredReflection", ERDGPassType::Graphics)
+			RDG_SHADER_UNIFORM_BUFFER_REF(FViewUniformShaderParameters, View)
+			RDG_SHADER_UNIFORM_BUFFER(Deferred)
+			RDG_SHADER_STRUCT_INCLUDE(FDeferredCompositionShaderParameters, Inputs)
+			RDG_SHADER_UNIFORM_BUFFER(ReflectionEnvironment)
+			RDG_SHADER_TEXTURE_SRV(ReflectionCubes, "TextureCubeArray<float4>")
+			RENDER_TARGET_BINDING_SLOTS()
+		END_RDG_SHADER_PARAMETER_STRUCT()
+		DURIN_DECLARE_GLOBAL_SHADER(FDeferredReflectionPS, FGlobalShader, "/Engine/DeferredReflectionLighting",
+			EShaderFrequency::Fragment, "ProductionFragmentMain");
+	};
+	DURIN_IMPLEMENT_GLOBAL_SHADER(FDeferredReflectionPS);
+
 	const FGlobalShaderSetRegistration GDeferredDirectionalShaderSet(
 		"Renderer", "DeferredDirectionalLighting.LocalBuffer",
 		EShaderRequestEligibility::GameAndEditor,
@@ -83,6 +101,8 @@ namespace Durin
 		EShaderRequestEligibility::GameAndEditor,
 		{&FDeferredProductionVertexShader::StaticType(),
 		 &FDeferredProductionFragmentShader::StaticType()});
+	const FGlobalShaderSetRegistration GReflectionShaderSet("Renderer", "DeferredReflectionLighting",
+		EShaderRequestEligibility::GameAndEditor, {&FDeferredReflectionPS::StaticType()});
 
 } // namespace Durin
 
@@ -182,7 +202,8 @@ namespace Durin::DeferredLighting
 	auto HasValidLightingInputs(const FViewInfo& View, const FSceneTextures& SceneTextures) -> bool
 	{
 		return SceneTextures.Color && SceneTextures.Depth && View.ViewRect.Width && View.ViewRect.Height
-			&& HasValidInputs(View.DeferredLightingInputs);
+			&& HasValidInputs(View.DeferredLightingInputs)
+			&& (!View.Resolved.Scene.Reflections || GetGlobalShaderMap().GetShader<FDeferredReflectionPS>().GetRHIShader(false));
 	}
 
 	template<typename VertexShader, typename PixelShader>
@@ -216,7 +237,6 @@ namespace Durin::DeferredLighting
 		Base.RenderTargets[0] = LoadSceneColor(SceneTextures);
 		const auto& Map = GetGlobalShaderMap();
 		const auto Vertex = Map.GetShader<FDeferredProductionVertexShader>();
-		const auto Pixel = Map.GetShader<FDeferredProductionFragmentShader>();
 		const auto Begin = [&Timing = View.Observation.SceneColorTiming](FRHICommandListImmediate& Cmd) {
 			Timing.BeginLighting(Cmd);
 		};
@@ -238,14 +258,46 @@ namespace Durin::DeferredLighting
 
 		if (!bDiagnostic)
 		{
-			auto Composition = Graph.AllocParameters<FProductionDeferredPassParameters>();
-			*Composition = Base;
-			Graph.AddRasterPass(RDG_EVENT_NAME("Scene.ProductionDeferred"), Composition,
-				[&Geometry, &Resources, Rect, Vertex, Pixel, Begin, End, bHasLights](FRHICommandListImmediate& Cmd, const FProductionDeferredPassParameters& Params) {
-					Begin(Cmd);
-					DrawFullscreen(Cmd, Geometry, Rect, Resources, Vertex, Pixel, true, Params);
-					if (!bHasLights) End(Cmd);
-				});
+			const auto AddComposition = [&]<typename T>(const TShaderMapRef<T>& Pixel, auto& Composition) {
+				Composition->View = Base.View;
+				Composition->Inputs = Base.Inputs;
+				Composition->Deferred = Base.Deferred;
+				Composition->RenderTargets = Base.RenderTargets;
+				Graph.AddRasterPass(RDG_EVENT_NAME("Scene.ProductionDeferred"), Composition,
+					[&Geometry, &Resources, Rect, Vertex, Pixel, Begin, End, bHasLights](FRHICommandListImmediate& Cmd, const typename T::FParameters& Params) {
+						Begin(Cmd);
+						DrawFullscreen(Cmd, Geometry, Rect, Resources, Vertex, Pixel, true, Params);
+						if (!bHasLights) End(Cmd);
+					});
+			};
+			if (const auto& Captures = View.Resolved.Scene.Reflections)
+			{
+				struct FSphere { FVector4f CenterRadius, SlotBrightness; };
+				struct FUniform
+				{
+					uint32 Count;
+					float MaxMip;
+					float Padding[2];
+					std::array<FSphere, FReflectionEnvironmentSceneData::Capacity> Spheres;
+				} Uniform{};
+				const auto& Array = Captures->front().Slot->Array;
+				Uniform.MaxMip = float(Array->GetNumMips() - 1);
+				for (const auto& [Proxy, Slot] : *Captures)
+					Uniform.Spheres[Uniform.Count++] = {
+						FVector4f(FVector3f(Proxy->Center - View.ViewLocation), Proxy->Radius),
+						FVector4f(float(Slot->Index), Proxy->Brightness, 0, 0)};
+				const auto Texture = Graph.RegisterExternalTexture(Array, "Reflection.Cubes",
+					ERHIAccess::GraphicsShaderRead, ERHIAccess::GraphicsShaderRead);
+				auto Composition = Graph.AllocParameters<FDeferredReflectionPS::FParameters>();
+				Composition->ReflectionCubes = Graph.CreateSRV(Texture, GetFullTextureSubresourceRange(*Array));
+				Composition->ReflectionEnvironment = Commands.CreateUniformBufferRange(&Uniform, sizeof(Uniform));
+				AddComposition(Map.GetShader<FDeferredReflectionPS>(), Composition);
+			}
+			else
+			{
+				auto Composition = Graph.AllocParameters<FProductionDeferredPassParameters>();
+				AddComposition(Map.GetShader<FDeferredProductionFragmentShader>(), Composition);
+			}
 		}
 
 		if (!bHasLights) return;

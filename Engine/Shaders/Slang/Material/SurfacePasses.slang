@@ -103,10 +103,11 @@ float4 FragmentMain(
     }
     direct = AccumulateViewLocalLights(direct, s.baseColor, s.metallic, s.specular, shading.effectiveRoughness,
         input.worldPosition, lightingFrame, LocalLights, Lighting.NumGridLights, uint2(input.pos.xy), s.clearCoat, s.clearCoatRoughness);
+    FIncidentReflections incident = {float3(0), float3(0), 1.0};
     float3 environment = EvaluateSurfaceEnvironmentLighting(s.baseColor,
         s.metallic, s.specular, shading.effectiveRoughness, s.ambientOcclusion,
         lightingFrame, SkyIrradianceSH, EnvironmentPrefiltered,
-        EnvironmentBrdfLut, EnvironmentSampler, Lighting.EnvironmentRotation, Lighting.EnvironmentControl, s.clearCoat, s.clearCoatRoughness);
+        EnvironmentBrdfLut, EnvironmentSampler, Lighting.EnvironmentRotation, Lighting.EnvironmentControl, s.clearCoat, s.clearCoatRoughness, incident);
     return ComposeSurfaceLighting(direct, environment, s.emissive, s.opacity);
 #endif
 }

@@ -1129,6 +1129,14 @@ namespace Durin
 		}
 	}
 
+	static auto ReflectedSlot(const FShaderCompilerOutput& Compiled, size_t Index, std::string_view Name)
+	{
+		const auto& Bindings = Compiled.CompiledShaders[Index]->Reflection.ResourceBindings;
+		const auto It = std::ranges::find(Bindings, Name, &FShaderResourceBinding::Name);
+		require(It != Bindings.end() && It->SetIndex == 0);
+		return It->BindingIndex;
+	}
+
 	TEST_F(FVulkanThreadedTextureSamplingTests, DiscardUpdatesBoundBuffersAndTypedWritesSurviveReadback)
 	{
 		FShaderCompileOptions Options(VulkanShaderTarget);
@@ -1155,12 +1163,6 @@ namespace Durin
 			}
 		)", Options);
 		ASSERT_TRUE(Compiled) << FormatShaderCompilerErrors(Compiled.Errors);
-		const auto Slot = [&](size_t Index, std::string_view Name) {
-			const auto& Bindings = Compiled.CompiledShaders[Index]->Reflection.ResourceBindings;
-			const auto It = std::ranges::find(Bindings, Name, &FShaderResourceBinding::Name);
-			require(It != Bindings.end() && It->SetIndex == 0);
-			return It->BindingIndex;
-		};
 		VulkanRHI::RunVulkanTestFrame([&] {
 			auto& Cmd = FRHICommandListImmediate::Get();
 			Cmd.SwitchPipeline(ERHIPipeline::Graphics);
@@ -1237,10 +1239,10 @@ namespace Durin
 			Discard(Blue, 30);
 			Cmd.SetComputePipelineState(*Pipelines[0]);
 			Cmd.SetShaderParameters(Shaders[0], std::array{
-				FRHIShaderParameterResource{.Resource = ColorView, .BindingIndex = Slot(0, "Color"), .Type = ERHIBindingType::TexelBufferSRV},
-				FRHIShaderParameterResource{.Resource = GreenView, .BindingIndex = Slot(0, "Green"), .Type = ERHIBindingType::BufferSRV},
-				FRHIShaderParameterResource{.Resource = BlueView, .BindingIndex = Slot(0, "Blue"), .Type = ERHIBindingType::BufferSRV},
-				FRHIShaderParameterResource{.Resource = Write, .BindingIndex = Slot(0, "Result"), .Type = ERHIBindingType::TexelBufferUAV}});
+				FRHIShaderParameterResource{.Resource = ColorView, .BindingIndex = ReflectedSlot(Compiled, 0, "Color"), .Type = ERHIBindingType::TexelBufferSRV},
+				FRHIShaderParameterResource{.Resource = GreenView, .BindingIndex = ReflectedSlot(Compiled, 0, "Green"), .Type = ERHIBindingType::BufferSRV},
+				FRHIShaderParameterResource{.Resource = BlueView, .BindingIndex = ReflectedSlot(Compiled, 0, "Blue"), .Type = ERHIBindingType::BufferSRV},
+				FRHIShaderParameterResource{.Resource = Write, .BindingIndex = ReflectedSlot(Compiled, 0, "Result"), .Type = ERHIBindingType::TexelBufferUAV}});
 			for (uint32 I = 0; I < 4; ++I)
 			{
 				// Change just one allocation at a time without rebinding any descriptor.
@@ -1258,9 +1260,9 @@ namespace Durin
 				FRHITransitionInfo::Whole(Output, ERHIAccess::Discard, ERHIAccess::ComputeShaderReadWrite)});
 			Cmd.SetComputePipelineState(*Pipelines[1]);
 			Cmd.SetShaderParameters(Shaders[1], std::array{
-				FRHIShaderParameterResource{.Resource = Read, .BindingIndex = Slot(1, "ReadResult"), .Type = ERHIBindingType::TexelBufferSRV},
+				FRHIShaderParameterResource{.Resource = Read, .BindingIndex = ReflectedSlot(Compiled, 1, "ReadResult"), .Type = ERHIBindingType::TexelBufferSRV},
 				FRHIShaderParameterResource{.Resource = Cmd.CreateUnorderedAccessView(Output, FRHIViewDesc::CreateTextureUAV()),
-					.BindingIndex = Slot(1, "Pixels"), .Type = ERHIBindingType::StorageImage}});
+					.BindingIndex = ReflectedSlot(Compiled, 1, "Pixels"), .Type = ERHIBindingType::StorageImage}});
 			Cmd.Dispatch(4, 1, 1);
 			// A repeated dispatch with identical bindings still needs a fresh desktop compute set.
 			Cmd.Transition({Output, ERHIAccess::ComputeShaderReadWrite, ERHIAccess::ComputeShaderReadWrite});
@@ -1951,11 +1953,11 @@ namespace Durin
 		Options.EntryPoints = {"WriteFace", "SampleCubes"};
 		Options.Frequencies = {EShaderFrequency::Compute, EShaderFrequency::Compute};
 		const auto Compiled = FSlangShaderCompiler().CompileSource("CubeArray", "/Unit/CubeArray.slang", R"(
-			[[vk::binding(0, 0)]] RWTexture2D<float4> Output;
-			[[vk::binding(1, 0)]] TextureCubeArray<float4> Cubes;
-			[[vk::binding(2, 0)]] TextureCube<float4> Second;
-			[[vk::binding(3, 0)]] SamplerState Point;
-			[[vk::binding(4, 0)]] TextureCubeArray<float4> Subarray;
+			RWTexture2D<float4> Output;
+			TextureCubeArray<float4> Cubes;
+			TextureCube<float4> Second;
+			SamplerState Point;
+			TextureCubeArray<float4> Subarray;
 			[numthreads(1,1,1)]
 			void WriteFace() { Output[uint2(0,0)] = float4(0,0,2,1); }
 			[numthreads(1,1,1)]
@@ -2013,7 +2015,7 @@ namespace Durin
 				Cmd.Dispatch(1, 1, 1);
 			};
 			Cmd.TransitionInternal({Cubes, Face, ERHIAccess::ComputeShaderRead, ERHIAccess::ComputeShaderReadWrite});
-			Dispatch(0, std::array{FRHIShaderParameterResource{.Resource = Write, .BindingIndex = 0, .Type = ERHIBindingType::StorageImage}});
+			Dispatch(0, std::array{FRHIShaderParameterResource{.Resource = Write, .BindingIndex = ReflectedSlot(Compiled, 0, "Output"), .Type = ERHIBindingType::StorageImage}});
 			Cmd.TransitionInternal({Cubes, Face, ERHIAccess::ComputeShaderReadWrite, ERHIAccess::TransferRead});
 			Cmd.Transition({Copy, ERHIAccess::Discard, ERHIAccess::TransferWrite});
 			Cmd.CopyTexture(Cubes, Copy, std::array{FRHITextureCopyRegion{
@@ -2027,11 +2029,11 @@ namespace Durin
 			auto Sampler = GDynamicRHI->RHICreateSampler(FRHISamplerDesc{});
 			auto Output = Cmd.CreateUnorderedAccessView(Samples, FRHIViewDesc::CreateTextureUAV());
 			Dispatch(1, std::array{
-				FRHIShaderParameterResource{.Resource = Output, .BindingIndex = 0, .Type = ERHIBindingType::StorageImage},
-				FRHIShaderParameterResource{.Resource = Array, .BindingIndex = 1, .Type = ERHIBindingType::Texture},
-				FRHIShaderParameterResource{.Resource = Second, .BindingIndex = 2, .Type = ERHIBindingType::Texture},
-				FRHIShaderParameterResource{.Resource = Sampler, .BindingIndex = 3, .Type = ERHIBindingType::Sampler},
-				FRHIShaderParameterResource{.Resource = Subarray, .BindingIndex = 4, .Type = ERHIBindingType::Texture}});
+				FRHIShaderParameterResource{.Resource = Output, .BindingIndex = ReflectedSlot(Compiled, 1, "Output"), .Type = ERHIBindingType::StorageImage},
+				FRHIShaderParameterResource{.Resource = Array, .BindingIndex = ReflectedSlot(Compiled, 1, "Cubes"), .Type = ERHIBindingType::Texture},
+				FRHIShaderParameterResource{.Resource = Second, .BindingIndex = ReflectedSlot(Compiled, 1, "Second"), .Type = ERHIBindingType::Texture},
+				FRHIShaderParameterResource{.Resource = Sampler, .BindingIndex = ReflectedSlot(Compiled, 1, "Point"), .Type = ERHIBindingType::Sampler},
+				FRHIShaderParameterResource{.Resource = Subarray, .BindingIndex = ReflectedSlot(Compiled, 1, "Subarray"), .Type = ERHIBindingType::Texture}});
 
 			const auto CheckPixels = [&](FRHITexture* Texture, const auto& Expected) {
 				FByteBuffer Bytes;

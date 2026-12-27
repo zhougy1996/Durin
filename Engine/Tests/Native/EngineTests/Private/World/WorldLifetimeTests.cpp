@@ -114,7 +114,9 @@ namespace
 			LightLocations.erase(Light);
 		}
 
-		auto UpdateSkyLighting() -> void override {}
+		auto UpdateEnvironmentLighting() -> void override {}
+		auto UpdateReflectionCapture(const Durin::FReflectionCaptureProxy*,
+			std::shared_ptr<const Durin::FReflectionCaptureProxy>) -> void override {}
 		auto AddSkyLight(Durin::DSkyLightComponent*) -> void override {}
 		auto RemoveSkyLight(Durin::DSkyLightComponent*) -> void override {}
 		auto AddVolumetricCloud(

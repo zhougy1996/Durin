@@ -147,6 +147,13 @@ public float3 SampleSkyReflection(TextureCube<float4> radiance, SamplerState sta
     return radiance.SampleLevel(state, skyDirection, roughness * control.y).rgb * control.x;
 }
 
+public struct FIncidentReflections
+{
+    public float3 base;
+    public float3 coat;
+    public float remaining;
+};
+
 public float3 EvaluateSurfaceEnvironmentLighting(
     float3 baseColor,
     float metallic,
@@ -158,11 +165,12 @@ public float3 EvaluateSurfaceEnvironmentLighting(
     TextureCube<float4> prefilteredTexture,
     Texture2D<float4> brdfLutTexture,
     SamplerState environmentSampler,
-    float4 environmentRotation, float4 environmentControl, float clearCoat = 0.0, float clearCoatRoughness = 0.1)
+    float4 environmentRotation, float4 environmentControl, float clearCoat, float clearCoatRoughness,
+    FIncidentReflections local)
 {
     float3 reflection = RotateSkyDirection(frame.reflectionDirection, environmentRotation);
     float3 irradiance = SampleSkyDiffuse(irradianceSH, frame.normal, environmentRotation, environmentControl.x);
-    float3 prefiltered = SampleSkyReflection(prefilteredTexture, environmentSampler, reflection, roughness, environmentControl);
+    float3 prefiltered = local.base + local.remaining * SampleSkyReflection(prefilteredTexture, environmentSampler, reflection, roughness, environmentControl);
     float2 environmentBrdf = SampleEnvironmentBrdf(brdfLutTexture, environmentSampler, frame.NoV, roughness);
     float3 base = EvaluatePBREnvironmentLighting(
         baseColor, metallic, specular, roughness, ambientOcclusion,
@@ -170,7 +178,7 @@ public float3 EvaluateSurfaceEnvironmentLighting(
     float c = saturate(clearCoat);
     if (c == 0.0) return base;
     float rc = clearCoatRoughness;
-    float3 coatPrefiltered = SampleSkyReflection(prefilteredTexture, environmentSampler, reflection, rc, environmentControl);
+    float3 coatPrefiltered = local.coat + local.remaining * SampleSkyReflection(prefilteredTexture, environmentSampler, reflection, rc, environmentControl);
     float2 coatBrdf = SampleEnvironmentBrdf(brdfLutTexture, environmentSampler, frame.NoV, rc);
     float Fc = 0.04 + 0.96 * pow(1.0 - frame.NoV, 5.0);
     float attenuation = 1.0 - c * Fc;

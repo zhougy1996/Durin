@@ -92,7 +92,7 @@ namespace Durin
 
 		auto& Shared = View.GraphResources;
 		// Water also uses the integrated BRDF to attenuate scattering without a sky.
-		const bool bNeedsBrdf = Meshes.Environment || HasDraws(EMeshPipelinePass::SingleLayerWater);
+		const bool bNeedsBrdf = Meshes.Environment || (bDeferredSceneColor && Scene.Reflections) || HasDraws(EMeshPipelinePass::SingleLayerWater);
 		auto* BrdfLut = bNeedsBrdf ? Resources.EnvironmentLighting.GetBrdfLut_RenderThread(Commands, Resources.RDGAllocator) : nullptr;
 		if (bNeedsBrdf && !BrdfLut) return false;
 		Shared.Environment = CreateDeferredEnvironmentParameters(Graph,

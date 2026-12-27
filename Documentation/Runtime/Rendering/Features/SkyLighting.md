@@ -74,7 +74,8 @@ the sampler. Scene removal leaves both available to other scenes.
 Forward, deferred, clear coat and water use the same rotation, prefiltered
 radiance lookup and split-sum functions. The view derives the maximum mip
 index from the published cube. The lookup uses roughness times that index.
-Water scattering consumes the BRDF even without sky radiance. Views without
+Water scattering and [deferred sphere reflections](DeferredDirectionalLighting.md#specified-sphere-reflections)
+consume the BRDF even without sky radiance. Views without
 any BRDF consumer bind the default black 2D texture. A required lookup that
 cannot be prepared reports renderer resources unavailable.
 

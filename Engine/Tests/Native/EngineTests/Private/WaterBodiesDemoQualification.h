@@ -138,7 +138,7 @@ static auto QualifyWaterBodiesDemo(Durin::FRendererModule& Renderer, bool bCooke
 		EnqueueRenderCommand("WaterDemoSky", [&](FRHICommandListImmediate& Commands) {
 			FSceneQualificationFrame Frame(Commands);
 			Renderer.BeginFrame_RenderThread(Commands);
-			SkyReady = bool(Scene->SkyLighting->Published);
+			SkyReady = bool(Scene->EnvironmentLighting->Sky.Published);
 		});
 		FlushRenderingCommands();
 		if (!SkyReady || !BedsReady()) std::this_thread::sleep_for(std::chrono::milliseconds(5));

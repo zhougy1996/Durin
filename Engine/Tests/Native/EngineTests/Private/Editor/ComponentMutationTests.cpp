@@ -126,11 +126,13 @@ namespace
 		auto RemovePrimitive(DPrimitiveComponent* Value) -> void override { Primitives.erase(Value); }
 		auto AddLight(DLightComponent* Value) -> void override { Lights[Value] = Value->GetWorldLocation(); }
 		auto RemoveLight(DLightComponent* Value) -> void override { Lights.erase(Value); }
+		auto UpdateReflectionCapture(const Durin::FReflectionCaptureProxy*,
+			std::shared_ptr<const Durin::FReflectionCaptureProxy>) -> void override {}
 		auto AddSkyLight(DSkyLightComponent*) -> void override {}
 		auto RemoveSkyLight(DSkyLightComponent*) -> void override {}
 		auto AddVolumetricCloud(DVolumetricCloudComponent*) -> void override {}
 		auto RemoveVolumetricCloud(DVolumetricCloudComponent*) -> void override {}
-		auto UpdateSkyLighting() -> void override {}
+		auto UpdateEnvironmentLighting() -> void override {}
 		auto UpdatePrimitiveTransform(FPrimitiveComponentId, const FMatrix&) -> void override {}
 		auto UpdatePrimitiveVisibility(FPrimitiveComponentId, bool) -> void override {}
 		auto UpdateMaterialParameterCollection(std::shared_ptr<const FMaterialParameterCollectionSnapshot>) -> void override {}

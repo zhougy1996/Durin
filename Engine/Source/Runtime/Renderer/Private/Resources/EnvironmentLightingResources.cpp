@@ -30,6 +30,13 @@
 
 namespace Durin
 {
+	auto ResolveSpecifiedEnvironmentCube_RenderThread(const FRHITextureReferenceRef& Reference) -> FRHITexture*
+	{
+		auto* Texture = Reference ? Reference->GetReferencedTexture_RenderThread() : nullptr;
+		return Texture && Texture->GetDimension() == ETextureDimension::TextureCube
+			&& Texture->GetFormat() == EPixelFormat::RGBA32_FLOAT && Texture->GetSizeX() <= 512 ? Texture : nullptr;
+	}
+
 	auto ImportSceneEnvironment(FRDGBuilder& Graph, const FSkyLightingGeneration* Environment,
 		FRendererResources& Resources, FRHITexture* BrdfLut) -> FSceneEnvironmentInputs
 	{
@@ -125,7 +132,7 @@ namespace Durin
 
         void AddCubeFilterPasses(FRDGBuilder& Graph, FRHICommandListImmediate& Commands,
             const TShaderMapRef<FSkyLightingShader>& Shader, FRHISampler* Sampler,
-            FRDGTextureSRVRef Source, FRDGTextureRef Output, ECubeFilter Filter)
+            FRDGTextureSRVRef Source, FRDGTextureRef Output, ECubeFilter Filter, uint32 FirstFace = 0)
         {
             const bool bSpecular = Filter == ECubeFilter::Specular;
             const uint32 Levels = Output->Desc.NumMips;
@@ -147,7 +154,7 @@ namespace Durin
                     Parameters->Source = SourceView;
                     Parameters->SourceSampler = Sampler;
                     Parameters->Params = Commands.CreateUniformBufferRange(&Uniform, sizeof(Uniform));
-                    Parameters->Output = Graph.CreateUAV(Output, {ERHITextureAspect::Color, Mip, 1, Face, 1});
+                    Parameters->Output = Graph.CreateUAV(Output, {ERHITextureAspect::Color, Mip, 1, FirstFace + Face, 1});
                     RendererPrivate::AddComputePass(Graph, std::format("Environment.{}.Mip{}.Face{}",
                         bSpecular ? "Specular" : "Radiance", Mip, Face), Parameters, Shader, {Groups, Groups, 1});
                 }
@@ -383,15 +390,117 @@ namespace Durin
         Commands.ImmediateFlush(EImmediateFlushType::DispatchToRHIThread, ERHISubmitFlags::SubmitToGPU);
     }
 
+    auto FEnvironmentLightingResources::ReleaseReflections_RenderThread(FRHICommandListImmediate& Commands,
+        FReflectionEnvironmentSceneData& Data) -> void
+    {
+        RetirePublished_RenderThread(Commands, std::move(Data.Published));
+        if (auto Job = std::move(Data.Pending)) Retirement.Retire(Job, Job->Completion);
+        Data.Array = nullptr;
+        Data.Slots = {};
+    }
+
+    auto FEnvironmentLightingResources::UpdateReflections_RenderThread(FRHICommandListImmediate& Commands,
+        FReflectionEnvironmentSceneData& Data, FRendererRDGAllocator& Allocator) -> bool
+    {
+        if (Data.Registered.empty())
+        {
+            if (Data.Array) ReleaseReflections_RenderThread(Commands, Data);
+            return false;
+        }
+        const auto* Caps = GDynamicRHI->RHIGetCapabilities();
+        if (!Caps->bSupportsSkyLighting || !EnumHasAnyFlags(Caps->SupportedTextureDimensions,
+            ERHITextureDimensionFlags::TextureCubeArray)) return false;
+
+        const auto Shader = GetGlobalShaderMap().GetShader<FSkyLightingShader>();
+        const auto Identity = GetEnvironmentShaderIdentity(Shader);
+        // Hold a completed candidate until the new snapshot has adopted it, if still selected.
+        std::shared_ptr<const FReflectionSlot> Finished;
+        if (Data.Pending)
+        {
+            const auto Status = Data.Pending->Completion.GetState();
+            if (Status == ERHIGPUSubmissionState::Complete) Finished = std::move(Data.Pending);
+            else if (Status != ERHIGPUSubmissionState::Pending && Status != ERHIGPUSubmissionState::Submitted)
+            {
+                auto Job = std::move(Data.Pending);
+                Retirement.Retire(Job, Job->Completion);
+            }
+        }
+
+        std::array<FReflectionCaptureBinding, FReflectionEnvironmentSceneData::Capacity> Selected;
+        size_t Count = 0, Admitted = 0;
+        FRHITexture* Missing = nullptr;
+        bool Loading = false;
+        for (const auto& Proxy : Data.Registered)
+        {
+            if (Admitted == Selected.size()) break;
+            if (!Proxy->Texture || Proxy->Texture->IsDefaultTexture()) { Loading = true; continue; }
+            auto* Source = ResolveSpecifiedEnvironmentCube_RenderThread(Proxy->Texture);
+            if (!Source) continue;
+            ++Admitted;
+            std::shared_ptr<const FReflectionSlot> Match;
+            for (const auto& Weak : Data.Slots)
+            {
+                auto Slot = Weak.lock();
+                if (Slot && Slot->Source.GetReference() == Source && Slot->FilterIdentity == Identity
+                    && Slot != Data.Pending && Slot->Completion.IsComplete())
+                {
+                    Match = std::move(Slot);
+                    break;
+                }
+            }
+            if (Match) Selected[Count++] = {Proxy, std::move(Match)};
+            else if (!Missing) Missing = Source;
+        }
+        const auto Bindings = std::span(Selected).first(Count);
+        if (Data.Published ? !std::ranges::equal(*Data.Published, Bindings) : Count != 0)
+        {
+            RetirePublished_RenderThread(Commands, std::move(Data.Published));
+            if (Count) Data.Published = std::make_shared<FReflectionCaptureList>(Bindings.begin(), Bindings.end());
+        }
+        if (Data.Pending) return true;
+        if (!Missing) return Loading;
+        const auto Free = std::ranges::find_if(Data.Slots, [](const auto& Slot) { return Slot.expired(); });
+        if (Free == Data.Slots.end() || !Shader.GetRHIShader(false) || !GetSampler_RenderThread()) return true;
+        if (!Data.Array)
+        {
+            const auto Desc = FRHITextureCreateDesc::CreateCubeArray("ReflectionEnvironment")
+                .SetExtent(SkySize).SetNumMips(SkyMipCount).SetArraySize(Data.Capacity * TextureCubeFaceCount)
+                .SetFormat(EPixelFormat::RGBA16_FLOAT)
+                .SetFlags(ETextureCreateFlags::ShaderResource | ETextureCreateFlags::Storage);
+            if (!GDynamicRHI->RHIIsTextureSupported(Desc)) return false;
+            Data.Array = GDynamicRHI->RHICreateTexture(Commands, Desc);
+            Commands.Transition({Data.Array, ERHIAccess::Discard, ERHIAccess::GraphicsShaderRead});
+        }
+        const uint32 Index = static_cast<uint32>(Free - Data.Slots.begin());
+        FRDGBuilder Graph;
+        const auto Input = Graph.RegisterExternalTexture(FTextureRHIRef(Missing), "Reflection.Source",
+            ERHIAccess::GraphicsShaderRead, ERHIAccess::GraphicsShaderRead);
+        const auto Output = Graph.RegisterExternalTexture(Data.Array, "Reflection.Cubes",
+            ERHIAccess::GraphicsShaderRead, ERHIAccess::GraphicsShaderRead);
+        AddCubeFilterPasses(Graph, Commands, Shader, Sampler.GetReference(),
+            Graph.CreateSRV(Input, GetFullTextureSubresourceRange(*Missing)), Output, ECubeFilter::Specular,
+            Index * TextureCubeFaceCount);
+        Graph.Execute(Commands, &Allocator);
+        Commands.SwitchPipeline(ERHIPipeline::Graphics);
+        Data.Pending = std::make_shared<FReflectionSlot>(Data.Array, FTextureRHIRef(Missing), Identity, Index,
+            Commands.BeginGPUSubmission({.Queue = GDynamicRHI->RHIGetQueueCapabilities().Graphics}));
+        *Free = Data.Pending;
+        Commands.EndGPUSubmission();
+        Commands.ImmediateFlush(EImmediateFlushType::DispatchToRHIThread, ERHISubmitFlags::SubmitToGPU);
+        return true;
+    }
+
     auto FEnvironmentLightingResources::UpdateScene_RenderThread(FRHICommandListImmediate& Commands,
         FScene& Scene, FRendererResources& Resources) -> void
     {
         CheckRenderingThread();
         const double CPUStart=Now();
         std::erase_if(Scenes, [](const auto& Entry) { return Entry.expired(); });
-        if (std::none_of(Scenes.begin(), Scenes.end(), [&](const auto& Entry) { return Entry.lock()==Scene.SkyLighting; }))
-            Scenes.emplace_back(Scene.SkyLighting);
-        auto& S=*Scene.SkyLighting;
+        if (std::none_of(Scenes.begin(), Scenes.end(), [&](const auto& Entry) { return Entry.lock()==Scene.EnvironmentLighting; }))
+            Scenes.emplace_back(Scene.EnvironmentLighting);
+        auto& State = *Scene.EnvironmentLighting;
+        auto& S = State.Sky;
+        State.bReflectionsPending = UpdateReflections_RenderThread(Commands, State.Reflections, Resources.RDGAllocator);
         S.bUpdatePending = false;
         const auto Light=Scene.GetSkyLight_RenderThread();
         const auto PendingLight=Scene.GetSkyLight_RenderThread(false);
@@ -557,17 +666,21 @@ namespace Durin
         -> std::shared_ptr<const FSkyLightingGeneration>
     {
         CheckRenderingThread();
-        const auto Result = Scene ? Scene->SkyLighting->Published : nullptr;
+        const auto Result = Scene ? Scene->EnvironmentLighting->Sky.Published : nullptr;
         return Result && Result->ShaderIdentities == GetSkyLightingShaderIdentities() ? Result : nullptr;
     }
     auto FEnvironmentLightingResources::ReleaseScene_RenderThread(FRHICommandListImmediate& Commands, FScene& Scene) -> void
     {
         CheckRenderingThread();
-        ReleaseSky_RenderThread(Commands, *Scene.SkyLighting);
+        ReleaseEnvironment_RenderThread(Commands, *Scene.EnvironmentLighting);
     }
 
-    auto FEnvironmentLightingResources::ReleaseSky_RenderThread(FRHICommandListImmediate& Commands, FSkyLightingSceneState& S) -> void
+    auto FEnvironmentLightingResources::ReleaseEnvironment_RenderThread(FRHICommandListImmediate& Commands, FEnvironmentLightingSceneState& State) -> void
     {
+        auto& Data = State.Reflections;
+        ReleaseReflections_RenderThread(Commands, Data);
+        State.bReflectionsPending = false;
+        auto& S = State.Sky;
         RetirePublished_RenderThread(Commands, std::move(S.Published));
         if (S.Job)
         {
@@ -582,7 +695,7 @@ namespace Durin
     {
         CheckRenderingThread();
         for (auto& Entry : Scenes)
-            if (auto Sky = Entry.lock()) ReleaseSky_RenderThread(Commands, *Sky);
+            if (auto Scene = Entry.lock()) ReleaseEnvironment_RenderThread(Commands, *Scene);
         if (Sampler || BrdfLut)
             RetirePublished_RenderThread(Commands,
                 std::make_shared<std::pair<FSamplerRHIRef, FTextureRHIRef>>(std::move(Sampler), std::move(BrdfLut)));

@@ -38,9 +38,9 @@ namespace Durin
 		auto ReleaseDeviceResources_RenderThread() -> void;
 		auto InitializeDefaultResources_RenderThread(FRHICommandListImmediate& Commands) -> void;
 		auto GetWaterData(FRDGBuilder& Graph, const FScene* Scene) const -> FRDGBufferSRVRef;
-		auto UpdateSkyLighting_RenderThread(FRHICommandListImmediate& Commands, FScene& Scene) -> void;
+		auto UpdateEnvironmentLighting_RenderThread(FRHICommandListImmediate& Commands, FScene& Scene) -> void;
 		auto GetPreparationConfig_RenderThread(ERHIFeatureLevel FeatureLevel) const -> FSceneRenderPreparationConfig;
-		std::unordered_set<FScene*> PendingSkyScenes;
+		std::unordered_set<FScene*> PendingEnvironmentScenes;
 		std::function<void(FGPUTimingQueryRHIRef)> ViewGPUTimingSink;
 		FSceneRenderPreparationConfig PreparationConfigRenderThread;
 		FRendererResourceCoordinator Coordinator;

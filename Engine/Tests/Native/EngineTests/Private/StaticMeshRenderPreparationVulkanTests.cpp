@@ -3388,7 +3388,7 @@ TEST(FInstancedLevelTests, ReopensSandboxInstancesAndDrawsFromAuthoredCameras)
 			ASSERT_EQ(Draw(), ERenderViewResult::Success);
 			const auto After = CheckPublished(9.f);
 			CheckInstances(OtherScene, OtherISM, 0.f);
-			OtherScene->UpdateSkyLighting();
+			OtherScene->UpdateEnvironmentLighting();
 			CheckInstances(OtherScene, OtherISM, 5.f);
 			EXPECT_EQ(After.Occlusion, Before.Occlusion);
 			EXPECT_EQ(After.Offset, Before.Offset);
@@ -3399,7 +3399,7 @@ TEST(FInstancedLevelTests, ReopensSandboxInstancesAndDrawsFromAuthoredCameras)
 		}
 	}
 	ASSERT_TRUE(ISM->SetInstanceCustomData(Last.Id, 31, std::array{10.f}));
-	Scene->UpdateSkyLighting();
+	Scene->UpdateEnvironmentLighting();
 	CheckPublished(10.f);
 	ASSERT_TRUE(ISM->SetInstanceCustomData(Last.Id, 31, std::array{12.f}));
 	ISM->UnregisterComponent();

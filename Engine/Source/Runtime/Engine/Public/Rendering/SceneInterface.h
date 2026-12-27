@@ -18,6 +18,7 @@ namespace Durin
 	class DLightComponent;
 	class DPrimitiveComponent;
 	class DSkyLightComponent;
+	struct FReflectionCaptureProxy;
 	class DVolumetricCloudComponent;
 	struct FMaterialParameterCollectionSnapshot;
 	struct FSplineMeshRenderDynamicData;
@@ -42,6 +43,8 @@ namespace Durin
 		virtual auto RemovePrimitive(DPrimitiveComponent* Primitive) -> void = 0;
 		virtual auto AddLight(DLightComponent* Light) -> void = 0;
 		virtual auto RemoveLight(DLightComponent* Light) -> void = 0;
+		virtual auto UpdateReflectionCapture(const FReflectionCaptureProxy* Previous,
+			std::shared_ptr<const FReflectionCaptureProxy> Next) -> void = 0;
 		virtual auto AddSkyLight(DSkyLightComponent* SkyLight) -> void = 0;
 		virtual auto RemoveSkyLight(DSkyLightComponent* SkyLight) -> void = 0;
 		virtual auto AddVolumetricCloud(
@@ -51,7 +54,7 @@ namespace Durin
 			DVolumetricCloudComponent* Cloud
 		) -> void = 0;
 
-		virtual auto UpdateSkyLighting() -> void = 0;
+		virtual auto UpdateEnvironmentLighting() -> void = 0;
 		// Render-thread structural material update; parameter values stay in stable Uniforms.
 		virtual auto UpdateStaticDrawListsForMaterials(std::span<FMaterialRenderProxy* const>) -> void {}
 		virtual auto InvalidateOcclusionHistory_RenderThread() -> void {}
