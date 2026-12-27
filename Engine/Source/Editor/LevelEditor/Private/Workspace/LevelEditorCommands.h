@@ -7,6 +7,9 @@
 #include "Misc/Guid.h"
 #include "Workspace/LevelEditorContext.h"
 
+namespace Durin { struct FAssetImportReport; }
+namespace Durin::AssetForge::Builtins { struct FSceneMeshInstance; }
+
 namespace Durin::LevelEditor
 {
 	class FWorldOutlinerHierarchy;
@@ -67,6 +70,8 @@ namespace Durin::LevelEditor
 			std::string Label;
 		};
 		static auto CanEditLevel(const FLevelEditorContext& Context, const DLevel* Level) -> bool;
+		static auto PlaceSceneInstances(const FLevelEditorContext& Context, TObjectKey<DLevel> TargetLevel,
+			std::span<const AssetForge::Builtins::FSceneMeshInstance> Instances, const FAssetImportReport& Report) -> void;
 		static auto ActorTypes(std::string_view Filter) -> std::vector<FActorType>;
 		auto CreateActor(FLevelEditorContext& Context, TObjectKey<DLevel> Level, TObjectKey<DClass> Class) const -> void;
 		auto ConfirmDelete(FLevelEditorContext& Context, const FOutlinerActorTargets& Targets) const -> void;

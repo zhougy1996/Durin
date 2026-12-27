@@ -67,6 +67,18 @@ namespace Durin::AssetForge::Builtins
 
 			if (!bGltf && !Private::ImportAssimpFormat(*Scene, Context)) return false;
 			auto& Document = Context.Document;
+			if (bGltf) Document.MetersPerUnit = 1.0;
+			else if (Extension == ".fbx" && Scene->mMetaData)
+			{
+				// FBX UnitScaleFactor is centimeters per current file unit. OriginalUnitScaleFactor
+				// describes the pre-export document and must not contribute a second conversion.
+				double Centimeters;
+				float Single;
+				if (Scene->mMetaData->Get("UnitScaleFactor", Centimeters))
+					Document.MetersPerUnit = Centimeters / 100.0;
+				else if (Scene->mMetaData->Get("UnitScaleFactor", Single))
+					Document.MetersPerUnit = static_cast<double>(Single) / 100.0;
+			}
 			if (Document.Materials.empty()) Document.Materials.push_back({.SourceMaterialIndex = 0});
 			if (!Private::ImportAssimpDocumentGeometry(*Scene, Options, bGltf, Document, Error))
 				return Private::FailImport(Context, ESceneImportDiagnosticCategory::InvalidReference,

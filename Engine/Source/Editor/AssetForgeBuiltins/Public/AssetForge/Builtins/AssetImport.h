@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Math/Transform.h"
 #include "Import/AssetImportResults.h"
 
 #include "AssetForgeBuiltinsAPI.h"
@@ -21,6 +22,17 @@ namespace Durin::AssetForge::Builtins
 	inline constexpr std::string_view SceneImporterId = "Durin.Scene";
 
 	enum class EAssetImportMeshMode : uint8 { Split, Combined };
+	enum class ESceneMeshPivot : uint8 { Source, BoundsCenter, BoundsBottomCenter };
+
+	struct FSceneGeometryOptions
+	{
+		ESceneMeshPivot Pivot = ESceneMeshPivot::Source;
+		bool bBakeUniformScale = false;
+		bool bConvertSceneUnit = true;
+		double UniformScale = 1.0;
+		auto operator==(const FSceneGeometryOptions&) const -> bool = default;
+	};
+
 	struct FAssetImportOptions
 	{
 		EAssetImportMeshMode MeshMode = EAssetImportMeshMode::Split;
@@ -30,7 +42,15 @@ namespace Durin::AssetForge::Builtins
 		bool bCreateMeshes = true;
 		bool bCreateMaterials = true;
 		bool bCreateTextures = true;
+		FSceneGeometryOptions Geometry;
 		auto operator==(const FAssetImportOptions&) const -> bool = default;
+	};
+
+	// One occurrence in the selected scenes, keyed to the split output, not its display name.
+	struct FSceneMeshInstance
+	{
+		std::string MeshIdentity;
+		FTransform WorldTransform;
 	};
 
 	struct FAssetImportSourceMesh
@@ -80,6 +100,7 @@ namespace Durin::AssetForge::Builtins
 	struct FAssetImportPreview
 	{
 		bool bSucceeded = false;
+		std::optional<double> SourceMetersPerUnit;
 		std::vector<FImportOutputSummary> Outputs;
 		std::vector<FSceneMaterialPreview> Materials;
 		std::vector<FImportDiagnostic> Diagnostics;
@@ -100,6 +121,8 @@ namespace Durin::AssetForge::Builtins
 		auto operator=(const FSceneImportPreview&) -> FSceneImportPreview& = delete;
 		ASSETFORGEBUILTINS_API auto Tick() -> void;
 		ASSETFORGEBUILTINS_API auto GetSourceMeshes() const -> std::vector<FAssetImportSourceMesh>;
+		ASSETFORGEBUILTINS_API auto GetMeshInstances() const
+			-> std::expected<std::vector<FSceneMeshInstance>, std::string>;
 		ASSETFORGEBUILTINS_API auto GetSourceScenes() const -> std::vector<FAssetImportSourceScene>;
 		ASSETFORGEBUILTINS_API auto SetOptions(FAssetImportOptions Options) -> bool;
 		// Resolves every selected output and material mapping from the decoded document.

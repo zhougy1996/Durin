@@ -34,7 +34,7 @@ namespace Durin::AssetForge::Builtins
 
 	// Geometry is in the requested engine basis, with source numeric lengths and
 	// origin retained. Transforms are conjugated by that basis, never baked into
-	// resource vertices. Scene roots select instances only for combined output.
+	// resource vertices. Unit and pivot policy belongs to the output plan.
 	struct FImportedDocument
 	{
 		std::vector<FImportedMeshResource> Meshes;
@@ -45,6 +45,7 @@ namespace Durin::AssetForge::Builtins
 		std::vector<FImportedImage> Images;
 		std::vector<FImportedDependency> Dependencies;
 		std::vector<FSceneImportDiagnostic> Diagnostics;
+		std::optional<double> MetersPerUnit;
 	};
 
 	// Empty SceneIndices selects the default scene. Shared nodes expand once.

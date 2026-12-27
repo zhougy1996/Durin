@@ -33,11 +33,23 @@ namespace Durin::AssetForge::Builtins
 	};
 	struct FSceneMeshBuildProduct;
 	struct FSceneTextureBuildProduct;
+	// One change of local coordinates per output, shared by all its placements.
+	struct FSceneMeshTransform
+	{
+		FVector3 Pivot{0.0};
+		double SceneScale = 1.0;
+		double BakedScale = 1.0;
+
+		auto ApplyToGeometry(FMeshDescription& Geometry) const -> std::expected<void, std::string>;
+		auto PlacementMatrix(const FMatrix4f& Global) const -> FMatrix;
+	};
+
 	struct FSceneOutputData
 	{
 		FImportOutputSummary Summary;
 		ESceneOutputKind Kind = ESceneOutputKind::StaticMesh;
 		uint32 SourceIndex = 0;
+		FSceneMeshTransform MeshTransform;
 		ETextureUsage TextureUsage = ETextureUsage::Color;
 		ETextureFilter Filter = ETextureFilter::Default;
 		ETextureAddress AddressX = ETextureAddress::Wrap;
@@ -71,6 +83,9 @@ namespace Durin::AssetForge::Builtins
 		// The decoder records the root before it visits any external references.
 		auto RootSource() const -> const FImportedDependency& { return Document->Dependencies.front(); }
 	};
+	auto PlanSceneGeometry(FAssetImportPlan& Plan, const FAssetImportOptions& Options)
+		-> std::expected<void, std::string>;
+
 	struct FPreparedSceneImport
 	{
 		std::string SourceFile;

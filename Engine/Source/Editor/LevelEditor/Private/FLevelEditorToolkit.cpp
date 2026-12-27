@@ -304,7 +304,7 @@ namespace Durin::LevelEditor
 
 	auto FLevelEditorToolkit::DrawSceneImport(bool bAllowAssetMutation) -> void
 	{
-		if (SceneImportDialog) SceneImportDialog->Draw(bAllowAssetMutation);
+		if (SceneImportDialog) SceneImportDialog->Draw(*Context, bAllowAssetMutation);
 	}
 
 	auto FLevelEditorToolkit::GetToolkitId() const -> const FAssetEditorToolkitId&

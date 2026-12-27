@@ -429,6 +429,12 @@ namespace Durin::AssetForge::Builtins
 				.SourceIdentity = "root", .Message = Warning});
 
 		if (CheckCanceled()) return false;
+		if (auto Geometry = PlanSceneGeometry(OutPlan, Options); !Geometry)
+		{
+			OutError = std::move(Geometry.error());
+			AddDiagnostic(OutDiagnostics, EImportDiagnosticCategory::InvalidPlan, "scene-plan", OutError, "geometry");
+			return false;
+		}
 		OutError.clear();
 		return true;
 	}

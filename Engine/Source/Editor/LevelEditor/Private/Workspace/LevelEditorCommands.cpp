@@ -1,5 +1,7 @@
 #include "Workspace/LevelEditorCommands.h"
 
+#include "AssetForge/Builtins/AssetImport.h"
+#include "Subsystems/PlacementSubsystem.h"
 #include "Actors/ActorHierarchyQuery.h"
 #include "Actors/EditorActorSubsystem.h"
 #include "DObject/Class.h"
@@ -19,6 +21,39 @@ namespace Durin::LevelEditor
 	{
 		return Context.IsCurrentLevel(Level) && !Context.IsReadOnly()
 			&& Context.EditorHost && Context.EditorHost->GetCapabilities().bEditWorld;
+	}
+
+	auto FLevelEditorCommands::PlaceSceneInstances(const FLevelEditorContext& Context, TObjectKey<DLevel> TargetLevel,
+		std::span<const AssetForge::Builtins::FSceneMeshInstance> Instances, const FAssetImportReport& Report) -> void
+	{
+		auto* Level = TargetLevel.ResolveObjectPtr();
+		if (!CanEditLevel(Context, Level))
+			return Context.SetError("Assets imported. The original level is no longer editable or current. No Actors placed.");
+		auto* Placement = Context.EditorHost->GetEditorSubsystem<DPlacementSubsystem>();
+		if (!Placement) return Context.SetError("Assets imported. The placement subsystem is unavailable.");
+
+		std::unordered_map<std::string_view, FAssetData> Meshes;
+		for (const auto& Output : Report.Outputs)
+		{
+			if (Output.Role != "StaticMesh") continue;
+			auto& Asset = Meshes[Output.StableIdentity];
+			if (!FTopLevelAssetPath::TryCreate(Output.AssetPath, Output.AssetPath.GetPackageName(), Asset.AssetPath))
+				return Context.SetError("Assets imported. Invalid mesh path. No Actors placed.");
+			Asset.AssetClassName = Output.AssetClassName;
+		}
+		std::vector<FAssetPlacementInfo> Requests;
+		Requests.reserve(Instances.size());
+		for (const auto& Instance : Instances)
+		{
+			const auto Mesh = Meshes.find(Instance.MeshIdentity);
+			if (Mesh == Meshes.end())
+				return Context.SetError("Assets imported. A referenced mesh was missing. No Actors placed.");
+			Requests.push_back({Mesh->second, Level, {Context.IsReadOnly()}, Instance.WorldTransform});
+		}
+		std::string Error;
+		const auto Placed = Placement->PlaceAssets(Requests, &Error);
+		if (!Error.empty() || Placed.size() != Requests.size())
+			Context.SetError(std::format("Assets imported. Placed {} of {} Actors. {}", Placed.size(), Requests.size(), Error));
 	}
 
 	auto FOutlinerActorTargets::Capture(const FLevelEditorContext& Context) -> FOutlinerActorTargets

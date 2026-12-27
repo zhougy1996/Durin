@@ -45,6 +45,7 @@ namespace Durin::Testing
 		auto IsCanceled() const -> bool { return Status().IsCanceled(); }
 		auto GetProgress() const -> const FAssetImportProgress& { return Status().GetProgress(); }
 		auto GetReport() const -> const FAssetImportReport& { return Status().GetReport(); }
+		auto GetMeshInstances() const { return Preview->GetMeshInstances(); }
 		auto GetSourceMeshes() const { return Preview->GetSourceMeshes(); }
 		auto GetSourceScenes() const { return Preview->GetSourceScenes(); }
 		auto SetOptions(AssetForge::Builtins::FAssetImportOptions Options) -> bool { bLastPreviewValid = false; return Preview->SetOptions(std::move(Options)); }

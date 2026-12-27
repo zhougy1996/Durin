@@ -275,6 +275,67 @@ TEST(FSceneImportTests, SplitOutputsReuseInstancesAndBindOnlyTheirOwnMaterials)
 
 }
 
+TEST(FSceneImportTests, LevelPivotAndScalePreserveSharedMeshWorldPositions)
+{
+	using namespace Durin;
+	using namespace Durin::AssetForge::Builtins;
+	const auto Fixture = InitializeFixture("PivotScale", "StaticModelMaterials/ResourceInstances.gltf");
+	std::filesystem::copy_file(std::filesystem::path(DURIN_TEST_DATA_DIR) / "StaticModelMaterials/Triangle.bin",
+		std::filesystem::path(Fixture.Source).parent_path() / "Triangle.bin");
+	std::ifstream Input(Fixture.Source);
+	std::string Source((std::istreambuf_iterator<char>(Input)), {});
+	Input.close();
+	const auto Nodes = Source.find("\"nodes\"");
+	const auto Scenes = Source.find("\"scenes\"");
+	ASSERT_LT(Nodes, Scenes);
+	Source.replace(Nodes, Scenes - Nodes, R"("nodes":[
+		{"translation":[10,20,30],"rotation":[0.70710678,0,0,0.70710678],"scale":[0.016,0.016,0.016],"children":[1,2]},
+		{"mesh":0,"translation":[1,2,3]}, {"mesh":0,"translation":[-1,0,2]}, {"mesh":1}],)");
+	ASSERT_TRUE(std::ofstream(Fixture.Source, std::ios::trunc) << Source);
+	FSceneTaskHarness Session(Fixture.Source, Fixture.DestinationDirectory, FStaticMeshImportSettings::MakeDurin());
+	ASSERT_TRUE(AdvanceSceneSession(Session, EAssetImportPhase::Ready));
+	const auto Original = Session.GetMeshInstances();
+	ASSERT_TRUE(Original);
+	ASSERT_EQ(Original->size(), 2u);
+	ASSERT_TRUE(Session.SetOptions({.Geometry = {.Pivot = ESceneMeshPivot::BoundsBottomCenter,
+		.bBakeUniformScale = true, .UniformScale = 2.0}}));
+	ASSERT_TRUE(AdvanceSceneSession(Session, EAssetImportPhase::Ready)) << Session.GetReport().Message;
+	const auto Layout = Session.GetMeshInstances();
+	ASSERT_TRUE(Layout) << Layout.error();
+	ASSERT_EQ(Layout->size(), 2u);
+	EXPECT_EQ(Layout->front().MeshIdentity, Layout->back().MeshIdentity);
+	ASSERT_TRUE(Session.BeginImport(Fixture.DestinationDirectory, {}));
+	ASSERT_TRUE(AdvanceSceneSession(Session, EAssetImportPhase::Completed));
+	const auto& Report = Session.GetReport();
+	ASSERT_TRUE(Report) << Report.Message;
+	const auto Row = std::ranges::find(Report.Outputs, Layout->front().MeshIdentity, &FImportOutputSummary::StableIdentity);
+	ASSERT_NE(Row, Report.Outputs.end());
+	auto* Mesh = LoadObject<DStaticMesh>(Testing::MakePackageLeafAssetObjectPathForTests(Row->AssetPath));
+	ASSERT_NE(Mesh, nullptr);
+	const auto Geometry = Mesh->GetSource().AcquireGeometry();
+	ASSERT_TRUE(Geometry);
+	const std::array Vertices{FVector3(0,0,0), FVector3(1,0,0), FVector3(0,1,0)};
+	ASSERT_EQ((*Geometry)->Sections.size(), 2u);
+	for (size_t I = 0; I < Layout->size(); ++I)
+	{
+		const auto& Transform = (*Layout)[I].WorldTransform;
+		EXPECT_NEAR(glm::length(Transform.Scale3D - FVector3(1.0)), 0.0, 1.e-5);
+		const auto Before = (*Original)[I].WorldTransform.ToMatrix();
+		const auto ExpectedPivot = FVector3(Before * FVector4(0.5, 0, 0, 1)) * 2.0;
+		EXPECT_NEAR(glm::length(Transform.Translation - ExpectedPivot), 0.0, 1.e-5);
+		for (const auto& Section : (*Geometry)->Sections)
+		{
+			ASSERT_EQ(Section.Positions.size(), Vertices.size());
+			for (size_t V = 0; V < Vertices.size(); ++V)
+			{
+				const auto Expected = FVector3(Before * FVector4(Vertices[V], 1.0)) * 2.0;
+				const auto Actual = FVector3(Transform.ToMatrix() * FVector4(FVector3(Section.Positions[V]), 1.0));
+				EXPECT_NEAR(glm::length(Actual - Expected), 0.0, 1.e-5);
+			}
+		}
+	}
+}
+
 TEST(FSceneImportTests, SessionDefaultsToSplitAndCombinesOnlyWithExplicitOptions)
 {
 	using namespace Durin;
@@ -289,12 +350,23 @@ TEST(FSceneImportTests, SessionDefaultsToSplitAndCombinesOnlyWithExplicitOptions
 	const auto Split = Session.PreviewOutputs(Fixture.DestinationDirectory);
 	ASSERT_TRUE(Split.bSucceeded) << Split.Message;
 	ASSERT_EQ(Split.Outputs.size(), 3u);
+	const auto Instances = Session.GetMeshInstances();
+	ASSERT_TRUE(Instances) << Instances.error();
+	ASSERT_EQ(Instances->size(), 2u);
+	EXPECT_EQ(Instances->front().MeshIdentity, Instances->back().MeshIdentity);
+	const auto Mirrored = Instances->front().WorldTransform.ToMatrix();
+	EXPECT_NEAR(Mirrored[0][0], -2.0, 1.e-5);
+	EXPECT_NEAR(Mirrored[1][1], 3.0, 1.e-5);
+	EXPECT_NEAR(Mirrored[2][2], 4.0, 1.e-5);
+	EXPECT_EQ(Instances->front().WorldTransform.Translation, FVector3(11, 22, 33));
+	EXPECT_EQ(Instances->back().WorldTransform.Translation, FVector3(9, 20, 32));
 	ASSERT_TRUE(Session.BeginImport(Fixture.DestinationDirectory, {}));
 	ASSERT_TRUE(AdvanceSceneSession(Session, EAssetImportPhase::Completed));
 	ASSERT_TRUE(Session.GetReport()) << Session.GetReport().Message;
 	EXPECT_FALSE(Session.GetReport().SaveResult);
 	const auto MeshRow = std::ranges::find(Session.GetReport().Outputs, std::string("StaticMesh"), &FImportOutputSummary::Role);
 	ASSERT_NE(MeshRow, Session.GetReport().Outputs.end());
+	EXPECT_EQ(Instances->front().MeshIdentity, MeshRow->StableIdentity);
 	auto* Mesh = LoadObject<DStaticMesh>(Testing::MakePackageLeafAssetObjectPathForTests(MeshRow->AssetPath));
 	ASSERT_NE(Mesh, nullptr);
 	EXPECT_EQ(Mesh->GetSource().GetMeshCount(), 2u);
@@ -302,6 +374,7 @@ TEST(FSceneImportTests, SessionDefaultsToSplitAndCombinesOnlyWithExplicitOptions
 	const auto Destination = MakeAssetPath("/SceneImportTests/SessionCombined");
 	FSceneTaskHarness Combined(Fixture.Source, Destination, Settings, {.MeshMode = EAssetImportMeshMode::Combined});
 	ASSERT_TRUE(AdvanceSceneSession(Combined, EAssetImportPhase::Ready));
+	EXPECT_FALSE(Combined.GetMeshInstances());
 	const auto Preview = Combined.PreviewOutputs(Destination);
 	ASSERT_TRUE(Preview.bSucceeded) << Preview.Message;
 	ASSERT_TRUE(Combined.BeginImport(Destination, {}));
@@ -1259,6 +1332,105 @@ TEST(FSceneImportTests, GltfDoesNotAdmitFbxDDSEncoding)
 	const auto Result = ImportSceneForTest(Fixture.Source, Fixture.DestinationDirectory);
 	EXPECT_FALSE(Result);
 	EXPECT_TRUE(Result.ImportedPackages.empty());
+}
+
+TEST(FSceneImportTests, ScenePublishesMoreThanDefaultReplacementPackageBudget)
+{
+	using namespace Durin;
+	using namespace Durin::AssetForge::Builtins;
+	const auto Fixture = InitializeFixture("LargeScenePublication");
+	std::ifstream Input(Fixture.Source);
+	std::string Source((std::istreambuf_iterator<char>(Input)), {});
+	Input.close();
+	const auto Materials = Source.find("\"materials\"");
+	ASSERT_NE(Materials, std::string::npos);
+	const auto Start = Source.find('[', Materials);
+	ASSERT_NE(Start, std::string::npos);
+	for (int Index = 0; Index < 17; ++Index)
+		Source.insert(Start + 1, std::format(R"({{"name":"Material{}"}},)", Index));
+	ASSERT_TRUE(std::ofstream(Fixture.Source, std::ios::trunc) << Source);
+	const auto Report = ImportSceneForTest(Fixture.Source, Fixture.DestinationDirectory,
+		FStaticMeshImportSettings::MakeDurin(), {.bIncludeUnusedResources = true});
+	ASSERT_TRUE(Report) << Report.Message;
+	EXPECT_GT(Report.ImportedPackages.size(), 16u);
+	EXPECT_EQ(Report.ImportedPackages.size(), Report.Outputs.size());
+}
+
+TEST(FSceneImportTests, CombinedFbxConvertsCentimetersOnceAndAllowsRawUnits)
+{
+	using namespace Durin;
+	using namespace Durin::AssetForge::Builtins;
+	const auto Fixture = InitializeFixture("FbxUnits", "StaticModelMaterials/PhongMaterial.fbx");
+	const auto Settings = FStaticMeshImportSettings::MakeDurin();
+	FAssetImportOptions Options{.MeshMode = EAssetImportMeshMode::Combined, .bCreateMaterials = false,
+		.bCreateTextures = false};
+	Options.Geometry.UniformScale = 0.0;
+	const auto Invalid = ImportSceneForTest(Fixture.Source, Fixture.DestinationDirectory, Settings, Options);
+	EXPECT_FALSE(Invalid);
+	EXPECT_TRUE(Invalid.ImportedPackages.empty());
+
+	Options.Geometry.UniformScale = 2.0;
+	const auto Converted = ImportSceneForTest(Fixture.Source, Fixture.DestinationDirectory, Settings, Options);
+	ASSERT_TRUE(Converted) << Converted.Message;
+	Options.Geometry = {.bConvertSceneUnit = false};
+	const auto Raw = ImportSceneForTest(Fixture.Source, MakeAssetPath("/SceneImportTests/RawFbxUnits"), Settings, Options);
+	ASSERT_TRUE(Raw) << Raw.Message;
+	const auto LoadMesh = [](const auto& Report) -> DStaticMesh*
+	{
+		const auto Row = std::ranges::find(Report.Outputs, std::string("StaticMesh"), &FImportOutputSummary::Role);
+		return Row == Report.Outputs.end() ? nullptr :
+			LoadObject<DStaticMesh>(Testing::MakePackageLeafAssetObjectPathForTests(Row->AssetPath));
+	};
+	auto* RawMesh = LoadMesh(Raw);
+	auto* ConvertedMesh = LoadMesh(Converted);
+	ASSERT_NE(RawMesh, nullptr);
+	ASSERT_NE(ConvertedMesh, nullptr);
+	const auto Before = RawMesh->GetSource().AcquireGeometry();
+	const auto After = ConvertedMesh->GetSource().AcquireGeometry();
+	ASSERT_TRUE(Before && After);
+	ASSERT_EQ((*Before)->Sections.size(), (*After)->Sections.size());
+	bool bHasExtent = false;
+	for (size_t I = 0; I < (*Before)->Sections.size(); ++I)
+	{
+		const auto& Source = (*Before)->Sections[I].Positions;
+		const auto& Result = (*After)->Sections[I].Positions;
+		ASSERT_EQ(Source.size(), Result.size());
+		for (size_t V = 0; V < Source.size(); ++V)
+		{
+			bHasExtent |= glm::length(Source[V]) > 0.0f;
+			EXPECT_NEAR(glm::length(Result[V] - Source[V] * 0.02f), 0.0f, 1.e-5f);
+		}
+	}
+	EXPECT_TRUE(bHasExtent);
+}
+
+TEST(FSceneImportTests, FbxSwitchToLevelLayoutMatchesPublishedSplitMeshes)
+{
+	using namespace Durin;
+	using namespace Durin::AssetForge::Builtins;
+	const auto Fixture = InitializeFixture("FbxLayout", "StaticModelMaterials/PhongMaterial.fbx");
+	FSceneTaskHarness Session(Fixture.Source, Fixture.DestinationDirectory,
+		FStaticMeshImportSettings::MakeYUpNegativeZForward(), {.MeshMode = EAssetImportMeshMode::Combined});
+	ASSERT_TRUE(AdvanceSceneSession(Session, EAssetImportPhase::Ready));
+	const auto Preview = Session.PreviewOutputs(Fixture.DestinationDirectory);
+	ASSERT_TRUE(Preview.SourceMetersPerUnit.has_value());
+	EXPECT_DOUBLE_EQ(*Preview.SourceMetersPerUnit, 0.01);
+	ASSERT_TRUE(Session.SetOptions({.MeshMode = EAssetImportMeshMode::Split}));
+	ASSERT_TRUE(AdvanceSceneSession(Session, EAssetImportPhase::Ready));
+	const auto Layout = Session.GetMeshInstances();
+	ASSERT_TRUE(Layout) << Layout.error();
+	ASSERT_FALSE(Layout->empty());
+	ASSERT_TRUE(Session.BeginImport(Fixture.DestinationDirectory, {}));
+	ASSERT_TRUE(AdvanceSceneSession(Session, EAssetImportPhase::Completed));
+	const auto& Report = Session.GetReport();
+	ASSERT_TRUE(Report) << Report.Message;
+	for (const auto& Instance : *Layout)
+	{
+		const auto Mesh = std::ranges::find(Report.Outputs, Instance.MeshIdentity, &FImportOutputSummary::StableIdentity);
+		ASSERT_NE(Mesh, Report.Outputs.end());
+		EXPECT_EQ(Mesh->Role, "StaticMesh");
+		EXPECT_NE(LoadObject<DStaticMesh>(Testing::MakePackageLeafAssetObjectPathForTests(Mesh->AssetPath)), nullptr);
+	}
 }
 
 TEST(FSceneImportTests, FbxSceneImportRejectsImplicitUpdates)

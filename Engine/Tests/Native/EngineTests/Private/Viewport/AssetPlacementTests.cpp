@@ -1,4 +1,6 @@
 #include "Editor/EditorActorSubsystemTestSupport.h"
+#include "AssetForge/Builtins/AssetImport.h"
+#include "Workspace/LevelEditorCommands.h"
 #include "Actors/StaticMeshActor.h"
 #include "Asset/Load.h"
 #include "Asset/PackageSerialization.h"
@@ -128,6 +130,62 @@ TEST(FAssetPlacementTests, RegisteredMeshFactoryPlacesAtRequestedTransformAndSup
 	EXPECT_FALSE(Info.PreferredLevel.Get()->ContainsActor(Actor));
 	ASSERT_TRUE(Editor.GetTransactions()->Redo());
 	EXPECT_TRUE(Info.PreferredLevel.Get()->ContainsActor(Actor));
+}
+
+TEST(FAssetPlacementTests, SceneInstancesShareMeshAndUndoAsOneLevelEdit)
+{
+	using namespace Durin;
+	using namespace Durin::LevelEditor;
+	Tests::FActorEditorFixture Editor;
+	const auto Root = Testing::CreateTestFixtureDirectory("ScenePlacement");
+	const std::array Mounts{FMountPoint{.VirtualRoot = "/ScenePlacement/", .Owner = EMountOwner::Test,
+		.Root = Root.generic_string(), .bContentWritable = true}};
+	Testing::FScopedMountRegistryFixture Registry(Mounts);
+	ASSERT_TRUE(Registry.IsValid()) << Registry.GetError();
+	FPackagePath Path;
+	ASSERT_TRUE(FPackagePath::TryCreate("/ScenePlacement/Chair", Path));
+	DStaticMesh* Mesh = nullptr;
+	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Mesh));
+	const auto Registration = RegisterStaticMeshActorFactory();
+	FLevelEditorContext Context;
+	Context.EditorHost = Editor.GetEditor();
+	Context.SynchronizeWorld(Editor.GetWorld());
+	std::string Error;
+	Context.ReportError = [&](std::string Message) { Error = std::move(Message); };
+	auto* Level = Context.GetLevel();
+	const TObjectKey<DLevel> Target(Level);
+	const auto Before = Level->GetActors().size();
+	FAssetImportReport Report;
+	Report.bSucceeded = true;
+	Report.Outputs.push_back({.StableIdentity = "mesh:0", .Role = "StaticMesh", .AssetPath = Path,
+		.AssetClassName = Mesh->GetClass()->GetQualifiedName().ToString()});
+	std::array<AssetForge::Builtins::FSceneMeshInstance, 2> Instances{};
+	Instances[0].MeshIdentity = "mesh:0";
+	Instances[1].MeshIdentity = "missing";
+	Instances[1].WorldTransform.Translation = FVector3(1, 2, 3);
+	FLevelEditorCommands::PlaceSceneInstances(Context, Target, Instances, Report);
+	EXPECT_FALSE(Error.empty());
+	EXPECT_EQ(Level->GetActors().size(), Before);
+	Instances[1].MeshIdentity = "mesh:0";
+	Error.clear();
+	FLevelEditorCommands::PlaceSceneInstances(Context, {}, Instances, Report);
+	EXPECT_FALSE(Error.empty());
+	EXPECT_EQ(Level->GetActors().size(), Before);
+	Error.clear();
+	FLevelEditorCommands::PlaceSceneInstances(Context, Target, Instances, Report);
+	ASSERT_TRUE(Error.empty()) << Error;
+	ASSERT_EQ(Level->GetActors().size(), Before + 2);
+	for (size_t Index = 0; Index < Instances.size(); ++Index)
+	{
+		auto* Actor = Cast<AStaticMeshActor>(Level->GetActors()[Before + Index].Get());
+		ASSERT_NE(Actor, nullptr);
+		EXPECT_EQ(Actor->GetStaticMeshComponent()->GetStaticMesh(), Mesh);
+		EXPECT_EQ(Actor->GetActorTransform().Translation, Instances[Index].WorldTransform.Translation);
+	}
+	ASSERT_TRUE(Editor.GetTransactions()->Undo());
+	EXPECT_EQ(Level->GetActors().size(), Before);
+	ASSERT_TRUE(Editor.GetTransactions()->Redo());
+	EXPECT_EQ(Level->GetActors().size(), Before + 2);
 }
 
 TEST(FAssetPlacementTests, BatchRequiresInitialRecordingAndFinishesAfterFirstPlacementCancelsIt)

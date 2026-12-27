@@ -577,7 +577,42 @@ and finish dispatch before unloading their code; MainFrame has no import-family
 enum, descriptor table, or feature switch.
 
 The glTF and FBX forms declare one-time import and direct later imports to a new
-destination. It defaults to Y-up/-Z-forward and split mesh assets. It exposes source
+destination. FBX defaults to a combined mesh. With **Import Into Level** enabled,
+LevelEditor captures the editable level and the split mesh layout before submission.
+AssetForge reports each reachable mesh occurrence by stable output identity and
+world transform. Unrepresentable transforms block placement during preview.
+After publication, LevelEditor checks the target again and submits one placement
+batch. Actors share mesh assets and retain world transforms without parent links.
+Undo affects placement only. Save the level and imported packages separately.
+This mode keeps the dialog open until completion.
+
+### Scene units and mesh pivots
+
+The decoded document keeps source lengths in the requested axis basis. The FBX
+adapter reads the current `UnitScaleFactor` in centimeters per unit. glTF uses
+meters. Scene imports convert lengths to meters by default and then apply a
+positive uniform import scale. A missing unit uses a factor of one. Disabling
+unit conversion preserves numeric lengths before the manual scale. Combined
+mode applies the resulting scale once after expanding instances.
+
+The FBX level dialog defaults to Bounds Bottom Center and baking a shared
+uniform scale. Source keeps the authored origin. Bounds Center uses the local
+bounds of all sections. Bounds Bottom Center measures the base in the first
+reachable instance's orientation so a parent axis correction also affects up.
+All instances of the same mesh use that single pivot. The bake removes only
+a positive uniform magnitude common to the selected occurrences. Reflection,
+different instance sizes and nonuniform scale remain in the placements.
+
+AssetForge computes one adjustment per mesh output. For pivot `p`, scene
+scale `s`, baked magnitude `b` and original node transform `[A,t]`, the mesh
+stores `s*b*(v-p)` and the Actor uses `[A/b,s*(A*p+t)]`. The resulting world
+position is `s*(A*v+t)`. LevelEditor consumes the compensated transform directly.
+Changing these options replans the retained document. Existing packages keep
+their saved geometry and placements.
+
+### Other import forms
+
+The glTF form defaults to Y-up/-Z-forward and split mesh assets. It exposes source
 scene and mesh-resource selection, split/combine, output categories, include-unused,
 material creation/instances/existing mappings, per-material overrides, complete
 resolved destinations/dispositions and source warnings. Selection changes use

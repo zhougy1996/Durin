@@ -1,4 +1,6 @@
 #include "Assets/SceneImportDialog.h"
+#include "Engine/Level.h"
+#include "Workspace/LevelEditorCommands.h"
 
 #include "Import/AssetDestinationValidation.h"
 #include "Dialogs/FileDialog.h"
@@ -17,6 +19,9 @@ namespace Durin::LevelEditor
 	auto FSceneImportDialog::Open(std::string_view InDestinationDirectory) -> void
 	{
 		if (!Import.TryOpen()) return;
+		bIntoLevel = false;
+		Geometry = {.Pivot = AssetForge::Builtins::ESceneMeshPivot::BoundsBottomCenter, .bBakeUniformScale = true};
+		Instances.clear();
 		bCloseWhenFinished = false;
 		SourcePathBuffer.fill(0);
 		Coordinates.Reset();
@@ -24,7 +29,7 @@ namespace Durin::LevelEditor
 		ModalState.RequestOpen();
 	}
 
-	auto FSceneImportDialog::Draw(bool bAllowAssetMutation) -> void
+	auto FSceneImportDialog::Draw(FLevelEditorContext& Context, bool bAllowAssetMutation) -> void
 	{
 		auto* Status = Import.Tick();
 		ModalState.OpenPopupIfRequested("Import Scene Source");
@@ -37,6 +42,9 @@ namespace Durin::LevelEditor
 		if (std::exchange(Import.bCompletionPending, false))
 		{
 			const auto& Result = Status->GetReport();
+			if (Import.Execution && bIntoLevel && Result && !Status->IsCanceled())
+				FLevelEditorCommands::PlaceSceneInstances(Context, TargetLevel, Instances, Result);
+			Instances.clear();
 			if (!Result.ImportedPackages.empty()) Callbacks.NotifyImportedDirectory(DestinationDirectory.GetPath());
 			if (!Result && (!bCloseWhenFinished || !Result.ImportedPackages.empty()))
 				Callbacks.Report(Result.ImportedPackages.empty() ? Result.Message
@@ -57,7 +65,7 @@ namespace Durin::LevelEditor
 				Status->Cancel();
 				bCloseWhenFinished = true;
 			}
-			if (Import.Execution && ImGui::Button("Continue in background"))
+			if (Import.Execution && !bIntoLevel && ImGui::Button("Continue in background"))
 			{
 				Import.ResetSession();
 				ImGui::CloseCurrentPopup();
@@ -68,7 +76,43 @@ namespace Durin::LevelEditor
 
 		ImGui::TextUnformatted("Import the assets described by an FBX Scene source.");
 		ImGui::TextWrapped("One-time import. Reimport is unavailable; use a new destination for later imports.");
-		ImGui::TextDisabled("Outputs are peer assets grouped by type inside one destination directory.");
+		using namespace AssetForge::Builtins;
+		bool bOptionsChanged = ImGui::Checkbox("Import Into Level##Placement", &bIntoLevel);
+		if (bIntoLevel)
+		{
+			constexpr const char* Pivots[] = {"Source", "Bounds Center", "Bounds Bottom Center"};
+			int Pivot = static_cast<int>(Geometry.Pivot);
+			if (ImGui::Combo("Mesh pivot", &Pivot, Pivots, 3))
+			{
+				Geometry.Pivot = static_cast<ESceneMeshPivot>(Pivot);
+				bOptionsChanged = true;
+			}
+			bOptionsChanged |= ImGui::Checkbox("Bake shared uniform scale into mesh", &Geometry.bBakeUniformScale);
+			ImGui::TextWrapped("One Actor per mesh instance. Shared meshes use one pivot. Undo removes Actors only.");
+		}
+		else ImGui::TextDisabled("Combine all instances into one Static Mesh asset without placing Actors.");
+		bOptionsChanged |= ImGui::Checkbox("Convert scene units to meters", &Geometry.bConvertSceneUnit);
+		ImGui::InputDouble("Import uniform scale", &Geometry.UniformScale, 0.0, 0.0, "%.9g");
+		bOptionsChanged |= ImGui::IsItemDeactivatedAfterEdit();
+		const bool bScaleValid = std::isfinite(Geometry.UniformScale) && Geometry.UniformScale > 0;
+		FAssetImportOptions Options{.MeshMode = bIntoLevel ? EAssetImportMeshMode::Split : EAssetImportMeshMode::Combined,
+			.Geometry = Geometry};
+		if (!bIntoLevel)
+		{
+			Options.Geometry.Pivot = ESceneMeshPivot::Source;
+			Options.Geometry.bBakeUniformScale = false;
+		}
+		if (bOptionsChanged && bScaleValid)
+		{
+			if (Import.Session && Import.Session->SetOptions(Options)) Import.bPreviewDirty = true;
+			else Import.ResetSession();
+		}
+		if (Import.Session && !Import.bPreviewDirty && Geometry.bConvertSceneUnit && bScaleValid)
+		{
+			if (const auto Unit = Import.OutputPreview.SourceMetersPerUnit)
+				ImGui::TextDisabled("Source: %.8g m per unit. With import scale: %.8g m.", *Unit, *Unit * Geometry.UniformScale);
+			else ImGui::TextDisabled("No unit metadata. Assuming meters.");
+		}
 		ImGui::Spacing();
 		ImGui::SeparatorText("Source model");
 		ImGui::TextDisabled("The selected source and its relative dependencies remain in place.");
@@ -104,14 +148,26 @@ namespace Durin::LevelEditor
 		const FContentDirectoryValidation DestinationValidation = DestinationDirectory.Inspect();
 		std::optional<std::string> ImportSettingsError;
 		const bool bImportSettingsValid = Coordinates.IsSettingsAreValid(ImportSettingsError);
-		if (!Import.Session && !Import.Execution && bSupportedSource && bImportSettingsValid && DestinationValidation)
+		if (!Import.Session && !Import.Execution && bSupportedSource && bImportSettingsValid && bScaleValid && DestinationValidation)
 		{
-			Import.Session = std::make_unique<AssetForge::Builtins::FSceneImportPreview>(
-				SourcePathBuffer.data(), DestinationValidation.DirectoryPath, Coordinates.GetSettings(),
-				AssetForge::Builtins::FAssetImportOptions{.MeshMode = AssetForge::Builtins::EAssetImportMeshMode::Combined});
+			Import.Session = std::make_unique<FSceneImportPreview>(
+				SourcePathBuffer.data(), DestinationValidation.DirectoryPath, Coordinates.GetSettings(), Options);
 		}
+		if (!Import.Session || Import.Session->GetProgress().Phase != EAssetImportPhase::Ready)
+		{
+			Instances.clear();
+			LayoutError.clear();
+		}
+		else if (bIntoLevel && Instances.empty() && LayoutError.empty())
+		{
+			auto Layout = Import.Session->GetMeshInstances();
+			if (!Layout) LayoutError = Layout.error();
+			else if (Layout->empty()) LayoutError = "No mesh instances in the selected scene.";
+			else Instances = std::move(*Layout);
+		}
+		if (!Instances.empty()) ImGui::Text("Actors to place: %zu", Instances.size());
 		Import.DrawMaterials(DestinationValidation.DirectoryPath,
-			bAllowAssetMutation && DestinationValidation && bSupportedSource && bImportSettingsValid,
+			bAllowAssetMutation && DestinationValidation && bSupportedSource && bImportSettingsValid && bScaleValid,
 			/*bAllowExisting=*/false, Callbacks);
 		if ((Import.Execution || (Import.Session && Import.Session->IsDone())) && ImGui::Button("Retry preparation"))
 			Import.ResetSession();
@@ -133,10 +189,14 @@ namespace Durin::LevelEditor
 		if (!bHasSource) ValidationMessage = "Select a source model to continue.";
 		else if (!bSupportedSource) ValidationMessage = "Scene import supports FBX files. Use glTF / GLB Assets for glTF sources.";
 		else if (!bImportSettingsValid) ValidationMessage = *ImportSettingsError;
+		else if (!bScaleValid) ValidationMessage = "Import uniform scale must be finite and positive.";
 		else if (!DestinationValidation) ValidationMessage = FormatContentDirectoryValidation(DestinationValidation);
+		else if (bIntoLevel && !FLevelEditorCommands::CanEditLevel(Context, Context.GetLevel()))
+			ValidationMessage = "Open an editable level to place Actors.";
 		else if (!Import.Session || Import.Session->GetProgress().Phase != EAssetImportPhase::Ready) ValidationMessage = "Scene preparation is not ready.";
 		else if (Import.bPreviewDirty) ValidationMessage = "Validating import outputs...";
 		else if (!Import.OutputPreview.bSucceeded) ValidationMessage = Import.OutputPreview.Message;
+		else if (bIntoLevel) ValidationMessage = LayoutError;
 		DrawImportDialogWarning(ValidationMessage);
 		ImGui::TextWrapped("Model imports create new assets. Choose an unoccupied output directory.");
 
@@ -144,8 +204,11 @@ namespace Durin::LevelEditor
 		ImGui::Separator();
 		if (!bAllowAssetMutation) DrawImportDialogWarning("Asset imports are unavailable during Play.");
 		ImGui::BeginDisabled(!bAllowAssetMutation || !Import.OutputPreview.bSucceeded || !ValidationMessage.empty());
-		if (ImGui::Button("Import Scene", ImVec2(MonaImGui::ScaleUI(150.0f), 0.0f)))
+		if (ImGui::Button(bIntoLevel ? "Import Into Level" : "Import Scene"))
+		{
+			if (bIntoLevel) TargetLevel = TObjectKey<DLevel>(Context.GetLevel());
 			Import.Submit(DestinationValidation.DirectoryPath, Callbacks);
+		}
 		ImGui::EndDisabled();
 		ImGui::SameLine();
 		if (MonaImGui::DialogButton("Cancel", true))

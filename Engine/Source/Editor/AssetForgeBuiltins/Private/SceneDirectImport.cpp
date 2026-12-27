@@ -32,6 +32,8 @@
 #include "Materials/MaterialInstance.h"
 #include "Misc/Paths.h"
 #include "SceneImportInternal.h"
+#include "ImportedSceneInternal.h"
+#include "Math/TransformDecomposition.h"
 #include "Import/AssetDestinationValidation.h"
 #include "StaticMesh/StaticMesh.h"
 #include "StaticMesh/StaticMeshBuild.h"
@@ -321,6 +323,11 @@ auto FSceneImportState::BuildProducts(const std::atomic<bool>& bCanceled) -> boo
 					"asset-build", std::move(Geometry.error()), &Output);
 				return false;
 			}
+			if (auto Applied = Output.MeshTransform.ApplyToGeometry(*Geometry); !Applied)
+			{
+				AddError(Report, EImportDiagnosticCategory::InvalidPlan, "scene-build", std::move(Applied.error()), &Output);
+				return false;
+			}
 			Output.Mesh = std::make_shared<FSceneMeshBuildProduct>();
 			auto& Product = *Output.Mesh;
 			Product.MaterialSlots = ReconcileStaticMeshMaterialSlots({}, Geometry->PolygonGroups);
@@ -535,7 +542,10 @@ auto FSceneImportState::Publish(FAssetImportProgress& Progress) -> void
 		Progress = {EAssetImportPhase::Applying, "Applying imported assets"};
 		auto Transaction = std::make_unique<FObjectGraphReplacement>();
 		const std::array Participants{MakeMaterialReferenceReplacementParticipant()};
-		if (const auto Admission = Transaction->Prepare(Pairs, Participants); !Admission)
+		// Scene outputs are new, independently packaged assets. Admit the validated
+		// plan as one publication while retaining the object and reference budgets.
+		const FObjectReplacementBudget Budget{.MaximumPackages = Data.Outputs.size()};
+		if (const auto Admission = Transaction->Prepare(Pairs, Participants, Budget); !Admission)
 			return Fail(EImportDiagnosticCategory::CandidateFailure, "scene-apply", ToString(Admission.error()));
 		if (const auto Applied = Transaction->TryCommit(); !Applied)
 			return Fail(EImportDiagnosticCategory::CandidateFailure, "scene-apply", ToString(Applied.error()));
@@ -806,6 +816,46 @@ auto FSceneImportPreview::GetSourceMeshes() const -> std::vector<FAssetImportSou
 		}
 	return Result;
 }
+auto FSceneImportPreview::GetMeshInstances() const
+	-> std::expected<std::vector<FSceneMeshInstance>, std::string>
+{
+	if (!IsReady()) return std::unexpected("Scene preparation is not ready.");
+	const auto& Options = Impl->Input.ImportOptions;
+	if (!Options.bCreateMeshes || Options.MeshMode != EAssetImportMeshMode::Split)
+		return std::unexpected("Scene placement requires separate mesh outputs.");
+
+	const auto& Document = *Impl->Data.Document;
+	auto Nodes = Private::CollectSceneNodes(Document, Options.SelectedScenes);
+	if (!Nodes) return std::unexpected(std::move(Nodes.error()));
+	std::vector<const FSceneOutputData*> MeshOutputs(Document.Meshes.size());
+	for (const auto& Output : Impl->Data.Outputs)
+		if (Output.Kind == ESceneOutputKind::StaticMesh)
+			MeshOutputs[Output.SourceIndex] = &Output;
+
+	std::vector<FSceneMeshInstance> Instances;
+	for (const auto Index : *Nodes)
+	{
+		const auto& Node = Document.Nodes[Index];
+		for (const auto Mesh : Node.MeshIndices)
+		{
+			const auto* Output = MeshOutputs[Mesh];
+			if (!Output) continue;
+			const auto Matrix = Output->MeshTransform.PlacementMatrix(Node.GlobalTransform);
+			FTransform Transform;
+			if (!TryMakeTransformFromMatrix(Matrix, Transform))
+				return std::unexpected(std::format("Cannot decompose transform of node '{}'.", Node.SourceName));
+			// An Actor cannot encode shear introduced by a scaled parent and a rotated child.
+			const auto Rebuilt = Transform.ToMatrix();
+			for (int Column = 0; Column < 4; ++Column)
+				for (int Row = 0; Row < 4; ++Row)
+					if (std::abs(Rebuilt[Column][Row] - Matrix[Column][Row]) > 1.e-5 * std::max(1.0, std::abs(Matrix[Column][Row])))
+						return std::unexpected(std::format("Node '{}' requires shear. Use Combined import.", Node.SourceName));
+			Instances.push_back({Output->Summary.StableIdentity, Transform});
+		}
+	}
+	return Instances;
+}
+
 auto FSceneImportPreview::GetSourceScenes() const -> std::vector<FAssetImportSourceScene>
 {
 	std::vector<FAssetImportSourceScene> Result;
@@ -835,6 +885,7 @@ auto FSceneImportPreview::PreviewOutputs(const FPackagePath& Destination,
 	if (!Destination.IsValid()) return {.Message = "Invalid import destination."};
 	auto Data = Impl->Data;
 	FAssetImportPreview Preview;
+	Preview.SourceMetersPerUnit = Data.Document->MetersPerUnit;
 	FAssetImportReport Report;
 	Report.Diagnostics = Result.Diagnostics;
 	if (Destination != Impl->Destination)
