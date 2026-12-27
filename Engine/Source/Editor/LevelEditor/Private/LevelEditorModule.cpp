@@ -16,7 +16,6 @@
 #include "Operations/ActorFactoryStaticMesh.h"
 
 #include "ContentBrowser/ContentBrowserContracts.h"
-#include "Icons/FontAwesomeIcons.h"
 
 #include "Asset/PackageSerialization.h"
 #include "Asset/Mutation.h"

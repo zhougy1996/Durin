@@ -14,10 +14,7 @@
 #include "DObject/ObjectGraphReplacement.h"
 #include "Components/PointLightComponent.h"
 #include "Editor/EditorTransactionTestSupport.h"
-#include "PropertyEditor/DetailPanel.h"
-#include "MonaImGui.h"
-#include "ThirdParty/ImGui/imgui_internal.h"
-#include "Widgets/MonaImGuiPropertyTable.h"
+#include "PropertyEditor/DetailLayoutBuilder.h"
 
 #include <gtest/gtest.h>
 
@@ -60,7 +57,7 @@ namespace
 	public:
 		auto CustomizeDetails(Durin::IDetailLayoutBuilder& Layout) -> void override
 		{
-			Layout.AddCustomRow("Asset", [](auto&, const auto&) { return false; });
+			Layout.AddCustomRow("Asset");
 		}
 	};
 
@@ -536,22 +533,13 @@ TEST(FSharedDetailCustomizationTests, SharedPanelKeepsSearchAndCrossObjectDefaul
 	auto* Second = Durin::NewObject<Durin::DSceneComponent>();
 	auto* Transform = First->GetClass()->FindPropertyByName("RelativeLocation");
 	ASSERT_NE(Transform, nullptr);
-	ImGuiContext* ImContext = ImGui::CreateContext();
-	ASSERT_NE(ImContext, nullptr);
-	ImGui::GetIO().DisplaySize = {1000.0f, 800.0f};
-	ImGui::GetIO().IniFilename = nullptr;
-	ImGui::GetIO().DeltaTime = 1.0f / 60.0f;
-	ImGui::GetIO().Fonts->Build();
-	ImGui::NewFrame();
-	ImGui::SetNextWindowSize({800.0f, 700.0f});
-	ImGui::Begin("Shared Details Panel Test");
-	const auto View = Durin::CreateDetailView();
-	View->SetObject(First);
-	const auto Baseline = View->Draw({},
-		{.SearchText = "RelativeLocation", .PropertyTableId = "Baseline"});
-	EXPECT_TRUE(Baseline.bOwnerReady);
-	EXPECT_TRUE(Baseline.bTableDrawn);
-	EXPECT_EQ(Baseline.VisibleRowCount, 1u);
+	const auto Count = [&] {
+		const auto Layout = Durin::CreateDetailLayoutBuilder("RelativeLocation");
+		Layout->ApplyRegisteredCustomizations(First);
+		Layout->AddDefaultProperties(First);
+		return Layout->GetVisibleRowCount();
+	};
+	EXPECT_EQ(Count(), 1u);
 	class FTestLayout final : public Durin::IDetailCustomization
 	{
 	public:
@@ -564,20 +552,14 @@ TEST(FSharedDetailCustomizationTests, SharedPanelKeepsSearchAndCrossObjectDefaul
 	Layout->DeclareRows = [](auto& Builder) {
 		EXPECT_TRUE(Builder.EditCategory("Curated").AddProperty(Builder.GetProperty("RelativeLocation")));
 	};
-	const auto Placed = View->Draw({}, {.SearchText = "RelativeLocation", .PropertyTableId = "Placed"});
-	EXPECT_EQ(Placed.VisibleRowCount, 1u);
+	EXPECT_EQ(Count(), 1u);
 	Layout->DeclareRows = [Second](auto& Builder) {
 		const auto Handle = Durin::PropertyEditor::MakePropertyHandle(*Second, "RelativeLocation");
 		EXPECT_TRUE(Builder.EditCategory("Curated").AddProperty(Handle));
 	};
-	const auto External = View->Draw({}, {.SearchText = "RelativeLocation", .PropertyTableId = "External"});
-	EXPECT_EQ(External.VisibleRowCount, 2u);
+	EXPECT_EQ(Count(), 2u);
 	Layout->DeclareRows = [](auto& Builder) { Builder.HideProperty(Builder.GetProperty("RelativeLocation")); };
-	const auto Hidden = View->Draw({}, {.SearchText = "RelativeLocation", .PropertyTableId = "Hidden"});
-	EXPECT_EQ(Hidden.VisibleRowCount, 0u);
-	ImGui::End();
-	ImGui::Render();
-	ImGui::DestroyContext(ImContext);
+	EXPECT_EQ(Count(), 0u);
 	Durin::MarkObjectHierarchyAsGarbage(First);
 	Durin::MarkObjectHierarchyAsGarbage(Second);
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
@@ -591,7 +573,7 @@ TEST(FSharedDetailCustomizationTests, DefaultsShareCategoriesAndRemainIdempotent
 	ASSERT_NE(Transform, nullptr);
 	ASSERT_NE(World, nullptr);
 	const auto Layout = Durin::CreateDetailLayoutBuilder("Transform");
-	Layout->EditCategory("Transform").AddCustomRow("Status", [](auto&, const auto&) { return false; });
+	Layout->EditCategory("Transform").AddCustomRow("Status");
 	Layout->AddDefaultProperties(Component);
 	EXPECT_EQ(Layout->GetVisibleRowCount(), 4u);
 	EXPECT_TRUE(Layout->IsDefaultPropertySuppressed(Component, *Transform, 0));
@@ -630,13 +612,13 @@ TEST(FSharedDetailCustomizationTests, CachedRowsFollowDeclarationsAndCategoryLab
 {
 	const auto Layout = Durin::CreateDetailLayoutBuilder("Matching Label");
 	auto& Category = Layout->EditCategory("Controls", "Matching Label");
-	Category.AddCustomRow("unrelated", [](auto&, const auto&) { return false; });
+	Category.AddCustomRow("unrelated");
 	EXPECT_EQ(Layout->GetVisibleRowCount(), 1u);
 	Layout->EditCategory("Controls", "Other Label");
 	EXPECT_EQ(Layout->GetVisibleRowCount(), 0u);
 	for (uint32 Index = 0; Index < 128; ++Index)
 	{
-		Category.AddCustomRow("Matching Label", [](auto&, const auto&) { return false; });
+		Category.AddCustomRow("Matching Label");
 		EXPECT_EQ(Layout->GetVisibleRowCount(), Index + 1);
 	}
 	Layout->EditCategory("Controls", "Matching Label");
@@ -648,12 +630,11 @@ TEST(FSharedDetailCustomizationTests, CachedRowsFollowDeclarationsAndCategoryLab
 TEST(FSharedDetailCustomizationTests, NestedCategoryPathsFilterAndHideSubtrees)
 {
 	const auto Layout = Durin::CreateDetailLayoutBuilder();
-	const auto Draw = [](auto&, const auto&) { return false; };
 	auto& Shadows = Layout->EditCategory("Rendering|Shadows");
-	Shadows.AddCustomRow("Depth Bias", Draw);
-	Layout->EditCategory("Rendering|Shadows|Quality", "Shadow Quality").AddCustomRow("Samples", Draw);
-	Layout->EditCategory("Rendering|Lighting").AddCustomRow("Exposure", Draw);
-	Layout->EditCategory("Audio|Shadows").AddCustomRow("Sound", Draw);
+	Shadows.AddCustomRow("Depth Bias");
+	Layout->EditCategory("Rendering|Shadows|Quality", "Shadow Quality").AddCustomRow("Samples");
+	Layout->EditCategory("Rendering|Lighting").AddCustomRow("Exposure");
+	Layout->EditCategory("Audio|Shadows").AddCustomRow("Sound");
 	Layout->EditCategory("Rendering", "Visual Settings");
 	EXPECT_EQ(&Shadows, &Layout->EditCategory("Rendering|Shadows"));
 	Layout->SetSearchText("visual settings");
@@ -670,232 +651,4 @@ TEST(FSharedDetailCustomizationTests, NestedCategoryPathsFilterAndHideSubtrees)
 	EXPECT_EQ(Layout->GetVisibleRowCount(), 2u);
 	Layout->HideCategory("Rendering");
 	EXPECT_EQ(Layout->GetVisibleRowCount(), 1u);
-}
-
-TEST(FSharedDetailCustomizationTests, NestedCategoryDrawingKeepsSiblingOrderAndRestoresCollapseAfterSearch)
-{
-	std::unique_ptr<ImGuiContext, decltype(&ImGui::DestroyContext)> ImContext(ImGui::CreateContext(), &ImGui::DestroyContext);
-	ASSERT_NE(ImContext, nullptr);
-	auto& IO = ImGui::GetIO();
-	IO.DisplaySize = {800.0f, 600.0f};
-	IO.IniFilename = nullptr;
-	IO.DeltaTime = 1.0f / 60.0f;
-	IO.Fonts->Build();
-	const auto Layout = Durin::CreateDetailLayoutBuilder();
-	Durin::FPropertyView View;
-	std::vector<int> Drawn;
-	const auto Add = [&](std::string_view Path, int Row, Durin::FDetailRowSearchKeywords DynamicKeywords = {}) {
-		Layout->EditCategory(Path).AddCustomRow("", [&, Row](auto&, const auto&) {
-			Drawn.push_back(Row);
-			return Row == 3;
-		}, std::move(DynamicKeywords));
-	};
-	Add("Rendering|Shadows|Quality", 3, [] { return std::string("Samples"); });
-	Add("Rendering|Lighting", 2);
-	Add("Rendering", 1);
-	Add("Audio|Shadows", 4);
-	Layout->EditCategory("Rendering").SetSortOrder(-2);
-	Layout->EditCategory("Rendering|Shadows").SetSortOrder(-1);
-	Layout->EditCategory("Rendering").SetInitiallyCollapsed(true);
-	const auto DrawFrame = [&] {
-		Drawn.clear();
-		bool bChanged = false;
-		ImGui::NewFrame();
-		ImGui::SetNextWindowSize({600.0f, 400.0f});
-		ImGui::Begin("Nested Categories");
-		if (Durin::MonaImGui::PropertyEdit::BeginTable("NestedRows"))
-		{
-			bChanged = Layout->DrawRows(View, {}).bChanged;
-			Durin::MonaImGui::PropertyEdit::EndTable();
-		}
-		ImGui::End();
-		ImGui::EndFrame();
-		return bChanged;
-	};
-	EXPECT_FALSE(DrawFrame());
-	EXPECT_EQ(Drawn, (std::vector{4}));
-	Layout->SetSearchText("Rendering");
-	EXPECT_TRUE(DrawFrame());
-	EXPECT_EQ(Drawn, (std::vector{1, 3, 2}));
-	Layout->SetSearchText("Rendering|Shadows|Quality");
-	EXPECT_TRUE(DrawFrame());
-	EXPECT_EQ(Drawn, (std::vector{3}));
-	Layout->SetSearchText("Samples");
-	EXPECT_TRUE(DrawFrame());
-	EXPECT_EQ(Drawn, (std::vector{3}));
-	Layout->SetSearchText("");
-	EXPECT_FALSE(DrawFrame());
-	EXPECT_EQ(Drawn, (std::vector{4}));
-}
-
-TEST(FSharedDetailCustomizationTests, DeferredTargetsPreserveDragReleaseEscapeAndUndoRedo)
-{
-	auto* Light = Durin::NewObject<Durin::DPointLightComponent>();
-	auto* Intensity = Light->GetClass()->FindPropertyByName("Intensity");
-	ASSERT_NE(Intensity, nullptr);
-	std::unique_ptr<ImGuiContext, decltype(&ImGui::DestroyContext)> ImContext(ImGui::CreateContext(), &ImGui::DestroyContext);
-	ASSERT_NE(ImContext, nullptr);
-	auto& IO = ImGui::GetIO();
-	IO.DisplaySize = {800.0f, 600.0f};
-	IO.IniFilename = nullptr;
-	IO.DeltaTime = 1.0f / 60.0f;
-	IO.Fonts->Build();
-	Durin::Tests::FTestEditorTransactorOwner Transactions;
-	Durin::FPropertyView View;
-	const Durin::FPropertyViewContext Context{};
-	ASSERT_TRUE(View.HandleOwnerContext(Context, Light));
-	ImVec2 Center;
-	const auto Draw = [&](float ScrollY = 0.0f) {
-		ImGui::NewFrame();
-		ImGui::SetNextWindowPos({0.0f, 0.0f});
-		ImGui::SetNextWindowSize({600.0f, 300.0f});
-		ImGui::SetNextWindowScroll({-1.0f, ScrollY});
-		ImGui::Begin("Deferred Targets", nullptr, ImGuiWindowFlags_NoTitleBar);
-		if (Durin::MonaImGui::PropertyEdit::BeginTable("DeferredRows"))
-		{
-			View.EditProperty(Context, Light, Intensity, 0, {.Label = "Intensity"});
-			const ImVec2 Min = ImGui::GetItemRectMin();
-			const ImVec2 Max = ImGui::GetItemRectMax();
-			Center = {(Min.x + Max.x) * 0.5f, (Min.y + Max.y) * 0.5f};
-			Durin::MonaImGui::PropertyEdit::EndTable();
-		}
-		ImGui::Dummy({0.0f, 700.0f});
-		ImGui::End();
-		View.EndInteractionFrame(Context);
-		ImGui::EndFrame(); // Exercise widgets without rendering or a GPU backend.
-	};
-	const auto Value = [&] { return *Intensity->ContainerPtrToValuePtr<float>(Light); };
-	const float Original = Value();
-	Draw(); Draw();
-	EXPECT_FALSE(View.IsEditing());
-	const auto Drag = [&](float Distance) {
-		IO.AddMousePosEvent(Center.x, Center.y); Draw();
-		IO.AddMouseButtonEvent(ImGuiMouseButton_Left, true); Draw();
-		IO.AddMousePosEvent(Center.x + Distance, Center.y); Draw(); Draw();
-	};
-	Drag(50.0f);
-	ASSERT_TRUE(View.IsEditing());
-	ASSERT_NE(Value(), Original);
-	Draw(420.0f);
-	EXPECT_LT(Center.y, 0.0f);
-	EXPECT_TRUE(View.IsEditing());
-	IO.AddMouseButtonEvent(ImGuiMouseButton_Left, false); Draw(420.0f); Draw();
-	EXPECT_FALSE(View.IsEditing());
-	const float Committed = Value();
-	ASSERT_TRUE(Transactions->Undo());
-	EXPECT_EQ(Value(), Original);
-	ASSERT_TRUE(Transactions->Redo());
-	EXPECT_EQ(Value(), Committed);
-	for (uint32 Frame = 0; Frame < 30; ++Frame) Draw(); // Avoid double-click text entry.
-	Drag(40.0f);
-	ASSERT_TRUE(View.IsEditing());
-	const float BeforeEscape = Value();
-	IO.AddKeyEvent(ImGuiKey_Escape, true); Draw();
-	EXPECT_FALSE(View.IsEditing());
-	EXPECT_EQ(Value(), BeforeEscape);
-	ASSERT_TRUE(Transactions->Undo());
-	EXPECT_EQ(Value(), Committed);
-	IO.AddKeyEvent(ImGuiKey_Escape, false);
-	IO.AddMouseButtonEvent(ImGuiMouseButton_Left, false); Draw();
-	Transactions->Reset();
-	Durin::MarkObjectHierarchyAsGarbage(Light);
-	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
-}
-
-TEST(FSharedDetailCustomizationTests, ClippedFramedRowsPreserveTableGeometry)
-{
-	using namespace Durin;
-	TStrongObjectPtr<DPointLightComponent> Light(NewObject<DPointLightComponent>());
-	auto* Intensity = Light->GetClass()->FindPropertyByName("Intensity");
-	auto* Location = Light->GetClass()->FindPropertyByName("RelativeLocation");
-	ASSERT_NE(Intensity, nullptr);
-	ASSERT_NE(Location, nullptr);
-	std::unique_ptr<ImGuiContext, decltype(&ImGui::DestroyContext)> ImContext(ImGui::CreateContext(), &ImGui::DestroyContext);
-	ASSERT_NE(ImContext, nullptr);
-	ImGui::GetIO().DisplaySize = {800.0f, 600.0f};
-	ImGui::GetIO().IniFilename = nullptr;
-	ImGui::GetIO().Fonts->Build();
-	ImGui::GetStyle().FramePadding.y = 3.25f;
-	ImGui::GetStyle().ItemSpacing.y = 4.5f;
-	FPropertyView View;
-	const auto Draw = [&](float ScrollY, bool bCaptureAllRows) {
-		std::vector<float> RowPositions;
-		int Skipped = 0;
-		ImGui::NewFrame();
-		ImGui::SetNextWindowPos({0.0f, 0.0f});
-		ImGui::SetNextWindowSize({600.0f, 200.0f});
-		ImGui::SetNextWindowScroll({-1.0f, ScrollY});
-		ImGui::Begin("Clipped Details Rows", nullptr, ImGuiWindowFlags_NoTitleBar);
-		if (bCaptureAllRows) ImGui::OpenPopup("KeepRowsSubmitted");
-		if (MonaImGui::PropertyEdit::BeginTable("Rows", {.CellPadding = {1.0f, 1.25f}}))
-		{
-			const float StartY = ImGui::GetCursorScreenPos().y;
-			for (int Index = 0; Index < 60; ++Index)
-			{
-				ImGui::PushID(Index);
-				FProperty* Property = Index % 2 ? Location : Intensity;
-				const char* Label = Index % 3 ? "Value" : "Two\nLines";
-				View.EditProperty({}, Light.Get(), Property, 0, {.Label = Label});
-				const ImGuiTable* Table = ImGui::GetCurrentTable();
-				RowPositions.push_back(Table->RowPosY1 - StartY);
-				if (Table->CurrentColumn < 0)
-				{
-					EXPECT_NE(Index % 3, 0);
-					EXPECT_EQ(Property, Intensity);
-					++Skipped;
-				}
-				ImGui::PopID();
-			}
-			MonaImGui::PropertyEdit::EndTable();
-			RowPositions.push_back(ImGui::GetCursorScreenPos().y - StartY);
-		}
-		if (bCaptureAllRows) ImGui::ClosePopupToLevel(0, false);
-		ImGui::End();
-		ImGui::EndFrame();
-		return std::pair{RowPositions, Skipped};
-	};
-	for (int Frame = 0; Frame < 4; ++Frame) Draw(0.0f, false);
-	for (const float ScrollY : {0.0f, 420.0f})
-	{
-		const auto [Reference, ReferenceSkipped] = Draw(ScrollY, true);
-		const auto [Clipped, ClippedSkipped] = Draw(ScrollY, false);
-		EXPECT_EQ(ReferenceSkipped, 0);
-		EXPECT_GT(ClippedSkipped, 0);
-		EXPECT_EQ(Reference, Clipped);
-	}
-}
-
-TEST(FSharedDetailCustomizationTests, LazyTooltipBuildsOnlyAfterLabelHover)
-{
-	std::unique_ptr<ImGuiContext, decltype(&ImGui::DestroyContext)> ImContext(ImGui::CreateContext(), &ImGui::DestroyContext);
-	ASSERT_NE(ImContext, nullptr);
-	auto& IO = ImGui::GetIO();
-	IO.DisplaySize = {800.0f, 600.0f};
-	IO.IniFilename = nullptr;
-	IO.DeltaTime = 0.1f;
-	IO.Fonts->Build();
-	uint32 Builds = 0;
-	const Durin::MonaImGui::PropertyEdit::FLabelTooltip Tooltip(&Builds, [](const void* Context) {
-		++*const_cast<uint32*>(static_cast<const uint32*>(Context));
-		return std::string("Current metadata");
-	});
-	const auto Draw = [&] {
-		ImGui::NewFrame();
-		ImGui::SetNextWindowPos({0.0f, 0.0f});
-		ImGui::SetNextWindowSize({300.0f, 200.0f});
-		ImGui::Begin("Lazy Tooltip", nullptr, ImGuiWindowFlags_NoTitleBar);
-		ImGui::SetCursorScreenPos({40.0f, 40.0f});
-		ImGui::TextUnformatted("Label");
-		Durin::MonaImGui::PropertyEdit::ShowLabelTooltip(Tooltip);
-		ImGui::End(); ImGui::EndFrame();
-	};
-	IO.AddMousePosEvent(700.0f, 500.0f);
-	for (uint32 Frame = 0; Frame < 10; ++Frame) Draw();
-	EXPECT_EQ(Builds, 0u);
-	IO.AddMousePosEvent(45.0f, 45.0f);
-	for (uint32 Frame = 0; Frame < 10; ++Frame) Draw();
-	EXPECT_GT(Builds, 0u);
-	const uint32 HoverBuilds = Builds;
-	IO.AddMousePosEvent(700.0f, 500.0f); Draw();
-	EXPECT_EQ(Builds, HoverBuilds);
 }

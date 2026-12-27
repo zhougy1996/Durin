@@ -1,5 +1,8 @@
 #include "EditorStyle.h"
 #include "EditorIcons.h"
+#include "Misc/Paths.h"
+#include "Styling/MonaColor.h"
+#include "Yaml/Yaml.h"
 
 namespace Durin
 {
@@ -28,8 +31,14 @@ namespace Durin
 	auto FEditorTheme::ForPreferences(bool Light, float Scale) -> FEditorTheme
 	{
 		FEditorTheme Theme;
+		auto& Visuals = Theme.Visuals;
+		Visuals.Scale = Scale;
 		if (Light)
 		{
+			Visuals.ViewportText.a = .92f;
+			Visuals.Warning = {.68f, .38f, .04f, 1.f};
+			Visuals.Info = {.08f, .43f, .70f, 1.f};
+			Visuals.Success = {.12f, .50f, .22f, 1.f};
 			Theme.Panel = 0xffdedbd8;
 			Theme.Raised = 0xfff4f2f0;
 			Theme.Popup = 0xffefedeb;
@@ -45,6 +54,47 @@ namespace Durin
 			Theme.Focus = 0xff8c3203;
 			Theme.Warning = 0xff06258a;
 			Theme.Running = 0xff124606;
+		}
+		FYamlDocument Config;
+		const auto File = Light ? "DurinEditorTheme.Light.yaml" : "DurinEditorTheme.Dark.yaml";
+		if (Config.LoadFromFile(FPaths::EngineDir() + "Configs/" + File))
+		{
+			const auto Widgets = Config.GetRootView().GetView("Widgets");
+			auto Widget = [&](std::string_view Name, uint32& Target) {
+				if (auto Value = ParseMonaTint(Widgets.GetView(Name).GetString())) Target = *Value;
+				else DURIN_WARN("Invalid or missing widget color '{}' in '{}', using default.", Name, File);
+			};
+			Widget("Panel", Theme.Panel);
+			Widget("Raised", Theme.Raised);
+			Widget("Popup", Theme.Popup);
+			Widget("Input", Theme.Input);
+			Widget("Separator", Theme.Separator);
+			Widget("Foreground", Theme.Foreground);
+			Widget("Muted", Theme.Muted);
+			Widget("Disabled", Theme.Disabled);
+			Widget("Hover", Theme.Hover);
+			Widget("Pressed", Theme.Pressed);
+			Widget("InactiveSelection", Theme.InactiveSelection);
+			Widget("Handle", Theme.Handle);
+			Widget("Selection", Theme.Selection);
+			Widget("Focus", Theme.Focus);
+			Widget("Warning", Theme.Warning);
+			Widget("Running", Theme.Running);
+
+			const auto Colors = Config.GetRootView().GetView("Visuals");
+			auto Visual = [&](std::string_view Name, FVector4f& Target) {
+				if (auto Value = ParseMonaColor(Colors.GetView(Name).GetString())) Target = *Value;
+				else DURIN_WARN("Invalid or missing visual color '{}' in '{}', using default.", Name, File);
+			};
+			Visual("Warning", Visuals.Warning);
+			Visual("Info", Visuals.Info);
+			Visual("Success", Visuals.Success);
+			Visual("AxisX", Visuals.AxisX);
+			Visual("AxisY", Visuals.AxisY);
+			Visual("AxisZ", Visuals.AxisZ);
+			Visual("ViewportText", Visuals.ViewportText);
+			Visual("SelectionPrimary", Visuals.SelectionPrimary);
+			Visual("SelectionSecondary", Visuals.SelectionSecondary);
 		}
 		for (auto* Face : {&Theme.Body, &Theme.Heading, &Theme.Caption, &Theme.Numeric, &Theme.Shortcut})
 		{
@@ -64,11 +114,17 @@ namespace Durin
 		return Application;
 	}
 
+	auto FEditorStyle::GetVisuals() const -> const FEditorVisualStyle&
+	{
+		static const FEditorVisualStyle Defaults;
+		return Active ? Active->Visuals : Defaults;
+	}
+
 	auto FEditorStyle::Publish(const FEditorTheme& Theme) -> bool
 	{
 		if (Active == Theme) return true;
 		if (!std::isfinite(Theme.Spacing) || Theme.Spacing < 0 || !std::isfinite(Theme.RowHeight)
-			|| !(Theme.FocusWidth > 0)) return false;
+			|| !std::isfinite(Theme.Visuals.Scale) || Theme.Visuals.Scale <= 0 || !(Theme.FocusWidth > 0)) return false;
 
 		FMonaStyles Styles;
 		Styles.WindowBackground = Theme.Panel;

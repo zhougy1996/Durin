@@ -15,7 +15,7 @@
 #include "AssetCompatibilityWindow.h"
 
 #include "EditorBranding.h"
-#include "Feedback/SlowTaskWidget.h"
+#include "Feedback/SlowTaskDialog.h"
 #include "ProjectBrowser.h"
 #include "PluginManagementWindow.h"
 #include "ProfilingToolService.h"
@@ -23,14 +23,13 @@
 #include "Tools/NamePoolToolset.h"
 #include "Modules/ModularFeature.h"
 
-#include "Framework/TabLayout.h"
+#include "EditorToolsDock.h"
 #include "Editor/EditorEngine.h"
 #include "Engine/HostStartup.h"
 #include "Subsystems/AssetEditorSubsystem.h"
 #include "Toolkits/AssetEditor.h"
 #include "Toolkits/AssetEditorToolkit.h"
 #include "Toolkits/ToolkitHost.h"
-#include "Viewport/ViewportClosePolicy.h"
 #include "Window/GenericWindow.h"
 #include "DObject/WeakObjectPtr.h"
 #include "Transactions/Transaction.h"
@@ -977,15 +976,19 @@ namespace Durin::MainFrame
 				| ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoBringToFrontOnFocus
 				| ImGuiWindowFlags_NoNavFocus;
 			ImGui::Begin("###Durin.Editor.LoadingHost", nullptr, Flags);
-			const char* Message = "Loading project workspace...";
-			FSlowTaskSnapshot Feedback{.Title = "Starting editor...", .Message = Message};
-			const ImVec2 ContentOrigin = ImGui::GetCursorPos();
-			const ImVec2 Available = ImGui::GetContentRegionAvail();
-			const float ContentWidth = MonaImGui::ScaleUI(360.0f);
-			const float ContentHeight = MonaImGui::ScaleUI(100.0f);
-			ImGui::SetCursorPos({ContentOrigin.x + std::max(0.0f, (Available.x - ContentWidth) * 0.5f),
-				ContentOrigin.y + std::max(0.0f, (Available.y - ContentHeight) * 0.5f)});
-			DrawSlowTaskProgress(Feedback, false, false);
+			const auto Origin = ImGui::GetCursorPos();
+			const auto Available = ImGui::GetContentRegionAvail();
+			const float Width = std::min(Available.x, MonaImGui::ScaleUI(360.0f));
+			const float Left = Origin.x + (Available.x - Width) * 0.5f;
+			ImGui::SetCursorPosY(Origin.y + std::max(0.0f, (Available.y - MonaImGui::ScaleUI(100.0f)) * 0.5f));
+			for (const char* Text : {"Starting editor...", "Loading project workspace..."})
+			{
+				ImGui::SetCursorPosX(Left + std::max(0.0f, (Width - ImGui::CalcTextSize(Text).x) * 0.5f));
+				ImGui::TextUnformatted(Text);
+				ImGui::Spacing();
+			}
+			ImGui::SetCursorPosX(Left);
+			ImGui::ProgressBar(-1.0f - static_cast<float>(ImGui::GetTime()), {Width, MonaImGui::ScaleUI(8.0f)}, "");
 			ImGui::End();
 		}
 
@@ -997,8 +1000,7 @@ namespace Durin::MainFrame
 			ImGui::DockBuilderRemoveNode(DockSpaceId);
 			ImGui::DockBuilderAddNode(DockSpaceId, ImGuiDockNodeFlags_DockSpace | ImGuiDockNodeFlags_NoWindowMenuButton);
 			ImGui::DockBuilderSetNodeSize(DockSpaceId, DockSpaceSize);
-			if (ImGuiDockNode* DockSpaceNode = ImGui::DockBuilderGetNode(DockSpaceId))
-				DockSpaceNode->WindowClass = TabLayout::MakeRootWindowClass();
+			if (auto* Node = ImGui::DockBuilderGetNode(DockSpaceId)) Node->WindowClass = EditorToolsDock::WindowClass();
 			ImGuiID CenterDockId = DockSpaceId;
 			ImGuiID ToolDockId = 0;
 			ImGui::DockBuilderSplitNode(
@@ -1058,7 +1060,6 @@ namespace Durin::MainFrame
 				else ImGui::MenuItem("Save Current", nullptr, false, false);
 				ViewState.Item("SaveAll");
 				ImGui::Separator();
-				if (Owner && ViewState.MenuCurrent()) Owner->DrawFileMenu();
 				if (ImGui::BeginMenu("Recent Assets"))
 				{
 					for (const auto& Target : AssetEditors.GetRecentAssets())
@@ -1100,7 +1101,6 @@ namespace Durin::MainFrame
 				ViewState.Item("Plugins");
 				ViewState.Item("Preferences");
 				ViewState.Item("ProjectSettings");
-				if (Owner && ViewState.MenuCurrent()) Owner->DrawEditMenu();
 				ImGui::EndMenu();
 			}
 			DrawToolsMenu(ViewState);
@@ -1116,15 +1116,10 @@ namespace Durin::MainFrame
 				if (const auto Owner = ViewState.CaptureMenu(ActiveWorkspace))
 				{
 					ImGui::Separator();
-					Owner->DrawWindowMenu();
 					if (ImGui::MenuItem("Reset Active Editor Layout") && ViewState.MenuCurrent())
 					{
 						if (Owner->GetToolkitMode() == EToolkitMode::WorldCentric) ViewState.bResetLevelDock = true;
-						else
-						{
-							Owner->ResetLayout();
-							if (auto Base = std::dynamic_pointer_cast<FBaseAssetToolkit>(Owner)) Base->ResetPanels();
-						}
+						else Owner->ResetLayout();
 					}
 				}
 				ImGui::Separator();
@@ -1370,7 +1365,7 @@ namespace Durin::MainFrame
 					0.0f, DockSpaceSize.y - Activity.GetStatusBarHeight());
 			const ImVec2 DrawerAnchorMin = ImGui::GetCursorScreenPos();
 			const ImVec2 DrawerAnchorMax = DrawerAnchorMin + DockSpaceSize;
-			const ImGuiID DockSpaceId = TabLayout::MakeMainFrameDockSpaceId(TabLayout::MainFrameLayoutVersion);
+			const ImGuiID DockSpaceId = EditorToolsDock::Id();
 			const bool bNeedsDefaultLayout = ImGui::DockBuilderGetNode(DockSpaceId) == nullptr;
 			if (bNeedsDefaultLayout || ViewState.bResetMainFrameLayoutRequested)
 			{
@@ -1385,8 +1380,7 @@ namespace Durin::MainFrame
 			const ImVec2 MainFrameItemSpacing(
 				ImGui::GetStyle().ItemSpacing.x, 0.0f);
 			ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, MainFrameItemSpacing);
-			TabLayout::SubmitMainFrameDockSpace(TabLayout::MainFrameLayoutVersion,
-				DockSpaceSize, ImGuiDockNodeFlags_NoWindowMenuButton);
+			EditorToolsDock::Submit(DockSpaceSize);
 			ImGui::PopStyleVar();
 
 			bool bBrowserSubmitted = false;

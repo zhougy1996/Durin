@@ -1,11 +1,9 @@
 #include "NativeTaskEnvironment.h"
-#include "ThumbnailManagerTestSupport.h"
 #include "Tasks/TaskScheduler.h"
 #include "NativeAssetRuntimeTestSupport.h"
 #include "NativePackageUnloadTestSupport.h"
-#include "Thumbnail/ThumbnailRenderer.h"
 #include "Asset/Asset.h"
-#include "Feedback/SlowTaskWidget.h"
+#include "Feedback/SlowTaskDialog.h"
 #include "Editor/ModalTestHost.h"
 #include "Misc/ScopedSlowTask.h"
 #include "Misc/SlowTask.h"
@@ -13,8 +11,6 @@
 #include "Editor/EditorTransactionTestSupport.h"
 #include "Actors/ActorChange.h"
 #include "AssetRegistry/Publication.h"
-#include "Thumbnail/AssetThumbnailPool.h"
-#include "ThirdParty/ImGui/imgui_internal.h"
 #include "DObject/ObjectLifecycle.h"
 #include "DObject/Class.h"
 #include "DObject/Package.h"
@@ -26,10 +22,7 @@
 #include "PropertyEditor/PropertyEditing.h"
 #include "Transactions/Transaction.h"
 #include "Transactions/Transactor.h"
-#include "Thumbnail/ThumbnailManager.h"
 #include "Toolkits/AssetEditorSession.h"
-#include "Framework/TabLayout.h"
-#include "Framework/TabManager.h"
 #include "Materials/Material.h"
 #include "Materials/MaterialInstance.h"
 #include "Materials/MaterialFunction.h"
@@ -137,16 +130,6 @@ TEST(FWorkspaceCommandTests, ImmediateShortcutAndButtonShareAvailabilityAndOneOw
 
 namespace
 {
-	// Admission-only renderer: the picker must leave generation queued after Draw.
-	class FPickerThumbnailRenderer final : public Durin::DThumbnailRenderer
-	{
-		DURIN_TEST_THUMBNAIL_RENDERER(FPickerThumbnailRenderer)
-	public:
-		auto CanVisualizeAsset(Durin::DObject*) const -> bool override { return true; }
-		auto Draw(Durin::DObject*, Durin::FThumbnailDrawContext&) -> void override { ADD_FAILURE() << "Unexpected drawing."; }
-
-	};
-
 	class FAppliedPackageEdit final : public Durin::FCommandChange
 	{
 	public:
@@ -261,138 +244,6 @@ TEST(FEditorWorkspaceManagerTests, WindowCloseRequestsCanBeDeferredAndRepeated)
 	Window.SetCloseRequestHandler({});
 }
 
-TEST(FEditorWorkspaceUITests, PreservesStableWorkspaceWindowAndDockIdentities)
-{
-	using namespace Durin;
-	const FAssetEditorToolkitId ToolkitId("LevelEditor");
-
-	EXPECT_EQ(TabLayout::MakeMainFrameDockSpaceName(2), "Durin.DockSpace.EditorHost.v2");
-	EXPECT_EQ(
-		TabLayout::MakeRootWindowName("Level Editor", "LevelEditor"),
-		"Level Editor###Durin.Editor.Root.LevelEditor"
-	);
-	EXPECT_EQ(TabLayout::MakeDockClassName(ToolkitId), "Durin.DockClass.LevelEditor");
-	EXPECT_EQ(TabLayout::MakeDockSpaceName(ToolkitId, 4), "Durin.DockSpace.LevelEditor.v4");
-	EXPECT_EQ(
-		TabLayout::MakePanelWindowName("Details", ToolkitId, "Details"),
-		"Details###Durin.LevelEditor.Panel.Details"
-	);
-	EXPECT_EQ(TabLayout::MakeRootDockClassId(), ImHashStr("Durin.DockClass.EditorRoot"));
-	EXPECT_EQ(TabLayout::MakeMainFrameDockSpaceId(2), ImHashStr("Durin.DockSpace.EditorHost.v2"));
-	EXPECT_EQ(TabLayout::MakeDockClassId(ToolkitId), ImHashStr("Durin.DockClass.LevelEditor"));
-	EXPECT_EQ(TabLayout::MakeDockSpaceId(ToolkitId, 4), ImHashStr("Durin.DockSpace.LevelEditor.v4"));
-}
-
-TEST(FEditorWorkspaceUITests, NewWindowRootStartsWithUsableGeometryAndKeepsUserDocking)
-{
-	using namespace Durin;
-	auto* Context = ImGui::CreateContext();
-	std::unique_ptr<ImGuiContext, decltype(&ImGui::DestroyContext)> Guard(Context, &ImGui::DestroyContext);
-	auto& IO = ImGui::GetIO();
-	IO.IniFilename = nullptr;
-	IO.DisplaySize = ImVec2(1600, 1000);
-	IO.DeltaTime = 1.0f / 60;
-	IO.ConfigFlags |= ImGuiConfigFlags_DockingEnable;
-	IO.Fonts->Build();
-	FEditorTabWindow Root;
-	const auto Name = TabLayout::MakeRootWindowName("Asset", "NewWindowDockRegression");
-	const auto DockId = TabLayout::MakeMainFrameDockSpaceId(TabLayout::MainFrameLayoutVersion);
-	for (int Frame = 0; Frame < 4; ++Frame)
-	{
-		ImGui::NewFrame();
-		ImGui::SetNextWindowSize(ImVec2(1500, 900));
-		ImGui::Begin("Dock host");
-		TabLayout::SubmitMainFrameDockSpace(TabLayout::MainFrameLayoutVersion, ImVec2(1400, 800));
-		ImGui::End();
-		if (Frame == 1) ImGui::DockBuilderDockWindow(Name.c_str(), DockId);
-		Root.Begin({.DisplayName = "Asset", .RootKey = "NewWindowDockRegression", .OpenLocation = EAssetEditorOpenLocation::NewWindow,
-			.AdditionalFlags = ImGuiWindowFlags_NoSavedSettings});
-		const auto* Window = ImGui::GetCurrentWindow();
-		EXPECT_EQ(0, Window->Flags & ImGuiWindowFlags_NoDocking);
-		EXPECT_EQ(TabLayout::MakeRootDockClassId(), Window->WindowClass.ClassId);
-		if (Frame == 0)
-		{
-			EXPECT_EQ(0u, Window->DockId);
-			EXPECT_GE(ImGui::GetContentRegionAvail().x, 980.0f);
-			EXPECT_GE(ImGui::GetContentRegionAvail().y, 600.0f);
-		}
-		else EXPECT_EQ(DockId, Window->DockId);
-		Root.End();
-		ImGui::Render();
-		EXPECT_EQ(0, Context->ErrorCountCurrentFrame);
-	}
-}
-
-TEST(FEditorWorkspaceUITests, DefaultRootDocksInMainWindowAndKeepsUserUndocking)
-{
-	using namespace Durin;
-	auto* Context = ImGui::CreateContext();
-	std::unique_ptr<ImGuiContext, decltype(&ImGui::DestroyContext)> Guard(Context, &ImGui::DestroyContext);
-	auto& IO = ImGui::GetIO();
-	IO.IniFilename = nullptr;
-	IO.DisplaySize = ImVec2(1600, 1000);
-	IO.DeltaTime = 1.0f / 60;
-	IO.ConfigFlags |= ImGuiConfigFlags_DockingEnable;
-	IO.Fonts->Build();
-	FEditorTabWindow Root;
-	const auto Name = TabLayout::MakeRootWindowName("Asset", "DefaultDockRegression");
-	const auto DockId = TabLayout::MakeMainFrameDockSpaceId(TabLayout::MainFrameLayoutVersion);
-	for (int Frame = 0; Frame < 4; ++Frame)
-	{
-		ImGui::NewFrame();
-		ImGui::SetNextWindowSize(ImVec2(1500, 900));
-		ImGui::Begin("Dock host");
-		TabLayout::SubmitMainFrameDockSpace(TabLayout::MainFrameLayoutVersion, ImVec2(1400, 800));
-		ImGui::End();
-		if (Frame == 2) ImGui::SetWindowDock(ImGui::FindWindowByName(Name.c_str()), 0, ImGuiCond_Always);
-		Root.Begin({.DisplayName = "Asset", .RootKey = "DefaultDockRegression",
-			.AdditionalFlags = ImGuiWindowFlags_NoSavedSettings});
-		const auto* Window = ImGui::GetCurrentWindow();
-		EXPECT_EQ(Frame < 2 ? DockId : 0u, Window->DockId);
-		EXPECT_EQ(0, Window->WindowClass.ViewportFlagsOverrideSet & ImGuiViewportFlags_NoAutoMerge);
-		Root.End();
-		ImGui::Render();
-		EXPECT_EQ(0, Context->ErrorCountCurrentFrame);
-	}
-}
-
-TEST(FEditorWorkspaceUITests, FocusRequestsSwitchBetweenDockedAndFloatingRoots)
-{
-	using namespace Durin;
-	auto* Context = ImGui::CreateContext();
-	std::unique_ptr<ImGuiContext, decltype(&ImGui::DestroyContext)> Guard(Context, &ImGui::DestroyContext);
-	auto& IO = ImGui::GetIO();
-	IO.IniFilename = nullptr;
-	IO.DisplaySize = ImVec2(1600, 1000);
-	IO.DeltaTime = 1.0f / 60;
-	IO.ConfigFlags |= ImGuiConfigFlags_DockingEnable;
-	IO.Fonts->Build();
-	FEditorTabWindow Docked, Floating;
-	const auto DockedName = TabLayout::MakeRootWindowName("Docked", "FocusDocked");
-	const auto FloatingName = TabLayout::MakeRootWindowName("Floating", "FocusFloating");
-	for (int Frame = 0; Frame < 4; ++Frame)
-	{
-		if (Frame == 1) Floating.RequestFocus();
-		if (Frame == 2) Docked.RequestFocus();
-		ImGui::NewFrame();
-		ImGui::SetNextWindowSize(ImVec2(1500, 900));
-		ImGui::Begin("Dock host");
-		TabLayout::SubmitMainFrameDockSpace(TabLayout::MainFrameLayoutVersion, ImVec2(1400, 800));
-		ImGui::End();
-		Floating.Begin({.DisplayName = "Floating", .RootKey = "FocusFloating", .OpenLocation = EAssetEditorOpenLocation::NewWindow});
-		Floating.End();
-		Docked.Begin({.DisplayName = "Docked", .RootKey = "FocusDocked"});
-		Docked.End();
-		ImGui::Render();
-		if (Frame > 0)
-		{
-			ASSERT_NE(nullptr, Context->NavWindow);
-			EXPECT_EQ(Frame == 1 ? FloatingName : DockedName, std::string(Context->NavWindow->Name));
-		}
-		EXPECT_EQ(0, Context->ErrorCountCurrentFrame);
-	}
-}
-
 TEST(FAssetPickerTests, AppliesExactAndDerivedClassPolicies)
 {
 	EXPECT_TRUE(Durin::AssetPicker::MatchesClass(
@@ -427,43 +278,13 @@ TEST(FAssetPickerTests, AppliesExactAndDerivedClassPolicies)
 	));
 }
 
-TEST(FAssetPickerTests, UsesSoftPathForUnloadedCurrentSelection)
-{
-	EXPECT_EQ(
-		Durin::AssetPicker::GetAssetPathOrNone(nullptr, "/Game/Levels/Default.MainLevel", "None"),
-		"/Game/Levels/Default.MainLevel"
-	);
-	EXPECT_EQ(Durin::AssetPicker::GetAssetPathOrNone(nullptr, {}, "None"), "None");
-}
-
-TEST(FAssetPickerTests, CanPresentExactSelectionsAsPackagePaths)
-{
-	EXPECT_EQ(
-		Durin::AssetPicker::GetAssetPathDisplayName(
-			"/Game/Levels/GrayboxStage15.GrayboxStage15",
-			Durin::EAssetPathDisplayMode::PackagePath),
-		"/Game/Levels/GrayboxStage15");
-	EXPECT_EQ(
-		Durin::AssetPicker::GetAssetPathDisplayName(
-			"/Game/Levels/GrayboxStage15.GrayboxStage15",
-			Durin::EAssetPathDisplayMode::ExactAssetPath),
-		"/Game/Levels/GrayboxStage15.GrayboxStage15");
-}
-
 TEST(FAssetPickerTests, DisplaysAssetNamesIndependentlyOfPackageNames)
 {
 	using namespace Durin;
-	using namespace Durin;
-	EXPECT_EQ(FAssetPickerConfig{}.PathDisplayMode, EAssetPathDisplayMode::AssetName);
-	EXPECT_EQ(AssetPicker::GetAssetPathDisplayName(
-		"/Game/Props/Furniture.Chair", EAssetPathDisplayMode::AssetName), "Chair");
-	EXPECT_EQ(AssetPicker::GetAssetPathDisplayName(
-		"/Game/Props/Furniture.Table", EAssetPathDisplayMode::AssetName), "Table");
-	EXPECT_EQ(AssetPicker::GetAssetPathDisplayName(
-		"/Game/Props/Furniture.Chair", EAssetPathDisplayMode::PackagePath), "/Game/Props/Furniture");
-	EXPECT_EQ(AssetPicker::GetAssetPathDisplayName(
-		"/Game/Props/Furniture.Chair", EAssetPathDisplayMode::ExactAssetPath), "/Game/Props/Furniture.Chair");
-	EXPECT_TRUE(AssetPicker::GetAssetPathDisplayName({}, EAssetPathDisplayMode::AssetName).empty());
+	EXPECT_EQ(AssetPicker::GetAssetPathDisplayName("/Game/Props/Furniture.Chair"), "Chair");
+	EXPECT_EQ(AssetPicker::GetAssetPathDisplayName("/Game/Props/Furniture.Table"), "Table");
+	EXPECT_EQ(AssetPicker::GetAssetPathDisplayName("/Game/Props/Furniture"), "Furniture");
+	EXPECT_TRUE(AssetPicker::GetAssetPathDisplayName({}).empty());
 }
 
 TEST(FAssetPickerTests, KeepsLoadedAssetsInTheSamePackageDistinct)
@@ -483,7 +304,6 @@ TEST(FAssetPickerTests, KeepsLoadedAssetsInTheSamePackageDistinct)
 	ASSERT_NE(Table, nullptr);
 	EXPECT_EQ(AssetPicker::GetAssetPathOrNone(Chair), "/AssetPickerTests/Furniture.Chair");
 	EXPECT_EQ(AssetPicker::GetAssetPathOrNone(Table), "/AssetPickerTests/Furniture.Table");
-	EXPECT_EQ(AssetPicker::GetAssetPathOrNone(Chair, {}, "None"), Chair->GetObjectPath());
 	EXPECT_EQ(AssetPicker::GetAssetPathOrNone(nullptr), "None");
 	MarkObjectHierarchyAsGarbage(Package);
 	CollectGarbage(Durin::EObjectFlags::Standalone);
@@ -535,75 +355,7 @@ TEST(FAssetPickerTests, CommitRechecksCatalogPolicyAndExactExportBeforeCallingOw
 	EXPECT_EQ(Writes, (std::vector<std::string>{Second.ToString(), ""}));
 }
 
-TEST(FAssetPickerTests, OpeningMaterialCandidatesCompletesPopupLayout)
-{
-	using namespace Durin;
-	Testing::InitializeAssetSystemForTests();
-	Testing::FScopedMountRegistryFixture MountFixture;
-	Testing::RegisterMountPointForTests(
-		"/AssetPickerLayoutTests/", Testing::GetTestWorkDirectory().generic_string() + "/");
-	FPackagePath PackagePath;
-	FTopLevelAssetPath AssetPath;
-	ASSERT_TRUE(FPackagePath::TryCreate("/AssetPickerLayoutTests/Materials", PackagePath));
-	ASSERT_TRUE(FTopLevelAssetPath::TryCreate(PackagePath, "Material", AssetPath));
-	auto Original = CaptureAssetRegistryPublication();
-	auto Publication = Original;
-	Publication.Assets.emplace(PackagePath, FPackageData{
-		.PackagePath = PackagePath,
-		.TopLevelAssets = {{.AssetPath = AssetPath, .AssetClassName = "Durin::DMaterial"}},
-		.FormatVersion = ObjectPackage::DastFormatVersion, .ObjectCount = 1});
-	Publication.ReferenceFingerprints.emplace(PackagePath,
-		FAssetPackageFingerprint{.ReaderVersion = ObjectPackage::DastFormatVersion});
-	ASSERT_TRUE(PublishAssetRegistryPublication(std::move(Publication)));
-	auto& ThumbnailManager = GetDefaultThumbnailManager();
-	auto Registration = Durin::FThumbnailManagerTestAccess::RegisterScoped(ThumbnailManager,
-		Durin::MakeThumbnailRenderer<FPickerThumbnailRenderer>().Get(), "Durin::DMaterial");
-	ASSERT_TRUE(Registration);
-	auto& ThumbnailPool = ThumbnailManager.GetSharedPool();
-	ImGuiContext* Context = ImGui::CreateContext();
-	ImGuiIO& IO = ImGui::GetIO();
-	IO.IniFilename = nullptr;
-	IO.DisplaySize = ImVec2(800.0f, 600.0f);
-	IO.DeltaTime = 1.0f / 60.0f;
-	IO.Fonts->Build();
-	IO.ConfigErrorRecoveryEnableAssert = false;
-	std::array<char, 64> Search{};
-	for (int Frame = 0; Frame < 3; ++Frame)
-	{
-		ThumbnailPool.Tick(false);
-		if (Frame > 1)
-			EXPECT_EQ(ThumbnailPool.Find(AssetPath).State, EAssetThumbnailState::Pending);
-		ImGui::NewFrame();
-		ImGui::SetNextWindowSize(ImVec2(400.0f, 300.0f));
-		ImGui::Begin("AssetPickerLayoutTest");
-		ImGui::OpenPopupEx(ImHashStr("##ComboPopup", 0, ImGui::GetID("##MaterialPicker")), 0);
-		const auto Result = AssetPicker::Draw({
-			.ComboId = "##MaterialPicker", .RequiredClass = DMaterial::StaticClass(),
-			.SearchText = Search,
-			.AssignSelection = [](DObject*, std::string&) { return true; },
-			.PathPrefixFilter = "/AssetPickerLayoutTests/"});
-		EXPECT_TRUE(Result.Error.empty());
-		EXPECT_FALSE(Result.bSelectionChanged);
-		ImGui::End();
-		ImGui::Render();
-		EXPECT_EQ(Context->ErrorCountCurrentFrame, 0);
-		// ImGui uses the first popup frame to measure its auto-fit layout;
-		// visible rows start submitting requests on the following frame.
-		if (Frame > 0)
-		{
-			EXPECT_EQ(ThumbnailPool.Find(AssetPath).State, EAssetThumbnailState::Pending);
-			EXPECT_EQ(ThumbnailPool.GetStats().QueuedJobs, 1u);
-		}
-		EXPECT_EQ(ThumbnailPool.GetStats().Referencers, 0u);
-	}
-	EXPECT_EQ(GetDefaultThumbnailManager().GetSharedPool().GetStats().RetainedEntries, 1u);
-	ImGui::DestroyContext(Context);
-	GetDefaultThumbnailManager().ResetSharedPool();
-	Original.ExpectedRevision = GetAssetCatalogRevision();
-	EXPECT_TRUE(PublishAssetRegistryPublication(std::move(Original)));
-}
-
-TEST(FAssetPickerTests, OpenPopupConsumesItemUpdatesAndReopenQueriesCurrentAssets)
+TEST(FAssetPickerTests, SearchTracksItemUpdatesAndReopeningQueriesCurrentAssets)
 {
 	using namespace Durin;
 	Testing::InitializeAssetSystemForTests();
@@ -612,54 +364,37 @@ TEST(FAssetPickerTests, OpenPopupConsumesItemUpdatesAndReopenQueriesCurrentAsset
 	Testing::RegisterMountPointForTests("/PickerSameFrame/", Testing::GetTestWorkDirectory().generic_string() + "/");
 	FPackagePath Path;
 	ASSERT_TRUE(FPackagePath::TryCreate("/PickerSameFrame/TransientCandidates", Path));
-	ImGuiContext* Context = ImGui::CreateContext();
-	auto& IO = ImGui::GetIO();
-	IO.IniFilename = nullptr;
-	IO.DisplaySize = ImVec2(800, 600);
-	IO.Fonts->Build();
-	std::array<char, 64> Search{"Needle"};
-	auto DrawResults = [&](bool bOpen = true) {
-		ImGui::SetNextWindowSize(ImVec2(400, 300));
-		ImGui::Begin("Live picker");
-		const auto PopupId = ImHashStr("##ComboPopup", 0, ImGui::GetID("##SamePicker"));
-		if (bOpen && !ImGui::IsPopupOpen(PopupId, 0)) ImGui::OpenPopupEx(PopupId, 0);
-		if (!bOpen && ImGui::IsPopupOpen(PopupId, 0)) ImGui::ClosePopupToLevel(0, true);
-		Context->LogBuffer.clear();
-		ImGui::LogToBuffer();
-		const auto Result = AssetPicker::Draw({
-			.ComboId = "##SamePicker", .RequiredClass = DObject::StaticClass(), .SearchText = Search,
-			.AssignSelection = [](DObject*, std::string&) { return true; }, .PathPrefixFilter = "/PickerSameFrame/", .MaxSearchResults = 1});
-		const std::string Text = Context->LogBuffer.c_str();
-		ImGui::LogFinish();
-		ImGui::End();
-		ImGui::Render();
-		EXPECT_TRUE(Result.Error.empty());
-		return Text;
+	const FAssetPickerConfig Config{
+		.RequiredClass = DObject::StaticClass(), .PathPrefixFilter = "/PickerSameFrame/", .MaxSearchResults = 1};
+	auto Search = AssetPicker::CreateSearch();
+	auto CheckSearch = [&](std::string_view Name, bool Truncated = false) {
+		Search->Update(Config, "Needle");
+		EXPECT_EQ(Search->IsTruncated(), Truncated);
+		if (Name.empty()) EXPECT_TRUE(Search->Matches().empty());
+		else
+		{
+			ASSERT_EQ(Search->Matches().size(), 1u);
+			EXPECT_EQ(Search->Matches().front().GetAssetName(), Name);
+		}
 	};
-	ImGui::NewFrame();
-	DrawResults(); // Let ImGui measure the popup.
-	ImGui::NewFrame();
-	EXPECT_TRUE(DrawResults().contains("No matching assets."));
-	ImGui::NewFrame();
+	CheckSearch({});
 	auto* Package = CreatePackage(Path);
 	auto* First = NewObject<DObject>(Package, "NeedleOne");
 	ASSERT_NE(First, nullptr);
 	EXPECT_NE(NewObject<DObject>(Package, "NeedleTwo"), nullptr);
 	// The open list changes when the queued item events are published.
-	EXPECT_TRUE(DrawResults().contains("No matching assets."));
-	ImGui::NewFrame();
+	CheckSearch({});
 	ProcessThreadUntilIdle();
-	EXPECT_TRUE(DrawResults().contains("Showing the first 1 matches."));
-	ImGui::NewFrame();
+	CheckSearch("NeedleOne", true);
+	ASSERT_FALSE(Search->Matches().empty());
+	const auto OldPath = Search->Matches().front();
 	ASSERT_TRUE(First->Rename("Other"));
 	ProcessThreadUntilIdle();
-	const auto AfterRename = DrawResults();
-	EXPECT_FALSE(AfterRename.contains("Showing the first"));
-	EXPECT_FALSE(AfterRename.contains("No matching assets."));
-	ImGui::NewFrame();
+	EXPECT_FALSE(Search->IsSelectable(OldPath));
+	CheckSearch("NeedleTwo");
 	EXPECT_TRUE(UnloadPackage(Package, EAssetPackageUnloadPolicy::DiscardUnsaved));
 	ProcessThreadUntilIdle();
-	EXPECT_TRUE(DrawResults().contains("No matching assets."));
+	CheckSearch({});
 
 	// A resident package shadows all on-disk exports. Unloading reveals them again.
 	auto Original = CaptureAssetRegistryPublication();
@@ -673,20 +408,17 @@ TEST(FAssetPickerTests, OpenPopupConsumesItemUpdatesAndReopenQueriesCurrentAsset
 	}
 	Publication.Assets.emplace(Path, std::move(DiskPackage));
 	Publication.ReferenceFingerprints.emplace(Path, FAssetPackageFingerprint{.ReaderVersion = ObjectPackage::DastFormatVersion});
-	ImGui::NewFrame();
-	DrawResults(false);
-	ImGui::NewFrame();
-	EXPECT_TRUE(PublishAssetRegistryPublication(std::move(Publication)));
-	EXPECT_TRUE(DrawResults().contains("Showing the first 1 matches."));
-	ImGui::NewFrame();
+	Search.reset();
+	ASSERT_TRUE(PublishAssetRegistryPublication(std::move(Publication)));
+	Search = AssetPicker::CreateSearch();
+	CheckSearch("DiskNeedleOne", true);
 	Package = CreatePackage(Path);
 	ProcessThreadUntilIdle();
-	EXPECT_TRUE(DrawResults().contains("No matching assets."));
-	ImGui::NewFrame();
+	CheckSearch({});
 	EXPECT_TRUE(UnloadPackage(Package, EAssetPackageUnloadPolicy::DiscardUnsaved));
 	ProcessThreadUntilIdle();
-	EXPECT_TRUE(DrawResults().contains("Showing the first 1 matches."));
-	ImGui::DestroyContext(Context);
+	CheckSearch("DiskNeedleOne", true);
+	Search.reset();
 	Original.ExpectedRevision = GetAssetCatalogRevision();
 	EXPECT_TRUE(PublishAssetRegistryPublication(std::move(Original)));
 }
@@ -853,57 +585,4 @@ namespace
 		EXPECT_FALSE(Presenter.Tick(Task));
 		EXPECT_FALSE(App.GetActiveModalWindow());
 	}
-}
-
-TEST(FSlowTaskDialogTests, InlineSnapshotRoutesCancelAndCanHideUnavailableTiming)
-{
-	ImGuiContext* Context = ImGui::CreateContext();
-	struct FCleanup { ImGuiContext* Context; ~FCleanup() { ImGui::DestroyContext(Context); } } Cleanup{Context};
-	auto& IO = ImGui::GetIO();
-	IO.IniFilename = nullptr;
-	IO.DisplaySize = ImVec2(1000.0f, 700.0f);
-	IO.DeltaTime = 1.0f / 60.0f;
-	IO.Fonts->Build();
-	Durin::FSlowTaskSnapshot Progress{.Title = "Importing Scene", .Message = "Preparing assets", .bCanCancel = true};
-	ImVec2 CancelPosition;
-	auto Frame = [&]() {
-		ImGui::NewFrame();
-		ImGui::SetNextWindowSize(ImVec2(440.0f, 220.0f));
-		ImGui::Begin("InlineProgress");
-		const bool bClicked = Durin::DrawSlowTaskProgress(Progress, true, false);
-		CancelPosition = Context->LastItemData.Rect.GetCenter();
-		EXPECT_EQ((Context->LastItemData.ItemFlags & ImGuiItemFlags_Disabled) != 0, Progress.bCancelRequested);
-		EXPECT_EQ(ImGui::GetTopMostPopupModal(), nullptr);
-		ImGui::End();
-		ImGui::Render();
-		return bClicked;
-	};
-	EXPECT_FALSE(Frame());
-	EXPECT_FALSE(Frame());
-	IO.AddMousePosEvent(CancelPosition.x, CancelPosition.y);
-	EXPECT_FALSE(Frame());
-	IO.AddMouseButtonEvent(ImGuiMouseButton_Left, true);
-	EXPECT_FALSE(Frame());
-	IO.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
-	EXPECT_TRUE(Frame());
-	Progress.bCancelRequested = true;
-	EXPECT_FALSE(Frame());
-}
-
-TEST(FSlowTaskDialogTests, StartupProgressWithoutFooterDoesNotExtendWindowWithAnEmptyCursorMove)
-{
-	ImGuiContext* Context = ImGui::CreateContext();
-	struct FCleanup { ImGuiContext* Context; ~FCleanup() { ImGui::DestroyContext(Context); } } Cleanup{Context};
-	auto& IO = ImGui::GetIO();
-	IO.IniFilename = nullptr;
-	IO.DisplaySize = ImVec2(1000.0f, 700.0f);
-	IO.DeltaTime = 1.0f / 60.0f;
-	IO.Fonts->Build();
-	ImGui::NewFrame();
-	ImGui::Begin("StartupProgress");
-	ImGui::SetCursorPos(ImVec2(320.0f, 250.0f));
-	EXPECT_FALSE(Durin::DrawSlowTaskProgress({.Message = "Starting editor..."}, false, false));
-	EXPECT_FALSE(ImGui::GetCurrentWindow()->DC.IsSetPos);
-	ImGui::End();
-	ImGui::Render();
 }

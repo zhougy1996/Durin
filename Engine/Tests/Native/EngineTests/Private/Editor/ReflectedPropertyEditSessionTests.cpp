@@ -8,7 +8,7 @@
 #include "WorldPartition/WorldPartitionStreamingSourceComponent.h"
 #include "Components/SkyLightComponent.h"
 #include "NativeAssetRuntimeTestSupport.h"
-#include "PropertyEditor/PropertyView.h"
+#include "PropertyEditor/PropertyEditController.h"
 #include "ReflectedPropertyEditingTestSupport.h"
 #include "NativeDObjectTestSupport.h"
 #include "DObject/ObjectDelegates.h"
@@ -990,19 +990,18 @@ TEST(FReflectedPropertyEditSessionTests, RestoreFailureClosesTheGestureWithItsDi
 	EXPECT_FALSE(Transactions.Get()->IsActive());
 	EXPECT_FALSE(Transactions.Get()->CanUndo());
 	Property.SetBulkDataOperations(Serialize, nullptr);
-	FPropertyView View;
+	FPropertyEditController View;
 	std::vector<std::string> Reports;
 	const FPropertyViewContext Context{.ReportPropertyError = [&](std::string Message) { Reports.push_back(std::move(Message)); }};
 	ASSERT_TRUE(View.SubmitPropertyValueEdit(Context, Target, [](FProperty* Field, void* Data, uint32 Index) {
 		*Field->ContainerPtrToValuePtr<int32>(Data, Index) = 9;
 	}, true));
 	Property.SetBulkDataOperations(FailRead, nullptr);
-	FManagedEditObserver NextObject;
-	EXPECT_TRUE(View.HandleOwnerContext(Context, NextObject.Get()));
+	EXPECT_TRUE(View.FinishActiveEdit(&Context, Durin::PropertyEditor::EEditEndReason::OwnerChanged));
 	EXPECT_FALSE(View.IsEditing());
 	EXPECT_EQ(Container.Value, 9);
 	EXPECT_FALSE(Transactions.Get()->IsActive());
-	EXPECT_TRUE(View.HandleOwnerContext(Context, NextObject.Get()));
+	EXPECT_TRUE(View.FinishActiveEdit(&Context, Durin::PropertyEditor::EEditEndReason::OwnerChanged));
 	EXPECT_TRUE(Reports.empty()); // Finishing an ordinary drag does not deserialize a rollback snapshot.
 }
 

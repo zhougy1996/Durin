@@ -2,6 +2,7 @@
 
 #include "Application/MonaApplication.h"
 #include "Misc/Paths.h"
+#include "Styling/MonaColor.h"
 #include "Widgets/MWindow.h"
 #include "Yaml/Yaml.h"
 
@@ -28,51 +29,24 @@ namespace Durin::MonaImGui
 			Set(EUIThemeColor::AxisX, {1.0f, 0.28f, 0.28f, 1.0f});
 			Set(EUIThemeColor::AxisY, {0.28f, 0.90f, 0.38f, 1.0f});
 			Set(EUIThemeColor::AxisZ, {0.31f, 0.53f, 1.0f, 1.0f});
-			Set(EUIThemeColor::ViewportText, {1.0f, 1.0f, 1.0f, bLight ? 0.92f : 0.78f});
-			Set(EUIThemeColor::ViewportShadow, {0.0f, 0.0f, 0.0f, 0.70f});
 			Set(EUIThemeColor::ConsoleTimestamp, bLight ? ImVec4{0.42f, 0.44f, 0.48f, 1.0f} : ImVec4{0.48f, 0.50f, 0.54f, 1.0f});
 			Set(EUIThemeColor::ConsoleModule, bLight ? ImVec4{0.16f, 0.42f, 0.62f, 1.0f} : ImVec4{0.55f, 0.72f, 0.88f, 1.0f});
-			Set(EUIThemeColor::SelectionPrimary, {1.0f, 0.72f, 0.19f, 1.0f});
 			Set(EUIThemeColor::SelectionSecondary, {0.35f, 0.67f, 1.0f, 0.86f});
 			GSemanticColorsInitialized = true;
 		}
 
-		auto HexDigit(char Character) -> int32
-		{
-			if (Character >= '0' && Character <= '9') return Character - '0';
-			if (Character >= 'a' && Character <= 'f') return Character - 'a' + 10;
-			if (Character >= 'A' && Character <= 'F') return Character - 'A' + 10;
-			return -1;
-		}
-
 		auto ParseHexColor(std::string_view Value, ImVec4& OutColor) -> bool
 		{
-			if (!Value.empty() && Value.front() == '#') Value.remove_prefix(1);
-			if (Value.size() != 6 && Value.size() != 8) return false;
-
-			uint8 Channels[4] = {0, 0, 0, 255};
-			for (size_t ChannelIndex = 0; ChannelIndex < Value.size() / 2; ++ChannelIndex)
-			{
-				const int32 High = HexDigit(Value[ChannelIndex * 2]);
-				const int32 Low = HexDigit(Value[ChannelIndex * 2 + 1]);
-				if (High < 0 || Low < 0) return false;
-				Channels[ChannelIndex] = static_cast<uint8>((High << 4) | Low);
-			}
-
-			constexpr float ByteToFloat = 1.0f / 255.0f;
-			OutColor = {
-				Channels[0] * ByteToFloat,
-				Channels[1] * ByteToFloat,
-				Channels[2] * ByteToFloat,
-				Channels[3] * ByteToFloat
-			};
+			const auto Color = ParseMonaColor(Value);
+			if (!Color) return false;
+			OutColor = {Color->r, Color->g, Color->b, Color->a};
 			return true;
 		}
 
 		auto ApplyConfiguredColors(ImGuiStyle& Style) -> void
 		{
 			FYamlDocument ThemeDocument;
-			const char* ConfigFileName = GColorTheme == EColorTheme::Light ? "DurinEditorTheme.Light.yaml" : "DurinEditorTheme.Dark.yaml";
+			const char* ConfigFileName = GColorTheme == EColorTheme::Light ? "MonaImGui.Light.yaml" : "MonaImGui.Dark.yaml";
 			if (!ThemeDocument.LoadFromFile(FPaths::EngineDir() + "Configs/" + ConfigFileName)) return;
 
 			const FYamlNodeView Colors = ThemeDocument.GetRootView().GetView("Colors");
@@ -146,11 +120,8 @@ namespace Durin::MonaImGui
 				{"AxisX", EUIThemeColor::AxisX},
 				{"AxisY", EUIThemeColor::AxisY},
 				{"AxisZ", EUIThemeColor::AxisZ},
-				{"ViewportText", EUIThemeColor::ViewportText},
-				{"ViewportShadow", EUIThemeColor::ViewportShadow},
 				{"ConsoleTimestamp", EUIThemeColor::ConsoleTimestamp},
 				{"ConsoleModule", EUIThemeColor::ConsoleModule},
-				{"SelectionPrimary", EUIThemeColor::SelectionPrimary},
 				{"SelectionSecondary", EUIThemeColor::SelectionSecondary},
 			}};
 			uint32 InvalidSemanticColorCount = 0;

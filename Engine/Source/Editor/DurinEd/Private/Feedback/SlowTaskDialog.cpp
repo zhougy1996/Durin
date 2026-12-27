@@ -1,5 +1,5 @@
 #include "Feedback/ProgressTrack.h"
-#include "Feedback/SlowTaskWidget.h"
+#include "Feedback/SlowTaskDialog.h"
 #include "Application/MonaApplication.h"
 #include "CoreGlobals.h"
 #include "Editor/EditorEngine.h"

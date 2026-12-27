@@ -28,7 +28,7 @@ durin_add_native_test(SplineTests
 		ApplicationCore
 		MonaCore
 		Mona
-		MonaImGui
+		EditorStyle
 		AssetTools
 		DurinEd
 		MeshBuilder
@@ -662,7 +662,6 @@ durin_add_native_test(EditorShellTests
 		Private/EditorWorkspaceTests.cpp
 		Private/EditorStyleTests.cpp
 		Private/DockProfileTests.cpp
-		Private/ViewportClosePolicyTests.cpp
 		Private/UIStyleTests.cpp
 	PRIVATE_SOURCES
 		${_durin_level_editor_private}/Customizations/ComponentElementSelection.cpp

@@ -13,7 +13,7 @@ Completed:
 
 [M3 Content Browser](../Plans/Archive/2026-12/MonaContentBrowser.md) closed on 2026-12-26 with owner approval for the Windows Mona default. Keep ImGui available until [deferred M3 qualification](#deferred-m3-qualification) and retirement checks pass. [Mona Slate Invalidation](../Plans/MonaSlateInvalidation.md) passed [Stage 6](../Plans/MonaSlateInvalidation.md#stage-6-evidence) on 2026-12-27. The rendering prerequisite for M4 is satisfied. [M4.1](../Plans/MonaSharedToolsAndAssetEditors.md#stage-1-evidence) delivered opt-in Console and Activity History in `273116fa5`.
 
-[M4.2](../Plans/MonaMacOSWorkspace.md#stage-1-evidence) closed with the macOS Metal pilot and preserved Windows startup policy. [M4.3](../Plans/MonaMacOSWorkspace.md#stage-3-evidence) adopted common defaults and retired ImGui Activity History. The owner waived the Windows replay for this plan. [M4.4](../Plans/MonaSharedToolsAndAssetEditors.md#stage-7-evidence) completed macOS integration after rebase. The owner skipped the Windows replay. [M5](#m5-material-migration) closed after the macOS active canvas comparison. The owner waived Windows recovery for M5. M6 owns the remaining legacy cleanup. The [feature freeze](#feature-freeze) and [remaining panel checks](#remaining-panel-checks) still apply.
+[M4.2](../Plans/MonaMacOSWorkspace.md#stage-1-evidence) closed with the macOS Metal pilot and preserved Windows startup policy. [M4.3](../Plans/MonaMacOSWorkspace.md#stage-3-evidence) adopted common defaults and retired ImGui Activity History. The owner waived the Windows replay for this plan. [M4.4](../Plans/MonaSharedToolsAndAssetEditors.md#stage-7-evidence) completed macOS integration after rebase. The owner skipped the Windows replay. [M5](#m5-material-migration) closed after the macOS active canvas comparison. The owner waived Windows recovery for M5. [M6](#m6-dependency-audit) is active. DurinEd no longer depends on MonaImGui. The [feature freeze](#feature-freeze) and [remaining panel checks](#remaining-panel-checks) still apply.
 
 The owner waived Stage 5 of [surface rendering performance](../Plans/Archive/2026-12/MonaSurfaceRenderingPerformance.md). That decision applies only to the Debug rendering plan. The [supplementary measurements](../Plans/Archive/2026-12/MonaSurfaceRenderingPerformance.md#stage-5-evidence) separate first selection from steady scrolling.
 
@@ -110,8 +110,8 @@ The ImGui canvas, input and Details adapters and reflected preview proxy
 retired together. The last revision containing those adapters was
 `0b8360f35`. Material, function and instance assets use Mona toolkits.
 Parameter collections use the Mona Details toolkit. MaterialEditor has no
-direct MonaImGui dependency or imported ImGui symbols. DurinEd still links
-MonaImGui publicly. Track that shared dependency in M6.
+direct MonaImGui dependency or imported ImGui symbols. See the [M6 audit](#m6-dependency-audit)
+for the remaining editor dependencies.
 
 Seven macOS arm64 Debug targets passed after retirement. Interaction tests
 drive Mona controls. Persistence tests verify that shared parameter defaults
@@ -160,6 +160,75 @@ panning had the highest cost. On the function graph its median update spent
 234.6 µs in the widget root, 1.7 µs dispatching input and 0.2 µs refreshing
 the graph. These observations establish a local baseline without a timing
 threshold.
+
+## M6 dependency audit
+
+The 2026-12-28 audit covered Engine and Sandbox sources, plugins, native
+tests, module declarations and the macOS arm64 Debug editor link graph.
+Three production modules import MonaImGui. Each declares a private dependency.
+No editor public header or shared PCH includes an ImGui header.
+
+| Owner | Remaining use | Retirement condition |
+| --- | --- | --- |
+| Launch | The editor branch of `EngineLoop` initializes and shuts down the backend through an optional private dependency. | Remove the editor lifecycle calls after the remaining hosts stop submitting immediate frames. |
+| MainFrame | `EditorHostWindows` binds Editor Tools to the main ImGui viewport. `MainFrameModule` draws docking, branding, menus, command routing, drawers, status and progress. Console and notification overlays still draw here. Settings use the backend theme enum and publish theme and scale to both systems. | Transfer these callers and settings ownership before removing the tools host. |
+| ContentBrowser | `ContentBrowserPanelView` and `ContentBrowserItemView` implement immediate navigation, lists, tiles, thumbnails, drag, menus and dialogs. | Retain the browser and picker routes through the [M3 checks](#deferred-m3-qualification). |
+
+MainFrame owns the private [Editor Tools dock root](../../Engine/Source/Editor/MainFrame/Private/EditorToolsDock.h).
+The immediate toolkit draw loop, tab manager, panel registrations, dock
+templates, initial tab placement and viewport close policies retired after `ada800282`, along with
+their test adapters. Native toolkits refresh on tick and retain their own
+window close and command routing. The backend forwards close requests for
+ImGui-owned viewports. EditorOperationTests and AssetEditorFamilyTests no
+longer link MonaImGui directly.
+
+Font Awesome glyphs used by asset definitions and thumbnail badges now live
+in [EditorStyle](../../Engine/Source/Editor/EditorStyle/Public/Icons/FontAwesomeIcons.h).
+TextureEditor and StaticMeshEditor import EditorStyle privately. MaterialEditor
+needs no glyph header. DurinEd owns property interaction state. Tests drawing immediate controls link their
+backend directly. The texture first-frame test mounts a Mona widget root.
+
+`./DevTool build all` covered Sandbox and WaterEditor. All 16 selected
+targets passed, including property and asset editor tests, editor shell and
+host tools, viewport, Content Browser, texture thumbnails, static meshes,
+editor rendering, material input, persistence, functions and scenes.
+The 51 module declarations and `otool -L` on 46 linked module libraries
+agreed on the four direct consumers at that point. The shared DurinEd PCH, LevelEditor, AssetTools,
+ContentBrowserData, native asset editors, WaterEditor and Sandbox compiled
+without the MonaImGui include path.
+
+LevelEditor now reads grid, selection, gizmo and component visualizer colors
+and pixel scale from [EditorStyle](../Editor/Design/MonaEditorStyle.md#theme-configuration).
+The two editor palettes are independent of the immediate host. The macOS
+Debug build and seven targets covered style publication, viewport updates,
+host tools, property views, detail customizations, browser and rendering.
+
+The immediate LevelEditor detail rows retired after `832901efc`. Sky light,
+material slot, cloud and spline customizations use [Mona Details](../Editor/Architecture/LevelEditing/LevelEditorDetails.md).
+The old Outliner drag payload lives with the test baseline. All 61 LevelEditor
+compile blocks excluded MonaImGui. Neither `otool -L` nor `nm -u` found an
+ImGui library or symbol in LevelEditor. The macOS Debug build and seven
+targets passed, including both static mesh targets that compile the slot model
+directly. Viewport tests use keyboard focus to verify recapture permissions
+and spline controls and check that selection changes invalidate the old row.
+
+The immediate DurinEd property view, detail panel, row drawers and MonaImGui
+property table retired after `b1a9a71a2`. [Mona Details](../Editor/Architecture/PropertyEditing/PropertyDetailsViews.md)
+uses shared property labels and the edit controller. Regression tests exercise
+retained keyboard actions, numeric drags, undo and transaction handoff without
+simulating immediate frames. The macOS Debug build and 17 test targets passed.
+Neither `otool -L` nor `nm -u` found ImGui dependencies in AssetDetailCustomizationTests,
+EditorPropertyTests, EditorObjectTests or SplineTests.
+
+The immediate picker and inline slow task widget retired after `090fbe6e9`.
+DurinEd owns catalog search, assignment and [Mona slow task dialogs](../Runtime/Core/SlowTasks.md).
+MainFrame owns the Editor Tools startup indicator. The macOS Debug build
+excluded MonaImGui from all 119 DurinEd compile blocks. Recursive `otool -L`
+inspection found no MonaImGui dependency and `nm -u` found no ImGui imports.
+The 51 module declarations and 46 linked libraries agree on the three
+remaining direct consumers. All 13 regression targets passed, covering catalog
+updates, picker assignment, slow task cancellation, deletion, scene import,
+material editing, thumbnails and workspace commands.
 
 ## Remaining panel checks
 

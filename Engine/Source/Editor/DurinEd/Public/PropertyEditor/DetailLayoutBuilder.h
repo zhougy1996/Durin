@@ -2,7 +2,6 @@
 
 #include "CoreMinimal.h"
 #include "DurinEdAPI.h"
-#include "PropertyEditor/PropertyView.h"
 #include "PropertyEditor/DetailWidgetRow.h"
 #include "DObject/Function.h"
 #include "PropertyEditor/EditorFunctionAction.h"
@@ -20,7 +19,6 @@ namespace Durin
 	public:
 		virtual ~IDetailHostContext() = default;
 	};
-	using FDetailRowDrawer = std::function<bool(FPropertyView&, const FPropertyViewContext&)>;
 	using FDetailRowSearchKeywords = std::function<std::string()>;
 
 	// Declares the contents and order of a named details category.
@@ -30,24 +28,14 @@ namespace Durin
 		virtual ~IDetailCategoryBuilder() = default;
 		// Places a handle to an object member or fixed-array element.
 		virtual auto AddProperty(const std::shared_ptr<PropertyEditor::IPropertyHandle>& Handle,
-			const FPropertyViewOptions& Options = {}, std::string_view SearchKeywords = {}) -> bool = 0;
+			const FDetailPropertyOptions& Options = {}, std::string_view SearchKeywords = {}) -> bool = 0;
 		// Places a member of another object and includes the object's name and type in search.
 		DURINED_API auto AddExternalObjectProperty(DObject& Object, FName Member,
-			const FPropertyViewOptions& Options = {}) -> bool;
-		virtual auto AddCustomRow(std::string_view SearchKeywords, FDetailRowDrawer Drawer = {},
-			FDetailRowSearchKeywords DynamicKeywords = {}) -> FDetailWidgetRow& = 0;
+			const FDetailPropertyOptions& Options = {}) -> bool;
+		virtual auto AddCustomRow(std::string_view SearchKeywords, FDetailRowSearchKeywords DynamicKeywords = {}) -> FDetailWidgetRow& = 0;
 		virtual auto AddFunction(const DFunction& Function) -> void = 0;
 		virtual auto SetSortOrder(int32 SortOrder) -> void = 0;
-		virtual auto SetTooltip(std::string_view Tooltip) -> void = 0;
 		virtual auto SetInitiallyCollapsed(bool bCollapsed) -> void = 0;
-	};
-
-	// Summarizes rows and changes produced by an object details builder.
-	struct FDetailLayoutBuilderResult
-	{
-		uint32 VisibleRowCount = 0;
-		bool bChanged = false;
-		std::optional<FEditorFunctionRequest> FunctionRequest;
 	};
 
 	// Supplies the inspected object, host services, and declarative layout operations.
@@ -74,9 +62,8 @@ namespace Durin
 		virtual auto HideCategory(std::string_view Name) -> void = 0;
 		virtual auto IsCategoryHidden(std::string_view Name) const -> bool = 0;
 		virtual auto AddProperty(DObject* Object, FProperty* Property, uint32 ArrayIndex = 0,
-			const FPropertyViewOptions& Options = {}, std::string_view SearchKeywords = {}) -> void = 0;
-		virtual auto AddCustomRow(std::string_view SearchKeywords, FDetailRowDrawer Drawer = {},
-			FDetailRowSearchKeywords DynamicKeywords = {}) -> FDetailWidgetRow& = 0;
+			const FDetailPropertyOptions& Options = {}, std::string_view SearchKeywords = {}) -> void = 0;
+		virtual auto AddCustomRow(std::string_view SearchKeywords, FDetailRowSearchKeywords DynamicKeywords = {}) -> FDetailWidgetRow& = 0;
 		virtual auto AddChildLayout(std::shared_ptr<IDetailLayoutBuilder> Child, std::string_view SearchKeywords,
 			std::string_view GroupLabel = {}) -> void = 0;
 		// Suppresses the whole property across objects when composing a layout.
@@ -91,7 +78,6 @@ namespace Durin
 		virtual auto AddDefaultFunctions() -> void = 0;
 		virtual auto AddFunction(const DFunction& Function) -> void = 0;
 		virtual auto GetVisibleRowCount() const -> uint32 = 0;
-		virtual auto DrawRows(FPropertyView& View, const FPropertyViewContext& Context) const -> FDetailLayoutBuilderResult = 0;
 		virtual auto GetRootTreeNodes() const -> FDetailTreeNodes = 0;
 		virtual auto CreateChildLayout(std::shared_ptr<IDetailHostContext> Host = {}) const
 			-> std::shared_ptr<IDetailLayoutBuilder> = 0;

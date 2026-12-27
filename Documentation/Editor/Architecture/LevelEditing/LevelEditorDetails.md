@@ -9,7 +9,7 @@ Last reviewed: 2026-12-26
 ## Host Ownership
 
 Level Editor owns selection, search, and identity controls. Its shared
-`IDetailsView` owns property interaction state. `FLevelDetailHostContext`
+`IMonaDetailsView` owns property interaction state. `FLevelDetailHostContext`
 supplies scene services and per-layout `ComponentDetailsTargets` during
 [layout construction](../PropertyEditing/PropertyDetailsViews.md#object-view-customization).
 
@@ -51,7 +51,7 @@ Different values display a dash in the checkbox or **Multiple Values**. Activati
 
 `FMonaDetails` supplies the selection, lock, component picker, workspace commands and `FLevelDetailHostContext` to the [DurinEd view](../PropertyEditing/PropertyDetailsViews.md#mona-view). The view caches each object's layout with its registered customizations and default properties. [Actor aggregation](#actor-and-component-targets) determines the root transform and child layouts. DurinEd projects [supported retained rows](../PropertyEditing/ReflectedPropertyEditing.md#retained-property-rows) from the visible layout. Component, category and member groups form nested branches. Each panel remembers expansion by inspected class and group identifiers until close. Categories start with their declared collapse state. Search opens matching paths temporarily and leaves saved expansion unchanged. Relative location, rotation, scale and camera settings expand through shared struct child handles. Rotation shows Roll, Pitch and Yaw in degrees. Each angle uses the [quaternion projection](../PropertyEditing/ReflectedPropertyEditing.md#quaternion-editing) for preview, reset and history.
 
-The shared [custom row declarations](../PropertyEditing/PropertyDetailsViews.md#object-view-customization) supply sky light diagnostics and recapture, cloud status, spline point controls, spline mesh output and material slots. Spline edits check the evaluation snapshot and selected points before dispatching an existing spline command. Numeric spline drafts commit on acceptance. Material pickers use the shared reference control and material slot model. Clear resets the selected override to the inherited material. A mesh swap, slot change or history replay that changes the displayed bindings retires the old commands.
+LevelEditor supplies Mona widgets for all of its custom rows. The shared [custom row declarations](../PropertyEditing/PropertyDetailsViews.md#object-view-customization) supply sky light diagnostics and recapture, cloud status, spline point controls, spline mesh output and material slots. Spline edits check the evaluation snapshot and selected points before dispatching an existing spline command. Numeric spline drafts commit on acceptance. Material pickers use the shared reference control and material slot model. Clear resets the selected override to the inherited material. A mesh swap, slot change or history replay that changes the displayed bindings retires the old commands.
 
 Actor layouts and the component picker track the Actor's component revision and the object array's membership and name revisions. A changed revision triggers comparison of the relevant component identities, names and order before reuse. Unrelated object churn can trigger a check without rebuilding the form. The aggregate layout also checks the root directly and excludes generated components. The picker includes live generated components and checks the Actor label independently.
 

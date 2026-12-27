@@ -79,7 +79,7 @@ namespace Durin::MaterialEditor
 		FSoftObjectPath Target;
 		return Editors && Toolkit.IsEditorOpen() && FSoftObjectPath::TryCreate(Path, Target)
 			&& Editors->OpenAssets({.AssetEditors = Editors, .Assets = {{Target, std::string(ClassName)}},
-				.OpenMethod = Toolkit.GetOpenMethod(), .ToolkitMode = Toolkit.GetToolkitMode(), .OpenLocation = Toolkit.GetOpenLocation()});
+				.OpenMethod = Toolkit.GetOpenMethod(), .ToolkitMode = Toolkit.GetToolkitMode()});
 	}
 
 	auto NavigateToFunctionNode(FAssetEditorToolkit& From, std::string_view Resource, const FGuid& NodeId) -> bool

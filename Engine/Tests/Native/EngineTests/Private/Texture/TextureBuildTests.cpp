@@ -2705,7 +2705,7 @@ TEST(FTexture2DTests, ReflectedBuildSettingsRebuildTransactionallyAndSupportUndo
 	ASSERT_NE(CompressionQualityProperty, nullptr);
 	ASSERT_NE(AlphaMipModeProperty, nullptr);
 	ASSERT_NE(AlphaCoverageThresholdProperty, nullptr);
-	Durin::FPropertyView PropertyView;
+	Durin::FPropertyEditController PropertyView;
 	Durin::Tests::FTestEditorTransactorOwner Transactions;
 	std::string Error;
 	const Durin::FPropertyViewContext Context{
@@ -2891,7 +2891,7 @@ TEST(FTexture2DTests, BuildSettingEditsCommitAndCancelThePreviousBuildBeforeEdit
 	ASSERT_NE(Texture, nullptr);
 	Durin::FProperty* UsageProperty = Texture->GetClass()->FindPropertyByName("Usage");
 	ASSERT_NE(UsageProperty, nullptr);
-	Durin::FPropertyView PropertyView;
+	Durin::FPropertyEditController PropertyView;
 	Durin::Tests::FTestEditorTransactorOwner Transactions;
 	std::string Error;
 	const Durin::FPropertyViewContext Context{
@@ -2979,7 +2979,7 @@ TEST(FTexture2DTests, FailedSettingsBuildRetainsEditAndDoesNotSupplySaveOrCookPa
 	ASSERT_FALSE(Texture.GetSource().GetMipData().IsValid());
 
 	Tests::FTestEditorTransactorOwner Transactions;
-	FPropertyView View;
+	FPropertyEditController View;
 	const FPropertyViewContext Context{.ReportPropertyError = [](std::string Error) { ADD_FAILURE() << Error; }};
 	auto* Resolution = Texture.GetClass()->FindPropertyByName("MaxResolution");
 	ASSERT_NE(Resolution, nullptr);

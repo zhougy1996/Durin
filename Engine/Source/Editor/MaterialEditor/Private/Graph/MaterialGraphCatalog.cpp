@@ -19,7 +19,7 @@ namespace Durin::MaterialEditor
 	auto MakeFunctionCreationAction(std::string Path) -> FMaterialGraphCreationAction
 	{
 		return {.Id = "function:" + Path,
-			.Name = AssetPicker::GetAssetPathDisplayName(Path, EAssetPathDisplayMode::AssetName),
+			.Name = AssetPicker::GetAssetPathDisplayName(Path),
 			.Category = "Functions",
 			.Keywords = "function call " + Path, .Payload = std::move(Path)};
 	}
@@ -27,8 +27,7 @@ namespace Durin::MaterialEditor
 		FGuid ParameterId, std::string ParameterName)
 		-> FMaterialGraphCreationAction
 	{
-		const std::string CollectionName = AssetPicker::GetAssetPathDisplayName(
-			Path, EAssetPathDisplayMode::AssetName);
+		const std::string CollectionName = AssetPicker::GetAssetPathDisplayName(Path);
 		return {
 			.Id = std::format("collection:{}:{}", Path, ParameterId.ToString()),
 			.Name = ParameterName,

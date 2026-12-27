@@ -5,7 +5,6 @@
 #include "MonaGlobals.h"
 #include "Misc/StartupFailure.h"
 #include "MonaCoreGlobals.h"
-#include "ViewportClosePolicyPrivate.h"
 
 namespace Durin::MonaImGui
 {
@@ -26,7 +25,6 @@ namespace Durin::MonaImGui
 
 	auto Shutdown() -> void
 	{
-		ResetViewportClosePolicies();
 		if (!Backend) return;
 		try
 		{
@@ -48,10 +46,11 @@ namespace Durin::MonaImGui
 		ImGui::Image(reinterpret_cast<ImTextureID>(Texture), {Size.x, Size.y});
 	}
 
-	auto BindMainViewportToWindow(const std::shared_ptr<MWindow>& Window) -> void
+	auto BindMainViewportToWindow(const std::shared_ptr<MWindow>& Window) -> bool
 	{
+		if (!Window) return false;
 		Window->SetTitleBarDarkMode(GetColorTheme() == EColorTheme::Dark);
-		FMonaImGuiBackend::Get().BindMainViewportToWindow(Window);
+		return FMonaImGuiBackend::Get().BindMainViewportToWindow(Window);
 	}
 
 } // namespace Durin::MonaImGui

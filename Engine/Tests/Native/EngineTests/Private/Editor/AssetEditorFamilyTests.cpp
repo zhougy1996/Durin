@@ -654,12 +654,7 @@ namespace
 		EXPECT_FALSE(Mesh->CanUndo());
 		EXPECT_TRUE(Mesh->IsReadOnly());
 		EXPECT_TRUE(Mesh->GetPresentationRootKey("StaticMeshEditor").starts_with("StaticMeshEditor.Window."));
-		const auto MeshToolkit = std::dynamic_pointer_cast<FBaseAssetToolkit>(Mesh);
-		int Mutations = 0;
-		auto Tool = MeshToolkit->RegisterUIExtension({.Commands = {{.Id = "MutateMesh", .Label = "Mutate mesh", .Execute = [&] { ++Mutations; }}}});
-		ASSERT_TRUE(Tool);
-		EXPECT_FALSE(MeshToolkit->InvokeCommand("MutateMesh"));
-		EXPECT_EQ(0, Mutations);
+		EXPECT_FALSE(Mesh->Undo());
 		auto* Volume = Create<DVolumeTexture>("Volume");
 		auto* Collection = Create<DMaterialParameterCollection>("Collection");
 		ASSERT_NE(nullptr, Volume); ASSERT_NE(nullptr, Collection);
@@ -1108,7 +1103,6 @@ namespace
 		for (const auto& Toolkit : Durin::FToolkitManager::Get().GetToolkits(AssetEditorSubsystem))
 		{
 			EXPECT_EQ(1u, Toolkit->GetEditingObjects().size());
-			EXPECT_EQ(EAssetEditorOpenLocation::MainWindow, Toolkit->GetOpenLocation());
 			EXPECT_TRUE(Toolkit->IsPrimaryEditor());
 			EXPECT_TRUE(Toolkit->GetInstanceKey().empty());
 			if (Toolkit->GetOpenMethod() == EAssetOpenMethod::Edit)

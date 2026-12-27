@@ -5,7 +5,6 @@
 #include "MonaImGui.h"
 #include "Rendering/MonaRenderer.h"
 #include "EditorStyle.h"
-#include "Viewport/ViewportClosePolicy.h"
 #include "Window/GenericWindow.h"
 #include "Widgets/MControls.h"
 #include "Widgets/MWindow.h"
@@ -93,8 +92,7 @@ namespace Durin::MainFrame
 			Tools->MaximizeWindow();
 		}
 		if (!App.GetRenderer()->CreateViewport(Tools)) return false;
-		MonaImGui::BindMainViewportToWindow(Tools);
-		return MonaImGui::GetWindowForViewport(ImGui::GetMainViewport()->ID) == Tools;
+		return MonaImGui::BindMainViewportToWindow(Tools);
 	}
 
 	auto FEditorHostWindows::Show() const -> void

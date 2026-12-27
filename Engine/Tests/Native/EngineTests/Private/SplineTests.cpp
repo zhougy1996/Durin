@@ -16,7 +16,7 @@
 #include "DObject/ObjectLifecycle.h"
 #include "DObject/Package.h"
 #include "Transactions/Transaction.h"
-#include "PropertyEditor/PropertyView.h"
+#include "PropertyEditor/PropertyEditController.h"
 #include "Engine/Actor.h"
 #include "Engine/Level.h"
 #include "Misc/Paths.h"
@@ -591,7 +591,7 @@ TEST(FSplineEditingTests, SharedTransactionsPublishSnapshotsAndPreserveStablePat
 	ASSERT_NE(Reflection.ClosedLoop, nullptr);
 
 	Durin::Tests::FTestEditorTransactorOwner Transactions;
-	Durin::FPropertyView View;
+	Durin::FPropertyEditController View;
 	std::string Error;
 	const Durin::FPropertyViewContext Context{
 		.ReportPropertyError = [&Error](std::string Message) { Error = std::move(Message); },
@@ -668,7 +668,7 @@ TEST(FSplineMeshActorEditingTests, InterruptedDragUndoAndRedoRecreateSegmentsWit
 
 	Durin::Tests::FTestEditorTransactorOwner Transactions;
 	Level->GetPackage()->ClearDirty();
-	Durin::FPropertyView View;
+	Durin::FPropertyEditController View;
 	std::string Error;
 	const Durin::FPropertyViewContext Context{
 		.ReportPropertyError = [&Error](std::string Message) { Error = std::move(Message); },

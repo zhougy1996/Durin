@@ -13,7 +13,7 @@ Shared editor infrastructure lives directly in `Durin`: toolkits, documents,
 tabs, transactions, property editing, Actor/Component edit contracts, asset
 retention, import support, previews, thumbnails, notifications, and settings.
 Consumers and forward declarations use the owning namespace without compatibility
-aliases. Existing responsibility-specific groups such as `Durin::TabLayout`,
+aliases. Existing responsibility-specific groups such as
 `Durin::DocumentUI`, `Durin::AssetPicker`, and `Durin::DocumentPrivate` remain.
 
 Concrete feature ownership follows this mapping:
@@ -342,7 +342,7 @@ retains build cancellation and save admission, and the StaticMesh Inspector
 keeps its read-only preview. MainFrame renders the subsystem's oldest pending
 close request and submits Save, Discard, or Cancel to the subsystem.
 
-The Level Toolkit uses its own dock space and reads the current level from the
+The Level Toolkit uses its Mona layout and reads the current level from the
 editor world. It owns interactive level transitions, viewport state, and the
 workspace context. The context tracks the displayed world and level. Changing
 either clears the selection. Synchronizing the same world and level prunes
@@ -462,8 +462,8 @@ dependency order, while panel and dialog presenters remain module-private
 implementation details.
 
 Class-filtered asset selection uses the `DurinEd` asset picker. Mona carries
-canonical asset paths. ImGui also carries a class hint. Both validate against
-the live catalog before assignment. Hard references load and assign the
+canonical asset paths. The picker validates each path against the live
+catalog before assignment. Hard references load and assign the
 object. Soft references retain the canonical path without forcing a load. Incompatible,
 malformed, disabled, or out-of-prefix drops do not mutate the property. Its
 optional path prefix limits candidate enumeration without retaining a loaded

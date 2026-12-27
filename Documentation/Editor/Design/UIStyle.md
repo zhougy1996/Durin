@@ -9,8 +9,8 @@ This document covers the immediate editor UI. The retained workspace uses
 
 The editor uses three layers of styling and persistence:
 
-- `MonaImGui` owns shared design metrics, global UI scaling, semantic colors, and reusable controls.
-- `Engine/Configs/DurinEditorTheme.*.yaml` owns ImGui and semantic theme colors only.
+- `MonaImGui` owns shared design metrics, immediate UI scaling, semantic colors, and reusable controls.
+- `Engine/Configs/MonaImGui.*.yaml` owns ImGui and semantic theme colors only.
 - `LevelEditorWorkspace.yaml` and `imgui.ini` own user preferences and user-adjusted layout state.
 
 ## Choosing Where A Value Lives
@@ -32,9 +32,8 @@ hovered controls become lighter without changing hue, and pressed or active
 controls advance one more brightness step. Check marks, slider grabs, keyboard
 navigation, text selection, and docking targets use the same neutral family;
 docking feedback relies on contrast and transparency instead of an accent hue.
-Amber remains semantic for primary scene selection and warnings. Blue remains
-semantic for information, asset identity, secondary scene selection, and the Z
-axis; do not use either accent for generic hover or pressed states.
+Use amber for warnings and blue for information and asset identity.
+[EditorStyle](MonaEditorStyle.md#theme-configuration) owns scene selection and axes.
 
 Use `MonaImGui::BeginContentTabBar()` and `EndContentTabBar()` for tab bars that
 switch views within one editor panel. The shared control presents adjacent tabs
@@ -105,7 +104,7 @@ On Windows, the editor root window uses one integrated title/menu bar drawn by
 If custom-title-bar activation fails, the root keeps the system caption and the
 workspace host draws its ordinary client menu bar.
 
-The base geometry before global UI scaling is a 36-pixel bar, a 20-pixel Durin
+The base geometry before immediate UI scaling is a 36-pixel bar, a 20-pixel Durin
 mark centered in a 42-pixel safe slot, 8-pixel control padding, and three 46-pixel
 caption regions. The order is brand, `Durin - <project>` title, a centered
 18-pixel separator with 12-pixel side gaps, File/Edit/Tools/Window/Help menus,

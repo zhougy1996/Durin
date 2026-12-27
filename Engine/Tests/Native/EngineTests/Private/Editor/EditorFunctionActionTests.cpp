@@ -1,8 +1,9 @@
 #include "PropertyEditor/EditorFunctionAction.h"
 #include "PropertyEditor/DetailCustomization.h"
-#include "PropertyEditor/DetailPanel.h"
+#include "PropertyEditor/DetailLayoutBuilder.h"
+#include "PropertyEditor/RetainedPropertyLayout.h"
+#include "Widgets/MonaWidgetRoot.h"
 #include "PropertyEditor/DetailCustomizationRegistry.h"
-#include "MonaImGui.h"
 #include "DObject/Class.h"
 #include "DObject/Package.h"
 #include "DObject/DObjectGlobals.h"
@@ -186,7 +187,7 @@ TEST(FEditorFunctionTests, InheritedVirtualActionRecordsValuesAndNeverReinvokesO
 {
 	Tests::FTestEditorTransactorOwner Buffer;
 	TStrongObjectPtr<DDerivedFunctionTarget> Target(NewObject<DDerivedFunctionTarget>());
-	FPropertyView View;
+	FPropertyEditController View;
 	FPropertyViewContext Context{};
 	const auto Action = ExecuteEditorFunction(View, Context, Request(Target.Get()));
 	EXPECT_EQ(Action.Error, EEditorFunctionError::None);
@@ -214,7 +215,7 @@ TEST(FEditorFunctionTests, AdmissionAndReentrancyPreventNativeMutation)
 {
 	Tests::FTestEditorTransactorOwner Buffer;
 	TStrongObjectPtr<DFunctionTarget> Target(NewObject<DFunctionTarget>());
-	FPropertyView View;
+	FPropertyEditController View;
 	FPropertyViewContext Context{.bReadOnly = true};
 	EXPECT_EQ(ExecuteEditorFunction(View, Context, Request(Target.Get())).Error, EEditorFunctionError::ReadOnly);
 	Context.bReadOnly = false;
@@ -243,7 +244,7 @@ TEST(FEditorFunctionTests, OversizedActionRemainsUndoableAndPreservesCheckpoint)
 	auto* Package = MakeActionPackage();
 	TStrongObjectPtr<DFunctionTarget> Target(NewObject<DFunctionTarget>(Package, "FailedHistoryAction"));
 	Package->ClearDirty();
-	FPropertyView View;
+	FPropertyEditController View;
 	std::string Error;
 	FPropertyViewContext Context{.ReportError = [&](std::string Message) { Error = std::move(Message); }};
 	const auto Result = ExecuteEditorFunction(View, Context, Request(Target.Get()));
@@ -304,7 +305,7 @@ TEST(FEditorFunctionTests, GeneratedPrivatePointLightActionSupportsUndoAndNoOp)
 	ASSERT_NE(Intensity, nullptr);
 	*Intensity->ContainerPtrToValuePtr<float>(Light.Get()) = -3.0f;
 	Package->ClearDirty();
-	FPropertyView View;
+	FPropertyEditController View;
 	FPropertyViewContext Context{};
 	const auto ActionRequest = Request(Light.Get(), "NormalizeSettings");
 	const auto Action = ExecuteEditorFunction(View, Context, ActionRequest);
@@ -333,7 +334,7 @@ TEST(FEditorFunctionTests, ActivePropertyEditCommitsBeforeIndependentAction)
 {
 	Tests::FTestEditorTransactorOwner Buffer;
 	TStrongObjectPtr<DFunctionTarget> Target(NewObject<DFunctionTarget>());
-	FPropertyView View;
+	FPropertyEditController View;
 	FPropertyViewContext Context{};
 	const auto Edit = FPropertyEditTarget::ForMember(Target.Get(), Target->GetClass()->FindPropertyByName("Value"));
 	ASSERT_TRUE(View.SubmitPropertyValueEdit(Context, Edit, [](FProperty* Property, void* Storage, uint32 Index) {
@@ -362,75 +363,35 @@ TEST(FEditorFunctionTests, DisabledAndMissingEditorScopesRemainInert)
 	EXPECT_EQ(Buffer->GetQueueLength(), 0u);
 }
 
-TEST(FEditorFunctionTests, DetailsClickExecutesAfterAllRowsAndInvalidatesCachedLayout)
+TEST(FEditorFunctionTests, DetailsActionChecksWriteAccessAndRequestsRefresh)
 {
 	Tests::FTestEditorTransactorOwner Buffer;
 	TStrongObjectPtr<DFunctionTarget> Target(NewObject<DFunctionTarget>());
-	const auto View = CreateDetailView();
-	View->SetObject(Target.Get());
-	FPropertyViewContext Context{};
-	struct FImGuiScope
-	{
-		ImGuiContext* Context = ImGui::CreateContext();
-		~FImGuiScope() { ImGui::DestroyContext(Context); }
-	} ImScope;
-	ImGui::GetIO().DisplaySize = {1000.0f, 800.0f};
-	ImGui::GetIO().IniFilename = nullptr;
-	ImGui::GetIO().DeltaTime = 1.0f / 60.0f;
-	ImGui::GetIO().Fonts->Build();
-	ImVec2 ButtonMin{}, ButtonMax{};
-	class FActionLayout final : public IDetailCustomization
-	{
-	public:
-		auto CustomizeDetails(IDetailLayoutBuilder& Layout) -> void override
-		{
-			++BuildCount;
-			Layout.ReplaceDefaultProperties();
-			Layout.AddFunction(*Layout.GetObject()->GetClass()->FindFunctionByName("Run"));
-			Layout.AddCustomRow("after action", AfterAction);
-		}
-		FDetailRowDrawer AfterAction;
-		int BuildCount = 0;
-	};
-	const auto Layout = std::make_shared<FActionLayout>();
-	Layout->AfterAction = [&](auto&, const auto&) {
-		ButtonMin = ImGui::GetItemRectMin();
-		ButtonMax = ImGui::GetItemRectMax();
-		EXPECT_EQ(Target->Invocations, Layout->BuildCount - 1);
-		return false;
-	};
-	const struct FRegistration
-	{
-		FDetailCustomizationHandle Handle;
-		~FRegistration() { FDetailCustomizationRegistry::Get().Unregister(Handle); }
-	} Registration{FDetailCustomizationRegistry::Get().RegisterDetailCustomization(Target->GetClass(), Layout)};
-	ASSERT_TRUE(Registration.Handle);
-	auto Frame = [&] {
-		ImGui::NewFrame();
-		ImGui::SetNextWindowPos({0.0f, 0.0f});
-		ImGui::SetNextWindowSize({800.0f, 600.0f});
-		ImGui::Begin("Function Action Click Test");
-		const auto Result = View->Draw(Context, {.bCacheLayout = true});
-		ImGui::End();
-		ImGui::Render();
-		return Result;
-	};
-	EXPECT_FALSE(Frame().bActionInvoked);
-	EXPECT_FALSE(Frame().bActionInvoked); // Settle the new table's column widths.
-	ASSERT_GT(ButtonMax.x, ButtonMin.x);
-	ImGui::GetIO().AddMousePosEvent((ButtonMin.x + ButtonMax.x) * 0.5f, (ButtonMin.y + ButtonMax.y) * 0.5f);
-	EXPECT_FALSE(Frame().bActionInvoked); // Establish the hovered window before pressing.
-	ImGui::GetIO().AddMouseButtonEvent(0, true);
-	EXPECT_FALSE(Frame().bActionInvoked);
-	ImGui::GetIO().AddMouseButtonEvent(0, false);
-	const auto Clicked = Frame();
-	EXPECT_TRUE(Clicked.bActionInvoked);
-	EXPECT_FALSE(Clicked.bChanged);
+	const auto Layout = CreateDetailLayoutBuilder();
+	Layout->ApplyRegisteredCustomizations(Target.Get());
+	Layout->AddFunction(*Target->GetClass()->FindFunctionByName("Run"));
+	const auto Rows = PropertyEditor::BuildVisibleDetailRows(*Layout);
+	ASSERT_EQ(1u, Rows.size());
+	bool Allow = false;
+	int Refreshes = 0;
+	auto Control = std::get<PropertyEditor::FRetainedCustomRow>(Rows.front()).Content.Create({
+		.IsCurrent = [] { return true; }, .PrepareWrite = [&] { return Allow; },
+		.RequestRefresh = [&] { ++Refreshes; }});
+	FMonaWidgetRoot Root;
+	ASSERT_TRUE(Root.SetSurface({400, 120}, 1));
+	ASSERT_TRUE(Root.SetContent(Control.Widget));
+	Root.Update();
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Tab}));
+	ASSERT_TRUE(Root.GetFocus());
+	EXPECT_EQ(Root.GetFocus()->GetName(), FName("Run"));
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Enter}));
+	EXPECT_EQ(Target->Invocations, 0);
+	EXPECT_EQ(Refreshes, 0);
+	Allow = true;
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Enter}));
 	EXPECT_EQ(Target->Invocations, 1);
 	EXPECT_EQ(Buffer->GetQueueLength(), 1u);
-	EXPECT_EQ(Layout->BuildCount, 1);
-	EXPECT_FALSE(Frame().bActionInvoked);
-	EXPECT_EQ(Layout->BuildCount, 2);
+	EXPECT_EQ(Refreshes, 1);
 }
 
 TEST(FEditorFunctionTests, ParameterizedFunctionsAreReflectedButExcludedFromEditorActions)
@@ -447,7 +408,7 @@ TEST(FEditorFunctionTests, ParameterizedFunctionsAreReflectedButExcludedFromEdit
 	EXPECT_EQ(Layout->GetVisibleRowCount(), 1u); // Only the inherited void Run() action.
 	Layout->AddFunction(*Function);
 	EXPECT_EQ(Layout->GetVisibleRowCount(), 1u);
-	FPropertyView View;
+	FPropertyEditController View;
 	EXPECT_FALSE(ExecuteEditorFunction(View, Context, Request(Target.Get(), "WithArgs")).bInvoked);
 	EXPECT_EQ(Buffer->GetQueueLength(), 0u);
 	FFunctionParameterBuffer Parameters(*Function);
@@ -478,7 +439,7 @@ TEST(FEditorFunctionTests, DirtyCallbackCancellationInvokesOnceWithoutUndoHistor
 {
 	Tests::FTestEditorTransactorOwner Buffer;
 	TStrongObjectPtr<DFunctionTarget> Target(NewObject<DFunctionTarget>(MakeActionPackage(), "CanceledAction"));
-	FPropertyView View;
+	FPropertyEditController View;
 	int Cancellations = 0;
 	const auto Handle = OnAssetPackagesChanged().AddLambda([&](const Durin::FPackagePath*) {
 		if (Buffer->IsActive())
@@ -503,7 +464,7 @@ TEST(FEditorFunctionTests, InvalidatedActionPreservesDirtyCallbackEdit)
 	TStrongObjectPtr<DFunctionTarget> Target(NewObject<DFunctionTarget>(MakeActionPackage(), "RetiredAction"));
 	TStrongObjectPtr<DFunctionTarget> Other(NewObject<DFunctionTarget>());
 	Target->ClearFlags(EObjectFlags::Transactional);
-	FPropertyView View;
+	FPropertyEditController View;
 	const auto Listener = OnAssetPackagesChanged().AddLambda([&](const Durin::FPackagePath*) {
 		if (!Buffer->IsActive()) return;
 		Other->Modify(false);
@@ -524,7 +485,7 @@ TEST(FEditorFunctionTests, NestedInvocationPublishesWithTheOuterScope)
 {
 	Tests::FTestEditorTransactorOwner Buffer;
 	TStrongObjectPtr<DFunctionTarget> Target(NewObject<DFunctionTarget>());
-	FPropertyView View;
+	FPropertyEditController View;
 	{
 		FScopedTransaction Outer("Grouped action");
 		const auto Result = ExecuteEditorFunction(View, {}, Request(Target.Get()));
@@ -547,7 +508,7 @@ TEST(FEditorFunctionTests, NonTransactionalTargetStillExecutesNativeAction)
 	Tests::FTestEditorTransactorOwner Buffer;
 	TStrongObjectPtr<DFunctionTarget> Target(NewObject<DFunctionTarget>());
 	Target->ClearFlags(EObjectFlags::Transactional);
-	FPropertyView View;
+	FPropertyEditController View;
 	FPropertyViewContext Context{};
 	const auto Result = ExecuteEditorFunction(View, Context, Request(Target.Get()));
 	EXPECT_EQ(Result.Error, EEditorFunctionError::None);
@@ -560,7 +521,7 @@ TEST(FEditorFunctionTests, OversizedPropertyEditCompletesBeforeActionAndLatestAc
 {
 	Tests::FTestEditorTransactorOwner Buffer("OversizedAction", 1);
 	TStrongObjectPtr<DFunctionTarget> Target(NewObject<DFunctionTarget>());
-	FPropertyView View;
+	FPropertyEditController View;
 	FPropertyViewContext Context{};
 	const auto Edit = FPropertyEditTarget::ForMember(Target.Get(), Target->GetClass()->FindPropertyByName("Value"));
 	ASSERT_TRUE(View.SubmitPropertyValueEdit(Context, Edit, [](FProperty* Property, void* Storage, uint32 Index) {

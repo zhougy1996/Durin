@@ -198,7 +198,7 @@ namespace Durin::MaterialEditor
 
 	auto FMaterialEditor::OnRequestCloseAsset(DObject& Asset) -> bool
 	{
-		return !bExecutingApply && FBaseAssetToolkit::OnRequestCloseAsset(Asset);
+		return !bExecutingApply && FAssetEditorToolkit::OnRequestCloseAsset(Asset);
 	}
 
 	auto FMaterialEditor::NeedsCloseConfirmation(const DObject&) const -> bool

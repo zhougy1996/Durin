@@ -16,7 +16,6 @@
         "Engine",
         "ApplicationCore",
         "Mona",
-        "MonaImGui",
         "AssetForgeBuiltins",
         "ContentBrowser"
     ]

@@ -10,7 +10,6 @@
 #include "Asset/AssetDragDrop.h"
 #include "Asset/MAssetDragDrop.h"
 #include "Application/MonaApplication.h"
-#include "Framework/TabLayout.h"
 #include "Icons/FontAwesomeIcons.h"
 #include "Misc/Paths.h"
 #include "MonaImGui.h"

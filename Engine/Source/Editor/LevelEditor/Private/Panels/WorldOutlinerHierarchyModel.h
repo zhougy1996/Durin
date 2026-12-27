@@ -5,7 +5,7 @@
 
 namespace Durin::LevelEditor
 {
-	// Builds the searchable hierarchy and tracks its expansion independently of ImGui.
+	// Builds the searchable hierarchy and tracks its expansion independently of the view.
 	class FWorldOutlinerHierarchyModel
 	{
 	public:

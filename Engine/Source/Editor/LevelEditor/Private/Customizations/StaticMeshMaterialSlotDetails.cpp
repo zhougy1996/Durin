@@ -1,17 +1,13 @@
 #include "StaticMeshMaterialSlotDetails.h"
 #include "Profiling/Profiling.h"
 
-#include "Asset/Asset.h"
 #include "Components/StaticMeshComponent.h"
 #include "DObject/Class.h"
 #include "DObject/DurinPropertyTypes.h"
-#include "DObject/Package.h"
 #include "Asset/AssetPicker.h"
-#include "Icons/FontAwesomeIcons.h"
 #include "LevelEditorCustomizations.h"
 #include "Materials/MaterialInterface.h"
 #include "Misc/AssertionMacros.h"
-#include "MonaImGui.h"
 #include "PropertyEditor/PropertyHandle.h"
 #include "PropertyEditor/MObjectReference.h"
 #include "Widgets/MControls.h"
@@ -21,20 +17,6 @@ namespace Durin::LevelEditor
 {
 	namespace
 	{
-		auto GetResetTooltip(EStaticMeshMaterialSource Source) -> const char*
-		{
-			switch (Source)
-			{
-			case EStaticMeshMaterialSource::ComponentOverride:
-				return "Component override. Reset to the static mesh default material.";
-			case EStaticMeshMaterialSource::MeshDefault:
-				return "Inherited from the static mesh default material.";
-			case EStaticMeshMaterialSource::EngineDefault:
-				return "No component override or mesh default is assigned; the renderer fallback is used.";
-			}
-			return "The material source is unknown.";
-		}
-
 		auto FindOverridesProperty(DStaticMeshComponent* Component) -> FArrayProperty*
 		{
 			FProperty* Property = Component ? Component->GetClass()->FindPropertyByName("OverrideMaterials") : nullptr;
@@ -80,12 +62,8 @@ namespace Durin::LevelEditor
 					}
 					return Keywords;
 				};
-				auto Drawer =
-					[Component](FPropertyView& PropertyView, const FPropertyViewContext& ViewContext) {
-						return DrawMaterials(Component, PropertyView, ViewContext);
-					};
-				auto& Row = Category.empty() ? Builder.AddCustomRow({}, std::move(Drawer), std::move(SearchKeywords))
-					: Builder.EditCategory(Category, "Static Mesh").AddCustomRow({}, std::move(Drawer), std::move(SearchKeywords));
+				auto& Row = Category.empty() ? Builder.AddCustomRow({}, std::move(SearchKeywords))
+					: Builder.EditCategory(Category, "Static Mesh").AddCustomRow({}, std::move(SearchKeywords));
 				Row.WholeRowContent([Weak = TWeakObjectPtr<DStaticMeshComponent>(Component)](const FDetailWidgetContext& Context) {
 					return BuildMaterials(Weak, Context);
 				}).MultiObjectContent("StaticMesh.Materials", *Component, BuildCommonMaterials);
@@ -211,103 +189,6 @@ namespace Durin::LevelEditor
 					return true;
 				}};
 			}
-
-			static auto DrawMaterials(DStaticMeshComponent* Component, FPropertyView& PropertyView,
-				const FPropertyViewContext& Context) -> bool
-			{
-				DURIN_PROFILE_CPU_ZONE_NAMED("LevelEditor.Details.Materials");
-				const auto* Mesh = Component->GetStaticMesh();
-				const uint64 SlotCount = Mesh ? Mesh->GetMaterialSlots().size() : 0;
-				ImGui::PushID("StaticMeshMaterials");
-				if (!MonaImGui::PropertyEdit::BeginFixedArray(
-					"##Materials", "Materials", SlotCount))
-				{
-					ImGui::PopID();
-					return false;
-				}
-
-				const FStaticMeshMaterialSlotDetailsModel Model(Component, false);
-				bool bChanged = false;
-				if (Model.GetCurrentEntries().empty())
-				{
-					MonaImGui::PropertyEdit::BeginRow("Material Slots", true);
-					ImGui::TextDisabled(Model.HasMesh()
-						? "The assigned static mesh has no available material slots."
-						: "Assign a static mesh to edit its material slots.");
-					MonaImGui::PropertyEdit::EndRow(true);
-				}
-				for (const FStaticMeshMaterialSlotDetailsEntry& Entry : Model.GetCurrentEntries())
-					bChanged |= DrawCurrentRow(Model, Entry, PropertyView, Context);
-				if (Model.HasStoredOverrides())
-				{
-					MonaImGui::PropertyEdit::BeginRow("Actions", Context.bReadOnly);
-					if (!Context.bReadOnly && ImGui::SmallButton("Clear All Overrides"))
-					{
-						bChanged |= Model.ClearOverrides(PropertyView, Context);
-					}
-					MonaImGui::PropertyEdit::EndRow(Context.bReadOnly);
-				}
-
-				MonaImGui::PropertyEdit::EndFixedArray();
-				ImGui::PopID();
-				return bChanged;
-			}
-
-			static auto DrawCurrentRow(const FStaticMeshMaterialSlotDetailsModel& Model, const FStaticMeshMaterialSlotDetailsEntry& Entry,
-				FPropertyView& PropertyView, const FPropertyViewContext& Context) -> bool
-			{
-				bool bChanged = false;
-				FTopLevelAssetPath MaterialPath;
-				const bool bHasMaterialAsset = Entry.Material && Entry.Material->GetPackage()
-					&& FTopLevelAssetPath::TryCreate(Entry.Material->GetObjectPath(), MaterialPath)
-					&& FindAssetExact(MaterialPath);
-				const std::array<FAssetPickerAction, 2> AssetActions{{
-					{
-						.Icon = Icons::Crosshairs,
-						.ButtonId = "RevealMaterial",
-						.Tooltip = "Reveal the resolved material in the Content Browser.",
-						.bEnabled = bHasMaterialAsset && static_cast<bool>(Context.RevealAsset),
-						.Execute = [&Context, &MaterialPath](std::string& Error) {
-							return Context.RevealAsset && Context.RevealAsset(MaterialPath, Error);
-						},
-					},
-					{
-						.Icon = Icons::RotateLeft,
-						.ButtonId = "ResetOverride",
-						.Tooltip = GetResetTooltip(Entry.Source),
-						.bEnabled = Entry.bHasOverride,
-						.Execute = [&](std::string& Error) {
-							auto EditContext = Context;
-							EditContext.ReportPropertyError = [&](std::string Message) { Error = std::move(Message); };
-							bChanged = Model.ResetOverride(PropertyView, EditContext, Entry);
-							return bChanged;
-						},
-					},
-				}};
-				ImGui::PushID(static_cast<int>(Entry.SlotIndex));
-				MonaImGui::PropertyEdit::BeginRow(Entry.Label.c_str(), Context.bReadOnly);
-				const FAssetPickerResult Result = AssetPicker::Draw({
-					.ComboId = "##Material", .SearchId = "##MaterialSearch", .SearchHint = "Search materials...",
-					.RequiredClass = DMaterialInterface::StaticClass(), .ClassPolicy = EAssetClassPolicy::Derived,
-					.CurrentSelection = Entry.Material, .SearchText = AssetSearchText, .bAllowNone = false,
-					.AssignSelection = [&](DObject* Selection, std::string& Error) {
-						if (Context.bReadOnly) { Error = "Details are read-only."; return false; }
-						auto* Material = Cast<DMaterialInterface>(Selection);
-						if (!Material) { Error = "Static-mesh slots accept material assets only."; return false; }
-						auto EditContext = Context;
-						EditContext.ReportPropertyError = [&](std::string Message) { Error = std::move(Message); };
-						bChanged = Model.AssignMaterial(PropertyView, EditContext, Entry, Material);
-						return bChanged;
-					},
-					.AdditionalTrailingActions = AssetActions,
-				});
-				MonaImGui::PropertyEdit::EndRow(Context.bReadOnly);
-				if (!Result.Error.empty()) PropertyView.ReportEditError(Context, Result.Error);
-				ImGui::PopID();
-				return bChanged;
-			}
-
-			inline static std::array<char, 256> AssetSearchText{};
 		};
 	}
 
@@ -335,11 +216,6 @@ namespace Durin::LevelEditor
 				++Index;
 			}
 		}
-	}
-
-	auto FStaticMeshMaterialSlotDetailsModel::IsSupportedMaterialClass(const DClass* CandidateClass) -> bool
-	{
-		return AssetPicker::MatchesClass(CandidateClass, DMaterialInterface::StaticClass(), EAssetClassPolicy::Derived);
 	}
 
 	auto FStaticMeshMaterialSlotDetailsModel::GetSourceLabel(EStaticMeshMaterialSource Source) -> std::string_view

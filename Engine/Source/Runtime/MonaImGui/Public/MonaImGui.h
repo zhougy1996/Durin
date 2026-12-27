@@ -5,7 +5,6 @@
 #include "MonaImGuiAPI.h"
 #include "Style/MonaImGuiStyle.h"
 #include "Widgets/MonaImGuiBottomDrawer.h"
-#include "Widgets/MonaImGuiPropertyTable.h"
 #include "Widgets/MonaImGuiWidgets.h"
 #include "Math/MathFwd.h"
 // ReSharper disable once CppUnusedIncludeDirective
@@ -26,7 +25,7 @@ namespace Durin
 
 		MONAIMGUI_API auto GetPressedKeys() -> std::vector<EKey>;
 		MONAIMGUI_API auto DrawTexture(const FRHITexture* Texture, const FVector2f& Size) -> void;
-		MONAIMGUI_API auto BindMainViewportToWindow(const std::shared_ptr<MWindow>& Window) -> void;
+		MONAIMGUI_API auto BindMainViewportToWindow(const std::shared_ptr<MWindow>& Window) -> bool;
 		// Returns the medium-weight Latin UI font, or the default font when the
 		// authored font asset could not be loaded.
 		MONAIMGUI_API auto GetMediumUIFont() -> ImFont*;

@@ -50,7 +50,7 @@ TEST_F(FStaticMeshSceneTests, FixedRowAssignmentRoundTripsByIndex)
 		Model.GetCurrentEntries(), RedIndex, &Durin::LevelEditor::FStaticMeshMaterialSlotDetailsEntry::SlotIndex);
 	ASSERT_NE(RedEntry, Model.GetCurrentEntries().end());
 	Durin::Tests::FTestEditorTransactorOwner Transactions;
-	Durin::FPropertyView PropertyView;
+	Durin::FPropertyEditController PropertyView;
 	std::string EditError;
 	const Durin::FPropertyViewContext Context{
 		.ReportPropertyError = [&EditError](std::string Error) { EditError = std::move(Error); }};

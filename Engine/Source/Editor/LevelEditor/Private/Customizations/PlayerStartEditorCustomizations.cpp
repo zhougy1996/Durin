@@ -3,7 +3,7 @@
 #include "Actors/PlayerStart.h"
 #include "Components/SceneComponent.h"
 #include "Math/Operations.h"
-#include "MonaImGui.h"
+#include "EditorStyle.h"
 
 namespace Durin::LevelEditor
 {
@@ -20,16 +20,12 @@ namespace Durin::LevelEditor
 				DSceneComponent* Root = PlayerStart ? PlayerStart->GetRootComponent() : nullptr;
 				if (!PlayerStart || !Root) return;
 
-				const MonaImGui::EUIThemeColor ThemeColor = Context.bSelected
-					? MonaImGui::EUIThemeColor::SelectionPrimary
-					: MonaImGui::EUIThemeColor::Success;
-				const ImVec4& ImColor = MonaImGui::GetThemeColor(ThemeColor);
-				const FVector4f Color{ImColor.x, ImColor.y, ImColor.z,
-					Context.bSelected ? ImColor.w : ImColor.w * 0.72f};
-				const ImVec4& ImHoverColor = MonaImGui::GetThemeColor(MonaImGui::EUIThemeColor::Info);
+				const auto& Style = FEditorStyle::Get().GetVisuals();
+				auto Color = Context.bSelected ? Style.SelectionPrimary : Style.Success;
+				if (!Context.bSelected) Color.a *= .72f;
 				const std::optional<FVector4f> HoverColor = Context.bSelected
 					? std::nullopt
-					: std::optional<FVector4f>{{ImHoverColor.x, ImHoverColor.y, ImHoverColor.z, ImHoverColor.w}};
+					: std::optional<FVector4f>{Style.Info};
 
 				const FVector3 Origin = Root->GetWorldLocation();
 				const FQuat Rotation = Root->GetWorldRotation();
@@ -40,8 +36,8 @@ namespace Durin::LevelEditor
 					.Icon = EEditorVisualizationIcon::PlayerStart,
 					.WorldPosition = Origin,
 					.Color = Color,
-					.SizePixels = MonaImGui::ScaleUI(Context.bSelected ? 40.0f : 36.0f),
-					.HitPaddingPixels = MonaImGui::ScaleUI(4.0f),
+					.SizePixels = Style.Pixels(Context.bSelected ? 40.0f : 36.0f),
+					.HitPaddingPixels = Style.Pixels(4.0f),
 					.HitPriority = 100,
 					.Actor = PlayerStart,
 					.Component = Root,
@@ -54,10 +50,10 @@ namespace Durin::LevelEditor
 				constexpr double CylinderHalfHeight = 0.6;
 				constexpr uint32 RingSegmentCount = 24;
 				constexpr uint32 ArcSegmentCount = 12;
-				const float OutlineWidth = MonaImGui::ScaleUI(Context.bSelected ? 2.0f : 1.5f);
+				const float OutlineWidth = Style.Pixels(Context.bSelected ? 2.0f : 1.5f);
 				auto AddLine = [&](const FVector3& Start, const FVector3& End, float Width = 0.0f, int32 Priority = 80) {
 					Collector.AddLine({Start, End, Color, Width > 0.0f ? Width : OutlineWidth,
-						MonaImGui::ScaleUI(6.0f), Priority, PlayerStart, Root,
+						Style.Pixels(6.0f), Priority, PlayerStart, Root,
 						ESimpleElementLinePattern::Solid, 12.0f, HoverColor});
 				};
 

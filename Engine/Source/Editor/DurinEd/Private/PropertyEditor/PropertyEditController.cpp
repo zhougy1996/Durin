@@ -14,29 +14,12 @@ namespace Durin
 		else DURIN_ERROR("Property edit failed: {}", Error);
 	}
 
-	auto FPropertyEditController::FinishActiveEdit(const FPropertyViewContext* Context, EEditEndReason Reason) -> bool
-	{
-		return FinishSession(Context, Reason);
-	}
-
 	auto FPropertyEditController::PreparePropertyWrite(const FPropertyViewContext& Context) -> bool
 	{
-		if (Context.bReadOnly || IsSettling()) return false;
-		if ((Session.IsActive() || HasWidgetInput()) && !FinishActiveEdit(&Context, EEditEndReason::Handoff)) return false;
+		if (Session.IsActive() && !FinishActiveEdit(&Context, EEditEndReason::Handoff)) return false;
 		if (PropertyEditor::FPropertyEditSession::CanBegin()) return true;
 		ReportEditError(Context, "The edit cannot join the active transaction.");
 		return false;
-	}
-
-	auto FPropertyEditController::BeginEdit(const FPropertyViewContext& Context, const std::shared_ptr<PropertyEditor::IPropertyHandle>& Handle, bool bPreview) -> bool
-	{
-		std::string Error;
-		if (!Session.Begin(Handle, Context.bShouldTransact, bPreview, &Error))
-		{
-			ReportEditError(Context, std::move(Error));
-			return false;
-		}
-		return true;
 	}
 
 	auto FPropertyEditController::SubmitPropertyValueEdit(
@@ -46,39 +29,32 @@ namespace Durin
 		bool bContinuous
 	) -> bool
 	{
-		if (!bContinuous) return ApplyPropertyValueEdit(Context, Target, AssignValue);
-		if (Context.bReadOnly || IsSettling() || !AssignValue) return false;
-
-		if (HasWidgetInput() || !Session.MatchesTarget(Target))
-		{
-			const auto Handle = PropertyEditor::MakePropertyHandle(Target);
-			if (!PreparePropertyWrite(Context) || !BeginEdit(Context, Handle)) return false;
-		}
-		return ApplyContinuous(Context, AssignValue);
-	}
-
-	auto FPropertyEditController::ApplyContinuous(const FPropertyViewContext& Context, const FWidgetAssignment& AssignValue) -> bool
-	{
-		if (WritePropertyValue(Context, Session.ResolveTarget(), AssignValue, true, nullptr)) return true;
-		FinishSession(&Context, EEditEndReason::WriteFailed);
-		return false;
-	}
-
-	auto FPropertyEditController::ApplyPropertyValueEdit(const FPropertyViewContext& Context, const FPropertyEditTarget& Target,
-		const FWidgetAssignment& AssignValue, bool* OutChanged) -> bool
-	{
 		if (!AssignValue)
 		{
 			ReportEditError(Context, "The reflected property assignment is unavailable.");
 			return false;
 		}
-		const auto Handle = PropertyEditor::MakePropertyHandle(Target);
-		if (!PreparePropertyWrite(Context)) return false;
-		return WritePropertyValue(Context, Handle->ResolveTarget(), AssignValue, false, OutChanged);
+		if (Context.bReadOnly) return false;
+		if (!bContinuous || !Session.MatchesTarget(Target))
+		{
+			const auto Handle = PropertyEditor::MakePropertyHandle(Target);
+			if (!PreparePropertyWrite(Context)) return false;
+			if (!bContinuous) return WritePropertyValue(Context, Handle->ResolveTarget(), AssignValue, false);
+
+			std::string Error;
+			if (!Session.Begin(Handle, Context.bShouldTransact, false, &Error))
+			{
+				ReportEditError(Context, std::move(Error));
+				return false;
+			}
+		}
+		if (WritePropertyValue(Context, Session.ResolveTarget(), AssignValue, true)) return true;
+		FinishActiveEdit(&Context, EEditEndReason::WriteFailed);
+		return false;
 	}
 
 	auto FPropertyEditController::WritePropertyValue(const FPropertyViewContext& Context, const FPropertyEditTarget& Target,
-		const std::function<void(FProperty*, void*, uint32)>& AssignValue, bool bContinuous, bool* OutChanged) -> bool
+		const std::function<void(FProperty*, void*, uint32)>& AssignValue, bool bContinuous) -> bool
 	{
 		if (!Target.Object)
 		{
@@ -111,12 +87,10 @@ namespace Durin
 			const auto Handle = PropertyEditor::MakePropertyHandle(Target);
 			const auto Result = Handle->SetValueFromDraft(Draft, Context.bShouldTransact
 				? PropertyEditor::EPropertyValueSetFlags::DefaultFlags : PropertyEditor::EPropertyValueSetFlags::NotTransactable);
-			if (OutChanged) *OutChanged = Result.value_or(false);
 			return Result.has_value() || Reject(Handle->GetLastError());
 		}
-		if (OutChanged) *OutChanged = false;
 		std::string Error;
-		const bool bWritten = Session.UpdateDraft(Draft, OutChanged, &Error);
+		const bool bWritten = Session.UpdateDraft(Draft, nullptr, &Error);
 		if (!bWritten || !Error.empty())
 		{
 			ReportEditError(Context, std::move(Error));
@@ -125,11 +99,11 @@ namespace Durin
 		return true;
 	}
 
-	auto FPropertyEditController::FinishSession(const FPropertyViewContext* Context, EEditEndReason Reason, bool* OutChanged) -> bool
+	auto FPropertyEditController::FinishActiveEdit(const FPropertyViewContext* Context, EEditEndReason Reason) -> bool
 	{
 		std::string Error;
 		using EResult = PropertyEditor::FPropertyEditSession::EFinishResult;
-		const auto Result = Session.Finish(ShouldRestorePreview(Reason), &Error, OutChanged);
+		const auto Result = Session.Finish(ShouldRestorePreview(Reason), &Error);
 		if (!Error.empty())
 		{
 			if (Context) ReportEditError(*Context, std::move(Error));

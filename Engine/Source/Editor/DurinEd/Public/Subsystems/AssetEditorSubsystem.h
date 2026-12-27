@@ -88,7 +88,6 @@ namespace Durin
 		auto AddPackageReloadParticipants(FPackageReloadRequest& Request) -> bool;
 		friend class DEditorEngine;
 		friend class FAssetEditorToolkit;
-		friend class FBaseAssetToolkit;
 		friend class FToolkitManager;
 		friend struct MainFrame::FMainFrameContext;
 		auto CreateToolkitHost(const FAssetOpenArgs& Args) -> std::shared_ptr<IToolkitHost>;

@@ -2,9 +2,9 @@
 
 Summary: Define Details composition, layout cache invalidation, and property view ownership.
 
-Modules: DurinEd, Mona, EditorStyle, MonaImGui, CoreDObject
+Modules: DurinEd, Mona, EditorStyle, CoreDObject
 
-Last reviewed: 2026-12-27
+Last reviewed: 2026-12-28
 
 ## View Ownership And Submission
 
@@ -21,7 +21,7 @@ The layout selects default fields. An explicit `AddProperty` placement can
 expose a field without the default `Edit` flag. Numeric bindings check type
 support and leave field visibility to the layout. Edit conditions and
 read-only checks still apply. Use `AddDetailTextRows` for a searchable group
-of read-only facts shared by both presentations. Give each field a unique stable label within the group. Mona uses the property columns and offers Copy for the original value. An individual match filters the fields, while a category match reveals the whole group. Pre-search expansion survives filtering. A collapsed group skips ordinary reads. Active searches track value changes even for groups without a current match. Supply `DetailTextChanges` with the metadata that controls expensive formatting. Keep bulk acquisition and rendering out of these readers.
+of read-only facts in the same category. Give each field a unique stable label within the group. Mona uses the property columns and offers Copy for the original value. An individual match filters the fields, while a category match reveals the whole group. Pre-search expansion survives filtering. A collapsed group skips ordinary reads. Active searches track value changes even for groups without a current match. Supply `DetailTextChanges` with the metadata that controls expensive formatting. Keep bulk acquisition and rendering out of these readers.
 
 Default rows include transient properties and editor actions. Level Editor
 filters transient properties. The view observes the editor transactor when
@@ -46,66 +46,17 @@ Commands and pickers use `IsCurrent` to check the selection and layout again.
 `Close` cancels any remaining preview, drops deferred actions, removes listeners
 and retires the row generation. Repeated close calls are safe.
 
-### Immediate view
-
-An ImGui host creates `IDetailsView`, binds an object with `SetObject()`, and draws it
-each frame. `IDetailsView` owns the weak selection, layout, and property
-interaction state. Hosts embedding individual controls may own an `FPropertyView`
-and call `EditProperty()` directly.
-
-Keep the presented owner separate from an edited object so Actor Details can
-edit a component through the same view. Reconcile owner and read-only state
-before drawing controls. The Details panel settles its own rows. Hosts with
-separate headers can call `PrepareToDraw()` and must still call
-`EndInteractionFrame()` when they skip the table.
-
-For a custom float or int32 item, report the result immediately after drawing
-it, including release frames with no new value. Use the same handle across
-frames. The color helper draws its own row in the property table.
-
-```cpp
-float Value = 0.f;
-if (Speed->GetValue(Value) != PropertyEditor::FPropertyAccess::Success) return;
-const bool Changed = ImGui::DragFloat("Speed", &Value, 0.1f);
-View.EditItem(Context, Speed, Changed, Value);
-View.ColorPicker(Context, "Tint", Tint);
-```
-
-Compound controls can use `UpdatePropertyValueEdit()` with the interaction
-supplied by MonaImGui. Report a held item or release without a new value by
-omitting the assignment. Bind moving rows on the target before submission.
-The widget supplies no path refresh callback. Material widgets report
-typed values to the panel model, which prepares the reflected assignment.
-Capture proposed values and row identities by value. The assignment runs on
-resolved draft storage and may outlive the draw call. A successful observation
-only means the view accepted the input. For an embedded view, call
-`EndInteractionFrame()` once after all rows. Check its return for success and
-pass a change flag initialized to false for refresh decisions. The view ORs
-changes into that flag, including widget writes flushed by an earlier command.
-A failed early flush also fails that frame so dependent actions stay blocked.
-
-The view applies the outgoing item's final value before starting the last
-incoming edit proposed in that frame. Reusing an ImGui ID for a different
-target starts a separate edit. Earlier incoming proposals have no effect.
-
-Use `SubmitPropertyValueEdit()` for explicit synchronous assignments that
-must finish pending work in this view first. Check its result before
-performing a dependent action. Standalone typed commands can call
-`IPropertyHandle::SetValue()` directly.
-
 ## Host Transitions And Teardown
 
 When hiding or replacing a panel without another frame, finish the edit while
 the target and error callback are still available. Before saving or invoking
-an editor function, require successful settlement. Pass `false` to
-`IDetailsView::FinishActiveEdit(Context, bCancel)` to commit or `true` to
-abandon a preview. Embedded views use `FPropertyView::FinishActiveEdit` with
-the context pointer and `EEditEndReason::Commit` or `Cancel` respectively.
+an editor function, require successful settlement. Call
+`IMonaDetailsView::FinishActiveEdit(true)` to commit or pass `false` to
+abandon a preview. Explicit commands use `FPropertyEditController::FinishActiveEdit`
+with the context pointer and an `EEditEndReason`.
 
-Report failures through `ReportPropertyError`. A failed finish may already
-have closed the gesture. Check `IsEditing()` separately when needed.
-Destruction only finalizes previously published input. It cannot flush queued
-values or infer that the host intended to restore a preview.
+Report property failures through `ReportPropertyError`. A failed finish may
+already have closed the gesture. Check `IsEditing()` separately when needed.
 Session, notification, validation and history rules live in
 [Reflected Property Editing](ReflectedPropertyEditing.md).
 
@@ -129,9 +80,9 @@ whose lifetime covers the cached layout.
   a property across objects during composition.
 - `AddCustomRow` returns a [widget row](../../../../Engine/Source/Editor/DurinEd/Public/PropertyEditor/DetailWidgetRow.h)
   owned by the layout. Use `WholeRowContent` for a complete widget tree or
-  `ValueContent` for a value beside a label. The optional immediate drawer
-  returns a property-change `bool`. Both presentations share the declaration,
-  filter keywords, placement and `IsEnabled` predicate. Function requests
+  `ValueContent` for a value beside a label. Use the optional search callback
+  for dynamic keywords. The layout owns placement, filtering and the
+  `IsEnabled` predicate. Function requests
   follow [Editor Function Actions](EditorFunctionActions.md).
 
 The retained factory runs only for a matching row. Create fresh widgets for
@@ -154,10 +105,8 @@ a per-object diagnostic. Single-object factories never run for a selection.
 
 ## Layout Cache And Search
 
-Stable hosts opt in with `FDetailPanelOptions::bCacheLayout`. The retained host checks
-`AreCustomizationsCurrent()` before reuse and input dispatch. Immediate hosts
-call `InvalidateLayoutCache()` for registration changes and other external dependencies. The next draw rebuilds without
-ending the active edit. Validate references before reusing a cached layout.
+The view checks `AreCustomizationsCurrent()` before reuse and input dispatch.
+Validate references before reusing a cached layout.
 [Level Editor Details](../LevelEditing/LevelEditorDetails.md) owns the Actor and
 component dependency checks.
 
@@ -170,7 +119,7 @@ state when cleared.
 
 Use `CreateDetailLayoutBuilder` for a root and `IDetailLayoutBuilder::CreateChildLayout`
 for an embedded object. Each layout owns its host services and shares the parent’s
-property roots. The immediate panel borrows host services only during construction.
+property roots.
 Both `CustomizeDetails` and `FinalizeDetails` receive `IDetailLayoutBuilder&`.
 
 `FDetailLayoutBuilderImpl` owns stable `FDetailCategoryImpl` and `FDetailItemNode`
@@ -179,11 +128,10 @@ member handle and a separate fixed slot index. Search updates filtered child
 lists. Reacquire the spans from `GetRootTreeNodes` and `GetChildren` after a
 filter change. Expansion belongs to the host and leaves property nodes intact.
 
-`WalkDetailTree` supplies the same order and child traversal to `DrawRows` and
-the retained projection. ImGui can skip a collapsed subtree. Mona collects
-group identifiers, captions and initial collapse state along the path, and
-uses `IDetailTreeNode::GetRow` or `GetWidgetRow` for each placement. Immediate-only
-callbacks stay outside the retained projection. Reflected `CallInEditor`
+`WalkDetailTree` traverses the ordered visible nodes. Mona collects group
+identifiers, captions and initial collapse state along the path and uses
+`IDetailTreeNode::GetRow` or `GetWidgetRow` for each placement.
+Reflected `CallInEditor`
 buttons use shared action validation and one transaction across common targets.
 Only compatible action groups appear in a multi-selection.
 
@@ -217,16 +165,14 @@ Mona shows the map count and Add action even for an empty map.
 For a selection, **Common keys** counts the intersection. A key used by
 even one target blocks insertion or a conflicting rename. Each entry
 has a Remove action and separate typed key and value rows for supported
-fields. A numeric key gesture defers row refresh until settlement. ImGui
-drafts the key and value together until insertion is confirmed. Its key
-widget keeps its ID across successful renames. Both views report collisions
+fields. A numeric key gesture defers row refresh until settlement. Report collisions
 without replacing an existing entry.
 See the
 [property editing pipeline](ReflectedPropertyEditing.md#container-edits).
 
 ## Reference Controls
 
-ImGui and Mona share [AssetPicker](../../../../Engine/Source/Editor/DurinEd/Public/Asset/AssetPicker.h)
+Mona reference controls use [AssetPicker](../../../../Engine/Source/Editor/DurinEd/Public/Asset/AssetPicker.h)
 search sessions. An open picker filters catalog paths by class and text and
 tracks catalog changes. `AssetPicker::Commit` rechecks catalog membership,
 exact or derived class, path prefix and optional host predicate on confirmation
@@ -274,8 +220,8 @@ The storage and retention rules live in
 - `Engine/Source/Editor/DurinEd/Public/PropertyEditor/MonaDetailsView.h`
 - `Engine/Source/Editor/DurinEd/Private/PropertyEditor/MDetailsViewBase.cpp`
 - `Engine/Source/Editor/DurinEd/Private/PropertyEditor/MDetailsView.cpp`
-- `Engine/Source/Editor/DurinEd/Private/PropertyEditor/DetailPanel.cpp`
+- `Engine/Source/Editor/DurinEd/Private/PropertyEditor/MDetailsView.cpp`
 - `Engine/Source/Editor/DurinEd/Private/PropertyEditor/DetailLayoutBuilder.cpp`
 - `Engine/Source/Editor/DurinEd/Public/PropertyEditor/DetailCustomization.h`
-- `Engine/Source/Editor/DurinEd/Public/PropertyEditor/PropertyView.h`
+- `Engine/Source/Editor/DurinEd/Public/PropertyEditor/MonaDetailsView.h`
 - `Engine/Tests/Native/EngineTests/Private/Editor/DetailCustomizationTests.cpp`

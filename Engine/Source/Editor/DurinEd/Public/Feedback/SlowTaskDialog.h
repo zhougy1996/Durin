@@ -6,9 +6,6 @@
 
 namespace Durin
 {
-	// Inline startup and import content; returns Cancel. Hide elapsed time for projections without timing data.
-	DURINED_API auto DrawSlowTaskProgress(const FSlowTaskSnapshot& Task, bool bShowCancel = false, bool bShowElapsed = true) -> bool;
-
 	class MWindow;
 	class MWidget;
 	class MSlowTaskProgress;

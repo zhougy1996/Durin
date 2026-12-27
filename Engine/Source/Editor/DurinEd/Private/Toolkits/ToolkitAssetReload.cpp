@@ -35,10 +35,7 @@ namespace Durin
 			for (auto& Binding : Bindings)
 			{
 				if (Owner->ActiveAsset == Binding.Previous)
-				{
 					Owner->ActiveAsset = FObjectKey(Binding.Replacement.Get());
-					Owner->Tabs.SelectAsset(Owner->ActiveAsset);
-				}
 				Owner->EditingAssets[Binding.Index] = std::move(Binding.Replacement);
 			}
 		}

@@ -15,11 +15,30 @@ namespace Durin
 		auto operator==(const FEditorTypeface&) const -> bool = default;
 	};
 
+	// Float RGBA for scene overlays. Pixel sizes follow the editor preference once.
+	struct FEditorVisualStyle
+	{
+		FVector4f AxisX{1.f, .28f, .28f, 1.f};
+		FVector4f AxisY{.28f, .90f, .38f, 1.f};
+		FVector4f AxisZ{.31f, .53f, 1.f, 1.f};
+		FVector4f ViewportText{1.f, 1.f, 1.f, .78f};
+		FVector4f SelectionPrimary{1.f, .72f, .19f, 1.f};
+		FVector4f SelectionSecondary{.35f, .67f, 1.f, .86f};
+		FVector4f Warning{.95f, .65f, .25f, 1.f};
+		FVector4f Info{.40f, .72f, 1.f, 1.f};
+		FVector4f Success{.30f, .78f, .38f, 1.f};
+		float Scale = 1.f;
+
+		auto Pixels(float Size) const -> float { return Size * Scale; }
+		auto operator==(const FEditorVisualStyle&) const -> bool = default;
+	};
+
 	// Mona tints are packed linear AABBGGRR. Dimensions are logical units.
 	struct FEditorTheme
 	{
 		EDITORSTYLE_API static auto ForPreferences(bool Light, float Scale) -> FEditorTheme;
 
+		FEditorVisualStyle Visuals;
 		uint32 Panel = 0xff0b0908;
 		uint32 Raised = 0xff151210;
 		uint32 Popup = 0xff100e0c;
@@ -56,6 +75,7 @@ namespace Durin
 		DURIN_NONCOPYABLE(FEditorStyle)
 		EDITORSTYLE_API static auto Get() -> FEditorStyle&;
 		EDITORSTYLE_API auto Publish(const FEditorTheme& Theme) -> bool;
+		EDITORSTYLE_API auto GetVisuals() const -> const FEditorVisualStyle&;
 		auto GetSource() const -> std::shared_ptr<const FMonaStyleSource> { return Source; }
 		auto Shutdown() -> void { Source.reset(); Active.reset(); }
 

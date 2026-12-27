@@ -36,7 +36,7 @@
 #include "Panels/WorldOutlinerTreeDragDrop.h"
 #include "Actors/SceneOutlinerDropTarget.h"
 #include "Workspace/ActorHierarchyDropTarget.h"
-#include "Panels/WorldOutlinerDragSnapshot.h"
+#include "WorldOutlinerDragSnapshot.h"
 #include "DObject/Package.h"
 #include "DObject/PropertyChange.h"
 

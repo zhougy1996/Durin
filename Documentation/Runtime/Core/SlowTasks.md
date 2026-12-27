@@ -96,11 +96,10 @@ synchronous load and reports its result. The Level Toolkit reads the current
 world after the load. MainFrame continues to present general feedback-context
 tasks during ordinary editor frames.
 
-Existing business progress can also project directly to `FSlowTaskSnapshot`
-without creating a task or feedback context. `DrawSlowTaskProgress` accepts these
-snapshots and can hide elapsed time when the business model has no timing data.
-The returned cancel click belongs to the business owner; no task ID or feedback
-admission is needed for this embedded presentation.
+Owners with an existing progress model can pass an optional snapshot to
+`FSlowTaskDialogPresenter::Tick` and handle the returned cancellation request.
+An empty snapshot closes the dialog. MainFrame draws its workspace loading
+indicator locally, without creating a task or feedback context.
 
 FBX and glTF import dialogs use the pure `MakeAssetImportFeedback` function to
 project phase-local counts, activity, and cancellation from the session. They

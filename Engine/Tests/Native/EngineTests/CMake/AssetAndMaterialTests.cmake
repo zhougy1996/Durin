@@ -62,7 +62,7 @@ durin_add_native_test(EditorPropertyTests
 		Private/EditorPropertyTests/TestEnvironment.cpp
 		Private/Editor/SoftObjectPropertyViewTests.cpp
 		Private/Editor/DetailCustomizationTests.cpp
-	LIBRARIES Core CoreDObject Engine DurinEd
+	LIBRARIES Core CoreDObject Engine DurinEd MonaCore Mona
 	INCLUDE_DIRECTORIES
 		${CMAKE_SOURCE_DIR}/Engine/Source/Editor/DurinEd/Private
 		${CMAKE_CURRENT_SOURCE_DIR}/Private
@@ -85,7 +85,7 @@ durin_add_native_test(EditorObjectTests
 		Private/Editor/ReflectedPropertyContainerTests.cpp
 		Private/Editor/EditorFunctionActionTests.cpp
 		Private/ReflectedPropertyViewTests.cpp
-	LIBRARIES Core CoreDObject Engine DurinEd
+	LIBRARIES Core CoreDObject Engine DurinEd MonaCore
 	INCLUDE_DIRECTORIES
 		${CMAKE_SOURCE_DIR}/Engine/Source/Editor/DurinEd/Private
 		${CMAKE_CURRENT_SOURCE_DIR}/Private
@@ -415,7 +415,7 @@ durin_add_native_test(AssetEditorFamilyTests
 	INCLUDE_DIRECTORIES ${CMAKE_CURRENT_SOURCE_DIR}/Private
 		${_durin_material_editor_private}
 		${CMAKE_SOURCE_DIR}/Engine/Source/Editor/TextureEditor/Private
-	LIBRARIES NativeShaderTestDependencies Core CoreDObject Engine ApplicationCore RenderCore Renderer MonaCore Mona MonaImGui
+	LIBRARIES NativeShaderTestDependencies Core CoreDObject Engine ApplicationCore RenderCore Renderer MonaCore Mona
 		DurinEd AssetTools AssetForgeBuiltins MaterialEditor TextureEditor StaticMeshEditor MeshBuilder
 	DATA_DIRECTORIES ${DURIN_PROJECT_ROOT_DIR}/Tests/Data/AssetImport ${CMAKE_CURRENT_SOURCE_DIR}/Data
 	EDITOR_ONLY

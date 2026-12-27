@@ -1,6 +1,6 @@
 #include <gtest/gtest.h>
 
-#include "Framework/TabLayout.h"
+#include "EditorToolsDock.h"
 #include "Application/MonaApplication.h"
 #include "ApplicationCoreGlobals.h"
 #include "CoreGlobals.h"
@@ -575,8 +575,10 @@ namespace Durin::MainFrame
 		const ImVec2 DockSize(1280.0f, 690.0f);
 		const ImVec2 HostItemSpacing(ImGui::GetStyle().ItemSpacing.x, 0.0f);
 		ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, HostItemSpacing);
-		TabLayout::SubmitMainFrameDockSpace(
-			TabLayout::MainFrameLayoutVersion, DockSize);
+		EditorToolsDock::Submit(DockSize);
+		const auto* Root = ImGui::DockBuilderGetNode(ImHashStr("Durin.DockSpace.EditorHost.v3"));
+		EXPECT_NE(nullptr, Root);
+		if (Root) EXPECT_EQ(ImHashStr("Durin.DockClass.EditorRoot"), Root->WindowClass.ClassId);
 		ImGui::PopStyleVar();
 
 		ASSERT_TRUE(ImGui::BeginChild("StatusBar", ImVec2(0.0f, 30.0f)));

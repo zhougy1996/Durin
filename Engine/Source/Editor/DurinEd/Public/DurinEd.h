@@ -21,14 +21,13 @@
 #include "Texture/TextureCube.h"
 
 // Editor services, property UI, documents and transactions.
-#include "MonaImGui.h"
 #include "Toolkits/AssetEditorTypes.h"
 #include "Editor/EditorEngine.h"
 #include "Factories/Factory.h"
 #include "Import/EditorReimportHandler.h"
 #include "Notifications/Notification.h"
 #include "PropertyEditor/PropertyEditing.h"
-#include "PropertyEditor/PropertyView.h"
+#include "PropertyEditor/PropertyEditController.h"
 #include "Settings/EditorSettings.h"
 #include "Transactions/Transaction.h"
 #include "Transactions/Transactor.h"

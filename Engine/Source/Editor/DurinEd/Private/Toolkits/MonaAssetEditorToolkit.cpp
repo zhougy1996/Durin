@@ -15,7 +15,6 @@ namespace Durin
 {
 	auto FMonaAssetEditorToolkit::PostInitAssetEditor() -> void
 	{
-		FBaseAssetToolkit::PostInitAssetEditor();
 		const auto Weak = std::weak_ptr(std::static_pointer_cast<FMonaAssetEditorToolkit>(shared_from_this()));
 		DetailsView = CreateDetailView({
 			.CustomizeLayout = [Weak](IDetailLayoutBuilder& Builder) {
@@ -119,7 +118,6 @@ namespace Durin
 		Tabs.reset();
 		Splitter.reset();
 		DetailsView.reset();
-		FBaseAssetToolkit::OnClose();
 	}
 
 	auto FMonaAssetEditorToolkit::FocusEditorView() -> void

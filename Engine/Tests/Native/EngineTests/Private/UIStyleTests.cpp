@@ -252,30 +252,6 @@ namespace Durin::LevelEditor
 		EXPECT_TRUE(State.IsOpen());
 		ImGui::DestroyContext(Context);
 	}
-
-	TEST(FMonaImGuiStyleTests, ExpandablePropertyRowsMatchFramedValueHeight)
-	{
-		ImGuiContext* Context = ImGui::CreateContext();
-		ASSERT_NE(Context, nullptr);
-		ImGuiIO& IO = ImGui::GetIO();
-		IO.IniFilename = nullptr;
-		IO.DisplaySize = ImVec2(800.0f, 600.0f);
-		IO.DeltaTime = 1.0f / 60.0f;
-		IO.Fonts->Build();
-
-		ImGui::NewFrame();
-		ImGui::Begin("ExpandablePropertyRowTest");
-		ASSERT_TRUE(MonaImGui::PropertyEdit::BeginTable("ExpandablePropertyRows"));
-		const bool bOpen = MonaImGui::PropertyEdit::BeginTreeRow("Struct", "Struct");
-		const float TreeRowHeight = ImGui::GetItemRectSize().y;
-		if (bOpen) MonaImGui::PropertyEdit::EndTreeRow();
-		MonaImGui::PropertyEdit::EndTable();
-		ImGui::End();
-		ImGui::Render();
-
-		EXPECT_FLOAT_EQ(TreeRowHeight, ImGui::GetFrameHeight());
-		ImGui::DestroyContext(Context);
-	}
 } // namespace Durin::LevelEditor
 
 TEST(FImGuiRHIDrawStateTests, RepeatedDrawsReuseBindingsAndStateChangesRemainIndependent)

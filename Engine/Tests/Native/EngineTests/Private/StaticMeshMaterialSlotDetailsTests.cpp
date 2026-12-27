@@ -10,7 +10,6 @@
 #include "DObject/Package.h"
 #include "DObject/DurinPropertyTypes.h"
 #include "DObject/ObjectLifecycle.h"
-#include "Asset/AssetPicker.h"
 #include "Editor/EditorTransactionTestSupport.h"
 #include "NativeDObjectTestSupport.h"
 #include "DObject/DObjectGlobals.h"
@@ -22,7 +21,6 @@
 #include "StaticMesh/StaticMesh.h"
 #include "StaticMesh/StaticMeshResources.h"
 #include "StaticMeshTestAccess.h"
-#include "Texture/Texture2D.h"
 
 #include <gtest/gtest.h>
 
@@ -115,20 +113,17 @@ TEST(FStaticMeshMaterialSlotDetailsTests, BuildsFixedRowsSourcesAndKeepsDormantO
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 }
 
-TEST(FStaticMeshMaterialSlotDetailsTests, FiltersMaterialTypesAndUsesIndexScopedRootTransactions)
+TEST(FStaticMeshMaterialSlotDetailsTests, UsesIndexScopedRootTransactions)
 {
 	auto* First = Durin::NewObject<Durin::DMaterial>();
 	auto* Second = Durin::NewObject<Durin::DMaterial>();
-	auto* Texture = Durin::NewObject<Durin::DTexture2D>();
 	auto* Mesh = Durin::DStaticMesh::CreateDebugTriangle();
 	const uint32 SecondIndex = AddSlot(Mesh, "Second");
 	auto* Component = Durin::NewObject<Durin::DStaticMeshComponent>();
 	Component->SetStaticMesh(Mesh);
 
-	EXPECT_TRUE(Durin::LevelEditor::FStaticMeshMaterialSlotDetailsModel::IsSupportedMaterialClass(First->GetClass()));
-	EXPECT_FALSE(Durin::LevelEditor::FStaticMeshMaterialSlotDetailsModel::IsSupportedMaterialClass(Texture->GetClass()));
 	FPropertyTransactionHarness Transactions;
-	Durin::FPropertyView PropertyView;
+	Durin::FPropertyEditController PropertyView;
 	std::string Error;
 	const auto Context = MakeContext(Transactions, Error);
 
@@ -175,7 +170,6 @@ TEST(FStaticMeshMaterialSlotDetailsTests, FiltersMaterialTypesAndUsesIndexScoped
 	Durin::MarkAsGarbage(Component);
 	Durin::MarkAsGarbage(CurrentMesh);
 	Durin::MarkAsGarbage(Mesh);
-	Durin::MarkAsGarbage(Texture);
 	Durin::MarkAsGarbage(Second);
 	Durin::MarkAsGarbage(First);
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
@@ -211,7 +205,7 @@ TEST(FStaticMeshMaterialSlotDetailsTests, CustomizationHidesCollectionsAndTransa
 
 	FPropertyTransactionHarness Transactions;
 	Component->GetPackage()->ClearDirty();
-	Durin::FPropertyView PropertyView;
+	Durin::FPropertyEditController PropertyView;
 	std::string Error;
 	const auto Context = MakeContext(Transactions, Error);
 	Durin::LevelEditor::FStaticMeshMaterialSlotDetailsModel Model(Component);

@@ -4,6 +4,7 @@
     "PCH": "SharedPCH_DurinEd",
     "PrivateDependencies": [
         "AssetTools",
+        "EditorStyle",
         "Core",
         "CoreDObject",
         "ApplicationCore",

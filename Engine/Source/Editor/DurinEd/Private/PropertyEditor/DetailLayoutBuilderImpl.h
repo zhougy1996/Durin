@@ -29,8 +29,7 @@ namespace Durin
 		auto RefreshSearchData() -> bool override;
 		// Returns whether dynamic search data still matches its previous snapshot.
 		auto SetSearchValidator(std::function<bool()> Validator) -> void override { SearchValidator = std::move(Validator); }
-		auto GetHostContext() const -> IDetailHostContext* override { return HostContext; }
-		auto SetHostContext(IDetailHostContext* Host) -> void { HostContext = Host; }
+		auto GetHostContext() const -> IDetailHostContext* override { return OwnedHost.get(); }
 		auto SetCacheValidator(std::function<bool()> Validator) -> void override { CacheValidator = std::move(Validator); }
 		auto IsCacheValid() const -> bool override { return !CacheValidator || CacheValidator(); }
 		// Retained hosts also check registrations before dispatching callbacks between frames.
@@ -39,9 +38,8 @@ namespace Durin
 		auto HideCategory(std::string_view Name) -> void override;
 		auto IsCategoryHidden(std::string_view Name) const -> bool override;
 		auto AddProperty(DObject* Object, FProperty* Property, uint32 ArrayIndex = 0,
-			const FPropertyViewOptions& Options = {}, std::string_view SearchKeywords = {}) -> void override;
-		auto AddCustomRow(std::string_view SearchKeywords, FDetailRowDrawer Drawer = {},
-			FDetailRowSearchKeywords DynamicKeywords = {}) -> FDetailWidgetRow& override;
+			const FDetailPropertyOptions& Options = {}, std::string_view SearchKeywords = {}) -> void override;
+		auto AddCustomRow(std::string_view SearchKeywords, FDetailRowSearchKeywords DynamicKeywords = {}) -> FDetailWidgetRow& override;
 		auto AddChildLayout(std::shared_ptr<IDetailLayoutBuilder> Child, std::string_view SearchKeywords,
 			std::string_view GroupLabel = {}) -> void override;
 		// Suppresses the whole property across objects when composing a layout.
@@ -58,8 +56,6 @@ namespace Durin
 
 		auto GetRootTreeNodes() const -> FDetailTreeNodes override;
 		auto CreateChildLayout(std::shared_ptr<IDetailHostContext> Host) const -> std::shared_ptr<IDetailLayoutBuilder> override;
-		auto DrawRows(FPropertyView& PropertyView,
-			const FPropertyViewContext& ViewContext) const -> FDetailLayoutBuilderResult override;
 
 	private:
 		friend class FDetailCategoryImpl;
@@ -83,13 +79,10 @@ namespace Durin
 		auto MatchesPropertySearch(const FDetailPropertyRow& Row, std::string_view Keywords) const -> bool;
 		auto MatchesRow(const FDetailItemNode& Row) const -> bool;
 		auto FindOrAddCategory(std::string_view Name, std::string_view DisplayName = {}) -> FDetailCategoryImpl&;
-		auto AddProperty(DObject* Object, FProperty* Property, uint32 ArrayIndex, const FPropertyViewOptions& Options,
+		auto AddProperty(DObject* Object, FProperty* Property, uint32 ArrayIndex, const FDetailPropertyOptions& Options,
 			std::string_view SearchKeywords, const FDetailCategoryImpl* Category) -> bool;
-		auto AddCustomRow(std::string_view SearchKeywords, FDetailRowDrawer Drawer,
-			FDetailRowSearchKeywords DynamicKeywords, const FDetailCategoryImpl* Category) -> FDetailWidgetRow&;
+		auto AddCustomRow(std::string_view SearchKeywords, FDetailRowSearchKeywords DynamicKeywords, const FDetailCategoryImpl* Category) -> FDetailWidgetRow&;
 		auto AddFunction(const DFunction& Function, const FDetailCategoryImpl* Category) -> void;
-		static auto DrawFunctionGroup(const FFunctionGroup& Group, FPropertyView& View,
-			const FPropertyViewContext& Context) -> std::optional<FEditorFunctionRequest>;
 		auto IsRowVisible(const FDetailItemNode& Row) const -> bool;
 		auto InvalidateSearch() -> void;
 		auto FilterDetailLayout() const -> void;
@@ -111,7 +104,6 @@ namespace Durin
 		std::shared_ptr<PropertyEditor::FRootPropertyNodeList> RootPropertyNodes;
 		DObject* InspectedObject = nullptr;
 		std::shared_ptr<IDetailHostContext> OwnedHost;
-		IDetailHostContext* HostContext = nullptr;
 		std::optional<uint64> RegistryRevision;
 		std::function<bool()> CacheValidator;
 		std::function<bool()> SearchValidator;

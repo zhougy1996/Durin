@@ -1,19 +1,17 @@
 #include "PropertyEditor/DetailLayoutBuilderImpl.h"
-#include "PropertyEditor/DetailTreeTraversal.h"
 #include "PropertyEditor/FixedArrayProperty.h"
 #include "Profiling/Profiling.h"
 #include "PropertyEditor/DetailCustomizationRegistry.h"
 #include "PropertyEditor/PropertyHandleImpl.h"
 #include "PropertyEditor/ObjectPropertyNode.h"
 #include "PropertyEditor/StructPropertyChildren.h"
+#include "PropertyEditor/PropertyLabel.h"
 #include "DObject/Class.h"
 
 #include "DObject/Property.h"
 #include "DObject/DurinPropertyTypes.h"
 #include "DObject/MathStructs.h"
 #include "Misc/StringHelper.h"
-#include "MonaImGui.h"
-#include "Widgets/MonaImGuiPropertyTable.h"
 #include "Widgets/MControls.h"
 
 namespace Durin
@@ -39,7 +37,6 @@ namespace Durin
 		: SearchText(InSearchText)
 		, RootPropertyNodes(Parent ? Parent->RootPropertyNodes : std::make_shared<PropertyEditor::FRootPropertyNodeList>())
 		, OwnedHost(std::move(InHostContext))
-		, HostContext(OwnedHost.get())
 	{
 	}
 
@@ -321,7 +318,7 @@ namespace Durin
 	}
 
 	auto FDetailCategoryImpl::AddProperty(const std::shared_ptr<PropertyEditor::IPropertyHandle>& Handle,
-		const FPropertyViewOptions& Options, std::string_view SearchKeywords) -> bool
+		const FDetailPropertyOptions& Options, std::string_view SearchKeywords) -> bool
 	{
 		const auto [Object, Property, ArrayIndex] = ResolveLayoutProperty(Handle);
 		if (!Property) return false;
@@ -333,27 +330,26 @@ namespace Durin
 	}
 
 	auto IDetailCategoryBuilder::AddExternalObjectProperty(DObject& Object, FName Member,
-		const FPropertyViewOptions& Options) -> bool
+		const FDetailPropertyOptions& Options) -> bool
 	{
 		if (!IsValid(&Object)) return false;
 		const auto Handle = PropertyEditor::MakePropertyHandle(Object, Member);
 		return AddProperty(Handle, Options, std::format("{} {}", Object.GetName(), Object.GetClass()->GetQualifiedName()));
 	}
 
-	auto FDetailCategoryImpl::AddCustomRow(std::string_view SearchKeywords, FDetailRowDrawer Drawer,
-		FDetailRowSearchKeywords DynamicKeywords) -> FDetailWidgetRow&
+	auto FDetailCategoryImpl::AddCustomRow(std::string_view SearchKeywords, FDetailRowSearchKeywords DynamicKeywords) -> FDetailWidgetRow&
 	{
-		return Owner.AddCustomRow(SearchKeywords, std::move(Drawer), std::move(DynamicKeywords), this);
+		return Owner.AddCustomRow(SearchKeywords, std::move(DynamicKeywords), this);
 	}
 
 	auto FDetailLayoutBuilderImpl::AddProperty(DObject* Object, FProperty* Property, uint32 ArrayIndex,
-		const FPropertyViewOptions& Options, std::string_view SearchKeywords) -> void
+		const FDetailPropertyOptions& Options, std::string_view SearchKeywords) -> void
 	{
 		AddProperty(Object, Property, ArrayIndex, Options, SearchKeywords, nullptr);
 	}
 
 	auto FDetailLayoutBuilderImpl::AddProperty(DObject* Object, FProperty* Property, uint32 ArrayIndex,
-		const FPropertyViewOptions& Options, std::string_view SearchKeywords, const FDetailCategoryImpl* Category) -> bool
+		const FDetailPropertyOptions& Options, std::string_view SearchKeywords, const FDetailCategoryImpl* Category) -> bool
 	{
 		if (!Object || !Property || ArrayIndex >= Property->GetArrayDim()) return false;
 		auto RowOptions = Options;
@@ -365,17 +361,15 @@ namespace Durin
 		return true;
 	}
 
-	auto FDetailLayoutBuilderImpl::AddCustomRow(std::string_view SearchKeywords, FDetailRowDrawer Drawer,
-		FDetailRowSearchKeywords DynamicKeywords) -> FDetailWidgetRow&
+	auto FDetailLayoutBuilderImpl::AddCustomRow(std::string_view SearchKeywords, FDetailRowSearchKeywords DynamicKeywords) -> FDetailWidgetRow&
 	{
-		return AddCustomRow(SearchKeywords, std::move(Drawer), std::move(DynamicKeywords), nullptr);
+		return AddCustomRow(SearchKeywords, std::move(DynamicKeywords), nullptr);
 	}
 
-	auto FDetailLayoutBuilderImpl::AddCustomRow(std::string_view SearchKeywords, FDetailRowDrawer Drawer,
-		FDetailRowSearchKeywords DynamicKeywords, const FDetailCategoryImpl* Category) -> FDetailWidgetRow&
+	auto FDetailLayoutBuilderImpl::AddCustomRow(std::string_view SearchKeywords, FDetailRowSearchKeywords DynamicKeywords, const FDetailCategoryImpl* Category) -> FDetailWidgetRow&
 	{
 		Rows.emplace_back(Category, SearchKeywords,
-			FCustomRow{InspectedObject, std::move(Drawer), {}, std::move(DynamicKeywords)});
+			FCustomRow{InspectedObject, {}, std::move(DynamicKeywords)});
 		bFilterDirty = true;
 		return std::get<FCustomRow>(Rows.back().Content).Widget;
 	}
@@ -431,42 +425,11 @@ namespace Durin
 		auto& Group = std::get<FFunctionGroup>(Row.Content);
 		const FEditorFunctionRequest Request{FObjectKey(InspectedObject), FunctionName,
 			Function.GetOuterDClass()->GetQualifiedName()};
-		Group.Add(*InspectedObject, {Request,
-			std::format("{}::{}:{}", Request.DeclaringOwner, Request.FunctionName, Request.Target.GetHash()),
-			Function.GetDisplayName(), Function.GetToolTip()});
+		Group.Add(*InspectedObject, {Request, Function.GetDisplayName()});
 		if (!Row.SearchText.empty()) Row.SearchText += '\n';
 		Row.SearchText += std::format("{} {} {} {} {}", FunctionName, Function.GetOuterDClass()->GetQualifiedName(),
 			Function.GetDisplayName(), Function.GetCategory(), Function.GetToolTip());
 		bFilterDirty = true;
-	}
-
-	auto FDetailLayoutBuilderImpl::DrawFunctionGroup(const FFunctionGroup& Group, FPropertyView& View,
-		const FPropertyViewContext& Context) -> std::optional<FEditorFunctionRequest>
-	{
-		std::optional<FEditorFunctionRequest> Request;
-		ImGui::TableNextRow();
-		ImGui::TableSetColumnIndex(1);
-		const float Right = ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x;
-		const auto& Style = ImGui::GetStyle();
-		for (const auto& Button : *Group.Buttons)
-		{
-			const float Width = ImGui::CalcTextSize(Button.Label.c_str(), nullptr, true).x + Style.FramePadding.x * 2.0f;
-			if (&Button != &Group.Buttons->front() && ImGui::GetItemRectMax().x + Style.ItemSpacing.x + Width <= Right)
-				ImGui::SameLine();
-			auto Error = CanExecuteEditorFunction(Context, Button.Request);
-			if (Error == EEditorFunctionError::BusyTransactor && View.IsEditing()) Error = EEditorFunctionError::None;
-			ImGui::PushID(Button.Id.c_str());
-			ImGui::BeginDisabled(Error != EEditorFunctionError::None);
-			if (ImGui::Button(Button.Label.c_str())) Request = Button.Request;
-			ImGui::EndDisabled();
-			const auto Tooltip = Error == EEditorFunctionError::None
-				? std::string_view(Button.Tooltip) : DescribeEditorFunctionError(Error);
-			if (!Tooltip.empty() && ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal
-				| ImGuiHoveredFlags_NoSharedDelay | ImGuiHoveredFlags_AllowWhenDisabled))
-				ImGui::SetTooltip("%.*s", static_cast<int>(Tooltip.size()), Tooltip.data());
-			ImGui::PopID();
-		}
-		return Request;
 	}
 
 	auto FDetailLayoutBuilderImpl::AddDefaultFunctions() -> void
@@ -545,7 +508,7 @@ namespace Durin
 			PropertyEditor::ForEachLayoutIndex(*Property, std::nullopt, [&](uint32 Index) {
 				if (!ShouldDrawDefaultProperty(Object, *Property, Index)) return;
 				const auto* TargetCategory = Category.empty() ? nullptr : &FindOrAddCategory(Category);
-				AddProperty(Object, Property, Index, {.bShowTransformHeader = Category != "Transform"}, {}, TargetCategory);
+				AddProperty(Object, Property, Index, {}, {}, TargetCategory);
 			});
 		});
 	}
@@ -631,74 +594,5 @@ namespace Durin
 		Sort(FilteredRootTreeNodes, true);
 		for (const auto& Category : Categories) Sort(Category->FilteredChildren, false);
 		bFilterDirty = false;
-	}
-
-	auto FDetailLayoutBuilderImpl::DrawRows(FPropertyView& PropertyView,
-		const FPropertyViewContext& ViewContext) const -> FDetailLayoutBuilderResult
-	{
-		DURIN_PROFILE_CPU_ZONE_NAMED("Details.DrawRows");
-		FDetailLayoutBuilderResult Result;
-		Result.VisibleRowCount = GetVisibleRowCount();
-		const auto DrawRow = [&]<typename T>(const T& Content) {
-			if constexpr (std::same_as<T, FDetailPropertyRow>)
-				Result.bChanged |= PropertyView.EditProperty(ViewContext, Content.Object, Content.Property, Content.ArrayIndex, Content.Options);
-			else if constexpr (std::same_as<T, FCustomRow>)
-			{
-				DURIN_PROFILE_CPU_ZONE_NAMED("Details.CustomRow");
-				if (!Content.Draw) return;
-				if (Content.Widget.CanEdit() || ViewContext.bReadOnly) Result.bChanged |= Content.Draw(PropertyView, ViewContext);
-				else
-				{
-					auto Disabled = ViewContext;
-					Disabled.bReadOnly = true;
-					Result.bChanged |= Content.Draw(PropertyView, Disabled);
-				}
-			}
-			else if constexpr (std::same_as<T, FFunctionGroup>)
-			{
-				if (auto Request = DrawFunctionGroup(Content, PropertyView, ViewContext))
-					Result.FunctionRequest = std::move(Request);
-			}
-		};
-		WalkDetailTree(GetRootTreeNodes(), [&](const IDetailTreeNode& Node, auto VisitChildren) {
-			if (Node.GetNodeType() == EDetailNodeType::Item)
-			{
-				std::visit(DrawRow, static_cast<const FDetailItemNode&>(Node).Content);
-				return;
-			}
-			if (Node.GetNodeType() == EDetailNodeType::Object)
-			{
-				ImGui::PushID(Node.GetObject());
-				const auto Group = Node.GetGroup();
-				if (Group.Label.empty()) VisitChildren();
-				else
-				{
-					if (!SearchText.empty()) ImGui::SetNextItemOpen(true, ImGuiCond_Always);
-					if (MonaImGui::PropertyEdit::BeginGroup("##ComponentProperties", Group.Label.c_str()))
-					{
-						VisitChildren();
-						MonaImGui::PropertyEdit::EndGroup();
-					}
-				}
-				ImGui::PopID();
-				return;
-			}
-
-			const auto& Category = static_cast<const FDetailCategoryImpl&>(Node);
-			const auto Flags = Category.bInitiallyCollapsed ? ImGuiTreeNodeFlags_None : ImGuiTreeNodeFlags_DefaultOpen;
-			auto* Storage = Category.Owner.SearchText.empty() ? nullptr : ImGui::GetStateStorage();
-			const auto Id = Storage ? ImGui::GetID(Category.Name.c_str()) : 0;
-			const int SavedOpen = Storage ? Storage->GetInt(Id, !Category.bInitiallyCollapsed) : 0;
-			if (Storage) Storage->SetInt(Id, 1);
-			const bool bOpen = MonaImGui::PropertyEdit::BeginGroup(Category.Name.c_str(), Category.Label.c_str(), Flags);
-			if (Storage) Storage->SetInt(Id, SavedOpen);
-			MonaImGui::PropertyEdit::ShowLabelTooltip(Category.Tooltip.c_str());
-			if (bOpen)
-			{
-				VisitChildren();
-				MonaImGui::PropertyEdit::EndGroup();
-			}
-		});
-		return Result;
 	}
 }

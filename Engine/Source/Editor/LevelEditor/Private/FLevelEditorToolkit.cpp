@@ -58,7 +58,6 @@ namespace Durin::LevelEditor
 		MonaOutliner.reset();
 		if (MonaDetails) MonaDetails->Close();
 		MonaDetails.reset();
-		FBaseAssetToolkit::OnClose();
 		ViewportSettingsPage = {};
 		if (auto* Editor = EditorOwner.Get(); Editor && MapChangedHandle.IsValid())
 		{
@@ -229,7 +228,6 @@ namespace Durin::LevelEditor
 
 	auto FLevelEditorToolkit::PostInitAssetEditor() -> void
 	{
-		FBaseAssetToolkit::PostInitAssetEditor();
 		Commands->WorkspaceCommands = GetHistoryCommands().Actions;
 		const auto Map = [this](const char* Id, const char* Label, FMonaUIAction Action) {
 			const auto Handle = Commands->Bindings.RegisterCommand("LevelEditor", Id, {}, Label);

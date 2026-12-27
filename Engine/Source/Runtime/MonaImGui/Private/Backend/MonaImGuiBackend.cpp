@@ -146,10 +146,13 @@ namespace Durin::MonaImGui
 		return static_cast<FMonaImGuiBackend&>(*Mona::GetActiveUIBackend());
 	}
 
-	auto FMonaImGuiBackend::BindMainViewportToWindow(const std::shared_ptr<MWindow>& Window) -> void
+	auto FMonaImGuiBackend::BindMainViewportToWindow(const std::shared_ptr<MWindow>& Window) -> bool
 	{
 		ImGuiMonaImpl_BindMainViewport(Window);
-		ImGuiRHIImpl_EnsureMainViewportData(ImGui::GetMainViewport());
+		auto* Viewport = ImGui::GetMainViewport();
+		if (!Viewport || ImGuiMonaImpl_GetViewportWindow(Viewport) != Window) return false;
+		ImGuiRHIImpl_EnsureMainViewportData(Viewport);
+		return true;
 	}
 
 }

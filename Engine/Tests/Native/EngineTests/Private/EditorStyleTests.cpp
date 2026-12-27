@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 #include "EditorStyle.h"
+#include "Styling/MonaColor.h"
 #include "EditorIcons.h"
 #include "EditorToolbar.h"
 #include "Editor/EditorWindowPresentation.h"
@@ -17,6 +18,15 @@
 
 namespace Durin
 {
+	TEST(FEditorStyleTests, ThemeColorsPreserveChannelsAndRejectMalformedEntries)
+	{
+		EXPECT_EQ(ParseMonaTint("#1234aB"), 0xffab3412u);
+		EXPECT_EQ(ParseMonaTint("1234AB87"), 0x87ab3412u);
+		EXPECT_EQ(ParseMonaTint("00000000"), 0u);
+		for (auto Invalid : {"", "#abc", "11223Z", "1234567", "0012345678", "##abcdef"})
+			EXPECT_FALSE(ParseMonaColor(Invalid));
+	}
+
 	TEST(FEditorStyleTests, AppearancePresetsPublishAllRolesAtEverySettingsScale)
 	{
 		FEditorStyle Styles;
@@ -26,8 +36,12 @@ namespace Durin
 			{
 				const auto Theme = FEditorTheme::ForPreferences(Light, Scale);
 				EXPECT_FLOAT_EQ(Theme.Body.Size, 14 * Scale);
+				EXPECT_FLOAT_EQ(Theme.Visuals.AxisX.r, Light ? 217.f / 255 : 1.f);
+				EXPECT_FLOAT_EQ(Theme.Visuals.ViewportText.a, (Light ? 235.f : 200.f) / 255);
+				EXPECT_FLOAT_EQ(Theme.Visuals.SelectionSecondary.a, 219.f / 255);
 				EXPECT_EQ(Theme.Panel == FEditorTheme{}.Panel, !Light);
 				ASSERT_TRUE(Styles.Publish(Theme));
+				EXPECT_FLOAT_EQ(Styles.GetVisuals().Pixels(40.f), 40.f * Scale);
 				const auto Published = Styles.GetSource()->Current;
 				ASSERT_TRUE(Styles.Publish(Theme));
 				EXPECT_EQ(Styles.GetSource()->Current, Published);

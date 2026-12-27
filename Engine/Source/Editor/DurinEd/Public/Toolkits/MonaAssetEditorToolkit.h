@@ -19,7 +19,7 @@ namespace Durin
 	};
 
 	// Shared native presentation. Asset ownership and close admission remain in FAssetEditorToolkit.
-	class DURINED_API FMonaAssetEditorToolkit : public FBaseAssetToolkit
+	class DURINED_API FMonaAssetEditorToolkit : public FAssetEditorToolkit
 	{
 	public:
 		auto OnClose() -> void override;

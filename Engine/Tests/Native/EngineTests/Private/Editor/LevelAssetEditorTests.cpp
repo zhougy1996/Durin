@@ -45,7 +45,7 @@
 #include "WorldPartition/WorldPartitionDebug.h"
 #include "SceneView.h"
 #include "WorldPartition/RuntimeHashSet/RuntimePartitionLHGrid.h"
-#include "PropertyEditor/PropertyView.h"
+#include "PropertyEditor/PropertyEditController.h"
 #include "DObject/Property.h"
 #include "WorldPartition/WorldPartitionSubsystem.h"
 #include "DObject/DObjectArray.h"
@@ -630,7 +630,7 @@ namespace
 		auto* Grid = Cast<DRuntimePartitionLHGrid>(World->GetWorldPartition()->GetRuntimePartition());
 		ASSERT_TRUE(Grid);
 		{
-			FPropertyView View;
+			FPropertyEditController View;
 			auto* Size = Grid->GetClass()->FindPropertyByName("CellSize");
 			ASSERT_TRUE(Size);
 			ASSERT_TRUE(View.SubmitPropertyValueEdit({}, FPropertyEditTarget::ForMember(Grid, Size),
@@ -646,7 +646,7 @@ namespace
 		auto* Partition = World->GetWorldPartition();
 		auto* Spatial = Actor->GetClass()->FindPropertyByName("bIsSpatiallyLoaded");
 		ASSERT_TRUE(Spatial && Actor->GetIsSpatiallyLoaded());
-		FPropertyView ActorView;
+		FPropertyEditController ActorView;
 		ASSERT_TRUE(ActorView.SubmitPropertyValueEdit({}, FPropertyEditTarget::ForMember(Actor, Spatial),
 			[](FProperty* Property, void* Storage, uint32 Index) {
 				*Property->ContainerPtrToValuePtr<bool>(Storage, Index) = false;
@@ -658,7 +658,7 @@ namespace
 		EXPECT_FALSE(Actor->GetIsSpatiallyLoaded());
 		auto* Limit = Partition->GetClass()->FindPropertyByName("MaxLoadingStreamingCells");
 		ASSERT_TRUE(Limit);
-		FPropertyView BudgetView;
+		FPropertyEditController BudgetView;
 		ASSERT_TRUE(BudgetView.SubmitPropertyValueEdit({}, FPropertyEditTarget::ForMember(Partition, Limit),
 			[](FProperty* Property, void* Storage, uint32 Index) {
 				*Property->ContainerPtrToValuePtr<uint32>(Storage, Index) = 7;
@@ -2351,7 +2351,6 @@ namespace
 		EXPECT_EQ(nullptr, Hosts.front()->GetMainSceneViewport());
 		EXPECT_NE(nullptr, Hosts.back()->GetMainSceneViewport());
 		EXPECT_FALSE(ClosedToolkit->IsEditorOpen());
-		EXPECT_FALSE(ClosedToolkit->DrawToolkit(true));
 		EXPECT_FALSE(ClosedToolkit->SaveCurrent());
 		EXPECT_EQ(1u, Durin::Testing::GetReflectedEditors(Hosts.back()->GetEditorSubsystem<DAssetEditorSubsystem>()).size());
 	}

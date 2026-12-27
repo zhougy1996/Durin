@@ -8,7 +8,6 @@
 
 namespace Durin
 {
-	class DClass;
 	class DMaterialInterface;
 	class DStaticMeshComponent;
 }
@@ -45,7 +44,6 @@ namespace Durin::LevelEditor
 		auto HasMesh() const -> bool { return bHasMesh; }
 		auto HasStoredOverrides() const -> bool { return bHasStoredOverrides; }
 		auto GetCurrentEntries() const -> std::span<const FStaticMeshMaterialSlotDetailsEntry> { return CurrentEntries; }
-		LEVELEDITOR_API static auto IsSupportedMaterialClass(const DClass* CandidateClass) -> bool;
 		LEVELEDITOR_API static auto GetSourceLabel(EStaticMeshMaterialSource Source) -> std::string_view;
 
 		LEVELEDITOR_API auto AssignMaterial(FPropertyEditController& PropertyView, const FPropertyViewContext& Context,

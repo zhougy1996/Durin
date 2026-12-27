@@ -313,7 +313,7 @@ by resource path. Same-profile windows merge resource edits rather than overwrit
 each other's cached settings. Relocation updates live and stored viewport keys;
 layout-profile identity remains independent of resource names. Window IDs are
 runtime-only. Persistence and the intentional removal of old layout namespaces
-follow [asset editor layout profiles](../Framework/AssetEditors.md#panels-and-tool-extensions).
+follow [asset editor layout profiles](../Framework/AssetEditors.md#native-panels-and-layout-profiles).
 
 The asset editor subsystem observes Engine relocation and notifies the owning
 Toolkit. Material Toolkit callbacks update stored viewport keys and source

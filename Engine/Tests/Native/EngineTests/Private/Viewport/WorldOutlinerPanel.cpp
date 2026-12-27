@@ -5,18 +5,16 @@
 #include "Profiling/Profiling.h"
 
 #include "Panels/WorldOutlinerPresentation.h"
-#include "Panels/WorldOutlinerDragSnapshot.h"
+#include "WorldOutlinerDragSnapshot.h"
 
 #include "DObject/Package.h"
 #include "DObject/ObjectLifecycle.h"
 #include "Engine/Actor.h"
 #include "Engine/Level.h"
 #include "Engine/World.h"
-#include "Framework/TabLayout.h"
 #include "Editor/EditorEngine.h"
 #include "Icons/FontAwesomeIcons.h"
 #include "Workspace/LevelEditorContext.h"
-#include "Workspace/LevelEditorWorkspace.h"
 #include "MonaImGui.h"
 #include "MonaImGuiCommands.h"
 
@@ -409,7 +407,7 @@ namespace Durin::LevelEditor
 	{
 		DURIN_PROFILE_CPU_ZONE_NAMED("LevelEditor.WorldOutliner");
 		RangeSelection.PruneAnchor();
-		if (!TabLayout::BeginDockablePanel(Workspace::Type, "World Outliner", "WorldOutliner", nullptr))
+		if (!ImGui::Begin("World Outliner###Durin.LevelEditor.Panel.WorldOutliner"))
 		{
 			ImGui::End();
 			return;

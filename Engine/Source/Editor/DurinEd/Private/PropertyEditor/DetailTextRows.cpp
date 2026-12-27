@@ -4,8 +4,6 @@
 #include "Widgets/MControls.h"
 #include "Misc/Clipboard.h"
 #include "Misc/StringHelper.h"
-#include "MonaImGui.h"
-#include "Widgets/MonaImGuiPropertyTable.h"
 
 namespace Durin
 {
@@ -105,16 +103,7 @@ namespace Durin
 		std::function<bool()> HasChanged) -> void
 	{
 		auto Source = std::make_shared<FDetailTextSource>(std::move(Read), std::move(HasChanged));
-		auto& Row = Category.AddCustomRow(Keywords, [Source](auto&, const auto&) {
-			Source->Update();
-			for (const auto& [Label, Value] : Source->Fields)
-			{
-				MonaImGui::PropertyEdit::BeginRow(Label.c_str(), true);
-				ImGui::TextUnformatted(Value.data(), Value.data() + Value.size());
-				MonaImGui::PropertyEdit::EndRow(true);
-			}
-			return false;
-		}, [Source] {
+		auto& Row = Category.AddCustomRow(Keywords, [Source] {
 			Source->Update();
 			std::string Terms;
 			for (const auto& [Name, Value] : Source->Fields) Terms += Name + '\n' + Value + '\n';

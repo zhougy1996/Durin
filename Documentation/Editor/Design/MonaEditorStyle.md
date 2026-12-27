@@ -1,6 +1,6 @@
 # Mona Editor Style
 
-Summary: Define the independent dark theme and publication lifetime for retained editor windows.
+Summary: Define light and dark themes and publication lifetime for retained editor windows.
 
 Modules: EditorStyle, MainFrame, LevelEditor, Mona, MonaCore
 
@@ -9,6 +9,24 @@ Modules: EditorStyle, MainFrame, LevelEditor, Mona, MonaCore
 [MainFrame](../../../Engine/Source/Editor/MainFrame/Private/EditorHostWindows.cpp) selects the theme during initialization. The primary and floating Level windows bind to the same source. The immediate host uses its [own styling](UIStyle.md).
 
 [EditorStyle](../../../Engine/Source/Editor/EditorStyle/Private/EditorStyle.cpp) builds a complete typed set on the UI thread. Publish only at a UI boundary. An invalid metric or any fallback role rejects the candidate. Equal themes retain the same revision. Shutdown drops the publisher's source. An existing surface can finish with its last revision without joining a subsequent host session.
+
+## Theme configuration
+
+[Dark](../../../Engine/Configs/DurinEditorTheme.Dark.yaml) and
+[Light](../../../Engine/Configs/DurinEditorTheme.Light.yaml) define two maps.
+Use quoted linear `RRGGBB` or `RRGGBBAA` values. The optional leading `#`
+does not change the encoding. Missing or malformed colors keep their built-in
+defaults. Reapply appearance preferences or restart after editing a file.
+
+- `Widgets` supplies packed Mona tints for panels, controls and text.
+- `Visuals` supplies float RGBA for grids, selection, gizmos and component
+  visualizers. Use `FEditorStyle::Get().GetVisuals()` at
+  draw time. Use `Pixels` for measurements in base pixels that follow UI scale.
+  Mona widget dimensions already include their preference scale.
+
+When migrating a customized theme, move matching scene colors from
+`SemanticColors` to `Visuals`. Legacy controls read `MonaImGui.*.yaml`
+independently. Their ImGui color names do not map directly to widget roles.
 
 ## Roles
 

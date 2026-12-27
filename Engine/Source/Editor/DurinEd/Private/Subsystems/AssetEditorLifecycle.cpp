@@ -105,7 +105,7 @@ namespace Durin
 			const auto Asset = ResolveEditorAsset(Entry.AssetPath);
 			if (!Asset) { Restored = false; continue; }
 			auto Opened = OpenAssets({.AssetEditors = this, .Assets = {*Asset}, .OpenMethod = Entry.Method,
-				.OpenLocation = EAssetEditorOpenLocation::MainWindow, .bIsRestore = true});
+				.bIsRestore = true});
 			Restored = Opened && Restored;
 		}
 		return Restored;

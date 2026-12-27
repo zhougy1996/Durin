@@ -8,7 +8,7 @@
 #include "PropertyEditor/RetainedPropertyLayout.h"
 #include "Widgets/MonaWidgetRoot.h"
 #include "Widgets/MControls.h"
-#include "PropertyEditor/PropertyView.h"
+#include "PropertyEditor/PropertyReference.h"
 #include "Asset/PackageSerialization.h"
 #include "Asset/MAssetDragDrop.h"
 #include "Asset/Load.h"

@@ -2,13 +2,18 @@
 
 #include "CoreMinimal.h"
 #include "PropertyEditor/DetailGroup.h"
-#include "PropertyEditor/PropertyView.h"
+#include "PropertyEditor/PropertyHandle.h"
 
 namespace Durin
 {
 	class FDetailWidgetRow;
 	class IDetailTreeNode;
 	using FDetailTreeNodes = std::span<const IDetailTreeNode* const>;
+
+	struct FDetailPropertyOptions
+	{
+		std::string Label;
+	};
 
 	class IDetailPropertyRow
 	{
@@ -17,7 +22,7 @@ namespace Durin
 		// Fixed slots share the member handle for collection operations.
 		virtual auto GetPropertyHandle() const -> std::shared_ptr<PropertyEditor::IPropertyHandle> = 0;
 		virtual auto GetArrayIndex() const -> uint32 = 0;
-		virtual auto GetOptions() const -> const FPropertyViewOptions& = 0;
+		virtual auto GetOptions() const -> const FDetailPropertyOptions& = 0;
 	};
 
 	enum class EDetailNodeType : uint8 { Category, Item, Object };

@@ -4,7 +4,7 @@
 #include "Actors/PostProcessVolume.h"
 #include "LevelEditorCustomizations.h"
 #include "Math/Operations.h"
-#include "MonaImGui.h"
+#include "EditorStyle.h"
 
 namespace Durin::LevelEditor
 {
@@ -18,11 +18,11 @@ namespace Durin::LevelEditor
 			auto* Box = Volume ? Volume->GetBox() : nullptr;
 			if (!Box) return;
 			const auto& Transform = Box->GetWorldTransform();
-			const auto& Theme = MonaImGui::GetThemeColor(Context.bSelected
-				? MonaImGui::EUIThemeColor::SelectionPrimary : MonaImGui::EUIThemeColor::Info);
-			const FVector4f Color(Theme.x, Theme.y, Theme.z, Volume->bEnabled ? 1.f : .45f);
+			const auto& Style = FEditorStyle::Get().GetVisuals();
+			auto Color = Context.bSelected ? Style.SelectionPrimary : Style.Info;
+			Color.a = Volume->bEnabled ? 1.f : .45f;
 			Collector.AddBox({.WorldPosition = Transform.Translation, .Color = Color,
-				.SizePixels = MonaImGui::ScaleUI(14.f), .Actor = Actor, .Component = Box});
+				.SizePixels = Style.Pixels(14.f), .Actor = Actor, .Component = Box});
 			const auto Props = Volume->GetProperties();
 			if (Props.bIsUnbound || Props.Size <= 0.) return;
 
@@ -40,7 +40,7 @@ namespace Durin::LevelEditor
 						const auto Start = ToWorld(Corner);
 						Corner[Axis] *= -1.;
 						Collector.AddLine({.Start = Start, .End = ToWorld(Corner), .Color = Color,
-							.WidthPixels = MonaImGui::ScaleUI(1.5f), .Actor = Actor, .Component = Box});
+							.WidthPixels = Style.Pixels(1.5f), .Actor = Actor, .Component = Box});
 					}
 				if (!Context.bSelected || !(Props.BlendRadius > 0.) || !std::isfinite(Props.BlendRadius)) continue;
 
