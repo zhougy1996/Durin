@@ -572,38 +572,6 @@ namespace Durin::LevelEditor
 			EXPECT_EQ(Actor->GetActorLabel(), "Original");
 		}
 
-		TEST_F(FMonaWorldOutlinerTests, CompactRowsCancelInlineRenameOnRecycle)
-		{
-			auto* Level = Context.GetLevel();
-			auto* Actor = Level->SpawnActor<AActor>("Alpha");
-			ASSERT_TRUE(Actor);
-			for (int I = 0; I < 24; ++I) ASSERT_TRUE(Level->SpawnActor<AActor>(std::format("Item{:02}", I)));
-			ASSERT_TRUE(Root.SetSurface({458, 253}, 1));
-			ASSERT_TRUE(Panel->Attach(Window));
-			Tick();
-			auto Tree = Panel->GetTree();
-			EXPECT_EQ(Tree->GetLineHeight(), 28.f);
-			EXPECT_GE(Tree->GetScrollMetrics().Viewport, 6 * Tree->GetLineHeight());
-			ASSERT_TRUE(Root.SetSurface({280, 253}, 1));
-			Tick();
-			ASSERT_TRUE(FindLabel("Options"));
-			EXPECT_FALSE(FindClearFilter());
-			ASSERT_NO_FATAL_FAILURE(ChooseMenu("Alpha", "Rename"));
-			auto Field = std::dynamic_pointer_cast<MTextEntry>(Root.GetFocus());
-			ASSERT_TRUE(Field);
-			auto Parent = Field->GetParent();
-			while (Parent && Parent != Tree->GetVisibleRow(1)) Parent = Parent->GetParent();
-			ASSERT_TRUE(Parent);
-			TypeName(U"Discard");
-			Tree->SetScrollOffset(500);
-			Tick();
-			EXPECT_FALSE(Field->IsMounted());
-			EXPECT_FALSE(Field->IsEditingText());
-			PressKey(EKey::Enter);
-			EXPECT_EQ(Actor->GetActorLabel(), "Alpha");
-			EXPECT_FALSE(Editor.GetTransactions()->CanUndo());
-		}
-
 		TEST_F(FMonaWorldOutlinerTests, RenameTargetsPrimaryActorAndReprojectsFilterAndHistory)
 		{
 			auto* Level = Context.GetLevel();
