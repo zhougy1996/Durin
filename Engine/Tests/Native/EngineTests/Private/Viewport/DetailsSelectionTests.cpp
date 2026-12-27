@@ -2902,10 +2902,12 @@ TEST(FWorldOutlinerTreeDragDropTests, IndependentViewsResolveTypedPayloadsAndOwn
 	EXPECT_EQ(Row->GetItemDropZone(), EMonaItemDropZone::OntoItem);
 	auto Preview = std::dynamic_pointer_cast<FActorDragDropOp>(Row->Received);
 	ASSERT_TRUE(Preview);
-	EXPECT_EQ(Preview->GetToolTip(), "Attach to Parent");
+	EXPECT_EQ(Preview->GetToolTip(), "Attach to Parent · Keep World");
+	Receiver->AttachmentRule = EAttachmentTransformRule::KeepRelative;
 	Right.Dispatch({EMonaInput::Move, {190, 10}});
 	EXPECT_EQ(Preview->GetToolTip(), Child->GetActorLabel());
 	Right.Dispatch({EMonaInput::Move, Destination});
+	EXPECT_EQ(Preview->GetToolTip(), "Attach to Parent · Keep Relative");
 	Origin.reset();
 	Right.Dispatch({EMonaInput::Up, Destination});
 	EXPECT_FALSE(Child->GetAttachParentActor());

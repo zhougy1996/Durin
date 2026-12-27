@@ -119,6 +119,18 @@ namespace Durin::LevelEditor
 				return {};
 			}
 
+			auto FindClearFilter() -> std::optional<FVector2f>
+			{
+				const auto Bounds = Panel->GetSearch()->GetArrangedGeometry().Bounds;
+				for (float X = Bounds.Max.x; X < Bounds.Max.x + 36; X += 2)
+				{
+					const FVector2f Point{X, (Bounds.Min.y + Bounds.Max.y) / 2};
+					for (auto Hit = Root.Pick(Point); Hit; Hit = Hit->GetParent())
+						if (Hit->GetName() == FName("Clear filter")) return Point;
+				}
+				return {};
+			}
+
 			auto Click(FVector2f Point) -> void
 			{
 				ASSERT_TRUE(Root.Dispatch({EMonaInput::Down, Point}));
@@ -168,6 +180,20 @@ namespace Durin::LevelEditor
 			{
 				Root.Dispatch({.Type = EMonaInput::KeyDown, .Key = Key, .Mods = Mods});
 				Tick();
+			}
+
+			auto ChooseOption(int Index, int Rule = -1) -> void
+			{
+				const auto Options = FindLabel("Options");
+				ASSERT_TRUE(Options);
+				Click(*Options);
+				for (int I = 0; I < Index; ++I) PressKey(EKey::Down);
+				if (Rule >= 0)
+				{
+					PressKey(EKey::Right);
+					for (int I = 0; I < Rule; ++I) PressKey(EKey::Down);
+				}
+				PressKey(EKey::Enter);
 			}
 
 			auto TypeName(std::u32string_view Name) -> void
@@ -252,11 +278,8 @@ namespace Durin::LevelEditor
 						if (std::string_view(Child->Name).contains("OutlinerHierarchy")) Body = Child;
 					ASSERT_TRUE(Body);
 				}
-				const auto Expand = Retained ? FindLabel("Expand all") : std::optional<FVector2f>{};
-				const auto Collapse = Retained ? FindLabel("Collapse all") : std::optional<FVector2f>{};
-				if (Retained) ASSERT_TRUE(Expand && Collapse);
 				const auto SetOpen = [&](bool Open) {
-					if (Retained) Click(Open ? *Expand : *Collapse);
+					if (Retained) ChooseOption(Open ? 0 : 1);
 					else FOutlinerComparison::Expand(*Immediate, Open);
 				};
 				const auto Rows = [&] {
@@ -489,8 +512,7 @@ namespace Durin::LevelEditor
 			ASSERT_TRUE(History->Undo());
 			Tick();
 			EXPECT_TRUE(A->IsHidden() && B->IsHidden());
-			ASSERT_TRUE(FindLabel("Show all"));
-			Click(*FindLabel("Show all"));
+			ASSERT_NO_FATAL_FAILURE(ChooseOption(2));
 			Tick();
 			EXPECT_FALSE(A->IsHidden() || B->IsHidden() || C->IsHidden());
 			EXPECT_EQ(Context.GetSelectedActors().size(), 2u);
@@ -707,6 +729,38 @@ namespace Durin::LevelEditor
 			EXPECT_EQ(Actor->GetActorLabel(), "Original");
 		}
 
+		TEST_F(FMonaWorldOutlinerTests, CompactRowsCancelInlineRenameOnRecycle)
+		{
+			auto* Level = Context.GetLevel();
+			auto* Actor = Level->SpawnActor<AActor>("Alpha");
+			ASSERT_TRUE(Actor);
+			for (int I = 0; I < 24; ++I) ASSERT_TRUE(Level->SpawnActor<AActor>(std::format("Item{:02}", I)));
+			ASSERT_TRUE(Root.SetSurface({458, 253}, 1));
+			ASSERT_TRUE(Panel->Attach(Window));
+			Tick();
+			auto Tree = Panel->GetTree();
+			EXPECT_EQ(Tree->GetLineHeight(), 28.f);
+			EXPECT_GE(Tree->GetScrollMetrics().Viewport, 6 * Tree->GetLineHeight());
+			ASSERT_TRUE(Root.SetSurface({280, 253}, 1));
+			Tick();
+			ASSERT_TRUE(FindLabel("Options"));
+			EXPECT_FALSE(FindClearFilter());
+			ASSERT_NO_FATAL_FAILURE(ChooseMenu("Alpha", "Rename"));
+			auto Field = std::dynamic_pointer_cast<MTextEntry>(Root.GetFocus());
+			ASSERT_TRUE(Field);
+			auto Parent = Field->GetParent();
+			while (Parent && Parent != Tree->GetVisibleRow(1)) Parent = Parent->GetParent();
+			ASSERT_TRUE(Parent);
+			TypeName(U"Discard");
+			Tree->SetScrollOffset(500);
+			Tick();
+			EXPECT_FALSE(Field->IsMounted());
+			EXPECT_FALSE(Field->IsEditingText());
+			PressKey(EKey::Enter);
+			EXPECT_EQ(Actor->GetActorLabel(), "Alpha");
+			EXPECT_FALSE(Editor.GetTransactions()->CanUndo());
+		}
+
 		TEST_F(FMonaWorldOutlinerTests, RenameTargetsPrimaryActorAndReprojectsFilterAndHistory)
 		{
 			auto* Level = Context.GetLevel();
@@ -783,8 +837,7 @@ namespace Durin::LevelEditor
 			ASSERT_TRUE(FindLabel("Lights"));
 			Click(*FindLabel("Lights"));
 			Tick();
-			ASSERT_TRUE(FindLabel("Rename"));
-			Click(*FindLabel("Rename"));
+			ASSERT_NO_FATAL_FAILURE(ChooseMenu("Lights", "Rename"));
 			Tick();
 			ASSERT_TRUE(FindLabel("Rename Folder"));
 			auto Field = std::dynamic_pointer_cast<MTextEntry>(Root.GetFocus());
@@ -796,7 +849,7 @@ namespace Durin::LevelEditor
 				PressKey(EKey::Enter);
 				EXPECT_TRUE(Field->HasValidationError());
 				EXPECT_TRUE(Field->HasFocus());
-				EXPECT_TRUE(FindLabel("Lights"));
+				EXPECT_FALSE(FindLabel("Lights"));
 			}
 			PressKey(EKey::A, EKeyModFlags::Control);
 			TypeName(U"Spotlights");
@@ -1089,6 +1142,13 @@ namespace Durin::LevelEditor
 			Context.GetMutableSelectionSet().SetSelectedActors({A, B}, B);
 			ASSERT_TRUE(Panel->Attach(Window));
 			Tick();
+			ASSERT_NO_FATAL_FAILURE(ChooseMenu("Alpha", "Rename"));
+			auto Field = std::dynamic_pointer_cast<MTextEntry>(Root.GetFocus());
+			ASSERT_TRUE(Field);
+			EXPECT_EQ(Field->GetDraft(), "Alpha");
+			PressKey(EKey::Escape);
+			EXPECT_EQ(Context.GetPrimarySelectedActor(), B);
+			EXPECT_EQ(Context.GetSelectedActors().size(), 2u);
 			ASSERT_TRUE(FindLabel("Alpha"));
 			ASSERT_TRUE(Root.Dispatch({EMonaInput::ContextMenu, *FindLabel("Alpha")}));
 			Tick();
@@ -1228,12 +1288,10 @@ namespace Durin::LevelEditor
 			Tick();
 			auto Tree = Panel->GetTree();
 			auto Search = Panel->GetSearch();
-			ASSERT_TRUE(FindLabel("Collapse all"));
-			Click(*FindLabel("Collapse all"));
+			ASSERT_NO_FATAL_FAILURE(ChooseOption(1));
 			Tick();
 			ASSERT_EQ(Tree->GetRealizedRows().size(), 1u);
-			ASSERT_TRUE(FindLabel("Expand all"));
-			Click(*FindLabel("Expand all"));
+			ASSERT_NO_FATAL_FAILURE(ChooseOption(0));
 			Tick();
 			ASSERT_EQ(Tree->GetRealizedRows().size(), 3u);
 			ASSERT_TRUE(Root.Dispatch({.Type = EMonaInput::KeyDown, .Key = EKey::Tab}));
@@ -1255,8 +1313,8 @@ namespace Durin::LevelEditor
 			Tick();
 			EXPECT_EQ(Tree->GetRealizedRows().size(), 1u);
 			EXPECT_TRUE(FindLabel("No matching actors or folders."));
-			ASSERT_TRUE(FindLabel("Clear"));
-			Click(*FindLabel("Clear"));
+			ASSERT_TRUE(FindClearFilter());
+			Click(*FindClearFilter());
 			Tick();
 			Context.GetMutableSelectionSet().SelectActor(Last);
 			Tick();
@@ -1505,13 +1563,6 @@ namespace Durin::LevelEditor
 			Tick();
 			const auto Name = LevelDisplayName(Level);
 			auto* History = Editor.GetTransactions();
-			auto NextRule = [&](const char* Label) {
-				auto Point = FindLabel(Label);
-				ASSERT_TRUE(Point);
-				Click(*Point);
-				PressKey(EKey::Down);
-				PressKey(EKey::Enter);
-			};
 			ASSERT_NO_FATAL_FAILURE(Drop("Child", "Parent"));
 			EXPECT_EQ(Child->GetAttachParentActor(), Parent);
 			EXPECT_DOUBLE_EQ(Child->GetActorTransform().Translation.x, 3.0);
@@ -1519,15 +1570,15 @@ namespace Durin::LevelEditor
 			ASSERT_NO_FATAL_FAILURE(Drop("Child", Name));
 			EXPECT_FALSE(Child->GetAttachParentActor());
 			EXPECT_DOUBLE_EQ(Child->GetActorTransform().Translation.x, 3.0);
-			ASSERT_NO_FATAL_FAILURE(NextRule("Attach"));
+			ASSERT_NO_FATAL_FAILURE(ChooseOption(3, 1));
 			ASSERT_NO_FATAL_FAILURE(Drop("Child", "Parent"));
 			EXPECT_DOUBLE_EQ(Child->GetActorTransform().Translation.x, 13.0);
 			EXPECT_DOUBLE_EQ(Child->GetRootComponent()->GetRelativeTransform().Translation.x, 3.0);
-			ASSERT_NO_FATAL_FAILURE(NextRule("Detach"));
+			ASSERT_NO_FATAL_FAILURE(ChooseOption(4, 1));
 			ASSERT_NO_FATAL_FAILURE(Drop("Child", Name));
 			EXPECT_FALSE(Child->GetAttachParentActor());
 			EXPECT_DOUBLE_EQ(Child->GetActorTransform().Translation.x, 3.0);
-			ASSERT_NO_FATAL_FAILURE(NextRule("Attach"));
+			ASSERT_NO_FATAL_FAILURE(ChooseOption(3, 2));
 			ASSERT_NO_FATAL_FAILURE(Drop("Child", "Parent"));
 			EXPECT_DOUBLE_EQ(Child->GetActorTransform().Translation.x, 10.0);
 			EXPECT_DOUBLE_EQ(Child->GetRootComponent()->GetRelativeTransform().Translation.x, 0.0);

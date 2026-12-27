@@ -9,7 +9,7 @@ Completed:
 
 ## Current Status
 
-The initial desktop review is complete. Implementation and comparison captures are pending. Start with the Outliner at its existing dock size. The first deliverable is a measurable increase in visible actors without losing drag rules, keyboard access or selection. Next address ambiguous property labels and texture names. A theme replacement would leave all three problems intact.
+Stage 1 passed on macOS. The same dock now shows six complete actor rows plus the level root, up from three. Stage 2 is next. Continue Stage 0 checks for each new surface and leave Console and browser focus probes open. See [Outliner evidence](#stage-1-evidence).
 
 The [migration roadmap](../Roadmaps/MonaRetainedEditorUI.md#panel-adoption-and-retirement) records Level retirement and M4 adoption. [UX Polish](MonaEditorUXPolish.md#implementation-stages) owns its outstanding native replay, host lifecycle and rendering checks. Reuse matching evidence and report new failures there. This review closes none of those checks. Follow the [feature freeze](../Roadmaps/MonaRetainedEditorUI.md#feature-freeze) for shared and unretired surfaces. Keep existing commands and editing semantics. M5 owns the material graph and instance migration. This plan supplies reusable presentation patterns without making every polish item an M5 prerequisite.
 
@@ -65,10 +65,17 @@ Compared local `UnrealEngine-5.8.4-release/Engine/Source` code. Paths below are 
 
 Depends on the Level baseline. Use this panel to validate shared controls before expanding their use.
 
-- [ ] Replace three permanent rows with one search strip containing inline clear and an options menu. Keep an accessible search label, clear command, IME composition and Escape behavior. Put expand/collapse and Show All in the menu. Keep selection count and expose bulk visibility on selection.
-- [ ] Expose attachment and detachment rules independently in the menu. Indicate the active rule during drag before drop. Preserve current defaults and all rule choices. Support rename from keyboard and context menu in the target row. Bind drafts to object identity and cancel safely on deletion or recycling.
-- [ ] Use existing [EditorStyle roles](../Editor/Design/MonaEditorStyle.md). Mona owns generic focus, hit testing and overflow. LevelEditor owns hierarchy commands. Keep disabled, hovered, selected without focus and keyboard-focused rows distinguishable.
-- [ ] Exit at the same split as 01 with at least five complete actor rows plus the root, unchanged row hit height, and no horizontal clipping of required actions. Verify search clear, rename cancel/commit, multi-selection, visibility, both drag rules, invalid drop and undo.
+- [x] Replace three permanent rows with one search strip containing inline clear and an options menu. Keep an accessible search label, clear command, IME composition and Escape behavior. Put expand/collapse and Show All in the menu. Keep selection count and expose bulk visibility on selection.
+- [x] Expose attachment and detachment rules independently in the menu. Indicate the active rule during drag before drop. Preserve current defaults and all rule choices. Support rename from keyboard and context menu in the target row. Bind drafts to object identity and cancel safely on deletion or recycling.
+- [x] Use existing [EditorStyle roles](../Editor/Design/MonaEditorStyle.md). Mona owns generic focus, hit testing and overflow. LevelEditor owns hierarchy commands. Keep disabled, hovered, selected without focus and keyboard-focused rows distinguishable.
+- [x] Exit at the same split as 01 with at least five complete actor rows plus the root, unchanged row hit height, and no horizontal clipping of required actions. Verify search clear, rename cancel/commit, multi-selection, visibility, both drag rules, invalid drop and undo.
+
+#### Stage 1 evidence
+
+- Tested the Stage 1 diff over `aee36959d` on MacOS arm64 Debug, Metal, dark theme at 100%. The original Sandbox capture 01 and final `verified-full.jpg` show GrayboxStage15 at 3840 × 1920 captured pixels with a 76/24 horizontal split and 35% Outliner share of the side column. No selection. Six complete actors fit below the root at the unchanged 28-unit row height. Open Options, select DirectionalLight, press F2 and cancel with Escape to reproduce the other final captures. WaterEditor loaded and the editor exited normally.
+- Local evidence under `Build/MonaReview/stage1/` includes `compare.html`, `OutlinerReview.zip`, `verified.log` and `final.xml`. The final LevelEditor library SHA-1 was `959ffb1f99aa281080b9cd46fbb8bbab0fe89399`. Separately rebuilt the original module for `old-full.jpg` and the 1280 × 720 tab comparison. The project copy skipped plugins due to a duplicate project descriptor. Its filter, selection and compact captures predate only the context-menu target correction and are layout evidence. The desktop dock folds below its 320-unit minimum. Tested 280 units directly in the mounted panel fixture.
+- ViewportTests and EditorHierarchyTests passed with macOS desktop access. The sandboxed run stalled in GLFW initialization in a window test. Coverage includes both rule submenus, receiver feedback, invalid drops, undo, filtered visibility, selection, clicked versus primary rename, stale edits and recycling. The optional Windows CSV and large comparison captures were skipped. Desktop IME composition, Windows and mixed-display replay remain outside this receipt.
+- Compared UE 5.8.4 SceneOutliner filter controls and `ActorFolderTreeItem.cpp` inline editing. Durin keeps one editor per panel, attached only to the active name cell. See [Outliner rename](../Editor/Architecture/LevelEditing/ViewportEditing.md#outliner-rename).
 
 ### Stage 2: Make Details readable across selections
 
