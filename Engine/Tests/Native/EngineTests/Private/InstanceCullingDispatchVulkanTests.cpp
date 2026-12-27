@@ -49,7 +49,8 @@ namespace Durin
 			return Index + 1 == Views ? 32771u : Rows;
 		}
 
-		void Verify(FRHICommandListImmediate& Commands, const FOutput& Output, uint32 Base, bool Singles, bool Small)
+		void Verify(FRHICommandListImmediate& Commands, const FOutput& Output,
+			std::span<const TRDGParametersRef<FInstanceCullingDrawParams>> Draws, uint32 Base, bool Singles, bool Small)
 		{
 			ASSERT_TRUE(Output.Visible && Output.Indirect);
 			uint32 ExpectedSize = 0;
@@ -71,6 +72,13 @@ namespace Durin
 			{
 				const uint32 Size = ViewSize(Output.FirstView + I, Small);
 				const uint32 Generic = Singles ? 2 : Size - 1;
+				const auto& Draw = Draws[Output.FirstView + I].Get();
+				const auto Stream = Draw.Result.InstanceData;
+				const auto Arguments = Draw.Result.IndirectArgs;
+				EXPECT_EQ(Stream.Offset, Offset * sizeof(uint32));
+				EXPECT_EQ(Stream.Size, (Size + 1) * sizeof(uint32));
+				EXPECT_EQ(Arguments.Offset, I * sizeof(*Args));
+				EXPECT_EQ(Arguments.Size, sizeof(*Args));
 				EXPECT_EQ(Args[I].InstanceCount, Generic);
 				EXPECT_EQ(Args[I].IndexCount, 3u);
 				EXPECT_EQ(Args[I].FirstIndex, 7u);
@@ -170,16 +178,35 @@ namespace Durin
 			EXPECT_EQ(Stats.GPUCullingRequestedViews, Views);
 			EXPECT_EQ(Stats.GPUCullingPolicyDisabledViews, 0u);
 			Manager.BeginDeferredCulling(false);
-			std::array<FInstanceCullingDrawParams, Views> Draws{};
+			std::array<TRDGParametersRef<FInstanceCullingDrawParams>, Views> Draws{};
+			for (auto& Draw : Draws) Draw = Graph.AllocParameters<FInstanceCullingDrawParams>();
 		for (uint32 I = 0; I < Views; ++I)
 		{
 			if (I == FullViewsPerSplit && Mode == EDispatch::Split) Manager.BeginDeferredCulling(false);
-			ASSERT_TRUE(Passes[I].BuildRenderingCommands(Graph, Draws[I]));
+			ASSERT_TRUE(Passes[I].BuildRenderingCommands(Graph, Draws[I].Get()));
 		}
 			if (Gate)
 			{
 				EXPECT_TRUE(Passes.front().HasPendingSetup());
 				Gate->Trigger();
+			}
+			// The last view has a nonzero argument offset and a distinct candidate count.
+			std::shared_ptr<const FGPUCullingVisibilityQuery> LastView;
+			if (Small && !Singles)
+			{
+				auto& Consumer = Draws.back();
+				const auto Pass = Graph.AddPass("Test.LastView", ERDGPassType::Graphics, Consumer,
+					[](FRHICommandListImmediate&, const FInstanceCullingDrawParams& Params) {
+						const auto Args = GetMeshDrawCommandOverrideArgs(Params);
+						EXPECT_EQ(Args.IndirectArgs.Offset, (Views - 1) * sizeof(FRHIDrawIndexedIndirectArguments));
+					});
+				FMeshDrawCommandStatsManager Observation({.bGPUVisibility = true});
+				LastView = Observation.QueueDrawRDGIndirectArgsReadback(Graph, PassType, std::as_const(Consumer).Get(), Pass,
+					[&Passes] {
+						const auto& Context = Passes.back().GetInstanceCullingContext();
+						return FGPUCullingVisibilityQuery::FInput{Context.GetCandidateCount(), Context.GetIndirectArgs()};
+					});
+				ASSERT_TRUE(LastView);
 			}
 			std::array<FOutput, 2> Outputs{};
 			const uint32 Batches = Mode == EDispatch::Split ? 2 : 1;
@@ -190,7 +217,7 @@ namespace Durin
 					auto& Out = Outputs[I];
 					Out.FirstView = I * FullViewsPerSplit;
 					Out.Count = I + 1 == Batches ? Views - Out.FirstView : FullViewsPerSplit;
-					const auto& DrawParams = Draws[Out.FirstView];
+					const auto& DrawParams = std::as_const(Draws)[Out.FirstView].Get();
 					Graph.QueueBufferExtraction(DrawParams.InstanceIds.GetBuffer(),
 						&Out.Visible, ERHIAccess::TransferRead);
 					Graph.QueueBufferExtraction(DrawParams.DrawIndirectArgsBuffer.GetBuffer(), &Out.Indirect, ERHIAccess::TransferRead);
@@ -209,14 +236,22 @@ namespace Durin
 			const auto& Initial = Before.Classes[Upload];
 			const auto& Final = After.Classes[Upload];
 			GDynamicRHI->RHICollectCompletedResources();
-			ASSERT_EQ(Stats.GPUCullingDispatchedViews, Views);
+			if (LastView)
+			{
+				Commands.PollReadbacks();
+				Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
+				ASSERT_EQ(LastView->GetState(), ERHIGPUReadbackState::Ready);
+				const auto Counts = LastView->GetCounts();
+				ASSERT_TRUE(Counts);
+				EXPECT_EQ(Counts->Visible, ViewSize(Views - 1, true) - 1);
+			}
 			if (Check)
 			{
 				const auto Capture = Graph.Capture();
 				EXPECT_EQ(std::ranges::count_if(Capture.Passes, [](const auto& P) {
 					return P.Name.find("GPUCulling") != std::string::npos;
 				}), Batches * 2);
-				for (uint32 I = 0; I < Batches; ++I) Verify(Commands, Outputs[I], Base, Singles, Small);
+				for (uint32 I = 0; I < Batches; ++I) Verify(Commands, Outputs[I], Draws, Base, Singles, Small);
 			}
 			if (Small) return;
 			const auto Time = GDynamicRHI->RHIGetGPUTimingResult(Query);

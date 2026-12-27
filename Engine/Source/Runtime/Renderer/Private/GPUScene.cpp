@@ -747,12 +747,6 @@ namespace Durin
         return Result;
     }
 
-	auto FGPUScene::RecordInstanceIdUpload(uint32 Bytes, bool CreatesBuffer) -> void
-	{
-		if (CreatesBuffer) ++State->Statistics.InstanceIdBufferCreates;
-		State->Statistics.InstanceIdUploadBytes += Bytes;
-	}
-
 	auto FGPUScene::ReleaseRHI() -> void
 	{
 		CheckRenderingThread();

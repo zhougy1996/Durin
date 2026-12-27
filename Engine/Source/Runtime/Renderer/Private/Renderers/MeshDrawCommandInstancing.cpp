@@ -200,7 +200,7 @@ namespace Durin::RendererPrivate
 	}
 	auto FParallelMeshDrawCommandPass::BuildRenderingCommands(FRDGBuilder& Graph, FInstanceCullingDrawParams& Output) -> bool
 	{
-		if (SetupGraph != &Graph || bCommandsBuilt) return false;
+		require(SetupGraph == &Graph && !bCommandsBuilt);
 		const bool Defer = SetupTask.IsValid() && InstanceCullingContext.UsesGeneratedIds();
 		if (!Defer) WaitForSetupTask();
 		bCommandsBuilt = InstanceCullingContext.BuildRenderingCommands(Graph, Output,

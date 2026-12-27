@@ -2064,12 +2064,10 @@ TEST(FGBufferQualificationTests, StaticAndSplinePassValidatesRenderingAndMemoryA
 	GGPUCullingTimingQueries = nullptr;
 	EXPECT_EQ(DirectGPUCullingTelemetry.GBuffer.GPUCullingRequestedViews, 0u);
 	EXPECT_EQ(UnCulledTelemetry.GBuffer.GPUCullingRequestedViews, 1u);
-	EXPECT_EQ(UnCulledTelemetry.GBuffer.GPUCullingDispatchedViews, 1u);
 	EXPECT_EQ(UnCulledTelemetry.GBuffer.GPUCullingCandidates, 0u);
 	EXPECT_EQ(UnCulledTelemetry.GBuffer.GPUCullingIndirectDraws, 0u);
 	EXPECT_EQ(UnCulledTelemetry.GBuffer.GPUCullingDirectDraws, 1u);
 	EXPECT_EQ(UnCulledTelemetry.GBuffer.GBufferSuccessfulDraws, 64u);
-	EXPECT_EQ(DirectGPUCullingTelemetry.GBuffer.GPUCullingDispatchedViews, 1u);
 	EXPECT_EQ(DirectGPUCullingTelemetry.GBuffer.GPUCullingDirectDraws, 1u);
 	EXPECT_EQ(GPUCullingQueries.size(), 2u);
 	GPUCullingQueries.clear();

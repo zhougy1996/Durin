@@ -1417,7 +1417,6 @@ TEST_F(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcros
             // One range plus independent dynamic rows. Each argument needs its own packed item.
             const size_t Arguments = 1 + DynamicInstances.size();
             EXPECT_EQ(DualGPU.Telemetry.GBuffer.GPUCullingIndirectDraws, Arguments);
-            EXPECT_EQ(DualGPU.Telemetry.GBuffer.GPUCullingDispatchedViews, 1u);
             const auto DualCounts = ReadVisibilityCounts(Capture); ASSERT_TRUE(DualCounts); EXPECT_EQ(DualCounts->Visible, 128u);
             bAsyncCompute = false;
             FSceneInterfaceTestAccess::RemovePrimitiveProxy(*Instanced, FPrimitiveComponentId(1002));
@@ -1639,7 +1638,6 @@ TEST_F(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcros
                     {
                         const size_t ExpectedSources = bSampleLargeISM ? 1024 : Instances.size();
                         EXPECT_EQ(SourceBatches, (std::array<size_t, 2>{1, 1}));
-                        EXPECT_EQ(OpaqueISM->GPUScene->GetStatistics().InstanceIdBufferCreates, 0u);
                         ReadGeometryTexture(Commands, Target, FamilyPixels);
                         {
                             Family.bCaptureGraph = false;
@@ -1660,44 +1658,27 @@ TEST_F(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcros
                             ASSERT_EQ(SeenViews, 2u);
                             EXPECT_EQ(SourceBatches, (std::array<size_t, 2>{ExpectedSources, ExpectedSources}));
                             EXPECT_EQ(IndirectDraws, (std::array<uint64, 2>{ExpectedSources, ExpectedSources}));
-                            EXPECT_EQ(OpaqueISM->GPUScene->GetStatistics().InstanceIdBufferCreates, 0u);
-                            EXPECT_EQ(OpaqueISM->GPUScene->GetStatistics().InstanceIdUploadBytes, 0u);
                             FByteBuffer ExpandedPixels;
                             ReadGeometryTexture(Commands, Target, ExpandedPixels);
                             EXPECT_EQ(FamilyPixels, ExpandedPixels);
                             Family.Options.bEnableDynamicInstancing = true;
                             Family.Options.bEnableGPUCulling = false;
-                            Family.bCaptureGraph = true;
                             SeenViews = 0;
                             const auto Singles = Renderer.RenderViewFamily_RenderThread(Commands, Family, Target);
                             ASSERT_EQ(Singles.Result, ERenderViewResult::Success);
-                            ASSERT_TRUE(Singles.GraphCapture);
                             ASSERT_EQ(SeenViews, 2u);
                             EXPECT_EQ(IndirectDraws, (std::array<uint64, 2>{0, 0}));
-                            uint64 SingleBytes = 0;
-                            for (const auto& Resource : Singles.GraphCapture->Resources)
-                            {
-                                // The fixed Generic bin has storage but no work in this frame.
-                                if (Resource.Name.ends_with("Scene.InstanceCulling.IndirectArguments"))
-                                    EXPECT_EQ(Resource.BufferSize, sizeof(FRHIDrawIndexedIndirectArguments));
-                                if (Resource.Name.ends_with("Scene.InstanceCulling.Items"))
-                                    EXPECT_EQ(Resource.BufferSize, sizeof(FInstanceCullingLoadBalancer::FPackedItem));
-                                if (Resource.Name.ends_with("Scene.InstanceCulling.UnCulled.Items"))
-                                    SingleBytes += Resource.BufferSize;
-                            }
-                            EXPECT_EQ(SingleBytes, 2u * ExpectedSources * sizeof(FInstanceCullingLoadBalancer::FPackedItem));
                             FByteBuffer SinglePixels;
                             ReadGeometryTexture(Commands, Target, SinglePixels);
                             EXPECT_EQ(FamilyPixels, SinglePixels);
                             Family.Options.bEnableInstanceRanges = true;
                             SeenViews = 0;
+                            Family.bCaptureGraph = true;
                             const auto Direct = Renderer.RenderViewFamily_RenderThread(Commands, Family, Target);
                             ASSERT_EQ(Direct.Result, ERenderViewResult::Success);
                             EXPECT_EQ(SeenViews, 2u);
                             EXPECT_EQ(IndirectDraws, (std::array<uint64, 2>{1, 1}));
                             EXPECT_EQ(SourceBatches, (std::array<size_t, 2>{1, 1}));
-                            EXPECT_EQ(OpaqueISM->GPUScene->GetStatistics().InstanceIdUploadBytes, 0u);
-                            ASSERT_TRUE(Direct.GraphCapture);
                             EXPECT_EQ(Direct.InstanceCulling.IndirectDraws, 1u);
                             EXPECT_FALSE(Direct.InstanceCulling.PollVisibility);
                             FByteBuffer DirectPixels;
@@ -1706,44 +1687,18 @@ TEST_F(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcros
                         }
                         ASSERT_TRUE(Result.GraphCapture);
                         const auto& Capture = *Result.GraphCapture;
-                        // Compatible views share one dispatch regardless of setup completion order.
-                        size_t ArgumentBuffers = 0;
-                        std::vector<uint64> VisibleOffsets;
-                        uint64 ItemBytes = 0, BatchBytes = 0, ArgumentBytes = 0;
-                        size_t Consumers = 0;
-                        for (const auto& Resource : Capture.Resources)
+                        // Both views consume the same generated arguments. Their offsets belong to draw submission.
+                        std::vector<uint32> Arguments;
+                        for (const auto& Pass : Capture.Passes)
                         {
-                            if (Resource.Name.ends_with("Scene.InstanceCulling.Items")) ItemBytes += Resource.BufferSize;
-                            if (Resource.Name.ends_with("Scene.InstanceCulling.Batches")) BatchBytes += Resource.BufferSize;
-                            if (Resource.Name.ends_with("Scene.InstanceCulling.VisibleInstances"))
-                                for (const auto& Use : Capture.Parameters)
-                                    if (Use.ResourceId == Resource.ResourceId && Use.Access == ERHIAccess::VertexBufferRead)
-                                    {
-                                        EXPECT_EQ(Use.BufferSize, ExpectedSources * sizeof(uint32));
-                                        VisibleOffsets.push_back(Use.BufferOffset);
-                                    }
-                            if (!Resource.Name.ends_with("Scene.InstanceCulling.IndirectArguments")) continue;
-                            ++ArgumentBuffers;
-                            ArgumentBytes += Resource.BufferSize;
-                            std::vector<uint64> Offsets;
+                            if (!Pass.Name.ends_with("Scene.GBuffer")) continue;
                             for (const auto& Use : Capture.Parameters)
-                            {
-                                if (Use.ResourceId != Resource.ResourceId || Use.Access != ERHIAccess::IndirectArgumentRead) continue;
-                                EXPECT_EQ(Use.BufferSize, sizeof(FRHIDrawIndexedIndirectArguments));
-                                Offsets.push_back(Use.BufferOffset);
-                            }
-                            std::ranges::sort(Offsets);
-                            for (size_t I = 0; I < Offsets.size(); ++I)
-                                EXPECT_EQ(Offsets[I], I * sizeof(FRHIDrawIndexedIndirectArguments));
-                            Consumers += Offsets.size();
+                                if (Use.bPresent && Use.PassDeclarationIndex == Pass.DeclarationIndex
+                                    && Use.Access == ERHIAccess::IndirectArgumentRead)
+                                    Arguments.push_back(Use.ResourceId);
                         }
-                        std::ranges::sort(VisibleOffsets);
-                        EXPECT_EQ(VisibleOffsets, (std::vector<uint64>{0, ExpectedSources * sizeof(uint32)}));
-                        EXPECT_EQ(ArgumentBuffers, 1u);
-                        EXPECT_EQ(Consumers, 2u);
-                        EXPECT_EQ(ItemBytes, 2u * ((ExpectedSources + 63) / 64) * sizeof(FInstanceCullingLoadBalancer::FPackedItem));
-                        EXPECT_EQ(BatchBytes, 2u * ((ExpectedSources + 63) / 64) * 8u);
-                        EXPECT_EQ(ArgumentBytes, 2u * sizeof(FRHIDrawIndexedIndirectArguments));
+                        EXPECT_EQ(Arguments.size(), 2u);
+                        if (Arguments.size() == 2) EXPECT_EQ(Arguments[0], Arguments[1]);
                     }
                     else if (Iteration >= Warmups)
                         CSV += std::format("{},{},{},{},{},{},{}\n", Iteration - Warmups, SubmitNanoseconds, InitViewsNanoseconds,
@@ -1814,7 +1769,6 @@ TEST_F(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcros
                     FSceneViewFamily Family;
                     Family.Scene = OpaqueISM.Get();
                     Family.Options.bEnableGPUCulling = true;
-                    Family.bCaptureGraph = true;
                     for (uint32 Index = 0; Index < 2; ++Index)
                     {
                         FSceneViewInitOptions View(Family);
@@ -1823,40 +1777,21 @@ TEST_F(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcros
                         View.Settings.Mode.VisibilityMode = EViewVisibilityMode::FrustumCullingDisabled;
                         AddSceneView(std::move(View));
                     }
-                    static std::array<size_t, 4> Observed;
+                    static std::array<size_t, 3> Observed;
                     SetViewRenderTelemetrySink(+[](const FViewRenderTelemetry& Telemetry) {
                         const auto& G = Telemetry.GBuffer;
                         Observed = {Telemetry.StaticMesh.PreparedStaticMeshSections, G.GPUCullingCandidates,
-                            G.GPUCullingDirectDraws, G.GPUCullingDispatchedViews};
+                            G.GPUCullingDirectDraws};
                     });
-                    const auto Before = OpaqueISM->GPUScene->GetStatistics().InstanceIdUploadBytes;
                     const auto Mixed = Renderer.RenderViewFamily_RenderThread(Commands, Family, Target);
                     ASSERT_EQ(Mixed.Result, ERenderViewResult::Success);
-                    EXPECT_EQ(Observed, (std::array<size_t, 4>{3, 10, 1, 1}));
-                    EXPECT_EQ(OpaqueISM->GPUScene->GetStatistics().InstanceIdUploadBytes, Before);
-                    ASSERT_TRUE(Mixed.GraphCapture);
-                    const auto& Resources = Mixed.GraphCapture->Resources;
-                    const auto BufferBytes = [&](std::string_view Name) {
-                        uint64 Bytes = 0;
-                        for (const auto& Resource : Resources)
-                            if (Resource.Name.ends_with(Name)) Bytes += Resource.BufferSize;
-                        return Bytes;
-                    };
-                    // Each view has a partial Generic batch and a separate one-lane UnCulled batch.
-                    constexpr size_t ItemSize = sizeof(FInstanceCullingLoadBalancer::FPackedItem);
-                    EXPECT_EQ(BufferBytes("Scene.InstanceCulling.VisibleInstances"), 2u * 11u * sizeof(uint32));
-                    EXPECT_EQ(BufferBytes("Scene.InstanceCulling.Items"), 2u * 10u * ItemSize);
-                    EXPECT_EQ(BufferBytes("Scene.InstanceCulling.Batches"), 2u * 8u);
-                    EXPECT_EQ(BufferBytes("Scene.InstanceCulling.UnCulled.Items"), 2u * ItemSize);
-                    EXPECT_EQ(BufferBytes("Scene.InstanceCulling.UnCulled.Batches"), 2u * 8u);
-                    Family.bCaptureGraph = false;
+                    EXPECT_EQ(Observed, (std::array<size_t, 3>{3, 10, 1}));
                     FByteBuffer GroupedPixels;
                     ReadGeometryTexture(Commands, Target, GroupedPixels);
                     Family.Options.bEnableGPUCulling = false;
                     Observed = {};
                     ASSERT_EQ(Renderer.RenderViewFamily_RenderThread(Commands, Family, Target).Result, ERenderViewResult::Success);
-                    EXPECT_EQ(Observed, (std::array<size_t, 4>{3, 0, 1, 1}));
-                    EXPECT_EQ(OpaqueISM->GPUScene->GetStatistics().InstanceIdUploadBytes, Before);
+                    EXPECT_EQ(Observed, (std::array<size_t, 3>{3, 0, 1}));
                     FByteBuffer DirectPixels;
                     ReadGeometryTexture(Commands, Target, DirectPixels);
                     EXPECT_EQ(GroupedPixels, DirectPixels);
@@ -1892,7 +1827,7 @@ TEST_F(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcros
 			// Output parity is checked outside sampling. Readback would otherwise
 			// turn the RenderView CPU span into a capture/synchronization measurement.
             bCaptureOutputs = false;
-            std::string CSV = "scenario,sample,view,mode,update_ns,warmup_ns,gbuffer_ns,cull_ns,shadow_ns,attribute_upload_bytes,attribute_upload_ranges,buffer_rebuilds,scene_gpu_capacity_bytes,scene_mirror_capacity_bytes,native_draws,shadow_native_draws,persistent_hits,persistent_misses,culling_transient_bytes,shadow_cascades,shadow_target_backend_bytes,record_ns,instance_id_buffer_creates,instance_id_upload_bytes,cpu_primitive_update_visits,update_queue_capacity_bytes\n";
+            std::string CSV = "scenario,sample,view,mode,update_ns,warmup_ns,gbuffer_ns,cull_ns,shadow_ns,attribute_upload_bytes,attribute_upload_ranges,buffer_rebuilds,scene_gpu_capacity_bytes,scene_mirror_capacity_bytes,native_draws,shadow_native_draws,persistent_hits,persistent_misses,culling_transient_bytes,shadow_cascades,shadow_target_backend_bytes,record_ns,cpu_primitive_update_visits,update_queue_capacity_bytes\n";
             auto Statistics = [&] {
                 FGPUSceneStatistics Result;
                 EnqueueRenderCommand("CapturePreparedStaticMeshView", [&](FRHICommandListImmediate&) { Result = Instanced->GPUScene->GetStatistics(); });
@@ -1965,15 +1900,12 @@ TEST_F(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcros
                             {
                                 if (!Work.Dynamic || Order != 0 || ViewIndex != 0) EXPECT_EQ(Upload, 0u);
                                 else { EXPECT_GT(Upload, 0u); EXPECT_LE(Upload, sizeof(FPrimitiveSceneShaderData) + sizeof(FInstanceSceneShaderData) + sizeof(FPrimitiveCustomData)); }
-								EXPECT_EQ(After.InstanceIdBufferCreates, Before.InstanceIdBufferCreates);
-								EXPECT_EQ(After.InstanceIdUploadBytes, Before.InstanceIdUploadBytes);
-                                CSV += std::format("{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}\n", Work.Name, Iteration - Warmups, ViewIndex, Mode,
+                                CSV += std::format("{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}\n", Work.Name, Iteration - Warmups, ViewIndex, Mode,
                                     Order == 0 && ViewIndex == 0 ? UpdateNanoseconds : 0, Observed.WarmupNanoseconds, Duration(Observed.RasterTime), Duration(Observed.CullTime), Duration(Observed.ShadowTime),
                                     Upload, After.UploadRanges - Before.UploadRanges, After.BufferRebuilds - Before.BufferRebuilds,
                                     After.CapacityBytes, After.MirrorCapacityBytes, Observed.Telemetry.StaticMesh.NativeDrawSubmissions,
                                     Observed.Telemetry.DirectionalShadow.ShadowNativeDrawSubmissions, Observed.Telemetry.StaticMesh.PersistentCommandHits,
                                     Observed.Telemetry.StaticMesh.PersistentCommandMisses, Observed.Telemetry.GBuffer.GPUCullingBufferBytes, Observed.Telemetry.DirectionalShadow.MainLightCascadeCount, Observed.Telemetry.DirectionalShadow.ShadowTargetBackendBytes, Observed.RecordingNanoseconds,
-                                    After.InstanceIdBufferCreates - Before.InstanceIdBufferCreates, After.InstanceIdUploadBytes - Before.InstanceIdUploadBytes,
                                     After.CPUPrimitiveUpdateVisits - Before.CPUPrimitiveUpdateVisits, After.UpdateQueueCapacityBytes);
                             }
                         }

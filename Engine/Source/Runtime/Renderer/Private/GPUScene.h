@@ -59,8 +59,6 @@ namespace Durin
         uint64 BufferRebuilds = 0;
         uint64 CapacityBytes = 0;
         uint64 MirrorCapacityBytes = 0;
-        uint64 InstanceIdBufferCreates = 0;
-        uint64 InstanceIdUploadBytes = 0;
         uint64 CPUPrimitiveUpdateVisits = 0;
         uint64 CPUInstanceTransformPacks = 0;
         uint64 UpdateQueueCapacityBytes = 0;
@@ -124,7 +122,6 @@ namespace Durin
 	private:
 		friend class FGPUSceneDynamicContext;
 		auto FindPrimitiveByHandle(FGPUScenePrimitiveHandle Handle) const -> FPrimitiveSceneInfo*;
-		auto RecordInstanceIdUpload(uint32 Bytes, bool CreatesBuffer) -> void;
 		struct FState;
 		std::unique_ptr<FState> State;
 	};

@@ -1635,7 +1635,6 @@ namespace Durin
 				}
 				const auto& T = GSceneCloudTelemetry.GBuffer;
 				const uint32 Groups = TwoGroups ? 2 : 1;
-				EXPECT_EQ(T.GPUCullingDispatchedViews, 1u);
 				EXPECT_EQ(T.GPUCullingCandidates, Groups * 64);
 				EXPECT_EQ(T.GPUCullingCommands, Groups);
 				EXPECT_EQ(T.GPUCullingAsyncComputeEligibleViews, Async ? 1u : 0u);
@@ -1693,7 +1692,6 @@ namespace Durin
 				ASSERT_TRUE(Renderer.RequestResourceInvalidation(Cause).bSuccess);
 				FlushRenderingCommands();
 				EXPECT_EQ(*Reference, *RenderOffscreen(false, false));
-				EXPECT_EQ(GSceneCloudTelemetry.GBuffer.GPUCullingDispatchedViews, 1u);
 			}
 			Reads.PostRenderBasePass = {};
 			GCullingDepthShader = nullptr;
@@ -1740,7 +1738,6 @@ namespace Durin
 				if (UnsupportedIndirect)
 				{
 					EXPECT_EQ(GSceneCloudTelemetry.GBuffer.GPUCullingUnsupportedViews, 1u);
-					EXPECT_EQ(GSceneCloudTelemetry.GBuffer.GPUCullingDispatchedViews, 0u);
 					EXPECT_GT(GSceneCloudTelemetry.GBuffer.GPUCullingDirectDraws, 0u);
 				}
 				const auto& Capture = GraphCaptures.back();

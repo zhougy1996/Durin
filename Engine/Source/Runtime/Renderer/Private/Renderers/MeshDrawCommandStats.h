@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "Renderers/MeshPassTypes.h"
+#include "Renderers/InstanceCullingDrawParams.h"
 #include "RendererAPI.h"
 #include "InstanceCullingCapture.h"
 #include "RHICommandList.h"
@@ -69,7 +70,7 @@ namespace Durin::RendererPrivate
 
 		template<typename TObserve>
 		auto QueueDrawRDGIndirectArgsReadback(FRDGBuilder& Graph, EMeshPipelinePass Pass,
-			FRDGBufferParameter Arguments, FRDGPassHandle DrawPass,
+			const FInstanceCullingDrawParams& Draw, FRDGPassHandle DrawPass,
 			TObserve Observe) -> std::shared_ptr<const FGPUCullingVisibilityQuery>
 		{
 			if (!CollectGPUVisibilityStats()) return {};
@@ -79,15 +80,17 @@ namespace Durin::RendererPrivate
 			Statistics.GPUVisibility = Query;
 			using P = FRDGBufferReadbackParameters;
 			auto Parameters = Graph.AllocParameters<P>();
-			Parameters->Source = RDGCopySource(Arguments);
+			Parameters->Source = RDGCopySource(Draw.DrawIndirectArgsBuffer);
 			const auto ReadbackPass = Graph.AddPass(RDG_EVENT_NAME("MeshDrawCommandStats.Readback"), ERDGPassType::Copy, Parameters,
-				[Query, Observe = std::move(Observe)](FRHICommandListImmediate& Commands, const P& Parameters) {
+				[Query, &Result = Draw.Result, Observe = std::move(Observe)](FRHICommandListImmediate& Commands, const P& Parameters) {
 					const auto Input = Observe();
 					if (!Input.Candidates) { Query->Readback.Cancel(); return; }
-					require(Input.Arguments.size_bytes() == Parameters.Source.Binding.GetRange().Size);
+					const auto Range = Result.IndirectArgs;
+					require(Input.Arguments.size_bytes() == Range.Size);
 					Query->CandidateCount = Input.Candidates;
 					Query->Expected.assign(Input.Arguments.begin(), Input.Arguments.end());
-					EnqueueRDGBufferReadback(Commands, Parameters.Source, Query->Readback);
+					const auto Source = RDGCopySource({Parameters.Source.Binding.GetBuffer(), Range.Offset, Range.Size});
+					EnqueueRDGBufferReadback(Commands, Source, Query->Readback);
 				});
 			Graph.AddPassDependency(DrawPass, ReadbackPass);
 			Graph.MarkPassRoot(ReadbackPass, "Explicit mesh draw statistics observer");

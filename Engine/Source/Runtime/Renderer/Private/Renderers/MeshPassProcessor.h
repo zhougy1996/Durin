@@ -35,11 +35,10 @@ namespace Durin::RendererPrivate
 	// Submission-scoped resources, never inserted into a retained command.
 	struct FMeshDrawCommandOverrideArgs
 	{
+		FRHIBuffer* InstanceBuffer = nullptr;
+		FRDGBufferInterval InstanceData;
 		FRHIBuffer* IndirectArgsBuffer = nullptr;
-		uint64 IndirectArgsByteOffset = 0;
-		uint64 IndirectArgsByteSize = 0;
-		const FInstanceCullingDrawParams* PassParameters = nullptr;
-		uint32 InstanceIdIndex = 0;
+		FRDGBufferInterval IndirectArgs;
 	};
 	struct FMeshDrawCommandSceneArgs
 	{
@@ -82,25 +81,16 @@ namespace Durin::RendererPrivate
 			const FMeshDrawCommandOverrideArgs& Override = {}) const -> bool
 		{
 			if (!Command) return false;
-			const bool bIndirect = Override.IndirectArgsBuffer != nullptr;
-			if (bIndirect && (!Override.PassParameters || !Command->IndexBuffer
-				|| Override.IndirectArgsByteSize < sizeof(FRHIDrawIndexedIndirectArguments)
-				|| Override.IndirectArgsByteOffset > Override.IndirectArgsBuffer->GetSize()
-				|| Override.IndirectArgsByteSize > Override.IndirectArgsBuffer->GetSize() - Override.IndirectArgsByteOffset)) return false;
+			if (Override.IndirectArgsBuffer && (!Override.InstanceBuffer || !Command->IndexBuffer)) return false;
 			FMeshDrawCommandSceneArgs Args{.IndirectArgsBuffer = Override.IndirectArgsBuffer,
-				.IndirectArgsByteOffset = Override.IndirectArgsByteOffset, .NumInstances = NumInstances};
-			if (Override.PassParameters)
+				.PrimitiveIdsBuffer = Override.InstanceBuffer,
+				.IndirectArgsByteOffset = Override.IndirectArgs.Offset, .NumInstances = NumInstances};
+			if (Override.InstanceBuffer)
 			{
-				const auto& Ids = Override.PassParameters->InstanceIds;
-				if (!Ids.IsResolved()) return false;
-				const auto Range = Ids.GetRange();
-				// Indirect records already carry the group base in FirstInstance.
-				const uint64 Offset = bIndirect ? 0 : uint64(Override.InstanceIdIndex) * sizeof(uint32);
 				const uint32 Count = NumInstances ? NumInstances : Command->GetGeometryInstanceCount();
-				if (Offset >= Range.Size || uint64(Count) * sizeof(uint32) > Range.Size - Offset
-					|| Range.Offset + Offset > UINT32_MAX || Range.Offset % sizeof(uint32)) return false;
-				Args.PrimitiveIdsBuffer = Ids.GetBuffer()->GetRHI();
-				Args.PrimitiveIdOffset = static_cast<uint32>(Range.Offset + Offset);
+				if (uint64(Count) * sizeof(uint32) > Override.InstanceData.Size) return false;
+				// Indirect records already carry the group base in FirstInstance.
+				Args.PrimitiveIdOffset = static_cast<uint32>(Override.InstanceData.Offset);
 			}
 			return Command->SubmitVisible(Commands, Pipelines, DepthBias, Cache, Args);
 		}
@@ -143,7 +133,7 @@ namespace Durin::RendererPrivate
 			bool bMerge, uint32 InstanceCount) -> bool;
 		RENDERER_API auto DispatchInstanceSetup(FRDGBuilder& Graph, FGPUSceneDynamicContext& Submission,
 			bool bMerge, uint32 InstanceCount, FInstanceCullingContext&& Culling) -> bool;
-		// Bind graph resources once. RDG resolves generated slices after setup.
+		// Bind once into the graph-owned parameters used for recording.
 		RENDERER_API auto BuildRenderingCommands(FRDGBuilder& Graph, FInstanceCullingDrawParams& Output) -> bool;
 		void ReservePassInputs(size_t Count)
 		{

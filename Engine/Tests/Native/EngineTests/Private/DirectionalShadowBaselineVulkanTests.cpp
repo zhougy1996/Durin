@@ -688,12 +688,6 @@ TEST(FDirectionalShadowBaselineVulkanTests, ValidatesShadowBehaviorAndSubTexelMo
 				Durin::FSceneViewFamily Family(&Scene, View, Options);
 				Capture.AttachTo(Family);
 				if (!RenderReadyView(std::move(Family), Target, InspectGraph ? &GraphCapture : nullptr)) return;
-				if (std::string_view(Fixture.RecordingPolicy) != "auto")
-				{
-					const auto Stats = Scene.GPUScene->GetStatistics();
-					EXPECT_EQ(Stats.InstanceIdBufferCreates, 0u);
-					EXPECT_EQ(Stats.InstanceIdUploadBytes, 0u);
-				}
 				ASSERT_TRUE(Durin::GDynamicRHI->RHIReadTexture2D(
 					CommandList, Target, 0, 0, *Pixels
 				));
@@ -761,7 +755,6 @@ TEST(FDirectionalShadowBaselineVulkanTests, ValidatesShadowBehaviorAndSubTexelMo
 			if (std::string_view(Fixture.RecordingPolicy) != "auto")
 			{
 				const auto& ShadowIDs = GLastTelemetry.ShadowDepth;
-				EXPECT_EQ(ShadowIDs.GPUCullingDispatchedViews, CascadeCount);
 				EXPECT_EQ(ShadowIDs.GPUCullingCandidates, 0u);
 				EXPECT_EQ(ShadowIDs.GPUCullingCommands, 0u);
 				EXPECT_FALSE(ShadowIDs.GPUCullingVisibility);
@@ -1656,7 +1649,6 @@ TEST(FDirectionalShadowBaselineVulkanTests, ConsumesReadyMainViewOcclusionAndKee
 				EXPECT_TRUE(CasterPresent);
 				const auto& Stats = GLastTelemetry.GBuffer;
 				EXPECT_GT(Stats.GPUCullingIndirectDraws, 0u);
-				EXPECT_GT(GLastTelemetry.ShadowDepth.GPUCullingDispatchedViews, 0u);
 				EXPECT_EQ(GLastTelemetry.ShadowDepth.GPUCullingCandidates, 0u);
 				if (!GPUCulling) EXPECT_EQ(GLastTelemetry.StaticMesh.NativeDrawSubmissions, ExpectedIds.size());
 			}

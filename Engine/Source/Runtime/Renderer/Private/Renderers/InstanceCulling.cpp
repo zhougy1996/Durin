@@ -242,7 +242,6 @@ namespace Durin
 	{
 		using namespace RendererPrivate;
 		using Info = FMeshDrawCommandInfo;
-		DirectSubmission = &Submission;
 		const auto* Instances = Scene ? Scene->GPUSceneInstanceSceneData : nullptr;
 		if (Instances)
 			InstanceCount = std::min<uint32>(Scene->GPUSceneNumAllocatedInstances,
@@ -362,19 +361,25 @@ namespace Durin
 			MakeRDGResourceParameterMemberMetadata<P, decltype(InstanceIds), FRDGBufferParameter>(
 				"InstanceIds", offsetof(P, InstanceIds), ERDGParameterMemberKind::Buffer, ERDGResourceKind::Buffer,
 				ERDGParameterRangeKind::BufferBytes, ERDGUse::Read, ERHIAccess::VertexBufferRead),
-			MakeRDGIndirectArgumentMetadata<P, decltype(DrawIndirectArgsBuffer)>("DrawIndirectArgsBuffer", offsetof(P, DrawIndirectArgsBuffer))};
+			MakeRDGIndirectArgumentMetadata<P, decltype(DrawIndirectArgsBuffer)>("DrawIndirectArgsBuffer", offsetof(P, DrawIndirectArgsBuffer)),
+			MakeRDGOpaqueMemberMetadata<P, decltype(Result)>("Result", offsetof(P, Result))};
 		static const auto Metadata = MakeInlineRDGParametersMetadata<P>("FInstanceCullingDrawParams", Members);
 		return &Metadata;
 	}
 	auto GetMeshDrawCommandOverrideArgs(const FInstanceCullingDrawParams& P) -> RendererPrivate::FMeshDrawCommandOverrideArgs
 	{
-		RendererPrivate::FMeshDrawCommandOverrideArgs Args{.PassParameters = &P};
-		if (const auto& Arguments = P.DrawIndirectArgsBuffer; Arguments.GetBuffer())
+		RendererPrivate::FMeshDrawCommandOverrideArgs Args;
+		if (P.Result.InstanceData.Size)
 		{
-			const auto Range = Arguments.GetRange();
-			Args.IndirectArgsBuffer = Arguments.GetBuffer()->GetRHI();
-			Args.IndirectArgsByteOffset = Range.Offset;
-			Args.IndirectArgsByteSize = Range.Size;
+			Args.InstanceBuffer = P.InstanceIds.GetBuffer()->GetRHI();
+			Args.InstanceData = P.Result.InstanceData;
+			require(Args.InstanceData.Fits(Args.InstanceBuffer->GetSize()));
+		}
+		if (P.Result.IndirectArgs.Size)
+		{
+			Args.IndirectArgsBuffer = P.DrawIndirectArgsBuffer.GetBuffer()->GetRHI();
+			Args.IndirectArgs = P.Result.IndirectArgs;
+			require(Args.IndirectArgs.Fits(Args.IndirectArgsBuffer->GetSize()));
 		}
 		return Args;
 	}
@@ -408,19 +413,41 @@ namespace Durin
 		}
 	}
 
+	// The command owns the original ID allocation through replay or cancellation.
+	static auto TakeInstanceIds(std::vector<uint32> Ids) -> std::shared_ptr<const FRHIBufferUploadData>
+	{
+		std::vector<std::vector<uint32>> Segments;
+		Segments.push_back(std::move(Ids));
+		return FRHIBufferUploadData::TakeSegments(std::move(Segments));
+	}
+
+	auto FInstanceCullingContext::UploadInstanceIds(FRDGBuilder& Graph, std::vector<uint32> Ids) -> FRDGBufferRef
+	{
+		if (Ids.empty() || Ids.size() > UINT32_MAX / sizeof(uint32)) return nullptr;
+		const auto Bytes = static_cast<uint32>(Ids.size() * sizeof(uint32));
+		const auto Buffer = Graph.CreateBuffer({.Buffer = FRHIBufferDesc(Bytes, sizeof(uint32),
+			EBufferUsageFlags::VertexBuffer | EBufferUsageFlags::DestinationCopy)}, "GPUScene.InstanceIds");
+		Graph.QueueBufferUploadPayload(Buffer, 0, [Ids = std::move(Ids)]() mutable { return TakeInstanceIds(std::move(Ids)); });
+		return Buffer;
+	}
+
 	// RDG owns the merged tables and the item segments transferred by completed setup tasks.
 	struct FInstanceCullingMergedContext
 	{
 		struct FBatch
 		{
 			FInstanceCullingContext& Context;
+			FInstanceCullingDrawParams::FResult& Result;
 			Tasks::FTask Setup;
-			uint32 FirstVisibleInstance = 0;
-			uint32 FirstArgument = 0;
 		};
 
 		std::vector<FBatch> Batches;
-		FRDGPassHandle DirectUpload;
+		struct FDirectUpload
+		{
+			uint32 ByteOffset;
+			std::shared_ptr<const FRHIBufferUploadData> Data;
+		};
+		std::vector<FDirectUpload> DirectUploads;
 		FRDGBufferRef VisibleInstances = nullptr;
 		FRDGBufferRef IndirectArgsBuffer = nullptr;
 		const FGPUSceneResourceParameters* Scene = nullptr;
@@ -462,17 +489,16 @@ namespace Durin
 			Out.insert(Out.end(), Bytes.begin(), Bytes.end());
 		}
 
-		auto AppendBatch(const FBatch& Batch) -> void
+		auto AppendBatch(FInstanceCullingContext& Context) -> void
 		{
-			auto& Context = Batch.Context;
 			if (Context.Generic.GetTotalNumInstances())
 			{
 				auto View = *Context.CullingView;
-				View.FirstVisibleInstance = Batch.FirstVisibleInstance;
+				View.FirstVisibleInstance = static_cast<uint32>(Size.Instances);
 				View.FirstBatch = static_cast<uint32>(Size.Generic.Groups);
 				View.ViewOriginLow.w = Context.bCullInstances ? 1.f : 0.f;
-				check(Arguments.size() == Batch.FirstArgument * sizeof(FRHIDrawIndexedIndirectArguments));
-				View.FirstArgument = Batch.FirstArgument;
+				check(Arguments.size() == static_cast<uint32>(Size.Arguments) * sizeof(FRHIDrawIndexedIndirectArguments));
+				View.FirstArgument = static_cast<uint32>(Size.Arguments);
 				for (const auto Group : Context.Generic.GetBatches())
 					Generic.Append(Group, static_cast<uint32>(Size.Generic.Items), static_cast<uint32>(Size.Views));
 				Generic.Segments.push_back(Context.Generic.TakeItems());
@@ -481,7 +507,7 @@ namespace Durin
 			}
 			if (Context.UnCulled.GetTotalNumInstances())
 			{
-				const uint32 FirstSingle = Batch.FirstVisibleInstance + Context.Generic.GetTotalNumInstances();
+				const uint32 FirstSingle = static_cast<uint32>(Size.Instances) + Context.Generic.GetTotalNumInstances();
 				for (uint32 I = 0; I < Context.UnCulled.GetNumBatches(); ++I)
 					UnCulled.Append(Context.UnCulled.GetBatch(I), static_cast<uint32>(Size.UnCulled.Items),
 					FirstSingle + I * InstancesPerCullingGroup);
@@ -497,8 +523,8 @@ namespace Durin
 			{
 				auto& Context = Batch.Context;
 				if (Batch.Setup.IsValid()) require(Batch.Setup.Wait());
-				Batch.FirstVisibleInstance = static_cast<uint32>(Size.Instances);
-				Batch.FirstArgument = static_cast<uint32>(Size.Arguments);
+				const auto FirstInstance = Size.Instances;
+				const auto FirstArgument = Size.Arguments;
 				const auto Next = Size.With(Context.Generic, Context.UnCulled.GetTotalNumInstances(), Context.IndirectArgs.size());
 				// A vertex buffer can exceed the UAV limit, but RDG byte offsets must still fit uint32.
 				if (Next.Instances + Context.DirectIds.size() > UINT32_MAX / sizeof(uint32))
@@ -515,17 +541,24 @@ namespace Durin
 						Stats.GPUCullingCommands += Context.IndirectArgs.size();
 						Stats.GPUCullingBufferBytes += Next.GetGeneratedBytes() - Size.GetGeneratedBytes();
 						Stats.GPUCullingAsyncComputeEligibleViews += bAsyncCompute ? 1u : 0u;
-						AppendBatch(Batch);
+						AppendBatch(Context);
 						Size = Next;
 					}
 					else Context.UseDirectFallback();
 				}
+				// Publish the final slices after capacity fallback, before moving the CPU tail.
+				const auto Count = Size.Instances - FirstInstance + Context.DirectIds.size();
+				Batch.Result.InstanceData = {FirstInstance * sizeof(uint32), Count * sizeof(uint32)};
+				Batch.Result.IndirectArgs = {FirstArgument * sizeof(FRHIDrawIndexedIndirectArguments),
+					(Size.Arguments - FirstArgument) * sizeof(FRHIDrawIndexedIndirectArguments)};
 				if (!Context.DirectIds.empty())
 				{
+					const auto Offset = static_cast<uint32>(Size.Instances * sizeof(uint32));
 					Size.Instances += Context.DirectIds.size();
-					Context.DirectSubmission->TrackInstanceIdUpload(DirectUpload, static_cast<uint32>(Context.DirectIds.size() * sizeof(uint32)), false);
+					DirectUploads.push_back({Offset, TakeInstanceIds(std::move(Context.DirectIds))});
 				}
 			}
+			Batches.clear();
 			check(Generic.Groups.size() == Size.Generic.Groups * sizeof(FMergedBatch)
 				&& UnCulled.Groups.size() == Size.UnCulled.Groups * sizeof(FMergedBatch));
 		}
@@ -546,23 +579,9 @@ namespace Durin
 			DeclareBatch(*DeferredContext, Context.GetPass());
 		}
 
-		auto& Merged = *DeferredContext;
-		const auto Index = Merged.Batches.size();
-		Merged.Batches.push_back({Context, Setup});
-		// RDG owns the ranges. Neither callback borrows mutable raster parameters.
-		Output.InstanceIds = Graph.CreateBufferRange(Merged.VisibleInstances,
-			[&Merged, Index] {
-				const auto& Batch = Merged.Batches[Index];
-				const size_t Count = Batch.Context.NumInstances() + Batch.Context.DirectIds.size();
-				return FRDGBufferInterval{Count ? Batch.FirstVisibleInstance * sizeof(uint32) : 0,
-					std::max<size_t>(1, Count) * sizeof(uint32)};
-			});
-		Output.DrawIndirectArgsBuffer = Graph.CreateBufferRange(Merged.IndirectArgsBuffer, [&Merged, Index] {
-			const auto& Batch = Merged.Batches[Index];
-			const auto Bytes = Batch.Context.GetIndirectArgs().size_bytes();
-			return FRDGBufferInterval{Bytes ? Batch.FirstArgument * sizeof(FRHIDrawIndexedIndirectArguments) : 0,
-				std::max(Bytes, sizeof(FRHIDrawIndexedIndirectArguments))};
-		});
+		Output.InstanceIds = DeferredContext->VisibleInstances;
+		Output.DrawIndirectArgsBuffer = DeferredContext->IndirectArgsBuffer;
+		DeferredContext->Batches.push_back({Context, Output.Result, Setup});
 	}
 
 	BEGIN_RDG_PARAMETERS(FInstanceIdUploadParameters)
@@ -601,16 +620,10 @@ namespace Durin
 		// prefix of each view, preserving the CPU fallback tail.
 		auto UploadIds = Graph.AllocParameters<FInstanceIdUploadParameters>();
 		UploadIds->Destination = {Merged.VisibleInstances, ERDGUse::Write, ERHIAccess::TransferWrite, true};
-		Merged.DirectUpload = Graph.AddPass("Scene.UploadFallbackInstanceIds", ERDGPassType::Copy, UploadIds,
-			[&Merged](FRHICommandList& Commands, const FInstanceIdUploadParameters& P) {
-				for (const auto& Batch : Merged.Batches)
-				{
-					const auto& Context = Batch.Context;
-					if (Context.DirectIds.empty()) continue;
-					const uint32 First = Batch.FirstVisibleInstance + Context.NumInstances();
-					Commands.WriteBuffer(P.Destination.Binding.GetBuffer()->GetRHI(), First * sizeof(uint32),
-						std::as_bytes(std::span(Context.DirectIds)));
-				}
+		Graph.AddPass("Scene.UploadFallbackInstanceIds", ERDGPassType::Copy, UploadIds,
+			[&Uploads = Merged.DirectUploads](FRHICommandList& Commands, const FInstanceIdUploadParameters& P) {
+				for (auto& Upload : Uploads)
+					Commands.WriteBuffer(P.Destination.Binding.GetBuffer()->GetRHI(), Upload.ByteOffset, std::move(Upload.Data));
 			});
 		static constexpr std::array PassNames{"Forward", "SortedTranslucency", "ShadowDepth", "GBuffer", "HitProxy",
 			"SingleLayerWater", "SingleLayerWaterDepth", "Sky", "HybridSky"};
@@ -632,7 +645,7 @@ namespace Durin
 				Single ? "Scene.InstanceCulling.UnCulled.Batches" : "Scene.InstanceCulling.Batches");
 			Parameters->VisibleInstances = VisibleUAV;
 			const auto Pass = Graph.AddPass(Single ? PassName + ".UnCulled" : PassName, ERDGPassType::Compute, Parameters,
-				[State = Resources.State.get(), KernelMember, &Merged, &Size, Limits = DispatchLimits, Single]
+				[State = Resources.State.get(), KernelMember, &Size, Limits = DispatchLimits, Single]
 				(FRHICommandListImmediate& Commands, const typename T::FParameters& P) {
 					if (!Size.Groups) return;
 					require(State);
@@ -646,14 +659,6 @@ namespace Durin
 					SetShaderParameters(Commands, Kernel.Shader, P, {.Dispatch = Range});
 					Commands.Dispatch((*Groups)[0], (*Groups)[1], (*Groups)[2]);
 					Timing.Commit();
-					// Both bins write disjoint intervals of the same UAV. Count a
-					// mixed view once, in the last bin that contributes to it.
-					for (const auto& Entry : Merged.Batches)
-					{
-						if (!Entry.Context.NumInstances() || Single != (Entry.Context.UnCulled.GetTotalNumInstances() != 0)) continue;
-						Entry.Context.bDispatched = true;
-						++Entry.Context.BuildStats->GPUCullingDispatchedViews;
-					}
 				});
 			if (bAsyncCompute) Graph.SetPassAsyncComputeEligible(Pass);
 		};
@@ -685,12 +690,12 @@ namespace Durin
 	auto FInstanceCullingContext::BuildRenderingCommands(FRDGBuilder& Graph, FInstanceCullingDrawParams& Output,
 		const Tasks::FTask& Setup) -> bool
 	{
-		if (!IsForGraph(Graph) || (!Setup.IsValid() && !bValidIds)) return false;
+		if (!Setup.IsValid() && !bValidIds) return false;
 		if (!Setup.IsValid() && !NumInstances())
 		{
 			if (DirectIds.empty()) return true;
-			Output.InstanceIds = DirectSubmission->UploadInstanceIds(Graph, DirectIds);
-			DirectIds.clear();
+			Output.Result.InstanceData = {0, DirectIds.size() * sizeof(uint32)};
+			Output.InstanceIds = UploadInstanceIds(Graph, std::move(DirectIds));
 			return Output.InstanceIds.GetBuffer() != nullptr;
 		}
 		InstanceCullingManager->AddBatch(*this, Output, Setup);
@@ -713,7 +718,7 @@ namespace Durin
 			const bool Indirect = !bDirectFallback && Visible.DrawInfo.UsesIndirectArgs();
 			auto Submit = [&]() -> bool {
 				if (Visible.DrawInfo.UsesIndirectArgs() && Visible.DrawInfo.Offset >= IndirectArgs.size()) return false;
-				if (!bDirectFallback && Visible.DrawInfo.UsesGeneratedIds() && (!IsCullingDispatched() || !OverrideArgs.PassParameters)) return false;
+				if (!bDirectFallback && Visible.DrawInfo.UsesGeneratedIds() && !OverrideArgs.InstanceBuffer) return false;
 				const auto Index = Visible.DrawInfo.Offset;
 				if (!Indirect)
 				{
@@ -722,17 +727,23 @@ namespace Durin
 					else if (Visible.DrawInfo.Mode == RendererPrivate::FMeshDrawCommandInfo::UnCulled)
 						Offset += Generic.GetTotalNumInstances();
 					else Offset += Generic.GetTotalNumInstances() + UnCulled.GetTotalNumInstances();
-					return Visible.SubmitDraw(Commands, Pipelines, &Cache, {.PassParameters = OverrideArgs.PassParameters, .InstanceIdIndex = Offset});
+					auto Args = OverrideArgs;
+					Args.IndirectArgsBuffer = nullptr;
+					if (Args.InstanceBuffer)
+					{
+						const uint64 Bytes = uint64(Offset) * sizeof(uint32);
+						if (Bytes >= Args.InstanceData.Size) return false;
+						Args.InstanceData.Offset += Bytes;
+						Args.InstanceData.Size -= Bytes;
+					}
+					return Visible.SubmitDraw(Commands, Pipelines, &Cache, Args);
 				}
-				if (!OverrideArgs.IndirectArgsBuffer
-					|| !EnumHasAnyFlags(OverrideArgs.IndirectArgsBuffer->GetUsage(), EBufferUsageFlags::DrawIndirect)) return false;
-				const uint64 RelativeOffset = uint64(Index) * sizeof(FRHIDrawIndexedIndirectArguments);
-				if (RelativeOffset > OverrideArgs.IndirectArgsByteSize
-					|| sizeof(FRHIDrawIndexedIndirectArguments) > OverrideArgs.IndirectArgsByteSize - RelativeOffset) return false;
-				auto DrawArgs = OverrideArgs;
-				DrawArgs.IndirectArgsByteOffset += RelativeOffset;
-				DrawArgs.IndirectArgsByteSize = sizeof(FRHIDrawIndexedIndirectArguments);
-				return Visible.SubmitDraw(Commands, Pipelines, &Cache, DrawArgs);
+				if (!OverrideArgs.IndirectArgsBuffer) return false;
+				auto Args = OverrideArgs;
+				constexpr auto Stride = sizeof(FRHIDrawIndexedIndirectArguments);
+				if (Index >= Args.IndirectArgs.Size / Stride) return false;
+				Args.IndirectArgs.Offset += uint64(Index) * Stride;
+				return Visible.SubmitDraw(Commands, Pipelines, &Cache, Args);
 			};
 			const bool Submitted = Submit();
 			Result.Record(Visible.NumSourceDraws, Submitted, Cache.DrawCalls - Before, Indirect);

@@ -64,7 +64,7 @@ namespace Durin
 		auto GetPass() const -> RendererPrivate::EMeshPipelinePass { return Pass; }
 		auto UsesGeneratedIds() const -> bool { return InstanceCullingManager != nullptr; }
 		auto ObservesVisibility() const -> bool { return bCullInstances && bObserveVisibility; }
-		auto IsCullingDispatched() const -> bool { return bDispatched; }
+		RENDERER_API static auto UploadInstanceIds(FRDGBuilder& Graph, std::vector<uint32> Ids) -> FRDGBufferRef;
 
 	private:
 		friend class FInstanceCullingManager;
@@ -81,12 +81,10 @@ namespace Durin
 		FUnCulledInstanceLoadBalancer UnCulled;
 		std::vector<FRHIDrawIndexedIndirectArguments> IndirectArgs;
 		std::vector<uint32> DirectIds;
-		FGPUSceneDynamicContext* DirectSubmission = nullptr;
 		FInstanceCullingTelemetry* BuildStats = nullptr;
 		std::array<RendererPrivate::FMeshDrawCommandRun, 3> BasePassRanges{};
 		bool bValidIds = true;
 		bool bDirectFallback = false;
-		bool bDispatched = false;
 		RendererPrivate::EMeshPipelinePass Pass;
 		bool bCullInstances = false;
 		bool bObserveVisibility = false;

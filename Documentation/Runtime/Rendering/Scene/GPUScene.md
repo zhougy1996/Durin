@@ -200,7 +200,7 @@ and attribute uploads require a fresh context. Passes may still upload their
 own instance ID streams.
 Buffer growth leaves existing graph registrations intact. Builder handles
 never enter cached commands.
-The submission calls `RegisterGraphUse` to finalize pending uploads and account for recorded ID writes.
+The submission calls `RegisterGraphUse` to finalize pending GPUScene updates.
 
 Each `FGPUSceneView` borrows its submission context and records the persistent
 scene revision and one dynamic instance interval. The renderer and captures
@@ -255,7 +255,7 @@ selection, binds the submission, resolves scene addresses and
 builds uncached commands.
 The family uploads instance rows before culling and recording. Shadow depth
 passes supply no placeholder lighting uniform. After grouping, each pass
-uploads its remaining CPU IDs through the submission context.
+transfers its remaining CPU IDs to the graph.
 HitProxy uses the scene's persistent GPUScene and commits pending uploads
 in its picking graph. Repeated picks upload direct IDs and overlay vertices
 as needed. The pass reads the scene and IDs through `FInstanceCullingDrawParams` and declares
@@ -609,14 +609,14 @@ command retains the leader's primitive ID and the logical source count. HitProxy
 keeps commands separate so each primitive can bind its own token.
 `Draw` start/count ranges index that final array. Setup counts base-pass
 ranges as it emits leaders. Groups never cross base-pass buckets. Each
-indirect group keeps its argument index and source count. Submission rejects an
-undispatched indirect group without drawing its leader as a direct command.
+indirect group keeps its argument index and source count. Submission rejects
+missing indirect bindings without drawing the leader as a direct command.
 
 Every nonempty `FParallelMeshDrawCommandPass::Draw` delegates its final
 range to `FInstanceCullingContext::SubmitDrawCommands`. A direct command
-clears indirect overrides and keeps the pass parameters. It can use
-ordered CPU IDs or generated IDs. Both generated
-streams and indirect arguments require a successful dispatch. A rejected
+clears the indirect buffer and advances within the view's instance range. It can use
+ordered CPU IDs or generated IDs. RDG orders the vertex and indirect
+argument reads after the corresponding producers. A rejected
 command contributes every represented source to the rejection count and
 leaves later commands eligible. Sorted translucency preserves setup order.
 Independent shadow workers record into separate command lists.
@@ -634,7 +634,7 @@ graph blackboard. Family preparation resolves the handle once and passes it to
 mesh pass setup through the resolved view resources. Standalone captures supply
 their own scene uniform handle for the capture graph. RDG owns the resulting
 uniform parameter storage.
-Each consuming pass declares its scene and instance ID slice. RDG enumerates
+Each consuming pass declares its scene and instance ID buffer. RDG enumerates
 the primitive, instance and payload SRVs and creates the resource-only RHI
 uniform buffer on first use. Each table
 entry retains a buffer view with its declared byte offset and size. Shader
@@ -645,13 +645,13 @@ shader's static bindings on the first draw after a pipeline or slot change.
 Mesh recording compares only draw uniform bindings in stage order, including
 their byte ranges. It submits texture, sampler and view parameters directly.
 Each shadow cascade, HitProxy pass and environment capture declares its own
-pass resources. RDG tracks each ID slice as `VertexBufferRead`, including
+pass resources. RDG tracks the shared ID buffer as `VertexBufferRead`, including
 the transition from compute writes. Each recorder selects the generated or
 direct range and binds the stream through the ordinary vertex buffer cache.
 Indirect draws bind the start of the view slice. The argument record's
 `FirstInstance` selects the group within that slice exactly once.
-The indexed argument byte range
-remains an explicit `IndirectArgumentRead` and must contain the complete record.
+RDG declares the shared argument buffer as `IndirectArgumentRead`.
+The recorder bounds each argument index by the published view range.
 
 `FMeshDrawCommandPassResult` carries functional completion, source outcomes and
 native/indirect submission counts. Optional detail belongs to
@@ -662,8 +662,10 @@ source/count/outcome facts for feature-owned classification and reduction.
 Rendering decisions never depend on these observations.
 
 `QueueDrawRDGIndirectArgsReadback` owns the typed rooted copy pass and query.
-Features supply the exact draw range and return the expected arguments only
-when recording a completed draw. Telemetry retains a
+The copy pass declares the shared argument buffer for transfer reads. Once
+drawing completes, it uses the published byte offset and size to read only
+that view's arguments. The query copies the expected records before the
+graph releases the view. Telemetry retains a
 const result handle that may outlive the manager. Each statistics query represents
 one observation and owns its readback directly. Observers receive only GetState
 and GetCounts; transport mutation belongs to the statistics manager. RHI-object
@@ -690,9 +692,7 @@ manager checks the family's capability snapshot and prepares both kernels
 once on success. Unsupported hardware and unavailable resources increment
 separate counters and retain direct submission. Only successful GPU
 preparation snapshots a view in RDG. The generated context borrows its view's
-telemetry through command recording. The merge records the work retained
-after capacity checks. Each view is counted once when its
-last active kernel records.
+telemetry until merge records the work retained after capacity checks.
 
 The context enables visibility observation only for requested GBuffer
 culling on generated work. Observation requests copy usage before candidate counts are known. Collecting
@@ -848,16 +848,21 @@ UE's deferred path binds shared buffers and retains the destination to fill
 byte offsets during merging. Its synchronous overload wraps draw parameters
 in an instance culling result. Durin has no caller for that separate output.
 
-Durin also appends a context when its consumer supplies draw parameters.
-The manager binds a vertex buffer and indirect arguments with RDG-owned deferred
-ranges. At resource resolution the batch waits for pending setup and computes
-exact bases in binding order. Copied parameters and readbacks reference the
-same intervals. Unlike UE, no callback needs a writable raster parameter
-pointer. An unused slice references the first element and has no draw.
+Durin binds both shared buffers when the consumer registers its graph-owned
+draw parameters. Each batch holds the context, its setup task and a reference
+to the embedded CPU result. Resource declarations stay fixed. The raster and
+readback passes consume that same result after resource resolution.
+
+During resource resolution, merge waits for setup, applies capacity limits
+and writes the instance and indirect argument byte intervals directly into
+the result. An empty interval has zero length. Merge then clears the batch
+list. Draw recording resolves native buffers once and gives parallel workers
+the published ranges. Standalone direct uploads use their entire ID buffer.
 
 Each view's slice contains the Generic output, UnCulled output and CPU
-fallback IDs, in that order. One copy pass per batch writes just the
-nonempty CPU tails before dispatch. The kernels write disjoint prefixes.
+fallback IDs, in that order. Merge transfers nonempty CPU tails and their
+destination offsets to a graph-owned list. One copy pass consumes only
+that list. The kernels write disjoint prefixes.
 Moving the next view's base past all three regions prevents a later dispatch
 from overwriting the preceding view's CPU IDs. No placeholder CPU upload is
 needed. An empty copy pass can still cause a resource transition.
@@ -868,7 +873,8 @@ covers at most the device storage range. Vertex fetch can also address CPU
 IDs beyond that range. A context that cannot fit its generated work uses
 the same stream layout with the IDs expanded on the CPU.
 
-The context keeps the initial indirect arguments and dispatch status.
+The context keeps the initial indirect arguments. Compute passes consume
+the merged buffers and group counts without writing back to contexts.
 Visibility candidate count is the Generic instance count when culling is
 enabled and zero otherwise. The GBuffer copy pass waits for draw recording
 and copies expected arguments from the context into the query.
@@ -884,7 +890,7 @@ different GPUScene are ineligible. The Generic kernel binds the family
 graph's instance SRV,
 including the current graph's pending update during buffer growth.
 
-Forward, GBuffer and ShadowDepth record dispatch statistics independently.
+Forward, GBuffer and ShadowDepth collect setup statistics independently.
 Cascade consumers declare ID streams before the shared shadow timing
 interval. The manager groups consecutive participating contexts from the same
 family and pass. Unlike UE's uniform buffer view path, Durin uses structured
@@ -966,22 +972,21 @@ batch and output buffer bytes.
 
 Statistics distinguish policy-disabled, unsupported and resources-unavailable
 views. Kernel availability is checked before scheduling. GPUCullingDirectDraws counts actual
-local direct submissions in all GBuffer views. Dispatch and indirect draw
-counters also include ID generation with visibility tests disabled. No aggregate fallback counter aliases those reasons.
+local direct submissions in all GBuffer views. Indirect draw counters also
+include ID generation with visibility tests disabled.
 
 Setup selects direct submission for unavailable resources, unrepresentable
-view parameters and groups outside encoding limits. Both GPU modes require a successful
-dispatch before drawing. Abandoned, rejected or allocation-
-failed graphs publish no GPU completion. Retry uses a fresh context/builder;
-post-recording submission failure is terminal and never redraws late.
+view parameters and groups outside encoding limits. RDG establishes
+producer dependencies for both GPU modes. A failed submission never
+retries a draw during recording.
 
 Each packed item costs eight bytes, each visible ID slot four bytes, each
 merged batch header eight bytes and each indexed argument 20 bytes.
 Only populated bins dispatch. The UnCulled shader binds
 items, batches, dispatch constants and the shared visible UAV. Each lane checks the batch
 length before reading its item. A pure UnCulled submission needs only
-placeholder storage for the unused Generic bin. A mixed view counts once in dispatch
-telemetry. Transient charges exclude scene attribute capacity. Additional
+placeholder storage for the unused Generic bin. Transient charges
+exclude scene attribute capacity. Additional
 views do not upload unchanged attributes. Instance visibility tests remain
 disabled by default. See the
 [GPUScene plan](../../../Plans/Archive/2026-12/UEAlignedGPUScene.md).
@@ -998,11 +1003,8 @@ lookup maps, geometry, pass attachments and transient ID/argument storage. They
 are capacity observations, not total GPU residency or per-view traffic. Snapshot
 differences cover submitted uploads and allow
 camera-only/additional-view zero-upload checks independently of uniform counters.
-`InstanceIdBufferCreates` counts standalone CPU ID buffers.
-`InstanceIdUploadBytes` also includes CPU tails written into shared buffers.
-Both count only uploads recorded by RDG.
-Abandoned graphs and culled uploads contribute zero. Physical allocations
-and reuse belong to RDG allocator statistics.
+RDG and RHI track transient ID storage and upload traffic independently
+of persistent GPUScene attributes.
 `CPUInstanceTransformPacks` counts explicit persistent instance packing attempts,
 including rows that become inactive. It excludes implicit and dynamic rows.
 `CPUPrimitiveUpdateVisits` counts queue entries visited, including stale entries

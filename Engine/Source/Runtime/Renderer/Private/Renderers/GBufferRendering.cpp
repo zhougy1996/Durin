@@ -163,9 +163,9 @@ namespace Durin
 		ResolvedMeshes.Observations.GBufferPass = GBufferPass;
 		if (Culling.ObservesVisibility() && DrawParams.DrawIndirectArgsBuffer.GetBuffer())
 			Inputs.Telemetry.View.GBuffer.GPUCullingVisibility = Inputs.MeshDrawCommandStats.QueueDrawRDGIndirectArgsReadback(
-				Graph, RendererPrivate::EMeshPipelinePass::GBuffer, DrawParams.DrawIndirectArgsBuffer, GBufferPass,
+				Graph, RendererPrivate::EMeshPipelinePass::GBuffer, DrawParams, GBufferPass,
 				[&Culling, &Observations = ResolvedMeshes.Observations, &Graph]() -> FGPUCullingVisibilityQuery::FInput {
-					if (!Culling.IsCullingDispatched() || !Observations.CanPublishGBufferFeedback(Graph)) return {};
+					if (!Observations.CanPublishGBufferFeedback(Graph)) return {};
 					return {Culling.GetCandidateCount(), Culling.GetIndirectArgs()};
 				});
 		return {.bHasDrawCommands = MeshPass.GetMaxNumDraws() != 0, .Textures = GBuffer, .Depth = Inputs.SceneTextures.Depth, .BasePassColor = Inputs.SceneTextures.Color};

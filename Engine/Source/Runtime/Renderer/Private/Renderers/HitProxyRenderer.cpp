@@ -124,6 +124,7 @@ namespace Durin
 				const FSceneView& View, const FInstanceCullingDrawParams& Instances)
 			{
 				const auto Draws = Pass.GetMeshDrawCommands();
+			const auto Overrides = GetMeshDrawCommandOverrideArgs(Instances);
 				FMeshDrawCommandStateCache Cache;
 				for (uint32 Index = 0; Index < Draws.size(); ++Index)
 				{
@@ -140,7 +141,7 @@ namespace Durin
 						if (!Target.Uniform) return false;
 					}
 					Commands.SetStaticUniformBuffer(ERHIUniformBufferStaticSlot::HitProxy, Target.Uniform);
-					if (!Pass.Draw(Commands, Index, 1, {.PassParameters = &Instances}, &Cache).bComplete) return false;
+					if (!Pass.Draw(Commands, Index, 1, Overrides, &Cache).bComplete) return false;
 					const auto& Mesh = *Draw.Command;
 					bFrameDependent = bFrameDependent || (View.MaterialTimeSeconds < 0 && Mesh.bUsesMaterialView)
 						|| UsesChangingTexture(Mesh.VertexBindings) || UsesChangingTexture(Mesh.FragmentBindings);

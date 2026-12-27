@@ -135,7 +135,6 @@ namespace Durin
 		size_t GPUCullingPolicyDisabledViews = 0;
 		// Compiled logical roles are distinct from the backend physical topology.
 		size_t GPUCullingRequestedViews = 0;
-		size_t GPUCullingDispatchedViews = 0;
 		size_t GPUCullingUnsupportedViews = 0;
 		size_t GPUCullingResourcesUnavailableViews = 0;
 		size_t GPUCullingCandidates = 0;

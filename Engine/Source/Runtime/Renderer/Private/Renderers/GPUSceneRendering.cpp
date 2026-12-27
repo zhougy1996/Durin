@@ -59,16 +59,6 @@ namespace Durin
 		return {.InstanceId = FirstDynamicInstance + NumDynamicInstances++, .bSceneRow = Batch.InstanceSceneDataId.IsValid()};
 	}
 
-	auto FGPUSceneDynamicContext::UploadInstanceIds(FRDGBuilder& Graph, std::span<const uint32> Ids) -> FRDGBufferRef
-	{
-		if (Ids.empty() || Ids.size() > UINT32_MAX / sizeof(uint32)) return nullptr;
-		const auto Bytes = static_cast<uint32>(Ids.size_bytes());
-		const auto Buffer = Graph.CreateBuffer({.Buffer = FRHIBufferDesc(Bytes, sizeof(uint32),
-			EBufferUsageFlags::VertexBuffer | EBufferUsageFlags::DestinationCopy)}, "GPUScene.InstanceIds");
-		TrackInstanceIdUpload(Graph.QueueBufferUpload(Buffer, 0, std::as_bytes(Ids)), Bytes, true);
-		return Buffer;
-	}
-
 	FGPUSceneDynamicContext::FGPUSceneDynamicContext(std::shared_ptr<FGPUScene> InGPUScene) : GPUScene(InGPUScene ? InGPUScene : CreateRenderResource<FGPUScene>()) {}
 	FGPUSceneDynamicContext::~FGPUSceneDynamicContext()
 	{
@@ -86,10 +76,6 @@ namespace Durin
 			bCommitted = GPUScene->CompleteUpdate(Graph, PendingUpdate);
 			PendingUpdate = {};
 		}
-		// Count recorded writes only. RDG may cull an unused direct stream.
-		for (const auto& [Pass, Bytes, CreatesBuffer] : InstanceIdUploads)
-			if (Graph.GetPassQueueInfo(Pass)) GPUScene->RecordInstanceIdUpload(Bytes, CreatesBuffer);
-		InstanceIdUploads.clear();
 		return bCommitted;
 	}
 	auto FGPUSceneDynamicContext::Upload(FRDGBuilder& Graph) -> bool

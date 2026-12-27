@@ -1923,7 +1923,6 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, HitProxyIdsRespectDepthBackgroun
 					if (LastMap && SameFrameMap)
 					{
 						const auto After = Scene.GPUScene->GetStatistics();
-						EXPECT_GT(After.InstanceIdUploadBytes, Before.InstanceIdUploadBytes);
 						EXPECT_EQ(After.UploadBytes, Before.UploadBytes);
 					}
 				}
@@ -3072,7 +3071,8 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, SceneFeatureLevelMatchesComponen
 				auto Parameters = Graph.AllocParameters<FDirectionalShadowPassResources>();
 				Parameters->View = Graph.CreateUniformBuffer(ViewParameters);
 				Parameters->InstanceCulling.Scene = Uniforms.GetBuffer(Graph);
-				Parameters->InstanceCulling.InstanceIds = SceneContext.UploadInstanceIds(Graph, DirectIds);
+				Parameters->InstanceCulling.Result.InstanceData = {0, DirectIds.size() * sizeof(uint32)};
+				Parameters->InstanceCulling.InstanceIds = FInstanceCullingContext::UploadInstanceIds(Graph, DirectIds);
 				Parameters->RenderTargets.DepthStencil = {Depth, {ERHITextureAspect::Depth, 0, 1, 0, 1}, ERHIRenderTargetLoadAction::Clear};
 				Graph.AddRasterPass(RDG_EVENT_NAME("MeshCommandSubmission"), Parameters,
 					[&](FRHICommandListImmediate& Cmd, const FDirectionalShadowPassResources& Params) {
@@ -3082,23 +3082,24 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, SceneFeatureLevelMatchesComponen
 					Cmd.SetViewport(0, 0, 0, 8, 8, 1);
 					FMeshDrawCommandStateCache SubmitCache;
 					// These isolated commands share the one direct ID range uploaded above.
+					const auto Overrides = GetMeshDrawCommandOverrideArgs(Params.InstanceCulling);
 					VisibleB.Command = &Detached;
 					VisibleB.DrawInfo.Offset = 0;
 					auto NonIndexedVisible = NonIndexedPass.GetMeshDrawCommands().front();
 					NonIndexedVisible.DrawInfo.Offset = 0;
 					auto DirectVisible = VisibleA[0];
 					DirectVisible.DrawInfo.Offset = 0;
-					EXPECT_TRUE(VisibleB.SubmitDraw(Cmd, PassB.GetPipelineStateSet(), &SubmitCache, {.PassParameters = &Params.InstanceCulling}));
-					EXPECT_TRUE(NonIndexedVisible.SubmitDraw(Cmd, NonIndexedPass.GetPipelineStateSet(), &SubmitCache, {.PassParameters = &Params.InstanceCulling}));
-					EXPECT_TRUE(DirectVisible.SubmitDraw(Cmd, PassA.GetPipelineStateSet(), &SubmitCache, {.PassParameters = &Params.InstanceCulling}));
+					EXPECT_TRUE(VisibleB.SubmitDraw(Cmd, PassB.GetPipelineStateSet(), &SubmitCache, Overrides));
+					EXPECT_TRUE(NonIndexedVisible.SubmitDraw(Cmd, NonIndexedPass.GetPipelineStateSet(), &SubmitCache, Overrides));
+					EXPECT_TRUE(DirectVisible.SubmitDraw(Cmd, PassA.GetPipelineStateSet(), &SubmitCache, Overrides));
 					// Equal slot numbers from different passes must rebind even for equivalent states.
 					auto EquivalentDraw = *DynamicA;
 					EquivalentDraw.CachedPipelineId = DynamicB->CachedPipelineId;
 					ASSERT_EQ(EquivalentDraw.CachedPipelineId, DynamicA->CachedPipelineId);
 					auto EquivalentVisible = DirectVisible;
 					EquivalentVisible.Command = &EquivalentDraw;
-					EXPECT_TRUE(EquivalentVisible.SubmitDraw(Cmd, PassB.GetPipelineStateSet(), &SubmitCache, {.PassParameters = &Params.InstanceCulling}));
-					EXPECT_TRUE(EquivalentVisible.SubmitDraw(Cmd, PassB.GetPipelineStateSet(), &SubmitCache, {.PassParameters = &Params.InstanceCulling}));
+					EXPECT_TRUE(EquivalentVisible.SubmitDraw(Cmd, PassB.GetPipelineStateSet(), &SubmitCache, Overrides));
+					EXPECT_TRUE(EquivalentVisible.SubmitDraw(Cmd, PassB.GetPipelineStateSet(), &SubmitCache, Overrides));
 					EXPECT_EQ(SubmitCache.PipelineId, DynamicB->CachedPipelineId);
 					EXPECT_EQ(SubmitCache.LocalPipelineSet, &PassB.GetPipelineStateSet());
 					EXPECT_EQ(Cmd.GetStaticUniformBuffer(ERHIUniformBufferStaticSlot::View), ViewBuffer);

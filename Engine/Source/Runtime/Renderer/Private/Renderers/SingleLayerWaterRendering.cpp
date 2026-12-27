@@ -231,7 +231,7 @@ namespace Durin
 		(void)Graph.AddRasterPass(RDG_EVENT_NAME("Water.NearestDepth"), Depth,
 			[&View, DepthDraws](FRHICommandListImmediate& Commands, const FWaterDepthParameters& P) {
 				SetWaterViewRect(Commands, View);
-				if (DepthDraws) (void)DepthDraws->Draw(Commands, {.PassParameters = &P.InstanceCulling});
+				if (DepthDraws) (void)DepthDraws->Draw(Commands, GetMeshDrawCommandOverrideArgs(P.InstanceCulling));
 			});
 
 		Shading->View = View.GetShaderParameters();
@@ -252,7 +252,7 @@ namespace Durin
 		(void)Graph.AddRasterPass(RDG_EVENT_NAME("Water.Shading"), Shading,
 			[&View, Draws](FRHICommandListImmediate& Commands, const FWaterShadingParameters& P) {
 				SetWaterViewRect(Commands, View);
-				if (Draws) (void)Draws->Draw(Commands, {.PassParameters = &P.InstanceCulling});
+				if (Draws) (void)Draws->Draw(Commands, GetMeshDrawCommandOverrideArgs(P.InstanceCulling));
 			});
 		const auto& Environment = Shared.Environment;
 		if (!Resolved.WaterReflection || !Environment.EnvironmentSampler || !Environment.EnvironmentPrefiltered

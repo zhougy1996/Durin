@@ -513,7 +513,7 @@ TEST_F(FRendererSceneContractTests, DirectionalShadowPassAcceptsSharedGPUSceneRe
 		Scene.GPUSceneInstancePayloadData = Graph.CreateSRV({Buffers[2], 0, 64});
 		Scene.GPUSceneNumAllocatedPrimitives = 10 + uint32(Index);
 		Cascade.Scene = Graph.CreateUniformBuffer(Scene);
-		Cascade.InstanceIds = {Buffers[3 + Index], 0, 64};
+		Cascade.InstanceIds = Buffers[3 + Index];
 	}
 	EXPECT_TRUE(Resources[1].InstanceCulling.Scene->GPUScenePrimitiveSceneData);
 	EXPECT_TRUE(Resources[2].InstanceCulling.InstanceIds.GetBuffer());
