@@ -8,15 +8,6 @@
 
 namespace Durin
 {
-	class FObjectKey;
-
-	namespace Private
-	{
-		COREDOBJECT_API auto ReleaseDObject(const DObject* Object) -> void;
-		COREDOBJECT_API auto CanAcquireStrongReference(const DObject* Object) -> bool;
-		COREDOBJECT_API auto GetStrongObjectReferenceCount(FObjectKey Handle) -> uint32;
-	}
-
 	// Native owners pin the allocation. Logical validity is independent of ownership.
 	template<typename T, typename ReferencerNameProvider>
 	class TStrongObjectPtr
@@ -64,14 +55,15 @@ namespace Durin
 
 		auto Reset() -> void
 		{
-			if (Object) Private::ReleaseDObject(std::exchange(Object, nullptr));
+			if (Object) DObject::ReleaseRef(std::exchange(Object, nullptr));
 		}
 
 		auto Reset(T* InObject) -> void
 		{
 			const DObject* Next = Private::ToDObject(InObject);
 			if (Object == Next) return;
-			CopyFrom(Next && Private::CanAcquireStrongReference(Next) ? Next : nullptr);
+			Reset();
+			if (Next && Next->TryAddRef()) Object = Next;
 		}
 
 		friend auto operator==(const TStrongObjectPtr&, const TStrongObjectPtr&) -> bool = default;
@@ -88,7 +80,7 @@ namespace Durin
 		{
 			if (Object == Other) return;
 			Reset();
-			if (Other) Other->AddRef();
+			if (Other) Other->CopyRef();
 			Object = Other;
 		}
 

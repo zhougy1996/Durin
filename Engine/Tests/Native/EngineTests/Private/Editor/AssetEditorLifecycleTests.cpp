@@ -8,6 +8,7 @@
 #include "Editor/EditorEngineTestSupport.h"
 #include "Editor/IMainFrameModule.h"
 #include "DObject/Class.h"
+#include "DObject/DObjectArray.h"
 #include "DObject/Package.h"
 #include "Asset/PackageSerialization.h"
 #include "NativePackageUnloadTestSupport.h"
@@ -1694,8 +1695,7 @@ namespace
 	TEST_F(FAssetEditorLifecycleTests, ForcedCloseRetiresPendingRequestAndAssetRoot)
 	{
 		auto* Object = Asset("ForcedClose");
-		const FObjectKey Key(Object);
-		const auto Roots = Private::GetStrongObjectReferenceCount(Key);
+		const auto Roots = GDObjectArray.GetStrongReferenceCount(Object);
 		auto* Editor = Open({Object});
 		ASSERT_NE(nullptr, Editor);
 		const auto Toolkit = std::dynamic_pointer_cast<FLifecycleTestToolkit>(Editor->GetToolkit());
@@ -1704,11 +1704,11 @@ namespace
 		EXPECT_FALSE(Editor->CloseWindow(EAssetEditorCloseReason::CloseAllAssetEditors));
 		const auto Prompt = Toolkit->GetPendingClosePrompt();
 		ASSERT_TRUE(Prompt);
-		EXPECT_GT(Private::GetStrongObjectReferenceCount(Key), Roots);
+		EXPECT_GT(GDObjectArray.GetStrongReferenceCount(Object), Roots);
 		FToolkitManager::Get().CloseToolkit(*Toolkit);
 		EXPECT_TRUE(Toolkit->IsClosed());
 		EXPECT_TRUE(Toolkit->GetEditingObjects().empty());
-		EXPECT_EQ(Roots, Private::GetStrongObjectReferenceCount(Key));
+		EXPECT_EQ(Roots, GDObjectArray.GetStrongReferenceCount(Object));
 		EXPECT_FALSE(AssetEditorSubsystem->GetNextCloseToolkit());
 		EXPECT_FALSE(Toolkit->ResolvePendingClose(Prompt->RequestId, EAssetEditorCloseResponse::Save));
 		EXPECT_EQ(1, Toolkit->Closes);

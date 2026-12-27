@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 
 #include "CoreDObjectAPI.h"
+#include "DObject/DObjectFwd.h"
 #include "DObject/ObjectMacros.h"
 #include "DObject/OverriddenPropertySet.h"
 #include "DObject/PropertyChange.h"
@@ -15,6 +16,7 @@
 
 namespace Durin
 {
+	namespace Private { struct FMarkCollector; }
 	class FObjectInitializer;
 	class FArchive;
 	class FReferenceCollector;
@@ -126,7 +128,7 @@ namespace Durin
 		COREDOBJECT_API auto MarkAsGarbage() -> void;
 		COREDOBJECT_API auto ClearGarbage() -> void;
 		auto IsGarbage() const -> bool { return HasAnyInternalFlags(EObjectInternalFlags::Garbage | EObjectInternalFlags::Unreachable); }
-		auto IsPendingKill() const -> bool { return HasAnyInternalFlags(EObjectInternalFlags::Garbage | EObjectInternalFlags::Unreachable | EObjectInternalFlags::BeginDestroyed); }
+		auto IsPendingKill() const -> bool { return HasAnyInternalFlags(PendingKillFlags); }
 
 		COREDOBJECT_API auto IsA(const DClass* InClass) const -> bool;
 
@@ -163,11 +165,8 @@ namespace Durin
 		// Static binding permits schema queries for classes without a CDO.
 		COREDOBJECT_API static auto AppendToClassSchema(FObjectCookContext& Context) -> void;
 
-		// Native ownership is normally managed by TStrongObjectPtr.
-		COREDOBJECT_API auto AddRef() const -> void;
 		// Publish a native reference during incremental tracing on the game thread.
 		COREDOBJECT_API auto MarkAsReachable() const -> void;
-		COREDOBJECT_API auto ReleaseRef() const -> void;
 
 		COREDOBJECT_API virtual auto AddReferencedObjects(FReferenceCollector& Collector) -> void;
 
@@ -254,6 +253,14 @@ namespace Durin
 
 		DClass* ClassPrivate = nullptr;
 
+		template<typename, typename> friend class TStrongObjectPtr;
+		COREDOBJECT_API auto TryAddRef() const -> bool;
+		COREDOBJECT_API auto CopyRef() const -> void;
+		COREDOBJECT_API static auto ReleaseRef(const DObject* Object) -> void;
+
+		static constexpr auto PendingKillFlags = EObjectInternalFlags::Garbage | EObjectInternalFlags::Unreachable
+			| EObjectInternalFlags::BeginDestroyed;
+
 		// Registry slot only. Its serial number belongs to FDObjectArray.
 		static constexpr uint32 InvalidInternalIndex = std::numeric_limits<uint32>::max();
 		uint32 InternalIndex = InvalidInternalIndex;
@@ -261,6 +268,7 @@ namespace Durin
 		// After detachment only the original allocation alignment is needed.
 		uint32 OuterIndexOrAlignment = InvalidInternalIndex;
 		friend struct FUnreachableObjectGather;
+		friend struct Private::FMarkCollector;
 
 		std::shared_ptr<const FOverriddenPropertySet> OverriddenProperties;
 		friend class FOverridableManager;
@@ -277,6 +285,7 @@ namespace Durin
 		COREDOBJECT_API auto GetCachedCookedPlatformData(const ITargetPlatform* Target) const -> std::shared_ptr<ICookedPlatformData>;
 	private:
 		std::unordered_map<const ITargetPlatform*, std::shared_ptr<ICookedPlatformData>> CookedPlatformDataCache;
+		auto GetExportPackage() const -> DPackage*;
 		auto UpdateTopLevelAssetRegistration(bool bNotifyRegistration = true) -> void;
 		friend class FSerializedObjectDataReader;
 		// The reader has resolved the historical Outer and checked for cycles before displacement.
@@ -284,8 +293,6 @@ namespace Durin
 		friend COREDOBJECT_API auto DObjectForceRegistration(DObject* Object) -> void;
 
 		friend COREDOBJECT_API auto Z_Construct_DClass_DObject_NoRegister() -> DClass*;
-		friend COREDOBJECT_API auto AddToRoot(DObject* Object) -> void;
-		friend COREDOBJECT_API auto RemoveFromRoot(DObject* Object) -> void;
 		friend COREDOBJECT_API auto MarkAsGarbage(DObject* Object) -> void;
 		friend COREDOBJECT_API auto StaticConstructObject(const FStaticConstructObjectParameters& Params) -> DObject*;
 		friend class DFunction;

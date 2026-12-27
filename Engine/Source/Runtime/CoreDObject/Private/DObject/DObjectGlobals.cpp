@@ -833,13 +833,15 @@ namespace Durin
 		if (Obj)
 		{
 			requiref(Obj->IsA(Params.Class), "Cannot replace an object of a different class at '{}'.", Obj->GetObjectPath());
-			requiref(!Obj->IsTemplateObject() && !IsGarbageCollecting() && !Obj->HasAnyInternalFlags(
+			const auto& Slot = GDObjectArray.GetSlotChecked(Obj);
+			const auto Flags = GDObjectArray.GetInternalFlags(Slot);
+			requiref(!Obj->IsTemplateObject() && !IsGarbageCollecting() && !EnumHasAnyFlags(Flags,
 				EObjectInternalFlags::BeginDestroyed | EObjectInternalFlags::FinishDestroyed), "Cannot reconstruct '{}' during destruction.", Obj->GetObjectPath());
-			requiref(GDObjectArray.GetStrongReferenceCount(Obj) == 0,
+			requiref(Slot.GetRefCount() == 0,
 				"Cannot reconstruct strongly referenced object '{}'.", Obj->GetObjectPath());
 			Overwrite.Active.push_back({Params.Outer, Params.Name, Obj});
 			Overwrite.bEntered = true;
-			PreservedFlags = Obj->GetInternalFlags() & EObjectInternalFlags::RootSet;
+			PreservedFlags = Flags & EObjectInternalFlags::RootSet;
 			OnObjectsPendingDestruction().Broadcast(std::span(&Obj, 1));
 			Private::BeginObjectDestroy(Obj);
 			while (!Private::TryFinishObjectDestroy(Obj)) std::this_thread::yield();

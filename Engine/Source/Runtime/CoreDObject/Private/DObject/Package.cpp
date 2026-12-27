@@ -320,8 +320,8 @@ namespace Durin
 	{
 		if (!bFullyLoaded || !IsIncrementalUnhashPending()) return bFullyLoaded;
 		return std::ranges::none_of(DiskExports, [](const FObjectKey& Key) {
-			const auto* Object = GDObjectArray.Resolve(Key);
-			return Object && Object->HasAnyInternalFlags(EObjectInternalFlags::Unreachable);
+			const auto* Item = GDObjectArray.FindSlot(Key);
+			return Item && EnumHasAnyFlags(GDObjectArray.GetInternalFlags(*Item), EObjectInternalFlags::Unreachable);
 		});
 	}
 
@@ -334,9 +334,7 @@ namespace Durin
 
 	auto DPackage::RegisterTopLevelAsset(DObject* InAsset, bool bNotifyRegistration) -> bool
 	{
-		if (!IsAssetPackage() || !InAsset || InAsset->GetOuter() != this
-			|| InAsset->IsTemplateObject()
-			|| EnumHasAnyFlags(InAsset->GetObjectFlags(), EObjectFlags::Transient)) return false;
+		check(InAsset && InAsset->GetExportPackage() == this);
 		if (std::ranges::contains(TopLevelAssets, InAsset)) return true;
 		if (InAsset->IsMapAsset() && ContainsMap()) return false;
 		if (InAsset->GetFName().IsNone() || !GDObjectArray.IsObjectNameAvailable(this, InAsset->GetFName(), InAsset)) return false;

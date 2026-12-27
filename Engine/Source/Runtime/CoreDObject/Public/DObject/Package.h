@@ -57,13 +57,12 @@ namespace Durin
 		// Temporary string spelling shared with compiled-in packages during migration.
 		auto GetPackagePath() const -> const std::string& { return RegisteredPath; }
 		auto GetPackagePathIdentity() const -> const FPackagePath& { return PackagePath; }
-		COREDOBJECT_API auto UnregisterTopLevelAsset(DObject* Asset) -> void;
 		COREDOBJECT_API auto GetTopLevelAssets() const -> std::span<DObject* const>;
 		COREDOBJECT_API auto FindTopLevelAsset(FName Name) const -> DObject*;
 		COREDOBJECT_API auto IsFullyLoaded() const -> bool;
 		COREDOBJECT_API auto RecordDiskExports(std::vector<FObjectKey> Exports, FXxHash128 MainDigest, EPackageFlags DiskFlags) -> void;
 		auto GetDiskImageDigest() const -> FXxHash128 { return DiskImageDigest; }
-		auto HasDiskExport(const DObject* Object) const -> bool { return std::ranges::binary_search(DiskExports, FObjectKey(Object)); }
+		auto HasDiskExport(FObjectKey Key) const -> bool { return std::ranges::binary_search(DiskExports, Key); }
 		auto MarkPartiallyLoaded() -> void { bFullyLoaded = false; }
 		auto IsDirty() const -> bool { return bDirty; }
 		auto IsCanonicalResaveRecommended() const -> bool { return bCanonicalResaveRecommended; }
@@ -156,10 +155,13 @@ namespace Durin
 		DPROPERTY(Transient)
 		bool bCanonicalResaveRecommended = false;
 
-		COREDOBJECT_API auto RegisterTopLevelAsset(DObject* Asset, bool bNotifyRegistration = true) -> bool;
+		auto UnregisterTopLevelAsset(DObject* Asset) -> void;
+		auto RegisterTopLevelAsset(DObject* Asset, bool bNotifyRegistration = true) -> bool;
 
 
 		friend class DObject;
+		friend class FDObjectArray;
+		friend COREDOBJECT_API auto StaticConstructObject(const FStaticConstructObjectParameters& Params) -> DObject*;
 		friend COREDOBJECT_API auto CreatePreparedPackage(const FPackagePath& Path) -> DPackage*;
 		friend COREDOBJECT_API auto GetTransientPackage() -> DPackage*;
 	};

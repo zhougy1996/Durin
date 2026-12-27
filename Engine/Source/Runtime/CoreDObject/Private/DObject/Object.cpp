@@ -178,19 +178,20 @@ namespace Durin
 		UpdateTopLevelAssetRegistration();
 	}
 
+	auto DObject::GetExportPackage() const -> DPackage*
+	{
+		if (IsTemplateObject() || HasAnyObjectFlags(EObjectFlags::Transient)) return nullptr;
+		auto* Package = Cast<DPackage>(GetOuter());
+		return Package && Package->IsAssetPackage() ? Package : nullptr;
+	}
+
 	auto DObject::UpdateTopLevelAssetRegistration(bool bNotifyRegistration) -> void
 	{
-		auto* Package = Cast<DPackage>(GetOuter());
-		const bool bExport = Package && Package->IsAssetPackage() && !IsTemplateObject()
-			&& !HasAnyObjectFlags(EObjectFlags::Transient);
-		if (IsGarbage())
-		{
-			// ClearGarbage restores membership at the identity reached during replay.
-			if (bExport) SetInternalFlags(EObjectInternalFlags::WasRegisteredTopLevelAsset);
-			else ClearInternalFlags(EObjectInternalFlags::WasRegisteredTopLevelAsset);
-		}
-		else if (bExport) require(Package->RegisterTopLevelAsset(this, bNotifyRegistration));
-		else if (Package && Package->IsAssetPackage()) Package->UnregisterTopLevelAsset(this);
+		// Retired objects stay hidden. Revival uses the identity reached during replay.
+		if (IsGarbage()) return;
+		if (auto* Package = GetExportPackage()) require(Package->RegisterTopLevelAsset(this, bNotifyRegistration));
+		else if (auto* Outer = Cast<DPackage>(GetOuter()); Outer && Outer->IsAssetPackage())
+			Outer->UnregisterTopLevelAsset(this);
 	}
 
 	auto DObject::Rename(FName Name, DObject* NewOuter, ERenameFlags Flags) -> bool
@@ -307,9 +308,7 @@ namespace Durin
 		if (GIsGameThreadIdInitialized) CheckGameThread();
 		GDObjectArray.Add(this, ReusedSlot);
 		if (InitialFlags != EObjectInternalFlags::None) SetInternalFlags(InitialFlags);
-		if (auto* Package = Cast<DPackage>(OuterPrivate); Package && Package->IsAssetPackage()
-			&& !IsTemplateObject()
-			&& !EnumHasAnyFlags(ObjectFlags, EObjectFlags::Transient))
+		if (auto* Package = GetExportPackage())
 		{
 			requiref(Package->RegisterTopLevelAsset(this),
 				"Top-level asset name '{}' collides in package '{}'.",

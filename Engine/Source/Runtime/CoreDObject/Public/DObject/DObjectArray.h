@@ -10,6 +10,13 @@
 
 namespace Durin
 {
+	namespace Private
+	{
+		struct FMarkCollector;
+		class FReachabilityAnalysis;
+		struct FObjectPurge;
+		auto MarkTemplateObjectHierarchyAsGarbage(DObject* RootObject) -> void;
+	}
 	class DClass;
 	class DObject;
 	struct FStaticConstructObjectParameters;
@@ -35,24 +42,7 @@ namespace Durin
 		COREDOBJECT_API auto Resolve(FObjectKey Key) const -> DObject*;
 
 		// Registered objects only. Native owners are independent of the manual root flag.
-		auto GetStrongReferenceCount(const DObject* Object) -> uint32;
-		struct FRootSnapshot
-		{
-			std::vector<DObject*> Pinned;
-			std::vector<DObject*> Ordinary;
-		};
-		struct FMarkHandle
-		{
-			uint32 Index;
-			uint32 BindingVersion;
-		};
-		auto TryMarkReachable(DObject* Object) -> std::optional<FMarkHandle>;
-		auto ResolveMark(FMarkHandle Handle) const -> DObject*
-		{
-			const auto& Slot = Slots[Handle.Index];
-			return Slot.BindingVersion == Handle.BindingVersion ? Slot.Object : nullptr;
-		}
-		auto BeginReachability(EObjectFlags KeepFlags) -> FRootSnapshot;
+		COREDOBJECT_API auto GetStrongReferenceCount(const DObject* Object) -> uint32;
 		auto BeginExitPurge() -> void;
 		COREDOBJECT_API static auto IsExitPurge() -> bool;
 		auto GetNum() const -> uint64 { return Objects.View().size(); }
@@ -96,9 +86,13 @@ namespace Durin
 		}
 		auto IsReconstructingObjects() const -> bool { return !Reconstructing.empty(); }
 
-		COREDOBJECT_API auto NotifyObjectMarkedGarbage() -> void;
-
 	private:
+		static auto MakeKey(const FDObjectItem& Item) -> FObjectKey;
+		auto MarkGarbage(FDObjectItem& Item, bool bAllowTemplate = false) -> void;
+		auto RemoveGarbage() -> void;
+		friend struct Private::FObjectPurge;
+		friend auto Private::MarkTemplateObjectHierarchyAsGarbage(DObject* RootObject) -> void;
+
 		struct FReconstruction
 		{
 			const DObject* Outer;
@@ -108,6 +102,10 @@ namespace Durin
 		std::vector<FReconstruction> Reconstructing;
 		auto FindSlot(const DObject* Object) const -> const FDObjectItem*;
 		auto FindSlot(const DObject* Object) -> FDObjectItem*;
+		auto FindSlot(FObjectKey Key) const -> const FDObjectItem*;
+		auto GetInternalFlags(const FDObjectItem& Item) const -> EObjectInternalFlags;
+		auto IsLive(const FDObjectItem& Item) const -> bool;
+		auto FindLiveSlot(const DObject* Object) -> FDObjectItem*;
 		auto GetSlotChecked(const DObject* Object) -> FDObjectItem&;
 		auto Add(DObject* Object, std::optional<uint32> ExistingSlot) -> void;
 		auto DetachFromSlot(DObject* Object) -> uint32;
@@ -127,11 +125,12 @@ namespace Durin
 		// Until gather materializes Unreachable on each slot, the closed mark defines it.
 		bool bGatheringUnreachable = false;
 		friend struct FUnreachableObjectGather;
-		static constexpr uint32 NoDirtyRoot = std::numeric_limits<uint32>::max();
-		std::atomic<uint32> DirtyRootHead{NoDirtyRoot};
-		std::unordered_set<uint32> RootIndices;
+		friend struct Private::FMarkCollector;
+		friend class Private::FReachabilityAnalysis;
+		// Game-thread candidates survive releases and slot reuse until the next mark.
+		std::vector<uint32> RootIndices;
 		std::atomic_bool AlternateReachable{false};
-		auto MarkRootAsDirty(uint32 Index) -> void;
+		auto TrackRootCandidate(uint32 Index) -> void;
 		std::vector<uint32> FreeSlots;
 		FObjectBucket Objects;
 		// This is a non-owning query index. OuterPrivate remains the hierarchy source
@@ -154,6 +153,8 @@ namespace Durin
 		auto RemoveFromOuterIndex(FIndexedObject Entry) -> void;
 
 		friend class DObject;
+		friend class FObjectKey;
+		friend COREDOBJECT_API auto IsValid(const DObject* Object) -> bool;
 		friend class DPackage;
 		friend COREDOBJECT_API auto MarkObjectHierarchyAsGarbage(DObject* RootObject) -> void;
 		friend COREDOBJECT_API auto StaticConstructObject(const FStaticConstructObjectParameters& Params) -> DObject*;

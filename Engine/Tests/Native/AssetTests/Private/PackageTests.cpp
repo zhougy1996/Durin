@@ -3050,16 +3050,16 @@ TEST_F(FAsyncAssetLoadTests, ManagerSharesOneStrongReferenceAcrossHandles)
 	const auto Path = Testing::MakePackageLeafAssetObjectPathForTests(PackagePath);
 	auto First = Manager.RequestSyncLoad(Path);
 	ASSERT_NE(First->GetLoadedAsset(), nullptr);
-	const FObjectKey Key(First->GetLoadedAsset());
-	const auto InitialCount = Private::GetStrongObjectReferenceCount(Key);
+	auto* Asset = First->GetLoadedAsset();
+	const auto InitialCount = GDObjectArray.GetStrongReferenceCount(Asset);
 	ASSERT_EQ(InitialCount, 1u);
 	auto Second = Manager.RequestSyncLoad(Path);
 	EXPECT_EQ(Second->GetLoadedAsset(), First->GetLoadedAsset());
-	EXPECT_EQ(Private::GetStrongObjectReferenceCount(Key), InitialCount);
+	EXPECT_EQ(GDObjectArray.GetStrongReferenceCount(Asset), InitialCount);
 	First->ReleaseHandle();
-	EXPECT_EQ(Private::GetStrongObjectReferenceCount(Key), InitialCount);
+	EXPECT_EQ(GDObjectArray.GetStrongReferenceCount(Asset), InitialCount);
 	Second->ReleaseHandle();
-	EXPECT_EQ(Private::GetStrongObjectReferenceCount(Key), 0u);
+	EXPECT_EQ(GDObjectArray.GetStrongReferenceCount(Asset), 0u);
 	CollectGarbage(EObjectFlags::Standalone);
 	EXPECT_EQ(FindResidentPackage(PackagePath), nullptr);
 }

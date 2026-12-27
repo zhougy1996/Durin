@@ -21,17 +21,20 @@ Durin uses a non-moving mark-sweep collector with optional incremental reachabil
 
 Each `DObject` starts with an invalid private `InternalIndex`. Registration
 binds it to a slot. Membership and key capture check the index bounds and
-verify that the slot points back to the object.
+verify that the slot points back to the object. `IsValid(Object)` checks
+registration and liveness in one lookup. Weak resolution checks the public
+serial and tests liveness on that same slot. Both paths honor the closed
+mark during incremental gather, before every unreachable flag is written.
 
 `FChunkedFixedDObjectArray` allocates 65,536 slots per chunk on demand. One
-allocation contains three contiguous arrays addressed by the same slot index.
-On 64-bit hosts the layout uses 56 bytes per slot in total.
+allocation contains two contiguous arrays and a root candidate bitmap, all
+addressed by the same slot index. On 64-bit hosts the arrays use 48 bytes
+per slot. The bitmap adds one bit per slot (8 KiB per chunk).
 
 | Record | Bytes | Contents and access |
 | --- | ---: | --- |
 | `FDObjectItem` | 24 | Object pointer, atomic flags and pin count, public serial and mark binding version. Marking, weak resolution and gather use this array. |
 | `FDObjectIndexData` | 24 | Dense, Outer and class positions, two name links and original allocation alignment. The game thread maintains these during registry mutations. |
-| `FDirtyRootLink` | 8 | Atomic queue admission and next index. The link survives detachment and slot reuse while a worker publishes a root change. |
 
 The lock-free atomic `uint64` stores internal flags in the high 32 bits and
 the native strong-reference count in the low 32 bits. A single load samples
@@ -137,8 +140,8 @@ Both the Outer and class indexes borrow membership and create no GC roots.
 replacement traversal. It includes templates and private package graphs in the
 same object array. Ordinary `LiveOnly` and `IncludeTemplates` queries exclude
 private graphs. Visibility changes never redirect an object key to another generation. The array revision changes on registration,
-removal, reparenting, and garbage marking so prepared operations can reject stale
-membership.
+removal, reparenting, garbage marking and successful revival so prepared
+operations can reject stale membership.
 
 ## Controlled Graph Replacement
 
@@ -249,9 +252,10 @@ stay invalid. This hook does not register render/physics state or begin play.
 
 The public lifecycle operations are:
 
-- `AddToRoot(DObject*)` and `RemoveFromRoot(DObject*)` idempotently set and clear
-  one UE-style manual root flag; repeated adds do not create independently owned
-  root references. Remove manual roots before marking any affected object or hierarchy. Adding a root to a retired object has no effect.
+- `AddToRoot(DObject*)` and `RemoveFromRoot(DObject*)` set and clear one
+  manual root flag on the game thread. Repeated adds require only one removal.
+  Templates and retired objects cannot acquire a manual root. Remove manual
+  roots before marking any affected object or hierarchy as garbage.
 - `TStrongObjectPtr<T>` owns one copyable, collector-visible native strong
   reference to an exact object generation.
 - `MarkAsGarbage(DObject*)` requests destruction of one object and immediately makes it logically invalid without physically removing it.
@@ -268,7 +272,23 @@ The public lifecycle operations are:
   Engine callbacks use `DEngine::ForceGarbageCollection()`.
 - `DObject::BeginDestroy()`, `IsReadyForFinishDestroy()`, and `FinishDestroy()` define the GC-controlled destruction phases.
 
-`MarkAsGarbage()` sets the garbage state, updates the garbage count, withdraws visible exports and notifies invalidation observers. It does not invoke lifecycle callbacks, unregister the object, alter the Outer index, run a destructor, or release memory. The object therefore remains discoverable through registry APIs that explicitly include garbage, and `GDObjectArray.Resolve(Key)` can inspect the allocation until slot detachment. Detachment invalidates the slot generation so an old key cannot resolve to a later object that reuses the slot.
+`MarkAsGarbage()` resolves the object slot once. The first transition sets
+`Garbage`, increments the garbage count and advances the array revision
+before withdrawing the export and notifying observers. Repeated requests
+have no effect. Generic internal flag setters cannot change `Garbage`.
+Detaching a marked slot removes it from the count even during named overwrite.
+
+`ClearGarbage()` can revive a registered object before it becomes unreachable
+or starts destruction. Replay can change its Outer, name or transient flag
+while it is hidden. The same rules used at construction determine whether
+its current identity requires a top-level export. A registration conflict
+leaves the object marked. On success, the object becomes live, the count
+decreases and the revision advances before package observers run.
+
+Marking leaves the Outer index, allocation and slot binding intact. Registry
+queries that include garbage and `GDObjectArray.Resolve(Key)` can inspect the
+allocation until detachment. Ordinary slot release advances the serial so an
+old key cannot resolve to a later occupant.
 
 There is no public immediate-destruction API. Systems that retire an independent object remove it from their own active data structures and call `MarkAsGarbage()`. Systems whose lifecycle contract owns a complete structural tree use `MarkObjectHierarchyAsGarbage()` instead of relying on sweep to infer descendants. Package failure rollback and deletion, transient World and Level retirement, PIE teardown, duplication rollback, and engine exit follow this rule. [Checked package unloading](../Assets/Packages/AssetResidency.md#checked-unloading)
 temporarily clears `Standalone` on selected objects. After reachability analysis
@@ -372,10 +392,12 @@ pointer for delayed access or an independent strong owner for retention.
 `TStrongObjectPtr<T>` stores a single `const DObject*` and pins one allocation
 until release or terminal exit. Use `TStrongObjectPtr<DObject>` for an untyped owner.
 Construct explicitly from a live pointer or call `Reset(ptr)` on the game thread.
-`DObject::AddRef` and `ReleaseRef` adjust the slot count via `InternalIndex`.
-New raw acquisitions fail for retired objects, overwrite reservations, workers,
-and collection outside active tracing. The first pin during tracing adds the
-object and its Outer chain to the current worklist. The collector visits its
+Raw acquisition uses the same live slot lookup as `IsValid(Object)` and
+increments that slot only after checking the thread, collection state and
+overwrite reservation. A failed reset to a different object releases the
+previous owner and leaves the pointer empty. Only the transition from zero
+to one pin registers a root candidate. During tracing that transition also
+adds the object and its Outer chain to the current worklist. The collector visits its
 outgoing references before closing reachability. A release after the root
 snapshot can leave the allocation alive until the next collection.
 
@@ -443,24 +465,30 @@ These rules keep structural containment separate from ownership. Systems that re
 
 ## Mark Phase
 
-`MarkRootAsDirty` queues a stable slot index for the next root snapshot.
-Bootstrap registrations, permanent objects, Standalone objects, changes to
-manual roots or residency flags, and native ownership transitions update this
-queue. Ordinary unowned allocations skip the queue after initialization. Repeated changes coalesce. The final release
-captures the index before decrementing, so the worker never follows the object
-address after its last pin goes away.
+The game thread records candidate slot indices in a dense vector. A bit in
+the owning chunk prevents duplicate entries. Bootstrap registration, permanent
+metadata, intrinsic and Standalone flags, manual rooting and the first native
+pin can admit a slot. A worker can copy an existing pin or drop the last pin.
+It only updates the packed word and never touches the object after decrementing.
 
-The game thread drains the queue before tracing. Each slot can be queued again
-before its current state is sampled. Detachment removes the index from the
-candidate set and leaves any queue link intact. If the game thread encounters
-a claimed link, it inserts the candidate directly so a worker still publishing
-an old release cannot delay a new root. Processing that index reads
-the current occupant, including after an overwrite or generation change.
-Candidates include manual roots, pinned allocations, permanent metadata,
-intrinsic objects and Standalone objects. The snapshot consults the current
-keep policy and packed ownership word. Only native pins retain garbage and
-expand through marked Outers. Ordinary roots and function parameters join
-the worklist after that expansion.
+Manual rooting, direct internal flag updates and root restoration after a
+named overwrite share the same `RootSet` transition. The atomic update reports
+which bits changed. Only a newly set root bit registers a candidate and
+runs the write barrier on the resolved slot during active or suspended
+tracing. Removing the root leaves native pins and the current mark intact.
+
+Root removal, release and detachment leave the index in the vector until
+the next collection. The mark pass samples the current occupant and its
+packed ownership word once per candidate, including after slot reuse.
+It clears stale membership bits and compacts the vector in place. A Standalone
+object remains a candidate even when the current keep policy omits that flag.
+
+The collector marks pinned slots directly and walks their Outer chains,
+including garbage. During seeding a shared ancestor already marked by a pin
+ends that walk. Ordinary roots wait at the front of the candidate vector
+until all pin chains are complete. The collector then adds function parameters
+and ordinary roots without allocating snapshot arrays. A first pin acquired
+later must walk the full chain because an ordinary mark can precede it.
 
 After the previous purge drains, the collector swaps the meaning of two mark
 bits. Newly bound slots have neither bit. Marking replaces the old bit and
@@ -470,6 +498,12 @@ clear marks while preserving post-reachability queries.
 Normal game and editor collections seed roots from the index. Other keep flags
 require a fallback scan. Gather still visits the slots to select destruction
 candidates.
+
+Root indices and newly registered objects supply their slots directly.
+A registered reference supplies its internal index. For an Outer edge the
+collector uses the child's cached Outer index and compares the occupant to
+the Outer pointer before following it. Native hosts can lack a slot.
+Only queued work carries a binding version across callbacks or slices.
 
 Draining the worklist follows live Outers and calls `AddReferencedObjects`
 to traverse class schemas and explicit native references. References
@@ -753,8 +787,10 @@ objects. Each dispatch processes up to 512 objects in a budgeted slice or
 
 Serial marking and parallel blocks share one reference collector. It follows
 live Outers, marks ordinary references and clears garbage references unless
-the caller disabled elimination. The first thread to set the current slot
-mark queues the target locally. The atomic update
+the caller disabled elimination. The slot tests garbage and reachability
+from the same atomic word. Garbage takes precedence for eliminable edges,
+even when a native pin has already marked the target. The first thread
+to set the current mark queues the target locally. The atomic update
 preserves pin counts and unrelated flags. The game thread joins all blocks
 and merges their queues before checking the time budget. A large object or
 a slow block can exceed the remaining budget. No task spans frames.
@@ -786,7 +822,7 @@ it before dispatching more parallel work.
 gather. Each scan window covers up to 8,192 slots and fits within one chunk.
 Gather resolves the chunk once and shares a read-only span of `FDObjectItem`
 records with the workers. A full window spans 192 KiB on 64-bit hosts and
-does not read the index or dirty-root arrays. With a running scheduler
+does not read the index array or root candidate bitmap. With a running scheduler
 and at least 32 words, `Tasks::ParallelFor` reads the slots and writes one
 disjoint mask and retained count per 64 slots. The game thread joins the
 window before returning to the host. Smaller windows, terminal exit and

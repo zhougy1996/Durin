@@ -3,6 +3,8 @@
 #include "CoreMinimal.h"
 #include "DObject/ObjectMacros.h"
 
+#include <bitset>
+
 namespace Durin
 {
 	class DObject;
@@ -52,29 +54,39 @@ namespace Durin
 			return static_cast<EObjectInternalFlags>((State & ~AlternateMark) >> 32);
 		}
 
-		auto SetFlags(EObjectInternalFlags Flags, bool Alternate = false) -> bool
+		auto SetFlags(EObjectInternalFlags Flags) -> EObjectInternalFlags
 		{
-			if (!EnumHasAnyFlags(Flags, EObjectInternalFlags::Reachable))
-			{
-				const uint64 Bits = FlagBits(Flags);
-				return (FlagsAndRefCount.fetch_or(Bits, std::memory_order_relaxed) & Bits) != Bits;
-			}
-			const uint64 Mark = FlagBits(EObjectInternalFlags::Reachable);
-			const uint64 Set = FlagBits(Flags & ~EObjectInternalFlags::Reachable) | (Alternate ? AlternateMark : Mark);
-			const uint64 Clear = Alternate ? Mark : AlternateMark;
-			uint64 Old = FlagsAndRefCount.load(std::memory_order_relaxed);
-			// Only the winner publishes work for a shared target. Preserve concurrent pin changes.
-			while ((Old & Set) != Set)
-				if (FlagsAndRefCount.compare_exchange_weak(Old, (Old & ~Clear) | Set, std::memory_order_relaxed))
-					return true;
-			return false;
+			check(!EnumHasAnyFlags(Flags, EObjectInternalFlags::Reachable));
+			const uint64 Bits = FlagBits(Flags);
+			const uint64 Previous = FlagsAndRefCount.fetch_or(Bits, std::memory_order_relaxed);
+			return static_cast<EObjectInternalFlags>((Bits & ~Previous) >> 32);
 		}
 
-		auto ClearFlags(EObjectInternalFlags Flags) -> uint32
+		enum class EMarkPolicy { LiveOnly, IncludeGarbage };
+		enum class EMarkResult { Garbage, Unchanged, Marked };
+
+		auto TryMarkReachable(bool Alternate, EMarkPolicy Policy) -> EMarkResult
+		{
+			const uint64 Mark = FlagBits(EObjectInternalFlags::Reachable);
+			const uint64 Set = Alternate ? AlternateMark : Mark;
+			const uint64 Clear = Alternate ? Mark : AlternateMark;
+			const uint64 Garbage = FlagBits(EObjectInternalFlags::Garbage | EObjectInternalFlags::Unreachable);
+			uint64 Old = FlagsAndRefCount.load(std::memory_order_relaxed);
+			for (;;)
+			{
+				// A pinned target can already be marked and still require edge elimination.
+				if (Policy == EMarkPolicy::LiveOnly && (Old & Garbage)) return EMarkResult::Garbage;
+				if (Old & Set) return EMarkResult::Unchanged;
+				if (FlagsAndRefCount.compare_exchange_weak(Old, (Old & ~Clear) | Set, std::memory_order_relaxed))
+					return EMarkResult::Marked;
+			}
+		}
+
+		auto ClearFlags(EObjectInternalFlags Flags) -> void
 		{
 			uint64 Clear = FlagBits(Flags);
 			if (EnumHasAnyFlags(Flags, EObjectInternalFlags::Reachable)) Clear |= AlternateMark;
-			return static_cast<uint32>(FlagsAndRefCount.fetch_and(~Clear, std::memory_order_acquire));
+			FlagsAndRefCount.fetch_and(~Clear, std::memory_order_relaxed);
 		}
 
 		auto GetRefCount() const -> uint32
@@ -89,11 +101,10 @@ namespace Durin
 			return Previous + 1;
 		}
 
-		auto ReleaseRef() -> bool
+		auto ReleaseRef() -> void
 		{
 			const uint64 Previous = FlagsAndRefCount.fetch_sub(1, std::memory_order_release);
 			require((Previous & RefCountMask) > 0);
-			return (Previous & (RefCountMask | FlagBits(EObjectInternalFlags::RootSet))) == 1;
 		}
 
 		auto ResetForDetach() -> void
@@ -116,14 +127,6 @@ namespace Durin
 		uint32 PreviousName = std::numeric_limits<uint32>::max();
 		uint32 NextName = std::numeric_limits<uint32>::max();
 		uint32 OriginalAllocationAlignment = 0;
-	};
-
-	// Root transitions can race with slot reuse. Keep this link independent of
-	// both the current binding and the game-thread indexes.
-	struct FDirtyRootLink
-	{
-		std::atomic_bool Queued{false};
-		uint32 Next = std::numeric_limits<uint32>::max();
 	};
 
 	// One writer appends. Directory entries are assigned once and never relocated.
@@ -165,9 +168,9 @@ namespace Durin
 			return ChunkFor(Index).Indexes[Index % NumElementsPerChunk];
 		}
 
-		auto DirtyRoot(uint32 Index) -> FDirtyRootLink&
+		auto RootCandidate(uint32 Index) -> std::bitset<NumElementsPerChunk>::reference
 		{
-			return ChunkFor(Index).DirtyRoots[Index % NumElementsPerChunk];
+			return ChunkFor(Index).RootCandidates[Index % NumElementsPerChunk];
 		}
 
 		// A gather window is wholly contained in one published chunk.
@@ -179,12 +182,12 @@ namespace Durin
 		}
 
 	private:
-		// One allocation and one publication point for all three arrays.
+		// One allocation and one publication point for both arrays and the root bitmap.
 		struct FChunk
 		{
 			std::array<FDObjectItem, NumElementsPerChunk> Items;
 			std::array<FDObjectIndexData, NumElementsPerChunk> Indexes;
-			std::array<FDirtyRootLink, NumElementsPerChunk> DirtyRoots;
+			std::bitset<NumElementsPerChunk> RootCandidates;
 		};
 
 		auto ChunkFor(uint32 Index) const -> FChunk&

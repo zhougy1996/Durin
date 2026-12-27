@@ -4040,8 +4040,48 @@ namespace
 		EXPECT_EQ(Asset->GetOuter(), GetTransientPackage());
 		EXPECT_EQ(Key.ResolveObjectPtr(), Asset);
 		EXPECT_EQ(Source->FindTopLevelAsset("Slot"), nullptr);
+
+		MarkAsGarbage(Asset);
+		LoadSerializedObject(*Asset, *Original);
+		EXPECT_EQ(Source->FindTopLevelAsset("Slot"), nullptr);
+		Asset->ClearGarbage();
+		EXPECT_EQ(Source->FindTopLevelAsset("Slot"), Asset);
 		EXPECT_FALSE(Source->IsDirty());
 		EXPECT_FALSE(Destination->IsDirty());
+	}
+
+	TEST(FCoreDObjectReflectionTests, PackageObserversSeeCommittedGarbageStateAndRestoredExports)
+	{
+		using namespace Durin;
+		EnsurePackageTestMount();
+		FPackagePath Path;
+		ASSERT_TRUE(FPackagePath::TryCreate("/CoreTests/Revival", Path));
+		TStrongObjectPtr<DPackage> Package(CreatePackage(Path));
+		ASSERT_TRUE(Package);
+		auto* Asset = NewObject<DObject>(Package.Get(), "Asset");
+		const FObjectKey Key(Asset);
+		const auto Before = GetGarbageObjectCount();
+		auto Revision = GDObjectArray.GetRevision();
+		bool SawRemoval = false;
+		bool SawRestore = false;
+		const auto Handle = OnAssetPackagesChanged().AddLambda([&](const FPackagePath* Changed) {
+			if (!Changed || *Changed != Path) return;
+			const bool Retired = Asset->IsGarbage();
+			EXPECT_GT(GDObjectArray.GetRevision(), Revision);
+			EXPECT_EQ(GetGarbageObjectCount(), Before + Retired);
+			EXPECT_EQ(Package->FindTopLevelAsset("Asset"), Retired ? nullptr : Asset);
+			EXPECT_EQ(Key.ResolveObjectPtr(), Retired ? nullptr : Asset);
+			if (Retired) SawRemoval = true;
+			else SawRestore = true;
+		});
+		Asset->MarkAsGarbage();
+		Revision = GDObjectArray.GetRevision();
+		Asset->ClearGarbage();
+		OnAssetPackagesChanged().Remove(Handle);
+		EXPECT_TRUE(SawRemoval);
+		EXPECT_TRUE(SawRestore);
+		Asset->ClearGarbage();
+		EXPECT_EQ(GetGarbageObjectCount(), Before);
 	}
 
 	TEST(FCoreDObjectReflectionTests, RootPackagesWithTheSameLeafHaveIndependentFullNames)
@@ -4929,24 +4969,27 @@ namespace
 		EXPECT_EQ(GDObjectArray.Resolve(Key), nullptr);
 
 		auto* Standalone = NewObject<DObject>();
-		Standalone->SetFlags(EObjectFlags::Standalone);
+		Standalone->SetFlags(EObjectFlags::Standalone | EObjectFlags::Public);
 		const FObjectKey StandaloneKey(Standalone);
+		CollectGarbage(EObjectFlags::Public);
+		ASSERT_EQ(StandaloneKey.ResolveObjectPtr(), Standalone);
+		Standalone->ClearFlags(EObjectFlags::Public);
 		CollectGarbage(EObjectFlags::Standalone);
 		ASSERT_NE(StandaloneKey.ResolveObjectPtr(), nullptr);
 		CollectGarbage(EObjectFlags::NoFlags);
 		EXPECT_EQ(GDObjectArray.Resolve(StandaloneKey), nullptr);
 	}
 
-	TEST(FCoreDObjectReflectionTests, RootSnapshotUsesCurrentOccupantAfterQueuedOverwrite)
+	TEST(FCoreDObjectReflectionTests, RootCandidatesUseCurrentOccupantAfterOverwrite)
 	{
 		using namespace Durin;
 		TStrongObjectPtr<DObject> Outer(NewObject<DObject>());
-		auto* Object = NewObject<DObject>(Outer.Get(), "DirtyRoot");
+		auto* Object = NewObject<DObject>(Outer.Get(), "ReboundRoot");
 		const FObjectKey Key(Object);
 		AddToRoot(Object);
 		CollectGarbage(EObjectFlags::Standalone);
 		RemoveFromRoot(Object);
-		auto* Replacement = NewObject<DObject>(Outer.Get(), "DirtyRoot");
+		auto* Replacement = NewObject<DObject>(Outer.Get(), "ReboundRoot");
 		ASSERT_EQ(Key.ResolveObjectPtr(), Replacement);
 		EXPECT_FALSE(Replacement->HasAnyInternalFlags(EObjectInternalFlags::RootSet | EObjectInternalFlags::Reachable));
 		CollectGarbage(EObjectFlags::Standalone);
@@ -5015,12 +5058,12 @@ namespace
 		EXPECT_EQ(GetTypeHash(Base), GetTypeHash(Child));
 		MarkAsGarbage(Child.Get());
 		Base.Reset(Child.Get());
-		EXPECT_EQ(Private::GetStrongObjectReferenceCount(Key), 2u);
+		EXPECT_EQ(GDObjectArray.GetStrongReferenceCount(Base.Get()), 2u);
 		Base.Reset();
 		Base = Child;
 		Child.Reset();
 		EXPECT_TRUE(Base);
-		EXPECT_EQ(Private::GetStrongObjectReferenceCount(Key), 1u);
+		EXPECT_EQ(GDObjectArray.GetStrongReferenceCount(Base.Get()), 1u);
 		Base.Reset();
 		CollectGarbage(EObjectFlags::Standalone);
 		EXPECT_EQ(GDObjectArray.Resolve(Key), nullptr);
@@ -5031,14 +5074,16 @@ namespace
 		using namespace Durin;
 		TStrongObjectPtr<DObject> First(NewObject<DObject>());
 		TStrongObjectPtr<DObject> Second(NewObject<DObject>());
-		const FObjectKey Key(First.Get()), Previous(Second.Get());
+		auto* Previous = Second.Get();
+		auto* Target = First.Get();
+		const FObjectKey Key(Target);
 		AddToRoot(First.Get());
-		EXPECT_EQ(Private::GetStrongObjectReferenceCount(Key), 1u);
+		EXPECT_EQ(GDObjectArray.GetStrongReferenceCount(Target), 1u);
 		RemoveFromRoot(First.Get());
 
 		Second = First;
-		EXPECT_EQ(Private::GetStrongObjectReferenceCount(Previous), 0u);
-		EXPECT_EQ(Private::GetStrongObjectReferenceCount(Key), 2u);
+		EXPECT_EQ(GDObjectArray.GetStrongReferenceCount(Previous), 0u);
+		EXPECT_EQ(GDObjectArray.GetStrongReferenceCount(Target), 2u);
 		FReferencerInformationList References;
 		const std::array<const TStrongObjectPtr<DObject>*, 2> Duplicate{&First, &First};
 		const std::array<const TStrongObjectPtr<DObject>*, 2> Both{&First, &Second};
@@ -5047,10 +5092,10 @@ namespace
 
 		First = std::move(Second);
 		Second.Reset();
-		EXPECT_EQ(Private::GetStrongObjectReferenceCount(Key), 1u);
+		EXPECT_EQ(GDObjectArray.GetStrongReferenceCount(Target), 1u);
 		First.Reset();
 		First.Reset();
-		EXPECT_EQ(Private::GetStrongObjectReferenceCount(Key), 0u);
+		EXPECT_EQ(GDObjectArray.GetStrongReferenceCount(Target), 0u);
 		CollectGarbage(EObjectFlags::Standalone);
 		EXPECT_EQ(GDObjectArray.Resolve(Key), nullptr);
 	}
@@ -5070,18 +5115,22 @@ namespace
 		EXPECT_FALSE(IsValid(Strong.Get()));
 		EXPECT_EQ(Weak.Get(), nullptr);
 		EXPECT_FALSE(TStrongObjectPtr<DObject>(Key.ResolveObjectPtr()));
-		EXPECT_FALSE(TStrongObjectPtr<DObject>(Object));
+		TStrongObjectPtr<DObject> Replacement(NewObject<DObject>());
+		const FObjectKey Previous(Replacement.Get());
+		Replacement.Reset(Object);
+		EXPECT_FALSE(Replacement);
 		TStrongObjectPtr<DObject> Copy(Strong);
-		EXPECT_EQ(Private::GetStrongObjectReferenceCount(Key), 2u);
+		EXPECT_EQ(GDObjectArray.GetStrongReferenceCount(Object), 2u);
 		Strong.Reset();
 		TStrongObjectPtr<DObject> Moved(std::move(Copy));
 		EXPECT_FALSE(Strong);
 		EXPECT_FALSE(Copy);
 		EXPECT_EQ(FObjectKey(Moved.Get()), Key);
 		CollectGarbage(EObjectFlags::Standalone);
+		EXPECT_EQ(GDObjectArray.Resolve(Previous), nullptr);
 		ASSERT_EQ(GDObjectArray.Resolve(Key), Object);
 		EXPECT_EQ(Moved.Get(), Object);
-		EXPECT_EQ(Private::GetStrongObjectReferenceCount(Key), 1u);
+		EXPECT_EQ(GDObjectArray.GetStrongReferenceCount(Object), 1u);
 		EXPECT_EQ(GetLastGarbageCollectionStats().RetainedGarbageCount, 1u);
 		EXPECT_FALSE(Object->HasAnyInternalFlags(EObjectInternalFlags::BeginDestroyed));
 		Moved.Reset();
@@ -5092,8 +5141,7 @@ namespace
 		const FObjectKey NextKey(Next.Get());
 		EXPECT_NE(Key, NextKey);
 		EXPECT_FALSE(TStrongObjectPtr<DObject>(Key.ResolveObjectPtr()));
-		EXPECT_EQ(Private::GetStrongObjectReferenceCount(Key), 0u);
-		EXPECT_EQ(Private::GetStrongObjectReferenceCount(NextKey), 1u);
+		EXPECT_EQ(GDObjectArray.GetStrongReferenceCount(Next.Get()), 1u);
 		EXPECT_EQ(GDObjectArray.Resolve(Key), nullptr);
 		EXPECT_EQ(Strong.Get(), nullptr);
 		EXPECT_EQ(Weak.Get(), nullptr);
@@ -5112,10 +5160,7 @@ namespace
 		for (uint32 Index = 0; Index < Boundary; ++Index) Slots->AddSingle();
 		auto& Last = (*Slots)[Boundary - 1];
 		auto& LastIndex = Slots->IndexData(Boundary - 1);
-		auto& LastLink = Slots->DirtyRoot(Boundary - 1);
 		LastIndex.NextName = 7;
-		LastLink.Next = 12;
-		LastLink.Queued.store(true);
 		Last.SetFlags(EObjectInternalFlags::RootSet);
 		ASSERT_EQ(Last.AddRef(), 1u);
 
@@ -5135,13 +5180,13 @@ namespace
 			const auto Published = Slots->ItemsInChunk(Boundary, 1);
 			EXPECT_EQ(Published.front().GetFlags(), EObjectInternalFlags::None);
 			EXPECT_EQ(Published.front().GetRefCount(), 0u);
-			EXPECT_FALSE(Slots->DirtyRoot(Boundary).Queued.load());
 		});
 		Started.wait(false);
 		for (int Pass = 0; Pass < 1024; ++Pass)
 		{
-			Last.SetFlags(EObjectInternalFlags::Reachable);
-			const uint32 Pins = Last.ClearFlags(EObjectInternalFlags::Reachable);
+			Last.TryMarkReachable(false, FDObjectItem::EMarkPolicy::LiveOnly);
+			Last.ClearFlags(EObjectInternalFlags::Reachable);
+			const uint32 Pins = Last.GetRefCount();
 			EXPECT_TRUE(Pins == 1 || Pins == 2);
 		}
 		EXPECT_EQ(Slots->AddSingle(), Boundary);
@@ -5149,8 +5194,6 @@ namespace
 		EXPECT_EQ(&Last, &Slots->ItemsInChunk(0, Boundary).back());
 		EXPECT_EQ(Slots->IndexData(Boundary - 1).NextName, 7u);
 		EXPECT_EQ(Slots->IndexData(Boundary).NextName, std::numeric_limits<uint32>::max());
-		EXPECT_TRUE(Slots->DirtyRoot(Boundary - 1).Queued.load());
-		EXPECT_EQ(Slots->DirtyRoot(Boundary - 1).Next, 12u);
 		EXPECT_EQ(Last.GetRefCount(), 1u);
 		Last.ReleaseRef();
 		EXPECT_EQ(Last.GetRefCount(), 0u);
@@ -5161,7 +5204,8 @@ namespace
 	{
 		using namespace Durin;
 		TStrongObjectPtr<DObject> Root(NewObject<DObject>());
-		const FObjectKey Key(Root.Get());
+		auto* Target = Root.Get();
+		const FObjectKey Key(Target);
 		std::atomic_bool Release{false};
 		std::atomic<uint32> Ready{0};
 		std::array<std::thread, 4> Workers;
@@ -5185,10 +5229,10 @@ namespace
 		Root.Reset();
 		for (int Index = 0; Index < 512; ++Index) NewObject<DObject>();
 		Private::CollectGarbageWithPostReachability(EObjectFlags::Standalone, true, [&] {
-			EXPECT_GE(Private::GetStrongObjectReferenceCount(Key), Workers.size());
+			EXPECT_GE(GDObjectArray.GetStrongReferenceCount(Target), Workers.size());
 			Release = true;
 			for (auto& Worker : Workers) Worker.join();
-			EXPECT_EQ(Private::GetStrongObjectReferenceCount(Key), 0u);
+			EXPECT_EQ(GDObjectArray.GetStrongReferenceCount(Target), 0u);
 		});
 		EXPECT_NE(GDObjectArray.Resolve(Key), nullptr);
 		CollectGarbage(EObjectFlags::Standalone);
@@ -5210,6 +5254,27 @@ namespace
 		RemoveFromRoot(Target);
 		CollectGarbage(EObjectFlags::Standalone);
 		EXPECT_EQ(GDObjectArray.Resolve(Key), nullptr);
+	}
+
+	TEST(FCoreDObjectReflectionTests, InternalRootBetweenSlicesRetainsOutgoingReferencesAfterRemoval)
+	{
+		using namespace Durin;
+		FScopedGCOptions Scope({.ReachabilityTimeLimit = 1.e-12, .bAllowParallelGC = false});
+		auto* Owner = NewObject<DLifecycleReferenceOwnerForTest>();
+		Owner->NativeReference = NewObject<DObject>();
+		const FObjectKey OwnerKey(Owner), TargetKey(Owner->NativeReference);
+		CollectGarbage(EObjectFlags::Standalone, false);
+		ASSERT_TRUE(IsIncrementalReachabilityAnalysisPending());
+
+		Owner->SetInternalFlags(EObjectInternalFlags::RootSet);
+		RemoveFromRoot(Owner);
+		FinalizeIncrementalReachabilityAnalysis();
+		ASSERT_EQ(OwnerKey.ResolveObjectPtr(), Owner);
+		EXPECT_NE(TargetKey.ResolveObjectPtr(), nullptr);
+
+		CollectGarbage(EObjectFlags::Standalone);
+		EXPECT_EQ(GDObjectArray.Resolve(OwnerKey), nullptr);
+		EXPECT_EQ(GDObjectArray.Resolve(TargetKey), nullptr);
 	}
 
 	TEST(FCoreDObjectReflectionTests, FirstStrongReferenceDuringMarkTracesNewRootAndMarkedOuter)
@@ -5257,7 +5322,7 @@ namespace
 		MarkObjectHierarchyAsGarbage(Root);
 		Child.Reset(Child.Get());
 		ASSERT_EQ(FObjectKey(Child.Get()), ChildKey);
-		EXPECT_EQ(Private::GetStrongObjectReferenceCount(ChildKey), 1u);
+		EXPECT_EQ(GDObjectArray.GetStrongReferenceCount(Child.Get()), 1u);
 		CollectGarbage(EObjectFlags::Standalone);
 		ASSERT_EQ(GDObjectArray.Resolve(RootKey), Root);
 		ASSERT_EQ(GDObjectArray.Resolve(ParentKey), Parent);
@@ -5359,6 +5424,9 @@ namespace
 				Value.StaticReferences[0] = Live;
 				Value.StaticReferences[1] = Garbage;
 			}
+			// Native retention must not suppress elimination of ordinary edges.
+			TStrongObjectPtr<DObject> Pin(Garbage);
+			const FObjectKey GarbageKey(Garbage);
 			MarkAsGarbage(Garbage);
 			std::unordered_set<DObject*> Changed;
 			const auto Handle = OnObjectReferencesEliminated().AddLambda([&](std::span<DObject* const> Batch) {
@@ -5374,6 +5442,7 @@ namespace
 			}
 			FinalizeIncrementalReachabilityAnalysis();
 			OnObjectReferencesEliminated().Remove(Handle);
+			ASSERT_EQ(GDObjectArray.Resolve(GarbageKey), Garbage);
 			ASSERT_EQ(LiveKey.ResolveObjectPtr(), Live);
 			ASSERT_EQ(LateKey.ResolveObjectPtr(), Late);
 			for (const auto& Owner : Owners)
