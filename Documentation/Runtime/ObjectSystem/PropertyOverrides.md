@@ -82,7 +82,12 @@ Spans obtained from a view have the same borrowed lifetime. Reflected and native
 field segments store the declaring type and field name. They hold no type
 tree or reflection pointer. Metadata replacement cannot leave a dangling
 property pointer in the path. `ToDurablePath` explicitly copies canonical tokens. Map keys themselves
-cannot represent replacement routes; Map values require a notified canonical key.
+cannot represent replacement routes. Map values require a notified canonical key.
+A saving visitor stores the notification in the next depth slot. The matching
+key and value reuse that slot, so a nested Map cannot overwrite its enclosing
+value's token. Loading attaches a token inside the active value scope.
+Reflected package capture resolves overrides at the container field and skips
+these notifications for individual entries.
 Container positions are transient and do not establish persistent element identity.
 
 ## Restricted load restoration

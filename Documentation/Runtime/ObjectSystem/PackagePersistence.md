@@ -138,6 +138,13 @@ copies the bytes and both passes advance the same logical scope positions.
 Other archives retain element traversal, as do fixed arrays with per-index
 save decisions, enums, custom accessors and non-contiguous containers.
 
+Delta compares equal-length contiguous numeric arrays directly in native
+memory when the element type uses bitwise identity. Signed zero and NaN
+payload differences therefore retain the same meaning as for single
+properties. The comparison borrows both spans without allocating a copy.
+Ordinary property diagnostics still traverse elements to report the first
+differing index.
+
 Count and stride determine the storage extent. The writer validates shape
 before traversal and the reader decodes into the same layout. The load
 archive reuses one scalar scratch value because a scalar has no nested

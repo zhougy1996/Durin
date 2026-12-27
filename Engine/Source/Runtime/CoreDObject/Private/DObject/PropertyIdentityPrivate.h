@@ -9,26 +9,35 @@ namespace Durin
 
 namespace Durin::Private
 {
-	// Borrow entries for one traversal. Offsets survive growth of the shared token buffer.
-	struct FCanonicalMapEntries
+	// Indices refer to visitation order. Only this pointer-free part survives harvest.
+	struct FCanonicalMapKeys
 	{
-		struct FEntry
+		struct FKey
 		{
-			const void* Key;
-			const void* Value;
 			size_t Offset;
 			size_t Size;
+			size_t Index;
 		};
-
-		std::vector<FEntry> Entries;
+		std::vector<FKey> Order;
 		FByteBuffer Tokens;
+
+		auto Token(const FKey& Key) const -> FByteView
+		{
+			return FByteView(Tokens).subspan(Key.Offset, Key.Size);
+		}
+	};
+
+	struct FCanonicalMapEntries
+	{
+		struct FEntry { const void* Key; const void* Value; };
+		std::vector<FEntry> Entries;
+		const FProperty* KeyProperty = nullptr;
+		FCanonicalMapKeys Keys;
 		std::optional<FReflectedMapKeyError> Error;
 
 		auto Collect(const FMapProperty& Map, const void* Container, uint32 ArrayIndex, uint64 Count) -> bool;
-		auto Token(const FEntry& Entry) const -> FByteView
-		{
-			return FByteView(Tokens).subspan(Entry.Offset, Entry.Size);
-		}
+		auto BuildKeys() -> const FCanonicalMapKeys*;
+		auto MatchKeys(const FCanonicalMapKeys& Expected) -> const FCanonicalMapKeys*;
 	};
 
 	auto ComparePersistentProperty(const FProperty& Property, const void* Live, const void* Defaults,

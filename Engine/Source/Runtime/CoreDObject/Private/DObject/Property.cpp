@@ -2,6 +2,7 @@
 
 #include "DObject/Class.h"
 #include "PropertyIdentityPrivate.h"
+#include "NumericArray.h"
 #include "DObject/CanonicalMapKey.h"
 #include "DObject/DefaultObjectGraph.h"
 #include "DObject/Object.h"
@@ -455,6 +456,18 @@ namespace Durin
 						return SetIdentityDiagnostic(Context, Path, Kind, ContainerOperationFailed, Unsupported);
 					if (LeftNum != RightNum)
 						return SetIdentityDiagnostic(Context, Path, Kind, ContainerLengthMismatch, Different);
+					// Persistent differences are reported at the property path. Other callers
+					// need the first differing index, and depth failures still belong to the child.
+					if (Context.bPersistent && LeftNum && Depth < PropertyIdentityMaxDepth
+						&& Private::HasContiguousNumericLayout(*ArrayProperty) && DurinCodeGen::IsBitwiseIdentityKind(Inner->GetKind()))
+					{
+						const auto Left = Private::GetNumericArrayBytes(*ArrayProperty, LeftContainer, LeftArrayIndex, LeftNum);
+						const auto Right = Private::GetNumericArrayBytes(*ArrayProperty, RightContainer, RightArrayIndex, RightNum);
+						if (Left.empty() || Right.empty())
+							return SetIdentityDiagnostic(Context, Path, Kind, ContainerOperationFailed, Unsupported);
+						return std::memcmp(Left.data(), Right.data(), Left.size()) == 0 ? Identical
+							: SetIdentityDiagnostic(Context, Path, Inner->GetKind(), ValueMismatch, Different);
+					}
 					for (uint64 Index = 0; Index < LeftNum; ++Index)
 					{
 						const void* LeftElement = nullptr;
@@ -490,8 +503,38 @@ namespace Durin
 					if (LeftNum != RightNum)
 						return SetIdentityDiagnostic(Context, Path, Kind, ContainerLengthMismatch, Different);
 
+					// With exact native key equality, the count and one lookup per live
+					// key establish membership. Persistent diagnostics need no key path.
+					if (Context.bPersistent && MapProperty->HasCapability(EMapOpsFlags::CanonicalLookup | EMapOpsFlags::Lookup)
+						&& !KeyProperty->HasValueAccessors() && !KeyProperty->GetOffset()
+						&& (DurinCodeGen::IsIntegralKind(KeyProperty->GetKind())
+							|| KeyProperty->GetKind() == DurinCodeGen::EPropertyGenFlags::String))
+					{
+						auto Result = Identical;
+						uint64 Visited = 0;
+						auto Compare = [&](const void* Key, const void* Value) {
+							++Visited;
+							const void* Default = nullptr;
+							const auto Found = MapProperty->FindValue(RightContainer, Key, &Default, RightArrayIndex);
+							if (Found == EContainerOpResult::NotFound)
+								Result = SetIdentityDiagnostic(Context, Path, Kind, MapKeyMissing, Different);
+							else if (Found != EContainerOpResult::Success)
+								Result = SetIdentityDiagnostic(Context, Path, Kind, ContainerOperationFailed, Unsupported);
+							else
+								Result = ComparePropertyValuesImpl(ValueProperty, Value, 0, Default, 0, Depth + 1, Path, Context);
+							return Result == Identical;
+						};
+						auto Visit = [](void* Raw, const void* Key, const void* Value) {
+							return (*static_cast<decltype(Compare)*>(Raw))(Key, Value);
+						};
+						if (MapProperty->VisitEntries(LeftContainer, Visit, &Compare, LeftArrayIndex) != EContainerOpResult::Success
+							|| (Result == Identical && Visited != LeftNum))
+							return SetIdentityDiagnostic(Context, Path, Kind, ContainerOperationFailed, Unsupported);
+						return Result;
+					}
+
 					Private::FCanonicalMapEntries Live;
-					if (!Live.Collect(*MapProperty, LeftContainer, LeftArrayIndex, LeftNum))
+					if (!Live.Collect(*MapProperty, LeftContainer, LeftArrayIndex, LeftNum) || !Live.BuildKeys())
 						return SetIdentityDiagnostic(Context, Path, Kind, MissingMapOperations, Unsupported);
 					if (Context.bPersistent)
 					{
@@ -499,21 +542,25 @@ namespace Durin
 						Private::FCanonicalMapEntries Defaults;
 						if (!Defaults.Collect(*MapProperty, RightContainer, RightArrayIndex, RightNum))
 							return SetIdentityDiagnostic(Context, Path, Kind, MissingMapOperations, Unsupported);
-						for (size_t Index = 0; Index < Live.Entries.size(); ++Index)
+						const auto* Matched = Defaults.MatchKeys(Live.Keys);
+						if (!Matched)
 						{
-							const auto& Left = Live.Entries[Index];
-							const auto& Right = Defaults.Entries[Index];
-							if (!std::ranges::equal(Live.Token(Left), Defaults.Token(Right)))
-								return SetIdentityDiagnostic(Context, Path, Kind, MapKeyMissing, Different);
-							const auto Result = ComparePropertyValuesImpl(ValueProperty, Left.Value, 0,
-								Right.Value, 0, Depth + 1, Path, Context);
+							if (Defaults.Error) return SetIdentityDiagnostic(Context, Path, Kind, MissingMapOperations, Unsupported);
+							return SetIdentityDiagnostic(Context, Path, Kind, MapKeyMissing, Different);
+						}
+						for (size_t Index = 0; Index < LeftNum; ++Index)
+						{
+							const void* Left = Live.Entries[Live.Keys.Order[Index].Index].Value;
+							const void* Right = Defaults.Entries[Matched->Order[Index].Index].Value;
+							const auto Result = ComparePropertyValuesImpl(ValueProperty, Left, 0, Right, 0, Depth + 1, Path, Context);
 							if (Result != Identical) return Result;
 						}
 						return Identical;
 					}
-					for (const auto& Entry : Live.Entries)
+					for (const auto& Key : Live.Keys.Order)
 					{
-						const std::string Segment = HexToken(Live.Token(Entry));
+						const auto& Entry = Live.Entries[Key.Index];
+						const std::string Segment = HexToken(Live.Keys.Token(Key));
 						std::string ChildPath;
 						if (!AppendIdentityPath(Context, Path, Segment, ValueProperty->GetKind(), ChildPath)) return Unsupported;
 						const void* RightValue = nullptr;
@@ -1978,32 +2025,62 @@ namespace Durin
 	auto Private::FCanonicalMapEntries::Collect(const FMapProperty& Map, const void* Container,
 		uint32 ArrayIndex, uint64 Count) -> bool
 	{
-		struct FVisit
-		{
-			FCanonicalMapEntries& Out;
-			const FProperty* KeyProperty;
-			ObjectPackage::FCanonicalMapKeyWriter Writer;
-		} Visit{*this, Map.GetKeyProp()};
+		KeyProperty = Map.GetKeyProp();
 		Entries.reserve(Count);
 		auto Append = [](void* Context, const void* Key, const void* Value) {
-			auto& State = *static_cast<FVisit*>(Context);
-			const size_t Offset = State.Writer.GetBytes().size();
-			if (auto Result = AppendCanonicalProperty(State.KeyProperty, Key, 0, State.Writer); !Result)
-			{
-				State.Out.Error = std::move(Result.error());
-				return false;
-			}
-			State.Out.Entries.push_back({Key, Value, Offset, State.Writer.GetBytes().size() - Offset});
+			static_cast<FCanonicalMapEntries*>(Context)->Entries.push_back({Key, Value});
 			return true;
 		};
-		if (Map.VisitEntries(Container, Append, &Visit, ArrayIndex) != EContainerOpResult::Success
-			|| Error || Entries.size() != Count) return false;
-		Tokens = Visit.Writer.TakeBytes();
-		std::ranges::sort(Entries, [&](const FEntry& A, const FEntry& B) {
-			const int Prefix = std::memcmp(Tokens.data() + A.Offset, Tokens.data() + B.Offset, std::min(A.Size, B.Size));
+		return Map.VisitEntries(Container, Append, this, ArrayIndex) == EContainerOpResult::Success && Entries.size() == Count;
+	}
+
+	auto Private::FCanonicalMapEntries::BuildKeys() -> const FCanonicalMapKeys*
+	{
+		ObjectPackage::FCanonicalMapKeyWriter Writer;
+		Keys.Order.reserve(Entries.size());
+		for (const auto& Entry : Entries)
+		{
+			const size_t Offset = Writer.GetBytes().size();
+			if (auto Result = AppendCanonicalProperty(KeyProperty, Entry.Key, 0, Writer); !Result)
+			{
+				Error = std::move(Result.error());
+				return nullptr;
+			}
+			Keys.Order.push_back({Offset, Writer.GetBytes().size() - Offset, Keys.Order.size()});
+		}
+		Keys.Tokens = Writer.TakeBytes();
+		const auto* Data = Keys.Tokens.data();
+		std::ranges::sort(Keys.Order, [Data](const auto& A, const auto& B) {
+			const int Prefix = std::memcmp(Data + A.Offset, Data + B.Offset, std::min(A.Size, B.Size));
 			return Prefix ? Prefix < 0 : A.Size < B.Size;
 		});
-		return true;
+		return &Keys;
+	}
+
+	auto Private::FCanonicalMapEntries::MatchKeys(const FCanonicalMapKeys& Expected) -> const FCanonicalMapKeys*
+	{
+		if (Entries.size() != Expected.Order.size()) return nullptr;
+		// Rebind by ordinal and check the actual key bytes, never a pointer or hash.
+		ObjectPackage::FCanonicalMapKeyWriter Scratch;
+		for (const auto& Key : Expected.Order)
+		{
+			Scratch.Reset();
+			if (auto Result = AppendCanonicalProperty(KeyProperty, Entries[Key.Index].Key, 0, Scratch); !Result)
+			{
+				Error = std::move(Result.error());
+				return nullptr;
+			}
+			if (std::ranges::equal(Scratch.GetBytes(), Expected.Token(Key))) continue;
+
+			// A rehash changes ordinals without changing membership. Only this
+			// uncommon path needs a second sorted set.
+			if (!BuildKeys()) return nullptr;
+			for (size_t Index = 0; Index < Entries.size(); ++Index)
+				if (!std::ranges::equal(Keys.Token(Keys.Order[Index]), Expected.Token(Expected.Order[Index])))
+					return nullptr;
+			return &Keys;
+		}
+		return &Expected;
 	}
 
 	auto BuildCanonicalMapKeyToken(
