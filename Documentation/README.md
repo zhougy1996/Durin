@@ -65,6 +65,7 @@ requires; do not read unrelated topics or scan an entire directory.
 | Engine release, Archive/custom versions, or package compatibility policy | [Versioning](Runtime/ObjectSystem/Versioning.md) |
 | Async asset compilation domains, aggregate progress, selected finish/cancel, or provider registration | [Asset compilation](Runtime/Assets/Build/AssetCompilation.md) |
 | Sky Light sources, procedural capture, Studio migration, or GPU environment filtering | [Sky lighting](Runtime/Rendering/Features/SkyLighting.md) |
+| Reflection Environment, local Reflection Captures, SSR, or glass transmission sequencing | [Reflection Environment roadmap](Roadmaps/ReflectionEnvironment.md) |
 | Volume texture source, build, payload, cook, or GPU resource contract | [Volume textures](Runtime/Assets/Families/VolumeTextures.md) |
 | Runtime startup, shutdown, or frame lifecycle | [Runtime lifecycle](Runtime/Application/RuntimeLifecycle.md) |
 | Source Game launch, Runtime.json deployment paths, or native export preview/stage | [Game deployment](Runtime/Application/GameDeployment.md) |
