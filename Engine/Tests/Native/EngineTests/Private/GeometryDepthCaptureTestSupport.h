@@ -42,11 +42,13 @@ float FragmentMain(float4 p : SV_Position) : SV_Target0 {
 }
 )SLANG";
 	inline FShaderMapBase GeometryDepthCaptureMap;
+#if DURIN_WITH_EDITOR
 	inline auto PrepareGeometryDepthCaptureShadersSync() -> FShaderCompletion
 	{
 		const std::array<const FShaderType*, 2> Types{&FDepthCaptureVertexShader::StaticType(), &FDepthCaptureFragmentShader::StaticType()};
 		return InitializeShaderMapFromTypesSync(GeometryDepthCaptureMap, Types, FShaderCompileOptions(VulkanShaderTarget));
 	}
+#endif
 	inline auto DrawGeometryDepth(FRHICommandListImmediate& CommandList, FRHITexture* Source) -> FTextureRHIRef
 	{
 		check(Source->GetDimension() == ETextureDimension::Texture2D);

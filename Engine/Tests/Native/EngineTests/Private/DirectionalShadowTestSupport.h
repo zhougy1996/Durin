@@ -232,20 +232,20 @@ namespace
 		if (BlendMode == Durin::EMaterialBlendMode::Masked)
 			EXPECT_TRUE(Material->SetScalarParameterValue(
 				Durin::AssetForge::Builtins::MaterialParameters::OpacityMaskName(), 1.0f));
-		if (Material->GetMaterialCompileStatus().State == Durin::EMaterialCompileState::NeverRequested)
+		if (Material->GetMaterialResourceStatus().State == Durin::EMaterialResourceState::Unrequested)
 			EXPECT_TRUE(Durin::RequestMaterialRecompile(*Material));
 		Durin::DObject* Object = Material;
 		Durin::FAssetCompilingManager::Get().FinishCompilationForObjects(
 			std::span<Durin::DObject* const>(&Object, 1));
-		if (!Material->GetMaterialCompileStatus().IsCurrent()
+		if (!Material->GetMaterialResourceStatus().IsReady()
 			|| !Material->GetGameThreadShaderMap())
 		{
 			std::string Errors;
-			for (const auto& Diagnostic : Material->GetMaterialCompileDiagnostics())
+			for (const auto& Diagnostic : Material->GetMaterialResourceDiagnostics())
 				Errors += Diagnostic.Message + "\n";
 			ADD_FAILURE() << "Directional-shadow test material " << MaterialIndex
 				<< " failed (blend=" << static_cast<int>(BlendMode)
-				<< ", state=" << static_cast<int>(Material->GetMaterialCompileStatus().State) << "). " << Errors;
+				<< ", state=" << static_cast<int>(Material->GetMaterialResourceStatus().State) << "). " << Errors;
 			return {};
 		}
 		return Material;

@@ -29,7 +29,9 @@ namespace Durin
 		DPROPERTY(Edit)
 		float Value = 0.0f;
 
+#if DURIN_WITH_EDITOR
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
+#endif
 
 	};
 
@@ -55,7 +57,9 @@ namespace Durin
 		DPROPERTY(Edit)
 		FVector2 Value{0.0};
 
+#if DURIN_WITH_EDITOR
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
+#endif
 
 	};
 
@@ -85,7 +89,9 @@ namespace Durin
 		DPROPERTY()
 		bool bTangentSpaceNormal = false;
 
+#if DURIN_WITH_EDITOR
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
+#endif
 
 	};
 
@@ -111,7 +117,9 @@ namespace Durin
 		DPROPERTY(Edit)
 		FVector4 Value{0.0};
 
+#if DURIN_WITH_EDITOR
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
+#endif
 
 	};
 }

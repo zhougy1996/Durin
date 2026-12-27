@@ -1,10 +1,10 @@
+#if DURIN_WITH_EDITOR
 #include "Materials/MaterialBindingSchema.h"
 #include "MaterialIRBuilder.h"
 #include "Shader/MaterialShader.h"
 #include "ShaderCore.h"
 #include "MaterialTranslatedProgram.h"
 #include "Materials/MaterialShaderMap.h"
-#include "Shader/ShaderCompilingManager.h"
 #include "Materials/MaterialProgramCompiler.h"
 #include "Materials/MaterialAttributeDefinitionMap.h"
 
@@ -737,3 +737,4 @@ float3x3 MaterialTangentToWorld(VSOutput input)
 		return Jobs;
 	}
 }
+#endif

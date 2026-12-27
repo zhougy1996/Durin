@@ -684,6 +684,7 @@ namespace Durin
 	// Additionally validates workspace ownership and the committed layout.
 	ENGINE_API auto ValidateCookOutputRoot(const std::filesystem::path& OutputRoot) -> FCookOutputRootResult;
 
+#if DURIN_WITH_EDITOR
 	// Internal owner-thread orchestration. Production callers launch DurinAssetTool cook
 	// once against stable saved inputs; live-editor use is unsupported.
 	class FCookCoordinator
@@ -691,4 +692,5 @@ namespace Durin
 	public:
 		ENGINE_API auto Run(const FCookRequest& Request, FCookRunResult& OutResult, ICookOutputStore* OutputStore = nullptr) -> bool;
 	};
+#endif
 } // namespace Durin

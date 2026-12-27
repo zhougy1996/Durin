@@ -99,6 +99,14 @@ and compiler diagnostic.
 
 ## Lifecycle
 
+The Editor target supplies ShaderBuild. Launch loads it for authored work.
+Editor Engine reaches it through RenderCore's module interface and registers
+the shader compiler with the asset compiling manager. Job submission,
+prepared source maps and source reload exist only in Editor. Game resolves
+registered sets through the cooked library and publishes them through the
+same render-thread map. An Editor process can also select cooked data when
+ShaderBuild is unloaded.
+
 `FShaderCompilingManager::PrepareJobs` creates an existing job-group control without
 starting compilation or invoking its completion. `SubmitJobs` returns `void` and
 is the sole entry that starts the prepared group. ShaderBuild starts its existing

@@ -43,7 +43,7 @@ namespace Durin::Testing
 		-> FMaterialShaderMapLayoutPtr
 	{
 		if (!Environment.BaseMaterialId.IsValid()) Environment.BaseMaterialId = FGuid::NewGuid();
-		auto Selection = AcquireMaterialShaderMapLayout(Graph.StaticProperties, Environment, Graph.IR.GetDomain());
+		auto Selection = AcquireMaterialShaderMapLayout(Graph.StaticProperties, Environment.GetShaderSelection(), Graph.IR.GetDomain());
 		Selection->SelectDependencies(Environment);
 		return Selection;
 	}
@@ -101,7 +101,7 @@ namespace Durin::Testing
 		Resource->FinishCompilation();
 		if (Diagnostics)
 		{
-			const auto Errors = Resource->GetCompileDiagnostics();
+			const auto Errors = Resource->GetResourceDiagnostics();
 			Diagnostics->assign(Errors.begin(), Errors.end());
 		}
 		return Resource->GetGameThreadShaderMap();

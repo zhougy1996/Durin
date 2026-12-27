@@ -1,3 +1,4 @@
+#if DURIN_WITH_EDITOR
 #include "Materials/MaterialFunctionTypes.h"
 #include "Materials/MaterialAttributeDefinitionMap.h"
 
@@ -112,3 +113,4 @@ namespace Durin
 	}
 
 }
+#endif

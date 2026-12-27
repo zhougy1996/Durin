@@ -834,7 +834,12 @@ TEST(FMaterialInstanceTests, DynamicNamedOverridesFollowInfoAcrossRecompilationA
 	ASSERT_TRUE(FinishMaterialCompileForTest(*Parent));
 	EXPECT_FALSE(Dynamic->HasLocalParameterValueByInfo(Renamed));
 	EXPECT_TRUE(Dynamic->HasLocalParameterValueByInfo(Info));
+	EXPECT_TRUE(Dynamic->IsParameterValueOrphanByInfo(Info));
+	EXPECT_FALSE(Dynamic->SetParameterValueByInfo(Info, FMaterialParameterValue::MakeScalar(.9f)));
+	ASSERT_TRUE(Dynamic->GetLocalParameterValueByInfo(Info, Actual));
+	EXPECT_EQ(Actual, Value);
 	ASSERT_TRUE(Dynamic->SetParameterValueByInfo(Renamed, Value));
+	EXPECT_FALSE(Dynamic->IsParameterValueOrphanByInfo(Renamed));
 	ASSERT_TRUE(Dynamic->ClearParameterValueByInfo(Info));
 	EXPECT_TRUE(Dynamic->HasLocalParameterValueByInfo(Renamed));
 	ASSERT_TRUE(Dynamic->ClearParameterValueByInfo(Renamed));

@@ -1,5 +1,7 @@
+#if DURIN_WITH_EDITOR
 #include "DObject/Class.h"
 #include "Materials/MaterialExpression.h"
+#include "Materials/MaterialFunction.h"
 #include "Materials/MaterialExpressionIO.h"
 #include "MaterialExpressionGraphBuilder.h"
 
@@ -21,7 +23,7 @@ namespace Durin::MIR
 			auto& Diagnostic = Result.Diagnostics.emplace_back();
 			Diagnostic.Message = std::move(Message);
 			if (Context->Current) Diagnostic.NodeId = Context->Current->first->Id;
-			if (Context->Function) Diagnostic.FunctionAssetPath = Functions.at(Context->Function).AssetPath;
+			if (Context->Function) Diagnostic.FunctionAssetPath = Context->Function->GetObjectPath();
 		}
 		return {};
 	}
@@ -101,3 +103,4 @@ namespace Durin::MIR
 		return FGraphBuilderImpl(std::move(Environment)).Finish(Roots);
 	}
 }
+#endif

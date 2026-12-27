@@ -19,14 +19,16 @@ namespace Durin
 	// Immutable process-wide selection of the only legal Shader data path.
 	struct FShaderDataConfiguration
 	{
-		EShaderDataDomain Domain = EShaderDataDomain::Authored;
+		EShaderDataDomain Domain = EShaderDataDomain::Cooked;
 		EShaderTargetPlatform TargetPlatform = EShaderTargetPlatform::Win64;
-		EShaderTargetProfile TargetProfile = EShaderTargetProfile::EditorValidation;
+		EShaderTargetProfile TargetProfile = EShaderTargetProfile::Game;
 		std::filesystem::path CookRoot;
 
+#if DURIN_WITH_EDITOR
 		RENDERCORE_API static auto Authored(
 			EShaderTargetPlatform InTargetPlatform = EShaderTargetPlatform::Win64)
 			-> FShaderDataConfiguration;
+#endif
 		RENDERCORE_API static auto Cooked(
 			std::filesystem::path InCookRoot,
 			EShaderTargetPlatform InTargetPlatform = EShaderTargetPlatform::Win64,

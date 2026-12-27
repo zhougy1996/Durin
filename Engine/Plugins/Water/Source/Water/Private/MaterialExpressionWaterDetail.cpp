@@ -1,11 +1,42 @@
 #include "MaterialExpressionWaterDetail.h"
+#if DURIN_WITH_EDITOR
 #include "Materials/MaterialExpressionBuild.h"
 #include "WaterMaterialInputs.h"
+#endif
 
 namespace Durin
 {
-	using Op = MIR::EOperator;
 	using Type = EMaterialProgramValueType;
+
+	auto DMaterialExpressionWaterFourWay::GetInputInfo(int32 Index) const -> FMaterialExpressionInputInfo
+	{
+		static const FMaterialExpressionInputInfo Pins[]{
+			{"Normal Texture", Type::Texture2D}, {"Repeat (m)", Type::Float},
+			{"Speed (tiles/s)", Type::Float}, {"Strength", Type::Float}};
+		return Index >= 0 && size_t(Index) < std::size(Pins) ? Pins[Index] : FMaterialExpressionInputInfo{};
+	}
+
+	auto DMaterialExpressionWaterRiverFlow::GetInputInfo(int32 Index) const -> FMaterialExpressionInputInfo
+	{
+		static const FMaterialExpressionInputInfo Pins[]{
+			{"Normal Texture", Type::Texture2D}, {"Repeat (m)", Type::Float},
+			{"Cycle (s)", Type::Float}, {"Strength", Type::Float},
+			{"Speed Multiplier", Type::Float}, {"Full Strength Speed (m/s)", Type::Float},
+			{"Noise Scale (m)", Type::Float}, {"Noise Amount", Type::Float}};
+		return Index >= 0 && size_t(Index) < std::size(Pins) ? Pins[Index] : FMaterialExpressionInputInfo{};
+	}
+
+	auto DMaterialExpressionWaterDetailBlend::GetInputInfo(int32 Index) const -> FMaterialExpressionInputInfo
+	{
+		static const FMaterialExpressionInputInfo Pins[]{
+			{"Near Slope", Type::Float3}, {"Far Slope", Type::Float3},
+			{"Start (m)", Type::Float}, {"Length (m)", Type::Float},
+			{"Fresnel Power", Type::Float}, {"Grazing Strength", Type::Float}};
+		return Index >= 0 && size_t(Index) < std::size(Pins) ? Pins[Index] : FMaterialExpressionInputInfo{};
+	}
+
+#if DURIN_WITH_EDITOR
+	using Op = MIR::EOperator;
 
 	namespace
 	{
@@ -57,14 +88,6 @@ namespace Durin
 		}
 	}
 
-	auto DMaterialExpressionWaterFourWay::GetInputInfo(int32 Index) const -> FMaterialExpressionInputInfo
-	{
-		static const FMaterialExpressionInputInfo Pins[]{
-			{"Normal Texture", Type::Texture2D}, {"Repeat (m)", Type::Float},
-			{"Speed (tiles/s)", Type::Float}, {"Strength", Type::Float}};
-		return Index >= 0 && size_t(Index) < std::size(Pins) ? Pins[Index] : FMaterialExpressionInputInfo{};
-	}
-
 	auto DMaterialExpressionWaterFourWay::Build(MIR::FEmitter& E) const -> void
 	{
 		const auto Resource = E.ResolveValue(Texture);
@@ -87,16 +110,6 @@ namespace Durin
 		const auto Mean = E.Multiply(E.Constant(.25f), ReadScalar(E, Strength, .21f));
 		const auto Slope = E.Vector3(E.Channel(Sum, 0), E.Channel(Sum, 1), E.Constant(0));
 		E.Output(0, E.Multiply(Slope, E.ValidCast(Mean, Type::Float3)));
-	}
-
-	auto DMaterialExpressionWaterRiverFlow::GetInputInfo(int32 Index) const -> FMaterialExpressionInputInfo
-	{
-		static const FMaterialExpressionInputInfo Pins[]{
-			{"Normal Texture", Type::Texture2D}, {"Repeat (m)", Type::Float},
-			{"Cycle (s)", Type::Float}, {"Strength", Type::Float},
-			{"Speed Multiplier", Type::Float}, {"Full Strength Speed (m/s)", Type::Float},
-			{"Noise Scale (m)", Type::Float}, {"Noise Amount", Type::Float}};
-		return Index >= 0 && size_t(Index) < std::size(Pins) ? Pins[Index] : FMaterialExpressionInputInfo{};
 	}
 
 	auto DMaterialExpressionWaterRiverFlow::Build(MIR::FEmitter& E) const -> void
@@ -148,15 +161,6 @@ namespace Durin
 		E.Output(0, TangentNormal(E, Slope, E.Multiply(River, Amplitude)));
 	}
 
-	auto DMaterialExpressionWaterDetailBlend::GetInputInfo(int32 Index) const -> FMaterialExpressionInputInfo
-	{
-		static const FMaterialExpressionInputInfo Pins[]{
-			{"Near Slope", Type::Float3}, {"Far Slope", Type::Float3},
-			{"Start (m)", Type::Float}, {"Length (m)", Type::Float},
-			{"Fresnel Power", Type::Float}, {"Grazing Strength", Type::Float}};
-		return Index >= 0 && size_t(Index) < std::size(Pins) ? Pins[Index] : FMaterialExpressionInputInfo{};
-	}
-
 	auto DMaterialExpressionWaterDetailBlend::Build(MIR::FEmitter& E) const -> void
 	{
 		const auto One = E.Constant(1);
@@ -189,4 +193,5 @@ namespace Durin
 		const auto Flow = WaterMaterialInputs::ReadTangentFlow(E);
 		E.Output(0, TangentNormal(E, Slope, OceanOrLakeWeight(E, Flow)));
 	}
+#endif
 }

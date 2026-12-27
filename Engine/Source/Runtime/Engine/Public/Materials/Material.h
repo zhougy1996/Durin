@@ -119,8 +119,8 @@ namespace Durin
 		ENGINE_API auto GetCachedExpressionData() const -> std::shared_ptr<const FMaterialCachedExpressionData>;
 #endif
 		auto GetStateId() const -> FGuid { return StateId; }
-		ENGINE_API auto SetMaterialConfiguration(const FMaterialConfiguration& Configuration) -> FMaterialProgramValidationResult;
 #if DURIN_WITH_EDITORONLY_DATA
+		ENGINE_API auto SetMaterialConfiguration(const FMaterialConfiguration& Configuration) -> FMaterialProgramValidationResult;
 		ENGINE_API auto DuplicateForEditing(DPackage& WorkingPackage) const -> std::expected<DMaterial*, std::string>;
 		[[nodiscard]] ENGINE_API auto ApplyMaterialGraph(const DMaterial& Draft) -> FMaterialProgramValidationResult;
 		[[nodiscard]] ENGINE_API auto SetMaterialExpressions(std::span<DMaterialExpression* const> Expressions) -> FMaterialProgramValidationResult;
@@ -131,10 +131,6 @@ namespace Durin
 #if DURIN_WITH_EDITORONLY_DATA
 		ENGINE_API auto GetMaterialGraphPresentation() const -> FMaterialGraphPresentation;
 #endif
-		auto GetMaterialProgramRevision() const -> uint64
-		{
-			return MaterialProgramRevision;
-		}
 		// Transient editor preference, inherited by loaded instances. Switching policy
 		// reschedules unsubmitted edits without modifying authored or saved state.
 #if DURIN_WITH_EDITORONLY_DATA
@@ -155,6 +151,7 @@ namespace Durin
 #endif
 		ENGINE_API auto ResolveParameterValueByInfo(const FMaterialParameterInfo& Info, FResolvedMaterialParameter& OutParameter) const -> bool override;
 		auto GetStaticProperties() const -> const FMaterialStaticProperties& override { return StaticProperties; }
+#if DURIN_WITH_EDITORONLY_DATA
 		ENGINE_API auto SetStaticProperties(const FMaterialStaticProperties& InProperties) -> std::expected<void, std::string>;
 
 		ENGINE_API auto SetScalarParameterValue(FName Name, float Value) -> std::expected<void, std::string>;
@@ -162,15 +159,15 @@ namespace Durin
 		ENGINE_API auto SetVectorParameterValue(FName Name, const FVector3& Value) -> std::expected<void, std::string>;
 		ENGINE_API auto SetTextureParameterValue(FName Name, DTexture* Value) -> std::expected<void, std::string>;
 		ENGINE_API auto SetParameterValueByInfo(const FMaterialParameterInfo& Info, const FMaterialParameterValue& Value) -> std::expected<void, std::string>;
+#endif
 
 		ENGINE_API auto SerializeCooked(FArchive& Ar) -> void override;
 		ENGINE_API auto Serialize(FArchive& Ar) -> void override;
 		ENGINE_API auto PostLoad() -> void override;
-	public:
+#if DURIN_WITH_EDITORONLY_DATA
 		ENGINE_API auto PostEditChangeProperty(
 			const FPropertyChangedEvent& Event) -> void override;
 
-#if DURIN_WITH_EDITORONLY_DATA
 		ENGINE_API auto SetParameterValueEditorOnly(const FName& ParameterName, const FMaterialParameterMetadata& Meta) -> bool;
 		auto GetGraphChanges() -> FMaterialGraphChangeSource& { return GraphChanges; }
 		// Transient preview configuration. The working function retains its expressions.
@@ -193,10 +190,10 @@ namespace Durin
 		uint64 LastGraphReplayOperation = 0;
 		// The last published configuration survives reflected transaction loads.
 		FMaterialConfiguration PublishedConfiguration;
-#endif
 		auto PublishMaterialEdit(const FMaterialConfiguration& Previous, bool bGraphChanged = false, bool bRebindOnly = false) -> void;
 		auto AdvanceAuthoredRevision(FObjectCacheContext* Context = nullptr) -> void;
-#if DURIN_WITH_EDITORONLY_DATA
+		static auto DeriveExpressionParameterSchema(const FMaterialExpressionCollection& Collection,
+			std::vector<FMaterialParameterDefinition>& OutDefinitions, const FMaterialParameterDefinition* SharedParameter = nullptr) -> FMaterialProgramValidationResult;
 		EMaterialEditCompileMode EditCompileMode = EMaterialEditCompileMode::Immediate;
 #endif
 		// These values are inherited by instances and will form shader and pipeline keys.
@@ -223,14 +220,6 @@ namespace Durin
 
 		DPROPERTY()
 		EMaterialDomain Domain = EMaterialDomain::Surface;
-
-
-		static auto DeriveExpressionParameterSchema(const FMaterialExpressionCollection& Collection,
-			std::vector<FMaterialParameterDefinition>& OutDefinitions, const FMaterialParameterDefinition* SharedParameter = nullptr) -> FMaterialProgramValidationResult;
-
-		// Transient revision validates program-dependent caches and snapshots.
-		uint64 MaterialProgramRevision = 1;
-
 
 		friend struct FMaterial;
 	};

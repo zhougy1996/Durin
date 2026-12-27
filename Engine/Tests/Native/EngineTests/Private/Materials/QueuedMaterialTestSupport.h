@@ -14,17 +14,6 @@
 
 #include <gtest/gtest.h>
 
-namespace Durin
-{
-	struct FMaterialCompilationTestAccess
-	{
-		static auto ObserveCapture(const DMaterialInterface& Owner) -> std::weak_ptr<const FMaterialGraphCapture>
-		{
-			return Owner.GetMaterialResource()->PendingGraphCapture;
-		}
-	};
-}
-
 namespace Durin::Testing
 {
 // Keep submissions queued until all consumers have attached. A standard future
@@ -75,39 +64,41 @@ inline auto CheckQueuedMaterials(bool Shutdown) -> void
 	ASSERT_TRUE(Selected->SetParentEditorOnly(A));
 	FAssetCompilingManager::Get().FinishAllCompilation();
 	FMaterialShaderMap::ClearCache();
-	std::weak_ptr<const FMaterialGraphCapture> Capture;
+	std::shared_ptr<FMaterialResource> SelectedPreview, BPreview;
 	{
 		FScopedBusyWorkers Workers;
 		ASSERT_TRUE(Workers.Occupy());
 		ASSERT_TRUE(RequestMaterialRecompile(*A));
-		ASSERT_TRUE(RequestMaterialRecompile(*B));
-		ASSERT_TRUE(RequestMaterialRecompile(*Selected));
-		Capture = FMaterialCompilationTestAccess::ObserveCapture(*A);
-		ASSERT_FALSE(Capture.expired());
-		ASSERT_TRUE(HasPendingMaterialCompilation(*B));
-		ASSERT_TRUE(HasPendingMaterialCompilation(*Selected));
+		const auto& Config = A->GetMaterialResource()->Configuration;
+		BPreview = B->RequestPreviewProgramCompile(Config.Quality, Config.FeatureLevel);
+		SelectedPreview = Selected->RequestPreviewProgramCompile(Config.Quality, Config.FeatureLevel);
+		ASSERT_TRUE(BPreview);
+		ASSERT_TRUE(SelectedPreview);
+		ASSERT_TRUE(B->HasPendingCompilation());
+		ASSERT_TRUE(Selected->HasPendingCompilation());
 	}
 	FShaderCompilingManager::Get().FinishCompilation(A->GetMaterialResource()->GetGameThreadCompilingShaderMapId());
 	FAssetCompilingManager::Get().FinishCompilationForObject(*Selected);
-	ASSERT_TRUE(Selected->GetMaterialCompileStatus().IsCurrent());
-	EXPECT_TRUE(HasPendingMaterialCompilation(*A)); EXPECT_TRUE(HasPendingMaterialCompilation(*B));
+	ASSERT_TRUE(SelectedPreview->GetResourceStatus().IsReady());
+	EXPECT_EQ(Selected->GetMaterialResourceStatus().State, EMaterialResourceState::Preparing);
+	EXPECT_TRUE(A->HasPendingCompilation()); EXPECT_TRUE(B->HasPendingCompilation());
 	if (Shutdown)
 	{
 		const auto Id = A->GetMaterialResource()->GetShaderMapId();
 		ASSERT_TRUE(FMaterialShaderMap::FindId(Id));
 		ShutdownAssetCompilingManager();
-		EXPECT_FALSE(HasPendingMaterialCompilation(*A));
-		EXPECT_FALSE(HasPendingMaterialCompilation(*B));
+		EXPECT_FALSE(A->HasPendingCompilation());
+		EXPECT_FALSE(B->HasPendingCompilation());
 		EXPECT_FALSE(FMaterialShaderMap::FindId(Id));
 	}
 	else
 	{
 		FAssetCompilingManager::Get().MarkCompilationAsCanceled(*A);
-		EXPECT_FALSE(HasPendingMaterialCompilation(*A)); EXPECT_TRUE(HasPendingMaterialCompilation(*B));
+		EXPECT_FALSE(A->HasPendingCompilation()); EXPECT_TRUE(B->HasPendingCompilation());
 		FAssetCompilingManager::Get().FinishCompilationForObject(*B);
-		ASSERT_TRUE(B->GetMaterialCompileStatus().IsCurrent());
-		EXPECT_EQ(A->GetMaterialCompileStatus().State, EMaterialCompileState::Canceled);
+		ASSERT_TRUE(BPreview->GetResourceStatus().IsReady());
+		EXPECT_FALSE(B->GetGameThreadShaderMap());
+		EXPECT_EQ(A->GetMaterialResourceStatus().State, EMaterialResourceState::Unrequested);
 	}
-	EXPECT_TRUE(Capture.expired());
 }
 }

@@ -1,3 +1,4 @@
+#if DURIN_WITH_EDITOR
 #include "Shader/ShaderData.h"
 #include "Shader/MaterialShader.h"
 #include "VertexFactory.h"
@@ -20,9 +21,7 @@
 #include "Shader/IShaderBuildModule.h"
 #include "DynamicRHI.h"
 #include "RHIGlobals.h"
-#if DURIN_WITH_EDITOR
 #include "TargetPlatform.h"
-#endif
 
 namespace Durin
 {
@@ -136,8 +135,7 @@ namespace Durin
 	}
 
 	// Only permutation inputs belong here. File hashes are specific to a compilation.
-	using FLayoutKey = std::tuple<FMaterialStaticProperties, FShaderTargetIdentity, ERHIFeatureLevel,
-		EMaterialQualityLevel, EMaterialDomain, bool>;
+	using FLayoutKey = std::tuple<FMaterialStaticProperties, FMaterialShaderSelectionContext, EMaterialDomain>;
 	static std::mutex LayoutMutex;
 	static std::vector<std::pair<FLayoutKey, FMaterialShaderMapLayoutPtr>> Layouts;
 
@@ -147,15 +145,15 @@ namespace Durin
 		Layouts.clear();
 	}
 
-	auto AcquireMaterialShaderMapLayout(const FMaterialStaticProperties& Properties, const FMaterialCompilerEnvironment& Environment,
+	auto AcquireMaterialShaderMapLayout(const FMaterialStaticProperties& Properties, const FMaterialShaderSelectionContext& Context,
 		EMaterialDomain Domain) -> FMaterialShaderMapLayoutPtr
 	{
 		const auto Canonical = CanonicalizeMaterialShaderProperties(Properties);
-		const FLayoutKey Key{Canonical, Environment.Target, Environment.FeatureLevel, Environment.Quality, Domain, Environment.bIncludeEditorPasses};
+		const FLayoutKey Key{Canonical, Context, Domain};
 		std::lock_guard Lock(LayoutMutex);
 		for (const auto& [Existing, Layout] : Layouts)
 			if (Existing == Key) return Layout;
-		auto Layout = std::make_shared<FMaterialShaderMapLayout>(Canonical, Environment, Domain);
+		auto Layout = std::make_shared<FMaterialShaderMapLayout>(Canonical, Context, Domain);
 		// Animated mask thresholds and refraction bias can produce arbitrarily many keys.
 		if (Layouts.size() == 256) Layouts.erase(Layouts.begin());
 		Layouts.emplace_back(Key, Layout);
@@ -186,12 +184,10 @@ namespace Durin
 		auto* ShaderBuild = IShaderBuildModule::Get();
 		if (!ShaderBuild) return std::unexpected("ShaderBuild module is unavailable.");
 		const auto SelectedTarget = Target ? *Target : GetRuntimeShaderTarget();
-#if DURIN_WITH_EDITOR
 		const auto Platform = ToCookTargetPlatform(SelectedTarget.Platform);
 		const auto Resolved = Platform ? ResolveTargetPlatform(*Platform)
 			: nullptr;
 		if (!Resolved || (Resolved->GetShaderTarget() != SelectedTarget && Resolved->GetCookedShaderTarget() != SelectedTarget)) return std::unexpected("Material shader target is unsupported.");
-#endif
 		if (GetMaterialTargetLabel(SelectedTarget).empty()) return std::unexpected("Unsupported material target profile.");
 		auto Options = MakeMaterialShaderCompileOptions(SelectedTarget, {.OpacityMaskThreshold = 0.5f});
 		auto BaseTree = ShaderBuild->BuildSourceTree(MaterialEnvironmentPath, Options);
@@ -221,7 +217,7 @@ namespace Durin
 		Environment.bIncludeEditorPasses = IncludeEditor;
 		const auto& Base = **BaseTree;
 		Environment.Dependencies.push_back({Base.Fingerprint.VirtualPath, Base.Fingerprint.ContentHash});
-		if (Selection) *Selection = AcquireMaterialShaderMapLayout(*Properties, Environment, Domain);
+		if (Selection) *Selection = AcquireMaterialShaderMapLayout(*Properties, Environment.GetShaderSelection(), Domain);
 		std::set<std::string> Inventory;
 		if (!Selection)
 		{
@@ -322,7 +318,6 @@ namespace Durin
 		return {};
 	}
 
-#if DURIN_WITH_EDITOR
 	auto PrepareMaterialProgram(const MIR::FGraphSnapshot& Input, const FMaterialCompilerEnvironment& Environment,
 		const FMaterialShaderMapLayout& Selection) -> FMaterialProgramPreparationResult
 	{
@@ -407,22 +402,21 @@ namespace Durin
 		return Result;
 	}
 
-#endif
 
 	// Hash the immutable selection once for all maps sharing this layout.
 	FMaterialShaderMapLayout::FMaterialShaderMapLayout(const FMaterialStaticProperties& Properties,
-		const FMaterialCompilerEnvironment& Environment, EMaterialDomain Domain)
-		: ManifestOptions(MakeMaterialShaderCompileOptions(Environment.Target, {.OpacityMaskThreshold = 0.5f}))
+		const FMaterialShaderSelectionContext& Context, EMaterialDomain Domain)
+		: ManifestOptions(MakeMaterialShaderCompileOptions(Context.Target, {.OpacityMaskThreshold = 0.5f}))
 	{
 		ShaderProperties = Properties;
-		Select(Properties, Environment, Domain);
+		Select(Properties, Context, Domain);
 		FByteBuffer Contract;
 		AppendLittleEndian(Contract, Domain);
 		AppendLittleEndian(Contract, ShaderProperties.GeometryUsage);
 		AppendLittleEndian(Contract, ShaderProperties.PassUsage);
 		AppendLittleEndian(Contract, ShaderProperties.RefractionMethod);
 		AppendLittleEndian(Contract, std::bit_cast<uint32>(ShaderProperties.RefractionDepthBias));
-		AppendLittleEndian(Contract, uint8(Environment.bIncludeEditorPasses));
+		AppendLittleEndian(Contract, uint8(Context.bIncludeEditorPasses));
 		AppendLittleEndian(Contract, ShaderProperties.BlendMode);
 		AppendLittleEndian(Contract, ShaderProperties.ShadingModel);
 		AppendLittleEndian(Contract, uint8(ShaderProperties.bTwoSided));
@@ -508,3 +502,4 @@ namespace Durin
 		return {.Digest = FXxHash128::HashBuffer(Key.GetBytes())};
 	}
 }
+#endif

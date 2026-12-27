@@ -1,6 +1,6 @@
 #pragma once
 #include "CoreMinimal.h"
-#include "Materials/MaterialProgramCompiler.h"
+#include "Materials/MaterialShaderMap.h"
 namespace Durin { class DMaterialInterface; }
 namespace Durin::MaterialBuildPrivate
 {

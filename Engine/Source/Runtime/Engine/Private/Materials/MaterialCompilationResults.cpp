@@ -1,6 +1,6 @@
+#if DURIN_WITH_EDITOR
 #include "MaterialShaderReload.h"
 #include "Shader/ShaderCompilingManager.h"
-#include "Materials/MaterialCompileTypes.h"
 #include "Materials/MaterialShaderMap.h"
 #include "Materials/MaterialInterface.h"
 #include "Materials/MaterialCompileLifecycle.h"
@@ -30,11 +30,9 @@ namespace Durin
 	// Finished work remains reusable until delivery. A canceled producer can still have consumers.
 	auto FShaderCompilingManager::GetPendingShaderMapId(uint64 CompilingId) const -> FMaterialShaderMapId
 	{
-#if DURIN_WITH_EDITOR
 		std::lock_guard Lock(MaterialMutex);
 		const auto& Map = CompilingShaderMaps.at(CompilingId);
 		if (!Map->bCanceled) return Map->GetShaderMapId();
-#endif
 		return {};
 	}
 
@@ -42,10 +40,9 @@ namespace Durin
 	{
 		CheckMaterialCompileGameThread();
 		if (!Resource->HasPendingPreparation()) return 0;
+		uint64 OrphanId = 0;
 		Resource->PendingShaderMapLayout.reset();
 		Resource->PendingGraphCapture.reset();
-		uint64 OrphanId = 0;
-#if DURIN_WITH_EDITOR
 		std::shared_ptr<FMaterialShaderMap> Orphan;
 		{
 			std::scoped_lock Lock(MaterialMutex);
@@ -64,7 +61,6 @@ namespace Durin
 			OrphanId = Orphan->CompilingId;
 			CancelIfUnused(Orphan);
 		}
-#endif
 		if (!Resource->bForCooking) MaterialReload::Track(Resource);
 		return OrphanId;
 	}
@@ -73,7 +69,6 @@ namespace Durin
 		std::optional<std::chrono::steady_clock::time_point> Deadline, std::vector<FWeakObjectPtr>& CompiledAssets,
 		const FMaterial* Resource, FObjectCacheContext* Context) -> void
 	{
-#if DURIN_WITH_EDITOR
 		CheckMaterialCompileGameThread();
 		std::optional<FMaterialUpdateContext> Updates;
 		std::optional<FObjectCacheContext> Objects;
@@ -110,10 +105,9 @@ namespace Durin
 			{
 				Target->PendingShaderMapLayout.reset();
 				Target->PendingGraphCapture.reset();
-				Target->Outcome = EMaterialCompileState::Canceled;
 			}
 			++Consumed;
 		}
-#endif
 	}
 }
+#endif

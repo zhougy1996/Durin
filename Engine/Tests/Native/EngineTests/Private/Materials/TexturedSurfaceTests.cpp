@@ -51,8 +51,8 @@ TEST_F(FTexturedSurfaceTests, FreshInstanceReusesResidentProgramUntilStaticSwitc
 	const auto Metallic = AssetForge::Builtins::MaterialParameters::MetallicName();
 	ASSERT_TRUE(Instance->SetScalarParameterValue(Metallic, 0.81f));
 	Instance->CacheResourceShadersForRendering(EMaterialShaderPrecompileMode::Background);
-	EXPECT_TRUE(Instance->GetMaterialCompileStatus().IsCurrent());
-	EXPECT_FALSE(Instance->IsCompiling());
+	EXPECT_TRUE(Instance->GetMaterialResourceStatus().IsReady());
+	EXPECT_FALSE(Instance->HasPendingCompilation());
 	EXPECT_EQ(Instance->GetGameThreadShaderMap(), Installed);
 	float RetainedMetallic = 0;
 	ASSERT_TRUE(Instance->GetScalarParameterValue(Metallic, RetainedMetallic));
@@ -225,7 +225,7 @@ TEST_F(FTexturedSurfaceTests, ReparentingToFunctionCallerPreservesIndependentUVO
 	Recipe.Expressions.emplace_back(Call.Get());
 	TStrongObjectPtr<DMaterial> Current(NewObject<DMaterial>());
 	ASSERT_TRUE(Recipe.Apply(*Current));
-	ASSERT_TRUE(FinishMaterialCompileForTest(*Current)) << FormatMaterialProgramDiagnostics(Current->GetMaterialCompileDiagnostics());
+	ASSERT_TRUE(FinishMaterialCompileForTest(*Current)) << FormatMaterialProgramDiagnostics(Current->GetMaterialResourceDiagnostics());
 
 	// A nonidentity override on one map must never become a shared UV default.
 	TStrongObjectPtr<DMaterialInstanceConstant> Child(NewObject<DMaterialInstanceConstant>());

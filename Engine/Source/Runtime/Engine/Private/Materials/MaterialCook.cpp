@@ -1,27 +1,25 @@
+#if DURIN_WITH_EDITOR
 #include "Shader/ShaderCompilerCore.h"
+#include "Shader/ShaderData.h"
+#include "Shader/Shader.h"
+#include "ShaderFormat.h"
 #include "Materials/Material.h"
 #include "Materials/MaterialShaderMap.h"
-#include "Materials/MaterialCompilationConfiguration.h"
 #include "Shader/ShaderCompilingManager.h"
 #include "MaterialTranslatedProgram.h"
 #include "DObject/ObjectKey.h"
 
 #include "Asset/Asset.h"
-#include "Asset/CookedPreparation.h"
 #include "Asset/Cook.h"
 #include "Serialization/BinaryFormat.h"
 #include "Asset/CookDependencies.h"
 #include "Asset/Load.h"
 #include "DObject/Package.h"
-#include "DObject/Property.h"
 #include "MaterialCookedProgram.h"
-#if DURIN_WITH_EDITOR
 #include "TargetPlatform.h"
-#endif
 
 namespace Durin
 {
-#if DURIN_WITH_EDITOR
 	auto FShaderCompilingManager::BeginMaterialCook(MIR::FCompilerInput Input, FMaterialShaderMapId Id,
 		FMaterialShaderMapLayoutPtr Layout) -> std::shared_ptr<FMaterialResource>
 	{
@@ -37,7 +35,7 @@ namespace Durin
 	{
 		const auto Target = Preparation.GetPlatform();
 		if (!Target) { Preparation.Result = {EObjectCookError::InvalidInput, "Material Cook target or configuration is unsupported."}; return; }
-		const auto Count = std::size(SupportedMaterialFeatureLevels) * std::size(SupportedMaterialQualityLevels);
+		constexpr auto Count = MaterialCookedConfigurations.size();
 		if (!Preparation.ReserveWorkingSet(Count * 64ull * 1024 * 1024)) return;
 
 		struct FMaterialCookWork
@@ -72,7 +70,7 @@ namespace Durin
 					if (!Resource->GetGameThreadShaderMap())
 					{
 						Preparation.Result = {EObjectCookError::Preparation,
-							FormatMaterialProgramDiagnostics(Resource->GetCompileDiagnostics(), "Material Cook compilation failed.")};
+							FormatMaterialProgramDiagnostics(Resource->GetResourceDiagnostics(), "Material Cook compilation failed.")};
 						Work->Cancel();
 						break;
 					}
@@ -87,7 +85,7 @@ namespace Durin
 				return true;
 			}
 			FByteBuffer Bytes;
-			const auto Encoded = EncodeMaterialCookedMaps(Work->Resources, Platform, Bytes);
+			const auto Encoded = FMaterialCookedMapCodec::Encode(Work->Resources, Platform, Bytes);
 			if (!Encoded) { Preparation.Result = {EObjectCookError::Preparation, Encoded.error()}; return true; }
 			auto Bulk = FBulkData::TryCreateDetached(Bytes);
 			if (!Bulk) { Preparation.Result = {EObjectCookError::Preparation, FormatBulkDataError(Bulk.error())}; return true; }
@@ -100,37 +98,34 @@ namespace Durin
 
 		const auto ShaderTarget = Target->GetCookedShaderTarget();
 		const auto Backend = IsMetalShaderTarget(ShaderTarget) ? ERHIBackend::Metal : ERHIBackend::Vulkan;
-		for (auto Level : SupportedMaterialFeatureLevels)
+		for (const auto& [Level, Quality] : MaterialCookedConfigurations)
 		{
-			for (auto Quality : SupportedMaterialQualityLevels)
+			if (Preparation.CheckCancellation()) return;
+			const FMaterialCompilationConfiguration Configuration{Level, Quality, Backend};
+			FMaterialCompilerEnvironment Environment;
+			FMaterialShaderMapLayoutPtr Selection;
+			const auto Built = BuildMaterialShaderMapId(Environment, *this, Configuration, Selection, ShaderTarget);
+			if (!Built)
 			{
-				if (Preparation.CheckCancellation()) return;
-				const FMaterialCompilationConfiguration Configuration{Level, Quality, Backend};
-				FMaterialCompilerEnvironment Environment;
-				FMaterialShaderMapLayoutPtr Selection;
-				const auto Built = BuildMaterialShaderMapId(Environment, *this, Configuration, Selection, ShaderTarget);
-				if (!Built)
-				{
-					Preparation.Result = {EObjectCookError::Preparation, Built.error()};
-					Work->Cancel();
-					return;
-				}
-				auto Snapshot = SnapshotMaterialCompilerInput(*this, std::move(Environment), Selection);
-				if (!Snapshot)
-				{
-					Preparation.Result = {EObjectCookError::Preparation, FormatMaterialProgramDiagnostics(Snapshot.Diagnostics, "Material Cook snapshot failed.")};
-					Work->Cancel();
-					return;
-				}
-				auto& Resource = Work->Resources.emplace_back(FShaderCompilingManager::BeginMaterialCook(
-					std::move(Snapshot.Snapshot->Input), *Built, std::move(Selection)));
-				if (Resource->GetCompileStatus().State == EMaterialCompileState::Failed)
-				{
-					Preparation.Result = {EObjectCookError::Preparation,
-						FormatMaterialProgramDiagnostics(Resource->GetCompileDiagnostics(), "Material Cook submission failed.")};
-					Work->Cancel();
-					return;
-				}
+				Preparation.Result = {EObjectCookError::Preparation, Built.error()};
+				Work->Cancel();
+				return;
+			}
+			auto Snapshot = SnapshotMaterialCompilerInput(*this, std::move(Environment), Selection);
+			if (!Snapshot)
+			{
+				Preparation.Result = {EObjectCookError::Preparation, FormatMaterialProgramDiagnostics(Snapshot.Diagnostics, "Material Cook snapshot failed.")};
+				Work->Cancel();
+				return;
+			}
+			auto& Resource = Work->Resources.emplace_back(FShaderCompilingManager::BeginMaterialCook(
+				std::move(*Snapshot.Snapshot), *Built, std::move(Selection)));
+			if (Resource->GetResourceStatus().State == EMaterialResourceState::Failed)
+			{
+				Preparation.Result = {EObjectCookError::Preparation,
+					FormatMaterialProgramDiagnostics(Resource->GetResourceDiagnostics(), "Material Cook submission failed.")};
+				Work->Cancel();
+				return;
 			}
 		}
 
@@ -155,14 +150,12 @@ namespace Durin
 			return true;
 		};
 	}
-#endif
 
 	auto DMaterialInterface::OnCookEvent(ECookEvent Event, FObjectCookContext& Context) const -> void
 	{
 		Super::OnCookEvent(Event, Context);
 		if (Event != ECookEvent::PlatformCookDependencies || !Context.bCooking || !Context.Result
 			|| !OwnsShaderPermutation() || GetAssetRuntimeConfiguration().RequiresCookedPayload()) return;
-#if DURIN_WITH_EDITOR
 		const auto Platform = ParseTargetPlatform(Context.Target.Platform);
 		const auto* Target = Platform ? ResolveTargetPlatform(*Platform) : nullptr;
 		if (!Target)
@@ -174,25 +167,48 @@ namespace Durin
 		// selected compiler inputs so changing a registered variant also invalidates reuse.
 		FBinaryWriter Recipe;
 		Recipe.WriteU32(MaterialCookedMapSchemaVersion);
-		for (auto Level : SupportedMaterialFeatureLevels)
+		for (const auto& [Level, Quality] : MaterialCookedConfigurations)
 		{
-			for (auto Quality : SupportedMaterialQualityLevels)
+			if (Context.CheckCancellation()) return;
+			FMaterialCompilerEnvironment Environment;
+			FMaterialShaderMapLayoutPtr Selection;
+			const auto Built = BuildMaterialShaderMapId(Environment, *this, {Level, Quality}, Selection, Target->GetCookedShaderTarget());
+			if (!Built)
 			{
-				if (Context.CheckCancellation()) return;
-				FMaterialCompilerEnvironment Environment;
-				FMaterialShaderMapLayoutPtr Selection;
-				const auto Built = BuildMaterialShaderMapId(Environment, *this, {Level, Quality}, Selection, Target->GetCookedShaderTarget());
-				if (!Built)
-				{
-					Context.Result = {EObjectCookError::Preparation, Built.error()};
-					return;
-				}
-				Recipe.WriteHash128(Built->Digest);
+				Context.Result = {EObjectCookError::Preparation, Built.error()};
+				return;
 			}
+			Recipe.WriteHash128(Built->Digest);
 		}
 		Context.Dependencies.push_back({ECookBuildDependencyKind::ConfigurationValue,
 			"material/shaders/" + GetObjectPath(), {}, Recipe.TakeBytes()});
-#endif
+	}
+
+	auto FMaterialCookedMapCodec::CopyShaderCode(FCookedPlatformData& Context) const -> std::expected<void, std::string>
+	{
+		const auto Library = GetCookedShaderLibrary();
+		if (!Library) return std::unexpected(Library.error());
+		for (const auto& [Level, Quality] : MaterialCookedConfigurations)
+		{
+			if (Context.CheckCancellation()) return std::unexpected("Material transfer canceled.");
+			const auto Decoded = Decode(Level, Quality);
+			if (!Decoded) return std::unexpected(Decoded.error());
+			// Finalization moved the stage metadata into the shared map resource.
+			const auto* Resource = Decoded->Map->ShaderContent->GetResource();
+			for (uint32 Index = 0; Index < Resource->GetNumShaders(); ++Index)
+			{
+				const auto& Stage = Resource->GetStage(Index);
+				const auto Hash = Stage.GetCodeHash();
+				std::string Error;
+				const auto Found = Context.MaterialShaderCode.find(Hash);
+				auto Code = Found == Context.MaterialShaderCode.end() ? Library->LoadShaderCode(Hash, &Error) : Found->second;
+				if (Code.IsEmpty()) return std::unexpected(std::move(Error));
+				if (!ShaderFormat::ResolveSharedShaderCode(Stage, Code))
+					return std::unexpected("Cooked material stage identity mismatch.");
+				Context.MaterialShaderCode.try_emplace(Hash, std::move(Code));
+			}
+		}
+		return {};
 	}
 
 	auto DMaterialInterface::BeginCacheForCookedPlatformData(const ITargetPlatform* TargetPlatform) -> void
@@ -208,59 +224,27 @@ namespace Durin
 				Context.ValidatePreparedInputs = [this] { return !OwnsShaderPermutation(); };
 				return;
 			}
-			if (GetAssetRuntimeConfiguration().RequiresCookedPayload()) {
-				if (GetAssetRuntimeConfiguration().GetCookTargetPlatform() != Context.GetTargetPlatform() || !CookedProgramData.HasData())
-					Context.Result = {EObjectCookError::Preparation, "No material payload for this target."};
-				else
-				{
-					auto Read = CookedProgramData.AcquireRead();
-					if (!Read) { Context.Result = {EObjectCookError::Preparation, "Cannot read material payload."}; return; }
-					for (auto Level : SupportedMaterialFeatureLevels)
-						for (auto Quality : SupportedMaterialQualityLevels)
-						{
-							std::vector<FMaterialParameterCollectionLayout> Collections;
-							std::string Error;
-							auto Map = DecodeMaterialCookedMap(Read->GetBytes(), Context.GetTargetPlatform(), {Level, Quality}, Collections, Error);
-							if (!Map) { Context.Result = {EObjectCookError::Preparation, std::move(Error)}; return; }
-							for (const auto& Shader : Map->CompiledShaders)
-								Context.MaterialShaderCode.try_emplace(Shader.Stage.GetCodeHash(), Shader.Stage.GetCode());
-						}
-					Context.Primary = CookedProgramData;
-				}
+			if (!GetAssetRuntimeConfiguration().RequiresCookedPayload())
+			{
+				BeginMaterialCookPreparation(Context);
 				return;
 			}
-#if DURIN_WITH_EDITOR
-			BeginMaterialCookPreparation(Context);
-#else
-			Context.Result = {EObjectCookError::Preparation, "Authored material Cook preparation is unavailable in this runtime."};
-#endif
+			if (GetAssetRuntimeConfiguration().GetCookTargetPlatform() != Context.GetTargetPlatform() || !CookedProgramData.HasData())
+			{
+				Context.Result = {EObjectCookError::Preparation, "No material payload for this target."};
+				return;
+			}
+			auto Read = CookedProgramData.AcquireRead();
+			if (!Read) { Context.Result = {EObjectCookError::Preparation, Read.error().Message}; return; }
+			const auto Program = FMaterialCookedMapCodec::Open(Read->GetBytes(), Context.GetTargetPlatform());
+			if (!Program) { Context.Result = {EObjectCookError::Preparation, Program.error()}; return; }
+			if (auto Result = Program->CopyShaderCode(Context); !Result)
+			{
+				if (Context.Result) Context.Result = {EObjectCookError::Preparation, std::move(Result.error())};
+				return;
+			}
+			Context.Primary = CookedProgramData;
 		});
 	}
-	auto DMaterialInterface::SerializeCooked(FArchive& Ar) -> void
-	{
-		auto* Prepared = Ar.IsSaving() && !IsDynamicInstance()
-			? FCookedPlatformData::Find(*this, Ar.GetTarget()) : nullptr;
-		if (Ar.IsSaving() && !IsDynamicInstance() && !Prepared)
-		{
-			Ar.Fail(EArchiveFailureCode::InvalidData, "Material serialization requires current prepared Cook data.");
-			return;
-		}
-		Super::SerializeCooked(Ar);
-		if (Ar.IsError() || IsDynamicInstance()) return;
-		if (!ParseTargetPlatform(Ar.GetTarget().Platform) || Ar.GetTarget().Profile != "Game")
-		{
-			Ar.Fail(EArchiveFailureCode::UnsupportedTarget, "Material cooked program target is unsupported.");
-			return;
-		}
-		FBulkData* Value = &CookedProgramData;
-		if (Ar.IsSaving())
-		{
-			Value = &Prepared->Primary;
-		}
-		auto Field = EnterArchiveField(Ar, {FName("Durin::DMaterialInterface"),
-			FName("ProgramData"), FArchiveLogicalTypeDescriptor::BulkData()});
-		Value->Serialize(Ar, {.Alignment = EditorBulkDataExternalAlignment,
-			.StoragePolicy = EArchiveBulkDataStoragePolicy::AllowExternal});
-	}
-
 }
+#endif

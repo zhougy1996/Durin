@@ -55,7 +55,7 @@ namespace Durin::Tests
 			ASSERT_TRUE(Material->SetStaticProperties(Properties));
 			ASSERT_TRUE(Material->SetMaterialExpressions(Expressions, Outputs));
 			FAssetCompilingManager::Get().FinishCompilationForObject(*Material);
-			ASSERT_EQ(Material->GetMaterialCompileStatus().State, EMaterialCompileState::Ready);
+			ASSERT_EQ(Material->GetMaterialResourceStatus().State, EMaterialResourceState::Ready);
 		}
 
 		auto MakeSnapshot(FVector4f Color, float Mask = 1.0f) const

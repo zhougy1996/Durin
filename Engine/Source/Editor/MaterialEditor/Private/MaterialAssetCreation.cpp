@@ -27,7 +27,7 @@ namespace Durin
 			if (Material.GetGameThreadShaderMap()) return true;
 		}
 
-		const std::span Diagnostics = Material.GetMaterialCompileDiagnostics();
+		const std::span Diagnostics = Material.GetMaterialResourceDiagnostics();
 		OutError = Diagnostics.empty()
 			? "The new material did not produce a renderable program."
 			: std::format("The new material did not compile: {}",

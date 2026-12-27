@@ -48,11 +48,23 @@ evaluate each ID independently. Selection, stage compilation, reuse, map
 completeness and runtime lookup preserve that identity within the map. Semantic entry roles
 remain only for attribute/resource analysis.
 
+`FMaterialShaderSelectionContext` supplies the target, quality, feature
+level and editor-pass policy. Static properties and domain are explicit
+inputs. Authored layout selection and cooked admission apply the same
+permutation rules. The layout cache keys this context with domain and
+canonical properties. Cooked validation reads the context from the map
+target and compilation output. Default surface completeness checks the
+pass policy of the admitted output, including during Editor cooked replay. Entry identity uses
+`MaterialPassContractVersion` independently of compiler build versions.
+
 `FShaderPermutationParameters` carries target, permutation ID and optional VF.
 `FMaterialShaderPermutationParameters` adds detached domain, static material
 properties, quality, feature level and editor policy. Type and VF policies see
-these captured facts; workers do not query authored objects. Their environment
-callbacks contribute effective macros to both request identity and compilation.
+these captured facts. Editor builds also register environment callbacks
+to supply effective macros for request identity and compilation. The vertex
+factory owns geometry-specific macros, including the spline mesh define.
+RenderCore applies the parameter schema and stage spaces once the type's
+callback has run. Game retains eligibility and binding registration.
 Callbacks preserve the registered target, entry and frequency.
 
 The material map owns its ID, canonical static properties and uniform layout.
@@ -106,6 +118,14 @@ The job group retains individual outputs until the group succeeds. Material
 assembly extracts each stage artifact into the corresponding selected variant.
 The map does not retain compiler allocation tables.
 
+Engine computes authored map IDs and tracks source dependencies only in
+Editor. The compiler identity contributes to the key and is discarded
+after production. The admitted map carries the opaque ID, target, layout,
+stage identities and code references. Both profiles use the same resident
+registry. A cooked lookup reads the installed ID without rebuilding a key
+or consulting source freshness. Only Editor maps can carry source dependency
+manifests, live IR counts and compilation timing.
+
 The active translation owns the module and selected entry analysis. Published
 maps keep only runtime output, shader products, identities, dependencies and
 small statistics. The optional live value count can be absent on a cooked
@@ -141,15 +161,16 @@ Before graph capture, `FMaterialShaderMapLayout` resolves the ordered variants,
 registered descriptors, factories, macros, source roots and attribute and custom
 output roots. The compiler binds current source fingerprints before sharing the
 immutable layout. Capture, identity, stage projection and finalization consume
-that layout. Completed maps keep the required variants for completeness checks.
+that layout. Finalization takes the selected variants and mesh partitions
+directly. Completed maps keep the required variants for completeness checks.
 The layout associates each mesh code variant with its eligible factories.
 Generated vertex permutations establish factory membership and pass masks.
 Independent factories register vertex source, pass masks and permutation
 IDs through the same material descriptors as Local and Spline. Shared fragments apply the registered permutation policies
 for each candidate. Cooked input validation independently derives expected
 variants and roots. Loading rebuilds the same partitions from the validated
-code inventory and material settings.
-The source manifest uses a separate default inventory across materials.
+variant set and material settings. The source manifest uses a separate
+default surface inventory for its target across materials.
 
 During preparation, `AnalyzeMaterialEvaluation` visits each entry's demanded
 roots in definition order and records dependencies before their users.

@@ -9,8 +9,10 @@ namespace Durin
 {
 	enum class ERendererResourceInvalidationCause : uint8
 	{
+#if DURIN_WITH_EDITOR
 		ShaderChanged,
 		ShaderAll,
+#endif
 		ManualRetry,
 	};
 
@@ -30,7 +32,9 @@ namespace Durin
 		RENDERER_API auto Request(
 			ERendererResourceInvalidationCause Cause)
 			-> FConsoleCommandResult;
+#if DURIN_WITH_EDITOR
 		RENDERER_API auto Apply_RenderThread(ERendererResourceInvalidationCause Cause) -> void;
+#endif
 		auto ReleaseResources_RenderThread() -> void;
 
 	private:
@@ -42,7 +46,9 @@ namespace Durin
 
 		std::shared_ptr<FSharedState> SharedState;
 		FConsoleCommandRegistry* Registry = nullptr;
+#if DURIN_WITH_EDITOR
 		FConsoleCommandHandle ReloadShadersHandle = 0;
+#endif
 		FConsoleCommandHandle RetryResourcesHandle = 0;
 	};
 

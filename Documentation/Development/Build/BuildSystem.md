@@ -57,6 +57,23 @@ Important helper APIs:
 - `add_durin_module(...)`
 - `durin_add_native_test(...)`
 
+### Material boundary audit
+
+Use `.\DevTool.bat build MaterialBoundaryAudit` from the default Win64
+Debug Editor preset after building the matching Editor and Game variants
+from the same checkout. Prepare Debug Editor Engine, Debug and Release Game
+`SandboxGameReceipt`, and Shipping Game `all` first. The explicit target
+inspects existing Ninja/MSVC artifacts. It does not build other presets.
+
+The audit checks [material capabilities](../../Runtime/Rendering/Materials/MaterialSystem.md#compile-lifecycle)
+against effective compile commands, preprocessed headers, generated registration,
+COFF definitions and references, and final imports and exports. It requires
+an Editor producer and runtime controls. Preserve inspectable object symbols
+or extend the audit with link map or debug symbol evidence before enabling LTO.
+Debug and Release receipts must match the inspected Game products. Check the
+module and deployment closure separately from workspace fingerprint inputs.
+Shipping has no deployment receipt. Its evidence ends at the linked images.
+
 ## Windows Process Manifests
 
 `durin_target_enable_windows_long_paths(...)` applies the repository-owned

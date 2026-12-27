@@ -551,7 +551,7 @@ TEST_F(FMaterialEditingSessionTests, PreviewCompilationIsIsolatedAndApplyPreserv
 	Edit(*Draft, 0.37f);
 	ASSERT_TRUE(Draft->CompileEdits());
 	FAssetCompilingManager::Get().FinishCompilationForObject(*Draft);
-	ASSERT_TRUE(Draft->GetMaterialCompileStatus().IsCurrent());
+	ASSERT_TRUE(Draft->GetMaterialResourceStatus().IsReady());
 	ASSERT_TRUE(Draft->GetGameThreadShaderMap());
 	EXPECT_EQ(Source->CaptureRootInputs(), Original);
 	EXPECT_EQ(Child->GetMaterialContentRevision(), ChildRevision);
@@ -585,7 +585,7 @@ TEST_F(FMaterialEditingSessionTests, WorkingCopyDefersFirstCompileUntilSessionIn
 	ASSERT_TRUE(Session.Graph->GetRootNode());
 	EXPECT_EQ(Preview->GetEditCompileMode(), EMaterialEditCompileMode::Manual);
 	FAssetCompilingManager::Get().FinishCompilationForObject(*Preview);
-	EXPECT_TRUE(Preview->GetMaterialCompileStatus().IsCurrent());
+	EXPECT_TRUE(Preview->GetMaterialResourceStatus().IsReady());
 	EXPECT_FALSE(Session.HasUnappliedChanges());
 }
 
@@ -673,7 +673,6 @@ TEST_F(FMaterialEditingSessionTests, LayoutOnlyApplyPreservesExpressionsAndCompi
 	const auto* Expression = Source->GetExpressionCollection().Expressions.front().Get();
 	const auto Id = Expression->Id;
 	const auto SourceRevision = Source->GetMaterialContentRevision();
-	const auto SourceProgramRevision = Source->GetMaterialProgramRevision();
 	FMaterialEditingSession Session;
 	std::string Error;
 	ASSERT_TRUE(Session.Initialize(*Source, EMaterialEditCompileMode::Manual, Error)) << Error;
@@ -688,7 +687,6 @@ TEST_F(FMaterialEditingSessionTests, LayoutOnlyApplyPreservesExpressionsAndCompi
 	EXPECT_EQ(Source->GetExpressionCollection().Expressions.front().Get(), Expression);
 	EXPECT_EQ(Source->GetMaterialGraphPresentation(), Layout);
 	EXPECT_EQ(Source->GetMaterialContentRevision(), SourceRevision);
-	EXPECT_EQ(Source->GetMaterialProgramRevision(), SourceProgramRevision);
 	EXPECT_EQ(Draft->GetMaterialContentRevision(), DraftRevision);
 	EXPECT_EQ(Session.GetDraftChange(), EMaterialDraftChange::None);
 }
@@ -719,7 +717,7 @@ TEST_F(FMaterialEditingSessionTests, FailedSourcePublicationLeavesDraftDirtyAndS
 	ASSERT_TRUE(Session.Initialize(*Source, EMaterialEditCompileMode::Manual, Error)) << Error;
 	auto* Draft = Session.GetWorkingMaterial();
 	FAssetCompilingManager::Get().FinishCompilationForObject(*Draft);
-	ASSERT_TRUE(Draft->GetMaterialCompileStatus().IsCurrent());
+	ASSERT_TRUE(Draft->GetMaterialResourceStatus().IsReady());
 
 	// Introduce an invalid retained link after preview compilation.
 	const auto Original = Source->CaptureRootInputs();
@@ -786,12 +784,12 @@ TEST_F(FMaterialEditingSessionTests, ConnectingDraftPinsSubmitsOnlyTheAutomaticP
 		};
 		ASSERT_TRUE(Connect());
 		const bool Automatic = Mode == EMaterialEditCompileMode::Automatic;
-		EXPECT_EQ(Draft.GetMaterialCompileStatus().HasUnsubmittedEdits(), !Automatic);
+		EXPECT_EQ(Draft.HasUnsubmittedEdits(), !Automatic);
 		if (Automatic)
 		{
-			EXPECT_FALSE(Draft.GetMaterialCompileStatus().HasScheduledEdits());
+			EXPECT_FALSE(Draft.HasScheduledEdits());
 			FAssetCompilingManager::Get().FinishCompilationForObject(Draft);
-			EXPECT_TRUE(Draft.GetMaterialCompileStatus().IsCurrent());
+			EXPECT_TRUE(Draft.GetMaterialResourceStatus().IsReady());
 		}
 		EXPECT_FALSE(Connect());
 	}

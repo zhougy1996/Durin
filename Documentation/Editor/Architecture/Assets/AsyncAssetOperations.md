@@ -4,7 +4,7 @@ Summary: Define completion, persistence, and UI ownership for nonblocking editor
 
 Modules: TextureCompressor, AssetForgeBuiltins, AssetTools, DurinEd, TextureEditor, StaticMeshEditor, Engine
 
-Last reviewed: 2026-12-26
+Last reviewed: 2026-12-28
 
 ## Ownership Layers
 
@@ -64,8 +64,9 @@ guarantee import after source files disappear.
 Workers construct only detached mesh and texture products. Material policy, asset
 lookup, candidate creation, dependency binding and graph publication remain on
 GameThread. The session yields between candidate operations and observes material
-completion with `HasPendingMaterialCompilation`, including canceled requests awaiting
-owner-side reap. It does not finish pending compilation from normal UI ticks.
+pending work with `HasPendingCompilation` across the owner's configurations.
+Cancellation detaches that consumer immediately. The session checks resource
+readiness before saving and leaves pending work to normal compiler delivery.
 
 Scene import resolves selected material slots and texture bindings to plan rows.
 DurinEd tracks new paths for the lifetime of each active submission.

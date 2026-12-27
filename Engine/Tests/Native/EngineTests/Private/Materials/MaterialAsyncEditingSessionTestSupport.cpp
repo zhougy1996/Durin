@@ -59,7 +59,7 @@ auto QualifyMaterialEditingSessionAsync() -> void
 	ASSERT_TRUE(Draft->SetMaterialExpressions(Expressions, Invalid));
 	EXPECT_FALSE(Session.FinishAndApply(Error));
 	EXPECT_FALSE(Error.empty());
-	EXPECT_EQ(Draft->GetMaterialCompileStatus().State, EMaterialCompileState::Failed);
+	EXPECT_EQ(Draft->GetMaterialResourceStatus().State, EMaterialResourceState::Failed);
 	EXPECT_EQ(Source->CaptureRootInputs(), Original);
 	EXPECT_FALSE(Package->IsDirty());
 	EXPECT_TRUE(Session.HasUnappliedChanges());
@@ -69,9 +69,9 @@ auto QualifyMaterialEditingSessionAsync() -> void
 	auto Outputs = Original;
 	Outputs.Get(EMaterialProperty::MP_Roughness).SetConstant({0.242713f});
 	ASSERT_TRUE(Draft->SetMaterialExpressions({}, Outputs));
-	ASSERT_TRUE(Draft->GetMaterialCompileStatus().HasUnsubmittedEdits());
+	ASSERT_TRUE(Draft->HasUnsubmittedEdits());
 	ASSERT_TRUE(Session.FinishAndApply(Error)) << Error;
-	EXPECT_TRUE(Draft->IsCompilationFinished());
+	EXPECT_FALSE(Draft->HasPendingCompilation());
 	EXPECT_EQ(CaptureMaterialOutputBindings(*Source), CaptureMaterialOutputBindings(Outputs));
 	EXPECT_FALSE(Session.HasUnappliedChanges());
 
@@ -82,16 +82,16 @@ auto QualifyMaterialEditingSessionAsync() -> void
 	ASSERT_TRUE(Draft->SetMaterialExpressions({}, Outputs));
 	std::this_thread::sleep_for(std::chrono::milliseconds(450));
 	FAssetCompilingManager::Get().ProcessAsyncTasks();
-	EXPECT_FALSE(Draft->GetMaterialCompileStatus().HasScheduledEdits());
+	EXPECT_FALSE(Draft->HasScheduledEdits());
 	FAssetCompilingManager::Get().FinishCompilationForObject(*Draft);
-	EXPECT_TRUE(Draft->GetMaterialCompileStatus().IsCurrent());
+	EXPECT_TRUE(Draft->GetMaterialResourceStatus().IsReady());
 	EXPECT_NE(Source->CaptureRootInputs(), Outputs);
 	// Evicting resident maps leaves the draft's installed map valid for Apply.
 	FMaterialShaderMap::ClearCache();
 	ASSERT_TRUE(RequestMaterialRecompile(*Draft));
-	ASSERT_TRUE(Draft->IsCompilationFinished());
+	ASSERT_FALSE(Draft->HasPendingCompilation());
 	Error.clear();
 	ASSERT_TRUE(Session.FinishAndApply(Error)) << Error;
-	EXPECT_TRUE(Draft->IsCompilationFinished());
+	EXPECT_FALSE(Draft->HasPendingCompilation());
 	EXPECT_EQ(CaptureMaterialOutputBindings(*Source), CaptureMaterialOutputBindings(Outputs));
 }

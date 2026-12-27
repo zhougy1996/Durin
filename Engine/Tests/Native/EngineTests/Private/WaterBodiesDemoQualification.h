@@ -115,7 +115,7 @@ static auto QualifyWaterBodiesDemo(Durin::FRendererModule& Renderer, bool bCooke
 	const auto Feature = FSceneInterface::GetDefaultFeatureLevel();
 	Material->CacheResourceShadersForRendering(Feature, EMaterialShaderPrecompileMode::Synchronous);
 	const auto Map = Material->GetGameThreadShaderMap(Feature);
-	ASSERT_TRUE(Map) << FormatMaterialProgramDiagnostics(Material->GetMaterialCompileDiagnostics(Feature));
+	ASSERT_TRUE(Map) << FormatMaterialProgramDiagnostics(Material->GetMaterialResourceDiagnostics(Feature));
 	EXPECT_TRUE(Map->IsComplete(Map->RequiredEntries));
 
 	// A successful draw can still precede publication of the sky capture.

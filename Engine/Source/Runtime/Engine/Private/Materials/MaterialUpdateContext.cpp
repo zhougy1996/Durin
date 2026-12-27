@@ -49,8 +49,10 @@ namespace Durin
 		auto Publish = [&](auto&& Self, DMaterialInterface* Owner) -> void {
 			if (!Affected.erase(Owner) || !IsValid(Owner)) return;
 			if (auto* Parent = Owner->GetParent()) Self(Self, Parent);
+#if DURIN_WITH_EDITOR
 			if (Notify)
 				if (auto* Instance = Cast<DMaterialInstance>(Owner)) Instance->RefreshParameterBindings(ParentChanged);
+#endif
 			Owner->CollectMaterialResources(*this);
 		};
 		for (auto* Root : Roots) Publish(Publish, Root);
@@ -66,7 +68,7 @@ namespace Durin
 	auto FMaterialUpdateContext::AddResource(const std::shared_ptr<FMaterial>& Resource) -> void
 	{
 		Resources.try_emplace(Resource, Resource->GetGameThreadShaderMap(),
-			Resource->GetEffectiveProperties(), Resource->HasPendingPreparation());
+			Resource->GetEffectiveProperties(), Resource->GetResourceStatus().State == EMaterialResourceState::Preparing);
 	}
 
 	auto FMaterialUpdateContext::AddProxy(const DMaterialInterface& Owner, FMaterialRenderProxy& Proxy, const std::shared_ptr<FMaterialResource>& Resource) -> void

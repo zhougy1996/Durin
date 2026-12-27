@@ -188,7 +188,9 @@ namespace Durin
 		for (auto* View : Resources.ViewStates) View->HZBOcclusionTester.Invalidate();
 		if (Cause == ERendererResourceInvalidationCause::ManualRetry)
 			Resources.DirectionalShadowRenderer.ReleaseResources_RenderThread();
+#if DURIN_WITH_EDITOR
 		Resources.Coordinator.Apply_RenderThread(Cause);
+#endif
 		CompileGlobalShaderMap();
 	}
 

@@ -1,3 +1,4 @@
+#if DURIN_WITH_EDITOR
 #include "Shader/ShaderMapPreparation.h"
 #include "Shader/ShaderCompilingManager.h"
 #include "Shader/IShaderBuildModule.h"
@@ -275,3 +276,4 @@ namespace Durin
 	}
 
 }
+#endif

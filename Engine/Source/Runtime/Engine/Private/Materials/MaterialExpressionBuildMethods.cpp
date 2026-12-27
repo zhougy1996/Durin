@@ -1,3 +1,4 @@
+#if DURIN_WITH_EDITOR
 #include "Materials/MaterialExpressionBuild.h"
 #include "Materials/MaterialExpressionPins.h"
 #include "Materials/MaterialParameterCollection.h"
@@ -126,21 +127,6 @@ namespace Durin
 		if (!Collection)
 			return Emitter.Fail("Collection parameter expression has no collection asset.");
 		Emitter.Output(0, Emitter.CollectionParameter(*Collection, ParameterId));
-	}
-
-	auto DMaterialExpressionNumeric::GetInputInfo(int32 Index) const -> FMaterialExpressionInputInfo
-	{
-		return GetNumericInputInfo(Index, {});
-	}
-
-	auto DMaterialExpressionNumeric::GetNumericInputInfo(int32 Index, std::initializer_list<std::string_view> Names,
-		MaterialPins::FTypes Types, bool bAllowImplicitCast) const -> FMaterialExpressionInputInfo
-	{
-		if (Index < 0 || static_cast<uint32>(Index) >= GetAuthoredInputCount()) return {};
-		const auto Name = static_cast<size_t>(Index) < Names.size() ? Names.begin()[Index] : std::string_view{"Value"};
-		FMaterialExpressionInputInfo Input{.Name = Name, .bAllowImplicitCast = bAllowImplicitCast, .AcceptedTypes = Types};
-		if (std::has_single_bit(Types)) Input.Type = EMaterialProgramValueType(std::countr_zero(Types));
-		return Input;
 	}
 
 	auto DMaterialExpressionAdd::Build(MIR::FEmitter& Emitter) const -> void
@@ -529,7 +515,7 @@ namespace Durin
 		Emitter.Output(0, Emitter.Emit(MIR::FComposite{Type, Op}, std::span<const MIR::FValueRef>(Scalars)));
 	}
 
-	#if DURIN_WITH_EDITORONLY_DATA
+#if DURIN_WITH_EDITORONLY_DATA
 	auto DMaterialExpressionComponentMask::GetOutput(int32 Index) const -> std::optional<FMaterialExpressionOutput>
 	{
 		const auto Count = std::ranges::count(GetChannels(), true);
@@ -755,26 +741,6 @@ namespace Durin
 
 	namespace
 	{
-		auto DescribeTextureSampleInput(FMaterialExpressionTextureSample Sample, int32 Index, EMaterialTextureReadMode Mode)
-			-> FMaterialExpressionInputInfo
-		{
-
-			using Type = EMaterialProgramValueType;
-			if (Index < 0) return {};
-			const bool bCube = Sample.Dimension == EMaterialTextureDimension::TextureCube;
-			const bool bParameter = Sample.bParameter;
-			const auto CoordinateType = bCube ? Type::Float3 : Type::Float2;
-			if (!bParameter && Index == 0) return {"Texture", bCube ? Type::TextureCube : Type::Texture2D};
-			switch (Index - (bParameter ? 0 : 1))
-			{
-			case 0: return {bCube ? "Direction" : "UV", CoordinateType};
-			case 1: return {"Mip Value", Type::Float, Mode == EMaterialTextureReadMode::Level || Mode == EMaterialTextureReadMode::Bias};
-			case 2: return {"DDX", CoordinateType, Mode == EMaterialTextureReadMode::Grad};
-			case 3: return {"DDY", CoordinateType, Mode == EMaterialTextureReadMode::Grad};
-			default: return {};
-			}
-		}
-
 #if DURIN_WITH_EDITORONLY_DATA
 		auto DescribeTextureSampleOutput(FMaterialExpressionTextureSample Sample, int32 Index) -> std::optional<FMaterialExpressionOutput>
 		{
@@ -790,27 +756,6 @@ namespace Durin
 		}
 #endif
 	}
-
-	auto DMaterialExpressionTextureSample2D::GetInputInfo(int32 Index) const -> FMaterialExpressionInputInfo
-	{
-		return DescribeTextureSampleInput(Sample, Index, ReadMode);
-	}
-
-	auto DMaterialExpressionTextureSampleCube::GetInputInfo(int32 Index) const -> FMaterialExpressionInputInfo
-	{
-		return DescribeTextureSampleInput(Sample, Index, ReadMode);
-	}
-
-	auto DMaterialExpressionTextureSampleParameter2D::GetInputInfo(int32 Index) const -> FMaterialExpressionInputInfo
-	{
-		return DescribeTextureSampleInput(Sample, Index, ReadMode);
-	}
-
-	auto DMaterialExpressionTextureSampleParameterCube::GetInputInfo(int32 Index) const -> FMaterialExpressionInputInfo
-	{
-		return DescribeTextureSampleInput(Sample, Index, ReadMode);
-	}
-
 #if DURIN_WITH_EDITORONLY_DATA
 	auto DMaterialExpressionTextureSample2D::GetOutput(int32 Index) const -> std::optional<FMaterialExpressionOutput>
 	{
@@ -912,3 +857,4 @@ namespace Durin
 		Emitter.Output(0, Emitter.MakeAttributes(std::move(Values)));
 	}
 }
+#endif

@@ -1,5 +1,7 @@
-#include "Shader/IShaderBuildModule.h"
 #include "ShaderCore.h"
+#if DURIN_WITH_EDITOR
+#include "Shader/IShaderBuildModule.h"
+#endif
 
 #include "DynamicRHI.h"
 #include "RHIGlobals.h"
@@ -33,11 +35,13 @@ namespace Durin
 		}
 	}
 
+#if DURIN_WITH_EDITOR
 	auto FShaderDataConfiguration::Authored(
 		EShaderTargetPlatform InTargetPlatform) -> FShaderDataConfiguration
 	{
-		return {.TargetPlatform = InTargetPlatform};
+		return {.Domain = EShaderDataDomain::Authored, .TargetPlatform = InTargetPlatform, .TargetProfile = EShaderTargetProfile::EditorValidation};
 	}
+#endif
 
 	auto FShaderDataConfiguration::Cooked(
 		std::filesystem::path InCookRoot,
@@ -50,6 +54,7 @@ namespace Durin
 
 	auto InitializeShaderData(FShaderDataConfiguration Configuration) -> FShaderOperationResult
 	{
+#if DURIN_WITH_EDITOR
 		if (Configuration.Domain == EShaderDataDomain::Authored)
 		{
 			if (Configuration.TargetPlatform != EShaderTargetPlatform::Win64
@@ -66,7 +71,9 @@ namespace Durin
 		{
 			return std::unexpected(std::string("Cooked Shader data forbids a ShaderBuild module."));
 		}
-		else if ((Configuration.TargetPlatform != EShaderTargetPlatform::Win64
+		else
+#endif
+		if (Configuration.Domain != EShaderDataDomain::Cooked || (Configuration.TargetPlatform != EShaderTargetPlatform::Win64
 				&& Configuration.TargetPlatform != EShaderTargetPlatform::MacOS)
 			|| Configuration.TargetProfile != EShaderTargetProfile::Game
 			|| Configuration.CookRoot.empty()
@@ -82,13 +89,18 @@ namespace Durin
 			return std::unexpected(std::string("Shader data domain is already initialized."));
 		}
 		State.Configuration = std::move(Configuration);
+#if DURIN_WITH_EDITOR
 		static const FShaderDataSelection AuthoredWin{EShaderDataDomain::Authored, VulkanShaderTarget};
 		static const FShaderDataSelection AuthoredMac{EShaderDataDomain::Authored, MetalShaderTarget};
+#endif
 		static const FShaderDataSelection CookedWin{EShaderDataDomain::Cooked, VulkanShaderTarget};
 		static const FShaderDataSelection CookedMac{EShaderDataDomain::Cooked, MetalLibraryShaderTarget};
 		const bool Mac = State.Configuration->TargetPlatform == EShaderTargetPlatform::MacOS;
-		State.Selection.store(State.Configuration->Domain == EShaderDataDomain::Cooked
-			? (Mac ? &CookedMac : &CookedWin) : (Mac ? &AuthoredMac : &AuthoredWin), std::memory_order_release);
+		const auto* Selection = Mac ? &CookedMac : &CookedWin;
+#if DURIN_WITH_EDITOR
+		if (State.Configuration->Domain == EShaderDataDomain::Authored) Selection = Mac ? &AuthoredMac : &AuthoredWin;
+#endif
+		State.Selection.store(Selection, std::memory_order_release);
 
 		return {};
 	}
@@ -113,10 +125,12 @@ namespace Durin
 	auto GetRuntimeShaderTarget() -> FShaderTargetIdentity
 	{
 		const auto& Selection = GetShaderDataSelection();
+#if DURIN_WITH_EDITOR
 		// An explicit backend can differ from the platform's authored shader default.
 		if (Selection.Domain == EShaderDataDomain::Authored)
 			if (const auto Backend = GetActiveRHIBackend())
 				return *Backend == ERHIBackend::Metal ? MetalShaderTarget : VulkanShaderTarget;
+#endif
 		return Selection.Target;
 	}
 

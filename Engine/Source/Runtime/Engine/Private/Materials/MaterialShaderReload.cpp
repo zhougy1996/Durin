@@ -1,6 +1,7 @@
+#if DURIN_WITH_EDITOR
 #include "MaterialShaderReload.h"
 #include "Materials/MaterialInterface.h"
-#include "MaterialCompileTypes.h"
+#include "Materials/MaterialProgramCompiler.h"
 #include "Plugins/PluginResources.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
@@ -258,3 +259,4 @@ namespace Durin::MaterialReload
 		return Result;
 	}
 }
+#endif

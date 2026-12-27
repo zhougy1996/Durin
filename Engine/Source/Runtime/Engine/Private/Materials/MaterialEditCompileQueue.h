@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 
+#if DURIN_WITH_EDITOR
 #include "DObject/WeakObjectPtr.h"
 
 namespace Durin::Private
@@ -56,3 +57,4 @@ namespace Durin::Private
 	// Shared by lifecycle and owner teardown, including edits before manager start.
 	auto GetMaterialEditCompileQueue() -> FMaterialEditCompileQueue&;
 }
+#endif

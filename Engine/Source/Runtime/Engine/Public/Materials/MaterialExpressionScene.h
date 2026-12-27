@@ -25,7 +25,9 @@ namespace Durin
 		ENGINE_API auto GetCreationName() const -> std::string_view override;
 		ENGINE_API auto GetCreationDescription() const -> std::string_view override;
 		ENGINE_API auto GetMenuCategory() const -> std::string_view override;
+#if DURIN_WITH_EDITOR
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
+#endif
 	};
 
 	DCLASS()
@@ -44,7 +46,9 @@ namespace Durin
 		ENGINE_API auto GetCreationName() const -> std::string_view override;
 		ENGINE_API auto GetCreationDescription() const -> std::string_view override;
 		ENGINE_API auto GetMenuCategory() const -> std::string_view override;
+#if DURIN_WITH_EDITOR
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
+#endif
 	};
 
 	DCLASS()
@@ -63,7 +67,9 @@ namespace Durin
 		ENGINE_API auto GetCreationName() const -> std::string_view override;
 		ENGINE_API auto GetCreationDescription() const -> std::string_view override;
 		ENGINE_API auto GetMenuCategory() const -> std::string_view override;
+#if DURIN_WITH_EDITOR
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
+#endif
 	};
 
 	DCLASS()
@@ -82,7 +88,9 @@ namespace Durin
 		ENGINE_API auto GetCreationName() const -> std::string_view override;
 		ENGINE_API auto GetCreationDescription() const -> std::string_view override;
 		ENGINE_API auto GetMenuCategory() const -> std::string_view override;
+#if DURIN_WITH_EDITOR
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
+#endif
 	};
 
 	DCLASS()
@@ -101,7 +109,9 @@ namespace Durin
 		ENGINE_API auto GetCreationName() const -> std::string_view override;
 		ENGINE_API auto GetCreationDescription() const -> std::string_view override;
 		ENGINE_API auto GetMenuCategory() const -> std::string_view override;
+#if DURIN_WITH_EDITOR
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
+#endif
 	};
 
 	DCLASS()
@@ -120,7 +130,9 @@ namespace Durin
 		ENGINE_API auto GetCreationName() const -> std::string_view override;
 		ENGINE_API auto GetCreationDescription() const -> std::string_view override;
 		ENGINE_API auto GetMenuCategory() const -> std::string_view override;
+#if DURIN_WITH_EDITOR
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
+#endif
 	};
 
 	DCLASS()
@@ -152,7 +164,9 @@ namespace Durin
 		EMaterialSceneTextureId SceneTextureId = EMaterialSceneTextureId::PostProcessInput0;
 		DPROPERTY(Edit)
 		bool bFiltered = true;
+#if DURIN_WITH_EDITOR
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
+#endif
 	};
 
 	// Device depth, positive view depth, validity. No-geometry is (clear, 0, 0).
@@ -181,7 +195,9 @@ namespace Durin
 		}
 		DPROPERTY()
 		FMaterialNumericInput Coordinates{2};
+#if DURIN_WITH_EDITOR
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
+#endif
 	};
 
 	DCLASS()
@@ -200,7 +216,9 @@ namespace Durin
 		ENGINE_API auto GetCreationName() const -> std::string_view override;
 		ENGINE_API auto GetCreationDescription() const -> std::string_view override;
 		ENGINE_API auto GetMenuCategory() const -> std::string_view override;
+#if DURIN_WITH_EDITOR
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
+#endif
 	};
 
 	DCLASS()
@@ -219,6 +237,8 @@ namespace Durin
 		ENGINE_API auto GetCreationName() const -> std::string_view override;
 		ENGINE_API auto GetCreationDescription() const -> std::string_view override;
 		ENGINE_API auto GetMenuCategory() const -> std::string_view override;
+#if DURIN_WITH_EDITOR
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
+#endif
 	};
 }

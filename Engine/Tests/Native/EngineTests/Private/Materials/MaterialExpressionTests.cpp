@@ -362,8 +362,7 @@ TEST(FMaterialExpressionTests, SnapshotFailureHasNoPayloadAndCanBeRetried)
 	Capture = SnapshotMaterialCompilerInput(*Instance, {});
 	ASSERT_TRUE(Capture);
 	EXPECT_TRUE(Capture.Diagnostics.empty());
-	EXPECT_TRUE(Capture.Snapshot->FunctionOwners.empty());
-	EXPECT_EQ(Capture.Snapshot->Input.StaticProperties, Instance->GetStaticProperties());
+	EXPECT_EQ(Capture.Snapshot->StaticProperties, Instance->GetStaticProperties());
 }
 
 TEST(FMaterialExpressionTests, TypedSnapshotIsDetachedFromCopiedInputsAndLaterEdits)
@@ -389,7 +388,7 @@ TEST(FMaterialExpressionTests, TypedSnapshotIsDetachedFromCopiedInputsAndLaterEd
 	ASSERT_TRUE(CompilerEnvironmentResult) << CompilerEnvironmentResult.error();
 	auto InitialCapture = SnapshotMaterialCompilerInput(*Material, Environment);
 	ASSERT_TRUE(InitialCapture);
-	auto& Initial = InitialCapture.Snapshot->Input;
+	auto& Initial = *InitialCapture.Snapshot;
 	const auto Before = Durin::Testing::TranslateMaterial(Initial);
 	ASSERT_TRUE(Before);
 	// Mutating a copied compiler input cannot affect either the owner or the original snapshot.
@@ -399,7 +398,7 @@ TEST(FMaterialExpressionTests, TypedSnapshotIsDetachedFromCopiedInputsAndLaterEd
 	EXPECT_FALSE(Initial.IR.GetValues().empty());
 	auto SnapshotCapture = SnapshotMaterialCompilerInput(*Material, Environment);
 	ASSERT_TRUE(SnapshotCapture);
-	auto& Snapshot = SnapshotCapture.Snapshot->Input;
+	auto& Snapshot = *SnapshotCapture.Snapshot;
 	const auto Direct = Durin::Testing::TranslateMaterial(Snapshot);
 	ASSERT_TRUE(Direct);
 	EXPECT_EQ(Direct.Identity, Before.Identity);
@@ -414,7 +413,7 @@ TEST(FMaterialExpressionTests, TypedSnapshotIsDetachedFromCopiedInputsAndLaterEd
 	EXPECT_EQ(RoughnessValue(Snapshot.IR), Captured);
 	auto ChangedCapture = SnapshotMaterialCompilerInput(*Material, Environment);
 	ASSERT_TRUE(ChangedCapture);
-	auto& Changed = ChangedCapture.Snapshot->Input;
+	auto& Changed = *ChangedCapture.Snapshot;
 	EXPECT_NE(RoughnessValue(Changed.IR), Captured);
 	EXPECT_EQ(RoughnessValue(Changed.IR), .125f);
 	Owned->Value = std::numeric_limits<float>::infinity();
@@ -479,11 +478,9 @@ TEST(FMaterialExpressionTests, MaterialPersistsTypedOutputsAndOwnedParameterDefa
 	EXPECT_NE(Material->GetExpressionCollection().Expressions[0].Get(), Parameter.Get());
 	Parameter->DefaultValue = {.9, .9, .9, 0};
 	const auto Applied = Material->GetExpressionCollection().Expressions;
-	const auto AuthoredRevision = Material->GetMaterialProgramRevision();
 	auto BrokenOutputs = Outputs; BrokenOutputs.Get(EMaterialProperty::MP_Normal) = {NewObject<DMaterialExpressionScalarConstant>()};
 	EXPECT_FALSE(Material->SetMaterialExpressions(Expressions, BrokenOutputs));
 	EXPECT_EQ(Material->GetExpressionCollection().Expressions, Applied);
-	EXPECT_EQ(Material->GetMaterialProgramRevision(), AuthoredRevision);
 	ASSERT_TRUE(Material->SetParameterValueByInfo({.Name = Parameter->Metadata.Name}, FMaterialParameterValue::MakeVector4({.6, .7, .8, 0})));
 	const auto* Owned = Cast<DMaterialExpressionVector4Parameter>(Applied[0].Get());
 	ASSERT_NE(Owned, nullptr); EXPECT_EQ(Owned->DefaultValue, FVector4(.6, .7, .8, 0));
@@ -713,7 +710,7 @@ TEST(FMaterialExpressionTests, FunctionCustomOutputsAreNeitherMaterialRootsNorVa
 	ASSERT_TRUE(Material->SetMaterialExpressions(std::array<DMaterialExpression*, 1>{Call}, Roots));
 	const auto Capture = SnapshotMaterialCompilerInput(*Material, {});
 	ASSERT_TRUE(Capture) << FormatMaterialProgramDiagnostics(Capture.Diagnostics);
-	EXPECT_TRUE(Capture.Snapshot->Input.IR.GetCustomOutputRoots().empty());
+	EXPECT_TRUE(Capture.Snapshot->IR.GetCustomOutputRoots().empty());
 
 	Output->Source = {Water};
 	ASSERT_TRUE(Function->SetFunctionExpressions(Body));
@@ -1377,7 +1374,7 @@ TEST(FMaterialExpressionTests, BuildSamplesAndSurfaceAttributesWithoutProgramNod
 	EXPECT_NE(Source.Source.find("Sample("), std::string::npos);
 	const auto Compiled = Testing::CompileMaterial(CompilerInput);
 	ASSERT_TRUE(Compiled);
-	EXPECT_EQ(Compiled->CompiledShaders.size(), GetDefaultMaterialShaderEntries().size());
+	EXPECT_EQ(Compiled->CompiledShaders.size(), Compiled->RequiredEntries.size());
 	Get->AttributeIDs = {FMaterialAttributeDefinitionMap::GetID(EMaterialProperty::MP_Normal)};
 	EXPECT_FALSE(MIR::BuildGraph(Roots));
 }

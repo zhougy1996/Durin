@@ -26,10 +26,12 @@ namespace Durin
 	ENUM_CLASS_FLAGS(EMaterialExpressionSetParameterValueFlags);
 #endif
 
+#if DURIN_WITH_EDITOR
 	namespace MIR
 	{
 		class FEmitter;
 	}
+#endif
 
 	DSTRUCT()
 	struct FMaterialExpressionLayout
@@ -94,8 +96,10 @@ namespace Durin
 	public:
 		explicit DMaterialExpression(const FObjectInitializer& Initializer) : Super(Initializer) {}
 		ENGINE_API auto PostInitProperties() -> void override;
+#if DURIN_WITH_EDITORONLY_DATA
 		ENGINE_API auto PreEditChangeProperty(FPropertyEditProposal& Proposal) -> std::expected<void, FObjectValidationError> override;
 		ENGINE_API auto PostEditChangeProperty(const FPropertyChangedEvent& Event) -> void override;
+#endif
 		virtual auto GetTextureSampleInfo() const -> std::optional<FMaterialExpressionTextureSample> { return {}; }
 		// A creation name opts the concrete class into reflection-based discovery.
 		virtual auto GetCreationName() const -> std::string_view { return {}; }
@@ -168,7 +172,9 @@ namespace Durin
 		virtual auto GetShaderFunctionSource() const -> std::string_view { return {}; }
 
 		// Emits this node once per graph invocation and registers all of its outputs.
+#if DURIN_WITH_EDITOR
 		ENGINE_API virtual auto Build(MIR::FEmitter& Emitter) const -> void = 0;
+#endif
 
 	private:
 		// Addresses of reflected fixed fields remain valid for the lifetime of this object.

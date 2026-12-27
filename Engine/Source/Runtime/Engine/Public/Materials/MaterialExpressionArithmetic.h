@@ -52,7 +52,9 @@ namespace Durin
 			return nullptr;
 		}
 
+#if DURIN_WITH_EDITOR
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
+#endif
 	};
 
 	DCLASS()
@@ -85,7 +87,9 @@ namespace Durin
 			return nullptr;
 		}
 
+#if DURIN_WITH_EDITOR
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
+#endif
 	};
 
 	DCLASS()
@@ -118,7 +122,9 @@ namespace Durin
 			return nullptr;
 		}
 
+#if DURIN_WITH_EDITOR
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
+#endif
 	};
 
 	DCLASS()
@@ -151,7 +157,9 @@ namespace Durin
 			return nullptr;
 		}
 
+#if DURIN_WITH_EDITOR
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
+#endif
 	};
 
 	DCLASS()
@@ -184,7 +192,9 @@ namespace Durin
 			return nullptr;
 		}
 
+#if DURIN_WITH_EDITOR
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
+#endif
 	};
 
 	DCLASS()
@@ -217,7 +227,9 @@ namespace Durin
 			return nullptr;
 		}
 
+#if DURIN_WITH_EDITOR
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
+#endif
 	};
 
 	// Owns only the inputs and width required by Negate.
@@ -234,7 +246,9 @@ namespace Durin
 		DPROPERTY()
 		FMaterialNumericInput Input;
 
+#if DURIN_WITH_EDITOR
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
+#endif
 
 	};
 
@@ -255,7 +269,9 @@ namespace Durin
 		auto IsInputConnectionRequired(int32) const -> bool override { return false; }
 #endif
 
+#if DURIN_WITH_EDITOR
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
+#endif
 
 	};
 
@@ -272,7 +288,9 @@ namespace Durin
 		DPROPERTY()
 		FMaterialExpressionInput Input;
 
+#if DURIN_WITH_EDITOR
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
+#endif
 
 	};
 
@@ -289,7 +307,9 @@ namespace Durin
 		DPROPERTY()
 		FMaterialExpressionInput Input;
 
+#if DURIN_WITH_EDITOR
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
+#endif
 	};
 
 	DCLASS()
@@ -308,7 +328,9 @@ namespace Durin
 		DPROPERTY()
 		float Period = 1.f;
 
+#if DURIN_WITH_EDITOR
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
+#endif
 	};
 
 	DCLASS()
@@ -327,7 +349,9 @@ namespace Durin
 		DPROPERTY()
 		float Period = 1.f;
 
+#if DURIN_WITH_EDITOR
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
+#endif
 	};
 
 	DCLASS()
@@ -358,7 +382,9 @@ namespace Durin
 			return nullptr;
 		}
 
+#if DURIN_WITH_EDITOR
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
+#endif
 	};
 
 	DCLASS()
@@ -372,7 +398,9 @@ namespace Durin
 		ENGINE_API auto GetCreationDescription() const -> std::string_view override;
 		DPROPERTY()
 		FMaterialExpressionInput Input;
+#if DURIN_WITH_EDITOR
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
+#endif
 	};
 
 	DCLASS()
@@ -386,7 +414,9 @@ namespace Durin
 		ENGINE_API auto GetCreationDescription() const -> std::string_view override;
 		DPROPERTY()
 		FMaterialExpressionInput Input;
+#if DURIN_WITH_EDITOR
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
+#endif
 	};
 
 	DCLASS()
@@ -400,7 +430,9 @@ namespace Durin
 		ENGINE_API auto GetCreationDescription() const -> std::string_view override;
 		DPROPERTY()
 		FMaterialExpressionInput Input;
+#if DURIN_WITH_EDITOR
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
+#endif
 	};
 
 	DCLASS()
@@ -414,7 +446,9 @@ namespace Durin
 		ENGINE_API auto GetCreationDescription() const -> std::string_view override;
 		DPROPERTY()
 		FMaterialExpressionInput Input;
+#if DURIN_WITH_EDITOR
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
+#endif
 	};
 
 	DCLASS()
@@ -428,7 +462,9 @@ namespace Durin
 		ENGINE_API auto GetCreationDescription() const -> std::string_view override;
 		DPROPERTY()
 		FMaterialExpressionInput Input;
+#if DURIN_WITH_EDITOR
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
+#endif
 	};
 
 	DCLASS()
@@ -442,7 +478,9 @@ namespace Durin
 		ENGINE_API auto GetCreationDescription() const -> std::string_view override;
 		DPROPERTY()
 		FMaterialExpressionInput Input;
+#if DURIN_WITH_EDITOR
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
+#endif
 	};
 
 	DCLASS()
@@ -456,7 +494,9 @@ namespace Durin
 		ENGINE_API auto GetCreationDescription() const -> std::string_view override;
 		DPROPERTY()
 		FMaterialExpressionInput Input;
+#if DURIN_WITH_EDITOR
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
+#endif
 	};
 
 	DCLASS()
@@ -476,7 +516,9 @@ namespace Durin
 		FMaterialExpressionInput A;
 		DPROPERTY()
 		FMaterialExpressionInput B;
+#if DURIN_WITH_EDITOR
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
+#endif
 	};
 
 	DCLASS()
@@ -511,7 +553,9 @@ namespace Durin
 			return nullptr;
 		}
 
+#if DURIN_WITH_EDITOR
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
+#endif
 	};
 
 	DCLASS()
@@ -554,7 +598,9 @@ namespace Durin
 			return nullptr;
 		}
 
+#if DURIN_WITH_EDITOR
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
+#endif
 	};
 
 	DCLASS()
@@ -568,7 +614,9 @@ namespace Durin
 		ENGINE_API auto GetCreationDescription() const -> std::string_view override;
 		DPROPERTY()
 		FMaterialExpressionInput Input;
+#if DURIN_WITH_EDITOR
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
+#endif
 	};
 
 	DCLASS()
@@ -588,7 +636,9 @@ namespace Durin
 		FMaterialNumericInput Incident;
 		DPROPERTY()
 		FMaterialNumericInput Normal;
+#if DURIN_WITH_EDITOR
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
+#endif
 	};
 
 	DENUM()
@@ -639,7 +689,9 @@ namespace Durin
 			return nullptr;
 		}
 
+#if DURIN_WITH_EDITOR
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
+#endif
 	};
 
 	DCLASS()
@@ -683,6 +735,8 @@ namespace Durin
 			return nullptr;
 		}
 
+#if DURIN_WITH_EDITOR
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
+#endif
 	};
 }

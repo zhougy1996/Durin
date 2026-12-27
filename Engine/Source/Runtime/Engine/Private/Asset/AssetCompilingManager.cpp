@@ -1,8 +1,10 @@
 #include "Asset/AssetCompilingManager.h"
+#if DURIN_WITH_EDITOR
+#include "Shader/ShaderCompilingManager.h"
+#endif
 #include "Tasks/TaskScheduler.h"
 #include "Tasks/Task.h"
 #include "Asset/AssetCompilationNotifications.h"
-#include "Shader/ShaderCompilingManager.h"
 #include "Asset/AssetBuildScheduler.h"
 #include "Asset/AssetBuildTask.h"
 
@@ -550,10 +552,12 @@ namespace Durin
 			// The aggregate owns built-in registrations until process shutdown.
 			Result.Handle.Generation = 0;
 		};
+#if DURIN_WITH_EDITOR
 		RegisterBuiltIn({
 			.Name = FName("Durin.Shader"),
 			.AssetClasses = {DMaterial::StaticClass(), DMaterialInstance::StaticClass()},
 			.Manager = std::shared_ptr<IAssetCompilingManager>(&FShaderCompilingManager::Get(), [](IAssetCompilingManager*) {})});
+#endif
 #if DURIN_WITH_EDITORONLY_DATA
 		RegisterBuiltIn({
 			.Name = FName("Durin.Texture"),

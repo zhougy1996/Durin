@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 
+#if DURIN_WITH_EDITOR
 #include "Modules/ModuleManager.h"
 #include "RenderCoreAPI.h"
 #include "Shader/ShaderCompilerCore.h"
@@ -111,3 +112,4 @@ namespace Durin
 		const std::function<bool()>& IsCancelled = {},
 		const FMaterialShaderCodeTable& MaterialCode = {}) -> FShaderCompletion;
 }
+#endif

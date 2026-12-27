@@ -200,6 +200,10 @@ TEST(FMaterialCookTests, StaticSwitchAndTextureOverridesCookWithTheirDependencie
 		ObjectPackage::FLinkerTables Package;
 		const auto File = Output / "Content" / (Path.ToString().substr(1) + ".dasset");
 		ASSERT_TRUE(Testing::ReadTestLinker(File, Path, Package)) << File;
+		for (const auto& Export : Package.Exports)
+			EXPECT_FALSE(Export.ClassName.contains("MaterialExpression") || Export.ClassName.contains("EditorOnlyData")) << Export.ClassName;
+		for (const auto& Import : Package.Imports)
+			EXPECT_FALSE(Import.ClassName.contains("MaterialExpression")) << Import.ClassName;
 		const auto* Field = Durin::Testing::FindTestTag(Package, "ProgramData");
 		ASSERT_TRUE(Field);
 		StoredSizes.push_back(Field->Value.Bytes.size());
@@ -221,7 +225,7 @@ TEST(FMaterialCookTests, StaticSwitchAndTextureOverridesCookWithTheirDependencie
 			Env.BaseMaterialId = Base->GetStateId();
 			auto Snapshot = SnapshotMaterialCompilerInput(*Owner, Env);
 			ASSERT_TRUE(Snapshot);
-			const auto Result = Testing::CompileMaterial(Snapshot.Snapshot->Input);
+			const auto Result = Testing::CompileMaterial(*Snapshot.Snapshot);
 			ASSERT_TRUE(Result);
 			const auto& Map = *Result;
 			const auto& Program = Map.GetUniformExpressionSet().Preshader;

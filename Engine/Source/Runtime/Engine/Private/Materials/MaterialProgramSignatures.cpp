@@ -1,3 +1,4 @@
+#if DURIN_WITH_EDITOR
 #include "Materials/MaterialIR.h"
 #include "MaterialIRValidation.h"
 #include "MaterialNumericOperations.h"
@@ -321,3 +322,4 @@ namespace Durin
 		return Semantics->Stages;
 	}
 }
+#endif

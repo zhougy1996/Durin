@@ -37,7 +37,9 @@ namespace Durin
 		EMaterialCoordinateSpace Source = EMaterialCoordinateSpace::Object;
 		DPROPERTY()
 		EMaterialCoordinateSpace Destination = EMaterialCoordinateSpace::World;
+#if DURIN_WITH_EDITOR
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
+#endif
 	};
 
 	DCLASS()
@@ -68,7 +70,9 @@ namespace Durin
 		EMaterialCoordinateSpace Source = EMaterialCoordinateSpace::Object;
 		DPROPERTY()
 		EMaterialCoordinateSpace Destination = EMaterialCoordinateSpace::World;
+#if DURIN_WITH_EDITOR
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
+#endif
 	};
 
 	DCLASS()
@@ -99,6 +103,8 @@ namespace Durin
 		EMaterialCoordinateSpace Source = EMaterialCoordinateSpace::Object;
 		DPROPERTY()
 		EMaterialCoordinateSpace Destination = EMaterialCoordinateSpace::World;
+#if DURIN_WITH_EDITOR
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
+#endif
 	};
 }

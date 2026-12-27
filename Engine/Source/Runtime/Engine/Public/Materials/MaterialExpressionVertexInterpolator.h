@@ -22,6 +22,8 @@ namespace Durin
 
 		DPROPERTY()
 		FMaterialNumericInput Input;
+#if DURIN_WITH_EDITOR
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
+#endif
 	};
 }

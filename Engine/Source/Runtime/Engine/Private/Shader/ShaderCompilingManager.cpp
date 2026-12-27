@@ -1,13 +1,12 @@
+#if DURIN_WITH_EDITOR
 #include "Shader/ShaderCompilingManager.h"
 #include "ShaderCore.h"
 #include "Shader/IShaderBuildModule.h"
 #include "Threading/RunnableThread.h"
 #include "Materials/MaterialTranslatedProgram.h"
 #include "Materials/MaterialCompileLifecycle.h"
-#if DURIN_WITH_EDITOR
-	#include "DerivedDataRequestOwner.h"
-	#include "Materials/MaterialTranslation.h"
-#endif
+#include "DerivedDataRequestOwner.h"
+#include "Materials/MaterialTranslation.h"
 
 namespace Durin
 {
@@ -277,7 +276,6 @@ namespace Durin
 		{ std::lock_guard Lock(JobMutex); for (const auto& Item : Groups) if (auto Group = Item.lock()) Pending.push_back(std::move(Group)); }
 		return std::ranges::count_if(Pending, [](const auto& Group) { return !Group->bMaterialCompilation && !Group->IsComplete(); });
 	}
-#if DURIN_WITH_EDITOR
 	auto FShaderCompilingManager::SubmitCompileJobs(const std::shared_ptr<FMaterialShaderMap>& Map,
 		std::shared_ptr<FMaterialTranslatedProgram> Translation) -> void
 	{
@@ -318,5 +316,5 @@ namespace Durin
 		if (Map->bCanceled) Jobs->RequestCancel();
 		Get().SubmitJobs(*Jobs);
 	}
-#endif
 }
+#endif

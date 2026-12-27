@@ -79,7 +79,7 @@ namespace Durin
 			if (!Map || !Map->IsCompleteDefaultSurface())
 			{
 				DURIN_ERROR_CATEGORY("Material", "DefaultAssetUnavailable: '{}' requires a complete surface map for feature level {}. {}",
-					DefaultMaterialObjectPath, static_cast<uint32>(Level), FormatMaterialProgramDiagnostics(Material->GetMaterialCompileDiagnostics()));
+					DefaultMaterialObjectPath, static_cast<uint32>(Level), FormatMaterialProgramDiagnostics(Material->GetMaterialResourceDiagnostics()));
 				return false;
 			}
 			auto& Proxy = Proxies[size_t(Level)];

@@ -33,7 +33,9 @@ namespace Durin
 		FName Name = "StaticBool";
 		DPROPERTY(Edit)
 		bool DefaultValue = false;
+#if DURIN_WITH_EDITOR
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
+#endif
 	};
 
 	DCLASS()
@@ -56,7 +58,9 @@ namespace Durin
 		FMaterialNumericInput FalseValue;
 		DPROPERTY()
 		FMaterialNumericInput TrueValue;
+#if DURIN_WITH_EDITOR
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
+#endif
 	};
 
 	DCLASS()
@@ -85,7 +89,9 @@ namespace Durin
 			return Index == 0 && Super::IsInputConnectionRequired(Index);
 		}
 #endif
+#if DURIN_WITH_EDITOR
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
+#endif
 	};
 
 	DCLASS()
@@ -116,6 +122,8 @@ namespace Durin
 			return Index == 0 && Super::IsInputConnectionRequired(Index);
 		}
 #endif
+#if DURIN_WITH_EDITOR
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
+#endif
 	};
 }

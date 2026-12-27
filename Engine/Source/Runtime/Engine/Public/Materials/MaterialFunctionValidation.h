@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 
+#if DURIN_WITH_EDITOR
 #include "Materials/MaterialFunctionTypes.h"
 #include "Materials/MaterialProgramTypes.h"
 
@@ -13,3 +14,4 @@ namespace Durin
 	ENGINE_API auto ValidateMaterialFunctionDependencies(std::span<DMaterialFunctionInterface* const> Roots,
 		std::string_view OwnerPath = {}) -> FMaterialProgramValidationResult;
 }
+#endif

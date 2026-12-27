@@ -1,4 +1,6 @@
+#if DURIN_WITH_EDITOR
 #include "Materials/MaterialProgramCompiler.h"
+#include "Materials/MaterialFunctionTypes.h"
 #include "Materials/MaterialAttributeDefinitionMap.h"
 #include "Materials/MaterialCustomOutput.h"
 #include "MaterialIRValidation.h"
@@ -161,3 +163,4 @@ namespace Durin
 		return Result;
 	}
 }
+#endif

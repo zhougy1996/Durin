@@ -63,7 +63,7 @@ namespace
 	{
 		if (Material.CompileEdits() && FinishMaterialCompileForTest(Material) && Material.GetGameThreadShaderMap())
 			return ::testing::AssertionSuccess();
-		return ::testing::AssertionFailure() << FormatMaterialProgramDiagnostics(Material.GetMaterialCompileDiagnostics(),
+		return ::testing::AssertionFailure() << FormatMaterialProgramDiagnostics(Material.GetMaterialResourceDiagnostics(),
 			"Material compilation did not produce a shader map.");
 	}
 

@@ -1,3 +1,4 @@
+#if DURIN_WITH_EDITOR
 #include "MaterialValueBuilder.h"
 #include "MaterialIRValidation.h"
 #include "MaterialNumericOperations.h"
@@ -169,3 +170,4 @@ namespace Durin::MIR
 		return Intern(std::move(Value));
 	}
 }
+#endif

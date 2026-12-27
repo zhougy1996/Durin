@@ -133,7 +133,7 @@ namespace Durin
 		// direct caller may already have replaced the map on the same resource.
 		std::unordered_map<FSceneInterface*, std::vector<FMaterialRenderProxy*>> Scenes;
 		const auto Installed = [](const FMaterial& Material) {
-			return FPublication{Material.GetRenderingThreadShaderMap(), Material.GetEffectiveProperties(), Material.IsCompiling_RenderThread()};
+			return FPublication{Material.GetRenderingThreadShaderMap(), Material.GetEffectiveProperties(), Material.IsPreparing_RenderThread()};
 		};
 		const auto Incoming = [&](const std::shared_ptr<const FMaterial>& Material) {
 			const auto It = Updates.find(std::const_pointer_cast<FMaterial>(Material));
@@ -173,7 +173,7 @@ namespace Durin
 			Scene->InvalidateOcclusionHistory_RenderThread();
 		}
 		for (auto& [Material, State] : Updates)
-			Material->SetRenderingThreadShaderMap(std::move(State.ShaderMap), State.Properties, State.Compiling);
+			Material->SetRenderingThreadShaderMap(std::move(State.ShaderMap), State.Properties, State.Preparing);
 		for (auto& [Proxy, Material, Parameters] : Items)
 		{
 			if (Proxy->bOwnerReleased) continue;
@@ -330,7 +330,7 @@ namespace Durin
 	{
 		CheckRenderingThread();
 		const auto* Map = GetShaderMap_RenderThread();
-		if (!Map || MaterialResource->IsCompiling_RenderThread() || Map->MaterialModifiesMeshPosition()) return false;
+		if (!Map || MaterialResource->IsPreparing_RenderThread() || Map->MaterialModifiesMeshPosition()) return false;
 		const auto* Material = GetMaterialNoFallback(GetFeatureLevel());
 		bHasValidatedOpaqueDepth = Material && Material->IsRenderingThreadShaderMapComplete()
 			&& !Material->IsSky() && Material->GetBlendMode() == EMaterialBlendMode::Opaque

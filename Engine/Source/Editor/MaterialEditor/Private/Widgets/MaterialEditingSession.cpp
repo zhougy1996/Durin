@@ -103,8 +103,8 @@ namespace Durin::MaterialEditor
 		const bool bSemantic = Draft.Change == EMaterialDraftChange::Semantic;
 		if (bSemantic)
 		{
-			const auto Status = Working->GetMaterialCompileStatus();
-			if (Status.HasUnsubmittedEdits() || (!Status.IsCurrent() && Working->IsCompilationFinished()))
+			const auto Status = Working->GetMaterialResourceStatus();
+			if (Working->HasUnsubmittedEdits() || (!Status.IsReady() && !Working->HasPendingCompilation()))
 				Working->CompileEdits();
 			FAssetCompilingManager::Get().FinishCompilationForObject(*Working);
 			if (!CheckSource(Error)) return false;
@@ -113,7 +113,7 @@ namespace Durin::MaterialEditor
 				Error = "The draft changed while Apply was compiling it. Apply the latest edits again.";
 				return false;
 			}
-			if (!Working->GetMaterialCompileStatus().IsCurrent())
+			if (!Working->GetMaterialResourceStatus().IsReady())
 			{
 				Error = "Apply requires a successful compilation of the current preview. Compile the latest edits and retry.";
 				return false;
@@ -134,7 +134,7 @@ namespace Durin::MaterialEditor
 						: Result.Diagnostics.front().Message;
 					return false;
 				}
-				if (Source->GetMaterialCompileStatus().HasUnsubmittedEdits()) Source->CompileEdits();
+				if (Source->HasUnsubmittedEdits()) Source->CompileEdits();
 				Source->SetEditCompileMode(PreviousMode);
 			}
 			else

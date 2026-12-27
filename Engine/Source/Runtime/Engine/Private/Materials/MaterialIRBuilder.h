@@ -1,5 +1,8 @@
 #pragma once
 
+#include "CoreMinimal.h"
+
+#if DURIN_WITH_EDITOR
 #include "Materials/MaterialIR.h"
 
 namespace Durin::MIR
@@ -33,3 +36,4 @@ namespace Durin::MIR
 		std::unique_ptr<FModule::FStorage> Storage;
 	};
 }
+#endif

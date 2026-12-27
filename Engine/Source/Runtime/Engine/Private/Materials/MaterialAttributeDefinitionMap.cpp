@@ -1,25 +1,7 @@
 #include "Materials/MaterialAttributeDefinitionMap.h"
-#include "Materials/MaterialProgramCompiler.h"
-#include "MaterialIRBuilder.h"
 
 namespace Durin
 {
-	MIR::FModuleRoots::FModuleRoots()
-	{
-		const auto AddRoot = [&](const FMaterialAttributeDefinition& Definition) {
-			AttributeRoots.push_back({.AttributeID = Definition.AttributeID,
-				.Type = Definition.Semantics.Type, .LegalStages = Definition.Semantics.Stages,
-				.Literal = Definition.DefaultValue});
-		};
-		for (const auto& Definition : FMaterialAttributeDefinitionMap::GetDefinitions()) AddRoot(Definition);
-	}
-	auto MIR::FModuleRoots::Attribute(EMaterialProperty Property) -> FAttributeRoot&
-	{
-		auto ID = FMaterialAttributeDefinitionMap::GetID(Property);
-		for (auto& Root : AttributeRoots) if (Root.AttributeID == ID) return Root;
-		check(false);
-		return AttributeRoots.front();
-	}
 	auto FMaterialAttributeDefinitionMap::GetDefinitions() -> std::span<const FMaterialAttributeDefinition>
 	{
 		using P = EMaterialProperty;

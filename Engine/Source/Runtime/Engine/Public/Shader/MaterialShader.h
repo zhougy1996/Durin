@@ -91,21 +91,29 @@ namespace Durin
 		const FMaterialShaderBindingLayout* MaterialBindings = nullptr;
 	};
 
+	struct FMaterialShaderCallbacks
+	{
+		bool (*ShouldCompile)(const FMaterialShaderPermutationParameters&) = nullptr;
+#if DURIN_WITH_EDITOR
+		void (*ModifyEnvironment)(const FMaterialShaderPermutationParameters&, FShaderCompileOptions&) = nullptr;
+#endif
+	};
+
 	class FMaterialShaderPolicy
 	{
 	public:
 		FMaterialShaderPolicy(const FShaderType& InType, std::optional<FMaterialShaderEntryDescriptor> InDescription,
-			bool (*InMaterialPolicy)(const FMaterialShaderPermutationParameters&),
-			void (*InMaterialEnvironment)(const FMaterialShaderPermutationParameters&, FShaderCompileOptions&));
+			FMaterialShaderCallbacks InCallbacks);
 		ENGINE_API ~FMaterialShaderPolicy();
 		const FShaderType& Type;
 		auto GetMaterialEntryDescriptor() const -> const FMaterialShaderEntryDescriptor* { return Description ? &*Description : nullptr; }
 		auto ShouldCompileMaterialPermutation(const FMaterialShaderPermutationParameters& Parameters) const -> bool;
+#if DURIN_WITH_EDITOR
 		auto ModifyMaterialCompilationEnvironment(const FMaterialShaderPermutationParameters& Parameters, FShaderCompileOptions& Options) const -> void;
+#endif
 	private:
 		std::optional<FMaterialShaderEntryDescriptor> Description;
-		bool (*MaterialPolicy)(const FMaterialShaderPermutationParameters&) = nullptr;
-		void (*MaterialEnvironment)(const FMaterialShaderPermutationParameters&, FShaderCompileOptions&) = nullptr;
+		FMaterialShaderCallbacks Callbacks;
 
 	};
 
@@ -122,8 +130,7 @@ namespace Durin
 			FModifyCompilationEnvironmentFunction InModifyCompilationEnvironment,
 			const FShaderParametersMetadata* InParametersMetadata = nullptr,
 			std::optional<FMaterialShaderEntryDescriptor> InDescription = {},
-			bool (*InMaterialPolicy)(const FMaterialShaderPermutationParameters&) = nullptr,
-			void (*InMaterialEnvironment)(const FMaterialShaderPermutationParameters&, FShaderCompileOptions&) = nullptr);
+			FMaterialShaderCallbacks InCallbacks = {});
 
 	private:
 		FMaterialShaderPolicy Policy;
@@ -153,8 +160,7 @@ namespace Durin
 			FModifyCompilationEnvironmentFunction InModifyCompilationEnvironment,
 			const FShaderParametersMetadata* InParametersMetadata = nullptr,
 			std::optional<FMaterialShaderEntryDescriptor> InDescription = {},
-			bool (*InMaterialPolicy)(const FMaterialShaderPermutationParameters&) = nullptr,
-			void (*InMaterialEnvironment)(const FMaterialShaderPermutationParameters&, FShaderCompileOptions&) = nullptr);
+			FMaterialShaderCallbacks InCallbacks = {});
 
 		auto GetMaterialEntryDescriptor() const -> const FMaterialShaderEntryDescriptor*
 		{ return Policy.GetMaterialEntryDescriptor(); }
@@ -180,18 +186,18 @@ namespace Durin
 		return true;
 	}
 
+#if DURIN_WITH_EDITOR
 	template<typename ShaderType>
 	auto ModifyMaterialShaderCompilationEnvironment(
 		const FShaderPermutationParameters& Parameters,
 		FShaderCompileOptions& Options) -> void
 	{
-        if (!std::ranges::any_of(Options.Macros, [](const auto& M) { return M.Name == "DURIN_STAGE_PARAMETER_SPACES"; }))
-            Options.Macros.emplace_back("DURIN_STAGE_PARAMETER_SPACES", "1");
 		if constexpr (requires {
 			ShaderType::ModifyCompilationEnvironment(Parameters, Options);
 		})
 			ShaderType::ModifyCompilationEnvironment(Parameters, Options);
 	}
+#endif
 
 	template<typename ShaderType>
 	auto GetMaterialCompilationDescription() -> std::optional<FMaterialShaderEntryDescriptor>
@@ -211,12 +217,14 @@ namespace Durin
 			return ShaderType::ShouldCompileMaterialPermutation(P);
 		return true;
 	}
+#if DURIN_WITH_EDITOR
 	template<typename ShaderType>
 	auto ModifyMaterialCompilationEnvironment(const FMaterialShaderPermutationParameters& P, FShaderCompileOptions& O) -> void
 	{
 		if constexpr (requires { ShaderType::ModifyMaterialCompilationEnvironment(P, O); })
 			ShaderType::ModifyMaterialCompilationEnvironment(P, O);
 	}
+#endif
 
 	template<typename ShaderType>
 	auto MakeMaterialShaderType(
@@ -232,9 +240,17 @@ namespace Durin
 			InName, InVirtualShaderPath, InFrequency, InEntryPoint,
 			&CreateDefaultShaderInstance<ShaderType>,
 			&ShouldCompileMaterialShaderPermutation<ShaderType>,
+#if DURIN_WITH_EDITOR
 			&ModifyMaterialShaderCompilationEnvironment<ShaderType>,
+#else
+			nullptr,
+#endif
 			InParametersMetadata, GetMaterialCompilationDescription<ShaderType>(),
-			&ShouldCompileMaterialPermutation<ShaderType>, &ModifyMaterialCompilationEnvironment<ShaderType>);
+			{&ShouldCompileMaterialPermutation<ShaderType>,
+#if DURIN_WITH_EDITOR
+				&ModifyMaterialCompilationEnvironment<ShaderType>
+#endif
+			});
 	}
 
 	#define DURIN_DECLARE_MATERIAL_SHADER(ShaderClass, Resolve, VirtualPathLiteral, FrequencyValue, EntryPointLiteral) \
@@ -273,9 +289,17 @@ namespace Durin
 			InName, InVirtualShaderPath, InFrequency, InEntryPoint,
 			&CreateDefaultShaderInstance<ShaderType>,
 			&ShouldCompileMaterialShaderPermutation<ShaderType>,
+#if DURIN_WITH_EDITOR
 			&ModifyMaterialShaderCompilationEnvironment<ShaderType>,
+#else
+			nullptr,
+#endif
 			InParametersMetadata, GetMaterialCompilationDescription<ShaderType>(),
-			&ShouldCompileMaterialPermutation<ShaderType>, &ModifyMaterialCompilationEnvironment<ShaderType>);
+			{&ShouldCompileMaterialPermutation<ShaderType>,
+#if DURIN_WITH_EDITOR
+				&ModifyMaterialCompilationEnvironment<ShaderType>
+#endif
+			});
 	}
 
 	#define DURIN_DECLARE_MESH_MATERIAL_SHADER(ShaderClass, Resolve, VirtualPathLiteral, FrequencyValue, EntryPointLiteral) \

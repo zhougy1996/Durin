@@ -33,18 +33,16 @@ TEST(FMaterialFunctionInteractionTests, PreviewSnapshotsRequireResourcesForTextu
 		if (Type == EMaterialProgramValueType::Texture2D || Type == EMaterialProgramValueType::TextureCube)
 		{
 			EXPECT_FALSE(Preview->CompileEdits());
-			ASSERT_FALSE(Preview->GetMaterialCompileDiagnostics().empty());
-			EXPECT_EQ(Preview->GetMaterialCompileDiagnostics().front().NodeId, Input->Id);
+			ASSERT_FALSE(Preview->GetMaterialResourceDiagnostics().empty());
+			EXPECT_EQ(Preview->GetMaterialResourceDiagnostics().front().NodeId, Input->Id);
 			continue;
 		}
-		ASSERT_TRUE(Preview->CompileEdits()) << "type " << Index << ": " << FormatMaterialProgramDiagnostics(Preview->GetMaterialCompileDiagnostics());
+		ASSERT_TRUE(Preview->CompileEdits()) << "type " << Index << ": " << FormatMaterialProgramDiagnostics(Preview->GetMaterialResourceDiagnostics());
 		ASSERT_TRUE(Preview->GetGameThreadShaderMap());
 		EXPECT_EQ(Function->GetFunctionRevision(), Revision);
 	}
 	const auto Snapshot = SnapshotMaterialCompilerInput(*Preview, {.CompilerIdentity = "FunctionPreview"});
 	ASSERT_TRUE(Snapshot);
-	ASSERT_EQ(Snapshot.Snapshot->FunctionOwners.size(), 1u);
-	EXPECT_EQ(Snapshot.Snapshot->FunctionOwners.front().Owner, FObjectKey(Function));
 	const auto BeforeOutput = Preview->GetFunctionPreviewOutput();
 	const auto Accepted = Preview->GetGameThreadShaderMap();
 	const auto Missing = BuildMaterialFunctionPreview(*Function, FGuid::NewGuid(), *Preview);
@@ -78,8 +76,8 @@ TEST(FMaterialFunctionInteractionTests, PreviewOnlyExpandsCallsNeededByTheSelect
 	ASSERT_TRUE(Preview->CompileEdits());
 	ASSERT_TRUE(BuildMaterialFunctionPreview(*Function, Broken->Port.Id, *Preview));
 	EXPECT_FALSE(Preview->CompileEdits());
-	ASSERT_FALSE(Preview->GetMaterialCompileDiagnostics().empty());
-	EXPECT_EQ(Preview->GetMaterialCompileDiagnostics().front().NodeId, Missing->Id);
+	ASSERT_FALSE(Preview->GetMaterialResourceDiagnostics().empty());
+	EXPECT_EQ(Preview->GetMaterialResourceDiagnostics().front().NodeId, Missing->Id);
 }
 
 TEST(FMaterialFunctionInteractionTests, PreviewInvalidationTracksTransitiveEditsAndExplicitRequests)

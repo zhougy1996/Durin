@@ -278,7 +278,7 @@ TEST_F(FAssetPackageReloadTests, FunctionReloadInvalidatesNestedCallersUntilExpl
 		Outputs.Attributes = {Call.Get(), 0, Output.Id}; Outputs.bUseMaterialAttributes = true;
 		ASSERT_TRUE(Material->SetMaterialExpressions(Expressions, Outputs));
 	}
-	ASSERT_TRUE(Material->CompileEdits()) << (Material->GetMaterialCompileDiagnostics().empty() ? "No diagnostic" : Material->GetMaterialCompileDiagnostics()[0].Message);
+	ASSERT_TRUE(Material->CompileEdits()) << (Material->GetMaterialResourceDiagnostics().empty() ? "No diagnostic" : Material->GetMaterialResourceDiagnostics()[0].Message);
 	const auto SavedIdentity = Material->GetGameThreadShaderMap()->ShaderMapId;
 	const auto SavedFunctionState = Function->GetStateId();
 	const auto SavedWrapperState = Wrapper->GetStateId();
@@ -306,41 +306,34 @@ TEST_F(FAssetPackageReloadTests, FunctionReloadInvalidatesNestedCallersUntilExpl
 		return Call && Call->Id == InnerCall && Call->Function.Get() == Function;
 	}));
 	// Only the material owns compilation. The non-static instance observes its parent's shader map.
-	const auto Pending = Material->GetMaterialCompileStatus();
-	EXPECT_TRUE(Pending.HasUnsubmittedEdits());
-	EXPECT_FALSE(Pending.IsCurrent());
-	EXPECT_FALSE(Pending.HasScheduledEdits());
+	const auto Pending = Material->GetMaterialResourceStatus();
+	EXPECT_TRUE(Material->HasUnsubmittedEdits());
+	EXPECT_FALSE(Pending.IsReady());
+	EXPECT_FALSE(Material->HasScheduledEdits());
 	EXPECT_FALSE(Material->GetGameThreadShaderMap());
 	EXPECT_FALSE(Instance->GetGameThreadShaderMap());
-	EXPECT_FALSE(Instance->GetMaterialCompileStatus().HasUnsubmittedEdits());
-	EXPECT_FALSE(Instance->GetMaterialCompileStatus().HasScheduledEdits());
+	EXPECT_FALSE(Instance->HasUnsubmittedEdits());
+	EXPECT_FALSE(Instance->HasScheduledEdits());
 
 	ASSERT_TRUE(Material->CompileEdits());
 	ASSERT_TRUE(Material->GetGameThreadShaderMap());
-	EXPECT_TRUE(Material->GetMaterialCompileStatus().IsCurrent());
-	EXPECT_FALSE(Material->GetMaterialCompileStatus().HasUnsubmittedEdits());
+	EXPECT_TRUE(Material->GetMaterialResourceStatus().IsReady());
+	EXPECT_FALSE(Material->HasUnsubmittedEdits());
 	EXPECT_EQ(Material->GetGameThreadShaderMap()->ShaderMapId, SavedIdentity);
 	EXPECT_EQ(Instance->GetGameThreadShaderMap(), Material->GetGameThreadShaderMap());
-	EXPECT_EQ(Instance->GetMaterialCompileStatus().State, EMaterialCompileState::NeverRequested);
-	EXPECT_FALSE(Instance->GetMaterialCompileStatus().HasUnsubmittedEdits());
-	const auto BeforeCapture = SnapshotMaterialCompilerInput(*Material.Get(), {.CompilerIdentity = "ReloadFunctionOwners"});
-	ASSERT_TRUE(BeforeCapture);
-	const auto& Before = BeforeCapture.Snapshot->FunctionOwners;
-	EXPECT_TRUE(AreMaterialFunctionOwnersCurrent(Before));
+	EXPECT_TRUE(Instance->GetMaterialResourceStatus().IsReady());
+	EXPECT_FALSE(Instance->HasUnsubmittedEdits());
+	const FObjectKey PreviousFunction(Function);
 	auto Repeated = ReloadPackages({.Packages = {Function->GetPackage()}});
 	ASSERT_TRUE(Repeated.Wait());
-	const auto AfterCapture = SnapshotMaterialCompilerInput(*Material.Get(), {.CompilerIdentity = "ReloadFunctionOwners"});
-	ASSERT_TRUE(AfterCapture);
-	const auto& After = AfterCapture.Snapshot->FunctionOwners;
-	EXPECT_FALSE(AreMaterialFunctionOwnersCurrent(Before));
-	EXPECT_TRUE(AreMaterialFunctionOwnersCurrent(After));
-	ASSERT_EQ(Before.size(), After.size());
-	EXPECT_NE(Before, After);
-	for (size_t Index = 0; Index < Before.size(); ++Index)
-	{
-		EXPECT_EQ(Before[Index].AssetPath, After[Index].AssetPath);
-		EXPECT_EQ(Before[Index].Revision, After[Index].Revision);
-	}
+	Function = Cast<DMaterialFunction>(FindResidentPackage(Path)->FindTopLevelAsset(Name));
+	ASSERT_NE(Function, nullptr);
+	EXPECT_NE(FObjectKey(Function), PreviousFunction);
+	EXPECT_TRUE(std::ranges::any_of(Wrapper->GetExpressionCollection().Expressions, [&](const auto& Expression) {
+		const auto* Call = Cast<DMaterialExpressionFunctionCall>(Expression.Get());
+		return Call && Call->Id == InnerCall && Call->Function.Get() == Function;
+	}));
+	EXPECT_TRUE(Material->GetAuthoredParameterReachability()->Validation);
 	Instance.Reset();
 	Material.Reset();
 	Wrapper.Reset();
@@ -740,7 +733,7 @@ TEST(FPackageReloadReceiptTests, MaterialDetailsSurviveResultCopiesAndKeepEveryD
 	FPackageReloadResult Retained;
 	{
 		auto Details = std::make_shared<FMaterialPackageReloadDiagnosticDetails>();
-		Details->CompileStatus = FMaterialCompileStatus{.State = EMaterialCompileState::Failed};
+		Details->CompileStatus = FMaterialResourceStatus{.State = EMaterialResourceState::Failed};
 		Details->Diagnostics.push_back({.Message = "First compiler failure."});
 		Details->Diagnostics.push_back({.Message = "Second compiler failure."});
 		FPackageReloadResult Original{.Status = EPackageReloadStatus::Failed,
@@ -754,7 +747,7 @@ TEST(FPackageReloadReceiptTests, MaterialDetailsSurviveResultCopiesAndKeepEveryD
 	const auto* Details = dynamic_cast<const FMaterialPackageReloadDiagnosticDetails*>(Diagnostic.Details.get());
 	ASSERT_NE(Details, nullptr);
 	ASSERT_TRUE(Details->CompileStatus);
-	EXPECT_EQ(Details->CompileStatus->State, EMaterialCompileState::Failed);
+	EXPECT_EQ(Details->CompileStatus->State, EMaterialResourceState::Failed);
 	ASSERT_EQ(Details->Diagnostics.size(), 2u);
 	EXPECT_EQ(Details->Diagnostics[1].Message, "Second compiler failure.");
 	EXPECT_EQ(FormatPackageReloadDiagnostic(Diagnostic), "First compiler failure.");

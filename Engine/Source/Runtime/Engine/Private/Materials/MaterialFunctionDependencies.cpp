@@ -112,21 +112,15 @@ namespace Durin
 		const auto Port = std::ranges::find(Ports, PortId, &FMaterialFunctionPort::Id);
 		return Port == Ports.end() ? FMaterialExpressionInputInfo{} : GetInputInfo(static_cast<int32>(Port - Ports.begin()));
 	}
-#endif
 
 	auto DMaterialExpressionFunctionCall::GetInputInfo(int32 Index) const -> FMaterialExpressionInputInfo
 	{
-#if DURIN_WITH_EDITORONLY_DATA
 		const auto Ports = GetInputPorts();
 		if (Index < 0 || static_cast<size_t>(Index) >= Ports.size()) return {};
 		const auto& Port = Ports[Index];
 		return {.Name = Port.Name, .Type = Port.Type, .bAllowImplicitCast = true, .StoredIndex = FindInputBindingIndex(Port.Id), .FunctionPort = &Port};
-#else
-		return {};
-#endif
 	}
 
-#if DURIN_WITH_EDITORONLY_DATA
 	auto DMaterialExpressionFunctionCall::GetOutput(int32 Index) const -> std::optional<FMaterialExpressionOutput>
 	{
 		const auto Ports = GetOutputPorts();
@@ -153,14 +147,10 @@ namespace Durin
 		RefreshCall(*this, NewFunction, Previous, true);
 		return NewFunction != nullptr;
 	}
-#endif
 
 	auto ValidateMaterialFunctionDependencies(std::span<DMaterialFunctionInterface* const> Roots,
 		std::string_view OwnerPath) -> FMaterialProgramValidationResult
 	{
-#if !DURIN_WITH_EDITORONLY_DATA
-		return {.Diagnostics = {{.Message = "Function has no typed expression body."}}};
-#else
 		check(IsInGameThread());
 		FMaterialProgramValidationResult Result;
 		std::unordered_map<DMaterialFunctionInterface*, uint32> Heights;
@@ -215,6 +205,6 @@ namespace Durin
 		for (auto* Root : Roots) if (!Visit(Visit, Root, 0)) return Result;
 		Result.bSucceeded = true;
 		return Result;
-#endif
 	}
+#endif
 }

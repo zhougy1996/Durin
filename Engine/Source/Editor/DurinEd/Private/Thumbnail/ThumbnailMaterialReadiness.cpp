@@ -24,13 +24,12 @@ namespace Durin
 		}
 		const auto* Resource = Asset.GetMaterialResource();
 		const auto* ShaderOwner = Asset.ResolveShaderResourceOwner();
-		const auto CompileStatus = ShaderOwner ? ShaderOwner->GetMaterialCompileStatus() : FMaterialCompileStatus{};
-		if (!CompileStatus.IsCurrent()
-			|| !Resource || !Resource->GetGameThreadShaderMap())
+		const auto Status = Resource ? Resource->GetResourceStatus() : FMaterialResourceStatus{};
+		if (!Status.IsReady())
 		{
-			if (CompileStatus.State == EMaterialCompileState::Running || CompileStatus.HasScheduledEdits())
+			if (Status.State == EMaterialResourceState::Preparing || (ShaderOwner && ShaderOwner->HasScheduledEdits()))
 				return std::nullopt;
-			const auto Diagnostics = Resource ? Resource->GetCompileDiagnostics() : std::span<const FMaterialProgramDiagnostic>{};
+			const auto Diagnostics = Resource ? Resource->GetResourceDiagnostics() : std::span<const FMaterialProgramDiagnostic>{};
 			return std::unexpected(!Diagnostics.empty() && !Diagnostics.front().Message.empty()
 				? Diagnostics.front().Message
 				: "The material has no current compiled program.");

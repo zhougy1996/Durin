@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 
+#if DURIN_WITH_EDITOR
 #include "Materials/MaterialCompiledLayout.h"
 #include "Materials/MaterialInstructionKind.h"
 #include "Materials/MaterialProgramTypes.h"
@@ -413,3 +414,4 @@ namespace Durin
 		std::span<const FMaterialValueSemantics> Inputs)
 		-> std::expected<FMaterialValueSemantics, std::string>;
 }
+#endif

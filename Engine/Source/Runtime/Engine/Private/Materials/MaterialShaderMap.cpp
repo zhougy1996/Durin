@@ -1,6 +1,4 @@
-#include "MaterialCompileTypes.h"
 #include "Materials/MaterialShaderMap.h"
-#include "Materials/MaterialProgramCompiler.h"
 #include "Materials/Material.h"
 #include "Shader/MaterialShader.h"
 #include "Shader/ShaderData.h"
@@ -38,12 +36,8 @@ namespace Durin
 			|| Properties.BlendMode != EMaterialBlendMode::Opaque || Properties.ShadingModel != EMaterialShadingModel::DefaultLit
 			|| Properties.bIsSky || MaterialModifiesMeshPosition())
 			return false;
-		FMaterialCompilerEnvironment Environment;
-		Environment.Target = Target;
-		Environment.Quality = Output.Quality;
-		Environment.FeatureLevel = Output.FeatureLevel;
-		Environment.bIncludeEditorPasses = DURIN_WITH_EDITOR != 0;
-		return IsComplete(SelectMaterialShaderEntries({}, Environment.bIncludeEditorPasses, Output.Domain, &Environment));
+		// Editor can replay a cooked map. Admission already checked its pass policy.
+		return IsComplete(SelectMaterialShaderEntries({}, Output.Domain, Output.GetShaderSelection(Target)));
 	}
 
 	auto FMaterialShaderMap::IsComplete(const FMaterialShaderEntrySet& Required) const -> bool
@@ -102,7 +96,7 @@ namespace Durin
 
 	auto FMaterialShaderMap::GetRetainedBytes() const -> uint64
 	{
-		uint64 Size = sizeof(*this) + CompilerIdentity.capacity()
+		uint64 Size = sizeof(*this)
 			+ CollectionBytes(CompilationOutput.CollectionLayouts)
 			+ CompiledShaders.capacity() * sizeof(FMaterialCompiledShader);
 		Size += RequiredEntries.capacity() * sizeof(FMaterialShaderVariant) + CompilationOutput.Entries.capacity() * sizeof(FMaterialShaderEntryRequest);
@@ -134,7 +128,9 @@ namespace Durin
 			for (const auto& Binding : Entry.Bindings)
 				Size += Binding.Name.capacity() + Binding.QualifiedName.capacity() + Binding.OwnerName.capacity();
 		}
+#if DURIN_WITH_EDITOR
 		for (const auto& Dependency : Dependencies) Size += sizeof(Dependency) + Dependency.VirtualPath.capacity();
+#endif
 		for (const auto& Shader : CompiledShaders)
 		{
 			Size += Shader.Variant.ShaderType.capacity() + Shader.Variant.VertexFactoryType.capacity() + Shader.Stage.GetCode().GetRetainedCapacityBytes();

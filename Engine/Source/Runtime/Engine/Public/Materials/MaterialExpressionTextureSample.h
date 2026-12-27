@@ -52,7 +52,9 @@ namespace Durin
 		ENGINE_API auto GetOutput(int32 Index) const -> std::optional<FMaterialExpressionOutput> override;
 #endif
 
+#if DURIN_WITH_EDITOR
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
+#endif
 
 	private:
 		static constexpr FMaterialExpressionTextureSample Sample{EMaterialTextureDimension::Texture2D, false};
@@ -95,7 +97,9 @@ namespace Durin
 		ENGINE_API auto GetOutput(int32 Index) const -> std::optional<FMaterialExpressionOutput> override;
 #endif
 
+#if DURIN_WITH_EDITOR
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
+#endif
 
 	private:
 		static constexpr FMaterialExpressionTextureSample Sample{EMaterialTextureDimension::TextureCube, false};
@@ -139,7 +143,9 @@ namespace Durin
 		ENGINE_API auto GetOutput(int32 Index) const -> std::optional<FMaterialExpressionOutput> override;
 #endif
 
+#if DURIN_WITH_EDITOR
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
+#endif
 
 	private:
 		static constexpr FMaterialExpressionTextureSample Sample{EMaterialTextureDimension::Texture2D, true};
@@ -179,7 +185,9 @@ namespace Durin
 		ENGINE_API auto GetOutput(int32 Index) const -> std::optional<FMaterialExpressionOutput> override;
 #endif
 
+#if DURIN_WITH_EDITOR
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
+#endif
 
 	private:
 		static constexpr FMaterialExpressionTextureSample Sample{EMaterialTextureDimension::TextureCube, true};

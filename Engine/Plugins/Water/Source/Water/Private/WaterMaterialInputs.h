@@ -1,6 +1,8 @@
 #pragma once
 
 #include "CoreMinimal.h"
+
+#if DURIN_WITH_EDITOR
 #include "Materials/MaterialExpressionBuild.h"
 #include "WaterSurfaceData.h"
 
@@ -51,3 +53,4 @@ namespace Durin::WaterMaterialInputs
 		MIR::FValueRef Color;
 	};
 }
+#endif

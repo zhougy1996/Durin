@@ -1,10 +1,13 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "Shader/ShaderParameterSchema.h"
+
+#if DURIN_WITH_EDITOR
+#include "RHIDefinitions.h"
 
 #include "Materials/MaterialCustomOutput.h"
 #include "Materials/MaterialPreshader.h"
+#include "MaterialShaderSelection.h"
 #include "Materials/MaterialProgramCompiler.h"
 
 namespace Durin
@@ -14,15 +17,6 @@ namespace Durin
 	struct FMaterialCompilationConfiguration;
 	struct FMaterialCachedExpressionData;
 	class DMaterialParameterCollection;
-	struct FMaterialEntryRootSelection
-	{
-		std::vector<FGuid> Attributes;
-		std::vector<FGuid> CustomOutputs;
-		auto GetRequiredIDs() const -> std::vector<FGuid>;
-	};
-	auto ResolveMaterialEntryRoots(const FMaterialShaderEntryDescriptor& Entry,
-		const FMaterialStaticProperties& Properties) -> FMaterialEntryRootSelection;
-
 	struct FMaterialGraphRoots
 	{
 		std::set<FGuid> Attributes;
@@ -45,15 +39,11 @@ namespace Durin
 			}
 			std::vector<FShaderMacroDefinition> Macros;
 		};
-		// A code variant can feed several factory-specific shader instances.
-		using FMeshPartitions = std::map<FMaterialShaderVariant, std::vector<const FVertexFactoryType*>>;
-		FMeshPartitions MeshPartitions;
-		static auto BuildMeshPartitions(const FMaterialShaderEntrySet& Variants, const FMaterialStaticProperties& Properties,
-			const FMaterialCompilerEnvironment& Environment) -> FMeshPartitions;
+		FMaterialMeshPartitions MeshPartitions;
 		auto GetVariants() const -> const FMaterialShaderEntrySet& { return Variants; }
 		ENGINE_API auto SelectDependencies(FMaterialCompilerEnvironment& Environment) const -> void;
 		FXxHash128 ContractHash{};
-		FMaterialShaderMapLayout(const FMaterialStaticProperties& Properties, const FMaterialCompilerEnvironment& Environment,
+		FMaterialShaderMapLayout(const FMaterialStaticProperties& Properties, const FMaterialShaderSelectionContext& Context,
 			EMaterialDomain Domain);
 		FMaterialStaticProperties ShaderProperties;
 		std::map<FMaterialShaderVariant, FEntry> Entries;
@@ -61,24 +51,14 @@ namespace Durin
 		std::set<std::string> SourceRoots;
 		FShaderCompileOptions ManifestOptions;
 	private:
-		auto Select(const FMaterialStaticProperties& Properties, const FMaterialCompilerEnvironment& Environment,
+		auto Select(const FMaterialStaticProperties& Properties, const FMaterialShaderSelectionContext& Context,
 			EMaterialDomain Domain) -> void;
 		FMaterialShaderEntrySet Variants;
 	};
 	using FMaterialShaderMapLayoutPtr = std::shared_ptr<const FMaterialShaderMapLayout>;
 	auto ClearMaterialShaderMapLayouts() -> void;
-	ENGINE_API auto AcquireMaterialShaderMapLayout(const FMaterialStaticProperties& Properties, const FMaterialCompilerEnvironment& Env,
+	ENGINE_API auto AcquireMaterialShaderMapLayout(const FMaterialStaticProperties& Properties, const FMaterialShaderSelectionContext& Context,
 		EMaterialDomain Domain) -> FMaterialShaderMapLayoutPtr;
-	// Generated uniforms and the registered pass and factory declarations compose here.
-	struct FMaterialParameterSchema
-	{
-		FXxHash128 Identity{};
-		std::vector<FShaderParameterField> Fields;
-	};
-
-	auto ValidateMaterialShaderBindings(const FShaderReflectionData& Reflection, const FMaterialParameterSchema& Schema,
-		EShaderFrequency Frequency)
-		-> std::expected<std::vector<FMaterialShaderBinding>, std::string>;
 	auto BuildMaterialShaderMapId(FMaterialCompilerEnvironment& OutEnvironment, const DMaterialInterface& Material,
 		const FMaterialCompilationConfiguration& Configuration, FMaterialShaderMapLayoutPtr& Selection,
 		std::optional<FShaderTargetIdentity> CookTarget = {}) -> std::expected<FMaterialShaderMapId, std::string>;
@@ -135,15 +115,6 @@ namespace Durin
 		std::span<const FMaterialCompilerParameterDeclaration> Inputs, const FMaterialCompilerResourceLimits& Limits)
 		-> FUniformProgramResult;
 
-	struct FMaterialParameterSchemas
-	{
-		FMaterialParameterSchema Base;
-		std::map<std::string, FMaterialParameterSchema, std::less<>> ByType;
-
-		auto FindOrBuild(const std::string& Type, const FMaterialRenderLayout& Layout, std::span<const FMaterialParameterCollectionLayout> Collections)
-			-> std::expected<const FMaterialParameterSchema*, std::string>;
-	};
-
 	// Detached CPU product. Shader binaries and publication success exist only in the map.
 	struct FMaterialTranslatedProgram : FMaterialCompilationOutput
 	{
@@ -151,7 +122,6 @@ namespace Durin
 		FMaterialParameterSchemas ParameterSchemas;
 		EMaterialProgramStatus Status = EMaterialProgramStatus::Error;
 		FMaterialShaderMapId Identity;
-		std::string CompilerIdentity;
 		FShaderTargetIdentity Target;
 		uint32 PassContractVersion = MaterialPassContractVersion;
 		FMaterialShaderMapLayoutPtr Selection;
@@ -192,3 +162,4 @@ namespace Durin
 		std::span<const FMaterialParameterCollectionLayout> Collections,
 		const FMaterialStaticProperties& Properties, const FMaterialCompilerEnvironment& Environment) -> FShaderOperationResult;
 }
+#endif

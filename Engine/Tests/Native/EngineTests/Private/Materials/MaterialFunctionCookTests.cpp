@@ -58,13 +58,30 @@ TEST(FMaterialFunctionCookTests, NestedSurfaceReopensAndCooksFromTheMaterialRoot
 	EXPECT_EQ(Durin::Testing::StageCodeHashes(*Material->GetGameThreadShaderMap()), Expected);
 	ASSERT_NO_FATAL_FAILURE(Fixture.Unload());
 
-	const auto Output = Testing::CreateTestFixtureDirectory("NestedCook") / "Cooked";
+	const auto* Corpus = std::getenv("DURIN_MATERIAL_GAME_CORPUS_DIR");
+	const auto Output = Corpus ? std::filesystem::absolute(Corpus) / "Nested"
+		: Testing::CreateTestFixtureDirectory("NestedCook") / "Cooked";
 	const FCookRequest Request{.OutputRoot = Output, .TargetPlatform = GetHostCookPlatform(),
 		.TargetProfile = ECookTargetProfile::Game, .ExplicitRoots = {Fixture.MaterialPath}};
 	FCookRunResult Result;
 	ASSERT_TRUE(FCookCoordinator().Run(Request, Result)) << FormatCookRunError(Result);
 	ObjectPackage::FLinkerTables Package;
 	ASSERT_TRUE(Testing::ReadTestLinker(Output / "Content/NestedSurface/M_Surface.dasset", Fixture.MaterialPath, Package));
+	const auto IsGraphClass = [](std::string_view Name) {
+		return Name.contains("MaterialExpression") || Name.contains("MaterialFunction") || Name.contains("EditorOnlyData");
+	};
+	for (const auto& Import : Package.Imports)
+		EXPECT_FALSE(IsGraphClass(Import.ClassName)) << Import.ClassName;
+	for (const auto& Export : Package.Exports)
+	{
+		EXPECT_FALSE(IsGraphClass(Export.ClassName)) << Export.ClassName;
+		for (const auto& Field : Export.Properties)
+		{
+			EXPECT_FALSE(IsGraphClass(Field.DeclaringType)) << Field.DeclaringType;
+			EXPECT_NE(Field.FieldName, "EditorOnlyData");
+			EXPECT_NE(Field.FieldName, "ExpressionCollection");
+		}
+	}
 	const auto* Program = Testing::FindTestTag(Package, "ProgramData");
 	ASSERT_TRUE(Program);
 	EXPECT_FALSE(Program->Value.Bytes.empty());

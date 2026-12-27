@@ -47,6 +47,7 @@ namespace Durin
 		DPROPERTY()
 		FMaterialExpressionParameterMetadata Metadata;
 
+#if DURIN_WITH_EDITORONLY_DATA
 		virtual auto GetParameterDefinition() const -> FMaterialParameterDefinition = 0;
 
 		// Applies compatible shared fields without changing node identity or local sampling inputs.
@@ -55,5 +56,6 @@ namespace Durin
 	protected:
 		ENGINE_API auto MakeDefinition(EMaterialParameterType Type, FMaterialParameterValue Value) const
 			-> FMaterialParameterDefinition;
+#endif
 	};
 }

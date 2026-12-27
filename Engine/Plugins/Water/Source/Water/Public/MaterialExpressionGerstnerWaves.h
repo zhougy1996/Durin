@@ -21,6 +21,8 @@ namespace Durin
 		WATER_API auto GetOutputs() const -> std::span<const FMaterialExpressionOutput> override;
 #endif
 		auto GetShaderFunctionSource() const -> std::string_view override { return "/Plugins/Water/GerstnerWaves.slang"; }
+#if DURIN_WITH_EDITOR
 		WATER_API auto Build(MIR::FEmitter& Emitter) const -> void override;
+#endif
 	};
 }

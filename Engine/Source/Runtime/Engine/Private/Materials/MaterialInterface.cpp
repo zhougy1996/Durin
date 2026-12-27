@@ -1,7 +1,11 @@
 #include "MaterialShaderReload.h"
+#if DURIN_WITH_EDITOR
+#include "Materials/MaterialProgramCompiler.h"
+#include "MaterialEditCompileQueue.h"
+#include "Shader/ShaderCompilingManager.h"
+#endif
 #include "Materials/MaterialInterface.h"
 #include "Materials/MaterialRenderProxy.h"
-#include "Materials/MaterialCompileTypes.h"
 #include "Materials/MaterialExpressionFunctionCall.h"
 #include "Materials/MaterialExpressionEditing.h"
 #include "Materials/MaterialFunction.h"
@@ -10,7 +14,7 @@
 #include "ShaderCore.h"
 #include "Components/PrimitiveComponent.h"
 #include "Materials/MaterialShaderMap.h"
-#include "MaterialEditCompileQueue.h"
+#include "Materials/MaterialCompilationConfiguration.h"
 #include "MaterialTranslatedProgram.h"
 #include "MaterialTranslation.h"
 #include "RHIGlobals.h"
@@ -22,7 +26,6 @@
 #include "Asset/Load.h"
 #include "Asset/AssetImportData.h"
 #include "Asset/OfflinePreparation.h"
-#include "Shader/ShaderCompilingManager.h"
 #include "Asset/AssetCompilingManager.h"
 #include "Modules/ModuleManager.h"
 #include "CoreGlobals.h"
@@ -76,6 +79,7 @@ namespace Durin
 
 		const FMaterialStaticProperties GDefaultMaterialStaticProperties;
 
+#if DURIN_WITH_EDITOR
 		template <typename Predicate>
 		auto QueryLoadedMaterialHandles(Predicate&& PredicateFn) -> std::vector<FObjectKey>
 		{
@@ -92,8 +96,10 @@ namespace Durin
 			});
 			return Result;
 		}
+#endif
 	}
 
+#if DURIN_WITH_EDITOR
 	auto GetMaterialFunctionChangedEvent() -> FMaterialFunctionChangedEvent&
 	{
 		static FMaterialFunctionChangedEvent Event;
@@ -103,7 +109,6 @@ namespace Durin
 	auto NotifyMaterialFunctionChanged(const DMaterialFunctionInterface& Function, bool bRefreshCalls) -> void
 	{
 		CheckMaterialQueryThread();
-#if DURIN_WITH_EDITORONLY_DATA
 		if (bRefreshCalls && !GetAssetRuntimeConfiguration().RequiresCookedPayload())
 		{
 			std::vector<TWeakObjectPtr<DObject>> ChangedOwners;
@@ -120,10 +125,8 @@ namespace Durin
 			for (auto& Owner : ChangedOwners)
 				if (Owner.IsValid()) FMaterialExpressionEditing::Publish(*Owner.Get());
 		}
-#endif
 		GetMaterialFunctionChangedEvent().Broadcast(Function);
 		if (GetAssetRuntimeConfiguration().RequiresCookedPayload()) return;
-#if DURIN_WITH_EDITORONLY_DATA
 		FMaterialUpdateContext Updates;
 		FObjectCacheContext Context(Updates);
 		const auto Owners = QueryLoadedMaterialHandles(
@@ -171,8 +174,8 @@ namespace Durin
 			{
 				Material->ParameterChanges.Broadcast();
 			}
-#endif
 	}
+#endif
 
 	auto NotifyMaterialParameterCollectionChanged(
 		DMaterialParameterCollection& Collection, bool bSchemaChanged) -> void
@@ -182,12 +185,13 @@ namespace Durin
 			if (auto Refreshed = Subsystem->RefreshCollection(Collection); !Refreshed)
 				DURIN_ERROR("Failed to refresh material parameter collection '{}': {}",
 					Collection.GetObjectPath(), Refreshed.error().Message);
+#if DURIN_WITH_EDITOR
 		if (!bSchemaChanged || GetAssetRuntimeConfiguration().RequiresCookedPayload()) return;
 		FMaterialUpdateContext Updates;
 		FObjectCacheContext Context(Updates);
 		const auto Owners = QueryLoadedMaterialHandles(
 			[&](const DMaterialInterface* Material) {
-				return std::ranges::any_of(Material->CompilationState.Resources, [&](const auto& Resource) {
+				return std::ranges::any_of(Material->MaterialResources, [&](const auto& Resource) {
 					const auto& Program = Resource->GetGameThreadShaderMap();
 					return Program && std::ranges::contains(Program->GetCompilationOutput().CollectionLayouts,
 						Collection.GetCollectionId(), &FMaterialParameterCollectionLayout::CollectionId);
@@ -200,6 +204,7 @@ namespace Durin
 				Material->ScheduleMaterialEdit(&Context);
 			}
 		Context.EndDiscovery();
+#endif
 	}
 
 	auto ResolveMaterialProperties(const DMaterialInterface& Material,
@@ -259,10 +264,10 @@ namespace Durin
 			return {.Diagnostics = {{.Message = std::move(Reason)}}};
 		};
 		const auto* Resource = Material.GetMaterialResource();
-		if (!Resource || !Resource->GetCompileStatus().IsCurrent() || GetAssetRuntimeConfiguration().RequiresCookedPayload())
+		if (!Resource || !Resource->GetResourceStatus().IsReady() || GetAssetRuntimeConfiguration().RequiresCookedPayload())
 			return Unavailable("Whole-material source requires a current authored request.");
 		const auto Map = Resource->GetGameThreadShaderMap();
-		if (!Map || Map->ShaderMapId != Displayed || !MaterialReload::AreCurrent(Map->Target, Map->Dependencies))
+		if (Map->ShaderMapId != Displayed)
 			return Unavailable("The displayed material shader map is stale.");
 
 		FMaterialCompilerEnvironment Environment;
@@ -272,23 +277,21 @@ namespace Durin
 		if (*Id != Displayed) return Unavailable("Current material inputs differ from the displayed shader map.");
 		auto Snapshot = SnapshotMaterialCompilerInput(Material, std::move(Environment), Selection);
 		if (!Snapshot) return {.Diagnostics = std::move(Snapshot.Diagnostics)};
-		const auto& Input = Snapshot.Snapshot->Input;
+		const auto& Input = *Snapshot.Snapshot;
 		if (auto Error = ValidateMaterialCompileRequest(Input, Input.Environment); !Error.empty())
 			return Unavailable(std::move(Error));
 		auto Translation = MaterialBuildPrivate::TranslateValidatedMaterialGraph(Input, Input.Environment, std::move(Selection), *Id);
 		if (!Translation) return {.Diagnostics = std::move(Translation.Diagnostics)};
 		return GenerateWholeMaterialSlang(Translation);
 	}
-#endif
 
 	auto GetMaterialProgramStatistics(const DMaterialInterface& Material)
 		-> std::optional<FMaterialProgramStatistics>
 	{
 		CheckMaterialQueryThread();
 		const auto* Resource = Material.GetMaterialResource();
-		if (!Resource || !Resource->GetCompileStatus().IsCurrent()) return {};
+		if (!Resource || !Resource->GetResourceStatus().IsReady()) return {};
 		const auto& Program = Resource->GetGameThreadShaderMap();
-		if (!Program) return {};
 		FMaterialProgramStatistics Result;
 		Result.ProgramIdentity = Program->ShaderMapId;
 		Result.LiveValueCount = Program->LiveValueCount;
@@ -315,7 +318,7 @@ namespace Durin
 		}
 		return Result;
 	}
-
+#endif
 	auto GetLoadedMaterialFamilyStatistics(const DMaterialInterface& Material)
 		-> FLoadedMaterialFamilyStatistics
 	{
@@ -332,10 +335,9 @@ namespace Durin
 			auto* Owner = Cast<DMaterialInterface>(Key.ResolveObjectPtr());
 			if (!Owner || Owner->IsDynamicInstance()) continue;
 			++Result.LoadedOwnerCount;
-			const auto& Status = Owner->GetMaterialCompileStatus();
-			const bool bPending = Owner->IsCompiling();
-			const bool bFailed = !Status.HasUnsubmittedEdits()
-				&& (Status.State == EMaterialCompileState::Failed);
+			const auto& Status = Owner->GetMaterialResourceStatus();
+			const bool bPending = Status.State == EMaterialResourceState::Preparing;
+			const bool bFailed = Status.State == EMaterialResourceState::Failed;
 			Result.PendingOwnerCount += bPending;
 			Result.FailedOwnerCount += bFailed;
 			const auto* Resource = Owner->GetMaterialResource();
@@ -417,6 +419,7 @@ namespace Durin
 #endif
 	}
 
+#if DURIN_WITH_EDITOR
 	auto FMaterial::CacheAuthoredShaders(DMaterialInterface& Owner, FObjectCacheContext* Context) -> bool
 	{
 		FModuleManager::Get().LoadModule("RenderCore");
@@ -428,7 +431,7 @@ namespace Durin
 			BeginRequest(Owner);
 			MaterialReload::TrackFailedEnvironment(shared_from_this());
 			Diagnostics = {{.Message = Built.error()}};
-			RetireProgram(Context);
+			RetireProgram(EMaterialResourceFailure::Compilation, Context);
 			return false;
 		}
 		const auto Id = *Built;
@@ -438,7 +441,6 @@ namespace Durin
 		if (ShaderMap && ShaderMap->ShaderMapId == Id)
 		{
 			if (HasPendingPreparation()) CancelCompilation();
-			Outcome = EMaterialCompileState::Ready;
 			return true;
 		}
 		BeginRequest(Owner);
@@ -454,7 +456,7 @@ namespace Durin
 		if (!Snapshot)
 		{
 			Diagnostics = std::move(CaptureErrors);
-			RetireProgram(Context);
+			RetireProgram(EMaterialResourceFailure::Compilation, Context);
 			return false;
 		}
 		return BeginCompileShaderMap(std::move(Snapshot),
@@ -491,6 +493,7 @@ namespace Durin
 		}
 	}
 
+#endif
 	auto DMaterialInterface::GetParameterDefinitions() const -> std::span<const FMaterialParameterDefinition>
 	{
 		return {};
@@ -618,6 +621,7 @@ namespace Durin
 		return Resource ? Resource->ShaderMap : nullptr;
 	}
 
+#if DURIN_WITH_EDITOR
 	auto DMaterialInterface::CancelEditCompilation() -> void
 	{
 		CheckMaterialQueryThread();
@@ -625,29 +629,12 @@ namespace Durin
 		CompilationState.EditCompileDeadline.reset();
 		if (const auto Resource = GetDefaultCompilationResource()) Resource->CancelCompilation();
 	}
+#endif
 
-	auto DMaterialInterface::GetMaterialCompileStatus() const -> FMaterialCompileStatus
+	auto DMaterialInterface::GetMaterialResourceStatus() const -> FMaterialResourceStatus
 	{
 		const auto Config = GetRenderingConfiguration();
-		return GetMaterialCompileStatus(Config.FeatureLevel, Config.Quality);
-	}
-
-	auto DMaterialInterface::HasValidGameThreadShaderMap() const -> bool
-	{
-		const auto* Resource = GetMaterialResource();
-		return Resource && Resource->ShaderMap;
-	}
-
-	auto DMaterialInterface::IsCompiling() const -> bool
-	{
-		CheckMaterialQueryThread();
-		return HasPendingMaterialCompilation(*this);
-	}
-
-	auto DMaterialInterface::IsComplete() const -> bool
-	{
-		CheckMaterialQueryThread();
-		return GetMaterialCompileStatus().IsCurrent();
+		return GetMaterialResourceStatus(Config.FeatureLevel, Config.Quality);
 	}
 
 	auto DMaterialInterface::GetUsedTextures(std::vector<DTexture*>& OutTextures) const -> void
@@ -713,10 +700,10 @@ namespace Durin
 			const auto Error = ResolveMaterialProperties(*Owner, Resolved);
 			if (Error) continue;
 			FAssetCompilingManager::Get().MarkCompilationAsCanceled(*Owner);
-			for (const auto& Resource : Owner->CompilationState.Resources)
+			for (const auto& Resource : Owner->MaterialResources)
 			{
 				Resource->ClearAcceptedProgram();
-				Resource->Outcome = EMaterialCompileState::Failed;
+				Resource->Failure = EMaterialResourceFailure::IncompatibleAsset;
 				Resource->Diagnostics = {{.Message = Error.error()}};
 			}
 			Owner->UpdateMaterialStructure(&Context);
@@ -865,7 +852,7 @@ namespace Durin
 	void DMaterialInterface::RebindProxyParameters() const
 	{
 		// A changed declaration or reloaded asset can invalidate an accepted program.
-		for (const auto& Resource : CompilationState.Resources)
+		for (const auto& Resource : MaterialResources)
 			if (Resource->ShaderMap && !Resource->ShaderMap->HasCompatibleParameters(*this))
 				return InstallMaterialResources();
 		UpdatePublishedParameters([&](FMaterialRenderProxy& Proxy, const FMaterialResource& Resource) {
@@ -914,6 +901,7 @@ namespace Durin
 		BroadcastParameterChanges(Dependents);
 	}
 
+#if DURIN_WITH_EDITOR
 	void DMaterialInterface::RebindMaterialParameters(FObjectCacheContext& Context)
 	{
 		PublishParameterChanges(Context, [](DMaterialInterface& Owner) {
@@ -921,7 +909,7 @@ namespace Durin
 			Owner.RebindProxyParameters();
 		});
 	}
-
+#endif
 	void DMaterialInterface::UpdateMaterialParameters(std::span<const FMaterialParameterInfo> Changed)
 	{
 		if (Changed.empty()) return;
@@ -937,7 +925,7 @@ namespace Durin
 					if (!Owner.ResolveParameterValueByInfo(Info, Parameter))
 						return Proxy.UpdateParameters_GameThread(Owner.BuildMaterialRenderParameters(Resource));
 					auto Write = FMaterialUniformInputs::Prepare(*Program, *Input, Parameter.Value);
-					if (!Write) return;
+					if (!Write) continue;
 					Writes.push_back(std::move(*Write));
 				}
 				if (!Writes.empty()) Proxy.UpdateInputs_GameThread(Program, std::move(Writes));

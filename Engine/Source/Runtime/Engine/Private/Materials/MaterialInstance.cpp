@@ -26,10 +26,10 @@ namespace Durin
 {
 	namespace
 	{
+#if DURIN_WITH_EDITOR
 		auto FindStaticBool(const DMaterialInstance& Instance, const FMaterialParameterInfo& Info, FGuid Id)
 			-> const DMaterialExpressionStaticBool*
 		{
-#if DURIN_WITH_EDITORONLY_DATA
 			const DMaterialInterface* Root = Instance.GetParent();
 			for (uint32 Depth = 0; Root && Root->GetParent() && Depth < MaterialMaximumParentDepth; ++Depth)
 				Root = Root->GetParent();
@@ -38,9 +38,9 @@ namespace Durin
 					if (const auto* Bool = Cast<DMaterialExpressionStaticBool>(Node.Get());
 						Bool && (Id.IsValid() ? Bool->DeclarationId == Id : Info.IsGlobal() && Info.Name == Bool->Name))
 						return Bool;
-#endif
 			return nullptr;
 		}
+#endif
 
 		auto WouldCreateParentCycle(
 			const DMaterialInstance* Instance,
@@ -242,6 +242,7 @@ namespace Durin
 	}
 #endif
 
+#if DURIN_WITH_EDITOR
 	auto DMaterialInstance::PreEditChangeProperty(FPropertyEditProposal& Proposal) -> std::expected<void, FObjectValidationError>
 	{
 		if (IsDynamicInstance()) return RejectPropertyEdit(*this, Proposal, EPropertyEditRejection::ModuleRejected);
@@ -311,6 +312,7 @@ namespace Durin
 		}
 		else RebindMaterialParameters(Context);
 	}
+#endif
 
 	auto DMaterialInstance::GetParent() const -> DMaterialInterface*
 	{
@@ -402,8 +404,10 @@ namespace Durin
 		return Root ? Root->GetParameterDefinitions() : std::span<const FMaterialParameterDefinition>{};
 	}
 
+#if DURIN_WITH_EDITOR
 	auto DMaterialInstance::RefreshParameterBindings(bool bParentChanged) -> bool
 	{
+		if (IsDynamicInstance() || GetAssetRuntimeConfiguration().RequiresCookedPayload()) return false;
 		auto& StaticBoolOverrides = StaticParametersRuntime.StaticSwitchParameters;
 		std::unordered_set<FGuid> PreviousStaticIds;
 		for (const auto& Override : StaticBoolOverrides)
@@ -423,12 +427,7 @@ namespace Durin
 				Override.ParameterInfo = {.Name = Declaration->Name};
 			}
 		}
-		if (IsDynamicInstance() || GetAssetRuntimeConfiguration().RequiresCookedPayload()) return false;
-#if DURIN_WITH_EDITORONLY_DATA
 		const bool bStaticSwitchesChanged = RefreshStaticSwitchCompileInputs();
-#else
-		const bool bStaticSwitchesChanged = false;
-#endif
 		if (!GetLocalParameterValueCount()) return bStaticSwitchesChanged;
 		std::unordered_set<FGuid> PreviousIds;
 		VisitParameterValueArrays([&](const auto& Records) {
@@ -458,6 +457,7 @@ namespace Durin
 		});
 		return bStaticSwitchesChanged;
 	}
+#endif
 
 	auto DMaterialInstance::GetLocalParameterValueByInfo(const FMaterialParameterInfo& Info, FMaterialParameterValue& OutValue) const -> bool
 	{
@@ -530,6 +530,37 @@ namespace Durin
 		return ApplyDynamicParameterUpdates(Updates);
 	}
 
+	// A pinned preview can consume inputs absent from the global quality.
+	// Query prepared maps only. Parameter edits must never request compilation.
+	static auto PreparedPrograms(const DMaterialInstance& Instance)
+	{
+		std::array<std::shared_ptr<const FMaterialShaderMap>, MaterialSupportedConfigurationCount> Programs;
+		size_t Index = 0;
+		for (const auto Level : SupportedMaterialFeatureLevels)
+			for (const auto Quality : SupportedMaterialQualityLevels)
+				Programs[Index++] = Instance.GetGameThreadShaderMap(Level, Quality);
+		return Programs;
+	}
+
+	static auto HasPreparedInput(std::span<const std::shared_ptr<const FMaterialShaderMap>> Programs,
+		const FMaterialParameterDefinition& Definition) -> bool
+	{
+		return std::ranges::any_of(Programs, [&](const auto& Program) {
+			if (!Program) return false;
+			const auto Input = Program->FindParameterInput(Definition.GetParameterInfo());
+			return Input && Program->GetUniformExpressionSet().Matches(*Input, Definition.Value);
+		});
+	}
+
+	auto DMaterialInstance::IsParameterActive(const FMaterialParameterDefinition& Definition) const -> bool
+	{
+#if DURIN_WITH_EDITOR
+		if (!IsDynamicInstance() && !GetAssetRuntimeConfiguration().RequiresCookedPayload())
+			return GetAuthoredParameterReachability()->ParameterNames.contains(Definition.Name);
+#endif
+		return HasPreparedInput(PreparedPrograms(*this), Definition);
+	}
+
 	auto DMaterialInstance::SetParameterValueByInfo(const FMaterialParameterInfo& Info, const FMaterialParameterValue& Value) -> std::expected<void, std::string>
 	{
 		const auto* Definition = FindParameterDefinitionByInfo(Info);
@@ -542,7 +573,7 @@ namespace Durin
 		};
 		if (!Private::IsAuthoringMaterialParameterValue(Value)) return Fail("Material texture overrides must reference assets, not render resources.");
 		if (!Definition->Value.HasSameType(Value)) return Fail("Material declaration type is invalid.");
-		if (!GetParameterReachability()->ParameterNames.contains(Definition->Name)) return Fail("The parameter is not reachable from the material outputs.");
+		if (!IsParameterActive(*Definition)) return Fail("The parameter is not reachable from the material outputs.");
 		if (!Private::IsFiniteMaterialParameterValue(Value)) return Fail("Material declaration default must be finite.");
 		if (Type == EMaterialParameterType::Texture && !Value.GetTexture().IsValid())
 			return Fail("Material parameter value has an invalid sampling policy.");
@@ -557,7 +588,7 @@ namespace Durin
 		FMaterialParameterValue Existing;
 		if (GetLocalParameterValueByInfo(Info, Existing))
 		{
-			if (Existing.GetType() != Type) return Fail("The existing parameter override has a different type.");
+			if (!Existing.HasSameType(Value)) return Fail("The existing parameter override has a different type.");
 			if (Existing == StoredValue) return {};
 		}
 		std::expected<void, std::string> Result;
@@ -590,13 +621,13 @@ namespace Durin
 	auto DMaterialInstanceDynamic::CopyInterpParameters(const DMaterialInstance& Source) -> bool
 	{
 		const auto* Base = GetMaterial();
-		const auto Program = GetGameThreadShaderMap();
-		if (!Base || !Program || Source.GetMaterial() != Base) return false;
+		const auto Programs = PreparedPrograms(*this);
+		if (!Base || std::ranges::all_of(Programs, std::logical_not{}) || Source.GetMaterial() != Base) return false;
 		std::vector<FMaterialDynamicParameterUpdate> Updates;
 		for (const auto& Definition : Base->GetParameterDefinitions())
 		{
 			const auto Info = Definition.GetParameterInfo();
-			if (!Program->FindParameterInput(Info)) continue;
+			if (!HasPreparedInput(Programs, Definition)) continue;
 			FMaterialParameterValue Local;
 			if (!Source.GetLocalParameterValueByInfo(Info, Local)) continue;
 			if (!Local.HasSameType(Definition.Value)) return false;
@@ -627,8 +658,8 @@ namespace Durin
 	{
 		if (GIsGameThreadIdInitialized) CheckGameThread();
 		const auto* Base = GetMaterial();
-		const auto Program = GetGameThreadShaderMap();
-		if (!Base || !Program || SourceA.GetMaterial() != Base || SourceB.GetMaterial() != Base ||
+		const auto Programs = PreparedPrograms(*this);
+		if (!Base || std::ranges::all_of(Programs, std::logical_not{}) || SourceA.GetMaterial() != Base || SourceB.GetMaterial() != Base ||
 			!(Alpha >= 0.f && Alpha <= 1.f)) return false;
 
 		// Resolve both inputs before publishing. The destination may also be SourceA.
@@ -636,7 +667,7 @@ namespace Durin
 		for (const auto& Definition : Base->GetParameterDefinitions())
 		{
 			const auto Info = Definition.GetParameterInfo();
-			if (Definition.Type == EMaterialParameterType::Texture || !Program->FindParameterInput(Info)) continue;
+			if (Definition.Type == EMaterialParameterType::Texture || !HasPreparedInput(Programs, Definition)) continue;
 			const auto Read = [&](const DMaterialInterface& Source, FResolvedMaterialParameter& Result) {
 				return Source.ResolveParameterValueByInfo(Info, Result) && Result.Definition &&
 					Result.Definition->Id == Definition.Id && Result.Value.HasSameType(Definition.Value) &&
@@ -656,19 +687,6 @@ namespace Durin
 			Updates.push_back(FMaterialDynamicParameterUpdate::SetByInfo(Info, A.Value));
 		}
 		return ApplyDynamicParameterUpdates(Updates).has_value();
-	}
-
-
-	// A pinned preview can consume inputs absent from the global quality.
-	// Query prepared maps only. Parameter edits must never request compilation.
-	static auto PreparedPrograms(const DMaterialInstance& Instance)
-	{
-		std::array<std::shared_ptr<const FMaterialShaderMap>, MaterialSupportedConfigurationCount> Programs;
-		size_t Index = 0;
-		for (const auto Level : SupportedMaterialFeatureLevels)
-			for (const auto Quality : SupportedMaterialQualityLevels)
-				Programs[Index++] = Instance.GetGameThreadShaderMap(Level, Quality);
-		return Programs;
 	}
 
 	auto DMaterialInstanceDynamic::ApplyDynamicParameterUpdates(
@@ -733,22 +751,10 @@ namespace Durin
 			if (GetLocalParameterValueByInfo(Info, Existing) && !Existing.HasSameType(Update.Value))
 				return Reject("The existing parameter override has a different type.", Index, Info.Name);
 			const EMaterialParameterType Type = Update.Value.GetType();
-			bool bActive = false;
-			for (const auto& Program : Programs)
-			{
-				if (!Program) continue;
-				const auto Field = Program->FindParameterInput(Info);
-				if (!Field) continue;
-				if (!Program->GetUniformExpressionSet().Matches(*Field, Update.Value))
-					return Reject("Material declaration type is invalid.", Index, Info.Name);
-				bActive = true;
-			}
-			if (!bActive)
-				return Reject("The parameter is not reachable from the material outputs.", Index, Info.Name);
 			if (!Definition->Value.HasSameType(Update.Value))
-			{
 				return Reject("Material declaration type is invalid.", Index, Info.Name);
-			}
+			if (!HasPreparedInput(Programs, *Definition))
+				return Reject("The parameter is not reachable from the material outputs.", Index, Info.Name);
 			if (!Private::IsFiniteMaterialParameterValue(Update.Value))
 				return Reject("Material declaration default must be finite.",
 					Index, Info.Name);
@@ -804,10 +810,7 @@ namespace Durin
 		if (!GetLocalParameterValueByInfo(Info, Local)) return false;
 		const auto* Definition = FindParameterDefinitionByInfo(Info);
 		if (!Definition || !Definition->Value.HasSameType(Local)) return true;
-		if (!IsDynamicInstance()) return !GetParameterReachability()->ParameterNames.contains(Definition->Name);
-		return std::ranges::none_of(PreparedPrograms(*this), [&](const auto& Program) {
-			return Program && Program->FindParameterInput(Info);
-		});
+		return !IsParameterActive(*Definition);
 	}
 
 	auto DMaterialInstance::SetScalarParameterValue(FName Name, float Value) -> std::expected<void, std::string>
@@ -877,7 +880,9 @@ namespace Durin
 			DURIN_ERROR("PostLoad '{}': material instance parent cycle; clearing parent.", GetObjectPath());
 			Parent = nullptr;
 		}
+#if DURIN_WITH_EDITOR
 		RefreshParameterBindings();
+#endif
 		Private::RefreshMaterialDependency(*this);
 		const auto Error = ValidateMaterialStaticProperties(PropertyOverrides.Values);
 		if (!Error)

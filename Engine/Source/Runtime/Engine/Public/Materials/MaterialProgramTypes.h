@@ -19,6 +19,7 @@ namespace Durin
 	// Bump when the material pass or shader output contract changes.
 	inline constexpr uint32 MaterialPassContractVersion = 42;
 
+	inline constexpr uint32 MaterialProgramMaxShaderEntries = 64;
 	inline constexpr uint32 MaterialProgramMaxVertexInterpolators = 8;
 	inline constexpr uint32 MaterialProgramMaxNodeCount = 256;
 	inline constexpr uint32 MaterialProgramMaxReferencedParameterCount = 128;
@@ -353,10 +354,14 @@ namespace Durin
 
 	struct FMaterialProgramDiagnostic
 	{
+#if DURIN_WITH_EDITOR
 		FGuid NodeId;
+#endif
 		std::string Message;
+#if DURIN_WITH_EDITOR
 		std::string FunctionAssetPath;
 		FGuid AttributeID;
+#endif
 
 		auto operator==(const FMaterialProgramDiagnostic&) const -> bool = default;
 	};

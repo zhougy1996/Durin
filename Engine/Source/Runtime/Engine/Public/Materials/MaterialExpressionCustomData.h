@@ -48,7 +48,9 @@ namespace Durin
 
 		DPROPERTY(Edit)
 		uint32 DataIndex = 0;
+#if DURIN_WITH_EDITOR
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
+#endif
 	};
 
 	DCLASS()
@@ -66,6 +68,8 @@ namespace Durin
 
 		DPROPERTY(Edit)
 		uint32 DataIndex = 0;
+#if DURIN_WITH_EDITOR
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
+#endif
 	};
 }

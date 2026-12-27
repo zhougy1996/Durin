@@ -64,6 +64,7 @@ namespace Durin
 		return true;
 	}
 
+#if DURIN_WITH_EDITOR
 	template<typename ShaderType>
 	auto ModifyGlobalShaderCompilationEnvironment(
 		const FShaderPermutationParameters& Parameters,
@@ -74,7 +75,7 @@ namespace Durin
 		})
 			ShaderType::ModifyCompilationEnvironment(Parameters, Options);
 	}
-
+#endif
 	template<typename ShaderType>
 	auto MakeGlobalShaderType(
 		std::string_view InName,
@@ -92,7 +93,11 @@ namespace Durin
 			InEntryPoint,
 			&CreateDefaultShaderInstance<ShaderType>,
 			&ShouldCompileGlobalShaderPermutation<ShaderType>,
+#if DURIN_WITH_EDITOR
 			&ModifyGlobalShaderCompilationEnvironment<ShaderType>,
+#else
+			nullptr,
+#endif
 			InParametersMetadata);
 	}
 

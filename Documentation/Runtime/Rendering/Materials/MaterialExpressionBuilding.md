@@ -3,9 +3,25 @@
 Summary: Material expressions register outputs through an emitter; graph builders own traversal, invocation caches, validation, and detached result publication.
 Modules: Engine
 
-Last reviewed: 2026-12-27
+Last reviewed: 2026-12-28
 
 ## Header ownership
+
+Engine owns both reflected expression types and material compilation.
+Game retains class registration, input descriptions and the custom-output
+descriptors needed for cooked shader selection. The same boundary applies
+to Water plugin nodes. `DURIN_WITH_EDITORONLY_DATA` controls authored graph
+storage. `DURIN_WITH_EDITOR` controls the Build virtual interface and all
+overrides, graph capture, MIR definitions and algorithms, Preshader lowering,
+source generation and translation. Keep the guard on both declarations and
+implementations when adding an expression. Put shared pin descriptions and
+registration outside the compiler implementation.
+
+Game preparation reads cooked ShaderMaps directly. Editor may select the
+same path through asset payload policy. The runtime executes admitted
+Preshader instructions without a graph builder, preview compiler or source
+reload subscription. See [shader stage selection](MaterialShaderStages.md)
+for the shared product and permutation contracts.
 
 `MaterialExpressionIO.h` declares graph connections, numeric defaults, attribute
 bindings, and material output types. `MaterialExpression.h` declares the expression
@@ -521,10 +537,10 @@ to evaluation, bindings and generated source. Missing slots in detached
 inputs use the declared defaults.
 PostProcess reads Emissive Color from the selected root mode. An open packed
 input supplies the default attribute set, whose Emissive Color is black.
-After successful expansion, capture takes one owner stamp per traversed
-function and includes the preview root when present. A stamp records the object
-key, path and revision for freshness checks on the owning thread. A reloaded
-object can have the same path and revision as its predecessor.
+The root material's cached expression data records the object key, path
+and revision of each transitive function dependency, including the preview
+root when present. Replacement can preserve both path and revision. The
+object key detects that change. These stamps stay on the owning thread.
 An active compilation owns a detached `MIR::FGraphSnapshot` containing
 the selected IR, declarations and collections. Matching concurrent requests
 can share it through a weak index on the current expression summary. The
@@ -534,7 +550,7 @@ references stay on the owning thread. Publication retains no graph data.
 A resident shader map can be installed without capturing the graph.
 
 Authoring parameter reachability uses the owner's stored mode independently of
-shader entry selection and verifies function stamps before reusing its cache.
+shader entry selection. It shares the expression summary and its freshness checks.
 Collection capture stores only detached asset path, collection GUID, schema,
 uniform layout and default bytes. Workers consume the detached record. The
 collection GUID, schema and layout participate in the IR and shader cache

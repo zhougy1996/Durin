@@ -1,6 +1,8 @@
 #pragma once
 
 #include "CoreMinimal.h"
+
+#if DURIN_WITH_EDITOR
 #include "EngineAPI.h"
 #include "Shader/ShaderBuildRequest.h"
 
@@ -78,3 +80,4 @@ namespace Durin
 	// Nonblocking invalidation; in-flight results remain private to retired requests.
 	ENGINE_API auto InvalidateShaderMapPreparations() -> void;
 }
+#endif

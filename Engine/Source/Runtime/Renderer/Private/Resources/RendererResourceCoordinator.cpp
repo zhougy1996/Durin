@@ -1,11 +1,13 @@
 #include "Resources/RendererResourceCoordinator.h"
+#if DURIN_WITH_EDITOR
+#include "Shader/ShaderMapPreparation.h"
+#endif
 
 #include "Materials/MaterialCompileLifecycle.h"
 
 #include "RHICommandList.h"
 #include "RenderingThread.h"
 #include "Shader/GlobalShader.h"
-#include "Shader/ShaderMapPreparation.h"
 #include "Shader/ShaderCompilerCore.h"
 
 namespace Durin
@@ -47,6 +49,7 @@ namespace Durin
 		Registry = &InRegistry;
 		SharedState = State;
 
+#if DURIN_WITH_EDITOR
 		ReloadShadersHandle = Registry->RegisterCommand({
 			.Name = "renderer.reload-shaders",
 			.Description =
@@ -76,6 +79,7 @@ namespace Durin
 					"Usage: renderer.reload-shaders <changed|all>");
 			},
 		});
+#endif
 		RetryResourcesHandle = Registry->RegisterCommand({
 			.Name = "renderer.retry-resources",
 			.Description =
@@ -94,7 +98,14 @@ namespace Durin
 				);
 			},
 		});
-		if (ReloadShadersHandle != 0 && RetryResourcesHandle != 0)
+#if DURIN_WITH_EDITOR
+		if (ReloadShadersHandle == 0)
+		{
+			Stop();
+			return false;
+		}
+#endif
+		if (RetryResourcesHandle != 0)
 		{
 			return true;
 		}
@@ -113,10 +124,14 @@ namespace Durin
 		}
 		if (Registry != nullptr)
 		{
+#if DURIN_WITH_EDITOR
 			Registry->UnregisterCommand(ReloadShadersHandle);
+#endif
 			Registry->UnregisterCommand(RetryResourcesHandle);
 		}
+#if DURIN_WITH_EDITOR
 		ReloadShadersHandle = 0;
+#endif
 		RetryResourcesHandle = 0;
 		Registry = nullptr;
 		SharedState.reset();
@@ -137,6 +152,7 @@ namespace Durin
 			"Queued internal renderer resource invalidation.");
 	}
 
+#if DURIN_WITH_EDITOR
 	auto FRendererResourceCoordinator::Apply_RenderThread(ERendererResourceInvalidationCause Cause) -> void
 	{
 		check(IsInRenderingThread());
@@ -148,6 +164,7 @@ namespace Durin
 		}
 		InvalidateShaderMapPreparations();
 	}
+#endif
 
 	auto FRendererResourceCoordinator::ReleaseResources_RenderThread() -> void
 	{

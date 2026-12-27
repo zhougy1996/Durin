@@ -1,9 +1,10 @@
+#if DURIN_WITH_EDITOR
 #include "MaterialIRBuilder.h"
 #include "MaterialShaderReload.h"
 #include "Serialization/BinaryFormat.h"
 #include "MaterialExpressionGraphBuilder.h"
 #include "Materials/MaterialExpressionPins.h"
-#include "MaterialCompileTypes.h"
+#include "Materials/MaterialProgramCompiler.h"
 #include "MaterialTranslatedProgram.h"
 #include "Materials/MaterialExpressionCollectionParameter.h"
 #include "Materials/MaterialParameterCollection.h"
@@ -123,15 +124,6 @@ namespace Durin
 		return Emitter.ValidCast(Ref, T::Float3);
 	}
 
-	auto MIR::FGraphBuilderImpl::TakeFunctionOwners() -> std::vector<FMaterialFunctionOwnerStamp>
-	{
-		std::vector<FMaterialFunctionOwnerStamp> Owners;
-		Owners.reserve(Functions.size());
-		for (auto& [Asset, Owner] : Functions) Owners.push_back(std::move(Owner));
-		std::ranges::sort(Owners, {}, &FMaterialFunctionOwnerStamp::AssetPath);
-		return Owners;
-	}
-
 	auto MIR::FGraphBuilderImpl::FinishFunctionPreview(const DMaterialFunction& Preview,
 		FGuid OutputId, const FMaterialGraphRoots* Demanded) -> FBuildResult
 	{
@@ -203,7 +195,7 @@ namespace Durin
 		const auto Domain = Owner->GetDomain();
 		if (ForCompilation && !Selection)
 		{
-			Selection = AcquireMaterialShaderMapLayout(Properties, Environment, Domain);
+			Selection = AcquireMaterialShaderMapLayout(Properties, Environment.GetShaderSelection(), Domain);
 			Selection->SelectDependencies(Environment);
 		}
 		const auto* Demanded = ForCompilation ? &Selection->GraphRoots : nullptr;
@@ -239,7 +231,7 @@ namespace Durin
 		MIR::FCompilerInput Snapshot{{.IR = std::move(Built.IR), .Parameters = std::move(Built.Parameters),
 			.Collections = std::move(Built.Collections),
 			.StaticProperties = Properties}, std::move(Environment)};
-		Result.Snapshot.emplace(FMaterialCompilerSnapshot{std::move(Snapshot), Context.TakeFunctionOwners()});
+		Result.Snapshot.emplace(std::move(Snapshot));
 		return Result;
 #endif
 	}
@@ -272,14 +264,26 @@ namespace Durin
 		std::set<std::string> ShaderFunctions;
 		FXxHash128 DependencyHash{};
 		std::string Error;
-		std::vector<FMaterialFunctionOwnerStamp> Functions;
+		struct FFunction
+		{
+			FObjectKey Owner;
+			std::string AssetPath;
+			uint64 Revision;
+		};
+		std::vector<FFunction> Functions;
 		std::vector<FCollection> Collections;
+		mutable std::shared_ptr<const FMaterialParameterReachability> Reachability;
 		// Resources own the captures for this graph generation.
 		mutable std::unordered_map<FXxHash128, std::weak_ptr<const FMaterialGraphCapture>> Captures;
 
 		auto IsCurrent() const -> bool
 		{
-			return AreMaterialFunctionOwnersCurrent(Functions) && std::ranges::all_of(Collections, [](const FCollection& Stamp) {
+			for (const auto& Stamp : Functions)
+			{
+				const auto* Owner = Cast<DMaterialFunctionInterface>(Stamp.Owner.ResolveObjectPtr());
+				if (!Owner || Owner->GetFunctionRevision() != Stamp.Revision || Owner->GetObjectPath() != Stamp.AssetPath) return false;
+			}
+			return std::ranges::all_of(Collections, [](const FCollection& Stamp) {
 				const auto* Asset = Cast<DMaterialParameterCollection>(Stamp.Owner.Get());
 				return IsValid(Asset) && Asset->GetSchemaRevision() == Stamp.Schema
 					&& Asset->GetDefaultsRevision() == Stamp.Defaults && Asset->GetObjectPath() == Stamp.Path;
@@ -505,7 +509,7 @@ namespace Durin
 			if (auto Capture = Found->second.lock()) return Capture;
 		auto Snapshot = SnapshotMaterialCompilerInput(Owner, std::move(Environment), Selection);
 		if (!Snapshot) { Diagnostics = std::move(Snapshot.Diagnostics); return {}; }
-		auto& Captured = Snapshot.Snapshot->Input;
+		auto& Captured = *Snapshot.Snapshot;
 		Environment = std::move(Captured.Environment);
 		auto Cached = std::make_shared<const FMaterialGraphCapture>(std::move(Captured), Summary);
 		std::erase_if(Summary->Captures, [](const auto& Pair) { return Pair.second.expired(); });
@@ -517,43 +521,9 @@ namespace Durin
 #endif
 	}
 
-	auto AreMaterialFunctionOwnersCurrent(std::span<const FMaterialFunctionOwnerStamp> Owners) -> bool
-	{
-		check(IsInGameThread());
-		for (const auto& Stamp : Owners)
-		{
-			const auto* Owner = Cast<DMaterialFunctionInterface>(Stamp.Owner.ResolveObjectPtr());
-			if (!Owner || Owner->GetFunctionRevision() != Stamp.Revision || Owner->GetObjectPath() != Stamp.AssetPath) return false;
-		}
-		return true;
-	}
-
-	auto DMaterialInterface::GetParameterReachability() const
+	auto DMaterialInterface::GetAuthoredParameterReachability() const
 		-> std::shared_ptr<const FMaterialParameterReachability>
 	{
-		check(IsInGameThread());
-		if (IsDynamicInstance() || GetAssetRuntimeConfiguration().RequiresCookedPayload())
-		{
-			const auto Program = GetGameThreadShaderMap();
-			if (Program && ParameterReachability && ParameterReachabilityProgram.lock() == Program)
-				return ParameterReachability;
-			auto Result = std::make_shared<FMaterialParameterReachability>();
-			if (!Program)
-			{
-				Result->Validation.Diagnostics.push_back({.Message = "Material has no accepted compiled program."});
-				return Result;
-			}
-			Program->GetUniformExpressionSet().VisitInputs([&](const FMaterialInputIndex& Input) {
-				if (const auto* Name = Input.Id.GetName()) Result->ParameterNames.insert(*Name);
-			});
-			Result->Validation.bSucceeded = true;
-			ParameterReachabilityProgramRevision = 0;
-			ParameterReachabilityFunctionOwners.clear();
-			ParameterReachabilityProgram = Program;
-			ParameterReachability = Result;
-			return Result;
-		}
-
 		FResolvedMaterialProperties Properties;
 		const auto Error = ResolveMaterialProperties(*this, Properties);
 		if (!Error)
@@ -563,19 +533,23 @@ namespace Durin
 			return Result;
 		}
 		const auto* Root = Cast<DMaterial>(Properties.Root.ResolveObjectPtr());
+		if (!Root || !Root->GetEditorOnlyData())
+		{
+			auto Result = std::make_shared<FMaterialParameterReachability>();
+			Result->Validation.Diagnostics.push_back({.Message = "Material has no authored graph."});
+			return Result;
+		}
 		// Structural reachability is independent of instance values and static properties.
 		// Store it on the graph owner so all instances share the same analysis.
-		if (Root != this) return Root->GetParameterReachability();
-		const auto Revision = Root->GetMaterialProgramRevision();
-		if (ParameterReachability && ParameterReachabilityProgramRevision == Revision
-			&& AreMaterialFunctionOwnersCurrent(ParameterReachabilityFunctionOwners)) return ParameterReachability;
+		const auto Data = Root->GetCachedExpressionData();
+		if (Data->Reachability) return Data->Reachability;
 
 		auto Result = std::make_shared<FMaterialParameterReachability>();
 		FMaterialShaderMapLayoutPtr Selection;
-		auto Capture = CaptureMaterialInputs(*this, {}, EMaterialCapturePurpose::ParameterReachability, Selection);
+		auto Capture = CaptureMaterialInputs(*Root, {}, EMaterialCapturePurpose::ParameterReachability, Selection);
 		Result->Validation = {.bSucceeded = static_cast<bool>(Capture), .Diagnostics = std::move(Capture.Diagnostics)};
 		if (!Capture) return Result;
-		const auto& Snapshot = Capture.Snapshot->Input;
+		const auto& Snapshot = *Capture.Snapshot;
 		std::vector<uint32> Pending;
 		for (const auto& Input : Snapshot.IR.GetRoots())
 			if (Input.bExpression) Pending.push_back(Input.ExpressionIndex);
@@ -590,10 +564,8 @@ namespace Durin
 				Result->ParameterNames.emplace(Parameter->GetName());
 			Pending.insert(Pending.end(), Node.GetUses().begin(), Node.GetUses().end());
 		}
-		ParameterReachabilityProgram.reset();
-		ParameterReachabilityProgramRevision = Revision;
-		ParameterReachabilityFunctionOwners = std::move(Capture.Snapshot->FunctionOwners);
-		ParameterReachability = Result;
+		Data->Reachability = Result;
 		return Result;
 	}
 }
+#endif

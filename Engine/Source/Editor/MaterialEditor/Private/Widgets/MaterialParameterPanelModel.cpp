@@ -118,35 +118,14 @@ namespace Durin::MaterialEditor
 		if (auto* Owner = ObservedMaterial.Get()) Owner->GetParameterChanges().Remove(ChangeHandle);
 	}
 
-	auto FMaterialParameterPanelModel::Refresh() -> bool
+	auto FMaterialParameterPanelModel::Refresh() -> void
 	{
-		if (!std::exchange(*Invalidated, false)) return false;
+		if (!std::exchange(*Invalidated, false)) return;
 		Material = ObservedMaterial.Get();
 		Instance = Cast<DMaterialInstance>(Material);
 		Entries.clear();
-		if (!Material) return false;
-		DMaterial* BaseMaterial = nullptr;
-		std::unordered_set<DMaterialInterface*> Visited;
-		for (auto* Current = Material; Current && Visited.insert(Current).second;
-			Current = Current->GetParent())
-		{
-			BaseMaterial = Cast<DMaterial>(Current);
-			if (BaseMaterial) break;
-		}
-		std::vector<std::pair<FMaterialParameterInfo, EMaterialParameterType>> Schema;
-		for (const auto& Definition : Material->GetParameterDefinitions())
-			Schema.emplace_back(Definition.GetParameterInfo(), Definition.Type);
-		const auto Reachability = Instance ? Material->GetParameterReachability() : nullptr;
-		const bool bRebuildDependencies = !bDependenciesInitialized || !BaseMaterial
-			|| BaseMaterial != DependencyMaterial
-			|| Schema != DependencySchema || Reachability != DependencyReachability;
-		if (bRebuildDependencies)
-		{
-			DependencyMaterial = BaseMaterial;
-			DependencySchema = std::move(Schema);
-			DependencyReachability = Reachability;
-			bDependenciesInitialized = true;
-		}
+		if (!Material) return;
+		const auto Reachability = Instance ? Instance->GetAuthoredParameterReachability() : nullptr;
 		for (const auto& Item : Material->GetParameterDefinitions())
 		{
 			if (Instance && !Reachability->ParameterNames.contains(Item.Name)) continue;
@@ -164,14 +143,13 @@ namespace Durin::MaterialEditor
 				.bHasLocalOverride = Resolved.bHasLocalOverride,
 			});
 		}
-		if (!Instance) return bRebuildDependencies;
+		if (!Instance) return;
 		Instance->VisitLocalParameterOverrides([&](const FMaterialParameterInfo& Info, const FGuid& Id, const FMaterialParameterValue& Value) {
 			const auto* Definition = Material->FindParameterDefinitionByInfo(Info);
 			if (Definition && Definition->Value.HasSameType(Value) && Reachability->ParameterNames.contains(Definition->Name)) return;
 			Entries.push_back({.ParameterId = Id, .ParameterInfo = Info, .Value = Value, .bCanOverride = true,
 				.bHasLocalOverride = true, .bOrphan = true});
 		});
-		return bRebuildDependencies;
 	}
 
 	auto FMaterialParameterPanelModel::SelectControl(const FMaterialParameterDefinition& Definition)

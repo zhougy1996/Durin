@@ -1,14 +1,11 @@
+#if DURIN_WITH_EDITOR
 #include "Shader/IShaderBuildModule.h"
 
 namespace Durin
 {
 	auto IShaderBuildModule::Get() -> IShaderBuildModule*
 	{
-#if DURIN_WITH_EDITOR
 		return static_cast<IShaderBuildModule*>(FModuleManager::Get().GetModule("ShaderBuild"));
-#else
-		return nullptr;
-#endif
 	}
 
 	auto BuildShaderSourceDependencyManifest(
@@ -53,3 +50,4 @@ namespace Durin
 		return std::unexpected(std::string("ShaderBuild module is unavailable."));
 	}
 }
+#endif

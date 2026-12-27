@@ -7,6 +7,10 @@
 #include "EngineTestEnvironment.h"
 #include "NativeRenderingEnvironment.h"
 #include "Asset/Load.h"
+#if DURIN_WITH_EDITOR
+#include "Asset/Cook.h"
+#include "Misc/TargetIdentity.h"
+#endif
 #include "Texture/Texture2D.h"
 #include "Tasks/TaskScheduler.h"
 #include "AssetRegistry/Scan.h"
@@ -208,6 +212,13 @@ static void VerifyCookedInstanceDraws(const char* Snapshot, ECookedInstanceVaria
 			ASSERT_TRUE(Map);
 			FMaterialShaders Selected;
 			ASSERT_TRUE(Map->TryGetShaders(FragmentType, Local, Selected));
+#if DURIN_WITH_EDITOR
+			FCookContext Transfer(GetHostCookPlatform(), ECookTargetProfile::Game);
+			const auto Copied = Transfer.AddPackage(Base->GetPackage());
+			EXPECT_FALSE(Copied);
+			EXPECT_EQ(Transfer.GetPendingPackageCount(), 0u);
+			EXPECT_TRUE(FormatCookPlanError(Copied.Error).contains("checksum")) << FormatCookPlanError(Copied.Error);
+#endif
 			EnqueueRenderCommand("ResolveCorruptStage", [&](FRHICommandListImmediate&) {
 				EXPECT_EQ(Selected.GetShader(EShaderFrequency::Fragment)->GetOrCreateRHIShader(false), nullptr);
 			});
@@ -219,13 +230,23 @@ static void VerifyCookedInstanceDraws(const char* Snapshot, ECookedInstanceVaria
 		Leaf->PrecachePSOs(Level, Factories, {}, EPSOPrecachePriority::High, Rejected);
 		EXPECT_TRUE(Rejected.empty());
 		EXPECT_FALSE(FModuleManager::Get().IsModuleLoaded("ShaderBuild"));
-		EXPECT_EQ(Leaf->GetMaterialCompileStatus(Level).State, EMaterialCompileState::Failed);
-		std::string MapId, RequiredHash;
-		ASSERT_TRUE(bool(ExpectedMaps >> MapId >> RequiredHash));
-		const auto Diagnostics = Leaf->GetMaterialCompileDiagnostics(Level);
-		ASSERT_FALSE(Diagnostics.empty());
-		EXPECT_NE(Diagnostics.back().Message.find(RequiredHash), std::string::npos);
-		return;
+		const auto Rejection = Leaf->GetMaterialResourceStatus(Level);
+		EXPECT_EQ(Rejection.State, EMaterialResourceState::Failed);
+		EXPECT_EQ(Rejection.Failure, EMaterialResourceFailure::InvalidPayload);
+		ASSERT_FALSE(Leaf->GetMaterialResourceDiagnostics(Level).empty());
+		const auto* FailedResource = Leaf->GetMaterialResource(Level);
+		ASSERT_TRUE(FailedResource);
+
+		// Restore the complete library and retry on the same owners before drawing.
+		FlushRenderingCommands();
+		ShutdownShaderData();
+		const auto Restored = InitializeShaderData(FShaderDataConfiguration::Cooked(Output / "Content"));
+		ASSERT_TRUE(Restored) << Restored.error();
+		for (auto* Material : std::array<DMaterialInterface*, 3>{Base, Static, Leaf})
+			Material->CacheResourceShadersForRendering(Level, EMaterialQualityLevel::High);
+		EXPECT_EQ(Leaf->GetMaterialResource(Level), FailedResource);
+		EXPECT_TRUE(Leaf->GetMaterialResourceDiagnostics(Level).empty());
+		EXPECT_EQ(Leaf->GetMaterialResourceStatus(Level).Failure, EMaterialResourceFailure::None);
 	}
 
 	ASSERT_EQ(Leaf->GetMaterialResource() != Static->GetMaterialResource(), bLeafOwnsProgram);
@@ -240,6 +261,11 @@ static void VerifyCookedInstanceDraws(const char* Snapshot, ECookedInstanceVaria
 		DMaterialInterface* Inheritor = bDepthWriteOverride ? Static : Leaf;
 		auto* ShaderOwner = bMiddleOwnsProgram ? Static : Base;
 		ASSERT_FALSE(Inheritor->GetMaterialResource(Level, Low));
+		if (Variant == ECookedInstanceVariant::Inherited)
+		{
+			EXPECT_FALSE(Leaf->SetScalarParameterValue("LowGain", .5f));
+			EXPECT_FALSE(Leaf->HasLocalParameterValueByInfo({.Name = "LowGain"}));
+		}
 		LowProxy = Inheritor->GetRenderProxy(Level, Low);
 		ASSERT_TRUE(LowProxy);
 		ASSERT_FALSE(Inheritor->GetMaterialResource(Level, Low));
@@ -265,18 +291,19 @@ static void VerifyCookedInstanceDraws(const char* Snapshot, ECookedInstanceVaria
 	struct FValidationScope { ~FValidationScope() { PSOPrecacheValidation::SetEnabled(false); } } ValidationScope;
 #endif
 	std::vector<FMaterialPSOPrecacheRequestID> Requests;
-	std::vector<Tasks::FTask> CompileEvents;
+	std::vector<Tasks::FTask> PSOEvents;
 	const auto Precache = [&](DMaterialInterface& Material, EMaterialQualityLevel Quality) {
 		std::vector<FMaterialPSOPrecacheRequestID> Submitted;
-		CompileEvents.append_range(Material.PrecachePSOs(Level, Factories, {}, EPSOPrecachePriority::High, Submitted, Quality));
+		PSOEvents.append_range(Material.PrecachePSOs(Level, Factories, {}, EPSOPrecachePriority::High, Submitted, Quality));
 		ASSERT_EQ(Submitted.size(), 1u);
 		Requests.push_back(Submitted.front());
 	};
 	size_t Index = 0;
 	for (auto* Material : std::array<DMaterialInterface*, 3>{Base, Static, Leaf})
 	{
-		const auto Map = Material->GetGameThreadShaderMap(ERHIFeatureLevel::ES3_1);
-		ASSERT_TRUE(Map) << FormatMaterialProgramDiagnostics(Material->GetMaterialCompileDiagnostics(ERHIFeatureLevel::ES3_1));
+		EXPECT_TRUE(Material->GetMaterialResourceStatus(Level).IsReady());
+		const auto Map = Material->GetGameThreadShaderMap(Level);
+		ASSERT_TRUE(Map) << FormatMaterialProgramDiagnostics(Material->GetMaterialResourceDiagnostics(ERHIFeatureLevel::ES3_1));
 		EXPECT_TRUE(Map->IsComplete(Map->RequiredEntries));
 		EXPECT_EQ(Map->GetCompilationOutput().StaticProperties.bTwoSided, Index != Middle || !bSingleSided);
 		std::string Id, CodeHash;
@@ -339,7 +366,7 @@ static void VerifyCookedInstanceDraws(const char* Snapshot, ECookedInstanceVaria
 	if (Variant == ECookedInstanceVariant::Inherited) ASSERT_NO_FATAL_FAILURE(Precache(*Leaf, Low));
 	EXPECT_EQ(Requests[Parent] != Requests[Middle], bMiddleOwnsResource);
 	EXPECT_EQ(Requests[Middle] != Requests[TextureOverride], bLeafOwnsProgram);
-	ASSERT_TRUE(Tasks::Wait(CompileEvents, 30.0));
+	ASSERT_TRUE(Tasks::Wait(PSOEvents, 30.0));
 	ASSERT_EQ(Maps[Parent] != Maps[Middle], bMiddleOwnsProgram);
 	ASSERT_EQ(Maps[Parent]->ShaderMapId != Maps[Middle]->ShaderMapId, bMiddleOwnsProgram);
 	ASSERT_EQ(Maps[Middle] != Maps[TextureOverride], bLeafOwnsProgram);
@@ -429,6 +456,21 @@ static void VerifyCookedInstanceDraws(const char* Snapshot, ECookedInstanceVaria
 		const FMaterialParameterInfo Gain{.Name = "LowGain"};
 		ASSERT_FALSE(Map->FindParameterInput(Gain));
 		ASSERT_TRUE(PublishedLowMap->FindParameterInput(Gain));
+
+		// The default map lacks this input. Both the cooked parent and its MID use the pinned low map.
+		ASSERT_TRUE(Leaf->SetScalarParameterValue(Gain.Name, .5f));
+		EXPECT_FALSE(Leaf->IsParameterValueOrphanByInfo(Gain));
+		EXPECT_FALSE(Leaf->SetParameterValueByInfo(Gain, FMaterialParameterValue::MakeVector4({1, 1, 1, 1})));
+		auto Indexed = Gain;
+		Indexed.Index = 0;
+		EXPECT_FALSE(Leaf->SetParameterValueByInfo(Indexed, FMaterialParameterValue::MakeScalar(1.f)));
+		FMaterialParameterValue Local;
+		ASSERT_TRUE(Leaf->GetLocalParameterValueByInfo(Gain, Local));
+		EXPECT_EQ(Local.GetScalar(), .5f);
+		ASSERT_TRUE(Dynamic->CopyInterpParameters(*Leaf));
+		ASSERT_TRUE(Leaf->ClearParameterValueByInfo(Gain));
+		ASSERT_TRUE(Dynamic->GetLocalParameterValueByInfo(Gain, Local));
+		EXPECT_EQ(Local.GetScalar(), .5f);
 		ASSERT_TRUE(Dynamic->SetScalarParameterValue(Gain.Name, 0.f));
 		EXPECT_FALSE(Dynamic->IsParameterValueOrphanByInfo(Gain));
 		FByteBuffer Dimmed;
@@ -543,6 +585,45 @@ static void VerifyCookedInstanceDraws(const char* Snapshot, ECookedInstanceVaria
 	EXPECT_FALSE(FModuleManager::Get().IsModuleLoaded("ShaderBuild"));
 }
 
+TEST(FMaterialCookGameDrawTests, NestedFunctionMaterialLoadsWithoutAuthoredDependencies)
+{
+	using namespace Durin;
+	const auto* Directory = std::getenv("DURIN_MATERIAL_GAME_CORPUS_DIR");
+	ASSERT_NE(Directory, nullptr);
+	const auto Root = std::filesystem::absolute(Directory) / "Nested";
+	Testing::InitializeAssetSystemForTests();
+	const std::array Mounts{FMountPoint{.VirtualRoot = "/NestedSurface/", .Owner = EMountOwner::Test,
+		.Root = Root / "Content/NestedSurface", .bAutoScan = true}};
+	Testing::FScopedMountRegistryFixture Registry(Mounts);
+	ASSERT_TRUE(Registry.IsValid());
+	const auto Shaders = InitializeShaderData(FShaderDataConfiguration::Cooked(Root / "Content"));
+	ASSERT_TRUE(Shaders) << Shaders.error();
+	const std::shared_ptr<void> ShaderScope(nullptr, [](void*) { ShutdownShaderData(); });
+	FModuleManager::Get().LoadModuleChecked("RenderCore");
+	FModuleManager::Get().LoadModuleChecked("Engine");
+	Testing::FScopedRenderingEnvironment Rendering;
+	Testing::FScopedAssetRuntimeForTests Runtime;
+	ASSERT_TRUE(Runtime.RestartCooked(Root));
+	ASSERT_TRUE(RefreshAssetRegistry(EAssetRegistryScanMode::FullValidation));
+	FPackagePath Path;
+	ASSERT_TRUE(FPackagePath::TryCreate("/NestedSurface/M_Surface", Path));
+	auto* Material = LoadObject<DMaterial>(Testing::MakePackageLeafAssetObjectPathForTests(Path));
+	ASSERT_TRUE(Material);
+	for (auto Quality : {EMaterialQualityLevel::Low, EMaterialQualityLevel::High})
+	{
+		Material->CacheResourceShadersForRendering(ERHIFeatureLevel::ES3_1, Quality);
+		ASSERT_TRUE(Material->GetMaterialResourceStatus(ERHIFeatureLevel::ES3_1, Quality).IsReady());
+		ASSERT_TRUE(Material->GetGameThreadShaderMap(ERHIFeatureLevel::ES3_1, Quality));
+	}
+#if DURIN_WITH_EDITOR
+	FCookContext Transfer(GetHostCookPlatform(), ECookTargetProfile::Game);
+	const auto Copied = Transfer.AddPackage(Material->GetPackage());
+	ASSERT_TRUE(Copied) << FormatCookPlanError(Copied.Error);
+	EXPECT_EQ(Transfer.GetPendingPackageCount(), 1u);
+#endif
+	EXPECT_FALSE(FModuleManager::Get().IsModuleLoaded("ShaderBuild"));
+}
+
 TEST(FMaterialCookGameDrawTests, CookedInstancesSelectShadersAndSamplePerDrawTextures)
 {
 	VerifyCookedInstanceDraws("Enabled", ECookedInstanceVariant::StaticSwitch);
@@ -578,7 +659,7 @@ TEST(FMaterialCookGameDrawTests, DepthWriteOverrideSharesParentMapAndExposesRear
 	VerifyCookedInstanceDraws("NoDepthWrite", ECookedInstanceVariant::NoDepthWrite);
 }
 
-TEST(FMaterialCookGameDrawTests, MissingRequiredStageReportsHashOnLeaf)
+TEST(FMaterialCookGameDrawTests, MissingRequiredStageRejectsLeafUntilLibraryIsRestored)
 {
 	VerifyCookedInstanceDraws("SingleSided", ECookedInstanceVariant::SingleSided, "MissingStage");
 }

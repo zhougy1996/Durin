@@ -26,7 +26,9 @@ namespace Durin
 		DPROPERTY()
 		FMaterialExpressionInput VectorInput;
 
+#if DURIN_WITH_EDITOR
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
+#endif
 
 	};
 
@@ -53,7 +55,9 @@ namespace Durin
 		FMaterialExpressionInput A;
 		DPROPERTY()
 		FMaterialExpressionInput B;
+#if DURIN_WITH_EDITOR
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
+#endif
 	};
 
 	DCLASS()
@@ -81,7 +85,9 @@ namespace Durin
 		FMaterialExpressionInput A;
 		DPROPERTY()
 		FMaterialExpressionInput B;
+#if DURIN_WITH_EDITOR
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
+#endif
 	};
 
 	DCLASS()
@@ -105,7 +111,9 @@ namespace Durin
 		ENGINE_API auto GetCreationDescription() const -> std::string_view override;
 		DPROPERTY()
 		FMaterialExpressionInput Input;
+#if DURIN_WITH_EDITOR
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
+#endif
 	};
 
 	DCLASS()
@@ -131,7 +139,9 @@ namespace Durin
 		FMaterialExpressionInput A;
 		DPROPERTY()
 		FMaterialExpressionInput B;
+#if DURIN_WITH_EDITOR
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
+#endif
 	};
 
 	// Owns only the inputs and width required by MakeFloat2.
@@ -163,7 +173,9 @@ namespace Durin
 		DPROPERTY()
 		FMaterialNumericInput Y;
 
+#if DURIN_WITH_EDITOR
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
+#endif
 
 	};
 
@@ -199,7 +211,9 @@ namespace Durin
 		DPROPERTY()
 		FMaterialNumericInput Z;
 
+#if DURIN_WITH_EDITOR
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
+#endif
 
 	};
 
@@ -238,7 +252,9 @@ namespace Durin
 		DPROPERTY()
 		FMaterialNumericInput W;
 
+#if DURIN_WITH_EDITOR
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
+#endif
 
 	};
 
@@ -268,7 +284,9 @@ namespace Durin
 		DPROPERTY()
 		FMaterialNumericInput Input;
 
+#if DURIN_WITH_EDITOR
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
+#endif
 
 	};
 
@@ -298,7 +316,9 @@ namespace Durin
 		DPROPERTY()
 		FMaterialNumericInput Input;
 
+#if DURIN_WITH_EDITOR
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
+#endif
 
 	};
 
@@ -328,7 +348,9 @@ namespace Durin
 		DPROPERTY()
 		FMaterialNumericInput Input;
 
+#if DURIN_WITH_EDITOR
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
+#endif
 
 	};
 
@@ -360,7 +382,9 @@ namespace Durin
 		DPROPERTY()
 		FMaterialNumericInput Detail{3};
 
+#if DURIN_WITH_EDITOR
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
+#endif
 
 	};
 
@@ -387,7 +411,9 @@ namespace Durin
 		ENGINE_API auto GetOutput(int32 Index) const -> std::optional<FMaterialExpressionOutput> override;
 		auto IsInputConnectionRequired(int32 Index) const -> bool override { return Index == 0; }
 #endif
+#if DURIN_WITH_EDITOR
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
+#endif
 
 	};
 
@@ -422,7 +448,9 @@ namespace Durin
 			using Type = EMaterialProgramValueType;
 			SetChannels({true, Width >= Type::Float2, Width >= Type::Float3, Width == Type::Float4});
 		}
+#if DURIN_WITH_EDITOR
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
+#endif
 	#if DURIN_WITH_EDITORONLY_DATA
 		ENGINE_API auto GetOutput(int32 Index) const -> std::optional<FMaterialExpressionOutput> override;
 #endif

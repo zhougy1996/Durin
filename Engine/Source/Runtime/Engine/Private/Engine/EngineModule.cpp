@@ -1,5 +1,7 @@
 #include "Modules/ModuleManager.h"
+#if DURIN_WITH_EDITOR
 #include "Shader/ShaderCompilingManager.h"
+#endif
 #include "Shader/GlobalShader.h"
 #include "RHIGlobals.h"
 #include "Collision/CollisionDebugSubsystem.h"
@@ -34,7 +36,9 @@ namespace Durin
 		}
 		auto ShutdownModule() -> void override
 		{
+#if DURIN_WITH_EDITOR
 			FShaderCompilingManager::Get().Shutdown();
+#endif
 			GetRHIReleaseResourcesDelegate().Remove(RHIReleaseResourcesHandle);
 			ReleaseShaderMaps();
 #if DURIN_WITH_EDITOR

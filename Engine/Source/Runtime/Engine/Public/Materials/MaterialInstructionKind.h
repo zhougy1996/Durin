@@ -1,6 +1,8 @@
 #pragma once
 
 #include "CoreMinimal.h"
+
+#if DURIN_WITH_EDITOR
 #include "Materials/MaterialNumericOperator.h"
 
 namespace Durin
@@ -69,3 +71,4 @@ namespace Durin
 	}
 
 }
+#endif

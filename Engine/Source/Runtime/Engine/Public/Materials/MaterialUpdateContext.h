@@ -26,7 +26,9 @@ namespace Durin
 
 	private:
 		friend class DMaterialInterface;
+#if DURIN_WITH_EDITOR
 		friend ENGINE_API auto NotifyMaterialFunctionChanged(const DMaterialFunctionInterface&, bool) -> void;
+#endif
 		friend class FMaterialRenderProxy;
 		auto Update(FObjectCacheContext& Objects, DMaterialInterface* Notify, bool ParentChanged) -> void;
 		auto AddProxy(const DMaterialInterface& Owner, FMaterialRenderProxy& Proxy, const std::shared_ptr<FMaterialResource>& Resource) -> void;
@@ -36,7 +38,7 @@ namespace Durin
 		{
 			std::shared_ptr<const FMaterialShaderMap> ShaderMap;
 			FMaterialStaticProperties Properties;
-			bool Compiling;
+			bool Preparing;
 			auto operator==(const FPublication&) const -> bool = default;
 		};
 		std::unordered_set<DMaterialInterface*> UpdatedMaterials;

@@ -164,7 +164,7 @@ namespace
 		Durin::DObject* OcclusionMaterialCompilationObject = OcclusionMaterial;
 		Durin::FAssetCompilingManager::Get().FinishCompilationForObjects(
 			std::span<Durin::DObject* const>(&OcclusionMaterialCompilationObject, 1));
-		ASSERT_TRUE(OcclusionMaterial->GetMaterialCompileStatus().IsCurrent());
+		ASSERT_TRUE(OcclusionMaterial->GetMaterialResourceStatus().IsReady());
 		OcclusionComponent = Durin::NewObject<Durin::DStaticMeshComponent>();
 		OcclusionComponent->SetStaticMesh(OcclusionMesh);
 		OcclusionComponent->SetMaterial(OcclusionMaterial);
@@ -574,7 +574,7 @@ TEST_F(FSkyBoxIntegrationTests, SamplesPanoramaFacesMipsBoundariesAndHdrOnSkyMes
 		ASSERT_TRUE(SkyMaterial->SetVectorParameterValue("SkyTint", Durin::FVector3(1.0)));
 		ASSERT_TRUE(SkyMaterial->SetScalarParameterValue("SkyIntensity", 1.0f));
 		Durin::FAssetCompilingManager::Get().FinishCompilationForObject(*SkyMaterial);
-		ASSERT_TRUE(SkyMaterial->GetMaterialCompileStatus().IsCurrent());
+		ASSERT_TRUE(SkyMaterial->GetMaterialResourceStatus().IsReady());
 		auto* SkyComponent = Durin::NewObject<Durin::DStaticMeshComponent>();
 		SkyComponent->SetStaticMesh(Sphere);
 		ASSERT_TRUE(SkyComponent->SetMaterial(SkyMaterial));
@@ -1077,7 +1077,7 @@ TEST_F(FSkyBoxIntegrationTests, SamplesPanoramaFacesMipsBoundariesAndHdrOnSkyMes
 			ASSERT_TRUE(Material->SetMaterialExpressions({}, Outputs));
 			ASSERT_TRUE(Material->SetStaticProperties({.ShadingModel = EMaterialShadingModel::Unlit, .bTwoSided = true}));
 			FAssetCompilingManager::Get().FinishCompilationForObject(*Material);
-			ASSERT_TRUE(Material->GetMaterialCompileStatus().IsCurrent());
+			ASSERT_TRUE(Material->GetMaterialResourceStatus().IsReady());
 			auto SkyProperties = Material->GetStaticProperties();
 			SkyProperties.bIsSky = true;
 			ASSERT_TRUE(Material->SetStaticProperties(SkyProperties));
@@ -1123,7 +1123,7 @@ TEST_F(FSkyBoxIntegrationTests, SamplesPanoramaFacesMipsBoundariesAndHdrOnSkyMes
 			ASSERT_TRUE(CubeMaterial->SetScalarParameterValue("SkyIntensity", HdrIntensity));
 			EXPECT_TRUE(CubeMaterial->GetStaticProperties().bIsSky);
 			FAssetCompilingManager::Get().FinishCompilationForObject(*CubeMaterial);
-			ASSERT_TRUE(CubeMaterial->GetMaterialCompileStatus().IsCurrent());
+			ASSERT_TRUE(CubeMaterial->GetMaterialResourceStatus().IsReady());
 			ASSERT_TRUE(Dome->SetMaterial(CubeMaterial));
 			auto MaterialProxy = Dome->CreateSceneProxy();
 			ASSERT_TRUE(MaterialProxy);
@@ -1160,7 +1160,7 @@ TEST_F(FSkyBoxIntegrationTests, SamplesPanoramaFacesMipsBoundariesAndHdrOnSkyMes
 			ASSERT_TRUE(UVMaterial->SetMaterialExpressions(UVExpressions, UVOutputs));
 			ASSERT_TRUE(UVMaterial->SetStaticProperties({.ShadingModel = EMaterialShadingModel::Unlit, .bTwoSided = true, .bIsSky = true}));
 			FAssetCompilingManager::Get().FinishCompilationForObject(*UVMaterial);
-			ASSERT_TRUE(UVMaterial->GetMaterialCompileStatus().IsCurrent());
+			ASSERT_TRUE(UVMaterial->GetMaterialResourceStatus().IsReady());
 			Dome->SetMaterial(UVMaterial);
 			auto UVProxy = Dome->CreateSceneProxy();
 			ASSERT_TRUE(UVProxy);

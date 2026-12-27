@@ -2,9 +2,12 @@
 
 #include "CoreMinimal.h"
 
+#if DURIN_WITH_EDITOR
 #include "EngineAPI.h"
 #include "Asset/AssetCompilingManager.h"
-#include "../Materials/MaterialCompileTypes.h"
+#include "Materials/MaterialProgramCompiler.h"
+#include "Materials/MaterialShaderMap.h"
+#include "Materials/MaterialCompileLifecycle.h"
 #include "Shader/ShaderBuildRequest.h"
 
 namespace Durin
@@ -30,11 +33,9 @@ namespace Durin
 		auto FinishCompilation(const FShaderBuildHandle& Handle) -> EShaderBuildWaitResult;
 		auto CancelAllCompilation() -> void;
 
-#if DURIN_WITH_EDITOR
 		// Detached cook resources report submission errors and completion through their compile status.
 		static auto BeginMaterialCook(MIR::FCompilerInput Input, FMaterialShaderMapId Id,
 			std::shared_ptr<const FMaterialShaderMapLayout> Layout) -> std::shared_ptr<FMaterialResource>;
-#endif
 
 		// Wait for the worker. Consumers keep the result registered until delivery or cancellation.
 		auto FinishCompilation(uint64 CompilingId) -> void;
@@ -60,12 +61,10 @@ namespace Durin
 		std::vector<std::weak_ptr<FJobGroup>> Groups;
 		std::atomic_bool Accepting = true;
 		mutable std::mutex MaterialMutex;
-#if DURIN_WITH_EDITOR
 		// Content lookup ends at publication. ID lookup survives until the last consumer detaches.
 		std::unordered_map<uint64, std::shared_ptr<FMaterialShaderMap>> CompilingShaderMaps;
 		uint64 NextCompilingId = 1;
 		std::unordered_map<FMaterialShaderMapId, uint64> CompilingPrograms;
-#endif
 		std::deque<uint64> ShaderMapsToUpdate;
 		auto IsAcceptingMaterialRequests() const -> bool;
 		auto ProcessMaterialResults(uint32 MaximumCompletions,
@@ -84,3 +83,4 @@ namespace Durin
 			std::shared_ptr<FMaterialTranslatedProgram> Translation) -> void;
 	};
 }
+#endif

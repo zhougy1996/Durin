@@ -63,9 +63,9 @@ namespace
 		while (std::chrono::steady_clock::now() < Deadline)
 		{
 			Durin::FAssetCompilingManager::Get().ProcessAsyncTasks();
-			const auto State = Material.GetMaterialCompileStatus().State;
-			if (State != Durin::EMaterialCompileState::Running)
-				return State == Durin::EMaterialCompileState::Ready;
+			const auto State = Material.GetMaterialResourceStatus().State;
+			if (State != Durin::EMaterialResourceState::Preparing)
+				return State == Durin::EMaterialResourceState::Ready;
 			std::this_thread::sleep_for(std::chrono::milliseconds(1));
 		}
 		return false;

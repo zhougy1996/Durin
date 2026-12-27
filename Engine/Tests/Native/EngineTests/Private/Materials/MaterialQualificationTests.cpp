@@ -171,20 +171,21 @@ static void MeasurePublicationWorkloads(bool Async)
 			for (uint32 Consumer = 0; Consumer < Owners.size(); ++Consumer)
 			{
 				const auto Begin = std::chrono::steady_clock::now();
-				ASSERT_TRUE(RequestMaterialRecompile(*Owners[Consumer]));
+				const auto Resource = Owners[Consumer]->RequestPreviewProgramCompile(EMaterialQualityLevel::High, ERHIFeatureLevel::SM5);
+				ASSERT_TRUE(Resource);
 				const auto Submission = std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - Begin).count();
 				if (Async)
 				{
 					// A blocking finish can execute queued translation on the waiting game thread.
 					const auto Deadline = Begin + std::chrono::seconds(30);
-					while (Owners[Consumer]->GetMaterialCompileStatus().State == EMaterialCompileState::Running)
+					while (Resource->GetResourceStatus().State == EMaterialResourceState::Preparing)
 					{
 						ASSERT_LT(std::chrono::steady_clock::now(), Deadline);
 						FAssetCompilingManager::Get().ProcessAsyncTasks();
 						std::this_thread::yield();
 					}
 				}
-				ASSERT_TRUE(Owners[Consumer]->GetMaterialCompileStatus().IsCurrent());
+				ASSERT_TRUE(Resource->GetResourceStatus().IsReady());
 				const auto Duration = std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - Begin).count();
 				const auto Row = Async ? std::format("{},{},{},{},{}\n", Workload, Sample, Consumer, Duration, Submission)
 					: std::format("{},{},{},{}\n", Workload, Sample, Consumer, Duration);
@@ -224,17 +225,21 @@ TEST(FMaterialQualificationTests, RetainedShaderMapRequestToPublication)
 	const auto InitialProgram = Material->GetGameThreadShaderMap();
 	ASSERT_TRUE(InitialProgram);
 
+	ShaderBuildPrivate::FScopedStageTrace Trace;
 	for (uint32 Sample = 0; Sample < 25; ++Sample)
 	{
 		// A fresh consumer must acquire the resident map. The original owner already has it.
 		auto* Consumer = NewObject<DMaterialInstanceConstant>();
 		ASSERT_TRUE(Consumer->SetParentEditorOnly(Material));
 		const auto Begin = std::chrono::steady_clock::now();
-		ASSERT_TRUE(RequestMaterialRecompile(*Consumer));
-		FAssetCompilingManager::Get().FinishCompilationForObject(*Consumer);
+		const auto& Config = Material->GetMaterialResource()->Configuration;
+		const auto Resource = Consumer->RequestPreviewProgramCompile(Config.Quality, Config.FeatureLevel);
+		ASSERT_TRUE(Resource);
+		Resource->FinishCompilation();
 		const auto Elapsed = std::chrono::steady_clock::now() - Begin;
-		ASSERT_TRUE(Consumer->GetMaterialCompileStatus().IsCurrent());
-		ASSERT_EQ(Consumer->GetGameThreadShaderMap(), InitialProgram);
+		ASSERT_TRUE(Resource->GetResourceStatus().IsReady());
+		ASSERT_EQ(Resource->GetGameThreadShaderMap(), InitialProgram);
+		EXPECT_TRUE(Trace.Drain().empty());
 		MarkAsGarbage(Consumer);
 		std::cout << "[RetainedShaderMap] sample=" << Sample << " publication_us="
 			<< std::chrono::duration_cast<std::chrono::microseconds>(Elapsed).count() << '\n';
@@ -638,7 +643,7 @@ TEST(FMaterialQualificationTests, NumericUniformRefresh)
 			});
 			FlushRenderingCommands();
 			const auto TranslateStart = Clock::now();
-			const auto Translation = Testing::TranslateMaterial(Snapshot.Snapshot->Input);
+			const auto Translation = Testing::TranslateMaterial(*Snapshot.Snapshot);
 			const auto Translate = Elapsed(TranslateStart);
 			ASSERT_TRUE(Translation);
 			EXPECT_EQ(Translation.UniformProgram->Preshader, Uniforms.Preshader);
@@ -927,7 +932,7 @@ TEST(FMaterialQualificationTests, WarmInputTiming)
 		ASSERT_TRUE(BuildDefaultMaterialCompilerEnvironment(Environment));
 		const auto Snapshot = SnapshotMaterialCompilerInput(*Material, std::move(Environment));
 		ASSERT_TRUE(Snapshot) << FormatMaterialProgramDiagnostics(Snapshot.Diagnostics);
-		const auto& Module = Snapshot.Snapshot->Input.IR;
+		const auto& Module = Snapshot.Snapshot->IR;
 		std::cout << "[WarmMaterialInput] workload=" << (Material == Large.Get() ? "large" : "nested")
 			<< " live=" << Program->LiveValueCount.value() << " source_bytes=" << Source.Source.size()
 			<< " map_bytes=" << Program->GetRetainedBytes()

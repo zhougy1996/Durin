@@ -1,6 +1,8 @@
 #pragma once
 
 #include "CoreMinimal.h"
+
+#if DURIN_WITH_EDITOR
 #include "Materials/MaterialExpression.h"
 #include "Materials/MaterialExpressionFunctionCall.h"
 #include "Materials/MaterialExpressionIO.h"
@@ -22,7 +24,6 @@ namespace Durin::MIR
 		auto operator=(const FGraphBuilderImpl&) -> FGraphBuilderImpl& = delete;
 		auto BuildExpression(const DMaterialExpression& Expression, std::optional<int32> OutputIndex = {}) -> FExpressionValue;
 		auto Finish(std::span<const FMaterialExpressionInput> Roots) -> FBuildResult;
-		auto TakeFunctionOwners() -> std::vector<FMaterialFunctionOwnerStamp>;
 		auto FinishFunctionPreview(const DMaterialFunction& Preview, FGuid OutputId,
 			const FMaterialGraphRoots* Demanded) -> FBuildResult;
 		template<typename RootOwner>
@@ -62,10 +63,11 @@ namespace Durin::MIR
 		FModuleBuilder Module;
 		FModuleRoots ModuleRoots;
 		FValueBuilder Values{Module};
-		std::map<const DMaterialFunction*, FMaterialFunctionOwnerStamp> Functions;
+		std::unordered_set<const DMaterialFunction*> Functions;
 		FSubgraphContext RootContext;
 		FSubgraphContext* Context = &RootContext;
 		uint32 TraversalDepth = 0;
 	};
 
 }
+#endif

@@ -61,7 +61,7 @@ namespace
 		const auto Edit = Material.SetMaterialExpressions(Expressions, Outputs);
 		if (!Edit) return ::testing::AssertionFailure() << FormatMaterialProgramDiagnostics(Edit.Diagnostics);
 		if (!FinishMaterialCompileForTest(Material) || !Material.GetGameThreadShaderMap())
-			return ::testing::AssertionFailure() << FormatMaterialProgramDiagnostics(Material.GetMaterialCompileDiagnostics());
+			return ::testing::AssertionFailure() << FormatMaterialProgramDiagnostics(Material.GetMaterialResourceDiagnostics());
 		return ::testing::AssertionSuccess();
 	}
 }
@@ -704,16 +704,10 @@ TEST(FMaterialFunctionTests, ExpansionPreservesIndependentInputsMultipleOutputsA
 	ASSERT_TRUE(ApplyAndCompile(*Material, Expressions, Outputs));
 	const auto Capture = SnapshotMaterialCompilerInput(*Material, {});
 	ASSERT_TRUE(Capture);
-	const auto& Owners = Capture.Snapshot->FunctionOwners;
-	ASSERT_EQ(Owners.size(), 1u);
-	EXPECT_EQ(Owners.front().Owner, FObjectKey(Function));
-	EXPECT_EQ(Owners.front().Revision, Function->GetFunctionRevision());
-	EXPECT_TRUE(AreMaterialFunctionOwnersCurrent(Owners));
 	const auto Original = Durin::Testing::StageCodeHashes(*Material->GetGameThreadShaderMap());
 	std::ranges::reverse(Body);
 	SumOutput->Port.Name = "RenamedSum";
 	ASSERT_TRUE(Function->SetFunctionExpressions(Body));
-	EXPECT_FALSE(AreMaterialFunctionOwnersCurrent(Owners));
 	std::ranges::reverse(Expressions);
 	ASSERT_TRUE(ApplyAndCompile(*Material, Expressions, Outputs));
 	EXPECT_EQ(Durin::Testing::StageCodeHashes(*Material->GetGameThreadShaderMap()), Original);
@@ -783,10 +777,6 @@ TEST(FMaterialFunctionTests, NestedPureMathCompilesWithBothDependencies)
 	ASSERT_TRUE(ApplyAndCompile(*Material, Expressions, Outputs));
 	const auto Capture = SnapshotMaterialCompilerInput(*Material, {});
 	ASSERT_TRUE(Capture);
-	const auto& Owners = Capture.Snapshot->FunctionOwners;
-	ASSERT_EQ(Owners.size(), 2u);
-	EXPECT_TRUE(std::ranges::contains(Owners, FObjectKey(Wrapper.Get()), &FMaterialFunctionOwnerStamp::Owner));
-	EXPECT_TRUE(std::ranges::contains(Owners, FObjectKey(Leaf.Get()), &FMaterialFunctionOwnerStamp::Owner));
 }
 
 TEST(FMaterialFunctionTests, VertexInterpolatorCompilesThroughAFunctionCall)
@@ -920,12 +910,10 @@ TEST(FMaterialFunctionTests, RootCallsCommitAtomicallyAndInvalidateInstancesOnFa
 	FMaterialRootInputs Outputs;
 	Outputs.Attributes = {Call.Get(), 0, Output.Id}; Outputs.bUseMaterialAttributes = true;
 	const auto Before = Material->CaptureRootInputs();
-	const auto BeforeRevision = Material->GetMaterialProgramRevision();
 	auto InvalidOutputs = Outputs;
 	InvalidOutputs.Attributes.Expression = NewObject<DMaterialExpressionScalarConstant>();
 	EXPECT_FALSE(Material->SetMaterialExpressions(Expressions, InvalidOutputs));
 	EXPECT_EQ(Material->CaptureRootInputs(), Before);
-	EXPECT_EQ(Material->GetMaterialProgramRevision(), BeforeRevision);
 	ASSERT_TRUE(Material->SetMaterialExpressions(Expressions, Outputs));
 	ASSERT_EQ(GetFunctionCalls(*Material).size(), 1u);
 	EXPECT_EQ(GetFunctionCalls(*Material)[0]->Function.Get(), Function);
@@ -937,7 +925,7 @@ TEST(FMaterialFunctionTests, RootCallsCommitAtomicallyAndInvalidateInstancesOnFa
 	EXPECT_FALSE(Material->CompileEdits());
 	EXPECT_FALSE(Material->GetGameThreadShaderMap());
 	EXPECT_FALSE(Instance->GetGameThreadShaderMap());
-	EXPECT_TRUE(std::ranges::any_of(Material->GetMaterialCompileDiagnostics(), [&](const auto& Diagnostic) {
+	EXPECT_TRUE(std::ranges::any_of(Material->GetMaterialResourceDiagnostics(), [&](const auto& Diagnostic) {
 		return Diagnostic.NodeId == CallId;
 	}));
 	MarkAsGarbage(Instance);
@@ -1209,14 +1197,14 @@ TEST(FMaterialFunctionTests, NestedDiagnosticsIdentifyOwningFunctionAndNode)
 	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 	ASSERT_TRUE(Material->SetMaterialExpressions(Expressions, Outputs));
 	EXPECT_FALSE(Material->CompileEdits());
-	EXPECT_TRUE(std::ranges::any_of(Material->GetMaterialCompileDiagnostics(), [&](const auto& Diagnostic) {
+	EXPECT_TRUE(std::ranges::any_of(Material->GetMaterialResourceDiagnostics(), [&](const auto& Diagnostic) {
 		return Diagnostic.NodeId == Terminal->Id && Diagnostic.FunctionAssetPath == Leaf->GetObjectPath();
 	}));
 	Terminal->Source = SavedSource;
 	Nested->FunctionOutputs[0].OutputId = {98, 98, 98, 98};
 	WrapperTerminal->Source.OutputIndex = 0;
 	EXPECT_FALSE(Material->CompileEdits());
-	EXPECT_TRUE(std::ranges::any_of(Material->GetMaterialCompileDiagnostics(), [&](const auto& Diagnostic) {
+	EXPECT_TRUE(std::ranges::any_of(Material->GetMaterialResourceDiagnostics(), [&](const auto& Diagnostic) {
 		return Diagnostic.NodeId == Nested->Id && Diagnostic.FunctionAssetPath == Wrapper->GetObjectPath();
 	}));
 	MarkAsGarbage(Call); MarkAsGarbage(Wrapper); MarkAsGarbage(Leaf); CollectGarbage(Durin::EObjectFlags::Standalone);
@@ -1299,7 +1287,7 @@ TEST(FMaterialFunctionTests, DependencyEditsInvalidatePrograms)
 	EXPECT_TRUE(Dynamic->GetGameThreadShaderMap());
 	const auto ReplacementCall = FGuid::NewGuid();
 	ASSERT_TRUE(PublishRootFunction(*First, *Wrapper, ReplacementCall));
-	EXPECT_TRUE(First->GetMaterialCompileStatus().HasUnsubmittedEdits());
+	EXPECT_TRUE(First->HasUnsubmittedEdits());
 	ASSERT_TRUE(First->CompileEdits());
 	ASSERT_TRUE(First->GetGameThreadShaderMap());
 	EXPECT_EQ(Durin::Testing::StageCodeHashes(*First->GetGameThreadShaderMap()), Durin::Testing::StageCodeHashes(*Accepted));
@@ -1311,11 +1299,11 @@ TEST(FMaterialFunctionTests, DependencyEditsInvalidatePrograms)
 	ASSERT_TRUE(Testing::SetSurfacePassThrough(*Leaf, Port));
 	for (const auto* Caller : {First, Second})
 	{
-		EXPECT_TRUE(Caller->GetMaterialCompileStatus().HasUnsubmittedEdits());
+		EXPECT_TRUE(Caller->HasUnsubmittedEdits());
 		EXPECT_FALSE(Caller->GetGameThreadShaderMap());
 	}
 
-	EXPECT_FALSE(Child->GetMaterialCompileStatus().HasUnsubmittedEdits());
+	EXPECT_FALSE(Child->HasUnsubmittedEdits());
 	EXPECT_FALSE(Child->GetGameThreadShaderMap());
 	EXPECT_FALSE(Dynamic->GetGameThreadShaderMap());
 	ASSERT_TRUE(First->CompileEdits());
@@ -1339,7 +1327,7 @@ TEST(FMaterialFunctionTests, DependencyEditsInvalidatePrograms)
 	EXPECT_GT(First->GetMaterialContentRevision(), Current);
 
 	EXPECT_FALSE(First->GetGameThreadShaderMap());
-	EXPECT_TRUE(First->GetMaterialCompileStatus().HasUnsubmittedEdits());
+	EXPECT_TRUE(First->HasUnsubmittedEdits());
 	ASSERT_TRUE(First->CompileEdits());
 	EXPECT_NE(First->GetGameThreadShaderMap()->ShaderMapId, CurrentProgram->ShaderMapId);
 	MarkAsGarbage(Dynamic);
@@ -1393,7 +1381,7 @@ TEST(FMaterialFunctionTests, RenameRefreshesNestedCallersAndDeletionHonorsRefere
 	ASSERT_TRUE(Testing::RenamePackageLeafAssetForTesting(LeafPath, MovedPath));
 	EXPECT_EQ(Wrapper->GetFunctionDependencies()[0].Get(), Leaf);
 	EXPECT_GT(Material->GetMaterialContentRevision(), Revision);
-	EXPECT_TRUE(Material->GetMaterialCompileStatus().HasUnsubmittedEdits());
+	EXPECT_TRUE(Material->HasUnsubmittedEdits());
 	EXPECT_FALSE(Material->GetGameThreadShaderMap());
 	ASSERT_TRUE(Material->CompileEdits());
 	EXPECT_EQ(Durin::Testing::StageCodeHashes(*Material->GetGameThreadShaderMap()), Durin::Testing::StageCodeHashes(*Accepted));
@@ -1489,7 +1477,7 @@ TEST(FMaterialFunctionTests, ExpandedBoundsApplyAfterPruningWithoutRaisingAuthor
 	Expressions.push_back(ExcessSum); Outputs.Get(EMaterialProperty::MP_Metallic) = {ExcessSum};
 	ASSERT_TRUE(Material->SetMaterialExpressions(Expressions, Outputs));
 	EXPECT_FALSE(Material->CompileEdits());
-	EXPECT_FALSE(Material->GetMaterialCompileDiagnostics().empty());
+	EXPECT_FALSE(Material->GetMaterialResourceDiagnostics().empty());
 	for (auto* Expression : Expressions) MarkAsGarbage(Expression);
 	Expressions.clear();
 	for (uint32 Index = 0; Index <= MaterialProgramMaxNodeCount; ++Index)

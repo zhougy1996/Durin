@@ -69,7 +69,9 @@ namespace Durin
 		, Category(InCategory)
 		, Factory(InFactory ? InFactory : &CreateDefaultShaderInstance<FShader>)
 		, ShouldCompilePermutationFn(InShouldCompilePermutation)
+#if DURIN_WITH_EDITOR
 		, ModifyCompilationEnvironmentFn(InModifyCompilationEnvironment)
+#endif
 	{
 		if (ParametersMetadata)
 		{
@@ -207,6 +209,7 @@ namespace Durin
 		return ShouldCompilePermutationFn ? ShouldCompilePermutationFn(Parameters) : true;
 	}
 
+#if DURIN_WITH_EDITOR
 	auto FShaderType::ApplyParameterCompilationEnvironment(FShaderCompileOptions& CompileOptions) const -> void
 	{
 		if (Frequency == EShaderFrequency::Vertex || Frequency == EShaderFrequency::Fragment)
@@ -233,6 +236,7 @@ namespace Durin
 		}
 		ApplyParameterCompilationEnvironment(CompileOptions);
 	}
+#endif
 
 	auto FShaderType::GetTypeList() -> const std::vector<const FShaderType*>&
 	{

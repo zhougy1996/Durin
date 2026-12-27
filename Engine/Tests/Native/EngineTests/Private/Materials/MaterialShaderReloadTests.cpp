@@ -13,7 +13,6 @@
 #include "Materials/Material.h"
 #include "Materials/MaterialRenderProxy.h"
 #include "Client/ViewportClient.h"
-#include "Materials/MaterialCompileTypes.h"
 #include "Materials/MaterialCompileLifecycle.h"
 #include "Materials/MaterialProgramCompiler.h"
 #include "Materials/MaterialShaderMap.h"
@@ -68,7 +67,7 @@ TEST(FMaterialShaderReloadTests, WaterLightingReloadUpdatesOnlyWaterZoneSurface)
 	for (auto* Material : {Surface, Water})
 	{
 		Material->CacheResourceShadersForRendering(EMaterialShaderPrecompileMode::Synchronous);
-		ASSERT_TRUE(Material->IsComplete());
+		ASSERT_TRUE(Material->GetMaterialResourceStatus().IsReady());
 	}
 	FViewportClient SurfacePreview, WaterPreview;
 	SurfacePreview.SetViewSettings({.PostProcess = {.Materials = {FPostProcessMaterialNode(*Surface)}}});
@@ -88,20 +87,19 @@ TEST(FMaterialShaderReloadTests, WaterLightingReloadUpdatesOnlyWaterZoneSurface)
 	ASSERT_TRUE(FFileHelper::SaveArrayToFile(std::as_bytes(std::span(*Source)), Lighting));
 	AdvanceShaderReloadGeneration();
 	NotifyMaterialShaderReload(EMaterialShaderReloadScope::Changed);
-	EXPECT_TRUE(Surface->GetMaterialCompileStatus().IsCurrent());
-	EXPECT_FALSE(Water->GetMaterialCompileStatus().IsCurrent());
+	EXPECT_TRUE(Surface->GetMaterialResourceStatus().IsReady());
+	EXPECT_FALSE(Water->GetMaterialResourceStatus().IsReady());
 	FAssetCompilingManager::Get().ProcessAsyncTasks();
 	FAssetCompilingManager::Get().FinishAllCompilation();
 	Surface->CacheResourceShadersForRendering(EMaterialShaderPrecompileMode::Synchronous);
 	EXPECT_EQ(Surface->GetGameThreadShaderMap(), SurfaceProgram);
-	ASSERT_TRUE(Water->IsComplete());
+	ASSERT_TRUE(Water->GetMaterialResourceStatus().IsReady());
 	const auto& NewWaterMap = *Water->GetGameThreadShaderMap();
 	const auto ReloadedWater = Water->GetGameThreadShaderMap();
 	const auto Reload = Trace.Drain();
 	for (const auto& Event : Reload)
 		if (Event.Kind == ShaderBuildPrivate::EStageEvent::BackendCompile)
 			EXPECT_EQ(Event.Entry, "SingleLayerWaterFragmentMain");
-	EXPECT_NE(NewWaterMap.Dependencies, OriginalWaterMap.Dependencies);
 	EXPECT_NE(NewWaterMap.ShaderMapId, OriginalWaterMap.ShaderMapId);
 	EXPECT_FALSE(GenerateMaterialProgramSlang(*Water, OriginalWaterMap.ShaderMapId));
 	EXPECT_TRUE(GenerateMaterialProgramSlang(*Water, NewWaterMap.ShaderMapId));
@@ -137,13 +135,14 @@ TEST(FMaterialShaderReloadTests, WaterLightingReloadUpdatesOnlyWaterZoneSurface)
 	NotifyMaterialShaderReload(EMaterialShaderReloadScope::Changed);
 	FAssetCompilingManager::Get().ProcessAsyncTasks();
 	EXPECT_EQ(Water->GetGameThreadShaderMap(), ReloadedWater);
+	EXPECT_TRUE(Trace.Drain().empty());
 
 	AdvanceShaderReloadGeneration();
 	NotifyMaterialShaderReload(EMaterialShaderReloadScope::All);
 	FAssetCompilingManager::Get().ProcessAsyncTasks();
 	FAssetCompilingManager::Get().FinishAllCompilation();
-	EXPECT_TRUE(Surface->IsComplete());
-	EXPECT_TRUE(Water->IsComplete());
+	EXPECT_TRUE(Surface->GetMaterialResourceStatus().IsReady());
+	EXPECT_TRUE(Water->GetMaterialResourceStatus().IsReady());
 	EXPECT_EQ(Surface->GetGameThreadShaderMap(), SurfaceProgram);
 	EXPECT_EQ(Water->GetGameThreadShaderMap(), ReloadedWater);
 
@@ -157,8 +156,8 @@ TEST(FMaterialShaderReloadTests, WaterLightingReloadUpdatesOnlyWaterZoneSurface)
 	NotifyMaterialShaderReload(EMaterialShaderReloadScope::Changed);
 	FAssetCompilingManager::Get().ProcessAsyncTasks();
 	FAssetCompilingManager::Get().FinishAllCompilation();
-	EXPECT_TRUE(Surface->IsComplete());
-	EXPECT_TRUE(Water->IsComplete());
+	EXPECT_TRUE(Surface->GetMaterialResourceStatus().IsReady());
+	EXPECT_TRUE(Water->GetMaterialResourceStatus().IsReady());
 	const auto SharedEvents = Trace.Drain();
 	for (const auto& [Previous, Current] : {std::pair{SurfaceProgram, Surface->GetGameThreadShaderMap()},
 		std::pair{ReloadedWater, Water->GetGameThreadShaderMap()}})
@@ -182,10 +181,10 @@ TEST(FMaterialShaderReloadTests, WaterLightingReloadUpdatesOnlyWaterZoneSurface)
 	auto Properties = Surface->GetStaticProperties();
 	Properties.GeometryUsage = (Properties.GeometryUsage & 2u) ? 1u : 3u;
 	ASSERT_TRUE(Surface->SetStaticProperties(Properties));
-	EXPECT_FALSE(Surface->GetMaterialCompileStatus().IsCurrent());
+	EXPECT_FALSE(Surface->GetMaterialResourceStatus().IsReady());
 	ASSERT_TRUE(Surface->CompileEdits());
 	FAssetCompilingManager::Get().FinishAllCompilation();
-	EXPECT_TRUE(Surface->IsComplete());
+	EXPECT_TRUE(Surface->GetMaterialResourceStatus().IsReady());
 	const auto BeforeGraph = Surface->GetGameThreadShaderMap();
 	auto Roots = Surface->CaptureRootInputs();
 	auto& Roughness = Roots.Get(EMaterialProperty::MP_Roughness);
@@ -196,7 +195,7 @@ TEST(FMaterialShaderReloadTests, WaterLightingReloadUpdatesOnlyWaterZoneSurface)
 	ASSERT_TRUE(Surface->SetMaterialExpressions(Expressions, Roots));
 	ASSERT_TRUE(Surface->CompileEdits());
 	FAssetCompilingManager::Get().FinishAllCompilation();
-	ASSERT_TRUE(Surface->IsComplete());
+	ASSERT_TRUE(Surface->GetMaterialResourceStatus().IsReady());
 	const auto& Edited = *Surface->GetGameThreadShaderMap();
 	EXPECT_NE(Edited.ShaderMapId, BeforeGraph->ShaderMapId);
 
@@ -223,7 +222,7 @@ TEST(FMaterialShaderReloadTests, WaterLightingReloadUpdatesOnlyWaterZoneSurface)
 		Reload();
 		FAssetCompilingManager::Get().ProcessAsyncTasks();
 		FAssetCompilingManager::Get().FinishAllCompilation();
-		ASSERT_TRUE(Water->IsComplete());
+		ASSERT_TRUE(Water->GetMaterialResourceStatus().IsReady());
 		const auto BeforeShadow = Water->GetGameThreadShaderMap();
 		const auto SurfaceBeforeShadow = Surface->GetGameThreadShaderMap();
 		ASSERT_TRUE(BeforeShadow && SurfaceBeforeShadow);
@@ -238,12 +237,12 @@ TEST(FMaterialShaderReloadTests, WaterLightingReloadUpdatesOnlyWaterZoneSurface)
 		std::filesystem::rename(StagedFile, LocalFile, RenameError);
 		ASSERT_FALSE(RenameError) << RenameError.message();
 		Reload();
-		EXPECT_TRUE(Surface->GetMaterialCompileStatus().IsCurrent());
-		ASSERT_FALSE(Water->GetMaterialCompileStatus().IsCurrent());
+		EXPECT_TRUE(Surface->GetMaterialResourceStatus().IsReady());
+		ASSERT_FALSE(Water->GetMaterialResourceStatus().IsReady());
 		FAssetCompilingManager::Get().ProcessAsyncTasks();
 		FAssetCompilingManager::Get().FinishAllCompilation();
 
-		ASSERT_TRUE(Water->IsComplete());
+		ASSERT_TRUE(Water->GetMaterialResourceStatus().IsReady());
 		EXPECT_EQ(Surface->GetGameThreadShaderMap(), SurfaceBeforeShadow);
 		const auto AfterShadow = Water->GetGameThreadShaderMap();
 		ASSERT_TRUE(AfterShadow);
@@ -265,13 +264,13 @@ TEST(FMaterialShaderReloadTests, WaterLightingReloadUpdatesOnlyWaterZoneSurface)
 		ASSERT_FALSE(RenameError) << RenameError.message();
 		ASSERT_FALSE(std::filesystem::exists(LocalFile));
 		Reload();
-		ASSERT_FALSE(Water->GetMaterialCompileStatus().IsCurrent());
+		ASSERT_FALSE(Water->GetMaterialResourceStatus().IsReady());
 		FAssetCompilingManager::Get().ProcessAsyncTasks();
 		FAssetCompilingManager::Get().FinishAllCompilation();
 
-		ASSERT_TRUE(Water->IsComplete());
+		ASSERT_TRUE(Water->GetMaterialResourceStatus().IsReady());
 		EXPECT_EQ(Surface->GetGameThreadShaderMap(), SurfaceBeforeShadow);
-		EXPECT_TRUE(Water->GetMaterialCompileStatus().IsCurrent());
+		EXPECT_TRUE(Water->GetMaterialResourceStatus().IsReady());
 		const auto Restored = Water->GetGameThreadShaderMap();
 		ASSERT_TRUE(Restored);
 		EXPECT_EQ(Restored->ShaderMapId, BeforeShadow->ShaderMapId);
@@ -296,10 +295,10 @@ TEST(FMaterialShaderReloadTests, WaterLightingReloadUpdatesOnlyWaterZoneSurface)
 		ASSERT_TRUE(FFileHelper::SaveArrayToFile(std::as_bytes(std::span(*Body)), WaveBody));
 		AdvanceShaderReloadGeneration();
 		NotifyMaterialShaderReload(EMaterialShaderReloadScope::Changed);
-		EXPECT_FALSE(Water->GetMaterialCompileStatus().IsCurrent());
+		EXPECT_FALSE(Water->GetMaterialResourceStatus().IsReady());
 		FAssetCompilingManager::Get().ProcessAsyncTasks();
 		FAssetCompilingManager::Get().FinishAllCompilation();
-		ASSERT_TRUE(Water->IsComplete());
+		ASSERT_TRUE(Water->GetMaterialResourceStatus().IsReady());
 		EXPECT_NE(Previous->ShaderMapId, Water->GetGameThreadShaderMap()->ShaderMapId);
 		EXPECT_EQ(Surface->GetGameThreadShaderMap(), Unaffected);
 	}
@@ -339,12 +338,12 @@ TEST(FMaterialShaderReloadTests, WaterLightingReloadUpdatesOnlyWaterZoneSurface)
 		ASSERT_TRUE(FFileHelper::SaveArrayToFile(std::as_bytes(std::span(*SharedSource)), Shared));
 		AdvanceShaderReloadGeneration();
 		NotifyMaterialShaderReload(EMaterialShaderReloadScope::Changed);
-		ASSERT_FALSE(Water->GetMaterialCompileStatus().IsCurrent());
+		ASSERT_FALSE(Water->GetMaterialResourceStatus().IsReady());
 		FAssetCompilingManager::Get().ProcessAsyncTasks();
 		FAssetCompilingManager::Get().FinishAllCompilation();
 
 		EXPECT_FALSE(Surface->GetGameThreadShaderMap());
-		ASSERT_TRUE(Water->IsComplete());
+		ASSERT_TRUE(Water->GetMaterialResourceStatus().IsReady());
 		const auto Reloaded = Water->GetGameThreadShaderMap();
 		ASSERT_TRUE(Reloaded);
 		EXPECT_NE(Reloaded->ShaderMapId, WaterBeforeDetach->ShaderMapId);

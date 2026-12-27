@@ -18,7 +18,6 @@
 #include "Materials/MaterialExpressionSwitch.h"
 #include "Materials/MaterialInstance.h"
 #include "Materials/MaterialExpressionArithmetic.h"
-#include "Materials/MaterialCompileTypes.h"
 #include "Materials/MaterialCompileLifecycle.h"
 #include "Asset/AssetCompilingManager.h"
 #include "AssetForge/Builtins/PBRMaterialParameters.h"
@@ -744,8 +743,8 @@ TEST_F(FMaterialSceneTests, RemovingAndRestoringParentRetiresAndRecoversThePubli
 	ASSERT_TRUE(CanRender(Proxy));
 
 	ASSERT_TRUE(Instance->SetParentEditorOnly(nullptr));
-	EXPECT_EQ(Instance->GetMaterialCompileStatus().State, EMaterialCompileState::Failed);
-	EXPECT_FALSE(Instance->GetMaterialCompileDiagnostics().empty());
+	EXPECT_EQ(Instance->GetMaterialResourceStatus().State, EMaterialResourceState::Failed);
+	EXPECT_FALSE(Instance->GetMaterialResourceDiagnostics().empty());
 	EXPECT_FALSE(CanRender(Proxy));
 
 	ASSERT_TRUE(Instance->SetParentEditorOnly(Root));

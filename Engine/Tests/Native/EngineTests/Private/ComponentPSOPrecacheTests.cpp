@@ -72,7 +72,7 @@ TEST_F(FComponentPSOPrecacheTests, MaterialPSOPrecacheSharesNativeWorkAndRetires
 		const std::array<DMaterialExpression*, 1> Expressions{Parameter.Get()};
 		ASSERT_TRUE(Material->SetMaterialExpressions(Expressions, Outputs));
 		Durin::FAssetCompilingManager::Get().FinishCompilationForObject(*Material);
-		ASSERT_EQ(Material->GetMaterialCompileStatus().State, EMaterialCompileState::Ready);
+		ASSERT_EQ(Material->GetMaterialResourceStatus().State, EMaterialResourceState::Ready);
 		TStrongObjectPtr<DMaterialInstance> Instance(DMaterialInstanceDynamic::Create(Material.Get()));
 		ASSERT_NE(Instance.Get(), nullptr);
 		const auto Local = FStaticMeshBatchBinding::StaticType();
@@ -140,7 +140,7 @@ TEST_F(FComponentPSOPrecacheTests, MaterialPSOPrecacheSharesNativeWorkAndRetires
 		ASSERT_TRUE(Tasks::Wait(Events, 30.0));
 		Properties.bTwoSided = true; ASSERT_TRUE(Material->SetStaticProperties(Properties));
 		Durin::FAssetCompilingManager::Get().FinishCompilationForObject(*Material);
-		ASSERT_EQ(Material->GetMaterialCompileStatus().State, EMaterialCompileState::Ready);
+		ASSERT_EQ(Material->GetMaterialResourceStatus().State, EMaterialResourceState::Ready);
 		std::vector<FMaterialPSOPrecacheRequestID> SurvivingRequests;
 		const auto SurvivingEvents = Material->PrecachePSOs(FSceneInterface::GetDefaultFeatureLevel(), Factories, Options, EPSOPrecachePriority::Medium, SurvivingRequests);
 		ASSERT_EQ(SurvivingRequests.size(), Root.size());
@@ -320,7 +320,7 @@ TEST_F(FComponentPSOPrecacheTests, ComponentsAutomaticallyPrecacheAndGateCurrent
 		{
 			ASSERT_TRUE(Child->SetParentEditorOnly(nullptr));
 			ExpectSceneSize(1);
-			EXPECT_EQ(Child->GetMaterialCompileStatus().State, EMaterialCompileState::Failed);
+			EXPECT_EQ(Child->GetMaterialResourceStatus().State, EMaterialResourceState::Failed);
 			CheckChildBinding(DefaultMaterialProxy);
 			const auto FailedRequest = Child->GetMaterialCompileDebugInfo().RequestId;
 			for (int Frame = 0; Frame < 8; ++Frame)
@@ -417,7 +417,7 @@ TEST_F(FComponentPSOPrecacheTests, ComponentsAutomaticallyPrecacheAndGateCurrent
 		Properties.bTwoSided = true; ASSERT_TRUE(Material->SetStaticProperties(Properties));
 		World->SendAllEndOfFrameUpdates();
 		Durin::FAssetCompilingManager::Get().FinishCompilationForObject(*Material);
-		ASSERT_EQ(Material->GetMaterialCompileStatus().State, EMaterialCompileState::Ready);
+		ASSERT_EQ(Material->GetMaterialResourceStatus().State, EMaterialResourceState::Ready);
 		ExpectSceneSize(1);
 		TStrongObjectPtr<DMaterial> AddedMaterial(NewObject<DMaterial>());
 		ASSERT_TRUE(Component->SetMaterial(0, AddedMaterial.Get()));

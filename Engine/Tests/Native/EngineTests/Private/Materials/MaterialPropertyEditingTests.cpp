@@ -454,18 +454,18 @@ TEST(FMaterialPropertyEditingTests, ReflectedConstantDragPublishesFinalValueOnRe
 		ASSERT_TRUE(Gesture.Update(Sample));
 		EXPECT_FLOAT_EQ(Constant->Value, Sample);
 		Manager.ProcessAsyncTasks();
-		EXPECT_FALSE(Material->GetMaterialCompileStatus().HasScheduledEdits());
+		EXPECT_FALSE(Material->HasScheduledEdits());
 		EXPECT_EQ(Material->GetGameThreadShaderMap(), InitialMap);
 	}
 	ASSERT_TRUE(Gesture.Commit());
 	ASSERT_EQ(Handle->SetValue(.8125f), PropertyEditor::FPropertyAccess::Success);
-	EXPECT_TRUE(Dependent->GetMaterialCompileStatus().HasScheduledEdits());
-	EXPECT_FALSE(Material->GetMaterialCompileStatus().HasScheduledEdits());
+	EXPECT_TRUE(Dependent->HasScheduledEdits());
+	EXPECT_FALSE(Material->HasScheduledEdits());
 	Manager.FinishCompilationForObject(*Material);
 	const auto FinalMap = Material->GetGameThreadShaderMap();
 	ASSERT_TRUE(FinalMap);
 	EXPECT_NE(FinalMap->ShaderMapId, InitialMap->ShaderMapId);
-	EXPECT_TRUE(Material->GetMaterialCompileStatus().IsCurrent());
+	EXPECT_TRUE(Material->GetMaterialResourceStatus().IsReady());
 	EXPECT_FLOAT_EQ(Constant->Value, .8125f);
 	Manager.FinishCompilationForObject(*Dependent);
 }

@@ -1,6 +1,8 @@
 #pragma once
 
 #include "CoreMinimal.h"
+
+#if DURIN_WITH_EDITOR
 #include "RHIDefinitions.h"
 #include "ShaderCore.h"
 
@@ -8,7 +10,6 @@
 #include "Materials/MaterialCompilationConfiguration.h"
 #include "Materials/MaterialIR.h"
 #include "Materials/MaterialProgramTypes.h"
-#include "Materials/MaterialFunctionTypes.h"
 #include "Materials/MaterialTypes.h"
 #include "Materials/MaterialParameterValues.h"
 #include "Materials/MaterialCompiledLayout.h"
@@ -25,14 +26,6 @@ namespace Durin
 	ENGINE_API auto GetMaterialBuildVersion() -> uint64;
 	ENGINE_API auto GetMaterialCompileAdapterVersion() -> uint32;
 	ENGINE_API auto StartMaterialCompilerEnvironmentWarmup() -> void;
-	inline constexpr uint32 MaterialProgramMaxShaderEntries = 64;
-	struct FMaterialCompilerEnvironment;
-	ENGINE_API auto SelectMaterialShaderEntries(const FMaterialStaticProperties& Properties,
-		bool bIncludeEditorPasses = true, EMaterialDomain Domain = EMaterialDomain::Surface,
-		const FMaterialCompilerEnvironment* Environment = nullptr) -> FMaterialShaderEntrySet;
-	ENGINE_API auto GetMaterialCompiledEntryPoints() -> std::vector<std::string_view>;
-	inline auto GetDefaultMaterialShaderEntries() -> FMaterialShaderEntrySet { return SelectMaterialShaderEntries({}); }
-
 	struct FMaterialCompilerEnvironment
 	{
 		FGuid BaseMaterialId;
@@ -48,6 +41,11 @@ namespace Durin
 		std::vector<FMaterialStaticBoolValue> StaticBools;
 		std::vector<FMaterialCompilerDependency> Dependencies;
 		FMaterialCompilerResourceLimits ResourceLimits;
+
+		auto GetShaderSelection() const -> FMaterialShaderSelectionContext
+		{
+			return {Target, Quality, FeatureLevel, bIncludeEditorPasses};
+		}
 
 		auto operator==(const FMaterialCompilerEnvironment&) const
 			-> bool = default;
@@ -72,16 +70,10 @@ namespace Durin
 	}
 
 	enum class EMaterialProgramStatus : uint8 { Ok, Error, Canceled };
-	struct FMaterialCompilerSnapshot
-	{
-		MIR::FCompilerInput Input;
-		std::vector<FMaterialFunctionOwnerStamp> FunctionOwners;
-	};
-
 	// Captured on the owning thread. A failed capture never publishes a payload.
 	struct FMaterialCompilerSnapshotResult
 	{
-		std::optional<FMaterialCompilerSnapshot> Snapshot;
+		std::optional<MIR::FCompilerInput> Snapshot;
 		std::vector<FMaterialProgramDiagnostic> Diagnostics;
 		explicit operator bool() const { return Snapshot.has_value(); }
 	};
@@ -89,7 +81,6 @@ namespace Durin
 	[[nodiscard]] ENGINE_API auto SnapshotMaterialCompilerInput(
 		const DMaterialInterface& Material, FMaterialCompilerEnvironment Environment)
 		-> FMaterialCompilerSnapshotResult;
-	ENGINE_API auto AreMaterialFunctionOwnersCurrent(std::span<const FMaterialFunctionOwnerStamp> Owners) -> bool;
 
 	[[nodiscard]] ENGINE_API auto BuildDefaultMaterialCompilerEnvironment(
 		FMaterialCompilerEnvironment& OutEnvironment,
@@ -110,12 +101,9 @@ namespace Durin
 		explicit operator bool() const { return bSucceeded; }
 	};
 
-#if DURIN_WITH_EDITOR
 	// Inspect only the displayed, current request. No shader jobs or publication.
 	[[nodiscard]] ENGINE_API auto GenerateMaterialProgramSlang(const DMaterialInterface& Material,
 		FMaterialShaderMapId Displayed) -> FMaterialSourceGenerationResult;
-#endif
 
-	[[nodiscard]] ENGINE_API auto ValidateMaterialShaderMap(
-		const FMaterialShaderMap& Result) -> FMaterialLayoutValidationResult;
 }
+#endif

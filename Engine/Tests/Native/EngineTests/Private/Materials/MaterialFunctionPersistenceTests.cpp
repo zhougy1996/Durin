@@ -188,17 +188,17 @@ TEST_F(FMaterialFunctionDocumentTests, NestedFunctionCommitRefreshesOnlyStaticPe
 	const auto Low = Inherited->RequestPreviewProgramCompile(EMaterialQualityLevel::Low, PreviewLevel);
 	ASSERT_TRUE(Low);
 	ASSERT_NE(Low, High);
-	ASSERT_EQ(High->GetCompileStatus().State, EMaterialCompileState::Running);
-	ASSERT_EQ(Low->GetCompileStatus().State, EMaterialCompileState::Running);
+	ASSERT_EQ(High->GetResourceStatus().State, EMaterialResourceState::Preparing);
+	ASSERT_EQ(Low->GetResourceStatus().State, EMaterialResourceState::Preparing);
 	CheckInheritedMap();
 	Low->CancelCompilation();
-	EXPECT_EQ(Low->GetCompileStatus().State, EMaterialCompileState::Canceled);
-	EXPECT_EQ(High->GetCompileStatus().State, EMaterialCompileState::Running);
+	EXPECT_EQ(Low->GetResourceStatus().State, EMaterialResourceState::Unrequested);
+	EXPECT_EQ(High->GetResourceStatus().State, EMaterialResourceState::Preparing);
 	CheckInheritedMap();
 	High->FinishCompilation();
 	Manager.FinishAllCompilation();
-	EXPECT_TRUE(High->GetCompileStatus().IsCurrent());
-	EXPECT_EQ(Low->GetCompileStatus().State, EMaterialCompileState::Canceled);
+	EXPECT_TRUE(High->GetResourceStatus().IsReady());
+	EXPECT_EQ(Low->GetResourceStatus().State, EMaterialResourceState::Unrequested);
 	CheckInheritedMap();
 	Base->SetEditCompileMode(EMaterialEditCompileMode::Automatic);
 	for (int Step = 0; Step < 3; ++Step)
@@ -221,8 +221,8 @@ TEST_F(FMaterialFunctionDocumentTests, NestedFunctionCommitRefreshesOnlyStaticPe
 			ASSERT_TRUE(Gesture.Update(Offset + Step * .25f));
 			Manager.ProcessAsyncTasks();
 			EXPECT_EQ(Leaf->GetFunctionRevision(), Revision);
-			EXPECT_FALSE(Base->GetMaterialCompileStatus().HasScheduledEdits());
-			EXPECT_FALSE(Static->GetMaterialCompileStatus().HasScheduledEdits());
+			EXPECT_FALSE(Base->HasScheduledEdits());
+			EXPECT_FALSE(Static->HasScheduledEdits());
 		}
 		ASSERT_TRUE(Gesture.Commit());
 		if (ApplyDraft)
@@ -232,9 +232,9 @@ TEST_F(FMaterialFunctionDocumentTests, NestedFunctionCommitRefreshesOnlyStaticPe
 			ASSERT_TRUE(Session.Publish(Error)) << Error;
 		}
 		EXPECT_EQ(Leaf->GetFunctionRevision(), Revision + 1);
-		EXPECT_FALSE(High->GetCompileStatus().IsCurrent());
-		EXPECT_EQ(Base->GetMaterialCompileStatus().HasScheduledEdits(), !Manual);
-		EXPECT_EQ(Static->GetMaterialCompileStatus().HasScheduledEdits(), !Manual);
+		EXPECT_FALSE(High->GetResourceStatus().IsReady());
+		EXPECT_EQ(Base->HasScheduledEdits(), !Manual);
+		EXPECT_EQ(Static->HasScheduledEdits(), !Manual);
 		if (Manual) ASSERT_TRUE(Base->CompileEdits());
 		Manager.FinishAllCompilation();
 		const auto Replacement = Static->GetGameThreadShaderMap();
@@ -273,13 +273,13 @@ TEST_F(FMaterialFunctionDocumentTests, EditingTheFunctionCancelsItsPendingPrevie
 	ASSERT_TRUE(Preview->CompileEdits());
 	ASSERT_TRUE(Rename(*Source, "Revised output"));
 	FAssetCompilingManager::Get().FinishCompilationForObject(*Preview);
-	EXPECT_EQ(Preview->GetMaterialCompileStatus().State, EMaterialCompileState::Canceled);
+	EXPECT_EQ(Preview->GetMaterialResourceStatus().State, EMaterialResourceState::Unrequested);
 	EXPECT_FALSE(Preview->GetGameThreadShaderMap());
 
 	ASSERT_TRUE(BuildMaterialFunctionPreview(*Source, Output, *Preview));
 	ASSERT_TRUE(Preview->CompileEdits());
 	FAssetCompilingManager::Get().FinishCompilationForObject(*Preview);
-	EXPECT_TRUE(Preview->GetMaterialCompileStatus().IsCurrent());
+	EXPECT_TRUE(Preview->GetMaterialResourceStatus().IsReady());
 	EXPECT_TRUE(Preview->GetGameThreadShaderMap());
 }
 

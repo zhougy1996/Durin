@@ -1860,7 +1860,7 @@ TEST_F(FRendererSceneContractTests, UsesDistinctLocalAndSplineVertexShaders)
 	ASSERT_TRUE(LocalShader && SplineShader);
 	EXPECT_NE(LocalShader, SplineShader);
 	FShaderCompileOptions Options(VulkanShaderTarget);
-	SplineShader->ModifyCompilationEnvironment({SplineShader, SplineShader->GetVirtualShaderPath(), SplineShader->GetEntryPoint(), SplineShader->GetFrequency()}, Options);
+	Spline->ModifyCompilationEnvironment({SplineShader, SplineShader->GetVirtualShaderPath(), SplineShader->GetEntryPoint(), SplineShader->GetFrequency()}, Options);
 	EXPECT_TRUE(std::ranges::any_of(Options.Macros, [](const auto& Macro) {
 		return Macro.Name == "DURIN_SPLINE_MESH" && Macro.Value == "1";
 	}));

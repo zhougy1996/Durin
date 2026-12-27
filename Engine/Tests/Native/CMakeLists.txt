@@ -75,6 +75,16 @@ set_tests_properties(Durin.MonaModuleBoundary PROPERTIES
 
 durin_validate_native_test_source_ownership("${CMAKE_CURRENT_LIST_DIR}")
 
+# Explicit cross-preset qualification. Ordinary builds and CTest runs need only their own preset.
+if(WIN32 AND DURIN_WITH_EDITOR AND CMAKE_BUILD_TYPE STREQUAL "Debug")
+	add_custom_target(MaterialBoundaryAudit
+		COMMAND "${Python_EXECUTABLE}" "${DURIN_WORKSPACE_DIR}/Engine/Scripts/Build/verify_material_boundary.py"
+			"${CMAKE_BINARY_DIR}"
+		WORKING_DIRECTORY "${DURIN_WORKSPACE_DIR}"
+		VERBATIM
+	)
+endif()
+
 add_test(
 	NAME Durin.NativeTestDiscoveryPolicy
 	COMMAND ${CMAKE_COMMAND}

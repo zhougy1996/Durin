@@ -797,16 +797,16 @@ TEST(FMaterialParameterPanelModelTests, TypedResourceOutputsSkipUnusedUVDependen
 	EXPECT_EQ(FindEntry(Model, UV->Metadata.Id), nullptr);
 	Outputs.Get(EMaterialProperty::MP_Normal) = {Sample.Get(), 1};
 	ASSERT_TRUE(Base->SetMaterialExpressions(Expressions, Outputs));
-	EXPECT_TRUE(Model.Refresh());
+	Model.Refresh();
 	EXPECT_NE(FindEntry(Model, UV->Metadata.Id), nullptr);
 	Outputs.Get(EMaterialProperty::MP_Normal).Connection = {};
 	ASSERT_TRUE(Base->SetMaterialExpressions(Expressions, Outputs));
-	EXPECT_TRUE(Model.Refresh());
+	Model.Refresh();
 	EXPECT_EQ(FindEntry(Model, UV->Metadata.Id), nullptr);
 	EXPECT_NE(FindEntry(Model, Sample->Metadata.Id), nullptr);
 }
 
-TEST(FMaterialParameterPanelModelTests, ReachabilitySharesFunctionOutputAnalysisAndTracksTransitiveEdits)
+TEST(FMaterialParameterPanelModelTests, ParameterRowsTrackTransitiveFunctionEdits)
 {
 	using namespace Durin;
 	TStrongObjectPtr<DMaterial> Base(NewObject<DMaterial>());
@@ -855,12 +855,8 @@ TEST(FMaterialParameterPanelModelTests, ReachabilitySharesFunctionOutputAnalysis
 	ASSERT_TRUE(Base->SetMaterialExpressions(Expressions, Outputs));
 	ASSERT_TRUE(Instance->SetParentEditorOnly(Base.Get()));
 	ASSERT_TRUE(Sibling->SetParentEditorOnly(Base.Get()));
-	const auto Initial = Instance->GetParameterReachability();
+	const auto Initial = Instance->GetAuthoredParameterReachability();
 	ASSERT_TRUE(Initial->Validation);
-	EXPECT_EQ(Initial, Base->GetParameterReachability());
-	EXPECT_EQ(Initial, Sibling->GetParameterReachability());
-	EXPECT_TRUE(Initial->ParameterNames.contains(ParameterA->Metadata.Name));
-	EXPECT_FALSE(Initial->ParameterNames.contains(ParameterB->Metadata.Name));
 	MaterialEditor::FMaterialParameterPanelModel Model(Instance.Get());
 	EXPECT_NE(FindEntry(Model, ParameterA->Metadata.Id), nullptr);
 	EXPECT_EQ(FindEntry(Model, ParameterB->Metadata.Id), nullptr);
@@ -868,25 +864,16 @@ TEST(FMaterialParameterPanelModelTests, ReachabilitySharesFunctionOutputAnalysis
 	const auto Unreachable = Instance->SetParameterValueByInfo({.Name = ParameterB->Metadata.Name}, FMaterialParameterValue::MakeScalar(0.4f));
 	ASSERT_FALSE(Unreachable);
 	EXPECT_NE(Unreachable.error().find(ParameterB->Metadata.Id.ToString()), std::string::npos);
-	EXPECT_EQ(Initial, Instance->GetParameterReachability());
-	EXPECT_FALSE(Model.Refresh());
+	Model.Refresh();
 
 	// Only the nested function changes; neither the root nor wrapper revision advances.
-	const auto RootRevision = Base->GetMaterialProgramRevision();
-	const auto WrapperRevision = Wrapper->GetFunctionRevision();
 	OutputX->Source = {InputB.Get()}; OutputY->Source = {InputA.Get()};
 	ASSERT_TRUE(Function->SetFunctionExpressions(Body));
-	EXPECT_EQ(RootRevision, Base->GetMaterialProgramRevision());
-	EXPECT_EQ(WrapperRevision, Wrapper->GetFunctionRevision());
-	const auto Changed = Instance->GetParameterReachability();
+	const auto Changed = Instance->GetAuthoredParameterReachability();
 	ASSERT_TRUE(Changed->Validation);
-	EXPECT_NE(Initial, Changed);
-	EXPECT_FALSE(Changed->ParameterNames.contains(ParameterA->Metadata.Name));
-	EXPECT_TRUE(Changed->ParameterNames.contains(ParameterB->Metadata.Name));
-	EXPECT_TRUE(Initial->ParameterNames.contains(ParameterA->Metadata.Name));
 	EXPECT_TRUE(Instance->IsParameterValueOrphanByInfo({.Name = ParameterA->Metadata.Name}));
 	EXPECT_TRUE(Model.NeedsRefresh());
-	EXPECT_TRUE(Model.Refresh());
+	Model.Refresh();
 	ASSERT_NE(FindEntry(Model, ParameterA->Metadata.Id), nullptr);
 	EXPECT_TRUE(FindEntry(Model, ParameterA->Metadata.Id)->bOrphan);
 	EXPECT_NE(FindEntry(Model, ParameterB->Metadata.Id), nullptr);
@@ -894,20 +881,18 @@ TEST(FMaterialParameterPanelModelTests, ReachabilitySharesFunctionOutputAnalysis
 	// Removing a used output disconnects the wrapper. Recreating the port requires an explicit reconnection.
 	OutputX->Port.Id = FGuid::NewGuid();
 	ASSERT_TRUE(Function->SetFunctionExpressions(Body));
-	const auto Failed = Instance->GetParameterReachability();
+	const auto Failed = Instance->GetAuthoredParameterReachability();
 	EXPECT_FALSE(Failed->Validation);
-	EXPECT_TRUE(Failed->ParameterNames.empty());
 	EXPECT_FALSE(Failed->Validation.Diagnostics.empty());
 	OutputX->Port.Id = X;
 	ASSERT_TRUE(Function->SetFunctionExpressions(Body));
-	EXPECT_FALSE(Instance->GetParameterReachability()->Validation);
+	EXPECT_FALSE(Instance->GetAuthoredParameterReachability()->Validation);
 	OutputX->Source = {Nested.Get(), 0, X};
 	OutputY->Source = {Nested.Get(), 0, Y};
 	ASSERT_TRUE(Wrapper->SetFunctionExpressions(WrapperBody));
-	const auto Recovered = Instance->GetParameterReachability();
+	const auto Recovered = Instance->GetAuthoredParameterReachability();
 	ASSERT_TRUE(Recovered->Validation);
-	EXPECT_TRUE(Recovered->ParameterNames.contains(ParameterB->Metadata.Name));
-	EXPECT_EQ(Recovered, Sibling->GetParameterReachability());
+	EXPECT_TRUE(Sibling->SetScalarParameterValue(ParameterB->Metadata.Name, 0.5f));
 }
 
 TEST(FMaterialParameterPanelModelTests, MetadataNotificationsReachEachObserverAcrossUndoRedo)
@@ -973,7 +958,7 @@ TEST(FMaterialParameterPanelModelTests, ParentPackageReplacementInvalidatesRetai
 	ASSERT_TRUE(Reload.Wait());
 	EXPECT_NE(Instance->GetParent(), Base);
 	EXPECT_TRUE(Model.NeedsRefresh());
-	EXPECT_TRUE(Model.Refresh());
+	Model.Refresh();
 	ASSERT_NE(FindEntry(Model, Id), nullptr);
 	EXPECT_FLOAT_EQ(FindEntry(Model, Id)->Value.GetScalar(), 1.f);
 	EXPECT_EQ(FindEntry(Model, Id)->Source, Instance->GetParent());

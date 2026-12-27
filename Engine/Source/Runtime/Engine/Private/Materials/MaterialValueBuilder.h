@@ -1,7 +1,11 @@
 #pragma once
 
+#include "CoreMinimal.h"
+
+#if DURIN_WITH_EDITOR
 #include "MaterialIRBuilder.h"
 #include "Materials/MaterialExpressionBuild.h"
+#include "Materials/MaterialFunctionTypes.h"
 
 namespace Durin::MIR
 {
@@ -36,3 +40,4 @@ namespace Durin::MIR
 		size_t RemainingText = MaterialProgramMaxInputTextBytes;
 	};
 }
+#endif

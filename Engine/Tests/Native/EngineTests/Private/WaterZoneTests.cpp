@@ -89,7 +89,7 @@ TEST(FWaterZoneTests, SharedTilesMatchWorldQueriesAtFixedTime)
 		ASSERT_TRUE(BuildDefaultMaterialCompilerEnvironment(Environment));
 		const auto Capture = SnapshotMaterialCompilerInput(*Material, Environment);
 		ASSERT_TRUE(Capture);
-		const auto& Input = Capture.Snapshot->Input;
+		const auto& Input = *Capture.Snapshot;
 		EXPECT_NE(std::ranges::find(Input.Environment.Dependencies, "/Plugins/Water/GerstnerWaves.slang",
 			&FMaterialCompilerDependency::VirtualPath), Input.Environment.Dependencies.end());
 		uint32 Calls = 0;
@@ -148,7 +148,7 @@ TEST(FWaterZoneTests, SharedTilesMatchWorldQueriesAtFixedTime)
 	}
 	const auto Feature = FSceneInterface::GetDefaultFeatureLevel();
 	Material->CacheResourceShadersForRendering(Feature, EMaterialShaderPrecompileMode::Synchronous);
-	ASSERT_TRUE(Material->GetGameThreadShaderMap(Feature)) << FormatMaterialProgramDiagnostics(Material->GetMaterialCompileDiagnostics(Feature));
+	ASSERT_TRUE(Material->GetGameThreadShaderMap(Feature)) << FormatMaterialProgramDiagnostics(Material->GetMaterialResourceDiagnostics(Feature));
 
 	TStrongObjectPtr<DWorld> World(NewObject<DWorld>());
 	const std::shared_ptr<void> WorldCleanup(nullptr, [&](void*) {

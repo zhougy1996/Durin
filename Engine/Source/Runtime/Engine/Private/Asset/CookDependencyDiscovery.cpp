@@ -1,3 +1,4 @@
+#include "Asset/Cook.h"
 #include "AssetPackageTaggedCodec.h"
 #include "Misc/FilePath.h"
 #include "Misc/PackageFilePath.h"
@@ -10,7 +11,6 @@
 #include "Engine/AssetManager.h"
 #include "DObject/DObjectArray.h"
 #include "DObject/Package.h"
-#include "Shader/IShaderBuildModule.h"
 #include "Asset/RegistryOperations.h"
 #include "DObject/Class.h"
 #include "DObject/DurinPropertyTypes.h"
@@ -19,6 +19,7 @@
 #include "Serialization/BinaryFormat.h"
 #include "Serialization/CustomVersion.h"
 #if DURIN_WITH_EDITOR
+#include "Shader/IShaderBuildModule.h"
 #include "TargetPlatform.h"
 #endif
 
@@ -76,6 +77,7 @@ namespace Durin
 
 }
 
+#if DURIN_WITH_EDITOR
 namespace Durin::AssetPrivate
 {
 
@@ -851,3 +853,5 @@ namespace Durin::AssetPrivate
 		return {};
 	}
 }
+
+#endif

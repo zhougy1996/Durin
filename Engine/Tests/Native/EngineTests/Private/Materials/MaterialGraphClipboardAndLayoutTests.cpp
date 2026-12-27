@@ -40,7 +40,6 @@ TEST(FMaterialGraphOperationsTests, PresentationWritesPreserveSemanticStateAndDu
 {
 	DMaterial* Material = MakeExpandedGraphMaterial("PresentationResults");
 	ASSERT_NE(Material, nullptr);
-	const auto ProgramRevision = Material->GetMaterialProgramRevision();
 	const auto AuthoredRevision = Material->GetMaterialContentRevision();
 	const auto Definitions = Material->GetParameterDefinitions();
 	const std::vector<FMaterialParameterDefinition> BeforeDefinitions(Definitions.begin(), Definitions.end());
@@ -84,7 +83,6 @@ TEST(FMaterialGraphOperationsTests, PresentationWritesPreserveSemanticStateAndDu
 		EMaterialGraphPresentationResult::Rejected);
 	EXPECT_EQ(Material->GetMaterialGraphPresentation(), AfterMove);
 	EXPECT_EQ(Notifications, 2);
-	EXPECT_EQ(Material->GetMaterialProgramRevision(), ProgramRevision);
 	EXPECT_EQ(Material->GetMaterialContentRevision(), AuthoredRevision);
 	EXPECT_TRUE(std::ranges::equal(Material->GetParameterDefinitions(), BeforeDefinitions));
 	Material->GetGraphChanges().Unsubscribe(Observer);

@@ -53,7 +53,7 @@ namespace Durin
 		bool GPackageReloadActive = false;
 		auto DescribeFailure(Reason Code, const FPackageReloadDiagnostic& Diagnostic) -> std::string;
 
-		auto MakeMaterialDetails(std::optional<FMaterialCompileStatus> Status,
+		auto MakeMaterialDetails(std::optional<FMaterialResourceStatus> Status,
 			std::span<const FMaterialProgramDiagnostic> Diagnostics)
 			-> std::shared_ptr<const FPackageReloadDiagnosticDetails>
 		{
@@ -95,8 +95,10 @@ namespace Durin
 				|| Class == DVolumeTexture::StaticClass()
 				|| Class == DMaterial::StaticClass()
 				|| Class == DMaterialInstanceConstant::StaticClass()
-				|| Class == DMaterialParameterCollection::StaticClass()
-				|| Object.IsA(DMaterialFunctionInterface::StaticClass());
+#if DURIN_WITH_EDITOR
+				|| Object.IsA(DMaterialFunctionInterface::StaticClass())
+#endif
+				|| Class == DMaterialParameterCollection::StaticClass();
 		}
 
 		auto MakeAdmittedClasses() -> std::vector<const DClass*>
@@ -205,6 +207,7 @@ namespace Durin
 				}
 				for (DObject* Object : Objects)
 				{
+#if DURIN_WITH_EDITOR
 					if (auto* Function = Cast<DMaterialFunctionInterface>(Object))
 					{
 						const std::array<DMaterialFunctionInterface*, 1> Roots{Function};
@@ -217,6 +220,7 @@ namespace Durin
 							return false;
 						}
 					}
+#endif
 					if (auto* Texture = Cast<DTexture>(Object);
 						GDynamicRHI && Texture
 						&& (!Texture->GetResource() || Texture->GetResource()->IsProxy()
@@ -229,12 +233,12 @@ namespace Durin
 					}
 					if (auto* Material = Cast<DMaterialInterface>(Object);
 						GDynamicRHI && Material
-						&& Material->GetMaterialCompileStatus().State == EMaterialCompileState::Failed)
+						&& Material->GetMaterialResourceStatus().State == EMaterialResourceState::Failed)
 					{
 						OutResult = MakeResult(Status::Failed, Failure::ResourcePreparationFailed,
 							Stage::PrepareRuntimeProducts, {},
 							Reason::MaterialPreparation, {.ObjectPath = Object->GetObjectPath(),
-							.Details = MakeMaterialDetails(Material->GetMaterialCompileStatus(), Material->GetMaterialCompileDiagnostics())});
+							.Details = MakeMaterialDetails(Material->GetMaterialResourceStatus(), Material->GetMaterialResourceDiagnostics())});
 						return false;
 					}
 					if (auto* Texture2D = Cast<DTexture2D>(Object))
@@ -646,8 +650,10 @@ namespace Durin
 					{
 						for (DObject* Object : Package->GetTopLevelAssets())
 						{
+#if DURIN_WITH_EDITOR
 							if (auto* Function = Cast<DMaterialFunctionInterface>(Object)) NotifyMaterialFunctionChanged(*Function);
-							else if (auto* Collection = Cast<DMaterialParameterCollection>(Object)) NotifyMaterialParameterCollectionChanged(*Collection);
+#endif
+							if (auto* Collection = Cast<DMaterialParameterCollection>(Object)) NotifyMaterialParameterCollectionChanged(*Collection);
 						}
 					}
 				}

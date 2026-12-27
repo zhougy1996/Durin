@@ -4,7 +4,7 @@ Summary: Define material preview resources, compilation controls, Apply and Save
 
 Modules: MaterialEditor, Engine, DurinEd
 
-Last reviewed: 2026-12-27
+Last reviewed: 2026-12-28
 
 Expression ownership and command publication are defined in
 [Material Graph Operations](MaterialGraphOperations.md#ownership). Panels and
@@ -142,8 +142,8 @@ demand. Stale or unavailable inputs produce no measurement. Inspection submits
 no ShaderBuild jobs. For the shared projection path, see
 [Material Shader Stage Selection and Sharing](../../../Runtime/Rendering/Materials/MaterialShaderStages.md).
 
-MaterialEditor consumes Engine's detached `InspectMaterialParameterDependencies`
-projection for reachable instance controls in Parameters. Base Parameters lists
+Instance Parameters reads `GetAuthoredParameterReachability` once per
+refresh. This query works before a shader map exists. Base Parameters lists
 all parameter definitions, including disconnected owners, for shared metadata
 editing. Base Details edits the selected owner. Numeric inline edits and Details update the same
 node-owned default through parameter commands/sessions. Dynamic value changes do
@@ -155,12 +155,11 @@ invalidation event. Engine propagates definition, value, parent-chain and functi
 dependency edits to loaded descendants; reflected edits and history replay use the
 same mutation boundaries. Package replacement invalidates retained row snapshots.
 Stable frames do not traverse parent chains or compare package/render versions.
-Position edits and compilation alone do not invalidate parameter rows. A notified
-refresh compares schema identities and Engine's immutable reachability snapshot
-to decide whether to rebuild dependency rows; value edits reuse that structure.
-
-Instance rows use the resolved root program's same snapshot for override
-eligibility and source labels. A local override which becomes unreachable moves
+Position edits and compilation alone do not invalidate parameter rows.
+A notified refresh rebuilds rows from the current definitions and resolved
+values. The root material shares successful reachability analysis across
+instances for the lifetime of its cached expression data. Failed analysis
+reports diagnostics and remains retryable. A local override which becomes unreachable moves
 to the collapsed orphan group and remains removable; it is not rendered or
 presented as active. Reconnecting the same GUID restores the preserved base
 value and makes that override eligible again.
@@ -235,7 +234,9 @@ dependencies on release. A working function reaches source callers on Apply.
 Base materials and static permutations follow their compile policy, including
 the automatic 400 ms delay. Parameter-only instances retire obsolete local editor
 requests and refresh their proxies from the nearest parent resource. An explicit
-preview request on an instance has its own compile status and cancellation.
+preview request on an instance returns a resource with its own status and
+cancellation. Query that handle to observe preview work. The asset's
+`GetMaterialResourceStatus` follows the drawing resource.
 Drawing follows the nearest effective static permutation throughout that request,
 including after cancellation and immediately after a static override is cleared.
 Both paths leave the source package

@@ -122,19 +122,22 @@ namespace Durin
 		ENGINE_API auto Serialize(FArchive& Ar) -> void override;
 		ENGINE_API auto ValidateLoadedObjectGraph(const FObjectGraphLoadContext& Context) const -> std::expected<void, FObjectValidationError> override;
 		ENGINE_API auto PostLoad() -> void override;
+#if DURIN_WITH_EDITOR
 		ENGINE_API auto PreEditChangeProperty(FPropertyEditProposal& Proposal) -> std::expected<void, FObjectValidationError> override;
 		ENGINE_API auto PreEditUndo() -> void override;
 		ENGINE_API auto PostEditChangeProperty(const FPropertyChangedEvent& Event) -> void override;
+#endif
 
 	private:
 		friend class DMaterialInterface;
 		friend class FMaterialUpdateContext;
 		friend class DMaterialInstanceDynamic;
+		auto IsParameterActive(const FMaterialParameterDefinition& Definition) const -> bool;
 #if DURIN_WITH_EDITOR
 		friend class DMaterialInstanceConstant;
 		auto ApplyParentAndPropertyOverrides(DMaterialInterface* InParent, const FMaterialPropertyOverrides& Overrides) -> bool;
-#endif
 		auto RefreshParameterBindings(bool bParentChanged = false) -> bool;
+#endif
 #if DURIN_WITH_EDITORONLY_DATA
 		// Reflected edits and transaction replay notify us after the authored records change.
 		std::vector<FMaterialStaticBoolOverride> LastEnabledStaticOverrides;

@@ -1,3 +1,4 @@
+#if DURIN_WITH_EDITOR
 #include "MaterialExpressionGraphBuilder.h"
 #include "Materials/MaterialAttributeDefinitionMap.h"
 #include "Materials/MaterialParameterCollection.h"
@@ -354,3 +355,4 @@ namespace Durin::MIR
 	}
 
 }
+#endif

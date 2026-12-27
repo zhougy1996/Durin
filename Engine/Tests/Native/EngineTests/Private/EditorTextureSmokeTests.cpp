@@ -52,8 +52,8 @@ namespace Durin
 		{
 			auto FinishMaterialCompilation(DMaterial& Material) -> void
 			{
-				if (Material.GetMaterialCompileStatus().State
-					== EMaterialCompileState::NeverRequested)
+				if (Material.GetMaterialResourceStatus().State
+					== EMaterialResourceState::Unrequested)
 					ASSERT_TRUE(RequestMaterialRecompile(Material));
 				DObject* Object = &Material;
 				FAssetCompilingManager::Get().FinishCompilationForObjects(

@@ -4,13 +4,13 @@ Summary: Define the ownership, compilation, publication, and rendering contracts
 
 Modules: Engine, Renderer, RenderCore
 
-Last reviewed: 2026-12-27
+Last reviewed: 2026-12-28
 
 Engine owns authored material assets, resolves instances and prepares render
 resources. RenderCore defines shader and binding contracts. Renderer consumes
-accepted shader stages and render-safe parameter snapshots. Authored materials
-compile through the editor. Packages requiring a compiled material currently
-fail Cook preparation.
+accepted shader stages and render-safe parameter snapshots. Editor builds
+compile authored materials and cook Game shader maps. Game loads the
+[cooked products](#cook-and-compatibility).
 
 | Task | Contract |
 | --- | --- |
@@ -59,10 +59,16 @@ non-dynamic parent. Retain it through a reflected reference or an explicit GC
 root. Its Outer supplies naming context. It inherits the parent's selected
 accepted shader map and binds compatible local parameter values. It has no
 authored editor data or independent compilation. Its parent may be unprepared
-at creation. A Set requires a compatible input in at least one prepared
-feature level and quality, including pinned previews. Orphan detection uses
-the same set of maps. Neither query schedules compilation. Clear can remove
-a stored override after its input becomes orphaned.
+at creation.
+
+Cooked instances and dynamic instances use the same input lookup. A Set
+requires the full parameter selector and a compatible type, including
+texture dimension, in at least one prepared map for the current backend.
+Unscoped edits, copy, interpolation and orphan detection include pinned
+qualities and feature levels. Scoped reads and publication use only the
+selected map's inputs. Lookup neither prepares nor readmits maps. Clear
+can remove a local override even when no map is ready. Editor cooked
+replay uses the admitted pass policy, including for default materials.
 
 `ApplyDynamicParameterUpdates` validates every Set/Clear record before
 publishing. Duplicate selectors or invalid values reject the batch. A changed
@@ -208,6 +214,19 @@ for expansion and invocation.
 
 ## Compile Lifecycle
 
+Engine owns both reflected asset identity and the compiler. Keep expression
+and function classes registered in both variants. Guard graph storage with
+`DURIN_WITH_EDITORONLY_DATA`. Guard expression Build methods, MIR types,
+translation, compiler jobs, cache access and Cook writers with
+`DURIN_WITH_EDITOR`, including their declarations and includes. This lets
+headless Editor tools produce maps without loading MaterialEditor UI.
+
+Game uses the same Engine product types for map admission, shared code,
+Preshader execution and PSO preparation. Missing or rejected data goes
+through resource diagnostics and fallback. Game never requests compilation.
+Use the [binary audit](../../../Development/Build/BuildSystem.md#material-boundary-audit)
+to verify capability changes across variants.
+
 Material selection, generated jobs, reload subscriptions, map validation and
 PSO preparation share the full `FShaderTargetIdentity`. Platform, backend,
 intermediate and output formats and the immutable settings digest must match
@@ -303,7 +322,8 @@ dependency list. Each resource receives program diagnostics and binds its
 collections. A resident hit
 counts only after successful installation. Submission failure returns
 `false` and leaves diagnostics on the resource.
-Use `HasPendingPreparation` for readiness queries that include pending delivery.
+Editor tracks the request through delivery. `HasPendingCompilation` checks
+all local configurations when an Editor operation needs to drain work.
 Selected asset finish resolves current work for that asset. Global finish and
 shutdown also drain detached work before task-system teardown. See
 [asset compilation](../../Assets/Build/AssetCompilation.md) for aggregate
@@ -333,8 +353,8 @@ are reported per resource. Proxy publication alone never requests compilation.
 Mesh and water scene bindings call `GetRenderProxyForScene`. The shader owner
 starts a missing feature-level and quality configuration before acquiring the
 proxy. The same entry handles authored and cooked programs with automatic PSO
-warming enabled or disabled. Pending compilations, failed or canceled outcomes
-and unsubmitted edits retain their normal lifecycle. Plain `GetRenderProxy`
+warming enabled or disabled. Scene binding skips pending and failed resources
+and unsubmitted edits. An explicit request can retry a failed resource. Plain `GetRenderProxy`
 lookups remain passive. A missing program uses normal material fallback until
 publication. Thumbnail content checks still require the requested material.
 
@@ -354,22 +374,30 @@ owns working-copy scheduling and Compile / Apply / Save.
 
 ### Results and diagnostics
 
-Check the result's outcome before using its payload. Empty output may be
-valid, while an incomplete result may carry diagnostic context. A failed
-candidate cannot publish a partial map. Cancellation, compiler failure, and
-installation failure remain distinguishable in the request lifecycle.
+On the game thread, `GetMaterialResourceStatus` and
+`GetMaterialResourceDiagnostics` select the same resource as
+`GetMaterialResource`, including inherited programs. These queries never
+create a resource or begin preparation. A preview or Cook handle exposes
+`GetResourceStatus` and `GetResourceDiagnostics` directly.
 
-Use `FMaterial::GetCompileDiagnostics` for the selected rendering resource,
-including a resource inherited from a parent. `GetMaterialCompileDiagnostics`
-on the asset reports only its local configuration. Both return read-only views
-on the game thread. Copy any diagnostics needed across edits or compilation
-updates. Expression errors carry a node ID when available. Function errors
-identify the owning function asset for editor navigation. Surface output errors
-identify the attribute by GUID. Program errors need only a message.
+- `Unrequested` means no current map or active request. A canceled Editor
+  request returns here unless an installed map remains current.
+- `Preparing` covers Editor work through game-thread delivery.
+- `Ready` means the selected map has been installed. Render-thread publication
+  follows command order. PSO completion and texture residency are independent.
+- `Failed` carries a failure category. Missing, unreadable and rejected
+  payloads are distinct. Game loads cooked programs synchronously, falls
+  back on failure and never submits source jobs. Successful installation
+  clears the failure. A failed candidate cannot publish a partial map.
+
+Diagnostics are borrowed until the next edit, request, result or release.
+Game retains messages. Editor also records available expression node IDs,
+function asset paths and output attribute GUIDs for navigation.
 See [expression validation and publication](MaterialExpressionBuilding.md#validation-and-publication)
-for location contracts. `GetMaterialCompileDebugInfo` exposes request state,
-and `GetMaterialProgramStatistics` and `GetLoadedMaterialFamilyStatistics`
-observe accepted programs and loaded owners without submitting compilation.
+for location contracts. Editor exposes request state via
+`GetMaterialCompileDebugInfo` and program details via
+`GetMaterialProgramStatistics`. Both targets can query loaded owners
+with `GetLoadedMaterialFamilyStatistics`. These queries submit no jobs.
 
 ### Cook and compatibility
 
@@ -402,16 +430,32 @@ its map stores no shader bytecode. Its render proxy resolves parameter values
 and textures along the instance chain. Each map stores its identity, required
 variants, stage code hashes and binding layouts in the owning package. The shared
 shader library stores each distinct material stage bytecode once across all packages
-and configurations. Game resolves these hashes before validating the map.
-Game selects the active configuration, validates the stored contracts and installs
-the map on the material resource. Runtime lookup uses shader type, permutation ID
+and configurations.
+
+Editor owns the material Cook hooks, dependency recipe, configuration
+production and encoder. Editor and Game share the package fields and
+bounded map reader. Opening the bulk data verifies the checksum, target,
+schema and ordered section table before decoding a map. A render request
+decodes only its feature level and quality. Uniform admission occurs once
+per decoded map. Validation checks the pass policy, required entries,
+reflection and layout before finalizing shared stage references. Package
+and collection compatibility precede registration. Actual shader bytes
+are read on demand.
+
+Editor can transfer an existing cooked package to the same platform.
+Transfer opens the payload once, admits every section and collects code
+from the finalized resource by hash. It verifies the bytes against each
+stage's metadata before including them in the destination library. It
+does not need a graph or a source compiler.
+
+Runtime lookup uses shader type, permutation ID
 and vertex factory. Cook excludes editor passes such as HitProxy.
 See [declared shader usages](MaterialShaderStages.md#declared-usages) for the
 entry policy and [asset cooking](../../Assets/Build/Cooking.md) for package
 publication.
 
-To cook the instance chain and replay it in a separate Win64 Game process, run
-both commands in the same PowerShell session. Editor cooks the same output as
+To cook the instance chain and nested function material, then replay both
+in Win64 Editor and Game, run the commands in one PowerShell session. Editor cooks the same output as
 base properties and static switch overrides change. Edits confined to disabled
 switch records preserve the compiled inputs and schedule no shader work. Game
 loads only the texture-override leaf in each snapshot. It checks shader identity,
@@ -423,11 +467,14 @@ verifies texture sampling and back-face culling. With the inherited leaf,
 High scales the color with a computed gain derived from roughness. A pinned
 Low view uses a separate gain input. Game changes both through one dynamic
 instance, then restores the original pixels. Missing and corrupt stages
-exercise rejection during preparation and first use. No case loads ShaderBuild.
+exercise rejection during preparation and first use. The nested material
+loads at both qualities without its source functions. Editor replay also
+checks same-platform transfer. Neither replay loads ShaderBuild.
 
 ```powershell
 $env:DURIN_MATERIAL_GAME_CORPUS_DIR = Join-Path $PWD 'Build/MaterialCookGameReplay'
 .\DevTool.bat test MaterialCookTests
+.\DevTool.bat test MaterialCookGameDrawTests
 .\DevTool.bat test --preset Win64-Debug-DurinGame MaterialCookGameDrawTests
 ```
 

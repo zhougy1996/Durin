@@ -400,8 +400,8 @@ namespace Durin::MaterialEditor
 				BuildRootInputPreview(Working);
 			const bool bShowCommitted = bRootInputPreviewCommitted
 				&& Working.GetEditCompileMode() != EMaterialEditCompileMode::Manual
-				&& !Working.GetMaterialCompileStatus().IsCurrent();
-			if ((!Draft && !bShowCommitted) || !RootInputPreview || !RootInputPreview->GetMaterialCompileStatus().IsCurrent())
+				&& !Working.GetMaterialResourceStatus().IsReady();
+			if ((!Draft && !bShowCommitted) || !RootInputPreview || !RootInputPreview->GetMaterialResourceStatus().IsReady())
 				return &Working;
 
 			auto SetValue = [this](FName Name, FMaterialParameterValue Value) {
@@ -510,7 +510,7 @@ namespace Durin::MaterialEditor
 					return;
 				}
 				SceneStatus.clear();
-				if (!Material->GetMaterialCompileStatus().HasUnsubmittedEdits())
+				if (!Material->HasUnsubmittedEdits())
 					Material->CacheResourceShadersForRendering(PreviewFeatureLevel, PreviewQuality, EMaterialShaderPrecompileMode::Background);
 				PreviewMesh->SetStaticMesh(Mesh);
 				FTransform PreviewTransform;

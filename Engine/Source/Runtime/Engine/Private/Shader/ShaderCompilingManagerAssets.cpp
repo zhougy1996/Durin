@@ -1,8 +1,9 @@
+#if DURIN_WITH_EDITOR
 #include "Shader/ShaderCompilingManager.h"
 #include "Tasks/TaskScheduler.h"
 #include "Materials/MaterialShaderReload.h"
 #include "Materials/MaterialTranslatedProgram.h"
-#include "Materials/MaterialCompileTypes.h"
+#include "Materials/MaterialCompileLifecycle.h"
 #include "Asset/AssetCompilationNotifications.h"
 #include "Asset/Asset.h"
 #include "Asset/Load.h"
@@ -61,9 +62,9 @@ namespace Durin
 		for (auto* Object : Objects)
 			if (auto* Material = Cast<DMaterialInterface>(Object); IsValid(Material))
 			{
-				if (Material->GetMaterialCompileStatus().HasScheduledEdits())
+				if (Material->HasScheduledEdits())
 					RequestMaterialRecompile(*Material);
-				const auto Resources = Material->CompilationState.Resources;
+				const auto Resources = Material->MaterialResources;
 				for (const auto& Resource : Resources) Resource->FinishCompilation();
 			}
 	}
@@ -108,7 +109,7 @@ namespace Durin
 					for (const auto& Key : Material->GetActiveRenderConfigurations())
 						Material->GetCompilationResource(Key, true);
 				}
-				const auto Resources = Material->CompilationState.Resources;
+				const auto Resources = Material->MaterialResources;
 				for (auto& Resource : Resources) Material->ReloadResourceShaders(Resource, Scope, Cache);
 			}
 		}
@@ -124,7 +125,7 @@ namespace Durin
 				auto& Deadline = Material->CompilationState.EditCompileDeadline;
 				if (!IsAcceptingMaterialRequests()) Deadline.reset();
 				else if (Deadline && std::chrono::steady_clock::now() >= *Deadline) RequestMaterialRecompile(*Material);
-				return Material->GetMaterialCompileStatus().HasScheduledEdits();
+				return Material->HasScheduledEdits();
 			});
 		AssetPrivate::PublishCompiledAssets(FName("Durin.Shader"), std::move(CompiledAssets));
 	}
@@ -152,7 +153,6 @@ namespace Durin
 		FinishShaderJobs();
 		{
 			std::lock_guard Lock(MaterialMutex);
-#if DURIN_WITH_EDITOR
 			for (auto& [Id, Compilation] : CompilingShaderMaps)
 			{
 				for (const auto& Resource : Compilation->CompilingMaterialDependencies)
@@ -160,11 +160,9 @@ namespace Durin
 					Resource->GameThreadCompilingShaderMapId = 0;
 					Resource->PendingShaderMapLayout.reset();
 					Resource->PendingGraphCapture.reset();
-					Resource->Outcome = EMaterialCompileState::Canceled;
 				}
 				Compilation->CompilingMaterialDependencies.clear();
 			}
-#endif
 			ShaderMapsToUpdate.clear();
 		}
 		CleanupFinishedShaderMaps();
@@ -176,3 +174,4 @@ namespace Durin
 		return Accepting && IsTaskSchedulerRunning() && FAssetCompilingManager::Get().IsAcceptingRequests();
 	}
 }
+#endif

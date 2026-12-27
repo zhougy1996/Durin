@@ -202,8 +202,12 @@ namespace Durin::Tests
 	inline auto GetQualificationType() -> const FVertexFactoryType*
 	{
 		static const FVertexFactoryType Type("QualificationVertexFactory", EVertexFactoryFlags::None, nullptr,
-			FVertexFactoryShaderDescription{.ShaderModules = {"VertexFactory.LocalVertexFactory"},
-				.MaterialEntryInclude = "Tests/QualificationMaterialEntry.slang"}
+			FVertexFactoryShaderDescription{
+#if DURIN_WITH_EDITOR
+				.ShaderModules = {"VertexFactory.LocalVertexFactory"},
+				.MaterialEntryInclude = "Tests/QualificationMaterialEntry.slang",
+#endif
+			}
 				.RegisterParameters<FProceduralBinding, EShaderFrequency::Vertex>());
 		return &Type;
 	}
@@ -228,10 +232,12 @@ namespace Durin::Tests
 #include "Material/ViewParameters.inl"
 #include "Material/GPUSceneParameters.inl"
 		END_SHADER_PARAMETERS();
+#if DURIN_WITH_EDITOR
 		static auto ModifyCompilationEnvironment(const FShaderPermutationParameters& Parameters, FShaderCompileOptions& Options) -> void
 		{
 			if (Parameters.PermutationId == 1) Options.Macros.emplace_back("QUALIFICATION_SHIFT_VERTEX", "1");
 		}
+#endif
 		DURIN_DECLARE_MESH_MATERIAL_SHADER(FQualificationVertexShader, RendererPrivate::ResolveSurfaceStaticUniform,
 			"/Engine/Tests/QualificationMaterialEntry", EShaderFrequency::Vertex, "VertexMain");
 	};

@@ -40,7 +40,10 @@ namespace Durin::MaterialBuildPrivate
 				continue;
 			}
 			const auto AssetPath = Captured == Collections.end() ? std::string_view{} : std::string_view(Captured->AssetPath);
-			DMaterialParameterCollection* Found = ExpressionOwner ? FindMaterialUniformCollection(*ExpressionOwner, Layout.CollectionId, AssetPath) : nullptr;
+			DMaterialParameterCollection* Found = nullptr;
+#if DURIN_WITH_EDITOR
+			if (ExpressionOwner) Found = FindMaterialUniformCollection(*ExpressionOwner, Layout.CollectionId, AssetPath);
+#endif
 			for (auto* Object : Objects)
 				if (auto* Collection = static_cast<DMaterialParameterCollection*>(Object);
 					Collection->GetCollectionId() == Layout.CollectionId

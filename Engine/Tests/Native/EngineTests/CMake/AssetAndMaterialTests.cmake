@@ -688,7 +688,7 @@ durin_add_native_test(MaterialCookTests
 	EDITOR_ONLY
 )
 
-if(WIN32 AND NOT DURIN_WITH_EDITOR)
+if(WIN32)
 	durin_add_native_test(MaterialCookGameDrawTests
 		KIND qualification
 		DOMAINS material material-cook
@@ -699,6 +699,11 @@ if(WIN32 AND NOT DURIN_WITH_EDITOR)
 		LIBRARIES Core CoreDObject Engine ApplicationCore RenderCore Renderer VulkanRHI
 		RESOURCE_LOCKS durin-gpu durin-rhi-lifecycle
 	)
+else()
+	durin_exclude_native_test_sources(Private/Materials/MaterialCookGameDrawTests.cpp)
+endif()
+
+if(WIN32 AND NOT DURIN_WITH_EDITOR)
 	durin_add_native_test(MaterialGamePreparationTests
 		DOMAINS material material-cook
 		MODULES engine
@@ -708,7 +713,6 @@ if(WIN32 AND NOT DURIN_WITH_EDITOR)
 else()
 	durin_exclude_native_test_sources(
 		Private/Materials/MaterialGamePreparationTests.cpp
-		Private/Materials/MaterialCookGameDrawTests.cpp
 	)
 endif()
 

@@ -44,10 +44,14 @@ namespace Durin
 	// Immutable geometry source and policy shared by generated material requests.
 	struct FVertexFactoryShaderDescription
 	{
+#if DURIN_WITH_EDITOR
 		std::vector<std::string_view> ShaderModules;
 		std::string_view MaterialEntryInclude;
+#endif
 		FShouldCompilePermutationFunction ShouldCompile = nullptr;
+#if DURIN_WITH_EDITOR
 		FModifyCompilationEnvironmentFunction ModifyEnvironment = nullptr;
+#endif
 		using FBindElement = bool (*)(const FShaderParameterBindings&,
 			const FVertexFactoryBinding&, std::vector<FRHIShaderParameterResource>&);
 		struct FParameterLayout
@@ -106,8 +110,10 @@ namespace Durin
 		auto GetShaderDescription() const -> const FVertexFactoryShaderDescription& { return ShaderDescription; }
 		auto ShouldCompilePermutation(const FShaderPermutationParameters& P) const -> bool
 		{ return !ShaderDescription.ShouldCompile || ShaderDescription.ShouldCompile(P); }
+#if DURIN_WITH_EDITOR
 		auto ModifyCompilationEnvironment(const FShaderPermutationParameters& P, FShaderCompileOptions& Options) const -> void
 		{ if (ShaderDescription.ModifyEnvironment) ShaderDescription.ModifyEnvironment(P, Options); }
+#endif
 		auto GetName() const -> std::string_view { return Name; }
 		auto GetFlags() const -> EVertexFactoryFlags { return Flags; }
 		auto SupportsPSOPrecaching() const -> bool { return EnumHasAnyFlags(Flags, EVertexFactoryFlags::SupportsPSOPrecaching); }

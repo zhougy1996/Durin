@@ -19,7 +19,9 @@ namespace Durin
 		Data.AssetBundleData = Asset.GetAssetBundleData();
 		Asset.GetAssetRegistryTags(FAssetRegistryTagsContext(Data.TagsAndValues));
 		OnAssetRenamed().Broadcast(Data, OldPath);
+#if DURIN_WITH_EDITOR
 		if (auto* Function = Cast<DMaterialFunctionInterface>(&Asset)) NotifyMaterialFunctionChanged(*Function);
+#endif
 	}
 
 	namespace

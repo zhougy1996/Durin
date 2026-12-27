@@ -1,3 +1,4 @@
+#if DURIN_WITH_EDITOR
 #include "MaterialExpressionGraphBuilder.h"
 #include "Materials/MaterialExpression.h"
 #include "Materials/MaterialExpressionFunctionCall.h"
@@ -100,18 +101,16 @@ namespace Durin
 #if DURIN_WITH_EDITORONLY_DATA
 	auto MIR::FGraphBuilderImpl::RegisterFunction(const DMaterialFunction* Function) -> void
 	{
-		const auto [Entry, Inserted] = Functions.try_emplace(Function);
-		if (!Inserted) return;
+		if (!Functions.insert(Function).second) return;
 		if (Functions.size() > MaterialFunctionMaxDependencies + (RootContext.Function ? 1u : 0u))
 			return Emitter.Fail("Function Build exceeds the dependency bound.");
-		auto& Owner = Entry->second;
-		Owner = {FObjectKey(Function), Function->GetObjectPath(), Function->GetFunctionRevision()};
-		if (Owner.AssetPath.size() > MaterialProgramMaxStringBytes)
+		const auto Path = Function->GetObjectPath();
+		if (Path.size() > MaterialProgramMaxStringBytes)
 			return Emitter.Fail("Function asset path exceeds the string bound.");
 		auto Validation = ValidateMaterialFunctionSignature(Function->GetFunctionSignature());
 		if (Validation) return;
 		Result.Diagnostics = std::move(Validation.Diagnostics);
-		for (auto& Diagnostic : Result.Diagnostics) Diagnostic.FunctionAssetPath = Owner.AssetPath;
+		for (auto& Diagnostic : Result.Diagnostics) Diagnostic.FunctionAssetPath = Path;
 	}
 
 	auto MIR::FGraphBuilderImpl::ResolveFunctionOutput(FSubgraphContext& Child, int32 Index) -> FExpressionValue
@@ -145,3 +144,4 @@ namespace Durin
 #endif
 	}
 }
+#endif

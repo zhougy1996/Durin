@@ -38,7 +38,9 @@ namespace Durin
 		DPROPERTY()
 		FMaterialFunctionPort Port;
 
+#if DURIN_WITH_EDITOR
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
+#endif
 
 	};
 
@@ -72,7 +74,9 @@ namespace Durin
 		DPROPERTY()
 		FMaterialExpressionInput Source;
 
+#if DURIN_WITH_EDITOR
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
+#endif
 
 	};
 }

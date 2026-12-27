@@ -364,13 +364,13 @@ namespace Durin::MaterialEditor
 		if (!IsEditorOpen() || Source.Get() != &Instance) return;
 		ImGui::SameLine();
 		if (ImGui::Button("Compile")) RequestMaterialRecompile(Instance);
-		const auto& Status = Instance.GetMaterialCompileStatus();
-		if (Status.State == EMaterialCompileState::Running || Status.HasScheduledEdits())
+		const auto& Status = Instance.GetMaterialResourceStatus();
+		if (Status.State == EMaterialResourceState::Preparing || Instance.HasScheduledEdits())
 		{
 			ImGui::SameLine();
 			if (ImGui::Button("Cancel Compile")) Instance.CancelEditCompilation();
 		}
-		if (Status.State == EMaterialCompileState::Running)
+		if (Status.State == EMaterialResourceState::Preparing)
 		{
 			ImGui::SameLine();
 			ImGui::TextDisabled("Compiling material...");

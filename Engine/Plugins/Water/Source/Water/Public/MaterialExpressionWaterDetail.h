@@ -35,7 +35,9 @@ namespace Durin
 			return SingleMaterialOutput(Index, EMaterialProgramValueType::Float3);
 		}
 #endif
+#if DURIN_WITH_EDITOR
 		WATER_API auto Build(MIR::FEmitter& Emitter) const -> void override;
+#endif
 	};
 
 	DCLASS(DisplayName = "Water River Flow")
@@ -73,7 +75,9 @@ namespace Durin
 			return SingleMaterialOutput(Index, EMaterialProgramValueType::Float3);
 		}
 #endif
+#if DURIN_WITH_EDITOR
 		WATER_API auto Build(MIR::FEmitter& Emitter) const -> void override;
+#endif
 	};
 
 	DCLASS(DisplayName = "Water Detail Blend")
@@ -107,6 +111,8 @@ namespace Durin
 			return SingleMaterialOutput(Index, EMaterialProgramValueType::Float3);
 		}
 #endif
+#if DURIN_WITH_EDITOR
 		WATER_API auto Build(MIR::FEmitter& Emitter) const -> void override;
+#endif
 	};
 }

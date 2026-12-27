@@ -18,8 +18,7 @@
         "Mona"
     ],
     "OptionalPrivateDependencies": [
-        "TargetPlatform",
-        "ShaderBuild"
+        "TargetPlatform"
     ],
     "OptionalPublicDependencies": [
         "DerivedDataCache"

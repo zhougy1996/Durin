@@ -28,7 +28,6 @@
 #include "Scene.h"
 #include "SceneInfo.h"
 #include "SceneView.h"
-#include "Shader/ShaderMapPreparation.h"
 
 namespace Durin
 {

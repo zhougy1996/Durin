@@ -1,5 +1,5 @@
 #include "Materials/MaterialObjectValidation.h"
-#include "Materials/MaterialCompileTypes.h"
+#include "Materials/MaterialShaderMap.h"
 #include "DObject/ObjectDelegates.h"
 #include "Materials/MaterialExpression.h"
 #include "Materials/MaterialExpressionIO.h"
@@ -231,10 +231,8 @@ namespace Durin
 		std::tie(EditorX, EditorY) = RootPosition;
 		FMaterialUpdateContext Updates;
 		FObjectCacheContext Context(Updates);
-		auto Advance = [](uint64& Revision) { Revision = Revision == std::numeric_limits<uint64>::max() ? 1 : Revision + 1; };
 		ParameterSchema = std::move(Schema);
 		CachedExpressionData.reset();
-		Advance(MaterialProgramRevision);
 		AdvanceAuthoredRevision(&Context);
 		ScheduleMaterialEdit(&Context);
 		MarkPackageDirty();

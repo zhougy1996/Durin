@@ -1,4 +1,3 @@
-#include "Materials/MaterialExpressionBuild.h"
 #include "Materials/MaterialExpressionSnapshot.h"
 #include "Materials/MaterialGraphChanges.h"
 #include "DObject/Class.h"
@@ -6,6 +5,8 @@
 #include "DObject/PropertyChange.h"
 #include "Materials/MaterialAttributeDefinitionMap.h"
 #include "Materials/MaterialExpression.h"
+#include "Materials/MaterialExpressionNumeric.h"
+#include "Materials/MaterialExpressionTextureSample.h"
 #include "Materials/MaterialExpressionConstant.h"
 #include "Materials/MaterialExpressionFunctionCall.h"
 #include "Materials/MaterialExpressionFunctionIO.h"
@@ -30,6 +31,65 @@
 
 namespace Durin
 {
+	auto DMaterialExpressionNumeric::GetInputInfo(int32 Index) const -> FMaterialExpressionInputInfo
+	{
+		return GetNumericInputInfo(Index, {});
+	}
+
+	auto DMaterialExpressionNumeric::GetNumericInputInfo(int32 Index, std::initializer_list<std::string_view> Names,
+		MaterialPins::FTypes Types, bool bAllowImplicitCast) const -> FMaterialExpressionInputInfo
+	{
+		if (Index < 0 || static_cast<uint32>(Index) >= GetAuthoredInputCount()) return {};
+		const auto Name = static_cast<size_t>(Index) < Names.size() ? Names.begin()[Index] : std::string_view{"Value"};
+		FMaterialExpressionInputInfo Input{.Name = Name, .bAllowImplicitCast = bAllowImplicitCast, .AcceptedTypes = Types};
+		if (std::has_single_bit(Types)) Input.Type = EMaterialProgramValueType(std::countr_zero(Types));
+		return Input;
+	}
+
+	namespace
+	{
+		auto DescribeTextureSampleInput(FMaterialExpressionTextureSample Sample, int32 Index, EMaterialTextureReadMode Mode)
+			-> FMaterialExpressionInputInfo
+		{
+
+			using Type = EMaterialProgramValueType;
+			if (Index < 0) return {};
+			const bool bCube = Sample.Dimension == EMaterialTextureDimension::TextureCube;
+			const bool bParameter = Sample.bParameter;
+			const auto CoordinateType = bCube ? Type::Float3 : Type::Float2;
+			if (!bParameter && Index == 0) return {"Texture", bCube ? Type::TextureCube : Type::Texture2D};
+			switch (Index - (bParameter ? 0 : 1))
+			{
+			case 0: return {bCube ? "Direction" : "UV", CoordinateType};
+			case 1: return {"Mip Value", Type::Float, Mode == EMaterialTextureReadMode::Level || Mode == EMaterialTextureReadMode::Bias};
+			case 2: return {"DDX", CoordinateType, Mode == EMaterialTextureReadMode::Grad};
+			case 3: return {"DDY", CoordinateType, Mode == EMaterialTextureReadMode::Grad};
+			default: return {};
+			}
+		}
+
+	}
+
+	auto DMaterialExpressionTextureSample2D::GetInputInfo(int32 Index) const -> FMaterialExpressionInputInfo
+	{
+		return DescribeTextureSampleInput(Sample, Index, ReadMode);
+	}
+
+	auto DMaterialExpressionTextureSampleCube::GetInputInfo(int32 Index) const -> FMaterialExpressionInputInfo
+	{
+		return DescribeTextureSampleInput(Sample, Index, ReadMode);
+	}
+
+	auto DMaterialExpressionTextureSampleParameter2D::GetInputInfo(int32 Index) const -> FMaterialExpressionInputInfo
+	{
+		return DescribeTextureSampleInput(Sample, Index, ReadMode);
+	}
+
+	auto DMaterialExpressionTextureSampleParameterCube::GetInputInfo(int32 Index) const -> FMaterialExpressionInputInfo
+	{
+		return DescribeTextureSampleInput(Sample, Index, ReadMode);
+	}
+
 	auto FMaterialExpressionInputInfo::GetCatalogName() const -> std::string_view
 	{
 		if (!CatalogAlias.empty()) return CatalogAlias;
@@ -415,6 +475,7 @@ namespace Durin
 		return FMaterialAttributeDefinitionMap::Find(Property) ? ReadMaterialNumericDefault(Outputs.Get(Property), Property) : std::vector<float>{};
 	}
 
+#if DURIN_WITH_EDITORONLY_DATA
 	auto DMaterialExpression::PreEditChangeProperty(FPropertyEditProposal& Proposal) -> std::expected<void, FObjectValidationError>
 	{
 		if (auto Result = Super::PreEditChangeProperty(Proposal); !Result) return Result;
@@ -451,13 +512,11 @@ namespace Durin
 		auto* Owner = GetOuter();
 		if (Owner && (Owner->IsA(DMaterial::StaticClass()) || Owner->IsA(DMaterialFunction::StaticClass())))
 		{
-#if DURIN_WITH_EDITORONLY_DATA
 			if (Event.MemberProperty && Event.MemberProperty->NamePrivate == FName("EditorLayout"))
 			{
 				GetMaterialGraphChangeSource(*Owner).PublishPresentation(*Owner);
 				return;
 			}
-#endif
 			if (auto* Material = Cast<DMaterial>(Owner); Material && Event.MemberProperty && Event.MemberProperty->NamePrivate == "DefaultValue")
 			{
 				if (const auto* Parameter = Cast<DMaterialExpressionParameter>(this))
@@ -510,7 +569,6 @@ namespace Durin
 			.SortOrder = Metadata.SortOrder, .Presentation = Metadata.Presentation};
 	}
 
-#if DURIN_WITH_EDITORONLY_DATA
 	template<typename TParameter, typename TValue>
 	static auto SetExpressionDefault(TParameter& Parameter, const TValue& Value, const FMaterialParameterMetadata& Meta,
 		EMaterialExpressionSetParameterValueFlags Flags) -> bool
@@ -554,7 +612,6 @@ namespace Durin
 		if (Meta.Value.GetTexture().Dimension != DefaultValue.Dimension) return false;
 		return SetExpressionDefault(*this, Meta.Value.GetTexture(), Meta, Flags);
 	}
-#endif
 
 	auto DMaterialExpressionScalarParameter::GetParameterDefinition() const -> FMaterialParameterDefinition
 	{
@@ -577,5 +634,6 @@ namespace Durin
 		Definition.TextureUsage = TextureUsage;
 		return Definition;
 	}
+#endif
 
 }

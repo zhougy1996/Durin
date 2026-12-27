@@ -39,7 +39,7 @@ TEST(FMaterialAssetCreationTests, PrepareNewMaterialPublishesAnEmptyRenderableGr
 		}
 		std::string Error;
 		ASSERT_TRUE(PrepareNewMaterialForEditing(*Material, Error)) << Error;
-		EXPECT_EQ(Material->GetMaterialCompileStatus().State, EMaterialCompileState::Ready);
+		EXPECT_EQ(Material->GetMaterialResourceStatus().State, EMaterialResourceState::Ready);
 		EXPECT_TRUE(Material->GetGameThreadShaderMap());
 		EXPECT_TRUE(Material->GetExpressionCollection().Expressions.empty());
 		EXPECT_TRUE(Material->GetParameterDefinitions().empty());
@@ -90,7 +90,7 @@ TEST(FMaterialGraphOperationsTests, MaskAndAppendRefreshWidthsAndRecoverFromDiag
 	ASSERT_TRUE(AuthoringGraph->FindNode(MaskId)->SetComponentMask({true, true, true, true}));
 	EXPECT_EQ(AuthoringGraph->FindNode(MaskId)->GetView().Node.ResultType, Type::Float4);
 	EXPECT_FALSE(CompileGraphAndWait(*Material));
-	EXPECT_TRUE(std::ranges::contains(Material->GetMaterialCompileDiagnostics(), Id, &FMaterialProgramDiagnostic::NodeId));
+	EXPECT_TRUE(std::ranges::contains(Material->GetMaterialResourceDiagnostics(), Id, &FMaterialProgramDiagnostic::NodeId));
 	ASSERT_TRUE(Transactions->Undo());
 	EXPECT_TRUE(CompileGraphAndWait(*Material));
 	CheckWidths(Type::Float4);
@@ -104,7 +104,7 @@ TEST(FMaterialGraphOperationsTests, MaskAndAppendRefreshWidthsAndRecoverFromDiag
 	CheckWidths(Type::Float4);
 	ASSERT_TRUE(AuthoringGraph->FindNode(MaskId)->SetComponentMask({}));
 	EXPECT_FALSE(CompileGraphAndWait(*Material));
-	EXPECT_TRUE(std::ranges::contains(Material->GetMaterialCompileDiagnostics(), MaskId, &FMaterialProgramDiagnostic::NodeId));
+	EXPECT_TRUE(std::ranges::contains(Material->GetMaterialResourceDiagnostics(), MaskId, &FMaterialProgramDiagnostic::NodeId));
 	ASSERT_TRUE(Transactions->Undo());
 	EXPECT_TRUE(CompileGraphAndWait(*Material));
 	CheckWidths(Type::Float4);
@@ -468,7 +468,7 @@ TEST(FMaterialGraphOperationsTests, FixedInputsBroadcastScalarsAndUndoWithoutAut
 	EXPECT_TRUE(std::ranges::contains(Input->AcceptedTypes, Type::Float));
 	ASSERT_TRUE(Testing::WriteConnection(Material.Get(), Testing::ExpressionInput(M, 0), FMaterialProgramLink{V}, true).DidChange());
 	EXPECT_FALSE(CompileGraphAndWait(*Material));
-	EXPECT_TRUE(std::ranges::contains(Material->GetMaterialCompileDiagnostics(), M, &FMaterialProgramDiagnostic::NodeId));
+	EXPECT_TRUE(std::ranges::contains(Material->GetMaterialResourceDiagnostics(), M, &FMaterialProgramDiagnostic::NodeId));
 	ASSERT_TRUE(Transactions->Undo());
 	ASSERT_TRUE(Testing::WriteConnection(Material.Get(), Testing::ExpressionInput(M, 2), FMaterialProgramLink{V}, false).DidChange());
 	EXPECT_TRUE(CompileGraphAndWait(*Material));
@@ -754,7 +754,7 @@ TEST(FMaterialGraphOperationsTests, TypedInputDefaultsCoverWidthsCoordinatesAndF
 		.Type = EMaterialProgramValueType::Float3, .Literal = {2, 3, 4}}, false));
 	ASSERT_TRUE(Testing::WriteConnection(Material, EMaterialProperty::MP_Roughness, FMaterialProgramLink{CoordinatesId}, true, false).DidChange());
 	EXPECT_FALSE(CompileGraphAndWait(*Material));
-	EXPECT_TRUE(std::ranges::contains(Material->GetMaterialCompileDiagnostics(), CoordinatesId, &FMaterialProgramDiagnostic::NodeId));
+	EXPECT_TRUE(std::ranges::contains(Material->GetMaterialResourceDiagnostics(), CoordinatesId, &FMaterialProgramDiagnostic::NodeId));
 	ASSERT_TRUE(Testing::WriteInputDefault(Material, Testing::ExpressionInput(CoordinatesId, 0, {}), {.Kind = EMaterialInputDefaultKind::Literal,
 		.Type = EMaterialProgramValueType::Float, .Literal = {2}}));
 	ASSERT_TRUE(CompileGraphAndWait(*Material));
@@ -1148,7 +1148,7 @@ TEST(FMaterialGraphOperationsTests, InvalidTypesRemainEditableAndUndoRestoresDia
 	ASSERT_TRUE(Vector); ASSERT_TRUE(Scalar);
 	const auto CheckBaseColorError = [&] {
 		EXPECT_FALSE(CompileGraphAndWait(*Material));
-		EXPECT_TRUE(std::ranges::any_of(Material->GetMaterialCompileDiagnostics(), [](const auto& Error) {
+		EXPECT_TRUE(std::ranges::any_of(Material->GetMaterialResourceDiagnostics(), [](const auto& Error) {
 			return Error.AttributeID == FMaterialAttributeDefinitionMap::GetID(EMaterialProperty::MP_BaseColor);
 		}));
 	};
@@ -1163,7 +1163,7 @@ TEST(FMaterialGraphOperationsTests, InvalidTypesRemainEditableAndUndoRestoresDia
 	CheckBaseColorError();
 	ASSERT_TRUE(Transactions->Undo());
 	ASSERT_TRUE(CompileGraphAndWait(*Material));
-	EXPECT_TRUE(Material->GetMaterialCompileDiagnostics().empty());
+	EXPECT_TRUE(Material->GetMaterialResourceDiagnostics().empty());
 	ASSERT_TRUE(Transactions->Redo());
 	CheckBaseColorError();
 }

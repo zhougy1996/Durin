@@ -1,3 +1,4 @@
+#if DURIN_WITH_EDITOR
 #include "Shader/ShaderCompilerCore.h"
 
 namespace Durin
@@ -19,3 +20,4 @@ namespace Durin
 	}
 
 }
+#endif

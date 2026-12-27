@@ -101,9 +101,11 @@ namespace Durin
 		}
 
 		RENDERCORE_API auto ShouldCompilePermutation(const FShaderPermutationParameters& Parameters) const -> bool;
+#if DURIN_WITH_EDITOR
 		RENDERCORE_API auto ModifyCompilationEnvironment(const FShaderPermutationParameters& Parameters, FShaderCompileOptions& CompileOptions) const -> void;
 		// Idempotent parameter policy shared by direct, prepared and Cook requests.
 		RENDERCORE_API auto ApplyParameterCompilationEnvironment(FShaderCompileOptions& CompileOptions) const -> void;
+#endif
 
 		RENDERCORE_API static auto GetTypeList() -> const std::vector<const FShaderType*>&;
 
@@ -130,7 +132,9 @@ namespace Durin
 		EShaderTypeCategory Category;
 		FShaderFactoryFunction Factory = nullptr;
 		FShouldCompilePermutationFunction ShouldCompilePermutationFn = nullptr;
+#if DURIN_WITH_EDITOR
 		FModifyCompilationEnvironmentFunction ModifyCompilationEnvironmentFn = nullptr;
+#endif
 	};
 
 	struct FShaderCompiledShaderInitializerType
@@ -711,8 +715,10 @@ namespace Durin
 		SetShaderParametersImpl(RHICmdList, Shader.GetRHIShader(), *ParametersMetadata, ShaderContent->GetBindings(), &Parameters);
 	}
 
+#if DURIN_WITH_EDITOR
 	RENDERCORE_API auto BuildShaderMapCompileOptions(std::span<const FShaderType* const> ShaderTypes,
 		FShaderCompileOptions& Options) -> FShaderOperationResult;
 	RENDERCORE_API auto NormalizeShaderMacros(const FShaderCompileOptions& Options,
 		std::vector<FShaderMacroDefinition>& OutMacros) -> FShaderOperationResult;
+#endif
 }

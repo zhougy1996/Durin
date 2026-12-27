@@ -1,7 +1,9 @@
 #include "Materials/MaterialShaderMap.h"
 #include "ShaderCore.h"
 #include "CoreGlobals.h"
+#if DURIN_WITH_EDITOR
 #include "Materials/MaterialTranslatedProgram.h"
+#endif
 #include "Shader/MaterialShader.h"
 
 namespace Durin
@@ -71,14 +73,13 @@ namespace Durin
 		FModifyCompilationEnvironmentFunction InModifyCompilationEnvironment,
 		const FShaderParametersMetadata* InParametersMetadata,
 		std::optional<FMaterialShaderEntryDescriptor> InDescription,
-		bool (*InMaterialPolicy)(const FMaterialShaderPermutationParameters&),
-		void (*InMaterialEnvironment)(const FMaterialShaderPermutationParameters&, FShaderCompileOptions&))
+		FMaterialShaderCallbacks InCallbacks)
 		: FShaderType(
 			InName, InVirtualShaderPath, InFrequency, InEntryPoint, {}, InFactory,
 			InShouldCompilePermutation, InModifyCompilationEnvironment,
 			InParametersMetadata, EShaderTypeCategory::Material,
 			InDescription ? InDescription->ResolveStaticUniform : nullptr)
-		, Policy(*this, std::move(InDescription), InMaterialPolicy, InMaterialEnvironment)
+		, Policy(*this, std::move(InDescription), InCallbacks)
 	{
 	}
 
@@ -92,14 +93,13 @@ namespace Durin
 		FModifyCompilationEnvironmentFunction InModifyCompilationEnvironment,
 		const FShaderParametersMetadata* InParametersMetadata,
 		std::optional<FMaterialShaderEntryDescriptor> InDescription,
-		bool (*InMaterialPolicy)(const FMaterialShaderPermutationParameters&),
-		void (*InMaterialEnvironment)(const FMaterialShaderPermutationParameters&, FShaderCompileOptions&))
+		FMaterialShaderCallbacks InCallbacks)
 		: FShaderType(
 			InName, InVirtualShaderPath, InFrequency, InEntryPoint, {}, InFactory,
 			InShouldCompilePermutation, InModifyCompilationEnvironment,
 			InParametersMetadata, EShaderTypeCategory::MeshMaterial,
 			InDescription ? InDescription->ResolveStaticUniform : nullptr)
-		, Policy(*this, std::move(InDescription), InMaterialPolicy, InMaterialEnvironment)
+		, Policy(*this, std::move(InDescription), InCallbacks)
 	{
 		const auto* Entry = Policy.GetMaterialEntryDescriptor();
 		if (InFrequency == EShaderFrequency::Vertex && Entry && Entry->VertexFactory && Entry->PermutationId == 0)
@@ -108,9 +108,8 @@ namespace Durin
 
 	FMaterialShaderPolicy::FMaterialShaderPolicy(const FShaderType& InType,
 		std::optional<FMaterialShaderEntryDescriptor> InDescription,
-		bool (*InMaterialPolicy)(const FMaterialShaderPermutationParameters&),
-		void (*InMaterialEnvironment)(const FMaterialShaderPermutationParameters&, FShaderCompileOptions&))
-		: Type(InType), Description(std::move(InDescription)), MaterialPolicy(InMaterialPolicy), MaterialEnvironment(InMaterialEnvironment)
+		FMaterialShaderCallbacks InCallbacks)
+		: Type(InType), Description(std::move(InDescription)), Callbacks(InCallbacks)
 	{
 		const auto InFrequency = Type.GetFrequency();
 		if (Description) {
@@ -152,13 +151,6 @@ namespace Durin
 		const auto It = MaterialPolicies().find(Name);
 		return It == MaterialPolicies().end() ? nullptr : It->second->GetMaterialEntryDescriptor();
 	}
-	auto GetMaterialCompiledEntryPoints() -> std::vector<std::string_view>
-	{
-		std::vector<std::string_view> Result;
-		for (const auto& D : GetMaterialShaderEntries())
-			if (!std::ranges::contains(Result, D.Name)) Result.push_back(D.Name);
-		return Result;
-	}
 	auto FMaterialShaderPolicy::ShouldCompileMaterialPermutation(const FMaterialShaderPermutationParameters& P) const -> bool
 	{
 		if (!Description || P.ShaderType != &Type || P.Frequency != Type.GetFrequency() || P.EntryPoint != Type.GetEntryPoint()
@@ -167,25 +159,27 @@ namespace Durin
 			|| (P.Domain == EMaterialDomain::Surface && (!(Description->GeometryUsage & P.Properties.GeometryUsage)
 				|| !(Description->PassUsage & P.Properties.PassUsage)))) return false;
 		if (Description->VertexFactory && Description->VertexFactory != P.VertexFactoryType) return false;
-		return Type.ShouldCompilePermutation(P) && (!MaterialPolicy || MaterialPolicy(P))
+		return Type.ShouldCompilePermutation(P) && (!Callbacks.ShouldCompile || Callbacks.ShouldCompile(P))
 			&& (!P.VertexFactoryType || P.VertexFactoryType->ShouldCompilePermutation(P));
 	}
+#if DURIN_WITH_EDITOR
 	auto FMaterialShaderPolicy::ModifyMaterialCompilationEnvironment(const FMaterialShaderPermutationParameters& P, FShaderCompileOptions& O) const -> void
 	{
 		Type.ModifyCompilationEnvironment(P, O);
 		if (P.VertexFactoryType) P.VertexFactoryType->ModifyCompilationEnvironment(P, O);
-		if (MaterialEnvironment) MaterialEnvironment(P, O);
+		if (Callbacks.ModifyEnvironment) Callbacks.ModifyEnvironment(P, O);
 	}
+#endif
 	template<class F>
-	static auto VisitMaterialPermutations(const FMaterialStaticProperties& Properties, bool Editor, EMaterialDomain Domain,
-		const FMaterialCompilerEnvironment* Environment, F Visit) -> void
+	static auto VisitMaterialPermutations(const FMaterialStaticProperties& Properties, EMaterialDomain Domain,
+		const FMaterialShaderSelectionContext& Context, F Visit) -> void
 	{
 		std::vector<const FMaterialShaderPolicy*> Types;
 		uint8 Passes = 0;
 		for (const auto& [Name, Type] : MaterialPolicies())
 		{
 			const auto* D = Type->GetMaterialEntryDescriptor();
-			if (!D || (D->bEditorOnly && !Editor)) continue;
+			if (!D || (D->bEditorOnly && !Context.bIncludeEditorPasses)) continue;
 			Types.push_back(Type);
 			if (D->Frequency == EShaderFrequency::Fragment) Passes |= D->PassUsage;
 		}
@@ -197,13 +191,10 @@ namespace Durin
 		P.Domain = Domain;
 		P.Properties = CanonicalizeMaterialShaderProperties(Properties);
 		P.Properties.PassUsage &= Passes;
-		P.bIncludeEditorPasses = Editor;
-		if (Environment)
-		{
-			P.Target = Environment->Target;
-			P.Quality = Environment->Quality;
-			P.FeatureLevel = Environment->FeatureLevel;
-		}
+		P.bIncludeEditorPasses = Context.bIncludeEditorPasses;
+		P.Target = Context.Target;
+		P.Quality = Context.Quality;
+		P.FeatureLevel = Context.FeatureLevel;
 		for (const auto* Type : Types)
 		{
 			const auto& D = *Type->GetMaterialEntryDescriptor();
@@ -223,66 +214,19 @@ namespace Durin
 		}
 	}
 
-	auto SelectMaterialShaderEntries(const FMaterialStaticProperties& Properties, bool Editor, EMaterialDomain Domain,
-		const FMaterialCompilerEnvironment* Environment) -> FMaterialShaderEntrySet
+	auto SelectMaterialShaderEntries(const FMaterialStaticProperties& Properties, EMaterialDomain Domain,
+		const FMaterialShaderSelectionContext& Context) -> FMaterialShaderEntrySet
 	{
 		FMaterialShaderEntrySet Result;
-		VisitMaterialPermutations(Properties, Editor, Domain, Environment,
+		VisitMaterialPermutations(Properties, Domain, Context,
 			[&](auto Variant, const auto&, const auto&, const auto&) { Result.push_back(std::move(Variant)); });
 		return Result;
 	}
 
-	// Source manifests use the stable default inventory, independent of the requested material.
-	auto MakeMaterialShaderCompileOptions(FShaderTargetIdentity Target, const FMaterialStaticProperties& Properties) -> FShaderCompileOptions
+	static auto BuildMeshPartitions(const FMaterialShaderEntrySet& Variants,
+		const FMaterialStaticProperties& Properties, const FMaterialShaderSelectionContext& Context) -> FMaterialMeshPartitions
 	{
-		auto Options = MakeMaterialShaderMacroOptions(Target, Properties);
-		std::map<FMaterialShaderVariant, const FMaterialShaderEntryDescriptor*> Inventory;
-		VisitMaterialPermutations({}, true, EMaterialDomain::Surface, nullptr,
-			[&](auto Variant, const auto&, const auto& Descriptor, const auto&) {
-				Inventory.emplace(std::move(Variant), &Descriptor);
-			});
-		for (const auto& [Variant, Entry] : Inventory)
-		{
-			if (std::ranges::contains(Options.EntryPoints, Entry->Name)) continue;
-			Options.EntryPoints.emplace_back(Entry->Name);
-			Options.Frequencies.push_back(Entry->Frequency);
-		}
-		return Options;
-	}
-
-	auto FMaterialShaderMapLayout::Select(const FMaterialStaticProperties& Properties,
-		const FMaterialCompilerEnvironment& Environment, EMaterialDomain Domain) -> void
-	{
-		const auto Canonical = CanonicalizeMaterialShaderProperties(Properties);
-		for (const auto& Family : GetMaterialCustomOutputs())
-			if (Family.ShadingModel == Properties.ShadingModel)
-				GraphRoots.RequiredCustomOutputs.push_back(Family);
-		VisitMaterialPermutations(Properties, Environment.bIncludeEditorPasses, Domain, &Environment,
-			[&](FMaterialShaderVariant Variant, const auto& Type, const auto& D, const auto& P) {
-				auto Options = MakeMaterialShaderMacroOptions(P.Target, D.Frequency == EShaderFrequency::Vertex
-					? FMaterialStaticProperties{} : Canonical);
-				Options.EntryPoints = {std::string(D.Name)};
-				Options.Frequencies = {D.Frequency};
-				Type.ModifyMaterialCompilationEnvironment(P, Options);
-				checkf(Options.Target == P.Target && Options.EntryPoints.size() == 1 && Options.EntryPoints[0] == D.Name
-					&& Options.Frequencies.size() == 1 && Options.Frequencies[0] == D.Frequency,
-					"Material compilation callbacks must preserve registered target and entry identity.");
-				auto [It, Added] = Entries.try_emplace(Variant);
-				require(Added);
-				auto& Entry = It->second;
-				Entry.Descriptor = &D;
-				Entry.Macros = std::move(Options.Macros);
-				Entry.Roots = ResolveMaterialEntryRoots(D, Properties);
-				GraphRoots.Attributes.insert(Entry.Roots.Attributes.begin(), Entry.Roots.Attributes.end());
-				Variants.push_back(std::move(Variant));
-			});
-		if (Domain == EMaterialDomain::Surface) MeshPartitions = BuildMeshPartitions(Variants, ShaderProperties, Environment);
-	}
-
-	auto FMaterialShaderMapLayout::BuildMeshPartitions(const FMaterialShaderEntrySet& Variants,
-		const FMaterialStaticProperties& Properties, const FMaterialCompilerEnvironment& Environment) -> FMeshPartitions
-	{
-		FMeshPartitions Partitions;
+		FMaterialMeshPartitions Partitions;
 		std::map<const FVertexFactoryType*, uint8> Passes;
 		for (const auto& Variant : Variants)
 		{
@@ -309,10 +253,10 @@ namespace Durin
 			P.VirtualShaderPath = Type.GetVirtualShaderPath();
 			P.EntryPoint = Type.GetEntryPoint();
 			P.Frequency = Type.GetFrequency();
-			P.Target = Environment.Target;
-			P.Quality = Environment.Quality;
-			P.FeatureLevel = Environment.FeatureLevel;
-			P.bIncludeEditorPasses = Environment.bIncludeEditorPasses;
+			P.Target = Context.Target;
+			P.Quality = Context.Quality;
+			P.FeatureLevel = Context.FeatureLevel;
+			P.bIncludeEditorPasses = Context.bIncludeEditorPasses;
 			P.Properties = Properties;
 			P.PermutationId = Variant.PermutationId;
 			auto& Factories = Partitions[Variant];
@@ -327,24 +271,67 @@ namespace Durin
 		return Partitions;
 	}
 
-	auto FMaterialShaderMap::BuildShaderContent(const FMaterialShaderMapLayout* Layout,
-		const FShaderCookedLibrary* Library) -> FShaderOperationResult
+#if DURIN_WITH_EDITOR
+	// Source manifests use the stable default inventory, independent of the requested material.
+	auto MakeMaterialShaderCompileOptions(FShaderTargetIdentity Target, const FMaterialStaticProperties& Properties) -> FShaderCompileOptions
+	{
+		auto Options = MakeMaterialShaderMacroOptions(Target, Properties);
+		std::map<FMaterialShaderVariant, const FMaterialShaderEntryDescriptor*> Inventory;
+		VisitMaterialPermutations({}, EMaterialDomain::Surface, {Target, EMaterialQualityLevel::High, ERHIFeatureLevel::SM5, true},
+			[&](auto Variant, const auto&, const auto& Descriptor, const auto&) {
+				Inventory.emplace(std::move(Variant), &Descriptor);
+			});
+		for (const auto& [Variant, Entry] : Inventory)
+		{
+			if (std::ranges::contains(Options.EntryPoints, Entry->Name)) continue;
+			Options.EntryPoints.emplace_back(Entry->Name);
+			Options.Frequencies.push_back(Entry->Frequency);
+		}
+		return Options;
+	}
+
+	auto FMaterialShaderMapLayout::Select(const FMaterialStaticProperties& Properties,
+		const FMaterialShaderSelectionContext& Context, EMaterialDomain Domain) -> void
+	{
+		const auto Canonical = CanonicalizeMaterialShaderProperties(Properties);
+		for (const auto& Family : GetMaterialCustomOutputs())
+			if (Family.ShadingModel == Properties.ShadingModel)
+				GraphRoots.RequiredCustomOutputs.push_back(Family);
+		VisitMaterialPermutations(Properties, Domain, Context,
+			[&](FMaterialShaderVariant Variant, const auto& Type, const auto& D, const auto& P) {
+				auto Options = MakeMaterialShaderMacroOptions(P.Target, D.Frequency == EShaderFrequency::Vertex
+					? FMaterialStaticProperties{} : Canonical);
+				Options.EntryPoints = {std::string(D.Name)};
+				Options.Frequencies = {D.Frequency};
+				Type.ModifyMaterialCompilationEnvironment(P, Options);
+				checkf(Options.Target == P.Target && Options.EntryPoints.size() == 1 && Options.EntryPoints[0] == D.Name
+					&& Options.Frequencies.size() == 1 && Options.Frequencies[0] == D.Frequency,
+					"Material compilation callbacks must preserve registered target and entry identity.");
+				auto [It, Added] = Entries.try_emplace(Variant);
+				require(Added);
+				auto& Entry = It->second;
+				Entry.Descriptor = &D;
+				Entry.Macros = std::move(Options.Macros);
+				Entry.Roots = ResolveMaterialEntryRoots(D, Properties);
+				GraphRoots.Attributes.insert(Entry.Roots.Attributes.begin(), Entry.Roots.Attributes.end());
+				Variants.push_back(std::move(Variant));
+			});
+		if (Domain == EMaterialDomain::Surface) MeshPartitions = BuildMeshPartitions(Variants, ShaderProperties, Context);
+	}
+#endif
+
+	auto FMaterialShaderMap::FinalizeContent(const FMaterialMeshPartitions* SelectedPartitions, const FShaderCookedLibrary* Library) -> FShaderOperationResult
 	{
 		// A copied candidate must not publish the source map's content on failure.
 		ShaderContent.reset();
 		if (!UniformProgram) return std::unexpected("Missing admitted material uniform program.");
 		const auto& Entries = CompilationOutput.Entries;
-		FMaterialShaderMapLayout::FMeshPartitions Reconstructed;
-		if (!Layout)
-		{
-			FMaterialCompilerEnvironment Environment;
-			Environment.Target = Target;
-			Environment.Quality = CompilationOutput.Quality;
-			Environment.FeatureLevel = CompilationOutput.FeatureLevel;
-			Environment.bIncludeEditorPasses = CompilationOutput.bIncludeEditorPasses;
-			Reconstructed = FMaterialShaderMapLayout::BuildMeshPartitions(RequiredEntries, CompilationOutput.StaticProperties, Environment);
-		}
-		const auto& Partitions = Layout ? Layout->MeshPartitions : Reconstructed;
+		if (Entries.size() != CompiledShaders.size())
+			return std::unexpected("Material shader entry and code counts differ.");
+		FMaterialMeshPartitions Reconstructed;
+		if (!SelectedPartitions && CompilationOutput.Domain == EMaterialDomain::Surface)
+			Reconstructed = BuildMeshPartitions(RequiredEntries, CompilationOutput.StaticProperties, CompilationOutput.GetShaderSelection(Target));
+		const auto& Partitions = SelectedPartitions ? *SelectedPartitions : Reconstructed;
 		const auto& Types = MaterialPolicies();
 		auto Content = std::make_shared<FMaterialShaderContent>();
 		Content->Layouts.reserve(Entries.size());

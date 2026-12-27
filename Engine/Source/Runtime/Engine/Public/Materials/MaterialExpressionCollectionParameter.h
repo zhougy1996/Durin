@@ -33,6 +33,8 @@ namespace Durin
 		DPROPERTY(Edit)
 		FGuid ParameterId;
 
+#if DURIN_WITH_EDITOR
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
+#endif
 	};
 }

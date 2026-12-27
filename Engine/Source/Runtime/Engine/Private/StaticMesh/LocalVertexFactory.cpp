@@ -33,7 +33,12 @@ namespace Durin
 		static const FVertexFactoryType Type("LocalVertexFactory",
 			EVertexFactoryFlags::SupportsPSOPrecaching | EVertexFactoryFlags::SupportsPositionOnly,
 			&FLocalVertexFactory::GetPSOPrecacheVertexFetchElements,
-			{.ShaderModules = {"VertexFactory.LocalVertexFactory"}, .MaterialEntryInclude = "VertexFactory/LocalMaterialEntry.slang"});
+			FVertexFactoryShaderDescription{
+#if DURIN_WITH_EDITOR
+				.ShaderModules = {"VertexFactory.LocalVertexFactory"},
+				.MaterialEntryInclude = "VertexFactory/LocalMaterialEntry.slang",
+#endif
+			});
 		return &Type;
 	}
 
@@ -42,10 +47,15 @@ namespace Durin
 		static const FVertexFactoryType Type("SplineVertexFactory",
 			EVertexFactoryFlags::SupportsPSOPrecaching | EVertexFactoryFlags::SupportsPositionOnly,
 			&FLocalVertexFactory::GetPSOPrecacheVertexFetchElements,
-			FVertexFactoryShaderDescription{.ShaderModules = {"VertexFactory.LocalVertexFactory", "VertexFactory.SplineMeshVertexFactory"}, .MaterialEntryInclude = "VertexFactory/SplineMaterialEntry.slang",
-			 .ModifyEnvironment = [](const FShaderPermutationParameters&, FShaderCompileOptions& O) {
-				if (!std::ranges::any_of(O.Macros, [](const auto& M) { return M.Name == "DURIN_SPLINE_MESH"; })) O.Macros.emplace_back("DURIN_SPLINE_MESH", "1");
-			 }}.RegisterParameters<FSplineMeshBatchBinding, EShaderFrequency::Vertex>());
+			FVertexFactoryShaderDescription{
+#if DURIN_WITH_EDITOR
+				.ShaderModules = {"VertexFactory.LocalVertexFactory", "VertexFactory.SplineMeshVertexFactory"},
+				.MaterialEntryInclude = "VertexFactory/SplineMaterialEntry.slang",
+				.ModifyEnvironment = [](const FShaderPermutationParameters&, FShaderCompileOptions& Options) {
+					Options.Macros.emplace_back("DURIN_SPLINE_MESH", "1");
+				},
+#endif
+			}.RegisterParameters<FSplineMeshBatchBinding, EShaderFrequency::Vertex>());
 		return &Type;
 	}
 

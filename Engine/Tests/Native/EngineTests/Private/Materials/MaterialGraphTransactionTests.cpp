@@ -474,7 +474,6 @@ TEST(FMaterialGraphOperationsTests, GraphChangesJoinAnOuterRecording)
 	const auto Destination = Testing::CreateGraphCatalogNode(*AuthoringGraph, DMaterialExpressionAdd::StaticClass());
 	ASSERT_TRUE(Source); ASSERT_TRUE(Destination);
 	const auto Input = Testing::ExpressionInput(Destination->front(), 0);
-	const auto Revision = Material->GetMaterialProgramRevision();
 	uint32 Notifications = 0;
 	const auto Observer = Material->GetGraphChanges().Subscribe(*Material, [&](const auto&) { ++Notifications; });
 	Durin::Tests::FTestEditorTransactorOwner Transactions;
@@ -483,7 +482,6 @@ TEST(FMaterialGraphOperationsTests, GraphChangesJoinAnOuterRecording)
 	EXPECT_TRUE(Testing::WriteConnection(Material.Get(), Input, FMaterialProgramLink{Source.value()}, false).DidChange());
 	ASSERT_NE(Testing::InputView(*AuthoringGraph, Input), nullptr);
 	EXPECT_EQ(Testing::InputView(*AuthoringGraph, Input)->Link.SourceNodeId, Source.value());
-	EXPECT_GT(Material->GetMaterialProgramRevision(), Revision);
 	EXPECT_EQ(Notifications, 1u);
 	ASSERT_NE(GUndo, nullptr);
 	const auto Id = GUndo->GetContext().TransactionId;

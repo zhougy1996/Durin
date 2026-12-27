@@ -4,7 +4,7 @@ Summary: Define asynchronous Renderer readiness, resource ownership, retry event
 
 Modules: RenderCore, Renderer, RHI, VulkanRHI, TextureEditor
 
-Last reviewed: 2026-12-26
+Last reviewed: 2026-12-28
 
 ## Required-Success Native Construction
 
@@ -428,12 +428,12 @@ in [Load preparation](LoadPreparation.md#renderer-preparation-configuration).
 They retire obsolete readiness observations while preserving shader versions
 and exact native PSO cache entries.
 
-Renderer owns three development commands.
+Renderer exposes resource retry in both targets. Shader reload is an Editor command with two modes.
 
 - `renderer.reload-shaders changed` advances shader generation and uses changed dependencies
   to find affected materials and shader entries.
 - `renderer.reload-shaders all` advances shader generation and refreshes all loaded
-  compilable materials. Both modes reuse current translations, shader maps and stage bytecode.
+  compilable materials. Both modes can reuse resident maps and cached stage bytecode.
 - `renderer.retry-resources` clears directional shadow targets so the next
   view can retry allocation. Native device faults remain terminal.
 
@@ -441,9 +441,10 @@ Renderer owns three development commands.
 thread. For each request, `FRendererModule` invalidates mesh preparation,
 waits for cached mesh command publication and schedules one full static mesh
 update per affected scene. It invalidates HZB feedback on live view states.
-The coordinator retires pending shader preparations. Only shader reloads
-advance the shader reload counter and notify materials. The module requests
-global shader compilation after invalidation. Recorded work keeps its references.
+In Editor the coordinator retires pending shader preparations. Only shader
+reloads advance the generation and notify materials. Global shader sets are
+then refreshed from the active data domain. Game retries use the cooked
+library. Recorded work keeps its references.
 
 Shutdown stops admission, unregisters development commands and waits for
 asynchronous RDG execution before releasing renderer resources on the render

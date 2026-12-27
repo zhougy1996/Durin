@@ -40,8 +40,8 @@ namespace Durin
 		ENGINE_API auto GetMenuCategory() const -> std::string_view override;
 		auto RequiresAssetForCreation() const -> bool override { return true; }
 
-		ENGINE_API auto GetInputInfo(int32 Index) const -> FMaterialExpressionInputInfo override;
 #if DURIN_WITH_EDITORONLY_DATA
+		ENGINE_API auto GetInputInfo(int32 Index) const -> FMaterialExpressionInputInfo override;
 		using Super::GetInput;
 		ENGINE_API auto GetInput(int32 Index) -> FMaterialExpressionInput* override;
 		auto IsInputConnectionRequired(int32 Index) const -> bool override
@@ -74,7 +74,9 @@ namespace Durin
 		ENGINE_API auto VisitStoredInputs(const FStoredInputVisitor& Visit) -> void override;
 		auto GetAuthoredInputCount() const -> uint32 override { return static_cast<uint32>(FunctionInputs.size()); }
 
+#if DURIN_WITH_EDITOR
 		ENGINE_API auto Build(MIR::FEmitter& Emitter) const -> void override;
+#endif
 
 	};
 }

@@ -1,6 +1,4 @@
 #include "Materials/MaterialCustomOutput.h"
-#include "Materials/MaterialProgramCompiler.h"
-#include "MaterialIRBuilder.h"
 #include "MaterialCustomOutputRegistration.h"
 #include "Misc/AssertionMacros.h"
 
@@ -38,13 +36,5 @@ namespace Durin
 		return nullptr;
 	}
 
-	auto MIR::FModuleRoots::CustomOutput(FGuid Id) -> FAttributeRoot&
-	{
-		auto It = std::ranges::find(CustomOutputRoots, Id, &FAttributeRoot::AttributeID);
-		if (It != CustomOutputRoots.end()) return *It;
-		const auto* Slot = FindMaterialCustomOutputSlot(Id);
-		check(Slot);
-		return CustomOutputRoots.emplace_back(FAttributeRoot{.AttributeID = Id, .Type = Slot->Semantics.Type,
-			.LegalStages = Slot->Semantics.Stages, .Literal = Slot->DefaultValue});
-	}
+
 }

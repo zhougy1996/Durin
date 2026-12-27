@@ -958,7 +958,7 @@ namespace Durin
 			EXPECT_TRUE(Material->CompileEdits());
 			DObject* Object = Material;
 			FAssetCompilingManager::Get().FinishCompilationForObjects(std::span<DObject* const>(&Object, 1));
-			EXPECT_TRUE(Material->GetMaterialCompileStatus().IsCurrent());
+			EXPECT_TRUE(Material->GetMaterialResourceStatus().IsReady());
 			return Material;
 		};
 		auto* LitMaterial = MakeRouteMaterial("SceneRouteLit", EMaterialShadingModel::DefaultLit);

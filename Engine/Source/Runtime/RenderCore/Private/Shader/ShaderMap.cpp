@@ -194,6 +194,7 @@ namespace Durin
 		Resource.reset();
 	}
 
+#if DURIN_WITH_EDITOR
 	auto NormalizeShaderMacros(
 		const FShaderCompileOptions& Options,
 		std::vector<FShaderMacroDefinition>& OutMacros) -> FShaderOperationResult
@@ -324,4 +325,5 @@ namespace Durin
 		InCompileOptions = std::move(OutCompileOptions);
 		return {};
 	}
+#endif
 }

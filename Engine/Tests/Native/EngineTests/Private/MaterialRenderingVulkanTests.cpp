@@ -228,7 +228,7 @@ TEST_F(FMaterialAnimationVulkanTests, DynamicBatchesReflectResourceAndNumericUpd
 		const std::array<DMaterialExpression*, 3> Expressions{Sample.Get(), Brightness.Get(), Product.Get()};
 		ASSERT_TRUE(Material->SetMaterialExpressions(Expressions, Outputs));
 		Durin::FAssetCompilingManager::Get().FinishCompilationForObject(*Material);
-		ASSERT_EQ(Material->GetMaterialCompileStatus().State, EMaterialCompileState::Ready);
+		ASSERT_EQ(Material->GetMaterialResourceStatus().State, EMaterialResourceState::Ready);
 		FSceneTestOwner Owner;
 		FProceduralGeometry Geometry;
 		std::array<FMeshGeometryRecord::FRef, 2> Publications;
@@ -482,7 +482,7 @@ TEST_F(FMaterialAnimationVulkanTests, MaterialTimeChangesPixelsForPublishedDynam
 		Outputs.Get(EMaterialProperty::MP_BaseColor) = {Color.Get()};
 		ASSERT_TRUE(Material->SetMaterialExpressions(Expressions, Outputs));
 		Durin::FAssetCompilingManager::Get().FinishCompilationForObject(*Material);
-		ASSERT_EQ(Material->GetMaterialCompileStatus().State, EMaterialCompileState::Ready);
+		ASSERT_EQ(Material->GetMaterialResourceStatus().State, EMaterialResourceState::Ready);
 		FSceneTestOwner Owner;
 		auto Proxy = std::make_unique<FProceduralProxy>();
 		const auto MaterialProxy = Material->GetRenderProxy();
@@ -650,10 +650,10 @@ TEST_F(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcros
 		ASSERT_TRUE(Reference->SetMaterialExpressions(ReferenceExpressions, ReferenceOutputs));
 		Durin::FAssetCompilingManager::Get().FinishCompilationForObject(*Custom);
 		Durin::FAssetCompilingManager::Get().FinishCompilationForObject(*Reference);
-		if (Custom->GetMaterialCompileStatus().State != EMaterialCompileState::Ready)
-			for (const auto& Diagnostic : Custom->GetMaterialCompileDiagnostics()) ADD_FAILURE() << Diagnostic.Message;
-		ASSERT_EQ(Custom->GetMaterialCompileStatus().State, EMaterialCompileState::Ready);
-		ASSERT_EQ(Reference->GetMaterialCompileStatus().State, EMaterialCompileState::Ready);
+		if (Custom->GetMaterialResourceStatus().State != EMaterialResourceState::Ready)
+			for (const auto& Diagnostic : Custom->GetMaterialResourceDiagnostics()) ADD_FAILURE() << Diagnostic.Message;
+		ASSERT_EQ(Custom->GetMaterialResourceStatus().State, EMaterialResourceState::Ready);
+		ASSERT_EQ(Reference->GetMaterialResourceStatus().State, EMaterialResourceState::Ready);
 		const auto Program = Custom->GetGameThreadShaderMap();
 		auto Geometry = MakeRenderData();
 		Geometry->LODResources[0].Sections.resize(1);
@@ -1588,7 +1588,7 @@ TEST_F(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcros
             ASSERT_TRUE(Opaque->SetStaticProperties(OpaqueProperties));
             ASSERT_TRUE(Opaque->SetMaterialExpressions(Expressions, Outputs));
             Durin::FAssetCompilingManager::Get().FinishCompilationForObject(*Opaque);
-            ASSERT_EQ(Opaque->GetMaterialCompileStatus().State, EMaterialCompileState::Ready);
+            ASSERT_EQ(Opaque->GetMaterialResourceStatus().State, EMaterialResourceState::Ready);
             FSceneTestOwner OpaqueISM;
             auto Layout = Instances;
             if (bSampleLargeISM)
@@ -3075,9 +3075,9 @@ TEST_F(FMaterialRenderingVulkanTests, CubeMaterialFacesMipsInstanceReplacementAn
 		ASSERT_TRUE(PreviewInstance->SetTextureParameterValue("Cube", Cubes[1].Get()));
 		const auto Low = PreviewInstance->RequestPreviewProgramCompile(EMaterialQualityLevel::Low, Scene->GetFeatureLevel());
 		ASSERT_TRUE(Low);
-		ASSERT_EQ(Low->GetCompileStatus().State, EMaterialCompileState::Running);
+		ASSERT_EQ(Low->GetResourceStatus().State, EMaterialResourceState::Preparing);
 		Low->CancelCompilation();
-		ASSERT_EQ(Low->GetCompileStatus().State, EMaterialCompileState::Canceled);
+		ASSERT_EQ(Low->GetResourceStatus().State, EMaterialResourceState::Unrequested);
 		ASSERT_EQ(PreviewInstance->GetMaterialResource(), Material->GetMaterialResource());
 		ASSERT_NO_FATAL_FAILURE(Capture(FaceColors[5], PreviewInstance.Get()));
 
@@ -3260,7 +3260,7 @@ TEST_F(FMaterialRenderingVulkanTests, ExplicitTextureLODVertexDisplacementMatche
 			ASSERT_TRUE(Material->SetMaterialExpressions(std::array<DMaterialExpression*,5>{Sample,Mip.Get(),Time.Get(),Animated.Get(),Offset.Get()}, Outputs));
 			ASSERT_TRUE(RequestMaterialRecompile(*Material));
 			Durin::FAssetCompilingManager::Get().FinishCompilationForObject(*Material);
-			for (const auto& Diagnostic : Material->GetMaterialCompileDiagnostics()) ADD_FAILURE() << Diagnostic.Message;
+			for (const auto& Diagnostic : Material->GetMaterialResourceDiagnostics()) ADD_FAILURE() << Diagnostic.Message;
 			ASSERT_TRUE(Material->GetGameThreadShaderMap());
 			const auto Program = Material->GetGameThreadShaderMap();
 			TStrongObjectPtr<DMaterialInstance> Instance(DMaterialInstanceDynamic::Create(Material.Get()));
@@ -3349,7 +3349,7 @@ TEST_F(FMaterialRenderingVulkanTests, DefaultLitSpecularMatchesForwardDeferredDi
             }
             ASSERT_TRUE(Material->SetMaterialExpressions(Expressions,Root)); ASSERT_TRUE(RequestMaterialRecompile(*Material));
             Durin::FAssetCompilingManager::Get().FinishCompilationForObject(*Material);
-            for (const auto& Diagnostic:Material->GetMaterialCompileDiagnostics()) ADD_FAILURE()<<Diagnostic.Message;
+            for (const auto& Diagnostic:Material->GetMaterialResourceDiagnostics()) ADD_FAILURE()<<Diagnostic.Message;
             ASSERT_TRUE(Material->GetGameThreadShaderMap());
             EXPECT_EQ(Durin::GenerateMaterialProgramSlang(*Material, Material->GetGameThreadShaderMap()->ShaderMapId).Source.find("#define DURIN_MATERIAL_AUTHORED_SPECULAR 1")!=std::string::npos,Variant!=2);
         }
@@ -3862,7 +3862,7 @@ TEST_F(FMaterialRenderingVulkanTests, ClearCoatMatchesForwardDeferredDirectAndEn
 			ASSERT_TRUE(Material->SetMaterialExpressions(Expressions, Root));
 			ASSERT_TRUE(RequestMaterialRecompile(*Material));
 			Durin::FAssetCompilingManager::Get().FinishCompilationForObject(*Material);
-			for (const auto& Diagnostic : Material->GetMaterialCompileDiagnostics())
+			for (const auto& Diagnostic : Material->GetMaterialResourceDiagnostics())
 				ADD_FAILURE() << Diagnostic.Message;
 			ASSERT_TRUE(Material->GetGameThreadShaderMap());
 			EXPECT_EQ(Durin::GenerateMaterialProgramSlang(*Material, Material->GetGameThreadShaderMap()->ShaderMapId).Source.find("#define DURIN_MATERIAL_AUTHORED_SPECULAR 1") != std::string::npos, false);
@@ -4438,7 +4438,7 @@ TEST_F(FMaterialRenderingVulkanTests, BufferVisualizationPreservesDataAcrossDisp
 		auto* Material = Data.GetMaterial(Name);
 		ASSERT_TRUE(Material);
 		Material->CacheResourceShadersForRendering(Level, EMaterialShaderPrecompileMode::Synchronous);
-		for (const auto& Diagnostic : Material->GetMaterialCompileDiagnostics()) ADD_FAILURE() << Diagnostic.Message;
+		for (const auto& Diagnostic : Material->GetMaterialResourceDiagnostics()) ADD_FAILURE() << Diagnostic.Message;
 		ASSERT_TRUE(Material->GetGameThreadShaderMap());
 	}
 	auto View = Tests::Inspection::MakeView(64, 64);
@@ -5060,7 +5060,7 @@ TEST_F(FMaterialRenderingVulkanTests, InspectionGraphsReadOneDeferredViewIndepen
 			[&](auto& Cmd, auto* Target) { Tests::Water::ReadWaterPixels(Cmd, Target, Pixels); },
 			{.OutGraph = &Graph}), ERenderViewResult::Success);
 		EXPECT_EQ(std::ranges::count(Graph.Passes, "Scene.PostProcessMaterial", &FRDGPassCapture::Name), Enabled ? 1 : 0);
-		EXPECT_FALSE(Fixture.Assets.front()->IsCompiling());
+		EXPECT_TRUE(Fixture.Assets.front()->GetMaterialResourceStatus().IsReady());
 		EXPECT_EQ(Fixture.Assets.front()->GetGameThreadShaderMap(), ShaderMap);
 		ASSERT_EQ(Pixels.size(), 64u * 64 * 4);
 		if (Baseline.empty()) Baseline = std::move(Pixels);

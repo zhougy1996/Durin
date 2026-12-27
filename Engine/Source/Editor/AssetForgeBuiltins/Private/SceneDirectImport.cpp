@@ -151,7 +151,7 @@ auto MaterialWorkPending(std::span<DObject *const> Objects) -> bool
 		                           const auto *Material = Cast<DMaterialInterface>(Object);
 		                           if (!Material)
 			                           return false;
-		                           return HasPendingMaterialCompilation(*Material);
+		                           return Material->HasPendingCompilation();
 	                           });
 }
 } // namespace
@@ -526,7 +526,7 @@ auto FSceneImportState::Produce(FAssetImportProgress& Progress, const std::atomi
 		}
 		const auto Built = std::ranges::find_if(Building, [&](size_t Row) { return Nodes[Row].Build->IsCompleted(); });
 		const auto Compiled = std::ranges::find_if(Compiling, [&](size_t Row) {
-			return !HasPendingMaterialCompilation(*Cast<DMaterialInterface>(Data.Outputs[Row].Asset.Get()));
+			return !Cast<DMaterialInterface>(Data.Outputs[Row].Asset.Get())->HasPendingCompilation();
 		});
 		size_t Row;
 		if (Compiled != Compiling.end())
@@ -536,9 +536,9 @@ auto FSceneImportState::Produce(FAssetImportProgress& Progress, const std::atomi
 			auto& Output = Data.Outputs[Row];
 			auto* Material = Cast<DMaterialInterface>(Output.Asset.Get());
 			if (auto* Base = Cast<DMaterial>(Material)) Base->SetEditCompileMode(EMaterialEditCompileMode::Immediate);
-			if (!Material->GetMaterialCompileStatus().IsCurrent() || !Material->GetGameThreadShaderMap())
+			if (!Material->GetMaterialResourceStatus().IsReady())
 			{
-				const auto Diagnostics = Material->GetMaterialCompileDiagnostics();
+				const auto Diagnostics = Material->GetMaterialResourceDiagnostics();
 				Fail(EImportDiagnosticCategory::ValidationFailure, "scene-material-compile",
 					Diagnostics.empty() ? "Material shader map is not current." : Diagnostics.front().Message, &Output);
 			}
@@ -580,7 +580,7 @@ auto FSceneImportState::Produce(FAssetImportProgress& Progress, const std::atomi
 					: RequestMaterialRecompile(*Material);
 				if (Accepted)
 				{
-					if (Material->GetMaterialCompileStatus().HasScheduledEdits()) RequestMaterialRecompile(*Material);
+					if (Material->HasScheduledEdits()) RequestMaterialRecompile(*Material);
 					Compiling.push_back(Row);
 					continue;
 				}

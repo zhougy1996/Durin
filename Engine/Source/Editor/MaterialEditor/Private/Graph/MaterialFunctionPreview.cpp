@@ -143,7 +143,7 @@ namespace Durin::MaterialEditor
 			Configuration = std::move(Result);
 			if (HasConfiguredOutput()) Material->CompileEdits();
 		}
-		else if (HasConfiguredOutput() && Material->GetMaterialCompileStatus().HasUnsubmittedEdits())
+		else if (HasConfiguredOutput() && Material->HasUnsubmittedEdits())
 			Material->CompileEdits();
 	}
 
@@ -169,6 +169,6 @@ namespace Durin::MaterialEditor
 
 	auto FMaterialFunctionPreviewController::GetCompileDiagnostics() const -> std::span<const FMaterialProgramDiagnostic>
 	{
-		return HasConfiguredOutput() ? Material->GetMaterialCompileDiagnostics() : std::span<const FMaterialProgramDiagnostic>{};
+		return HasConfiguredOutput() ? Material->GetMaterialResourceDiagnostics() : std::span<const FMaterialProgramDiagnostic>{};
 	}
 }

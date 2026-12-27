@@ -1,3 +1,4 @@
+#if DURIN_WITH_EDITOR
 #include "ShaderCore.h"
 #include "Tasks/TaskScheduler.h"
 #include "Shader/ShaderCompilingManager.h"
@@ -5,18 +6,14 @@
 #include "Materials/MaterialInterface.h"
 #include "Materials/MaterialCompileLifecycle.h"
 #include "MaterialTranslatedProgram.h"
-#include "MaterialCompileTypes.h"
 
-#if DURIN_WITH_EDITOR
-	#include "DerivedDataRequestOwner.h"
-	#include "MaterialTranslation.h"
-	#include "Shader/IShaderBuildModule.h"
-	#include "Tasks/Task.h"
-#endif
+#include "DerivedDataRequestOwner.h"
+#include "MaterialTranslation.h"
+#include "Shader/IShaderBuildModule.h"
+#include "Tasks/Task.h"
 
 namespace Durin
 {
-#if DURIN_WITH_EDITOR
 	using namespace MaterialBuildPrivate;
 
 	auto FMaterialShaderMap::FindCompiling(FMaterialShaderMapId Id) -> std::shared_ptr<FMaterialShaderMap>
@@ -129,18 +126,9 @@ namespace Durin
 		}
 		for (const auto& Job : Jobs) Job->RequestCancel();
 	}
-#else
-	auto FShaderCompilingManager::FinishCompilation(uint64) -> void {}
-	auto FShaderCompilingManager::CancelIfUnused(const std::shared_ptr<FMaterialShaderMap>&) -> void {}
-	auto FShaderCompilingManager::IsCompiling(uint64) const -> bool { return false; }
-	auto FShaderCompilingManager::CleanupFinishedShaderMaps() -> void {}
-	auto FShaderCompilingManager::FinishMaterialCompilation() -> void {}
-	auto FShaderCompilingManager::CancelMaterialCompilation() -> void {}
-#endif
 
 	auto FShaderCompilingManager::GetNumRemainingMaterialCompilations() const -> uint64
 	{
-#if DURIN_WITH_EDITOR
 		std::lock_guard Lock(MaterialMutex);
 		uint64 Remaining = 0;
 		for (const auto& [Id, Map] : CompilingShaderMaps)
@@ -152,11 +140,7 @@ namespace Durin
 				++Remaining;
 		}
 		return Remaining;
-#else
-		return 0;
-#endif
 	}
-#if DURIN_WITH_EDITOR
 	auto FMaterialShaderMap::Compile(const std::shared_ptr<FMaterialShaderMap>& Map, const FMaterialGraphCapture& Capture,
 		const FMaterialCompilerEnvironment& Environment, std::shared_ptr<const FMaterialShaderMapLayout> Selection) -> void
 	{
@@ -230,14 +214,13 @@ namespace Durin
 		Dependencies = std::move(Translation.Dependencies);
 		// Registered maps already expose their admitted ID to game-thread reload checks.
 		if (!CompilingId) ShaderMapId = Translation.Identity;
-		CompilerIdentity = std::move(Translation.CompilerIdentity);
 		Target = std::move(Translation.Target);
 		PassContractVersion = Translation.PassContractVersion;
 		RequiredEntries = Translation.Selection->GetVariants();
 		LiveValueCount = static_cast<uint32>(Translation.Evaluation.LiveNodes.size());
 		CompiledShaders = std::move(Stages);
 		CompileTime = Translation.CompileTime;
-		if (auto Result = BuildShaderContent(Translation.Selection.get(), nullptr); !Result)
+		if (auto Result = FinalizeContent(&Translation.Selection->MeshPartitions); !Result)
 		{
 			UniformProgram.reset();
 			Diagnostics.push_back({.Message = std::move(Result.error())});
@@ -245,6 +228,6 @@ namespace Durin
 		}
 		return EMaterialProgramStatus::Ok;
 	}
-#endif
 
 }
+#endif

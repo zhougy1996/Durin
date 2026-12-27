@@ -1,7 +1,9 @@
 #include "Materials/MaterialExpressionSingleLayerWaterOutput.h"
 #include "Materials/MaterialCustomOutput.h"
 #include "Shader/MaterialShader.h"
+#if DURIN_WITH_EDITOR
 #include "Materials/MaterialExpressionBuild.h"
+#endif
 #include "MaterialCustomOutputRegistration.h"
 
 namespace Durin
@@ -25,6 +27,7 @@ namespace Durin
 			"Single Layer Water Material", EMaterialShadingModel::SingleLayerWater, EMaterialShaderEntry::SingleLayerWater, Slots};
 		return Definition;
 	}
+#if DURIN_WITH_EDITOR
 	auto DMaterialExpressionSingleLayerWaterOutput::Build(MIR::FEmitter& Emitter) const -> void
 	{
 		if (!ScatteringCoefficients.IsConnected() && !AbsorptionCoefficients.IsConnected() && !PhaseG.IsConnected())
@@ -32,6 +35,7 @@ namespace Durin
 		Emitter.SetCustomOutputs(GetOutputDefinition(),
 			std::array{ScatteringCoefficients, AbsorptionCoefficients, PhaseG, ColorScaleBehindWater});
 	}
+#endif
 	namespace
 	{
 		const FMaterialCustomOutputRegistration WaterOutputRegistration{DMaterialExpressionSingleLayerWaterOutput::GetStaticOutputDefinition()};

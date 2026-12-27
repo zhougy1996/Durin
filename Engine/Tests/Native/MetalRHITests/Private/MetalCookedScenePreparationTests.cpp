@@ -44,8 +44,8 @@ namespace Durin
 			Environment.BaseMaterialId = Source->GetStateId();
 			auto Snapshot = SnapshotMaterialCompilerInput(Material, Environment);
 			if (!Snapshot) return {};
-			Properties = Snapshot.Snapshot->Input.StaticProperties;
-			return Testing::CompileMaterial(Snapshot.Snapshot->Input);
+			Properties = Snapshot.Snapshot->StaticProperties;
+			return Testing::CompileMaterial(*Snapshot.Snapshot);
 		};
 		FMaterialStaticProperties Properties, MaskedProperties, InstanceProperties;
 		auto Program = CompileProgram(*Source, Properties);

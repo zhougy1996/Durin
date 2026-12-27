@@ -38,12 +38,13 @@ namespace Durin
 		GENERATED_BODY()
 	public:
 		ENGINE_API explicit DMaterialFunction(const FObjectInitializer& Initializer);
+		ENGINE_API auto Serialize(FArchive& Ar) -> void override;
+#if DURIN_WITH_EDITORONLY_DATA
 		ENGINE_API auto GetFunctionSignature() const -> const FMaterialFunctionSignature& override;
 		ENGINE_API auto GetFunctionDependencies() const
 			-> std::vector<TObjectPtr<DMaterialFunctionInterface>> override;
 		ENGINE_API auto GetStateId() const -> FGuid;
 		auto GetFunctionRevision() const -> uint64 override { return Revision; }
-#if DURIN_WITH_EDITORONLY_DATA
 		auto GetEditorOnlyData() -> DMaterialFunctionEditorOnlyData* override { return Cast<DMaterialFunctionEditorOnlyData>(Super::GetEditorOnlyData()); }
 		auto GetEditorOnlyData() const -> const DMaterialFunctionEditorOnlyData* override { return Cast<DMaterialFunctionEditorOnlyData>(Super::GetEditorOnlyData()); }
 		auto GetExpressionCollection() const -> const FMaterialExpressionCollection& {
@@ -57,13 +58,10 @@ namespace Durin
 		ENGINE_API auto GetFunctionPresentation() const -> FMaterialFunctionPresentation;
 		// Position-only edits never advance the semantic dependency revision.
 		ENGINE_API auto SetFunctionPresentation(FMaterialFunctionPresentation Candidate) -> bool;
-#endif
 		ENGINE_API auto PostEditChangeProperty(const FPropertyChangedEvent& Event) -> void override;
-		ENGINE_API auto Serialize(FArchive& Ar) -> void override;
 		ENGINE_API auto PostInitProperties() -> void override;
 		ENGINE_API auto PostLoad() -> void override;
 		ENGINE_API auto ValidateLoadedObjectGraph(const FObjectGraphLoadContext& Context) const -> std::expected<void, FObjectValidationError> override;
-#if DURIN_WITH_EDITORONLY_DATA
 		auto GetGraphChanges() -> FMaterialGraphChangeSource& { return GraphChanges; }
 #endif
 
@@ -75,18 +73,16 @@ namespace Durin
 		mutable std::unordered_map<FGuid, size_t> CachedTerminalIndices;
 		FMaterialGraphChangeSource GraphChanges;
 		uint64 LastGraphReplayOperation = 0;
-#endif
 
 		// Read-only projection; never serialized or independently edited.
+		uint64 Revision = 1;
 		mutable FMaterialFunctionSignature CachedSignature;
 		mutable bool bSignatureCached = false;
 
-#if DURIN_WITH_EDITORONLY_DATA
 		auto GetEditorOnlyDataClass() const -> DClass* override { return DMaterialFunctionEditorOnlyData::StaticClass(); }
 #endif
 
 		DPROPERTY(AlwaysSerialize)
 		FGuid StateId;
-		uint64 Revision = 1;
 	};
 }

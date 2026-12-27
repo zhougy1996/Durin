@@ -136,10 +136,10 @@ namespace Durin::MaterialEditor
 		}
 		if (Source)
 		{
-			for (const auto& Diagnostic : Source->GetMaterialCompileDiagnostics())
+			for (const auto& Diagnostic : Source->GetMaterialResourceDiagnostics())
 				ImGui::TextWrapped("Scene: %s", Diagnostic.Message.c_str());
 		}
-		const auto Diagnostics = Material->GetMaterialCompileDiagnostics();
+		const auto Diagnostics = Material->GetMaterialResourceDiagnostics();
 		uint32 DiagnosticIndex = 0;
 		for (const FMaterialProgramDiagnostic& Diagnostic : Diagnostics)
 		{

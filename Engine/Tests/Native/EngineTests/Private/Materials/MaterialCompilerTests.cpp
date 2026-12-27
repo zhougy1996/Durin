@@ -2,6 +2,7 @@
 #include "../../../../../Source/Runtime/Engine/Private/Materials/MaterialPreshaderValidation.h"
 #include "../../../../../Source/Runtime/Engine/Private/Materials/MaterialCookedProgram.h"
 #include "Materials/MaterialCompilationConfiguration.h"
+#include "Materials/MaterialFunctionTypes.h"
 #include "Serialization/Archive.h"
 #include "Misc/TargetIdentity.h"
 #include "ShaderBuildTrace.h"
@@ -30,7 +31,7 @@
 #include "Materials/MaterialExpressionScene.h"
 #include "Materials/MaterialExpressionSingleLayerWaterOutput.h"
 #include "Shader/ShaderCompilingManager.h"
-#include "Materials/MaterialCompileTypes.h"
+#include "Materials/MaterialProgramCompiler.h"
 #include "MetalShaderFormat.h"
 #include "Materials/MaterialShaderMap.h"
 #include "AssetForge/Builtins/PBRMaterialParameters.h"
@@ -335,7 +336,7 @@ TEST(FMaterialShaderStageTests, RegisteredFactoryPolicyCompilesAndRejectsEntryOn
 	EXPECT_FALSE(Map.FindShaderIndex(*Type, Local->VertexFactory, Admission.GetPermutationId(EShaderFrequency::Vertex)));
 	EXPECT_FALSE(Compiled->TryGetShaders(Admission, Local->VertexFactory, Accepted));
 	Input.Environment.Quality = EMaterialQualityLevel::High;
-	EXPECT_FALSE(std::ranges::contains(SelectMaterialShaderEntries(Input.StaticProperties, true, Input.IR.GetDomain(), &Input.Environment), std::string("FM15TestVertexShader"), &FMaterialShaderVariant::ShaderType));
+	EXPECT_FALSE(std::ranges::contains(SelectMaterialShaderEntries(Input.StaticProperties, Input.IR.GetDomain(), Input.Environment.GetShaderSelection()), std::string("FM15TestVertexShader"), &FMaterialShaderVariant::ShaderType));
 	Input.Environment.Quality = EMaterialQualityLevel::Low;
 	Input.StaticProperties.GeometryUsage = 9;
 	const auto SameEntry = Testing::CompileMaterial(Input);
@@ -563,7 +564,7 @@ TEST(FMaterialCustomDataTests, TypedCrossSlotReadsCompileWithoutMaterialParamete
 
 	const auto Compiled = Testing::CompileMaterial(Input);
 	ASSERT_TRUE(Compiled);
-	EXPECT_EQ(Compiled->CompiledShaders.size(), GetDefaultMaterialShaderEntries().size());
+	EXPECT_EQ(Compiled->CompiledShaders.size(), Compiled->RequiredEntries.size());
 	EXPECT_EQ(Compiled->GetUniformExpressionSet().InputCount(), 0u);
 	EXPECT_NE(Testing::InspectMaterialSource(Testing::TranslateMaterial(Input)).Source.find("nointerpolation float4 customInstanceData"), std::string::npos);
 	for (uint32 Width = 0; Width < 4; ++Width)
@@ -608,6 +609,9 @@ TEST(FMaterialShaderStageTests, GeometryPassSelectionProducesExactStageRequests)
 				{
 					Expected += bool(Geometry & 1) + bool(Geometry & 2);
 				}
+				const FMaterialShaderSelectionContext Context{Input.Environment.Target, EMaterialQualityLevel::High, ERHIFeatureLevel::SM5, Editor};
+				EXPECT_EQ(SelectMaterialShaderEntries(Input.StaticProperties, EMaterialDomain::Surface, Context),
+					Translation.Selection->GetVariants());
 				EXPECT_EQ(Requests.size(), Expected);
 				for (const auto& Request : Requests)
 				{
@@ -646,7 +650,7 @@ TEST(FMaterialShaderStageTests, PixelEditsHitWarmVertexCacheAndRequiredSetsAdmit
 	ASSERT_TRUE(Cold);
 	std::set<FXxHash128> UniqueCode;
 	ASSERT_EQ(Cold->CompiledShaders.size(), 6u);
-	const auto Layout = AcquireMaterialShaderMapLayout(Input.StaticProperties, Input.Environment, Input.IR.GetDomain());
+	const auto Layout = AcquireMaterialShaderMapLayout(Input.StaticProperties, Input.Environment.GetShaderSelection(), Input.IR.GetDomain());
 	size_t InstanceCount = 0;
 	for (const auto& Stage : Cold->CompiledShaders) UniqueCode.insert(Stage.Stage.GetCodeHash());
 	EXPECT_EQ(UniqueCode.size(), 6u);
@@ -668,6 +672,8 @@ TEST(FMaterialShaderStageTests, PixelEditsHitWarmVertexCacheAndRequiredSetsAdmit
 			std::cout << "[MaterialStage] " << Phase << ' ' << Event.Entry << ' '
 				<< std::array{"request", "memory", "ddc", "backend"}[static_cast<size_t>(Event.Kind)] << '\n';
 	};
+	EXPECT_EQ(std::ranges::count(FirstEvents, EStageEvent::Request, &ShaderBuildPrivate::FStageEvent::Kind),
+		Cold->RequiredEntries.size());
 	Report("first", FirstEvents);
 	Report("pixel", Events);
 	FMaterialShaderMap::ClearCache();
@@ -989,11 +995,17 @@ TEST(FMaterialProgramOwnershipTests, CookRejectsResealedInvalidProgramsBeforePub
 			ASSERT_TRUE(Resource);
 			Resource->FinishCompilation();
 			ASSERT_TRUE(Resource->GetGameThreadShaderMap());
+			const auto& Product = *Resource->GetGameThreadShaderMap();
+			const auto& Output = Product.GetCompilationOutput();
+			const FMaterialShaderSelectionContext Context{Target, Quality, Level, false};
+			EXPECT_EQ(Output.GetShaderSelection(Product.Target), Context);
+			EXPECT_EQ(SelectMaterialShaderEntries(Output.StaticProperties, Output.Domain, Context), Product.RequiredEntries);
+			EXPECT_TRUE(ValidateMaterialShaderMap(Product));
 			Resources.push_back(std::move(Resource));
 		}
 
 	FByteBuffer Bytes;
-	ASSERT_TRUE(EncodeMaterialCookedMaps(Resources, Platform, Bytes));
+	ASSERT_TRUE(FMaterialCookedMapCodec::Encode(Resources, Platform, Bytes));
 	Bytes.resize(Bytes.size() - 16);
 	const auto& Map = *Resources.front()->GetGameThreadShaderMap();
 	FMaterialShaderMap::ClearCache();
@@ -1004,13 +1016,13 @@ TEST(FMaterialProgramOwnershipTests, CookRejectsResealedInvalidProgramsBeforePub
 		FCanonicalMemoryWriter Writer(Trailer);
 		Writer << Hash.HashLow << Hash.HashHigh;
 		Payload.insert(Payload.end(), Trailer.begin(), Trailer.end());
-		std::vector<FMaterialParameterCollectionLayout> Collections;
-		std::string Error;
 		MaterialBuildPrivate::FScopedPreshaderAdmissions Admissions;
-		EXPECT_FALSE(DecodeMaterialCookedMap(Payload, Platform, Key, Collections, Error));
-		EXPECT_TRUE(Error.contains(Reason)) << Error;
+		const auto Result = FMaterialCookedMapCodec::Open(Payload, Platform).and_then([&](const auto& Program) {
+			return Program.Decode(Key.FeatureLevel, Key.Quality);
+		});
+		ASSERT_FALSE(Result);
+		EXPECT_TRUE(Result.error().contains(Reason)) << Result.error();
 		EXPECT_EQ(Admissions.Count(), Walks);
-		EXPECT_TRUE(Collections.empty());
 		EXPECT_FALSE(FMaterialShaderMap::FindId(Map.ShaderMapId));
 	};
 
@@ -1021,6 +1033,7 @@ TEST(FMaterialProgramOwnershipTests, CookRejectsResealedInvalidProgramsBeforePub
 	EMaterialQualityLevel Quality{};
 	uint64 Size{};
 	Header << Magic << Version << Stored << Level << Quality << Size;
+	const auto SectionOffset = Header.Tell();
 	FByteView Section;
 	ASSERT_TRUE(Header.ReadRegion(Size, Section));
 	auto Program = Map.GetUniformExpressionSet().Preshader;
@@ -1044,6 +1057,27 @@ TEST(FMaterialProgramOwnershipTests, CookRejectsResealedInvalidProgramsBeforePub
 	Damaged = Bytes;
 	Damaged[Offset] = Damaged[Offset + 1] = std::byte{0xff};
 	Reject(std::move(Damaged), "Oversized cooked material preshader", 0);
+	Damaged = Bytes;
+	Damaged[sizeof(Magic) + sizeof(Version)] ^= std::byte{1};
+	Reject(std::move(Damaged), "Incompatible material payload", 0);
+	Damaged = Bytes;
+	Damaged[SectionOffset - 1] = std::byte{0xff};
+	Reject(std::move(Damaged), "Invalid cooked material configuration record", 0);
+	Damaged = Bytes;
+	Damaged[SectionOffset + 2 * sizeof(uint64)] ^= std::byte{1}; // Pass contract follows the map digest.
+	Reject(std::move(Damaged), "Invalid cooked material shader map", 1);
+
+	ASSERT_FALSE(Map.GetCompilationOutput().Entries.empty());
+	auto Identity = Map.GetCompilationOutput().Entries.front().ParameterMapIdentity;
+	FByteBuffer Binding;
+	FCanonicalMemoryWriter BindingWriter(Binding);
+	BindingWriter << Identity.HashLow << Identity.HashHigh;
+	const auto Match = std::ranges::search(Section, Binding);
+	ASSERT_FALSE(Match.empty());
+	Damaged = Bytes;
+	Damaged[SectionOffset + (Match.begin() - Section.begin())] ^= std::byte{1};
+	Reject(std::move(Damaged), "Invalid cooked material shader map", 1);
+
 	Damaged = Bytes;
 	Damaged[sizeof(Magic)] ^= std::byte{1};
 	Reject(std::move(Damaged), "Incompatible material payload", 0);
@@ -1074,7 +1108,7 @@ TEST(FMaterialProgramOwnershipTests, FailedShaderRequestsDrainWithoutPublication
 	ASSERT_TRUE(Resource);
 	Resource->FinishCompilation();
 	EXPECT_FALSE(Resource->GetGameThreadShaderMap());
-	EXPECT_FALSE(Resource->GetCompileDiagnostics().empty());
+	EXPECT_FALSE(Resource->GetResourceDiagnostics().empty());
 }
 
 TEST(FMaterialProgramOwnershipTests, CompletedSubmissionProvidesShaderResultsWithoutPumping)
@@ -1087,7 +1121,7 @@ TEST(FMaterialProgramOwnershipTests, CompletedSubmissionProvidesShaderResultsWit
 	FMaterialShaderMap::ClearCache();
 	struct FRestore { ~FRestore() { FShaderCompilingManager::Get().FinishAllCompilation(); FMaterialShaderMap::ClearCache(); } } Restore;
 	const auto Result = Testing::CompileMaterial(*Input);
-	ASSERT_TRUE(Result); EXPECT_EQ(Result->CompiledShaders.size(), GetDefaultMaterialShaderEntries().size());
+	ASSERT_TRUE(Result); EXPECT_EQ(Result->CompiledShaders.size(), Result->RequiredEntries.size());
 	RecordProperty("InlineExecution", Inline ? 1 : 0);
 }
 
@@ -1116,7 +1150,7 @@ TEST(FMaterialTranslationTests, TranslationPreservesAuthoredIdentityAndSelectedE
 {
 	using namespace Durin;
 	auto Input = MakeSyntheticMaterialCompilerInput();
-	const auto Layout = AcquireMaterialShaderMapLayout(Input.StaticProperties, Input.Environment, Input.IR.GetDomain());
+	const auto Layout = AcquireMaterialShaderMapLayout(Input.StaticProperties, Input.Environment.GetShaderSelection(), Input.IR.GetDomain());
 	EXPECT_FALSE(BuildAuthoredShaderMapId(Input.Environment, *Layout).IsValid());
 	Input.Environment.BaseMaterialId = FGuid::NewGuid();
 	const auto Translation = Durin::Testing::TranslateMaterial(Input);
@@ -1288,7 +1322,7 @@ TEST(FMaterialVertexEvaluationTests, VertexResourcesAndPixelInterpolationCompile
 	Input.IR = Build(EOffset::Vertex);
 	const auto Compiled = Testing::CompileMaterial(Input);
 	ASSERT_TRUE(Compiled);
-	ASSERT_EQ(Compiled->CompiledShaders.size(), GetDefaultMaterialShaderEntries().size());
+	ASSERT_EQ(Compiled->CompiledShaders.size(), Compiled->RequiredEntries.size());
 	ASSERT_EQ(Compiled->GetUniformExpressionSet().InputCount(), 1u);
 	EXPECT_EQ(Compiled->GetUniformExpressionSet().NumericParameters.front().Id, ScaleId);
 	for (size_t Index = 0; Index < Compiled->CompiledShaders.size(); ++Index)
@@ -1352,7 +1386,7 @@ TEST(FMaterialCompilerTests, MetalMaterialProgramCompilesToLibraryStages)
 	Input.Environment.Target = MetalLibraryShaderTarget;
 	const auto Compiled = Testing::CompileMaterial(Input);
 	ASSERT_TRUE(Compiled);
-	ASSERT_EQ(Compiled->CompiledShaders.size(), GetDefaultMaterialShaderEntries().size());
+	ASSERT_EQ(Compiled->CompiledShaders.size(), Compiled->RequiredEntries.size());
 	for (const auto& Shader : Compiled->CompiledShaders)
 	{
 		EXPECT_EQ(Shader.Stage.GetTarget(), MetalLibraryShaderTarget);
@@ -2082,12 +2116,12 @@ TEST(FMaterialProgramProjectionTests,
 		MakeSyntheticMaterialCompilerInput().Environment;
 	auto BeforeCapture = Durin::SnapshotMaterialCompilerInput(*Material, Environment);
 	ASSERT_TRUE(BeforeCapture);
-	const auto& Before = BeforeCapture.Snapshot->Input;
+	const auto& Before = *BeforeCapture.Snapshot;
 	ASSERT_TRUE(Material->SetScalarParameterValue(
 		Durin::AssetForge::Builtins::MaterialParameters::MetallicName(), 0.87f));
 	auto AfterCapture = Durin::SnapshotMaterialCompilerInput(*Material, Environment);
 	ASSERT_TRUE(AfterCapture);
-	const auto& After = AfterCapture.Snapshot->Input;
+	const auto& After = *AfterCapture.Snapshot;
 	const auto Updated = Durin::Testing::TranslateMaterial(After);
 	ASSERT_TRUE(Updated);
 	EXPECT_EQ(Before.Parameters, After.Parameters);
@@ -2685,7 +2719,7 @@ TEST(FMaterialProgramCompilerTests,
 	const auto Compiled = Durin::Testing::CompileMaterial(Input);
 	ASSERT_TRUE(Compiled);
 	EXPECT_EQ(Compiled->ShaderMapId, Prepared.Identity);
-	ASSERT_EQ(Compiled->CompiledShaders.size(), Durin::GetDefaultMaterialShaderEntries().size());
+	ASSERT_EQ(Compiled->CompiledShaders.size(), Compiled->RequiredEntries.size());
 	for (const auto& Job : Durin::Testing::InspectStageRequests(Prepared))
 	{
 		const bool GBuffer = Job.EntryPoints.front() == "GeometryFragmentMain";
@@ -2975,7 +3009,7 @@ TEST(FMaterialProgramCompilerTests, CustomNumericTextureAndResourceFreeProgramsC
 
 	EXPECT_EQ(Compiled->GetUniformExpressionSet().Layout.Resources.size(), 1u);
 	FMaterialShaderMap WrongSelection(*Compiled);
-	WrongSelection.RequiredEntries = GetDefaultMaterialShaderEntries();
+	WrongSelection.RequiredEntries = SelectMaterialShaderEntries({}, Input.IR.GetDomain(), Input.Environment.GetShaderSelection());
 	EXPECT_FALSE(ValidateMaterialShaderMap(WrongSelection));
 	EXPECT_TRUE(ValidateMaterialShaderMap(*Compiled));
 
@@ -3090,7 +3124,7 @@ TEST(FMaterialProgramCompilerTests, CpuOpcodesDoNotAffectShaderRequests)
 		Environment.BaseMaterialId = Material->GetStateId();
 		const auto Capture = SnapshotMaterialCompilerInput(*Material, Environment);
 		if (!Capture) return {};
-		return Testing::CompileMaterial(Capture.Snapshot->Input);
+		return Testing::CompileMaterial(*Capture.Snapshot);
 	};
 	const auto Sum = Compile(MIR::EOperator::Add);
 	ASSERT_TRUE(Sum);
@@ -3371,7 +3405,7 @@ TEST(FMaterialProgramSchemaTests, EnvironmentInputsCompileWithoutMaterialParamet
 	ASSERT_TRUE(Material->SetStaticProperties(Properties));
 	auto InputCapture = SnapshotMaterialCompilerInput(*Material, Environment);
 	ASSERT_TRUE(InputCapture);
-	auto& Input = InputCapture.Snapshot->Input;
+	auto& Input = *InputCapture.Snapshot;
 	const auto Prepared = Durin::Testing::TranslateMaterial(Input);
 	ASSERT_TRUE(Prepared);
 	const auto Source = Durin::Testing::InspectMaterialSource(Prepared);
@@ -3872,24 +3906,24 @@ TEST(FMaterialSingleLayerWaterTests, TypedWaterOutputCompilesWithPassSpecificReq
 		ASSERT_TRUE(Material->SetStaticProperties(Properties));
 		const auto Capture = SnapshotMaterialCompilerInput(*Material, Environment);
 		ASSERT_TRUE(Capture) << FormatMaterialProgramDiagnostics(Capture.Diagnostics);
-		auto ChangedWater = Capture.Snapshot->Input;
+		auto ChangedWater = *Capture.Snapshot;
 		const auto WaterPass = std::ranges::find(ChangedWater.Environment.Dependencies, "/Engine/Material/SingleLayerWaterPass",
 			&FMaterialCompilerDependency::VirtualPath);
 		ASSERT_NE(WaterPass, ChangedWater.Environment.Dependencies.end());
 		WaterPass->ContentHash.HashLow ^= 1;
-		const auto Original = Durin::Testing::TranslateMaterial(Capture.Snapshot->Input);
+		const auto Original = Durin::Testing::TranslateMaterial(*Capture.Snapshot);
 		const auto Changed = Durin::Testing::TranslateMaterial(ChangedWater);
 		ASSERT_TRUE(Original);
 		ASSERT_TRUE(Changed);
 		EXPECT_NE(Original.Identity, Changed.Identity);
-		const auto& IR = Capture.Snapshot->Input.IR;
+		const auto& IR = Capture.Snapshot->IR;
 		EXPECT_EQ(IR.GetCustomOutput(SingleLayerWater::Scattering).Literal, FMaterialProgramLiteral{});
 		EXPECT_EQ(IR.GetCustomOutput(SingleLayerWater::PhaseG).Literal, FMaterialProgramLiteral{});
 		EXPECT_EQ(IR.GetCustomOutput(SingleLayerWater::ColorScale).Literal, (FMaterialProgramLiteral{1, 1, 1}));
 		EXPECT_TRUE(IR.GetCustomOutput(SingleLayerWater::Absorption).bExpression);
 		EXPECT_EQ(IR.GetCustomOutputRoots().size(), 4u);
 		EXPECT_FALSE(std::ranges::contains(IR.GetAttributeRoots(), SingleLayerWater::Absorption, &MIR::FModule::FAttributeRoot::AttributeID));
-		const auto Translation = Durin::Testing::TranslateMaterial(Capture.Snapshot->Input);
+		const auto Translation = Durin::Testing::TranslateMaterial(*Capture.Snapshot);
 		ASSERT_TRUE(Translation);
 		const auto Jobs = Durin::Testing::InspectStageRequests(Translation);
 		ASSERT_FALSE(Jobs.empty());
@@ -3906,7 +3940,7 @@ TEST(FMaterialSingleLayerWaterTests, TypedWaterOutputCompilesWithPassSpecificReq
 		}
 		EXPECT_EQ(IR.GetAttribute(P::MP_Opacity).Literal.X, .2f);
 		EXPECT_EQ(IR.GetAttribute(P::MP_Refraction).Literal.X, Refraction == Method::IndexOfRefractionFromF0 ? 1.0f : 1.25f);
-		const auto Compiled = Testing::CompileMaterial(Capture.Snapshot->Input);
+		const auto Compiled = Testing::CompileMaterial(*Capture.Snapshot);
 		ASSERT_TRUE(Compiled);
 		const auto& Entries = Compiled->GetCompilationOutput().Entries;
 		const auto Entry = std::ranges::find(Entries, "FSingleLayerWaterFragmentShader",
@@ -3933,8 +3967,8 @@ TEST(FMaterialSingleLayerWaterTests, TypedWaterOutputCompilesWithPassSpecificReq
 	ASSERT_TRUE(Material->SetStaticProperties(ShadowOnly));
 	const auto ShadowCapture = SnapshotMaterialCompilerInput(*Material, Environment);
 	ASSERT_TRUE(ShadowCapture);
-	EXPECT_TRUE(ShadowCapture.Snapshot->Input.IR.GetCustomOutput(SingleLayerWater::Absorption).bExpression);
-	const auto ShadowTranslation = Durin::Testing::TranslateMaterial(ShadowCapture.Snapshot->Input);
+	EXPECT_TRUE(ShadowCapture.Snapshot->IR.GetCustomOutput(SingleLayerWater::Absorption).bExpression);
+	const auto ShadowTranslation = Durin::Testing::TranslateMaterial(*ShadowCapture.Snapshot);
 	ASSERT_TRUE(ShadowTranslation);
 	EXPECT_FALSE(std::ranges::contains(ShadowTranslation.Selection->GetVariants(), "FSingleLayerWaterFragmentShader", &FMaterialShaderVariant::ShaderType));
 	EXPECT_TRUE(ShadowTranslation.Evaluation.WholePixel.CustomOutputRoots.empty());

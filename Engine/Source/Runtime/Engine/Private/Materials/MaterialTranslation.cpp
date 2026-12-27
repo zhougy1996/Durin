@@ -1,4 +1,4 @@
-#include "MaterialCompileTypes.h"
+#include "Materials/MaterialProgramCompiler.h"
 #include "MaterialTranslation.h"
 #include "Materials/MaterialShaderMap.h"
 #if DURIN_WITH_EDITOR
@@ -11,7 +11,6 @@ namespace Durin::MaterialBuildPrivate
 		Product.Selection = std::move(Selection);
 		Product.Dependencies = Environment.Dependencies;
 		Product.ResourceLimits = Environment.ResourceLimits;
-		Product.CompilerIdentity = Environment.CompilerIdentity;
 		Product.Target = Environment.Target;
 		Product.PassContractVersion = Environment.PassContractVersion;
 		auto Prepared = PrepareMaterialProgram(Input, Environment, *Product.Selection);

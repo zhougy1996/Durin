@@ -1,18 +1,17 @@
 #pragma once
 
 #include "CoreMinimal.h"
+
+#if DURIN_WITH_EDITOR
 #include "Materials/MaterialExpression.h"
 #include "Materials/MaterialExpressionIO.h"
 #include "Materials/MaterialProgramTypes.h"
 
-
 namespace Durin::Private
 {
-#if DURIN_WITH_EDITORONLY_DATA
 	auto ValidateFunctionStorage(std::span<DMaterialExpression* const> Expressions) -> FMaterialProgramValidationResult;
 	auto CollectExpressionLayout(const FMaterialExpressionCollection& Collection) -> FMaterialGraphPresentation;
 	auto ApplyExpressionLayout(const FMaterialExpressionCollection& Collection, const FMaterialGraphPresentation& Presentation) -> bool;
-#endif
 
 	// Checks that the collection accounts for every expression child of this owner.
 	auto ValidateExpressionOwnership(const DObject& Owner,
@@ -24,3 +23,4 @@ namespace Durin::Private
 	auto ReplaceOwnedExpressions(DObject& Owner, FMaterialExpressionCollection& Collection,
 		std::span<DMaterialExpression* const> Expressions, FMaterialRootInputs* Root = nullptr) -> FMaterialProgramValidationResult;
 }
+#endif

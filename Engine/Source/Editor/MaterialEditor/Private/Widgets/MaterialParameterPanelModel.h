@@ -11,7 +11,6 @@ namespace Durin
 	class DMaterialInterface;
 	class DMaterialInstance;
 	class DMaterial;
-	struct FMaterialParameterReachability;
 }
 
 namespace Durin::MaterialEditor
@@ -55,8 +54,7 @@ namespace Durin::MaterialEditor
 		FMaterialParameterPanelModel(const FMaterialParameterPanelModel&) = delete;
 		auto operator=(const FMaterialParameterPanelModel&) -> FMaterialParameterPanelModel& = delete;
 		auto NeedsRefresh() const -> bool { return *Invalidated; }
-		// Refreshes row snapshots; returns whether the dependency structure was rebuilt.
-		auto Refresh() -> bool;
+		auto Refresh() -> void;
 
 		auto GetMaterial() const -> DMaterialInterface* { return Material; }
 		auto GetInstance() const -> DMaterialInstance* { return Instance; }
@@ -94,10 +92,6 @@ namespace Durin::MaterialEditor
 		DMaterialInterface* Material = nullptr;
 		DMaterialInstance* Instance = nullptr;
 		// Values and presentation metadata do not invalidate graph reachability.
-		DMaterial* DependencyMaterial = nullptr;
-		std::vector<std::pair<FMaterialParameterInfo, EMaterialParameterType>> DependencySchema;
-		std::shared_ptr<const FMaterialParameterReachability> DependencyReachability;
-		bool bDependenciesInitialized = false;
 		std::vector<FMaterialParameterPanelEntry> Entries;
 	};
 }

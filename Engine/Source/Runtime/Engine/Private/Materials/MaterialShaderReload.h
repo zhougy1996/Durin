@@ -1,5 +1,8 @@
 #pragma once
+
 #include "CoreMinimal.h"
+
+#if DURIN_WITH_EDITOR
 #include "RHIDefinitions.h"
 #include "Materials/MaterialCompileLifecycle.h"
 
@@ -16,3 +19,4 @@ namespace Durin::MaterialReload
 	auto Discover() -> void;
 	auto TakeAffected() -> std::vector<std::weak_ptr<FMaterial>>;
 }
+#endif

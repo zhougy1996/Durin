@@ -1,8 +1,10 @@
 #include "MaterialExpressionGerstnerWaves.h"
 
+#if DURIN_WITH_EDITOR
 #include "Materials/MaterialExpressionBuild.h"
 #include "WaterMaterialInputs.h"
 #include "WaterWaveTypes.h"
+#endif
 
 namespace Durin
 {
@@ -10,7 +12,6 @@ namespace Durin
 	auto DMaterialExpressionGerstnerWaves::GetCreationDescription() const -> std::string_view { return "Evaluates water displacement and tangent-space normals."; }
 	auto DMaterialExpressionGerstnerWaves::GetMenuCategory() const -> std::string_view { return "Water"; }
 
-	using Op = MIR::EOperator;
 	using Type = EMaterialProgramValueType;
 
 #if DURIN_WITH_EDITORONLY_DATA
@@ -22,6 +23,8 @@ namespace Durin
 	}
 #endif
 
+#if DURIN_WITH_EDITOR
+	using Op = MIR::EOperator;
 	auto DMaterialExpressionGerstnerWaves::Build(MIR::FEmitter& E) const -> void
 	{
 		static_assert(MaxWaterWaves == 16 && WaterWaveInverseIterations == 4);
@@ -54,4 +57,5 @@ namespace Durin
 		E.Output(0, E.Vector3(Zero, Zero, E.Multiply(WaveWeight, WaveHeight)));
 		E.Output(1, Normal);
 	}
+#endif
 }

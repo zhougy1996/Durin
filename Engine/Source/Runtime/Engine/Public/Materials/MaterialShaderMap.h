@@ -17,6 +17,12 @@
 
 namespace Durin
 {
+#if DURIN_WITH_EDITOR
+	struct FMaterialCompilerEnvironment;
+	struct FMaterialShaderMapLayout;
+	struct FMaterialTranslatedProgram;
+	struct FMaterialGraphCapture;
+#endif
 	class DMaterialInterface;
 	class FMaterialRenderRepresentation;
 	struct FMaterialUniformInputs;
@@ -26,20 +32,15 @@ namespace Durin
 	struct FMaterialShaders;
 	struct FMaterialShaderTypes;
 	class FVertexFactoryType;
-	class FShaderCompilingManager;
 	struct FMaterial;
 	struct FMaterialPSOPrecacheParams;
 	struct FPSOPrecacheData;
-	struct FMaterialCompilerEnvironment;
-	struct FMaterialShaderMapLayout;
-	struct FMaterialTranslatedProgram;
-	struct FMaterialCompilationConfiguration;
+#if DURIN_WITH_EDITOR
+	class FShaderCompilingManager;
 	struct FShaderCompilerResult;
 	class FShaderBuildHandle;
 	enum class EMaterialProgramStatus : uint8;
 	namespace DerivedData { class FRequestOwner; }
-	struct FMaterialGraphCapture;
-
 
 	struct FMaterialCompilerDependency
 	{
@@ -49,6 +50,7 @@ namespace Durin
 		auto operator==(const FMaterialCompilerDependency&) const
 			-> bool = default;
 	};
+#endif
 
 	struct FMaterialProgramRequirements
 	{
@@ -178,6 +180,20 @@ namespace Durin
 		FUniformExpressionData Data;
 	};
 
+	struct FMaterialShaderSelectionContext
+	{
+		FShaderTargetIdentity Target;
+		EMaterialQualityLevel Quality;
+		ERHIFeatureLevel FeatureLevel;
+		bool bIncludeEditorPasses;
+		auto operator==(const FMaterialShaderSelectionContext&) const -> bool = default;
+	};
+
+	ENGINE_API auto SelectMaterialShaderEntries(const FMaterialStaticProperties& Properties, EMaterialDomain Domain,
+		const FMaterialShaderSelectionContext& Context) -> FMaterialShaderEntrySet;
+
+	using FMaterialMeshPartitions = std::map<FMaterialShaderVariant, std::vector<const FVertexFactoryType*>>;
+
 	struct FMaterialCompilationOutput
 	{
 		// Schemas only. Paths and defaults belong to each requesting material.
@@ -190,6 +206,11 @@ namespace Durin
 		FMaterialStaticProperties StaticProperties;
 		FMaterialProgramRequirements Requirements;
 		std::vector<FMaterialShaderEntryRequest> Entries;
+
+		auto GetShaderSelection(FShaderTargetIdentity Target) const -> FMaterialShaderSelectionContext
+		{
+			return {Target, Quality, FeatureLevel, bIncludeEditorPasses};
+		}
 	};
 	struct FMaterialCompiledShader
 	{
@@ -201,17 +222,20 @@ namespace Durin
 	struct FMaterialShaderMapContent
 	{
 		FMaterialCompilationOutput CompilationOutput;
+#if DURIN_WITH_EDITOR
 		std::vector<FMaterialCompilerDependency> Dependencies;
+#endif
 		// Authored stages or unpublished Cooked input. Shared maps transfer metadata to ShaderContent.
 		std::vector<FMaterialCompiledShader> CompiledShaders;
 		FMaterialShaderMapId ShaderMapId;
-		std::string CompilerIdentity;
 		FShaderTargetIdentity Target;
 		uint32 PassContractVersion = MaterialPassContractVersion;
 		FMaterialShaderEntrySet RequiredEntries;
+#if DURIN_WITH_EDITOR
 		std::optional<uint32> LiveValueCount;
 		// Elapsed seconds for this map's shader-job stage; retained hits reuse this value.
 		float CompileTime = 0;
+#endif
 	private:
 		friend class FMaterialShaderMap;
 		friend struct FMaterialCookedMapCodec;
@@ -292,11 +316,13 @@ namespace Durin
 		bool Inline = false;
 #endif
 	private:
-		friend ENGINE_API auto DecodeMaterialCookedMap(FByteView, ECookTargetPlatform, const FMaterialCompilationConfiguration&,
-			std::vector<FMaterialParameterCollectionLayout>&, std::string&) -> std::shared_ptr<const FMaterialShaderMap>;
-		auto BuildShaderContent(const FMaterialShaderMapLayout* Layout, const FShaderCookedLibrary* Library)
+		friend struct FMaterialCookedMapCodec;
+		auto FinalizeContent(const FMaterialMeshPartitions* SelectedPartitions, const FShaderCookedLibrary* Library = nullptr)
 			-> FShaderOperationResult;
 	};
+
+	[[nodiscard]] ENGINE_API auto ValidateMaterialShaderMap(
+		const FMaterialShaderMap& Result) -> FMaterialLayoutValidationResult;
 }
 
 template<>

@@ -432,8 +432,8 @@ namespace Durin::MaterialEditor
 				}
 				if (ImGui::Button("Compile") && FinishPendingEdits(PropertyEditor::EEditEndReason::Commit)) Base->CompileEdits();
 			}
-			const FMaterialCompileStatus& Status = Material->GetMaterialCompileStatus();
-			const bool bPending = Status.State == EMaterialCompileState::Running || Status.HasScheduledEdits();
+			const FMaterialResourceStatus& Status = Material->GetMaterialResourceStatus();
+			const bool bPending = Status.State == EMaterialResourceState::Preparing || Material->HasScheduledEdits();
 			if (bPending)
 			{
 				ImGui::SameLine();
@@ -445,13 +445,13 @@ namespace Durin::MaterialEditor
 							Owner->CancelEditCompilation();
 				}
 			}
-			if (Status.State == EMaterialCompileState::Running)
+			if (Status.State == EMaterialResourceState::Preparing)
 			{
 				ImGui::SameLine();
 				ImGui::TextDisabled("Compiling material...");
 			}
 			const auto* Source = GetMaterialSession() ? GetMaterialSession()->GetSource() : nullptr;
-			if (Source && Source != Material && Source->GetMaterialCompileStatus().State == EMaterialCompileState::Running)
+			if (Source && Source != Material && Source->GetMaterialResourceStatus().State == EMaterialResourceState::Preparing)
 			{
 				ImGui::SameLine();
 				ImGui::TextDisabled("Compiling scene material...");

@@ -13,15 +13,6 @@ namespace Durin
 	class DMaterialFunctionInterface;
 	class DMaterialExpression;
 
-	// Owning-thread freshness metadata. Kept outside the worker compiler input.
-	struct FMaterialFunctionOwnerStamp
-	{
-		FObjectKey Owner;
-		std::string AssetPath;
-		uint64 Revision = 0;
-		auto operator==(const FMaterialFunctionOwnerStamp&) const -> bool = default;
-	};
-
 	inline constexpr uint32 CurrentMaterialFunctionPresentationSchemaVersion = 1;
 	inline constexpr uint32 MaterialFunctionMaxInputs = 64;
 	inline constexpr uint32 MaterialFunctionMaxOutputs = 16;
@@ -177,6 +168,7 @@ namespace Durin
 		auto operator==(const FMaterialFunctionPresentation&) const -> bool = default;
 	};
 
+#if DURIN_WITH_EDITOR
 	// Derived from terminal-owned port definitions, in expression collection order.
 	ENGINE_API auto DeriveMaterialFunctionSignature(std::span<DMaterialExpression* const> Expressions)
 		-> FMaterialFunctionSignature;
@@ -189,4 +181,5 @@ namespace Durin
 	ENGINE_API auto MatchesMaterialFunctionValueConstraint(
 		const FMaterialValueSemantics& Semantics,
 		const FMaterialFunctionValueConstraint& Constraint) -> bool;
+#endif
 }

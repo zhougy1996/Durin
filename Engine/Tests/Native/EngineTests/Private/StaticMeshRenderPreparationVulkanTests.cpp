@@ -385,7 +385,7 @@ TEST(FStaticMeshStartupVulkanTests,
 	Durin::TStrongObjectPtr<Durin::DMaterial> Surface(Durin::NewObject<Durin::DMaterial>());
 	constexpr auto Level = Durin::ERHIFeatureLevel::ES3_1;
 	Surface->CacheResourceShadersForRendering(Level, Durin::EMaterialShaderPrecompileMode::Synchronous);
-	ASSERT_TRUE(Surface->GetGameThreadShaderMap(Level)) << Durin::FormatMaterialProgramDiagnostics(Surface->GetMaterialCompileDiagnostics());
+	ASSERT_TRUE(Surface->GetGameThreadShaderMap(Level)) << Durin::FormatMaterialProgramDiagnostics(Surface->GetMaterialResourceDiagnostics());
 	Durin::DStaticMesh* AuthoredMesh = nullptr;
 	ASSERT_TRUE(Durin::CreatePackageLeafAssetForTesting(AuthoredPath, AuthoredMesh));
 	ASSERT_NE(AuthoredMesh, nullptr);
@@ -1710,7 +1710,7 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, SplineMirrorsMatchStaticTransfor
 			Outputs.Get(EMaterialProperty::MP_Normal).Connection = {Normal.Get()};
 			ASSERT_TRUE(Material->SetMaterialExpressions(std::array<DMaterialExpression*, 1>{Normal.Get()}, Outputs));
 			Durin::FAssetCompilingManager::Get().FinishCompilationForObject(*Material);
-			ASSERT_EQ(Material->GetMaterialCompileStatus().State, EMaterialCompileState::Ready);
+			ASSERT_EQ(Material->GetMaterialResourceStatus().State, EMaterialResourceState::Ready);
 		}
 		auto Data = MakeRenderData();
 		Data->LODResources[0].Sections.resize(1);
@@ -2327,7 +2327,7 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, HiddenStaticMeshPublishesReadyLO
 		Outputs.Get(EMaterialProperty::MP_BaseColor).SetConstant({0.7f, 0.4f, 0.2f});
 		ASSERT_TRUE(Source->SetMaterialExpressions({}, Outputs));
 		Durin::FAssetCompilingManager::Get().FinishCompilationForObject(*Source);
-		ASSERT_EQ(Source->GetMaterialCompileStatus().State, EMaterialCompileState::Ready);
+		ASSERT_EQ(Source->GetMaterialResourceStatus().State, EMaterialResourceState::Ready);
 	}
 	auto Data = MakeMultiLODRenderData();
 	FReleaseMesh ReleaseMesh{*Data};

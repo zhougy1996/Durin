@@ -20,6 +20,7 @@ namespace Durin
 		Default = Background,
 	};
 
+#if DURIN_WITH_EDITOR
 	// Editor policy for authored edits; explicit requests and loading bypass it.
 	enum class EMaterialEditCompileMode : uint8
 	{
@@ -27,27 +28,28 @@ namespace Durin
 		Automatic,
 		Manual,
 	};
+#endif
+	enum class EMaterialResourceState : uint8 { Unrequested, Preparing, Ready, Failed };
 
-	// Query projection: Running comes from the live resource association, other values are outcomes.
-	enum class EMaterialCompileState : uint8
+	enum class EMaterialResourceFailure : uint8
 	{
-		NeverRequested,
-		Running,
-		Ready,
-		Failed,
-		Canceled,
+		None,
+		UnsupportedConfiguration,
+		MissingPayload,
+		PayloadRead,
+		InvalidPayload,
+		IncompatibleAsset,
+		MissingCollection,
+#if DURIN_WITH_EDITOR
+		Compilation,
+#endif
 	};
 
-	// Derived owner-facing state; revision bookkeeping and compiler statistics stay separate.
-	struct FMaterialCompileStatus
+	struct FMaterialResourceStatus
 	{
-		EMaterialCompileState State = EMaterialCompileState::NeverRequested;
-		bool bCurrent = false;
-		bool bHasUnsubmittedEdits = false;
-		bool bHasScheduledEdits = false;
-		auto IsCurrent() const -> bool { return bCurrent; }
-		auto HasUnsubmittedEdits() const -> bool { return bHasUnsubmittedEdits; }
-		auto HasScheduledEdits() const -> bool { return bHasScheduledEdits; }
+		EMaterialResourceState State = EMaterialResourceState::Unrequested;
+		EMaterialResourceFailure Failure = EMaterialResourceFailure::None;
+		auto IsReady() const -> bool { return State == EMaterialResourceState::Ready; }
 	};
 
 #if DURIN_WITH_EDITOR
@@ -65,7 +67,6 @@ namespace Durin
 		FMaterialCompileCacheInfo CacheInfo;
 		std::string Target;
 	};
-#endif
 
 	// Detached facts derived from one owner's currently accepted program. This is
 	// a value snapshot: it never retains the material or compiler result.
@@ -87,12 +88,11 @@ namespace Durin
 	};
 
 	ENGINE_API auto IsMaterialCompilationAcceptingRequests() -> bool;
-	// GameThread-only observation including canceled work awaiting owner-side reap.
-	ENGINE_API auto HasPendingMaterialCompilation(const DMaterialInterface& Material) -> bool;
 
 	enum class EMaterialShaderReloadScope : uint8 { None, Changed, All };
 	// Thread-safe reload notification; object discovery and requests remain GameThread-only.
 	ENGINE_API auto NotifyMaterialShaderReload(EMaterialShaderReloadScope Scope) -> void;
 	ENGINE_API auto RequestMaterialRecompile(
 		DMaterialInterface& Material, FObjectCacheContext* Context = nullptr) -> bool;
+#endif
 }

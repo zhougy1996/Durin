@@ -3,7 +3,7 @@
 #include "DObject/ObjectDelegates.h"
 #include "MaterialExpressionOwnership.h"
 #include "Materials/MaterialExpressionEditing.h"
-#include "Materials/MaterialCompileTypes.h"
+#include "Materials/MaterialShaderMap.h"
 #include "Materials/MaterialExpressionFunctionCall.h"
 #include "Materials/MaterialExpressionParameter.h"
 #include "Materials/MaterialUpdateContext.h"
@@ -17,7 +17,6 @@
 #include "Materials/MaterialCompileLifecycle.h"
 #include "Materials/MaterialFunction.h"
 #include "Materials/MaterialCompilationConfiguration.h"
-#include "Materials/MaterialProgramCompiler.h"
 #include "Materials/MaterialRenderTypes.h"
 #include "Asset/Asset.h"
 #include "DObject/Property.h"
@@ -34,13 +33,6 @@ namespace Durin
 #if DURIN_WITH_EDITORONLY_DATA
 		thread_local const DPackage* MaterialWorkingPackage = nullptr;
 #endif
-
-		auto AdvanceRevision(uint64& Revision) -> void
-		{
-			Revision = Revision == std::numeric_limits<uint64>::max()
-				? 1 : Revision + 1;
-		}
-
 	}
 
 	DMaterialEditorOnlyData::DMaterialEditorOnlyData(const FObjectInitializer& Initializer)
@@ -59,12 +51,13 @@ namespace Durin
 #if DURIN_WITH_EDITORONLY_DATA
 		const auto Purpose = GetConstructionPurpose();
 		if (Purpose == EObjectConstructionPurpose::AssetLoad || Purpose == EObjectConstructionPurpose::Duplication) return;
-#endif
 		if (!IsMaterialCompilationAcceptingRequests())
 			RequestMaterialRecompile(*this);
+#endif
 		InstallMaterialResources();
 	}
 
+#if DURIN_WITH_EDITORONLY_DATA
 	auto DMaterial::AdvanceAuthoredRevision(FObjectCacheContext* Context) -> void
 	{
 		StateId = FGuid::NewGuid();
@@ -72,7 +65,6 @@ namespace Durin
 		InvalidateMaterialCompilation(false, false, Context);
 	}
 
-#if DURIN_WITH_EDITORONLY_DATA
 	auto DMaterial::DuplicateForEditing(DPackage& WorkingPackage) const -> std::expected<DMaterial*, std::string>
 	{
 		const TGuardValue WorkingCopyScope(MaterialWorkingPackage, static_cast<const DPackage*>(&WorkingPackage));
@@ -90,14 +82,14 @@ namespace Durin
 		for (auto* Owner : Context.GetMaterialsAffectedByMaterial(this))
 			if (IsValid(Owner))
 			{
-				if (Owner->GetMaterialCompileStatus().HasUnsubmittedEdits())
+				if (Owner->HasUnsubmittedEdits())
 					Owner->RescheduleMaterialEdit(&Context);
 			}
 	}
 
 	auto DMaterial::UpdatePreviewMaterial() -> void
 	{
-		if (EditCompileMode == EMaterialEditCompileMode::Automatic && GetMaterialCompileStatus().HasUnsubmittedEdits())
+		if (EditCompileMode == EMaterialEditCompileMode::Automatic && HasUnsubmittedEdits())
 			RequestMaterialRecompile(*this);
 	}
 
@@ -106,7 +98,7 @@ namespace Durin
 		FObjectCacheContext Context;
 		bool bAccepted = RequestMaterialRecompile(*this, &Context);
 		for (auto* Owner : Context.GetMaterialsAffectedByMaterial(this))
-			if (IsValid(Owner) && Owner != this && (Owner->OwnsShaderPermutation() || Owner->GetMaterialCompileStatus().HasUnsubmittedEdits()))
+			if (IsValid(Owner) && Owner != this && (Owner->OwnsShaderPermutation() || Owner->HasUnsubmittedEdits()))
 				bAccepted = RequestMaterialRecompile(*Owner, &Context) && bAccepted;
 		return bAccepted;
 	}
@@ -183,6 +175,7 @@ namespace Durin
 		return true;
 	}
 
+#if DURIN_WITH_EDITORONLY_DATA
 	auto DMaterial::SetMaterialConfiguration(const FMaterialConfiguration& Configuration) -> FMaterialProgramValidationResult
 	{
 		auto Properties = Configuration.Properties;
@@ -204,9 +197,7 @@ namespace Durin
 		const bool bConfigurationChanged = bDomainChanged || Previous.Properties != StaticProperties;
 		const bool bShaderChanged = bGraphCodeChanged || bDomainChanged
 			|| CanonicalizeMaterialShaderProperties(Previous.Properties) != CanonicalizeMaterialShaderProperties(StaticProperties);
-#if DURIN_WITH_EDITORONLY_DATA
 		PublishedConfiguration = {Domain, StaticProperties};
-#endif
 		FMaterialUpdateContext Updates;
 		FObjectCacheContext Context(Updates);
 		if (bShaderChanged)
@@ -223,9 +214,7 @@ namespace Durin
 		else if (bGraphChanged)
 			RebindMaterialParameters(Context);
 		Context.EndDiscovery();
-#if DURIN_WITH_EDITORONLY_DATA
 		GraphChanges.Publish(*this);
-#endif
 	}
 
 	auto DMaterial::SetStaticProperties(const FMaterialStaticProperties& Properties) -> std::expected<void, std::string>
@@ -269,7 +258,6 @@ namespace Durin
 		return SetParameterValueByInfo(Definition->GetParameterInfo(), Candidate);
 	}
 
-#if DURIN_WITH_EDITORONLY_DATA
 	auto DMaterial::SetParameterValueEditorOnly(const FName& ParameterName, const FMaterialParameterMetadata& Meta) -> bool
 	{
 		const auto* Definition = FindParameterDefinition(ParameterName);
@@ -300,7 +288,6 @@ namespace Durin
 		MarkPackageDirty();
 		return true;
 	}
-#endif
 
 	auto DMaterial::SetParameterValueByInfo(const FMaterialParameterInfo& Info, const FMaterialParameterValue& Value) -> std::expected<void, std::string>
 	{
@@ -314,7 +301,6 @@ namespace Durin
 		const auto Validation = ValidateMaterialParameterDefinitions(std::span(&Definition, 1), true);
 		if (!Validation) return std::unexpected(std::format("{} [parameter {}]", GetMaterialParameterErrorText(Validation.Error), Validation.ParameterId.ToString()));
 		if (*Entry == Definition) return {};
-#if DURIN_WITH_EDITORONLY_DATA
 		const auto Owners = FMaterialExpressionEditing::GetParameterDeclarations(*this, *Entry);
 		if (!Owners) return std::unexpected(Owners.error());
 		const FMaterialParameterMetadata Meta(Value);
@@ -324,19 +310,15 @@ namespace Durin
 			const bool bMatched = Parameter->SetParameterValue(Definition.Name, Meta);
 			require(bMatched);
 		}
-#else
-		return std::unexpected(std::format("{} [parameter {}]", "The parameter has no authored expression owner.", Info.Name.ToString()));
-#endif
 
 		*Entry = std::move(Definition);
 		MarkPackageDirty();
 		UpdateMaterialParameters(std::span(&Info, 1));
-#if DURIN_WITH_EDITORONLY_DATA
 		GraphChanges.Publish(*this);
 		NotifyObjectPropertyChanged(*this, {});
-#endif
 		return {};
 	}
+#endif
 
 	auto DMaterial::Serialize(FArchive& Ar) -> void
 	{
@@ -378,13 +360,6 @@ namespace Durin
 			Ar.Fail(EArchiveFailureCode::InvalidData, "Cannot Cook an invalid material parameter schema.");
 			return;
 		}
-#else
-		if (Ar.IsSaving() && !GetAssetRuntimeConfiguration().RequiresCookedPayload())
-		{
-			Ar.Fail(EArchiveFailureCode::InvalidData,
-				"Cooking authored materials requires editor-only data support.");
-			return;
-		}
 #endif
 		Super::SerializeCooked(Ar);
 		if (Ar.IsError()) return;
@@ -393,10 +368,14 @@ namespace Durin
 			EMaterialParameterType::Vector, EMaterialParameterType::Vector4, EMaterialParameterType::Texture})
 		{
 			std::vector<FMaterialParameterDefinition> Values;
+#if DURIN_WITH_EDITOR
 			if (Ar.IsSaving())
+			{
 				for (const auto& Definition : ParameterSchema)
 					if (Definition.Type == Type) Values.push_back(Definition);
-			std::ranges::sort(Values, {}, [](const auto& Definition) { return StringUtils::FoldAscii(Definition.Name.ToString()); });
+				std::ranges::sort(Values, {}, [](const auto& Definition) { return StringUtils::FoldAscii(Definition.Name.ToString()); });
+			}
+#endif
 			const FName RecordName(std::format("Durin::CookedMaterialParameter{}", static_cast<uint32>(Type)));
 			auto Field = EnterArchiveField(Ar, {FName("Durin::DMaterial"),
 				FName(std::format("TypedParameters{}", static_cast<uint32>(Type))),
@@ -509,7 +488,6 @@ namespace Durin
 			return;
 		}
 		CachedExpressionData.reset();
-		AdvanceRevision(MaterialProgramRevision);
 		// The editor submits the first preview after the working graph and compile mode are ready.
 		if (!MaterialWorkingPackage || GetOuter() != MaterialWorkingPackage) RequestMaterialRecompile(*this);
 		InstallMaterialResources();
@@ -520,10 +498,10 @@ namespace Durin
 #endif
 	}
 
+#if DURIN_WITH_EDITORONLY_DATA
 	auto DMaterial::PostEditChangeProperty(
 		const FPropertyChangedEvent& Event) -> void
 	{
-#if DURIN_WITH_EDITORONLY_DATA
 		const auto Name = Event.MemberProperty ? Event.MemberProperty->NamePrivate : NAME_None;
 		const bool bParameterDefault = Name == FName("DefaultValue");
 		const bool bGraphChanged = bParameterDefault || Name == FName("ExpressionCollection");
@@ -548,7 +526,6 @@ namespace Durin
 			if (DeriveExpressionParameterSchema(GetEditorOnlyData()->ExpressionCollection, Schema))
 			{
 				ParameterSchema = std::move(Schema);
-				if (!bInteractive && !bParameterDefault) AdvanceRevision(MaterialProgramRevision);
 			}
 			else if (Previous.Domain == Domain && Previous.Properties == StaticProperties) return;
 		}
@@ -557,8 +534,6 @@ namespace Durin
 		// Graph commands publish their own preview after the surrounding transaction.
 		if (!Event.Path.empty() && GetMaterialContentRevision() != Revision)
 			UpdatePreviewMaterial();
-#else
-		Super::PostEditChangeProperty(Event);
-#endif
 	}
+#endif
 }

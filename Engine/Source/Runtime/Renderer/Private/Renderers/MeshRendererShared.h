@@ -60,10 +60,6 @@ namespace Durin::RendererPrivate
 			{ return {.Entry = EMaterialShaderEntry::SplineVertex,
 				.GetRequiredProperties = MaterialShaderInputs::WorldPositionOffset, .GeometryUsage = 2, .PassUsage = 31, .VertexFactory = FSplineMeshBatchBinding::StaticType()}; }
 
-		static auto ModifyCompilationEnvironment(const FShaderPermutationParameters& Parameters, FShaderCompileOptions& Options) -> void
-		{
-			FSplineMeshBatchBinding::StaticType()->ModifyCompilationEnvironment(Parameters, Options);
-		}
 		BEGIN_SHADER_PARAMETERS(FSplineMeshVertexShader)
 				MATERIAL_PARAMETER(Material, Material, ConstantBuffer<MaterialUniform>, UniformBuffer, true, Draw);
 #include "Material/ViewParameters.inl"

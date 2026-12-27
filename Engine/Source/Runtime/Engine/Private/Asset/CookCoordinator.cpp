@@ -14,8 +14,8 @@
 #include "Engine/World.h"
 #include "Materials/Material.h"
 #include "Serialization/BinaryFormat.h"
-#include "Shader/IShaderBuildModule.h"
 #if DURIN_WITH_EDITOR
+#include "Shader/IShaderBuildModule.h"
 #include "TargetPlatform.h"
 #endif
 
@@ -321,6 +321,7 @@ namespace Durin
 		return "Unknown Cook failure.";
 	}
 
+#if DURIN_WITH_EDITOR
 	auto FCookCoordinator::Run(const FCookRequest& InRequest, FCookRunResult& OutResult, ICookOutputStore* OutputStore) -> bool
 	{
 		// Callbacks may edit the caller's request; this run keeps its admitted values.
@@ -348,14 +349,9 @@ namespace Durin
 												.count();
 			return static_cast<bool>(OutResult);
 		};
-#if DURIN_WITH_EDITOR
 		const auto ResolvedTarget = ResolveTargetPlatform(Request.TargetPlatform);
 		if (!ResolvedTarget || Request.TargetProfile != ECookTargetProfile::Game)
 			return Finish(ECookRunStatus::Failed, ECookRunError::InvalidRequest);
-#else
-		if (GetTargetPlatformName(Request.TargetPlatform).empty() || Request.TargetProfile != ECookTargetProfile::Game)
-			return Finish(ECookRunStatus::Failed, ECookRunError::InvalidRequest);
-#endif
 		if (!Request.bDryRun && (Request.OutputRoot.empty() || !Request.OutputRoot.is_absolute()))
 			return Finish(ECookRunStatus::Failed, ECookRunError::InvalidRequest);
 		if (!Request.OutputRoot.empty())
@@ -847,4 +843,5 @@ namespace Durin
 		}
 		return Finish(ECookRunStatus::Succeeded, ECookRunError::None);
 	}
+#endif
 } // namespace Durin

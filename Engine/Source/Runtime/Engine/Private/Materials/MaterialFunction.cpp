@@ -17,6 +17,7 @@
 namespace Durin
 {
 
+#if DURIN_WITH_EDITORONLY_DATA
 	static auto DeriveSignature(const auto& Expressions, std::unordered_map<FGuid, size_t>* TerminalIndices = nullptr)
 		-> FMaterialFunctionSignature
 	{
@@ -43,7 +44,6 @@ namespace Durin
 		return DeriveSignature(Expressions);
 	}
 
-#if DURIN_WITH_EDITORONLY_DATA
 	auto DMaterialFunction::FindTerminal(FGuid PortId) const -> DMaterialExpression*
 	{
 		GetFunctionSignature();
@@ -71,18 +71,15 @@ namespace Durin
 		bSignatureCached = false;
 		return GetFunctionSignature() != Previous;
 	}
-#endif
 
 	auto DMaterialFunction::GetFunctionSignature() const -> const FMaterialFunctionSignature&
 	{
-#if DURIN_WITH_EDITORONLY_DATA
 		if (!bSignatureCached)
 		{
 			CachedTerminalIndices.clear();
 			CachedSignature = DeriveSignature(GetExpressionCollection().Expressions, &CachedTerminalIndices);
 			bSignatureCached = true;
 		}
-#endif
 		return CachedSignature;
 	}
 
@@ -90,18 +87,15 @@ namespace Durin
 	{
 		Super::PostLoad();
 		bSignatureCached = false;
-#if DURIN_WITH_EDITORONLY_DATA
 		if (GetConstructionPurpose() != EObjectConstructionPurpose::Duplication || !HasAnyObjectFlags(EObjectFlags::Transient))
 			for (const auto& Expression : GetExpressionCollection().Expressions)
 				if (auto* Call = Cast<DMaterialExpressionFunctionCall>(Expression.Get())) Call->UpdateFromFunctionResource(false);
 		GraphChanges.Publish(*this);
-#endif
 	}
 
 	auto DMaterialFunction::ValidateLoadedObjectGraph(const FObjectGraphLoadContext& Context) const -> std::expected<void, FObjectValidationError>
 	{
 		if (Context.bCooked) return {};
-#if DURIN_WITH_EDITORONLY_DATA
 		if (!IsValid(GetEditorOnlyData()) || GetEditorOnlyData()->GetOuter() != this)
 			return RejectLoadedObjectGraph(GetObjectPath(), "Material function requires DMaterialFunctionInterface::EditorOnlyData to reference an editor-data object owned by the function.");
 		const auto OwnershipError = Private::ValidateExpressionOwnership(*this, GetExpressionCollection());
@@ -112,13 +106,8 @@ namespace Durin
 			return RejectMaterialObjectGraph(GetObjectPath(), std::move(Validation.Diagnostics));
 		}
 		return {};
-#else
-		return RejectLoadedObjectGraph(GetObjectPath(),
-			"Authored material functions require editor-only data support.");
-#endif
 	}
 
-#if DURIN_WITH_EDITORONLY_DATA
 	auto Private::ValidateFunctionStorage(std::span<DMaterialExpression* const> Expressions) -> FMaterialProgramValidationResult
 	{
 		if (Expressions.size() > MaterialProgramMaxNodeCount)
@@ -157,6 +146,7 @@ namespace Durin
 	{
 		if (!FMaterialGraphVersion::Serialize(Ar) || !FMaterialFunctionVersion::Serialize(Ar)) return;
 		Super::Serialize(Ar);
+#if DURIN_WITH_EDITORONLY_DATA
 		if (!Ar.IsError() && !IsTemplateObject() && Ar.IsSaving() && Ar.GetPurpose() == EArchivePurpose::AuthoredPackage)
 		{
 			const auto Validation = ValidateLoadedObjectGraph({});
@@ -166,33 +156,37 @@ namespace Durin
 				else Ar.Fail(EArchiveFailureCode::InvalidData, ToString(Validation.error()));
 			}
 		}
+#endif
 	}
 
+#if DURIN_WITH_EDITORONLY_DATA
 	namespace
 	{
 		auto AdvanceFunctionRevision(uint64& Revision) -> void
 			{ Revision = Revision == std::numeric_limits<uint64>::max() ? 1 : Revision + 1; }
 	}
+#endif
 
 	DMaterialFunctionInterface::DMaterialFunctionInterface(const FObjectInitializer& Initializer)
 		: Super(Initializer) {}
 
+#if DURIN_WITH_EDITORONLY_DATA
 	auto DMaterialFunctionInterface::PostInitProperties() -> void
 	{
 		Super::PostInitProperties();
-#if DURIN_WITH_EDITORONLY_DATA
 		const auto Purpose = GetConstructionPurpose();
 		if (IsTemplateObject() || Purpose == EObjectConstructionPurpose::AssetLoad
 			|| Purpose == EObjectConstructionPurpose::Duplication || GetAssetRuntimeConfiguration().RequiresCookedPayload()) return;
 		const auto Flags = EObjectFlags::Transactional | (GetObjectFlags() & EObjectFlags::Transient);
 		EditorOnlyData = NewObject<DMaterialFunctionInterfaceEditorOnlyData>(GetEditorOnlyDataClass(), this, "EditorOnlyData", Flags);
-#endif
 	}
+#endif
 
 	DMaterialFunction::DMaterialFunction(const FObjectInitializer& Initializer)
 		: Super(Initializer), StateId(IsTemplateConstructionPurpose(Initializer.Purpose)
 			|| Initializer.Purpose == EObjectConstructionPurpose::AssetLoad ? FGuid{} : FGuid::NewGuid()) {}
 
+#if DURIN_WITH_EDITORONLY_DATA
 	auto DMaterialFunction::GetStateId() const -> FGuid
 	{
 		return StateId;
@@ -201,7 +195,6 @@ namespace Durin
 	auto DMaterialFunction::PostInitProperties() -> void
 	{
 		Super::PostInitProperties();
-#if DURIN_WITH_EDITORONLY_DATA
 		if (!GetEditorOnlyData()) return;
 		auto* Input = NewObject<DMaterialExpressionFunctionInput>(this, "FunctionInput");
 		auto* Output = NewObject<DMaterialExpressionFunctionOutput>(this, "FunctionOutput");
@@ -214,7 +207,6 @@ namespace Durin
 		Input->EditorLayout = {.bAuthored = true};
 		Output->EditorLayout = {.bAuthored = true, .X = 320};
 		GetEditorOnlyData()->ExpressionCollection.Expressions = {Input, Output};
-#endif
 	}
 
 	auto DMaterialFunction::GetFunctionDependencies() const
@@ -222,16 +214,13 @@ namespace Durin
 	{
 		check(IsInGameThread());
 		std::vector<TObjectPtr<DMaterialFunctionInterface>> Dependencies;
-#if DURIN_WITH_EDITORONLY_DATA
 		for (const auto& Expression : GetExpressionCollection().Expressions)
 			if (const auto* Call = Cast<DMaterialExpressionFunctionCall>(Expression.Get()); Call && Call->Function
 				&& !std::ranges::contains(Dependencies, Call->Function)) Dependencies.push_back(Call->Function);
-#endif
 
 		return Dependencies;
 	}
 
-#if DURIN_WITH_EDITORONLY_DATA
 	auto DMaterialFunction::GetFunctionPresentation() const -> FMaterialFunctionPresentation
 	{
 		return {.Nodes = Private::CollectExpressionLayout(GetExpressionCollection()).Nodes};
@@ -246,14 +235,12 @@ namespace Durin
 		GraphChanges.PublishPresentation(*this);
 		return true;
 	}
-#endif
 
 	auto DMaterialFunction::PostEditChangeProperty(const FPropertyChangedEvent& Event) -> void
 	{
 		if ((Event.Origin == EPropertyChangeOrigin::Undo || Event.Origin == EPropertyChangeOrigin::Redo)
 			&& Event.MemberProperty && Event.MemberProperty->NamePrivate == FName("ExpressionCollection")) return;
 		Super::PostEditChangeProperty(Event);
-#if DURIN_WITH_EDITORONLY_DATA
 		if (Event.MemberProperty && Event.MemberProperty->NamePrivate == FName("ExpressionCollection"))
 		{
 			if (Event.ChangeType & EPropertyChangeType::Interactive) return;
@@ -263,6 +250,6 @@ namespace Durin
 			NotifyMaterialFunctionChanged(*this, SignatureChanged);
 		}
 		GraphChanges.Publish(*this);
-#endif
 	}
+#endif
 }

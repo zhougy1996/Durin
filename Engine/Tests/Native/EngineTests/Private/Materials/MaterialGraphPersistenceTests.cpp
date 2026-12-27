@@ -1015,7 +1015,7 @@ TEST(FMaterialGraphPersistenceTests, PostProcessCompilesStoredRootModeAcrossDoma
 	ASSERT_TRUE(LoadedCall);
 	LoadedCall->Function = nullptr;
 	EXPECT_FALSE(CompileGraphAndWait(*Material));
-	EXPECT_FALSE(Material->GetMaterialCompileDiagnostics().empty());
+	EXPECT_FALSE(Material->GetMaterialResourceDiagnostics().empty());
 	{
 		TStrongObjectPtr<DMaterialInstanceConstant> Instance(NewObject<DMaterialInstanceConstant>());
 		FMaterialPropertyOverrides Overrides;
@@ -1204,7 +1204,7 @@ static void CheckSceneInputRoundTrip(EMaterialSceneTextureId Id, bool Legacy = f
 	EXPECT_EQ(Loaded->GetInput(0), &Loaded->Coordinates.Connection);
 	EXPECT_EQ(Loaded->GetOutputValueType(0), EMaterialProgramValueType::Float4);
 	EXPECT_EQ(Loaded->Coordinates.Constant,(std::vector<float>{.25f,.75f}));
-	ASSERT_TRUE(Material->CompileEdits()) << FormatMaterialProgramDiagnostics(Material->GetMaterialCompileDiagnostics());
+	ASSERT_TRUE(Material->CompileEdits()) << FormatMaterialProgramDiagnostics(Material->GetMaterialResourceDiagnostics());
 	ASSERT_TRUE(Material->GetGameThreadShaderMap());
 	EXPECT_EQ(Material->GetGameThreadShaderMap()->GetCompilationOutput().Domain,EMaterialDomain::PostProcess);
 	const auto& Entries = Material->GetGameThreadShaderMap()->GetCompilationOutput().Entries;
@@ -1217,7 +1217,7 @@ static void CheckSceneInputRoundTrip(EMaterialSceneTextureId Id, bool Legacy = f
 	Configuration.Properties.BlendableLocation = EBlendableLocation::BL_SceneColorAfterTonemapping;
 	ASSERT_TRUE(Material->SetMaterialConfiguration(Configuration));
 	EXPECT_EQ(Material->GetGameThreadShaderMap(), Before);
-	EXPECT_TRUE(Material->GetMaterialCompileStatus().IsCurrent());
+	EXPECT_TRUE(Material->GetMaterialResourceStatus().IsReady());
 	Configuration.Properties.bBlendableOutputAlpha = !Configuration.Properties.bBlendableOutputAlpha;
 	ASSERT_TRUE(Material->SetMaterialConfiguration(Configuration));
 	ASSERT_TRUE(Material->CompileEdits());
@@ -1315,7 +1315,7 @@ TEST(FMaterialGraphPersistenceTests, ConfigurationsAndParameterValuesSurviveHist
 		Invalid.Domain=EMaterialDomain::Surface; Invalid.Properties.BlendMode=EMaterialBlendMode::Translucent;
 		EXPECT_FALSE(MaterialEditing::SetConfiguration(*Material, Invalid)); EXPECT_FALSE(Transactions->CanUndo());
 		EXPECT_EQ(Material->GetMaterialContentRevision(), Revision);
-		ASSERT_TRUE(Material->CompileEdits()) << FormatMaterialProgramDiagnostics(Material->GetMaterialCompileDiagnostics());
+		ASSERT_TRUE(Material->CompileEdits()) << FormatMaterialProgramDiagnostics(Material->GetMaterialResourceDiagnostics());
 		const auto Program=Material->GetGameThreadShaderMap(); ASSERT_TRUE(Program);
 		EXPECT_FALSE(std::ranges::contains(Identities,Durin::Testing::StageCodeHashes(*Program))); Identities.push_back(Durin::Testing::StageCodeHashes(*Program));
 		EXPECT_EQ(Program->CompilationOutput.Domain,Configurations[Index].Domain);

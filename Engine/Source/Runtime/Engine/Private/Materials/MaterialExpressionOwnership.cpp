@@ -1,3 +1,4 @@
+#if DURIN_WITH_EDITOR
 #include "MaterialExpressionOwnership.h"
 #include "Materials/MaterialAttributeDefinitionMap.h"
 #include "Materials/MaterialExpressionInputs.h"
@@ -47,7 +48,6 @@ namespace Durin::Private
 	};
 }
 
-#if DURIN_WITH_EDITORONLY_DATA
 namespace Durin::Private
 {
 	auto CollectExpressionLayout(const FMaterialExpressionCollection& Collection) -> FMaterialGraphPresentation
@@ -258,7 +258,6 @@ namespace Durin
 		Owner.PostEditChangeProperty(Event);
 	}
 }
-#endif
 
 namespace Durin::Private
 {
@@ -277,14 +276,12 @@ namespace Durin::Private
 				Valid = false;
 		};
 		for (const auto& Node : Collection.Expressions) VisitStoredMaterialInputs(*Node, Check);
-#if DURIN_WITH_EDITORONLY_DATA
 		if (const auto* Material = Cast<DMaterial>(&Owner))
 		{
 			Check(*Material->GetExpressionInputForProperty(EMaterialProperty::MP_MaterialAttributes));
 			for (const auto& Field : FMaterialAttributeDefinitionMap::GetDefinitions())
 				Check(*Material->GetExpressionInputForProperty(Field.Property));
 		}
-#endif
 		if (!Valid) return std::unexpected("Invalid output selector or reference outside the graph.");
 		for (const DObject* Child : GDObjectArray.GetObjectsWithOuter(&Owner, EObjectQueryScope::LiveOnly))
 			if (Child->IsA(DMaterialExpression::StaticClass()) && !Owned.contains(Child))
@@ -350,3 +347,4 @@ namespace Durin::Private
 		return {.bSucceeded = true};
 	}
 }
+#endif

@@ -1,5 +1,8 @@
 #pragma once
 
+#include "CoreMinimal.h"
+
+#if DURIN_WITH_EDITOR
 #include "Materials/MaterialIR.h"
 
 namespace Durin::MaterialBuildPrivate
@@ -23,3 +26,4 @@ namespace Durin::MaterialBuildPrivate
 	auto ValidateInstruction(const MIR::FValue& Node, const MIR::FValueList& Nodes)
 		-> std::expected<EMaterialEvaluationStage, std::string>;
 }
+#endif

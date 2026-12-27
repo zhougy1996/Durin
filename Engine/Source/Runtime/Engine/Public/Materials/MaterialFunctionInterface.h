@@ -11,10 +11,12 @@
 namespace Durin
 {
 	class DMaterialFunctionInterface;
+#if DURIN_WITH_EDITORONLY_DATA
 	DECLARE_MULTICAST_DELEGATE_OneParam(FMaterialFunctionChangedEvent, const DMaterialFunctionInterface&)
 	ENGINE_API auto GetMaterialFunctionChangedEvent() -> FMaterialFunctionChangedEvent&;
 	// Owning-thread semantic notification shared by all function implementations.
 	ENGINE_API auto NotifyMaterialFunctionChanged(const DMaterialFunctionInterface& Function, bool bRefreshCalls = true) -> void;
+#endif
 	DCLASS()
 	class DMaterialFunctionInterfaceEditorOnlyData : public DObject
 	{
@@ -32,16 +34,14 @@ namespace Durin
 	public:
 		ENGINE_API explicit DMaterialFunctionInterface(const FObjectInitializer& Initializer);
 		auto IsEditorOnly() const -> bool override { return true; }
-		ENGINE_API auto PostInitProperties() -> void override;
 #if DURIN_WITH_EDITORONLY_DATA
+		ENGINE_API auto PostInitProperties() -> void override;
 		virtual auto GetEditorOnlyData() -> DMaterialFunctionInterfaceEditorOnlyData* { return EditorOnlyData.Get(); }
 		virtual auto GetEditorOnlyData() const -> const DMaterialFunctionInterfaceEditorOnlyData* { return EditorOnlyData.Get(); }
-#endif
 		virtual auto GetFunctionSignature() const -> const FMaterialFunctionSignature& = 0;
 		virtual auto GetFunctionDependencies() const
 			-> std::vector<TObjectPtr<DMaterialFunctionInterface>> = 0;
 		virtual auto GetFunctionRevision() const -> uint64 = 0;
-#if DURIN_WITH_EDITORONLY_DATA
 	protected:
 		virtual auto GetEditorOnlyDataClass() const -> DClass* = 0;
 	private:

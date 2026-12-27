@@ -19,11 +19,13 @@ namespace Durin
 	struct FMaterialPSOKey
 	{
 		const FMaterial* Material;
-		uint64 ShaderGeneration;
 		ERHIFeatureLevel FeatureLevel;
 		FSceneRenderPreparationConfig PreparationConfig;
 		FPSOPrecacheVertexFactoryData VertexFactoryData;
 		FPSOPrecacheParams Options;
+#if DURIN_WITH_EDITOR
+		uint64 ShaderGeneration = GetShaderReloadGeneration();
+#endif
 		auto operator==(const FMaterialPSOKey&) const -> bool = default;
 	};
 	struct FMaterialPSOKeyHash
@@ -34,7 +36,9 @@ namespace Durin
 			const auto Combine = [&](size_t Value) { Hash ^= Value + 0x9e3779b9u + (Hash << 6) + (Hash >> 2); };
 			Combine(std::hash<const FMaterial*>{}(Key.Material));
 			Combine(std::hash<const FVertexFactoryType*>{}(Key.VertexFactoryData.GetVertexFactoryType()));
+#if DURIN_WITH_EDITOR
 			Combine(Key.ShaderGeneration);
+#endif
 			Combine(Key.PreparationConfig.Version);
 			const auto& Options = Key.Options;
 			Combine(static_cast<size_t>(Options.Topology));
@@ -68,7 +72,10 @@ namespace Durin
 		}
 		bool IsCurrent() const
 		{
-			return IsPreparationConfigCurrent() && Key->ShaderGeneration == GetShaderReloadGeneration();
+#if DURIN_WITH_EDITOR
+			if (Key->ShaderGeneration != GetShaderReloadGeneration()) return false;
+#endif
+			return IsPreparationConfigCurrent();
 		}
 		void Boost(EPSOPrecachePriority Value)
 		{
@@ -182,8 +189,7 @@ namespace Durin
 		if (!Owner || Owner->IsPendingKill()
 			|| Owner->GetMaterialResource(Params.FeatureLevel, Params.Material->Configuration.Quality) != Params.Material.get())
 			return 0;
-		const auto Generation = GetShaderReloadGeneration();
-		FMaterialPSOKey Key{Params.Material.get(), Generation, Params.FeatureLevel, Params.PreparationConfig,
+		FMaterialPSOKey Key{Params.Material.get(), Params.FeatureLevel, Params.PreparationConfig,
 			Params.VertexFactoryData, Options};
 		std::unique_lock Lock(State->Mutex);
 		if (State->Closed || PreparationConfigVersion != Params.PreparationConfig.Version) return 0;

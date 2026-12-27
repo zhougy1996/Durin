@@ -1,5 +1,8 @@
 #pragma once
+
 #include "CoreMinimal.h"
+
+#if DURIN_WITH_EDITOR
 #include "PackageLoadTransaction.h"
 #include "Misc/UnifiedError.h"
 #include "Asset/LoadErrors.h"
@@ -123,3 +126,4 @@ namespace Durin::AssetPrivate
 		uint64 ReusedSourceProjections = 0;
 	};
 }
+#endif

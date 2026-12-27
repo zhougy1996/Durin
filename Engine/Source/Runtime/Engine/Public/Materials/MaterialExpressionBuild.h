@@ -1,6 +1,8 @@
 #pragma once
 
 #include "CoreMinimal.h"
+
+#if DURIN_WITH_EDITOR
 #include "Materials/MaterialExpression.h"
 #include "Materials/MaterialExpressionIO.h"
 #include "Materials/MaterialCompiledLayout.h"
@@ -154,3 +156,4 @@ namespace Durin
 			FBuildEnvironment Environment = {}) -> FBuildResult;
 	}
 }
+#endif

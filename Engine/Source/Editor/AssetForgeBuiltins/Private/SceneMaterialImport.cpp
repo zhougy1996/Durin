@@ -123,7 +123,7 @@ namespace Durin::AssetForge::Builtins
 		auto MapParameters(const DMaterial& Parent, const FImportedSurface& Surface,
 			auto Matched, auto Missing) -> bool
 		{
-			const auto Reachable = Parent.GetParameterReachability();
+			const auto Reachable = Parent.GetAuthoredParameterReachability();
 			bool Any = false;
 			using P = EMaterialProperty;
 			using V = FMaterialParameterValue;

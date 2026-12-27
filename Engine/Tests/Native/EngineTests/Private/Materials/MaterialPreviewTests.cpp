@@ -199,7 +199,7 @@ TEST_F(FMaterialSceneTests, PostProcessFadeSourcesPreserveCameraOrder)
 	TStrongObjectPtr<DMaterial> Base(NewObject<DMaterial>());
 	ASSERT_NO_FATAL_FAILURE(Tests::BuildFadeMaterial(Base.Get()));
 	FAssetCompilingManager::Get().FinishCompilationForObject(*Base);
-	for (const auto& Diagnostic : Base->GetMaterialCompileDiagnostics()) ADD_FAILURE() << Diagnostic.Message;
+	for (const auto& Diagnostic : Base->GetMaterialResourceDiagnostics()) ADD_FAILURE() << Diagnostic.Message;
 	ASSERT_TRUE(Base->GetGameThreadShaderMap());
 	TStrongObjectPtr<DMaterialInstanceDynamic> First(DMaterialInstanceDynamic::Create(Base.Get()));
 	TStrongObjectPtr<DMaterialInstanceDynamic> Second(DMaterialInstanceDynamic::Create(Base.Get()));

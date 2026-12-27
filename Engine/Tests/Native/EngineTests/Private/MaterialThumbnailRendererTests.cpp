@@ -328,7 +328,7 @@ TEST(FMaterialThumbnailRendererTests,
 	auto* Material = Durin::Cast<Durin::DMaterial>(LoadedObject);
 	ASSERT_NE(Material, nullptr);
 	(void)Durin::FAssetCompilingManager::Get().FinishCompilationForObject(*Material);
-	ASSERT_TRUE(Material->GetMaterialCompileStatus().IsCurrent());
+	ASSERT_TRUE(Material->GetMaterialResourceStatus().IsReady());
 
 	Durin::FSoftObjectPath SpherePath;
 	ASSERT_TRUE(Durin::FSoftObjectPath::TryCreate(
@@ -353,17 +353,17 @@ TEST(FMaterialThumbnailRendererTests,
 		Durin::ProcessAsyncLoading(100.0, 16);
 		const auto CurrentProgram = Material->GetGameThreadShaderMap();
 		ASSERT_TRUE(Durin::RequestMaterialRecompile(*Material));
-		ASSERT_TRUE(Material->GetMaterialCompileStatus().IsCurrent());
+		ASSERT_TRUE(Material->GetMaterialResourceStatus().IsReady());
 		ASSERT_TRUE(CurrentProgram);
 		ASSERT_TRUE(Material->GetGameThreadShaderMap());
 		EXPECT_EQ(Material->GetGameThreadShaderMap(), CurrentProgram);
-		EXPECT_TRUE(Material->HasValidGameThreadShaderMap());
+		EXPECT_TRUE(Material->GetGameThreadShaderMap());
 		EXPECT_EQ(Renderer.PrepareDraw(Material, Context), false);
 		EXPECT_TRUE(Durin::FThumbnailManagerTestAccess::IsWaiting(Context))
 			<< Durin::FThumbnailManagerTestAccess::GetDiagnostic(Context);
 
 		(void)Durin::FAssetCompilingManager::Get().FinishCompilationForObject(*Material);
-		ASSERT_TRUE(Material->GetMaterialCompileStatus().IsCurrent());
+		ASSERT_TRUE(Material->GetMaterialResourceStatus().IsReady());
 
 		ASSERT_TRUE(Sphere->Build(Durin::EStaticMeshBuildMode::Asynchronous, {.bMarkPackageDirty = false})) << Error;
 		ASSERT_TRUE(Sphere->IsCompiling());

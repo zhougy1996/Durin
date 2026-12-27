@@ -195,13 +195,13 @@ namespace
 		if (BlendMode == Durin::EMaterialBlendMode::Translucent)
 			EXPECT_TRUE(Material->SetScalarParameterValue(
 				Durin::AssetForge::Builtins::MaterialParameters::OpacityName(), Opacity));
-		if (Material->GetMaterialCompileStatus().State
-			== Durin::EMaterialCompileState::NeverRequested)
+		if (Material->GetMaterialResourceStatus().State
+			== Durin::EMaterialResourceState::Unrequested)
 			EXPECT_TRUE(Durin::RequestMaterialRecompile(*Material));
 		Durin::DObject* Object = Material;
 		Durin::FAssetCompilingManager::Get().FinishCompilationForObjects(
 			std::span<Durin::DObject* const>(&Object, 1));
-		if (!Material->GetMaterialCompileStatus().IsCurrent()
+		if (!Material->GetMaterialResourceStatus().IsReady()
 			|| !Material->GetGameThreadShaderMap())
 		{
 			ADD_FAILURE() << "GBuffer qualification material compilation failed: "
