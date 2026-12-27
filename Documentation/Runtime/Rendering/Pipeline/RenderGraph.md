@@ -15,7 +15,7 @@ The authoring sequence follows the same setup/execute separation as
    pass if detailed inspection is needed. Register external resources or
    declare graph-owned textures and buffers.
 2. Call `AllocParameters<T>()`, fill the declared inputs and outputs, then pass
-   the reference to `AddPass` or `AddRasterPass`. Repeat in
+   the pointer to `AddPass` or `AddRasterPass`. Repeat in
    producer-before-consumer order. Callbacks run later during execution.
 3. Queue extractions for resources needed outside the graph, or mark passes with
    external effects as roots. Call `Execute(CommandList, Allocator)` once before using extracted outputs.
@@ -33,7 +33,7 @@ The builder constructs each `TRDGLambdaPass` in the graph arena with its
 concrete callback inline. The registry owns stable `FRDGPass` pointers and
 destroys captures even when a pass is culled or the graph never executes.
 Immediate, owned-list and parallel raster callbacks use the same registry.
-Scheduled passes borrow immutable parameters. The internal `FRDGSentinelPass`
+Scheduled passes borrow parameters finalized before recording. The internal `FRDGSentinelPass`
 processes export barriers and releases without a user callback or parameters.
 
 Use `RDG_EVENT_NAME("Scene.Lighting")` for literals and other compile-time
@@ -88,7 +88,7 @@ adding a resource transition. RDG prepares the declared views before building
 the resource table. Shader-visible SRVs and samplers consume table indices in
 declaration order. An opaque sampler pointer contributes a resource reference
 without a graph transition. A single opaque member marked as a uniform buffer
-binding supplies the constant bytes. Unbound opaque fields remain CPU-only.
+binding supplies the constant bytes. CPU-only fields need no binding.
 
 Compiled passes and the final epilogue own `FRDGBarrierBatch` records.
 `FRDGBufferTransition` carries the graph-local buffer ID and the access
@@ -314,8 +314,7 @@ structure name, size, alignment, and ordered member descriptions. Supported
 members are texture, buffer, color attachment,
 depth/stencil attachment, and managed-texture wrappers. Members may also be
 fixed arrays or nested registered parameter structures. A default-constructed
-texture, buffer, view, or attachment reference omits that resource use. A CPU-only
-member declared with `MakeRDGOpaqueMemberMetadata` participates in coverage only.
+texture, buffer, view, or attachment reference omits that resource use.
 Declare fields with BEGIN and END macros so the C++ member and its metadata use
 the same field declaration. Put each field invocation on its own line.
 The owning translation unit defines the metadata accessor.
@@ -336,7 +335,7 @@ and result-access intent.
 metadata constructors describe category and shape only. One cached layout can
 serve graphics, compute, and copy declarations without retaining instance or
 graph state. Submission validates both forms and registers distinct resources.
-Compilation resolves exact accesses from the immutable parameter object.
+Compilation resolves exact accesses from immutable resource declarations.
 A dynamic read cannot write or discard, and write/read-write requires write
 access. All builds validate resource category, handle ownership and exact range
 even for culled passes. Debug and Release also validate pass domain and shader decoration. Dynamic access has no managed exit
@@ -351,29 +350,28 @@ queue handoffs use the whole buffer. It uses one inline tracking state.
 The first typed use in each module compiles that constexpr-friendly metadata
 into one function-local immutable `FRDGParameterLayout`. The layout owns
 root-relative leaf and element offsets, deterministic field paths, compact
-category indices and a name-sorted shader-binding index. Malformed metadata
-is fatal during layout construction. The builder stores the layout reference
-with the parameter allocation. Submission checks the allocation's identity,
-address and construction state. The pass and its recording scopes borrow
-that allocation, including when a child command list inherits the scope.
+category indices and a name-sorted shader-binding index. Pass submission resolves the layout before publication. Malformed metadata
+is fatal during layout construction. Each pass stores a view of the submitted
+data, typed layout and graph. Recording scopes borrow that view.
 
-Declared members must account for the whole structure. A standard-layout
-structure places each member at the aligned end of the previous one, so the
-layout builder verifies each declared offset against that position and verifies
-that the last member plus its tail padding reaches the structure size. An
-unaccounted gap is a metadata error, not an empty use set: an omitted member
-would otherwise drop its use, dependency and barrier from every graph that
-submits the structure, and no other diagnostic would name it. A structure that
-declares no graph uses is exempt because it has no coverage to prove. Metadata
-assembled without the typed builders leaves the member alignment unset and is
-therefore reported but not coverage-verified. CPU-only members are declared with
-`MakeRDGOpaqueMemberMetadata`: they complete coverage, contribute no leaf, use,
-dependency or transition, and remain plain fields of the submitted object.
+Declare every resource, attachment, nested resource structure and shader binding
+in metadata. Typed field declarations bind the C++ field and its description
+together. Handwritten declarations must maintain the same correspondence.
+Layout construction checks declared offsets, ordering, bounds and resource
+wrapper types and alignment. Plain CPU fields and padding need no entries. Use
+`MakeRDGOpaqueMemberMetadata` for shader inputs such as samplers and constant data.
 
-The first submission makes the parameter object read-only, including through
-previously obtained aliases. Checked builds verify the submitted parameter
-block before compilation. Further passes may
-reuse the same object. Shader helpers that clear unused fields require a fresh
+`AllocParameters<T>()` returns a graph-owned `T*`. Submit it to the same builder
+as `const T*`. From first submission onward all aliases must leave resource
+declarations and shader bindings unchanged. A producer may retain a reference
+to a separate CPU-only result field and
+publish its value during resource resolution. It must write once, after its
+inputs are ready and before recording starts. Consumers read the same
+graph-owned block after publication. Copying the field during declaration
+does not capture a later update. Resource discovery, culling and scheduling
+must never depend on such a field.
+
+Further passes may reuse the same object. Shader helpers that clear unused fields require a fresh
 mutable block. `FRDGPass::GetParameters()` returns a borrowed `FRDGParameterStruct`
 for an authored pass. Its layout, data address and graph identity remain bound
 together during declaration and recording. `Enumerate` walks the flattened
@@ -393,7 +391,7 @@ is local to its category and valid only when `LastDeclaredPass` matches the curr
 declaration. Lifetime and alias analysis visit each distinct resource once.
 A pass stores a uniform texture range inline and expands distinct ranges
 into pass-local subresource entries. Each buffer stores one combined access mask.
-Explicit capture reads the immutable parameter block for field paths and ranges.
+Explicit capture reads the frozen resource declarations for field paths and ranges.
 Submission validates handles and known ranges immediately. Pending ranges
 are checked before barrier planning, including declarations removed by culling.
 Debug and Release additionally diagnose incompatible access and overlapping fields. Production and test passes submit
@@ -401,12 +399,11 @@ a complete parameter object and a typed callback through `AddPass`. Passes with
 no resource dependencies use an empty parameter structure.
 Dependency analysis and barrier planning share the resolved resource states.
 
-The graph's CPU arena owns parameter storage, destructor records and the
-resource declaration arrays of authored passes. Parameter references share
-one graph lifetime token. Each submission checks the token, allocation index,
-data address and construction state. Graph teardown invalidates references and
-destroys constructed parameters in reverse allocation order before releasing
-the arena. Culling and early execution returns preserve parameter storage.
+The graph's CPU arena owns pass parameters and other graph objects. Callers
+must stop using pointers at builder destruction. Parallel recording may defer
+teardown to the graph delete task. The arena destroys nontrivial objects in reverse
+construction order before releasing storage. Culling and early execution
+returns preserve parameter storage.
 Raster passes keep fixed-capacity indices into the declared uses, with color
 slots in binding order followed by the optional depth/stencil slot.
 

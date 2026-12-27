@@ -361,8 +361,7 @@ namespace Durin
 			MakeRDGResourceParameterMemberMetadata<P, decltype(InstanceIds), FRDGBufferParameter>(
 				"InstanceIds", offsetof(P, InstanceIds), ERDGParameterMemberKind::Buffer, ERDGResourceKind::Buffer,
 				ERDGParameterRangeKind::BufferBytes, ERDGUse::Read, ERHIAccess::VertexBufferRead),
-			MakeRDGIndirectArgumentMetadata<P, decltype(DrawIndirectArgsBuffer)>("DrawIndirectArgsBuffer", offsetof(P, DrawIndirectArgsBuffer)),
-			MakeRDGOpaqueMemberMetadata<P, decltype(Result)>("Result", offsetof(P, Result))};
+			MakeRDGIndirectArgumentMetadata<P, decltype(DrawIndirectArgsBuffer)>("DrawIndirectArgsBuffer", offsetof(P, DrawIndirectArgsBuffer))};
 		static const auto Metadata = MakeInlineRDGParametersMetadata<P>("FInstanceCullingDrawParams", Members);
 		return &Metadata;
 	}
@@ -631,7 +630,7 @@ namespace Durin
 		const auto PassName = std::format("Scene.{}.GPUCulling", PassNames[static_cast<size_t>(Phase)]);
 		using FState = FInstanceCullingResources::FState;
 		const auto AddBin = [&]<typename T>(auto& Bin, const FBinSize& Size,
-			FState::TKernel<T> FState::* KernelMember, TRDGParametersRef<typename T::FParameters>& Parameters) {
+			FState::TKernel<T> FState::* KernelMember, typename T::FParameters* Parameters) {
 			const bool Single = std::is_same_v<T, FUnCulledInstanceShader>;
 			constexpr uint32 ItemStride = sizeof(FBalancer::FPackedItem);
 			const auto Items = Graph.CreateBuffer({

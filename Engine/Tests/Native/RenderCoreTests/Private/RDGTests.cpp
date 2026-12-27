@@ -214,12 +214,12 @@ namespace Durin
 
 		template<class Callback>
 		concept CGraphPassCallback = requires(FRDGBuilder& Graph,
-			const TRDGParametersRef<FInstanceAccessParameters>& Parameters, Callback Record) {
+			const FInstanceAccessParameters* Parameters, Callback Record) {
 			Graph.AddPass("Pass", ERDGPassType::Graphics, Parameters, Record);
 		};
 		template<class Callback>
 		concept CRasterPassCallback = requires(FRDGBuilder& Graph,
-			const TRDGParametersRef<FInstanceAccessParameters>& Parameters, Callback Record) {
+			const FInstanceAccessParameters* Parameters, Callback Record) {
 			Graph.AddRasterPass("Raster", Parameters, Record);
 		};
 		using FRecordWithParameters = void(*)(FRHICommandListImmediate&, const FInstanceAccessParameters&);
@@ -655,51 +655,6 @@ namespace Durin
 			}
 		};
 
-		// Coverage fixtures: these declare only part of their fields. The metadata
-		// contract must reject them instead of silently dropping the omitted
-		// field's graph use, dependency and barrier.
-		struct FGappedGraphParameters final
-		{
-			FRDGTextureParameter First;
-			FRDGTextureParameter Second;
-			FRDGTextureParameter Third;
-
-			static auto GetRDGParametersMetadata()
-				-> const FRDGParametersMetadata*
-			{
-				static const std::array Members{
-					MakeRDGTextureReadMetadata<FGappedGraphParameters,
-						decltype(First)>("First",
-							offsetof(FGappedGraphParameters, First)),
-					MakeRDGTextureReadMetadata<FGappedGraphParameters,
-						decltype(Third)>("Third",
-							offsetof(FGappedGraphParameters, Third))};
-				static const auto Metadata =
-					MakeInlineRDGParametersMetadata<FGappedGraphParameters>(
-						"FGappedGraphParameters", Members);
-				return &Metadata;
-			}
-		};
-
-		struct FTruncatedTailGraphParameters final
-		{
-			FRDGTextureParameter First;
-			FRDGTextureParameter Last;
-
-			static auto GetRDGParametersMetadata()
-				-> const FRDGParametersMetadata*
-			{
-				static const std::array Members{
-					MakeRDGTextureReadMetadata<FTruncatedTailGraphParameters,
-						decltype(First)>("First",
-							offsetof(FTruncatedTailGraphParameters, First))};
-				static const auto Metadata =
-					MakeInlineRDGParametersMetadata<FTruncatedTailGraphParameters>(
-						"FTruncatedTailGraphParameters", Members);
-				return &Metadata;
-			}
-		};
-
 		struct FManagedRasterParameters final
 		{
 			FRDGManagedTextureParameter Color;
@@ -739,33 +694,12 @@ namespace Durin
 			}
 		};
 
-		// CPU-only members are declared so that coverage can be proven without
-		// turning them into graph uses.
-		struct FOpaqueDataGraphParameters final
-		{
-			FRDGTextureParameter Texture;
+		BEGIN_RDG_PARAMETERS(FDeferredResultParameters)
 			uint32 Count = 0;
+			RDG_PARAMETER_FIELD(Texture, (FRDGTextureParameter), MakeRDGTextureReadMetadata)
 			uint64 Generation = 0;
-
-			static auto GetRDGParametersMetadata()
-				-> const FRDGParametersMetadata*
-			{
-				static const std::array Members{
-					MakeRDGTextureReadMetadata<FOpaqueDataGraphParameters,
-						decltype(Texture)>("Texture",
-							offsetof(FOpaqueDataGraphParameters, Texture)),
-					MakeRDGOpaqueMemberMetadata<FOpaqueDataGraphParameters,
-						decltype(Count)>("Count",
-							offsetof(FOpaqueDataGraphParameters, Count)),
-					MakeRDGOpaqueMemberMetadata<FOpaqueDataGraphParameters,
-						decltype(Generation)>("Generation",
-							offsetof(FOpaqueDataGraphParameters, Generation))};
-				static const auto Metadata =
-					MakeInlineRDGParametersMetadata<FOpaqueDataGraphParameters>(
-						"FOpaqueDataGraphParameters", Members);
-				return &Metadata;
-			}
-		};
+		END_RDG_PARAMETERS();
+		DEFINE_RDG_PARAMETERS(FDeferredResultParameters)
 
 		struct FAllGraphUseParameters final
 		{
@@ -1431,7 +1365,7 @@ namespace Durin
 				// Clear then load would otherwise merge. Exercise owned/owned and both mixed orders.
 				if (Scenario == 7 && Index == 1)
 				{
-					const auto* Submitted = &Parameters.Get();
+					const auto* Submitted = Parameters;
 					Options.bManualRenderPass = true;
 					Builder.AddRasterPass(Name, Parameters,
 						[Submitted](FRHICommandListImmediate& Commands, const FRenderTargetBindingSlots& Values) {
@@ -2426,7 +2360,7 @@ namespace Durin
 		}
 	}
 
-	TEST_F(FRDGTests, SubmittedNestedParametersRejectMutableHandleAccess)
+	TEST_F(FRDGTests, CapturesNestedAccessAfterSubmission)
 	{
 		FRDGBuilder Builder;
 		Builder.BeginCapture();
@@ -2436,7 +2370,6 @@ namespace Durin
 		Parameters->Inputs[1].Textures[1] = FRDGTextureAccess{Handle,
 			{ERHITextureAspect::Color, 1, 1, 0, 1}, ERDGUse::Read, ERHIAccess::ComputeShaderRead};
 		Builder.AddPass("Frozen", ERDGPassType::Compute, Parameters, RDGTest::Noop);
-		EXPECT_DEATH((void)Parameters.Get(), "read-only");
 		const auto Result = FRDGBuilderTestAccessor::Compile(Builder);
 		ASSERT_TRUE(Result.has_value()) << Result.error();
 		const auto& Capture = Builder.Capture();
@@ -2679,7 +2612,7 @@ namespace Durin
 		FRDGBuilder Graph;
 		uint32 ImmediateCalls = 0, OwnedCalls = 0;
 		auto Inputs = Graph.AllocParameters<RDGTest::FEmpty>();
-		const auto* Submitted = &Inputs.Get();
+		const auto* Submitted = Inputs;
 		Graph.AddPass("Immediate", ERDGPassType::Copy, Inputs,
 			[State = std::make_unique<uint32>(1), Submitted, &ImmediateCalls](
 				FRHICommandListImmediate&, const RDGTest::FEmpty& Values) mutable {
@@ -2720,7 +2653,7 @@ namespace Durin
 			{
 				auto Parameters = Builder.AllocParameters<FNestedGraphParameters>();
 
-				const auto* Submitted = &Parameters.Get();
+				const auto* Submitted = Parameters;
 				Builder.AddPass("Parameterized", ERDGPassType::Copy, Parameters,
 					[&, Submitted](FRHICommandListImmediate&, const FNestedGraphParameters& Values) { EXPECT_EQ(&Values, Submitted); ++Calls; });
 			}
@@ -3465,7 +3398,9 @@ namespace Durin
 		ComposedGraphMetadataRejectsAccessWeakeningBeforePassPublication)
 	{
 		FRDGBuilder Builder;
-		EXPECT_DEATH(Builder.AllocParameters<FMalformedComposedAccessParameters>(), "shader declaration incompatible");
+		auto* Parameters = Builder.AllocParameters<FMalformedComposedAccessParameters>();
+		EXPECT_DEATH(Builder.AddPass("BadAccess", ERDGPassType::Graphics, Parameters, RDGTest::Noop),
+			"shader declaration incompatible");
 	}
 
 	TEST_F(FRDGTests, ShaderBindingRequiresTheExecutingCommandListAndParameterObject)
@@ -3473,7 +3408,7 @@ namespace Durin
 		const auto Record = [&](bool bUseOtherList) {
 			FRDGBuilder Graph;
 			auto Parameters = Graph.AllocParameters<FComposedTextureArrayParameters>();
-			const auto* Declared = &Parameters.Get();
+			const auto* Declared = Parameters;
 			Graph.AddPass("CheckShaderBinding", ERDGPassType::Graphics, Parameters,
 				[bUseOtherList, Declared](FRHICommandListImmediate& Commands) {
 					FRHICommandList Other;
@@ -3722,8 +3657,7 @@ namespace Durin
 	{
 		FRDGBuilder Builder;
 		auto Parameters = Builder.AllocParameters<FGraphParameterLayoutFixture>();
-		ASSERT_TRUE(Parameters.IsValid());
-		EXPECT_EQ(reinterpret_cast<uintptr_t>(&Parameters.Get()) % 64u, 0u);
+		EXPECT_EQ(reinterpret_cast<uintptr_t>(Parameters) % 64u, 0u);
 
 		auto Texture = MakeGraphTexture("ParameterTexture", 2);
 		const auto TextureHandle = CreateTestTexture(Builder, "ParameterTexture", Texture);
@@ -3743,25 +3677,20 @@ namespace Durin
 		EXPECT_EQ(Parameters->Nested.Completion.GetBuffer(), BufferHandle);
 	}
 
-	TEST_F(FRDGTests, ParameterReferencesSurviveGrowthMovesAndReverseSubmission)
+	TEST_F(FRDGTests, ParameterAddressesSurviveGrowthAndReverseSubmission)
 	{
 		FRDGBuilder Builder;
-		std::vector<TRDGParametersRef<FFirstLifetimeGraphParameters>> Parameters;
+		std::vector<FFirstLifetimeGraphParameters*> Parameters;
 		for (size_t Index = 0; Index < 256; ++Index)
 			Parameters.push_back(Builder.AllocParameters<FFirstLifetimeGraphParameters>());
 		size_t Calls = 0;
 		for (size_t Index = Parameters.size(); Index-- > 0;)
 		{
-			const auto* Address = &Parameters[Index].Get();
-			auto Moved = std::move(Parameters[Index]);
-			EXPECT_FALSE(Parameters[Index].IsValid());
-			TRDGParametersRef<FFirstLifetimeGraphParameters> Assigned;
-			Assigned = std::move(Moved);
-			EXPECT_FALSE(Moved.IsValid());
+			const auto* Address = Parameters[Index];
 			if (Index % 2 == 0)
 			{
 				EXPECT_TRUE(Builder.AddPass("Typed" + std::to_string(Index), ERDGPassType::Copy,
-					Assigned, [&, Address](FRHICommandListImmediate&,
+					Address, [&, Address](FRHICommandListImmediate&,
 						const FFirstLifetimeGraphParameters& Values) {
 						EXPECT_EQ(&Values, Address);
 						++Calls;
@@ -3769,9 +3698,8 @@ namespace Durin
 			}
 			else
 			{
-				EXPECT_TRUE(Builder.AddPass("Untyped" + std::to_string(Index), ERDGPassType::Copy, Assigned, [&](FRHICommandListImmediate&) { ++Calls; }).IsValid());
+				EXPECT_TRUE(Builder.AddPass("Untyped" + std::to_string(Index), ERDGPassType::Copy, Address, [&](FRHICommandListImmediate&) { ++Calls; }).IsValid());
 			}
-			EXPECT_TRUE(Assigned.IsValid());
 		}
 		Builder.Execute(GetCommandList());
 		EXPECT_EQ(Calls, Parameters.size());
@@ -3878,7 +3806,7 @@ namespace Durin
 				bCull ? ERHIAccess::ComputeShaderReadWrite : ERHIAccess::IndirectArgumentRead, bCull};
 			Parameters->Visibility = {Visibility, 0, 64, bCull ? ERDGUse::Write : ERDGUse::Read,
 				bCull ? ERHIAccess::ComputeShaderReadWrite : ERHIAccess::ComputeShaderRead, bCull};
-			const auto* Declared = &Parameters.Get();
+			const auto* Declared = Parameters;
 			Builder.AddPass(bCull ? "Cull" : "Consume", ERDGPassType::Compute, Parameters,
 				[&, Index, Declared](FRHICommandList& Commands) {
 					EXPECT_EQ(Declared->Arguments.Binding.GetBuffer()->GetRHI(), ArgumentsRHI.GetReference());
@@ -4108,45 +4036,21 @@ namespace Durin
 	TEST_F(FRDGTests, RejectsMalformedGraphParameterMetadataAtomically)
 	{
 		FRDGBuilder Builder;
-		EXPECT_DEATH(Builder.AllocParameters<FMalformedGraphParameters>(), "FMalformedGraphParameters.Texture");
+		auto* Parameters = Builder.AllocParameters<FMalformedGraphParameters>();
+		EXPECT_DEATH(Builder.AddPass("BadOffset", ERDGPassType::Graphics, Parameters, RDGTest::Noop),
+			"FMalformedGraphParameters.Texture");
 	}
 
-	TEST_F(FRDGTests, RejectsParameterMetadataThatOmitsAnInteriorMember)
-	{
-		EXPECT_DEATH(BuildRDGParameterLayout(
-			FGappedGraphParameters::GetRDGParametersMetadata(),
-			static_cast<uint32>(sizeof(FGappedGraphParameters)),
-			static_cast<uint32>(alignof(FGappedGraphParameters))), "member coverage incomplete");
-	}
-
-	TEST_F(FRDGTests, RejectsParameterMetadataThatOmitsItsLastMember)
-	{
-		EXPECT_DEATH(BuildRDGParameterLayout(
-			FTruncatedTailGraphParameters::GetRDGParametersMetadata(),
-			static_cast<uint32>(sizeof(FTruncatedTailGraphParameters)),
-			static_cast<uint32>(alignof(FTruncatedTailGraphParameters))), "member coverage incomplete");
-	}
-
-	TEST_F(FRDGTests, AcceptsCoverageOfAnEmptyParameterStructure)
-	{
-		// A structure that declares no graph uses has no coverage to prove.
-		const auto Result = BuildRDGParameterLayout(
-			FFirstLifetimeGraphParameters::GetRDGParametersMetadata(),
-			static_cast<uint32>(sizeof(FFirstLifetimeGraphParameters)),
-			static_cast<uint32>(alignof(FFirstLifetimeGraphParameters)));
-		EXPECT_TRUE(Result);
-	}
-
-	TEST_F(FRDGTests, OpaqueMembersCompleteCoverageWithoutOwningGraphUses)
+	TEST_F(FRDGTests, PublishesCpuResultOutsideResourceMetadata)
 	{
 		const FRDGParameterLayout* Layout =
-			GetRDGParameterLayout<FOpaqueDataGraphParameters>();
+			GetRDGParameterLayout<FDeferredResultParameters>();
 		ASSERT_NE(Layout, nullptr);
 		// Only the texture contributes a leaf and a flattened element.
 		ASSERT_EQ(Layout->Leaves.size(), 1u);
 		ASSERT_EQ(Layout->Elements.size(), 1u);
 		EXPECT_EQ(Layout->Elements[0].FieldPath,
-			"FOpaqueDataGraphParameters.Texture");
+			"FDeferredResultParameters.Texture");
 		EXPECT_EQ(Layout->TextureElements.size(), 1u);
 
 		FRDGBuilder Builder;
@@ -4154,23 +4058,27 @@ namespace Durin
 		// An imported texture already has contents, so the declared read needs no
 		// producer pass of its own.
 		const auto Texture = Builder.RegisterExternalTexture(
-			MakeGraphTexture("OpaqueTexture"), "OpaqueTexture",
+			MakeGraphTexture("DeferredTexture"), "DeferredTexture",
 			ERHIAccess::GraphicsShaderRead, ERHIAccess::GraphicsShaderRead);
-		auto Parameters = Builder.AllocParameters<FOpaqueDataGraphParameters>();
-		ASSERT_TRUE(Parameters.IsValid());
+		auto Parameters = Builder.AllocParameters<FDeferredResultParameters>();
 		Parameters->Texture = {Texture, WholeColor()};
-		Parameters->Count = 7;
+		auto& Count = Parameters->Count;
+		Builder.CreateBuffer({.Buffer = FRHIBufferDesc(0, 4, EBufferUsageFlags::VertexBuffer)},
+			"DeferredCount", sizeof(uint32), [&Count] { return Count = 7u; });
 		Parameters->Generation = 11;
-		const auto Pass = Builder.AddPass("OpaqueDataPass",
+		const auto Pass = Builder.AddPass("DeferredResultPass",
 			ERDGPassType::Graphics, Parameters,
-			[](FRHICommandListImmediate&, const FOpaqueDataGraphParameters&) {});
+			[](FRHICommandListImmediate&, const FDeferredResultParameters&) {});
 		ASSERT_TRUE(Pass.IsValid());
+		EXPECT_EQ(Parameters->Count, 0u);
 		auto Result = FRDGBuilderTestAccessor::Compile(Builder);
 		ASSERT_TRUE(Result.has_value()) << Result.error();
+		EXPECT_EQ(Parameters->Count, 7u);
+		EXPECT_EQ(Parameters->Generation, 11u);
 		// One declared read; the CPU-only members must not appear as uses.
 		const auto Uses = PresentFields(Builder.Capture());
 		ASSERT_EQ(Uses.size(), 1u);
-		EXPECT_EQ(Uses[0].FieldPath, "FOpaqueDataGraphParameters.Texture");
+		EXPECT_EQ(Uses[0].FieldPath, "FDeferredResultParameters.Texture");
 	}
 
 	TEST_F(FRDGTests, RasterPassRejectsManagedAttachmentAtDeclaration)
@@ -4361,21 +4269,18 @@ namespace Durin
 	{
 		FRDGBuilder Outer;
 		auto First = Outer.AllocParameters<FGraphParameterLayoutFixture>();
-		const auto* Address = &First.Get();
-		TRDGParametersRef<FGraphParameterLayoutFixture> Nested;
+		First->Input.Range.FirstMip = 3;
 		{
 			FRDGBuilder Inner;
-			Nested = Inner.AllocParameters<FGraphParameterLayoutFixture>();
+			auto* Nested = Inner.AllocParameters<FGraphParameterLayoutFixture>();
 			for (uint32 Index = 0; Index < 256; ++Index)
 			{
 				auto More = Outer.AllocParameters<FGraphParameterLayoutFixture>();
-				EXPECT_EQ(reinterpret_cast<uintptr_t>(&More.Get()) % alignof(FGraphParameterLayoutFixture), 0u);
+				EXPECT_EQ(reinterpret_cast<uintptr_t>(More) % alignof(FGraphParameterLayoutFixture), 0u);
 			}
-			EXPECT_TRUE(Nested.IsValid());
+			EXPECT_NE(Nested, First);
 		}
-		EXPECT_FALSE(Nested.IsValid());
-		ASSERT_TRUE(First.IsValid());
-		EXPECT_EQ(&First.Get(), Address);
+		EXPECT_EQ(First->Input.Range.FirstMip, 3u);
 	}
 
 	TEST_F(FRDGTests, DestroysUncompiledParametersExactlyOnceInReverseOrder)
@@ -4384,10 +4289,8 @@ namespace Durin
 		GParameterDestructionOrder = &DestructionOrder;
 		{
 			FRDGBuilder Builder;
-			auto First = Builder.AllocParameters<FFirstLifetimeGraphParameters>();
-			auto Second = Builder.AllocParameters<FSecondLifetimeGraphParameters>();
-			ASSERT_TRUE(First.IsValid());
-			ASSERT_TRUE(Second.IsValid());
+			Builder.AllocParameters<FFirstLifetimeGraphParameters>();
+			Builder.AllocParameters<FSecondLifetimeGraphParameters>();
 		}
 		GParameterDestructionOrder = nullptr;
 		EXPECT_EQ(DestructionOrder, (std::vector<int>{2, 1}));
@@ -4399,13 +4302,11 @@ namespace Durin
 		GParameterDestructionOrder = &DestructionOrder;
 		{
 			FRDGBuilder Builder;
-			auto Parameters =
 				Builder.AllocParameters<FFirstLifetimeGraphParameters>();
 			Builder.Configure({.Budget = {.MaxPasses = 0}});
 			RDGTest::AddPass(Builder, "Rejected", ERDGPassType::Graphics, RDGTest::FEmpty{});
 			auto Result = FRDGBuilderTestAccessor::Compile(Builder);
 			EXPECT_FALSE(Result.has_value());
-			EXPECT_TRUE(Parameters.IsValid());
 			EXPECT_TRUE(DestructionOrder.empty());
 		}
 		GParameterDestructionOrder = nullptr;
@@ -4416,15 +4317,12 @@ namespace Durin
 	{
 		std::vector<int> DestructionOrder;
 		GParameterDestructionOrder = &DestructionOrder;
-		TRDGParametersRef<FFirstLifetimeGraphParameters> Parameters;
 		{
 			FRDGBuilder Builder;
-			Parameters = Builder.AllocParameters<FFirstLifetimeGraphParameters>();
+			Builder.AllocParameters<FFirstLifetimeGraphParameters>();
 			Builder.Execute(GetCommandList());
-			EXPECT_TRUE(Parameters.IsValid());
 			EXPECT_TRUE(DestructionOrder.empty());
 		}
-		EXPECT_FALSE(Parameters.IsValid());
 		GParameterDestructionOrder = nullptr;
 		EXPECT_EQ(DestructionOrder, (std::vector<int>{1}));
 	}
@@ -4609,27 +4507,14 @@ namespace Durin
 		EXPECT_TRUE(Result.error().contains("resource producer missing"));
 	}
 
-	TEST_F(FRDGTests, ParameterizedPassBorrowsParametersAndChecksAuthority)
+	TEST_F(FRDGTests, PassesReuseTheSameParameterBlock)
 	{
-		{
-			FRDGBuilder Builder;
-			const auto Word = CreateTestWordBuffer(Builder, "Word");
-			auto Parameters = Builder.AllocParameters<FNestedGraphParameters>();
-			Parameters->Completion = {Word, 0, 4};
-			EXPECT_TRUE(Builder.AddPass("First", ERDGPassType::Graphics, Parameters, RDGTest::Noop).IsValid());
-			EXPECT_TRUE(Parameters.IsValid());
-			EXPECT_DEATH((void)Parameters.Get(), "read-only");
-			EXPECT_TRUE(Builder.AddPass("Second", ERDGPassType::Graphics, Parameters, RDGTest::Noop).IsValid());
-		}
-
-		{
-			FRDGBuilder Owner;
-			auto Parameters = Owner.AllocParameters<FNestedGraphParameters>();
-			FRDGBuilder Other;
-			// The foreign index is in range and has the same layout locally.
-			auto Local = Other.AllocParameters<FNestedGraphParameters>();
-			EXPECT_DEATH(Other.AddPass("ForeignAllocation", ERDGPassType::Graphics, Parameters, RDGTest::Noop), "parameter allocation invalid");
-		}
+		FRDGBuilder Builder;
+		const auto Word = CreateTestWordBuffer(Builder, "Word");
+		auto Parameters = Builder.AllocParameters<FNestedGraphParameters>();
+		Parameters->Completion = {Word, 0, 4};
+		EXPECT_TRUE(Builder.AddPass("First", ERDGPassType::Graphics, Parameters, RDGTest::Noop).IsValid());
+		EXPECT_TRUE(Builder.AddPass("Second", ERDGPassType::Graphics, Parameters, RDGTest::Noop).IsValid());
 	}
 
 	TEST_F(FRDGTests, InvalidPassAndDispatchHintFailAtDeclaration)

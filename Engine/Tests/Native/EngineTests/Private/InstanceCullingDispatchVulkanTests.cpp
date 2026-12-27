@@ -50,7 +50,7 @@ namespace Durin
 		}
 
 		void Verify(FRHICommandListImmediate& Commands, const FOutput& Output,
-			std::span<const TRDGParametersRef<FInstanceCullingDrawParams>> Draws, uint32 Base, bool Singles, bool Small)
+			std::span<const FInstanceCullingDrawParams* const> Draws, uint32 Base, bool Singles, bool Small)
 		{
 			ASSERT_TRUE(Output.Visible && Output.Indirect);
 			uint32 ExpectedSize = 0;
@@ -72,7 +72,7 @@ namespace Durin
 			{
 				const uint32 Size = ViewSize(Output.FirstView + I, Small);
 				const uint32 Generic = Singles ? 2 : Size - 1;
-				const auto& Draw = Draws[Output.FirstView + I].Get();
+				const auto& Draw = *Draws[Output.FirstView + I];
 				const auto Stream = Draw.Result.InstanceData;
 				const auto Arguments = Draw.Result.IndirectArgs;
 				EXPECT_EQ(Stream.Offset, Offset * sizeof(uint32));
@@ -178,12 +178,12 @@ namespace Durin
 			EXPECT_EQ(Stats.GPUCullingRequestedViews, Views);
 			EXPECT_EQ(Stats.GPUCullingPolicyDisabledViews, 0u);
 			Manager.BeginDeferredCulling(false);
-			std::array<TRDGParametersRef<FInstanceCullingDrawParams>, Views> Draws{};
+			std::array<FInstanceCullingDrawParams*, Views> Draws{};
 			for (auto& Draw : Draws) Draw = Graph.AllocParameters<FInstanceCullingDrawParams>();
 		for (uint32 I = 0; I < Views; ++I)
 		{
 			if (I == FullViewsPerSplit && Mode == EDispatch::Split) Manager.BeginDeferredCulling(false);
-			ASSERT_TRUE(Passes[I].BuildRenderingCommands(Graph, Draws[I].Get()));
+			ASSERT_TRUE(Passes[I].BuildRenderingCommands(Graph, *Draws[I]));
 		}
 			if (Gate)
 			{
@@ -201,7 +201,7 @@ namespace Durin
 						EXPECT_EQ(Args.IndirectArgs.Offset, (Views - 1) * sizeof(FRHIDrawIndexedIndirectArguments));
 					});
 				FMeshDrawCommandStatsManager Observation({.bGPUVisibility = true});
-				LastView = Observation.QueueDrawRDGIndirectArgsReadback(Graph, PassType, std::as_const(Consumer).Get(), Pass,
+				LastView = Observation.QueueDrawRDGIndirectArgsReadback(Graph, PassType, *Consumer, Pass,
 					[&Passes] {
 						const auto& Context = Passes.back().GetInstanceCullingContext();
 						return FGPUCullingVisibilityQuery::FInput{Context.GetCandidateCount(), Context.GetIndirectArgs()};
@@ -217,7 +217,7 @@ namespace Durin
 					auto& Out = Outputs[I];
 					Out.FirstView = I * FullViewsPerSplit;
 					Out.Count = I + 1 == Batches ? Views - Out.FirstView : FullViewsPerSplit;
-					const auto& DrawParams = std::as_const(Draws)[Out.FirstView].Get();
+					const auto& DrawParams = *Draws[Out.FirstView];
 					Graph.QueueBufferExtraction(DrawParams.InstanceIds.GetBuffer(),
 						&Out.Visible, ERHIAccess::TransferRead);
 					Graph.QueueBufferExtraction(DrawParams.DrawIndirectArgsBuffer.GetBuffer(), &Out.Indirect, ERHIAccess::TransferRead);

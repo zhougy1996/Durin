@@ -53,16 +53,15 @@ namespace Durin
 					Cmd.BeginGPUTimingQuery(Query);
 				});
 		}
-		const auto* Params = &Parameters.Get();
 		const auto Translucency = Graph.AddRasterPass(RDG_EVENT_NAME(SceneColorPassName), Parameters,
-			[Params, &View = Inputs.Record.View, &StaticMeshRenderer = Inputs.StaticMeshes,
-			 &Meshes = Inputs.Resolved.Receiver, &Stats = Inputs.Telemetry.View.Deferred](FRHICommandListImmediate& CommandList) {
+			[&View = Inputs.Record.View, &StaticMeshRenderer = Inputs.StaticMeshes,
+			 &Meshes = Inputs.Resolved.Receiver, &Stats = Inputs.Telemetry.View.Deferred](FRHICommandListImmediate& CommandList, const FSceneColorPassResources& Params) {
 				if (View.Settings.Mode.RenderMode != ERenderMode::Lit
 					|| View.Settings.Mode.RasterMode != ERasterMode::Solid)
 					return;
 				RendererPrivate::SetViewportAndScissor(CommandList, View.ViewRect);
 				StaticMeshRenderer.ExecutePass_RenderThread(CommandList, Meshes,
-					RendererPrivate::EMeshPipelinePass::SortedTranslucency, EMeshBasePass::Translucent, View, &Params->InstanceCulling);
+					RendererPrivate::EMeshPipelinePass::SortedTranslucency, EMeshBasePass::Translucent, View, &Params.InstanceCulling);
 				StaticMeshRenderer.FinalizeExecution_RenderThread(Meshes);
 				++Stats.HybridDeferredEnabledViews;
 			});

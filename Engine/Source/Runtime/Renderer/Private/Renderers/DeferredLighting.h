@@ -82,7 +82,7 @@ namespace Durin
 			RDG_SHADER_STRUCT_INCLUDE(FDeferredLocalLightParameters, LocalLighting)
 			RDG_SHADER_STRUCT_INCLUDE(FDeferredGBufferShaderParameters, GBuffer)
 			RDG_SHADER_TEXTURE_SRV(GroundTruthAmbientOcclusionResolved, "Texture2D<float>")
-			RDG_SHADER_CPU_FIELD(bool, bAmbientOcclusionEnabled)
+			bool bAmbientOcclusionEnabled = false;
 			RDG_SHADER_STRUCT_INCLUDE(FDeferredEnvironmentShaderParameters, Environment)
 		END_RDG_SHADER_PARAMETER_STRUCT()
 	};

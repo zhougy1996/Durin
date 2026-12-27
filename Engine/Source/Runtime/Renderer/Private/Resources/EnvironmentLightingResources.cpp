@@ -158,7 +158,7 @@ namespace Durin
                 FSceneView View;
                 FMeshDrawCommandPassSet Resolved;
                 bool bComplete = false;
-                TRDGParametersRef<FSkyMeshCaptureParameters> Parameters;
+                FSkyMeshCaptureParameters* Parameters = nullptr;
             };
             std::array<FCaptureFace, 6> Faces;
             const auto WaterData = Resources.GetWaterData(Graph, &Scene);
@@ -229,10 +229,10 @@ namespace Durin
                 Desc.Range = Parameters->RenderTargets[0].Range;
                 if (!IsTextureViewDescValid(Cube, Desc)) return {};
                 Graph.AddRasterPass(std::format("Sky.MeshCapture.Face{}", Face), Parameters,
-                    [&Meshes, &View, &Resolved, &Complete = Faces[Face].bComplete, Params = &Parameters.Get()](FRHICommandListImmediate& Cmd) {
+                    [&Meshes, &View, &Resolved, &Complete = Faces[Face].bComplete](FRHICommandListImmediate& Cmd, const FSkyMeshCaptureParameters& Params) {
                         RendererPrivate::SetViewportAndScissor(Cmd, View.ViewRect);
                         Complete = Meshes.ExecutePass_RenderThread(Cmd, Resolved, RendererPrivate::EMeshPipelinePass::Sky,
-                            EMeshBasePass::Opaque, View, &Params->InstanceCulling);
+                            EMeshBasePass::Opaque, View, &Params.InstanceCulling);
                     }, Raster);
             }
             Graph.Execute(Commands, &Allocator);

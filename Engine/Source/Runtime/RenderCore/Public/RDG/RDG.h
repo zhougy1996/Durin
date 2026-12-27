@@ -215,19 +215,21 @@ namespace Durin
 		RENDERCORE_API auto QueueBufferExtraction(FRDGBufferRef Buffer,
 			FBufferRHIRef* Destination, ERHIAccess FinalAccess) -> void;
 
-		// 2. Allocate and fill typed parameters, then share them read-only with passes.
-		template<typename ParameterStruct>
-		requires CRDGParameters<ParameterStruct>
-		auto AllocParameters() -> TRDGParametersRef<ParameterStruct>;
+		// Fill before AddPass. All aliases must preserve resource declarations and shader bindings thereafter.
+		template<CRDGParameters T>
+		auto AllocParameters() -> T*
+		{
+			static_assert(std::is_standard_layout_v<T>);
+			return AllocObject<T>();
+		}
 
 		template<CRDGParameters T>
 		auto CreateUniformBuffer(const T& Values) -> TRDGUniformBufferRef<T>
 		{
-			auto Storage = AllocParameters<T>();
-			Storage.Get() = Values;
+			static_assert(std::is_standard_layout_v<T>);
 			TRDGUniformBufferRef<T> Ref;
-			Ref.Data = Storage.Data;
-			RegisterUniformBuffer(Ref.Data, *T::GetRDGParametersMetadata());
+			Ref.Data = AllocObject<T>(Values);
+			RegisterUniformBuffer(Ref.Data, *GetRDGParameterLayout<T>()->Metadata);
 			return Ref;
 		}
 
@@ -237,14 +239,14 @@ namespace Durin
 			&& (RDGPrivate::CPassRecorder<ExecuteFunction, const ParameterStruct&>
 				|| RDGPrivate::CPassRecorder<ExecuteFunction>)
 		auto AddPass(FRDGEventName Name, ERDGPassType Type,
-			const TRDGParametersRef<ParameterStruct>& Parameters, ExecuteFunction&& ExecuteCallback) -> FRDGPassHandle;
+			const ParameterStruct* Parameters, ExecuteFunction&& ExecuteCallback) -> FRDGPassHandle;
 		// Optional scheduling policy and explicit dependencies.
 		// The graph opens/closes the native raster pass on the callback's list. Only immediate passes can merge.
 		template<typename ParameterStruct, typename ExecuteFunction>
 		requires CRDGParameters<ParameterStruct>
 			&& (std::invocable<ExecuteFunction&, FRHICommandListImmediate&, const ParameterStruct&>
 			|| std::invocable<ExecuteFunction&, FRHICommandListImmediate&>)
-		auto AddRasterPass(FRDGEventName Name, const TRDGParametersRef<ParameterStruct>& Parameters,
+		auto AddRasterPass(FRDGEventName Name, const ParameterStruct* Parameters,
 			ExecuteFunction&& ExecuteCallback, const FRDGRasterPassOptions& Options = {}) -> FRDGPassHandle;
 
 		// Building only: Producer must precede Consumer in this builder. Retaining
@@ -337,17 +339,12 @@ namespace Durin
 
 		template<FRDGPass::EMode Mode, typename ParameterStruct, typename ExecuteFunction>
 		auto AddPassInternal(FRDGEventName Name, ERDGPassType Type,
-			const TRDGParametersRef<ParameterStruct>& Parameters, ExecuteFunction&& Callback) -> FRDGPassHandle;
+			const ParameterStruct* Parameters, ExecuteFunction&& Callback) -> FRDGPassHandle;
 		RENDERCORE_API auto PreparePass(FRDGEventName Name, ERDGPassType Type, const void* Parameters,
-			size_t AllocationIndex, const std::shared_ptr<void>& Lifetime,
+			const FRDGParameterLayout& Layout,
 			size_t PassSize, size_t PassAlignment) -> FRDGPass::FInitializer;
 		auto VisualizePassOutputs(const FRDGPass& Pass) -> void;
 		RENDERCORE_API auto AddParameterizedPass(FRDGPass* Pass) -> FRDGPassHandle;
-		RENDERCORE_API auto AllocateParameterStorage(size_t Size, size_t Alignment,
-			const FRDGParameterLayout& Layout,
-			void (*Destroy)(const void*), std::weak_ptr<void>& OutLifetime,
-			size_t& OutAllocationIndex) -> void*;
-		RENDERCORE_API auto MarkParameterStorageConstructed(size_t AllocationIndex) -> void;
 		struct FState;
 		std::unique_ptr<FState> State;
 

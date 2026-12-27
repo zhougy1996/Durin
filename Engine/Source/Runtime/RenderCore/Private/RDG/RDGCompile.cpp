@@ -1543,7 +1543,8 @@ namespace Durin
 				CompiledState->RuntimePasses.emplace_back(Pass);
 			}
 
-			// Identity, retention and lifetimes are complete. Only physical planning needs byte ranges.
+		// Resource declarations are frozen. Finalizers can also publish unbound CPU-only
+		// fields in graph-owned pass parameters before recording can observe them.
 			if (!State->ResourceSetupTasks.empty()) WaitForParallelSetupTasks(ERDGSetupTaskWaitPoint::Resources);
 			for (auto& Finalize : State->BufferFinalizers) Finalize();
 			State->BufferFinalizers.clear();

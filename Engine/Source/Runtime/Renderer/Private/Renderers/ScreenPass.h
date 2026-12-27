@@ -69,7 +69,7 @@ namespace Durin::RendererPrivate
 	template<typename PixelShaderType, typename VertexShaderType>
 		requires CRDGParameters<typename PixelShaderType::FParameters>
 	auto AddFullscreenPass(FRDGBuilder& Graph, std::string_view Name,
-		TRDGParametersRef<typename PixelShaderType::FParameters>& Parameters,
+		typename PixelShaderType::FParameters* Parameters,
 		const FFullscreenGeometryResources& Geometry,
 		const TPreparedFullscreenPass<PixelShaderType, VertexShaderType>& Draw,
 		const FSceneViewRect& OutputRect, FRDGRasterPassOptions Options = {})

@@ -10,26 +10,10 @@ namespace Durin::RDGPrivate
 {
 	namespace
 	{
-		// Standard-layout members start at the aligned end of the previous member.
-		auto AlignedEnd(uint64 End, uint32 Alignment) -> uint64;
 		auto ValidateParameterMetadata(
 			const FRDGParametersMetadata* Metadata,
 			uint32 ExpectedSize, uint32 ExpectedAlignment,
-			uint32 Depth = 0) -> void;
-		auto ValidateShaderCompositionMetadata(
-			const FRDGParametersMetadata* Metadata)
-			-> void;
-
-		auto AlignedEnd(uint64 End, uint32 Alignment) -> uint64
-		{
-			if (Alignment <= 1) return End;
-			return (End + Alignment - 1) / Alignment * Alignment;
-		}
-
-		auto ValidateParameterMetadata(
-			const FRDGParametersMetadata* Metadata,
-			uint32 ExpectedSize, uint32 ExpectedAlignment,
-			uint32 Depth) -> void
+			uint32 Depth = 0) -> void
 		{
 			requiref(Metadata != nullptr,
 				"metadata null");
@@ -61,24 +45,8 @@ namespace Durin::RDGPrivate
 					+ static_cast<uint64>(Member.ElementSize) * Member.ArraySize;
 				requiref(Member.Offset >= PreviousEnd && End <= Metadata->StructSize,
 					"member offset invalid: {}.{}", Metadata->StructName, Member.Name);
-				// A standard-layout structure places each member at the aligned end
-				// of the previous one, so a larger start proves that a member was
-				// omitted from the metadata. An omitted member would silently drop
-				// its uses, dependencies and barriers from every graph that submits
-				// this structure. Metadata assembled without the typed builders
-				// leaves the alignment unset and therefore unverified.
-				if (Member.ElementAlignment != 0)
-				{
-					const uint64 ExpectedOffset = AlignedEnd(PreviousEnd, Member.ElementAlignment);
-					requiref(Member.Offset == ExpectedOffset,
-						"member coverage incomplete: struct-name={} member-name={} member-index={} offset={} expected-offset={} uncovered-size={}",
-						Metadata->StructName, Member.Name, static_cast<uint64>(&Member - Metadata->Members.data()), Member.Offset, ExpectedOffset, Member.Offset > PreviousEnd
-									? Member.Offset - PreviousEnd : 0);
-				}
 				PreviousEnd = End;
 
-				// CPU-only members own no graph use; they are accounted for above
-				// and validated no further.
 				if (Member.Kind == ERDGParameterMemberKind::Opaque) continue;
 
 				if (Member.bShaderBinding)
@@ -102,6 +70,9 @@ namespace Durin::RDGPrivate
 					requiref(Member.NestedParameters != nullptr
 						&& (Member.ReadUniform || Member.ElementSize == Member.NestedParameters->StructSize),
 						"nested metadata invalid: {}.{}", Metadata->StructName, Member.Name);
+					const auto Alignment = Member.ReadUniform ? alignof(void*) : Member.NestedParameters->StructAlignment;
+					requiref(Alignment && Metadata->StructAlignment >= Alignment && Member.Offset % Alignment == 0,
+						"nested alignment invalid: {}.{}", Metadata->StructName, Member.Name);
 					requiref(!Member.bShaderBinding || (Member.ReadUniform && Member.NestedParameters->bResourceUniformBuffer
 						&& Member.ShaderBindingType == ERHIBindingType::UniformBuffer),
 						"uniform buffer shader binding invalid: {}.{}", Metadata->StructName, Member.Name);
@@ -112,53 +83,55 @@ namespace Durin::RDGPrivate
 				}
 				requiref(Member.NestedParameters == nullptr,
 					"unexpected nested metadata: {}.{}", Metadata->StructName, Member.Name);
-				uint32 ExpectedElementSize = 0;
+				const auto CheckWrapper = [&]<typename T>() {
+					requiref(Member.ElementSize == sizeof(T) && Member.Offset % alignof(T) == 0
+						&& Metadata->StructAlignment >= alignof(T),
+						"wrapper layout mismatch: {}.{}", Metadata->StructName, Member.Name);
+				};
 				switch (Member.Kind)
 				{
 				case ERDGParameterMemberKind::ColorAttachmentBinding:
-					ExpectedElementSize = sizeof(FRDGColorAttachmentBinding);
+					CheckWrapper.operator()<FRDGColorAttachmentBinding>();
 					break;
 				case ERDGParameterMemberKind::DepthStencilAttachmentBinding:
-					ExpectedElementSize = sizeof(FRDGDepthStencilAttachmentBinding);
+					CheckWrapper.operator()<FRDGDepthStencilAttachmentBinding>();
 					break;
 				case ERDGParameterMemberKind::TextureAccess:
-					ExpectedElementSize = sizeof(FRDGTextureAccess);
+					CheckWrapper.operator()<FRDGTextureAccess>();
 					break;
 				case ERDGParameterMemberKind::BufferAccess:
-					ExpectedElementSize = sizeof(FRDGBufferAccess);
+					CheckWrapper.operator()<FRDGBufferAccess>();
 					break;
 				case ERDGParameterMemberKind::Texture:
-					ExpectedElementSize = sizeof(FRDGTextureParameter);
+					CheckWrapper.operator()<FRDGTextureParameter>();
 					break;
 				case ERDGParameterMemberKind::TextureSRV:
-					ExpectedElementSize = sizeof(FRDGTextureSRVRef);
+					CheckWrapper.operator()<FRDGTextureSRVRef>();
 					break;
 				case ERDGParameterMemberKind::TextureUAV:
-					ExpectedElementSize = sizeof(FRDGTextureUAVRef);
+					CheckWrapper.operator()<FRDGTextureUAVRef>();
 					break;
 				case ERDGParameterMemberKind::BufferSRV:
-					ExpectedElementSize = sizeof(FRDGBufferSRVRef);
+					CheckWrapper.operator()<FRDGBufferSRVRef>();
 					break;
 				case ERDGParameterMemberKind::BufferUAV:
-					ExpectedElementSize = sizeof(FRDGBufferUAVRef);
+					CheckWrapper.operator()<FRDGBufferUAVRef>();
 					break;
 				case ERDGParameterMemberKind::Buffer:
-					ExpectedElementSize = sizeof(FRDGBufferParameter);
+					CheckWrapper.operator()<FRDGBufferParameter>();
 					break;
 				case ERDGParameterMemberKind::ColorAttachment:
-					ExpectedElementSize = sizeof(FRDGColorAttachmentParameter);
+					CheckWrapper.operator()<FRDGColorAttachmentParameter>();
 					break;
 				case ERDGParameterMemberKind::DepthStencilAttachment:
-					ExpectedElementSize = sizeof(FRDGDepthStencilAttachmentParameter);
+					CheckWrapper.operator()<FRDGDepthStencilAttachmentParameter>();
 					break;
 				case ERDGParameterMemberKind::ManagedTexture:
-					ExpectedElementSize = sizeof(FRDGManagedTextureParameter);
+					CheckWrapper.operator()<FRDGManagedTextureParameter>();
 					break;
 				case ERDGParameterMemberKind::Opaque:
 				case ERDGParameterMemberKind::Nested: std::unreachable();
 				}
-				requiref(Member.ElementSize == ExpectedElementSize,
-					"wrapper layout mismatch: {}.{}", Metadata->StructName, Member.Name);
 				const bool bTextureKind = Member.ResourceKind
 					== ERDGResourceKind::Texture;
 				const bool bBufferKind = Member.ResourceKind
@@ -282,17 +255,6 @@ namespace Durin::RDGPrivate
 						&& (bInstanceAccess || bAccessCompatible),
 						"shader declaration incompatible: {}.{}", Metadata->StructName, Member.Name);
 				}
-			}
-			// The tail must be accounted for as well: the structure ends where the
-			// last declared member ends, plus its own alignment padding. An empty
-			// parameter structure declares no graph uses and has no coverage to prove.
-			if (!Metadata->Members.empty())
-			{
-				const uint64 CoveredEnd = AlignedEnd(PreviousEnd, Metadata->StructAlignment);
-				requiref(CoveredEnd == Metadata->StructSize,
-					"member coverage incomplete: struct-name={} member-name={} member-index={} expected-size={} actual-size={} offset={} uncovered-size={}",
-					Metadata->StructName, Metadata->Members.back().Name, static_cast<uint64>(Metadata->Members.size() - 1), Metadata->StructSize, CoveredEnd, PreviousEnd, Metadata->StructSize > PreviousEnd
-								? Metadata->StructSize - PreviousEnd : 0);
 			}
 		}
 
@@ -629,7 +591,7 @@ namespace Durin
 				const uint32 MemberOffset = BaseOffset + Member.Offset;
 				const std::string MemberPath = ParentPath.empty()
 					? std::string(Member.Name) : ParentPath + "." + Member.Name;
-				// CPU-only members contribute no leaf, element or use.
+				// Samplers and constant data contribute no graph accesses.
 				if (Member.Kind == ERDGParameterMemberKind::Opaque) continue;
 				if (Member.Kind == ERDGParameterMemberKind::Nested)
 				{

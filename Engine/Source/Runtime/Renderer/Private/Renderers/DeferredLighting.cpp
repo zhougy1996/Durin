@@ -239,7 +239,7 @@ namespace Durin::DeferredLighting
 		if (!bDiagnostic)
 		{
 			auto Composition = Graph.AllocParameters<FProductionDeferredPassParameters>();
-			Composition.Get() = Base;
+			*Composition = Base;
 			Graph.AddRasterPass(RDG_EVENT_NAME("Scene.ProductionDeferred"), Composition,
 				[&Geometry, &Resources, Rect, Vertex, Pixel, Begin, End, bHasLights](FRHICommandListImmediate& Cmd, const FProductionDeferredPassParameters& Params) {
 					Begin(Cmd);

@@ -815,7 +815,7 @@ namespace
 					for (size_t Index = 0; Index < Draws.size(); ++Index)
 					{
 						auto Reads = Graph.AllocParameters<FInstanceCullingDrawParams>();
-						Reads.Get() = Draws[Index];
+						*Reads = Draws[Index];
 						const auto Pass = Graph.AddPass(Index ? "SecondView" : "FirstView", ERDGPassType::Graphics, Reads,
 							[&, Index](FRHICommandListImmediate&, const FInstanceCullingDrawParams& Draw) {
 								SceneBindings[Index] = Draw.Scene.GetRHI();

@@ -43,7 +43,7 @@ namespace Durin::RendererPrivate
 	template<typename ShaderType>
 		requires CRDGParameters<typename ShaderType::FParameters>
 	auto AddComputePass(FRDGBuilder& Graph, std::string_view Name,
-		TRDGParametersRef<typename ShaderType::FParameters>& Parameters,
+		typename ShaderType::FParameters* Parameters,
 		const TShaderMapRef<ShaderType>& Shader, std::array<uint32, 3> GroupCount)
 		-> FRDGPassHandle
 	{
@@ -58,7 +58,7 @@ namespace Durin::RendererPrivate
 	template<typename ShaderType>
 		requires CRDGParameters<typename ShaderType::FParameters>
 	auto AddComputePass(FRDGBuilder& Graph, std::string_view Name,
-		TRDGParametersRef<typename ShaderType::FParameters>& Parameters,
+		typename ShaderType::FParameters* Parameters,
 		const TShaderMapRef<ShaderType>& Shader, const FComputePipelineStateRef& Pipeline,
 		std::array<uint32, 3> GroupCount)
 		-> FRDGPassHandle

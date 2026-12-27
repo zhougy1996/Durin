@@ -29,15 +29,15 @@ namespace Durin
 	// Call before registration for fields used only as shader bindings. Supply every shader
 	// the pass may submit. Unannotated fields are preserved.
 	template<CRDGParameters ParameterStruct>
-	auto ClearUnusedGraphResources(TRDGParametersRef<ParameterStruct>& Parameters,
+	auto ClearUnusedGraphResources(ParameterStruct* Parameters,
 		std::span<const FShader* const> Shaders) -> void
 	{
 		if (const auto* Layout = GetRDGParameterLayout<ParameterStruct>(); Layout)
-			RDGPrivate::ClearUnusedGraphResourcesImpl(std::addressof(Parameters.Get()), *Layout, Shaders);
+			RDGPrivate::ClearUnusedGraphResourcesImpl(Parameters, *Layout, Shaders);
 	}
 
 	template<CRDGParameters ParameterStruct>
-	auto ClearUnusedGraphResources(TRDGParametersRef<ParameterStruct>& Parameters,
+	auto ClearUnusedGraphResources(ParameterStruct* Parameters,
 		std::initializer_list<const FShader*> Shaders) -> void
 	{
 		ClearUnusedGraphResources(Parameters,
@@ -45,7 +45,7 @@ namespace Durin
 	}
 
 	template<CRDGParameters ParameterStruct, typename ShaderType>
-	auto ClearUnusedGraphResources(TRDGParametersRef<ParameterStruct>& Parameters,
+	auto ClearUnusedGraphResources(ParameterStruct* Parameters,
 		const TShaderRef<ShaderType>& Shader) -> void
 	{
 		ClearUnusedGraphResources(Parameters, {Shader.GetShader()});

@@ -16,8 +16,7 @@ namespace Durin
 			MakeRDGTextureSRVMetadata<P, FRDGTextureSRVRef, ERDGPassType::Graphics>("MaterialGBufferMaterial", offsetof(P, MaterialGBufferMaterial)),
 			MakeRDGTextureSRVMetadata<P, FRDGTextureSRVRef, ERDGPassType::Graphics>("MaterialGBufferNormals", offsetof(P, MaterialGBufferNormals)),
 			MakeRDGTextureSRVMetadata<P, FRDGTextureSRVRef, ERDGPassType::Graphics>("MaterialGBufferSurface", offsetof(P, MaterialGBufferSurface)),
-			MakeRDGTextureSRVMetadata<P, FRDGTextureSRVRef, ERDGPassType::Graphics>("MaterialAmbientOcclusion", offsetof(P, MaterialAmbientOcclusion)),
-			MakeRDGOpaqueMemberMetadata<P, decltype(P::Uniform)>("Uniform", offsetof(P, Uniform))};
+			MakeRDGTextureSRVMetadata<P, FRDGTextureSRVRef, ERDGPassType::Graphics>("MaterialAmbientOcclusion", offsetof(P, MaterialAmbientOcclusion))};
 		static const auto Metadata = MakeInlineRDGParametersMetadata<P>("FMaterialSceneTexturePassParameters", Members);
 		return &Metadata;
 	}

@@ -13,7 +13,7 @@ namespace Durin::RDGTest
 		-> FRDGPassHandle
 	{
 		auto Parameters = Graph.AllocParameters<T>();
-		Parameters.Get() = Values;
+		*Parameters = Values;
 		return Graph.AddPass(Name, Type, Parameters, std::move(Record));
 	}
 

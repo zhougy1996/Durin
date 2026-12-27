@@ -133,7 +133,7 @@ namespace Durin::RDGPrivate
 
 	struct FRDGSentinelPass final : FRDGPass
 	{
-		FRDGSentinelPass() : FRDGPass({"RDG.Export", ERDGPassType::Graphics, {}, nullptr}, EMode::Sentinel)
+		FRDGSentinelPass() : FRDGPass({"RDG.Export", ERDGPassType::Graphics, {}, std::nullopt}, EMode::Sentinel)
 		{
 			bRoot = true;
 		}
@@ -201,11 +201,9 @@ namespace Durin::RDGPrivate
 			return Memory.allocate(Size, Alignment);
 		}
 
-		template<typename T, typename... Args>
-		auto AllocNoDestruct(Args&&... Values) -> T*
+		~FRDGAllocator()
 		{
-			static_assert(std::is_trivially_destructible_v<T>);
-			return std::construct_at(static_cast<T*>(Alloc(sizeof(T), alignof(T))), std::forward<Args>(Values)...);
+			while (!Objects.empty()) Objects.pop_back();
 		}
 
 		template<typename T>
@@ -227,33 +225,6 @@ namespace Durin::RDGPrivate
 	private:
 		std::pmr::monotonic_buffer_resource Memory{16 * 1024};
 		TRDGArray<std::unique_ptr<void, void (*)(void*)>> Objects{&Memory};
-	};
-
-	struct FGraphParameterAllocation final
-	{
-		const FRDGParameterStruct Parameters;
-		void (*const Destroy)(const void*);
-		bool bConstructed = false;
-	};
-
-	struct FGraphParameterStorage final
-	{
-		explicit FGraphParameterStorage(FRDGAllocator& Root)
-			: Allocations(Root.GetArrayAllocator()) {}
-
-		~FGraphParameterStorage()
-		{
-			// Invalidate outstanding references before invoking user destructors.
-			Lifetime.reset();
-			for (auto* Allocation : Allocations | std::views::reverse)
-				if (Allocation->bConstructed) Allocation->Destroy(Allocation->Parameters.GetContents());
-		}
-
-		FGraphParameterStorage(const FGraphParameterStorage&) = delete;
-		auto operator=(const FGraphParameterStorage&) -> FGraphParameterStorage& = delete;
-
-		std::shared_ptr<void> Lifetime;
-		TRDGArray<FGraphParameterAllocation*> Allocations;
 	};
 
 	auto MakeParameterUse(const FRDGParameterMemberMetadata& Member,

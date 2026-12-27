@@ -130,7 +130,7 @@ namespace Durin
 			if (HasSky)
 			{
 				auto Sky = Graph.AllocParameters<FBaseScenePassResources>();
-				SetGeometryParameters(Sky.Get(), !Inputs.bLoadSceneTextures);
+				SetGeometryParameters(*Sky, !Inputs.bLoadSceneTextures);
 				if (!SkyPass->BuildRenderingCommands(Graph, Sky->InstanceCulling))
 					return std::unexpected(ERenderViewResult::RendererResourcesUnavailable);
 				(void)Graph.AddRasterPass(RDG_EVENT_NAME("Scene.Sky"), Sky, [Recorder, RecordInputs](
@@ -142,7 +142,7 @@ namespace Durin
 						P::Sky, EMeshBasePass::Opaque, View, &Pass.InstanceCulling);
 				}, Raster);
 			}
-			SetGeometryParameters(Parameters.Get(), !HasSky && !Inputs.bLoadSceneTextures);
+			SetGeometryParameters(*Parameters, !HasSky && !Inputs.bLoadSceneTextures);
 			(void)Graph.AddRasterPass(RDG_EVENT_NAME(BaseScenePassName), Parameters, [Recorder, RecordInputs, HasSky](FRHICommandListImmediate& Commands,
 				const FBaseScenePassResources& Pass) mutable {
 				if (!HasSky) RecordInputs.View.Observation.SceneColorTiming.BeginSceneColor(Commands);
@@ -155,7 +155,7 @@ namespace Durin
 		else
 		{
 			auto Bootstrap = Graph.AllocParameters<FBaseScenePassResources>();
-			SetGeometryParameters(Bootstrap.Get(), false);
+			SetGeometryParameters(*Bootstrap, false);
 			if (auto* Sky = Inputs.Resolved.Receiver.Find(P::HybridSky); Sky && !Sky->BuildRenderingCommands(Graph, Bootstrap->InstanceCulling))
 				return std::unexpected(ERenderViewResult::RendererResourcesUnavailable);
 			(void)Graph.AddRasterPass(RDG_EVENT_NAME(HybridBootstrapPassName), Bootstrap, [Recorder, RecordInputs](

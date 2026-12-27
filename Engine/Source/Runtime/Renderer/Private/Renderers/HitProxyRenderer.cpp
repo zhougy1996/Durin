@@ -281,14 +281,14 @@ namespace Durin
 		Raster.ColorClearValues[0] = FClearValueBinding(0.f, 0.f, 0.f, 0.f);
 		Raster.DepthStencilClearValue = FClearValueBinding(SceneDepthFar, 0u);
 		Graph.AddRasterPass(RDG_EVENT_NAME("HitProxies"), Pass,
-			[Params = &Pass.Get(), &View, &CommandPass, &Picking, &bReady, &OverlayPipelines, &OverlayOrder,
-			 &Request, &OverlayIds, &OverlayFragment](FRHICommandListImmediate& Cmd) {
+			[&View, &CommandPass, &Picking, &bReady, &OverlayPipelines, &OverlayOrder,
+			 &Request, &OverlayIds, &OverlayFragment](FRHICommandListImmediate& Cmd, const FHitProxyPassParameters& Params) {
 				Cmd.SetViewport(float(View.ViewRect.X), float(View.ViewRect.Y), 0.f, float(View.ViewRect.X + View.ViewRect.Width), float(View.ViewRect.Y + View.ViewRect.Height), 1.f);
-				if (!Picking.DrawScene(Cmd, CommandPass, View, Params->InstanceCulling))
+				if (!Picking.DrawScene(Cmd, CommandPass, View, Params.InstanceCulling))
 				{ bReady = false; return; }
-				if (Params->OverlayVertices.Binding.GetBuffer())
+				if (Params.OverlayVertices.Binding.GetBuffer())
 				{
-					Cmd.BindVertexBuffer(0, Params->OverlayVertices.Binding.GetBuffer()->GetRHI(), 0);
+					Cmd.BindVertexBuffer(0, Params.OverlayVertices.Binding.GetBuffer()->GetRHI(), 0);
 					for (uint32 Foreground = 0; Foreground < 2; ++Foreground)
 					{
 						SetGraphicsPipelineState(Cmd, *OverlayPipelines[Foreground]);

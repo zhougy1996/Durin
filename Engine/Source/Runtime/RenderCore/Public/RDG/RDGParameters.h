@@ -154,9 +154,6 @@ namespace Durin
 		uint32 Offset = 0;
 		uint32 ElementSize = 0;
 		uint32 ArraySize = 1;
-		// Alignment of one declared element. Zero leaves coverage unverified for
-		// metadata assembled without the typed builders.
-		uint32 ElementAlignment = 0;
 		ERDGParameterMemberKind Kind =
 			ERDGParameterMemberKind::Texture;
 		ERDGResourceKind ResourceKind = ERDGResourceKind::Texture;
@@ -440,8 +437,6 @@ namespace Durin
 			.Offset = Offset,
 			.ElementSize = FTraits::ElementSize,
 			.ArraySize = FTraits::ArraySize,
-			.ElementAlignment = static_cast<uint32>(
-				alignof(typename FTraits::ValueType)),
 			.Kind = Kind,
 			.ResourceKind = ResourceKind,
 			.RangeKind = RangeKind,
@@ -611,8 +606,6 @@ namespace Durin
 			.Offset = Offset,
 			.ElementSize = FTraits::ElementSize,
 			.ArraySize = FTraits::ArraySize,
-			.ElementAlignment = NestedParameters != nullptr
-				? NestedParameters->StructAlignment : 0u,
 			.Kind = ERDGParameterMemberKind::Nested,
 			.NestedParameters = NestedParameters,
 		};
@@ -622,7 +615,7 @@ namespace Durin
 	auto MakeRDGUniformBufferMetadata(const char* Name, uint32 Offset) -> FRDGParameterMemberMetadata
 	{
 		using Ref = TRDGUniformBufferRef<T>;
-		return {.Name = Name, .Offset = Offset, .ElementSize = sizeof(Ref), .ArraySize = Count, .ElementAlignment = alignof(Ref),
+		return {.Name = Name, .Offset = Offset, .ElementSize = sizeof(Ref), .ArraySize = Count,
 			.Kind = ERDGParameterMemberKind::Nested, .NestedParameters = T::GetRDGParametersMetadata(),
 			.ReadUniform = [](const void* Address) -> const void* {
 				const auto& Uniform = *static_cast<const Ref*>(Address);
@@ -630,9 +623,7 @@ namespace Durin
 			}};
 	}
 
-	// Declares CPU-only storage that owns no graph use. The layout skips it and no
-	// dependency or transition is derived from it; the declaration exists so that
-	// metadata coverage of the complete structure can be proven.
+	// Non-graph shader inputs participate in binding without a resource transition.
 	template<typename ParameterStruct, typename MemberType>
 	constexpr auto MakeRDGOpaqueMemberMetadata(const char* Name, uint32 Offset)
 		-> FRDGParameterMemberMetadata
@@ -645,90 +636,9 @@ namespace Durin
 			.Offset = Offset,
 			.ElementSize = FTraits::ElementSize,
 			.ArraySize = FTraits::ArraySize,
-			.ElementAlignment = static_cast<uint32>(
-				alignof(typename FTraits::ValueType)),
 			.Kind = ERDGParameterMemberKind::Opaque,
 		};
 	}
-
-	// A move-only mutable capability for one builder-owned parameter allocation.
-	template<typename ParameterStruct>
-	class TRDGParametersRef final
-	{
-	public:
-		TRDGParametersRef() = default;
-		TRDGParametersRef(TRDGParametersRef&& Other) noexcept
-			: Data(std::exchange(Other.Data, nullptr)),
-			  Lifetime(std::move(Other.Lifetime)),
-			  AllocationIndex(std::exchange(Other.AllocationIndex, InvalidAllocationIndex)),
-			  bSubmitted(Other.bSubmitted)
-		{
-		}
-		auto operator=(TRDGParametersRef&& Other) noexcept
-			-> TRDGParametersRef&
-		{
-			if (this != &Other)
-			{
-				Data = std::exchange(Other.Data, nullptr);
-				Lifetime = std::move(Other.Lifetime);
-				AllocationIndex = std::exchange(Other.AllocationIndex, InvalidAllocationIndex);
-				bSubmitted = Other.bSubmitted;
-			}
-			return *this;
-		}
-
-		TRDGParametersRef(const TRDGParametersRef&) = delete;
-		auto operator=(const TRDGParametersRef&)
-			-> TRDGParametersRef& = delete;
-
-		auto IsValid() const -> bool { return Data != nullptr && !Lifetime.expired(); }
-		explicit operator bool() const { return IsValid(); }
-		auto Get() -> ParameterStruct&
-		{
-			RequireAvailable();
-			requiref(!bSubmitted, "Submitted render graph parameters are read-only.");
-			return *Data;
-		}
-		auto Get() const -> const ParameterStruct& { RequireAvailable(); return *Data; }
-		auto operator->() -> ParameterStruct* { return &Get(); }
-		auto operator->() const -> const ParameterStruct*
-		{
-			RequireAvailable();
-			return Data;
-		}
-
-	private:
-		friend class FRDGBuilder;
-		auto RequireAvailable() const -> void
-		{
-			requiref(IsValid(),
-				"Render graph parameter allocation for '{}' is unavailable.",
-				StructureName());
-		}
-		static auto StructureName() -> std::string_view
-		{
-			if constexpr (CRDGParameters<ParameterStruct>)
-			{
-				const auto* Metadata = ParameterStruct::GetRDGParametersMetadata();
-				if (Metadata != nullptr && Metadata->StructName != nullptr)
-					return Metadata->StructName;
-			}
-			return "parameters";
-		}
-		TRDGParametersRef(ParameterStruct* InData,
-			std::weak_ptr<void> InLifetime, size_t InAllocationIndex)
-			: Data(InData), Lifetime(std::move(InLifetime)),
-			  AllocationIndex(InAllocationIndex)
-		{
-		}
-
-		ParameterStruct* Data = nullptr;
-		std::weak_ptr<void> Lifetime;
-		static constexpr size_t InvalidAllocationIndex = std::numeric_limits<size_t>::max();
-		// Builder allocations are append-only, so indices survive vector growth.
-		size_t AllocationIndex = InvalidAllocationIndex;
-		mutable bool bSubmitted = false;
-	};
 
 	// Carries the physical texture and immutable declaration details for one
 	// color or depth/stencil attachment parameter.

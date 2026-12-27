@@ -122,13 +122,6 @@ public: \
 				#MemberName, offsetof(FParameters, MemberName)), ERHIBindingType::UniformBuffer); }}; \
 	}
 
-#define RDG_SHADER_CPU_FIELD(FieldType, MemberName) \
-	FieldType MemberName{}; \
-	static constexpr auto DescribeField(RDGPrivate::TShaderFieldTag<__COUNTER__>) -> RDGPrivate::FRDGShaderField \
-	{ \
-		return {.Graph = MakeRDGOpaqueMemberMetadata<FParameters, FieldType>(#MemberName, offsetof(FParameters, MemberName))}; \
-	}
-
 #define RDG_SHADER_TEXTURE_SRV(MemberName, SlangType) \
 	FRDGTextureSRVRef MemberName = nullptr; \
 	static constexpr auto DescribeField(RDGPrivate::TShaderFieldTag<__COUNTER__>) -> RDGPrivate::FRDGShaderField \

@@ -138,8 +138,7 @@ while its storage buffers remain fixed when the pass is added.
 Use `RDG_SHADER_STRUCT_INCLUDE` to include a nested RDG shader parameter
 structure in both layouts. Shader names stay unprefixed and ordinary bindings
 use offsets relative to the executing pass. `RDG_SHADER_UNIFORM_BUFFER_REF`
-declares a graph uniform in both layouts. `RDG_SHADER_CPU_FIELD` accounts for
-setup state in the pass layout without adding a shader binding. Deferred
+declares a graph uniform in both layouts. Plain CPU fields need no metadata. Deferred
 fullscreen shaders use these declarations to read the view, uniform ranges
 and samplers from the same pass object.
 

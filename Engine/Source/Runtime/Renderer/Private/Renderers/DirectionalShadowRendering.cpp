@@ -43,7 +43,7 @@ namespace Durin
 			ERHIAccess::GraphicsShaderRead, ERHIAccess::GraphicsShaderRead, Resolved.Target.Views);
 		const char* Setting = std::getenv("DURIN_SHADOW_RECORDING");
 		const std::string_view Policy = Setting ? Setting : "auto";
-		std::array<TRDGParametersRef<FDirectionalShadowPassResources>, MaxDirectionalShadowCascades> Parameters;
+		std::array<FDirectionalShadowPassResources*, MaxDirectionalShadowCascades> Parameters{};
 		for (uint32 Cascade = 0; Cascade < Count; ++Cascade)
 		{
 			auto& P = Parameters[Cascade];
@@ -76,13 +76,13 @@ namespace Durin
 		{
 			auto& P = Parameters[Cascade];
 			const auto Name = std::format("Scene.DirectionalShadow.Cascade{}", Cascade);
-			auto Record = [Params = &P.Get(), Rect = Layout.Regions[Cascade],
-				&Meshes = Resolved.Cascades[Cascade].Passes](FRHICommandList& Cmd) {
+			auto Record = [Rect = Layout.Regions[Cascade],
+				&Meshes = Resolved.Cascades[Cascade].Passes](FRHICommandList& Cmd, const FDirectionalShadowPassResources& Params) {
 				RendererPrivate::SetViewportAndScissor(Cmd, Rect);
-				FStaticMeshRenderer::RecordShadow(Cmd, Meshes, Params->InstanceCulling);
+				FStaticMeshRenderer::RecordShadow(Cmd, Meshes, Params.InstanceCulling);
 			};
 			LastCascade = Policy == "immediate" || Query
-				? Graph.AddRasterPass(Name, P, [Record](FRHICommandListImmediate& Cmd) { Record(Cmd); })
+				? Graph.AddRasterPass(Name, P, [Record](FRHICommandListImmediate& Cmd, const auto& Params) { Record(Cmd, Params); })
 				: Graph.AddRasterPass(Name, P, Record, {.bAllowParallelRecording = Policy != "serial", .bAsyncRecording = Policy != "serial"});
 			Resolved.Cascades[Cascade].DepthPass = LastCascade;
 			if (BeginTiming.IsValid()) Graph.AddPassDependency(BeginTiming, LastCascade);

@@ -387,11 +387,11 @@ namespace Durin
 		if (bCompute)
 		{
 			auto P = Graph.AllocParameters<FContactVisibilityComputeShader::FParameters>();
-			FillCommonParameters(P.Get());
+			FillCommonParameters(*P);
 			P->ContactVisibilityOutput = Graph.CreateUAV(Visibility, ColorRange);
 			const auto& Draw = std::get<FPreparedContactShadow::FComputePayload>(Prepared->Draw);
 			ClearUnusedGraphResources(P, Draw.ComputeShader);
-			const auto* Params = &P.Get();
+			const auto* Params = P;
 			const std::array<uint32, 3> GroupCount{ContactShadow::CalculateGroupCount(Width), ContactShadow::CalculateGroupCount(Height), 1};
 			const auto Pass = Graph.AddPass(RDG_EVENT_NAME(ContactShadowVisibilityPassName), ERDGPassType::Compute, P,
 				WithTimingAndStats([Draw, Params, GroupCount](FRHICommandListImmediate& Cmd) {
@@ -402,13 +402,13 @@ namespace Durin
 		else
 		{
 			auto P = Graph.AllocParameters<FContactVisibilityFragmentShader::FParameters>();
-			FillCommonParameters(P.Get());
+			FillCommonParameters(*P);
 			P->RenderTargets[0] = {Visibility, ColorRange, ERHIRenderTargetLoadAction::Clear, ERHIRenderTargetStoreAction::Store};
 			const auto& Draw = std::get<FPreparedContactShadow::FFragmentPayload>(Prepared->Draw);
 			ClearUnusedGraphResources(P, {Draw.VertexShader.GetShader(), Draw.FragmentShader.GetShader()});
 			FRDGRasterPassOptions Options;
 			Options.ColorClearValues[0] = FClearValueBinding(1.0f, 1.0f, 1.0f, 1.0f);
-			const auto* Params = &P.Get();
+			const auto* Params = P;
 			Graph.AddRasterPass(RDG_EVENT_NAME(ContactShadowVisibilityPassName), P,
 				WithTimingAndStats([Draw, Params, &Geometry = Inputs.FullscreenGeometry, Rect = Inputs.View.ViewRect](FRHICommandListImmediate& Cmd) {
 					RendererPrivate::DrawScreenPass(Cmd, Geometry, Rect, Draw.PipelineInitializer,

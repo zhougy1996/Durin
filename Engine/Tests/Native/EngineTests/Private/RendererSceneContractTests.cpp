@@ -523,7 +523,7 @@ TEST_F(FRendererSceneContractTests, DirectionalShadowPassAcceptsSharedGPUSceneRe
 	for (uint32 Cascade = 0; Cascade < Resources.size(); ++Cascade)
 	{
 		auto Parameters = Graph.AllocParameters<FDirectionalShadowPassResources>();
-		Parameters.Get() = Resources[Cascade];
+		*Parameters = Resources[Cascade];
 		const auto Pass = Graph.AddPass(std::format("Shadow.Cascade{}", Cascade), ERDGPassType::Graphics, Parameters,
 			[](FRHICommandListImmediate&, const FDirectionalShadowPassResources&) {});
 		Graph.MarkPassRoot(Pass);

@@ -576,7 +576,7 @@ namespace Durin
 		Parameters->WeatherTexture = Sampled(DensityReads.Weather);
 		Parameters->SceneDepth = Sampled(Depth);
 
-		const auto* Params = &Parameters.Get();
+		const auto* Params = Parameters;
 		const auto Bind = [Params, Uniform = Draw.Uniform, Sampler](
 			FRHICommandListImmediate& Cmd, const auto& Shader, auto& ShaderParams) {
 			ShaderParams.Params = Uniform;
@@ -786,7 +786,7 @@ namespace Durin
 		const auto Candidate = Graph.RegisterExternalTexture(Target, "Scene.CloudHistoryCandidate",
 			Target == History.SpareTexture ? ERHIAccess::GraphicsShaderRead : ERHIAccess::Discard, ERHIAccess::GraphicsShaderRead);
 		Parameters->RenderTargets[0] = {Candidate, Range, ERHIRenderTargetLoadAction::Clear, ERHIRenderTargetStoreAction::Store};
-		const auto* Params = &Parameters.Get();
+		const auto* Params = Parameters;
 		const FSceneViewRect OutputRect{0, 0, Extent.Width, Extent.Height};
 		const auto Pass = Graph.AddRasterPass(RDG_EVENT_NAME(VolumetricCloudTemporalPassName), Parameters,
 			[Params, Payload = *State->TemporalResources, &Geometry = FullscreenGeometry,
@@ -815,7 +815,7 @@ namespace Durin
 		Parameters->DebugTexture = Visibility ? Graph.CreateSRV(Visibility, ColorRange) : Parameters->SceneDepthTexture;
 		Parameters->RenderTargets[0] = {CompositeTexture, ColorRange, ERHIRenderTargetLoadAction::Clear, ERHIRenderTargetStoreAction::Store};
 
-		const auto* Params = &Parameters.Get();
+		const auto* Params = Parameters;
 		const FSceneViewRect OutputRect{0, 0, static_cast<uint32>(CompositeTexture->Desc.Extent.x), static_cast<uint32>(CompositeTexture->Desc.Extent.y)};
 		Graph.AddRasterPass(RDG_EVENT_NAME(VolumetricCloudCompositePassName), Parameters,
 			[Params, Uniform, Draw, &Geometry, OutputRect, RecordStats, TimingSink](

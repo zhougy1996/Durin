@@ -80,7 +80,7 @@ namespace Durin
 			std::string_view Name;
 			ERDGPassType Type;
 			RDGPrivate::FRDGArrayAllocator Allocator;
-			const FRDGParameterStruct* Parameters;
+			std::optional<FRDGParameterStruct> Parameters;
 			std::byte* Storage = nullptr;
 		};
 
@@ -198,7 +198,7 @@ namespace Durin
 	private:
 		friend class FRDGBuilder;
 		auto AddAccess(uint32 PassIndex, const RDGPrivate::FLoweredParameter& Use, RDGPrivate::FGraphResource& Resource) -> uint32;
-		const FRDGParameterStruct* const Parameters;
+		const std::optional<FRDGParameterStruct> Parameters;
 		virtual void Execute(FRHICommandList& Commands) const = 0;
 	};
 

@@ -396,9 +396,9 @@ namespace Durin
 		if (bComputeRoute)
 		{
 			auto Parameters = Graph.AllocParameters<FCloudShadowComputeShader::FParameters>();
-			SetCommonParameters(Parameters.Get());
+			SetCommonParameters(*Parameters);
 			Parameters->CloudVisibilityOutput = Graph.CreateUAV(Output, CloudShadowColorRange);
-			const auto* Params = &Parameters.Get();
+			const auto* Params = Parameters;
 			const std::array<uint32, 3> GroupCount{CalculateGroupCount(Width), CalculateGroupCount(Height), 1};
 			Graph.AddPass(RDG_EVENT_NAME(VolumetricCloudShadowPassName), ERDGPassType::Compute, Parameters,
 				WithTimingAndStats([Params, GroupCount, Draw = *State->ComputeResources](FRHICommandListImmediate& Cmd) {
@@ -408,9 +408,9 @@ namespace Durin
 		else
 		{
 			auto Parameters = Graph.AllocParameters<FCloudShadowFragmentShader::FParameters>();
-			SetCommonParameters(Parameters.Get());
+			SetCommonParameters(*Parameters);
 			Parameters->RenderTargets[0] = {Output, CloudShadowColorRange, ERHIRenderTargetLoadAction::Clear, ERHIRenderTargetStoreAction::Store};
-			const auto* Params = &Parameters.Get();
+			const auto* Params = Parameters;
 			const decltype(Inputs.Draw.View->ViewRect) Rect{0, 0, Width, Height};
 			FRDGRasterPassOptions Options;
 			Options.ColorClearValues[0] = FClearValueBinding(0.f, 0.f, 0.f, 0.f);

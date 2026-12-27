@@ -77,31 +77,10 @@ namespace Durin
 	using namespace RDGPrivate;
 	namespace
 	{
-		auto GetPassParameterAllocation(const FGraphParameterStorage& Storage, std::string_view Name,
-			const void* Parameters, size_t AllocationIndex,
-			const void* LifetimeIdentity) -> const FGraphParameterAllocation&
-		{
-			auto* Allocation = AllocationIndex < Storage.Allocations.size()
-				? Storage.Allocations[AllocationIndex] : nullptr;
-			requiref(Parameters && Allocation && LifetimeIdentity && Storage.Lifetime.get() == LifetimeIdentity
-				&& Allocation->Parameters.GetContents() == Parameters && Allocation->bConstructed,
-				"parameter allocation invalid: {}", Name);
-			return *Allocation;
-		}
-
-		struct FTextureUploadParameters final
-		{
-			FRDGTextureAccess Texture;
-			static auto GetRDGParametersMetadata() -> const FRDGParametersMetadata*
-			{
-				static const std::array Members{
-					MakeRDGTextureAccessMetadata<FTextureUploadParameters, decltype(Texture)>(
-						"Texture", offsetof(FTextureUploadParameters, Texture))};
-				static const auto Metadata = MakeInlineRDGParametersMetadata<FTextureUploadParameters>(
-					"FTextureUploadParameters", Members);
-				return &Metadata;
-			}
-		};
+		BEGIN_RDG_PARAMETERS(FTextureUploadParameters)
+			RDG_PARAMETER_FIELD(Texture, (FRDGTextureAccess), MakeRDGTextureAccessMetadata)
+		END_RDG_PARAMETERS();
+		DEFINE_RDG_PARAMETERS(FTextureUploadParameters)
 
 		constexpr auto RDGCopyDestination(FRDGBufferParameter Range) -> FRDGBufferAccess
 		{
@@ -294,30 +273,6 @@ namespace Durin
 		}
 		State->Lifecycle = ERDGBuilderState::Preparing;
 		return State->Compiled->Queues.Mode;
-	}
-
-	auto FRDGBuilder::AllocateParameterStorage(size_t Size,
-		size_t Alignment, const FRDGParameterLayout& Layout,
-		void (*Destroy)(const void*), std::weak_ptr<void>& OutLifetime,
-		size_t& OutAllocationIndex) -> void*
-	{
-		RequireBuilding();
-		auto& Storage = State->ParameterStorage;
-		if (!Storage.Lifetime) Storage.Lifetime = std::make_shared<uint8>();
-		auto* Data = State->Root.Alloc(Size, Alignment);
-		auto* Allocation = State->Root.AllocNoDestruct<FGraphParameterAllocation>(
-			FRDGParameterStruct(Data, Layout, *this), Destroy);
-		OutLifetime = Storage.Lifetime;
-		OutAllocationIndex = Storage.Allocations.size();
-		Storage.Allocations.push_back(Allocation);
-		return Data;
-	}
-
-	auto FRDGBuilder::MarkParameterStorageConstructed(size_t AllocationIndex)
-		-> void
-	{
-		require(AllocationIndex < State->ParameterStorage.Allocations.size());
-		State->ParameterStorage.Allocations[AllocationIndex]->bConstructed = true;
 	}
 
 	auto FRDGBuilder::RegisterUniformBuffer(const void* Data, const FRDGParametersMetadata& Type) -> void
@@ -786,18 +741,18 @@ namespace Durin
 		  CrossPipelineConsumers(Init.Allocator), Parameters(Init.Parameters)
 	{
 		checkf(!Name.empty(), "pass name empty");
-		check(IsSentinel() == (Parameters == nullptr));
+		check(IsSentinel() == !Parameters.has_value());
 	}
 
 	FRDGPass::~FRDGPass() = default;
 
 	auto FRDGBuilder::PreparePass(FRDGEventName Event, ERDGPassType Type, const void* Parameters,
-		size_t AllocationIndex, const std::shared_ptr<void>& Lifetime,
+		const FRDGParameterLayout& Layout,
 		size_t PassSize, size_t PassAlignment) -> FRDGPass::FInitializer
 	{
 		RequireBuilding();
 		auto Name = Event.GetName();
-		const auto& Allocation = GetPassParameterAllocation(State->ParameterStorage, Name, Parameters, AllocationIndex, Lifetime.get());
+		requiref(Parameters, "null pass parameters: {}", Name);
 		const auto& Scope = State->NameScope;
 		const bool bCopyName = !Name.empty() && (!Event.IsStatic() || !Scope.empty());
 		const size_t NameSize = bCopyName ? Name.size() + (Scope.empty() ? 0 : Scope.size() + 1) : 0;
@@ -816,7 +771,7 @@ namespace Durin
 			std::copy(Name.begin(), Name.end(), Out);
 			Name = {Text, NameSize};
 		}
-		return {Name, Type, State->Root.GetArrayAllocator(), &Allocation.Parameters, Storage};
+		return {Name, Type, State->Root.GetArrayAllocator(), FRDGParameterStruct(Parameters, Layout, *this), Storage};
 	}
 
 	auto FRDGBuilder::AddParameterizedPass(FRDGPass* NewPass) -> FRDGPassHandle

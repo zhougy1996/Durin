@@ -196,11 +196,10 @@ namespace Durin
 		const auto& Clear = View.ClearColor;
 		Raster.ColorClearValues[0] = Draw.bClearFamilyOutput ? FClearValueBinding(0.f, 0.f, 0.f, 1.f)
 			: FClearValueBinding(Clear.r, Clear.g, Clear.b, Clear.a);
-		const auto* Params = &Parameters.Get();
 		const auto Display = Graph.AddRasterPass(RDG_EVENT_NAME(PostProcessPassName), Parameters,
-			[Draw = std::move(Draw), &FullscreenGeometry = Inputs.FullscreenGeometry, &View, OutputRect, Params](FRHICommandListImmediate& Cmd) {
+			[Draw = std::move(Draw), &FullscreenGeometry = Inputs.FullscreenGeometry, &View, OutputRect](FRHICommandListImmediate& Cmd, const FPostProcessPassResources& Params) {
 				TScopedRendererGPUTimingQuery Timing(Cmd, RendererSamples::PostProcess.Get());
-				PostProcess::Draw(Cmd, FullscreenGeometry, Params->SceneColor, Draw, OutputRect, View, Params->Bloom);
+				PostProcess::Draw(Cmd, FullscreenGeometry, Params.SceneColor, Draw, OutputRect, View, Params.Bloom);
 				Timing.Commit();
 			}, Raster);
 		for (const auto Pass : BeforeDisplay) Graph.AddPassDependency(Pass, Display);

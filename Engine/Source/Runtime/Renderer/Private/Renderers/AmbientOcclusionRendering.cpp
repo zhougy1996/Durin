@@ -386,7 +386,7 @@ namespace Durin
 			|| RendererSamples::GroundTruthAmbientOcclusionResolve.Get();
 		const auto Timing = bTiming ? std::make_shared<FGTAOTiming>() : nullptr;
 		auto AddStage = [&]<typename Shader>(std::string_view Name, EGTAOStage Stage, const TShaderMapRef<Shader>& Pixel,
-			TRDGParametersRef<typename Shader::FParameters>& Parameters, FRDGTextureRef Output,
+			typename Shader::FParameters* Parameters, FRDGTextureRef Output,
 			const FGraphicsPipelineStateInitializer& Pipeline, GTAO::FRectangle Rect) {
 			Parameters->RenderTargets[0] = {Output, GTAOColorRange, ERHIRenderTargetLoadAction::Clear, ERHIRenderTargetStoreAction::Store};
 			FRDGRasterPassOptions Options;

@@ -80,7 +80,6 @@ namespace Durin
 		std::vector<RDGPrivate::FGraphResource> Resources;
 		uint32 CreatedViews = 0;
 		std::unordered_map<const void*, uint32> ExternalResources;
-		RDGPrivate::FGraphParameterStorage ParameterStorage{Root};
 		RDGPrivate::TRDGArray<RDGPrivate::FPassPtr> Passes{Root.GetArrayAllocator()};
 
 		auto SetupPassResources(uint32 PassIndex, FRDGPass& Pass) -> void;
