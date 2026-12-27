@@ -359,7 +359,7 @@ TEST(FMaterialGraphOperationsTests, SharedParametersSynchronizeRebindAndUndo)
 	ASSERT_TRUE(Testing::WriteConnection(Material, EMaterialProperty::MP_Metallic, FMaterialProgramLink{FirstNodeId}, true, false).DidChange());
 	ASSERT_TRUE(Testing::WriteConnection(Material, EMaterialProperty::MP_Roughness, FMaterialProgramLink{*B}, true, false).DidChange());
 	ASSERT_TRUE(CompileGraphAndWait(*Material));
-	EXPECT_TRUE(Material->GetGameThreadShaderMap()->FindParameterField({.Name = "Amount"}));
+	EXPECT_TRUE(Material->GetGameThreadShaderMap()->FindParameterInput({.Name = "Amount"}));
 	auto* Instance = NewObject<DMaterialInstanceConstant>();
 	ASSERT_TRUE(Instance->SetParentEditorOnly(Material));
 	ASSERT_TRUE(Instance->SetParameterValueByInfo({.Name = CreatedParameter->Metadata.Name}, FMaterialParameterValue::MakeScalar(.8f)));

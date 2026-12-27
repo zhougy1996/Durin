@@ -326,6 +326,7 @@ namespace Durin
 		return {};
 	}
 
+#if DURIN_WITH_EDITOR
 	auto PrepareMaterialProgram(const MIR::FGraphSnapshot& Input, const FMaterialCompilerEnvironment& Environment,
 		const FMaterialShaderMapLayout& Selection) -> FMaterialProgramPreparationResult
 	{
@@ -345,7 +346,7 @@ namespace Durin
 			if (!Collection.CollectionId.IsValid()
 				|| Collection.SchemaVersion != CurrentMaterialParameterCollectionSchemaVersion
 				|| !CollectionIds.insert(Collection.CollectionId).second
-				|| !ValidateCompiledMaterialLayout(Collection.UniformLayout,
+				|| !ValidateCollectionLayout(Collection.UniformLayout,
 					Environment.ResourceLimits))
 			{
 				Result.Diagnostics.push_back({.Message = "IR parameter declaration is invalid or duplicated."});
@@ -353,6 +354,7 @@ namespace Durin
 			}
 		auto Validation = MIR::Validate(Input.IR, Input.Parameters);
 		if (!Validation) return {.Diagnostics = std::move(Validation.Diagnostics)};
+		std::vector<FMaterialCompilerParameterDeclaration> Inputs;
 		auto Evaluation = AnalyzeMaterialEvaluation(Input.IR, Selection);
 		if (!Evaluation) return {.Diagnostics = {{.Message = Evaluation.error()}}};
 		for (const auto Index : Evaluation->LiveNodes)
@@ -361,8 +363,8 @@ namespace Durin
 			if (const auto* Binding = Node.As<MIR::FParameter>())
 			{
 				const auto& Id = Binding->GetId();
-				if (!std::ranges::contains(Result.ActiveParameters, Id, &FMaterialCompilerParameterDeclaration::Id))
-					Result.ActiveParameters.push_back(*std::ranges::find(Input.Parameters, Id, &FMaterialCompilerParameterDeclaration::Id));
+				if (!std::ranges::contains(Inputs, Id, &FMaterialCompilerParameterDeclaration::Id))
+					Inputs.push_back(*std::ranges::find(Input.Parameters, Id, &FMaterialCompilerParameterDeclaration::Id));
 			}
 			else if (const auto* Reference = Node.As<MIR::FCollectionParameter>())
 			{
@@ -375,12 +377,12 @@ namespace Durin
 					return Result;
 				}
 				const auto Field = std::ranges::find(Collection->UniformLayout.Fields,
-					Reference->ParameterId, &FMaterialRenderField::ParameterId);
-				const auto Expected = static_cast<EMaterialRenderValueType>(
-					Node.ResultType == EMaterialProgramValueType::Float ? EMaterialRenderValueType::Scalar
-					: Node.ResultType == EMaterialProgramValueType::Float2 ? EMaterialRenderValueType::Vector2
-					: Node.ResultType == EMaterialProgramValueType::Float3 ? EMaterialRenderValueType::Vector3
-					: EMaterialRenderValueType::Vector4);
+					Reference->ParameterId, &FMaterialCollectionField::ParameterId);
+				const auto Expected = static_cast<EMaterialParameterType>(
+					Node.ResultType == EMaterialProgramValueType::Float ? EMaterialParameterType::Scalar
+					: Node.ResultType == EMaterialProgramValueType::Float2 ? EMaterialParameterType::Vector2
+					: Node.ResultType == EMaterialProgramValueType::Float3 ? EMaterialParameterType::Vector
+					: EMaterialParameterType::Vector4);
 				if (Node.ResultType > EMaterialProgramValueType::Float4
 					|| Field == Collection->UniformLayout.Fields.end()
 					|| Field->Type != Expected)
@@ -395,19 +397,21 @@ namespace Durin
 		}
 		if (Result.ActiveCollections.size() + 5 > Environment.ResourceLimits.UniformBuffers)
 			return {.Diagnostics = {{.Message = "Active material collections exceed the uniform buffer bound."}}};
-		std::ranges::sort(Result.ActiveParameters, {}, &FMaterialCompilerParameterDeclaration::Id);
+		std::ranges::sort(Inputs, {}, &FMaterialCompilerParameterDeclaration::Id);
 		std::ranges::sort(Result.ActiveCollections, {}, &FMaterialParameterCollectionLayout::CollectionId);
-		auto Layout = CompileMaterialLayout(Result.ActiveParameters, Environment.ResourceLimits);
+		auto Layout = CompileMaterialPreshader(Input.IR, *Evaluation, Inputs, Environment.ResourceLimits);
 		if (!Layout)
 		{
-			Result.Diagnostics.push_back({.Message = std::format("{}{} [index {}]", GetMaterialLayoutErrorText(Layout.Validation.Error), Layout.Validation.ParameterId.IsValid() ? std::format(" [parameter {}]", Layout.Validation.ParameterId.ToString()) : "", Layout.Validation.FieldIndex)});
+			Result.Diagnostics.push_back({.Message = std::format("{}{} [index {}]", GetMaterialLayoutErrorText(Layout.error().Error), Layout.error().ParameterId.IsValid() ? std::format(" [parameter {}]", Layout.error().ParameterId.ToString()) : "", Layout.error().FieldIndex)});
 			return Result;
 		}
-		Result.Layout = std::move(Layout.Layout);
+		Result.Uniforms = std::move(*Layout);
 		Result.Evaluation = std::move(*Evaluation);
 		Result.bSucceeded = true;
 		return Result;
 	}
+
+#endif
 
 	// Hash the immutable selection once for all maps sharing this layout.
 	FMaterialShaderMapLayout::FMaterialShaderMapLayout(const FMaterialStaticProperties& Properties,

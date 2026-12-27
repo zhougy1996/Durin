@@ -27,7 +27,7 @@ namespace Durin
 	};
 
 	using FMaterialRenderLayoutVersion = uint32;
-	inline constexpr FMaterialRenderLayoutVersion CurrentMaterialRenderLayoutVersion = 6;
+	inline constexpr FMaterialRenderLayoutVersion CurrentMaterialRenderLayoutVersion = 7;
 
 	struct FMaterialRenderLayoutIdentity
 	{

@@ -5,6 +5,28 @@
 
 namespace Durin
 {
+	// The layout is an aliasing reference into the owning map. Its address
+	// identifies the program even when different maps have equal layouts.
+	auto FUniformExpressionCache::IsEvaluatedFor(const FMaterialShaderMap* Map) const -> bool
+	{
+		return Map && &Representation.GetLayout() == &Map->GetUniformExpressionSet().Layout
+			&& Representation.GetResources().size() == Representation.GetLayout().Resources.size();
+	}
+
+	auto FUniformExpressionCache::Evaluate(const std::shared_ptr<const FMaterialShaderMap>& Map,
+		const FMaterialInstanceParameterSet& Parameters) -> bool
+	{
+		if (IsEvaluatedFor(Map.get())) return true;
+		if (Map && &Representation.GetLayout() == &Map->GetUniformExpressionSet().Layout)
+		{
+			if (Representation.BindResources(Map->GetUniformExpressionSet(), Parameters)) return true;
+			InvalidateUniformExpressionCache();
+			return false;
+		}
+		InvalidateUniformExpressionCache();
+		return Map && FUniformExpressionSet::Evaluate({Map, &Map->GetUniformExpressionSet()}, Parameters, Representation);
+	}
+
 	auto FUniformExpressionCache::UpdateUniformBuffer(FRHICommandListImmediate& Commands, const std::shared_ptr<const FMaterialShaderMap>& Map,
 		std::span<FRHIResource* const> Resources)
 		-> void
@@ -12,7 +34,7 @@ namespace Durin
 		CheckRenderingThread();
 		require(!Commands.IsInsideRenderPass());
 		const auto& Material = Representation;
-		require(Map && IsEvaluatedFor(Map->GetUniformExpressionSet().Layout));
+		require(IsEvaluatedFor(Map.get()));
 		// Every accepted layout uses a prefix of the same texture/sampler pairs.
 		static const auto Members = [] {
 			std::array<FRHIUniformBufferResource, 2 * MaterialRenderMaxResourceCount> Pairs{};
@@ -28,11 +50,16 @@ namespace Durin
 		if (!UniformBuffer) UniformBuffer = FUniformBuffer::Create();
 		UniformBuffer->Update(Commands, Material.GetUniformPayload(), Resources, std::span(Members).first(Resources.size()));
 		PublishedLayout = Material.GetLayout().Identity;
-		CachedShaderMap = Map;
+		bPublished = UniformBuffer->GetRHI() != nullptr;
 	}
 	auto MakeErrorMaterialRenderLayout() -> FMaterialRenderLayout
 	{
-		static const FMaterialRenderLayout Layout = CompileMaterialLayout({}).Layout;
+		static const FMaterialRenderLayout Layout = [] {
+			FUniformExpressionSet Empty;
+			const auto Result = Empty.Finalize();
+			require(static_cast<bool>(Result));
+			return Empty.Layout;
+		}();
 		return Layout;
 	}
 

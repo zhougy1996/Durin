@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 
 #include "Materials/MaterialTypes.h"
+#include "Materials/MaterialCompiledLayout.h"
 
 #include "MaterialParameterValues.gen.h"
 
@@ -78,25 +79,23 @@ namespace Durin
 		auto SetValue(const FMaterialParameterValue& InValue) -> void { Value = InValue.GetTexture(); }
 	};
 
-	// Sparse values bound to one compiled layout, ordered by field index.
+	// Numeric inputs precede sparse textures. Each group is ordered by its own input index.
 	struct FMaterialInstanceParameterSet
 	{
 		struct FEntry
 		{
-			uint32 FieldIndex;
+			FMaterialInputIndex Input;
 			FMaterialParameterValue Value;
 			auto operator==(const FEntry&) const -> bool = default;
 		};
-		auto GetFields() const -> std::span<const FEntry> { return Fields; }
-		ENGINE_API auto SetParameter(uint32 FieldIndex, const FMaterialParameterValue& Value) -> void;
-		ENGINE_API auto GetParameterValue(uint32 FieldIndex, FMaterialParameterValue& OutValue) const -> bool;
-		auto GetParameterCount() const -> size_t { return Fields.size(); }
+		auto GetInputs() const -> std::span<const FEntry> { return Inputs; }
+		ENGINE_API auto SetParameter(const FMaterialInputIndex& Input, const FMaterialParameterValue& Value) -> void;
+		ENGINE_API auto GetParameterValue(const FMaterialInputIndex& Input, FMaterialParameterValue& OutValue) const -> bool;
+		auto GetParameterCount() const -> size_t { return Inputs.size(); }
 		auto operator==(const FMaterialInstanceParameterSet&) const -> bool = default;
 	private:
-		friend class FMaterialRenderProxy;
-		auto FindField(uint32 FieldIndex) const -> std::vector<FEntry>::const_iterator;
-		void StoreField(std::vector<FEntry>::const_iterator Position, uint32 FieldIndex, FMaterialParameterValue Stored);
-		std::vector<FEntry> Fields;
+		auto Find(const FMaterialInputIndex& Input) const -> std::vector<FEntry>::const_iterator;
+		std::vector<FEntry> Inputs;
 	};
 
 	// Dispatches reflected scratch edits to the concrete record type.

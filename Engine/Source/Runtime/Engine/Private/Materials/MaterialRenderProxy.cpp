@@ -164,6 +164,7 @@ namespace Durin
 					continue;
 				}
 			}
+			Proxy->InvalidateUniformExpressionCache_RenderThread();
 			Collect(true);
 		}
 		for (auto& [Scene, Materials] : Scenes)
@@ -180,7 +181,6 @@ namespace Durin
 			if (Reused.contains(Proxy)) continue;
 			const auto* Map = Proxy->GetShaderMap_RenderThread();
 			const auto* Layout = Map ? &Map->GetUniformExpressionSet().Layout : nullptr;
-			Proxy->InvalidateUniformExpressionCache_RenderThread();
 			auto& Cache = Proxy->UniformExpressionCache;
 			if (Cache.RequiresNewBuffer(Layout)) Cache.UniformBuffer->ReleaseRHI();
 			Proxy->ParameterValues = std::move(Parameters);
@@ -221,8 +221,13 @@ namespace Durin
 
 	template<class F> void FMaterialRenderProxy::ReplaceParameters(FMaterialInstanceParameterSet Parameters, F&& Notify)
 	{
-		if (ParameterValues != Parameters)
-			Notify(ChangeParameters(false, [&] { ParameterValues = std::move(Parameters); }));
+		if (ParameterValues == Parameters) return;
+		const auto Numeric = [](const FMaterialInstanceParameterSet& Values) {
+			return Values.GetInputs() | std::views::take_while([](const auto& Entry) { return !Entry.Input.IsTexture(); });
+		};
+		const auto Change = std::ranges::equal(Numeric(ParameterValues), Numeric(Parameters))
+			? EParameterChange::Resources : EParameterChange::Numeric;
+		Notify(ChangeParameters(Change, [&] { ParameterValues = std::move(Parameters); }));
 	}
 
 	auto FMaterialRenderProxy::UpdateParameters_GameThread(FMaterialInstanceParameterSet Parameters) -> void
@@ -241,41 +246,44 @@ namespace Durin
 		});
 	}
 
-	auto FMaterialRenderProxy::UpdateParameter_GameThread(uint32 FieldIndex, const FMaterialParameterValue& Value) -> void
+	auto FMaterialRenderProxy::UpdateParameter_GameThread(const FMaterialInputIndex& Input, const FMaterialParameterValue& Value) -> void
 	{
-		QueueMaterialUpdate(this, [FieldIndex, Value](auto& Proxy) {
-			Proxy.UpdateParameter_RenderThread(FieldIndex, Value);
+		QueueMaterialUpdate(this, [Input, Value](auto& Proxy) {
+			Proxy.UpdateParameter_RenderThread(Input, Value);
 		});
 	}
 
-	auto FMaterialRenderProxy::UpdateParameter_RenderThread(uint32 FieldIndex, FMaterialParameterValue Value) -> void
+	auto FMaterialRenderProxy::UpdateParameter_RenderThread(const FMaterialInputIndex& Input, FMaterialParameterValue Value) -> void
 	{
 		if (bOwnerReleased) return;
 		CheckRenderingThread();
 		const auto* Map = GetShaderMap_RenderThread();
-		if (!Map || FieldIndex >= Map->GetUniformExpressionSet().Layout.Fields.size())
+		if (!Map || !Map->GetUniformExpressionSet().Matches(Input, Value))
 		{
 			bHasValidatedOpaqueDepth = false;
 			NotifyScenes_RenderThread(false);
 			return;
 		}
 		Private::NormalizeMaterialVector(Value);
-		const auto Position = ParameterValues.FindField(FieldIndex);
-		if (Position != ParameterValues.Fields.end() && Position->FieldIndex == FieldIndex && Position->Value == Value) return;
-		const auto& Field = Map->GetUniformExpressionSet().Layout.Fields[FieldIndex];
+		FMaterialParameterValue Previous;
+		if (ParameterValues.GetParameterValue(Input, Previous) && Previous == Value) return;
 		std::array<float, 4> Packed;
-		const bool PreserveOcclusion = bHasValidatedOpaqueDepth && Private::PackMaterialUniform(Field, Value, Packed);
-		const bool RetireDraws = ChangeParameters(PreserveOcclusion, [&] {
-			ParameterValues.StoreField(Position, FieldIndex, std::move(Value));
+		// Finite inputs can still overflow a computed expression and change fallback eligibility.
+		auto Change = Input.IsTexture() ? EParameterChange::Resources : EParameterChange::Numeric;
+		if (bHasValidatedOpaqueDepth && Map->GetUniformExpressionSet().Preshader.Instructions.empty()
+			&& Private::PackMaterialUniform(Value, Packed)) Change = EParameterChange::DepthSafeNumeric;
+		const bool RetireDraws = ChangeParameters(Change, [&] {
+			ParameterValues.SetParameter(Input, Value);
 		});
-		if (!PreserveOcclusion) NotifyScenes_RenderThread(RetireDraws);
+		if (Change != EParameterChange::DepthSafeNumeric) NotifyScenes_RenderThread(RetireDraws);
 	}
 
-	template<class F> bool FMaterialRenderProxy::ChangeParameters(bool PreserveOcclusion, F&& Write)
+	template<class F> bool FMaterialRenderProxy::ChangeParameters(EParameterChange Change, F&& Write)
 	{
+		const bool PreserveOcclusion = Change == EParameterChange::DepthSafeNumeric;
 		const bool CheckDepth = !PreserveOcclusion && !SceneReferences.empty();
 		const bool HadStableDepth = CheckDepth && HasStableOpaqueDepth_RenderThread();
-		InvalidateUniformExpressionCache_RenderThread();
+		InvalidateParameters_RenderThread(Change);
 		Write();
 		if (!PreserveOcclusion) bHasValidatedOpaqueDepth = false;
 		return CheckDepth && HasStableOpaqueDepth_RenderThread() != HadStableDepth;
@@ -291,9 +299,22 @@ namespace Durin
 
 	auto FMaterialRenderProxy::InvalidateUniformExpressionCache_RenderThread() -> void
 	{
+		InvalidateParameters_RenderThread(EParameterChange::Numeric);
+	}
+
+	void FMaterialRenderProxy::RefreshTextureBindings_GameThread()
+	{
+		QueueMaterialUpdate(this, [](auto& Proxy) {
+			if (!Proxy.bOwnerReleased) Proxy.InvalidateParameters_RenderThread(EParameterChange::Resources);
+		});
+	}
+
+	void FMaterialRenderProxy::InvalidateParameters_RenderThread(EParameterChange Change)
+	{
 		CheckRenderingThread();
 		FRDGBuilder::WaitForAsyncExecuteTask();
-		UniformExpressionCache.InvalidateUniformExpressionCache();
+		if (Change == EParameterChange::Resources) UniformExpressionCache.InvalidateResources();
+		else UniformExpressionCache.InvalidateUniformExpressionCache();
 		if (bUniformsRequested) DeferredUniformExpressions.insert(this);
 	}
 
@@ -350,10 +371,7 @@ namespace Durin
 
 	auto FMaterialRenderProxy::EvaluateUniformExpressions(const std::shared_ptr<const FMaterialShaderMap>& Map) const -> bool
 	{
-		if (!Map) return false;
-		if (UniformExpressionCache.IsEvaluatedFor(Map->GetUniformExpressionSet().Layout)) return true;
-		if (!FUniformExpressionSet::Evaluate({Map, &Map->GetUniformExpressionSet()},
-			ParameterValues, UniformExpressionCache.Representation)) return false;
+		if (!UniformExpressionCache.Evaluate(Map, ParameterValues)) return false;
 		// CPU-only evaluation (e.g. mesh classification) needs no device teardown.
 		if (!IsInitialized() && std::ranges::any_of(UniformExpressionCache.Representation.GetResources(),
 			[](const auto& Binding) { return Binding.Reference || Binding.Sampler; }))

@@ -73,10 +73,12 @@ namespace Durin
 	{
 		FMaterialShaderMapId ProgramIdentity;
 		std::optional<uint32> LiveValueCount;
-		uint64 ActiveParameterCount = 0;
-		uint64 UniformPayloadBytes = 0;
+		uint64 NumericInputCount = 0;
 		uint64 TextureCount = 0;
-		uint64 SamplerCount = 0;
+		uint64 PreshaderInstructionCount = 0;
+		uint64 OutputSlotCount = 0;
+		uint64 UniformPayloadBytes = 0;
+		uint64 ScratchBytes = 0;
 		uint64 CompiledShaderCount = 0;
 		uint64 CompiledCodeBytes = 0;
 		uint64 DependencyCount = 0;

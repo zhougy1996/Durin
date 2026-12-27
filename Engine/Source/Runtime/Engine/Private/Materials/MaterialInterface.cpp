@@ -292,14 +292,13 @@ namespace Durin
 		FMaterialProgramStatistics Result;
 		Result.ProgramIdentity = Program->ShaderMapId;
 		Result.LiveValueCount = Program->LiveValueCount;
-		Result.ActiveParameterCount = Program->GetUniformExpressionSet().ActiveParameters.size();
-		Result.UniformPayloadBytes = Program->GetUniformExpressionSet().Layout.UniformPayloadSize;
-		Result.TextureCount = std::ranges::count_if(Program->GetUniformExpressionSet().Layout.Fields,
-			[](const FMaterialRenderField& Field) {
-				return Field.Storage == EMaterialRenderFieldStorage::Resource
-					&& (Field.Type == EMaterialRenderValueType::Texture2D || Field.Type == EMaterialRenderValueType::TextureCube);
-			});
-		Result.SamplerCount = Result.TextureCount;
+		const auto& Uniforms = Program->GetUniformExpressionSet();
+		Result.NumericInputCount = Uniforms.NumericParameters.size();
+		Result.TextureCount = Uniforms.TextureParameters.size();
+		Result.PreshaderInstructionCount = Uniforms.Preshader.Instructions.size();
+		Result.OutputSlotCount = Uniforms.Layout.OutputSlotCount();
+		Result.UniformPayloadBytes = Uniforms.Layout.UniformPayloadSize;
+		Result.ScratchBytes = Uniforms.Preshader.ScratchSlots * 4 * sizeof(float);
 		Result.CompiledShaderCount = Program->GetCompilationOutput().Entries.size();
 		Result.DependencyCount = Program->Dependencies.size();
 		Result.CompileTime = Program->CompileTime;
@@ -657,11 +656,10 @@ namespace Durin
 		OutTextures.clear();
 		const auto Gather = [&](const FMaterialShaderMap* Program) {
 			if (!Program) return;
-			for (uint32 Index = 0; Index < Program->GetUniformExpressionSet().ActiveParameters.size(); ++Index)
+			for (const auto& Texture : Program->GetUniformExpressionSet().TextureParameters)
 			{
-				if (Program->GetUniformExpressionSet().ActiveParameters[Index].Type != EMaterialParameterType::Texture) continue;
 				FResolvedMaterialParameter Resolved;
-				const auto* Name = Program->GetUniformExpressionSet().ActiveParameters[Index].Id.GetName();
+				const auto* Name = Texture.Id.GetName();
 				if (!Name || !ResolveParameterValueByInfo({.Name = *Name}, Resolved) || Resolved.Value.GetType() != EMaterialParameterType::Texture) continue;
 				auto* Texture = Resolved.Value.GetTexture().Texture.Get();
 				if (IsValid(Texture) && std::ranges::find(OutTextures, Texture) == OutTextures.end()) OutTextures.push_back(Texture);
@@ -785,16 +783,14 @@ namespace Durin
 	auto DMaterialInterface::BuildMaterialRenderParameters(const FMaterialResource& Resource) const -> FMaterialInstanceParameterSet
 	{
 		if (!Resource.ShaderMap) return {};
-		const auto& Active = Resource.ShaderMap->GetUniformExpressionSet().ActiveParameters;
+		const auto& Uniforms = Resource.ShaderMap->GetUniformExpressionSet();
 		FMaterialInstanceParameterSet Values;
-		for (uint32 Index = 0; Index < Active.size(); ++Index)
-		{
-			const auto* Name = Active[Index].Id.GetName();
+		Uniforms.VisitInputs([&](const FMaterialInputIndex& Input) {
+			const auto* Name = Input.Id.GetName();
 			FResolvedMaterialParameter Resolved;
-			if (!Name || !ResolveParameterValueByInfo({.Name = *Name}, Resolved)
-				|| !Active[Index].MatchesValue(Resolved.Value)) return {};
-			Values.SetParameter(Index, Resolved.Value);
-		}
+			if (Name && ResolveParameterValueByInfo({.Name = *Name}, Resolved) && Uniforms.Matches(Input, Resolved.Value))
+				Values.SetParameter(Input, Resolved.Value);
+		});
 		return Values;
 	}
 
@@ -849,14 +845,14 @@ namespace Durin
 		});
 	}
 
-	auto DMaterialInterface::RecacheUniformExpressions() const -> void
+	auto DMaterialInterface::RefreshTextureBindings() const -> void
 	{
 		CheckMaterialQueryThread();
 		if (HasAnyInternalFlags(EObjectInternalFlags::BeginDestroyed) || !IsRenderingThreadRunning()) return;
 		const auto Backend = GetRenderingConfiguration().Backend;
 		for (const auto& [Pinned, Entry] : RenderProxies)
 			if (Entry.Published && Entry.Published->Backend == Backend)
-				Entry.Proxy->InvalidateUniformExpressionCache_GameThread();
+				Entry.Proxy->RefreshTextureBindings_GameThread();
 	}
 
 	auto DMaterialInterface::RefreshReloadedAssetBindings() -> void
@@ -931,18 +927,17 @@ namespace Durin
 		if (Changed.empty()) return;
 		auto Publish = [Changed](DMaterialInterface& Owner) {
 			Owner.UpdatePublishedParameters([&](FMaterialRenderProxy& Proxy, const FMaterialResource& Resource) {
-				for (const auto& Info : Changed)
+				// Publish a batch atomically. In particular, scene depth checks must
+				// never evaluate an intermediate combination of computed inputs.
+				if (Changed.size() == 1)
 				{
-					const auto Field = Resource.ShaderMap->FindParameterField(Info);
-					if (!Field) continue;
+					const auto Input = Resource.ShaderMap->FindParameterInput(Changed.front());
+					if (!Input) return;
 					FResolvedMaterialParameter Parameter;
-					if (!Owner.ResolveParameterValueByInfo(Info, Parameter))
-					{
-						Proxy.UpdateParameters_GameThread(Owner.BuildMaterialRenderParameters(Resource));
-						return;
-					}
-					Proxy.UpdateParameter_GameThread(*Field, Parameter.Value);
+					if (Owner.ResolveParameterValueByInfo(Changed.front(), Parameter))
+						return Proxy.UpdateParameter_GameThread(*Input, Parameter.Value);
 				}
+				Proxy.UpdateParameters_GameThread(Owner.BuildMaterialRenderParameters(Resource));
 			});
 		};
 		// Dynamic instances cannot be parents. Avoid object discovery on gameplay writes.

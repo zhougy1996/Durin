@@ -5,7 +5,6 @@
 #include "Threading/RunnableThread.h"
 #include "Materials/MaterialParameterValues.h"
 #include "Materials/MaterialShaderMap.h"
-#include "MaterialParameterValidation.h"
 
 namespace Durin
 {
@@ -13,45 +12,29 @@ namespace Durin
 	{
 		std::shared_ptr<const FMaterialRenderLayout> Layout;
 		FByteBuffer UniformPayload;
-		std::vector<FMaterialRenderTexture> Resources;
-		auto Write(uint32 FieldIndex, const FMaterialParameterValue& Value) -> bool;
 	};
 
-	auto FMaterialRenderRepresentation::FStorage::Write(uint32 FieldIndex, const FMaterialParameterValue& Value) -> bool
+	static auto BindTexture(FMaterialRenderTexture& Binding, const FMaterialParameterValue& Value) -> bool
 	{
-		if (FieldIndex >= Layout->Fields.size()) return false;
-		const auto& Field = Layout->Fields[FieldIndex];
-		if (Value.GetType() == EMaterialParameterType::Texture)
+		const auto& Texture = Value.GetTexture();
+		if (!IsValidMaterialSampling(Texture.SamplerSource, Texture.TextureFallback)
+			|| Texture.Dimension > EMaterialTextureDimension::TextureCube
+			|| (Texture.Dimension == EMaterialTextureDimension::TextureCube && Texture.TextureFallback == EMaterialTextureFallback::FlatRGNormal)) return false;
+		Binding = {Texture.TextureReference, {}, Texture.Dimension, Texture.TextureFallback};
+		if (const auto* Asset = Texture.Texture.Get())
 		{
-			const auto& Texture = Value.GetTexture();
-			if (!IsValidMaterialSampling(Texture.SamplerSource, Texture.TextureFallback)
-				|| Texture.Dimension > EMaterialTextureDimension::TextureCube
-				|| (Texture.Dimension == EMaterialTextureDimension::TextureCube && Texture.TextureFallback == EMaterialTextureFallback::FlatRGNormal)
-				|| Field.Storage != EMaterialRenderFieldStorage::Resource
-				|| Field.Type != (Texture.Dimension == EMaterialTextureDimension::TextureCube ? EMaterialRenderValueType::TextureCube : EMaterialRenderValueType::Texture2D)
-				|| Field.CompactIndex >= Resources.size()) return false;
-			auto& Binding = Resources[Field.CompactIndex];
-			Binding = {Texture.TextureReference, {}, Texture.Dimension, Texture.TextureFallback};
-			if (const auto* Asset = Texture.Texture.Get())
+			CheckRenderingThread();
+			if (const auto* Resource = Asset->GetResource())
 			{
-				CheckRenderingThread();
-				if (const auto* Resource = Asset->GetResource())
-				{
-					Binding.Reference = Asset->GetTextureReferenceRHI();
-					if (Texture.SamplerSource == ESamplerSourceMode::FromTextureAsset)
-						Binding.Sampler = Resource->GetSamplerStateRHI();
-				}
+				Binding.Reference = Asset->GetTextureReferenceRHI();
+				if (Texture.SamplerSource == ESamplerSourceMode::FromTextureAsset)
+					Binding.Sampler = Resource->GetSamplerStateRHI();
 			}
-			// An external reference has no asset sampler. Its implicit source is shared wrap.
-			if (Binding.Reference && !Binding.Sampler)
-				Binding.Sampler = FTextureResource::GetOrCreateSamplerState(Texture.SamplerSource == ESamplerSourceMode::SharedClamp
-					? FRHISamplerDesc::LinearClamp() : FRHISamplerDesc::LinearRepeat());
-			return true;
 		}
-		std::array<float, 4> Packed;
-		const auto Bytes = Private::PackMaterialUniform(Field, Value, Packed) * sizeof(float);
-		if (!Bytes || Field.Offset > UniformPayload.size() || Bytes > UniformPayload.size() - Field.Offset) return false;
-		std::memcpy(UniformPayload.data() + Field.Offset, Packed.data(), Bytes);
+		// An external reference has no asset sampler. Its implicit source is shared wrap.
+		if (Binding.Reference && !Binding.Sampler)
+			Binding.Sampler = FTextureResource::GetOrCreateSamplerState(Texture.SamplerSource == ESamplerSourceMode::SharedClamp
+				? FRHISamplerDesc::LinearClamp() : FRHISamplerDesc::LinearRepeat());
 		return true;
 	}
 
@@ -66,30 +49,40 @@ namespace Durin
 	auto FUniformExpressionSet::Evaluate(std::shared_ptr<const FUniformExpressionSet> Expressions,
 		const FMaterialInstanceParameterSet& Parameters, FMaterialRenderRepresentation& Out) -> bool
 	{
-		if (!Expressions)
-		{
-			Out = {};
-			return false;
-		}
+		Out = {};
+		if (!Expressions) return false;
 		const auto& Layout = Expressions->Layout;
+		const auto Inputs = Parameters.GetInputs();
+		const auto NumericCount = Expressions->NumericParameters.size();
+		if (Layout.UniformPayloadSize < MaterialUniformHeaderBytes || Layout.UniformPayloadSize > MaterialRenderMaxUniformPayloadBytes
+			|| Layout.UniformPayloadSize % 16 || Layout.Resources.size() > MaterialRenderMaxResourceCount
+			|| Inputs.size() < NumericCount || Inputs.size() > Expressions->InputCount()) return false;
 		auto Data = std::make_shared<FMaterialRenderRepresentation::FStorage>();
-		Data->Layout = std::shared_ptr<const FMaterialRenderLayout>(std::move(Expressions), &Layout);
+		Data->Layout = std::shared_ptr<const FMaterialRenderLayout>(Expressions, &Layout);
 		Data->UniformPayload.resize(Layout.UniformPayloadSize);
-		Data->Resources.resize(Layout.ResourceFieldCount);
-		// Sparse parameter sets still need the correct fallback for unbound cube slots.
-		if (Parameters.GetParameterCount() < Layout.Fields.size())
-			for (const auto& Field : Layout.Fields)
-				if (Field.Type == EMaterialRenderValueType::TextureCube && Field.CompactIndex < Data->Resources.size())
-					Data->Resources[Field.CompactIndex].Dimension = EMaterialTextureDimension::TextureCube;
-		for (const auto& Field : Parameters.GetFields())
-		{
-			if (!Data->Write(Field.FieldIndex, Field.Value))
-			{
-				Out = {};
-				return false;
-			}
-		}
+		if (!Expressions->RunPreshader(&Parameters, std::span(Data->UniformPayload).subspan(MaterialUniformHeaderBytes))
+			|| !Out.BindResources(*Expressions, Parameters)) return false;
 		Out.Storage = std::move(Data);
+		return true;
+	}
+
+	auto FMaterialRenderRepresentation::BindResources(const FUniformExpressionSet& Expressions,
+		const FMaterialInstanceParameterSet& Parameters) -> bool
+	{
+		const auto Inputs = Parameters.GetInputs();
+		const auto NumericCount = Expressions.NumericParameters.size();
+		if (Inputs.size() < NumericCount || Inputs.size() > Expressions.InputCount()) return false;
+		const auto& Slots = Expressions.Layout.Resources;
+		if (Slots.empty()) return Inputs.size() == NumericCount;
+		auto Bindings = std::make_shared<std::vector<FMaterialRenderTexture>>(Slots.size());
+		for (size_t I = 0; I < Slots.size(); ++I) (*Bindings)[I].Dimension = Slots[I];
+		for (const auto& Entry : Inputs.subspan(NumericCount))
+		{
+			if (!Entry.Input.IsTexture() || !Expressions.Matches(Entry.Input, Entry.Value)) return false;
+			const auto Resource = Expressions.TextureParameters[Entry.Input.Index].ResourceIndex;
+			if (!BindTexture((*Bindings)[Resource], Entry.Value)) return false;
+		}
+		Resources = std::move(Bindings);
 		return true;
 	}
 
@@ -108,13 +101,14 @@ namespace Durin
 	auto FMaterialRenderRepresentation::GetResources() const
 		-> std::span<const FMaterialRenderTexture>
 	{
-		return Storage->Resources;
+		if (!Resources) return {};
+		return *Resources;
 	}
 
 	auto FMaterialRenderRepresentation::operator==(const FMaterialRenderRepresentation& Other) const -> bool
 	{
-		return Storage == Other.Storage || (GetLayout().Identity == Other.GetLayout().Identity
-			&& Storage->UniformPayload == Other.Storage->UniformPayload
-			&& Storage->Resources == Other.Storage->Resources);
+		return (Storage == Other.Storage || (GetLayout().Identity == Other.GetLayout().Identity
+			&& Storage->UniformPayload == Other.Storage->UniformPayload))
+			&& (Resources == Other.Resources || std::ranges::equal(GetResources(), Other.GetResources()));
 	}
 }

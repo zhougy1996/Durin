@@ -1,5 +1,6 @@
 #include "Materials/MaterialIR.h"
 #include "MaterialIRValidation.h"
+#include "MaterialNumericOperations.h"
 #include "Hash/CanonicalHash.h"
 
 namespace Durin
@@ -142,64 +143,41 @@ namespace Durin
 		}
 		else if (const auto* Operator = Instruction.As<MIR::FOperator>())
 		{
-			switch (Operator->Op)
+			using MaterialNumeric::EShape;
+			const auto Shape = MaterialNumeric::Describe(Operator->Op).Shape;
+			switch (Shape)
 			{
-			case MIR::EOperator::Cross:
-			case MIR::EOperator::BlendNormalsRNM:
+			case EShape::Vector3Pair:
 				if (ResultType != Type::Float3) return std::nullopt;
 				Same(2, Type::Float3);
 				break;
-			case MIR::EOperator::Dot:
-			case MIR::EOperator::Distance:
+			case EShape::BinaryReduction:
 				if (ResultType != Type::Float) return std::nullopt;
 				Signature.InputCount = 2;
 				Signature.Inputs[0] = Signature.Inputs[1] = std::span(Types).first(4);
 				break;
-			case MIR::EOperator::Length:
+			case EShape::UnaryReduction:
 				if (ResultType != Type::Float) return std::nullopt;
 				Signature.InputCount = 1;
 				Signature.Inputs[0] = std::span(Types).first(4);
 				break;
-			case MIR::EOperator::Reflect:
+			case EShape::Reflect:
 				if (!bNumeric || ResultType == Type::Float) return std::nullopt;
 				Same(2, ResultType);
 				break;
-			case MIR::EOperator::Add:
-			case MIR::EOperator::Subtract:
-			case MIR::EOperator::Multiply:
-			case MIR::EOperator::Divide:
-			case MIR::EOperator::Minimum:
-			case MIR::EOperator::Pow:
-			case MIR::EOperator::Fmod:
-			case MIR::EOperator::Step:
-			case MIR::EOperator::Maximum:
+			case EShape::Binary:
 				if (!bNumeric) return std::nullopt;
 				Same(2, ResultType);
 				break;
-			case MIR::EOperator::Normalize:
-			case MIR::EOperator::Negate:
-			case MIR::EOperator::OneMinus:
-			case MIR::EOperator::Absolute:
-			case MIR::EOperator::Saturate:
-			case MIR::EOperator::Sine:
-			case MIR::EOperator::Cosine:
-			case MIR::EOperator::Sqrt:
-			case MIR::EOperator::Exp:
-			case MIR::EOperator::Log:
-			case MIR::EOperator::Floor:
-			case MIR::EOperator::Ceil:
-			case MIR::EOperator::Round:
-			case MIR::EOperator::Frac:
-			case MIR::EOperator::Sign:
+			case EShape::Unary:
 				if (!bNumeric) return std::nullopt;
 				Same(1, ResultType);
 				break;
-			case MIR::EOperator::SmoothStep:
-			case MIR::EOperator::Clamp:
-			case MIR::EOperator::Lerp:
+			case EShape::Ternary:
+			case EShape::Blend:
 				if (!bNumeric) return std::nullopt;
 				Same(3, ResultType);
-				if (Operator->Op == MIR::EOperator::Lerp && ResultType != Type::Float)
+				if (Shape == EShape::Blend && ResultType != Type::Float)
 				{
 					// Vector blends can carry a scalar weight.
 					static constexpr std::array AlphaTypes{
@@ -207,7 +185,7 @@ namespace Durin
 					Signature.Inputs[2] = AlphaTypes[static_cast<size_t>(ResultType) - 1];
 				}
 				break;
-			case MIR::EOperator::DecodeNormalRG:
+			case EShape::DecodeNormal:
 				if (ResultType != Type::Float3) return std::nullopt;
 				Same(1, Type::Float2);
 				break;
@@ -277,7 +255,7 @@ namespace Durin
 		}
 		if (const auto* Operator = Instruction.As<MIR::FOperator>())
 		{
-			if ((Operator->Op == MIR::EOperator::Dot || Operator->Op == MIR::EOperator::Distance)
+			if (MaterialNumeric::Describe(Operator->Op).Shape == MaterialNumeric::EShape::BinaryReduction
 				&& Inputs[0].Type != Inputs[1].Type) return std::nullopt;
 			if (Operator->Op == MIR::EOperator::DecodeNormalRG || Operator->Op == MIR::EOperator::BlendNormalsRNM)
 				return WithStages(Result, Inputs, Stage::Pixel);

@@ -22,21 +22,19 @@ namespace Durin::Private
 			if (FitsMaterialFloat(Vector[Index])) Vector[Index] = static_cast<float>(Vector[Index]);
 	}
 
-	// Zero components means the value cannot be encoded in this uniform field.
-	inline auto PackMaterialUniform(const FMaterialRenderField& Field, const FMaterialParameterValue& Value,
+	// Zero components means the value cannot be encoded in this numeric input.
+	inline auto PackMaterialUniform(const FMaterialParameterValue& Value,
 		std::array<float, 4>& Packed) -> uint32
 	{
 		FVector4 Vector(0);
-		EMaterialRenderValueType Type = EMaterialRenderValueType::Scalar;
 		uint32 Components = 1;
 		switch (Value.GetType()) {
 		case EMaterialParameterType::Scalar: Vector.x = Value.GetScalar(); break;
-		case EMaterialParameterType::Vector2: Type = EMaterialRenderValueType::Vector2; Components = 2; Vector = FVector4(Value.GetVector2(), 0, 0); break;
-		case EMaterialParameterType::Vector: Type = EMaterialRenderValueType::Vector3; Components = 3; Vector = FVector4(Value.GetVector(), 0); break;
-		case EMaterialParameterType::Vector4: Type = EMaterialRenderValueType::Vector4; Components = 4; Vector = Value.GetVector4(); break;
+		case EMaterialParameterType::Vector2: Components = 2; Vector = FVector4(Value.GetVector2(), 0, 0); break;
+		case EMaterialParameterType::Vector: Components = 3; Vector = FVector4(Value.GetVector(), 0); break;
+		case EMaterialParameterType::Vector4: Components = 4; Vector = Value.GetVector4(); break;
 		default: return 0;
 		}
-		if (Field.Storage != EMaterialRenderFieldStorage::Uniform || Field.Type != Type) return 0;
 		for (uint32 Index = 0; Index < Components; ++Index)
 		{
 			if (!FitsMaterialFloat(Vector[Index])) return 0;

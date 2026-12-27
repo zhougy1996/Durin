@@ -282,6 +282,9 @@ static void VerifyCookedInstanceDraws(const char* Snapshot, ECookedInstanceVaria
 		std::string Id, CodeHash;
 		ASSERT_TRUE(bool(ExpectedMaps >> Id >> CodeHash));
 		EXPECT_EQ(Map->ShaderMapId.ToString(), Id);
+		const auto& Program = Map->GetUniformExpressionSet().Preshader;
+		ASSERT_EQ(Program.Loads.size(), 1u);
+		EXPECT_TRUE(std::ranges::contains(Program.Instructions, EPreshaderOpcode::Add, &FPreshaderInstruction::Op));
 		ASSERT_NO_FATAL_FAILURE(Precache(*Material, EMaterialQualityLevel::High));
 		EXPECT_FALSE(Map->FindShaderIndex(**Shader, nullptr, 0));
 		FMaterialShaders Selected;
@@ -414,6 +417,43 @@ static void VerifyCookedInstanceDraws(const char* Snapshot, ECookedInstanceVaria
 		EXPECT_LT(std::to_integer<int>(LowPixel[0]), 20);
 		EXPECT_LT(std::to_integer<int>(LowPixel[1]), 20);
 		EXPECT_GT(std::to_integer<int>(LowPixel[2]), 100);
+
+		TStrongObjectPtr<DMaterialInstanceDynamic> Dynamic(DMaterialInstanceDynamic::Create(Leaf));
+		ASSERT_TRUE(Dynamic);
+		const auto Map = Dynamic->GetGameThreadShaderMap(Level);
+		ASSERT_EQ(Map, Maps[TextureOverride]);
+		Proxies[TextureOverride] = Dynamic->GetRenderProxy(Level);
+		ASSERT_TRUE(Proxies[TextureOverride]);
+		Proxies[LowQuality] = Dynamic->GetRenderProxy(Level, Low);
+		ASSERT_TRUE(Proxies[LowQuality]);
+		const FMaterialParameterInfo Gain{.Name = "LowGain"};
+		ASSERT_FALSE(Map->FindParameterInput(Gain));
+		ASSERT_TRUE(PublishedLowMap->FindParameterInput(Gain));
+		ASSERT_TRUE(Dynamic->SetScalarParameterValue(Gain.Name, 0.f));
+		EXPECT_FALSE(Dynamic->IsParameterValueOrphanByInfo(Gain));
+		FByteBuffer Dimmed;
+		ASSERT_NO_FATAL_FAILURE(DrawPair(*PreviewScene, Parent, LowQuality, ETestTriangleLayout::SideBySide, Dimmed));
+		EXPECT_LT(std::to_integer<int>(Dimmed[4 * (32 * 64 + 46) + 2]), 20);
+		for (const float Value : {0.f, .25f})
+		{
+			ASSERT_TRUE(Dynamic->SetScalarParameterValue("HalfRoughness", Value));
+			EXPECT_EQ(Dynamic->GetGameThreadShaderMap(Level), Map);
+			FByteBuffer Edited;
+			ASSERT_NO_FATAL_FAILURE(DrawPair(*Scene, Parent, TextureOverride, ETestTriangleLayout::SideBySide, Edited));
+			const auto* Pixel = Edited.data() + 4 * (32 * 64 + 46);
+			if (Value == 0.f)
+			{
+				EXPECT_LT(std::to_integer<int>(Pixel[1]), 20);
+				EXPECT_LT(std::to_integer<int>(Pixel[2]), 20);
+			}
+			else EXPECT_EQ(Edited, MainPixels);
+		}
+		ASSERT_TRUE(Dynamic->ClearParameterValueByInfo(Gain));
+		FByteBuffer Restored;
+		ASSERT_NO_FATAL_FAILURE(DrawPair(*PreviewScene, Parent, LowQuality, ETestTriangleLayout::SideBySide, Restored));
+		EXPECT_EQ(Restored, PreviewPixels);
+		Proxies[LowQuality] = LowProxy;
+		Proxies[TextureOverride] = Leaf->GetRenderProxy(Level);
 	}
 
 	if (bDepthWriteOverride)

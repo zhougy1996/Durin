@@ -733,15 +733,15 @@ TEST_F(FSceneImportVulkanTests, RendersReloadedSrgbTextureAndBaseColorFactor)
 		const auto PbrPixels = Capture(PbrMesh, PbrMaterial);
 		SaveImportedFunctionBaseline("imported-packed-source-independent-maps-uv1-mask", PbrPixels);
 		std::cout << "[FunctionMigrationBaseline] case=imported-packed-source-independent-maps-uv1-mask"
-			<< " resources=" << PbrProgram->CompilationOutput.UniformExpressionSet.Layout.ResourceFieldCount
-			<< " uniform_fields=" << PbrProgram->CompilationOutput.UniformExpressionSet.Layout.UniformFieldCount
+			<< " resources=" << PbrProgram->CompilationOutput.UniformExpressionSet.Layout.Resources.size()
+			<< " uniform_fields=" << PbrProgram->CompilationOutput.UniformExpressionSet.Layout.OutputSlotCount()
 			<< " uniform_bytes=" << PbrProgram->CompilationOutput.UniformExpressionSet.Layout.UniformPayloadSize
 			<< " generated_bytes=" << Durin::GenerateMaterialProgramSlang(*PbrMaterial, PbrProgram->ShaderMapId).Source.size() << '\n';
 		const auto ImportedProgram = ReloadedMaterial->GetGameThreadShaderMap();
 		ASSERT_NE(ImportedProgram, nullptr);
 		std::cout << "[FunctionMigrationBaseline] case=imported-texture-and-factor"
-			<< " resources=" << ImportedProgram->CompilationOutput.UniformExpressionSet.Layout.ResourceFieldCount
-			<< " uniform_fields=" << ImportedProgram->CompilationOutput.UniformExpressionSet.Layout.UniformFieldCount
+			<< " resources=" << ImportedProgram->CompilationOutput.UniformExpressionSet.Layout.Resources.size()
+			<< " uniform_fields=" << ImportedProgram->CompilationOutput.UniformExpressionSet.Layout.OutputSlotCount()
 			<< " uniform_bytes=" << ImportedProgram->CompilationOutput.UniformExpressionSet.Layout.UniformPayloadSize
 			<< " generated_bytes=" << Durin::GenerateMaterialProgramSlang(*ReloadedMaterial, ImportedProgram->ShaderMapId).Source.size() << '\n';
 		ASSERT_TRUE(Durin::UnloadPackage(PbrMeshPath));

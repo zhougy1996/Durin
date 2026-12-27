@@ -12,6 +12,8 @@
 namespace Durin
 {
 	class FMaterialShaderMap;
+	struct FMaterialInstanceParameterSet;
+	struct FUniformExpressionSet;
 	class FRHICommandListImmediate;
 
 	struct FMaterialRenderTexture
@@ -40,6 +42,9 @@ namespace Durin
 
 	private:
 		friend struct FUniformExpressionSet;
+		friend struct FUniformExpressionCache;
+		auto BindResources(const FUniformExpressionSet& Expressions, const FMaterialInstanceParameterSet& Parameters) -> bool;
+		std::shared_ptr<const std::vector<FMaterialRenderTexture>> Resources;
 		struct FStorage;
 		std::shared_ptr<const FStorage> Storage;
 	};
@@ -50,7 +55,18 @@ namespace Durin
 	{
 		FMaterialRenderRepresentation Representation;
 		std::shared_ptr<FUniformBuffer> UniformBuffer;
-		auto InvalidateUniformExpressionCache() -> void { CachedShaderMap.reset(); Representation = {}; }
+		ENGINE_API auto Evaluate(const std::shared_ptr<const FMaterialShaderMap>& Map,
+			const FMaterialInstanceParameterSet& Parameters) -> bool;
+		auto InvalidateUniformExpressionCache() -> void
+		{
+			bPublished = false;
+			Representation = {};
+		}
+		auto InvalidateResources() -> void
+		{
+			bPublished = false;
+			Representation.Resources.reset();
+		}
 		auto RequiresNewBuffer(const FMaterialRenderLayout* Layout) const -> bool
 		{
 			return UniformBuffer && UniformBuffer->GetRHI() && (!Layout || Layout->Identity != PublishedLayout);
@@ -62,25 +78,22 @@ namespace Durin
 		}
 		auto GetRetainedUniformRange() const -> FRHIUniformBufferRange
 		{
-			if (!UniformBuffer) return {};
+			if (!bPublished || !UniformBuffer) return {};
 			auto Range = UniformBuffer->GetRange();
 			Range.ResourceOwner = UniformBuffer->GetRHI();
 			return Range;
 		}
-		auto IsEvaluatedFor(const FMaterialRenderLayout& Layout) const -> bool
-		{
-			return &Representation.GetLayout() == &Layout;
-		}
+		ENGINE_API auto IsEvaluatedFor(const FMaterialShaderMap* Map) const -> bool;
 		auto IsUpToDate(const FMaterialShaderMap* Map) const -> bool;
 		ENGINE_API auto UpdateUniformBuffer(FRHICommandListImmediate& Commands, const std::shared_ptr<const FMaterialShaderMap>& Map,
 			std::span<FRHIResource* const> Resources = {}) -> void;
 	private:
-		std::shared_ptr<const FMaterialShaderMap> CachedShaderMap;
+		bool bPublished = false;
 		FMaterialRenderLayoutIdentity PublishedLayout;
 	};
 	inline auto FUniformExpressionCache::IsUpToDate(const FMaterialShaderMap* Map) const -> bool
 	{
-		return CachedShaderMap && CachedShaderMap.get() == Map
+		return bPublished && IsEvaluatedFor(Map)
 			&& UniformBuffer && UniformBuffer->GetRHI();
 	}
 }

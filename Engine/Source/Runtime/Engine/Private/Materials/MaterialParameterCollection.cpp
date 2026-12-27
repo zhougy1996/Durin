@@ -251,14 +251,14 @@ namespace Durin
 		Parameters.reserve(Ordered.size());
 		for (const auto& Declaration : Ordered)
 			Parameters.push_back({Declaration.Id, Declaration.Type});
-		auto Compiled = CompileMaterialLayout(Parameters);
+		auto Compiled = CompileCollectionLayout(Parameters);
 		if (!Compiled)
 			return Error(
 				EMaterialParameterCollectionError::InvalidDeclaration, 0,
-				Compiled.Validation.ParameterId.GetCollectionMemberId(),
+				Compiled.error().ParameterId.GetCollectionMemberId(),
 				"The collection uniform layout could not be compiled.");
 		FMaterialParameterCollectionLayout Result{
-			.CollectionId = CollectionId, .UniformLayout = std::move(Compiled.Layout),
+			.CollectionId = CollectionId, .UniformLayout = std::move(*Compiled),
 			.SchemaVersion = SchemaVersion};
 		FSoftObjectPath ObjectPath;
 		if (FSoftObjectPath::TryCreate(GetObjectPath(), ObjectPath)
@@ -268,7 +268,7 @@ namespace Durin
 		for (const auto& Declaration : Ordered)
 		{
 			const auto Field = std::ranges::find(Result.UniformLayout.Fields,
-				Declaration.Id, &FMaterialRenderField::ParameterId);
+				Declaration.Id, &FMaterialCollectionField::ParameterId);
 			check(Field != Result.UniformLayout.Fields.end());
 			const std::array<float, 4> Components{
 				static_cast<float>(Declaration.DefaultValue.x),
@@ -426,7 +426,7 @@ namespace Durin
 			Snapshot->Payload = State.Layout.DefaultPayload;
 			for (const auto& Field : State.Layout.UniformLayout.Fields)
 			{
-				const auto Override = State.Overrides.find(Field.ParameterId.GetCollectionMemberId());
+				const auto Override = State.Overrides.find(Field.ParameterId);
 				if (Override == State.Overrides.end()) continue;
 				const auto& Value = Override->second;
 				const std::array<float, 4> Components{

@@ -675,8 +675,7 @@ TEST(FMaterialInstanceTests, RenderLayerResolvesMixedOverridesAndRefreshesEachBu
 		ASSERT_TRUE(Child->GetVectorParameterValue("BaseColor", ActualColor));
 		EXPECT_FLOAT_EQ(ActualOpacity, Opacity);
 		EXPECT_EQ(FVector3f(ActualColor), FVector3f(Color));
-		EXPECT_EQ(std::ranges::find(Map->CompilationOutput.UniformExpressionSet.ActiveParameters, Stale.ParameterId,
-			&FMaterialCompilerParameterDeclaration::Id), Map->CompilationOutput.UniformExpressionSet.ActiveParameters.end());
+		EXPECT_FALSE(Map->GetUniformExpressionSet().FindInput(Stale.ParameterId));
 	};
 	CheckLayer(.3f, FVector3(FVector3f(.2f, .4f, .6f)));
 	ASSERT_TRUE(Child->ClearParameterValueByInfo({.Name = Durin::AssetForge::Builtins::MaterialParameters::OpacityName()}));
@@ -823,7 +822,7 @@ TEST(FMaterialInstanceTests, DynamicNamedOverridesFollowInfoAcrossRecompilationA
 	ASSERT_TRUE(FinishMaterialCompileForTest(*Parent));
 	FMaterialParameterValue Actual;
 	EXPECT_TRUE(Dynamic->GetLocalParameterValueByInfo(Info, Actual));
-	ASSERT_TRUE(Dynamic->GetMaterialRenderParameters().GetParameterValue(Dynamic->GetGameThreadShaderMap()->FindParameterField(Info).value(), Actual));
+	ASSERT_TRUE(Dynamic->GetMaterialRenderParameters().GetParameterValue(Dynamic->GetGameThreadShaderMap()->FindParameterInput(Info).value(), Actual));
 	EXPECT_EQ(Actual, Value);
 
 	const FMaterialParameterInfo Renamed{.Name = "MetalAmount"};
@@ -954,10 +953,11 @@ TEST(FMaterialInstanceTests, SharedShaderMapKeepsProxyParameterValuesIndependent
 	CollectGarbage(EObjectFlags::Standalone);
 }
 
-TEST(FMaterialInstanceTests, ClassifiedSetsAcceptUnsortedInitializationAndTypeChanges)
+TEST(FMaterialInstanceTests, TypedInputsAcceptUnsortedInitializationAndReplacement)
 {
 	using namespace Durin;
-	const uint32 First = 1, Last = 9;
+	const FMaterialInputIndex First{1, EMaterialParameterType::Scalar, FGuid{1,0,0,1}};
+	const FMaterialInputIndex Last{9, EMaterialParameterType::Scalar, FGuid{2,0,0,1}};
 	FMaterialInstanceParameterSet Parameters;
 	Parameters.SetParameter(Last, 0.9f);
 	Parameters.SetParameter(First, 0.1f);
@@ -968,12 +968,8 @@ TEST(FMaterialInstanceTests, ClassifiedSetsAcceptUnsortedInitializationAndTypeCh
 	EXPECT_EQ(Parameters.GetParameterCount(), 2u);
 	ASSERT_TRUE(Parameters.GetParameterValue(First, Value));
 	EXPECT_FLOAT_EQ(Value.GetScalar(), 0.4f);
-	Parameters.SetParameter(First, FMaterialParameterValue(FVector4(0.6)));
-	EXPECT_EQ(Parameters.GetParameterCount(), 2u);
-	EXPECT_EQ(Parameters.GetFields().back().FieldIndex, Last);
-	ASSERT_TRUE(Parameters.GetParameterValue(First, Value));
-	EXPECT_EQ(Value.GetType(), EMaterialParameterType::Vector4);
-	EXPECT_EQ(Value.GetVector4(), FVector4(0.6f));
+	ASSERT_TRUE(Parameters.GetParameterValue(Last, Value));
+	EXPECT_FLOAT_EQ(Value.GetScalar(), 0.9f);
 }
 
 // This layout test needs both SM5 and ES3_1, independently of the active device limit.
@@ -1004,7 +1000,7 @@ TEST(FMaterialInstanceTests, MixedBatchResolvesOnlyActiveFieldsForEachPinnedLayo
 	const auto Check = [Child](ERHIFeatureLevel Level, FName Name, float Expected) {
 		const auto Map = Child->GetGameThreadShaderMap(Level);
 		ASSERT_TRUE(Map);
-		const auto Field = Map->FindParameterField({.Name = Name});
+		const auto Field = Map->FindParameterInput({.Name = Name});
 		ASSERT_TRUE(Field);
 		FMaterialParameterValue Value;
 		ASSERT_TRUE(Child->GetMaterialRenderParameters(Level).GetParameterValue(*Field, Value));

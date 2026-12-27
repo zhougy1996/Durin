@@ -4,6 +4,7 @@
 #include "RHIDefinitions.h"
 
 #include "Materials/MaterialCustomOutput.h"
+#include "Materials/MaterialPreshader.h"
 #include "Materials/MaterialProgramCompiler.h"
 
 namespace Durin
@@ -95,6 +96,7 @@ namespace Durin
 	// Dependency order refers directly to the captured module. Only demanded roots are present.
 	struct FLinkedMaterialEntry
 	{
+		bool bVertex = false;
 		std::vector<uint32> Nodes;
 		std::vector<MIR::FModule::FAttributeRoot> AttributeRoots;
 		std::vector<MIR::FModule::FAttributeRoot> CustomOutputRoots;
@@ -113,7 +115,9 @@ namespace Durin
 		// Positions in this vector define the shared varying slots.
 		std::vector<FInterpolator> Interpolators;
 		std::array<std::array<bool, 8>, 2> CustomDataSlots{};
+		// LiveNodes retains the validated MIR closure. Entry orders stop at CPU outputs.
 		std::vector<uint32> LiveNodes;
+		std::vector<std::optional<FPreshaderRange>> Outputs;
 		std::vector<uint32> VertexNodes;
 		FLinkedMaterialEntry WholePixel;
 		bool bVertexSuppliesSceneInstanceId = false;
@@ -121,6 +125,10 @@ namespace Durin
 	};
 	auto AnalyzeMaterialEvaluation(const MIR::FModule& IR, const FMaterialShaderMapLayout& Selection)
 		-> std::expected<FLinkedMaterialEvaluation, std::string>;
+
+	auto CompileMaterialPreshader(const MIR::FModule& IR, FLinkedMaterialEvaluation& Evaluation,
+		std::span<const FMaterialCompilerParameterDeclaration> Inputs, const FMaterialCompilerResourceLimits& Limits)
+		-> std::expected<FUniformExpressionSet, FMaterialLayoutValidationResult>;
 
 	// Detached CPU product. Shader binaries and publication success exist only in the map.
 	struct FMaterialTranslatedProgram : FMaterialCompilationOutput
@@ -153,9 +161,8 @@ namespace Durin
 	{
 		bool bSucceeded = false;
 		FLinkedMaterialEvaluation Evaluation;
-		std::vector<FMaterialCompilerParameterDeclaration> ActiveParameters;
+		FUniformExpressionSet Uniforms;
 		std::vector<FMaterialParameterCollectionLayout> ActiveCollections;
-		FMaterialRenderLayout Layout;
 		std::vector<FMaterialProgramDiagnostic> Diagnostics;
 
 		explicit operator bool() const { return bSucceeded; }
@@ -163,8 +170,8 @@ namespace Durin
 
 	auto PrepareMaterialProgram(const MIR::FGraphSnapshot& Input, const FMaterialCompilerEnvironment& Environment,
 		const FMaterialShaderMapLayout& Selection) -> FMaterialProgramPreparationResult;
-	auto BuildMaterialCompilationOutput(const FMaterialRenderLayout& Layout,
-		std::span<const FMaterialCompilerParameterDeclaration> Parameters, std::span<const FMaterialParameterCollectionLayout> Collections,
+	auto BuildMaterialCompilationOutput(FUniformExpressionSet Uniforms,
+		std::span<const FMaterialParameterCollectionLayout> Collections,
 		const FMaterialStaticProperties& Properties, const FMaterialCompilerEnvironment& Environment,
 		const FLinkedMaterialEvaluation& Evaluation, const FMaterialShaderMapLayout& Shaders) -> FMaterialCompilationOutput;
 }

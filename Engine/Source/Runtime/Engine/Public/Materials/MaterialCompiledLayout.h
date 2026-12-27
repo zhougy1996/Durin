@@ -48,49 +48,75 @@ namespace Durin
 			-> bool = default;
 	};
 
-	// Describes the transient Engine-to-Renderer material payload protocol.
-	enum class EMaterialRenderFieldStorage : uint8
-	{
-		Uniform,
-		Resource,
-	};
-
-	enum class EMaterialRenderValueType : uint8
-	{
-		Scalar,
-		Vector3,
-		Vector4,
-		Texture2D,
-		TextureCube,
-		Vector2,
-	};
-
-	inline constexpr uint32 MaterialRenderMaxFieldCount = 256;
 	inline constexpr uint32 MaterialRenderMaxResourceCount = 64;
 	inline constexpr uint32 MaterialRenderMaxUniformPayloadBytes = 16 * 1024;
+	inline constexpr uint32 MaterialUniformHeaderBytes = 16;
 
-	struct FMaterialRenderField
+	// A queued edit retains the logical identity so a rebind cannot redirect it.
+	struct FMaterialInputIndex
 	{
-		// Symbol used to compile and validate the layout.
-		FMaterialFieldKey ParameterId;
-		EMaterialRenderFieldStorage Storage = EMaterialRenderFieldStorage::Uniform;
-		EMaterialRenderValueType Type = EMaterialRenderValueType::Scalar;
-		uint16 CompactIndex = 0;
-		uint32 Offset = 0;
-		uint32 Size = 0;
+		uint32 Index;
+		EMaterialParameterType Type;
+		FMaterialFieldKey Id;
+		auto IsTexture() const -> bool { return Type == EMaterialParameterType::Texture; }
+		auto operator==(const FMaterialInputIndex&) const -> bool = default;
+	};
 
-		auto operator==(const FMaterialRenderField&) const -> bool = default;
+	constexpr auto MaterialNumericSize(EMaterialParameterType Type) -> uint32
+	{
+		switch (Type)
+		{
+		case EMaterialParameterType::Scalar: return 4;
+		case EMaterialParameterType::Vector2: return 8;
+		case EMaterialParameterType::Vector: return 12;
+		case EMaterialParameterType::Vector4: return 16;
+		default: return 0;
+		}
+	}
+
+	struct FMaterialNumericParameter
+	{
+		FMaterialFieldKey Id;
+		EMaterialParameterType Type;
+		auto operator==(const FMaterialNumericParameter&) const -> bool = default;
+	};
+
+	struct FMaterialTextureParameter
+	{
+		FMaterialFieldKey Id;
+		uint16 ResourceIndex;
+		auto operator==(const FMaterialTextureParameter&) const -> bool = default;
 	};
 
 	struct FMaterialRenderLayout
 	{
 		FMaterialRenderLayoutIdentity Identity;
-		uint32 UniformPayloadSize = 0;
-		uint16 UniformFieldCount = 0;
-		uint16 ResourceFieldCount = 0;
-		std::vector<FMaterialRenderField> Fields;
+		uint32 UniformPayloadSize = MaterialUniformHeaderBytes;
+		std::vector<EMaterialTextureDimension> Resources;
 
+		auto OutputSlotCount() const -> uint32
+		{
+			return UniformPayloadSize < MaterialUniformHeaderBytes ? 0 : (UniformPayloadSize - MaterialUniformHeaderBytes) / 16;
+		}
 		auto operator==(const FMaterialRenderLayout&) const -> bool = default;
+	};
+
+	struct FMaterialCollectionField
+	{
+		FGuid ParameterId;
+		EMaterialParameterType Type;
+		uint16 CompactIndex;
+		uint32 Offset;
+		uint32 Size;
+		auto operator==(const FMaterialCollectionField&) const -> bool = default;
+	};
+
+	struct FMaterialCollectionUniformLayout
+	{
+		FMaterialRenderLayoutIdentity Identity;
+		uint32 UniformPayloadSize = MaterialUniformHeaderBytes;
+		std::vector<FMaterialCollectionField> Fields;
+		auto operator==(const FMaterialCollectionUniformLayout&) const -> bool = default;
 	};
 
 	inline constexpr uint32 MaterialParameterCollectionMaxPerMaterial = 4;
@@ -102,7 +128,7 @@ namespace Durin
 		// Transient compiler fixtures may leave this empty.
 		std::string AssetPath;
 		FGuid CollectionId;
-		FMaterialRenderLayout UniformLayout;
+		FMaterialCollectionUniformLayout UniformLayout;
 		// Runtime fallback data; intentionally excluded from shader identity.
 		FByteBuffer DefaultPayload;
 		uint32 SchemaVersion = CurrentMaterialParameterCollectionSchemaVersion;
@@ -123,9 +149,6 @@ namespace Durin
 	};
 
 	inline constexpr uint32 CompiledMaterialRenderLayoutVersion = CurrentMaterialRenderLayoutVersion;
-	// Reserved padding keeps authored offsets stable; view/pass controls are separate.
-	inline constexpr uint32 MaterialUniformHeaderBytes = 16;
-
 	// Target policy, further clamped to the active device when one is available.
 	// Reserves four sampled images, two samplers and five uniform buffers for
 	// view/pass controls, lighting, material, geometry and deformation/selection.
@@ -159,18 +182,11 @@ namespace Durin
 		explicit operator bool() const { return Error == EMaterialLayoutError::None; }
 	};
 
-	struct FMaterialLayoutBuildResult
-	{
-		FMaterialLayoutValidationResult Validation;
-		FMaterialRenderLayout Layout;
-		explicit operator bool() const { return static_cast<bool>(Validation); }
-	};
-
-	[[nodiscard]] ENGINE_API auto CompileMaterialLayout(
-		std::span<const FMaterialCompilerParameterDeclaration> Parameters,
-		const FMaterialCompilerResourceLimits& Limits = {}) -> FMaterialLayoutBuildResult;
-	[[nodiscard]] ENGINE_API auto ValidateCompiledMaterialLayout(
-		const FMaterialRenderLayout& Layout,
+	[[nodiscard]] ENGINE_API auto CompileCollectionLayout(
+		std::span<const FMaterialCompilerParameterDeclaration> Parameters)
+		-> std::expected<FMaterialCollectionUniformLayout, FMaterialLayoutValidationResult>;
+	[[nodiscard]] ENGINE_API auto ValidateCollectionLayout(
+		const FMaterialCollectionUniformLayout& Layout,
 		const FMaterialCompilerResourceLimits& Limits = {}) -> FMaterialLayoutValidationResult;
 	ENGINE_API auto GetMaterialLayoutErrorText(EMaterialLayoutError Error) -> std::string_view;
 }

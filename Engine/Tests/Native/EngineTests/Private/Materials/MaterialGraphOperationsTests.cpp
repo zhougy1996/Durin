@@ -938,7 +938,7 @@ TEST(FMaterialGraphOperationsTests,
 	const auto ParameterInfo = Material->FindParameterDefinition(ParameterId)->GetParameterInfo();
 	ASSERT_TRUE(FinishMaterialCompileForTest(*Material));
 	ASSERT_TRUE(Material->GetGameThreadShaderMap());
-	EXPECT_TRUE(Material->GetGameThreadShaderMap()->FindParameterField(ParameterInfo));
+	EXPECT_TRUE(Material->GetGameThreadShaderMap()->FindParameterInput(ParameterInfo));
 	ASSERT_TRUE(Testing::WritePreviewParameter(*Material, ParameterId, FVector4(0.7, 0.6, 0.5, 0)));
 	ASSERT_TRUE(ReadVector4Parameter(*Material,
 		Material->FindParameterDefinition(ParameterId)->Name, BaseColor));
@@ -962,7 +962,7 @@ TEST(FMaterialGraphOperationsTests,
 		(std::vector<float>{EditedBaseColor.X, EditedBaseColor.Y, EditedBaseColor.Z}));
 	ASSERT_TRUE(FinishMaterialCompileForTest(*Material));
 	ASSERT_TRUE(Material->GetGameThreadShaderMap());
-	EXPECT_FALSE(Material->GetGameThreadShaderMap()->FindParameterField(ParameterInfo));
+	EXPECT_FALSE(Material->GetGameThreadShaderMap()->FindParameterInput(ParameterInfo));
 
 	ASSERT_TRUE(FMountPaths::InitDefaultMountPoints());
 	ASSERT_TRUE(RefreshAssetRegistry(EAssetRegistryScanMode::FullValidation));
@@ -984,7 +984,7 @@ TEST(FMaterialGraphOperationsTests,
 	EXPECT_FALSE(NormalSample->UV.Connection.IsConnected());
 	ASSERT_TRUE(FinishMaterialCompileForTest(*Material));
 	ASSERT_TRUE(Material->GetGameThreadShaderMap());
-	EXPECT_TRUE(Material->GetGameThreadShaderMap()->FindParameterField({.Name = NormalSample->Metadata.Name}));
+	EXPECT_TRUE(Material->GetGameThreadShaderMap()->FindParameterInput({.Name = NormalSample->Metadata.Name}));
 	ASSERT_TRUE(Transactions->Undo());
 	EXPECT_FALSE(Material->GetNumericInputForProperty(EMaterialProperty::MP_Normal)->Connection.IsConnected());
 	EXPECT_EQ(Revision(), BeforeTexture + 2);

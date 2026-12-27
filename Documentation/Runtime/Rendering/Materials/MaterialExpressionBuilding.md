@@ -175,6 +175,17 @@ Zero-length `Length` and a zero normal in `Reflect` remain finite and determinis
 Authored graphs can retain domain-invalid literal values for repair. Folding runs
 when a preview or compiler build reaches the expression.
 
+Literal folding and runtime uniform evaluation use the operation descriptions
+in `MaterialNumericOperations.h`. The builder owns folding eligibility and
+source diagnostics. It leaves dynamic parameters as typed MIR reads even when
+their current defaults are known. After static selection and stage validation,
+[translation](MaterialShaderStages.md) extracts supported parameter-dependent
+work from the selected graph. Each arithmetic operation has separate folding
+and runtime eligibility. For example, a literal power may fold while a
+parameter-dependent power stays in the shader. See the
+[Preshader contract](MaterialSystem.md#preshader-evaluation) for bounds and
+failure behavior.
+
 Static selection is resolved by the graph builder before entry analysis and
 resource discovery. `DMaterialExpressionStaticBool` names one root declaration
 by stable GUID. Starting from the base defaults, compilation applies enabled

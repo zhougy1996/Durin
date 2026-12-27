@@ -128,7 +128,7 @@ TEST(FMaterialFunctionTests, ExplicitMRTemplateRetainsIndependentInstanceParamet
 	EXPECT_EQ(Samples, 6);
 	ASSERT_TRUE(Material->CompileEdits());
 	ASSERT_TRUE(Material->GetGameThreadShaderMap());
-	EXPECT_EQ(Material->GetGameThreadShaderMap()->GetUniformExpressionSet().Layout.ResourceFieldCount, 6u);
+	EXPECT_EQ(Material->GetGameThreadShaderMap()->GetUniformExpressionSet().Layout.Resources.size(), 6u);
 	TStrongObjectPtr<DMaterialInstanceConstant> Instance(NewObject<DMaterialInstanceConstant>());
 	ASSERT_TRUE(Instance->SetParentEditorOnly(Material.Get()));
 	ASSERT_TRUE(Instance->SetParameterValueByInfo({.Name = AssetForge::Builtins::MaterialParameters::MetallicName()}, FMaterialParameterValue::MakeScalar(.8f)));
@@ -323,10 +323,10 @@ TEST(FMaterialFunctionTests, SamplingTracksUVParameterReachability)
 	ASSERT_TRUE(ApplyAndCompile(*Material, Expressions, Outputs));
 	const auto Baseline = Material->GetGameThreadShaderMap();
 	ASSERT_TRUE(Baseline);
-	EXPECT_EQ(Baseline->GetUniformExpressionSet().ActiveParameters.size(), 2u);
+	EXPECT_EQ(Baseline->GetUniformExpressionSet().InputCount(), 2u);
 	Expressions.push_back(Coordinates); Sample->UV = {Coordinates};
 	ASSERT_TRUE(ApplyAndCompile(*Material, Expressions, Outputs));
-	const auto& Active = Material->GetGameThreadShaderMap()->GetUniformExpressionSet().ActiveParameters;
+	const auto& Active = Material->GetGameThreadShaderMap()->GetUniformExpressionSet().TextureParameters;
 	ASSERT_EQ(Active.size(), 1u);
 	EXPECT_EQ(Active.front().Id, Sample->Metadata.Name.ToString());
 	Sample->UV = {UV};
@@ -406,9 +406,9 @@ TEST(FMaterialFunctionTests, ResourceOutputSkipsOwnerUVAndSharesTextureAcrossSam
 	const auto Compiled = Material->GetGameThreadShaderMap();
 	ASSERT_TRUE(Compiled);
 	const auto& Uniforms = Compiled->GetUniformExpressionSet();
-	ASSERT_EQ(Uniforms.ActiveParameters.size(), 1u);
-	EXPECT_EQ(Uniforms.ActiveParameters.front().Id, Owner->Metadata.Name.ToString());
-	EXPECT_EQ(Uniforms.Layout.ResourceFieldCount, 1u);
+	ASSERT_EQ(Uniforms.InputCount(), 1u);
+	EXPECT_EQ(Uniforms.TextureParameters.front().Id, Owner->Metadata.Name.ToString());
+	EXPECT_EQ(Uniforms.Layout.Resources.size(), 1u);
 	UV2->Value = {.3f, .4f};
 	ASSERT_TRUE(ApplyAndCompile(*Material, Expressions, Outputs));
 	ASSERT_TRUE(Material->GetGameThreadShaderMap());
@@ -872,9 +872,9 @@ TEST(FMaterialFunctionTests, NestedFunctionsShareConnectedRootTexture)
 	const auto Connected = Material->GetGameThreadShaderMap();
 	ASSERT_TRUE(Connected);
 	const auto& Uniforms = Connected->GetUniformExpressionSet();
-	EXPECT_EQ(Uniforms.Layout.ResourceFieldCount, 1u);
-	ASSERT_EQ(Uniforms.ActiveParameters.size(), 1u);
-	EXPECT_EQ(Uniforms.ActiveParameters.front().Id, Parameter->Metadata.Name.ToString());
+	EXPECT_EQ(Uniforms.Layout.Resources.size(), 1u);
+	ASSERT_EQ(Uniforms.InputCount(), 1u);
+	EXPECT_EQ(Uniforms.TextureParameters.front().Id, Parameter->Metadata.Name.ToString());
 
 	// Returning the sampled color in material attributes must keep the root texture binding.
 	Terminal->Port.Type = EMaterialProgramValueType::MaterialAttributes;
@@ -896,7 +896,7 @@ TEST(FMaterialFunctionTests, NestedFunctionsShareConnectedRootTexture)
 	Call->FunctionInputs[RootTexture].Input = {Parameter};
 	Outputs = {}; Outputs.Attributes = {Call, 0, Terminal->Port.Id}; Outputs.bUseMaterialAttributes = true;
 	ASSERT_TRUE(ApplyAndCompile(*Material, Expressions, Outputs));
-	EXPECT_EQ(Material->GetGameThreadShaderMap()->GetUniformExpressionSet().Layout.ResourceFieldCount, 1u);
+	EXPECT_EQ(Material->GetGameThreadShaderMap()->GetUniformExpressionSet().Layout.Resources.size(), 1u);
 	for (auto* Expression : Expressions) MarkAsGarbage(Expression);
 	MarkAsGarbage(Wrapper);
 	MarkAsGarbage(Leaf);

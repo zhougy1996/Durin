@@ -543,8 +543,9 @@ namespace Durin
 				Result->Validation.Diagnostics.push_back({.Message = "Material has no accepted compiled program."});
 				return Result;
 			}
-			for (const auto& Parameter : Program->GetUniformExpressionSet().ActiveParameters)
-				if (const auto* Name = Parameter.Id.GetName()) Result->ParameterNames.insert(*Name);
+			Program->GetUniformExpressionSet().VisitInputs([&](const FMaterialInputIndex& Input) {
+				if (const auto* Name = Input.Id.GetName()) Result->ParameterNames.insert(*Name);
+			});
 			Result->Validation.bSucceeded = true;
 			ParameterReachabilityProgramRevision = 0;
 			ParameterReachabilityFunctionOwners.clear();

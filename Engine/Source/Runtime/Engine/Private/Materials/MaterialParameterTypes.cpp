@@ -12,30 +12,27 @@
 
 namespace Durin
 {
-	auto FMaterialInstanceParameterSet::SetParameter(uint32 FieldIndex, const FMaterialParameterValue& Value) -> void
+	auto FMaterialInstanceParameterSet::Find(const FMaterialInputIndex& Input) const -> std::vector<FEntry>::const_iterator
+	{
+		return std::ranges::lower_bound(Inputs, std::pair{Input.IsTexture(), Input.Index}, {}, [](const FEntry& Entry) {
+			return std::pair{Entry.Input.IsTexture(), Entry.Input.Index};
+		});
+	}
+
+	auto FMaterialInstanceParameterSet::SetParameter(const FMaterialInputIndex& Input, const FMaterialParameterValue& Value) -> void
 	{
 		auto Stored = Value;
 		Private::NormalizeMaterialVector(Stored);
-		StoreField(FindField(FieldIndex), FieldIndex, std::move(Stored));
+		const auto Position = Find(Input);
+		if (Position != Inputs.end() && Position->Input.Index == Input.Index && Position->Input.IsTexture() == Input.IsTexture())
+			Inputs[Position - Inputs.cbegin()] = {Input, std::move(Stored)};
+		else Inputs.insert(Position, {Input, std::move(Stored)});
 	}
 
-	auto FMaterialInstanceParameterSet::FindField(uint32 FieldIndex) const -> std::vector<FEntry>::const_iterator
+	auto FMaterialInstanceParameterSet::GetParameterValue(const FMaterialInputIndex& Input, FMaterialParameterValue& OutValue) const -> bool
 	{
-		return std::ranges::lower_bound(Fields, FieldIndex, {}, &FEntry::FieldIndex);
-	}
-
-	void FMaterialInstanceParameterSet::StoreField(std::vector<FEntry>::const_iterator Position, uint32 FieldIndex,
-		FMaterialParameterValue Stored)
-	{
-		if (Position != Fields.end() && Position->FieldIndex == FieldIndex)
-			Fields[Position - Fields.cbegin()].Value = std::move(Stored);
-		else Fields.insert(Position, {FieldIndex, std::move(Stored)});
-	}
-
-	auto FMaterialInstanceParameterSet::GetParameterValue(uint32 FieldIndex, FMaterialParameterValue& OutValue) const -> bool
-	{
-		const auto It = FindField(FieldIndex);
-		if (It == Fields.end() || It->FieldIndex != FieldIndex) return false;
+		const auto It = Find(Input);
+		if (It == Inputs.end() || It->Input != Input) return false;
 		OutValue = It->Value;
 		return true;
 	}

@@ -41,7 +41,7 @@ and index. Borrowed declaration views expire when their owner changes.
 Graph replacement validates the complete candidate before installing it.
 Parameter defaults and display metadata stay outside shader identity. Editing a
 shared default updates all declarations for that parameter. The accepted
-layout contains only declarations reachable in the selected configuration.
+uniform expression set contains only declarations reachable in the selected configuration.
 Editor controls use the [reachable parameter view](../../../Editor/Architecture/Materials/MaterialEditorLifecycle.md#reachable-parameter-views).
 Unused or incompatible overrides remain available for inspection and removal.
 
@@ -59,8 +59,10 @@ non-dynamic parent. Retain it through a reflected reference or an explicit GC
 root. Its Outer supplies naming context. It inherits the parent's selected
 accepted shader map and binds compatible local parameter values. It has no
 authored editor data or independent compilation. Its parent may be unprepared
-at creation. A Set requires a compatible active declaration, while Clear can
-remove a stored override that has since become orphaned.
+at creation. A Set requires a compatible input in at least one prepared
+feature level and quality, including pinned previews. Orphan detection uses
+the same set of maps. Neither query schedules compilation. Clear can remove
+a stored override after its input becomes orphaned.
 
 `ApplyDynamicParameterUpdates` validates every Set/Clear record before
 publishing. Duplicate selectors or invalid values reject the batch. A changed
@@ -79,7 +81,7 @@ texture choices intact and use the destination's accepted program.
 
 Each operation commits one validated batch. Failed interpolation leaves
 the preceding result intact. A single game-thread change notification
-can still correspond to multiple proxy field updates on the render thread.
+can still correspond to multiple proxy input updates on the render thread.
 
 ### Mesh component materials
 
@@ -234,8 +236,9 @@ the resource returned by the render lookup, including inherited resources.
    rechecks the registered map and attaches to matching in-flight work
    under the same lock used for publication.
 3. On a miss, material translation runs in memory. It follows each entry's roots
-   in the captured module, derives active requirements and layout, and generates
-   evaluation source. ShaderBuild compiles or reuses the required stage products.
+   in the captured module, validates stage use, lowers the selected uniform
+   expressions into one Preshader and generates the remaining shader source.
+   ShaderBuild compiles or reuses the required stage products.
    The [shader cache contract](../Shaders/ShaderCache.md) owns persisted compiled
    stage data and repair after cache corruption.
 4. `FMaterialShaderMap::ProcessCompilationResults` validates the stage records
@@ -416,8 +419,11 @@ resource sharing and the retained collection range that supplies the default
 normal. Precache uses the procedural mesh's interleaved vertex layout.
 The Game fixture waits for required pipelines before drawing and checks
 full PSO coverage on first use with validation enabled. Pixel readback
-verifies texture sampling and back-face culling. Missing or corrupt required
-stages reject precaching. No case loads ShaderBuild.
+verifies texture sampling and back-face culling. With the inherited leaf,
+High scales the color with a computed gain derived from roughness. A pinned
+Low view uses a separate gain input. Game changes both through one dynamic
+instance, then restores the original pixels. Missing and corrupt stages
+exercise rejection during preparation and first use. No case loads ShaderBuild.
 
 ```powershell
 $env:DURIN_MATERIAL_GAME_CORPUS_DIR = Join-Path $PWD 'Build/MaterialCookGameReplay'
@@ -478,8 +484,8 @@ or failure diagnostics. Missing configurations stay unallocated on lookup.
   commands and retained proxies keep the resource and its last render-thread
   map alive. Final destruction runs on the render thread while it is active.
 - The game thread resolves the drawing instance's effective parameters into
-  indexed fields. On the render thread, `FMaterialRenderProxy` evaluates
-  these fields through the installed map's `FUniformExpressionSet`.
+  typed numeric and texture inputs. On the render thread, `FMaterialRenderProxy`
+  evaluates these inputs through the installed map's `FUniformExpressionSet`.
   The resulting immutable record retains the packed bytes, counted texture
   references, sampler state and fallback policy.
 - Renderer selects a pass and vertex factory, admits the required shader
@@ -520,8 +526,10 @@ edits schedule compilation through the material owner before publication.
 Compile completion and shader reload can submit the resulting state
 without scheduling another permutation.
 
-For a value-only edit, resolve each changed name against each published
-configuration's active fields. Clearing an override writes the inherited
+Resolve a single edit against each published configuration's active
+inputs. A batch that changes multiple parameters replaces the complete
+resolved input set in one command per proxy. Depth checks can then see
+only the final combination. Clearing an override writes the inherited
 value. An empty change set does nothing. A dynamic instance has no children
 and skips discovery. Ordinary writes leave compilation resources alone.
 First use and a default configuration switch install the complete current
@@ -529,11 +537,64 @@ state. A missing program picks up intervening edits on installation.
 Declaration repair and asset replacement explicitly rebuild bindings.
 An incompatible declaration invalidates the accepted program.
 
-Sparse writes compare and update the same indexed entry. Once opaque
-depth has been validated, numeric writes that fit the selected uniform
-field preserve occlusion history across successive writes. The indexed
-writer uses the same type and float range checks. Full replacements and
-uncertain coverage invalidate history. A depth eligibility change also
+Numeric and texture declarations have separate index spaces. Each queued
+edit carries the input identity and type so a changed index cannot redirect
+an override. Resolve the input again after rebinding. Texture declarations
+select a resource slot whose dimension belongs to the GPU layout. Sampler
+source and fallback come from the resolved value. Collection members retain
+their own GUID-based layout.
+
+### Preshader evaluation
+
+The ShaderMap owns one immutable `FMaterialPreshader`. Its numeric loads
+read each declared input once. A physical range specifies a float offset
+and a width of one to four lanes within a single float4. Output offsets
+start after the 16-byte reserved header. The occupied prefix of each
+output slot determines which lanes must be initialized. Padding stays
+zero. Only the header and padded outputs reach the RHI.
+
+Direct loads can select contiguous input lanes and write the final output
+without instructions or scratch. Outputs remain live for the entire
+evaluation. Higher offsets address private scratch. Loads and constants
+precede instructions. Each instruction gathers its operands before writing
+its result, so it may reuse the space of a last read. A read must fit
+within one initialized value, including when it selects a narrower view.
+Arithmetic uses finite float1–4 values, with scalar broadcasts expressed
+as swizzles or scalar interpolation weights.
+
+| Operation | Shape and numerical rule |
+| --- | --- |
+| Load, constant, make, swizzle | Select finite lanes, construct a vector from scalars or select components. Repeated lanes implement splats. |
+| Negate, one-minus, absolute, saturate | Preserve width. Saturate clamps each component to [0, 1]. |
+| Add, subtract, multiply, minimum, maximum | Componentwise on equal widths after explicit broadcast. |
+| Lerp | Equal endpoints by width. Compute A + weight × (B − A) with scalar or matching weight. |
+| Dot, cross | Dot accumulates matching vectors in lane order into one scalar. Cross takes two float3 values and returns float3. |
+
+Non-finite inputs and arithmetic results fail the evaluation. No partial
+uniform range is published. A corrected edit retries. Texture samples,
+collection values, time, geometry, view and scene inputs stay on the GPU.
+The compiler may extract supported operands of an unsupported operation.
+
+The program admits at most 128 material inputs including textures, 1,024
+constants, 4,096 instructions and 4,096 temporary float4 slots. The combined
+serialized program must also fit 64 KiB. A 16 KiB uniform ceiling includes
+the header and padding. Device limits can lower it. Compiler and Cook
+admission check the same counts, operand widths, initialized reads and
+output coverage. During execution a local arena serves lane ownership
+metadata and numeric scratch. Larger programs spill to temporary heap
+storage. No temporary bytes survive evaluation.
+
+The physical layout identifies the byte size and ordered texture dimensions.
+Two maps may share this layout while loading different inputs. Compile and
+Cook admission check input uniqueness, load coverage, destinations, resource
+bindings, device limits and layout identity. An absent numeric input fails
+evaluation. A missing texture retains its declared dimension and fallback.
+
+Sparse writes compare and update the same typed input. After opaque
+depth validation, a finite numeric edit can preserve occlusion history
+when the program uses only direct loads. Computed expressions can overflow
+even with finite inputs. Scene depth checks can demand immediate evaluation
+for these edits. Full replacements and uncertain coverage invalidate history. A depth eligibility change also
 retires cached draws. Materials with world position offset cannot qualify
 for stable opaque depth.
 
@@ -609,12 +670,19 @@ A mismatched shader layout or invalid recording scope violates the contract.
 The RHI owns allocation errors. Material and collection updates never queue
 a retry in response to an upload.
 
-Each proxy owns one `FUniformExpressionCache`. Ordinary invalidation clears
-its evaluated representation and published map. Only program installation
-checks the incoming layout against `PublishedLayout` to decide whether the
-RHI binding can survive. RHI teardown releases it explicitly.
+Each proxy owns one `FUniformExpressionCache`. A CPU result is current for
+the exact evaluated ShaderMap. Each numeric snapshot retains an aliasing
+reference to its owning map's layout. The address identifies the owner
+even if different programs have equal layout descriptors. Numeric changes
+discard the snapshot. Texture-only edits release the cache's resource
+bindings and reuse the numeric bytes. Both hide the published range from
+new draws. Retained draws keep their references. Program installation compares the incoming
+layout with `PublishedLayout` to decide whether the RHI binding can survive.
+A failed evaluation exposes no partial results. Corrected inputs can retry.
+Only a successful buffer update marks the result published. RHI teardown
+releases the binding explicitly.
 
-CPU evaluation validates indexed writes against the installed layout and
+CPU evaluation validates typed inputs against the installed expression set and
 can run before a map is complete for drawing. The deferred drain selects
 a complete map once and uses it for evaluation and publication outside
 render passes. A current GPU binding needs no further work.
@@ -626,18 +694,19 @@ A reference still pointing to the device default also selects the typed
 material default. Resident 2D and cube fields both retain the stable
 texture reference. Recording resolves the current allocation once per
 binding. On texture publication the game thread uses a [scoped lookup](MaterialQueries.md)
-to deduplicate affected interfaces. Each initialized proxy invalidates its
-Uniform cache after resource initialization. Changing the asset itself,
+to deduplicate affected interfaces. Each initialized proxy requests a
+resource refresh after texture initialization. Changing the asset itself,
 including package reload, also refreshes parameter bindings.
 A full parameter refresh with a valid, unchanged program updates values
-without reinstalling the program. An invalidated representation carries
-no layout evidence. A compatible refresh keeps the logical Uniform buffer
+without reinstalling the program. Equal inputs skip invalidation.
+A compatible refresh keeps the logical Uniform buffer
 and retained commands even when it arrives before the next draw.
 
 CPU readers can retain an immutable snapshot across an update. Mesh preparation
 compares layout identity, uniform bytes and texture bindings. Sorting compares
 uniform bytes only. Uniform upload requires evaluation against the selected
-shader map's layout. Material publication can invalidate [viewport picks](../../../Editor/Architecture/LevelEditing/ViewportEditing.md#semantic-picking-contract).
+ShaderMap. Equal GPU layouts alone cannot establish program identity.
+Material publication can invalidate [viewport picks](../../../Editor/Architecture/LevelEditing/ViewportEditing.md#semantic-picking-contract).
 
 Material parameters carry a borrowed [hard pointer](../../ObjectSystem/GarbageCollection.md#pointer-and-handle-semantics)
 or an external RHI reference. Uniform evaluation reads the current resource
@@ -731,8 +800,14 @@ a compatible upload or change the material parameter to select another
 texture or its typed default. The generic RHI reset target is a 2D image
 and cannot supply a cube sampler.
 
-The cache reuses a compatible logical uniform buffer. It records the map only
-after recording the RHI update. A replacement map requires evaluation even if
+Post-process blending resolves inherited numeric inputs before updating
+the destination MID. Its Preshader evaluates the blended inputs. For example,
+fading both amount and red tint from zero to one at half weight produces
+a red offset of 0.25. Combining nodes requires compatible post-process
+ShaderMap IDs. Shared ShaderBuild products alone do not establish compatibility.
+
+The cache reuses a compatible logical uniform buffer. It marks the binding
+published after recording the RHI update. A replacement map requires evaluation even if
 its layout identity matches. Draws retain the uniform range for ordered
 execution. Post-processing skips unavailable materials and keeps the selected
 map for deferred scene texture binding. Procedural producers supply proxies

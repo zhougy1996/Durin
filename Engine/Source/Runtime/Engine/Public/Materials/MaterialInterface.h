@@ -367,7 +367,7 @@ namespace Durin
 		// Refreshes native texture bindings after a referenced texture package was
 		// atomically replaced. Authored material state and dirty flags are unchanged.
 		ENGINE_API auto RefreshReloadedAssetBindings() -> void;
-		auto RecacheUniformExpressions() const -> void;
+		auto RefreshTextureBindings() const -> void;
 		// Includes inherited changes; callbacks should invalidate snapshots, not edit owners.
 		auto GetParameterChanges() -> FMaterialParameterChangedEvent& { return ParameterChanges; }
 		ENGINE_API auto BeginDestroy() -> void override;

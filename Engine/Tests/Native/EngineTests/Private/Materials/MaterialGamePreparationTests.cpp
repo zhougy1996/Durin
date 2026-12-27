@@ -1,4 +1,9 @@
 #include "NativeCookFixture.h"
+#include "Asset/BulkData.h"
+#include "DObject/Archive.h"
+#include "Hash/XxHash.h"
+#include "Misc/TargetIdentity.h"
+#include "Serialization/Archive.h"
 #include "Shader/ShaderData.h"
 #include "Materials/Material.h"
 #include "Materials/MaterialInstance.h"
@@ -42,4 +47,46 @@ TEST(FMaterialGamePreparationTests, CookedOnlyPreparationReportsFailureOnTheRequ
 	EXPECT_FALSE(Instance->HasLocalParameterValueByInfo(Info));
 	const std::array Clear{FMaterialDynamicParameterUpdate::ClearByInfo(Info)};
 	EXPECT_TRUE(Instance->ApplyDynamicParameterUpdates(Clear));
+
+	// Give the obsolete header a valid checksum so rejection reaches the schema gate.
+	FByteBuffer Payload;
+	FCanonicalMemoryWriter Header(Payload, EArchivePurpose::CookedPayload);
+	uint32 Magic = 0x4d534d44, OldSchema = 13;
+	auto Platform = GetHostCookPlatform();
+	Header << Magic << OldSchema << Platform;
+	auto Digest = FXxHash128::HashBuffer(Payload);
+	Header << Digest.HashLow << Digest.HashHigh;
+	ASSERT_FALSE(Header.IsError());
+	auto Bulk = FBulkData::TryCreateDetached(Payload);
+	ASSERT_TRUE(Bulk);
+	FByteBuffer Bytes;
+	auto* Stale = NewObject<DMaterial>();
+	FObjectMemoryWriter Writer(Bytes, EArchivePurpose::CookedPayload);
+	Stale->Serialize(Writer);
+	Bulk->Serialize(Writer);
+	ASSERT_FALSE(Writer.IsError()) << Writer.GetFailure()->Message;
+
+	struct FCookedReader final : FObjectArchive
+	{
+		explicit FCookedReader(FByteView Data)
+			: FObjectArchive({.Direction = EArchiveDirection::Load, .Purpose = EArchivePurpose::CookedPayload,
+				.Capabilities = EArchiveCapability::StructuredFields | EArchiveCapability::RawBytes
+					| EArchiveCapability::Position | EArchiveCapability::RemainingPayload | EArchiveCapability::SoftObjectReferences,
+				.Target = {std::string(GetTargetPlatformName(GetHostCookPlatform())), "Game"}}), Input(Data) {}
+		auto Tell() const -> uint64 override { return Input.Tell(); }
+		auto GetRemainingPayloadBytes() const -> uint64 override { return Input.GetRemainingPayloadBytes(); }
+		void SerializeRawBytes(FMutableByteView Data) override
+		{
+			Input.SerializeRawBytes(Data);
+			if (Input.IsError()) Fail(EArchiveFailureCode::InvalidData, Input.GetFailure()->Message);
+		}
+		FCanonicalMemoryReader Input;
+	} Reader(Bytes);
+	Stale->DMaterialInterface::SerializeCooked(Reader);
+	ASSERT_FALSE(Reader.IsError()) << Reader.GetFailure()->Message;
+	Stale->CacheResourceShadersForRendering(Level, EMaterialShaderPrecompileMode::Synchronous);
+	EXPECT_FALSE(Stale->GetGameThreadShaderMap(Level));
+	const auto Diagnostics = Stale->GetMaterialCompileDiagnostics(Level);
+	ASSERT_EQ(Diagnostics.size(), 1u);
+	EXPECT_TRUE(Diagnostics.front().Message.contains("Incompatible material payload")) << Diagnostics.front().Message;
 }

@@ -123,7 +123,13 @@ working copy; they reach the source and its scene dependents only through Apply.
 
 The Diagnostics panel includes a Statistics section derived from Engine snapshots.
 Engine returns statistics only for a current installed map. The panel shows
-its layout, resource counts, shader bytes, dependencies and compilation time.
+numeric inputs, texture-sampler pairs, Preshader instruction count,
+temporary bytes, output float4 count, total uniform bytes, shader bytes,
+dependencies and compilation time. A direct load counts as an input and
+can use zero instructions. Output slots include padding and exclude the
+reserved header. Uniform bytes include that header. Scratch reports the
+peak numeric storage of one evaluation and excludes validation metadata.
+See [runtime ownership](../../../Runtime/Rendering/Materials/MaterialSystem.md#preshader-evaluation).
 A live MIR count appears only when the map provides it. Family counts include
 pending and failed owners even when the current program is unavailable.
 

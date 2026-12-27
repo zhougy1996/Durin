@@ -147,17 +147,42 @@ The source manifest uses a separate default inventory across materials.
 
 During preparation, `AnalyzeMaterialEvaluation` visits each entry's demanded
 roots in definition order and records dependencies before their users.
-Each entry references the original module. The union of live values determines
-the binding layout. Only live uses contribute domain restrictions and shared
-interpolator and custom-data slots. Preparation rejects excessive crossings
+Each entry references the original module. The unpruned union of live values
+supplies logical parameter declarations and MIR statistics. Only live uses
+contribute domain restrictions and shared interpolator and custom-data slots. Preparation rejects excessive crossings
 before shader work.
 Forward/GBuffer request applicable surface attributes. Unlit GBuffer evaluates emissive output and masked coverage. Shadow and HitProxy request only masked coverage. Vertex entries evaluate WPO and transport the union
 of interpolators needed by selected pixel passes. Pixel analysis stops at explicit
-VertexInterpolator boundaries. Each closure records active attribute/parameter IDs,
+VertexInterpolator boundaries. Each closure records active attribute IDs,
 compact resource indices, collection IDs, interpolator semantics, WPO/mask flags
 and material evaluation context. Logical scene inputs remain empty for Surface.
 The whole-module layout and context are conservative; they do not replace these
 per-entry requirements or the pass adapter's own camera/lighting bindings.
+
+After stage validation, Preshader analysis classifies each live value by
+its operands and operation. A parameter-dependent expression becomes a
+uniform output when a demanded root or GPU operation consumes it. Literal
+operands used on both sides remain available to both. Unsupported operations,
+texture samples and world collection reads stay in the shader. An eligible
+child of a GPU operation can still be a uniform output.
+
+Translation packs outputs across all selected entries, widest first
+in stable dependency order within each width. Stage and inspection sources
+select the same lanes as the CPU program. Contiguous views can alias a
+value. Permutations require explicit operations. Internal CPU operations
+leave the shader evaluation order. The compiler counts reads through
+aliases and releases temporary ranges after their last use. It reserves
+all loads and constants before allocating instruction results and never
+reclaims an output. The map stores the resulting program and physical
+layout. Entry contracts retain resource indices without duplicating numeric
+input identities. The translation-only mapping is discarded.
+
+A change from add to multiply can change the CPU program while preserving
+the packed shader reads. The new ShaderMap owns that program. For unchanged
+source, bindings and compiler inputs, ShaderBuild can reuse each stage from
+memory or derived data. A dynamic edit touches only the instance inputs.
+The proxy checks exact map ownership even for identical stage products.
+See [Preshader evaluation](MaterialSystem.md#preshader-evaluation).
 
 Stage generation reads values from the captured module through the linked
 plan. Source reloads that miss the registered map cache translate again
@@ -228,9 +253,9 @@ C++ parameter metadata: View, Primitive, Surface, GPUScene, Spline, HitProxy and
 SceneTextures. Members describe names, shader types, resource/runtime kinds,
 required/optional policy and Draw/Pass lifetime scope. They contain no descriptor
 numbers or ordinal pass masks. Material resources and collections use
-`FShaderParametersMetadataBuilder`; their qualified identities contain parameter
-or collection GUIDs. Registered Shader and VF metadata compose with that dynamic
-schema before compilation. Extensions add owner metadata and source declarations
+`FShaderParametersMetadataBuilder`. Material bindings use physical slot indices
+and collection bindings use GUIDs. Registered Shader and VF metadata compose
+with that dynamic schema before compilation. Extensions add owner metadata and source declarations
 without changing a global resource enum or material selection switch.
 
 ShaderBuild reflects compiler allocation, resource dimensions and top-level
@@ -239,8 +264,10 @@ exception: default-space graphics descriptors occupy set 0 for vertex products
 and set 1 for fragment products, keeping independently optimized stages disjoint.
 It rewrites SPIR-V and reflection together, rejects collisions and preserves
 explicit nonzero spaces. Resources within each stage retain compiler allocation.
-Uniform payload packing remains version 5; admission checks its expected members
-against compiler constant layout.
+Render layout version 7 describes the uniform byte count and ordered texture
+dimensions. Admission checks the reserved header and output members against
+compiler reflection. Texture and sampler providers use physical resource
+indices. Parameter names belong to the uniform expression set.
 
 After reflection validation, each immutable entry publishes canonical logical
 `FMaterialShaderBinding` names, qualified identities, owner/provider references,
@@ -251,7 +278,7 @@ sequence to match reflection, with no unknown, duplicate, mistyped, wrong-array 
 out-of-scope resource. Material/collection reads must belong to the analyzed entry
 closure. Conservative analysis can exceed optimized reads; mandatory HitProxy and
 PostProcess alpha/input resources must remain present. Semantic matching uses names
-and types. Binding schema version 4
+and types. Binding schema version 9
 travels with compilation output and incompatible versions reject before publication.
 Each entry retains a semantic schema identity and a product-bound allocation
 identity covering Shader/VF/target/permutation, code, locations and constant layout.
@@ -287,9 +314,13 @@ and resource indices by shader name. ShaderBuild annotates reflected members
 before publishing the stage identity. Material assembly validates these
 annotations without modifying the published reflection. Each
 `FMaterialCompiledShader` pairs its variant with a published stage. Map dependencies
-remain available for reload tracking. Cooked map schema 12
-preserves those annotations and checks them against the current schema before
-publication. Shader instances use their owning map to access stage data. Their
+remain available for reload tracking. Cooked map schema 16
+stores those annotations, numeric and texture declarations, the Preshader
+program, resource slots and collection layouts. The program header bounds
+output slot, load, constant, instruction and scratch counts and the total record bytes
+before allocation. Compile and Cook admission enforce the same operand
+types, initialized reads, lane selection, output coverage and storage limits.
+Shader instances use their owning map to access stage data. Their
 material layouts retain direct material resources and fullscreen view constants.
 Mesh view constants and the editor HitProxy uniform use static slots.
 PostProcess consumes the accepted description directly for material and scene

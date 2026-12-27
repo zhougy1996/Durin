@@ -1271,8 +1271,13 @@ TEST(FDirectionalShadowBaselineVulkanTests, ConsumesReadyMainViewOcclusionAndKee
 		auto State = Renderer.AllocateViewState();
 		auto OtherState = Renderer.AllocateViewState();
 		const auto Opaque = MakeMaterial(EMaterialBlendMode::Opaque, {0.7, 0.3, 0.1});
-		const auto WallMaterial = MakeMaterial(EMaterialBlendMode::Opaque, {0.7, 0.3, 0.1});
-		const auto Translucent = MakeMaterial(EMaterialBlendMode::Translucent, {0.7, 0.3, 0.1});
+		const auto* WallOwner = MakeMaterialInstance(EMaterialBlendMode::Opaque, {0.7, 0.3, 0.1},
+			EMaterialShadingModel::DefaultLit, FVector3(0.0), 1.0f, true);
+		const auto* Translucent = MakeMaterialInstance(EMaterialBlendMode::Translucent, {0.7, 0.3, 0.1},
+			EMaterialShadingModel::DefaultLit, FVector3(0.0), 1.0f, true);
+		ASSERT_TRUE(WallOwner);
+		ASSERT_TRUE(Translucent);
+		const auto WallMaterial = WallOwner->GetRenderProxy();
 		const auto WallBindings = [&] {
 			std::vector<FMaterialRenderProxy*> Bindings(17);
 			Bindings.back() = WallMaterial;
@@ -1379,23 +1384,23 @@ TEST(FDirectionalShadowBaselineVulkanTests, ConsumesReadyMainViewOcclusionAndKee
 		EXPECT_EQ(GLastTelemetry.Visibility.OcclusionCulledPrimitives, 0u);
 		ASSERT_TRUE(RequireReadyHistory());
 
-		const auto FindWallField = [&](FName Name) {
-			uint32 Index = std::numeric_limits<uint32>::max();
-			EnqueueRenderCommand("FindWallField", [&](FRHICommandListImmediate&) {
+		const auto FindWallInput = [&](FName Name) {
+			std::optional<FMaterialInputIndex> Index;
+			EnqueueRenderCommand("FindWallInput", [&](FRHICommandListImmediate&) {
 				const auto Program = WallMaterial->GetMaterialNoFallback(WallMaterial->GetFeatureLevel())->GetRenderingThreadShaderMap();
-				if (Program) Index = Program->FindParameterField({.Name = Name}).value_or(Index);
+				if (Program) Index = Program->FindParameterInput({.Name = Name});
 			});
 			FlushRenderingCommands();
 			return Index;
 		};
-		const auto RoughnessParameter = FindWallField(AssetForge::Builtins::MaterialParameters::RoughnessName());
-		ASSERT_NE(RoughnessParameter, std::numeric_limits<uint32>::max());
+		const auto RoughnessParameter = FindWallInput(AssetForge::Builtins::MaterialParameters::RoughnessName());
+		ASSERT_TRUE(RoughnessParameter);
 		{
 			SCOPED_TRACE("opaque numeric uniform writes preserve ready history");
 			ASSERT_TRUE(RequireReadyHistory());
 			EnqueueRenderCommand("UpdateWallRoughness", [WallMaterial, RoughnessParameter](FRHICommandListImmediate&) {
-				WallMaterial->UpdateParameter_RenderThread(RoughnessParameter, 0.31f);
-				WallMaterial->UpdateParameter_RenderThread(RoughnessParameter, 0.73f);
+				WallMaterial->UpdateParameter_RenderThread(*RoughnessParameter, 0.31f);
+				WallMaterial->UpdateParameter_RenderThread(*RoughnessParameter, 0.73f);
 			});
 			WallMaterial->InvalidateUniformExpressionCache_GameThread();
 			FlushRenderingCommands();
@@ -1425,19 +1430,19 @@ TEST(FDirectionalShadowBaselineVulkanTests, ConsumesReadyMainViewOcclusionAndKee
 		};
 		CheckChange("unknown parameter publication invalidates ready history", [&] {
 			EnqueueRenderCommand("UpdateUnknownWallParameter", [WallMaterial](FRHICommandListImmediate&) {
-				WallMaterial->UpdateParameter_RenderThread(std::numeric_limits<uint32>::max(), 0.5f);
+				WallMaterial->UpdateParameter_RenderThread({UINT32_MAX, EMaterialParameterType::Scalar, {}}, 0.5f);
 			});
 			FlushRenderingCommands();
 		});
 		CheckChange("out-of-range uniform publication invalidates ready history", [&] {
-			const auto BaseColor = FindWallField(AssetForge::Builtins::MaterialParameters::BaseColorName());
-			ASSERT_NE(BaseColor, std::numeric_limits<uint32>::max());
+			const auto BaseColor = FindWallInput(AssetForge::Builtins::MaterialParameters::BaseColorName());
+			ASSERT_TRUE(BaseColor);
 			EnqueueRenderCommand("ShadowBaselineCapture", [&, BaseColor](FRHICommandListImmediate&) {
 				const uint64 Revision = Scene->GetOcclusionRevision_RenderThread();
-				WallMaterial->UpdateParameter_RenderThread(BaseColor,
+				WallMaterial->UpdateParameter_RenderThread(*BaseColor,
 					FMaterialParameterValue::MakeVector4(FVector4(std::numeric_limits<double>::max())));
 				EXPECT_NE(Scene->GetOcclusionRevision_RenderThread(), Revision);
-				WallMaterial->UpdateParameter_RenderThread(BaseColor, FMaterialParameterValue::MakeVector4({0.7, 0.3, 0.1, 1}));
+				WallMaterial->UpdateParameter_RenderThread(*BaseColor, FMaterialParameterValue::MakeVector4({0.7, 0.3, 0.1, 1}));
 			});
 			FlushRenderingCommands();
 		});
@@ -1463,23 +1468,16 @@ TEST(FDirectionalShadowBaselineVulkanTests, ConsumesReadyMainViewOcclusionAndKee
 				EXPECT_EQ(After.second.Max, Before.second.Max);
 			});
 		};
-		std::shared_ptr<const FMaterialShaderMap> WallProgram, TranslucentProgram;
-		EnqueueRenderCommand("ShadowBaselineCapture", [&](FRHICommandListImmediate&) {
-			WallProgram = WallMaterial->GetMaterialNoFallback(WallMaterial->GetFeatureLevel())->GetRenderingThreadShaderMap();
-			TranslucentProgram = Translucent->GetMaterialNoFallback(Translucent->GetFeatureLevel())->GetRenderingThreadShaderMap();
-		});
-		FlushRenderingCommands();
-		auto PublishWallMaterial = [&](EMaterialBlendMode BlendMode, const auto& Program) {
-			FMaterialStaticProperties Properties;
-			Properties.BlendMode = BlendMode;
-			Properties.bTwoSided = true;
-			Durin::Testing::QueueTestShaderMap(*WallMaterial, Program, Properties);
+		const auto PublishWallMaterial = [&](const DMaterialInterface& Source) {
+			const auto* Resource = Source.GetMaterialResource();
+			ASSERT_TRUE(Resource);
+			WallMaterial->SetMaterial_GameThread(Resource->shared_from_this(), Source.GetMaterialRenderParameters());
 			FlushRenderingCommands();
 		};
 		CheckInPlaceChange("in-place material publication removes depth coverage", [&] {
-			PublishWallMaterial(EMaterialBlendMode::Translucent, TranslucentProgram);
+			PublishWallMaterial(*Translucent);
 		});
-		PublishWallMaterial(EMaterialBlendMode::Opaque, WallProgram);
+		PublishWallMaterial(*WallOwner);
 
 		auto SetWallLODReady = [&](bool bReady) {
 			EnqueueRenderCommand("ShadowBaselineCapture", [&, bReady](FRHICommandListImmediate&) {

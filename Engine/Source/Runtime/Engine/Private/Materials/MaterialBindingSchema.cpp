@@ -28,20 +28,19 @@ namespace Durin
             return std::unexpected(Result.error());
         Schema.Fields.back().ConstantBufferSize = Layout.UniformPayloadSize;
         if (Layout.UniformPayloadSize) {
-            Schema.Fields.back().ConstantMembers.push_back({"Reserved", 0, 16});
-            for (uint32 I = 0; I < Layout.UniformFieldCount; ++I)
-                Schema.Fields.back().ConstantMembers.push_back({std::format("Value{}", I), 16 + 16 * I, 16});
+            Schema.Fields.back().ConstantMembers.push_back({"Reserved", 0, MaterialUniformHeaderBytes});
+            for (uint32 I = 0; I < Layout.OutputSlotCount(); ++I)
+                Schema.Fields.back().ConstantMembers.push_back({GetMaterialOutputName(I), MaterialUniformHeaderBytes + 16 * I, 16});
         }
-        for (const auto& Field : Layout.Fields)
+        for (uint32 Index = 0; Index < Layout.Resources.size(); ++Index)
         {
-            if (Field.Storage != EMaterialRenderFieldStorage::Resource) continue;
-            if (auto Result = Add(GetMaterialTextureParameterName(Field.CompactIndex), "Material.Texture." + Field.ParameterId.ToString(),
-                Field.Type == EMaterialRenderValueType::TextureCube ? "TextureCube<float4>" : "Texture2D<float4>", ERHIBindingType::Texture); !Result)
+            if (auto Result = Add(GetMaterialTextureParameterName(Index), "Material.Texture." + std::to_string(Index),
+                Layout.Resources[Index] == EMaterialTextureDimension::TextureCube ? "TextureCube<float4>" : "Texture2D<float4>", ERHIBindingType::Texture); !Result)
                 return std::unexpected(Result.error());
-            Schema.Fields.back().ProviderIndex = Field.CompactIndex;
-            if (auto Result = Add(GetMaterialSamplerParameterName(Field.CompactIndex), "Material.Sampler." + Field.ParameterId.ToString(),
+            Schema.Fields.back().ProviderIndex = Index;
+            if (auto Result = Add(GetMaterialSamplerParameterName(Index), "Material.Sampler." + std::to_string(Index),
                 "SamplerState", ERHIBindingType::Sampler); !Result) return std::unexpected(Result.error());
-            Schema.Fields.back().ProviderIndex = Field.CompactIndex;
+            Schema.Fields.back().ProviderIndex = Index;
         }
         for (uint32 Index = 0; Index < Collections.size(); ++Index) {
             if (auto Result = Add(GetMaterialCollectionParameterName(Index), "Material.Collection." + Collections[Index].CollectionId.ToString(),
@@ -50,7 +49,7 @@ namespace Durin
             Schema.Fields.back().ProviderIndex = Index;
             Schema.Fields.back().ConstantBufferSize = Collections[Index].UniformLayout.UniformPayloadSize;
             Schema.Fields.back().ConstantMembers.push_back({"Reserved", 0, 16});
-            for (uint32 I = 0; I < Collections[Index].UniformLayout.UniformFieldCount; ++I)
+            for (uint32 I = 0; I < Collections[Index].UniformLayout.Fields.size(); ++I)
                 Schema.Fields.back().ConstantMembers.push_back({std::format("Value{}", I), 16 + 16 * I, 16});
         }
         return CanonicalizeShaderParameterSchema(std::move(Schema));

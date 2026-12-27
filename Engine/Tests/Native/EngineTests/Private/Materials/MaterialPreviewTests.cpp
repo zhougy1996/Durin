@@ -242,6 +242,15 @@ TEST_F(FMaterialSceneVulkanTests, PostProcessFadeSourcesPreserveCameraOrder)
 		ASSERT_TRUE(Mixed->GetVectorParameterValue("Tint", Color));
 		EXPECT_FLOAT_EQ(Scalar, AmountValue);
 		EXPECT_EQ(Color, TintValue);
+		EnqueueRenderCommand("CheckBlendedPreshader", [Proxy = Mixed->GetRenderProxy(), AmountValue, TintValue](FRHICommandListImmediate&) {
+			ASSERT_TRUE(Proxy->EvaluateUniformExpressions_RenderThread());
+			const auto Bytes = Proxy->GetUniformExpressionCache().Representation.GetUniformPayload();
+			std::array<float, 3> RGB;
+			ASSERT_GE(Bytes.size(), MaterialUniformHeaderBytes + sizeof(RGB));
+			std::memcpy(RGB.data(), Bytes.data() + MaterialUniformHeaderBytes, sizeof(RGB));
+			for (int I = 0; I < 3; ++I) EXPECT_FLOAT_EQ(RGB[I], AmountValue * float(TintValue[I]));
+		});
+		FlushRenderingCommands();
 	};
 	Check(.625f, {.125, .5, 0.});
 	const auto MainView = FSceneView(Persistent);
@@ -276,6 +285,9 @@ TEST_F(FMaterialSceneVulkanTests, PostProcessFadeSourcesPreserveCameraOrder)
 	Camera.RemoveBlendable(Second.Get());
 	Persistent.State = Main.GetReference();
 	Check(.25f, {.25, 0., 0.});
+	Camera.AddBlendable(First.Get(), .5f);
+	Check(.5f, {.5, 0., 0.}); // Amount and red both fade from zero. Their product must be .25.
+	Camera.AddBlendable(First.Get(), .25f);
 	Persistent.CameraPostProcessBlendWeight = .5f;
 	Check(.125f, {.125, 0., 0.});
 	EXPECT_EQ(FSceneView(Persistent).Settings.PostProcess.Materials.front().GetProxy_GameThread(), MainProxy);

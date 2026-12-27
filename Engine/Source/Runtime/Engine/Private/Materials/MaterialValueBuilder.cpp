@@ -1,5 +1,6 @@
 #include "MaterialValueBuilder.h"
 #include "MaterialIRValidation.h"
+#include "MaterialNumericOperations.h"
 #include "Hash/CanonicalHash.h"
 
 namespace Durin::MIR
@@ -49,11 +50,11 @@ namespace Durin::MIR
 		return Hash.Finalize().HashLow;
 	}
 
-	static auto TryFoldOperator(const FValue& Node, const FValueList& Nodes) -> std::optional<FMaterialProgramLiteral>
+	static auto TryFoldOperator(const FValue& Node, const FValueList& Nodes) -> std::expected<std::optional<FMaterialProgramLiteral>, std::string>
 	{
 		const auto* Operator = Node.As<FOperator>();
-		std::array<std::array<float, 4>, 3> Values{};
-		if (!Operator || Node.GetUses().empty() || Node.GetUses().size() > Values.size()) return {};
+		std::array<MaterialNumeric::FLanes, 3> Values{};
+		if (!Operator || !MaterialNumeric::Describe(Operator->Op).bFold) return {};
 		for (size_t Slot = 0; Slot < Node.GetUses().size(); ++Slot)
 		{
 			const auto& Input = Nodes[Node.GetUses()[Slot]];
@@ -67,62 +68,11 @@ namespace Durin::MIR
 			else Values[Slot] = {V.X, V.Y, V.Z, V.W};
 		}
 		const auto& [X, Y, Z] = Values;
-		const auto Width = static_cast<uint32>(Node.ResultType) + 1;
 		const auto InputWidth = static_cast<uint32>(Nodes[Node.GetUses().front()].ResultType) + 1;
-		const auto Dot = [&](const auto& Left, const auto& Right) {
-			float Sum = 0.f;
-			for (uint32 Lane = 0; Lane < InputWidth; ++Lane) Sum += Left[Lane] * Right[Lane];
-			return Sum;
-		};
-		std::array<float, 4> Out{};
-		switch (Operator->Op)
-		{
-		case EOperator::Dot: Out[0] = Dot(X, Y); break;
-		case EOperator::Length: Out[0] = InputWidth == 1 ? std::abs(X[0]) : std::sqrt(Dot(X, X)); break;
-		case EOperator::Distance:
-		{
-			auto Delta = X;
-			for (uint32 Lane = 0; Lane < InputWidth; ++Lane) Delta[Lane] -= Y[Lane];
-			Out[0] = InputWidth == 1 ? std::abs(Delta[0]) : std::sqrt(Dot(Delta, Delta));
-			break;
-		}
-		case EOperator::Cross:
-			Out = {X[1] * Y[2] - X[2] * Y[1], X[2] * Y[0] - X[0] * Y[2], X[0] * Y[1] - X[1] * Y[0]};
-			break;
-		case EOperator::Reflect:
-		{
-			const float Scale = 2.f * Dot(Y, X);
-			for (uint32 Lane = 0; Lane < Width; ++Lane) Out[Lane] = X[Lane] - Scale * Y[Lane];
-			break;
-		}
-		default:
-			for (uint32 Lane = 0; Lane < Width; ++Lane)
-			{
-				const float A = X[Lane], B = Y[Lane], C = Z[Lane];
-				switch (Operator->Op)
-				{
-				case EOperator::Pow: Out[Lane] = A <= 2.980233e-8f ? 0.f : std::pow(A, B); break;
-				case EOperator::Sqrt: Out[Lane] = std::sqrt(A); break;
-				case EOperator::Exp: Out[Lane] = std::exp(A); break;
-				case EOperator::Log: Out[Lane] = std::log(A); break;
-				case EOperator::Floor: Out[Lane] = std::floor(A); break;
-				case EOperator::Ceil: Out[Lane] = std::ceil(A); break;
-				case EOperator::Round: Out[Lane] = std::floor(A + .5f); break;
-				case EOperator::Frac: Out[Lane] = A - std::floor(A); break;
-				case EOperator::Fmod: Out[Lane] = std::fmod(A, B); break;
-				case EOperator::Step: Out[Lane] = A <= B ? 1.f : 0.f; break;
-				case EOperator::SmoothStep:
-				{
-					const float T = std::clamp((C - A) / (B - A), 0.f, 1.f);
-					Out[Lane] = T * T * (3.f - 2.f * T);
-					break;
-				}
-				case EOperator::Sign: Out[Lane] = A > 0.f ? 1.f : A < 0.f ? -1.f : 0.f; break;
-				default: return {};
-				}
-			}
-		}
-		return FMaterialProgramLiteral{Out[0], Out[1], Out[2], Out[3]};
+		const auto Out = MaterialNumeric::Evaluate(Operator->Op, InputWidth, X, Y, Z);
+		if (!Out)
+			return std::unexpected("Expression constant folding encountered an invalid domain or non-finite result.");
+		return FMaterialProgramLiteral{(*Out)[0], (*Out)[1], (*Out)[2], (*Out)[3]};
 	}
 
 	static auto IsOne(const FValue& Value, const FValueList& Values) -> bool
@@ -212,12 +162,9 @@ namespace Durin::MIR
 			const auto* Op = Value.As<FOperator>();
 			if (Op && Op->Op == EOperator::Normalize && Value.ResultType == EMaterialProgramValueType::Float)
 				return Intern(FConstant{Value.ResultType, {1.f}});
-			if (const auto Folded = TryFoldOperator(Value, Values))
-			{
-				if (!std::isfinite(Folded->X) || !std::isfinite(Folded->Y) || !std::isfinite(Folded->Z) || !std::isfinite(Folded->W))
-					return std::unexpected("Expression constant folding encountered an invalid domain or non-finite result.");
-				return Intern(FConstant{Value.ResultType, *Folded});
-			}
+			const auto Folded = TryFoldOperator(Value, Values);
+			if (!Folded) return std::unexpected(Folded.error());
+			if (*Folded) return Intern(FConstant{Value.ResultType, **Folded});
 		}
 		return Intern(std::move(Value));
 	}

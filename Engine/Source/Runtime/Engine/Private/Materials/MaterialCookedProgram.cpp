@@ -12,6 +12,45 @@
 namespace Durin
 {
 
+	auto FMaterialPreshader::Serialize(FArchive& Ar) -> void
+	{
+		if (Ar.IsSaving() && !Fits(Loads.size(), Constants.size(), Instructions.size(), ScratchSlots, OutputWidths.size()))
+		{
+			Ar.Fail(EArchiveFailureCode::LimitExceeded, "Oversized material preshader.");
+			return;
+		}
+		uint16 Inputs = static_cast<uint16>(Loads.size()), Literals = static_cast<uint16>(Constants.size());
+		uint16 Ops = static_cast<uint16>(Instructions.size());
+		uint16 Outputs = static_cast<uint16>(OutputWidths.size());
+		Ar << Inputs << Literals << Ops << ScratchSlots << Outputs;
+		if (Ar.IsError()) return;
+		if (!Fits(Inputs, Literals, Ops, ScratchSlots, Outputs))
+		{
+			Ar.Fail(EArchiveFailureCode::LimitExceeded, "Oversized cooked material preshader.");
+			return;
+		}
+		if (Ar.IsLoading())
+		{
+			Loads.resize(Inputs);
+			Constants.resize(Literals);
+			Instructions.resize(Ops);
+			OutputWidths.resize(Outputs);
+		}
+		for (auto& Width : OutputWidths) Ar << Width;
+		for (auto& Load : Loads) Ar << Load.InputIndex << Load.Destination << Load.FirstLane << Load.Width;
+		for (auto& C : Constants)
+		{
+			Ar << C.Destination << C.Width;
+			for (auto& Lane : C.Value) Ar << Lane;
+		}
+		for (auto& I : Instructions)
+		{
+			Ar << I.Op << I.Width << I.Destination;
+			for (auto& Source : I.Sources) Ar << Source.Offset << Source.Width;
+			Ar << I.Arity << I.Swizzle;
+		}
+	}
+
 	namespace
 	{
 		auto SerializeFieldName(FArchive& Ar, FMaterialFieldKey& Key) -> void
@@ -43,7 +82,6 @@ namespace Durin
 			auto Check(bool Condition) -> void { if (!Condition) Ar.Fail(EArchiveFailureCode::InvalidData, "Invalid typed material entry."); }
 			template<class T> auto Value(T& V) -> void { Ar << V; }
 			template<class T> auto Value(const T& V) -> void { auto Scalar = V; Ar << Scalar; }
-			auto Value(FMaterialFieldKey& V) -> void { SerializeFieldName(Ar, V); }
 			auto Value(FXxHash128& V) -> void { Ar << V.HashLow << V.HashHigh; }
 			auto String(std::string& V, uint32 Limit) -> void { SerializeBoundedString(Ar, V, Limit); }
 			auto String(const std::string& V, uint32 Limit) -> void { auto Text = V; String(Text, Limit); }
@@ -107,7 +145,6 @@ namespace Durin
 				Transfer.Value(Entry.ParameterSchemaIdentity); Transfer.Value(Entry.ParameterMapIdentity);
 				auto& Requirements = Entry.Requirements;
 				Transfer.Sequence(Requirements.AttributeIDs, 64, [&](auto& V) { Transfer.Value(V); });
-				Transfer.Sequence(Requirements.ParameterIDs, MaterialRenderMaxFieldCount, [&](auto& V) { Transfer.Value(V); });
 				Transfer.Sequence(Requirements.ResourceIndices, MaterialRenderMaxResourceCount, [&](auto& V) { Transfer.Value(V); });
 				Transfer.Sequence(Requirements.CollectionIDs, MaterialParameterCollectionMaxPerMaterial, [&](auto& V) { Transfer.Value(V); });
 				Transfer.Sequence(Requirements.SceneTextures, 2 * std::size(MaterialSceneTextures),
@@ -215,31 +252,18 @@ namespace Durin
 			}
 		}
 
-		auto SerializeLayout(FArchive& Ar, FMaterialRenderLayout& Layout, bool bCollection = false) -> void
-		{
-			Ar << Layout.Identity.Version << Layout.Identity.Id << Layout.UniformPayloadSize
-				<< Layout.UniformFieldCount << Layout.ResourceFieldCount;
-			SerializeBoundedSequence(Ar, Layout.Fields, MaterialRenderMaxFieldCount,
-				[bCollection](FArchive& Inner, FMaterialRenderField& Field) {
-					if (bCollection)
-					{
-						auto Id = Field.ParameterId.GetCollectionMemberId();
-						Inner << Id;
-						if (Inner.IsLoading()) Field.ParameterId = Id;
-					}
-					else SerializeFieldName(Inner, Field.ParameterId);
-					Inner << Field.Storage << Field.Type
-						<< Field.CompactIndex << Field.Offset << Field.Size;
-				});
-		}
-
 		auto SerializeCollectionLayout(FArchive& Ar,
 			FMaterialParameterCollectionLayout& Collection) -> void
 		{
 			SerializeBoundedString(Ar, Collection.AssetPath,
 				MaterialCookedProgramMaxStringBytes);
 			Ar << Collection.CollectionId << Collection.SchemaVersion;
-			SerializeLayout(Ar, Collection.UniformLayout, true);
+			auto& Layout = Collection.UniformLayout;
+			Ar << Layout.Identity.Version << Layout.Identity.Id << Layout.UniformPayloadSize;
+			SerializeBoundedSequence(Ar, Layout.Fields, MaterialMaxParameterDefinitionCount,
+				[](FArchive& Inner, FMaterialCollectionField& Field) {
+					Inner << Field.ParameterId << Field.Type << Field.CompactIndex << Field.Offset << Field.Size;
+				});
 			SerializeByteBuffer(Ar, Collection.DefaultPayload,
 				MaterialRenderMaxUniformPayloadBytes);
 		}
@@ -266,12 +290,21 @@ namespace Durin
 			TransferMaterialEntrySet(Transfer, Map.RequiredEntries);
 			TransferMaterialCompilationEntries(Transfer, Output);
 			SerializeRequirements(Ar, Output.Requirements);
-			SerializeLayout(Ar, Uniforms.Layout);
-			SerializeBoundedSequence(Ar, Uniforms.ActiveParameters, MaterialProgramMaxReferencedParameterCount,
+			auto& Layout = Uniforms.Layout;
+			Ar << Layout.Identity.Version << Layout.Identity.Id << Layout.UniformPayloadSize;
+			SerializeBoundedSequence(Ar, Layout.Resources, MaterialRenderMaxResourceCount,
+				[](FArchive& Field, auto& Dimension) { Field << Dimension; });
+			SerializeBoundedSequence(Ar, Uniforms.NumericParameters, MaterialProgramMaxReferencedParameterCount,
 				[](FArchive& Field, auto& Parameter) {
 					SerializeFieldName(Field, Parameter.Id);
-					Field << Parameter.Type << Parameter.TextureDimension;
+					Field << Parameter.Type;
 				});
+			SerializeBoundedSequence(Ar, Uniforms.TextureParameters, MaterialRenderMaxResourceCount,
+				[](FArchive& Field, auto& Parameter) {
+					SerializeFieldName(Field, Parameter.Id);
+					Field << Parameter.ResourceIndex;
+				});
+			Uniforms.Preshader.Serialize(Ar);
 			SerializeBoundedSequence(Ar, Collections, MaterialParameterCollectionMaxPerMaterial, SerializeCollectionLayout);
 			SerializeBoundedSequence(Ar, Map.CompiledShaders, MaterialProgramMaxShaderEntries,
 				[](FArchive& Stage, FMaterialCompiledShader& Shader) {

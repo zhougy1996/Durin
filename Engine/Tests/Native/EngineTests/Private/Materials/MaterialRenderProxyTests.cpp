@@ -14,6 +14,7 @@
 #include "RHITextureReference.h"
 #include "DObject/Package.h"
 #include "Materials/MaterialExpressionScalarParameter.h"
+#include "Materials/MaterialExpressionArithmetic.h"
 #include "Materials/MaterialCompileTypes.h"
 #include "Materials/MaterialCompileLifecycle.h"
 #include "Asset/AssetCompilingManager.h"
@@ -158,7 +159,7 @@ TEST_F(FMaterialSceneVulkanTests, TextureFenceCoversEitherOwnerOrder)
 	EnqueueRenderCommand("HoldUndrawnParameters", [Gate](FRHICommandListImmediate&) { Gate->wait(false); });
 	auto Bind = [](FMaterialRenderProxy& Proxy, DTexture* Texture) {
 		FMaterialInstanceParameterSet Values;
-		Values.SetParameter(0, FMaterialParameterValue::MakeTexture(Texture));
+		Values.SetParameter({0, EMaterialParameterType::Texture, FGuid{1,0,0,1}}, FMaterialParameterValue::MakeTexture(Texture));
 		Proxy.SetMaterial_GameThread(nullptr, std::move(Values));
 	};
 	Bind(*InnerProxy, TextureOuter);
@@ -241,20 +242,47 @@ TEST_F(FMaterialSceneVulkanTests, RejectsOutOfRangeAndMistypedParameterWrites)
 	ASSERT_TRUE(FinishMaterialCompileForTest(*Material));
 	const auto Map = Material->GetGameThreadShaderMap();
 	ASSERT_TRUE(Map);
-	const auto Field = Map->FindParameterField({.Name = "Roughness"});
+	const auto Field = Map->FindParameterInput({.Name = "Roughness"});
 	ASSERT_TRUE(Field);
-	EnqueueRenderCommand("RejectInvalidFields", [Proxy = Material->GetRenderProxy(), Index = *Field](FRHICommandListImmediate&) {
+	EnqueueRenderCommand("RejectInvalidInputs", [Proxy = Material->GetRenderProxy(), Index = *Field,
+		Values = Material->GetMaterialRenderParameters()](FRHICommandListImmediate&) {
 		const auto* Current = Proxy->GetMaterialNoFallback(Proxy->GetFeatureLevel());
 		ASSERT_TRUE(Current);
 		const auto Resource = Current->shared_from_this();
 		FMaterialInstanceParameterSet Invalid;
-		Invalid.SetParameter(UINT32_MAX, 0.5f);
+		auto InvalidInput = Index;
+		InvalidInput.Index = UINT32_MAX;
+		Invalid.SetParameter(InvalidInput, 0.5f);
 		Proxy->SetMaterial_RenderThread(Resource, std::move(Invalid));
 		EXPECT_FALSE(Proxy->EvaluateUniformExpressions_RenderThread());
 
-		Proxy->SetMaterial_RenderThread(Resource, {});
+		Proxy->SetMaterial_RenderThread(Resource, Values);
+		ASSERT_TRUE(Proxy->EvaluateUniformExpressions_RenderThread());
+		EXPECT_TRUE(Proxy->GetUniformExpressionCache().IsEvaluatedFor(Resource->GetRenderingThreadShaderMap().get()));
+		const auto Before = Proxy->GetUniformExpressionCache().Representation;
+		ASSERT_FALSE(Before.GetResources().empty());
+		auto& Cache = Proxy->GetUniformExpressionCache();
+		for (const auto& Entry : Values.GetInputs())
+		{
+			if (!Entry.Input.IsTexture()) continue;
+			auto Texture = Entry.Value;
+			auto& Fallback = Texture.GetTexture().TextureFallback;
+			Fallback = Fallback == EMaterialTextureFallback::White ? EMaterialTextureFallback::Black : EMaterialTextureFallback::White;
+			Proxy->UpdateParameter_RenderThread(Entry.Input, Texture);
+			EXPECT_FALSE(Cache.IsEvaluatedFor(Resource->GetRenderingThreadShaderMap().get()));
+			ASSERT_TRUE(Proxy->EvaluateUniformExpressions_RenderThread());
+			EXPECT_EQ(Cache.Representation.GetUniformPayload().data(), Before.GetUniformPayload().data());
+			EXPECT_NE(Cache.Representation, Before);
+			Proxy->UpdateParameter_RenderThread(Entry.Input, Entry.Value);
+			break;
+		}
 		Proxy->UpdateParameter_RenderThread(Index, FVector2(0.1, 0.2));
-		EXPECT_FALSE(Proxy->EvaluateUniformExpressions_RenderThread());
+		Proxy->UpdateParameter_RenderThread(InvalidInput, 0.5f);
+		auto Stale = Index;
+		Stale.Id = std::string("Other");
+		Proxy->UpdateParameter_RenderThread(Stale, 0.89f);
+		ASSERT_TRUE(Proxy->EvaluateUniformExpressions_RenderThread());
+		EXPECT_EQ(Proxy->GetUniformExpressionCache().Representation, Before);
 	});
 	WaitForRenderingThread();
 }
@@ -384,7 +412,7 @@ TEST_F(FMaterialSceneVulkanTests, StructuralUpdatesRetireSharedSceneBindingsOnce
 	MarkAsGarbage(Child);
 }
 
-TEST_F(FMaterialSceneVulkanTests, RecompiledParentRebindsDynamicOverrideToShiftedField)
+TEST_F(FMaterialSceneVulkanTests, RecompiledParentResolvesDynamicOverrideByIdentity)
 {
 	using namespace Durin;
 	Testing::FTexturedSurfaceFixture Fixture;
@@ -408,8 +436,7 @@ TEST_F(FMaterialSceneVulkanTests, RecompiledParentRebindsDynamicOverrideToShifte
 		EXPECT_EQ(Selected, Proxy);
 	});
 	WaitForRenderingThread();
-	const auto OldField = Initial->FindParameterField(Metallic);
-	ASSERT_TRUE(OldField);
+	ASSERT_TRUE(Initial->FindParameterInput(Metallic));
 
 	auto Graph = Durin::AssetForge::Builtins::MakePBRSurfaceMaterialMRExpressions();
 	for (const auto& Node : Graph.Expressions)
@@ -419,9 +446,9 @@ TEST_F(FMaterialSceneVulkanTests, RecompiledParentRebindsDynamicOverrideToShifte
 	ASSERT_TRUE(FinishMaterialCompileForTest(*Parent));
 	const auto Rebound = Dynamic->GetGameThreadShaderMap();
 	ASSERT_TRUE(Rebound);
-	const auto NewField = Rebound->FindParameterField(Metallic);
+	const auto NewField = Rebound->FindParameterInput(Metallic);
 	ASSERT_TRUE(NewField);
-	ASSERT_NE(*OldField, *NewField);
+	ASSERT_NE(Initial, Rebound);
 	FMaterialParameterValue Value;
 	ASSERT_TRUE(Dynamic->GetMaterialRenderParameters().GetParameterValue(*NewField, Value));
 	EXPECT_FLOAT_EQ(Value.GetScalar(), 0.375f);
@@ -491,16 +518,58 @@ TEST_F(FMaterialSceneVulkanTests, NonFiniteUniformFailsEvaluationUntilCorrected)
 	ASSERT_TRUE(FMountPaths::InitDefaultMountPoints());
 	ASSERT_TRUE(RefreshAssetRegistry());
 	FRenderSceneHarness Harness;
-	auto* Material = MakeCompiledPBRMaterialForTest();
-	ASSERT_TRUE(Material);
-	const auto Field = Material->GetGameThreadShaderMap()->FindParameterField({.Name = "Roughness"});
+	auto* Material = NewObject<DMaterial>();
+	auto* Input = NewObject<DMaterialExpressionScalarParameter>();
+	Input->Id = FGuid::NewGuid();
+	Input->Metadata = {.Id = FGuid::NewGuid(), .Name = "Roughness"};
+	auto* Square = NewObject<DMaterialExpressionMultiply>();
+	Square->Id = FGuid::NewGuid();
+	Square->A = {Input};
+	Square->B = {Input};
+	FMaterialRootInputs Outputs;
+	Outputs.Get(EMaterialProperty::MP_Roughness) = {Square};
+	ASSERT_TRUE(Material->SetMaterialExpressions(std::array<DMaterialExpression*, 2>{Input, Square}, Outputs));
+	ASSERT_TRUE(FinishMaterialCompileForTest(*Material));
+	const auto Field = Material->GetGameThreadShaderMap()->FindParameterInput({.Name = "Roughness"});
 	ASSERT_TRUE(Field);
-	EnqueueRenderCommand("CheckInvalidUniform", [Proxy = Material->GetRenderProxy(), Index = *Field](FRHICommandListImmediate&) {
+	EnqueueRenderCommand("CheckInvalidUniform", [Proxy = Material->GetRenderProxy(), Index = *Field](FRHICommandListImmediate& Commands) {
 		// Exercise the render boundary directly. Authored setters reject NaN before publication.
 		Proxy->UpdateParameter_RenderThread(Index, std::numeric_limits<float>::quiet_NaN());
 		EXPECT_FALSE(Proxy->EvaluateUniformExpressions_RenderThread());
 		Proxy->UpdateParameter_RenderThread(Index, 0.375f);
-		EXPECT_TRUE(Proxy->EvaluateUniformExpressions_RenderThread());
+		ASSERT_TRUE(Proxy->HasStableOpaqueDepth_RenderThread());
+		Proxy->UpdateParameter_RenderThread(Index, std::numeric_limits<float>::max());
+		EXPECT_FALSE(Proxy->EvaluateUniformExpressions_RenderThread());
+		EXPECT_FALSE(Proxy->HasStableOpaqueDepth_RenderThread());
+		EXPECT_FALSE(Proxy->GetUniformExpressionCache().GetRetainedUniformRange().Buffer);
+		Proxy->UpdateParameter_RenderThread(Index, .5f);
+		ASSERT_TRUE(Proxy->HasStableOpaqueDepth_RenderThread());
+		const auto& Cache = Proxy->GetUniformExpressionCache();
+		const auto Before = Cache.Representation;
+		Proxy->UpdateParameter_RenderThread(Index, .5f);
+		ASSERT_TRUE(Proxy->EvaluateUniformExpressions_RenderThread());
+		EXPECT_EQ(Before.GetUniformPayload().data(), Cache.Representation.GetUniformPayload().data());
+
+		Proxy->UpdateParameter_RenderThread(Index, .25f);
+		Proxy->UpdateParameter_RenderThread(Index, .75f);
+		uint32 Publications = 0;
+		const auto Drain = [&] {
+			FMaterialRenderProxy::UpdateDeferredCachedUniformExpressions(Commands, [&](const auto& Map, FUniformExpressionCache& Target) {
+				if (&Target != &Cache) return;
+				++Publications;
+				Target.UpdateUniformBuffer(Commands, Map);
+			});
+		};
+		Drain();
+		ASSERT_EQ(Publications, 1u);
+		const auto Latest = Cache.Representation;
+		float Result;
+		std::memcpy(&Result, Latest.GetUniformPayload().data() + MaterialUniformHeaderBytes, sizeof(Result));
+		EXPECT_FLOAT_EQ(Result, .75f * .75f);
+		Drain();
+		ASSERT_TRUE(Proxy->EvaluateUniformExpressions_RenderThread());
+		EXPECT_EQ(Publications, 1u);
+		EXPECT_EQ(Latest.GetUniformPayload().data(), Cache.Representation.GetUniformPayload().data());
 	});
 	WaitForRenderingThread();
 	MarkAsGarbage(Material);

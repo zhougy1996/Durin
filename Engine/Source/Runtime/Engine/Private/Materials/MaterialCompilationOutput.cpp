@@ -92,13 +92,11 @@ namespace Durin
 			Requirements.SceneTextures.push_back({Read->SceneTextureId, Read->Filter, true});
 		if (const auto* Collection = Node.As<MIR::FCollectionParameter>())
 			Requirements.CollectionIDs.push_back(Collection->CollectionId);
-		if (const auto* Parameter = Node.As<MIR::FParameter>())
-			Requirements.ParameterIDs.push_back(Parameter->GetId());
 		if (Node.As<MIR::FVertexInterpolator>())
 			Requirements.Interpolators.push_back(Node.GetSemantics());
 	}
 
-	static auto FinalizeResources(FMaterialEntryRequirements& Requirements, const FMaterialRenderLayout& Layout) -> void
+	static auto FinalizeResources(FMaterialEntryRequirements& Requirements) -> void
 	{
 		const auto Unique = [](auto& Values) {
 			std::ranges::sort(Values);
@@ -108,11 +106,7 @@ namespace Durin
 			return std::tie(A.InputId, A.Filter) < std::tie(B.InputId, B.Filter);
 		});
 		Requirements.SceneTextures.erase(std::ranges::unique(Requirements.SceneTextures).begin(), Requirements.SceneTextures.end());
-		Unique(Requirements.ParameterIDs);
 		Unique(Requirements.CollectionIDs);
-		for (const auto& Field : Layout.Fields)
-			if (Field.Storage == EMaterialRenderFieldStorage::Resource && std::ranges::binary_search(Requirements.ParameterIDs, Field.ParameterId))
-				Requirements.ResourceIndices.push_back(uint16(Field.CompactIndex));
 		Unique(Requirements.ResourceIndices);
 	}
 
@@ -155,6 +149,7 @@ namespace Durin
 		const auto Walk = [&](FLinkedMaterialEntry& Entry, Stage Use) {
 			std::fill(Visited.begin(), Visited.end(), false);
 			const bool Vertex = Use == Stage::Vertex;
+			Entry.bVertex = Vertex;
 			const uint8 Bit = Vertex ? 1 : 2;
 			auto& Requirements = Entry.Requirements;
 			Requirements.Context.bMaterialView = Requirements.Context.bViewport = PostProcess;
@@ -265,8 +260,8 @@ namespace Durin
 		return Request;
 	}
 
-	auto BuildMaterialCompilationOutput(const FMaterialRenderLayout& Layout,
-		std::span<const FMaterialCompilerParameterDeclaration> Parameters, std::span<const FMaterialParameterCollectionLayout> Collections,
+	auto BuildMaterialCompilationOutput(FUniformExpressionSet Uniforms,
+		std::span<const FMaterialParameterCollectionLayout> Collections,
 		const FMaterialStaticProperties& Properties, const FMaterialCompilerEnvironment& Environment,
 		const FLinkedMaterialEvaluation& Evaluation, const FMaterialShaderMapLayout& Shaders) -> FMaterialCompilationOutput
 	{
@@ -276,8 +271,7 @@ namespace Durin
 		Result.Quality = Environment.Quality;
 		Result.FeatureLevel = Environment.FeatureLevel;
 		Result.StaticProperties = CanonicalizeMaterialShaderProperties(Properties);
-		Result.UniformExpressionSet.Layout = Layout;
-		Result.UniformExpressionSet.ActiveParameters.assign(Parameters.begin(), Parameters.end());
+		Result.UniformExpressionSet = std::move(Uniforms);
 		Result.Requirements = Evaluation.ModuleRequirements;
 		auto& Schemas = Result.UniformExpressionSet.CollectionLayouts;
 		Schemas.reserve(Collections.size());
@@ -288,8 +282,8 @@ namespace Durin
 		{
 			auto Entry = DescribeMaterialEntry(Name, *Shaders.Entries.at(Name).Descriptor, Properties, Environment);
 			Entry.Requirements = Plan.Requirements;
-			FinalizeResources(Entry.Requirements, Layout);
-			if (auto Schema = BuildMaterialParameterSchema(Name.ShaderType, Layout, Collections))
+			FinalizeResources(Entry.Requirements);
+			if (auto Schema = BuildMaterialParameterSchema(Name.ShaderType, Result.UniformExpressionSet.Layout, Collections))
 				Entry.ParameterSchemaIdentity = Schema->Identity;
 			Result.Entries.push_back(std::move(Entry));
 		}
@@ -313,7 +307,7 @@ namespace Durin
 		{
 			if (!Collection.CollectionId.IsValid() || (Previous.IsValid() && !(Previous < Collection.CollectionId))
 				|| Collection.SchemaVersion != CurrentMaterialParameterCollectionSchemaVersion
-				|| !ValidateCompiledMaterialLayout(Collection.UniformLayout))
+				|| !ValidateCollectionLayout(Collection.UniformLayout))
 				return {.Error = EMaterialLayoutError::InvalidField};
 			Previous = Collection.CollectionId;
 		}
@@ -349,7 +343,7 @@ namespace Durin
 			auto& Entry = Output.Entries[Index]; const auto& Required = Entry.Requirements;
 			if (Entry.Shader != Expected[Index].Shader || Entry.Mesh != Expected[Index].Mesh
 				|| Required.AttributeIDs != Expected[Index].Requirements.AttributeIDs
-				|| !Canonical(Required.ParameterIDs) || !Canonical(Required.ResourceIndices) || !Canonical(Required.CollectionIDs)
+				|| !Canonical(Required.ResourceIndices) || !Canonical(Required.CollectionIDs)
 				|| (Output.Domain == EMaterialDomain::Surface && !Required.SceneTextures.empty()) || Required.Interpolators.size() > MaterialProgramMaxVertexInterpolators) return Rejected;
 			if ((Required.bUsesWPO && Entry.Shader.Frequency != EShaderFrequency::Vertex)
 				|| Required.bUsesMask != Expected[Index].Requirements.bUsesMask
@@ -368,12 +362,8 @@ namespace Durin
 				UsesNormals |= Source == EMaterialGBufferRead::Normals;
 				UsesSurface |= Source != EMaterialGBufferRead::None;
 			}
-			for (const auto Id : Required.ParameterIDs)
-				if (std::ranges::find(Output.UniformExpressionSet.ActiveParameters, Id, &FMaterialCompilerParameterDeclaration::Id) == Output.UniformExpressionSet.ActiveParameters.end()) return Rejected;
-			for (const auto Resource : Required.ResourceIndices)
-				if (!std::ranges::any_of(Output.UniformExpressionSet.Layout.Fields, [&](const auto& F) {
-					return F.Storage == EMaterialRenderFieldStorage::Resource && F.CompactIndex == Resource && std::ranges::contains(Required.ParameterIDs, F.ParameterId);
-				})) return Rejected;
+			if (!Required.ResourceIndices.empty() && Required.ResourceIndices.back() >= Output.UniformExpressionSet.Layout.Resources.size())
+				return Rejected;
 			for (const auto Id : Required.CollectionIDs)
 				if (std::ranges::find(Output.UniformExpressionSet.CollectionLayouts, Id, &FMaterialParameterCollectionLayout::CollectionId) == Output.UniformExpressionSet.CollectionLayouts.end()) return Rejected;
 			// Stage products occupy the same canonical full-key slots as their contracts.
@@ -436,9 +426,7 @@ namespace Durin
 	{
 		if (!Map.ShaderMapId.IsValid() || Map.PassContractVersion != MaterialPassContractVersion)
 			return {.Error = EMaterialLayoutError::InvalidIdentity};
-		const auto Expected = CompileMaterialLayout(Map.GetUniformExpressionSet().ActiveParameters);
-		if (!Expected) return Expected.Validation;
-		if (Expected.Layout != Map.GetUniformExpressionSet().Layout) return {.Error = EMaterialLayoutError::InvalidField};
+		if (const auto Validation = Map.GetUniformExpressionSet().Validate(); !Validation) return Validation;
 		return CheckMaterialCompilationOutput(Map.GetCompilationOutput(), Map.Target, Map.CompiledShaders, Map.RequiredEntries,
 			[&](const FMaterialShaderEntryRequest& Entry, const FShaderCode& Shader, const FShaderParameterSchema& Schema) {
 				const auto Bindings = ValidateMaterialShaderBindings(Shader->Reflection, Schema, Entry.Shader.Frequency);

@@ -41,7 +41,6 @@
 #include "Hash/XxHash.h"
 #include "Materials/MaterialRenderProxy.h"
 #include "Materials/MaterialShaderMap.h"
-#include "MaterialRenderProxyUpdateTestSupport.h"
 #include "Math/Operations.h"
 #include "Modules/ModuleManager.h"
 #include "Modules/ModuleTestSupport.h"
@@ -185,8 +184,9 @@ namespace
 		return Data;
 	}
 
-	auto MakeMaterial(Durin::EMaterialBlendMode BlendMode, const Durin::FVector3& BaseColor, Durin::EMaterialShadingModel ShadingModel = Durin::EMaterialShadingModel::DefaultLit, const Durin::FVector3& Emissive = Durin::FVector3(0.0), float Opacity = 1.0f, bool bTwoSided = true)
-		-> Durin::FMaterialRenderProxy*
+	auto MakeMaterialInstance(Durin::EMaterialBlendMode BlendMode, const Durin::FVector3& BaseColor,
+		Durin::EMaterialShadingModel ShadingModel, const Durin::FVector3& Emissive, float Opacity, bool bTwoSided)
+		-> Durin::DMaterialInstanceConstant*
 	{
 		static uint64 MaterialIndex = 0;
 		++MaterialIndex;
@@ -248,7 +248,16 @@ namespace
 				<< ", state=" << static_cast<int>(Material->GetMaterialCompileStatus().State) << "). " << Errors;
 			return {};
 		}
-		return Material->GetRenderProxy();
+		return Material;
+	}
+
+	auto MakeMaterial(Durin::EMaterialBlendMode BlendMode, const Durin::FVector3& BaseColor,
+		Durin::EMaterialShadingModel ShadingModel = Durin::EMaterialShadingModel::DefaultLit,
+		const Durin::FVector3& Emissive = Durin::FVector3(0.0), float Opacity = 1.0f, bool bTwoSided = true)
+		-> Durin::FMaterialRenderProxy*
+	{
+		auto* Instance = MakeMaterialInstance(BlendMode, BaseColor, ShadingModel, Emissive, Opacity, bTwoSided);
+		return Instance ? Instance->GetRenderProxy() : nullptr;
 	}
 
 	auto MakeTransform(const FPrimitivePlacement& Placement) -> Durin::FMatrix

@@ -8,6 +8,8 @@
 #include "MaterialGraph.h"
 #include "MaterialFunctionTestSupport.h"
 #include "Materials/MaterialExpressionArithmetic.h"
+#include "Materials/MaterialExpressionTextureParameter.h"
+#include "Texture/Texture2D.h"
 #include "Materials/MaterialRenderProxy.h"
 #include "DObject/Package.h"
 #include "Graph/MaterialGraphCatalog.h"
@@ -72,17 +74,33 @@ TEST(FMaterialQualificationTests, ProxyPublicationAndResolveBaseline)
 	std::string Csv = "parameters,proxies,run,sample,publication_resolve_ns,cached_resolve_ns\n";
 	for (const uint32 Count : {8u, 32u, 128u})
 	{
-		auto Program = std::make_shared<FMaterialShaderMap>();
-		FMaterialInstanceParameterSet Parameters;
+		MIR::FCompilerInput Input;
+		ASSERT_TRUE(BuildDefaultMaterialCompilerEnvironment(Input.Environment));
+		Testing::FDetachedGraph Graph;
+		std::vector<uint32> Values;
 		for (uint32 Index = 0; Index < Count; ++Index)
 		{
-			const FGuid Id{Index + 1, 0, 0, 1};
-			Program->CompilationOutput.UniformExpressionSet.ActiveParameters.push_back({Id, EMaterialParameterType::Scalar});
-			Parameters.SetParameter(Index, static_cast<float>(Index));
+			const auto Name = std::format("Input{}", Index);
+			Input.Parameters.push_back({Name, EMaterialParameterType::Scalar});
+			Values.push_back(Graph.Add(MIR::FParameter{EMaterialProgramValueType::Float, MIR::EParameter::Parameter, Name}));
 		}
-		const auto Layout = CompileMaterialLayout(Program->CompilationOutput.UniformExpressionSet.ActiveParameters);
-		ASSERT_TRUE(Layout);
-		Program->CompilationOutput.UniformExpressionSet.Layout = Layout.Layout;
+		while (Values.size() > 1)
+		{
+			for (size_t I = 0; I < Values.size(); I += 2)
+				Values[I / 2] = Graph.Add(MIR::FOperator{EMaterialProgramValueType::Float, MIR::EOperator::Add, {Values[I], Values[I + 1]}});
+			Values.resize(Values.size() / 2);
+		}
+		auto& RootInput = Graph.Roots.Attribute(EMaterialProperty::MP_Roughness);
+		RootInput.bExpression = true;
+		RootInput.ExpressionIndex = Values.front();
+		Input.IR = Graph.Freeze();
+		const auto Program = Testing::CompileMaterial(Input);
+		ASSERT_TRUE(Program);
+		const auto& Uniforms = Program->GetUniformExpressionSet();
+		ASSERT_EQ(Uniforms.InputCount(), Count);
+		FMaterialInstanceParameterSet Parameters;
+		Uniforms.VisitInputs([&](const FMaterialInputIndex& Key) { Parameters.SetParameter(Key, float(Key.Index)); });
+		const auto First = Uniforms.FindInput(std::string("Input0")).value();
 		std::array<FMaterialRenderProxyOwner, 32> Proxies;
 		for (auto& Proxy : Proxies) Proxy = FMaterialRenderProxy::Create();
 		EnqueueRenderCommand("MaterialProxyBaseline", [&](FRHICommandListImmediate&) {
@@ -92,7 +110,7 @@ TEST(FMaterialQualificationTests, ProxyPublicationAndResolveBaseline)
 				std::vector<int64> Samples;
 				for (int32 Sample = -30; Sample < 120; ++Sample)
 				{
-					Parameters.SetParameter(0, static_cast<float>(++Version));
+					Parameters.SetParameter(First, static_cast<float>(++Version));
 					const auto Begin = std::chrono::steady_clock::now();
 					for (auto& Proxy : Proxies)
 					{
@@ -433,6 +451,165 @@ TEST(FMaterialQualificationTests, BoundedStaticSelectorVariantGrowth)
 	}
 }
 
+TEST(FMaterialQualificationTests, NumericUniformRefresh)
+{
+	using namespace Durin;
+	using Clock = std::chrono::steady_clock;
+	const auto Elapsed = [](Clock::time_point Start) {
+		return std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - Start).count();
+	};
+	std::string Csv = "workload,sample,update_ns,refresh_ns,clean_ns,translate_ns\n";
+	for (const std::string_view Workload : {"direct", "chain", "batch", "instances", "texture"})
+	{
+		SCOPED_TRACE(Workload);
+		TStrongObjectPtr<DMaterial> Base(NewObject<DMaterial>());
+		Base->SetEditCompileMode(EMaterialEditCompileMode::Manual);
+		std::vector<DMaterialExpression*> Nodes;
+		FMaterialRootInputs Roots;
+		if (Workload == "texture")
+		{
+			auto* Sample = NewObject<DMaterialExpressionTextureSampleParameter2D>();
+			Sample->Id = {1, 1, 1, 1};
+			Sample->Metadata = {.Id = {2, 1, 1, 1}, .Name = "Image"};
+			Nodes.push_back(Sample);
+			Roots.Get(EMaterialProperty::MP_BaseColor) = {Sample, 1};
+		}
+		else
+		{
+			const auto Scalar = [&](FName Name) {
+				auto* P = NewObject<DMaterialExpressionScalarParameter>();
+				const auto Id = static_cast<uint32>(Nodes.size() + 1);
+				P->Id = {1, 1, 1, Id};
+				P->Metadata = {.Id = {2, 1, 1, Id}, .Name = Name};
+				P->DefaultValue = .01f;
+				Nodes.push_back(P);
+				return P;
+			};
+			DMaterialExpression* Value = Scalar("Amount");
+			if (Workload != "direct")
+			{
+				auto* Bias = Scalar("Bias");
+				for (uint32 Index = 0; Index < 32; ++Index)
+				{
+					auto* Sum = NewObject<DMaterialExpressionAdd>();
+					Sum->Id = {1, 1, 2, Index + 1};
+					Sum->A = {Value};
+					Sum->B = {Bias};
+					Nodes.push_back(Sum);
+					Value = Sum;
+				}
+				Roots.Get(EMaterialProperty::MP_Metallic) = {Value};
+			}
+			Roots.Get(EMaterialProperty::MP_Roughness) = {Value};
+		}
+		ASSERT_TRUE(Base->SetMaterialExpressions(Nodes, Roots));
+		ASSERT_TRUE(RequestMaterialRecompile(*Base));
+		FAssetCompilingManager::Get().FinishAllCompilation();
+		const auto Map = Base->GetGameThreadShaderMap();
+		ASSERT_TRUE(Map);
+		const auto& Uniforms = Map->GetUniformExpressionSet();
+		if (Workload != "texture")
+		{
+			EXPECT_EQ(Uniforms.Layout.OutputSlotCount(), 1u);
+			EXPECT_EQ(Uniforms.Preshader.Instructions.size(), Workload == "direct" ? 0u : 32u);
+			EXPECT_EQ(Uniforms.Preshader.ScratchSlots, Workload == "direct" ? 0u : 1u);
+		}
+		const auto Source = GenerateMaterialProgramSlang(*Base, Map->ShaderMapId);
+		ASSERT_TRUE(Source);
+		std::vector<DMaterialInstanceDynamic*> Instances;
+		std::vector<FMaterialRenderProxy*> Proxies;
+		for (uint32 Index = 0; Index < (Workload == "instances" ? 32u : 1u); ++Index)
+		{
+			auto* Instance = DMaterialInstanceDynamic::Create(Base.Get());
+			ASSERT_TRUE(Instance);
+			Instances.push_back(Instance);
+			Proxies.push_back(Instance->GetRenderProxy());
+			ASSERT_TRUE(Proxies.back());
+		}
+		TStrongObjectPtr<DTexture2D> A(NewObject<DTexture2D>()), B(NewObject<DTexture2D>());
+		FAssetCompilingManager::Get().FinishAllCompilation();
+		FlushRenderingCommands();
+		std::cout << "[NumericGraph] " << Workload << ',' << Instances.size() << ','
+			<< Map->GetUniformExpressionSet().InputCount() << ','
+			<< Map->GetUniformExpressionSet().Layout.UniformPayloadSize << ','
+			<< Map->GetRetainedBytes() << ',' << Source.Source.size() << ','
+			<< Uniforms.Preshader.Instructions.size() << ',' << Uniforms.Preshader.ScratchSlots * 16 << ','
+			<< Uniforms.Preshader.Loads.size() << ',' << Uniforms.Layout.OutputSlotCount() << ','
+			<< sizeof(FMaterialRenderProxy) + sizeof(FMaterialInstanceParameterSet::FEntry) * Uniforms.InputCount()
+				+ Uniforms.Layout.UniformPayloadSize + sizeof(FMaterialRenderTexture) * Uniforms.Layout.Resources.size() << '\n';
+		FMaterialCompilerEnvironment Environment;
+		ASSERT_TRUE(BuildDefaultMaterialCompilerEnvironment(Environment));
+		const auto Snapshot = SnapshotMaterialCompilerInput(*Base, std::move(Environment));
+		ASSERT_TRUE(Snapshot);
+		ShaderBuildPrivate::FScopedStageTrace Trace;
+		for (int Sample = -8; Sample < 100; ++Sample)
+		{
+			const float Amount = (Sample & 1) ? .25f : .5f;
+			const std::array Updates{
+				FMaterialDynamicParameterUpdate::SetByInfo({.Name = "Amount"}, Amount),
+				FMaterialDynamicParameterUpdate::SetByInfo({.Name = "Bias"}, Amount * .02f)};
+			const auto Start = Clock::now();
+			for (auto* Instance : Instances)
+			{
+				if (Workload == "texture")
+				{
+					ASSERT_TRUE(Instance->SetTextureParameterValue("Image", (Sample & 1) ? A.Get() : B.Get()));
+				}
+				else if (Workload == "batch")
+				{
+					ASSERT_TRUE(Instance->ApplyDynamicParameterUpdates(Updates));
+				}
+				else
+				{
+					ASSERT_TRUE(Instance->SetScalarParameterValue("Amount", Amount));
+				}
+			}
+			const auto Publish = Elapsed(Start);
+			int64 Refresh = 0, Clean = 0;
+			EnqueueRenderCommand("NumericUniformRefresh", [&](FRHICommandListImmediate&) {
+				const auto Evaluate = [&] {
+					return std::ranges::all_of(Proxies, [](auto* Proxy) {
+						return Proxy->EvaluateUniformExpressions_RenderThread();
+					});
+				};
+				const auto DirtyStart = Clock::now();
+				const bool Valid = Evaluate();
+				Refresh = Elapsed(DirtyStart);
+				ASSERT_TRUE(Valid);
+				if (Workload != "texture")
+				{
+					const auto Bytes = Proxies.front()->GetUniformExpressionCache().Representation.GetUniformPayload();
+					float Actual;
+					std::memcpy(&Actual, Bytes.data() + MaterialUniformHeaderBytes, sizeof(Actual));
+					float Expected = Amount;
+					if (Workload != "direct")
+						for (uint32 I = 0; I < 32; ++I) Expected += Workload == "batch" ? Amount * .02f : .01f;
+					EXPECT_FLOAT_EQ(Actual, Expected);
+				}
+				const auto CleanStart = Clock::now();
+				const bool Cached = Evaluate();
+				Clean = Elapsed(CleanStart);
+				ASSERT_TRUE(Cached);
+			});
+			FlushRenderingCommands();
+			const auto TranslateStart = Clock::now();
+			const auto Translation = Testing::TranslateMaterial(Snapshot.Snapshot->Input);
+			const auto Translate = Elapsed(TranslateStart);
+			ASSERT_TRUE(Translation);
+			EXPECT_EQ(Translation.UniformExpressionSet.Preshader, Uniforms.Preshader);
+			if (Sample >= 0)
+				Csv += std::format("{},{},{},{},{},{}\n", Workload, Sample, Publish, Refresh, Clean, Translate);
+		}
+		EXPECT_TRUE(Trace.Drain().empty());
+		for (auto* Instance : Instances) EXPECT_EQ(Instance->GetGameThreadShaderMap(), Map);
+	}
+	const auto* Destination = std::getenv("DURIN_MATERIAL_REFRESH_CSV");
+	const auto Path = Destination ? std::filesystem::path(Destination)
+		: Testing::CreateTestFixtureDirectory("NumericUniformRefresh") / "updates.csv";
+	ASSERT_TRUE(FFileHelper::SaveArrayToFile(std::as_bytes(std::span(Csv)), Path));
+	std::cout << "[NumericUpdate] csv=" << Path.generic_string() << std::endl;
+}
+
 TEST(FMaterialQualificationTests, DynamicInstanceUpdateWorkloads)
 {
 	using namespace Durin;
@@ -444,7 +621,7 @@ TEST(FMaterialQualificationTests, DynamicInstanceUpdateWorkloads)
 	FAssetCompilingManager::Get().FinishCompilationForObject(*Base);
 	ASSERT_TRUE(Base->GetGameThreadShaderMap());
 	std::vector<const FMaterialParameterDefinition*> Numeric;
-	for (const auto& Parameter : Base->GetGameThreadShaderMap()->GetUniformExpressionSet().ActiveParameters)
+	for (const auto& Parameter : Base->GetGameThreadShaderMap()->GetUniformExpressionSet().NumericParameters)
 		if (const auto* Definition = Parameter.Id.GetName() ? Base->FindParameterDefinitionByInfo({.Name = *Parameter.Id.GetName()}) : nullptr;
 			Definition && (Definition->Type == EMaterialParameterType::Scalar
 				|| Definition->Type == EMaterialParameterType::Vector4))

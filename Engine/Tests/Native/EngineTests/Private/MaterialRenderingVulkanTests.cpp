@@ -230,7 +230,7 @@ TEST_F(FMaterialAnimationVulkanTests, DynamicBatchesReflectResourceAndNumericUpd
 		CubeReference.BeginInit_GameThread();
 		std::array<FTextureRHIRef, 2> Textures;
 		const auto MaterialProxy = Material->GetRenderProxy();
-		const auto TextureField = Material->GetGameThreadShaderMap()->FindParameterField({.Name = Sample->Metadata.Name});
+		const auto TextureField = Material->GetGameThreadShaderMap()->FindParameterInput({.Name = Sample->Metadata.Name});
 		ASSERT_TRUE(TextureField);
 		const auto TextureIndex = *TextureField;
 		TStrongObjectPtr<DMaterialInstanceDynamic> Bright(DMaterialInstanceDynamic::Create(Material.Get()));
@@ -2101,6 +2101,7 @@ TEST_F(FMaterialParameterCollectionVulkanTests,
 				uint32 Published = 0;
 				auto* Cache = &Pending->GetUniformExpressionCache();
 				uint32 Refreshes = 0;
+				FRHIUniformBufferRange First;
 				auto Drain = [&] {
 					FMaterialRenderProxy::UpdateDeferredCachedUniformExpressions(Commands, [&](const auto& Map, FUniformExpressionCache& Target) {
 						EXPECT_NE(&Target, DeletedCache);
@@ -2112,7 +2113,11 @@ TEST_F(FMaterialParameterCollectionVulkanTests,
 						if (&Target != Cache) return;
 						++Refreshes;
 						Target.UpdateUniformBuffer(Commands, Map);
-						if (Refreshes == 1) Pending->InvalidateUniformExpressionCache_RenderThread();
+						if (Refreshes == 1)
+						{
+							First = Target.GetRetainedUniformRange();
+							Pending->InvalidateUniformExpressionCache_RenderThread();
+						}
 					});
 				};
 				Drain();
@@ -2124,7 +2129,7 @@ TEST_F(FMaterialParameterCollectionVulkanTests,
 				Pending->SetMaterial_RenderThread(Resource, {});
 				Drain();
 				ASSERT_EQ(Refreshes, 1u);
-				const auto First = Cache->GetRetainedUniformRange();
+				EXPECT_FALSE(Cache->GetRetainedUniformRange().Buffer);
 				ASSERT_TRUE(First.Buffer);
 				EXPECT_FALSE(Cache->IsUpToDate(Resource->GetRenderingThreadShaderMap().get()));
 				Drain();

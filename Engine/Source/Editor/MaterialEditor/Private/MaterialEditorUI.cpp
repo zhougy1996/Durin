@@ -92,11 +92,15 @@ namespace Durin::MaterialEditor
 			{
 				ImGui::TextUnformatted("Accepted program: current snapshot");
 				if (Statistics->LiveValueCount) ImGui::Text("Live MIR values: %u", *Statistics->LiveValueCount);
-				ImGui::Text("Active parameters: %llu", static_cast<unsigned long long>(Statistics->ActiveParameterCount));
-				ImGui::Text("Uniform / textures / samplers: %llu B / %llu / %llu",
-					static_cast<unsigned long long>(Statistics->UniformPayloadBytes),
-					static_cast<unsigned long long>(Statistics->TextureCount),
-					static_cast<unsigned long long>(Statistics->SamplerCount));
+				ImGui::Text("Numeric inputs / texture-sampler pairs: %llu / %llu",
+					static_cast<unsigned long long>(Statistics->NumericInputCount),
+					static_cast<unsigned long long>(Statistics->TextureCount));
+				ImGui::Text("Preshader instructions / scratch: %llu / %llu B",
+					static_cast<unsigned long long>(Statistics->PreshaderInstructionCount),
+					static_cast<unsigned long long>(Statistics->ScratchBytes));
+				ImGui::Text("Output float4s / uniform buffer: %llu / %llu B",
+					static_cast<unsigned long long>(Statistics->OutputSlotCount),
+					static_cast<unsigned long long>(Statistics->UniformPayloadBytes));
 				ImGui::Text("Shaders / code: %llu / %llu B%s",
 					static_cast<unsigned long long>(Statistics->CompiledShaderCount),
 					static_cast<unsigned long long>(Statistics->CompiledCodeBytes),

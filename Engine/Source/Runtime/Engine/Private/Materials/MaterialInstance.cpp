@@ -596,7 +596,7 @@ namespace Durin
 		for (const auto& Definition : Base->GetParameterDefinitions())
 		{
 			const auto Info = Definition.GetParameterInfo();
-			if (!Program->FindParameterField(Info)) continue;
+			if (!Program->FindParameterInput(Info)) continue;
 			FMaterialParameterValue Local;
 			if (!Source.GetLocalParameterValueByInfo(Info, Local)) continue;
 			if (!Local.HasSameType(Definition.Value)) return false;
@@ -636,7 +636,7 @@ namespace Durin
 		for (const auto& Definition : Base->GetParameterDefinitions())
 		{
 			const auto Info = Definition.GetParameterInfo();
-			if (Definition.Type == EMaterialParameterType::Texture || !Program->FindParameterField(Info)) continue;
+			if (Definition.Type == EMaterialParameterType::Texture || !Program->FindParameterInput(Info)) continue;
 			const auto Read = [&](const DMaterialInterface& Source, FResolvedMaterialParameter& Result) {
 				return Source.ResolveParameterValueByInfo(Info, Result) && Result.Definition &&
 					Result.Definition->Id == Definition.Id && Result.Value.HasSameType(Definition.Value) &&
@@ -659,6 +659,18 @@ namespace Durin
 	}
 
 
+	// A pinned preview can consume inputs absent from the global quality.
+	// Query prepared maps only. Parameter edits must never request compilation.
+	static auto PreparedPrograms(const DMaterialInstance& Instance)
+	{
+		std::array<std::shared_ptr<const FMaterialShaderMap>, MaterialSupportedConfigurationCount> Programs;
+		size_t Index = 0;
+		for (const auto Level : SupportedMaterialFeatureLevels)
+			for (const auto Quality : SupportedMaterialQualityLevels)
+				Programs[Index++] = Instance.GetGameThreadShaderMap(Level, Quality);
+		return Programs;
+	}
+
 	auto DMaterialInstanceDynamic::ApplyDynamicParameterUpdates(
 		std::span<const FMaterialDynamicParameterUpdate> Updates)
 		-> std::expected<void, std::string>
@@ -670,11 +682,7 @@ namespace Durin
 			return std::unexpected(std::format("{} [parameter {}] [index {}]", Message, Name.ToString(), Index));
 		};
 		if (Updates.empty()) return {};
-		std::array<std::shared_ptr<const FMaterialShaderMap>, SupportedMaterialFeatureLevels.size()> Programs;
-		std::ranges::transform(SupportedMaterialFeatureLevels, Programs.begin(),
-			[this](auto Level) { return GetGameThreadShaderMap(Level); });
-		const bool HasAcceptedProgram = std::ranges::any_of(Programs, [](const auto& Program) { return bool(Program); });
-
+		const auto Programs = PreparedPrograms(*this);
 		auto CandidateScalars = ScalarParameterValues;
 		auto CandidateVectors = VectorParameterValues;
 		auto CandidateTextures = TextureParameterValues;
@@ -705,9 +713,6 @@ namespace Durin
 				if (bRemoved) ChangedParameters.push_back(Info);
 				continue;
 			}
-			if (!HasAcceptedProgram)
-				return Reject("The parameter is not reachable from the material outputs.",
-					Index, Info.Name);
 			const auto* Definition = FindParameterDefinitionByInfo(Info);
 			if (!Definition)
 				return Reject("Material declaration does not exist.",
@@ -732,9 +737,9 @@ namespace Durin
 			for (const auto& Program : Programs)
 			{
 				if (!Program) continue;
-				const auto Field = Program->FindParameterField(Info);
+				const auto Field = Program->FindParameterInput(Info);
 				if (!Field) continue;
-				if (!Program->GetUniformExpressionSet().ActiveParameters[*Field].MatchesValue(Update.Value))
+				if (!Program->GetUniformExpressionSet().Matches(*Field, Update.Value))
 					return Reject("Material declaration type is invalid.", Index, Info.Name);
 				bActive = true;
 			}
@@ -800,12 +805,9 @@ namespace Durin
 		const auto* Definition = FindParameterDefinitionByInfo(Info);
 		if (!Definition || !Definition->Value.HasSameType(Local)) return true;
 		if (!IsDynamicInstance()) return !GetParameterReachability()->ParameterNames.contains(Definition->Name);
-		for (const auto Level : SupportedMaterialFeatureLevels)
-		{
-			const auto Program = GetGameThreadShaderMap(Level);
-			if (Program && Program->FindParameterField(Info)) return false;
-		}
-		return true;
+		return std::ranges::none_of(PreparedPrograms(*this), [&](const auto& Program) {
+			return Program && Program->FindParameterInput(Info);
+		});
 	}
 
 	auto DMaterialInstance::SetScalarParameterValue(FName Name, float Value) -> std::expected<void, std::string>

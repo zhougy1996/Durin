@@ -1218,8 +1218,13 @@ TEST(FMaterialCompileLifecycleTests,
 	EXPECT_EQ(Current->ProgramIdentity, Program->ShaderMapId);
 	ASSERT_TRUE(Current->LiveValueCount.has_value());
 	EXPECT_GT(*Current->LiveValueCount, 0u);
-	EXPECT_EQ(Current->ActiveParameterCount, Program->CompilationOutput.UniformExpressionSet.ActiveParameters.size());
-	EXPECT_EQ(Current->UniformPayloadBytes, Program->CompilationOutput.UniformExpressionSet.Layout.UniformPayloadSize);
+	const auto& Uniforms = Program->GetUniformExpressionSet();
+	EXPECT_EQ(Current->NumericInputCount, Uniforms.NumericParameters.size());
+	EXPECT_EQ(Current->TextureCount, Uniforms.TextureParameters.size());
+	EXPECT_EQ(Current->PreshaderInstructionCount, Uniforms.Preshader.Instructions.size());
+	EXPECT_EQ(Current->ScratchBytes, Uniforms.Preshader.ScratchSlots * 16u);
+	EXPECT_EQ(Current->OutputSlotCount, Uniforms.Preshader.OutputWidths.size());
+	EXPECT_EQ(Current->UniformPayloadBytes, Uniforms.Layout.UniformPayloadSize);
 	EXPECT_EQ(Current->CompiledShaderCount, Program->CompiledShaders.size());
 	EXPECT_EQ(Current->DependencyCount, Program->Dependencies.size());
 	uint64 ExpectedCodeBytes = 0;
@@ -1334,7 +1339,7 @@ TEST_F(FMaterialAsyncCompileTests, FeatureLevelResourcesSelectBranchesWithoutRep
 	EXPECT_EQ(LowMap->CompilationOutput.FeatureLevel, ERHIFeatureLevel::ES3_1);
 	EXPECT_EQ(Material->GetGameThreadShaderMap(), Default);
 	EXPECT_NE(LowMap->ShaderMapId, Default->ShaderMapId);
-	const auto Field = LowMap->FindParameterField({.Name = Low->Metadata.Name});
+	const auto Field = LowMap->FindParameterInput({.Name = Low->Metadata.Name});
 	ASSERT_TRUE(Field);
 	FMaterialParameterValue Value;
 	ASSERT_TRUE(Material->GetMaterialRenderParameters(ERHIFeatureLevel::ES3_1).GetParameterValue(*Field, Value));

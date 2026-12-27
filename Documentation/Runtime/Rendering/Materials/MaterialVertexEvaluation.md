@@ -2,6 +2,7 @@
 
 Summary: Material programs evaluate World Position Offset in the vertex stage and expose explicit bounded vertex-to-pixel interpolators.
 Modules: Engine, RenderCore, Renderer, MaterialEditor
+Last reviewed: 2026-12-27
 
 ## Authoring and semantics
 
@@ -43,8 +44,12 @@ MIR keeps WPO as a separate vertex root. Selected vertex entries contribute
 WPO to the active layout and generated vertex source. Pixel evaluation stops at each
 explicit interpolator. Its first live use allocates a shared varying slot.
 Vertex entries evaluate the source of each slot alongside WPO. Traversal
-preserves operand order and tracks stage use independently. Shared expressions may
-execute separately when both stages consume them.
+preserves operand order and tracks stage use independently. A shader expression
+may execute separately in each stage. A supported numeric expression shared by
+WPO and a pixel root has one [Preshader output](MaterialSystem.md#preshader-evaluation).
+Both stages read the same packed lanes. This sharing neither consumes a varying
+nor permits a pixel-only operand in WPO. Vertex legality and interpolator limits
+are checked before extraction.
 
 Accepted programs contain the exact declared geometry/Pass stage set, selected
 from four fragment entries and `VertexMain`/`SplineVertexMain`. Direct and

@@ -422,7 +422,7 @@ namespace Durin
 		}
 		Context.EndDiscovery();
 		for (auto* Material : Materials)
-			if (IsValid(Material)) Material->RecacheUniformExpressions();
+			if (IsValid(Material)) Material->RefreshTextureBindings();
 	}
 
 	void DTexture::UpdateResource(FResourceUpdates& Updates)

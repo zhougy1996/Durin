@@ -213,7 +213,7 @@ namespace Durin
 			Diagnostics.push_back({.Message = "Material shader results do not match the selected entries."});
 			return EMaterialProgramStatus::Error;
 		}
-		if (const auto Layout = ValidateCompiledMaterialLayout(Translation.UniformExpressionSet.Layout, Translation.ResourceLimits); !Layout)
+		if (const auto Layout = Translation.UniformExpressionSet.Validate(Translation.ResourceLimits); !Layout)
 		{
 			Diagnostics.push_back({.Message = std::format("{} [index {}]", GetMaterialLayoutErrorText(Layout.Error), Layout.FieldIndex)});
 			return EMaterialProgramStatus::Error;

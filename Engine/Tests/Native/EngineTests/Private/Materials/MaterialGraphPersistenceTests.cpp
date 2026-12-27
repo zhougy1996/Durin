@@ -1322,7 +1322,7 @@ TEST(FMaterialGraphPersistenceTests, ConfigurationsAndParameterValuesSurviveHist
 		const auto OriginalRevision=Material->GetMaterialContentRevision();
 		Material->SetEditCompileMode(EMaterialEditCompileMode::Immediate);
 		const auto CheckParameter = [&](const DMaterialInterface& Owner, const FGuid& Id, const FMaterialParameterValue& Expected) {
-			const auto Field = Program->FindParameterField({.Name = Material->FindParameterDefinition(Id)->Name});
+			const auto Field = Program->FindParameterInput({.Name = Material->FindParameterDefinition(Id)->Name});
 			ASSERT_EQ(Field.has_value(), Id == ColorId || Index < 2);
 			if (!Field) return;
 			FMaterialParameterValue Actual;

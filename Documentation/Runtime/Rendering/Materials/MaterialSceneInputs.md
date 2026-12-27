@@ -4,7 +4,7 @@ Summary: Define logical material scene reads, viewport/depth conversion and Rend
 
 Modules: Engine, Renderer, RenderCore
 
-Last reviewed: 2026-12-22
+Last reviewed: 2026-12-27
 
 ## Authoring and Compilation
 
@@ -126,14 +126,17 @@ by material location and priority independently of volume priority.
 During world and camera overrides, `OverrideBlendableSettings` matches
 each contribution as it arrives by base material, location, priority
 and compatible program. Both contributions require published post-process
-maps. Matching valid map IDs establish compatibility. For different IDs,
-compare target, variants, effective static properties, active uniform and
-collection layouts, and ordered stage code hashes. Authored and cooked maps
-use the same checks. Keep the first position and its static choices.
+maps with the same valid ShaderMap ID. Different IDs stay separate even
+when shader code and GPU layout match because the numeric loads can differ.
+Keep the first position and its static choices.
 Each override immediately updates a reusable dynamic instance. Initialize
 it from the first source, interpolating from base defaults for a partial
 weight. For later matches [interpolate](MaterialSystem.md) from the current
-result toward the incoming instance. Each step commits independently.
+resolved inputs toward the incoming instance. Each step commits independently.
+The destination's [Preshader](MaterialSystem.md#preshader-evaluation) evaluates
+the resulting inputs on demand. For a product of amount and tint, fading
+both from zero to one at weight 0.5 yields 0.25. Interpolating already
+computed outputs would give 0.5 and lose the nonlinear response.
 A repeated bare base adds no pass within a group. With Is Blendable
 disabled, each instance draws independently and still interpolates from
 base defaults at partial weight. Incompatible or unavailable programs

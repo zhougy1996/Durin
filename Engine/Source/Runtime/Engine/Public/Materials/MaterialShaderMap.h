@@ -5,6 +5,7 @@
 #include "Hash/XxHash.h"
 #include "Materials/MaterialBindingSchema.h"
 #include "Materials/MaterialCompiledLayout.h"
+#include "Materials/MaterialPreshader.h"
 #include "Materials/MaterialProgramTypes.h"
 #include "Materials/MaterialTypes.h"
 #include "RHIFeatureLevel.h"
@@ -72,7 +73,6 @@ namespace Durin
 	struct FMaterialEntryRequirements
 	{
 		std::vector<FGuid> AttributeIDs;
-		std::vector<FMaterialFieldKey> ParameterIDs;
 		std::vector<uint16> ResourceIndices;
 		std::vector<FGuid> CollectionIDs;
 		std::vector<FMaterialSceneTextureRequirement> SceneTextures;
@@ -122,10 +122,30 @@ namespace Durin
 		ENGINE_API static auto Evaluate(std::shared_ptr<const FUniformExpressionSet> Expressions,
 			const FMaterialInstanceParameterSet& Parameters, FMaterialRenderRepresentation& Out) -> bool;
 
-		std::vector<FMaterialCompilerParameterDeclaration> ActiveParameters;
+		std::vector<FMaterialNumericParameter> NumericParameters;
+		std::vector<FMaterialTextureParameter> TextureParameters;
+		FMaterialPreshader Preshader;
+		auto InputCount() const -> size_t { return NumericParameters.size() + TextureParameters.size(); }
+		template<class F> auto VisitInputs(F&& Visit) const -> void
+		{
+			for (uint32 I = 0; I < NumericParameters.size(); ++I)
+				Visit(FMaterialInputIndex{I, NumericParameters[I].Type, NumericParameters[I].Id});
+			for (uint32 I = 0; I < TextureParameters.size(); ++I)
+				Visit(FMaterialInputIndex{I, EMaterialParameterType::Texture, TextureParameters[I].Id});
+		}
+		ENGINE_API auto FindInput(const FMaterialFieldKey& Id) const -> std::optional<FMaterialInputIndex>;
+		ENGINE_API auto Matches(const FMaterialInputIndex& Input, const FMaterialParameterValue& Value) const -> bool;
+		ENGINE_API auto Validate(const FMaterialCompilerResourceLimits& Limits = {}) const -> FMaterialLayoutValidationResult;
+		ENGINE_API static auto DeclareInputs(std::span<const FMaterialCompilerParameterDeclaration> Parameters)
+			-> std::expected<FUniformExpressionSet, FMaterialLayoutValidationResult>;
+		ENGINE_API auto Finalize(const FMaterialCompilerResourceLimits& Limits = {})
+			-> FMaterialLayoutValidationResult;
 		FMaterialRenderLayout Layout;
 		// Schemas only; paths and defaults belong to each requesting material.
 		std::vector<FMaterialParameterCollectionLayout> CollectionLayouts;
+	private:
+		// A null input set performs structural admission without executing arithmetic.
+		auto RunPreshader(const FMaterialInstanceParameterSet* Inputs, std::span<std::byte> Outputs) const -> bool;
 	};
 	// Immutable analyzed module shared by translation and runtime artifacts.
 	struct FMaterialCompilationOutput
@@ -193,7 +213,7 @@ namespace Durin
 		ENGINE_API auto IsCompleteDefaultSurface() const -> bool;
 		ENGINE_API auto IsComplete(const FMaterialShaderEntrySet& Required) const -> bool;
 		ENGINE_API auto CollectPSOPrecacheData(const FMaterialPSOPrecacheParams& Params) const -> std::vector<FPSOPrecacheData>;
-		ENGINE_API auto FindParameterField(const FMaterialParameterInfo& Info) const -> std::optional<uint32>;
+		ENGINE_API auto FindParameterInput(const FMaterialParameterInfo& Info) const -> std::optional<FMaterialInputIndex>;
 		ENGINE_API static auto CanBlendPostProcessPrograms(const FMaterialShaderMap* A, const FMaterialShaderMap* B) -> bool;
 		ENGINE_API auto GetShaderMapId() const -> FMaterialShaderMapId;
 		// Looks up a resident map. An invalid or evicted ID returns null.

@@ -26,18 +26,13 @@ namespace
 		return Material;
 	}
 
-	auto MakeRenderFixture() -> Durin::FMaterialRenderRepresentation
+	auto MakeRenderFixture() -> std::shared_ptr<Durin::FUniformExpressionSet>
 	{
 		using namespace Durin;
 		const std::array Parameters{
 			FMaterialCompilerParameterDeclaration{FGuid{1,0,0,1}, EMaterialParameterType::Vector},
 			FMaterialCompilerParameterDeclaration{FGuid{2,0,0,1}, EMaterialParameterType::Scalar}};
-		const auto Layout = CompileMaterialLayout(Parameters);
-		FMaterialRenderRepresentation Result;
-		EXPECT_TRUE(Testing::EvaluateTestUniforms(Layout.Layout, Result, {
-			{Parameters[0].Id, FMaterialParameterValue::MakeVector(FVector3(0.5))},
-			{Parameters[1].Id, FMaterialParameterValue::MakeScalar(1.0f)}}));
-		return Result;
+		return std::make_shared<FUniformExpressionSet>(Testing::CompileDirectUniforms(Parameters).value());
 	}
 
 	auto ReadFloat(Durin::FByteView Bytes, uint32 Offset) -> float

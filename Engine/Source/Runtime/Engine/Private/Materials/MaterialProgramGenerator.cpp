@@ -67,11 +67,12 @@ namespace Durin
 	}
 
 	static auto GenerateMaterialProgramSlangImpl(const MIR::FModule& IR,
-		const FMaterialRenderLayout& Layout,
-		std::span<const FMaterialParameterCollectionLayout> Collections,
+		const FUniformExpressionSet& Uniforms,
 		std::string& OutSource, const FLinkedMaterialEvaluation& Evaluation, const FMaterialShaderVariant* Variant = nullptr,
 		const FMaterialShaderMapLayout::FEntry* Resolved = nullptr) -> std::expected<void, std::string>
 	{
+		const auto& Layout = Uniforms.Layout;
+		const auto& Collections = Uniforms.CollectionLayouts;
 		const auto* Entry = Resolved ? Resolved->Descriptor : nullptr;
 		OutSource.clear();
 		const bool VertexEntry = Entry && Entry->Frequency == EShaderFrequency::Vertex;
@@ -145,38 +146,36 @@ import SceneData;
             return Field == MaterialParameters->Fields.end() ? std::string{} : GenerateShaderParameterDeclaration(Field->ShaderType, Field->ShaderName);
         };
 		OutSource += "struct MaterialUniform\n{\n    // Reserved header; view/pass controls are independent parameter owners.\n    float4 Reserved;\n";
-		for (uint32 Index = 0; Index < Layout.UniformFieldCount; ++Index)
-			OutSource += std::format("    float4 Value{};\n", Index);
+		for (uint32 Index = 0; Index < Layout.OutputSlotCount(); ++Index)
+			OutSource += std::format("    float4 {};\n", GetMaterialOutputName(Index));
 		OutSource += "};\n";
 		OutSource += Declaration("Material");
 		OutSource += std::string("#define MATERIAL_PARAMETER(Owner, Name, Type, BindingType, Optional, Usage) Type Name;\n#include \"Material/ViewParameters.inl\"\n#undef MATERIAL_PARAMETER\n");
-		for (const auto& Field : Layout.Fields)
+		for (uint32 Index = 0; Index < Layout.Resources.size(); ++Index)
 		{
-			if (Field.Storage != EMaterialRenderFieldStorage::Resource) continue;
-			const auto Index = Field.CompactIndex;
 			OutSource += Declaration(GetMaterialTextureParameterName(Index));
             OutSource += Declaration(GetMaterialSamplerParameterName(Index));
 		}
 		for (uint32 Index = 0; Index < Collections.size(); ++Index)
 		{
 			OutSource += std::format("struct MaterialCollectionUniform{}\n{{\n    float4 Reserved;\n", Index);
-			for (uint32 Field = 0; Field < Collections[Index].UniformLayout.UniformFieldCount; ++Field)
+			for (uint32 Field = 0; Field < Collections[Index].UniformLayout.Fields.size(); ++Field)
 				OutSource += std::format("    float4 Value{};\n", Field);
 			OutSource += "};\n";
             OutSource += Declaration(GetMaterialCollectionParameterName(Index));
 		}
 
-		auto FindField = [&](const FMaterialFieldKey& Id) -> const FMaterialRenderField* {
-			const auto It = std::ranges::find(Layout.Fields, Id, &FMaterialRenderField::ParameterId);
-			return It == Layout.Fields.end() ? nullptr : &*It;
+		const auto FindTexture = [&](const FMaterialFieldKey& Id) -> const FMaterialTextureParameter* {
+			const auto It = std::ranges::find(Uniforms.TextureParameters, Id, &FMaterialTextureParameter::Id);
+			return It == Uniforms.TextureParameters.end() ? nullptr : &*It;
 		};
 		auto FindCollectionField = [&](FGuid CollectionId, FGuid ParameterId)
-			-> std::pair<uint32, const FMaterialRenderField*> {
+			-> std::pair<uint32, const FMaterialCollectionField*> {
 			for (uint32 Index = 0; Index < Collections.size(); ++Index)
 				if (Collections[Index].CollectionId == CollectionId)
 				{
 					const auto Field = std::ranges::find(Collections[Index].UniformLayout.Fields,
-						ParameterId, &FMaterialRenderField::ParameterId);
+						ParameterId, &FMaterialCollectionField::ParameterId);
 					return {Index, Field == Collections[Index].UniformLayout.Fields.end()
 						? nullptr : &*Field};
 				}
@@ -255,6 +254,14 @@ float3x3 MaterialTangentToWorld(VSOutput input)
 			for (const uint32 Index : EvaluationOrder)
 			{
 				const MIR::FValue& Node = IR.GetValues()[Index];
+				if (const auto Output = Evaluation.Outputs[Index])
+				{
+					constexpr std::string_view Components = "xyzw";
+					Expressions[Index] = std::format("Material.{}", GetMaterialOutputName(Output->Slot()));
+					if (Output->Width < 4)
+						Expressions[Index] += std::format(".{}", Components.substr(Output->Lane(), Output->Width));
+					continue;
+				}
 				const auto Uses = Node.GetUses();
 				const auto Input = [&](size_t Slot) -> const std::string& {
 					return Expressions[Uses[Slot]];
@@ -502,25 +509,8 @@ float3x3 MaterialTangentToWorld(VSOutput input)
 				}
 				else if (const auto* Parameter = Node.As<MIR::FParameter>())
 				{
-					switch (Parameter->Op)
-					{
-					case MIR::EParameter::Parameter:
-					{
-						if (const auto* Field = FindField(Parameter->GetId()))
-						{
-							constexpr std::array<std::string_view, 4> Swizzles{".x", ".xy", ".xyz", ""};
-							Expression = std::format("Material.Value{}{}", Field->CompactIndex,
-								Swizzles[static_cast<size_t>(Node.ResultType)]);
-						}
-						break;
-					}
-					case MIR::EParameter::TextureParameter:
-					{
-						if (const auto* Field = FindField(Parameter->GetId()))
-							Expression = std::format("MaterialTexture{}", Field->CompactIndex);
-						break;
-					}
-					}
+					if (const auto* Field = FindTexture(Parameter->GetId()))
+						Expression = std::format("MaterialTexture{}", Field->ResourceIndex);
 				}
 				else if (const auto* Collection = Node.As<MIR::FCollectionParameter>())
 				{
@@ -539,7 +529,7 @@ float3x3 MaterialTangentToWorld(VSOutput input)
 				else if (const auto* TextureRead = Node.As<MIR::FTextureRead>())
 				{
 					const auto& TextureNode = IR.GetValues()[Uses[0]];
-					if (const auto* Field = FindField(TextureNode.Get<MIR::FParameter>().GetId()))
+					if (const auto* Field = FindTexture(TextureNode.Get<MIR::FParameter>().GetId()))
 					{
 						const auto Mode = TextureRead->Mode;
 						const auto Method = Mode == EMaterialTextureReadMode::Level ? "SampleLevel"
@@ -547,7 +537,7 @@ float3x3 MaterialTangentToWorld(VSOutput input)
 							: Mode == EMaterialTextureReadMode::Grad ? "SampleGrad" : "Sample";
 						const auto Coordinates = TextureRead->Op == MIR::ETexture::TextureSampleCube
 							? std::format("((all(isfinite({0})) && dot({0}, {0}) > 0.0) ? {0} : float3(1,0,0))", Input(1)) : Input(1);
-						Expression = std::format("{}.{}(MaterialSampler{}, {}", Input(0), Method, Field->CompactIndex, Coordinates);
+						Expression = std::format("{}.{}(MaterialSampler{}, {}", Input(0), Method, Field->ResourceIndex, Coordinates);
 						if (Mode == EMaterialTextureReadMode::Grad)
 							Expression += ", " + Input(2) + ", " + Input(3);
 						else if (Mode != EMaterialTextureReadMode::Implicit) Expression += ", " + Input(2);
@@ -667,7 +657,7 @@ float3x3 MaterialTangentToWorld(VSOutput input)
 	{
 		FMaterialSourceGenerationResult Result;
 		const auto Error = GenerateMaterialProgramSlangImpl(
-			Translation.IR, Translation.UniformExpressionSet.Layout, Translation.UniformExpressionSet.CollectionLayouts,
+			Translation.IR, Translation.UniformExpressionSet,
 			Result.Source, Translation.Evaluation);
 		Result.bSucceeded = static_cast<bool>(Error);
 		if (!Error)
@@ -713,7 +703,7 @@ float3x3 MaterialTangentToWorld(VSOutput input)
 			else Request.AdditionalSourceTrees.push_back(std::move(Tree));
 		}
 		if (const auto Generated = GenerateMaterialProgramSlangImpl(Translation.IR,
-			Translation.UniformExpressionSet.Layout, Translation.UniformExpressionSet.CollectionLayouts, Request.Source,
+			Translation.UniformExpressionSet, Request.Source,
 			Translation.Evaluation, &Variant, &Resolved); !Generated)
 			return std::unexpected(Generated.error());
 		Request.VirtualPath = "/Generated/MaterialStages/" + FXxHash128::HashBuffer(Request.Source).ToString();

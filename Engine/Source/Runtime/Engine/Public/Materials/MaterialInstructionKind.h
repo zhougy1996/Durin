@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Materials/MaterialNumericOperator.h"
 
 namespace Durin
 {
@@ -12,43 +13,7 @@ namespace Durin
 			TextureParameter,
 		};
 
-		enum class EOperator : uint8
-		{
-			Add,
-			Subtract,
-			Multiply,
-			Divide,
-			Minimum,
-			Maximum,
-			Negate,
-			OneMinus,
-			Absolute,
-			Saturate,
-			Normalize,
-			Clamp,
-			Lerp,
-			DecodeNormalRG,
-			BlendNormalsRNM,
-			Sine,
-			Cosine,
-			Dot,
-			Cross,
-			Length,
-			Distance,
-			Pow,
-			Sqrt,
-			Exp,
-			Log,
-			Floor,
-			Ceil,
-			Round,
-			Frac,
-			Fmod,
-			Step,
-			SmoothStep,
-			Sign,
-			Reflect,
-		};
+		using MaterialNumeric::EOperator;
 
 		enum class EComposite : uint8
 		{

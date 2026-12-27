@@ -34,7 +34,7 @@ namespace Durin
 
 		ENGINE_API auto SetMaterial_GameThread(std::shared_ptr<const FMaterial> Material, FMaterialInstanceParameterSet Parameters) -> void;
 		ENGINE_API auto SetMaterial_RenderThread(std::shared_ptr<const FMaterial> Material, FMaterialInstanceParameterSet Parameters) -> void;
-		ENGINE_API auto UpdateParameter_RenderThread(uint32 FieldIndex, FMaterialParameterValue Value) -> void;
+		ENGINE_API auto UpdateParameter_RenderThread(const FMaterialInputIndex& Input, FMaterialParameterValue Value) -> void;
 		ENGINE_API auto InvalidateUniformExpressionCache_GameThread() -> void;
 		ENGINE_API auto InvalidateUniformExpressionCache_RenderThread() -> void;
 
@@ -59,8 +59,11 @@ namespace Durin
 		friend class FViewportClient;
 		template<class F> void ReplaceParameters(FMaterialInstanceParameterSet Parameters, F&& Notify);
 		auto UpdateParameters_GameThread(FMaterialInstanceParameterSet Parameters) -> void;
-		auto UpdateParameter_GameThread(uint32 FieldIndex, const FMaterialParameterValue& Value) -> void;
-		template<class F> bool ChangeParameters(bool PreserveOcclusion, F&& Write);
+		auto UpdateParameter_GameThread(const FMaterialInputIndex& Input, const FMaterialParameterValue& Value) -> void;
+		enum class EParameterChange { Resources, Numeric, DepthSafeNumeric };
+		template<class F> bool ChangeParameters(EParameterChange Change, F&& Write);
+		void InvalidateParameters_RenderThread(EParameterChange Change);
+		void RefreshTextureBindings_GameThread();
 		auto EvaluateUniformExpressions(const std::shared_ptr<const FMaterialShaderMap>& Map) const -> bool;
 		void CancelCacheUniformExpressions();
 		void ReleaseOwner();

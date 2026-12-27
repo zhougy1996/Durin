@@ -9,6 +9,8 @@
 #include "ShaderCore.h"
 #include "Materials/MaterialProgramCompiler.h"
 #include "Materials/MaterialShaderMap.h"
+#include "Materials/MaterialParameterValues.h"
+#include "Materials/MaterialRenderTypes.h"
 #include "ShaderBuild/ShaderPaths.h"
 #include "slang.h"
 #include "slang-com-ptr.h"
@@ -277,8 +279,8 @@ TEST(FMetalMaterialQualificationTests, ProductionMaterialVariantsCompileAsMetalL
 				? Durin::EMaterialShadingModel::DefaultLit : Durin::EMaterialShadingModel::Unlit);
 			ASSERT_TRUE(Compiled);
 			ASSERT_EQ(Compiled->CompiledShaders.size(), Compiled->RequiredEntries.size());
-			EXPECT_EQ(Compiled->GetUniformExpressionSet().Layout.ResourceFieldCount, bTextured ? 1u : 0u);
-			EXPECT_EQ(Compiled->GetUniformExpressionSet().Layout.Fields.size(), bTextured ? 4u : 0u);
+			EXPECT_EQ(Compiled->GetUniformExpressionSet().Layout.Resources.size(), bTextured ? 1u : 0u);
+			EXPECT_EQ(Compiled->GetUniformExpressionSet().InputCount(), bTextured ? 4u : 0u);
 			ASSERT_TRUE(Durin::ValidateMaterialShaderMap(*Compiled));
 			for (const auto& Product : Compiled->CompiledShaders)
 			{
@@ -480,8 +482,8 @@ TEST(FMetalMaterialQualificationTests, MaskedMaterialSamplesTextureAndDiscardsBe
 	{
 		const auto Compiled = CompileTestMaterial(true, Durin::EMaterialShadingModel::Unlit);
 		ASSERT_TRUE(Compiled);
-		ASSERT_EQ(Compiled->GetUniformExpressionSet().Layout.UniformPayloadSize, 64u);
-		ASSERT_EQ(Compiled->GetUniformExpressionSet().Layout.ResourceFieldCount, 1u);
+		ASSERT_EQ(Compiled->GetUniformExpressionSet().Layout.UniformPayloadSize, 48u);
+		ASSERT_EQ(Compiled->GetUniformExpressionSet().Layout.Resources.size(), 1u);
 		const auto Stage = std::ranges::find(Compiled->CompiledShaders, "FragmentMain", [](const auto& Product) { return Product.Stage->SourceEntryPoint; });
 		ASSERT_NE(Stage, Compiled->CompiledShaders.end());
 		const auto& Shader = Stage->Stage;
@@ -542,36 +544,16 @@ TEST(FMetalMaterialQualificationTests, MaskedMaterialSamplesTextureAndDiscardsBe
 		for (const bool bDiscard : {false, true})
 		{
 			SCOPED_TRACE(bDiscard ? "masked fragment discarded" : "textured fragment retained");
-			std::array<float, 16> Uniform{};
-			unsigned MatchedFields = 0;
-			for (const auto& Field : Compiled->GetUniformExpressionSet().Layout.Fields)
-			{
-				if (Field.Storage != Durin::EMaterialRenderFieldStorage::Uniform) continue;
-				ASSERT_EQ(Field.Offset % sizeof(float), 0u);
-				ASSERT_LT(Field.Offset, sizeof(Uniform));
-				float* Destination = Uniform.data() + Field.Offset / sizeof(float);
-				if (Field.ParameterId == TintId)
-				{
-					ASSERT_EQ(Field.Size, 16u);
-					Destination[0] = 1; Destination[1] = 0.5f;
-					Destination[2] = 0.25f; Destination[3] = 1;
-				}
-				else if (Field.ParameterId == UVId)
-				{
-					ASSERT_EQ(Field.Size, 16u);
-					Destination[0] = 0.5f; Destination[1] = 0.5f;
-				}
-				else if (Field.ParameterId == MaskId)
-				{
-					ASSERT_EQ(Field.Size, 4u);
-					Destination[0] = bDiscard ? 0 : 1;
-				}
-				else FAIL() << "Unexpected material uniform field";
-				++MatchedFields;
-			}
-			ASSERT_EQ(MatchedFields, 3u);
+			const auto& Expressions = Compiled->GetUniformExpressionSet();
+			Durin::FMaterialInstanceParameterSet Values;
+			Values.SetParameter(Expressions.FindInput(TintId).value(), Durin::FMaterialParameterValue::MakeVector4({1, .5, .25, 1}));
+			Values.SetParameter(Expressions.FindInput(UVId).value(), Durin::FMaterialParameterValue::MakeVector4({.5, .5, 0, 0}));
+			Values.SetParameter(Expressions.FindInput(MaskId).value(), bDiscard ? 0.f : 1.f);
+			Durin::FMaterialRenderRepresentation Result;
+			ASSERT_TRUE(Durin::FUniformExpressionSet::Evaluate({Compiled, &Expressions}, Values, Result));
+			const auto Uniform = Result.GetUniformPayload();
 			id<MTLBuffer> UniformBuffer = [Device newBufferWithBytes:Uniform.data()
-				length:sizeof(Uniform) options:MTLResourceStorageModeShared];
+				length:Uniform.size() options:MTLResourceStorageModeShared];
 			ASSERT_NE(UniformBuffer, nil);
 			MTLRenderPassDescriptor* Pass = [MTLRenderPassDescriptor renderPassDescriptor];
 			Pass.colorAttachments[0].texture = Target;

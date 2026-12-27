@@ -139,9 +139,13 @@ TEST(FMaterialCookTests, StaticSwitchAndTextureOverridesCookWithTheirDependencie
 		{{&Sample, 1}, Testing::MakeLink(Branch)}, {}, {});
 	auto& QualityNode = Graph.Add(Durin::Testing::EAuthoring::QualitySwitch, EMaterialProgramValueType::Float3, {}, {}, {});
 	auto* Quality = Cast<DMaterialExpressionQualitySwitch>(&QualityNode);
-	Quality->DefaultValue.Connection = Testing::MakeLink(Color);
-	Quality->High = Testing::MakeLink(Color);
-	Quality->Low = {&Sample, 1};
+	const FMaterialParameterDefinition LowGain{.Id = FGuid::NewGuid(), .Name = "LowGain",
+		.Type = EMaterialParameterType::Scalar, .Value = FMaterialParameterValue::MakeScalar(1.f)};
+	auto& LowScale = Graph.Add(MIR::EParameter::Parameter, EMaterialProgramValueType::Float,
+		{}, LowGain.Id, {}, std::span(&LowGain, 1));
+	auto& LowColor = Graph.Add(MIR::EOperator::Multiply, EMaterialProgramValueType::Float3,
+		{{&Sample, 1}, Testing::MakeLink(LowScale)}, {}, {});
+	Quality->Low = Testing::MakeLink(LowColor);
 	Graph.Outputs.Get(EMaterialProperty::MP_BaseColor) = Testing::MakeLink(QualityNode);
 	FPackagePath CollectionPath;
 	ASSERT_TRUE(FPackagePath::TryCreate("/MaterialTests/Defaults", CollectionPath));
@@ -157,6 +161,20 @@ TEST(FMaterialCookTests, StaticSwitchAndTextureOverridesCookWithTheirDependencie
 	Read->ParameterId = Normal.Id;
 	Graph.Expressions.emplace_back(Read);
 	Graph.Outputs.Get(EMaterialProperty::MP_Normal).Connection.Connect(0, Read);
+	const FMaterialParameterDefinition HalfRoughness{.Id = FGuid::NewGuid(), .Name = "HalfRoughness",
+		.Type = EMaterialParameterType::Scalar, .Value = FMaterialParameterValue::MakeScalar(.25f)};
+	auto& Half = Graph.Add(MIR::EParameter::Parameter, EMaterialProgramValueType::Float,
+		{}, HalfRoughness.Id, {}, std::span(&HalfRoughness, 1));
+	auto& Roughness = Graph.Add(MIR::EOperator::Add, EMaterialProgramValueType::Float,
+		{Testing::MakeLink(Half), Testing::MakeLink(Half)}, {}, {});
+	Graph.Outputs.Get(EMaterialProperty::MP_Roughness) = Testing::MakeLink(Roughness);
+	// Only High consumes the computed gain.
+	auto& Gain = Graph.Add(MIR::EOperator::Add, EMaterialProgramValueType::Float,
+		{Testing::MakeLink(Roughness), Testing::MakeLink(Roughness)}, {}, {});
+	auto& Scaled = Graph.Add(MIR::EOperator::Multiply, EMaterialProgramValueType::Float3,
+		{Testing::MakeLink(Color), Testing::MakeLink(Gain)}, {}, {});
+	Quality->High = Testing::MakeLink(Scaled);
+	Quality->DefaultValue.Connection = Testing::MakeLink(Scaled);
 	ASSERT_TRUE(Graph.Apply(*Base));
 	ASSERT_TRUE(Instance->SetParentEditorOnly(Base));
 	ASSERT_TRUE(TextureInstance->SetParentEditorOnly(Instance));
@@ -206,6 +224,9 @@ TEST(FMaterialCookTests, StaticSwitchAndTextureOverridesCookWithTheirDependencie
 			const auto Result = Testing::CompileMaterial(Snapshot.Snapshot->Input);
 			ASSERT_TRUE(Result);
 			const auto& Map = *Result;
+			const auto& Program = Map.GetUniformExpressionSet().Preshader;
+			ASSERT_EQ(Program.Loads.size(), 1u);
+			EXPECT_TRUE(std::ranges::contains(Program.Instructions, EPreshaderOpcode::Add, &FPreshaderInstruction::Op));
 			if (HighStages)
 				for (const auto& Shader : Map.CompiledShaders) HighStages->insert(Shader.Stage.GetCodeHash());
 			Expected += Map.ShaderMapId.ToString() + " ";

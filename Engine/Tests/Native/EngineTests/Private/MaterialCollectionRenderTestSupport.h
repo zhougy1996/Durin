@@ -65,7 +65,7 @@ namespace Durin::Tests
 			Snapshot->Payload = Layout.DefaultPayload;
 			auto Write = [&](FGuid Id, const FVector4f& Value) {
 				const auto& Fields = Layout.UniformLayout.Fields;
-				const auto Field = std::ranges::find(Fields, Id, &FMaterialRenderField::ParameterId);
+				const auto Field = std::ranges::find(Fields, Id, &FMaterialCollectionField::ParameterId);
 				ASSERT_NE(Field, Fields.end());
 				ASSERT_LE(Field->Size, sizeof(Value));
 				ASSERT_LE(size_t(Field->Offset) + Field->Size, Snapshot->Payload.size());
