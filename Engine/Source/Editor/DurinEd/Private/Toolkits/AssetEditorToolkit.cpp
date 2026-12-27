@@ -28,8 +28,8 @@ namespace Durin
 		return [Weak = weak_from_this(), Version, Focus, Document = ActiveAsset] {
 			auto Self = Weak.lock();
 			auto* Owner = Self ? Self->GetAssetEditorSubsystem() : nullptr;
-			return Owner && Owner->GetActivationVersion() == Version && Owner->GetActiveAssetToolkit() == Self
-				&& Self->ActiveAsset == Document && Self->IsEditorOpen()
+			return Owner && Owner->GetActivationVersion() == Version && Self->IsActiveEditor()
+				&& Self->ActiveAsset == Document
 				&& (!FMonaApplication::IsInitialized() || FMonaApplication::Get().GetFocusVersion() == Focus);
 		};
 	}
@@ -142,8 +142,7 @@ namespace Durin
 			FToolkitManager::Get().CloseToolkit(*this);
 			return bClosed;
 		}
-		if (!AssetEditorSubsystem || !IsEditorOpen() || ActiveCloseReason
-			|| PendingClose) return false;
+		if (!AssetEditorSubsystem || !IsEditorOpen() || IsClosing()) return false;
 		const auto Lease = shared_from_this();
 		const TStrongObjectPtr<DObject> KeepAlive(OwningAssetEditor.Get());
 		bool Closed = false;
@@ -546,6 +545,11 @@ namespace Durin
 	{
 		const auto* AssetEditorSubsystem = AssetEditors.Get();
 		return bInitialized && !bClosed && AssetEditorSubsystem && AssetEditorSubsystem->OwnsToolkit(*this);
+	}
+
+	auto FAssetEditorToolkit::IsActiveEditor() const -> bool
+	{
+		return IsEditorOpen() && GetAssetEditorSubsystem()->GetActiveAssetToolkit().get() == this;
 	}
 
 	auto FAssetEditorToolkit::GetLayoutProfileKey() const -> std::string

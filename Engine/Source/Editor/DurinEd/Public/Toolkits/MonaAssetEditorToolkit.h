@@ -31,6 +31,8 @@ namespace Durin
 		auto GetDetailsView() const -> const std::shared_ptr<IMonaDetailsView>& { return DetailsView; }
 
 	protected:
+		using FMountWindow = std::function<bool(const std::shared_ptr<MWindow>&, const std::shared_ptr<MWidget>&)>;
+		auto TryOpenWorkspace(const FMountWindow& Mount) -> bool;
 		auto OnTickToolkit(bool bActive) -> void final;
 		auto PostInitAssetEditor() -> void override;
 		auto OnActivateAsset(DObject& Object) -> void override;
@@ -47,7 +49,6 @@ namespace Durin
 		virtual auto SetError(std::string Message) -> void;
 
 	private:
-		auto OpenWorkspace() -> bool;
 		auto CloseWindowSurface() -> void;
 		std::shared_ptr<IMonaDetailsView> DetailsView;
 		std::shared_ptr<MWindow> Window;

@@ -35,8 +35,8 @@ namespace Durin::TextureEditor
 		if (SliceCount) State.Slice = std::min(State.Slice, SliceCount - 1);
 		Channel->SetSelection(size_t(State.Channel));
 		Axis->SetSelection(size_t(State.Axis));
-		auto Change = [Weak = Owner, Key = Target](bool ChangeMip, uint32 Value) {
-			if (auto Self = Weak.lock(); Self && Self->GetActiveTexture() && Key.ResolveObjectPtr() == Self->GetActiveTexture())
+		auto Change = [Active = CapturePreviewTarget()](bool ChangeMip, uint32 Value) {
+			if (auto Self = Active())
 			{
 				auto& Current = Self->VolumePreviewStates.at(Self->GetActiveTexture()->GetObjectPath());
 				if (ChangeMip) { Current.Mip = Value; Current.Slice = 0; }
@@ -49,7 +49,6 @@ namespace Durin::TextureEditor
 		const uint64 SelectionKey = static_cast<uint64>(State.Mip)
 			| (static_cast<uint64>(State.Slice) << 16)
 			| (static_cast<uint64>(State.Axis) << 48)
-			| (static_cast<uint64>(State.Channel) << 52)
 			| (bPlatform ? 1ull << 60 : 0);
 		if ((bPlatform || bSource) && (State.PlatformInput.lock() != Texture->GetPlatformDataShared() || State.SourceIdentity != Texture->GetSource().GetIdentity()
 			|| State.SelectionKey != SelectionKey || !State.Preview->IsValid()))
@@ -65,6 +64,8 @@ namespace Durin::TextureEditor
 			State.SourceIdentity = Texture->GetSource().GetIdentity();
 			State.SelectionKey = SelectionKey;
 		}
+		else if (State.Preview->IsValid())
+			State.Preview->SetOptions({.Channel = State.Channel});
 		Viewport->Present(*State.Preview, State.Zoom, false);
 		Caption->SetText(State.Preview->IsValid() ? std::format("{} × {}    Slice {} / {}",
 			State.Preview->GetWidth(), State.Preview->GetHeight(), State.Slice + 1, SliceCount)

@@ -68,6 +68,8 @@
 #include "Thumbnail/TextureCubeThumbnailRenderer.h"
 #include "Thumbnail/TextureThumbnailRenderer.h"
 #include "Preview/TexturePreview.h"
+#include "VolumeTexturePreview.h"
+#include "Texture/VolumeTextureData.h"
 #include "Shader/ShaderMapPreparation.h"
 #include "Shader/GlobalShader.h"
 #include "Console/ConsoleCommand.h"
@@ -1796,6 +1798,63 @@ TEST_F(FThumbnailVulkanTests, Texture2DThumbnailUsesBuiltNormalAndRejectsReplace
 	ASSERT_TRUE(WaitForResourcePublication([&] { return !Asset->HasPendingRenderResourceInitialization(); }));
 	EXPECT_FALSE(FThumbnailManagerTestAccess::Validate(*Context));
 	Context.reset();
+}
+
+TEST_F(FThumbnailVulkanTests, RetainedVolumePreviewShowsSelectedPlaneAndChannel)
+{
+	using namespace Durin;
+	using namespace Durin::TextureEditor;
+	FVolumeTextureMipData Mip;
+	Mip.Width = Mip.Height = Mip.Depth = 2;
+	Mip.RowPitch = 8;
+	Mip.DepthPitch = 16;
+	FByteBuffer Voxels;
+	for (uint32 Index = 0; Index < 8; ++Index)
+	{
+		for (uint32 Mask : {1u, 2u, 4u})
+			Voxels.push_back(Index & Mask ? std::byte{255} : std::byte{0});
+		Voxels.push_back(std::byte{255});
+	}
+	Mip.Voxels = FSharedByteBuffer::Take(std::move(Voxels));
+
+	FTexturePreview Preview(FTexturePreview::EPresentation::Retained);
+	FThumbnailRenderTarget Pool(Contract.Output);
+	for (const auto Axis : {EVolumeTexturePreviewAxis::XY, EVolumeTexturePreviewAxis::XZ, EVolumeTexturePreviewAxis::YZ})
+	{
+		const auto Slice = ExtractVolumeTexturePreviewSlice(Mip, EPixelFormat::RGBA8_UNORM, Axis, 1);
+		ASSERT_TRUE(Slice.IsValid());
+		ASSERT_TRUE(WaitForResourcePublication([&] {
+			Preview.UploadRGBA8(Slice.Width, Slice.Height, Slice.Pixels);
+			return Preview.IsValid();
+		}));
+		for (const auto Channel : {ETexturePreviewChannel::Red, ETexturePreviewChannel::Green, ETexturePreviewChannel::Blue})
+		{
+			Preview.SetOptions({.Channel = Channel});
+			const auto Display = Preview.GetDisplayTexture();
+			ASSERT_TRUE(Display);
+			auto Capture = Pool.SubmitImage([Display](FRHICommandListImmediate& Commands, const FTextureRHIRef& Target) {
+				return RenderTexturePreview(Commands, Display, Target->GetSizeX(), Target->GetSizeY(), {}, Target) != nullptr;
+			});
+			ASSERT_TRUE(Capture);
+			FByteBuffer Pixels;
+			std::string Error;
+			ASSERT_TRUE(Tests::FinishThumbnailCapture(*Capture, Pixels, Error)) << Error;
+			ASSERT_EQ(Pixels.size(), 64u * 64u * 4u);
+			for (uint32 Y : {8u, 55u})
+				for (uint32 X : {8u, 55u})
+				{
+					// R, G and B encode the original X, Y and Z coordinates.
+					const bool U = X > 32, V = Y > 32;
+					const auto XYZ = Axis == EVolumeTexturePreviewAxis::XY ? std::array{U, V, true}
+						: Axis == EVolumeTexturePreviewAxis::XZ ? std::array{U, true, V} : std::array{true, U, V};
+					const bool High = XYZ[size_t(Channel) - size_t(ETexturePreviewChannel::Red)];
+					for (uint32 C = 0; C < 3; ++C)
+						EXPECT_EQ(Pixels[4 * (Y * 64 + X) + C], High ? std::byte{255} : std::byte{0});
+				}
+		}
+	}
+	Preview.Release();
+	EXPECT_FALSE(Preview.GetDisplayTexture());
 }
 
 TEST_F(FThumbnailVulkanTests, TexturePreviewPreservesRawChannelsSrgbAndAspectRatio)

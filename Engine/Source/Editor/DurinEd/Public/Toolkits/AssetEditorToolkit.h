@@ -86,6 +86,7 @@ namespace Durin
 		virtual auto GetLastOperationError() const -> std::string { return {}; }
 		auto IsReadOnly() const -> bool { return OpenMethod == EAssetOpenMethod::View || !CanEditAssets(); }
 		DURINED_API auto IsEditorOpen() const -> bool;
+		DURINED_API auto IsActiveEditor() const -> bool;
 		virtual auto GetNativeHandle() const -> void* { return nullptr; }
 		virtual auto UsesNativeWindow() const -> bool { return false; }
 		DURINED_API auto DrawToolkit(bool bActive) -> bool;
@@ -103,6 +104,7 @@ namespace Durin
 		auto Undo() -> bool { return ExecuteEditorCommand([&] { return OnUndo(); }); }
 		auto Redo() -> bool { return ExecuteEditorCommand([&] { return OnRedo(); }); }
 	protected:
+		auto IsClosing() const -> bool { return ActiveCloseReason.has_value() || PendingClose; }
 		// CloseWindow asks permission before ToolkitManager releases ownership.
 		DURINED_API virtual auto OnRequestClose(EAssetEditorCloseReason Reason) -> bool;
 		// Called once before the Toolkit releases its presentation attachment.

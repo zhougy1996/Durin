@@ -9,9 +9,9 @@ Completed:
 
 ## Current Status
 
-[M4.1](../Roadmaps/MonaRetainedEditorUI.md#milestones) is complete through [Stage 1](#stage-1-evidence) in `273116fa5`. [M4.3](MonaMacOSWorkspace.md#stage-3-evidence) adopted common defaults and retired ImGui Activity History. Resume [Stage 2](#stage-2-connect-the-retained-asset-editor-host) as M4.4. [Remaining panel checks](../Roadmaps/MonaRetainedEditorUI.md#remaining-panel-checks) stay with their owners.
+[M4.1](../Roadmaps/MonaRetainedEditorUI.md#milestones) is complete through [Stage 1](#stage-1-evidence) in `273116fa5`. [M4.3](MonaMacOSWorkspace.md#stage-3-evidence) adopted common defaults and retired ImGui Activity History. M4.4 verified the [Stage 2 host](#stage-2-evidence), [Texture Editor](#stage-3-evidence) and [Static Mesh Editor](#stage-4-evidence) on macOS. Continue with [editor and project settings](#stage-5-adopt-editor-and-project-settings). [Remaining panel checks](../Roadmaps/MonaRetainedEditorUI.md#remaining-panel-checks) stay with their owners.
 
-Implementation has advanced ahead of acceptance. Reuse the toolkit host, Texture and Static Mesh work from `e91cd6683` and `2befac523`. The [UX handoff](MonaEditorUXPolish.md#m4-handoff) records partial evidence for Stages 0–4. Use the existing native windows for Texture and Static Mesh. Stage 2 still needs per-tool recovery and comparable preview workloads. The [Stage 6 comparison](MonaSlateInvalidation.md#stage-6-evidence) cleared the rendering prerequisite for Console and Activity. The footer alone does not establish adoption.
+Implementation has advanced ahead of acceptance. Reuse the toolkit host, Texture and Static Mesh work from `e91cd6683` and `2befac523`. The [UX handoff](MonaEditorUXPolish.md#m4-handoff) records partial evidence for Stages 0–4. Use the existing native windows for Texture and Static Mesh. The [Stage 6 comparison](MonaSlateInvalidation.md#stage-6-evidence) cleared the rendering prerequisite for Console and Activity. The footer alone does not establish adoption.
 
 ## Goal
 
@@ -137,25 +137,75 @@ Win64 Debug on 2026-12-27, base `3c220c431` with Stage 1 changes. Local artifact
 
 ### Stage 2: Connect the retained asset editor host
 
-- [ ] Follow the Stage 0 trace through [AssetEditorSubsystem](../../Engine/Source/Editor/DurinEd/Private/Subsystems/AssetEditorSubsystem.cpp), [ToolkitManager](../../Engine/Source/Editor/DurinEd/Private/Toolkits/ToolkitManager.cpp) and [AssetEditorToolkit](../../Engine/Source/Editor/DurinEd/Private/Toolkits/AssetEditorToolkit.cpp). Separate presentation from existing lifetime and transaction decisions. Exercise a test toolkit before connecting Texture Editor.
-- [ ] Bind commands and panels to the active toolkit and registration generation. Preserve Edit/View, multiple resources, distinct window IDs, layout versions, menu extensions, restore and a usable legacy host for unmigrated tools.
-- [ ] Test failed mount and rollback, pending close, Save/Discard/Cancel, draft handling, reload, stale callbacks, project switch and shutdown during preview work. Reject presentation changes that would lose a pending operation.
+- [x] Follow the Stage 0 trace through [AssetEditorSubsystem](../../Engine/Source/Editor/DurinEd/Private/Subsystems/AssetEditorSubsystem.cpp), [ToolkitManager](../../Engine/Source/Editor/DurinEd/Private/Toolkits/ToolkitManager.cpp) and [AssetEditorToolkit](../../Engine/Source/Editor/DurinEd/Private/Toolkits/AssetEditorToolkit.cpp). Separate presentation from existing lifetime and transaction decisions. Exercise a test toolkit before connecting Texture Editor.
+- [x] Bind commands and panels to the active toolkit and registration generation. Preserve Edit/View, multiple resources, distinct window IDs, layout versions, menu extensions, restore and a usable legacy host for unmigrated tools.
+- [x] Test failed mount and rollback, pending close, Save/Discard/Cancel, draft handling, reload, stale callbacks, project switch and shutdown during preview work. Reject presentation changes that would lose a pending operation.
 
 Exit when one toolkit can transfer or recover without duplicate asset ownership, command dispatch or close decisions. Check AssetEditorFamilyTests, EditorShellTests and existing Material Editor host coverage.
 
+#### Stage 2 evidence
+
+The [toolkit fixture](../../Engine/Tests/Native/EngineTests/Private/Editor/AssetEditorLifecycleTests.cpp) mounts an independent Mona window on a widget root. An occupied root rejects the first attachment. Explicit focus recovers the same toolkit, panel tree and two documents. Switching to a legacy editor withdraws native commands. Reactivation rejects a captured Save and executes a fresh Save once. Repeated close, Cancel, Save, Discard, a close during attachment and host shutdown during preview refresh exercise the same owner. The [project switch test](../../Engine/Tests/Native/EngineTests/Private/Editor/LevelAssetEditorTests.cpp) verifies that a pending close blocks relaunch and a fresh request after cancellation produces one project argument.
+
+macOS arm64 Debug on 2026-12-27, base `990ee440c` with Stage 2 changes. EditorOperationTests, EditorHostToolTests, AssetEditorFamilyTests, EditorShellTests, MaterialEditorInteractionTests and MaterialEditingPersistenceTests passed 574 cases. The monitor transfer test requires two displays at different scales and skipped. See `Build/MonaSharedToolsAndAssetEditors/990ee440c/host/final-ctest.log`. Existing fixtures cover property draft cancellation, reload, View restrictions, extension replacement, layout restore and legacy Material Editor interaction.
+
+Use `990ee440c` as the pre-change native reference for Stages 3 and 4. Replay the [Families inputs](#stage-0-replay-set) with the same project, viewport, scale and focus, first closed and then open. Measure first correct pixels, steady preview and release separately. The fixture establishes host behavior only. Production rendering and native interaction remain with each tool.
+
 ### Stage 3: Adopt Texture Editor
 
-- [ ] Use the Stage 2 host for [2D textures](../../Engine/Source/Editor/TextureEditor/Private/FTextureEditorToolkit.cpp) and [volume textures](../../Engine/Source/Editor/TextureEditor/Private/TextureEditorVolume.cpp). Preserve per-asset zoom, channel, mip, axis and slice where supported. Verify switching resources, resizing and layout reset.
-- [ ] Route build settings, save, discard, undo/redo, refresh, cancellation and failure through existing actions. Cover pending compilation, payload inspection, reimport, package replacement, stale completion and preview release after close. Keep cube-specific browser details with their registered contributor.
+- [x] Use the Stage 2 host for [2D textures](../../Engine/Source/Editor/TextureEditor/Private/FTextureEditorToolkit.cpp) and [volume textures](../../Engine/Source/Editor/TextureEditor/Private/TextureEditorVolume.cpp). Preserve per-asset zoom, channel, mip, axis and slice where supported. Verify switching resources, resizing and layout reset.
+- [x] Route build settings, save, discard, undo/redo, refresh, cancellation and failure through existing actions. Cover pending compilation, payload inspection, reimport, package replacement, stale completion and preview release after close. Keep cube-specific browser details with their registered contributor.
 
 Exit when each supported type opens from every supported browser route, presents the correct resource after change and reopens with the expected saved state. Compare pixels on a rendering host. Check AssetEditorFamilyTests, TextureTests and relevant import and property fixtures.
 
+#### Stage 3 evidence
+
+macOS arm64 Debug, 2026-12-27, base `0228d3a33` with Stage 3 changes. Local artifacts are under `Build/MonaSharedToolsAndAssetEditors/0228d3a33/texture/`.
+
+- `final-ctest.log` records 384 passing cases across AssetEditorFamilyTests, TextureTests, TextureImportWorkflowTests, EditorPropertyTests, AssetDetailCustomizationTests, ContentBrowserWorkflowTests and TextureThumbnailTests. Both browser diagnostics ran. Browser cases exercise grid/list activation and held Enter. [Family cases](../../Engine/Tests/Native/EngineTests/Private/Editor/AssetEditorFamilyTests.cpp) exercise three open, refocus and release cycles per family, stale zoom callbacks, sRGB undo, redo, save, reopen and discard against a reloaded package. Volume controls retain XZ, slice 1 and Red across three sizes at 1.5 scale. Reset restores XY, slice 0 and RGBA independently of 2D. Existing cases cover read-only inspection, reimport failures, cancellation, replacement and late compilation.
+- `volume-ctest.log` records two passing [Vulkan readbacks](../../Engine/Tests/Native/EngineTests/Private/ThumbnailVulkanTests.cpp). The 2D test checks sRGB, raw channels, alpha and aspect fit. The retained volume test encodes XYZ as RGB in a 2 × 2 × 2 image, selects slice 1 on each plane and samples four corners for each channel before releasing the display.
+- The isolated Sandbox restored TEX_StoneHead and VT_Cloud_Base_Voronoi_128 on Metal. The owner confirmed both previews, channel, mip, axis and slice changes, resize and minimize/restore. The owner also confirmed Content Browser window reuse and close/reopen on the rebuilt editor. `reopen.log` ended with zero live surface buffers and a clean exit. The first interactive run reached the sample limit and is excluded from timing.
+
+The four 300-tick Metal runs used the same project and 2560 × 1640 texture surfaces. `summary.txt` groups samples from frame 60 onward by the frame focus flag. These are same-build observations. No historical binary comparison, time to first correct pixel or total GPU memory measurement is claimed.
+
+| Open previews | Focused frames | Frame interval median / p95 (ms) | Frame build median / p95 (ms) |
+| --- | ---: | ---: | ---: |
+| None | 241 | 16.662 / 17.053 | 0.095 / 0.179 |
+| 2D | 213 | 16.673 / 16.948 | 0.124 / 0.231 |
+| Volume | 240 | 16.662 / 17.073 | 0.103 / 0.181 |
+| Both | 153 | 16.683 / 17.005 | 0.116 / 0.224 |
+
+With both windows open the 88 unfocused frames measured 34.358 / 34.578 ms. Mona reported up to 1,203,700 bytes of surface storage for 2D and 820,088 for volume. All four runs reported zero live surface buffers at shutdown. Keep first-pixel timing, warm focus, interactive preview changes, minimize and per-texture GPU residency separate from these steady-state samples.
+
 ### Stage 4: Adopt Static Mesh Editor
 
-- [ ] After Texture Editor, apply the same host contract to [Static Mesh Editor](../../Engine/Source/Editor/StaticMeshEditor/Private/FStaticMeshEditor.cpp). Keep [preview](../../Engine/Source/Editor/StaticMeshEditor/Private/Widgets/StaticMeshPreview.cpp) state per resource. Preserve camera controls, framing, wireframe, readiness, bounds, LOD, slot and payload inspection.
-- [ ] Trace existing material assignment and reveal routes against the [M3 picker inventory](Archive/2026-12/MonaContentBrowser.md#picker-callers-and-migration-boundaries). Preserve read-only boundaries. Verify missing resources, rebuild, reload, narrow layout, tab changes and teardown with pending work.
+- [x] After Texture Editor, apply the same host contract to [Static Mesh Editor](../../Engine/Source/Editor/StaticMeshEditor/Private/FStaticMeshEditor.cpp). Keep [preview](../../Engine/Source/Editor/StaticMeshEditor/Private/Widgets/StaticMeshPreview.cpp) state per resource. Preserve camera controls, framing, wireframe, readiness, bounds, LOD, slot and payload inspection.
+- [x] Trace existing material assignment and reveal routes against the [M3 picker inventory](Archive/2026-12/MonaContentBrowser.md#picker-callers-and-migration-boundaries). Preserve read-only boundaries. Verify missing resources, rebuild, reload, narrow layout, tab changes and teardown with pending work.
 
 Exit when the [inspector workflow](../Editor/Guides/StaticMeshInspector.md) survives close and reopen and preview ownership is bounded. Check StaticMeshMaterialTests, AssetEditorFamilyTests and targeted viewport coverage.
+
+#### Stage 4 evidence
+
+macOS arm64 Debug, 2026-12-27, base `94b2e2379` with Stage 4 changes. Local artifacts are under `Build/MonaSharedToolsAndAssetEditors/94b2e2379/mesh/`.
+
+- The owner confirmed preview, controls and close/reopen in the isolated Metal Sandbox with GrayboxPawn and Sphere. The interactive run preceded the invalid-bounds fix. It exited cleanly with zero live Mona surface buffers.
+- `verified-ctest.log` records 640 passes across StaticMeshTests, StaticMeshMaterialTests, StaticMeshThumbnailTests, StaticMeshSceneVulkanTests, AssetEditorFamilyTests, MonaViewportTests and ViewportTests. Five optional row and Outliner diagnostics skipped. `render-ctest.log` adds four passing ThumbnailVulkanTests covering material publication, section readiness, concurrent captures and scene release.
+- [Preview tests](../../Engine/Tests/Native/EngineTests/Private/Materials/StaticMeshUpdateTests.cpp) verify that missing data and point bounds remove stale geometry, valid data restores the preview in one world and late wheel input is ignored after teardown. [Toolkit tests](../../Engine/Tests/Native/EngineTests/Private/Editor/AssetEditorFamilyTests.cpp) cover tab changes, layout reset at 720 × 420 and 1.5 scale, read-only state and reopen. Existing coverage includes rebuild, cancellation and unsupported reload.
+- The inspector displays slot names and material paths. [Level Editor component details](../../Engine/Source/Editor/LevelEditor/Private/Customizations/StaticMeshMaterialSlotDetails.cpp) retain the material-filtered object picker, transactional override and reset, and Content Browser reveal. No assignment action moved to the inspector.
+
+Seven rebuilt Metal runs used the same project and 2560 × 1640 preview surfaces. Each 300-tick run yielded 241 focused samples from frame 60 onward. Values in `summary.txt` are median / p95 in milliseconds.
+
+| Open previews | Frame interval | Frame build | Sync |
+| --- | ---: | ---: | ---: |
+| None A | 16.664 / 16.982 | 0.100 / 0.152 | 15.881 / 16.209 |
+| GrayboxPawn | 16.665 / 16.852 | 0.113 / 0.127 | 15.963 / 16.145 |
+| Sphere | 16.664 / 16.858 | 0.106 / 0.121 | 16.034 / 16.249 |
+| Both A | 16.693 / 33.336 | 0.128 / 0.240 | 15.923 / 32.487 |
+| Both B | 16.753 / 33.375 | 0.135 / 0.185 | 15.945 / 32.559 |
+| None B | 16.671 / 16.972 | 0.112 / 0.197 | 15.866 / 16.195 |
+| Both C | 16.683 / 33.230 | 0.118 / 0.177 | 15.977 / 32.459 |
+
+**Open performance check.** Two visible previews repeatedly raised p95 frame interval to about 33 ms. Trace Metal presentation and synchronization before attributing the increase. Mona surface storage peaked at 731,192 bytes for GrayboxPawn and 735,192 for Sphere. All runs ended with zero live surface buffers. These same-build samples leave historical comparison against `990ee440c`, first correct pixels, warm focus, background, minimize, interactive updates and GPU residency unmeasured.
 
 ### Stage 5: Adopt editor and project settings
 

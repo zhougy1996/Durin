@@ -106,6 +106,19 @@ namespace Durin::TextureEditor
 			}
 			FAIL() << "Missing sRGB setting";
 		}
+		static auto ZoomCallback(FAssetEditorToolkit& Base)
+		{
+			return static_cast<FTextureEditorToolkit&>(Base).WorkspaceView->Viewport->OnZoom;
+		}
+		static auto CheckVolumeControls(FAssetEditorToolkit& Base, EVolumeTexturePreviewAxis Axis, int32 Slice,
+			ETexturePreviewChannel Channel) -> void
+		{
+			auto& Workspace = *static_cast<FTextureEditorToolkit&>(Base).WorkspaceView;
+			EXPECT_EQ(Workspace.Axis->GetSelection(), size_t(Axis));
+			EXPECT_EQ(Workspace.Channel->GetSelection(), size_t(Channel));
+			ASSERT_TRUE(Workspace.SliceValue);
+			EXPECT_EQ(Workspace.SliceValue->GetValue(), Slice);
+		}
 		static auto SelectVolume(FAssetEditorToolkit& Toolkit, const std::string& Resource) -> void
 		{
 			auto& State = static_cast<FTextureEditorToolkit&>(Toolkit).VolumePreviewStates.at(Resource);
@@ -424,7 +437,8 @@ namespace
 
 	TEST_F(FAssetEditorFamilyTests, RepeatedOpensReleaseNativeDocumentHostsAndAssociations)
 	{
-		for (DObject* Asset : std::array<DObject*, 2>{Fixtures.ParentTexture, Fixtures.StaticMesh})
+		auto* Volume = Create<DVolumeTexture>("RepeatedVolume");
+		for (DObject* Asset : std::array<DObject*, 3>{Fixtures.ParentTexture, Volume, Fixtures.StaticMesh})
 		{
 			ASSERT_TRUE(Asset);
 			SCOPED_TRACE(Asset->GetObjectPath());
@@ -579,6 +593,13 @@ namespace
 		Activate(First);
 		EXPECT_FALSE(Stats->IsChecked());
 		EXPECT_TRUE(Toggle->IsChecked());
+		ASSERT_TRUE(Root.SetSurface({720, 420}, 1.5f));
+		Toolkit->ResetLayout();
+		Toolkit->RefreshWorkspace();
+		Root.Update();
+		EXPECT_TRUE(Stats->IsChecked());
+		EXPECT_TRUE(Toggle->IsChecked());
+		EXPECT_FALSE(Toolkit->CanSaveCurrent());
 		ASSERT_TRUE(Toolkit->RequestCloseAsset(*First));
 		Activate(Second);
 		EXPECT_FALSE(Toggle->IsChecked());
@@ -679,17 +700,28 @@ namespace
 			Access::Check(*Toolkit, Root, *Asset);
 		}
 		Access::CancelSourceMenu(*Toolkit, Root);
+		const auto FirstZoom = Access::ZoomCallback(*Toolkit);
+		FirstZoom(2.f);
 		const bool Original = Second->IsSRGB();
 		ASSERT_TRUE(Toolkit->ActivateAsset(*Second));
 		Access::Check(*Toolkit, Root, *Second);
+		FirstZoom(4.f);
+		EXPECT_EQ(Access::Selection2D(*Toolkit, First->GetObjectPath()).second, 2.f);
+		EXPECT_EQ(Access::Selection2D(*Toolkit, Second->GetObjectPath()).second, 0.f);
 		Access::ToggleSRGB(*Toolkit, Root);
 		ASSERT_NE(Second->IsSRGB(), Original) << Toolkit->GetLastOperationError();
 		EXPECT_EQ(First->IsSRGB(), Original);
 		ASSERT_TRUE(Toolkit->Undo());
 		EXPECT_EQ(Second->IsSRGB(), Original);
+		ASSERT_TRUE(Toolkit->Redo());
+		EXPECT_NE(Second->IsSRGB(), Original);
+		ASSERT_TRUE(Second->FinishCachePlatformData());
+		ASSERT_TRUE(Toolkit->SaveCurrent()) << Toolkit->GetLastOperationError();
+		EXPECT_FALSE(Second->GetPackage()->IsDirty());
 		ASSERT_TRUE(Toolkit->RequestCloseAsset(*First));
 		Access::Check(*Toolkit, Root, *Second);
 
+		const auto SecondZoom = Access::ZoomCallback(*Toolkit);
 		auto* Volume = Create<DVolumeTexture>("ReadonlyVolume");
 		ASSERT_TRUE(Volume && Open(*Volume, EAssetOpenMethod::View));
 		const auto ReadOnly = AssetEditorSubsystem->GetActiveAssetToolkit();
@@ -697,6 +729,24 @@ namespace
 		FMonaWidgetRoot Other;
 		Access::Mount(*ReadOnly, Other);
 		Access::Check(*ReadOnly, Other, *Volume);
+		SecondZoom(3.f);
+		EXPECT_EQ(Access::Selection2D(*Toolkit, Second->GetObjectPath()).second, 0.f);
+		ASSERT_TRUE(Toolkit->CloseWindow(EAssetEditorCloseReason::AssetEditorHostClosed));
+		SecondZoom(4.f);
+		ASSERT_TRUE(Open(*Second));
+		auto Reopened = AssetEditorSubsystem->GetActiveAssetToolkit();
+		ASSERT_TRUE(Reopened && Reopened != Toolkit);
+		ASSERT_EQ(Reopened->GetActiveAsset(), Second);
+		FMonaWidgetRoot ReopenedSurface;
+		Access::Mount(*Reopened, ReopenedSurface);
+		Access::Check(*Reopened, ReopenedSurface, *Second);
+		Access::ToggleSRGB(*Reopened, ReopenedSurface);
+		ASSERT_EQ(Second->IsSRGB(), Original);
+		ASSERT_TRUE(Reopened->DiscardAsset(*Second)) << Reopened->GetLastOperationError();
+		auto* Reloaded = Cast<DTexture2D>(Reopened->GetActiveAsset());
+		ASSERT_TRUE(Reloaded && Reloaded != Second);
+		EXPECT_NE(Reloaded->IsSRGB(), Original);
+		Access::Check(*Reopened, ReopenedSurface, *Reloaded);
 	}
 
 	TEST_F(FAssetEditorFamilyTests, SharedTextureControllerKeepsVolumeAnd2DFamiliesIndependent)
@@ -730,7 +780,19 @@ namespace
 		FPreviewAccess::Select2D(*TextureToolkit, TextureResource);
 		FPreviewAccess::SelectVolume(*VolumeToolkit, VolumeResource);
 		const auto TextureSelection = FPreviewAccess::Selection2D(*TextureToolkit, TextureResource);
+		FMonaWidgetRoot Surface;
+		FPreviewAccess::Mount(*VolumeToolkit, Surface);
+		for (auto Size : {FVector2f(1280, 820), FVector2f(720, 420), FVector2f(1440, 900)})
+		{
+			ASSERT_TRUE(Surface.SetSurface(Size, 1.5f));
+			FPreviewAccess::Check(*VolumeToolkit, Surface, *Volume);
+			FPreviewAccess::CheckVolumeControls(*VolumeToolkit, TextureEditor::EVolumeTexturePreviewAxis::XZ, 1,
+				ETexturePreviewChannel::Red);
+		}
 		VolumeToolkit->ResetLayout();
+		FPreviewAccess::Check(*VolumeToolkit, Surface, *Volume);
+		FPreviewAccess::CheckVolumeControls(*VolumeToolkit, TextureEditor::EVolumeTexturePreviewAxis::XY, 0,
+			ETexturePreviewChannel::RGBA);
 		EXPECT_EQ(TextureSelection, FPreviewAccess::Selection2D(*TextureToolkit, TextureResource));
 		EXPECT_EQ((std::tuple{TextureEditor::EVolumeTexturePreviewAxis::XY, 0u, 0u,
 			ETexturePreviewChannel::RGBA, 0.0f}), FPreviewAccess::VolumeSelection(*VolumeToolkit, VolumeResource));

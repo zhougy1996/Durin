@@ -190,11 +190,38 @@ even before a native handle exists. `FMonaAssetEditorToolkit::OnTickToolkit`
 mounts and refreshes the workspace or suspends a minimized preview. Native focus
 targets that window directly. Immediate drawing skips these toolkits.
 
+A native window acquires activation, command and close handlers only after
+mount succeeds and the registered toolkit still accepts the attachment.
+A close that starts during mount retires the candidate window and keeps its
+original request. A failed mount leaves the document and panel tree with the
+toolkit. Explicit focus allows another attempt. Idle ticks do not retry.
+Inactive windows can refresh previews, but commands, tab actions and edits
+target the active toolkit. A preview callback can retire the host, so refresh
+checks ownership again before updating status and Details.
+
+Before a project relaunch, Level Editor calls `PrepareForExit` on the current
+editor's toolkits after resolving the map request. An outstanding asset close
+or a draft that cannot settle blocks the switch. The user can resolve the
+operation and request the switch again.
+
 [MDocumentTabWell](../../../../Engine/Source/Editor/DurinEd/Private/Widgets/DocumentTabWell.cpp) projects the toolkit's editing objects in order. The visible range includes the active document and reserves an independent close target. The Documents menu resolves object paths on demand. Its command guard expires when the active host or document changes. Selection and close resolve an object key and pass through `ActivateAsset` and `RequestCloseAsset`. A tab rebuild restores focus only if focus was in the well. Package edits and private working copies retain their respective close policies.
 
 `MountEditorWindow` centers the initial client on the focused window's display or the first available display. It fits the desired size and logical minimum to the work area before showing the window. This applies to standalone toolkits and the static mesh importer. It does not rewrite the Level dock profile or floating placements.
 
 `FMonaAssetEditorToolkit::MakeViewportPanel` places preview controls above the canvas. The toolkit overlays a passive caption at the upper left. Asset editors supply the text and retain camera, data selection and resource ownership. The Documents menu exposes full paths on demand. Mesh statistics sample CPU data independently of rendering. Texture Save and the 2D Source menu act on the current document. A running build replaces Refresh or Retry Build with Cancel Build. View-only documents retain preview controls.
+
+Texture preview controls resolve the captured object key against the active
+toolkit and its current texture before updating a document. Zoom and channel
+belong to each resource. Volume mip, axis and slice select the image to upload.
+A channel change reuses that image and only changes the display pass. A source
+or platform data change invalidates the upload. Resetting the layout resets
+preview controls within that toolkit, independently of other windows.
+
+Each Static Mesh document owns its orbit camera and wireframe state. The
+preview attaches a new mesh or render revision only after it can frame the
+LOD 0 bounds. Missing resources or unusable bounds detach the previous mesh
+and disable the viewport. Material slots are read-only here. Level Editor
+component details own material overrides and asset reveal actions.
 
 A native toolkit may supply `FAssetEditorPanels::DocumentStatus` below the
 preview and Details splitter. Texture build state and mesh preview failures

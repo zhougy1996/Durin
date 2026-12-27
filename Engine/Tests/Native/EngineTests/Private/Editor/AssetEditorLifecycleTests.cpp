@@ -2,6 +2,10 @@
 #include "Editor/AssetEditorTestQueries.h"
 #include "Editor/AssetEditorTestHost.h"
 #include "Toolkits/AssetEditorToolkit.h"
+#include "Toolkits/MonaAssetEditorToolkit.h"
+#include "Widgets/MWidget.h"
+#include "Widgets/MonaWidgetRoot.h"
+#include "Widgets/MWindow.h"
 #include "Toolkits/ToolkitHost.h"
 #include "Toolkits/ToolkitManager.h"
 #include "Subsystems/AssetEditorSubsystem.h"
@@ -1978,6 +1982,132 @@ namespace
 		EXPECT_TRUE(Host->IsShutdownRequested());
 		Host->PreExit();
 		if (auto* Remaining = AssetEditorSubsystemLifetime.Get()) EXPECT_TRUE(Remaining->IsReadyForFinishDestroy());
+	}
+
+	class FRetainedTestToolkit final : public FMonaAssetEditorToolkit
+	{
+	public:
+		auto GetToolkitId() const -> const FAssetEditorToolkitId& override { return Type; }
+		auto Attach(FMonaWidgetRoot& Surface, std::function<void()> DuringMount = {}) -> bool
+		{
+			return TryOpenWorkspace([&](const auto& Candidate, const auto& Content) {
+				Panel = Candidate;
+				if (!Surface.SetContent(Panel) || !Panel->SetContent(Content)) return false;
+				if (DuringMount) DuringMount();
+				return true;
+			});
+		}
+		auto CreatePanels() -> FAssetEditorPanels override
+		{
+			++Builds;
+			return {.Preview = std::make_shared<MVerticalBox>()};
+		}
+		auto CustomizeDetails(IDetailLayoutBuilder&) -> void override {}
+		auto UpdatePanels(DObject&) -> void override { if (Preview) Preview(); }
+		auto SetError(std::string) -> void override { ++Errors; }
+		auto NeedsCloseConfirmation(const DObject&) const -> bool override { return Dirty; }
+		auto OnIsAssetDirty(const DObject&) const -> bool override { return Dirty; }
+		auto OnCanSaveAsset(const DObject&) const -> bool override { return true; }
+		auto OnSaveAsset(DObject&) -> bool override { ++Saves; Dirty = false; return true; }
+		auto OnDiscardAsset(DObject&) -> bool override { ++Discards; Dirty = false; return true; }
+		FAssetEditorToolkitId Type{"RetainedTest"};
+		std::shared_ptr<MWindow> Panel;
+		std::function<void()> Preview;
+		int Builds = 0, Errors = 0, Saves = 0, Discards = 0;
+		bool Dirty = false;
+	};
+
+	TEST_F(FAssetEditorLifecycleTests, RetainedWindowRecoversOnFocusAndRoutesOnlyActiveCommands)
+	{
+		auto Toolkit = std::make_shared<FRetainedTestToolkit>();
+		FLifecycleTestEditor::Factory = [Toolkit] { return Toolkit; };
+		auto* First = Asset("RetainedFirst");
+		auto* Second = Asset("RetainedSecond");
+		auto* Editor = Open({First, Second});
+		ASSERT_TRUE(Editor);
+		const auto Id = std::string(Toolkit->GetWindowId());
+		FMonaWidgetRoot Surface, Occupied;
+		ASSERT_TRUE(Surface.SetSurface({1280, 820}, 1));
+		ASSERT_TRUE(Occupied.SetContent(Toolkit->GetWorkspaceContent()));
+		EXPECT_FALSE(Toolkit->Attach(Surface));
+		auto Failed = Toolkit->Panel;
+		EXPECT_FALSE(Failed->GetCommandList());
+		EXPECT_TRUE(Toolkit->GetWorkspaceContent()->IsMounted());
+		ASSERT_TRUE(Occupied.SetContent(nullptr));
+		EXPECT_FALSE(Toolkit->Attach(Surface));
+		EXPECT_EQ(1, Toolkit->Errors);
+		Editor->FocusWindow(Second);
+		ASSERT_TRUE(Toolkit->Attach(Surface));
+		EXPECT_EQ(Toolkit->GetActiveAsset(), Second);
+		EXPECT_EQ(Id, Toolkit->GetWindowId());
+		EXPECT_EQ(1, Toolkit->Builds);
+		EXPECT_EQ(1u, FToolkitManager::Get().GetToolkits(AssetEditorSubsystem).size());
+		const auto Commands = Toolkit->Panel->GetCommandList();
+		ASSERT_EQ(Toolkit->GetHistoryCommands().Actions, Commands);
+		const auto Save = Toolkit->GetHistoryCommands().Save;
+		const auto Guard = Toolkit->CaptureCommandTarget();
+		ASSERT_TRUE(Guard());
+		FLifecycleTestEditor::Factory = {};
+		auto* Legacy = Open({Asset("Legacy")});
+		ASSERT_TRUE(Legacy);
+		EXPECT_FALSE(Toolkit->Panel->GetCommandList());
+		EXPECT_FALSE(Failed->GetCommandList());
+		Toolkit->Dirty = true;
+		EXPECT_FALSE(Commands->TryExecuteAction(Save));
+		EXPECT_FALSE(Toolkit->IsActiveEditor());
+		ASSERT_TRUE(Toolkit->Panel->RequestActivation());
+		EXPECT_FALSE(Guard());
+		EXPECT_TRUE(Toolkit->IsActiveEditor());
+		EXPECT_EQ(Commands->Dispatch(Save, Guard), EMonaCommandResult::Blocked);
+		EXPECT_TRUE(Commands->TryExecuteAction(Save));
+		EXPECT_EQ(1, Toolkit->Saves);
+		Toolkit->Dirty = true;
+		Toolkit->Panel->RequestCloseWindow();
+		Toolkit->Panel->RequestCloseWindow();
+		ASSERT_TRUE(ResolveClose(EAssetEditorCloseResponse::Cancel));
+		EXPECT_FALSE(AssetEditorSubsystem->GetNextCloseToolkit());
+		Toolkit->Panel->RequestCloseWindow();
+		ASSERT_TRUE(ResolveClose(EAssetEditorCloseResponse::Save));
+		TickHost();
+		EXPECT_EQ(2, Toolkit->Saves);
+		EXPECT_TRUE(Toolkit->IsClosed());
+		EXPECT_FALSE(Commands->TryExecuteAction(Save));
+		EXPECT_FALSE(Toolkit->Panel->GetCommandList());
+		EXPECT_TRUE(Legacy->GetToolkit()->IsEditorOpen());
+	}
+
+	TEST_F(FAssetEditorLifecycleTests, RetainedMountRollsBackWhenCloseStartsDuringAttachment)
+	{
+		auto Toolkit = std::make_shared<FRetainedTestToolkit>();
+		FLifecycleTestEditor::Factory = [Toolkit] { return Toolkit; };
+		ASSERT_TRUE(Open({Asset("MountClose")}));
+		FMonaWidgetRoot Surface;
+		Toolkit->Dirty = true;
+		EXPECT_FALSE(Toolkit->Attach(Surface, [&] {
+			Toolkit->RequestCloseWindow(EAssetEditorCloseReason::AssetEditorHostClosed);
+		}));
+		EXPECT_FALSE(Toolkit->GetWorkspaceContent()->IsMounted());
+		EXPECT_FALSE(Toolkit->Panel->GetCommandList());
+		EXPECT_FALSE(Toolkit->Attach(Surface));
+		ASSERT_TRUE(ResolveClose(EAssetEditorCloseResponse::Discard));
+		EXPECT_FALSE(Toolkit->Attach(Surface));
+		TickHost();
+		EXPECT_EQ(1, Toolkit->Discards);
+		EXPECT_TRUE(Toolkit->IsClosed());
+	}
+
+	TEST_F(FAssetEditorLifecycleTests, RetainedPreviewCanRetireItsHostDuringRefresh)
+	{
+		auto Toolkit = std::make_shared<FRetainedTestToolkit>();
+		FLifecycleTestEditor::Factory = [Toolkit] { return Toolkit; };
+		ASSERT_TRUE(Open({Asset("PreviewShutdown")}, EAssetOpenMethod::View));
+		FMonaWidgetRoot Surface;
+		ASSERT_TRUE(Toolkit->Attach(Surface));
+		Toolkit->Preview = [&] { Host->PreExit(); };
+		Toolkit->RefreshWorkspace();
+		EXPECT_TRUE(Toolkit->IsClosed());
+		EXPECT_FALSE(Toolkit->Panel->GetCommandList());
+		EXPECT_FALSE(Toolkit->Attach(Surface));
 	}
 
 	TEST_F(FAssetEditorLifecycleTests, NativeToolkitTicksAndResumesCloseWithoutImmediateDrawing)

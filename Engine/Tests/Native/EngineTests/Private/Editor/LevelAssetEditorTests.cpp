@@ -1,5 +1,7 @@
 #include "NativeTaskEnvironment.h"
 #include "CoreMinimal.h"
+#include "CoreGlobals.h"
+#include "Templates/GuardValue.h"
 #include "Tasks/TaskScheduler.h"
 #include "AssetEditorTestQueries.h"
 #include "LevelEditorModule.h"
@@ -369,6 +371,39 @@ namespace
 			Mounts.reset();
 		}
 	};
+
+	TEST_F(FLevelMapLifecycleTests, ProjectSwitchPreservesPendingAssetCloseUntilCancelled)
+	{
+		class FInspector final : public FAssetEditorToolkit
+		{
+		public:
+			auto GetToolkitId() const -> const FAssetEditorToolkitId& override { return Id; }
+			auto ResetLayout() -> void override {}
+			auto UsesNativeWindow() const -> bool override { return true; }
+			auto NeedsCloseConfirmation(const DObject&) const -> bool override { return true; }
+			FAssetEditorToolkitId Id{"ProjectSwitchInspector"};
+		};
+		TGuardValue ExitGuard(GIsRequestingExit, false);
+		Level->GetPackage()->ClearDirty();
+		auto Inspector = std::make_shared<FInspector>();
+		const std::array Objects{NewObject<DObject>()};
+		ASSERT_TRUE(Editors->InitializeDirectToolkit(Inspector, {.AssetEditors = Editors, .OpenMethod = EAssetOpenMethod::View}, Objects));
+		Inspector->RequestCloseWindow(EAssetEditorCloseReason::AssetEditorHostClosed);
+		const auto Prompt = Inspector->GetPendingClosePrompt();
+		ASSERT_TRUE(Prompt);
+		const auto Project = (Root / "Other.dproject").generic_string();
+		ASSERT_TRUE(Module->RequestOpenProject(*Editors, Project));
+		EXPECT_FALSE(IsEngineExitRequested());
+		EXPECT_FALSE(TakePendingEditorRelaunchArguments());
+		EXPECT_EQ(Editors->GetNextCloseToolkit(), Inspector);
+		ASSERT_TRUE(Inspector->ResolvePendingClose(Prompt->RequestId, EAssetEditorCloseResponse::Cancel));
+		ASSERT_TRUE(Module->RequestOpenProject(*Editors, Project));
+		EXPECT_TRUE(IsEngineExitRequested());
+		const auto Args = TakePendingEditorRelaunchArguments();
+		ASSERT_TRUE(Args);
+		EXPECT_EQ(*Args, std::vector<std::string>{"--project=" + NormalizeProjectFile(Project)});
+		EXPECT_FALSE(TakePendingEditorRelaunchArguments());
+	}
 
 	TEST_F(FLevelMapLifecycleTests, OpeningCurrentLevelPreservesDirtyWorld)
 	{

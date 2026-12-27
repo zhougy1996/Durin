@@ -25,6 +25,12 @@ namespace Durin::TextureEditor
 	private:
 		friend struct FTextureEditorToolkitTestAccess;
 		auto Bind(DTexture& Texture) -> void;
+		auto CapturePreviewTarget() const
+		{
+			return [Weak = Owner, Key = Target] { return ResolvePreviewTarget(Weak, Key); };
+		}
+		static auto ResolvePreviewTarget(const std::weak_ptr<FTextureEditorToolkit>& Owner, FObjectKey Key)
+			-> std::shared_ptr<FTextureEditorToolkit>;
 		auto UpdatePreview(FTextureEditorToolkit& Editor, DTexture2D* Texture) -> void;
 		auto UpdatePreview(FTextureEditorToolkit& Editor, DVolumeTexture* Texture) -> void;
 		auto UpdateRange(const std::shared_ptr<MBorder>& Slot, std::shared_ptr<MNumericDrag>& Number, uint32& Limit, uint32 Count, uint32 Value,

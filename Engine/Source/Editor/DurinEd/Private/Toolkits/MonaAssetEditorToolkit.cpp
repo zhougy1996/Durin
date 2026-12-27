@@ -25,8 +25,7 @@ namespace Durin
 			.IsCurrent = [Weak] { auto Self = Weak.lock(); return Self && Self->IsEditorOpen(); },
 			.PrepareWrite = [Weak] {
 				auto Self = Weak.lock();
-				return Self && Self->IsEditorOpen() && Self->GetAssetEditorSubsystem()
-					&& Self->GetAssetEditorSubsystem()->GetActiveAssetToolkit() == Self;
+				return Self && Self->IsActiveEditor();
 			},
 			.ReportError = [Weak](std::string Error) {
 				if (auto Self = Weak.lock()) Self->SetError(std::move(Error));
@@ -66,23 +65,36 @@ namespace Durin
 		DURIN_ERROR("Asset editor: {}", Message);
 	}
 
-	auto FMonaAssetEditorToolkit::OpenWorkspace() -> bool
+	auto FMonaAssetEditorToolkit::TryOpenWorkspace(const FMountWindow& Mount) -> bool
 	{
+		if (Window || bOpenFailed || !IsEditorOpen() || IsClosing()) return false;
 		auto Panel = std::make_shared<MWindow>();
 		Panel->SetTitle(GetEditorDisplayName());
+		if (!Mount(Panel, GetWorkspaceContent()))
+		{
+			bOpenFailed = true;
+			SetError("Failed to open the asset editor window.");
+			return false;
+		}
+		// Native creation can dispatch editor callbacks before the window is shown.
+		if (!IsEditorOpen() || IsClosing() || Window)
+		{
+			Panel->SetContent(nullptr);
+			if (Panel->GetNativeWindow()) Panel->RequestDestroyWindow();
+			return false;
+		}
+		Window = Panel;
 		Panel->SetActivationHandler([Weak = weak_from_this()] {
 			auto Self = Weak.lock();
 			return Self && Self->IsEditorOpen() && Self->GetAssetEditorSubsystem()->ActivateAssetToolkit(*Self);
 		});
 		Panel->SetCommandSource([Weak = weak_from_this()] {
 			auto Self = Weak.lock();
-			return Self && Self->IsEditorOpen() ? Self->GetHistoryCommands().Actions : nullptr;
+			return Self && Self->IsActiveEditor() ? Self->GetHistoryCommands().Actions : nullptr;
 		});
 		Panel->SetCloseRequestHandler([Weak = weak_from_this()] {
 			if (auto Self = Weak.lock()) Self->RequestCloseWindow(EAssetEditorCloseReason::AssetEditorHostClosed);
 		});
-		if (!MountEditorWindow(Panel, GetWorkspaceContent(), {1280, 820}, {720, 420})) return false;
-		Window = Panel;
 		Panel->ShowWindow();
 		return true;
 	}
@@ -90,13 +102,10 @@ namespace Durin
 	auto FMonaAssetEditorToolkit::OnTickToolkit(bool bActive) -> void
 	{
 		if (!bActive) FinishActivePropertyEdit(false);
-		if (!Mona::FMonaApplication::IsInitialized() || bOpenFailed) return;
-		if (!Window && !OpenWorkspace())
-		{
-			bOpenFailed = true;
-			SetError("Failed to open the asset editor window.");
-			return;
-		}
+		if (!Mona::FMonaApplication::IsInitialized()) return;
+		if (!Window && !TryOpenWorkspace([](const auto& Panel, const auto& Content) {
+			return MountEditorWindow(Panel, Content, {1280, 820}, {720, 420});
+		})) return;
 		if (Window && !Window->IsMinimized()) RefreshWorkspace();
 		else SuspendPreview();
 	}
@@ -117,8 +126,11 @@ namespace Durin
 	{
 		bOpenFailed = false;
 		if (!Window) return;
-		if (Window->IsMinimized()) Window->RestoreWindow();
-		if (auto Native = Window->GetNativeWindow()) Native->Focus();
+		if (auto Native = Window->GetNativeWindow())
+		{
+			if (Window->IsMinimized()) Window->RestoreWindow();
+			Native->Focus();
+		}
 	}
 
 	auto FMonaAssetEditorToolkit::GetNativeHandle() const -> void*
@@ -134,7 +146,7 @@ namespace Durin
 			Panel->SetCommandSource({});
 			Panel->SetActivationHandler({});
 			Panel->SetCloseRequestHandler({});
-			Panel->RequestDestroyWindow();
+			if (Panel->GetNativeWindow()) Panel->RequestDestroyWindow();
 		}
 	}
 
@@ -199,6 +211,7 @@ namespace Durin
 			: Root->GetArrangedGeometry().GetLocalSize().x;
 		if (Tabs->Refresh(*this, *Asset, Width) && Window) Window->SetTitle(GetEditorDisplayName());
 		UpdatePanels(*Asset);
+		if (!IsEditorOpen()) return;
 		if (StatusBar) StatusBar->Refresh(Width);
 		DetailsView->Tick();
 	}

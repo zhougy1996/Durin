@@ -14,6 +14,7 @@
 #include "Modules/ModuleTestSupport.h"
 #include "NativeTestSupport.h"
 #include "Preview/OrbitAssetPreview.h"
+#include "SceneView.h"
 #include "Import/StaticMeshImportDialog.h"
 #include "Widgets/MonaWidgetRoot.h"
 #include "Asset/AssetCompilingManager.h"
@@ -30,7 +31,7 @@ TEST(FStaticMeshEditorTests, PreviewControllerFramesAndNavigatesDeterministicall
 {
 	Durin::FOrbitAssetPreviewController Controller;
 	const Durin::FBox Bounds(Durin::FVector3(-2.0, -1.0, 3.0), Durin::FVector3(6.0, 5.0, 11.0));
-	Controller.FrameBounds(Bounds);
+	ASSERT_TRUE(Controller.FrameBounds(Bounds));
 	const Durin::FVector3 InitialTarget = Controller.GetTarget();
 	const double InitialDistance = Controller.GetDistance();
 	EXPECT_DOUBLE_EQ(InitialTarget.x, 2.0);
@@ -57,6 +58,31 @@ TEST(FStaticMeshEditorTests, PreviewControllerFramesAndNavigatesDeterministicall
 	EXPECT_DOUBLE_EQ(Controller.GetDistance(), InitialDistance);
 	EXPECT_DOUBLE_EQ(Controller.GetYawDegrees(), -45.0);
 	EXPECT_DOUBLE_EQ(Controller.GetPitchDegrees(), 25.0);
+}
+
+TEST(FStaticMeshEditorTests, OrbitViewRejectsDegenerateBoundsAndFitsNarrowSurfaces)
+{
+	using namespace Durin;
+	FOrbitAssetPreviewViewportClient Client;
+	auto& Controller = Client.GetController();
+	ASSERT_TRUE(Controller.FrameBounds(FBox(FVector3(-1.0), FVector3(1.0))));
+	const double FramedDistance = Controller.GetDistance();
+	EXPECT_FALSE(Controller.FrameBounds(FBox{}));
+	EXPECT_FALSE(Controller.FrameBounds(FBox(FVector3(2.0), FVector3(2.0))));
+	Controller.Zoom(1.f);
+	Controller.Reset();
+	EXPECT_DOUBLE_EQ(Controller.GetDistance(), FramedDistance);
+	EXPECT_EQ(Controller.GetTarget(), FVector3(0.0));
+
+	FSceneViewInitOptions Wide, Narrow;
+	EXPECT_FALSE(Client.CalcSceneViewInitOptions(800, 400, Wide));
+	Client.SetPreviewEnabled(true);
+	ASSERT_TRUE(Client.CalcSceneViewInitOptions(800, 400, Wide));
+	ASSERT_TRUE(Client.CalcSceneViewInitOptions(400, 800, Narrow));
+	EXPECT_GT(Math::Dot(Narrow.ViewLocation, Narrow.ViewLocation), Math::Dot(Wide.ViewLocation, Wide.ViewLocation));
+	EXPECT_DOUBLE_EQ(Controller.GetDistance(), FramedDistance);
+	Client.SetPreviewEnabled(false);
+	EXPECT_FALSE(Client.CalcSceneViewInitOptions(400, 800, Narrow));
 }
 
 TEST(FStaticMeshEditorTests, ModulePublishesMetadataAndRendererWithoutCreatingASharedToolkit)

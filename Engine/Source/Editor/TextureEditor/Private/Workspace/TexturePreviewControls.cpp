@@ -6,15 +6,19 @@
 
 namespace Durin::TextureEditor
 {
+	auto FTextureEditorWorkspace::ResolvePreviewTarget(const std::weak_ptr<FTextureEditorToolkit>& Owner, FObjectKey Key)
+		-> std::shared_ptr<FTextureEditorToolkit>
+	{
+		auto Editor = Owner.lock();
+		auto* Texture = Key.ResolveObjectPtr();
+		return Editor && Editor->IsActiveEditor() && Texture && Editor->GetActiveTexture() == Texture ? Editor : nullptr;
+	}
+
 	auto FTextureEditorWorkspace::Bind(DTexture& Texture) -> void
 	{
 		Target = FObjectKey(&Texture);
 		Viewport->ResetPan();
-		const auto Active = [Weak = Owner, Key = Target]() -> std::shared_ptr<FTextureEditorToolkit> {
-			auto Self = Weak.lock();
-			return Self && Self->IsEditorOpen() && Self->GetActiveTexture() == Key.ResolveObjectPtr()
-				&& Self->GetActiveTexture() ? Self : nullptr;
-		};
+		const auto Active = CapturePreviewTarget();
 		auto Zoom = [Active](float Value) {
 			if (auto Self = Active())
 			{

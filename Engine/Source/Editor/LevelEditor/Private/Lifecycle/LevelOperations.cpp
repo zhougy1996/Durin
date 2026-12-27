@@ -12,6 +12,7 @@
 #include "Panels/MonaDetails.h"
 #include "Project/Project.h"
 #include "Settings/LevelEditorWorkspaceSettings.h"
+#include "Toolkits/ToolkitManager.h"
 #include "Transactions/Transactor.h"
 #include "Viewport/CombinedTransformGizmo.h"
 #include "Workspace/LevelEditorContext.h"
@@ -245,7 +246,18 @@ namespace Durin::LevelEditor
 		{
 		case ELevelOperation::OpenLevel: return FEditorFileUtils::LoadMap(Request->TargetPath);
 		case ELevelOperation::CloseLevel: return CloseCurrentLevel();
-		case ELevelOperation::OpenProject: RelaunchEditorForProject(Request->TargetPath); break;
+		case ELevelOperation::OpenProject:
+			// An asset window can start a close while the map prompt is open.
+			for (const auto& Toolkit : FToolkitManager::Get().GetToolkits(GetAssetEditorSubsystem()))
+			{
+				if (!Toolkit->PrepareForExit())
+				{
+					SetError("Finish the pending editor operation before switching projects.");
+					return false;
+				}
+			}
+			RelaunchEditorForProject(Request->TargetPath);
+			break;
 		case ELevelOperation::SaveAs: break;
 		}
 		return true;
