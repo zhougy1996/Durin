@@ -191,7 +191,7 @@ namespace Durin
 			auto VisitTag(DStructBase* Owner, const ObjectPackage::FPropertyTag& Tag,
 				FReferenceExtractionContext Context, const std::string& Path, uint32 Depth) -> FReferenceResult
 			{
-				const auto Binding = ResolvePropertyForLoad(Owner, Tag.FieldName, TypeKind(Tag.Type), TypeSignature(Tag.Type));
+				const auto Binding = ResolvePropertyForLoad(Owner, Tag);
 				if (Binding.Route == EPropertyLoadRoute::Removed)
 				{
 					if (RemovedImports) CollectRemovedImports(Tag.Value);

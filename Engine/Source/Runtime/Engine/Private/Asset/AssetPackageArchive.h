@@ -4,6 +4,7 @@
 #include "Misc/UnifiedError.h"
 #include "Asset/LoadErrors.h"
 #include "EngineAPI.h"
+#include "AssetPackageLinkerSchema.h"
 
 #include "AssetRegistry/Catalog.h"
 #include "Asset/PackageResource.h"
@@ -34,11 +35,14 @@ namespace Durin::AssetPrivate
 	class FPackageLoadContext
 	{
 	public:
+		LinkerSchema::FLoadSchema Schema;
 		uint64 DiscardedFieldCount = 0;
 		auto IsError() const -> bool { return Failure.has_value(); }
 		auto GetError() const -> const UnifiedError::FError& { require(Failure); return *Failure; }
 		ENGINE_API auto Fail(UnifiedError::FError Error, std::string_view ObjectPath = {}) -> void;
 
+		// Fields and nested records have unique, ordered (declaring type, name)
+		// keys as produced by the reader and preserved by name fixup.
 		// Applies fields only; graph construction, PostLoad and rollback belong to
 		// the loader. Failed contexts do no further work. Serializer writes are in-place.
 		// OnValidatedValues consumes restoration evidence while the archive is alive;

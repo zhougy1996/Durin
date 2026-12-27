@@ -75,7 +75,9 @@ namespace Durin
 	{
 		if (!IsValid()) return std::unexpected(EAuthoredOverrideFailureReason::StaleTraversal);
 		FAuthoredOverridePath Result;
-		for (const auto& Segment : GetSegments())
+		const auto Segments = GetSegments();
+		Result.reserve(Segments.size());
+		for (const auto& Segment : Segments)
 		{
 			switch (Segment.Kind)
 			{
@@ -1097,18 +1099,15 @@ namespace Durin
 	{
 		if (!OverrideRestoration) return;
 		auto& Context = *OverrideRestoration;
-		if (Context.Reason != EOverrideRestoreFallbackReason::None) return;
+		if (IsError() || Context.Reason == EOverrideRestoreFallbackReason::FilteredContext) return;
 		auto Path = PropertyChain.GetVisitorPath().ToDurablePath();
-		if (IsError() || ObjectScopes.empty() || !Path || Path->empty()
+		if (ObjectScopes.empty() || !Path || Path->empty()
 			|| Path->size() > ArchiveMaxDepth || Context.Candidates.size() >= ArchiveMaxFields
 			|| Path->back().Kind != EAuthoredOverridePathTokenKind::Field)
 		{
-			Context.Reason = EOverrideRestoreFallbackReason::UnsupportedPath;
-			Context.Candidates.clear();
+			Fail(EArchiveFailureCode::InvalidData, "Cannot record the overridden property path.");
 			return;
 		}
-		for (const auto& Candidate : Context.Candidates)
-			if (IsAuthoredOverridePathPrefix(Candidate.Path, *Path)) return;
 		Context.PathVisits += Path->size();
 		Context.Candidates.push_back({std::move(*Path), EAuthoredOverrideProvenance::Forced});
 	}
@@ -1126,7 +1125,8 @@ namespace Durin
 	auto FOverriddenPropertyRestoreContext::IsEligible() const -> bool
 	{
 		const auto Current = Traversal.lock();
-		return bComplete && Reason == EOverrideRestoreFallbackReason::None
+		return bComplete && Reason != EOverrideRestoreFallbackReason::FilteredContext
+			&& Reason != EOverrideRestoreFallbackReason::ArchiveFailure
 			&& Current && Current->Revision == TraversalRevision;
 	}
 

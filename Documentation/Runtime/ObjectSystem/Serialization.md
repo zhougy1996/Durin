@@ -186,8 +186,8 @@ and unbalanced scopes fail deterministically. Except for Duplicate, structured
 archives reject a repeated declaring type and field name within the same
 open record, even if the logical type changes. Closing the record releases
 its sibling identities. Reopening a container selector starts a new record
-where the archive permits it. Package capture checks positional order,
-and loading rejects repeated consumption of an element. Duplicate keeps
+where the archive permits it. Package capture and loading both require
+ascending container indices and each Map key before its value. Duplicate keeps
 the active property chain for diagnostics and replays values in order.
 Matching order and meaning are the serializer's responsibility. Exact byte
 consumption cannot detect a same-size substitution.
@@ -240,6 +240,25 @@ residency. Cooked native fields absent from reflection are admitted only as
 provisional compatibility candidates; the exact cooked Archive manifest and
 complete field consumption validate them before publication. Cooked loads do
 not restore authored-override intent.
+
+Package loading accepts named fields in serializer order. Export and nested
+Struct tags are unique and sorted by declaring type and field name. After
+resolving legacy names, the loader restores that order only where needed
+and rejects collisions before creating objects. The archive checks the first
+unread tag, then uses binary search for a later key. Only a successful
+out-of-order read needs a bitmap. Missing fields leave the cursor unchanged.
+Unread tags must resolve to removed fields in authored packages. Cooked
+packages require every tag to be consumed.
+
+Each package load shares reflected bindings across schema validation,
+dependency traversal, object serialization and override restoration. A binding
+uses the normalized declaring type, stored field name and interned property
+type. The same name can select a current property in one array element and
+a historical conversion in another. The loader compares type parameters
+directly, including nested Array and Map types. Native fields still supply
+their descriptors on each call. Native Array and Map parameters must match
+stored Struct versions even for empty containers. Text signatures serve
+schema inspection and catalog output only.
 
 `FArchiveLogicalTypeDescriptor` describes fixed-width scalars, enums, String,
 Name, Guid, bytes, hard and soft objects, structs, Array, Map, and fixed arrays

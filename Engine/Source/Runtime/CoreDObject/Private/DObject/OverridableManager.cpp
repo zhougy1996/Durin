@@ -356,27 +356,36 @@ namespace Durin
 		}
 	}
 
+	namespace
+	{
+		auto ValidateReplacements(DObject& Object, std::vector<FAuthoredOverrideEntry>& Entries,
+			FAuthoredOverrideDiagnostic* OutDiagnostic) -> bool
+		{
+			for (const auto& Entry : Entries)
+			{
+				if (Entry.Provenance != EAuthoredOverrideProvenance::Forced)
+				{
+					if (OutDiagnostic) *OutDiagnostic = {.Reason = EAuthoredOverrideFailureReason::InvalidProvenance};
+					return false;
+				}
+				if (!ValidateAuthoredOverridePath(&Object, Entry.Path, OutDiagnostic)) return false;
+			}
+			std::ranges::sort(Entries, PathLess);
+			for (size_t Index = 1; Index < Entries.size(); ++Index)
+			{
+				if (CompareAuthoredOverridePaths(Entries[Index - 1].Path, Entries[Index].Path) != 0) continue;
+				if (OutDiagnostic) *OutDiagnostic = {.Reason = EPathError::DuplicatePath};
+				return false;
+			}
+			return true;
+		}
+	}
+
 	auto FOverridableManager::RestoreOverriddenPropertyOperation(DObject& Object, std::span<const FAuthoredOverrideEntry> Entries,
 		FAuthoredOverrideDiagnostic* OutDiagnostic) -> bool
 	{
-		for (const FAuthoredOverrideEntry& Entry : Entries)
-		{
-			if (Entry.Provenance != EAuthoredOverrideProvenance::Forced)
-			{
-				if (OutDiagnostic) *OutDiagnostic = {
-					.Reason = EAuthoredOverrideFailureReason::InvalidProvenance};
-				return false;
-			}
-			if (!ValidateAuthoredOverridePath(&Object, Entry.Path, OutDiagnostic)) return false;
-		}
 		std::vector<FAuthoredOverrideEntry> Sorted(Entries.begin(), Entries.end());
-		std::ranges::sort(Sorted, PathLess);
-		for (size_t Index = 1; Index < Sorted.size(); ++Index)
-		{
-			if (CompareAuthoredOverridePaths(Sorted[Index - 1].Path, Sorted[Index].Path) != 0) continue;
-			if (OutDiagnostic) *OutDiagnostic = {.Reason = EPathError::DuplicatePath};
-			return false;
-		}
+		if (!ValidateReplacements(Object, Sorted, OutDiagnostic)) return false;
 		Publish(Object, std::move(Sorted));
 		if (OutDiagnostic) OutDiagnostic->Reset();
 		return true;
@@ -404,16 +413,21 @@ namespace Durin
 		};
 		if (!Context || !Context->IsEligible()) return Fail(EAuthoredOverrideFailureReason::ArchiveFailure);
 		auto* Object = Context->Target.ResolveObjectPtr();
-		if (!Object || Object->IsTemplateObject()) return Fail(EAuthoredOverrideFailureReason::InvalidObject);
-		if (!Object->GetClass() || !Object->GetClass()->UsesDefaultObjectSerializer(*Object))
-			return Fail(EAuthoredOverrideFailureReason::SchemaMismatch);
-		for (const auto& [Name, Key] : Context->Types)
+		if (!Object) return Fail(EAuthoredOverrideFailureReason::InvalidObject);
+		if (Context->Reason == EOverrideRestoreFallbackReason::None)
 		{
-			DStructBase* Current = FindClassByQualifiedName(Name);
-			if (!Current) Current = FindStructByQualifiedName(Name);
-			if (!Current || Key.ResolveObjectPtr() != Current) return Fail(EAuthoredOverrideFailureReason::SchemaMismatch);
+			if (Object->IsTemplateObject()) return Fail(EAuthoredOverrideFailureReason::InvalidObject);
+			if (!Object->GetClass() || !Object->GetClass()->UsesDefaultObjectSerializer(*Object))
+				return Fail(EAuthoredOverrideFailureReason::SchemaMismatch);
+			for (const auto& [Name, Key] : Context->Types)
+			{
+				DStructBase* Current = FindClassByQualifiedName(Name);
+				if (!Current) Current = FindStructByQualifiedName(Name);
+				if (!Current || Key.ResolveObjectPtr() != Current) return Fail(EAuthoredOverrideFailureReason::SchemaMismatch);
+			}
+			std::ranges::sort(Context->Candidates, PathLess);
 		}
-		std::ranges::sort(Context->Candidates, PathLess);
+		else if (!ValidateReplacements(*Object, Context->Candidates, OutDiagnostic)) return false;
 		Publish(*Object, std::move(Context->Candidates));
 		if (OutDiagnostic) OutDiagnostic->Reset();
 		return true;

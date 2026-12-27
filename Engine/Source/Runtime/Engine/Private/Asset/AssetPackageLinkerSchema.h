@@ -8,7 +8,7 @@
 #include "DObject/PackageFormat.h"
 #include "DObject/DurinPropertyTypes.h"
 
-namespace Durin { class DStructBase; class DClass; }
+namespace Durin { class DStructBase; class DClass; struct FArchiveLogicalTypeDescriptor; }
 
 namespace Durin::AssetPrivate::LinkerSchema
 {
@@ -23,11 +23,30 @@ namespace Durin::AssetPrivate::LinkerSchema
 	};
 
 	// One compatibility rule shared by linker admission and the load Archive.
-	auto ResolvePropertyForLoad(DStructBase* Owner, std::string_view StoredName,
-		DurinCodeGen::EPropertyGenFlags Kind, std::string_view Signature) -> FPropertyLoadBinding;
-
+	auto ResolvePropertyForLoad(DStructBase* Owner, const ObjectPackage::FPropertyTag& Tag) -> FPropertyLoadBinding;
+	auto MatchesNativeType(const FArchiveLogicalTypeDescriptor& Input, ObjectPackage::FPropertyTypeName Type) -> bool;
 	auto TypeKind(ObjectPackage::FPropertyTypeName Type) -> DurinCodeGen::EPropertyGenFlags;
-	auto ResolveTag(const ObjectPackage::FPropertyTag& Tag) -> FPropertyLoadBinding;
+
+	// One package application owns the bindings. Native descriptors remain specific to each Serialize call.
+	class FLoadSchema
+	{
+	public:
+		auto FindOwner(FName Name) -> DStructBase*;
+		auto Resolve(const ObjectPackage::FPropertyTag& Tag) -> FPropertyLoadBinding;
+	private:
+		// Adjacent native fields and repeated struct elements usually share an owner.
+		FName LastOwnerName;
+		DStructBase* LastOwner = nullptr;
+
+		using FKey = std::tuple<std::string, std::string, ObjectPackage::FPropertyTypeName>;
+		std::map<FKey, FPropertyLoadBinding, std::less<>> Bindings;
+	};
+
+	// DAST orders both names by unsigned bytes. Redirects can change either name.
+	inline auto TagKey(const ObjectPackage::FPropertyTag& Tag) -> std::pair<std::string_view, std::string_view>
+	{
+		return {Tag.DeclaringType, Tag.FieldName};
+	}
 
 	// Fixups precede object construction and preserve original identities as
 	// evidence. A failed candidate is discarded; evidence is replaced on success.
