@@ -52,7 +52,7 @@ public float3 EvaluatePBRDirectLighting(
     float3 base = (diffuse * diffuseWeight + distribution * visibility * fresnel) * lightRadiance * NoL;
     float c = saturate(clearCoat);
     if (c == 0.0) return base;
-    float rc = clamp(clearCoatRoughness, 0.045, 1.0);
+    float rc = clamp(clearCoatRoughness, MinPerceptualRoughness, 1.0);
     float ac2 = rc * rc * rc * rc;
     float term = (1.0 - NoH2) + NoH2 * ac2;
     float Dc = ac2 / (Pi * term * term);

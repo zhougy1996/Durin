@@ -148,7 +148,8 @@ TEST(FMaterialRenderingTests, SpecularAARoughnessFilteringIsFiniteBoundedAndMono
 	EXPECT_FLOAT_EQ(Durin::FilterSpecularRoughness(0.2f, 0.0f), 0.2f);
 	EXPECT_FLOAT_EQ(
 		Durin::FilterSpecularRoughness(0.2f, 100.0f, false), 0.2f);
-	EXPECT_FLOAT_EQ(Durin::FilterSpecularRoughness(0.0f, 0.0f), 0.045f);
+	EXPECT_FLOAT_EQ(Durin::FilterSpecularRoughness(0.0f, 0.0f), 0.0f);
+	EXPECT_FLOAT_EQ(Durin::FilterSpecularRoughness(0.02f, 0.0f), 0.02f);
 	EXPECT_FLOAT_EQ(Durin::FilterSpecularRoughness(2.0f, 0.0f), 1.0f);
 
 	const float LowVariance =

@@ -179,7 +179,7 @@ namespace Durin
 		float Roughness, float NormalVariance, bool bEnabled) -> float
 	{
 		const float AuthoredRoughness = std::isfinite(Roughness)
-			? std::clamp(Roughness, MinPerceptualRoughness, 1.0f)
+			? std::clamp(Roughness, 0.0f, 1.0f)
 			: 0.5f;
 		if (!bEnabled) return AuthoredRoughness;
 		const float FiniteVariance = std::isfinite(NormalVariance)
@@ -187,10 +187,7 @@ namespace Durin
 		const float KernelRoughnessSquared = std::min(
 			2.0f * SpecularAAVarianceScale * FiniteVariance,
 			SpecularAAKernelThreshold);
-		return std::clamp(
-			std::sqrt(AuthoredRoughness * AuthoredRoughness
-				+ KernelRoughnessSquared),
-			MinPerceptualRoughness, 1.0f);
+		return std::sqrt(std::min(AuthoredRoughness * AuthoredRoughness + KernelRoughnessSquared, 1.0f));
 	}
 
 	auto EvaluatePBREnvironmentLighting(
@@ -201,7 +198,7 @@ namespace Durin
 		const float Metallic = std::isfinite(Input.Metallic)
 			? std::clamp(Input.Metallic, 0.0f, 1.0f) : 0.0f;
 		const float Roughness = std::isfinite(Input.Roughness)
-			? std::clamp(Input.Roughness, MinPerceptualRoughness, 1.0f) : 0.5f;
+			? std::clamp(Input.Roughness, 0.0f, 1.0f) : 0.5f;
 		const float AmbientOcclusion = std::isfinite(Input.AmbientOcclusion)
 			? std::clamp(Input.AmbientOcclusion, 0.0f, 1.0f) : 1.0f;
 		const float NoV = std::isfinite(Input.NoV)

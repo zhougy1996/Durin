@@ -209,8 +209,8 @@ present a partial image or select another lighting owner. No
 view may sample stale attachments from another view or extent.
 
 The four GBuffer records cost 16 bytes per pixel, or 33,177,600 bytes at
-1920x1080. Coat channels use UNorm8 with error <=1/510 before roughness clamps
-to [0.045,1]. Both models retain the same two octahedral normals. Scene Color/depth and final SDR output are accounted separately.
+1920x1080. Base and coat roughness use the full UNorm8 range with error <=1/510.
+Only direct GGX evaluation applies a minimum roughness. Both models retain the same two octahedral normals. Scene Color/depth and final SDR output are accounted separately.
 Allocation and retention follow [frame resource lifetimes](RendererFramePreparation.md#resource-lifetime-classes);
 feature byte costs do not define independent cache quotas.
 

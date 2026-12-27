@@ -48,7 +48,7 @@ public FGBufferRecord DecodeGBuffer(
     result.effectiveOpacity = 1.0;
     result.flags = (uint)round(saturate(surface.a) * 255.0);
     result.clearCoat = (result.flags & 3u) == 2u ? saturate(modelData.r) : 0.0;
-    result.clearCoatRoughness = clamp(modelData.g, 0.045, 1.0);
+    result.clearCoatRoughness = modelData.g;
     return result;
 }
 

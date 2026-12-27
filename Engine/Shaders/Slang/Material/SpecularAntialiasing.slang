@@ -1,6 +1,5 @@
 module SpecularAntialiasing;
 
-internal static const float MinPerceptualRoughness = 0.045;
 internal static const float SpecularAAVarianceScale = 0.15;
 internal static const float SpecularAAKernelThreshold = 0.20;
 
@@ -16,17 +15,14 @@ public float FilterSpecularRoughnessFromVariance(
     float normalVariance)
 {
     float roughness = isfinite(authoredRoughness)
-        ? clamp(authoredRoughness, MinPerceptualRoughness, 1.0)
+        ? saturate(authoredRoughness)
         : 0.5;
     if (!isfinite(normalVariance))
         return roughness;
     float kernelRoughnessSquared = min(
         2.0 * SpecularAAVarianceScale * max(normalVariance, 0.0),
         SpecularAAKernelThreshold);
-    return clamp(
-        sqrt(roughness * roughness + kernelRoughnessSquared),
-        MinPerceptualRoughness,
-        1.0);
+    return sqrt(saturate(roughness * roughness + kernelRoughnessSquared));
 }
 
 public float FilterSpecularRoughness(

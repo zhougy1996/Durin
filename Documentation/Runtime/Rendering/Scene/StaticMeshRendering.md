@@ -229,7 +229,9 @@ masked-shadow fragment entry points and imports the same surface, specular-AA,
 directional-shadow, forward-lighting, and PBR helpers. `Lighting.PBRLighting` owns the pass-independent
 Cook-Torrance GGX direct-light and split-sum environment-light evaluations.
 The direct GGX distribution relies on the canonical minimum perceptual
-roughness of `0.045` for finite evaluation and uses
+roughness of `0.045` for finite evaluation. This floor is local to the direct BRDF.
+Flat surfaces with zero roughness can sample mip zero of the environment.
+The distribution uses
 `(1 - NoH^2) + NoH^2 * alpha^2` for its denominator term. It does not apply a
 separate denominator floor that would reshape low-roughness highlights;
 the shared surface material module instead derives a bounded normal variance

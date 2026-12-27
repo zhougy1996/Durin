@@ -154,7 +154,7 @@ public float3 EvaluateSurfaceEnvironmentLighting(
         frame.NoV, irradiance, prefiltered, environmentBrdf);
     float c = saturate(clearCoat);
     if (c == 0.0) return base;
-    float rc = clamp(clearCoatRoughness, 0.045, 1.0);
+    float rc = clearCoatRoughness;
     float3 coatPrefiltered = prefilteredTexture.SampleLevel(environmentSampler, reflection,
         rc * environmentControl.y).rgb * environmentControl.x;
     float2 coatBrdf = brdfLutTexture.Sample(environmentSampler, float2(frame.NoV, rc)).rg;
