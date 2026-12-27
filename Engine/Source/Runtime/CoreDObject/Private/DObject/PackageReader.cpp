@@ -1,4 +1,5 @@
 #include "DObject/AssetManagementSerialization.h"
+#include "DObject/PackageContainer.h"
 #include "PackageFormatInternal.h"
 #include "DObject/PackageFormat.h"
 
@@ -316,14 +317,13 @@ namespace Durin::ObjectPackage
 			return true;
 		}
 
-		auto ReadValue(FBinaryReader& Reader, FValueReader& State, const FLinkerTables& Linker, FPropertyTypeName Type, FSerializedValue& Out, uint32 Depth,
-			FPackageReaderResult* Diagnostic, std::string Path,
+		auto ReadValue(FBinaryReader& Reader, FValueReader& State, const FLinkerTables& Linker, FPropertyTypeName Type, FSerializedValue& Value, uint32 Depth,
+			FPackageReaderResult* Diagnostic, const std::string& Path,
 			bool bAllowBaseline = false, bool bAllowTypeDefault = false) -> bool
 		{
 			const auto& Names = Linker.Names;
 			if (Depth > DastMaximumValueDepth) return Fail(Diagnostic,
 				EPackageReaderFailure::LimitExceeded, EPackageReaderReason::ValueDepth, Path);
-			FSerializedValue Value;
 			switch (Type.GetKind())
 			{
 			case EValueKind::Bool:
@@ -408,40 +408,48 @@ namespace Durin::ObjectPackage
 			}
 			case EValueKind::FixedArray:
 			case EValueKind::Array:
+			case EValueKind::Map:
 			{
 				uint64 Count = 0;
 				if (!Reader.ReadVarUInt(Count) || Count > DastMaximumContainerElements
 					|| (Type.GetKind() == EValueKind::FixedArray && Count != Type.GetNumericParameter())) return false;
-				for (uint64 Index = 0; Index < Count; ++Index)
+				const auto Types = Type.GetParameters();
+				const bool Map = Type.GetKind() == EValueKind::Map;
+				const FContainerLayout Layout(Type);
+				if (Layout.IsPacked())
 				{
-					FSerializedValue Child;
-					if (!ReadValue(Reader, State, Linker, Type.GetParameter(0), Child, Depth + 1,
-						Diagnostic, Path + "[" + std::to_string(Index) + "]", false, bAllowTypeDefault)) return false;
-					Value.Elements.push_back(std::move(Child));
+					// Every scalar consumes at least one byte on the wire.
+					if (Count * Types.size() > Reader.GetRemainingBytes()) return false;
+					Value.Bytes.resize(Count * Layout.GetStride());
 				}
-				break;
-			}
-			case EValueKind::Map:
-			{
-				FByteBuffer PreviousKey;
-				uint64 Count = 0;
-				if (!Reader.ReadVarUInt(Count) || Count > DastMaximumContainerElements) return false;
-				for (uint64 Index = 0; Index < Count; ++Index)
-					for (uint32 Part = 0; Part < 2; ++Part)
+				FCanonicalMapKeyWriter PreviousKey, Key;
+				FSerializedValue Scalar;
+				for (size_t Index = 0; Index < Count; ++Index)
+				{
+					for (size_t Side = 0; Side < Types.size(); ++Side)
 					{
-						FSerializedValue Child;
-						if (!ReadValue(Reader, State, Linker, Type.GetParameters()[Part], Child, Depth + 1,
-							Diagnostic, Path + "[" + std::to_string(Index) + "]", false, Part == 1 && bAllowTypeDefault)) return false;
-						if (Part == 0)
+						auto& Child = Layout.IsPacked() ? Scalar : Value.Elements.emplace_back();
+						if (Layout.IsPacked())
 						{
-							FByteBuffer Key;
-							if (!BuildCanonicalMapKeyToken(Type.GetParameter(0), Child, Key)
-								|| (Index != 0 && !(PreviousKey < Key)))
-								return Fail(Diagnostic, EPackageReaderFailure::NonCanonical, EPackageReaderReason::NonCanonicalBytes, Path);
-							PreviousKey = std::move(Key);
+							if (!ReadValue(Reader, State, Linker, Types[Side], Child, Depth + 1, Diagnostic, Path))
+							{
+								if (Diagnostic) Diagnostic->LogicalPath = Path + "[" + std::to_string(Index) + "]";
+								return false;
+							}
+							Layout.StoreScalar(Value.Bytes, Index, Side, Child);
 						}
-						Value.Elements.push_back(std::move(Child));
+						else if (!ReadValue(Reader, State, Linker, Types[Side], Child, Depth + 1, Diagnostic,
+							Path + "[" + std::to_string(Index) + "]", false, bAllowTypeDefault && (!Map || Side == 1))) return false;
+						if (Map && Side == 0)
+						{
+							Key.Reset();
+							if (!AppendCanonicalMapKey(Types[0], Child, Key)
+								|| (Index && CompareKeyTokens(PreviousKey.GetBytes(), Key.GetBytes()) >= 0))
+								return Fail(Diagnostic, EPackageReaderFailure::NonCanonical, EPackageReaderReason::NonCanonicalBytes, Path);
+							std::swap(PreviousKey, Key);
+						}
 					}
+				}
 				break;
 			}
 			case EValueKind::HardReference:
@@ -507,7 +515,6 @@ namespace Durin::ObjectPackage
 				break;
 			}
 			}
-			Out = std::move(Value);
 			return true;
 		}
 

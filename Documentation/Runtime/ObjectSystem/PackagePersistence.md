@@ -118,6 +118,34 @@ against the completed import table during materialization, independent of
 field order. Missing entries produce a null index. See the
 [asset reference model](../Assets/Packages/AssetPackages.md#reference-model).
 
+### Detached container storage
+
+`DObject/PackageContainer.h` defines `FContainerLayout`. The interned type
+selects one storage form for every Array, FixedArray or Map. A row is one
+element or one key followed by its value. When every part is Bool, Byte,
+a fixed-width integer, a float or an Enum, `FSerializedValue::Bytes` stores
+contiguous rows in little-endian order without padding or a count prefix.
+Enums use their declared underlying width. Bool accepts only zero and one.
+All other containers use `Elements`, with adjacent key and value nodes for
+Maps. Nested containers choose independently. A node may never carry both.
+
+Capture allocates the packed span after checking the harvested count.
+On little-endian hosts a reflected dynamic array of plain integers or
+floating-point values can supply the entire span in one operation. This
+requires contiguous random access and a direct element layout. Harvest
+checks the count and depth without reading individual values. Export
+copies the bytes and both passes advance the same logical scope positions.
+Other archives retain element traversal, as do fixed arrays with per-index
+save decisions, enums, custom accessors and non-contiguous containers.
+
+Count and stride determine the storage extent. The writer validates shape
+before traversal and the reader decodes into the same layout. The load
+archive reuses one scalar scratch value because a scalar has no nested
+scopes. Reference, bulk and override walks only need the explicit children.
+The DAST v18 codec still emits typed values with variable-length integers,
+canonical floating-point bits and canonical Map order. The packed memory
+layout is local to the detached linker.
+
 ## Operation Lifetime and Completion
 
 `FSavePackageContext::SaveAsync(Package)` returns

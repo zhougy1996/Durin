@@ -156,8 +156,10 @@ validating table indices and Outer topology.
 type tags, sortable signed and unsigned integers, zero-normalized IEEE floating
 values, strings, names, GUIDs, enum storage, and Struct field framing. Both the
 live reflected-property entry and construct-free decoded values use this
-writer. Token construction is transactional: an unsupported type or invalid
-shape leaves the caller's prior output unchanged. The live reflected APIs return
+writer. Property comparison and canonical archive traversal collect borrowed
+entries in one pass. Each traversal owns one contiguous token buffer. Entries
+store offsets and lengths while the buffer grows, then sort by unsigned byte
+order. A failed token build leaves the caller's prior output unchanged. The live reflected APIs return
 `std::expected<void, FReflectedMapKeyError>`, with typed failure reasons, owned property identities,
 array bounds, and an outer-to-inner property/index route. The detached package
 API returns `std::expected<void, FCanonicalMapKeyError>`. Neither API accepts diagnostic string
@@ -408,7 +410,13 @@ nonempty save overrides bypass default pairing and comparison.
 versions, bulk descriptors and field schema. Cook repeats harvest after pruning
 unreachable exports. Schema evidence records named fields with parent scope,
 container counts and canonical Map tokens. Scalar array elements have no
-individual harvest records. Harvest propagates required, reference and bulk
+individual harvest records. A save shares one declaration and lazily interned
+linker type across occurrences of the same reflected property. Native fields
+retain per-occurrence descriptors because the live serializer defines their
+schema. Each Map token records the key scope and an end offset in the shared
+byte buffer. The writer verifies container counts before reserving output
+storage and checks key ordinals and bytes before writing entries.
+Harvest propagates required, reference and bulk
 flags to enclosing fields. Identical reflected values can advance past their
 schema without serializing again. Omitted fields containing hard or weak
 references or bulk still verify dependency and storage evidence without

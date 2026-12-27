@@ -52,6 +52,7 @@ namespace Durin::ObjectPackage
 		COREDOBJECT_API auto WriteGuid(const FGuid& Value) -> void;
 		COREDOBJECT_API auto WriteStructField(uint32 Ordinal, uint32 ArrayIndex) -> void;
 
+		auto Reset() -> void { Bytes.clear(); }
 		auto GetBytes() const -> FByteView { return Bytes; }
 		auto TakeBytes() -> FByteBuffer { return std::move(Bytes); }
 

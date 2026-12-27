@@ -6294,7 +6294,7 @@ TEST_F(FPackageAssetTests, StructuredLoadRejectsMalformedContainerConsumption)
 	} Cleanup{Asset->GetPackage()};
 	ObjectPackage::FPropertyTag Field{.DeclaringType = "Tests::DAuthoredArchiveAssetForTest", .FieldName = "Probe",
 		.Type = ObjectPackage::FPropertyTypeName::TryIntern(ObjectPackage::EValueKind::Array, {}, 0, std::array{ObjectPackage::FPropertyTypeName::TryIntern(ObjectPackage::EValueKind::I32)})};
-	Field.Value.Elements = {{.Signed = 17}, {.Signed = 29}};
+	Field.Value.Bytes = {std::byte{17}, {}, {}, {}, std::byte{29}, {}, {}, {}};
 	ObjectPackage::FLinkerTables Linker;
 	FArchiveState Context;
 	Context.bCooking = Context.bFilterEditorOnly = true;

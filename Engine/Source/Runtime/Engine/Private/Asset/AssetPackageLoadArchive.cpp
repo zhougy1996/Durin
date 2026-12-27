@@ -1,4 +1,5 @@
 #include "DObject/PackageFormat.h"
+#include "DObject/PackageContainer.h"
 #include "AssetPackageArchive.h"
 #include <exception>
 #include "Misc/UnifiedError.h"
@@ -249,7 +250,7 @@ namespace Durin::AssetPrivate
 				if (StoredKind == K::Array || StoredKind == K::Map)
 				{
 					if (Kind != P::UInt64 || Scope.Cursor != 0) { Invalid("Containers require one unsigned 64-bit count read."); return true; }
-					*static_cast<uint64*>(Out) = Scope.Value->Elements.size() / (StoredKind == K::Map ? 2 : 1);
+					*static_cast<uint64*>(Out) = Scope.Count;
 					++Scope.Cursor;
 					return true;
 				}
@@ -389,11 +390,11 @@ namespace Durin::AssetPrivate
 				{
 					const auto& Parent = Scopes.back();
 					if (Parent.Type.GetKind() == K::Map
-						&& Index < Parent.Value->Elements.size() / 2)
+						&& Index < Parent.Count)
 					{
 						FByteBuffer Token;
 						if (const auto Result = ObjectPackage::BuildCanonicalMapKeyToken(
-							Parent.Type.GetParameter(0), Parent.Value->Elements[static_cast<size_t>(Index) * 2], Token); !Result)
+							Parent.Type.GetParameter(0), Parent.Container.At(*Parent.Value, Index, 0, Scalar), Token); !Result)
 							Invalid(ObjectPackage::ToString(Result.error()));
 						else NotifyCanonicalMapKey(Index, Token);
 					}
@@ -414,6 +415,8 @@ namespace Durin::AssetPrivate
 				std::vector<uint8> Consumed;
 				uint64 Layout = 0;
 				size_t ComponentOffset = 0;
+				ObjectPackage::FContainerLayout Container;
+				size_t Count = 0;
 				std::vector<FName> DeprecatedProperties;
 
 				auto IsIntrinsicComponent() const -> bool
@@ -429,7 +432,17 @@ namespace Durin::AssetPrivate
 			auto PushValue(ObjectPackage::FPropertyTypeName Type, const ObjectPackage::FSerializedValue& Value) -> void
 			{
 				FLoadScope Scope{.Type = Type, .Value = &Value};
-				if (Type.GetKind() == K::Intrinsic) Scope.Layout = Type.GetNumericParameter();
+				const auto Kind = Type.GetKind();
+				if (Kind == K::Intrinsic) Scope.Layout = Type.GetNumericParameter();
+				if (Kind == K::Array || Kind == K::FixedArray || Kind == K::Map)
+				{
+					Scope.Container = ObjectPackage::FContainerLayout(Type);
+					const auto Count = Scope.Container.Count(Value);
+					if (!Count || *Count > ObjectPackage::DastMaximumContainerElements
+						|| (Kind == K::FixedArray && *Count != Type.GetNumericParameter()))
+					{ Invalid("Invalid container storage."); Scopes.emplace_back(); return; }
+					Scope.Count = *Count;
+				}
 				Scopes.push_back(std::move(Scope));
 			}
 
@@ -439,13 +452,13 @@ namespace Durin::AssetPrivate
 				auto& Parent = Scopes.back();
 				const size_t Arity = Kind == K::Map ? 2 : 1;
 				if (Parent.Type.GetKind() != Kind || Parent.Type.GetParameters().size() != Arity
-					|| Index >= Parent.Value->Elements.size() / Arity || (Kind != K::FixedArray && Parent.Cursor != 1))
+					|| Index >= Parent.Count || (Kind != K::FixedArray && Parent.Cursor != 1))
 				{ Invalid("Invalid container element scope or missing count read."); Scopes.emplace_back(); return; }
-				if (Parent.Consumed.empty()) Parent.Consumed.resize(Parent.Value->Elements.size(), 0);
+				if (Parent.Consumed.empty()) Parent.Consumed.resize(Parent.Count * Arity, 0);
 				const size_t Position = static_cast<size_t>(Index) * Arity + Side;
 				if (Parent.Consumed[Position]) { Invalid("Container element was consumed twice."); Scopes.emplace_back(); return; }
 				Parent.Consumed[Position] = 1;
-				PushValue(Parent.Type.GetParameters()[Side], Parent.Value->Elements[Position]);
+				PushValue(Parent.Type.GetParameters()[Side], Parent.Container.At(*Parent.Value, Index, Side, Scalar));
 			}
 
 			auto EnterIntrinsicField(const FArchiveFieldDescriptor& Descriptor) -> void
@@ -502,7 +515,7 @@ namespace Durin::AssetPrivate
 					else
 					{
 						const size_t Count = Scope.Layout != 0 ? (Scope.Layout == 5 ? 3 : Scope.Layout == 1 ? 2 : Scope.Layout == 2 ? 3 : 4)
-							: Kind == K::Struct ? Scope.Value->Properties.size() : Scope.Value->Elements.size();
+							: Kind == K::Struct ? Scope.Value->Properties.size() : Scope.Count * (Kind == K::Map ? 2 : 1);
 						if ((Kind == K::Array || Kind == K::Map) && Scope.Cursor != 1) Invalid("Container count was not consumed.");
 						for (size_t Index = 0; Index < Count && !IsError(); ++Index)
 						{
@@ -528,6 +541,8 @@ namespace Durin::AssetPrivate
 			std::span<DObject* const> Objects;
 			const FPackageLoadBindings& Bindings;
 			std::vector<uint8> Consumed;
+			// Packed elements are leaves. Only one can be active at a time.
+			ObjectPackage::FSerializedValue Scalar;
 			std::vector<FLoadScope> Scopes;
 		};
 

@@ -553,8 +553,10 @@ Guid, Enum, intrinsic math values, Struct, fixed and dynamic arrays, Map, hard
 and soft references, bytes, and BulkData. Exports and nested Struct values use
 the same `Properties` sequence of `FPropertyTag`. Each tag carries declaring
 type, field name, an [interned property type](../../ObjectSystem/PackagePersistence.md#property-type-identity),
-implicit/explicit/forced provenance and a detached value. Only containers use
-`Elements`. A sparse Struct can omit earlier fields without shifting the type
+implicit/explicit/forced provenance and a detached value.
+[Detached container storage](../../ObjectSystem/PackagePersistence.md#detached-container-storage)
+uses packed numeric rows or explicit child nodes according to the tag type.
+A sparse Struct can omit earlier fields without shifting the type
 or provenance of any remaining field.
 
 Map entries are ordered by CoreDObject's

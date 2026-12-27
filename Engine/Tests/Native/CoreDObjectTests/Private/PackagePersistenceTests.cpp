@@ -202,26 +202,54 @@ TEST_F(FPackagePersistenceTests, CompletePreservesOnlyReflectedIntentAndCookIgno
 	}
 }
 
+TEST_F(FPackagePersistenceTests, NativeFieldTypesAreLocalToEachExport)
+{
+	using namespace ObjectPackage;
+	auto* Child = NewObject<DPersistedObject>(Asset, "Child");
+	auto SetPayload = [](DPersistedObject* Object, auto Value) {
+		Object->CaptureHook = [Value](FArchive& Ar) mutable {
+			auto Field = EnterArchiveField(Ar, {FName("DPersistedObject"), FName("Data"),
+				FArchiveLogicalTypeDescriptor::Scalar(true, sizeof(Value) * 8)});
+			Ar << Value;
+		};
+	};
+	SetPayload(Asset, int32{7});
+	SetPayload(Child, int64{1} << 40);
+	FLinkerTables Linker;
+	ASSERT_TRUE(FSavePackageContext{Options}.Capture(Package, Linker));
+	ASSERT_EQ(Linker.Exports.size(), 2u);
+	for (const auto& Export : Linker.Exports)
+	{
+		const auto Tag = std::ranges::find(Export.Properties, "Data", &FPropertyTag::FieldName);
+		ASSERT_NE(Tag, Export.Properties.end());
+		const bool IsChild = Export.ObjectName == "Child";
+		EXPECT_EQ(Tag->Type.GetKind(), IsChild ? EValueKind::I64 : EValueKind::I32);
+		EXPECT_EQ(Tag->Value.Signed, IsChild ? int64{1} << 40 : 7);
+	}
+}
+
 TEST_F(FPackagePersistenceTests, RejectsNativeContainerDriftBeforePublishing)
 {
 	using Type = FArchiveLogicalTypeDescriptor;
 	ObjectPackage::FLinkerTables Linker;
 	ASSERT_TRUE(FSavePackageContext{Options}.Capture(Package, Linker));
 	const auto Original = Linker;
-	for (bool ChangeKey : {false, true})
+	enum class EDrift { Count, Key, MissingToken };
+	for (auto Drift : {EDrift::Count, EDrift::Key, EDrift::MissingToken})
 	{
-		Asset->CaptureHook = [ChangeKey](FArchive& Ar) {
+		Asset->CaptureHook = [Drift](FArchive& Ar) {
 			auto* Archive = RequireObjectArchive(Ar);
 			ASSERT_NE(Archive, nullptr);
 			const auto Scalar = Type::Scalar(true, 32, false);
 			auto Field = Archive->EnterField({.DeclaringType = FName("DPersistedObject"), .Name = FName("Pairs"),
 				.LogicalType = Type::Map(Scalar, Scalar)});
 			const bool Writing = Ar.GetPurpose() == EArchivePurpose::AuthoredPackage;
-			uint64 Count = Writing && !ChangeKey ? 0 : 1;
+			uint64 Count = Writing && Drift == EDrift::Count ? 0 : 1;
 			Ar << Count;
 			if (!Count) return;
-			int32 Key = Writing ? 2 : 1;
-			NotifyArchiveCanonicalMapKey(Ar, 0, std::as_bytes(std::span{&Key, 1}));
+			int32 Key = Writing && Drift == EDrift::Key ? 2 : 1;
+			if (!Writing || Drift != EDrift::MissingToken)
+				NotifyArchiveCanonicalMapKey(Ar, 0, std::as_bytes(std::span{&Key, 1}));
 			{
 				auto Scope = EnterArchiveMapKey(Ar, 0);
 				Ar << Key;

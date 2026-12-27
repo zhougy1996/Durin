@@ -1,4 +1,5 @@
 #include "DObject/PackageCapture.h"
+#include "DObject/PackageContainer.h"
 #include "DObject/PackagePersistence.h"
 #include "PackageDefaults.h"
 #include "PropertyIdentityPrivate.h"
@@ -146,7 +147,6 @@ namespace Durin::PackagePrivate
 			size_t Scopes = 0;
 			size_t Counts = 0;
 			size_t Keys = 0;
-			size_t KeyBytes = 0;
 		};
 
 		struct FSubtree
@@ -156,10 +156,31 @@ namespace Durin::PackagePrivate
 			bool Bulk = false;
 		};
 
+		// Reflection pins the property type for a save. Native declarations
+		// belong to individual Serialize calls and still require full comparison.
+		struct FFieldDeclaration
+		{
+			explicit FFieldDeclaration(const FArchiveFieldView& Field)
+				: Descriptor(Field.MakeDescriptor()), Property(Field.Property) {}
+
+			FArchiveFieldDescriptor Descriptor;
+			const FProperty* Property;
+			ObjectPackage::FPropertyTypeName LinkerType;
+
+			auto Matches(const FArchiveFieldView& Field) const -> bool
+			{
+				if (Property != Field.Property) return false;
+				if (!Property) return Private::DescriptorEquivalent(Descriptor, *Field.Native);
+				return Descriptor.Name.Equals(Field.Name, ENameCase::CaseSensitive)
+					&& Descriptor.DeclaringType.Equals(Field.DeclaringType, ENameCase::CaseSensitive)
+					&& Descriptor.ArrayDimension == Property->GetArrayDim()
+					&& Descriptor.PropertyFlags == Property->GetPropertyFlags();
+			}
+		};
+
 		struct FHarvestedField
 		{
-			FArchiveFieldDescriptor Descriptor;
-			FProperty* Property;
+			FFieldDeclaration& Declaration;
 			size_t Parent;
 			// Only composite values need a jump past children or container counts.
 			size_t EndIndex = 0;
@@ -168,10 +189,8 @@ namespace Durin::PackagePrivate
 
 		struct FHarvestedKey
 		{
-			size_t Scope;
-			uint64 Index;
-			size_t Size;
-			auto operator==(const FHarvestedKey&) const -> bool = default;
+			size_t KeyScope;
+			size_t End;
 		};
 
 		// Only named scopes, container lengths and canonical keys survive harvest.
@@ -185,11 +204,24 @@ namespace Durin::PackagePrivate
 			std::vector<FSoftObjectPath> HardReferenceTargets;
 			std::vector<FPackageBulkStorageDescriptor> BulkFields;
 			std::vector<uint64> InternalReferences;
+			std::unordered_map<const FProperty*, FFieldDeclaration> Reflected;
+			std::deque<FFieldDeclaration> LocalDeclarations;
 			std::deque<FHarvestedField> Fields;
 			std::vector<FSchemaPosition> CompositeEnds;
-			std::vector<uint64> Counts;
+			std::vector<uint32> Counts;
 			std::vector<FHarvestedKey> MapKeys;
 			FByteBuffer Keys;
+
+			auto Declare(const FArchiveFieldView& Field) -> FFieldDeclaration&
+			{
+				if (Field.Property)
+				{
+					auto [It, Added] = Reflected.try_emplace(Field.Property, Field);
+					// Ownerless properties can be serialized with different fallback owners.
+					if (Added || It->second.Matches(Field)) return It->second;
+				}
+				return LocalDeclarations.emplace_back(Field);
+			}
 		};
 
 		struct FExportWriter
@@ -275,7 +307,7 @@ namespace Durin::PackagePrivate
 
 		// Shared serializer protocol. The harvest owns the schema, the writer
 		// targets detached linker values directly, including nested containers.
-		class FPackageArchive final : public FObjectArchive
+		class FPackageArchive final : public FObjectArchive, public Private::INumericArrayWriter
 		{
 			enum class EEmission : uint8 { Explicit, Forced, IfNonempty, VerifyOnly };
 
@@ -295,6 +327,9 @@ namespace Durin::PackagePrivate
 				FHarvestedField* Field = nullptr;
 				ObjectPackage::FSerializedValue* Output = nullptr;
 				FFieldSave Save;
+				ObjectPackage::FPropertyTypeName LinkerType;
+				ObjectPackage::FContainerLayout Layout;
+				FMutableByteView PackedTarget;
 				FSubtree Subtree;
 				// Position within this value (element slot, text byte or GUID word).
 				size_t Cursor = 0;
@@ -325,7 +360,7 @@ namespace Durin::PackagePrivate
 				if (CurrentDObject && CaptureFailure.ObjectPath.empty()) CaptureFailure.ObjectPath = CurrentDObject->GetObjectPath();
 				if (CaptureFailure.Route.empty())
 					for (const auto& Scope : Stack)
-						if (Scope.Field) CaptureFailure.Route.push_back(Scope.Field->Descriptor.Name.ToString());
+						if (Scope.Field) CaptureFailure.Route.push_back(Scope.Field->Declaration.Descriptor.Name.ToString());
 				if (CaptureFailure.FieldName.empty() && !CaptureFailure.Route.empty())
 					CaptureFailure.FieldName = CaptureFailure.Route.front();
 				Fail(Code, ToString(CaptureFailure));
@@ -349,6 +384,28 @@ namespace Durin::PackagePrivate
 				Harvest.HardReferenceTargets.assign(HardReferenceTargets.begin(), HardReferenceTargets.end());
 				std::ranges::sort(Harvest.HardReferenceTargets);
 				return true;
+			}
+
+			auto WriteNumericArray(FByteView Bytes) -> void override
+			{
+				if (SuppressedDepth) return;
+				if (Stack.empty()) return InvalidValue();
+				auto& Scope = Stack.back();
+				const auto* Inner = Scope.Type.ElementType.get();
+				if (Scope.Type.Kind != K::Array || !Inner || Inner->Kind != K::Scalar || !Scope.Expected
+					|| Scope.Cursor || Bytes.size() * 8 != *Scope.Expected * Inner->BitWidth)
+					return InvalidValue();
+
+				// Preserve the depth limit and scope positions used by Delta skips and Map keys.
+				if (Stack.size() >= ArchiveMaxDepth) return Limit(Stack.size() + 1, ArchiveMaxDepth);
+				if (Scope.Output)
+				{
+					auto& Target = Scope.Output->Bytes;
+					if (Target.size() != Bytes.size()) return InvalidValue();
+					std::memcpy(Target.data(), Bytes.data(), Bytes.size());
+				}
+				Scope.Cursor = *Scope.Expected;
+				Position.Scopes += Scope.Cursor;
 			}
 
 			auto SerializeRawBytes(FMutableByteView Bytes) -> void override
@@ -383,8 +440,10 @@ namespace Durin::PackagePrivate
 					}
 					const uint64 Width = Scope.Type.Kind == K::Map ? 2 : 1;
 					if (Count > ArchiveMaxFields / Width) return Limit(Count, ArchiveMaxFields / Width);
-					Observe(Harvest.Counts, Position.Counts, Count);
+					Observe(Harvest.Counts, Position.Counts, static_cast<uint32>(Count));
+					if (IsError()) return;
 					Scope.Expected = Count * Width;
+					ReserveElements(Scope);
 					break;
 				}
 				case K::Guid:
@@ -404,7 +463,12 @@ namespace Durin::PackagePrivate
 				case K::Enum: case K::Scalar:
 					if (!Assign(Scope.Type.Kind)) return;
 					if (Bytes.size() > sizeof(uint64) || Scope.Type.BitWidth != Bytes.size() * 8) return InvalidValue();
-					if (Scope.Output && !WriteNumber(Scope, Bytes)) return InvalidValue();
+					if (!Scope.PackedTarget.empty())
+					{
+						if (Bytes.size() != Scope.PackedTarget.size()) return InvalidValue();
+						std::memcpy(Scope.PackedTarget.data(), Bytes.data(), Bytes.size());
+					}
+					else if (Scope.Output && !WriteNumber(Scope, Bytes)) return InvalidValue();
 					break;
 				default: InvalidValue();
 				}
@@ -527,7 +591,7 @@ namespace Durin::PackagePrivate
 				if (Options.ObjectFilter && !Options.ObjectFilter(Value))
 				{
 					if (std::ranges::any_of(Stack, [](const FScope& Node) {
-						return Node.Field && Node.Field->Property && Node.Field->Property->HasAnyPropertyFlags(EPropertyFlags::EditorOnly);
+						return Node.Field && Node.Field->Declaration.Property && Node.Field->Declaration.Property->HasAnyPropertyFlags(EPropertyFlags::EditorOnly);
 					})) return;
 					CaptureFailure.ObjectPath = Value->GetObjectPath();
 					return FailCapture(EPackageCaptureReason::InvalidHardReference, EArchiveFailureCode::InvalidObjectReference);
@@ -726,23 +790,22 @@ namespace Durin::PackagePrivate
 
 				const size_t Owner = Parent ? Parent->Id : 0;
 				if (!Writer)
-					Harvest.Fields.push_back({Field.MakeDescriptor(), Field.Property, Owner});
+					Harvest.Fields.push_back({Harvest.Declare(Field), Owner});
 				else
 				{
 					if (Position.Fields >= Harvest.Fields.size()) return Mutation();
 					const auto& Expected = Harvest.Fields[Position.Fields];
-					if (Expected.Parent != Owner || Expected.Property != Field.Property
-						|| !Private::DescriptorEquivalent(Expected.Descriptor, Field.MakeDescriptor())) return Mutation();
+					if (Expected.Parent != Owner || !Expected.Declaration.Matches(Field)) return Mutation();
 				}
 				auto& Schema = Harvest.Fields[Position.Fields++];
-				FScope Scope{Schema.Descriptor.LogicalType, ++Position.Scopes, Length, &Schema};
+				FScope Scope{Schema.Declaration.Descriptor.LogicalType, ++Position.Scopes, Length, &Schema};
 				if (Writer)
 				{
 					Scope.Save = std::exchange(Pending, {});
 					if (Scope.Save.Emission != EEmission::VerifyOnly && (!Parent || Parent->Output))
 						OpenTag(Scope, Parent);
 				}
-				else if (Harvest.bDelta) Scope.Subtree.Required = EnumHasAnyFlags(Schema.Descriptor.PropertyFlags, EPropertyFlags::AlwaysSerialize);
+				else if (Harvest.bDelta) Scope.Subtree.Required = EnumHasAnyFlags(Schema.Declaration.Descriptor.PropertyFlags, EPropertyFlags::AlwaysSerialize);
 				Push(Scope);
 			}
 
@@ -758,12 +821,22 @@ namespace Durin::PackagePrivate
 				if (IsError() || SuppressedDepth) return;
 				if (Stack.empty() || Stack.back().Type.Kind != K::Map || Index >= ArchiveMaxFields / 2
 					|| Stack.back().Cursor != Index * 2 || Token.empty()) return InvalidValue();
-				Observe(Harvest.MapKeys, Position.Keys, {Stack.back().Id, Index, Token.size()});
-				if (IsError()) return;
-				if (!Writer) Harvest.Keys.insert(Harvest.Keys.end(), Token.begin(), Token.end());
-				else if (Token.size() > Harvest.Keys.size() - Position.KeyBytes ||
-					!std::ranges::equal(Token, FByteView(Harvest.Keys).subspan(Position.KeyBytes, Token.size()))) return Mutation();
-				Position.KeyBytes += Token.size();
+				// The next scope is this key. Its ordinal includes the enclosing
+				// map and every preceding element, including nested containers.
+				if (!Writer)
+				{
+					Harvest.Keys.insert(Harvest.Keys.end(), Token.begin(), Token.end());
+					Harvest.MapKeys.push_back({Position.Scopes + 1, Harvest.Keys.size()});
+				}
+				else
+				{
+					if (Position.Keys >= Harvest.MapKeys.size()) return Mutation();
+					const auto& Key = Harvest.MapKeys[Position.Keys];
+					const size_t Begin = Position.Keys ? Harvest.MapKeys[Position.Keys - 1].End : 0;
+					if (Key.KeyScope != Position.Scopes + 1 ||
+						!std::ranges::equal(Token, FByteView(Harvest.Keys).subspan(Begin, Key.End - Begin))) return Mutation();
+				}
+				++Position.Keys;
 			}
 
 		private:
@@ -832,19 +905,20 @@ namespace Durin::PackagePrivate
 			{
 				const auto* Parent = Stack.empty() ? nullptr : &Stack.back();
 				if (Parent && !Parent->Output) return true;
-				if (Position.Fields >= Harvest.Fields.size() || Harvest.Fields[Position.Fields].Property != &Property
+				if (Position.Fields >= Harvest.Fields.size() || Harvest.Fields[Position.Fields].Declaration.Property != &Property
 					|| Harvest.Fields[Position.Fields].Parent != (Parent ? Parent->Id : 0))
 				{
 					Mutation();
 					return false;
 				}
 				const auto& Field = Harvest.Fields[Position.Fields];
+				const auto& Descriptor = Field.Declaration.Descriptor;
 				if (Overrides && (!Parent || Parent->Save.OverriddenChildren))
 				{
 					auto Path = GetSerializedPropertyChain().GetVisitorPath().ToDurablePath();
 					if (Path)
 					{
-						Path->push_back(FAuthoredOverridePathToken::Field(Field.Descriptor.DeclaringType, Field.Descriptor.Name));
+						Path->push_back(FAuthoredOverridePathToken::Field(Descriptor.DeclaringType, Descriptor.Name));
 						const auto Intent = Overrides->GetOverriddenPropertyOperation(*Path);
 						if (Intent.Operation == EOverriddenPropertyOperation::Replace && !Intent.bInherited)
 							Pending.Emission = EEmission::Forced;
@@ -859,7 +933,7 @@ namespace Durin::PackagePrivate
 					&& Field.Subtree.HardReference) return true;
 				Pending.RelativeElements = true;
 				const bool Required = Field.Subtree.Required || Pending.OverriddenChildren;
-				if (Field.Descriptor.LogicalType.Kind == K::Struct)
+				if (Descriptor.LogicalType.Kind == K::Struct)
 				{
 					Pending.Defaults = Property.GetValuePtr(Baseline, 0);
 					const auto* Struct = static_cast<FStructProperty&>(Property).GetStruct();
@@ -903,7 +977,7 @@ namespace Durin::PackagePrivate
 
 			auto OpenTag(FScope& Scope, FScope* Parent) -> void
 			{
-				const auto& Field = *Scope.Field;
+				auto& Field = Scope.Field->Declaration;
 				const auto& Descriptor = Field.Descriptor;
 				auto& Properties = Parent ? Parent->Output->Properties : Export->Properties;
 				auto& Tag = Properties.emplace_back();
@@ -911,15 +985,32 @@ namespace Durin::PackagePrivate
 				Tag.FieldName = Descriptor.Name.ToString();
 				Tag.Provenance = Scope.Save.Emission == EEmission::Forced
 					? ObjectPackage::EPropertyProvenance::Forced : ObjectPackage::EPropertyProvenance::Explicit;
-				if (Field.Property && Field.Property->GetKind() == DurinCodeGen::EPropertyGenFlags::Bool)
-					Tag.Type = ObjectPackage::FPropertyTypeName::TryIntern(ObjectPackage::EValueKind::Bool);
-				else if (!AdaptLinkerType(Scope.Type, Tag.Type, CaptureFailure))
+				if (Field.LinkerType.IsEmpty())
 				{
-					CaptureFailure.SchemaName = Tag.DeclaringType;
-					CaptureFailure.FieldName = Tag.FieldName;
-					return FailCapture(CaptureFailure.Reason, EArchiveFailureCode::InvalidData);
+					if (Field.Property && Field.Property->GetKind() == DurinCodeGen::EPropertyGenFlags::Bool)
+						Field.LinkerType = ObjectPackage::FPropertyTypeName::TryIntern(ObjectPackage::EValueKind::Bool);
+					else if (!AdaptLinkerType(Scope.Type, Field.LinkerType, CaptureFailure))
+					{
+						CaptureFailure.SchemaName = Tag.DeclaringType;
+						CaptureFailure.FieldName = Tag.FieldName;
+						return FailCapture(CaptureFailure.Reason, EArchiveFailureCode::InvalidData);
+					}
 				}
+				Tag.Type = Field.LinkerType;
+				Scope.LinkerType = Tag.Type;
 				Scope.Output = &Tag.Value;
+			}
+
+			static auto ReserveElements(FScope& Scope) -> void
+			{
+				if (!Scope.Output) return;
+				Scope.Layout = ObjectPackage::FContainerLayout(Scope.LinkerType);
+				if (Scope.Layout.IsPacked())
+				{
+					const size_t Count = *Scope.Expected / (Scope.Type.Kind == K::Map ? 2 : 1);
+					Scope.Output->Bytes.resize(Count * Scope.Layout.GetStride());
+				}
+				else Scope.Output->Elements.reserve(*Scope.Expected);
 			}
 
 			auto Push(FScope Scope) -> void
@@ -929,6 +1020,7 @@ namespace Durin::PackagePrivate
 				{
 					Scope.Expected = Scope.Type.FixedArrayDimension;
 					if (*Scope.Expected > ArchiveMaxFields) return Limit(*Scope.Expected, ArchiveMaxFields);
+					ReserveElements(Scope);
 				}
 				if (Scope.Output && Scope.Type.Kind == K::Struct && Scope.Save.Defaults)
 					Scope.Output->Baseline = EArchiveStructBaseline::Parent;
@@ -950,12 +1042,27 @@ namespace Durin::PackagePrivate
 				if (Parent.Type.Kind != Kind || !Parent.Expected || Parent.Cursor >= *Parent.Expected
 					|| Index != Parent.Cursor / (Map ? 2 : 1) || (Map && MapValue != bool(Parent.Cursor % 2)))
 					return InvalidValue();
+				// Reject a missing token before a later omitted subtree can skip over it.
+				if (Map && !MapValue && Writer && Position.Keys < Harvest.MapKeys.size()
+					&& Harvest.MapKeys[Position.Keys].KeyScope == Position.Scopes + 1) return Mutation();
 				++Parent.Cursor;
 				const auto* Type = !Map ? Parent.Type.ElementType.get()
 					: MapValue ? Parent.Type.ValueType.get() : Parent.Type.KeyType.get();
 				if (!Type) return InvalidValue();
 				FScope Scope{*Type, ++Position.Scopes, Parent.PathLength};
-				if (Parent.Output) Scope.Output = &Parent.Output->Elements.emplace_back();
+				if (Parent.Output)
+				{
+					if (Parent.Layout.IsPacked())
+					{
+						Scope.PackedTarget = Parent.Layout.Slot(Parent.Output->Bytes, Index, MapValue);
+					}
+					else
+					{
+						Scope.Output = &Parent.Output->Elements.emplace_back();
+						if (Type->Kind == K::Array || Type->Kind == K::FixedArray || Type->Kind == K::Map)
+							Scope.LinkerType = Parent.LinkerType.GetParameter(MapValue);
+					}
+				}
 				Scope.Save.RelativeElements = Parent.Save.RelativeElements && (!Map || MapValue);
 				Push(Scope);
 			}
@@ -986,7 +1093,7 @@ namespace Durin::PackagePrivate
 					if (Scope.Field)
 					{
 						Scope.Field->Subtree = Scope.Subtree;
-						if (Scope.Field->Property && !Scope.Subtree.Required && !Scope.Subtree.HardReference
+						if (Scope.Field->Declaration.Property && !Scope.Subtree.Required && !Scope.Subtree.HardReference
 							&& !Scope.Subtree.Bulk && (Scope.Id != Position.Scopes
 								|| Scope.Type.Kind == K::Array || Scope.Type.Kind == K::Map))
 						{
@@ -1012,8 +1119,8 @@ namespace Durin::PackagePrivate
 			static auto WriteNumber(const FScope& Scope, FByteView Bytes) -> bool
 			{
 				auto& Out = *Scope.Output;
-				if (Scope.Field && Scope.Field->Property
-					&& Scope.Field->Property->GetKind() == DurinCodeGen::EPropertyGenFlags::Bool)
+				if (Scope.Field && Scope.Field->Declaration.Property
+					&& Scope.Field->Declaration.Property->GetKind() == DurinCodeGen::EPropertyGenFlags::Bool)
 				{
 					if (Bytes.size() != 1 || Bytes.front() > std::byte{1}) return false;
 					Out.Bool = Bytes.front() != std::byte{0};

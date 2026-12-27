@@ -4,14 +4,14 @@ Summary: Move package delta decisions into reflected property traversal, separat
 
 Last reviewed: 2026-12-27
 
-Status: Active
-Completed:
+Status: Completed
+Completed: 2026-12-27
 
 ## Current Status
 
 Stage 0 is complete. Source and test inventory at `9204bd463` covers the
 `Engine` and `Sandbox` source and test roots declared by `Durin.dworkspace`.
-Stages 1–4 are implemented. Performance acceptance remains open.
+Stages 1–4 and the capture performance comparison are complete.
 The inventory below describes the original
 revision. The current decision limits durable override intent to reflected
 properties. UE 5.8.4 `OverridableManager.cpp` lines 346–396 and
@@ -120,11 +120,55 @@ covers cooked Texture2D, TextureCube and VolumeTexture fixtures. Authored Delta,
 Complete and cook tests exercise tag baselines, provenance, references, drift
 and rollback. No format change was required.
 
-The remaining acceptance work is the paired performance study. No comparable
-pre-switch allocation, peak memory or capture-time samples were recorded.
-Use the pre-migration writer at `9204bd463` for both modes in an isolated
-checkout. The implementation no longer constructs independent live and CDO
-trees. No numerical performance claim follows from source inspection.
+### Stage 4 capture measurements
+
+The first three columns of measurements and the live peak compare `9204bd463`
+(the original planner), `c8d08610e` (Stage 4) and the harvest changes on
+`c8d08610e` in that order. Temporary peaks compare the original and final
+implementations. All sizes are MiB. Time is in milliseconds per capture.
+
+| Workload and mode | Time | Allocations | Cumulative bytes in MiB | Live peak | Temporary peak |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| array Delta |220.77 → 43.29 → 38.45 |328280 → 154 → 149 |199.328 → 30.012 → 15.013 |52.017 → 22.506 → 15.008 |52.017 → 0.009 |
+| array Complete |221.38 → 43.06 → 38.0 |328150 → 190 → 179 |199.312 → 30.023 → 15.024 |52.017 → 22.506 → 15.016 |52.017 → 0.009 |
+| map Delta |163.6 → 66.31 → 47.25 |259029 → 90645 → 49468 |61.099 → 16.966 → 9.408 |22.360 → 10.968 → 6.156 |22.360 → 1.654 |
+| map Complete |162.9 → 64.68 → 45.95 |258865 → 90666 → 49485 |61.075 → 16.976 → 9.417 |22.359 → 10.974 → 6.162 |22.359 → 1.654 |
+| instances Delta |137.27 → 25.88 → 25.06 |252443 → 47074 → 43790 |39.733 → 4.133 → 2.903 |6.159 → 2.066 → 0.921 |5.953 → 0.549 |
+| instances Complete |101.21 → 39.53 → 31.6 |189338 → 69634 → 61223 |31.838 → 9.858 → 8.154 |10.124 → 5.192 → 4.078 |6.494 → 0.426 |
+| bulk Delta |99.99 → 71.28 → 71.26 |541 → 136 → 150 |8.079 → 8.011 → 8.016 |8.036 → 8.006 → 8.012 |0.036 → 0.013 |
+| bulk Complete |99.62 → 71.4 → 70.91 |407 → 178 → 185 |8.064 → 8.024 → 8.028 |8.027 → 8.015 → 8.020 |0.027 → 0.013 |
+
+A temporary `CoreObjectTests` fixture measured `FSavePackageContext::Capture`
+on macOS arm64 Debug DurinEditor. Each run used two warmups, seven uninstrumented
+timings and three separate allocation samples. The table reports medians.
+Each mode started with an empty linker per sample and reused the live fixture.
+Fixtures varied one payload on the same class. They used 65,536 int32 values,
+4,097 string keys with two-field struct values, a root with 512 instances of
+the same class, or 8 MiB of native bulk. The bulk CDO declared a one-byte
+payload so the old writer could match the native field. Encoding and file I/O
+were outside the measured region.
+
+The macOS malloc logger tracked requested heap bytes on the capture thread.
+Live peak includes allocated output. A second run replayed allocation lifetimes
+excluding blocks still live at return to measure temporary peak. Its allocation
+totals and live peaks matched the first run. The old Delta serializer visited
+the fixture CDO. Neither final mode visited it. Source inspection confirms the
+writer reads paired defaults directly. Samples, probe scripts and
+`results.csv` are under `Build/HarvestStudy/`. These local timings are sensitive
+to host load. They do not establish a release throughput guarantee.
+
+The largest remaining array allocation holds the detached linker elements.
+Map token buffers now grow once per traversal instead of once per entry.
+Sharing reflected declarations pays off most for repeated instances. On the
+single-export bulk fixture the declaration index adds 14 Delta allocations
+and seven Complete allocations over Stage 4 with little time change.
+
+The same 30 native targets passed after removing the probes
+(`Build/HarvestStudy/validation.xml`), including checks for a missing canonical
+key token and independent native field types across exports. The ABI build
+receipt remains applicable because these changes are private to CoreDObject.
+Changed documentation and the plan archive audit passed with existing
+historical link warnings.
 
 ## Goal
 
@@ -344,5 +388,5 @@ consumers of changed public headers. Removing virtual methods from Core
 that point and assess native test breadth independently under the test workflow.
 
 - [x] Record tested revisions, targets, modes, fixture inputs, results and remaining gates in Current Status. Capture representative v18 fixtures before switching writers. Read these fixtures and verify new exports against expected tags, references, provenance, baselines and loaded values. Check rollback on malformed data and drift.
-- [ ] Compare allocations, peak temporary memory and capture time before and after on the same large scalar array, nested Map of structs, repeated class instances and native bulk fixtures in Delta and Complete. Keep raw samples under `Build/` or CI. Confirm by code inspection and profiling that live data and CDOs are no longer serialized into independent planner trees. Avoid timing thresholds and exact traversal counts in correctness tests.
-- [ ] Validate updated documentation and the plan lifecycle. Close only after the implementation, consumer migrations and final relevant evidence are complete.
+- [x] Compare allocations, peak temporary memory and capture time before and after on the same large scalar array, nested Map of structs, repeated class instances and native bulk fixtures in Delta and Complete. Keep raw samples under `Build/` or CI. Confirm by code inspection and profiling that live data and CDOs are no longer serialized into independent planner trees. Avoid timing thresholds and exact traversal counts in correctness tests.
+- [x] Validate updated documentation and the plan lifecycle. Close only after the implementation, consumer migrations and final relevant evidence are complete.

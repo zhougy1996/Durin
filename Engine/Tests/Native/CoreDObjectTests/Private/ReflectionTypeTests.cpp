@@ -2516,6 +2516,50 @@ namespace
 		MarkObjectHierarchyAsGarbage(Package);
 	}
 
+	TEST(FCoreDObjectReflectionTests, NumericArrayCapturePreservesSignedValuesAndFollowingMap)
+	{
+		using namespace Durin;
+		EnsurePackageTestMount();
+		FPackagePath Path;
+		ASSERT_TRUE(FPackagePath::TryCreate("/CoreTests/NumericArray", Path));
+		auto* Package = CreatePackage(Path);
+		auto* Owner = NewObject<DOverrideContainerOwnerForTest>(Package, "Asset", EObjectFlags::Public);
+		Owner->Lookup = {{"next", 17}};
+		for (auto Mode : {EPackageSaveMode::Delta, EPackageSaveMode::Complete})
+		{
+			FSavePackageContext Save;
+			Save.Options.Mode = Mode;
+			ObjectPackage::FLinkerTables Linker;
+			auto Check = [&](std::vector<int32> Values, std::optional<FByteBuffer> Expected) {
+				Owner->Values = std::move(Values);
+				const auto Result = Save.Capture(Package, Linker);
+				ASSERT_TRUE(Result) << ToString(Result.error());
+				ASSERT_EQ(Linker.Exports.size(), 1u);
+				const auto& Tags = Linker.Exports.front().Properties;
+				const auto Map = std::ranges::find(Tags, "Lookup", &ObjectPackage::FPropertyTag::FieldName);
+				ASSERT_NE(Map, Tags.end());
+				ASSERT_EQ(Map->Value.Elements.size(), 2u);
+				EXPECT_EQ(Map->Value.Elements[0].Text, "next");
+				EXPECT_EQ(Map->Value.Elements[1].Signed, 17);
+				const auto Array = std::ranges::find(Tags, "Values", &ObjectPackage::FPropertyTag::FieldName);
+				if (!Expected)
+				{
+					EXPECT_EQ(Array, Tags.end());
+					return;
+				}
+				ASSERT_NE(Array, Tags.end());
+				EXPECT_EQ(Array->Value.Bytes, *Expected);
+			};
+			Check({-1, 0x12345678}, FByteBuffer{std::byte{0xff}, std::byte{0xff}, std::byte{0xff}, std::byte{0xff},
+				std::byte{0x78}, std::byte{0x56}, std::byte{0x34}, std::byte{0x12}});
+			Check({}, FByteBuffer{});
+			// The class default is a single zero, distinct from an empty override.
+			if (Mode == EPackageSaveMode::Delta) Check({0}, std::nullopt);
+			else Check({0}, FByteBuffer(sizeof(int32)));
+		}
+		MarkObjectHierarchyAsGarbage(Package);
+	}
+
 	TEST(FCoreDObjectReflectionTests, PropertyLegacyNamesAreOwnerScopedSerializedAliases)
 	{
 		Durin::DClass* Class = DOverrideContainerOwnerForTest::StaticClass();
@@ -2820,8 +2864,10 @@ namespace
 				ASSERT_EQ(Native.Properties.size(), 1u);
 				EXPECT_EQ(Native.Properties.front().Value.Signed, 4);
 				ASSERT_NE(Find("Fixed"), Tags.end());
-				ASSERT_EQ(Find("Fixed")->Value.Elements.size(), 2u);
-				EXPECT_EQ(Find("Fixed")->Value.Elements.back().Signed, 17);
+				const auto& Fixed = Find("Fixed")->Value;
+				EXPECT_TRUE(Fixed.Elements.empty());
+				ASSERT_EQ(Fixed.Bytes.size(), sizeof(Dynamic->Fixed));
+				EXPECT_EQ(Fixed.Bytes[sizeof(Dynamic->Fixed[0])], std::byte{17});
 				ASSERT_NE(Find("SignedEnum"), Tags.end());
 				EXPECT_EQ(Find("SignedEnum")->Value.Signed, -1);
 				ASSERT_NE(Find("ExactFloat"), Tags.end());

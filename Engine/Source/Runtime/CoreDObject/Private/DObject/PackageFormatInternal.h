@@ -6,6 +6,16 @@
 
 namespace Durin::ObjectPackage::Private
 {
+	// The enclosing codec owns this scratch buffer and discards it on failure.
+	auto AppendCanonicalMapKey(FPropertyTypeName Type, const FSerializedValue& Value,
+		FCanonicalMapKeyWriter& Writer) -> std::expected<void, FCanonicalMapKeyError>;
+
+	inline auto CompareKeyTokens(FByteView A, FByteView B) -> std::strong_ordering
+	{
+		const auto Prefix = std::memcmp(A.data(), B.data(), std::min(A.size(), B.size()));
+		return Prefix ? Prefix <=> 0 : A.size() <=> B.size();
+	}
+
 	inline auto BytewiseLess(std::string_view Left, std::string_view Right) -> bool
 	{
 		return std::lexicographical_compare(Left.begin(), Left.end(), Right.begin(), Right.end(),

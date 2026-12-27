@@ -4,6 +4,15 @@
 
 namespace Durin::Private
 {
+	// Opt in only when the archive can consume a whole numeric payload after the count
+	// without observing element paths. The borrowed bytes are valid for this call only.
+	struct INumericArrayWriter
+	{
+		virtual auto WriteNumericArray(FByteView Bytes) -> void = 0;
+	protected:
+		~INumericArrayWriter() = default;
+	};
+
 	// Persisted field keys use display spelling and lexical numeric suffixes.
 	// Borrow the pooled text for ordinary names instead of formatting every comparison.
 	struct FArchiveFieldKey

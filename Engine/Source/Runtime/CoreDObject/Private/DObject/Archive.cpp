@@ -1,4 +1,5 @@
 #include "DObject/Archive.h"
+#include "ArchiveFields.h"
 #include "DObject/ObjectGroupDuplication.h"
 
 #include "DObject/Class.h"
@@ -6,6 +7,7 @@
 #include "DObject/DObjectArray.h"
 #include "DObject/DObjectGlobals.h"
 #include "DObject/DurinPropertyTypes.h"
+#include "DObject/PropertyKindTraits.h"
 #include "DObject/Object.h"
 #include "DObject/ObjectKey.h"
 #include "DObject/OverridableManager.h"
@@ -14,6 +16,7 @@
 #include "DObject/SoftObjectPtr.h"
 #include "DObject/TransactionObjectReference.h"
 #include "GCReferenceSchema.h"
+#include "PropertyIdentityPrivate.h"
 
 namespace Durin
 {
@@ -377,6 +380,14 @@ namespace Durin
 			}, Scope);
 		}
 
+		auto CanBulkSerialize(const FArrayProperty& Array) -> bool
+		{
+			const auto& Inner = *Array.GetInner();
+			return std::endian::native == std::endian::little && DurinCodeGen::IsNumericKind(Inner.GetKind())
+				&& !Inner.HasValueAccessors() && Inner.GetOffset() == 0 && Inner.GetArrayDim() == 1
+				&& Array.HasCapability(EArrayOpsFlags::Contiguous | EArrayOpsFlags::RandomAccess);
+		}
+
 		struct FArchiveArrayVisitContext
 		{
 			FArchive& Archive;
@@ -393,42 +404,17 @@ namespace Durin
 			return !Context.Archive.IsError();
 		}
 
-		struct FArchiveMapEntry
-		{
-			FByteBuffer Token;
-			const void* Key = nullptr;
-			const void* Value = nullptr;
-		};
-
 		struct FArchiveMapVisitContext
 		{
 			FArchive& Archive;
 			FMapProperty* Property;
 			bool bIncludeRawObjectReferences;
-			bool bCanonical;
 			uint64 NextIndex = 0;
-			std::vector<FArchiveMapEntry> Entries;
 		};
 
-		auto CollectOrSerializeMapEntry(void* RawContext, const void* Key, const void* Value) -> bool
+		auto SerializeMapEntry(void* RawContext, const void* Key, const void* Value) -> bool
 		{
 			auto& Context = *static_cast<FArchiveMapVisitContext*>(RawContext);
-			if (Context.bCanonical)
-			{
-				FArchiveMapEntry Entry;
-				const auto Result = BuildCanonicalMapKeyToken(Context.Property->GetKeyProp(), Key, 0, Entry.Token);
-				if (!Result)
-				{
-					if (auto* ObjectArchive = dynamic_cast<FObjectArchive*>(&Context.Archive))
-						ObjectArchive->FailMapKey(Result.error());
-					else Context.Archive.SetError(ToString(Result.error()));
-					return false;
-				}
-				Entry.Key = Key;
-				Entry.Value = Value;
-				Context.Entries.push_back(std::move(Entry));
-				return true;
-			}
 			const uint64 Index = Context.NextIndex++;
 			{
 				auto KeyScope = EnterArchiveMapKey(Context.Archive, Index);
@@ -726,6 +712,20 @@ namespace Durin
 							"ArrayOperationUnavailable: ConstTraversal is required for save.");
 						break;
 					}
+					if (Num && CanBulkSerialize(*ArrayProperty))
+					{
+						if (auto* Writer = dynamic_cast<Private::INumericArrayWriter*>(&Ar))
+						{
+							const void* Data = nullptr;
+							if (ArrayProperty->GetElement(Container, 0, &Data, ArrayIndex) != EContainerOpResult::Success || !Data)
+							{
+								Ar.SetError("ArrayOperationFailed: contiguous array data unavailable.");
+								break;
+							}
+							Writer->WriteNumericArray({static_cast<const std::byte*>(Data), Num * Inner->GetElementSize()});
+							break;
+						}
+					}
 					FArchiveArrayVisitContext Context{Ar, Inner, bIncludeRawObjectReferences};
 					if (ArrayProperty->VisitElements(Container, &SerializeArrayElement, &Context, ArrayIndex)
 						!= EContainerOpResult::Success && !Ar.IsError())
@@ -807,29 +807,35 @@ namespace Durin
 							"MapOperationUnavailable: ConstTraversal is required for save.");
 						break;
 					}
-					FArchiveMapVisitContext Context{Ar, MapProperty, bIncludeRawObjectReferences,
-						Ar.HasCapability(EArchiveCapability::CanonicalMapOrder)};
-					if (MapProperty->VisitEntries(Container, &CollectOrSerializeMapEntry, &Context, ArrayIndex)
-						!= EContainerOpResult::Success && !Ar.IsError())
-						Ar.SetError("MapOperationFailed: ConstTraversal failed.");
-					if (Ar.IsError() || !Context.bCanonical) break;
-					std::ranges::sort(Context.Entries, {}, &FArchiveMapEntry::Token);
-					for (size_t Index = 0; Index < Context.Entries.size() && !Ar.IsError(); ++Index)
+					FArchiveMapVisitContext Context{Ar, MapProperty, bIncludeRawObjectReferences};
+					if (!Ar.HasCapability(EArchiveCapability::CanonicalMapOrder))
 					{
-						if (Index > 0 && Context.Entries[Index - 1].Token == Context.Entries[Index].Token)
+						if (MapProperty->VisitEntries(Container, &SerializeMapEntry, &Context, ArrayIndex)
+							!= EContainerOpResult::Success && !Ar.IsError())
+							Ar.SetError("MapOperationFailed: ConstTraversal failed.");
+						break;
+					}
+					Private::FCanonicalMapEntries Sorted;
+					if (!Sorted.Collect(*MapProperty, Container, ArrayIndex, Num))
+					{
+						if (!Sorted.Error) Ar.SetError("MapOperationFailed: ConstTraversal failed.");
+						else if (auto* ObjectArchive = dynamic_cast<FObjectArchive*>(&Ar))
+							ObjectArchive->FailMapKey(*Sorted.Error);
+						else Ar.SetError(ToString(*Sorted.Error));
+						break;
+					}
+					FByteView Previous;
+					for (const auto& Entry : Sorted.Entries)
+					{
+						const auto Token = Sorted.Token(Entry);
+						if (std::ranges::equal(Previous, Token))
 						{
 							Ar.SetError("CanonicalMapKeyCollision: distinct entries produced the same canonical token.");
 							break;
 						}
-						NotifyArchiveCanonicalMapKey(Ar, Index, Context.Entries[Index].Token);
-						{
-							auto KeyScope = EnterArchiveMapKey(Ar, Index);
-							SerializePropertyValue(Ar, MapProperty->GetKeyProp(), const_cast<void*>(Context.Entries[Index].Key), 0, bIncludeRawObjectReferences);
-						}
-						{
-							auto ValueScope = EnterArchiveMapValue(Ar, Index);
-							SerializePropertyValue(Ar, MapProperty->GetValueProp(), const_cast<void*>(Context.Entries[Index].Value), 0, bIncludeRawObjectReferences);
-						}
+						NotifyArchiveCanonicalMapKey(Ar, Context.NextIndex, Token);
+						if (!SerializeMapEntry(&Context, Entry.Key, Entry.Value)) break;
+						Previous = Token;
 					}
 				}
 				else
