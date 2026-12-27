@@ -19,6 +19,8 @@ namespace Durin
 	{
 		using EKind = FStatusBarAction::EKind;
 		Unread = UnreadCount;
+		ActiveTasks = Notifications.GetActiveProgressCount();
+		StatusType.reset();
 		Target = {};
 		Action.clear();
 		bEnabled = false;
@@ -27,6 +29,8 @@ namespace Durin
 		};
 		if (const auto Task = Feedback.GetVisibleTask())
 		{
+			++ActiveTasks;
+			StatusType = ENotificationType::Progress;
 			Progress(Task->Fraction, Task->Message.empty() ? Task->Title : Task->Message);
 			if (Task->bCanCancel)
 			{
@@ -39,9 +43,11 @@ namespace Durin
 		const auto* Status = Notifications.GetStatusNotification();
 		if (!Status)
 		{
-			Message = "Ready";
+			if (ActiveTasks) StatusType = ENotificationType::Progress;
+			Message = ActiveTasks ? "Working" : "Ready";
 			return;
 		}
+		StatusType = Status->Type;
 		if (Status->Type == ENotificationType::Progress) Progress(Status->Progress, Status->Message);
 		else Message = Status->Message;
 		if (const auto* Label = Status->ActionLabel()) Action = Label;
@@ -79,26 +85,49 @@ namespace Durin
 	auto FStatusBar::Initialize(std::shared_ptr<MWidget> Document) -> void
 	{
 		auto Row = std::make_shared<MEditorStrip>(&FMonaStyles::MenuBar);
-		Strip = Row;
-		Row->SetName("StatusBar");
+		auto Stack = std::make_shared<MVerticalBox>();
+		Strip = Stack;
+		Stack->SetName("StatusBar");
+		Stack->AddChild(std::make_shared<MSeparator>(), {.Limits = {1, 1}});
+		Stack->AddChild(Row);
 		const auto Weak = weak_from_this();
-		const auto Add = [&](const char* Name, auto Callback) {
-			auto Button = MButton::Create(Name, std::move(Callback));
-			Button->SetName(FName(Name));
-			Button->SetStyleRole(&FMonaStyles::Tool);
-			Row->AddChild(Button, {}, {.Padding = {3, 3, 3, 3}, .Vertical = EMonaAlign::Center});
-			return Button;
+		auto Query = [Weak](auto Member) -> FMonaMenuEntry {
+			auto Self = Weak.lock();
+			auto State = Self ? Self->Source.lock() : nullptr;
+			auto List = Self ? Self->Actions.lock() : nullptr;
+			if (!State || !List || !((*State).*Member)) return {"Unavailable", {}, false};
+			const auto& Command = (*State).*Member;
+			std::string Label = "Browser";
+			if (Member == &FStatusBarState::Console)
+				Label = State->Unread ? std::format("Console ({})", State->Unread) : "Console";
+			else if (Member == &FStatusBarState::Activity)
+				Label = State->ActiveTasks ? std::format("Activity ({})", State->ActiveTasks) : "Activity";
+			return {std::move(Label), Command->ActiveChord.ToString(), List->CanExecuteAction(Command), List->IsActionChecked(Command)};
 		};
 		auto Run = [Weak](auto Member) {
 			if (auto Self = Weak.lock())
 				if (auto State = Self->Source.lock()) Self->Execute((*State).*Member);
 		};
-		Content = Add("Content Drawer", [Run] { Run(&FStatusBarState::ContentDrawer); });
-		Console = Add("Console", [Run] { Run(&FStatusBarState::Console); });
-		if (!Document) Document = Message = std::make_shared<MEllipsisLabel>("Ready", &FMonaStyles::Status);
-		Row->AddChild(Document, FMonaBoxSize::Fill(), {.Padding = {8, 3, 8, 3}, .Vertical = EMonaAlign::Center});
+		auto Add = [&](auto Member, EEditorIcon Icon) {
+			auto Button = std::make_shared<MEditorTool>(FEditorToolAction{
+				[Query, Member] { return Query(Member); }, [Run, Member] { Run(Member); }}, Icon, Icon);
+			Button->Initialize(&FMonaStyles::Status, 5);
+			Row->AddChild(Button, {}, {.Padding = {4, 2, 4, 1}, .Vertical = EMonaAlign::Center});
+			return Button;
+		};
+		Content = Add(&FStatusBarState::ContentDrawer, EEditorIcon::Folder);
+		Console = Add(&FStatusBarState::Console, EEditorIcon::Terminal);
+		Row->AddChild(std::make_shared<MSeparator>(), {}, {.Padding = {4, 0, 8, 0}, .Vertical = EMonaAlign::Center});
+		if (!Document)
+		{
+			Indicator = std::make_shared<MImage>();
+			Row->AddChild(Indicator, {}, {.Padding = {3, 0, 0, 0}, .Vertical = EMonaAlign::Center});
+			Document = Message = std::make_shared<MEllipsisLabel>("Ready", &FMonaStyles::Caption);
+		}
+		Row->AddChild(Document, FMonaBoxSize::Fill(), {.Padding = {4, 1, 8, 1}, .Vertical = EMonaAlign::Center});
 		if (Message)
-			Task = Add("StatusAction", [Weak] {
+		{
+			Task = MButton::Create("", [Weak] {
 				auto Self = Weak.lock();
 				if (!Self || !Self->Strip->IsMounted()) return;
 				auto State = Self->Source.lock();
@@ -107,24 +136,21 @@ namespace Durin
 				const auto Current = List->CaptureTarget();
 				if (!Current || Current()) State->Invoke(Self->Displayed);
 			});
-		Activity = Add("Activity", [Run] { Run(&FStatusBarState::Activity); });
+			Task->SetName("StatusAction");
+			Task->SetStyleRole(&FMonaStyles::Tool);
+			Row->AddChild(Task, {}, {.Vertical = EMonaAlign::Center});
+		}
+		Activity = Add(&FStatusBarState::Activity, EEditorIcon::Activity);
 		Badge = std::make_shared<MLabel>("", &FMonaStyles::Status);
 		Row->AddChild(Badge, {}, {.Vertical = EMonaAlign::Center});
-		Overflow = MMenuAnchor::CreateMenu("More", 2, [Weak](size_t Index) {
-			auto Self = Weak.lock();
-			if (!Self) return FMonaMenuEntry{"Unavailable", {}, false};
-			auto State = Self->Source.lock();
-			auto List = Self->Actions.lock();
-			if (!State || !List) return FMonaMenuEntry{"Unavailable", {}, false};
-			auto Command = Index ? State->Activity : State->Console;
-			return FMonaMenuEntry{!Index && State->Unread ? std::format("Console ({})", State->Unread) :
-				Index ? "Activity History" : "Console", {}, List->CanExecuteAction(Command), List->IsActionChecked(Command)};
+		Overflow = MMenuAnchor::CreateMenu("More", 2, [Query](size_t Index) {
+			return Query(Index ? &FStatusBarState::Activity : &FStatusBarState::Console);
 		}, [Run](size_t Index) { Run(Index ? &FStatusBarState::Activity : &FStatusBarState::Console); },
 		[Commands = Actions] {
 			auto List = Commands.lock();
 			return List ? List->CaptureTarget() : FMonaUICommandList::FGuard{};
 		});
-		Row->AddChild(Overflow, {}, {.Padding = {3, 3, 3, 3}, .Vertical = EMonaAlign::Center});
+		Row->AddChild(Overflow, {}, {.Padding = {3, 1, 3, 0}, .Vertical = EMonaAlign::Center});
 		Refresh(0);
 	}
 
@@ -144,25 +170,29 @@ namespace Durin
 		Activity->SetCollapsed(!Bound || Compact);
 		Badge->SetCollapsed(!Bound || !Compact || !State->Unread);
 		Overflow->SetCollapsed(!Bound || !Compact);
+		if (Indicator) Indicator->SetCollapsed(!Bound);
 		if (Task) Task->SetCollapsed(!Bound || State->Action.empty());
 		if (!Bound)
 		{
 			if (Message) Message->SetText("");
 			return;
 		}
-		auto Update = [&](const auto& Button, const auto& Command) {
-			Button->SetEnabled(List->CanExecuteAction(Command));
-			Button->SetStyleRole(List->IsActionChecked(Command) ? &FMonaStyles::CheckedTool : &FMonaStyles::Tool);
-		};
-		Update(Content, State->ContentDrawer);
-		Update(Console, State->Console);
-		Update(Activity, State->Activity);
-		Content->SetText(Width < 390 ? "Content" : "Content Drawer");
-		Console->SetText(State->Unread ? std::format("Console ({})", State->Unread) : "Console");
+		Content->Refresh(Width < 300, true, "Open Content Browser");
+		Console->Refresh(false);
+		Activity->Refresh(false, true, "Activity History");
 		if (Compact && State->Unread) Badge->SetText(std::format("({})", State->Unread));
 		Overflow->RefreshMenu();
 		if (!Message) return;
 		Message->SetText(State->Message);
+		Message->SetStyleRole(State->StatusType ? &FMonaStyles::Status : &FMonaStyles::Caption);
+		uint32 Color = 0xff58b73a;
+		if (State->StatusType == ENotificationType::Error) Color = 0xff3842ea;
+		else if (State->StatusType == ENotificationType::Warning) Color = 0xff1684e0;
+		else if (State->StatusType == ENotificationType::Progress || State->StatusType == ENotificationType::Info)
+			Color = 0xffe48c23;
+		auto Dot = FMonaBrush::Rounded(Color, 3);
+		Dot.Size = {6, 6};
+		Indicator->SetBrush(Dot);
 		// A press must never transfer to a replacement task before release.
 		if (Task->HasCapture() && Displayed != State->Target) return;
 		Displayed = State->Target;

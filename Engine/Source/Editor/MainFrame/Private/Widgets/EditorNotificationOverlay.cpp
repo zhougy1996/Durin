@@ -175,7 +175,7 @@ namespace Durin::MainFrame
 			const FNotification* Status = Notifications.GetStatusNotification();
 			const bool bCompact = ImGui::GetContentRegionAvail().x < MonaImGui::ScaleUI(760.0f);
 			const std::string ContentLabel = std::format("{}{}###EditorContentDrawer", Icons::FolderOpen,
-				bCompact ? "" : "  Content Browser");
+				bCompact ? "" : "  Browser");
 			const std::string ConsoleLabel = ConsoleUnreadCount == 0
 				? std::format("{}{}###EditorConsole", Icons::Terminal,
 					bCompact ? "" : "  Console")

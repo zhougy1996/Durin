@@ -122,7 +122,7 @@ Windows and macOS project sessions use the
 by default. Leave `DURIN_MONA_CONTENT_BROWSER` unset or set it to `1`. Set it to
 `0` before launch for the ImGui browser in Editor Tools while keeping Mona Level.
 Other explicit values also select ImGui.
-Use the bottom **Content Drawer** button, Ctrl+Space or **Tools > Content Drawer**. **Dock in Layout** moves the same
+Use the bottom **Browser** button, Ctrl+Space or **Tools > Browser**. **Dock in Layout** moves the same
 body to a split below Level. **Window > Content Browser** toggles the split.
 Close the docked tab and reopen the drawer to return. The retained host stores the
 split in `MonaWorkspace/HostBrowser.dock`. The fallback `Host.dock` and Level

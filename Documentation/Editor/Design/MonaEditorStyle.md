@@ -98,7 +98,7 @@ The [Level viewport](../Architecture/Framework/WorkspaceFramework.md#level-surfa
 
 ## Workspace and docking
 
-The menu strip uses Input. The tool strip uses Popup. A separator divides save and history from play controls. The Content Drawer lives in the footer. Level menu groups yield their trailing slots to a keyboard-accessible overflow menu when the measured contents no longer fit. A checked action can change caption and artwork while retaining its command identity. Checked menu entries have a separate mark column. The shortcut column follows the active binding. The compact icon row keeps command names on its controls and exposes the labeled actions in the menus. An action without artwork keeps its text even in compact mode.
+The menu strip uses Input. The tool strip uses Popup. A separator divides save and history from play controls. Level menu groups yield their trailing slots to a keyboard-accessible overflow menu when the measured contents no longer fit. A checked action can change caption and artwork while retaining its command identity. Checked menu entries have a separate mark column. The shortcut column follows the active binding. The compact icon row keeps command names on its controls and exposes the labeled actions in the menus. An action without artwork keeps its text even in compact mode.
 
 Use Status for high-contrast caption-sized feedback, Alert for warnings and errors and OverlayText for preview information. Errors include a text prefix. Use Heading for section labels. Texture source actions share a menu beside Save. Keep the build action visible. Use passive overlay captions for mesh statistics and texture dimensions. Apply the same roles to both asset toolkits so a theme publication reaches open windows.
 
@@ -107,6 +107,17 @@ The tab well uses Input and the body uses Panel. A raised tab identifies the for
 [Document tabs](../../../Engine/Source/Editor/DurinEd/Private/Widgets/DocumentTabWell.cpp) reuse the dock tab button and close control. The current document keeps its underline when focus moves to Details. A separate asterisk and read-only label precede the ellipsized title. The Documents menu exposes the path for same-name documents and copies the current path without truncation. Use Tab to reach the menu, Enter to open it, the arrow keys to select an entry and Escape to dismiss it.
 
 A three-unit insertion line identifies the target tab edge. A translucent area with a focus outline shows the intended stack or split. A warning outline indicates an invalid target such as the source tab itself. The preview disappears on cancellation. Drop recomputes the proposal and the workspace rechecks the target before publication.
+
+## Status bar
+
+The footer uses the menu surface and a one-unit top rule. Browser, Console
+and Activity use 16-unit catalog icons with Status text and a five-unit gap.
+The command frame supplies hover, focus, pressed and checked states. A vertical
+divider separates drawer commands from the center message. Ready uses muted
+Caption text and a green dot. Task and notification messages use Status text
+and a colored dot. Keep progress, warning and error information in the message
+so the indicator is supplementary. See [host presentation](../Architecture/Framework/WorkspaceFramework.md#editor-host-presentation)
+for command routing and compact behavior.
 
 ## Icon authoring
 

@@ -412,7 +412,7 @@ namespace Durin::MainFrame
 					if (Application->MapAction(Command, {std::move(Execute), std::move(Enabled), false, std::move(Checked)}))
 						Mapped.push_back(Command);
 				};
-				Add("ContentDrawer", "Content Drawer", [this] { RequestedDrawer = EMainFrameDrawerTool::ContentBrowser; },
+				Add("ContentDrawer", "Browser", [this] { RequestedDrawer = EMainFrameDrawerTool::ContentBrowser; },
 					{EKey::Space, EKeyModFlags::Control}, {}, [this] {
 						return bRetainedBrowser ? bRetainedBrowserVisible && !bRetainedBrowserDocked :
 							Drawer.IsOpen() && DrawerTool == EMainFrameDrawerTool::ContentBrowser;

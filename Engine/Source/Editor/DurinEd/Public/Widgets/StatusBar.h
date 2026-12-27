@@ -10,6 +10,8 @@ namespace Durin
 	class FFeedbackContext;
 	class MWidget;
 	class MButton;
+	class MEditorTool;
+	class MImage;
 	class MMenuAnchor;
 	class MLabel;
 
@@ -27,6 +29,8 @@ namespace Durin
 	{
 		FMonaUICommand ContentDrawer, Console, Activity;
 		uint32 Unread = 0;
+		size_t ActiveTasks = 0;
+		std::optional<ENotificationType> StatusType;
 		FStatusBarAction Target;
 		std::string Message, Action;
 		bool bEnabled = false;
@@ -50,7 +54,9 @@ namespace Durin
 		std::weak_ptr<FMonaUICommandList> Actions;
 		std::shared_ptr<MWidget> Strip;
 		std::shared_ptr<MMenuAnchor> Overflow;
-		std::shared_ptr<MButton> Content, Console, Activity, Task;
+		std::shared_ptr<MEditorTool> Content, Console, Activity;
+		std::shared_ptr<MButton> Task;
+		std::shared_ptr<MImage> Indicator;
 		std::shared_ptr<MLabel> Message, Badge;
 		FStatusBarAction Displayed;
 	};

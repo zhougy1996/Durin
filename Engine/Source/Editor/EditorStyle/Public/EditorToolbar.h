@@ -35,16 +35,17 @@ namespace Durin
 	public:
 		MEditorTool(FEditorToolAction InEntry, EEditorIcon InIcon, EEditorIcon InChecked)
 			: Entry(std::move(InEntry)), Icon(InIcon), CheckedIcon(InChecked) {}
-		auto Initialize() -> void
+		auto Initialize(FMonaLabelStyle FMonaStyles::* TextRole = nullptr, float Gap = 4) -> void
 		{
+			LabelRole = TextRole;
 			Row->AddChild(Image, {}, {.Vertical = EMonaAlign::Center});
-			Row->AddChild(Label, {}, {.Padding = {.Left = 4}, .Vertical = EMonaAlign::Center});
+			Row->AddChild(Label, {}, {.Padding = {.Left = Gap}, .Vertical = EMonaAlign::Center});
 			InitializeStyle({});
 		}
-		auto Refresh(bool Compact, bool AllowExecution = true) -> void
+		auto Refresh(bool Compact, bool AllowExecution = true, std::string_view Hint = {}) -> void
 		{
 			const auto State = Entry.Query();
-			SetToolTipText(State.Label, State.Shortcut);
+			SetToolTipText(Hint.empty() ? std::string_view(State.Label) : Hint, State.Shortcut);
 			const auto Next = State.bChecked ? CheckedIcon : Icon;
 			Label->SetCollapsed(Compact && Next != EEditorIcon::Count);
 			Image->SetCollapsed(Next == EEditorIcon::Count);
@@ -63,6 +64,7 @@ namespace Durin
 			SetStyleRole(State.bChecked ? &FMonaStyles::CheckedTool : &FMonaStyles::Tool);
 		}
 	private:
+		FMonaLabelStyle FMonaStyles::* LabelRole = nullptr;
 		FEditorToolAction Entry;
 		EEditorIcon Icon, CheckedIcon, Artwork = EEditorIcon::Count;
 		std::shared_ptr<MHorizontalBox> Row = std::make_shared<MHorizontalBox>();
@@ -72,7 +74,7 @@ namespace Durin
 		auto ApplyStyle(const FMonaButtonStyle& Style) -> void override
 		{
 			ApplyFrame(Style.Frame);
-			auto Text = Style.Label;
+			auto Text = LabelRole ? FMonaStyleSet::Resolve(GetStyleSet()).*LabelRole : Style.Label;
 			const auto Padding = Text.TakePadding();
 			Label->SetStyle(Text);
 			if (Artwork != EEditorIcon::Count)

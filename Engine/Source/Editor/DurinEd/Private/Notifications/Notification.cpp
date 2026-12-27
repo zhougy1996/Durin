@@ -82,6 +82,11 @@ namespace Durin
 		return bQueued ? Id : 0;
 	}
 
+	auto FNotificationManager::GetActiveProgressCount() const -> size_t
+	{
+		return StatusTasks.size() + std::ranges::count(Notifications, ENotificationType::Progress, &FNotification::Type);
+	}
+
 	auto FNotificationManager::BeginProgress(FProgressNotificationDesc Desc) -> FNotificationId
 	{
 		const FNotificationId Id = NextId.fetch_add(1, std::memory_order_relaxed);

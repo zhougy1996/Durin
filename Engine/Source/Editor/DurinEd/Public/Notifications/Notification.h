@@ -105,6 +105,8 @@ namespace Durin
 		DURINED_API auto InvokeAction(FNotificationId Id) -> bool;
 		DURINED_API auto RequestCancel(FNotificationId Id) -> bool;
 		auto GetNotifications() const -> const std::vector<FNotification>& { return Notifications; }
+		// Live progress only. History also contains copies of these entries.
+		DURINED_API auto GetActiveProgressCount() const -> size_t;
 		auto GetStatusNotification() const -> const FNotification*
 		{
 			if (!StatusTasks.empty()) return &StatusTasks.back();
