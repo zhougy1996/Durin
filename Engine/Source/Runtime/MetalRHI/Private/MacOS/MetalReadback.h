@@ -21,19 +21,20 @@ namespace Durin
 
 	private:
 		friend class FMetalReadbackPool;
-		FMetalReadbackLease(std::shared_ptr<FMetalReadbackPool> InPool, uint64 InBytes)
-			: Bytes(InBytes), Pool(std::move(InPool)) {}
+		FMetalReadbackLease(FMetalReadbackPool& InPool, uint64 InBytes)
+			: Bytes(InBytes), Pool(InPool) {}
 		NS::SharedPtr<MTL::Buffer> Buffer;
 		uint64 Bytes;
-		std::shared_ptr<FMetalReadbackPool> Pool;
+		// Context, batch or completion handler keeps the queue alive for this lease.
+		FMetalReadbackPool& Pool;
 		uint64 ReservedBytes = 0;
 		bool bReusable = true;
 	};
 
-	class FMetalReadbackPool final : public std::enable_shared_from_this<FMetalReadbackPool>
+	class FMetalReadbackPool final
 	{
 	public:
-		explicit FMetalReadbackPool(std::shared_ptr<FMetalSharedBuffers> InBuffers) : Buffers(std::move(InBuffers)) {}
+		explicit FMetalReadbackPool(FMetalSharedBuffers& InBuffers) : Buffers(InBuffers) {}
 		~FMetalReadbackPool();
 		auto TryAcquireBuffer(uint64 Bytes) -> std::optional<FMetalReadbackLease>;
 		auto AcquireTexture(uint64 Bytes) -> FMetalReadbackLease;
@@ -47,7 +48,7 @@ namespace Durin
 		};
 		auto TakeCached(uint64 Bytes, uint64 MaxCapacity) -> NS::SharedPtr<MTL::Buffer>;
 		void Return(FMetalReadbackLease& Lease);
-		std::shared_ptr<FMetalSharedBuffers> Buffers;
+		FMetalSharedBuffers& Buffers;
 		std::mutex Mutex;
 		std::array<FCached, 8> Cached;
 		uint64 CachedBytes = 0;

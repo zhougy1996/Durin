@@ -18,14 +18,18 @@ namespace Durin
 	class FDynamicRHI;
 	class FMetalSharedBuffers;
 	struct FMetalUniformAllocation;
+	struct FMetalSubmissionOwners;
 	struct FMetalSubmissionState final : IRHICommandSubmission
 	{
 		explicit FMetalSubmissionState(NS::SharedPtr<MTL::CommandQueue> InQueue);
 		auto CreateCommandBuffer(const std::shared_ptr<void>& ReplayOwner = {}) const -> NS::SharedPtr<MTL::CommandBuffer>;
 		void Submit(FBatches Batches) override;
+		void Complete(const FRHIGPUSyncPointRef& Producer, FMetalSubmissionOwners& Owners,
+			MTL::CommandBufferStatus Status, MTL::CommandBuffer* Completed = nullptr);
 		std::shared_ptr<FMetalDiagnostics> Diagnostics = std::make_shared<FMetalDiagnostics>();
 		std::shared_ptr<FMetalSharedBuffers> SharedBuffers;
 		FMetalUploadPool UploadPool;
+		FMetalReadbackPool ReadbackPool;
 		~FMetalSubmissionState()
 		{
 			const FMetalAutoreleasePool Pool;
@@ -36,7 +40,6 @@ namespace Durin
 		std::condition_variable Completion;
 		std::unique_ptr<FRHIGPUQueueTimeline> Timeline;
 		size_t PendingCallbacks = 0;
-		std::shared_ptr<FMetalReadbackPool> ReadbackPool;
 
 	private:
 		NS::SharedPtr<MTL::CommandQueue> Queue;
@@ -58,11 +61,10 @@ namespace Durin
 			std::shared_ptr<RHIPrivate::FReadbackState> Request;
 		};
 		FMetalSubmissionOwners() = default;
-		FMetalSubmissionOwners(const FMetalSubmissionOwners&) = delete;
-		auto operator=(const FMetalSubmissionOwners&) -> FMetalSubmissionOwners& = delete;
+		FMetalSubmissionOwners(FMetalSubmissionOwners&&) = default;
+		auto operator=(FMetalSubmissionOwners&&) -> FMetalSubmissionOwners& = default;
 		void Abandon();
 		void Retire(FMetalUploadPool& UploadPool, MTL::CommandBufferStatus Status, MTL::CommandBuffer* Completed);
-		~FMetalSubmissionOwners() { Release(); }
 		std::vector<std::shared_ptr<void>> StorageOwners;
 		// Replay owns stable handles. Staging and replaceable uniform versions
 		// have no stable owner in the recorded command list.
@@ -71,28 +73,28 @@ namespace Durin
 		std::vector<FReadback> Readbacks;
 		std::vector<FTimingSample> TimingSamples;
 		NS::SharedPtr<CA::MetalDrawable> Drawable;
-
-	private:
-		void Release();
 	};
 
 	struct FMetalPendingSubmission final
 	{
-		FMetalPendingSubmission(const FMetalSubmissionState& State, std::shared_ptr<void> ReplayOwner)
+		explicit FMetalPendingSubmission(const FMetalSubmissionState& State, std::shared_ptr<void> ReplayOwner = {})
 			: Command(State.CreateCommandBuffer(ReplayOwner))
 		{
-			if (ReplayOwner) Owners->StorageOwners.push_back(std::move(ReplayOwner));
+			if (ReplayOwner) GetOwners().StorageOwners.push_back(std::move(ReplayOwner));
 		}
 		FMetalPendingSubmission(FMetalPendingSubmission&&) = default;
-		auto operator=(FMetalPendingSubmission&&) -> FMetalPendingSubmission& = default;
-		~FMetalPendingSubmission()
-		{
-			const FMetalAutoreleasePool Pool;
-			Command.reset();
-		}
+		~FMetalPendingSubmission();
+		auto GetOwners() -> FMetalSubmissionOwners&;
+		void Abandon();
+		void CommitStandalone(const std::shared_ptr<FMetalSubmissionState>& State);
 		NS::SharedPtr<MTL::CommandBuffer> Command;
-		std::shared_ptr<FMetalSubmissionOwners> Owners = std::make_shared<FMetalSubmissionOwners>();
 		FRHIGPUSyncPointRef Producer;
+
+	private:
+		friend struct FMetalSubmissionState;
+		void Track(const std::shared_ptr<FMetalSubmissionState>& State);
+		void Commit();
+		std::shared_ptr<FMetalSubmissionOwners> Owners;
 	};
 
 	class FMetalPlatformCommandBatch final : public IRHIPlatformCommandBatch
@@ -111,10 +113,4 @@ namespace Durin
 
 	// Borrow for backend qualification/diagnostics; valid only while RHI is initialized.
 	auto GetMetalSubmissionQueue(FDynamicRHI& RHI) -> MTL::CommandQueue*;
-	void CommitStandaloneMetalCommand(const std::shared_ptr<FMetalSubmissionState>& State, MTL::CommandBuffer& Command,
-		const std::shared_ptr<FMetalSubmissionOwners>& Owners);
-	// Native completion status is an input so failure handling can be tested safely.
-	auto CompleteMetalSubmission(FMetalSubmissionState& State,
-		const FRHIGPUSyncPointRef& Producer, FMetalSubmissionOwners& Owners,
-		MTL::CommandBufferStatus Status, MTL::CommandBuffer* Completed = nullptr) -> void;
 }

@@ -9,8 +9,8 @@ namespace Durin
 	FMetalSubmissionState::FMetalSubmissionState(NS::SharedPtr<MTL::CommandQueue> InQueue)
 		: SharedBuffers(std::make_shared<FMetalSharedBuffers>(InQueue->device(), Diagnostics))
 		, UploadPool(*SharedBuffers)
+		, ReadbackPool(*SharedBuffers)
 		, Timeline(std::make_unique<FRHIGPUQueueTimeline>(FRHIQueueId{0}))
-		, ReadbackPool(std::make_shared<FMetalReadbackPool>(SharedBuffers))
 		, Queue(std::move(InQueue))
 	{}
 
@@ -21,17 +21,6 @@ namespace Durin
 		auto Command = NS::RetainPtr(ReplayOwner ? Queue->commandBufferWithUnretainedReferences() : Queue->commandBuffer());
 		if (!Command) RHITerminateOnFailure("Metal command queue", "command buffer allocation failed");
 		return Command;
-	}
-
-	void FMetalSubmissionOwners::Release()
-	{
-		const FMetalAutoreleasePool Pool;
-		Drawable.reset();
-		Readbacks.clear();
-		TimingSamples.clear();
-		Uploads.clear();
-		Uniforms.clear();
-		StorageOwners.clear();
 	}
 
 	void FMetalSubmissionOwners::Retire(FMetalUploadPool& UploadPool, MTL::CommandBufferStatus Status, MTL::CommandBuffer* Completed)
@@ -50,13 +39,35 @@ namespace Durin
 				Sample.bWholeBuffer ? Completed : nullptr);
 		}
 		if (Status == MTL::CommandBufferStatusCompleted) UploadPool.Recycle(Uploads);
-		Release();
+		// Metal can keep a copy of the handler beyond timeline publication.
+		*this = {};
 	}
 
 	void FMetalSubmissionOwners::Abandon()
 	{
 		for (const auto& Readback : Readbacks) Readback.Request->Abandon();
 		for (const auto& Sample : TimingSamples) Sample.Interval->Complete(false);
+	}
+
+	FMetalPendingSubmission::~FMetalPendingSubmission()
+	{
+		if (!Command) return;
+		const FMetalAutoreleasePool Pool;
+		Abandon();
+		Command.reset();
+	}
+
+	auto FMetalPendingSubmission::GetOwners() -> FMetalSubmissionOwners&
+	{
+		if (!Owners) Owners = std::make_shared<FMetalSubmissionOwners>();
+		return *Owners;
+	}
+
+	void FMetalPendingSubmission::Abandon()
+	{
+		if (!Owners) return;
+		Owners->Abandon();
+		Owners.reset();
 	}
 
 	void FMetalPlatformCommandBatch::Append(FMetalPendingSubmission&& Submission, const FRHIGPUSyncPointRef& Signal)
@@ -72,40 +83,48 @@ namespace Durin
 	FMetalPlatformCommandBatch::~FMetalPlatformCommandBatch()
 	{
 		// Submit consumes the entire batch. Only uncommitted recordings remain.
-		for (const auto& Submission : Submissions) Submission.Owners->Abandon();
 		if (Submissions.empty()) return;
+		const FMetalAutoreleasePool Pool;
+		for (auto& Submission : Submissions) Submission.Abandon();
 		std::lock_guard Lock(State->Mutex);
 		for (const auto& Submission : Submissions)
 			if (Submission.Producer.GetState() == ERHIGPUSubmissionState::Pending)
 				State->Timeline->Cancel(Submission.Producer);
 	}
 
-	static void TrackMetalSubmission(const std::shared_ptr<FMetalSubmissionState>& State,
-		MTL::CommandBuffer& Command, const FRHIGPUSyncPointRef& Producer,
-		const std::shared_ptr<FMetalSubmissionOwners>& Owners)
+	void FMetalPendingSubmission::Track(const std::shared_ptr<FMetalSubmissionState>& State)
 	{
-		Command.addCompletedHandler(MTL::HandlerFunction(
-			[State, Producer, Owners](MTL::CommandBuffer* Completed) {
-				CompleteMetalSubmission(*State, Producer, *Owners, Completed->status(), Completed);
-			}));
-		++State->PendingCallbacks;
 		auto& Stats = *State->Diagnostics;
-		if (!Stats.bEnabled) return;
-		std::lock_guard Lock(Stats.Mutex);
-		if (Producer) Stats.Completion.LastSubmittedToken = FRHIGPUSyncPointBackend::GetPoint(Producer).Value;
-		Stats.Memory.RetirementHighWater = std::max<uint64>(Stats.Memory.RetirementHighWater, State->PendingCallbacks);
-		Owners->CommitTime = FMetalDiagnostics::FClock::now();
+		auto& Payload = GetOwners();
+		++State->PendingCallbacks;
+		if (Stats.bEnabled)
+		{
+			std::lock_guard Lock(Stats.Mutex);
+			if (Producer) Stats.Completion.LastSubmittedToken = FRHIGPUSyncPointBackend::GetPoint(Producer).Value;
+			Stats.Memory.RetirementHighWater = std::max<uint64>(Stats.Memory.RetirementHighWater, State->PendingCallbacks);
+			Payload.CommitTime = FMetalDiagnostics::FClock::now();
+		}
+		Command->addCompletedHandler(MTL::HandlerFunction(
+			[State, Signal = Producer, Resources = std::move(Owners)](MTL::CommandBuffer* Completed) {
+				State->Complete(Signal, *Resources, Completed->status(), Completed);
+			}));
 	}
 
-	void CommitStandaloneMetalCommand(const std::shared_ptr<FMetalSubmissionState>& State, MTL::CommandBuffer& Command,
-		const std::shared_ptr<FMetalSubmissionOwners>& Owners)
+	void FMetalPendingSubmission::CommitStandalone(const std::shared_ptr<FMetalSubmissionState>& State)
 	{
-		if (Owners)
+		// A blocking read owns its lease on the stack and needs no callback without diagnostics.
+		if (Owners || State->Diagnostics->bEnabled)
 		{
 			std::lock_guard Lock(State->Mutex);
-			TrackMetalSubmission(State, Command, {}, Owners);
+			Track(State);
 		}
-		Command.commit();
+		Commit();
+	}
+
+	void FMetalPendingSubmission::Commit()
+	{
+		DURIN_PROFILE_CPU_ZONE_NAMED("Metal.CommandBuffer.Commit");
+		Command->commit();
 	}
 
 	void FMetalSubmissionState::Submit(FBatches Batches)
@@ -129,11 +148,8 @@ namespace Durin
 			for (auto& Submission : Sealed.Submissions)
 			{
 				const auto& Producer = Submission.Producer;
-				TrackMetalSubmission(Sealed.State, *Submission.Command.get(), Producer, Submission.Owners);
-				{
-					DURIN_PROFILE_CPU_ZONE_NAMED("Metal.CommandBuffer.Commit");
-					Submission.Command->commit();
-				}
+				Submission.Track(Sealed.State);
+				Submission.Commit();
 				requiref(Timeline->MarkSubmitted(Producer),
 					"Metal queue lost an accepted GPU reservation.");
 			}
@@ -141,37 +157,37 @@ namespace Durin
 		Sealed.Submissions.clear();
 	}
 
-	auto CompleteMetalSubmission(FMetalSubmissionState& State,
-		const FRHIGPUSyncPointRef& Producer, FMetalSubmissionOwners& Owners,
-		MTL::CommandBufferStatus Status, MTL::CommandBuffer* Completed) -> void
+	void FMetalSubmissionState::Complete(const FRHIGPUSyncPointRef& Producer, FMetalSubmissionOwners& Owners,
+		MTL::CommandBufferStatus Status, MTL::CommandBuffer* Completed)
 	{
 		const FMetalAutoreleasePool Pool;
 		// Drop replay references before publishing completion or allowing shutdown to return.
-		Owners.Retire(State.UploadPool, Status, Completed);
-		std::lock_guard Lock(State.Mutex);
+		const auto CommitTime = Owners.CommitTime;
+		Owners.Retire(UploadPool, Status, Completed);
+		std::lock_guard Lock(Mutex);
 		if (Producer)
 		{
 			if (Status == MTL::CommandBufferStatusCompleted)
-				State.Timeline->ObserveCompleted(Producer);
+				Timeline->ObserveCompleted(Producer);
 			else
-				State.Timeline->Fail();
+				Timeline->Fail();
 		}
-		auto& Stats = *State.Diagnostics;
+		auto& Stats = *Diagnostics;
 		if (Stats.bEnabled)
 		{
 			std::lock_guard StatsLock(Stats.Mutex);
-			auto& Completion = Stats.Completion;
-			if (Status == MTL::CommandBufferStatusCompleted) ++Completion.CompletedCommandBuffers;
-			else ++Completion.FailedCommandBuffers;
-			if (Owners.CommitTime != FMetalDiagnostics::FClock::time_point{})
+			auto& Counters = Stats.Completion;
+			if (Status == MTL::CommandBufferStatusCompleted) ++Counters.CompletedCommandBuffers;
+			else ++Counters.FailedCommandBuffers;
+			if (CommitTime != FMetalDiagnostics::FClock::time_point{})
 			{
-				const auto Latency = FMetalDiagnostics::Elapsed(Owners.CommitTime);
-				Completion.CompletionLatencyNanoseconds += Latency;
-				Completion.MaxCompletionLatencyNanoseconds = std::max(Completion.MaxCompletionLatencyNanoseconds, Latency);
+				const auto Latency = FMetalDiagnostics::Elapsed(CommitTime);
+				Counters.CompletionLatencyNanoseconds += Latency;
+				Counters.MaxCompletionLatencyNanoseconds = std::max(Counters.MaxCompletionLatencyNanoseconds, Latency);
 			}
 			++Stats.Memory.RetirementReleasedCount;
 		}
-		--State.PendingCallbacks;
-		State.Completion.notify_all();
+		--PendingCallbacks;
+		Completion.notify_all();
 	}
 }

@@ -3,7 +3,6 @@
 #include "MetalBuffer.h"
 #include "MetalDeviceProfile.h"
 #include "MetalTexture.h"
-#include "Backend/RHICreation.h"
 #include "PixelFormat.h"
 
 namespace Durin
@@ -13,18 +12,11 @@ namespace Durin
 		constexpr uint32 MaxPendingCount = 8;
 		constexpr uint64 MaxPendingBytes = 64ull * 1024 * 1024;
 		constexpr uint64 MaxCachedBytes = 16ull * 1024 * 1024;
-
-		auto AllocateReadback(const FMetalSharedBuffers& Buffers, uint64 Bytes) -> NS::SharedPtr<MTL::Buffer>
-		{
-			auto Buffer = Buffers.Allocate(ERHIMemoryAllocationClass::TransferReadback, Bytes);
-			if (!Buffer) RHITerminateOnFailure("Metal readback", "native buffer allocation failed");
-			return Buffer;
-		}
 	}
 
 	FMetalReadbackLease::~FMetalReadbackLease()
 	{
-		if (Pool) Pool->Return(*this);
+		if (Buffer) Pool.Return(*this);
 	}
 
 	auto FMetalReadbackLease::Resolve(MTL::CommandBufferStatus Status, FByteBuffer& OutData) -> bool
@@ -69,24 +61,24 @@ namespace Durin
 		const uint64 Available = MaxPendingBytes - PendingBytes;
 		if (!Bytes || PendingCount >= MaxPendingCount || Bytes > Available) return std::nullopt;
 
-		FMetalReadbackLease Lease(shared_from_this(), Bytes);
+		FMetalReadbackLease Lease(*this, Bytes);
 		Lease.Buffer = TakeCached(Bytes, Available);
 		Lease.ReservedBytes = Lease.Buffer ? Lease.Buffer->length() : Bytes;
 		++PendingCount;
 		PendingBytes += Lease.ReservedBytes;
 		Lock.unlock();
-		if (!Lease.Buffer) Lease.Buffer = AllocateReadback(*Buffers, Bytes);
+		if (!Lease.Buffer) Lease.Buffer = Buffers.Allocate(ERHIMemoryAllocationClass::TransferReadback, Bytes);
 		return Lease;
 	}
 
 	auto FMetalReadbackPool::AcquireTexture(uint64 Bytes) -> FMetalReadbackLease
 	{
-		FMetalReadbackLease Lease(shared_from_this(), Bytes);
+		FMetalReadbackLease Lease(*this, Bytes);
 		{
 			std::lock_guard Lock(Mutex);
 			Lease.Buffer = TakeCached(Bytes, Bytes);
 		}
-		if (!Lease.Buffer) Lease.Buffer = AllocateReadback(*Buffers, Bytes);
+		if (!Lease.Buffer) Lease.Buffer = Buffers.Allocate(ERHIMemoryAllocationClass::TransferReadback, Bytes);
 		return Lease;
 	}
 

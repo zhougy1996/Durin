@@ -1,7 +1,6 @@
 #include "MetalUpload.h"
 #include "MetalAutoreleasePool.h"
 #include "MetalBuffer.h"
-#include "Backend/RHICreation.h"
 
 namespace Durin
 {
@@ -20,10 +19,7 @@ namespace Durin
 			if (Count) Buffer = std::move(Idle[--Count]);
 		}
 		if (!Buffer)
-		{
 			Buffer = Buffers.Allocate(ERHIMemoryAllocationClass::TransferUpload, std::max(Bytes, BlockBytes));
-			if (!Buffer) RHITerminateOnFailure("Metal upload", "native staging allocation failed");
-		}
 		Batch.push_back(std::move(Buffer));
 		return Batch.back().get();
 	}

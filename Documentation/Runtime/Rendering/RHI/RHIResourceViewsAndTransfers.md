@@ -412,8 +412,10 @@ Vulkan respects the device's staging alignment and records the copy through
 the decorated context. Complete mip/face initialization and ImGui dirty-region
 batches transition to the consumer state after the complete batch.
 
-Metal buffer writes and texture updates each borrow an exclusive shared
-upload buffer from the submission payload. The blit copies the requested
+Each Metal queue owns separate upload and readback pools. Both allocate
+through the shared buffer allocator, which accounts for each transfer class
+and handles native allocation failure. Each buffer write or texture update
+reserves an exclusive upload buffer in its submission. The blit copies the requested
 bytes from offset zero. Requests up to 4 KiB use a whole 4 KiB block.
 Larger transfers allocate exactly the requested length and bypass reuse.
 A miss allocates outside the pool lock without waiting for the GPU.
@@ -497,7 +499,10 @@ preserve their position in the command stream and reject excess work.
 Metal uses the same texture layout and blit encoding for blocking reads
 and asynchronous requests. Adjacent copies, uploads and queued reads within a
 recording share the [blit encoder](RHICommandExecution.md#recorded-gpu-submissions).
-Each read retains its own staging lease until completion or cancellation.
+Each read retains a staging lease until completion or cancellation. The
+lease borrows its pool. The recording context, sealed batch or completion
+handler keeps the queue alive until the lease returns. A blocking read
+returns its lease before leaving the context.
 Outside a recording, a texture upload or asynchronous read submits pending
 work before committing its standalone copy. A blocking read requires a
 closed recording and waits for its own copy.

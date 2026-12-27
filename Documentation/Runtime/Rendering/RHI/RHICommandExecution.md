@@ -1075,15 +1075,21 @@ uniform allocation versions, readback leases and timing samples. Standalone
 commands and direct contexts without replay storage use Metal's retained
 references, including the presentation copy across a viewport resize.
 
-Sealing moves the command buffer and its completion owners into the pending
-batch. Cancellation ends any open encoder and abandons unsubmitted requests.
-Before taking the timeline lock, the completion handler retires the
-submission payload. The payload resolves readbacks and timing, then drops
-its leases and replay references. Successful uploads return reusable
-blocks in one batch, including standalone texture updates. Failures and
-abandoned recordings release upload storage without recycling. The
-readback pool controls its own leases. Only after retirement does the
-handler publish the GPU signal and notify waiters.
+Sealing moves the command buffer and its dependencies into the pending
+batch. Standalone copies and presentation use the same pending submission
+type without reserving a timeline signal. The context ends encoding and
+flushes validation. The submission moves its dependencies into the Metal
+handler, which also holds the queue state. No command buffer belongs to
+the handler payload. Blocking reads keep the lease on the calling stack
+and skip callback registration when diagnostics are disabled.
+
+Before taking the timeline lock, the handler resolves readbacks and timing,
+returns successful uploads in one batch and clears the payload, including
+replay references. Metal may still hold the handler after this point.
+Only then can the queue publish completion and notify waiters. Cancellation
+ends the encoder, abandons requests and releases the unsubmitted batch's
+dependencies before canceling its signals. Neither path holds the timeline
+lock while returning staging. Failed and abandoned uploads bypass reuse.
 Deferred RHI deletion can release the wrappers. See [binding lifetime](GraphicsStateAndBindings.md)
 and [readback limits](RHIResourceViewsAndTransfers.md).
 

@@ -417,7 +417,7 @@ TEST(FMetalRHITextureTests, RecycledTextureStagingDoesNotChargeBufferAdmission)
 	using namespace Durin;
 	const FMetalAutoreleasePool Pool;
 	FMetalSubmissionState State(CreateMetalCppDeviceAndQueue().Queue);
-	auto& Readbacks = *State.ReadbackPool;
+	auto& Readbacks = State.ReadbackPool;
 	constexpr uint64 MiB = 1024 * 1024;
 	{
 		auto Texture = Readbacks.AcquireTexture(16 * MiB);
@@ -478,22 +478,22 @@ TEST(FMetalRHISubmissionTests, NativeFailureReleasesOwnersAndClosesTimeline)
 	std::weak_ptr<void> Payload = Owners.StorageOwners.front();
 	auto Request = std::make_shared<RHIPrivate::FReadbackState>();
 	Request->BeginCopy();
-	auto Lease = State.ReadbackPool->TryAcquireBuffer(4);
+	auto Lease = State.ReadbackPool.TryAcquireBuffer(4);
 	ASSERT_TRUE(Lease);
 	auto FailedUpload = NS::RetainPtr(State.UploadPool.Reserve(Owners.Uploads, 4));
 	auto FailedBuffer = NS::RetainPtr(Lease->GetHandle());
 	Owners.Readbacks.push_back({std::move(*Lease), Request});
 	State.PendingCallbacks = 1;
-	CompleteMetalSubmission(State, Signal, Owners, MTL::CommandBufferStatusError);
+	State.Complete(Signal, Owners, MTL::CommandBufferStatusError);
 	EXPECT_TRUE(Payload.expired());
 	FMetalSubmissionOwners Next;
 	EXPECT_NE(State.UploadPool.Reserve(Next.Uploads, 4), FailedUpload.get());
 	EXPECT_EQ(Request->GetState(), ERHIGPUReadbackState::Failed);
 	EXPECT_FALSE(Request->IsInFlight());
-	auto Replacement = State.ReadbackPool->TryAcquireBuffer(4);
+	auto Replacement = State.ReadbackPool.TryAcquireBuffer(4);
 	ASSERT_TRUE(Replacement);
 	EXPECT_NE(Replacement->GetHandle(), FailedBuffer.get());
-	EXPECT_TRUE(State.ReadbackPool->TryAcquireBuffer(64 * 1024 * 1024 - 4));
+	EXPECT_TRUE(State.ReadbackPool.TryAcquireBuffer(64 * 1024 * 1024 - 4));
 	EXPECT_EQ(State.PendingCallbacks, 0u);
 	EXPECT_EQ(State.Diagnostics->Completion.FailedCommandBuffers, IsRHICommandDiagnosticsEnabled() ? 1u : 0u);
 	EXPECT_EQ(Signal.GetState(), ERHIGPUSubmissionState::Failed);
@@ -1238,17 +1238,17 @@ TEST(FMetalRHIComputeTests, SparseDynamicArraysSurviveEncoderRestartAndPipelineR
 			FMetalEncoderLabels Labels;
 			FMetalCommandEncoder Encoder(Labels);
 			FMetalStateCache Cache(Encoder);
-			FMetalSubmissionOwners Owners;
+			std::vector<std::shared_ptr<FMetalUniformAllocation>> Uniforms;
 			Cache.SetComputePipeline(*FirstPipeline);
 			auto Index = Commands.CreateUniformBuffer({16}, ERHIBufferLifetimeUsage::MultiFrame, std::as_bytes(std::span{Zeros}));
 			const FRHIShaderParameterResource IndexParameter{.Resource = Index.GetReference(), .SetIndex = 8,
 				.BindingIndex = 1, .Type = ERHIBindingType::UniformBuffer, .Size = 16};
-			ASSERT_TRUE(Cache.TrySetShaderParameters(*First, Parameters, Owners));
-			ASSERT_TRUE(Cache.TrySetShaderParameters(*First, {&IndexParameter, 1}, Owners));
+			ASSERT_TRUE(Cache.TrySetShaderParameters(*First, Parameters, Uniforms));
+			ASSERT_TRUE(Cache.TrySetShaderParameters(*First, {&IndexParameter, 1}, Uniforms));
 			auto Invalid = Parameters;
 			Invalid[0].Offset = 768;
 			Invalid[1].ArrayElement = 2;
-			ASSERT_FALSE(Cache.TrySetShaderParameters(*First, Invalid, Owners));
+			ASSERT_FALSE(Cache.TrySetShaderParameters(*First, Invalid, Uniforms));
 			auto Command = NS::RetainPtr(GetMetalSubmissionQueue(*GDynamicRHI)->commandBuffer());
 			auto* Compute = Encoder.BeginCompute(*Command.get());
 			Compute->dispatchThreadgroups(MTL::Size::Make(1, 1, 1), Cache.CommitCompute());
@@ -3830,13 +3830,17 @@ TEST(FMetalRHIBufferTests, ReadbackBudgetChargesReusedCapacityAndRecoversAfterBa
 			FRHIBufferCreateDesc::Create("Cancellation", 4, 4, EBufferUsageFlags::SourceCopy));
 		ASSERT_TRUE(Buffer);
 		constexpr uint64 MiB = 1024 * 1024;
-		auto& Budget = *State->ReadbackPool;
+		auto& Budget = State->ReadbackPool;
 		auto Large = Budget.TryAcquireBuffer(16 * MiB);
 		ASSERT_TRUE(Large);
 		auto Original = NS::RetainPtr(Large->GetHandle());
 		Large.reset();
 
 		auto Signal = FRHIGPUSyncPoint::Create();
+		auto StateAtRelease = std::make_shared<std::optional<ERHIGPUSubmissionState>>();
+		Context->RHISetReplayStorageOwner(std::shared_ptr<void>(Buffer.GetReference(), [Signal, StateAtRelease](void*) {
+			*StateAtRelease = Signal.GetState();
+		}));
 		Context->RHIBeginGPUSubmission({.Queue = FRHIQueueId{0}});
 		auto Request = std::make_shared<RHIPrivate::FReadbackState>();
 		Request->BeginCopy();
@@ -3849,8 +3853,11 @@ TEST(FMetalRHIBufferTests, ReadbackBudgetChargesReusedCapacityAndRecoversAfterBa
 		EXPECT_EQ(Excess->GetState(), ERHIGPUReadbackState::Failed);
 		EXPECT_FALSE(Excess->IsInFlight());
 		Context->RHIEndGPUSubmission(Signal);
+		Context->RHISetReplayStorageOwner({});
+		EXPECT_FALSE(StateAtRelease->has_value());
 		EXPECT_TRUE(Request->IsInFlight());
 		Context->CancelPending();
+		EXPECT_EQ(*StateAtRelease, ERHIGPUSubmissionState::Pending);
 		EXPECT_EQ(Signal.GetState(), ERHIGPUSubmissionState::Canceled);
 		EXPECT_EQ(Request->GetState(), ERHIGPUReadbackState::Canceled);
 		EXPECT_FALSE(Request->IsInFlight());

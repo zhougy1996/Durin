@@ -7,8 +7,6 @@
 
 namespace Durin
 {
-	struct FMetalSubmissionOwners;
-
 	class FMetalStateCache final
 	{
 	public:
@@ -20,7 +18,7 @@ namespace Durin
 		void SetIndexBuffer(FRHIBuffer* Resource, uint32 Offset);
 		auto AllowsDepthBias() const -> bool;
 		auto TrySetShaderParameters(FRHIShader& Shader, std::span<const FRHIShaderParameterResource> Parameters,
-			FMetalSubmissionOwners& Owners) -> bool;
+			std::vector<std::shared_ptr<FMetalUniformAllocation>>& Uniforms) -> bool;
 
 		auto CommitGraphics() const -> MTL::PrimitiveType;
 		auto CommitCompute() const -> MTL::Size;
