@@ -44,6 +44,13 @@ namespace Durin::LevelEditor
 	{
 		auto Add(const ImVec2& A, const ImVec2& B) -> ImVec2 { return ImVec2(A.x + B.x, A.y + B.y); }
 
+		auto ShouldRouteCancelToEditor(FLevelEditorViewportClient& Client) -> bool
+		{
+			if (Client.GetTransformGizmo().IsDragging() || !Client.IsCapturingBuffers()) return true;
+			Client.CancelBufferCapture();
+			return false;
+		}
+
 		auto TryParseFloat(std::string_view Text, float& OutValue) -> bool
 		{
 			const auto [End, Error] = std::from_chars(Text.data(), Text.data() + Text.size(), OutValue);
@@ -65,6 +72,9 @@ namespace Durin::LevelEditor
 	{
 		ViewportClient = std::make_unique<FLevelEditorViewportClient>();
 		ViewportClient->BindCommands(InCommands);
+		RenderOptionsView = std::make_shared<FViewportRenderOptions>([this, &Context] {
+			return FViewportRenderTarget::Resolve(Context, *ViewportClient);
+		});
 		ViewportClient->SetEditorOwner(Context.EditorHost);
 		ViewportToolbar = std::make_unique<FViewportToolbar>();
 		ViewportWidget = std::make_shared<MLevelViewport>();
@@ -343,7 +353,7 @@ namespace Durin::LevelEditor
 		if (!Retained)
 		{
 			Retained = std::make_shared<MLevelViewportPane>();
-			Retained->Build(ViewportWidget, CameraPreviewViewportWidget, ViewportClient->GetCommands(), ViewportClient->GetGizmoActions());
+			Retained->Build(ViewportWidget, CameraPreviewViewportWidget, ViewportClient->GetCommands(), ViewportClient->GetGizmoActions(), RenderOptionsView);
 		}
 		return Retained;
 	}
@@ -432,8 +442,9 @@ namespace Durin::LevelEditor
 		{
 			if (Retained)
 			{
-				Retained->Refresh(false, Context.GetLevel() ? "" : "Open a level to start editing");
+				Retained->Refresh(false, Context.GetLevel() ? "" : "Open a level to start editing", 0, false);
 				Retained->SetCamera({}, 0);
+				Retained->GetBuffers().SetCollapsed(true);
 			}
 			ViewportWidget->SetPlayState(MLevelViewport::EPlayState::Editing);
 			if (!DisplayWindow.expired()) CancelTransform();
@@ -478,6 +489,7 @@ namespace Durin::LevelEditor
 			GetStableEditorFramesPerSecond());
 		if (Context.IsReadOnly())
 		{
+			Retained->GetBuffers().SetCollapsed(true);
 			if (!Editor->IsPlayingInNewWindow())
 				Editor->UpdateEmbeddedPlayMouseTarget(Window->GetNativeWindow(), bViewportFocused,
 					bViewportHovered && Input.bLeftMousePressed);
@@ -492,7 +504,8 @@ namespace Durin::LevelEditor
 				return Command->ActiveChord.Mods == Input.GetKeyModifiers()
 					&& std::ranges::contains(Input.PressedKeys, Command->ActiveChord.Key);
 			};
-			Input.bCancel |= Pressed(Commands->Cancel);
+			// Focus loss also resets navigation. Only an explicit command cancels a capture.
+			Input.bCancel |= Pressed(Commands->Cancel) && ShouldRouteCancelToEditor(*ViewportClient);
 			if (Input.bFocused && !Input.bRightMouseDown && !Input.bMiddleMouseDown && !GUndo)
 				Input.bFocusSelection = Pressed(Commands->FocusSelection);
 			else Input.PressedKeys.clear();
@@ -813,12 +826,8 @@ namespace Durin::LevelEditor
 		const bool bDragging = ViewportClient->GetTransformGizmo().IsDragging();
 		if (auto Commands = ViewportClient->GetCommands(); Commands && !Input.bWantTextInput && !bPopupOpen)
 		{
-			Input.bCancel = (Input.bFocused || bDragging) && MonaImGui::IsCommandPressed(Commands->Cancel);
-			if (Input.bCancel && !bDragging && ViewportClient->IsCapturingBuffers())
-			{
-				ViewportClient->CancelBufferCapture();
-				Input.bCancel = false;
-			}
+			Input.bCancel = (Input.bFocused || bDragging) && MonaImGui::IsCommandPressed(Commands->Cancel)
+				&& ShouldRouteCancelToEditor(*ViewportClient);
 			if (Input.bFocused && !bDragging && !GUndo && !Input.bRightMouseDown && !Input.bMiddleMouseDown && !Input.bAlt)
 			{
 				Input.bFocusSelection = MonaImGui::IsCommandPressed(Commands->FocusSelection);
@@ -858,11 +867,15 @@ namespace Durin::LevelEditor
 		if (!FLevelEditorViewportClient::ResolveViewportExtent(Input.ViewportSize, ViewWidth, ViewHeight)
 			|| !ViewportClient->BuildViewMatrices(ViewWidth, ViewHeight, SceneView)) return;
 		ViewportClient->UpdateBufferCapture(ViewWidth, ViewHeight);
+		const FSceneViewRect Display{0, 0, ViewWidth, ViewHeight};
+		const FVector2f Position{Input.MousePosition.x * ViewWidth / Input.ViewportSize.x,
+			Input.MousePosition.y * ViewHeight / Input.ViewportSize.y};
+		FName Hovered;
+		if (!bImmediate) Hovered = Retained->GetBuffers().Update(*ViewportClient, Display, Position, Input.bHovered && !bBlocked);
 		if (bInspect)
 		{
 			const auto& Settings = ViewportClient->GetViewSettings();
-			const FIntPoint Mouse{int32(Input.MousePosition.x * ViewWidth / Input.ViewportSize.x),
-				int32(Input.MousePosition.y * ViewHeight / Input.ViewportSize.y)};
+			const FIntPoint Mouse{int32(Position.x), int32(Position.y)};
 			if (bOverview)
 			{
 				const auto Slots = GetBufferVisualizationData().GetOverviewMaterials();
@@ -870,7 +883,8 @@ namespace Durin::LevelEditor
 				{
 					if (Slots[I].IsNone()) continue;
 					const auto Tile = GetBufferVisualizationTileRect({0, 0, ViewWidth, ViewHeight}, I);
-					const auto Label = uint32(std::ceil(((bImmediate ? ImGui::GetFontSize() : 0.f) + 6.f) * ViewHeight / Input.ViewportSize.y));
+					const auto Label = bImmediate ? uint32(std::ceil((ImGui::GetFontSize() + 6.f) * ViewHeight / Input.ViewportSize.y))
+						: Retained->GetBuffers().LabelHeight(I);
 					if (auto Pixel = GetBufferVisualizationPixel(Tile, SceneView.ViewRect, Mouse, 2, Label <= Tile.Height ? Label : 0))
 						ViewportClient->InspectBuffer(Slots[I], *Pixel);
 				}
@@ -880,8 +894,7 @@ namespace Durin::LevelEditor
 		}
 		if (bOverview)
 		{
-			if (!bImmediate) return;
-			const auto Hovered = DrawBufferOverview(*ViewportClient, {0, 0, ViewWidth, ViewHeight},
+			if (bImmediate) Hovered = DrawBufferOverview(*ViewportClient, Display,
 				{Origin.x, Origin.y}, {Input.ViewportSize.x, Input.ViewportSize.y}, Input.bHovered && !bBlocked);
 			if (!Hovered.IsNone() && Input.bLeftMouseDoubleClicked && !Input.bAlt && !Input.bWantTextInput)
 				ViewportClient->ChangeBufferVisualizationMode(Hovered);

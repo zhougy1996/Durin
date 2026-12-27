@@ -283,7 +283,8 @@ static auto ResolveOutputs(FAssetImportPlan& Data, FAssetImportReport& Result,
 		if (!Error.empty())
 		{
 			bValid = false;
-			RecordOutputConflict(Result, Summary, EImportDiagnosticCategory::Collision, std::move(Error), "root");
+			RecordOutputConflict(Result, Summary, EImportDiagnosticCategory::Collision,
+				std::format("{}: {}", Summary.AssetPath.ToString(), Error), "root");
 		}
 	}
 	return bValid;

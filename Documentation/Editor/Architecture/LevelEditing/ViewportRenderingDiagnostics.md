@@ -4,7 +4,7 @@ Summary: Define Level Editor render controls, the viewport statistics summary, a
 
 Modules: LevelEditor, Engine, RenderCore, Renderer
 
-Last reviewed: 2026-12-26
+Last reviewed: 2026-12-27
 
 ## Ownership
 
@@ -60,12 +60,21 @@ Grid, gizmos and other renderer assistance stay out of the selected output.
 
 ## Render Controls
 
-The Level Editor View menu groups controls by feature ownership. Features with
-subordinate quality or route policy own one submenu containing their boolean `Enabled`
-checkbox and mutually exclusive radio choices. Independent visibility toggles
-such as grid and collision remain checkboxes. Instantaneous commands use plain
-actions. Checkbox and radio controls do not close their popup hierarchy,
-allowing repeated A/B changes without reopening the menu.
+The leftmost Mona toolbar button displays the current shading or buffer
+and, when space permits, rasterization. It opens a scrollable
+[Render Options panel](../../../../Engine/Source/Editor/LevelEditor/Private/Viewport/MViewportRenderOptions.cpp)
+over the image. Changes apply immediately. Closing the panel returns focus
+to the scene. Expanding Buffer Visualization loads the material catalog
+on demand. See the [viewport guide](../../Guides/BufferVisualization.md).
+
+Both presentations share the [choices and permissions](../../../../Engine/Source/Editor/LevelEditor/Private/Viewport/ViewportRenderOptions.h).
+Mona resolves the live settings client again before dispatch. Embedded play
+uses the main viewport. Detached play targets the play window. A target or
+permission change dismisses the previous panel. Buffer selection and GPU
+instance culling require an editable editor scene. Collision can be toggled
+during play. World Partition overlays require the corresponding partition.
+The Level viewport client owns capture and pixel inspection. The Mona overlay
+uses the renderer's tile boundaries and leaves pointer input with the scene.
 
 Select a directional light and use `Shadows` in Details to author its cascade
 count, shadow distance, bias and contact shadow length. A length of zero
@@ -91,8 +100,9 @@ It is mutually exclusive with shadow map diagnostics and leaves the light
 and quality settings unchanged. `Reset Debug Views` clears diagnostics and
 restores the automatic route.
 
-`Post Processing > GTAO` contains an `Enabled` checkbox and mutually exclusive
-half/full-resolution quality choices.
+Under `Post Processing`, use `GTAO` and `GTAO Quality` for ambient
+occlusion. Bloom resolution is available while Bloom is enabled. FXAA
+has its own toggle. Cloud quality and cloud diagnostics are independent.
 
 ## Statistics and Inspection
 

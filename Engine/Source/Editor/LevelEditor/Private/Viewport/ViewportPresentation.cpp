@@ -46,6 +46,8 @@ namespace Durin::LevelEditor
 			else DURIN_INFO("Applied runtime changes from {} actor(s) to the editor level.", *Result);
 		}
 
+		using namespace RenderOptions;
+
 		struct FStableEditorFrameTimingState final
 		{
 			uint64 StartFrame = 0;
@@ -55,85 +57,6 @@ namespace Durin::LevelEditor
 		};
 
 		FStableEditorFrameTimingState StableEditorFrameTiming;
-
-		template<typename T>
-		// Couples a viewport-mode value with its label, tooltip, and toolbar icon.
-		struct TViewportModeOption
-		{
-			T Value;
-			const char* Label;
-		};
-
-		constexpr std::array RenderModeOptions = {
-			TViewportModeOption{ERenderMode::Lit, "Lit"},
-			TViewportModeOption{ERenderMode::Unlit, "Unlit"}
-		};
-
-		constexpr std::array RasterModeOptions = {
-			TViewportModeOption{ERasterMode::Solid, "Solid"},
-			TViewportModeOption{ERasterMode::Wireframe, "Wireframe"}
-		};
-
-		constexpr std::array DirectionalShadowQualityOptions = {
-			TViewportModeOption{EDirectionalShadowFilterQuality::Low, "Low"},
-			TViewportModeOption{EDirectionalShadowFilterQuality::Medium, "Medium (Default)"},
-			TViewportModeOption{EDirectionalShadowFilterQuality::High, "High"}
-		};
-
-		constexpr std::array ContactShadowRouteOptions = {
-			TViewportModeOption{EContactShadowRoutePreference::Auto, "Auto (Compute Preferred)"},
-			TViewportModeOption{EContactShadowRoutePreference::Compute, "Compute Only"},
-			TViewportModeOption{EContactShadowRoutePreference::Fragment, "Fragment Only"}
-		};
-
-		constexpr std::array GroundTruthAmbientOcclusionQualityOptions = {
-			TViewportModeOption{EGroundTruthAmbientOcclusionQuality::HalfResolution, "Half Resolution"},
-			TViewportModeOption{EGroundTruthAmbientOcclusionQuality::FullResolution, "Full Resolution"}
-		};
-
-		constexpr std::array BloomResolutionOptions = {
-			TViewportModeOption{EBloomResolution::Half, "Half Resolution"},
-			TViewportModeOption{EBloomResolution::Quarter, "Quarter Resolution"}
-		};
-
-		constexpr std::array VolumetricCloudQualityOptions = {
-			TViewportModeOption{EVolumetricCloudQuality::Performance, "Performance"},
-			TViewportModeOption{EVolumetricCloudQuality::High, "High (Default)"},
-			TViewportModeOption{EVolumetricCloudQuality::Epic, "Epic"},
-			TViewportModeOption{EVolumetricCloudQuality::Reference, "Reference"}
-		};
-
-		constexpr std::array DirectionalShadowBiasDiagnosticOptions = {
-			TViewportModeOption{EDirectionalShadowDiagnosticMode::ShadowDepthCoverage, "Shadow Depth Coverage"},
-			TViewportModeOption{EDirectionalShadowDiagnosticMode::ReceiverUnbiased, "Receiver Unbiased"},
-			TViewportModeOption{EDirectionalShadowDiagnosticMode::ReceiverBiased, "Receiver Biased"},
-			TViewportModeOption{EDirectionalShadowDiagnosticMode::ReceiverNormalOffset, "Receiver Normal Offset"},
-			TViewportModeOption{EDirectionalShadowDiagnosticMode::TexelGrid, "Texel Grid"},
-			TViewportModeOption{EDirectionalShadowDiagnosticMode::BiasContributions, "Bias Contributions"},
-			TViewportModeOption{EDirectionalShadowDiagnosticMode::Classification, "Classification"}
-		};
-
-		constexpr std::array DirectionalShadowFilterDiagnosticOptions = {
-			TViewportModeOption{EDirectionalShadowDiagnosticMode::FilterFootprint, "Filter Footprint"},
-			TViewportModeOption{EDirectionalShadowDiagnosticMode::FilterTapValidity, "Filter Tap Validity"},
-			TViewportModeOption{EDirectionalShadowDiagnosticMode::FilterDifference, "Filter Difference"}
-		};
-
-		constexpr std::array DirectionalShadowCascadeDiagnosticOptions = {
-			TViewportModeOption{EDirectionalShadowDiagnosticMode::CascadeIndex, "Cascade Index"},
-			TViewportModeOption{EDirectionalShadowDiagnosticMode::CascadeTransition, "Cascade Transition"}
-		};
-
-		template<typename T, size_t Size>
-		auto GetModeLabel(T CurrentMode, const std::array<TViewportModeOption<T>, Size>& Options,
-			const char* Fallback = "Unknown") -> const char*
-		{
-			for (const TViewportModeOption<T>& Option : Options)
-			{
-				if (Option.Value == CurrentMode) return Option.Label;
-			}
-			return Fallback;
-		}
 
 		template<typename T, size_t Size>
 		auto DrawModeEntries(T& CurrentMode, const std::array<TViewportModeOption<T>, Size>& Options, bool bActive = true) -> bool
@@ -187,19 +110,6 @@ namespace Durin::LevelEditor
 
 		auto DrawShadowSettings(FSceneViewDirectionalShadowSettings& Shadows) -> bool
 		{
-			constexpr std::array ResolutionOptions = {
-				TViewportModeOption<uint32>{256, "256"},
-				TViewportModeOption<uint32>{512, "512"},
-				TViewportModeOption<uint32>{1024, "1024"},
-				TViewportModeOption<uint32>{2048, "2048 (Default)"},
-				TViewportModeOption<uint32>{4096, "4096"}
-			};
-
-			constexpr std::array CascadeLimits = {
-				TViewportModeOption<uint32>{1, "1"},
-				TViewportModeOption<uint32>{2, "2"},
-				TViewportModeOption<uint32>{3, "3 (Default)"}
-			};
 			bool bChanged = DrawToggleRow("Enabled", Shadows.bEnabled);
 			bChanged |= DrawModeRow("Resolution", Shadows.Resolution, ResolutionOptions);
 			bChanged |= DrawModeRow("Max Cascades", Shadows.MaxCascadeCount, CascadeLimits);
@@ -222,11 +132,7 @@ namespace Durin::LevelEditor
 
 		auto DrawShadowDebugRow(FSceneViewDirectionalShadowSettings& Shadows) -> bool
 		{
-			constexpr std::array GeneralOptions = {
-				TViewportModeOption{EDirectionalShadowDiagnosticMode::Lit, "Off"},
-				TViewportModeOption{EDirectionalShadowDiagnosticMode::ContactShadowContribution, "Contact Shadow Contribution"}
-			};
-			const char* Preview = GetModeLabel(Shadows.DiagnosticMode, GeneralOptions, nullptr);
+			const char* Preview = GetModeLabel(Shadows.DiagnosticMode, ShadowGeneralOptions, nullptr);
 			if (!Preview) Preview = GetModeLabel(Shadows.DiagnosticMode, DirectionalShadowBiasDiagnosticOptions, nullptr);
 			if (!Preview) Preview = GetModeLabel(Shadows.DiagnosticMode, DirectionalShadowFilterDiagnosticOptions, nullptr);
 			if (!Preview) Preview = GetModeLabel(Shadows.DiagnosticMode, DirectionalShadowCascadeDiagnosticOptions);
@@ -235,7 +141,7 @@ namespace Durin::LevelEditor
 			bool bChanged = false;
 			if (ImGui::BeginCombo("##ShadowDebugView", Preview))
 			{
-				bChanged |= DrawModeEntries(Shadows.DiagnosticMode, GeneralOptions);
+				bChanged |= DrawModeEntries(Shadows.DiagnosticMode, ShadowGeneralOptions);
 
 				ImGui::SeparatorText("Coverage and Bias");
 				bChanged |= DrawModeEntries(Shadows.DiagnosticMode, DirectionalShadowBiasDiagnosticOptions);
@@ -388,13 +294,6 @@ namespace Durin::LevelEditor
 
 			if (BeginGroup("DebugViews", "Debug Views", ImGuiTreeNodeFlags_None))
 			{
-				constexpr std::array CloudDebugOptions = {
-					TViewportModeOption{EVolumetricCloudDebugMode::Lit, "Off"},
-					TViewportModeOption{EVolumetricCloudDebugMode::Radiance, "Cloud Radiance"},
-					TViewportModeOption{EVolumetricCloudDebugMode::Transmittance, "Transmittance"},
-					TViewportModeOption{EVolumetricCloudDebugMode::TemporalStatus, "Temporal Status"},
-					TViewportModeOption{EVolumetricCloudDebugMode::ShadowVisibility, "Shadow Visibility"}
-				};
 				bChanged |= DrawShadowDebugRow(Settings.DirectionalShadow);
 				bChanged |= DrawModeRow("Contact Visibility Route", Settings.DirectionalShadow.ContactRoutePreference,
 					ContactShadowRouteOptions, true, "Compute Only disables fragment fallback for A/B testing.");
@@ -402,9 +301,7 @@ namespace Durin::LevelEditor
 				BeginRow("Diagnostics");
 				if (ImGui::Button("Reset Debug Views"))
 				{
-					Settings.DirectionalShadow.DiagnosticMode = EDirectionalShadowDiagnosticMode::Lit;
-					Settings.DirectionalShadow.ContactRoutePreference = EContactShadowRoutePreference::Auto;
-					Settings.VolumetricCloud.DebugMode = EVolumetricCloudDebugMode::Lit;
+					ResetDebugViews(Settings);
 					bChanged = true;
 				}
 				EndRow();

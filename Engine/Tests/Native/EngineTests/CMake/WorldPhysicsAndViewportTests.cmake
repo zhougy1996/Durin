@@ -140,6 +140,7 @@ set(_durin_viewport_private_sources
 	${_durin_level_editor_private}/Viewport/ViewportCameraTransform.cpp
 	${_durin_level_editor_private}/Viewport/CameraPreviewViewportClient.cpp
 	${_durin_level_editor_private}/Viewport/LevelEditorViewportClient.cpp
+	${_durin_level_editor_private}/Viewport/MViewportRenderOptions.cpp
 	${_durin_level_editor_private}/Viewport/ViewportPickingService.cpp
 	${_durin_level_editor_private}/Viewport/LevelEditorViewportEditing.cpp
 	${_durin_level_editor_private}/Customizations/CameraEditorCustomizations.cpp

@@ -2,16 +2,19 @@
 
 Summary: Move existing utility panels, Texture Editor, Static Mesh Editor, settings and remaining simple tool workflows to Mona while preserving toolkit ownership and rollback.
 
-Last reviewed: 2026-12-27
+Last reviewed: 2026-12-28
 
-Status: Active
-Completed:
+Status: Completed
+Completed: 2026-12-28
 
 ## Current Status
 
-[M4.1](../Roadmaps/MonaRetainedEditorUI.md#milestones) is complete through [Stage 1](#stage-1-evidence) in `273116fa5`. [M4.3](MonaMacOSWorkspace.md#stage-3-evidence) adopted common defaults and retired ImGui Activity History. M4.4 verified the [Stage 2 host](#stage-2-evidence), [Texture Editor](#stage-3-evidence), [Static Mesh Editor](#stage-4-evidence) and [settings](#stage-5-evidence) on macOS. [Stage 6](#stage-6-evidence) migrated Python Scripts, Plugins, Project Asset Upgrade, Export Game, About, Open Project (including recent projects), Save Level As, Close Level, unsaved map prompts, Level Editor rename, Save All with failure recovery, material reload, Content Browser delete confirmations and Move To / Duplicate To destination selection. Delete and Reload share synchronous Mona modal windows. Slow tasks now use Mona across editor frames and explicit blocking checkpoints. Create Asset uses a synchronous Mona name prompt across all six providers. Stage 6 closed on macOS with retained import forms, Details editors and close decisions. [Remaining panel checks](../Roadmaps/MonaRetainedEditorUI.md#remaining-panel-checks) stay with their owners.
-
-Implementation has advanced ahead of acceptance. Reuse the toolkit host, Texture and Static Mesh work from `e91cd6683` and `2befac523`. The [UX handoff](MonaEditorUXPolish.md#m4-handoff) records partial evidence for Stages 0–4. Use the existing native windows for Texture and Static Mesh. The [Stage 6 comparison](MonaSlateInvalidation.md#stage-6-evidence) cleared the rendering prerequisite for Console and Activity. The footer alone does not establish adoption.
+[Stage 7](#stage-7-evidence) completed M4.4 on macOS Metal. The owner skipped
+the Windows replay. [M5](../Roadmaps/MonaRetainedEditorUI.md#milestones)
+owns material and function graphs and instance editing. The
+[remaining panel checks](../Roadmaps/MonaRetainedEditorUI.md#remaining-panel-checks)
+still gate retirement. Earlier revision IDs and artifact paths describe the
+original runs before consolidation and rebase onto `624798346`.
 
 ## Goal
 
@@ -572,10 +575,78 @@ links, compilation, inherited overrides and preview recovery before retirement.
 
 ### Stage 7: Verify integrated adoption and hand off to M5
 
-- [ ] Run the complete Console to browser to asset editor to settings workflow. Include a still-immediate material editor, restart, corrupt layout recovery, supported live switches, exit cancellation and final shutdown. Check M2 Level and M3 browser routes independently, including forced ImGui while supported. After retirement check recovery with obsolete settings.
-- [ ] Reconcile the Stage 0 matrix with production entry points and the [retirement rules](../Roadmaps/MonaRetainedEditorUI.md#panel-adoption-and-retirement). Retire eligible views, record remaining users and blockers, publish lasting contracts and update the roadmap. Hand complex workflows to M5 with their shared dependencies and fixtures.
+- [x] Restore [Level viewport Render Options](../Editor/Architecture/LevelEditing/ViewportRenderingDiagnostics.md#render-controls) before the integrated run. Check the M2 toolbar and per-client settings independently.
+
+- [x] Run the complete Console to browser to asset editor to settings workflow. Include a still-immediate material editor, restart, corrupt layout recovery, supported live switches, exit cancellation and final shutdown. Check M2 Level and M3 browser routes independently, including forced ImGui while supported. After retirement check recovery with obsolete settings.
+- [x] Reconcile the Stage 0 matrix with production entry points and the [retirement rules](../Roadmaps/MonaRetainedEditorUI.md#panel-adoption-and-retirement). Retire eligible views, record remaining users and blockers, publish lasting contracts and update the roadmap. Hand complex workflows to M5 with their shared dependencies and fixtures.
 
 Exit when all M4 workflows open, perform their existing operations and reopen on Mona by default, with evidence for the applicable checks and no unowned legacy entry.
+
+#### Level viewport prerequisite
+
+UE 5.8.4 registers the View Modes submenu in `SLevelViewport::RegisterViewportToolbar`
+and extends it through LevelEditorSubmenus. Mona binds the toolbar to the active
+viewport and uses a local layer for numeric editing and scrolling.
+
+On macOS arm64 Debug at baseline `911034ce9`, a temporary isolated Sandbox
+probe drove pointer and keyboard events through Mona for 100 Metal ticks.
+It verified Unlit with Wireframe, Lit with Solid, buffer Overview, Return to Scene
+and restored scene focus. Run this interaction without the sample window, which
+can cover the toolbar. After removing the probe, `./DevTool test ViewportTests MonaViewportTests EditorShellTests EditorRenderingTests`
+passed 571 cases. Six skipped for mixed display scales, Windows row review
+and opt-in Outliner captures. Tests exercised target changes with separate
+clients, grid, Bloom, diagnostics reset and capture cancellation. DurinEditor
+and LevelEditor built. A clean 100-tick launch with `DURIN_MONA_SAMPLE=verify`
+verified native scene and modal presentation and released all Mona surface
+buffers. See `Build/MonaViewportRenderOptions/911034ce9/`. Live detached
+play, image comparisons and Windows were outside this check.
+
+#### Stage 7 evidence
+
+On macOS arm64 Debug, use `85f4c964a` plus the scene diagnostic fix.
+Local evidence is in `Build/MonaSharedToolsAndAssetEditors/c3cc89bd1/integration/`.
+The temporary probe drove MainFrame commands, Mona input and the browser
+open callback with the browser selection in an isolated Sandbox.
+
+- `workflow.log` records 238 Metal ticks. Console returned help, Content Drawer
+  replaced Console, and TEX_StoneHead and GrayboxPawn presented in native
+  windows. Preferences changed Dark to Light and Project Settings opened.
+  ProbeNewMaterial opened in Editor Tools. Both workspace switches committed
+  with all three toolkits alive. Cancel on Exit Editor preserved the dirty
+  texture. All three editors closed and reopened. Save All cleared the dirty
+  package through the Engine batch and the Mona confirmation.
+- `restart.log` verified all three restored editors, Light, both drawers and
+  both settings requests. `corrupt.log`, `browserOff.log` and `consoleOff.log`
+  verified default layout recovery, ignored obsolete startup settings and
+  independent fallback policy. Level stayed on Mona. Browser opt-out also
+  routed Console to Tools. Console opt-out kept the retained browser.
+  Host, HostBrowser and Level dock checksums were unchanged.
+- After probe removal, `./DevTool build all` passed. The 100-tick
+  `DURIN_MONA_SAMPLE=verify` run verified native, modal and scene presentation.
+  All six runs released every Mona surface buffer.
+- `clean-suite.xml` covers 19 targets with 1,928 passes and seven skips
+  (mixed display scales, Windows row review, opt-in Outliner captures and
+  a preserved scene writer fixture). The suite includes scene placement
+  and undo, Save All failure recovery and material interaction and persistence.
+  Scene preflight now names an occupied output even if another importer has
+  published it before the reservation check. A fixed occupancy test checks
+  that path. An earlier intermittent scheduler failure in
+  `PendingProductWaitsItsTurnAndCanBeWithdrawn` passed alone and in the
+  final suite. Its cause remains open.
+- Three texture preview cases passed separately in `preview.xml`. The broader
+  ThumbnailVulkanTests run reproduced the [known cube reference color
+  failure](NativeTestMaintainability.md) twice (59 versus 54, tolerance 1).
+  Keep this with thumbnail qualification. No reference or tolerance changed.
+
+**Retirement and handoff.** The Stage 0 utility, settings, import, Details
+and lifecycle rows use the Stage 1–6 presenters. No additional immediate
+view is eligible for removal. MainFrame still needs loading, status and
+toasts in Editor Tools and the [fallback routes](../Roadmaps/MonaRetainedEditorUI.md#remaining-panel-checks).
+M5 can replay the three-asset session with MaterialEditorInteractionTests
+and MaterialEditingPersistenceTests. Reuse DurinEd toolkit identity,
+document close policy and settings pages while replacing the graph and
+instance controls identified in Stage 6. This run establishes functional
+integration only. It adds no Windows, mixed-DPI or performance qualification.
 
 ## Adoption checks
 

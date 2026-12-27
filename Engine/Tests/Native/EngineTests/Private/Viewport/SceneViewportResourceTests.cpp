@@ -1,4 +1,6 @@
 #include "NativeRenderingThreadEnvironment.h"
+#include "AssetRegistry/Scan.h"
+#include "BufferVisualizationData.h"
 #include <gtest/gtest.h>
 #include "RHITransition.h"
 #include "Backend/RHIValidation.h"
@@ -280,7 +282,8 @@ namespace Durin
 		Scene->SetDisplaySource(Main);
 		Preview->SetDisplaySource(Camera);
 		auto Pane = std::make_shared<MLevelViewportPane>();
-		Pane->Build(Scene, Preview, Commands, Client.GetGizmoActions());
+		auto Options = std::make_shared<FViewportRenderOptions>([&] { return FViewportRenderTarget{&Client, &Client}; });
+		Pane->Build(Scene, Preview, Commands, Client.GetGizmoActions(), Options);
 		Pane->Refresh(true, "Ready", 60);
 		Pane->SetCamera("Camera", 16.f / 9);
 		FMonaWidgetRoot Root;
@@ -360,7 +363,8 @@ namespace Durin
 		auto Pane = std::make_shared<MLevelViewportPane>();
 		auto Scene = std::make_shared<MLevelViewport>();
 		auto Preview = std::make_shared<MViewport>();
-		Pane->Build(Scene, Preview, Commands, Client.GetGizmoActions());
+		auto Options = std::make_shared<FViewportRenderOptions>([&] { return FViewportRenderTarget{&Client, &Client}; });
+		Pane->Build(Scene, Preview, Commands, Client.GetGizmoActions(), Options);
 		FMonaWidgetRoot Root;
 		FEditorStyle Publisher;
 		FEditorTheme Theme;
@@ -452,6 +456,127 @@ namespace Durin
 			EXPECT_FALSE(Scene->IsMounted());
 		}
 		EXPECT_EQ(Frames, 2);
+	}
+
+	TEST(FLevelViewportTests, RenderOptionsFollowViewportAndRejectRetiredPlayActions)
+	{
+		using namespace LevelEditor;
+		Testing::RegisterMountPointForTests("/Engine/", FPaths::EngineContentDir());
+		ASSERT_TRUE(RefreshAssetRegistry());
+		struct FCleanup { ~FCleanup() { GetBufferVisualizationData().Shutdown(); } } Cleanup;
+		FLevelEditorViewportClient Editor, Play;
+		FViewportRenderTarget Target{&Editor, &Editor, nullptr, nullptr, ResolveViewportToolbarCapabilities(false, false, false)};
+		auto Options = std::make_shared<FViewportRenderOptions>([&] { return Target; });
+		auto Pane = std::make_shared<MLevelViewportPane>();
+		auto Scene = std::make_shared<MLevelViewport>();
+		Pane->Build(Scene, std::make_shared<MViewport>(), {}, {}, Options);
+		FMonaWidgetRoot Root;
+		ASSERT_TRUE(Root.SetContent(Pane));
+		ASSERT_TRUE(Root.SetSurface({720, 620}, 1.5f));
+		auto Update = [&] {
+			Pane->Refresh(Target.Access.bCanEditScene, "Ready");
+			Root.Update();
+		};
+		Update();
+		auto Key = [&](EKey Code) {
+			Root.Dispatch({EMonaInput::KeyDown, {}, Code});
+			Root.Dispatch({EMonaInput::KeyUp, {}, Code});
+			Root.Update();
+		};
+		auto Click = [&](FName Name) {
+			for (float Y = 3; Y < 620; Y += 5)
+				for (auto Hit = Root.Pick(FVector2f{42, Y} * 1.5f); Hit; Hit = Hit->GetParent())
+					if (Hit->GetName() == Name)
+					{
+						const auto Bounds = Hit->GetArrangedGeometry().Clip;
+						const auto Point = (Bounds.Min + Bounds.Max) * .75f;
+						Root.Dispatch({EMonaInput::Down, Point});
+						Root.Dispatch({EMonaInput::Up, Point});
+						Root.Update();
+						return true;
+					}
+			return false;
+		};
+		ASSERT_TRUE(Click("RenderOptions"));
+		ASSERT_TRUE(Root.GetFocus());
+		EXPECT_EQ(Root.GetFocus()->GetName(), FName("Shading"));
+		ASSERT_TRUE(Click("Shading"));
+		Key(EKey::Down);
+		Key(EKey::Enter);
+		Update();
+		EXPECT_EQ(Editor.GetViewSettings().Mode.RenderMode, ERenderMode::Unlit);
+		ASSERT_TRUE(Click("Rasterization"));
+		Key(EKey::Down);
+		Key(EKey::Enter);
+		Update();
+		EXPECT_EQ(Editor.GetViewSettings().Mode.RasterMode, ERasterMode::Wireframe);
+		const bool Bloom = Editor.GetViewSettings().PostProcess.bEnableBloom;
+		ASSERT_TRUE(Click("Bloom"));
+		Update();
+		EXPECT_NE(Editor.GetViewSettings().PostProcess.bEnableBloom, Bloom);
+		ASSERT_TRUE(Click("ShowBuffers"));
+		Update();
+		ASSERT_TRUE(Click("Buffer Visualization"));
+		Key(EKey::Enter);
+		Update();
+		EXPECT_TRUE(Editor.IsBufferVisualizationModeSelected({}));
+		const auto Slots = GetBufferVisualizationData().GetOverviewMaterials();
+		auto& Overlay = Pane->GetBuffers();
+		for (size_t I = 0; I < Slots.size(); ++I)
+		{
+			const auto Tile = GetBufferVisualizationTileRect({0, 0, 641, 321}, I);
+			EXPECT_EQ(Overlay.Update(Editor, {0, 0, 641, 321}, {Tile.X + 5.f, Tile.Y + 5.f}, true), Slots[I]);
+		}
+		Update();
+		ASSERT_TRUE(Click("Export display PNG"));
+		Update();
+		EXPECT_TRUE(Editor.IsCapturingBuffers());
+		ASSERT_TRUE(Click("Cancel capture"));
+		Update();
+		EXPECT_FALSE(Editor.IsCapturingBuffers());
+		ASSERT_TRUE(Click("Return to Scene"));
+		Update();
+		EXPECT_FALSE(Editor.GetViewSettings().bVisualizeBuffer);
+		ASSERT_TRUE(Root.Dispatch({.Type = EMonaInput::Wheel, .Position = {96, 235}, .WheelDelta = -40}));
+		Update();
+		const bool Grid = Editor.IsGridVisible();
+		ASSERT_TRUE(Click("World Grid"));
+		Update();
+		EXPECT_NE(Editor.IsGridVisible(), Grid);
+		ASSERT_TRUE(Click("Shadow"));
+		Key(EKey::Down);
+		Key(EKey::Enter);
+		Update();
+		EXPECT_EQ(Editor.GetViewSettings().DirectionalShadow.DiagnosticMode, EDirectionalShadowDiagnosticMode::ContactShadowContribution);
+		ASSERT_TRUE(Click("Reset Debug Views"));
+		Update();
+		EXPECT_EQ(Editor.GetViewSettings().DirectionalShadow.DiagnosticMode, EDirectionalShadowDiagnosticMode::Lit);
+		Key(EKey::Escape);
+		EXPECT_TRUE(Scene->HasFocus());
+		EXPECT_FALSE(Scene->Sample().bLeftMousePressed);
+
+		Target.Client = &Play;
+		Target.Access = ResolveViewportToolbarCapabilities(true, true, true);
+		Update();
+		ASSERT_TRUE(Click("RenderOptions"));
+		EXPECT_FALSE(Click("GPU Instance Culling"));
+		EXPECT_FALSE(Click("ShowBuffers"));
+		const bool FXAA = Play.GetViewSettings().PostProcess.bEnableFXAA;
+		const bool EditorFXAA = Editor.GetViewSettings().PostProcess.bEnableFXAA;
+		ASSERT_TRUE(Click("FXAA"));
+		Update();
+		EXPECT_NE(Play.GetViewSettings().PostProcess.bEnableFXAA, FXAA);
+		EXPECT_EQ(Editor.GetViewSettings().PostProcess.bEnableFXAA, EditorFXAA);
+		ASSERT_TRUE(Click("Shading"));
+		Key(EKey::Down);
+		Target.Client = &Editor;
+		Target.Access = ResolveViewportToolbarCapabilities(false, false, false);
+		Key(EKey::Enter);
+		Update();
+		EXPECT_EQ(Play.GetViewSettings().Mode.RenderMode, ERenderMode::Lit);
+		EXPECT_EQ(Editor.GetViewSettings().Mode.RenderMode, ERenderMode::Unlit);
+		EXPECT_TRUE(Scene->IsEnabled());
+		EXPECT_TRUE(Scene->HasFocus());
 	}
 
 	TEST_F(FSceneViewportResourceTests, RetainedViewportExcludesToolbarAndConvertsPointersToPixels)

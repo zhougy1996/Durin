@@ -3,7 +3,7 @@
 #include "CoreMinimal.h"
 
 #include "Engine/EngineGlobals.h"
-#include "SceneView.h"
+#include "Viewport/ViewportRenderOptions.h"
 #include "MonaImGui.h"
 #include "ThirdParty/ImGui/imgui.h"
 
@@ -71,31 +71,6 @@ namespace Durin::LevelEditor
 			return bInsideBadge || bInsidePanel;
 		}
 	};
-
-	// Separates non-mutating render inspection from editor camera and scene mutation authority.
-	struct FViewportToolbarCapabilities
-	{
-		bool bCanEditCamera = false;
-		bool bCanEditScene = false;
-		bool bCanEditRenderSettings = true;
-		bool bCanToggleCollision = false;
-		bool bTargetsPlayWindow = false;
-	};
-
-	inline auto ResolveViewportToolbarCapabilities(
-		bool bReadOnly,
-		bool bPlaying,
-		bool bPlayingInNewWindow) -> FViewportToolbarCapabilities
-	{
-		const bool bCanMutateEditor = !bReadOnly && !bPlaying;
-		return {
-			.bCanEditCamera = bCanMutateEditor,
-			.bCanEditScene = bCanMutateEditor,
-			.bCanEditRenderSettings = true,
-			.bCanToggleCollision = !bReadOnly || bPlaying,
-			.bTargetsPlayWindow = bPlaying && bPlayingInNewWindow,
-		};
-	}
 
 	// The embedded viewport displays the gameplay camera during PIE, so editor-camera
 	// orientation must not be overlaid on that image. A detached PIE session leaves

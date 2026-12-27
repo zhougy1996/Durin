@@ -3,20 +3,26 @@
 #include "CoreMinimal.h"
 #include "EditorToolbar.h"
 #include "Viewport/MLevelViewport.h"
+#include "Viewport/MBufferVisualizationOverlay.h"
+#include "Viewport/MViewportRenderOptions.h"
 #include "Workspace/LevelEditorCommands.h"
 
 namespace Durin::LevelEditor
 {
-	// The scene owns its pixel space. Only the camera card covers a portion of that space.
+	// Toolbar controls sit outside the scene. Overlays leave its pixel extent unchanged.
 	class MLevelViewportPane final : public MVerticalBox
 	{
 	public:
 		auto Build(const std::shared_ptr<MLevelViewport>& Image, const std::shared_ptr<MViewport>& Camera,
-			const std::shared_ptr<const FLevelEditorCommands>& Commands, std::weak_ptr<const FMonaUICommandList> Gizmo) -> void
+			const std::shared_ptr<const FLevelEditorCommands>& Commands, std::weak_ptr<const FMonaUICommandList> Gizmo,
+			const std::shared_ptr<FViewportRenderOptions>& Options) -> void
 		{
 			Scene = Image;
 			Preview = Camera;
 			auto Bar = std::make_shared<MEditorStrip>(&FMonaStyles::ToolBar);
+			auto Stack = std::make_shared<MOverlay>();
+			RenderOptions = Options;
+			Options->Attach(Bar, Stack, Scene);
 			if (Commands)
 			{
 				auto Add = [&](FMonaUICommand Command, EEditorIcon Icon, std::weak_ptr<const FMonaUICommandList> List) {
@@ -51,8 +57,8 @@ namespace Durin::LevelEditor
 				.Horizontal = EMonaAlign::End, .Vertical = EMonaAlign::Center});
 			AddChild(Bar);
 
-			auto Stack = std::make_shared<MOverlay>();
 			Stack->AddChild(Scene);
+			Stack->AddChild(Buffers, 1);
 			auto Card = std::make_shared<MVerticalBox>();
 			auto Header = std::make_shared<MEditorStrip>(&FMonaStyles::ToolBar);
 			Header->AddChild(std::make_shared<MImage>(EditorIcon(EEditorIcon::Camera)), {},
@@ -68,15 +74,18 @@ namespace Durin::LevelEditor
 			Refresh(false, {});
 		}
 
-		auto Refresh(bool Editable, std::string Text, float FramesPerSecond = 0) -> void
+		auto Refresh(bool Editable, std::string Text, float FramesPerSecond = 0, bool Visible = true) -> void
 		{
 			AllowExecution = Editable;
+			if (auto Options = RenderOptions.lock()) Options->Refresh(Visible, Compact);
 			Status->SetText(std::move(Text));
 			const int Fps = static_cast<int>(std::round(FramesPerSecond));
 			if (std::exchange(DisplayedFps, Fps) != Fps)
 				FrameRate->SetText(Fps > 0 ? std::format("{} FPS", Fps) : "-- FPS");
 			for (auto& Tool : Tools) Tool->Refresh(Compact, AllowExecution);
 		}
+
+		auto GetBuffers() -> MBufferVisualizationOverlay& { return *Buffers; }
 
 		auto SetCamera(std::string Name, float Aspect) -> void
 		{
@@ -102,9 +111,10 @@ namespace Durin::LevelEditor
 		auto UpdateChildrenAfterLayout() -> void override
 		{
 			if (CameraAspect > 0) ArrangeCamera();
-			const bool Next = GetArrangedGeometry().GetLocalSize().x < 420;
+			const bool Next = GetArrangedGeometry().GetLocalSize().x < 580;
 			if (Compact == Next) return;
 			Compact = Next;
+			if (auto Options = RenderOptions.lock()) Options->Refresh(true, Compact);
 			for (auto& Tool : Tools) Tool->Refresh(Compact, AllowExecution);
 		}
 		static constexpr float Margin = 12, HeaderHeight = 24;
@@ -132,6 +142,8 @@ namespace Durin::LevelEditor
 			}
 		};
 		std::shared_ptr<MFrameRateLabel> FrameRate = std::make_shared<MFrameRateLabel>();
+		std::shared_ptr<MBufferVisualizationOverlay> Buffers = std::make_shared<MBufferVisualizationOverlay>();
+		std::weak_ptr<FViewportRenderOptions> RenderOptions;
 		std::shared_ptr<MLevelViewport> Scene;
 		std::shared_ptr<MViewport> Preview;
 		std::vector<std::shared_ptr<MEditorTool>> Tools;
