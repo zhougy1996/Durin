@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "DObject/AssetPath.h"
 #include "Editor/EditorSubsystem.h"
 #include "LevelEditorAPI.h"
 #include "LevelEditorSubsystem.gen.h"
@@ -17,6 +18,8 @@ namespace Durin
 		LEVELEDITOR_API explicit DLevelEditorSubsystem(const FObjectInitializer& Initializer);
 		LEVELEDITOR_API auto Initialize(FSubsystemCollection& Collection) -> void override;
 		LEVELEDITOR_API auto Deinitialize() noexcept -> void override;
+		// Interactive request. Acceptance includes a pending save decision.
+		LEVELEDITOR_API auto RequestOpenLevel(const FSoftObjectPath& Path) -> bool;
 		// Synchronously loads without a save prompt; true means the requested map is active.
 		DFUNCTION(Category = "Level")
 		LEVELEDITOR_API auto LoadLevel(const std::string& AssetPath) -> bool;

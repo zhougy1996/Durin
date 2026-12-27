@@ -314,12 +314,52 @@ namespace Durin
 		if (Previous && !Cast<DPackage>(Previous->GetOuter())) MarkObjectHierarchyAsGarbage(Previous);
 	}
 
+	auto DEditorEngine::RequestMapOpen(const FSoftObjectPath& Path, std::function<bool(uint64)> Validate,
+		std::function<void(const FMapChangeProgress&)> Complete) -> uint64
+	{
+		CheckGameThread();
+		if (!GetCapabilities().bEditWorld || IsPreparingMapChange() || !Validate || !Path.IsTopLevelAsset()) return 0;
+		// A retired World may still be a resident asset. Resolve that identity
+		// before the streamable request pins it, while keeping the source live.
+		if (auto* Package = FindResidentPackage(Path.GetPackagePath()); Package && Package->IsFullyLoaded())
+		{
+			if (Package->IsNewlyCreated() || (EditorWorld && EditorWorld->GetPackage() == Package)) return 0;
+			if (!FindReusableMap(Path))
+			{
+				const TGuardValue Operation(bLoadingEditorMap, true);
+				const auto Collection = CollectPackageExports(std::array{TWeakObjectPtr<DPackage>(Package)});
+				if (!Collection.Admission || !Collection.ReferencedPackages.empty()) return 0;
+			}
+		}
+		return BeginMapChange({.Path = Path, .OnComplete = std::move(Complete)},
+			[this, Path, Validate = std::move(Validate)](uint64 Id, DWorld& Candidate) -> std::expected<void, std::string> {
+				if (!Validate(Id)) return std::unexpected("The document changed while opening the level.");
+				return ReplaceEditorMap(Path, &Candidate);
+			});
+	}
+
+	auto DEditorEngine::CancelMapOpen(uint64 Id) -> bool
+	{
+		const auto Progress = GetMapChangeProgress();
+		if (!Progress || Progress->Id != Id || (Progress->Phase != EMapChangePhase::Preflight
+			&& Progress->Phase != EMapChangePhase::LoadingAssets)) return false;
+		CancelPendingMapChange();
+		return true;
+	}
+
 	auto DEditorEngine::Map_Load(const FSoftObjectPath& Path) -> bool
+	{
+		const auto Result = ReplaceEditorMap(Path, nullptr);
+		if (!Result) FFeedbackContext::Get().Error(Result.error());
+		return Result.has_value();
+	}
+
+	auto DEditorEngine::ReplaceEditorMap(const FSoftObjectPath& Path, DWorld* Candidate) -> std::expected<void, std::string>
 	{
 		std::string Error;
 		bool bReplacementStarted = false;
 		bool bSucceeded = false;
-		try { bSucceeded = LoadEditorMap(Path, Error, false, &bReplacementStarted); }
+		try { bSucceeded = LoadEditorMap(Path, Error, false, &bReplacementStarted, Candidate); }
 		catch (const std::exception& Exception) { Error = Exception.what(); }
 		catch (...) { Error = "Unknown map loading exception."; }
 		if (bReplacementStarted && (!bSucceeded || !GetEditorWorld()) && !bShutdownRequested)
@@ -329,8 +369,8 @@ namespace Durin
 			catch (const std::exception& Exception) { Error += std::format(" Blank map creation failed: {}", Exception.what()); }
 			catch (...) { Error += " Blank map creation failed."; }
 		}
-		if (!bSucceeded) FFeedbackContext::Get().Error(Error.empty() ? "Map loading failed." : Error);
-		return bSucceeded;
+		if (!bSucceeded) return std::unexpected(Error.empty() ? "Map loading failed." : std::move(Error));
+		return {};
 	}
 
 	auto DEditorEngine::MakeLevelCurrent(DLevelStreaming* Placement, std::string& Error) -> bool
@@ -418,7 +458,7 @@ namespace Durin
 	}
 
 	auto DEditorEngine::LoadEditorMap(const FSoftObjectPath& Path, std::string& Error, bool bStartupMap,
-		bool* OutReplacementStarted) -> bool
+		bool* OutReplacementStarted, DWorld* Candidate) -> bool
 	{
 		CheckGameThread();
 		Error.clear();
@@ -437,6 +477,22 @@ namespace Durin
 		if (const auto Admission = CheckPackageCollectionAllowed(); !Admission)
 		{ Error = Admission.error().ToString(); return false; }
 		if (!RendererModule) { Error = "Renderer services are unavailable."; return false; }
+		TStrongObjectPtr<DWorld> World(Candidate);
+		FUnpublishedEditorWorld Unpublished{nullptr};
+		auto Initialize = [&] {
+			DURIN_PROFILE_CPU_ZONE_NAMED("Editor.InitializeMapWorld");
+			Unpublished.World = World.Get();
+			if (World->InitWorld({.Type = EWorldType::Editor, .Host = this, .Renderer = RendererModule})) return true;
+			Error = "Map world initialization failed.";
+			return false;
+		};
+		if (Candidate)
+		{
+			// A prepared document must never fall back to a blocking load after retirement.
+			if (FindReusableMap(Resolved) != Candidate)
+			{ Error = "The destination map is no longer reusable."; return false; }
+			if (!Initialize()) return false;
+		}
 		if (!bStartupMap)
 		{
 			if (!PrepareEditorWorldTeardown(Error)) return false;
@@ -453,7 +509,6 @@ namespace Durin
 				: "Finish the current transaction or recovery before opening a level.";
 			return false;
 		}
-		TStrongObjectPtr<DWorld> World;
 		if (OutReplacementStarted) *OutReplacementStarted = true;
 		if (Trans) Trans->Reset("Loading map");
 		if (!bStartupMap)
@@ -469,12 +524,12 @@ namespace Durin
 					DepartingChildren.push_back(Package->GetPackagePathIdentity());
 					if (!std::ranges::contains(Packages, Child.GetKey(), &TWeakObjectPtr<DPackage>::GetKey)) Packages.push_back(Child);
 				}
-			if (PreviousPackage != Resolved.GetPackagePath() && !std::ranges::contains(DepartingChildren, Resolved.GetPackagePath()))
+			if (!Candidate && PreviousPackage != Resolved.GetPackagePath() && !std::ranges::contains(DepartingChildren, Resolved.GetPackagePath()))
 			{
 				World.Reset(FindReusableMap(Resolved));
-				if (World)
-					std::erase_if(Packages, [&](const auto& Entry) { return Entry.Get() == World->GetPackage(); });
 			}
+			if (World)
+				std::erase_if(Packages, [&](const auto& Entry) { return Entry.Get() == World->GetPackage(); });
 			const TWeakObjectPtr<DLevel> DestinationLevel(World ? World->GetPersistentLevel() : nullptr);
 			EditorDestroyWorld();
 			const auto Collection = CollectPackageExports(Packages);
@@ -483,20 +538,24 @@ namespace Durin
 				if (Referenced == Resolved.GetPackagePath() || Referenced == PreviousPackage || std::ranges::contains(DepartingChildren, Referenced))
 					Error += Referenced.ToString() + " remains referenced.\n";
 			if (!Error.empty()) return false;
-			if (World && (FindReusableMap(Resolved) != World.Get() || DestinationLevel.Get() != World->GetPersistentLevel()))
+			if (World && ((!Candidate && FindReusableMap(Resolved) != World.Get())
+				|| DestinationLevel.Get() != World->GetPersistentLevel()))
 			{ Error = "The destination map changed during world teardown."; return false; }
 		}
-		std::optional<UnifiedError::FError> LoadError;
-		if (!World) World.Reset(LoadObject<DWorld>(Resolved, &LoadError));
-		if (!World || !World->GetPersistentLevel()) { Error = LoadError ? LoadError->ToString() : "Map package contains no level."; return false; }
-		FUnpublishedEditorWorld Unpublished{World.Get()};
+		if (!Candidate)
 		{
-			DURIN_PROFILE_CPU_ZONE_NAMED("Editor.InitializeMapWorld");
-			if (!World->InitWorld({.Type = EWorldType::Editor, .Host = this, .Renderer = RendererModule}))
-			{ Error = "Map world initialization failed."; return false; }
+			// Only startup and explicit synchronous reload resolve an asset here.
+			std::optional<UnifiedError::FError> LoadError;
+			if (!World) World.Reset(LoadObject<DWorld>(Resolved, &LoadError));
+			if (!World || !World->GetPersistentLevel())
+			{ Error = LoadError ? LoadError->ToString() : "Map package contains no level."; return false; }
+			if (!Initialize()) return false;
 		}
 		PublishWorld(World.Get(), GetSceneGeneration() + 1);
 		Unpublished.World = nullptr;
+		if (Profiling::AreStartupDiagnosticsEnabled())
+			DURIN_DEBUG("Map published {} generation={} actors={}", Resolved.ToString(), GetSceneGeneration(),
+				World->GetPersistentLevel()->GetActors().size());
 		BroadcastMapChange(World.Get(), EMapChangeType::LoadMap);
 		return true;
 	}

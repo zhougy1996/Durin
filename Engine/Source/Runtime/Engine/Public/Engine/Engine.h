@@ -130,6 +130,7 @@ namespace Durin
 		ENGINE_API auto ResetGameInputMouse() -> void;
 
 	protected:
+		ENGINE_API auto BeginMapChange(FMapChangeRequest Request, FMapHandoff Handoff) -> uint64;
 		ENGINE_API virtual auto PublishWorld(DWorld* World, uint64 Generation) -> void;
 		// Both hosts load Providers first. EngineReady must finish before the content scan.
 		ENGINE_API auto InitializeProject() -> std::expected<void, std::string>;
@@ -149,6 +150,7 @@ namespace Durin
 		friend class FMapChangeHandler;
 		auto ReleaseSceneWorld() -> void;
 		ENGINE_API auto TickMapChange() -> void;
+		auto FinishMapChange() -> void;
 		std::vector<FWorldContext> WorldContexts;
 		std::unique_ptr<FMapChangeHandler> MapChange;
 		std::optional<FMapChangeProgress> LastMapChangeProgress;

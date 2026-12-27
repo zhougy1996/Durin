@@ -1,4 +1,5 @@
 #include "PackageRead.h"
+#include "Logging/LogMacros.h"
 #include "Asset/Load.h"
 #include "Asset/LoadErrors.h"
 #include "AssetRegistry/Catalog.h"
@@ -219,7 +220,7 @@ namespace Durin
 		try
 		{
 			DURIN_PROFILE_CPU_ZONE_NAMED("Asset.PackageIO");
-			DURIN_PROFILE_CPU_ZONE_TEXT(std::format("execution={} lane={} queue_us={} {}", ExecutionId,
+			DURIN_PROFILE_CPU_ZONE_TEXT(std::format("execution={} main_bytes={} lane={} queue_us={} {}", ExecutionId, FileSize,
 				static_cast<int>(QueuePriority.load()),
 				std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - Queued).count(),
 				PackagePath.GetView()));
@@ -303,6 +304,9 @@ namespace Durin
 
 	FPackageSchedule::~FPackageSchedule()
 	{
+		if (Profiling::AreStartupDiagnosticsEnabled() && Nodes.size() > 1)
+			DURIN_DEBUG_CATEGORY("AssetLoad", "Package graph request={} root={} nodes={} pipeline_peak_bytes={}",
+				RequestId, Root.GetView(), Nodes.size(), Pipeline.GetPeakReadBytes());
 		for (const auto& [Path, Node] : Nodes) Pipeline.Forget(Path, Node.Flight);
 		Nodes.clear();
 		Pipeline.Reap();

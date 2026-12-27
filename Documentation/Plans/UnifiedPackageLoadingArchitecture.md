@@ -9,7 +9,7 @@ Completed:
 
 ## Current Status
 
-Stages 1 through 7 passed. Stage 8 is next. The completed
+Stages 1 through 8 passed. Stage 9 is in progress. The completed
 [World reuse plan](EditorWorldReuseAndLevelActivation.md) supplies the initial
 Bistro evidence. Preserve its save decision and activation invariants.
 
@@ -229,6 +229,39 @@ for the nested notification boundary.
   pump overrun. CSV export repeated the text across subsequent zones, so
   this verifies instrumentation only. Bistro acceptance remains in Stage 9.
 
+### Stage 8 evidence
+
+Win64 Debug on `b1df0be98` plus the Stage 8 changes passed EditorHostToolTests,
+EditorShellTests, ContentBrowserWorkflowTests, WorldTests, SandboxGameplayTests,
+AssetPackageTests and AssetRuntimeLifecycleTests. See `Build/UnifiedStage8Final.log`
+and `Build/.agent-state/logs/20261228-013004-745109-63364-ctest.log`.
+
+The shared handler previously retired the source after preflight. A document
+handoff now keeps it running during async loading and lets DurinEd initialize
+the pinned asset before teardown. Browser and direct interactive requests
+share the [workspace policy](../Editor/Architecture/Framework/WorkspaceFramework.md).
+Script reload remains synchronous. The first Save As regression exposed an
+initialized, retired World still resident after NewMap. Collecting incompatible
+destinations before acquiring streamable interest restored fresh async reads.
+
+Host tests covered dialog and mid-load cancellation, failed writes, Save As,
+discard, supersession, late edits, undo, selection, active-level reuse, missing
+files, candidate initialization failure, retry and one initialization and
+publication. A loading-frame test ticked the source scene, built its viewport
+view family and accepted selection and cancellation. No interactive handoff
+calls a synchronous map load. The headless gate does not measure GPU presentation
+or OS input latency. Stage 9 retains the real-window Bistro gate, including
+owner costs for disk identity checks, initialization and collection.
+
+### Stage 9 evidence
+
+Pre-rebase Debug traces (Build/Stage9) exposed repeated export scans when
+pairing defaults, hidden progress and an unnecessary tools window. Index
+exports once, show cancellable progress in the status bar and give admitted
+editor frames a 10 ms map-change budget. The Debug pilot and initial pair
+precede integration with dev and do not qualify the rebased editor.
+Repeat the paired protocol in Release on the common dev baseline.
+
 ## Goal
 
 Replace recursive package execution with a shared, dependency-driven loader.
@@ -394,16 +427,16 @@ Stage 4 substrate work, in dependency order:
 
 ### Stage 8: Integrate interactive level opening
 
-- [ ] Route Content Browser and direct level opens through the shared scene
+- [x] Route Content Browser and direct level opens through the shared scene
   operation after dirty-document resolution. Report progress and support
   cancellation while pumping normal frames. Retain current document and
   candidate pins through the applicable commit boundary. Revalidate target,
   document changes and operation identity before handoff.
-- [ ] Verify save failure, Save As, dialog cancel, discard, active-level
+- [x] Verify save failure, Save As, dialog cancel, discard, active-level
   reuse, mid-load cancellation, superseded requests, failure and retry.
   Preserve undo and selection on aborted opens. Late completions must not
   activate a stale World. Prove one initialization and publication on success.
-- [ ] Run editor host, shell, browser workflow, World and Sandbox gameplay
+- [x] Run editor host, shell, browser workflow, World and Sandbox gameplay
   coverage. Verify responsive input and rendering while required work runs,
   with no whole-level synchronous flush in the interactive path.
 
@@ -418,7 +451,7 @@ Stage 4 substrate work, in dependency order:
 
 ## Bistro acceptance protocol
 
-Use `G:\Workspace\DurinProjects\Bistro\Bistro.dproject`, Win64 Debug
+Use `G:\Workspace\DurinProjects\Bistro\Bistro.dproject`, Win64 Release
 DurinEditor, startup diagnostics and Tracy. Open Game/Levels/BistroExterior
 by double-click in the Content Browser. The previous original-project run
 on `6c91938c2` measured 16.123 s root load, 13.428 s across 1,839 dependencies,

@@ -312,7 +312,7 @@ namespace Durin
 					Controller->GetInputActions().SetDeviceBlocked(Capture.bKeyboard, Capture.bMouse);
 		}
 		// The destination is already current while its required levels are being prepared.
-		if (auto* World = MainWorld.Get(); World && (!MapChange || MapChange->Phase == EMapChangePhase::Preflight))
+		if (auto* World = MainWorld.Get(); World && (!MapChange || MapChange->KeepsSourceWorld()))
 		{
 			World->Tick({.DeltaSeconds = DeltaSeconds, .GameInput = &GameInputState});
 			if (World == MainWorld.Get()) World->UpdateLevelStreaming();
@@ -382,7 +382,7 @@ namespace Durin
 			auto* Scene = Viewport->GetRenderScene();
 			if (!Scene)
 			{
-				if (MapChange && MapChange->Phase != EMapChangePhase::Preflight) return;
+				if (MapChange && !MapChange->KeepsSourceWorld()) return;
 				Scene = GetMainScene();
 				if (!Scene) return;
 			}
@@ -449,10 +449,16 @@ namespace Durin
 	auto DEngine::OpenLevel(FMapChangeRequest Request) -> bool
 	{
 		CheckGameThread();
-		if (bShutdownRequested || MapChange || GetInitialWorldType() == EWorldType::Editor) return false;
+		return GetInitialWorldType() != EWorldType::Editor && BeginMapChange(std::move(Request), {}) != 0;
+	}
+	auto DEngine::BeginMapChange(FMapChangeRequest Request, FMapHandoff Handoff) -> uint64
+	{
+		CheckGameThread();
+		if (bShutdownRequested || MapChange) return 0;
 		LastMapChangeProgress.reset();
 		MapChange.reset(new FMapChangeHandler(*this, std::move(Request)));
-		return true;
+		MapChange->Handoff = std::move(Handoff);
+		return MapChange->Id;
 	}
 	auto DEngine::OpenLevel(const FSoftObjectPath& Path) -> bool
 	{
@@ -461,7 +467,12 @@ namespace Durin
 	auto DEngine::CancelPendingMapChange() -> void
 	{
 		CheckGameThread();
-		if (MapChange) MapChange->Cancel();
+		if (!MapChange) return;
+		MapChange->Cancel();
+		// A canceled document request owns no travel teardown. Retire its pins
+		// immediately so another document can be requested in this frame.
+		if (!bShutdownRequested && MapChange->Handoff && MapChange->Phase == EMapChangePhase::Canceled && !MapChange->bAdvancing)
+			FinishMapChange();
 	}
 	auto DEngine::IsPreparingMapChange() const -> bool { return MapChange != nullptr; }
 	auto DEngine::GetMapChangeProgress() const -> std::optional<FMapChangeProgress>
@@ -475,8 +486,11 @@ namespace Durin
 		if (bShutdownRequested || !MapChange || MapChange->bAdvancing) return;
 
 		MapChange->Tick();
+		if (IsMapChangeComplete(MapChange->Phase)) FinishMapChange();
+	}
+	auto DEngine::FinishMapChange() -> void
+	{
 		const auto Progress = MapChange->GetProgress();
-		if (!IsMapChangeComplete(Progress.Phase)) return;
 		auto OnComplete = std::move(MapChange->OnComplete);
 		LastMapChangeProgress = Progress;
 		MapChange.reset();

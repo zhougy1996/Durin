@@ -26,12 +26,18 @@ namespace Durin
 			std::lock_guard Lock(Mutex);
 			if (Bytes > Charge && (Bytes > Limit || Used - Charge > Limit - Bytes)) return false;
 			Used = Used - Charge + Bytes;
+			Peak = std::max(Peak, Used);
 			Charge = Bytes;
 			return true;
 		}
+		auto GetPeakBytes() -> uint64
+		{
+			std::lock_guard Lock(Mutex);
+			return Peak;
+		}
 	private:
 		std::mutex Mutex;
-		uint64 Used = 0;
+		uint64 Used = 0, Peak = 0;
 	};
 
 	namespace AssetPrivate
@@ -115,6 +121,7 @@ namespace Durin
 	public:
 		static constexpr size_t MaxOutstanding = 8;
 		~FPackagePipeline() { Drain(); }
+		auto GetPeakReadBytes() const -> uint64 { return Budget->GetPeakBytes(); }
 		auto Acquire(const FPackagePath& Path, uint64 Revision) -> std::shared_ptr<FInFlightPackage>;
 		enum class EDemand { Prediction, Deferrable, Required };
 		auto Start(const FPackagePath& Path, FInFlightPackage& Flight, bool bBlocking, EDemand Demand) -> bool;

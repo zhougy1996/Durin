@@ -68,7 +68,7 @@ namespace Durin
 	{
 		if (IsMapChangeComplete(Phase)) return;
 		Error = std::format("Map change {} / {} / {}: {}", Id, Path.ToString(), GetMapChangePhaseLabel(Phase), Cause);
-		const bool bTravelStarted = Phase != EMapChangePhase::Preflight;
+		const bool bTravelStarted = !KeepsSourceWorld();
 		SetPhase(EMapChangePhase::Failed);
 		if (bTravelStarted) Host.ReleaseSceneWorld();
 	}
@@ -118,7 +118,7 @@ namespace Durin
 	auto FMapChangeHandler::Cancel() -> void
 	{
 		CheckGameThread();
-		if (Phase != EMapChangePhase::Preflight) return;
+		if (Phase != EMapChangePhase::Preflight && !(Handoff && Phase == EMapChangePhase::LoadingAssets)) return;
 		Error = "Map change canceled.";
 		SetPhase(EMapChangePhase::Canceled);
 	}
@@ -208,7 +208,7 @@ namespace Durin
 			if (auto Result = Preflight(); !Result) return Fail(Result.error());
 			if (Phase != EMapChangePhase::Preflight) return;
 			SetPhase(EMapChangePhase::LoadingAssets);
-			if (Host.GetWorld())
+			if (!Handoff && Host.GetWorld())
 			{
 				Host.ReleaseSceneWorld();
 				// The frame owner must purge the old generation before reusing its package names.
@@ -253,6 +253,13 @@ namespace Durin
 				GameMode = Mode.GameModeClass;
 			}
 			SetPhase(EMapChangePhase::RegisteringWorld);
+			if (Handoff)
+			{
+				auto Result = Handoff(Id, *GetMapAsset());
+				if (!Result) return Fail(std::move(Result.error()));
+				SetPhase(EMapChangePhase::Committed);
+				return;
+			}
 			PublishWorld();
 			if (Phase != EMapChangePhase::PreparingLevels) return;
 			[[fallthrough]];

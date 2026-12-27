@@ -4,7 +4,7 @@ Summary: Define asset opening, toolkit ownership, host integration, and editor c
 
 Modules: DurinEd, LevelEditor, TextureEditor, StaticMeshEditor, MaterialEditor, MainFrame, ContentBrowser
 
-Last reviewed: 2026-12-27
+Last reviewed: 2026-12-28
 
 ## Definition Discovery And Dispatch
 
@@ -306,7 +306,9 @@ on its first admitted Tick. Restore uses `OpenAssets` and reports missing
 assets/providers or rejected methods. The ordinary open path requests focus for
 the next toolkit-root draw; there is no separate restore-focus wait or later
 focus override. Level opts out so configured startup-Level loading
-retains precedence. Level activation synchronously requests map loading.
+retains precedence. Interactive level activation submits a
+workspace request. Acceptance can precede a save decision and asynchronous
+loading.
 Startup checks the actual World and its presentation readiness.
 
 The [workspace framework](WorkspaceFramework.md) owns startup and presentation

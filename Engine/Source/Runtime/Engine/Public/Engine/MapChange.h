@@ -6,6 +6,9 @@
 namespace Durin
 {
 	class DLevel;
+	class DWorld;
+	// A document host keeps its current scene until it accepts the pinned asset.
+	using FMapHandoff = std::function<std::expected<void, std::string>(uint64, DWorld&)>;
 	class FStreamableHandle;
 	class DClass;
 	enum class EMapChangePhase : uint8

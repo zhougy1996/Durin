@@ -17,6 +17,13 @@ namespace Durin
 		bool bProfilerConnected = false;
 	};
 
+	// Focus controls frame admission, not the cost allowed per admitted frame.
+	// Reserve about 6 ms of a 60 Hz editor frame for UI and scene submission.
+	constexpr auto GetMapChangeBudget(const FHostFrameState& State, bool bAdvanceHost) -> std::chrono::milliseconds
+	{
+		return std::chrono::milliseconds(State.bEditor && bAdvanceHost ? 10 : 2);
+	}
+
 	// VSync remains a separate presentation policy.
 	constexpr auto GetHostFrameInterval(const FHostFrameState& State) -> double
 	{

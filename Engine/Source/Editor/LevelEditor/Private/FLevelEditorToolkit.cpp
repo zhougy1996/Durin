@@ -62,6 +62,9 @@ namespace Durin::LevelEditor
 		ViewportSettingsPage = {};
 		if (auto* Editor = EditorOwner.Get(); Editor && MapChangedHandle.IsValid())
 		{
+			CancelLevelOpen();
+			OnAssetPackagesChanged().Remove(PackageChangedHandle);
+			Editor->GetTransactor()->OnTransactionStateChanged().Remove(TransactionChangedHandle);
 			Editor->OnPrepareMapTeardown.Unbind();
 			Editor->MapChanged.Remove(MapChangedHandle);
 		}
@@ -174,6 +177,23 @@ namespace Durin::LevelEditor
 		if (auto* Editor = EditorOwner.Get())
 		{
 			MapChangedHandle = Editor->MapChanged.AddLambda([this](DWorld*, EMapChangeType Type) { HandleMapChanged(Type); });
+			// Dirty is a bit, so another edit after Discard needs its own observation.
+			PackageChangedHandle = OnAssetPackagesChanged().AddLambda([this](const FPackagePath* Path) {
+				if (!Path || !PendingLevelRequest || !PendingLevelRequest->MapChangeId) return;
+				auto Changed = [Path](const DPackage* Package) {
+					return Package && Package->IsDirty() && Package->GetPackagePathIdentity() == *Path;
+				};
+				const auto* Current = GetCurrentLevelAsset();
+				if ((Current && Changed(Current->GetPackage())) || std::ranges::any_of(PendingLevelRequest->OtherDirtyMaps,
+					[&](const auto& Entry) { return Changed(Entry.Get()); }))
+					PendingLevelRequest->bEditedWhileLoading = true;
+			});
+			TransactionChangedHandle = Editor->GetTransactor()->OnTransactionStateChanged().AddLambda(
+				[this](const auto&, ETransactionStateEventType State) {
+					if (PendingLevelRequest && PendingLevelRequest->MapChangeId && !GetCurrentLevelAsset()
+						&& (State == ETransactionStateEventType::PostTransactionFinalized || State == ETransactionStateEventType::UndoRedoFinalized))
+						PendingLevelRequest->bEditedWhileLoading = true;
+				});
 			Editor->OnPrepareMapTeardown.BindLambda([this](std::string& Error) {
 				if (MonaDetails && !MonaDetails->Settle(false))
 				{

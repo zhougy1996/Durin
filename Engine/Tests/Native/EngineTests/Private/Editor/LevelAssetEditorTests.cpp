@@ -61,6 +61,7 @@
 #include "Engine/LevelStreaming.h"
 #include "Components/SceneComponent.h"
 #include "IRendererModule.h"
+#include "Client/ViewportClient.h"
 #include "Rendering/SceneInterface.h"
 #include "Rendering/SplineMeshSceneProxy.h"
 #include "Asset/StreamableHandle.h"
@@ -77,6 +78,7 @@
 #include "Asset/PackageSerialization.h"
 #include "Asset/PackageCollection.h"
 #include "Asset/Load.h"
+#include "../World/MapChangeTestAccess.h"
 #include "Asset/Redirector.h"
 #include "DObject/Package.h"
 #include "Misc/MountPathTestSupport.h"
@@ -85,11 +87,6 @@
 
 namespace Durin
 {
-	struct FMapChangeTestAccess
-	{
-		static auto SetRenderer(DEngine& Engine, IRendererModule& Renderer) -> void { Engine.RendererModule = &Renderer; }
-	};
-
 	class FMapLifecycleSubsystem : public DWorldSubsystem
 	{
 		static auto GetPrivateStaticClass() -> DClass*;
@@ -295,6 +292,24 @@ namespace
 		DWorld* World = nullptr;
 		DAssetEditorSubsystem* Editors = nullptr;
 		std::shared_ptr<FAssetEditorToolkit> Toolkit;
+		auto FinishOpen(EMapChangePhase Expected = EMapChangePhase::Committed) -> bool
+		{
+			const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+			while (std::chrono::steady_clock::now() < Deadline)
+			{
+				ProcessAsyncLoading(2, 1);
+				FMapChangeTestAccess::Tick(*Host);
+				const auto Progress = Host->GetMapChangeProgress();
+				if (!Progress) return false;
+				if (IsMapChangeComplete(Progress->Phase))
+				{
+					if (Progress->Phase != Expected) ADD_FAILURE() << Progress->Diagnostic;
+					return Progress->Phase == Expected;
+				}
+				std::this_thread::yield();
+			}
+			return false;
+		}
 		auto OpenBrowserItem(const FAssetOpenTarget& ItemTarget) -> bool
 		{
 			struct FItemSink : ContentBrowser::IContentBrowserItemDataSink
@@ -1460,6 +1475,7 @@ namespace
 		const auto PreviousReceipt = Host->GetMainSceneViewport()->GetOutputReceipt();
 		ASSERT_TRUE(Editors->OpenAssets({.AssetEditors = Editors, .Assets = OtherTargets}));
 		ASSERT_TRUE(LevelToolkit.ResolveUnsavedLevel(Decision::Discard));
+		ASSERT_TRUE(FinishOpen());
 		EXPECT_GT(Host->GetSceneGeneration(), PreviousGeneration);
 		const auto& NewViewport = Host->GetMainSceneViewport();
 		ASSERT_TRUE(NewViewport);
@@ -1476,6 +1492,7 @@ namespace
 		EXPECT_TRUE(Prepared.Get()->HasEverBeenInitialized());
 		EXPECT_NE(Host->GetEditorWorld()->GetCurrentLevel()->FindActorByName("OtherActor"), nullptr);
 		ASSERT_TRUE(Editors->OpenAssets({.AssetEditors = Editors, .Assets = Targets}));
+		ASSERT_TRUE(FinishOpen());
 		EXPECT_TRUE(Diagnostic.empty()) << Diagnostic;
 		ASSERT_NE(Host->GetEditorWorld()->GetCurrentLevel()->FindActorByName("SavedActor"), nullptr);
 		EXPECT_EQ(Host->GetEditorWorld()->GetCurrentLevel()->FindActorByName("SavedActor")->GetActorLabel(), "On disk");
@@ -1484,7 +1501,9 @@ namespace
 		Current->GetPackage()->MarkDirty();
 		ASSERT_TRUE(Editors->OpenAssets({.AssetEditors = Editors, .Assets = OtherTargets}));
 		ASSERT_TRUE(LevelToolkit.ResolveUnsavedLevel(Decision::Save));
+		ASSERT_TRUE(FinishOpen());
 		ASSERT_TRUE(Editors->OpenAssets({.AssetEditors = Editors, .Assets = Targets}));
+		ASSERT_TRUE(FinishOpen());
 		EXPECT_EQ(Host->GetEditorWorld()->GetCurrentLevel()->FindActorByName("SavedActor")->GetActorLabel(), "Saved on switch");
 		EXPECT_EQ(Prompts, 0);
 	}
@@ -1532,6 +1551,7 @@ namespace
 		EXPECT_FALSE(LevelToolkit.ResolveUnsavedLevel(Decision::Discard));
 		ASSERT_EQ(Host->GetEditorWorld(), World);
 		ASSERT_TRUE(LevelToolkit.ResolveUnsavedLevel(Decision::Save));
+		ASSERT_TRUE(FinishOpen());
 		EXPECT_EQ(CurrentResource(), DestinationObjectPath.ToString());
 		EXPECT_FALSE(BackgroundBeforeLoad.IsValid());
 		ASSERT_TRUE(UnsavedDraft.IsValid());
@@ -1577,6 +1597,7 @@ namespace
 		ASSERT_EQ(Host->GetEditorWorld(), World);
 		auto& LevelToolkit = static_cast<LevelEditor::FLevelEditorToolkit&>(*Toolkit);
 		ASSERT_TRUE(LevelToolkit.ResolveUnsavedLevel(LevelEditor::EUnsavedLevelDialogDecision::Discard));
+		ASSERT_TRUE(FinishOpen());
 		EXPECT_EQ(CurrentResource(), OtherObjectPath);
 		EXPECT_FALSE(OriginalWorld.IsValid());
 		EXPECT_TRUE(Diagnostic.empty()) << Diagnostic;
@@ -2097,6 +2118,7 @@ namespace
 		EXPECT_FALSE(Toolkit->PrepareForExit());
 
 		ASSERT_TRUE(LevelToolkit.SubmitSavePath(SavedPath)) << Diagnostic;
+		ASSERT_TRUE(FinishOpen());
 		EXPECT_EQ(Target.AssetPath.ToString(), CurrentResource());
 		EXPECT_TRUE(Toolkit->PrepareForExit());
 		ASSERT_TRUE(FEditorFileUtils::LoadMap(SavedPath.ToString()));
@@ -2191,7 +2213,8 @@ namespace
 		const auto File = Root / "Browser.dmap";
 		const auto Backup = Root / "Browser.tmp";
 		std::filesystem::rename(File, Backup);
-		EXPECT_FALSE(Controller.ResolveUnsavedLevel(Decision::Discard));
+		ASSERT_TRUE(Controller.ResolveUnsavedLevel(Decision::Discard));
+		ASSERT_TRUE(FinishOpen(EMapChangePhase::Failed));
 		EXPECT_EQ(Host->GetEditorWorld(), World);
 		ASSERT_TRUE(PreviousActor.IsValid());
 		EXPECT_EQ(Actor->GetActorLabel(), "Unsaved edit");
@@ -2199,9 +2222,130 @@ namespace
 		ASSERT_TRUE(OpenBrowserItem(Item));
 		const auto Generation = Host->GetSceneGeneration();
 		ASSERT_TRUE(Controller.ResolveUnsavedLevel(Decision::Discard));
+		EXPECT_EQ(Host->GetSceneGeneration(), Generation);
+		ASSERT_TRUE(FinishOpen());
 		EXPECT_EQ(Host->GetSceneGeneration(), Generation + 1);
 		EXPECT_EQ(CurrentResource(), Item.AssetPath.ToString());
 		EXPECT_FALSE(OriginalWorld.IsValid());
+	}
+
+	TEST_F(FLevelMapLifecycleTests, FailedSaveAndCandidateInitializationLeaveSourceAvailableForRetry)
+	{
+		FPackagePath Path;
+		ASSERT_TRUE(FPackagePath::TryCreate("/LevelDiskReload/Recover", Path));
+		DWorld* Destination = nullptr;
+		ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Destination));
+		ASSERT_TRUE(SavePackage(Destination->GetPackage()));
+		FSoftObjectPath ObjectPath;
+		ASSERT_TRUE(FSoftObjectPath::TryCreate(Destination->GetObjectPath(), ObjectPath));
+		auto* Levels = Host->GetEditorSubsystem<DLevelEditorSubsystem>();
+		auto& Controller = static_cast<LevelEditor::FLevelEditorToolkit&>(*Toolkit);
+		using Decision = LevelEditor::EUnsavedLevelDialogDecision;
+		const auto Generation = Host->GetSceneGeneration();
+		ASSERT_TRUE(Levels->RequestOpenLevel(ObjectPath));
+		const auto File = Root / "Map.dmap";
+		const auto Backup = Root / "Map.backup";
+		std::filesystem::rename(File, Backup);
+		ASSERT_TRUE(std::filesystem::create_directory(File));
+		EXPECT_FALSE(Controller.ResolveUnsavedLevel(Decision::Save));
+		EXPECT_FALSE(Host->GetMapChangeProgress());
+		EXPECT_TRUE(World->GetPackage()->IsDirty());
+		std::filesystem::remove(File);
+		std::filesystem::rename(Backup, File);
+		ASSERT_TRUE(Controller.ResolveUnsavedLevel(Decision::Save));
+		FMapLifecycleSubsystem::OnInitialize = [](DWorld* Candidate) { Candidate->BeginTearingDown(); };
+		EXPECT_TRUE(FinishOpen(EMapChangePhase::Failed));
+		FMapLifecycleSubsystem::OnInitialize = {};
+		ASSERT_EQ(Host->GetEditorWorld(), World);
+		EXPECT_EQ(Host->GetSceneGeneration(), Generation);
+		EXPECT_TRUE(Component->IsRegistered());
+		ASSERT_TRUE(Levels->RequestOpenLevel(ObjectPath));
+		ASSERT_TRUE(FinishOpen());
+		EXPECT_EQ(CurrentResource(), ObjectPath.ToString());
+		EXPECT_EQ(Host->GetSceneGeneration(), Generation + 1);
+	}
+
+	TEST_F(FLevelMapLifecycleTests, DirectOpenKeepsSourceInteractiveAndRejectsLateChanges)
+	{
+		FPackagePath Path;
+		ASSERT_TRUE(FPackagePath::TryCreate("/LevelDiskReload/Direct", Path));
+		DWorld* Destination = nullptr;
+		ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Destination));
+		ASSERT_TRUE(SavePackage(Destination->GetPackage()));
+		FSoftObjectPath ObjectPath;
+		ASSERT_TRUE(FSoftObjectPath::TryCreate(Destination->GetObjectPath(), ObjectPath));
+		const std::array Packages{TWeakObjectPtr<DPackage>(Destination->GetPackage())};
+		ASSERT_EQ(CollectPackageExports(Packages).CollectedCount, 1u);
+
+		auto* Levels = Host->GetEditorSubsystem<DLevelEditorSubsystem>();
+		auto& Controller = static_cast<LevelEditor::FLevelEditorToolkit&>(*Toolkit);
+		auto* Selection = Module->FindLevelEditor(*Editors)->GetMutableSelectionSet();
+		auto* Scene = static_cast<FReloadTestScene*>(World->GetRenderScene());
+		const auto Generation = Host->GetSceneGeneration();
+		using Decision = LevelEditor::EUnsavedLevelDialogDecision;
+		Actor->SetFlags(EObjectFlags::Transactional);
+		ASSERT_GE(Host->BeginTransaction("Rename actor"), 0);
+		ASSERT_TRUE(Actor->Modify());
+		ASSERT_TRUE(Actor->SetActorLabel("Recorded edit"));
+		Host->EndTransaction();
+		ASSERT_TRUE(Levels->RequestOpenLevel(ObjectPath));
+		ASSERT_FALSE(Host->GetMapChangeProgress());
+		ASSERT_TRUE(Controller.ResolveUnsavedLevel(Decision::Discard));
+		FMapChangeTestAccess::Tick(*Host);
+		ProcessAsyncLoading(0, 1);
+		const auto First = *Host->GetMapChangeProgress();
+		ASSERT_EQ(First.Phase, EMapChangePhase::LoadingAssets);
+		const auto Sky = Scene->SkyUpdates;
+		Host->Tick(0.01f, false);
+		EXPECT_GT(Scene->SkyUpdates, Sky);
+		const auto& Viewport = Host->GetMainSceneViewport();
+		ASSERT_TRUE(Viewport && Viewport->GetViewportClient());
+		FSceneViewFamily Family;
+		Family.Scene = Host->GetMainScene();
+		EXPECT_EQ(Family.Scene, Scene);
+		ASSERT_TRUE(Viewport->GetViewportClient()->CalcSceneViewFamily(800, 600, Viewport.get(), Family));
+		EXPECT_EQ(Family.GetViews().size(), 1u);
+		Selection->SelectActor(Actor);
+		auto& Notifications = Host->GetNotificationManager();
+		Notifications.Tick(0.f);
+		const auto* Progress = Notifications.GetStatusNotification();
+		ASSERT_TRUE(Progress && Progress->CanCancel());
+		ASSERT_TRUE(Notifications.RequestCancel(Progress->Id));
+		Notifications.Tick(0.f);
+		EXPECT_FALSE(Notifications.GetStatusNotification() && Notifications.GetStatusNotification()->CanCancel());
+		EXPECT_EQ(Host->GetMapChangeProgress()->Phase, EMapChangePhase::Canceled);
+		EXPECT_EQ(Selection->GetPrimarySelectedActor(), Actor);
+		ASSERT_TRUE(Host->GetTransactor()->Undo());
+		EXPECT_EQ(Actor->GetActorLabel(), "Unsaved edit");
+
+		ASSERT_TRUE(Levels->RequestOpenLevel(ObjectPath));
+		ASSERT_TRUE(Controller.ResolveUnsavedLevel(Decision::Discard));
+		EXPECT_FALSE(Host->CancelMapOpen(First.Id));
+		FMapChangeTestAccess::Tick(*Host);
+		ASSERT_TRUE(Actor->SetActorLabel("Edit after discard"));
+		World->GetPackage()->MarkDirty();
+		ASSERT_TRUE(FinishOpen(EMapChangePhase::Failed));
+		EXPECT_EQ(Host->GetEditorWorld(), World);
+		EXPECT_EQ(Host->GetSceneGeneration(), Generation);
+		EXPECT_EQ(Actor->GetActorLabel(), "Edit after discard");
+
+		ASSERT_TRUE(Levels->RequestOpenLevel(ObjectPath));
+		ASSERT_TRUE(Controller.ResolveUnsavedLevel(Decision::Discard));
+		FMapChangeTestAccess::Tick(*Host);
+		ASSERT_TRUE(Levels->RequestOpenLevel(Target.AssetPath));
+		EXPECT_EQ(Host->GetMapChangeProgress()->Phase, EMapChangePhase::Canceled);
+		ASSERT_TRUE(Levels->RequestOpenLevel(ObjectPath));
+		ASSERT_TRUE(Controller.ResolveUnsavedLevel(Decision::Discard));
+		int Initializations = 0;
+		FMapLifecycleSubsystem::OnInitialize = [&](DWorld*) {
+			EXPECT_EQ(Host->GetEditorWorld(), World);
+			++Initializations;
+		};
+		EXPECT_TRUE(FinishOpen());
+		FMapLifecycleSubsystem::OnInitialize = {};
+		EXPECT_EQ(Initializations, 1);
+		EXPECT_EQ(Host->GetSceneGeneration(), Generation + 1);
+		EXPECT_EQ(CurrentResource(), ObjectPath.ToString());
 	}
 
 	TEST_F(FLevelMapLifecycleTests, ContentBrowserOpeningCurrentLevelKeepsEdits)

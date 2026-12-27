@@ -54,6 +54,8 @@ namespace Durin
 		COREDOBJECT_API auto FindTemplate(const DObject* InstanceObject) const -> const DObject*;
 		COREDOBJECT_API auto AreReferencesEquivalent(const DObject* Left, const DObject* Right) const -> bool;
 
+		// Enumerate matched instances without probing every object in the package.
+		auto GetInstanceTemplates() const -> const auto& { return InstanceToTemplate; }
 		auto Num() const -> uint64 { return static_cast<uint64>(TemplateToInstance.size()); }
 		auto IsEmpty() const -> bool { return TemplateToInstance.empty(); }
 		auto Reset() -> void

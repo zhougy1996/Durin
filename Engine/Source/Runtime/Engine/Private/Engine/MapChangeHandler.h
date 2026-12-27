@@ -18,6 +18,7 @@ namespace Durin
 	private:
 		friend class DEngine;
 		FMapChangeHandler(DEngine& Host, FMapChangeRequest Request);
+		auto KeepsSourceWorld() const -> bool { return Handoff || Phase == EMapChangePhase::Preflight; }
 		auto Cancel() -> void;
 		auto Tick() -> void;
 		auto Advance() -> void;
@@ -32,6 +33,7 @@ namespace Durin
 		static auto DescribeException() -> std::string;
 
 		DEngine& Host;
+		FMapHandoff Handoff;
 		FSoftObjectPath Path;
 		uint64 Id = 0;
 		EMapChangePhase Phase = EMapChangePhase::Preflight;

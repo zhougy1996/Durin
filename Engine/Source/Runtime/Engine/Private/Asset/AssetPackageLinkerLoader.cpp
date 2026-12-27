@@ -520,22 +520,26 @@ namespace Durin::AssetPrivate
 			{
 				FScopedObjectLoadPhase DefaultsTiming(PackagePath, EObjectLoadPhase::InitDefaults, Objects.size());
 				std::vector<DClass*> Classes;
+				std::unordered_map<const DObject*, size_t> ExportIndices;
 				std::unordered_set<DObject*> NeedsDefaults;
 				for (size_t Index = 0; Index < Objects.size(); ++Index)
+				{
+					ExportIndices.emplace(Objects[Index], Index);
 					if (Exports[Index].Export->bUseClassDefaults && !IsExisting(Objects[Index]))
 					{
 						NeedsDefaults.insert(Objects[Index]);
 						Classes.push_back(Objects[Index]->GetClass());
 					}
+				}
 				if (![&] {
 					FScopedObjectLoadPhase Timing(PackagePath, EObjectLoadPhase::CreateClassDefaults, Classes.size());
 					return Private::CreateClassDefaultObjectsForBatch(Classes);
 				}())
 					return Load.Fail(Durin::UnifiedError::FError{Durin::AssetLoadErrors::InvalidObjectGraph, "Default object initialization failed."});
-				std::unordered_set<DObject*> Initialized;
+				std::vector<size_t> Matched;
 				for (DObject* Root : Objects)
 				{
-					if (!NeedsDefaults.contains(Root) || Initialized.contains(Root)) continue;
+					if (!NeedsDefaults.contains(Root)) continue;
 					const DObject* Default = Root->GetClass()->GetDefaultObject();
 					std::optional<FScopedObjectLoadPhase> MatchTiming(std::in_place,
 						PackagePath, EObjectLoadPhase::MatchDefaultSubobjects, 1);
@@ -543,21 +547,29 @@ namespace Durin::AssetPrivate
 					FDefaultObjectGraphDiagnostic GraphDiagnostic;
 					if (!Default || !Graph.Build(Default, Root, &GraphDiagnostic))
 						return Load.Fail(Durin::UnifiedError::FError{Durin::AssetLoadErrors::InvalidObjectGraph, "Cannot pair loaded object defaults: " + GraphDiagnostic.LogicalPath});
+					// The graph also contains constructor-only subobjects. Keep only
+					// disk exports and preserve export order when copying defaults.
 					std::unordered_map<DObject*, DObject*> References;
-					for (DObject* Object : Objects)
-						if (const DObject* Template = Graph.FindTemplate(Object))
-							References.emplace(const_cast<DObject*>(Template), Object);
+					Matched.clear();
+					for (const auto& [Instance, Template] : Graph.GetInstanceTemplates())
+					{
+						const auto It = ExportIndices.find(Instance);
+						if (It == ExportIndices.end()) continue;
+						auto* Object = Objects[It->second];
+						References.emplace(const_cast<DObject*>(Template), Object);
+						if (NeedsDefaults.contains(Object)) Matched.push_back(It->second);
+					}
+					std::ranges::sort(Matched);
 					MatchTiming.reset();
-					for (DObject* Object : Objects)
-						if (const DObject* Template = Graph.FindTemplate(Object))
-						{
-							if (!NeedsDefaults.contains(Object)) continue;
-							FScopedObjectLoadPhase CopyTiming(PackagePath, EObjectLoadPhase::CopyDefaultProperties, 1);
-							const auto CopyResult = InitializeObjectFromDefaults(Template, Object, References);
-							if (!CopyResult)
-								return Load.Fail(Durin::UnifiedError::FError{Durin::AssetLoadErrors::InvalidObjectGraph, "Cannot initialize loaded defaults: " + ToString(CopyResult.error())});
-							Initialized.insert(Object);
-						}
+					for (size_t Index : Matched)
+					{
+						auto* Object = Objects[Index];
+						FScopedObjectLoadPhase CopyTiming(PackagePath, EObjectLoadPhase::CopyDefaultProperties, 1);
+						const auto CopyResult = InitializeObjectFromDefaults(Graph.FindTemplate(Object), Object, References);
+						if (!CopyResult)
+							return Load.Fail(Durin::UnifiedError::FError{Durin::AssetLoadErrors::InvalidObjectGraph, "Cannot initialize loaded defaults: " + ToString(CopyResult.error())});
+						NeedsDefaults.erase(Object);
+					}
 				}
 			}
 			{

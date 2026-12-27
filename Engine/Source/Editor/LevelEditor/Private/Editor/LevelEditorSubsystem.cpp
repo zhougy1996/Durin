@@ -2,6 +2,7 @@
 #include "FileHelpers.h"
 #include "Editor/EditorEngine.h"
 #include "Engine/World.h"
+#include "DObject/Class.h"
 #include "Subsystems/AssetEditorSubsystem.h"
 #include "Threading/RunnableThread.h"
 
@@ -11,6 +12,14 @@ namespace Durin
 
 	auto DLevelEditorSubsystem::Initialize(FSubsystemCollection& Collection) -> void
 	{ Collection.InitializeDependency<DAssetEditorSubsystem>(); }
+
+	auto DLevelEditorSubsystem::RequestOpenLevel(const FSoftObjectPath& Path) -> bool
+	{
+		auto* Editor = GetActiveEditor();
+		auto* Editors = Editor ? Editor->GetEditorSubsystem<DAssetEditorSubsystem>() : nullptr;
+		return Editors && Editors->OpenAssets({.AssetEditors = Editors,
+			.Assets = {{Path, DWorld::StaticClass()->GetQualifiedName().ToString()}}});
+	}
 
 	auto DLevelEditorSubsystem::LoadLevel(const std::string& AssetPath) -> bool
 	{

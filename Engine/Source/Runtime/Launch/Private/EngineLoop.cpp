@@ -324,7 +324,7 @@ namespace Durin
 		++GFrameCounter;
 		if (GEngine->IsPreparingMapChange())
 		{
-			const auto Deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(2);
+			const auto Deadline = std::chrono::steady_clock::now() + GetMapChangeBudget(HostState, bAdvanceHost);
 			ProcessThreadUntilIdle(Tasks::ETaskThread::GameThread);
 			PackageSavePrivate::PollAsyncSaves();
 			const double Remaining = std::chrono::duration<double, std::milli>(Deadline - std::chrono::steady_clock::now()).count();

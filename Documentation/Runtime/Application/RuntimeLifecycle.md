@@ -312,7 +312,8 @@ default-map load synchronously. Presentation does not gate service initializatio
 Runtime `OpenLevel(FMapChangeRequest)` admits one asynchronous map change.
 Closed admission or an existing request rejects a new one without changing
 progress. Editor hosts reject runtime travel even through an Engine pointer.
-Editor loading uses synchronous `FEditorFileUtils::LoadMap`.
+Interactive editor opening uses the same handler with a document handoff.
+Scripted reload retains synchronous `FEditorFileUtils::LoadMap`.
 
 The ordinary Engine frame advances `FMapChangeHandler` after completions.
 UI and modal callbacks never drive travel. Game startup requests the default
@@ -361,31 +362,28 @@ GameThread task after compilation. Failed precache attempts end their waits. Mat
 and required draw acquisition apply independently. View-dependent renderer preparation runs
 through the committed viewport. Only automation waits for a presentation receipt.
 
-Editor map opening has a separate editor-owned destructive lifecycle, matching
-UE's `Map_Load`: an admitted owner call validates the map, resets transactions,
-destroys the current editor World and scene, releases document references and
-collects map packages before loading. Both same-map reopening and switching maps
-follow this path. Asset definitions, startup, and scripting all execute the
-same synchronous file utility; there is no editor map request queue, completion
-callback, cancel API, or document-loading progress state. `Map_Load()` resolves
-the requested map before deactivating the Level editor mode manager and resetting
-transactions. Preflight rejection preserves the current World. A failure after
-replacement begins attempts to recover with a blank map. An admitted load cannot be
-canceled midway through teardown and accepts no runtime preload or BeginPlay options.
+Interactive editor opening starts after the [workspace save decision](../../Editor/Architecture/Framework/WorkspaceFramework.md).
+The engine keeps the source World ticking and rendering throughout preflight
+and asset loading. The editor can cancel either phase by operation ID.
+Cancellation drops the streamable interest and retires the document operation
+immediately outside advancement. Normal frames continue to pump packages and
+advance the handler. The handler passes its pinned World to the document host
+at registration. It never duplicates the editor asset or starts play.
 
-Runtime `FMapChangeRequest` carries only loading inputs and an `OnComplete` result
-notification. The editor engine owns
-`EditorDestroyWorld`, `Map_Load` and `NewMap`; `MapChanged` notifications allow
-editor views to release references and observe replacement, without delegating
-the lifecycle itself to them. Once a World is published, notification exceptions
-are logged without changing the operation's success. `NewMap` rejects nested map operations; both loading and standalone new-map creation
-hold the same owner-operation guard. `FEditorFileUtils::LoadMap` owns feedback and
-blank-map recovery; `DEditorLoadingAndSavingUtils::LoadMap` returns the loaded World
-or nullptr. The utility accepts object/package paths; template instancing and OS
-filename conversion are not exposed as unsupported options. After an admitted load fails, even if the old World survives, the file utility creates a fresh transient
-World with an editable untitled Level and a new scene; it does not retain the
-old empty World or restore discarded edits. If renderer or world initialization
-also prevents blank-map creation, the diagnostic includes that failure.
+DurinEd validates the destination identity and initializes the detached
+candidate before retiring the source. Errors up to that boundary leave the
+active scene and history in place. Commit is indivisible. The editor resets
+transactions, broadcasts teardown, retires the previous World, collects
+departing packages and publishes the candidate once. `MapChanged` observers
+release document roots and bind the published World. Observer exceptions
+are logged and do not change the result.
+
+Explicit synchronous `Map_Load` can reload the current disk image. It retires
+the old identity before loading a replacement. The same owner guard protects
+map replacement and `NewMap`. A failure after destructive replacement starts
+attempts a new blank editor World and includes recovery failures in the
+diagnostic. `DEditorLoadingAndSavingUtils::LoadMap` returns the resulting
+requested World or null.
 
 Runtime completion runs once on the ordinary frame after the pending request is
 released and may start another request. Shutdown discards runtime completion

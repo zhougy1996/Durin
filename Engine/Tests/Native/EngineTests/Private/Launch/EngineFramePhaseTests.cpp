@@ -2,6 +2,17 @@
 
 #include <gtest/gtest.h>
 
+TEST(FEngineFramePhaseTests, EditorMapChangeBudgetSurvivesFocusChanges)
+{
+	using namespace Durin;
+	FHostFrameState Editor{.bEditor = true};
+	const auto Foreground = GetMapChangeBudget(Editor, true);
+	Editor.bFocused = false;
+	EXPECT_EQ(GetMapChangeBudget(Editor, true), Foreground);
+	EXPECT_GT(Foreground, GetMapChangeBudget(Editor, false));
+	EXPECT_EQ(GetMapChangeBudget(Editor, false), GetMapChangeBudget({}, true));
+}
+
 TEST(FEngineFramePhaseTests, ForegroundFrameCapIsOptionalAndLifecycleThrottlesRemain)
 {
 	using namespace Durin;

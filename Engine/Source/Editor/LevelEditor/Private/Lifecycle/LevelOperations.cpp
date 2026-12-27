@@ -1,6 +1,7 @@
 #include "FLevelEditorToolkit.h"
 
 #include "Asset/Load.h"
+#include "Notifications/Notification.h"
 #include "Asset/PackageSerialization.h"
 #include "DObject/Package.h"
 #include "DObject/StrongObjectPtr.h"
@@ -22,6 +23,8 @@ namespace Durin::LevelEditor
 	auto FLevelEditorToolkit::RequestOpenLevel(const FSoftObjectPath& Path) -> EAssetCommandResult
 	{
 		if (!IsEditorOpen() || !Context) return EAssetCommandResult::Unhandled;
+		if (PendingLevelRequest && PendingLevelRequest->MapChangeId && !CancelLevelOpen())
+			return EAssetCommandResult::Unhandled;
 		if (const auto* Current = GetCurrentLevelAsset(); Current && Current->GetObjectPath() == Path.ToString())
 			return EAssetCommandResult::Handled;
 		const auto* Editor = EditorOwner.Get();
@@ -234,53 +237,80 @@ namespace Durin::LevelEditor
 		SetError("The current level changed while the request was pending.");
 	}
 
-	auto FLevelEditorToolkit::PrepareLevelOpen() -> bool
+	auto FLevelEditorToolkit::CancelLevelOpen() -> bool
 	{
-		auto Fail = [this](std::string Error) {
-			PendingLevelRequest.reset();
-			SetError(std::move(Error));
+		auto* Editor = EditorOwner.Get();
+		return Editor && PendingLevelRequest && PendingLevelRequest->MapChangeId
+			&& Editor->CancelMapOpen(PendingLevelRequest->MapChangeId);
+	}
+
+	auto FLevelEditorToolkit::CanCommitLevelOpen(uint64 Id) -> bool
+	{
+		if (!PendingLevelRequest || PendingLevelRequest->MapChangeId != Id || !IsEditorOpen()) return false;
+		const auto& Request = *PendingLevelRequest;
+		if (Request.SourceLevel != FObjectKey(GetEditorLevel()) || Request.bEditedWhileLoading
+			|| (GetEditorLevel() && !CanEditCurrentLevel()) || (IsCurrentLevelDirty() && !Request.bCurrentDirty))
 			return false;
-		};
-		const auto Source = PendingLevelRequest->SourceLevel;
-		auto CanContinue = [&] {
-			const auto* Editor = EditorOwner.Get();
-			return Editor && !Editor->IsPlaying() && Source == FObjectKey(GetEditorLevel())
-				&& (!GetEditorLevel() || CanEditCurrentLevel());
-		};
-		if (!CanContinue()) return Fail("The current level is no longer available for switching.");
-		PendingLevelRequest->Dialog.reset();
+		return std::ranges::all_of(GetOtherDirtyMaps(Request.Operation), [&](const auto& Map) {
+			return std::ranges::contains(Request.OtherDirtyMaps, Map.GetKey(), &TWeakObjectPtr<DPackage>::GetKey);
+		});
+	}
+
+	auto FLevelEditorToolkit::BeginLevelOpen() -> bool
+	{
+		auto& Request = *PendingLevelRequest;
 		FSoftObjectPath Path;
 		FSoftObjectPath Resolved;
-		if (!FSoftObjectPath::TryCreate(PendingLevelRequest->TargetPath, Path)
+		if (!FSoftObjectPath::TryCreate(Request.TargetPath, Path)
 			|| !ResolveLevelPackage(Path.GetPackagePath(), Resolved) || Resolved != Path)
-			return Fail("The requested level changed while opening it.");
-
-		// Prepare a fresh destination before retiring the current scene. Resident
-		// Worlds (including dirty maps to discard) stay under Map_Load policy.
-		auto* Package = FindResidentPackage(Path.GetPackagePath());
-		if (Package && Package->IsNewlyCreated()) return Fail("Save the target level before opening it.");
-		if (!Package || !Package->IsFullyLoaded())
 		{
-			std::optional<UnifiedError::FError> Error;
-			TStrongObjectPtr<DWorld> Target(LoadObject<DWorld>(Path, &Error));
-			if (!Target || !Target->GetPersistentLevel())
-				return Fail(Error ? Error->ToString() : "The destination map has no persistent level.");
+			PendingLevelRequest.reset();
+			SetError("The requested level changed while opening it.");
+			return false;
 		}
-		if (!PendingLevelRequest || !CanContinue()) return Fail("The current level changed during loading.");
-		return !RefreshMapConfirmation();
+		Request.Dialog.reset();
+		Request.bCurrentDirty = IsCurrentLevelDirty();
+		Request.OtherDirtyMaps = GetOtherDirtyMaps(Request.Operation);
+		EditorError.clear();
+		const std::weak_ptr<FLevelEditorToolkit> Weak = std::static_pointer_cast<FLevelEditorToolkit>(shared_from_this());
+		Request.MapChangeId = EditorOwner.Get()->RequestMapOpen(Path, [Weak](uint64 Id) {
+			const auto Owner = Weak.lock();
+			return Owner && Owner->CanCommitLevelOpen(Id);
+		}, [Weak](const FMapChangeProgress& Result) {
+			const auto Owner = Weak.lock();
+			if (!Owner || !Owner->PendingLevelRequest || Owner->PendingLevelRequest->MapChangeId != Result.Id) return;
+			const auto Progress = Owner->PendingLevelRequest->Progress;
+			Owner->PendingLevelRequest.reset();
+			if (auto* Editor = Owner->EditorOwner.Get())
+			{
+				auto& Notifications = Editor->GetNotificationManager();
+				if (Result.Phase == EMapChangePhase::Failed) Notifications.FailProgress(Progress, Result.Diagnostic);
+				else if (Result.Phase == EMapChangePhase::Canceled) Notifications.CancelProgress(Progress);
+				else Notifications.CompleteProgress(Progress, "Level opened");
+			}
+			if (Result.Phase == EMapChangePhase::Failed) Owner->SetError(Result.Diagnostic);
+		});
+		if (Request.MapChangeId)
+		{
+			Request.Progress = EditorOwner.Get()->GetNotificationManager().BeginProgress({
+				.Message = std::format("Opening {}", Path.GetPackagePath().GetPackageName()),
+				.Cancel = [Editor = EditorOwner, Id = Request.MapChangeId] {
+					if (auto* Host = Editor.Get()) Host->CancelMapOpen(Id);
+				},
+				.Presentation = ENotificationPresentation::StatusBar});
+			return true;
+		}
+		PendingLevelRequest.reset();
+		SetError("The editor cannot start a level change right now.");
+		return false;
 	}
 
 	auto FLevelEditorToolkit::CompletePendingTransition() -> bool
 	{
 		DURIN_PROFILE_CPU_ZONE_NAMED("LevelEditor.CompleteTransition");
-		if (PendingLevelRequest->Operation == ELevelOperation::OpenLevel && !PrepareLevelOpen()) return false;
+		if (PendingLevelRequest->Operation == ELevelOperation::OpenLevel) return BeginLevelOpen();
 		const auto Request = std::exchange(PendingLevelRequest, std::nullopt);
-		switch (Request->Operation)
-		{
-		case ELevelOperation::OpenLevel: return FEditorFileUtils::LoadMap(Request->TargetPath);
-		case ELevelOperation::CloseLevel: return CloseCurrentLevel();
-		case ELevelOperation::SaveAs: break;
-		}
+		if (Request->Operation == ELevelOperation::CloseLevel) return CloseCurrentLevel();
 		return true;
 	}
 

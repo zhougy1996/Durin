@@ -167,6 +167,10 @@ namespace Durin
 		// TearDownWorld releases references after admission. Other notifications publish the result.
 		TMulticastDelegate<void(DWorld*, EMapChangeType)> MapChanged;
 		// Synchronous engine operation with failure recovery and feedback.
+		DURINED_API auto RequestMapOpen(const FSoftObjectPath& Path, std::function<bool(uint64)> Validate,
+			std::function<void(const FMapChangeProgress&)> Complete) -> uint64;
+		DURINED_API auto CancelMapOpen(uint64 Id) -> bool;
+		using DEngine::GetMapChangeProgress;
 		DURINED_API auto Map_Load(const FSoftObjectPath& Path) -> bool;
 		// Dirty, saveable packages affected by a map load, excluding the current editor map.
 		DURINED_API auto MakeLevelCurrent(DLevelStreaming* Placement, std::string& Error) -> bool;
@@ -202,7 +206,6 @@ namespace Durin
 		// Runtime travel is not an editor map-loading API.
 		using DEngine::OpenLevel;
 		using DEngine::CancelPendingMapChange;
-		using DEngine::GetMapChangeProgress;
 		using DEngine::IsPreparingMapChange;
 		bool bLoadingEditorMap = false;
 		friend class FPlayWorldCommands;
@@ -221,8 +224,9 @@ namespace Durin
 		auto InitializeProjectWorkspace() -> bool;
 		auto InitializeWorkspaces() -> bool;
 		DURINED_API auto LoadDefaultMapAtStartup() -> void;
+		auto ReplaceEditorMap(const FSoftObjectPath& Path, DWorld* Candidate) -> std::expected<void, std::string>;
 		auto LoadEditorMap(const FSoftObjectPath& Path, std::string& Error, bool bStartupMap,
-			bool* OutReplacementStarted = nullptr) -> bool;
+			bool* OutReplacementStarted = nullptr, DWorld* Candidate = nullptr) -> bool;
 		auto RegisterPlayCommands() -> void;
 		DURINED_API auto RequestSubsystemDeinitialization() -> void override;
 		DURINED_API auto ShutdownHostConsumers() -> void override;

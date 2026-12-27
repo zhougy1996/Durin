@@ -348,14 +348,18 @@ Interactive activation of the current level focuses its Toolkit and preserves
 the world and undo history. When switching or closing levels, the Toolkit
 presents Save, Discard and Cancel for unsaved changes. Switching also
 includes dirty disk-backed map packages eligible for collection. The Toolkit
-keeps one pending request while awaiting a decision. The Content Browser and
-Recent Assets pass the resolved path to the same toolkit. Canceling at the
-initial prompt or failing to save leaves the target unloaded. An untitled
-level uses Save Level As. After approval the toolkit checks the source and
-destination again and loads a fresh target before retiring the old scene.
-A failed preparation leaves the original scene and history intact. Newly
-dirty maps require confirmation before replacement. Direct reload of the
-current package still requires retiring its old objects first.
+keeps one pending request while awaiting a decision. Content Browser,
+Recent Assets and `DLevelEditorSubsystem::RequestOpenLevel` share the asset
+definition and toolkit. Canceling the prompt or failing to save leaves the
+target unloaded. Save As replaces the source identity before resuming.
+
+The toolkit submits the resolved World path to the engine map-change handler
+and shows cancellable progress in the status bar. A later open can
+supersede a loading operation, including by selecting the active level.
+Each handoff and completion belongs to one request ID. Source replacement,
+edits after Discard, newly dirty maps or an unfinished edit invalidate
+handoff. Retrying obtains a fresh save decision. The renderer and editor
+continue servicing the source scene during preparation.
 
 The pending request owns the Mona form exposed through
 `IRetainedWorkspace::GetDialog`. MainFrame presents it over the workspace,
@@ -390,9 +394,11 @@ components and scene. `MapChanged` carries teardown and publication
 notifications. The engine logs observer exceptions and continues the operation.
 The editor retains a clean, fully loaded destination with a matching on-disk
 image and a detached persistent level if it has never begun initialization.
-It protects that World through GC and rechecks identity before initialization.
-The current map, edited children and discarded dirty maps remain collection
-candidates. Explicit reload reads the saved image. Remaining
+Before loading, an incompatible resident destination must be collected
+so the streamable request cannot pin a retired World. At handoff the editor
+rechecks the target and initializes the pinned candidate while the source
+is still active. The current map, edited children and discarded dirty maps
+remain collection candidates at commit. Explicit reload reads the saved image. Remaining
 external references reject loading with a diagnostic. After a destructive load
 failure the engine creates a fresh editor world with an editable transient
 level. The Toolkit displays a transient level as `Untitled` and lists a
@@ -414,12 +420,9 @@ map packages in its application save workflow after the window closes.
 MainFrame startup presents inline bootstrap/presentation progress and observes
 the default thread-local feedback context for
 [modal slow tasks](../../../Runtime/Core/SlowTasks.md#editor-presentation-and-execution)
-on editor ticks independently of the Tools window. Editor map
-loading is synchronous and has no cancelable modal or synthetic phase queue.
-Save confirmation precedes interactive loading. Preflight rejection preserves the
-previous document; an admitted load failure attempts a fresh untitled map, even
-if the previous World survived. See [runtime lifecycle](../../../Runtime/Application/RuntimeLifecycle.md)
-for the separate asynchronous runtime map-change contract.
+on editor ticks independently of the Tools window.
+See [runtime lifecycle](../../../Runtime/Application/RuntimeLifecycle.md)
+for shared frame scheduling, document handoff and recovery.
 
 Level, Material, Texture, and StaticMesh workspaces report loading failures
 through editor feedback. The [asset loader](../../../Runtime/Assets/Packages/AssetPackages.md)

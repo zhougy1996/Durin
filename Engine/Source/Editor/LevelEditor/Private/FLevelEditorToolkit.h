@@ -8,6 +8,7 @@
 #include "Engine/HostStartup.h"
 
 #include "LevelEditorAPI.h"
+#include "Notifications/Notification.h"
 #include "ILevelEditor.h"
 #include "LevelEditorContentBrowserCallbacks.h"
 #include "Toolkits/AssetEditorToolkit.h"
@@ -69,7 +70,8 @@ namespace Durin::LevelEditor
 		auto SaveForExit() -> bool override;
 		auto GetUnsavedChanges() const -> std::vector<FAssetEditorUnsavedChange> override;
 		// Handled means the workspace owns the request and reports any execution failure.
-		auto RequestOpenLevel(const FSoftObjectPath& Path) -> EAssetCommandResult;
+		LEVELEDITOR_API auto CancelLevelOpen() -> bool;
+		LEVELEDITOR_API auto RequestOpenLevel(const FSoftObjectPath& Path) -> EAssetCommandResult;
 		LEVELEDITOR_API auto RequestCloseLevel() -> EAssetCommandResult;
 		LEVELEDITOR_API auto SetRootGameMode(DClass* GameMode) -> bool;
 		LEVELEDITOR_API auto EnableWorldPartition() -> bool;
@@ -106,6 +108,9 @@ namespace Durin::LevelEditor
 			std::vector<TWeakObjectPtr<DPackage>> OtherDirtyMaps;
 			std::shared_ptr<FLevelSaveDialog> Dialog;
 			bool bCurrentDirty = false;
+			uint64 MapChangeId = 0;
+			FNotificationId Progress = 0;
+			bool bEditedWhileLoading = false;
 		};
 
 		auto InitializeContext() -> void;
@@ -133,7 +138,8 @@ namespace Durin::LevelEditor
 		auto GetOtherDirtyMaps(ELevelOperation Operation) const -> std::vector<TWeakObjectPtr<DPackage>>;
 		auto RefreshMapConfirmation() -> bool;
 		auto CancelStaleRequest() -> void;
-		auto PrepareLevelOpen() -> bool;
+		auto BeginLevelOpen() -> bool;
+		auto CanCommitLevelOpen(uint64 Id) -> bool;
 		auto CompletePendingTransition() -> bool;
 		enum class EChoice { Level, GameMode, EditMode };
 		auto ShowChoices(EChoice Choice) -> void;
@@ -149,6 +155,8 @@ namespace Durin::LevelEditor
 		TWeakObjectPtr<DEditorEngine> EditorOwner;
 		std::unique_ptr<FLevelEditorContext> Context;
 		FDelegateHandle MapChangedHandle;
+		FDelegateHandle PackageChangedHandle;
+		FDelegateHandle TransactionChangedHandle;
 		TWeakObjectPtr<DPackage> ActiveLevelPackage;
 		// Module-owned services outlive this registered workspace.
 		std::shared_ptr<FLevelEditorWorkspaceSettings> WorkspaceSettingsOwner;
