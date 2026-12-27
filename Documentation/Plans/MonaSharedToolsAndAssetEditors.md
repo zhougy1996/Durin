@@ -9,9 +9,9 @@ Completed:
 
 ## Current Status
 
-[M4](../Roadmaps/MonaRetainedEditorUI.md#milestones) is active. Stage 0 completed the [entry matrix](#stage-0-entry-matrix), [routing decisions](#stage-0-traces-and-decisions) and [disposable replay set](#stage-0-replay-set). Stage 1 is active. [Console and Activity History](#stage-1-evidence) are available for opt-in testing. Native comparisons remain open before adoption. M3 adopted the [Content Browser](../Editor/Architecture/Assets/ContentBrowser.md#panel-and-presenter-lifetime) in the Windows Mona workspace. The roadmap tracks [deferred M3 qualification](../Roadmaps/MonaRetainedEditorUI.md#deferred-m3-qualification) separately. Keep both browser routes usable. The M2 and M3 deferrals do not change M4 acceptance.
+[M4.1](../Roadmaps/MonaRetainedEditorUI.md#milestones) is complete through [Stage 1](#stage-1-evidence) in `273116fa5`. Console and Activity History remain opt-in. The [macOS workspace plan](MonaMacOSWorkspace.md) now owns their native adoption, common defaults and first retirements. Pause Stages 2–7 until M4.3 exits. Resume at Stage 2 as M4.4, retaining the existing stage numbers and fixtures.
 
-Implementation has advanced ahead of acceptance. Reuse the toolkit host, Texture and Static Mesh work from `e91cd6683` and `2befac523`. The [UX handoff](MonaEditorUXPolish.md#m4-handoff) records partial evidence for Stages 0–4. Use the existing native windows for Texture and Static Mesh. Stage 2 still needs per-tool recovery and matched controls. The [Stage 6 comparison](MonaSlateInvalidation.md#stage-6-evidence) cleared the rendering prerequisite for Console and Activity. The footer alone does not establish adoption.
+Implementation has advanced ahead of acceptance. Reuse the toolkit host, Texture and Static Mesh work from `e91cd6683` and `2befac523`. The [UX handoff](MonaEditorUXPolish.md#m4-handoff) records partial evidence for Stages 0–4. Use the existing native windows for Texture and Static Mesh. Stage 2 still needs per-tool recovery and comparable preview workloads. The [Stage 6 comparison](MonaSlateInvalidation.md#stage-6-evidence) cleared the rendering prerequisite for Console and Activity. The footer alone does not establish adoption.
 
 ## Goal
 
@@ -110,9 +110,9 @@ Win64 Debug, `e8d95ee33` plus Stage 0, process-local MSVC `/bigobj`. [Native tes
 | Exit, Upgrade and Plugins · EditorHostToolTests and PluginResolutionTests | Cancel then approve primary close. Open upgrade without scanning, cancel before next package and change project. Reject stale startup edits and preserve locked providers. Simulate restart only. |
 | Python and Export · PythonScriptPanelTests and GameExportContractTests | Reject admission, retire action, cancel then run next test job. In isolated output, fail verification or cancel copy and check absence of completion marker. |
 
-**Comparison budgets.** Apply the [panel contract](Archive/2026-12/MonaEditorPanelAcceptance.md#measurement-contract) at both nearest-rank median and p95 for matching phases. Allow the larger of 10% or 0.10 ms for panel CPU, 5% or 0.50 ms for frame intervals, 10% or 1 ms for event to correct present, and 15% or 4 MiB for incremental private bytes. For Console and Activity compare closed, hidden, idle, burst, filter, manual scroll and follow. For asset windows separate first open, warm focus, background, minimize, preview change, close and reopen. Record readiness and service waits separately. Require bounded rows, no duplicate jobs and no retained closed toolkit. For low-frequency rows compare the specific open, validation, commit or cancellation and close actions. Sample steady frames only where work continues. Never report test duration as UI latency.
+**Comparison budgets.** From M4.2, apply the [risk-based scope](../Roadmaps/MonaRetainedEditorUI.md#evidence-and-closure) to the Stage 0 fixtures. For Console measure burst, filter, manual scroll and follow against idle and hidden operation. For asset previews separate first open, warm focus, background, minimize, preview change, close and reopen. Record service waits separately. Use the [panel contract](Archive/2026-12/MonaEditorPanelAcceptance.md#measurement-contract) for matched phases. Require bounded rows, no duplicate jobs and no retained closed toolkit. Check ordinary Activity actions, settings and dialogs functionally. Profile them if a regression appears. Never report test duration as UI latency.
 
-**Outstanding measurements.** This baseline captures functional behavior. Matched native timing, live row counts, private memory residuals, mixed DPI, preview residency and first correct presents remain open per adoption stage. The [UX replay](MonaEditorUXPolish.md#m4-handoff) supplies earlier visual observations only. Both Texture and Static Mesh already use native-only toolkits. Forcing ImGui on the shell cannot restore their old bodies. `c05020643` predates migration and is historical context only. Stage 2 must establish recoverable presenters and a comparable control before Stages 3–4 claim parity. No performance waiver or default change follows from this inventory.
+**Outstanding measurements.** Stage 0 establishes behavior. The [UX replay](MonaEditorUXPolish.md#m4-handoff) supplies earlier visual observations. Both Texture and Static Mesh already use native-only toolkits. Forcing ImGui on the shell cannot restore their old bodies. In Stage 2 choose a known-good native revision and matching closed control for preview comparisons. Verify failed attach and reopen without reintroducing old presenters.
 
 ### Stage 1: Move Console and Activity History
 
@@ -121,9 +121,9 @@ The [Slate invalidation handoff](MonaSlateInvalidation.md#stage-6-evidence) pass
 - [x] Start with [ConsolePanel](../../Engine/Source/Editor/MainFrame/Private/Panels/ConsolePanel.cpp). Share command history, filtering and visible record selection around [ConsoleRecordModel](../../Engine/Source/Editor/MainFrame/Private/Panels/ConsoleRecordModel.h) and the [tool adapter](../Editor/Architecture/Tools/ConsoleTools.md). Preserve eviction gaps, completion, help, ambiguity, structured arguments, receipt polling and PIE policy. Drain once even when hidden.
 - [x] Route Console drawer and window through one session. Exercise switching to Content Drawer, keyboard capture, dismissal, follow versus manual scroll and reopening at the same record. Check bounded rows during a burst beyond the existing record limit.
 - [x] Migrate [Activity History](../../Engine/Source/Editor/MainFrame/Private/Widgets/EditorNotificationOverlay.cpp) after Console. Preserve notification identity, status, toasts and available actions. Verify expiry, cancellation and callback withdrawal against the live manager and mounted history.
-- [ ] Replay an actionable toast alongside the native History window, including withdrawal and cancellation. Run the remaining [adoption checks](#adoption-checks) for each tool before changing defaults.
+Native adoption moved to [M4.3](MonaMacOSWorkspace.md#stage-2-adopt-common-project-defaults) so both platforms can use one acceptance pass.
 
-Exit when each command dispatches once, hidden work survives a presenter change, and both panels pass the adoption checks below. Start with EditorHostToolTests and EditorShellTests.
+Stage 1 delivered one dispatch per command and preserved hidden work across presenter changes. Reuse EditorHostToolTests and EditorShellTests for regression coverage.
 
 #### Stage 1 evidence
 
@@ -133,7 +133,7 @@ Win64 Debug on 2026-12-27, base `3c220c431` with Stage 1 changes. Local artifact
 
 - [Host tests](../../Engine/Tests/Native/EngineTests/Private/ConsoleToolAdapterTests.cpp) cover Tab, Enter and repeat, Up, focus transfer between roots at scales 1 and 1.5, one hidden completion and no duplicate call. A burst beyond 5,000 records realizes fewer than 32 rows at 900 × 400. Manual scroll survives remount and preserves the top record ID when a receipt evicts older rows. Activity checks toast expiry, disabled and withdrawn actions, and cancellation once. EditorHostToolTests, EditorShellTests and ContentBrowserWorkflowTests passed 297 cases in `verified-ctest.log`. The two opt-in browser CSV diagnostics were off.
 - Sandbox at 3200 × 1900 and 192 DPI with both flags enabled. In `console/`, run `help`, switch directly to Content Drawer and back, dismiss with Escape, then open the empty Activity window. In `window/`, type `help` in Window → Console, close with Escape and submit the preserved draft from the footer drawer. Both runs reported zero live surface buffers after shutdown. These are interaction checks. The final input-boundary and legacy handoff changes were covered by the subsequent build and regression run only.
-- Still open for each tool are matched legacy, retained and closed samples, first correct present, CPU and memory, cross-monitor interaction and rollback including failed mounts. Keep both defaults unchanged.
+- M4.3 still needs cross-monitor interaction, failed mounts, joint toast and History actions, and the targeted Console comparison. The Windows checks above establish pilot behavior only.
 
 ### Stage 2: Connect the retained asset editor host
 
@@ -148,7 +148,7 @@ Exit when one toolkit can transfer or recover without duplicate asset ownership,
 - [ ] Use the Stage 2 host for [2D textures](../../Engine/Source/Editor/TextureEditor/Private/FTextureEditorToolkit.cpp) and [volume textures](../../Engine/Source/Editor/TextureEditor/Private/TextureEditorVolume.cpp). Preserve per-asset zoom, channel, mip, axis and slice where supported. Verify switching resources, resizing and layout reset.
 - [ ] Route build settings, save, discard, undo/redo, refresh, cancellation and failure through existing actions. Cover pending compilation, payload inspection, reimport, package replacement, stale completion and preview release after close. Keep cube-specific browser details with their registered contributor.
 
-Exit when each supported type opens from both browser routes, presents the correct resource after change and reopens with the expected saved state. Compare pixels on a rendering host. Check AssetEditorFamilyTests, TextureTests and relevant import and property fixtures.
+Exit when each supported type opens from every supported browser route, presents the correct resource after change and reopens with the expected saved state. Compare pixels on a rendering host. Check AssetEditorFamilyTests, TextureTests and relevant import and property fixtures.
 
 ### Stage 4: Adopt Static Mesh Editor
 
@@ -169,19 +169,19 @@ Exit when every inventoried page opens through its original route and restores o
 - [ ] Work through Stage 0 rows one at a time. Candidates include Python Scripts, Plugins, Project Asset Upgrade, Export Game, About, import dialogs, slow tasks, confirmation windows and feature-owned browser dialogs. Trace each actual host before assigning work. Keep platform file dialogs and existing service boundaries.
 - [ ] Preserve progress, cancellation, modal ordering, validation, restart requirements and error recovery. Use disposable projects and fake endpoints for destructive, external or restart actions. Verify provider withdrawal, hidden-host servicing and late callbacks after close.
 
-Exit when every in-scope row has a retained default and tested fallback. List any complex editor dependency with its entry point, evidence and M5 owner.
+Exit when every in-scope row has a retained default and tested recovery. List any complex editor dependency with its entry point, evidence and M5 owner.
 
 ### Stage 7: Verify integrated adoption and hand off to M5
 
-- [ ] Run the complete Console to browser to asset editor to settings workflow. Include a still-immediate material editor, restart, corrupt layout recovery, live rollback, exit cancellation and final shutdown. Check M2 Level and M3 browser routes independently, including forced ImGui.
+- [ ] Run the complete Console to browser to asset editor to settings workflow. Include a still-immediate material editor, restart, corrupt layout recovery, supported live switches, exit cancellation and final shutdown. Check M2 Level and M3 browser routes independently, including forced ImGui while supported. After retirement check recovery with obsolete settings.
 - [ ] Reconcile the Stage 0 matrix with production entry points and the [retirement rules](../Roadmaps/MonaRetainedEditorUI.md#panel-adoption-and-retirement). Retire eligible views, record remaining users and blockers, publish lasting contracts and update the roadmap. Hand complex workflows to M5 with their shared dependencies and fixtures.
 
-Exit when all M4 workflows open, perform their existing operations and reopen on Mona by default, with matched evidence and no unowned legacy entry.
+Exit when all M4 workflows open, perform their existing operations and reopen on Mona by default, with evidence for the applicable checks and no unowned legacy entry.
 
 ## Adoption checks
 
 Apply these checks per tool before switching its default. Stage 2 verifies infrastructure with a fixture and takes its first production acceptance in Stage 3.
 
 - Follow the [build](../Agents/BuildAndRun.md) and [test](../Agents/Testing.md) workflows. Select the owner and affected consumers, including private test copies. Add missing cases to the owning target. Use an all-production build for shared host changes when bounded coverage cannot establish linkage across editor modules.
-- Compare legacy, retained and closed controls with the same revision, data, geometry, DPI and foreground policy. Keep raw runs under `Build/MonaSharedToolsAndAssetEditors/<revision>/<tool>/`. Separate service waits, view CPU, first correct present, steady-state frame times, memory, live rows and preview residency. Report median and p95 where repeated samples apply.
-- Check keyboard and pointer access, focus, multi-window DPI, failed saves, restart, rollback and resource release. Use headless tests during development. Verify native interaction and rendering on a suitable host before adoption. Keep unmeasured checks open and document any owner-approved change to scope.
+- For the [targeted comparisons](#stage-0-replay-set), match data, geometry, DPI and foreground policy. Compare retained, closed and any available legacy view on the same revision. Document the reference revision for native-only comparisons. Keep raw runs under `Build/MonaSharedToolsAndAssetEditors/<revision>/<tool>/`. Separate service waits, view CPU, first correct present, steady-state frame times, memory, live rows and preview residency. Report median and p95 where repeated samples apply.
+- Check keyboard and pointer access, focus, multi-window DPI, applicable save failures, restart, recovery and resource release. Use headless tests during development. Verify native interaction and rendering on a suitable host before adoption. Keep unmeasured checks open and document any owner-approved change to scope.

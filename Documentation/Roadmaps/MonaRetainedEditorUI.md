@@ -11,7 +11,9 @@ Completed:
 
 [M2 Editor Workspace](../Plans/Archive/2026-12/MonaEditorWorkspace.md) closed its functional scope on 2026-12-26. Mona is the Windows project default. ImGui remains available for rollback and legacy tools. The owner deferred [integrated Release qualification](#p2-window-acceptance) to a suitable host.
 
-[M3 Content Browser](../Plans/Archive/2026-12/MonaContentBrowser.md) closed on 2026-12-26 with owner approval for the Windows Mona default. Keep ImGui available until [deferred M3 qualification](#deferred-m3-qualification) and retirement checks pass. [Mona Slate Invalidation](../Plans/MonaSlateInvalidation.md) passed [Stage 6](../Plans/MonaSlateInvalidation.md#stage-6-evidence) on 2026-12-27. The rendering prerequisite for M4 is satisfied. [M4 Shared Tools and Asset Editors](../Plans/MonaSharedToolsAndAssetEditors.md) completed its [Stage 0 inventory](../Plans/MonaSharedToolsAndAssetEditors.md#stage-0-entry-matrix) and disposable workflow checks. [Stage 1](../Plans/MonaSharedToolsAndAssetEditors.md#stage-1-evidence) has opt-in Console and Activity History presenters. Keep native comparisons and joint toast verification open before adoption. Keep the [feature freeze](#feature-freeze) and [panel retirement rules](#panel-adoption-and-retirement).
+[M3 Content Browser](../Plans/Archive/2026-12/MonaContentBrowser.md) closed on 2026-12-26 with owner approval for the Windows Mona default. Keep ImGui available until [deferred M3 qualification](#deferred-m3-qualification) and retirement checks pass. [Mona Slate Invalidation](../Plans/MonaSlateInvalidation.md) passed [Stage 6](../Plans/MonaSlateInvalidation.md#stage-6-evidence) on 2026-12-27. The rendering prerequisite for M4 is satisfied. [M4.1](../Plans/MonaSharedToolsAndAssetEditors.md#stage-1-evidence) delivered opt-in Console and Activity History in `273116fa5`.
+
+Start [macOS enablement and first retirements](../Plans/MonaMacOSWorkspace.md) now. Qualify the common workspace before adding more asset editor work. Keeping two complete workspaces for every new tool increases maintenance and delays removal of shared dependencies. The [feature freeze](#feature-freeze) still applies to each workflow until retirement.
 
 The owner waived Stage 5 of [surface rendering performance](../Plans/Archive/2026-12/MonaSurfaceRenderingPerformance.md). That decision applies only to the Debug rendering plan. The [supplementary measurements](../Plans/Archive/2026-12/MonaSurfaceRenderingPerformance.md#stage-5-evidence) separate first selection from steady scrolling.
 
@@ -19,7 +21,7 @@ The [first roadmap](Archive/2026-12/MonaRetainedUI.md) closed with adoption on h
 
 ## Outcome
 
-Users can edit levels and assets in a retained workspace without an ImGui dependency on those workflows. During migration they can switch back to a supported immediate surface without losing the world, selection or undo history. Retire duplicate implementations as their replacements prove reliable.
+Users can edit levels and assets in a retained workspace without an ImGui dependency on those workflows. Keep remaining immediate tools reachable from Mona. Preserve the world, selection and undo history across supported transitions. Retire duplicate implementations as their replacements prove reliable.
 
 ## Feature freeze
 
@@ -58,7 +60,10 @@ This follow-up does not block subsequent functional migrations. Resolve it befor
 - [x] M2.5 — [Editor Visual Foundation](../Plans/Archive/2026-12/MonaEditorVisualFoundation.md). Applied independent styling, drawing, typography and icons to the Level shell and three panels. The owner accepted the visual baseline and requested no old build. Existing captures provide the visual comparison. Repeated Release runs establish current costs and resource lifetimes only. The matched Release comparison remains deferred.
 - [x] M3 — [Content Browser](../Plans/Archive/2026-12/MonaContentBrowser.md). Adopted the retained browser in the Windows Mona workspace. Keep the independent ImGui layout and shared controller. Real-host checks moved below by owner decision.
 - [x] M4 rendering prerequisite — [Mona Slate Invalidation](../Plans/MonaSlateInvalidation.md). Verified local repaint, geometry reuse, input and presentation against full rebuild. The Details assembly and cache budgets passed.
-- [ ] M4 — [Shared tools and asset editors](../Plans/MonaSharedToolsAndAssetEditors.md). Migrate console and utility panels, Texture Editor, Static Mesh Editor, settings and remaining simple tools in that order. Inventory MainFrame, LevelEditor, DurinEd and other editor contributors against actual menu and toolkit entry points. Exit when each in-scope tool opens, performs its existing workflow and reopens on Mona by default.
+- [x] M4.1 — [Shared tools foundation](../Plans/MonaSharedToolsAndAssetEditors.md#stage-1-evidence). Inventory complete and both utility presenters available for integration. Default adoption moves to M4.3.
+- [ ] M4.2 — [macOS Mona workspace](../Plans/MonaMacOSWorkspace.md). After M4.1, prove the opt-in project workspace on a Mac with Metal and preserve Windows behavior.
+- [ ] M4.3 — [Common defaults and first retirements](../Plans/MonaMacOSWorkspace.md#stage-2-adopt-common-project-defaults). After M4.2, verify common defaults on Windows and macOS and remove the first eligible ImGui views. Track blocked panels individually under the [retirement rules](#panel-adoption-and-retirement).
+- [ ] M4.4 — Resume [Shared Tools and Asset Editors at Stage 2](../Plans/MonaSharedToolsAndAssetEditors.md#stage-2-connect-the-retained-asset-editor-host) after M4.3. Verify the host, then Texture Editor, Static Mesh Editor, settings and remaining simple tools. Exit when every M4 workflow opens, performs its existing operations and reopens on Mona by default on both platforms.
 - [ ] M5 — Material Editor and complex tools. After M4, build graph controls against existing material editing needs. Verify node and connection editing, navigation, selection, history, previews, property changes and save/reopen. Exit when complex workflows are adopted and every production editor entry point has a retained destination.
 - [ ] M6 — Legacy cleanup. After M5, close remaining retirement records, remove unused shell integration, switches and adapters, and audit consumers of MonaImGui. Exit when production editing runs without the immediate path and any remaining debug-only consumers have documented owners and scope.
 
@@ -77,16 +82,16 @@ Track each panel in its owning plan through the following states. Record the leg
 | State | Transition requirement |
 | --- | --- |
 | Legacy | Keep the existing default under the freeze. Inventory its commands, data, layout and callers before migration. |
-| Migrating | Establish the behavior matrix and baseline. Share domain rules and transactions, then implement the retained view and its missing controls. |
-| Pilot | Offer an opt-in surface with a working fallback. Verify behavior, failure paths and real-window interaction against the baseline. |
-| Adopted | Require scoped parity, performance and lifecycle gates in the intended host. The owner approved the M2 and M3 Windows defaults with the specific deferrals recorded above. Later milestones retain their gates. Verify rollback, layout recovery and access to dependent workflows. Record remaining fallback users and the retirement check in the owning plan. |
+| Migrating | Record existing behavior and identify performance risks. Share domain rules and transactions, then implement the retained view and its missing controls. |
+| Pilot | Offer an opt-in surface with a tested recovery path. Verify behavior, failure paths and real-window interaction against the baseline. |
+| Adopted | Require scoped parity, performance and lifecycle gates in the intended host. The owner approved the M2 and M3 Windows defaults with the specific deferrals recorded above. Verify recovery, layout recovery and access to dependent workflows. Record remaining fallback users and the retirement check in the owning plan. |
 | Retired | Verify normal use and restart on the new default. Resolve blocking regressions and migrate remaining callers, saved layouts and fallback dependencies. Remove the old view, switch, obsolete adapters and redundant tests together. Retain shared behavior coverage and verify startup and layout recovery without the old path. |
 
-Apply retirement per panel as soon as these conditions hold. Do not wait for M6. A legacy workspace that still needs the old panel counts as a fallback dependency. Preserve the fallback while that dependency exists.
+Apply retirement per panel as soon as these conditions hold. Do not wait for M6. A legacy workspace that still needs the old panel counts as a fallback dependency. Preserve the fallback while that dependency exists. Once removed, record the last working revision and use version control for code rollback. Keep runtime layout recovery and access to unmigrated tools.
 
 ## Evidence and closure
 
-Use automated checks for edits, cancellation, lifetime and history during development. Capture matched real-window interaction and performance at the owning plan's baseline and acceptance points. Reuse valid evidence for unchanged inputs. Profile refresh, projection and presentation separately before further caching or GPU reuse. Follow the [build](../Agents/BuildAndRun.md) and [test](../Agents/Testing.md) workflows.
+Use automated checks for edits, cancellation, lifetime and history during development. Verify native interaction, failure recovery, resource release and restart on both platforms. For M4 onward, require targeted performance comparisons for large lists, live previews, graph interaction or an observed regression. Routine dialogs and settings need functional evidence only. Preserve outstanding M2 and M3 measurements. Reuse valid evidence for unchanged inputs. Profile refresh, projection and presentation separately before further caching or GPU reuse. Follow the [build](../Agents/BuildAndRun.md) and [test](../Agents/Testing.md) workflows.
 
 Close after M0–M6, including M2.5, pass, each production panel reaches Retired for its legacy implementation and lasting contracts are published in Editor Architecture and Runtime. Game HUD adoption, game UI authoring and global removal of ImGui remain outside this program.
 
@@ -101,4 +106,4 @@ The original comparison used UE 5.8.0 CL 53629095. M2.5 uses local UE 5.8.2 CL 5
 | `ISceneOutlinerHierarchy`, `FActorHierarchy` and pending tree operations | Bind the current hierarchy revision and project ordered children on demand. Coalesce pending edits before publication and measure refresh and projection separately. |
 | `ISceneOutlinerMode` and `FActorBrowsingMode` | Keep selection synchronization, command availability and drop validation in editor code. Validate again at commit against the current world. Extract a mode interface when a second use case needs different policy. |
 
-Keep one UI owner per native window. Reuse [shared selection](../Editor/Architecture/LevelEditing/ViewportEditing.md#shared-selection) and [actor structure commands](../Editor/Architecture/LevelEditing/ViewportEditing.md#actor-structure-commands). No actor, transaction or ImGui types enter MonaCore. Each pilot retains a working immediate fallback.
+Keep one UI owner per native window. Reuse [shared selection](../Editor/Architecture/LevelEditing/ViewportEditing.md#shared-selection) and [actor structure commands](../Editor/Architecture/LevelEditing/ViewportEditing.md#actor-structure-commands). No actor, transaction or ImGui types enter MonaCore. Keep existing fallback routes during pilots. For native-only tools prove recovery without rebuilding a second presenter.

@@ -11,7 +11,7 @@ Completed:
 
 Stage 0 closed at `9375dc91c` (editor code `17f6bffe4`). Stages 1–5 are implemented. I1 passed replay. Primary exit with independent asset windows passed automation and awaits desktop replay. Keep R1 independent and leave M4 adoption open.
 
-Replay against the current renderer, including viewport retirement in `6096b94e8` and widget caching through `b2b9e8256`. Prior desktop timings predate these changes. Keep the menu timing replay, independent-window exit, mixed DPI and asset workflow checks open. [M4](MonaSharedToolsAndAssetEditors.md#current-status) tracks toolkit adoption separately.
+Replay against the current renderer, including viewport retirement in `6096b94e8` and widget caching through `b2b9e8256`. Prior desktop timings predate these changes. Keep the menu timing replay, independent-window exit, mixed DPI and asset workflow checks open. Share native replay evidence with [M4.2 and M4.3](MonaMacOSWorkspace.md) before resuming asset editor adoption. [M4](MonaSharedToolsAndAssetEditors.md#current-status) tracks toolkit adoption separately.
 
 ### Stage 4 renderer contract follow-up
 
@@ -150,7 +150,7 @@ Still open: matched before/after captures, 100% and 125%, theme and minimize/res
 - Win64 Debug, changes based on `6c6f251a8`. [MainFrame](../Editor/Architecture/Framework/WorkspaceFramework.md#editor-host-presentation) reserves the bottom row outside the browser overlay. The primary and [standalone toolkits](../Editor/Architecture/Framework/AssetEditors.md#methods-close-policy-and-hosts) use the same command bindings and host state. Standalone messages describe the current texture or mesh. Global tools still have one owner.
 - The [drawer](../Editor/Architecture/Assets/ContentBrowser.md#panel-and-presenter-lifetime) defers dismissal during a drag, pending command or modal edit. Explicit close restores a live focus target. Switching tools and clicking outside preserve the new destination. Active status tasks survive replacement feedback without relying on history. Slow-task and notification cancellation revalidate their distinct targets.
 - `Build/MonaEditorUXPolish/s3final.log` passed all 12 targets (EditorShellTests, EditorHostToolTests, EditorOperationTests, AssetEditorFamilyTests, ContentBrowserWorkflowTests, ViewportTests, EditorPropertyTests, InputActionTests, SandboxGameplayTests, MonaCoreBoundaryTests, TextureImportWorkflowTests and SceneImportTests). `s3build.log` passed the incremental all build for shared interface coverage.
-- No launch, desktop replay or performance sample at the user's request. Replay the checklist below on Windows. Console and Activity still open Editor Tools. Keep [M4 Stage 1](MonaSharedToolsAndAssetEditors.md#stage-1-move-console-and-activity-history) open for their retained bodies, keyboard capture, history and scrolling.
+- No launch, desktop replay or performance sample at the user's request. Replay the checklist below on Windows. At this checkpoint Console and Activity opened Editor Tools. [M4 Stage 1](MonaSharedToolsAndAssetEditors.md#stage-1-evidence) subsequently delivered both opt-in presenters.
 
 ### Stage 2 evidence
 
@@ -190,8 +190,8 @@ Win64 Debug Vulkan, Sandbox, GrayboxStage15. Local evidence under `Build/MonaEdi
 
 | M4 stage | Reusable evidence and outstanding work |
 | --- | --- |
-| 0 | The [M4 inventory and replay set](MonaSharedToolsAndAssetEditors.md#stage-0-replay-set) now cover command routing, close paths and comparison budgets. Matched desktop measurements remain open. |
-| 1 | UX owns footer and focus routing. M4 owns Console and Activity bodies after invalidation Stage 6. |
+| 0 | The [M4 inventory and replay set](MonaSharedToolsAndAssetEditors.md#stage-0-replay-set) now cover command routing, close paths and comparison budgets. Use the [M4 adoption checks](MonaSharedToolsAndAssetEditors.md#adoption-checks) to select measurements. |
+| 1 | UX owns footer and focus routing. M4.1 delivered both bodies. M4.3 owns default adoption and joint toast replay. |
 | 2 | Reuse `FMonaAssetEditorToolkit`. The joint replay did not reproduce H1. Keep hidden-host servicing covered. M4 still needs rollback, generation, dirty veto, reload, project switch and teardown proof. |
 | 3 | Both texture kinds displayed pixels. Verify both browser routes, async failure/retry, save, replacement and reopen. |
 | 4 | Native inspector displayed collision and multiple statistics LODs. Verify material reveal, narrow layout, missing resources, reload and close with work pending. |
@@ -200,7 +200,7 @@ Win64 Debug Vulkan, Sandbox, GrayboxStage15. Local evidence under `Build/MonaEdi
 
 A user can open a folder, inspect a texture or mesh, switch documents, find progress or errors and return to the same selection without hunting through another window. Common behavior belongs to reusable controls and the owning host. Asset types supply commands, data and preview behavior.
 
-This plan covers polish and parity for existing workflows under the [feature freeze](../Roadmaps/MonaRetainedEditorUI.md#feature-freeze). It feeds M4 and precedes M5. Keep the Windows Mona default, ImGui fallback, [deferred browser qualification](../Roadmaps/MonaRetainedEditorUI.md#deferred-m3-qualification) and existing retirement gates. Material graphs, new mesh editing features, forced render LOD, new asset operations and removal of legacy presenters are outside scope.
+This plan covers polish and parity for existing workflows under the [feature freeze](../Roadmaps/MonaRetainedEditorUI.md#feature-freeze). It feeds M4 and precedes M5. Respect the current platform defaults, supported fallback routes, [deferred browser qualification](../Roadmaps/MonaRetainedEditorUI.md#deferred-m3-qualification) and existing retirement gates. Material graphs, new mesh editing features, forced render LOD, new asset operations and removal of legacy presenters are outside scope.
 
 ## Issue inventory
 
@@ -303,7 +303,7 @@ Depends on Stage 1 host dispatch and Stage 2 focus contracts. Build the footer s
 - [x] Reserve a persistent bottom row below the primary dock area. Place the drawer above it. Show Content Drawer, Console, unread count, status/progress and Activity access with compact overflow. Remove redundant top-level shortcuts only after the corresponding entry is reachable. Reuse the current drawer projection, selection, history, focus and dock transfer.
 - [x] Give standalone toolkit hosts an optional status area via DurinEd. Bind document messages locally and route global actions through the registered owner. Do not instantiate a second browser, notification manager or console. Preserve an explicit route to existing tools during migration.
 - [x] Cover compact and regular footer commands, unchanged snapshot reuse, status task replacement and cancellation, popup and search Escape order, live and removed focus targets and document status placement in automation.
-- [ ] Replay drawer switching, Escape, focus return, outside click, drag, picker and popup focus, dock/undock, float closure, PIE, workspace rollback, shutdown and a dirty close veto with the live footer. Verify both global routes from standalone windows. Reconcile Console and Activity with [M4 Stage 1](MonaSharedToolsAndAssetEditors.md#stage-1-move-console-and-activity-history) before claiming retained-only access.
+- [ ] Replay drawer switching, Escape, focus return, outside click, drag, picker and popup focus, dock/undock, float closure, PIE, workspace rollback, shutdown and a dirty close veto with the live footer. Verify both global routes from standalone windows. Reconcile Console and Activity with [M4.3](MonaMacOSWorkspace.md#stage-2-adopt-common-project-defaults) before claiming retained-only access.
 
 Exit when the footer stays visible without covering content, each action targets one host, one task produces one status stream, and closing a drawer restores a live focus target. Record any temporary legacy destination as an open integration gate.
 
@@ -342,7 +342,7 @@ Use [build guidance](../Agents/BuildAndRun.md) and [test selection and reuse](..
 | Pointer and focus | `MonaCoreBoundaryTests`, `ViewportTests`, `ContentBrowserWorkflowTests` and the affected game input consumers. Assert selected key, command count, focus and capture after each sequence. |
 | Host and property lifetime | `EditorShellTests`, `EditorHostToolTests`, `AssetEditorFamilyTests`, `EditorPropertyTests`, `AssetDetailCustomizationTests`. Reopen, reload, undo, cancel and close across hosts without stale callbacks or selection leaks. |
 | Asset and GPU output | `StaticMeshTests`, `StaticMeshSceneVulkanTests`, `MonaViewportTests` and affected texture/import tests. Observe actual native-window pixels for first show, tab switch, minimize/restore and resize. Hidden previews stop requesting frames. |
-| Visual walkthrough | Compare the same project, assets, width, DPI and state before and after. Include 100%, 125%, 150% and 200% across the final set, compact and normal widths, keyboard and pointer. Include an unavailable resource, a long path and a failed task. Exercise fallback and return. |
+| Visual walkthrough | Compare the same project, assets, width, DPI and state before and after. Include 100%, 125%, 150% and 200% across the final set, compact and normal widths, keyboard and pointer. Include an unavailable resource, a long path and a failed task. Exercise fallback and return where supported, then layout recovery after retirement. |
 | Idle and interaction cost | Use the [Mona evidence protocol](MonaSlateInvalidation.md#validation-and-evidence). Record panel CPU separately for Actor and Component Details, browser closed/open, idle footer and active preview. Compare matched runs with refresh, layout, paint and draw counters. Investigate repeatable increases. Verify idle status does not rebuild the dock tree or poll every asset. Keep live producer work separate. |
 
 Record tested revision, environment, target selection, reproduction steps, before/after captures, trace locations, open decisions and exclusions in Current Status. Store raw artifacts under `Build/MonaEditorUXPolish/` or a retrievable CI artifact. Label CPU-only measurements and incomplete foreground or GPU qualification explicitly. No timing claim follows from screenshots or a passing functional test.
