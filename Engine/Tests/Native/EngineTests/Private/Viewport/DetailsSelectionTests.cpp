@@ -257,6 +257,8 @@ TEST(FDetailsPanelTargetingTests, ComponentTreeRetainsBranchesAndScrollByActor)
 	auto Commands = MakeDetailsHistoryCommands(History);
 	auto Details = std::make_shared<FMonaDetails>(Host, Context, PropertyEditor::BuildVisibleDetailRows,
 		[] { return true; }, Commands, PropertyEditor::FReferenceActions{}, std::make_shared<FLevelEditorCommands>(Context, nullptr));
+	std::vector<float> SavedShares;
+	Details->SetComponentLayout(0, [&](float Share) { SavedShares.push_back(Share); });
 	FMonaWidgetRoot Root;
 	ASSERT_TRUE(Root.SetSurface({460, 780}, 1));
 	ASSERT_TRUE(Root.SetContent(Details->Content(History)));
@@ -289,6 +291,10 @@ TEST(FDetailsPanelTargetingTests, ComponentTreeRetainsBranchesAndScrollByActor)
 		Root.Update();
 	};
 	Filter("lEaF");
+	auto LeafRow = Tree->GetVisibleRow(FMonaListItemId{4});
+	ASSERT_TRUE(LeafRow);
+	Filter("eaf");
+	EXPECT_EQ(Tree->GetVisibleRow(FMonaListItemId{4}), LeafRow);
 	EXPECT_EQ(Tree->GetItemsSource()->GetItems().size(), 4u);
 	EXPECT_TRUE(Tree->IsItemExpanded({3}));
 	EXPECT_TRUE(Tree->GetSelectedItems().empty());
@@ -342,7 +348,16 @@ TEST(FDetailsPanelTargetingTests, ComponentTreeRetainsBranchesAndScrollByActor)
 	ASSERT_TRUE(Root.Dispatch({EMonaInput::Move, End}));
 	Root.Update();
 	EXPECT_FLOAT_EQ(Tree->GetScrollMetrics().Viewport, Initial + 46);
+	EXPECT_TRUE(SavedShares.empty());
 	ASSERT_TRUE(Root.Dispatch({EMonaInput::Up, End}));
+	ASSERT_EQ(SavedShares.size(), 1u);
+	EXPECT_GT(SavedShares.front(), 0.f);
+	ASSERT_TRUE(Root.SetSurface({460, 600}, 1));
+	Root.Update();
+	EXPECT_LT(Tree->GetScrollMetrics().Viewport, Initial + 46);
+	ASSERT_TRUE(Root.SetSurface({460, 780}, 1));
+	Root.Update();
+	EXPECT_FLOAT_EQ(Tree->GetScrollMetrics().Viewport, Initial + 46);
 	Selection.SelectComponent(Base);
 	Tree = Refresh();
 	ASSERT_TRUE(Tree);
@@ -354,6 +369,16 @@ TEST(FDetailsPanelTargetingTests, ComponentTreeRetainsBranchesAndScrollByActor)
 	Root.Update();
 	EXPECT_FLOAT_EQ(Tree->GetScrollMetrics().Viewport, Initial + 46);
 	EXPECT_EQ(Root.GetFocus(), Tree);
+	ASSERT_EQ(SavedShares.size(), 1u);
+	for (double Time : {1., 1.1})
+	{
+		ASSERT_TRUE(Root.Dispatch({EMonaInput::Down, End}, Time));
+		Root.Dispatch({EMonaInput::Up, End}, Time);
+		Root.Update();
+	}
+	ASSERT_EQ(SavedShares.size(), 2u);
+	EXPECT_EQ(SavedShares.back(), 0.f);
+	EXPECT_FLOAT_EQ(Tree->GetScrollMetrics().Viewport, Initial);
 	EXPECT_FALSE(History.CanUndo());
 }
 

@@ -35,12 +35,15 @@ The panel binds the shared editor style source. Standalone tests can install a l
 The **(Self)** row represents the Actor. The tree nests scene components under their attachment parents within this Actor. Other live components appear directly under the Actor. Expand or collapse branches and use the arrow keys to navigate. The tree initially fits one to five rows according to the available height. Selecting the Actor clears the explicit component, even when it has a scene root. A single Actor exposes its aggregate layout. Selecting a component shows its own layout. Generated components and read-only worlds block editing.
 
 Drag the horizontal divider below the tree to adjust its height. Escape or
-capture loss cancels the drag. The requested height survives selection changes
-until Details closes. The dock limits the visible height to leave room for
+capture loss cancels the drag. Releasing the divider saves the height as a fraction
+of the Details panel in the Level Editor workspace. Double-click the divider
+to restore automatic sizing. Both modes survive editor restarts. The dock limits the visible height to leave room for
 property controls. An independent table scroll bar appears on overflow.
 
 **Search Components** matches a substring in the component name or displayed
-class name, ignoring case. Matching paths open temporarily. Clear the query
+class name, ignoring ASCII case. Matching paths open temporarily. Direct
+matches highlight the substring in the name or, for a class-only match, in
+a temporary type caption. Ancestors remain unmarked. Clear the query
 to recover the prior branches and scroll anchor. The property search below
 the divider remains independent. Filtering leaves the inspected selection
 intact. Commands acting on a selected group require the whole group to be

@@ -50,7 +50,7 @@ namespace Durin::LevelEditor
 			: 5.0f;
 
 		const FYamlNodeView Details = Root.GetView("Details");
-		DetailsPaneRatio = static_cast<float>(std::clamp(Details.GetView("ComponentPaneRatio").GetDouble(DefaultDetailsPaneRatio), static_cast<double>(MinimumDetailsPaneRatio), static_cast<double>(MaximumDetailsPaneRatio)));
+		SetDetailsPaneRatio(static_cast<float>(Details.GetView("ComponentPaneRatio").GetDouble(DefaultDetailsPaneRatio)));
 		bDetailsPaneAutoSized = Details.GetView("ComponentPaneAutoSized").GetBool(true);
 		return true;
 	}
@@ -193,6 +193,6 @@ namespace Durin::LevelEditor
 
 	auto FLevelEditorWorkspaceSettings::SetDetailsPaneRatio(float Ratio) -> void
 	{
-		DetailsPaneRatio = std::clamp(Ratio, MinimumDetailsPaneRatio, MaximumDetailsPaneRatio);
+		DetailsPaneRatio = std::isfinite(Ratio) ? std::clamp(Ratio, MinimumDetailsPaneRatio, MaximumDetailsPaneRatio) : DefaultDetailsPaneRatio;
 	}
 } // namespace Durin::LevelEditor

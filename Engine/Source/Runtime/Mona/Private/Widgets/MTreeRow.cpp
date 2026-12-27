@@ -3,6 +3,28 @@
 
 namespace Durin
 {
+	namespace
+	{
+		class MTreeLabel final : public MEllipsisLabel
+		{
+		public:
+			using MEllipsisLabel::MEllipsisLabel;
+			auto SetHighlight(std::string_view Value) -> void
+			{
+				if (Highlight == Value) return;
+				Highlight = Value;
+				Invalidate(EMonaInvalidateWidgetReason::Paint);
+			}
+
+		private:
+			auto OnPaint(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void override
+			{
+				PaintEllipsized(Out, Bounds, Clip, Highlight);
+			}
+			std::string Highlight;
+		};
+	}
+
 	class MTreeRow::MColumns final : public MHorizontalBox
 	{
 	public:
@@ -10,8 +32,8 @@ namespace Durin
 		std::shared_ptr<MTreeExpander> Expander = std::make_shared<MTreeExpander>();
 		std::shared_ptr<MImage> Mark = std::make_shared<MImage>();
 		std::shared_ptr<MSizeBox> NameCell = std::make_shared<MSizeBox>();
-		std::shared_ptr<MEllipsisLabel> Name = std::make_shared<MEllipsisLabel>("");
-		std::shared_ptr<MEllipsisLabel> Caption = std::make_shared<MEllipsisLabel>("", &FMonaStyles::Caption);
+		std::shared_ptr<MTreeLabel> Name = std::make_shared<MTreeLabel>("");
+		std::shared_ptr<MTreeLabel> Caption = std::make_shared<MTreeLabel>("", &FMonaStyles::Caption);
 		float ColumnWidth = 0;
 
 		auto OnArrangeChildren(FMonaRect Bounds, const FArrangeChild& Arrange) const -> void override
@@ -56,6 +78,12 @@ namespace Durin
 		Columns->Caption->SetText(std::move(Caption));
 	}
 
+	auto MTreeRow::SetHighlightText(std::string_view Match) -> void
+	{
+		Columns->Name->SetHighlight(Match);
+		Columns->Caption->SetHighlight(Match);
+	}
+
 	auto MTreeRow::SetEditor(const std::shared_ptr<MTextEntry>& Editor) -> void
 	{
 		if (Editor) Columns->NameCell->SetContent(Editor);
@@ -66,6 +94,7 @@ namespace Durin
 	auto MTreeRow::ResetRow() -> void
 	{
 		if (Editing) SetEditor(nullptr);
+		SetHighlightText({});
 	}
 
 	auto MTreeRow::SetLabelEnabled(bool Enabled) -> void

@@ -40,6 +40,12 @@ namespace Durin::LevelEditor
 			PropertyEditor::FReferenceActions InActions = {}, std::shared_ptr<FLevelEditorCommands> InWorkspace = {})
 			: Editor(InEditor), Context(InContext), Layout(InLayout), Prepare(std::move(InPrepare)), Commands(InCommands), Actions(std::move(InActions)), Workspace(std::move(InWorkspace)) {}
 		~FMonaDetails();
+		// A zero share follows the visible rows. Only completed gestures update the workspace.
+		auto SetComponentLayout(float Share, std::function<void(float)> Save) -> void
+		{
+			ComponentShare = Share;
+			SaveComponentShare = std::move(Save);
+		}
 		auto IsOpen() const -> bool { return View != nullptr; }
 		auto Content(DTransactor& History) -> std::shared_ptr<MWidget>;
 		auto Focus() -> void;
@@ -70,11 +76,13 @@ namespace Durin::LevelEditor
 		std::optional<DetailsPanelTargeting::FTarget> Locked;
 		std::weak_ptr<MWindow> Window;
 		DetailsPanelTargeting::FTarget Selection;
+		enum class EPartMatch { None, Name, Type };
 		struct FComponentOption
 		{
 			TObjectKey<DActorComponent> Key;
 			FName Name;
 			TObjectKey<DActorComponent> Parent;
+			EPartMatch Match = EPartMatch::None;
 		};
 		std::vector<FComponentOption> Components;
 		std::weak_ptr<MTreeView> ComponentTree;
@@ -109,10 +117,12 @@ namespace Durin::LevelEditor
 		std::weak_ptr<MSearchBox> ComponentSearch;
 		std::weak_ptr<MLabel> NoMatches;
 		std::string ComponentFilter;
-		float ComponentHeight = 0;
+		float ComponentShare = 0;
+		std::function<void(float)> SaveComponentShare;
 		bool RestoringBranches = false;
 		FTreeScroll FilterScroll;
-		auto ComponentSource() const -> MTreeView::FTreeSource;
+		auto ComponentSource() -> MTreeView::FTreeSource;
+		auto BindComponentLabel(MTreeRow& Row, FMonaListItemId Id) const -> void;
 		auto UpdateComponentFilter() -> void;
 		auto RestoreBranches(MTreeView& Tree, FTreeScroll Scroll) -> void;
 		auto RestoreTree(MTreeView& Tree, FMonaListItemId SelectedId) -> void;

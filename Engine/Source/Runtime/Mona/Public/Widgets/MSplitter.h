@@ -9,6 +9,36 @@ namespace Durin
 {
 	enum class EMonaOrientation { Horizontal, Vertical };
 
+	// A single adjustable boundary embedded in an owner-managed layout.
+	// The owner supplies logical limits and keeps the unclamped preference across resizes.
+	class MSplitterHandle : public TMonaStyled<MLeafWidget, &FMonaStyles::Splitter>
+	{
+	protected:
+		explicit MSplitterHandle(EMonaOrientation Axis) : Horizontal(Axis == EMonaOrientation::Horizontal) {}
+		struct FRange
+		{
+			float Extent, Minimum, Maximum, Current, Preference;
+		};
+		enum class EChange { Preview, Commit, Cancel };
+		virtual auto GetRange() const -> FRange = 0;
+		virtual auto ChangeShare(float Share, EChange Change) -> void = 0;
+		virtual auto ResetShare() -> bool { return false; }
+		auto HitWidth() const -> float { return Style.HitWidth; }
+		auto IsDragging() const -> bool { return Drag.has_value(); }
+
+	private:
+		MONA_API auto ApplyStyle(const FMonaSplitterStyle& Value) -> void override;
+		MONA_API auto ComputeDesiredSize() const -> FVector2f override;
+		MONA_API auto OnPaint(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void override;
+		MONA_API auto IsCaptureGeometryValid() const -> bool override;
+		MONA_API auto OnInput(const FMonaInput& Event) -> FMonaReply override;
+
+		struct FDrag { float Origin; FRange Range; };
+		std::optional<FDrag> Drag;
+		FMonaSplitterStyle Style;
+		bool Horizontal;
+	};
+
 	// Pane indices stay stable across collapse and expansion. Content-sized panes
 	// use nullopt and keep their desired length during fractional resizes.
 	class MSplitter final : public TMonaStyled<MFixedPanel, &FMonaStyles::Splitter>

@@ -956,6 +956,33 @@ TEST(FMonaControls, MixedScriptLayoutDrivesPaintAndInvalidation)
 }
 #endif
 
+TEST(FMonaControls, TreeRowSearchPaintFollowsClustersAndClearsOnQueryChange)
+{
+	using namespace Durin;
+	auto Tree = std::make_shared<MTreeView>(MTreeRow::RegularHeight,
+		FMonaTreeItemsSource::Create(std::array{FMonaTreeItemsSource::FItem{{1}, {}}}),
+		[](FMonaListItemId, std::shared_ptr<MWidget>) {
+			auto Row = std::make_shared<MTreeRow>();
+			Row->BuildRow({});
+			Row->SetItem({}, "Box位置BOX", "Camera");
+			return Row;
+		});
+	FMonaWidgetRoot Root;
+	ASSERT_TRUE(Root.SetSurface({480, 80}, 1));
+	ASSERT_TRUE(Root.SetContent(Tree));
+	const auto Count = Root.Update()->size();
+	auto Row = std::static_pointer_cast<MTreeRow>(Tree->GetVisibleRow(FMonaListItemId{1}));
+	ASSERT_TRUE(Row);
+	Row->SetHighlightText("box");
+	EXPECT_EQ(Root.Update()->size(), Count + 2);
+	Row->SetHighlightText("位置");
+	EXPECT_EQ(Root.Update()->size(), Count + 1);
+	Row->SetHighlightText("CAM");
+	EXPECT_EQ(Root.Update()->size(), Count + 1);
+	Row->SetHighlightText("");
+	EXPECT_EQ(Root.Update()->size(), Count);
+}
+
 TEST(FMonaControls, HierarchyRowsDeferModifiedClicksAndResolveCurrentMenuTargets)
 {
 	using namespace Durin;

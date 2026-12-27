@@ -14,6 +14,7 @@ namespace Durin
 		using FMenu = std::function<void(FMonaListItemId, FVector2f)>;
 		MONA_API auto BuildRow(FMenu Menu, std::shared_ptr<MWidget> Leading = {}, float ColumnWidth = 0) -> void;
 		MONA_API auto SetItem(FMonaBrush Icon, std::string Text, std::string Caption = {}) -> void;
+		MONA_API auto SetHighlightText(std::string_view Match) -> void;
 		MONA_API auto SetEditor(const std::shared_ptr<MTextEntry>& Editor) -> void;
 		MONA_API auto SetLabelEnabled(bool Enabled) -> void;
 

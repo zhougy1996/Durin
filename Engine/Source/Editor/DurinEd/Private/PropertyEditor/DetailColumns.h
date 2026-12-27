@@ -4,6 +4,7 @@
 #include "PropertyEditor/DetailRowMenu.h"
 #include "Styling/MonaStyle.h"
 #include "Widgets/MControls.h"
+#include "Widgets/MSplitter.h"
 
 namespace Durin::PropertyEditor
 {
@@ -23,67 +24,27 @@ namespace Durin::PropertyEditor
 
 	// A row owns only the hit strip. All rows, including passive diagnostics, preview
 	// the same boundary. Moving the strip never reparents the editor in the value cell.
-	class MDetailColumnHandle final : public TMonaStyled<MLeafWidget, &FMonaStyles::Splitter>
+	class MDetailColumnHandle final : public MSplitterHandle
 	{
 	public:
-		explicit MDetailColumnHandle(std::shared_ptr<FDetailColumnSizeData> InSize) : Size(std::move(InSize))
+		explicit MDetailColumnHandle(std::shared_ptr<FDetailColumnSizeData> InSize)
+			: MSplitterHandle(EMonaOrientation::Horizontal), Size(std::move(InSize))
 		{
 			SetName("DetailColumnHandle");
 			SetToolTipText("Drag to resize property columns");
 		}
 
-		auto Available(float Width) const -> float { return Width - Style.HitWidth; }
+		auto Available(float Width) const -> float { return Width - HitWidth(); }
 		auto Share(float Width) const -> float { return Size->Clamp(Size->NameShare, Available(Width)); }
 
 	private:
-		auto ApplyStyle(const FMonaSplitterStyle& Value) -> void override
+		auto GetRange() const -> FRange override
 		{
-			if (Style == Value) return;
-			Style = Value;
-			Invalidate(EMonaInvalidateWidgetReason::Layout);
+			const float Width = Available(GetParent()->GetArrangedGeometry().GetLocalSize().x);
+			return {Width, Size->MinName, Width - Size->MinValue, Size->NameShare * Width, Size->NameShare};
 		}
-
-		auto ComputeDesiredSize() const -> FVector2f override { return {Style.HitWidth, 0}; }
-
-		auto OnPaint(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void override
-		{
-			const auto& Brush = HasCapture() ? Style.Active : IsHovered() ? Style.Hovered : Style.Normal;
-			const float Center = (Bounds.Min.x + Bounds.Max.x) * 0.5f;
-			const float Half = HasCapture() || IsHovered() ? Style.Thickness * 0.5f : 0.5f;
-			Bounds.Min.x = Center - Half;
-			Bounds.Max.x = Center + Half;
-			Brush.Paint(Out, Bounds, Clip);
-		}
-
-		auto IsCaptureGeometryValid() const -> bool override
-		{
-			return Drag && !IsCollapsed() && GetArrangedGeometry().IsArranged()
-				&& Available(GetParent()->GetArrangedGeometry().GetLocalSize().x) == Drag->Width;
-		}
-
-		auto OnInput(const FMonaInput& Event) -> FMonaReply override
-		{
-			if (Event.Type == EMonaInput::Down && std::isfinite(Event.Position.x))
-			{
-				const float Width = GetParent()->GetArrangedGeometry().GetLocalSize().x;
-				Drag = FDrag{Event.Position.x, Available(Width), Share(Width), Size->NameShare};
-				return {.bHandled = true, .bCapture = true};
-			}
-			if (!Drag) return {};
-			const bool Cancel = Event.Type == EMonaInput::CaptureLost || Event.IsCancel() || !std::isfinite(Event.Position.x);
-			if (!Cancel && Event.Type != EMonaInput::Move && Event.Type != EMonaInput::Up) return {};
-			const float Delta = Event.Position.x - Drag->Origin;
-			Size->NameShare = Cancel || Delta == 0 ? Drag->Saved : Size->Clamp(Drag->Start + Delta / Drag->Width, Drag->Width);
-			const bool Done = Cancel || Event.Type == EMonaInput::Up;
-			if (Done) Drag.reset();
-			Invalidate(EMonaInvalidateWidgetReason::Arrange);
-			return {.bHandled = true, .bRelease = Done};
-		}
-
-		struct FDrag { float Origin, Width, Start, Saved; };
-		std::optional<FDrag> Drag;
+		auto ChangeShare(float Share, EChange) -> void override { Size->NameShare = Share; }
 		std::shared_ptr<FDetailColumnSizeData> Size;
-		FMonaSplitterStyle Style;
 	};
 
 	// Keep hover, the grid rule and the context target on the entire row,

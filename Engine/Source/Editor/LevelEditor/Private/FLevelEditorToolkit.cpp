@@ -553,6 +553,13 @@ namespace Durin::LevelEditor
 					.SelectedAssets = ContentBrowserCallbacks.GetSelectedAssets,
 					.RevealAsset = ContentBrowserCallbacks.RevealAsset,
 					.FocusActor = [this](AActor* Actor) { SceneViewportPanel->FocusActor(Actor); } }, Commands);
+			const float Share = WorkspaceSettings.IsDetailsPaneAutoSized() ? 0 : WorkspaceSettings.GetDetailsPaneRatio();
+			MonaDetails->SetComponentLayout(Share, [this](float Value) {
+				WorkspaceSettings.SetDetailsPaneAutoSized(Value == 0);
+				if (Value > 0) WorkspaceSettings.SetDetailsPaneRatio(Value);
+				if (!WorkspaceSettings.Save(SceneViewportPanel.get()))
+					ReportEditError("Could not save the component tree layout.");
+			});
 		}
 		return *MonaDetails;
 	}

@@ -1,6 +1,7 @@
 #include "Widgets/MControls.h"
 
 #include "Fonts/MonaFontServices.h"
+#include "Misc/StringHelper.h"
 
 namespace Durin
 {
@@ -169,12 +170,45 @@ namespace Durin
 
 	auto MEllipsisLabel::OnPaint(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void
 	{
+		PaintEllipsized(Out, Bounds, Clip, {});
+	}
+
+	auto MEllipsisLabel::PaintEllipsized(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect Clip,
+		std::string_view Highlight) const -> void
+	{
 		FitText(std::floor(Bounds.Max.x - Bounds.Min.x - 2 * GetStyle().Insets().x));
 		if (!Display) return;
 		// Align the fitted run, keeping the full label available for hit testing.
 		const float Spare = Bounds.Max.x - Bounds.Min.x - 2 * GetStyle().Insets().x - Display->Size.x;
 		if (Alignment == EMonaAlign::Center) Bounds.Min.x += Spare * .5f;
 		else if (Alignment == EMonaAlign::End) Bounds.Min.x += Spare;
+		if (!Highlight.empty() && !bMiddleEllipsis && Stops.size() > 1)
+		{
+			const auto& Text = GetText();
+			const auto Start = Bounds.Min + GetStyle().Insets();
+			float Limit = Display->Size.x;
+			if (Display != GetTextLayout())
+			{
+				const auto Dots = Mona::FMonaFontServices::Shape("…", GetStyle().Text, Display->Scale);
+				if (Dots) Limit -= Dots->Size.x;
+			}
+			const auto Tint = FMonaStyleSet::Resolve(GetStyleSet()).Alert.Text.Foreground;
+			const auto Mark = FMonaBrush::Solid((Tint & 0x00ffffff) | 0x30000000);
+			auto Equal = [](char A, char B) { return StringUtils::ToLowerAscii(A) == StringUtils::ToLowerAscii(B); };
+			for (auto Next = Text.begin(); Next != Text.end();)
+			{
+				const auto Found = std::search(Next, Text.end(), Highlight.begin(), Highlight.end(), Equal);
+				if (Found == Text.end()) break;
+				Next = Found + Highlight.size();
+				const auto First = std::ranges::upper_bound(Stops, size_t(Found - Text.begin()), {}, &Mona::FCaretStop::Byte);
+				const auto Last = std::ranges::lower_bound(Stops, size_t(Next - Text.begin()), {}, &Mona::FCaretStop::Byte);
+				if (First == Stops.begin() || Last == Stops.end()) continue;
+				const float Left = std::prev(First)->X;
+				const float Right = std::min(Last->X, Limit);
+				if (Left < Right)
+					Mark.Paint(Out, {{Start.x + Left, Start.y}, {Start.x + Right, Start.y + Display->Size.y}}, Clip);
+			}
+		}
 		PaintText(Out, Bounds, Clip, Display);
 	}
 }

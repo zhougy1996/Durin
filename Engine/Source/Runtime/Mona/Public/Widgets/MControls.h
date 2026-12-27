@@ -66,7 +66,7 @@ namespace Durin
 	};
 
 	// Single-line labels keep the full desired size and source text for search and rename.
-	class MEllipsisLabel final : public MLabel
+	class MEllipsisLabel : public MLabel
 	{
 	public:
 		using MLabel::MLabel;
@@ -78,6 +78,11 @@ namespace Durin
 		// An optional ASCII separator gives the final segment priority over the prefix.
 		MONA_API auto SetMiddleEllipsis(bool Enabled, char Separator = 0) -> void;
 		MONA_API auto GetToolTip() const -> std::shared_ptr<const FMonaToolTip> override;
+
+	protected:
+		// Optional search paint uses the same shaped clusters as trailing ellipsis.
+		MONA_API auto PaintEllipsized(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect Clip,
+			std::string_view Highlight) const -> void;
 
 	private:
 		auto ApplyStyle(const FMonaLabelStyle& Value) -> void override

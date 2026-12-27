@@ -19,7 +19,7 @@ namespace Durin::LevelEditor
 	class FLevelEditorWorkspaceSettings
 	{
 	public:
-		static constexpr float MinimumDetailsPaneRatio = 0.10f;
+		static constexpr float MinimumDetailsPaneRatio = 0.01f;
 		static constexpr float DefaultDetailsPaneRatio = 0.35f;
 		static constexpr float MaximumDetailsPaneRatio = 0.90f;
 

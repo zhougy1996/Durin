@@ -9,6 +9,8 @@
 #include "Templates/GuardValue.h"
 #include "Widgets/MSearchBox.h"
 #include "Widgets/MTableView.h"
+#include "Widgets/MSplitter.h"
+#include "Settings/LevelEditorWorkspaceSettings.h"
 #include "Engine/Actor.h"
 #include "Engine/Level.h"
 #include "Widgets/MLevelRenameEntry.h"
@@ -48,19 +50,20 @@ namespace Durin::LevelEditor
 			std::shared_ptr<MTreeView> Tree;
 			std::shared_ptr<MSearchBox> Search;
 			bool RestoreFocus = false;
-			float Requested = 0;
+			float Share = 0;
+			float Extent = 0;
 			float Maximum = RowHeight;
-			std::function<void(float)> CommitHeight;
+			std::function<void(float)> CommitShare;
 
 			auto HasDynamicChildren() const -> bool override { return true; }
 			auto UpdateChildrenAfterLayout() -> void override
 			{
 				// Leave room for search and property editing even in a shallow dock.
-				const float Height = GetParent()->GetArrangedGeometry().GetLocalSize().y;
-				const float Capacity = std::clamp(std::floor(Height / (4 * RowHeight)), 1.f, 5.f);
+				Extent = GetParent()->GetArrangedGeometry().GetLocalSize().y;
+				const float Capacity = std::clamp(std::floor(Extent / (4 * RowHeight)), 1.f, 5.f);
 				const float Rows = std::clamp(float(Tree->GetItemsSource()->GetItems().size()), 1.f, Capacity);
-				Maximum = std::max(RowHeight, std::min(Height * 0.65f, Height - 170.f));
-				const float Desired = Requested > 0 ? Requested : Rows * RowHeight;
+				Maximum = std::max(RowHeight, std::min(Extent * 0.65f, Extent - 170.f));
+				const float Desired = Share > 0 ? Extent * Share : Rows * RowHeight;
 				Box->SetConstraints({}, {.Override = std::clamp(Desired, RowHeight, Maximum)});
 				if (std::exchange(RestoreFocus, false)) Tree->RequestFocus();
 			}
@@ -79,62 +82,35 @@ namespace Durin::LevelEditor
 		};
 
 		// Only the header is owned by LevelEditor. The property form allocates the remaining space.
-		class MComponentHeightHandle final : public TMonaStyled<MLeafWidget, &FMonaStyles::Splitter>
+		class MComponentHeightHandle final : public MSplitterHandle
 		{
 		public:
-			explicit MComponentHeightHandle(const std::shared_ptr<MComponentTree>& InRow) : Row(InRow)
+			explicit MComponentHeightHandle(std::shared_ptr<MComponentTree> InRow)
+				: MSplitterHandle(EMonaOrientation::Vertical), Row(std::move(InRow))
 			{
 				SetName("ComponentTreeHeight");
-				SetToolTipText("Drag to resize the component tree");
+				SetToolTipText("Drag to resize the component tree. Double-click for automatic height.");
 			}
 
 		private:
-			auto SupportsKeyboardFocus() const -> bool override { return Drag.has_value(); }
-			auto ApplyStyle(const FMonaSplitterStyle& Value) -> void override
+			auto SupportsKeyboardFocus() const -> bool override { return IsDragging(); }
+			auto GetRange() const -> FRange override
 			{
-				if (Style == Value) return;
-				Style = Value;
-				Invalidate(EMonaInvalidateWidgetReason::Layout);
+				const float Minimum = std::max(Row->RowHeight, Row->Extent * FLevelEditorWorkspaceSettings::MinimumDetailsPaneRatio);
+				return {Row->Extent, Minimum, Row->Maximum, Row->Tree->GetScrollMetrics().Viewport, Row->Share};
 			}
-			auto ComputeDesiredSize() const -> FVector2f override { return {0, Style.HitWidth}; }
-			auto OnPaint(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void override
+			auto ChangeShare(float Share, EChange Change) -> void override
 			{
-				const auto& Brush = HasCapture() ? Style.Active : IsHovered() ? Style.Hovered : Style.Normal;
-				const float Center = (Bounds.Min.y + Bounds.Max.y) * 0.5f;
-				const float Half = HasCapture() || IsHovered() ? Style.Thickness * 0.5f : 1.f;
-				Bounds.Min.y = Center - Half;
-				Bounds.Max.y = Center + Half;
-				Brush.Paint(Out, Bounds, Clip);
+				Row->Share = Share;
+				if (Change != EChange::Preview) Row->RestoreFocus = HasFocus();
+				if (Change == EChange::Commit) Row->CommitShare(Share);
 			}
-			auto OnInput(const FMonaInput& Event) -> FMonaReply override
+			auto ResetShare() -> bool override
 			{
-				auto Owner = Row.lock();
-				if (!Owner) return {};
-				const float Y = Event.Position.y;
-				if (Event.Type == EMonaInput::Down && std::isfinite(Y))
-				{
-					Drag = FDrag{Y, Owner->Tree->GetScrollMetrics().Viewport, Owner->Requested, Owner->Tree->HasFocus()};
-					return {.bHandled = true, .bFocus = true, .bCapture = true};
-				}
-				if (!Drag) return {};
-				const bool Cancel = Event.Type == EMonaInput::CaptureLost || Event.IsCancel() || !std::isfinite(Y);
-				if (!Cancel && Event.Type != EMonaInput::Move && Event.Type != EMonaInput::Up) return {};
-				Owner->Requested = Cancel || Y == Drag->Origin ? Drag->Saved
-					: std::clamp(Drag->Start + Y - Drag->Origin, MComponentTree::RowHeight, Owner->Maximum);
-				const bool Done = Cancel || Event.Type == EMonaInput::Up;
-				if (Done)
-				{
-					Owner->RestoreFocus = Drag->TreeFocused && HasFocus();
-					Drag.reset();
-					if (!Cancel) Owner->CommitHeight(Owner->Requested);
-				}
-				Invalidate(EMonaInvalidateWidgetReason::Arrange);
-				return {.bHandled = true, .bRelease = Done};
+				ChangeShare(0, EChange::Commit);
+				return true;
 			}
-			struct FDrag { float Origin, Start, Saved; bool TreeFocused; };
-			std::optional<FDrag> Drag;
-			std::weak_ptr<MComponentTree> Row;
-			FMonaSplitterStyle Style;
+			std::shared_ptr<MComponentTree> Row;
 		};
 	}
 
@@ -301,7 +277,6 @@ namespace Durin::LevelEditor
 		TreeStates.clear();
 		ComponentSearch.reset();
 		ComponentFilter.clear();
-		ComponentHeight = 0;
 		Ids.clear();
 		TreeActor = {};
 		ReplayScroll.reset();
@@ -482,13 +457,14 @@ namespace Durin::LevelEditor
 		return {Anchor.Item.Value < 2 ? FPart{} : Components.at(Anchor.Item.Value - 2).Key, Anchor.Offset};
 	}
 
-	auto FMonaDetails::ComponentSource() const -> MTreeView::FTreeSource
+	auto FMonaDetails::ComponentSource() -> MTreeView::FTreeSource
 	{
 		using FItem = FMonaTreeItemsSource::FItem;
 		const FMonaListItemId Root{1};
 		std::vector<FItem> Items{{Root, {}}};
-		for (const auto& Entry : Components)
+		for (auto& Entry : Components)
 		{
+			Entry.Match = EPartMatch::None;
 			const auto Parent = Ids.find(Entry.Parent);
 			Items.push_back({{Items.size() + 1}, Parent == Ids.end() ? Root : Parent->second});
 		}
@@ -499,8 +475,10 @@ namespace Durin::LevelEditor
 			for (size_t I = 0; I < Components.size(); ++I)
 			{
 				auto* Part = Components[I].Key.ResolveObjectPtr();
-				if (!Part || (!StringUtils::ContainsInsensitive(Part->GetName(), ComponentFilter)
-					&& !StringUtils::ContainsInsensitive(Part->GetClass()->GetDisplayName(), ComponentFilter))) continue;
+				if (!Part) continue;
+				if (StringUtils::ContainsInsensitive(Part->GetName(), ComponentFilter)) Components[I].Match = EPartMatch::Name;
+				else if (StringUtils::ContainsInsensitive(Part->GetClass()->GetDisplayName(), ComponentFilter)) Components[I].Match = EPartMatch::Type;
+				else continue;
 				for (auto Id = Items[I + 1].Id; Id.Value && !Keep[Id.Value - 1]; Id = Items[Id.Value - 1].Parent)
 					Keep[Id.Value - 1] = true;
 			}
@@ -535,7 +513,14 @@ namespace Durin::LevelEditor
 		auto& State = TreeStates[TreeActor];
 		if (ComponentFilter.empty()) State.Scroll = CaptureScroll();
 		ComponentFilter = Query;
-		Tree->RefreshTree(ComponentSource());
+		auto Source = ComponentSource();
+		// Rows that survive a filter change keep their widget, even if the matched range changed.
+		for (const auto& Widget : Tree->GetRealizedRows())
+		{
+			auto& Row = static_cast<MTreeRow&>(*Widget);
+			if (auto Id = Row.GetItemId()) BindComponentLabel(Row, *Id);
+		}
+		Tree->RefreshTree(std::move(Source));
 		RestoreBranches(*Tree, ComponentFilter.empty() ? State.Scroll : FTreeScroll{});
 	}
 
@@ -582,6 +567,31 @@ namespace Durin::LevelEditor
 		Tree.SetOnItemsProjected(std::move(Project));
 	}
 
+	auto FMonaDetails::BindComponentLabel(MTreeRow& Row, FMonaListItemId Id) const -> void
+	{
+		if (Id.Value == 1)
+		{
+			const auto Text = ActorLabel + " (Self)";
+			Row.SetItem(EditorIcon(EEditorIcon::Actor), Text);
+			Row.SetToolTipText(Text);
+			return;
+		}
+		const auto& Entry = Components.at(Id.Value - 2);
+		auto* Part = Entry.Key.ResolveObjectPtr();
+		if (!Part) return;
+		const auto Text = Part->GetName();
+		const bool IsRoot = Entry.Key == SceneRoot;
+		std::string Caption = IsRoot ? "Root" : "";
+		if (Entry.Match == EPartMatch::Type)
+		{
+			if (IsRoot) Caption += " · ";
+			Caption += Part->GetClass()->GetDisplayName();
+		}
+		Row.SetItem(EditorIcon(ComponentIcon(*Part)), Text, std::move(Caption));
+		Row.SetHighlightText(Entry.Match == EPartMatch::None ? std::string_view{} : std::string_view(ComponentFilter));
+		Row.SetToolTipText(IsRoot ? Text + " (Root Component)" : Text);
+	}
+
 	auto FMonaDetails::BuildTree(AActor& Actor, const std::shared_ptr<MVerticalBox>& Header) -> void
 	{
 		ComponentRevision = DetailsPanelTargeting::GetComponentRevision(Actor);
@@ -590,15 +600,12 @@ namespace Durin::LevelEditor
 		const FMonaListItemId Root{1};
 		auto SelectedId = Root;
 		Ids.emplace(FPart{}, Root);
-		struct FCaption { std::string Text; EEditorIcon Icon; bool IsRoot = false; };
-		std::vector<FCaption> Labels{{ActorLabel + " (Self)", EEditorIcon::Actor}};
 		for (const auto& Entry : Actor.GetComponents())
 		{
 			auto* Component = Entry.Get();
 			if (!DetailsPanelTargeting::IsLiveComponent(Component)) continue;
 			Components.push_back({TObjectKey(Component), Component->GetFName(), Attachment(Component)});
-			Labels.push_back({Component->GetName(), ComponentIcon(*Component), Component == Actor.GetRootComponent()});
-			const FMonaListItemId Id{Labels.size()};
+			const FMonaListItemId Id{Components.size() + 1};
 			Ids.emplace(Components.back().Key, Id);
 			if (Components.back().Key == Selection.Component) SelectedId = Id;
 		}
@@ -613,7 +620,7 @@ namespace Durin::LevelEditor
 		NoMatches = Empty;
 		const auto Weak = weak_from_this();
 		auto Tree = std::make_shared<MTreeView>(MComponentTree::RowHeight, ComponentSource(),
-			[Labels = std::move(Labels), Weak, Parent = CurrentHeader](FMonaListItemId Id, std::shared_ptr<MWidget> Recycled) {
+			[Weak, Parent = CurrentHeader](FMonaListItemId Id, std::shared_ptr<MWidget> Recycled) {
 				auto Row = std::static_pointer_cast<MTreeRow>(Recycled);
 				if (!Row)
 				{
@@ -627,9 +634,8 @@ namespace Durin::LevelEditor
 						Self->OpenComponents(Part, false, Current->GetOwnerList(), Point);
 					});
 				}
-				const auto& [Text, Icon, IsRoot] = Labels.at(Id.Value - 1);
-				Row->SetItem(EditorIcon(Icon), Text, IsRoot ? "Root" : "");
-				Row->SetToolTipText(IsRoot ? Text + " (Root Component)" : Text);
+				if (auto Self = Weak.lock(); Self && Self->View && Parent.lock() == Self->CurrentHeader.lock())
+					Self->BindComponentLabel(*Row, Id);
 				return Row;
 			});
 		Tree->SetName("DetailsComponents");
@@ -647,9 +653,12 @@ namespace Durin::LevelEditor
 			Tree->SetSelectAllCommand(Workspace->ComponentSelectAll);
 			Row->Commands = BindPartCommands(Selection.Component, Tree);
 		}
-		Row->Requested = ComponentHeight;
-		Row->CommitHeight = [Weak](float Height) {
-			if (auto Self = Weak.lock()) Self->ComponentHeight = Height;
+		Row->Share = ComponentShare;
+		Row->CommitShare = [Weak](float Share) {
+			auto Self = Weak.lock();
+			if (!Self || Self->ComponentShare == Share) return;
+			Self->ComponentShare = Share;
+			if (Self->SaveComponentShare) Self->SaveComponentShare(Share);
 		};
 		auto Body = std::make_shared<MOverlay>();
 		Body->AddChild(MTableView::Create(Tree));
