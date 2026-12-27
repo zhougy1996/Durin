@@ -114,16 +114,10 @@ namespace Durin
 		const FArchiveLogicalTypeDescriptor& Left,
 		const FArchiveLogicalTypeDescriptor& Right) -> bool;
 
-	// Builds a complete (NoDelta) field plan for an already selected object graph.
-	// Does not discover descendants or serialize objects outside this list.
-	COREDOBJECT_API auto BuildDefaultDeltaPlanForObjects(
-		std::span<DObject* const> Objects,
-		FDefaultDeltaPlan& OutPlan,
-		FDefaultDeltaDiagnostic* OutDiagnostic = nullptr,
-		const FArchiveState& Context = {}) -> bool;
-
+	// The caller selects unique instances in depth-first pre-order. A plan
+	// preserves this order and never discovers additional owned objects.
 	COREDOBJECT_API auto BuildDefaultDeltaPlan(
-		DObject* RootObject,
+		std::span<DObject* const> Objects,
 		EDefaultDeltaMode Mode,
 		FDefaultDeltaPlan& OutPlan,
 		FDefaultDeltaDiagnostic* OutDiagnostic = nullptr,

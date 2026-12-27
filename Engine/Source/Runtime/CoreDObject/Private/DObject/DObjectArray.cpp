@@ -97,8 +97,10 @@ namespace Durin
 	{
 		const EObjectFlags Added = Flags & ~ObjectFlags;
 		if (Added == EObjectFlags::NoFlags) return;
-		auto* Previous = InternalIndex != InvalidInternalIndex && EnumHasAnyFlags(Added, NonExportFlags) ? GetExportPackage() : nullptr;
+		const bool bAffectsExports = InternalIndex != InvalidInternalIndex && EnumHasAnyFlags(Added, NonExportFlags);
+		auto* Previous = bAffectsExports ? GetExportPackage() : nullptr;
 		ObjectFlags |= Flags;
+		if (bAffectsExports) ++GDObjectArray.Revision;
 		if (IsIncrementalReachabilityAnalysisPending()) Private::MarkNewKeepFlags(this, Added);
 		if (InternalIndex != InvalidInternalIndex && EnumHasAnyFlags(Added, EObjectFlags::Standalone | EObjectFlags::Intrinsic))
 			GDObjectArray.TrackRootCandidate(InternalIndex);
@@ -115,6 +117,7 @@ namespace Durin
 		const auto Removed = ObjectFlags & Flags;
 		ObjectFlags &= ~Flags;
 		if (InternalIndex == InvalidInternalIndex || !EnumHasAnyFlags(Removed, NonExportFlags)) return;
+		++GDObjectArray.Revision;
 		if (auto* Package = GetExportPackage(); Package && !IsGarbage())
 		{
 			if (Package->RegisterTopLevelAsset(this)) Package->NotifyExportsChanged();
@@ -469,6 +472,7 @@ namespace Durin
 	{
 		if (Object->OuterPrivate == NewOuter && Object->NamePrivate == NewName)
 		{
+			if (!Object->NamePrivate.Equals(NewName, ENameCase::CaseSensitive)) ++NameRevision;
 			Object->NamePrivate = NewName;
 			return;
 		}

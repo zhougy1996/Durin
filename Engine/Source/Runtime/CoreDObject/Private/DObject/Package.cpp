@@ -6,6 +6,8 @@
 #include "DObject/Class.h"
 #include "DObject/Internal/GarbageCollection.h"
 #include "DObject/ObjectLifecycle.h"
+#include "CoreGlobals.h"
+#include "Threading/RunnableThread.h"
 #include "Misc/StringHelper.h"
 #include "Misc/ITransaction.h"
 #include "Profiling/Profiling.h"
@@ -258,15 +260,67 @@ namespace Durin
 		if (IsAssetPackage()) PackageFlags |= EPackageFlags::NewlyCreated;
 	}
 
-	auto DPackage::RecordDiskExports(std::vector<FObjectKey> Exports, FXxHash128 MainDigest, EPackageFlags DiskFlags) -> void
+	// Immutable after construction. In multi-entry tables an empty bucket terminates a miss, so
+	// insertion and lookup use the same probe and need no tombstones.
+	static auto FindExportBucket(std::span<const FObjectKey> Keys, FObjectKey Key) -> size_t
 	{
-		std::ranges::sort(Exports);
-		DiskExports = std::move(Exports);
+		if (Keys.size() == 1) return 0;
+		size_t Index = Key.GetHash() % Keys.size();
+		while (!Keys[Index].IsNull() && Keys[Index] != Key)
+			if (++Index == Keys.size()) Index = 0;
+		return Index;
+	}
+
+	FPackageExportSnapshot::FPackageExportSnapshot(std::span<DObject* const> Objects)
+	{
+		if (GIsGameThreadIdInitialized) CheckGameThread();
+		Revision = GDObjectArray.GetRevision();
+		ReachabilityEpoch = GDObjectArray.ReachabilityEpoch;
+		if (Objects.empty()) return;
+		// Odd capacity keeps consecutive slot indices distinct even with equal
+		// serials in the low 32 bits. Keep the table at most two thirds full.
+		const size_t Count = Objects.size();
+		const size_t Capacity = (Count + (Count + 1) / 2) | size_t{1};
+		Keys.resize(Count == 1 ? 1 : Capacity);
+		for (auto* Object : Objects)
+		{
+			const auto* Item = GDObjectArray.FindSlot(Object);
+			if (!Item)
+			{
+				ReachabilityEpoch = 0;
+				continue;
+			}
+			const auto Key = FDObjectArray::MakeKey(*Item);
+			Keys[FindExportBucket(Keys, Key)] = Key;
+			if (!GDObjectArray.IsLive(*Item)) Revision = 0;
+		}
+	}
+
+	auto DPackage::HasDiskExport(FObjectKey Key) const -> bool
+	{
+		return !Key.IsNull() && !DiskExports.empty() && DiskExports[FindExportBucket(DiskExports, Key)] == Key;
+	}
+
+	auto DPackage::RecordDiskExports(FPackageExportSnapshot&& Exports, FXxHash128 MainDigest, EPackageFlags DiskFlags) -> void
+	{
+		if (GIsGameThreadIdInitialized) CheckGameThread();
+		DiskExports = std::move(Exports.Keys);
 		DiskImageDigest = MainDigest;
 		PackageFlags = (PackageFlags & ~EPackageFlags::CookGenerated) | (DiskFlags & EPackageFlags::CookGenerated);
-		FullyLoadedEpoch = std::ranges::all_of(DiskExports, [](const FObjectKey& Key) {
-			return Key.ResolveObjectPtr() != nullptr;
-		}) ? GDObjectArray.ReachabilityEpoch : 0;
+		const uint64 Epoch = GDObjectArray.ReachabilityEpoch;
+		// A detached write may span collection, object replacement or revival.
+		FullyLoadedEpoch = Exports.ReachabilityEpoch ? Epoch : 0;
+		if (!FullyLoadedEpoch || (Exports.Revision == GDObjectArray.GetRevision() && Exports.ReachabilityEpoch == Epoch)) return;
+		for (auto Key : DiskExports)
+		{
+			if (Key.IsNull()) continue;
+			const auto* Item = GDObjectArray.FindSlot(Key);
+			if (!Item || !GDObjectArray.IsLive(*Item))
+			{
+				FullyLoadedEpoch = 0;
+				break;
+			}
+		}
 	}
 
 	auto DPackage::MarkAsPublished() -> void
@@ -343,6 +397,7 @@ namespace Durin
 		// Explicit deletion and moving an export are edits, not lost residency.
 		for (const auto Key : DiskExports)
 		{
+			if (Key.IsNull()) continue;
 			const auto* Item = GDObjectArray.FindSlot(Key);
 			if (!Item) continue;
 			const auto Flags = GDObjectArray.GetInternalFlags(*Item);

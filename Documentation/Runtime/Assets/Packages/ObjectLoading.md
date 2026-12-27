@@ -111,7 +111,12 @@ Private preparation attaches every prepared loader before any export is read;
 its candidate graphs remain hidden from public asset lookup. Failed loaders do
 no further work and newly created loaders on the same identities can retry.
 
-The load service still coordinates dependency-component validation, PostLoad and
+After successful value restoration, the ordinary loader detaches its bindings
+and transfers the export table and its strong references to the completion
+callbacks. Validation and disk membership use the full table. During partial
+restoration only newly restored objects receive PostLoad.
+
+The load service coordinates dependency-component validation, PostLoad and
 publication after all member packages finish their export traversal. Private
 preparation restores the complete batch before graph validation and never runs
 candidate PostLoad. Neither a cleared NeedLoad flag nor a nested preload permits

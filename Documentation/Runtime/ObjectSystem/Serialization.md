@@ -295,7 +295,10 @@ supported Maps do not depend on bucket or insertion history.
 
 ### Default-Relative Logical Planning
 
-`BuildDefaultDeltaPlan(...)` consumes the same Archive field and logical-type
+`BuildDefaultDeltaPlan(...)` accepts a span of unique instances in depth-first
+pre-order and returns one plan per input in that order. The caller owns object
+selection. Dynamic subtrees use their own class defaults and resume the parent
+default graph on return. The planner consumes the same Archive field and logical-type
 descriptors as ordinary serialization and produces no package bytes. Discovery
 and value capture run over the same virtual `Serialize` entry; the manifest,
 types, container shapes, and canonical Map keys must agree before planning.

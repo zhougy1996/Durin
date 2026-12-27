@@ -10,6 +10,7 @@
 
 namespace Durin
 {
+	namespace PackagePrivate { class FCaptureGraph; }
 	namespace Private
 	{
 		struct FMarkCollector;
@@ -158,6 +159,8 @@ namespace Durin
 		friend class FObjectKey;
 		friend COREDOBJECT_API auto IsValid(const DObject* Object) -> bool;
 		friend class DPackage;
+		friend class FPackageExportSnapshot;
+		friend class PackagePrivate::FCaptureGraph;
 		friend COREDOBJECT_API auto MarkObjectHierarchyAsGarbage(DObject* RootObject) -> void;
 		friend COREDOBJECT_API auto StaticConstructObject(const FStaticConstructObjectParameters& Params) -> DObject*;
 	};

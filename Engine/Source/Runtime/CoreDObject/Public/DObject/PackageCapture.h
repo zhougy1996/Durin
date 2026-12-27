@@ -12,9 +12,6 @@ namespace Durin
 {
 	class DPackage;
 	class ITargetPlatform;
-	// Transient or explicitly omitted outers exclude their entire subtree.
-	COREDOBJECT_API auto IsPackageCaptureObjectOmitted(const DObject* Object,
-		const FObjectSaveOverrides* Overrides = nullptr) -> bool;
 	enum class EPackageCaptureReason : uint8
 	{
 		None,
@@ -47,9 +44,7 @@ namespace Durin
 		DiscoveryMutation,
 		CookGraph,
 		EmissionMutation,
-		MissingAsset,
-		MissingDeltaObject,
-		MissingChildType,
+		MissingChildType = 33,
 		InvalidFieldType,
 		ReplacementValue,
 		ArchiveFailure,
@@ -87,8 +82,25 @@ namespace Durin
 		std::unordered_map<const DObject*, FSoftObjectPath> RedirectDestinations;
 		std::shared_ptr<const FExternalPackageRoots> ExternalPackageRoots;
 	};
+	// Non-owning identity of an authored image. The captured index transfers to
+	// the package on publication, independently of the linker's export order.
+	class FPackageExportSnapshot
+	{
+	public:
+		FPackageExportSnapshot() = default;
+		FPackageExportSnapshot(FPackageExportSnapshot&&) = default;
+		auto operator=(FPackageExportSnapshot&&) -> FPackageExportSnapshot& = default;
+		COREDOBJECT_API explicit FPackageExportSnapshot(std::span<DObject* const> Objects);
+
+	private:
+		friend class DPackage;
+		std::vector<FObjectKey> Keys;
+		uint64 Revision = 0;
+		uint64 ReachabilityEpoch = 0;
+	};
+
 	// GameThread capture. Does not validate catalog dependencies or publish assets.
 	COREDOBJECT_API auto CapturePackageLinker(DPackage* Package, EDefaultDeltaMode DeltaMode,
 		const FPackageCaptureOptions& Options, ObjectPackage::FLinkerTables& OutLinker,
-		std::vector<FObjectKey>* OutExports = nullptr) -> std::expected<void, FPackageCaptureError>;
+		FPackageExportSnapshot* OutExports = nullptr) -> std::expected<void, FPackageCaptureError>;
 }

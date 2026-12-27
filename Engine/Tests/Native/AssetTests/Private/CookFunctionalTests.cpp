@@ -1120,6 +1120,7 @@ TEST_F(FCookFunctionalTests, PreparationOmitsTransientAssetSubtrees)
 	const auto Saved = Context.AddPackage(Package);
 	ASSERT_TRUE(Saved) << FormatCookPlanError(Saved.Error);
 	auto* Omitted = NewObject<DStaticMesh>(Root, "ExplicitlyOmittedMesh");
+	ASSERT_NE(NewObject<DTexture2D>(Omitted, "InvalidNestedTexture"), nullptr);
 	auto Overrides = std::make_shared<FObjectSaveOverrides>();
 	ASSERT_TRUE(Overrides->AddObjectOmission(*Omitted));
 	ASSERT_TRUE(Overrides->AddObjectOmission(*NewObject<DTexture2D>(Root, "Omitted2D")));

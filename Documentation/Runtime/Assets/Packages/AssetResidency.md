@@ -22,6 +22,13 @@ from the index.
 Each successful load or authored save records the disk image’s export keys,
 including nested objects. The keys preserve slot serials. `HasDiskExport`
 checks membership in that image even when an export has since been collected.
+The package takes ownership of an immutable, open-addressed index built from
+the linker’s objects. Index order is independent of serialized export IDs.
+Only authored saves capture this index for publication. A staged save can
+outlive a nested object. If object membership or the closed GC mark has changed
+since capture, publication rechecks the captured identities against the slots.
+A new object with the same name cannot stand in for a collected export.
+
 Losing a recorded export to GC makes the package partial until a new image
 is recorded. Moving an export to another package or marking it as garbage
 before mark closure is an edit. Collection of an unsaved object leaves disk

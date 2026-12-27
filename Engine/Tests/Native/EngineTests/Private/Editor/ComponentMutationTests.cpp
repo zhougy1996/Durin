@@ -270,7 +270,7 @@ TEST(FActorMutationTests, EveryConstructibleActorClassRetainsIdentityAcrossUndoR
 		const auto Components = Actor->GetComponentsSnapshot();
 		ASSERT_TRUE(F.Transactions->Undo());
 		EXPECT_FALSE(Level->ContainsActor(Actor));
-		EXPECT_TRUE(IsPackageCaptureObjectOmitted(Actor));
+		EXPECT_TRUE(Actor->HasAnyObjectFlags(EObjectFlags::Transient));
 		for (const auto& Component : Components) EXPECT_FALSE(Component->IsRegistered());
 		CollectGarbage(Durin::EObjectFlags::Standalone);
 		ASSERT_EQ(ActorKey.ResolveObjectPtr(), Actor);
@@ -915,7 +915,7 @@ TEST(FComponentMutationTests, AdditionUndoRedoBalancesLifecycleAndSceneMembershi
 		EXPECT_EQ(Light->Destroyed, Repeat + 1);
 		EXPECT_EQ(Light->Unregistered, Repeat + 1);
 		EXPECT_EQ(Light->Uninitialized, Repeat + 1);
-		EXPECT_TRUE(IsPackageCaptureObjectOmitted(Light));
+		EXPECT_TRUE(Light->HasAnyObjectFlags(EObjectFlags::Transient));
 		CollectGarbage(Durin::EObjectFlags::Standalone);
 		ASSERT_EQ(LightKey.ResolveObjectPtr(), Light);
 		ASSERT_TRUE(F.Transactions->Redo());
@@ -925,7 +925,7 @@ TEST(FComponentMutationTests, AdditionUndoRedoBalancesLifecycleAndSceneMembershi
 		EXPECT_EQ(Light->Initialized, Repeat + 2);
 		EXPECT_TRUE(Light->GetPrimaryComponentTick().IsTickFunctionRegistered());
 		EXPECT_TRUE(F.Scene.Lights.contains(Light));
-		EXPECT_FALSE(IsPackageCaptureObjectOmitted(Light));
+		EXPECT_FALSE(Light->HasAnyObjectFlags(EObjectFlags::Transient));
 	}
 }
 
@@ -1457,7 +1457,7 @@ TEST(FComponentMutationTests, StructuralEditsRestorePackageContentsAndDirtyState
 	const auto Copy = F.Editor.GetActorEditor()->DuplicateActors(*Level, {&Target, 1}, {false});
 	ASSERT_FALSE(Copy.empty());
 	ASSERT_TRUE(F.Editor.GetActorEditor()->DestroyActors(*Level, {&Target, 1}, {false}));
-	EXPECT_TRUE(IsPackageCaptureObjectOmitted(Actor));
+	EXPECT_TRUE(Actor->HasAnyObjectFlags(EObjectFlags::Transient));
 	ObjectPackage::FLinkerTables ActorCapture;
 	ASSERT_TRUE(CapturePackageLinker(Package, EDefaultDeltaMode::NoDelta, {}, ActorCapture));
 	for (int Step = 0; Step < 4; ++Step) ASSERT_TRUE(F.Transactions->Undo());

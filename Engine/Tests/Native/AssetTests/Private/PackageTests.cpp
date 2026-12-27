@@ -5329,8 +5329,9 @@ TEST_F(FPackageAssetTests, TypeDefaultContainersEvolveAndForcedSnapshotsRemainCo
 	Asset->Transforms[0].Translation.x = 12.0;
 	FDefaultDeltaPlan Plan, Repeated;
 	FDefaultDeltaDiagnostic PlanDiagnostic;
-	ASSERT_TRUE(BuildDefaultDeltaPlan(Asset, EDefaultDeltaMode::Enabled, Plan, &PlanDiagnostic)) << int(PlanDiagnostic.Reason) << " " << PlanDiagnostic.LogicalPath;
-	ASSERT_TRUE(BuildDefaultDeltaPlan(Asset, EDefaultDeltaMode::Enabled, Repeated));
+	const std::array<Durin::DObject*, 1> SelectedObjects{Asset};
+	ASSERT_TRUE(BuildDefaultDeltaPlan(SelectedObjects, EDefaultDeltaMode::Enabled, Plan, &PlanDiagnostic)) << int(PlanDiagnostic.Reason) << " " << PlanDiagnostic.LogicalPath;
+	ASSERT_TRUE(BuildDefaultDeltaPlan(SelectedObjects, EDefaultDeltaMode::Enabled, Repeated));
 	EXPECT_TRUE(AreDefaultDeltaPlansEquivalent(Plan, Repeated));
 	FAssetPackageEncodedClosure Sparse, Complete, Forced;
 	{ const auto Report = SavePackageDetailed(Asset->GetPackage()); ASSERT_TRUE(Report) << (Report.Error ? Report.Error->ToString() : std::string{}); }

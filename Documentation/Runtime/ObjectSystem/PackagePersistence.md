@@ -62,11 +62,22 @@ child descriptors and propagates recursive failures. `ToString`
 owns prose; `ToError` converts a failed capture once into an owning
 `PackageCapture` error, preserving identities, field routes and bounds.
 
-`FObjectSaveOverrides` owns
-non-mutating omissions/replacements. Its mutation APIs return `std::expected<void, FSaveOverrideError>`
+`FObjectSaveOverrides` indexes non-mutating edits by object and reflected
+property. An object entry without edits omits the whole subtree. A property
+entry without a snapshot omits that property. Capture resolves the object
+entry once on archive entry and releases restored values on exit.
+Its mutation APIs return `std::expected<void, FSaveOverrideError>`
 with owned object/property identities, exact layout/type mismatch facts, and
 typed property-value or snapshot causes. Failed replacement preparation publishes
 no new object entry or property override. `ToString` owns prose.
+
+PreSave skips excluded subtrees in capture order. Selection after PreSave
+inherits the retained parent's eligibility, so a newly transient parent
+also hides its descendants. Cook preparation and validation enqueue children
+only for eligible parents. References to selected exports use their capture
+IDs directly. Transient references serialize as null. A hard reference to
+an explicitly omitted local export fails capture before linker publication.
+
 `FPackageCaptureOptions` supplies generic
 archive targets, property filters and per-export redirect metadata. Engine adapts
 its cook enums and concrete redirector objects at this boundary. Bulk capture

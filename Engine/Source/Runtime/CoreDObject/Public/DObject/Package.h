@@ -63,9 +63,9 @@ namespace Durin
 		COREDOBJECT_API auto GetTopLevelAssets() const -> std::span<DObject* const>;
 		COREDOBJECT_API auto FindTopLevelAsset(FName Name) const -> DObject*;
 		COREDOBJECT_API auto IsFullyLoaded() const -> bool;
-		COREDOBJECT_API auto RecordDiskExports(std::vector<FObjectKey> Exports, FXxHash128 MainDigest, EPackageFlags DiskFlags) -> void;
+		COREDOBJECT_API auto RecordDiskExports(FPackageExportSnapshot&& Exports, FXxHash128 MainDigest, EPackageFlags DiskFlags) -> void;
 		auto GetDiskImageDigest() const -> FXxHash128 { return DiskImageDigest; }
-		auto HasDiskExport(FObjectKey Key) const -> bool { return std::ranges::binary_search(DiskExports, Key); }
+		COREDOBJECT_API auto HasDiskExport(FObjectKey Key) const -> bool;
 		auto IsDirty() const -> bool { return bDirty; }
 		auto IsCanonicalResaveRecommended() const -> bool { return bCanonicalResaveRecommended; }
 		auto GetMapAsset() const -> DObject* { return MapAsset && !MapAsset->IsGarbage() ? MapAsset : nullptr; }

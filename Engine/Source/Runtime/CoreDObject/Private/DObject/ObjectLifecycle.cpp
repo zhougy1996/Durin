@@ -479,22 +479,19 @@ namespace Durin
 	auto DObject::SetInternalFlags(EObjectInternalFlags InFlags) -> void
 	{
 		require(!EnumHasAnyFlags(InFlags, EObjectInternalFlags::Garbage));
-		if (!EnumHasAnyFlags(InFlags, EObjectInternalFlags::RootSet))
-		{
-			GDObjectArray.GetSlotChecked(this).SetFlags(InFlags);
-			return;
-		}
-
-		CheckObjectThread();
-		auto* Item = GDObjectArray.FindSlot(this);
+		const bool bRoot = EnumHasAnyFlags(InFlags, EObjectInternalFlags::RootSet);
+		if (bRoot) CheckObjectThread();
+		auto* Item = bRoot ? GDObjectArray.FindSlot(this) : &GDObjectArray.GetSlotChecked(this);
 		if (!Item) return;
 		// Root eligibility applies only to the root bit in a combined update.
-		if (IsTemplateObject() || !GDObjectArray.IsLive(*Item) || EnumHasAnyFlags(InFlags, PendingKillFlags))
+		if (bRoot && (IsTemplateObject() || !GDObjectArray.IsLive(*Item) || EnumHasAnyFlags(InFlags, PendingKillFlags)))
 		{
 			InFlags &= ~EObjectInternalFlags::RootSet;
 			if (InFlags == EObjectInternalFlags::None) return;
 		}
 		const auto Added = Item->SetFlags(InFlags);
+		// Direct BeginDestroy can invalidate captured exports outside a GC cycle.
+		if (EnumHasAnyFlags(Added, PendingKillFlags)) ++GDObjectArray.Revision;
 		if (!EnumHasAnyFlags(Added, EObjectInternalFlags::RootSet)) return;
 
 		GDObjectArray.TrackRootCandidate(InternalIndex);

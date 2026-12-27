@@ -139,9 +139,11 @@ Both the Outer and class indexes borrow membership and create no GC roots.
 `EObjectQueryScope::IncludeUnpublished` is reserved for lifecycle and controlled
 replacement traversal. It includes templates and private package graphs in the
 same object array. Ordinary `LiveOnly` and `IncludeTemplates` queries exclude
-private graphs. Visibility changes never redirect an object key to another generation. The array revision changes on registration,
-removal, reparenting, garbage marking and successful revival so prepared
-operations can reject stale membership.
+private graphs. Visibility changes never redirect an object key to another generation. Registration, removal, reparenting, garbage marking and successful revival
+advance the array revision. Changes to export eligibility flags and setting
+a destruction flag that invalidates a live object also advance it. Prepared
+operations use this revision to detect stale membership. The separate name
+revision includes changes in display case that can affect asset ordering.
 
 ## Controlled Graph Replacement
 

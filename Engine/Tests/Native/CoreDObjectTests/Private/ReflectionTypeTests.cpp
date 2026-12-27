@@ -22,6 +22,7 @@
 #include "DObject/DObjectArray.h"
 #include "DObject/AssetPath.h"
 #include "DObject/Package.h"
+#include "DObject/PackageCapture.h"
 #include "DObject/PropertyKindTraits.h"
 #include "DObject/PropertyValueIterator.h"
 #include "CoreGlobals.h"
@@ -2507,7 +2508,8 @@ namespace
 		Owner->Values[1].Translation.x = 42.0;
 		FDefaultDeltaPlan Plan;
 		FDefaultDeltaDiagnostic Diagnostic;
-		ASSERT_TRUE(BuildDefaultDeltaPlan(Owner, EDefaultDeltaMode::Enabled, Plan, &Diagnostic)) << int(Diagnostic.Reason);
+		const std::array<Durin::DObject*, 1> SelectedObjects{Owner};
+		ASSERT_TRUE(BuildDefaultDeltaPlan(SelectedObjects, EDefaultDeltaMode::Enabled, Plan, &Diagnostic)) << int(Diagnostic.Reason);
 		const auto& Fields = Plan.Objects.front().Fields;
 		auto Values = std::ranges::find(Fields, FName("Values"), [](const auto& Field) { return Field.Descriptor.Name; });
 		ASSERT_NE(Values, Fields.end());
@@ -2532,11 +2534,11 @@ namespace
 		ASSERT_NE(Required, Fields.end());
 		CheckComplete(*Required->Value);
 		ASSERT_TRUE(Durin::FOverridableManager::OverrideProperty(*Owner, {FAuthoredOverridePathToken::Field(Owner->GetClass()->GetQualifiedName(), FName("Values"))}, EAuthoredOverrideProvenance::Forced));
-		ASSERT_TRUE(BuildDefaultDeltaPlan(Owner, EDefaultDeltaMode::Enabled, Plan));
+		ASSERT_TRUE(BuildDefaultDeltaPlan(SelectedObjects, EDefaultDeltaMode::Enabled, Plan));
 		for (const auto& Field : Plan.Objects.front().Fields) CheckComplete(*Field.Value);
-		ASSERT_TRUE(BuildDefaultDeltaPlan(Owner, EDefaultDeltaMode::NoDelta, Plan));
+		ASSERT_TRUE(BuildDefaultDeltaPlan(SelectedObjects, EDefaultDeltaMode::NoDelta, Plan));
 		for (const auto& Field : Plan.Objects.front().Fields) CheckComplete(*Field.Value);
-		ASSERT_TRUE(BuildDefaultDeltaPlan(Owner, EDefaultDeltaMode::Enabled, Plan, nullptr, {.bCooking = true}));
+		ASSERT_TRUE(BuildDefaultDeltaPlan(SelectedObjects, EDefaultDeltaMode::Enabled, Plan, nullptr, {.bCooking = true}));
 		EXPECT_EQ(Plan.Mode, EDefaultDeltaMode::NoDelta);
 		for (const auto& Field : Plan.Objects.front().Fields) CheckComplete(*Field.Value);
 	}
@@ -2545,21 +2547,23 @@ namespace
 	{
 		using namespace Durin;
 		auto* Root = NewObject<DObject>();
+		auto* First = NewObject<DObject>(Root, FName("Z"));
+		auto* Second = NewObject<DObject>(Root, FName("A"));
 		ASSERT_NE(NewObject<DObject>(Root, FName("ExcludedChild")), nullptr);
-		const std::array<DObject*, 1> Selected{Root};
+		const std::array Selected{Root, First, Second};
 		FDefaultDeltaPlan Plan;
 		FDefaultDeltaDiagnostic Diagnostic;
-		ASSERT_TRUE(BuildDefaultDeltaPlanForObjects(Selected, Plan, &Diagnostic, {.bCooking = true}));
-		ASSERT_EQ(Plan.Objects.size(), 1u);
-		EXPECT_EQ(Plan.Objects.front().Object, Root);
-		EXPECT_EQ(Plan.Mode, EDefaultDeltaMode::NoDelta);
-		const std::array<DObject*, 2> Duplicate{Root, Root};
-		EXPECT_FALSE(BuildDefaultDeltaPlanForObjects(Duplicate, Plan, &Diagnostic));
+		ASSERT_TRUE(BuildDefaultDeltaPlan(Selected, EDefaultDeltaMode::NoDelta, Plan, &Diagnostic));
+		ASSERT_EQ(Plan.Objects.size(), Selected.size());
+		for (size_t Index = 0; Index < Selected.size(); ++Index)
+			EXPECT_EQ(Plan.Objects[Index].Object, Selected[Index]);
+
+		const std::array<DObject*, 1> Invalid{nullptr};
+		EXPECT_FALSE(BuildDefaultDeltaPlan(Invalid, EDefaultDeltaMode::NoDelta, Plan, &Diagnostic));
 		EXPECT_EQ(Diagnostic.Reason, EDefaultDeltaFailureReason::InvalidInput);
 		EXPECT_TRUE(Plan.Objects.empty());
-		const std::array<DObject*, 1> Invalid{nullptr};
-		EXPECT_FALSE(BuildDefaultDeltaPlanForObjects(Invalid, Plan, &Diagnostic));
-		EXPECT_EQ(Diagnostic.Reason, EDefaultDeltaFailureReason::InvalidInput);
+		MarkObjectHierarchyAsGarbage(Root);
+		CollectGarbage(EObjectFlags::Standalone);
 	}
 
 	TEST(FCoreDObjectReflectionTests, StructTypeDefaultUnavailableFailsOnlyRelativePlanning)
@@ -2571,8 +2575,9 @@ namespace
 		Owner->Array[0].RuntimeValue = 99;
 		FDefaultDeltaPlan Plan;
 		FDefaultDeltaDiagnostic Diagnostic;
-		ASSERT_TRUE(BuildDefaultDeltaPlan(Owner, EDefaultDeltaMode::NoDelta, Plan));
-		EXPECT_FALSE(BuildDefaultDeltaPlan(Owner, EDefaultDeltaMode::Enabled, Plan, &Diagnostic));
+		const std::array<Durin::DObject*, 1> SelectedObjects{Owner};
+		ASSERT_TRUE(BuildDefaultDeltaPlan(SelectedObjects, EDefaultDeltaMode::NoDelta, Plan));
+		EXPECT_FALSE(BuildDefaultDeltaPlan(SelectedObjects, EDefaultDeltaMode::Enabled, Plan, &Diagnostic));
 		EXPECT_EQ(Diagnostic.Reason, EDefaultDeltaFailureReason::MissingStructDefault);
 		EXPECT_TRUE(Plan.Objects.empty());
 	}
@@ -2846,6 +2851,25 @@ namespace
 		Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 	}
 
+	TEST(FCoreDObjectReflectionTests, DeltaPlanResumesOwnerDefaultsAfterDynamicSubtree)
+	{
+		const std::array Batch{DDefaultGraphOwnerForTest::StaticClass()};
+		ASSERT_TRUE(Durin::Private::CreateClassDefaultObjectsForBatch(Batch));
+		auto* Root = Durin::NewObject<DDefaultGraphOwnerForTest>();
+		auto* Dynamic = Durin::NewObject<DDefaultGraphOwnerForTest>(Root, Durin::FName("Dynamic"));
+		const std::array<Durin::DObject*, 4> Objects{Root, Dynamic, Dynamic->Child.Get(), Root->Child.Get()};
+		Durin::FDefaultDeltaPlan Plan;
+		ASSERT_TRUE(Durin::BuildDefaultDeltaPlan(Objects, Durin::EDefaultDeltaMode::Enabled, Plan));
+		ASSERT_EQ(Plan.Objects.size(), Objects.size());
+		for (size_t Index = 0; Index < Objects.size(); ++Index)
+			EXPECT_EQ(Plan.Objects[Index].Object, Objects[Index]);
+		const auto* Default = static_cast<const DDefaultGraphOwnerForTest*>(Batch.front()->GetDefaultObject());
+		EXPECT_EQ(Plan.Objects[2].ClassDefaultObject, Default->Child.Get());
+		EXPECT_EQ(Plan.Objects[3].ClassDefaultObject, Default->Child.Get());
+		Durin::MarkObjectHierarchyAsGarbage(Root);
+		Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
+	}
+
 	TEST(FCoreDObjectReflectionTests, DefaultDeltaPlanCanonicalizesReflectedAndNativeClassDifferences)
 	{
 		Durin::DClass* Class = DDefaultGraphOwnerForTest::StaticClass();
@@ -2856,8 +2880,9 @@ namespace
 
 		Durin::FDefaultDeltaPlan DefaultPlan;
 		Durin::FDefaultDeltaDiagnostic Diagnostic;
+		const std::array<Durin::DObject*, 2> SelectedObjects{Instance, Instance->Child.Get()};
 		ASSERT_TRUE(Durin::BuildDefaultDeltaPlan(
-			Instance, Durin::EDefaultDeltaMode::Enabled, DefaultPlan, &Diagnostic))
+			SelectedObjects, Durin::EDefaultDeltaMode::Enabled, DefaultPlan, &Diagnostic))
 			<< "reason=" << static_cast<int>(Diagnostic.Reason)
 			<< " path=" << Diagnostic.LogicalPath;
 		ASSERT_EQ(DefaultPlan.Objects.size(), 2u);
@@ -2868,7 +2893,7 @@ namespace
 		Instance->Blob.assign(Durin::DefaultDeltaMaxFields + 1, std::byte{0x5a});
 		Durin::FDefaultDeltaPlan BlobPlan;
 		ASSERT_TRUE(Durin::BuildDefaultDeltaPlan(
-			Instance, Durin::EDefaultDeltaMode::Enabled, BlobPlan, &Diagnostic))
+			SelectedObjects, Durin::EDefaultDeltaMode::Enabled, BlobPlan, &Diagnostic))
 			<< "reason=" << static_cast<int>(Diagnostic.Reason)
 			<< " path=" << Diagnostic.LogicalPath;
 		const auto BlobRoot = std::ranges::find_if(BlobPlan.Objects,
@@ -2902,7 +2927,7 @@ namespace
 		const int32 BeforeFixed = Instance->Fixed[1];
 		Durin::FDefaultDeltaPlan ChangedPlan;
 		ASSERT_TRUE(Durin::BuildDefaultDeltaPlan(
-			Instance, Durin::EDefaultDeltaMode::Enabled, ChangedPlan, &Diagnostic))
+			SelectedObjects, Durin::EDefaultDeltaMode::Enabled, ChangedPlan, &Diagnostic))
 			<< "reason=" << static_cast<int>(Diagnostic.Reason)
 			<< " path=" << Diagnostic.LogicalPath;
 		EXPECT_EQ(Instance->ClassSpecific, BeforeStruct);
@@ -2956,7 +2981,7 @@ namespace
 		Instance->ClassSpecific = Durin::FVector3(-0.0, 0.0, 0.0);
 		Durin::FDefaultDeltaPlan SignedZeroPlan;
 		ASSERT_TRUE(Durin::BuildDefaultDeltaPlan(
-			Instance, Durin::EDefaultDeltaMode::Enabled, SignedZeroPlan, &Diagnostic));
+			SelectedObjects, Durin::EDefaultDeltaMode::Enabled, SignedZeroPlan, &Diagnostic));
 		const auto SignedZeroRoot = std::ranges::find_if(SignedZeroPlan.Objects,
 			[&](const Durin::FDefaultDeltaObjectPlan& Object) { return Object.Object == Instance; });
 		ASSERT_NE(SignedZeroRoot, SignedZeroPlan.Objects.end());
@@ -2977,7 +3002,7 @@ namespace
 		Instance->ExactFloat = std::bit_cast<double>(uint64{0x7FF8000000000043ull});
 		Durin::FDefaultDeltaPlan NaNPlan;
 		ASSERT_TRUE(Durin::BuildDefaultDeltaPlan(
-			Instance, Durin::EDefaultDeltaMode::Enabled, NaNPlan, &Diagnostic));
+			SelectedObjects, Durin::EDefaultDeltaMode::Enabled, NaNPlan, &Diagnostic));
 		const auto RootIt = std::ranges::find_if(NaNPlan.Objects,
 			[&](const Durin::FDefaultDeltaObjectPlan& Object) { return Object.Object == Instance; });
 		ASSERT_NE(RootIt, NaNPlan.Objects.end());
@@ -2991,25 +3016,25 @@ namespace
 		Instance->bEmitLateField = true;
 		Durin::FDefaultDeltaPlan FailedPlan = NaNPlan;
 		EXPECT_FALSE(Durin::BuildDefaultDeltaPlan(
-			Instance, Durin::EDefaultDeltaMode::Enabled, FailedPlan, &Diagnostic));
+			SelectedObjects, Durin::EDefaultDeltaMode::Enabled, FailedPlan, &Diagnostic));
 		EXPECT_EQ(Diagnostic.Reason, Durin::EDefaultDeltaFailureReason::ManifestMismatch);
 		EXPECT_TRUE(FailedPlan.Objects.empty());
 		Instance->bEmitLateField = false;
 		Instance->bEmitDeepField = true;
 		EXPECT_FALSE(Durin::BuildDefaultDeltaPlan(
-			Instance, Durin::EDefaultDeltaMode::Enabled, FailedPlan, &Diagnostic));
+			SelectedObjects, Durin::EDefaultDeltaMode::Enabled, FailedPlan, &Diagnostic));
 		EXPECT_EQ(Diagnostic.Reason, Durin::EDefaultDeltaFailureReason::DepthLimit);
 		EXPECT_TRUE(FailedPlan.Objects.empty());
 		Instance->bEmitDeepField = false;
 		Instance->bEmitOversizedArray = true;
 		EXPECT_FALSE(Durin::BuildDefaultDeltaPlan(
-			Instance, Durin::EDefaultDeltaMode::Enabled, FailedPlan, &Diagnostic));
+			SelectedObjects, Durin::EDefaultDeltaMode::Enabled, FailedPlan, &Diagnostic));
 		EXPECT_EQ(Diagnostic.Reason, Durin::EDefaultDeltaFailureReason::ArchiveFailure);
 		EXPECT_TRUE(FailedPlan.Objects.empty());
 		Instance->bEmitOversizedArray = false;
 		Instance->NativeOnlyStructValue = 4;
 		ASSERT_TRUE(Durin::BuildDefaultDeltaPlan(
-			Instance, Durin::EDefaultDeltaMode::Enabled, FailedPlan, &Diagnostic));
+			SelectedObjects, Durin::EDefaultDeltaMode::Enabled, FailedPlan, &Diagnostic));
 		const auto NativeRoot = std::ranges::find(FailedPlan.Objects, Instance,
 			&Durin::FDefaultDeltaObjectPlan::Object);
 		ASSERT_NE(NativeRoot, FailedPlan.Objects.end());
@@ -3034,8 +3059,9 @@ namespace
 		Instance->Value.Value = "DEFAULT";
 		Durin::FDefaultDeltaPlan Plan;
 		Durin::FDefaultDeltaDiagnostic Diagnostic;
+		const std::array<Durin::DObject*, 1> SelectedObjects{Instance};
 		ASSERT_TRUE(Durin::BuildDefaultDeltaPlan(
-			Instance, Durin::EDefaultDeltaMode::Enabled, Plan, &Diagnostic))
+			SelectedObjects, Durin::EDefaultDeltaMode::Enabled, Plan, &Diagnostic))
 			<< "reason=" << static_cast<int>(Diagnostic.Reason)
 			<< " path=" << Diagnostic.LogicalPath;
 		ASSERT_EQ(Plan.Objects.size(), 1u);
@@ -3045,7 +3071,7 @@ namespace
 
 		Instance->Value.Value = "different";
 		ASSERT_TRUE(Durin::BuildDefaultDeltaPlan(
-			Instance, Durin::EDefaultDeltaMode::Enabled, Plan, &Diagnostic))
+			SelectedObjects, Durin::EDefaultDeltaMode::Enabled, Plan, &Diagnostic))
 			<< "reason=" << static_cast<int>(Diagnostic.Reason)
 			<< " path=" << Diagnostic.LogicalPath;
 		ASSERT_EQ(Plan.Objects[0].Fields[0].Disposition,
@@ -3175,8 +3201,9 @@ namespace
 
 		Durin::FDefaultDeltaPlan Plan, Repeated;
 		Durin::FDefaultDeltaDiagnostic Diagnostic;
+		const std::array<Durin::DObject*, 2> SelectedObjects{Instance, Instance->Child.Get()};
 		ASSERT_TRUE(Durin::BuildDefaultDeltaPlan(
-			Instance, Durin::EDefaultDeltaMode::Enabled, Plan, &Diagnostic));
+			SelectedObjects, Durin::EDefaultDeltaMode::Enabled, Plan, &Diagnostic));
 		const auto EqualStruct = std::ranges::find_if(Plan.Objects.front().Fields, [](const auto& Field) {
 			return Field.Descriptor.Name == Durin::FName("ClassSpecific");
 		});
@@ -3187,9 +3214,9 @@ namespace
 
 		Instance->ClassSpecific = Durin::FVector3(0.0, 0.0, 0.0);
 		ASSERT_TRUE(Durin::BuildDefaultDeltaPlan(
-			Instance, Durin::EDefaultDeltaMode::Enabled, Plan, &Diagnostic));
+			SelectedObjects, Durin::EDefaultDeltaMode::Enabled, Plan, &Diagnostic));
 		ASSERT_TRUE(Durin::BuildDefaultDeltaPlan(
-			Instance, Durin::EDefaultDeltaMode::Enabled, Repeated, &Diagnostic));
+			SelectedObjects, Durin::EDefaultDeltaMode::Enabled, Repeated, &Diagnostic));
 		EXPECT_TRUE(Durin::AreDefaultDeltaPlansEquivalent(Plan, Repeated));
 		const auto& Fields = Plan.Objects.front().Fields;
 		const auto StructIt = std::ranges::find_if(Fields, [](const auto& Field) {
@@ -3241,7 +3268,7 @@ namespace
 			StructPath, Durin::EAuthoredOverrideProvenance::Forced, &LedgerDiagnostic));
 		EXPECT_EQ(Durin::FOverridableManager::GetOverriddenPropertyEntries(*Instance).size(), 2u);
 		ASSERT_TRUE(Durin::BuildDefaultDeltaPlan(
-			Instance, Durin::EDefaultDeltaMode::Enabled, Plan, &Diagnostic));
+			SelectedObjects, Durin::EDefaultDeltaMode::Enabled, Plan, &Diagnostic));
 		const auto ReplacedStruct = std::ranges::find_if(Plan.Objects.front().Fields, [](const auto& Field) {
 			return Field.Descriptor.Name == Durin::FName("ClassSpecific");
 		});
@@ -3264,7 +3291,7 @@ namespace
 			Durin::EAuthoredOverrideProvenance::Forced, &LedgerDiagnostic));
 		Instance->bEmitOptionalField = false;
 		ASSERT_TRUE(Durin::BuildDefaultDeltaPlan(
-			Instance, Durin::EDefaultDeltaMode::Enabled, Plan, &Diagnostic));
+			SelectedObjects, Durin::EDefaultDeltaMode::Enabled, Plan, &Diagnostic));
 		auto* NewOuter = Durin::NewObject<Durin::DObject>();
 		const Durin::FObjectDuplicationParameters PlayParams{
 			.SourceObject = Instance, .DestOuter = NewOuter, .DestName = "PlayOverrideCopy", .DuplicateMode = Durin::EDuplicateMode::PIE};
@@ -3333,8 +3360,9 @@ namespace
 
 		Durin::FDefaultDeltaPlan Plan;
 		Durin::FDefaultDeltaDiagnostic Diagnostic;
+		const std::array<Durin::DObject*, 1> SelectedObjects{Instance};
 		ASSERT_TRUE(Durin::BuildDefaultDeltaPlan(
-			Instance, Durin::EDefaultDeltaMode::Enabled, Plan, &Diagnostic));
+			SelectedObjects, Durin::EDefaultDeltaMode::Enabled, Plan, &Diagnostic));
 		const auto& Fields = Plan.Objects.front().Fields;
 		const auto Array = std::ranges::find_if(Fields, [](const auto& Field) {
 			return Field.Descriptor.Name == Durin::FName("Values");
@@ -3353,7 +3381,7 @@ namespace
 
 		Instance->Lookup.emplace("Earlier", 0);
 		ASSERT_TRUE(Durin::BuildDefaultDeltaPlan(
-			Instance, Durin::EDefaultDeltaMode::Enabled, Plan, &Diagnostic));
+			SelectedObjects, Durin::EDefaultDeltaMode::Enabled, Plan, &Diagnostic));
 		const auto ReorderedMap = std::ranges::find_if(Plan.Objects.front().Fields, [](const auto& Field) {
 			return Field.Descriptor.Name == Durin::FName("Lookup");
 		});
@@ -3370,7 +3398,7 @@ namespace
 		Instance->Values.clear();
 		Instance->Lookup.erase("Stable");
 		ASSERT_TRUE(Durin::BuildDefaultDeltaPlan(
-			Instance, Durin::EDefaultDeltaMode::Enabled, Plan, &Diagnostic));
+			SelectedObjects, Durin::EDefaultDeltaMode::Enabled, Plan, &Diagnostic));
 		const auto StaleArray = std::ranges::find_if(Plan.Objects.front().Fields, [](const auto& Field) {
 			return Field.Descriptor.Name == Durin::FName("Values");
 		});
@@ -3411,8 +3439,9 @@ namespace
 		Instance->NativeOnlyStructValue = 99;
 		Durin::FDefaultDeltaPlan Plan;
 		Durin::FDefaultDeltaDiagnostic Diagnostic;
+		const std::array<Durin::DObject*, 2> SelectedObjects{Instance, Instance->Child.Get()};
 		ASSERT_TRUE(Durin::BuildDefaultDeltaPlan(
-			Instance, Durin::EDefaultDeltaMode::NoDelta, Plan, &Diagnostic));
+			SelectedObjects, Durin::EDefaultDeltaMode::NoDelta, Plan, &Diagnostic));
 		EXPECT_EQ(Plan.Mode, Durin::EDefaultDeltaMode::NoDelta);
 		EXPECT_EQ(Plan.Objects.size(), 2u);
 		EXPECT_EQ(Plan.OmittedFieldCount, 0u);
@@ -3452,7 +3481,7 @@ namespace
 
 		Instance->bEmitLateField = true;
 		EXPECT_FALSE(Durin::BuildDefaultDeltaPlan(
-			Instance, Durin::EDefaultDeltaMode::NoDelta, Plan, &Diagnostic));
+			SelectedObjects, Durin::EDefaultDeltaMode::NoDelta, Plan, &Diagnostic));
 		EXPECT_EQ(Diagnostic.Reason, Durin::EDefaultDeltaFailureReason::ManifestMismatch);
 		EXPECT_TRUE(Plan.Objects.empty());
 
@@ -4613,8 +4642,8 @@ namespace
 		TStrongObjectPtr<DPackage> Package(CreatePackage(Path));
 		TStrongObjectPtr<DObject> Root(NewObject<DObject>(Package.Get(), "Root"));
 		TStrongObjectPtr<DObject> Child(NewObject<DObject>(Root.Get(), "Child"));
-		const FObjectKey RootKey(Root.Get()), ChildKey(Child.Get());
-		Package->RecordDiskExports({ChildKey, RootKey}, {}, EPackageFlags::None);
+		const FObjectKey ChildKey(Child.Get());
+		Package->RecordDiskExports(FPackageExportSnapshot(std::array{Child.Get(), Root.Get()}), {}, EPackageFlags::None);
 		FScopedGCOptions Scope({.bAllowIncrementalGather = true});
 		(void)NewObject<DObject>(Root.Get(), "Unsaved");
 		CollectGarbage(EObjectFlags::Standalone, false);
@@ -4634,7 +4663,7 @@ namespace
 		auto* Replacement = NewObject<DObject>(Root.Get(), "Child");
 		const FObjectKey NewKey(Replacement);
 		EXPECT_FALSE(Package->HasDiskExport(NewKey));
-		Package->RecordDiskExports({RootKey, NewKey}, {}, EPackageFlags::None);
+		Package->RecordDiskExports(FPackageExportSnapshot(std::array{Root.Get(), Replacement}), {}, EPackageFlags::None);
 		EXPECT_FALSE(Package->HasDiskExport(ChildKey));
 		EXPECT_TRUE(Package->IsFullyLoaded());
 		// An explicit request after closure cannot turn the loss into an edit.
@@ -4646,7 +4675,7 @@ namespace
 
 		// Without an early query, retirement must still record the loss.
 		auto* Final = NewObject<DObject>(Root.Get(), "Child");
-		Package->RecordDiskExports({RootKey, FObjectKey(Final)}, {}, EPackageFlags::None);
+		Package->RecordDiskExports(FPackageExportSnapshot(std::array{Root.Get(), Final}), {}, EPackageFlags::None);
 		CollectGarbage(EObjectFlags::Standalone);
 		EXPECT_FALSE(Package->IsFullyLoaded());
 	}
@@ -4660,7 +4689,7 @@ namespace
 		TStrongObjectPtr<DPackage> Package(CreatePackage(Path));
 		auto* Deleted = NewObject<DObject>(Package.Get(), "Deleted");
 		auto* Moved = NewObject<DObject>(Package.Get(), "Moved");
-		Package->RecordDiskExports({FObjectKey(Deleted), FObjectKey(Moved)}, {}, EPackageFlags::None);
+		Package->RecordDiskExports(FPackageExportSnapshot(std::array{Deleted, Moved}), {}, EPackageFlags::None);
 		Deleted->MarkAsGarbage();
 		ASSERT_TRUE(Moved->Rename("MovedExport", GetTransientPackage()));
 		FScopedGCOptions Scope({.bAllowIncrementalGather = true});
@@ -4685,7 +4714,7 @@ namespace
 		FScopedGCOptions Scope({.bAllowIncrementalGather = true, .bAllowParallelGC = false});
 		auto* Old = NewObject<DObject>(Package.Get(), "DuringGather");
 		const FObjectKey OldKey(Old);
-		Package->RecordDiskExports({OldKey}, {}, EPackageFlags::None);
+		Package->RecordDiskExports(FPackageExportSnapshot(std::array{Old}), {}, EPackageFlags::None);
 		ASSERT_TRUE(Package->IsFullyLoaded());
 		TWeakObjectPtr<DObject> Weak(Old);
 		auto* Other = NewObject<DObject>();

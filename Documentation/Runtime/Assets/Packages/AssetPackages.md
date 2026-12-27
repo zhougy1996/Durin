@@ -626,6 +626,18 @@ tables, and calls `WritePackage`. Encoding never dereferences the live graph.
 A graph, field, reference, version, or value first seen after discovery is a
 save failure.
 
+CoreDObject walks the package in depth-first order once. PreSave, discovery,
+payload capture and delta planning share that order. Filtering compacts the
+selection and updates displaced IDs in the same reverse index. Only the first
+omission requires retaining a separate copy of the original membership.
+Array, name or reachability changes trigger an ordered membership check so
+unrelated object creation can proceed. Canonical linker ordering is independent
+of these capture IDs.
+
+Cook follows internal references from each selected asset and retains the
+Outer chain of each target. It repeats discovery only when pruning removed
+objects that could have contributed imports, bulk data or custom versions.
+
 Save options select `Authored` or `Cooked`. Cooked capture carries the exact
 target profile and omits `EditorOnly` fields unless diagnostic retention is
 explicit. Owned per-save overrides may omit objects/properties or supply copied

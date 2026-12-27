@@ -1,4 +1,5 @@
 #include "DObject/PackageCapture.h"
+#include "DObject/DefaultDeltaPlan.h"
 #include "DObject/PackageBulkStorage.h"
 #include "DObject/Class.h"
 #include "DObject/DObjectArray.h"
@@ -10,6 +11,93 @@
 
 namespace Durin::PackagePrivate
 {
+	// The full traversal and the export sequence share storage until the first
+	// omission. IDs are one-based in both archive passes, before linker remapping.
+	class FCaptureGraph
+	{
+	public:
+		explicit FCaptureGraph(DPackage& InPackage) : Package(InPackage)
+		{
+			Visit([&](DObject* Object) {
+				Objects.push_back(Object);
+				return true;
+			});
+			ObjectIds.reserve(Objects.size());
+			for (auto* Object : Objects) ObjectIds.emplace(Object, ObjectIds.size() + 1);
+		}
+
+		auto IsUnchanged() -> bool
+		{
+			const FRevision Current;
+			if (Revision == Current) return true;
+			// Other packages and lazy CDO creation can also advance the array.
+			const auto& Original = Frozen.empty() ? Objects : Frozen;
+			size_t Index = 0;
+			if (!Visit([&](DObject* Object) {
+				return Index < Original.size() && Original[Index++] == Object;
+			}) || Index != Original.size()) return false;
+			Revision = Current;
+			return true;
+		}
+
+		auto Filter(auto Keep) -> bool
+		{
+			size_t Write = 0;
+			const size_t Count = Objects.size();
+			for (size_t Read = 0; Read < Count; ++Read)
+			{
+				auto* Object = Objects[Read];
+				if (!Keep(Object, Read))
+				{
+					if (Frozen.empty()) Frozen = Objects;
+					ObjectIds.erase(Object);
+					continue;
+				}
+				if (Write != Read)
+				{
+					Objects[Write] = Object;
+					ObjectIds.at(Object) = Write + 1;
+				}
+				++Write;
+			}
+			Objects.resize(Write);
+			return Write != Count;
+		}
+
+		DPackage& Package;
+		std::vector<DObject*> Objects;
+		std::unordered_map<const DObject*, uint64> ObjectIds;
+
+	private:
+		struct FRevision
+		{
+			uint64 Membership = GDObjectArray.GetRevision();
+			uint64 Names = GDObjectArray.GetNameRevision();
+			uint64 Reachability = GDObjectArray.ReachabilityEpoch;
+			auto operator==(const FRevision&) const -> bool = default;
+		} Revision;
+		std::vector<DObject*> Frozen;
+
+		// No user code runs while the traversal borrows Outer buckets. Preserve
+		// pre-order and skip the entire subtree of a hidden or template object.
+		auto Visit(auto Visitor) const -> bool
+		{
+			std::vector<std::span<DObject* const>> Stack;
+			if (auto Roots = Package.GetTopLevelAssets(); !Roots.empty()) Stack.push_back(Roots);
+			while (!Stack.empty())
+			{
+				auto& Siblings = Stack.back();
+				auto* Object = Siblings.front();
+				Siblings = Siblings.subspan(1);
+				if (Siblings.empty()) Stack.pop_back();
+				if (Object->IsTemplateObject() || Object->IsGarbage()) continue;
+				if (!Visitor(Object)) return false;
+				if (auto Children = GDObjectArray.ChildrenOf(Object); !Children.empty()) Stack.push_back(Children);
+			}
+			return true;
+		}
+	};
+
 	namespace
 	{
 		constexpr uint64 MaximumPackageStringBytes = 1024 * 1024;
@@ -53,6 +141,7 @@ namespace Durin::PackagePrivate
 			EObjectFlags ObjectFlags = EObjectFlags::NoFlags;
 			uint64 Id = 0;
 			uint64 OuterId = 0;
+			size_t ReferenceEnd = 0;
 			std::string ClassName;
 			std::string ObjectName;
 			std::vector<FCapturedNode> Fields;
@@ -66,7 +155,7 @@ namespace Durin::PackagePrivate
 			std::vector<FPackagePath> Dependencies;
 			std::vector<FSoftObjectPath> HardReferenceTargets;
 			std::vector<FPackageBulkStorageDescriptor> BulkFields;
-			std::vector<std::pair<uint64, uint64>> InternalReferences;
+			std::vector<uint64> InternalReferences;
 		};
 
 		auto FindNativeFieldProperty(DObject* Object, const FArchiveFieldView& Field) -> FProperty*
@@ -116,7 +205,7 @@ namespace Durin::PackagePrivate
 			{
 				const auto& Left = A.Objects[ObjectIndex];
 				const auto& Right = B.Objects[ObjectIndex];
-				if (Left.Id != Right.Id || Left.OuterId != Right.OuterId
+				if (Left.Id != Right.Id || Left.OuterId != Right.OuterId || Left.ReferenceEnd != Right.ReferenceEnd
 					|| Left.ClassName != Right.ClassName || Left.ObjectName != Right.ObjectName
 					|| Left.Fields.size() != Right.Fields.size()) return false;
 				for (size_t FieldIndex = 0; FieldIndex < Left.Fields.size(); ++FieldIndex)
@@ -129,13 +218,14 @@ namespace Durin::PackagePrivate
 		{
 		public:
 			FAuthoredCaptureArchive(
-				const std::unordered_map<DObject*, uint64>& InObjectIds,
+				const FCaptureGraph& InGraph,
 				const FPackageCaptureOptions& InOptions,
 				bool bInCapturePayload)
 				: FObjectArchive(MakeArchiveState(InOptions, bInCapturePayload), FArchiveVersionContext{
 						std::vector<FArchiveFormatVersion>{FArchiveFormatVersion{FName("DAST"), ObjectPackage::DastFormatVersion}}, {}})
-				, ObjectIds(InObjectIds), Options(InOptions), bCapturePayload(bInCapturePayload)
+				, Graph(InGraph), Options(InOptions), bCapturePayload(bInCapturePayload)
 			{
+				Package.Objects.reserve(Graph.Objects.size());
 				EnableCapabilities(EArchiveCapability::StructuredFields | EArchiveCapability::RawBytes
 					| EArchiveCapability::CanonicalMapOrder | EArchiveCapability::ObjectReferences
 					| EArchiveCapability::SoftObjectReferences | EArchiveCapability::MultiPassDiscovery);
@@ -255,11 +345,12 @@ namespace Durin::PackagePrivate
 			{
 				if (IsError() || SuppressedDepth != 0) return;
 				auto* Value = Reference.Get();
-				if (Options.bCooking || !Value || ObjectIds.contains(Value))
-					return SerializeObjectReference(Value);
+				if (Options.bCooking || !Value) return SerializeObjectReference(Value);
+				if (const auto It = Graph.ObjectIds.find(Value); It != Graph.ObjectIds.end())
+					return SerializeExport(It->second);
 
-				if (!CurrentDObject || !Value->GetPackage() || Value->GetPackage() == CurrentDObject->GetPackage()
-					|| IsTransientObjectGraph(Value))
+				const auto* Owner = Value->GetPackage();
+				if (!CurrentDObject || !Owner || Owner == &Graph.Package || IsTransientObjectGraph(Value))
 					return Append(ECapturedReference::Null);
 				if (const auto& Roots = Options.ExternalPackageRoots)
 				{
@@ -275,63 +366,53 @@ namespace Durin::PackagePrivate
 				AppendString(Value->GetObjectPath());
 			}
 
+			auto SerializeExport(uint64 Id) -> void
+			{
+				if (!CurrentObject)
+					return FailCapture(EPackageCaptureReason::ReferenceOutsideObject, EArchiveFailureCode::MalformedSerializer);
+				Package.InternalReferences.push_back(Id);
+				Append(ECapturedReference::Export);
+				Append(Id);
+			}
+
 			auto SerializeObjectReference(DObject*& Value) -> void override
 			{
 				if (IsError() || SuppressedDepth != 0) return;
-				auto Kind = ECapturedReference::Null;
-				uint64 Id = 0;
-				std::string_view ExternalPath;
-				// Runtime-only targets have no persistent identity, including children
-				// whose own flags do not repeat their transient Outer's flags.
-				const bool bExcluded = Value && ((Options.ObjectFilter && !Options.ObjectFilter(Value))
-					|| (Options.bCooking && !IsObjectIncludedForCook(Value, Options.TargetPlatform)));
-				const bool bPolicyStripped = Value && Options.bCooking && !IsObjectIncludedForCook(Value, Options.TargetPlatform);
-				if (bExcluded && !bPolicyStripped && !std::ranges::any_of(NodeStack, [](const FCapturedNode* Node) {
-					return Node && Node->ReflectedProperty && Node->ReflectedProperty->HasAnyPropertyFlags(EPropertyFlags::EditorOnly);
-				}))
+				if (!Value) return Append(ECapturedReference::Null);
+				// Selected exports already passed the inherited save and cook policy.
+				if (const auto It = Graph.ObjectIds.find(Value); It != Graph.ObjectIds.end())
+					return SerializeExport(It->second);
+
+				if (Options.bCooking && !IsObjectIncludedForCook(Value, Options.TargetPlatform))
+					return Append(ECapturedReference::Null);
+				if (Options.ObjectFilter && !Options.ObjectFilter(Value))
 				{
+					if (std::ranges::any_of(NodeStack, [](const FCapturedNode* Node) {
+						return Node && Node->ReflectedProperty && Node->ReflectedProperty->HasAnyPropertyFlags(EPropertyFlags::EditorOnly);
+					})) return Append(ECapturedReference::Null);
 					CaptureFailure.ObjectPath = Value->GetObjectPath();
 					for (const auto* Node : NodeStack) if (Node && Node->Kind == ENodeKind::Field)
 						CaptureFailure.Route.push_back(Node->Field.Name.ToString());
 					if (!CaptureFailure.Route.empty()) CaptureFailure.FieldName = CaptureFailure.Route.front();
-					FailCapture(EPackageCaptureReason::InvalidHardReference, EArchiveFailureCode::InvalidObjectReference);
-					return;
+					return FailCapture(EPackageCaptureReason::InvalidHardReference, EArchiveFailureCode::InvalidObjectReference);
 				}
-				if (Value && !bExcluded && !IsTransientObjectGraph(Value))
+				if (!Options.bCooking && IsTransientObjectGraph(Value)) return Append(ECapturedReference::Null);
+
+				// An omitted local export cannot become an import of its own package.
+				const auto* Owner = Value->GetPackage();
+				const auto Path = Value->GetObjectPath();
+				FSoftObjectPath TargetPath;
+				const auto PathResult = FSoftObjectPath::TryCreateWithDiagnostic(Path, TargetPath);
+				if (!Owner || Owner == &Graph.Package || !PathResult)
 				{
-					if (auto It = ObjectIds.find(Value); It != ObjectIds.end())
-					{
-						Kind = ECapturedReference::Export;
-						Id = It->second;
-						if (!CurrentObject)
-						{
-							FailCapture(EPackageCaptureReason::ReferenceOutsideObject, EArchiveFailureCode::MalformedSerializer);
-							return;
-						}
-						Package.InternalReferences.emplace_back(CurrentObject->Id, Id);
-					}
-					else
-					{
-						DPackage* ExternalPackage = Value->GetPackage();
-						FSoftObjectPath TargetPath;
-						const auto PathResult = FSoftObjectPath::TryCreateWithDiagnostic(Value->GetObjectPath(), TargetPath);
-						if (!ExternalPackage || !PathResult)
-						{
-							CaptureFailure.ObjectPath = Value->GetObjectPath();
-							if (!PathResult) CaptureFailure.Cause = PathResult.error();
-							FailCapture(EPackageCaptureReason::InvalidHardReference, EArchiveFailureCode::InvalidObjectReference);
-							return;
-						}
-						Kind = ECapturedReference::Import;
-						Dependencies.insert(TargetPath.GetPackagePath());
-						HardReferenceTargets.insert(TargetPath);
-						ExternalPaths.push_back(TargetPath.ToString());
-						ExternalPath = ExternalPaths.back();
-					}
+					CaptureFailure.ObjectPath = Path;
+					if (!PathResult) CaptureFailure.Cause = PathResult.error();
+					return FailCapture(EPackageCaptureReason::InvalidHardReference, EArchiveFailureCode::InvalidObjectReference);
 				}
-				Append(Kind);
-				if (Kind == ECapturedReference::Export) Append(Id);
-				else if (Kind == ECapturedReference::Import) AppendString(ExternalPath);
+				Dependencies.insert(TargetPath.GetPackagePath());
+				HardReferenceTargets.insert(TargetPath);
+				Append(ECapturedReference::Import);
+				if (bCapturePayload) AppendString(TargetPath.ToString());
 			}
 
 			auto SerializeSoftObjectValue(FSoftObjectPath& Value) -> void override
@@ -360,64 +441,53 @@ namespace Durin::PackagePrivate
 				FArchivePropertySaveValue& OutValue) -> EArchivePropertySaveDisposition override
 			{
 				OutValue = {Container, ArrayIndex};
-				if (!CurrentDObject || !Options.SaveOverrides)
+				if (!CurrentOverride) return EArchivePropertySaveDisposition::LiveValue;
+				const auto It = CurrentOverride->Properties.find(&Property);
+				if (It == CurrentOverride->Properties.end())
 					return EArchivePropertySaveDisposition::LiveValue;
-				const FObjectSaveOverride* ObjectOverride =
-					Options.SaveOverrides->FindObject(*CurrentDObject);
-				if (!ObjectOverride) return EArchivePropertySaveDisposition::LiveValue;
-				auto It = std::ranges::find(
-					ObjectOverride->Properties, &Property, &FPropertySaveOverride::Property);
-				if (It == ObjectOverride->Properties.end())
-					return EArchivePropertySaveDisposition::LiveValue;
-				if (It->Kind == EPropertySaveOverrideKind::Omit)
-					return EArchivePropertySaveDisposition::Omit;
+				if (!It->second) return EArchivePropertySaveDisposition::Omit;
 
-				auto StorageIt = std::ranges::find_if(ReplacementValues,
-					[&](const FResolvedReplacement& Value) {
-						return Value.Object == CurrentDObject && Value.Property == &Property;
-					});
-				if (StorageIt == ReplacementValues.end())
+				auto [StorageIt, Added] = ReplacementValues.try_emplace(&Property);
+				auto& Storage = StorageIt->second;
+				if (Added)
 				{
-					FResolvedReplacement& Value = ReplacementValues.emplace_back();
-					Value.Object = CurrentDObject;
-					Value.Property = &Property;
-					const auto ValueResult = Value.Storage.DefaultConstruct(&Property, ArrayIndex);
+					const auto ValueResult = Storage.DefaultConstruct(&Property, ArrayIndex);
 					if (!ValueResult)
 					{
 						CaptureFailure.Cause = ValueResult.error();
 						FailCapture(EPackageCaptureReason::ReplacementValue, EArchiveFailureCode::InvalidData);
 						return EArchivePropertySaveDisposition::Omit;
 					}
-					const auto SnapshotResult = RestorePropertyValue(&Property, Value.Storage.GetContainer(), ArrayIndex, It->Replacement);
+					const auto SnapshotResult = RestorePropertyValue(&Property, Storage.GetContainer(), ArrayIndex, *It->second);
 					if (!SnapshotResult)
 					{
 						CaptureFailure.Cause = SnapshotResult.error();
 						FailCapture(EPackageCaptureReason::ReplacementValue, EArchiveFailureCode::InvalidData);
 						return EArchivePropertySaveDisposition::Omit;
 					}
-					StorageIt = std::prev(ReplacementValues.end());
 				}
-				OutValue = {StorageIt->Storage.GetContainer(), StorageIt->Storage.GetArrayIndex()};
+				OutValue = {Storage.GetContainer(), Storage.GetArrayIndex()};
 				return EArchivePropertySaveDisposition::ReplacementValue;
 			}
 
 			auto OnEnterObject(DObject& Object) -> void override
 			{
-				auto It = ObjectIds.find(&Object);
-				if (It == ObjectIds.end())
+				CurrentDObject = &Object;
+				CurrentOverride = Options.SaveOverrides ? Options.SaveOverrides->FindObject(Object) : nullptr;
+				if (Package.Objects.size() >= Graph.Objects.size() || Graph.Objects[Package.Objects.size()] != &Object)
 				{
 					FailCapture(EPackageCaptureReason::ObjectOutsideGraph, EArchiveFailureCode::InvalidObjectReference);
 					return;
 				}
 				FCapturedObject& Record = Package.Objects.emplace_back();
-				Record.Id = It->second;
+				Record.Id = Package.Objects.size();
 				Record.ClassName = Object.GetClass()->GetQualifiedName().ToString();
 				Record.ObjectName = Object.GetName();
 				Record.ObjectFlags = Object.GetObjectFlags() & ObjectPackage::PackageLoadFlags;
-				if (Object.GetOuter() != Object.GetPackage())
+				if (Object.GetOuter() != &Graph.Package)
 				{
-					auto OuterIt = ObjectIds.find(Object.GetOuter());
-					if (OuterIt == ObjectIds.end())
+					auto OuterIt = Graph.ObjectIds.find(Object.GetOuter());
+					if (OuterIt == Graph.ObjectIds.end())
 					{
 						FailCapture(EPackageCaptureReason::OuterOutsideGraph, EArchiveFailureCode::InvalidObjectReference);
 						return;
@@ -429,7 +499,10 @@ namespace Durin::PackagePrivate
 
 			auto OnLeaveObject() -> void override
 			{
+				if (CurrentObject) CurrentObject->ReferenceEnd = Package.InternalReferences.size();
 				CurrentObject = nullptr;
+				CurrentOverride = nullptr;
+				ReplacementValues.clear();
 				NodeStack.clear();
 			}
 
@@ -494,13 +567,6 @@ namespace Durin::PackagePrivate
 					.Target = InOptions.Target};
 			}
 
-			struct FResolvedReplacement
-			{
-				const DObject* Object = nullptr;
-				const FProperty* Property = nullptr;
-				FReflectedValueStorage Storage;
-			};
-
 			template<typename T> auto Append(const T& Value) -> void
 			{
 				if (!bCapturePayload || SuppressedDepth != 0) return;
@@ -536,7 +602,7 @@ namespace Durin::PackagePrivate
 				NodeStack.push_back(&Node);
 			}
 
-			const std::unordered_map<DObject*, uint64>& ObjectIds;
+			const FCaptureGraph& Graph;
 			const FPackageCaptureOptions& Options;
 			bool bCapturePayload = false;
 			FCapturedPackage Package;
@@ -546,23 +612,17 @@ namespace Durin::PackagePrivate
 			uint32 SuppressedDepth = 0;
 			std::unordered_set<FPackagePath> Dependencies;
 			std::unordered_set<FSoftObjectPath> HardReferenceTargets;
-			std::vector<std::string> ExternalPaths;
-			std::vector<FResolvedReplacement> ReplacementValues;
+			const FObjectSaveOverride* CurrentOverride = nullptr;
+			std::unordered_map<const FProperty*, FReflectedValueStorage> ReplacementValues;
 			uint64 NextExternalOffset = 0;
-
-		public:
-			auto SetCurrentObject(DObject* Object) -> void
-			{
-				CurrentDObject = Object;
-				CaptureFailure.ObjectPath = Object ? Object->GetObjectPath() : std::string{};
-			}
 		};
 
-		auto TranslateArchiveFailure(const FAuthoredCaptureArchive& Archive) -> std::expected<void, FPackageCaptureError>
+		auto TranslateArchiveFailure(const FAuthoredCaptureArchive& Archive, const DObject& Object) -> std::expected<void, FPackageCaptureError>
 		{
 			const FArchiveFailure* Failure = Archive.GetFailure();
 			if (!Failure) return {};
 			FPackageCaptureError Error = Archive.CaptureFailure;
+			if (Error.ObjectPath.empty()) Error.ObjectPath = Object.GetObjectPath();
 			if (Error.Reason == EPackageCaptureReason::None) Error.Reason = EPackageCaptureReason::ArchiveFailure;
 			Error.ArchiveCode = Failure->Code;
 			Error.ArchivePath = Failure->Path;
@@ -572,80 +632,58 @@ namespace Durin::PackagePrivate
 			return std::unexpected(std::move(Error));
 		}
 
-		auto GatherObjects(DObject* Object, std::vector<DObject*>& OutObjects) -> void
+		auto PruneUnreachableCookedObjects(const FCapturedPackage& Discovery, FCaptureGraph& Graph)
+			-> std::expected<bool, FPackageCaptureError>
 		{
-			if (!Object) return;
-			OutObjects.push_back(Object);
-			for (DObject* Inner : GDObjectArray.GetObjectsWithOuter(
-				Object, Object->GetPackage() && Object->GetPackage()->IsGraphPrivate()
-					? EObjectQueryScope::IncludeUnpublished : EObjectQueryScope::LiveOnly))
-				if (!Inner->IsTemplateObject()) GatherObjects(Inner, OutObjects);
-		}
+			const auto& Records = Discovery.Objects;
+			if (Records.empty() || Records.size() != Graph.Objects.size())
+				return std::unexpected(FPackageCaptureError{.Reason = EPackageCaptureReason::CookGraph});
 
-		auto HasFrozenPackageGraph(DPackage* Package,
-			std::span<DObject* const> Frozen) -> bool
-		{
-			std::vector<DObject*> Current;
-			if (Package) for (DObject* Asset : Package->GetTopLevelAssets())
-				GatherObjects(Asset, Current);
-			return std::ranges::equal(Current, Frozen);
-		}
-
-		auto PruneUnreachableCookedObjects(
-			const FCapturedPackage& Discovery,
-			std::vector<DObject*>& Objects) -> bool
-		{
-			if (Discovery.Objects.size() != Objects.size() || Objects.empty()) return false;
-			std::vector<uint8> Reachable(Objects.size(), 0);
-			// Every top-level export is a package root. Seeding only the first
-			// asset discards independent material variants in multi-asset packages.
-			for (size_t Index = 0; Index < Discovery.Objects.size(); ++Index)
-				if (Discovery.Objects[Index].OuterId == 0) Reachable[Index] = 1;
-			bool bChanged = true;
-			while (bChanged)
-			{
-				bChanged = false;
-				for (const auto& [SourceId, TargetId] : Discovery.InternalReferences)
+			// Each source owns a contiguous run of references. Queue each target
+			// and its Outer chain once, including independently rooted assets.
+			std::vector<uint8> Reachable(Records.size());
+			std::vector<size_t> Pending;
+			for (size_t Index = 0; Index < Records.size(); ++Index)
+				if (!Records[Index].OuterId)
 				{
-					if (SourceId == 0 || SourceId > Reachable.size()
-						|| TargetId == 0 || TargetId > Reachable.size()) return false;
-					if (!Reachable[SourceId - 1] || Reachable[TargetId - 1]) continue;
-					uint64 CurrentId = TargetId;
-					while (CurrentId != 0 && !Reachable[CurrentId - 1])
+					Reachable[Index] = 1;
+					Pending.push_back(Index);
+				}
+			while (!Pending.empty())
+			{
+				const size_t Source = Pending.back();
+				Pending.pop_back();
+				const size_t Begin = Source ? Records[Source - 1].ReferenceEnd : 0;
+				for (size_t Edge = Begin; Edge < Records[Source].ReferenceEnd; ++Edge)
+				{
+					uint64 Id = Discovery.InternalReferences[Edge];
+					while (Id && !Reachable[Id - 1])
 					{
-						Reachable[CurrentId - 1] = 1;
-						bChanged = true;
-						CurrentId = Discovery.Objects[CurrentId - 1].OuterId;
+						Reachable[Id - 1] = 1;
+						Pending.push_back(Id - 1);
+						Id = Records[Id - 1].OuterId;
 					}
 				}
 			}
-			std::vector<DObject*> Filtered;
-			Filtered.reserve(Objects.size());
-			for (size_t Index = 0; Index < Objects.size(); ++Index)
-				if (Reachable[Index]) Filtered.push_back(Objects[Index]);
-			Objects = std::move(Filtered);
-			return true;
+			return Graph.Filter([&](DObject*, size_t Index) { return Reachable[Index]; });
 		}
 
 		auto CapturePackage(
-			std::span<DObject* const> Objects,
-			const std::unordered_map<DObject*, uint64>& ObjectIds,
+			const FCaptureGraph& Graph,
 			const FPackageCaptureOptions& Options,
 			bool bCapturePayload,
 			FCapturedPackage& OutPackage) -> std::expected<void, FPackageCaptureError>
 		{
-			FAuthoredCaptureArchive Archive(
-				ObjectIds, Options, bCapturePayload);
-			for (DObject* Object : Objects)
+			FAuthoredCaptureArchive Archive(Graph, Options, bCapturePayload);
+			for (DObject* Object : Graph.Objects)
 			{
-				Archive.SetCurrentObject(Object);
 				{
 					auto Scope = Archive.EnterObject(*Object);
 					if (Options.bCooking)
 						Object->SerializeCooked(Archive);
 					else Object->Serialize(Archive);
 				}
-				if (Archive.IsError()) return TranslateArchiveFailure(Archive);
+				if (Archive.IsError()) return TranslateArchiveFailure(Archive, *Object);
 			}
 			OutPackage = Archive.TakePackage();
 			OutPackage.CustomVersions = Archive.GetVersionContext().CustomVersions;
@@ -924,9 +962,7 @@ namespace Durin::PackagePrivate
 
 		auto BuildLinkerTables(FCapturedPackage& Captured, const FPackageCaptureOptions& Options,
 			const FPackagePath& PackagePath,
-			std::span<DObject* const> Objects, const FDefaultDeltaPlan& DeltaPlan,
-			std::span<const ObjectPackage::FCustomVersion> CustomVersions,
-			std::span<DObject* const> TopLevelAssets,
+			const FCaptureGraph& Graph, const FDefaultDeltaPlan& DeltaPlan,
 			ObjectPackage::FLinkerTables& Out, FPackageCaptureError& OutError) -> bool
 		{
 			ObjectPackage::FLinkerTables Linker;
@@ -934,7 +970,7 @@ namespace Durin::PackagePrivate
 			Linker.Metadata.HardPackageDependencies = Captured.Dependencies;
 			for (const FSoftObjectPath& Target : Captured.HardReferenceTargets)
 				Linker.Imports.push_back({.ObjectPath = Target});
-			Linker.Metadata.CustomVersions.assign(CustomVersions.begin(), CustomVersions.end());
+			Linker.Metadata.CustomVersions = std::move(Captured.CustomVersions);
 			std::vector<std::string> Paths(Captured.Objects.size());
 			for (const auto& Object : Captured.Objects)
 			{
@@ -946,17 +982,9 @@ namespace Durin::PackagePrivate
 				const std::string Path = OuterPath.empty() ? Object.ObjectName : OuterPath + "/" + Object.ObjectName;
 				Paths[Object.Id - 1] = Path;
 			}
-			if (Objects.size() != Captured.Objects.size() || DeltaPlan.Objects.size() != Captured.Objects.size())
+			if (Graph.Objects.size() != Captured.Objects.size() || DeltaPlan.Objects.size() != Captured.Objects.size())
 			{
 				OutError = {.Reason = EPackageCaptureReason::DeltaGraph, .Actual = DeltaPlan.Objects.size(), .Expected = Captured.Objects.size()}; return false;
-			}
-			std::unordered_map<const DObject*, const FDefaultDeltaObjectPlan*> DeltaObjects;
-			for (const FDefaultDeltaObjectPlan& DeltaObject : DeltaPlan.Objects)
-			{
-				if (!DeltaObject.Object || !DeltaObjects.emplace(DeltaObject.Object, &DeltaObject).second)
-				{
-					OutError = {.Reason = EPackageCaptureReason::DeltaObject}; return false;
-				}
 			}
 			std::vector<size_t> CanonicalOrder(Captured.Objects.size());
 			for (size_t Index = 0; Index < CanonicalOrder.size(); ++Index) CanonicalOrder[Index] = Index;
@@ -987,15 +1015,10 @@ namespace Durin::PackagePrivate
 					.ClassName = Object.ClassName, .Outer = Outer, .ObjectFlags = Object.ObjectFlags});
 			}
 
-			for (DObject* Asset : TopLevelAssets)
+			for (size_t SourceIndex = 0; SourceIndex < Graph.Objects.size(); ++SourceIndex)
 			{
-				const auto Source = std::ranges::find(Objects, Asset);
-				if (!Asset || Source == Objects.end())
-				{
-					OutError = {.Reason = EPackageCaptureReason::MissingAsset, .ObjectPath = Asset ? Asset->GetObjectPath() : "<null>"};
-					return false;
-				}
-				const size_t SourceIndex = static_cast<size_t>(std::distance(Objects.begin(), Source));
+				if (Captured.Objects[SourceIndex].OuterId) continue;
+				auto* Asset = Graph.Objects[SourceIndex];
 				ObjectPackage::FPackageIndex Export;
 				FTopLevelAssetPath AssetPath;
 				FSoftObjectPath RedirectDestination;
@@ -1026,13 +1049,12 @@ namespace Durin::PackagePrivate
 			{
 				const size_t SourceIndex = CanonicalOrder[CanonicalIndex];
 				auto& Object = Captured.Objects[SourceIndex];
-				const auto DeltaIt = DeltaObjects.find(Objects[SourceIndex]);
-				if (DeltaIt == DeltaObjects.end())
+				const auto& DeltaObject = DeltaPlan.Objects[SourceIndex];
+				if (DeltaObject.Object != Graph.Objects[SourceIndex])
 				{
-					OutError = {.Reason = EPackageCaptureReason::MissingDeltaObject, .ObjectPath = Paths[Object.Id - 1]};
+					OutError = {.Reason = EPackageCaptureReason::DeltaObject, .ObjectPath = Paths[SourceIndex]};
 					return false;
 				}
-				const FDefaultDeltaObjectPlan& DeltaObject = *DeltaIt->second;
 				Linker.Exports[CanonicalIndex].bUseClassDefaults = DeltaObject.ClassDefaultObject != nullptr;
 				for (auto& Field : Object.Fields)
 				{
@@ -1059,20 +1081,6 @@ namespace Durin::PackagePrivate
 
 namespace Durin
 {
-	auto IsPackageCaptureObjectOmitted(
-		const DObject* Object,
-		const FObjectSaveOverrides* Overrides) -> bool
-	{
-		for (const DObject* Candidate = Object; Candidate; Candidate = Candidate->GetOuter())
-		{
-			if (Candidate->HasAnyObjectFlags(EObjectFlags::Transient)) return true;
-			const FObjectSaveOverride* Override = Overrides
-				? Overrides->FindObject(*Candidate) : nullptr;
-			if (Override && Override->bOmitObject) return true;
-		}
-		return false;
-	}
-
 	static auto FormatCaptureDeltaFailure(const FDefaultDeltaDiagnostic& DeltaDiagnostic) -> std::string
 	{
 		auto ReasonName = [](EDefaultDeltaFailureReason Reason) -> std::string_view {
@@ -1132,7 +1140,7 @@ namespace Durin
 		case EPackageCaptureReason::ValueManifest: return "Captured Archive events do not match their frozen logical type.";
 		case EPackageCaptureReason::ObjectTopology: return "Captured object ids are not topological.";
 		case EPackageCaptureReason::DeltaGraph: return "Delta plan object graph differs from Archive discovery.";
-		case EPackageCaptureReason::DeltaObject: return "Delta plan contains an invalid or duplicate object.";
+		case EPackageCaptureReason::DeltaObject: return "Delta plan object does not match the captured export.";
 		case EPackageCaptureReason::OuterTopology: return "Captured object has invalid Outer topology.";
 		case EPackageCaptureReason::AssetIdentity: return "A top-level asset has invalid linker identity.";
 		case EPackageCaptureReason::MissingDeltaField: return "Delta plan is missing an Archive field.";
@@ -1146,8 +1154,6 @@ namespace Durin
 		case EPackageCaptureReason::DiscoveryMutation: return "Archive discovery mutated the frozen package object graph.";
 		case EPackageCaptureReason::CookGraph: return "Cooked object reachability discovery produced an invalid graph.";
 		case EPackageCaptureReason::EmissionMutation: return "Archive emission changed the frozen object, field, type, dependency, or version manifest.";
-		case EPackageCaptureReason::MissingAsset: return std::format("A top-level asset is absent from the captured export topology: {}.", Error.ObjectPath);
-		case EPackageCaptureReason::MissingDeltaObject: return std::format("Delta plan object graph differs at {}.", Error.ObjectPath);
 		case EPackageCaptureReason::InvalidFieldType: return "A captured field has an invalid or oversized type.";
 		case EPackageCaptureReason::MissingChildType: return "An Archive container type has no child descriptor.";
 		case EPackageCaptureReason::ReplacementValue:
@@ -1186,11 +1192,10 @@ namespace Durin
 	}
 
 	auto CapturePackageLinker(DPackage* Package, EDefaultDeltaMode DeltaMode,
-		const FPackageCaptureOptions& InputOptions,
-		ObjectPackage::FLinkerTables& OutLinker, std::vector<FObjectKey>* OutExports) -> std::expected<void, FPackageCaptureError>
+		const FPackageCaptureOptions& Options,
+		ObjectPackage::FLinkerTables& OutLinker, FPackageExportSnapshot* OutExports) -> std::expected<void, FPackageCaptureError>
 	{
 		check(IsInGameThread());
-		const auto& Options = InputOptions;
 		if (Package && !Package->IsAssetPackage())
 		{
 			return std::unexpected(FPackageCaptureError{.Reason = EPackageCaptureReason::PackageType});
@@ -1210,17 +1215,36 @@ namespace Durin
 			return std::unexpected(FPackageCaptureError{.Reason = EPackageCaptureReason::PackagePath, .ObjectPath = Package->GetPackagePath(), .Cause = PathResult.error()});
 		}
 
-		std::vector<DObject*> FrozenObjects;
-		for (DObject* Asset : Package->GetTopLevelAssets())
-			PackagePrivate::GatherObjects(Asset, FrozenObjects);
+		PackagePrivate::FCaptureGraph Graph(*Package);
+		const auto Included = [&](const DObject* Object) {
+			if (Options.SaveOverrides)
+				if (const auto* Override = Options.SaveOverrides->FindObject(*Object); Override && Override->OmitsObject())
+					return false;
+			return Options.bCooking ? IsObjectIncludedForCook(Object, Options.TargetPlatform, Object->GetOuter())
+				: !Object->HasAnyObjectFlags(EObjectFlags::Transient);
+		};
 		std::vector<FPackagePath> BuildDependencies;
 		// One notification per logical capture, before either archive pass. Hooks
 		// may adjust transient save state but cannot extend the captured graph.
-		for (DObject* Object : FrozenObjects)
+		// In pre-order, a skipped subtree ends at the first object whose
+		// parent precedes its root. No descendants need their own policy check.
+		uint64 SkippedRoot = 0;
+		const bool IncludePackage = Included(Package);
+		for (DObject* Object : Graph.Objects)
 		{
-			if (Object->IsTemplateObject() || IsPackageCaptureObjectOmitted(Object, Options.SaveOverrides.get())
-				|| (Options.bCooking && !IsObjectIncludedForCook(Object, Options.TargetPlatform))
-				|| (Options.ObjectFilter && !Options.ObjectFilter(Object))) continue;
+			if (!IncludePackage) break;
+			if (SkippedRoot)
+			{
+				const auto Parent = Graph.ObjectIds.find(Object->GetOuter());
+				if (Parent != Graph.ObjectIds.end() && Parent->second >= SkippedRoot) continue;
+				SkippedRoot = 0;
+			}
+			if (!Included(Object))
+			{
+				SkippedRoot = Graph.ObjectIds.at(Object);
+				continue;
+			}
+			if (Options.ObjectFilter && !Options.ObjectFilter(Object)) continue;
 			FObjectPreSaveContext Context{Options.TargetPlatform};
 			Object->PreSave(Context);
 			if (!Context.Result)
@@ -1248,90 +1272,66 @@ namespace Durin
 						BuildDependencies.push_back(std::move(Path));
 					}
 			}
+			if (Object->HasAnyObjectFlags(EObjectFlags::Transient)) SkippedRoot = Graph.ObjectIds.at(Object);
 		}
-		if (!PackagePrivate::HasFrozenPackageGraph(Package, FrozenObjects))
+		if (!Graph.IsUnchanged())
 			return std::unexpected(FPackageCaptureError{.Reason = EPackageCaptureReason::DiscoveryMutation});
-		if (DeltaMode == EDefaultDeltaMode::Enabled
-			&& !Options.bCooking)
+		const auto EffectiveDeltaMode = Options.bCooking || (Options.SaveOverrides && !Options.SaveOverrides->IsEmpty())
+			? EDefaultDeltaMode::NoDelta : DeltaMode;
+		if (EffectiveDeltaMode == EDefaultDeltaMode::Enabled)
 		{
 			std::vector<DClass*> Classes;
-			for (DObject* Object : FrozenObjects) Classes.push_back(Object->GetClass());
+			Classes.reserve(Graph.Objects.size());
+			for (DObject* Object : Graph.Objects) Classes.push_back(Object->GetClass());
 			if (!Private::CreateClassDefaultObjectsForBatch(Classes))
 				return std::unexpected(FPackageCaptureError{.Reason = EPackageCaptureReason::ClassDefaults});
 		}
 		if (Options.SaveOverrides)
 		{
-			for (const FObjectSaveOverride& Override : Options.SaveOverrides->GetObjects())
+			for (const auto& [Object, Override] : Options.SaveOverrides->GetObjects())
 			{
-				if (!Override.Object
-					|| !std::ranges::contains(FrozenObjects, Override.Object))
+				if (!Graph.ObjectIds.contains(Object))
 				{
-					return std::unexpected(FPackageCaptureError{.Reason = EPackageCaptureReason::OverrideOutsideGraph, .ObjectPath = Override.Object ? Override.Object->GetObjectPath() : std::string{}});
+					return std::unexpected(FPackageCaptureError{.Reason = EPackageCaptureReason::OverrideOutsideGraph, .ObjectPath = Object->GetObjectPath()});
 				}
+				if (Override.OmitsObject() && Object->GetOuter() == Package)
+					return std::unexpected(FPackageCaptureError{.Reason = EPackageCaptureReason::OmittedAsset, .ObjectPath = Object->GetObjectPath()});
 			}
-			for (DObject* Asset : Package->GetTopLevelAssets())
-				if (const FObjectSaveOverride* RootOverride =
-					Options.SaveOverrides->FindObject(*Asset);
-					RootOverride && RootOverride->bOmitObject)
-				{
-					return std::unexpected(FPackageCaptureError{.Reason = EPackageCaptureReason::OmittedAsset, .ObjectPath = Asset->GetObjectPath()});
-				}
 		}
-		std::vector<DObject*> Objects;
-		for (DObject* Object : FrozenObjects)
-			if (!IsPackageCaptureObjectOmitted(Object, Options.SaveOverrides.get())
-				&& (!Options.bCooking || IsObjectIncludedForCook(Object, Options.TargetPlatform))
-				&& (!Options.ObjectFilter || Options.ObjectFilter(Object)))
-				Objects.push_back(Object);
-		std::unordered_map<DObject*, uint64> ObjectIds;
-		for (size_t Index = 0; Index < Objects.size(); ++Index) ObjectIds.emplace(Objects[Index], Index + 1);
+		// PreSave may change the transient state used for selection.
+		const bool KeepPackage = Included(Package);
+		Graph.Filter([&](DObject* Object, size_t) {
+			auto* Outer = Object->GetOuter();
+			return (Outer == Package ? KeepPackage : Graph.ObjectIds.contains(Outer)) && Included(Object);
+		});
+		if (Options.ObjectFilter)
+			Graph.Filter([&](DObject* Object, size_t) { return Options.ObjectFilter(Object); });
 		PackagePrivate::FCapturedPackage Discovery;
-		std::expected<void, FPackageCaptureError> Result = PackagePrivate::CapturePackage(
-			Objects, ObjectIds, Options, false, Discovery);
-		if (!Result)
+		auto Discover = [&]() -> std::expected<void, FPackageCaptureError> {
+			auto Result = PackagePrivate::CapturePackage(Graph, Options, false, Discovery);
+			if (!Result) return Result;
+			if (!Graph.IsUnchanged())
+				return std::unexpected(FPackageCaptureError{.Reason = EPackageCaptureReason::DiscoveryMutation});
+			return {};
+		};
+		if (auto Result = Discover(); !Result) return Result;
+		if (Options.bCooking && !Options.bRetainEditorOnlyData)
 		{
-			return Result;
-		}
-		if (!PackagePrivate::HasFrozenPackageGraph(Package, FrozenObjects))
-		{
-			return std::unexpected(FPackageCaptureError{.Reason = EPackageCaptureReason::DiscoveryMutation});
-		}
-		if (Options.bCooking
-			&& !Options.bRetainEditorOnlyData)
-		{
-			if (!PackagePrivate::PruneUnreachableCookedObjects(Discovery, Objects))
-			{
-				return std::unexpected(FPackageCaptureError{.Reason = EPackageCaptureReason::CookGraph});
-			}
-			ObjectIds.clear();
-			for (size_t Index = 0; Index < Objects.size(); ++Index)
-				ObjectIds.emplace(Objects[Index], Index + 1);
-			Result = PackagePrivate::CapturePackage(
-				Objects, ObjectIds, Options, false, Discovery);
-			if (!Result)
-			{
-				return Result;
-			}
+			const auto Pruned = PackagePrivate::PruneUnreachableCookedObjects(Discovery, Graph);
+			if (!Pruned) return std::unexpected(Pruned.error());
+			// Dropped objects may have contributed imports, bulk fields or versions.
+			if (*Pruned)
+				if (auto Result = Discover(); !Result) return Result;
 		}
 		PackagePrivate::FCapturedPackage Captured;
-		Result = PackagePrivate::CapturePackage(
-			Objects, ObjectIds, Options, true, Captured);
-		if (!Result)
-		{
-			return Result;
-		}
-		if (!PackagePrivate::HasFrozenPackageGraph(Package, FrozenObjects)
-			|| !PackagePrivate::EqualManifest(Discovery, Captured))
+		if (auto Result = PackagePrivate::CapturePackage(Graph, Options, true, Captured); !Result) return Result;
+		if (!Graph.IsUnchanged() || !PackagePrivate::EqualManifest(Discovery, Captured))
 		{
 			return std::unexpected(FPackageCaptureError{.Reason = EPackageCaptureReason::EmissionMutation});
 		}
 
 		FDefaultDeltaPlan DeltaPlan;
 		FDefaultDeltaDiagnostic DeltaDiagnostic;
-		const EDefaultDeltaMode EffectiveDeltaMode =
-			Options.bCooking
-				|| (Options.SaveOverrides && !Options.SaveOverrides->IsEmpty())
-			? EDefaultDeltaMode::NoDelta : DeltaMode;
 		FArchiveState DeltaContext;
 		if (Options.bCooking)
 		{
@@ -1340,36 +1340,14 @@ namespace Durin
 			DeltaContext.bFilterEditorOnly = !Options.bRetainEditorOnlyData;
 			DeltaContext.Target = Options.Target;
 		}
-		bool bDeltaBuilt = true;
-		if (EffectiveDeltaMode == EDefaultDeltaMode::NoDelta)
-			bDeltaBuilt = BuildDefaultDeltaPlanForObjects(Objects, DeltaPlan, &DeltaDiagnostic, DeltaContext);
-		else for (DObject* Asset : Package->GetTopLevelAssets())
-		{
-			FDefaultDeltaPlan AssetPlan;
-			if (!BuildDefaultDeltaPlan(
-				Asset, EffectiveDeltaMode, AssetPlan, &DeltaDiagnostic, DeltaContext))
-			{
-				bDeltaBuilt = false;
-				break;
-			}
-			DeltaPlan.Objects.insert(DeltaPlan.Objects.end(),
-				std::make_move_iterator(AssetPlan.Objects.begin()),
-				std::make_move_iterator(AssetPlan.Objects.end()));
-		}
-		if (!bDeltaBuilt)
+		if (!BuildDefaultDeltaPlan(Graph.Objects, EffectiveDeltaMode, DeltaPlan, &DeltaDiagnostic, DeltaContext))
 		{
 			return std::unexpected(FPackageCaptureError{.Reason = EPackageCaptureReason::DefaultDelta, .Cause = DeltaDiagnostic});
 		}
-		std::erase_if(DeltaPlan.Objects, [&](const FDefaultDeltaObjectPlan& ObjectPlan) {
-			return !std::ranges::contains(Objects, ObjectPlan.Object);
-		});
-		const auto& CustomVersions = Captured.CustomVersions;
-		std::vector<DObject*> SelectedAssets;
-		for (DObject* Asset : Package->GetTopLevelAssets())
-			if (std::ranges::contains(Objects, Asset)) SelectedAssets.push_back(Asset);
+		if (!Graph.IsUnchanged())
+			return std::unexpected(FPackageCaptureError{.Reason = EPackageCaptureReason::EmissionMutation});
 		FPackageCaptureError LinkerError;
-		if (!PackagePrivate::BuildLinkerTables(Captured, Options, PackagePath, Objects,
-				DeltaPlan, CustomVersions, SelectedAssets, OutLinker, LinkerError))
+		if (!PackagePrivate::BuildLinkerTables(Captured, Options, PackagePath, Graph, DeltaPlan, OutLinker, LinkerError))
 		{
 			return std::unexpected(std::move(LinkerError));
 		}
@@ -1390,7 +1368,7 @@ namespace Durin
 		BuildDependencies.erase(std::unique(BuildDependencies.begin(), BuildDependencies.end()), BuildDependencies.end());
 		OutLinker.Metadata.Summary.PackageFlags |= Package->GetPackageFlags() & EPackageFlags::CookGenerated;
 		OutLinker.Metadata.BuildPackageDependencies = std::move(BuildDependencies);
-		if (OutExports) *OutExports = std::vector<FObjectKey>(Objects.begin(), Objects.end());
+		if (OutExports) *OutExports = FPackageExportSnapshot(Graph.Objects);
 		return {};
 	}
 

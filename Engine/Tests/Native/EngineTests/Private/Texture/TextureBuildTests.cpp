@@ -1856,14 +1856,15 @@ TEST(FVolumeTextureTests, Large128CubedSourcePlansSavesAndReloadsAsAtomicBulkDat
 
 	Durin::FDefaultDeltaPlan Plan;
 	Durin::FDefaultDeltaDiagnostic Diagnostic;
+	const std::array<Durin::DObject*, 1> SelectedObjects{Texture};
 	ASSERT_TRUE(Durin::BuildDefaultDeltaPlan(
-		Texture, Durin::EDefaultDeltaMode::Enabled, Plan, &Diagnostic))
+		SelectedObjects, Durin::EDefaultDeltaMode::Enabled, Plan, &Diagnostic))
 		<< "reason=" << static_cast<int>(Diagnostic.Reason)
 		<< " path=" << Diagnostic.LogicalPath;
 	EXPECT_LT(Plan.FieldCount, 100u);
 	Durin::FDefaultDeltaPlan NoDeltaPlan;
 	ASSERT_TRUE(Durin::BuildDefaultDeltaPlan(
-		Texture, Durin::EDefaultDeltaMode::NoDelta, NoDeltaPlan, &Diagnostic))
+		SelectedObjects, Durin::EDefaultDeltaMode::NoDelta, NoDeltaPlan, &Diagnostic))
 		<< "reason=" << static_cast<int>(Diagnostic.Reason)
 		<< " path=" << Diagnostic.LogicalPath;
 	EXPECT_LT(NoDeltaPlan.FieldCount, 100u);

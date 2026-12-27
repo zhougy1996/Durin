@@ -2,10 +2,8 @@
 #include "DObject/OverridableManager.h"
 
 #include "DObject/Class.h"
-#include "DObject/DObjectArray.h"
 #include "DObject/DurinPropertyTypes.h"
 #include "DObject/Object.h"
-#include "DObject/Package.h"
 #include "DObject/ObjectPtr.h"
 
 namespace Durin
@@ -1144,48 +1142,22 @@ namespace Durin
 		return true;
 	}
 
-	auto BuildDefaultDeltaPlanForObjects(std::span<DObject* const> IncludedObjects,
-		FDefaultDeltaPlan& OutPlan, FDefaultDeltaDiagnostic* OutDiagnostic,
-		const FArchiveState& Context) -> bool
+	static auto PlanCompleteObjects(std::span<DObject* const> Objects, FDefaultDeltaPlan& OutPlan,
+		FDefaultDeltaDiagnostic& Diagnostic, const FArchiveState& Context) -> bool
 	{
-		OutPlan.Reset();
-		OutPlan.Mode = EDefaultDeltaMode::NoDelta;
-		FDefaultDeltaDiagnostic Diagnostic;
-		auto Fail = [&]() {
-			OutPlan.Reset();
-			if (OutDiagnostic) *OutDiagnostic = Diagnostic;
-			return false;
-		};
-		std::vector<DObject*> Objects(IncludedObjects.begin(), IncludedObjects.end());
-		if (Objects.size() > DefaultDeltaMaxFields)
-		{
-			Diagnostic.Reason = EDefaultDeltaFailureReason::FieldLimit;
-			return Fail();
-		}
-		std::unordered_set<const DObject*> UniqueObjects;
-		for (const auto* Object : Objects)
-			if (!Object || Object->IsTemplateObject() || !Object->GetClass() || !UniqueObjects.insert(Object).second)
-			{
-				Diagnostic.Reason = EDefaultDeltaFailureReason::InvalidInput;
-				Diagnostic.LogicalPath = "<objects>";
-				return Fail();
-			}
-		std::ranges::sort(Objects, [](const DObject* Left, const DObject* Right) {
-			return Left->GetObjectPath() < Right->GetObjectPath();
-		});
 		for (DObject* Object : Objects)
 		{
 			std::vector<FDefaultDeltaFieldPlan> Discovery, Values;
 			if (!CaptureObject(Object, EArchivePurpose::Discovery, Discovery, Diagnostic, Context)
 				|| !CaptureObject(Object, Context.bCooking ? EArchivePurpose::CookedPackage
-					: EArchivePurpose::AuthoredPackage, Values, Diagnostic, Context)) return Fail();
+					: EArchivePurpose::AuthoredPackage, Values, Diagnostic, Context)) return false;
 			if (!FieldsCaptureShapeEquivalent(Discovery, Values))
 			{
 				Diagnostic.Reason = EDefaultDeltaFailureReason::ManifestMismatch;
-				return Fail();
+				return false;
 			}
 			std::vector<FAuthoredOverrideEntry> Replacements;
-			if (!Context.bCooking && !GatherValidReplacements(Object, Values, Diagnostic, Replacements)) return Fail();
+			if (!Context.bCooking && !GatherValidReplacements(Object, Values, Diagnostic, Replacements)) return false;
 			FPlannerContext Planner{OutPlan, Diagnostic, nullptr, Object, Replacements};
 			FDefaultDeltaObjectPlan ObjectPlan{.Object = Object};
 			for (FDefaultDeltaFieldPlan& Field : Values)
@@ -1194,7 +1166,7 @@ namespace Durin
 					Field.Descriptor.DeclaringType, Field.Descriptor.Name)};
 				Field.Value = Field.Value
 					? BuildPlannedValue(*Field.Value, Planner, 1, {}, Path) : nullptr;
-				if (!Field.Value) return Fail();
+				if (!Field.Value) return false;
 				Field.Baseline = EDefaultDeltaBaselineKind::None;
 				Field.Disposition = EDefaultDeltaDisposition::Emitted;
 				Field.Provenance = FindAuthoredIntent(Replacements, Path).value_or(EDefaultDeltaProvenance::Explicit);
@@ -1205,91 +1177,84 @@ namespace Durin
 			}
 			OutPlan.Objects.push_back(std::move(ObjectPlan));
 		}
-		if (OutDiagnostic) OutDiagnostic->Reset();
 		return true;
 	}
 
-	auto BuildDefaultDeltaPlan(DObject* RootObject, EDefaultDeltaMode Mode,
+	static auto PlanOrderedObjects(std::span<DObject* const> Objects, EDefaultDeltaMode Mode,
+		FDefaultDeltaPlan& OutPlan, FDefaultDeltaDiagnostic& Diagnostic, const FArchiveState& Context) -> bool
+	{
+		OutPlan.Reset();
+		OutPlan.Mode = Mode;
+		if (Objects.size() > DefaultDeltaMaxFields)
+		{
+			Diagnostic.Reason = EDefaultDeltaFailureReason::FieldLimit;
+			return false;
+		}
+		if (std::ranges::any_of(Objects, [](const DObject* Object) {
+			return !Object || Object->IsTemplateObject() || !Object->GetClass();
+		}))
+		{
+			Diagnostic.Reason = EDefaultDeltaFailureReason::InvalidInput;
+			Diagnostic.LogicalPath = "<objects>";
+			return false;
+		}
+		OutPlan.Objects.reserve(Objects.size());
+		if (Mode == EDefaultDeltaMode::NoDelta) return PlanCompleteObjects(Objects, OutPlan, Diagnostic, Context);
+
+		// Each dynamic root starts a new CDO correspondence. In pre-order, the
+		// next Outer either belongs to the current graph or resumes an ancestor.
+		struct FScope
+		{
+			DObject* Root;
+			FDefaultObjectGraphMap Graph;
+		};
+		std::vector<FScope> Scopes;
+		for (auto* Live : Objects)
+		{
+			const auto* Outer = Live->GetOuter();
+			while (!Scopes.empty() && Scopes.back().Root != Outer && !Scopes.back().Graph.FindTemplate(Outer))
+				Scopes.pop_back();
+
+			const auto* Default = Scopes.empty() ? nullptr : Scopes.back().Graph.FindTemplate(Live);
+			if (!Default)
+			{
+				auto& Scope = Scopes.emplace_back(FScope{.Root = Live});
+				Default = Live->GetClass()->GetDefaultObject();
+				if (!Default)
+				{
+					if (Live->GetClass() == DObject::StaticClass())
+					{
+						OutPlan.Objects.push_back({.Object = Live});
+						continue;
+					}
+					Diagnostic.Reason = EDefaultDeltaFailureReason::MissingClassDefault;
+					Diagnostic.LogicalPath = Live->GetClass()->GetQualifiedName().ToString();
+					return false;
+				}
+				FDefaultObjectGraphDiagnostic GraphDiagnostic;
+				if (!Scope.Graph.Build(Default, Live, &GraphDiagnostic))
+				{
+					Diagnostic.Reason = EDefaultDeltaFailureReason::DefaultObjectGraphFailure;
+					Diagnostic.GraphReason = GraphDiagnostic.Reason;
+					Diagnostic.LogicalPath = GraphDiagnostic.LogicalPath;
+					return false;
+				}
+			}
+			if (!PlanObjectPair(Live, Default, Scopes.back().Graph, OutPlan, Diagnostic, Context)) return false;
+		}
+		return true;
+	}
+
+	auto BuildDefaultDeltaPlan(std::span<DObject* const> Objects, EDefaultDeltaMode Mode,
 		FDefaultDeltaPlan& OutPlan, FDefaultDeltaDiagnostic* OutDiagnostic,
 		const FArchiveState& Context) -> bool
 	{
-		if (Context.bCooking) Mode = EDefaultDeltaMode::NoDelta;
-		OutPlan.Reset();
-		OutPlan.Mode = Mode;
 		FDefaultDeltaDiagnostic Diagnostic;
-		auto Fail = [&]() {
-			OutPlan.Reset();
-			if (OutDiagnostic) *OutDiagnostic = Diagnostic;
-			return false;
-		};
-		if (!RootObject || RootObject->IsTemplateObject() || !RootObject->GetClass())
-		{
-			Diagnostic.Reason = EDefaultDeltaFailureReason::InvalidInput;
-			Diagnostic.LogicalPath = "<root>";
-			return Fail();
-		}
-		if (Mode == EDefaultDeltaMode::NoDelta)
-		{
-			std::vector<DObject*> Objects{RootObject};
-			for (size_t Index = 0; Index < Objects.size(); ++Index)
-				for (DObject* Child : GDObjectArray.GetObjectsWithOuter(
-					Objects[Index], RootObject->GetPackage() && RootObject->GetPackage()->IsGraphPrivate()
-						? EObjectQueryScope::IncludeUnpublished : EObjectQueryScope::LiveOnly, false))
-					if (!Child->IsTemplateObject()) Objects.push_back(Child);
-			return BuildDefaultDeltaPlanForObjects(Objects, OutPlan, OutDiagnostic, Context);
-		}
-
-		std::vector<DObject*> Objects{RootObject};
-		for (size_t Index = 0; Index < Objects.size(); ++Index)
-		{
-			if (Objects.size() > DefaultDeltaMaxFields)
-			{ Diagnostic.Reason = EDefaultDeltaFailureReason::FieldLimit; return Fail(); }
-			for (DObject* Child : GDObjectArray.GetObjectsWithOuter(Objects[Index],
-				RootObject->GetPackage() && RootObject->GetPackage()->IsGraphPrivate()
-					? EObjectQueryScope::IncludeUnpublished : EObjectQueryScope::LiveOnly, false))
-				if (!Child->IsTemplateObject()) Objects.push_back(Child);
-		}
-		std::unordered_set<DObject*> PlannedObjects;
-		for (DObject* Root : Objects)
-		{
-			if (PlannedObjects.contains(Root)) continue;
-			const DObject* DefaultObject = Root->GetClass()->GetDefaultObject();
-			if (!DefaultObject)
-			{
-				// The intrinsic DObject identity node has no authored values or baseline.
-				if (Root->GetClass() == DObject::StaticClass())
-				{
-					OutPlan.Objects.push_back({.Object = Root});
-					PlannedObjects.insert(Root);
-					continue;
-				}
-				Diagnostic.Reason = EDefaultDeltaFailureReason::MissingClassDefault;
-				Diagnostic.LogicalPath = Root->GetClass()->GetQualifiedName().ToString();
-				return Fail();
-			}
-			FDefaultObjectGraphMap Graph;
-			FDefaultObjectGraphDiagnostic GraphDiagnostic;
-			if (!Graph.Build(DefaultObject, Root, &GraphDiagnostic))
-			{
-				Diagnostic.Reason = EDefaultDeltaFailureReason::DefaultObjectGraphFailure;
-				Diagnostic.GraphReason = GraphDiagnostic.Reason;
-				Diagnostic.LogicalPath = GraphDiagnostic.LogicalPath;
-				return Fail();
-			}
-			// Dynamic owned roots start their own CDO correspondence; their default
-			// children still inherit any changes made by that owning class.
-			for (DObject* Live : Objects)
-				if (const DObject* Default = Graph.FindTemplate(Live))
-				{
-					if (!PlanObjectPair(Live, Default, Graph, OutPlan, Diagnostic, Context)) return Fail();
-					PlannedObjects.insert(Live);
-				}
-		}
-		std::ranges::sort(OutPlan.Objects, [](const auto& Left, const auto& Right) {
-			return Left.Object->GetObjectPath() < Right.Object->GetObjectPath();
-		});
-		if (OutDiagnostic) OutDiagnostic->Reset();
-		return true;
+		if (Context.bCooking) Mode = EDefaultDeltaMode::NoDelta;
+		const bool Success = PlanOrderedObjects(Objects, Mode, OutPlan, Diagnostic, Context);
+		if (!Success) OutPlan.Reset();
+		if (OutDiagnostic) *OutDiagnostic = std::move(Diagnostic);
+		return Success;
 	}
 
 	auto AreDefaultDeltaPlansEquivalent(
