@@ -1563,17 +1563,18 @@ TEST(FMetalRHIHeadlessTests, GPUTimingAcrossSubmissionsIsReusableAndDrainsAtShut
 	}
 }
 
-TEST(FMetalRHIHeadlessTests, UnsetBackendDefaultsToMetal)
+TEST(FMetalRHIHeadlessTests, DefaultAndExplicitMetalStartTheSameBackend)
 {
 	using namespace Durin;
-	FScopedEnvironmentVariable Backend("DURIN_RHI_BACKEND", nullptr);
-	FScopedEnvironmentVariable Execution("DURIN_RHI_EXECUTION", "threaded");
-	std::optional<Durin::Testing::FScopedRHIEnvironment> DeviceScope(std::in_place, Durin::ERHIInitializationMode::Headless);
-	::Durin::Testing::RunOnRHIRenderingThreadForTests([&] {
-		EXPECT_EQ(GetActiveRHIBackend(), ERHIBackend::Metal);
-	});
-	DeviceScope.reset();
-	EXPECT_FALSE(GetActiveRHIBackend());
+	for (const char* Requested : std::array<const char*, 2>{nullptr, "metal"})
+	{
+		FScopedEnvironmentVariable Backend("DURIN_RHI_BACKEND", Requested);
+		{
+			Testing::FScopedRHIEnvironment Device(ERHIExecutionMode::Threaded);
+			EXPECT_EQ(GetActiveRHIBackend(), ERHIBackend::Metal);
+		}
+		EXPECT_FALSE(GetActiveRHIBackend());
+	}
 }
 
 namespace

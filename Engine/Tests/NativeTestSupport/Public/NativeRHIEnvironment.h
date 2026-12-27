@@ -16,15 +16,7 @@ namespace Durin::Testing
 
 		explicit FScopedRHIEnvironment(ERHIExecutionMode ExecutionMode,
 			ERHIInitializationMode Mode = ERHIInitializationMode::Headless)
-			: FScopedRHIEnvironment(ExecutionMode, [Mode] {
-				if (ResolveRHIBackend(std::getenv("DURIN_RHI_BACKEND")) != ResolveRHIBackend(nullptr))
-					throw std::runtime_error("Native tests require the host RHI backend.");
-				RHIInit(Mode);
-			})
-		{
-			if (GetActiveRHIBackend() != ResolveRHIBackend(nullptr))
-				throw std::runtime_error("RHI environment started an unexpected backend.");
-		}
+			: FScopedRHIEnvironment(ExecutionMode, [Mode] { RHIInit(Mode); }) {}
 
 		template<typename TStart>
 		FScopedRHIEnvironment(ERHIExecutionMode Mode, TStart&& Start)

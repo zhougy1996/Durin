@@ -9,10 +9,10 @@ Completed:
 
 ## Current Status
 
-Stage 0 inventory and Stage 1 implementation are complete on macOS.
-The test graph selects Metal for native execution. Fresh Win64 execution remains outstanding. Stage 2 owns runtime
-selection, which still permits explicit Vulkan on macOS. Game still ships
-both modules and the loader pending Stage 3.
+Stages 0–2 are implemented. macOS now selects Metal for Editor, Game and
+headless devices. Win64 retains Vulkan. Interactive Cocoa and fresh Win64
+acceptance remain outstanding. Stage 3 owns SDK discovery, the remaining
+Game loader copy rule and clean delivery verification.
 
 The [Stage 7J baseline](MetalRHIArchitectureAlignment.md#stage-7j-swiftshader-baseline)
 reproduced the same SwiftShader failures before and after the shared RHI
@@ -144,8 +144,8 @@ platform baselines wherever byte equality is meaningful.
 #### Stage 1 evidence
 
 The host selects the device. Shared fixtures no longer accept a backend
-argument or rewrite the backend environment. Until Stage 2 removes the
-macOS override, native test startup rejects a conflicting selection.
+argument or rewrite the backend environment. The temporary Stage 1 guard against a conflicting backend request was
+removed in Stage 2.
 Windows-only declarations account for excluded sources before target
 creation. No alias, second process or skip target replaces a retired name.
 
@@ -198,25 +198,72 @@ coverage does not close those gates. No performance claim is made.
 
 ### Stage 2: Close backend selection and presentation contracts
 
-- [ ] Align `RHI.dmodule`, `RHIGlobals.cpp`, startup callers and
+- [x] Align `RHI.dmodule`, `RHIGlobals.cpp`, startup callers and
   `RHIInitializationTests`. Resolve the macOS default and an explicit
   `metal` to the same backend. Reject unsupported requests, including
   `DURIN_RHI_BACKEND=vulkan`, before module loading. Use the ordinary
   unsupported-backend diagnostic. Never silently redirect a request.
-- [ ] Remove Vulkan surface creation from the macOS GLFW window, extension
+- [x] Remove Vulkan surface creation from the macOS GLFW window, extension
   discovery and layer setup. Eliminate Vulkan requirements from generic
   window contracts where only Windows needs them. Migrate native Windows
   callers without introducing a dummy macOS implementation.
-- [ ] Preserve main-thread ownership of `CAMetalLayer`, viewport recreation,
+- [x] Preserve main-thread ownership of `CAMetalLayer`, viewport recreation,
   presentation, shutdown and window-free headless startup. Keep authored
   and cooked Metal target selection consistent with the active device.
-- [ ] Update the [startup contract](../Runtime/Rendering/RHI/RHICapabilitiesAndVulkanStartup.md#startup-presentation-ownership)
+- [x] Update the [startup contract](../Runtime/Rendering/RHI/RHICapabilitiesAndVulkanStartup.md#startup-presentation-ownership)
   and launch guidance as selection changes. Retire obsolete backend
   overrides from scripts, presets and active workflows.
 
 Exit when Editor, Game and headless startup have one macOS backend,
 unsupported selection fails deterministically, and native Metal presentation
 and Windows Vulkan surface startup retain their existing behavior.
+
+#### Stage 2 evidence
+
+- RHI checks the optional exact name before loading its single host
+  module. The public multi-backend resolver and fixture preflight are
+  gone. `RHIInitializationTests` exercises the real failure path in child
+  processes. Metal headless tests start both the default and explicit
+  `metal` device and check shutdown.
+- ShaderBuild and Game use the host target identity. Offline shader Cook
+  passes the target enum directly, including Win64 compilation on Mac.
+  No Editor or Cook fixture mutates backend selection to set a format.
+- ApplicationCore installs the Cocoa layer on the main thread and returns
+  the typed presentation target. The GLFW extension query, Vulkan window
+  virtual, Mac surface ABI and layer settings were deleted. On Win64,
+  VulkanRHI requires the base surface extension and adds Win32 only for
+  windowed startup. It validates the registered HWND, creates the native
+  surface and still validates queue support per viewport.
+- The platform source test now verifies module source membership for both
+  hosts and the native presentation units. The old Win64 digest covered
+  456 files. The preflight found 1,034 current C++ units after migration.
+  The CMake script passed with the new ownership checks.
+
+Debug Editor and Game generated module maps contain MetalRHI and omit
+VulkanRHI. The Sandbox Game receipt lists no Vulkan module, product or
+prerequisite. The global project index still names VulkanRHI. The
+`GameVulkanLoader` copy target remains and the incremental output directory
+still contains old libraries. Stage 3 must check fresh and upgraded outputs.
+Stage 4 still owns device portability and submission cleanup.
+
+On Apple M4, macOS 27, Debug Editor and Game both built `all`.
+Nine Editor and five Game targets passed, including Metal viewport
+presentation, resize, recreation and release in headless fixtures.
+The first Game Cook rejected a stale Editor compatibility fingerprint.
+Rebuilding the host aligned both binaries with the Game receipt. A fresh
+16-package water Cook and cooked replay passed. After the final Win32
+edits, both full builds, Cook, five Editor and two Game targets passed.
+Reports are `s2debug.xml`, `s2game-Debug.xml`, `s2final-editor.xml` and
+`s2final-game.xml` in `Build/MacOSVulkanRetirement/`. No Release rerun
+was performed in this stage.
+
+The window lifecycle, application host and startup targets compiled.
+LaunchServices returned `-10827` during `NativeTestApplicationExecutionTests`
+discovery despite a matching arm64 executable and bundle entry. No Cocoa
+window case or product smoke ran. The application option was restored to
+off. Verify interactive startup, presentation and shutdown in an authorized
+session. Win64 compilation, missing-extension rejection and native surface
+creation still require Windows validation.
 
 ### Stage 3: Remove SDK, build and delivery dependencies
 

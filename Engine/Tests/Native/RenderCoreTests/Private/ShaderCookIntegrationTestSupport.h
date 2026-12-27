@@ -3,7 +3,6 @@
 #include "HAL/PlatformLibrary.h"
 #include "Misc/FilePath.h"
 #include "HAL/PlatformProcess.h"
-#include "NativeTestEnvironmentVariable.h"
 #include "Shader/IShaderBuildModule.h"
 
 #include "Modules/ModuleManager.h"
@@ -24,9 +23,8 @@
 
 namespace Durin
 {
-	static auto QualifyCompleteGameLibrary(bool Metal) -> void
+	static auto QualifyCompleteGameLibrary(EShaderTargetPlatform Platform) -> void
 	{
-	Durin::Testing::FScopedEnvironmentVariable Backend("DURIN_RHI_BACKEND", Metal ? "metal" : "vulkan");
 		GGameThreadId = FPlatformLTS::GetCurrentThreadId();
 		GIsGameThreadIdInitialized = true;
 		FShaderOperationResult Error;
@@ -50,13 +48,13 @@ namespace Durin
 		Durin::FByteBuffer First;
 		Durin::FByteBuffer Second;
 		ASSERT_TRUE(([&] {
-			return (CookCompletion = BuildCookedShaderLibrary((Metal ? EShaderTargetPlatform::MacOS : EShaderTargetPlatform::Win64), EShaderTargetProfile::Game, First))
-				&& (CookCompletion = BuildCookedShaderLibrary((Metal ? EShaderTargetPlatform::MacOS : EShaderTargetPlatform::Win64), EShaderTargetProfile::Game, Second));
+			return (CookCompletion = BuildCookedShaderLibrary(Platform, EShaderTargetProfile::Game, First))
+				&& (CookCompletion = BuildCookedShaderLibrary(Platform, EShaderTargetProfile::Game, Second));
 		})()) << CookCompletion.Error;
 		EXPECT_EQ(First, Second);
 
 		std::vector<FShaderRuntimeRequest> Requests;
-		ASSERT_TRUE((Error = FreezeShaderRuntimeInventory((Metal ? EShaderTargetPlatform::MacOS : EShaderTargetPlatform::Win64), EShaderTargetProfile::Game, Requests))) << std::string(Error.error());
+		ASSERT_TRUE((Error = FreezeShaderRuntimeInventory(Platform, EShaderTargetProfile::Game, Requests))) << std::string(Error.error());
 		ASSERT_FALSE(Requests.empty());
 		std::vector<const FShaderType*> RuntimeTypes;
 		ASSERT_TRUE((Error = GetShaderRuntimeRequestBuildTypes(Requests.front(), RuntimeTypes))) << std::string(Error.error());
@@ -72,7 +70,7 @@ namespace Durin
 		EXPECT_EQ(IShaderBuildModule::Get(), nullptr);
 		ASSERT_TRUE((Error = InitializeShaderData(FShaderDataConfiguration::Cooked(
 				std::filesystem::absolute(CookRoot).lexically_normal(),
-				Metal ? EShaderTargetPlatform::MacOS : EShaderTargetPlatform::Win64)))) << std::string(Error.error());
+				Platform)))) << std::string(Error.error());
 		for (const auto& Request : Requests)
 		{
 			ASSERT_TRUE((Error = GetShaderRuntimeRequestBuildTypes(Request, RuntimeTypes))) << std::string(Error.error());

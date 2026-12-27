@@ -32,10 +32,6 @@ namespace Durin
 		Metal
 	};
 
-	// Select one backend. Defaults are Metal on macOS and Vulkan elsewhere.
-	RHI_API auto ResolveRHIBackend(const char* ConfiguredBackend)
-		-> std::optional<ERHIBackend>;
-
 	// The successfully initialized production backend, independent of configuration.
 	// Uninitialized RHI and injected test backends have no production identity.
 	RHI_API auto GetActiveRHIBackend() -> std::optional<ERHIBackend>;

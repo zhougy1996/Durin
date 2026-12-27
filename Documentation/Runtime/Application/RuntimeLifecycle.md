@@ -4,7 +4,7 @@ Summary: Define application startup, frame execution, project admission, and shu
 
 Modules: Launch, Projects, ApplicationCore, Engine, MonaCore, Mona, MonaImGui
 
-Last reviewed: 2026-12-26
+Last reviewed: 2026-12-28
 
 This document defines Durin's process startup, frame entry, lifecycle
 integration boundaries, and explicit process-exit ordering.
@@ -557,9 +557,10 @@ This document owns only the module pass's placement in startup and process exit.
 
 ## Rendering And UI Integration
 
-RHI, VulkanRHI, RenderCore, Renderer, ApplicationCore, Mona, and an optional UI
-backend participate in the startup and exit order defined here. Launch, rather
-than Mona, owns concrete backend selection. Standalone runtime
+Launch starts ApplicationCore and Mona before RHI initialization.
+RHI loads the platform backend, MetalRHI on macOS or VulkanRHI on Win64.
+ShaderBuild and the Game loader select the host shader target independently
+of device creation. Standalone runtime
 window ownership belongs to `DGameEngine`; editor host and workspace ownership
 belongs to editor systems. Viewport composition is defined by
 [Viewport Rendering](../Rendering/Pipeline/ViewportRendering.md), and render/RHI command

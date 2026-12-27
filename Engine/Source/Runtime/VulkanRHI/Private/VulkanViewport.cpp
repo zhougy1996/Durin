@@ -7,7 +7,7 @@
 #include "VulkanCommon.h"
 #include "VulkanDynamicRHI.h"
 #include "VulkanDevice.h"
-#include "VulkanGenericPlatform.h"
+#include "VulkanPresentationSupport.h"
 #include "VulkanView.h"
 #include "VulkanContext.h"
 #include "VulkanSwapchain.h"
@@ -182,7 +182,7 @@ namespace Durin::VulkanRHI
 		uint64 SurfaceUs = 0;
 		{
 			FScopedMicrosecondTimer Timer(SurfaceUs);
-			Surface = FVulkanGenericPlatform::CreateSurface(
+			Surface = CreateWindowSurface(
 				InWindowHandle, FVulkanDynamicRHI::Get().RHIGetVkInstance());
 		}
 		if (!Surface) throw std::runtime_error("Vulkan window surface creation failed.");

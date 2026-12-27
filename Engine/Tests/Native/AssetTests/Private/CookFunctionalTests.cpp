@@ -10,7 +10,6 @@
 #include "Texture/Texture2DCompilationTestSupport.h"
 #include "Misc/UnifiedError.h"
 #include "NativePackageUnloadTestSupport.h"
-#include "NativeTestEnvironmentVariable.h"
 #include "NativeAssetBuildTestSupport.h"
 #include "RenderingThread.h"
 #include "Asset/Cook.h"
@@ -1750,7 +1749,6 @@ TEST_F(FCookFunctionalTests, PreservesSourcesAndPriorOutputsOnFailure)
 
 TEST_F(FCookFunctionalTests, CooksSavedFamiliesAndReusesValidatedOutputs)
 {
-	Durin::Testing::FScopedEnvironmentVariable Backend("DURIN_RHI_BACKEND", "vulkan");
 	const auto Fixture = Testing::CreateTestFixtureDirectory("CookFamilies");
 	struct FRestoreCacheRoot
 	{

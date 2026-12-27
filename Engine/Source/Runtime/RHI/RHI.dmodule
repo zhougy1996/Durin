@@ -10,8 +10,7 @@
             "VulkanRHI"
         ],
         "MacOS": [
-            "MetalRHI",
-            "VulkanRHI"
+            "MetalRHI"
         ]
     }
 }

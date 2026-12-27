@@ -119,8 +119,7 @@ namespace Durin::VulkanRHI
 
 
 	protected:
-		auto CreateInstance(
-			std::span<const std::string> SurfaceProviderRequiredExtensions) -> void;
+		auto CreateInstance(bool bWindowed) -> void;
 		auto CreateDebugMessenger() -> void;
 		auto DestroyDebugMessenger() -> void;
 		auto SelectDevice(bool bRequirePresentation) -> void;

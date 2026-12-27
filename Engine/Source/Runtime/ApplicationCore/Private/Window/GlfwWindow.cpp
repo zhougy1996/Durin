@@ -192,21 +192,6 @@ namespace Durin
 			return reinterpret_cast<FMessage>(objc_msgSend)(
 				Receiver, sel_registerName(SelectorName), Arguments...);
 		}
-
-		// vulkan_metal.h is gated by VK_USE_PLATFORM_METAL_EXT, while this
-		// module intentionally shares a platform-neutral PCH. Keep the exact
-		// extension ABI local instead of leaking that define across modules.
-		struct FMetalSurfaceCreateInfo
-		{
-			VkStructureType Type;
-			const void* Next;
-			VkFlags Flags;
-			const void* Layer;
-		};
-
-		using FCreateMetalSurface = VkResult (VKAPI_PTR *)(
-			VkInstance, const FMetalSurfaceCreateInfo*,
-			const VkAllocationCallbacks*, VkSurfaceKHR*);
 #endif
 
 		const std::unordered_map<int32, EKey> GlfwKeyMap = {
@@ -1124,9 +1109,9 @@ namespace Durin
 #endif
 	}
 
+#if defined(__APPLE__)
 	auto FGlfwWindow::PreparePresentationLayer() -> bool
 	{
-#if defined(__APPLE__)
 		if (pthread_main_np() == 0)
 		{
 			DURIN_ERROR(
@@ -1162,47 +1147,8 @@ namespace Durin
 		SendObjectiveCMessage<void>(Layer, "release");
 		PresentationLayer = Layer;
 		return true;
-#else
-		return true;
-#endif
 	}
-
-	void* FGlfwWindow::CreateVulkanSurface(void* InInstance) const
-	{
-		VkSurfaceKHR Surface;
-		auto VulkanInstance = static_cast<VkInstance>(InInstance);
-#if defined(__APPLE__)
-		if (PresentationLayer == nullptr)
-		{
-			DURIN_ERROR(
-				"Cannot create a macOS Vulkan surface before its Metal layer is prepared on the main thread.");
-			return nullptr;
-		}
-		const auto CreateMetalSurface = reinterpret_cast<FCreateMetalSurface>(
-			vkGetInstanceProcAddr(VulkanInstance, "vkCreateMetalSurfaceEXT"));
-		if (CreateMetalSurface == nullptr)
-		{
-			DURIN_ERROR(
-				"Vulkan instance does not expose vkCreateMetalSurfaceEXT.");
-			return nullptr;
-		}
-		FMetalSurfaceCreateInfo SurfaceInfo{
-			.Type = VK_STRUCTURE_TYPE_METAL_SURFACE_CREATE_INFO_EXT,
-			.Next = nullptr,
-			.Flags = 0,
-			.Layer = PresentationLayer};
-		if (CreateMetalSurface(
-				VulkanInstance, &SurfaceInfo, nullptr, &Surface) != VK_SUCCESS)
-#else
-		if (glfwCreateWindowSurface(VulkanInstance, GlfwWindow, nullptr, &Surface) != VK_SUCCESS)
 #endif
-		{
-			DURIN_ERROR("Failed to create window surface.");
-			return nullptr;
-		}
-
-		return Surface;
-	}
 
 	bool FGlfwWindow::IsMinimized() const
 	{

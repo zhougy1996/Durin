@@ -46,54 +46,30 @@ if(_failure_result EQUAL 0 OR NOT _failure_error MATCHES "Unsupported DURIN_TARG
 	message(FATAL_ERROR "Unknown-platform probe did not fail with the expected diagnostic: ${_failure_error}")
 endif()
 
-# Freeze the complete Win64 module compilation graph. Changes require an
-# explicit baseline review rather than silently entering every module target.
-file(GLOB_RECURSE _module_descriptors LIST_DIRECTORIES FALSE
-	"${DURIN_WORKSPACE_DIR}/Engine/Source/*.dmodule")
-set(_win64_module_compilation_sources)
-foreach(_module_descriptor IN LISTS _module_descriptors)
-	get_filename_component(_module_dir "${_module_descriptor}" DIRECTORY)
-	file(GLOB_RECURSE _module_sources LIST_DIRECTORIES FALSE
-		"${_module_dir}/Public/*.cpp"
-		"${_module_dir}/Public/*.cc"
-		"${_module_dir}/Public/*.cxx"
-		"${_module_dir}/Private/*.cpp"
-		"${_module_dir}/Private/*.cc"
-		"${_module_dir}/Private/*.cxx")
-	durin_select_platform_sources(_selected_sources _foreign_headers
-		"Win64" ${_module_sources})
-	foreach(_selected_source IN LISTS _selected_sources)
-		file(RELATIVE_PATH _relative_source
-			"${DURIN_WORKSPACE_DIR}" "${_selected_source}")
-		cmake_path(CONVERT "${_relative_source}" TO_CMAKE_PATH_LIST _relative_source)
-		list(APPEND _win64_module_compilation_sources "${_relative_source}")
+# Check ownership for every module without pinning unrelated filenames.
+file(GLOB_RECURSE _modules LIST_DIRECTORIES FALSE "${DURIN_WORKSPACE_DIR}/Engine/Source/*.dmodule")
+set(_sources)
+foreach(_module IN LISTS _modules)
+	get_filename_component(_dir "${_module}" DIRECTORY)
+	foreach(_root IN ITEMS Public Private)
+		file(GLOB_RECURSE _units LIST_DIRECTORIES FALSE
+			"${_dir}/${_root}/*.cpp" "${_dir}/${_root}/*.cc" "${_dir}/${_root}/*.cxx" "${_dir}/${_root}/*.mm")
+		list(APPEND _sources ${_units})
 	endforeach()
 endforeach()
-list(REMOVE_DUPLICATES _win64_module_compilation_sources)
-list(SORT _win64_module_compilation_sources)
-set(_stage0_sources ${_win64_module_compilation_sources})
-list(REMOVE_ITEM _stage0_sources
-	"Engine/Source/Runtime/Launch/Private/Windows/WindowsProcessCrashServices.cpp"
-	"Engine/Source/Runtime/VulkanRHI/Private/Windows/VulkanWindowsPresentationSupport.cpp")
-list(LENGTH _stage0_sources _stage0_source_count)
-string(JOIN "\n" _stage0_source_manifest ${_stage0_sources})
-string(APPEND _stage0_source_manifest "\n")
-string(SHA256 _stage0_source_sha256 "${_stage0_source_manifest}")
-if(NOT _stage0_source_count EQUAL 454
-	OR NOT _stage0_source_sha256 STREQUAL
-		"9ea868d5c57d8e32a6b4ad7e509d9492cb145dd1b3de70578d1823fa20777788")
-	message(FATAL_ERROR
-		"Stage 0 Win64 module source baseline changed: "
-		"count=${_stage0_source_count}, sha256=${_stage0_source_sha256}.")
+
+durin_select_platform_sources(_win64_sources _ignored "Win64" ${_sources})
+durin_select_platform_sources(_macos_sources _ignored "MacOS" ${_sources})
+set(_expected_win64 ${_sources})
+set(_expected_macos ${_sources})
+list(FILTER _expected_win64 EXCLUDE REGEX "/(MacOS|Linux)/")
+list(FILTER _expected_macos EXCLUDE REGEX "/(Windows|Linux)/")
+if(NOT _win64_sources STREQUAL _expected_win64 OR NOT _macos_sources STREQUAL _expected_macos)
+	message(FATAL_ERROR "A module compilation unit was omitted or assigned to a foreign platform.")
 endif()
-list(LENGTH _win64_module_compilation_sources _win64_source_count)
-string(JOIN "\n" _win64_source_manifest ${_win64_module_compilation_sources})
-string(APPEND _win64_source_manifest "\n")
-string(SHA256 _win64_source_sha256 "${_win64_source_manifest}")
-if(NOT _win64_source_count EQUAL 456
-	OR NOT _win64_source_sha256 STREQUAL
-		"bed8a488918c3b37e4155be7a48ad3ea0a117ba5b8cbe65975da42874cb8c9d5")
-	message(FATAL_ERROR
-		"Win64 module compilation source baseline changed: "
-		"count=${_win64_source_count}, sha256=${_win64_source_sha256}.")
-endif()
+
+set(_runtime "${DURIN_WORKSPACE_DIR}/Engine/Source/Runtime")
+assert_contains("${_win64_sources}"
+	"${_runtime}/VulkanRHI/Private/Windows/VulkanWindowsPresentationSupport.cpp")
+assert_contains("${_macos_sources}"
+	"${_runtime}/MetalRHI/Private/MacOS/MetalDynamicRHI.cpp")

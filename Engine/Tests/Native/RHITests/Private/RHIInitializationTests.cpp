@@ -1,4 +1,5 @@
 #include "NativeRHIEnvironment.h"
+#include "NativeTestEnvironmentVariable.h"
 #include "NativeTaskEnvironment.h"
 #include "Tasks/TaskScheduler.h"
 #include <gtest/gtest.h>
@@ -341,19 +342,22 @@ namespace Durin
 			ERHIExecutionMode::Threaded);
 	}
 
-	TEST(FRHIInitializationTests, BackendSelectionUsesPlatformDefaultAndRequiresExactOverride)
+	TEST_F(FRHILifecycleDeathTest, RejectsUnsupportedBackendBeforeModuleLoading)
 	{
 #if defined(__APPLE__)
-		EXPECT_EQ(ResolveRHIBackend(nullptr), ERHIBackend::Metal);
+		constexpr const char* Invalid[] = {"vulkan", "", "Metal", "unknown"};
 #else
-		EXPECT_EQ(ResolveRHIBackend(nullptr), ERHIBackend::Vulkan);
+		// _putenv_s removes a variable when given an empty value.
+		constexpr const char* Invalid[] = {"metal", "Vulkan", "unknown"};
 #endif
-		EXPECT_FALSE(GetActiveRHIBackend());
-		EXPECT_EQ(ResolveRHIBackend("vulkan"), ERHIBackend::Vulkan);
-		EXPECT_EQ(ResolveRHIBackend("metal"), ERHIBackend::Metal);
-		EXPECT_FALSE(ResolveRHIBackend(""));
-		EXPECT_FALSE(ResolveRHIBackend("Metal"));
-		EXPECT_FALSE(ResolveRHIBackend("unknown"));
+		for (const char* Requested : Invalid)
+		{
+			SCOPED_TRACE(Requested);
+			EXPECT_DEATH(([](const char* Value) {
+				Testing::FScopedEnvironmentVariable Backend("DURIN_RHI_BACKEND", Value);
+				RHIInit(ERHIInitializationMode::Headless);
+			}(Requested)), "RHI initialization failed: Unsupported DURIN_RHI_BACKEND");
+		}
 	}
 
 	TEST(FRHIInitializationTests, TextureLimitsSelectShapeAndCountCubeFaces)

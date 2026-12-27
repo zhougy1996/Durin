@@ -2,7 +2,7 @@
 
 Summary: Define the reproducible RHI, RDG, and Renderer performance qualification selection, measurement ownership, authority, and comparison rules.
 
-Last reviewed: 2026-12-26
+Last reviewed: 2026-12-28
 
 ## Selection
 
@@ -56,7 +56,7 @@ Run the Release Editor preset above with Tracy off. Run this command three
 times with separate report names, in a quiet GPU window.
 
 ```bash
-DURIN_TEST_KEEP_WORK=1 DURIN_RHI_BACKEND=metal DURIN_RHI_VALIDATION=off ./DevTool test MetalReassociationTests --preset MacOS-arm64-Release-DurinEditor --test-jobs 1 --report Build/MetalOrder-1.xml
+DURIN_TEST_KEEP_WORK=1 DURIN_RHI_VALIDATION=off ./DevTool test MetalReassociationTests --preset MacOS-arm64-Release-DurinEditor --test-jobs 1 --report Build/MetalOrder-1.xml
 ```
 
 The target compiles mounted shaders through ShaderBuild. The ordered variant

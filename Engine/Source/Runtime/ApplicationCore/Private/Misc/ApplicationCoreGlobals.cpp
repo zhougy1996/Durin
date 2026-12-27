@@ -1,7 +1,6 @@
 #include "ApplicationCoreGlobals.h"
 
 #include "Application/GenericApplication.h"
-#include "Misc/GlfwVulkanInitialization.h"
 #include "ThirdParty/Glfw/GlfwCommon.h"
 #include "Window/GlfwWindow.h"
 
@@ -16,22 +15,6 @@ namespace Durin
 			#ifdef _WIN32
 			SetConsoleOutputCP(CP_UTF8);
 			#endif
-		}
-
-		auto DiscoverVulkanSurfaceRequirements()
-			-> FVulkanSurfaceRequirementsResult
-		{
-			FGlfwVulkanExtensionQueryResult Result =
-				QueryRequiredGlfwVulkanInstanceExtensions(
-					[](uint32_t* Count) {
-						return glfwGetRequiredInstanceExtensions(Count);
-					},
-					[](const char** Description) {
-						return glfwGetError(Description);
-					});
-			return {
-				.RequiredInstanceExtensions = std::move(Result.Extensions),
-				.Diagnostic = std::move(Result.Diagnostic)};
 		}
 	}
 
@@ -61,19 +44,6 @@ namespace Durin
 	auto IsApplicationCoreInitialized() -> bool
 	{
 		return GApplicationCoreInitializationCount > 0;
-	}
-
-	auto GetVulkanSurfaceRequirements()
-		-> FVulkanSurfaceRequirementsResult
-	{
-		if (!IsApplicationCoreInitialized())
-		{
-			return {
-				.Diagnostic =
-					"Vulkan surface requirements were queried before ApplicationCore initialization."};
-		}
-
-		return DiscoverVulkanSurfaceRequirements();
 	}
 
 	auto ShutdownApplicationCore() -> void

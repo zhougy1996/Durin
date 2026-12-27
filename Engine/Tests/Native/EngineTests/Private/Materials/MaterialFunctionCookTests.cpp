@@ -1,7 +1,6 @@
 #include <gtest/gtest.h>
 #include "NativeDObjectTestSupport.h"
 #include "Asset/OfflinePreparation.h"
-#include "NativeTestEnvironmentVariable.h"
 #include "Asset/Load.h"
 #include "DObject/Package.h"
 #include "Misc/UnifiedError.h"
@@ -73,7 +72,6 @@ TEST(FMaterialFunctionCookTests, NestedSurfaceReopensAndCooksFromTheMaterialRoot
 
 TEST(FMaterialFunctionCookTests, StructuralNormalParentRoundTripsDuplicates)
 {
-	Durin::Testing::FScopedEnvironmentVariable Backend("DURIN_RHI_BACKEND", "vulkan");
 	using namespace Durin;
 	using namespace Durin::AssetForge::Builtins;
 	FScopedOfflinePreparation Offline;
@@ -115,7 +113,6 @@ TEST(FMaterialFunctionCookTests, StructuralNormalParentRoundTripsDuplicates)
 
 TEST(FMaterialFunctionCookTests, StandardMaterialFixtureReopensWithFunctionAssets)
 {
-	Durin::Testing::FScopedEnvironmentVariable Backend("DURIN_RHI_BACKEND", "vulkan");
 	using namespace Durin;
 	FScopedOfflinePreparation Offline;
 	const auto Root = Testing::CreateTestFixtureDirectory("CookStandardMaterialFixture");

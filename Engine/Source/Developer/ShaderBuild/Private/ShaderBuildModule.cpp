@@ -3,7 +3,7 @@
 #include "Modules/ModuleManager.h"
 #include "Shader/IShaderBuildModule.h"
 #include "Shader/ShaderData.h"
-#include "RHIGlobals.h"
+#include "Misc/TargetIdentity.h"
 #include "ShaderBuild/ShaderPaths.h"
 #include "ShaderBuilder.h"
 #include "ShaderLibraryProducer.h"
@@ -118,10 +118,7 @@ namespace Durin
 			FShaderPaths::InitDefaultMountPoints();
 			SourceChanges = std::make_unique<FShaderSourceChanges>();
 			Builder = std::make_unique<FShaderBuilder>();
-			const auto Backend = ResolveRHIBackend(std::getenv("DURIN_RHI_BACKEND"));
-			requiref(Backend.has_value(), "Invalid RHI backend for ShaderBuild startup");
-			const auto TargetPlatform = *Backend == ERHIBackend::Metal
-				? EShaderTargetPlatform::MacOS : EShaderTargetPlatform::Win64;
+			const auto TargetPlatform = ToShaderTargetPlatform(GetHostCookPlatform()).value();
 			const auto Result = InitializeShaderData(
 				FShaderDataConfiguration::Authored(TargetPlatform));
 			requiref(Result,

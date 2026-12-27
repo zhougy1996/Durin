@@ -17,6 +17,7 @@
 #include "Asset/Load.h"
 #include "RHI.h"
 #include "RHIGlobals.h"
+#include "Misc/TargetIdentity.h"
 #include "Mona.h"
 #include "Rendering/MonaReview.h"
 #include "Client/SceneViewport.h"
@@ -179,10 +180,7 @@ namespace Durin
 		if (const char* Warmup = std::getenv("DURIN_MATERIAL_SHADER_WARMUP"); Warmup && std::string_view(Warmup) == "1")
 			StartMaterialCompilerEnvironmentWarmup();
 #else
-		const auto Backend = ResolveRHIBackend(std::getenv("DURIN_RHI_BACKEND"));
-		if (!Backend) ExitOnStartupFailure("RHI", "Invalid DURIN_RHI_BACKEND.");
-		const auto ShaderPlatform = *Backend == ERHIBackend::Metal
-			? EShaderTargetPlatform::MacOS : EShaderTargetPlatform::Win64;
+		const auto ShaderPlatform = ToShaderTargetPlatform(GetHostCookPlatform()).value();
 		if (const auto Result = InitializeShaderData(FShaderDataConfiguration::Cooked(CookedMountRoot, ShaderPlatform)); !Result)
 			ExitOnStartupFailure("Cooked shader data", Result.error().c_str());
 #endif
