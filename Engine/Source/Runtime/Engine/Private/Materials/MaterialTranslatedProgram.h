@@ -4,6 +4,7 @@
 
 #if DURIN_WITH_EDITOR
 #include "RHIDefinitions.h"
+#include "Shader/MaterialShader.h"
 #include "Shader/ShaderParameterSchema.h"
 #include "Shader/ShaderCompilerCore.h"
 
@@ -31,8 +32,7 @@ namespace Durin
 	{
 		struct FEntry
 		{
-			// Shader types and their registered descriptors have process lifetime.
-			const FMaterialShaderEntryDescriptor* Descriptor = nullptr;
+			FMaterialShaderEntryDescriptor Descriptor;
 			FMaterialEntryRootSelection Roots;
 			std::vector<std::string> SourceRoots;
 			auto UsesSource(std::string_view Path) const -> bool
@@ -140,7 +140,7 @@ namespace Durin
 	};
 
 	ENGINE_API auto GenerateWholeMaterialSlang(const FMaterialTranslatedProgram& Translation) -> FMaterialSourceGenerationResult;
-	ENGINE_API auto PrepareMaterialShaderJobs(const FMaterialTranslatedProgram& Translation)
+	ENGINE_API auto PrepareMaterialShaderJobs(FMaterialTranslatedProgram& Translation)
 		-> std::expected<std::vector<FGeneratedShaderCompileRequest>, std::string>;
 	auto ResolveMaterialExpressionDependencies(const DMaterialInterface& Material, FMaterialCompilerEnvironment& Environment)
 		-> std::expected<void, std::string>;
@@ -160,7 +160,7 @@ namespace Durin
 
 	auto PrepareMaterialProgram(const MIR::FGraphSnapshot& Input, const FMaterialCompilerEnvironment& Environment,
 		const FMaterialShaderMapLayout& Selection) -> FMaterialProgramPreparationResult;
-	auto FinalizeMaterialCompilationOutput(FMaterialTranslatedProgram& Output, std::span<const FMaterialCompiledShader> Stages,
+	auto FinalizeMaterialCompilationOutput(FMaterialTranslatedProgram& Output, std::span<const FShaderCode> Stages,
 		std::span<const FShaderCompilerOutput> Products,
 		std::vector<FMaterialProgramDiagnostic>& Diagnostics) -> bool;
 	auto BuildMaterialCompilationOutput(FMaterialTranslatedProgram& Result, FUniformProgram Uniforms,

@@ -94,28 +94,21 @@ namespace Durin
 		}
 		auto operator==(const FMaterialEntryRequirements&) const -> bool = default;
 	};
-	struct FMaterialMeshPermutation
-	{
-		std::string VertexFactoryType;
-		uint32 MeshPassKey = 0;
-		uint32 MeshPermutationId = 0;
-		auto operator==(const FMaterialMeshPermutation&) const -> bool = default;
-	};
-
 	// Owned execution identity and analyzed requirements, independent of worker order.
 	struct FMaterialShaderEntryRequest
 	{
 		FMaterialShaderPermutationIdentity Shader;
-		std::optional<FMaterialMeshPermutation> Mesh;
+		std::string VertexFactoryType;
 		FMaterialEntryRequirements Requirements;
 		FShaderBindingContent Content;
+		uint32 ResourceIndex = INDEX_NONE_U32;
 		auto MatchesVariant(const FMaterialShaderVariant& Variant) const -> bool
 		{
 			return Shader.ShaderType == Variant.ShaderType && Shader.PermutationId == Variant.PermutationId
-				&& (Mesh ? Mesh->VertexFactoryType == Variant.VertexFactoryType : Variant.VertexFactoryType.empty());
+				&& VertexFactoryType == Variant.VertexFactoryType;
 		}
 		auto GetVariant() const -> FMaterialShaderVariant
-		{ return {Shader.ShaderType, Shader.PermutationId, Mesh ? Mesh->VertexFactoryType : std::string{}}; }
+		{ return {Shader.ShaderType, Shader.PermutationId, VertexFactoryType}; }
 		auto operator==(const FMaterialShaderEntryRequest&) const -> bool = default;
 	};
 	// Shared uniform binding contract produced by material translation.
@@ -186,13 +179,6 @@ namespace Durin
 			return {Target, Quality, FeatureLevel, bIncludeEditorPasses};
 		}
 	};
-	struct FMaterialCompiledShader
-	{
-		FShaderCode Stage;
-		// Shared fragment instances refer to the canonical vertex resource for each factory.
-		std::vector<uint32> FactorySlots;
-	};
-
 	// Only these fields cross the publication boundary.
 	struct FMaterialShaderMapContent
 	{
@@ -201,7 +187,7 @@ namespace Durin
 		std::vector<FMaterialCompilerDependency> Dependencies;
 #endif
 		// Authored stages or unpublished Cooked input. Shared maps transfer metadata to ShaderContent.
-		std::vector<FMaterialCompiledShader> CompiledShaders;
+		std::vector<FShaderCode> CompiledShaders;
 		FMaterialShaderMapId ShaderMapId;
 		FShaderTargetIdentity Target;
 		uint32 PassContractVersion = MaterialPassContractVersion;
@@ -234,10 +220,11 @@ namespace Durin
 		auto GetCompilationOutput() const -> const FMaterialCompilationOutput& { return CompilationOutput; }
 
 		// Pass processors supply their selected shader type. Shared vertex entries serve multiple passes.
-		auto FindCompiledShader(const FMaterialShaderVariant& Variant) const -> const FMaterialCompiledShader*
+		auto FindCompiledShader(const FMaterialShaderVariant& Variant) const -> const FShaderCode*
 		{
-			for (size_t I = 0; I < CompiledShaders.size(); ++I)
-				if (CompilationOutput.Entries[I].MatchesVariant(Variant)) return &CompiledShaders[I];
+			for (const auto& Entry : CompilationOutput.Entries)
+				if (Entry.MatchesVariant(Variant) && Entry.ResourceIndex < CompiledShaders.size())
+					return &CompiledShaders[Entry.ResourceIndex];
 			return nullptr;
 		}
 		ENGINE_API auto TryGetShaders(const FMaterialShaderTypes& Types, const FVertexFactoryType* Factory,

@@ -64,7 +64,7 @@ namespace Durin::Testing
 		return GenerateWholeMaterialSlang(Translation);
 	}
 
-	inline auto InspectStageRequests(const FMaterialTranslatedProgram& Translation) -> std::vector<FGeneratedShaderCompileRequest>
+	inline auto InspectStageRequests(FMaterialTranslatedProgram Translation) -> std::vector<FGeneratedShaderCompileRequest>
 	{
 		if (!Translation)
 		{

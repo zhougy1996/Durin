@@ -92,7 +92,7 @@ namespace Durin
 			Preparation.Primary = std::move(*Bulk);
 			for (const auto& Resource : Work->Resources)
 				for (const auto& Shader : Resource->GetGameThreadShaderMap()->CompiledShaders)
-					Preparation.MaterialShaderCode.try_emplace(Shader.Stage.GetCodeHash(), Shader.Stage.GetCode());
+					Preparation.MaterialShaderCode.try_emplace(Shader.GetCodeHash(), Shader.GetCode());
 			return true;
 		};
 

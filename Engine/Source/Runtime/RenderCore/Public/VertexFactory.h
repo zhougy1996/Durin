@@ -118,12 +118,8 @@ namespace Durin
 		auto HasPSOPrecacheVertexFetchElements() const -> bool { return GetPSOPrecacheVertexFetchElementsFunction != nullptr; }
 		RENDERCORE_API auto GetPSOPrecacheVertexFetchElements(EVertexInputStreamType StreamType,
 			FVertexDeclarationElementList& Elements) const -> void;
-		auto GetVertexShader() const -> const FShaderType* { return VertexShader; }
 
 	private:
-		friend class FShaderType;
-		// Linked by the default vertex shader during static shader type initialization.
-		mutable const FShaderType* VertexShader = nullptr;
 		FVertexFactoryShaderDescription ShaderDescription;
 		std::string Name;
 		EVertexFactoryFlags Flags = EVertexFactoryFlags::None;

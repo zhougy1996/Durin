@@ -232,11 +232,11 @@ TEST(FMaterialCookTests, StaticSwitchAndTextureOverridesCookWithTheirDependencie
 			ASSERT_EQ(Program.Loads.size(), 1u);
 			EXPECT_TRUE(std::ranges::contains(Program.Instructions, EPreshaderOpcode::Add, &FPreshaderInstruction::Op));
 			if (HighStages)
-				for (const auto& Shader : Map.CompiledShaders) HighStages->insert(Shader.Stage.GetCodeHash());
+				for (const auto& Shader : Map.CompiledShaders) HighStages->insert(Shader.GetCodeHash());
 			Expected += Map.ShaderMapId.ToString() + " ";
-			const auto* Stage = Map.FindCompiledShader({"FSurfaceFragmentShader", 0, {}});
+			const auto* Stage = Map.FindCompiledShader({"FSurfaceFragmentShader", 0, "LocalVertexFactory"});
 			ASSERT_TRUE(Stage);
-			Expected += Stage->Stage.GetCodeHash().ToString() + "\n";
+			Expected += Stage->GetCodeHash().ToString() + "\n";
 		}
 		ASSERT_TRUE(FFileHelper::SaveArrayToFile(std::as_bytes(std::span(Expected)), Output / "expected-maps.txt"));
 	};

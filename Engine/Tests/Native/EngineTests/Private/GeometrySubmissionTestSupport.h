@@ -225,7 +225,7 @@ namespace Durin::Tests
 		{
 			return {.Entry = EMaterialShaderEntry::LocalVertex,
 				.GetRequiredProperties = MaterialShaderInputs::WorldPositionOffset,
-				.GeometryUsage = 1, .PassUsage = 15, .VertexFactory = GetQualificationType(), .AdditionalPermutationIds = {1}};
+				.GeometryUsage = 1, .PassUsage = 15, .AdditionalPermutationIds = {1}};
 		}
 		BEGIN_SHADER_PARAMETERS(FQualificationVertexShader)
 #include "Material/ViewParameters.inl"
@@ -249,7 +249,6 @@ namespace Durin::Tests
 		{
 			auto D = FQualificationVertexShader::GetMaterialCompilationDescription();
 			D.PassUsage = 13;
-			D.VertexFactory = GetForwardQualificationType();
 			D.AdditionalPermutationIds.clear();
 			return D;
 		}

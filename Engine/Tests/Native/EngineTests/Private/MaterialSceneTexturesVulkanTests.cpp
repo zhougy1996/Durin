@@ -291,7 +291,7 @@ TEST(FMaterialSceneTextureVulkanTests, SourceFreeInputsOwnRDGLifetimesAcrossFilt
 			if (Depth) EXPECT_EQ(Parameters->Scene.MaterialSceneDepth->Texture, DepthHandle);
 			const auto OutputHandle = Parameters->RenderTargets[0].Texture;
 			const FShaderRHIRef Vertex(VertexMap.GetShader(VertexTypes[0])->GetOrCreateRHIShader());
-			const auto Fragment = GDynamicRHI->RHICreateShader(Program.CompiledShaders[0].Stage);
+			const auto Fragment = GDynamicRHI->RHICreateShader(Program.CompiledShaders[Entry.ResourceIndex]);
 			ASSERT_TRUE(Vertex); ASSERT_TRUE(Fragment);
 			FGraphicsPipelineStateInitializer Init; Init.BoundShaders={Vertex,Fragment};
 			Init.VertexDeclaration=Geometry.GetVertexDeclaration_RenderThread();

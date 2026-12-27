@@ -71,7 +71,7 @@ namespace Durin
 		std::string& OutSource, const FLinkedMaterialEvaluation& Evaluation, const FMaterialShaderVariant* Variant = nullptr,
 		const FMaterialShaderMapLayout::FEntry* Resolved = nullptr) -> std::expected<void, std::string>
 	{
-		const auto* Entry = Resolved ? Resolved->Descriptor : nullptr;
+		const auto* Entry = Resolved ? &Resolved->Descriptor : nullptr;
 		OutSource.clear();
 		const bool VertexEntry = Entry && Entry->Frequency == EShaderFrequency::Vertex;
 		const auto& Plan = Entry ? Evaluation.Entries.at(*Variant) : Evaluation.WholePixel;
@@ -90,7 +90,7 @@ namespace Durin
 		else if (!Evaluation.Entries.empty())
 			for (const auto& [Name, Projection] : Evaluation.Entries)
 			{
-				const auto* Descriptor = FindMaterialShaderEntry(Name.ShaderType);
+				const auto Descriptor = ResolveMaterialShaderEntry(Name);
 				if (!Descriptor) return std::unexpected("Material shader entry is unavailable: " + Name.ShaderType);
 				Descriptors.push_back(*Descriptor);
 			}
@@ -100,7 +100,7 @@ namespace Durin
 		{
 			if (Descriptor.Domain != IR.GetDomain()) continue;
 			if (!Descriptor.PassSource.empty()) PassSources.insert(Descriptor.PassSource);
-			if (!Descriptor.VertexFactory) continue;
+			if (Descriptor.Frequency != EShaderFrequency::Vertex || !Descriptor.VertexFactory) continue;
 			const auto& Factory = Descriptor.VertexFactory->GetShaderDescription();
 			Modules.insert(Factory.ShaderModules.begin(), Factory.ShaderModules.end());
 			VertexIncludes.insert(Factory.MaterialEntryInclude);
@@ -699,7 +699,7 @@ float3x3 MaterialTangentToWorld(VSOutput input)
 			return std::unexpected(Generated.error());
 		Request.VirtualPath = "/Generated/MaterialStages/" + FXxHash128::HashBuffer(Request.Source).ToString();
 		Request.EntryPoints = {Contract.Shader.EntryPoint}; Request.Frequencies = {Contract.Shader.Frequency};
-		for (const auto& Field : Resolved.Descriptor->Fields())
+		for (const auto& Field : Resolved.Descriptor.Fields())
 			if (Field.StaticUniform.Slot != ERHIUniformBufferStaticSlot::Count)
 				Request.StaticUniforms.emplace(Field.ShaderName, Field.StaticUniform);
 		Request.Macros = Resolved.Macros;
@@ -710,17 +710,20 @@ float3x3 MaterialTangentToWorld(VSOutput input)
 		return Request;
 	}
 
-	auto PrepareMaterialShaderJobs(const FMaterialTranslatedProgram& Translation) -> std::expected<std::vector<FGeneratedShaderCompileRequest>, std::string>
+	auto PrepareMaterialShaderJobs(FMaterialTranslatedProgram& Translation) -> std::expected<std::vector<FGeneratedShaderCompileRequest>, std::string>
 	{
 		if (!Translation) return std::unexpected("Material translation is unavailable.");
 		std::vector<FGeneratedShaderCompileRequest> Jobs;
 		Jobs.reserve(Translation.Entries.size());
-		for (const auto& Contract : Translation.Entries)
+		for (auto& Contract : Translation.Entries)
 		{
 			const FMaterialIRToSlangTranslation Translator{Translation, Contract};
 			auto Request = Translator.Generate();
 			if (!Request) return std::unexpected("Failed to generate material shader entry: " + Contract.Shader.ShaderType + ". " + Request.error());
-			Jobs.push_back(std::move(*Request));
+			// Compare the entire generated request, including the verified dependency closure.
+			const auto Existing = std::ranges::find(Jobs, *Request);
+			Contract.ResourceIndex = uint32(Existing - Jobs.begin());
+			if (Existing == Jobs.end()) Jobs.push_back(std::move(*Request));
 		}
 		return Jobs;
 	}

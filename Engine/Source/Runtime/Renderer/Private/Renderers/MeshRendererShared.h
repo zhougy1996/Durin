@@ -35,7 +35,7 @@ namespace Durin::RendererPrivate
 	public:
 			static auto GetMaterialCompilationDescription() -> FMaterialShaderEntryDescriptor
 			{ return {.Entry = EMaterialShaderEntry::LocalVertex,
-				.GetRequiredProperties = MaterialShaderInputs::WorldPositionOffset, .GeometryUsage = 1, .PassUsage = 31, .VertexFactory = FStaticMeshBatchBinding::StaticType()}; }
+				.GetRequiredProperties = MaterialShaderInputs::WorldPositionOffset, .GeometryUsage = 1, .PassUsage = 31}; }
 
 		BEGIN_SHADER_PARAMETERS(FStaticMeshVertexShader)
 #include "Material/ViewParameters.inl"
@@ -56,7 +56,7 @@ namespace Durin::RendererPrivate
 	public:
 			static auto GetMaterialCompilationDescription() -> FMaterialShaderEntryDescriptor
 			{ return {.Entry = EMaterialShaderEntry::SplineVertex,
-				.GetRequiredProperties = MaterialShaderInputs::WorldPositionOffset, .GeometryUsage = 2, .PassUsage = 31, .VertexFactory = FSplineMeshBatchBinding::StaticType()}; }
+				.GetRequiredProperties = MaterialShaderInputs::WorldPositionOffset, .GeometryUsage = 2, .PassUsage = 31}; }
 
 		BEGIN_SHADER_PARAMETERS(FSplineMeshVertexShader)
 #include "Material/ViewParameters.inl"

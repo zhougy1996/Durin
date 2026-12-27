@@ -185,8 +185,7 @@ namespace Durin
 			if (!Added) return std::unexpected(std::format("Duplicate shader key for '{}'", Key.Type->GetName()));
 			auto Bound = Entry.Resolve(Input.Resources[Entry.ResourceIndex]);
 			if (!Bound) return std::unexpected(std::format("{}: {}", Key.Type->GetName(), Bound.error()));
-			auto Shader = Key.Type->CreateShaderInstance(*this, Entry.ResourceIndex,
-				Key.PermutationId, Key.Factory, std::move(*Bound));
+			auto Shader = Key.Type->CreateShaderInstance(*this, Entry, std::move(*Bound));
 			if (!Shader) return std::unexpected(std::format("Shader type '{}': {}", Key.Type->GetName(), Shader.error()));
 			It->second = std::move(*Shader);
 		}

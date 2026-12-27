@@ -298,12 +298,12 @@ namespace Durin
 		Result.OutputSlotCount = Uniforms.Layout.OutputSlotCount();
 		Result.UniformPayloadBytes = Uniforms.Layout.UniformPayloadSize;
 		Result.ScratchBytes = Uniforms.Preshader.ScratchSlots * 4 * sizeof(float);
-		Result.CompiledShaderCount = Program->GetCompilationOutput().Entries.size();
+		Result.CompiledShaderCount = Program->CompiledShaders.size();
 		Result.DependencyCount = Program->Dependencies.size();
 		Result.CompileTime = Program->CompileTime;
 		for (const auto& Shader : Program->CompiledShaders)
 		{
-			const uint64 Bytes = Shader.Stage.GetCode().size();
+			const uint64 Bytes = Shader.GetCode().size();
 			if (Bytes > std::numeric_limits<uint64>::max() - Result.CompiledCodeBytes)
 			{
 				Result.CompiledCodeBytes = std::numeric_limits<uint64>::max();

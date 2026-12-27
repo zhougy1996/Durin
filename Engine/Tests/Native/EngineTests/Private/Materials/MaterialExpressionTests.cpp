@@ -1372,7 +1372,7 @@ TEST(FMaterialExpressionTests, BuildSamplesAndSurfaceAttributesWithoutProgramNod
 	EXPECT_NE(Source.Source.find("Sample("), std::string::npos);
 	const auto Compiled = Testing::CompileMaterial(CompilerInput);
 	ASSERT_TRUE(Compiled);
-	EXPECT_EQ(Compiled->CompiledShaders.size(), Compiled->RequiredEntries.size());
+
 	Get->AttributeIDs = {FMaterialAttributeDefinitionMap::GetID(EMaterialProperty::MP_Normal)};
 	EXPECT_FALSE(MIR::BuildGraph(Roots));
 }

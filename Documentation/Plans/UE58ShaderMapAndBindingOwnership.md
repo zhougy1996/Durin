@@ -9,10 +9,12 @@ Completed:
 
 ## Current Status
 
-Stage 0 landed in `509844d45`. Stage 1 separates ordinary and global shader
-records from device resources and replaces positional Cook and map assembly.
-Stage 2 is next. Material passes still select their VS through the VF and
-construct specialized layouts by resource index. The preceding
+Stage 0 landed in `509844d45` and Stage 1 in `cb3c1c4e9`. Stage 2 moves
+mesh pass selection to explicit Renderer registrations. Material records now
+carry the complete logical key and a physical resource reference. Stage 3
+is next. The specialized layout already belongs to the shader instance.
+Common owner resolution and portable rank interpretation remain separate.
+The preceding
 [parameter architecture plan](UE58ShaderParameterArchitecture.md) established
 compiler-owned allocations, registered host layouts and reflection-free
 runtime data. Its native macOS gate remains open.
@@ -208,23 +210,62 @@ paired cooked Game draws and native macOS validation are outside this receipt.
 Outcome: mesh passes request explicit shader types and permutations for the
 mesh VF. Cooked mesh partitions preserve every selected logical combination.
 
-- [ ] Remove `FShaderType::BoundFactory`, `BindVertexFactory`,
+- [x] Remove `FShaderType::BoundFactory`, `BindVertexFactory`,
   `FVertexFactoryType::VertexShader` and `GetVertexShader()`. Migrate registration,
   pass processors, draw lookup and PSO collection to the same explicit selection.
   Keep VF input and frequency-specific parameter declarations on the VF.
-- [ ] Carry the complete variant key through material enumeration, eligibility,
+- [x] Carry the complete variant key through material enumeration, eligibility,
   compile environment, request sharing, caches, required entries and lookup.
   Evaluate applicable pass, shader and VF policy at production. Share compiler
   results only for equivalent compile inputs. Bind each selected key separately.
-- [ ] Publish material variants directly as Stage 1 records under Engine's
+- [x] Publish material variants directly as Stage 1 records under Engine's
   material envelope. Remove `FactorySlots`, `CheckFactorySlots`, inference from
   vertex entry order and the blanket rejection of required fragment VF fields
   on shared code. Move any resource-indexed binding ownership needed for this
   cutover into the shader now. Do not create a temporary per-key layout table.
-- [ ] Exercise two VS types on one VF, one VS type across two VFs, a nonzero
+- [x] Exercise two VS types on one VF, one VS type across two VFs, a nonzero
   permutation, a policy-excluded pair and shared fragment code with distinct
   VF owners. Check actual pass selection, cache isolation, cooked lookup and
   missing required VF fields. Delete tests enforcing a unique VS per VF.
+
+#### Stage 2 findings and evidence
+
+Indexing draw layouts or material view requirements by resource could give
+two factory owners the same binding state. The cutover therefore also removed
+`FMaterialShaderContent::Layouts` and its map downcast. RenderCore passes an
+owned specialized layout to the shader without depending on Engine. Stage 3
+still owns common construction and the remaining category-specific resolution.
+
+Renderer registers a vertex type and permutation per factory and pass mask.
+Production checks both stages for the concrete factory. Draw and PSO collection
+use the same explicit selection. Generated requests share only on full input
+equality. Each logical owner binds the immutable result separately. Authored
+map key v6, pass contract 43 and material schema 21 require a new Cook.
+The material resource table now holds `FShaderCode` directly.
+
+The pass fixture selects two vertex types on one factory and the same type
+on two factories. It exercises permutations 37 and 38, rejects a disallowed
+pair, checks separate resources for different vertex macros and submits
+offsets 16 and 32 through distinct owners of one fragment resource. Omitting
+the required fragment field rejects compilation. The default Editor surface
+has ten logical shaders over six requests. Cooked replay checks Local and
+Spline fragment owners, resource sharing, expected code hashes and pixels.
+
+Windows MSVC x64 validation over `cb3c1c4e9` used `Win64-Debug-DurinEditor`
+with `MaterialCompilerTests`, `MaterialCompileLifecycleTests`, `MaterialCookTests`,
+`MaterialShaderReloadTests`, `RenderContractTests`, `RenderShaderContractTests`,
+`RenderShaderCookedLibraryTests`, `RendererSceneContractTests`, `RendererSceneTests`,
+`MeshPSOPrecacheTests`, `StaticMeshRenderPreparationVulkanTests`,
+`MaterialRenderingVulkanTests` and `MaterialSceneTexturesVulkanTests`.
+
+An intermediate schema 21 fixture predated removal of redundant mesh fields.
+Reusing it failed nested material admission. A fresh `MaterialCookTests` export
+with `DURIN_MATERIAL_GAME_CORPUS_DIR=Build/Stage2MeshPassReplay` passed, as did
+incremental Cook in that directory. `MaterialCookGameDrawTests` replayed the
+same corpus on Editor and `Win64-Debug-DurinGame` with Vulkan. Game also ran
+`MaterialGamePreparationTests`. Editor `all` and Game `Sandbox` built.
+`MaterialCreationQualificationTests` was built only. Native macOS and Metal
+remain unverified.
 
 ### Stage 3: Construct and restore bindings on each shader instance
 

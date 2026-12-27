@@ -240,9 +240,8 @@ TEST(FMetalMaterialQualificationTests, ProductionMaterialDirectMslCompiles)
 			ASSERT_TRUE(Compiled);
 			ASSERT_TRUE(Generated) << Durin::FormatMaterialProgramDiagnostics(Generated.Diagnostics);
 			ASSERT_FALSE(Compiled->CompiledShaders.empty());
-			for (const auto& Product : Compiled->CompiledShaders)
+			for (const auto& Shader : Compiled->CompiledShaders)
 			{
-				const auto& Shader = Product.Stage;
 				const auto& Entry = Shader->SourceEntryPoint;
 				SCOPED_TRACE(std::string(bTextured ? "lit masked " : "unlit ") + std::string(Entry));
 				std::string Error;
@@ -278,13 +277,12 @@ TEST(FMetalMaterialQualificationTests, ProductionMaterialVariantsCompileAsMetalL
 			const auto Compiled = CompileTestMaterial(bTextured, bTextured
 				? Durin::EMaterialShadingModel::DefaultLit : Durin::EMaterialShadingModel::Unlit);
 			ASSERT_TRUE(Compiled);
-			ASSERT_EQ(Compiled->CompiledShaders.size(), Compiled->RequiredEntries.size());
+
 			EXPECT_EQ(Compiled->GetUniformExpressionSet().Layout.Resources.size(), bTextured ? 1u : 0u);
 			EXPECT_EQ(Compiled->GetUniformExpressionSet().InputCount(), bTextured ? 4u : 0u);
 			ASSERT_TRUE(Compiled->IsComplete(Compiled->RequiredEntries));
-			for (const auto& Product : Compiled->CompiledShaders)
+			for (const auto& Shader : Compiled->CompiledShaders)
 			{
-				const auto& Shader = Product.Stage;
 				SCOPED_TRACE(Shader->SourceEntryPoint);
 				std::string CrossError;
 				const std::string MetalCode = TranslateMaterialStage(Shader, CrossError);
@@ -322,9 +320,9 @@ TEST(FMetalMaterialQualificationTests, ProductionLitAndUnlitMaterialDrawProduceC
 			id<MTLFunction> FragmentFunction = nil;
 			for (const auto* Entry : {bLit ? "GeometryFragmentMain" : "FragmentMain", "VertexMain"})
 			{
-				const auto Stage = std::ranges::find(Compiled->CompiledShaders, Entry, [](const auto& Product) { return Product.Stage->SourceEntryPoint; });
+				const auto Stage = std::ranges::find(Compiled->CompiledShaders, Entry, [](const auto& Product) { return Product->SourceEntryPoint; });
 				ASSERT_NE(Stage, Compiled->CompiledShaders.end()) << Entry;
-				const auto& Shader = Stage->Stage;
+				const auto& Shader = *Stage;
 				std::string CrossError;
 				const std::string MetalCode = TranslateMaterialStage(Shader, CrossError);
 				ASSERT_FALSE(MetalCode.empty()) << CrossError;
@@ -484,9 +482,9 @@ TEST(FMetalMaterialQualificationTests, MaskedMaterialSamplesTextureAndDiscardsBe
 		ASSERT_TRUE(Compiled);
 		ASSERT_EQ(Compiled->GetUniformExpressionSet().Layout.UniformPayloadSize, 48u);
 		ASSERT_EQ(Compiled->GetUniformExpressionSet().Layout.Resources.size(), 1u);
-		const auto Stage = std::ranges::find(Compiled->CompiledShaders, "FragmentMain", [](const auto& Product) { return Product.Stage->SourceEntryPoint; });
+		const auto Stage = std::ranges::find(Compiled->CompiledShaders, "FragmentMain", [](const auto& Product) { return Product->SourceEntryPoint; });
 		ASSERT_NE(Stage, Compiled->CompiledShaders.end());
-		const auto& Shader = Stage->Stage;
+		const auto& Shader = *Stage;
 		std::string CrossError;
 		const std::string MetalCode = TranslateMaterialStage(Shader, CrossError);
 		ASSERT_FALSE(MetalCode.empty()) << CrossError;

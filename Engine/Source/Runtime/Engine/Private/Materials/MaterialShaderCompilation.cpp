@@ -192,7 +192,7 @@ namespace Durin
 		}
 		if (!Output) return EMaterialProgramStatus::Error;
 
-		if (!Translation.Selection || Translation.Entries.size() != Output.CompiledShaders.size())
+		if (!Translation.Selection || Output.CompiledShaders.empty() || Output.CompiledShaders.size() > Translation.Entries.size())
 		{
 			Diagnostics.push_back({.Message = "Material shader results do not match the selected entries."});
 			return EMaterialProgramStatus::Error;
@@ -202,10 +202,10 @@ namespace Durin
 			Diagnostics.push_back({.Message = std::string(GetMaterialLayoutErrorText(EMaterialLayoutError::ResourceLimit))});
 			return EMaterialProgramStatus::Error;
 		}
-		std::vector<FMaterialCompiledShader> Stages;
-		Stages.reserve(Translation.Entries.size());
-		for (size_t Index = 0; Index < Translation.Entries.size(); ++Index)
-			Stages.push_back({Output.CompiledShaders[Index].GetShaderCode()});
+		std::vector<FShaderCode> Stages;
+		Stages.reserve(Output.CompiledShaders.size());
+		for (const auto& Product : Output.CompiledShaders)
+			Stages.push_back(Product.GetShaderCode());
 		if (!FinalizeMaterialCompilationOutput(Translation, Stages, Output.CompiledShaders, Diagnostics))
 			return EMaterialProgramStatus::Error;
 

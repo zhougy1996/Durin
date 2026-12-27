@@ -271,7 +271,7 @@ namespace Durin::RendererPrivate
 		auto AddGraphicsPipelineStateInitializer(const FMaterialPSOPrecacheParams& Input, const FMaterialShaders& Shaders,
 			const FMeshPassProcessorRenderState& RenderState, const FRHIRenderTargetLayout& Targets, FPSOPrecacheDataArray& Out) const -> void;
 		static auto TryGetMeshShaders(const FMaterial& Material, const FVertexFactoryType& Factory,
-			const FMeshMaterialShaderType& Fragment, FMaterialShaders& Shaders) -> bool;
+			const FMaterialShaderTypes& Types, FMaterialShaders& Shaders) -> bool;
 		static auto GetMeshRasterizerState(const FMaterialStaticProperties& Material,
 			const FMeshDrawingPolicyOverrideSettings& Raster, bool DepthBias = false) -> const FRasterizerStateRHIRef&;
 	private:

@@ -77,9 +77,10 @@ namespace Durin
 	ENGINE_API auto GetMaterialShaderOutputLayout(const FMaterialShaderEntryDescriptor& Descriptor,
 		const FMaterialStaticProperties& Properties) -> FMaterialRenderLayoutIdentity;
 	ENGINE_API auto GetMaterialShaderEntries() -> std::vector<FMaterialShaderEntryDescriptor>;
-	ENGINE_API auto FindMaterialShaderEntry(std::string_view ShaderType) -> const FMaterialShaderEntryDescriptor*;
+	ENGINE_API auto ResolveMaterialShaderEntry(const FMaterialShaderVariant& Variant)
+		-> std::optional<FMaterialShaderEntryDescriptor>;
 
-	class FMaterialShaderBindingLayout
+	class FMaterialShaderBindingLayout final : public FShaderBindingLayout
 	{
 	public:
 		enum class EStorage : uint8 { Material, View, Texture, Sampler, Collection };
@@ -103,12 +104,14 @@ namespace Durin
 		{ return (SceneMask & (1u << uint8(Role))) != 0; }
 		auto GetSceneEntries() const -> std::span<const FSceneEntry> { return SceneEntries; }
 		auto IsValid() const -> bool { return bValid; }
+		auto UsesMaterialView() const -> bool { return bUsesMaterialView; }
 		auto GetEntries() const -> std::span<const FEntry> { return Entries; }
 	private:
 		friend class FMaterialShaderMap;
 		friend class FMeshMaterialShader;
 		FShaderParameterBindings FactoryParameters;
 		bool bValid = false;
+		bool bUsesMaterialView = false;
 		std::vector<FEntry> Entries;
 		uint32 SceneMask = 0;
 		std::vector<FSceneEntry> SceneEntries;
@@ -123,10 +126,10 @@ namespace Durin
 		ENGINE_API FMaterialShader(CompiledShaderInitializerType&& Initializer);
 		auto GetMaterialBindingLayout() const -> const FMaterialShaderBindingLayout& { return *MaterialBindings; }
 		auto GetPermutationId() const -> uint32 { return PermutationId; }
-		auto HasCompleteBindings() const -> bool { return MaterialBindings != nullptr; }
+		auto HasCompleteBindings() const -> bool { return MaterialBindings && MaterialBindings->IsValid(); }
 	private:
 		uint32 PermutationId;
-		const FMaterialShaderBindingLayout* MaterialBindings = nullptr;
+		std::shared_ptr<const FMaterialShaderBindingLayout> MaterialBindings;
 	};
 
 	struct FMaterialShaderCallbacks
@@ -201,16 +204,22 @@ namespace Durin
 		auto GetMaterialEntryDescriptor() const -> const FMaterialShaderEntryDescriptor*
 		{ return Policy.GetMaterialEntryDescriptor(); }
 
-		auto SupportsVertexFactory(const FVertexFactoryType& Factory) const -> bool
-		{
-			// Only a mesh material vertex shader with a default permutation binds a factory.
-			const auto* Vertex = static_cast<const FMeshMaterialShaderType*>(Factory.GetVertexShader());
-			const auto* Fragment = GetMaterialEntryDescriptor();
-			return Vertex && Fragment && (Vertex->GetMaterialEntryDescriptor()->PassUsage & Fragment->PassUsage);
-		}
-
 	private:
 		FMaterialShaderPolicy Policy;
+	};
+
+	// Renderer declares the vertex selection for a set of passes. Multiple selections
+	// may use the same factory, and multiple factories may select the same shader.
+	struct FMeshMaterialShaderPass
+	{
+		ENGINE_API FMeshMaterialShaderPass(const FVertexFactoryType& InFactory,
+			const FMeshMaterialShaderType& InVertex, uint8 InPasses, uint32 InPermutation = 0);
+		ENGINE_API ~FMeshMaterialShaderPass();
+		FMeshMaterialShaderPass(const FMeshMaterialShaderPass&) = delete;
+		const FVertexFactoryType& Factory;
+		const FMeshMaterialShaderType& Vertex;
+		const uint8 Passes;
+		const uint32 Permutation;
 	};
 
 	template<typename ShaderType>
@@ -360,6 +369,7 @@ namespace Durin
 
 	struct FMaterialShaderTypes
 	{
+		ENGINE_API auto SelectMeshPass(const FVertexFactoryType& Factory, const FMeshMaterialShaderType& Fragment) -> bool;
 		auto AddShaderType(const FShaderType* Type, uint32 InPermutationId = 0) -> const FShaderType*
 		{
 			check(Type);

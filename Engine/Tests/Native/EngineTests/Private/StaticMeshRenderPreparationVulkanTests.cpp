@@ -145,6 +145,8 @@ namespace Durin::Tests
 {
 	DURIN_IMPLEMENT_MESH_MATERIAL_SHADER(FQualificationVertexShader);
 	DURIN_IMPLEMENT_MESH_MATERIAL_SHADER(FForwardQualificationVertexShader);
+	static const FMeshMaterialShaderPass QualificationPasses(*GetQualificationType(), FQualificationVertexShader::StaticType(), 15);
+	static const FMeshMaterialShaderPass ForwardPasses(*GetForwardQualificationType(), FForwardQualificationVertexShader::StaticType(), 13);
 	DURIN_IMPLEMENT_GLOBAL_SHADER(FDepthCaptureVertexShader);
 	DURIN_IMPLEMENT_GLOBAL_SHADER(FDepthCaptureFragmentShader);
 }
@@ -988,9 +990,9 @@ TEST_F(FStaticMeshRenderPreparationVulkanTests, QualifiesIndependentMultiBatchGe
 			EXPECT_FALSE(Program.FindShaderIndex(Type, GetForwardQualificationType(), 0));
 			EXPECT_FALSE(Program.FindShaderIndex(Type, GetQualificationType(), 2));
 			ASSERT_TRUE(std::ranges::any_of(Program.CompiledShaders,
-				[](const FMaterialCompiledShader& Shader) {
-					return Shader.Stage->Frequency == EShaderFrequency::Vertex
-						&& Shader.Stage->SourceEntryPoint == FQualificationVertexShader::StaticType().GetEntryPoint();
+				[](const FShaderCode& Shader) {
+					return Shader->Frequency == EShaderFrequency::Vertex
+						&& Shader->SourceEntryPoint == FQualificationVertexShader::StaticType().GetEntryPoint();
 				}));
 		}
 		Geometries[0] = FProceduralGeometry::Create(CommandList, 1, false);

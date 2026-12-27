@@ -193,6 +193,7 @@ namespace Durin
 			FactoryParameters = std::move(*Resolved);
 		}
 		if (!Valid || Next != Members.end()) return std::unexpected("Invalid material binding or missing provider");
+		bUsesMaterialView = Required.Context.bMaterialView;
 		bValid = true;
 		return {};
 	}

@@ -287,7 +287,7 @@ namespace Durin
 			const auto Value = Weak.lock();
 			return !Value || Value->bCanceled;
 		}, .bInlineExecution = Map->Inline};
-		// The group delivers one product per request in entry order.
+		// The group delivers physical products in request order. Logical entries carry their indices.
 		Group->Completion = [Map, Translation = std::move(Translation), Begin](FShaderCompilerResult Output) {
 			Translation->CompileTime = std::chrono::duration<float>(std::chrono::steady_clock::now() - Begin).count();
 			LaunchTask(Map, [Map, Translation, Output = std::move(Output)]() mutable {

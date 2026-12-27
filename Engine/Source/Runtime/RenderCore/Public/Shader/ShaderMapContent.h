@@ -21,11 +21,17 @@ namespace Durin
 		auto operator<=>(const FShaderMapKey&) const = default;
 	};
 
+	struct FShaderBindingLayout
+	{
+		virtual ~FShaderBindingLayout() = default;
+	};
+
 	struct FShaderMapEntry
 	{
 		FShaderMapKey Key;
 		uint32 ResourceIndex = INDEX_NONE_U32;
 		FShaderBindingContent Bindings;
+		std::shared_ptr<const FShaderBindingLayout> SpecializedBindings;
 
 		RENDERCORE_API auto Resolve(const FShaderCode& Stage) const -> std::expected<FShaderParameterBindings, std::string>;
 	};

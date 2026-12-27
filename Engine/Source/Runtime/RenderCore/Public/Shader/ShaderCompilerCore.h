@@ -16,6 +16,7 @@ namespace Durin
 	// Represents a shader preprocessor definition with an optional explicit value.
 	struct FShaderMacroDefinition
 	{
+		auto operator==(const FShaderMacroDefinition&) const -> bool = default;
 		FShaderMacroDefinition() = default;
 
 		FShaderMacroDefinition(std::string_view InName)
@@ -145,6 +146,7 @@ namespace Durin
 
 	struct FShaderSourceTreeDescription
 	{
+		auto operator==(const FShaderSourceTreeDescription&) const -> bool = default;
 		std::string VirtualPath;
 		FXxHash128 ContentHash;
 		std::vector<std::string> EntryPoints;
@@ -158,6 +160,7 @@ namespace Durin
 	// compiles, reflects, and caches it without materializing authored source on disk.
 	struct FGeneratedShaderCompileRequest
 	{
+		auto operator==(const FGeneratedShaderCompileRequest&) const -> bool = default;
 		FShaderTargetIdentity Target;
 		std::string VirtualPath;
 		std::string Source;

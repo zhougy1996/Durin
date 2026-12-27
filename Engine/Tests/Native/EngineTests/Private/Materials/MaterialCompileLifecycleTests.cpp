@@ -350,7 +350,12 @@ TEST_F(FMaterialAsyncCompileTests, RetainedRequestTracksShaderMacrosAndRegistrat
 	Properties.PassUsage = 1;
 	ASSERT_TRUE(Material->SetStaticProperties(Properties));
 	struct FRestore {
-		~FRestore() { UseAlternateShaderMacro = false; UseAlternateShaderType = false; }
+		~FRestore()
+		{
+			UseAlternateShaderMacro = false;
+			UseAlternateShaderType = false;
+			M15Forward.emplace(*GetM15TestFactory(), FM15TestVertexShader::StaticType(), 1, 37);
+		}
 	} Restore;
 	auto Compile = [&]() {
 		Material->CacheResourceShadersForRendering(Level, Quality, EMaterialShaderPrecompileMode::Synchronous);
@@ -378,6 +383,7 @@ TEST_F(FMaterialAsyncCompileTests, RetainedRequestTracksShaderMacrosAndRegistrat
 	static const auto Alternate = MakeMeshMaterialShaderType<FM15TestVertexShader>(
 		"FM15AlternateVertexShader", FM15TestVertexShader::MeshMaterialShaderVirtualPath(),
 		EShaderFrequency::Vertex, "VertexMain", FM15TestVertexShader::GetParametersMetadata());
+	M15Forward.emplace(*GetM15TestFactory(), Alternate, 1, 37);
 	UseAlternateShaderType = true;
 	auto RegistrationChange = Reload();
 	ASSERT_TRUE(RegistrationChange);
@@ -477,12 +483,14 @@ TEST_F(FMaterialAsyncCompileTests, ResourcePropertiesFollowTheInstalledPermutati
 		Resource->GetGameThreadShaderMap()->GetCompilationOutput().StaticProperties);
 }
 
-static auto CompileResidentStages(const Durin::FMaterialTranslatedProgram& Translation)
+static auto CompileResidentStages(Durin::FMaterialTranslatedProgram& Translation)
 	-> Durin::FShaderCompilerResult
 {
 	using namespace Durin;
 	FShaderCompilerResult Products{.Status = EShaderBuildStatus::Ok};
-	for (auto& Job : Testing::InspectStageRequests(Translation))
+	auto Jobs = PrepareMaterialShaderJobs(Translation);
+	if (!Jobs) return FShaderCompilerResult::Failure(Jobs.error());
+	for (auto& Job : *Jobs)
 	{
 		auto Stage = FShaderCompilingManager::Get().CompileGeneratedSync(Job);
 		if (!Stage) return Stage;
@@ -1252,7 +1260,7 @@ TEST(FMaterialCompileLifecycleTests,
 	EXPECT_EQ(Current->DependencyCount, Program->Dependencies.size());
 	uint64 ExpectedCodeBytes = 0;
 	for (const auto& Shader : Program->CompiledShaders)
-		ExpectedCodeBytes += !Shader.Stage.GetCode().IsEmpty() ? Shader.Stage.GetCode().size() : 0;
+		ExpectedCodeBytes += !Shader.GetCode().IsEmpty() ? Shader.GetCode().size() : 0;
 	EXPECT_EQ(Current->CompiledCodeBytes, ExpectedCodeBytes);
 	EXPECT_FALSE(Current->bSizeOverflow);
 

@@ -17,7 +17,7 @@ namespace Durin
 	enum class EMaterialProperty : uint8;
 
 	// Bump when the material pass or shader output contract changes.
-	inline constexpr uint32 MaterialPassContractVersion = 42;
+	inline constexpr uint32 MaterialPassContractVersion = 43;
 
 	inline constexpr uint32 MaterialProgramMaxShaderEntries = 64;
 	inline constexpr uint32 MaterialProgramMaxVertexInterpolators = 8;

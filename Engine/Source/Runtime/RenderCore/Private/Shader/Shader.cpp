@@ -114,27 +114,19 @@ namespace Durin
 		return FShaderParameterBindings::Resolve(*ParameterLayout, Content);
 	}
 
-	auto FShaderType::BindVertexFactory(const FVertexFactoryType& FactoryType) -> void
-	{
-		check(Category == EShaderTypeCategory::MeshMaterial && Frequency == EShaderFrequency::Vertex);
-		check(!BoundFactory && !FactoryType.VertexShader);
-		BoundFactory = &FactoryType;
-		FactoryType.VertexShader = this;
-	}
-
 	FShaderType::~FShaderType()
 	{
-		if (BoundFactory) BoundFactory->VertexShader = nullptr;
 		GetShaderTypeRegistry().Unregister(this);
 	}
 
 	auto FShaderType::CreateShaderInstance(FShaderMapBase& ShaderMap,
-		uint32 ResourceIndex, uint32 PermutationId, const FVertexFactoryType* FactoryType, FShaderParameterBindings Bound) const
+		const FShaderMapEntry& Entry, FShaderParameterBindings Bound) const
 		-> std::expected<std::unique_ptr<FShader>, std::string>
 	{
-		if (bool(FactoryType) != (Category == EShaderTypeCategory::MeshMaterial))
+		if (bool(Entry.Key.Factory) != (Category == EShaderTypeCategory::MeshMaterial))
 			return std::unexpected("Shader construction data does not match the registered category");
-		auto Shader = Factory({this, ShaderMap, std::move(Bound), ResourceIndex, PermutationId, FactoryType});
+		auto Shader = Factory({this, ShaderMap, std::move(Bound), Entry.ResourceIndex, Entry.Key.PermutationId,
+			Entry.Key.Factory, Entry.SpecializedBindings});
 		if (!Shader) return std::unexpected("Incomplete shader bindings or invalid construction parameters");
 		return Shader;
 	}

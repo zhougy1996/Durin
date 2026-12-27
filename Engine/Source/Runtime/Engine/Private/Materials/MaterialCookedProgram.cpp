@@ -144,15 +144,7 @@ namespace Durin
 				Transfer.String(Key.ShaderType, 128); Transfer.String(Key.EntryPoint, 128); SerializeRecord(Transfer.Ar, Key.Target, SerializeMaterialTarget);
 				Transfer.Value(Key.PermutationId); Transfer.Value(Key.Frequency); Transfer.Value(Key.PassContractVersion);
 				Transfer.Value(Key.OutputLayout.Version); Transfer.Value(Key.OutputLayout.Id);
-				bool Mesh = Entry.Mesh.has_value(); Transfer.Value(Mesh);
-				if (Mesh)
-				{
-					if constexpr (!std::is_const_v<std::remove_reference_t<decltype(Entry)>>)
-						Entry.Mesh.emplace();
-					Transfer.String(Entry.Mesh->VertexFactoryType, 128);
-					Transfer.Value(Entry.Mesh->MeshPassKey); Transfer.Value(Entry.Mesh->MeshPermutationId);
-				}
-				else if constexpr (!std::is_const_v<std::remove_reference_t<decltype(Entry)>>) Entry.Mesh.reset();
+				Transfer.String(Entry.VertexFactoryType, 128);
 				auto& Requirements = Entry.Requirements;
 				Transfer.Sequence(Requirements.AttributeIDs, 64, [&](auto& V) { Transfer.Value(V); });
 				Transfer.Sequence(Requirements.ResourceIndices, MaterialRenderMaxResourceCount, [&](auto& V) { Transfer.Value(V); });
@@ -293,13 +285,10 @@ namespace Durin
 		else SerializeUniforms(Ar, Decoded);
 		SerializeRecords(Ar, Collections, MaterialParameterCollectionMaxPerMaterial, SerializeCollectionLayout);
 		const auto& Layout = Saving ? Map.GetUniformExpressionSet().Layout : Decoded.Layout;
-		if constexpr (!Saving) Map.CompiledShaders.resize(Output.Entries.size());
-		Transfer.Check(Map.CompiledShaders.size() == Output.Entries.size());
-		for (size_t I = 0; I < Output.Entries.size(); ++I)
+		for (auto& Entry : Output.Entries)
 		{
-			auto& Entry = Output.Entries[I];
 			if (Ar.IsError()) return;
-			const auto* Descriptor = FindMaterialShaderEntry(Entry.Shader.ShaderType);
+			const auto Descriptor = ResolveMaterialShaderEntry(Entry.GetVariant());
 			if (!Descriptor || Descriptor->ParameterSignature.IsZero())
 			{
 				Transfer.Check(false);
@@ -335,13 +324,11 @@ namespace Durin
 				}
 				Entry.Content = std::move(*Content);
 			}
-			auto& Stage = Map.CompiledShaders[I];
-			Transfer.Sequence(Stage.FactorySlots, MaterialProgramMaxShaderEntries, [&](auto& Slot) {
-				Transfer.Value(Slot);
-				Transfer.Check(Slot < Output.Entries.size());
-			});
-			SerializeRecord(Ar, Stage.Stage, SerializeShader);
+			Transfer.Value(Entry.ResourceIndex);
 		}
+		SerializeRecords(Ar, Map.CompiledShaders, MaterialProgramMaxShaderEntries, SerializeShader);
+		for (const auto& Entry : Output.Entries)
+			Transfer.Check(Entry.ResourceIndex < Map.CompiledShaders.size());
 		if constexpr (!Saving)
 		{
 			if (Ar.IsError() || !RequireArchiveEnd(Ar)) return;

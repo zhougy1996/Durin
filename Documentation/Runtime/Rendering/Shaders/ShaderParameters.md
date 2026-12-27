@@ -101,10 +101,11 @@ Anonymous physical descriptors remain valid in raw ShaderFormat artifacts.
 Material compilation binds generated resources, shader fields and factory
 fields as ordered groups against one compiler map. Cooked loading restores
 portable ranks from the package using the same binding content codec as DSLB.
-The material shader map prepares the draw layout once per compiled product.
-Instances share the product's layout and code. The shader initializer carries
-the owning map, typed bindings, resource index, type, permutation and optional
-vertex factory. Device creation remains lazy.
+The material shader map prepares a draw layout for each logical record.
+The shader initializer carries the owning map, typed bindings, resource index,
+type, permutation, optional vertex factory and the resolved specialized layout.
+Each material instance retains its own layout even when multiple factories
+share the same code. Device creation remains lazy.
 
 Every mesh material instance requires a vertex
 factory, including fragments with no factory draw fields. All other categories

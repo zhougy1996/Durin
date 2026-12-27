@@ -229,9 +229,10 @@ namespace Durin::RendererPrivate
 		const FMeshPassProcessorRenderState& State) const -> bool
 	{
 		const auto& Factory = Mesh.Binding->GetType();
-		if (!Fragment.SupportsVertexFactory(Factory)) return true;
+		FMaterialShaderTypes Types;
+		if (!Types.SelectMeshPass(Factory, Fragment)) return true;
 		FMaterialShaders Shaders;
-		if (!TryGetMeshShaders(Material, Factory, Fragment, Shaders)) return false;
+		if (!TryGetMeshShaders(Material, Factory, Types, Shaders)) return false;
 
 		// Uniform publication belongs to the render thread. Binding failures never retry another material.
 		const auto& Cache = Proxy.GetUniformExpressionCache();
@@ -247,12 +248,9 @@ namespace Durin::RendererPrivate
 	}
 
 	auto FMeshPassProcessor::TryGetMeshShaders(const FMaterial& Material, const FVertexFactoryType& Factory,
-		const FMeshMaterialShaderType& Fragment, FMaterialShaders& Shaders) -> bool
+		const FMaterialShaderTypes& Types, FMaterialShaders& Shaders) -> bool
 	{
 		if (auto* Counts = GetMeshWorkCounts()) ++Counts->ShaderSelections;
-		FMaterialShaderTypes Types;
-		Types.AddShaderType(Factory.GetVertexShader());
-		Types.AddShaderType(&Fragment, Fragment.GetMaterialEntryDescriptor()->PermutationId);
 		return Material.TryGetShaders(Types, &Factory, Shaders);
 	}
 
@@ -395,8 +393,9 @@ namespace Durin::RendererPrivate
 		CheckGameThread();
 		const auto& Config = Input.PreparationConfig;
 		const auto* Type = Input.VertexFactoryData.GetVertexFactoryType();
+		FMaterialShaderTypes Types;
 		return Type && Input.Material->Configuration.FeatureLevel == Input.FeatureLevel && Config.FeatureLevel == Input.FeatureLevel
-			&& IsEnabled(Config) && Fragment.SupportsVertexFactory(*Type) && TryGetMeshShaders(Material, *Type, Fragment, Shaders);
+			&& IsEnabled(Config) && Types.SelectMeshPass(*Type, Fragment) && TryGetMeshShaders(Material, *Type, Types, Shaders);
 	}
 
 	auto FMeshPassProcessor::AddGraphicsPipelineStateInitializer(const FMaterialPSOPrecacheParams& Input,

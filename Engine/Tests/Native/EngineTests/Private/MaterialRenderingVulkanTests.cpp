@@ -1949,20 +1949,21 @@ TEST_F(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcros
 		ASSERT_TRUE(Custom->SetStaticProperties(Properties));
 		Durin::FAssetCompilingManager::Get().FinishCompilationForObject(*Custom);
 		// Independent factories also support local geometry. Count only the Local partition.
+		const auto& Registered = FShaderType::GetTypeList();
+		const auto Fragment = std::ranges::find(Registered, "FSurfaceFragmentShader", &FShaderType::GetName);
+		ASSERT_NE(Fragment, Registered.end());
+		const auto& FragmentType = static_cast<const FMeshMaterialShaderType&>(**Fragment);
 		auto CheckLocalStages = [&](size_t Expected) {
 			const auto Selected = Custom->GetGameThreadShaderMap();
 			ASSERT_TRUE(Selected);
-			const auto* Local = FindMaterialShaderEntry("FStaticMeshVertexShader");
-			ASSERT_TRUE(Local && Local->VertexFactory);
+			const auto* Factory = FStaticMeshBatchBinding::StaticType();
 			FMaterialShaderTypes Query;
-			const auto Factory = Local->VertexFactory;
-			ASSERT_TRUE(Factory);
-			Query.AddShaderType(Factory->GetVertexShader());
+			ASSERT_TRUE(Query.SelectMeshPass(*Factory, FragmentType));
 			FMaterialShaders Stages;
-			ASSERT_TRUE(Selected->TryGetShaders(Query, Local->VertexFactory, Stages));
+			ASSERT_TRUE(Selected->TryGetShaders(Query, Factory, Stages));
 			const auto* Owner = Stages.GetShader(EShaderFrequency::Vertex)->GetShaderMap();
-			ASSERT_NE(Owner->GetContent(Local->VertexFactory), nullptr);
-			EXPECT_EQ(Owner->GetContent(Local->VertexFactory)->GetNumShaders(), Expected);
+			ASSERT_NE(Owner->GetContent(Factory), nullptr);
+			EXPECT_EQ(Owner->GetContent(Factory)->GetNumShaders(), Expected);
 		};
 		CheckLocalStages(4);
 		FObservation LocalOnly; Render(Instanced.Get(), true, ERenderMode::Lit, LocalOnly, EReadback::ColorOnly);
@@ -1970,7 +1971,10 @@ TEST_F(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcros
 		EXPECT_EQ(LocalOnly.Telemetry.GBuffer.GPUCullingIndirectDraws, 1u);
 		EXPECT_EQ(LocalOnly.Telemetry.GBuffer.GBufferSuccessfulDraws, 1u);
 		EXPECT_EQ(LocalOnly.Telemetry.GBuffer.GPUCullingCandidates, 64u);
-		EXPECT_FALSE(Custom->GetGameThreadShaderMap()->FindShaderIndex(*FSplineMeshBatchBinding::StaticType()->GetVertexShader(), FSplineMeshBatchBinding::StaticType(), 0));
+		FMaterialShaderTypes Spline;
+		ASSERT_TRUE(Spline.SelectMeshPass(*FSplineMeshBatchBinding::StaticType(), FragmentType));
+		FMaterialShaders Missing;
+		EXPECT_FALSE(Custom->GetGameThreadShaderMap()->TryGetShaders(Spline, FSplineMeshBatchBinding::StaticType(), Missing));
 		Properties.PassUsage = 1;
 		ASSERT_TRUE(Custom->SetStaticProperties(Properties));
 		Durin::FAssetCompilingManager::Get().FinishCompilationForObject(*Custom);
@@ -5140,7 +5144,7 @@ TEST_F(FMaterialRenderingVulkanTests, PostProcessMaterialsRunBeforeDisplayMappin
 			Input.IR = Graph.Freeze();
 			const auto Compiled=Testing::CompileMaterial(Input); ASSERT_TRUE(Compiled);
 			Programs[Mode] = Compiled;
-			EXPECT_FALSE(Programs[Mode]->GetCompilationOutput().Entries[0].Mesh);
+			EXPECT_TRUE(Programs[Mode]->GetCompilationOutput().Entries[0].VertexFactoryType.empty());
 		}
 		TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
 		Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);

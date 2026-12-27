@@ -69,7 +69,6 @@
 #include "Renderers/ForwardLighting.h"
 #include "Renderers/ViewPreparationMath.h"
 #include "Renderers/SceneViewState.h"
-#include "Renderers/SurfaceMaterial.h"
 #include "Renderers/DirectionalShadowView.h"
 #include "RendererModule.h"
 #include "SceneTestAccess.h"
@@ -1847,17 +1846,22 @@ TEST_F(FRendererSceneContractTests, PrimitiveCollectionHasAnEmptyDefault)
 
 
 
-TEST_F(FRendererSceneContractTests, UsesDistinctLocalAndSplineVertexShaders)
+TEST_F(FRendererSceneContractTests, SelectsMeshPassShadersForLocalAndSpline)
 {
 	using namespace Durin;
 	using namespace Durin::RendererPrivate;
+	const auto& Registered = FShaderType::GetTypeList();
+	const auto Fragment = std::ranges::find(Registered, "FSurfaceFragmentShader", &FShaderType::GetName);
+	ASSERT_NE(Fragment, Registered.end());
+	const auto& FragmentType = static_cast<const FMeshMaterialShaderType&>(**Fragment);
 	const auto* Local = FStaticMeshBatchBinding::StaticType();
 	const auto* Spline = FSplineMeshBatchBinding::StaticType();
-	EXPECT_NE(Local, Spline);
-	const auto* LocalShader = Local->GetVertexShader();
-	const auto* SplineShader = Spline->GetVertexShader();
-	ASSERT_TRUE(LocalShader && SplineShader);
-	EXPECT_NE(LocalShader, SplineShader);
+	FMaterialShaderTypes Types;
+	ASSERT_TRUE(Types.SelectMeshPass(*Local, FragmentType));
+	EXPECT_EQ(Types.GetShaderType(EShaderFrequency::Vertex)->GetName(), "FStaticMeshVertexShader");
+	ASSERT_TRUE(Types.SelectMeshPass(*Spline, FragmentType));
+	const auto* SplineShader = Types.GetShaderType(EShaderFrequency::Vertex);
+	EXPECT_EQ(SplineShader->GetName(), "FSplineMeshVertexShader");
 	FShaderCompileOptions Options(VulkanShaderTarget);
 	Spline->ModifyCompilationEnvironment({SplineShader, SplineShader->GetVirtualShaderPath(), SplineShader->GetEntryPoint(), SplineShader->GetFrequency()}, Options);
 	EXPECT_TRUE(std::ranges::any_of(Options.Macros, [](const auto& Macro) {

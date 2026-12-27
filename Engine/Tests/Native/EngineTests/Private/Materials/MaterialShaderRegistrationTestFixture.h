@@ -56,7 +56,7 @@ namespace
 				return std::vector{EMaterialProperty::MP_WorldPositionOffset};
 			},
 			.GeometryUsage = 8, .PassUsage = 3,
-			.PermutationId = 37, .VertexFactory = GetM15TestFactory(), .AdditionalPermutationIds = {38}}; }
+			.PermutationId = 37, .AdditionalPermutationIds = {38}}; }
 		static auto ShouldCompileMaterialPermutation(const Durin::FMaterialShaderPermutationParameters& P) -> bool
 		{
 			return P.Domain == Durin::EMaterialDomain::Surface && P.Quality == Durin::EMaterialQualityLevel::Low
@@ -78,5 +78,7 @@ namespace
 			"/Engine/StaticMeshBasePass", Durin::EShaderFrequency::Vertex, "VertexMain");
 	};
 	DURIN_IMPLEMENT_MESH_MATERIAL_SHADER(FM15TestVertexShader);
+	std::optional<FMeshMaterialShaderPass> M15Forward(std::in_place, *GetM15TestFactory(), FM15TestVertexShader::StaticType(), 1, 37);
+	const FMeshMaterialShaderPass M15Geometry(*GetM15TestFactory(), FM15TestVertexShader::StaticType(), 2, 38);
 
 }

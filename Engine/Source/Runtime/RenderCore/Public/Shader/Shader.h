@@ -107,15 +107,10 @@ namespace Durin
 
 		RENDERCORE_API static auto GetTypeList() -> const std::vector<const FShaderType*>&;
 
-	protected:
-		RENDERCORE_API auto BindVertexFactory(const FVertexFactoryType& FactoryType) -> void;
-
 	private:
 		friend class FShaderMapBase;
-		auto CreateShaderInstance(FShaderMapBase& ShaderMap, uint32 ResourceIndex, uint32 PermutationId,
-			const FVertexFactoryType* FactoryType, FShaderParameterBindings Bindings) const
+		auto CreateShaderInstance(FShaderMapBase& ShaderMap, const FShaderMapEntry& Entry, FShaderParameterBindings Bindings) const
 			-> std::expected<std::unique_ptr<FShader>, std::string>;
-		const FVertexFactoryType* BoundFactory = nullptr;
 		std::unique_ptr<const FRegisteredShaderParameters> ParameterLayout;
 		std::string ParameterLayoutError;
 		std::string Name;
@@ -138,6 +133,7 @@ namespace Durin
 		uint32 ResourceIndex = INDEX_NONE_U32;
 		uint32 PermutationId = 0;
 		const FVertexFactoryType* VertexFactoryType = nullptr;
+		std::shared_ptr<const FShaderBindingLayout> SpecializedBindings;
 	};
 
 	// Represents one typed shader instance backed by a compiled RHI shader.

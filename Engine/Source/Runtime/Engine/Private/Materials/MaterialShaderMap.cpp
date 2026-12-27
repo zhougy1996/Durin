@@ -43,7 +43,7 @@ namespace Durin
 	auto FMaterialShaderMap::IsComplete(const FMaterialShaderEntrySet& Required) const -> bool
 	{
 		return ShaderMapId.IsValid() && !Required.empty() && RequiredEntries == Required
-			&& ShaderContent && ShaderContent->GetResource()->GetNumShaders() == Required.size();
+			&& ShaderContent && CompilationOutput.Entries.size() == Required.size();
 	}
 	auto FMaterialShaderMap::FindParameterInput(const FMaterialParameterInfo& Info) const -> std::optional<FMaterialInputIndex>
 	{
@@ -98,7 +98,7 @@ namespace Durin
 	{
 		uint64 Size = sizeof(*this)
 			+ CollectionBytes(CompilationOutput.CollectionLayouts)
-			+ CompiledShaders.capacity() * sizeof(FMaterialCompiledShader);
+			+ CompiledShaders.capacity() * sizeof(FShaderCode);
 		Size += RequiredEntries.capacity() * sizeof(FMaterialShaderVariant) + CompilationOutput.Entries.capacity() * sizeof(FMaterialShaderEntryRequest);
 		if (UniformProgram)
 		{
@@ -121,7 +121,7 @@ namespace Durin
 		{
 			const auto& Key = Entry.Shader; const auto& Q = Entry.Requirements;
 			Size += Key.ShaderType.capacity() + Key.EntryPoint.capacity();
-			if (Entry.Mesh) Size += Entry.Mesh->VertexFactoryType.capacity();
+			Size += Entry.VertexFactoryType.capacity();
 			Size += (Q.AttributeIDs.capacity() + Q.CollectionIDs.capacity()) * sizeof(FGuid)
 				+ Q.ResourceIndices.capacity() * sizeof(uint16) + Q.SceneTextures.capacity() * sizeof(FMaterialSceneTextureRequirement)
 				+ Q.Interpolators.capacity() * sizeof(FMaterialValueSemantics) + Entry.Content.Members.capacity() * sizeof(FShaderBindingContent::FMember);
@@ -131,8 +131,8 @@ namespace Durin
 #endif
 		for (const auto& Shader : CompiledShaders)
 		{
-			Size += Shader.FactorySlots.capacity() * sizeof(uint32) + Shader.Stage.GetCode().GetRetainedCapacityBytes();
-			if (!ShaderContent && Shader.Stage) Size += Shader.Stage->GetRetainedSize();
+			Size += Shader.GetCode().GetRetainedCapacityBytes();
+			if (!ShaderContent && Shader) Size += Shader->GetRetainedSize();
 		}
 		if (ShaderContent)
 		{

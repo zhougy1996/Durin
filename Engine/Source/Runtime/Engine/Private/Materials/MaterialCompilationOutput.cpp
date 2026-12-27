@@ -195,7 +195,7 @@ namespace Durin
 		{
 			for (const auto& [Name, Selected] : Selection.Entries)
 			{
-				const auto& Descriptor = *Selected.Descriptor;
+				const auto& Descriptor = Selected.Descriptor;
 				if ((Use == Stage::Vertex) != (Descriptor.Frequency == EShaderFrequency::Vertex)) continue;
 				auto& Entry = Evaluation.Entries[Name];
 				auto& Requirements = Entry.Requirements;
@@ -242,16 +242,15 @@ namespace Durin
 		Result.ResourceDeclarations = BuildMaterialResourceDeclarations(*Result.UniformProgram, Schemas);
 		for (const auto& [Name, Plan] : Evaluation.Entries)
 		{
-			auto Entry = DescribeMaterialEntry(Name, *Shaders.Entries.at(Name).Descriptor, Properties, Environment.Target);
+			auto Entry = DescribeMaterialEntry(Name, Shaders.Entries.at(Name).Descriptor, Properties, Environment.Target);
 			Entry.Requirements = Plan.Requirements;
 			FinalizeResources(Entry.Requirements);
-			const auto& Descriptor = *Shaders.Entries.at(Name).Descriptor;
+			const auto& Descriptor = Shaders.Entries.at(Name).Descriptor;
 			if (Descriptor.ParameterSignature.IsZero())
 				return std::unexpected("Invalid material parameter registration: " + Name.ShaderType);
 			Entry.Content.SchemaIdentity = MaterialBindingSignature(Descriptor, Result.UniformProgram->Layout, Schemas);
 			Result.Entries.push_back(std::move(Entry));
 		}
-		std::ranges::sort(Result.Entries, [](const auto& A, const auto& B) { return MaterialShaderIdentityLess(A.Shader, B.Shader); });
 		return {};
 	}
 }

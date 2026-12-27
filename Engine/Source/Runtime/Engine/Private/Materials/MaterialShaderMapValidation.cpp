@@ -44,8 +44,7 @@ namespace Durin
 			.ShaderType = std::string(Descriptor.ShaderType), .EntryPoint = std::string(Descriptor.Name),
 			.Target = Target, .PermutationId = Variant.PermutationId, .Frequency = Descriptor.Frequency,
 			.PassContractVersion = MaterialPassContractVersion, .OutputLayout = GetMaterialShaderOutputLayout(Descriptor, Properties)};
-		if (!Variant.VertexFactoryType.empty())
-			Request.Mesh = FMaterialMeshPermutation{.VertexFactoryType = Variant.VertexFactoryType};
+		Request.VertexFactoryType = Variant.VertexFactoryType;
 		return Request;
 	}
 
@@ -71,35 +70,29 @@ namespace Durin
 			Previous = Collection.CollectionId;
 		}
 		if (RequiredEntries.empty() || Output.Entries.size() > MaterialProgramMaxShaderEntries
-			|| Output.Entries.size() != RequiredEntries.size() || Stages.size() != Output.Entries.size()) return InvalidOutput;
+			|| Output.Entries.size() != RequiredEntries.size() || Stages.empty() || Stages.size() > Output.Entries.size()) return InvalidOutput;
 		bool HasVertex = false, HasFragment = false;
-		std::vector<FMaterialShaderEntryRequest> Expected;
-		for (const auto& Name : RequiredEntries)
-		{
-			const auto& [Descriptor, Roots] = Resolve(Name);
-			HasVertex |= Descriptor.Frequency == EShaderFrequency::Vertex;
-			HasFragment |= Descriptor.Frequency == EShaderFrequency::Fragment;
-			auto Entry = DescribeMaterialEntry(Name, Descriptor, Output.StaticProperties, Target);
-			Entry.Requirements.AttributeIDs = Roots.GetRequiredIDs();
-			Entry.Requirements.bUsesMask = std::ranges::binary_search(Entry.Requirements.AttributeIDs,
-				FMaterialAttributeDefinitionMap::GetID(EMaterialProperty::MP_OpacityMask));
-			Expected.push_back(std::move(Entry));
-		}
-		if (!HasFragment || (Output.Domain == EMaterialDomain::Surface && !HasVertex)) return InvalidOutput;
-		std::ranges::sort(Expected, [](const auto& A, const auto& B) { return MaterialShaderIdentityLess(A.Shader, B.Shader); });
+		std::vector<bool> Used(Stages.size());
 		const auto Canonical = [](const auto& Values) {
 			return std::ranges::is_sorted(Values) && std::adjacent_find(Values.begin(), Values.end()) == Values.end();
 		};
 		for (size_t Index = 0; Index < Output.Entries.size(); ++Index)
 		{
 			const FMaterialLayoutValidationResult Rejected{.Error = EMaterialLayoutError::InvalidShaderInterface, .FieldIndex = static_cast<uint32>(Index)};
-			auto& Entry = Output.Entries[Index]; const auto& Required = Entry.Requirements;
-			if (Entry.Shader != Expected[Index].Shader || Entry.Mesh != Expected[Index].Mesh
-				|| Required.AttributeIDs != Expected[Index].Requirements.AttributeIDs
+			const auto& Entry = Output.Entries[Index];
+			const auto& Required = Entry.Requirements;
+			const auto& Variant = RequiredEntries[Index];
+			if (!Entry.MatchesVariant(Variant)) return Rejected;
+			const auto& [Descriptor, Roots] = Resolve(Variant);
+			HasVertex |= Descriptor.Frequency == EShaderFrequency::Vertex;
+			HasFragment |= Descriptor.Frequency == EShaderFrequency::Fragment;
+			const auto Expected = DescribeMaterialEntry(Variant, Descriptor, Output.StaticProperties, Target);
+			if (Entry.Shader != Expected.Shader || Required.AttributeIDs != Roots.GetRequiredIDs()
 				|| !Canonical(Required.ResourceIndices) || !Canonical(Required.CollectionIDs)
 				|| (Output.Domain == EMaterialDomain::Surface && !Required.SceneTextures.empty()) || Required.Interpolators.size() > MaterialProgramMaxVertexInterpolators) return Rejected;
 			if ((Required.bUsesWPO && Entry.Shader.Frequency != EShaderFrequency::Vertex)
-				|| Required.bUsesMask != Expected[Index].Requirements.bUsesMask
+				|| Required.bUsesMask != std::ranges::binary_search(Required.AttributeIDs,
+					FMaterialAttributeDefinitionMap::GetID(EMaterialProperty::MP_OpacityMask))
 				|| !std::ranges::all_of(Required.Interpolators, IsValidMaterialValueSemantics)) return Rejected;
 			if (Output.Domain == EMaterialDomain::PostProcess && (!Required.Context.bMaterialView || !Required.Context.bViewport
 				|| Required.Context.bMaterialPrimitive || Required.Context.bObjectTransforms || Required.Context.bBoundsCenter
@@ -114,16 +107,18 @@ namespace Durin
 				return Rejected;
 			for (const auto Id : Required.CollectionIDs)
 				if (std::ranges::find(Output.CollectionLayouts, Id, &FMaterialParameterCollectionLayout::CollectionId) == Output.CollectionLayouts.end()) return Rejected;
-			// Stage products occupy the same canonical full-key slots as their contracts.
-			const auto& Shader = Stages[Index].Stage;
+			if (Entry.ResourceIndex >= Stages.size()) return Rejected;
+			Used[Entry.ResourceIndex] = true;
+			const auto& Shader = Stages[Entry.ResourceIndex];
 			if (!Shader || Shader.GetTarget() != Target) return Rejected;
 			if (Shader->SourceEntryPoint != Entry.Shader.EntryPoint || Shader->Frequency != Entry.Shader.Frequency) return Rejected;
 		}
+		if (!HasFragment || (Output.Domain == EMaterialDomain::Surface && !HasVertex) || std::ranges::contains(Used, false)) return InvalidOutput;
 		return {};
 	}
 
 #if DURIN_WITH_EDITOR
-	auto FinalizeMaterialCompilationOutput(FMaterialTranslatedProgram& Output, std::span<const FMaterialCompiledShader> Stages,
+	auto FinalizeMaterialCompilationOutput(FMaterialTranslatedProgram& Output, std::span<const FShaderCode> Stages,
 		std::span<const FShaderCompilerOutput> Products,
 		std::vector<FMaterialProgramDiagnostic>& Diagnostics) -> bool
 	{
@@ -131,7 +126,7 @@ namespace Durin
 		const auto Validation = CheckMaterialCompilationOutput(Output, Output.UniformProgram->Layout,
 			Output.Target, Stages, Selected.GetVariants(), [&](const auto& Name) {
 				const auto& Entry = Selected.Entries.at(Name);
-				return std::tie(*Entry.Descriptor, Entry.Roots);
+				return std::tie(Entry.Descriptor, Entry.Roots);
 			});
 		if (!Validation)
 		{
@@ -142,8 +137,8 @@ namespace Durin
 		for (size_t Index = 0; Index < Output.Entries.size(); ++Index)
 		{
 			auto& Entry = Output.Entries[Index];
-			const auto& D = *Selected.Entries.at(Entry.GetVariant()).Descriptor;
-			auto Matches = Products[Index].BindParameters({Output.ResourceDeclarations, D.Fields(), D.FactoryFields()});
+			const auto& D = Selected.Entries.at(Entry.GetVariant()).Descriptor;
+			auto Matches = Products[Entry.ResourceIndex].BindParameters({Output.ResourceDeclarations, D.Fields(), D.FactoryFields()});
 			if (!Matches || Matches->size() > 256)
 			{
 				Diagnostics.push_back({.Message = std::format("{}: {}", Entry.Shader.ShaderType,
@@ -165,8 +160,8 @@ namespace Durin
 		Map.RequiredEntries = SelectMaterialShaderEntries(Output.StaticProperties, Output.Domain, Output.GetShaderSelection(Map.Target));
 		return CheckMaterialCompilationOutput(Output, Map.GetUniformExpressionSet().Layout,
 			Map.Target, Map.CompiledShaders, Map.RequiredEntries, [&](const auto& Name) {
-				const auto& Descriptor = *FindMaterialShaderEntry(Name.ShaderType);
-				return std::pair<const FMaterialShaderEntryDescriptor&, FMaterialEntryRootSelection>{
+				const auto Descriptor = ResolveMaterialShaderEntry(Name).value();
+				return std::pair<FMaterialShaderEntryDescriptor, FMaterialEntryRootSelection>{
 					Descriptor, ResolveMaterialEntryRoots(Descriptor, Output.StaticProperties)};
 			});
 	}

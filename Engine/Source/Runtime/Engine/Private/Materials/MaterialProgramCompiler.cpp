@@ -118,7 +118,7 @@ namespace Durin
 		std::set<std::string> ExtraRoots;
 		const auto AddEntry = [&](const FMaterialShaderEntryDescriptor& D) {
 			if (!D.PassSource.empty()) ExtraRoots.insert("/Engine/" + std::string(D.PassSource));
-			if (!D.VertexFactory) return;
+			if (D.Frequency != EShaderFrequency::Vertex || !D.VertexFactory) return;
 			const auto& VF = D.VertexFactory->GetShaderDescription();
 			for (const auto ModuleName : VF.ShaderModules) {
 				std::string Module(ModuleName); std::ranges::replace(Module, '.', '/');
@@ -432,7 +432,7 @@ namespace Durin
 		for (const auto& Variant : Variants)
 		{
 			auto& Entry = Entries.at(Variant);
-			const auto& D = *Entry.Descriptor;
+			const auto& D = Entry.Descriptor;
 			Entry.SourceRoots = GetMaterialShaderSourceRoots(&D);
 			SourceRoots.insert(Entry.SourceRoots.begin(), Entry.SourceRoots.end());
 			const auto Schema = D.ParameterSignature;
@@ -469,7 +469,7 @@ namespace Durin
 		const auto Target = GetMaterialTargetLabel(Environment.Target);
 		if (!Environment.BaseMaterialId.IsValid() || Target.empty()) return {};
 		FBinaryWriter Key;
-		Key.WriteString("Durin.AuthoredMaterialShaderMap.v5");
+		Key.WriteString("Durin.AuthoredMaterialShaderMap.v6");
 		Key.WriteGuid(Environment.BaseMaterialId);
 		Key.WriteHash128(Selection.ContractHash);
 		Key.WriteU64(Environment.BuilderVersion);

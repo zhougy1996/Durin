@@ -319,7 +319,18 @@ static void VerifyCookedInstanceDraws(const char* Snapshot, ECookedInstanceVaria
 		EXPECT_FALSE(Map->FindShaderIndex(**Shader, nullptr, 0));
 		FMaterialShaders Selected;
 		ASSERT_TRUE(Map->TryGetShaders(FragmentType, Local, Selected));
-		auto* Stage = Selected.GetShader(EShaderFrequency::Fragment);
+		auto* Stage = Selected.GetMeshShader(EShaderFrequency::Fragment);
+		ASSERT_TRUE(Stage);
+		EXPECT_EQ(Stage->GetVertexFactoryType(), Local);
+		const auto* Spline = FSplineMeshBatchBinding::StaticType();
+		FMaterialShaderTypes SplinePass;
+		ASSERT_TRUE(SplinePass.SelectMeshPass(*Spline, static_cast<const FMeshMaterialShaderType&>(**Shader)));
+		FMaterialShaders SplineStages;
+		ASSERT_TRUE(Map->TryGetShaders(SplinePass, Spline, SplineStages));
+		const auto* SplineFragment = SplineStages.GetMeshShader(EShaderFrequency::Fragment);
+		ASSERT_TRUE(SplineFragment);
+		EXPECT_EQ(SplineFragment->GetVertexFactoryType(), Spline);
+		EXPECT_EQ(SplineFragment->GetResourceIndex(), Stage->GetResourceIndex());
 		EXPECT_EQ(Stage->GetShaderMap()->GetResource()->GetStage(Stage->GetResourceIndex()).GetCodeHash().ToString(), CodeHash);
 		if (Index != Parent)
 		{
@@ -377,8 +388,7 @@ static void VerifyCookedInstanceDraws(const char* Snapshot, ECookedInstanceVaria
 	{
 		EnqueueRenderCommand("CompareCookedMeshStages", [&](FRHICommandListImmediate&) {
 			FMaterialShaderTypes Query;
-			Query.AddShaderType(Local->GetVertexShader());
-			Query.AddShaderType(*Shader);
+			ASSERT_TRUE(Query.SelectMeshPass(*Local, static_cast<const FMeshMaterialShaderType&>(**Shader)));
 			std::array<FMaterialShaders, 2> Shaders;
 			for (const size_t Slot : {Parent, Middle})
 				ASSERT_TRUE(Maps[Slot]->TryGetShaders(Query, Local, Shaders[Slot]));
@@ -663,7 +673,8 @@ TEST(FMaterialCookGameDrawTests, NestedFunctionMaterialLoadsWithoutAuthoredDepen
 	for (auto Quality : {EMaterialQualityLevel::Low, EMaterialQualityLevel::High})
 	{
 		Material->CacheResourceShadersForRendering(ERHIFeatureLevel::ES3_1, Quality);
-		ASSERT_TRUE(Material->GetMaterialResourceStatus(ERHIFeatureLevel::ES3_1, Quality).IsReady());
+		ASSERT_TRUE(Material->GetMaterialResourceStatus(ERHIFeatureLevel::ES3_1, Quality).IsReady())
+			<< FormatMaterialProgramDiagnostics(Material->GetMaterialResourceDiagnostics(ERHIFeatureLevel::ES3_1, Quality));
 		ASSERT_TRUE(Material->GetGameThreadShaderMap(ERHIFeatureLevel::ES3_1, Quality));
 	}
 #if DURIN_WITH_EDITOR

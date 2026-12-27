@@ -51,8 +51,8 @@ namespace Durin
 #if DURIN_WITH_EDITOR
 				.ShaderModules = {"VertexFactory.LocalVertexFactory", "VertexFactory.SplineMeshVertexFactory"},
 				.MaterialEntryInclude = "VertexFactory/SplineMaterialEntry.slang",
-				.ModifyEnvironment = [](const FShaderPermutationParameters&, FShaderCompileOptions& Options) {
-					Options.Macros.emplace_back("DURIN_SPLINE_MESH", "1");
+				.ModifyEnvironment = [](const FShaderPermutationParameters& P, FShaderCompileOptions& Options) {
+					if (P.Frequency == EShaderFrequency::Vertex) Options.Macros.emplace_back("DURIN_SPLINE_MESH", "1");
 				},
 #endif
 			}.RegisterParameters<FSplineMeshBatchBinding, EShaderFrequency::Vertex>());

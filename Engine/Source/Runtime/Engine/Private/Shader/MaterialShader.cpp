@@ -8,21 +8,11 @@
 
 namespace Durin
 {
-	namespace
-	{
-		class FMaterialShaderContent final : public FShaderMapBase
-		{
-		public:
-			std::vector<FMaterialShaderBindingLayout> Layouts;
-		};
-	}
-
 	FMaterialShader::FMaterialShader(CompiledShaderInitializerType&& Initializer)
 		: FShader(std::move(Initializer))
 		, PermutationId(Initializer.PermutationId)
+		, MaterialBindings(std::dynamic_pointer_cast<const FMaterialShaderBindingLayout>(std::move(Initializer.SpecializedBindings)))
 	{
-		if (const auto* Content = dynamic_cast<const FMaterialShaderContent*>(&Initializer.ShaderMap))
-			MaterialBindings = &Content->Layouts[Initializer.ResourceIndex];
 	}
 
 	FMeshMaterialShader::FMeshMaterialShader(CompiledShaderInitializerType&& Initializer)
@@ -80,9 +70,6 @@ namespace Durin
 			InDescription ? InDescription->ResolveStaticUniform : nullptr)
 		, Policy(*this, std::move(InDescription), InCallbacks)
 	{
-		const auto* Entry = Policy.GetMaterialEntryDescriptor();
-		if (InFrequency == EShaderFrequency::Vertex && Entry && Entry->VertexFactory && Entry->PermutationId == 0)
-			BindVertexFactory(*Entry->VertexFactory);
 	}
 
 	FMaterialShaderPolicy::FMaterialShaderPolicy(const FShaderType& InType,
@@ -98,25 +85,20 @@ namespace Durin
 				&& std::ranges::adjacent_find(Additional) == Additional.end(),
 				"Material shader permutation IDs must be unique within a registered type.");
 			checkf(Description->GetRequiredProperties, "Generated Material Shader entries must declare their required properties.");
-			checkf((InFrequency != EShaderFrequency::Vertex || Description->VertexFactory)
-				&& (Description->Domain != EMaterialDomain::PostProcess || (!Description->VertexFactory && InFrequency == EShaderFrequency::Fragment)),
-				"Generated Material Shader descriptions require an applicable VF and domain/stage combination.");
+			checkf(Description->Domain != EMaterialDomain::PostProcess || InFrequency == EShaderFrequency::Fragment,
+				"Post process requires a fragment shader.");
 			checkf((Description->Domain == EMaterialDomain::Surface) == (Type.GetCategory() == EShaderTypeCategory::MeshMaterial),
 				"Generated surface stages must be mesh material shaders.");
 			Description->ShaderType = Type.GetName();
 			Description->Name = Type.GetEntryPoint();
 			Description->Frequency = InFrequency;
 			const auto Parameters = Type.GetParameterLayout();
-			const auto Factory = Description->VertexFactory
-				? Description->VertexFactory->GetShaderParameterLayout(InFrequency) : nullptr;
-			if (Parameters && Factory)
+			if (Parameters)
 			{
 				Description->Parameters = *Parameters;
-				Description->FactoryParameters = *Factory;
 				FXxHash128Builder Hash;
-				Hash.Update("MaterialOwners_v1");
-				for (auto* Layout : {*Parameters, *Factory})
-					Hash.UpdateValue(Layout ? Layout->Identity : FXxHash128{});
+				Hash.Update("MaterialOwners_v2");
+				Hash.UpdateValue(*Parameters ? (*Parameters)->Identity : FXxHash128{});
 				for (const auto& Field : Description->Fields())
 				{
 					FMaterialPassProvider Provider;
@@ -139,21 +121,93 @@ namespace Durin
 		MaterialPolicies().erase(Type.GetName());
 	}
 
+	static auto MeshPasses() -> std::vector<const FMeshMaterialShaderPass*>&
+	{
+		static std::vector<const FMeshMaterialShaderPass*> Passes;
+		return Passes;
+	}
+
+	FMeshMaterialShaderPass::FMeshMaterialShaderPass(const FVertexFactoryType& InFactory,
+		const FMeshMaterialShaderType& InVertex, uint8 InPasses, uint32 InPermutation)
+		: Factory(InFactory), Vertex(InVertex), Passes(InPasses), Permutation(InPermutation)
+	{
+		const auto* D = Vertex.GetMaterialEntryDescriptor();
+		check(D && D->Frequency == EShaderFrequency::Vertex && Passes && !(Passes & ~D->PassUsage));
+		check(Permutation == D->PermutationId || std::ranges::contains(D->AdditionalPermutationIds, Permutation));
+		for (const auto* Pass : MeshPasses())
+		{
+			check(Pass->Factory.GetName() != Factory.GetName() || &Pass->Factory == &Factory);
+			checkf(&Pass->Factory != &Factory || !(Pass->Passes & Passes), "Ambiguous vertex selection for mesh pass");
+		}
+		MeshPasses().push_back(this);
+	}
+
+	FMeshMaterialShaderPass::~FMeshMaterialShaderPass()
+	{
+		std::erase(MeshPasses(), this);
+	}
+
+	auto FMaterialShaderTypes::SelectMeshPass(const FVertexFactoryType& Factory, const FMeshMaterialShaderType& Fragment) -> bool
+	{
+		*this = {};
+		const auto* D = Fragment.GetMaterialEntryDescriptor();
+		if (!D || D->Frequency != EShaderFrequency::Fragment) return false;
+		const FMeshMaterialShaderPass* Match = nullptr;
+		for (const auto* Pass : MeshPasses())
+		{
+			if (&Pass->Factory != &Factory || !(Pass->Passes & D->PassUsage)) continue;
+			if (Match) return false;
+			Match = Pass;
+		}
+		if (!Match) return false;
+		AddShaderType(&Match->Vertex, Match->Permutation);
+		AddShaderType(&Fragment, D->PermutationId);
+		return true;
+	}
+
+	static auto WithFactory(FMaterialShaderEntryDescriptor D, const FVertexFactoryType* Factory)
+		-> FMaterialShaderEntryDescriptor
+	{
+		D.VertexFactory = Factory;
+		if (!Factory) return D;
+		const auto Layout = Factory->GetShaderParameterLayout(D.Frequency);
+		if (!Layout) D.ParameterSignature = {};
+		else if (*Layout && !D.ParameterSignature.IsZero())
+		{
+			D.FactoryParameters = *Layout;
+			FXxHash128Builder Hash;
+			Hash.UpdateValue(D.ParameterSignature);
+			Hash.UpdateValue((*Layout)->Identity);
+			D.ParameterSignature = Hash.Finalize();
+		}
+		return D;
+	}
+
 	auto GetMaterialShaderEntries() -> std::vector<FMaterialShaderEntryDescriptor>
 	{
 		std::vector<FMaterialShaderEntryDescriptor> Result;
 		for (const auto& [Name, Type] : MaterialPolicies())
-			if (const auto* D = Type->GetMaterialEntryDescriptor()) Result.push_back(*D);
-		std::ranges::sort(Result, [](const auto& A, const auto& B) {
-			return std::tie(A.Entry, A.GeometryUsage, A.ShaderType) < std::tie(B.Entry, B.GeometryUsage, B.ShaderType);
-		});
+			if (const auto* D = Type->GetMaterialEntryDescriptor(); D && D->Frequency != EShaderFrequency::Vertex)
+				Result.push_back(*D);
+		for (const auto* Pass : MeshPasses())
+			Result.push_back(WithFactory(*Pass->Vertex.GetMaterialEntryDescriptor(), &Pass->Factory));
 		return Result;
 	}
-	auto FindMaterialShaderEntry(std::string_view Name) -> const FMaterialShaderEntryDescriptor*
+
+	auto ResolveMaterialShaderEntry(const FMaterialShaderVariant& Variant) -> std::optional<FMaterialShaderEntryDescriptor>
 	{
-		const auto It = MaterialPolicies().find(Name);
-		return It == MaterialPolicies().end() ? nullptr : It->second->GetMaterialEntryDescriptor();
+		const auto It = MaterialPolicies().find(Variant.ShaderType);
+		if (It == MaterialPolicies().end()) return {};
+		const auto* D = It->second->GetMaterialEntryDescriptor();
+		if (!D) return {};
+		if (D->Domain == EMaterialDomain::PostProcess)
+			return Variant.VertexFactoryType.empty() ? std::optional(*D) : std::nullopt;
+		for (const auto* Pass : MeshPasses())
+			if (Pass->Factory.GetName() == Variant.VertexFactoryType)
+				return WithFactory(*D, &Pass->Factory);
+		return {};
 	}
+
 	auto FMaterialShaderPolicy::ShouldCompileMaterialPermutation(const FMaterialShaderPermutationParameters& P) const -> bool
 	{
 		if (!Description || P.ShaderType != &Type || P.Frequency != Type.GetFrequency() || P.EntryPoint != Type.GetEntryPoint()
@@ -161,7 +215,6 @@ namespace Durin
 			|| !(Description->BlendModes & (1u << uint8(P.Properties.BlendMode)))
 			|| (P.Domain == EMaterialDomain::Surface && (!(Description->GeometryUsage & P.Properties.GeometryUsage)
 				|| !(Description->PassUsage & P.Properties.PassUsage)))) return false;
-		if (Description->VertexFactory && Description->VertexFactory != P.VertexFactoryType) return false;
 		return Type.ShouldCompilePermutation(P) && (!Callbacks.ShouldCompile || Callbacks.ShouldCompile(P))
 			&& (!P.VertexFactoryType || P.VertexFactoryType->ShouldCompilePermutation(P));
 	}
@@ -177,19 +230,13 @@ namespace Durin
 	static auto VisitMaterialPermutations(const FMaterialStaticProperties& Properties, EMaterialDomain Domain,
 		const FMaterialShaderSelectionContext& Context, F Visit) -> void
 	{
-		std::vector<const FMaterialShaderPolicy*> Types;
 		uint8 Passes = 0;
 		for (const auto& [Name, Type] : MaterialPolicies())
 		{
 			const auto* D = Type->GetMaterialEntryDescriptor();
-			if (!D || (D->bEditorOnly && !Context.bIncludeEditorPasses)) continue;
-			Types.push_back(Type);
-			if (D->Frequency == EShaderFrequency::Fragment) Passes |= D->PassUsage;
+			if (D && D->Frequency == EShaderFrequency::Fragment && (!D->bEditorOnly || Context.bIncludeEditorPasses))
+				Passes |= D->PassUsage;
 		}
-		std::ranges::sort(Types, {}, [](const auto* Type) {
-			const auto& D = *Type->GetMaterialEntryDescriptor();
-			return std::tie(D.Entry, D.GeometryUsage, D.ShaderType);
-		});
 		FMaterialShaderPermutationParameters P;
 		P.Domain = Domain;
 		P.Properties = CanonicalizeMaterialShaderProperties(Properties);
@@ -198,22 +245,61 @@ namespace Durin
 		P.Target = Context.Target;
 		P.Quality = Context.Quality;
 		P.FeatureLevel = Context.FeatureLevel;
-		for (const auto* Type : Types)
-		{
-			const auto& D = *Type->GetMaterialEntryDescriptor();
-			P.ShaderType = &Type->Type;
-			P.VirtualShaderPath = Type->Type.GetVirtualShaderPath();
-			P.EntryPoint = D.Name;
-			P.Frequency = D.Frequency;
-			P.VertexFactoryType = D.VertexFactory;
-			const auto Select = [&](uint32 Id) {
-				P.PermutationId = Id;
-				if (Type->ShouldCompileMaterialPermutation(P))
-					Visit(FMaterialShaderVariant{std::string(D.ShaderType), Id,
-						P.VertexFactoryType ? std::string(P.VertexFactoryType->GetName()) : std::string{}}, *Type, D, P);
+		const auto Parameters = [&](const FMaterialShaderPolicy& Type, const FVertexFactoryType* Factory, uint32 Id) {
+			auto Result = P;
+			Result.ShaderType = &Type.Type;
+			Result.VirtualShaderPath = Type.Type.GetVirtualShaderPath();
+			Result.EntryPoint = Type.Type.GetEntryPoint();
+			Result.Frequency = Type.Type.GetFrequency();
+			Result.VertexFactoryType = Factory;
+			Result.PermutationId = Id;
+			return Result;
+		};
+		// A pass is eligible only when both ends accept this factory and context.
+		std::map<FMaterialShaderVariant, FMaterialShaderPermutationParameters> Selected;
+		const auto Add = [&](const FMaterialShaderPolicy& Type, const FMaterialShaderPermutationParameters& Params) {
+			const auto* Factory = Params.VertexFactoryType;
+			const auto Insert = [&](const auto& Candidate) {
+				Selected.emplace(FMaterialShaderVariant{std::string(Type.Type.GetName()), Candidate.PermutationId,
+					Factory ? std::string(Factory->GetName()) : std::string{}}, Candidate);
 			};
-			Select(D.PermutationId);
-			for (const uint32 Id : D.AdditionalPermutationIds) Select(Id);
+			Insert(Params);
+			for (auto Id : Type.GetMaterialEntryDescriptor()->AdditionalPermutationIds)
+			{
+				if (Id == Params.PermutationId) continue;
+				const auto Extra = Parameters(Type, Factory, Id);
+				if (Type.ShouldCompileMaterialPermutation(Extra)) Insert(Extra);
+			}
+		};
+		for (const auto& [Name, Type] : MaterialPolicies())
+		{
+			const auto* Descriptor = Type->GetMaterialEntryDescriptor();
+			if (!Descriptor || Descriptor->Domain != Domain || Descriptor->Frequency != EShaderFrequency::Fragment) continue;
+			const auto& D = *Descriptor;
+			const auto SelectFragment = [&](const FVertexFactoryType* Factory) {
+				const auto Fragment = Parameters(*Type, Factory, D.PermutationId);
+				if (!Type->ShouldCompileMaterialPermutation(Fragment)) return false;
+				Add(*Type, Fragment);
+				return true;
+			};
+			if (Domain == EMaterialDomain::PostProcess)
+			{
+				SelectFragment(nullptr);
+				continue;
+			}
+			for (const auto* Pass : MeshPasses())
+			{
+				if (!(D.PassUsage & Pass->Passes & P.Properties.PassUsage)) continue;
+				const auto& Vertex = *MaterialPolicies().at(Pass->Vertex.GetName());
+				const auto VS = Parameters(Vertex, &Pass->Factory, Pass->Permutation);
+				if (Vertex.ShouldCompileMaterialPermutation(VS) && SelectFragment(&Pass->Factory))
+					Add(Vertex, VS);
+			}
+		}
+		for (const auto& [Variant, Params] : Selected)
+		{
+			const auto& Type = *MaterialPolicies().at(Variant.ShaderType);
+			Visit(Variant, Type, *Type.GetMaterialEntryDescriptor(), Params);
 		}
 	}
 
@@ -226,84 +312,17 @@ namespace Durin
 		return Result;
 	}
 
-	// Each shared fragment refers to one canonical vertex slot per eligible factory.
-	// Authored maps record those references. Cooked maps must match the current policy exactly.
-	static auto CheckFactorySlots(const FMaterialCompilationOutput& Output, const FShaderTargetIdentity& Target,
-		std::span<FMaterialCompiledShader> Stages, bool Loading) -> FShaderOperationResult
-	{
-		struct FFactory
-		{
-			const FVertexFactoryType* Type;
-			uint32 Slot;
-			uint8 Passes = 0;
-		};
-		std::map<std::string_view, FFactory> Factories;
-		for (uint32 I = 0; I < Stages.size(); ++I)
-		{
-			const auto& Key = Output.Entries[I].Shader;
-			const auto* D = FindMaterialShaderEntry(Key.ShaderType);
-			if (!D) return std::unexpected("Unknown material shader type");
-			if (D->Frequency != EShaderFrequency::Vertex || !D->VertexFactory) continue;
-			auto& Factory = Factories.try_emplace(D->VertexFactory->GetName(), FFactory{D->VertexFactory, I}).first->second;
-			if (Factory.Type != D->VertexFactory) return std::unexpected("Ambiguous vertex factory identity");
-			Factory.Passes |= D->PassUsage & Output.StaticProperties.PassUsage;
-		}
-
-		for (size_t I = 0; I < Stages.size(); ++I)
-		{
-			auto& Slots = Stages[I].FactorySlots;
-			const auto& Key = Output.Entries[I].Shader;
-			const auto& Policy = *MaterialPolicies().at(Key.ShaderType);
-			const auto& Type = Policy.Type;
-			const auto& D = *Policy.GetMaterialEntryDescriptor();
-			if (Type.GetCategory() != EShaderTypeCategory::MeshMaterial || D.VertexFactory)
-			{
-				if (!Slots.empty()) return std::unexpected("Unexpected material factory references");
-				continue;
-			}
-			if (D.Frequency != EShaderFrequency::Fragment) return std::unexpected("Missing vertex factory");
-			FMaterialShaderPermutationParameters P;
-			P.ShaderType = &Type;
-			P.VirtualShaderPath = Type.GetVirtualShaderPath();
-			P.EntryPoint = Type.GetEntryPoint();
-			P.Frequency = D.Frequency;
-			P.Target = Target;
-			P.Quality = Output.Quality;
-			P.FeatureLevel = Output.FeatureLevel;
-			P.bIncludeEditorPasses = Output.bIncludeEditorPasses;
-			P.Properties = Output.StaticProperties;
-			P.PermutationId = Key.PermutationId;
-			size_t Count = 0;
-			for (const auto& [Name, Factory] : Factories)
-			{
-				P.VertexFactoryType = Factory.Type;
-				if (!(D.PassUsage & Factory.Passes) || !Policy.ShouldCompileMaterialPermutation(P)) continue;
-				if (!Loading) Slots.push_back(Factory.Slot);
-				else if (Count >= Slots.size() || Slots[Count] != Factory.Slot)
-					return std::unexpected("Incompatible shared material factory slot");
-				++Count;
-			}
-			if (!Count || Count != Slots.size()) return std::unexpected("Invalid material factory count");
-		}
-		return {};
-	}
-
 #if DURIN_WITH_EDITOR
 	// Source manifests use the stable default inventory, independent of the requested material.
 	auto MakeMaterialShaderCompileOptions(FShaderTargetIdentity Target, const FMaterialStaticProperties& Properties) -> FShaderCompileOptions
 	{
 		auto Options = MakeMaterialShaderMacroOptions(Target, Properties);
-		std::map<FMaterialShaderVariant, const FMaterialShaderEntryDescriptor*> Inventory;
 		VisitMaterialPermutations({}, EMaterialDomain::Surface, {Target, EMaterialQualityLevel::High, ERHIFeatureLevel::SM5, true},
-			[&](auto Variant, const auto&, const auto& Descriptor, const auto&) {
-				Inventory.emplace(std::move(Variant), &Descriptor);
+			[&](const auto&, const auto&, const auto& Entry, const auto&) {
+				if (std::ranges::contains(Options.EntryPoints, Entry.Name)) return;
+				Options.EntryPoints.emplace_back(Entry.Name);
+				Options.Frequencies.push_back(Entry.Frequency);
 			});
-		for (const auto& [Variant, Entry] : Inventory)
-		{
-			if (std::ranges::contains(Options.EntryPoints, Entry->Name)) continue;
-			Options.EntryPoints.emplace_back(Entry->Name);
-			Options.Frequencies.push_back(Entry->Frequency);
-		}
 		return Options;
 	}
 
@@ -327,7 +346,7 @@ namespace Durin
 				auto [It, Added] = Entries.try_emplace(Variant);
 				require(Added);
 				auto& Entry = It->second;
-				Entry.Descriptor = &D;
+				Entry.Descriptor = WithFactory(D, P.VertexFactoryType);
 				Entry.Macros = std::move(Options.Macros);
 				Entry.Roots = ResolveMaterialEntryRoots(D, Properties);
 				GraphRoots.Attributes.insert(Entry.Roots.Attributes.begin(), Entry.Roots.Attributes.end());
@@ -342,52 +361,27 @@ namespace Durin
 		ShaderContent.reset();
 		if (!UniformProgram) return std::unexpected("Missing admitted material uniform program.");
 		const auto& Entries = CompilationOutput.Entries;
-		if (Entries.size() != CompiledShaders.size()) return std::unexpected("Missing material shader stage");
-		if (auto Result = CheckFactorySlots(CompilationOutput, Target, CompiledShaders, Library != nullptr); !Result)
-			return Result;
-		const auto& Types = MaterialPolicies();
-		auto Content = std::make_shared<FMaterialShaderContent>();
-		Content->Layouts.reserve(Entries.size());
+		auto Content = std::make_shared<FShaderMapBase>();
 		FShaderMapBuildContent Input;
-		Input.Resources.reserve(Entries.size());
+		Input.Resources = CompiledShaders;
 		Input.Entries.reserve(Entries.size());
-		for (size_t Index = 0; Index < Entries.size(); ++Index)
+		for (const auto& Entry : Entries)
 		{
-			const auto& Entry = Entries[Index];
-			const auto& Code = CompiledShaders[Index];
-			const auto Type = Types.find(Entry.Shader.ShaderType);
-			if (Type == Types.end()) return std::unexpected("Missing registered material shader type");
-			const auto* Descriptor = Type->second->GetMaterialEntryDescriptor();
-			const auto& Registered = Type->second->Type;
-			Input.Resources.push_back(Code.Stage);
-			if (!Descriptor) return std::unexpected("Missing material parameter registration");
-			auto& Draw = Content->Layouts.emplace_back();
-			if (auto Result = Draw.Initialize(*Descriptor, Entry, UniformProgram->Layout,
-				CompilationOutput.CollectionLayouts, Code.Stage); !Result)
+			const auto Descriptor = ResolveMaterialShaderEntry(Entry.GetVariant());
+			if (!Descriptor || Entry.ResourceIndex >= Input.Resources.size())
+				return std::unexpected("Missing registered material variant or invalid resource reference");
+			const auto& Registered = MaterialPolicies().at(Entry.Shader.ShaderType)->Type;
+			auto Draw = std::make_shared<FMaterialShaderBindingLayout>();
+			if (auto Result = Draw->Initialize(*Descriptor, Entry, UniformProgram->Layout,
+				CompilationOutput.CollectionLayouts, Input.Resources[Entry.ResourceIndex]); !Result)
 				return std::unexpected(std::format("{}: {}", Registered.GetName(), Result.error()));
-			const auto* Owner = Descriptor->VertexFactory;
-			const auto Add = [&](const FVertexFactoryType* Factory) {
-				Input.Entries.push_back({{&Registered, Entry.Shader.PermutationId, Factory}, static_cast<uint32>(Index)});
-			};
-			if (Registered.GetCategory() == EShaderTypeCategory::MeshMaterial)
-			{
-				if (Owner) Add(Owner);
-				for (const auto Slot : Code.FactorySlots)
-				{
-					const auto* Factory = FindMaterialShaderEntry(Entries[Slot].Shader.ShaderType)->VertexFactory;
-					const auto Parameters = Factory->GetShaderParameterLayout(Registered.GetFrequency());
-					if (!Parameters) return std::unexpected(Parameters.error());
-					if (*Parameters && std::ranges::any_of((*Parameters)->Fields, [](const auto& Field) { return !Field.bOptional; }))
-						return std::unexpected("Required factory draw fields need a factory-qualified stage");
-					Add(Factory);
-				}
-			}
-			else Add(nullptr);
+			Input.Entries.push_back({{&Registered, Entry.Shader.PermutationId, Descriptor->VertexFactory},
+				Entry.ResourceIndex, Entry.Content, std::move(Draw)});
 		}
 		if (auto Result = Content->InitializeContent(std::move(Input), Target, Library); !Result) return Result;
 		if (Library)
 		{
-			std::vector<FMaterialCompiledShader>{}.swap(CompiledShaders);
+			std::vector<FShaderCode>{}.swap(CompiledShaders);
 			for (auto& Entry : CompilationOutput.Entries) Entry.Content = {};
 		}
 		bModifiesMeshPosition = std::ranges::any_of(Entries, [](const auto& Entry) { return Entry.Requirements.bUsesWPO; });
@@ -423,9 +417,8 @@ namespace Durin
 			const auto Index = static_cast<size_t>(Frequency);
 			auto* Shader = Domain->GetShader(Type, Permutation);
 			if (!Shader) return false;
-			const auto& Entry = CompilationOutput.Entries[Shader->GetResourceIndex()];
-			Selection.bUsesMaterialView |= Entry.Requirements.Context.bMaterialView;
 			Selection.Shaders[Index] = static_cast<FMaterialShader*>(Shader);
+			Selection.bUsesMaterialView |= Selection.Shaders[Index]->GetMaterialBindingLayout().UsesMaterialView();
 			Selected = true;
 		}
 		if (!Selected) return false;

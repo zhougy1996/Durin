@@ -15,3 +15,15 @@ VSOutput VertexMain(FLocalVertexFactoryInput input)
     return output;
 }
 #endif
+
+#if DURIN_GENERATED_MATERIAL && DURIN_MATERIAL_PIXEL_STAGE
+[shader("fragment")]
+float4 M15FragmentMain(VSOutput input) : SV_Target0
+{
+#if M15_OMIT_OFFSET
+    return float4(0, 0, 0, 1);
+#else
+    return M15Offset.Offset;
+#endif
+}
+#endif

@@ -177,14 +177,14 @@ namespace Durin
 			{
 				for (size_t Index = 0; Index < Program->CompiledShaders.size(); ++Index)
 				{
-					FrozenShaders.emplace_back(Program->CompiledShaders[Index].Stage.GetCode().begin(), Program->CompiledShaders[Index].Stage.GetCode().end());
+					FrozenShaders.emplace_back(Program->CompiledShaders[Index].GetCode().begin(), Program->CompiledShaders[Index].GetCode().end());
 					ASSERT_TRUE(FFileHelper::SaveArrayToFile(FrozenShaders.back(),
 						Output / std::format("material-shader{}.spv", Index)));
 				}
 			}
 			ASSERT_EQ(FrozenShaders.size(), Program->CompiledShaders.size());
 			for (size_t Index = 0; Index < FrozenShaders.size(); ++Index)
-				ASSERT_TRUE(std::ranges::equal(FrozenShaders[Index], Program->CompiledShaders[Index].Stage.GetCode().GetBytes()));
+				ASSERT_TRUE(std::ranges::equal(FrozenShaders[Index], Program->CompiledShaders[Index].GetCode().GetBytes()));
 			Life.Proxy = Life.Material->GetRenderProxy();
 			Life.Scene = std::make_unique<FSceneTestOwner>();
 			FSceneInterfaceTestAccess::AddPrimitiveProxy(**Life.Scene, FPrimitiveComponentId(1),
