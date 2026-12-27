@@ -4,7 +4,7 @@ Summary: Define compiler-owned resource allocation, typed binding and graph/RHI 
 
 Modules: RHI, RenderCore
 
-Last reviewed: 2026-12-23
+Last reviewed: 2026-12-28
 
 ## High-Level Flow
 
@@ -53,10 +53,22 @@ Metadata and referenced member storage must remain immutable and outlive users.
 `FShaderType` collects its canonical schema and host-offset records once at
 registration. Compilation, Cook request identity and instance binding reuse them.
 Only the owning shader map calls `FShaderType::CreateShaderInstance`.
-Ordinary and global shaders build a parameter map from the indexed stage
-and apply compiler locations to their registered host fields. Each runtime
-record contains the byte offset, descriptor set and binding, host type and
-array extent. Names and ownership stay in the declarations and compilation data.
+For registered ordinary and global parameters, `BindParameters` joins the
+stage map to registered fields and produces `FShaderBindingContent`. A member
+index is the zero-based rank of its qualified path in the canonical schema.
+It is meaningful only within that schema identity and logical shader owner.
+An unnamed base include contributes its fields at the current path. Named
+includes keep the parent path even when the emitted name omits it.
+
+Each record covers one whole descriptor array. Element i maps to descriptor
+element i at the recorded set and binding. The host type distinguishes graph
+references from ordinary resources with the same physical descriptor type.
+Registration checks storage bounds and graph traversal order. Resolution
+rejects a stale schema, unknown or repeated indices, repeated addresses,
+missing required members and incompatible extents or host types. It walks
+target registration order to derive byte offsets, categorized lists and
+descriptor count, without consulting compiler reflection. The current library
+still loads stage metadata and constructs the content during initialization.
 
 Material compilation and Cooked loading admit the complete material schema.
 The material shader map prepares the draw layout once per compiled product.

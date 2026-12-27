@@ -5,6 +5,7 @@
 
 #include "Shader/ShaderDiagnostics.h"
 #include "Shader/ShaderParameterMap.h"
+#include "Hash/XxHash.h"
 
 #include "RenderCoreAPI.h"
 #include "RHIResources.h"
@@ -42,6 +43,22 @@ namespace Durin
 
 	enum class EShaderTypeCategory : uint8 { Ordinary, Global, Material, MeshMaterial };
 
+	// Member indices are ranks of qualified paths within the matching canonical schema.
+	struct FShaderBindingContent
+	{
+		struct FMember
+		{
+			uint32 MemberIndex;
+			EShaderParameterType Type;
+			uint32 SetIndex;
+			uint32 BindingIndex;
+			uint32 ArraySize;
+			auto operator==(const FMember&) const -> bool = default;
+		};
+		FXxHash128 SchemaIdentity;
+		std::vector<FMember> Members;
+	};
+
 	// Registers a shader class's source, entry point, stage, and construction hooks.
 	class FShaderType
 	{
@@ -72,6 +89,10 @@ namespace Durin
 		auto GetEntryPoint() const -> std::string_view { return EntryPoint; }
 		auto GetDebugName() const -> std::string_view { return DebugName; }
 		RENDERCORE_API auto GetParameterSchema() const -> std::expected<const FShaderParameterSchema*, std::string>;
+		RENDERCORE_API auto BindParameters(const FShaderParameterMap& Map) const
+			-> std::expected<FShaderBindingContent, std::string>;
+		RENDERCORE_API auto ResolveParameters(const FShaderBindingContent& Content) const
+			-> std::expected<FShaderParameterBindings, std::string>;
 		auto GetParametersMetadata() const -> const FShaderParametersMetadata* { return ParametersMetadata; }
 		auto GetParameterMetadata() const -> std::span<const FShaderParameterMemberMetadata>
 		{

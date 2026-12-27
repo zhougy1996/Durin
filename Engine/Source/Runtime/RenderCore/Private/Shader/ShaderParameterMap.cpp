@@ -54,12 +54,4 @@ namespace Durin
 		default: Resources.push_back(std::move(Binding)); break;
 		}
 	}
-
-	auto FShaderParameterBindings::BindRegistered(std::span<const FShaderParameterHostBinding> Fields,
-		const FShaderParameterMap& Map) -> void
-	{
-		for (const auto& Field : Fields)
-			if (const auto* Allocation = Map.FindParameterAllocation(Field.Name))
-				Add({Field.Offset, Allocation->SetIndex, Allocation->BaseIndex, Field.Type, Allocation->Size});
-	}
 }

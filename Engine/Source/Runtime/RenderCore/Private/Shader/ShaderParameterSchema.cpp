@@ -1,5 +1,6 @@
 #include "Shader/ShaderParameterSchema.h"
 #include "ShaderParameterSchemaInternal.h"
+#include "RHIResources.h"
 
 namespace Durin
 {
@@ -132,7 +133,15 @@ namespace Durin
 						Member.ArraySize, Member.Kind == EShaderParameterMemberKind::Value ? Member.Size : 0, Member.bOptional || IsGraphParameter(Member.Type),
 						Member.ShaderType ? Member.ShaderType : "", Member.OwnerName ? Member.OwnerName : "", Member.Scope});
 					if (HostBindings && Member.Kind == EShaderParameterMemberKind::Resource)
+					{
+						const size_t Stride = Member.Type == EShaderParameterType::UniformBuffer
+							? sizeof(FRHIUniformBufferRange) : sizeof(void*);
+						if (Member.Type > EShaderParameterType::GraphTexelBufferUAV
+							|| Member.ArraySize > Member.Size / Stride || (Offset + Member.Offset) % alignof(void*)
+							|| (Member.Type == EShaderParameterType::GraphUniformBuffer && Member.ArraySize != 1))
+							return std::unexpected("Invalid shader parameter storage for " + Path);
 						HostBindings->push_back({ShaderName, Offset + Member.Offset, Member.Type});
+					}
 					Schema.Fields.back().ResourceShape = InferShaderParameterResourceShape(
 						Schema.Fields.back().ShaderType, GetBindingType(Member.Type));
 					Schema.Fields.back().ConstantBufferSize = Member.ConstantBufferSize;
@@ -167,50 +176,19 @@ namespace Durin
 				if (HostBindings[Index - 1].Offset >= HostBindings[Index].Offset)
 					return std::unexpected(std::format("RDG shader member '{}' is out of order", HostBindings[Index].Name));
 		}
-		return Canonicalize(std::move(Schema));
+		auto Canonical = Canonicalize(std::move(Schema));
+		if (!Canonical) return Canonical;
+		std::map<std::string_view, uint32> Indices;
+		for (uint32 Index = 0; Index < Canonical->Fields.size(); ++Index)
+			Indices.emplace(Canonical->Fields[Index].ShaderName, Index);
+		for (auto& Host : HostBindings)
+			Host.MemberIndex = Indices.at(Host.Name);
+		return Canonical;
 	}
 
 	auto CanonicalizeShaderParameterSchema(FShaderParameterSchema Schema)
 		-> std::expected<FShaderParameterSchema, std::string>
 	{
 		return Canonicalize(std::move(Schema));
-	}
-
-	auto Private::BuildShaderParameterMapFromCanonicalSchema(const FShaderParameterSchema& Schema,
-		EShaderFrequency Frequency, const FShaderReflectionData& Reflection)
-		-> std::expected<FShaderParameterMap, std::string>
-	{
-		if (Frequency != EShaderFrequency::Vertex && Frequency != EShaderFrequency::Fragment
-			&& Frequency != EShaderFrequency::Compute)
-			return std::unexpected("Invalid shader frequency");
-		FShaderParameterMap Map;
-		std::set<std::pair<uint32, uint32>> Locations;
-		std::set<std::string> Names;
-		for (const auto& Binding : Reflection.ResourceBindings)
-		{
-			const auto Field = std::ranges::find(Schema.Fields, Binding.Name, &FShaderParameterField::ShaderName);
-			const auto Stage = Frequency == EShaderFrequency::Vertex ? EShaderStageFlags::Vertex
-				: Frequency == EShaderFrequency::Fragment ? EShaderStageFlags::Fragment
-				: EShaderStageFlags::Compute;
-			if (Field == Schema.Fields.end() || Field->Kind != EShaderParameterMemberKind::Resource
-				|| Binding.Type != Field->Type || Binding.ArraySize != Field->ArraySize
-				|| (Field->ResourceShape != EShaderResourceShape::Unknown && Binding.ResourceShape != Field->ResourceShape)
-                || (Field->ConstantBufferSize && (Binding.ConstantBufferSize != Field->ConstantBufferSize || Binding.ConstantMembers != Field->ConstantMembers))
-                || Binding.StageFlags != Stage || !Names.insert(Binding.Name).second
-				|| !Locations.emplace(Binding.SetIndex, Binding.BindingIndex).second)
-				return std::unexpected("Reflected parameter is extra, duplicated or incompatible with its schema");
-			auto Added = Map.AddParameterAllocation(Field->ShaderName,
-				{Binding.SetIndex, Binding.BindingIndex, Binding.ArraySize, Binding.Type, Binding.ResourceShape, Binding.ConstantBufferSize, Binding.ConstantMembers});
-			if (!Added) return std::unexpected(Added.error());
-		}
-		for (const auto& Field : Schema.Fields)
-		{
-			// Inline values require compiler constant-layout reflection before admission.
-			if (Field.Kind != EShaderParameterMemberKind::Resource)
-				return std::unexpected("Inline parameter allocation requires constant-layout reflection");
-			if (!Field.bOptional && !Names.contains(Field.ShaderName))
-				return std::unexpected("Required shader parameter is absent from reflection");
-		}
-		return Map;
 	}
 }

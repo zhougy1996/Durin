@@ -127,22 +127,80 @@ namespace Durin
 		EXPECT_TRUE(Map.ContainsParameterAllocation("First"));
 		EXPECT_FALSE(Map.ContainsParameterAllocation("Other"));
 	}
-	TEST(ShaderParameterSchema, IdentityIsIndependentOfCppOffsets)
+	TEST(ShaderParameterBindings, RelocatesCanonicalMembersInTargetOrderWithoutReflection)
 	{
-		std::array<FShaderParameterMemberMetadata, 2> Members{{
-			{.Name = "Pass", .Offset = 0, .Size = 8},
-			{.Name = "Scene", .Offset = 8, .Size = 8, .bOptional = true}}};
-		FShaderParametersMetadata Metadata{.StructSize = 24, .StructAlignment = 8, .Members = Members};
-		const auto First = BuildShaderParameterSchema(Metadata);
-		ASSERT_TRUE(First) << First.error();
+		using T = EShaderParameterType;
+		FShaderParameterMemberMetadata Child{.Name = "Images", .Size = 16, .ArraySize = 2,
+			.Type = T::GraphTexture};
+		FShaderParametersMetadata Group{.StructSize = 16, .Members = std::span(&Child, 1)};
+		std::array Members{
+			FShaderParameterMemberMetadata{.Name = "Pass", .Size = 16,
+				.Kind = EShaderParameterMemberKind::StructInclude, .StructMetadata = &Group},
+			FShaderParameterMemberMetadata{.Name = "Sampler", .Offset = 16, .Size = 8, .Type = T::Sampler}};
+		const FShaderParametersMetadata Metadata{.StructSize = 48, .Members = Members};
+		const auto Register = [&] {
+			return FShaderType("PortableBindings", "/Unit/Portable", EShaderFrequency::Fragment,
+				"main", {}, nullptr, nullptr, nullptr, &Metadata);
+		};
+		FShaderBindingContent Content;
+		{
+			const auto Cook = Register();
+			FShaderReflectionData Reflection;
+			Reflection.ResourceBindings = {
+				{.Name = "Sampler", .SetIndex = 2, .BindingIndex = 9, .Type = ERHIBindingType::Sampler},
+				{.Name = "Images", .SetIndex = 1, .BindingIndex = 7, .Type = ERHIBindingType::Texture, .ArraySize = 2}};
+			const auto Bind = [&] {
+				return Cook.BindParameters(*FShaderParameterMap::FromReflection(Reflection));
+			};
+			auto Bound = Bind();
+			ASSERT_TRUE(Bound) << Bound.error();
+			Content = std::move(*Bound);
+			std::ranges::reverse(Reflection.ResourceBindings);
+			ASSERT_EQ(Bind()->Members, Content.Members);
+		}
+
 		std::swap(Members[0], Members[1]);
-		Members[0].Offset = 16;
-		const auto Second = BuildShaderParameterSchema(Metadata);
-		ASSERT_TRUE(Second) << Second.error();
-		EXPECT_EQ(First->Identity, Second->Identity);
-		EXPECT_EQ(First->Fields, Second->Fields);
-		Members[0].ArraySize = 0;
-		EXPECT_FALSE(BuildShaderParameterSchema(Metadata));
+		Members[0].Offset = 8;
+		Members[1].Offset = 32;
+		{
+			const auto Target = Register();
+			const auto Bound = Target.ResolveParameters(Content);
+			ASSERT_TRUE(Bound) << Bound.error();
+			ASSERT_EQ(Bound->GetResources().size(), 2u);
+			EXPECT_EQ(Bound->GetDescriptorCount(), 3u);
+			EXPECT_EQ(Bound->GetResources()[0], (FShaderParameterBinding{8, 2, 9, T::Sampler, 1}));
+			EXPECT_EQ(Bound->GetResources()[1], (FShaderParameterBinding{32, 1, 7, T::GraphTexture, 2}));
+			auto Bad = Content;
+			Bad.Members.pop_back();
+			EXPECT_FALSE(Target.ResolveParameters(Bad));
+			Bad = Content;
+			Bad.Members[0].MemberIndex = 2;
+			EXPECT_FALSE(Target.ResolveParameters(Bad));
+			Bad.Members[0].MemberIndex = 1;
+			EXPECT_FALSE(Target.ResolveParameters(Bad));
+			Bad = Content;
+			Bad.Members[0].ArraySize = 1;
+			EXPECT_FALSE(Target.ResolveParameters(Bad));
+			Bad = Content;
+			Bad.Members[0].SetIndex = 2;
+			Bad.Members[0].BindingIndex = 9;
+			EXPECT_FALSE(Target.ResolveParameters(Bad));
+		}
+		Child.Type = T::Texture;
+		Child.bOptional = true;
+		{
+			const auto Changed = Register();
+			ASSERT_EQ((*Changed.GetParameterSchema())->Identity, Content.SchemaIdentity);
+			EXPECT_FALSE(Changed.ResolveParameters(Content));
+		}
+		Members[1].Name = "Other";
+		EXPECT_FALSE(Register().ResolveParameters(Content));
+		Members[1].Name = "Pass";
+		Child.Size = 8;
+		EXPECT_FALSE(Register().GetParameterSchema());
+		Child.Size = 16;
+		Child.Name = "Sampler";
+		EXPECT_FALSE(Register().GetParameterSchema());
 	}
 
 	TEST(ShaderParameterSchema, NestedFieldsAreQualifiedAndCyclesAreRejected)

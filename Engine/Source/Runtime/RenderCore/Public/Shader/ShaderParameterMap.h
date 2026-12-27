@@ -45,6 +45,7 @@ namespace Durin
 		std::string Name;
 		uint32 Offset;
 		EShaderParameterType Type;
+		uint32 MemberIndex = 0;
 	};
 
 	// Compiled bridge between a C++ parameter structure and compiler allocations.
@@ -59,7 +60,6 @@ namespace Durin
 		auto Add(FShaderParameterBinding Binding) -> void;
 		friend class FShaderType;
 		friend class FVertexFactoryType;
-		auto BindRegistered(std::span<const FShaderParameterHostBinding> Fields, const FShaderParameterMap& Map) -> void;
 		std::vector<FShaderParameterBinding> Resources;
 		std::vector<FShaderParameterBinding> UniformBuffers;
 		std::vector<FShaderParameterBinding> GraphUniformBuffers;
