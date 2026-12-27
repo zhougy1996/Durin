@@ -254,6 +254,7 @@ namespace Durin::Tests::ObjectState
 			SetValueLifecycle<FRecordStructMap>(*NestedMap);
 			NestedProperty->SetNext(NestedArray); NestedArray->SetNext(NestedMap);
 			Class->SetChildProperties(ValueProperty);
+			require(Class->Link());
 			Class->Register(Durin::DClass::StaticClass, "", "DTransactionRecordParticipant");
 			Durin::DObjectForceRegistration(Class);
 			return Class;

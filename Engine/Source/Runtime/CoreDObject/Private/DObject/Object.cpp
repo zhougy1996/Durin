@@ -844,20 +844,21 @@ namespace Durin
 		FClassDeferredRegistry& ClassRegistry = FClassDeferredRegistry::Get();
 		FEnumDeferredRegistry& EnumRegistry = FEnumDeferredRegistry::Get();
 
-		Private::BeginDStructRegistrationBatch();
-		RegisterAllCompiledInClasses();
-		RegisterAllCompiledInEnums();
-		LoadAllCompiledInDefaultProperties();
-		LoadAllCompiledInEnumValues();
-		ProcessRegisteredCppPackages();
-		// Defaults may load static assets whose serialized classes use canonical names.
-		// Publish intrinsic identities before either struct defaults or CDO constructors.
-		AttachCoreIntrinsicTypesToCppPackage();
-		GetTransientPackage();
 		std::vector<DStruct*> BatchStructs;
-		for (auto* Struct : GDObjectArray.GetObjectsOfClass<DStruct>(EObjectQueryScope::IncludeTemplates)) BatchStructs.push_back(Struct);
-		(void)Private::CreateDStructDefaultsForBatch(BatchStructs);
-		Private::EndDStructRegistrationBatch();
+		{
+			FTypeRegistrationBatch Batch;
+			RegisterAllCompiledInClasses();
+			RegisterAllCompiledInEnums();
+			LoadAllCompiledInDefaultProperties();
+			LoadAllCompiledInEnumValues();
+			ProcessRegisteredCppPackages();
+			AttachCoreIntrinsicTypesToCppPackage();
+			GetTransientPackage();
+
+			for (DStruct* Struct : Batch.Structs) require(Struct->Link());
+			for (DClass* Class : Batch.Classes) require(Class->Link());
+			BatchStructs = std::move(Batch.Structs);
+		}
 
 		std::vector<DClass*> BatchClasses;
 		const std::array IntrinsicClasses{
@@ -874,10 +875,12 @@ namespace Durin
 		}
 		for (DClass* Class : BatchClasses)
 		{
+			require(Class->Link());
 			const auto Error = Class->LinkFunctions();
 			requiref(Error == EFunctionLinkError::None, "Failed to link functions for '{}': {}",
 				Class->GetQualifiedName().ToString(), ToString(Class->GetFunctionLinkDiagnostic()));
 		}
+		(void)Private::CreateDStructDefaultsForBatch(BatchStructs);
 		(void)Private::CreateClassDefaultObjectsForBatch(BatchClasses);
 
 		ClassRegistry.ClearRegistrations();

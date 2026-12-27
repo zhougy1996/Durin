@@ -71,6 +71,20 @@ and the compatibility policy for external content has been recorded separately.
 
 `ConstructDClass(...)` forces class registration, then uses the shared `ConstructProperties(...)` entry to create and attach owned property trees in declaration order. `AddOwnedProperty(...)` installs ownership and calls `AddCppProperty(...)` to attach the root. Container inner/key/value properties are constructed recursively and owned by their containing `FArrayProperty` or `FMapProperty`; they are not inserted into the class property chain.
 
+During `ProcessNewlyLoadedDObjects()`, generated class and struct constructors
+attach fields to type identities. A resolver can see an identity before the
+declaration is complete. Once all outer registrations return, `DStructBase::Link`
+links superclasses and embedded value layouts, including array elements and map
+keys and values. Object references do not create layout dependencies. Linking
+validates inherited and serialized names, builds the
+[GC reference schema](GarbageCollection.md#strong-reference-sources) and seals
+the fields. Repeated links reuse the sealed layout. Function linking and default
+construction consume the completed layouts.
+
+Outside a batch, `ConstructDClass` and `ConstructDStruct` link immediately.
+Their layout dependencies must already be defined. Native callers that attach
+borrowed fields manually must call `Link()` before exposing instances to GC.
+
 `DStructBase` stores its superclass through `SuperStructBase`.
 `DClass::GetSuperClass()` exposes this as a `DClass*`. `DObject::IsA(...)` walks
 that hierarchy; `Cast<T>` uses `T::StaticClass()` and `IsA`.

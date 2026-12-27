@@ -52,6 +52,7 @@ namespace
 					[](void* Memory) { std::construct_at(static_cast<int32*>(Memory)); },
 					[](void* Memory) { std::destroy_at(static_cast<int32*>(Memory)); });
 				Result->SetChildProperties(Property);
+				require(Result->Link());
 				Result->Register(DClass::StaticClass, "", "DFunctionTarget");
 				DObjectForceRegistration(Result);
 				Result->RegisterFunctions({DurinCodeGen::ConstructDFunction(Result, {"Run", nullptr, EFunctionFlags::Native | EFunctionFlags::CallInEditor | EFunctionFlags::Virtual, "Actions", "Run Action", "Test action", [](DObject& Target, FFunctionFrame&, void*) { static_cast<DFunctionTarget&>(Target).Run(); }})});

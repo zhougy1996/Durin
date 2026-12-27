@@ -142,7 +142,8 @@ namespace Durin
 			return false;
 		}
 		ParameterReferenceSchema = Private::FGCReferenceSchemaRegistry::CompileParameters(*this);
-		return Super::Link();
+		SealProperties();
+		return true;
 	}
 
 	auto DFunction::InitializeDerivedMembers() -> bool

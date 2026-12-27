@@ -58,6 +58,7 @@ namespace
 				const auto TextOps = DurinCodeGen::MakePropertyValueOps<std::string>();
 				Text->SetValueLifecycle(TextOps.ValueSize, TextOps.ValueAlignment, TextOps.InitializeValue, TextOps.DestroyValue, TextOps.CopyConstructValue, TextOps.CopyAssignValue);
 				Count->SetNext(Session); Session->SetNext(Ignored); Ignored->SetNext(Deprecated); Deprecated->SetNext(Text); Result->SetChildProperties(Count);
+				require(Result->Link());
 				Result->Register(DClass::StaticClass, "", "DTransactionStateObject");
 				return Result;
 			}();

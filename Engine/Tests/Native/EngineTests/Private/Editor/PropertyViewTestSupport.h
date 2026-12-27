@@ -243,6 +243,7 @@ namespace
 			ArrayProperty->SetNext(MapProperty);
 			MapProperty->SetNext(WeakProperty);
 			Class->SetChildProperties(Property);
+			require(Class->Link());
 			Class->Register(Durin::DClass::StaticClass, "", "DPropertyViewHostTestObject");
 			Durin::DObjectForceRegistration(Class);
 		}

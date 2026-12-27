@@ -185,6 +185,7 @@ namespace
 			ValueProperty->SetNext(GuidProperty);
 			GuidProperty->SetNext(ObjectProperty);
 			Class->SetChildProperties(ValueProperty);
+			require(Class->Link());
 			Class->Register(Durin::DClass::StaticClass, "", "DReflectedTransactionTestObject");
 			Durin::DObjectForceRegistration(Class);
 			return Class;

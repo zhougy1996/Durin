@@ -52,7 +52,8 @@ namespace Durin
 
 	private:
 		FField* ChildProperties = nullptr;
-		bool bPropertiesLinked = false;
+		enum class EPropertyLinkState : uint8 { Mutable, Linking, Linked };
+		EPropertyLinkState PropertyLinkState = EPropertyLinkState::Mutable;
 
 		uint32 PropertiesSize = 0;
 
@@ -64,11 +65,16 @@ namespace Durin
 
 		friend class Private::FGCReferenceSchemaRegistry;
 		auto ValidateInheritedPropertyNames() const -> void;
+		auto ValidateSerializedPropertyNames() const -> void;
+
+		// Functions compile a parameter schema instead of an object member schema.
+		friend class DFunction;
+		auto SealProperties() -> void { PropertyLinkState = EPropertyLinkState::Linked; }
 
 	public:
 		// Seals field configuration. Class dispatch admission is a separate step.
 		COREDOBJECT_API virtual auto Link() -> bool;
-		auto ArePropertiesLinked() const -> bool { return bPropertiesLinked; }
+		auto ArePropertiesLinked() const -> bool { return PropertyLinkState == EPropertyLinkState::Linked; }
 		COREDOBJECT_API auto CheckPropertiesMutable() const -> void;
 		auto GetChildProperties() const -> FField* { return ChildProperties; }
 		auto SetStructureLayout(uint32 Size, uint32 Alignment) -> void
@@ -99,7 +105,6 @@ namespace Durin
 		// Resolves a serialized field name through current names and owner-scoped legacy aliases.
 		COREDOBJECT_API auto FindPropertyBySerializedName(
 			FName InName, EPropertyScope Scope = EPropertyScope::IncludeInherited) const -> FProperty*;
-		COREDOBJECT_API auto ValidateSerializedPropertyNames() const -> void;
 	};
 
 }

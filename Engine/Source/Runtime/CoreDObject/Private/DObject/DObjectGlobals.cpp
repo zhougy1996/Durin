@@ -16,7 +16,7 @@
 #include "DObject/ObjectLifecycle.h"
 #include "DObject/ObjectDelegates.h"
 #include "DObject/Package.h"
-#include "GCReferenceSchema.h"
+#include "DeferredRegistry.h"
 #include "ObjectDestruction.h"
 
 namespace Durin
@@ -37,40 +37,6 @@ namespace Durin
 			}
 			if (FField* Field = Owner.ToField()) return GetGeneratedPropertyOwnerName(Field->GetOwnerVariant()) + "." + Field->NamePrivate.ToString();
 			return "<null>";
-		}
-
-		auto GetExpectedPropertyLayout(DurinCodeGen::EPropertyGenFlags Kind) -> DurinCodeGen::EPropertyParamLayout
-		{
-			switch (Kind)
-			{
-			case DurinCodeGen::EPropertyGenFlags::Bool:
-			case DurinCodeGen::EPropertyGenFlags::Int8:
-			case DurinCodeGen::EPropertyGenFlags::Int16:
-			case DurinCodeGen::EPropertyGenFlags::Int32:
-			case DurinCodeGen::EPropertyGenFlags::Int64:
-			case DurinCodeGen::EPropertyGenFlags::UInt8:
-			case DurinCodeGen::EPropertyGenFlags::UInt16:
-			case DurinCodeGen::EPropertyGenFlags::UInt32:
-			case DurinCodeGen::EPropertyGenFlags::UInt64:
-			case DurinCodeGen::EPropertyGenFlags::Float:
-			case DurinCodeGen::EPropertyGenFlags::Double:
-			case DurinCodeGen::EPropertyGenFlags::String:
-			case DurinCodeGen::EPropertyGenFlags::Name:
-			case DurinCodeGen::EPropertyGenFlags::Guid:
-			case DurinCodeGen::EPropertyGenFlags::Byte:
-				return DurinCodeGen::EPropertyParamLayout::Plain;
-			case DurinCodeGen::EPropertyGenFlags::Enum: return DurinCodeGen::EPropertyParamLayout::Enum;
-			case DurinCodeGen::EPropertyGenFlags::Object: return DurinCodeGen::EPropertyParamLayout::Object;
-			case DurinCodeGen::EPropertyGenFlags::Array: return DurinCodeGen::EPropertyParamLayout::Array;
-			case DurinCodeGen::EPropertyGenFlags::Map: return DurinCodeGen::EPropertyParamLayout::Map;
-			case DurinCodeGen::EPropertyGenFlags::Struct: return DurinCodeGen::EPropertyParamLayout::Struct;
-			case DurinCodeGen::EPropertyGenFlags::SoftObject: return DurinCodeGen::EPropertyParamLayout::SoftObject;
-			case DurinCodeGen::EPropertyGenFlags::WeakObject: return DurinCodeGen::EPropertyParamLayout::WeakObject;
-			case DurinCodeGen::EPropertyGenFlags::Blob: return DurinCodeGen::EPropertyParamLayout::Blob;
-			case DurinCodeGen::EPropertyGenFlags::BulkData: return DurinCodeGen::EPropertyParamLayout::BulkData;
-			case DurinCodeGen::EPropertyGenFlags::None: return DurinCodeGen::EPropertyParamLayout::Generic;
-			default: return DurinCodeGen::EPropertyParamLayout::Invalid;
-			}
 		}
 
 		auto IsValidValueOps(const DurinCodeGen::FPropertyValueOps& Ops) -> bool
@@ -323,17 +289,6 @@ namespace Durin
 				Tree->Children.push_back(std::move(Value));
 				return Result;
 			};
-			const DurinCodeGen::EPropertyParamLayout ExpectedLayout = GetExpectedPropertyLayout(PropertyParams->Kind);
-			if (PropertyParams->Layout != ExpectedLayout)
-			{
-				checkf(
-					false,
-					"PropertyRegistration.KindLayoutMismatch owner '{}' property '{}'.",
-					GetGeneratedPropertyOwnerName(Owner),
-					PropertyParams->NameUTF8 ? PropertyParams->NameUTF8 : "<null>"
-				);
-				return nullptr;
-			}
 			const bool bHasMutableAccessor = PropertyParams->MutableValueAccessor != nullptr;
 			const bool bHasConstAccessor = PropertyParams->ConstValueAccessor != nullptr;
 			if (bHasMutableAccessor != bHasConstAccessor || (bHasMutableAccessor && PropertyParams->Offset != 0))
@@ -1000,8 +955,8 @@ namespace Durin
 		Class->RegisterFunctions(std::move(Functions));
 
 		if (!Class->GetChildProperties()) ConstructProperties(*Class, Params.PropertyParams, Params.NumProperties);
-		Class->ValidateSerializedPropertyNames();
-		Private::FGCReferenceSchemaRegistry::FinalizeAndAssemble(Class);
+		if (auto* Batch = FTypeRegistrationBatch::Current) Batch->Classes.push_back(Class);
+		else require(Class->Link());
 		return Class;
 	}
 
@@ -1027,13 +982,13 @@ namespace Durin
 		Private::RegisterLegacyStructNames(
 			Struct, std::span(Params.LegacyNames, Params.NumLegacyNames));
 		Struct->InitializeOps(Params.Ops);
-		if (!Struct->GetChildProperties()) ConstructProperties(*Struct, Params.PropertyParams, Params.NumProperties);
-		Struct->ValidateSerializedPropertyNames();
-		Private::FGCReferenceSchemaRegistry::FinalizeAndAssemble(Struct);
-		if (!Private::IsDStructRegistrationBatchActive())
+		if (Params.NumProperties && !Struct->GetChildProperties()) ConstructProperties(*Struct, Params.PropertyParams, Params.NumProperties);
+		if (auto* Batch = FTypeRegistrationBatch::Current) Batch->Structs.push_back(Struct);
+		else
 		{
-			const std::array Batch{Struct};
-			(void)Private::CreateDStructDefaultsForBatch(Batch);
+			require(Struct->Link());
+			const std::array Standalone{Struct};
+			(void)Private::CreateDStructDefaultsForBatch(Standalone);
 		}
 		return Struct;
 	}

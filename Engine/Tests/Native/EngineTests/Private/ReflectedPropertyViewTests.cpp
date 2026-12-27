@@ -402,6 +402,10 @@ namespace
 		int64 Balance = 0;
 		uint8 Level = 0;
 		int16 Offset = 0;
+		int32 Bounded = 0;
+		int32 LowerBounded = 0;
+		int32 UpperBounded = 0;
+		int32 Fixed = 0;
 
 		static void __DefaultConstructor(const Durin::FObjectInitializer& Init)
 		{
@@ -443,8 +447,16 @@ namespace
 				Add("Balance", Probe.Balance, Kind::Int64);
 				Add("Level", Probe.Level, Kind::UInt8)->SetMetaData("NoSpinbox", "true");
 				Add("Offset", Probe.Offset, Kind::Int16);
+				const auto Step = Number::FromSigned(1);
+				const auto Zero = Number::FromSigned(0);
+				const auto Ten = Number::FromSigned(10);
+				Add("Bounded", Probe.Bounded, Kind::Int32, {.Step = Step, .ClampMin = Zero, .ClampMax = Ten});
+				Add("LowerBounded", Probe.LowerBounded, Kind::Int32, {.Step = Step, .ClampMin = Zero});
+				Add("UpperBounded", Probe.UpperBounded, Kind::Int32, {.Step = Step, .ClampMax = Ten});
+				Add("Fixed", Probe.Fixed, Kind::Int32, {.Step = Step, .ClampMin = Zero, .ClampMax = Zero});
 				Class->Register(DClass::StaticClass, "", "DNumericMetadataObject");
 				DObjectForceRegistration(Class);
+				require(Class->Link());
 				return Class;
 			}();
 			return Type;
@@ -533,6 +545,7 @@ namespace
 				ChoiceField->SetNext(Map);
 				Class->Register(DClass::StaticClass, "", "DLayoutTestObject");
 				DObjectForceRegistration(Class);
+				require(Class->Link());
 				return Class;
 			}();
 			return Type;
@@ -2066,37 +2079,25 @@ TEST(FReflectedPropertyViewTests, ReflectedIntegerHandleReadsAndWritesInOneTrans
 TEST(FReflectedPropertyViewTests, NumericWidgetClampsDraggingAndManualInputWithoutErrors)
 {
 	using namespace Durin;
-	FPropertyViewHostTestReflection& Reflection = GetPropertyViewHostTestReflection();
-	const FPropertyMetadata Original = Reflection.Property->GetTypedMetadata();
-	const FPropertyMetadataParams OriginalParams{
-		.DisplayName = Original.DisplayName.c_str(), .ToolTip = Original.ToolTip.c_str(),
-		.Category = Original.Category.c_str(), .Units = Original.Units, .Step = Original.Step,
-		.Precision = Original.Precision, .ClampMin = Original.ClampMin, .ClampMax = Original.ClampMax,
-		.UIMin = Original.UIMin, .UIMax = Original.UIMax,
-	};
 	struct FCase
 	{
-		FPropertyMetadataNumber Minimum;
-		FPropertyMetadataNumber Maximum;
-		bool bUIRange;
+		const char* Field;
 		int32 ExpectedMinimum;
 		int32 ExpectedMaximum;
+		int32 ExpectedInput;
 	};
 	for (const FCase& Case : {
-		FCase{FPropertyMetadataNumber::FromSigned(0), FPropertyMetadataNumber::FromSigned(10), false, 0, 10},
-		FCase{FPropertyMetadataNumber::FromSigned(0), {}, false, 0, 105},
-		FCase{{}, FPropertyMetadataNumber::FromSigned(10), false, -95, 10},
-		FCase{FPropertyMetadataNumber::FromSigned(0), FPropertyMetadataNumber::FromSigned(0), false, 0, 0},
-		FCase{FPropertyMetadataNumber::FromSigned(0), FPropertyMetadataNumber::FromSigned(10), true, 2, 8},
+		FCase{"Bounded", 0, 10, 10},
+		FCase{"LowerBounded", 0, 105, 999},
+		FCase{"UpperBounded", -95, 10, 10},
+		FCase{"Fixed", 0, 0, 0},
+		FCase{"Value", 2, 8, 10},
 	})
 	{
-		FPropertyMetadataParams Metadata = OriginalParams;
-		Metadata.ClampMin = Case.Minimum;
-		Metadata.ClampMax = Case.Maximum;
-		Metadata.UIMin = Case.bUIRange ? Original.UIMin : FPropertyMetadataNumber{};
-		Metadata.UIMax = Case.bUIRange ? Original.UIMax : FPropertyMetadataNumber{};
-		Reflection.Property->SetTypedMetadata(&Metadata);
-		auto* Object = NewObject<DPropertyViewHostTestObject>();
+		auto* Object = NewObject<DNumericMetadataObject>();
+		auto* Property = Object->GetClass()->FindPropertyByName(FName(Case.Field));
+		ASSERT_NE(Property, nullptr);
+		auto& Value = *Property->ContainerPtrToValuePtr<int32>(Object);
 		TStrongObjectPtr<DObject> ObjectRoot(Object);
 		FPropertyView View;
 		uint32 ErrorReports = 0;
@@ -2116,7 +2117,7 @@ TEST(FReflectedPropertyViewTests, NumericWidgetClampsDraggingAndManualInputWitho
 			ImGui::Begin("Numeric Widget Bounds", nullptr, ImGuiWindowFlags_NoTitleBar);
 			if (MonaImGui::PropertyEdit::BeginTable("NumericRows"))
 			{
-				View.EditProperty(Context, Object, Reflection.Property);
+				View.EditProperty(Context, Object, Property);
 				const ImVec2 Minimum = ImGui::GetItemRectMin();
 				const ImVec2 Maximum = ImGui::GetItemRectMax();
 				WidgetPosition = {(Minimum.x + Maximum.x) * 0.5f, (Minimum.y + Maximum.y) * 0.5f};
@@ -2130,7 +2131,7 @@ TEST(FReflectedPropertyViewTests, NumericWidgetClampsDraggingAndManualInputWitho
 		DrawFrame();
 		for (const float Delta : {100.0f, -100.0f})
 		{
-			Object->Value = Case.ExpectedMinimum == Case.ExpectedMaximum ? 0 : 5;
+			Value = Case.ExpectedMinimum == Case.ExpectedMaximum ? 0 : 5;
 			IO.AddMousePosEvent(WidgetPosition.x, WidgetPosition.y);
 			// Separate clicks so ImGui does not interpret the next drag as double-click text input.
 			for (int Frame = 0; Frame < 25; ++Frame) DrawFrame();
@@ -2140,7 +2141,7 @@ TEST(FReflectedPropertyViewTests, NumericWidgetClampsDraggingAndManualInputWitho
 			DrawFrame();
 			IO.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
 			DrawFrame();
-			EXPECT_EQ(Object->Value, Delta > 0.0f ? Case.ExpectedMaximum : Case.ExpectedMinimum);
+			EXPECT_EQ(Value, Delta > 0.0f ? Case.ExpectedMaximum : Case.ExpectedMinimum);
 		}
 		// Ctrl-click input may exceed the softer UI range, but never the hard bounds.
 		IO.AddMousePosEvent(WidgetPosition.x, WidgetPosition.y);
@@ -2155,11 +2156,10 @@ TEST(FReflectedPropertyViewTests, NumericWidgetClampsDraggingAndManualInputWitho
 		DrawFrame();
 		IO.AddKeyEvent(ImGuiKey_Enter, true);
 		DrawFrame();
-		EXPECT_EQ(Object->Value, Case.Maximum.Kind == EPropertyMetadataNumericKind::None ? 999 : Case.Maximum.Signed);
+		EXPECT_EQ(Value, Case.ExpectedInput);
 		EXPECT_EQ(ErrorReports, 0u);
 		EXPECT_TRUE(View.FinishActiveEdit(&Context, Durin::PropertyEditor::EEditEndReason::Commit));
 	}
-	Reflection.Property->SetTypedMetadata(&OriginalParams);
 }
 
 TEST(FReflectedPropertyViewTests, ColorPickerGroupsMultipleDragsAndCancelsAbandonedPreview)

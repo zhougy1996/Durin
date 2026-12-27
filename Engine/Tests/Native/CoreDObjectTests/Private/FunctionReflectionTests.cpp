@@ -1042,7 +1042,7 @@ TEST(DFunctionReflectionTests, CachedParameterSchemaObservesLaterStructRegistrat
 	{
 		FFunctionParameterBuffer First(*Function), Second(*Function);
 		First.GetParameter<FValues>(0).resize(1);
-		CollectGarbage(Durin::EObjectFlags::Standalone); // Assemble an empty, provisional struct schema after the function cache is published.
+		CollectGarbage(Durin::EObjectFlags::Standalone); // Visiting an empty identity must not seal it before registration.
 		First.GetParameter<FValues>(0).clear();
 		TNativePropertyParams<TObjectPtr<DObject>> Object("Object", offsetof(FDeferredFunctionPayload, Object));
 		TNativePropertyParams<DObject*> Raw("Raw", offsetof(FDeferredFunctionPayload, Raw));

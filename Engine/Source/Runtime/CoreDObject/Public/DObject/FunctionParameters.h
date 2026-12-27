@@ -39,64 +39,48 @@ namespace Durin
 		#undef DURIN_FUNCTION_INTRINSIC_STRUCT
 
 		// Native storage identity shared by typed access and generated property records.
-		template<DurinCodeGen::EPropertyGenFlags InKind, typename P> struct TNativePropertyType
-		{
-			static constexpr auto Kind = InKind;
-			using PropertyType = P;
-		};
 		template<typename T, typename = void> struct TNativePropertyTraits
 		{
-			static_assert(!std::is_same_v<T, T>, "Unsupported reflected function value type.");
+			static constexpr auto Kind = DurinCodeGen::TPlainPropertyParams<T>::PropertyKind;
 		};
-		#define DURIN_NATIVE_SCALAR_PROPERTY(Type, Kind, Property) \
-			template<> struct TNativePropertyTraits<Type> : TNativePropertyType<DurinCodeGen::EPropertyGenFlags::Kind, Property> {};
-		DURIN_NATIVE_SCALAR_PROPERTY(bool, Bool, FBoolProperty)
-		DURIN_NATIVE_SCALAR_PROPERTY(int8, Int8, FNumericProperty)
-		DURIN_NATIVE_SCALAR_PROPERTY(int16, Int16, FNumericProperty)
-		DURIN_NATIVE_SCALAR_PROPERTY(int32, Int32, FNumericProperty)
-		DURIN_NATIVE_SCALAR_PROPERTY(int64, Int64, FNumericProperty)
-		DURIN_NATIVE_SCALAR_PROPERTY(uint8, UInt8, FNumericProperty)
-		DURIN_NATIVE_SCALAR_PROPERTY(uint16, UInt16, FNumericProperty)
-		DURIN_NATIVE_SCALAR_PROPERTY(uint32, UInt32, FNumericProperty)
-		DURIN_NATIVE_SCALAR_PROPERTY(uint64, UInt64, FNumericProperty)
-		DURIN_NATIVE_SCALAR_PROPERTY(float, Float, FNumericProperty)
-		DURIN_NATIVE_SCALAR_PROPERTY(double, Double, FNumericProperty)
-		DURIN_NATIVE_SCALAR_PROPERTY(std::string, String, FStringProperty)
-		DURIN_NATIVE_SCALAR_PROPERTY(FName, Name, FNameProperty)
-		DURIN_NATIVE_SCALAR_PROPERTY(FGuid, Guid, FGuidProperty)
-		#undef DURIN_NATIVE_SCALAR_PROPERTY
 
-		template<typename T, DurinCodeGen::EPropertyGenFlags Kind, typename P>
-		struct TNativeObjectPropertyType : TNativePropertyType<Kind, P>
+		template<typename T, DurinCodeGen::EPropertyGenFlags InKind>
+		struct TNativeObjectPropertyType
 		{
+			static constexpr auto Kind = InKind;
 			using Target = T;
 			static auto GetReferencedClass() -> DClass* { return T::StaticClass(); }
 		};
 		template<typename T> struct TNativePropertyTraits<T*>
-			: TNativeObjectPropertyType<T, DurinCodeGen::EPropertyGenFlags::Object, FObjectProperty>
+			: TNativeObjectPropertyType<T, DurinCodeGen::EPropertyGenFlags::Object>
 		{ static constexpr bool Wrapper = false; };
 		template<typename T> struct TNativePropertyTraits<TObjectPtr<T>>
-			: TNativeObjectPropertyType<T, DurinCodeGen::EPropertyGenFlags::Object, FObjectProperty>
+			: TNativeObjectPropertyType<T, DurinCodeGen::EPropertyGenFlags::Object>
 		{ static constexpr bool Wrapper = true; };
 		template<typename T> struct TNativePropertyTraits<TSoftObjectPtr<T>>
-			: TNativeObjectPropertyType<T, DurinCodeGen::EPropertyGenFlags::SoftObject, FSoftObjectProperty> {};
+			: TNativeObjectPropertyType<T, DurinCodeGen::EPropertyGenFlags::SoftObject> {};
 		template<typename T> struct TNativePropertyTraits<TWeakObjectPtr<T>>
-			: TNativeObjectPropertyType<T, DurinCodeGen::EPropertyGenFlags::WeakObject, FWeakObjectProperty> {};
+			: TNativeObjectPropertyType<T, DurinCodeGen::EPropertyGenFlags::WeakObject> {};
 		template<typename T> struct TNativePropertyTraits<std::vector<T>>
-			: TNativePropertyType<DurinCodeGen::EPropertyGenFlags::Array, FArrayProperty>
-		{ using Element = T; };
-		template<typename K, typename V> struct TNativePropertyTraits<std::unordered_map<K, V>>
-			: TNativePropertyType<DurinCodeGen::EPropertyGenFlags::Map, FMapProperty>
-		{ using Key = K; using Mapped = V; };
-		template<typename T> struct TNativePropertyTraits<T, std::enable_if_t<std::is_enum_v<T>>>
-			: TNativePropertyType<DurinCodeGen::EPropertyGenFlags::Enum, FEnumProperty>
 		{
+			static constexpr auto Kind = DurinCodeGen::EPropertyGenFlags::Array;
+			using Element = T;
+		};
+		template<typename K, typename V> struct TNativePropertyTraits<std::unordered_map<K, V>>
+		{
+			static constexpr auto Kind = DurinCodeGen::EPropertyGenFlags::Map;
+			using Key = K;
+			using Mapped = V;
+		};
+		template<typename T> struct TNativePropertyTraits<T, std::enable_if_t<std::is_enum_v<T>>>
+		{
+			static constexpr auto Kind = DurinCodeGen::EPropertyGenFlags::Enum;
 			static auto GetEnum() -> DEnum* { return StaticEnum<T>(); }
 			static constexpr auto UnderlyingType = DurinCodeGen::NativeEnumUnderlyingType<T>();
 		};
 		template<typename T> struct TNativePropertyTraits<T, std::enable_if_t<TFunctionStruct<T>::Value>>
-			: TNativePropertyType<DurinCodeGen::EPropertyGenFlags::Struct, FStructProperty>
 		{
+			static constexpr auto Kind = DurinCodeGen::EPropertyGenFlags::Struct;
 			static auto GetStruct() -> DStruct* { return TFunctionStruct<T>::Get(); }
 		};
 
@@ -219,7 +203,7 @@ namespace Durin::DurinCodeGen
 			if constexpr (Traits::Wrapper) return FObjectPropertyParams::ObjectPtr<Target>(Name, Flags, 1, Offset, &Traits::GetReferencedClass);
 			else return FObjectPropertyParams::Raw<Target>(Name, Flags, 1, Offset, &Traits::GetReferencedClass);
 		}
-		else return TPlainPropertyParams<T, Kind>(Name, Flags, 1, Offset);
+		else return TPlainPropertyParams<T>(Name, Flags, 1, Offset);
 	}
 
 	template<typename T, EPropertyGenFlags Kind = Private::TNativePropertyTraits<T>::Kind>

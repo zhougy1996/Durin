@@ -25,29 +25,6 @@ namespace Durin::Private
 			std::shared_ptr<const FGCReferenceOperation> Value;
 		};
 
-		thread_local std::unordered_set<const DStructBase*> GAssemblingSchemas;
-		std::vector<DStructBase*> GAssembledTypes;
-
-		class FSchemaAssemblyScope
-		{
-		public:
-			explicit FSchemaAssemblyScope(const DStructBase* InType)
-				: Type(InType)
-			{
-				check(Type);
-				check(!GAssemblingSchemas.contains(Type) && "Recursive reflected value layouts cannot assemble a GC reference schema.");
-				GAssemblingSchemas.insert(Type);
-			}
-
-			~FSchemaAssemblyScope()
-			{
-				GAssemblingSchemas.erase(Type);
-			}
-
-		private:
-			const DStructBase* Type;
-		};
-
 		auto CompileProperty(FProperty* Property, bool bIncludeRawObjectReferences = false) -> std::shared_ptr<const FGCReferenceOperation>;
 		auto VisitOperation(const FGCReferenceOperation& Operation, void* Container, FReferenceCollector& Collector) -> void;
 
@@ -140,10 +117,9 @@ namespace Durin::Private
 				auto* StructProperty = static_cast<FStructProperty*>(Property);
 				DStruct* Struct = StructProperty->GetStruct();
 				check(Struct && "Reflected struct properties must resolve their DStruct before GC schema assembly.");
-				// Parameter schemas retain a live struct operation, even while its ordinary
-				// member schema is provisional or empty. Visit observes later reassembly.
+				// Parameter schemas retain a live struct operation, even before its ordinary
+				// member layout is registered. Visit reads the published schema.
 				if (bIncludeRawObjectReferences) return MakeOperation(EGCReferenceOperation::Struct, Property);
-				FGCReferenceSchemaRegistry::Assemble(Struct);
 				return FGCReferenceSchemaRegistry::HasReferences(Struct)
 					? MakeOperation(EGCReferenceOperation::Struct, Property)
 					: nullptr;
@@ -274,73 +250,29 @@ namespace Durin::Private
 		for (const auto& Operation : Schema.Operations) VisitOperation(*Operation, Instance, Collector);
 	}
 
-	auto FGCReferenceSchemaRegistry::Assemble(DStructBase* Type) -> void
+	auto FGCReferenceSchemaRegistry::CompileMembers(const DStructBase& Type) -> std::shared_ptr<const FGCReferenceSchema>
 	{
-		if (!Type || Type->ReferenceSchema) return;
-		FSchemaAssemblyScope AssemblyScope(Type);
+		const auto* Super = Type.GetSuperStructBase();
+		if (!Type.GetChildProperties() && Super) return Super->ReferenceSchema;
 
 		auto Schema = std::make_shared<FGCReferenceSchema>();
-		if (DStructBase* Super = Type->GetSuperStructBase())
-		{
-			Assemble(Super);
-			if (Super->ReferenceSchema)
-			{
-				Schema->Operations.insert(
-					Schema->Operations.end(),
-					Super->ReferenceSchema->Operations.begin(),
-					Super->ReferenceSchema->Operations.end()
-				);
-			}
-		}
-
-		Type->ForEachProperty([&](FProperty* Property) {
+		if (Super) Schema->Operations = Super->ReferenceSchema->Operations;
+		Type.ForEachProperty([&](FProperty* Property) {
 			if (auto Operation = CompileProperty(Property)) Schema->Operations.push_back(std::move(Operation));
 		}, EPropertyScope::DeclaredOnly);
-		Type->ReferenceSchema = std::move(Schema);
-		if (!std::ranges::contains(GAssembledTypes, Type)) GAssembledTypes.push_back(Type);
-	}
-
-	auto FGCReferenceSchemaRegistry::FinalizeAndAssemble(DStructBase* Type) -> void
-	{
-		if (!Type) return;
-
-		// A generated derived class can observe its superclass's inner metadata before
-		// the superclass's outer registration attaches properties. Rebuild any schema
-		// that copied that provisional superclass view when the superclass finalizes.
-		std::vector<DStructBase*> Dependents;
-		for (DStructBase* Candidate : GAssembledTypes)
-		{
-			for (DStructBase* Super = Candidate ? Candidate->GetSuperStructBase() : nullptr; Super; Super = Super->GetSuperStructBase())
-			{
-				if (Super == Type)
-				{
-					Dependents.push_back(Candidate);
-					break;
-				}
-			}
-		}
-
-		Type->ReferenceSchema.reset();
-		for (DStructBase* Dependent : Dependents) Dependent->ReferenceSchema.reset();
-		Type->ValidateInheritedPropertyNames();
-		for (const DStructBase* Dependent : Dependents) Dependent->ValidateInheritedPropertyNames();
-		Assemble(Type);
-		std::ranges::sort(Dependents, [](const DStructBase* Left, const DStructBase* Right) {
-			auto Depth = [](const DStructBase* Candidate) {
-				uint32 Result = 0;
-				for (; Candidate; Candidate = Candidate->GetSuperStructBase()) ++Result;
-				return Result;
-			};
-			return Depth(Left) < Depth(Right);
-		});
-		for (DStructBase* Dependent : Dependents) Assemble(Dependent);
+		return Schema;
 	}
 
 	auto FGCReferenceSchemaRegistry::Visit(const DStructBase* Type, void* Instance, FReferenceCollector& Collector) -> void
 	{
 		if (!Type || !Instance) return;
-		if (!Type->ReferenceSchema) Assemble(const_cast<DStructBase*>(Type));
-		Visit(*Type->ReferenceSchema, Instance, Collector);
+		// Native classes without declared fields can inherit a linked layout directly.
+		while (Type && !Type->ReferenceSchema)
+		{
+			requiref(!Type->GetChildProperties(), "Unlinked reflected fields on '{}'.", Type->GetName());
+			Type = Type->GetSuperStructBase();
+		}
+		if (Type) Visit(*Type->ReferenceSchema, Instance, Collector);
 	}
 
 	auto FGCReferenceSchemaRegistry::Visit(
@@ -369,13 +301,9 @@ namespace Durin::Private
 		}
 	}
 
-	auto FGCReferenceSchemaRegistry::HasReferences(const DStructBase* Type) -> bool
-	{
-		return Type && Type->ReferenceSchema && !Type->ReferenceSchema->Operations.empty();
-	}
-
 	auto FGCReferenceSchemaRegistry::HasReferences(const DStruct* Type) -> bool
 	{
-		return Type && (HasReferences(static_cast<const DStructBase*>(Type)) || Type->HasReferenceCollector());
+		require(Type && (Type->ArePropertiesLinked() || !Type->GetChildProperties()));
+		return Type->HasReferenceCollector() || (Type->ReferenceSchema && !Type->ReferenceSchema->Operations.empty());
 	}
 }

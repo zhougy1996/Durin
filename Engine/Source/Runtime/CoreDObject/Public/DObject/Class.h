@@ -23,9 +23,6 @@ namespace Durin
 		class FGCReferenceSchemaRegistry;
 		COREDOBJECT_API auto CreateClassDefaultObjectsForBatch(std::span<DClass* const> Classes) -> bool;
 		COREDOBJECT_API auto CreateDStructDefaultsForBatch(std::span<DStruct* const> Structs) -> bool;
-		auto BeginDStructRegistrationBatch() -> void;
-		auto EndDStructRegistrationBatch() -> void;
-		auto IsDStructRegistrationBatchActive() -> bool;
 		auto ReleaseDStructDefaultOwnership(DStruct* Struct) -> void;
 		auto ReleaseClassDefaultObjectOwnership(DClass* Class) -> DObject*;
 	}
@@ -240,6 +237,7 @@ namespace Durin
 				check(Ops == ResolvedOps && "A DStruct operation table is immutable after registration.");
 				return;
 			}
+			CheckPropertiesMutable();
 			Ops = ResolvedOps;
 			bOpsInitialized = true;
 		}

@@ -11,8 +11,6 @@
 
 namespace
 {
-	uint32 GDStructRegistrationBatchDepth = 0;
-
 	struct FQualifiedTypeRegistry
 	{
 		std::unordered_map<Durin::FName, Durin::DClass*> Classes;
@@ -237,7 +235,7 @@ namespace Durin
 
 	auto DStructBase::CheckPropertiesMutable() const -> void
 	{
-		requiref(!bPropertiesLinked, "Metadata '{}' is linked and cannot be modified.", GetName());
+		requiref(PropertyLinkState == EPropertyLinkState::Mutable, "Metadata '{}' is linked and cannot be modified.", GetName());
 	}
 
 	auto DStructBase::SetChildProperties(FField* Properties) -> void
@@ -286,10 +284,41 @@ namespace Durin
 		require(SuperObject == SuperStructBase);
 	}
 
+	static auto VisitContainedStructs(FProperty* Property, const auto& Visitor) -> void
+	{
+		if (!Property) return;
+		switch (Property->GetKind())
+		{
+		case DurinCodeGen::EPropertyGenFlags::Struct:
+			Visitor(static_cast<FStructProperty*>(Property)->GetStruct());
+			break;
+		case DurinCodeGen::EPropertyGenFlags::Array:
+			VisitContainedStructs(static_cast<FArrayProperty*>(Property)->GetInner(), Visitor);
+			break;
+		case DurinCodeGen::EPropertyGenFlags::Map:
+			VisitContainedStructs(static_cast<FMapProperty*>(Property)->GetKeyProp(), Visitor);
+			VisitContainedStructs(static_cast<FMapProperty*>(Property)->GetValueProp(), Visitor);
+			break;
+		default:
+			break;
+		}
+	}
+
 	auto DStructBase::Link() -> bool
 	{
+		if (ArePropertiesLinked()) return true;
+		requiref(PropertyLinkState != EPropertyLinkState::Linking, "Recursive reflected value layout on '{}'.", GetName());
+		PropertyLinkState = EPropertyLinkState::Linking;
+		if (SuperStructBase) require(SuperStructBase->Link());
 		ValidateInheritedPropertyNames();
-		bPropertiesLinked = true;
+		ValidateSerializedPropertyNames();
+		ForEachProperty([](FProperty* Property) {
+			VisitContainedStructs(Property, [](DStruct* Struct) {
+				require(Struct && Struct->Link());
+			});
+		}, EPropertyScope::DeclaredOnly);
+		ReferenceSchema = Private::FGCReferenceSchemaRegistry::CompileMembers(*this);
+		SealProperties();
 		return true;
 	}
 
@@ -614,22 +643,6 @@ namespace Durin
 
 	namespace Private
 	{
-		auto BeginDStructRegistrationBatch() -> void
-		{
-			++GDStructRegistrationBatchDepth;
-		}
-
-		auto EndDStructRegistrationBatch() -> void
-		{
-			check(GDStructRegistrationBatchDepth > 0);
-			--GDStructRegistrationBatchDepth;
-		}
-
-		auto IsDStructRegistrationBatchActive() -> bool
-		{
-			return GDStructRegistrationBatchDepth > 0;
-		}
-
 		auto UpdateQualifiedClassName(DClass* Class, FName PreviousName) -> void
 		{
 			auto& Registry = GetQualifiedTypeRegistry();
@@ -684,27 +697,6 @@ namespace Durin
 
 		auto CreateDStructDefaultsForBatch(std::span<DStruct* const> Structs) -> bool
 		{
-			auto VisitContainedStructs = [](FProperty* Root, const std::function<void(DStruct*)>& Visitor) {
-				std::function<void(FProperty*)> VisitProperty = [&](FProperty* Property) {
-					if (!Property) return;
-					switch (Property->GetKind())
-					{
-					case DurinCodeGen::EPropertyGenFlags::Struct:
-						Visitor(static_cast<FStructProperty*>(Property)->GetStruct());
-						break;
-					case DurinCodeGen::EPropertyGenFlags::Array:
-						VisitProperty(static_cast<FArrayProperty*>(Property)->GetInner());
-						break;
-					case DurinCodeGen::EPropertyGenFlags::Map:
-						VisitProperty(static_cast<FMapProperty*>(Property)->GetKeyProp());
-						VisitProperty(static_cast<FMapProperty*>(Property)->GetValueProp());
-						break;
-					default:
-						break;
-					}
-				};
-				VisitProperty(Root);
-			};
 			std::vector<DStruct*> BatchStructs;
 			std::unordered_set<DStruct*> Added;
 			auto AddStruct = [&](DStruct* Struct) {

@@ -6,6 +6,20 @@
 
 namespace Durin
 {
+	// Property resolvers can construct other types before their registrants run.
+	// Keep those types in the same batch until all outer registrations have returned.
+	struct FTypeRegistrationBatch
+	{
+		inline static FTypeRegistrationBatch* Current = nullptr;
+		std::vector<DClass*> Classes;
+		std::vector<DStruct*> Structs;
+
+		FTypeRegistrationBatch() { require(!Current); Current = this; }
+		~FTypeRegistrationBatch() { Current = nullptr; }
+		FTypeRegistrationBatch(const FTypeRegistrationBatch&) = delete;
+		auto operator=(const FTypeRegistrationBatch&) -> FTypeRegistrationBatch& = delete;
+	};
+
 	template<typename T>
 	class TDeferredRegistry
 	{

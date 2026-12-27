@@ -45,6 +45,7 @@ namespace
 				const FPropertyMetadataParams Metadata{.ToolTip = "Sample counts", .Category = "Sampling"};
 				ValuesProperty->SetTypedMetadata(&Metadata);
 				Result->SetChildProperties(ValuesProperty);
+				require(Result->Link());
 				Result->Register(DClass::StaticClass, "", "DFixedArrayDetailsTarget");
 				DObjectForceRegistration(Result);
 				return Result;

@@ -232,30 +232,18 @@ static_assert(!CArchiveWritable<StructOpsTest::FUnsupportedArchiveLayout>);
 static_assert(!Durin::Private::CValidDStructIdenticalTrait<
 			  StructOpsTest::FMalformedIdentical,
 			  Durin::TDStructOpsTraits<StructOpsTest::FMalformedIdentical>>);
-static_assert(!std::is_aggregate_v<Durin::DurinCodeGen::FPropertyParamsBase>);
-static_assert(!std::is_constructible_v<
-			  Durin::DurinCodeGen::FPropertyParamsBase,
-			  const char*,
-			  Durin::EPropertyFlags,
-			  uint16,
-			  uint16,
-			  Durin::DurinCodeGen::EPropertyGenFlags,
-			  Durin::DurinCodeGen::EPropertyParamLayout>);
-static_assert(Durin::DurinCodeGen::TIsPlainPropertyMapping<
-			  int32,
-			  Durin::DurinCodeGen::EPropertyGenFlags::Int32>);
-static_assert(!Durin::DurinCodeGen::TIsPlainPropertyMapping<
-			  int32,
-			  Durin::DurinCodeGen::EPropertyGenFlags::Float>);
-static_assert(!std::is_same_v<
-			  Durin::DurinCodeGen::FInt32PropertyParams,
-			  Durin::DurinCodeGen::FPropertyParamsBase>);
-static_assert(!std::is_same_v<
-			  Durin::DurinCodeGen::FInt32PropertyParams,
-			  Durin::DurinCodeGen::FFloatPropertyParams>);
-
 namespace
 {
+	using Durin::DurinCodeGen::FPropertyParamsBase;
+	using Durin::DurinCodeGen::FInt32PropertyParams;
+	using Durin::DurinCodeGen::EPropertyGenFlags;
+
+	static_assert(!std::is_constructible_v<FPropertyParamsBase, const char*, Durin::EPropertyFlags,
+		uint16, uint32, EPropertyGenFlags>);
+	static_assert(!std::is_constructible_v<FPropertyParamsBase, const FInt32PropertyParams&>);
+	static_assert(!std::is_assignable_v<decltype((std::declval<FInt32PropertyParams&>().Kind)), EPropertyGenFlags>);
+	static_assert(FInt32PropertyParams("Value", Durin::EPropertyFlags::None, 1, 0).Kind == EPropertyGenFlags::Int32);
+
 	struct FReflectedPropertyOwnerForTest
 	{
 		int32 Value = 0;
@@ -940,6 +928,7 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 				FixedProperty->SetNext(ExactFloatProperty);
 				ExactFloatProperty->SetNext(BlobProperty);
 				Class->SetChildProperties(ChildProperty);
+				require(Class->Link());
 			}
 			return Class;
 		}
@@ -985,6 +974,7 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 					EPropertyFlags::AlwaysSerialize, 2, STRUCT_OFFSET_UINT16(DTypeDefaultOwnerForTest, Required), Z_Construct_DStruct_FTransform());
 				ValuesProperty->SetNext(RequiredProperty);
 				Class->SetChildProperties(ValuesProperty);
+				require(Class->Link());
 			}
 			return Class;
 		}
@@ -1060,6 +1050,7 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 					Durin::FFieldVariant(Class), Durin::FName("Value"), Durin::EObjectFlags::NoFlags,
 					Durin::EPropertyFlags::None, 1,
 					STRUCT_OFFSET_UINT16(DAuthoritativeDeltaOwnerForTest, Value), TextStruct));
+				require(Class->Link());
 			}
 			return Class;
 		}
@@ -1618,6 +1609,22 @@ namespace
 		return Struct;
 	}
 
+	auto GetNestedStructIdentity() -> Durin::DStruct*
+	{
+		static Durin::DStruct* RawStruct = nullptr;
+		if (!RawStruct)
+		{
+			RawStruct = new Durin::DStruct(
+				Durin::EC_StaticConstructor,
+				Durin::FName("FGCReferenceNestedForTest"),
+				Durin::FName("FGCReferenceNestedForTest"),
+				sizeof(FGCReferenceNestedForTest), alignof(FGCReferenceNestedForTest), Durin::EObjectFlags::NoFlags
+			);
+			RawStruct->Register(Durin::DStruct::StaticClass, "", "FGCReferenceNestedForTest");
+		}
+		return RawStruct;
+	}
+
 	auto GetGCReferenceNestedStructForTest() -> Durin::DStruct*
 	{
 		static Durin::DStruct* Struct = [] {
@@ -1627,22 +1634,8 @@ namespace
 				&GetGCReferenceLeafStructForTest
 			};
 			static const Durin::DurinCodeGen::FPropertyParamsBase* const Properties[] = {&Leaf};
-			static Durin::DStruct* RawStruct = nullptr;
-			auto NoRegister = []() -> Durin::DStruct* {
-				if (!RawStruct)
-				{
-					RawStruct = new Durin::DStruct(
-						Durin::EC_StaticConstructor,
-						Durin::FName("FGCReferenceNestedForTest"),
-						Durin::FName("FGCReferenceNestedForTest"),
-						sizeof(FGCReferenceNestedForTest), alignof(FGCReferenceNestedForTest), Durin::EObjectFlags::NoFlags
-					);
-					RawStruct->Register(Durin::DStruct::StaticClass, "", "FGCReferenceNestedForTest");
-				}
-				return RawStruct;
-			};
 			static const Durin::DurinCodeGen::FStructParams Params = {
-				NoRegister, "FGCReferenceNestedForTest", "FGCReferenceNestedForTest",
+				&GetNestedStructIdentity, "FGCReferenceNestedForTest", "FGCReferenceNestedForTest",
 				sizeof(FGCReferenceNestedForTest), alignof(FGCReferenceNestedForTest), Properties, std::size(Properties)
 			};
 			return Durin::DurinCodeGen::ConstructDStruct(Params);
@@ -1881,7 +1874,7 @@ namespace
 			static const Durin::DurinCodeGen::FStructPropertyParams Nested = {
 				"Nested", Durin::EPropertyFlags::None, 1,
 				STRUCT_OFFSET_UINT16(DGCReferenceSchemaDerivedForTest, Nested),
-				&GetGCReferenceNestedStructForTest
+				&GetNestedStructIdentity
 			};
 
 			static const Durin::DurinCodeGen::FStructPropertyParams StructArrayInner = {
@@ -1979,6 +1972,17 @@ namespace
 		}();
 		return Class;
 	}
+
+	// Attach the owner before both its superclass and its embedded value layout.
+	static Durin::FClassRegistrationInfo DerivedSchemaInfo, BaseSchemaInfo;
+	static Durin::FRegisterCompiledInInfo RegisterDerivedSchema(
+		&DGCReferenceSchemaDerivedForTest::StaticClass, &DGCReferenceSchemaDerivedForTest::StaticClassNoRegister,
+		"DGCReferenceSchemaDerivedForTest", DerivedSchemaInfo);
+	static Durin::FRegisterCompiledInInfo RegisterBaseSchema(
+		+[] {
+			GetGCReferenceNestedStructForTest();
+			return DGCReferenceSchemaBaseForTest::StaticClass();
+		}, &DGCReferenceSchemaBaseForTest::StaticClassNoRegister, "DGCReferenceSchemaBaseForTest", BaseSchemaInfo);
 
 	Durin::DClass* Z_Construct_DClass_FReflectedPropertyOwnerForTest_NoRegister()
 	{
@@ -2649,6 +2653,16 @@ namespace
 		EXPECT_EQ(Base.FindPropertyBySerializedName("Old", EPropertyScope::DeclaredOnly), &First);
 		EXPECT_EQ(Derived.FindPropertyBySerializedName("Old", EPropertyScope::DeclaredOnly), &Second);
 		EXPECT_EQ(Derived.FindPropertyBySerializedName("First", EPropertyScope::DeclaredOnly), &Second);
+	}
+
+	TEST(FCoreDObjectReflectionTests, LinkingRejectsRecursiveValueLayoutsBeforeCollection)
+	{
+		using namespace Durin;
+		DStruct Type(EC_StaticConstructor, "Tests::FRecursiveLayout", "FRecursiveLayout",
+			sizeof(int32), alignof(int32), EObjectFlags::NoFlags);
+		FStructProperty Self(FFieldVariant(&Type), "Self", EObjectFlags::NoFlags, EPropertyFlags::None, 1, 0, &Type);
+		Type.SetChildProperties(&Self);
+		EXPECT_DEATH(Type.Link(), "Recursive reflected value layout");
 	}
 
 	TEST(FCoreDObjectReflectionTests, LinkingRejectsPropertyNamesFromIndirectAncestors)
@@ -5338,10 +5352,9 @@ namespace
 
 	TEST(FCoreDObjectReflectionTests, CompiledReferenceSchemaTraversesInheritanceStructsArraysAndMaps)
 	{
-		// Match generated registration ordering where a derived class can first see
-		// provisional superclass metadata, then verify superclass finalization rebuilds it.
-		DGCReferenceSchemaDerivedForTest::StaticClass();
-		DGCReferenceSchemaBaseForTest::StaticClass();
+		ASSERT_TRUE(DGCReferenceSchemaDerivedForTest::StaticClass()->ArePropertiesLinked());
+		ASSERT_TRUE(DGCReferenceSchemaBaseForTest::StaticClass()->ArePropertiesLinked());
+		ASSERT_TRUE(GetNestedStructIdentity()->ArePropertiesLinked());
 
 		auto* Owner = Durin::NewObject<DGCReferenceSchemaDerivedForTest>();
 		Durin::DObject* SharedReference = Durin::NewObject<Durin::DObject>();
@@ -7888,6 +7901,7 @@ namespace
 			Durin::DurinCodeGen::EPropertyGenFlags::Object, Durin::DObject::StaticClass(),
 			false, Params.ReadObjectValue, Params.WriteObjectValue);
 		Struct->SetChildProperties(ValueProperty);
+		ASSERT_TRUE(Struct->Link());
 		Struct->Register(
 			Durin::DStruct::StaticClass, "/Cpp/StructDefaultLifecycleTest", "Tests::FReferenceDefault");
 		Durin::DObjectForceRegistration(Struct);
@@ -8056,17 +8070,6 @@ TEST(FCoreDObjectReflectionTests, TypedStructPropertyRegistrationRejectsInvalidM
 				ConstructInvalidStructProperty(Params);
 			}()),
 			"PropertyRegistration.InvalidTypedMetadata"
-		);
-		EXPECT_DEATH(
-			([] {
-				Durin::Testing::InitializeDObjectSystemForTests();
-				Durin::DurinCodeGen::FInt32PropertyParams Params = {
-					"KindMismatch", Durin::EPropertyFlags::None, 1, 0
-				};
-				Params.Kind = Durin::DurinCodeGen::EPropertyGenFlags::Struct;
-				ConstructInvalidStructProperty(Params);
-			}()),
-			"PropertyRegistration.KindLayoutMismatch"
 		);
 		EXPECT_DEATH(
 			([] {

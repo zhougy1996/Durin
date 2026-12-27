@@ -289,9 +289,18 @@ reachability or rely on the order of the objects within the batch.
 
 The base `DObject::AddReferencedObjects(...)` implementation executes the object's precompiled GC reference schema through `ForEachObjectReference(...)`. A derived type may override it, call the base implementation, and pass additional native object references to `FReferenceCollector`.
 
-`ConstructDClass(...)` and `ConstructDStruct(...)` assemble immutable typed reference schemas after attaching all generated properties. Schemas contain only strong-reference operations: wrapped object pointers, reference-bearing arrays and maps, and nested structs whose own schemas contain references. Raw reflected `DObject*` properties and all non-reference properties emit no operation. Struct schemas are relative to a struct value and are reused from object fields and container elements; class schemas reuse the superclass operations before appending directly declared properties. If generated registration exposed provisional superclass metadata before its properties were finalized, superclass finalization rebuilds already assembled descendant schemas so the flattened inherited operations remain complete.
+[Reflection linking](ReflectionSystem.md#runtime-type-data) publishes an immutable
+schema after the superclass and embedded struct layouts are complete. A class
+with no declared fields shares its superclass schema. Other classes inherit the
+parent operations and append their own in declaration order. Wrapped object
+pointers, reference-bearing containers and structs with reference operations or
+native collectors participate. Raw reflected `DObject*` members are observers.
+An unresolved embedded type or missing mutable container helper fails linking.
 
-Schema execution continues to use property value accessors and generated container helpers. A reference-bearing container without its required helper, or a struct property without resolved `DStruct` metadata, fails during schema assembly instead of being silently omitted during collection. Reflection layouts are immutable after construction; the current system does not invalidate or rebuild schemas at runtime.
+Collection reads the published schema through property value accessors and
+generated container helpers. A fieldless native class can use the nearest
+linked ancestor. Visiting an unlinked type with declared fields fails instead
+of compiling or repairing metadata during collection.
 
 Owned function parameter buffers reuse a separate schema compiled at successful
 `DFunction::Link`, covering only local parameter and return fields. Its raw object

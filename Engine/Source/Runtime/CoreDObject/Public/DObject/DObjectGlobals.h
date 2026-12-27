@@ -243,22 +243,6 @@ namespace Durin
 			Count
 		};
 
-		enum class EPropertyParamLayout : uint8
-		{
-			Invalid = 0,
-			Plain,
-			Enum,
-			Object,
-			Generic,
-			Struct,
-			Array,
-			Map,
-			SoftObject,
-			WeakObject,
-			Blob,
-			BulkData
-			};
-
 		struct FPropertyParamsBase;
 
 		template<typename T>
@@ -388,8 +372,7 @@ namespace Durin
 			EPropertyFlags Flags;
 			uint16 ArrayDim;
 			uint32 Offset;
-			EPropertyGenFlags Kind;
-			EPropertyParamLayout Layout;
+			const EPropertyGenFlags Kind;
 			FMutableValueAccessor MutableValueAccessor;
 			FConstValueAccessor ConstValueAccessor;
 			const FMetaDataPair* MetaData;
@@ -400,14 +383,28 @@ namespace Durin
 			// Optional target-compiler storage operations, shared by generated members and parameters.
 			FPropertyValueOps NativeValueOps{};
 
-		protected:
+		private:
+			// Dispatch downcasts by Kind. Only concrete records may create or copy
+			// this header, so a base value cannot outlive its family-specific payload.
+			template<typename> friend struct TPlainPropertyParams;
+			friend struct FBlobPropertyParams;
+			friend struct FBulkDataPropertyParams;
+			friend struct FEnumPropertyParams;
+			friend struct FObjectPropertyParams;
+			friend struct FGenericPropertyParams;
+			friend struct FSoftObjectPropertyParams;
+			friend struct FWeakObjectPropertyParams;
+			friend struct FArrayPropertyParams;
+			friend struct FMapPropertyParams;
+			friend struct FStructPropertyParams;
+
+			constexpr FPropertyParamsBase(const FPropertyParamsBase&) = default;
 			constexpr FPropertyParamsBase(
 				const char* InNameUTF8,
 				EPropertyFlags InFlags,
 				uint16 InArrayDim,
 				uint32 InOffset,
 				EPropertyGenFlags InKind,
-				EPropertyParamLayout InLayout,
 				FMutableValueAccessor InMutableValueAccessor = nullptr,
 				FConstValueAccessor InConstValueAccessor = nullptr,
 				const FMetaDataPair* InMetaData = nullptr,
@@ -418,7 +415,6 @@ namespace Durin
 				, ArrayDim(InArrayDim)
 				, Offset(InOffset)
 				, Kind(InKind)
-				, Layout(InLayout)
 				, MutableValueAccessor(InMutableValueAccessor)
 				, ConstValueAccessor(InConstValueAccessor)
 				, MetaData(InMetaData)
@@ -448,30 +444,27 @@ namespace Durin
 			return Params;
 		}
 
-		template<typename TValue, EPropertyGenFlags Kind>
-		inline constexpr bool TIsPlainPropertyMapping = false;
-
-		template<> inline constexpr bool TIsPlainPropertyMapping<bool, EPropertyGenFlags::Bool> = true;
-		template<> inline constexpr bool TIsPlainPropertyMapping<int8, EPropertyGenFlags::Int8> = true;
-		template<> inline constexpr bool TIsPlainPropertyMapping<int16, EPropertyGenFlags::Int16> = true;
-		template<> inline constexpr bool TIsPlainPropertyMapping<int32, EPropertyGenFlags::Int32> = true;
-		template<> inline constexpr bool TIsPlainPropertyMapping<int64, EPropertyGenFlags::Int64> = true;
-		template<> inline constexpr bool TIsPlainPropertyMapping<uint8, EPropertyGenFlags::UInt8> = true;
-		template<> inline constexpr bool TIsPlainPropertyMapping<uint16, EPropertyGenFlags::UInt16> = true;
-		template<> inline constexpr bool TIsPlainPropertyMapping<uint32, EPropertyGenFlags::UInt32> = true;
-		template<> inline constexpr bool TIsPlainPropertyMapping<uint64, EPropertyGenFlags::UInt64> = true;
-		template<> inline constexpr bool TIsPlainPropertyMapping<float, EPropertyGenFlags::Float> = true;
-		template<> inline constexpr bool TIsPlainPropertyMapping<double, EPropertyGenFlags::Double> = true;
-		template<> inline constexpr bool TIsPlainPropertyMapping<std::string, EPropertyGenFlags::String> = true;
-		template<> inline constexpr bool TIsPlainPropertyMapping<FName, EPropertyGenFlags::Name> = true;
-		template<> inline constexpr bool TIsPlainPropertyMapping<FGuid, EPropertyGenFlags::Guid> = true;
-		template<> inline constexpr bool TIsPlainPropertyMapping<std::byte, EPropertyGenFlags::Byte> = true;
-
-		template<typename TValue, EPropertyGenFlags PropertyKind>
+		template<typename TValue>
 		struct TPlainPropertyParams final : public FPropertyParamsBase
 		{
-			static_assert(TIsPlainPropertyMapping<TValue, PropertyKind>, "Unsupported plain property type/kind mapping.");
-			using ValueType = TValue;
+			static constexpr auto PropertyKind = [] {
+				if constexpr (std::is_same_v<TValue, int8>) return EPropertyGenFlags::Int8;
+				else if constexpr (std::is_same_v<TValue, int16>) return EPropertyGenFlags::Int16;
+				else if constexpr (std::is_same_v<TValue, int32>) return EPropertyGenFlags::Int32;
+				else if constexpr (std::is_same_v<TValue, int64>) return EPropertyGenFlags::Int64;
+				else if constexpr (std::is_same_v<TValue, uint8>) return EPropertyGenFlags::UInt8;
+				else if constexpr (std::is_same_v<TValue, uint16>) return EPropertyGenFlags::UInt16;
+				else if constexpr (std::is_same_v<TValue, uint32>) return EPropertyGenFlags::UInt32;
+				else if constexpr (std::is_same_v<TValue, uint64>) return EPropertyGenFlags::UInt64;
+				else if constexpr (std::is_same_v<TValue, float>) return EPropertyGenFlags::Float;
+				else if constexpr (std::is_same_v<TValue, double>) return EPropertyGenFlags::Double;
+				else if constexpr (std::is_same_v<TValue, bool>) return EPropertyGenFlags::Bool;
+				else if constexpr (std::is_same_v<TValue, std::string>) return EPropertyGenFlags::String;
+				else if constexpr (std::is_same_v<TValue, FName>) return EPropertyGenFlags::Name;
+				else if constexpr (std::is_same_v<TValue, FGuid>) return EPropertyGenFlags::Guid;
+				else if constexpr (std::is_same_v<TValue, std::byte>) return EPropertyGenFlags::Byte;
+				else static_assert(!std::is_same_v<TValue, TValue>, "Unsupported plain property type.");
+			}();
 
 			constexpr TPlainPropertyParams(
 				const char* InNameUTF8,
@@ -482,7 +475,7 @@ namespace Durin
 				size_t InNumMetaData = 0
 			)
 				: FPropertyParamsBase(
-					  InNameUTF8, InFlags, InArrayDim, InOffset, PropertyKind, EPropertyParamLayout::Plain, nullptr, nullptr, InMetaData, InNumMetaData
+					  InNameUTF8, InFlags, InArrayDim, InOffset, PropertyKind, nullptr, nullptr, InMetaData, InNumMetaData
 				  )
 			{
 			}
@@ -514,27 +507,27 @@ namespace Durin
 				size_t InNumMetaData
 			)
 				: FPropertyParamsBase(
-					  InNameUTF8, InFlags, InArrayDim, 0, PropertyKind, EPropertyParamLayout::Plain, InMutableValueAccessor, InConstValueAccessor, InMetaData, InNumMetaData
+					  InNameUTF8, InFlags, InArrayDim, 0, PropertyKind, InMutableValueAccessor, InConstValueAccessor, InMetaData, InNumMetaData
 				  )
 			{
 			}
 		};
 
-		using FInt8PropertyParams = TPlainPropertyParams<int8, EPropertyGenFlags::Int8>;
-		using FInt16PropertyParams = TPlainPropertyParams<int16, EPropertyGenFlags::Int16>;
-		using FInt32PropertyParams = TPlainPropertyParams<int32, EPropertyGenFlags::Int32>;
-		using FInt64PropertyParams = TPlainPropertyParams<int64, EPropertyGenFlags::Int64>;
-		using FUInt8PropertyParams = TPlainPropertyParams<uint8, EPropertyGenFlags::UInt8>;
-		using FUInt16PropertyParams = TPlainPropertyParams<uint16, EPropertyGenFlags::UInt16>;
-		using FUInt32PropertyParams = TPlainPropertyParams<uint32, EPropertyGenFlags::UInt32>;
-		using FUInt64PropertyParams = TPlainPropertyParams<uint64, EPropertyGenFlags::UInt64>;
-		using FFloatPropertyParams = TPlainPropertyParams<float, EPropertyGenFlags::Float>;
-		using FDoublePropertyParams = TPlainPropertyParams<double, EPropertyGenFlags::Double>;
-		using FBoolPropertyParams = TPlainPropertyParams<bool, EPropertyGenFlags::Bool>;
-		using FStringPropertyParams = TPlainPropertyParams<std::string, EPropertyGenFlags::String>;
-		using FNamePropertyParams = TPlainPropertyParams<FName, EPropertyGenFlags::Name>;
-		using FGuidPropertyParams = TPlainPropertyParams<FGuid, EPropertyGenFlags::Guid>;
-		using FBytePropertyParams = TPlainPropertyParams<std::byte, EPropertyGenFlags::Byte>;
+		using FInt8PropertyParams = TPlainPropertyParams<int8>;
+		using FInt16PropertyParams = TPlainPropertyParams<int16>;
+		using FInt32PropertyParams = TPlainPropertyParams<int32>;
+		using FInt64PropertyParams = TPlainPropertyParams<int64>;
+		using FUInt8PropertyParams = TPlainPropertyParams<uint8>;
+		using FUInt16PropertyParams = TPlainPropertyParams<uint16>;
+		using FUInt32PropertyParams = TPlainPropertyParams<uint32>;
+		using FUInt64PropertyParams = TPlainPropertyParams<uint64>;
+		using FFloatPropertyParams = TPlainPropertyParams<float>;
+		using FDoublePropertyParams = TPlainPropertyParams<double>;
+		using FBoolPropertyParams = TPlainPropertyParams<bool>;
+		using FStringPropertyParams = TPlainPropertyParams<std::string>;
+		using FNamePropertyParams = TPlainPropertyParams<FName>;
+		using FGuidPropertyParams = TPlainPropertyParams<FGuid>;
+		using FBytePropertyParams = TPlainPropertyParams<std::byte>;
 
 		struct FBlobPropertyParams final : public FPropertyParamsBase
 		{
@@ -548,7 +541,7 @@ namespace Durin
 			)
 				: FPropertyParamsBase(
 					  InNameUTF8, InFlags, InArrayDim, InOffset,
-					  EPropertyGenFlags::Blob, EPropertyParamLayout::Blob,
+					  EPropertyGenFlags::Blob,
 					  nullptr, nullptr, InMetaData, InNumMetaData)
 				, ValueOps(MakePropertyValueOps<FByteBuffer>())
 			{
@@ -607,7 +600,7 @@ namespace Durin
 				size_t InNumMetaData)
 				: FPropertyParamsBase(
 					InNameUTF8, InFlags, InArrayDim, InOffset,
-					EPropertyGenFlags::BulkData, EPropertyParamLayout::BulkData,
+					EPropertyGenFlags::BulkData,
 					nullptr, nullptr, InMetaData, InNumMetaData)
 				, Ops(InOps)
 			{
@@ -628,7 +621,7 @@ namespace Durin
 				size_t InNumMetaData = 0
 			)
 				: FPropertyParamsBase(
-					  InNameUTF8, InFlags, InArrayDim, InOffset, EPropertyGenFlags::Enum, EPropertyParamLayout::Enum, nullptr, nullptr, InMetaData, InNumMetaData
+					  InNameUTF8, InFlags, InArrayDim, InOffset, EPropertyGenFlags::Enum, nullptr, nullptr, InMetaData, InNumMetaData
 				  )
 				, EnumResolver(InEnumResolver)
 			{
@@ -711,7 +704,7 @@ namespace Durin
 				size_t InNumMetaData
 			)
 				: FPropertyParamsBase(
-					  InNameUTF8, InFlags, InArrayDim, InOffset, EPropertyGenFlags::Object, EPropertyParamLayout::Object, nullptr, nullptr, InMetaData, InNumMetaData
+					  InNameUTF8, InFlags, InArrayDim, InOffset, EPropertyGenFlags::Object, nullptr, nullptr, InMetaData, InNumMetaData
 				  )
 				, ClassResolver(InClassResolver)
 				, Storage(InStorage)
@@ -761,7 +754,7 @@ namespace Durin
 				size_t InNumMetaData = 0
 			)
 				: FPropertyParamsBase(
-					  InNameUTF8, InFlags, InArrayDim, InOffset, EPropertyGenFlags::None, EPropertyParamLayout::Generic, nullptr, nullptr, InMetaData, InNumMetaData
+					  InNameUTF8, InFlags, InArrayDim, InOffset, EPropertyGenFlags::None, nullptr, nullptr, InMetaData, InNumMetaData
 				  )
 				, ElementSize(InElementSize)
 				, ValueOps(InValueOps)
@@ -853,7 +846,7 @@ namespace Durin
 				size_t InNumMetaData
 			)
 				: FPropertyParamsBase(
-					  InNameUTF8, InFlags, InArrayDim, InOffset, EPropertyGenFlags::SoftObject, EPropertyParamLayout::SoftObject, InMutableValueAccessor, InConstValueAccessor, InMetaData, InNumMetaData
+					  InNameUTF8, InFlags, InArrayDim, InOffset, EPropertyGenFlags::SoftObject, InMutableValueAccessor, InConstValueAccessor, InMetaData, InNumMetaData
 				  )
 				, ExpectedClassResolver(InExpectedClassResolver)
 				, ValueOps(InValueOps)
@@ -931,7 +924,7 @@ namespace Durin
 				const FMetaDataPair* InMetaData, size_t InNumMetaData)
 				: FPropertyParamsBase(
 					InNameUTF8, InFlags, InArrayDim, InOffset,
-					EPropertyGenFlags::WeakObject, EPropertyParamLayout::WeakObject,
+					EPropertyGenFlags::WeakObject,
 					InMutableValueAccessor, InConstValueAccessor, InMetaData, InNumMetaData)
 				, ExpectedClassResolver(InExpectedClassResolver)
 				, ValueOps(InValueOps)
@@ -958,7 +951,7 @@ namespace Durin
 				size_t InNumMetaData = 0
 			)
 				: FPropertyParamsBase(
-					  InNameUTF8, InFlags, InArrayDim, InOffset, EPropertyGenFlags::Array, EPropertyParamLayout::Array, nullptr, nullptr, InMetaData, InNumMetaData
+					  InNameUTF8, InFlags, InArrayDim, InOffset, EPropertyGenFlags::Array, nullptr, nullptr, InMetaData, InNumMetaData
 				  )
 				, InnerParams(InInnerParams)
 				, OpsResolver(InOpsResolver)
@@ -1005,7 +998,7 @@ namespace Durin
 				size_t InNumMetaData = 0
 			)
 				: FPropertyParamsBase(
-					  InNameUTF8, InFlags, InArrayDim, InOffset, EPropertyGenFlags::Map, EPropertyParamLayout::Map, nullptr, nullptr, InMetaData, InNumMetaData
+					  InNameUTF8, InFlags, InArrayDim, InOffset, EPropertyGenFlags::Map, nullptr, nullptr, InMetaData, InNumMetaData
 				  )
 				, KeyParams(InKeyParams)
 				, ValueParams(InValueParams)
@@ -1053,7 +1046,7 @@ namespace Durin
 				size_t InNumMetaData = 0
 			)
 				: FPropertyParamsBase(
-					  InNameUTF8, InFlags, InArrayDim, InOffset, EPropertyGenFlags::Struct, EPropertyParamLayout::Struct, nullptr, nullptr, InMetaData, InNumMetaData
+					  InNameUTF8, InFlags, InArrayDim, InOffset, EPropertyGenFlags::Struct, nullptr, nullptr, InMetaData, InNumMetaData
 				  )
 				, StructResolver(InStructResolver)
 			{

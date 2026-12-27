@@ -174,6 +174,7 @@ namespace
 
 				ValueProperty->SetNext(HardProperty); HardProperty->SetNext(SoftProperty);
 				Class->SetChildProperties(ValueProperty);
+				require(Class->Link());
 
 				Class->Register(Durin::DClass::StaticClass, "", "DAssetRenameReferencesForTest");
 			}

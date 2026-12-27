@@ -238,8 +238,8 @@ generated code. No detached signature or manual compatibility factories remain.
 `ValidateNativeProperty` shares concrete field/native storage checks between
 generated property construction and function linking: referenced types, native
 size/alignment, container operations and required value operations. Construction
-still validates record layout and resolvers before interpreting records or
-creating fields. Function linking adds parameter-only restrictions, passing roles,
+uses the [typed descriptor kind](PropertyReflection.md#leaf-property-registration)
+and validates resolvers and accessors before creating fields. Function linking adds parameter-only restrictions, passing roles,
 nesting limits and aggregate bounds/alignment/overlap. Ordinary fields retain
 their supported generic, blob, bulk-data and accessor layouts; provisional struct
 registration does not require native operations to be complete at construction.
@@ -249,9 +249,9 @@ chain APIs reject modification after Link. FField owner/next setters and propert
 flag, value-operation and container-schema setters check the owning metadata,
 including nested fields. Borrowed native fixture chains use SetChildProperties
 and retain caller-managed lifetime; generated trees use shared ownership.
-Other class/struct registration and provisional-schema reassembly retain their
-existing lifecycle unless explicitly linked. Parameter buffers require a linked
-layout; callers should normally obtain functions through linked class lookup.
+[Class and struct linking](ReflectionSystem.md#runtime-type-data) seals member
+layouts independently of function admission. Parameter buffers require a linked
+function layout. Callers normally obtain functions through linked class lookup.
 
 `ArePropertyTypesSame` provides strict recursive native property type identity,
 including referenced descriptors and object pointer storage. Field names and

@@ -129,20 +129,19 @@ for load dependencies.
 
 ## Leaf Property Registration
 
-Built-in leaf records use typed authoring descriptors while owner property
-arrays remain `const FPropertyParamsBase* const*`. The common base is a
-non-authorable dispatch header for field identity, flags, array dimension,
-offset, fixed kind/layout discriminants, paired value accessors, metadata and
-compatibility names, and optional native value operations. Runtime registration
-validates the layout and common pairs before reading a family descriptor.
+Owner property arrays hold `const FPropertyParamsBase* const*`. Each concrete
+descriptor initializes one immutable `Kind` for dispatch. Only the concrete
+descriptor families can construct or copy the common header. This prevents
+slicing a descriptor into a standalone header that lacks its payload. The
+registration boundary still validates caller-supplied accessors, metadata,
+resolvers and storage operations.
 
-Bool, Byte, fixed-width signed/unsigned/floating-point Numerical, String, Name, and
-Guid records are constrained `TPlainPropertyParams<TValue, Kind>` aliases. A
-direct or nested generated record supplies field identity, flags, array dimension,
-offset, and optional metadata; kind, layout, size, alignment, and lifecycle
-callbacks are fixed by the alias. External intrinsic
-registration uses the same constructor or `WithAccessors(...)` for a paired
-accessor-backed field with offset zero.
+Bool, Byte, fixed-width integers, floating-point values, String, Name and Guid
+use `TPlainPropertyParams<TValue>` aliases. The C++ value type determines the
+kind for both reflected members and native function parameters. Generated
+records supply field identity, flags, array dimension, offset and optional
+metadata. Intrinsic registration can use `WithAccessors(...)` to provide paired
+accessors with offset zero.
 
 Enum records add one `DEnum` resolver. The resolved descriptor is the authority
 for the supported underlying kind and size. Object records use
@@ -175,8 +174,8 @@ See [Reflection Generation](../../Development/Tooling/ReflectionGeneration.md#pa
 
 Struct-property registration describes schema and field access, while the
 referenced `DStruct` describes the value stored there. The typed parameter
-record fixes the generated kind/layout pair to `Struct`; runtime construction
-validates that pair, the resolver and descriptor, descriptor size/alignment,
+record fixes the kind to `Struct`. Runtime construction validates the resolver,
+the resolved descriptor and its size and alignment,
 the optional accessor pair, and the optional metadata pair before publishing
 the property. `FStructProperty` retains the resolved descriptor and derives its
 element stride from that descriptor rather than from generated C++ layout or
