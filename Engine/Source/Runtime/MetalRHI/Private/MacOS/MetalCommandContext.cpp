@@ -461,14 +461,11 @@ namespace Durin
 					"Metal buffer upload exceeds its target range.");
 				const bool bImplicitUpload = !Active;
 				if (bImplicitUpload) BeginRecording();
-				auto StagingOwner = State->SharedBuffers->Allocate(ERHIMemoryAllocationClass::TransferUpload, Data.GetSize());
-				auto* Staging = StagingOwner.get();
-				if (!Staging) RHITerminateOnFailure("Metal native allocation", "Metal buffer upload staging allocation failed.");
+				auto* Staging = State->UploadPool.Reserve(Active->Owners->Uploads, Data.GetSize());
 				Data.CopyTo(Staging->contents());
 				auto* Target = static_cast<FMetalBuffer*>(Buffer);
 				auto* Encoder = GetBlitEncoder(*Active->Command.get());
 				Encoder->copyFromBuffer(Staging, 0, Target->GetHandle(), Offset, Data.GetSize());
-				Active->Owners->Uploads.push_back(std::move(StagingOwner));
 				State->Diagnostics->RecordTransfer(true, Data.GetSize());
 				RecordValidationAccess({Target}, ERHIAccess::TransferWrite);
 				if (bImplicitUpload) SealRecording();
@@ -494,11 +491,10 @@ namespace Durin
 				const auto& Region = Upload.GetRegion();
 				const auto& Layout = Upload.GetLayout();
 				const NS::UInteger ByteCount = Layout.Size;
-				auto StagingOwner = State->SharedBuffers->Allocate(ERHIMemoryAllocationClass::TransferUpload, ByteCount);
-				auto* Staging = StagingOwner.get();
-				if (!Staging) RHITerminateOnFailure("Metal native allocation", "Metal texture upload staging allocation failed.");
-				std::memcpy(Staging->contents(), Upload.GetData().data(), ByteCount);
 				if (!Active) RHISubmitCommands();
+				auto Owners = Active ? Active->Owners : std::make_shared<FMetalSubmissionOwners>();
+				auto* Staging = State->UploadPool.Reserve(Owners->Uploads, ByteCount);
+				std::memcpy(Staging->contents(), Upload.GetData().data(), ByteCount);
 				auto Command = Active ? Active->Command : State->CreateCommandBuffer();
 				auto* Encoder = GetBlitEncoder(*Command.get());
 				auto* Native = static_cast<FMetalTexture&>(Texture).GetHandle();
@@ -513,8 +509,7 @@ namespace Durin
 					Upload.GetMip(),
 					MTL::Origin::Make(Region.DestX, Region.DestY, Region.DestZ));
 				State->Diagnostics->RecordTransfer(true, ByteCount);
-				if (Active) Active->Owners->Uploads.push_back(std::move(StagingOwner));
-				else CommitStandalone(Command, std::make_shared<FMetalSubmissionOwners>());
+				if (!Active) CommitStandalone(Command, Owners);
 			}
 			auto RHIReadTexture2D(FRHITexture* Texture, uint32 MipIndex,
 				uint32 ArraySlice, FByteBuffer& OutData) -> bool override

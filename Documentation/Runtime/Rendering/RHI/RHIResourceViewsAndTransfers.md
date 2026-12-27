@@ -412,6 +412,16 @@ Vulkan respects the device's staging alignment and records the copy through
 the decorated context. Complete mip/face initialization and ImGui dirty-region
 batches transition to the consumer state after the complete batch.
 
+Metal buffer writes and texture updates each borrow an exclusive shared
+upload buffer from the submission payload. The blit copies the requested
+bytes from offset zero. Requests up to 4 KiB use a whole 4 KiB block.
+Larger transfers allocate exactly the requested length and bypass reuse.
+A miss allocates outside the pool lock without waiting for the GPU.
+Only successful completion returns blocks to the submission queue's pool.
+At most 16 idle blocks (64 KiB of logical capacity) survive between
+submissions. Placement, readback admission and replaceable uniform
+allocations have separate lifetimes.
+
 Vulkan readback records the copy and host transition, then calls
 `RHISubmitCommands()` through the producing context and its validation
 decorator. Hit proxy output already has transfer-read access. Thumbnail

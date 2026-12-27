@@ -5,6 +5,7 @@
 #include "MetalGPUTiming.h"
 #include "MetalDiagnostics.h"
 #include "MetalReadback.h"
+#include "MetalUpload.h"
 #include "Backend/RHICompletionBackend.h"
 #include "RHIResources.h"
 #include "RHIContext.h"
@@ -24,6 +25,7 @@ namespace Durin
 		void Submit(FBatches Batches) override;
 		std::shared_ptr<FMetalDiagnostics> Diagnostics = std::make_shared<FMetalDiagnostics>();
 		std::shared_ptr<FMetalSharedBuffers> SharedBuffers;
+		FMetalUploadPool UploadPool;
 		~FMetalSubmissionState()
 		{
 			const FMetalAutoreleasePool Pool;
@@ -59,12 +61,12 @@ namespace Durin
 		FMetalSubmissionOwners(const FMetalSubmissionOwners&) = delete;
 		auto operator=(const FMetalSubmissionOwners&) -> FMetalSubmissionOwners& = delete;
 		void Abandon();
-		void Retire(MTL::CommandBufferStatus Status, MTL::CommandBuffer* Completed);
+		void Retire(FMetalUploadPool& UploadPool, MTL::CommandBufferStatus Status, MTL::CommandBuffer* Completed);
 		~FMetalSubmissionOwners() { Release(); }
 		std::vector<std::shared_ptr<void>> StorageOwners;
 		// Replay owns stable handles. Staging and replaceable uniform versions
 		// have no stable owner in the recorded command list.
-		std::vector<NS::SharedPtr<MTL::Buffer>> Uploads;
+		FMetalUploadPool::FBatch Uploads;
 		std::vector<std::shared_ptr<FMetalUniformAllocation>> Uniforms;
 		std::vector<FReadback> Readbacks;
 		std::vector<FTimingSample> TimingSamples;

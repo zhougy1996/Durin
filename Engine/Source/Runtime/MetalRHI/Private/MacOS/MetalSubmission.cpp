@@ -8,6 +8,7 @@ namespace Durin
 {
 	FMetalSubmissionState::FMetalSubmissionState(NS::SharedPtr<MTL::CommandQueue> InQueue)
 		: SharedBuffers(std::make_shared<FMetalSharedBuffers>(InQueue->device(), Diagnostics))
+		, UploadPool(*SharedBuffers)
 		, Timeline(std::make_unique<FRHIGPUQueueTimeline>(FRHIQueueId{0}))
 		, ReadbackPool(std::make_shared<FMetalReadbackPool>(SharedBuffers))
 		, Queue(std::move(InQueue))
@@ -33,7 +34,7 @@ namespace Durin
 		StorageOwners.clear();
 	}
 
-	void FMetalSubmissionOwners::Retire(MTL::CommandBufferStatus Status, MTL::CommandBuffer* Completed)
+	void FMetalSubmissionOwners::Retire(FMetalUploadPool& UploadPool, MTL::CommandBufferStatus Status, MTL::CommandBuffer* Completed)
 	{
 		for (auto& Readback : Readbacks)
 		{
@@ -48,6 +49,7 @@ namespace Durin
 			Sample.Interval->Complete(Status == MTL::CommandBufferStatusCompleted,
 				Sample.bWholeBuffer ? Completed : nullptr);
 		}
+		if (Status == MTL::CommandBufferStatusCompleted) UploadPool.Recycle(Uploads);
 		Release();
 	}
 
@@ -145,7 +147,7 @@ namespace Durin
 	{
 		const FMetalAutoreleasePool Pool;
 		// Drop replay references before publishing completion or allowing shutdown to return.
-		Owners.Retire(Status, Completed);
+		Owners.Retire(State.UploadPool, Status, Completed);
 		std::lock_guard Lock(State.Mutex);
 		if (Producer)
 		{

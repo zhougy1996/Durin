@@ -441,6 +441,30 @@ TEST(FMetalRHITextureTests, RecycledTextureStagingDoesNotChargeBufferAdmission)
 	EXPECT_NE(Readbacks.AcquireTexture(16 * MiB).GetHandle(), Failed.get());
 }
 
+TEST(FMetalRHISubmissionTests, UploadStorageIsExclusiveUntilItsOwnSubmissionRetires)
+{
+	using namespace Durin;
+	const FMetalAutoreleasePool Pool;
+	FMetalSubmissionState State(CreateMetalCppDeviceAndQueue().Queue);
+	auto& Uploads = State.UploadPool;
+	FMetalSubmissionOwners Pending;
+	auto* First = Uploads.Reserve(Pending.Uploads, 13);
+	auto* Second = Uploads.Reserve(Pending.Uploads, 29);
+	EXPECT_NE(First, Second);
+
+	FMetalSubmissionOwners Later;
+	auto Reusable = NS::RetainPtr(Uploads.Reserve(Later.Uploads, 32));
+	EXPECT_NE(Reusable.get(), First);
+	EXPECT_NE(Reusable.get(), Second);
+	Later.Retire(Uploads, MTL::CommandBufferStatusCompleted, nullptr);
+
+	FMetalSubmissionOwners Next;
+	EXPECT_EQ(Uploads.Reserve(Next.Uploads, 32), Reusable.get());
+	auto* Large = Uploads.Reserve(Next.Uploads, 1 << 20);
+	EXPECT_GE(Large->length(), 1u << 20);
+	EXPECT_NE(Uploads.Reserve(Next.Uploads, 4), Large);
+}
+
 TEST(FMetalRHISubmissionTests, NativeFailureReleasesOwnersAndClosesTimeline)
 {
 	using namespace Durin;
@@ -456,11 +480,14 @@ TEST(FMetalRHISubmissionTests, NativeFailureReleasesOwnersAndClosesTimeline)
 	Request->BeginCopy();
 	auto Lease = State.ReadbackPool->TryAcquireBuffer(4);
 	ASSERT_TRUE(Lease);
+	auto FailedUpload = NS::RetainPtr(State.UploadPool.Reserve(Owners.Uploads, 4));
 	auto FailedBuffer = NS::RetainPtr(Lease->GetHandle());
 	Owners.Readbacks.push_back({std::move(*Lease), Request});
 	State.PendingCallbacks = 1;
 	CompleteMetalSubmission(State, Signal, Owners, MTL::CommandBufferStatusError);
 	EXPECT_TRUE(Payload.expired());
+	FMetalSubmissionOwners Next;
+	EXPECT_NE(State.UploadPool.Reserve(Next.Uploads, 4), FailedUpload.get());
 	EXPECT_EQ(Request->GetState(), ERHIGPUReadbackState::Failed);
 	EXPECT_FALSE(Request->IsInFlight());
 	auto Replacement = State.ReadbackPool->TryAcquireBuffer(4);

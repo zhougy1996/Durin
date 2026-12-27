@@ -19,6 +19,7 @@ if(APPLE)
 		Private/MacOS/MetalPrivateHeap.cpp
 		Private/MacOS/MetalPipeline.cpp
 		Private/MacOS/MetalReadback.cpp
+		Private/MacOS/MetalUpload.cpp
 		Private/MacOS/MetalSubmission.cpp
 		Private/MacOS/MetalCommandEncoder.cpp
 		Private/MacOS/MetalStateCache.cpp

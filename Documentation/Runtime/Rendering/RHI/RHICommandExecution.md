@@ -1079,8 +1079,11 @@ Sealing moves the command buffer and its completion owners into the pending
 batch. Cancellation ends any open encoder and abandons unsubmitted requests.
 Before taking the timeline lock, the completion handler retires the
 submission payload. The payload resolves readbacks and timing, then drops
-its leases and replay references. The readback pool controls staging reuse.
-Only then does the handler publish the GPU signal and notify waiters.
+its leases and replay references. Successful uploads return reusable
+blocks in one batch, including standalone texture updates. Failures and
+abandoned recordings release upload storage without recycling. The
+readback pool controls its own leases. Only after retirement does the
+handler publish the GPU signal and notify waiters.
 Deferred RHI deletion can release the wrappers. See [binding lifetime](GraphicsStateAndBindings.md)
 and [readback limits](RHIResourceViewsAndTransfers.md).
 

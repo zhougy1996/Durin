@@ -21,7 +21,9 @@ resolved the Release placement retirement race. The
 measured callback costs in texture-heavy workloads. Browser contention
 limits it to diagnosis. [Stage 7C](#stage-7c-evidence) pools texture
 readback staging within the existing cache limit. The measured scene
-spent most of its release time on uploads. Quiet timing qualification
+spent most of its release time on uploads. [Stage 7D](#stage-7d-evidence)
+reuses whole upload blocks after successful completion. It reduces
+allocation traffic in both sampled workloads. Quiet timing qualification
 remains open for the final ownership policy. The platform checks below also remain open.
 [Stage 6 evidence](#stage-6-evidence) covers binding changes, allocation
 versions and atomic rejection in the native state cache.
@@ -995,6 +997,139 @@ buffer budget. The unchanged gated placement test passed 200/200 Release
 iterations (`7C/placement-native.log`), 400 inline/threaded handoffs with
 immediate recovery after the first post-completion flush. Tracy was
 restored to AUTO.
+
+### Stage 7D: Bound upload staging reuse by submission lifetime
+
+- [x] Compare UE upload pooling and range retirement. Keep staging independent
+  of readback admission, placement and uniform versions.
+- [x] Measure packing within a recording separately from reuse after GPU
+  completion. Bound idle storage and keep large transfers independent.
+- [x] Verify byte preservation, cancellation, failure, in-flight isolation,
+  standalone ordering and deterministic placement retirement. Keep full bindings.
+
+#### Stage 7D evidence
+
+**UE comparison.** UE 5.8.4 `MetalTexture.cpp` allocates pooled shared
+buffers for texture updates and schedules deferred deletion.
+`FMetalSubBufferRing::Commit` in `MetalBuffer.cpp` captures the written
+range and advances the read position on completion. Durin already has a
+payload per command buffer and can have sealed, canceled and in-flight
+work at the same time. Keep ownership local to each payload. No shared
+write cursor, wrapping logic, fence polling or extra deletion queue.
+
+**Release experiment.** Apple M4, base `139a61d2f` plus this change.
+Hold readback caching, encoder boundaries, full bindings, replay storage
+and placement policy fixed. Compare four policies in one temporary
+binary. A allocates the requested size on every upload. P packs into
+new 4 KiB pages per recording. W reuses whole 4 KiB pages with one
+upload per page. F combines packing with page reuse. A/P isolates packing
+without reuse, P/F isolates reuse with packing and W/F tests the
+incremental value of packing on a warm pool. All controls share the same payload layout.
+
+Repeat the [Stage 7C](#stage-7c-evidence) mixed upload and cooked scene
+cases under threaded Release with Tracy, diagnostics and both validation
+layers off. The mixed case writes a buffer and a texture, then verifies
+both through readback. The scene verifies prepared and demand pixels.
+Each series includes A/A, P/P and W/W controls. Each pair runs in AB,
+BA, AB order with 30 warm-ups and 120 measured iterations per side.
+Exclude whole invocations with competing work detected by the process
+monitor. Chrome is allowed, so all timings are diagnostic.
+
+Encoding starts after command buffer acquisition and ends after encoder
+closure and compute reset. Retirement includes pool return and payload
+clearing after readback and timing delivery. It excludes driver cleanup,
+timeline publication and waits. Sum the 11 recordings in each scene
+iteration before taking medians. Report the median of three run medians
+in µs per series. Capacity sums logical staging lengths across recordings,
+including any page reused within the iteration. It does not measure
+physical residency.
+
+**Policy decision.** Keep whole-block reuse (W). Successful command
+buffers return blocks once under one pool lock. Readbacks, uniforms and
+placement never enter this pool. Failed submissions and discarded
+recordings release staging without recycling. The payload clears all
+remaining references outside the pool lock before timeline publication.
+Standalone texture updates use the same retirement payload. The command
+can retain a native handle beyond completion without further GPU access.
+
+The 15 scene uploads total 600 bytes across 11 recordings. On a cold pass
+packing reduces 15 native allocations to six. On a warm pool both W and F
+need zero new allocations. F cuts summed logical capacity from 60 to 24 KiB
+and saves about 0.4 µs of retirement time. Its combined creation, encoding
+and retirement median improves in only one of six scene pairs. The mixed
+case saves one block with little change in retirement time. Remove the
+page cursor, alignment arithmetic and slice offsets. Each copy uses an
+exclusive buffer at offset zero. The selected 16-block idle limit covers
+one measured burst. It bounds idle logical capacity to 64 KiB per queue,
+without limiting work in flight. Requests above 4 KiB bypass the cache.
+Large or overlapping bursts can still allocate. These are local policy
+choices pending broader device measurements.
+
+**Four-policy probe.** The arrows follow the policy order in column two.
+Allocation counts exclude warm-up. The last column counts lower retirement
+medians out of six pairs.
+
+| Workload | Policies | Allocations | Logical bytes | Encode 1 | Encode 2 | Retire 1 | Retire 2 | Retire wins |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Scene | A → P | 15 → 6 | 600 → 24576 | 148.62 → 146.29 | 182.04 → 147.92 | 30.81 → 23.31 | 31.42 → 22.96 | 6 |
+| Scene | A → W | 15 → 0 | 600 → 61440 | 143.31 → 115.48 | 152.52 → 115.06 | 32.10 → 4.06 | 31.98 → 4.21 | 6 |
+| Scene | P → F | 6 → 0 | 24576 → 24576 | 152.00 → 115.50 | 141.94 → 119.25 | 22.77 → 3.87 | 23.13 → 3.79 | 6 |
+| Scene | W → F | 0 → 0 | 61440 → 24576 | 118.98 → 121.79 | 117.00 → 117.85 | 4.38 → 4.00 | 4.31 → 3.92 | 6 |
+| Scene | A → F | 15 → 0 | 600 → 24576 | 143.50 → 114.11 | 147.81 → 118.38 | 32.54 → 3.92 | 31.92 → 3.96 | 6 |
+| Mixed | A → P | 2 → 1 | 8 → 4096 | 20.31 → 18.75 | 20.33 → 18.35 | 1.83 → 1.56 | 1.88 → 1.50 | 6 |
+| Mixed | A → W | 2 → 0 | 8 → 8192 | 20.54 → 16.23 | 20.42 → 16.25 | 1.83 → 1.12 | 1.88 → 1.12 | 6 |
+| Mixed | P → F | 1 → 0 | 4096 → 4096 | 18.44 → 16.08 | 18.33 → 16.17 | 1.54 → 1.12 | 1.54 → 1.12 | 6 |
+| Mixed | W → F | 0 → 0 | 8192 → 4096 | 16.21 → 16.06 | 16.02 → 16.04 | 1.12 → 1.12 | 1.12 → 1.12 | 1 |
+| Mixed | A → F | 2 → 0 | 8 → 4096 | 20.27 → 15.92 | 20.40 → 16.17 | 1.96 → 1.08 | 1.85 → 1.12 | 6 |
+
+**Final check after removing packing.** Repeat A versus W twice in the
+simplified implementation with separate A/A controls. Each workload
+has six measured pairs. Both encoding and retirement medians improved
+in all six in each workload. Keep full binding submission. Every measured
+scene iteration retained five compute, fourteen blit and thirteen render
+encoders with 146 shader setters. All 720 warmed pooled scene samples
+avoided new native staging allocations. The requested transfer size
+remained 600 bytes. A 4 KiB logical block per small upload increases
+capacity relative to exact sizing. In-flight capacity scales with
+concurrency beyond the idle cache cap.
+
+| Workload | Series | Allocations | Encode µs | Retire µs | GPU µs |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Scene | 1 | 15 → 0 | 141.58 → 114.13 | 31.96 → 3.92 | 874.86 → 880.81 |
+| Scene | 2 | 15 → 0 | 146.85 → 117.73 | 29.83 → 3.79 | 893.90 → 883.71 |
+| Mixed | 1 | 2 → 0 | 20.54 → 16.17 | 1.83 → 1.12 | 5.15 → 3.21 |
+| Mixed | 2 | 2 → 0 | 18.12 → 15.31 | 2.12 → 1.25 | 5.25 → 5.25 |
+
+Scene retirement fell about 87% in both series. This covers all payload
+clearing. The previous upload-only breakdown used a different timer.
+The scene CPU encoding p95 rose by up to 50.7% against 27.7% A/A
+variation in series 1. Scene GPU p95 rose by up to 34.0% against 24.1%
+in series 2. Sampled peak device allocation stayed equal. Peak process
+heap changed by +704 and −720 bytes for the scene. The diagnostic runs
+support bounded reuse for lower allocation traffic and retirement cost.
+They leave timing acceptance, tails and frame-rate impact open.
+
+**Artifacts.** Under `Build/MetalArch/7D/perf/`, the screening series
+and `repeat/` have 86,400 recordings each. The simplified comparisons in
+`final/` and `final/repeat/` have 21,600 each. Counts include warm-ups.
+Each directory contains `raw.csv`, `pairs.csv`, `summary.csv`, native and
+process logs and XML. The local final probe uses `f` for W. Twelve whole
+invocations were excluded for detected contention. The first scene
+counter initially expected twice the iterations per invocation. The
+complete 1,800 iterations each had 11 recordings, so the script was
+corrected and the data retained. Both temporary probes were reversed and
+the Engine changes checked against the uninstrumented implementation.
+
+**Correctness.** All six targets passed 93/93 on the simplified code
+in Debug with RHI validation, diagnostics and Metal API validation on
+and in Release with all three off (`7D/final-debug.xml` and
+`7D/final-release.xml`). Coverage includes exclusive in-flight blocks,
+success reuse, failure discard, abandoned recordings, standalone and
+explicit pitched uploads, layered and volume copies. With probes removed,
+the original placement test passed 200/200 Release iterations
+(`7D/placement-native.log`). All 400 inline/threaded handoffs preserved
+17 and 29 and recovered at the first post-completion flush. No thresholds,
+barriers or placement leases changed. Release Tracy was restored to AUTO.
 
 ## Validation and handoff
 
