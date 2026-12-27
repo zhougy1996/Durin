@@ -15,7 +15,7 @@ namespace Durin
 		auto SetObjects(std::span<DObject* const> Objects, bool bForceRefresh) -> void override;
 		auto ForceRefresh() -> void override;
 		~MDetailsViewBase() override;
-		auto Construct() -> void;
+		auto Construct() -> void override;
 		auto AsWidget() -> std::shared_ptr<MWidget> override { return shared_from_this(); }
 		auto Tick() -> void override;
 		auto FocusSearch() -> void override;
