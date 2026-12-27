@@ -22,6 +22,35 @@ namespace Durin
 		return Command;
 	}
 
+	void FMetalSubmissionOwners::Release()
+	{
+		const FMetalAutoreleasePool Pool;
+		Drawable.reset();
+		Readbacks.clear();
+		TimingSamples.clear();
+		Uploads.clear();
+		Uniforms.clear();
+		StorageOwners.clear();
+	}
+
+	void FMetalSubmissionOwners::Retire(MTL::CommandBufferStatus Status, MTL::CommandBuffer* Completed)
+	{
+		for (auto& Readback : Readbacks)
+		{
+			FByteBuffer Bytes;
+			if (Readback.Staging.Resolve(Status, Bytes))
+				Readback.Request->Complete(std::move(Bytes));
+			else
+				Readback.Request->Fail();
+		}
+		for (const auto& Sample : TimingSamples)
+		{
+			Sample.Interval->Complete(Status == MTL::CommandBufferStatusCompleted,
+				Sample.bWholeBuffer ? Completed : nullptr);
+		}
+		Release();
+	}
+
 	void FMetalSubmissionOwners::Abandon()
 	{
 		for (const auto& Readback : Readbacks) Readback.Request->Abandon();
@@ -115,24 +144,8 @@ namespace Durin
 		MTL::CommandBufferStatus Status, MTL::CommandBuffer* Completed) -> void
 	{
 		const FMetalAutoreleasePool Pool;
-		for (auto& Readback : Owners.Readbacks)
-		{
-			FByteBuffer Bytes;
-			if (Status == MTL::CommandBufferStatusCompleted && Readback.Staging.CopyTo(Bytes))
-				Readback.Request->Complete(std::move(Bytes));
-			else
-			{
-				Readback.Staging.Discard();
-				Readback.Request->Fail();
-			}
-		}
-		for (const auto& Sample : Owners.TimingSamples)
-		{
-			Sample.Interval->Complete(Status == MTL::CommandBufferStatusCompleted,
-				Sample.bWholeBuffer ? Completed : nullptr);
-		}
-		// Release GPU dependencies before publishing completion/allowing shutdown to return.
-		Owners.Release();
+		// Drop replay references before publishing completion or allowing shutdown to return.
+		Owners.Retire(Status, Completed);
 		std::lock_guard Lock(State.Mutex);
 		if (Producer)
 		{

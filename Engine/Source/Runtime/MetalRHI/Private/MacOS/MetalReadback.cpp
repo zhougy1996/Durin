@@ -12,7 +12,6 @@ namespace Durin
 	{
 		constexpr uint32 MaxPendingCount = 8;
 		constexpr uint64 MaxPendingBytes = 64ull * 1024 * 1024;
-		constexpr size_t MaxCachedCount = 8;
 		constexpr uint64 MaxCachedBytes = 16ull * 1024 * 1024;
 
 		auto AllocateReadback(const FMetalSharedBuffers& Buffers, uint64 Bytes) -> NS::SharedPtr<MTL::Buffer>
@@ -28,10 +27,15 @@ namespace Durin
 		if (Pool) Pool->Return(*this);
 	}
 
-	auto FMetalReadbackLease::CopyTo(FByteBuffer& OutData) const -> bool
+	auto FMetalReadbackLease::Resolve(MTL::CommandBufferStatus Status, FByteBuffer& OutData) -> bool
 	{
-		const auto* Data = static_cast<const std::byte*>(Buffer->contents());
-		if (!Data) return false;
+		const auto* Data = Status == MTL::CommandBufferStatusCompleted
+			? static_cast<const std::byte*>(Buffer->contents()) : nullptr;
+		if (!Data)
+		{
+			bReusable = false;
+			return false;
+		}
 		OutData.assign(Data, Data + Bytes);
 		return true;
 	}
@@ -39,50 +43,74 @@ namespace Durin
 	FMetalReadbackPool::~FMetalReadbackPool()
 	{
 		const FMetalAutoreleasePool Pool;
-		Cached.clear();
+		for (auto& Slot : Cached) Slot.Buffer.reset();
 	}
 
-	auto FMetalReadbackPool::TryAcquire(uint64 Bytes)
-		-> std::optional<FMetalReadbackLease>
+	// Called with Mutex held. A large cached texture must never inflate a
+	// later buffer reservation. Exact matches can serve either source.
+	auto FMetalReadbackPool::TakeCached(uint64 Bytes, uint64 MaxCapacity) -> NS::SharedPtr<MTL::Buffer>
 	{
-		std::lock_guard Lock(Mutex);
+		for (auto& Slot : Cached)
+		{
+			if (!Slot.Buffer) continue;
+			const uint64 Capacity = Slot.Buffer->length();
+			if (Capacity == Bytes || (!Slot.bTexture && Capacity > Bytes && Capacity <= MaxCapacity))
+			{
+				CachedBytes -= Capacity;
+				return std::move(Slot.Buffer);
+			}
+		}
+		return {};
+	}
+
+	auto FMetalReadbackPool::TryAcquireBuffer(uint64 Bytes) -> std::optional<FMetalReadbackLease>
+	{
+		std::unique_lock Lock(Mutex);
 		const uint64 Available = MaxPendingBytes - PendingBytes;
 		if (!Bytes || PendingCount >= MaxPendingCount || Bytes > Available) return std::nullopt;
 
-		// Charge native capacity even when the caller needs only a prefix.
-		const auto Reusable = std::ranges::find_if(Cached, [=](const auto& Buffer) {
-			return Buffer->length() >= Bytes && Buffer->length() <= Available;
-		});
-		NS::SharedPtr<MTL::Buffer> Buffer;
-		if (Reusable != Cached.end())
-		{
-			Buffer = std::move(*Reusable);
-			Cached.erase(Reusable);
-			CachedBytes -= Buffer->length();
-		}
-		else Buffer = AllocateReadback(*Buffers, Bytes);
-
-		FMetalReadbackLease Lease(std::move(Buffer), Bytes);
-		Lease.Pool = shared_from_this();
+		FMetalReadbackLease Lease(shared_from_this(), Bytes);
+		Lease.Buffer = TakeCached(Bytes, Available);
+		Lease.ReservedBytes = Lease.Buffer ? Lease.Buffer->length() : Bytes;
 		++PendingCount;
-		PendingBytes += Lease.GetHandle()->length();
+		PendingBytes += Lease.ReservedBytes;
+		Lock.unlock();
+		if (!Lease.Buffer) Lease.Buffer = AllocateReadback(*Buffers, Bytes);
+		return Lease;
+	}
+
+	auto FMetalReadbackPool::AcquireTexture(uint64 Bytes) -> FMetalReadbackLease
+	{
+		FMetalReadbackLease Lease(shared_from_this(), Bytes);
+		{
+			std::lock_guard Lock(Mutex);
+			Lease.Buffer = TakeCached(Bytes, Bytes);
+		}
+		if (!Lease.Buffer) Lease.Buffer = AllocateReadback(*Buffers, Bytes);
 		return Lease;
 	}
 
 	void FMetalReadbackPool::Return(FMetalReadbackLease& Lease)
 	{
 		std::lock_guard Lock(Mutex);
-		const uint64 Capacity = Lease.GetHandle()->length();
-		--PendingCount;
-		PendingBytes -= Capacity;
-		if (Lease.bReusable && Cached.size() < MaxCachedCount && Capacity <= MaxCachedBytes - CachedBytes)
+		if (Lease.ReservedBytes)
 		{
+			--PendingCount;
+			PendingBytes -= Lease.ReservedBytes;
+		}
+		const uint64 Capacity = Lease.Buffer->length();
+		if (!Lease.bReusable || Capacity > MaxCachedBytes - CachedBytes) return;
+		for (auto& Slot : Cached)
+		{
+			if (Slot.Buffer) continue;
 			CachedBytes += Capacity;
-			Cached.push_back(std::move(Lease.Buffer));
+			Slot.Buffer = std::move(Lease.Buffer);
+			Slot.bTexture = Lease.ReservedBytes == 0;
+			break;
 		}
 	}
 
-	auto FMetalTextureReadback::Prepare(const FMetalSharedBuffers& Buffers, FRHITexture* Texture, uint32 Mip, uint32 Slice)
+	auto FMetalTextureReadback::Prepare(FMetalReadbackPool& Pool, FRHITexture* Texture, uint32 Mip, uint32 Slice)
 		-> std::optional<FMetalTextureReadback>
 	{
 		if (!Texture || Mip >= Texture->GetNumMips() || Slice >= Texture->GetArraySize()
@@ -98,7 +126,7 @@ namespace Durin
 		const uint32 Height = std::max(1u, Texture->GetSizeY() >> Mip);
 		const auto Layout = GetPixelFormatLayout(Texture->GetFormat(), Width, Height);
 		return FMetalTextureReadback{static_cast<FMetalTexture*>(Texture)->GetHandle(), Mip, Slice,
-			MTL::Size::Make(Width, Height, 1), Layout.RowPitch, {AllocateReadback(Buffers, Layout.DataSize), Layout.DataSize}};
+			MTL::Size::Make(Width, Height, 1), Layout.RowPitch, Pool.AcquireTexture(Layout.DataSize)};
 	}
 
 	void FMetalTextureReadback::Encode(MTL::BlitCommandEncoder& Encoder) const

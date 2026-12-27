@@ -412,6 +412,35 @@ TEST(FMetalRHISubmissionTests, NativeLabelsReopenAcrossEncoderChanges)
 	});
 }
 
+TEST(FMetalRHITextureTests, RecycledTextureStagingDoesNotChargeBufferAdmission)
+{
+	using namespace Durin;
+	const FMetalAutoreleasePool Pool;
+	FMetalSubmissionState State(CreateMetalCppDeviceAndQueue().Queue);
+	auto& Readbacks = *State.ReadbackPool;
+	constexpr uint64 MiB = 1024 * 1024;
+	{
+		auto Texture = Readbacks.AcquireTexture(16 * MiB);
+	}
+	auto Small = Readbacks.TryAcquireBuffer(4);
+	ASSERT_TRUE(Small);
+	auto Remaining = Readbacks.TryAcquireBuffer(64 * MiB - 4);
+	ASSERT_TRUE(Remaining);
+	EXPECT_FALSE(Readbacks.TryAcquireBuffer(4));
+
+	// Texture copies still work at the buffer byte limit. Failed GPU data
+	// must not return to the cache, even for a blocking read.
+	NS::SharedPtr<MTL::Buffer> Failed;
+	{
+		auto Texture = Readbacks.AcquireTexture(16 * MiB);
+		Failed = NS::RetainPtr(Texture.GetHandle());
+		FByteBuffer Bytes;
+		EXPECT_FALSE(Texture.Resolve(MTL::CommandBufferStatusError, Bytes));
+		EXPECT_TRUE(Bytes.empty());
+	}
+	EXPECT_NE(Readbacks.AcquireTexture(16 * MiB).GetHandle(), Failed.get());
+}
+
 TEST(FMetalRHISubmissionTests, NativeFailureReleasesOwnersAndClosesTimeline)
 {
 	using namespace Durin;
@@ -425,7 +454,7 @@ TEST(FMetalRHISubmissionTests, NativeFailureReleasesOwnersAndClosesTimeline)
 	std::weak_ptr<void> Payload = Owners.StorageOwners.front();
 	auto Request = std::make_shared<RHIPrivate::FReadbackState>();
 	Request->BeginCopy();
-	auto Lease = State.ReadbackPool->TryAcquire(4);
+	auto Lease = State.ReadbackPool->TryAcquireBuffer(4);
 	ASSERT_TRUE(Lease);
 	auto FailedBuffer = NS::RetainPtr(Lease->GetHandle());
 	Owners.Readbacks.push_back({std::move(*Lease), Request});
@@ -434,10 +463,10 @@ TEST(FMetalRHISubmissionTests, NativeFailureReleasesOwnersAndClosesTimeline)
 	EXPECT_TRUE(Payload.expired());
 	EXPECT_EQ(Request->GetState(), ERHIGPUReadbackState::Failed);
 	EXPECT_FALSE(Request->IsInFlight());
-	auto Replacement = State.ReadbackPool->TryAcquire(4);
+	auto Replacement = State.ReadbackPool->TryAcquireBuffer(4);
 	ASSERT_TRUE(Replacement);
 	EXPECT_NE(Replacement->GetHandle(), FailedBuffer.get());
-	EXPECT_TRUE(State.ReadbackPool->TryAcquire(64 * 1024 * 1024 - 4));
+	EXPECT_TRUE(State.ReadbackPool->TryAcquireBuffer(64 * 1024 * 1024 - 4));
 	EXPECT_EQ(State.PendingCallbacks, 0u);
 	EXPECT_EQ(State.Diagnostics->Completion.FailedCommandBuffers, IsRHICommandDiagnosticsEnabled() ? 1u : 0u);
 	EXPECT_EQ(Signal.GetState(), ERHIGPUSubmissionState::Failed);
@@ -1648,11 +1677,17 @@ TEST(FMetalRHITextureTests, RecordedBufferTextureRoundTripCompletesOnGPU)
 					static_cast<Durin::FMetalBuffer*>(Destination.GetReference())->GetHandle()->contents());
 				ASSERT_NE(Bytes, nullptr);
 				EXPECT_EQ(std::memcmp(Bytes, Pattern, ByteCount), 0);
+				auto ReadbackAllocations = [] {
+					const auto Stats = Durin::GDynamicRHI->RHIGetDiagnosticSnapshot();
+					return Stats.Memory.Classes[static_cast<uint32_t>(Durin::ERHIMemoryAllocationClass::TransferReadback)].AllocationCount;
+				};
+				const auto BeforeBlockingRead = ReadbackAllocations();
 				Durin::FByteBuffer Readback;
 				ASSERT_TRUE(Durin::GDynamicRHI->RHIReadTexture2D(
 					Commands, SecondTexture.GetReference(), 0, 0, Readback));
 				ASSERT_EQ(Readback.size(), ByteCount);
 				EXPECT_EQ(std::memcmp(Readback.data(), Pattern, ByteCount), 0);
+				EXPECT_EQ(ReadbackAllocations(), BeforeBlockingRead);
 				SecondTexture = nullptr;
 				Destination = nullptr;
 			});
@@ -3769,7 +3804,7 @@ TEST(FMetalRHIBufferTests, ReadbackBudgetChargesReusedCapacityAndRecoversAfterBa
 		ASSERT_TRUE(Buffer);
 		constexpr uint64 MiB = 1024 * 1024;
 		auto& Budget = *State->ReadbackPool;
-		auto Large = Budget.TryAcquire(16 * MiB);
+		auto Large = Budget.TryAcquireBuffer(16 * MiB);
 		ASSERT_TRUE(Large);
 		auto Original = NS::RetainPtr(Large->GetHandle());
 		Large.reset();
@@ -3779,7 +3814,7 @@ TEST(FMetalRHIBufferTests, ReadbackBudgetChargesReusedCapacityAndRecoversAfterBa
 		auto Request = std::make_shared<RHIPrivate::FReadbackState>();
 		Request->BeginCopy();
 		Context->RHIEnqueueBufferReadback(Buffer, 0, 4, Request);
-		auto Remaining = Budget.TryAcquire(48 * MiB);
+		auto Remaining = Budget.TryAcquireBuffer(48 * MiB);
 		ASSERT_TRUE(Remaining);
 		auto Excess = std::make_shared<RHIPrivate::FReadbackState>();
 		Excess->BeginCopy();
@@ -3792,10 +3827,10 @@ TEST(FMetalRHIBufferTests, ReadbackBudgetChargesReusedCapacityAndRecoversAfterBa
 		EXPECT_EQ(Signal.GetState(), ERHIGPUSubmissionState::Canceled);
 		EXPECT_EQ(Request->GetState(), ERHIGPUReadbackState::Canceled);
 		EXPECT_FALSE(Request->IsInFlight());
-		auto Recovered = Budget.TryAcquire(4);
+		auto Recovered = Budget.TryAcquireBuffer(4);
 		ASSERT_TRUE(Recovered);
 		EXPECT_EQ(Recovered->GetHandle(), Original.get());
 		EXPECT_EQ(Recovered->GetSize(), 4u);
-		EXPECT_FALSE(Budget.TryAcquire(4));
+		EXPECT_FALSE(Budget.TryAcquireBuffer(4));
 	});
 }

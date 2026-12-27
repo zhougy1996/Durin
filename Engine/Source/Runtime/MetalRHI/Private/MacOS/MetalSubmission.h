@@ -59,17 +59,8 @@ namespace Durin
 		FMetalSubmissionOwners(const FMetalSubmissionOwners&) = delete;
 		auto operator=(const FMetalSubmissionOwners&) -> FMetalSubmissionOwners& = delete;
 		void Abandon();
+		void Retire(MTL::CommandBufferStatus Status, MTL::CommandBuffer* Completed);
 		~FMetalSubmissionOwners() { Release(); }
-		auto Release() -> void
-		{
-			const FMetalAutoreleasePool Pool;
-			Drawable.reset();
-			Readbacks.clear();
-			TimingSamples.clear();
-			Uploads.clear();
-			Uniforms.clear();
-			StorageOwners.clear();
-		}
 		std::vector<std::shared_ptr<void>> StorageOwners;
 		// Replay owns stable handles. Staging and replaceable uniform versions
 		// have no stable owner in the recorded command list.
@@ -78,6 +69,9 @@ namespace Durin
 		std::vector<FReadback> Readbacks;
 		std::vector<FTimingSample> TimingSamples;
 		NS::SharedPtr<CA::MetalDrawable> Drawable;
+
+	private:
+		void Release();
 	};
 
 	struct FMetalPendingSubmission final

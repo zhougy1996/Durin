@@ -19,8 +19,10 @@ Scene-level benefit remains unproven. [Stage 7B](#stage-7b-evidence)
 resolved the Release placement retirement race. The
 [Stage 7B Release comparison](#stage-7b-release-comparison) found higher
 measured callback costs in texture-heavy workloads. Browser contention
-limits it to diagnosis. Quiet timing qualification remains open for the
-final ownership policy. The platform checks below also remain open.
+limits it to diagnosis. [Stage 7C](#stage-7c-evidence) pools texture
+readback staging within the existing cache limit. The measured scene
+spent most of its release time on uploads. Quiet timing qualification
+remains open for the final ownership policy. The platform checks below also remain open.
 [Stage 6 evidence](#stage-6-evidence) covers binding changes, allocation
 versions and atomic rejection in the native state cache.
 [Stage 5 evidence](#stage-5-evidence) covers encoder boundaries and native
@@ -904,6 +906,95 @@ probe, `a` and `f` enable both reuse paths under old and final ownership.
 do the same under final ownership. The probe patch stays local.
 After reverting it, the Engine tree matched `642247832`. All six Release
 targets passed 91/91 cases (`clean.xml`). Tracy was restored to AUTO.
+
+### Stage 7C: Centralize readback staging and submission retirement
+
+- [x] Compare UE readback allocation and deferred release with the Stage 7B
+  callback. Give the pool sole responsibility for bounded staging reuse.
+- [x] Keep buffer admission independent, share blocking and asynchronous
+  failure handling and retire replay owners before signal publication.
+- [x] Measure native allocation and retirement costs, verify pressure,
+  cancellation, failed submissions and gated placement reuse. Keep full
+  binding submission.
+
+#### Stage 7C evidence
+
+**Ownership.** UE 5.8.4 `MetalRenderTarget.cpp` uses
+`CreatePooledBuffer` on its buffer-backed surface read path and calls
+`DeferredDelete` after conversion. `MetalRHI.cpp` processes deferred
+objects and `MetalBuffer.cpp` owns native storage reuse. Durin already
+knows when each submitted copy completes. The submission payload resolves
+readbacks and timing, then releases its dependencies before the handler
+locks the timeline and publishes completion. No extra worker, idle wait
+or deferred queue is needed. Replay still pins placed wrappers through
+GPU use. Independent native handles still pin ranges.
+
+The [readback pool](../Runtime/Rendering/RHI/RHIResourceViewsAndTransfers.md)
+shares eight idle slots and 16 MiB across both sources. Only buffer copies
+reserve in-flight capacity. Texture copies take exact sizes. Larger buffer
+reuse charges actual capacity. A texture cannot inflate a later smaller
+buffer reservation. Misses allocate outside the lock. Failed copies bypass
+reuse, including failed blocking reads. Idle entries stay until reused or
+the pool is destroyed. A full cache of unrelated sizes can still miss.
+
+**Release diagnostics.** Apple M4, base `d03ee1d5f` plus this change.
+Use the [Stage 7B protocol](#stage-7b-release-comparison) with both encoders
+reused and full bindings throughout. Compare dedicated texture staging
+against pool reuse in the same binary. The buffer path and retirement
+order stay fixed. Two series per workload, each with three A/A and three
+alternating A/B pairs, 30 warm-ups and 120 samples per side. The second
+series ran the scene first. Chrome was allowed. Eight invocations with
+other detected contention were excluded. Treat all timings as diagnostic.
+
+Counts and requested bytes cover new native readback buffers in measured
+recordings, excluding standalone work. Times in µs compare dedicated → pooled
+as the median of three run medians. Release times cover payload clearing
+after result delivery. They exclude driver cleanup, readback CPU copies,
+timeline publication and command buffer waits.
+
+| Workload | Allocations | Bytes | Texture allocations | Encode 1 | Encode 2 | Release 1 | Release 2 | GPU 1 | GPU 2 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| textures first | 8 → 1 | 32 → 4 | 8 → 0 | 27.42 → 14.29 | 23.06 → 13.50 | 3.46 → 1.12 | 3.96 → 1.21 | 3.38 → 2.38 | 2.25 → 2.38 |
+| buffer first | 8 → 1 | 32 → 4 | 8 → 1 | 27.79 → 14.35 | 23.29 → 13.58 | 3.50 → 1.12 | 3.81 → 1.21 | 3.52 → 2.12 | 3.25 → 2.17 |
+| upload | 8 → 1 | 32 → 4 | 8 → 0 | 32.75 → 20.29 | 27.50 → 17.73 | 4.17 → 1.83 | 4.46 → 1.96 | 3.17 → 3.25 | 3.13 → 3.17 |
+| roundtrip | 1 → 0 | 1024 → 0 | 1 → 0 | 11.58 → 8.38 | 10.90 → 8.25 | 1.00 → 0.12 | 1.00 → 0.12 | 5.38 → 5.38 | 5.38 → 5.38 |
+| buffer limit | 0 → 0 | 0 → 0 | 0 → 0 | 6.58 → 6.77 | 6.46 → 6.38 | 0.21 → 0.25 | 0.21 → 0.21 | 3.50 → 3.50 | 2.21 → 2.21 |
+| scene | 0 → 0 | 0 → 0 | 0 → 0 | 146.46 → 151.96 | 150.40 → 147.46 | 29.06 → 30.21 | 29.58 → 30.46 | 893.56 → 887.17 | 893.83 → 910.65 |
+
+Nine concurrent copies use eight idle slots. The last copy allocates
+once per warmed batch. Its source depends on order. The 16×16 path
+removes the recorded allocation and the subsequent blocking read reuses
+returned staging. Both mixed orders lowered encoding and payload clearing
+medians in all six pairs. Sampled device allocation and per-recording
+payload peaks stayed equal. The first round trip had an 80,032-byte
+process heap increase. Tail noise remains high, including +78.1% GPU p95
+on that round trip against 4.1% A/A variation. No GPU speedup is claimed.
+
+**Scene attribution.** The 11 measured recordings contain no readback
+leases. Scene encoding changed direction between series. A separate
+instrumented run timed each collection cleared by the final payload over
+720 measured iterations. Summed per iteration, median clearing time was
+23.81 µs including clock overhead. The largest component was the 15 upload
+buffers at 16.96 µs. Replay owner release took 1.75 µs. The empty readback
+collections took 0.29 µs. These independent medians need not add up.
+Investigate upload reuse separately before changing the submission model.
+Keep full binding submission and the Stage 7B placement lifetime.
+
+**Artifacts.** `Build/MetalArch/7C/perf/` and `repeat/` each contain
+28,800 records including warm-ups in `raw.csv`, 36 pairs in `pairs.csv`,
+`summary.csv`, process logs and XML. `breakdown/costs.csv` holds the
+separate collection timings. Both temporary probes were removed and the
+Engine diff checked against its pre-probe copy.
+
+**Correctness.** The six Metal targets passed 92/92 in Debug with RHI
+validation, diagnostics and Metal API validation on, and 92/92 in Release
+with all three off (`7C/debug-on.xml`, `7C/final.xml`). Coverage includes
+sync reuse after asynchronous completion, native failure, unsubmitted
+cancellation, mixed admission and a 16 MiB texture followed by a full
+buffer budget. The unchanged gated placement test passed 200/200 Release
+iterations (`7C/placement-native.log`), 400 inline/threaded handoffs with
+immediate recovery after the first post-completion flush. Tracy was
+restored to AUTO.
 
 ## Validation and handoff
 

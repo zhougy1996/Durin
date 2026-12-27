@@ -492,13 +492,18 @@ Outside a recording, a texture upload or asynchronous read submits pending
 work before committing its standalone copy. A blocking read requires a
 closed recording and waits for its own copy.
 
-Only buffer requests consume the Metal readback pool budget. The pool
-admits up to eight requests and 64 MiB in flight, charging the actual
-capacity of each leased buffer. Texture staging uses a separate allocation.
-Completed or unsubmitted canceled buffers can enter an eight-buffer, 16 MiB
-cache. Failed submitted copies bypass the cache. Pool return runs outside
-the cancellation lock. Admission rejects excess work without waiting for
-the GPU.
+Only buffer requests consume Metal's admission budget of eight requests
+and 64 MiB in flight. Charge the actual leased capacity and refuse excess
+work without waiting. Texture copies remain admissible at either limit.
+
+Both kinds return idle shared staging to one cache capped at eight buffers
+and 16 MiB total. Texture copies take exact sizes. Buffer copies may also
+take a larger previous buffer allocation within the remaining budget.
+This keeps a large texture allocation from inflating a small buffer charge.
+The lease copies only the requested bytes. Blocking and asynchronous reads
+discard failed submitted copies. An unsubmitted canceled copy can return
+its staging. Native allocation and uncached release run outside the pool
+lock. Cancellation returns staging outside the submission lock.
 
 ## Boundaries and Follow-ups
 

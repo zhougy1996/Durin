@@ -523,7 +523,7 @@ namespace Durin
 				const FMetalAutoreleasePool Pool;
 				OutData.clear();
 				if (!State || Active) return false;
-				auto Copy = FMetalTextureReadback::Prepare(*State->SharedBuffers, Texture, MipIndex, ArraySlice);
+				auto Copy = FMetalTextureReadback::Prepare(*State->ReadbackPool, Texture, MipIndex, ArraySlice);
 				if (!Copy) return false;
 				RHISubmitCommands();
 				auto Command = State->CreateCommandBuffer();
@@ -535,7 +535,7 @@ namespace Durin
 					const FMetalDiagnostics::FWait Wait(*State->Diagnostics);
 					Command->waitUntilCompleted();
 				}
-				return Command->status() == MTL::CommandBufferStatusCompleted && Copy->Staging.CopyTo(OutData);
+				return Copy->Staging.Resolve(Command->status(), OutData);
 			}
 			auto RHIEnqueueBufferReadback(FRHIBuffer* Source, uint32 Offset, uint32 NumBytes, std::shared_ptr<RHIPrivate::FReadbackState> Request) -> void override
 			{
@@ -545,7 +545,7 @@ namespace Durin
 				if (Request->GetState() != ERHIGPUReadbackState::Pending) { Request->Abandon(); return; }
 				if (!State || !Active || !Source || !NumBytes
 					|| Offset > Source->GetSize() || NumBytes > Source->GetSize() - Offset) { Request->Fail(); return; }
-				auto Lease = State->ReadbackPool->TryAcquire(NumBytes);
+				auto Lease = State->ReadbackPool->TryAcquireBuffer(NumBytes);
 				if (!Lease) { Request->Fail(); return; }
 				auto* Encoder = GetBlitEncoder(*Active->Command.get());
 				auto* Native = static_cast<FMetalBuffer*>(Source)->GetHandle();
@@ -572,7 +572,7 @@ namespace Durin
 				if (!Request) return;
 				if (Request->GetState() != ERHITextureReadbackState::Pending) { Request->Abandon(); return; }
 				if (!State) { Request->Fail(); return; }
-				auto Copy = FMetalTextureReadback::Prepare(*State->SharedBuffers, Texture, MipIndex, ArraySlice);
+				auto Copy = FMetalTextureReadback::Prepare(*State->ReadbackPool, Texture, MipIndex, ArraySlice);
 				if (!Copy) { Request->Fail(); return; }
 				if (!Active) RHISubmitCommands();
 				auto Command = Active ? Active->Command : State->CreateCommandBuffer();
