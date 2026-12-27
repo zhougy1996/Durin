@@ -9,9 +9,9 @@ Completed:
 
 ## Current Status
 
-Stages 0 through 4 are complete. Stage 5 is next. Whole-list and per-widget reuse are enabled. See [Stage 2 evidence](#stage-2-evidence) for the timing limits. The [submission contract](../Runtime/Application/MonaWidgets.md#native-surfaces) keeps frame resources outside compiled batches. This is the [shared rendering prerequisite](../Roadmaps/MonaRetainedEditorUI.md#milestones) for [M4 panel migration](MonaSharedToolsAndAssetEditors.md#stage-1-move-console-and-activity-history). M4 inventory and legacy captures can continue. Preserve the Windows default, ImGui rollback, feature freeze and existing M2 and M3 qualification decisions.
+Stages 0 through 5 are complete. Stage 6 is next. Whole-list and per-widget reuse are enabled. See [Stage 2 evidence](#stage-2-evidence) for the timing limits. The [submission contract](../Runtime/Application/MonaWidgets.md#native-surfaces) keeps frame resources outside compiled batches. This is the [shared rendering prerequisite](../Roadmaps/MonaRetainedEditorUI.md#milestones) for [M4 panel migration](MonaSharedToolsAndAssetEditors.md#stage-1-move-console-and-activity-history). M4 inventory and legacy captures can continue. Preserve the Windows default, ImGui rollback, feature freeze and existing M2 and M3 qualification decisions.
 
-Since Stage 2, `50d25a356` added stable-size FPS repaint and upload reuse, `858398bec` narrowed changed instance uploads, and `b2b9e8256` reused widget geometry across publications. Stage 3 retained these paths. The Stage 2 full-window FPS observation describes that baseline only. Stage 4 verified local paint and batch parity. Stage 5 needs volatile scheduling and Stage 6 needs new paired measurements.
+Since Stage 2, `50d25a356` added stable-size FPS repaint and upload reuse, `858398bec` narrowed changed instance uploads, and `b2b9e8256` reused widget geometry across publications. Stage 3 retained these paths. The Stage 2 full-window FPS observation describes that baseline only. Stage 4 verified local paint and batch parity. Stage 5 isolated volatile paint. Stage 6 still requires the differential matrix and new paired measurements.
 
 ## Goal
 
@@ -149,8 +149,14 @@ Diagnostics under `Build/MonaInvalidation/d8a085374/<case>/review.csv`. Same exe
 
 ### Stage 5: Isolate volatile work
 
-- [ ] Schedule volatile paint independently of layout. Exercise live FPS, caret blink, numeric drag, scrolling and drag decorators. Propagate layout only when desired size or arrangement changes. A changing scene texture alone must not repaint a static viewport frame.
-- [ ] Validate transitions into and out of volatility, hidden tabs, recycling, focus loss and capture cancellation. Exit when unrelated static branches remain cached and every scheduled visual change appears in the correct frame.
+- [x] Schedule volatile paint independently of layout. Exercise live FPS, caret blink, numeric drag, scrolling and drag decorators. Propagate layout only when desired size or arrangement changes. A changing scene texture alone must not repaint a static viewport frame.
+- [x] Validate transitions into and out of volatility, hidden tabs, recycling, focus loss and capture cancellation. Exit when unrelated static branches remain cached and every scheduled visual change appears in the correct frame.
+
+### Stage 5 evidence
+
+- [Volatile paint](../Runtime/Application/MonaWidgets.md#layout-and-publication) follows the visible update list in UE 5.8 SlateInvalidationRoot.cpp:1262 and 1335–1339. A draft requests recurring samples. FPS, range bars and drag feedback remain driven by changes. Scroll-only arrangement in MScrollBox preserves unrelated paint. Structural changes during virtual row realization keep the Stage 3 fallback.
+- [Root tests](../../Engine/Tests/Native/EngineTests/Private/Viewport/MonaRetainedTests.cpp) cover subscription changes, static descendants, collapse, detach, row recycling, decorator motion and cancellation. [Dock tests](../../Engine/Tests/Native/EngineTests/Private/DockProfileTests.cpp) cover hidden tabs and failed publication. [Control tests](../../Engine/Tests/Native/EngineTests/Private/Viewport/ViewportDisplaySourceTests.cpp) verify caret phase, input restart, focus loss, numeric range changes and capture loss. A fractional scroll changed the visible row count, compiled three rows and reused the static sibling. [Viewport tests](../../Engine/Tests/Native/EngineTests/Private/Viewport/SceneViewportResourceTests.cpp) retained the snapshot and compiled zero instances for a new camera generation. The FPS change painted one widget.
+- Win64 Debug at `a1ce3bfaa` plus Stage 5, process-local MSVC `/bigobj`. Editor all and game SandboxGameReceipt, SandboxPluginBuild and EnginePluginBuild passed. The 11 Stage 3 targets passed with 885 cases passed and seven opt-in browser, Details and Outliner diagnostics skipped. See `Build/mona-stage5-final.log`, `Build/mona-stage5-editor.log` and `Build/mona-stage5-game.log`. These results do not qualify desktop timing or release M4.
 
 ### Stage 6: Verify parity and release the M4 dependency
 

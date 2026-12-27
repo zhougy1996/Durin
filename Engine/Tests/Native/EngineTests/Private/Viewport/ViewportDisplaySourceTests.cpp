@@ -5429,6 +5429,116 @@ TEST(FMonaControls, NamedRolesAndStateImagesChangeWithoutMovingHitTargets)
 	EXPECT_EQ(Root.Update(), Second);
 }
 
+TEST(FMonaControls, CaretBlinkUsesThePublicationClockAndStopsOnFocusLoss)
+{
+	using namespace Durin;
+	FMonaStyles Styles;
+	Styles.Editable.Caret.Tint = 0xff123abc;
+	auto Edit = std::make_shared<MEditableText>("text", [](const auto&, auto) { return true; });
+	auto Row = std::make_shared<MHorizontalBox>();
+	Row->AddChild(Edit, FMonaBoxSize::Fill());
+	Row->AddChild(std::make_shared<MBox>(FVector2f{30, 20}, 0xff123456));
+	FMonaWidgetRoot Root;
+	Root.SetStyleSet(FMonaStyleSet::Create(Styles));
+	Root.SetSurface({200, 40}, 1);
+	Root.SetContent(Row);
+	ASSERT_TRUE(Root.SetFocus(Edit));
+	auto HasCaret = [&](const auto& List) {
+		return std::ranges::any_of(*List, [&](const auto& Element) { return Element.Color == Styles.Editable.Caret.Tint; });
+	};
+	const auto On = Root.Update(0, 10.);
+	EXPECT_TRUE(HasCaret(On));
+	EXPECT_EQ(Root.Update(0, 10.49), On);
+	const auto Off = Root.Update(0, 10.5);
+	EXPECT_FALSE(HasCaret(Off));
+	EXPECT_EQ(Root.GetLastPaintStats().Painted, 1u);
+	EXPECT_EQ(Root.Update(0, 12.75), Off);
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Left}));
+	EXPECT_TRUE(HasCaret(Root.Update(0, 12.8)));
+	EXPECT_FALSE(HasCaret(Root.Update(0, 13.4)));
+	EXPECT_TRUE(HasCaret(Root.Update(0, 13.8)));
+	Root.SetFocus({});
+	const auto Idle = Root.Update(0, 14.);
+	EXPECT_FALSE(HasCaret(Idle));
+	EXPECT_EQ(Root.Update(0, 14.5), Idle);
+	EXPECT_EQ(Root.Update(0, 15.), Idle);
+}
+
+TEST(FMonaControls, NumericDragUpdatesItsRangeEvenWhenTheLabelKeepsItsSize)
+{
+	using namespace Durin;
+	FMonaNumericStyle Style;
+	Style.Range = FMonaBrush::Solid(0xff345678, {0, 2});
+	auto Field = MNumericDrag::Create(22, 0, 100, {}, Style);
+	auto RangeWidth = [&](const auto& Paint) {
+		const auto It = std::ranges::find(*Paint, Style.Range.Tint, &FMonaDrawElement::Color);
+		return It == Paint->end() ? -1.f : It->Bounds.Max.x - It->Bounds.Min.x;
+	};
+	auto Row = std::make_shared<MHorizontalBox>();
+	Row->AddChild(Field, FMonaBoxSize::Fill());
+	Row->AddChild(std::make_shared<MBox>(FVector2f{30, 20}, 0xff123456));
+	FMonaWidgetRoot Root;
+	Root.SetSurface({230, 40}, 1);
+	Root.SetContent(Row);
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::Down, {10, 10}}));
+	const auto Before = Root.Update();
+	EXPECT_FLOAT_EQ(RangeWidth(Before), 44.f);
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::Move, {14, 10}}));
+	const auto Changed = Root.Update();
+	EXPECT_EQ(Field->GetValue(), 23);
+	EXPECT_FLOAT_EQ(RangeWidth(Changed), 46.f);
+	EXPECT_FALSE(Root.GetLastPaintStats().Full);
+	EXPECT_EQ(Root.Update(), Changed);
+	Root.RequestFullRebuild();
+	EXPECT_EQ(RangeWidth(Root.Update()), RangeWidth(Changed));
+	Root.LoseCapture();
+	EXPECT_EQ(Field->GetValue(), 22);
+	EXPECT_EQ(RangeWidth(Root.Update()), RangeWidth(Before));
+}
+
+TEST(FMonaControls, ScrollingRepairsChangedRowCountsWithoutRecompilingStaticSiblings)
+{
+	using namespace Durin;
+	auto Scroll = std::make_shared<MScrollBox>();
+	for (uint32 I = 0; I < 8; ++I)
+		Scroll->AddChild(std::make_shared<MBox>(FVector2f{80, 20}, 0xff220000 + I));
+	auto Row = std::make_shared<MHorizontalBox>();
+	Row->AddChild(Scroll, FMonaBoxSize::Fill());
+	Row->AddChild(std::make_shared<MBox>(FVector2f{20, 40}, 0xff123456));
+	FMonaWidgetRoot Root;
+	const FVector2f Size{100, 40};
+	Root.SetSurface(Size, 1);
+	Root.SetContent(Row);
+	Mona::FMonaElementBatcher Batcher;
+	auto Submit = [&] { return Batcher.AddCachedElements(Root.Update(), Size, Size, &Root); };
+	ASSERT_EQ(Submit().CompiledInstances, 3u);
+	Scroll->ScrollBy(5);
+	EXPECT_EQ(Root.Pick({5, 39})->GetArrangedGeometry().Bounds.Min.y, 35);
+	const auto Partial = Submit();
+	EXPECT_FALSE(Root.GetLastPaintStats().Full);
+	EXPECT_EQ(Partial.CompiledInstances, 3u);
+	EXPECT_EQ(Partial.ReusedRanges, 1u);
+	ASSERT_EQ(Partial.BatchData.GetQuads().size(), 4u);
+	EXPECT_EQ(Partial.BatchData.GetQuads().back().Color, 0xff123456u);
+	Scroll->ScrollBy(15);
+	Root.Update();
+	Scroll->ScrollBy(20);
+	const auto Next = Submit();
+	EXPECT_EQ(Next.CompiledInstances, 2u);
+	EXPECT_EQ(Next.ReusedRanges, 1u);
+	ASSERT_EQ(Next.BatchData.GetQuads().size(), 3u);
+	EXPECT_EQ(Next.BatchData.GetQuads().front().Color, 0xff220002u);
+	EXPECT_EQ(Next.BatchData.GetQuads().back().Color, 0xff123456u);
+	Root.RequestFullRebuild();
+	const auto Full = Submit();
+	ASSERT_EQ(Next.BatchData.GetQuads().size(), Full.BatchData.GetQuads().size());
+	for (size_t I = 0; I < Full.BatchData.GetQuads().size(); ++I)
+	{
+		EXPECT_EQ(Next.BatchData.GetQuads()[I].Position, Full.BatchData.GetQuads()[I].Position);
+		EXPECT_EQ(Next.BatchData.GetQuads()[I].Color, Full.BatchData.GetQuads()[I].Color);
+	}
+}
+
 TEST(FMonaControls, EditBrushesPreserveCaretScrollSelectionAndLocalUndo)
 {
 	using namespace Durin;

@@ -17,7 +17,7 @@ namespace Durin::Mona
 		// Widget ranges index the unmerged batches. Both views share one immutable quad array.
 		std::vector<FMonaCachedElementList> Widgets;
 		std::vector<FMonaRenderBatch> Elements;
-		uint64 ClipRuns = 0, CompiledInstances = 0, ReusedRanges = 0;
+		uint64 ClipRuns = 0, CompiledInstances = 0, ReusedRanges = 0, LatestRevision = 0;
 
 		auto GetBytes() const -> uint64
 		{
@@ -234,16 +234,26 @@ namespace Durin::Mona
 			};
 			if (Widgets.empty())
 				for (size_t I = 0; I < Paint.size(); ++I) AddElement(I, nullptr);
-			// Empty phases have no storage. A phase can appear or disappear without
-			// changing the identities of the following clean lists.
+			// Retained lists keep their relative order across scroll and skipped submissions.
+			// New revisions must not consume a clean neighbor from the previous stream.
 			std::span<const FMonaCachedElementList> Remaining;
 			if (Previous) Remaining = Previous->Widgets;
 			for (const auto& List : Widgets)
 			{
-				const auto* Old = FMonaCachedElementList::Consume(Remaining, List.Handle.Slot);
-				const bool Reuse = Old && Old->Handle == List.Handle;
+				Data.LatestRevision = std::max(Data.LatestRevision, List.Handle.Revision);
+				const FMonaCachedElementList* Old = nullptr;
+				if (Previous && List.Handle.Revision <= Previous->LatestRevision)
+				{
+					while (!Remaining.empty() && Remaining.front().Handle != List.Handle)
+						Remaining = Remaining.subspan(1);
+					if (!Remaining.empty())
+					{
+						Old = Remaining.data();
+						Remaining = Remaining.subspan(1);
+					}
+				}
 				for (size_t J = 0; J < List.Count; ++J)
-					AddElement(List.First + J, Reuse ? &Previous->Elements[Old->First + J] : nullptr);
+					AddElement(List.First + J, Old ? &Previous->Elements[Old->First + J] : nullptr);
 			}
 			FlushCopy();
 			return Result;

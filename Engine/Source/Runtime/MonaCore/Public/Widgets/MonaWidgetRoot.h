@@ -197,6 +197,7 @@ namespace Durin
 		std::weak_ptr<MWidget> DragHandler;
 		std::chrono::steady_clock::time_point LastDragUpdate{};
 		bool bDragOverDirty = false;
+		bool bDragPaintDirty = false;
 		auto UpdateDrag(float DeltaSeconds) -> void;
 		auto ChangeHover(const FWidgetPath& Next) -> void;
 		auto Hit(FVector2f Position) const -> std::shared_ptr<MWidget>;
@@ -237,11 +238,7 @@ namespace Durin
 		uint8 PressedButtons = 0;
 		auto ToolTipInput(const FMonaInput& Event) -> void;
 		std::optional<FVector2f> PointerPixels;
-		auto RequestHoverAndPaint() -> void
-		{
-			bRefreshHover = true;
-			Invalidation.RequestFullPaint();
-		}
+		auto CaptureChanged(const std::shared_ptr<MWidget>& Previous) -> void;
 		bool bRefreshHover = false;
 		uint64 FocusVersion = 0;
 		EMonaFocusCause FocusCause = EMonaFocusCause::Direct;

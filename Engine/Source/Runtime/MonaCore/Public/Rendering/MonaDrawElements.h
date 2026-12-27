@@ -95,7 +95,7 @@ namespace Durin
 
 	using FMonaWindowElementList = std::vector<FMonaDrawElement>;
 
-	// Slots follow paint order, including empty phases. Repainting revokes the old handle.
+	// Slot within the original paint revision. Scrolling can move a clean list.
 	struct FMonaCachedElementsHandle
 	{
 		size_t Slot;
@@ -108,16 +108,6 @@ namespace Durin
 	{
 		FMonaCachedElementsHandle Handle;
 		size_t First, Count;
-
-		// Both publication and compilation walk slots in increasing order.
-		static auto Consume(std::span<const FMonaCachedElementList>& Remaining, size_t Slot) -> const FMonaCachedElementList*
-		{
-			while (!Remaining.empty() && Remaining.front().Handle.Slot < Slot) Remaining = Remaining.subspan(1);
-			if (Remaining.empty() || Remaining.front().Handle.Slot != Slot) return nullptr;
-			const auto* List = Remaining.data();
-			Remaining = Remaining.subspan(1);
-			return List;
-		}
 	};
 
 	struct FMonaCachedElementData

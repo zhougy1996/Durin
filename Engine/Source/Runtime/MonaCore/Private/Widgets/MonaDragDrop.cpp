@@ -55,13 +55,13 @@ namespace Durin
 			LastDragUpdate = std::chrono::steady_clock::now();
 			Capture.Assign({});
 			ChangeHover({});
-			RequestHoverAndPaint();
+			CaptureChanged(Source);
 			Source->OnInput({.Type = EMonaInput::CaptureLost, .Geometry = Source->GetArrangedGeometry()});
 		}
 		else if (Reply.bHandled && Reply.bRelease)
 		{
 			Capture.Assign({});
-			RequestHoverAndPaint();
+			CaptureChanged(Source);
 		}
 		bDispatch = false;
 		FlushEdits();
@@ -80,7 +80,7 @@ namespace Durin
 		Session.Event = {{}, std::move(Operation)};
 		Session.Target = this;
 		LastDragUpdate = std::chrono::steady_clock::now();
-		RequestHoverAndPaint();
+		bRefreshHover = bDragPaintDirty = true;
 		return true;
 	}
 
@@ -96,7 +96,7 @@ namespace Durin
 		if (!IsDragDropping()) return false;
 		Session.Target = &Destination;
 		Destination.LastDragUpdate = std::chrono::steady_clock::now();
-		Destination.RequestHoverAndPaint();
+		Destination.bRefreshHover = Destination.bDragPaintDirty = true;
 		return true;
 	}
 
@@ -114,7 +114,7 @@ namespace Durin
 			});
 			DragHandler = Target;
 			Session.Event.Operation->OnDragged(Event, Target != nullptr);
-			Invalidation.RequestFullPaint();
+			bDragPaintDirty = true;
 		}
 		bDispatch = false;
 		FlushEdits();
@@ -129,7 +129,7 @@ namespace Durin
 		DragTarget.Assign({});
 		DragHandler.reset();
 		bDragOverDirty = false;
-		RequestHoverAndPaint();
+		bRefreshHover = bDragPaintDirty = true;
 		auto Result = EMonaDropResult::Cancelled;
 		if (!Cancelled)
 		{

@@ -329,6 +329,116 @@ TEST_F(FMonaRetainedTests, GeometryFollowsClippedPathsAndSurvivesInvalidationDur
 	EXPECT_TRUE(Sibling->GetArrangedGeometry().IsArranged());
 }
 
+TEST_F(FMonaRetainedTests, VolatilePaintFollowsArrangedMembershipAndLeavesStaticDescendantsCached)
+{
+	struct FPulse final : MPanel
+	{
+		using MWidget::SetVolatilePaint;
+		int Samples = 0;
+		auto UpdateVolatilePaint(double Time) -> bool override
+		{
+			++Samples;
+			return true;
+		}
+		auto OnPaint(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void override
+		{
+			Out.push_back({Bounds, Clip, uint32(Samples)});
+		}
+	};
+	auto Pulse = std::make_shared<FPulse>();
+	auto Label = std::make_shared<FCountingBox>(FVector2f{20, 20}, 0xff123456);
+	ASSERT_TRUE(Pulse->AddChild(Label));
+	FMonaWidgetRoot Root;
+	Root.SetSurface({80, 40}, 1);
+	Root.SetContent(Pulse);
+	Root.Update();
+	Pulse->SetVolatilePaint(true);
+	for (int I = 1; I <= 3; ++I)
+	{
+		ASSERT_EQ(Root.Update(0, I)->front().Color, uint32(I));
+		EXPECT_EQ(Root.GetLastPaintStats().Painted, 1u);
+	}
+	EXPECT_EQ(Label->Measures, 1);
+	EXPECT_EQ(Label->Arrangements, 1);
+	EXPECT_EQ(Label->Paints, 1);
+	Pulse->SetCollapsed(true);
+	EXPECT_TRUE(Root.Update()->empty());
+	Root.Update();
+	EXPECT_EQ(Pulse->Samples, 3);
+	Pulse->SetCollapsed(false);
+	EXPECT_EQ(Root.Update()->front().Color, 4u);
+	Root.SetContent(nullptr);
+	Root.Update();
+	EXPECT_EQ(Pulse->Samples, 4);
+	Root.SetContent(Pulse);
+	EXPECT_EQ(Root.Update()->front().Color, 5u);
+	Pulse->SetVolatilePaint(false);
+	const auto Static = Root.Update();
+	EXPECT_EQ(Root.Update(), Static);
+	EXPECT_EQ(Pulse->Samples, 5);
+}
+
+TEST_F(FMonaRetainedTests, RecycledRowsSubscribeOnlyForTheirCurrentItem)
+{
+	struct FRow final : MWidget
+	{
+		using MWidget::SetVolatilePaint;
+		int Samples = 0;
+		auto UpdateVolatilePaint(double) -> bool override { ++Samples; return true; }
+	};
+	auto List = std::make_shared<MListView>(20.f, [](int32 Index, std::shared_ptr<MWidget> Recycled) {
+		auto Row = Recycled ? std::static_pointer_cast<FRow>(Recycled) : std::make_shared<FRow>();
+		Row->SetVolatilePaint(Index % 2 == 0);
+		return Row;
+	});
+	ASSERT_TRUE(List->RefreshItems(3));
+	FMonaWidgetRoot Root;
+	Root.SetSurface({100, 20}, 1);
+	Root.SetContent(List);
+	Root.Update();
+	auto First = std::static_pointer_cast<FRow>(List->GetVisibleRow(0));
+	ASSERT_TRUE(First);
+	EXPECT_EQ(First->Samples, 1);
+	ASSERT_TRUE(List->ScrollBy(20));
+	const auto Idle = Root.Update();
+	EXPECT_EQ(List->GetVisibleRow(1), First);
+	EXPECT_EQ(Root.Update(), Idle);
+	EXPECT_EQ(First->Samples, 1);
+	ASSERT_TRUE(List->ScrollBy(20));
+	Root.Update();
+	EXPECT_EQ(List->GetVisibleRow(2), First);
+	EXPECT_EQ(First->Samples, 2);
+}
+
+TEST_F(FMonaRetainedTests, DragDecoratorMovesAndRetiresWithoutRepaintingUnrelatedContent)
+{
+	FMonaWidgetRoot Root;
+	auto Row = std::make_shared<MHorizontalBox>();
+	auto Target = std::make_shared<FDropTarget>();
+	auto Static = std::make_shared<FCountingBox>(FVector2f{40, 20}, 0xff112233);
+	Row->AddChild(Target, FMonaBoxSize::Fill());
+	Row->AddChild(Static);
+	Root.SetSurface({100, 20}, 1);
+	Root.SetContent(Row);
+	Root.Update();
+	auto Drag = std::make_shared<FTestDrag>();
+	ASSERT_TRUE(Root.BeginExternalDrag(Drag));
+	for (float X : {5.f, 10.f, 14.f})
+	{
+		Root.Dispatch({EMonaInput::Move, {X, 5}});
+		auto List = Root.Update(0);
+		ASSERT_EQ(List->size(), 2u);
+		EXPECT_EQ(List->back().Bounds.Min, FVector2f(X, 5));
+		EXPECT_EQ(Static->Paints, 1);
+		EXPECT_EQ(Root.Update(0), List);
+	}
+	Root.LoseCapture();
+	EXPECT_FALSE(Root.IsDragDropping());
+	EXPECT_EQ(Root.Update()->size(), 1u);
+	EXPECT_EQ(Static->Paints, 1);
+	EXPECT_EQ(Drag->Results, (std::vector{EMonaDropResult::Cancelled}));
+}
+
 TEST_F(FMonaRetainedTests, DragTransfersCaptureAndBubblesAcrossTheLiveHitPath)
 {
 	FMonaWidgetRoot Root;

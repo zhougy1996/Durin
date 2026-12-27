@@ -52,7 +52,15 @@ namespace Durin::MainFrame
 			auto Host = std::make_shared<MSizeBox>();
 			ASSERT_TRUE(Root.SetContent(Host));
 			auto Scene = std::make_shared<MSizeBox>();
+			struct FPulse final : MWidget
+			{
+				FPulse() { SetVolatilePaint(true); }
+				int Samples = 0;
+				auto UpdateVolatilePaint(double) -> bool override { ++Samples; return true; }
+			};
+			auto Pulse = std::make_shared<FPulse>();
 			auto Tree = std::make_shared<MSizeBox>();
+			ASSERT_TRUE(Tree->SetContent(Pulse));
 			auto Form = std::make_shared<MSizeBox>();
 			std::optional<FEdit> Edit;
 			auto Project = [&](const FNode& Node) {
@@ -64,6 +72,7 @@ namespace Durin::MainFrame
 			ASSERT_TRUE(View && View->Mount(*Host));
 			EXPECT_FALSE(View->Mount(*Host));
 			Root.Update();
+			EXPECT_EQ(Pulse->Samples, 1);
 			EXPECT_NEAR(Tree->GetArrangedGeometry().Bounds.Min.x, 1600 * .76, 10);
 			EXPECT_NEAR(Form->GetArrangedGeometry().Bounds.Min.y - Tree->GetArrangedGeometry().Bounds.Min.y, 900 * .35, 10);
 			ASSERT_TRUE(View->Focus(Outliner));
@@ -79,6 +88,9 @@ namespace Durin::MainFrame
 			ASSERT_TRUE(Next);
 			EXPECT_FALSE(Next->Mount(*Host, View.get(), [] { return false; }));
 			EXPECT_TRUE(Tree->IsMounted() && View->IsVisible(Outliner));
+			Root.Update();
+			const auto VisibleSamples = Pulse->Samples;
+			EXPECT_GT(VisibleSamples, 1);
 			ASSERT_TRUE(Next->Mount(*Host, View.get()));
 			EXPECT_FALSE(Tree->IsMounted());
 			EXPECT_FALSE(View->Focus(Outliner));
@@ -87,6 +99,8 @@ namespace Durin::MainFrame
 			ASSERT_TRUE(Tabs && Tabs->Mount(*Host, Next.get()));
 			EXPECT_TRUE(Scene->IsMounted());
 			EXPECT_FALSE(Tree->IsMounted() || Form->IsMounted());
+			Root.Update();
+			EXPECT_EQ(Pulse->Samples, VisibleSamples);
 		}
 
 		TEST_F(FDockProfileTests, ResizePersistsOnlyTheMatchingSplit)

@@ -6,7 +6,7 @@
 
 namespace Durin
 {
-	enum class EMonaWidgetUpdateFlags : uint8 { None, Paint, MeasureAndPaint };
+	enum class EMonaWidgetUpdateFlags : uint8 { None, PaintSelf, Paint, MeasureAndPaint };
 
 	struct FMonaWidgetProxy
 	{
@@ -15,6 +15,8 @@ namespace Durin
 		FMonaInvalidationWidgetIndex Parent;
 		size_t SubtreeEnd = 0;
 		EMonaWidgetUpdateFlags Work = EMonaWidgetUpdateFlags::None;
+		// Indices into the last publication, retained across scroll-only arrangement.
+		size_t Before = SIZE_MAX, After = SIZE_MAX;
 	};
 
 	struct FMonaInvalidationContext
@@ -30,12 +32,19 @@ namespace Durin
 		auto Arrange(MWidget& Widget, FMonaInvalidationContext Context) -> void;
 		auto Find(const MWidget& Widget) const -> const FMonaWidgetProxy*;
 		std::vector<FMonaWidgetProxy> Proxies;
+		std::vector<size_t> Volatile;
+		auto BeginArrangement(bool Preserve) -> void;
+		auto EndArrangement() -> void { Previous.clear(); }
+
+	private:
+		std::vector<FMonaWidgetProxy> Previous;
 	};
 
 	struct FMonaInvalidationResult
 	{
 		bool bMeasure;
 		bool bArrange;
+		bool bPreservePaint;
 	};
 
 	// Requests accumulate until layout is consumed. Paint survives input-only layout passes.
@@ -43,6 +52,8 @@ namespace Durin
 	{
 	public:
 		auto Invalidate(EMonaInvalidateWidgetReason Reason, MWidget* Widget = nullptr) -> void;
+		auto SetVolatile(MWidget& Widget) -> void;
+		auto UpdateVolatilePaint(double TimeSeconds) -> void;
 		auto RequestFullRebuild() -> void
 		{
 			DirtyLeaves.clear();

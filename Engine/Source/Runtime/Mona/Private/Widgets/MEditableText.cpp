@@ -16,6 +16,8 @@ namespace Durin
 		std::string Baseline;
 		std::vector<FState> Undo, Redo;
 		bool Selecting = false, Invalid = false;
+		bool bShowCaret = true;
+		std::optional<double> BlinkStart;
 		std::shared_ptr<const FMonaTextLayout> Layout;
 		std::vector<Mona::FCaretStop> Stops;
 		float Scroll = 0;
@@ -137,6 +139,7 @@ namespace Durin
 	{
 		if (Draft) return;
 		Draft = std::make_shared<FDraft>();
+		SetVolatilePaint(true);
 		Draft->Baseline = Initial;
 		Draft->Current.Caret = Initial.size();
 		Draft->Current.Anchor = SelectAll ? 0 : Initial.size();
@@ -154,6 +157,7 @@ namespace Durin
 	auto MTextEntry::CancelText() -> void
 	{
 		Draft.reset();
+		SetVolatilePaint(false);
 		if (CanChange()) Invalidate(EMonaInvalidateWidgetReason::MeasureLeaf);
 	}
 
@@ -185,6 +189,7 @@ namespace Durin
 				else
 				{
 					Draft->Invalid = true;
+					Draft->BlinkStart.reset();
 					Invalidate(EMonaInvalidateWidgetReason::Paint);
 				}
 			}
@@ -204,12 +209,14 @@ namespace Durin
 			const bool Down = Event.Type == EMonaInput::Down;
 			if (Down) State.Anchor = State.Caret;
 			Draft->Selecting = Event.Type != EMonaInput::Up;
+			Draft->BlinkStart.reset();
 			Invalidate(EMonaInvalidateWidgetReason::Paint);
 			return {.bHandled = true, .bFocus = Down, .bCapture = Down, .bRelease = !Draft->Selecting};
 		}
 		if (Event.Type != EMonaInput::KeyDown && Event.Type != EMonaInput::Character) return {};
 		const auto Before = State.Text;
 		if (!Draft->Command(Event)) return {};
+		Draft->BlinkStart.reset();
 		if (Before != State.Text)
 		{
 			Draft->Invalid = false;
@@ -218,6 +225,15 @@ namespace Durin
 		}
 		else Invalidate(EMonaInvalidateWidgetReason::Paint);
 		return {.bHandled = true};
+	}
+
+	auto MTextEntry::UpdateVolatilePaint(double TimeSeconds) -> bool
+	{
+		if (!Draft || !HasFocus()) return false;
+		auto& Start = Draft->BlinkStart;
+		if (!Start || TimeSeconds < *Start || Draft->Selecting) Start = TimeSeconds;
+		const bool Visible = std::fmod(TimeSeconds - *Start, 1.0) < 0.5;
+		return std::exchange(Draft->bShowCaret, Visible) != Visible;
 	}
 
 	auto MTextEntry::OnPaint(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void
@@ -246,7 +262,7 @@ namespace Durin
 		}
 		if (HasFocus())
 		{
-			EditStyle.Caret.PaintLeft(Out, {{Left + X, Start.y}, {Bounds.Max.x, End}}, Clip);
+			if (Draft->bShowCaret) EditStyle.Caret.PaintLeft(Out, {{Left + X, Start.y}, {Bounds.Max.x, End}}, Clip);
 			if (Draft->Invalid) EditStyle.Error.PaintBottom(Out, Bounds, Clip);
 			else EditStyle.Frame.PaintFocus(Out, Bounds, Clip, true);
 		}

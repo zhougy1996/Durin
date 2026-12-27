@@ -328,6 +328,7 @@ namespace Durin
 		MONA_API auto OnPaint(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void override;
 
 	private:
+		MONA_API auto UpdateVolatilePaint(double TimeSeconds) -> bool override;
 		struct FDraft;
 		std::shared_ptr<FDraft> Draft;
 	};

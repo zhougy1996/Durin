@@ -264,7 +264,7 @@ namespace Durin
 	// MeasureLeaf is for content changes that affect layout only through the leaf's desired size.
 	enum class EMonaInvalidateWidgetReason
 	{
-		Paint, Layout, Arrange, MeasureLeaf, ChildOrder, Visibility, Clipping, Scale, Volatility
+		Paint, Layout, Arrange, MeasureLeaf, ChildOrder, Visibility, Clipping, Scale, Volatility, Scroll
 	};
 
 	// Local to one arrangement. Validate widget identity before following a saved index.
@@ -361,6 +361,9 @@ namespace Durin
 		MONACORE_API auto CanChange() const -> bool;
 		auto GetChildren() const -> const std::vector<std::shared_ptr<MWidget>>& { return Children; }
 		MONACORE_API auto Invalidate(EMonaInvalidateWidgetReason Reason) -> void;
+		// Only arranged subscribers run. Return true when this sample changes paint.
+		MONACORE_API auto SetVolatilePaint(bool Active) -> void;
+		virtual auto UpdateVolatilePaint(double TimeSeconds) -> bool { return true; }
 		// Reorder an exact permutation without detaching surviving interactive subtrees.
 		MONACORE_API auto SetChildOrder(std::vector<std::shared_ptr<MWidget>> Order) -> bool;
 		MONACORE_API virtual auto ComputeDesiredSize() const -> FVector2f;
@@ -414,6 +417,7 @@ namespace Durin
 		bool bCollapsed = false;
 		bool bEnabled = true;
 		bool bHovered = false;
+		bool bVolatilePaint = false;
 	};
 
 	class MCompoundWidget : public MWidget

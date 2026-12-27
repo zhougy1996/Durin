@@ -844,15 +844,18 @@ namespace Durin
 
 	auto MNumericDrag::SetUndetermined(std::string Label) -> void
 	{
-		if (!CanChange() || bEditing) return;
+		if (!CanChange() || bEditing || Undetermined == Label) return;
 		Undetermined = std::move(Label);
 		DisplayValue->SetText(Undetermined);
+		Invalidate(EMonaInvalidateWidgetReason::Volatility);
 	}
 
 	auto MNumericDrag::Display(FNumericValue Next) -> void
 	{
 		Value = Format.bInteger ? Next : FNumericValue(Next.AsDouble());
 		DisplayValue->SetText(Value.ToString(Format.Precision));
+		if (Format.AllowSpin && (Format.SliderMinimum || Format.Minimum) && (Format.SliderMaximum || Format.Maximum))
+			Invalidate(EMonaInvalidateWidgetReason::Volatility);
 	}
 
 	auto MNumericDrag::Preview(FNumericValue Next, EMonaEdit Phase) -> bool
@@ -997,7 +1000,7 @@ namespace Durin
 	{
 		if (!CanChange()) return;
 		RequestedRow = Index;
-		Invalidate(EMonaInvalidateWidgetReason::Arrange);
+		Invalidate(EMonaInvalidateWidgetReason::Scroll);
 	}
 
 	auto MScrollBox::ScrollBy(float Delta) -> void
@@ -1008,7 +1011,7 @@ namespace Durin
 		const float Next = std::clamp(Offset + Delta, 0.f, Limit);
 		if (Next == Offset) return;
 		Offset = Next;
-		Invalidate(EMonaInvalidateWidgetReason::Arrange);
+		Invalidate(EMonaInvalidateWidgetReason::Scroll);
 	}
 
 	auto MScrollBox::ComputeDesiredSize() const -> FVector2f

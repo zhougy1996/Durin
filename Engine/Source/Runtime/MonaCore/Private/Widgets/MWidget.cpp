@@ -192,6 +192,13 @@ namespace Durin
 
 	auto MWidget::CanChange() const -> bool { return !Root || !Root->bTraversing; }
 
+	auto MWidget::SetVolatilePaint(bool Active) -> void
+	{
+		if (!CanChange() || bVolatilePaint == Active) return;
+		bVolatilePaint = Active;
+		if (Root) Root->Invalidation.SetVolatile(*this);
+	}
+
 	auto MWidget::Invalidate(EMonaInvalidateWidgetReason Reason) -> void
 	{
 		if (!Root) return;
