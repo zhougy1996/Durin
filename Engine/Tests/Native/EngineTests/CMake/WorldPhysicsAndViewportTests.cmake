@@ -131,7 +131,6 @@ set(_durin_viewport_private_sources
 	${_durin_level_editor_private}/Panels/DetailsPanelTargeting.cpp
 	${_durin_level_editor_private}/Panels/MonaDetails.cpp
 	${_durin_level_editor_private}/Panels/MonaWorldOutliner.cpp
-	Private/Viewport/WorldOutlinerPanel.cpp
 	${_durin_level_editor_private}/Panels/WorldOutlinerPresentation.cpp
 	${_durin_level_editor_private}/Panels/WorldOutlinerHierarchy.cpp
 	${_durin_level_editor_private}/Panels/WorldOutlinerHierarchyModel.cpp
@@ -170,8 +169,6 @@ if(DURIN_WITH_EDITOR)
 			${CMAKE_CURRENT_SOURCE_DIR}/Private
 			${_durin_level_editor_private}
 			${CMAKE_SOURCE_DIR}/Engine/Source/Editor/LevelEditor/Public
-			${CMAKE_SOURCE_DIR}/Engine/Source
-			${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/MonaImGui/Private
 		COMPILE_DEFINITIONS LEVELEDITOR_EXPORTS
 		LIBRARIES
 			NativeShaderTestDependencies
@@ -186,7 +183,6 @@ if(DURIN_WITH_EDITOR)
 			ApplicationCore
 			MonaCore
 			Mona
-			MonaImGui
 			AssetForgeBuiltins
 			MeshBuilder
 			DurinEd

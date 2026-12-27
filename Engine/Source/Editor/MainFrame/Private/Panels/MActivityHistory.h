@@ -4,7 +4,7 @@
 #include "DObject/WeakObjectPtr.h"
 #include "Widgets/MWidget.h"
 
-namespace Durin { class DEditorEngine; class MButton; class MLabel; }
+namespace Durin { class DEditorEngine; class FNotificationManager; struct FNotification; class MButton; class MLabel; }
 
 namespace Durin::MainFrame
 {
@@ -12,6 +12,7 @@ namespace Durin::MainFrame
 	{
 	public:
 		explicit MActivityToasts(DEditorEngine& Editor);
+		static auto VisibleToasts(const FNotificationManager& Notifications) -> std::vector<FNotification>;
 		auto Refresh() -> void;
 
 	private:

@@ -1,5 +1,4 @@
 #include "Panels/ConsoleRecordModel.h"
-#include "Panels/ConsolePanelLayout.h"
 
 #include <gtest/gtest.h>
 

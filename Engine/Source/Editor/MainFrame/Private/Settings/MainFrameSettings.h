@@ -2,12 +2,12 @@
 
 #include "CoreMinimal.h"
 
-#include "MonaImGui.h"
-
 namespace Durin { class DEngine; }
 
 namespace Durin::MainFrame
 {
+	enum class EEditorColorTheme : uint8 { Dark, Light };
+
 	// Persists main-window, appearance, and frame-pacing settings outside project settings.
 	class FMainFrameSettings
 	{
@@ -18,7 +18,7 @@ namespace Durin::MainFrame
 		auto GetWindowWidth() const -> int32 { return WindowWidth; }
 		auto GetWindowHeight() const -> int32 { return WindowHeight; }
 		auto GetUIScale() const -> float { return UIScale; }
-		auto GetColorTheme() const -> MonaImGui::EColorTheme { return ColorTheme; }
+		auto GetColorTheme() const -> EEditorColorTheme { return ColorTheme; }
 		auto IsWindowMaximized() const -> bool { return bWindowMaximized; }
 		auto GetFrameRateLimit() const -> int32 { return FrameRateLimit; }
 		auto SetFrameRateLimit(int32 FPS) -> void { FrameRateLimit = std::max(0, FPS); }
@@ -31,7 +31,7 @@ namespace Durin::MainFrame
 		auto SetVSyncEnabled(bool bEnabled) -> void { bVSyncEnabled = bEnabled; }
 
 		auto SetDisplaySettings(int32 Width, int32 Height, float Scale) -> void;
-		auto SetColorTheme(MonaImGui::EColorTheme Theme) -> void { ColorTheme = Theme; }
+		auto SetColorTheme(EEditorColorTheme Theme) -> void { ColorTheme = Theme; }
 		auto SetWindowMaximized(bool bMaximized) -> void { bWindowMaximized = bMaximized; }
 
 	private:
@@ -43,7 +43,7 @@ namespace Durin::MainFrame
 		int32 WindowWidth = 1280;
 		int32 WindowHeight = 800;
 		float UIScale = 1.0f;
-		MonaImGui::EColorTheme ColorTheme = MonaImGui::EColorTheme::Dark;
+		EEditorColorTheme ColorTheme = EEditorColorTheme::Dark;
 	};
 
 	auto ApplyAppearanceSettings(const FMainFrameSettings& Settings) -> void;

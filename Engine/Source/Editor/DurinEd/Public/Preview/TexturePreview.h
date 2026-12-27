@@ -10,7 +10,6 @@ namespace Durin
 {
 	struct FTexturePlatformData;
 	namespace Image { class FImageView; }
-	namespace Mona { class IMonaUIBackend; }
 }
 
 namespace Durin
@@ -57,10 +56,7 @@ namespace Durin
 	class DURINED_API FTexturePreview
 	{
 	public:
-		enum class EPresentation { Immediate, Retained };
 		FTexturePreview() = default;
-		explicit FTexturePreview(EPresentation InPresentation) : Presentation(InPresentation) {}
-		~FTexturePreview();
 
 		FTexturePreview(const FTexturePreview&) = delete;
 		FTexturePreview& operator=(const FTexturePreview&) = delete;
@@ -90,14 +86,13 @@ namespace Durin
 		auto SetTexture(FTextureRHIRef Texture, uint32 Width, uint32 Height,
 			FTexturePreviewOptions Options = {}) -> void;
 
-		// Release GPU resources and unregister from UI backend.
+		// Release the input and display textures and clear the preview dimensions.
 		auto Release() -> void;
 
 		// Release the shared channel-filter pipeline before the render thread stops.
 		static auto ReleaseSharedResources() -> void;
 
 		auto GetDisplayTexture() const -> const FTextureRHIRef& { return DisplayTexture; }
-		auto GetTexture() const -> FRHITexture* { return DisplayTexture.GetReference(); }
 		auto GetWidth() const  -> uint32 { return PreviewWidth; }
 		auto GetHeight() const -> uint32 { return PreviewHeight; }
 		auto IsValid() const   -> bool { return DisplayTexture != nullptr; }
@@ -106,10 +101,7 @@ namespace Durin
 		auto UploadPixels(EPixelFormat Format, uint32 Width, uint32 Height, uint32 RowPitch,
 			FByteView Pixels) -> void;
 		auto RefreshDisplayTexture() -> void;
-		auto UnregisterDisplayTexture() -> void;
 
-		EPresentation Presentation = EPresentation::Immediate;
-		Mona::IMonaUIBackend* RegisteredBackend = nullptr;
 		FTextureRHIRef UploadedTexture;
 		FTextureRHIRef DisplayTexture;
 		uint32 PreviewWidth  = 0;

@@ -19,7 +19,7 @@ live preview from the scrolling inspector. The inspector follows the current
 selection. Deselect nodes to edit the material configuration. Function documents
 provide an output selector and input defaults. The instance editor places a
 parent picker, rendering overrides and grouped parameter controls beside its preview.
-MainFrame no longer draws these documents in Editor Tools. Old docking records
+Old docking records
 are ignored. Graph zoom and pan still use the material profile.
 
 ## Canvas and diagnostics

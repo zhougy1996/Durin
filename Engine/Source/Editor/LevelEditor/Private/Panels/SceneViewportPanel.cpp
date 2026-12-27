@@ -5,7 +5,6 @@
 #include "Profiling/Profiling.h"
 
 #include "Components/CameraComponent.h"
-#include "Asset/AssetDragDrop.h"
 #include "AssetRegistry/Catalog.h"
 #include "Editor/EditorEngine.h"
 #include "Transactions/Transaction.h"

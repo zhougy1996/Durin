@@ -2,7 +2,7 @@
 
 Summary: Define application startup, frame execution, project admission, and shutdown ownership.
 
-Modules: Launch, Projects, ApplicationCore, Engine, MonaCore, Mona, MonaImGui
+Modules: Launch, Projects, ApplicationCore, Engine, MonaCore, Mona
 
 Last reviewed: 2026-12-28
 
@@ -176,13 +176,9 @@ Mona uses the ordinary render flush
 barrier before destroying windows. RenderCore treats a stopped queue as already
 drained, including before RHI startup. Repeated Mona shutdown is safe.
 
-Mona rendering initialization is backend-neutral. In an editor runtime, Launch
-then loads MonaImGui and requires it to install the active backend before
-`GEngine` initialization can submit UI frames. Mona application, rendering and editor backend
-initialization are one-shot operations with explicit ordering contracts.
-A game runtime selects no backend. Mona still owns application, window, input,
-resize, and RHI presentation, while its UI `NewFrame` and `Render` calls are
-explicit no-ops.
+Mona rendering initialization is backend-neutral. Launch initializes Mona once.
+MainFrame attaches a retained surface to the startup window and presents the editor
+without installing an immediate backend.
 
 Primary-window, platform-surface, and first-viewport ownership is defined by
 [Viewport Rendering](../Rendering/Pipeline/ViewportRendering.md). Vulkan instance,
@@ -241,7 +237,7 @@ runner checks presentation. For Editor it calls `DEditorEngine::QueryAutomationS
 It verifies that the actual editor World contains the configured Level. Load
 failure or replacing the initial map cannot be masked by a previously successful
 request receipt; closing a toolkit does not unload the World.
-The [editor primary](../../Editor/Architecture/Framework/WorkspaceFramework.md#startup-initialization) hosts the Mona Level workspace or standalone Project Browser. MainFrame binds the immediate viewport to a separate Editor Tools window.
+The [editor primary](../../Editor/Architecture/Framework/WorkspaceFramework.md#startup-initialization) hosts the Mona Level workspace or standalone Project Browser.
 
 Editor automation always checks that the primary shell has presented.
 With a World it also requires the current scene output on the window

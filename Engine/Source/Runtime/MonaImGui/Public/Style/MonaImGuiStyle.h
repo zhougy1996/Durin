@@ -41,8 +41,6 @@ namespace Durin::MonaImGui
 		AxisX,
 		AxisY,
 		AxisZ,
-		ConsoleTimestamp,
-		ConsoleModule,
 		SelectionSecondary,
 		Count,
 	};

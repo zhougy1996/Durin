@@ -18,10 +18,6 @@ namespace Durin
 } // namespace Durin
 namespace Durin::ContentBrowser
 {
-	inline constexpr const char* ContentItemsDragPayloadType = "DURIN_CONTENT_ITEMS";
-	// Resolves asset metadata from the current browser drag snapshot in selection order.
-	CONTENTBROWSER_API auto GetDraggedAssets(uint64 Serial) -> std::vector<FAssetData>;
-
 	// Identifies the extension surface contributed by an asset-family module.
 	enum class EExtensionCategory : uint8
 	{
@@ -77,7 +73,6 @@ namespace Durin::ContentBrowser
 	};
 	CONTENTBROWSER_API auto CaptureAssetCategoryPaths() -> std::vector<std::vector<std::string>>;
 
-	enum class EHostPhase { Tick, Draw };
 
 	struct FExtensionHost
 	{
@@ -146,8 +141,6 @@ namespace Durin::ContentBrowser
 		std::function<void(const FExtensionInvocation&)> Invoke;
 		// Required instead of Invoke for Details contributions; details are always read-only.
 		FDetailsProvider Details;
-		// Native work runs on the editor tick. Only immediate presenters require the Tools window.
-		EHostPhase HostPhase = EHostPhase::Draw;
 		std::function<void(const FExtensionHost&, bool)> PresentHost;
 		// Drains this request owner's dialogs/work before its browser and project retire.
 		std::function<void(const std::weak_ptr<void>&)> StopHostPresentation;
@@ -241,9 +234,6 @@ namespace Durin::ContentBrowser
 		std::function<bool(std::span<const FTopLevelAssetPath>)> FixUpRedirectors;
 		std::function<bool(std::string_view)> FixUpRedirectorsInFolder;
 		std::function<bool()> FixUpAllRedirectors;
-		std::function<void()> RevealTools;
-		// Returns a physical directory. The controller resolves it again after the dialog.
-		std::function<std::optional<std::string>(std::string_view)> ChooseMoveDirectory;
 		operator FContentBrowserOperationContext() const
 		{
 			return {.OpenAsset = OpenAsset,
@@ -288,6 +278,5 @@ namespace Durin::ContentBrowser
 		const FExtensionDescriptor& Descriptor,
 		const FExtensionInvocation& Invocation) -> bool;
 	CONTENTBROWSER_API auto DispatchHostPresentation(
-		const FExtensionDescriptor& Descriptor, EHostPhase Phase,
-		bool bAllowAssetMutation, const FExtensionHost& Host = {}) -> bool;
+		const FExtensionDescriptor& Descriptor, bool bAllowAssetMutation, const FExtensionHost& Host = {}) -> bool;
 } // namespace Durin::ContentBrowser

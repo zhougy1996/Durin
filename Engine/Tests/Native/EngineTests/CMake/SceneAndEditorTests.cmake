@@ -653,6 +653,16 @@ durin_add_native_test(AssetPackageReloadTests
 	EDITOR_ONLY
 )
 
+durin_add_native_test(MonaImGuiTests
+	DOMAINS editor-shell
+	MODULES mona-imgui
+	PRIVATE_SOURCE_OWNER MonaImGui
+	SOURCES Private/UIStyleTests.cpp Private/MonaImGuiBackendTests.cpp
+	LIBRARIES Core ApplicationCore RHI RenderCore MonaCore MonaImGui
+	INCLUDE_DIRECTORIES ${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/MonaImGui/Private
+	EDITOR_ONLY
+)
+
 durin_add_native_test(EditorShellTests
 	DOMAINS editor-shell
 	MODULES durin-ed level-editor main-frame
@@ -662,12 +672,11 @@ durin_add_native_test(EditorShellTests
 		Private/EditorWorkspaceTests.cpp
 		Private/EditorStyleTests.cpp
 		Private/DockProfileTests.cpp
-		Private/UIStyleTests.cpp
 	PRIVATE_SOURCES
 		${_durin_level_editor_private}/Customizations/ComponentElementSelection.cpp
 		${_durin_level_editor_private}/Workspace/LevelEditorContext.cpp
 		${_durin_level_editor_private}/Workspace/LevelEditorSelectionSet.cpp
-	LIBRARIES Core CoreDObject Engine ApplicationCore MonaCore Mona MonaImGui EditorStyle DurinEd LevelEditor MainFrame
+	LIBRARIES Core CoreDObject Engine ApplicationCore MonaCore Mona EditorStyle DurinEd LevelEditor MainFrame
 	INCLUDE_DIRECTORIES
 		${_durin_level_editor_private}
 		${CMAKE_SOURCE_DIR}/Engine/Source/Editor/LevelEditor/Public
@@ -719,8 +728,9 @@ durin_add_native_test(EditorHostToolTests
 		${_durin_main_frame_private}/Settings/GameMapsSettingsPage.cpp
 		${_durin_main_frame_private}/Settings/MainFrameSettings.cpp
 		${_durin_main_frame_private}/AssetCompatibilityWindow.cpp
-		${_durin_main_frame_private}/Widgets/EditorNotificationOverlay.cpp
-	LIBRARIES Core CoreDObject Projects Engine GameExport ApplicationCore MonaCore Mona MonaImGui EditorStyle DurinEd LevelEditor MainFrame MaterialEditor AssetMaintenance AssetTools ContentBrowserData ContentBrowserAssetDataSource
+		${_durin_main_frame_private}/TransactionFeedback.cpp
+		${_durin_main_frame_private}/Workspace/WorkspaceMenus.cpp
+	LIBRARIES Core CoreDObject Projects Engine GameExport ApplicationCore MonaCore Mona EditorStyle DurinEd LevelEditor MainFrame MaterialEditor AssetMaintenance AssetTools ContentBrowserData ContentBrowserAssetDataSource
 	INCLUDE_DIRECTORIES ${_durin_main_frame_private} ${_durin_level_editor_private}
 	COMPILE_DEFINITIONS MAINFRAME_EXPORTS
 	EDITOR_ONLY
@@ -734,7 +744,7 @@ durin_add_native_test(ExternalToolTests
 	PRIVATE_SOURCES
 		${_durin_main_frame_private}/ProfilingToolService.cpp
 		${_durin_main_frame_private}/Tools/TracyToolset.cpp
-	LIBRARIES Core CoreDObject Engine ApplicationCore MonaCore Mona MonaImGui DurinEd
+	LIBRARIES Core CoreDObject Engine ApplicationCore MonaCore Mona DurinEd
 	INCLUDE_DIRECTORIES ${_durin_main_frame_private}
 	COMPILE_DEFINITIONS MAINFRAME_EXPORTS
 	EDITOR_ONLY

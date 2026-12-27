@@ -1,5 +1,4 @@
 #include "Panels/MConsole.h"
-#include "Panels/ConsolePanelLayout.h"
 #include "Panels/ConsoleSession.h"
 #include "Misc/Clipboard.h"
 #include "Widgets/MControls.h"

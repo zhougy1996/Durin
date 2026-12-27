@@ -120,7 +120,9 @@ Image captures use the same scheduler, cancellation, readback, and persistence
 budget as scene captures.
 
 DurinEd owns `FTexturePreview`, `FTexturePreviewOptions` and
-`RenderTexturePreview` in `Preview/TexturePreview.h`, under namespace `Durin`. Data
+`RenderTexturePreview` in `Preview/TexturePreview.h`, under namespace `Durin`.
+`FTexturePreview` owns the input and filtered output. Consumers acquire the
+current texture through `GetDisplayTexture()` without backend registration. Data
 selection (Built or explicit Source), interpretation (Auto, Raw, Normal), and
 channel inspection (RGBA/R/G/B/A) are independent. Auto reconstructs normal RG
 with the material decoder and maps signed XYZ to display RGB; individual channels
@@ -252,7 +254,7 @@ There is no named fixture map or create/destroy fallback.
 
 Each pool draw allocates a separate target. On render-thread success the job
 exposes the target through its move-only `FAsyncObjectThumbnail`. The pool
-validates the job and registers this texture for its asset and size. Later
+validates the job and retains this texture for its asset and size. Later
 draws cannot overwrite it. When pixels are requested, scene draws enqueue the copy in the view
 family finish callback; image draws enqueue it after the image callback
 succeeds. Jobs consume pixels independently of UI publication.
@@ -298,7 +300,9 @@ promise, pixels and RHI resources and only fulfills that future; it never writes
 back through a pool pointer, asset-path completion queue or request identifier.
 Refresh, cancellation, clear and renderer withdrawal discard the pending consumer.
 Later completion therefore only retires old resources. The pool polls futures
-it still owns and registers their textures with the UI on the game thread.
+it still owns and publishes their texture references on the game thread.
+Mona retains these references in draw packets. The asset pool and source image
+cache require no immediate UI backend registration.
 TextureCube and Texture2D supply image renderers that retain their built texture
 allocation. The shared capture implementation
 contains no concrete asset casts, readiness rules, framing rules, or feature diagnostics.

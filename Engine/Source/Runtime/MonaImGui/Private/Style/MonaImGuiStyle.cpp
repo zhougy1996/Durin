@@ -29,8 +29,6 @@ namespace Durin::MonaImGui
 			Set(EUIThemeColor::AxisX, {1.0f, 0.28f, 0.28f, 1.0f});
 			Set(EUIThemeColor::AxisY, {0.28f, 0.90f, 0.38f, 1.0f});
 			Set(EUIThemeColor::AxisZ, {0.31f, 0.53f, 1.0f, 1.0f});
-			Set(EUIThemeColor::ConsoleTimestamp, bLight ? ImVec4{0.42f, 0.44f, 0.48f, 1.0f} : ImVec4{0.48f, 0.50f, 0.54f, 1.0f});
-			Set(EUIThemeColor::ConsoleModule, bLight ? ImVec4{0.16f, 0.42f, 0.62f, 1.0f} : ImVec4{0.55f, 0.72f, 0.88f, 1.0f});
 			Set(EUIThemeColor::SelectionSecondary, {0.35f, 0.67f, 1.0f, 0.86f});
 			GSemanticColorsInitialized = true;
 		}
@@ -120,8 +118,6 @@ namespace Durin::MonaImGui
 				{"AxisX", EUIThemeColor::AxisX},
 				{"AxisY", EUIThemeColor::AxisY},
 				{"AxisZ", EUIThemeColor::AxisZ},
-				{"ConsoleTimestamp", EUIThemeColor::ConsoleTimestamp},
-				{"ConsoleModule", EUIThemeColor::ConsoleModule},
 				{"SelectionSecondary", EUIThemeColor::SelectionSecondary},
 			}};
 			uint32 InvalidSemanticColorCount = 0;

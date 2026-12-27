@@ -82,11 +82,10 @@ namespace Durin::MonaImGui
 		FVector2f Translation;
 	};
 
-	// Retains an RHI texture while it is registered with ImGui.
+	// Owns the RHI texture for ImGui atlas data.
 	struct FImGuiRHIImpl_Texture
 	{
 		FTextureRHIRef Texture;
-		std::shared_ptr<FViewportOutputReceipt> Receipt;
 	};
 
 	auto FImGuiRHIImpl_WindowRenderBuffers::Clear() -> void
@@ -96,21 +95,6 @@ namespace Durin::MonaImGui
 			Buffers.VertexBuffer = nullptr;
 			Buffers.IndexBuffer = nullptr;
 		}
-	}
-
-	static std::unordered_map<const FRHITexture*, FImGuiRHIImpl_Texture> GRegisteredTextures;
-	static std::vector<FImGuiRHIImpl_Texture> GTexturesPendingRetirement;
-
-	static auto UnregisterTextureImpl(FRHITexture* InTexture) -> void
-	{
-		const auto It = GRegisteredTextures.find(InTexture);
-		if (It == GRegisteredTextures.end())
-		{
-			return;
-		}
-
-		GTexturesPendingRetirement.push_back(std::move(It->second));
-		GRegisteredTextures.erase(It);
 	}
 
 	static auto SnapshotViewportDrawData(ImGuiViewport* Viewport, ImDrawData* DrawData) -> ImDrawData*
@@ -379,50 +363,7 @@ namespace Durin::MonaImGui
 
 		ImGui::GetPlatformIO().ClearRendererHandlers();
 
-		GRegisteredTextures.clear();
-		GTexturesPendingRetirement.clear();
 		FlushRenderingCommands();
-	}
-
-	auto ImGuiRHIImpl_RetireUnregisteredTextures() -> void
-	{
-		if (GTexturesPendingRetirement.empty()) return;
-
-		// Draw snapshots store texture IDs as raw pointers. Transfer their final
-		// registration references past every main and platform viewport draw
-		// queued for this frame instead of guessing from a fixed frame delay.
-		std::vector<FImGuiRHIImpl_Texture> RetiredTextures;
-		RetiredTextures.swap(GTexturesPendingRetirement);
-		ENQUEUE_RENDER_COMMAND(RetireImGuiTextures)(
-			[RetiredTextures = std::move(RetiredTextures)](
-				FRHICommandListImmediate&) mutable {
-				RetiredTextures.clear();
-			});
-	}
-
-	auto ImGuiRHIImpl_RegisterTexture(const FTextureRHIRef& Texture) -> void
-	{
-		if (Texture == nullptr)
-		{
-			return;
-		}
-
-		GRegisteredTextures[Texture.GetReference()].Texture = Texture;
-	}
-
-	auto ImGuiRHIImpl_UnregisterTexture(FRHITexture* InRHITexture) -> void
-	{
-		UnregisterTextureImpl(InRHITexture);
-	}
-
-	auto ImGuiRHIImpl_ObserveTexturePresentation(const FRHITexture* Texture, std::shared_ptr<FViewportOutputReceipt> Receipt) -> void
-	{
-		if (const auto It = GRegisteredTextures.find(Texture); It != GRegisteredTextures.end()) It->second.Receipt = std::move(Receipt);
-	}
-
-	auto ImGuiRHIImpl_GetTextureID(const FRHITexture* InRHITexture) -> ImTextureID
-	{
-		return GRegisteredTextures.contains(InRHITexture) ? reinterpret_cast<ImTextureID>(InRHITexture) : ImTextureID_Invalid;
 	}
 
 	auto ImGuiRHIImpl_EnsureMainViewportData(ImGuiViewport* Viewport) -> void
@@ -643,7 +584,6 @@ namespace Durin::MonaImGui
 		CommandList.SetScissor(0.0f, 0.0f, FrameBufferWidth, FrameBufferHeight);
 	}
 
-	using FOutputObservers = std::unordered_map<const FRHITexture*, std::shared_ptr<FViewportOutputReceipt>>;
 	static auto ImGuiRHIImplRT_RenderDrawData(
 		FRHICommandListImmediate& CommandList,
 		FRHITexture* InTargetFrameBuffer,
@@ -651,7 +591,7 @@ namespace Durin::MonaImGui
 		FImGuiRHIImpl_FrameRenderBuffers& RenderBuffers,
 		const FClearValueBinding& ClearValue,
 		const FGraphicsPipelineStateRHIRef& PipelineState,
-		const FOutputObservers& Observers, FConsumedViewportOutputs& Consumed, Mona::Review::FSample* Sample
+		FConsumedViewportOutputs& Consumed, Mona::Review::FSample* Sample
 	) -> void
 	{
 		DURIN_PROFILE_CPU_ZONE_NAMED("MonaImGui.RHI.RenderDrawData");
@@ -756,9 +696,6 @@ namespace Durin::MonaImGui
 						}
 
 						CommandList.DrawIndexed(Cmd->ElemCount, Cmd->IdxOffset + GlobalIndexOffset, Cmd->VtxOffset + GlobalVertexOffset);
-						if (Cmd->ElemCount != 0)
-							if (const auto It = Observers.find(Texture); It != Observers.end())
-								Consumed.Receipts.emplace_back(It->second, It->second->GetProduced());
 						++DrawCount;
 					}
 				}
@@ -820,16 +757,7 @@ namespace Durin::MonaImGui
 		const ImVec4 WindowBgColor = ImGui::GetStyleColorVec4(ImGuiCol_WindowBg);
 		const FClearValueBinding ClearValue(WindowBgColor.x, WindowBgColor.y, WindowBgColor.z, 1.0f);
 
-		// Snapshot observers on their owner thread. The render thread must never
-		// read the mutable registration map or pin a display producer/World.
-		FOutputObservers Observers;
-		if (DrawData) for (const auto* List : DrawData->CmdLists) for (const auto& Cmd : List->CmdBuffer)
-		{
-			const auto It = GRegisteredTextures.find(reinterpret_cast<FRHITexture*>(Cmd.GetTexID()));
-			if (It != GRegisteredTextures.end() && It->second.Receipt) Observers.emplace(It->first, It->second.Receipt);
-		}
-		ENQUEUE_RENDER_COMMAND(RenderWindow)([ViewportRHI = InViewport, DrawData, WindowRenderBuffers, ClearValue, bPresent,
-			Observers = std::move(Observers)](FRHICommandListImmediate& CommandList) {
+		ENQUEUE_RENDER_COMMAND(RenderWindow)([ViewportRHI = InViewport, DrawData, WindowRenderBuffers, ClearValue, bPresent](FRHICommandListImmediate& CommandList) {
 			DURIN_PROFILE_CPU_ZONE_NAMED("MonaImGui.RHI.RenderViewport");
 			check(WindowRenderBuffers != nullptr);
 			auto& RenderBuffersCurrentFrame = WindowRenderBuffers->FrameRenderBuffers[GRenderFrameCounterRenderThread % FrameInFlight];
@@ -867,7 +795,7 @@ namespace Durin::MonaImGui
 				Mona::Review::FSample Sample{GRenderFrameCounterRenderThread, "immediate"};
 				ImGuiRHIImplRT_RenderDrawData(
 					CommandList, BackBuffer, DrawData,
-					RenderBuffersCurrentFrame, ClearValue, PipelineState, Observers, Consumed,
+					RenderBuffersCurrentFrame, ClearValue, PipelineState, Consumed,
 					Mona::Review::CaptureSurfaces ? &Sample : nullptr);
 				if (Mona::Review::CaptureSurfaces)
 				{

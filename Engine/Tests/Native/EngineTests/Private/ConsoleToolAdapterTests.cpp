@@ -3,6 +3,7 @@
 #include "Panels/MConsole.h"
 #include "Panels/MActivityHistory.h"
 #include "Widgets/MonaWidgetRoot.h"
+#include "Widgets/MWidgetDrawer.h"
 #include "Panels/ConsoleToolArguments.h"
 #include "Tools/NativeToolset.h"
 #include "Editor/EditorEngineTestSupport.h"
@@ -18,7 +19,6 @@
 #include "Transactions/Transactor.h"
 #include "Editor/EditorTransactionTestSupport.h"
 #include "Json/Json.h"
-#include "Widgets/EditorNotificationOverlay.h"
 #include "Notifications/Notification.h"
 
 #include <gtest/gtest.h>
@@ -127,19 +127,27 @@ namespace Durin::MainFrame
 		Session->Tick();
 		Session->Clear();
 		auto View = MConsole::Create(Session);
+		int Dismissals = 0;
+		auto Body = std::make_shared<MWidgetDrawer>([&] { ++Dismissals; return true; });
+		ASSERT_TRUE(Body->AddChild(View, FMonaBoxSize::Fill()));
 		FMonaWidgetRoot Drawer, Window;
-		ASSERT_TRUE(Drawer.SetSurface({900, 400}, 1) && Drawer.SetContent(View));
+		ASSERT_TRUE(Drawer.SetSurface({900, 400}, 1) && Drawer.SetContent(Body));
 		Drawer.Update();
 		View->FocusInput();
 		for (char C : std::string_view("tests/ech"))
 			ASSERT_TRUE(Drawer.Dispatch({.Type = EMonaInput::Character, .Codepoint = static_cast<char32_t>(C)}));
 		ASSERT_TRUE(Drawer.Dispatch({EMonaInput::KeyDown, {}, EKey::Tab}));
 		EXPECT_EQ("tests/echo ", Session->GetCommand());
+		ASSERT_TRUE(Drawer.Dispatch({EMonaInput::KeyDown, {}, EKey::Escape}));
+		EXPECT_EQ(Dismissals, 1);
+		EXPECT_EQ("tests/echo ", Session->GetCommand());
 		ASSERT_TRUE(Drawer.SetContent({}));
 		EXPECT_EQ(0, Calls);
-		ASSERT_TRUE(Window.SetSurface({980, 520}, 1.5f) && Window.SetContent(View));
+		ASSERT_TRUE(Window.SetSurface({980, 520}, 1.5f) && Window.SetContent(Body));
 		Window.Update();
 		View->FocusInput();
+		ASSERT_TRUE(Window.GetFocus());
+		EXPECT_EQ(Window.GetFocus()->GetName(), FName("ConsoleInput"));
 		{
 			FReplayBarrier Transaction(Host->GetTransactor());
 			ASSERT_TRUE(Window.Dispatch({EMonaInput::KeyDown, {}, EKey::Enter}));
@@ -154,7 +162,7 @@ namespace Durin::MainFrame
 		EXPECT_EQ(1, std::ranges::count_if(Session->GetRecords(), [](const auto& Record) {
 			return Record.Type == EConsoleRecordType::Result && Record.Text.contains("default");
 		}));
-		ASSERT_TRUE(Drawer.SetContent(View));
+		ASSERT_TRUE(Drawer.SetContent(Body));
 		View->Refresh();
 		Drawer.Update();
 		View->FocusInput();
@@ -199,6 +207,15 @@ namespace Durin::MainFrame
 		const auto Offset = List->GetScrollMetrics().Offset;
 		EXPECT_LT(Offset, 240.f);
 		EXPECT_EQ(Anchor, List->GetItemsSource()->GetItems()[static_cast<size_t>(Offset / List->GetLineHeight())]);
+
+		Session->RequestScrollToLatest();
+		View->Refresh();
+		Root.Update();
+		EXPECT_GT(List->GetScrollMetrics().Offset, 1000.f);
+		List->SetScrollOffset(240.f);
+		View->Refresh();
+		Root.Update();
+		EXPECT_FLOAT_EQ(240.f, List->GetScrollMetrics().Offset);
 	}
 
 	TEST_F(FConsoleToolTests, CompletingProgressDuringCancelPressCannotInvokeReplacementAction)
@@ -237,14 +254,14 @@ namespace Durin::MainFrame
 		for (int I = 0; I < 6; ++I) Manager.Post({.Message = std::to_string(I)});
 		Manager.Post({.Message = "Hidden", .Presentation = ENotificationPresentation::HistoryOnly});
 		Host->Tick(0.f, false);
-		const auto Visible = FEditorNotificationOverlay::VisibleToasts(Manager);
+		const auto Visible = MActivityToasts::VisibleToasts(Manager);
 		ASSERT_EQ(5u, Visible.size());
 		EXPECT_EQ(Progress, Visible.front().Id);
 		EXPECT_EQ("5", Visible[1].Message);
 		EXPECT_EQ("2", Visible.back().Message);
 		Manager.Dismiss(Progress);
 		Host->Tick(0.f, false);
-		EXPECT_EQ("5", FEditorNotificationOverlay::VisibleToasts(Manager).front().Message);
+		EXPECT_EQ("5", MActivityToasts::VisibleToasts(Manager).front().Message);
 		EXPECT_EQ(8u, Manager.GetHistory().size());
 	}
 

@@ -5,6 +5,7 @@
 #include "Tasks/TaskScheduler.h"
 #include "AssetEditorTestQueries.h"
 #include "LevelEditorModule.h"
+#include "Workspace/WorkspaceMenus.h"
 #include "LevelEditorSelectionSet.h"
 #include "ComponentElementSelection.h"
 #include "Components/SplineComponent.h"
@@ -429,6 +430,23 @@ namespace
 		ASSERT_TRUE(Args);
 		EXPECT_EQ(*Args, std::vector<std::string>{"--project=" + NormalizeProjectFile(Project)});
 		EXPECT_FALSE(TakePendingEditorRelaunchArguments());
+	}
+
+	TEST_F(FLevelMapLifecycleTests, WorkspaceMenusReopenRecentLevelWithoutReplacingDirtyWorld)
+	{
+		ASSERT_TRUE(Editors->OpenAssets({.AssetEditors = Editors, .Assets = Targets}));
+		MainFrame::FWorkspaceAssetMenus Menus;
+		Menus.Capture(*Editors);
+		ASSERT_EQ(Menus.Editors->Count, 1u);
+		EXPECT_TRUE(Menus.Editors->Query(0).bEnabled);
+		EXPECT_EQ(Menus.Reset->Count, 0u);
+		ASSERT_GT(Menus.Recent->Count, 0u);
+		ASSERT_EQ(Menus.Recent->Query(0).Label, Target.AssetPath.ToString());
+		Menus.Recent->Select(0);
+		EXPECT_EQ(Host->GetEditorWorld(), World);
+		EXPECT_TRUE(Level->GetPackage()->IsDirty());
+		EXPECT_EQ(Actor->GetActorLabel(), "Unsaved edit");
+		EXPECT_EQ(Prompts, 0);
 	}
 
 	TEST_F(FLevelMapLifecycleTests, OpeningCurrentLevelPreservesDirtyWorld)
@@ -1904,7 +1922,15 @@ namespace
 		ASSERT_TRUE(Surface.SetContent(Session.PanelContent({LevelEditor::Workspace::RootKey, "Details"})));
 		Session.UpdatePanels();
 		Surface.Update();
-		ASSERT_TRUE(Surface.Dispatch({EMonaInput::KeyDown, {}, EKey::Tab}));
+		// F2 belongs to the component tree. Other header controls can precede it.
+		const FName Tree("DetailsComponents");
+		for (int Step = 0; Step < 16; ++Step)
+		{
+			ASSERT_TRUE(Surface.Dispatch({EMonaInput::KeyDown, {}, EKey::Tab}));
+			if (Surface.GetFocus() && Surface.GetFocus()->GetName() == Tree) break;
+		}
+		ASSERT_TRUE(Surface.GetFocus());
+		ASSERT_EQ(Surface.GetFocus()->GetName(), Tree);
 		ASSERT_TRUE(Surface.Dispatch({EMonaInput::KeyDown, {}, EKey::F2}));
 		Session.UpdatePanels();
 		auto Dialog = Session.GetDialog();
@@ -2338,11 +2364,19 @@ namespace
 			EXPECT_TRUE(EditorInstances.front()->GetEditingObjects().empty());
 			if (Index == 0)
 			{
+				MainFrame::FWorkspaceAssetMenus Menus;
+				Menus.Capture(*AssetEditorSubsystem);
+				ASSERT_EQ(Menus.Editors->Count, 1u);
 				ClosedToolkit = EditorInstances.front()->GetToolkit();
 				EXPECT_TRUE(EditorInstances.front()->CloseWindow(EAssetEditorCloseReason::AssetEditorHostClosed));
 				auto* Reopened = Module.GetOrCreateLevelEditor(*AssetEditorSubsystem);
 				ASSERT_NE(nullptr, Reopened);
 				EXPECT_NE(EditorInstances.front().Get(), Reopened);
+				EXPECT_FALSE(Menus.Editors->Query(0).bEnabled);
+				Menus.Editors->Select(0);
+				Menus.Capture(*AssetEditorSubsystem);
+				ASSERT_EQ(Menus.Editors->Count, 1u);
+				EXPECT_TRUE(Menus.Editors->Query(0).bEnabled);
 				EXPECT_EQ(1u, Durin::Testing::GetReflectedEditors(AssetEditorSubsystem).size());
 				Module.ReleaseLevelEditor(*AssetEditorSubsystem);
 				Host->PreExit();

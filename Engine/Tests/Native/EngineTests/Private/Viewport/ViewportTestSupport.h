@@ -38,7 +38,6 @@
 #include "LevelEditorCustomizations.h"
 #include "LevelDetailCustomization.h"
 #include "PropertyEditor/DetailCustomizationRegistry.h"
-#include "MonaImGui.h"
 #include "Client/SceneViewport.h"
 #include "Misc/Paths.h"
 #include "Misc/MountPathTestSupport.h"

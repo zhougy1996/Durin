@@ -1,8 +1,6 @@
 #include "Panels/DetailsPanelTargeting.h"
 #include "Math/Operations.h"
-#include "Application/MonaApplication.h"
 #include "Application/MonaDecoratedDragDropOp.h"
-#include "ApplicationCoreGlobals.h"
 #include "Panels/MonaDetails.h"
 #include "Widgets/EditorRenameDialog.h"
 #include "Widgets/MControls.h"
@@ -37,7 +35,6 @@
 #include "Panels/WorldOutlinerTreeDragDrop.h"
 #include "Actors/SceneOutlinerDropTarget.h"
 #include "Workspace/ActorHierarchyDropTarget.h"
-#include "WorldOutlinerDragSnapshot.h"
 #include "DObject/Package.h"
 #include "DObject/PropertyChange.h"
 
@@ -50,8 +47,7 @@
 #include "Engine/Actor.h"
 #include "Engine/Level.h"
 #include "Engine/World.h"
-#include "MonaImGui.h"
-#include "MonaImGuiCommands.h"
+#include "Application/MonaUICommandList.h"
 #include "Workspace/LevelEditorContext.h"
 #include "DObject/DObjectGlobals.h"
 
@@ -2619,213 +2615,6 @@ TEST(FDetailsPanelTargetingTests, RetainedRowsFollowSelectionHistoryAndWindowLif
 	Details->Close();
 }
 
-// A controlled CPU comparison, independent of window presentation and physical input.
-TEST(FDetailsPanelTargetingTests, CompareCameraRowBuilds)
-{
-	using namespace Durin;
-	using namespace Durin::PropertyEditor;
-	const char* Path = std::getenv("DURIN_MONA_ROWS");
-	if (!Path) GTEST_SKIP() << "Set DURIN_MONA_ROWS to a fresh CSV path for the Windows review.";
-	const char* Windows = std::getenv("WINDIR");
-	ASSERT_NE(Windows, nullptr);
-	const auto Font = std::filesystem::path(Windows) / "Fonts" / "segoeui.ttf";
-	ASSERT_TRUE(std::filesystem::exists(Font));
-	std::ofstream Out(Path, std::ios::out | std::ios::noreplace);
-	ASSERT_TRUE(Out);
-	Out << "workload,pair,host,frame,preview_us,total_us,root_update_us,x,height,refresh_us\n";
-
-	ASSERT_FALSE(Mona::FMonaApplication::IsInitialized());
-	struct FRestoreApplication
-	{
-		std::shared_ptr<FGenericApplication> Previous = GApp;
-		~FRestoreApplication() { Mona::FMonaApplication::Shutdown(); GApp = std::move(Previous); }
-	} Restore;
-	Mona::FMonaApplication::Create();
-
-	Tests::FTestEditorTransactorOwner History;
-	auto* World = NewObject<DWorld>(GetTransientPackage(), "RowReviewWorld");
-	ASSERT_TRUE(World->InitWorld());
-	auto* Actor = World->GetPersistentLevel()->SpawnActor<AActor>("CameraOwner");
-	ASSERT_TRUE(Actor);
-	auto* Camera = Cast<DCameraComponent>(Actor->AddInstanceComponent(DCameraComponent::StaticClass(), "PreviewCamera"));
-	ASSERT_TRUE(Camera);
-	LevelEditor::FLevelEditorContext Context;
-	Context.SynchronizeWorld(World);
-	Context.GetMutableSelectionSet().SelectActor(Actor);
-	Context.GetMutableSelectionSet().SelectComponent(Camera);
-
-	const std::unique_ptr<ImGuiContext, decltype(&ImGui::DestroyContext)> ImContext(ImGui::CreateContext(), ImGui::DestroyContext);
-	auto& IO = ImGui::GetIO();
-	IO.DisplaySize = {380, 240};
-	IO.DeltaTime = 1.f / 60;
-	IO.IniFilename = nullptr;
-	ASSERT_TRUE(IO.Fonts->AddFontFromFileTTF(Font.string().c_str(), 16));
-	IO.Fonts->Build();
-	auto& Style = ImGui::GetStyle();
-	Style.FontSizeBase = 16;
-	Style.WindowPadding = Style.ItemSpacing = {0, 0};
-	Style.WindowBorderSize = 0;
-
-	auto Fields = BuildComponentPropertyRows(*Camera);
-	std::erase_if(Fields, [](const auto& Row) {
-		return Row.GetMemberProperty()->NamePrivate != FName("RelativeLocation")
-			&& Row.GetHandle()->GetProperty()->NamePrivate != FName("FieldOfViewDegrees");
-	});
-	ASSERT_EQ(Fields.size(), 4u);
-	std::array<std::shared_ptr<FNumericPropertyEdit>, 4> Numbers;
-	for (size_t I = 0; I < Fields.size(); ++I)
-		Numbers[I] = std::get<std::shared_ptr<FNumericPropertyEdit>>(Fields[I].Binding);
-	const auto& XBinding = Numbers.front();
-	FRetainedPropertyRefresh Rows;
-	using FClock = std::chrono::steady_clock;
-	using FMicroseconds = std::chrono::duration<double, std::micro>;
-	std::string Error;
-	int Writes = 0;
-	double Preview = 0;
-	auto Edit = [&](EMonaEdit Phase, FNumericValue Value) -> std::optional<FNumericValue> {
-		if (Phase == EMonaEdit::Preview)
-		{
-			const auto Start = FClock::now();
-			if (!XBinding->PreviewSlider(Value, Error)) return {};
-			Preview = FMicroseconds(FClock::now() - Start).count();
-			++Writes;
-		}
-		return Value;
-	};
-	std::array<std::shared_ptr<MNumericDrag>, 4> Controls;
-	std::array<std::string, 4> Formats;
-	auto Stack = std::make_shared<MVerticalBox>();
-	for (size_t I = 0; I < Fields.size(); ++I)
-	{
-		auto Number = Durin::MakeMonaNumber(Fields[I].Label, *Numbers[I]);
-		Formats[I] = std::format("{}     %.{}f{}{}", Number.Caption, Number.Precision,
-			Number.Units.empty() ? "" : " ", Number.Units);
-		Controls[I] = MNumericDrag::Create(Numbers[I]->Read().value(), Number, Edit);
-		Rows.Add(*Camera, Numbers[I], Controls[I]->GetNumericValue(),
-			[Control = Controls[I]](FNumericValue Current) { Control->SetNumber(Current); });
-		ASSERT_TRUE(Stack->AddChild(Controls[I]));
-	}
-	FMonaWidgetRoot Root;
-	ASSERT_TRUE(Root.SetSurface({380, 240}, 1));
-	ASSERT_TRUE(Root.SetContent(Stack));
-	Root.Update();
-	const float Height = Controls.front()->GetCachedDesiredSize().y;
-	ASSERT_LE(Height * 4, IO.DisplaySize.y);
-	Style.FramePadding = {8, (Height - 16) / 2};
-	struct FSample { double Preview, Total, Update, X, Refresh; };
-	for (bool Changing : {false, true})
-	for (int Pair = 1; Pair <= 3; ++Pair)
-	for (bool Retained : {Pair == 2, Pair != 2})
-	{
-		std::array<FSample, 780> Samples;
-		struct FScopedListener
-		{
-			FDelegateHandle Handle;
-			~FScopedListener() { if (Handle.IsValid()) OnObjectPropertyChanged().Remove(Handle); }
-		} Listener;
-		if (Retained)
-			Listener.Handle = OnObjectPropertyChanged().AddLambda([&](DObject& Owner, const FPropertyChangedEvent& Event) {
-				if (&Owner == Camera) Rows.Invalidate(Owner, Event);
-			});
-		Controls.front()->SetNumber(0);
-		Root.Update();
-		ASSERT_EQ(Context.GetSelectionSet().GetSelectedComponent(), Camera);
-		ASSERT_EQ(Camera->GetRelativeLocation(), FVector3(0));
-		if (Changing)
-		{
-			ASSERT_TRUE(XBinding->Begin(Error)) << Error;
-		}
-		// Hover, press, then reverse every 60 steps to keep the pointer inside X.
-		const int Count = static_cast<int>(Samples.size());
-		for (int Frame = -2; Frame <= Count; ++Frame)
-		{
-			const int Step = Changing ? std::clamp(Frame + 1, 0, Count) % 120 : 0;
-			const int Offset = std::min(Step, 120 - Step);
-			const FVector2f Position{12.f + 4.f * Offset, 12.f};
-			const bool Press = Changing && Frame == -1;
-			const bool Release = Changing && Frame == Count;
-			if (!Retained)
-			{
-				IO.AddMousePosEvent(Position.x, Position.y);
-				if (Press || Release) IO.AddMouseButtonEvent(0, Press);
-				ImGui::NewFrame();
-				ImGui::SetNextWindowPos({0, 0});
-				ImGui::SetNextWindowSize(IO.DisplaySize);
-				ImGui::Begin("Rows", nullptr, ImGuiWindowFlags_NoDecoration);
-			}
-			Writes = 0;
-			Preview = 0;
-			FClock::time_point Update;
-			FClock::time_point BeforeRefresh;
-			bool Valid = true;
-			const auto Start = FClock::now();
-			if (Retained)
-			{
-				if (Changing)
-					Root.Dispatch({Press ? EMonaInput::Down : Release ? EMonaInput::Up : EMonaInput::Move, Position});
-				BeforeRefresh = FClock::now();
-				Valid = Rows.Refresh(Camera);
-				Update = FClock::now();
-				Root.Update();
-			}
-			else
-			{
-				for (size_t I = 0; I < Fields.size(); ++I)
-				{
-					// The direct path also needs the current permission to choose its control.
-					if (!Numbers[I]->IsEditable()) continue;
-					double Value = Numbers[I]->Read()->AsDouble();
-					ImGui::SetNextItemWidth(380);
-					ImGui::PushID(static_cast<int>(I));
-					if (ImGui::DragScalar("##Value", ImGuiDataType_Double, &Value, 0.025f, nullptr, nullptr, Formats[I].c_str()))
-						Edit(EMonaEdit::Preview, Value);
-					ImGui::PopID();
-				}
-			}
-			const auto End = FClock::now();
-			if (!Retained)
-			{
-				const auto Last = ImGui::GetItemRectMax();
-				ImGui::End();
-				ImGui::Render();
-				ASSERT_FLOAT_EQ(Last.y, 4 * Height);
-			}
-			const double X = Camera->GetRelativeLocation().x;
-			const bool Moving = Frame >= 0 && Frame < Count;
-			ASSERT_EQ(Writes, int(Changing && Moving)) << Frame << " " << Error;
-			ASSERT_NEAR(X, Offset * 0.1, 1e-6);
-			if (Moving) Samples[Frame] = {Preview, FMicroseconds(End - Start).count(),
-				Retained ? FMicroseconds(End - Update).count() : 0, X,
-				Retained ? FMicroseconds(Update - BeforeRefresh).count() : 0};
-			if (Retained)
-			{
-				ASSERT_TRUE(Valid);
-				ASSERT_DOUBLE_EQ(Controls.front()->GetNumber(), X);
-			}
-		}
-		if (Changing)
-		{
-			ASSERT_TRUE(XBinding->Finish(true, Error)) << Error;
-			ASSERT_EQ(History->GetQueueLength(), 1u);
-			ASSERT_TRUE(History->Undo());
-			ASSERT_EQ(Camera->GetRelativeLocation(), FVector3(0));
-			History->Reset();
-		}
-		for (size_t I = 0; I < Samples.size(); ++I)
-		{
-			const auto& S = Samples[I];
-			Out << (Changing ? "drag" : "idle") << ',' << Pair << ',' << (Retained ? "retained" : "immediate")
-				<< ',' << I << ',' << S.Preview << ',' << S.Total << ',';
-			if (Retained) Out << S.Update;
-			Out << ',' << S.X << ',' << Height << ',';
-			if (Retained) Out << S.Refresh;
-			Out << '\n';
-		}
-	}
-	Out.close();
-	ASSERT_TRUE(Out);
-}
-
 TEST(FDetailsPanelTargetingTests, DefaultsToActorAndPreservesRootlessActorState)
 {
 	auto* RootlessActor = Durin::NewObject<Durin::AActor>();
@@ -3365,52 +3154,7 @@ TEST(FSceneOutlinerDropTargetTests, ParseAndRevalidateWithoutATreeOrCachedApprov
 	EXPECT_EQ(Target.Commands, 1);
 }
 
-TEST(FSceneOutlinerDropTargetTests, ImmediateSnapshotPreservesOriginalMembersAndRejectsTruncation)
-{
-	using namespace Durin;
-	using namespace Durin::LevelEditor;
-	using FSnapshot = FWorldOutlinerDragSnapshot;
-	Tests::FActorEditorFixture Editor;
-	FLevelEditorContext Context;
-	Context.EditorHost = Editor.GetEditor();
-	Context.SynchronizeActiveWorld();
-	auto* Level = Context.GetLevel();
-	ASSERT_TRUE(Level);
-	auto* First = Level->SpawnActor<AActor>("First");
-	auto* Second = Level->SpawnActor<AActor>("Second");
-	ASSERT_TRUE(First && Second);
-	auto& Selection = Context.GetMutableSelectionSet();
-	const std::vector Actors{First, Second};
-	Selection.SetSelectedActors(Actors, First);
-	const auto Bytes = FSnapshot::CaptureActors(Context);
-	Selection.SelectActor(Second);
-	EXPECT_FALSE(FSnapshot::Decode(Bytes.data(), Bytes.size() - 1));
-	EXPECT_FALSE(FSnapshot::Decode(Bytes.data(), Bytes.size() - sizeof(TObjectKey<AActor>)));
-	EXPECT_FALSE(FSnapshot::Decode(Bytes.data(), sizeof(FSnapshot)));
-	auto Operation = std::dynamic_pointer_cast<FActorDragDropOp>(FSnapshot::Decode(Bytes.data(), Bytes.size()));
-	ASSERT_TRUE(Operation);
-	EXPECT_EQ(Operation->Level, TObjectKey<DLevel>(Level));
-	ASSERT_EQ(Operation->Actors.size(), 2u);
-	EXPECT_EQ(Operation->Actors[0].ResolveObjectPtr(), First);
-	EXPECT_EQ(Operation->Actors[1].ResolveObjectPtr(), Second);
-	FActorHierarchyDropTarget Root(Context, FGuid{});
-	EXPECT_EQ(Root.Drop(*Operation).Result, ESceneOutlinerDropCompatibility::SelectionChanged);
-
-	const auto Folder = Context.GetActorEditor()->CreateActorFolder(*Level, {}, {}, {false});
-	ASSERT_TRUE(Folder.IsValid());
-	const FSnapshot Header{TObjectKey<DLevel>(Level), Folder};
-	auto Move = std::dynamic_pointer_cast<FActorFolderDragDropOp>(FSnapshot::Decode(&Header, sizeof(Header)));
-	ASSERT_TRUE(Move);
-	EXPECT_EQ(Move->Folder, Folder);
-	const auto Denied = Root.Preview(*Move);
-	EXPECT_EQ(Denied.Result, ESceneOutlinerDropCompatibility::Incompatible);
-	const auto Check = Context.GetActorEditor()->ValidateHierarchyCommand(*Level, FMoveActorFolder{Folder, {}}, {false});
-	EXPECT_EQ(Check.Issue, EActorHierarchyIssue::SameParent);
-	EXPECT_EQ(Denied.GetText(), Check.GetText());
-	EXPECT_EQ(Root.Drop(*Move).GetText(), Denied.GetText());
-}
-
-TEST(FSceneOutlinerDropTargetTests, ImmediateDeliveryRechecksAfterDetailsAndRejectsAnotherWorld)
+TEST(FSceneOutlinerDropTargetTests, DeliveryRechecksAfterDetailsAndRejectsAnotherWorld)
 {
 	using namespace Durin;
 	using namespace Durin::LevelEditor;
@@ -3428,11 +3172,9 @@ TEST(FSceneOutlinerDropTargetTests, ImmediateDeliveryRechecksAfterDetailsAndReje
 	FActorHierarchyDropTarget Target(Context, TObjectKey<AActor>(B));
 	auto& Selection = Context.GetMutableSelectionSet();
 	Selection.SelectActor(A);
-	auto Bytes = FWorldOutlinerDragSnapshot::CaptureActors(Context);
-	auto Drag = FWorldOutlinerDragSnapshot::Decode(Bytes.data(), Bytes.size());
-	ASSERT_TRUE(Drag);
-	ASSERT_TRUE(Target.Preview(*Drag).IsValid());
-	EXPECT_FALSE(Target.Deliver(*Drag, Hierarchy, [&] {
+	FActorDragDropOp Drag(TObjectKey<DLevel>(Level), {TObjectKey<AActor>(A)}, "Child");
+	ASSERT_TRUE(Target.Preview(Drag).IsValid());
+	EXPECT_FALSE(Target.Deliver(Drag, Hierarchy, [&] {
 		Selection.SelectActor(B);
 		return true;
 	}));
@@ -3446,7 +3188,7 @@ TEST(FSceneOutlinerDropTargetTests, ImmediateDeliveryRechecksAfterDetailsAndReje
 	EXPECT_FALSE(Target.Deliver(WrongWorld, Hierarchy, {}));
 	EXPECT_FALSE(Editor.GetTransactions()->CanUndo());
 	Selection.SelectActor(A);
-	ASSERT_TRUE(Target.Deliver(*Drag, Hierarchy, {}));
+	ASSERT_TRUE(Target.Deliver(Drag, Hierarchy, {}));
 	EXPECT_EQ(A->GetAttachParentActor(), B);
 	EXPECT_TRUE(Hierarchy.GetModel().IsExpanded(Hierarchy.FindId(B)));
 	ASSERT_TRUE(Editor.GetTransactions()->Undo());
@@ -4103,39 +3845,34 @@ TEST(FPlayWorldCommandsTests, SharesStartOptionsAndRoutesSessionControls)
 	Commands.GetOptions().StartLocation = EPlayStartLocation::EditorCamera;
 	Commands.GetOptions().bSimulatePhysics = false;
 
-	const std::unique_ptr<ImGuiContext, decltype(&ImGui::DestroyContext)> ImContext(ImGui::CreateContext(), ImGui::DestroyContext);
-	auto& IO = ImGui::GetIO();
-	IO.DisplaySize = {640, 480};
-	IO.DeltaTime = 1.f / 60;
-	IO.IniFilename = nullptr;
-	IO.Fonts->Build();
-	auto Press = [&](ImGuiKey Key, bool bCtrl = false, bool bEditing = false)
-	{
-		IO.AddKeyEvent(IO.ConfigMacOSXBehaviors ? ImGuiMod_Super : ImGuiMod_Ctrl, bCtrl);
-		IO.AddKeyEvent(Key, true);
-		ImGui::NewFrame();
-		IO.WantTextInput = bEditing;
-		MonaImGui::RouteCommands(*Workspace);
-		ImGui::EndFrame();
-		IO.AddKeyEvent(Key, false);
-		IO.AddKeyEvent(IO.ConfigMacOSXBehaviors ? ImGuiMod_Super : ImGuiMod_Ctrl, false);
-		ImGui::NewFrame();
-		ImGui::EndFrame();
+	auto Window = std::make_shared<MWindow>();
+	Window->SetCommandSource([Workspace] { return Workspace; });
+	auto Input = std::make_shared<MEditableText>("Camera", MEditableText::FCommit{});
+	ASSERT_TRUE(Window->SetContent(Input));
+	FMonaWidgetRoot Root;
+	ASSERT_TRUE(Root.SetSurface({640, 480}, 1));
+	ASSERT_TRUE(Root.SetContent(Window));
+	Root.Update();
+	auto Press = [&](EKey Key, EKeyModFlags Mods = {}) {
+		Root.Dispatch({.Type = EMonaInput::KeyDown, .Key = Key, .Mods = Mods});
 	};
 
 	EXPECT_FALSE(Commands.Start());
 	EXPECT_TRUE(Commands.CanInvoke(&FPlayWorldBindings::Toggle));
 	EXPECT_FALSE(Commands.CanInvoke(&FPlayWorldBindings::Step));
+	ASSERT_TRUE(Registry.SetActiveChord(Play.Toggle, {EKey::A, EKeyModFlags::Control}));
+	ASSERT_TRUE(Root.SetFocus(Input));
+	Press(EKey::A, EKeyModFlags::Control);
+	EXPECT_EQ(PrepareCalls, 1);
+	ASSERT_TRUE(Root.SetFocus(nullptr));
 	ASSERT_TRUE(Registry.SetActiveChord(Play.Toggle, {EKey::F8}));
-	Press(ImGuiKey_F5);
+	Press(EKey::F5);
 	EXPECT_EQ(PrepareCalls, 1);
-	Press(ImGuiKey_F8, false, true);
-	EXPECT_EQ(PrepareCalls, 1);
-	Press(ImGuiKey_F8);
+	Press(EKey::F8);
 	ASSERT_TRUE(Registry.SetActiveChord(Play.Toggle, Play.Toggle->DefaultChord));
 	EXPECT_EQ(PrepareCalls, 2);
 	EXPECT_FALSE(EditorHost.IsPlaying());
-	Press(ImGuiKey_F5, true);
+	Press(EKey::F5, EKeyModFlags::Control);
 	EXPECT_EQ(PrepareCalls, 3);
 	EXPECT_EQ(LastRequest.StartLocation, EPlayStartLocation::LevelStart);
 	EXPECT_EQ(LastRequest.Destination, EPlayDestination::NewWindow);
@@ -4152,7 +3889,7 @@ TEST(FPlayWorldCommandsTests, SharesStartOptionsAndRoutesSessionControls)
 	EditorHost.Tick(0.0f, false);
 	ASSERT_FALSE(EditorHost.IsPlaying());
 
-	Press(ImGuiKey_F5);
+	Press(EKey::F5);
 	ASSERT_TRUE(EditorHost.IsPlaying());
 	EXPECT_EQ(PrepareCalls, 5);
 	EXPECT_FALSE(Commands.Invoke(&FPlayWorldBindings::Step));
@@ -4170,19 +3907,19 @@ TEST(FPlayWorldCommandsTests, SharesStartOptionsAndRoutesSessionControls)
 	int TimerCalls = 0;
 	PlayWorld->GetTimerManager().SetTimer(0.1, [&] { ++TimerCalls; }, 0.1);
 	const FWorldTickContext Tick{.DeltaSeconds = 0.11f};
-	Press(ImGuiKey_F6);
+	Press(EKey::F6);
 	ASSERT_TRUE(EditorHost.IsPlaySessionPaused());
 	PlayWorld->Tick(Tick);
 	EXPECT_EQ(TimerCalls, 0);
-	Press(ImGuiKey_F7);
+	Press(EKey::F7);
 	PlayWorld->Tick(Tick);
 	EXPECT_EQ(TimerCalls, 1);
 	PlayWorld->Tick(Tick);
 	EXPECT_EQ(TimerCalls, 1);
 	EXPECT_TRUE(EditorHost.IsPlaySessionPaused());
-	Press(ImGuiKey_F6);
+	Press(EKey::F6);
 	EXPECT_FALSE(EditorHost.IsPlaySessionPaused());
-	Press(ImGuiKey_F5);
+	Press(EKey::F5);
 	EXPECT_TRUE(EditorHost.IsPlaying());
 	EditorHost.Tick(0.0f, false);
 	EXPECT_FALSE(EditorHost.IsPlaying());

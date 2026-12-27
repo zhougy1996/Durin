@@ -65,6 +65,7 @@
                 "DurinEd",
                 "EditorStyle",
                 "MainFrame",
+                "MonaImGui",
                 "ContentBrowserData",
                 "ContentBrowserAssetDataSource",
                 "ContentBrowserFileDataSource",

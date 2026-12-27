@@ -1,6 +1,7 @@
 #include "Workspace/WorkspaceShell.h"
 
 #include "Application/MonaUICommandList.h"
+#include "Workspace/WorkspaceMenus.h"
 #include "Docking/DockProjection.h"
 #include "EditorHostWindows.h"
 #include "EditorToolbar.h"
@@ -37,29 +38,37 @@ namespace Durin::MainFrame
 		};
 
 		std::vector<FEditorToolAction> All;
-		auto Model = [](std::vector<FEditorToolAction> Entries) {
-			auto Items = std::make_shared<const std::vector<FEditorToolAction>>(std::move(Entries));
-			return std::make_shared<const FMonaMenu>(FMonaMenu{Items->size(),
-				[Items](size_t Index) { return Items->at(Index).Query(); },
-				[Items](size_t Index) { if (auto& Execute = Items->at(Index).Execute) Execute(); }});
-		};
+		auto Assets = std::make_shared<FWorkspaceAssetMenus>();
 		auto Menu = [&](std::string Title, const std::shared_ptr<const FMonaMenu>& Items) {
 			return MMenuAnchor::CreateMenu(std::move(Title), Items->Count, Items->Query, Items->Select,
-				[Actions] { return Actions->CaptureTarget(); });
+				[Actions, Assets, Owner = Toolkit] {
+					if (auto Session = Owner.lock())
+						if (auto* Host = Session->GetAssetEditorSubsystem()) Assets->Capture(*Host);
+					return Actions->CaptureTarget();
+				});
+		};
+		auto SubMenu = [Assets](const char* Label, auto Member) -> FEditorToolAction {
+			return {[Assets, Label, Member] {
+				auto Branch = Assets.get()->*Member;
+				return FMonaMenuEntry{Label, {}, Branch && Branch->Count, false, Branch};
+			}, {}};
 		};
 		auto Group = [&](std::string Title, std::vector<FEditorToolAction> Entries) {
-			auto Branch = Model(std::move(Entries));
+			auto Branch = MakeWorkspaceMenu(std::move(Entries));
 			All.push_back({[Title, Branch] { return FMonaMenuEntry{.Label = Title, .SubMenu = Branch}; }, {}});
-			Commands->AddMenu(Menu(std::move(Title), Branch));
+			auto Anchor = Menu(std::move(Title), Branch);
+			Commands->AddMenu(Anchor);
+			return Anchor;
 		};
 		const auto Save = Command("EditorHistory", "SaveCurrent");
 		const auto Undo = Command("EditorHistory", "Undo"), Redo = Command("EditorHistory", "Redo");
 		const auto Play = Command("PlayWorld", "Toggle"), Pause = Command("PlayWorld", "Pause");
 		const auto Step = Command("PlayWorld", "Step"), Drawer = Command("MainFrame", "ContentDrawer");
-		Group("File", {Save, Command("LevelEditor", "SaveLevelAs"), Command("MainFrame", "SaveAll"),
+		auto File = Group("File", {Save, Command("LevelEditor", "SaveLevelAs"), Command("MainFrame", "SaveAll"),
 			Command("LevelEditor", "CloseLevel"), Command("LevelEditor", "EditLevel"),
 			Command("LevelEditor", "RootGameMode"), Command("LevelEditor", "EnableWorldPartition"),
-			Command("LevelEditor", "OpenProject"), Command("MainFrame", "Export")});
+			SubMenu("Recent Assets", &FWorkspaceAssetMenus::Recent), Command("LevelEditor", "OpenProject"), Command("MainFrame", "Export")});
+		if (Area.Window == Windows.Primary) FileMenu = File;
 		Group("Edit", {Undo, Redo, Command("LevelEditor", "EditMode"), Command("MainFrame", "Preferences"), Command("MainFrame", "ProjectSettings"),
 			Command("MainFrame", "Plugins")});
 		Group("Play", {Play, Pause, Step, Command("LevelEditor", "StartAtCamera"),
@@ -94,21 +103,18 @@ namespace Durin::MainFrame
 				}, [Weak, Edit] { if (auto Self = Weak.lock()) Self->Request(Edit); }});
 			}
 		}
-		auto Reveal = [Weak] { if (auto Self = Weak.lock()) Self->Windows.RevealTools(); };
 		Panels.push_back({[] { return FMonaMenuEntry{"Reset Level Layout"}; },
 			[Weak] { if (auto Self = Weak.lock()) Self->Request({Dock::EAction::Reset}); }});
-		Panels.push_back({[] { return FMonaMenuEntry{"Editor Tools"}; }, Reveal});
-		if (Console) Panels.push_back(Command("MainFrame", "Console"));
-		if (Browser) Panels.push_back(Command("MainFrame", "Browser"));
+		Panels.push_back(Command("MainFrame", "ResetHost"));
+		Panels.push_back(SubMenu("Editors", &FWorkspaceAssetMenus::Editors));
+		Panels.push_back(SubMenu("Reset Asset Editor Layout", &FWorkspaceAssetMenus::Reset));
+		Panels.push_back(Command("MainFrame", "Console"));
+		Panels.push_back(Command("MainFrame", "Browser"));
 		Group("Window", std::move(Panels));
 		if (!Floats.empty()) Group("Float", std::move(Floats));
 		Group("Help", {Command("MainFrame", "About")});
-		auto Overflow = Menu("Commands", Model(std::move(All)));
+		auto Overflow = Menu("Commands", MakeWorkspaceMenu(std::move(All)));
 		Commands->SetOverflow(Overflow);
-		auto Legacy = MButton::Create("Editor Tools", Reveal);
-		Legacy->SetStyleRole(&FMonaStyles::Tool);
-		Menus->AddChild(Legacy);
-		if (Area.Window == Windows.Primary) Tools = Legacy;
 
 		std::vector<std::shared_ptr<MEditorTool>> Buttons;
 		auto Tool = [&](FEditorToolAction Entry, EEditorIcon Icon, EEditorIcon Checked = EEditorIcon::Count) {

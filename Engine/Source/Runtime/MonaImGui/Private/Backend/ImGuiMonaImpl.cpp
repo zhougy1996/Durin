@@ -4,7 +4,6 @@
 #include "Profiling/Profiling.h"
 #include "ThirdParty/ImGui/imgui_internal.h"
 #include "MonaImGui.h"
-#include "MonaImGuiCommands.h"
 
 #include "Application/MonaApplication.h"
 #include "Application/MonaEventHandler.h"
@@ -868,96 +867,6 @@ namespace Durin::MonaImGui
 	}
 	// clang-format on
 
-	static auto GetCommandChord(const FMonaUICommand& Command) -> ImGuiKeyChord
-	{
-		if (!Command || !Command->bRegistered) return ImGuiKey_None;
-		const auto [Key, Mods] = Command->ActiveChord;
-		ImGuiKeyChord Chord = ConvertKeyToImGuiType(Key);
-		if (Chord == ImGuiKey_None) return Chord;
-		if ((Mods & EKeyModFlags::Control) != EKeyModFlags::None) Chord |= ImGuiMod_Ctrl;
-		if ((Mods & EKeyModFlags::Shift) != EKeyModFlags::None) Chord |= ImGuiMod_Shift;
-		if ((Mods & EKeyModFlags::Alt) != EKeyModFlags::None) Chord |= ImGuiMod_Alt;
-		if ((Mods & EKeyModFlags::Super) != EKeyModFlags::None) Chord |= ImGuiMod_Super;
-		return Chord;
-	}
-
-	// ImGui can deliver queued keys after the desktop focus has already changed.
-	static std::unordered_map<EKey, uint64> KeyOrigins;
-
-	auto HasCommandFocus() -> bool
-	{
-		if (ImGui::GetCurrentContext() != GMonaImGuiContext || !Mona::FMonaApplication::IsInitialized()) return true;
-		auto Focused = Mona::FMonaApplication::Get().GetFocusedWindow();
-		if (!Focused) return false;
-		for (auto* Viewport : ImGui::GetPlatformIO().Viewports)
-			if (auto Window = GetViewportWindow(Viewport); Window && Window->GetNativeWindow() == Focused) return true;
-		return false;
-	}
-
-	static auto IsCurrentPress(EKey Key) -> bool
-	{
-		if (ImGui::GetCurrentContext() != GMonaImGuiContext || !Mona::FMonaApplication::IsInitialized()) return true;
-		const auto& App = Mona::FMonaApplication::Get();
-		auto It = KeyOrigins.find(Key);
-		return It != KeyOrigins.end() && It->second == App.GetFocusVersion() && App.GetFocusedWindow();
-	}
-
-	auto IsCommandPressed(const FMonaUICommand& Command) -> bool
-	{
-		const auto Chord = GetCommandChord(Command);
-		return Chord != ImGuiKey_None && ImGui::IsKeyChordPressed(Chord) && IsCurrentPress(Command->ActiveChord.Key);
-	}
-
-	auto RouteCommands(const FMonaUICommandList& List) -> EMonaCommandResult
-	{
-		using enum EMonaCommandResult;
-		const auto& IO = ImGui::GetIO();
-		if (IO.WantTextInput || ImGui::IsAnyItemActive() || ImGui::GetDragDropPayload()
-			|| ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel)) return Blocked;
-		EKeyModFlags Mods = EKeyModFlags::None;
-		if (IO.KeyCtrl) Mods |= EKeyModFlags::Control;
-		if (IO.KeyShift) Mods |= EKeyModFlags::Shift;
-		if (IO.KeyAlt) Mods |= EKeyModFlags::Alt;
-		if (IO.KeySuper) Mods |= EKeyModFlags::Super;
-		auto Outcome = Absent;
-		const auto Current = List.CaptureTarget();
-		for (auto Key : GetPressedKeys())
-		{
-			const auto Valid = [&] { return IsCurrentPress(Key) && (!Current || Current()); };
-			const auto Result = List.DispatchChord({Key, Mods}, false, Valid);
-			if (Result == Absent) continue;
-			ImGui::SetKeyOwner(ConvertKeyToImGuiType(Key), ImGuiKeyOwner_Any, ImGuiInputFlags_LockThisFrame);
-			if (Outcome != Executed) Outcome = Result;
-			if (!Valid() || ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel)) break;
-		}
-		return Outcome;
-	}
-
-	auto CommandMenuItem(const char* Label, const FMonaUICommandList& List,
-		const FMonaUICommand& Command, const FMonaUICommandList::FGuard& Current, bool bSelected) -> void
-	{
-		if (ImGui::MenuItem(Label, GetCommandShortcut(Command), bSelected, List.CanExecuteAction(Command, Current)))
-			List.Dispatch(Command, Current);
-	}
-
-	auto GetCommandShortcut(const FMonaUICommand& Command) -> const char*
-	{
-		const auto Chord = GetCommandChord(Command);
-		return Chord != ImGuiKey_None ? ImGui::GetKeyChordName(Chord) : nullptr;
-	}
-
-	auto GetPressedKeys() -> std::vector<EKey>
-	{
-		std::vector<EKey> Pressed;
-		for (uint16 Index = 1; Index <= static_cast<uint16>(EKey::KeypadEnter); ++Index)
-		{
-			const auto Key = static_cast<EKey>(Index);
-			const auto Mapped = ConvertKeyToImGuiType(Key);
-			if (Mapped != ImGuiKey_None && ImGui::IsKeyPressed(Mapped, false)) Pressed.push_back(Key);
-		}
-		return Pressed;
-	}
-
 	static auto ConvertMouseButtonToImGuiType(EMouseButton Button) -> int32
 	{
 		switch (Button)
@@ -1117,7 +1026,6 @@ namespace Durin::MonaImGui
 
 	bool FMonaImGuiEventHandler::OnKeyDown(const std::shared_ptr<FGenericWindow>& InPlatformWindow, EKey Key, EKeyModFlags Mods, bool IsRepeat)
 	{
-		if (!IsRepeat) KeyOrigins[Key] = Mona::FMonaApplication::Get().GetFocusVersion();
 		auto& IO = GetImGuiIO(InPlatformWindow);
 		IO.AddKeyEvent(ConvertKeyToImGuiType(Key), true);
 		UpdateKeyModifiers(IO, Mods);

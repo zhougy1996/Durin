@@ -1,8 +1,6 @@
 #include "Preview/TexturePreview.h"
 
 #include "DynamicRHI.h"
-#include "MonaCoreGlobals.h"
-#include "MonaUIBackend.h"
 #include "RHI.h"
 #include "RHICommandList.h"
 #include "RenderingThread.h"
@@ -360,11 +358,6 @@ namespace Durin
 			});
 	}
 
-	FTexturePreview::~FTexturePreview()
-	{
-		Release();
-	}
-
 	auto FTexturePreview::UploadPixels(EPixelFormat Format, uint32 Width, uint32 Height, uint32 RowPitch,
 		FByteView Pixels) -> void
 	{
@@ -467,8 +460,8 @@ namespace Durin
 
 	auto FTexturePreview::RefreshDisplayTexture() -> void
 	{
-		UnregisterDisplayTexture();
-		if (!UploadedTexture || (Presentation == EPresentation::Immediate && !Mona::GetActiveUIBackend())) return;
+		DisplayTexture = nullptr;
+		if (!UploadedTexture) return;
 		FTextureRHIRef Output;
 		const auto Input = UploadedTexture;
 		const auto Options = DisplayOptions;
@@ -480,24 +473,11 @@ namespace Durin
 			});
 		FlushRenderingCommands();
 		DisplayTexture = std::move(Output);
-		if (DisplayTexture && Presentation == EPresentation::Immediate && Mona::GetActiveUIBackend())
-		{
-			RegisteredBackend = Mona::GetActiveUIBackend();
-			RegisteredBackend->RegisterTexture(DisplayTexture);
-		}
-	}
-
-	auto FTexturePreview::UnregisterDisplayTexture() -> void
-	{
-		if (DisplayTexture && RegisteredBackend && RegisteredBackend == Mona::GetActiveUIBackend())
-			RegisteredBackend->UnregisterTexture(DisplayTexture);
-		RegisteredBackend = nullptr;
-		DisplayTexture = nullptr;
 	}
 
 	auto FTexturePreview::Release() -> void
 	{
-		UnregisterDisplayTexture();
+		DisplayTexture = nullptr;
 		UploadedTexture = nullptr;
 		PreviewWidth = 0;
 		PreviewHeight = 0;

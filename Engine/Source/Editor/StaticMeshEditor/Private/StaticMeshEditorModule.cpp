@@ -63,7 +63,6 @@ namespace Durin
 					ContentBrowser::MakeImportDialogCallbacks(Invocation, {}));
 				Integration->ImportDialog->Open(Invocation.Context.VirtualDirectory);
 			},
-			.HostPhase = ContentBrowser::EHostPhase::Tick,
 			.PresentHost = [this](const ContentBrowser::FExtensionHost& Host, bool bAllowAssetMutation) {
 				Integration->Presentation.Draw(Host, [&] {
 					auto Dialog = Integration->ImportDialog;

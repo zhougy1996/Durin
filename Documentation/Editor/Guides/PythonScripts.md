@@ -27,9 +27,8 @@ To explicitly disable embedding, configure with
 restore it after preparing the SDK. The disabled build retains the panel and
 reports that Python is unavailable when a script is requested.
 
-Open **Tools → Python Scripts** in the workspace or **Window → Python Scripts**
-in Editor Tools. Enter an absolute or project-relative path to a UTF-8 `.py`
-file and select **Run**. Both commands open the same native window. **Copy output**
+Open **Tools → Python Scripts** in the workspace. Enter an absolute or project-relative path to a UTF-8 `.py`
+file and select **Run**. **Copy output**
 copies the full captured output and exception details, including text clipped
 in the list. Closing the window keeps the job and its result available on reopen.
 Cancel requests cooperative cancellation. Scripts run in the editor process with

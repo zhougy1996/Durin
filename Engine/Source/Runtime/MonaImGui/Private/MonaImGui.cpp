@@ -41,11 +41,6 @@ namespace Durin::MonaImGui
 		Backend.reset();
 	}
 
-	auto DrawTexture(const FRHITexture* Texture, const FVector2f& Size) -> void
-	{
-		ImGui::Image(reinterpret_cast<ImTextureID>(Texture), {Size.x, Size.y});
-	}
-
 	auto BindMainViewportToWindow(const std::shared_ptr<MWindow>& Window) -> bool
 	{
 		if (!Window) return false;

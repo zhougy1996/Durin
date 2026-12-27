@@ -162,7 +162,7 @@ request and leaves the remaining toolkits and host available.
 
 Each toolkit owns its pending close and validates the response against its request ID.
 The subsystem orders waiting toolkits by arrival. MainFrame presents the first
-request on the owning native window. Material close requests leave Editor Tools hidden. Closing an ordinary
+request on the owning native window. Closing an ordinary
 texture tab leaves dirty packages available for the separate exit decision. A failed
 Save, Apply, or Discard retains the same request. Cancellation withdraws the
 request and cancels an enclosing MainFrame

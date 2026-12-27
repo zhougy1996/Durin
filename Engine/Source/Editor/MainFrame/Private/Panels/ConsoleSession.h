@@ -7,21 +7,20 @@ namespace Durin { class DEditorEngine; }
 
 namespace Durin::MainFrame
 {
-	struct FConsolePanelState;
+	struct FConsoleSessionState;
 	class FConsoleToolAdapter;
 	auto LevelName(ELogLevel Level) -> const char*;
-	auto FormatTime(const FLogRecord& Record) -> std::array<char, 16>;
 	auto FormatConsoleRecord(const FConsoleRecord& Record) -> std::string;
 
-	// One consumer for the host, independent of which view is mounted.
-	class FConsoleSession
+	// One log consumer for the editor session, including while the Console is hidden.
+	class FConsoleSession final
 	{
 	public:
 		explicit FConsoleSession(DEditorEngine& Editor);
 		~FConsoleSession();
 		auto Tick() -> void;
 		auto GetUnreadImportantRecordCount() const -> uint32 { return UnreadImportantRecordCount; }
-		auto RequestScrollToLatest() -> void { ScrollToLatestFrames = 2; }
+		auto RequestScrollToLatest() -> void { bScrollToLatest = true; }
 		auto ExecuteCommand(std::string CommandLine) -> void;
 		auto Recall(bool Older) -> std::optional<std::string>;
 		auto Complete(std::string_view Input) -> std::string;
@@ -38,13 +37,12 @@ namespace Durin::MainFrame
 		auto ReadVisible() -> bool;
 		bool bAutoScroll = true;
 
-	protected:
+	private:
 		auto MarkRecordsChanged() -> void;
 		auto RefreshVisibleRecords() -> void;
 		uint64 Revision = 1;
-		bool bVisibleRecordLayoutDirty = true;
 		std::unique_ptr<FConsoleToolAdapter> ToolAdapter;
-		std::shared_ptr<FConsolePanelState> State;
+		std::shared_ptr<FConsoleSessionState> State;
 		FConsoleCommandHandle ClearCommandHandle = 0;
 		FConsoleCommandHandle AssetFixUpCommandHandle = 0;
 		uint64 NextLogSequence = 1;
@@ -55,14 +53,12 @@ namespace Durin::MainFrame
 		std::vector<size_t> VisibleRecordIndices;
 		std::vector<std::string> History;
 		int HistoryPosition = -1;
-		bool bHasNewConsoleRecords = false;
 		bool bVisibleRecordsDirty = true;
-		uint8 ScrollToLatestFrames = 0;
+		bool bScrollToLatest = false;
 		uint32 UnreadImportantRecordCount = 0;
 
-	private:
-		auto PollLogRecords() -> bool;
+		auto PollLogRecords() -> void;
 		auto ClearRecords() -> void;
-		auto ApplyPendingRequests() -> bool;
+		auto ApplyPendingRequests() -> void;
 	};
 }

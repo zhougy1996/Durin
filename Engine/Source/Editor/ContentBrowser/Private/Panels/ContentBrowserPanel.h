@@ -13,7 +13,6 @@
 namespace Durin::ContentBrowser::Private
 {
 	class FContentBrowserThumbnailReferences;
-	class FContentBrowserImGuiView;
 
 	// Selects grid or list presentation for content-browser items.
 	enum class EContentBrowserViewMode : uint8
@@ -52,11 +51,7 @@ namespace Durin::ContentBrowser::Private
 			FBrowserClipboard InClipboard = {});
 		~FContentBrowserPanel() override;
 
-		auto CanChangePresenter() const -> bool;
 		auto CreateRetainedBrowser() -> std::shared_ptr<IRetainedBrowser> override;
-		auto TickWhenHidden() -> void override;
-		auto DrawContents(bool bAllowAssetMutation) -> void override;
-		auto DispatchHostPresenters(EHostPhase Phase, bool bAllowAssetMutation) -> void override;
 		auto GetSelectedAssets() const -> std::vector<FTopLevelAssetPath> override;
 		auto RevealAsset(std::string_view AssetPath) -> bool override;
 		auto RevealDirectory(std::string_view DirectoryPath) -> bool override;
@@ -68,7 +63,8 @@ namespace Durin::ContentBrowser::Private
 			return AdmissionState;
 		}
 
-		auto Tick() -> void;
+		auto Tick() -> void override;
+		auto DispatchHostPresenters(bool bAllowAssetMutation) -> void override;
 		auto CanExecute(EBrowserCommand Command, const FContentBrowserItem* Target = nullptr) const -> bool;
 		auto Execute(EBrowserCommand Command, const FContentBrowserItem* Target = nullptr) -> void;
 		auto BuildMenu(const FContentBrowserItem* Primary = nullptr, std::string TreePath = {},
@@ -91,7 +87,6 @@ namespace Durin::ContentBrowser::Private
 		auto GetSelection() const -> const FContentBrowserSelection& { return SelectionState; }
 
 	private:
-		friend class FContentBrowserImGuiView;
 		friend class FRetainedBrowser;
 		friend struct FContentBrowserPanelTestAccess;
 		auto CanWriteDirectory(std::string_view Physical, std::string_view Virtual) const -> bool;
@@ -113,8 +108,6 @@ namespace Durin::ContentBrowser::Private
 		auto SaveViewSettings() -> void;
 		auto Reimport(std::string_view Path, bool FromFile) -> void;
 		auto SelectedItem() const -> const FContentBrowserItem*;
-		auto ImmediateView() -> FContentBrowserImGuiView&;
-		std::unique_ptr<FContentBrowserImGuiView> Immediate;
 		std::weak_ptr<class FRetainedBrowser> Retained;
 		FBrowserClipboard ClipboardAccess;
 		auto Refresh() -> void;
@@ -177,7 +170,6 @@ namespace Durin::ContentBrowser::Private
 		FContentBrowserSelection SelectionState;
 		bool bFocusSearch = false;
 		EContentBrowserViewMode ViewMode = EContentBrowserViewMode::Grid;
-		bool bShowSelectionDetails = false;
 		bool bIconSizeLocked = false;
 		float IconSize;
 		std::optional<float> ManualTreeRatio;
@@ -191,7 +183,6 @@ namespace Durin::ContentBrowser::Private
 		FContentBrowserItemKey RenameTarget;
 		FContentBrowserItemKey PendingReveal;
 		std::array<char, 256> RenameBuffer{};
-		bool bFocusRename = false;
 		bool bRefreshItemsOnFirstTick = true;
 		bool bSelectionRepairDeferred = false;
 		bool bResetContentScroll = false;
@@ -201,6 +192,5 @@ namespace Durin::ContentBrowser::Private
 		uint64 PresentationRevision = 0;
 		EAdmissionState AdmissionState =
 			EAdmissionState::Accepting;
-		bool bAllowAssetMutation = true;
 	};
 } // namespace Durin::ContentBrowser::Private

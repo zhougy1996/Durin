@@ -7,21 +7,7 @@
 
 namespace Durin::MainFrame
 {
-	// Selects the profile for the two-window workspace. A profile and its file
-	// must always describe the same set of available panels.
-	class FHostDockPolicy
-	{
-	public:
-		explicit FHostDockPolicy(const char* BrowserOverride = nullptr)
-			: Retained(!BrowserOverride || std::string_view(BrowserOverride) == "1") {}
-
-		auto UsesRetainedBrowser() const -> bool { return Retained; }
-		auto FileName() const -> const char* { return Retained ? "HostBrowser.dock" : "Host.dock"; }
-		MAINFRAME_API auto MakeProfile() const -> Dock::FProfile;
-
-	private:
-		bool Retained;
-	};
+	MAINFRAME_API auto MakeHostDockProfile() -> Dock::FProfile;
 
 	// One independent file per profile. Failed reads block automatic replacement.
 	class FDockSettings

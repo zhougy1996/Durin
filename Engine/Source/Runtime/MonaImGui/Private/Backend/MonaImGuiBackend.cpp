@@ -93,51 +93,6 @@ namespace Durin::MonaImGui
 				ImGui::RenderPlatformWindowsDefault();
 			}
 		}
-
-		ImGuiRHIImpl_RetireUnregisteredTextures();
-	}
-
-	auto FMonaImGuiBackend::RegisterTexture(const FTextureRHIRef& Texture) -> void
-	{
-		ImGuiRHIImpl_RegisterTexture(Texture);
-	}
-
-	auto FMonaImGuiBackend::UnregisterTexture(const FTextureRHIRef& Texture) -> void
-	{
-		ImGuiRHIImpl_UnregisterTexture(Texture);
-	}
-
-	auto FMonaImGuiBackend::IsTextureRegistered(const FRHITexture* InTexture) -> bool
-	{
-		return ImGuiRHIImpl_GetTextureID(InTexture) != ImTextureID_Invalid;
-	}
-
-	auto FMonaImGuiBackend::GetFramebufferScale() const -> FVector2f
-	{
-		const ImVec2 Scale = ImGui::GetWindowViewport()->FramebufferScale;
-		return {Scale.x, Scale.y};
-	}
-
-	auto FMonaImGuiBackend::ObserveTexturePresentation(const FRHITexture* Texture, std::shared_ptr<FViewportOutputReceipt> Receipt) -> void
-	{
-		ImGuiRHIImpl_ObserveTexturePresentation(Texture, std::move(Receipt));
-	}
-
-	auto FMonaImGuiBackend::DrawImage(const FRHITexture* InTexture, const FVector2f& Size) -> bool
-	{
-		if (InTexture == nullptr)
-		{
-			return false;
-		}
-
-		const ImTextureID TextureID = ImGuiRHIImpl_GetTextureID(InTexture);
-		if (TextureID == ImTextureID_Invalid)
-		{
-			return false;
-		}
-
-		ImGui::Image(TextureID, {Size.x, Size.y});
-		return ImGui::IsItemVisible();
 	}
 
 	auto FMonaImGuiBackend::Get() -> FMonaImGuiBackend&

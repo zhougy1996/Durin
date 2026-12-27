@@ -4,7 +4,7 @@ Summary: Define editor visual tokens, spacing, typography, colors, icons, and in
 
 Modules: MonaImGui, DurinEd
 
-This document covers the immediate editor UI. The retained workspace uses
+The immediate controls in this document remain in native tests. The retained workspace uses
 [Mona Editor Style](MonaEditorStyle.md).
 
 The editor uses three layers of styling and persistence:
@@ -71,57 +71,21 @@ menu. New panels should degrade in the same order instead of clipping fixed-widt
 
 ## Bottom Drawers
 
-`MonaImGui` owns the reusable bottom-drawer presentation primitive. A drawer is
-an undecorated transient ImGui overlay anchored to a caller-provided workspace
-rectangle; it does not create or split a dock node and does not change the
-underlying viewport's render allocation. Feature modules own tool selection,
-shortcuts, badges, and the content drawn inside it.
+The [workspace shell](../../../Engine/Source/Editor/MainFrame/Private/Workspace/WorkspaceShell.cpp)
+shares one overlay slot between Content Browser and Console. Its height is
+55% of the primary window height, capped at 440 logical units. Switching
+drawers preserves the original focus target. The focused control receives
+Escape first. [MWidgetDrawer](../../../Engine/Source/Editor/DurinEd/Public/Widgets/MWidgetDrawer.h)
+requests dismissal for an unhandled Escape press and ignores key repeats.
 
-The default drawer height is 36% of its anchor, clamped between scaled 180- and
-720-unit limits. Its top edge is vertically resizable for the current session.
-Open/close motion uses a short time-based transition, recomputes its screen
-geometry every frame, and leaves no interactive rectangle after it becomes
-invisible. Drawers may opt into transient focus-loss dismissal. A transient
-drawer closes after it has received focus and then loses it, while active text
-input, popup, or item interaction takes precedence. Hosts may additionally
-dismiss when an active drag leaves the drawer rectangle: pickup and in-drawer
-organization keep the drawer visible, while dragging beyond its bounds retracts
-the overlay and keeps the payload alive for exposed workspace targets.
-
-A selected status-bar action toggles its drawer; selecting another drawer tool
-switches content in place. Escape dismisses only when the drawer owns focus and
-no text input, popup, active item, or drag-and-drop operation has precedence.
-Drawer headers provide close and dock-in-layout actions. At compact widths the
-dock-in-layout label degrades to an icon with a tooltip. Feature hosts that
-reuse one content instance focus an existing docked panel from its status-bar
-action. The user closes that panel explicitly before the same action can reopen
-its preserved state in the drawer.
+**Dock in Layout** puts Content Browser below Level. **Window > Console**
+moves the Console to its own window. The [workspace commands](../Architecture/Framework/WorkspaceFramework.md)
+focus an existing surface and preserve its state.
 
 ## Editor Main Window Title Bar
 
-On Windows, the editor root window uses one integrated title/menu bar drawn by
-`MainFrame`. Secondary windows keep their system or undecorated frame policy.
-If custom-title-bar activation fails, the root keeps the system caption and the
-workspace host draws its ordinary client menu bar.
-
-The base geometry before immediate UI scaling is a 36-pixel bar, a 20-pixel Durin
-mark centered in a 42-pixel safe slot, 8-pixel control padding, and three 46-pixel
-caption regions. The order is brand, `Durin - <project>` title, a centered
-18-pixel separator with 12-pixel side gaps, File/Edit/Tools/Window/Help menus,
-explicit drag space, minimize, maximize/restore, and close. At narrow widths the
-title and its separator truncate and then disappear together; menus and caption
-regions remain intact.
-
-Use `ImGuiCol_MenuBarBg` for the bar, normal/disabled text for active/inactive
-windows, and normal button hover/active colors for minimize and maximize. Close
-uses `EUIThemeColor::Error` only while hovered or pressed. The established Durin
-brand-mark geometry is shared with the project browser and avoids another image
-lifetime in MainFrame.
-
-Caption regions are drawn but are not ImGui buttons. ApplicationCore publishes
-native hover, pressed, focus, and maximized state; Windows owns caption commands
-and Snap Layout. Menu rectangles remain client input, while only the title and
-explicit spacer are draggable.
+The editor primary uses a system caption. MainFrame mounts the retained
+[workspace menus](../Architecture/Framework/WorkspaceFramework.md) in the client area.
 
 ## Validation
 

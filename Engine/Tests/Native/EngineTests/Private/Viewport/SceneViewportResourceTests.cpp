@@ -13,7 +13,6 @@
 #include "Editor/PlayWorldCommands.h"
 #include "DObject/DObjectGlobals.h"
 #include "DObject/WeakObjectPtr.h"
-#include "MonaTestFixtures.h"
 #include "Widgets/MViewport.h"
 #include "Widgets/MWindow.h"
 #include "Widgets/MonaWidgetRoot.h"
@@ -46,7 +45,6 @@
 #include "Rendering/MonaSurfaceSubmission.h"
 #include "Window/GenericWindow.h"
 #include "Rendering/ViewportPresentation.h"
-#include "Runtime/MonaImGui/Private/Backend/ImGuiRHIViewportData.h"
 
 namespace Durin
 {
@@ -1416,16 +1414,17 @@ namespace Durin
 		auto Viewport = FSceneViewport::CreateOffscreen(&Client);
 		Engine.SetMainSceneViewport(Viewport);
 		Engine.InstallWorld(17);
-		Tests::FThumbnailTestUIBackend Backend;
-		Tests::FScopedActiveUIBackend Scope(Backend);
-		MViewport Widget;
-		Widget.SetDisplaySource(Viewport);
+		FMonaWidgetRoot Root;
+		auto Widget = std::make_shared<MViewport>();
+		Widget->SetDisplaySource(Viewport);
+		ASSERT_TRUE(Root.SetContent(Widget));
+		Mona::FMonaElementBatcher Batcher;
 		auto Draw = [&](FVector2f Size) {
-			Widget.SetDesiredSize(Size);
-			Widget.DrawImmediate();
-			ASSERT_TRUE(Widget.WasTextureDrawn());
-			const auto UITexture = Viewport->GetDisplayTexture();
-			ASSERT_TRUE(Backend.IsTextureRegistered(UITexture));
+			ASSERT_TRUE(Root.SetSurface(Size, 1));
+			auto Packet = Batcher.AddCachedElements(Root.Update(0), Size, Size, &Root);
+			ASSERT_EQ(Packet.BatchData.Batches.size(), 1u);
+			const auto UITexture = Packet.ResourceFor(Packet.BatchData.Batches.front().Image).Texture;
+			ASSERT_EQ(UITexture, Viewport->GetDisplayTexture());
 			const auto Before = Renderer.Targets.size();
 			Engine.RedrawViewports();
 			Engine.RedrawViewports(); // The first redraw consumed this UI frame's demand.
@@ -1451,7 +1450,6 @@ namespace Durin
 		Engine.InstallWorld(18);
 		ASSERT_NO_FATAL_FAILURE(Draw({128, 72}));
 		EXPECT_NE(Renderer.Targets.front(), Renderer.Targets.back());
-		EXPECT_FALSE(Backend.IsTextureRegistered(Renderer.Targets[0]));
 		EXPECT_EQ(OldReceipt->GetProduced(), 17u);
 		EXPECT_EQ(Viewport->GetOutputReceipt()->GetPresentation().first, 0u);
 		const auto Window = MakeRefCount<FPresentationTestViewport>();
@@ -1539,40 +1537,5 @@ namespace Durin
 		Unblock.join();
 		FlushRenderingCommands();
 		RHI.OnResize = {};
-	}
-
-	TEST_F(FSceneViewportResourceTests, ImGuiWindowDestructionDrainsBorrowedDrawSnapshots)
-	{
-		ImGuiContext* Context = ImGui::CreateContext();
-		for (int Cycle = 0; Cycle < 8; ++Cycle)
-		{
-			ImGuiViewport Viewport;
-			auto* Data = MonaImGui::CreateRendererViewportData(&Viewport);
-			ImDrawData* Snapshot = &Data->DrawDataSnapshots[0].DrawData;
-			Snapshot->DisplaySize = ImVec2(90.0f, 29.0f);
-			std::promise<void> Release;
-			auto Ready = Release.get_future().share();
-			std::atomic<bool> OwnerAlive{true};
-			std::atomic<bool> Consumed{false};
-			ENQUEUE_RENDER_COMMAND(ConsumeClosingImGuiWindow)(
-				[&OwnerAlive, &Consumed, Ready, Snapshot](FRHICommandListImmediate&) {
-					Ready.wait();
-					// Avoid dereferencing freed memory when exercising the regression.
-					if (OwnerAlive.load())
-						Consumed = Snapshot->DisplaySize.x == 90.0f
-							&& Snapshot->DisplaySize.y == 29.0f;
-				});
-			std::thread Unblock([&Release] {
-				std::this_thread::sleep_for(std::chrono::milliseconds(50));
-				Release.set_value();
-			});
-			MonaImGui::DestroyRendererViewportData(&Viewport);
-			OwnerAlive = false;
-			EXPECT_TRUE(Consumed.load());
-			EXPECT_EQ(Viewport.RendererUserData, nullptr);
-			Unblock.join();
-			FlushRenderingCommands();
-		}
-		ImGui::DestroyContext(Context);
 	}
 }

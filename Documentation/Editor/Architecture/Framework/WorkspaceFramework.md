@@ -64,7 +64,7 @@ Level Editor browser keys.
 
 ## Retained dock profiles
 
-For each project MainFrame opens [dock settings](../../../../Engine/Source/Editor/MainFrame/Private/Settings/DockSettings.cpp) under the launch configuration directory. Each file carries a schema version, scope and profile version. The [host policy](../../../../Engine/Source/Editor/MainFrame/Public/Workspace/DockSettings.h) pairs the workspace roots with the selected browser. `MonaWorkspace/Level.dock` contains the [Level profile](../../../../Engine/Source/Editor/LevelEditor/Private/Workspace/LevelDockProfile.cpp). Its viewport occupies the left side. Outliner takes the top 35% of the 24% right column, above Details.
+For each project MainFrame opens [dock settings](../../../../Engine/Source/Editor/MainFrame/Private/Settings/DockSettings.cpp) under the launch configuration directory. Each file carries a schema version, scope and profile version. The [host profile](../../../../Engine/Source/Editor/MainFrame/Public/Workspace/DockSettings.h) contains the Level root and Content Browser. `MonaWorkspace/Level.dock` contains the [Level profile](../../../../Engine/Source/Editor/LevelEditor/Private/Workspace/LevelDockProfile.cpp). Its viewport occupies the left side. Outliner takes the top 35% of the 24% right column, above Details.
 
 The [dock model](../../../Runtime/Application/MonaWidgets.md#dock-layout-values) uses scope, panel and optional document instance keys. Declare available panels before restore. Bind live factories separately through [FDockSpawners](../../../../Engine/Source/Editor/DurinEd/Public/Framework/DockSpawners.h). Keep the registration token for the provider lifetime. The projection holds live widgets. Releasing a token invalidates that factory and its weak instance cache, even during creation.
 
@@ -72,9 +72,9 @@ Reads are bounded to 512 KiB, 32 areas, 256 keys and 16 tree levels. Loading nev
 
 ### Level surface and panel lifetime
 
-The [workspace shell](../../../../Engine/Source/Editor/MainFrame/Private/Workspace/WorkspaceShell.cpp) replaces the startup content once a Level session is available. MainFrame owns one projection per area, the command menus, toolbar and the route back to Editor Tools. The primary keeps its native caption. **Window** reveals a panel or resets the Level layout. **Float** moves a panel to a chosen display. Closing a floating window returns its panels to the primary.
+The [workspace shell](../../../../Engine/Source/Editor/MainFrame/Private/Workspace/WorkspaceShell.cpp) replaces the startup content once a Level session is available. MainFrame owns one projection per area, the command menus and toolbar. The primary keeps its native caption. **Window** reveals a panel or resets the Level layout. **Float** moves a panel to a chosen display. Closing a floating window returns its panels to the primary.
 
-[Workspace bars](../../../../Engine/Source/Editor/MainFrame/Private/Workspace/WorkspaceBars.cpp) use the same command handles in every native area. **File**, **Edit**, **Play**, **Tools**, **Window**, **Float** and **Help** query their entries when opened. Below 620 logical units the toolbar uses named icons for history and play. Below 480 units **Commands** combines the menus into one scrollable list. Below 330 units the toolbar collapses. The combined menu still includes the Level layout, monitor destinations and Editor Tools. Use the wheel or Up and Down to reach offscreen commands. Escape returns to the anchor.
+[Workspace bars](../../../../Engine/Source/Editor/MainFrame/Private/Workspace/WorkspaceBars.cpp) use the same command handles in every native area. **File**, **Edit**, **Play**, **Tools**, **Window**, **Float** and **Help** query their entries when opened. Below 620 logical units the toolbar uses named icons for history and play. Below 480 units **Commands** combines the menus into one scrollable list. Below 330 units the toolbar collapses. The combined menu includes **File > Recent Assets**, **Window > Editors**, layout resets and monitor destinations. The asset submenus capture targets on open and hold toolkits weakly. Use the wheel or Up and Down to reach offscreen commands. Escape returns to the anchor.
 
 The optional [Rendering Diagnostics](../LevelEditing/ViewportRenderingDiagnostics.md#statistics-and-inspection)
 panel reuses its existing tab when open. On first open, LevelEditor chooses a
@@ -93,23 +93,21 @@ On the editor tick, MainFrame applies queued edits and reserves any new native s
 
 ### Level workspace startup
 
-MainFrame mounts the Mona shell during workspace initialization. The primary owns the Level scene, Outliner, Details and optional Rendering Diagnostics. A failed shell or required browser mount reports a startup error through the Project Browser. Editor Tools has no Level layout or alternate scene presenter.
+MainFrame mounts the Mona shell during workspace initialization. The primary owns the Level scene, Outliner, Details and optional Rendering Diagnostics. A failed shell or required browser mount reports a startup error through the Project Browser.
 
 **File** offers **Edit Level**, **Root Map Game Mode** and **Enable World Partition**. The Level toolkit owns the current world, validates edits and settles pending Details edits. **Play** controls start location, destination, simulation physics and applying selected or all runtime changes.
 
-The default Mona workspace uses `MonaWorkspace/HostBrowser.dock`
-independently of `Host.dock`. A corrupt browser profile stays protected until explicit reset,
-which saves the rejected file as `HostBrowser.dock.rejected`. Set
-`DURIN_MONA_CONTENT_BROWSER=0` before launch to use the fallback profile and
-ImGui browser. MainFrame ticks the immediate controller when Tools is hidden.
+The Mona workspace uses `MonaWorkspace/HostBrowser.dock`. A corrupt browser
+profile stays protected until explicit reset, which saves the rejected file
+as `HostBrowser.dock.rejected`.
 
-**Tools > Browser** opens the [default browser](../Assets/ContentBrowser.md#panel-and-presenter-lifetime) on the primary surface. The ImGui browser opens in Editor Tools. Only immediate browser dialogs require Editor Tools. Native dialogs follow the [browser host phases](../Assets/ContentBrowser.md#panel-and-presenter-lifetime). The application owns drawer commands across both families. Reveal the host before consuming a pending request and allow reappearing tabs to acquire focus first. The drawer defers automatic focus-loss dismissal during its own drag. Explicit dismissal still detaches the source. A Content Browser drag carries asset identities across windows. The Level image validates the source and records the drop in image pixels. At refresh the panel checks the scene generation, editability and catalog entries before calling the placement service. A pending placement is consumed once.
+**Tools > Browser** opens the [Content Browser](../Assets/ContentBrowser.md#panel-and-presenter-lifetime) on the primary surface. The application owns drawer commands. Browser extension dialogs run on the editor tick. The drawer defers automatic focus-loss dismissal during its own drag. Explicit dismissal still detaches the source. A Content Browser drag carries asset identities across windows. The Level image validates the source and records the drop in image pixels. At refresh the panel checks the scene generation, editability and catalog entries before calling the placement service. A pending placement is consumed once.
 
 ## Settings Window
 
 [MainFrame](../../../../Engine/Source/Editor/MainFrame/Private/Settings/EditorSettingsWindow.cpp)
 presents local and project settings in one native Mona tool window. The workspace
-tick consumes each open request once, even when Editor Tools is hidden. Edit →
+tick consumes each open request once. Edit →
 Editor Preferences opens Appearance. Edit → Project Settings opens Maps.
 Direct requests clear the filter and focus the existing window. Search matches
 category, setting keywords, description and scope. Exclusions prefixed with
@@ -123,8 +121,7 @@ from an old form or registry revision. A replacement registration with the same
 page ID initializes a new session. Changing unrelated registrations preserves
 the current Maps draft.
 
-Appearance publishes the saved theme and scale to the shared Mona style source
-and updates the immediate host. Display applies VSync and frame limits after a
+Appearance publishes the saved theme and scale to the shared Mona style source. Display applies VSync and frame limits after a
 successful write. Viewport and Controls, Content Browser, Material Editor and
 Material Instance Editor use their respective workspace or profile stores.
 Failed changes show an error and restore accepted values.
@@ -154,22 +151,13 @@ resizing. These controls continue to share the same state as their settings page
 `IMainFrameModule::CreateDefaultMainFrame()`. Launch then calls
 `DEditorEngine::Start()` to initialize project services and workspaces synchronously.
 [MainFrame window ownership](../../../../Engine/Source/Editor/MainFrame/Private/EditorHostWindows.cpp)
-uses a Mona primary and a separate Editor Tools window. The primary hosts the
-Mona Project Browser when no project is active or startup fails. Editor Tools
-stays hidden in this mode.
+uses the startup window as the primary Mona surface. It keeps its system frame,
+applies the saved dimensions and maximized state, and shows a loading label
+until MainFrame mounts the Level workspace or Project Browser. A missing
+project or failed startup opens the Project Browser. Asset editors and
+utility windows own separate native surfaces.
 
-Both windows start with the configured dimensions and maximized state.
-The primary owns the persisted maximized state. It uses a system frame and
-presents the Level workspace. Editor Tools hosts the ImGui viewport, loading
-UI and legacy tools. Mounting the shell hides the loading window before
-asset editors are restored. Opening or focusing a material, instance or function
-keeps Editor Tools hidden. Explicit commands and immediate drawers can reveal it. A fresh installation needs no dock files.
-
-`TickMainFrame` consumes queued workspace and visibility requests before
-rendering. A separate Tools window can hide unless PIE, exit, pending close,
-a modal or a drag prevents it. The immediate presenter
-reports modal and drag state after drawing. Hiding detaches its draw callback.
-Explicit reveal and immediate destinations restore it before showing Tools.
+`TickMainFrame` consumes queued workspace requests before rendering.
 MainFrame presents pending asset close and exit decisions on its tick through
 Mona's `AddModalWindow`. Cancel has initial focus. The exit policy owns Save All,
 discard and cancellation, including exit for a plugin restart.
@@ -259,21 +247,17 @@ left side, while World Outliner and Details form the right column. It contains
 no Content Browser, Console, Activity History, status bar, or bottom drawer.
 Reset Active Editor Layout affects only that workspace's internal panels.
 
-The retained primary reserves the bottom row outside the host dock and its drawer overlay. [FStatusBar](../../../../Engine/Source/Editor/DurinEd/Private/Widgets/StatusBar.cpp) uses the owning toolkit's command list and a weak reference to MainFrame's status state. Browser remains available as a folder icon below 300 logical units. Below 500 logical units, More groups Console and Activity and the unread count remains on the strip. Console counts unread important records. Activity counts live progress notifications on the status bar and in toasts, plus the visible slow task. History copies do not contribute. A standalone toolkit may supply its own center document status without changing the command targets. The Tools menu uses the same commands. In a Mona workspace the [Console](../../../../Engine/Source/Editor/MainFrame/Private/Panels/MConsole.cpp) shares the retained drawer slot with Browser. **Window > Console** moves the same body to a separate window. The shared session retains the command draft and consumes results even while hidden. Opting out of the retained browser also routes Console to Editor Tools.
+The retained primary reserves the bottom row outside the host dock and its drawer overlay. [FStatusBar](../../../../Engine/Source/Editor/DurinEd/Private/Widgets/StatusBar.cpp) uses the owning toolkit's command list and a weak reference to MainFrame's status state. Browser remains available as a folder icon below 300 logical units. Below 500 logical units, More groups Console and Activity and the unread count remains on the strip. Console counts unread important records. Activity counts live progress notifications on the status bar and in toasts, plus the visible slow task. History copies do not contribute. A standalone toolkit may supply its own center document status without changing the command targets. The Tools menu uses the same commands. The [Console](../../../../Engine/Source/Editor/MainFrame/Private/Panels/MConsole.cpp) shares the retained drawer slot with Browser. **Window > Console** moves the same body to a separate window. The shared session retains the command draft and consumes results even while hidden.
 
-Both the Level footer and Editor Tools route [Activity History](../../../../Engine/Source/Editor/MainFrame/Private/Panels/MActivityHistory.cpp) to one Mona window owned by MainFrame for the editor session. Switching Level presentation leaves this window independent of the dock tree. A failed mount reports a warning without adding it to history. The next Activity command opens the same session history. A focused utility window returns focus to its previous visible window on close.
+The Level footer and Tools menu route [Activity History](../../../../Engine/Source/Editor/MainFrame/Private/Panels/MActivityHistory.cpp) to one Mona window owned by MainFrame for the editor session. Switching Level presentation leaves this window independent of the dock tree. A failed mount reports a warning without adding it to history. The next Activity command opens the same session history. A focused utility window returns focus to its previous visible window on close.
 
-The primary presents up to five notifications while Editor Tools is hidden or minimized. Visible Editor Tools draws the immediate overlay. Both presenters prioritize active progress and use the [notification manager](EditorSubsystems.md#notifications) for dismissal, action eligibility, cancellation and expiry. Dismissal leaves the session history intact.
+The primary presents up to five notifications in the Level workspace. It prioritizes active progress and uses the [notification manager](EditorSubsystems.md#notifications) for dismissal, action eligibility, cancellation and expiry. Dismissal leaves the session history intact.
 
-Set `DURIN_MONA_CONSOLE=0` before launch to route Console to Editor Tools. An unset variable or `1` selects the retained Console when the retained browser is available. A failed Console mount hands the pending request to Editor Tools.
-
-MainFrame owns the singleton Content Browser and Console surfaces, Activity
-History, notification toasts, the global status bar, and the selected bottom
-Drawer tool. The ImGui drawer is anchored below the host dock space, retains the
-existing focus-loss and drag-leave dismissal behavior, and submits each tool
-body at most once per frame. Dock in Layout opens the selected tool as an
-ordinary host-dockable window. Selecting a docked tool focuses it; selecting
-the active drawer tool closes the drawer.
+The Console action in either status bar toggles the Mona drawer or focuses
+the existing Console window. Escape dismisses the drawer or requests window
+close after the focused widget declines the key. A failed window mount posts
+a warning and leaves the Console available through the drawer. The session
+keeps its draft, history, filters and log subscription across transfers.
 
 `Ctrl+Space`, the status-bar actions, Content Browser reveal requests, and the
 application Window menu all route through MainFrame host state regardless of
@@ -306,7 +290,7 @@ The Toolkit owns the edited asset or group of assets. The asset editor
 subsystem indexes the current associations and owns pending close requests.
 [FMonaAssetEditorToolkit](../../../../Engine/Source/Editor/DurinEd/Public/Toolkits/MonaAssetEditorToolkit.h)
 owns the native window, document tabs, splitter and status bar. The asset
-subsystem ticks native hosts independently of Editor Tools. Each toolkit
+subsystem ticks native hosts. Each toolkit
 supplies its toolbar, main content and optional inspector. Texture and static
 mesh editors use the persistent reflected Details view. Material and function
 editors bind the [graph](../Materials/MaterialGraphCanvas.md) to a transient
@@ -359,7 +343,7 @@ failure preserve the current level. An untitled level uses Save Level As.
 The pending request owns the Mona form exposed through
 `IRetainedWorkspace::GetDialog`. MainFrame presents it over the workspace,
 blocks background commands and restores focus on dismissal. Input queues a choice for
-the next Toolkit update, even when Editor Tools is hidden. Save Level As
+the next Toolkit update. Save Level As
 validates the source level, edit access and destination before resuming
 a pending close or switch. A rejected path stays editable in the form.
 

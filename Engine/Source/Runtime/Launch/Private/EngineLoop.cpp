@@ -57,7 +57,6 @@
 
 #if DURIN_WITH_EDITOR
 	#include "Editor/EditorEngine.h"
-	#include "MonaImGui.h"
 	#include "Thumbnail/ThumbnailManager.h"
 #else
 	#include "Engine/GameEngine.h"
@@ -232,9 +231,6 @@ namespace Durin
 		InitRenderingThread();
 		Mona::InitializeRendering();
 		if (!MonaSample::InitializeBeforeBackend(StartupWindow)) ExitOnStartupFailure("Mona", "Native surface did not present.");
-#if DURIN_WITH_EDITOR
-		MonaImGui::Initialize();
-#endif
 		return StartupWindow;
 	}
 	catch (const std::exception& Exception)
@@ -456,9 +452,6 @@ namespace Durin
 		MonaSample::Shutdown();
 		GEngine->PreExit();
 		CancelAsyncLoading();
-#if DURIN_WITH_EDITOR
-		MonaImGui::Shutdown();
-#endif
 		Mona::Shutdown();
 		ShutdownCookedMeshLoadManager();
 		RemoveFromRoot(GEngine);

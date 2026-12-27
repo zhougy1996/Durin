@@ -6,6 +6,12 @@
 
 namespace Durin::MainFrame
 {
+	// Use the scroll position after input but before appending or reflowing rows.
+	inline auto ShouldFollowConsole(float ScrollY, float PreviousMaxY, bool AutoScroll, bool Changed) -> bool
+	{
+		return AutoScroll && Changed && ScrollY >= PreviousMaxY - 2.0f;
+	}
+
 	// Distinguishes log output from command history and command results.
 	enum class EConsoleRecordType
 	{

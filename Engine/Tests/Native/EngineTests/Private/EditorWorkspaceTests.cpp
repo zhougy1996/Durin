@@ -1,4 +1,5 @@
 #include "NativeTaskEnvironment.h"
+#include "Application/MonaUICommandList.h"
 #include "Tasks/TaskScheduler.h"
 #include "NativeAssetRuntimeTestSupport.h"
 #include "NativePackageUnloadTestSupport.h"
@@ -29,8 +30,6 @@
 #include "StaticMesh/StaticMesh.h"
 #include "Misc/Paths.h"
 #include "Misc/MountPathTestSupport.h"
-#include "MonaImGui.h"
-#include "MonaImGuiCommands.h"
 #include "Widgets/MWindow.h"
 #include "Texture/Texture.h"
 #include "Texture/Texture2D.h"
@@ -71,61 +70,6 @@ TEST(FWorkspaceCommandTests, OnlyAbsentChordsContinueAndRemovedBindingsCannotExe
 	ASSERT_TRUE(Panel.MapAction(Local, {[&] { ++Calls; }, [&] { bCurrent = false; return true; }}));
 	EXPECT_EQ(Panel.Dispatch(Local, [&] { return bCurrent; }), Blocked);
 	EXPECT_EQ(Calls, 1);
-}
-
-TEST(FWorkspaceCommandTests, ImmediateShortcutAndButtonShareAvailabilityAndOneOwner)
-{
-	using namespace Durin;
-	using enum EMonaCommandResult;
-	const std::unique_ptr<ImGuiContext, decltype(&ImGui::DestroyContext)> Context(ImGui::CreateContext(), ImGui::DestroyContext);
-	auto& IO = ImGui::GetIO();
-	IO.DisplaySize = {640, 480};
-	IO.IniFilename = nullptr;
-	IO.Fonts->Build();
-	FMonaInputBindingManager Registry;
-	Registry.RegisterContext({"MainFrame"});
-	const auto Drawer = Registry.RegisterCommand("MainFrame", "ContentDrawer", {EKey::Space, EKeyModFlags::Control});
-	auto App = std::make_shared<FMonaUICommandList>();
-	FMonaUICommandList Workspace(App);
-	int Calls = 0;
-	bool bEnabled = true;
-	ASSERT_TRUE(App->MapAction(Drawer, {[&] { ++Calls; }, [&] { return bEnabled; }}));
-	EXPECT_EQ(Workspace.FindCommand("MainFrame", "ContentDrawer"), Drawer);
-	auto Press = [&](bool bText, bool bModal) {
-		IO.AddKeyEvent(IO.ConfigMacOSXBehaviors ? ImGuiMod_Super : ImGuiMod_Ctrl, true);
-		IO.AddKeyEvent(ImGuiKey_Space, true);
-		ImGui::NewFrame();
-		IO.WantTextInput = bText;
-		if (bModal) ImGui::OpenPopup("Modal");
-		const auto Result = MonaImGui::RouteCommands(Workspace);
-		EXPECT_NE(MonaImGui::RouteCommands(*App), Executed);
-		ImGui::EndFrame();
-		IO.AddKeyEvent(ImGuiKey_Space, false);
-		IO.AddKeyEvent(IO.ConfigMacOSXBehaviors ? ImGuiMod_Super : ImGuiMod_Ctrl, false);
-		ImGui::NewFrame();
-		ImGui::EndFrame();
-		return Result;
-	};
-	EXPECT_EQ(Press(false, false), Executed);
-	EXPECT_EQ(Calls, 1);
-	EXPECT_TRUE(Workspace.TryExecuteAction(Drawer));
-	EXPECT_EQ(Calls, 2);
-	EXPECT_EQ(Press(true, false), Blocked);
-	bEnabled = false;
-	EXPECT_FALSE(Workspace.CanExecuteAction(Drawer));
-	EXPECT_EQ(Press(false, false), Blocked);
-	EXPECT_FALSE(Workspace.TryExecuteAction(Drawer));
-	bEnabled = true;
-	const auto Save = Registry.RegisterCommand("MainFrame", "Save", {EKey::S, EKeyModFlags::Control});
-	int Saves = 0;
-	ASSERT_TRUE(Workspace.MapAction(Save, {[&] { ++Saves; }}));
-	IO.AddKeyEvent(ImGuiKey_S, true);
-	EXPECT_EQ(Press(false, false), Executed);
-	IO.AddKeyEvent(ImGuiKey_S, false);
-	EXPECT_EQ(Saves, 1);
-	EXPECT_EQ(Calls, 3);
-	EXPECT_EQ(Press(false, true), Blocked);
-	EXPECT_EQ(Calls, 3);
 }
 
 namespace

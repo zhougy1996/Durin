@@ -1,4 +1,6 @@
 add_durin_module(MonaImGui)
+# Only native tests still link the immediate backend.
+set_property(TARGET MonaImGui PROPERTY EXCLUDE_FROM_ALL TRUE)
 
 if(APPLE)
 	enable_language(OBJCXX)

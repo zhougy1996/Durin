@@ -3,18 +3,14 @@
 #include "MainFrameModule.h"
 #include "MainFrameExit.h"
 #include "EditorHostWindows.h"
-#include "AssetDefinition/AssetDefinition.h"
-#include "AssetDefinition/AssetDefinitionRegistry.h"
 #include "Toolkits/ToolkitManager.h"
 #include "ExportWindow.h"
 #include "Framework/ContentConfirmation.h"
 #include "Editor/EditorWindowPresentation.h"
 #include "Misc/UnifiedError.h"
 #include "Panels/PythonScriptPanel.h"
-#include "ThirdParty/ImGui/imgui_internal.h"
 #include "AssetCompatibilityWindow.h"
 
-#include "EditorBranding.h"
 #include "Feedback/SlowTaskDialog.h"
 #include "ProjectBrowser.h"
 #include "PluginManagementWindow.h"
@@ -23,7 +19,6 @@
 #include "Tools/NamePoolToolset.h"
 #include "Modules/ModularFeature.h"
 
-#include "EditorToolsDock.h"
 #include "Editor/EditorEngine.h"
 #include "Engine/HostStartup.h"
 #include "Subsystems/AssetEditorSubsystem.h"
@@ -42,9 +37,6 @@
 #include "LevelEditorModule.h"
 #include "Thumbnail/ThumbnailManager.h"
 #include "Thumbnail/AssetThumbnailPool.h"
-#include "Icons/FontAwesomeIcons.h"
-#include "MonaImGui.h"
-#include "MonaImGuiCommands.h"
 #include "Misc/Paths.h"
 #include "Project/Project.h"
 #include "Misc/Version.h"
@@ -60,9 +52,9 @@
 #include "Settings/EditorSettingsWindow.h"
 #include "Settings/GameMapsSettingsPage.h"
 #include "Settings/EditorSettings.h"
-#include "Panels/ConsolePanel.h"
+#include "Panels/ConsoleSession.h"
 #include "Panels/MActivityHistory.h"
-#include "Widgets/EditorNotificationOverlay.h"
+#include "TransactionFeedback.h"
 #include "Widgets/StatusBar.h"
 #include "Asset/Asset.h"
 #include "Asset/Load.h"
@@ -172,13 +164,12 @@ namespace Durin::MainFrame
 			if (LevelEditorModule)
 				if (auto* AssetEditorSubsystem = AssetEditors.Get()) LevelEditorModule->ReleaseLevelEditor(*AssetEditorSubsystem);
 			GetDefaultThumbnailManager().ResetSharedPool();
-			Activity.reset();
 			Console.reset();
 		}
 
 		auto HasModalWindow() const -> bool
 		{
-			return bToolsModal || Mona::FMonaApplication::Get().GetActiveModalWindow();
+			return Mona::FMonaApplication::Get().GetActiveModalWindow() != nullptr;
 		}
 
 		auto PresentContentConfirmation(const std::shared_ptr<FContentConfirmation::FPrompt>& Prompt) -> bool
@@ -235,9 +226,6 @@ namespace Durin::MainFrame
 		FEditorToolWindow ProjectWindow;
 		bool bRevealContentBrowser = false;
 		FMainFrameExit Exit;
-		bool bHideToolsRequested = false;
-		bool bToolsModal = false;
-		bool bToolsDragging = false;
 		FEditorToolWindow PluginWindow;
 		std::shared_ptr<FPluginManagementWindow> PluginView;
 		FEditorToolWindow AboutWindow;
@@ -248,7 +236,6 @@ namespace Durin::MainFrame
 		FEditorHostWindows Windows;
 		std::shared_ptr<FMainFrameViewState> View;
 		std::shared_ptr<FStatusBarState> StatusBar = std::make_shared<FStatusBarState>();
-		FHostDockPolicy HostPolicy;
 		std::optional<FDockSettings> HostDock;
 		std::optional<FDockSettings> LevelDock;
 		std::shared_ptr<FWorkspaceShell> Shell;
@@ -256,15 +243,14 @@ namespace Durin::MainFrame
 		std::shared_ptr<IToolkitHost> WorldHost;
 		std::vector<std::shared_ptr<IToolkitHost>> StandaloneHosts;
 		std::shared_ptr<FProjectBrowser> ProjectBrowser;
-		std::unique_ptr<FEditorBrandTexture> BrandTexture;
 		FEditorToolWindow UpgradeWindow;
 		FAssetCompatibilityWindow AssetCompatibilityWindow;
 		FLevelEditorModule* LevelEditorModule = nullptr;
 		std::unique_ptr<ContentBrowser::IContentBrowserTool> ContentBrowserTool;
-		std::shared_ptr<FConsolePanel> Console;
+		std::shared_ptr<FConsoleSession> Console;
 		std::unique_ptr<FPythonScriptPanel> PythonScripts;
 		FEditorToolWindow PythonWindow;
-		std::unique_ptr<FEditorNotificationOverlay> Activity;
+		FTransactionFeedback TransactionFeedback;
 		std::shared_ptr<MActivityHistory> ActivityHistory;
 		FEditorToolWindow SettingsWindow;
 		std::shared_ptr<FEditorSettingsWindow> SettingsView;
@@ -385,20 +371,13 @@ namespace Durin::MainFrame
 				*Object, Files, {}, std::move(Completion));
 		}
 
-		enum class EMainFrameDrawerTool : uint8
-		{
-			ContentBrowser,
-			Console,
-		};
-
 		struct FMainFrameViewState
 		{
 			FMonaInputBindingManager Bindings;
 			std::shared_ptr<FMonaUICommandList> Application;
 			std::vector<FMonaUICommand> Mapped;
-			std::optional<EMainFrameDrawerTool> RequestedDrawer;
-			std::weak_ptr<FAssetEditorToolkit> MenuOwner;
-			FMonaUICommandList::FGuard MenuCurrent;
+			using EDrawerRequest = FWorkspaceShell::EDrawerRequest;
+			EDrawerRequest RequestedDrawer = EDrawerRequest::None;
 
 			std::weak_ptr<FMainFrameContext> Host;
 
@@ -412,13 +391,12 @@ namespace Durin::MainFrame
 					if (Application->MapAction(Command, {std::move(Execute), std::move(Enabled), false, std::move(Checked)}))
 						Mapped.push_back(Command);
 				};
-				Add("ContentDrawer", "Browser", [this] { RequestedDrawer = EMainFrameDrawerTool::ContentBrowser; },
+				Add("ContentDrawer", "Browser", [this] { RequestedDrawer = EDrawerRequest::ToggleBrowser; },
 					{EKey::Space, EKeyModFlags::Control}, {}, [this] {
-						return bRetainedBrowser ? bRetainedBrowserVisible && !bRetainedBrowserDocked :
-							Drawer.IsOpen() && DrawerTool == EMainFrameDrawerTool::ContentBrowser;
+						return bBrowserVisible && !bBrowserDocked;
 					});
-				Add("ConsoleDrawer", "Console", [this] { RequestedDrawer = EMainFrameDrawerTool::Console; }, {}, {},
-					[this] { return bConsoleDrawer || (Drawer.IsOpen() && DrawerTool == EMainFrameDrawerTool::Console); });
+				Add("ConsoleDrawer", "Console", [this] { RequestedDrawer = EDrawerRequest::ToggleConsole; }, {}, {},
+					[this] { return bConsoleDrawer; });
 				Add("Export", "Export Game...", [this] { bToggleExport = true; }, {}, {}, [this] {
 					auto Owner = Host.lock();
 					return Owner && Owner->ExportHost.IsOpen();
@@ -435,14 +413,9 @@ namespace Durin::MainFrame
 				Add("Preferences", "Editor Preferences...", [] { FEditorSettingsRegistry::Get().RequestOpen("editor.appearance"); });
 				Add("ProjectSettings", "Project Settings...", [] { FEditorSettingsRegistry::Get().RequestOpen(FGameMapsSettingsPage::PageId); });
 				Add("Upgrade", "Project Asset Upgrade...", [this] { bUpgradeRequested = true; });
-				Add("Browser", "Content Browser", [this] {
-					if (bRetainedBrowser) bToggleDock = true;
-					else bContentBrowserOpen = !bContentBrowserOpen;
-				}, {}, {}, [this] { return bRetainedBrowser ? bRetainedBrowserDocked : bContentBrowserOpen; });
-				Add("Console", "Console", [this] {
-					if (bRetainedConsole) bConsoleWindowRequested = true;
-					else bConsoleOpen = !bConsoleOpen;
-				}, {}, {}, [this] { return bConsoleOpen || bConsoleWindow; });
+				Add("Browser", "Content Browser", [this] { RequestedDrawer = EDrawerRequest::ToggleDock; }, {}, {}, [this] { return bBrowserDocked; });
+				Add("Console", "Console", [this] { RequestedDrawer = EDrawerRequest::ConsoleWindow; }, {}, {},
+					[this] { return bConsoleWindow; });
 				Add("Python", "Python Scripts", [this] { bTogglePython = true; }, {}, {}, [this] {
 					auto Owner = Host.lock();
 					return Owner && Owner->PythonWindow.IsOpen();
@@ -458,7 +431,7 @@ namespace Durin::MainFrame
 					if (auto* Editor = Editors ? Editors->GetEditor() : nullptr)
 						Action.Execute(Editor->GetNotificationManager(), FFeedbackContext::Get());
 				};
-				Add("ResetHost", "Reset Editor Layout", [this] { bResetHostDock = bResetMainFrameLayoutRequested = true; });
+				Add("ResetHost", "Reset Editor Layout", [this] { bResetHostDock = true; });
 				Add("About", "About Durin...", [this] { bAboutRequested = true; });
 			}
 
@@ -468,53 +441,19 @@ namespace Durin::MainFrame
 			}
 
 			auto Command(const char* Id) const -> FMonaUICommand { return Bindings.FindCommand("MainFrame", Id); }
-			auto Item(const char* Id, const char* Override = nullptr) const -> void
-			{
-				const auto Action = Command(Id);
-				if (Action) MonaImGui::CommandMenuItem(Override ? Override : Action->GetLabel().c_str(), *Application,
-					Action, {}, Application->IsActionChecked(Action));
-			}
-
-			auto CaptureMenu(const std::shared_ptr<FAssetEditorToolkit>& Active) -> std::shared_ptr<FAssetEditorToolkit>
-			{
-				if (ImGui::IsWindowAppearing())
-				{
-					MenuOwner = Active;
-					MenuCurrent = Active ? Active->CaptureCommandTarget() : FMonaUICommandList::FGuard{};
-				}
-				return MenuCurrent && MenuCurrent() ? MenuOwner.lock() : nullptr;
-			}
 			bool bSaveAllRequested = false;
 			bool bToggleExport = false;
 			bool bAboutRequested = false;
 			bool bUpgradeRequested = false;
 			bool bTogglePlugins = false;
-			bool bContentBrowserOpen = false;
-			bool bRetainedBrowser = false;
-			bool bRetainedBrowserVisible = false;
-			bool bRetainedBrowserDocked = false;
-			bool bToggleDock = false;
-			bool bFocusContentBrowser = false;
-			bool bRetainedConsole = false;
-			bool bConsoleWindowRequested = false;
+			bool bBrowserVisible = false;
+			bool bBrowserDocked = false;
 			bool bConsoleDrawer = false;
 			bool bConsoleWindow = false;
-			bool bConsoleOpen = false;
 			bool bTogglePython = false;
 			bool bActivityHistoryRequested = false;
-			bool bResetMainFrameLayoutRequested = false;
 			bool bResetHostDock = false;
-			bool bResetLevelDock = false;
-			EMainFrameDrawerTool DrawerTool = EMainFrameDrawerTool::ContentBrowser;
-			MonaImGui::FBottomDrawerState Drawer;
 		};
-		constexpr float EditorTitleBarHeight = 44.0f;
-		constexpr float EditorTitleBarBrandHeight = 22.0f;
-		constexpr float EditorTitleBarBrandSlotWidth = 30.0f;
-		constexpr float EditorCaptionButtonWidth = 46.0f;
-		constexpr float EditorTitleBarGap = 10.0f;
-		constexpr float EditorTitleBarMenuGap = 28.0f;
-		constexpr float EditorTitleBarTitleGap = 12.0f;
 
 		auto DockEnvironment(const MWindow& Primary) -> Dock::FEnvironment
 		{
@@ -538,17 +477,12 @@ namespace Durin::MainFrame
 			auto Owner = std::dynamic_pointer_cast<FAssetEditorToolkit>(Level);
 			if (!Owner || !Context.ContentBrowserTool) return false;
 			auto Shell = std::make_shared<FWorkspaceShell>(Context.Windows, *Context.LevelDock);
-			std::shared_ptr<ContentBrowser::IRetainedBrowser> Browser;
-			if (Context.HostPolicy.UsesRetainedBrowser())
-			{
-				Browser = Context.ContentBrowserTool->CreateRetainedBrowser();
-				if (!Browser) return false;
-			}
-			Shell->InitializeTools(Browser ? Context.Console : nullptr, *GEditor);
+			auto Browser = Context.ContentBrowserTool->CreateRetainedBrowser();
+			if (!Browser) return false;
+			Shell->InitializeTools(Context.Console, *GEditor);
 			if (!Shell->Mount(*Context.HostDock, std::move(Browser), Owner, DockEnvironment(*Context.Windows.Primary))) return false;
 			Context.Shell = std::move(Shell);
 			DURIN_INFO("Mounted Mona Level workspace.");
-			Context.Windows.HideTools();
 			return true;
 		}
 
@@ -587,53 +521,22 @@ namespace Durin::MainFrame
 			if (Context.Shell) Context.Shell->BeginFrame([&] { return DockEnvironment(*Context.Windows.Primary); });
 			if (std::exchange(ViewState.bResetHostDock, false) && Context.HostDock)
 			{
-				if (Context.Shell && Context.Shell->HasBrowser()) Context.Shell->ResetHost();
+				if (Context.Shell) Context.Shell->ResetHost();
 				else if (!Context.HostDock->Commit(DockEnvironment(*Context.Windows.Primary), {Dock::EAction::Reset}))
 					DURIN_WARN("Could not reset the host dock layout.");
 			}
-			if (std::exchange(ViewState.bResetLevelDock, false) && Context.Shell)
-				Context.Shell->Request({Dock::EAction::Reset});
-			// Native close can arrive during dispatch. Settle only at the UI boundary.
-			if (!Context.HasModalWindow() && std::exchange(Context.bHideToolsRequested, false) && !Context.Exit.IsPending()
-				&& !Editor.IsPlaying() && !Editors.GetNextCloseToolkit() && !Context.bToolsDragging)
+			if (Context.Shell)
 			{
-				auto Active = Editors.GetActiveAssetToolkit();
-				Context.Windows.HideTools();
-				if (!Active) Context.Windows.Primary->GetNativeWindow()->Focus();
-			}
-			// Service the shared controller even when Editor Tools will skip its ImGui frame.
-			ViewState.bRetainedConsole = Context.Shell && Context.Shell->HasConsole();
-			ViewState.bRetainedBrowser = Context.Shell && Context.Shell->HasBrowser();
-			if (ViewState.bRetainedBrowser)
-			{
-				using ERequest = FWorkspaceShell::EBrowserRequest;
-				auto Request = ERequest::None;
-				if (ViewState.RequestedDrawer == EMainFrameDrawerTool::ContentBrowser)
-				{
-					ViewState.RequestedDrawer.reset();
-					Request = ERequest::ToggleDrawer;
-				}
-				else if (ViewState.bRetainedConsole && ViewState.RequestedDrawer == EMainFrameDrawerTool::Console)
-				{
-					ViewState.RequestedDrawer.reset();
-					if (Context.Shell->ShowsConsoleWindow()) ViewState.bConsoleWindowRequested = true;
-					else Request = ERequest::ToggleConsole;
-				}
-				else if (ViewState.RequestedDrawer || ViewState.bActivityHistoryRequested) Request = ERequest::SwitchTool;
-				if (ViewState.bRetainedConsole && std::exchange(ViewState.bConsoleOpen, false))
-					ViewState.bConsoleWindowRequested = true;
-				if (ViewState.bConsoleWindowRequested) Request = ERequest::SwitchTool;
-				if (std::exchange(ViewState.bToggleDock, false)) Request = ERequest::ToggleDock;
-				if (std::exchange(ViewState.bContentBrowserOpen, false)) Request = ERequest::Reveal;
+				using ERequest = FWorkspaceShell::EDrawerRequest;
+				auto Request = std::exchange(ViewState.RequestedDrawer, ERequest::None);
+				if (Request == ERequest::None && ViewState.bActivityHistoryRequested) Request = ERequest::SwitchTool;
 				if (std::exchange(Context.bRevealContentBrowser, false)) Request = ERequest::Reveal;
-				if (Request != ERequest::None && Request != ERequest::SwitchTool) ViewState.Drawer.Reset();
-				Context.Shell->UpdateBrowser(Request, [&] { return DockEnvironment(*Context.Windows.Primary); });
-				ViewState.bRetainedBrowserVisible = Context.Shell->IsBrowsing();
-				ViewState.bRetainedBrowserDocked = Context.Shell->IsDocked();
-				if (!ViewState.bRetainedBrowserVisible) Context.ContentBrowserTool->TickWhenHidden();
+				Context.Shell->UpdateTools(Request, Editor, [&] { return DockEnvironment(*Context.Windows.Primary); });
+				ViewState.bBrowserVisible = Context.Shell->IsBrowsing();
+				ViewState.bBrowserDocked = Context.Shell->IsDocked();
+				if (!ViewState.bBrowserVisible) Context.ContentBrowserTool->Tick();
 				GetDefaultThumbnailManager().GetSharedPool().Tick(Editor.GetCapabilities().bRunTools);
 			}
-			if (Context.Shell) Context.Shell->UpdateTools(ViewState.bConsoleWindowRequested);
 
 			Context.AboutWindow.SettleClose();
 			if (std::exchange(ViewState.bAboutRequested, false) && !Editor.IsShutdownRequested())
@@ -676,7 +579,6 @@ namespace Durin::MainFrame
 			}
 			if (Context.SettingsWindow.IsOpen()) Context.SettingsView->Refresh();
 
-			// History belongs to the editor session, including a single-window ImGui launch.
 			Context.HistoryWindow.SettleClose();
 			if (std::exchange(ViewState.bActivityHistoryRequested, false))
 			{
@@ -691,19 +593,7 @@ namespace Durin::MainFrame
 			if (Context.HistoryWindow.IsOpen()) Context.ActivityHistory->Refresh();
 			ViewState.bConsoleDrawer = Context.Shell && Context.Shell->ShowsConsoleDrawer();
 			ViewState.bConsoleWindow = Context.Shell && Context.Shell->ShowsConsoleWindow();
-			const bool FallbackConsole = std::exchange(ViewState.bConsoleWindowRequested, false);
-			if (FallbackConsole) ViewState.bConsoleOpen = true;
-			// Decide visibility before the immediate backend samples its windows.
-			const auto& Tools = Context.Windows.Tools;
-			const bool Hidden = !Tools->GetNativeWindow()->IsVisible() || Tools->IsMinimized();
 			const auto Closing = Editors.GetNextCloseToolkit();
-			if (FallbackConsole || ViewState.RequestedDrawer || Context.bRevealContentBrowser)
-			{
-				if (Hidden && ViewState.RequestedDrawer) ViewState.Drawer.Reset();
-				Context.Windows.RevealTools();
-			}
-			if (!Tools->GetNativeWindow()->IsVisible() && !ViewState.bRetainedBrowser && Context.ContentBrowserTool)
-				Context.ContentBrowserTool->TickWhenHidden();
 			auto Session = Context.Shell ? Context.Shell->GetWorkspace() : nullptr;
 			if (Context.Shell) Context.Shell->PollDialog();
 			if (Session) Session->UpdatePanels();
@@ -740,8 +630,7 @@ namespace Durin::MainFrame
 				{
 					const auto Env = DockEnvironment(*Context.Windows.Primary);
 					const FFilePath Directory = FPaths::LaunchConfigsDir() + "MonaWorkspace";
-					Context.HostPolicy = FHostDockPolicy(std::getenv("DURIN_MONA_CONTENT_BROWSER"));
-					Context.HostDock.emplace(Directory / Context.HostPolicy.FileName(), Context.HostPolicy.MakeProfile(), Env);
+					Context.HostDock.emplace(Directory / "HostBrowser.dock", MakeHostDockProfile(), Env);
 					Context.LevelDock.emplace(Directory / "Level.dock", LevelEditor::MakeDockProfile(), Env);
 					for (auto* Settings : {&*Context.HostDock, &*Context.LevelDock})
 						if (Settings->IsProtected())
@@ -774,14 +663,6 @@ namespace Durin::MainFrame
 					BrowserSettings, &BrowserSettingsWarning)
 					&& !BrowserSettingsWarning.empty())
 					DURIN_WARN("{}", BrowserSettingsWarning);
-				Services.RevealTools = [&Context] { Context.Windows.RevealTools(); };
-				Services.ChooseMoveDirectory = [](std::string_view Initial) -> std::optional<std::string> {
-					if (!CanEditContent()) return {};
-					const auto Result = OpenFolderDialog({.Title = "Move Content", .InitialDirectory = std::string(Initial),
-						.bAllowUserInteraction = GEditor->GetCapabilities().bPresentWorkspace});
-					if (Result.Status != EFileDialogStatus::Selected) return {};
-					return Result.FilePath;
-				};
 				Services.AssetEditors = Context.AssetEditors;
 				auto* BrowserData = GEditor->GetEditorSubsystem<DContentBrowserDataSubsystem>();
 				if (!BrowserData || !BrowserData->GetActiveDataSource(FName("Asset"))
@@ -866,7 +747,6 @@ namespace Durin::MainFrame
 			if (Startup && !Browser)
 			{
 				Browser = FProjectBrowser::Create(false, Editor.GetStartupError());
-				Context.Windows.HideTools();
 				if (!Context.Windows.Primary->SetContent(Browser))
 				{
 					DURIN_ERROR("Could not mount startup project browser.");
@@ -964,52 +844,6 @@ namespace Durin::MainFrame
 			if (bExit) CompleteExit();
 		}
 
-		auto DrawLoadingState() -> void
-		{
-			ImGuiViewport* Viewport = ImGui::GetMainViewport();
-			ImGui::SetNextWindowPos(Viewport->WorkPos);
-			ImGui::SetNextWindowSize(Viewport->WorkSize);
-			ImGui::SetNextWindowViewport(Viewport->ID);
-			const ImGuiWindowFlags Flags = ImGuiWindowFlags_NoDocking
-				| ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoTitleBar
-				| ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoResize
-				| ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoBringToFrontOnFocus
-				| ImGuiWindowFlags_NoNavFocus;
-			ImGui::Begin("###Durin.Editor.LoadingHost", nullptr, Flags);
-			const auto Origin = ImGui::GetCursorPos();
-			const auto Available = ImGui::GetContentRegionAvail();
-			const float Width = std::min(Available.x, MonaImGui::ScaleUI(360.0f));
-			const float Left = Origin.x + (Available.x - Width) * 0.5f;
-			ImGui::SetCursorPosY(Origin.y + std::max(0.0f, (Available.y - MonaImGui::ScaleUI(100.0f)) * 0.5f));
-			for (const char* Text : {"Starting editor...", "Loading project workspace..."})
-			{
-				ImGui::SetCursorPosX(Left + std::max(0.0f, (Width - ImGui::CalcTextSize(Text).x) * 0.5f));
-				ImGui::TextUnformatted(Text);
-				ImGui::Spacing();
-			}
-			ImGui::SetCursorPosX(Left);
-			ImGui::ProgressBar(-1.0f - static_cast<float>(ImGui::GetTime()), {Width, MonaImGui::ScaleUI(8.0f)}, "");
-			ImGui::End();
-		}
-
-		auto BuildDefaultMainFrameLayout(
-			ImGuiID DockSpaceId,
-			const ImVec2& DockSpaceSize
-		) -> void
-		{
-			ImGui::DockBuilderRemoveNode(DockSpaceId);
-			ImGui::DockBuilderAddNode(DockSpaceId, ImGuiDockNodeFlags_DockSpace | ImGuiDockNodeFlags_NoWindowMenuButton);
-			ImGui::DockBuilderSetNodeSize(DockSpaceId, DockSpaceSize);
-			if (auto* Node = ImGui::DockBuilderGetNode(DockSpaceId)) Node->WindowClass = EditorToolsDock::WindowClass();
-			ImGuiID CenterDockId = DockSpaceId;
-			ImGuiID ToolDockId = 0;
-			ImGui::DockBuilderSplitNode(
-				DockSpaceId, ImGuiDir_Down, 0.28f, &ToolDockId, &CenterDockId);
-			ImGui::DockBuilderDockWindow(
-				"Content Browser###Durin.EditorHost.ContentBrowser", ToolDockId);
-			ImGui::DockBuilderFinish(DockSpaceId);
-		}
-
 		auto ObserveMainWindowState(FMainFrameSettings& Settings, const MWindow& RootWindow) -> void
 		{
 			const bool bMaximized = RootWindow.IsMaximized();
@@ -1020,528 +854,6 @@ namespace Durin::MainFrame
 			Settings.SetWindowMaximized(bMaximized);
 			Settings.SetVSyncEnabled(bVSync);
 			Settings.Save();
-		}
-
-		auto DrawToolsMenu(FMainFrameViewState& View) -> void
-		{
-			if (!ImGui::BeginMenu("Tools")) return;
-			View.Item("Project Asset Upgrade...", "Upgrade");
-			ImGui::EndMenu();
-		}
-
-		auto DrawOpenEditorsMenu(DAssetEditorSubsystem& AssetEditors) -> void
-		{
-			if (!ImGui::BeginMenu("Editors")) return;
-			for (const auto& Toolkit : FToolkitManager::Get().GetToolkits(&AssetEditors))
-			{
-				const auto Name = Toolkit->GetEditorName().ToString();
-				const auto Label = Name + " - " + Toolkit->GetEditorDisplayName()
-					+ (Toolkit->GetOpenMethod() == EAssetOpenMethod::View ? " (View)" : "")
-					+ (Toolkit->GetInstanceKey().empty() ? "" : " [" + std::string(Toolkit->GetInstanceKey()) + "]");
-				if (ImGui::MenuItem(Label.c_str(), nullptr, AssetEditors.GetActiveAssetToolkit() == Toolkit)) Toolkit->FocusWindow();
-			}
-			ImGui::EndMenu();
-		}
-
-		auto DrawWorkspaceMenus(
-			DAssetEditorSubsystem& AssetEditors,
-			const std::shared_ptr<FAssetEditorToolkit>& ActiveWorkspace,
-			FMainFrameViewState& ViewState) -> void
-		{
-			if (ImGui::BeginMenu("File"))
-			{
-				const auto Owner = ViewState.CaptureMenu(ActiveWorkspace);
-				ViewState.Item("Export");
-				if (Owner)
-				{
-					const auto& Commands = Owner->GetHistoryCommands();
-					MonaImGui::CommandMenuItem("Save Current", *Commands.Actions, Commands.Save, ViewState.MenuCurrent);
-				}
-				else ImGui::MenuItem("Save Current", nullptr, false, false);
-				ViewState.Item("SaveAll");
-				ImGui::Separator();
-				if (ImGui::BeginMenu("Recent Assets"))
-				{
-					for (const auto& Target : AssetEditors.GetRecentAssets())
-						if (ImGui::MenuItem(Target.AssetPath.ToString().c_str()))
-						{
-							const auto* Definition = FAssetDefinitionRegistry::Get().GetAssetDefinitionForClass(Target.AssetClassName);
-							if (!Definition) continue;
-							TStrongObjectPtr<const DAssetDefinition> DefinitionLifetime(Definition);
-							FAssetActivateArgs Args{.AssetEditors = &AssetEditors, .Assets = {Target}};
-							Args.Assets = Definition->PrepareToActivateAssets(Args);
-							if (Args.Assets.empty()) continue;
-							if (!AssetEditors.OpenAssets({.AssetEditors = &AssetEditors, .Assets = std::move(Args.Assets)}))
-								if (auto* Editor = AssetEditors.GetEditor()) Editor->GetNotificationManager().Post({.Type = ENotificationType::Warning,
-									.Message = "The recent asset could not be opened.", .Details = Target.AssetPath.ToString()});
-						}
-					ImGui::EndMenu();
-				}
-				ImGui::EndMenu();
-			}
-			if (ImGui::BeginMenu("Edit"))
-			{
-				const auto Owner = ViewState.CaptureMenu(ActiveWorkspace);
-				const auto UndoDescription = Owner ? Owner->GetUndoDescription() : std::string{};
-				const auto RedoDescription = Owner ? Owner->GetRedoDescription() : std::string{};
-				const std::string UndoLabel = UndoDescription.empty() ? "Undo" : std::format("Undo {}", UndoDescription);
-				const std::string RedoLabel = RedoDescription.empty() ? "Redo" : std::format("Redo {}", RedoDescription);
-				if (Owner)
-				{
-					const auto& History = Owner->GetHistoryCommands();
-					MonaImGui::CommandMenuItem(UndoLabel.c_str(), *History.Actions, History.Undo, ViewState.MenuCurrent);
-					MonaImGui::CommandMenuItem(RedoLabel.c_str(), *History.Actions, History.Redo, ViewState.MenuCurrent);
-				}
-				else
-				{
-					ImGui::MenuItem("Undo", nullptr, false, false);
-					ImGui::MenuItem("Redo", nullptr, false, false);
-				}
-				ImGui::Separator();
-				ViewState.Item("Plugins");
-				ViewState.Item("Preferences");
-				ViewState.Item("ProjectSettings");
-				ImGui::EndMenu();
-			}
-			DrawToolsMenu(ViewState);
-			if (ImGui::BeginMenu("Window"))
-			{
-				DrawOpenEditorsMenu(AssetEditors);
-				ImGui::Separator();
-				ViewState.Item("Browser");
-				ViewState.Item("ContentDrawer");
-				ViewState.Item("Console");
-				ViewState.Item("Python");
-				ViewState.Item("Activity");
-				if (const auto Owner = ViewState.CaptureMenu(ActiveWorkspace))
-				{
-					ImGui::Separator();
-					if (ImGui::MenuItem("Reset Active Editor Layout") && ViewState.MenuCurrent())
-					{
-						if (Owner->GetToolkitMode() == EToolkitMode::WorldCentric) ViewState.bResetLevelDock = true;
-						else Owner->ResetLayout();
-					}
-				}
-				ImGui::Separator();
-				ViewState.Item("ResetHost");
-				ImGui::EndMenu();
-			}
-			if (ImGui::BeginMenu("Help"))
-			{
-				ViewState.Item("About");
-				ImGui::EndMenu();
-			}
-		}
-
-		auto DrawCustomEditorTitleBar(
-			DAssetEditorSubsystem& AssetEditors,
-			MWindow& RootWindow,
-			const FRHITexture* BrandTexture,
-			bool bDrawWorkspaceMenus,
-			FMainFrameViewState& ViewState) -> void
-		{
-			const float BarHeight = MonaImGui::ScaleUI(EditorTitleBarHeight);
-			const float ButtonWidth = MonaImGui::ScaleUI(EditorCaptionButtonWidth);
-			const float VerticalPadding = std::max(0.0f, (BarHeight - ImGui::GetFontSize()) * 0.5f);
-			ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(MonaImGui::ScaleUI(EditorTitleBarGap), VerticalPadding));
-			if (!ImGui::BeginMainMenuBar())
-			{
-				ImGui::PopStyleVar();
-				return;
-			}
-
-			ImGuiViewport* Viewport = ImGui::GetMainViewport();
-			ImDrawList* DrawList = ImGui::GetWindowDrawList();
-			const ImVec2 BarMin = ImGui::GetWindowPos();
-			const ImVec2 BarMax(BarMin.x + ImGui::GetWindowWidth(), BarMin.y + ImGui::GetWindowHeight());
-			const FWindowTitleBarPlatformMetrics PlatformMetrics = RootWindow.GetTitleBarPlatformMetrics();
-			const float NativeControlEndX = BarMin.x + static_cast<float>(PlatformMetrics.NativeControlExclusion.MaxX);
-			const float CaptionStartX = PlatformMetrics.bNativeWindowControls
-				? BarMax.x : BarMax.x - ButtonWidth * 3.0f;
-			if (PlatformMetrics.bNativeWindowControls && ImGui::GetCursorScreenPos().x < NativeControlEndX)
-			{
-				ImGui::SetCursorScreenPos({NativeControlEndX, ImGui::GetCursorScreenPos().y});
-			}
-			const float BrandHeight = MonaImGui::ScaleUI(EditorTitleBarBrandHeight);
-			const float BrandWidth = BrandHeight;
-			const float BrandSlotWidth = MonaImGui::ScaleUI(EditorTitleBarBrandSlotWidth);
-			const ImVec2 BrandSlotMin = ImGui::GetCursorScreenPos();
-			const ImVec2 BrandMin(
-				std::round(BrandSlotMin.x),
-				std::round(BarMin.y + (BarMax.y - BarMin.y - BrandHeight) * 0.5f));
-			DrawEditorBrandMark(DrawList, BrandTexture, BrandMin, BrandHeight);
-			ImGui::Dummy(ImVec2(BrandSlotWidth, 0.0f));
-			ImGui::SameLine(0.0f, 0.0f);
-
-			const std::string WindowTitle = RootWindow.GetTitle();
-			const float RequiredMenuWidth = bDrawWorkspaceMenus ? MonaImGui::ScaleUI(265.0f) : 0.0f;
-			const float MenuGap = MonaImGui::ScaleUI(EditorTitleBarMenuGap);
-			const float AvailableTitleWidth = CaptionStartX - ImGui::GetCursorScreenPos().x
-				- RequiredMenuWidth - MonaImGui::ScaleUI(56.0f) - MenuGap;
-			bool bDrewTitle = false;
-			if (AvailableTitleWidth >= MonaImGui::ScaleUI(148.0f))
-			{
-				const ImVec2 TitleCursor = ImGui::GetCursorScreenPos();
-				constexpr std::string_view BrandName = "Durin";
-				const bool bHasBrandPrefix = WindowTitle.starts_with(BrandName);
-				std::string_view ProjectName = bHasBrandPrefix
-					? std::string_view(WindowTitle).substr(BrandName.size()) : std::string_view(WindowTitle);
-				if (ProjectName.starts_with(" - ")) ProjectName.remove_prefix(3);
-				else
-				{
-					while (!ProjectName.empty() && (ProjectName.front() == ' ' || ProjectName.front() == '-'))
-						ProjectName.remove_prefix(1);
-				}
-				ImFont* BrandFont = MonaImGui::GetMediumUIFont();
-				ImFont* BodyFont = ImGui::GetFont();
-				const float FontSize = ImGui::GetFontSize();
-				const float BrandFontSize = MonaImGui::QuantizeDynamicFontSize(FontSize * 0.95f);
-				const float ProjectFontSize = MonaImGui::QuantizeDynamicFontSize(FontSize * 0.9f);
-				const ImVec2 TitlePosition(
-					TitleCursor.x,
-					std::round(BarMin.y + (BarMax.y - BarMin.y - FontSize) * 0.5f));
-				const float BrandBaselineOffset = BodyFont->GetFontBaked(FontSize)->Ascent
-					- BrandFont->GetFontBaked(BrandFontSize)->Ascent;
-				const float ProjectBaselineOffset = BodyFont->GetFontBaked(FontSize)->Ascent
-					- BodyFont->GetFontBaked(ProjectFontSize)->Ascent;
-				const float BrandWidth = BrandFont->CalcTextSizeA(
-					BrandFontSize, FLT_MAX, 0.0f, BrandName.data(), BrandName.data() + BrandName.size()).x;
-				const float TitleGap = MonaImGui::ScaleUI(EditorTitleBarTitleGap);
-				const float ProjectOffset = BrandWidth + TitleGap * 2.0f + 1.0f;
-				const float ProjectWidth = ProjectName.empty() ? 0.0f : BodyFont->CalcTextSizeA(
-					ProjectFontSize, FLT_MAX, 0.0f, ProjectName.data(), ProjectName.data() + ProjectName.size()).x;
-				const float TitleWidth = ProjectName.empty() ? BrandWidth : ProjectOffset + ProjectWidth;
-				const float DrawWidth = std::min(TitleWidth, AvailableTitleWidth);
-				const ImVec4 ClipRect(
-					TitlePosition.x, BarMin.y, TitlePosition.x + DrawWidth, BarMax.y);
-				const ImU32 TitleColor = ImGui::GetColorU32(ImGuiCol_Text);
-				DrawList->AddText(
-					BrandFont, BrandFontSize, TitlePosition + ImVec2(0.0f, BrandBaselineOffset), TitleColor,
-					BrandName.data(), BrandName.data() + BrandName.size(), 0.0f, &ClipRect);
-				if (!ProjectName.empty())
-				{
-					const float SeparatorX = TitlePosition.x + BrandWidth + TitleGap;
-					if (SeparatorX < ClipRect.z)
-					{
-						const float SeparatorHalfHeight = MonaImGui::ScaleUI(8.0f);
-						const float SeparatorCenterY = std::round((BarMin.y + BarMax.y) * 0.5f);
-						DrawList->AddLine(
-							{SeparatorX, SeparatorCenterY - SeparatorHalfHeight},
-							{SeparatorX, SeparatorCenterY + SeparatorHalfHeight},
-							ImGui::GetColorU32(ImGuiCol_Separator));
-					}
-					DrawList->AddText(
-						BodyFont, ProjectFontSize,
-						TitlePosition + ImVec2(ProjectOffset, ProjectBaselineOffset),
-						ImGui::GetColorU32(ImGuiCol_TextDisabled), ProjectName.data(),
-						ProjectName.data() + ProjectName.size(), 0.0f, &ClipRect);
-				}
-				ImGui::Dummy(ImVec2(DrawWidth, 0.0f));
-				ImGui::SameLine(0.0f, 0.0f);
-				bDrewTitle = true;
-			}
-			if (bDrewTitle)
-			{
-				ImGui::Dummy(ImVec2(MenuGap, 0.0f));
-				ImGui::SameLine(0.0f, 0.0f);
-			}
-
-			const float FirstMenuX = ImGui::GetCursorScreenPos().x;
-			std::shared_ptr<FAssetEditorToolkit> ActiveWorkspace;
-			ActiveWorkspace = AssetEditors.GetActiveAssetToolkit();
-			if (bDrawWorkspaceMenus)
-			{
-				DrawWorkspaceMenus(
-					AssetEditors, ActiveWorkspace, ViewState);
-			}
-			const float MenuEndX = ImGui::GetCursorScreenPos().x;
-
-			const FWindowTitleBarInteractionState Interaction = RootWindow.GetTitleBarInteractionState();
-			const ImU32 TextColor = ImGui::GetColorU32(
-				Interaction.bFocused ? ImGuiCol_Text : ImGuiCol_TextDisabled);
-			const auto DrawCaptionButton = [&](int32 Index, EWindowTitleBarHitTest Part) {
-				const ImVec2 Min(CaptionStartX + ButtonWidth * static_cast<float>(Index), BarMin.y);
-				const ImVec2 Max(Min.x + ButtonWidth, BarMax.y);
-				const bool bHovered = Interaction.HoveredPart == Part;
-				const bool bPressed = Interaction.PressedPart == Part;
-				if (bHovered || bPressed)
-				{
-					const ImU32 Background = Part == EWindowTitleBarHitTest::Close
-						? MonaImGui::GetThemeColorU32(MonaImGui::EUIThemeColor::Error)
-						: ImGui::GetColorU32(bPressed ? ImGuiCol_ButtonActive : ImGuiCol_ButtonHovered);
-					DrawList->AddRectFilled(Min, Max, Background);
-				}
-				const ImVec2 Center((Min.x + Max.x) * 0.5f, (Min.y + Max.y) * 0.5f);
-				const float Radius = MonaImGui::ScaleUI(5.0f);
-				if (Part == EWindowTitleBarHitTest::Minimize)
-					DrawList->AddLine({Center.x - Radius, Center.y + Radius * 0.45f}, {Center.x + Radius, Center.y + Radius * 0.45f}, TextColor, 1.0f);
-				else if (Part == EWindowTitleBarHitTest::Maximize)
-				{
-					if (Interaction.bMaximized)
-					{
-						DrawList->AddRect({Center.x - Radius + 2.0f, Center.y - Radius}, {Center.x + Radius, Center.y + Radius - 2.0f}, TextColor);
-						DrawList->AddRect({Center.x - Radius, Center.y - Radius + 2.0f}, {Center.x + Radius - 2.0f, Center.y + Radius}, TextColor);
-					}
-					else DrawList->AddRect({Center.x - Radius, Center.y - Radius}, {Center.x + Radius, Center.y + Radius}, TextColor);
-				}
-				else
-				{
-					DrawList->AddLine({Center.x - Radius, Center.y - Radius}, {Center.x + Radius, Center.y + Radius}, TextColor, 1.0f);
-					DrawList->AddLine({Center.x + Radius, Center.y - Radius}, {Center.x - Radius, Center.y + Radius}, TextColor, 1.0f);
-				}
-			};
-			if (!PlatformMetrics.bNativeWindowControls)
-			{
-				DrawCaptionButton(0, EWindowTitleBarHitTest::Minimize);
-				DrawCaptionButton(1, EWindowTitleBarHitTest::Maximize);
-				DrawCaptionButton(2, EWindowTitleBarHitTest::Close);
-			}
-			DrawList->AddLine(
-				{BarMin.x, BarMax.y - 1.0f}, {BarMax.x, BarMax.y - 1.0f},
-				ImGui::GetColorU32(ImGuiCol_Separator));
-
-			static uint64 LayoutGeneration = 1;
-			const auto ToClientX = [&](float ScreenX) { return static_cast<int32>(std::round(ScreenX - Viewport->Pos.x)); };
-			const int32 ClientHeight = static_cast<int32>(std::round(BarMax.y - Viewport->Pos.y));
-			FWindowTitleBarLayout Layout;
-			Layout.Generation = ++LayoutGeneration;
-			Layout.bValid = true;
-			Layout.Height = ClientHeight;
-			Layout.MinimumWindowWidth = static_cast<int32>(std::ceil(MonaImGui::ScaleUI(640.0f)));
-			const int32 LeadingDragX = PlatformMetrics.bNativeWindowControls
-				? PlatformMetrics.NativeControlExclusion.MaxX : 0;
-			if (ToClientX(FirstMenuX) > LeadingDragX)
-				Layout.DragRegions.push_back({LeadingDragX, 0, ToClientX(FirstMenuX), ClientHeight});
-			if (CaptionStartX > MenuEndX) Layout.DragRegions.push_back({ToClientX(MenuEndX), 0, ToClientX(CaptionStartX), ClientHeight});
-			if (!PlatformMetrics.bNativeWindowControls)
-			{
-				Layout.MinimizeRegion = {ToClientX(CaptionStartX), 0, ToClientX(CaptionStartX + ButtonWidth), ClientHeight};
-				Layout.MaximizeRegion = {ToClientX(CaptionStartX + ButtonWidth), 0, ToClientX(CaptionStartX + ButtonWidth * 2.0f), ClientHeight};
-				Layout.CloseRegion = {ToClientX(CaptionStartX + ButtonWidth * 2.0f), 0, ToClientX(BarMax.x), ClientHeight};
-			}
-			RootWindow.PublishTitleBarLayout(Layout);
-
-			ImGui::EndMainMenuBar();
-			ImGui::PopStyleVar();
-		}
-
-		auto DrawMainFrame(
-			DAssetEditorSubsystem& AssetEditors,
-			MWindow& RootWindow,
-			FMainFrameViewState& ViewState,
-			ContentBrowser::IContentBrowserTool& ContentBrowserTool,
-			FConsolePanel& Console,
-			FEditorNotificationOverlay& Activity
-		) -> void
-		{
-			ImGuiViewport* Viewport = ImGui::GetMainViewport();
-			ImGui::SetNextWindowPos(Viewport->WorkPos);
-			ImGui::SetNextWindowSize(Viewport->WorkSize);
-			ImGui::SetNextWindowViewport(Viewport->ID);
-			ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.0f);
-			ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
-			ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
-			const bool bCustomTitleBar = RootWindow.GetEffectiveWindowDecorationMode() == EWindowDecorationMode::CustomTitleBar;
-			const ImGuiWindowFlags MainFrameFlags = ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoSavedSettings |
-				ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoResize |
-				ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoBringToFrontOnFocus | ImGuiWindowFlags_NoNavFocus |
-				(bCustomTitleBar ? ImGuiWindowFlags_None : ImGuiWindowFlags_MenuBar);
-			ImGui::Begin("###Durin.Editor.WorkspaceHost", nullptr, MainFrameFlags);
-			ImGui::PopStyleVar(3);
-
-			std::shared_ptr<FAssetEditorToolkit> ActiveWorkspace;
-			ActiveWorkspace = AssetEditors.GetActiveAssetToolkit();
-			const auto Actions = ActiveWorkspace ? ActiveWorkspace->GetHistoryCommands().Actions : ViewState.Application;
-			const auto Current = Actions->CaptureTarget();
-			if (!bCustomTitleBar && ImGui::BeginMenuBar())
-			{
-				DrawWorkspaceMenus(
-					AssetEditors, ActiveWorkspace, ViewState);
-				ImGui::EndMenuBar();
-			}
-			ImVec2 DockSpaceSize = ImGui::GetContentRegionAvail();
-			if (GEditor)
-				DockSpaceSize.y = std::max(
-					0.0f, DockSpaceSize.y - Activity.GetStatusBarHeight());
-			const ImVec2 DrawerAnchorMin = ImGui::GetCursorScreenPos();
-			const ImVec2 DrawerAnchorMax = DrawerAnchorMin + DockSpaceSize;
-			const ImGuiID DockSpaceId = EditorToolsDock::Id();
-			const bool bNeedsDefaultLayout = ImGui::DockBuilderGetNode(DockSpaceId) == nullptr;
-			if (bNeedsDefaultLayout || ViewState.bResetMainFrameLayoutRequested)
-			{
-				// DockBuilder must finish before DockSpace submission so the new tree retains this frame's host window.
-				BuildDefaultMainFrameLayout(DockSpaceId, DockSpaceSize);
-				ViewState.bContentBrowserOpen = false;
-				ViewState.bConsoleOpen = false;
-				ViewState.Drawer.Reset();
-				ViewState.DrawerTool = EMainFrameDrawerTool::ContentBrowser;
-				ViewState.bResetMainFrameLayoutRequested = false;
-			}
-			const ImVec2 MainFrameItemSpacing(
-				ImGui::GetStyle().ItemSpacing.x, 0.0f);
-			ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, MainFrameItemSpacing);
-			EditorToolsDock::Submit(DockSpaceSize);
-			ImGui::PopStyleVar();
-
-			bool bBrowserSubmitted = false;
-			bool bConsoleSubmitted = false;
-			if (std::exchange(ViewState.bFocusContentBrowser, false))
-			{
-				ViewState.bContentBrowserOpen = true;
-				ContentBrowserTool.RequestFocus();
-				ImGui::SetNextWindowFocus();
-			}
-			const bool bAllowAssetMutation = CanEditContent();
-			if (!ViewState.bRetainedBrowser && ViewState.bContentBrowserOpen)
-			{
-				const bool bVisible = ImGui::Begin(
-					"Content Browser###Durin.EditorHost.ContentBrowser",
-					&ViewState.bContentBrowserOpen);
-				if (bVisible)
-				{
-					ContentBrowserTool.DrawContents(bAllowAssetMutation);
-					bBrowserSubmitted = true;
-				}
-				ImGui::End();
-			}
-
-			if (ViewState.bConsoleOpen)
-			{
-				const bool bVisible = ImGui::Begin(
-					"Console###Durin.EditorHost.Console", &ViewState.bConsoleOpen);
-				if (bVisible)
-				{
-					Console.DrawContents();
-					bConsoleSubmitted = true;
-				}
-				ImGui::End();
-			}
-
-			if (GEditor)
-			{
-				EEditorStatusBarAction Selected = EEditorStatusBarAction::None;
-				if (ViewState.Application->IsActionChecked(ViewState.Command("ContentDrawer")))
-					Selected = EEditorStatusBarAction::ContentBrowser;
-				else if (ViewState.Application->IsActionChecked(ViewState.Command("ConsoleDrawer")))
-					Selected = EEditorStatusBarAction::Console;
-				const EEditorStatusBarAction Action = Activity.DrawStatusBar(
-					GEditor->GetNotificationManager(), Selected,
-					Console.GetUnreadImportantRecordCount());
-				const auto ToggleDrawer = [&](EMainFrameDrawerTool Tool) {
-					const bool bDocked = Tool == EMainFrameDrawerTool::Console
-						? ViewState.bConsoleOpen : ViewState.bContentBrowserOpen;
-					if (bDocked)
-					{
-						ImGui::SetWindowFocus(Tool == EMainFrameDrawerTool::Console
-							? "Console###Durin.EditorHost.Console"
-							: "Content Browser###Durin.EditorHost.ContentBrowser");
-						if (Tool == EMainFrameDrawerTool::Console) Console.RequestInputFocus();
-						else ContentBrowserTool.RequestFocus();
-						return;
-					}
-					if (ViewState.Drawer.IsOpen() && ViewState.DrawerTool == Tool)
-						ViewState.Drawer.Close();
-					else
-					{
-						ViewState.DrawerTool = Tool;
-						ViewState.Drawer.Open();
-						if (Tool == EMainFrameDrawerTool::Console)
-						{
-							Console.RequestInputFocus();
-							Console.RequestScrollToLatest();
-						}
-						else ContentBrowserTool.RequestFocus();
-					}
-				};
-				switch (Action)
-				{
-				case EEditorStatusBarAction::ContentBrowser:
-					ViewState.Application->TryExecuteAction(ViewState.Command("ContentDrawer")); break;
-				case EEditorStatusBarAction::Console:
-					ViewState.Application->TryExecuteAction(ViewState.Command("ConsoleDrawer")); break;
-				case EEditorStatusBarAction::ActivityHistory:
-					ViewState.Application->TryExecuteAction(ViewState.Command("Activity")); break;
-				case EEditorStatusBarAction::None: break;
-				}
-				// Reappearing toolkit windows take focus later in this frame. Let them
-				// restore their tabs before opening a drawer that dismisses on focus loss.
-				if (!ImGui::IsWindowAppearing() &&
-					(!ViewState.bRetainedBrowser || ViewState.RequestedDrawer != EMainFrameDrawerTool::ContentBrowser) &&
-					(!ViewState.bRetainedConsole || ViewState.RequestedDrawer != EMainFrameDrawerTool::Console))
-					if (auto Tool = std::exchange(ViewState.RequestedDrawer, std::nullopt)) ToggleDrawer(*Tool);
-			}
-
-			if (ViewState.Drawer.IsOpen() || ViewState.Drawer.IsVisible())
-			{
-				const MonaImGui::FBottomDrawerConfig Config{
-					.Id = "Editor Bottom Drawer###Durin.EditorHost.BottomDrawer",
-					.AnchorMin = DrawerAnchorMin,
-					.AnchorMax = DrawerAnchorMax,
-					.bDismissOnFocusLoss = true,
-					.bDismissWhenDragLeavesBounds = true,
-				};
-				const ImVec2 DrawerPadding(
-					ImGui::GetStyle().WindowPadding.x, 0.0f);
-				ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, DrawerPadding);
-				const bool bDrawerVisible = MonaImGui::BeginBottomDrawer(Config, ViewState.Drawer);
-				ImGui::PopStyleVar();
-				if (bDrawerVisible)
-				{
-					const bool bConsole = ViewState.DrawerTool == EMainFrameDrawerTool::Console;
-					ImGui::AlignTextToFramePadding();
-					ImGui::TextUnformatted(bConsole ? "Console" : "Content Browser");
-					const char* DockLabel = "Dock in Layout";
-					const float DockButtonWidth = ImGui::CalcTextSize(DockLabel).x
-						+ ImGui::GetStyle().FramePadding.x * 2.0f;
-					const float CloseButtonWidth = ImGui::GetFrameHeight();
-					ImGui::SameLine(std::max(ImGui::GetCursorPosX(),
-						ImGui::GetWindowContentRegionMax().x - DockButtonWidth
-							- ImGui::GetStyle().ItemSpacing.x - CloseButtonWidth));
-					const bool bDock = ImGui::Button(DockLabel);
-					ImGui::SameLine();
-					const bool bClose = ImGui::Button(
-						Icons::Close, ImVec2(CloseButtonWidth, 0.0f));
-					if (ImGui::IsItemHovered()) ImGui::SetTooltip("Close drawer");
-					ImGui::Separator();
-					const ImVec2 DrawerWindowPos = ImGui::GetWindowPos();
-					const ImVec2 DrawerWindowSize = ImGui::GetWindowSize();
-					const ImVec2 ContentPos = ImGui::GetCursorScreenPos();
-					const float ContentHeight = std::max(
-						0.0f, DrawerWindowPos.y + DrawerWindowSize.y - ContentPos.y);
-					const bool bDrawContent = ImGui::BeginChild(
-						"##EditorBottomDrawerContent", ImVec2(0.0f, ContentHeight),
-						ImGuiChildFlags_None,
-						ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
-					if (bDrawContent && bConsole && !bConsoleSubmitted)
-					{
-						Console.DrawContents();
-						bConsoleSubmitted = true;
-					}
-					else if (bDrawContent && !bConsole && !bBrowserSubmitted)
-					{
-						ContentBrowserTool.DrawContents(bAllowAssetMutation);
-						bBrowserSubmitted = true;
-					}
-					ImGui::EndChild();
-					MonaImGui::EndBottomDrawer(ViewState.Drawer);
-					if (bClose) ViewState.Drawer.Close();
-					if (bDock)
-					{
-						if (bConsole) ViewState.bConsoleOpen = true;
-						else ViewState.bContentBrowserOpen = true;
-						ViewState.Drawer.Reset();
-					}
-				}
-			}
-			if (!bBrowserSubmitted && !ViewState.bRetainedBrowser) ContentBrowserTool.TickWhenHidden();
-			ContentBrowserTool.DispatchHostPresenters(ContentBrowser::EHostPhase::Draw, bAllowAssetMutation);
-
-			// Focused panels claim local chords before workspace and application fallback.
-			if ((!Current || Current()) && MonaImGui::HasCommandFocus()) MonaImGui::RouteCommands(*Actions);
-			if (GEditor)
-				Activity.DrawToasts(GEditor->GetNotificationManager());
-
-			ImGui::End();
 		}
 	}
 
@@ -1618,14 +930,9 @@ namespace Durin
 			}
 			return std::shared_ptr<IToolkitHost>(std::make_shared<FMainFrameToolkitHost>(Weak, Args.ToolkitMode));
 		});
-		Context.BrandTexture = std::make_unique<FEditorBrandTexture>();
-		std::string BrandTextureError;
-		if (!Context.BrandTexture->Load(BrandTextureError))
-			DURIN_WARN("Could not load the editor branding texture: {}", BrandTextureError);
-		Context.Console = std::make_shared<FConsolePanel>(Editor);
+		Context.Console = std::make_shared<FConsoleSession>(Editor);
 		Context.PythonScripts = std::make_unique<FPythonScriptPanel>(Editor);
-		Context.Activity = std::make_unique<FEditorNotificationOverlay>();
-		Context.Activity->Tick(Editor.GetNotificationManager(), *Editor.GetTransactor());
+		Context.TransactionFeedback.Bind(Editor.GetNotificationManager(), *Editor.GetTransactor());
 
 		const std::weak_ptr<FMainFrameContext> WeakContext =
 			MainFrameContext;
@@ -1636,9 +943,6 @@ namespace Durin
 				if (!Editors || !Editors->GetNextCloseToolkit()) Context->Exit.Request();
 			}
 		});
-		Context.Windows.Tools->SetCloseRequestHandler([WeakContext] {
-			if (const auto Context = WeakContext.lock()) Context->bHideToolsRequested = true;
-		});
 		Context.Windows.Primary->SetCommandSource([WeakContext]() -> std::shared_ptr<const FMonaUICommandList> {
 			auto Owner = WeakContext.lock();
 			if (!Owner || Owner->Exit.IsPending() || (Owner->Shell && Owner->Shell->HasDialog()) || !Owner->LevelEditorModule
@@ -1648,59 +952,9 @@ namespace Durin
 			return Active ? Active->GetHistoryCommands().Actions : Editors->GetApplicationCommands();
 		});
 		Context.View = std::make_shared<FMainFrameViewState>(MainFrameContext);
-		auto DrawImmediate = [WeakContext]() {
-			auto* Editor = GEditor;
-			if (!Editor) return;
-			if (Editor->IsShutdownRequested()) return;
-			const std::shared_ptr<FMainFrameContext> Context =
-				WeakContext.lock();
-			if (!Context) return;
-			auto& ViewState = *Context->View;
-			const bool bReadyWorkspace = Editor->GetCapabilities().bPresentWorkspace
-				&& Context->bHasProject && Context->LevelEditorModule
-				&& Context->ContentBrowserTool;
-			const FRHITexture* BrandTexture = Context->BrandTexture->UpdateAndGetTexture();
-			if (Context->Windows.Tools->GetEffectiveWindowDecorationMode() == EWindowDecorationMode::CustomTitleBar)
-			{
-				DrawCustomEditorTitleBar(
-					*Context->AssetEditors.Get(),
-					*Context->Windows.Tools,
-					BrandTexture,
-					bReadyWorkspace,
-					ViewState);
-			}
-			if (bReadyWorkspace)
-			{
-				ViewState.bFocusContentBrowser = std::exchange(Context->bRevealContentBrowser, false);
-				DrawMainFrame(
-					*Context->AssetEditors.Get(),
-					*Context->Windows.Tools,
-					ViewState,
-					*Context->ContentBrowserTool,
-					*Context->Console,
-					*Context->Activity);
-				if (!ViewState.bRetainedBrowser) GetDefaultThumbnailManager().GetSharedPool().Tick(Editor->GetCapabilities().bRunTools);
-				return;
-			}
-			DrawLoadingState();
-		};
-		if (!Context.Windows.SetToolsDrawCallback([WeakContext, Draw = std::move(DrawImmediate)] {
-			Draw();
-			if (const auto Host = WeakContext.lock())
-			{
-				Host->bToolsModal = ImGui::GetTopMostPopupModal() != nullptr;
-				Host->bToolsDragging = ImGui::GetDragDropPayload() != nullptr;
-			}
-		})) return false;
-
 		Profiling::RecordStartupMilestone(Profiling::EStartupMilestone::NativeViewportReady);
 		Profiling::ArmEditorShellFirstPresent();
-		if (!Context.bHasProject)
-		{
-			Context.Windows.HideTools();
-			Context.Windows.Primary->ShowWindow();
-		}
-		else Context.Windows.Show();
+		Context.Windows.Primary->ShowWindow();
 		return true;
 	}
 
@@ -1819,7 +1073,7 @@ namespace Durin
 			TickProjectBrowser(*Context, *Editor, *Editors);
 			TickWorkspace(*Context, *Context->View, *Editor, *Editors);
 			if (Context->ContentBrowserTool && !Editor->IsShutdownRequested())
-				Context->ContentBrowserTool->DispatchHostPresenters(ContentBrowser::EHostPhase::Tick, CanEditContent());
+				Context->ContentBrowserTool->DispatchHostPresenters(CanEditContent());
 			if (Editor->IsShutdownRequested()) return;
 			TickAssetClose(*Context, *Editors);
 			ProcessExit(*Context);
@@ -1838,7 +1092,7 @@ namespace Durin
 			if (!Window.Open("Durin - Python Scripts", Python.GetContent()))
 				Editor->GetNotificationManager().Post({.Type = ENotificationType::Warning, .Message = "Could not open Python Scripts."});
 		}
-		Context->Activity->Tick(Editor->GetNotificationManager(), *Editor->GetTransactor());
+		Context->TransactionFeedback.Bind(Editor->GetNotificationManager(), *Editor->GetTransactor());
 	}
 
 } // namespace Durin

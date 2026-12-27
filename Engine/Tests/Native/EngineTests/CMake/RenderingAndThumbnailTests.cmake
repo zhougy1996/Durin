@@ -258,7 +258,6 @@ durin_add_native_test(ThumbnailVulkanTests
 		AssetForgeBuiltins
 		MonaCore
 		Mona
-		MonaImGui
 		DurinEd
 		MaterialEditor
 		StaticMeshEditor

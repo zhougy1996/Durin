@@ -140,7 +140,6 @@ namespace Durin
 						},
 						.Presentation = ENotificationPresentation::StatusBar, .bRecordInHistory = false});
 			},
-			.HostPhase = ContentBrowser::EHostPhase::Tick,
 			.PresentHost = [this](const ContentBrowser::FExtensionHost& Host, bool bAllowMutation) {
 				if (!Integration->ImportHost) return;
 				if (Integration->ImportHost->IsExpired() || !Integration->ImportEditor.IsValid()) return Integration->StopImport();

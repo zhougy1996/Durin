@@ -11,7 +11,7 @@ Completed:
 
 [M2 Editor Workspace](../Plans/Archive/2026-12/MonaEditorWorkspace.md) closed its functional scope on 2026-12-26. Mona now owns the Level workspace. Material, material instance and function editors now open native Mona windows. The owner deferred [integrated Release qualification](#p2-window-acceptance) to a suitable host.
 
-[M3 Content Browser](../Plans/Archive/2026-12/MonaContentBrowser.md) closed on 2026-12-26 with owner approval for the Windows Mona default. Keep ImGui available until [deferred M3 qualification](#deferred-m3-qualification) and retirement checks pass. [Mona Slate Invalidation](../Plans/MonaSlateInvalidation.md) passed [Stage 6](../Plans/MonaSlateInvalidation.md#stage-6-evidence) on 2026-12-27. The rendering prerequisite for M4 is satisfied. [M4.1](../Plans/MonaSharedToolsAndAssetEditors.md#stage-1-evidence) delivered opt-in Console and Activity History in `273116fa5`.
+[M3 Content Browser](../Plans/Archive/2026-12/MonaContentBrowser.md) closed on 2026-12-26 with owner approval for the Windows Mona default. M6 retired the ImGui browser with [M3 qualification](#deferred-m3-qualification) still pending. [Mona Slate Invalidation](../Plans/MonaSlateInvalidation.md) passed [Stage 6](../Plans/MonaSlateInvalidation.md#stage-6-evidence) on 2026-12-27. The rendering prerequisite for M4 is satisfied. [M4.1](../Plans/MonaSharedToolsAndAssetEditors.md#stage-1-evidence) delivered opt-in Console and Activity History in `273116fa5`.
 
 [M4.2](../Plans/MonaMacOSWorkspace.md#stage-1-evidence) closed with the macOS Metal pilot and preserved Windows startup policy. [M4.3](../Plans/MonaMacOSWorkspace.md#stage-3-evidence) adopted common defaults and retired ImGui Activity History. The owner waived the Windows replay for this plan. [M4.4](../Plans/MonaSharedToolsAndAssetEditors.md#stage-7-evidence) completed macOS integration after rebase. The owner skipped the Windows replay. [M5](#m5-material-migration) closed after the macOS active canvas comparison. The owner waived Windows recovery for M5. [M6](#m6-dependency-audit) is active. DurinEd no longer depends on MonaImGui. The [feature freeze](#feature-freeze) and [remaining panel checks](#remaining-panel-checks) still apply.
 
@@ -21,7 +21,7 @@ The [first roadmap](Archive/2026-12/MonaRetainedUI.md) closed with adoption on h
 
 ## Outcome
 
-Users can edit levels and assets in a retained workspace without an ImGui dependency on those workflows. Keep remaining immediate tools reachable from Mona. Preserve the world, selection and undo history across supported transitions. Retire duplicate implementations as their replacements prove reliable.
+Users can edit levels and assets in a retained workspace without an ImGui dependency on those workflows. Preserve the world, selection and undo history across supported transitions. Retire duplicate implementations as their replacements prove reliable.
 
 ## Feature freeze
 
@@ -58,7 +58,7 @@ This follow-up does not block subsequent functional migrations. Resolve it befor
 - [x] M2 rendering prerequisite — [Mona Surface Rendering Performance](../Plans/Archive/2026-12/MonaSurfaceRenderingPerformance.md). The owner accepted Stage 4 submission savings and waived the remaining Debug comparison and parity sweep.
 - [x] M2 — [Editor Workspace](../Plans/Archive/2026-12/MonaEditorWorkspace.md). The default Level shell, Outliner, Details and viewport passed functional rollout and rollback checks. The [panel handoff](../Plans/Archive/2026-12/MonaEditorWorkspace.md#panel-handoff) records fallback users and retirement checks.
 - [x] M2.5 — [Editor Visual Foundation](../Plans/Archive/2026-12/MonaEditorVisualFoundation.md). Applied independent styling, drawing, typography and icons to the Level shell and three panels. The owner accepted the visual baseline and requested no old build. Existing captures provide the visual comparison. Repeated Release runs establish current costs and resource lifetimes only. The matched Release comparison remains deferred.
-- [x] M3 — [Content Browser](../Plans/Archive/2026-12/MonaContentBrowser.md). Adopted the retained browser in the Windows Mona workspace. Keep the independent ImGui layout and shared controller. Real-host checks moved below by owner decision.
+- [x] M3 — [Content Browser](../Plans/Archive/2026-12/MonaContentBrowser.md). Adopted the retained browser in the Windows Mona workspace. Real-host checks moved below by owner decision.
 - [x] M4 rendering prerequisite — [Mona Slate Invalidation](../Plans/MonaSlateInvalidation.md). Verified local repaint, geometry reuse, input and presentation against full rebuild. The Details assembly and cache budgets passed.
 - [x] M4.1 — [Shared tools foundation](../Plans/MonaSharedToolsAndAssetEditors.md#stage-1-evidence). Inventory complete and both utility presenters available for integration. Default adoption moves to M4.3.
 - [x] M4.2 — [macOS Mona workspace](../Plans/MonaMacOSWorkspace.md#stage-1-evidence). Verified opt-in project startup on Metal and preserved Windows default and rollback behavior.
@@ -69,11 +69,11 @@ This follow-up does not block subsequent functional migrations. Resolve it befor
 
 ### Deferred M3 qualification
 
-The owner deferred these checks on 2026-12-26. They do not block M4. Record the revision, environment, results and artifacts here before browser retirement or roadmap closure. Follow the [M3 comparison protocol](../Plans/Archive/2026-12/MonaContentBrowser.md#comparison-and-exit-criteria).
+The owner deferred these checks on 2026-12-26. They do not block M4. Record the revision, environment, results and artifacts here before roadmap closure. Use `3b9e6796b` for the last ImGui browser and its replay harness. Follow the [M3 comparison protocol](../Plans/Archive/2026-12/MonaContentBrowser.md#comparison-and-exit-criteria).
 
-- [ ] On Windows compare the unset default with `DURIN_MONA_CONTENT_BROWSER=0` and use the pre-retirement revision for full ImGui comparisons. Exercise startup, Ctrl+Space in both windows and text fields, menu and status routes, search focus and dismissal, Details reveal, picker assignment and undo. Dock, restart, recover a corrupt disposable profile, switch live in both directions and check hidden dialogs and shutdown. Check native picker cancellation, feature dialog stacking and live PIE policy. Confirm one body, preserved state and independent layouts.
+- [ ] On Windows compare Mona with `DURIN_MONA_CONTENT_BROWSER=0` on the pre-retirement revision. Exercise startup, Ctrl+Space in both windows and text fields, menu and status routes, search focus and dismissal, Details reveal, picker assignment and undo. Dock, restart, recover a corrupt disposable profile, switch live in both directions and check hidden dialogs and shutdown. Check native picker cancellation, feature dialog stacking and live PIE policy. Confirm one body, preserved state and independent layouts.
 - [ ] Drag across mixed-DPI displays from drawer and dock to Details and the Level image. Check capture, hover, image coordinates, Escape, explicit close, delayed dismissal and one placement undo without a file move. Inspect rendered asset and image previews, transparency, reimport during scroll and GPU release after close.
-- [ ] Repeat matched closed, ImGui and retained runs on a stable rendering host. Capture cold open, first correct present and first thumbnail, scrolling, selection, search, refresh during navigation and repeated close. Publish CPU, latency, memory, residency and request counts against the [P2 allowances](../Plans/Archive/2026-12/MonaEditorPanelAcceptance.md#measurement-contract). Investigate regressions before removing fallback.
+- [ ] Repeat matched closed, ImGui and retained runs on a stable rendering host. Capture cold open, first correct present and first thumbnail, scrolling, selection, search, refresh during navigation and repeated close. Publish CPU, latency, memory, residency and request counts against the [P2 allowances](../Plans/Archive/2026-12/MonaEditorPanelAcceptance.md#measurement-contract). Investigate regressions before closure.
 
 ## M5 material migration
 
@@ -165,16 +165,47 @@ threshold.
 
 The 2026-12-28 audit covered Engine and Sandbox sources, plugins, native
 tests, module declarations and the macOS arm64 Debug editor link graph.
-Three production modules import MonaImGui. Each declares a private dependency.
-No editor public header or shared PCH includes an ImGui header.
+No production module imports MonaImGui. No editor public header or shared
+PCH includes an ImGui header. The editor project registers MonaImGui as
+an independent target excluded from the default build for the remaining
+native tests.
 
-| Owner | Remaining use | Retirement condition |
-| --- | --- | --- |
-| Launch | The editor branch of `EngineLoop` initializes and shuts down the backend through an optional private dependency. | Remove the editor lifecycle calls after the remaining hosts stop submitting immediate frames. |
-| MainFrame | `EditorHostWindows` binds Editor Tools to the main ImGui viewport. `MainFrameModule` draws docking, branding, menus, command routing, drawers, status and progress. Console and notification overlays still draw here. Settings use the backend theme enum and publish theme and scale to both systems. | Transfer these callers and settings ownership before removing the tools host. |
-| ContentBrowser | `ContentBrowserPanelView` and `ContentBrowserItemView` implement immediate navigation, lists, tiles, thumbnails, drag, menus and dialogs. | Retain the browser and picker routes through the [M3 checks](#deferred-m3-qualification). |
+The Editor Tools host retired after `302e4f54e`. MainFrame reuses the startup
+window and routes recent assets, open editors and layout resets through
+[workspace menus](../../Engine/Source/Editor/MainFrame/Private/Workspace/WorkspaceBars.cpp).
+EditorStyle receives appearance changes. The retained status bar and toasts
+present feedback. Launch no longer initializes or shuts down an immediate backend.
+Source image and asset thumbnails publish texture references directly to Mona.
 
-MainFrame owns the private [Editor Tools dock root](../../Engine/Source/Editor/MainFrame/Private/EditorToolsDock.h).
+The macOS Debug build and 16 native targets passed. All 51 module declarations
+and 46 linked module libraries had zero direct consumers of MonaImGui.
+The 36 libraries reachable from MainFrame and Launch were free of ImGui linkage.
+`EditorShellTests`, `EditorHostToolTests` and `ExternalToolTests` also compile
+and link without it. `MonaImGuiTests` owns the backend style and draw tests.
+The Windows-only `ThumbnailVulkanTests` publication checks and native editor
+startup still need runtime verification without the backend.
+
+After `5149d46e2`, `FTexturePreview` exposes its filtered texture directly.
+`MViewport` submits a weak display source through the [retained image path](../Runtime/Rendering/Pipeline/ViewportRendering.md#retained-image-lifetime).
+`IMonaUIBackend` now covers only the optional frame lifecycle. The external
+texture registry, deferred unregister queue, viewport observer map and fake
+thumbnail backend retired together. The five material targets dropped their
+unused MonaImGui links.
+The macOS arm64 Debug build and 14 native test targets passed. The viewport
+tests cover source replacement and expiration, density changes on cached paint,
+and offscreen scene demand through the retained batcher. `MaterialQualificationTests`
+was built for link validation only. The Windows Vulkan preview cases remain unrun.
+
+The last ImGui Outliner and Details comparison fixtures retired after
+`df30e803f`. `ViewportTests` drives the retained Outliner, typed drag operations
+and Play shortcuts through Mona. The legacy drag snapshot and immediate
+command adapter have no remaining consumers. `MonaImGuiTests` owns the
+[cursor, input and window destruction tests](../../Engine/Tests/Native/EngineTests/Private/MonaImGuiBackendTests.cpp).
+On macOS arm64 Debug, `ViewportTests`, `MonaImGuiTests`, `MonaViewportTests`
+and `EditorShellTests` passed. All 44 viewport compile blocks excluded ImGui,
+`nm -u` found no imported ImGui symbols, and the 25 reachable libraries had
+no ImGui linkage. Only `MonaImGuiTests` links MonaImGui in the native test graph.
+
 The immediate toolkit draw loop, tab manager, panel registrations, dock
 templates, initial tab placement and viewport close policies retired after `ada800282`, along with
 their test adapters. Native toolkits refresh on tick and retain their own
@@ -205,7 +236,7 @@ host tools, property views, detail customizations, browser and rendering.
 
 The immediate LevelEditor detail rows retired after `832901efc`. Sky light,
 material slot, cloud and spline customizations use [Mona Details](../Editor/Architecture/LevelEditing/LevelEditorDetails.md).
-The old Outliner drag payload lives with the test baseline. All 61 LevelEditor
+All 61 LevelEditor
 compile blocks excluded MonaImGui. Neither `otool -L` nor `nm -u` found an
 ImGui library or symbol in LevelEditor. The macOS Debug build and seven
 targets passed, including both static mesh targets that compile the slot model
@@ -222,7 +253,7 @@ EditorPropertyTests, EditorObjectTests or SplineTests.
 
 The immediate picker and inline slow task widget retired after `090fbe6e9`.
 DurinEd owns catalog search, assignment and [Mona slow task dialogs](../Runtime/Core/SlowTasks.md).
-MainFrame owns the Editor Tools startup indicator. The macOS Debug build
+The macOS Debug build
 excluded MonaImGui from all 119 DurinEd compile blocks. Recursive `otool -L`
 inspection found no MonaImGui dependency and `nm -u` found no ImGui imports.
 The 51 module declarations and 46 linked libraries agree on the three
@@ -230,16 +261,39 @@ remaining direct consumers. All 13 regression targets passed, covering catalog
 updates, picker assignment, slow task cancellation, deletion, scene import,
 material editing, thumbnails and workspace commands.
 
+The owner requested retirement of the ImGui Content Browser at M6.
+The last revision with the opt-out and replay adapter was `3b9e6796b`.
+[Content Browser](../Editor/Architecture/Assets/ContentBrowser.md#panel-and-presenter-lifetime)
+now mounts once in the Mona host and shares its view between drawer and dock.
+Extension dialogs run on the editor tick. The old layout switch, drag payloads,
+view adapters and presenter-specific tests have been removed.
+
+The macOS arm64 Debug build and 14 native test targets passed. ContentBrowser,
+ContentBrowserWorkflowTests and EditorAssetWorkflowTests compiled without
+MonaImGui headers or direct linkage. The 21 libraries reachable from
+ContentBrowser, including itself, had no MonaImGui dependency. The CPU-only
+`QualifyBrowserHosts` run produced 444 samples in `Build/MonaM6/browser.csv`
+for 64 and 2,048 files with the browser closed, cold and warm. The grid
+preserved its eight columns on all five reopens per visible case at 1100 × 800.
+Remount now preserves the automatic split until the new width is available.
+The [M3 host checks](#deferred-m3-qualification) remain open.
+
 ## Remaining panel checks
 
-[Activity History](../Plans/MonaMacOSWorkspace.md#stage-3-evidence) retired at M4.3. The last working fallback revision was `04860e93e`. MainFrame still draws immediate status and toasts in visible Editor Tools. Preserve those surfaces until their callers migrate.
+[Activity History](../Plans/MonaMacOSWorkspace.md#stage-3-evidence) retired at M4.3. The last working fallback revision was `04860e93e`.
 
-The ImGui Level shell, viewport, Rendering Diagnostics, World Outliner and Details retired together. Last working revision: `b625215f1`. Mona owns [Level startup](../Editor/Architecture/Framework/WorkspaceFramework.md#level-workspace-startup). The old Outliner survives only as a [test baseline](../../Engine/Tests/Native/EngineTests/Private/Viewport/WorldOutlinerPanel.cpp). Keep the outstanding [M2 checks](#p2-window-acceptance) and shared property editors for other tools.
+The ImGui Level shell, viewport, Rendering Diagnostics, World Outliner and Details retired together. Last working revision: `b625215f1`. Mona owns [Level startup](../Editor/Architecture/Framework/WorkspaceFramework.md#level-workspace-startup). Keep the outstanding [M2 checks](#p2-window-acceptance) and shared property editors for other tools.
 
-| Panel | Owner and remaining caller | Before retirement |
-| --- | --- | --- |
-| Console | MainFrame, immediate drawer, browser opt-out and Console window failure | Keep the shared Console panel and verify cross-display transfer. Compare burst, filter, manual scroll and follow against idle and hidden operation using the [matched budget](../Plans/MonaSharedToolsAndAssetEditors.md#stage-0-replay-set). |
-| Content Browser | ContentBrowser and MainFrame, browser opt-out and pickers | Complete [M3 qualification](#deferred-m3-qualification), migrate layout and picker callers and verify mixed-scale drag. |
+The ImGui Console and bottom drawer retired after `9dead871b`. MainFrame
+routes both status bars and menus to the same [Mona Console](../../Engine/Source/Editor/MainFrame/Private/Panels/MConsole.cpp).
+The session polls while hidden, and a failed window mount preserves the
+drawer and session. The macOS Debug build and five test targets cover
+draft transfer, Escape, hidden receipts, manual scroll, follow, filtering,
+status commands and drawer focus restoration.
+
+- [ ] Verify cross-display Console transfer on a native host. Compare burst,
+  filter, manual scroll and follow against idle and hidden operation using
+  the [matched budget](../Plans/MonaSharedToolsAndAssetEditors.md#stage-0-replay-set).
 
 ## Panel adoption and retirement
 

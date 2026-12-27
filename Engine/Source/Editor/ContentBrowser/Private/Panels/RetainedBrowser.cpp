@@ -3,7 +3,6 @@
 #include "Panels/RetainedBrowserGrid.h"
 #include "Panels/ContentBrowserDrag.h"
 #include "Assets/ContentBrowserThumbnailReferences.h"
-#include "Panels/ContentBrowserPanelView.h"
 #include "ContentBrowserItemAttributeHelpers.h"
 #include "ContentBrowser/ContentBrowserContracts.h"
 #include "Misc/StringHelper.h"
@@ -345,8 +344,6 @@ namespace Durin::ContentBrowser::Private
 				return;
 			}
 			Suspended = false;
-			// Retained commands consult the live host policy independently of the last ImGui frame.
-			Browser.bAllowAssetMutation = true;
 			if (!HasActiveDrag()) ResetDrag();
 			Browser.Tick();
 			if (!Live()) return;
@@ -421,8 +418,9 @@ namespace Durin::ContentBrowser::Private
 			Browser.SaveViewSettings();
 			// A rejected preference write restores the previous controller value.
 			const float Width = Panes->GetArrangedGeometry().GetLocalSize().x;
-			const float Ratio = Browser.ManualTreeRatio.value_or(Width > 0
-				? std::min(.2f, 240.f / Width) : FPresentationSettings::DefaultTreeRatio);
+			// Remount clears geometry. Keep the last split until the new width is known.
+			if (Width <= 0 && !Browser.ManualTreeRatio) return;
+			const float Ratio = Browser.ManualTreeRatio ? *Browser.ManualTreeRatio : std::min(.2f, 240.f / Width);
 			if (Panes->GetShare(0) != Ratio || Panes->GetShare(1) != 1.f - Ratio)
 			{
 				Panes->SetShare(0, Ratio);
@@ -1165,18 +1163,9 @@ namespace Durin::ContentBrowser::Private
 		if (auto View = Retained.lock()) View->ShowDestination(Duplicate, std::move(Submit));
 	}
 
-	auto FContentBrowserPanel::CanChangePresenter() const -> bool
-	{
-		if (!GetDataSubsystem() || PendingFolder || PendingItemAction || RenameTarget.IsValid()) return false;
-		if (const auto View = Retained.lock()) return View->CanYield();
-		return !Immediate || !Immediate->HasActiveDrag();
-	}
-
 	auto FContentBrowserPanel::CreateRetainedBrowser() -> std::shared_ptr<IRetainedBrowser>
 	{
-		if (!Retained.expired() || !CanChangePresenter()) return {};
-		if (Immediate) ThumbnailReferences->CancelPendingRequests();
-		Immediate.reset();
+		if (!Retained.expired() || !GetDataSubsystem() || PendingFolder || PendingItemAction || RenameTarget.IsValid()) return {};
 		auto View = std::make_shared<FRetainedBrowser>(*this);
 		View->Build();
 		Retained = View;

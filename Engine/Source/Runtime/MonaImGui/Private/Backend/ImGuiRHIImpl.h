@@ -5,7 +5,6 @@
 #include "ImGui/ImGuiCommon.h"
 
 #include "RHIResources.h"
-#include "Rendering/ViewportDisplaySource.h"
 
 struct ImDrawData;
 struct ImGuiViewport;
@@ -31,15 +30,6 @@ namespace Durin::MonaImGui
 	auto ImGuiRHIImpl_Init() -> void;
 
 	auto ImGuiRHIImpl_Shutdown() -> void;
-
-	auto ImGuiRHIImpl_RetireUnregisteredTextures() -> void;
-
-	auto ImGuiRHIImpl_RegisterTexture(const FTextureRHIRef& Texture) -> void;
-	auto ImGuiRHIImpl_ObserveTexturePresentation(const FRHITexture*, std::shared_ptr<FViewportOutputReceipt>) -> void;
-
-	auto ImGuiRHIImpl_UnregisterTexture(FRHITexture* InRHITexture) -> void;
-
-	auto ImGuiRHIImpl_GetTextureID(const FRHITexture* InRHITexture) -> ImTextureID;
 
 	auto ImGuiRHIImpl_EnsureMainViewportData(ImGuiViewport* Viewport) -> void;
 

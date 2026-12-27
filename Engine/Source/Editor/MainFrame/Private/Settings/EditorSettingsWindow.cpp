@@ -37,7 +37,7 @@ namespace Durin::MainFrame
 
 		auto Appearance(FMainFrameSettings& Host) -> FEditorSettingsPage
 		{
-			auto Save = [&Host](MonaImGui::EColorTheme Theme, float Scale) {
+			auto Save = [&Host](EEditorColorTheme Theme, float Scale) {
 				auto Next = Host;
 				Next.SetColorTheme(Theme);
 				Next.SetDisplaySettings(Host.GetWindowWidth(), Host.GetWindowHeight(), Scale);
@@ -49,14 +49,14 @@ namespace Durin::MainFrame
 			return {"editor.appearance", "Appearance", "theme dark light scale font UI",
 				"Changes take effect immediately.", false,
 				[&Host, Save](ISettingsForm& Form) {
-					using enum MonaImGui::EColorTheme;
+					using enum EEditorColorTheme;
 					Form.Choice("Color theme", {"Dark", "Light"}, Host.GetColorTheme() == Light,
 						[&Host, Save](size_t Index) { return Save(Index ? Light : Dark, Host.GetUIScale()); });
 					static constexpr std::array Scales{0.75f, 1.f, 1.25f, 1.5f, 2.f};
 					const auto Index = std::ranges::find(Scales, Host.GetUIScale()) - Scales.begin();
 					Form.Choice("UI scale", {"75%", "100%", "125%", "150%", "200%"}, Index,
 						[&Host, Save](size_t I) { return Save(Host.GetColorTheme(), Scales.at(I)); });
-				}, [Save] { return Save(MonaImGui::EColorTheme::Dark, 1); }};
+				}, [Save] { return Save(EEditorColorTheme::Dark, 1); }};
 		}
 
 		auto Display(FMainFrameSettings& Host) -> FEditorSettingsPage

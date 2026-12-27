@@ -1,6 +1,5 @@
 #include <gtest/gtest.h>
 
-#include "EditorToolsDock.h"
 #include "Application/MonaApplication.h"
 #include "ApplicationCoreGlobals.h"
 #include "CoreGlobals.h"
@@ -14,20 +13,17 @@
 #include "NativeTestSupport.h"
 #include "Window/GenericWindow.h"
 #include "AssetCompatibilityWindow.h"
-#include "Widgets/EditorNotificationOverlay.h"
+#include "TransactionFeedback.h"
 #include "Notifications/Notification.h"
 #include "Editor/AssetCompatibilityAuditTestSupport.h"
 #include "Editor/EditorTransactionTestSupport.h"
 #include "NativeDObjectTestSupport.h"
-#include "MonaImGui.h"
-#include "Panels/ConsolePanelLayout.h"
 #include "Settings/EditorSettings.h"
 #include "Settings/EditorSettingsWindow.h"
 #include "Settings/MainFrameSettings.h"
 #include "Widgets/MWindow.h"
 #include "Widgets/MonaWidgetRoot.h"
 #include "Widgets/MControls.h"
-#include "ThirdParty/ImGui/imgui_internal.h"
 
 namespace Durin::MainFrame
 {
@@ -535,60 +531,6 @@ namespace Durin::MainFrame
 		ASSERT_TRUE(Request.has_value());
 		EXPECT_TRUE(Request->empty());
 	}
-
-	TEST(FEditorHostToolTests, ClipsVariableHeightConsoleRecordsWithOverscan)
-	{
-		const std::array<float, 5> Offsets{0.0f, 20.0f, 60.0f, 80.0f, 140.0f};
-		const FConsoleVisibleRange Middle =
-			ResolveConsoleVisibleRange(Offsets, 55.0f, 30.0f);
-		EXPECT_EQ(Middle.Begin, 0u);
-		EXPECT_EQ(Middle.End, 4u);
-
-		const FConsoleVisibleRange Bottom =
-			ResolveConsoleVisibleRange(Offsets, 120.0f, 30.0f);
-		EXPECT_EQ(Bottom.Begin, 2u);
-		EXPECT_EQ(Bottom.End, 4u);
-		EXPECT_EQ(ResolveConsoleVisibleRange({}, 0.0f, 100.0f).End, 0u);
-	}
-
-	TEST(FEditorHostToolTests, PlacesStatusBarDirectlyBelowHostDockSpace)
-	{
-		ImGuiContext* Context = ImGui::CreateContext();
-		ASSERT_NE(Context, nullptr);
-		ImGuiIO& IO = ImGui::GetIO();
-		IO.IniFilename = nullptr;
-		IO.ConfigFlags |= ImGuiConfigFlags_DockingEnable;
-		IO.DisplaySize = ImVec2(1280.0f, 720.0f);
-		IO.DeltaTime = 1.0f / 60.0f;
-		IO.Fonts->Build();
-
-		ImGui::NewFrame();
-		ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f));
-		ImGui::SetNextWindowSize(IO.DisplaySize);
-		ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
-		ImGui::Begin("Host", nullptr,
-			ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize
-				| ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings);
-		ImGui::PopStyleVar();
-
-		const ImVec2 DockMin = ImGui::GetCursorScreenPos();
-		const ImVec2 DockSize(1280.0f, 690.0f);
-		const ImVec2 HostItemSpacing(ImGui::GetStyle().ItemSpacing.x, 0.0f);
-		ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, HostItemSpacing);
-		EditorToolsDock::Submit(DockSize);
-		const auto* Root = ImGui::DockBuilderGetNode(ImHashStr("Durin.DockSpace.EditorHost.v3"));
-		EXPECT_NE(nullptr, Root);
-		if (Root) EXPECT_EQ(ImHashStr("Durin.DockClass.EditorRoot"), Root->WindowClass.ClassId);
-		ImGui::PopStyleVar();
-
-		ASSERT_TRUE(ImGui::BeginChild("StatusBar", ImVec2(0.0f, 30.0f)));
-		EXPECT_FLOAT_EQ(ImGui::GetWindowPos().y, DockMin.y + DockSize.y);
-		EXPECT_FLOAT_EQ(ImGui::GetWindowSize().y, 30.0f);
-		ImGui::EndChild();
-		ImGui::End();
-		ImGui::Render();
-		ImGui::DestroyContext(Context);
-	}
 } // namespace Durin::MainFrame
 
 namespace Durin::MainFrame
@@ -803,8 +745,8 @@ namespace Durin::MainFrame
 		Durin::Testing::InitializeDObjectSystemForTests();
 		Durin::Tests::FTestTransactorOwner History;
 		FNotificationManager Notifications;
-		FEditorNotificationOverlay Overlay;
-		Overlay.Tick(Notifications, *History);
+		FTransactionFeedback Feedback;
+		Feedback.Bind(Notifications, *History);
 
 		auto ExpectNotice = [&](std::string_view Message, ENotificationType Type) {
 			Notifications.Tick(0);
@@ -823,84 +765,5 @@ namespace Durin::MainFrame
 		ASSERT_TRUE(History->Redo());
 		ExpectNotice("Redid Edit test value", ENotificationType::Success);
 		EXPECT_EQ(Value, 1);
-	}
-
-	TEST(FNotificationPresentationTests, UnknownProgressHasNoFabricatedPercentage)
-	{
-		ImGuiContext* Context = ImGui::CreateContext();
-		struct FCleanup { ImGuiContext* Context; ~FCleanup() { ImGui::DestroyContext(Context); } } Cleanup{Context};
-		auto& IO = ImGui::GetIO();
-		IO.IniFilename = nullptr;
-		IO.DisplaySize = ImVec2(1000, 700);
-		IO.DeltaTime = 1.0f / 60.0f;
-		IO.Fonts->Build();
-		FNotificationManager Manager;
-		const auto Id = Manager.BeginProgress({.Message = "Loading"});
-		Manager.Tick(0);
-		FEditorNotificationOverlay Overlay;
-		auto Frame = [&]() {
-			ImGui::NewFrame();
-			Context->LogBuffer.clear();
-			ImGui::LogToBuffer();
-			Overlay.DrawToasts(Manager);
-			const std::string Text = Context->LogBuffer.c_str();
-			ImGui::LogFinish();
-			ImGui::Render();
-			return Text;
-		};
-		Frame();
-		EXPECT_EQ(Frame().find('%'), std::string::npos);
-		Manager.UpdateProgress(Id, 0.42f);
-		Manager.Tick(0);
-		EXPECT_NE(Frame().find("42%"), std::string::npos);
-	}
-
-	TEST(FNotificationPresentationTests, StatusBarExposesProgressCancellationWithoutAnAction)
-	{
-		ImGuiContext* Context = ImGui::CreateContext();
-		struct FCleanup { ImGuiContext* Context; ~FCleanup() { ImGui::DestroyContext(Context); } } Cleanup{Context};
-		auto& IO = ImGui::GetIO();
-		IO.IniFilename = nullptr;
-		IO.DisplaySize = ImVec2(1200, 700);
-		IO.DeltaTime = 1.0f / 60.0f;
-		IO.Fonts->Build();
-		FNotificationManager Manager;
-		int Cancellations = 0;
-		Manager.BeginProgress({.Message = "Importing textures", .Cancel = [&] { ++Cancellations; },
-			.Presentation = ENotificationPresentation::StatusBar});
-		Manager.Tick(0);
-		FEditorNotificationOverlay Overlay;
-		ImVec2 CancelPosition;
-		auto Frame = [&]() {
-			ImGui::NewFrame();
-			ImGui::SetNextWindowSize(ImVec2(1100, 100));
-			ImGui::Begin("StatusHost");
-			Overlay.DrawStatusBar(Manager, EEditorStatusBarAction::None, 0);
-			bool bFound = false;
-			for (int Index = 0; Index < Context->Tables.GetMapSize(); ++Index)
-			{
-				const auto* Table = Context->Tables.GetByIndex(Index);
-				if (!Table || Table->ColumnsCount != 5) continue;
-				bFound = true;
-				EXPECT_GT(Table->Columns[3].WidthGiven, 0);
-				CancelPosition = ImVec2((Table->Columns[3].WorkMinX + Table->Columns[3].WorkMaxX) * 0.5f,
-					Table->OuterRect.Min.y + ImGui::GetFrameHeight() * 0.5f);
-			}
-			EXPECT_TRUE(bFound);
-			ImGui::End();
-			ImGui::Render();
-		};
-		Frame(); Frame();
-		IO.AddMousePosEvent(CancelPosition.x, CancelPosition.y);
-		Frame();
-		IO.AddMouseButtonEvent(ImGuiMouseButton_Left, true);
-		Frame();
-		IO.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
-		Frame();
-		EXPECT_EQ(Cancellations, 1);
-		ASSERT_TRUE(Manager.GetStatusNotification());
-		EXPECT_TRUE(Manager.GetStatusNotification()->bCancelRequested);
-		Frame();
-		EXPECT_EQ(Cancellations, 1);
 	}
 }

@@ -86,9 +86,9 @@ can issue a stateless warmup draw before collecting the measured image.
 
 ## Ownership
 
-`MViewport` stores a weak pointer to `IViewportDisplaySource`. It is a UI
-consumer, not the lifetime owner of the Engine producer. It owns only the UI
-backend registration for the currently published texture.
+`MViewport` stores a weak pointer to `IViewportDisplaySource`. The retained
+paint list carries that weak reference. A prepared window packet holds the
+texture it samples for the frame.
 
 A visible image submission signals `OnDisplaySubmitted`. The Engine consumes
 that demand once when submitting an offscreen scene. Hidden or clipped panels
@@ -357,16 +357,14 @@ drawable skips presentation without invalidating the viewport.
 
 ## Editor Viewport Path
 
-`MLevelEditor` owns the Level Editor panel and creates an `MViewport` widget for the editor scene view.
-
-The editor viewport is render-target-backed because it must be displayed inside an ImGui dockable panel rather than presented directly to a native window.
+The Level Editor mounts an `MViewport` in its retained workspace. The scene
+renders to an offscreen texture that Mona composites with the other panels.
 
 During Play, rendering destination and mouse ownership remain separate. Both
 embedded and new-window Play assign exactly one native window as the Engine's
 gameplay-input authority, but input stays disabled until a primary click on
 the game surface captures that window. Capture uses the platform
-`Captured` cursor mode, while ordinary ImGui cursor-shape updates skip only
-that native window. `Escape`, focus loss, pause, stop, Play-window close, and
+`Captured` cursor mode. `Escape`, focus loss, pause, stop, Play-window close, and
 teardown restore `Free` mode synchronously before the window or Play world is
 released. Focus restoration and resume require another click rather than
 recapturing automatically.
@@ -378,47 +376,24 @@ from the previous editor viewport, and routes the Level Editor render controls
 to that client while the window is active. The Play window's later changes are
 discarded when it closes, and its viewport is released before its client.
 
-Flow:
-
-```text
-MLevelEditor::Construct()
-  creates MViewport
-  calls FSceneViewport::CreateOffscreen(...)
-  calls MViewport::SetDisplaySource(...)
-  sets DEngine::MainSceneViewport
-
-MLevelEditor::Draw()
-  opens the Level Editor panel
-  updates MViewport desired size from ImGui content region
-  calls MViewport::Draw()
-
-DEngine::RedrawViewports()
-  updates FSceneViewport
-  creates/resizes the offscreen render target when needed
-  clears/renders the offscreen render target
-  updates registered auxiliary scene viewports
-  renders each valid auxiliary view into its own offscreen target
-
-MViewport::Draw()
-  converts the logical desired size using the current UI window's framebuffer scale
-  publishes the resulting physical pixel size
-  prepares and obtains the matching display texture
-  updates UI-backend registration when texture identity changes
-  draws the registered texture
-```
+The Level Editor attaches an offscreen `FSceneViewport` to the widget and
+sets the engine's main scene viewport. During surface preparation,
+`FMonaElementBatcher` resolves each visible image, requests its physical
+extent and acquires the texture. `DEngine::RedrawViewports()` consumes the
+resulting demand for the main and auxiliary views. Mona submits its prepared
+window packets after the scene commands.
 
 For editor render-target viewports, `PrepareDisplay()` receives physical pixel
 dimensions and sanitizes each dimension
 to `max(8, ceil(value))`, retains that exact extent in `FSceneViewport`, and
 synchronously creates or replaces the offscreen texture. `GetDisplayTexture()`
 then exposes it. The UI frame is built before scene rendering commands are
-enqueued, while ImGui samples the texture later in the same frame. Engine uses
+enqueued, while Mona samples the texture later in the same frame. Engine uses
 the retained extent for view construction and rendering, so interactive resize
 does not add a stale-size frame.
 
 Offscreen texture creation and its initial transition execute together on the
-render thread, after earlier immediate-command-list work such as ImGui buffer
-uploads. On allocation or resize, a non-render-thread caller waits for a render
+render thread, after earlier work on the immediate command list. On allocation or resize, a non-render-thread caller waits for a render
 thread fence before publishing the texture; an unchanged extent does not wait.
 This preserves same-frame sizing without a GPU-idle flush or concurrent access
 to an open buffer lock on the immediate command list.
@@ -446,7 +421,7 @@ views, Renderer assigns a counter to each requested view across its base,
 lighting and output stages. Shared family work stays outside those counters.
 Pass names have no role in attribution. Immediate, parallel raster and owned
 recorders contribute non-empty RHI draws, including indirect draws. Compute
-dispatches and later ImGui work do not contribute. Mesh and shadow breakdown `DrawCalls` also count emitted native
+dispatches and later UI work do not contribute. Mesh and shadow breakdown `DrawCalls` also count emitted native
 submissions, rather than successful logical sources: 64 sources merged into one
 command report one draw. Receiver counts already include GBuffer, forward
 and sorted translucency and must not be added a second time. Shadow counts sum
@@ -525,6 +500,8 @@ The neutral port contains only the widget-facing operations needed by Mona:
 
 - `PrepareDisplay(const FVector2f&)`
 - `GetDisplayTexture()`
+- `GetOutputReceipt()`
+- `OnDisplaySubmitted()`
 
 MonaCore owns this contract. Engine and Mona both depend publicly on MonaCore;
 Engine additionally depends privately on Mona for concrete application,
@@ -532,26 +509,21 @@ window, and window-backed presentation integration, while Mona never depends on
 Engine. The port contains no World, Scene, viewport-client, editor, input,
 window, or concrete widget vocabulary.
 
-## UI Texture Registration
+## Retained Image Lifetime
 
-`FSceneViewport` owns RHI texture creation, replacement, and destruction but
-never calls the UI backend. `MViewport` registers the first non-null published
-texture and reuses that registration while both texture and backend identity
-remain stable. Source replacement, source expiration, null publication, or
-widget destruction unregisters the current texture once when its backend is
-still active. A changed or unavailable backend is never called through a stale
-pointer; its own shutdown owns any backend-internal cleanup.
+`FSceneViewport` owns the offscreen texture. The batcher resolves the source
+even when reusing cached paint. A missing source or null texture produces no
+image demand. A submitted packet retains the sampled texture and optional
+output receipt independently of later source changes. The widget keeps no
+texture registration or backend pointer.
 
 ## Resize Behavior
 
 `MViewport::SetDesiredSize()` records the size requested by the widget layout.
 
-For editor render-target viewports, `MViewport::Draw()` multiplies that size by
-the active UI backend's current-window framebuffer scale before calling
-`FSceneViewport::PrepareDisplay()`. `IMonaUIBackend::GetFramebufferScale()`
-reports physical pixels per logical unit on each axis; MonaImGui reads the
-current ImGui window's viewport density, including detached panels. Without
-an active backend the widget uses a scale of one. Image layout and mouse
+The batcher multiplies the arranged image size by the current surface's
+framebuffer-to-logical ratio on each axis before calling `PrepareDisplay()`.
+Image layout and mouse
 coordinates stay logical. Engine is the sole normalization owner and stores
 the quantized pixel extent used by both view construction and texture allocation.
 The Level Editor finalizes its render snapshot using this retained scene

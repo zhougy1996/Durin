@@ -11,7 +11,6 @@
 
 #include "ContentBrowser/ContentBrowserContracts.h"
 #include "Panels/ContentBrowserExtensionPresentation.h"
-#include "Panels/ContentBrowserItemView.h"
 #include "Panels/AssetCreationDialog.h"
 #include "Editor/ModalTestHost.h"
 #include "Asset/Asset.h"
@@ -208,9 +207,8 @@ namespace Durin::ContentBrowser
 		ASSERT_NE(First, Snapshot->end());
 		ASSERT_NE(Last, Snapshot->end());
 		EXPECT_LT(First, Last);
-		EXPECT_FALSE(DispatchHostPresentation(*First, EHostPhase::Tick, true));
-		EXPECT_TRUE(DispatchHostPresentation(*First, EHostPhase::Draw, false));
-		EXPECT_TRUE(DispatchHostPresentation(*First, EHostPhase::Draw, true));
+		EXPECT_TRUE(DispatchHostPresentation(*First, false));
+		EXPECT_TRUE(DispatchHostPresentation(*First, true));
 		EXPECT_EQ(Presentations, 2);
 
 		// Unrelated commands do not invalidate the host presentation list.
@@ -224,15 +222,15 @@ namespace Durin::ContentBrowser
 		const auto Removed = CaptureHostPresenters();
 		EXPECT_NE(Removed, Snapshot);
 		EXPECT_EQ(std::ranges::find(*Removed, "test.cached.earlier", &FExtensionDescriptor::Id), Removed->end());
-		EXPECT_FALSE(DispatchHostPresentation(*First, EHostPhase::Draw, true));
+		EXPECT_FALSE(DispatchHostPresentation(*First, true));
 		auto Replacement = Register("test.cached.earlier", 10);
 		ASSERT_TRUE(Replacement.IsValid()) << Error;
 		const auto Replaced = CaptureHostPresenters();
 		EXPECT_NE(Replaced, Removed);
-		EXPECT_FALSE(DispatchHostPresentation(*First, EHostPhase::Draw, true));
+		EXPECT_FALSE(DispatchHostPresentation(*First, true));
 		const auto Current = std::ranges::find(*Replaced, "test.cached.earlier", &FExtensionDescriptor::Id);
 		ASSERT_NE(Current, Replaced->end());
-		EXPECT_TRUE(DispatchHostPresentation(*Current, EHostPhase::Draw, true));
+		EXPECT_TRUE(DispatchHostPresentation(*Current, true));
 		EXPECT_EQ(Presentations, 3);
 	}
 
@@ -553,7 +551,7 @@ namespace Durin::ContentBrowser
 		const auto Presenter = std::ranges::find(
 			*Presenters, "test.mutation-policy.import", &FExtensionDescriptor::Id);
 		ASSERT_NE(Presenter, Presenters->end());
-		EXPECT_TRUE(DispatchHostPresentation(*Presenter, EHostPhase::Draw, false));
+		EXPECT_TRUE(DispatchHostPresentation(*Presenter, false));
 		EXPECT_EQ(Presentations, 1);
 		EXPECT_FALSE(bLastPresentationAllowedMutation);
 
@@ -606,8 +604,9 @@ namespace Durin::ContentBrowser
 		EXPECT_EQ(Rows[0].Value, "/content/Example.dasset");
 		EXPECT_EQ(Rows[1].Value, "Visible");
 		FProviderQueryFixture TypeQuery;
-		EXPECT_EQ(ContentBrowserItemView::TypeLabel(TypeQuery.BindItemForTesting(Items.front())), "Novel Asset");
-		EXPECT_EQ(ContentBrowserItemView::Icon(Items.front()), "custom icon");
+		EXPECT_EQ(ContentBrowserQuery::TypeLabel(TypeQuery.BindItemForTesting(Items.front())), "Novel Asset");
+		ASSERT_TRUE(FindAssetTypePresentation(Definition->ClassPath));
+		EXPECT_EQ(FindAssetTypePresentation(Definition->ClassPath)->Icon, "custom icon");
 		int VisibleCommands = 0;
 		PresentExtensionMenu(EExtensionCategory::ContextMenu, Context, false,
 			[&](const FExtensionDescriptor& Entry, bool bEnabled) {

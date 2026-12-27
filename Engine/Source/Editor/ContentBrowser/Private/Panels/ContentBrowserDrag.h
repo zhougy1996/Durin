@@ -7,7 +7,6 @@ namespace Durin::ContentBrowser::Private
 {
 	struct FDragSnapshot
 	{
-		uint64 Serial = 0;
 		std::vector<FContentBrowserItem> Items;
 
 		// Never project a mixed selection onto a single-reference target.

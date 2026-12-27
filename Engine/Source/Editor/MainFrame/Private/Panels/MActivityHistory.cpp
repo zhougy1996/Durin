@@ -1,7 +1,6 @@
 #include "Panels/MActivityHistory.h"
 #include "Editor/EditorEngine.h"
 #include "Notifications/Notification.h"
-#include "Widgets/EditorNotificationOverlay.h"
 #include "Widgets/MControls.h"
 #include "Widgets/MTableView.h"
 
@@ -94,12 +93,30 @@ namespace Durin::MainFrame
 
 	MActivityToasts::MActivityToasts(DEditorEngine& Editor) : Host(&Editor) {}
 
+	auto MActivityToasts::VisibleToasts(const FNotificationManager& Notifications) -> std::vector<FNotification>
+	{
+		constexpr size_t MaxVisibleNotifications = 5;
+		const std::vector<FNotification>& Active = Notifications.GetNotifications();
+		// An action or eligibility callback can retire the live collection during presentation.
+		std::vector<FNotification> Visible;
+		Visible.reserve(std::min(MaxVisibleNotifications, Active.size()));
+		for (auto Iterator = Active.rbegin(); Iterator != Active.rend() && Visible.size() < MaxVisibleNotifications; ++Iterator)
+		{
+			if (Iterator->Type == ENotificationType::Progress) Visible.push_back(*Iterator);
+		}
+		for (auto Iterator = Active.rbegin(); Iterator != Active.rend() && Visible.size() < MaxVisibleNotifications; ++Iterator)
+		{
+			if (Iterator->Type != ENotificationType::Progress) Visible.push_back(*Iterator);
+		}
+		return Visible;
+	}
+
 	auto MActivityToasts::Refresh() -> void
 	{
 		auto* Editor = Host.Get();
 		if (!Editor || !IsMounted()) return;
 		auto& Manager = Editor->GetNotificationManager();
-		const auto Visible = FEditorNotificationOverlay::VisibleToasts(Manager);
+		const auto Visible = MActivityToasts::VisibleToasts(Manager);
 		const auto Ordered = Visible | std::views::reverse;
 		const auto& Rows = GetChildren();
 		const auto Id = [](const auto& Row) { return static_cast<MActivityRow&>(*Row).GetId(); };

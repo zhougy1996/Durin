@@ -27,7 +27,6 @@ namespace Durin
 					ImportDialog = AssetForge::Builtins::ISceneImportWindow::Open(AssetForge::Builtins::ESceneSource::Gltf,
 						Invocation.Context.VirtualDirectory, ContentBrowser::MakeImportDialogCallbacks(Invocation, {}), {});
 				},
-				.HostPhase = ContentBrowser::EHostPhase::Tick,
 				.PresentHost = [this](const ContentBrowser::FExtensionHost& Host, bool Allowed) {
 					Presentation.Draw(Host, [&] {
 						auto Dialog = ImportDialog;

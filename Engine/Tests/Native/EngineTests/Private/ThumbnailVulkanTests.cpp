@@ -9,6 +9,7 @@
 #include "DObject/AssetPath.h"
 #include "NativeTaskEnvironment.h"
 #include "RHIGlobals.h"
+#include "MonaCoreGlobals.h"
 #include "Materials/Material.h"
 #include "AssetRegistry/Publication.h"
 #include "Texture/TextureCube.h"
@@ -48,8 +49,6 @@
 #include "Texture/TextureCubeFactoryTestSupport.h"
 #include "DynamicRHI.h"
 #include "Modules/ModuleManager.h"
-#include "MonaUIBackend.h"
-#include "MonaTestFixtures.h"
 #include "NativeTestSupport.h"
 #include "Preview/PreviewMeshPaths.h"
 #include "RHICommandList.h"
@@ -348,8 +347,6 @@ TEST_F(FThumbnailVulkanTests, WaterZoneSurfaceCaptureCompletesOnPreviewSphere)
 	auto Registration = Manager.RegisterCustomRenderer(DMaterial::StaticClass(),
 		MaterialEditor::DMaterialThumbnailRenderer::StaticClass());
 	ASSERT_TRUE(Registration);
-	Tests::FThumbnailTestUIBackend Backend;
-	Tests::FScopedActiveUIBackend BackendScope(Backend);
 	FAssetThumbnailPool Pool(Manager, {.MaximumResourceWaitFrames = 0},
 		{.CacheRoot = Testing::GetTestWorkDirectory() / "WaterZoneSurfaceThumbnail"});
 	ASSERT_TRUE(WaitForResourcePublication([&] {
@@ -499,8 +496,6 @@ TEST_F(FThumbnailVulkanTests, MaterialThumbnailSizesRefreshAndReleaseIndependent
 	DThumbnailManager Manager;
 	auto Registration = Manager.RegisterCustomRenderer(DMaterial::StaticClass(), MaterialEditor::DMaterialThumbnailRenderer::StaticClass());
 	ASSERT_TRUE(Registration);
-	Tests::FThumbnailTestUIBackend Backend;
-	Tests::FScopedActiveUIBackend Scope(Backend);
 	const auto Root = Testing::GetTestWorkDirectory() / "UnsavedMaterialThumbnail";
 	Testing::RemoveTestWorkDirectory(Root);
 	FAssetThumbnailPool Pool(Manager, {.MaximumResourceWaitFrames = 0}, {.CacheRoot = Root});
@@ -946,8 +941,6 @@ TEST_F(FThumbnailVulkanTests, PausedAdmissionsDeliverCacheHitsAndBudgetColdDraws
 	Delta.Adds.push_back({.PackagePath = Path, .TopLevelAssets = {Asset}, .FormatVersion = 1,
 		.ObjectCount = 1, .FileSize = 1, .LastWriteTimeTicks = 1});
 	ASSERT_TRUE(PublishAssetRegistryDelta(std::move(Delta)));
-	Tests::FThumbnailTestUIBackend Backend;
-	Tests::FScopedActiveUIBackend Scope(Backend);
 	const auto Root = Testing::GetTestWorkDirectory() / "PausedCacheAdmissions";
 	Testing::RemoveTestWorkDirectory(Root);
 	{
@@ -1016,8 +1009,7 @@ TEST_F(FThumbnailVulkanTests, SameSizeDrawsPublishIndependentUITexturesBeforePix
 	};
 	const auto A = Add("DisplayA"), B = Add("DisplayB");
 	ASSERT_TRUE(PublishAssetRegistryDelta(std::move(Delta)));
-	Tests::FThumbnailTestUIBackend Backend;
-	Tests::FScopedActiveUIBackend Scope(Backend);
+	ASSERT_EQ(Mona::GetActiveUIBackend(), nullptr);
 	const auto Root = Testing::GetTestWorkDirectory() / "IndependentDisplay";
 	Testing::RemoveTestWorkDirectory(Root);
 	FAssetThumbnailPool Pool(Manager, {}, {.CacheRoot = Root});
@@ -1028,12 +1020,12 @@ TEST_F(FThumbnailVulkanTests, SameSizeDrawsPublishIndependentUITexturesBeforePix
 	};
 	ASSERT_NO_FATAL_FAILURE(Draw(A, std::byte{32}));
 	ASSERT_EQ(Pool.GetStats().Generation.Readbacks, 0u);
-	ASSERT_EQ(Backend.NumRegistered(), 1u);
+	ASSERT_EQ(Pool.GetStats().LiveGpuTextures, 1u);
 	ASSERT_NO_FATAL_FAILURE(Draw(B, std::byte{191}));
 	const FTextureRHIRef First = Pool.Find(A.AssetPath, 64, 64).Texture;
 	const FTextureRHIRef Second = Pool.Find(B.AssetPath, 64, 64).Texture;
 	ASSERT_NE(First, Second.GetReference());
-	ASSERT_EQ(Backend.NumRegistered(), 2u);
+	ASSERT_EQ(Pool.GetStats().LiveGpuTextures, 2u);
 	EXPECT_EQ(Pool.GetStats().UploadsQueued, 0u);
 	ENQUEUE_RENDER_COMMAND(CheckPublishedThumbnails)([First, Second](FRHICommandListImmediate& Commands) {
 		FByteBuffer Pixels;
@@ -1059,8 +1051,6 @@ TEST_F(FThumbnailVulkanTests, SupersededReadbackNeverPublishesOrPersists)
 	Delta.Adds.push_back({.PackagePath = Path, .TopLevelAssets = {Asset}, .FormatVersion = 1,
 		.ObjectCount = 1, .FileSize = 1, .LastWriteTimeTicks = 1});
 	ASSERT_TRUE(PublishAssetRegistryDelta(std::move(Delta)));
-	Tests::FThumbnailTestUIBackend Backend;
-	Tests::FScopedActiveUIBackend Scope(Backend);
 	for (const std::string Cause : {"Catalog", "RendererValidation", "ShaderReload", "AfterDisplay"})
 	{
 		SCOPED_TRACE(Cause);
@@ -1137,8 +1127,6 @@ TEST_F(FEditorThumbnailVulkanTests, MeshBatchSavesWithoutWaitingForPreviews)
 		Meshes.emplace_back(Mesh);
 		Packages.push_back(Mesh->GetPackage());
 	}
-	Tests::FThumbnailTestUIBackend Backend;
-	Tests::FScopedActiveUIBackend Scope(Backend);
 	FAssetThumbnailPool Pool(GetDefaultThumbnailManager(), {}, {.CacheRoot = Testing::GetTestWorkDirectory() / "MeshPreviews"});
 	for (const std::string_view Pass : {"disabled", "cold", "cached"})
 	{
@@ -1196,8 +1184,6 @@ TEST_F(FThumbnailVulkanTests, SavedEditsRefreshThroughPoolWithoutChangingPackage
 	auto* Asset = ImportTexture();
 	ASSERT_NE(Asset, nullptr);
 	auto* Owner = Asset->GetPackage();
-	Tests::FThumbnailTestUIBackend Backend;
-	Tests::FScopedActiveUIBackend Scope(Backend);
 	auto& Manager = GetDefaultThumbnailManager();
 	auto Probe = MakeThumbnailRenderer<FRefreshProbeRenderer>();
 	auto Registration = FThumbnailManagerTestAccess::RegisterScoped(Manager, Probe.Get(),
@@ -1244,8 +1230,6 @@ TEST_F(FThumbnailVulkanTests, BrowserRendersMissingPackageThumbnailWithoutWritin
 	ASSERT_TRUE(Data);
 	const auto Asset = Data->TopLevelAssets.front();
 	DThumbnailManager Manager;
-	Tests::FThumbnailTestUIBackend Backend;
-	Tests::FScopedActiveUIBackend BackendScope(Backend);
 	FAssetThumbnailPool Pool(Manager);
 	Pool.AccessTexture(Asset);
 	ASSERT_TRUE(WaitForResourcePublication([&] {
@@ -1301,8 +1285,6 @@ TEST_F(FThumbnailVulkanTests, BrowserReadsSavedThumbnailWithoutLoadingAssetOrRen
 	ASSERT_EQ(Reloaded->GetThumbnailMap().at(Name), Image);
 	ASSERT_TRUE(Testing::EnsurePackageNotResident(PackagePath));
 	DThumbnailManager Manager;
-	Tests::FThumbnailTestUIBackend Backend;
-	Tests::FScopedActiveUIBackend BackendScope(Backend);
 	FAssetThumbnailPool Pool(Manager);
 	Pool.AccessTexture(Asset, EAssetThumbnailPriority::Visible, 32, 32);
 	ASSERT_TRUE(WaitForResourcePublication([&] {
@@ -1408,8 +1390,6 @@ TEST_F(FThumbnailVulkanTests, ColdGenerationReadsBackOnceAndWarmCacheSkipsRender
 		Durin::Testing::GetTestWorkDirectory() / "StaticMeshRenderedCacheVulkan";
 	Durin::Testing::RemoveTestWorkDirectory(ThumbnailCacheRoot);
 	ASSERT_EQ(Durin::Mona::GetActiveUIBackend(), nullptr);
-	Durin::Tests::FThumbnailTestUIBackend ThumbnailUIBackend;
-	Durin::Tests::FScopedActiveUIBackend ThumbnailBackendScope(ThumbnailUIBackend);
 	auto PumpCacheToReady = [&](Durin::FAssetThumbnailPool& Cache, bool bProbeAdmission = true) {
 		Durin::FAssetThumbnailView View;
 		bool bProbed = !bProbeAdmission;
@@ -1469,7 +1449,6 @@ TEST_F(FThumbnailVulkanTests, ColdGenerationReadsBackOnceAndWarmCacheSkipsRender
 		EXPECT_EQ(Stats.CapturesStarted, 1u);
 		EXPECT_EQ(Stats.TexturesPublished, 1u);
 		EXPECT_EQ(Stats.LiveGpuTextures, 1u);
-		EXPECT_EQ(ThumbnailUIBackend.NumRegistered(), 1u);
 		// Display readiness no longer implies persistent publication. Let the
 		// optional save finish before clearing requests and testing a warm reopen.
 		ASSERT_TRUE(WaitForResourcePublication([&] {
@@ -1478,7 +1457,6 @@ TEST_F(FThumbnailVulkanTests, ColdGenerationReadsBackOnceAndWarmCacheSkipsRender
 		}));
 		Cache.Clear();
 		EXPECT_EQ(Cache.GetStats().LiveGpuTextures, 0u);
-		EXPECT_EQ(ThumbnailUIBackend.NumRegistered(), 0u);
 	}
 	{
 		Durin::FAssetThumbnailPool WarmCache({.MaximumResourceWaitFrames = 0}, {.CacheRoot = ThumbnailCacheRoot, .ObjectExtension = ".png"});
@@ -1602,14 +1580,12 @@ TEST_F(FThumbnailVulkanTests, ColdGenerationReadsBackOnceAndWarmCacheSkipsRender
 		Pending.Tick(false);
 		EXPECT_EQ(Pending.GetStats().TexturesPublished, 0u);
 		EXPECT_EQ(Pending.Find(StaticMeshFingerprint.AssetPath).Texture, nullptr);
-		EXPECT_EQ(ThumbnailUIBackend.NumRegistered(), 0u);
 		const auto Ready = PumpCacheToReady(Pending, false);
 		ASSERT_EQ(Ready.State, Durin::EAssetThumbnailState::Ready) << Ready.Diagnostic;
 		EXPECT_EQ(Pending.GetStats().TexturesPublished, 1u);
 		if (Pending.GetStats().CapturesStarted)
 			ASSERT_TRUE(WaitForResourcePublication([&] { Pending.Tick(); return Pending.GetStats().Generation.CacheWrites == 1; }));
 		Pending.Clear();
-		EXPECT_EQ(ThumbnailUIBackend.NumRegistered(), 0u);
 	}
 	// Once readback has accepted valid pixels, withdrawing display demand must
 	// keep the published texture while allowing the independent save to finish.
@@ -1760,8 +1736,6 @@ TEST_F(FThumbnailVulkanTests, Texture2DThumbnailUsesBuiltNormalAndRejectsReplace
 	// Exercise the complete cold/warm scheduler path, not only the renderer session.
 	auto Registration = GetDefaultThumbnailManager().RegisterCustomRenderer(DTexture2D::StaticClass(), DTextureThumbnailRenderer::StaticClass());
 	ASSERT_TRUE(Registration);
-	Tests::FThumbnailTestUIBackend Backend;
-	Tests::FScopedActiveUIBackend BackendScope(Backend);
 	const auto CacheRoot = Testing::GetTestWorkDirectory() / "BuiltTextureThumbnailCache";
 	for (const bool Warm : {false, true})
 	{
@@ -1817,7 +1791,7 @@ TEST_F(FThumbnailVulkanTests, RetainedVolumePreviewShowsSelectedPlaneAndChannel)
 	}
 	Mip.Voxels = FSharedByteBuffer::Take(std::move(Voxels));
 
-	FTexturePreview Preview(FTexturePreview::EPresentation::Retained);
+	FTexturePreview Preview;
 	FThumbnailRenderTarget Pool(Contract.Output);
 	for (const auto Axis : {EVolumeTexturePreviewAxis::XY, EVolumeTexturePreviewAxis::XZ, EVolumeTexturePreviewAxis::YZ})
 	{
@@ -1879,27 +1853,18 @@ TEST_F(FThumbnailVulkanTests, TexturePreviewPreservesRawChannelsSrgbAndAspectRat
 	FlushRenderingCommands();
 	ASSERT_NE(Input, nullptr);
 	{
+		ASSERT_EQ(Mona::GetActiveUIBackend(), nullptr);
 		FTexturePreview Preview;
-		Preview.SetTexture(Input, 64, 64);
-		ASSERT_FALSE(Preview.IsValid());
-		FTexturePreview Retained(FTexturePreview::EPresentation::Retained);
-		ASSERT_TRUE(WaitForResourcePublication([&] {
-			Retained.SetTexture(Input, 64, 64);
-			return Retained.IsValid();
-		}));
-		ASSERT_NE(Retained.GetDisplayTexture(), nullptr);
-		Tests::FThumbnailTestUIBackend Backend;
-		Tests::FScopedActiveUIBackend BackendScope(Backend);
 		ASSERT_TRUE(WaitForResourcePublication([&] {
 			Preview.SetTexture(Input, 64, 64);
 			return Preview.IsValid();
 		}));
-		EXPECT_EQ(Backend.NumRegistered(), 1u);
-		Retained.SetOptions({.Channel = ETexturePreviewChannel::Blue});
-		EXPECT_TRUE(Retained.IsValid());
-		EXPECT_EQ(Backend.NumRegistered(), 1u);
+		const auto First = Preview.GetDisplayTexture();
+		Preview.SetOptions({.Channel = ETexturePreviewChannel::Blue});
+		ASSERT_TRUE(Preview.IsValid());
+		EXPECT_NE(First, Preview.GetDisplayTexture().GetReference());
 		Preview.Release();
-		EXPECT_EQ(Backend.NumRegistered(), 0u);
+		EXPECT_FALSE(Preview.IsValid());
 	}
 	std::vector<std::weak_ptr<FShaderMapBase>> StartupSections;
 	ASSERT_NO_FATAL_FAILURE(ReloadPreviewShaders({"FTexturePreviewFragmentShader"}, StartupSections));
@@ -2100,8 +2065,6 @@ TEST_F(FThumbnailVulkanTests, SceneCaptureRequiresEverySelectedMeshSection)
 	auto Registration = Manager.RegisterCustomRenderer(DStaticMesh::StaticClass(),
 		StaticMeshEditor::DStaticMeshThumbnailRenderer::StaticClass());
 	ASSERT_TRUE(Registration);
-	Tests::FThumbnailTestUIBackend Backend;
-	Tests::FScopedActiveUIBackend BackendScope(Backend);
 	const auto Root = Testing::GetTestWorkDirectory() / "CompleteSections";
 	FAssetThumbnailPool Pool(Manager, {.MaximumResourceWaitFrames = 0}, {.CacheRoot = Root, .ObjectExtension = ".png"});
 	auto Tick = [&](FAssetThumbnailPool& Cache) {
@@ -2194,8 +2157,6 @@ TEST_F(FEditorThumbnailVulkanTests, IndependentPoolsSubmitDistinctMeshesBeforeFi
 	auto Registration = Manager.RegisterCustomRenderer(DStaticMesh::StaticClass(),
 		StaticMeshEditor::DStaticMeshThumbnailRenderer::StaticClass());
 	ASSERT_TRUE(Registration);
-	Tests::FThumbnailTestUIBackend Backend;
-	Tests::FScopedActiveUIBackend BackendScope(Backend);
 	const auto Root = Testing::GetTestWorkDirectory() / "IndependentPools";
 	FAssetThumbnailPool First(Manager, {.MaximumResourceWaitFrames = 0}, {.CacheRoot = Root / "First", .ObjectExtension = ".png"});
 	FAssetThumbnailPool Second(Manager, {.MaximumResourceWaitFrames = 0}, {.CacheRoot = Root / "Second", .ObjectExtension = ".png"});

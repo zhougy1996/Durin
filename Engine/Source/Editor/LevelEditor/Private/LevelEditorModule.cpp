@@ -258,7 +258,6 @@ namespace Durin
 					break;
 				}
 			},
-			.HostPhase = ContentBrowser::EHostPhase::Tick,
 			.PresentHost = [this](const ContentBrowser::FExtensionHost& Host, bool Allowed) {
 				Integration->SceneHost.Draw(Host, [&] {
 					auto Owner = Integration->SceneOwner.lock();
