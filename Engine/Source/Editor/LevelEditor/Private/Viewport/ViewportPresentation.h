@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 
 #include "Engine/EngineGlobals.h"
+#include "Viewport/ViewportStatistics.h"
 #include "Viewport/ViewportRenderOptions.h"
 #include "MonaImGui.h"
 #include "ThirdParty/ImGui/imgui.h"
@@ -80,16 +81,6 @@ namespace Durin::LevelEditor
 		bool bPlayingInNewWindow) -> bool
 	{
 		return !bPlaying || bPlayingInNewWindow;
-	}
-
-	inline auto FormatViewportStatistic(uint64 Value) -> std::string
-	{
-		if (Value < 1000) return std::to_string(Value);
-		if (Value < 1'000'000)
-			return std::format("{:.1f}K", static_cast<double>(Value) / 1000.0);
-		if (Value < 1'000'000'000)
-			return std::format("{:.2f}M", static_cast<double>(Value) / 1'000'000.0);
-		return std::format("{:.2f}B", static_cast<double>(Value) / 1'000'000'000.0);
 	}
 
 	inline auto GetViewportHudSurfaceOutset() -> float

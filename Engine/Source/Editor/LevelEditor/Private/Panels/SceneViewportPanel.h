@@ -74,6 +74,7 @@ namespace Durin::LevelEditor
 		auto SetGridVisible(bool bVisible) -> void;
 		auto GetCameraMovementSpeed() const -> float;
 		auto SetCameraMovementSpeed(float Speed) -> void;
+		auto IsRetainedRendering() const -> bool { return !DisplayWindow.expired(); }
 		auto IsStatisticsVisible() const -> bool { return bShowStatistics; }
 		auto SetStatisticsVisible(bool bVisible) -> void { bShowStatistics = bVisible; }
 		auto SetOpenRenderingDiagnostics(std::function<void()> Callback) -> void

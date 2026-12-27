@@ -76,6 +76,13 @@ The [workspace shell](../../../../Engine/Source/Editor/MainFrame/Private/Workspa
 
 [Workspace bars](../../../../Engine/Source/Editor/MainFrame/Private/Workspace/WorkspaceBars.cpp) use the same command handles in every native area. **File**, **Edit**, **Play**, **Tools**, **Window**, **Float** and **Help** query their entries when opened. Below 620 logical units the toolbar uses named icons for history and play. Below 480 units **Commands** combines the menus into one scrollable list. Below 330 units the toolbar collapses. The combined menu still includes the Level layout, monitor destinations and workspace switch. Use the wheel or Up and Down to reach offscreen commands. Escape returns to the anchor.
 
+The optional [Rendering Diagnostics](../LevelEditing/ViewportRenderingDiagnostics.md#statistics-and-inspection)
+panel reuses its existing tab when open. On first open, LevelEditor chooses a
+stack separate from the scene using the layout fitted to the current window.
+When the stacks collapse into a single viewport group, MainFrame opens a
+floating area on the primary window’s display. Dock settings preview the open
+and float together so a failed reservation cannot persist an intermediate tab.
+
 The Level toolkit mounts [MLevelViewportPane](../../../../Engine/Source/Editor/LevelEditor/Private/Viewport/MLevelViewportPane.h) in the active stack. The scene panel keeps both image sources alive across transfers. The toolbar holds weak command lists for the viewport client's gizmo and the workspace's framing action. Each click restores image focus and dispatches the registered command directly, including after chord reassignment or removal. Read-only presentation disables the tools. The checked mode follows the gizmo.
 
 [MLevelViewport](../../../../Engine/Source/Editor/LevelEditor/Private/Viewport/MLevelViewport.h) maps the arranged scene rectangle to pixel input for picking and gizmos. The toolbar occupies its own row. The camera header and image occupy a higher overlay slot, so clicks there never reach the scene. Play outlines paint inside the scene without changing its geometry or adding a hit target. Only the active host presents the scene. Embedded play input follows the hosting window.

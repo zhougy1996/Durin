@@ -438,6 +438,16 @@ namespace Durin::LevelEditor
 			}
 			PlaceAssets(Context, std::move(Assets), Drop->Size, Drop->Position);
 		}
+		if (Retained)
+		{
+			if (Retained->TakeStatisticsToggle() && Visible) bShowStatistics = !bShowStatistics;
+			if (Retained->TakeDetailsRequest() && Visible && OpenRenderingDiagnostics) OpenRenderingDiagnostics();
+			if (Retained->ShowStatistics(Visible && bShowStatistics))
+			{
+				const auto Snapshot = RequestRenderStatisticsSnapshot();
+				Retained->UpdateStatistics(Snapshot.bAvailable ? &Snapshot.Statistics : nullptr, GetStableEditorFrameTimeMilliseconds());
+			}
+		}
 		if (!Visible)
 		{
 			if (Retained)

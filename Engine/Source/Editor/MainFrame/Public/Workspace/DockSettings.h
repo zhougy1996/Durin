@@ -34,7 +34,7 @@ namespace Durin::MainFrame
 		auto IsProtected() const -> bool { return bProtected; }
 		// Startup admission may need a foreground tab before the first scene receipt.
 		MAINFRAME_API auto SelectForStartup(const Dock::FEnvironment& Env, const Dock::FKey& Key) -> bool;
-		// Preview and publish a new split without persisting an intermediate tab.
+		// Preview and publish a split or floating area without persisting an intermediate tab.
 		MAINFRAME_API auto Preview(const Dock::FEnvironment& Env, const Dock::FEdit& Edit) const -> std::optional<Dock::FLayout>;
 		MAINFRAME_API auto Commit(const Dock::FEnvironment& Env, const Dock::FEdit& Edit) -> bool;
 

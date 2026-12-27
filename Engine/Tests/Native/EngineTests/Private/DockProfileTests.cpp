@@ -359,6 +359,41 @@ namespace Durin::MainFrame
 			}
 		}
 
+		TEST_F(FDockProfileTests, DiagnosticsLeaveViewportVisibleAndRestoreAsAnOptionalTab)
+		{
+			FDockSettings Settings(File, Level, Env);
+			const FKey Diagnostics{LevelEditor::LevelRootKey, LevelEditor::DiagnosticsPanel};
+			ASSERT_FALSE(Contains(Settings.GetLayout().Areas.front().Root, Diagnostics));
+			const auto Edit = LevelEditor::OpenDockPanel(Settings.GetLayout(), {1600, 900}, Diagnostics.Panel);
+			EXPECT_EQ(Edit.Target, Details);
+			ASSERT_TRUE(Settings.Commit(Env, Edit));
+			FDockSettings Restart(File, Level, Env);
+			const auto& Root = Restart.GetLayout().Areas.front().Root;
+			ASSERT_EQ(Root.Children.size(), 2u);
+			EXPECT_EQ(Root.Children.front().Selected, Viewport);
+			EXPECT_TRUE(Contains(Root.Children.back(), Diagnostics));
+			ASSERT_TRUE(Restart.Commit(Env, {EAction::Close, Diagnostics}));
+			EXPECT_FALSE(Contains(Restart.GetLayout().Areas.front().Root, Diagnostics));
+			ASSERT_TRUE(Restart.Commit(Env, {EAction::Move, Details, Viewport}));
+			EXPECT_EQ(LevelEditor::OpenDockPanel(Restart.GetLayout(), {1600, 900}, Diagnostics.Panel).Target, Outliner);
+		}
+
+		TEST_F(FDockProfileTests, DiagnosticsFloatWhenThePresentedStacksCollapse)
+		{
+			FDockSettings Settings(File, Level, Env);
+			const FKey Diagnostics{LevelEditor::LevelRootKey, LevelEditor::DiagnosticsPanel};
+			auto Edit = LevelEditor::OpenDockPanel(Settings.GetLayout(), {1540, 700}, Diagnostics.Panel);
+			ASSERT_EQ(Edit.Action, EAction::Float);
+			Edit.Bounds = {"Main", 40, 60, 480, 640};
+			ASSERT_TRUE(Settings.Commit(Env, Edit));
+			auto Again = LevelEditor::OpenDockPanel(Settings.GetLayout(), {1540, 700}, Diagnostics.Panel);
+			EXPECT_EQ(Again.Action, EAction::Open);
+			ASSERT_TRUE(Settings.Commit(Env, Again));
+			ASSERT_EQ(Settings.GetLayout().Areas.size(), 2u);
+			EXPECT_EQ(Settings.GetLayout().Areas.back().Root.Selected, Diagnostics);
+			EXPECT_EQ(Settings.GetLayout().Areas.front().Root, Level.DefaultRoot);
+		}
+
 		TEST_F(FDockProfileTests, DefaultAndTinyWindows)
 		{
 			FDockSettings Settings(File, Level, Env);
@@ -420,7 +455,7 @@ namespace Durin::MainFrame
 			FDockSettings Settings(File, Level, Env);
 			ASSERT_TRUE(Settings.Commit(Env, {EAction::Move, Details, Outliner}));
 			const auto Saved = Read();
-			Level.Panels.pop_back();
+			std::erase_if(Level.Panels, [](const FPanel& Panel) { return Panel.Id == Details.Panel; });
 			Level.DefaultRoot.Children[1] = Stack(Outliner);
 			FDockSettings Partial(File, Level, Env);
 			EXPECT_FALSE(Partial.IsProtected());

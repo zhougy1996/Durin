@@ -1,0 +1,321 @@
+#include "Panels/MRenderingDiagnostics.h"
+
+#include "Client/SceneViewport.h"
+#include "RDG/RDGDiagnostics.h"
+#include "Settings/EditorSettings.h"
+#include "Widgets/MSplitter.h"
+
+namespace Durin::LevelEditor
+{
+	using namespace Diagnostics;
+
+	namespace
+	{
+		auto Scroll(const std::shared_ptr<MWidget>& Content) -> std::shared_ptr<MScrollBox>
+		{
+			auto Box = std::make_shared<MScrollBox>();
+			Box->AddChild(Content);
+			return Box;
+		}
+
+		auto Text(const std::shared_ptr<MVerticalBox>& Box, std::string Value, bool Heading = false) -> void
+		{
+			Box->AddChild(std::make_shared<MWrappedLabel>(std::move(Value),
+				Heading ? &FMonaStyles::Heading : &FMonaStyles::Label), {}, {.Padding = {4, 2, 4, 2}});
+		}
+	}
+
+	// Each pass owns one row. Keep dependency lines in a separate gutter so the
+	// diagram remains readable in a narrow dock as well as a floating window.
+	class MPassDiagram final : public MFixedPanel
+	{
+	public:
+		static constexpr float Step = 50, Gutter = 48;
+		struct FEdge { size_t From, To; bool Explicit; };
+		std::vector<FEdge> Edges;
+		struct FNode
+		{
+			size_t Index;
+			ERDGPassType Type;
+			std::shared_ptr<MButton> Button;
+		};
+		std::vector<FNode> Nodes;
+
+		auto Add(size_t Index, ERDGPassType Type, const std::shared_ptr<MButton>& Button) -> void
+		{
+			Nodes.push_back({Index, Type, Button});
+			AppendChild(Button);
+		}
+
+		auto Highlight(std::optional<size_t> Selection, bool Focus) -> void
+		{
+			if (Selected != Selection)
+			{
+				if (Selected) Nodes[*Selected].Button->SetStyleRole(&FMonaStyles::Tool);
+				Selected = Selection;
+				if (Selected) Nodes[*Selected].Button->SetStyleRole(&FMonaStyles::CheckedTool);
+			}
+			auto Next = Focus ? Selection : std::nullopt;
+			if (Focus)
+				for (size_t I = 0; I < Nodes.size(); ++I)
+					if (Nodes[I].Button->IsHovered()) { Next = I; break; }
+			if (std::exchange(Active, Next) != Next) Invalidate(EMonaInvalidateWidgetReason::Paint);
+		}
+
+	private:
+		std::optional<size_t> Selected, Active;
+		auto ComputeDesiredSize() const -> FVector2f override
+		{
+			return {Gutter + 180, Step * Nodes.size()};
+		}
+
+		auto NodeBounds(FMonaRect Bounds, size_t Row) const -> FMonaRect
+		{
+			const float Width = std::max(0.f, Bounds.Max.x - Bounds.Min.x - Gutter - 6);
+			const bool Wide = Width >= 660;
+			const float Span = Wide ? Width / 3 : Width;
+			const auto Type = Nodes[Row].Type;
+			const int Lane = !Wide || Type == ERDGPassType::Graphics ? 0 : (Type == ERDGPassType::Compute ? 1 : 2);
+			const float Left = Bounds.Min.x + Gutter + Lane * Span;
+			const float Top = Bounds.Min.y + Step * Row;
+			return {{Left, Top + 2}, {Left + Span, Top + Step - 2}};
+		}
+
+		auto OnArrangeChildren(FMonaRect Bounds, const FArrangeChild& Arrange) const -> void override
+		{
+			for (size_t I = 0; I < Nodes.size(); ++I) Arrange(*Nodes[I].Button, NodeBounds(Bounds, I));
+		}
+
+		auto OnPaint(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void override
+		{
+			const auto& Style = FMonaStyleSet::Resolve(GetStyleSet());
+			for (const auto& [From, To, Explicit] : Edges)
+			{
+				if (Active && *Active != From && *Active != To) continue;
+				const float A = Bounds.Min.y + Step * (From + .64f);
+				const float B = Bounds.Min.y + Step * (To + .36f);
+				if (std::max(A, B) < Clip.Min.y || std::min(A, B) > Clip.Max.y) continue;
+				const float Start = NodeBounds(Bounds, From).Min.x;
+				const float End = NodeBounds(Bounds, To).Min.x;
+				const float X = Bounds.Min.x + Gutter - 10 - 4 * ((From + 3 * To) % 9);
+				const uint32 Color = Explicit ? Style.Alert.Text.Foreground : Style.Caption.Text.Foreground;
+				Out.push_back({{{X, A}, {Start, A + 1}}, Clip, Color});
+				Out.push_back({{{X, std::min(A, B)}, {X + 1, std::max(A, B)}}, Clip, Color});
+				Out.push_back({{{X, B}, {End, B + 1}}, Clip, Color});
+				Out.push_back({{{End - 5, B - 2}, {End, B + 3}}, Clip, Color});
+			}
+		}
+	};
+
+	auto FMonaRenderingDiagnostics::Build() -> std::shared_ptr<MWidget>
+	{
+		if (Root) return Root;
+		Root = std::make_shared<MVerticalBox>();
+		Root->SetName("RenderingDiagnostics");
+		const auto Weak = weak_from_this();
+		auto Bar = std::make_shared<MHorizontalBox>();
+		Capture = MButton::Create("Capture next frame", [Weak] { if (auto Self = Weak.lock()) Self->Requested = true; });
+		Capture->SetName("CaptureNextFrame");
+		Bar->AddChild(Capture);
+		Settings = MButton::Create("Display Settings...", [] { FEditorSettingsRegistry::Get().RequestOpen("editor.display"); });
+		Bar->AddChild(Settings, {}, {.Padding = {4, 0, 0, 0}});
+		Root->AddChild(Bar, {}, {.Padding = {4, 4, 4, 0}});
+		Status = std::make_shared<MWrappedLabel>("", &FMonaStyles::Caption);
+		Root->AddChild(Status, {}, {.Padding = {4, 2, 4, 2}});
+		auto Pages = std::make_shared<MHorizontalBox>();
+		for (std::string_view Title : {"Overview", "Scene", "Render Graph"})
+		{
+			auto Tab = MButton::Create(std::string(Title), [Weak, Target = static_cast<EPage>(Tabs.size())] {
+				if (auto Self = Weak.lock()) Self->Page = Target;
+			});
+			Tab->SetName(FName(Title));
+			Tabs.push_back(Tab);
+			Pages->AddChild(Tab, FMonaBoxSize::Fill(Title == "Render Graph" ? 1.4f : 1.f));
+		}
+		Root->AddChild(Pages, {}, {.Padding = {4, 0, 4, 4}});
+		Metrics = std::make_shared<MSizeBox>();
+		Root->AddChild(Metrics, FMonaBoxSize::Fill());
+		GraphBody = std::make_shared<MVerticalBox>();
+		GraphBody->SetCollapsed(true);
+		Root->AddChild(GraphBody, FMonaBoxSize::Fill(), {.Padding = {4, 0, 4, 4}});
+		Counts = std::make_shared<MWrappedLabel>("", &FMonaStyles::Caption);
+		GraphBody->AddChild(Counts);
+		auto Find = std::make_shared<MHorizontalBox>();
+		Find->AddChild(std::make_shared<MLabel>("Filter passes"));
+		Search = std::make_shared<MEditableText>("", [Weak](const std::string& Value, EMonaTextCommit) {
+			if (auto Self = Weak.lock()) Self->Filter = Value;
+			return true;
+		});
+		Search->SetName("PassFilter");
+		Find->AddChild(Search, FMonaBoxSize::Fill());
+		GraphBody->AddChild(Find);
+		auto Options = std::make_shared<MHorizontalBox>();
+		Options->AddChild(MCheckBox::Create("Focus dependencies", true, [Weak](bool On) {
+			if (auto Self = Weak.lock()) Self->Focus = On;
+		}));
+		Options->AddChild(MCheckBox::Create("Resources", false, [Weak](bool On) {
+			if (auto Self = Weak.lock()) Self->Resources = On;
+		}));
+		GraphBody->AddChild(Options);
+		DiagramSlot = std::make_shared<MSizeBox>();
+		Inspector = std::make_shared<MSizeBox>();
+		GraphBody->AddChild(MSplitter::Create(EMonaOrientation::Vertical,
+			{{DiagramSlot, .6f, 54}, {Inspector, .4f, 36}}), FMonaBoxSize::Fill());
+		return Root;
+	}
+
+	auto FMonaRenderingDiagnostics::IsVisible() const -> bool
+	{
+		return Root && Root->IsMounted() && Root->GetArrangedGeometry().IsArranged();
+	}
+
+	auto FMonaRenderingDiagnostics::Refresh(const FSceneViewportStatisticsSnapshot& Statistics, const FEngineFrameTiming& Timing,
+		const FSceneViewportRenderGraphSnapshot& Graph, bool Pending, bool Rendering) -> void
+	{
+		const auto* Data = Graph.bAvailable ? Graph.Capture.get() : nullptr;
+		Capture->SetEnabled(!Pending);
+		Settings->SetCollapsed(Page != EPage::Overview);
+		Status->SetText(Pending ? (Rendering ? "Waiting for the next rendered frame..." : "Show the viewport to capture a frame.")
+			: Data ? std::format("Captured frame graph #{}", Graph.Revision) : "Frame graph unavailable");
+		for (size_t I = 0; I < Tabs.size(); ++I)
+			Tabs[I]->SetStyleRole(I == size_t(Page) ? &FMonaStyles::CheckedTool : &FMonaStyles::Tool);
+		Metrics->SetCollapsed(Page == EPage::Graph);
+		GraphBody->SetCollapsed(Page != EPage::Graph || !Data);
+		if (Page == EPage::Graph)
+		{
+			if (Data) ShowGraph(Graph);
+		}
+		else ShowMetrics(Page == EPage::Scene ? Scene(Statistics) : Overview(Statistics, Timing, Data));
+	}
+
+	auto FMonaRenderingDiagnostics::ShowMetrics(const FMetrics& Rows) -> void
+	{
+		bool Rebuild = Labels.size() != Rows.size();
+		for (size_t I = 0; !Rebuild && I < Rows.size(); ++I)
+			Rebuild = Labels[I]->GetText() != Rows[I].Label;
+		if (Rebuild)
+		{
+			auto Body = std::make_shared<MVerticalBox>();
+			Labels.clear();
+			Values.clear();
+			for (const auto& Row : Rows)
+			{
+				const bool Heading = Row.Value.empty();
+				auto Label = std::make_shared<MWrappedLabel>(Row.Label, Heading ? &FMonaStyles::Heading : &FMonaStyles::Caption);
+				if (Row.Hint) Label->SetToolTipText(Row.Hint);
+				Labels.push_back(Label);
+				if (Heading)
+				{
+					Body->AddChild(Label, {}, {.Padding = {6, 6, 6, 2}});
+					Values.push_back({});
+					continue;
+				}
+				auto Line = std::make_shared<MHorizontalBox>();
+				Line->AddChild(Label, FMonaBoxSize::Fill());
+				auto Value = std::make_shared<MWrappedLabel>("");
+				Values.push_back(Value);
+				Line->AddChild(Value, FMonaBoxSize::Fill(), {.Padding = {6, 0, 0, 0}});
+				Body->AddChild(Line, {}, {.Padding = {6, 2, 6, 2}});
+			}
+			Metrics->SetContent(Scroll(Body));
+		}
+		for (size_t I = 0; I < Rows.size(); ++I)
+			if (Values[I]) Values[I]->SetText(Rows[I].Value);
+	}
+
+	auto FMonaRenderingDiagnostics::ShowGraph(const FSceneViewportRenderGraphSnapshot& Graph) -> void
+	{
+		const auto& Data = *Graph.Capture;
+		Counts->SetText(std::format("{} passes  |  {} resources  |  {} dependencies\n{}",
+			Data.Passes.size(), Data.Resources.size(), Data.Dependencies.size(), InstanceCounts(Graph)));
+		const std::string_view Query = Search->IsEditingText() ? Search->GetDraft() : std::string_view(Filter);
+		if (DisplayedRevision != Graph.Revision || AppliedFilter != Query)
+		{
+			DisplayedRevision = Graph.Revision;
+			AppliedFilter = Query;
+			Selected.reset();
+			Inspected.reset();
+			RebuildPasses(Data);
+			Inspect(Data);
+		}
+		Diagram->Highlight(Selected, Focus);
+		if ((!Resources && Selected != Inspected) || Resources != ShowingResources) Inspect(Data);
+	}
+
+	auto FMonaRenderingDiagnostics::RebuildPasses(const FRDGCapture& Graph) -> void
+	{
+		const FPassFilter Projection(Graph, AppliedFilter);
+		Diagram = std::make_shared<MPassDiagram>();
+		std::vector<std::string> Tips(Projection.Passes.size());
+		for (const auto& Edge : Graph.Dependencies)
+		{
+			const auto A = Projection.Find(Edge.BeforePass), B = Projection.Find(Edge.AfterPass);
+			if (A >= Graph.Passes.size() || B >= Graph.Passes.size() || !Projection.Visible[A] || !Projection.Visible[B]) continue;
+			const auto From = Projection.Rows[A], To = Projection.Rows[B];
+			Diagram->Edges.push_back({From, To, !Edge.ResourceName});
+			const auto Name = Edge.ResourceName.value_or("Explicit dependency");
+			Tips[From] += std::format("\nTo {} | {}", Graph.Passes[B].Name, Name);
+			Tips[To] += std::format("\nFrom {} | {}", Graph.Passes[A].Name, Name);
+		}
+		if (Projection.Passes.empty())
+		{
+			DiagramSlot->SetContent(std::make_shared<MLabel>("No passes match the filter."));
+			return;
+		}
+		for (size_t Index : Projection.Passes)
+		{
+			const auto Row = Projection.Rows[Index];
+			const auto& Pass = Graph.Passes[Index];
+			if (!Selected && Projection.Matches[Index]) Selected = Row;
+			auto Node = std::make_shared<MButton>([Weak = weak_from_this(), Row] {
+				if (auto Self = Weak.lock()) Self->Selected = Row;
+			});
+			auto Body = std::make_shared<MVerticalBox>();
+			Body->AddChild(std::make_shared<MEllipsisLabel>(Pass.Name,
+				Projection.Matches[Index] ? &FMonaStyles::Label : &FMonaStyles::Caption));
+			Body->AddChild(std::make_shared<MEllipsisLabel>(std::format("{}  |  T {}  B {}",
+				PassTypeLabel(Pass.Type), Pass.TextureTransitions, Pass.BufferTransitions), &FMonaStyles::Caption));
+			Node->SetContent(Body, {.Padding = {6, 0, 2, 0}, .Vertical = EMonaAlign::Center});
+			Node->SetStyleRole(&FMonaStyles::Tool);
+			Node->SetToolTipText(Pass.Name + Tips[Row]);
+			Diagram->Add(Index, Pass.Type, Node);
+		}
+		DiagramSlot->SetContent(Scroll(Diagram));
+	}
+
+	auto FMonaRenderingDiagnostics::Inspect(const FRDGCapture& Graph) -> void
+	{
+		Inspected = Selected;
+		ShowingResources = Resources;
+		auto Body = std::make_shared<MVerticalBox>();
+		if (Resources)
+		{
+			Text(Body, "Resources and lifetimes", true);
+			for (size_t I = 0; I < Graph.Resources.size(); ++I)
+			{
+				const auto& Resource = Graph.Resources[I];
+				Text(Body, Resource.Name, true);
+				auto Range = I < Graph.ResourceLifetimes.size()
+					? std::format("{} - {}", Graph.ResourceLifetimes[I].FirstPass, Graph.ResourceLifetimes[I].LastPass)
+					: "Unavailable";
+				Text(Body, std::format("{}  |  {}  |  {}", Resource.Kind == ERDGResourceKind::Texture ? "Texture" : "Buffer",
+					Range, Resource.Preparation));
+			}
+		}
+		else if (Selected)
+		{
+			const auto& Pass = Graph.Passes[Diagram->Nodes[*Selected].Index];
+			Text(Body, Pass.Name, true);
+			Text(Body, std::format("Declaration {} | {}", Pass.DeclarationIndex, PassTypeLabel(Pass.Type)));
+			for (const auto& Field : Graph.Parameters)
+			{
+				if (Field.PassDeclarationIndex != Pass.DeclarationIndex || !Field.bPresent || Field.ResourceId >= Graph.Resources.size()) continue;
+				const auto& Resource = Graph.Resources[Field.ResourceId];
+				Text(Body, std::format("{} | {}", UseLabel(Field.Use), Resource.Name), true);
+				Text(Body, DescribeUse(Field, Resource));
+				if (!Field.FieldPath.empty()) Text(Body, Field.FieldPath);
+			}
+		}
+		Inspector->SetContent(Scroll(Body));
+	}
+}

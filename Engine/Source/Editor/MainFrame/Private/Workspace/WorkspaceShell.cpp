@@ -329,7 +329,7 @@ namespace Durin::MainFrame
 
 	auto FWorkspaceShell::Open(std::string_view Panel) -> void
 	{
-		Request({Dock::EAction::Open, {Level.GetScope(), std::string(Panel)}});
+		Request(LevelEditor::OpenDockPanel(Level.GetLayout(), LastExtent, Panel));
 	}
 
 	auto FWorkspaceShell::Reserve(const Dock::FBounds& Bounds, const Dock::FEnvironment& Env) -> std::shared_ptr<MWindow>
@@ -454,7 +454,7 @@ namespace Durin::MainFrame
 		std::optional<FLayout> Candidate;
 		if (Edit)
 		{
-			Candidate = Propose(Level.GetProfile(), Env, Level.GetLayout(), *Edit);
+			Candidate = Level.Preview(Env, *Edit);
 			if (!Candidate) return false;
 			if (Edit->Action == EAction::Reset) Selection = {Level.GetScope(), "Viewport"};
 			else if (Edit->Action != EAction::Hide && Edit->Action != EAction::Resize) Selection = Edit->Key;
@@ -563,6 +563,16 @@ namespace Durin::MainFrame
 						Edit->Bounds = *Bounds;
 						Edit->Bounds.X -= 48;
 						Edit->Bounds.Y = std::max(32., Bounds->Y - 16);
+					}
+				}
+				else if (Edit->Bounds.Display.empty())
+				{
+					const auto Screen = Windows.Primary->GetWindowGeometryInScreen();
+					if (auto Bounds = Placement(Env, Screen.Origin, Screen.ClientSize))
+					{
+						Edit->Bounds = *Bounds;
+						Edit->Bounds.X += std::max(0., Bounds->Width - 512.);
+						Edit->Bounds.Y += 48;
 					}
 				}
 				if (Edit)

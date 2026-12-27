@@ -19,6 +19,8 @@
 #include "Widgets/MonaWidgetRoot.h"
 #include "Viewport/MLevelViewport.h"
 #include "Viewport/MLevelViewportPane.h"
+#include "Panels/MRenderingDiagnostics.h"
+#include "Engine/EngineGlobals.h"
 #include "EditorStyle.h"
 #include "Misc/Paths.h"
 #include "Misc/MountPathTestSupport.h"
@@ -456,6 +458,125 @@ namespace Durin
 			EXPECT_FALSE(Scene->IsMounted());
 		}
 		EXPECT_EQ(Frames, 2);
+	}
+
+	TEST(FLevelViewportTests, FrameSummaryTogglesWithoutForwardingInputOrResizingTheScene)
+	{
+		using namespace LevelEditor;
+		auto Options = std::make_shared<FViewportRenderOptions>([] { return FViewportRenderTarget{}; });
+		auto Pane = std::make_shared<MLevelViewportPane>();
+		auto Scene = std::make_shared<MLevelViewport>();
+		Pane->Build(Scene, std::make_shared<MViewport>(), {}, {}, Options);
+		FMonaWidgetRoot Root;
+		ASSERT_TRUE(Root.SetContent(Pane));
+		ASSERT_TRUE(Root.SetSurface({620, 450}, 1.5f));
+		Pane->Refresh(false, "Playing", 60);
+		Root.Update();
+		const auto Before = Scene->GetArrangedGeometry().Bounds;
+		auto Click = [&](FName Name, float X) {
+			for (float Y = 2; Y < 450; Y += 4)
+				for (auto Hit = Root.Pick(FVector2f{X, Y} * 1.5f); Hit; Hit = Hit->GetParent())
+					if (Hit->GetName() == Name)
+					{
+						auto Point = FVector2f{X, Y} * 1.5f;
+						Root.Dispatch({EMonaInput::Down, Point});
+						Root.Dispatch({EMonaInput::Up, Point});
+						return true;
+					}
+			return false;
+		};
+		ASSERT_TRUE(Click("ViewportStatistics", 590));
+		EXPECT_TRUE(Pane->TakeStatisticsToggle());
+		EXPECT_FALSE(Pane->TakeStatisticsToggle());
+		ASSERT_TRUE(Pane->ShowStatistics(true));
+		FSceneViewStatistics Sample;
+		Sample.Summary.Triangles = 2300;
+		Pane->UpdateStatistics(&Sample, 16.7f);
+		Root.Update();
+		EXPECT_EQ(Scene->GetArrangedGeometry().Bounds, Before);
+		EXPECT_NE(Root.Pick(FVector2f{520, 70} * 1.5f), Scene);
+		ASSERT_TRUE(Click("OpenRenderingDiagnostics", 520));
+		EXPECT_TRUE(Pane->TakeDetailsRequest());
+		EXPECT_FALSE(Scene->Sample().bLeftMousePressed);
+		ASSERT_TRUE(Root.SetSurface({620, 150}, 1.5f));
+		Root.Update();
+		EXPECT_FALSE(Pane->ShowStatistics(true));
+		Root.Update();
+		EXPECT_EQ(Root.Pick(FVector2f{520, 70} * 1.5f), Scene);
+	}
+
+	TEST(FLevelViewportTests, DiagnosticsWaitForPublicationAndDoNotRetryFailedCaptures)
+	{
+		LevelEditor::Diagnostics::FCaptureState State;
+		EXPECT_TRUE(State.Update(0, false, false));
+		EXPECT_FALSE(State.Update(0, false, true));
+		EXPECT_FALSE(State.Update(1, false, false));
+		EXPECT_FALSE(State.Pending);
+		EXPECT_FALSE(State.Update(1, false, false));
+		EXPECT_TRUE(State.Update(1, false, true));
+		EXPECT_FALSE(State.Update(2, true, false));
+		EXPECT_FALSE(State.Pending);
+		EXPECT_FALSE(State.Update(2, true, false));
+		EXPECT_TRUE(State.Update(2, true, true));
+	}
+
+	TEST(FLevelViewportTests, DiagnosticsFilterKeepsOnlyDirectNeighborsByDeclaration)
+	{
+		FRDGCapture Graph;
+		Graph.Passes = {{.Name = "Setup", .DeclarationIndex = 8}, {.Name = "Sky", .DeclarationIndex = 2},
+			{.Name = "Bloom", .DeclarationIndex = 19}, {.Name = "Copy", .DeclarationIndex = 3}};
+		Graph.Dependencies = {{8, 2}, {2, 19, "Color"}, {19, 3}, {99, 3}};
+		const LevelEditor::Diagnostics::FPassFilter Filter(Graph, "BLOom");
+		EXPECT_EQ(Filter.Passes, (std::vector<size_t>{1, 2, 3}));
+		EXPECT_FALSE(Filter.Matches[1]);
+		EXPECT_TRUE(Filter.Matches[2]);
+		EXPECT_EQ(Filter.Rows[Filter.Find(19)], 1u);
+		EXPECT_EQ(Filter.Find(99), Graph.Passes.size());
+		EXPECT_TRUE(LevelEditor::Diagnostics::FPassFilter(Graph, "missing").Passes.empty());
+	}
+
+	TEST(FLevelViewportTests, DiagnosticsSwitchPagesAndRemoveStaleCapture)
+	{
+		using namespace LevelEditor;
+		auto Panel = std::make_shared<FMonaRenderingDiagnostics>();
+		FMonaWidgetRoot Root;
+		ASSERT_TRUE(Root.SetSurface({360, 620}, 1));
+		ASSERT_TRUE(Root.SetContent(Panel->Build()));
+		Root.Update();
+		ASSERT_TRUE(Panel->IsVisible());
+		FSceneViewportStatisticsSnapshot Stats{.bAvailable = true};
+		auto Capture = std::make_shared<FRDGCapture>();
+		Capture->Passes = {{.Name = "GBuffer"}, {.Name = "Lighting", .DeclarationIndex = 1}};
+		Capture->Dependencies = {{0, 1, "SceneColor"}};
+		FSceneViewportRenderGraphSnapshot Graph{.Capture = Capture, .Revision = 1, .bAvailable = true};
+		auto Update = [&] {
+			Panel->Refresh(Stats, {}, Graph, false, true);
+			Root.Update();
+		};
+		auto Click = [&](FName Name) {
+			for (float Y = 4; Y < 240; Y += 6)
+				for (float X = 6; X < 360; X += 24)
+					for (auto Hit = Root.Pick({X, Y}); Hit; Hit = Hit->GetParent())
+						if (Hit->GetName() == Name)
+						{
+							Root.Dispatch({EMonaInput::Down, {X, Y}});
+							Root.Dispatch({EMonaInput::Up, {X, Y}});
+							Update();
+							return true;
+						}
+			return false;
+		};
+		Update();
+		ASSERT_TRUE(Click("Scene"));
+		ASSERT_TRUE(Click("Render Graph"));
+		ASSERT_TRUE(Click("PassFilter"));
+		ASSERT_TRUE(Click("CaptureNextFrame"));
+		EXPECT_TRUE(Panel->TakeCaptureRequest());
+		EXPECT_FALSE(Panel->TakeCaptureRequest());
+		Graph = {.Revision = 2};
+		Update();
+		EXPECT_FALSE(Click("PassFilter"));
+		ASSERT_TRUE(Click("Overview"));
 	}
 
 	TEST(FLevelViewportTests, RenderOptionsFollowViewportAndRejectRetiredPlayActions)

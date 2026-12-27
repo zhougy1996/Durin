@@ -4,6 +4,7 @@
 #include "ThirdParty/ImGui/imgui_internal.h"
 #include "FLevelEditorToolkit.h"
 #include "Workspace/LevelEditorCommands.h"
+#include "Workspace/LevelDockProfile.h"
 
 #include "DObject/Package.h"
 #include "Editor/EditorEngine.h"
@@ -183,8 +184,8 @@ namespace Durin::LevelEditor
 			std::make_unique<FRenderingDiagnosticsPanel>(*SceneViewportPanel);
 		RenderingDiagnosticsPanel = RenderingDiagnostics.get();
 		SceneViewportPanel->SetOpenRenderingDiagnostics([this] {
-			if (RenderingDiagnosticsPanel)
-				RenderingDiagnosticsPanel->SetOpen(true);
+			if (OpenPanel) return OpenPanel(DiagnosticsPanel);
+			if (RenderingDiagnosticsPanel) RenderingDiagnosticsPanel->SetOpen(true);
 		});
 		Panels.emplace_back(std::move(RenderingDiagnostics));
 		Panels.emplace_back(std::make_unique<FWorldOutlinerPanel>(*Context, Commands, std::move(FocusActor)));
@@ -459,7 +460,7 @@ namespace Durin::LevelEditor
 		MonaImGui::ErrorDialog("Editor Error", EditorError);
 		for (const std::unique_ptr<ILevelEditorPanel>& Panel : Panels)
 		{
-			if (bRetainedScene && Panel.get() == SceneViewportPanel) continue;
+			if (bRetainedScene && (Panel.get() == SceneViewportPanel || Panel.get() == RenderingDiagnosticsPanel)) continue;
 			if (!Panel->IsOpen())
 			{
 				Panel->TickWhenHidden();
@@ -633,6 +634,11 @@ namespace Durin::LevelEditor
 		{
 			for (const std::unique_ptr<ILevelEditorPanel>& Panel : Panels)
 			{
+				if (OpenPanel && Panel.get() == RenderingDiagnosticsPanel)
+				{
+					if (ImGui::MenuItem(Panel->GetWindowName())) OpenPanel(DiagnosticsPanel);
+					continue;
+				}
 				if (OpenPanel && Panel.get() == SceneViewportPanel)
 				{
 					CommandItem("ShowViewport");
@@ -679,6 +685,7 @@ namespace Durin::LevelEditor
 	{
 		if (bReleased || !Context || Key.Scope != Workspace::RootKey || !Key.Instance.empty()) return {};
 		if (Key.Panel == "Viewport") return SceneViewportPanel->RetainedContent();
+		if (Key.Panel == DiagnosticsPanel) return RenderingDiagnosticsPanel->Content();
 		if (Key.Panel == "Outliner") return EnsureOutliner().Content();
 		if (Key.Panel == "Details" && Context->EditorHost)
 			if (auto* History = Context->EditorHost->GetTransactor()) return EnsureDetails().Content(*History);
@@ -745,6 +752,7 @@ namespace Durin::LevelEditor
 			const bool Playing = Editor && Editor->IsPlaying() && !Editor->IsPlayingInNewWindow();
 			if (std::exchange(bEmbeddedPlay, Playing) != Playing) OpenPanel("Viewport");
 			SceneViewportPanel->UpdateRetained(*Context);
+			RenderingDiagnosticsPanel->UpdateRetained();
 		}
 		if (MonaOutliner) MonaOutliner->Refresh();
 		const double DetailsStart = Mona::Review::Now();

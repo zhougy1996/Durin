@@ -1,82 +1,23 @@
 #include "Panels/RenderingDiagnosticsPanel.h"
 
 #include "Client/SceneViewport.h"
-#include "Framework/TabLayout.h"
 #include "Engine/EngineGlobals.h"
+#include "Framework/TabLayout.h"
 #include "MonaImGui.h"
 #include "Panels/SceneViewportPanel.h"
 #include "RDG/RDGDiagnostics.h"
 #include "Viewport/ViewportPresentation.h"
 #include "Workspace/LevelEditorWorkspace.h"
 #include "Misc/StringHelper.h"
-#include "Application/MonaApplication.h"
-#include "Rendering/MonaRenderer.h"
-#include "Widgets/MWindow.h"
+#include "Panels/MRenderingDiagnostics.h"
 #include "Settings/EditorSettings.h"
 
 namespace Durin::LevelEditor
 {
+	using namespace Diagnostics;
+
 	namespace
 	{
-		auto PassTypeLabel(ERDGPassType Type) -> const char*
-		{
-			switch (Type)
-			{
-			case ERDGPassType::Graphics: return "Graphics";
-			case ERDGPassType::Compute: return "Compute";
-			case ERDGPassType::Copy: return "Copy";
-			}
-			return "Unknown";
-		}
-
-		auto UseLabel(ERDGUse Use) -> const char*
-		{
-			switch (Use)
-			{
-			case ERDGUse::Read: return "Read";
-			case ERDGUse::Write: return "Write";
-			case ERDGUse::ReadWrite: return "Read / Write";
-			}
-			return "Unknown";
-		}
-
-		auto DescribeUse(const auto& Use, const FRDGResourceCapture& Resource) -> std::string
-		{
-			std::string Role;
-			if (Use.ShaderBindingType)
-			{
-				const auto Type = *Use.ShaderBindingType;
-				const char* Label = Type == ERHIBindingType::Texture ? "Texture SRV" :
-					Type == ERHIBindingType::StorageImage ? "Texture UAV" :
-					Type == ERHIBindingType::TexelBufferSRV ? "Texel buffer SRV" :
-					Type == ERHIBindingType::TexelBufferUAV ? "Texel buffer UAV" :
-					Type == ERHIBindingType::BufferSRV ? "Buffer SRV" :
-					Type == ERHIBindingType::BufferUAV ? "Buffer UAV" : "Unknown";
-				Role = std::format("Shader binding {} ({})", Use.ShaderBindingName, Label);
-			}
-			else
-			{
-				switch (Use.Access)
-				{
-				case ERHIAccess::GraphicsShaderRead: Role = "Declared graphics shader read"; break;
-				case ERHIAccess::ComputeShaderRead: Role = "Declared compute shader read"; break;
-				case ERHIAccess::IndirectArgumentRead: Role = "Indirect arguments"; break;
-				case ERHIAccess::TransferRead: Role = "Transfer source"; break;
-				case ERHIAccess::TransferWrite: Role = "Transfer destination"; break;
-				case ERHIAccess::ColorAttachmentReadWrite: Role = "Color attachment access"; break;
-				case ERHIAccess::DepthStencilRead: Role = "Read-only depth/stencil attachment"; break;
-				case ERHIAccess::DepthStencilReadWrite: Role = "Depth/stencil attachment access"; break;
-				default: Role = "Declared access"; break;
-				}
-			}
-			if (Resource.Kind == ERDGResourceKind::Buffer)
-				return std::format("{} | bytes [{}, {})", Role, Use.BufferOffset, Use.BufferOffset + Use.BufferSize);
-			const auto& Range = Use.TextureRange;
-			return std::format("{} | aspect {:#x}, mips [{}, {}), layers [{}, {})", Role,
-				static_cast<uint32>(Range.Aspects), Range.FirstMip, Range.FirstMip + Range.NumMips,
-				Range.FirstArrayLayer, Range.FirstArrayLayer + Range.NumArrayLayers);
-		}
-
 		auto DrawValueRow(const char* Label, std::string_view Value,
 			const char* Tooltip = nullptr) -> void
 		{
@@ -87,21 +28,6 @@ namespace Durin::LevelEditor
 				ImGui::SetTooltip("%s", Tooltip);
 			ImGui::TableNextColumn();
 			ImGui::TextUnformatted(Value.data(), Value.data() + Value.size());
-		}
-
-		template<typename Value>
-		auto DrawCountRow(const char* Label, Value Count) -> void
-		{
-			DrawValueRow(Label, std::format("{}", Count));
-		}
-
-		auto DrawVisibilityRows(const FSceneViewVisibilityStatistics& Visibility) -> void
-		{
-			DrawCountRow("Submitted primitives", Visibility.SubmittedPrimitives);
-			DrawCountRow("Passed frustum", Visibility.FrustumVisiblePrimitives);
-			DrawCountRow("Occlusion culled", Visibility.OcclusionCulledPrimitives);
-			DrawCountRow("Visible primitives", Visibility.VisiblePrimitives);
-			DrawCountRow("Main pass relevant", Visibility.DrawRelevantPrimitives);
 		}
 
 		auto DrawMetricTableBegin(const char* Id) -> bool
@@ -126,23 +52,22 @@ namespace Durin::LevelEditor
 			return StringUtils::ContainsInsensitive(Text, Filter);
 		}
 
-		auto DrawBudgetRow(
-			const char* Label,
-			uint64 Actual,
-			uint64 SafetyLimit) -> void
+		auto DrawReport(const Diagnostics::FMetrics& Rows) -> void
 		{
-			ImGui::TableNextRow();
-			ImGui::TableNextColumn();
-			ImGui::TextUnformatted(Label);
-			ImGui::TableNextColumn();
-			constexpr uint32 Unlimited = std::numeric_limits<uint32>::max();
-			ImGui::Text("%llu", static_cast<unsigned long long>(Actual));
-			if (SafetyLimit != Unlimited)
+			bool Table = false;
+			for (const auto& Row : Rows)
 			{
-				ImGui::SameLine();
-				ImGui::TextDisabled("  safety %llu",
-					static_cast<unsigned long long>(SafetyLimit));
+				if (Row.Value.empty())
+				{
+					if (Table) ImGui::EndTable();
+					Table = false;
+					ImGui::SeparatorText(Row.Label.c_str());
+					continue;
+				}
+				if (!Table) Table = DrawMetricTableBegin(Row.Label.c_str());
+				if (Table) DrawValueRow(Row.Label.c_str(), Row.Value, Row.Hint);
 			}
+			if (Table) ImGui::EndTable();
 		}
 	} // namespace
 
@@ -153,10 +78,20 @@ namespace Durin::LevelEditor
 	{
 	}
 
-	auto FRenderingDiagnosticsPanel::RequestCapture() -> void
+	auto FRenderingDiagnosticsPanel::Content() -> std::shared_ptr<MWidget>
 	{
-		ViewportPanel.RequestRenderGraphCapture();
-		bCapturePending = true;
+		if (!Retained) Retained = std::make_shared<FMonaRenderingDiagnostics>();
+		return Retained->Build();
+	}
+
+	auto FRenderingDiagnosticsPanel::UpdateRetained() -> void
+	{
+		if (!Retained || !Retained->IsVisible()) return;
+		const auto Graph = ViewportPanel.GetRenderGraphSnapshot();
+		if (State.Update(Graph.Revision, Graph.bAvailable, Retained->TakeCaptureRequest()))
+			ViewportPanel.RequestRenderGraphCapture();
+		Retained->Refresh(ViewportPanel.RequestRenderStatisticsSnapshot(), GetStableEditorFrameTiming(),
+			Graph, State.Pending, ViewportPanel.IsRetainedRendering());
 	}
 
 	auto FRenderingDiagnosticsPanel::Draw(FLevelEditorContext&) -> void
@@ -176,20 +111,13 @@ namespace Durin::LevelEditor
 			ViewportPanel.RequestRenderStatisticsSnapshot();
 		const FSceneViewportRenderGraphSnapshot Graph =
 			ViewportPanel.GetRenderGraphSnapshot();
-		if (Graph.Revision != ObservedCaptureRevision)
-		{
-			ObservedCaptureRevision = Graph.Revision;
-			bCapturePending = false;
-			if (!Graph.bAvailable) SelectedPass = -1;
-		}
-		if (!Graph.bAvailable && !bCapturePending) RequestCapture();
-
+		if (State.Revision != Graph.Revision) SelectedPass = -1;
 		const bool bHasCapture = Graph.bAvailable && Graph.Capture != nullptr;
-		if (ImGui::Button(bCapturePending ? "Capture pending" : "Capture next frame"))
-			RequestCapture();
+		const bool Requested = ImGui::Button(State.Pending ? "Capture pending" : "Capture next frame");
+		if (State.Update(Graph.Revision, bHasCapture, Requested)) ViewportPanel.RequestRenderGraphCapture();
 		const char* CaptureStatus = bHasCapture
 			? "Captured frame graph"
-			: bCapturePending ? "Waiting for the next rendered frame..."
+			: State.Pending ? "Waiting for the next rendered frame..."
 				: "Frame graph unavailable";
 		ImGui::SameLine();
 		ImGui::SetCursorPosX(std::max(ImGui::GetCursorPosX(),
@@ -198,7 +126,7 @@ namespace Durin::LevelEditor
 		if (bHasCapture)
 			ImGui::TextColored(ImVec4(0.35f, 0.85f, 0.45f, 1.0f), "%s",
 				CaptureStatus);
-		else if (bCapturePending)
+		else if (State.Pending)
 			ImGui::TextColored(ImVec4(1.0f, 0.72f, 0.2f, 1.0f), "%s",
 				CaptureStatus);
 		else
@@ -210,204 +138,25 @@ namespace Durin::LevelEditor
 		{
 			if (ImGui::BeginTabItem("Overview"))
 			{
-				DrawOverview(Statistics, Capture);
+				if (ImGui::SmallButton("Display Settings..."))
+					FEditorSettingsRegistry::Get().RequestOpen("editor.display");
+				DrawReport(Diagnostics::Overview(Statistics, GetStableEditorFrameTiming(), Capture));
 				ImGui::EndTabItem();
 			}
 			if (ImGui::BeginTabItem("Scene"))
 			{
-				DrawScene(Statistics);
+				DrawReport(Diagnostics::Scene(Statistics));
 				ImGui::EndTabItem();
 			}
 			if (ImGui::BeginTabItem("Render Graph"))
 			{
-				if (Capture)
-				{
-					const auto& Culling = Graph.InstanceCulling;
-					ImGui::Text("GBuffer local direct draws: %zu  |  Indirect draws: %zu", Culling.LocalDirectDraws, Culling.IndirectDraws);
-					if (Culling.PollVisibility)
-					{
-						FGPUCullingVisibilityCounts Counts;
-						switch (Culling.PollVisibility(Counts))
-						{
-						case ERHIGPUReadbackState::Ready:
-							ImGui::Text("GPU instances: %u visible  |  %u culled  |  %u candidates", Counts.Visible, Counts.Culled, Counts.Candidates);
-							break;
-						case ERHIGPUReadbackState::Pending: ImGui::TextDisabled("GPU instance readback pending"); break;
-						case ERHIGPUReadbackState::Failed: ImGui::TextDisabled("GPU instance readback failed"); break;
-						case ERHIGPUReadbackState::Canceled: ImGui::TextDisabled("GPU instance readback canceled"); break;
-						}
-					}
-				}
+				if (Capture) ImGui::TextUnformatted(Diagnostics::InstanceCounts(Graph).c_str());
 				DrawRenderGraph(Capture);
 				ImGui::EndTabItem();
 			}
 			MonaImGui::EndContentTabBar();
 		}
 		ImGui::End();
-	}
-
-	auto FRenderingDiagnosticsPanel::DrawOverview(
-		const FSceneViewportStatisticsSnapshot& Snapshot,
-		const FRDGCapture* Capture) -> void
-	{
-		ImGui::Spacing();
-		ImGui::TextUnformatted("Display and Frame Rate");
-		auto& Application = Mona::FMonaApplication::Get();
-		if (auto* Renderer = Application.GetRenderer())
-		{
-			const bool bVSync = Renderer->GetPresentationPolicyOverride()
-				.value_or(EViewportPresentationPolicy::FramePaced) != EViewportPresentationPolicy::Unsynchronized;
-			ImGui::TextDisabled("Vertical sync: %s", bVSync ? "Enabled" : "Disabled");
-			if (ImGui::IsItemHovered())
-				ImGui::SetTooltip("Requested presentation policy. The actual mode depends on platform support.");
-			ImGui::SameLine();
-			if (ImGui::SmallButton("Display Settings..."))
-				FEditorSettingsRegistry::Get().RequestOpen("editor.display");
-			if (DrawMetricTableBegin("OverviewPresentation"))
-			{
-				for (const auto& Window : Application.GetWindows())
-				{
-					const auto Mode = Renderer->GetViewportPresentMode(*Window);
-					const char* Label = "Unavailable / pending";
-					switch (Mode)
-					{
-					case EViewportPresentMode::Immediate: Label = "Immediate"; break;
-					case EViewportPresentMode::Mailbox: Label = "Mailbox"; break;
-					case EViewportPresentMode::Fifo: Label = "FIFO"; break;
-					default: break;
-					}
-					const std::string Title = Window->GetTitle();
-					DrawValueRow(Title.c_str(), !bVSync && Mode != EViewportPresentMode::Immediate
-						&& Mode != EViewportPresentMode::Unavailable
-						? std::format("{} (synchronized fallback)", Label) : std::string(Label),
-						"Actual presentation mode of this window's swapchain. Updates after the next window draw.");
-				}
-				ImGui::EndTable();
-			}
-		}
-		ImGui::Spacing();
-		ImGui::TextUnformatted("Frame");
-		if (!Snapshot.bAvailable)
-		{
-			ImGui::TextDisabled("Scene statistics are unavailable.");
-		}
-		else if (DrawMetricTableBegin("OverviewFrame"))
-		{
-			const FSceneViewStatistics& Statistics = Snapshot.Statistics;
-			const FEngineFrameTiming& Timing = GetStableEditorFrameTiming();
-			DrawValueRow("Frame interval", std::format("{:.2f} ms",
-				Timing.FrameIntervalMilliseconds),
-				"Wall-clock interval between completed engine frames, including work and waits.");
-			DrawValueRow("Engine tick", std::format("{:.2f} ms",
-				Timing.EngineTickMilliseconds),
-				"Main-thread elapsed time inside the engine tick, including world and editor updates. "
-				"Excludes the following deferred work, UI frame construction, and submissions.");
-			DrawValueRow("UI frame build", std::format("{:.2f} ms",
-				Timing.UIFrameBuildMilliseconds),
-				"Main-thread elapsed time initializing the UI frame and drawing application windows and panels. "
-				"Includes platform updates and waits within UI construction; excludes UI submission.");
-			DrawValueRow("Scene submission", std::format("{:.2f} ms",
-				Timing.SceneSubmissionMilliseconds),
-				"Main-thread elapsed time preparing scene views and submitting viewport redraw commands. "
-				"Includes waits within redraw; not render-thread RDG or GPU execution time.");
-			DrawValueRow("UI submission", std::format("{:.2f} ms",
-				Timing.UISubmissionMilliseconds),
-				"Main-thread elapsed time finalizing UI draw data and submitting main and platform windows. "
-				"Includes waits within UI submission; excludes frame sync and render-thread/GPU execution.");
-			DrawValueRow("Render sync wait", std::format("{:.2f} ms",
-				Timing.RenderSyncWaitMilliseconds),
-				"Time blocked on render-thread pacing; may include RHI, GPU, Present, and VSync backlog.");
-			DrawCountRow("Triangles", Statistics.Summary.Triangles);
-			DrawCountRow("Draw calls", Statistics.Summary.DrawCalls);
-			DrawVisibilityRows(Statistics.Visibility);
-			ImGui::EndTable();
-		}
-
-		ImGui::Spacing();
-		ImGui::SeparatorText("Render Graph");
-		if (Capture == nullptr)
-		{
-			ImGui::TextDisabled("Capture a frame to inspect graph structure and budgets.");
-			return;
-		}
-		const FRDGStatistics& Statistics = Capture->Statistics;
-		if (DrawMetricTableBegin("OverviewRenderGraph"))
-		{
-			DrawValueRow("Passes", std::format("{} scheduled / {} declared",
-				Statistics.ScheduledPasses, Statistics.DeclaredPasses));
-			DrawCountRow("Culled passes", Statistics.CulledPasses);
-			DrawCountRow("Dependencies", Statistics.Dependencies);
-			DrawCountRow("Texture transitions", Statistics.TextureTransitions);
-			DrawCountRow("Texture subresource transitions", Statistics.TextureTransitionSubresources);
-			DrawCountRow("Buffer transitions", Statistics.BufferTransitions);
-			DrawValueRow("Compile CPU", std::format("{} us",
-				Statistics.CompileMicroseconds));
-			DrawValueRow("Execute CPU", std::format("{} us",
-				Statistics.ExecuteMicroseconds));
-			ImGui::EndTable();
-		}
-
-		ImGui::Spacing();
-		ImGui::SeparatorText("Structural budgets");
-		if (ImGui::BeginTable("RenderGraphBudgets", 2,
-			ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH
-			| ImGuiTableFlags_SizingStretchProp))
-		{
-			const float AvailableWidth = ImGui::GetContentRegionAvail().x;
-			const float ValueWidth = std::clamp(
-				AvailableWidth * 0.50f,
-				MonaImGui::ScaleUI(260.0f),
-				MonaImGui::ScaleUI(460.0f));
-			ImGui::TableSetupColumn("Budget", ImGuiTableColumnFlags_WidthStretch);
-			ImGui::TableSetupColumn("Usage", ImGuiTableColumnFlags_WidthFixed,
-				ValueWidth);
-			const FRDGBudget& Budget = Capture->Budget;
-			DrawBudgetRow("Passes", Statistics.DeclaredPasses, Budget.MaxPasses);
-			DrawBudgetRow("Dependencies", Statistics.Dependencies, Budget.MaxDependencies);
-			DrawBudgetRow("Texture transitions", Statistics.TextureTransitions,
-				Budget.MaxTextureTransitions);
-			DrawBudgetRow("Buffer transitions", Statistics.BufferTransitions, Budget.MaxBufferTransitions);
-			ImGui::EndTable();
-		}
-	}
-
-	auto FRenderingDiagnosticsPanel::DrawScene(
-		const FSceneViewportStatisticsSnapshot& Snapshot) -> void
-	{
-		ImGui::Spacing();
-		if (!Snapshot.bAvailable)
-		{
-			ImGui::TextDisabled("Scene statistics are unavailable.");
-			return;
-		}
-		const FSceneViewStatistics& Statistics = Snapshot.Statistics;
-		if (DrawMetricTableBegin("SceneStatistics"))
-		{
-			DrawVisibilityRows(Statistics.Visibility);
-			DrawValueRow("Static mesh", std::format("{} tris, {} draws",
-				Statistics.StaticMesh.Triangles, Statistics.StaticMesh.DrawCalls));
-			DrawValueRow("Spline mesh", std::format("{} tris",
-				Statistics.SplineMesh.Triangles));
-			DrawValueRow("Shadow", Statistics.Shadow.bEnabled
-				? std::format("{} lights, {} projections, {} tris, {} draws",
-					Statistics.Shadow.ShadowedLights, Statistics.Shadow.Projections, Statistics.Shadow.Triangles,
-					Statistics.Shadow.DrawCalls)
-				: "Off");
-			DrawValueRow("Lights (directional / point / spot)",
-				std::format("{} / {} / {}", Statistics.Lights.Directional,
-					Statistics.Lights.Point, Statistics.Lights.Spot));
-			const FSceneViewVolumetricCloudStatistics& Cloud =
-				Statistics.VolumetricCloud;
-			DrawValueRow("Volumetric cloud", Cloud.bEnabled
-				? std::format("{} x {}, {} samples, {} retained bytes",
-					Cloud.TargetWidth, Cloud.TargetHeight,
-					Cloud.PrimarySamples + Cloud.LightSamples + Cloud.ShadowSamples,
-					Cloud.RetainedBytes + Cloud.ShadowRetainedBytes)
-				: "Off");
-			DrawValueRow("Cloud history", !Cloud.bHistoryAvailable
-				? "Unavailable" : Cloud.bHistoryAccepted ? "Accepted" : "Rejected");
-			ImGui::EndTable();
-		}
 	}
 
 	auto FRenderingDiagnosticsPanel::DrawRenderGraph(
@@ -498,44 +247,12 @@ namespace Durin::LevelEditor
 			const float HeaderHeight = MonaImGui::ScaleUI(30.0f);
 			const ImVec2 Origin = ImGui::GetCursorScreenPos();
 			const std::string_view Filter(PassFilter.data());
-			std::vector<bool> bVisible(Capture->Passes.size(), Filter.empty());
-			std::vector<bool> bFilterMatch(Capture->Passes.size(), false);
-			for (size_t Index = 0; Index < Capture->Passes.size(); ++Index)
-			{
-				bFilterMatch[Index] = ContainsCaseInsensitive(
-					Capture->Passes[Index].Name, Filter);
-				if (bFilterMatch[Index]) bVisible[Index] = true;
-			}
-			auto FindPass = [&](uint32 DeclarationIndex) -> size_t {
-				for (size_t Index = 0; Index < Capture->Passes.size(); ++Index)
-					if (Capture->Passes[Index].DeclarationIndex == DeclarationIndex)
-						return Index;
-				return Capture->Passes.size();
-			};
-			if (!Filter.empty())
-			{
-				for (const FRDGDependency& Dependency : Capture->Dependencies)
-				{
-					const size_t Before = FindPass(Dependency.BeforePass);
-					const size_t After = FindPass(Dependency.AfterPass);
-					if (Before >= Capture->Passes.size()
-						|| After >= Capture->Passes.size()) continue;
-					if (bFilterMatch[Before] || bFilterMatch[After])
-					{
-						bVisible[Before] = true;
-						bVisible[After] = true;
-					}
-				}
-			}
-			std::vector<size_t> VisiblePasses;
-			std::vector<size_t> VisibleRows(
-				Capture->Passes.size(), Capture->Passes.size());
-			for (size_t Index = 0; Index < Capture->Passes.size(); ++Index)
-				if (bVisible[Index])
-				{
-					VisibleRows[Index] = VisiblePasses.size();
-					VisiblePasses.push_back(Index);
-				}
+			const FPassFilter Projection(*Capture, Filter);
+			const auto& bVisible = Projection.Visible;
+			const auto& bFilterMatch = Projection.Matches;
+			const auto& VisiblePasses = Projection.Passes;
+			const auto& VisibleRows = Projection.Rows;
+			auto FindPass = [&](uint32 Declaration) { return Projection.Find(Declaration); };
 			const float CanvasHeight = std::max(GraphHeight - MonaImGui::ScaleUI(20.0f),
 				HeaderHeight + RowStep * static_cast<float>(VisiblePasses.size()));
 			ImGui::InvisibleButton("RenderGraphCanvasSurface",
