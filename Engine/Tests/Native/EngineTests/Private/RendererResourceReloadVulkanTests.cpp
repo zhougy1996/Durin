@@ -152,7 +152,7 @@ float4 FragmentMain() : SV_Target
 			Testing::FScopedEnvironmentVariable QueuePolicy("DURIN_VULKAN_COMPUTE_QUEUE", Policy);
 			Testing::FScopedEnvironmentVariable ExecutionMode("DURIN_RHI_EXECUTION", Execution);
 			FModuleManager::Get().LoadModule("RenderCore");
-			Testing::FScopedRenderingEnvironment Rendering(ERHIBackend::Vulkan);
+			Testing::FScopedRenderingEnvironment Rendering;
 			ASSERT_TRUE(GDynamicRHI->RHIGetQueueCapabilities().bIndependentCompute);
 			EnqueueRenderCommand("AsyncPoolReuseTest", [](FRHICommandListImmediate& Commands) {
 				FRendererRDGAllocator Allocator;
@@ -251,7 +251,7 @@ float4 FragmentMain() : SV_Target
 
 		ASSERT_EQ(GDynamicRHI, nullptr);
 		FModuleManager::Get().LoadModule("RenderCore");
-		Durin::Testing::FScopedRenderingEnvironment Rendering(ERHIBackend::Vulkan);
+		Durin::Testing::FScopedRenderingEnvironment Rendering;
 
 		EnqueueRenderCommand("BeginReloadValidationFrame",
 			[](FRHICommandListImmediate& CommandList) {

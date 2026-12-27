@@ -248,7 +248,7 @@ TEST(FDirectionalShadowBaselineVulkanTests, ValidatesShadowBehaviorAndSubTexelMo
 {
 	ASSERT_EQ(Durin::GDynamicRHI, nullptr);
 	Durin::FModuleManager::Get().LoadModule("RenderCore");
-	Durin::Testing::FScopedRenderingEnvironment Rendering(Durin::ERHIBackend::Vulkan);
+	Durin::Testing::FScopedRenderingEnvironment Rendering;
 	auto& Renderer = Rendering.GetRenderer();
 	Durin::SetViewRenderTelemetrySink(CaptureTelemetry);
 
@@ -1244,7 +1244,7 @@ TEST(FDirectionalShadowBaselineVulkanTests, ConsumesReadyMainViewOcclusionAndKee
 {
 	using namespace Durin;
 	FModuleManager::Get().LoadModule("RenderCore");
-	Durin::Testing::FScopedRenderingEnvironment Rendering(Durin::ERHIBackend::Vulkan);
+	Durin::Testing::FScopedRenderingEnvironment Rendering;
 	auto& Renderer = Rendering.GetRenderer();
 	SetViewRenderTelemetrySink(CaptureTelemetry);
 	auto Quad = MakeQuadRenderData();
@@ -1732,7 +1732,7 @@ TEST(FDirectionalShadowBaselineVulkanTests, ContactShadowRunsAndDarkensNearField
 {
 	ASSERT_EQ(Durin::GDynamicRHI, nullptr);
 	Durin::FModuleManager::Get().LoadModule("RenderCore");
-	Durin::Testing::FScopedRenderingEnvironment Rendering(Durin::ERHIBackend::Vulkan);
+	Durin::Testing::FScopedRenderingEnvironment Rendering;
 	auto& Renderer = Rendering.GetRenderer();
 
 	auto Quad = MakeQuadRenderData();

@@ -2,7 +2,7 @@
 #include "MeshShaderEnvironment.h"
 #include "NativeDerivedDataCacheEnvironment.h"
 #include "NativeTestEnvironments.h"
-#include "VulkanRenderingTest.h"
+#include "RenderingTest.h"
 #include "AssetRegistry/Scan.h"
 #include "DynamicRHI.h"
 #include "Materials/Material.h"
@@ -25,7 +25,7 @@ namespace Durin::Testing
 {
 	static TTestEnvironments<FDerivedDataCacheEnvironment, Tests::FMeshShaderEnvironment> Environments;
 
-	class FMeshPSOPrecacheVulkanTests : public FVulkanRenderingTest {};
+	class FMeshPSOPrecacheTests : public FRenderingTest {};
 
 #ifdef _WIN32
 	struct FSystemTimes
@@ -142,7 +142,7 @@ namespace Durin::Testing
 		FlushRenderingCommands();
 	}
 
-	TEST_F(FMeshPSOPrecacheVulkanTests, ChainScale)
+	TEST_F(FMeshPSOPrecacheTests, ChainScale)
 	{
 		ASSERT_TRUE(FMountPaths::InitDefaultMountPoints());
 		ASSERT_TRUE(RefreshAssetRegistry());

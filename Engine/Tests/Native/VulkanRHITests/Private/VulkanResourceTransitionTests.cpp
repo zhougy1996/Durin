@@ -334,7 +334,7 @@ namespace Durin::VulkanRHI
 	{
 		for (const char* Mode : {"inline", "threaded"})
 		{
-			Testing::FScopedRHIEnvironment Environment(ERHIBackend::Vulkan, ResolveRHIExecutionMode(Mode));
+			Testing::FScopedRHIEnvironment Environment(ResolveRHIExecutionMode(Mode));
 			::Durin::Testing::RunOnRHIRenderingThreadForTests([&] {
 				auto& Commands = FRHICommandListImmediate::Get();
 				constexpr auto Write = ERHIAccess::TransferWrite;
@@ -466,7 +466,7 @@ namespace Durin::VulkanRHI
 	{
 		for (const char* Mode : {"inline", "threaded"})
 		{
-			Testing::FScopedRHIEnvironment Environment(ERHIBackend::Vulkan, ResolveRHIExecutionMode(Mode));
+			Testing::FScopedRHIEnvironment Environment(ResolveRHIExecutionMode(Mode));
 			::Durin::Testing::RunOnRHIRenderingThreadForTests([&] {
 				auto& Commands = FRHICommandListImmediate::Get();
 				auto Buffer = RHICreateBuffer(FRHIBufferCreateDesc::Create("FirstUse", 64, 4, EBufferUsageFlags::VertexBuffer));

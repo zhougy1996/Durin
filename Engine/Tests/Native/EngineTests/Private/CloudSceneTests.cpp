@@ -1,7 +1,7 @@
 #include "EngineTestEnvironment.h"
 #include "CloudCandidateTestSupport.h"
 #include "DynamicRHI.h"
-#include "VulkanRenderingTest.h"
+#include "RenderingTest.h"
 #include "Actors/VolumetricCloudActor.h"
 #include "DObject/Package.h"
 #include "Components/VolumetricCloudComponent.h"
@@ -18,7 +18,7 @@
 #include "RenderingThread.h"
 #include "SceneTestAccess.h"
 
-using FRendererSceneVulkanTests = Durin::Testing::FVulkanRenderingTest;
+using FRendererSceneTests = Durin::Testing::FRenderingTest;
 
 namespace
 {
@@ -68,7 +68,7 @@ namespace
 	}
 }
 
-TEST_F(FRendererSceneVulkanTests, SceneSelectsPriorityAndStableIdentityAcrossOrderedMutations)
+TEST_F(FRendererSceneTests, SceneSelectsPriorityAndStableIdentityAcrossOrderedMutations)
 {
 	Durin::FRendererModule Factory;
 	Durin::FScenePtr Owner = Factory.CreateScene();
@@ -111,7 +111,7 @@ TEST_F(FRendererSceneVulkanTests, SceneSelectsPriorityAndStableIdentityAcrossOrd
 	Durin::FlushRenderingCommands();
 }
 
-TEST_F(FRendererSceneVulkanTests,
+TEST_F(FRendererSceneTests,
 	SceneSelectsCloudWhenStableTextureReferencesBecomeReady)
 {
 	Durin::FRendererModule Factory;
@@ -154,7 +154,7 @@ TEST_F(FRendererSceneVulkanTests,
 	Durin::FlushRenderingCommands();
 }
 
-TEST_F(FRendererSceneVulkanTests, ComponentRegistrationPublishesCompleteIneligibleReplacementAndRemoval)
+TEST_F(FRendererSceneTests, ComponentRegistrationPublishesCompleteIneligibleReplacementAndRemoval)
 {
 	Durin::FRendererModule Factory;
 	FCloudContractEngine Engine;

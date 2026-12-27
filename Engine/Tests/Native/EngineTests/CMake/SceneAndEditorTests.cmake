@@ -52,12 +52,11 @@ durin_add_native_test(SplineQualificationTests
 )
 
 durin_add_native_test(SkyBoxTests
-	${_durin_vulkan_test_options}
-	BACKENDS vulkan
-	RUNTIME_ONLY_TARGETS VulkanRHI
+	BACKENDS ${_native_backend}
+	RUNTIME_ONLY_TARGETS ${_native_rhi}
 	RESOURCE_LOCKS durin-gpu durin-rhi-lifecycle
 	DOMAINS sky-box
-	MODULES asset-tools engine static-mesh-build level-editor renderer asset-forge-builtins vulkan-rhi
+	MODULES asset-tools engine static-mesh-build level-editor renderer asset-forge-builtins ${_native_backend}-rhi
 	PRIVATE_SOURCE_OWNER LevelEditor
 	SOURCES
 		Private/SkyBoxTests/TestEnvironment.cpp
@@ -77,14 +76,13 @@ durin_add_native_test(SkyBoxTests
 	EDITOR_ONLY
 )
 
-durin_add_native_test(SkyBoxVulkanIntegrationTests
-	${_durin_vulkan_test_options}
+durin_add_native_test(SkyBoxIntegrationTests
 	DOMAINS sky-box
 	MODULES asset-tools engine static-mesh-build texture-compressor renderer asset-forge-builtins
-	BACKENDS vulkan
+	BACKENDS ${_native_backend}
 	TIMEOUT 900
-	RUNTIME_ONLY_TARGETS VulkanRHI
-	SOURCES Private/SkyBox/SkyBoxVulkanTests.cpp
+	RUNTIME_ONLY_TARGETS ${_native_rhi}
+	SOURCES Private/SkyBox/SkyBoxIntegrationTests.cpp
 	LIBRARIES
 		NativeShaderTestDependencies
 		Core
@@ -116,9 +114,9 @@ durin_add_native_test(VolumetricCloudSceneContractTests
 )
 
 durin_add_native_test(RendererResourceReloadVulkanTests
-	${_durin_vulkan_test_options}
 	DOMAINS renderer shader
 	MODULES engine renderer
+	WIN64_ONLY
 	BACKENDS vulkan
 	TIMEOUT 900
 	SOURCES Private/RendererResourceReloadVulkanTests.cpp
@@ -143,13 +141,12 @@ durin_add_native_test(RendererResourceReloadVulkanTests
 	RESOURCE_LOCKS durin-gpu durin-rhi-lifecycle
 )
 
-durin_add_native_test(PostProcessVulkanTests
-	${_durin_vulkan_test_options}
+durin_add_native_test(PostProcessTests
 	DOMAINS renderer shader
 	MODULES engine renderer
-	BACKENDS vulkan
+	BACKENDS ${_native_backend}
 	TIMEOUT 900
-	SOURCES Private/PostProcessVulkanTests.cpp
+	SOURCES Private/PostProcessTests.cpp
 	LIBRARIES
 		Core
 		CoreDObject
@@ -160,20 +157,18 @@ durin_add_native_test(PostProcessVulkanTests
 		Renderer
 		ShaderBuild
 		Slang_Imported
-		VulkanRHI
-		Vulkan::Vulkan
+	RUNTIME_ONLY_TARGETS ${_native_rhi}
 	INCLUDE_DIRECTORIES
 		${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Renderer/Private
-		${DURIN_PROJECT_SOURCE_DIR}/Runtime/VulkanRHI/Private
 
 	EDITOR_ONLY
 	RESOURCE_LOCKS durin-gpu durin-rhi-lifecycle
 )
 
 durin_add_native_test(MaterialSceneTexturesVulkanTests
-	${_durin_vulkan_test_options}
 	DOMAINS material renderer shader
 	MODULES engine renderer
+	WIN64_ONLY
 	BACKENDS vulkan
 	TIMEOUT 900
 	SOURCES Private/MaterialSceneTexturesVulkanTests.cpp
@@ -197,46 +192,72 @@ durin_add_native_test(MaterialSceneTexturesVulkanTests
 	RESOURCE_LOCKS durin-gpu durin-rhi-lifecycle
 )
 
-if(APPLE)
-	set(_water_runner Mac)
-	set(_scene_modules metal-rhi vulkan-rhi)
-	set(_scene_backends metal vulkan)
-	set(_scene_libraries MetalRHI VulkanRHI)
-	set(_water_game_backend metal)
-	set(_water_game_libraries MetalRHI)
-	set(_water_game_target CookedWaterBodiesDemoMetalTests)
-else()
-	set(_water_runner Vulkan)
-	set(_scene_modules vulkan-rhi)
-	set(_scene_backends vulkan)
-	set(_scene_libraries VulkanRHI Vulkan::Vulkan)
-	set(_water_game_backend vulkan)
-	set(_water_game_libraries VulkanRHI Vulkan::Vulkan)
-	set(_water_game_target CookedWaterBodiesDemoVulkanTests)
-endif()
-
 if(WIN32 OR APPLE)
+	durin_add_native_test(ShaderDrawQualificationTests
+		KIND qualification
+		EDITOR_ONLY
+		DOMAINS rhi-creation renderer shader
+		MODULES engine rendercore rhi shaderbuild
+		BACKENDS ${_native_backend}
+		SOURCES Private/ShaderDrawQualificationTests.cpp
+		LIBRARIES NativeShaderTestDependencies Core RHI ShaderFormat RenderCore Engine ${_shader_observer}
+		INCLUDE_DIRECTORIES
+			"${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Engine/Private"
+		RESOURCE_LOCKS durin-gpu durin-rhi-lifecycle
+	)
+
+	durin_add_native_test(SceneRenderQualificationTests
+		KIND qualification
+		EDITOR_ONLY
+		DOMAINS renderer
+		MODULES renderer engine
+		BACKENDS ${_native_backend}
+		SOURCES Private/SceneRenderQualificationTests.cpp
+		LIBRARIES NativeShaderTestDependencies Core CoreDObject Engine ApplicationCore RenderCore Renderer ${_shader_observer}
+		INCLUDE_DIRECTORIES
+			"${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Engine/Private"
+			"${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Renderer/Private"
+		RESOURCE_LOCKS durin-gpu durin-rhi-lifecycle
+		TIMEOUT 600
+	)
+
+	durin_add_native_test(SkyLightingQualificationTests
+		KIND qualification
+		DOMAINS renderer sky-box
+		MODULES renderer engine static-mesh-build texture-compressor asset-forge-builtins
+		BACKENDS ${_native_backend}
+		SOURCES Private/SkyLightingQualificationTests.cpp
+		LIBRARIES NativeShaderTestDependencies Core CoreDObject Engine MeshBuilder RenderCore Renderer TextureCompressor AssetTools AssetForgeBuiltins
+		RUNTIME_ONLY_TARGETS ${_native_rhi}
+		INCLUDE_DIRECTORIES
+			"${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Renderer/Private"
+		EDITOR_ONLY
+		RESOURCE_LOCKS durin-gpu durin-rhi-lifecycle
+		TIMEOUT 600
+	)
+
 	durin_add_native_test(GrayboxSceneQualificationTests
 		KIND qualification
 		EDITOR_ONLY
 		DOMAINS renderer
-		MODULES engine renderer static-mesh-build texture-compressor asset-forge-builtins ${_scene_modules}
-		BACKENDS ${_scene_backends}
+		MODULES engine renderer static-mesh-build texture-compressor asset-forge-builtins ${_native_backend}-rhi
+		BACKENDS ${_native_backend}
 		TIMEOUT 300
 		SOURCES Private/GrayboxSceneQualificationTests.cpp
-		LIBRARIES NativeShaderTestDependencies Core CoreDObject Engine ApplicationCore RenderCore Renderer MeshBuilder TextureCompressor AssetForgeBuiltins ${_scene_libraries}
+		LIBRARIES NativeShaderTestDependencies Core CoreDObject Engine ApplicationCore RenderCore Renderer MeshBuilder TextureCompressor AssetForgeBuiltins
+		RUNTIME_ONLY_TARGETS ${_native_rhi}
 		INCLUDE_DIRECTORIES ${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Engine/Private ${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Renderer/Private
 		RESOURCE_LOCKS durin-gpu durin-rhi-lifecycle
 	)
-	durin_add_native_test(WaterSurfaceRendering${_water_runner}Tests
-		${_durin_vulkan_test_options}
+	durin_add_native_test(WaterSurfaceRenderingTests
 		EDITOR_ONLY
 		DOMAINS water renderer
-		MODULES engine renderer ${_scene_modules}
-		BACKENDS ${_scene_backends}
+		MODULES engine renderer ${_native_backend}-rhi
+		BACKENDS ${_native_backend}
 		TIMEOUT 900
-		SOURCES Private/WaterSurfaceRendering${_water_runner}Tests.cpp
-		LIBRARIES NativeShaderTestDependencies Core CoreDObject Engine ApplicationCore RenderCore Renderer ${_scene_libraries}
+		SOURCES Private/WaterSurfaceRenderingTests.cpp
+		LIBRARIES NativeShaderTestDependencies Core CoreDObject Engine ApplicationCore RenderCore Renderer
+		RUNTIME_ONLY_TARGETS ${_native_rhi}
 		INCLUDE_DIRECTORIES ${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Renderer/Private
 		RESOURCE_LOCKS durin-gpu durin-rhi-lifecycle
 	)
@@ -246,59 +267,58 @@ if(WIN32 OR APPLE)
 			EDITOR_ONLY
 			DOMAINS water renderer
 			${_water_fixture}
-			MODULES water engine renderer static-mesh-build texture-compressor asset-forge-builtins ${_scene_modules}
-			BACKENDS ${_scene_backends}
+			MODULES water engine renderer static-mesh-build texture-compressor asset-forge-builtins ${_native_backend}-rhi
+			BACKENDS ${_native_backend}
 			TIMEOUT 300
 			SOURCES Private/WaterBodiesDemoSceneTests.cpp
-			LIBRARIES Water NativeShaderTestDependencies Core CoreDObject Engine ApplicationCore RenderCore Renderer MeshBuilder TextureCompressor AssetForgeBuiltins ${_scene_libraries}
+			LIBRARIES Water NativeShaderTestDependencies Core CoreDObject Engine ApplicationCore RenderCore Renderer MeshBuilder TextureCompressor AssetForgeBuiltins
+			RUNTIME_ONLY_TARGETS ${_native_rhi}
 			INCLUDE_DIRECTORIES ${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Engine/Private ${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Renderer/Private
 			RESOURCE_LOCKS durin-gpu durin-rhi-lifecycle
 		)
-		durin_add_native_test(WaterZone${_water_runner}Tests
-			${_durin_vulkan_test_options}
+		durin_add_native_test(WaterZoneTests
 			${_water_fixture}
 			DOMAINS water renderer
-			MODULES water engine renderer ${_scene_modules}
-			BACKENDS ${_scene_backends}
+			MODULES water engine renderer ${_native_backend}-rhi
+			BACKENDS ${_native_backend}
 			EDITOR_ONLY
 			TIMEOUT 900
-			SOURCES Private/WaterZone${_water_runner}Tests.cpp
-			LIBRARIES NativeShaderTestDependencies Core CoreDObject Engine ApplicationCore RenderCore Renderer ${_scene_libraries} Water
+			SOURCES Private/WaterZoneTests.cpp
+			LIBRARIES NativeShaderTestDependencies Core CoreDObject Engine ApplicationCore RenderCore Renderer Water
+			RUNTIME_ONLY_TARGETS ${_native_rhi}
 			INCLUDE_DIRECTORIES ${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Engine/Private ${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Renderer/Private
 			RESOURCE_LOCKS durin-gpu durin-rhi-lifecycle
 		)
 	else()
-		durin_exclude_native_test_sources(Private/WaterBodiesDemoSceneTests.cpp Private/WaterZone${_water_runner}Tests.cpp)
+		durin_exclude_native_test_sources(Private/WaterBodiesDemoSceneTests.cpp Private/WaterZoneTests.cpp)
 	endif()
 else()
 	durin_exclude_native_test_sources(
+		Private/ShaderDrawQualificationTests.cpp
+		Private/SceneRenderQualificationTests.cpp
+		Private/SkyLightingQualificationTests.cpp
 		Private/WaterBodiesDemoSceneTests.cpp
 		Private/GrayboxSceneQualificationTests.cpp
-		Private/WaterSurfaceRendering${_water_runner}Tests.cpp
-		Private/WaterZone${_water_runner}Tests.cpp
+		Private/WaterSurfaceRenderingTests.cpp
+		Private/WaterZoneTests.cpp
 	)
 endif()
 
 if((WIN32 OR APPLE) AND NOT DURIN_WITH_EDITOR AND TARGET Water)
-	durin_add_native_test(${_water_game_target}
+	durin_add_native_test(CookedWaterBodiesDemoTests
 		${_water_fixture}
 		KIND qualification
 		DOMAINS water renderer material-cook
-		MODULES water engine renderer ${_water_game_backend}-rhi
-		BACKENDS ${_water_game_backend}
-		SOURCES Private/CookedWaterBodiesDemo${_water_runner}Tests.cpp
-		LIBRARIES Core CoreDObject Engine ApplicationCore RenderCore Renderer ${_water_game_libraries} Water
+		MODULES water engine renderer ${_native_backend}-rhi
+		BACKENDS ${_native_backend}
+		SOURCES Private/CookedWaterBodiesDemoTests.cpp
+		LIBRARIES Core CoreDObject Engine ApplicationCore RenderCore Renderer Water
+		RUNTIME_ONLY_TARGETS ${_native_rhi}
 		INCLUDE_DIRECTORIES ${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Renderer/Private
 		RESOURCE_LOCKS durin-gpu durin-rhi-lifecycle
 	)
 else()
-	durin_exclude_native_test_sources(Private/CookedWaterBodiesDemo${_water_runner}Tests.cpp)
-endif()
-
-if(APPLE)
-	durin_exclude_native_test_sources(Private/WaterSurfaceRenderingVulkanTests.cpp Private/WaterZoneVulkanTests.cpp Private/CookedWaterBodiesDemoVulkanTests.cpp)
-else()
-	durin_exclude_native_test_sources(Private/WaterSurfaceRenderingMacTests.cpp Private/WaterZoneMacTests.cpp Private/CookedWaterBodiesDemoMacTests.cpp)
+	durin_exclude_native_test_sources(Private/CookedWaterBodiesDemoTests.cpp)
 endif()
 
 durin_add_native_test(ShadowGatherTests
@@ -310,9 +330,9 @@ durin_add_native_test(ShadowGatherTests
 )
 
 durin_add_native_test(StaticMeshRenderPreparationVulkanTests
-	${_durin_vulkan_test_options}
 	DOMAINS static-mesh
 	MODULES engine renderer vulkan-rhi
+	WIN64_ONLY
 	BACKENDS vulkan
 	TIMEOUT 900
 	SOURCES Private/StaticMeshRenderPreparationVulkanTests.cpp
@@ -328,9 +348,9 @@ durin_add_native_test(StaticMeshRenderPreparationVulkanTests
 )
 
 durin_add_native_test(MaterialRenderingVulkanTests
-	${_durin_vulkan_test_options}
 	DOMAINS material renderer
 	MODULES engine renderer vulkan-rhi
+	WIN64_ONLY
 	BACKENDS vulkan
 	TIMEOUT 900
 	SOURCES Private/MaterialRenderingVulkanTests.cpp Private/InstanceCullingDispatchVulkanTests.cpp
@@ -344,50 +364,49 @@ durin_add_native_test(MaterialRenderingVulkanTests
 	RESOURCE_LOCKS durin-gpu durin-rhi-lifecycle
 )
 
-durin_add_native_test(MeshPSOPrecacheVulkanTests
-	${_durin_vulkan_test_options}
+durin_add_native_test(MeshPSOPrecacheTests
 	DOMAINS static-mesh renderer
-	MODULES engine renderer vulkan-rhi
-	BACKENDS vulkan
+	MODULES engine renderer ${_native_backend}-rhi
+	BACKENDS ${_native_backend}
 	TIMEOUT 900
 	SOURCES
-		Private/MeshPSOPrecacheVulkanTests/TestEnvironment.cpp
-		Private/MeshPSOPrecacheVulkanTests.cpp Private/ComponentPSOPrecacheVulkanTests.cpp
-	LIBRARIES Core CoreDObject Engine ApplicationCore RenderCore Renderer ShaderBuild VulkanRHI Vulkan::Vulkan
+		Private/MeshPSOPrecacheTests/TestEnvironment.cpp
+		Private/MeshPSOPrecacheTests.cpp Private/ComponentPSOPrecacheTests.cpp
+	LIBRARIES Core CoreDObject Engine ApplicationCore RenderCore Renderer ShaderBuild
+	RUNTIME_ONLY_TARGETS ${_native_rhi}
 	INCLUDE_DIRECTORIES
 		${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Engine/Private
 		${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Renderer/Private
-		${DURIN_PROJECT_SOURCE_DIR}/Runtime/VulkanRHI/Private
 
 	EDITOR_ONLY
 	RESOURCE_LOCKS durin-gpu durin-rhi-lifecycle
 )
 
-durin_add_native_test(MeshPSOPrecacheVulkanQualificationTests
+durin_add_native_test(MeshPSOPrecacheQualificationTests
 	KIND qualification
 	DOMAINS static-mesh renderer
-	MODULES engine renderer vulkan-rhi
-	BACKENDS vulkan
+	MODULES engine renderer ${_native_backend}-rhi
+	BACKENDS ${_native_backend}
 	TIMEOUT 900
-	SOURCES Private/MeshPSOPrecacheVulkanQualificationTests.cpp
-	LIBRARIES Core CoreDObject Engine ApplicationCore RenderCore Renderer ShaderBuild VulkanRHI Vulkan::Vulkan
+	SOURCES Private/MeshPSOPrecacheQualificationTests.cpp
+	LIBRARIES Core CoreDObject Engine ApplicationCore RenderCore Renderer ShaderBuild
+	RUNTIME_ONLY_TARGETS ${_native_rhi}
 	INCLUDE_DIRECTORIES ${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Renderer/Private
 	EDITOR_ONLY
 	RESOURCE_LOCKS durin-gpu durin-rhi-lifecycle
 )
 
-durin_add_native_test(GPUSceneVulkanTests
-	${_durin_vulkan_test_options}
+durin_add_native_test(GPUSceneUploadTests
 	DOMAINS renderer
-	MODULES engine renderer vulkan-rhi
-	BACKENDS vulkan
+	MODULES engine renderer ${_native_backend}-rhi
+	BACKENDS ${_native_backend}
 	TIMEOUT 900
-	SOURCES Private/GPUSceneVulkanTests.cpp
-	LIBRARIES Core CoreDObject Engine ApplicationCore RenderCore Renderer VulkanRHI Vulkan::Vulkan
+	SOURCES Private/GPUSceneUploadTests.cpp
+	LIBRARIES Core CoreDObject Engine ApplicationCore RenderCore Renderer
+	RUNTIME_ONLY_TARGETS ${_native_rhi}
 	INCLUDE_DIRECTORIES
 		${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Engine/Private
 		${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Renderer/Private
-		${DURIN_PROJECT_SOURCE_DIR}/Runtime/VulkanRHI/Private
 
 	EDITOR_ONLY
 	RESOURCE_LOCKS durin-gpu durin-rhi-lifecycle
@@ -402,14 +421,14 @@ endif()
 durin_add_native_test(StaticMeshRenderPreparationQualificationTests
 	KIND qualification
 	DOMAINS render-performance static-mesh
-	MODULES engine renderer vulkan-rhi
-	BACKENDS vulkan
+	MODULES engine renderer ${_native_backend}-rhi
+	BACKENDS ${_native_backend}
 	TIMEOUT 900
 	SOURCES Private/StaticMeshRenderPreparationQualificationTests.cpp
-	LIBRARIES NativeShaderTestDependencies Core CoreDObject Engine ApplicationCore RenderCore Renderer ShaderBuild VulkanRHI Vulkan::Vulkan
+	LIBRARIES NativeShaderTestDependencies Core CoreDObject Engine ApplicationCore RenderCore Renderer ShaderBuild
+	RUNTIME_ONLY_TARGETS ${_native_rhi}
 	INCLUDE_DIRECTORIES
 		${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Renderer/Private
-		${DURIN_PROJECT_SOURCE_DIR}/Runtime/VulkanRHI/Private
 	EDITOR_ONLY
 	RESOURCE_LOCKS durin-gpu durin-rhi-lifecycle
 )
@@ -417,20 +436,21 @@ durin_add_native_test(StaticMeshRenderPreparationQualificationTests
 durin_add_native_test(MaterialCollectionRenderQualificationTests
 	KIND qualification
 	DOMAINS material render-performance renderer
-	MODULES engine renderer vulkan-rhi
-	BACKENDS vulkan
+	MODULES engine renderer ${_native_backend}-rhi
+	BACKENDS ${_native_backend}
 	TIMEOUT 900
 	SOURCES Private/MaterialCollectionRenderQualificationTests.cpp
-	LIBRARIES NativeShaderTestDependencies Core CoreDObject Engine ApplicationCore RenderCore Renderer ShaderBuild VulkanRHI Vulkan::Vulkan
+	LIBRARIES NativeShaderTestDependencies Core CoreDObject Engine ApplicationCore RenderCore Renderer ShaderBuild
+	RUNTIME_ONLY_TARGETS ${_native_rhi}
 	INCLUDE_DIRECTORIES
 		${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Renderer/Private
-		${DURIN_PROJECT_SOURCE_DIR}/Runtime/VulkanRHI/Private
 	EDITOR_ONLY
 	RESOURCE_LOCKS durin-gpu durin-rhi-lifecycle
 )
 
 set(_directional_shadow_fixture
 	MODULES asset-forge-builtins engine renderer static-mesh-build
+	WIN64_ONLY
 	BACKENDS vulkan
 	TIMEOUT 900
 	RUNTIME_ONLY_TARGETS VulkanRHI
@@ -459,6 +479,7 @@ durin_add_native_test(HDRDisplayMappingQualificationTests
 	KIND qualification
 	DOMAINS render-performance renderer viewport
 	MODULES engine renderer vulkan-rhi
+	WIN64_ONLY
 	BACKENDS vulkan
 	TIMEOUT 900
 	SOURCES Private/HDRDisplayMappingQualificationTests.cpp
@@ -474,6 +495,7 @@ durin_add_native_test(GBufferQualificationTests
 	KIND qualification
 	DOMAINS render-performance renderer
 	MODULES asset-forge-builtins engine renderer vulkan-rhi
+	WIN64_ONLY
 	BACKENDS vulkan
 	TIMEOUT 900
 	SOURCES Private/GBufferQualificationTests.cpp
@@ -500,6 +522,7 @@ durin_add_native_test(VolumetricCloudQualificationTests
 	KIND qualification
 	DOMAINS render-performance renderer
 	MODULES engine renderer vulkan-rhi
+	WIN64_ONLY
 	BACKENDS vulkan
 	TIMEOUT 900
 	SOURCES Private/VolumetricCloudQualificationTests.cpp
@@ -549,10 +572,9 @@ durin_add_native_test(EditorRenderingTests
 	EDITOR_ONLY
 )
 
-if(NOT APPLE OR DURIN_ENABLE_APPLICATION_TESTS)
+if(WIN32)
 	durin_add_native_test(EditorGridVulkanTests
 		EXECUTION_HOST application
-		${_durin_vulkan_test_options}
 		DOMAINS renderer viewport
 		MODULES engine renderer vulkan-rhi mona durin-ed
 		BACKENDS vulkan
@@ -570,7 +592,6 @@ if(NOT APPLE OR DURIN_ENABLE_APPLICATION_TESTS)
 
 	durin_add_native_test(VolumetricCloudVulkanTests
 		EXECUTION_HOST application
-		${_durin_vulkan_test_options}
 		DOMAINS renderer
 		MODULES engine renderer vulkan-rhi
 		BACKENDS vulkan
@@ -587,7 +608,6 @@ if(NOT APPLE OR DURIN_ENABLE_APPLICATION_TESTS)
 
 	durin_add_native_test(VolumetricCloudSceneVulkanTests
 		EXECUTION_HOST application
-		${_durin_vulkan_test_options}
 		DOMAINS renderer viewport
 		MODULES engine renderer vulkan-rhi
 		BACKENDS vulkan
@@ -610,13 +630,13 @@ else()
 	)
 endif()
 
-durin_add_native_test(AssetPackageReloadVulkanTests
+durin_add_native_test(AssetPackageReloadRenderingTests
 	KIND qualification
 	DOMAINS asset-package renderer
 	MODULES durin-ed engine renderer texture-compressor
-	BACKENDS vulkan
-	RUNTIME_ONLY_TARGETS VulkanRHI
-	SOURCES Private/AssetPackageReloadVulkanTests.cpp
+	BACKENDS ${_native_backend}
+	RUNTIME_ONLY_TARGETS ${_native_rhi}
+	SOURCES Private/AssetPackageReloadRenderingTests.cpp
 	LIBRARIES NativeShaderTestDependencies Core CoreDObject Engine DurinEd TextureCompressor RenderCore Renderer MeshBuilder
 	INCLUDE_DIRECTORIES ${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Renderer/Private
 	EDITOR_ONLY
@@ -719,9 +739,9 @@ durin_add_native_test(ExternalToolTests
 
 # Cooked-runtime mode and Renderer/Vulkan teardown are process-global.
 durin_add_native_test(TextureCookIntegrationTests
-	${_durin_vulkan_test_options}
 	DOMAINS asset-cook texture
 	MODULES asset-tools engine static-mesh-build renderer asset-forge-builtins vulkan-rhi
+	WIN64_ONLY
 	BACKENDS vulkan
 	TIMEOUT 900
 	SOURCES Private/Texture/TextureCookTests.cpp
@@ -749,21 +769,17 @@ durin_add_native_test(TextureCookIntegrationTests
 )
 
 # Measures material first use separately from routine renderer correctness coverage.
-set(_durin_material_qualification_platform_libraries)
-if(WIN32)
-	set(_durin_material_qualification_platform_libraries dxgi)
-endif()
-
 durin_add_native_test(MaterialCreationQualificationTests
 	KIND qualification
 	DOMAINS material render-performance renderer rhi-creation
 	MODULES asset-forge-builtins engine renderer vulkan-rhi
+	WIN64_ONLY
 	BACKENDS vulkan
 	TIMEOUT 900
 	SOURCES Private/MaterialCreationQualificationTests.cpp
 	LIBRARIES
 		NativeShaderTestDependencies
-		${_durin_material_qualification_platform_libraries}
+		dxgi
 		Core
 		CoreDObject
 		Engine

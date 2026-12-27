@@ -48,7 +48,7 @@ static void ProfileShadowPreparation(size_t PrimitiveCount, bool bBoxes)
 {
 	ASSERT_EQ(Durin::GDynamicRHI, nullptr);
 	Durin::FModuleManager::Get().LoadModule("RenderCore");
-	Durin::Testing::FScopedRenderingEnvironment Rendering(Durin::ERHIBackend::Vulkan);
+	Durin::Testing::FScopedRenderingEnvironment Rendering;
 	auto& Renderer = Rendering.GetRenderer();
 	Durin::SetViewRenderTelemetrySink(CaptureTelemetry);
 
@@ -282,7 +282,7 @@ TEST(FDirectionalShadowBaselineVulkanTests, ProfilesOccludedAndExposedMainViews)
 	Csv << "scene,block,enabled,frame,submitted,frustum_visible,culled,visible,draw_relevant,prepared,sections,prep_ns,gbuffer_gpu_ns,produced,ready_age_frames,history_hits\n";
 	const bool Reverse = std::getenv("DURIN_OCCLUSION_REVERSE") != nullptr;
 	FModuleManager::Get().LoadModule("RenderCore");
-	Durin::Testing::FScopedRenderingEnvironment Rendering(Durin::ERHIBackend::Vulkan);
+	Durin::Testing::FScopedRenderingEnvironment Rendering;
 	auto& Renderer = Rendering.GetRenderer();
 	SetViewRenderTelemetrySink(CaptureTelemetry);
 	auto Quad = MakeQuadRenderData();

@@ -100,7 +100,6 @@ namespace
 TEST(FMetalPrivateHeapTests, PlacementHandoffPreservesOutputAndRetiresAfterGPUCompletion)
 {
 	using namespace Durin;
-	FScopedEnvironmentVariable Backend("DURIN_RHI_BACKEND", "metal");
 	FScopedEnvironmentVariable Heaps("DURIN_METAL_HEAPS", "placement");
 	for (const char* Mode : {"inline", "threaded"})
 	{
@@ -180,7 +179,6 @@ TEST(FMetalPrivateHeapTests, PlacementHandoffPreservesOutputAndRetiresAfterGPUCo
 TEST(FMetalPrivateHeapTests, AbandonedTextureChainReturnsPlacementWithoutSubmission)
 {
 	using namespace Durin;
-	FScopedEnvironmentVariable Backend("DURIN_RHI_BACKEND", "metal");
 	FScopedEnvironmentVariable Heaps("DURIN_METAL_HEAPS", "placement");
 	Testing::FScopedRHIEnvironment DeviceScope(ERHIInitializationMode::Headless);
 	Testing::RunOnRHIRenderingThreadForTests([] {
@@ -222,7 +220,6 @@ TEST(FMetalPrivateHeapTests, AbandonedTextureChainReturnsPlacementWithoutSubmiss
 TEST(FMetalPrivateHeapTests, SharedRangesWaitForNativeHandlesAndCoalesceUnderPressure)
 {
 	using namespace Durin;
-	FScopedEnvironmentVariable Backend("DURIN_RHI_BACKEND", "metal");
 	Testing::FScopedRHIEnvironment DeviceScope(ERHIInitializationMode::Headless);
 	Testing::RunOnRHIRenderingThreadForTests([] {
 		const FMetalAutoreleasePool Pool;
@@ -287,7 +284,6 @@ TEST(FMetalPrivateHeapTests, SharedRangesWaitForNativeHandlesAndCoalesceUnderPre
 TEST(FMetalPrivateHeapTests, OptionalSmallBuffersDeclineAndTextureAliasesUseNonzeroOffsets)
 {
 	using namespace Durin;
-	FScopedEnvironmentVariable Backend("DURIN_RHI_BACKEND", "metal");
 	FScopedEnvironmentVariable Heaps("DURIN_METAL_HEAPS", "placement");
 	Testing::FScopedRHIEnvironment DeviceScope(ERHIInitializationMode::Headless);
 	Testing::RunOnRHIRenderingThreadForTests([] {
@@ -315,7 +311,6 @@ TEST(FMetalPrivateHeapTests, OptionalSmallBuffersDeclineAndTextureAliasesUseNonz
 TEST(FMetalPrivateHeapTests, AutomaticPagesRespectNativeLifetimeAndPressure)
 {
 	using namespace Durin;
-	FScopedEnvironmentVariable Backend("DURIN_RHI_BACKEND", "metal");
 	Testing::FScopedRHIEnvironment DeviceScope(ERHIInitializationMode::Headless);
 	Testing::RunOnRHIRenderingThreadForTests([] {
 		const FMetalAutoreleasePool Pool;
@@ -378,7 +373,6 @@ TEST(FMetalPrivateHeapTests, AutomaticPagesRespectNativeLifetimeAndPressure)
 TEST(FMetalRHISubmissionTests, NativeLabelsReopenAcrossEncoderChanges)
 {
 	using namespace Durin;
-	FScopedEnvironmentVariable Backend("DURIN_RHI_BACKEND", "metal");
 	Testing::FScopedRHIEnvironment DeviceScope(ERHIInitializationMode::Headless);
 	Testing::RunOnRHIRenderingThreadForTests([] {
 		const FMetalAutoreleasePool Pool;
@@ -514,7 +508,6 @@ TEST(FMetalRHISubmissionTests, NativeFailureReleasesOwnersAndClosesTimeline)
 TEST(FMetalRHITimingTests, ResolvedMarkersAndEnclosedBuffersUseHostNanoseconds)
 {
 	using namespace Durin;
-	FScopedEnvironmentVariable Backend("DURIN_RHI_BACKEND", "metal");
 	Testing::FScopedRHIEnvironment DeviceScope(ERHIInitializationMode::Headless);
 	Testing::RunOnRHIRenderingThreadForTests([] {
 		const FMetalAutoreleasePool Pool;
@@ -595,7 +588,6 @@ TEST(FMetalRHIBufferTests, CopyRejectsInvalidSourceAndDestination)
 {
 	using namespace Durin;
 	GTEST_FLAG_SET(death_test_style, "threadsafe");
-	FScopedEnvironmentVariable Backend("DURIN_RHI_BACKEND", "metal");
 	FScopedEnvironmentVariable Execution("DURIN_RHI_EXECUTION", "inline");
 	Testing::FScopedRHIEnvironment DeviceScope(ERHIInitializationMode::Headless);
 	Testing::RunOnRHIRenderingThreadForTests([] {
@@ -631,7 +623,6 @@ TEST(FMetalRHIBufferTests, UploadThenCopyRetainsBuffersUntilGPUCompletion)
 {
 	@autoreleasepool
 	{
-		FScopedEnvironmentVariable Backend("DURIN_RHI_BACKEND", "metal");
 		for (const char* Mode : {"inline", "threaded"})
 		{
 			SCOPED_TRACE(Mode);
@@ -721,7 +712,6 @@ TEST(FMetalRHIBufferTests, UploadThenCopyRetainsBuffersUntilGPUCompletion)
 
 TEST(FMetalRHIBufferTests, CppOwnersSurvivePoolDrainAndReleaseAtShutdown)
 {
-	FScopedEnvironmentVariable Backend("DURIN_RHI_BACKEND", "metal");
 	for (const char* Mode : {"inline", "threaded"})
 	{
 		SCOPED_TRACE(Mode);
@@ -788,7 +778,6 @@ TEST(FMetalRHIBufferTests, DeferredUniformVersionsReachSeparateDispatches)
 {
 	@autoreleasepool
 	{
-		FScopedEnvironmentVariable Backend("DURIN_RHI_BACKEND", "metal");
 		for (const char* Mode : {"inline", "threaded"})
 		{
 			SCOPED_TRACE(Mode);
@@ -894,7 +883,6 @@ TEST(FMetalRHIBufferTests, OpaqueSidecarsFollowCapturedUniformVersions)
 {
 	using namespace Durin;
 	const FMetalAutoreleasePool Pool;
-	FScopedEnvironmentVariable Backend("DURIN_RHI_BACKEND", "metal");
 	Testing::FScopedRHIEnvironment DeviceScope(ERHIInitializationMode::Headless);
 	Testing::RunOnRHIRenderingThreadForTests([] {
 		auto& Commands = FRHICommandListImmediate::Get();
@@ -917,7 +905,6 @@ TEST(FMetalRHIBufferTests, ZeroSizeBufferTerminatesCreation)
 {
 	@autoreleasepool
 	{
-		FScopedEnvironmentVariable Backend("DURIN_RHI_BACKEND", "metal");
 		Durin::Testing::FScopedRHIEnvironment DeviceScope(Durin::ERHIInitializationMode::Headless);
 		::Durin::Testing::RunOnRHIRenderingThreadForTests([&] {
 			auto& Commands = Durin::FRHICommandListImmediate::Get();
@@ -932,7 +919,6 @@ TEST(FMetalRHIBufferTests, SamplersCreateWithSupportedState)
 {
 	@autoreleasepool
 	{
-		FScopedEnvironmentVariable Backend("DURIN_RHI_BACKEND", "metal");
 		Durin::Testing::FScopedRHIEnvironment DeviceScope(Durin::ERHIInitializationMode::Headless);
 		::Durin::Testing::RunOnRHIRenderingThreadForTests([&] {
 			for (auto Desc : {Durin::FRHISamplerDesc::PointClamp(),
@@ -960,7 +946,6 @@ TEST(FMetalRHIBufferTests, BufferViewsValidateRangesAndRetainParent)
 {
 	@autoreleasepool
 	{
-		FScopedEnvironmentVariable Backend("DURIN_RHI_BACKEND", "metal");
 		Durin::Testing::FScopedRHIEnvironment DeviceScope(Durin::ERHIInitializationMode::Headless);
 		::Durin::Testing::RunOnRHIRenderingThreadForTests([&] {
 			auto& Commands = Durin::FRHICommandListImmediate::Get();
@@ -990,7 +975,6 @@ TEST(FMetalRHIViewTests, RejectsUnsupportedShaderViews)
 {
 	using namespace Durin;
 	GTEST_FLAG_SET(death_test_style, "threadsafe");
-	FScopedEnvironmentVariable Backend("DURIN_RHI_BACKEND", "metal");
 	Testing::FScopedRHIEnvironment DeviceScope(ERHIInitializationMode::Headless);
 	Testing::RunOnRHIRenderingThreadForTests([] {
 		auto& Commands = FRHICommandListImmediate::Get();
@@ -1053,7 +1037,6 @@ TEST(FMetalRHIComputeTests, RecordedDispatchWritesStructuredBufferInBothExecutio
 {
 	@autoreleasepool
 	{
-		FScopedEnvironmentVariable Backend("DURIN_RHI_BACKEND", "metal");
 		for (const char* Mode : {"inline", "threaded"})
 		{
 			SCOPED_TRACE(Mode);
@@ -1161,7 +1144,6 @@ TEST(FMetalRHIComputeTests, SparseDynamicArraysSurviveEncoderRestartAndPipelineR
 	{
 		SCOPED_TRACE(Mode);
 		const Durin::FMetalAutoreleasePool Pool;
-		FScopedEnvironmentVariable Backend("DURIN_RHI_BACKEND", "metal");
 		FScopedEnvironmentVariable Execution("DURIN_RHI_EXECUTION", Mode);
 		Durin::Testing::FScopedRHIEnvironment DeviceScope(Durin::ERHIInitializationMode::Headless);
 		::Durin::Testing::RunOnRHIRenderingThreadForTests([&] {
@@ -1343,7 +1325,6 @@ TEST(FMetalRHIComputeTests, StorageWriteThenSampleUsesNativeTextureAndSamplerVie
 	{
 		SCOPED_TRACE(Mode);
 		const Durin::FMetalAutoreleasePool Pool;
-		FScopedEnvironmentVariable Backend("DURIN_RHI_BACKEND", "metal");
 		FScopedEnvironmentVariable Execution("DURIN_RHI_EXECUTION", Mode);
 		Durin::Testing::FScopedRHIEnvironment DeviceScope(Durin::ERHIInitializationMode::Headless);
 		::Durin::Testing::RunOnRHIRenderingThreadForTests([&] {
@@ -1581,7 +1562,6 @@ TEST(FMetalRHIComputeTests, StorageWriteThenSampleUsesNativeTextureAndSamplerVie
 
 TEST(FMetalRHITextureTests, CppViewAndSourceSurvivePoolDrainWithDelayedNativeWork)
 {
-	FScopedEnvironmentVariable Backend("DURIN_RHI_BACKEND", "metal");
 	for (const char* Mode : {"inline", "threaded"})
 	{
 		SCOPED_TRACE(Mode);
@@ -1693,7 +1673,6 @@ TEST(FMetalRHITextureTests, RecordedBufferTextureRoundTripCompletesOnGPU)
 {
 	@autoreleasepool
 	{
-		FScopedEnvironmentVariable Backend("DURIN_RHI_BACKEND", "metal");
 		for (const char* Mode : {"inline", "threaded"})
 		{
 			SCOPED_TRACE(Mode);
@@ -1802,7 +1781,6 @@ TEST(FMetalRHITextureTests, RecordedColorClearIsReadableAfterGPUCompletion)
 {
 	@autoreleasepool
 	{
-		FScopedEnvironmentVariable Backend("DURIN_RHI_BACKEND", "metal");
 		FScopedEnvironmentVariable Execution("DURIN_RHI_EXECUTION", "threaded");
 		Durin::Testing::FScopedRHIEnvironment DeviceScope(Durin::ERHIInitializationMode::Headless);
 		::Durin::Testing::RunOnRHIRenderingThreadForTests([&] {
@@ -1855,7 +1833,6 @@ TEST(FMetalRHITextureTests, RecordedColorClearIsReadableAfterGPUCompletion)
 TEST(FMetalRHITextureTests, CubeColorAttachmentsPreserveAllSixFaces)
 {
 	using namespace Durin;
-	FScopedEnvironmentVariable Backend("DURIN_RHI_BACKEND", "metal");
 	Testing::FScopedRHIEnvironment DeviceScope(ERHIInitializationMode::Headless);
 	Testing::RunOnRHIRenderingThreadForTests([] {
 		auto& Commands = FRHICommandListImmediate::Get();
@@ -1904,7 +1881,6 @@ TEST(FMetalRHIViewportTests, FirstPresentUnblocksEditorOnlyAfterDrawableSubmissi
 {
 	@autoreleasepool
 	{
-		FScopedEnvironmentVariable Backend("DURIN_RHI_BACKEND", "metal");
 		Durin::Testing::FScopedRHIEnvironment DeviceScope(Durin::ERHIInitializationMode::Headless);
 		FMetalQualificationLayer* Layer = [FMetalQualificationLayer layer];
 		void* Handle = (__bridge void*)Layer;
@@ -1943,7 +1919,6 @@ TEST(FMetalRHIViewportTests, FirstPresentUnblocksEditorOnlyAfterDrawableSubmissi
 TEST(FMetalRHIViewportTests, PresentationPolicyAppliesAtDrawingBoundaries)
 {
 	using namespace Durin;
-	FScopedEnvironmentVariable Backend("DURIN_RHI_BACKEND", "metal");
 	for (const auto InitialPolicy : {EViewportPresentationPolicy::FramePaced,
 		EViewportPresentationPolicy::Unsynchronized, EViewportPresentationPolicy::BestEffort})
 	{
@@ -2017,7 +1992,6 @@ TEST(FMetalRHIViewportTests, LayerViewportClearsAndPresentsInBothExecutionModes)
 {
 	@autoreleasepool
 	{
-		FScopedEnvironmentVariable Backend("DURIN_RHI_BACKEND", "metal");
 		for (const char* Mode : {"inline", "threaded"})
 		{
 			SCOPED_TRACE(Mode);
@@ -2138,7 +2112,6 @@ TEST(FMetalRHITextureTests, ProductionFallbackDescriptorsAdmitShaderOnlyUsage)
 {
 	@autoreleasepool
 	{
-		FScopedEnvironmentVariable Backend("DURIN_RHI_BACKEND", "metal");
 		Durin::Testing::FScopedRHIEnvironment DeviceScope(Durin::ERHIInitializationMode::Headless);
 		::Durin::Testing::RunOnRHIRenderingThreadForTests([&] {
 			auto& Commands = Durin::FRHICommandListImmediate::Get();
@@ -2308,7 +2281,6 @@ TEST(FMetalRHITextureTests, BC1SrgbCubeUploadsAndReadsBlockRowsAndMipTail)
 {
 	@autoreleasepool
 	{
-		FScopedEnvironmentVariable Backend("DURIN_RHI_BACKEND", "metal");
 		FScopedEnvironmentVariable Execution("DURIN_RHI_EXECUTION", "threaded");
 		Durin::Testing::FScopedRHIEnvironment DeviceScope(Durin::ERHIInitializationMode::Headless);
 		::Durin::Testing::RunOnRHIRenderingThreadForTests([&] {
@@ -2441,7 +2413,6 @@ TEST(FMetalRHITextureTests, BC3BC5AndBC7UploadPitchedBlockRowsAndMipTails)
 {
 	@autoreleasepool
 	{
-		FScopedEnvironmentVariable Backend("DURIN_RHI_BACKEND", "metal");
 		const auto Candidate = Durin::CreateMetalCppDeviceAndQueue();
 		ASSERT_TRUE(Candidate.Device);
 		const bool bSupportsBC = Candidate.Device->supportsBCTextureCompression();
@@ -2556,7 +2527,6 @@ TEST(FMetalRHITextureTests, DepthArrayLayersDrawIndependently)
 {
 	@autoreleasepool
 	{
-		FScopedEnvironmentVariable Backend("DURIN_RHI_BACKEND", "metal");
 		FScopedEnvironmentVariable Execution("DURIN_RHI_EXECUTION", "threaded");
 		Durin::Testing::FScopedRHIEnvironment DeviceScope(Durin::ERHIInitializationMode::Headless);
 		::Durin::Testing::RunOnRHIRenderingThreadForTests([&] {
@@ -2675,7 +2645,6 @@ TEST(FMetalRHITextureTests, PitchedUploadWorksInsideAndOutsideSubmission)
 	{
 		SCOPED_TRACE(Mode);
 		const Durin::FMetalAutoreleasePool Pool;
-		FScopedEnvironmentVariable Backend("DURIN_RHI_BACKEND", "metal");
 		FScopedEnvironmentVariable Execution("DURIN_RHI_EXECUTION", Mode);
 		Durin::Testing::FScopedRHIEnvironment DeviceScope(Durin::ERHIInitializationMode::Headless);
 		::Durin::Testing::RunOnRHIRenderingThreadForTests([&] {
@@ -2734,7 +2703,6 @@ TEST(FMetalRHITextureTests, ShutdownDrainsReplayedReadback)
 {
 	@autoreleasepool
 	{
-		FScopedEnvironmentVariable Backend("DURIN_RHI_BACKEND", "metal");
 		std::optional<Durin::Testing::FScopedRHIEnvironment> DeviceScope(std::in_place, Durin::ERHIInitializationMode::Headless);
 		Durin::FRHIGPUSyncPointRef Signal;
 		Durin::FRHIGPUBufferReadback BufferRequest;
@@ -2773,7 +2741,6 @@ TEST(FMetalRHITextureTests, BufferTextureCopiesRespectOffsetAndRowPitch)
 {
 	@autoreleasepool
 	{
-		FScopedEnvironmentVariable Backend("DURIN_RHI_BACKEND", "metal");
 		Durin::Testing::FScopedRHIEnvironment DeviceScope(Durin::ERHIInitializationMode::Headless);
 		::Durin::Testing::RunOnRHIRenderingThreadForTests([&] {
 			auto& Commands = Durin::FRHICommandListImmediate::Get();
@@ -2870,7 +2837,6 @@ TEST(FMetalRHITextureTests, PublishedLimitsAndExactTextureAdmissionAgree)
 {
 	using namespace Durin;
 	using Usage = ETextureCreateFlags;
-	FScopedEnvironmentVariable Backend("DURIN_RHI_BACKEND", "metal");
 	Testing::FScopedRHIEnvironment DeviceScope(ERHIInitializationMode::Headless);
 	Testing::RunOnRHIRenderingThreadForTests([] {
 		const auto* Caps = GDynamicRHI->RHIGetCapabilities();
@@ -2942,7 +2908,6 @@ TEST(FMetalRHITextureTests, PublishedLimitsAndExactTextureAdmissionAgree)
 TEST(FMetalRHITextureTests, ShadowAtlasSupportCoversPublishedResolution)
 {
 	using namespace Durin;
-	FScopedEnvironmentVariable Backend("DURIN_RHI_BACKEND", "metal");
 	Testing::FScopedRHIEnvironment DeviceScope(ERHIInitializationMode::Headless);
 	Testing::RunOnRHIRenderingThreadForTests([] {
 		const auto* Caps = GDynamicRHI->RHIGetCapabilities();
@@ -2961,7 +2926,6 @@ TEST(FMetalRHITextureTests, ShadowAtlasSupportCoversPublishedResolution)
 
 TEST(FMetalRHITextureTests, R32FloatSupportsSampledColorTargets)
 {
-	FScopedEnvironmentVariable Backend("DURIN_RHI_BACKEND", "metal");
 	Durin::Testing::FScopedRHIEnvironment DeviceScope(Durin::ERHIInitializationMode::Headless);
 	Durin::Testing::RunOnRHIRenderingThreadForTests([] {
 		auto& Commands = Durin::FRHICommandListImmediate::Get();
@@ -2979,7 +2943,6 @@ TEST(FMetalRHITextureTests, RequiredColorFormatsPreserveTransferBytes)
 {
 	@autoreleasepool
 	{
-		FScopedEnvironmentVariable Backend("DURIN_RHI_BACKEND", "metal");
 		constexpr Durin::EPixelFormat Formats[] = {
 			Durin::EPixelFormat::R8_UNORM,
 			Durin::EPixelFormat::RG8_UNORM,
@@ -3067,7 +3030,6 @@ TEST(FMetalRHITextureTests, CubeFaceMipCopiesPreserveTwoLayers)
 {
 	@autoreleasepool
 	{
-		FScopedEnvironmentVariable Backend("DURIN_RHI_BACKEND", "metal");
 		for (const auto Format : {Durin::EPixelFormat::RGBA8_UNORM,
 			Durin::EPixelFormat::RGBA16_FLOAT})
 		{
@@ -3164,7 +3126,6 @@ TEST(FMetalRHITextureTests, ArrayLayersCopyAcrossCubeBoundary)
 {
 	@autoreleasepool
 	{
-		FScopedEnvironmentVariable Backend("DURIN_RHI_BACKEND", "metal");
 		for (const bool bCubeArray : {false, true})
 		{
 			SCOPED_TRACE(bCubeArray ? "cube array" : "2D array");
@@ -3293,7 +3254,6 @@ TEST(FMetalRHITextureTests, VolumeMipCopiesPreserveDepthSlices)
 {
 	@autoreleasepool
 	{
-		FScopedEnvironmentVariable Backend("DURIN_RHI_BACKEND", "metal");
 		FScopedEnvironmentVariable Execution("DURIN_RHI_EXECUTION", "threaded");
 		Durin::Testing::FScopedRHIEnvironment DeviceScope(Durin::ERHIInitializationMode::Headless);
 		::Durin::Testing::RunOnRHIRenderingThreadForTests([&] {
@@ -3431,7 +3391,6 @@ TEST(FMetalRHITextureTests, PitchedVolumeUploadPreservesVoxelBox)
 {
 	@autoreleasepool
 	{
-		FScopedEnvironmentVariable Backend("DURIN_RHI_BACKEND", "metal");
 		FScopedEnvironmentVariable Execution("DURIN_RHI_EXECUTION", "threaded");
 		Durin::Testing::FScopedRHIEnvironment DeviceScope(Durin::ERHIInitializationMode::Headless);
 		::Durin::Testing::RunOnRHIRenderingThreadForTests([&] {
@@ -3502,7 +3461,6 @@ TEST(FMetalRHITextureTests, PitchedVolumeUploadPreservesVoxelBox)
 
 TEST(FMetalRHIPipelineTests, CppPipelineOwnersSurvivePoolsAndAsyncCacheTeardown)
 {
-	FScopedEnvironmentVariable Backend("DURIN_RHI_BACKEND", "metal");
 	for (const char* Mode : {"inline", "threaded"})
 	{
 		SCOPED_TRACE(Mode);
@@ -3585,7 +3543,6 @@ TEST(FMetalRHIPipelineTests, CppPipelineOwnersSurvivePoolsAndAsyncCacheTeardown)
 
 TEST(FMetalRHISubmissionTests, DelayedGPUCompletionRetainsPayloadAndShutdownDrainsCallbacks)
 {
-	FScopedEnvironmentVariable Backend("DURIN_RHI_BACKEND", "metal");
 	for (const char* Mode : {"inline", "threaded"})
 	for (bool bShutdownWhilePending : {false, true})
 	{
@@ -3731,7 +3688,6 @@ TEST(FMetalRHISubmissionTests, DelayedGPUCompletionRetainsPayloadAndShutdownDrai
 
 TEST(FMetalRHISubmissionTests, EmptySubmissionsCompleteInBothExecutionModes)
 {
-	FScopedEnvironmentVariable Backend("DURIN_RHI_BACKEND", "metal");
 	for (const char* Mode : {"inline", "threaded"})
 	{
 		SCOPED_TRACE(Mode);
@@ -3755,7 +3711,6 @@ TEST(FMetalRHISubmissionTests, EmptySubmissionsCompleteInBothExecutionModes)
 
 TEST(FMetalRHIViewportTests, CppLayerOwnershipSurvivesPresentationUntilTeardown)
 {
-	FScopedEnvironmentVariable Backend("DURIN_RHI_BACKEND", "metal");
 	for (const char* Mode : {"inline", "threaded"})
 	{
 		SCOPED_TRACE(Mode);
@@ -3809,7 +3764,6 @@ TEST(FMetalRHIViewportTests, CppLayerOwnershipSurvivesPresentationUntilTeardown)
 TEST(FMetalRHITransitionTests, RejectsForeignResourcesAtReplay)
 {
 	using namespace Durin;
-	FScopedEnvironmentVariable Backend("DURIN_RHI_BACKEND", "metal");
 	FScopedEnvironmentVariable Execution("DURIN_RHI_EXECUTION", "inline");
 	Testing::FScopedRHIEnvironment DeviceScope(ERHIInitializationMode::Headless);
 	Testing::RunOnRHIRenderingThreadForTests([] {
@@ -3831,7 +3785,6 @@ TEST(FMetalRHITransitionTests, RejectsForeignResourcesAtReplay)
 TEST(FMetalRHIBufferTests, TextureReadsDoNotConsumeBufferReadbackBudget)
 {
 	using namespace Durin;
-	FScopedEnvironmentVariable Backend("DURIN_RHI_BACKEND", "metal");
 	for (const char* Mode : {"inline", "threaded"})
 	{
 		SCOPED_TRACE(Mode);
@@ -3894,7 +3847,6 @@ TEST(FMetalRHIBufferTests, TextureReadsDoNotConsumeBufferReadbackBudget)
 TEST(FMetalRHIBufferTests, ReadbackBudgetChargesReusedCapacityAndRecoversAfterBatchCancellation)
 {
 	using namespace Durin;
-	FScopedEnvironmentVariable Backend("DURIN_RHI_BACKEND", "metal");
 	FScopedEnvironmentVariable Execution("DURIN_RHI_EXECUTION", "inline");
 	Testing::FScopedRHIEnvironment DeviceScope(ERHIInitializationMode::Headless);
 	Testing::RunOnRHIRenderingThreadForTests([] {

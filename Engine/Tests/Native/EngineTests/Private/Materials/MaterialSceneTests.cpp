@@ -1,4 +1,4 @@
-#include "AssetSceneVulkanTest.h"
+#include "AssetSceneTest.h"
 #include "AssetForge/Builtins/PBRSurfaceMaterial.h"
 #include "AssetForge/Builtins/PBRMaterialParameters.h"
 #include "Asset/PackageReload.h"
@@ -16,9 +16,9 @@
 #include "PropertyEditor/PropertyEditSession.h"
 #include "Texture/Texture2D.h"
 
-using FMaterialSceneVulkanTests = Durin::Testing::FAssetSceneVulkanTest;
+using FMaterialSceneTests = Durin::Testing::FAssetSceneTest;
 
-TEST_F(FMaterialSceneVulkanTests, DynamicInstancesFollowAcceptedParentGenerationAndProxyUpdates)
+TEST_F(FMaterialSceneTests, DynamicInstancesFollowAcceptedParentGenerationAndProxyUpdates)
 {
 	using namespace Durin;
 	using namespace Durin::AssetForge::Builtins;
@@ -79,7 +79,7 @@ TEST_F(FMaterialSceneVulkanTests, DynamicInstancesFollowAcceptedParentGeneration
 	MarkAsGarbage(Base);
 }
 
-TEST_F(FMaterialSceneVulkanTests, InstanceStaticOverridesNeverReuseIncompatibleParentCode)
+TEST_F(FMaterialSceneTests, InstanceStaticOverridesNeverReuseIncompatibleParentCode)
 {
 	FRenderSceneHarness Harness;
 	auto* Base = MakeCompiledPBRMaterialForTest();
@@ -108,7 +108,7 @@ TEST_F(FMaterialSceneVulkanTests, InstanceStaticOverridesNeverReuseIncompatibleP
 	Durin::MarkAsGarbage(Base);
 }
 
-TEST_F(FMaterialSceneVulkanTests, SceneCommandsPreserveLatestTransformAndReleaseAllProxies)
+TEST_F(FMaterialSceneTests, SceneCommandsPreserveLatestTransformAndReleaseAllProxies)
 {
 	FRenderSceneHarness Harness;
 	Durin::DStaticMesh* Mesh = Durin::DStaticMesh::CreateDebugTriangle();
@@ -137,7 +137,7 @@ TEST_F(FMaterialSceneVulkanTests, SceneCommandsPreserveLatestTransformAndRelease
 
 }
 
-TEST_F(FMaterialSceneVulkanTests, StaticPropertyChangesPreserveMaterialProxyAndPublishCurrentProperties)
+TEST_F(FMaterialSceneTests, StaticPropertyChangesPreserveMaterialProxyAndPublishCurrentProperties)
 {
 	FRenderSceneHarness Harness;
 	auto* Material = MakeCompiledPBRMaterialForTest();
@@ -177,7 +177,7 @@ TEST_F(FMaterialSceneVulkanTests, StaticPropertyChangesPreserveMaterialProxyAndP
 	Durin::MarkAsGarbage(Material);
 }
 
-TEST_F(FMaterialSceneVulkanTests, StaticMeshProxyUsesSharedEngineDefaultForUnassignedSlots)
+TEST_F(FMaterialSceneTests, StaticMeshProxyUsesSharedEngineDefaultForUnassignedSlots)
 {
 	Durin::Testing::FScopedMountRegistryFixture DefaultMounts;
 	ASSERT_TRUE(Durin::FMountPaths::InitDefaultMountPoints());
@@ -199,7 +199,7 @@ TEST_F(FMaterialSceneVulkanTests, StaticMeshProxyUsesSharedEngineDefaultForUnass
 	Durin::MarkAsGarbage(Mesh);
 }
 
-TEST_F(FMaterialSceneVulkanTests, StaticMeshProxyPreservesSharedAndOverriddenSlotsAcrossUpdates)
+TEST_F(FMaterialSceneTests, StaticMeshProxyPreservesSharedAndOverriddenSlotsAcrossUpdates)
 {
 	Durin::Testing::FScopedMountRegistryFixture DefaultMounts;
 	ASSERT_TRUE(Durin::FMountPaths::InitDefaultMountPoints());
@@ -254,7 +254,7 @@ TEST_F(FMaterialSceneVulkanTests, StaticMeshProxyPreservesSharedAndOverriddenSlo
 	Durin::MarkAsGarbage(Shared);
 }
 
-TEST_F(FMaterialSceneVulkanTests, PackageReloadRefreshesAllSlotsRegardlessOfLastOverride)
+TEST_F(FMaterialSceneTests, PackageReloadRefreshesAllSlotsRegardlessOfLastOverride)
 {
 	using namespace Durin;
 	const auto Root = Testing::CreateTestFixtureDirectory("ReloadMaterialSlots");
@@ -318,7 +318,7 @@ TEST_F(FMaterialSceneVulkanTests, PackageReloadRefreshesAllSlotsRegardlessOfLast
 	MarkAsGarbage(Other);
 }
 
-TEST_F(FMaterialSceneVulkanTests, SlotEditsCoalesceAndUnregisterCancelsPendingRecreation)
+TEST_F(FMaterialSceneTests, SlotEditsCoalesceAndUnregisterCancelsPendingRecreation)
 {
 	FRenderSceneHarness Harness;
 	auto* First = MakeCompiledPBRMaterialForTest();
@@ -371,7 +371,7 @@ TEST_F(FMaterialSceneVulkanTests, SlotEditsCoalesceAndUnregisterCancelsPendingRe
 	Durin::MarkAsGarbage(First);
 }
 
-TEST_F(FMaterialSceneVulkanTests, ReflectedPositionalMaterialOverrideUsesSharedTransactions)
+TEST_F(FMaterialSceneTests, ReflectedPositionalMaterialOverrideUsesSharedTransactions)
 {
 	FRenderSceneHarness Harness;
 	Durin::DMaterial* First = MakeExpandedMaterial("FirstDetailsMaterial");

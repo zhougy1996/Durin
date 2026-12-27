@@ -29,7 +29,6 @@ namespace Durin
 {
 	TEST(FMetalCookedScenePreparationTests, CookedScenePreparationAndDrawRunWithoutCompiler)
 	{
-		Testing::FScopedEnvironmentVariable Backend("DURIN_RHI_BACKEND", "metal");
 		Testing::FScopedTaskEnvironment Workers({.bGameThreadExecutor = true});
 		FModuleManager::Get().LoadModule("RenderCore");
 		auto* Source = NewObject<DMaterial>();
@@ -74,7 +73,7 @@ namespace Durin
 		ASSERT_TRUE(InitializeShaderData(FShaderDataConfiguration::Cooked(Root, EShaderTargetPlatform::MacOS)));
 		Testing::FScopedEnvironmentVariable Execution("DURIN_RHI_EXECUTION", "threaded");
 		{
-			Testing::FScopedRenderingEnvironment Rendering(ERHIBackend::Metal);
+			Testing::FScopedRenderingEnvironment Rendering;
 			auto& Renderer = Rendering.GetRenderer();
 			auto Scene = Renderer.CreateScene();
 			ASSERT_EQ(Scene->GetFeatureLevel(), Level);

@@ -1,5 +1,3 @@
-#pragma once
-
 #include "NativeDerivedDataCacheEnvironment.h"
 #include "NativeTestEnvironments.h"
 #include "NativeTaskEnvironment.h"
@@ -49,7 +47,7 @@ namespace Durin::Tests
 	DURIN_IMPLEMENT_GLOBAL_SHADER(FDepthCaptureFragmentShader);
 }
 
-static auto QualifyWaterZone(Durin::ERHIBackend Backend) -> void
+TEST(FWaterZoneTests, SharedTilesMatchWorldQueriesAtFixedTime)
 {
 	using namespace Durin;
 	using namespace Durin::Tests;
@@ -67,7 +65,7 @@ static auto QualifyWaterZone(Durin::ERHIBackend Backend) -> void
 	ASSERT_TRUE(RefreshAssetRegistry());
 	FModuleManager::Get().LoadModuleChecked("Water");
 	FModuleManager::Get().LoadModuleChecked("RenderCore");
-	Testing::FScopedRenderingEnvironment Rendering(Backend);
+	Testing::FScopedRenderingEnvironment Rendering;
 	const auto Output = FShaderCompilingManager::Get().CompileGeneratedSync({
 		.Target = GetRuntimeShaderTarget(), .VirtualPath = "/Generated/Qualification/WaterDepthCapture",
 		.Source = std::string(DepthCaptureSource), .EntryPoints = {"VertexMain", "FragmentMain"},

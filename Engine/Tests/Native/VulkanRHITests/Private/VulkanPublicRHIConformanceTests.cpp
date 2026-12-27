@@ -209,7 +209,7 @@ namespace Durin::VulkanRHI
 				EXPECT_NEAR(std::to_integer<uint8>(Pixels[Right + 2]), 128, 1);
 			}
 		};
-		Testing::FScopedRHIEnvironment Environment(ERHIBackend::Vulkan, ERHIExecutionMode::Threaded);
+		Testing::FScopedRHIEnvironment Environment(ERHIExecutionMode::Threaded);
 		for (const uint32 Variant : {0u, 1u, 2u})
 		{
 			SCOPED_TRACE(Variant);
@@ -569,7 +569,7 @@ namespace Durin::VulkanRHI
 		for (size_t ModeIndex = 0; ModeIndex < Modes.size(); ++ModeIndex)
 		{
 			SCOPED_TRACE(Modes[ModeIndex]);
-			Testing::FScopedRHIEnvironment Environment(ERHIBackend::Vulkan, ResolveRHIExecutionMode(Modes[ModeIndex]));
+			Testing::FScopedRHIEnvironment Environment(ResolveRHIExecutionMode(Modes[ModeIndex]));
 			RunVulkanTestFrame([&] {
 				FRHICommandListImmediate& Commands = FRHICommandListImmediate::Get();
 

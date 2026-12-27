@@ -4,7 +4,7 @@
 #include "DObject/Class.h"
 #include "NativeAssetBuildEnvironment.h"
 #include "NativeAuthoredShaderEnvironment.h"
-#include "VulkanRenderingTest.h"
+#include "RenderingTest.h"
 #include "NativeTaskEnvironment.h"
 #include "SceneImportTaskTestSupport.h"
 #include "Tasks/TaskScheduler.h"
@@ -69,8 +69,6 @@ using Durin::Testing::ImportSceneForTest;
 #include "Thumbnail/AssetThumbnailTestFixtures.h"
 #include "Texture/Texture2D.h"
 #include "TextureTestSupport.h"
-#include <vulkan/vulkan.hpp>
-#include "VulkanRHIPrivate.h"
 
 #include <gtest/gtest.h>
 
@@ -126,9 +124,9 @@ namespace
 	}
 }
 
-using FSceneImportVulkanTests = Durin::Testing::FVulkanRenderingTest;
+using FSceneImportRenderingTests = Durin::Testing::FRenderingTest;
 
-TEST_F(FSceneImportVulkanTests, RendersReloadedSrgbTextureAndBaseColorFactor)
+TEST_F(FSceneImportRenderingTests, RendersReloadedSrgbTextureAndBaseColorFactor)
 {
 	std::optional<Durin::UnifiedError::FError> ReloadMeshResultError;
 	Durin::Testing::FScopedMountRegistryFixture SavedMountRegistry;
@@ -143,7 +141,7 @@ TEST_F(FSceneImportVulkanTests, RendersReloadedSrgbTextureAndBaseColorFactor)
 		SpherePath, PreloadedSphere, Error)) << Error;
 
 	const std::filesystem::path Root =
-		Durin::Testing::GetTestWorkDirectory() / "SceneImportVulkan";
+		Durin::Testing::GetTestWorkDirectory() / "SceneImport";
 	const std::filesystem::path BuiltInEnvironmentRoot =
 		std::filesystem::path(Durin::FPaths::EngineContentDir()) / "Renderer";
 	Durin::Testing::RemoveTestWorkDirectory(Root);
@@ -171,7 +169,7 @@ TEST_F(FSceneImportVulkanTests, RendersReloadedSrgbTextureAndBaseColorFactor)
 			.bAutoScan = true,
 			.bContentWritable = true},
 		Durin::FMountPoint{
-			.VirtualRoot = "/SceneImportVulkan/",
+			.VirtualRoot = "/SceneImport/",
 			.Owner = Durin::EMountOwner::Test,
 			.Root = Root / "Project/Content",
 			.bAutoScan = true,
@@ -184,7 +182,7 @@ TEST_F(FSceneImportVulkanTests, RendersReloadedSrgbTextureAndBaseColorFactor)
 	Durin::FPackagePath StandardPath;
 
 	const Durin::FPackagePath DestinationDirectory =
-		MakeAssetPath("/SceneImportVulkan/Imports/RenderedOpaque");
+		MakeAssetPath("/SceneImport/Imports/RenderedOpaque");
 	const std::filesystem::path MountedScene =
 		Root / "Project/Content/Models/RenderedOpaqueDataUri.gltf";
 	std::filesystem::create_directories(MountedScene.parent_path());
@@ -261,7 +259,7 @@ TEST_F(FSceneImportVulkanTests, RendersReloadedSrgbTextureAndBaseColorFactor)
 	ASSERT_TRUE(Durin::UnloadPackage(TexturePath));
 
 	const Durin::FPackagePath LODContractPath =
-		MakeAssetPath("/SceneImportVulkan/LODContract");
+		MakeAssetPath("/SceneImport/LODContract");
 	const Durin::Testing::TFactoryImportResult<Durin::DStaticMesh> LODContractImport =
 		Durin::AssetForge::Builtins::ImportStaticMeshForTest(
 			(std::filesystem::path(DURIN_TEST_DATA_DIR)
@@ -602,9 +600,7 @@ TEST_F(FSceneImportVulkanTests, RendersReloadedSrgbTextureAndBaseColorFactor)
 		auto Capture = [&](
 			Durin::DStaticMesh* Mesh,
 			Durin::DMaterialInterface* Material,
-			bool bForceLOD0 = false,
-			bool ExpectedState =
-				true) {
+			bool bForceLOD0 = false) {
 			Durin::FByteBuffer Pixels;
 			Pool.SetForceLOD0(bForceLOD0);
 			// Frame the unit triangle and the four-unit LOD fixture in the same preview.
@@ -626,9 +622,7 @@ TEST_F(FSceneImportVulkanTests, RendersReloadedSrgbTextureAndBaseColorFactor)
 			EXPECT_FALSE(PreviewComponent->GetPSOPrecacheComponentData().IsPSOPrecacheCalled());
 			EXPECT_TRUE(Pool.BeginCapture(false));
 			Durin::FlushRenderingCommands();
-			EXPECT_EQ(
-				Pool.FinishCapture(Pixels, Error),
-				ExpectedState) << Error;
+			EXPECT_TRUE(Pool.FinishCapture(Pixels, Error)) << Error;
 			Pool.Reset();
 			return Pixels;
 		};
@@ -692,7 +686,7 @@ TEST_F(FSceneImportVulkanTests, RendersReloadedSrgbTextureAndBaseColorFactor)
 		// derived textures, transformed UV1, normal strength and masked rendering.
 		auto PbrImport = Durin::Testing::ImportSceneForTest((std::filesystem::path(DURIN_TEST_DATA_DIR)
 				/ "StaticModelMaterials/ImportedPbrContract.gltf").generic_string(),
-			MakeAssetPath("/SceneImportVulkan/Imports/PbrBaseline"), Durin::FStaticMeshImportSettings::MakeDurin(),
+			MakeAssetPath("/SceneImport/Imports/PbrBaseline"), Durin::FStaticMeshImportSettings::MakeDurin(),
 			{.MeshMode = Durin::AssetForge::Builtins::EAssetImportMeshMode::Combined}, {}, {}, Durin::FAssetPackageSaveArgs{});
 		ASSERT_TRUE(PbrImport) << PbrImport.Message;
 		Durin::FPackagePath PbrMeshPath;
@@ -800,7 +794,7 @@ TEST_F(FSceneImportVulkanTests, RendersReloadedSrgbTextureAndBaseColorFactor)
 	// NativeTestSupport cleans the run directory after the cache scope and suite have shut down.
 }
 
-TEST_F(FSceneImportVulkanTests, PendingMeshDestructionDrainsAfterRenderFenceWithoutAnotherMark)
+TEST_F(FSceneImportRenderingTests, PendingMeshDestructionDrainsAfterRenderFenceWithoutAnotherMark)
 {
 	using namespace Durin;
 	struct FCleanup

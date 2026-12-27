@@ -46,12 +46,11 @@ namespace Durin::VulkanRHI
 			auto SetUp() -> void override
 			{
 				ASSERT_TRUE(ValidationConfig.Set("on"));
-				Device.emplace(ResolveRHIExecutionMode(GetParam()), [] { RHIInit(ERHIInitializationMode::Headless); });
+				Device.emplace(ResolveRHIExecutionMode(GetParam()));
 				ASSERT_EQ(GetActiveRHIBackend(), ERHIBackend::Vulkan);
 			}
 
 		private:
-			Testing::FScopedEnvironmentVariable Backend{"DURIN_RHI_BACKEND", "vulkan"};
 			Testing::FScopedEnvironmentVariable Split{"DURIN_VULKAN_SPLIT_BARRIERS", "1"};
 			FScopedVulkanValidationTestConfig ValidationConfig;
 			std::optional<Testing::FScopedRHIEnvironment> Device;
@@ -186,7 +185,7 @@ namespace Durin::VulkanRHI
 	TEST(FVulkanQueueCompletionTests, FenceOnlyReadbackWaitsForPublishedCompletion)
 	{
 		Testing::FScopedEnvironmentVariable Timeline("DURIN_VULKAN_TIMELINE_SEMAPHORES", "off");
-		Testing::FScopedRHIEnvironment Device(ERHIBackend::Vulkan, ERHIExecutionMode::Inline);
+		Testing::FScopedRHIEnvironment Device(ERHIExecutionMode::Inline);
 		CheckReadbackPublication();
 	}
 

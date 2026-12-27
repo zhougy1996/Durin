@@ -109,12 +109,12 @@ namespace Durin
 		}
 	}
 
-	TEST(FGPUSceneVulkanTests, UploadsPatchesAndGrowthMatchMirrorBytes)
+	TEST(FGPUSceneUploadTests, UploadsPatchesAndGrowthMatchMirrorBytes)
 	{
 		ASSERT_TRUE(FMountPaths::InitDefaultMountPoints());
 		FModuleManager::Get().LoadModule("RenderCore");
 		ASSERT_EQ(GDynamicRHI, nullptr);
-		Durin::Testing::FScopedRenderingEnvironment Rendering(Durin::ERHIBackend::Vulkan);
+		Durin::Testing::FScopedRenderingEnvironment Rendering;
 		{
 			EnqueueRenderCommand("CheckPartialBufferCopy", CheckPartialBufferCopy);
 			FlushRenderingCommands();

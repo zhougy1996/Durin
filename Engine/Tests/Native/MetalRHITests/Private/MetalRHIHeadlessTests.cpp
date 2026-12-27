@@ -65,223 +65,31 @@ namespace
 }
 
 #if DURIN_WITH_EDITOR
-static auto QualifyImGuiShaderBuild(const Durin::FShaderTargetIdentity& MetalTarget) -> void
+TEST(FMetalRHIHeadlessTests, InvalidLibraryFailsAtNativeCreation)
 {
-	FScopedEnvironmentVariable Backend("DURIN_RHI_BACKEND", "metal");
-	if (!Durin::GIsGameThreadIdInitialized)
+	for (auto Mode : {ERHIExecutionMode::Inline, ERHIExecutionMode::Threaded})
 	{
-		Durin::GGameThreadId = Durin::FPlatformLTS::GetCurrentThreadId();
-		Durin::GIsGameThreadIdInitialized = true;
+		Testing::FScopedRHIEnvironment Device(Mode);
+		Testing::RunOnRHIRenderingThreadForTests([] {
+			Durin::FByteBuffer Envelope(88);
+			Envelope[0] = std::byte{'M'}; Envelope[1] = std::byte{'T'};
+			Envelope[2] = std::byte{'L'}; Envelope[3] = std::byte{'B'}; Envelope[16] = std::byte{88};
+			auto InvalidLibrary = Durin::FMetalShaderFixture::Create("InvalidLibrary",
+				Durin::EShaderFrequency::Vertex, Envelope);
+			InvalidLibrary.Target = Durin::MetalLibraryShaderTarget;
+			InvalidLibrary.CodeFormat = Durin::EShaderCodeFormat::MetalLibrary;
+			InvalidLibrary.RemapIdentity = Durin::ComputeMetalBindingRemapIdentity(
+				InvalidLibrary.Frequency, InvalidLibrary.Bindings);
+			auto Invalid = Durin::FinalizeMetalFixture(InvalidLibrary);
+			ASSERT_TRUE(Invalid);
+			EXPECT_DEATH((void)(Durin::GDynamicRHI->RHICreateShader(*Invalid)), "RHI terminal failure");
+		});
 	}
-	ASSERT_TRUE(Durin::FModuleManager::Get().LoadModule("ShaderBuild"));
-	auto* Builder = Durin::IShaderBuildModule::Get();
-	ASSERT_NE(Builder, nullptr);
-	Durin::FShaderCompileOptions Options(MetalTarget);
-	Options.EntryPoints = {"VertexMain", "FragmentMain"};
-	Options.Frequencies = {Durin::EShaderFrequency::Vertex,
-		Durin::EShaderFrequency::Fragment};
-    Durin::FShaderType Policy("ImGuiHeadlessPolicy", "/Engine/ImGui", Durin::EShaderFrequency::Vertex, "VertexMain");
-    Policy.ApplyParameterCompilationEnvironment(Options);
-	const auto MetalCompiled = Durin::FShaderCompilingManager::Get().CompileMountedSync("/Engine/ImGui", Options);
-	ASSERT_TRUE(MetalCompiled) << Durin::FormatShaderCompilerErrors(MetalCompiled.Errors);
-	ASSERT_EQ(MetalCompiled.CompiledShaders.size(), 2u);
-	Options.Target = Durin::VulkanShaderTarget;
-	const auto VulkanCompiled = Durin::FShaderCompilingManager::Get().CompileMountedSync("/Engine/ImGui", Options);
-	ASSERT_TRUE(VulkanCompiled) << Durin::FormatShaderCompilerErrors(VulkanCompiled.Errors);
-	ASSERT_EQ(VulkanCompiled.CompiledShaders.size(), 2u);
-	std::array<Durin::FByteBuffer, 2> MetalPixels;
-	for (const char* BackendName : {"metal", "vulkan"})
-	{
-		FScopedEnvironmentVariable SelectedBackend("DURIN_RHI_BACKEND", BackendName);
-		const auto& Compiled = std::string_view(BackendName) == "metal"
-			? MetalCompiled : VulkanCompiled;
-		for (size_t ModeIndex = 0; ModeIndex < 2; ++ModeIndex)
-		{
-			const char* Mode = ModeIndex == 0 ? "inline" : "threaded";
-			SCOPED_TRACE(BackendName);
-			SCOPED_TRACE(Mode);
-			FScopedEnvironmentVariable Execution("DURIN_RHI_EXECUTION", Mode);
-			Durin::Testing::FScopedRHIEnvironment DeviceScope(Durin::ERHIInitializationMode::Headless);
-			::Durin::Testing::RunOnRHIRenderingThreadForTests([&] {
-				auto& Commands = Durin::FRHICommandListImmediate::Get();
-				Durin::FMetalShaderCreationScope Creations;
-				auto Vertex = Durin::GDynamicRHI->RHICreateShader(
-					Compiled.CompiledShaders[0]);
-				auto Fragment = Durin::GDynamicRHI->RHICreateShader(
-					Compiled.CompiledShaders[1]);
-				ASSERT_TRUE(Vertex);
-				ASSERT_TRUE(Fragment);
-				if (std::string_view(BackendName) == "metal" && MetalTarget == Durin::MetalLibraryShaderTarget)
-				{
-					Durin::FByteBuffer Envelope(88);
-					Envelope[0] = std::byte{'M'}; Envelope[1] = std::byte{'T'};
-					Envelope[2] = std::byte{'L'}; Envelope[3] = std::byte{'B'}; Envelope[16] = std::byte{88};
-					auto InvalidLibrary = Durin::FMetalShaderFixture::Create("InvalidLibrary",
-						Durin::EShaderFrequency::Vertex, Envelope);
-					InvalidLibrary.Target = Durin::MetalLibraryShaderTarget;
-					InvalidLibrary.CodeFormat = Durin::EShaderCodeFormat::MetalLibrary;
-					InvalidLibrary.RemapIdentity = Durin::ComputeMetalBindingRemapIdentity(
-						InvalidLibrary.Frequency, InvalidLibrary.Bindings);
-					auto Invalid = Durin::FinalizeMetalFixture(InvalidLibrary);
-					ASSERT_TRUE(Invalid);
-					EXPECT_DEATH((void)(Durin::GDynamicRHI->RHICreateShader(*Invalid)), "RHI terminal failure");
-				}
-				struct FImGuiVertex
-				{
-					float Position[2];
-					float UV[2];
-					float Color[4];
-				};
-				// Top-half UI rectangle: asymmetric coverage exposes clip-space Y inversion.
-				const FImGuiVertex Vertices[6] = {
-					{{0, 0}, {0.5f, 0.5f}, {0.5f, 1, 1, 0.5f}},
-					{{4, 0}, {0.5f, 0.5f}, {0.5f, 1, 1, 0.5f}},
-					{{0, 2}, {0.5f, 0.5f}, {0.5f, 1, 1, 0.5f}},
-					{{4, 0}, {0.5f, 0.5f}, {0.5f, 1, 1, 0.5f}},
-					{{4, 2}, {0.5f, 0.5f}, {0.5f, 1, 1, 0.5f}},
-					{{0, 2}, {0.5f, 0.5f}, {0.5f, 1, 1, 0.5f}}};
-				auto VertexDesc = Durin::FRHIBufferCreateDesc::Create(
-					"Authored ImGui vertices", sizeof(Vertices), sizeof(FImGuiVertex),
-					Durin::EBufferUsageFlags::VertexBuffer);
-				VertexDesc.InitialData = {.Data = Vertices, .Size = sizeof(Vertices)};
-				auto VertexResult = Durin::GDynamicRHI->RHICreateBuffer(
-					Commands, VertexDesc);
-				ASSERT_TRUE(VertexResult);
-				auto VertexBuffer = std::move(VertexResult);
-				Durin::FVertexDeclarationElementList Elements{};
-				Elements[0] = {0, 0, Durin::EVertexElementType::Float2, 0,
-					sizeof(FImGuiVertex)};
-				Elements[1] = {0, 8, Durin::EVertexElementType::Float2, 1,
-					sizeof(FImGuiVertex)};
-				Elements[2] = {0, 16, Durin::EVertexElementType::Float4, 2,
-					sizeof(FImGuiVertex)};
-				auto Declaration = Durin::GDynamicRHI->RHICreateVertexDeclaration(Elements);
-				ASSERT_TRUE(Declaration);
-				const std::array<uint8_t, 4> FontPixel{128, 64, 255, 255};
-				auto FontDesc = Durin::FRHITextureCreateDesc::Create2D(
-					"Authored ImGui font", 1, 1, Durin::EPixelFormat::RGBA8_UNORM);
-				FontDesc.SetFlags(Durin::ETextureCreateFlags::ShaderResource);
-				auto FontResult = Durin::GDynamicRHI->RHICreateTexture(Commands, FontDesc);
-				ASSERT_TRUE(FontResult);
-				auto Font = std::move(FontResult);
-				Commands.UpdateTexture2D(Font.GetReference(),
-					0, 0, Durin::FUpdateTextureRegion2D(0, 0, 0, 0, 1, 1), 4,
-					std::as_bytes(std::span(FontPixel)));
-				Commands.Transition({Font.GetReference(), {Durin::ERHITextureAspect::Color, 0, 1, 0, 1},
-					Durin::ERHIAccess::TransferWrite, Durin::ERHIAccess::GraphicsShaderRead});
-				auto FontView = Commands.CreateShaderResourceView(Font.GetReference(), Durin::FRHIViewDesc::CreateTextureSRV());
-				auto Sampler = Durin::GDynamicRHI->RHICreateSampler(
-					Durin::FRHISamplerDesc::PointClamp());
-				ASSERT_TRUE(FontView);
-				ASSERT_TRUE(Sampler);
-				const float Projection[4] = {0.5f, 0.5f, -1, -1};
-				auto UniformDesc = Durin::FRHIBufferCreateDesc::Create(
-					"Authored ImGui projection", sizeof(Projection), sizeof(Projection),
-					Durin::EBufferUsageFlags::UniformBuffer);
-				UniformDesc.InitialData = {.Data = Projection, .Size = sizeof(Projection)};
-				auto UniformResult = Durin::GDynamicRHI->RHICreateBuffer(
-					Commands, UniformDesc);
-				ASSERT_TRUE(UniformResult);
-				auto Uniform = std::move(UniformResult);
-				auto UniformView = Durin::GDynamicRHI->RHICreateUniformBufferView(
-					Uniform.GetReference(), {.Offset = 0, .Size = sizeof(Projection),
-						.Type = Durin::ERHIBufferViewType::Uniform});
-				ASSERT_TRUE(UniformView);
-				auto ColorDesc = Durin::FRHITextureCreateDesc::Create2D(
-					"Authored ImGui target", 4, 4, Durin::EPixelFormat::RGBA8_UNORM);
-				ColorDesc.SetFlags(Durin::ETextureCreateFlags::RenderTargetable
-					| Durin::ETextureCreateFlags::CPUReadback);
-				auto ColorResult = Durin::GDynamicRHI->RHICreateTexture(
-					Commands, ColorDesc);
-				ASSERT_TRUE(ColorResult);
-				auto Color = std::move(ColorResult);
-				Durin::FRHIRenderPassInfo Pass;
-				Pass.RenderTargetLayout.NumColorRenderTargets = 1;
-				Pass.RenderTargetLayout.ColorAttachments[0].RenderTarget.Format =
-					Durin::EPixelFormat::RGBA8_UNORM;
-				Pass.ColorRenderTargets[0] = Color.GetReference();
-				Pass.ColorClearValues[0] = Durin::FClearValueBinding(0, 0, 1, 1);
-				Durin::FGraphicsPipelineStateInitializer Initializer;
-				Initializer.BoundShaders = {Vertex.GetReference(), Fragment.GetReference()};
-				Initializer.VertexDeclaration = Declaration.GetReference();
-				Initializer.RenderTargetLayout = Pass.RenderTargetLayout;
-				Initializer.RasterizerState = Durin::RHICreateRasterizerState({.CullMode = Durin::ERHICullMode::None});
-				Initializer.BlendState = Durin::RHICreateBlendState({Durin::FRHIColorBlendState::StraightAlpha()});
-				auto Pipeline = Durin::GDynamicRHI->RHICreateGraphicsPipelineState(
-					"AuthoredImGui", Initializer);
-				ASSERT_TRUE(Pipeline);
-                const auto Bind = [&](size_t Stage, std::string_view Name, Durin::FRHIResource* Resource) {
-                    const auto& Bindings = Compiled.CompiledShaders[Stage]->Reflection.ResourceBindings;
-                    const auto Found = std::ranges::find(Bindings, Name, &Durin::FShaderResourceBinding::Name);
-                    requiref(Found != Bindings.end(), "Missing ImGui resource");
-                    return Durin::FRHIShaderParameterResource{.Resource = Resource, .SetIndex = Found->SetIndex,
-                        .BindingIndex = Found->BindingIndex, .Type = Found->Type};
-                };
-                const std::array VertexParameters{Bind(0, "Projection", UniformView.GetReference())};
-                const std::array FragmentParameters{Bind(1, "FontTexture", FontView.GetReference()),
-                    Bind(1, "FontSampler", Sampler.GetReference())};
-				const auto Signal = Commands.BeginGPUSubmission(
-					{.Queue = Durin::GDynamicRHI->RHIGetQueueCapabilities().Graphics});
-				Commands.Transition({Pass.ColorRenderTargets[0],
-					Durin::ERHIAccess::Discard, Durin::ERHIAccess::ColorAttachmentReadWrite});
-				Commands.BeginRenderPass(Pass, "AuthoredImGui");
-				Commands.SetGraphicsPipelineState(*Pipeline);
-				Commands.SetViewport(0, 0, 0, 4, 4, 1);
-				Commands.SetScissor(1, 0, 2, 3);
-				Commands.BindVertexBuffer(0, VertexBuffer.GetReference(), 0);
-				Commands.SetShaderParameters(Vertex.GetReference(), VertexParameters);
-				Commands.SetShaderParameters(Fragment.GetReference(), FragmentParameters);
-				Commands.Draw({.VertexCount = 6});
-				Commands.EndRenderPass();
-				Commands.EndGPUSubmission();
-				Commands.ImmediateFlush(Durin::EImmediateFlushType::FlushRHIThread,
-					Durin::ERHISubmitFlags::SubmitToGPU);
-				Durin::FByteBuffer Pixels;
-				ASSERT_TRUE(Durin::GDynamicRHI->RHIReadTexture2D(
-					Commands, Color.GetReference(), 0, 0, Pixels));
-				EXPECT_EQ(Signal.GetState(), Durin::ERHIGPUSubmissionState::Complete);
-				if (std::string_view(BackendName) == "metal" && MetalTarget == Durin::MetalLibraryShaderTarget)
-					EXPECT_EQ(Creations.Take().SourceCompileAttempts, 0u);
-				ASSERT_EQ(Pixels.size(), 4u * 4u * 4u);
-				for (size_t Y = 0; Y < 4; ++Y)
-				for (size_t X = 0; X < 4; ++X)
-				{
-					const size_t Index = (Y * 4 + X) * 4;
-					const bool bClipped = X < 1 || X >= 3 || Y >= 2;
-					const int Expected = bClipped ? 0 : 32;
-					EXPECT_LE(std::abs(int(Pixels[Index]) - Expected), 1);
-					EXPECT_LE(std::abs(int(Pixels[Index + 1]) - Expected), 1);
-					EXPECT_EQ(Pixels[Index + 2], std::byte{255});
-					EXPECT_EQ(Pixels[Index + 3], std::byte{255});
-				}
-				if (std::string_view(BackendName) == "metal")
-					MetalPixels[ModeIndex] = Pixels;
-				else
-				{
-					ASSERT_EQ(Pixels.size(), MetalPixels[ModeIndex].size());
-					for (size_t Index = 0; Index < Pixels.size(); ++Index)
-						EXPECT_LE(std::abs(int(Pixels[Index])
-							- int(MetalPixels[ModeIndex][Index])), 1);
-				}
-			});
-		}
-	}
-}
-
-TEST(FMetalRHIHeadlessTests, AuthoredImGuiShaderBuildMatchesVulkanThroughProductionRHI)
-{
-	QualifyImGuiShaderBuild(Durin::MetalShaderTarget);
-}
-
-TEST(FMetalRHIHeadlessTests, BinaryImGuiShaderBuildMatchesVulkanThroughProductionRHI)
-{
-	QualifyImGuiShaderBuild(Durin::MetalLibraryShaderTarget);
 }
 
 TEST(FMetalRHIHeadlessTests, BinaryComputeWritesStorageInBothExecutionModes)
 {
 	using namespace Durin;
-	FScopedEnvironmentVariable Backend("DURIN_RHI_BACKEND", "metal");
 	if (!GIsGameThreadIdInitialized)
 	{
 		GGameThreadId = FPlatformLTS::GetCurrentThreadId(); GIsGameThreadIdInitialized = true;
@@ -356,7 +164,6 @@ TEST(FMetalRHIHeadlessTests, BinaryComputeWritesStorageInBothExecutionModes)
 TEST(FMetalRHIHeadlessTests, TypedBuffersAndLayeredMipsRoundTripThroughCompiledShaders)
 {
 	using namespace Durin;
-	FScopedEnvironmentVariable Backend("DURIN_RHI_BACKEND", "metal");
 	if (!GIsGameThreadIdInitialized)
 	{
 		GGameThreadId = FPlatformLTS::GetCurrentThreadId();
@@ -522,155 +329,10 @@ TEST(FMetalRHIHeadlessTests, TypedBuffersAndLayeredMipsRoundTripThroughCompiledS
 	}
 }
 
-TEST(FMetalRHIHeadlessTests, AuthoredHitProxyIdsMatchVulkanThroughProductionRHI)
-{
-	FScopedEnvironmentVariable DefaultBackend("DURIN_RHI_BACKEND", "metal");
-	if (!Durin::GIsGameThreadIdInitialized)
-	{
-		Durin::GGameThreadId = Durin::FPlatformLTS::GetCurrentThreadId();
-		Durin::GIsGameThreadIdInitialized = true;
-	}
-	ASSERT_TRUE(Durin::FModuleManager::Get().LoadModule("ShaderBuild"));
-	auto* Builder = Durin::IShaderBuildModule::Get();
-	ASSERT_NE(Builder, nullptr);
-	Durin::FShaderCompileOptions Options(Durin::MetalShaderTarget);
-	Options.EntryPoints = {"VertexMain", "FragmentMain"};
-	Options.Frequencies = {Durin::EShaderFrequency::Vertex,
-		Durin::EShaderFrequency::Fragment};
-    Durin::FShaderType Policy("HitProxyHeadlessPolicy", "/Engine/HitProxyOverlay", Durin::EShaderFrequency::Vertex, "VertexMain");
-    Policy.ApplyParameterCompilationEnvironment(Options);
-	const auto MetalCompiled = Durin::FShaderCompilingManager::Get().CompileMountedSync("/Engine/HitProxyOverlay", Options);
-	ASSERT_TRUE(MetalCompiled) << Durin::FormatShaderCompilerErrors(MetalCompiled.Errors);
-	ASSERT_EQ(MetalCompiled.CompiledShaders.size(), 2u);
-	Options.Target = Durin::VulkanShaderTarget;
-	const auto VulkanCompiled = Durin::FShaderCompilingManager::Get().CompileMountedSync("/Engine/HitProxyOverlay", Options);
-	ASSERT_TRUE(VulkanCompiled) << Durin::FormatShaderCompilerErrors(VulkanCompiled.Errors);
-	ASSERT_EQ(VulkanCompiled.CompiledShaders.size(), 2u);
-	std::array<Durin::FByteBuffer, 2> MetalPixels;
-	for (const char* BackendName : {"metal", "vulkan"})
-	{
-		FScopedEnvironmentVariable SelectedBackend("DURIN_RHI_BACKEND", BackendName);
-		const auto& Compiled = std::string_view(BackendName) == "metal"
-			? MetalCompiled : VulkanCompiled;
-		for (size_t ModeIndex = 0; ModeIndex < 2; ++ModeIndex)
-		{
-			FScopedEnvironmentVariable Execution("DURIN_RHI_EXECUTION",
-				ModeIndex == 0 ? "inline" : "threaded");
-			SCOPED_TRACE(BackendName);
-			SCOPED_TRACE(ModeIndex);
-			Durin::Testing::FScopedRHIEnvironment DeviceScope(Durin::ERHIInitializationMode::Headless);
-			::Durin::Testing::RunOnRHIRenderingThreadForTests([&] {
-				auto& Commands = Durin::FRHICommandListImmediate::Get();
-				auto Vertex = Durin::GDynamicRHI->RHICreateShader(
-					Compiled.CompiledShaders[0]);
-				auto Fragment = Durin::GDynamicRHI->RHICreateShader(
-					Compiled.CompiledShaders[1]);
-				ASSERT_TRUE(Vertex);
-				ASSERT_TRUE(Fragment);
-				struct FHitVertex { float Position[4]; float Distance; };
-				const FHitVertex Vertices[3] = {
-					{{-1, -1, 0, 1}, 0.25f},
-					{{3, -1, 0, 1}, 0.25f},
-					{{-1, 3, 0, 1}, 0.25f}};
-				auto VertexDesc = Durin::FRHIBufferCreateDesc::Create(
-					"Authored hit-proxy vertices", sizeof(Vertices), sizeof(FHitVertex),
-					Durin::EBufferUsageFlags::VertexBuffer);
-				VertexDesc.InitialData = {.Data = Vertices, .Size = sizeof(Vertices)};
-				auto VertexResult = Durin::GDynamicRHI->RHICreateBuffer(
-					Commands, VertexDesc);
-				ASSERT_TRUE(VertexResult);
-				auto VertexBuffer = std::move(VertexResult);
-				Durin::FVertexDeclarationElementList Elements{};
-				Elements[0] = {0, 0, Durin::EVertexElementType::Float4, 0,
-					sizeof(FHitVertex)};
-				Elements[1] = {0, 16, Durin::EVertexElementType::Float1, 1,
-					sizeof(FHitVertex)};
-				auto Declaration = Durin::GDynamicRHI->RHICreateVertexDeclaration(Elements);
-				ASSERT_TRUE(Declaration);
-				const uint32_t HitId[4] = {0x12345678u, 0, 0, 0};
-				auto UniformDesc = Durin::FRHIBufferCreateDesc::Create(
-					"Authored hit-proxy ID", sizeof(HitId), sizeof(HitId),
-					Durin::EBufferUsageFlags::UniformBuffer);
-				UniformDesc.InitialData = {.Data = HitId, .Size = sizeof(HitId)};
-				auto UniformResult = Durin::GDynamicRHI->RHICreateBuffer(
-					Commands, UniformDesc);
-				ASSERT_TRUE(UniformResult);
-				auto Uniform = std::move(UniformResult);
-				auto UniformView = Durin::GDynamicRHI->RHICreateUniformBufferView(
-					Uniform.GetReference(), {.Offset = 0, .Size = sizeof(HitId),
-						.Type = Durin::ERHIBufferViewType::Uniform});
-				ASSERT_TRUE(UniformView);
-				auto ColorDesc = Durin::FRHITextureCreateDesc::Create2D(
-					"Authored hit-proxy target", 4, 4, Durin::EPixelFormat::RG32_UINT);
-				ColorDesc.SetFlags(Durin::ETextureCreateFlags::RenderTargetable
-					| Durin::ETextureCreateFlags::CPUReadback);
-				auto ColorResult = Durin::GDynamicRHI->RHICreateTexture(
-					Commands, ColorDesc);
-				ASSERT_TRUE(ColorResult);
-				auto Color = std::move(ColorResult);
-				Durin::FRHIRenderPassInfo Pass;
-				Pass.RenderTargetLayout.NumColorRenderTargets = 1;
-				Pass.RenderTargetLayout.ColorAttachments[0].RenderTarget.Format =
-					Durin::EPixelFormat::RG32_UINT;
-				Pass.ColorRenderTargets[0] = Color.GetReference();
-				Pass.ColorClearValues[0] = Durin::FClearValueBinding(0, 0, 0, 0);
-				Durin::FGraphicsPipelineStateInitializer Initializer;
-				Initializer.BoundShaders = {Vertex.GetReference(), Fragment.GetReference()};
-				Initializer.VertexDeclaration = Declaration.GetReference();
-				Initializer.RenderTargetLayout = Pass.RenderTargetLayout;
-				Initializer.RasterizerState = Durin::RHICreateRasterizerState({.CullMode = Durin::ERHICullMode::None});
-				auto Pipeline = Durin::GDynamicRHI->RHICreateGraphicsPipelineState(
-					"AuthoredHitProxy", Initializer);
-				ASSERT_TRUE(Pipeline);
-				const std::array Parameters{Durin::FRHIShaderParameterResource{
-					.Resource = UniformView.GetReference(),
-                    .SetIndex = Compiled.CompiledShaders[1]->Reflection.ResourceBindings.front().SetIndex,
-                    .BindingIndex = Compiled.CompiledShaders[1]->Reflection.ResourceBindings.front().BindingIndex,
-                    .Type = Durin::ERHIBindingType::UniformBuffer}};
-				const auto Signal = Commands.BeginGPUSubmission(
-					{.Queue = Durin::GDynamicRHI->RHIGetQueueCapabilities().Graphics});
-				Commands.Transition({Pass.ColorRenderTargets[0],
-					Durin::ERHIAccess::Discard, Durin::ERHIAccess::ColorAttachmentReadWrite});
-				Commands.BeginRenderPass(Pass, "AuthoredHitProxy");
-				Commands.SetGraphicsPipelineState(*Pipeline);
-				Commands.SetViewport(0, 0, 0, 4, 4, 1);
-				Commands.SetScissor(1, 1, 2, 2);
-				Commands.BindVertexBuffer(0, VertexBuffer.GetReference(), 0);
-				Commands.SetShaderParameters(Fragment.GetReference(), Parameters);
-				Commands.Draw({.VertexCount = 3});
-				Commands.EndRenderPass();
-				Commands.EndGPUSubmission();
-				Commands.ImmediateFlush(Durin::EImmediateFlushType::FlushRHIThread,
-					Durin::ERHISubmitFlags::SubmitToGPU);
-				Durin::FByteBuffer Pixels;
-				ASSERT_TRUE(Durin::GDynamicRHI->RHIReadTexture2D(
-					Commands, Color.GetReference(), 0, 0, Pixels));
-				EXPECT_EQ(Signal.GetState(), Durin::ERHIGPUSubmissionState::Complete);
-				ASSERT_EQ(Pixels.size(), 4u * 4u * 2u * sizeof(uint32_t));
-				for (size_t Y = 0; Y < 4; ++Y)
-				for (size_t X = 0; X < 4; ++X)
-				{
-					const size_t Offset = (Y * 4 + X) * 2u * sizeof(uint32_t);
-					uint32_t Id = 0, Distance = 0;
-					std::memcpy(&Id, Pixels.data() + Offset, sizeof(Id));
-					std::memcpy(&Distance, Pixels.data() + Offset + sizeof(Id),
-						sizeof(Distance));
-					const bool bCovered = X >= 1 && X < 3 && Y >= 1 && Y < 3;
-					EXPECT_EQ(Id, bCovered ? HitId[0] : 0u);
-					EXPECT_EQ(Distance, bCovered ? 0x3e800000u : 0u);
-				}
-				if (std::string_view(BackendName) == "metal")
-					MetalPixels[ModeIndex] = Pixels;
-				else EXPECT_EQ(Pixels, MetalPixels[ModeIndex]);
-			});
-		}
-	}
-}
 #endif
 
 TEST(FMetalRHIHeadlessTests, DeviceAndSingleQueueInitializeInBothExecutionModes)
 {
-	FScopedEnvironmentVariable Backend("DURIN_RHI_BACKEND", "metal");
 	for (const char* Mode : {"inline", "threaded"})
 	{
 		SCOPED_TRACE(Mode);
@@ -730,7 +392,6 @@ TEST(FMetalRHIHeadlessTests, DeviceAndSingleQueueInitializeInBothExecutionModes)
 
 TEST(FMetalRHIHeadlessTests, ShutdownDrainsReplayedWork)
 {
-	FScopedEnvironmentVariable Backend("DURIN_RHI_BACKEND", "metal");
 	FScopedEnvironmentVariable Execution("DURIN_RHI_EXECUTION", "inline");
 	std::optional<Durin::Testing::FScopedRHIEnvironment> DeviceScope(std::in_place, Durin::ERHIInitializationMode::Headless);
 	Durin::FRHIGPUSyncPointRef Signal;
@@ -749,7 +410,6 @@ TEST(FMetalRHIHeadlessTests, ShutdownDrainsReplayedWork)
 
 TEST(FMetalRHIHeadlessTests, FrameEndSubmitsPendingGPUWorkInBothExecutionModes)
 {
-	FScopedEnvironmentVariable Backend("DURIN_RHI_BACKEND", "metal");
 	for (const char* Mode : {"inline", "threaded"})
 	{
 		SCOPED_TRACE(Mode);
@@ -775,7 +435,6 @@ TEST(FMetalRHIHeadlessTests, FrameEndSubmitsPendingGPUWorkInBothExecutionModes)
 
 TEST(FMetalRHIHeadlessTests, ShaderCreationValidatesTargetEntryAndNativeBindingMap)
 {
-	FScopedEnvironmentVariable Backend("DURIN_RHI_BACKEND", "metal");
 	FScopedEnvironmentVariable Execution("DURIN_RHI_EXECUTION", "inline");
 	Durin::Testing::FScopedRHIEnvironment DeviceScope(Durin::ERHIInitializationMode::Headless);
 	::Durin::Testing::RunOnRHIRenderingThreadForTests([&] {
@@ -884,7 +543,6 @@ TEST(FMetalRHIHeadlessTests, ShaderCreationValidatesTargetEntryAndNativeBindingM
 
 TEST(FMetalRHIHeadlessTests, RecordedTriangleDrawFillsColorTargetInBothExecutionModes)
 {
-	FScopedEnvironmentVariable Backend("DURIN_RHI_BACKEND", "metal");
 	for (const char* Mode : {"inline", "threaded"})
 	{
 		SCOPED_TRACE(Mode);
@@ -1551,7 +1209,6 @@ TEST(FMetalRHIHeadlessTests, RecordedTriangleDrawFillsColorTargetInBothExecution
 
 TEST(FMetalRHIHeadlessTests, SparseDynamicArraysFanOutAcrossGraphicsStages)
 {
-	FScopedEnvironmentVariable Backend("DURIN_RHI_BACKEND", "metal");
 	for (const char* Mode : {"inline", "threaded"})
 	{
 		SCOPED_TRACE(Mode);
@@ -1653,7 +1310,6 @@ TEST(FMetalRHIHeadlessTests, SparseDynamicArraysFanOutAcrossGraphicsStages)
 
 TEST(FMetalRHIHeadlessTests, D32DepthRejectsFarDraw)
 {
-	FScopedEnvironmentVariable Backend("DURIN_RHI_BACKEND", "metal");
 	FScopedEnvironmentVariable Execution("DURIN_RHI_EXECUTION", "threaded");
 	Durin::Testing::FScopedRHIEnvironment DeviceScope(Durin::ERHIInitializationMode::Headless);
 	::Durin::Testing::RunOnRHIRenderingThreadForTests([&] {
@@ -1783,7 +1439,6 @@ TEST(FMetalRHIHeadlessTests, D32DepthRejectsFarDraw)
 TEST(FMetalRHIHeadlessTests, GPUTimingAcrossSubmissionsIsReusableAndDrainsAtShutdown)
 {
 	using namespace Durin;
-	FScopedEnvironmentVariable Backend("DURIN_RHI_BACKEND", "metal");
 	for (const char* Mode : {"inline", "threaded"})
 	{
 		SCOPED_TRACE(Mode);
@@ -1992,7 +1647,6 @@ namespace
 	template<class F>
 	auto QualifyAttachments(F CheckPass) -> void
 	{
-		FScopedEnvironmentVariable Backend("DURIN_RHI_BACKEND", "metal");
 		for (const char* Mode : {"inline", "threaded"})
 		{
 			SCOPED_TRACE(Mode);

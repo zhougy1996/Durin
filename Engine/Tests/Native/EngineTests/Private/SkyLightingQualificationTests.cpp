@@ -1,8 +1,6 @@
 #include "SkyIrradianceTestSupport.h"
 #include "AssetForgeBuiltinsEnvironment.h"
-#include "NativeDerivedDataCacheEnvironment.h"
-#include "NativeTestEnvironments.h"
-#include "NativeAssetEnvironment.h"
+#include "NativeAssetBuildEnvironment.h"
 #include "NativeAuthoredShaderEnvironment.h"
 #include "NativeTestEnvironmentVariable.h"
 #include "NativeRenderingEnvironment.h"
@@ -40,32 +38,42 @@
 
 namespace Durin::Testing
 {
-	static TTestEnvironments<FDerivedDataCacheEnvironment, FAssetEnvironment, FAuthoredShaderEnvironment, FAssetForgeBuiltinsEnvironment> Environments;
+	static TAssetBuildTestEnvironments<FGameThreadTaskEnvironment, FAuthoredShaderEnvironment, FAssetForgeBuiltinsEnvironment> Environments;
 }
 
-TEST(FMetalSkyLightingTests, CapturedAndSpecifiedSourcesMatchEnergyAcrossBackends)
+TEST(FSkyLightingQualificationTests, CapturedAndSpecifiedSourcesMatchEnergy)
 {
     using namespace Durin;
-    Testing::FScopedTaskEnvironment Workers({.bGameThreadExecutor = true});
-    InitializeAssetCompilingManager();
     ASSERT_TRUE(FMountPaths::InitDefaultMountPoints());
     ASSERT_TRUE(RefreshAssetRegistry());
     ASSERT_TRUE(FModuleManager::Get().LoadModule("TextureCompressor"));
     ASSERT_TRUE(FModuleManager::Get().LoadModule("MeshBuilder"));
-    for (const char* BackendName : {"metal", "vulkan"})
     for (const char* Mode : {"inline", "threaded"})
     {
-        SCOPED_TRACE(BackendName);
         SCOPED_TRACE(Mode);
-        Testing::FScopedEnvironmentVariable Backend("DURIN_RHI_BACKEND", BackendName);
         Testing::FScopedEnvironmentVariable Execution("DURIN_RHI_EXECUTION", Mode);
-        Testing::FScopedRenderingEnvironment Rendering(ResolveRHIBackend(BackendName));
+        Testing::FScopedRenderingEnvironment Rendering;
         ASSERT_TRUE(GDynamicRHI->RHIGetCapabilities()->bSupportsSkyLighting);
         EXPECT_TRUE(GDynamicRHI->RHIGetCapabilities()->bSupportsGPUTimestamps);
         auto& Renderer = Rendering.GetRenderer();
-        Testing::FEngineTestEnvironment Engine;
-        ASSERT_TRUE(Engine.InitForRendering(Renderer));
-        auto* World = NewObject<DWorld>();
+        struct FSkyWorld
+        {
+            Testing::FEngineTestEnvironment Engine;
+            DWorld* World = nullptr;
+
+            ~FSkyWorld()
+            {
+                if (!World) return;
+                World->CleanupWorld();
+                RemoveFromRoot(World);
+                MarkObjectHierarchyAsGarbage(World);
+                Engine.Reset();
+                CollectGarbage(EObjectFlags::NoFlags);
+                FlushRenderingCommands();
+            }
+        } Lifetime;
+        ASSERT_TRUE(Lifetime.Engine.InitForRendering(Renderer));
+        auto* World = Lifetime.World = NewObject<DWorld>();
         AddToRoot(World);
         ASSERT_TRUE(World->InitWorld({.Renderer = &Renderer}));
         auto& Scene = static_cast<FScene&>(*World->GetRenderScene());
@@ -79,13 +87,13 @@ TEST(FMetalSkyLightingTests, CapturedAndSpecifiedSourcesMatchEnergyAcrossBackend
         uint64 Request = 0;
         const auto Pump = [&](const std::function<void(FRHICommandListImmediate&)>& Draw = {}) {
             ProcessThreadUntilIdle();
-            EnqueueRenderCommand("BeginMetalSkyFrame", [](FRHICommandListImmediate& Cmd) {
+            EnqueueRenderCommand("BeginSkyFrame", [](FRHICommandListImmediate& Cmd) {
                 ++GRenderFrameCounterRenderThread;
                 Cmd.SwitchPipeline(ERHIPipeline::Graphics);
                 Cmd.GetExecutor().SubmitBeginFrame();
             });
             World->Tick({.DeltaSeconds = 0.02f});
-            EnqueueRenderCommand("EndMetalSkyFrame", [&](FRHICommandListImmediate& Cmd) {
+            EnqueueRenderCommand("EndSkyFrame", [&](FRHICommandListImmediate& Cmd) {
                 Renderer.BeginFrame_RenderThread(Cmd);
                 Ready = bool(Scene.SkyLighting->Published);
                 Request = Ready ? Scene.SkyLighting->Published->Request : 0;
@@ -104,7 +112,7 @@ TEST(FMetalSkyLightingTests, CapturedAndSpecifiedSourcesMatchEnergyAcrossBackend
             EXPECT_EQ(Light->GetUpdateStatus()->State.load(), ESkyLightUpdateState::Ready);
         };
         const auto CheckEnergy = [&](const FVector3f& Radiance, bool Captured) {
-            EnqueueRenderCommand("ReadMetalSkyEnergy", [&](FRHICommandListImmediate& Cmd) {
+            EnqueueRenderCommand("ReadSkyEnergy", [&](FRHICommandListImmediate& Cmd) {
                 ASSERT_TRUE(Scene.SkyLighting->Published);
                 const auto& G = *Scene.SkyLighting->Published;
                 EXPECT_EQ(bool(G.Radiance), Captured);
@@ -158,7 +166,7 @@ TEST(FMetalSkyLightingTests, CapturedAndSpecifiedSourcesMatchEnergyAcrossBackend
         RecaptureAndWait();
         EXPECT_GT(Light->GetUpdateStatus()->CompletedUpdates.load(), 0u);
         EXPECT_GT(Light->GetUpdateStatus()->UpdateMilliseconds.load(), 0.0);
-        std::printf("Sky capture %s %s GPU %.3f ms\n", BackendName, Mode,
+        std::printf("Sky capture %s GPU %.3f ms\n", Mode,
             double(Light->GetUpdateStatus()->UpdateMilliseconds.load()));
         if (Ready) CheckEnergy({1,3,5}, true);
         Light->SetGPUTimeMeasurementEnabled(false);
@@ -175,14 +183,14 @@ TEST(FMetalSkyLightingTests, CapturedAndSpecifiedSourcesMatchEnergyAcrossBackend
         // A nonuniform sky catches wrong face indices or cube orientation.
         Sky.SetRadianceColors({4,2,1},{1,1,1},{0.125f,0.25f,0.5f},{0,0,0});
         RecaptureAndWait();
-        EnqueueRenderCommand("CheckMetalSkyOrientation",[&](FRHICommandListImmediate& Cmd) {
+        EnqueueRenderCommand("CheckSkyOrientation",[&](FRHICommandListImmediate& Cmd) {
             ASSERT_TRUE(Scene.SkyLighting->Published);
             FSkyIrradianceSH Rows{};
             Testing::ReadSkySH(Cmd, *Scene.SkyLighting->Published, Rows);
             const auto Up = Testing::EvaluateSkySH(Rows, {0, 0, 1});
             const auto Down = Testing::EvaluateSkySH(Rows, {0, 0, -1});
             EXPECT_GT(Up.x, Down.x);
-            std::printf("SH9 %s %s zenith %.4f nadir %.4f\n", BackendName, Mode, double(Up.x), double(Down.x));
+            std::printf("SH9 %s zenith %.4f nadir %.4f\n", Mode, double(Up.x), double(Down.x));
             const std::array<FVector3f,2> Expected{FVector3f{4,2,1},FVector3f{0.125f,0.25f,0.5f}};
             for(uint32 Index=0;Index<2;++Index)
             {
@@ -228,7 +236,7 @@ TEST(FMetalSkyLightingTests, CapturedAndSpecifiedSourcesMatchEnergyAcrossBackend
             ASSERT_EQ(Result, ERenderViewResult::Success);
             ASSERT_EQ(Pixels.size(), 17u * 17u * 4u);
             constexpr size_t Center = (8 * 17 + 8) * 4;
-            std::printf("Visible sky %s %s RGB %d %d %d\n", BackendName, Mode,
+            std::printf("Visible sky %s RGB %d %d %d\n", Mode,
                 int(Pixels[Center]), int(Pixels[Center + 1]), int(Pixels[Center + 2]));
             const auto Mapped = DisplayMapping::MapSceneLinearToDisplayLinear(Radiance, 0);
             for (uint32 Channel = 0; Channel < 3; ++Channel)
@@ -259,7 +267,7 @@ TEST(FMetalSkyLightingTests, CapturedAndSpecifiedSourcesMatchEnergyAcrossBackend
                 for (uint32 C = 0; C < 3; ++C)
                     MaxError = std::max(MaxError, std::abs(Actual[C] - Expected[C]));
             }
-            std::printf("SH9 %s %s oblique halo max error %.5f\n", BackendName, Mode, double(MaxError));
+            std::printf("SH9 %s oblique halo max error %.5f\n", Mode, double(MaxError));
             EXPECT_LT(MaxError, 0.05f);
         });
         FlushRenderingCommands();
@@ -309,23 +317,15 @@ TEST(FMetalSkyLightingTests, CapturedAndSpecifiedSourcesMatchEnergyAcrossBackend
         Pump();
         EXPECT_FALSE(Ready);
         Pump();
-        EnqueueRenderCommand("VerifyMetalSkyRetirement", [&](FRHICommandListImmediate& Cmd) {
+        EnqueueRenderCommand("VerifySkyRetirement", [&](FRHICommandListImmediate& Cmd) {
             GDynamicRHI->RHIBlockUntilGPUIdle();
         });
         FlushRenderingCommands();
         Pump();
-        EnqueueRenderCommand("CheckMetalSkyRetired", [&](FRHICommandListImmediate&) {
+        EnqueueRenderCommand("CheckSkyRetired", [&](FRHICommandListImmediate&) {
             EXPECT_FALSE(Scene.SkyLighting->Published);
             EXPECT_FALSE(Scene.SkyLighting->Job);
         });
         FlushRenderingCommands();
-        World->CleanupWorld();
-        RemoveFromRoot(World);
-        MarkObjectHierarchyAsGarbage(World);
-        Engine.Reset();
-        CollectGarbage(Durin::EObjectFlags::NoFlags);
-        FlushRenderingCommands();
-
     }
-    ShutdownAssetCompilingManager();
 }

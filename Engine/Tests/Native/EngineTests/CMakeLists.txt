@@ -11,10 +11,16 @@ set(_durin_main_frame_private
 	"${CMAKE_SOURCE_DIR}/Engine/Source/Editor/MainFrame/Private")
 set(_durin_content_browser_private
 	"${CMAKE_SOURCE_DIR}/Engine/Source/Editor/ContentBrowser/Private")
-# Vulkan tests require explicit selection on macOS.
-set(_durin_vulkan_test_options)
+
 if(APPLE)
-	set(_durin_vulkan_test_options KIND qualification)
+	set(_native_backend metal)
+	set(_native_rhi MetalRHI)
+	# Only the native creation counters require a direct backend dependency.
+	set(_shader_observer MetalRHI INCLUDE_DIRECTORIES "${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/MetalRHI/Private/MacOS")
+elseif(WIN32)
+	set(_native_backend vulkan)
+	set(_native_rhi VulkanRHI)
+	set(_shader_observer RUNTIME_ONLY_TARGETS VulkanRHI)
 endif()
 
 if(TARGET Water)

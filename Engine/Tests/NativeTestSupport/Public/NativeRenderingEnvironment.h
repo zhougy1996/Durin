@@ -13,9 +13,8 @@ namespace Durin::Testing
 	class FScopedRenderingEnvironment final
 	{
 	public:
-		explicit FScopedRenderingEnvironment(std::optional<ERHIBackend> Backend = std::nullopt,
-			ERHIInitializationMode Mode = ERHIInitializationMode::Headless)
-			: Device(Backend, ResolveRHIExecutionMode(std::getenv("DURIN_RHI_EXECUTION")), Mode)
+		explicit FScopedRenderingEnvironment(ERHIInitializationMode Mode = ERHIInitializationMode::Headless)
+			: Device(Mode)
 		{
 			InitRenderingThread();
 		}

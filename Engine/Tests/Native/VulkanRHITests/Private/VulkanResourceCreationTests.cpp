@@ -74,7 +74,7 @@ namespace Durin::VulkanRHI
 				ASSERT_TRUE(bInitialized);
 				Application = std::make_shared<FVulkanTestApplication>();
 				GApp = Application;
-				RHI.emplace(ERHIBackend::Vulkan, Mode, ERHIInitializationMode::Windowed);
+				RHI.emplace(Mode, ERHIInitializationMode::Windowed);
 			}
 
 			void TearDown() override
@@ -487,7 +487,7 @@ namespace Durin::VulkanRHI
 		for (const char* Mode : {"threaded", "inline"})
 		{
 			SCOPED_TRACE(Mode);
-			Testing::FScopedRHIEnvironment Environment(ERHIBackend::Vulkan, ResolveRHIExecutionMode(Mode));
+			Testing::FScopedRHIEnvironment Environment(ResolveRHIExecutionMode(Mode));
 			::Durin::Testing::RunOnRHIRenderingThreadForTests([&] {
 				auto& Commands = FRHICommandListImmediate::Get();
 				const auto BufferDesc = FRHIBufferCreateDesc::Create("IndependentBuffer", 256, 0, EBufferUsageFlags::FormattedBuffer);
@@ -552,7 +552,7 @@ namespace Durin::VulkanRHI
 	{
 		for (const char* Mode : {"inline", "threaded"})
 		{
-			Testing::FScopedRHIEnvironment Environment(ERHIBackend::Vulkan, ResolveRHIExecutionMode(Mode));
+			Testing::FScopedRHIEnvironment Environment(ResolveRHIExecutionMode(Mode));
 			::Durin::Testing::RunOnRHIRenderingThreadForTests([&] {
 				std::promise<void> ReleaseReplay;
 				auto Released = ReleaseReplay.get_future().share();
@@ -694,7 +694,7 @@ namespace Durin::VulkanRHI
 	TEST_F(FVulkanResourceIntegrationTests,
 		RuntimeFactoriesCreateAndReuseResourcesOnTheSameRHIThread)
 	{
-		Testing::FScopedRHIEnvironment Environment(ERHIBackend::Vulkan, ERHIExecutionMode::Threaded);
+		Testing::FScopedRHIEnvironment Environment(ERHIExecutionMode::Threaded);
 		ResetVulkanMemoryBaselineStatistics();
 		ASSERT_NE(GRHIThread, nullptr);
 

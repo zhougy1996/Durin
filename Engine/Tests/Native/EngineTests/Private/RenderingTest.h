@@ -9,13 +9,13 @@
 namespace Durin::Testing
 {
 	// Share the headless device and lazy renderer. Finish each case's queued scene releases.
-	class FVulkanRenderingTest : public testing::Test
+	class FRenderingTest : public testing::Test
 	{
 	protected:
 		static auto SetUpTestSuite() -> void
 		{
 			FModuleManager::Get().LoadModuleChecked("RenderCore");
-			Rendering.emplace(ERHIBackend::Vulkan);
+			Rendering.emplace();
 		}
 
 		auto TearDown() -> void override { FlushRenderingCommands(); }

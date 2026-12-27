@@ -1,20 +1,7 @@
+#include "RenderingTest.h"
 #include "WaterSurfaceRenderingQualification.h"
 
-namespace
-{
-	class FWaterSurfaceRenderingTests : public testing::Test
-	{
-	protected:
-		static void SetUpTestSuite()
-		{
-			Durin::FModuleManager::Get().LoadModuleChecked("RenderCore");
-			Rendering.emplace();
-		}
-		void TearDown() override { Durin::FlushRenderingCommands(); }
-		static void TearDownTestSuite() { Rendering.reset(); }
-		inline static std::optional<Durin::Testing::FScopedRenderingEnvironment> Rendering;
-	};
-}
+using FWaterSurfaceRenderingTests = Durin::Testing::FRenderingTest;
 
 TEST_F(FWaterSurfaceRenderingTests, FiniteGerstnerGridMatchesCPUAndRemainsSelectable)
 {

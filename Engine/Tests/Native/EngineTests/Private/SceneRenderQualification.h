@@ -223,9 +223,12 @@ namespace Durin
 
 	} // namespace
 
-	inline auto QualifySceneRenderRoutes(bool bPresentation, bool bGPUCullingQualification = false, bool bAliasingQualification = false,
+	enum class ESceneRoute { Graph, Indirect, Aliasing, Presentation };
+
+	inline auto QualifySceneRenderRoutes(ESceneRoute Route,
 		std::function<void(bool)> ObservePreparedDraw = {}) -> void
 	{
+		const bool bPresentation = Route == ESceneRoute::Presentation;
 		class FTestApplication final : public FGenericApplication
 		{
 		public:
@@ -278,25 +281,67 @@ namespace Durin
 		ASSERT_EQ(GDynamicRHI, nullptr);
 		FModuleManager::Get().LoadModule("RenderCore");
 
-		Testing::FScopedRenderingEnvironment Rendering(std::nullopt,
+		Testing::FScopedRenderingEnvironment Rendering(
 			bPresentation ? ERHIInitializationMode::Windowed : ERHIInitializationMode::Headless);
+		const bool SupportsIndirect = GDynamicRHI->RHIGetCapabilities()->bSupportsIndirectDraw;
+		if (Route == ESceneRoute::Indirect)
+			ASSERT_TRUE(SupportsIndirect) << "Indirect qualification requires a capable native device";
+		const bool bGPUCullingQualification = Route == ESceneRoute::Indirect || (bPresentation && SupportsIndirect);
 		auto& Renderer = Rendering.GetRenderer();
-		FSceneCloudTestEngine Engine;
-		Durin::Testing::FEngineTestEnvironment EngineEnv(&Engine);
-		auto* World = NewObject<DWorld>(&Engine, "VolumetricCloudSceneWorld");
-		EXPECT_TRUE(World->InitWorld({.Renderer = &Renderer}));
+
+		// Proxies borrow mesh data until world cleanup and the render queue have drained.
+		struct FSceneLifetime
+		{
+			FSceneCloudTestEngine Engine;
+			Testing::FEngineTestEnvironment EngineEnv{&Engine};
+			DWorld* World = NewObject<DWorld>(&Engine, "VolumetricCloudSceneWorld");
+			DVolumetricCloudComponent* Component = nullptr;
+			DVolumeTexture* BaseAsset = nullptr;
+			DVolumeTexture* DetailAsset = nullptr;
+			std::vector<DMaterial*> Materials;
+			std::unique_ptr<FStaticMeshRenderData> Geometry;
+
+			~FSceneLifetime()
+			{
+				FlushRenderingCommands();
+				GCullingDepthPipeline = nullptr;
+				GCullingDepthShader = nullptr;
+				GLocalLightSample = {};
+				if (Component) Component->UnregisterComponent();
+				Engine.SetWorld(nullptr);
+				World->CleanupWorld();
+				EngineEnv.Reset();
+				for (auto* Material : Materials)
+				{
+					RemoveFromRoot(Material);
+					MarkObjectHierarchyAsGarbage(Material);
+				}
+				MarkObjectHierarchyAsGarbage(World);
+				if (BaseAsset) MarkAsGarbage(BaseAsset);
+				if (DetailAsset) MarkAsGarbage(DetailAsset);
+				CollectGarbage(EObjectFlags::Standalone);
+				FlushRenderingCommands();
+				if (Geometry)
+				{
+					EnqueueRenderCommand("ReleaseSceneGeometry", [this](FRHICommandListImmediate&) { Geometry->ReleaseResources(); });
+					FlushRenderingCommands();
+				}
+			}
+		} Lifetime;
+		auto* World = Lifetime.World;
+		ASSERT_TRUE(World->InitWorld({.Renderer = &Renderer}));
 		auto* Scene = static_cast<Durin::FScene*>(World->GetRenderScene());
-		Engine.SetWorld(World);
+		Lifetime.Engine.SetWorld(World);
 		auto* Sun = World->SpawnActor<ADirectionalLightActor>("SceneSun");
 		ASSERT_NE(Sun, nullptr);
 		EXPECT_FALSE(Sun->GetLightComponent()->GetSceneData().bCastCloudShadows);
 		Sun->GetLightComponent()->SetCastCloudShadows(true);
 		Sun->GetLightComponent()->SetContactShadowLength(0.2f);
 		auto* Actor = World->SpawnActor<AVolumetricCloudActor>("SceneCloud");
-		DVolumetricCloudComponent* Component =
+		auto* Component = Lifetime.Component =
 			Actor->GetVolumetricCloudComponent();
-		DVolumeTexture* BaseAsset = MakeVolumeAsset("SceneCloudBase", 220);
-		DVolumeTexture* DetailAsset = MakeVolumeAsset("SceneCloudDetail", 0);
+		auto* BaseAsset = Lifetime.BaseAsset = MakeVolumeAsset("SceneCloudBase", 220);
+		auto* DetailAsset = Lifetime.DetailAsset = MakeVolumeAsset("SceneCloudDetail", 0);
 		Component->SetBaseDensityTexture(BaseAsset);
 		Component->SetDetailDensityTexture(DetailAsset);
 		Component->RegisterComponent();
@@ -307,9 +352,8 @@ namespace Durin
 		std::vector<FRDGCapture> GraphCaptures;
 		GSceneCloudTelemetryPublications = 0;
 		const char* Mode = std::getenv("DURIN_RHI_EXECUTION");
-		const char* Backend = std::getenv("DURIN_RHI_BACKEND");
 		GSceneCloudEvidenceRoot = Testing::CreateTestFixtureDirectory(
-			std::string("SceneRenderRoutes-") + (Backend ? Backend : "default") + "-" + (Mode ? Mode : "default"));
+			std::string("SceneRenderRoutes-") + (Mode ? Mode : "default"));
 		FSceneViewRenderOptions ExtraOptions;
 		bool bContactShadows = false;
 		auto ContactRoute = EContactShadowRoutePreference::Auto;
@@ -884,10 +928,11 @@ namespace Durin
 		// mistaking an empty-scene fallback for native shading coverage.
 		if (!FAssetCompilingManager::Get().IsAcceptingRequests())
 			InitializeAssetCompilingManager();
-		auto MakeRouteMaterial = [](const char* Name, EMaterialShadingModel Shading,
+		auto MakeRouteMaterial = [&Lifetime](const char* Name, EMaterialShadingModel Shading,
 			EMaterialBlendMode Blend = EMaterialBlendMode::Opaque) {
 			auto* Material = NewObject<DMaterial>(Durin::GetTransientPackage(), Name);
 			AddToRoot(Material);
+			Lifetime.Materials.push_back(Material);
 			FMaterialStaticProperties Properties;
 			Properties.ShadingModel = Shading;
 			Properties.BlendMode = Blend;
@@ -920,7 +965,8 @@ namespace Durin
 		auto* UnlitMaterial = MakeRouteMaterial("SceneRouteUnlit", EMaterialShadingModel::Unlit);
 		auto* MaskedMaterial = MakeRouteMaterial("SceneRouteMasked", EMaterialShadingModel::DefaultLit, EMaterialBlendMode::Masked);
 		auto* TranslucentMaterial = MakeRouteMaterial("SceneRouteTranslucent", EMaterialShadingModel::DefaultLit, EMaterialBlendMode::Translucent);
-		auto Geometry = std::make_unique<FStaticMeshRenderData>();
+		auto& Geometry = Lifetime.Geometry;
+		Geometry = std::make_unique<FStaticMeshRenderData>();
 		Geometry->MaterialSlots = {{"Route", 0}};
 		auto& LOD = Geometry->LODResources.emplace_back();
 		LOD.VertexBuffers.PositionVertexBuffer.Init({{0, -40, -40}, {0, 40, -40}, {0, 40, 40}, {0, -40, 40}});
@@ -1528,7 +1574,26 @@ namespace Durin
 		bContactShadows = false;
 
 		// The presentation smoke also runs on devices limited to direct submission.
-		if (bGPUCullingQualification && (!bPresentation || GDynamicRHI->RHIGetCapabilities()->bSupportsIndirectDraw))
+		if (Route == ESceneRoute::Graph && !ObservePreparedDraw)
+		{
+			ExtraOptions.bEnableGPUCulling = false;
+			const auto Direct = RenderOffscreen(false, true);
+			EXPECT_GT(GSceneCloudTelemetry.GBuffer.GPUCullingDirectDraws, 0u);
+			EXPECT_EQ(GSceneCloudTelemetry.GBuffer.GPUCullingIndirectDraws, 0u);
+			EXPECT_EQ(GSceneCloudTelemetry.GBuffer.GPUCullingUnsupportedViews, 0u);
+			if (!SupportsIndirect)
+			{
+				ExtraOptions.bEnableGPUCulling = true;
+				EXPECT_EQ(*Direct, *RenderOffscreen(false, true));
+				EXPECT_EQ(GSceneCloudTelemetry.GBuffer.GPUCullingUnsupportedViews, 1u);
+				EXPECT_GT(GSceneCloudTelemetry.GBuffer.GPUCullingDirectDraws, 0u);
+				EXPECT_EQ(GSceneCloudTelemetry.GBuffer.GPUCullingIndirectDraws, 0u);
+				EXPECT_EQ(GSceneCloudTelemetry.GBuffer.GPUCullingCommands, 0u);
+			}
+			ExtraOptions = {};
+		}
+
+		if (bGPUCullingQualification)
 		{
 			FShaderCompileOptions DepthOptions(GetRuntimeShaderTarget());
 			DepthOptions.EntryPoints = {"ComputeMain"};
@@ -1700,7 +1765,7 @@ namespace Durin
 			bDisableFrustumCulling = false;
 		}
 
-		if (bAliasingQualification)
+		if (Route == ESceneRoute::Aliasing)
 		{
 			bContactShadows = true;
 			for (uint32 Repeat = 0; Repeat < 4; ++Repeat)
@@ -1731,15 +1796,8 @@ namespace Durin
 					};
 				ExtraOptions.bEnableTransientAliasing = true;
 				ExtraOptions.bEnableAsyncCompute = Repeat % 2 != 0;
-				const bool UnsupportedIndirect = !GDynamicRHI->RHIGetCapabilities()->bSupportsIndirectDraw;
-				ExtraOptions.bEnableGPUCulling = UnsupportedIndirect;
 				EXPECT_EQ(*Direct, *CaptureOffscreen(false, true, EGroundTruthAmbientOcclusionQuality::HalfResolution,
 					ERenderMode::Lit, Width));
-				if (UnsupportedIndirect)
-				{
-					EXPECT_EQ(GSceneCloudTelemetry.GBuffer.GPUCullingUnsupportedViews, 1u);
-					EXPECT_GT(GSceneCloudTelemetry.GBuffer.GPUCullingDirectDraws, 0u);
-				}
 				const auto& Capture = GraphCaptures.back();
 				const auto Physical = std::ranges::count_if(Capture.Resources,
 					[](const auto& Resource) { return Resource.AliasSourceId != UINT32_MAX; });
@@ -1864,27 +1922,5 @@ namespace Durin
 		Reads.PreDisplay = {};
 		HistoryBorrow = {};
 		ExtraOptions = {};
-		CloudHistoryOwner.Destroy();
-		Viewport = nullptr;
-		Component->UnregisterComponent();
-		Engine.SetWorld(nullptr);
-		World->CleanupWorld();
-		EngineEnv.Reset();
-		RemoveFromRoot(LitMaterial);
-		RemoveFromRoot(UnlitMaterial);
-		RemoveFromRoot(MaskedMaterial);
-		RemoveFromRoot(TranslucentMaterial);
-		MarkObjectHierarchyAsGarbage(LitMaterial);
-		MarkObjectHierarchyAsGarbage(UnlitMaterial);
-		MarkObjectHierarchyAsGarbage(MaskedMaterial);
-		MarkObjectHierarchyAsGarbage(TranslucentMaterial);
-		MarkObjectHierarchyAsGarbage(World);
-		MarkAsGarbage(BaseAsset);
-		MarkAsGarbage(DetailAsset);
-		CollectGarbage(Durin::EObjectFlags::Standalone);
-		FlushRenderingCommands();
-		EnqueueRenderCommand("SceneCloudRender", [&](FRHICommandListImmediate&) { Geometry->ReleaseResources(); });
-		FlushRenderingCommands();
-
 	}
 } // namespace Durin

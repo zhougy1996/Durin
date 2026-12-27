@@ -1,4 +1,4 @@
-#include "AssetSceneVulkanTest.h"
+#include "AssetSceneTest.h"
 #include "DObject/DObjectArray.h"
 #include "DObject/ObjectLifecycle.h"
 #include "AssetForge/Builtins/PBRSurfaceMaterial.h"
@@ -27,7 +27,7 @@
 #include "Materials/MaterialRenderProxy.h"
 #include "Materials/MaterialUpdateContext.h"
 
-using FMaterialSceneVulkanTests = Durin::Testing::FAssetSceneVulkanTest;
+using FMaterialSceneTests = Durin::Testing::FAssetSceneTest;
 
 namespace
 {
@@ -39,7 +39,7 @@ namespace
 	}
 }
 
-TEST_F(FMaterialSceneVulkanTests, DefaultProxyFollowsQualityWithoutRetargetingPinnedPreview)
+TEST_F(FMaterialSceneTests, DefaultProxyFollowsQualityWithoutRetargetingPinnedPreview)
 {
 	using namespace Durin;
 	FRenderSceneHarness Harness;
@@ -75,7 +75,7 @@ TEST_F(FMaterialSceneVulkanTests, DefaultProxyFollowsQualityWithoutRetargetingPi
 	MarkAsGarbage(Material.Get());
 }
 
-TEST_F(FMaterialSceneVulkanTests, SceneBindingRequestsTheInheritedPermutation)
+TEST_F(FMaterialSceneTests, SceneBindingRequestsTheInheritedPermutation)
 {
 	using namespace Durin;
 	FRenderSceneHarness Harness(EWorldType::Editor);
@@ -119,7 +119,7 @@ TEST_F(FMaterialSceneVulkanTests, SceneBindingRequestsTheInheritedPermutation)
 	MarkAsGarbage(Child);
 }
 
-TEST_F(FMaterialSceneVulkanTests, StandaloneOwnerCancelsMaplessDemandOnEitherThread)
+TEST_F(FMaterialSceneTests, StandaloneOwnerCancelsMaplessDemandOnEitherThread)
 {
 	using namespace Durin;
 	std::vector<std::weak_ptr<FMaterialResource>> Installed;
@@ -144,7 +144,7 @@ TEST_F(FMaterialSceneVulkanTests, StandaloneOwnerCancelsMaplessDemandOnEitherThr
 	for (const auto& Resource : Installed) EXPECT_TRUE(Resource.expired());
 }
 
-TEST_F(FMaterialSceneVulkanTests, TextureFenceCoversEitherOwnerOrder)
+TEST_F(FMaterialSceneTests, TextureFenceCoversEitherOwnerOrder)
 {
 	using namespace Durin;
 	FRenderSceneHarness Harness;
@@ -192,7 +192,7 @@ TEST_F(FMaterialSceneVulkanTests, TextureFenceCoversEitherOwnerOrder)
 	WaitForRenderingThread();
 }
 
-TEST_F(FMaterialSceneVulkanTests, ResourcePublishesWithoutAProxyAndRetiresInCommandOrder)
+TEST_F(FMaterialSceneTests, ResourcePublishesWithoutAProxyAndRetiresInCommandOrder)
 {
 	using namespace Durin;
 	FRenderSceneHarness Harness;
@@ -230,7 +230,7 @@ TEST_F(FMaterialSceneVulkanTests, ResourcePublishesWithoutAProxyAndRetiresInComm
 	EXPECT_TRUE(Retained.expired());
 }
 
-TEST_F(FMaterialSceneVulkanTests, RejectsOutOfRangeAndMistypedParameterWrites)
+TEST_F(FMaterialSceneTests, RejectsOutOfRangeAndMistypedParameterWrites)
 {
 	using namespace Durin;
 	Testing::FTexturedSurfaceFixture Fixture;
@@ -259,7 +259,7 @@ TEST_F(FMaterialSceneVulkanTests, RejectsOutOfRangeAndMistypedParameterWrites)
 	WaitForRenderingThread();
 }
 
-TEST_F(FMaterialSceneVulkanTests, StructuralUpdatesRetireSharedSceneBindingsOnceBeforeReuse)
+TEST_F(FMaterialSceneTests, StructuralUpdatesRetireSharedSceneBindingsOnceBeforeReuse)
 {
 	using namespace Durin;
 	Testing::FTexturedSurfaceFixture Fixture;
@@ -384,7 +384,7 @@ TEST_F(FMaterialSceneVulkanTests, StructuralUpdatesRetireSharedSceneBindingsOnce
 	MarkAsGarbage(Child);
 }
 
-TEST_F(FMaterialSceneVulkanTests, RecompiledParentRebindsDynamicOverrideToShiftedField)
+TEST_F(FMaterialSceneTests, RecompiledParentRebindsDynamicOverrideToShiftedField)
 {
 	using namespace Durin;
 	Testing::FTexturedSurfaceFixture Fixture;
@@ -433,7 +433,7 @@ TEST_F(FMaterialSceneVulkanTests, RecompiledParentRebindsDynamicOverrideToShifte
 	MarkAsGarbage(Dynamic);
 }
 
-TEST_F(FMaterialSceneVulkanTests, ParentProgramChangesReevaluateDormantOverrides)
+TEST_F(FMaterialSceneTests, ParentProgramChangesReevaluateDormantOverrides)
 {
 	FRenderSceneHarness Harness;
 	auto* Base = MakeCompiledPBRMaterialForTest();
@@ -462,7 +462,7 @@ TEST_F(FMaterialSceneVulkanTests, ParentProgramChangesReevaluateDormantOverrides
 	Durin::MarkAsGarbage(Base);
 }
 
-TEST_F(FMaterialSceneVulkanTests, TemplateIdentitiesDoNotOverrideEditedDeclarations)
+TEST_F(FMaterialSceneTests, TemplateIdentitiesDoNotOverrideEditedDeclarations)
 {
 	FRenderSceneHarness Harness;
 	auto* Base = Durin::NewObject<Durin::DMaterial>();
@@ -484,7 +484,7 @@ TEST_F(FMaterialSceneVulkanTests, TemplateIdentitiesDoNotOverrideEditedDeclarati
 	Durin::MarkAsGarbage(Base);
 }
 
-TEST_F(FMaterialSceneVulkanTests, NonFiniteUniformFailsEvaluationUntilCorrected)
+TEST_F(FMaterialSceneTests, NonFiniteUniformFailsEvaluationUntilCorrected)
 {
 	using namespace Durin;
 	Testing::FScopedMountRegistryFixture DefaultMounts;
@@ -506,7 +506,7 @@ TEST_F(FMaterialSceneVulkanTests, NonFiniteUniformFailsEvaluationUntilCorrected)
 	MarkAsGarbage(Material);
 }
 
-TEST_F(FMaterialSceneVulkanTests, ReparentingAnAncestorUpdatesTheLeaf)
+TEST_F(FMaterialSceneTests, ReparentingAnAncestorUpdatesTheLeaf)
 {
 	using namespace Durin;
 	Testing::FTexturedSurfaceFixture Fixture;
@@ -533,7 +533,7 @@ TEST_F(FMaterialSceneVulkanTests, ReparentingAnAncestorUpdatesTheLeaf)
 	MarkAsGarbage(Alternate);
 }
 
-TEST_F(FMaterialSceneVulkanTests, DuplicateRetiresProxyAfterQueuedDrawPreparation)
+TEST_F(FMaterialSceneTests, DuplicateRetiresProxyAfterQueuedDrawPreparation)
 {
 	FRenderSceneHarness Harness;
 	auto* Base = MakeCompiledPBRMaterialForTest();
@@ -566,7 +566,7 @@ TEST_F(FMaterialSceneVulkanTests, DuplicateRetiresProxyAfterQueuedDrawPreparatio
 	EXPECT_FALSE(Binding.GetProxy_GameThread());
 }
 
-TEST_F(FMaterialSceneVulkanTests, RemovingAndRestoringParentRetiresAndRecoversThePublishedMaterial)
+TEST_F(FMaterialSceneTests, RemovingAndRestoringParentRetiresAndRecoversThePublishedMaterial)
 {
 	using namespace Durin;
 	FRenderSceneHarness Harness(EWorldType::Editor);

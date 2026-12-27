@@ -17,7 +17,7 @@
 #include "SceneViewProjection.h"
 #include "SceneViewExtension.h"
 #include "RDG/RDGTextureTransfer.h"
-#include "../TextureCopyReadbackTestSupport.h"
+#include "../PreDisplayReadbackTestSupport.h"
 #include "NativeTestSupport.h"
 #include "NativePackageUnloadTestSupport.h"
 #include "RenderResource.h"
@@ -61,7 +61,7 @@ namespace Durin::Tests
 {
 	struct FCaptureExtension final : ISceneViewExtension
 	{
-		FByteBuffer Pixels;
+		std::shared_ptr<FRHITextureReadback> Readback;
 		std::vector<int> Stages;
 		void SetupViewFamily(FSceneViewRenderOptions&) override { Stages.push_back(1); }
 		void SetupView(const FSceneViewFamily&, FSceneView&) override { Stages.push_back(2); }
@@ -79,8 +79,8 @@ namespace Durin::Tests
 			Stages.push_back(6);
 			return AddEnqueueCopyPass(Graph, RDG_EVENT_NAME("Test.ExtensionCapture"),
 				{Inputs.DisplayInput, {ERHITextureAspect::Color, 0, 1, 0, 1}},
-				[this](FRHICommandListImmediate& Commands, FRHITexture* Source, FRHITextureSubresourceRange) {
-					Tests::ReadCopySourcePixels(Commands, Source, Pixels);
+				[this](FRHICommandListImmediate& Commands, FRHITexture* Source, FRHITextureSubresourceRange Range) {
+					EnqueueAttachmentReadback(Commands, Source, Range, Readback);
 				});
 		}
 		void PostRenderView_RenderThread(FRDGBuilder&, const FSceneView&, FRDGTextureRef) override { Stages.push_back(7); }
@@ -204,7 +204,7 @@ namespace
 static void ValidateDynamicSkyLighting(Durin::FRendererModule& Renderer, Durin::DTextureCube& SpecifiedCube,
     const std::filesystem::path& CaptureDirectory);
 
-class FSkyBoxVulkanTests : public Durin::Testing::TTaskTest<2, true>
+class FSkyBoxIntegrationTests : public Durin::Testing::TTaskTest<2, true>
 {
 protected:
 	inline static std::optional<Durin::Testing::FScopedRenderingEnvironment> Rendering;
@@ -215,7 +215,7 @@ protected:
 		using namespace Durin;
 		InitializeAssetCompilingManager();
 		FModuleManager::Get().LoadModuleChecked("RenderCore");
-		Rendering.emplace(ERHIBackend::Vulkan);
+		Rendering.emplace();
 	}
 
 	static void TearDownTestSuite()
@@ -227,7 +227,7 @@ protected:
 	}
 };
 
-TEST_F(FSkyBoxVulkanTests, SamplesPanoramaFacesMipsBoundariesAndHdrOnSkyMesh)
+TEST_F(FSkyBoxIntegrationTests, SamplesPanoramaFacesMipsBoundariesAndHdrOnSkyMesh)
 {
 	ASSERT_TRUE(Durin::FMountPaths::InitDefaultMountPoints());
 	ASSERT_TRUE(Durin::RefreshAssetRegistry());
@@ -282,7 +282,7 @@ TEST_F(FSkyBoxVulkanTests, SamplesPanoramaFacesMipsBoundariesAndHdrOnSkyMesh)
 
 	Durin::Testing::TFactoryImportResult<Durin::DTextureCube> CubeResult = Durin::AssetForge::Builtins::ImportTextureCubePanoramaForTest(
 		GetSkyBoxPanoramaFixture("AnalyticalLDR.tga").generic_string(),
-		"/SkyBoxAssetTests/VulkanPanoramaLdr",
+		"/SkyBoxAssetTests/PanoramaLdr",
 		{.FaceDimension = 64}
 	);
 	ASSERT_TRUE(CubeResult) << CubeResult.Message;
@@ -291,7 +291,7 @@ TEST_F(FSkyBoxVulkanTests, SamplesPanoramaFacesMipsBoundariesAndHdrOnSkyMesh)
 	auto PlatformData = std::make_shared<Durin::FTextureCubePlatformData>(*CubeResult.Asset->GetPlatformData());
 	Durin::Testing::TFactoryImportResult<Durin::DTextureCube> HdrCubeResult = Durin::AssetForge::Builtins::ImportTextureCubePanoramaForTest(
 		GetSkyBoxPanoramaFixture("AnalyticalHDR.hdr").generic_string(),
-		"/SkyBoxAssetTests/VulkanPanoramaHdr",
+		"/SkyBoxAssetTests/PanoramaHdr",
 		{.FaceDimension = 64, .ExposureEV = 1.0f, .Output = Durin::ETextureCubeOutput::HDR}
 	);
 	ASSERT_TRUE(HdrCubeResult) << HdrCubeResult.Message;
@@ -661,8 +661,11 @@ TEST_F(FSkyBoxVulkanTests, SamplesPanoramaFacesMipsBoundariesAndHdrOnSkyMesh)
 			EXPECT_EQ(Finishes, 1u);
 			EXPECT_EQ(Extension->Stages, (std::vector<int>{1, 2, 3, 4, 5, 6, 7, 8}));
 			EXPECT_EQ(Local->Stages, Extension->Stages);
-			EXPECT_FALSE(Extension->Pixels.empty());
-			EXPECT_EQ(Local->Pixels, Extension->Pixels);
+			FByteBuffer GlobalPixels, LocalPixels;
+			EXPECT_TRUE(Extension->Readback && Extension->Readback->TakePixels(GlobalPixels));
+			EXPECT_TRUE(Local->Readback && Local->Readback->TakePixels(LocalPixels));
+			EXPECT_FALSE(GlobalPixels.empty());
+			EXPECT_EQ(LocalPixels, GlobalPixels);
 
 			// Reject a bad second slot before preparing the valid first view.
 			auto Invalid = Family;
@@ -1261,7 +1264,7 @@ TEST_F(FSkyBoxVulkanTests, SamplesPanoramaFacesMipsBoundariesAndHdrOnSkyMesh)
 	EXPECT_EQ(Durin::FindResidentPackage(ProceduralMaterialPath), nullptr);
 	ValidateDynamicSkyLighting(Renderer, *HdrCubeResult.Asset, CaptureDirectory);
 	Durin::FPackagePath CubePath;
-	if (Durin::FPackagePath::TryCreate("/SkyBoxAssetTests/VulkanPanoramaLdr", CubePath))
+	if (Durin::FPackagePath::TryCreate("/SkyBoxAssetTests/PanoramaLdr", CubePath))
 	{
 		EXPECT_TRUE(Durin::UnloadPackage(
 			CubePath, Durin::EAssetPackageUnloadPolicy::DiscardUnsaved));
@@ -1270,10 +1273,10 @@ TEST_F(FSkyBoxVulkanTests, SamplesPanoramaFacesMipsBoundariesAndHdrOnSkyMesh)
 	}
 	else
 	{
-		ADD_FAILURE() << "Failed to create the Vulkan cube cleanup path.";
+		ADD_FAILURE() << "Failed to create the cube cleanup path.";
 	}
 	Durin::FPackagePath HdrCubePath;
-	if (Durin::FPackagePath::TryCreate("/SkyBoxAssetTests/VulkanPanoramaHdr", HdrCubePath))
+	if (Durin::FPackagePath::TryCreate("/SkyBoxAssetTests/PanoramaHdr", HdrCubePath))
 	{
 		EXPECT_TRUE(Durin::UnloadPackage(
 			HdrCubePath, Durin::EAssetPackageUnloadPolicy::DiscardUnsaved));
@@ -1282,7 +1285,7 @@ TEST_F(FSkyBoxVulkanTests, SamplesPanoramaFacesMipsBoundariesAndHdrOnSkyMesh)
 	}
 	else
 	{
-		ADD_FAILURE() << "Failed to create the Vulkan HDR cube cleanup path.";
+		ADD_FAILURE() << "Failed to create the HDR cube cleanup path.";
 	}
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 	Durin::EnqueueRenderCommand("RetireSkyBoxValidationResource",
@@ -1299,7 +1302,7 @@ TEST_F(FSkyBoxVulkanTests, SamplesPanoramaFacesMipsBoundariesAndHdrOnSkyMesh)
 	Durin::FlushRenderingCommands();
 }
 
-TEST_F(FSkyBoxVulkanTests, PreservesSplitViewDepthOcclusionAcrossBufferGrowth)
+TEST_F(FSkyBoxIntegrationTests, PreservesSplitViewDepthOcclusionAcrossBufferGrowth)
 {
 	using namespace Durin;
 	ASSERT_TRUE(FMountPaths::InitDefaultMountPoints());

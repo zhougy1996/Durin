@@ -30,7 +30,7 @@ namespace Durin::Testing
 namespace Durin
 {
 
-	TEST(FPostProcessVulkanTests, CopyAndFXAAReusePipelinesAndFollowSuccessfulShaderPublication)
+	TEST(FPostProcessTests, CopyAndFXAAReusePipelinesAndFollowSuccessfulShaderPublication)
 	{
 		Testing::FScopedTaskEnvironment Workers;
 		// ShaderBuild freezes its mounts on startup. Give this test process its own engine shader tree.
@@ -48,7 +48,7 @@ namespace Durin
 		{
 			~FShaderExit() { FModuleManager::Get().UnloadModule("ShaderBuild", true); }
 		} ShaderExit;
-		Durin::Testing::FScopedRenderingEnvironment Rendering(Durin::ERHIBackend::Vulkan);
+		Durin::Testing::FScopedRenderingEnvironment Rendering;
 		auto& Renderer = Rendering.GetRenderer();
 		FScenePtr Scene;
 		struct FCleanup

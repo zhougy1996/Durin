@@ -8,7 +8,7 @@
 #include "DObject/Package.h"
 #include "MaterialTestSupport.h"
 #include "DynamicRHI.h"
-#include "VulkanRenderingTest.h"
+#include "RenderingTest.h"
 #include "StaticMesh/StaticMeshTestEnvironment.h"
 #include "Widgets/StaticMeshPreview.h"
 #include "Components/SplineMeshComponent.h"
@@ -19,7 +19,7 @@
 #include "Asset/AssetCompilingManager.h"
 
 static Durin::Testing::FStaticMeshAssetTestEnvironments Environments;
-using FStaticMeshSceneVulkanTests = Durin::Testing::FVulkanRenderingTest;
+using FStaticMeshSceneTests = Durin::Testing::FRenderingTest;
 
 namespace
 {
@@ -74,7 +74,7 @@ namespace
 	}
 }
 
-TEST_F(FStaticMeshSceneVulkanTests, FindsMeshComponentsAndDeduplicatesEffectiveMaterialUsers)
+TEST_F(FStaticMeshSceneTests, FindsMeshComponentsAndDeduplicatesEffectiveMaterialUsers)
 {
 	using namespace Durin;
 	FRenderSceneHarness Harness;
@@ -131,7 +131,7 @@ TEST_F(FStaticMeshSceneVulkanTests, FindsMeshComponentsAndDeduplicatesEffectiveM
 	MarkAsGarbage(Other);
 }
 
-TEST_F(FStaticMeshSceneVulkanTests, UsesRetainedWorldSceneWithoutGlobalEngine)
+TEST_F(FStaticMeshSceneTests, UsesRetainedWorldSceneWithoutGlobalEngine)
 {
 	FRenderSceneHarness Harness;
 	auto* Mesh = Durin::DStaticMesh::CreateDebugTriangle();
@@ -161,7 +161,7 @@ TEST_F(FStaticMeshSceneVulkanTests, UsesRetainedWorldSceneWithoutGlobalEngine)
 	Durin::MarkAsGarbage(Mesh);
 }
 
-TEST_F(FStaticMeshSceneVulkanTests, SkipsUnregisteredReassignedAndGarbageComponents)
+TEST_F(FStaticMeshSceneTests, SkipsUnregisteredReassignedAndGarbageComponents)
 {
 	FRenderSceneHarness Harness;
 	auto* FirstMesh = Durin::DStaticMesh::CreateDebugTriangle();
@@ -189,7 +189,7 @@ TEST_F(FStaticMeshSceneVulkanTests, SkipsUnregisteredReassignedAndGarbageCompone
 	Durin::MarkAsGarbage(FirstMesh);
 }
 
-TEST_F(FStaticMeshSceneVulkanTests, RejectsReusedObjectSlotGeneration)
+TEST_F(FStaticMeshSceneTests, RejectsReusedObjectSlotGeneration)
 {
 	FRenderSceneHarness Harness;
 	auto* Owner = Harness.World->SpawnActor<Durin::AActor>("ReplacementOwner");
@@ -221,7 +221,7 @@ TEST_F(FStaticMeshSceneVulkanTests, RejectsReusedObjectSlotGeneration)
 	Durin::MarkAsGarbage(Mesh);
 }
 
-TEST_F(FStaticMeshSceneVulkanTests, CollectionDetachesDeferredAndEliminatedBindingsBeforeMaterialRelease)
+TEST_F(FStaticMeshSceneTests, CollectionDetachesDeferredAndEliminatedBindingsBeforeMaterialRelease)
 {
 	using namespace Durin;
 	FRenderSceneHarness Harness;
@@ -258,7 +258,7 @@ TEST_F(FStaticMeshSceneVulkanTests, CollectionDetachesDeferredAndEliminatedBindi
 	Component->UnregisterComponent();
 }
 
-TEST_F(FStaticMeshSceneVulkanTests, UnhostedWorldAndBoundMaterialCanRetireInOneSweep)
+TEST_F(FStaticMeshSceneTests, UnhostedWorldAndBoundMaterialCanRetireInOneSweep)
 {
 	using namespace Durin;
 	FRenderSceneHarness Harness;
@@ -281,7 +281,7 @@ TEST_F(FStaticMeshSceneVulkanTests, UnhostedWorldAndBoundMaterialCanRetireInOneS
 	EXPECT_FALSE(MaterialKey.ResolveObjectPtr());
 }
 
-TEST_F(FStaticMeshSceneVulkanTests, NamedMaterialReconstructionDetachesBeforeReusingItsAddress)
+TEST_F(FStaticMeshSceneTests, NamedMaterialReconstructionDetachesBeforeReusingItsAddress)
 {
 	using namespace Durin;
 	FRenderSceneHarness Harness;
@@ -310,7 +310,7 @@ TEST_F(FStaticMeshSceneVulkanTests, NamedMaterialReconstructionDetachesBeforeReu
 	Inherited->UnregisterComponent();
 }
 
-TEST_F(FStaticMeshSceneVulkanTests, MeshDestructionWaitsForQueuedPrimitiveRemoval)
+TEST_F(FStaticMeshSceneTests, MeshDestructionWaitsForQueuedPrimitiveRemoval)
 {
 	using namespace Durin;
 	FRenderSceneHarness Harness;
@@ -340,7 +340,7 @@ TEST_F(FStaticMeshSceneVulkanTests, MeshDestructionWaitsForQueuedPrimitiveRemova
 	Component->UnregisterComponent();
 }
 
-TEST_F(FStaticMeshSceneVulkanTests, NamedMeshReconstructionDetachesItsUsersBeforeReleasingGeometry)
+TEST_F(FStaticMeshSceneTests, NamedMeshReconstructionDetachesItsUsersBeforeReleasingGeometry)
 {
 	using namespace Durin;
 	FRenderSceneHarness Harness;
@@ -356,7 +356,7 @@ TEST_F(FStaticMeshSceneVulkanTests, NamedMeshReconstructionDetachesItsUsersBefor
 	Component->UnregisterComponent();
 }
 
-TEST_F(FStaticMeshSceneVulkanTests, CurrentAssignmentsAndDefaultsDriveLoadedComponentScans)
+TEST_F(FStaticMeshSceneTests, CurrentAssignmentsAndDefaultsDriveLoadedComponentScans)
 {
 	FRenderSceneHarness Harness;
 	auto* First = MakeExpandedMaterial("StaticMeshScanFirst");
@@ -408,7 +408,7 @@ TEST_F(FStaticMeshSceneVulkanTests, CurrentAssignmentsAndDefaultsDriveLoadedComp
 	Durin::MarkAsGarbage(First);
 }
 
-TEST_F(FStaticMeshSceneVulkanTests, DefaultMaterialChangesPreserveSplineGeometryAndPendingEdits)
+TEST_F(FStaticMeshSceneTests, DefaultMaterialChangesPreserveSplineGeometryAndPendingEdits)
 {
 	FRenderSceneHarness Harness;
 	auto* Material = MakeExpandedMaterial("SplineSlotDefault");
@@ -466,7 +466,7 @@ TEST_F(FStaticMeshSceneVulkanTests, DefaultMaterialChangesPreserveSplineGeometry
 	Durin::MarkAsGarbage(Material);
 }
 
-TEST_F(FStaticMeshSceneVulkanTests, LoadedComponentScanSkipsGarbageObjects)
+TEST_F(FStaticMeshSceneTests, LoadedComponentScanSkipsGarbageObjects)
 {
 	FRenderSceneHarness Harness;
 	auto* Mesh = Durin::DStaticMesh::CreateDebugTriangle();
@@ -484,7 +484,7 @@ TEST_F(FStaticMeshSceneVulkanTests, LoadedComponentScanSkipsGarbageObjects)
 	Durin::MarkAsGarbage(Mesh);
 }
 
-TEST_F(FStaticMeshSceneVulkanTests, LaterScansResolveReusedObjectSlotsByGenerationAndCurrentMesh)
+TEST_F(FStaticMeshSceneTests, LaterScansResolveReusedObjectSlotsByGenerationAndCurrentMesh)
 {
 	FRenderSceneHarness Harness;
 	auto* FirstMesh = Durin::DStaticMesh::CreateDebugTriangle();
@@ -525,7 +525,7 @@ TEST_F(FStaticMeshSceneVulkanTests, LaterScansResolveReusedObjectSlotsByGenerati
 	Durin::MarkAsGarbage(FirstMesh);
 }
 
-TEST_F(FStaticMeshSceneVulkanTests, PreviewTogglesWireframeAndReleasesItsWorld)
+TEST_F(FStaticMeshSceneTests, PreviewTogglesWireframeAndReleasesItsWorld)
 {
 	FMaterialPreviewHarness Harness;
 	Durin::FObjectKey World;

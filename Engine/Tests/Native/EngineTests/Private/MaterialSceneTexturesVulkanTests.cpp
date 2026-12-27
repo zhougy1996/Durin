@@ -113,7 +113,7 @@ TEST(FMaterialSceneTextureVulkanTests, SourceFreeInputsOwnRDGLifetimesAcrossFilt
 		Programs[Mode] = Compiled;
 	}
 	FModuleManager::Get().UnloadModule("ShaderBuild", true); // GPU execution consumes cooked metadata and code only.
-	Durin::Testing::FScopedRenderingEnvironment Rendering(Durin::ERHIBackend::Vulkan);
+	Durin::Testing::FScopedRenderingEnvironment Rendering;
 	EnqueueRenderCommand("MaterialSceneInputsRDG", [&](FRHICommandListImmediate& Commands) {
 		Commands.SwitchPipeline(ERHIPipeline::Graphics);
 		FRendererRDGAllocator Allocator;

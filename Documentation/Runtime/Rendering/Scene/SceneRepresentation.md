@@ -4,7 +4,7 @@ Summary: Define engine-to-renderer scene publication, proxies, infos, mutation, 
 
 Modules: Engine, RenderCore, Renderer
 
-Last reviewed: 2026-12-26
+Last reviewed: 2026-12-27
 
 Durin represents renderable world residents with Engine-created SceneProxy
 values and Renderer-owned scene entries. Components call only the public
@@ -20,9 +20,9 @@ until queued scene deletion has completed. Scene submission reads capabilities
 from that device. CPU asset processing and mock `FSceneInterface` endpoints
 can run without a device.
 
-The Vulkan fixture runs scene publication and lifetime cases in
-`RendererSceneVulkanTests`, `MaterialSceneVulkanTests`,
-`StaticMeshSceneVulkanTests` and `SkyBoxTests`. Preview suites finish asset
+The host rendering fixture runs scene publication and lifetime cases in
+`RendererSceneTests`, `MaterialSceneTests`,
+`StaticMeshSceneTests` and `SkyBoxTests`. Preview suites finish asset
 compilation and collect standalone assets before releasing the device.
 GPUScene and viewport recording tests install their own RHI implementations.
 

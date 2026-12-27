@@ -1,10 +1,10 @@
 #include "StaticMesh/StaticMeshPayloadFixtures.h"
-#include "VulkanRenderingTest.h"
+#include "RenderingTest.h"
 #include "DynamicRHI.h"
 #include "RHICommandList.h"
 #include "RenderingThread.h"
 
-using FStaticMeshSceneVulkanTests = Durin::Testing::FVulkanRenderingTest;
+using FStaticMeshSceneTests = Durin::Testing::FRenderingTest;
 
 namespace
 {
@@ -18,7 +18,7 @@ namespace
 	}
 }
 
-TEST_F(FStaticMeshSceneVulkanTests,
+TEST_F(FStaticMeshSceneTests,
 	ResourceReadinessRejectsEmptyMalformedAndPartialLODs)
 {
 	FStaticMeshRenderData Empty;
@@ -72,7 +72,7 @@ TEST_F(FStaticMeshSceneVulkanTests,
 	EXPECT_FALSE(RenderData->IsReadyForRendering());
 }
 
-TEST_F(FStaticMeshSceneVulkanTests, PositionBufferDiscardsCPUStorageOnlyAfterSuccessfulUpload)
+TEST_F(FStaticMeshSceneTests, PositionBufferDiscardsCPUStorageOnlyAfterSuccessfulUpload)
 {
 	FPositionVertexBuffer Buffer;
 	std::vector<FVector3f> Positions{{1, 2, 3}, {4, 5, 6}};
@@ -102,7 +102,7 @@ TEST_F(FStaticMeshSceneVulkanTests, PositionBufferDiscardsCPUStorageOnlyAfterSuc
 	RunMeshCommand([&](auto&) { Buffer.ReleaseRHI(); });
 }
 
-TEST_F(FStaticMeshSceneVulkanTests, PositionBufferReleasesSharedOwnerAndPreservesCPUAccessData)
+TEST_F(FStaticMeshSceneTests, PositionBufferReleasesSharedOwnerAndPreservesCPUAccessData)
 {
 	const auto Shared = FSharedByteBuffer::TakeNative(std::vector<FVector3f>{{1, 2, 3}});
 	FPositionVertexBuffer Discarded;
@@ -131,7 +131,7 @@ TEST_F(FStaticMeshSceneVulkanTests, PositionBufferReleasesSharedOwnerAndPreserve
 	});
 }
 
-TEST_F(FStaticMeshSceneVulkanTests, RenderDataInitializationRemainsValidAfterPositionDiscard)
+TEST_F(FStaticMeshSceneTests, RenderDataInitializationRemainsValidAfterPositionDiscard)
 {
 	std::unique_ptr<FStaticMeshRenderData> Data;
 	ASSERT_TRUE(MakeStaticMeshRenderData(MakeSingleSectionFixture(), Data));

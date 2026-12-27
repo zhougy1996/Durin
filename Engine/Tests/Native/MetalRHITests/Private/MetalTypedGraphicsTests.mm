@@ -213,7 +213,6 @@ namespace Durin::Testing
 
 	TEST(FMetalTypedGraphicsTests, CookedStagesPreserveViewsThroughUpdatesAndReplay)
 	{
-		FScopedEnvironmentVariable Backend("DURIN_RHI_BACKEND", "metal");
 		const FShaderRuntimeRequest Request{
 			.TargetPlatform = EShaderTargetPlatform::MacOS,
 			.TargetProfile = EShaderTargetProfile::Game,

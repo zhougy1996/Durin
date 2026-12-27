@@ -42,7 +42,7 @@ namespace Durin::VulkanRHI
 			SCOPED_TRACE(Mode);
 			FRHIPipelineStateObservation Outcome;
 			{
-				Testing::FScopedRHIEnvironment Environment(ERHIBackend::Vulkan, ResolveRHIExecutionMode(Mode));
+				Testing::FScopedRHIEnvironment Environment(ResolveRHIExecutionMode(Mode));
 				::Durin::Testing::RunOnRHIRenderingThreadForTests([&] {
 					FPSOPrecacheRequestResult LastPipeline;
 					std::array<FShaderRHIRef, 4> Shaders;
@@ -772,7 +772,7 @@ namespace Durin::VulkanRHI
 	{
 		WithIsolatedDriverCache([](const auto& Path) {
 			const auto Restart = [&](uint64 Loads, uint64 Rejects, bool Remove = false) {
-				Testing::FScopedRHIEnvironment Environment(ERHIBackend::Vulkan, ResolveRHIExecutionMode("threaded"));
+				Testing::FScopedRHIEnvironment Environment(ResolveRHIExecutionMode("threaded"));
 				::Durin::Testing::RunOnRHIRenderingThreadForTests([&] {
 					const auto Stats = GDynamicRHI->RHIGetPipelineCacheStatistics();
 					EXPECT_EQ(Stats.PersistentLoads, Loads);
@@ -812,7 +812,7 @@ namespace Durin::VulkanRHI
 				SCOPED_TRACE(Cycle);
 				FRHIPipelineMetadataTracker Cache, Native;
 				{
-					Testing::FScopedRHIEnvironment Environment(ERHIBackend::Vulkan, ResolveRHIExecutionMode("threaded"));
+					Testing::FScopedRHIEnvironment Environment(ResolveRHIExecutionMode("threaded"));
 					WithPipelineInitializers([&](FVulkanDevice& Device, auto Graphics, auto Compute) {
 						std::tie(Cache, Native) = FVulkanPipelineCacheTestAccess::TrackMetadata(Device);
 						auto Driver = Device.GetPipelineCacheStatistics();

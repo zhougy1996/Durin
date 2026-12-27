@@ -613,7 +613,6 @@ TEST(FMaterialShaderStageTests, GeometryPassSelectionProducesExactStageRequests)
 TEST(FMaterialShaderStageTests, PixelEditsShareVertexProductsAndRequiredSetsAdmitAtomically)
 {
 	using namespace Durin;
-	Testing::FScopedEnvironmentVariable Backend("DURIN_RHI_BACKEND", "vulkan");
 	MIR::FCompilerInput Input{{.IR = MakeDefaultMaterialCompilerIR()}};
 	ASSERT_TRUE(BuildDefaultMaterialCompilerEnvironment(Input.Environment));
 	const auto Cold = Testing::CompileMaterial(Input);
@@ -765,11 +764,9 @@ TEST(FMaterialProgramCompilerTests, ExplicitTargetDoesNotFollowHostBackend)
 	using namespace Durin;
 	FMaterialCompilerEnvironment First, Second;
 	{
-		Testing::FScopedEnvironmentVariable Backend("DURIN_RHI_BACKEND", "vulkan");
 		ASSERT_TRUE(BuildDefaultMaterialCompilerEnvironment(First, VulkanShaderTarget));
 	}
 	{
-		Testing::FScopedEnvironmentVariable Backend("DURIN_RHI_BACKEND", "metal");
 		ASSERT_TRUE(BuildDefaultMaterialCompilerEnvironment(Second, VulkanShaderTarget));
 	}
 	EXPECT_EQ(First.Target, Second.Target);

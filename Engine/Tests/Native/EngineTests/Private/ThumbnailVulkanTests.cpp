@@ -4,7 +4,7 @@
 #include "NativeDObjectTestSupport.h"
 #include "NativeAssetBuildEnvironment.h"
 #include "NativeAuthoredShaderEnvironment.h"
-#include "VulkanRenderingTest.h"
+#include "RenderingTest.h"
 #include "Engine/Engine.h"
 #include "DObject/AssetPath.h"
 #include "NativeTaskEnvironment.h"
@@ -187,7 +187,7 @@ namespace
 		ASSERT_TRUE(FThumbnailManagerTestAccess::Validate(Context));
 	}
 
-	class FThumbnailVulkanTests : public Durin::Testing::FVulkanRenderingTest
+	class FThumbnailVulkanTests : public Durin::Testing::FRenderingTest
 	{
 	protected:
 		virtual auto HostType() const -> Durin::EWorldType { return Durin::EWorldType::Game; }
@@ -243,7 +243,7 @@ namespace
 			}
 			EngineEnv.Reset();
 			CollectGarbage(EObjectFlags::NoFlags);
-			FVulkanRenderingTest::TearDown();
+			FRenderingTest::TearDown();
 		}
 
 		auto Package(const char* Name) -> Durin::FPackagePath

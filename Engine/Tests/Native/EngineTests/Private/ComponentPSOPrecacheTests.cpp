@@ -1,6 +1,6 @@
 #include "EngineTestEnvironment.h"
 #include "Tasks/TaskScheduler.h"
-#include "VulkanRenderingTest.h"
+#include "RenderingTest.h"
 #include "CoreMinimal.h"
 #include "Asset/AssetCompilingManager.h"
 #include "StaticMeshRenderPreparationTestSupport.h"
@@ -51,9 +51,9 @@ namespace
 	using namespace Durin::Tests::Preparation;
 }
 
-using FComponentPSOPrecacheVulkanTests = Durin::Testing::FVulkanRenderingTest;
+using FComponentPSOPrecacheTests = Durin::Testing::FRenderingTest;
 
-TEST_F(FComponentPSOPrecacheVulkanTests, MaterialPSOPrecacheSharesNativeWorkAndRetiresChangedOwnersAndComponents)
+TEST_F(FComponentPSOPrecacheTests, MaterialPSOPrecacheSharesNativeWorkAndRetiresChangedOwnersAndComponents)
 {
 	using namespace Durin;
 	using namespace Durin::Tests;
@@ -150,7 +150,7 @@ TEST_F(FComponentPSOPrecacheVulkanTests, MaterialPSOPrecacheSharesNativeWorkAndR
 	Rendering->ReleaseRenderer();
 }
 
-TEST_F(FComponentPSOPrecacheVulkanTests, ComponentsAutomaticallyPrecacheAndGateCurrentProxyBatch)
+TEST_F(FComponentPSOPrecacheTests, ComponentsAutomaticallyPrecacheAndGateCurrentProxyBatch)
 {
 	using namespace Durin; using namespace Durin::Tests;
 	if (!FAssetCompilingManager::Get().IsAcceptingRequests()) InitializeAssetCompilingManager();

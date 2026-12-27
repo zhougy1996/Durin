@@ -247,7 +247,7 @@ namespace Durin
 			Testing::FScopedEnvironmentVariable SyncOverride("DURIN_VULKAN_SYNCHRONIZATION2", bSync2 ? "" : "off");
 			for (auto Mode : {ERHIExecutionMode::Inline, ERHIExecutionMode::Threaded})
 			{
-				Testing::FScopedRHIEnvironment Environment(ERHIBackend::Vulkan, Mode);
+				Testing::FScopedRHIEnvironment Environment(Mode);
 				const auto& Queues = GDynamicRHI->RHIGetQueueCapabilities();
 				const bool bActualSync2 = GDynamicRHI->RHIGetCapabilities()->bSupportsSynchronization2;
 				const auto GraphicsQueue = std::ranges::find(Queues.Queues, Queues.Graphics, &FRHIQueueInfo::Id);

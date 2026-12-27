@@ -34,9 +34,7 @@ namespace Durin::Testing
 		for (auto Name : {"TextureCompressor", "MeshBuilder", "RenderCore"})
 			FModuleManager::Get().LoadModuleChecked(Name);
 		ASSERT_TRUE(RefreshAssetRegistry());
-		const auto Backend = ResolveRHIBackend(std::getenv("DURIN_RHI_BACKEND"));
-		ASSERT_TRUE(Backend);
-		FScopedRenderingEnvironment Rendering(Backend);
+		FScopedRenderingEnvironment Rendering;
 		InitializeAssetCompilingManager();
 		const std::shared_ptr<void> Cleanup(nullptr, [](void*) {
 			ShutdownAssetCompilingManager();

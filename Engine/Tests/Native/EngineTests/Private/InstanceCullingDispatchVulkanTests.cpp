@@ -1,7 +1,7 @@
 #include "MeshDrawCommandTestSupport.h"
 #include "Tasks/Task.h"
 #include <deque>
-#include "VulkanRenderingTest.h"
+#include "RenderingTest.h"
 #include "ComputeShaderUtils.h"
 #include "DynamicRHI.h"
 #include "GPUScene.h"
@@ -279,7 +279,7 @@ namespace Durin
 	}
 }
 
-using FInstanceDispatchVulkanTests = Durin::Testing::FVulkanRenderingTest;
+using FInstanceDispatchVulkanTests = Durin::Testing::FRenderingTest;
 
 TEST_F(FInstanceDispatchVulkanTests, WrappedDispatchAcrossViews)
 {

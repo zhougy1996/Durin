@@ -365,7 +365,7 @@ namespace Durin::VulkanRHI
 		Testing::FScopedEnvironmentVariable Validation("DURIN_RHI_VALIDATION", "off");
 		FScopedVulkanValidationTestConfig Config;
 		ASSERT_TRUE(Config.Set("off"));
-		Testing::FScopedRHIEnvironment Device(ERHIBackend::Vulkan, ERHIExecutionMode::Threaded);
+		Testing::FScopedRHIEnvironment Device(ERHIExecutionMode::Threaded);
 		ASSERT_FALSE(RHIValidation::IsEnabled());
 		const auto& Queues = GDynamicRHI->RHIGetQueueCapabilities();
 		if (Variant.bAsync && !Queues.HasIndependentComputeQueue()) GTEST_SKIP() << "No independent compute queue";

@@ -4,7 +4,7 @@
 #include "NativeTaskEnvironment.h"
 #include "NativeAuthoredShaderEnvironment.h"
 
-#include "VulkanRenderingTest.h"
+#include "RenderingTest.h"
 #include "Materials/MaterialInterface.h"
 #include "RHIResources.h"
 #include "Tasks/TaskScheduler.h"
@@ -58,7 +58,7 @@ namespace Durin::Testing
 #endif
 }
 
-using FRendererSceneVulkanTests = Durin::Testing::FVulkanRenderingTest;
+using FRendererSceneTests = Durin::Testing::FRenderingTest;
 
 namespace
 {
@@ -155,7 +155,7 @@ static auto PrepareLightsForContract(Durin::FScene& Scene, const Durin::FSceneVi
 	return FSceneRendererTestAccess::GatherLights(Renderer);
 }
 
-TEST_F(FRendererSceneVulkanTests, WorldCleanupDefersSceneDeletionBehindQueuedCommands)
+TEST_F(FRendererSceneTests, WorldCleanupDefersSceneDeletionBehindQueuedCommands)
 {
 	Durin::FRendererModule RendererModule;
 	auto Standalone = RendererModule.CreateScene();
@@ -234,7 +234,7 @@ TEST_F(FRendererSceneVulkanTests, WorldCleanupDefersSceneDeletionBehindQueuedCom
 	);
 }
 
-TEST_F(FRendererSceneVulkanTests, SceneReleaseRejectsMutationAndSecondRelease)
+TEST_F(FRendererSceneTests, SceneReleaseRejectsMutationAndSecondRelease)
 {
 	EXPECT_DEATH_IF_SUPPORTED({
 		auto Scene = Durin::FSceneInterfaceTestAccess::CreateScene();
@@ -246,14 +246,14 @@ TEST_F(FRendererSceneVulkanTests, SceneReleaseRejectsMutationAndSecondRelease)
 		Scene->Release(); }, "");
 }
 
-TEST_F(FRendererSceneVulkanTests, SceneOwnerRequiresExplicitRelease)
+TEST_F(FRendererSceneTests, SceneOwnerRequiresExplicitRelease)
 {
 	EXPECT_DEATH_IF_SUPPORTED({
 		auto Scene = Durin::FSceneInterfaceTestAccess::CreateScene();
 		Scene.reset(); }, "");
 }
 
-TEST_F(FRendererSceneVulkanTests, RendererShutdownRejectsAnActiveScene)
+TEST_F(FRendererSceneTests, RendererShutdownRejectsAnActiveScene)
 {
 	Durin::FRendererModule Renderer;
 	auto Scene = Renderer.CreateScene();
@@ -279,7 +279,7 @@ static auto ShadowBuilds(const Durin::FViewInfo& View, size_t Cascade, size_t Li
 	return Result;
 }
 
-TEST_F(FRendererSceneVulkanTests, DirectionalShadowCandidatesStartFromSceneAndKeepRelevantOffCameraCasters)
+TEST_F(FRendererSceneTests, DirectionalShadowCandidatesStartFromSceneAndKeepRelevantOffCameraCasters)
 {
 	FMeshTestScene Mesh;
 	auto& RenderData = Mesh.RenderData;
@@ -337,7 +337,7 @@ TEST_F(FRendererSceneVulkanTests, DirectionalShadowCandidatesStartFromSceneAndKe
 	EXPECT_EQ(Stats.ShadowMembershipPopcount, 3u);
 }
 
-TEST_F(FRendererSceneVulkanTests, ShadowRangesKeepSceneOrderAndDeferOnlyThreadBoundProviders)
+TEST_F(FRendererSceneTests, ShadowRangesKeepSceneOrderAndDeferOnlyThreadBoundProviders)
 {
 	using namespace Durin;
 	ASSERT_TRUE(IsTaskSchedulerRunning());
@@ -425,7 +425,7 @@ TEST_F(FRendererSceneVulkanTests, ShadowRangesKeepSceneOrderAndDeferOnlyThreadBo
 	FlushRenderingCommands();
 }
 
-TEST_F(FRendererSceneVulkanTests, ShadowGatherSharesOneTraversalAcrossLightsAndCascadeMasks)
+TEST_F(FRendererSceneTests, ShadowGatherSharesOneTraversalAcrossLightsAndCascadeMasks)
 {
 	FMeshTestScene Mesh;
 	auto& RenderData = Mesh.RenderData;
@@ -495,7 +495,7 @@ TEST_F(FRendererSceneVulkanTests, ShadowGatherSharesOneTraversalAcrossLightsAndC
 	EXPECT_EQ(Single.front()->GetId(), Durin::FPrimitiveComponentId(4));
 }
 
-TEST_F(FRendererSceneVulkanTests, PrimitiveMembershipOwnsClassificationBoundsAndFifoLifetime)
+TEST_F(FRendererSceneTests, PrimitiveMembershipOwnsClassificationBoundsAndFifoLifetime)
 {
 	FMeshTestScene Mesh;
 	auto& RenderData = Mesh.RenderData;
@@ -553,7 +553,7 @@ TEST_F(FRendererSceneVulkanTests, PrimitiveMembershipOwnsClassificationBoundsAnd
 	EXPECT_EQ(Scene.GetPrimitiveSceneInfos().size(), 1u);
 }
 
-TEST_F(FRendererSceneVulkanTests, VisibilityClassifiesOnceAndKeepsFallbacksVisible)
+TEST_F(FRendererSceneTests, VisibilityClassifiesOnceAndKeepsFallbacksVisible)
 {
 	Durin::FStaticMeshRenderData InvalidBoundsRenderData;
 	FMeshTestScene Mesh;
@@ -670,7 +670,7 @@ TEST_F(FRendererSceneVulkanTests, VisibilityClassifiesOnceAndKeepsFallbacksVisib
 	EXPECT_FALSE(Scene.GetPrimitiveFlagsCompact()[1].bVisible);
 }
 
-TEST_F(FRendererSceneVulkanTests, MainPassRelevanceFollowsProxyReplacementAndViewReuse)
+TEST_F(FRendererSceneTests, MainPassRelevanceFollowsProxyReplacementAndViewReuse)
 {
 	using namespace Durin;
 	FMeshTestScene Mesh;
@@ -705,7 +705,7 @@ TEST_F(FRendererSceneVulkanTests, MainPassRelevanceFollowsProxyReplacementAndVie
 	EXPECT_EQ(Result.Counts, FSceneViewVisibilityStatistics{});
 }
 
-TEST_F(FRendererSceneVulkanTests, VisibilityWordsPreservePackedOrderAcrossViewsAndRemoval)
+TEST_F(FRendererSceneTests, VisibilityWordsPreservePackedOrderAcrossViewsAndRemoval)
 {
 	using namespace Durin;
 	FMeshTestScene Mesh;
@@ -818,7 +818,7 @@ TEST_F(FRendererSceneVulkanTests, VisibilityWordsPreservePackedOrderAcrossViewsA
 	CheckMain();
 }
 
-TEST_F(FRendererSceneVulkanTests, ShadowGatherDependsOnPublicationAndSkipsNonCastersBeforeProjection)
+TEST_F(FRendererSceneTests, ShadowGatherDependsOnPublicationAndSkipsNonCastersBeforeProjection)
 {
 	using namespace Durin;
 	struct FProvider final : FParallelMeshBatchProvider
@@ -898,7 +898,7 @@ TEST_F(FRendererSceneVulkanTests, ShadowGatherDependsOnPublicationAndSkipsNonCas
 	}
 }
 
-TEST_F(FRendererSceneVulkanTests, RelevanceAdvancesWhileAnotherRangeIsGathering)
+TEST_F(FRendererSceneTests, RelevanceAdvancesWhileAnotherRangeIsGathering)
 {
 	using namespace Durin;
 	struct FImmutable final : FParallelMeshBatchProvider
@@ -970,7 +970,7 @@ TEST_F(FRendererSceneVulkanTests, RelevanceAdvancesWhileAnotherRangeIsGathering)
 	EXPECT_TRUE(Visible.CommandPackets.empty());
 }
 
-TEST_F(FRendererSceneVulkanTests, VisibilityPolicyAndSequentialViewsAreIndependent)
+TEST_F(FRendererSceneTests, VisibilityPolicyAndSequentialViewsAreIndependent)
 {
 	FMeshTestScene Mesh;
 	auto& RenderData = Mesh.RenderData;
@@ -1039,7 +1039,7 @@ TEST_F(FRendererSceneVulkanTests, VisibilityPolicyAndSequentialViewsAreIndepende
 	);
 }
 
-TEST_F(FRendererSceneVulkanTests, DirectionalLightProxyOutlivesPublisherAndUsesFifoRetirement)
+TEST_F(FRendererSceneTests, DirectionalLightProxyOutlivesPublisherAndUsesFifoRetirement)
 {
 	Durin::FSceneTestOwner SceneOwner;
 	Durin::FScene& Scene = *SceneOwner;
@@ -1081,8 +1081,7 @@ TEST_F(FRendererSceneVulkanTests, DirectionalLightProxyOutlivesPublisherAndUsesF
 
 TEST(FStoppedRenderQueueTests, ComponentPublicationRequiresCommandAdmission)
 {
-	Durin::Testing::FScopedRHIEnvironment Device(Durin::ERHIBackend::Vulkan,
-		Durin::ResolveRHIExecutionMode(std::getenv("DURIN_RHI_EXECUTION")));
+	Durin::Testing::FScopedRHIEnvironment Device(Durin::ERHIInitializationMode::Headless);
 	ASSERT_FALSE(Durin::IsRenderingThreadRunning());
 	EXPECT_DEATH_IF_SUPPORTED({
 		Durin::FRendererModule Factory;
@@ -1092,7 +1091,7 @@ TEST(FStoppedRenderQueueTests, ComponentPublicationRequiresCommandAdmission)
 		Level->SpawnActor<Durin::ADirectionalLightActor>("RejectedScenePublicationLight"); }, "");
 }
 
-TEST_F(FRendererSceneVulkanTests, LightRemovalCompactsSceneIndicesAndPreservesComponentIdentity)
+TEST_F(FRendererSceneTests, LightRemovalCompactsSceneIndicesAndPreservesComponentIdentity)
 {
 	Durin::FSceneTestOwner SceneOwner;
 	Durin::FScene& Scene = *SceneOwner;
@@ -1125,7 +1124,7 @@ TEST_F(FRendererSceneVulkanTests, LightRemovalCompactsSceneIndicesAndPreservesCo
 	EXPECT_EQ(Lights.front()->GetSceneIndex(), 0u);
 }
 
-TEST_F(FRendererSceneVulkanTests, PreparedLightsKeepStableTypeAndIdOrder)
+TEST_F(FRendererSceneTests, PreparedLightsKeepStableTypeAndIdOrder)
 {
 	for (const bool bReverse : {false, true})
 	{
@@ -1192,7 +1191,7 @@ TEST_F(FRendererSceneVulkanTests, PreparedLightsKeepStableTypeAndIdOrder)
 	}
 }
 
-TEST_F(FRendererSceneVulkanTests, PreparedLightsCullOnlyOutsideLocalInfluenceBounds)
+TEST_F(FRendererSceneTests, PreparedLightsCullOnlyOutsideLocalInfluenceBounds)
 {
 	Durin::FSceneTestOwner SceneOwner;
 	Durin::FScene& Scene = *SceneOwner;
@@ -1235,7 +1234,7 @@ TEST_F(FRendererSceneVulkanTests, PreparedLightsCullOnlyOutsideLocalInfluenceBou
 	EXPECT_EQ(Gather(0, true), (std::vector<uint64>{1, 3}));
 }
 
-TEST_F(FRendererSceneVulkanTests, SplineDeformationAndBoundsUpdateAtomicallyInTypedMembership)
+TEST_F(FRendererSceneTests, SplineDeformationAndBoundsUpdateAtomicallyInTypedMembership)
 {
 	FMeshTestScene Mesh;
 	auto& RenderData = Mesh.RenderData;
@@ -1297,7 +1296,7 @@ TEST_F(FRendererSceneVulkanTests, SplineDeformationAndBoundsUpdateAtomicallyInTy
 
 }
 
-TEST_F(FRendererSceneVulkanTests, CollectionSnapshotsDoNotMergeAcrossConsumersOrRemoval)
+TEST_F(FRendererSceneTests, CollectionSnapshotsDoNotMergeAcrossConsumersOrRemoval)
 {
     using namespace Durin;
     FSceneTestOwner SceneOwner;

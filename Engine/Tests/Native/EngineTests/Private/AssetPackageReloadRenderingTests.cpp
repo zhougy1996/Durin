@@ -145,7 +145,7 @@ auto SaveEvidence(std::string_view Name, const FByteBuffer& Pixels) -> void
 }
 }
 
-TEST(FAssetPackageReloadVulkanTests, DiscardRestoresRenderedWeatherAndVolumeFromDisk)
+TEST(FAssetPackageReloadRenderingTests, DiscardRestoresRenderedWeatherAndVolumeFromDisk)
 {
 	Testing::FScopedMountRegistryFixture Mounts;
 	Testing::RegisterMountPointForTests("/Engine/", FPaths::EngineContentDir());
@@ -154,7 +154,7 @@ TEST(FAssetPackageReloadVulkanTests, DiscardRestoresRenderedWeatherAndVolumeFrom
 	ASSERT_TRUE(RefreshAssetRegistry());
 	FModuleManager::Get().LoadModuleChecked("RenderCore");
 
-	Durin::Testing::FScopedRenderingEnvironment Rendering(Durin::ERHIBackend::Vulkan);
+	Durin::Testing::FScopedRenderingEnvironment Rendering;
 	auto& Renderer = Rendering.GetRenderer();
 	FReloadSceneEngine Engine;
 	Durin::Testing::FEngineTestEnvironment EngineEnv(&Engine);

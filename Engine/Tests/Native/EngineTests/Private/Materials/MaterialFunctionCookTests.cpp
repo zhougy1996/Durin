@@ -26,7 +26,6 @@
 TEST(FMaterialFunctionCookTests, NestedSurfaceReopensAndCooksFromTheMaterialRoot)
 {
 	using namespace Durin;
-	Testing::FScopedEnvironmentVariable Backend("DURIN_RHI_BACKEND", "vulkan");
 	FScopedOfflinePreparation Offline;
 	Testing::FNestedSurfaceFixture Fixture;
 	ASSERT_NO_FATAL_FAILURE(Fixture.Initialize());
@@ -187,7 +186,6 @@ TEST(FMaterialFunctionCookTests, StandardMaterialFixtureReopensWithFunctionAsset
 TEST(FMaterialFunctionCookTests, ReopensUVTransformCaller)
 {
 	using namespace Durin;
-	Testing::FScopedEnvironmentVariable Backend("DURIN_RHI_BACKEND", "vulkan");
 	FScopedOfflinePreparation Offline;
 	const auto Root = Testing::CreateTestFixtureDirectory("UVTransformCaller");
 	const auto Content = Root / "Content";
@@ -315,7 +313,6 @@ TEST(FMaterialFunctionCookTests, ReopensUVTransformCaller)
 TEST(FMaterialFunctionCookTests, ShippedCubeSkyReopensWithTheSameShaderIdentity)
 {
 	using namespace Durin;
-	Testing::FScopedEnvironmentVariable Backend("DURIN_RHI_BACKEND", "vulkan");
 	FScopedOfflinePreparation Offline;
 	const auto Root = Testing::CreateTestFixtureDirectory("CubeSkySubtract");
 	const auto Content = Root / "Content";
@@ -355,7 +352,6 @@ TEST(FMaterialFunctionCookTests, ShippedCubeSkyReopensWithTheSameShaderIdentity)
 TEST(FMaterialFunctionCookTests, ExistingWaterFunctionReopensTheSameCaller)
 {
 	using namespace Durin;
-	Testing::FScopedEnvironmentVariable Backend("DURIN_RHI_BACKEND", "vulkan");
 	FScopedOfflinePreparation Offline;
 	const auto Root = Testing::CreateTestFixtureDirectory("WaterFunctionCook");
 	const auto Content = Root / "Content";

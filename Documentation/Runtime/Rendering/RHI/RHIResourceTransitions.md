@@ -5,7 +5,7 @@ semantics, recorded command behavior, and the authoritative Vulkan state model.
 
 Modules: RHI, VulkanRHI, MetalRHI
 
-Last reviewed: 2026-12-24
+Last reviewed: 2026-12-27
 
 ## Portable Access Contract
 
@@ -212,13 +212,13 @@ off by default: the multi-queue plan's complex performance acceptance was waived
 which does not establish a performance benefit or authorize automatic activation.
 Support is not inferred from multi-queue availability.
 
-`VulkanQueueQualificationTests` requires actual event support, checks native
+On Win64, `VulkanQueueQualificationTests` requires event support, checks native
 `VkEvent` creation and retention after caller/replay references are released,
 and compares compute-written buffer ranges and images against full barriers in
 inline and threaded modes. Its RDG case spans native submission batches.
-SwiftShader supplies software-device Vulkan API correctness coverage on macOS;
-MoltenVK instead exercises the explicitly unsupported full-barrier fallback.
-Neither result establishes independent GPU queue overlap.
+macOS runs the Metal transition and scene suites. Historical SwiftShader and
+MoltenVK results cannot establish native Windows event support or independent
+GPU queue overlap.
 
 ## Validation identity and subresources
 

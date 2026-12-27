@@ -40,7 +40,7 @@ TEST(FStaticMeshRenderPreparationQualificationTests, SelectsCachedCommandsAcross
 	constexpr std::array ViewCenters{-128.0, 128.0};
 	ASSERT_EQ(GDynamicRHI, nullptr);
 	FModuleManager::Get().LoadModule("RenderCore");
-	Durin::Testing::FScopedRenderingEnvironment Rendering(Durin::ERHIBackend::Vulkan);
+	Durin::Testing::FScopedRenderingEnvironment Rendering;
 	auto& Renderer = Rendering.GetRenderer();
 
 	FSceneTestOwner Scene;

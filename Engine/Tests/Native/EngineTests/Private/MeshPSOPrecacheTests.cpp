@@ -1,5 +1,5 @@
 #include "EngineTestEnvironment.h"
-#include "VulkanRenderingTest.h"
+#include "RenderingTest.h"
 #include "RHIGlobals.h"
 #include "Materials/MaterialInstance.h"
 #include "Shader/MaterialShader.h"
@@ -40,7 +40,7 @@
 
 namespace
 {
-    class FMeshPSOPrecacheVulkanTests : public Durin::Testing::FVulkanRenderingTest
+    class FMeshPSOPrecacheTests : public Durin::Testing::FRenderingTest
     {
     protected:
         void SetUp() override
@@ -53,7 +53,7 @@ namespace
     };
 }
 
-TEST_F(FMeshPSOPrecacheVulkanTests, MeshPassDeclarationsReuseCanonicalDeviceLayout)
+TEST_F(FMeshPSOPrecacheTests, MeshPassDeclarationsReuseCanonicalDeviceLayout)
 {
     using namespace Durin; using namespace RendererPrivate;
     auto& Renderer = Rendering->GetRenderer();
@@ -88,7 +88,7 @@ TEST_F(FMeshPSOPrecacheVulkanTests, MeshPassDeclarationsReuseCanonicalDeviceLayo
     EXPECT_FALSE(PipelineStateCache::GetOrCreateVertexDeclaration(*Layout));
 }
 
-TEST_F(FMeshPSOPrecacheVulkanTests, GBufferCollectionSkipsMissingPermutationsWithoutCollectingDefault)
+TEST_F(FMeshPSOPrecacheTests, GBufferCollectionSkipsMissingPermutationsWithoutCollectingDefault)
 {
     using namespace Durin; using namespace RendererPrivate;
     auto& Renderer = Rendering->GetRenderer();
@@ -117,7 +117,7 @@ TEST_F(FMeshPSOPrecacheVulkanTests, GBufferCollectionSkipsMissingPermutationsWit
     }
 }
 
-TEST_F(FMeshPSOPrecacheVulkanTests, DefaultShadowShadersPreserveRequestedTwoSidedRaster)
+TEST_F(FMeshPSOPrecacheTests, DefaultShadowShadersPreserveRequestedTwoSidedRaster)
 {
     auto& Renderer = Rendering->GetRenderer();
     using namespace Durin; using namespace RendererPrivate;
@@ -151,7 +151,7 @@ TEST_F(FMeshPSOPrecacheVulkanTests, DefaultShadowShadersPreserveRequestedTwoSide
     EXPECT_NE(Reference.RasterizerState->GetInitializer().CullMode, ERHICullMode::None);
 }
 
-TEST_F(FMeshPSOPrecacheVulkanTests, RemovingPermutationRejoinsParentWithoutRetiringSharedRequests)
+TEST_F(FMeshPSOPrecacheTests, RemovingPermutationRejoinsParentWithoutRetiringSharedRequests)
 {
     auto& Renderer = Rendering->GetRenderer();
     Durin::Testing::FEngineTestEnvironment EngineEnv;
@@ -190,7 +190,7 @@ TEST_F(FMeshPSOPrecacheVulkanTests, RemovingPermutationRejoinsParentWithoutRetir
     EXPECT_EQ(Precache(*Child), Shared);
 }
 
-TEST_F(FMeshPSOPrecacheVulkanTests, ShaderReloadRetiresStaleCoverage)
+TEST_F(FMeshPSOPrecacheTests, ShaderReloadRetiresStaleCoverage)
 {
     auto& Renderer = Rendering->GetRenderer();
     using namespace Durin; using namespace RendererPrivate;
@@ -217,7 +217,7 @@ TEST_F(FMeshPSOPrecacheVulkanTests, ShaderReloadRetiresStaleCoverage)
     EXPECT_NE(Current, Original);
 }
 
-TEST_F(FMeshPSOPrecacheVulkanTests, HitProxyAloneDoesNotWarmMaterialPSOs)
+TEST_F(FMeshPSOPrecacheTests, HitProxyAloneDoesNotWarmMaterialPSOs)
 {
     auto& Renderer = Rendering->GetRenderer();
     using namespace Durin; using namespace RendererPrivate;
@@ -248,7 +248,7 @@ TEST_F(FMeshPSOPrecacheVulkanTests, HitProxyAloneDoesNotWarmMaterialPSOs)
     FlushRenderingCommands();
 }
 
-TEST_F(FMeshPSOPrecacheVulkanTests, CollectedInitializersCoverDrawStatesParticipationAndRequiredRoutes)
+TEST_F(FMeshPSOPrecacheTests, CollectedInitializersCoverDrawStatesParticipationAndRequiredRoutes)
 {
     auto& Renderer = Rendering->GetRenderer();
     using namespace Durin; using namespace RendererPrivate;

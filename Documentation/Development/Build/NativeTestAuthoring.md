@@ -1,6 +1,6 @@
 # Native Test Authoring
 
-Last reviewed: 2026-12-26
+Last reviewed: 2026-12-27
 
 This document defines native-test source ownership, target declarations,
 deployment, writable sandboxes, lifecycle isolation, and resource policy.
@@ -141,8 +141,8 @@ checked-in inputs. Use `RESOURCE_LOCKS` for shared resources.
 `PRIVATE_SOURCES` follows the ownership rules below;
 any required owner export definition must be explicit in `COMPILE_DEFINITIONS`.
 
-Use `EDITOR_ONLY` when a target
-requires editor services. In runtime-only configurations the same `SOURCES`
+Use `EDITOR_ONLY` for editor services and `WIN64_ONLY` for Win64 dependencies
+such as a native Vulkan device. On excluded configurations the same `SOURCES`
 list is registered as a configuration exclusion before dependency or data setup;
 no duplicate source list is needed. Other platform admission guards remain
 explicit at the call site.
@@ -418,9 +418,10 @@ a subsystem twice when its production module already owns the registration.
   Clear any immediate-list pipeline bound to a case-local recording context
   and flush while that context is still alive.
 - Use `FScopedRHIEnvironment` from `NativeRHIEnvironment.h` for an
-  exclusive device. Pass the initialization mode to use host settings, or
-  specify the backend and execution mode directly. Reserve the startup
-  callback for custom initialization. Both modes reuse a running scheduler
+  exclusive device. Hardware tests use Metal on macOS and Vulkan on Windows.
+  A conflicting backend override fails before startup. Pass the initialization
+  mode to inherit execution settings or select the execution mode explicitly.
+  Reserve the startup callback for custom initialization. Both modes reuse a running scheduler
   or start one for the device lifetime. For custom workers, declare a task
   scope before the device or rendering environment.
 - Material PSO tests using a Renderer share its Engine request manager.
@@ -458,7 +459,7 @@ a subsystem twice when its production module already owns the registration.
   for a fresh threaded device with validation forced on in every build.
 - Use `FScopedRenderingEnvironment` from `NativeRenderingEnvironment.h`
   for hardware drawing. Request `GetRenderer()` only for scenes that need it.
-  In EngineTests, `FVulkanRenderingTest` keeps the renderer for the suite
+  In EngineTests, `FRenderingTest` keeps the renderer for the suite
   and flushes queued scene releases after each case. Restore any changed
   preparation settings before the next case. Call `ReleaseRenderer()` to
   observe shutdown with a live device or before a test releases device

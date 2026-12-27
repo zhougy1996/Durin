@@ -170,7 +170,7 @@ its own filter convention, scene budgets and render graph.
 Use small deterministic GPU fixtures for roughness endpoints, face orientation,
 energy under constant radiance, capture coverage and screen misses. Keep
 `RendererSceneContractTests` publication and stale-work checks and
-`SkyBoxVulkanIntegrationTests` GPU lifetime coverage. Replace duplicated binding
+`SkyBoxIntegrationTests` GPU lifetime coverage. Replace duplicated binding
 and formula assertions in material and water tests with shared output checks
 plus one integration case per distinct pass. Retain GBuffer round-trip coverage.
 Remove old shader branches and update owning contracts in the migrating plan.

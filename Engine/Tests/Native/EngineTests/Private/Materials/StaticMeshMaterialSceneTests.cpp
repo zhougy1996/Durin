@@ -1,4 +1,4 @@
-#include "VulkanRenderingTest.h"
+#include "RenderingTest.h"
 #include "NativeDObjectTestSupport.h"
 #include "Editor/EditorTransactionTestSupport.h"
 #include "Asset/Load.h"
@@ -8,9 +8,9 @@
 #include "StaticMesh/StaticMeshMaterialBinding.h"
 #include "StaticMeshMaterialTestFixture.h"
 
-using FStaticMeshSceneVulkanTests = Durin::Testing::FVulkanRenderingTest;
+using FStaticMeshSceneTests = Durin::Testing::FRenderingTest;
 
-TEST_F(FStaticMeshSceneVulkanTests, FixedRowAssignmentRoundTripsByIndex)
+TEST_F(FStaticMeshSceneTests, FixedRowAssignmentRoundTripsByIndex)
 {
 	FRenderSceneHarness Harness;
 	const std::filesystem::path Root = Durin::Testing::GetTestWorkDirectory() / "StaticMeshSlotEndToEnd";

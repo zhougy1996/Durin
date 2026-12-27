@@ -1,13 +1,13 @@
-#include "VulkanRenderingTest.h"
+#include "RenderingTest.h"
 #include "Materials/MaterialRenderProxy.h"
 #include "Rendering/StaticMeshSceneProxy.h"
 #include "RenderingThread.h"
 #include "SceneTestAccess.h"
-#include "StaticMeshRenderPreparationTestSupport.h"
+#include "StaticMeshRenderDataTestSupport.h"
 
-using FRendererSceneVulkanTests = Durin::Testing::FVulkanRenderingTest;
+using FRendererSceneTests = Durin::Testing::FRenderingTest;
 
-TEST_F(FRendererSceneVulkanTests, ResourceFreeSceneUpdatesPreserveDirtyStaticCommands)
+TEST_F(FRendererSceneTests, ResourceFreeSceneUpdatesPreserveDirtyStaticCommands)
 {
     using namespace Durin;
     auto Data = Tests::Preparation::MakeRenderData();
@@ -33,7 +33,7 @@ TEST_F(FRendererSceneVulkanTests, ResourceFreeSceneUpdatesPreserveDirtyStaticCom
     FlushRenderingCommands();
 }
 
-TEST_F(FRendererSceneVulkanTests, DetachReleasesRepeatedSlotsBeforeFirstSceneUpdate)
+TEST_F(FRendererSceneTests, DetachReleasesRepeatedSlotsBeforeFirstSceneUpdate)
 {
     using namespace Durin;
     FSceneTestOwner Scene;

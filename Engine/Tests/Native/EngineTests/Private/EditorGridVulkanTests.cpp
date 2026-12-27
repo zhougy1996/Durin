@@ -90,7 +90,7 @@ namespace Durin
 			FModuleManager::Get().LoadModuleChecked("Engine");
 			FModuleManager::Get().LoadModuleChecked("RenderCore");
 			ASSERT_TRUE(InitializeApplicationCore());
-			Rendering.emplace(ERHIBackend::Vulkan, ERHIInitializationMode::Windowed);
+			Rendering.emplace(ERHIInitializationMode::Windowed);
 		}
 
 		static auto TearDownTestSuite() -> void

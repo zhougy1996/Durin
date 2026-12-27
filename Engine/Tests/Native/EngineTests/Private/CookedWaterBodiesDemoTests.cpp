@@ -1,5 +1,3 @@
-#pragma once
-
 #include "WaterBodiesDemoQualification.h"
 #include "Async/AsyncFileHandle.h"
 #include "Asset/CookedMeshLoadManager.h"
@@ -18,7 +16,7 @@ namespace Durin::Testing
 	static TTestEnvironments<FGameThreadTaskEnvironment, FWaterFileIOEnvironment, FAssetEnvironment> Environments;
 }
 
-static auto QualifyCookedWaterBodiesDemo(Durin::ERHIBackend Backend, Durin::EShaderTargetPlatform Platform) -> void
+TEST(FCookedWaterBodiesDemoTests, LoadsAndDrawsTheSandboxWaterBodies)
 {
 	using namespace Durin;
 	const auto* Directory = std::getenv("DURIN_WATER_DEMO_COOK_DIR");
@@ -32,11 +30,11 @@ static auto QualifyCookedWaterBodiesDemo(Durin::ERHIBackend Backend, Durin::ESha
 	Testing::FScopedMountRegistryFixture Mounts(MountDefinitions);
 	ASSERT_TRUE(Mounts.IsValid()) << Mounts.GetError();
 	ASSERT_NE(FModuleManager::Get().LoadModule("Water"), nullptr);
-	const auto ShaderData = InitializeShaderData(FShaderDataConfiguration::Cooked(Content, Platform));
+	const auto ShaderData = InitializeShaderData(FShaderDataConfiguration::Cooked(Content, ToShaderTargetPlatform(GetHostCookPlatform()).value()));
 	ASSERT_TRUE(ShaderData) << (ShaderData ? "" : ShaderData.error());
 	const std::shared_ptr<void> ShaderCleanup(nullptr, [](void*) { ShutdownShaderData(); });
 	FModuleManager::Get().LoadModuleChecked("RenderCore");
-	Durin::Testing::FScopedRenderingEnvironment Rendering(Backend);
+	Durin::Testing::FScopedRenderingEnvironment Rendering;
 	auto& Renderer = Rendering.GetRenderer();
 	Testing::FScopedAssetRuntimeForTests Runtime;
 	ASSERT_TRUE(Runtime.RestartCooked(Cook));

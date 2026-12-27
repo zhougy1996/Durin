@@ -56,7 +56,7 @@ namespace Durin::VulkanRHI
 		auto CheckNativeComputeWait(const char* Policy, bool bSameFamily, std::optional<bool> TransferSync2 = {}, bool bRHITransfer = false, bool bThreaded = false, bool bFinite = false) -> void
 		{
 			Testing::FScopedEnvironmentVariable QueueOverride("DURIN_VULKAN_COMPUTE_QUEUE", Policy);
-			Testing::FScopedRHIEnvironment Environment(ERHIBackend::Vulkan, bThreaded ? ERHIExecutionMode::Threaded : ERHIExecutionMode::Inline);
+			Testing::FScopedRHIEnvironment Environment(bThreaded ? ERHIExecutionMode::Threaded : ERHIExecutionMode::Inline);
 			::Durin::Testing::RunOnRHIRenderingThreadForTests([&] {
 				const auto& Queues = GDynamicRHI->RHIGetQueueCapabilities();
 				if (Queues.Compute == Queues.Graphics) GTEST_SKIP() << "Requested independent compute topology unavailable: " << Policy;
@@ -356,7 +356,7 @@ namespace Durin::VulkanRHI
 		for (const char* Policy : {"on", "off"})
 		{
 			Testing::FScopedEnvironmentVariable Override("DURIN_VULKAN_SUBMISSION_THREAD", Policy);
-			Testing::FScopedRHIEnvironment Environment(ERHIBackend::Vulkan, ERHIExecutionMode::Threaded);
+			Testing::FScopedRHIEnvironment Environment(ERHIExecutionMode::Threaded);
 			Testing::RunOnRHIRenderingThreadForTests([&] {
 				auto& Device = *GetVulkanDeviceForTest(FVulkanDynamicRHI::Get());
 				const bool Enabled = Device.SupportsTimelineSemaphores() && std::string_view(Policy) == "on";
@@ -457,7 +457,7 @@ namespace Durin::VulkanRHI
 	TEST(FVulkanCompletionIntegrationTests, DriverDrainRetiresAcceptedPrefixAndCancelsMissingWait)
 	{
 		Testing::FScopedEnvironmentVariable Worker("DURIN_VULKAN_SUBMISSION_THREAD", "on");
-		Testing::FScopedRHIEnvironment Environment(ERHIBackend::Vulkan, ERHIExecutionMode::Threaded);
+		Testing::FScopedRHIEnvironment Environment(ERHIExecutionMode::Threaded);
 		Testing::RunOnRHIRenderingThreadForTests([&] {
 			auto& Device = *GetVulkanDeviceForTest(FVulkanDynamicRHI::Get());
 			// A direct handoff also reports unresolved work at the backend drain.
@@ -487,7 +487,7 @@ namespace Durin::VulkanRHI
 	{
 		Testing::FScopedEnvironmentVariable Worker("DURIN_VULKAN_SUBMISSION_THREAD", "on");
 		Testing::FScopedEnvironmentVariable Queues("DURIN_VULKAN_COMPUTE_QUEUE", "auto");
-		Testing::FScopedRHIEnvironment Environment(ERHIBackend::Vulkan, ERHIExecutionMode::Threaded);
+		Testing::FScopedRHIEnvironment Environment(ERHIExecutionMode::Threaded);
 		if (!GDynamicRHI->RHIGetQueueCapabilities().HasIndependentComputeQueue())
 			GTEST_SKIP() << "Independent compute queue unavailable";
 		Testing::RunOnRHIRenderingThreadForTests([] {
@@ -522,7 +522,7 @@ namespace Durin::VulkanRHI
 	TEST(FVulkanCompletionIntegrationTests, EndOfPipeEnqueueDoesNotJoinSubmissionThread)
 	{
 		Testing::FScopedEnvironmentVariable Worker("DURIN_VULKAN_SUBMISSION_THREAD", "on");
-		Testing::FScopedRHIEnvironment Environment(ERHIBackend::Vulkan, ERHIExecutionMode::Threaded);
+		Testing::FScopedRHIEnvironment Environment(ERHIExecutionMode::Threaded);
 		Testing::RunOnRHIRenderingThreadForTests([] {
 			auto& Device = *GetVulkanDeviceForTest(FVulkanDynamicRHI::Get());
 			auto& Coordinator = Device.GetSubmissionCoordinator();
@@ -560,7 +560,7 @@ namespace Durin::VulkanRHI
 	TEST(FVulkanCompletionIntegrationTests, ReadbackCopiesOutliveTheExecutorFence)
 	{
 		Testing::FScopedEnvironmentVariable Worker("DURIN_VULKAN_SUBMISSION_THREAD", "on");
-		Testing::FScopedRHIEnvironment Environment(ERHIBackend::Vulkan, ERHIExecutionMode::Threaded);
+		Testing::FScopedRHIEnvironment Environment(ERHIExecutionMode::Threaded);
 		Testing::RunOnRHIRenderingThreadForTests([&] {
 			auto& Device = *GetVulkanDeviceForTest(FVulkanDynamicRHI::Get());
 			if (!Device.GetSubmissionCoordinator().UsesSubmissionThread()) GTEST_SKIP() << "No submission thread";
@@ -631,7 +631,7 @@ namespace Durin::VulkanRHI
 	TEST(FVulkanCompletionIntegrationTests, SubmissionFailureCancelsUnacceptedPayloadsAndRecovers)
 	{
 		Testing::FScopedEnvironmentVariable Worker("DURIN_VULKAN_SUBMISSION_THREAD", "on");
-		Testing::FScopedRHIEnvironment Environment(ERHIBackend::Vulkan, ERHIExecutionMode::Threaded);
+		Testing::FScopedRHIEnvironment Environment(ERHIExecutionMode::Threaded);
 		Testing::RunOnRHIRenderingThreadForTests([&] {
 			auto& Device = *GetVulkanDeviceForTest(FVulkanDynamicRHI::Get());
 			if (!Device.GetSubmissionCoordinator().UsesSubmissionThread()) GTEST_SKIP() << "No submission thread";
@@ -689,7 +689,7 @@ namespace Durin::VulkanRHI
 	{
 		Testing::FScopedEnvironmentVariable Worker("DURIN_VULKAN_SUBMISSION_THREAD", "on");
 		Testing::FScopedEnvironmentVariable Queues("DURIN_VULKAN_COMPUTE_QUEUE", "auto");
-		Testing::FScopedRHIEnvironment Environment(ERHIBackend::Vulkan, ERHIExecutionMode::Threaded);
+		Testing::FScopedRHIEnvironment Environment(ERHIExecutionMode::Threaded);
 		if (!GDynamicRHI->RHIGetQueueCapabilities().HasIndependentComputeQueue())
 			GTEST_SKIP() << "Independent compute queue unavailable";
 		Testing::RunOnRHIRenderingThreadForTests([&] {
@@ -736,7 +736,7 @@ namespace Durin::VulkanRHI
 	{
 		Testing::FScopedEnvironmentVariable Worker("DURIN_VULKAN_SUBMISSION_THREAD", "on");
 		Testing::FScopedEnvironmentVariable Queues("DURIN_VULKAN_COMPUTE_QUEUE", "auto");
-		Testing::FScopedRHIEnvironment Environment(ERHIBackend::Vulkan, ERHIExecutionMode::Threaded);
+		Testing::FScopedRHIEnvironment Environment(ERHIExecutionMode::Threaded);
 		if (!GDynamicRHI->RHIGetQueueCapabilities().HasIndependentComputeQueue())
 			GTEST_SKIP() << "Independent compute queue unavailable";
 		Testing::RunOnRHIRenderingThreadForTests([&] {
@@ -840,7 +840,7 @@ namespace Durin::VulkanRHI
 	{
 		Testing::FScopedEnvironmentVariable Worker("DURIN_VULKAN_SUBMISSION_THREAD", "on");
 		Testing::FScopedEnvironmentVariable Queues("DURIN_VULKAN_COMPUTE_QUEUE", "auto");
-		Testing::FScopedRHIEnvironment Environment(ERHIBackend::Vulkan, ERHIExecutionMode::Threaded);
+		Testing::FScopedRHIEnvironment Environment(ERHIExecutionMode::Threaded);
 		if (!GDynamicRHI->RHIGetQueueCapabilities().HasIndependentComputeQueue())
 			GTEST_SKIP() << "Independent compute queue unavailable";
 		Testing::RunOnRHIRenderingThreadForTests([&] {
@@ -937,7 +937,7 @@ namespace Durin::VulkanRHI
 		Testing::FScopedEnvironmentVariable QueueOverride("DURIN_VULKAN_COMPUTE_QUEUE", "auto");
 		for (auto Mode : {ERHIExecutionMode::Inline, ERHIExecutionMode::Threaded})
 		{
-			Testing::FScopedRHIEnvironment Environment(ERHIBackend::Vulkan, Mode);
+			Testing::FScopedRHIEnvironment Environment(Mode);
 			if (!GDynamicRHI->RHIGetQueueCapabilities().HasIndependentComputeQueue())
 				GTEST_SKIP() << "Independent compute queue unavailable";
 			Testing::RunOnRHIRenderingThreadForTests([&] {
@@ -1002,7 +1002,7 @@ namespace Durin::VulkanRHI
 		{
 			SCOPED_TRACE(Policy);
 			Testing::FScopedEnvironmentVariable Override("DURIN_VULKAN_MINIMAL_SUBMITS", Policy);
-			Testing::FScopedRHIEnvironment Environment(ERHIBackend::Vulkan, Mode);
+			Testing::FScopedRHIEnvironment Environment(Mode);
 			Testing::RunOnRHIRenderingThreadForTests([&] {
 				GCommandListExecutor.ExecuteSynchronousOperation(false, [&] {
 					auto& Device = *GetVulkanDeviceForTest(FVulkanDynamicRHI::Get());
@@ -1140,7 +1140,7 @@ namespace Durin::VulkanRHI
 		Testing::FScopedEnvironmentVariable Events("DURIN_VULKAN_SPLIT_BARRIERS", "0");
 		for (const auto Mode : {ERHIExecutionMode::Inline, ERHIExecutionMode::Threaded})
 		{
-			Testing::FScopedRHIEnvironment Environment(ERHIBackend::Vulkan, Mode);
+			Testing::FScopedRHIEnvironment Environment(Mode);
 			const auto& Queues = GDynamicRHI->RHIGetQueueCapabilities();
 			if (!Queues.HasIndependentComputeQueue()) GTEST_SKIP() << "Independent compute unavailable";
 			Testing::RunOnRHIRenderingThreadForTests([&] {
@@ -1183,7 +1183,7 @@ namespace Durin::VulkanRHI
 		Testing::FScopedEnvironmentVariable QueueOverride("DURIN_VULKAN_COMPUTE_QUEUE", "auto");
 		for (const auto Mode : {ERHIExecutionMode::Inline, ERHIExecutionMode::Threaded})
 		{
-			Testing::FScopedRHIEnvironment Environment(ERHIBackend::Vulkan, Mode);
+			Testing::FScopedRHIEnvironment Environment(Mode);
 			const auto& Queues = GDynamicRHI->RHIGetQueueCapabilities();
 			if (!Queues.HasIndependentComputeQueue()) GTEST_SKIP() << "Independent compute queue unavailable";
 			Testing::RunOnRHIRenderingThreadForTests([&] {
@@ -1285,7 +1285,7 @@ namespace Durin::VulkanRHI
 		Testing::FScopedEnvironmentVariable Events("DURIN_VULKAN_SPLIT_BARRIERS", "0");
 		for (const auto Mode : {ERHIExecutionMode::Inline, ERHIExecutionMode::Threaded})
 		{
-			Testing::FScopedRHIEnvironment Environment(ERHIBackend::Vulkan, Mode);
+			Testing::FScopedRHIEnvironment Environment(Mode);
 			const auto& Queues = GDynamicRHI->RHIGetQueueCapabilities();
 			if (!Queues.HasIndependentComputeQueue()) GTEST_SKIP() << "Independent compute queue unavailable";
 			ASSERT_FALSE(Queues.bSplitBarriers);
@@ -1344,7 +1344,7 @@ namespace Durin::VulkanRHI
 		{
 			Testing::FScopedEnvironmentVariable QueueOverride("DURIN_VULKAN_COMPUTE_QUEUE", Policy);
 			Testing::FScopedEnvironmentVariable Events("DURIN_VULKAN_SPLIT_BARRIERS", "0");
-			Testing::FScopedRHIEnvironment Environment(ERHIBackend::Vulkan, ERHIExecutionMode::Inline);
+			Testing::FScopedRHIEnvironment Environment(ERHIExecutionMode::Inline);
 			Testing::RunOnRHIRenderingThreadForTests([&] {
 				const auto& Queues = GDynamicRHI->RHIGetQueueCapabilities();
 				constexpr auto G = ERHIPipeline::Graphics;
@@ -1390,7 +1390,7 @@ namespace Durin::VulkanRHI
 	TEST(FVulkanCompletionIntegrationTests, DiscardingExecutionProducerRejectsConsumerBeforeSubmit)
 	{
 		Testing::FScopedEnvironmentVariable QueueOverride("DURIN_VULKAN_COMPUTE_QUEUE", "auto");
-		Testing::FScopedRHIEnvironment Environment(ERHIBackend::Vulkan, ERHIExecutionMode::Inline);
+		Testing::FScopedRHIEnvironment Environment(ERHIExecutionMode::Inline);
 		const auto& Queues = GDynamicRHI->RHIGetQueueCapabilities();
 		if (!Queues.HasIndependentComputeQueue()) GTEST_SKIP() << "Independent compute queue unavailable";
 		Testing::RunOnRHIRenderingThreadForTests([&] {
@@ -1426,7 +1426,7 @@ namespace Durin::VulkanRHI
 		for (const char* Mode : {"inline", "threaded"})
 		{
 			SCOPED_TRACE(Mode);
-			Testing::FScopedRHIEnvironment Environment(ERHIBackend::Vulkan, ResolveRHIExecutionMode(Mode));
+			Testing::FScopedRHIEnvironment Environment(ResolveRHIExecutionMode(Mode));
 			const auto& Queues = GDynamicRHI->RHIGetQueueCapabilities();
 			if (Queues.Compute == Queues.Graphics) GTEST_SKIP() << "Independent compute queue unavailable";
 			::Durin::Testing::RunOnRHIRenderingThreadForTests([&] {
@@ -1512,7 +1512,7 @@ namespace Durin::VulkanRHI
 		{
 			SCOPED_TRACE(Policy);
 			Testing::FScopedEnvironmentVariable QueueOverride("DURIN_VULKAN_COMPUTE_QUEUE", Policy);
-			Testing::FScopedRHIEnvironment Environment(ERHIBackend::Vulkan, ERHIExecutionMode::Inline);
+			Testing::FScopedRHIEnvironment Environment(ERHIExecutionMode::Inline);
 			Testing::RunOnRHIRenderingThreadForTests([&] {
 				const auto& Queues = GDynamicRHI->RHIGetQueueCapabilities();
 				auto& Commands = FRHICommandListImmediate::Get();
@@ -1571,7 +1571,7 @@ namespace Durin::VulkanRHI
 	TEST(FVulkanCompletionIntegrationTests, DelayedResourceAcquirePinsTheReleasedGenerationAcrossRename)
 	{
 		Testing::FScopedEnvironmentVariable QueueOverride("DURIN_VULKAN_COMPUTE_QUEUE", "dedicated");
-		Testing::FScopedRHIEnvironment Environment(ERHIBackend::Vulkan, ERHIExecutionMode::Threaded);
+		Testing::FScopedRHIEnvironment Environment(ERHIExecutionMode::Threaded);
 		const auto& Queues = GDynamicRHI->RHIGetQueueCapabilities();
 		if (!Queues.HasIndependentComputeQueue()) GTEST_SKIP() << "Dedicated compute unavailable";
 		Testing::RunOnRHIRenderingThreadForTests([&] {
@@ -1644,7 +1644,7 @@ namespace Durin::VulkanRHI
 		{
 			SCOPED_TRACE(Mode);
 			Testing::FScopedEnvironmentVariable Override("DURIN_VULKAN_INTERRUPT_THREAD", Mode);
-			Testing::FScopedRHIEnvironment Environment(ERHIBackend::Vulkan, ERHIExecutionMode::Threaded);
+			Testing::FScopedRHIEnvironment Environment(ERHIExecutionMode::Threaded);
 			Testing::RunOnRHIRenderingThreadForTests([&] {
 				GCommandListExecutor.ExecuteSynchronousOperation(false, [&] {
 					const auto* Device = GetVulkanDeviceForTest(FVulkanDynamicRHI::Get());
@@ -1657,7 +1657,7 @@ namespace Durin::VulkanRHI
 	TEST(FVulkanCompletionIntegrationTests, FenceFallbackRetiresIndividualPayloads)
 	{
 		Testing::FScopedEnvironmentVariable DisableTimeline("DURIN_VULKAN_TIMELINE_SEMAPHORES", "off");
-		Testing::FScopedRHIEnvironment Environment(ERHIBackend::Vulkan, ERHIExecutionMode::Inline);
+		Testing::FScopedRHIEnvironment Environment(ERHIExecutionMode::Inline);
 		Testing::RunOnRHIRenderingThreadForTests([] {
 			ASSERT_FALSE(GetVulkanDeviceForTest(FVulkanDynamicRHI::Get())->SupportsTimelineSemaphores());
 			const auto Result = TestVulkanSubmissionBoundary();

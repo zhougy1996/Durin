@@ -1,3 +1,29 @@
+set(_vulkan_integration_sources
+	Private/VulkanRHIIntegrationTests/TestEnvironment.cpp
+	Private/VulkanRHITestEnvironment.cpp
+	Private/VulkanTestSupport.cpp
+	Private/VulkanStartupTests.cpp
+	Private/VulkanDiagnosticsTests.cpp
+	Private/VulkanResourceCreationTests.cpp
+	Private/VulkanPipelineCacheTests.cpp
+	Private/VulkanPublicRHIConformanceTests.cpp
+	Private/VulkanMemoryPolicyTests.cpp
+	Private/VulkanTextureSamplingTests.cpp
+	Private/VulkanSharedReadTests.cpp
+	Private/VulkanResourceTransitionTests.cpp
+	Private/VulkanSwapchainSelectionTests.cpp
+)
+if(NOT WIN32)
+	durin_exclude_native_test_sources(
+		${_vulkan_integration_sources}
+		Private/VulkanQueueQualificationTests.cpp
+		Private/VulkanAsyncComputeQualificationTests.cpp
+		Private/VulkanSubmissionQualificationTests.cpp
+		Private/VulkanCreationQualificationTests.cpp
+	)
+	return()
+endif()
+
 add_library(VulkanRHITestSupport STATIC EXCLUDE_FROM_ALL
 	"${CMAKE_SOURCE_DIR}/Engine/Tests/VulkanRHITestSupport/VulkanDeviceTestSupport.cpp"
 )
@@ -37,49 +63,17 @@ durin_add_native_test(VulkanAsyncComputeQualificationTests
     TIMEOUT 600
 )
 
-set(_vulkan_integration_sources
-	Private/VulkanRHIIntegrationTests/TestEnvironment.cpp
-	Private/VulkanRHITestEnvironment.cpp
-	Private/VulkanTestSupport.cpp
-	Private/VulkanStartupTests.cpp
-	Private/VulkanDiagnosticsTests.cpp
-	Private/VulkanResourceCreationTests.cpp
-	Private/VulkanPipelineCacheTests.cpp
-	Private/VulkanPublicRHIConformanceTests.cpp
-	Private/VulkanMemoryPolicyTests.cpp
-	Private/VulkanTextureSamplingTests.cpp
-	Private/VulkanSharedReadTests.cpp
-	Private/VulkanResourceTransitionTests.cpp
-	Private/VulkanSwapchainSelectionTests.cpp
-)
-# These fixtures compile authored shaders and need an application host on macOS.
-if(NOT DURIN_WITH_EDITOR OR (APPLE AND NOT DURIN_ENABLE_APPLICATION_TESTS))
-	durin_exclude_native_test_sources(
-		${_vulkan_integration_sources}
-		Private/VulkanCreationQualificationTests.cpp
-	)
+if(NOT DURIN_WITH_EDITOR)
+	durin_exclude_native_test_sources(${_vulkan_integration_sources} Private/VulkanCreationQualificationTests.cpp)
 	return()
 endif()
 
-set(_durin_vulkan_rhi_options)
-if(APPLE)
-	# MoltenVK hardware execution is part of the surface-qualified M3 gate. Keep
-	# the target buildable on macOS, but out of the ordinary non-GPU aggregate.
-	set(_durin_vulkan_rhi_options KIND qualification EXECUTION_HOST application)
-endif()
-set(_durin_vulkan_platform_libraries)
-if(WIN32)
-	set(_durin_vulkan_platform_libraries dxgi)
-endif()
-
 durin_add_native_test(VulkanRHIIntegrationTests
-	${_durin_vulkan_rhi_options}
 	DOMAINS renderer viewport
 	MODULES rendercore shaderbuild rhi vulkan-rhi
 	BACKENDS vulkan
 	PROCESSORS 8
 	TIMEOUT 900
-	${_durin_shader_compiler_options}
 	PRIVATE_SOURCE_OWNER ShaderBuild
 	SOURCES
 		${_vulkan_integration_sources}
@@ -119,7 +113,6 @@ durin_add_native_test(VulkanCreationQualificationTests
 	BACKENDS vulkan
 	PROCESSORS 8
 	TIMEOUT 900
-	${_durin_shader_compiler_options}
 	PRIVATE_SOURCE_OWNER ShaderBuild
 	SOURCES
 		Private/VulkanCreationQualificationTests.cpp
@@ -140,7 +133,7 @@ durin_add_native_test(VulkanCreationQualificationTests
 		VulkanRHITestSupport
 		Vulkan::Vulkan
 		Slang_Imported
-		${_durin_vulkan_platform_libraries}
+		dxgi
 	RESOURCE_LOCKS "durin-gpu;durin-rhi-lifecycle"
 	DATA_DIRECTORIES
 		"${CMAKE_CURRENT_SOURCE_DIR}/Data"

@@ -249,7 +249,6 @@ namespace Durin
 	class FShaderReflectionTests : public ::testing::Test
 	{
 	protected:
-		Testing::FScopedEnvironmentVariable Backend{"DURIN_RHI_BACKEND", "vulkan"};
 	};
 
 	TEST(FShaderSourcePolicyTests, FixedLocationsRequireExactBoundaryExceptions)

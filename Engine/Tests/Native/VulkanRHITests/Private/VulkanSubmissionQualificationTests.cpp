@@ -113,7 +113,7 @@ namespace Durin::VulkanRHI
 		Testing::FScopedEnvironmentVariable Validation("DURIN_RHI_VALIDATION", "off");
 		FScopedVulkanValidationTestConfig Config;
 		ASSERT_TRUE(Config.Set("off"));
-		Testing::FScopedRHIEnvironment Environment(ERHIBackend::Vulkan, ERHIExecutionMode::Threaded);
+		Testing::FScopedRHIEnvironment Environment(ERHIExecutionMode::Threaded);
 		ASSERT_FALSE(RHIValidation::IsEnabled());
 		if (!GDynamicRHI->RHIGetQueueCapabilities().SupportsSharedResourceReads())
 			GTEST_SKIP() << "Requires independent same-family queues";
@@ -177,7 +177,7 @@ namespace Durin::VulkanRHI
 		Testing::FScopedEnvironmentVariable Validation("DURIN_RHI_VALIDATION", "off");
 		FScopedVulkanValidationTestConfig Config;
 		ASSERT_TRUE(Config.Set("off"));
-		Testing::FScopedRHIEnvironment Environment(ERHIBackend::Vulkan, ERHIExecutionMode::Threaded);
+		Testing::FScopedRHIEnvironment Environment(ERHIExecutionMode::Threaded);
 		Testing::RunOnRHIRenderingThreadForTests([&] {
 			auto* Device = GetVulkanDeviceForTest(FVulkanDynamicRHI::Get());
 			ASSERT_TRUE(Device && Device->GetSubmissionCoordinator().UsesSubmissionThread());

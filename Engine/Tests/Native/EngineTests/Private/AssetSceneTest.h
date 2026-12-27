@@ -1,12 +1,12 @@
 #pragma once
 
-#include "VulkanRenderingTest.h"
+#include "RenderingTest.h"
 #include "Asset/AssetCompilingManager.h"
 #include "DObject/ObjectLifecycle.h"
 
 namespace Durin::Testing
 {
-	class FAssetSceneVulkanTest : public FVulkanRenderingTest
+	class FAssetSceneTest : public FRenderingTest
 	{
 	protected:
 		static void TearDownTestSuite()
@@ -14,7 +14,7 @@ namespace Durin::Testing
 			// Preview worlds can load standalone assets that own device resources.
 			FAssetCompilingManager::Get().FinishAllCompilation();
 			CollectGarbage(EObjectFlags::NoFlags);
-			FVulkanRenderingTest::TearDownTestSuite();
+			FRenderingTest::TearDownTestSuite();
 		}
 	};
 }

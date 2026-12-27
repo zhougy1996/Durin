@@ -547,22 +547,21 @@ durin_add_native_test(MaterialRuntimeTests
 	EDITOR_ONLY
 )
 
-durin_add_native_test(MaterialSceneVulkanTests
-	${_durin_vulkan_test_options}
+durin_add_native_test(MaterialSceneTests
 	DOMAINS material material-runtime material-editor-interaction
-	MODULES engine material-editor renderer asset-tools asset-forge-builtins static-mesh-build vulkan-rhi
+	MODULES engine material-editor renderer asset-tools asset-forge-builtins static-mesh-build ${_native_backend}-rhi
 	PRIVATE_SOURCE_OWNER MaterialEditor
-	BACKENDS vulkan
+	BACKENDS ${_native_backend}
 	TIMEOUT 600
 	SOURCES
-		Private/Materials/MaterialSceneVulkanEnvironment.cpp
-		Private/Materials/MaterialSceneVulkanTests.cpp
+		Private/Materials/MaterialSceneEnvironment.cpp
+		Private/Materials/MaterialSceneTests.cpp
 		Private/Materials/MaterialRenderProxyTests.cpp
 		Private/Materials/MaterialPreviewTests.cpp
 	PRIVATE_SOURCES
 		${_durin_material_editor_private}/Widgets/MaterialPreview.cpp
 		${_durin_material_editor_private}/Settings/MaterialEditorProfileSettings.cpp
-	RUNTIME_ONLY_TARGETS TextureCompressor VulkanRHI
+	RUNTIME_ONLY_TARGETS TextureCompressor ${_native_rhi}
 	INCLUDE_DIRECTORIES ${_material_interaction_includes}
 	LIBRARIES ${_material_interaction_libraries}
 	DATA_DIRECTORIES ${DURIN_PROJECT_ROOT_DIR}/Tests/Data/AssetImport ${CMAKE_CURRENT_SOURCE_DIR}/Data ${DURIN_PROJECT_ROOT_DIR}/Tests/Data/Materials
@@ -836,22 +835,22 @@ durin_add_native_test(StaticMeshTests
 	EDITOR_ONLY
 )
 
-durin_add_native_test(StaticMeshSceneVulkanTests
-	${_durin_vulkan_test_options}
+durin_add_native_test(StaticMeshSceneTests
 	DOMAINS static-mesh material material-binding
-	MODULES asset-tools engine renderer static-mesh-build level-editor static-mesh-editor vulkan-rhi
+	MODULES asset-tools engine renderer static-mesh-build level-editor static-mesh-editor ${_native_backend}-rhi
 	PRIVATE_SOURCE_OWNER LevelEditor
-	BACKENDS vulkan
+	BACKENDS ${_native_backend}
 	TIMEOUT 600
 	SOURCES
 		Private/Materials/StaticMeshUpdateTests.cpp
-		Private/StaticMesh/StaticMeshResourceVulkanTests.cpp
-		Private/Materials/StaticMeshMaterialVulkanTests.cpp
+		Private/StaticMesh/StaticMeshResourceTests.cpp
+		Private/Materials/StaticMeshMaterialSceneTests.cpp
 	PRIVATE_SOURCES
 		${_durin_level_editor_private}/Customizations/StaticMeshMaterialSlotDetails.cpp
 		${_durin_level_editor_private}/Customizations/LevelEditorCustomizations.cpp
 		${_durin_level_editor_private}/Viewport/EditorVisualization.cpp
-	LIBRARIES ${_static_mesh_test_libraries} MonaCore Mona ApplicationCore VulkanRHI Vulkan::Vulkan
+	LIBRARIES ${_static_mesh_test_libraries} MonaCore Mona ApplicationCore
+	RUNTIME_ONLY_TARGETS ${_native_rhi}
 	INCLUDE_DIRECTORIES ${_static_mesh_test_includes}
 	DATA_DIRECTORIES ${DURIN_PROJECT_ROOT_DIR}/Tests/Data/AssetImport
 	COMPILE_DEFINITIONS LEVELEDITOR_EXPORTS
