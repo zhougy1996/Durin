@@ -101,18 +101,6 @@ namespace Durin
 			ViewOriginLow,
 		};
 
-		enum class EAuthoring : uint8
-		{
-			TextureSampleParameter2D = 3,
-			TextureSampleParameterCube,
-			TextureCoordinates,
-			AppendVector,
-			StaticBool,
-			StaticSwitch,
-			QualitySwitch,
-			FeatureLevelSwitch,
-		};
-
 	}
 
 }

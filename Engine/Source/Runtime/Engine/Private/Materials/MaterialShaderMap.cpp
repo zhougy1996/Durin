@@ -94,12 +94,12 @@ namespace Durin
 		{
 			if (!Translation) return 0;
 			const auto& IR = Translation->IR;
-			uint64 Bytes = sizeof(*Translation) + IR.Nodes.capacity() * sizeof(MIR::FNode)
-				+ (IR.AttributeRoots.capacity() + IR.CustomOutputRoots.capacity()) * sizeof(MIR::FModule::FAttributeRoot);
-			for (const auto& Node : IR.Nodes)
+			uint64 Bytes = sizeof(*Translation) + IR.GetValues().size() * sizeof(std::shared_ptr<const MIR::FValue>)
+				+ (IR.GetAttributeRoots().capacity() + IR.GetCustomOutputRoots().capacity()) * sizeof(MIR::FModule::FAttributeRoot);
+			for (const auto& Node : IR.GetValues().View())
 			{
-				Bytes += Node.Inputs.capacity() * sizeof(uint32);
-				if (const auto* Name = Node.GetParameterName()) Bytes += Name->capacity();
+				Bytes += Node.GetSize();
+				if (const auto* Parameter = Node.As<MIR::FParameter>()) Bytes += Parameter->Name.capacity();
 			}
 			const auto& Evaluation = Translation->Evaluation;
 			Bytes += Evaluation.VertexNodes.capacity() * sizeof(uint32)

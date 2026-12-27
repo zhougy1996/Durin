@@ -1,3 +1,4 @@
+#include "MaterialIRBuilder.h"
 #include "VertexFactory.h"
 #include "Shader/MaterialShader.h"
 #include "ShaderCore.h"
@@ -12,9 +13,9 @@ namespace Durin
 			+ (D.Entry == EMaterialShaderEntry::GBuffer && P.ShadingModel == EMaterialShadingModel::ClearCoat ? 0x100u : 0u);
 		return {MaterialProgramFormatVersion, {0x4d415450, 0x4f555450, 1, Tag}};
 	}
-	static auto AccumulateMaterialContext(FMaterialProgramRequirements& Result, const MIR::FNode& Node) -> void
+	static auto AccumulateMaterialContext(FMaterialProgramRequirements& Result, const MIR::FValue& Node) -> void
 	{
-		if (const auto* External = std::get_if<MIR::EExternal>(&Node.Instruction))
+		if (const auto* External = Node.As<MIR::EExternal>())
 		{
 			switch (*External)
 			{
@@ -41,22 +42,22 @@ namespace Durin
 			default: break;
 			}
 		}
-		else if (const auto* Transform = Node.FindTransform())
+		else if (const auto* Transform = Node.As<MIR::FTransform>())
 		{
-			if (Transform->Source == EMaterialCoordinateSpace::View
-				|| Transform->Destination == EMaterialCoordinateSpace::View)
+			if (Transform->Spaces.Source == EMaterialCoordinateSpace::View
+				|| Transform->Spaces.Destination == EMaterialCoordinateSpace::View)
 			{
 				Result.bMaterialView = true;
 				Result.bViewTransforms = true;
 			}
-			if (Transform->Source == EMaterialCoordinateSpace::Object
-				|| Transform->Destination == EMaterialCoordinateSpace::Object)
+			if (Transform->Spaces.Source == EMaterialCoordinateSpace::Object
+				|| Transform->Spaces.Destination == EMaterialCoordinateSpace::Object)
 			{
 				Result.bMaterialPrimitive = true;
 				Result.bObjectTransforms = true;
 			}
-			if (Transform->Source == EMaterialCoordinateSpace::Tangent
-				|| Transform->Destination == EMaterialCoordinateSpace::Tangent)
+			if (Transform->Spaces.Source == EMaterialCoordinateSpace::Tangent
+				|| Transform->Spaces.Destination == EMaterialCoordinateSpace::Tangent)
 			{
 				Result.bTangentFrame = true;
 			}
@@ -90,17 +91,17 @@ namespace Durin
 		auto& Requirements = Entry.Requirements;
 		for (const auto Index : Entry.Nodes)
 		{
-			const auto& Node = IR.Nodes[Index];
+			const auto& Node = IR.GetValues()[Index];
 			if (bVertex) AccumulateMaterialContext(Requirements.Context, Node);
-			if (const auto* Read = std::get_if<MIR::FSceneTextureRead>(&Node.Instruction))
+			if (const auto* Read = Node.As<MIR::FSceneTextureRead>())
 				Requirements.SceneTextures.push_back({Read->SceneTextureId, Read->Filter, true});
-			if (!bVertex && std::holds_alternative<MIR::FVertexInterpolator>(Node.Instruction))
+			if (!bVertex && Node.As<MIR::FVertexInterpolator>())
 				Requirements.Interpolators.push_back(Node.GetSemantics());
-			if (const auto* Collection = std::get_if<MIR::FCollectionParameter>(&Node.Instruction))
+			if (const auto* Collection = Node.As<MIR::FCollectionParameter>())
 				Requirements.CollectionIDs.push_back(Collection->CollectionId);
-			if (!MIR::Matches(Node.Instruction, MIR::EParameter::Parameter)
-				&& !MIR::Matches(Node.Instruction, MIR::EParameter::TextureParameter)) continue;
-			const auto Id = Node.GetParameterId();
+			if (!MIR::Matches(Node.GetOperation(), MIR::EParameter::Parameter)
+				&& !MIR::Matches(Node.GetOperation(), MIR::EParameter::TextureParameter)) continue;
+			const auto Id = FMaterialFieldKey(Node.Get<MIR::FParameter>().Name);
 			Requirements.ParameterIDs.push_back(Id);
 			for (const auto& Field : Layout.Fields)
 				if (Field.ParameterId == Id && Field.Storage == EMaterialRenderFieldStorage::Resource)
@@ -125,23 +126,23 @@ namespace Durin
 		FLinkedMaterialEvaluation Evaluation;
 		Evaluation.Domain = IR.Domain;
 		Evaluation.ModuleRequirements.bMaterialView = Evaluation.ModuleRequirements.bViewport = IR.Domain == EMaterialDomain::PostProcess;
-		for (uint32 Index = 0; Index < IR.Nodes.size(); ++Index)
+		for (uint32 Index = 0; Index < IR.GetValues().size(); ++Index)
 		{
-			const auto& Node = IR.Nodes[Index];
+			const auto& Node = IR.GetValues()[Index];
 			AccumulateMaterialContext(Evaluation.ModuleRequirements, Node);
-			if (std::holds_alternative<MIR::FVertexInterpolator>(Node.Instruction))
-				Evaluation.Interpolators.push_back({Index, Node.Inputs[0], Node.GetSemantics()});
-			if (const auto* Read = std::get_if<MIR::FCustomDataRead>(&Node.Instruction))
+			if (Node.As<MIR::FVertexInterpolator>())
+				Evaluation.Interpolators.push_back({Index, static_cast<const MIR::TUnary<MIR::FVertexInterpolator>&>(Node).Source(), Node.GetSemantics()});
+			if (const auto* Read = Node.As<MIR::FCustomDataRead>())
 				for (uint32 Component = 0; Component <= static_cast<uint32>(Node.ResultType); ++Component)
 					Evaluation.CustomDataSlots[Read->Op == MIR::ECustomData::InstanceCustomData][(Read->Index + Component) / 4] = true;
 		}
 
 		// Vertex order is independent of the normalized pixel numbering.
-		std::vector<bool> Visited(IR.Nodes.size());
+		std::vector<bool> Visited(IR.GetValues().size());
 		const auto VisitVertex = [&](this auto&& Visit, uint32 Index) -> void {
 			if (Visited[Index]) return;
 			Visited[Index] = true;
-			for (const auto Input : IR.Nodes[Index].Inputs) Visit(Input);
+			for (const auto Input : IR.GetValues()[Index].GetUses()) Visit(Input);
 			Evaluation.VertexNodes.push_back(Index);
 		};
 		const auto& Offset = IR.GetAttribute(EMaterialProperty::MP_WorldPositionOffset);
@@ -155,11 +156,11 @@ namespace Durin
 			const auto VisitPixel = [&](this auto&& Visit, uint32 Index) -> void {
 				if (Visited[Index]) return;
 				Visited[Index] = true;
-				const auto& Node = IR.Nodes[Index];
+				const auto& Node = IR.GetValues()[Index];
 				Entry.Nodes.push_back(Index);
 				AccumulateMaterialContext(Context, Node);
-				if (!std::holds_alternative<MIR::FVertexInterpolator>(Node.Instruction))
-					for (const auto Input : Node.Inputs) Visit(Input);
+				if (!Node.As<MIR::FVertexInterpolator>())
+					for (const auto Input : Node.GetUses()) Visit(Input);
 			};
 			for (const auto* Roots : {&Entry.AttributeRoots, &Entry.CustomOutputRoots})
 				for (const auto& Root : *Roots)
@@ -170,8 +171,8 @@ namespace Durin
 
 		if (!Selection)
 		{
-			Evaluation.WholePixel.AttributeRoots = IR.AttributeRoots;
-			Evaluation.WholePixel.CustomOutputRoots = IR.CustomOutputRoots;
+			Evaluation.WholePixel.AttributeRoots = IR.GetAttributeRoots();
+			Evaluation.WholePixel.CustomOutputRoots = IR.GetCustomOutputRoots();
 			LinkPixel(Evaluation.WholePixel);
 			return Evaluation;
 		}
@@ -186,7 +187,7 @@ namespace Durin
 			const auto Demands = [&](FGuid Id) { return std::ranges::contains(Selected.Roots.Attributes, Id); };
 			Requirements.bUsesMask = Demands(Mask);
 			Requirements.bUsesWPO = Demands(Offset.AttributeID) && (Offset.bExpression || Offset.Literal != FMaterialProgramLiteral{});
-			Entry.AttributeRoots = IR.AttributeRoots;
+			Entry.AttributeRoots = IR.GetAttributeRoots();
 			for (auto& Root : Entry.AttributeRoots)
 			{
 				// Vertex source also uses authored pixel specular to define a shared macro.
@@ -194,7 +195,7 @@ namespace Durin
 				Root.bExpression = false;
 				Root.Literal = FMaterialAttributeDefinitionMap::Find(Root.AttributeID)->DefaultValue;
 			}
-			for (const auto& Root : IR.CustomOutputRoots)
+			for (const auto& Root : IR.GetCustomOutputRoots())
 				if (std::ranges::contains(Selected.Roots.CustomOutputs, Root.AttributeID))
 					Entry.CustomOutputRoots.push_back(Root);
 			if (bVertex)

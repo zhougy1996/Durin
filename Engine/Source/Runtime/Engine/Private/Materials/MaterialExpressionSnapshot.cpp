@@ -1,3 +1,4 @@
+#include "MaterialIRBuilder.h"
 #include "MaterialShaderReload.h"
 #include "Serialization/BinaryFormat.h"
 #include "MaterialExpressionGraphBuilder.h"
@@ -42,7 +43,7 @@ namespace Durin
 		for (const auto& Definition : FMaterialAttributeDefinitionMap::GetDefinitions())
 		{
 			if (Demanded && !Demanded->Attributes.contains(Definition.AttributeID)) continue;
-			auto& Root = Result.IR.GetAttribute(Definition.Property);
+			auto& Root = FModuleBuilder::Attribute(Result.IR, Definition.Property);
 			uint32 Index = MIR::InvalidIndex;
 			if (!UseAttributes || !Demanded)
 			{
@@ -65,10 +66,10 @@ namespace Durin
 				Index = *PreviewOutput;
 			if (Index == MIR::InvalidIndex || !Result.Diagnostics.empty()) continue;
 			if (!UseAttributes && MaterialAttributeAllowsImplicitCast(Definition.Property)
-				&& CanValidCast(Emitter.GetNode(Index).ResultType, Root.Type))
+				&& CanValidCast(Emitter.GetValue(Index).ResultType, Root.Type))
 				Index = Emitter.ValidCast(Index, Root.Type);
 			if (Index == MIR::InvalidIndex) break;
-			const auto Actual = Emitter.GetNode(Index).GetSemantics();
+			const auto Actual = Emitter.GetValue(Index).GetSemantics();
 			const bool Compatible = Actual.Type == Definition.Semantics.Type && MaterialStagesContain(Actual.Stages, Definition.Semantics.Stages);
 			if (!Compatible)
 			{
@@ -84,7 +85,7 @@ namespace Durin
 		return Finish({});
 	}
 
-	auto MIR::FGraphBuilderImpl::FunctionPreviewInput(EMaterialProgramValueType Type) -> FValue
+	auto MIR::FGraphBuilderImpl::FunctionPreviewInput(EMaterialProgramValueType Type) -> FExpressionValue
 	{
 		using T = EMaterialProgramValueType;
 		constexpr std::array<float, 4> Zero{};
@@ -97,7 +98,7 @@ namespace Durin
 	}
 
 #if DURIN_WITH_EDITORONLY_DATA
-	auto MIR::FGraphBuilderImpl::FunctionPreviewColor(const FValue& Value, EMaterialProgramValueType Type) -> uint32
+	auto MIR::FGraphBuilderImpl::FunctionPreviewColor(const FExpressionValue& Value, EMaterialProgramValueType Type) -> uint32
 	{
 		using T = EMaterialProgramValueType;
 		if (!Result.Diagnostics.empty()) return InvalidIndex;
@@ -113,9 +114,8 @@ namespace Durin
 		{
 			const bool bCube = Type == T::TextureCube;
 			const auto Coordinate = bCube ? Emitter.Literal(std::array{1.f, 0.f, 0.f}) : Emitter.UVChannel(0);
-			const auto Sample = Emitter.Emit({.Instruction = FTextureRead{EMaterialTextureReadMode::Implicit,
-				bCube ? ETexture::TextureSampleCube : ETexture::TextureSample2D},
-				.ResultType = T::Float4, .Inputs = {Index, Coordinate}});
+			const auto Sample = Emitter.Emit(FTextureRead{EMaterialTextureReadMode::Implicit,
+				bCube ? ETexture::TextureSampleCube : ETexture::TextureSample2D}, T::Float4, {Index, Coordinate});
 			return Emitter.ValidCast(Sample, T::Float3);
 		}
 		return Emitter.ValidCast(Index, T::Float3);
@@ -231,7 +231,7 @@ namespace Durin
 		{
 			for (const auto& Family : Demanded->RequiredCustomOutputs)
 				for (const auto& Slot : Family.Outputs)
-					if (!std::ranges::contains(Built.IR.CustomOutputRoots, Slot.Id, &MIR::FModule::FAttributeRoot::AttributeID))
+					if (!std::ranges::contains(Built.IR.GetCustomOutputRoots(), Slot.Id, &MIR::FModule::FAttributeRoot::AttributeID))
 						return {.Diagnostics = {{.Message = std::format("The selected shading model requires {}.", Family.FunctionName)}}};
 		}
 		MIR::FCompilerInput Snapshot{{.IR = std::move(Built.IR), .Parameters = std::move(Built.Parameters),
@@ -591,16 +591,16 @@ namespace Durin
 		std::vector<uint32> Pending;
 		for (const auto& Input : Snapshot.IR.GetRoots())
 			if (Input.bExpression) Pending.push_back(Input.ExpressionIndex);
-		std::vector<bool> Visited(Snapshot.IR.Nodes.size());
+		std::vector<bool> Visited(Snapshot.IR.GetValues().size());
 		while (!Pending.empty())
 		{
 			const auto Index = Pending.back(); Pending.pop_back();
 			if (Visited[Index]) continue;
 			Visited[Index] = true;
-			const auto& Node = Snapshot.IR.Nodes[Index];
-			const auto Id = Node.GetParameterId();
-			if (const auto* Name = Id.GetName()) Result->ParameterNames.emplace(*Name);
-			Pending.insert(Pending.end(), Node.Inputs.begin(), Node.Inputs.end());
+			const auto& Node = Snapshot.IR.GetValues()[Index];
+			if (const auto* Parameter = Node.As<MIR::FParameter>())
+				Result->ParameterNames.emplace(Parameter->Name);
+			Pending.insert(Pending.end(), Node.GetUses().begin(), Node.GetUses().end());
 		}
 		ParameterReachabilityProgram.reset();
 		ParameterReachabilityProgramRevision = Revision;

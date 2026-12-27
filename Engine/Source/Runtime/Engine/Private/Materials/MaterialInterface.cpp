@@ -261,7 +261,7 @@ namespace Durin
 			? EMaterialProgramStatisticsState::Current
 			: EMaterialProgramStatisticsState::LastKnownGood;
 		Result.ProgramIdentity = Program->ShaderMapId;
-		if (Program->TranslationData) Result.NormalizedIRNodeCount = Program->TranslationData->IR.Nodes.size();
+		if (Program->TranslationData) Result.NormalizedIRNodeCount = Program->TranslationData->IR.GetValues().size();
 		Result.ActiveParameterCount = Program->GetUniformExpressionSet().ActiveParameters.size();
 		Result.UniformPayloadBytes = Program->GetUniformExpressionSet().Layout.UniformPayloadSize;
 		Result.TextureCount = std::ranges::count_if(Program->GetUniformExpressionSet().Layout.Fields,

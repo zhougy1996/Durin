@@ -1,6 +1,5 @@
 #include "MaterialInputFingerprint.h"
 #include "Shader/MaterialShaderIdentity.h"
-#include "MaterialInstructionEncoding.h"
 #include "Hash/CanonicalHash.h"
 
 namespace Durin::MaterialBuildPrivate
@@ -39,36 +38,55 @@ namespace Durin::MaterialBuildPrivate
 				Value(static_cast<uint32>(Items.size()));
 				for (const auto& Item : Items) Visit(Item);
 			}
-			template<class T> auto Literal(T& Literal) -> void { Value(Literal.X); Value(Literal.Y); Value(Literal.Z); Value(Literal.W); }
-			template<class T> auto Payload(T& V) -> void
+			auto Literal(const FMaterialProgramLiteral& V, EMaterialProgramValueType Type) -> void
 			{
-				using VType = std::remove_cv_t<T>;
-				if constexpr (std::same_as<VType, FMaterialProgramLiteral>) Literal(V);
-				else if constexpr (std::same_as<VType, std::string>) String(V, FName::StringBufferSize);
-				else if constexpr (std::same_as<VType, MIR::FCustomDataRead>) Value(V.Index);
-				else if constexpr (std::same_as<VType, MIR::FTextureRead>) { Value(V.Mode); }
-				else if constexpr (std::same_as<VType, MIR::FSceneTextureRead>) { Value(V.SceneTextureId); Value(V.Filter); }
-				else if constexpr (std::same_as<VType, MIR::FSwizzle>) { Value(V.Length); for (auto& Part : V.Components) Value(Part); }
-				else if constexpr (std::same_as<VType, MIR::FCollectionParameter>) { Value(V.CollectionId); Value(V.ParameterId); }
-				else if constexpr (std::same_as<VType, FMaterialTransformPayload>) { Value(V.Source); Value(V.Destination); }
-				else static_assert(std::same_as<VType, std::monostate>);
+				Value(V.X);
+				if (Type >= EMaterialProgramValueType::Float2) Value(V.Y);
+				if (Type >= EMaterialProgramValueType::Float3) Value(V.Z);
+				if (Type >= EMaterialProgramValueType::Float4) Value(V.W);
 			}
-			auto Node(const MIR::FNode& Node) -> void
+
+			auto Node(const MIR::FValue& Node) -> void
 			{
-				Value(EncodeInstruction(Node.Instruction));
-				Value(Node.ResultType); Value(Node.LegalStages);
-				Sequence(Node.Inputs, MaterialProgramMaxNodeInputCount, [&](auto V) { Value(V); });
-				const auto Data = EncodeMaterialInstructionPayload(Node.Instruction);
-				Value(static_cast<uint32>(Data.index()));
-				std::visit([&](const auto& Item) { Payload(Item); }, Data);
+				Value(Node.GetKind());
+				Value(Node.ResultType);
+				Value(Node.LegalStages);
+				Node.GetOperation().Visit([&]<class T>(const T& V) {
+					if constexpr (requires { V.Op; }) Value(V.Op);
+					if constexpr (std::is_enum_v<T>) Value(V);
+					else if constexpr (std::same_as<T, MIR::FConstant>) Literal(V.Literal, Node.ResultType);
+					else if constexpr (std::same_as<T, MIR::FParameter>) String(V.Name, FName::StringBufferSize);
+					else if constexpr (std::same_as<T, MIR::FShaderFunctionCall>) String(V.GetIdentity());
+					else if constexpr (std::same_as<T, MIR::FCustomDataRead>) Value(V.Index);
+					else if constexpr (std::same_as<T, MIR::FTextureRead>) Value(V.Mode);
+					else if constexpr (std::same_as<T, MIR::FSceneTextureRead>) { Value(V.SceneTextureId); Value(V.Filter); }
+					else if constexpr (std::same_as<T, MIR::FSwizzle>)
+					{
+						Value(V.Length);
+						for (size_t I = 0; I < V.Length && I < V.Components.size(); ++I) Value(V.Components[I]);
+					}
+					else if constexpr (std::same_as<T, MIR::FCollectionParameter>) { Value(V.CollectionId); Value(V.ParameterId); }
+					else if constexpr (std::same_as<T, MIR::FTransform>) { Value(V.Spaces.Source); Value(V.Spaces.Destination); }
+					else static_assert(std::same_as<T, MIR::FOperator> || std::same_as<T, MIR::FVertexInterpolator>
+						|| std::same_as<T, std::monostate>);
+				});
+				Sequence(Node.GetUses(), MaterialProgramMaxNodeInputCount, [&](auto V) { Value(V); });
 			}
-			template<class T> auto Surface(T& Input) -> void
-			{ Value(Input.AttributeID); Value(Input.bExpression); Value(Input.ExpressionIndex); Value(Input.Type); Value(Input.LegalStages); Literal(Input.Literal); }
+
+			auto Surface(const MIR::FModule::FAttributeRoot& Input) -> void
+			{
+				Value(Input.AttributeID);
+				Value(Input.Type);
+				Value(Input.LegalStages);
+				Value(Input.bExpression);
+				if (Input.bExpression) Value(Input.ExpressionIndex);
+				else Literal(Input.Literal, Input.Type);
+			}
 			auto IR(const MIR::FModule& IR) -> void
 			{
-				Value(IR.Version); Value(IR.Domain); Sequence(IR.Nodes, MaterialFunctionMaxExpandedNodes, [&](auto& V) { Node(V); });
-				Sequence(IR.AttributeRoots, 64, [&](auto& Input) { Surface(Input); });
-				Sequence(IR.CustomOutputRoots, 64, [&](auto& Input) { Surface(Input); });
+				Value(IR.Version); Value(IR.Domain); Sequence(IR.GetValues().View(), MaterialFunctionMaxExpandedNodes, [&](auto& V) { Node(V); });
+				Sequence(IR.GetAttributeRoots(), UINT32_MAX, [&](auto& Input) { Surface(Input); });
+				Sequence(IR.GetCustomOutputRoots(), UINT32_MAX, [&](auto& Input) { Surface(Input); });
 			}
 			template<class T> auto Parameters(T& Items) -> void
 			{ Sequence(Items, MaterialRenderMaxFieldCount, [&](auto& V) { Value(V.Id); Value(V.Type); Value(V.TextureDimension); }); }
@@ -87,6 +105,24 @@ namespace Durin::MaterialBuildPrivate
 		};
 	}
 
+	auto HashMaterialNode(const MIR::FValue& Node) -> uint64
+	{
+		FXxHash128Builder Hash;
+		FInputFingerprint{Hash}.Node(Node);
+		return Hash.Finalize().HashLow;
+	}
+
+	auto HashSelectedMaterial(const MIR::FModule& Module, FXxHash128 Configuration) -> FXxHash128
+	{
+		FXxHash128Builder Hash;
+		UpdateCanonicalHashString(Hash, "Durin.SelectedMaterial");
+		UpdateCanonicalHash(Hash, Configuration);
+		FInputFingerprint Fingerprint{Hash};
+		Fingerprint.IR(Module);
+		check(Fingerprint.Good);
+		return Hash.Finalize();
+	}
+
 	auto HashMaterialInput(const MIR::FGraphSnapshot& Captured, const FMaterialCompilerEnvironment& Environment, const FMaterialShaderEntrySet& Selected) -> FXxHash128
 	{
 		auto Parameters = Captured.Parameters;
@@ -97,6 +133,7 @@ namespace Durin::MaterialBuildPrivate
 		const auto Properties = CanonicalizeMaterialShaderProperties(Captured.StaticProperties);
 		FXxHash128Builder Hash;
 		FInputFingerprint Fingerprint{Hash};
+		Fingerprint.String("Durin.MaterialCapture");
 		Fingerprint.IR(Captured.IR);
 		Fingerprint.Parameters(Parameters);
 		Fingerprint.Collections(Collections);

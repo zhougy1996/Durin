@@ -38,6 +38,11 @@ namespace Durin::Testing
 	inline auto MakeLink(DMaterialExpression& Expression) -> FMaterialExpressionInput
 	{ return {&Expression}; }
 
+	enum class EAuthoring : uint8
+	{
+		TextureSampleParameter2D, TextureCoordinates, StaticBool, StaticSwitch, QualitySwitch, FeatureLevelSwitch
+	};
+
 	struct FTestMaterialExpressionGraph
 	{
 		std::vector<TStrongObjectPtr<DMaterialExpression>> Expressions;
@@ -69,13 +74,19 @@ namespace Durin::Testing
 				}
 			}
 		}
-		auto Add(MIR::FInstruction Opcode, EMaterialProgramValueType Type,
+		template<class T>
+		auto Add(const T& Opcode, EMaterialProgramValueType Type,
 			std::vector<FMaterialExpressionInput> Inputs, FGuid ParameterId, FMaterialProgramLiteral Literal,
 			std::span<const FMaterialParameterDefinition> Definitions = {}) -> DMaterialExpression&
 		{
+			const auto Is = [&]<class U>(const U& Pattern) {
+				if constexpr (std::same_as<T, EAuthoring> && std::same_as<U, EAuthoring>) return Opcode == Pattern;
+				else if constexpr (std::same_as<T, EAuthoring> || std::same_as<U, EAuthoring>) return false;
+				else return MIR::Matches(Opcode, Pattern);
+			};
 			DMaterialExpression* Expression = nullptr;
-			if (MIR::Matches(Opcode, MIR::EParameter::Parameter) || MIR::Matches(Opcode, MIR::EParameter::TextureParameter)
-				|| MIR::Matches(Opcode, MIR::EAuthoring::TextureSampleParameter2D))
+			if (Is(MIR::EParameter::Parameter) || Is(MIR::EParameter::TextureParameter)
+				|| Is(Durin::Testing::EAuthoring::TextureSampleParameter2D))
 			{
 				const auto Definition = std::ranges::find(Definitions, ParameterId, &FMaterialParameterDefinition::Id);
 				check(Definition != Definitions.end());
@@ -89,14 +100,14 @@ namespace Durin::Testing
 				case EMaterialParameterType::Vector4:
 					{ auto* E = NewObject<DMaterialExpressionVector4Parameter>(); E->DefaultValue = ParameterVector4(Definition->Value); Expression = E; break; }
 				case EMaterialParameterType::Texture:
-					{ DMaterialExpressionTextureParameter* E = MIR::Matches(Opcode, MIR::EAuthoring::TextureSampleParameter2D)
+					{ DMaterialExpressionTextureParameter* E = Is(Durin::Testing::EAuthoring::TextureSampleParameter2D)
 						? NewObject<DMaterialExpressionTextureSampleParameter2D>() : NewObject<DMaterialExpressionTextureParameter>(); const auto& V = Definition->Value.GetTexture();
 					E->DefaultValue = V; E->TextureUsage = Definition->TextureUsage; Expression = E; break; }
 				}
 				Cast<DMaterialExpressionParameter>(Expression)->Metadata = {Definition->Id, Definition->Name, Definition->DisplayName,
 					Definition->GroupName, Definition->SortOrder, Definition->Presentation};
 			}
-			else if (MIR::Matches(Opcode, MIR::FConstant{}))
+			else if (Is(MIR::FConstant{}))
 			{
 				if (Type == EMaterialProgramValueType::Float) { auto* E = NewObject<DMaterialExpressionScalarConstant>(); E->Value = Literal.X; Expression = E; }
 				if (Type == EMaterialProgramValueType::Float2) { auto* E = NewObject<DMaterialExpressionVector2Constant>(); E->Value = {Literal.X, Literal.Y}; Expression = E; }
@@ -105,211 +116,211 @@ namespace Durin::Testing
 			}
 			else do
 			{
-				if (MIR::Matches(Opcode, MIR::EOperator::Add))
+				if (Is(MIR::EOperator::Add))
 				{
 					Expression = NewObject<DMaterialExpressionAdd>(); break;
 				}
-				else if (MIR::Matches(Opcode, MIR::EAuthoring::TextureCoordinates))
+				else if (Is(Durin::Testing::EAuthoring::TextureCoordinates))
 				{
 					Expression = NewObject<DMaterialExpressionTextureCoordinates>(); break;
 				}
-				else if (MIR::Matches(Opcode, MIR::EOperator::Lerp))
+				else if (Is(MIR::EOperator::Lerp))
 				{
 					Expression = NewObject<DMaterialExpressionLerp>(); break;
 				}
-				else if (MIR::Matches(Opcode, MIR::EOperator::Multiply))
+				else if (Is(MIR::EOperator::Multiply))
 				{
 					Expression = NewObject<DMaterialExpressionMultiply>(); break;
 				}
-				else if (MIR::Matches(Opcode, MIR::EOperator::Maximum))
+				else if (Is(MIR::EOperator::Maximum))
 				{
 					Expression = NewObject<DMaterialExpressionMaximum>(); break;
 				}
-				else if (MIR::Matches(Opcode, MIR::EOperator::Normalize))
+				else if (Is(MIR::EOperator::Normalize))
 				{
 					Expression = NewObject<DMaterialExpressionNormalize>(); break;
 				}
-				else if (MIR::Matches(Opcode, MIR::EOperator::Saturate))
+				else if (Is(MIR::EOperator::Saturate))
 				{
 					Expression = NewObject<DMaterialExpressionSaturate>(); break;
 				}
-				else if (MIR::Matches(Opcode, MIR::EOperator::Clamp))
+				else if (Is(MIR::EOperator::Clamp))
 				{
 					Expression = NewObject<DMaterialExpressionClamp>(); break;
 				}
-				else if (MIR::Matches(Opcode, MIR::EOperator::Sine))
+				else if (Is(MIR::EOperator::Sine))
 				{
 					Expression = NewObject<DMaterialExpressionSine>(); break;
 				}
-				else if (MIR::Matches(Opcode, MIR::EOperator::Cosine))
+				else if (Is(MIR::EOperator::Cosine))
 				{
 					Expression = NewObject<DMaterialExpressionCosine>(); break;
 				}
-				else if (MIR::Matches(Opcode, MIR::EOperator::Dot))
+				else if (Is(MIR::EOperator::Dot))
 				{
 					Expression = NewObject<DMaterialExpressionDot>(); break;
 				}
-				else if (MIR::Matches(Opcode, MIR::EOperator::Cross))
+				else if (Is(MIR::EOperator::Cross))
 				{
 					Expression = NewObject<DMaterialExpressionCross>(); break;
 				}
-				else if (MIR::Matches(Opcode, MIR::EOperator::Length))
+				else if (Is(MIR::EOperator::Length))
 				{
 					Expression = NewObject<DMaterialExpressionLength>(); break;
 				}
-				else if (MIR::Matches(Opcode, MIR::EOperator::Distance))
+				else if (Is(MIR::EOperator::Distance))
 				{
 					Expression = NewObject<DMaterialExpressionDistance>(); break;
 				}
-				else if (MIR::Matches(Opcode, MIR::EOperator::Pow))
+				else if (Is(MIR::EOperator::Pow))
 				{
 					Expression = NewObject<DMaterialExpressionPow>(); break;
 				}
-				else if (MIR::Matches(Opcode, MIR::EOperator::OneMinus))
+				else if (Is(MIR::EOperator::OneMinus))
 				{
 					Expression = NewObject<DMaterialExpressionOneMinus>(); break;
 				}
-				else if (MIR::Matches(Opcode, MIR::EOperator::Absolute))
+				else if (Is(MIR::EOperator::Absolute))
 				{
 					Expression = NewObject<DMaterialExpressionAbsolute>(); break;
 				}
-				else if (MIR::Matches(Opcode, MIR::EOperator::Sqrt))
+				else if (Is(MIR::EOperator::Sqrt))
 				{
 					Expression = NewObject<DMaterialExpressionSqrt>(); break;
 				}
-				else if (MIR::Matches(Opcode, MIR::EOperator::Exp))
+				else if (Is(MIR::EOperator::Exp))
 				{
 					Expression = NewObject<DMaterialExpressionExp>(); break;
 				}
-				else if (MIR::Matches(Opcode, MIR::EOperator::Log))
+				else if (Is(MIR::EOperator::Log))
 				{
 					Expression = NewObject<DMaterialExpressionLog>(); break;
 				}
-				else if (MIR::Matches(Opcode, MIR::EOperator::Floor))
+				else if (Is(MIR::EOperator::Floor))
 				{
 					Expression = NewObject<DMaterialExpressionFloor>(); break;
 				}
-				else if (MIR::Matches(Opcode, MIR::EOperator::Ceil))
+				else if (Is(MIR::EOperator::Ceil))
 				{
 					Expression = NewObject<DMaterialExpressionCeil>(); break;
 				}
-				else if (MIR::Matches(Opcode, MIR::EOperator::Round))
+				else if (Is(MIR::EOperator::Round))
 				{
 					Expression = NewObject<DMaterialExpressionRound>(); break;
 				}
-				else if (MIR::Matches(Opcode, MIR::EOperator::Frac))
+				else if (Is(MIR::EOperator::Frac))
 				{
 					Expression = NewObject<DMaterialExpressionFrac>(); break;
 				}
-				else if (MIR::Matches(Opcode, MIR::EOperator::Fmod))
+				else if (Is(MIR::EOperator::Fmod))
 				{
 					Expression = NewObject<DMaterialExpressionFmod>(); break;
 				}
-				else if (MIR::Matches(Opcode, MIR::EOperator::Step))
+				else if (Is(MIR::EOperator::Step))
 				{
 					Expression = NewObject<DMaterialExpressionStep>(); break;
 				}
-				else if (MIR::Matches(Opcode, MIR::EOperator::SmoothStep))
+				else if (Is(MIR::EOperator::SmoothStep))
 				{
 					Expression = NewObject<DMaterialExpressionSmoothStep>(); break;
 				}
-				else if (MIR::Matches(Opcode, MIR::EOperator::Sign))
+				else if (Is(MIR::EOperator::Sign))
 				{
 					Expression = NewObject<DMaterialExpressionSign>(); break;
 				}
-				else if (MIR::Matches(Opcode, MIR::EOperator::Reflect))
+				else if (Is(MIR::EOperator::Reflect))
 				{
 					Expression = NewObject<DMaterialExpressionReflect>(); break;
 				}
-				else if (MIR::Matches(Opcode, MIR::EExternal::WorldPosition))
+				else if (Is(MIR::EExternal::WorldPosition))
 				{
 					Expression = NewObject<DMaterialExpressionWorldPosition>(); break;
 				}
-				else if (MIR::Matches(Opcode, MIR::ECustomData::PrimitiveCustomData))
+				else if (Is(MIR::ECustomData::PrimitiveCustomData))
 				{
 					Expression = NewObject<DMaterialExpressionPrimitiveCustomData>(); break;
 				}
-				else if (MIR::Matches(Opcode, MIR::ECustomData::InstanceCustomData))
+				else if (Is(MIR::ECustomData::InstanceCustomData))
 				{
 					Expression = NewObject<DMaterialExpressionInstanceCustomData>(); break;
 				}
-				else if (MIR::Matches(Opcode, MIR::FVertexInterpolator{}))
+				else if (Is(MIR::FVertexInterpolator{}))
 				{
 					Expression = NewObject<DMaterialExpressionVertexInterpolator>(); break;
 				}
-				else if (MIR::Matches(Opcode, MIR::EExternal::Time))
+				else if (Is(MIR::EExternal::Time))
 				{
 					Expression = NewObject<DMaterialExpressionTime>(); break;
 				}
-				else if (MIR::Matches(Opcode, MIR::EExternal::CameraPosition))
+				else if (Is(MIR::EExternal::CameraPosition))
 				{
 					Expression = NewObject<DMaterialExpressionCameraPosition>(); break;
 				}
-				else if (MIR::Matches(Opcode, MIR::EExternal::CameraVector))
+				else if (Is(MIR::EExternal::CameraVector))
 				{
 					Expression = NewObject<DMaterialExpressionCameraVector>(); break;
 				}
-				else if (MIR::Matches(Opcode, MIR::EExternal::ObjectPosition))
+				else if (Is(MIR::EExternal::ObjectPosition))
 				{
 					Expression = NewObject<DMaterialExpressionObjectPosition>(); break;
 				}
-				else if (MIR::Matches(Opcode, MIR::EExternal::VertexNormal))
+				else if (Is(MIR::EExternal::VertexNormal))
 				{
 					Expression = NewObject<DMaterialExpressionVertexNormal>(); break;
 				}
-				else if (MIR::Matches(Opcode, MIR::EExternal::ScreenPosition))
+				else if (Is(MIR::EExternal::ScreenPosition))
 				{
 					Expression = NewObject<DMaterialExpressionScreenPosition>(); break;
 				}
-				else if (MIR::Matches(Opcode, MIR::EExternal::ViewSize))
+				else if (Is(MIR::EExternal::ViewSize))
 				{
 					Expression = NewObject<DMaterialExpressionViewSize>(); break;
 				}
-				else if (MIR::Matches(Opcode, MIR::EAuthoring::StaticBool))
+				else if (Is(Durin::Testing::EAuthoring::StaticBool))
 				{
 					Expression = NewObject<DMaterialExpressionStaticBool>(); break;
 				}
-				else if (MIR::Matches(Opcode, MIR::EAuthoring::StaticSwitch))
+				else if (Is(Durin::Testing::EAuthoring::StaticSwitch))
 				{
 					Expression = NewObject<DMaterialExpressionStaticSwitch>(); break;
 				}
-				else if (MIR::Matches(Opcode, MIR::EAuthoring::QualitySwitch))
+				else if (Is(Durin::Testing::EAuthoring::QualitySwitch))
 				{
 					Expression = NewObject<DMaterialExpressionQualitySwitch>(); break;
 				}
-				else if (MIR::Matches(Opcode, MIR::EAuthoring::FeatureLevelSwitch))
+				else if (Is(Durin::Testing::EAuthoring::FeatureLevelSwitch))
 				{
 					Expression = NewObject<DMaterialExpressionFeatureLevelSwitch>(); break;
 				}
-				else if (MIR::Matches(Opcode, MIR::ETransform::TransformPosition))
+				else if (Is(MIR::ETransform::TransformPosition))
 				{
 					Expression = NewObject<DMaterialExpressionTransformPosition>(); break;
 				}
-				else if (MIR::Matches(Opcode, MIR::ETransform::TransformDirection))
+				else if (Is(MIR::ETransform::TransformDirection))
 				{
 					Expression = NewObject<DMaterialExpressionTransformDirection>(); break;
 				}
-				else if (MIR::Matches(Opcode, MIR::ETransform::TransformNormal))
+				else if (Is(MIR::ETransform::TransformNormal))
 				{
 					Expression = NewObject<DMaterialExpressionTransformNormal>(); break;
 				}
-				else if (MIR::Matches(Opcode, MIR::ETexture::TextureSample2D))
+				else if (Is(MIR::ETexture::TextureSample2D))
 				{
 					Expression = NewObject<DMaterialExpressionTextureSample2D>(); break;
 				}
-				else if (MIR::Matches(Opcode, MIR::EExternal::UVChannel))
+				else if (Is(MIR::EExternal::UVChannel))
 				{
 					Expression = NewObject<DMaterialExpressionTextureCoordinates>(); break;
 				}
-				else if (MIR::Matches(Opcode, MIR::EComposite::Splat3))
+				else if (Is(MIR::EComposite::Splat3))
 				{
 					Expression = NewObject<DMaterialExpressionSplat3>(); break;
 				}
-				else if (MIR::Matches(Opcode, MIR::EOperator::Subtract))
+				else if (Is(MIR::EOperator::Subtract))
 				{
 					Expression = NewObject<DMaterialExpressionSubtract>(); break;
 				}
-				else if (MIR::Matches(Opcode, MIR::FSwizzle{}))
+				else if (Is(MIR::FSwizzle{}))
 				{
 					{
 					auto* Mask = NewObject<DMaterialExpressionComponentMask>();
@@ -318,15 +329,15 @@ namespace Durin::Testing
 					break;
 					}
 				}
-				else if (MIR::Matches(Opcode, MIR::EComposite::Splat2))
+				else if (Is(MIR::EComposite::Splat2))
 				{
 					Expression = NewObject<DMaterialExpressionSplat2>(); break;
 				}
-				else if (MIR::Matches(Opcode, MIR::EComposite::MakeFloat2))
+				else if (Is(MIR::EComposite::MakeFloat2))
 				{
 					Expression = NewObject<DMaterialExpressionMakeVector2>(); break;
 				}
-				else if (MIR::Matches(Opcode, MIR::EOperator::BlendNormalsRNM))
+				else if (Is(MIR::EOperator::BlendNormalsRNM))
 				{
 					Expression = NewObject<DMaterialExpressionBlendNormalsRNM>(); break;
 				}
@@ -346,7 +357,7 @@ namespace Durin::Testing
 				++Index;
 			});
 			Expressions.emplace_back(Expression);
-			if (MIR::Matches(Opcode, MIR::EParameter::Parameter) && (Type == EMaterialProgramValueType::Float2 || Type == EMaterialProgramValueType::Float3))
+			if (Is(MIR::EParameter::Parameter) && (Type == EMaterialProgramValueType::Float2 || Type == EMaterialProgramValueType::Float3))
 			{
 				auto* Mask = NewObject<DMaterialExpressionComponentMask>();
 				Mask->Id = MakeCanonicalNodeId(NextId++); Mask->Input = {Expression, 5}; Mask->SelectFirstComponents(Type);

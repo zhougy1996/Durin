@@ -1,4 +1,5 @@
 #include "Materials/MaterialBindingSchema.h"
+#include "MaterialIRBuilder.h"
 #include "Shader/MaterialShader.h"
 #include "ShaderCore.h"
 #include "MaterialTranslatedProgram.h"
@@ -18,8 +19,8 @@ namespace Durin
 		auto UsesAuthoredSpecular(const MIR::FModule& IR, const MIR::FModule::FAttributeRoot& Root) -> bool
 		{
 			if (!Root.bExpression) return Root.Literal != FMaterialProgramLiteral{.5f};
-			return !MIR::Matches(IR.Nodes[Root.ExpressionIndex].GetInstruction(), MIR::FConstant{})
-				|| IR.Nodes[Root.ExpressionIndex].GetLiteral() != FMaterialProgramLiteral{.5f};
+			return !MIR::Matches(IR.GetValues()[Root.ExpressionIndex].GetOperation(), MIR::FConstant{})
+				|| IR.GetValues()[Root.ExpressionIndex].Get<MIR::FConstant>().Literal != FMaterialProgramLiteral{.5f};
 		}
 
 		auto SlangType(EMaterialProgramValueType Type) -> std::string_view
@@ -46,28 +47,18 @@ namespace Durin
 			return std::format("asfloat(0x{:08x}u)", Bits);
 		}
 
-		auto LiteralExpression(const MIR::FNode& Node) -> std::string
+		auto LiteralExpression(EMaterialProgramValueType Type, const FMaterialProgramLiteral& Literal) -> std::string
 		{
-			std::array Values{Node.GetLiteral().X, Node.GetLiteral().Y,
-				Node.GetLiteral().Z, Node.GetLiteral().W};
-			const uint32 Width = static_cast<uint32>(Node.ResultType) + 1;
+			std::array Values{Literal.X, Literal.Y, Literal.Z, Literal.W};
+			const uint32 Width = static_cast<uint32>(Type) + 1;
 			if (Width == 1) return FloatExpression(Values[0]);
-			std::string Result = std::format("{}(", SlangType(Node.ResultType));
+			std::string Result = std::format("{}(", SlangType(Type));
 			for (uint32 Index = 0; Index < Width; ++Index)
 			{
 				if (Index) Result += ", ";
 				Result += FloatExpression(Values[Index]);
 			}
 			return Result + ")";
-		}
-
-		auto LiteralExpression(EMaterialProgramValueType Type,
-			const FMaterialProgramLiteral& Literal) -> std::string
-		{
-			MIR::FNode Node;
-			Node.ResultType = Type;
-			Node.Instruction = MIR::FConstant{Literal};
-			return LiteralExpression(Node);
 		}
 
 		auto MakeDiagnostic(std::string Message) -> FMaterialProgramDiagnostic
@@ -78,17 +69,17 @@ namespace Durin
 
     auto ValidateMaterialEvaluationDomain(const MIR::FModule& IR) -> std::expected<void, std::string>
     {
-        for (const auto& Node : IR.Nodes)
+        for (const auto& Node : IR.GetValues().View())
         {
-			if ((MIR::Matches(Node.GetInstruction(), MIR::ESceneTexture::SceneTexture) || MIR::Matches(Node.GetInstruction(), MIR::ESceneTexture::SceneDepth)) && IR.Domain != EMaterialDomain::PostProcess)
+			if ((MIR::Matches(Node.GetOperation(), MIR::ESceneTexture::SceneTexture) || MIR::Matches(Node.GetOperation(), MIR::ESceneTexture::SceneDepth)) && IR.Domain != EMaterialDomain::PostProcess)
 			return std::unexpected("Scene textures require the PostProcess domain.");
-			if (IR.Domain == EMaterialDomain::PostProcess && (MIR::Matches(Node.GetInstruction(), MIR::EExternal::CameraVector) || MIR::Matches(Node.GetInstruction(), MIR::EExternal::WorldPosition)
-				|| MIR::Matches(Node.GetInstruction(), MIR::EExternal::ObjectPosition) || MIR::Matches(Node.GetInstruction(), MIR::EExternal::VertexNormal)
-				|| MIR::Matches(Node.GetInstruction(), MIR::ECustomData::PrimitiveCustomData) || MIR::Matches(Node.GetInstruction(), MIR::ECustomData::InstanceCustomData)
-				|| MIR::Matches(Node.GetInstruction(), MIR::FVertexInterpolator{}) || MIR::Matches(Node.GetInstruction(), MIR::EExternal::UVChannel)
-				|| ((MIR::Matches(Node.GetInstruction(), MIR::ETransform::TransformPosition) || MIR::Matches(Node.GetInstruction(), MIR::ETransform::TransformDirection) || MIR::Matches(Node.GetInstruction(), MIR::ETransform::TransformNormal))
-					&& (Node.GetTransform().Source == EMaterialCoordinateSpace::Object || Node.GetTransform().Destination == EMaterialCoordinateSpace::Object
-						|| Node.GetTransform().Source == EMaterialCoordinateSpace::Tangent || Node.GetTransform().Destination == EMaterialCoordinateSpace::Tangent))))
+			if (IR.Domain == EMaterialDomain::PostProcess && (MIR::Matches(Node.GetOperation(), MIR::EExternal::CameraVector) || MIR::Matches(Node.GetOperation(), MIR::EExternal::WorldPosition)
+				|| MIR::Matches(Node.GetOperation(), MIR::EExternal::ObjectPosition) || MIR::Matches(Node.GetOperation(), MIR::EExternal::VertexNormal)
+				|| MIR::Matches(Node.GetOperation(), MIR::ECustomData::PrimitiveCustomData) || MIR::Matches(Node.GetOperation(), MIR::ECustomData::InstanceCustomData)
+				|| MIR::Matches(Node.GetOperation(), MIR::FVertexInterpolator{}) || MIR::Matches(Node.GetOperation(), MIR::EExternal::UVChannel)
+				|| ((MIR::Matches(Node.GetOperation(), MIR::ETransform::TransformPosition) || MIR::Matches(Node.GetOperation(), MIR::ETransform::TransformDirection) || MIR::Matches(Node.GetOperation(), MIR::ETransform::TransformNormal))
+					&& (Node.Get<MIR::FTransform>().Spaces.Source == EMaterialCoordinateSpace::Object || Node.Get<MIR::FTransform>().Spaces.Destination == EMaterialCoordinateSpace::Object
+						|| Node.Get<MIR::FTransform>().Spaces.Source == EMaterialCoordinateSpace::Tangent || Node.Get<MIR::FTransform>().Spaces.Destination == EMaterialCoordinateSpace::Tangent))))
 			return std::unexpected("PostProcess evaluation cannot require mesh or primitive context.");
         }
         return {};
@@ -104,7 +95,7 @@ namespace Durin
 		if (!Resolved)
 			if (const auto Domain = ValidateMaterialEvaluationDomain(IR); !Domain) return Domain;
 		if (IR.Version != MaterialProgramFormatVersion
-			|| IR.Nodes.size() > MaterialFunctionMaxExpandedNodes)
+			|| IR.GetValues().size() > MaterialFunctionMaxExpandedNodes)
 		{
 			return std::unexpected("Invalid material IR for Slang generation.");
 		}
@@ -244,7 +235,7 @@ float3x3 MaterialTangentToWorld(VSOutput input)
 			const auto& EvaluationOrder = bVertex && !Entry ? Evaluation.VertexNodes : Plan.Nodes;
 			for (const auto Index : EvaluationOrder)
 			{
-				const auto* Call = std::get_if<MIR::FShaderFunctionCall>(&IR.Nodes[Index].Instruction);
+				const auto* Call = IR.GetValues()[Index].As<MIR::FShaderFunctionCall>();
 				if (!Call || !EmittedFunctions.insert(Call->GetIdentity()).second) continue;
 				const auto& Function = Call->GetDefinition();
 				OutSource += std::format("{} MaterialFn_{}(", SlangType(Function.Result.Type), Call->GetIdentity());
@@ -283,81 +274,82 @@ float3x3 MaterialTangentToWorld(VSOutput input)
 			{
 				OutSource += "    MaterialPrimitiveUniform MaterialPrimitive = TranslateMaterialPrimitive(GetMaterialPrimitiveData(input.sceneInstanceId), MaterialView);\n";
 			}
-			std::vector<std::string> Expressions(IR.Nodes.size());
+			std::vector<std::string> Expressions(IR.GetValues().size());
 			uint32 LocalIndex = 0;
 			for (const uint32 Index : EvaluationOrder)
 			{
-				const MIR::FNode& Node = IR.Nodes[Index];
+				const MIR::FValue& Node = IR.GetValues()[Index];
 				auto Input = [&](size_t Slot) -> const std::string& {
-					return Expressions[Node.Inputs[Slot]];
+					return Expressions[Node.GetUses()[Slot]];
 				};
 				std::string Expression;
-				if (const auto* Call = std::get_if<MIR::FShaderFunctionCall>(&Node.Instruction))
+				if (const auto* Call = Node.As<MIR::FShaderFunctionCall>())
 				{
 					Expression = std::format("MaterialFn_{}(", Call->GetIdentity());
-					for (size_t I = 0; I < Node.Inputs.size(); ++I)
+					for (size_t I = 0; I < Node.GetUses().size(); ++I)
 					{
 						if (I) Expression += ", ";
 						Expression += Input(I);
 					}
 					Expression += ")";
 				}
-				else if (const auto* Operator = std::get_if<MIR::FOperator>(&Node.Instruction))
+				else if (const auto* Operator = Node.As<MIR::FOperator>())
 				{
+					const auto& Op = static_cast<const MIR::FArithmetic&>(Node);
 					switch (Operator->Op)
 					{
-					case MIR::EOperator::Add: Expression = std::format("({} + {})", Input(0), Input(1)); break;
-					case MIR::EOperator::Subtract: Expression = std::format("({} - {})", Input(0), Input(1)); break;
-					case MIR::EOperator::Multiply: Expression = std::format("({} * {})", Input(0), Input(1)); break;
-					case MIR::EOperator::Divide: Expression = std::format("({} / {})", Input(0), Input(1)); break;
-					case MIR::EOperator::Minimum: Expression = std::format("min({}, {})", Input(0), Input(1)); break;
-					case MIR::EOperator::Maximum: Expression = std::format("max({}, {})", Input(0), Input(1)); break;
-					case MIR::EOperator::Negate: Expression = std::format("(-{})", Input(0)); break;
-					case MIR::EOperator::OneMinus: Expression = std::format("(1.0 - {})", Input(0)); break;
-					case MIR::EOperator::Absolute: Expression = std::format("abs({})", Input(0)); break;
-					case MIR::EOperator::Saturate: Expression = std::format("saturate({})", Input(0)); break;
+					case MIR::EOperator::Add: Expression = std::format("({} + {})", Expressions[Op.Left()], Expressions[Op.Right()]); break;
+					case MIR::EOperator::Subtract: Expression = std::format("({} - {})", Expressions[Op.Left()], Expressions[Op.Right()]); break;
+					case MIR::EOperator::Multiply: Expression = std::format("({} * {})", Expressions[Op.Left()], Expressions[Op.Right()]); break;
+					case MIR::EOperator::Divide: Expression = std::format("({} / {})", Expressions[Op.Left()], Expressions[Op.Right()]); break;
+					case MIR::EOperator::Minimum: Expression = std::format("min({}, {})", Expressions[Op.Left()], Expressions[Op.Right()]); break;
+					case MIR::EOperator::Maximum: Expression = std::format("max({}, {})", Expressions[Op.Left()], Expressions[Op.Right()]); break;
+					case MIR::EOperator::Negate: Expression = std::format("(-{})", Expressions[Op.Left()]); break;
+					case MIR::EOperator::OneMinus: Expression = std::format("(1.0 - {})", Expressions[Op.Left()]); break;
+					case MIR::EOperator::Absolute: Expression = std::format("abs({})", Expressions[Op.Left()]); break;
+					case MIR::EOperator::Saturate: Expression = std::format("saturate({})", Expressions[Op.Left()]); break;
 					case MIR::EOperator::Normalize: Expression = Node.ResultType == EMaterialProgramValueType::Float ? "1.0f" : Node.ResultType == EMaterialProgramValueType::Float3
-						? std::format("MaterialSafeNormalize({})", Input(0)) : std::format("normalize({})", Input(0)); break;
-					case MIR::EOperator::Clamp: Expression = std::format("clamp({}, {}, {})", Input(0), Input(1), Input(2)); break;
-					case MIR::EOperator::Lerp: Expression = std::format("lerp({}, {}, {})", Input(0), Input(1), Input(2)); break;
-					case MIR::EOperator::Sine: Expression = std::format("sin({})", Input(0)); break;
-					case MIR::EOperator::Cosine: Expression = std::format("cos({})", Input(0)); break;
+						? std::format("MaterialSafeNormalize({})", Expressions[Op.Left()]) : std::format("normalize({})", Expressions[Op.Left()]); break;
+					case MIR::EOperator::Clamp: Expression = std::format("clamp({}, {}, {})", Expressions[Op.Left()], Expressions[Op.Right()], Expressions[Op.Third()]); break;
+					case MIR::EOperator::Lerp: Expression = std::format("lerp({}, {}, {})", Expressions[Op.Left()], Expressions[Op.Right()], Expressions[Op.Third()]); break;
+					case MIR::EOperator::Sine: Expression = std::format("sin({})", Expressions[Op.Left()]); break;
+					case MIR::EOperator::Cosine: Expression = std::format("cos({})", Expressions[Op.Left()]); break;
 					case MIR::EOperator::Dot:
-						Expression = IR.Nodes[Node.Inputs[0]].ResultType == EMaterialProgramValueType::Float
-							? std::format("({} * {})", Input(0), Input(1)) : std::format("dot({}, {})", Input(0), Input(1));
+						Expression = IR.GetValues()[Op.Left()].ResultType == EMaterialProgramValueType::Float
+							? std::format("({} * {})", Expressions[Op.Left()], Expressions[Op.Right()]) : std::format("dot({}, {})", Expressions[Op.Left()], Expressions[Op.Right()]);
 						break;
-					case MIR::EOperator::Cross: Expression = std::format("cross({}, {})", Input(0), Input(1)); break;
+					case MIR::EOperator::Cross: Expression = std::format("cross({}, {})", Expressions[Op.Left()], Expressions[Op.Right()]); break;
 					case MIR::EOperator::Length:
-						Expression = IR.Nodes[Node.Inputs[0]].ResultType == EMaterialProgramValueType::Float
-							? std::format("abs({})", Input(0)) : std::format("length({})", Input(0));
+						Expression = IR.GetValues()[Op.Left()].ResultType == EMaterialProgramValueType::Float
+							? std::format("abs({})", Expressions[Op.Left()]) : std::format("length({})", Expressions[Op.Left()]);
 						break;
 					case MIR::EOperator::Distance:
-						Expression = IR.Nodes[Node.Inputs[0]].ResultType == EMaterialProgramValueType::Float
-							? std::format("abs({} - {})", Input(0), Input(1)) : std::format("distance({}, {})", Input(0), Input(1));
+						Expression = IR.GetValues()[Op.Left()].ResultType == EMaterialProgramValueType::Float
+							? std::format("abs({} - {})", Expressions[Op.Left()], Expressions[Op.Right()]) : std::format("distance({}, {})", Expressions[Op.Left()], Expressions[Op.Right()]);
 						break;
-					case MIR::EOperator::Pow: Expression = std::format("select({0} <= 2.980233e-8f, 0.0f, pow({0}, {1}))", Input(0), Input(1)); break;
-					case MIR::EOperator::Sqrt: Expression = std::format("sqrt({})", Input(0)); break;
-					case MIR::EOperator::Exp: Expression = std::format("exp({})", Input(0)); break;
-					case MIR::EOperator::Log: Expression = std::format("log({})", Input(0)); break;
-					case MIR::EOperator::Floor: Expression = std::format("floor({})", Input(0)); break;
-					case MIR::EOperator::Ceil: Expression = std::format("ceil({})", Input(0)); break;
-					case MIR::EOperator::Round: Expression = std::format("round({})", Input(0)); break;
-					case MIR::EOperator::Frac: Expression = std::format("frac({})", Input(0)); break;
-					case MIR::EOperator::Fmod: Expression = std::format("fmod({}, {})", Input(0), Input(1)); break;
-					case MIR::EOperator::Step: Expression = std::format("step({}, {})", Input(0), Input(1)); break;
-					case MIR::EOperator::SmoothStep: Expression = std::format("smoothstep({}, {}, {})", Input(0), Input(1), Input(2)); break;
-					case MIR::EOperator::Sign: Expression = std::format("sign({})", Input(0)); break;
-					case MIR::EOperator::Reflect: Expression = std::format("reflect({}, {})", Input(0), Input(1)); break;
-					case MIR::EOperator::DecodeNormalRG: Expression = std::format("DecodeTextureNormal({})", Input(0)); break;
-					case MIR::EOperator::BlendNormalsRNM: Expression = std::format("BlendSurfaceNormalsRNM({}, {})", Input(0), Input(1)); break;
+					case MIR::EOperator::Pow: Expression = std::format("select({0} <= 2.980233e-8f, 0.0f, pow({0}, {1}))", Expressions[Op.Left()], Expressions[Op.Right()]); break;
+					case MIR::EOperator::Sqrt: Expression = std::format("sqrt({})", Expressions[Op.Left()]); break;
+					case MIR::EOperator::Exp: Expression = std::format("exp({})", Expressions[Op.Left()]); break;
+					case MIR::EOperator::Log: Expression = std::format("log({})", Expressions[Op.Left()]); break;
+					case MIR::EOperator::Floor: Expression = std::format("floor({})", Expressions[Op.Left()]); break;
+					case MIR::EOperator::Ceil: Expression = std::format("ceil({})", Expressions[Op.Left()]); break;
+					case MIR::EOperator::Round: Expression = std::format("round({})", Expressions[Op.Left()]); break;
+					case MIR::EOperator::Frac: Expression = std::format("frac({})", Expressions[Op.Left()]); break;
+					case MIR::EOperator::Fmod: Expression = std::format("fmod({}, {})", Expressions[Op.Left()], Expressions[Op.Right()]); break;
+					case MIR::EOperator::Step: Expression = std::format("step({}, {})", Expressions[Op.Left()], Expressions[Op.Right()]); break;
+					case MIR::EOperator::SmoothStep: Expression = std::format("smoothstep({}, {}, {})", Expressions[Op.Left()], Expressions[Op.Right()], Expressions[Op.Third()]); break;
+					case MIR::EOperator::Sign: Expression = std::format("sign({})", Expressions[Op.Left()]); break;
+					case MIR::EOperator::Reflect: Expression = std::format("reflect({}, {})", Expressions[Op.Left()], Expressions[Op.Right()]); break;
+					case MIR::EOperator::DecodeNormalRG: Expression = std::format("DecodeTextureNormal({})", Expressions[Op.Left()]); break;
+					case MIR::EOperator::BlendNormalsRNM: Expression = std::format("BlendSurfaceNormalsRNM({}, {})", Expressions[Op.Left()], Expressions[Op.Right()]); break;
 					}
 				}
-				else if (std::holds_alternative<MIR::FVertexInterpolator>(Node.Instruction))
+				else if (Node.As<MIR::FVertexInterpolator>())
 				{
 				const auto Slot = std::ranges::find(Interpolators, Index, &FLinkedMaterialEvaluation::FInterpolator::ReadNode) - Interpolators.begin();
 					Expression = std::format("input.interpolator{}", Slot);
 				}
-				else if (const auto* External = std::get_if<MIR::EExternal>(&Node.Instruction))
+				else if (const auto* External = Node.As<MIR::EExternal>())
 				{
 					switch (*External)
 					{
@@ -395,14 +387,14 @@ float3x3 MaterialTangentToWorld(VSOutput input)
 					}
 					case MIR::EExternal::UVChannel:
 					{
-						Expression = std::format("SelectAuthoredUV(input, {})", Input(0)); break;
+						Expression = std::format("SelectAuthoredUV(input, {})", Expressions[static_cast<const MIR::TUnary<MIR::EExternal>&>(Node).Source()]); break;
 					}
 					case MIR::EExternal::VertexColor: Expression = "input.color"; break;
 					case MIR::EExternal::ViewOriginHigh: Expression = "MaterialView.WorldOriginHigh.xyz"; break;
 					case MIR::EExternal::ViewOriginLow: Expression = "MaterialView.WorldOriginLow.xyz"; break;
 					}
 				}
-				else if (const auto* CustomRead = std::get_if<MIR::FCustomDataRead>(&Node.Instruction))
+				else if (const auto* CustomRead = Node.As<MIR::FCustomDataRead>())
 				{
 					const uint32 First = CustomRead->Index;
 					const auto Name = CustomRead->Op == MIR::ECustomData::PrimitiveCustomData
@@ -415,17 +407,18 @@ float3x3 MaterialTangentToWorld(VSOutput input)
 					}
 					Expression += ")";
 				}
-				else if (const auto* SceneRead = std::get_if<MIR::FSceneTextureRead>(&Node.Instruction))
+				else if (const auto* SceneRead = Node.As<MIR::FSceneTextureRead>())
 				{
+					const auto& Coordinates = Expressions[static_cast<const MIR::TUnary<MIR::FSceneTextureRead>&>(Node).Source()];
 					switch (SceneRead->Op)
 					{
 					case MIR::ESceneTexture::SceneTexture:
 					{
 						const auto GBuffer = [&] {
 							const auto Source = MaterialSceneTextures[size_t(SceneRead->SceneTextureId)].GBuffer;
-							return std::format("ReadMaterialGBuffer({0}, {1}, {2})", Input(0),
-								Source == EMaterialGBufferRead::Material ? std::format("ReadGBufferMaterial({})", Input(0)) : "float4(0)",
-								Source == EMaterialGBufferRead::Normals ? std::format("ReadGBufferNormals({})", Input(0)) : "float4(0)");
+							return std::format("ReadMaterialGBuffer({0}, {1}, {2})", Coordinates,
+								Source == EMaterialGBufferRead::Material ? std::format("ReadGBufferMaterial({})", Coordinates) : "float4(0)",
+								Source == EMaterialGBufferRead::Normals ? std::format("ReadGBufferNormals({})", Coordinates) : "float4(0)");
 						};
 						switch (SceneRead->SceneTextureId)
 						{
@@ -435,13 +428,13 @@ float3x3 MaterialTangentToWorld(VSOutput input)
 							Expression = std::format("ReadMaterialInput{}{}({})",
 								SceneRead->SceneTextureId == EMaterialSceneTextureId::PostProcessInput0 ? 0
 									: SceneRead->SceneTextureId == EMaterialSceneTextureId::PostProcessInput2 ? 2 : 3,
-								SceneRead->Filter == EMaterialSceneTextureFilter::Linear ? "Linear" : "Point", Input(0));
+								SceneRead->Filter == EMaterialSceneTextureFilter::Linear ? "Linear" : "Point", Coordinates);
 							break;
 						case EMaterialSceneTextureId::DeviceDepth:
-							Expression = std::format("ReadMaterialDeviceDepth({}).xxxx", Input(0));
+							Expression = std::format("ReadMaterialDeviceDepth({}).xxxx", Coordinates);
 							break;
 						case EMaterialSceneTextureId::SceneDepth:
-							Expression = std::format("ReadMaterialSceneDepth({}).yyyy", Input(0));
+							Expression = std::format("ReadMaterialSceneDepth({}).yyyy", Coordinates);
 							break;
 						case EMaterialSceneTextureId::BaseColor: Expression = "float4(" + GBuffer() + ".baseColor, 0)"; break;
 						case EMaterialSceneTextureId::MaterialAO: Expression = GBuffer() + ".ambientOcclusion.xxxx"; break;
@@ -454,21 +447,21 @@ float3x3 MaterialTangentToWorld(VSOutput input)
 							Expression = "float4(" + GBuffer() + ".flags & GBufferLitModelMask, 0, 0, 0)";
 							break;
 						case EMaterialSceneTextureId::AmbientOcclusion:
-							Expression = std::format("ReadMaterialAmbientOcclusion({}).xxxx", Input(0));
+							Expression = std::format("ReadMaterialAmbientOcclusion({}).xxxx", Coordinates);
 							break;
 						}
 						break;
 					}
 					case MIR::ESceneTexture::SceneDepth:
 					{
-						Expression = std::format("ReadMaterialSceneDepth({})", Input(0)); break;
+						Expression = std::format("ReadMaterialSceneDepth({})", Coordinates); break;
 					}
 					}
 				}
-				else if (const auto* TransformInstruction = std::get_if<MIR::FTransform>(&Node.Instruction))
+				else if (const auto* TransformInstruction = Node.As<MIR::FTransform>())
 				{
 					const auto& Transform = TransformInstruction->Spaces;
-					const auto Value = Input(0);
+					const auto& Value = Expressions[static_cast<const MIR::TUnary<MIR::FTransform>&>(Node).Source()];
 					auto ToWorldDirection = [&](std::string_view InputValue) -> std::string {
 						switch (Transform.Source)
 						{
@@ -527,17 +520,17 @@ float3x3 MaterialTangentToWorld(VSOutput input)
 						Expression = std::format("MaterialSafeNormalize({})", FromWorldNormal(ToWorldNormal(Value)));
 					}
 				}
-				else if (std::holds_alternative<MIR::FConstant>(Node.Instruction))
+				else if (const auto* Constant = Node.As<MIR::FConstant>())
 				{
-					Expression = LiteralExpression(Node);
+					Expression = LiteralExpression(Node.ResultType, Constant->Literal);
 				}
-				else if (const auto* Parameter = std::get_if<MIR::FParameter>(&Node.Instruction))
+				else if (const auto* Parameter = Node.As<MIR::FParameter>())
 				{
 					switch (Parameter->Op)
 					{
 					case MIR::EParameter::Parameter:
 					{
-						if (const auto* Field = FindField(Node.GetParameterId()))
+						if (const auto* Field = FindField(FMaterialFieldKey(Node.Get<MIR::FParameter>().Name)))
 						{
 							constexpr std::array<std::string_view, 4> Swizzles{".x", ".xy", ".xyz", ""};
 							Expression = std::format("Material.Value{}{}", Field->CompactIndex,
@@ -547,15 +540,15 @@ float3x3 MaterialTangentToWorld(VSOutput input)
 					}
 					case MIR::EParameter::TextureParameter:
 					{
-						if (const auto* Field = FindField(Node.GetParameterId()))
+						if (const auto* Field = FindField(FMaterialFieldKey(Node.Get<MIR::FParameter>().Name)))
 							Expression = std::format("MaterialTexture{}", Field->CompactIndex);
 						break;
 					}
 					}
 				}
-				else if (std::holds_alternative<MIR::FCollectionParameter>(Node.Instruction))
+				else if (const auto* Collection = Node.As<MIR::FCollectionParameter>())
 				{
-					const auto Reference = Node.GetCollectionParameter();
+					const auto& Reference = *Collection;
 					const auto [CollectionIndex, Field] = FindCollectionField(
 						Reference.CollectionId, Reference.ParameterId);
 					if (Field)
@@ -567,23 +560,26 @@ float3x3 MaterialTangentToWorld(VSOutput input)
 							Swizzles[static_cast<size_t>(Node.ResultType)]);
 					}
 				}
-				else if (const auto* TextureRead = std::get_if<MIR::FTextureRead>(&Node.Instruction))
+				else if (const auto* TextureRead = Node.As<MIR::FTextureRead>())
 				{
-					const auto& TextureNode = IR.Nodes[Node.Inputs[0]];
-					if (const auto* Field = FindField(TextureNode.GetParameterId()))
+					const auto& Sample = static_cast<const MIR::FSample&>(Node);
+					const auto& TextureNode = IR.GetValues()[Sample.Resource()];
+					if (const auto* Field = FindField(FMaterialFieldKey(TextureNode.Get<MIR::FParameter>().Name)))
 					{
 						const auto Mode = TextureRead->Mode;
 						const auto Method = Mode == EMaterialTextureReadMode::Level ? "SampleLevel"
 							: Mode == EMaterialTextureReadMode::Bias ? "SampleBias"
 							: Mode == EMaterialTextureReadMode::Grad ? "SampleGrad" : "Sample";
 						const auto Coordinates = TextureRead->Op == MIR::ETexture::TextureSampleCube
-							? std::format("((all(isfinite({0})) && dot({0}, {0}) > 0.0) ? {0} : float3(1,0,0))", Input(1)) : Input(1);
-						Expression = std::format("{}.{}(MaterialSampler{}, {}", Input(0), Method, Field->CompactIndex, Coordinates);
-						for (size_t Slot = 2; Slot < Node.Inputs.size(); ++Slot) Expression += ", " + Input(Slot);
+							? std::format("((all(isfinite({0})) && dot({0}, {0}) > 0.0) ? {0} : float3(1,0,0))", Expressions[Sample.Coordinates()]) : Expressions[Sample.Coordinates()];
+						Expression = std::format("{}.{}(MaterialSampler{}, {}", Expressions[Sample.Resource()], Method, Field->CompactIndex, Coordinates);
+						if (Mode == EMaterialTextureReadMode::Grad)
+							Expression += ", " + Expressions[Sample.Ddx()] + ", " + Expressions[Sample.Ddy()];
+						else if (Mode != EMaterialTextureReadMode::Implicit) Expression += ", " + Expressions[Sample.Mip()];
 						Expression += ")";
 					}
 				}
-				else if (const auto* Composite = std::get_if<MIR::EComposite>(&Node.Instruction))
+				else if (const auto* Composite = Node.As<MIR::EComposite>())
 				{
 					switch (*Composite)
 					{
@@ -592,7 +588,7 @@ float3x3 MaterialTangentToWorld(VSOutput input)
 					case MIR::EComposite::MakeFloat4:
 					{
 						Expression = std::format("{}(", SlangType(Node.ResultType));
-						for (size_t Slot = 0; Slot < Node.Inputs.size(); ++Slot)
+						for (size_t Slot = 0; Slot < Node.GetUses().size(); ++Slot)
 						{
 							if (Slot) Expression += ", ";
 							Expression += Input(Slot);
@@ -607,14 +603,12 @@ float3x3 MaterialTangentToWorld(VSOutput input)
 					}
 					}
 				}
-				else if (std::holds_alternative<MIR::FSwizzle>(Node.Instruction))
+				else if (const auto* Mask = Node.As<MIR::FSwizzle>())
 				{
 					constexpr std::string_view Components = "xyzw";
-					std::array Mask{Node.GetSwizzle().Components[0], Node.GetSwizzle().Components[1],
-						Node.GetSwizzle().Components[2], Node.GetSwizzle().Components[3]};
-					Expression = Input(0) + ".";
-					for (uint8 Slot = 0; Slot < Node.GetSwizzle().Length; ++Slot)
-						Expression += Components[Mask[Slot]];
+					Expression = Expressions[static_cast<const MIR::TUnary<MIR::FSwizzle>&>(Node).Source()] + ".";
+					for (uint8 Slot = 0; Slot < Mask->Length; ++Slot)
+						Expression += Components[Mask->Components[Slot]];
 				}
 				if (Expression.empty())
 				{
@@ -684,7 +678,7 @@ float3x3 MaterialTangentToWorld(VSOutput input)
 			OutSource += "#include \"VertexFactory/MaterialVertexEvaluation.slang\"\n";
 			for (const auto Include : VertexIncludes) OutSource += std::format("#include \"{}\"\n", Include);
 		}
-		if (OutSource.size() > MaterialProgramMaxCanonicalBytes)
+		if (OutSource.size() > MaterialProgramMaxSourceBytes)
 		{
 			OutSource.clear();
 			return std::unexpected("Generated material Slang exceeds the supported byte bound.");
@@ -695,10 +689,10 @@ float3x3 MaterialTangentToWorld(VSOutput input)
 	auto GenerateMaterialProgramSlang(const MIR::FModule& IR) -> FMaterialSourceGenerationResult
 	{
 		std::vector<FMaterialCompilerParameterDeclaration> Parameters;
-		for (const auto& Node : IR.Nodes)
+		for (const auto& Node : IR.GetValues().View())
 		{
-			if (!MIR::Matches(Node.GetInstruction(), MIR::EParameter::Parameter)
-				&& !MIR::Matches(Node.GetInstruction(), MIR::EParameter::TextureParameter)) continue;
+			if (!MIR::Matches(Node.GetOperation(), MIR::EParameter::Parameter)
+				&& !MIR::Matches(Node.GetOperation(), MIR::EParameter::TextureParameter)) continue;
 			EMaterialParameterType Type = EMaterialParameterType::Texture;
 			switch (Node.ResultType)
 			{
@@ -708,7 +702,7 @@ float3x3 MaterialTangentToWorld(VSOutput input)
 			case EMaterialProgramValueType::Float4: Type = EMaterialParameterType::Vector4; break;
 			default: break;
 			}
-			const FMaterialCompilerParameterDeclaration Parameter{Node.GetParameterId(), Type};
+			const FMaterialCompilerParameterDeclaration Parameter{FMaterialFieldKey(Node.Get<MIR::FParameter>().Name), Type};
 			if (!std::ranges::contains(Parameters, Parameter)) Parameters.push_back(Parameter);
 		}
 		const auto Layout = CompileMaterialLayout(Parameters);

@@ -26,7 +26,7 @@ namespace Durin::MIR
 		return InvalidIndex;
 	}
 
-	auto FGraphBuilderImpl::BuildExpression(const DMaterialExpression& Expression, std::optional<int32> OutputIndex) -> FValue
+	auto FGraphBuilderImpl::BuildExpression(const DMaterialExpression& Expression, std::optional<int32> OutputIndex) -> FExpressionValue
 	{
 		if (!Result.Diagnostics.empty()) return InvalidIndex;
 		const auto [Entry, Inserted] = Context->Expressions.try_emplace(&Expression);
@@ -52,7 +52,7 @@ namespace Durin::MIR
 		return Fail(std::format("Expression did not register output {}.", *OutputIndex));
 	}
 
-	auto FGraphBuilderImpl::Resolve(const FMaterialExpressionInput& Input) -> FValue
+	auto FGraphBuilderImpl::Resolve(const FMaterialExpressionInput& Input) -> FExpressionValue
 	{
 		check(IsInGameThread());
 		if (!Result.Diagnostics.empty()) return InvalidIndex;

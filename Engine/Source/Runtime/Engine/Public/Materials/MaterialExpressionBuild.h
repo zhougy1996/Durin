@@ -21,11 +21,11 @@ namespace Durin
 		inline constexpr uint32 InvalidIndex = 0xffffffffu;
 		// Attribute storage lives in the build session shared by all function invocations.
 		using FAttributes = std::vector<uint32>;
-		struct FValue
+		struct FExpressionValue
 		{
-			FValue() = default;
-			FValue(uint32 Index, bool bDecodeNormal = false) : Value(FNodeRef{Index, bDecodeNormal}) {}
-			FValue(std::same_as<bool> auto bStaticBool) : Value(bStaticBool) {}
+			FExpressionValue() = default;
+			FExpressionValue(uint32 Index, bool bDecodeNormal = false) : Value(FNodeRef{Index, bDecodeNormal}) {}
+			FExpressionValue(std::same_as<bool> auto bStaticBool) : Value(bStaticBool) {}
 			auto GetAttributes() const -> const FAttributes*
 			{
 				const auto* Fields = std::get_if<const FAttributes*>(&Value);
@@ -44,7 +44,7 @@ namespace Durin
 			auto GetStaticBool() const -> const bool* { return std::get_if<bool>(&Value); }
 		private:
 			friend class FEmitter;
-			explicit FValue(const FAttributes& Attributes) : Value(&Attributes) {}
+			explicit FExpressionValue(const FAttributes& Attributes) : Value(&Attributes) {}
 			auto IsValid(size_t NodeCount) const -> bool
 			{
 				const auto* Node = std::get_if<FNodeRef>(&Value);
@@ -84,8 +84,8 @@ namespace Durin
 			auto operator=(const FEmitter&) -> FEmitter& = delete;
 			ENGINE_API auto SetCustomOutputs(const FMaterialCustomOutputDefinition& Definition,
 				std::span<const FMaterialExpressionInput> Inputs) -> void;
-			ENGINE_API auto Output(int32 Index, FValue Value) -> void;
-			ENGINE_API auto Resolve(const FMaterialExpressionInput& Input) -> FValue;
+			ENGINE_API auto Output(int32 Index, FExpressionValue Value) -> void;
+			ENGINE_API auto Resolve(const FMaterialExpressionInput& Input) -> FExpressionValue;
 			ENGINE_API auto InputDefaultFloat(const FMaterialExpressionInput& Input, float Default) -> uint32;
 			// DefaultWidth constrains retained constants only. The consumer checks the connected value.
 			ENGINE_API auto ResolveNumericInput(const FMaterialNumericInput& Input, uint32 DefaultWidth = 0) -> uint32;
@@ -108,13 +108,19 @@ namespace Durin
 			ENGINE_API auto UnaryArithmetic(EOperator Operation, uint32 Input) -> uint32;
 			ENGINE_API auto BinaryArithmetic(EOperator Operation, uint32 Left, uint32 Right) -> uint32;
 			ENGINE_API auto TernaryArithmetic(EOperator Operation, uint32 A, uint32 B, uint32 C) -> uint32;
-			ENGINE_API auto FunctionInput(const FMaterialFunctionPort& Port) -> FValue;
+			ENGINE_API auto FunctionInput(const FMaterialFunctionPort& Port) -> FExpressionValue;
 			ENGINE_API auto FunctionOutput(const DMaterialExpressionFunctionOutput& Terminal) -> void;
 			ENGINE_API auto FunctionCall(const DMaterialExpressionFunctionCall& Call) -> void;
-			ENGINE_API auto MakeAttributes(FAttributes Values) -> FValue;
+			ENGINE_API auto MakeAttributes(FAttributes Values) -> FExpressionValue;
 			ENGINE_API auto ResolveAttributes(const FMaterialExpressionInput& Input) -> const FAttributes*;
 			// Operands must already match the instruction signature.
-			ENGINE_API auto Emit(FNode Node) -> uint32;
+			auto Emit(FOperationView Operation, EMaterialProgramValueType Type, std::initializer_list<uint32> Uses) -> uint32
+			{
+				return Emit(Operation, Type, std::span<const uint32>(Uses));
+			}
+			ENGINE_API auto Emit(FOperationView Operation,
+				EMaterialProgramValueType Type = EMaterialProgramValueType::Float,
+				std::span<const uint32> Uses = {}) -> uint32;
 			ENGINE_API auto CallShaderFunctionFile(std::string_view Source, FShaderFunction Signature,
 				std::span<const uint32> Arguments) -> uint32;
 			ENGINE_API auto CallShaderFunction(const FShaderFunctionCall& Function, std::span<const uint32> Arguments) -> uint32;
@@ -122,7 +128,7 @@ namespace Durin
 			ENGINE_API auto Parameter(FName Name, EMaterialParameterType Type, EMaterialTextureDimension Dimension = EMaterialTextureDimension::Texture2D) -> uint32;
 			ENGINE_API auto CollectionParameter(
 				const DMaterialParameterCollection& Collection, FGuid ParameterId) -> uint32;
-			ENGINE_API auto StaticBool(FGuid DeclarationId, bool DefaultValue) -> FValue;
+			ENGINE_API auto StaticBool(FGuid DeclarationId, bool DefaultValue) -> FExpressionValue;
 			ENGINE_API auto StaticSwitch(const FMaterialExpressionInput& Condition,
 				const FMaterialNumericInput& FalseValue,
 				const FMaterialNumericInput& TrueValue) -> uint32;
@@ -131,12 +137,12 @@ namespace Durin
 			ENGINE_API auto FeatureLevelSwitch(const FMaterialNumericInput& DefaultValue, const FMaterialExpressionInput& ES3_1,
 				const FMaterialExpressionInput& SM5, const FMaterialExpressionInput& SM6) -> uint32;
 			ENGINE_API auto Fail(std::string Message) -> void;
-			ENGINE_API auto GetNode(uint32 Index) const -> const FNode&;
+			ENGINE_API auto GetValue(uint32 Index) const -> const FValue&;
 		private:
 			friend class FGraphBuilderImpl;
 			explicit FEmitter(FGraphBuilderImpl& InBuilder) : Builder(InBuilder) {}
-			auto AttributeDefaults(const FMaterialAttributeValues& Defaults) -> FValue;
-			auto FunctionValue(FValue Value, const FMaterialFunctionPort& Port) -> FValue;
+			auto AttributeDefaults(const FMaterialAttributeValues& Defaults) -> FExpressionValue;
+			auto FunctionValue(FExpressionValue Value, const FMaterialFunctionPort& Port) -> FExpressionValue;
 			auto ResolveSwitchInput(const FMaterialNumericInput& DefaultValue,
 				const FMaterialExpressionInput& Override = {}) -> uint32;
 			FGraphBuilderImpl& Builder;

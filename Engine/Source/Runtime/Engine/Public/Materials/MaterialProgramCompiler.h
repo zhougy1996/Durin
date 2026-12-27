@@ -87,7 +87,6 @@ namespace Durin
 		std::vector<FMaterialCompilerParameterDeclaration> ActiveParameters;
 		std::vector<FMaterialParameterCollectionLayout> ActiveCollections;
 		FMaterialRenderLayout Layout;
-		FByteBuffer CanonicalBytes;
 		FXxHash128 ConfigurationIdentity{};
 		FXxHash128 MaterialIdentity{};
 		FMaterialShaderMapId Identity;
@@ -129,10 +128,6 @@ namespace Durin
 			const FMaterialRenderLayout& Layout) -> FMaterialProgramValidationResult;
 		[[nodiscard]] ENGINE_API auto Validate(const FModule& IR,
 			std::span<const FMaterialCompilerParameterDeclaration> Parameters) -> FMaterialProgramValidationResult;
-
-		[[nodiscard]] ENGINE_API auto EncodeCanonical(
-			const FModule& IR,
-			FByteBuffer& OutBytes) -> std::expected<void, std::string>;
 	}
 
 	[[nodiscard]] ENGINE_API auto PrepareMaterialProgram(const MIR::FCompilerInput& Input) -> FMaterialProgramPreparationResult;

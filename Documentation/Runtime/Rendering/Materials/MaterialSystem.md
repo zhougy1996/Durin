@@ -175,8 +175,13 @@ Replacing the expression graph or committing an expression edit advances the
 material state ID and invalidates dependent shader maps. This also covers edits
 to branches used by other quality levels, feature levels, or static overrides.
 An equivalent replacement can trigger a refresh. Direct parameter value changes
-and presentation edits have separate notification paths. The compiler still
-hashes its detached input and computes the normalized program identity.
+and presentation edits have separate notification paths. The capture fingerprint guards
+translation reuse alongside the effective configuration. The selected program
+digest streams typed payloads, ordered local references and stable roots with
+the active layout and configuration. It excludes unused literal components,
+dead calculations and dynamic overrides. Inputs without an authored map ID
+combine that digest with stage dependencies. Reordering operands can change
+program identity even for a commutative operation.
 Node GUIDs locate editor diagnostics. Function ports, static declarations and
 collection parameters retain their binding identities.
 
@@ -363,12 +368,12 @@ Authored serialization stores typed expressions, links, and overrides under the
 The version table and its linked declarations are the source of truth for
 accepted authored versions.
 [`MaterialProgramFormatVersion`](../../../../Engine/Source/Runtime/Engine/Public/Materials/MaterialProgramTypes.h)
-versions canonical MIR, program identities, and shader pass contracts together.
+versions MIR semantics, program identities, and shader pass contracts together.
 Bump it when a change in any of those contracts invalidates compiled material reuse.
 [`CurrentMaterialRenderLayoutVersion`](../../../../Engine/Source/Runtime/RenderCore/Public/Shader/MaterialShaderIdentity.h)
 versions the render layout independently.
 The packed render representation is transient. Cooked shader maps store
-material identity at map scope. Rebuild packages when the
+the ShaderMap ID. They omit the in-memory selected program digest. Rebuild packages when the
 [cooked map schema](MaterialShaderStages.md) changes. The loader verifies the payload checksum, layout, required variants,
 target, code and reflected bindings before publication.
 

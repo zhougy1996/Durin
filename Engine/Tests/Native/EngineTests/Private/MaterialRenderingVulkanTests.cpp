@@ -1,3 +1,4 @@
+#include "../../../../Source/Runtime/Engine/Private/Materials/MaterialIRBuilder.h"
 #include "UnitOrthoCameraTestSupport.h"
 #include "VolumeTrackTestSupport.h"
 #include "BufferVisualizationData.h"
@@ -5057,28 +5058,25 @@ TEST_F(FMaterialRenderingVulkanTests, PostProcessMaterialsRunBeforeDisplayMappin
 			MIR::FCompilerInput Input; Input.IR.Domain = EMaterialDomain::PostProcess;
 			Input.StaticProperties.ShadingModel = EMaterialShadingModel::Unlit;
 			ASSERT_TRUE(BuildDefaultMaterialCompilerEnvironment(Input.Environment));
-			Input.IR.Nodes = {
-				{.Instruction=MIR::EExternal::ScreenPosition, .ResultType=Type::Float2, .LegalStages=EMaterialEvaluationStage::Pixel},
-				{.Instruction=MIR::FSceneTextureRead{
+			MIR::FModuleBuilder::Append(Input.IR, MIR::MakeValue(MIR::EExternal::ScreenPosition, Type::Float2, {}, EMaterialEvaluationStage::Pixel));
+			MIR::FModuleBuilder::Append(Input.IR, MIR::MakeValue(MIR::FSceneTextureRead{
 						Sources[Mode],
-						Mode == 2 ? EMaterialSceneTextureFilter::Point : EMaterialSceneTextureFilter::Linear, Mode == 2 ? MIR::ESceneTexture::SceneDepth : MIR::ESceneTexture::SceneTexture}, .ResultType=Mode == 2 ? Type::Float3 : Type::Float4,
-					.LegalStages=EMaterialEvaluationStage::Pixel, .Inputs={0}}};
+						Mode == 2 ? EMaterialSceneTextureFilter::Point : EMaterialSceneTextureFilter::Linear, Mode == 2 ? MIR::ESceneTexture::SceneDepth : MIR::ESceneTexture::SceneTexture}, Mode == 2 ? Type::Float3 : Type::Float4, {0}, EMaterialEvaluationStage::Pixel));
 			uint32 Color = 1;
 			if (Mode != 2)
 			{
-				Color = 2; Input.IR.Nodes.push_back({.Instruction=MIR::FSwizzle{3,{0,1,2}}, .ResultType=Type::Float3,
-					.LegalStages=EMaterialEvaluationStage::Pixel, .Inputs={1}});
+				Color = 2; MIR::FModuleBuilder::Append(Input.IR, MIR::MakeValue(MIR::FSwizzle{3,{0,1,2}}, Type::Float3, {1}, EMaterialEvaluationStage::Pixel));
 				if (Mode == 1)
 				{
-					Input.IR.Nodes.push_back({.Instruction=MIR::FConstant{FMaterialProgramLiteral{.5f,1.f,2.f}}, .ResultType=Type::Float3});
-					Color=4; Input.IR.Nodes.push_back({.Instruction=MIR::FOperator{MIR::EOperator::Multiply}, .ResultType=Type::Float3, .LegalStages=EMaterialEvaluationStage::Pixel, .Inputs={2,3}});
+					MIR::FModuleBuilder::Append(Input.IR, MIR::MakeValue(MIR::FConstant{FMaterialProgramLiteral{.5f,1.f,2.f}}, Type::Float3));
+					Color=4; MIR::FModuleBuilder::Append(Input.IR, MIR::MakeValue(MIR::FOperator{MIR::EOperator::Multiply}, Type::Float3, {2,3}, EMaterialEvaluationStage::Pixel));
 				}
 			}
-			auto& Root=Input.IR.GetAttribute(EMaterialProperty::MP_EmissiveColor); Root.bExpression=true; Root.ExpressionIndex=Color;
+			auto& Root=MIR::FModuleBuilder::Attribute(Input.IR, EMaterialProperty::MP_EmissiveColor); Root.bExpression=true; Root.ExpressionIndex=Color;
 			if (Mode == 5)
 			{
 				Input.StaticProperties.bBlendableOutputAlpha = true;
-				Input.IR.GetAttribute(EMaterialProperty::MP_Opacity).Literal = FMaterialProgramLiteral{.375f};
+				MIR::FModuleBuilder::Attribute(Input.IR, EMaterialProperty::MP_Opacity).Literal = FMaterialProgramLiteral{.375f};
 			}
 			const auto Compiled=Testing::CompileMaterial(Input); ASSERT_TRUE(Compiled);
 			Programs[Mode] = Compiled;

@@ -20,29 +20,34 @@ properties, and graph ownership do not depend on this header partition.
 
 ## Expression emission
 
-The material intermediate layer lives in `Durin::MIR`. Each `FNode` holds
-a typed `FInstruction` and its result and operand links. For example, an
-`FOperator` carries an `EOperator`, a `FTextureRead` carries its sampling
-mode, and an `FTransform` carries its coordinate spaces. `FValue` represents
-an emitted index, static boolean or collection of
-property indices. `GetIndex()` returns `InvalidIndex` for values without an IR
-node. The first diagnostic records a build failure.
-`ResolveIndex` requires an emitted value and `ResolveAttributes`
-returns a borrowed, read-only collection for the current build. Both report a
-type mismatch at the consumer. Function ports apply the declared type and
-stage constraints when receiving a value. `FEmitter` and the graph builder
-construct the module. `FCompilerInput` carries it to `MIR::Validate`,
-`MIR::Normalize`, and `MIR::EncodeCanonical`.
-`MIR::Normalize` returns the normalized value graph and its roots. `PrepareMaterialProgram` validates the compiler environment and
-bindings, builds the material layout, encodes the normalized graph and
-computes the configuration, material and ShaderMap identities.
+The material intermediate layer lives in `Durin::MIR`. An `FExpressionValue`
+carries an emitted index, a static boolean or a borrowed collection of property
+indices during expression building. `GetIndex()` returns `InvalidIndex` for
+non-numeric outputs without a material value. `ResolveIndex` requires an
+emitted value. `ResolveAttributes` requires an attribute collection. Function
+ports apply type and stage constraints at the consumer. The first diagnostic
+records a build failure.
 
-Canonical MIR stores numeric shape and evaluation stage in value records.
-Transform instructions store their source and destination spaces. Encoding and decoding map those
-numbers to typed instructions at the serialization boundary. Signature queries
-read sampling modes and coordinate spaces from the instruction. Shader generation
-dispatches on the concrete instruction type and its family-specific enum.
-Reflected expression descriptions supply the editor with creation and pin shapes.
+An `FModule` owns address-stable values. A leaf such as a constant, parameter
+or time input derives from `FValue`. An `FInstruction` is a value with an
+ordered dependency list. For example, a texture sample names its resource,
+coordinates and mode-specific mip or gradient operands. Native calls accept
+a bounded argument range. Each value owns its typed payload, result type and
+legal stages. `FOperationView` borrows that payload for a query or an emission
+call. Consumers must not retain the view beyond the lifetime of its source.
+
+`GetUses()` exposes the instruction's operands in signature order. Indices
+resolve only against earlier values in the same module. Emission checks the
+indices before following them. Graph walks and fingerprints use this same
+order. The compiler publishes a read-only value list and roots. Module copies
+share immutable values and own their root selections. Analysis keeps entry
+state separate, so concurrent readers can outlive the expression objects.
+
+`MIR::Validate` checks detached inputs. `MIR::Normalize` returns the selected
+value graph and its roots. `PrepareMaterialProgram` validates the compiler
+environment and bindings, builds the active layout and computes
+[program and map identities](MaterialSystem.md). Reflected expression
+descriptions supply the editor with creation and pin shapes.
 
 The build session owns immutable property index collections shared by parent
 and child invocations. Values borrow these collections until the session ends.
@@ -389,22 +394,23 @@ records the inferred stages and folds eligible constant operators. Detached
 validation requires explicit casts and checks the recorded stages against the
 inferred stages, including on unreachable instructions.
 
-Validation and canonical encoding share the format's structural and byte-size
-checks. Validation measures the encoded size without writing a buffer.
-Encoding allocates its output only after these checks succeed.
+Detached validation bounds node, link and depth counts and checks root
+semantics before indexed access. The 1 MiB input text budget counts parameter
+names and native function body bytes per occurrence, including dead nodes,
+before sharing. Generated Slang has a separate 1 MiB source limit.
 
-Normalized `MIR::Validate` rejects authored-only function, coordinate, sample
-parameter, AppendVector, and static-selection
-operations before source generation, even when those nodes are unreachable.
-Build must expand or prune them before detached input publication. UVChannel and
+Function calls to authored graphs, texture coordinate expansion, combined
+sample parameters, AppendVector and static selectors are resolved during
+expression building. They have no detached operation kind. UVChannel and
 DecodeNormalRG remain legal internal operations with no authoring class.
-
 
 During normalization, reachable numeric literals, numeric material parameter
 references, arithmetic operators, pure native shader calls, vector constructors and swizzles share a MIR
-index when their canonical payload, result semantics and ordered
+index when their effective payload, result semantics and ordered
 operand indices match. Numeric parameter names use the binding layout's
-case-insensitive key. Commutative operands use the existing canonical order.
+case-insensitive key. Operators retain input order, including commutative
+operators. Sharing compares typed values after resolving their children.
+A matching hash alone cannot merge two values.
 Texture samples and explicit interpolators retain their individual indices, so
 expressions using different reads or interpolation boundaries remain distinct.
 Input node, link and depth limits apply to the original detached graph.

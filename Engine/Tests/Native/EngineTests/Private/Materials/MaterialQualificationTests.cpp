@@ -336,22 +336,22 @@ TEST(FMaterialQualificationTests, BoundedStaticSelectorVariantGrowth)
 	for (const uint32 DeclarationCount : {1u, 4u, 8u})
 	{
 		Testing::FTestMaterialExpressionGraph Graph;
-		auto& Base = Graph.Add(MIR::FInstruction{MIR::FConstant{}}, Type::Float,
+		auto& Base = Graph.Add(MIR::FConstant{}, Type::Float,
 			{}, {}, {.X = .05f});
 		DMaterialExpression* Chain = &Base;
 		std::vector<FMaterialStaticBoolValue> StaticBools;
 		for (uint32 Index = 0; Index < DeclarationCount; ++Index)
 		{
-			auto& DeclarationNode = Graph.Add(MIR::FInstruction{MIR::EAuthoring::StaticBool},
+			auto& DeclarationNode = Graph.Add(Durin::Testing::EAuthoring::StaticBool,
 				Type::StaticBool, {}, {}, {});
 			auto* Declaration = Cast<DMaterialExpressionStaticBool>(&DeclarationNode);
 			ASSERT_NE(Declaration, nullptr);
 			Declaration->Name = FName(std::format("QualificationStatic{}", Index));
 			Declaration->DefaultValue = false;
 			StaticBools.push_back({Declaration->DeclarationId, false});
-			auto& Enabled = Graph.Add(MIR::FInstruction{MIR::FConstant{}}, Type::Float,
+			auto& Enabled = Graph.Add(MIR::FConstant{}, Type::Float,
 				{}, {}, {.X = .1f + .01f * static_cast<float>(Index)});
-			auto& SwitchNode = Graph.Add(MIR::FInstruction{MIR::EAuthoring::StaticSwitch},
+			auto& SwitchNode = Graph.Add(Durin::Testing::EAuthoring::StaticSwitch,
 				Type::Float, {}, {}, {});
 			auto* Switch = Cast<DMaterialExpressionStaticSwitch>(&SwitchNode);
 			ASSERT_NE(Switch, nullptr);
@@ -362,24 +362,24 @@ TEST(FMaterialQualificationTests, BoundedStaticSelectorVariantGrowth)
 		}
 		std::ranges::sort(StaticBools, {},
 			&FMaterialStaticBoolValue::DeclarationId);
-		auto& Low = Graph.Add(MIR::FInstruction{MIR::FConstant{}}, Type::Float,
+		auto& Low = Graph.Add(MIR::FConstant{}, Type::Float,
 			{}, {}, {.X = .2f});
-		auto& High = Graph.Add(MIR::FInstruction{MIR::FConstant{}}, Type::Float,
+		auto& High = Graph.Add(MIR::FConstant{}, Type::Float,
 			{}, {}, {.X = .3f});
-		auto& QualityNode = Graph.Add(MIR::FInstruction{MIR::EAuthoring::QualitySwitch},
+		auto& QualityNode = Graph.Add(Durin::Testing::EAuthoring::QualitySwitch,
 			Type::Float, {}, {}, {});
 		auto* Quality = Cast<DMaterialExpressionQualitySwitch>(&QualityNode);
 		ASSERT_NE(Quality, nullptr);
 		Quality->DefaultValue.Connection = Testing::MakeLink(Low);
 		Quality->Low = Testing::MakeLink(Low);
 		Quality->High = Testing::MakeLink(High);
-		auto& ES31 = Graph.Add(MIR::FInstruction{MIR::FConstant{}}, Type::Float,
+		auto& ES31 = Graph.Add(MIR::FConstant{}, Type::Float,
 			{}, {}, {.X = .4f});
-		auto& SM5 = Graph.Add(MIR::FInstruction{MIR::FConstant{}}, Type::Float,
+		auto& SM5 = Graph.Add(MIR::FConstant{}, Type::Float,
 			{}, {}, {.X = .5f});
-		auto& SM6 = Graph.Add(MIR::FInstruction{MIR::FConstant{}}, Type::Float,
+		auto& SM6 = Graph.Add(MIR::FConstant{}, Type::Float,
 			{}, {}, {.X = .6f});
-		auto& FeatureNode = Graph.Add(MIR::FInstruction{MIR::EAuthoring::FeatureLevelSwitch},
+		auto& FeatureNode = Graph.Add(Durin::Testing::EAuthoring::FeatureLevelSwitch,
 			Type::Float, {}, {}, {});
 		auto* Feature = Cast<DMaterialExpressionFeatureLevelSwitch>(&FeatureNode);
 		ASSERT_NE(Feature, nullptr);
@@ -387,15 +387,15 @@ TEST(FMaterialQualificationTests, BoundedStaticSelectorVariantGrowth)
 		Feature->ES3_1 = Testing::MakeLink(ES31);
 		Feature->SM5 = Testing::MakeLink(SM5);
 		Feature->SM6 = Testing::MakeLink(SM6);
-		auto& QualityFeature = Graph.Add(MIR::FInstruction{MIR::FOperator{MIR::EOperator::Add}}, Type::Float,
+		auto& QualityFeature = Graph.Add(MIR::FOperator{MIR::EOperator::Add}, Type::Float,
 			{Testing::MakeLink(QualityNode), Testing::MakeLink(FeatureNode)}, {}, {});
-		auto& Result = Graph.Add(MIR::FInstruction{MIR::FOperator{MIR::EOperator::Add}}, Type::Float,
+		auto& Result = Graph.Add(MIR::FOperator{MIR::EOperator::Add}, Type::Float,
 			{Testing::MakeLink(*Chain), Testing::MakeLink(QualityFeature)}, {}, {});
 		Graph.Outputs.Get(EMaterialProperty::MP_Roughness).Connection = Testing::MakeLink(Result);
 		FMaterialCompilerEnvironment BaseEnvironment;
 		ASSERT_TRUE(BuildDefaultMaterialCompilerEnvironment(BaseEnvironment));
 		std::vector<std::shared_ptr<const FMaterialShaderMap>> Programs;
-		uint64 MaximumCanonicalBytes = 0, MaximumGeneratedBytes = 0;
+		uint64 MaximumGeneratedBytes = 0;
 		for (const auto QualityLevel : {EMaterialQualityLevel::Low,
 			EMaterialQualityLevel::High})
 			for (const auto FeatureLevel : {ERHIFeatureLevel::ES3_1,
@@ -409,10 +409,6 @@ TEST(FMaterialQualificationTests, BoundedStaticSelectorVariantGrowth)
 				Input.Environment.Quality = QualityLevel;
 				Input.Environment.FeatureLevel = FeatureLevel;
 				Input.Environment.StaticBools = StaticBools;
-				auto Normalized = PrepareMaterialProgram(Input);
-				ASSERT_TRUE(Normalized);
-				MaximumCanonicalBytes = std::max<uint64>(MaximumCanonicalBytes,
-					Normalized.CanonicalBytes.size());
 				auto Program = Testing::CompileMaterial(Input);
 				ASSERT_TRUE(Program);
 				MaximumGeneratedBytes = std::max<uint64>(MaximumGeneratedBytes,
@@ -426,12 +422,10 @@ TEST(FMaterialQualificationTests, BoundedStaticSelectorVariantGrowth)
 		}
 		EXPECT_EQ(Programs.size(), MaterialSupportedConfigurationCount);
 		EXPECT_LE(Identities.size(), Programs.size());
-		EXPECT_LE(MaximumCanonicalBytes, 256ull * 1024ull);
 		EXPECT_LE(MaximumGeneratedBytes, 256ull * 1024ull);
 		std::cout << "[MaterialSelectorGrowth] declarations=" << DeclarationCount
 			<< " requested_variants=" << Programs.size()
 			<< " distinct_programs=" << Identities.size()
-			<< " max_canonical_bytes=" << MaximumCanonicalBytes
 			<< " max_generated_bytes=" << MaximumGeneratedBytes << '\n';
 	}
 }

@@ -123,21 +123,21 @@ TEST(FMaterialCookTests, StaticSwitchAndTextureOverridesCookWithTheirDependencie
 	Properties.bTwoSided = true;
 	ASSERT_TRUE(Base->SetStaticProperties(Properties));
 	Testing::FTestMaterialExpressionGraph Graph;
-	auto& Selector = Graph.Add(MIR::FInstruction{MIR::EAuthoring::StaticBool}, EMaterialProgramValueType::StaticBool, {}, {}, {});
+	auto& Selector = Graph.Add(Durin::Testing::EAuthoring::StaticBool, EMaterialProgramValueType::StaticBool, {}, {}, {});
 	Cast<DMaterialExpressionStaticBool>(&Selector)->Name = "SampleTint";
-	auto& Branch = Graph.Add(MIR::FInstruction{MIR::EAuthoring::StaticSwitch}, EMaterialProgramValueType::Float3,
+	auto& Branch = Graph.Add(Durin::Testing::EAuthoring::StaticSwitch, EMaterialProgramValueType::Float3,
 		{Testing::MakeLink(Selector)}, {}, {});
 	auto* Switch = Cast<DMaterialExpressionStaticSwitch>(&Branch);
 	const FMaterialParameterDefinition Tint{.Id = FGuid::NewGuid(), .Name = "TintTexture",
 		.Type = EMaterialParameterType::Texture, .Value = FMaterialParameterValue::MakeTexture(Red)};
-	auto& Sample = Graph.Add(MIR::FInstruction{MIR::EAuthoring::TextureSampleParameter2D}, EMaterialProgramValueType::Float4,
+	auto& Sample = Graph.Add(Durin::Testing::EAuthoring::TextureSampleParameter2D, EMaterialProgramValueType::Float4,
 		{}, Tint.Id, {}, std::span(&Tint, 1));
 	Cast<DMaterialExpressionTextureSampleParameter2D>(&Sample)->UV.SetConstant({1.255f, 0.5f});
 	Switch->FalseValue.SetConstant({-1, 1, 0});
 	Switch->TrueValue.SetConstant({0, 0, 0});
-	auto& Color = Graph.Add(MIR::FInstruction{MIR::FOperator{MIR::EOperator::Add}}, EMaterialProgramValueType::Float3,
+	auto& Color = Graph.Add(MIR::FOperator{MIR::EOperator::Add}, EMaterialProgramValueType::Float3,
 		{{&Sample, 1}, Testing::MakeLink(Branch)}, {}, {});
-	auto& QualityNode = Graph.Add(MIR::FInstruction{MIR::EAuthoring::QualitySwitch}, EMaterialProgramValueType::Float3, {}, {}, {});
+	auto& QualityNode = Graph.Add(Durin::Testing::EAuthoring::QualitySwitch, EMaterialProgramValueType::Float3, {}, {}, {});
 	auto* Quality = Cast<DMaterialExpressionQualitySwitch>(&QualityNode);
 	Quality->DefaultValue.Connection = Testing::MakeLink(Color);
 	Quality->High = Testing::MakeLink(Color);

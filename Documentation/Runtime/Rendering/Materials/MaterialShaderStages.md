@@ -131,7 +131,7 @@ code inventory and material settings.
 The source manifest uses a separate default inventory across materials.
 
 After normalization, `LinkMaterialEvaluation` uses
-those roots to produce projected roots, ordered MIR node indices and resource
+those roots to produce projected roots, ordered module-local MIR value indices and resource
 requirements. It also records the shared interpolator and custom-data slots. Slang emission
 uses the linked roots and evaluation order, and compilation output publishes
 the entry requirements from the same plan.

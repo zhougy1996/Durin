@@ -23,22 +23,22 @@ namespace Durin
 		Emitter.FunctionCall(*this);
 	}
 
-	auto MIR::FEmitter::FunctionValue(FValue Value, const FMaterialFunctionPort& Port) -> FValue
+	auto MIR::FEmitter::FunctionValue(FExpressionValue Value, const FMaterialFunctionPort& Port) -> FExpressionValue
 	{
 		const auto Type = Port.Type;
 		if (!Builder.Result.Diagnostics.empty()) return InvalidIndex;
 		if (const auto Index = Value.GetIndex(); Index != InvalidIndex)
 		{
 			const auto Result = ValidCast(Index, Type);
-			if (Result != InvalidIndex && !MatchesMaterialFunctionValueConstraint(GetNode(Result).GetSemantics(), Port.Constraint))
+			if (Result != InvalidIndex && !MatchesMaterialFunctionValueConstraint(GetValue(Result).GetSemantics(), Port.Constraint))
 				return Builder.Fail("Function port value has an incompatible evaluation stage.");
-			return Result == Index ? Value : FValue(Result);
+			return Result == Index ? Value : FExpressionValue(Result);
 		}
 		if (Value.GetAttributes() && Type == EMaterialProgramValueType::MaterialAttributes) return Value;
 		return Builder.Fail("Function port value has an incompatible type.");
 	}
 
-	auto MIR::FEmitter::FunctionInput(const FMaterialFunctionPort& Port) -> MIR::FValue
+	auto MIR::FEmitter::FunctionInput(const FMaterialFunctionPort& Port) -> MIR::FExpressionValue
 	{
 		if (!Builder.Context->Function) return Builder.Fail("Function input terminal has no owning invocation.");
 #if DURIN_WITH_EDITORONLY_DATA
@@ -47,7 +47,7 @@ namespace Durin
 			const auto Index = Call->FindInputBindingIndex(Port.Id);
 			const auto* Binding = Index >= 0 ? &Call->FunctionInputs[Index] : nullptr;
 			const bool Connected = Binding && Binding->Input.IsConnected();
-			FValue Source;
+			FExpressionValue Source;
 			{
 				const TGuardValue Caller(Builder.Context, Builder.Context->Parent);
 				if (Binding && Binding->ExpectedType != Port.Type)
@@ -58,7 +58,7 @@ namespace Durin
 			if (Connected) return FunctionValue(Source, Port);
 		}
 #endif
-		FValue Value;
+		FExpressionValue Value;
 		const auto& Default = Port.Default;
 		switch (Default.Kind)
 		{
@@ -114,7 +114,7 @@ namespace Durin
 		for (auto& Diagnostic : Result.Diagnostics) Diagnostic.FunctionAssetPath = Owner.AssetPath;
 	}
 
-	auto MIR::FGraphBuilderImpl::ResolveFunctionOutput(FSubgraphContext& Child, int32 Index) -> FValue
+	auto MIR::FGraphBuilderImpl::ResolveFunctionOutput(FSubgraphContext& Child, int32 Index) -> FExpressionValue
 	{
 		if (Index < 0 || static_cast<size_t>(Index) >= Child.Call->FunctionOutputs.size())
 			return Fail("Function call output index is not bound.");

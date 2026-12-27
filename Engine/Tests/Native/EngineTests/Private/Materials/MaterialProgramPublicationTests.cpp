@@ -52,7 +52,7 @@ TEST(FMaterialProgramPublicationTests,
 	EXPECT_NE(Connected->ShaderMapId,
 		ShaderChanged->ShaderMapId);
 	const auto& ConnectedIR = Connected->TranslationData->IR;
-	ASSERT_FALSE(ConnectedIR.Nodes.empty());
+	ASSERT_FALSE(ConnectedIR.GetValues().empty());
 	EXPECT_EQ(ConnectedIR, ShaderChanged->TranslationData->IR);
 	Edited = CaptureMaterialExpressions(*Base);
 	Edited.Outputs.Get(EMaterialProperty::MP_Roughness).Connection = {};

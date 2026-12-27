@@ -33,7 +33,7 @@ namespace Durin::WaterMaterialInputs
 	{
 	public:
 		explicit FMouth(MIR::FEmitter& Emitter)
-			: E(Emitter), Color(E.Emit({.Instruction = MIR::EExternal::VertexColor, .ResultType = EMaterialProgramValueType::Float4}))
+			: E(Emitter), Color(E.Emit(MIR::EExternal::VertexColor, EMaterialProgramValueType::Float4))
 		{}
 
 		auto OceanWeight() const -> uint32 { return E.Channel(Color, Layout::OceanWeight); }

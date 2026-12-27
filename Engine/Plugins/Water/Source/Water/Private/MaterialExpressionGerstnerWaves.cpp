@@ -26,9 +26,8 @@ namespace Durin
 	{
 		static_assert(MaxWaterWaves == 16 && WaterWaveInverseIterations == 4);
 		const std::array Args{WaterMaterialInputs::ReadZoneXY(E), WaterMaterialInputs::ReadSteepness(E),
-			E.Emit({.Instruction = MIR::EExternal::Time}),
-			E.Emit({.Instruction = MIR::FCustomDataRead{WaterSurfaceData::WaterBodyIndex, MIR::ECustomData::PrimitiveCustomData},
-				.ResultType = Type::Float})};
+			E.Emit(MIR::EExternal::Time),
+			E.Emit(MIR::FCustomDataRead{WaterSurfaceData::WaterBodyIndex, MIR::ECustomData::PrimitiveCustomData}, Type::Float)};
 		const auto Waves = E.CallShaderFunctionFile(GetShaderFunctionSource(), {
 			.Result = {Type::Float4, EMaterialEvaluationStage::Both},
 			.Parameters = {Type::Float2, Type::Float, Type::Float, Type::Float}}, Args);

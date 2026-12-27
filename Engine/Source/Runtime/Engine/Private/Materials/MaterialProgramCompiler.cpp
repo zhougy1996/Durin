@@ -1,4 +1,5 @@
-#include "MaterialInstructionEncoding.h"
+#include "MaterialInputFingerprint.h"
+#include "MaterialIRBuilder.h"
 #include "Shader/ShaderData.h"
 #include "Shader/MaterialShader.h"
 #include "VertexFactory.h"
@@ -62,31 +63,6 @@ namespace Durin
 			using Type = std::underlying_type_t<TValue>;
 		};
 
-		struct FCanonicalIRSize
-		{
-			size_t Bytes = 0;
-
-			auto Add(size_t Count, size_t Width = 1) -> void
-			{
-				constexpr size_t Limit = MaterialProgramMaxCanonicalBytes;
-				// Saturate before multiplication, including for malformed variable-length fields.
-				if (Bytes > Limit || Count > (Limit - Bytes) / Width)
-					Bytes = Limit + 1;
-				else
-					Bytes += Count * Width;
-			}
-		};
-
-		auto IsCommutative(const MIR::FInstruction& Opcode) -> bool
-		{
-			return MIR::Matches(Opcode, MIR::EOperator::Add)
-				|| MIR::Matches(Opcode, MIR::EOperator::Multiply)
-				|| MIR::Matches(Opcode, MIR::EOperator::Minimum)
-				|| MIR::Matches(Opcode, MIR::EOperator::Maximum)
-				|| MIR::Matches(Opcode, MIR::EOperator::Dot)
-				|| MIR::Matches(Opcode, MIR::EOperator::Distance);
-		}
-
 		template <typename TValue>
 		auto AppendLittleEndian(FByteBuffer& Bytes, TValue Value)
 			-> void
@@ -103,33 +79,6 @@ namespace Durin
 			}
 		}
 
-		template <typename TValue>
-		auto AppendLittleEndian(FCanonicalIRSize& Size, TValue) -> void
-			requires std::is_integral_v<TValue> || std::is_enum_v<TValue>
-		{
-			Size.Add(sizeof(typename TCanonicalIntegerType<TValue>::Type));
-		}
-
-		auto AppendIRText(FByteBuffer& Bytes, std::string_view Text) -> void
-		{
-			for (const char Ch : Text) Bytes.push_back(static_cast<std::byte>(Ch));
-		}
-
-		auto AppendIRText(FCanonicalIRSize& Size, std::string_view Text) -> void
-		{
-			Size.Add(Text.size());
-		}
-
-		auto AppendIRInputs(FByteBuffer& Bytes, std::span<const uint32> Inputs) -> void
-		{
-			for (const uint32 Input : Inputs) AppendLittleEndian(Bytes, Input);
-		}
-
-		auto AppendIRInputs(FCanonicalIRSize& Size, std::span<const uint32> Inputs) -> void
-		{
-			Size.Add(Inputs.size(), sizeof(uint32));
-		}
-
 		auto AppendString(
 			FByteBuffer& Bytes,
 			std::string_view Value) -> void
@@ -140,8 +89,7 @@ namespace Durin
 				reinterpret_cast<const std::byte*>(Value.data() + Value.size()));
 		}
 
-		template <typename TSink>
-		auto AppendGuid(TSink& Bytes, const FGuid& Guid) -> void
+		auto AppendGuid(FByteBuffer& Bytes, const FGuid& Guid) -> void
 		{
 			AppendLittleEndian(Bytes, Guid.A);
 			AppendLittleEndian(Bytes, Guid.B);
@@ -152,76 +100,6 @@ namespace Durin
 		auto CanonicalFloatBits(float Value) -> uint32
 		{
 			return Value == 0.0f ? 0u : std::bit_cast<uint32>(Value);
-		}
-
-		template <typename TSink>
-		auto AppendLiteral(
-			TSink& Bytes,
-			const FMaterialProgramLiteral& Literal) -> void
-		{
-			AppendLittleEndian(Bytes, CanonicalFloatBits(Literal.X));
-			AppendLittleEndian(Bytes, CanonicalFloatBits(Literal.Y));
-			AppendLittleEndian(Bytes, CanonicalFloatBits(Literal.Z));
-			AppendLittleEndian(Bytes, CanonicalFloatBits(Literal.W));
-		}
-
-		template <typename TSink>
-		auto AppendIRNode(
-			TSink& Bytes,
-			const MIR::FNode& Node,
-			std::span<const uint32> Inputs) -> void
-		{
-			AppendLittleEndian(Bytes, MaterialBuildPrivate::EncodeInstruction(Node.Instruction));
-			AppendLittleEndian(Bytes, Node.ResultType);
-			AppendLittleEndian(Bytes, Node.LegalStages);
-			AppendLittleEndian(Bytes, static_cast<uint32>(Inputs.size()));
-			AppendIRInputs(Bytes, Inputs);
-			AppendLiteral(Bytes, Node.GetLiteral());
-			const auto* Name = Node.GetParameterName();
-			AppendLittleEndian(Bytes, static_cast<uint32>(Name ? Name->size() : 0));
-			if (Name) AppendIRText(Bytes, *Name);
-			AppendLittleEndian(Bytes, Node.GetSwizzle().Length);
-			AppendLittleEndian(Bytes, Node.GetSwizzle().Components[0]);
-			AppendLittleEndian(Bytes, Node.GetSwizzle().Components[1]);
-			AppendLittleEndian(Bytes, Node.GetSwizzle().Components[2]);
-			AppendLittleEndian(Bytes, Node.GetSwizzle().Components[3]);
-			AppendGuid(Bytes, Node.GetCollectionParameter().CollectionId);
-			AppendGuid(Bytes, Node.GetCollectionParameter().ParameterId);
-			AppendLittleEndian(Bytes, Node.GetTransform().Source);
-			AppendLittleEndian(Bytes, Node.GetTransform().Destination);
-			AppendLittleEndian(Bytes, Node.GetTextureReadMode());
-			if (const auto* Read = std::get_if<MIR::FSceneTextureRead>(&Node.Instruction))
-			{ AppendLittleEndian(Bytes, Read->SceneTextureId); AppendLittleEndian(Bytes, Read->Filter); }
-			if (const auto* Read = std::get_if<MIR::FCustomDataRead>(&Node.Instruction))
-				AppendLittleEndian(Bytes, Read->Index);
-			if (const auto* Call = std::get_if<MIR::FShaderFunctionCall>(&Node.Instruction))
-				AppendIRText(Bytes, Call->GetIdentity());
-		}
-
-		template <typename TSink>
-		auto AppendIRNode(TSink& Bytes, const MIR::FNode& Node) -> void
-		{
-			AppendIRNode(Bytes, Node, Node.Inputs);
-		}
-
-		template <typename TSink>
-		auto AppendIRHeader(TSink& Bytes, const MIR::FModule& IR) -> void
-		{
-			AppendIRText(Bytes, "DurinMaterialProgramIR");
-			AppendLittleEndian(Bytes, uint8{0});
-			AppendLittleEndian(Bytes, IR.Version);
-			AppendLittleEndian(Bytes, static_cast<uint32>(IR.Nodes.size()));
-		}
-
-		template <typename TSink>
-		auto AppendIRRoot(TSink& Bytes, const MIR::FModule::FAttributeRoot& Root) -> void
-		{
-			AppendGuid(Bytes, Root.AttributeID);
-			AppendLittleEndian(Bytes, static_cast<uint8>(Root.bExpression));
-			AppendLittleEndian(Bytes, Root.ExpressionIndex);
-			AppendLittleEndian(Bytes, Root.Type);
-			AppendLittleEndian(Bytes, Root.LegalStages);
-			AppendLiteral(Bytes, Root.Literal);
 		}
 	}
 
@@ -473,101 +351,48 @@ namespace Durin
 		FNormalizationResult Result;
 		auto Validation = MIR::Validate(Input.IR, Input.Parameters);
 		if (!Validation) { Result.Diagnostics = std::move(Validation.Diagnostics); return Result; }
-		auto Nodes = Input.IR.Nodes;
-		// Immediates outside the selected width cannot affect code identity.
-		for (auto& Node : Nodes)
-		{
-			// Detached inputs can spell the same case-insensitive binding differently.
-			if (auto* Parameter = std::get_if<MIR::FParameter>(&Node.Instruction);
-				Parameter && Parameter->Op == MIR::EParameter::Parameter)
-				Parameter->Name = StringUtils::FoldAscii(Parameter->Name);
-			if (MIR::Matches(Node.GetInstruction(), MIR::FConstant{}))
-			{
-				auto Literal = Node.GetLiteral();
-				const std::array Components{&Literal.X, &Literal.Y, &Literal.Z, &Literal.W};
-				for (uint32 Index = static_cast<uint32>(Node.ResultType) + 1; Index < 4; ++Index) *Components[Index] = 0.f;
-				std::get<MIR::FConstant>(Node.Instruction).Literal = Literal;
-			}
-			if (MIR::Matches(Node.GetInstruction(), MIR::FSwizzle{}))
-			{
-				auto Swizzle = Node.GetSwizzle();
-				for (uint32 Index = Swizzle.Length; Index < 4; ++Index) Swizzle.Components[Index] = 0;
-				Node.Instruction = Swizzle;
-			}
-		}
+		const auto& Nodes = Input.IR.GetValues();
 		const auto Count = Nodes.size();
-		std::vector<FByteBuffer> KeyHeaders(Count);
-		// Memoization is optional: cap entries linearly even for adversarial DAGs.
-		std::unordered_map<uint64, int8> Comparisons;
-		const size_t MaxComparisonEntries = Count * 8;
-		std::function<int8(uint32, uint32)> Compare = [&](uint32 A, uint32 B) -> int8 {
-			if (A == B) return 0;
-			const uint64 Pair = (uint64(std::min(A, B)) << 32) | std::max(A, B);
-			if (const auto Cached = Comparisons.find(Pair); Cached != Comparisons.end())
-				return A < B ? Cached->second : -Cached->second;
-			const auto HeaderOrder = KeyHeaders[A] <=> KeyHeaders[B];
-			int8 Order = HeaderOrder < 0 ? -1 : HeaderOrder > 0 ? 1 : 0;
-			const auto& LeftInputs = Nodes[A].Inputs;
-			const auto& RightInputs = Nodes[B].Inputs;
-			for (size_t Index = 0; Order == 0 && Index < std::min(LeftInputs.size(), RightInputs.size()); ++Index)
-				Order = Compare(LeftInputs[Index], RightInputs[Index]);
-			if (Order == 0) Order = LeftInputs.size() < RightInputs.size() ? -1 : LeftInputs.size() > RightInputs.size() ? 1 : 0;
-			// Recursive calls can rehash; retain no map reference across them.
-			if (Comparisons.size() < MaxComparisonEntries)
-				Comparisons.emplace(Pair, A < B ? Order : -Order);
-			return Order;
-		};
-		// Validation guarantees topological order, so all child keys already exist.
-		for (size_t Index = 0; Index < Count; ++Index)
-		{
-			auto& Node = Nodes[Index];
-			if (IsCommutative(Node.GetInstruction()) && Node.Inputs.size() == 2
-				&& Compare(Node.Inputs[1], Node.Inputs[0]) < 0)
-				std::swap(Node.Inputs[0], Node.Inputs[1]);
-			auto& Header = KeyHeaders[Index];
-			// Child indices follow the header once their values have been canonicalized.
-			FCanonicalIRSize HeaderSize;
-			AppendIRNode(HeaderSize, Node, {});
-			Header.reserve(HeaderSize.Bytes + Node.Inputs.size() * sizeof(uint32));
-			AppendIRNode(Header, Node, {});
-		}
 		constexpr uint32 InvalidIndex = 0xffffffffu;
 		std::vector<uint32> Indices(Count, InvalidIndex);
 		MIR::FModule IR;
 		IR.Domain = Input.IR.Domain;
-		IR.AttributeRoots = Input.IR.AttributeRoots;
+		FModuleBuilder::Attributes(IR) = Input.IR.GetAttributeRoots();
 		for (const auto& Family : Roots.RequiredCustomOutputs)
 			for (const auto& Slot : Family.Outputs)
 			{
-				const auto& Sources = Input.IR.CustomOutputRoots;
+				const auto& Sources = Input.IR.GetCustomOutputRoots();
 				const auto Source = std::ranges::find(Sources, Slot.Id, &MIR::FModule::FAttributeRoot::AttributeID);
-				if (Source != Sources.end()) IR.CustomOutputRoots.push_back(*Source);
-				else IR.CustomOutputRoots.push_back({.AttributeID = Slot.Id, .Type = Slot.Semantics.Type,
+				if (Source != Sources.end()) FModuleBuilder::CustomOutputs(IR).push_back(*Source);
+				else FModuleBuilder::CustomOutputs(IR).push_back({.AttributeID = Slot.Id, .Type = Slot.Semantics.Type,
 					.LegalStages = Slot.Semantics.Stages, .Literal = Slot.DefaultValue});
 			}
-		const auto HashKey = [](const FByteBuffer& Key) { return FXxHash64::HashBuffer(Key).HashValue; };
-		std::unordered_map<FByteBuffer, uint32, decltype(HashKey)> PureValues;
+		std::unordered_multimap<uint64, uint32> PureValues;
 		std::function<uint32(uint32)> Emit = [&](uint32 Index) -> uint32 {
 			if (Indices[Index] != InvalidIndex) return Indices[Index];
-			auto Node = Nodes[Index];
-			Node.Inputs.clear();
-			for (const auto Child : Nodes[Index].Inputs) Node.Inputs.push_back(Emit(Child));
-			const auto NewIndex = static_cast<uint32>(IR.Nodes.size());
-			if (MIR::MatchesAny(Node.Instruction, MIR::FConstant{}, MIR::EParameter::Parameter, MIR::FSwizzle{})
-				|| std::holds_alternative<MIR::FShaderFunctionCall>(Node.Instruction)
-				|| std::holds_alternative<MIR::FOperator>(Node.Instruction)
-				|| std::holds_alternative<MIR::EComposite>(Node.Instruction))
+			const auto& Original = Nodes[Index];
+			std::array<uint32, MaterialProgramMaxNodeInputCount> Remapped;
+			std::ranges::transform(Original.GetUses(), Remapped.begin(), Emit);
+			const auto Uses = std::span(Remapped).first(Original.GetUses().size());
+			auto Pending = MIR::MakeValue(Original.GetOperation(), Original.ResultType, Uses, Original.LegalStages);
+			const auto& Node = *Pending;
+			const auto NewIndex = static_cast<uint32>(IR.GetValues().size());
+			if (MIR::MatchesAny(Node.GetOperation(), MIR::FConstant{}, MIR::EParameter::Parameter, MIR::FSwizzle{})
+				|| (Node.As<MIR::FShaderFunctionCall>() != nullptr)
+				|| (Node.As<MIR::FOperator>() != nullptr)
+				|| (Node.As<MIR::EComposite>() != nullptr))
 			{
-				auto Key = std::move(KeyHeaders[Index]);
-				AppendIRInputs(Key, Node.Inputs);
-				const auto [Existing, Inserted] = PureValues.emplace(std::move(Key), NewIndex);
-				if (!Inserted) return Indices[Index] = Existing->second;
+				const auto Key = MaterialBuildPrivate::HashMaterialNode(Node);
+				const auto [Begin, End] = PureValues.equal_range(Key);
+				for (auto It = Begin; It != End; ++It)
+					if (IR.GetValues()[It->second] == Node) return Indices[Index] = It->second;
+				PureValues.emplace(Key, NewIndex);
 			}
-			IR.Nodes.push_back(std::move(Node));
+			FModuleBuilder::Append(IR, std::move(Pending));
 			Indices[Index] = NewIndex;
 			return NewIndex;
 		};
-		for (auto& Root : IR.AttributeRoots)
+		for (auto& Root : FModuleBuilder::Attributes(IR))
 			if (const auto* Definition = FMaterialAttributeDefinitionMap::Find(Root.AttributeID);
 				Definition && !Roots.Attributes.contains(Root.AttributeID))
 			{
@@ -575,7 +400,7 @@ namespace Durin
 				Root.Literal = Definition->DefaultValue;
 			}
 
-		for (auto* RootGroup : {&IR.AttributeRoots, &IR.CustomOutputRoots})
+		for (auto* RootGroup : {&FModuleBuilder::Attributes(IR), &FModuleBuilder::CustomOutputs(IR)})
 		{
 			std::ranges::sort(*RootGroup, {}, &MIR::FModule::FAttributeRoot::AttributeID);
 			for (auto& Root : *RootGroup)
@@ -648,17 +473,17 @@ namespace Durin
 		auto Graph = MIR::NormalizeSelectedGraph(Input, Selection.GraphRoots);
 		if (!Graph) return {.Diagnostics = std::move(Graph.Diagnostics)};
 		auto& IR = Graph.IR;
-		for (const auto& Node : IR.Nodes)
-			if (MIR::Matches(Node.GetInstruction(), MIR::EParameter::Parameter) || MIR::Matches(Node.GetInstruction(), MIR::EParameter::TextureParameter))
+		for (const auto& Node : IR.GetValues().View())
+			if (MIR::Matches(Node.GetOperation(), MIR::EParameter::Parameter) || MIR::Matches(Node.GetOperation(), MIR::EParameter::TextureParameter))
 			{
-				const auto Parameter = std::ranges::find(Input.Parameters, Node.GetParameterId(), &FMaterialCompilerParameterDeclaration::Id);
+				const auto Parameter = std::ranges::find(Input.Parameters, FMaterialFieldKey(Node.Get<MIR::FParameter>().Name), &FMaterialCompilerParameterDeclaration::Id);
 				if (!std::ranges::contains(Result.ActiveParameters, Parameter->Id, &FMaterialCompilerParameterDeclaration::Id))
 					Result.ActiveParameters.push_back(*Parameter);
 			}
-		for (const auto& Node : IR.Nodes)
-			if (MIR::Matches(Node.GetInstruction(), MIR::FCollectionParameter{}))
+		for (const auto& Node : IR.GetValues().View())
+			if (MIR::Matches(Node.GetOperation(), MIR::FCollectionParameter{}))
 			{
-				const auto Reference = Node.GetCollectionParameter();
+				const auto Reference = Node.Get<Durin::MIR::FCollectionParameter>();
 				const auto Collection = std::ranges::find(Input.Collections,
 					Reference.CollectionId, &FMaterialParameterCollectionLayout::CollectionId);
 				if (!Reference.CollectionId.IsValid() || !Reference.ParameterId.IsValid()
@@ -693,87 +518,13 @@ namespace Durin
 			Result.Diagnostics.push_back({.Message = std::format("{}{} [index {}]", GetMaterialLayoutErrorText(Layout.Validation.Error), Layout.Validation.ParameterId.IsValid() ? std::format(" [parameter {}]", Layout.Validation.ParameterId.ToString()) : "", Layout.Validation.FieldIndex)});
 			return Result;
 		}
-		const auto Error = MIR::EncodeCanonical(IR, Result.CanonicalBytes);
-		if (!Error)
-		{
-			Result.Diagnostics.push_back({.Message = Error.error()});
-			return Result;
-		}
 		Result.Layout = std::move(Layout.Layout);
 		Result.ConfigurationIdentity = BuildMaterialConfigurationIdentity(Environment,
 			Result.ActiveCollections, Result.Layout, Selection);
-		Result.MaterialIdentity = HashMaterialIdentity(Result.CanonicalBytes, Result.ConfigurationIdentity);
+		Result.MaterialIdentity = MaterialBuildPrivate::HashSelectedMaterial(IR, Result.ConfigurationIdentity);
 		Result.IR = std::move(IR);
 		Result.bSucceeded = true;
 		return Result;
-	}
-
-	auto MaterialBuildPrivate::ValidateCanonicalIR(const MIR::FModule& IR) -> std::expected<size_t, std::string>
-	{
-		if (IR.Version != MaterialProgramFormatVersion || IR.Nodes.size() > MaterialFunctionMaxExpandedNodes)
-			return std::unexpected("Material IR version, node count, or surface output count is invalid.");
-
-		FCanonicalIRSize Size;
-		AppendIRHeader(Size, IR);
-		for (const auto& Node : IR.Nodes)
-		{
-			if (!Node.HasValidInstruction()
-				|| EncodeInstruction(Node.Instruction) == InvalidInstructionNumber
-				|| !IsValidMaterialValueSemantics(Node.GetSemantics()))
-				return std::unexpected("Material IR contains an invalid instruction or value semantics.");
-			AppendIRNode(Size, Node);
-		}
-
-		if (IR.Domain > EMaterialDomain::PostProcess)
-			return std::unexpected("Unsupported material domain.");
-		AppendLittleEndian(Size, IR.Domain);
-		if (IR.AttributeRoots.size() != FMaterialAttributeDefinitionMap::GetDefinitions().size())
-			return std::unexpected("Material IR attribute schema is incomplete.");
-
-		for (const auto* Group : {&IR.AttributeRoots, &IR.CustomOutputRoots})
-		{
-			const auto& Roots = *Group;
-			const bool bCustom = Group == &IR.CustomOutputRoots;
-			std::unordered_set<FGuid> Seen;
-			AppendLittleEndian(Size, uint32(Roots.size()));
-			for (const auto& Root : Roots)
-			{
-				const auto* Field = bCustom ? nullptr : FMaterialAttributeDefinitionMap::Find(Root.AttributeID);
-				const auto* Slot = bCustom ? FindMaterialCustomOutputSlot(Root.AttributeID) : nullptr;
-				const auto* Semantics = Field ? &Field->Semantics : Slot ? &Slot->Semantics : nullptr;
-				if (!Semantics || !Seen.insert(Root.AttributeID).second || Root.GetSemantics() != *Semantics
-					|| !std::isfinite(Root.Literal.X) || !std::isfinite(Root.Literal.Y)
-					|| !std::isfinite(Root.Literal.Z) || !std::isfinite(Root.Literal.W)
-					|| (Root.bExpression && (Root.ExpressionIndex >= IR.Nodes.size() || IR.Nodes[Root.ExpressionIndex].ResultType != Root.Type)))
-					return std::unexpected("Material IR attribute root is invalid.");
-				AppendIRRoot(Size, Root);
-			}
-		}
-
-		if (Size.Bytes > MaterialProgramMaxCanonicalBytes)
-			return std::unexpected("Material IR canonical bytes exceed the supported byte bound.");
-		return Size.Bytes;
-	}
-
-	auto MIR::EncodeCanonical(const MIR::FModule& IR, FByteBuffer& OutBytes) -> std::expected<void, std::string>
-	{
-		OutBytes.clear();
-		const auto Size = MaterialBuildPrivate::ValidateCanonicalIR(IR);
-		if (!Size) return std::unexpected(Size.error());
-
-		OutBytes.reserve(*Size);
-		AppendIRHeader(OutBytes, IR);
-		for (const auto& Node : IR.Nodes) AppendIRNode(OutBytes, Node);
-		AppendLittleEndian(OutBytes, IR.Domain);
-		for (const auto* Group : {&IR.AttributeRoots, &IR.CustomOutputRoots})
-		{
-			auto Roots = *Group;
-			std::ranges::sort(Roots, {}, &MIR::FModule::FAttributeRoot::AttributeID);
-			AppendLittleEndian(OutBytes, uint32(Roots.size()));
-			for (const auto& Root : Roots) AppendIRRoot(OutBytes, Root);
-		}
-		check(OutBytes.size() == *Size);
-		return {};
 	}
 
 	// Hash the immutable selection once for all maps sharing this layout.
@@ -868,14 +619,6 @@ namespace Durin
 		AppendLittleEndian(Bytes, Environment.ResourceLimits.UniformBufferBytes);
 		AppendLittleEndian(Bytes, Environment.PassContractVersion);
 		return FXxHash128::HashBuffer(Bytes);
-	}
-
-	auto HashMaterialIdentity(FByteView CanonicalIR, FXxHash128 Configuration) -> FXxHash128
-	{
-		FXxHash128Builder Hash;
-		UpdateCanonicalHash(Hash, Configuration);
-		Hash.Update(CanonicalIR);
-		return Hash.Finalize();
 	}
 
 	auto BuildAuthoredShaderMapId(const FMaterialCompilerEnvironment& Environment,

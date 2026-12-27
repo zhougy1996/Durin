@@ -929,7 +929,7 @@ TEST_F(FMaterialAsyncCompileTests, PendingSchemaReplacementUsesFallbackUntilComp
 	Definition.Name = "IndependentAmount";
 	Durin::Testing::FTestMaterialExpressionGraph Graph;
 	const std::array Definitions{Definition};
-	auto& Node = Graph.Add(Durin::MIR::FInstruction{Durin::MIR::FParameter{Durin::MIR::EParameter::Parameter, {}}}, Durin::EMaterialProgramValueType::Float,
+	auto& Node = Graph.Add(Durin::MIR::FParameter{Durin::MIR::EParameter::Parameter, {}}, Durin::EMaterialProgramValueType::Float,
 		{}, Definition.Id, {}, Definitions);
 	Graph.Outputs.Get(EMaterialProperty::MP_Roughness) = {&Node};
 	ASSERT_TRUE(Graph.Apply(*Root));
@@ -1154,7 +1154,7 @@ TEST(FMaterialCompileLifecycleTests,
 	const FMaterialProgramStatistics Current = GetMaterialProgramStatistics(*Root);
 	EXPECT_EQ(Current.State, EMaterialProgramStatisticsState::Current);
 	EXPECT_EQ(Current.ProgramIdentity, Program->ShaderMapId);
-	EXPECT_EQ(Current.NormalizedIRNodeCount, Program->TranslationData->IR.Nodes.size());
+	EXPECT_EQ(Current.NormalizedIRNodeCount, Program->TranslationData->IR.GetValues().size());
 	EXPECT_EQ(Current.ActiveParameterCount, Program->CompilationOutput.UniformExpressionSet.ActiveParameters.size());
 	EXPECT_EQ(Current.UniformPayloadBytes, Program->CompilationOutput.UniformExpressionSet.Layout.UniformPayloadSize);
 	EXPECT_EQ(Current.CompiledShaderCount, Program->CompiledShaders.size());

@@ -95,19 +95,19 @@ static auto QualifyWaterZone(Durin::ERHIBackend Backend) -> void
 		EXPECT_NE(std::ranges::find(Input.Environment.Dependencies, "/Plugins/Water/GerstnerWaves.slang",
 			&FMaterialCompilerDependency::VirtualPath), Input.Environment.Dependencies.end());
 		uint32 Calls = 0;
-		for (const auto& Node : Input.IR.Nodes)
+		for (const auto& Node : Input.IR.GetValues().View())
 		{
-			if (const auto* Call = std::get_if<MIR::FShaderFunctionCall>(&Node.Instruction);
+			if (const auto* Call = Node.As<MIR::FShaderFunctionCall>();
 				Call && Call->GetDefinition().Body.contains("WaterData["))
 			{
-				ASSERT_EQ(Node.Inputs.size(), 4u);
-				const auto* Index = std::get_if<MIR::FCustomDataRead>(&Input.IR.Nodes[Node.Inputs[3]].Instruction);
+				ASSERT_EQ(Node.GetUses().size(), 4u);
+				const auto* Index = Input.IR.GetValues()[Node.GetUses()[3]].As<MIR::FCustomDataRead>();
 				ASSERT_NE(Index, nullptr);
 				EXPECT_EQ(Index->Op, MIR::ECustomData::PrimitiveCustomData);
 				EXPECT_EQ(Index->Index, 0u);
 				++Calls;
 			}
-			if (const auto* Read = std::get_if<MIR::FCustomDataRead>(&Node.Instruction))
+			if (const auto* Read = Node.As<MIR::FCustomDataRead>())
 			{
 				EXPECT_EQ(Read->Index, 0u);
 				EXPECT_EQ(Read->Op, MIR::ECustomData::PrimitiveCustomData);

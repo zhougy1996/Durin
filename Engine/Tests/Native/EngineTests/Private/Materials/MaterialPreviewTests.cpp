@@ -329,6 +329,38 @@ TEST_F(FMaterialSceneVulkanTests, PostProcessFadeSourcesPreserveCameraOrder)
 	EXPECT_FLOAT_EQ(Amount, 1.f);
 }
 
+TEST_F(FMaterialSceneVulkanTests, SameBasePostProcessInstancesKeepDistinctStaticPrograms)
+{
+	using namespace Durin;
+	FMaterialPreviewHarness Harness;
+	TStrongObjectPtr<DMaterial> Base(NewObject<DMaterial>());
+	ASSERT_NO_FATAL_FAILURE(Tests::BuildFadeMaterial(Base.Get()));
+	FAssetCompilingManager::Get().FinishCompilationForObject(*Base);
+	TStrongObjectPtr<DMaterialInstanceConstant> Variant(NewObject<DMaterialInstanceConstant>());
+	FMaterialPropertyOverrides Overrides{.bOverrideTwoSided = true, .Values = Base->GetStaticProperties()};
+	Overrides.Values.bTwoSided = !Overrides.Values.bTwoSided;
+	ASSERT_TRUE(Variant->SetParentAndPropertyOverrides(Base.Get(), Overrides));
+	FAssetCompilingManager::Get().FinishCompilationForObject(*Variant);
+	ASSERT_TRUE(Base->GetGameThreadShaderMap());
+	ASSERT_TRUE(Variant->GetGameThreadShaderMap());
+	ASSERT_NE(Variant->GetGameThreadShaderMap(), Base->GetGameThreadShaderMap());
+
+	FPostProcessSettings Camera;
+	Camera.AddBlendable(Base.Get());
+	Camera.AddBlendable(Variant.Get());
+	FSceneViewStateReference State;
+	State.Allocate(Harness.RendererModule);
+	ASSERT_TRUE(State.GetReference());
+	FSceneViewInitOptions Options;
+	Options.State = State.GetReference();
+	Options.CameraPostProcessSettings = &Camera;
+	const FSceneView View(Options);
+	const auto& Draws = View.Settings.PostProcess.Materials;
+	ASSERT_EQ(Draws.size(), 2u);
+	EXPECT_EQ(Draws[0].GetMaterial_GameThread()->GetGameThreadShaderMap(), Base->GetGameThreadShaderMap());
+	EXPECT_EQ(Draws[1].GetMaterial_GameThread()->GetGameThreadShaderMap(), Variant->GetGameThreadShaderMap());
+}
+
 TEST_F(FMaterialSceneVulkanTests, RejectedVolumeBlendPreservesLaterSources)
 {
 	using namespace Durin;

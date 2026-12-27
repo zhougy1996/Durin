@@ -1,5 +1,6 @@
 #include "MaterialExpressionGraphBuilder.h"
 #include "MaterialIRValidation.h"
+#include "MaterialIRBuilder.h"
 #include "Materials/MaterialAttributeDefinitionMap.h"
 #include "Materials/MaterialParameterCollection.h"
 #include "Materials/MaterialCustomOutput.h"
@@ -28,11 +29,11 @@ namespace Durin::MIR
 			const auto Value = Input.IsConnected() ? ResolveIndex(Input) : InvalidIndex;
 			if (!Builder.Result.Diagnostics.empty()) return;
 			if (Value == InvalidIndex && Input.OutputIndex != 0) return Fail("Disconnected custom output has an output selector.");
-			if (std::ranges::contains(IR.CustomOutputRoots, Slot.Id, &FModule::FAttributeRoot::AttributeID))
+			if (std::ranges::contains(IR.GetCustomOutputRoots(), Slot.Id, &FModule::FAttributeRoot::AttributeID))
 				return Fail(std::format("Duplicate custom output {}.", Definition.FunctionName));
-			auto& Root = IR.GetCustomOutput(Slot.Id);
+			auto& Root = FModuleBuilder::CustomOutput(IR, Slot.Id);
 			if (Value == InvalidIndex) continue;
-			const auto Actual = GetNode(Value).GetSemantics();
+			const auto Actual = GetValue(Value).GetSemantics();
 			if (Actual.Type != Slot.Semantics.Type
 				|| !MaterialStagesContain(Actual.Stages, Slot.Semantics.Stages))
 				return Fail(std::format("{} requires {}.", Slot.Name, GetMaterialValueSemanticsName(Slot.Semantics)));
@@ -41,13 +42,13 @@ namespace Durin::MIR
 		}
 	}
 
-	auto FEmitter::Output(int32 Index, FValue Value) -> void
+	auto FEmitter::Output(int32 Index, FExpressionValue Value) -> void
 	{
-		if (Index >= 0 && Value.IsValid(Builder.Result.IR.Nodes.size()))
+		if (Index >= 0 && Value.IsValid(Builder.Result.IR.GetValues().size()))
 			Builder.Context->Current->second.Outputs.insert_or_assign(Index, std::move(Value));
 	}
 
-	auto FEmitter::Resolve(const FMaterialExpressionInput& Input) -> FValue
+	auto FEmitter::Resolve(const FMaterialExpressionInput& Input) -> FExpressionValue
 	{
 		return Builder.Resolve(Input);
 	}
@@ -65,15 +66,15 @@ namespace Durin::MIR
 	{
 		using Type = EMaterialProgramValueType;
 
-		const auto& Source = GetNode(Value);
+		const auto& Source = GetValue(Value);
 		const auto SourceType = Source.ResultType;
 		if (SourceType >= Width || SourceType == Type::Float || Width > Type::Float4)
 			return ValidCast(Value, Width);
 		std::vector<uint32> Components(static_cast<size_t>(Width) + 1, Constant(0.f));
 		for (uint8 Lane = 0; Lane <= static_cast<uint8>(SourceType); ++Lane)
 			Components[Lane] = Channel(Value, Lane);
-		const auto Make = Width == Type::Float3 ? MIR::FInstruction{MIR::EComposite::MakeFloat3} : MIR::FInstruction{MIR::EComposite::MakeFloat4};
-		return Emit({.Instruction = Make, .ResultType = Width, .Inputs = std::move(Components)});
+		const auto Make = Width == Type::Float3 ? MIR::EComposite::MakeFloat3 : MIR::EComposite::MakeFloat4;
+		return Emit(Make, Width, std::move(Components));
 	}
 
 	auto FEmitter::Constant(float Value) -> uint32
@@ -83,53 +84,51 @@ namespace Durin::MIR
 
 	auto FEmitter::Channel(uint32 Value, uint8 Lane) -> uint32
 	{
-		return Emit({.Instruction = FSwizzle{1, {Lane}}, .Inputs = {Value}});
+		return Emit(FSwizzle{1, {Lane}}, Durin::EMaterialProgramValueType::Float, {Value});
 	}
 
 	auto FEmitter::Vector2(uint32 X, uint32 Y) -> uint32
 	{
-		return Emit({.Instruction = EComposite::MakeFloat2, .ResultType = EMaterialProgramValueType::Float2, .Inputs = {X, Y}});
+		return Emit(EComposite::MakeFloat2, EMaterialProgramValueType::Float2, {X, Y});
 	}
 
 	auto FEmitter::Vector3(uint32 X, uint32 Y, uint32 Z) -> uint32
 	{
-		return Emit({.Instruction = EComposite::MakeFloat3, .ResultType = EMaterialProgramValueType::Float3, .Inputs = {X, Y, Z}});
+		return Emit(EComposite::MakeFloat3, EMaterialProgramValueType::Float3, {X, Y, Z});
 	}
 
 	auto FEmitter::UVChannel(uint32 Index) -> uint32
 	{
-		return Emit({.Instruction = EExternal::UVChannel, .ResultType = EMaterialProgramValueType::Float2,
-			.Inputs = {Constant(static_cast<float>(Index))}});
+		return Emit(EExternal::UVChannel, EMaterialProgramValueType::Float2, {Constant(static_cast<float>(Index))});
 	}
 
 	auto FEmitter::TransformDirection(uint32 Value, EMaterialCoordinateSpace From, EMaterialCoordinateSpace To) -> uint32
 	{
-		return Emit({.Instruction = FTransform{ETransform::TransformDirection, {From, To}},
-			.ResultType = EMaterialProgramValueType::Float3, .Inputs = {Value}});
+		return Emit(FTransform{ETransform::TransformDirection, {From, To}}, EMaterialProgramValueType::Float3, {Value});
 	}
 
 	auto FEmitter::LerpWithScalarWeight(uint32 A, uint32 B, uint32 Alpha) -> uint32
 	{
 		if (A == InvalidIndex || B == InvalidIndex || Alpha == InvalidIndex) return InvalidIndex;
-		if (GetNode(Alpha).ResultType != EMaterialProgramValueType::Float) return Builder.Fail("Lerp requires a scalar weight.");
-		return Emit({.Instruction = FOperator{EOperator::Lerp}, .ResultType = GetNode(A).ResultType, .Inputs = {A, B, Alpha}});
+		if (GetValue(Alpha).ResultType != EMaterialProgramValueType::Float) return Builder.Fail("Lerp requires a scalar weight.");
+		return Emit(FOperator{EOperator::Lerp}, GetValue(A).ResultType, {A, B, Alpha});
 	}
 
 	auto FEmitter::UnaryArithmetic(EOperator Operation, uint32 Input) -> uint32
 	{
 		if (Input == InvalidIndex) return InvalidIndex;
-		auto Type = GetNode(Input).ResultType;
+		auto Type = GetValue(Input).ResultType;
 		if (Type > EMaterialProgramValueType::Float4) return Builder.Fail("Unary arithmetic requires a numeric operand.");
 		if (Operation == EOperator::Length) Type = EMaterialProgramValueType::Float;
 		if (Operation == EOperator::DecodeNormalRG) Type = EMaterialProgramValueType::Float3;
-		return Emit({.Instruction = FOperator{Operation}, .ResultType = Type, .Inputs = {Input}});
+		return Emit(FOperator{Operation}, Type, {Input});
 	}
 
 	auto FEmitter::BinaryArithmetic(EOperator Operation, uint32 Left, uint32 Right) -> uint32
 	{
 		if (Left == InvalidIndex || Right == InvalidIndex) return InvalidIndex;
-		const auto LeftType = GetNode(Left).ResultType;
-		const auto RightType = GetNode(Right).ResultType;
+		const auto LeftType = GetValue(Left).ResultType;
+		const auto RightType = GetValue(Right).ResultType;
 		const auto Width = std::max(LeftType, RightType);
 		using Type = EMaterialProgramValueType;
 		if (Width > Type::Float4) return Builder.Fail("Binary arithmetic requires two numeric operands.");
@@ -138,21 +137,18 @@ namespace Durin::MIR
 			const bool Cross = Operation == EOperator::Cross;
 			if (Cross && LeftType != Type::Float3)
 				return Builder.Fail("A vector product requires numeric inputs and Cross requires a Float3 first input.");
-			return Emit({.Instruction = FOperator{Operation}, .ResultType = Cross ? Type::Float3 : Type::Float,
-				.Inputs = {Left, CastNumericOperand(Right, LeftType)}});
+			return Emit(FOperator{Operation}, Cross ? Type::Float3 : Type::Float, {Left, CastNumericOperand(Right, LeftType)});
 		}
-		return Emit({.Instruction = FOperator{Operation}, .ResultType = Width,
-			.Inputs = {CastNumericOperand(Left, Width), CastNumericOperand(Right, Width)}});
+		return Emit(FOperator{Operation}, Width, {CastNumericOperand(Left, Width), CastNumericOperand(Right, Width)});
 	}
 
 	auto FEmitter::TernaryArithmetic(EOperator Operation, uint32 A, uint32 B, uint32 C) -> uint32
 	{
 		if (A == InvalidIndex || B == InvalidIndex || C == InvalidIndex) return InvalidIndex;
-		const auto ThirdType = GetNode(C).ResultType;
-		const auto Width = std::max({GetNode(A).ResultType, GetNode(B).ResultType, ThirdType});
+		const auto ThirdType = GetValue(C).ResultType;
+		const auto Width = std::max({GetValue(A).ResultType, GetValue(B).ResultType, ThirdType});
 		if (Width > EMaterialProgramValueType::Float4) return Builder.Fail("Ternary arithmetic requires three numeric operands.");
-		return Emit({.Instruction = FOperator{Operation}, .ResultType = Width,
-			.Inputs = {CastNumericOperand(A, Width), CastNumericOperand(B, Width), CastNumericOperand(C, Width)}});
+		return Emit(FOperator{Operation}, Width, {CastNumericOperand(A, Width), CastNumericOperand(B, Width), CastNumericOperand(C, Width)});
 	}
 
 	auto FEmitter::CallShaderFunctionFile(std::string_view Source, FShaderFunction Signature,
@@ -167,8 +163,7 @@ namespace Durin::MIR
 	auto FEmitter::CallShaderFunction(const FShaderFunctionCall& Function, std::span<const uint32> Arguments) -> uint32
 	{
 		if (!Function.IsValid()) return Builder.Fail("Invalid native material shader function.");
-		return Emit({.Instruction = Function, .ResultType = Function.GetDefinition().Result.Type,
-			.Inputs = std::vector<uint32>(Arguments.begin(), Arguments.end())});
+		return Emit(Function, Function.GetDefinition().Result.Type, Arguments);
 	}
 
 	auto FEmitter::ResolveIndex(const FMaterialExpressionInput& Input) -> uint32
@@ -181,19 +176,18 @@ namespace Durin::MIR
 	auto FEmitter::ValidCast(uint32 Code, EMaterialProgramValueType DestType) -> uint32
 	{
 		if (Code == InvalidIndex) return InvalidIndex;
-		if (Code >= Builder.Result.IR.Nodes.size()) return Builder.Fail("ValidCast requires an emitted value.");
-		const auto SourceType = GetNode(Code).ResultType;
+		if (Code >= Builder.Result.IR.GetValues().size()) return Builder.Fail("ValidCast requires an emitted value.");
+		const auto SourceType = GetValue(Code).ResultType;
 		if (SourceType == DestType) return Code;
 		if (!CanValidCast(SourceType, DestType)) return Builder.Fail("Expression input has an incompatible type.");
 		if (SourceType == EMaterialProgramValueType::Float)
-			return Emit({.Instruction = static_cast<EComposite>(static_cast<uint8>(EComposite::Splat2) + static_cast<uint8>(DestType) - 1), .ResultType = DestType, .Inputs = {Code}});
+			return Emit(static_cast<EComposite>(static_cast<uint8>(EComposite::Splat2) + static_cast<uint8>(DestType) - 1), DestType, {Code});
 		FSwizzle Mask{.Length = static_cast<uint8>(static_cast<uint8>(DestType) + 1)};
 		for (uint8 Lane = 0; Lane < Mask.Length; ++Lane) Mask.Components[Lane] = Lane;
-		return Emit({.Instruction = Mask, .ResultType = DestType,
-			.Inputs = {Code}});
+		return Emit(Mask, DestType, {Code});
 	}
 
-	auto FEmitter::MakeAttributes(FAttributes Values) -> FValue
+	auto FEmitter::MakeAttributes(FAttributes Values) -> FExpressionValue
 	{
 		if (!Builder.Result.Diagnostics.empty()) return InvalidIndex;
 		const auto Fields = FMaterialAttributeDefinitionMap::GetDefinitions();
@@ -201,12 +195,12 @@ namespace Durin::MIR
 		for (const auto& Field : Fields)
 		{
 			const auto Input = Values[uint32(Field.Property)];
-			if (Input >= Builder.Result.IR.Nodes.size() || GetNode(Input).ResultType != Field.Semantics.Type)
+			if (Input >= Builder.Result.IR.GetValues().size() || GetValue(Input).ResultType != Field.Semantics.Type)
 				return Builder.Fail("Expression input has an incompatible type.");
-			if (!MaterialStagesContain(GetNode(Input).LegalStages, Field.Semantics.Stages))
+			if (!MaterialStagesContain(GetValue(Input).LegalStages, Field.Semantics.Stages))
 				return Builder.Fail("Material attribute has an incompatible evaluation stage.");
 		}
-		return FValue(Builder.AttributeValues.emplace_back(std::move(Values)));
+		return FExpressionValue(Builder.AttributeValues.emplace_back(std::move(Values)));
 	}
 
 	auto FEmitter::ResolveAttributes(const FMaterialExpressionInput& Input) -> const FAttributes*
@@ -216,7 +210,7 @@ namespace Durin::MIR
 		return Fields;
 	}
 
-	auto FEmitter::AttributeDefaults(const FMaterialAttributeValues& Defaults) -> FValue
+	auto FEmitter::AttributeDefaults(const FMaterialAttributeValues& Defaults) -> FExpressionValue
 	{
 		FAttributes Attributes;
 		for (const auto& Field : FMaterialAttributeDefinitionMap::GetDefinitions())
@@ -228,17 +222,17 @@ namespace Durin::MIR
 		return MakeAttributes(std::move(Attributes));
 	}
 
-	static auto TryFoldOperator(const FNode& Node, std::span<const FNode> Nodes) -> std::optional<FMaterialProgramLiteral>
+	static auto TryFoldOperator(const FValue& Node, const FValueList& Nodes) -> std::optional<FMaterialProgramLiteral>
 	{
-		const auto* Operator = std::get_if<FOperator>(&Node.Instruction);
+		const auto* Operator = Node.As<FOperator>();
 		std::array<std::array<float, 4>, 3> Values{};
-		if (!Operator || Node.Inputs.empty() || Node.Inputs.size() > Values.size()) return {};
-		for (size_t Slot = 0; Slot < Node.Inputs.size(); ++Slot)
+		if (!Operator || Node.GetUses().empty() || Node.GetUses().size() > Values.size()) return {};
+		for (size_t Slot = 0; Slot < Node.GetUses().size(); ++Slot)
 		{
-			const auto& Input = Nodes[Node.Inputs[Slot]];
-			const bool Splat = InRange(Input.Instruction, EComposite::Splat2, EComposite::Splat4);
-			const auto& Source = Splat ? Nodes[Input.Inputs.front()] : Input;
-			const auto* Constant = std::get_if<FConstant>(&Source.Instruction);
+			const auto& Input = Nodes[Node.GetUses()[Slot]];
+			const bool Splat = InRange(Input.GetOperation(), EComposite::Splat2, EComposite::Splat4);
+			const auto& Source = Splat ? Nodes[Input.GetUses().front()] : Input;
+			const auto* Constant = Source.As<FConstant>();
 			if (!Constant) return {};
 			const auto& V = Constant->Literal;
 			if (Splat) Values[Slot].fill(V.X);
@@ -246,7 +240,7 @@ namespace Durin::MIR
 		}
 		const auto& [X, Y, Z] = Values;
 		const auto Width = static_cast<uint32>(Node.ResultType) + 1;
-		const auto InputWidth = static_cast<uint32>(Nodes[Node.Inputs.front()].ResultType) + 1;
+		const auto InputWidth = static_cast<uint32>(Nodes[Node.GetUses().front()].ResultType) + 1;
 		const auto Dot = [&](const auto& Left, const auto& Right) {
 			float Sum = 0.f;
 			for (uint32 Lane = 0; Lane < InputWidth; ++Lane) Sum += Left[Lane] * Right[Lane];
@@ -303,33 +297,36 @@ namespace Durin::MIR
 		return FMaterialProgramLiteral{Out[0], Out[1], Out[2], Out[3]};
 	}
 
-	auto FEmitter::Emit(FNode Node) -> uint32
+	auto FEmitter::Emit(FOperationView Operation, EMaterialProgramValueType Type, std::span<const uint32> Uses) -> uint32
 	{
 		auto& Result = Builder.Result;
 		if (!Result.Diagnostics.empty()) return InvalidIndex;
+		auto Pending = MakeValue(Operation, Type, Uses);
+		if (!Pending) return Builder.Fail("Invalid material operation or operand count.");
+		auto& Node = *Pending;
 		const auto Signature = MaterialBuildPrivate::GetInstructionSignature(Node);
 		if (!Node.HasValidInstruction() || !Signature)
 			return Builder.Fail("Expression opcode, result width, or input count is invalid.");
 
-		if (Result.IR.Nodes.size() >= MaterialFunctionMaxExpandedNodes
-			|| Builder.LinkCount + Node.Inputs.size() > MaterialFunctionMaxExpandedLinks)
+		if (Result.IR.GetValues().size() >= MaterialFunctionMaxExpandedNodes
+			|| Builder.LinkCount + Node.GetUses().size() > MaterialFunctionMaxExpandedLinks)
 			return Builder.Fail("Expression Build exceeds the expanded IR node or link bound.");
 		uint32 Depth;
-		const auto Stages = MaterialBuildPrivate::ValidateInstruction(Node, *Signature, Result.IR.Nodes, Builder.Depths, Depth);
+		const auto Stages = MaterialBuildPrivate::ValidateInstruction(Node, *Signature, Result.IR.GetValues(), Builder.Depths, Depth);
 		if (!Stages) return Builder.Fail(Stages.error());
 		Node.LegalStages = *Stages;
-		if (Matches(Node.Instruction, EOperator::Normalize) && Node.ResultType == EMaterialProgramValueType::Float)
+		if (Matches(Node.GetOperation(), EOperator::Normalize) && Node.ResultType == EMaterialProgramValueType::Float)
 			return Constant(1.f);
-		if (const auto Folded = TryFoldOperator(Node, Result.IR.Nodes))
+		if (const auto Folded = TryFoldOperator(Node, Result.IR.GetValues()))
 		{
 			if (!std::isfinite(Folded->X) || !std::isfinite(Folded->Y) || !std::isfinite(Folded->Z) || !std::isfinite(Folded->W))
 				return Builder.Fail("Expression constant folding encountered an invalid domain or non-finite result.");
-			Node = {.Instruction = FConstant{*Folded}, .ResultType = Node.ResultType};
+			Pending = MakeValue(FConstant{*Folded}, Type);
 			Depth = 1;
 		}
-		const auto Index = static_cast<uint32>(Result.IR.Nodes.size());
-		Builder.LinkCount += static_cast<uint32>(Node.Inputs.size());
-		Result.IR.Nodes.push_back(std::move(Node));
+		const auto Index = static_cast<uint32>(Result.IR.GetValues().size());
+		Builder.LinkCount += static_cast<uint32>(Uses.size());
+		FModuleBuilder::Append(Result.IR, std::move(Pending));
 		Builder.Depths.push_back(Depth);
 		return Index;
 	}
@@ -340,8 +337,7 @@ namespace Durin::MIR
 		FMaterialProgramLiteral Literal;
 		const std::array Targets{&Literal.X, &Literal.Y, &Literal.Z, &Literal.W};
 		for (size_t Index = 0; Index < Components.size(); ++Index) *Targets[Index] = Components[Index];
-		return Emit({.Instruction = FConstant{Literal},
-			.ResultType = static_cast<EMaterialProgramValueType>(Components.size() - 1)});
+		return Emit(FConstant{Literal}, static_cast<EMaterialProgramValueType>(Components.size() - 1));
 	}
 
 	auto FEmitter::Parameter(FName Name, EMaterialParameterType Type, EMaterialTextureDimension Dimension) -> uint32
@@ -364,8 +360,7 @@ namespace Durin::MIR
 		if (Existing != Result.Parameters.end() && (Existing->Type != Type || Existing->TextureDimension != Dimension)) return Builder.Fail("Parameter name has conflicting types.");
 		if (Existing == Result.Parameters.end()) Result.Parameters.push_back({Id, Type, Dimension});
 		if (Result.Parameters.size() > MaterialProgramMaxReferencedParameterCount) return Builder.Fail("Expression parameter count exceeds the bound.");
-		return Emit({.Instruction = FParameter{Type == EMaterialParameterType::Texture ? EParameter::TextureParameter : EParameter::Parameter, Id},
-			.ResultType = ValueType});
+		return Emit(FParameter{Type == EMaterialParameterType::Texture ? EParameter::TextureParameter : EParameter::Parameter, Id}, ValueType);
 	}
 
 	auto FEmitter::CollectionParameter(
@@ -399,8 +394,7 @@ namespace Durin::MIR
 		case EMaterialParameterType::Vector4: ValueType = EMaterialProgramValueType::Float4; break;
 		default: return Builder.Fail("Collection parameter expression refers to an invalid collection schema.");
 		}
-		return Emit({.Instruction = FCollectionParameter{Collection.GetCollectionId(), ParameterId},
-			.ResultType = ValueType});
+		return Emit(FCollectionParameter{Collection.GetCollectionId(), ParameterId}, ValueType);
 	}
 
 	auto FEmitter::ResolveNumericInput(const FMaterialNumericInput& Stored, uint32 DefaultWidth) -> uint32
@@ -422,12 +416,12 @@ namespace Durin::MIR
 	{
 		const auto Value = Override.IsConnected() || Override.OutputIndex != 0
 			? ResolveIndex(Override) : ResolveNumericInput(DefaultValue);
-		if (Value != InvalidIndex && GetNode(Value).ResultType > EMaterialProgramValueType::Float4)
+		if (Value != InvalidIndex && GetValue(Value).ResultType > EMaterialProgramValueType::Float4)
 			return Builder.Fail("Switch inputs must be numeric.");
 		return Value;
 	}
 
-	auto FEmitter::StaticBool(FGuid DeclarationId, bool DefaultValue) -> FValue
+	auto FEmitter::StaticBool(FGuid DeclarationId, bool DefaultValue) -> FExpressionValue
 	{
 		if (!DeclarationId.IsValid()) return Builder.Fail("Parameter expression requires a valid parameter GUID.");
 		const auto& Values = Builder.Environment.StaticBools;
@@ -465,9 +459,9 @@ namespace Durin::MIR
 		Builder.Fail(std::move(Message));
 	}
 
-	auto FEmitter::GetNode(uint32 Index) const -> const FNode&
+	auto FEmitter::GetValue(uint32 Index) const -> const FValue&
 	{
-		return Builder.Result.IR.Nodes.at(Index);
+		return Builder.Result.IR.GetValues().at(Index);
 	}
 
 }

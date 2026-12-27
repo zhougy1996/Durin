@@ -13,10 +13,6 @@ namespace Durin
 		for (const auto& Definition : FMaterialAttributeDefinitionMap::GetDefinitions()) AddRoot(Definition);
 
 	}
-	auto MIR::FModule::GetAttribute(EMaterialProperty Property) -> FAttributeRoot&
-	{
-		return const_cast<FAttributeRoot&>(std::as_const(*this).GetAttribute(Property));
-	}
 	auto MIR::FModule::GetAttribute(EMaterialProperty Property) const -> const FAttributeRoot&
 	{
 		auto ID = FMaterialAttributeDefinitionMap::GetID(Property);

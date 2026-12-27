@@ -19,7 +19,7 @@ namespace Durin::MIR
 		explicit FGraphBuilderImpl(FBuildEnvironment Environment);
 		FGraphBuilderImpl(const FGraphBuilderImpl&) = delete;
 		auto operator=(const FGraphBuilderImpl&) -> FGraphBuilderImpl& = delete;
-		auto BuildExpression(const DMaterialExpression& Expression, std::optional<int32> OutputIndex = {}) -> FValue;
+		auto BuildExpression(const DMaterialExpression& Expression, std::optional<int32> OutputIndex = {}) -> FExpressionValue;
 		auto Finish(std::span<const FMaterialExpressionInput> Roots) -> FBuildResult;
 		auto TakeFunctionOwners() -> std::vector<FMaterialFunctionOwnerStamp>;
 		auto FinishFunctionPreview(const DMaterialFunction& Preview, FGuid OutputId,
@@ -28,16 +28,16 @@ namespace Durin::MIR
 		auto FinishSurface(const RootOwner& Outputs, EMaterialDomain Domain = EMaterialDomain::Surface,
 			const FMaterialGraphRoots* Demanded = nullptr, std::optional<uint32> PreviewOutput = {}) -> FBuildResult;
 	private:
-		auto FunctionPreviewInput(EMaterialProgramValueType Type) -> FValue;
-		auto FunctionPreviewColor(const FValue& Value, EMaterialProgramValueType Type) -> uint32;
+		auto FunctionPreviewInput(EMaterialProgramValueType Type) -> FExpressionValue;
+		auto FunctionPreviewColor(const FExpressionValue& Value, EMaterialProgramValueType Type) -> uint32;
 		friend class FEmitter;
-		auto Resolve(const FMaterialExpressionInput& Input) -> FValue;
+		auto Resolve(const FMaterialExpressionInput& Input) -> FExpressionValue;
 		auto Fail(std::string Message) -> uint32;
 		struct FSubgraphContext;
 		struct FExpressionState
 		{
 			bool bBuilt = false;
-			std::map<int32, FValue> Outputs;
+			std::map<int32, FExpressionValue> Outputs;
 			std::unique_ptr<FSubgraphContext> Subgraph;
 		};
 		struct FSubgraphContext
@@ -50,7 +50,7 @@ namespace Durin::MIR
 		};
 #if DURIN_WITH_EDITORONLY_DATA
 		auto RegisterFunction(const DMaterialFunction* Function) -> void;
-		auto ResolveFunctionOutput(FSubgraphContext& Child, int32 Index) -> FValue;
+		auto ResolveFunctionOutput(FSubgraphContext& Child, int32 Index) -> FExpressionValue;
 #endif
 		FBuildEnvironment Environment;
 		FBuildResult Result;

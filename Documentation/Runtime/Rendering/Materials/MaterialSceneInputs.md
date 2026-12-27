@@ -50,7 +50,7 @@ Each entry owns sorted, unique `(InputId, Filter)` requirements. All selected
 reads are required. Inherited alpha needs Input0/Linear. Explicit opacity
 retains an Input0 texel load for pixels outside the active rectangle.
 These values are separate from authored texture parameter
-IDs and compact material texture indices. MIR/canonical identities include the
+IDs and compact material texture indices. Capture and selected program fingerprints include the
 read payload. The accepted shader map records the material domain, typed entries
 and their scene-input requirements in its compilation output. RDG supplies the
 actual scene resources at draw time.
@@ -126,7 +126,10 @@ by material location and priority independently of volume priority.
 
 During world and camera overrides, `OverrideBlendableSettings` matches
 each contribution as it arrives by base material, location, priority
-and compatible program. Keep the first position and its static choices.
+and compatible program. Instances require both maps. Compare selected program
+digests, which include the active binding layouts and static configuration.
+If either digest is absent, require identical valid ShaderMap IDs. Two unknown
+identities cannot establish compatibility. Keep the first position and its static choices.
 Each override immediately updates a reusable dynamic instance. Initialize
 it from the first source, interpolating from base defaults for a partial
 weight. For later matches [interpolate](MaterialSystem.md) from the current

@@ -37,7 +37,7 @@ namespace Durin
 		return nullptr;
 	}
 
-	auto MIR::FModule::GetCustomOutput(FGuid Id) -> FAttributeRoot&
+	auto MIR::FModule::EditCustomOutput(FGuid Id) -> FAttributeRoot&
 	{
 		auto It = std::ranges::find(CustomOutputRoots, Id, &FAttributeRoot::AttributeID);
 		if (It != CustomOutputRoots.end()) return *It;

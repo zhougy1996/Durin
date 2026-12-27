@@ -56,36 +56,6 @@ namespace
 		return Input;
 	}
 
-	auto ReorderIndependentMaterialIRNodes(Durin::MIR::FCompilerInput& Input) -> void
-	{
-		// Detached IR requires dependencies before consumers. Reverse ready-node
-		// priority to exercise equivalent orderings without violating that contract.
-		const auto Count = static_cast<uint32>(Input.IR.Nodes.size());
-		std::vector<uint32> Pending(Count), Remapping(Count);
-		std::vector<std::vector<uint32>> Consumers(Count);
-		std::set<uint32> Ready;
-		for (uint32 Index = 0; Index < Count; ++Index)
-		{
-			Pending[Index] = static_cast<uint32>(Input.IR.Nodes[Index].Inputs.size());
-			for (const auto Dependency : Input.IR.Nodes[Index].Inputs) Consumers.at(Dependency).push_back(Index);
-			if (Pending[Index] == 0) Ready.insert(Index);
-		}
-		std::vector<Durin::MIR::FNode> Nodes;
-		while (!Ready.empty())
-		{
-			const auto Index = *Ready.rbegin(); Ready.erase(Index);
-			auto Node = Input.IR.Nodes[Index];
-			for (auto& Dependency : Node.Inputs) Dependency = Remapping[Dependency];
-			Remapping[Index] = static_cast<uint32>(Nodes.size());
-			Nodes.push_back(std::move(Node));
-			for (const auto Consumer : Consumers[Index]) if (--Pending[Consumer] == 0) Ready.insert(Consumer);
-		}
-		check(Nodes.size() == Count);
-		Input.IR.Nodes = std::move(Nodes);
-		for (auto& Root : Input.IR.AttributeRoots)
-			if (Root.bExpression) Root.ExpressionIndex = Remapping[Root.ExpressionIndex];
-	}
-
 	auto MakeExpandedMaterial(const char* Name) -> Durin::DMaterial*
 	{
 		auto* Material = Durin::NewObject<Durin::DMaterial>(Durin::GetTransientPackage(), Name);
