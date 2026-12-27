@@ -1,5 +1,5 @@
 #include "DObject/PackageCapture.h"
-#include "DObject/DefaultDeltaPlan.h"
+#include "DefaultDeltaFields.h"
 #include "DObject/PackageBulkStorage.h"
 #include "DObject/Class.h"
 #include "DObject/DObjectArray.h"
@@ -158,37 +158,18 @@ namespace Durin::PackagePrivate
 			std::vector<uint64> InternalReferences;
 		};
 
-		auto FindNativeFieldProperty(DObject* Object, const FArchiveFieldView& Field) -> FProperty*
+		auto ResolveFieldProperty(const FArchiveFieldView& Field) -> FProperty*
 		{
-			if (Field.Name.IsNone()) return nullptr;
-			if (Object && Object->GetClass())
-				return Object->GetClass()->FindPropertyByName(Field.Name, EPropertyScope::IncludeInherited);
-			auto* Struct = FindStructByQualifiedName(Field.DeclaringType);
-			return Struct ? Struct->FindPropertyByName(Field.Name, EPropertyScope::DeclaredOnly) : nullptr;
-		}
-
-		auto EqualType(const FArchiveLogicalTypeDescriptor& A,
-			const FArchiveLogicalTypeDescriptor& B) -> bool
-		{
-			auto EqualPtr = [](const auto& Left, const auto& Right) {
-				return (!Left && !Right) || (Left && Right && EqualType(*Left, *Right));
-			};
-			return A.Kind == B.Kind && A.bSigned == B.bSigned && A.bFloating == B.bFloating
-				&& A.BitWidth == B.BitWidth && A.QualifiedType == B.QualifiedType
-				&& A.NativeFieldVersion == B.NativeFieldVersion
-				&& A.FixedArrayDimension == B.FixedArrayDimension
-				&& EqualPtr(A.ElementType, B.ElementType) && EqualPtr(A.KeyType, B.KeyType)
-				&& EqualPtr(A.ValueType, B.ValueType);
+			if (Field.Property || Field.Name.IsNone()) return Field.Property;
+			DStructBase* Owner = FindClassByQualifiedName(Field.DeclaringType);
+			if (!Owner) Owner = FindStructByQualifiedName(Field.DeclaringType);
+			return Owner ? Owner->FindPropertyByName(Field.Name, EPropertyScope::DeclaredOnly) : nullptr;
 		}
 
 		auto EqualNode(const FCapturedNode& A, const FCapturedNode& B) -> bool
 		{
 			if (A.Kind != B.Kind || A.Index != B.Index || A.Children.size() != B.Children.size()) return false;
-			if (A.Kind == ENodeKind::Field
-				&& (A.Field.DeclaringType != B.Field.DeclaringType || A.Field.Name != B.Field.Name
-					|| A.Field.ArrayDimension != B.Field.ArrayDimension
-					|| A.Field.PropertyFlags != B.Field.PropertyFlags
-					|| !EqualType(A.Field.LogicalType, B.Field.LogicalType))) return false;
+			if (A.Kind == ENodeKind::Field && !Private::DescriptorEquivalent(A.Field, B.Field)) return false;
 			for (size_t Index = 0; Index < A.Children.size(); ++Index)
 				if (!EqualNode(A.Children[Index], B.Children[Index])) return false;
 			return true;
@@ -509,8 +490,7 @@ namespace Durin::PackagePrivate
 			auto OnEnterField(const FArchiveFieldView& Field) -> void override
 			{
 				const bool bTopLevel = NodeStack.empty();
-				FProperty* Property = Field.Property ? Field.Property
-					: FindNativeFieldProperty(bTopLevel ? CurrentDObject : nullptr, Field);
+				FProperty* Property = ResolveFieldProperty(Field);
 				const bool bSuppress = SuppressedDepth != 0 || (bTopLevel && Property
 					&& Options.PropertyFilter && !Options.PropertyFilter(CurrentDObject, Property));
 				if (bSuppress)
@@ -773,26 +753,24 @@ namespace Durin::PackagePrivate
 			Out.assign(reinterpret_cast<const char*>(Bytes.data() + Offset), size_t(Size)); Offset += size_t(Size); return true;
 		}
 
-		auto FindDeltaField(const std::vector<FDefaultDeltaFieldPlan>* Fields,
-			const FArchiveFieldDescriptor& Descriptor) -> const FDefaultDeltaFieldPlan*
+		struct FPropertyMaterializer
 		{
-			if (!Fields) return nullptr;
-			const auto It = std::ranges::find_if(*Fields, [&](const FDefaultDeltaFieldPlan& Candidate) {
-				return Candidate.Descriptor.DeclaringType == Descriptor.DeclaringType
-					&& Candidate.Descriptor.Name == Descriptor.Name;
-			});
-			return It == Fields->end() ? nullptr : &*It;
-		}
+			const FCapturedPackage& Package;
+			std::span<const uint64> InternalReferenceIds;
+			ObjectPackage::FLinkerTables& Linker;
+			FPackageCaptureError& OutError;
 
-		auto MaterializeProperty(FCapturedNode& Field, const FDefaultDeltaFieldPlan* Delta,
-			const FCapturedPackage& Package, std::span<const uint64> InternalReferenceIds,
-			ObjectPackage::FLinkerTables& Linker, std::vector<ObjectPackage::FPropertyTag>& Properties,
-			FPackageCaptureError& OutError) -> bool;
+			auto MaterializeProperties(std::span<FCapturedNode> Fields,
+				const std::vector<FDefaultDeltaFieldPlan>* Plan,
+				std::vector<ObjectPackage::FPropertyTag>& Properties) -> bool;
 
-		auto MaterializeLinkerValue(FCapturedNode& Node, const FArchiveLogicalTypeDescriptor& Type,
-			const FCapturedPackage& Package, std::span<const uint64> InternalReferenceIds,
-			ObjectPackage::FLinkerTables& Linker, ObjectPackage::FSerializedValue& Out,
-			FPackageCaptureError& OutError, const FDefaultDeltaNode* DeltaNode = nullptr) -> bool
+		private:
+			auto MaterializeValue(FCapturedNode& Node, const FArchiveLogicalTypeDescriptor& Type,
+				const FDefaultDeltaNode* DeltaNode, ObjectPackage::FSerializedValue& Out) -> bool;
+		};
+
+		auto FPropertyMaterializer::MaterializeValue(FCapturedNode& Node, const FArchiveLogicalTypeDescriptor& Type,
+			const FDefaultDeltaNode* DeltaNode, ObjectPackage::FSerializedValue& Out) -> bool
 		{
 			using K = FArchiveLogicalTypeDescriptor::EKind;
 			auto Invalid = [&]() {
@@ -815,9 +793,11 @@ namespace Durin::PackagePrivate
 					const auto* ChildType = Type.Kind == K::Map ? (Index % 2 == 0 ? Type.KeyType.get() : Type.ValueType.get()) : Type.ElementType.get();
 					if (!ChildType) return Invalid();
 					ObjectPackage::FSerializedValue Child;
-					const FDefaultDeltaNode* ChildDelta = DeltaNode && Index < DeltaNode->Elements.size() ? DeltaNode->Elements[Index].get() : nullptr;
-					if (!MaterializeLinkerValue(Node.Children[Index], *ChildType, Package, InternalReferenceIds,
-						Linker, Child, OutError, ChildDelta))
+					const bool Map = Type.Kind == K::Map;
+					const size_t Slot = Map ? Index / 2 : Index;
+					const auto* ChildDelta = DeltaNode && (!Map || Index % 2) && Slot < DeltaNode->Elements.size()
+						? &DeltaNode->Elements[Slot] : nullptr;
+					if (!MaterializeValue(Node.Children[Index], *ChildType, ChildDelta, Child))
 					{
 						OutError.Route.insert(OutError.Route.begin(), std::to_string(Index)); return false;
 					}
@@ -832,14 +812,7 @@ namespace Durin::PackagePrivate
 					? EArchiveStructBaseline::Complete
 					: DeltaNode->Baseline == EDefaultDeltaBaselineKind::StructTypeDefault
 						? EArchiveStructBaseline::TypeDefault : EArchiveStructBaseline::Parent;
-				for (FCapturedNode& ChildNode : Node.Children)
-				{
-					const FDefaultDeltaFieldPlan* DeltaField = FindDeltaField(DeltaNode ? &DeltaNode->Fields : nullptr, ChildNode.Field);
-					if (DeltaNode && !DeltaField) return Invalid();
-					if (!MaterializeProperty(ChildNode, DeltaField, Package, InternalReferenceIds,
-						Linker, Out.Properties, OutError)) return false;
-				}
-				return true;
+				return MaterializeProperties(Node.Children, DeltaNode ? &DeltaNode->Fields : nullptr, Out.Properties);
 			}
 
 			size_t Offset = 0;
@@ -932,31 +905,48 @@ namespace Durin::PackagePrivate
 			return Offset == Node.Raw.size() || Invalid();
 		}
 
-		auto MaterializeProperty(FCapturedNode& Field, const FDefaultDeltaFieldPlan* Delta,
-			const FCapturedPackage& Package, std::span<const uint64> InternalReferenceIds,
-			ObjectPackage::FLinkerTables& Linker, std::vector<ObjectPackage::FPropertyTag>& Properties,
-			FPackageCaptureError& OutError) -> bool
+		auto FPropertyMaterializer::MaterializeProperties(std::span<FCapturedNode> Fields,
+			const std::vector<FDefaultDeltaFieldPlan>* Plan, std::vector<ObjectPackage::FPropertyTag>& Properties) -> bool
 		{
-			if (Delta && Delta->Disposition == EDefaultDeltaDisposition::Omitted) return true;
-			ObjectPackage::FPropertyTag Tag{.DeclaringType = Field.Field.DeclaringType.ToString(),
-				.FieldName = Field.Field.Name.ToString(),
-				.Provenance = Delta && Delta->Provenance == EDefaultDeltaProvenance::Forced
-					? ObjectPackage::EPropertyProvenance::Forced : ObjectPackage::EPropertyProvenance::Explicit};
-			if (Field.ReflectedProperty && Field.ReflectedProperty->GetKind() == DurinCodeGen::EPropertyGenFlags::Bool)
-				Tag.Type = ObjectPackage::FPropertyTypeName::TryIntern(ObjectPackage::EValueKind::Bool);
-			else if (!AdaptLinkerType(Field.Field.LogicalType, Tag.Type, OutError))
+			using Private::FDeltaFieldKey;
+			size_t Next = 0;
+			for (auto& Field : Fields)
 			{
-				OutError.SchemaName = Tag.DeclaringType;
-				OutError.FieldName = Tag.FieldName;
-				return false;
+				const FDefaultDeltaFieldPlan* Delta = nullptr;
+				if (Plan)
+				{
+					// Native serializers can reorder fields and save filters can skip
+					// them. Resume sequential matching at the next canonical field.
+					const auto Key = FDeltaFieldKey::From(Field.Field);
+					Delta = Key.Find(*Plan, Next);
+					if (!Delta)
+					{
+						OutError = {.Reason = EPackageCaptureReason::MissingDeltaField,
+							.SchemaName = Key.DeclaringType.ToString(), .FieldName = Key.Name.ToString()};
+						return false;
+					}
+					Next = static_cast<size_t>(Delta - Plan->data()) + 1;
+					if (Delta->Disposition == EDefaultDeltaDisposition::Omitted) continue;
+				}
+				ObjectPackage::FPropertyTag Tag{.DeclaringType = Field.Field.DeclaringType.ToString(),
+					.FieldName = Field.Field.Name.ToString(),
+					.Provenance = Delta && Delta->Disposition == EDefaultDeltaDisposition::Forced
+						? ObjectPackage::EPropertyProvenance::Forced : ObjectPackage::EPropertyProvenance::Explicit};
+				if (Field.ReflectedProperty && Field.ReflectedProperty->GetKind() == DurinCodeGen::EPropertyGenFlags::Bool)
+					Tag.Type = ObjectPackage::FPropertyTypeName::TryIntern(ObjectPackage::EValueKind::Bool);
+				else if (!AdaptLinkerType(Field.Field.LogicalType, Tag.Type, OutError))
+				{
+					OutError.SchemaName = Tag.DeclaringType;
+					OutError.FieldName = Tag.FieldName;
+					return false;
+				}
+				if (!MaterializeValue(Field, Field.Field.LogicalType, Delta ? &Delta->Value : nullptr, Tag.Value))
+				{
+					OutError.Route.insert(OutError.Route.begin(), Tag.FieldName);
+					return false;
+				}
+				Properties.push_back(std::move(Tag));
 			}
-			if (!MaterializeLinkerValue(Field, Field.Field.LogicalType, Package, InternalReferenceIds,
-				Linker, Tag.Value, OutError, Delta ? Delta->Value.get() : nullptr))
-			{
-				OutError.Route.insert(OutError.Route.begin(), Tag.FieldName);
-				return false;
-			}
-			Properties.push_back(std::move(Tag));
 			return true;
 		}
 
@@ -1045,6 +1035,7 @@ namespace Durin::PackagePrivate
 			std::ranges::sort(Linker.Metadata.TopLevelAssets,
 				[](const auto& Left, const auto& Right) { return Left.AssetPath < Right.AssetPath; });
 
+			FPropertyMaterializer Materializer{Captured, InternalReferenceIds, Linker, OutError};
 			for (size_t CanonicalIndex = 0; CanonicalIndex < CanonicalOrder.size(); ++CanonicalIndex)
 			{
 				const size_t SourceIndex = CanonicalOrder[CanonicalIndex];
@@ -1056,16 +1047,10 @@ namespace Durin::PackagePrivate
 					return false;
 				}
 				Linker.Exports[CanonicalIndex].bUseClassDefaults = DeltaObject.ClassDefaultObject != nullptr;
-				for (auto& Field : Object.Fields)
+				if (!Materializer.MaterializeProperties(Object.Fields, &DeltaObject.Fields, Linker.Exports[CanonicalIndex].Properties))
 				{
-					const FDefaultDeltaFieldPlan* DeltaField = FindDeltaField(&DeltaObject.Fields, Field.Field);
-					if (!DeltaField) { OutError = {.Reason = EPackageCaptureReason::MissingDeltaField, .ObjectPath = Paths[Object.Id - 1], .SchemaName = Field.Field.DeclaringType.ToString(), .FieldName = Field.Field.Name.ToString()}; return false; }
-					if (!MaterializeProperty(Field, DeltaField, Captured, InternalReferenceIds,
-						Linker, Linker.Exports[CanonicalIndex].Properties, OutError))
-					{
-						OutError.ObjectPath = Paths[Object.Id - 1];
-						return false;
-					}
+					OutError.ObjectPath = Paths[SourceIndex];
+					return false;
 				}
 			}
 			std::ranges::sort(Linker.Metadata.SoftPackageDependencies);

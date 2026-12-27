@@ -972,6 +972,50 @@ TEST_F(FPackagePersistenceTests, CaptureRejectionTaskRetainsArchiveContext)
 	EXPECT_EQ(Admission.State, EPackageWriteState::NotCommitted);
 }
 
+TEST_F(FPackagePersistenceTests, FilteredCaptureMatchesReorderedNativeFieldsByDeclaringTypeAndName)
+{
+	using namespace ObjectPackage;
+	Options.Mode = EPackageSaveMode::Complete;
+	Options.Capture.PropertyFilter = [](const DObject*, const FProperty* Property) {
+		return Property->NamePrivate != FName("Reference");
+	};
+	Asset->CaptureHook = [](FArchive& Ar) {
+		auto* Archive = RequireObjectArchive(Ar);
+		ASSERT_NE(Archive, nullptr);
+		auto Write = [&](const char* Owner, const char* Name, int32 Value) {
+			auto Field = Archive->EnterField({.DeclaringType = FName(Owner), .Name = FName(Name),
+				.LogicalType = FArchiveLogicalTypeDescriptor::Scalar(true, 32, false)});
+			Ar << Value;
+		};
+		Write("ZBase", "Value", 99);
+		auto Struct = Archive->EnterField({.DeclaringType = FName("DPersistedObject"), .Name = FName("Data"),
+			.LogicalType = FArchiveLogicalTypeDescriptor::Struct(FName("NativeData"), 1)});
+		Write("NativeData", "Field_2", 2);
+		Write("NativeData", "Field_10", 10);
+		Write("NativeData", "Field_11", 11);
+		Write("NativeData", "Alpha", 1);
+	};
+	FLinkerTables Captured, Loaded;
+	const auto Result = FSavePackageContext{Options}.Capture(Package, Captured);
+	ASSERT_TRUE(Result) << ToString(Result.error());
+	FByteBuffer Main, Bulk;
+	ASSERT_TRUE(WritePackage(Captured, Main, Bulk));
+	ASSERT_TRUE(ReadPackage(Main, Bulk, Path, Loaded));
+	const auto& Fields = Loaded.Exports.front().Properties;
+	ASSERT_EQ(Fields.size(), 3u);
+	ASSERT_EQ(Fields[0].FieldName, "Data");
+	EXPECT_EQ(Fields[1].DeclaringType, "DPersistedObject");
+	EXPECT_EQ(Fields[1].Value.Signed, 7);
+	EXPECT_EQ(Fields[2].DeclaringType, "ZBase");
+	EXPECT_EQ(Fields[2].Value.Signed, 99);
+	const auto& Nested = Fields[0].Value.Properties;
+	ASSERT_EQ(Nested.size(), 4u);
+	EXPECT_EQ(Nested[0].Value.Signed, 1);
+	EXPECT_EQ(Nested[1].Value.Signed, 10);
+	EXPECT_EQ(Nested[2].Value.Signed, 11);
+	EXPECT_EQ(Nested[3].Value.Signed, 2);
+}
+
 TEST_F(FPackagePersistenceTests, TaggedCapturePreservesEnumSignAndNativeVersion)
 {
 	using namespace ObjectPackage;

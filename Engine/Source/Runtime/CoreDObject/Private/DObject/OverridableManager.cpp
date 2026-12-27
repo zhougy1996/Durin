@@ -4,6 +4,7 @@
 #include "DObject/DurinPropertyTypes.h"
 
 #include "DObject/DefaultDeltaPlan.h"
+#include "DefaultDeltaFields.h"
 #include "DObject/Object.h"
 
 namespace Durin
@@ -118,10 +119,9 @@ namespace Durin
 		{
 			if (Left.Kind != Right.Kind) return Left.Kind < Right.Kind
 				? std::strong_ordering::less : std::strong_ordering::greater;
-			if (const auto Order = Left.DeclaringType.ToString() <=> Right.DeclaringType.ToString(); Order != 0)
-				return Order;
-			if (const auto Order = Left.FieldName.ToString() <=> Right.FieldName.ToString(); Order != 0)
-				return Order;
+			const Private::FDeltaFieldKey LeftKey{Left.DeclaringType, Left.FieldName};
+			const Private::FDeltaFieldKey RightKey{Right.DeclaringType, Right.FieldName};
+			if (const auto Order = LeftKey <=> RightKey; Order != 0) return Order;
 			if (Left.Index != Right.Index) return Left.Index < Right.Index
 				? std::strong_ordering::less : std::strong_ordering::greater;
 			return Left.MapKeyToken <=> Right.MapKeyToken;

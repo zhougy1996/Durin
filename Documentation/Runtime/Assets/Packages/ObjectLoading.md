@@ -175,7 +175,8 @@ graph validation and PostLoad retain their package identity.
 
 `ObjectLoadOverrideRestore`
 reports fast/fallback objects, full captures actually attempted by strict
-restoration and path-token visits. Fast restoration performs no such captures.
+restoration and path-token visits. Discovery only records the manifest and
+does not count as a full capture. Fast restoration performs no such captures.
 `ObjectLoadOverrideFallback` reports counts by `EOverrideRestoreFallbackReason`;
 diagnostics are bounded per package/reason, without per-field logging or a second
 object walk. Capture counts exclude default planning, duplication and other work
