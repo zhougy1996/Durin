@@ -3,7 +3,6 @@
 #include "Texture/Texture2D.h"
 #include "Editor/EditorTransactionTestSupport.h"
 #include "Graph/MaterialEditingOperations.h"
-#include "Graph/MaterialEditorPreviewParameter.h"
 #include "Graph/MaterialGraphCatalog.h"
 #include "Graph/MaterialGraphCommands.h"
 #include "Graph/MaterialGraphInteraction.h"
@@ -213,8 +212,7 @@ TEST(FMaterialGraphOperationsTests, GenericParametersCreateIndependentDeclaratio
 	CollectGarbage(Durin::EObjectFlags::Standalone);
 }
 
-TEST(FMaterialGraphOperationsTests,
-	ParameterEditSessionPublishesOnlyCommittedValueWithoutCompiling)
+TEST(FMaterialGraphOperationsTests, ParameterDefaultUndoPreservesLaterLayout)
 {
 	auto* Material = NewObject<DMaterial>();
 	ASSERT_NE(Material, nullptr);
@@ -228,22 +226,8 @@ TEST(FMaterialGraphOperationsTests,
 	ASSERT_TRUE(ReadVector4Parameter(*Material,
 		Material->FindParameterDefinition(ParameterId)->Name, OriginalBaseColor));
 	Durin::Tests::FTestEditorTransactorOwner Transactions;
-	FMaterialEditorPreviewParameters Parameters(Material);
-	auto Preview = Parameters.Find(ParameterId);
-	ASSERT_TRUE(Preview);
-	PropertyEditor::FPropertyEditSession Session;
-	ASSERT_TRUE(Session.Begin(Durin::PropertyEditor::MakePropertyHandle(Preview->GetEditTarget()), true));
-	ASSERT_TRUE(Session.Update(FVector4{0.4, 0.5, 0.6, 0}));
+	ASSERT_TRUE(MaterialEditing::SetParameterDefault(*Material, ParameterId, FVector4(0.7, 0.8, 0.9, 0)));
 	FVector4 BaseColor;
-	ASSERT_TRUE(ReadVector4Parameter(*Material,
-		Material->FindParameterDefinition(ParameterId)->Name, BaseColor));
-	EXPECT_EQ(BaseColor, OriginalBaseColor);
-	EXPECT_EQ(Preview->GetValue().GetVector4(), FVector4(0.4, 0.5, 0.6, 0));
-	ASSERT_TRUE(Session.Update(FVector4{0.7, 0.8, 0.9, 0}));
-	ASSERT_TRUE(ReadVector4Parameter(*Material,
-		Material->FindParameterDefinition(ParameterId)->Name, BaseColor));
-	EXPECT_EQ(BaseColor, OriginalBaseColor);
-	ASSERT_TRUE(Session.Commit());
 	ASSERT_TRUE(Graph->MoveSelection(std::array{FMaterialGraphNodePosition{Graph->GetRootNode()->GetView().Node.Id, 713, -91}}, false));
 
 	ASSERT_TRUE(Transactions->Undo());
@@ -253,16 +237,6 @@ TEST(FMaterialGraphOperationsTests,
 	EXPECT_EQ(Material->GetRootPosition().first, 713);
 	EXPECT_EQ(Material->GetRootPosition().second, -91);
 	ASSERT_TRUE(Transactions->Redo());
-	ASSERT_TRUE(ReadVector4Parameter(*Material,
-		Material->FindParameterDefinition(ParameterId)->Name, BaseColor));
-	EXPECT_EQ(BaseColor, FVector4(0.7, 0.8, 0.9, 0));
-
-	Parameters.RegenerateArrays();
-	Preview = Parameters.Find(ParameterId);
-	ASSERT_TRUE(Preview);
-	ASSERT_TRUE(Session.Begin(Durin::PropertyEditor::MakePropertyHandle(Preview->GetEditTarget()), true, true));
-	ASSERT_TRUE(Session.Update(FVector4{0.1, 0.1, 0.1, 0}));
-	ASSERT_TRUE(Session.Cancel());
 	ASSERT_TRUE(ReadVector4Parameter(*Material,
 		Material->FindParameterDefinition(ParameterId)->Name, BaseColor));
 	EXPECT_EQ(BaseColor, FVector4(0.7, 0.8, 0.9, 0));
@@ -363,9 +337,9 @@ TEST(FMaterialGraphOperationsTests, SharedParametersSynchronizeRebindAndUndo)
 	auto* Instance = NewObject<DMaterialInstanceConstant>();
 	ASSERT_TRUE(Instance->SetParentEditorOnly(Material));
 	ASSERT_TRUE(Instance->SetParameterValueByInfo({.Name = CreatedParameter->Metadata.Name}, FMaterialParameterValue::MakeScalar(.8f)));
-	ASSERT_TRUE(Testing::WritePreviewParameter(*Material, Id, .6f));
+	ASSERT_TRUE(MaterialEditing::SetParameterDefault(*Material, Id, .6f));
 	ASSERT_EQ(Transactions->GetQueueLength(), 1u);
-	EXPECT_EQ(Transactions->GetTransaction(0)->GetRecordCount(), 3u);
+	EXPECT_EQ(Transactions->GetTransaction(0)->GetRecordCount(), 2u);
 	for (const auto& E : Material->GetExpressionCollection().Expressions)
 		if (const auto* Parameter = Cast<DMaterialExpressionScalarParameter>(E.Get())) EXPECT_FLOAT_EQ(Parameter->DefaultValue, .6f);
 	ASSERT_TRUE(Transactions->Undo());
@@ -536,56 +510,26 @@ TEST(FMaterialGraphOperationsTests, SharedScalarParameterWritesBothDeclarationsO
 		EXPECT_FLOAT_EQ(Material->FindParameterDefinition(Id)->Value.GetScalar(), Expected);
 	};
 	Tests::FTestEditorTransactorOwner History;
-	FMaterialEditorPreviewParameters Parameters(Material.Get());
-	auto Preview = Parameters.Find(Id);
-	ASSERT_TRUE(Preview);
-	PropertyEditor::FPropertyEditSession Edit;
-	ASSERT_TRUE(Edit.Begin(Durin::PropertyEditor::MakePropertyHandle(Preview->GetEditTarget()), true));
-	EXPECT_FALSE(History->IsActive());
-	const auto Applied = Edit.Update(.75f);
-	EXPECT_TRUE(Applied);
-	EXPECT_TRUE(History->IsActive());
 	CheckDeclarations(.25f);
 	int Publications = 0;
 	const auto Refresh = Material->GetGraphChanges().Subscribe(*Material, [&](const auto&) {
 		++Publications;
 		CheckDeclarations(.75f);
-		EXPECT_EQ(Parameters.Find(Id), Preview);
-		EXPECT_FALSE(Edit.IsActive());
-		EXPECT_TRUE(Edit.Cancel());
 	});
-	const auto Committed = Edit.Commit();
+	const auto Committed = MaterialEditing::SetParameterDefault(*Material, Id, .75f);
 	Material->GetGraphChanges().Unsubscribe(Refresh);
 	ASSERT_TRUE(Committed);
 	EXPECT_EQ(Publications, 1);
 	CheckDeclarations(.75f);
 	ASSERT_EQ(History->GetQueueLength(), 1u);
-	EXPECT_EQ(History->GetTransaction(0)->GetRecordCount(), 3u);
+	EXPECT_EQ(History->GetTransaction(0)->GetRecordCount(), 2u);
 	ASSERT_TRUE(History->Undo());
 	CheckDeclarations(.25f);
 	ASSERT_TRUE(History->Redo());
 	CheckDeclarations(.75f);
-
-	// An unrelated outer edit survives cancellation of a nested preview.
-	const auto OtherId = FGuid::NewGuid();
-	{
-		Durin::FScopedTransaction Outer("Outer edit");
-		ASSERT_TRUE(Outer.IsRecording());
-		ASSERT_TRUE(MaterialEditing::CreateParameter(*Material, {.Id = OtherId, .Name = "OuterParameter",
-			.Type = EMaterialParameterType::Scalar, .Value = FMaterialParameterValue::MakeScalar(.1f)}, false));
-		Preview = Parameters.Find(Id);
-		ASSERT_TRUE(Preview);
-		ASSERT_TRUE(Edit.Begin(Durin::PropertyEditor::MakePropertyHandle(Preview->GetEditTarget())));
-		ASSERT_TRUE(Edit.Update(.9f));
-		ASSERT_TRUE(Edit.Cancel());
-		EXPECT_TRUE(Outer.IsRecording());
-	}
-	ASSERT_TRUE(History->Undo());
-	EXPECT_EQ(Material->FindParameterDefinition(OtherId), nullptr);
-	CheckDeclarations(.75f);
 }
 
-TEST(FMaterialGraphOperationsTests, PreviewWritePublishesWithBusyOrCanceledHistory)
+TEST(FMaterialGraphOperationsTests, ParameterDefaultRespectsHistoryAvailability)
 {
 	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
 	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
@@ -597,35 +541,14 @@ TEST(FMaterialGraphOperationsTests, PreviewWritePublishesWithBusyOrCanceledHisto
 	ASSERT_NE(CreatedParameter, nullptr);
 	const auto ParameterId = CreatedParameter->Metadata.Id;
 	Tests::FTestEditorTransactorOwner Transactions;
-	FMaterialEditorPreviewParameters Parameters(Material.Get());
-	auto Preview = Parameters.Find(ParameterId);
-	ASSERT_TRUE(Preview);
-	const auto Handle = PropertyEditor::MakePropertyHandle(Preview->GetEditTarget());
 	Durin::FTransBufferTestAccess::SetHistoryBusy(*Transactions, true);
-	ASSERT_EQ(Handle->SetValue(.5f), PropertyEditor::FPropertyAccess::Success);
+	EXPECT_TRUE(MaterialEditing::SetParameterDefault(*Material, ParameterId, .5f));
+	Durin::FTransBufferTestAccess::SetHistoryBusy(*Transactions, false);
 	EXPECT_FALSE(Transactions->CanUndo());
 	EXPECT_FLOAT_EQ(Material->FindParameterDefinition(ParameterId)->Value.GetScalar(), .5f);
-	Durin::FTransBufferTestAccess::SetHistoryBusy(*Transactions, false);
-	ASSERT_EQ(Handle->SetValue(.75f), PropertyEditor::FPropertyAccess::Success);
-
+	ASSERT_TRUE(MaterialEditing::SetParameterDefault(*Material, ParameterId, .75f));
 	ASSERT_TRUE(Transactions->Undo());
 	EXPECT_FLOAT_EQ(Material->FindParameterDefinition(ParameterId)->Value.GetScalar(), .5f);
-
-	Parameters.RegenerateArrays();
-	Preview = Parameters.Find(ParameterId);
-	ASSERT_TRUE(Preview);
-	const auto RetryHandle = PropertyEditor::MakePropertyHandle(Preview->GetEditTarget());
-	int Publications = 0;
-	const auto Observer = Material->GetGraphChanges().Subscribe(*Material, [&](const auto&) {
-		++Publications;
-		Transactions->Cancel();
-	});
-	EXPECT_EQ(RetryHandle->SetValue(.75f), PropertyEditor::FPropertyAccess::Success);
-	Material->GetGraphChanges().Unsubscribe(Observer);
-	EXPECT_EQ(Publications, 1);
-	EXPECT_FLOAT_EQ(Preview->GetValue().GetScalar(), .75f);
-	EXPECT_FLOAT_EQ(Material->FindParameterDefinition(ParameterId)->Value.GetScalar(), .75f);
-	EXPECT_FALSE(Transactions->CanUndo());
 }
 
 TEST(FMaterialGraphOperationsTests, BaseParameterMutationRetainsFailuresBeforePublication)
@@ -707,7 +630,7 @@ TEST(FMaterialGraphOperationsTests, ParameterDefinitionFailurePreservesExpressio
 	EXPECT_FLOAT_EQ(Parameter->DefaultValue, .75f);
 }
 
-TEST(FMaterialGraphOperationsTests, SharedTextureSelectionRecordsPreviewAndDeclarationsAndRetainsTextures)
+TEST(FMaterialGraphOperationsTests, SharedTextureSelectionRecordsDeclarationsAndRetainsTextures)
 {
 	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
 	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
@@ -722,18 +645,11 @@ TEST(FMaterialGraphOperationsTests, SharedTextureSelectionRecordsPreviewAndDecla
 	TStrongObjectPtr<DMaterialGraph> Graph(DMaterialGraph::Create(*Material));
 	ASSERT_FALSE(Graph->DuplicateNodes(std::array{Parameter->Id}, 100, 0, false).empty());
 	Tests::FTestEditorTransactorOwner History;
-	FMaterialEditorPreviewParameters Parameters(Material.Get());
-	auto Preview = Parameters.Find(Id);
-	ASSERT_TRUE(Preview);
-	const auto Handle = PropertyEditor::MakePropertyHandle(Preview->GetEditTarget());
-	ASSERT_EQ(Handle->SetValue(FMaterialParameterValue::MakeTexture(Replacement).GetTexture()), PropertyEditor::FPropertyAccess::Success);
+	ASSERT_TRUE(MaterialEditing::SetParameterDefault(*Material, Id, FMaterialParameterValue::MakeTexture(Replacement)));
 	ASSERT_EQ(History->GetQueueLength(), 1u);
-	EXPECT_EQ(History->GetTransaction(0)->GetRecordCount(), 3u);
+	EXPECT_EQ(History->GetTransaction(0)->GetRecordCount(), 2u);
 	const auto RecordedObjects = History->GetTransaction(0)->GetTransactionObjects();
 	EXPECT_FALSE(std::ranges::contains(RecordedObjects, Material.Get()));
-	EXPECT_EQ(std::ranges::count_if(RecordedObjects, [](const auto* Object) {
-		return Object && Object->IsA(DMaterialEditorPreviewParameter::StaticClass());
-	}), 1);
 	const auto CheckValue = [&](DTexture* Expected) {
 		ASSERT_NE(Expected, nullptr);
 		const auto* Definition = Material->FindParameterDefinition(Id);

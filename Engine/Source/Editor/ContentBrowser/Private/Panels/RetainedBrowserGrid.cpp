@@ -1,22 +1,12 @@
 #include "Panels/RetainedBrowserGrid.h"
 
 #include "Assets/ContentBrowserThumbnailReferences.h"
-#include "Rendering/ViewportDisplaySource.h"
+#include "Rendering/StaticTextureDisplaySource.h"
 
 namespace Durin::ContentBrowser::Private
 {
 	namespace
 	{
-		class FPreviewImage final : public IViewportDisplaySource
-		{
-		public:
-			explicit FPreviewImage(FRHITexture* InTexture) : Texture(InTexture) {}
-			auto PrepareDisplay(const FVector2f&) -> void override {}
-			auto GetDisplayTexture() const -> const FTextureRHIRef& override { return Texture; }
-		private:
-			FTextureRHIRef Texture;
-		};
-
 		class MCardRow final : public MTableRowBase
 		{
 		public:
@@ -73,9 +63,8 @@ namespace Durin::ContentBrowser::Private
 	{
 		auto* Texture = View.State == EAssetThumbnailState::Ready ? View.Texture : nullptr;
 		const FVector2f Size{float(View.Width), float(View.Height)};
-		if (Texture != (Image ? Image->GetDisplayTexture().GetReference() : nullptr))
-			Image = Texture ? std::make_shared<FPreviewImage>(Texture) : nullptr;
-		else if (Size == Dimensions && State == View.State && Selected == bSelected && Active == bActive) return;
+		const bool ImageChanged = FStaticTextureDisplaySource::Update(Image, Texture);
+		if (!ImageChanged && Size == Dimensions && State == View.State && Selected == bSelected && Active == bActive) return;
 		State = View.State;
 		Dimensions = Size;
 		bSelected = Selected;

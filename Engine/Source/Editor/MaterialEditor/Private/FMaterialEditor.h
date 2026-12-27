@@ -1,18 +1,18 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Widgets/MControls.h"
 #include "Delegates/Delegate.h"
 
-#include "Toolkits/AssetEditorToolkit.h"
+#include "Toolkits/MonaAssetEditorToolkit.h"
 #include "Toolkits/AssetEditorSession.h"
 #include "MaterialEditorAPI.h"
 #include "DObject/ObjectPtr.h"
-#include "PropertyEditor/PropertyView.h"
-#include "Widgets/MaterialFunctionCallPicker.h"
 #include "Settings/EditorSettings.h"
 
 namespace Durin
 {
+	struct FMaterialProgramDiagnostic;
 	class DMaterialInterface;
 	class DMaterial;
 	class DMaterialInstance;
@@ -23,6 +23,7 @@ namespace Durin
 namespace Durin::MaterialEditor
 {
 	class FMaterialPreview;
+	class FMaterialParameterPreview;
 	class FMaterialGraphCanvas;
 	class FMaterialEditorProfileSettings;
 	class FMaterialEditingSession;
@@ -30,7 +31,7 @@ namespace Durin::MaterialEditor
 
 	inline const FAssetEditorToolkitId MaterialFunctionWorkspaceType("MaterialFunctionEditor");
 
-	class FMaterialEditor final : public FBaseAssetToolkit
+	class FMaterialEditor final : public FMonaAssetEditorToolkit
 	{
 	public:
 		MATERIALEDITOR_API auto RequestReload() -> void;
@@ -48,7 +49,6 @@ namespace Durin::MaterialEditor
 		MATERIALEDITOR_API auto OnCloseAsset(DObject& Object) -> void override;
 		MATERIALEDITOR_API auto OnSaveAsset(DObject& Object) -> bool override;
 		MATERIALEDITOR_API auto OnDiscardAsset(DObject& Object) -> bool override;
-		MATERIALEDITOR_API auto OnPackageReloaded(DPackage* Previous, DPackage* Replacement) -> void override;
 		auto GetOwnedEditingObjects() const -> std::optional<std::vector<DObject*>> override;
 		auto CreateReloadParticipant() -> std::shared_ptr<IObjectReplacementParticipant> override;
 		MATERIALEDITOR_API auto OnIsAssetDirty(const DObject& Object) const -> bool override;
@@ -64,8 +64,6 @@ namespace Durin::MaterialEditor
 		MATERIALEDITOR_API auto GetRedoDescription() const -> std::string override;
 		MATERIALEDITOR_API auto OnUndo() -> bool override;
 		MATERIALEDITOR_API auto OnRedo() -> bool override;
-		MATERIALEDITOR_API auto OnDrawToolkit(bool bActive) -> bool override;
-		MATERIALEDITOR_API auto ResetLayout() -> void override;
 		auto OnClose() -> void override;
 		MATERIALEDITOR_API auto NavigateToNode(const FGuid& NodeId) -> bool;
 	protected:
@@ -78,22 +76,33 @@ namespace Durin::MaterialEditor
 		auto GetActiveMaterial() const -> DMaterialInterface*;
 		auto HasUnappliedChanges() const -> bool;
 		auto ApplyWorkingCopy() -> bool;
-		auto DrawMaterialView(std::string_view Resource, DMaterialInterface* Material) -> void;
-		auto DrawToolbar(DMaterialInterface* Material) -> void;
-		auto DrawDraftActions() -> void;
 		auto DescribePreferences(ISettingsForm& Form) -> void;
 		auto GetPreferencesPageId() const -> std::string;
 		auto SetAutoCompile(bool bEnabled) -> void;
 		auto ResetPreferences() -> bool;
-		auto DrawDockLayout(std::string_view Resource, DMaterialInterface* Material) -> void;
-		auto DrawPreviewPanel(DMaterialInterface* Material, float Height) -> void;
-		auto DrawGraphPanel(std::string_view Resource, float Height) -> void;
-		auto DrawDetailsPanel(std::string_view Resource, DMaterialInterface* Material) -> void;
-		auto DrawParametersPanel(std::string_view Resource, DMaterialInterface* Material) -> void;
-		auto DrawSelectedFunction(const FMaterialGraphCanvas& Canvas, DMaterial& Base) -> void;
-		auto FinishPendingEdits(PropertyEditor::EEditEndReason Reason) -> bool;
-		auto MakePropertyViewContext() -> FPropertyViewContext;
-		auto SetError(std::string Message) -> void;
+		auto EndCanvasInteraction() -> bool;
+		auto SetError(std::string Message) -> void override;
+		auto CreatePanels() -> FAssetEditorPanels override;
+		auto UpdatePanels(DObject& Asset) -> void override;
+		auto OnAssetReloaded(DObject& Asset) -> void override;
+		auto SuspendPreview() -> void override;
+		auto CustomizeDetails(IDetailLayoutBuilder&) -> void override {}
+		std::shared_ptr<MSizeBox> PreviewSlot;
+		std::shared_ptr<FMaterialParameterPreview> ParameterPreview;
+		std::shared_ptr<MSizeBox> InspectorSlot;
+		std::shared_ptr<MLabel> Status;
+		std::weak_ptr<FMaterialPreview> MountedPreview;
+		std::shared_ptr<MSizeBox> GraphSlot;
+		std::shared_ptr<class MMaterialGraph> GraphWidget;
+		std::weak_ptr<FMaterialGraphCanvas> MountedCanvas;
+		std::shared_ptr<MWrappedLabel> Diagnostics;
+		std::shared_ptr<MSizeBox> DiagnosticLinks;
+		std::vector<FMaterialProgramDiagnostic> ShownDiagnostics;
+		uint64 ShownRevision = 0;
+		std::optional<FGuid> ShownNode;
+		FGuid ShownOutput;
+		std::array<bool, 5> ShownPreferences{};
+		auto BuildInspector(const std::shared_ptr<FMaterialGraphCanvas>& Canvas) -> void;
 		auto GetOrCreateCanvas()
 			-> FMaterialGraphCanvas&;
 		auto CaptureCanvasViewport() -> void;
@@ -102,11 +111,6 @@ namespace Durin::MaterialEditor
 		auto RegisterUndo() -> void;
 		auto UnregisterUndo() -> void;
 		auto HandleTransaction(const FTransactionContext& Context) -> void;
-		auto ResetFunctionLayout() -> void;
-		auto DrawFunction(bool bActive) -> bool;
-		auto DrawMaterialFunctionView(std::string_view Resource, FMaterialFunctionEditingSession& Session) -> void;
-		auto DrawFunctionCallDetails(FMaterialFunctionEditingSession& Session) -> void;
-		auto DrawInputs(FMaterialFunctionEditingSession& Session) -> void;
 		using FMaterialSessionPtr = std::shared_ptr<FMaterialEditingSession>;
 		using FFunctionSessionPtr = std::shared_ptr<FMaterialFunctionEditingSession>;
 		// The factory fixes the alternative. A null pointer means there is no open draft.
@@ -121,10 +125,7 @@ namespace Durin::MaterialEditor
 		FAssetEditorSession EditorSession;
 		std::unique_ptr<FMaterialEditorProfileSettings> ProfileSettings;
 		FEditorSettingsPageRegistration SettingsPage;
-		std::array<char, 128> ParameterSearchText{};
 		std::string ErrorMessage;
-		FPropertyView PropertyView;
 		bool bExecutingApply = false;
-		bool bPendingLayoutReset = false;
 	};
 }

@@ -13,6 +13,9 @@ namespace Durin
 	{
 	public:
 		DURINED_API auto FrameBounds(const FBox& Bounds) -> bool;
+		DURINED_API auto FrameSphere(const FVector3& Center, double Radius, double ScreenFraction) -> bool;
+		// Zoom factors are relative to the last fitted view.
+		DURINED_API auto SetZoomRange(double Minimum, double Maximum) -> void;
 		DURINED_API auto Orbit(float DeltaX, float DeltaY) -> void;
 		DURINED_API auto Pan(float DeltaX, float DeltaY) -> void;
 		DURINED_API auto Zoom(float WheelDelta) -> void;
@@ -21,11 +24,17 @@ namespace Durin
 
 		auto GetTarget() const -> const FVector3& { return Target; }
 		auto GetDistance() const -> double { return Distance; }
+		DURINED_API auto GetViewDistance(double Aspect) const -> double;
 		auto GetYawDegrees() const -> double { return YawDegrees; }
 		auto GetPitchDegrees() const -> double { return PitchDegrees; }
 
 	private:
-		FBox FramedBounds;
+		auto SetFrame(const FVector3& Center, double Radius, double FitDistance) -> bool;
+		FVector3 FramedTarget{0.0};
+		double FramedDistance = 4.0;
+		double FramedRadius = 0.0;
+		double MinZoom = 0.0;
+		double MaxZoom = std::numeric_limits<double>::infinity();
 		FVector3 Target{0.0};
 		double Distance = 4.0;
 		double YawDegrees = -45.0;

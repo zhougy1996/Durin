@@ -7,7 +7,6 @@
 #include "Graph/MaterialGraphCatalog.h"
 #include "Materials/MaterialShaderMap.h"
 #include "Materials/MaterialCustomVersion.h"
-#include "Graph/MaterialEditorPreviewParameter.h"
 #include "Graph/MaterialGraphInteraction.h"
 #include "Materials/MaterialAttributeDefinitionMap.h"
 #include "Materials/MaterialExpression.h"
@@ -1077,7 +1076,7 @@ TEST(FMaterialGraphPersistenceTests, SharedTextureDefaultsAndLocalSampleOperands
 	Tests::FTestEditorTransactorOwner History;
 	auto Default = Sample->DefaultValue;
 	Default.TextureFallback = EMaterialTextureFallback::FlatRGNormal;
-	ASSERT_TRUE(Testing::WritePreviewParameter(*Material, SharedId, Default));
+	ASSERT_TRUE(MaterialEditing::SetParameterDefault(*Material, SharedId, Default));
 	ASSERT_TRUE(History->Undo());
 	ASSERT_TRUE(History->Redo());
 	ASSERT_TRUE(SavePackage(Material->GetPackage()));
@@ -1335,14 +1334,7 @@ TEST(FMaterialGraphPersistenceTests, ConfigurationsAndParameterValuesSurviveHist
 			const auto Original=Material->FindParameterDefinition(Id)->Value;
 			const auto Value=Id==WeightId ? FMaterialParameterValue::MakeScalar(.5f+Index*.0625f)
 				: FMaterialParameterValue::MakeVector4({.3+Index*.1,.2,.7,1});
-			FMaterialEditorPreviewParameters Parameters(Material);
-			auto Preview = Parameters.Find(Id);
-			ASSERT_TRUE(Preview);
-			PropertyEditor::FPropertyEditSession Edit;
-			ASSERT_TRUE(Edit.Begin(Durin::PropertyEditor::MakePropertyHandle(Preview->GetEditTarget()), true));
-			if (Id == WeightId) { ASSERT_TRUE(Edit.Update(Value.GetScalar())); }
-			else { ASSERT_TRUE(Edit.Update(Value.GetVector4())); }
-			ASSERT_TRUE(Edit.Commit());
+			ASSERT_TRUE(MaterialEditing::SetParameterDefault(*Material, Id, Value));
 			EXPECT_EQ(Testing::CaptureMaterialShaderMap(*Material), Program);
 			CheckParameter(*Material, Id, Value);
 			ASSERT_TRUE(Transactions->Undo()); EXPECT_EQ(Material->FindParameterDefinition(Id)->Value,Original);

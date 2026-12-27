@@ -3,49 +3,30 @@
 #include "PostProcessSettings.h"
 #include "Materials/MaterialShaderMap.h"
 #include "DObject/StrongObjectPtr.h"
-#include "Widgets/MaterialPreviewFraming.h"
-#include "Graph/MaterialExpressionParameters.h"
-#include "Graph/MaterialGraphValueTypes.h"
-
-#include "Asset/AssetCompilingManager.h"
-#include "DObject/Package.h"
-#include "Materials/MaterialAttributeDefinitionMap.h"
-#include "Materials/MaterialExpressionIO.h"
+#include "Preview/OrbitAssetPreview.h"
 
 #include "Asset/AssetRetention.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/Actor.h"
-#include "Icons/FontAwesomeIcons.h"
 #include "Materials/MaterialCompilationConfiguration.h"
 #include "Materials/MaterialInterface.h"
 #include "Materials/Material.h"
 #include "Math/Operations.h"
-#include "MonaImGui.h"
+#include "Widgets/MControls.h"
 #include "Preview/AssetPreviewHost.h"
 #include "Preview/PreviewMeshPaths.h"
 #include "SceneView.h"
-#include "SceneViewProjection.h"
 #include "StaticMesh/StaticMesh.h"
 #include "DynamicRHI.h"
-#include "Widgets/MonaImGuiWidgets.h"
 
 namespace Durin::MaterialEditor
 {
 	namespace
 	{
-		auto IsPostProcessMaterial(DMaterialInterface* Material) -> bool
-		{
-			const auto* Root = Material ? Material->GetMaterial() : nullptr;
-			return Root && Root->GetDomain() == EMaterialDomain::PostProcess;
-		}
 		auto IsWaterMaterial(const DMaterialInterface* Material) -> bool
 		{
 			return Material && Material->GetStaticProperties().ShadingModel == EMaterialShadingModel::SingleLayerWater;
 		}
-		constexpr float PreviewRotationSensitivity = 0.25f;
-		constexpr double PreviewMinZoom = 0.4;
-		constexpr double PreviewMaxZoom = 4.0;
-		constexpr double PreviewZoomScale = 0.85;
 
 		auto FeatureLevelLabel(ERHIFeatureLevel FeatureLevel) -> const char*
 		{
@@ -64,85 +45,17 @@ namespace Durin::MaterialEditor
 			Sphere,
 			Box
 		};
-
-		// Builds the orbiting scene view for the material preview viewport.
-		class FMaterialPreviewViewportClient final : public FAssetPreviewViewportClient
-		{
-		public:
-			auto Zoom(float MouseWheel) -> void
-			{
-				ZoomScale = std::clamp(
-					ZoomScale * std::pow(PreviewZoomScale, static_cast<double>(MouseWheel)),
-					PreviewMinZoom, PreviewMaxZoom);
-			}
-
-		auto CanResetZoom() const -> bool { return ZoomScale != 1.0; }
-		auto ResetZoom() -> void { ZoomScale = 1.0; }
-			auto SetRadius(double InRadius) -> void { Radius = std::max(InRadius, 0.01); }
-
-			void UpdateBlendables(DMaterialInterface* Material, ERHIFeatureLevel Level, EMaterialQualityLevel Quality)
-			{
-				FPostProcessSettings Settings;
-				if (Material) Settings.AddBlendable(Material);
-				FSceneView View;
-				View.Settings = GetViewSettings();
-				View.Settings.PostProcess.Materials.clear();
-				View.FeatureLevel = Level;
-				View.MaterialQualityOverride = Quality;
-				View.OverridePostProcessSettings(Settings);
-				SetViewSettings(View.Settings);
-				PreviewBlendable.Reset(Material);
-			}
-
-			auto CalcSceneViewInitOptions(uint32 Width, uint32 Height, FSceneViewInitOptions& OutView) const -> bool override
-			{
-				if (!IsPreviewEnabled() || Width == 0 || Height == 0) return false;
-
-				constexpr float NearClip = 0.1f;
-				const float AspectRatio = static_cast<float>(Width) / static_cast<float>(Height);
-				const double Distance = CalculateMaterialPreviewDistance(Radius, AspectRatio) * ZoomScale;
-				const float FarClip = static_cast<float>(std::max(100.0, Distance + Radius * 2.0));
-				const FVector3 Eye = Math::Normalize(FVector3(2.6, -2.6, 1.8)) * Distance;
-				const FVector3 Forward = Math::Normalize(-Eye);
-				const FVector3 Right = Math::Normalize(Math::Cross(FVectorConstants::Up, Forward));
-				const FVector3 Up = Math::Normalize(Math::Cross(Forward, Right));
-
-				OutView.ViewLocation = Eye;
-				OutView.ViewMatrix[0][0] = Forward.x;
-				OutView.ViewMatrix[1][0] = Forward.y;
-				OutView.ViewMatrix[2][0] = Forward.z;
-				OutView.ViewMatrix[3][0] = -Math::Dot(Forward, Eye);
-				OutView.ViewMatrix[0][1] = Right.x;
-				OutView.ViewMatrix[1][1] = Right.y;
-				OutView.ViewMatrix[2][1] = Right.z;
-				OutView.ViewMatrix[3][1] = -Math::Dot(Right, Eye);
-				OutView.ViewMatrix[0][2] = Up.x;
-				OutView.ViewMatrix[1][2] = Up.y;
-				OutView.ViewMatrix[2][2] = Up.z;
-				OutView.ViewMatrix[3][2] = -Math::Dot(Up, Eye);
-
-				if (!SceneViewProjection::BuildPerspectiveProjection(MaterialPreviewFieldOfView,
-					AspectRatio, NearClip, FarClip, OutView.ProjectionMatrix)) return false;
-				OutView.NearClipDistance = NearClip;
-				OutView.FarClipDistance = FarClip;
-				return true;
-			}
-
-		private:
-			TStrongObjectPtr<DMaterialInterface> PreviewBlendable;
-			double ZoomScale = 1.0;
-			double Radius = 1.0;
-		};
 	}
 
 	// Owns the preview world, mesh actors, viewport, and camera state.
-	class FMaterialPreview::FImpl
+	class FMaterialPreview::FImpl : public std::enable_shared_from_this<FImpl>
 	{
 	public:
 		explicit FImpl(std::string_view PreviewId)
 		{
-			auto Client = std::make_unique<FMaterialPreviewViewportClient>();
+			auto Client = std::make_unique<FOrbitAssetPreviewViewportClient>();
 			ViewportClient = Client.get();
+			ViewportClient->GetController().SetZoomRange(.4, 4.0);
 			Host = std::make_unique<FAssetPreviewHost>(
 				FAssetPreviewHostConfig{
 					.SceneName = FName(std::format("MaterialPreview_{}", PreviewId)),
@@ -192,7 +105,6 @@ namespace Durin::MaterialEditor
 			if (PreviewMesh) PreviewMesh->SetStaticMesh(nullptr);
 			if (WaterBed) WaterBed->SetStaticMesh(nullptr);
 			Host.reset();
-			if (RootInputPreview) FAssetCompilingManager::Get().MarkCompilationAsCanceled(*RootInputPreview);
 		}
 
 		auto SetVisible(bool bInVisible) -> void
@@ -200,245 +112,113 @@ namespace Durin::MaterialEditor
 			if (Host) Host->SetVisible(bInVisible);
 		}
 
-		auto SetMaterial(DMaterialInterface* Material) -> void { UpdateScene(Material); }
-
-		auto Draw(DMaterialInterface* Material, float PanelHeight,
-			const std::optional<std::pair<EMaterialProperty, FMaterialInputDefault>>* RootInputDraft = nullptr) -> void
+		auto SetMaterial(DMaterialInterface* Material) -> void
 		{
-			if (!ImGui::BeginChild("MaterialPreview", ImVec2(0.0f, PanelHeight), ImGuiChildFlags_None))
-			{
-				SetVisible(false);
-				ImGui::EndChild();
-				return;
-			}
-
-			if (!Error.empty())
-			{
-				ImGui::TextWrapped("Material preview unavailable: %s", Error.c_str());
-				ImGui::EndChild();
-				return;
-			}
-
-			SetVisible(true);
-			if (RootInputDraft)
-				if (auto* Base = Cast<DMaterial>(Material)) Material = SelectRootInputPreview(*Base, *RootInputDraft);
-			if (!IsWaterMaterial(Material))
-			{
-				const char* ShapeLabel = Shape == EMaterialPreviewShape::Sphere ? "Sphere" : "Box";
-				const float MeshWidth = ImGui::GetContentRegionAvail().x
-					- ImGui::GetFrameHeight() - ImGui::GetStyle().ItemSpacing.x;
-				ImGui::SetNextItemWidth(std::clamp(MeshWidth, 1.0f, MonaImGui::ScaleUI(90.0f)));
-				const bool bChooseShape = ImGui::BeginCombo("##PreviewMesh", ShapeLabel);
-				if (bChooseShape)
-				{
-					for (const EMaterialPreviewShape Candidate : {EMaterialPreviewShape::Sphere, EMaterialPreviewShape::Box})
-					{
-						const char* Label = Candidate == EMaterialPreviewShape::Sphere ? "Sphere" : "Box";
-						if (ImGui::Selectable(Label, Candidate == Shape))
-						{
-							Shape = Candidate;
-							bProxyDirty = true;
-							ViewportClient->ResetZoom();
-						}
-					}
-					ImGui::EndCombo();
-				}
-				if (!bChooseShape && ImGui::IsItemHovered())
-					ImGui::SetTooltip("%s", IsPostProcessMaterial(Material)
-						? "Input mesh for the studio scene before tone mapping"
-						: "Preview mesh");
-				ImGui::SameLine();
-			}
-			DrawPreviewSettings();
-
-			UpdateScene(Material);
-			if (bPostProcessInput && Material) DrawInputWarnings(*Material);
-			if (!SceneStatus.empty())
-			{
-				SetVisible(false);
-				ImGui::TextWrapped("%s", SceneStatus.c_str());
-				ImGui::EndChild();
-				return;
-			}
-			const ImVec2 Available = ImGui::GetContentRegionAvail();
-			const float Width = std::max(8.0f, Available.x);
-			const float Height = std::max(8.0f, Available.y);
-			FAssetPreviewViewportInput Input;
-			if (Host->DrawViewport(Width, Height, &Input)) UpdateViewportInput(Input);
-			ImGui::EndChild();
+			if (Error.empty()) UpdateScene(Material);
+			if (!Message) return;
+			const auto& Settings = ViewportClient->GetViewSettings().PostProcess;
+			Bloom->SetChecked(Settings.bEnableBloom);
+			MeshPicker->SetEnabled(!bWaterInput);
+			MeshPicker->SetSelection(bWaterInput || Shape == EMaterialPreviewShape::Box ? 1 : 0);
+			QualityPicker->SetSelection(PreviewQuality == EMaterialQualityLevel::Low ? 0 : 1);
+			FeaturePicker->SetSelection(std::ranges::find(Levels, PreviewFeatureLevel) - Levels.begin());
+			Resolution->SetEnabled(Settings.bEnableBloom);
+			Resolution->SetSelection(Settings.BloomResolution == EBloomResolution::Quarter ? 1 : 0);
+			std::string Text = Error.empty() ? SceneStatus : Error;
+			if (Material && bPostProcessInput) AppendWarnings(*Material, Text);
+			Message->SetText(Text);
+			SetVisible(Error.empty() && SceneStatus.empty() && Material);
 		}
 
-		auto OnRootInputCommitted(uint64 PreviousRevision, uint64 CurrentRevision) -> void
+		auto CreateWidget() -> std::shared_ptr<MWidget>
 		{
-			if (!RootInputPreview || RootInputPreviewRevision != PreviousRevision) return;
-			RootInputPreviewRevision = CurrentRevision;
-			bRootInputPreviewCommitted = true;
+			if (!Error.empty()) return std::make_shared<MLabel>(Error);
+			auto Panel = std::make_shared<MVerticalBox>();
+			auto Row = std::make_shared<MHorizontalBox>();
+			auto Weak = weak_from_this();
+			MeshPicker = MComboBox::Create("Mesh", {"Sphere", "Box"}, [Weak](size_t Index) {
+				if (auto Self = Weak.lock())
+				{
+					Self->Shape = Index ? EMaterialPreviewShape::Box : EMaterialPreviewShape::Sphere;
+					Self->bProxyDirty = true;
+					Self->bFrameMesh = true;
+				}
+			});
+			Row->AddChild(MeshPicker, FMonaBoxSize::Fill());
+			Row->AddChild(MButton::Create("Frame", [Weak] {
+				if (auto Self = Weak.lock()) Self->ViewportClient->GetController().Reset();
+			}));
+			auto Settings = ViewportClient->GetViewSettings().PostProcess;
+			Row->AddChild(Bloom = MCheckBox::Create("Bloom", Settings.bEnableBloom, [Weak](bool Enabled) {
+				if (auto Self = Weak.lock())
+				{
+					auto View = Self->ViewportClient->GetViewSettings();
+					View.PostProcess.bEnableBloom = Enabled;
+					Self->ViewportClient->SetViewSettings(View);
+				}
+			}));
+			Panel->AddChild(Row);
+			Row = std::make_shared<MHorizontalBox>();
+			QualityPicker = MComboBox::Create("Quality", {"Low", "High"}, [Weak](size_t Index) {
+				if (auto Self = Weak.lock()) Self->SetPreviewConfiguration(Self->PreviewFeatureLevel,
+					Index ? EMaterialQualityLevel::High : EMaterialQualityLevel::Low);
+			});
+			Row->AddChild(QualityPicker, FMonaBoxSize::Fill());
+			std::vector<std::string> Options;
+			Levels.clear();
+			for (auto Level : SupportedMaterialFeatureLevels)
+			{
+				if (GDynamicRHI && GDynamicRHI->RHIGetCapabilities() && Level > GDynamicRHI->RHIGetCapabilities()->FeatureLevel) continue;
+				Levels.push_back(Level);
+				Options.emplace_back(FeatureLevelLabel(Level));
+			}
+			FeaturePicker = MComboBox::Create("Feature", Options, [Weak](size_t Index) {
+				if (auto Self = Weak.lock()) Self->SetPreviewConfiguration(Self->Levels[Index], Self->PreviewQuality);
+			});
+			Row->AddChild(FeaturePicker, FMonaBoxSize::Fill());
+			Resolution = MComboBox::Create("Bloom", {"Half", "Quarter"}, [Weak](size_t Index) {
+				if (auto Self = Weak.lock())
+				{
+					auto View = Self->ViewportClient->GetViewSettings();
+					View.PostProcess.BloomResolution = Index ? EBloomResolution::Quarter : EBloomResolution::Half;
+					Self->ViewportClient->SetViewSettings(View);
+				}
+			});
+			Row->AddChild(Resolution, FMonaBoxSize::Fill());
+			Panel->AddChild(Row);
+			Message = std::make_shared<MLabel>("");
+			Panel->AddChild(Message);
+			Viewport = std::make_shared<MSizeBox>();
+			MountViewport();
+			Panel->AddChild(Viewport, FMonaBoxSize::Fill());
+			return Panel;
 		}
 
 	private:
-		auto DrawPreviewSettings() -> void
+		std::shared_ptr<MLabel> Message;
+		std::shared_ptr<MComboBox> MeshPicker, QualityPicker, FeaturePicker, Resolution;
+		std::shared_ptr<MCheckBox> Bloom;
+		std::vector<ERHIFeatureLevel> Levels;
+		std::shared_ptr<MSizeBox> Viewport;
+		auto MountViewport() -> void
 		{
-			const ERHIFeatureLevel Capability = GDynamicRHI
-				&& GDynamicRHI->RHIGetCapabilities()
-				? GDynamicRHI->RHIGetCapabilities()->FeatureLevel
-				: ERHIFeatureLevel::SM5;
-			if (PreviewFeatureLevel > Capability) PreviewFeatureLevel = Capability;
-
-			if (MonaImGui::ToolbarIconButton(Icons::Gear, "MaterialPreviewSettings", "Preview settings"))
-				ImGui::OpenPopup("PreviewSettings");
-			if (!ImGui::BeginPopup("PreviewSettings")) return;
-
-			if (ImGui::MenuItem("Reset Zoom", nullptr, false, ViewportClient->CanResetZoom()))
-				ViewportClient->ResetZoom();
-			ImGui::Separator();
-
-			ImGui::SetNextItemWidth(MonaImGui::ScaleUI(90.0f));
-			if (ImGui::BeginCombo("Quality", PreviewQuality == EMaterialQualityLevel::Low
-				? "Low" : "High"))
-			{
-				for (const auto Candidate : SupportedMaterialQualityLevels)
-					if (ImGui::Selectable(Candidate == EMaterialQualityLevel::Low ? "Low" : "High",
-						Candidate == PreviewQuality))
-					{
-						SetPreviewConfiguration(PreviewFeatureLevel, Candidate);
-					}
-				ImGui::EndCombo();
-			}
-			ImGui::SetNextItemWidth(MonaImGui::ScaleUI(90.0f));
-			if (ImGui::BeginCombo("Feature", FeatureLevelLabel(PreviewFeatureLevel)))
-			{
-				for (const auto Candidate : SupportedMaterialFeatureLevels)
-				{
-					if (Candidate > Capability) continue;
-					if (ImGui::Selectable(FeatureLevelLabel(Candidate),
-						Candidate == PreviewFeatureLevel))
-					{
-						SetPreviewConfiguration(Candidate, PreviewQuality);
-					}
-				}
-				ImGui::EndCombo();
-			}
-			ImGui::Separator();
-			bool bEnableBloom = ViewportClient->GetViewSettings().PostProcess.bEnableBloom;
-			if (ImGui::Checkbox("Bloom", &bEnableBloom))
-			{
-				auto Settings = ViewportClient->GetViewSettings();
-				Settings.PostProcess.bEnableBloom = bEnableBloom;
-				ViewportClient->SetViewSettings(Settings);
-			}
-			if (bEnableBloom)
-			{
-				auto Settings = ViewportClient->GetViewSettings();
-				int Resolution = Settings.PostProcess.BloomResolution == EBloomResolution::Quarter ? 1 : 0;
-				const char* const Options[] = {"Half", "Quarter"};
-				ImGui::SetNextItemWidth(MonaImGui::ScaleUI(90.0f));
-				if (ImGui::Combo("Bloom Resolution", &Resolution, Options, IM_ARRAYSIZE(Options)))
-				{
-					Settings.PostProcess.BloomResolution = Resolution == 1 ? EBloomResolution::Quarter : EBloomResolution::Half;
-					ViewportClient->SetViewSettings(Settings);
-				}
-			}
-			ImGui::EndPopup();
+			Viewport->SetContent(Host->GetViewportWidget([Weak = weak_from_this()](const FAssetPreviewViewportInput& Input) {
+				if (auto Self = Weak.lock()) Self->ViewportClient->GetController().ApplyInput(Input);
+			}));
 		}
 
-		auto ResetRootInputPreview() -> void
+		void UpdateBlendables(DMaterialInterface* Material, ERHIFeatureLevel Level, EMaterialQualityLevel Quality)
 		{
-			if (RootInputPreview) FAssetCompilingManager::Get().MarkCompilationAsCanceled(*RootInputPreview);
-			RootInputPreview.Reset();
-			RootInputPreviewParameters.clear();
-			RootInputPreviewRevision.reset();
-			bRootInputPreviewCommitted = false;
-		}
-
-		auto BuildRootInputPreview(DMaterial& Working) -> void
-		{
-			RootInputPreviewRevision = Working.GetMaterialContentRevision();
-			if (Working.UsesMaterialAttributes()) return;
-
-			auto Root = Working.CaptureRootInputs();
-			std::vector<DMaterialExpression*> Expressions;
-			for (const auto& Expression : Working.GetExpressionCollection().Expressions)
-				Expressions.push_back(Expression.Get());
-			std::vector<TStrongObjectPtr<DMaterialExpression>> Added;
-			const auto& Properties = Working.GetStaticProperties();
-			for (const auto Property : FMaterialAttributeDefinitionMap::GetActiveProperties(
-				Working.GetDomain(), Properties))
-			{
-				auto& Input = Root.Get(Property);
-				if (Input.Connection.IsConnected() || !SupportsMaterialRootConstant(Property)) continue;
-				const auto Type = GetMaterialSurfaceOutputType(Property);
-				const auto Values = ReadMaterialNumericDefault(Input, Property);
-				const FMaterialProgramLiteral Literal{Values[0], Values.size() > 1 ? Values[1] : 0.0f, Values.size() > 2 ? Values[2] : 0.0f};
-				const auto Id = FGuid::NewGuid();
-				const FName Name("Preview_" + Id.ToString());
-				auto Parameter = GraphEditInternals::MakeParameterExpression({
-					.Id = Id, .Name = Name, .Type = *GetParameterType(Type),
-					.Value = MakeParameterValue(Type, Literal)});
-				if (!Parameter) return;
-				Expressions.push_back(Parameter.Expression.Get());
-				Input.Connection = {Parameter.Expression.Get(), GraphEditInternals::GetPromotedParameterOutput(Type)};
-				Added.emplace_back(Parameter.Expression.Get());
-				RootInputPreviewParameters.emplace(Property, Name);
-			}
-			if (RootInputPreviewParameters.empty()) return;
-
-			TStrongObjectPtr<DMaterial> PreviewMaterial(NewObject<DMaterial>(
-				DMaterial::StaticClass(), GetTransientPackage(), NAME_None, EObjectFlags::Transient));
-			PreviewMaterial->SetEditCompileMode(EMaterialEditCompileMode::Manual);
-			if (!PreviewMaterial->SetMaterialConfiguration({Working.GetDomain(), Properties})
-				|| !PreviewMaterial->SetMaterialExpressions(Expressions, std::move(Root))) return;
-			PreviewMaterial->CompileEdits();
-			RootInputPreview = std::move(PreviewMaterial);
-		}
-
-		auto SelectRootInputPreview(DMaterial& Working,
-				const std::optional<std::pair<EMaterialProperty, FMaterialInputDefault>>& Draft) -> DMaterial*
-		{
-			if (RootInputPreviewRevision && RootInputPreviewRevision != Working.GetMaterialContentRevision())
-				ResetRootInputPreview();
-			if (Draft && !RootInputPreviewRevision)
-				BuildRootInputPreview(Working);
-			const bool bShowCommitted = bRootInputPreviewCommitted
-				&& Working.GetEditCompileMode() != EMaterialEditCompileMode::Manual
-				&& !Working.GetMaterialCompileStatus().IsCurrent();
-			if ((!Draft && !bShowCommitted) || !RootInputPreview || !RootInputPreview->GetMaterialCompileStatus().IsCurrent())
-				return &Working;
-
-			auto SetValue = [this](FName Name, FMaterialParameterValue Value) {
-				const auto* Existing = RootInputPreview->FindParameterDefinition(Name);
-				if (Existing && Existing->Value != Value)
-					(void)RootInputPreview->SetParameterValueByInfo({.Name = Name}, std::move(Value));
-			};
-			for (const auto& Parameter : Working.GetParameterDefinitions()) SetValue(Parameter.Name, Parameter.Value);
-			for (const auto& [Property, Name] : RootInputPreviewParameters)
-			{
-				const auto Type = GetMaterialSurfaceOutputType(Property);
-				const auto Values = ReadMaterialNumericDefault(*Working.GetNumericInputForProperty(Property), Property);
-				const FMaterialProgramLiteral Literal = Draft && Draft->first == Property ? Draft->second.Literal
-					: FMaterialProgramLiteral{Values[0], Values.size() > 1 ? Values[1] : 0.0f, Values.size() > 2 ? Values[2] : 0.0f};
-				SetValue(Name, Type == EMaterialProgramValueType::Float3
-					? FMaterialParameterValue::MakeVector4({Literal.X, Literal.Y, Literal.Z, 0.0})
-					: MakeParameterValue(Type, Literal));
-			}
-			return RootInputPreview.Get();
-		}
-
-		auto UpdateViewportInput(const FAssetPreviewViewportInput& Input) -> void
-		{
-			if (!bWaterInput && Input.bLeftDragging && (Input.MouseDeltaX != 0.0f || Input.MouseDeltaY != 0.0f))
-			{
-				const FVector3 CameraForward = Math::Normalize(FVector3(-2.6, 2.6, -1.8));
-				const FVector3 CameraRight = Math::Normalize(Math::Cross(FVectorConstants::Up, CameraForward));
-				const FQuat Yaw = Math::MakeQuaternionFromAxisAngleDegrees(
-					-static_cast<double>(Input.MouseDeltaX * PreviewRotationSensitivity),
-					FVectorConstants::Up);
-				const FQuat Pitch = Math::MakeQuaternionFromAxisAngleDegrees(
-					-static_cast<double>(Input.MouseDeltaY * PreviewRotationSensitivity),
-					CameraRight);
-				PreviewRotation = Math::Normalize(Yaw * Pitch * PreviewRotation);
-				if (PreviewMesh != nullptr) PreviewMesh->SetWorldRotation(PreviewRotation);
-			}
-			if (Input.MouseWheel != 0.0f) ViewportClient->Zoom(Input.MouseWheel);
+			FPostProcessSettings Settings;
+			if (Material) Settings.AddBlendable(Material);
+			FSceneView View;
+			View.Settings = ViewportClient->GetViewSettings();
+			View.Settings.PostProcess.Materials.clear();
+			View.FeatureLevel = Level;
+			View.MaterialQualityOverride = Quality;
+			View.OverridePostProcessSettings(Settings);
+			ViewportClient->SetViewSettings(View.Settings);
+			PreviewBlendable.Reset(Material);
 		}
 
 		auto GetSelectedMesh() const -> DStaticMesh*
@@ -456,6 +236,7 @@ namespace Durin::MaterialEditor
 				Error = Host->GetDiagnostic();
 				return;
 			}
+			MountViewport();
 			PreviewFeatureLevel = Level;
 			PreviewQuality = Quality;
 			PreviewMesh = Cast<DStaticMeshComponent>(Host->GetContentActor()->AddInstanceComponent(
@@ -465,7 +246,7 @@ namespace Durin::MaterialEditor
 			bProxyDirty = true;
 		}
 
-		void DrawInputWarnings(const DMaterialInterface& Material) const
+		void AppendWarnings(const DMaterialInterface& Material, std::string& Text) const
 		{
 			const auto Map = Material.GetGameThreadShaderMap(PreviewFeatureLevel, PreviewQuality);
 			if (!Map || Map->GetCompilationOutput().Entries.size() != 1) return;
@@ -474,10 +255,10 @@ namespace Durin::MaterialEditor
 			using L = EBlendableLocation;
 			if (Location == L::BL_SceneColorBeforeBloom &&
 				std::ranges::contains(Reads, Id::PostProcessInput2, &FMaterialSceneTextureRequirement::InputId))
-				ImGui::TextWrapped("PostProcessInput2 requires Replacing Tonemapper or After Tonemapping.");
+				Text.append("PostProcessInput2 requires Replacing Tonemapper or After Tonemapping.");
 			if (Location != L::BL_SceneColorAfterTonemapping &&
 				std::ranges::contains(Reads, Id::PostProcessInput3, &FMaterialSceneTextureRequirement::InputId))
-				ImGui::TextWrapped("PostProcessInput3 requires After Tonemapping.");
+				Text.append("PostProcessInput3 requires After Tonemapping.");
 		}
 
 		auto UpdateScene(DMaterialInterface* Material) -> void
@@ -485,7 +266,7 @@ namespace Durin::MaterialEditor
 			if (!PreviewMesh) return;
 			if (!Material)
 			{
-				if (bPostProcessInput) ViewportClient->UpdateBlendables(nullptr, PreviewFeatureLevel, PreviewQuality);
+				if (bPostProcessInput) UpdateBlendables(nullptr, PreviewFeatureLevel, PreviewQuality);
 				bPostProcessInput = false;
 				CurrentMaterial = nullptr;
 				return;
@@ -510,17 +291,20 @@ namespace Durin::MaterialEditor
 					return;
 				}
 				SceneStatus.clear();
-				if (!Material->GetMaterialCompileStatus().HasUnsubmittedEdits())
+				if (!Material->IsDynamicInstance() && !Material->GetMaterialCompileStatus().HasUnsubmittedEdits())
 					Material->CacheResourceShadersForRendering(PreviewFeatureLevel, PreviewQuality, EMaterialShaderPrecompileMode::Background);
 				PreviewMesh->SetStaticMesh(Mesh);
 				FTransform PreviewTransform;
-				PreviewTransform.Rotation = bWater ? FQuatConstants::Identity : PreviewRotation;
 				if (!bWater && WaterBed) WaterBed->SetStaticMesh(nullptr);
 				if (const auto Bounds = Mesh->GetLOD0LocalBounds())
 				{
 					const auto Extent = Bounds->GetExtent();
-					ViewportClient->SetRadius(Math::Length(Bounds->GetCenter()) + (!bWater && Shape == EMaterialPreviewShape::Sphere
-						? std::max({Extent.x, Extent.y, Extent.z}) : Math::Length(Extent)));
+					if (bFrameMesh || bWater != bWaterInput)
+					{
+						const double Radius = Math::Length(Bounds->GetCenter()) + (!bWater && Shape == EMaterialPreviewShape::Sphere
+							? std::max({Extent.x, Extent.y, Extent.z}) : Math::Length(Extent));
+						bFrameMesh = !ViewportClient->GetController().FrameSphere(FVector3(0.0), Radius, .8);
+					}
 					if (bWater)
 					{
 						if (!WaterBed) WaterBed = Cast<DStaticMeshComponent>(Host->GetContentActor()->AddInstanceComponent(
@@ -540,7 +324,7 @@ namespace Durin::MaterialEditor
 							WaterBed->SetMaterial(Slot, DMaterial::GetDefaultMaterial());
 					}
 				}
-				ViewportClient->UpdateBlendables(bPostProcess ? Material : nullptr, PreviewFeatureLevel, PreviewQuality);
+				UpdateBlendables(bPostProcess ? Material : nullptr, PreviewFeatureLevel, PreviewQuality);
 				for (uint32 SlotIndex = 0; SlotIndex < PreviewMesh->GetNumMaterials(); ++SlotIndex)
 					PreviewMesh->SetMaterial(SlotIndex, bPostProcess ? DMaterial::GetDefaultMaterial() : Material);
 				PreviewMesh->SetWorldTransform(PreviewTransform);
@@ -552,7 +336,7 @@ namespace Durin::MaterialEditor
 		}
 
 		std::unique_ptr<FAssetPreviewHost> Host;
-		FMaterialPreviewViewportClient* ViewportClient = nullptr;
+		FOrbitAssetPreviewViewportClient* ViewportClient = nullptr;
 		FRetainedAsset SphereAsset;
 		FRetainedAsset BoxAsset;
 		TObjectPtr<DStaticMeshComponent> PreviewMesh;
@@ -560,11 +344,8 @@ namespace Durin::MaterialEditor
 		DMaterialInterface* CurrentMaterial = nullptr;
 		EBlendableLocation Location = EBlendableLocation::BL_SceneColorAfterTonemapping;
 		int32 Priority = 0;
-		TStrongObjectPtr<DMaterial> RootInputPreview;
-		std::map<EMaterialProperty, FName> RootInputPreviewParameters;
-		std::optional<uint64> RootInputPreviewRevision;
-		bool bRootInputPreviewCommitted = false;
-		FQuat PreviewRotation = FQuatConstants::Identity;
+		TStrongObjectPtr<DMaterialInterface> PreviewBlendable;
+		bool bFrameMesh = true;
 		EMaterialPreviewShape Shape = EMaterialPreviewShape::Sphere;
 		EMaterialQualityLevel PreviewQuality = EMaterialQualityLevel::High;
 		ERHIFeatureLevel PreviewFeatureLevel = ERHIFeatureLevel::SM5;
@@ -577,7 +358,7 @@ namespace Durin::MaterialEditor
 	};
 
 	FMaterialPreview::FMaterialPreview(std::string_view PreviewId)
-		: Impl(std::make_unique<FImpl>(PreviewId))
+		: Impl(std::make_shared<FImpl>(PreviewId))
 	{
 	}
 
@@ -593,19 +374,8 @@ namespace Durin::MaterialEditor
 		Impl->SetMaterial(Material);
 	}
 
-	auto FMaterialPreview::Draw(DMaterialInterface* Material, float PanelHeight) -> void
+	auto FMaterialPreview::CreateWidget() -> std::shared_ptr<MWidget>
 	{
-		Impl->Draw(Material, PanelHeight);
+		return Impl->CreateWidget();
 	}
-	auto FMaterialPreview::DrawRootInputs(DMaterialInterface* Material, float PanelHeight,
-		const std::optional<std::pair<EMaterialProperty, FMaterialInputDefault>>& Draft) -> void
-	{
-		Impl->Draw(Material, PanelHeight, &Draft);
-	}
-
-	auto FMaterialPreview::OnRootInputCommitted(uint64 PreviousRevision, uint64 CurrentRevision) -> void
-	{
-		Impl->OnRootInputCommitted(PreviousRevision, CurrentRevision);
-	}
-
 }

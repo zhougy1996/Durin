@@ -4,6 +4,12 @@
 
 namespace Durin
 {
+	auto MTextBlock::ShapeText(const std::string& Text, const FMonaTextStyle& Style, float Scale)
+		-> std::shared_ptr<const FMonaTextLayout>
+	{
+		return Mona::FMonaFontServices::Shape(Text, Style, Scale);
+	}
+
 	auto MTextBlock::SetText(std::string Value) -> void
 	{
 		if (!CanChange() || Text == Value) return;

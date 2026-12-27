@@ -28,9 +28,7 @@ namespace Durin::MaterialEditor
 	auto DescribeMaterialEditorPreferences(FMaterialEditorProfileSettings& Settings, ISettingsForm& Form,
 		std::function<void(bool)> OnCompileChanged = {}) -> void;
 	auto ResetMaterialEditorPreferences(FMaterialEditorProfileSettings& Settings) -> bool;
-	using FMaterialDiagnosticNavigation = std::function<void(const FMaterialProgramDiagnostic&)>;
-	auto DrawMaterialCompileStatus(DMaterialInterface* Material, const DMaterial* Source,
-		const FMaterialDiagnosticNavigation& NavigateFunction, const FMaterialDiagnosticNavigation& NavigateGraph = {}) -> void;
+	auto DescribeMaterialStatistics(const DMaterialInterface& Material) -> std::string;
 	auto OpenReferencedMaterialAsset(FAssetEditorToolkit& Toolkit, std::string_view Path, std::string_view ClassName) -> bool;
 	auto NavigateToFunctionNode(FAssetEditorToolkit& From, std::string_view Resource, const FGuid& NodeId) -> bool;
 }

@@ -297,7 +297,7 @@ namespace Durin::MainFrame
 			auto IsAvailable() const -> bool override
 			{
 				const auto Owner = Context.lock();
-				return Owner && Owner->Windows.Tools && !Owner->Exit.IsPending() && FNonWindowToolkitHost::IsAvailable()
+				return Owner && Owner->Windows.Primary && !Owner->Exit.IsPending() && FNonWindowToolkitHost::IsAvailable()
 					&& (GetToolkitMode() != EToolkitMode::WorldCentric || Owner->LevelEditorModule);
 			}
 			auto GetStatusBarState() const -> std::weak_ptr<const FStatusBarState> override
@@ -305,48 +305,18 @@ namespace Durin::MainFrame
 				if (auto Owner = Context.lock()) return Owner->StatusBar;
 				return {};
 			}
-			auto OnRootWindowShown(uint32 Id) -> void override
-			{
-				if (GetToolkitMode() != EToolkitMode::Standalone || ViewportId == Id) return;
-				ClosePolicy.Reset();
-				ViewportId = Id;
-				// A docked asset shares the main window's application close policy.
-				if (Id == ImGui::GetMainViewport()->ID) return;
-				ClosePolicy = MonaImGui::RegisterViewportClosePolicy(Id, [Weak = weak_from_this()] {
-					const auto Self = Weak.lock();
-					return !Self || Self->RequestClose();
-				});
-			}
 			auto DetachToolkit(FAssetEditorToolkit& Toolkit) -> void override
 			{
 				FNonWindowToolkitHost::DetachToolkit(Toolkit);
 				if (Attached.lock().get() == &Toolkit)
 				{
-					ClosePolicy.Reset();
-					ViewportId = 0;
 					Attached.reset();
 					if (const auto Owner = Context.lock())
 						std::erase_if(Owner->StandaloneHosts, [this](const auto& Host) { return Host.get() == this; });
 				}
 			}
-			auto FocusToolkit(FAssetEditorToolkit&) -> void override
-			{
-				if (const auto Owner = Context.lock(); Owner && Owner->Windows.Tools)
-				{
-					if (GetToolkitMode() == EToolkitMode::WorldCentric)
-					{
-						Owner->Windows.Primary->GetNativeWindow()->Focus();
-						return;
-					}
-					Owner->Windows.RevealTools();
-				}
-				if (const auto Window = MonaImGui::GetWindowForViewport(ViewportId))
-					if (const auto Native = Window->GetNativeWindow()) Native->Focus();
-			}
 		private:
 			std::weak_ptr<FMainFrameContext> Context;
-			MonaImGui::FViewportClosePolicyRegistration ClosePolicy;
-			uint32 ViewportId = 0;
 			std::weak_ptr<FAssetEditorToolkit> Attached;
 		};
 
@@ -629,12 +599,8 @@ namespace Durin::MainFrame
 				&& !Editor.IsPlaying() && !Editors.GetNextCloseToolkit() && !Context.bToolsDragging)
 			{
 				auto Active = Editors.GetActiveAssetToolkit();
-				const bool NativeActive = Active && Active->UsesNativeWindow();
-				if (!Active || NativeActive || Active->RequestDeactivate())
-				{
-					Context.Windows.HideTools();
-					if (!NativeActive) Context.Windows.Primary->GetNativeWindow()->Focus();
-				}
+				Context.Windows.HideTools();
+				if (!Active) Context.Windows.Primary->GetNativeWindow()->Focus();
 			}
 			// Service the shared controller even when Editor Tools will skip its ImGui frame.
 			ViewState.bRetainedConsole = Context.Shell && Context.Shell->HasConsole();
@@ -1576,13 +1542,6 @@ namespace Durin::MainFrame
 			if (!bBrowserSubmitted && !ViewState.bRetainedBrowser) ContentBrowserTool.TickWhenHidden();
 			ContentBrowserTool.DispatchHostPresenters(ContentBrowser::EHostPhase::Draw, bAllowAssetMutation);
 
-			for (const auto& Toolkit : FToolkitManager::Get().GetToolkits(&AssetEditors))
-			{
-				if (Toolkit->GetToolkitMode() == EToolkitMode::WorldCentric) continue;
-				if (!Toolkit->DrawToolkit(Toolkit == ActiveWorkspace) || !MonaImGui::HasCommandFocus()) continue;
-				if (!AssetEditors.ActivateAssetToolkit(*Toolkit))
-					if (auto Previous = AssetEditors.GetActiveAssetToolkit()) Previous->FocusWindow();
-			}
 			// Focused panels claim local chords before workspace and application fallback.
 			if ((!Current || Current()) && MonaImGui::HasCommandFocus()) MonaImGui::RouteCommands(*Actions);
 			if (GEditor)

@@ -20,7 +20,8 @@ namespace Durin::MaterialEditor
 		MATERIALEDITOR_API auto Refresh() -> void;
 		auto Retire() -> void;
 		auto SetVisible(bool bVisible) -> void;
-		auto Draw() -> void;
+		auto GetMaterial() const -> DMaterial* { return HasConfiguredOutput() ? Material.Get() : nullptr; }
+		auto GetViewport() const -> std::shared_ptr<FMaterialPreview> { return HasConfiguredOutput() ? Viewport : nullptr; }
 
 		auto GetOutput() const -> FGuid { return Output; }
 		auto GetConfiguration() const -> const FMaterialGraphCommandResult* { return Configuration ? &*Configuration : nullptr; }

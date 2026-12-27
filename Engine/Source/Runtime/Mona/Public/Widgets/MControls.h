@@ -14,6 +14,9 @@ namespace Durin
 		auto GetClipping() const -> EMonaClipping override { return EMonaClipping::OnDemand; }
 
 	public:
+		// Custom painters use the same font cache and scale as labels.
+		MONA_API static auto ShapeText(const std::string& Text, const FMonaTextStyle& Style, float Scale)
+			-> std::shared_ptr<const FMonaTextLayout>;
 		explicit MTextBlock(std::string Value) : Text(std::move(Value)) {}
 		MONA_API auto SetText(std::string Value) -> void;
 		auto GetText() const -> const std::string& { return Text; }

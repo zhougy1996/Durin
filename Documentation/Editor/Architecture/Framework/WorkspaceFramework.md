@@ -162,12 +162,12 @@ Both windows start with the configured dimensions and maximized state.
 The primary owns the persisted maximized state. It uses a system frame and
 presents the Level workspace. Editor Tools hosts the ImGui viewport, loading
 UI and legacy tools. Mounting the shell hides the loading window before
-asset editors are restored. **Editor Tools** and immediate asset editors
-can reveal it again. A fresh installation needs no dock files.
+asset editors are restored. Opening or focusing a material, instance or function
+keeps Editor Tools hidden. Explicit commands and immediate drawers can reveal it. A fresh installation needs no dock files.
 
 `TickMainFrame` consumes queued workspace and visibility requests before
 rendering. A separate Tools window can hide unless PIE, exit, pending close,
-a modal, a drag or deactivation veto prevents it. The immediate presenter
+a modal or a drag prevents it. The immediate presenter
 reports modal and drag state after drawing. Hiding detaches its draw callback.
 Explicit reveal and immediate destinations restore it before showing Tools.
 MainFrame presents pending asset close and exit decisions on its tick through
@@ -290,7 +290,7 @@ restores global tool defaults without resetting any asset-editor layout.
 
 [Asset editors](AssetEditors.md) owns definition dispatch, toolkit ownership,
 closing, hosts, and restoration. MainFrame enumerates ToolkitManager snapshots
-for menus, drawing, close confirmation, and exit preparation. It owns presentation
+for menus, close confirmation and exit preparation. It owns presentation
 hosts and closes toolkits after exit/save policy settles, before feature services
 and rendering stop.
 
@@ -304,14 +304,19 @@ weak browser contexts reject callbacks after their host stops.
 
 The Toolkit owns the edited asset or group of assets. The asset editor
 subsystem indexes the current associations and owns pending close requests.
-Immediate workspaces use `FEditorTabWindow` and `FTabManager`.
 [FMonaAssetEditorToolkit](../../../../Engine/Source/Editor/DurinEd/Public/Toolkits/MonaAssetEditorToolkit.h)
-owns a native Mona window, document tabs, a preview and Details splitter,
-and a persistent `IMonaDetailsView` for each texture or static mesh toolkit.
-Both presentations derive tabs from the toolkit's current collection and route
-selection, close requests and history through the same editor services.
-The Mona toolkit binds the active asset on activation and package replacement.
-Each editor supplies its own toolbar, preview and Details customization.
+owns the native window, document tabs, splitter and status bar. The asset
+subsystem ticks native hosts independently of Editor Tools. Each toolkit
+supplies its toolbar, main content and optional inspector. Texture and static
+mesh editors use the persistent reflected Details view. Material and function
+editors bind the [graph](../Materials/MaterialGraphCanvas.md) to a transient
+working copy. Instance controls submit reflected changes to the source instance.
+Activation and package replacement rebind the corresponding session.
+
+Auxiliary offscreen viewports have no window present to submit pending GPU work.
+[SceneViewport](../../../../Engine/Source/Runtime/Engine/Private/Client/SceneViewport.cpp)
+dispatches each completed auxiliary family before recording more previews.
+This bounds pending command buffers without waiting for GPU completion.
 
 The [static mesh editor](../../../../Engine/Source/Editor/StaticMeshEditor/Private/FStaticMeshEditor.cpp)
 is read-only. Its `FAssetPreviewHost` presents an offscreen scene through

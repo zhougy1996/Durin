@@ -9,11 +9,11 @@ Completed:
 
 ## Current Status
 
-[M2 Editor Workspace](../Plans/Archive/2026-12/MonaEditorWorkspace.md) closed its functional scope on 2026-12-26. Mona now owns the Level workspace. Editor Tools still hosts the immediate material editors. The owner deferred [integrated Release qualification](#p2-window-acceptance) to a suitable host.
+[M2 Editor Workspace](../Plans/Archive/2026-12/MonaEditorWorkspace.md) closed its functional scope on 2026-12-26. Mona now owns the Level workspace. Material, material instance and function editors now open native Mona windows. The owner deferred [integrated Release qualification](#p2-window-acceptance) to a suitable host.
 
 [M3 Content Browser](../Plans/Archive/2026-12/MonaContentBrowser.md) closed on 2026-12-26 with owner approval for the Windows Mona default. Keep ImGui available until [deferred M3 qualification](#deferred-m3-qualification) and retirement checks pass. [Mona Slate Invalidation](../Plans/MonaSlateInvalidation.md) passed [Stage 6](../Plans/MonaSlateInvalidation.md#stage-6-evidence) on 2026-12-27. The rendering prerequisite for M4 is satisfied. [M4.1](../Plans/MonaSharedToolsAndAssetEditors.md#stage-1-evidence) delivered opt-in Console and Activity History in `273116fa5`.
 
-[M4.2](../Plans/MonaMacOSWorkspace.md#stage-1-evidence) closed with the macOS Metal pilot and preserved Windows startup policy. [M4.3](../Plans/MonaMacOSWorkspace.md#stage-3-evidence) adopted common defaults and retired ImGui Activity History. The owner waived the Windows replay for this plan. [M4.4](../Plans/MonaSharedToolsAndAssetEditors.md#stage-7-evidence) completed macOS integration after rebase. The owner skipped the Windows replay. M5 takes material graphs and instance controls next. The [feature freeze](#feature-freeze) and [remaining panel checks](#remaining-panel-checks) still apply.
+[M4.2](../Plans/MonaMacOSWorkspace.md#stage-1-evidence) closed with the macOS Metal pilot and preserved Windows startup policy. [M4.3](../Plans/MonaMacOSWorkspace.md#stage-3-evidence) adopted common defaults and retired ImGui Activity History. The owner waived the Windows replay for this plan. [M4.4](../Plans/MonaSharedToolsAndAssetEditors.md#stage-7-evidence) completed macOS integration after rebase. The owner skipped the Windows replay. M5 is validating retained material workflows. The [feature freeze](#feature-freeze) and [remaining panel checks](#remaining-panel-checks) still apply.
 
 The owner waived Stage 5 of [surface rendering performance](../Plans/Archive/2026-12/MonaSurfaceRenderingPerformance.md). That decision applies only to the Debug rendering plan. The [supplementary measurements](../Plans/Archive/2026-12/MonaSurfaceRenderingPerformance.md#stage-5-evidence) separate first selection from steady scrolling.
 
@@ -74,6 +74,56 @@ The owner deferred these checks on 2026-12-26. They do not block M4. Record the 
 - [ ] On Windows compare the unset default with `DURIN_MONA_CONTENT_BROWSER=0` and use the pre-retirement revision for full ImGui comparisons. Exercise startup, Ctrl+Space in both windows and text fields, menu and status routes, search focus and dismissal, Details reveal, picker assignment and undo. Dock, restart, recover a corrupt disposable profile, switch live in both directions and check hidden dialogs and shutdown. Check native picker cancellation, feature dialog stacking and live PIE policy. Confirm one body, preserved state and independent layouts.
 - [ ] Drag across mixed-DPI displays from drawer and dock to Details and the Level image. Check capture, hover, image coordinates, Escape, explicit close, delayed dismissal and one placement undo without a file move. Inspect rendered asset and image previews, transparency, reimport during scroll and GPU release after close.
 - [ ] Repeat matched closed, ImGui and retained runs on a stable rendering host. Capture cold open, first correct present and first thumbnail, scrolling, selection, search, refresh during navigation and repeated close. Publish CPU, latency, memory, residency and request counts against the [P2 allowances](../Plans/Archive/2026-12/MonaEditorPanelAcceptance.md#measurement-contract). Investigate regressions before removing fallback.
+
+## M5 material migration
+
+MaterialEditor owns the [Mona graph and inspector](../Editor/Architecture/Materials/MaterialGraphCanvas.md)
+and instance override controls. DurinEd owns native document presentation.
+MainFrame removed the Editor Tools toolkit drawing loop, viewport close policy
+and standalone focus redirect. The last immediate host revision is `881f0a46b`.
+
+macOS arm64 Debug checks cover material and function graph input, history,
+publication and preview lifetime, instance override submission and package
+replacement. A Sandbox copy restored the three windows on Metal. Dispatching
+each auxiliary view family fixed a command-buffer allocation stall during the
+combined run. Each asset surface recorded 110 frames at 2560 × 1640 on the test display.
+All three entries persisted on exit with zero live Mona surface buffers.
+
+The canvas now supports node and pin context actions and searchable creation
+from the background or either end of a wire. Material and function tests cover
+menu routing, cancellation, creation and undo.
+
+[Selected expression details](../Editor/Architecture/Materials/MaterialGraphCanvas.md#selected-expression-details)
+now cover texture and scene reads, parameters, attributes, functions, collections,
+static booleans and custom data. macOS Debug tests cover node controls and
+sampling changes across draft edits, history, save and package reload.
+[Inline node thumbnails](../Editor/Architecture/Materials/MaterialGraphCanvas.md#inline-node-thumbnails)
+use the shared pool for visible 2D and cube parameters. macOS Debug tests
+cover clipping, shared references, zoom, overview and RGB swatches.
+[Interactive previews](../Editor/Architecture/Materials/MaterialEditorLifecycle.md#preview-resources)
+share orbit, pan and framing with the static mesh viewport. Material and
+instance parameter drags use temporary dynamic overrides until release.
+macOS tests exercise Mona input, visibility, framing and compiled scalar
+and vector overrides.
+
+The ImGui canvas, input and Details adapters and reflected preview proxy
+retired together. The last revision containing those adapters was
+`0b8360f35`. Material, function and instance assets use Mona toolkits.
+Parameter collections use the Mona Details toolkit. MaterialEditor has no
+direct MonaImGui dependency or imported ImGui symbols. DurinEd still links
+MonaImGui publicly. Track that shared dependency in M6.
+
+Seven macOS arm64 Debug targets passed after retirement. Interaction tests
+drive Mona controls. Persistence tests verify that shared parameter defaults
+retain the shader map across edit and history replay. The isolated Metal
+restart restored all three asset windows at 2560 × 1640, recorded 110 frames
+each, preserved their session entries and released all surface buffers.
+Median recording time across the 330 asset samples was 0.061 ms against
+0.062 ms before removal. Both runs reported a stale Water plugin inventory.
+This idle comparison does not measure active graph gestures.
+
+Keep the [source-size popup](../Editor/Architecture/Materials/MaterialEditorLifecycle.md#reachable-parameter-views),
+active graph measurements and Windows recovery checks open for M5.
 
 ## Remaining panel checks
 

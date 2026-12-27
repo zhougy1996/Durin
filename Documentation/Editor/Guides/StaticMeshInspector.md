@@ -27,7 +27,7 @@ Move the pointer over the preview before using these controls:
 | Left-drag | Orbit around the mesh |
 | Middle-drag | Pan the focal point |
 | Mouse wheel | Zoom in or out |
-| **Frame** | Restore the bounds-framed three-quarter view |
+| **Frame** or **F** with preview focus | Restore the bounds-framed three-quarter view |
 | **Wireframe** | Switch between solid and wireframe presentation |
 
 Use **Stats** to hide or show triangle and vertex counts. The LOD picker changes the statistics sample only. Rendering keeps its own LOD selection. Use **?** for navigation help.

@@ -16,9 +16,14 @@
 #include "Materials/MaterialExpressionVector.h"
 #include "Materials/MaterialExpressionVector4Parameter.h"
 #include "MaterialRenderingTestFixture.h"
-#include "ThirdParty/ImGui/imgui.h"
+#include "Toolkits/MonaAssetEditorToolkit.h"
+#include "Widgets/MonaWidgetRoot.h"
+#include "Widgets/MViewport.h"
+#include "Client/ViewportClient.h"
+#include "SceneView.h"
 #include "Toolkits/AssetEditorToolkit.h"
 #include "Widgets/MaterialPreview.h"
+#include "Widgets/MaterialControls.h"
 #include "MaterialAssetDefinitions.h"
 #include "Materials/MaterialFunction.h"
 #include "Editor/EditorEngineTestSupport.h"
@@ -72,17 +77,13 @@ TEST_F(FMaterialSceneTests, ClosingRetainedToolkitReleasesMaterialAndFunctionPre
 	ASSERT_NE(Instance, nullptr);
 	const auto Toolkit = Instance->GetToolkit();
 	ASSERT_NE(Toolkit, nullptr);
-	auto* Context = ImGui::CreateContext();
-	auto& IO = ImGui::GetIO();
-	IO.IniFilename = nullptr;
-	IO.ConfigFlags |= ImGuiConfigFlags_DockingEnable;
-	IO.DisplaySize = {1280, 720};
-	IO.Fonts->Build();
-	ImGui::NewFrame();
-	ImGui::SetNextWindowSize(IO.DisplaySize);
-	Toolkit->DrawToolkit(true);
-	ImGui::EndFrame();
-	ImGui::DestroyContext(Context);
+	auto Native = std::dynamic_pointer_cast<Durin::FMonaAssetEditorToolkit>(Toolkit);
+	ASSERT_TRUE(Native);
+	Durin::FMonaWidgetRoot Root;
+	ASSERT_TRUE(Root.SetSurface({1280, 720}, 1));
+	ASSERT_TRUE(Root.SetContent(Native->GetWorkspaceContent()));
+	Native->RefreshWorkspace();
+	Root.Update();
 	ASSERT_EQ(Harness.GetPreviewWorlds().size(), 1u);
 
 	auto* Function = Durin::NewObject<Durin::DMaterialFunction>(Fixtures.Material->GetPackage(), "RetainedFunction");
@@ -139,6 +140,52 @@ TEST_F(FMaterialSceneTests, MaterialPreviewDocumentsShareAssetsAcrossGarbageColl
 	EXPECT_EQ(Durin::FAssetRetentionService::NumRetained(), 0u);
 }
 
+TEST_F(FMaterialSceneTests, MaterialViewportRoutesCameraInputAndFramesWithoutChangingTheMesh)
+{
+	using namespace Durin;
+	Testing::FScopedMountRegistryFixture MountRegistry;
+	FMountPaths::InitDefaultMountPoints();
+	ASSERT_TRUE(RefreshAssetRegistry());
+	FMaterialPreviewHarness Harness;
+	MaterialEditor::FMaterialPreview Preview("Orbit");
+	ASSERT_NO_FATAL_FAILURE(PreparePreviewMeshes());
+	FMonaWidgetRoot Root;
+	ASSERT_TRUE(Root.SetSurface({640, 480}, 1));
+	ASSERT_TRUE(Root.SetContent(Preview.CreateWidget()));
+	Preview.SetMaterial(DMaterial::GetDefaultMaterial());
+	Root.Update();
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::Down, {200, 300}}));
+	auto Widget = std::dynamic_pointer_cast<MViewport>(Root.GetCapture());
+	ASSERT_TRUE(Widget);
+	auto Viewport = std::dynamic_pointer_cast<FSceneViewport>(Widget->GetDisplaySource());
+	ASSERT_TRUE(Viewport);
+	auto Eye = [&] {
+		FSceneViewInitOptions View;
+		EXPECT_TRUE(Viewport->GetViewportClient()->CalcSceneViewInitOptions(640, 360, View));
+		return View.ViewLocation;
+	};
+	const auto Initial = Eye();
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::Move, {260, 330}}));
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::Up, {260, 330}}));
+	const auto Orbited = Eye();
+	EXPECT_NE(Initial, Orbited);
+	EXPECT_NEAR(Math::Length(Initial), Math::Length(Orbited), 1.e-5);
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::MiddleDown, {200, 300}}));
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::Move, {230, 310}}));
+	Root.LoseCapture();
+	EXPECT_NE(Orbited, Eye());
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::F}));
+	EXPECT_EQ(Initial, Eye());
+	for (const auto Delta : {100.f, -100.f})
+	{
+		ASSERT_TRUE(Root.Dispatch({.Type = EMonaInput::Wheel, .Position = {200, 300}, .WheelDelta = Delta}));
+		EXPECT_NEAR(Math::Length(Eye()) / Math::Length(Initial), Delta > 0 ? .4 : 4., 1.e-5);
+	}
+	Preview.SetVisible(false);
+	FSceneViewInitOptions Hidden;
+	EXPECT_FALSE(Viewport->GetViewportClient()->CalcSceneViewInitOptions(640, 360, Hidden));
+}
+
 TEST_F(FMaterialSceneTests, DomainAndShadingChangesUpdatePreviewMeshMaterials)
 {
 	using namespace Durin;
@@ -190,6 +237,82 @@ TEST_F(FMaterialSceneTests, DomainAndShadingChangesUpdatePreviewMeshMaterials)
 	ExpectBindings(Material.Get(), DMaterial::GetDefaultMaterial());
 	Configuration.Properties.ShadingModel = EMaterialShadingModel::Unlit;
 	ExpectBindings(Material.Get());
+}
+
+TEST_F(FMaterialSceneTests, MonaParameterDragsPreviewCompiledValuesWithoutEditingEitherParent)
+{
+	using namespace Durin;
+	using namespace Durin::MaterialEditor;
+	FMaterialPreviewHarness Harness;
+	TStrongObjectPtr<DMaterial> Base(NewObject<DMaterial>());
+	ASSERT_NO_FATAL_FAILURE(Tests::BuildFadeMaterial(Base.Get()));
+	FAssetCompilingManager::Get().FinishCompilationForObject(*Base);
+	ASSERT_TRUE(Base->GetGameThreadShaderMap());
+	TStrongObjectPtr<DMaterialInstanceConstant> Asset(NewObject<DMaterialInstanceConstant>());
+	ASSERT_TRUE(Asset->SetParentEditorOnly(Base.Get()));
+	for (DMaterialInterface* Parent : std::array<DMaterialInterface*, 2>{Base.Get(), Asset.Get()})
+	{
+		for (FName Name : {FName("Amount"), FName("Tint")})
+		{
+			const auto* Definition = Parent->FindParameterDefinition(Name);
+			ASSERT_TRUE(Definition);
+			const auto Info = Definition->GetParameterInfo();
+			const auto Original = Definition->Value;
+			const auto Revision = Parent->GetMaterialContentRevision();
+			auto Preview = std::make_shared<FMaterialParameterPreview>(Parent);
+			auto Panel = std::make_shared<MVerticalBox>();
+			std::vector<FMaterialParameterValue> Writes;
+			Controls::Parameter(*Panel, *Definition, Original, [&](auto Value) {
+				Writes.push_back(Value);
+				return true;
+			}, [](auto Message) { ADD_FAILURE() << Message; }, Preview);
+			FMonaWidgetRoot Root;
+			ASSERT_TRUE(Root.SetSurface({640, 180}, 1));
+			ASSERT_TRUE(Root.SetContent(Panel));
+			Root.Update();
+			auto Drag = [&] {
+				ASSERT_TRUE(Root.Dispatch({EMonaInput::Down, {40, 12}}));
+				ASSERT_TRUE(Root.Dispatch({EMonaInput::Move, {80, 12}}));
+				Root.Update();
+			};
+			ASSERT_NO_FATAL_FAILURE(Drag());
+			auto* Dynamic = Preview->Resolve(Parent);
+			ASSERT_TRUE(Dynamic && Dynamic->IsDynamicInstance());
+			EXPECT_EQ(Dynamic->GetParent(), Parent);
+			DMaterialInterface* Other = Parent == Base.Get() ? static_cast<DMaterialInterface*>(Asset.Get()) : Base.Get();
+			EXPECT_EQ(Preview->Resolve(Other), Other);
+			FResolvedMaterialParameter Result;
+			ASSERT_TRUE(Dynamic->ResolveParameterValueByInfo(Info, Result));
+			EXPECT_NE(Result.Value, Original);
+			ASSERT_TRUE(Root.Dispatch({EMonaInput::Move, {120, 12}}));
+			EXPECT_EQ(Preview->Resolve(Parent), Dynamic);
+			const auto First = Result.Value;
+			ASSERT_TRUE(Dynamic->ResolveParameterValueByInfo(Info, Result));
+			EXPECT_NE(Result.Value, First);
+			EXPECT_TRUE(Writes.empty());
+			ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Escape}));
+			EXPECT_EQ(Preview->Resolve(Parent), Parent);
+			EXPECT_TRUE(Writes.empty());
+			ASSERT_NO_FATAL_FAILURE(Drag());
+			ASSERT_TRUE(Root.Dispatch({EMonaInput::Up, {80, 12}}));
+			ASSERT_EQ(Writes.size(), 1u);
+			if (Definition->Type == EMaterialParameterType::Vector4)
+			{
+				// Runtime vector records store floats. The editor keeps the authored double.
+				EXPECT_EQ(First.GetVector4(), FVector4(double(.1f), 0, 0, 0));
+				EXPECT_EQ(Writes.front().GetVector4(), FVector4(.1, 0, 0, 0));
+			}
+			else
+			{
+				EXPECT_EQ(First.GetScalar(), .1f);
+				EXPECT_EQ(Writes.front(), First);
+			}
+			EXPECT_EQ(Preview->Resolve(Parent), Parent);
+			EXPECT_EQ(Parent->GetMaterialContentRevision(), Revision);
+			ASSERT_TRUE(Parent->ResolveParameterValueByInfo(Info, Result));
+			EXPECT_EQ(Result.Value, Original);
+		}
+	}
 }
 
 TEST_F(FMaterialSceneTests, PostProcessFadeSourcesPreserveCameraOrder)

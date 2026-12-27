@@ -4,7 +4,7 @@ Summary: Define material preview resources, compilation controls, Apply and Save
 
 Modules: MaterialEditor, Engine, DurinEd
 
-Last reviewed: 2026-12-20
+Last reviewed: 2026-12-28
 
 Expression ownership and command publication are defined in
 [Material Graph Operations](MaterialGraphOperations.md#ownership). Panels and
@@ -35,11 +35,31 @@ their CPU and GPU resources before opening the shell, so closing every material
 document does not evict them. Startup preparation and retirement follow the
 [shared preview-mesh lifetime](../Assets/AssetThumbnails.md#identity-and-output-size).
 
-Preview framing fits the selected mesh to both viewport axes with a margin and
-adapts to panel aspect-ratio changes. Mouse-wheel zoom is relative to that framing;
-Reset Zoom and mesh changes restore the fitted view. The preview toolbar shows
-the current mesh and a settings gear. The gear opens Reset Zoom, the quality and
-feature selectors, and Bloom settings. Bloom Resolution appears when Bloom is enabled.
+Material, instance and function windows share the DurinEd orbit viewport. Like
+Slate's SMaterialEditorViewport, each window moves its camera around the
+preview bounds. Left-drag orbits, middle-drag pans and the wheel changes the
+distance between 0.4 and 4 times the fitted distance. **Frame**, **F** with
+viewport focus and mesh changes restore the initial view. The bounding
+sphere fills 80% of the narrower axis. The water surface and bed stay fixed.
+The toolbar also controls mesh, quality, feature level and Bloom settings.
+Bloom resolution is editable when Bloom is enabled.
+
+### Interactive parameter preview
+
+The material inspector and enabled instance overrides preview scalar and
+Vector4 drags through a transient dynamic instance. The inspector coalesces
+pointer movement into one update per visible refresh. Only parameters active
+in an accepted shader map can affect the image. Uncompiled or disconnected
+parameters keep their normal editing and commit behavior. Each inspector
+generation owns its own preview and guards its parent identity.
+
+Releasing a changed value submits one ordinary graph or instance edit.
+Escape, capture loss or replacing the inspector drops the temporary value.
+The preview does not modify the parent, its history or its compile policy.
+Runtime vector storage uses float precision while the editor keeps the
+authored value.
+
+### Preview compilation
 
 Preview rendering follows [Material System](../../../Runtime/Rendering/Materials/MaterialSystem.md).
 Each preview document owns explicit Low/High quality and ES3_1/SM5/SM6 feature
@@ -62,7 +82,7 @@ missing or pending allocations show a placeholder instead of source thumbnails.
 
 The toolbar exposes Compile and Apply. The user-scoped Auto Compile preference
 is edited in Settings > Editor > Material Editor, reached directly through the
-material Window menu, and is enabled by default. Opening a base material applies the preference to its working
+material toolbar, and is enabled by default. Opening a base material applies the preference to its working
 copy's Engine edit policy. With Auto Compile enabled, a committed graph command
 submits the preview when it changes the shader revision. Root-input drags commit
 on release and connections commit after validation. Reflected material properties
@@ -123,8 +143,7 @@ The Diagnostics panel includes a Statistics section derived from Engine snapshot
 It labels the accepted program as current or last-known-good, shows the count of
 distinct live MIR values across selected entries, layout, resource, shader-code, dependency, and phase-timing facts, and reports
 variant counts and pending or failed owners in the loaded material family.
-Refreshing the panel is read-only. **Measure source size**
-generates whole-material Slang on request from the accepted authored program.
+Refreshing the panel is read-only. The former source-size popup remains a migration item.
 Inspection creates no ShaderBuild jobs. The compiler projects individual stages
 from the same analyzed MIR as described in
 [Material Shader Stage Selection and Sharing](../../../Runtime/Rendering/Materials/MaterialShaderStages.md).
@@ -148,7 +167,7 @@ to decide whether to rebuild dependency rows; value edits reuse that structure.
 
 Instance rows use the resolved root program's same snapshot for override
 eligibility and source labels. A local override which becomes unreachable moves
-to the collapsed orphan group and remains removable; it is not rendered or
+to a removal row and remains removable; it is not rendered or
 presented as active. Reconnecting the same GUID restores the preserved base
 value and makes that override eligible again.
 

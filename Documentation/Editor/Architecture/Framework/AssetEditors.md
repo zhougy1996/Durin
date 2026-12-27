@@ -4,7 +4,7 @@ Summary: Define asset opening, toolkit ownership, host integration, and editor c
 
 Modules: DurinEd, LevelEditor, TextureEditor, StaticMeshEditor, MaterialEditor, MainFrame, ContentBrowser
 
-Last reviewed: 2026-12-27
+Last reviewed: 2026-12-28
 
 ## Definition Discovery And Dispatch
 
@@ -84,7 +84,7 @@ module and toolkit interfaces. `FLevelEditorToolkit` names Durin's controller
 role; UE's `SLevelEditor` is a Slate surface/host.
 
 Materials and material functions share the `FMaterialEditor` implementation.
-Material instances open a dedicated `FMaterialInstanceEditor`. 2D and volume
+Material instances open a dedicated `FMaterialInstanceEditor`. All three use native Mona windows and share the [material preview](../Materials/MaterialEditorLifecycle.md#preview-resources). 2D and volume
 textures share `FTextureEditorToolkit`. Family factories select an explicit controller
 mode while retaining their reflected editor classes and existing toolkit IDs.
 Shared C++ implementations do not share mutable session state or collapse
@@ -167,8 +167,7 @@ request and leaves the remaining toolkits and host available.
 
 Each toolkit owns its pending close and validates the response against its request ID.
 The subsystem orders waiting toolkits by arrival. MainFrame presents the first
-request on the owning native window or delegates to the immediate toolkit's
-prompt. Only immediate requests can reveal Editor Tools. Closing an ordinary
+request on the owning native window. Material close requests leave Editor Tools hidden. Closing an ordinary
 texture tab leaves dirty packages available for the separate exit decision. A failed
 Save, Apply, or Discard retains the same request. Cancellation withdraws the
 request and cancels an enclosing MainFrame

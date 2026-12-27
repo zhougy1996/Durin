@@ -14,6 +14,8 @@ namespace Durin::MaterialEditor::MaterialEditing
 	// Creates a node; an existing name reuses its compatible parameter definition.
 	MATERIALEDITOR_API auto CreateParameter(DMaterial& Material, FMaterialParameterDefinition Definition,
 		bool bShouldTransact = true) -> DMaterialExpressionParameter*;
+	MATERIALEDITOR_API auto SetParameterDefault(DMaterial& Material, FGuid Id, const FMaterialParameterValue& Value,
+		bool bShouldTransact = true) -> FMaterialGraphCommandResult;
 	// Renames all references while preserving the parameter ID and instance overrides.
 	MATERIALEDITOR_API auto RenameParameter(DMaterial& Material, const FGuid& ParameterId, FName Name,
 		bool bShouldTransact = true) -> FMaterialGraphCommandResult;

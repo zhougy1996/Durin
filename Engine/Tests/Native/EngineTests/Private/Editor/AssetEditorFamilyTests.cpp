@@ -34,6 +34,7 @@
 #include "PropertyEditor/DetailCustomization.h"
 #include "PropertyEditor/RetainedPropertyLayout.h"
 #include "Materials/MaterialFunction.h"
+#include "Materials/MaterialExpression.h"
 #include "Materials/MaterialParameterCollection.h"
 #include "Texture/VolumeTexture.h"
 #include "AssetTools/IAssetTools.h"
@@ -326,6 +327,130 @@ namespace
 			ASSERT_TRUE(Registered.front().Reset());
 			ASSERT_TRUE(AssetEditorSubsystem->CloseAllAssetEditors());
 		}
+	}
+
+	TEST_F(FAssetEditorFamilyTests, MonaMaterialGraphPublishesOnlyOnSaveAndReopens)
+	{
+		auto* Source = Duplicate(*Fixtures.Material);
+		ASSERT_TRUE(Source && Open(*Source));
+		auto Toolkit = std::dynamic_pointer_cast<FMonaAssetEditorToolkit>(AssetEditorSubsystem->GetActiveAssetToolkit());
+		ASSERT_TRUE(Toolkit && Toolkit->UsesNativeWindow());
+		const auto Count = [&] { return Cast<DMaterial>(Source)->GetExpressionCollection().Expressions.size(); };
+		const auto Before = Count();
+		{
+			FMonaWidgetRoot Root;
+			ASSERT_TRUE(Root.SetSurface({1280, 820}, 1));
+			ASSERT_TRUE(Root.SetContent(Toolkit->GetWorkspaceContent()));
+			Toolkit->RefreshWorkspace();
+			Root.Update();
+			ASSERT_TRUE(Root.Dispatch({EMonaInput::Down, {550, 425}}));
+			ASSERT_TRUE(Root.Dispatch({EMonaInput::Up, {550, 425}}));
+			ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Num1}));
+			Toolkit->RefreshWorkspace();
+			Root.Update();
+			EXPECT_TRUE(Toolkit->IsAssetDirty(*Source));
+			EXPECT_EQ(Count(), Before);
+			ASSERT_TRUE(Toolkit->Undo());
+			ASSERT_TRUE(Toolkit->Redo());
+			ASSERT_TRUE(Toolkit->SaveCurrent()) << Toolkit->GetLastOperationError();
+			EXPECT_EQ(Count(), Before + 1);
+		}
+		ASSERT_TRUE(AssetEditorSubsystem->CloseAllAssetEditors());
+		ASSERT_TRUE(Open(*Source));
+		auto Reopened = AssetEditorSubsystem->GetActiveAssetToolkit();
+		ASSERT_TRUE(Reopened && Reopened != Toolkit);
+		EXPECT_FALSE(Reopened->IsAssetDirty(*Source));
+		EXPECT_EQ(Count(), Before + 1);
+	}
+
+	TEST_F(FAssetEditorFamilyTests, MonaSamplingEditsStayInDraftUntilSaved)
+	{
+		auto* Material = Cast<DMaterial>(Duplicate(*Fixtures.Material));
+		ASSERT_TRUE(Material && Open(*Material));
+		auto Toolkit = std::dynamic_pointer_cast<FMonaAssetEditorToolkit>(AssetEditorSubsystem->GetActiveAssetToolkit());
+		ASSERT_TRUE(Toolkit);
+		auto Levels = [](DMaterial& Asset) {
+			return std::ranges::count_if(Asset.GetExpressionCollection().Expressions, [](const auto& Expression) {
+				auto* Mode = Expression->GetTextureSampleReadMode();
+				return Mode && *Mode == EMaterialTextureReadMode::Level;
+			});
+		};
+		const auto Before = Levels(*Material);
+		FMonaWidgetRoot Root;
+		ASSERT_TRUE(Root.SetSurface({1280, 820}, 1));
+		ASSERT_TRUE(Root.SetContent(Toolkit->GetWorkspaceContent()));
+		auto Refresh = [&] { Toolkit->RefreshWorkspace(); Root.Update(); };
+		Refresh();
+		ASSERT_TRUE(Root.Dispatch({EMonaInput::Down, {550, 425}}));
+		ASSERT_TRUE(Root.Dispatch({EMonaInput::Up, {550, 425}}));
+		ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::T}));
+		Refresh();
+		auto FocusSampling = [&](size_t Expected) {
+			const FName Name("Sampling");
+			for (int I = 0; I < 64 && (!Root.GetFocus() || Root.GetFocus()->GetName() != Name); ++I)
+				ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Tab}));
+			auto Field = std::dynamic_pointer_cast<MComboBox>(Root.GetFocus());
+			ASSERT_TRUE(Field && Field->GetName() == Name);
+			EXPECT_EQ(Field->GetSelection(), Expected);
+		};
+		ASSERT_NO_FATAL_FAILURE(FocusSampling(0));
+		for (auto Key : {EKey::Down, EKey::Down, EKey::Enter})
+		{
+			ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, Key}));
+			Root.Dispatch({EMonaInput::KeyUp, {}, Key});
+			Root.Update();
+		}
+		Refresh();
+		ASSERT_NO_FATAL_FAILURE(FocusSampling(1));
+		ASSERT_TRUE(Toolkit->Undo());
+		Refresh();
+		ASSERT_NO_FATAL_FAILURE(FocusSampling(0));
+		ASSERT_TRUE(Toolkit->Redo());
+		Refresh();
+		EXPECT_EQ(Levels(*Material), Before);
+		ASSERT_TRUE(Toolkit->SaveCurrent()) << Toolkit->GetLastOperationError();
+		EXPECT_EQ(Levels(*Material), Before + 1);
+		Material->MarkPackageDirty();
+		ASSERT_TRUE(Toolkit->DiscardAsset(*Material)) << Toolkit->GetLastOperationError();
+		Refresh();
+		auto* Reloaded = Cast<DMaterial>(Toolkit->GetActiveAsset());
+		ASSERT_TRUE(Reloaded);
+		EXPECT_EQ(Levels(*Reloaded), Before + 1);
+	}
+
+	TEST_F(FAssetEditorFamilyTests, MonaInstanceOverrideSurvivesHistorySaveAndReload)
+	{
+		auto* Instance = Cast<DMaterialInstance>(Duplicate(*Fixtures.MaterialInstance));
+		ASSERT_TRUE(Instance && Open(*Instance));
+		auto Toolkit = std::dynamic_pointer_cast<FMonaAssetEditorToolkit>(AssetEditorSubsystem->GetActiveAssetToolkit());
+		ASSERT_TRUE(Toolkit && Toolkit->UsesNativeWindow());
+		FMonaWidgetRoot Root;
+		ASSERT_TRUE(Root.SetSurface({1280, 820}, 1));
+		ASSERT_TRUE(Root.SetContent(Toolkit->GetWorkspaceContent()));
+		auto Refresh = [&] { Toolkit->RefreshWorkspace(); Root.Update(); };
+		Refresh();
+		const bool Original = Instance->GetPropertyOverrides().bOverrideTwoSided;
+		const FName Target("Override Two sided");
+		for (int I = 0; I < 64 && (!Root.GetFocus() || Root.GetFocus()->GetName() != Target); ++I)
+			ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Tab}));
+		ASSERT_TRUE(Root.GetFocus() && Root.GetFocus()->GetName() == Target);
+		ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Enter}));
+		Root.Dispatch({EMonaInput::KeyUp, {}, EKey::Enter});
+		Refresh();
+		EXPECT_NE(Instance->GetPropertyOverrides().bOverrideTwoSided, Original);
+		ASSERT_TRUE(Toolkit->Undo());
+		Refresh();
+		EXPECT_EQ(Instance->GetPropertyOverrides().bOverrideTwoSided, Original);
+		ASSERT_TRUE(Toolkit->Redo());
+		Refresh();
+		EXPECT_NE(Instance->GetPropertyOverrides().bOverrideTwoSided, Original);
+		ASSERT_TRUE(Toolkit->SaveCurrent()) << Toolkit->GetLastOperationError();
+		Instance->MarkPackageDirty();
+		ASSERT_TRUE(Toolkit->DiscardAsset(*Instance)) << Toolkit->GetLastOperationError();
+		Refresh();
+		auto* Reopened = Cast<DMaterialInstance>(Toolkit->GetActiveAsset());
+		ASSERT_TRUE(Reopened);
+		EXPECT_NE(Reopened->GetPropertyOverrides().bOverrideTwoSided, Original);
 	}
 
 	TEST_F(FAssetEditorFamilyTests, MaterialAndInstanceOwnSeparateToolkitsAndSaveThroughTheirEditors)

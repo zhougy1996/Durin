@@ -1,23 +1,24 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Widgets/MControls.h"
 #include "DObject/StrongObjectPtr.h"
 #include "Toolkits/AssetEditorSession.h"
-#include "PropertyEditor/PropertyView.h"
+#include "PropertyEditor/PropertyEditController.h"
 #include "Settings/EditorSettings.h"
-#include "Toolkits/AssetEditorToolkit.h"
+#include "Toolkits/MonaAssetEditorToolkit.h"
 
 namespace Durin { class DMaterialInstance; class DMaterialInterface; }
 
 namespace Durin::MaterialEditor
 {
 	class FMaterialEditorProfileSettings;
-	class FMaterialParameterPanelCache;
 	class FMaterialParameterPanelModel;
 	class FMaterialPreview;
+	class FMaterialParameterPreview;
 	struct FMaterialParameterPanelEntry;
 
-	class FMaterialInstanceEditor final : public FBaseAssetToolkit
+	class FMaterialInstanceEditor final : public FMonaAssetEditorToolkit
 	{
 	public:
 		explicit FMaterialInstanceEditor();
@@ -31,15 +32,12 @@ namespace Durin::MaterialEditor
 		auto OnCloseAsset(DObject& Object) -> void override;
 		auto GetOwnedEditingObjects() const -> std::optional<std::vector<DObject*>> override;
 		auto CreateReloadParticipant() -> std::shared_ptr<IObjectReplacementParticipant> override;
-		auto OnPackageReloaded(DPackage* Previous, DPackage* Replacement) -> void override;
 		auto OnClose() -> void override;
-		auto ResetLayout() -> void override;
 		auto GetUndoDescription() const -> std::string override { return EditorSession.GetUndoDescription(); }
 		auto GetRedoDescription() const -> std::string override { return EditorSession.GetRedoDescription(); }
 
 	protected:
 		auto PostInitAssetEditor() -> void override;
-		auto OnDrawToolkit(bool bActive) -> bool override;
 		auto OnSaveAsset(DObject& Object) -> bool override;
 		auto OnDiscardAsset(DObject& Object) -> bool override;
 		auto OnIsAssetDirty(const DObject& Object) const -> bool override;
@@ -51,35 +49,32 @@ namespace Durin::MaterialEditor
 
 	private:
 		class FReloadParticipant;
-		class FMaterialParameterRowScope;
-		auto DrawMaterialInstanceView(DMaterialInstance& Instance) -> void;
-		auto DrawToolbar(DMaterialInstance& Instance) -> void;
-		auto DrawMaterialInstance(DMaterialInstance* Instance) -> void;
-		auto DrawParentPicker(DMaterialInstance* Instance) -> void;
-		auto DrawMaterialParameters(DMaterialInterface* Material) -> void;
-		auto DrawMaterialParameter(const FMaterialParameterPanelModel& Model, const FMaterialParameterPanelEntry& Entry) -> void;
-		auto DrawScalarParameter(const FMaterialParameterPanelModel& Model, const FMaterialParameterPanelEntry& Entry) -> void;
-		auto DrawIntegerParameter(const FMaterialParameterPanelModel& Model, const FMaterialParameterPanelEntry& Entry) -> void;
-		auto DrawVectorParameter(const FMaterialParameterPanelModel& Model, const FMaterialParameterPanelEntry& Entry) -> void;
-		auto DrawColorParameter(const FMaterialParameterPanelModel& Model, const FMaterialParameterPanelEntry& Entry) -> void;
-		auto DrawTextureParameter(const FMaterialParameterPanelModel& Model, const FMaterialParameterPanelEntry& Entry) -> void;
-		auto DrawOrphanParameter(const FMaterialParameterPanelModel& Model, const FMaterialParameterPanelEntry& Entry) -> void;
-		auto FinishActivePropertyEdit(bool bCancel) -> bool;
+		auto FinishParameterEdit(bool bCancel) -> bool;
 		auto MakePropertyViewContext() -> FPropertyViewContext;
-		auto SetError(std::string Message) -> void;
+		auto SetError(std::string Message) -> void override;
+		auto CreatePanels() -> FAssetEditorPanels override;
+		auto UpdatePanels(DObject& Asset) -> void override;
+		auto OnAssetReloaded(DObject& Asset) -> void override;
+		auto SuspendPreview() -> void override;
+		auto CustomizeDetails(IDetailLayoutBuilder&) -> void override {}
+		std::shared_ptr<MSizeBox> PreviewSlot;
+		std::shared_ptr<FMaterialParameterPreview> ParameterPreview;
+		std::shared_ptr<MSizeBox> InspectorSlot;
+		std::shared_ptr<MLabel> Status;
 		auto ReleasePreview() -> void;
 		auto GetPreferencesPageId() const -> std::string;
 
 		FAssetEditorSession EditorSession;
 		TStrongObjectPtr<DMaterialInstance> Source;
-		FPropertyView PropertyView;
+		FPropertyEditController PropertyView;
+		std::shared_ptr<FMaterialParameterPanelModel> Parameters;
+		uint64 RowRevision = 0;
+		uint64 ContentRevision = 0;
+		std::array<bool, 5> ShownPreferences{};
+		std::shared_ptr<MWrappedLabel> Diagnostics;
 		std::shared_ptr<FMaterialPreview> Preview;
 		std::unique_ptr<FMaterialEditorProfileSettings> ProfileSettings;
-		std::unique_ptr<FMaterialParameterPanelCache> MaterialParameterPanelCache;
 		FEditorSettingsPageRegistration SettingsPage;
-		std::array<char, 128> ParentSearchText{};
-		std::array<char, 128> TextureSearchText{};
 		std::string ErrorMessage;
-		bool bPendingLayoutReset = false;
 	};
 }

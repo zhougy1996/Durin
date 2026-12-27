@@ -16,7 +16,6 @@
 #include "MaterialAssetCreation.h"
 #include "Graph/MaterialGraphCanvas.h"
 #include "Workspace/MaterialEditorWorkspace.h"
-#include "Widgets/MaterialPreviewFraming.h"
 
 #include "MaterialTestSupport.h"
 

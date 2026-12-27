@@ -27,6 +27,7 @@
 #include "MaterialGraphValueTypes.h"
 #include "Asset/Asset.h"
 #include "Asset/Load.h"
+#include "Asset/AssetPicker.h"
 
 namespace Durin::MaterialEditor
 {
@@ -40,7 +41,130 @@ namespace Durin::MaterialEditor
 			if (!FTopLevelAssetPath::TryCreateWithDiagnostic(Name, Path)) return nullptr;
 			return LoadObject<DMaterialFunctionInterface>(Path);
 		}
+
+		auto IsLiveCreationPin(const DMaterialGraph& Graph, const FMaterialGraphPin& Pin) -> bool
+		{
+			const auto* Node = Pin.GetOwningNode();
+			return Node && Graph.FindNode(Node->GetView().Node.Id) == Node && Node->FindPinById(Pin.GetId()) == &Pin;
+		}
+		auto FirstCompatibleOutput(const DMaterialExpression& Expression, const FMaterialGraphPinView& Input)
+			-> std::optional<FExpressionOutputPin>
+		{
+			for (int32 Index = 0; auto Pin = GetExpressionOutputPin(Expression, Index); ++Index)
+				if (FMaterialGraphSchema::IsConnectionTypeCompatible(Input, Pin->Output.Type)) return Pin;
+			return {};
+		}
+
+		// Stage the downstream write with the new member. Cancelling or failing validation
+		// must never disconnect an occupied input or leave an orphan expression.
+		auto CommitCreation(DObject& Owner, FMaterialExpressionCollection& Candidate, DMaterialExpression& Created,
+			const FMaterialGraphPin* From, bool Transact, FProposedCallOutputs Outputs = {}) -> bool
+		{
+			std::optional<FMaterialRootInputs> Root;
+			FProposedLinks Links;
+			if (From && From->Direction == EMaterialGraphPinDirection::Input)
+			{
+				auto* Node = From->GetOwningNode();
+				const auto& Input = Node->GetView().Inputs[From->DisplayIndex];
+				auto Output = FirstCompatibleOutput(Created, Input);
+				if (!Output) return false;
+				auto Link = ResolveGraphOutput(&Created, Output->SourceIndex, Output->Output.PortId, Outputs);
+				if (Link.OutputIndex < 0) return false;
+				if (Input.MaterialProperty)
+				{
+					Root = Cast<DMaterial>(&Owner)->CaptureRootInputs();
+					auto* Target = Root->GetExpressionInputForProperty(*Input.MaterialProperty);
+					if (!Target) return false;
+					*Target = Link;
+				}
+				else
+				{
+					auto* Expression = Node->GetMaterialExpression();
+					if (!Expression) return false;
+					FMaterialExpressionInput* Target = nullptr;
+					if (auto* Call = Cast<DMaterialExpressionFunctionCall>(Expression))
+					{
+						const auto Binding = Call->FindInputBindingIndex(Input.PortId);
+						if (Binding >= 0) Target = &Call->FunctionInputs[Binding].Input;
+					}
+					else Target = Expression->GetInput(From->SourceIndex);
+					if (!Target) return false;
+					Links.emplace(Target, Link);
+				}
+			}
+			return CommitGraphEdit(Owner, Transact, "Create Graph Expression", Candidate,
+				Root ? &*Root : nullptr, std::move(Links), std::move(Outputs)).DidChange();
+		}
 	}
+	auto FMaterialGraphSchema::GetGraphContextActions(const DMaterialGraph& Graph,
+		const FMaterialGraphPin* Source) const -> std::vector<FMaterialGraphCreationAction>
+	{
+		const auto* Owner = Graph.GetMaterialOrFunction();
+		if (!Owner) return {};
+		std::optional<EMaterialProgramValueType> Type;
+		const FMaterialGraphPinView* Destination = nullptr;
+		if (Source)
+		{
+			if (!IsLiveCreationPin(Graph, *Source)) return {};
+			const auto& View = Source->GetOwningNode()->GetView();
+			if (Source->Direction == EMaterialGraphPinDirection::Input)
+				Destination = &View.Inputs[Source->DisplayIndex];
+			else Type = View.Outputs[Source->DisplayIndex].Type;
+		}
+		const auto Catalog = EnumerateCatalog();
+		std::vector<FMaterialGraphCreationAction> Actions;
+		for (const auto Index : SearchCatalogIndices(Catalog, "", Type))
+			Actions.push_back(MakeCreationAction(Catalog[Index]));
+		for (bool Output : {false, true})
+			Actions.push_back(MakePortCreationAction(Output, Destination ? Destination->SourceType : Type.value_or(EMaterialProgramValueType::Float)));
+		std::vector<std::string> Paths;
+		for (const auto& [AssetPath, Asset] : CaptureAssetQuerySnapshot().Assets)
+		{
+			if (Asset.IsRedirector()) continue;
+			auto* Class = FindClassByQualifiedName(Asset.AssetClassName);
+			if (AssetPicker::MatchesClass(Class, DMaterialFunctionInterface::StaticClass(), EAssetClassPolicy::Derived))
+				Paths.push_back(Asset.AssetPath.ToString());
+			if (Type || !AssetPicker::MatchesClass(Class, DMaterialParameterCollection::StaticClass(), EAssetClassPolicy::Exact)) continue;
+			auto Loaded = LoadObject<DMaterialParameterCollection>(Asset.AssetPath);
+			if (!Loaded) continue;
+			TStrongObjectPtr<DMaterialExpressionCollectionParameter> Probe;
+			if (Destination)
+			{
+				Probe = TStrongObjectPtr<DMaterialExpressionCollectionParameter>(NewRegisteredMaterialExpression<DMaterialExpressionCollectionParameter>());
+				if (!Probe) continue;
+				Probe->Collection = Loaded;
+			}
+			for (const auto& Declaration : Loaded->GetDeclarations())
+			{
+				if (Probe)
+				{
+					Probe->ParameterId = Declaration.Id;
+					if (!FirstCompatibleOutput(*Probe.Get(), *Destination)) continue;
+				}
+				Actions.push_back(MakeCollectionParameterCreationAction(Asset.AssetPath.ToString(), Declaration.Id,
+					Declaration.DisplayName.empty() ? Declaration.Name.ToString() : Declaration.DisplayName));
+			}
+		}
+		std::ranges::sort(Paths);
+		for (const auto& Path : Paths) Actions.push_back(MakeFunctionCreationAction(Path));
+		std::erase_if(Actions, [&](const auto& Action) {
+			if (!CanCreate(*Owner, Action, Type)) return true;
+			if (!Destination) return false;
+			if (const auto* Entry = std::get_if<FMaterialGraphCatalogEntry>(&Action.Payload))
+				return !FirstCompatibleOutput(*Cast<DMaterialExpression>(Entry->ExpressionClass->GetDefaultObject()), *Destination);
+			if (const auto* Port = std::get_if<FMaterialGraphPortCreation>(&Action.Payload))
+				return Port->bOutput || !IsConnectionTypeCompatible(*Destination, Port->Type);
+			if (const auto* Path = std::get_if<std::string>(&Action.Payload))
+			{
+				const auto* Function = LoadCreationFunction(*Path);
+				return !Function || std::ranges::none_of(Function->GetFunctionSignature().Outputs,
+					[&](const auto& Output) { return IsConnectionTypeCompatible(*Destination, Output.Type); });
+			}
+			return false;
+		});
+		return Actions;
+	}
+
 	auto FMaterialGraphSchema::ForOwner(const DObject& Owner) -> const FMaterialGraphSchema&
 	{
 		static const FMaterialSchema Material;
@@ -85,16 +209,15 @@ namespace Durin::MaterialEditor
 	{
 		if (AuxiliaryNodes) AuxiliaryNodes->clear();
 		if (!CanApplyEditorEdit()) return nullptr;
-		const auto* Owner = Graph.GetMaterialOrFunction();
+		auto* Owner = Graph.GetMaterialOrFunction();
 		if (!Owner) return nullptr;
 		FMaterialProgramLink Source;
 		std::optional<EMaterialProgramValueType> SourceType;
-		if (Pin)
+		if (Pin && !IsLiveCreationPin(Graph, *Pin)) return nullptr;
+		const bool Reverse = Pin && Pin->Direction == EMaterialGraphPinDirection::Input;
+		if (Pin && !Reverse)
 		{
 			const auto* Node = Pin->GetOwningNode();
-			if (Pin->Direction != EMaterialGraphPinDirection::Output || Graph.FindNode(Node->GetView().Node.Id) != Node
-				|| Node->GetOutputPin(Pin->DisplayIndex) != Pin)
-				return nullptr;
 			const auto& Output = Node->GetView().Outputs[Pin->DisplayIndex];
 			SourceType = Output.Type;
 			Source = {Node->GetView().Node.Id, Output.OutputIndex, Output.PortId};
@@ -103,6 +226,15 @@ namespace Durin::MaterialEditor
 			return nullptr;
 		if (const auto* Entry = std::get_if<FMaterialGraphCatalogEntry>(&Payload))
 			return Graph.CreateCatalogNode(Entry->ExpressionClass, X, Y, Pin, bShouldTransact, AuxiliaryNodes);
+		auto CreateUpstream = [&](DMaterialExpression& Expression) -> DMaterialGraphNode* {
+			if (!Expression.IsAllowedIn(Owner)) return nullptr;
+			FMaterialExpressionCollection Candidate{FMaterialExpressionEditing::GetExpressions(*Owner)};
+			Expression.Id = FGuid::NewGuid();
+			SetNodeLayout(Expression, X, Y);
+			Candidate.Expressions.emplace_back(&Expression);
+			if (!CommitCreation(*Owner, Candidate, Expression, Pin, bShouldTransact)) return nullptr;
+			return Graph.GetCreatedNode(Expression.Id);
+		};
 		if (const auto* Spec = std::get_if<FMaterialGraphPortCreation>(&Payload))
 		{
 			const auto* Function = Cast<DMaterialFunction>(Graph.GetMaterialOrFunction());
@@ -117,6 +249,15 @@ namespace Durin::MaterialEditor
 				if (std::ranges::none_of(Ports, [&](const auto& Existing) { return Existing.Name == Port.Name; })) break;
 			}
 			if (!Spec->bOutput) Port.Default.Kind = InitialFunctionDefault(Port.Type);
+			if (Reverse)
+			{
+				if (Spec->bOutput) return nullptr;
+				auto* Terminal = NewRegisteredMaterialExpression<DMaterialExpressionFunctionInput>();
+				if (!Terminal) return nullptr;
+				Port.Id = FGuid::NewGuid();
+				Terminal->Port = std::move(Port);
+				return CreateUpstream(*Terminal);
+			}
 			return Graph.AddPort(Spec->bOutput, Port, Source, X, Y, bShouldTransact);
 		}
 		if (const auto* Spec = std::get_if<
@@ -135,10 +276,22 @@ namespace Durin::MaterialEditor
 			if (!Expression) return nullptr;
 			Expression->Collection = Loaded;
 			Expression->ParameterId = Spec->ParameterId;
+			if (Reverse) return CreateUpstream(*Expression);
 			return Graph.CreateExpression(*Expression, X, Y, bShouldTransact);
 		}
 		auto* Function = LoadCreationFunction(std::get<std::string>(Payload));
 		if (!Function) return nullptr;
+		if (Reverse)
+		{
+			if (Cast<DMaterial>(Owner))
+			{
+				const std::array<DMaterialFunctionInterface*, 1> Roots{Function};
+				if (!ValidateMaterialFunctionDependencies(Roots)) return nullptr;
+			}
+			auto* Call = NewRegisteredMaterialExpression<DMaterialExpressionFunctionCall>();
+			if (!Call || !Call->SetMaterialFunction(Function)) return nullptr;
+			return CreateUpstream(*Call);
+		}
 		std::vector<FMaterialFunctionInputBinding> Inputs;
 		if (SourceType)
 		{
@@ -226,7 +379,7 @@ namespace Durin::MaterialEditor
 		FMaterialExpressionCollection Candidate{FMaterialExpressionEditing::GetExpressions(*Owner.Get())};
 		FProposedCallOutputs Outputs;
 		FMaterialExpressionInput FirstInput;
-		if (Source)
+		if (Source && Source->Direction == EMaterialGraphPinDirection::Output)
 		{
 			auto* Node = Source->GetOwningNode();
 			auto* Expression = Node->GetMaterialExpression();
@@ -297,8 +450,7 @@ namespace Durin::MaterialEditor
 		const auto Id = Expression->Id;
 		SetNodeLayout(*Expression, X, Y, std::move(DisplayName));
 		Candidate.Expressions.emplace_back(Expression.Get());
-		auto Result = CommitGraphEdit(*Owner.Get(), bShouldTransact, "Create Graph Expression", Candidate, nullptr, {}, std::move(Outputs));
-		if (!Result) return nullptr;
+		if (!CommitCreation(*Owner.Get(), Candidate, *Expression.Get(), Source, bShouldTransact, std::move(Outputs))) return nullptr;
 		auto Primary = GetCreatedNode(Id);
 		if (Primary && AuxiliaryNodes && GeneratedStaticBoolId.IsValid())
 		{

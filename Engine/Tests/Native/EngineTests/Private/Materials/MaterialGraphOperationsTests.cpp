@@ -938,7 +938,7 @@ TEST(FMaterialGraphOperationsTests,
 	ASSERT_TRUE(FinishMaterialCompileForTest(*Material));
 	ASSERT_TRUE(Material->GetGameThreadShaderMap());
 	EXPECT_TRUE(Material->GetGameThreadShaderMap()->FindParameterField(ParameterInfo));
-	ASSERT_TRUE(Testing::WritePreviewParameter(*Material, ParameterId, FVector4(0.7, 0.6, 0.5, 0)));
+	ASSERT_TRUE(MaterialEditing::SetParameterDefault(*Material, ParameterId, FVector4(0.7, 0.6, 0.5, 0)));
 	ASSERT_TRUE(ReadVector4Parameter(*Material,
 		Material->FindParameterDefinition(ParameterId)->Name, BaseColor));
 	EXPECT_EQ(BaseColor, FVector4(0.7, 0.6, 0.5, 0));
@@ -1424,7 +1424,18 @@ TEST(FMaterialGraphOperationsTests, CreationRequestConnectsAndUndoesAsOneEdit)
 	EXPECT_FALSE(Transactions->CanUndo());
 	ASSERT_TRUE(Transactions->Redo());
 	Transactions->Reset();
-	EXPECT_FALSE(Action.PerformAction(*AuthoringGraph, 0, 0, AuthoringGraph->FindRootPin(EMaterialProperty::MP_Roughness)));
+	auto Roughness = [&] { return AuthoringGraph->FindRootPin(EMaterialProperty::MP_Roughness); };
+	ASSERT_TRUE(Roughness());
+	auto* Upstream = Action.PerformAction(*AuthoringGraph, 0, 0, Roughness());
+	ASSERT_TRUE(Upstream);
+	ASSERT_EQ(Roughness()->LinkedTo.size(), 1u);
+	EXPECT_EQ(Roughness()->LinkedTo.front()->GetOwningNode(), Upstream);
+	ASSERT_TRUE(Transactions->Undo());
+	EXPECT_TRUE(Roughness()->LinkedTo.empty());
+	const auto Attributes = std::ranges::find(Catalog, DMaterialExpressionMakeMaterialAttributes::StaticClass(),
+		&FMaterialGraphCatalogEntry::ExpressionClass);
+	ASSERT_NE(Attributes, Catalog.end());
+	EXPECT_FALSE(MakeCreationAction(*Attributes).PerformAction(*AuthoringGraph, 0, 0, Roughness()));
 	ASSERT_NE(AuthoringGraph->FindNode(Created.value()), nullptr);
 	EXPECT_EQ(AuthoringGraph->FindNode(Created.value())->GetView().Inputs.front().Link.SourceNodeId, Scalar.value());
 	EXPECT_EQ(Material->GetExpressionCollection().Expressions.size(), 2u);

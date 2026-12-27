@@ -15,6 +15,7 @@ namespace Durin
 		std::shared_ptr<MWidget> Toolbar;
 		std::shared_ptr<MWidget> Preview;
 		std::shared_ptr<MWidget> DocumentStatus;
+		std::shared_ptr<MWidget> Inspector;
 	};
 
 	// Shared native presentation. Asset ownership and close admission remain in FAssetEditorToolkit.

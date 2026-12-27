@@ -1,5 +1,4 @@
 #include "MaterialEditorUI.h"
-#include "Materials/MaterialProgramCompiler.h"
 
 #include "Asset/Load.h"
 #include "DObject/Class.h"
@@ -7,11 +6,9 @@
 #include "Materials/Material.h"
 #include "Materials/MaterialExpression.h"
 #include "Materials/MaterialFunction.h"
-#include "Materials/MaterialShaderMap.h"
 #include "Subsystems/AssetEditorSubsystem.h"
 #include "Toolkits/AssetEditor.h"
 #include "Widgets/MaterialParameterPanelModel.h"
-#include "MonaImGui.h"
 
 namespace Durin::MaterialEditor
 {
@@ -58,109 +55,22 @@ namespace Durin::MaterialEditor
 		Group->EntryIndices.push_back(EntryIndex);
 	}
 
-	static auto FindCompiledBase(DMaterialInterface* Material) -> DMaterial*
+	auto DescribeMaterialStatistics(const DMaterialInterface& Material) -> std::string
 	{
-		std::unordered_set<DMaterialInterface*> Visited;
-		for (DMaterialInterface* Current = Material;
-			Current && Visited.insert(Current).second;
-			Current = Current->GetParent())
-			if (auto* Base = Cast<DMaterial>(Current)) return Base;
-		return nullptr;
-	}
-
-	auto DrawMaterialCompileStatus(DMaterialInterface* Material, const DMaterial* Source,
-		const FMaterialDiagnosticNavigation& NavigateFunction, const FMaterialDiagnosticNavigation& NavigateGraph) -> void
-	{
-		if (!Material) return;
-		DMaterial* Base = FindCompiledBase(Material);
-		if (ImGui::CollapsingHeader("Statistics"))
-		{
-			const auto Debug = Material->GetMaterialCompileDebugInfo();
-			ImGui::Text("Request: %llu; target: %s", static_cast<unsigned long long>(Debug.RequestId),
-				Debug.Target.empty() ? "n/a" : Debug.Target.c_str());
-			ImGui::Text("Retained hit: %s; shared: %s",
-				Debug.CacheInfo.bRetainedHit ? "yes" : "no",
-				Debug.CacheInfo.bSharedCompilation ? "yes" : "no");
-			const FMaterialProgramStatistics Statistics =
-				GetMaterialProgramStatistics(*Material);
-			const FLoadedMaterialFamilyStatistics Family =
-				GetLoadedMaterialFamilyStatistics(*Material);
-			if (Statistics.State == EMaterialProgramStatisticsState::Absent)
-			{
-				ImGui::TextDisabled("Accepted program: unavailable");
-			}
-			else
-			{
-				ImGui::Text("Accepted program: %s",
-					Statistics.State == EMaterialProgramStatisticsState::Current
-						? "current snapshot" : "last-known-good snapshot");
-				ImGui::Text("Live MIR values / active parameters: %llu / %llu",
-					static_cast<unsigned long long>(Statistics.LiveValueCount),
-					static_cast<unsigned long long>(Statistics.ActiveParameterCount));
-				ImGui::Text("Uniform / textures / samplers: %llu B / %llu / %llu",
-					static_cast<unsigned long long>(Statistics.UniformPayloadBytes),
-					static_cast<unsigned long long>(Statistics.TextureCount),
-					static_cast<unsigned long long>(Statistics.SamplerCount));
-				ImGui::Text("Shaders / code: %llu / %llu B%s",
-					static_cast<unsigned long long>(Statistics.CompiledShaderCount),
-					static_cast<unsigned long long>(Statistics.CompiledCodeBytes),
-					Statistics.bSizeOverflow ? " (overflow)" : "");
-				if (const auto Program = Material->GetGameThreadShaderMap(); Program && Program->TranslationData)
-				{
-					auto* Storage = ImGui::GetStateStorage();
-					const auto SourceSize = ImGui::GetID("WholeMaterialSourceSize");
-					if (ImGui::Button("Measure source size"))
-					{
-						const auto Generated = GenerateMaterialProgramSlang(*Program);
-						Storage->SetInt(SourceSize, Generated ? static_cast<int>(Generated.Source.size()) : -1);
-						ImGui::OpenPopup("WholeMaterialSourceSize");
-					}
-					if (ImGui::BeginPopup("WholeMaterialSourceSize"))
-					{
-						const int Size = Storage->GetInt(SourceSize, -1);
-						if (Size >= 0) ImGui::Text("Whole-material Slang: %d B", Size);
-						else ImGui::TextUnformatted("Whole-material Slang unavailable");
-						ImGui::EndPopup();
-					}
-				}
-				ImGui::Text("Dependencies: %llu; compile: %.3f ms",
-					static_cast<unsigned long long>(Statistics.DependencyCount),
-					static_cast<double>(Statistics.CompileTime) * 1000.0);
-			}
-			ImGui::Text("Loaded authored family: %llu owners, %llu programs, %llu static configurations",
-				static_cast<unsigned long long>(Family.LoadedOwnerCount),
-				static_cast<unsigned long long>(Family.DistinctProgramCount),
-				static_cast<unsigned long long>(Family.DistinctStaticConfigurationCount));
-			ImGui::TextDisabled("Current loaded snapshot; pending %llu, failed %llu",
-				static_cast<unsigned long long>(Family.PendingOwnerCount),
-				static_cast<unsigned long long>(Family.FailedOwnerCount));
-		}
-		if (Source)
-		{
-			for (const auto& Diagnostic : Source->GetMaterialCompileDiagnostics())
-				ImGui::TextWrapped("Scene: %s", Diagnostic.Message.c_str());
-		}
-		const auto Diagnostics = Material->GetMaterialCompileDiagnostics();
-		uint32 DiagnosticIndex = 0;
-		for (const FMaterialProgramDiagnostic& Diagnostic : Diagnostics)
-		{
-			ImGui::PushID(static_cast<int>(DiagnosticIndex++));
-			const bool LocalNode = Diagnostic.FunctionAssetPath.empty() && Diagnostic.NodeId.IsValid();
-			const bool StaleNode = LocalNode && (!Base || !FindMaterialExpression(Base->GetExpressionCollection().Expressions, Diagnostic.NodeId));
-			if (!Diagnostic.FunctionAssetPath.empty())
-			{
-				if (ImGui::SmallButton("Open Function"))
-					NavigateFunction(Diagnostic);
-				ImGui::SameLine();
-			}
-			if (NavigateGraph && (Diagnostic.AttributeID.IsValid() || (LocalNode && !StaleNode)))
-			{
-				if (ImGui::SmallButton("Go")) NavigateGraph(Diagnostic);
-				ImGui::SameLine();
-			}
-			ImGui::TextWrapped("%s%s", Diagnostic.Message.c_str(), StaleNode ? " (stale location)" : "");
-			ImGui::PopID();
-		}
+		const auto Debug = Material.GetMaterialCompileDebugInfo();
+		const auto Stats = GetMaterialProgramStatistics(Material);
+		const auto Family = GetLoadedMaterialFamilyStatistics(Material);
+		std::string Text = std::format("Request {}   {}   {}{}\n", Debug.RequestId, Debug.Target,
+			Debug.CacheInfo.bRetainedHit ? "cached" : "uncached", Debug.CacheInfo.bSharedCompilation ? ", shared" : "");
+		if (Stats.State == EMaterialProgramStatisticsState::Absent) Text += "No accepted program\n";
+		else Text += std::format("{}   {} values, {} parameters\n{} B uniforms, {} textures, {} samplers\n{} shaders, {} B code{}, {} dependencies, {:.2f} ms\n",
+			Stats.State == EMaterialProgramStatisticsState::Current ? "Current" : "Last known good",
+			Stats.LiveValueCount, Stats.ActiveParameterCount, Stats.UniformPayloadBytes, Stats.TextureCount, Stats.SamplerCount,
+			Stats.CompiledShaderCount, Stats.CompiledCodeBytes, Stats.bSizeOverflow ? " (overflow)" : "", Stats.DependencyCount,
+			double(Stats.CompileTime) * 1000);
+		return Text + std::format("{} owners, {} programs, {} configurations, {} pending, {} failed",
+			Family.LoadedOwnerCount, Family.DistinctProgramCount, Family.DistinctStaticConfigurationCount,
+			Family.PendingOwnerCount, Family.FailedOwnerCount);
 	}
 
 	auto OpenReferencedMaterialAsset(FAssetEditorToolkit& Toolkit, std::string_view Path, std::string_view ClassName) -> bool
