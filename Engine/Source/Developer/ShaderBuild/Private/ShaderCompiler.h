@@ -13,7 +13,7 @@ namespace Durin
 		FShaderCompiler() = default;
 		virtual ~FShaderCompiler() = default;
 
-		virtual auto Compile(std::string_view ShaderSourceFilePath, const FShaderCompileOptions& Options) -> FShaderCompilerOutput = 0;
+		virtual auto Compile(std::string_view ShaderSourceFilePath, const FShaderCompileOptions& Options) -> FShaderCompilerResult = 0;
 
 		DURIN_NONCOPYABLE(FShaderCompiler);
 	};

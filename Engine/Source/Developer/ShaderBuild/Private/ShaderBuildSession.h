@@ -9,9 +9,9 @@
 
 namespace Durin
 {
-	inline constexpr uint32 ShaderCompileBuildFunctionVersion = 8;
-	inline constexpr uint32 ShaderCompileConstantsSchemaVersion = 7;
-	inline constexpr uint32 ShaderCompileOutputSchemaVersion = 15;
+	inline constexpr uint32 ShaderCompileBuildFunctionVersion = 9;
+	inline constexpr uint32 ShaderCompileConstantsSchemaVersion = 8;
+	inline constexpr uint32 ShaderCompileOutputSchemaVersion = 16;
 	SHADERBUILD_API auto GetShaderBuildDescriptor() -> DerivedData::FBuildFunctionDescriptor;
 	using FShaderArtifactResolver = std::function<std::expected<std::shared_ptr<const FShaderSourceArtifacts>, std::string>()>;
 	// Fixes the source identity before capture, so a warm DDC hit does not reread source bytes.

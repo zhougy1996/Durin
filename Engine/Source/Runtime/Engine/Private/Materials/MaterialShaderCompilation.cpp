@@ -193,7 +193,7 @@ namespace Durin
 		if (!CompilingMaterialDependencies.empty()) Manager.ShaderMapsToUpdate.push_back(CompilingId);
 	}
 
-	auto FMaterialShaderMap::ProcessCompilationResults(FMaterialTranslatedProgram Translation, FShaderCompilerOutput Output,
+	auto FMaterialShaderMap::ProcessCompilationResults(FMaterialTranslatedProgram Translation, FShaderCompilerResult Output,
 		std::vector<FMaterialProgramDiagnostic>& Diagnostics) -> EMaterialProgramStatus
 	{
 		Diagnostics.clear();
@@ -221,7 +221,7 @@ namespace Durin
 		std::vector<FMaterialCompiledShader> Stages;
 		Stages.reserve(Translation.Entries.size());
 		for (size_t Index = 0; Index < Translation.Entries.size(); ++Index)
-			Stages.push_back({std::move(Output.CompiledShaders[Index]), Translation.Entries[Index].GetVariant()});
+			Stages.push_back({Output.CompiledShaders[Index].GetShaderCode(), Translation.Entries[Index].GetVariant()});
 		if (!FinalizeMaterialCompilationOutput(Translation, Stages, Diagnostics))
 			return EMaterialProgramStatus::Error;
 

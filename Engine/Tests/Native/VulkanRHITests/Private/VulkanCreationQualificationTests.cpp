@@ -100,7 +100,7 @@ namespace Durin::VulkanRHI
 		std::array<FShaderRHIRef, 3> Shaders;
 		for (uint32 Index = 0; Index < Shaders.size(); ++Index)
 		{
-			const auto& Source = Compiled.CompiledShaders[Index];
+			const auto& Source = Compiled.CompiledShaders[Index].GetShaderCode();
 			auto Desc = Source;
 			Shaders[Index] = GDynamicRHI->RHICreateShader(Desc);
 			ASSERT_TRUE(Shaders[Index]);
@@ -316,7 +316,7 @@ namespace Durin::VulkanRHI
 		for (size_t Index = 0; Index < InitialData.size(); ++Index)
 			InitialData[Index] = std::byte(Index % 256);
 		ASSERT_TRUE(FFileHelper::SaveArrayToFile(InitialData, Output / "initial-data.bin"));
-		ASSERT_TRUE(FFileHelper::SaveArrayToFile(Compiled.CompiledShaders[0].GetCode(), Output / "Shader0.spv"));
+		ASSERT_TRUE(FFileHelper::SaveArrayToFile(Compiled.CompiledShaders[0].GetShaderCode().GetCode(), Output / "Shader0.spv"));
 		std::ofstream Rounds(Output / "rounds.csv");
 		Rounds << "round,creation_ns,upload_record_ns,upload_wait_ns,synchronous_operations,queue_entries_peak,queue_payload_peak"
 			<< CreationMemoryColumns << '\n';
@@ -336,7 +336,7 @@ namespace Durin::VulkanRHI
 			const auto Before = GCommandListExecutor.GetStats();
 			FCreationMemorySampler MemorySampler;
 			const auto Start = VulkanCreationTimestamp();
-			const auto& Shader = Compiled.CompiledShaders[0];
+			const auto& Shader = Compiled.CompiledShaders[0].GetShaderCode();
 			auto ShaderDesc = Shader;
 			for (auto& Result : Shaders) Result = GDynamicRHI->RHICreateShader(ShaderDesc);
 			for (auto& Result : Samplers) Result = GDynamicRHI->RHICreateSampler({});

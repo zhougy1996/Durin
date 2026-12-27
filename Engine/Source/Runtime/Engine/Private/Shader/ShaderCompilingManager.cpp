@@ -35,7 +35,7 @@ namespace Durin
 		mutable std::mutex Mutex;
 		std::condition_variable Condition;
 		std::vector<FGeneratedShaderCompileRequest> Jobs;
-		std::vector<std::optional<FShaderCompilerOutput>> Outputs;
+		std::vector<std::optional<FShaderCompilerResult>> Outputs;
 		std::vector<std::shared_ptr<FShaderBuildHandle>> Handles;
 		std::string MountedPath;
 		std::optional<FShaderCompileOptions> MountedOptions;
@@ -93,17 +93,17 @@ namespace Durin
 				if (Done) return EShaderBuildWaitResult::Completed;
 			}
 		}
-		auto FinishJob(size_t Index, FShaderCompilerOutput Output) -> void
+		auto FinishJob(size_t Index, FShaderCompilerResult Output) -> void
 		{
 			{
 				std::lock_guard Lock(Mutex);
 				if (Output) {
 					const auto Bytes = Output.GetRetainedSize();
-					if (Bytes > MaximumBytes - Retained) Output = FShaderCompilerOutput::Failure(std::format("Shader job group exceeds retained-output byte limit: maximum {}, actual {}.", MaximumBytes, Retained + Bytes));
+					if (Bytes > MaximumBytes - Retained) Output = FShaderCompilerResult::Failure(std::format("Shader job group exceeds retained-output byte limit: maximum {}, actual {}.", MaximumBytes, Retained + Bytes));
 					else Retained += Bytes;
 				}
 				if (Output && bMaterialCompilation && Output.CompiledShaders.size() != 1)
-					Output = FShaderCompilerOutput::Failure("Expected one compiled shader per material job.");
+					Output = FShaderCompilerResult::Failure("Expected one compiled shader per material job.");
 				Outputs[Index] = std::move(Output); --Active;
 			}
 			Drive();
@@ -118,7 +118,7 @@ namespace Durin
 				uint64 Allowance;
 				FShaderBuildRequestOptions RequestOptions;
 				FShaderBuildCompletion Callback;
-				FShaderCompilerOutput Result{.Status = EShaderBuildStatus::Ok};
+				FShaderCompilerResult Result{.Status = EShaderBuildStatus::Ok};
 				{
 					std::lock_guard Lock(Mutex);
 					const bool Failed = std::ranges::any_of(Outputs, [](const auto& Output) { return Output && !*Output; });
@@ -155,7 +155,7 @@ namespace Durin
 				RequestOptions.IsCancelled = [Weak = weak_from_this(), Observer] {
 					const auto Group = Weak.lock(); return !Group || Group->Canceled || (Observer && Observer());
 				};
-				auto Complete = [Self = shared_from_this(), Index](FShaderCompilerOutput Output) { Self->FinishJob(Index, std::move(Output)); };
+				auto Complete = [Self = shared_from_this(), Index](FShaderCompilerResult Output) { Self->FinishJob(Index, std::move(Output)); };
 				auto Submitted = [&] {
 					if (!MountedPath.empty()) return Backend->CompileMounted(MountedPath, *MountedOptions, std::move(RequestOptions), std::move(Complete));
 					Jobs[Index].MaximumOutputBytes = Allowance;
@@ -190,7 +190,7 @@ namespace Durin
 		if (ForbiddenInline || !Group->Backend || !Group->MaximumBytes || Group->Outputs.empty() || Group->Outputs.size() > 128
 			|| (Group->MountedPath.empty() && Group->Jobs.empty())) {
 			Group->Jobs.clear(); Group->Outputs.clear();
-			Group->Outputs.emplace_back(FShaderCompilerOutput::Failure(ForbiddenInline
+			Group->Outputs.emplace_back(FShaderCompilerResult::Failure(ForbiddenInline
 				? "Synchronous shader compilation is forbidden on the rendering thread."
 				: "Shader job input or compiler backend is unavailable."));
 			Group->Next = 1;
@@ -218,21 +218,21 @@ namespace Durin
 		require(Group->Completion);
 		return FShaderBuildHandle(std::move(Group));
 	}
-	auto FShaderCompilingManager::CompileGeneratedSync(const FGeneratedShaderCompileRequest& Job) -> FShaderCompilerOutput
+	auto FShaderCompilingManager::CompileGeneratedSync(const FGeneratedShaderCompileRequest& Job) -> FShaderCompilerResult
 	{
 		if (IsInRenderingThread())
-			return FShaderCompilerOutput::Failure("Synchronous shader compilation is forbidden on the rendering thread.");
-		FShaderCompilerOutput Output;
+			return FShaderCompilerResult::Failure("Synchronous shader compilation is forbidden on the rendering thread.");
+		FShaderCompilerResult Output;
 		auto Submitted = PrepareJobs(std::vector{Job}, Job.MaximumOutputBytes, {.bInlineExecution = true}, [&](auto Value) { Output = std::move(Value); });
 		SubmitJobs(Submitted);
 		require(FinishCompilation(Submitted) == EShaderBuildWaitResult::Completed); return Output;
 	}
-	auto FShaderCompilingManager::CompileMountedSync(std::string_view Path, const FShaderCompileOptions& Options) -> FShaderCompilerOutput
+	auto FShaderCompilingManager::CompileMountedSync(std::string_view Path, const FShaderCompileOptions& Options) -> FShaderCompilerResult
 	{
 		if (IsInRenderingThread())
-			return FShaderCompilerOutput::Failure("Synchronous shader compilation is forbidden on the rendering thread.");
+			return FShaderCompilerResult::Failure("Synchronous shader compilation is forbidden on the rendering thread.");
 		const auto Started = std::chrono::steady_clock::now();
-		FShaderCompilerOutput Output;
+		FShaderCompilerResult Output;
 		auto Submitted = PrepareJobs(Path, Options, {.bInlineExecution = true}, [&](auto Value) { Output = std::move(Value); });
 		const auto PreparedAt = std::chrono::steady_clock::now();
 		SubmitJobs(Submitted);
@@ -292,7 +292,7 @@ namespace Durin
 			return !Value || Value->bCanceled;
 		}, .bInlineExecution = Map->Inline};
 		// The group delivers one product per request in entry order.
-		Group->Completion = [Map, Translation = std::move(Translation), Begin](FShaderCompilerOutput Output) {
+		Group->Completion = [Map, Translation = std::move(Translation), Begin](FShaderCompilerResult Output) {
 			Translation->CompileTime = std::chrono::duration<float>(std::chrono::steady_clock::now() - Begin).count();
 			LaunchTask(Map, [Map, Translation, Output = std::move(Output)]() mutable {
 				Map->CompleteCompilation(Map->ProcessCompilationResults(std::move(*Translation), std::move(Output), Map->CompileDiagnostics));
@@ -300,7 +300,7 @@ namespace Durin
 		};
 		if (!Pending || Pending->empty())
 		{
-			Group->Completion(FShaderCompilerOutput::Failure(Pending ? "Empty material shader job set." : Pending.error()));
+			Group->Completion(FShaderCompilerResult::Failure(Pending ? "Empty material shader job set." : Pending.error()));
 			return;
 		}
 		Group->Jobs = std::move(*Pending);
@@ -310,7 +310,7 @@ namespace Durin
 		auto Request = MakeRefCount<FShaderJobsRequest>(); Request->Jobs = Jobs;
 		Request->Owner = &static_cast<DerivedData::IRequestOwner&>(*Map->Owner);
 		auto Notify = std::move(Group->Completion);
-		Group->Completion = [Request, Notify = std::move(Notify)](FShaderCompilerOutput Output) mutable {
+		Group->Completion = [Request, Notify = std::move(Notify)](FShaderCompilerResult Output) mutable {
 			Request->Owner->End(Request.GetReference(), [&] { Notify(std::move(Output)); Notify = {}; });
 		};
 		Request->Owner->Begin(Request.GetReference());

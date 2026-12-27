@@ -18,7 +18,7 @@ namespace Durin
 		// Requires explicit provenance; a native miss/corrupt hit fails without tools.
 		bool bNativeCacheOnly = false;
 	};
-	using FShaderBuildCompletion = std::function<void(FShaderCompilerOutput)>;
+	using FShaderBuildCompletion = std::function<void(FShaderCompilerResult)>;
 	class IShaderBuildRequest
 	{
 	public:

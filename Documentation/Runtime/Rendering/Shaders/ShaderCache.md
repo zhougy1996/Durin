@@ -4,7 +4,7 @@ Summary: Define authored ShaderBuild caching and compiler-free cooked Shader del
 
 Modules: Engine, RenderCore, ShaderBuild, DerivedDataCache, RHI
 
-Last reviewed: 2026-12-27
+Last reviewed: 2026-12-28
 
 ShaderBuild owns Slang dependency resolution, compilation, request coalescing,
 dependency manifests, DDC orchestration, and cooked-library production.
@@ -28,7 +28,7 @@ no derived writes. See [plugin resources](../../../Workspace/Plugins.md#plugin-c
 
 ## Results and diagnostics
 
-`FShaderCompilerOutput` is shared by direct compilation, synchronous ShaderBuild,
+`FShaderCompilerResult` is shared by direct compilation, synchronous ShaderBuild,
 asynchronous completion, shared-output assembly, and manager job groups. It owns
 compiled stages, a terminal `EShaderBuildStatus`, and an ordered
 `std::vector<FShaderCompilerError> Errors`. Success can include warnings; failure
@@ -37,6 +37,14 @@ Each compiler diagnostic owns its message and optional source path, line and
 highlighting fields. Compiler messages retain their wording rather than acquiring
 a second Shader-wide error-code taxonomy. Source extraction is for navigation,
 not control-flow classification. Diagnostic count and external text are bounded.
+
+Each requested entry publishes an `FShaderCompilerOutput`. Its code carries
+the immutable stage, entry and target. Its shared `FShaderParameterMap` maps
+unique emitted names to set, binding, extent and descriptor type. The output
+hash covers the byte digest, output format, frequency, source entry and
+name-ordered allocations. Code deduplication uses only the byte digest.
+Native Metal publication shares the MSL parameter map and metadata and
+recomputes the artifact and output hashes.
 
 `FShaderOperationResult` is `std::expected<void, std::string>` for non-compilation
 validation. Filesystem adapters format the `FFileSystemError` at that boundary.
@@ -119,12 +127,13 @@ across independent maps. An existing map slot returns its device shader
 directly. Minimal pipeline IDs can still be reused within a mesh batch.
 ShaderBuild also provides the private `Shader.Output` representation.
 Bounded metadata describes ordered source/binary entries, frequencies and hashes;
-`Entry/<n>/Code` retains code storage and `Entry/<n>/Reflection` holds canonical
-binding descriptors, including resource dimensions and bounded
-constant-buffer member layouts. Assembly keeps code blocks, including
-cache-record subviews. The local build carries finalized identities through
-assembly. Cache admission checks the stored byte digest, logical interface
-and complete identity, then delivers the checked product to subscribers.
+even indexed values retain code storage and odd indexed values hold the
+per-entry descriptor. Each named allocation is encoded once alongside
+the shape, static membership and bounded constant layout. Assembly reads
+allocations directly into a new map while decoding the physical interface.
+It retains shared code blocks, including cache-record subviews. Local and
+cached results use the same validator for code, interface, artifact identity
+and output hash before dispatch to subscribers.
 Production sessions return this representation directly. The compiled-output
 archive remains a separate package/Cook codec.
 
@@ -141,12 +150,12 @@ ShaderBuild's `IShaderBuildModule::GetBuildVersion()` returns a nonzero opaque
 It combines private compile/reflection revisions with the Slang build tag and,
 on macOS, the SPIRV-Cross dependency and private Metal translation revision.
 Compiler environment text identifies the toolchain; algorithm revisions remain
-private to ShaderBuild. Variant (version 8), dependency (version 3), request and
+private to ShaderBuild. Variant (version 10), dependency (version 4), request and
 memory-cache identities include the composed build identity.
 
 The session carries a named 64-bit `BuilderVersion` constant and verifies it
 against the compiler service before decoding recipe options. Adapter function
-version 8, constants schema 7 and `Shader.Output` schema 15 have independent
+version 9, constants schema 8 and `Shader.Output` schema 16 have independent
 ownership. `GetCompileAdapterVersion()` exposes those contracts to authored
 Material fingerprints separately from the build identity. One descriptor supplies
 registration and test action construction.
@@ -181,15 +190,13 @@ base compiler-environment closure.
 
 ## Package compiled-output payload
 
-The separate `DSHD` schema-14 little-endian package codec contains the complete
-ordered `FShaderCompilerOutput`. The header contains magic, schema,
-endianness marker, a zero reserved field, target/profile, and entry count.
-Each `FShaderCode` entry stores source/binary entry points, stage/format/group
-metadata, debug name, code-only hash and bytes, canonical named reflection,
-static slots and resource indices, resource dimensions,
-constant-buffer sizes/member offsets, versioned
-opaque platform bytes, and complete shader identity.
-There is no separately serialized logical interface or name digest; see the
+The `DSHD` schema-15 little-endian header stores magic, schema, byte-order
+marker, storage mode, target and entry count. Both modes store the ordered
+entry names, stage, code format, group size, debug name, byte digest, named
+interface, opaque platform bytes and complete shader identity. Inline mode
+also stores code and the compiler output hash, using the same descriptor
+codec as ShaderBuild. Shared mode references library bytes and decodes only
+stage metadata. See the
 [compiled-stage contract](GlobalShaders.md#global-shader-map-publication).
 
 The request supports 1–32 stages. A stage permits at most 64 MiB code, 65,536
@@ -414,7 +421,7 @@ ShaderBuild to resolve each exact request through the ordinary memory/DDC/
 compiler path. It publishes `Shaders/ShaderLibrary.dslb` in the same Cook
 transaction as packages and records it in `CookManifest.bin`.
 
-`DSLB` schema 17 targets one platform and profile. Its sorted directory maps
+`DSLB` schema 18 targets one platform and profile. Its sorted directory maps
 runtime requests to ordered stage metadata and each distinct `CodeHash` to one
 binary shared by global, feature and material stages. Material packages carry
 their own map metadata. Incremental Cook verifies and carries forward the binary
@@ -459,7 +466,7 @@ Runtime request identity has its own hash version, independent of the DSLB file
 schema. Changing the container layout does not change request membership keys.
 Request identity version 6 includes each registered member's semantic parameter
 schema identity. Registered compile requests also include the schema identity in
-their macro keys. DSLB v17 stores static membership with each binding. Rebuild earlier libraries even
+their macro keys. DSLB v18 embeds DSHD v15 metadata. Rebuild earlier libraries even
 when shader types and entry names are unchanged. The compile algorithm revision is 8.
 
 DSHD and DSLB omit the producer version word. DSLB uses a 108-byte

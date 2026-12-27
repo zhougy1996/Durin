@@ -4,7 +4,7 @@ Summary: Define the local build service, immutable request inputs, canonical act
 
 Modules: DerivedDataCache, Engine, ShaderBuild
 
-Last reviewed: 2026-12-13
+Last reviewed: 2026-12-28
 
 ## Ownership
 
@@ -734,8 +734,9 @@ layout. The function descriptor and both ends of the `Options` codec use
 `ShaderCompileConstantsSchemaVersion` for the request schema.
 The output binds fixed entry IDs and Compact Binary metadata to the virtual shader
 path. Cook production identity includes those versions, the library producer revision
-and DSHD/DSLB schemas. Both runtime codecs use schema 5 with no producer
-version word, allowing algorithm upgrades without rejecting compatible cooked data. ShaderBuild counts budget-admissible cache
+and [DSHD/DSLB schemas](../../Rendering/Shaders/ShaderCache.md#compatibility).
+Both codecs omit the producer version word, allowing algorithm upgrades
+without rejecting compatible cooked data. ShaderBuild counts budget-admissible cache
 candidates before typed validation and counts local compilations from completion
 flags. It reuses the assembled shader on acceptance. Each Metal stage starts
 with the original policy. A failed rebuild supplies the final diagnostic.

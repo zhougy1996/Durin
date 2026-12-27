@@ -87,7 +87,16 @@ namespace Durin
 		return ParameterSchema.get();
 	}
 
-	auto FShaderType::BindParameters(const FShaderParameterMap& Map) const
+	auto FShaderType::BindParameters(const FShaderCompilerOutput& Output) const
+		-> std::expected<FShaderBindingContent, std::string>
+	{
+		const auto& Code = Output.GetShaderCode();
+		if (Code->Frequency != Frequency || (!EntryPoint.empty() && Code->SourceEntryPoint != EntryPoint))
+			return std::unexpected("Wrong compiled stage for " + Name);
+		return BindParameters(Output.GetParameterMap(), Code->Reflection);
+	}
+
+	auto FShaderType::BindParameters(const FShaderParameterMap& Map, const FShaderReflectionData& Facts) const
 		-> std::expected<FShaderBindingContent, std::string>
 	{
 		if (!ParameterSchema || ParameterHostBindings.size() != ParameterSchema->Fields.size())
@@ -98,11 +107,17 @@ namespace Durin
 			const auto& Field = ParameterSchema->Fields[Host.MemberIndex];
 			const auto* Allocation = Map.FindParameterAllocation(Host.Name);
 			if (!Allocation) continue;
-			if (Allocation->Type != Field.Type || Allocation->Size != Field.ArraySize
-				|| (Field.ResourceShape != EShaderResourceShape::Unknown && Allocation->ResourceShape != Field.ResourceShape)
-				|| (Field.ConstantBufferSize && (Allocation->ConstantBufferSize != Field.ConstantBufferSize
-					|| Allocation->ConstantMembers != Field.ConstantMembers)))
+			if (Allocation->Type != Field.Type || Allocation->Size != Field.ArraySize)
 				return std::unexpected("Incompatible shader parameter " + Field.QualifiedName);
+			if (Field.ResourceShape != EShaderResourceShape::Unknown || Field.ConstantBufferSize)
+			{
+				const auto Fact = std::ranges::find(Facts.ResourceBindings, Host.Name, &FShaderResourceBinding::Name);
+				if (Fact == Facts.ResourceBindings.end()
+					|| (Field.ResourceShape != EShaderResourceShape::Unknown && Fact->ResourceShape != Field.ResourceShape)
+					|| (Field.ConstantBufferSize && (Fact->ConstantBufferSize != Field.ConstantBufferSize
+						|| Fact->ConstantMembers != Field.ConstantMembers)))
+					return std::unexpected("Incompatible shader resource layout " + Field.QualifiedName);
+			}
 			Content.Members.push_back({Host.MemberIndex, Host.Type, Allocation->SetIndex,
 				Allocation->BaseIndex, Allocation->Size});
 		}
@@ -158,7 +173,7 @@ namespace Durin
 	}
 
 	auto FShaderType::CreateShaderInstance(FShaderMapBase& ShaderMap,
-		uint32 ResourceIndex, uint32 PermutationId, const FVertexFactoryType* FactoryType) const
+		uint32 ResourceIndex, uint32 PermutationId, const FVertexFactoryType* FactoryType, const FShaderCompilerOutput* Output) const
 		-> std::expected<std::unique_ptr<FShader>, std::string>
 	{
 		const bool Material = Category == EShaderTypeCategory::Material || Category == EShaderTypeCategory::MeshMaterial;
@@ -168,12 +183,14 @@ namespace Durin
 		if (!Material)
 		{
 			if (!ParameterSchemaError.empty()) return std::unexpected(ParameterSchemaError);
-			const auto& Reflection = ShaderMap.GetResource()->GetStage(ResourceIndex)->Reflection;
-			auto Map = FShaderParameterMap::FromReflection(Reflection);
-			if (!Map) return std::unexpected(Map.error());
 			if (ParameterSchema)
 			{
-				auto Content = BindParameters(*Map);
+				const auto& Facts = ShaderMap.GetResource()->GetStage(ResourceIndex)->Reflection;
+				// Code-only content still carries its named interface until the library cutover.
+				auto Content = Output ? BindParameters(Output->GetParameterMap(), Facts)
+					: FShaderParameterMap::FromReflection(Facts).and_then([&](const auto& Map) {
+						return BindParameters(Map, Facts);
+					});
 				if (!Content) return std::unexpected(Content.error());
 				auto Resolved = ResolveParameters(*Content);
 				if (!Resolved) return std::unexpected(Resolved.error());

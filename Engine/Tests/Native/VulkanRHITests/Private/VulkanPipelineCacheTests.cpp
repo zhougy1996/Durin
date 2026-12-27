@@ -48,7 +48,7 @@ namespace Durin::VulkanRHI
 					std::array<FShaderRHIRef, 4> Shaders;
 					for (size_t Index = 0; Index < Shaders.size(); ++Index)
 					{
-						const auto& Shader = Compiled.CompiledShaders[Index];
+						const auto& Shader = Compiled.CompiledShaders[Index].GetShaderCode();
 						const auto Create = [&] { return GDynamicRHI->RHICreateShader(Shader); };
 						auto Other = std::async(std::launch::async, Create);
 						Shaders[Index] = Create();
@@ -57,7 +57,7 @@ namespace Durin::VulkanRHI
 					}
 					// Releasing a shader before deferred deletion must not unlink its replacement.
 					Shaders[2] = nullptr;
-					const auto ComputeDesc = Compiled.CompiledShaders[2];
+					const auto ComputeDesc = Compiled.CompiledShaders[2].GetShaderCode();
 					Shaders[2] = GDynamicRHI->RHICreateShader(ComputeDesc);
 					FRHICommandListImmediate::Get().ImmediateFlush(EImmediateFlushType::FlushRHIThreadFlushResources);
 					EXPECT_EQ(GDynamicRHI->RHICreateShader(ComputeDesc), Shaders[2]);
@@ -149,7 +149,7 @@ namespace Durin::VulkanRHI
 			std::array<FShaderRHIRef, 3> Shaders;
 			for (size_t Index = 0; Index < Shaders.size(); ++Index)
 			{
-				const auto& Shader = Compiled.CompiledShaders[Index];
+				const auto& Shader = Compiled.CompiledShaders[Index].GetShaderCode();
 				auto Desc = Shader;
 				Shaders[Index] = GDynamicRHI->RHICreateShader(Desc);
 				ASSERT_TRUE(Shaders[Index]);
@@ -864,7 +864,7 @@ namespace Durin::VulkanRHI
 		const auto Compiled = Compiler.Compile((std::filesystem::path(DURIN_TEST_DATA_DIR) / "CreationQualification.slang").string(), Options);
 		ASSERT_TRUE(Compiled) << FormatShaderCompilerErrors(Compiled.Errors);
 		::Durin::Testing::RunOnRHIRenderingThreadForTests([&] {
-			const auto& Input = Compiled.CompiledShaders.front();
+			const auto& Input = Compiled.CompiledShaders.front().GetShaderCode();
 
 			auto Shader = GDynamicRHI->RHICreateShader(Input);
 			FComputePipelineStateInitializer Initializer;

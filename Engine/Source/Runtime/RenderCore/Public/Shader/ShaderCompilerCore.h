@@ -7,6 +7,8 @@
 #include "RHIDefinitions.h"
 #include "RenderCoreAPI.h"
 #include "ShaderCore.h"
+#include "Shader/ShaderParameterMap.h"
+#include "Hash/XxHash.h"
 
 namespace Durin
 {
@@ -81,11 +83,37 @@ namespace Durin
 		bool bForceRecompile = false;
 	};
 
-	// Compiler and build jobs share the same output, including warnings on success.
-	struct FShaderCompilerOutput
+	struct FShaderCodeBuilder;
+	class FBinaryReader;
+	class FBinaryWriter;
+
+	// A batch copy shares immutable allocations and code with every subscriber.
+	class FShaderCompilerOutput
+	{
+	public:
+		RENDERCORE_API static auto Finalize(FShaderCodeBuilder Input)
+			-> std::expected<FShaderCompilerOutput, std::string>;
+		RENDERCORE_API auto FinalizeMetalLibrary(FSharedByteBuffer Library) const
+			-> std::expected<FShaderCompilerOutput, std::string>;
+		auto GetShaderCode() const -> const FShaderCode& { return Shader; }
+		auto GetParameterMap() const -> const FShaderParameterMap& { return *Parameters; }
+		auto GetOutputHash() const -> FXxHash128 { return OutputHash; }
+
+		RENDERCORE_API auto WriteDescriptor(FBinaryWriter& Writer) const -> FShaderOperationResult;
+		RENDERCORE_API static auto ReadDescriptor(FBinaryReader& Reader, FShaderCodeBuilder Input, FXxHash128 CodeHash)
+			-> std::expected<FShaderCompilerOutput, std::string>;
+	private:
+		FShaderCompilerOutput(FShaderCode Code, std::shared_ptr<const FShaderParameterMap> Map);
+		FShaderCode Shader;
+		std::shared_ptr<const FShaderParameterMap> Parameters;
+		FXxHash128 OutputHash;
+	};
+
+	// Status and diagnostics apply to the entire ordered batch.
+	struct FShaderCompilerResult
 	{
 		EShaderBuildStatus Status = EShaderBuildStatus::Error;
-		std::vector<FShaderCode> CompiledShaders;
+		std::vector<FShaderCompilerOutput> CompiledShaders;
 		std::vector<FShaderCompilerError> Errors;
 
 		explicit operator bool() const { return Status == EShaderBuildStatus::Ok; }
@@ -94,8 +122,8 @@ namespace Durin
 		RENDERCORE_API auto GetRetainedSize() const -> uint64;
 		auto AddError(std::string Message) -> void
 		{ Status = EShaderBuildStatus::Error; CompiledShaders.clear(); AddDiagnostics(Message); }
-		static auto Failure(std::string Message) -> FShaderCompilerOutput
-		{ FShaderCompilerOutput Output; Output.AddError(std::move(Message)); return Output; }
+		static auto Failure(std::string Message) -> FShaderCompilerResult
+		{ FShaderCompilerResult Output; Output.AddError(std::move(Message)); return Output; }
 	};
 
 	struct FShaderSourceDependencyFingerprint

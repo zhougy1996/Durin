@@ -492,10 +492,10 @@ namespace Durin
 		return {};
 	}
 
-	FShaderCompilerOutput FSlangShaderCompiler::CompileModule(
+	FShaderCompilerResult FSlangShaderCompiler::CompileModule(
 		slang::IModule* Module, const FShaderCompileOptions& Options)
 	{
-		FShaderCompilerOutput Output;
+		FShaderCompilerResult Output;
 		if (Options.Target != VulkanShaderTarget && Options.Target != MetalShaderTarget)
 		{
 			Output.AddError(std::string("Shader entry-point request is invalid."));
@@ -569,10 +569,10 @@ namespace Durin
 					return Output;
 				}
 			}
-			auto Published = ShaderFormat::FinalizeShaderCode(std::move(Stage));
+			auto Published = FShaderCompilerOutput::Finalize(std::move(Stage));
 			if (!Published)
 			{
-				Output.AddError(std::format("Invalid compiled shader '{}'.", EntryPoints[Index]));
+				Output.AddError(std::format("Invalid compiled shader '{}': {}", EntryPoints[Index], Published.error()));
 				return Output;
 			}
 			Output.CompiledShaders.push_back(std::move(*Published));
@@ -582,12 +582,12 @@ namespace Durin
 		return Output;
 	}
 
-	FShaderCompilerOutput FSlangShaderCompiler::Compile(
+	FShaderCompilerResult FSlangShaderCompiler::Compile(
 		std::string_view ShaderSourceFilePath,
 		const FShaderCompileOptions& Options)
 	{
 		auto GlobalSession = GlobalSessions.Acquire();
-		FShaderCompilerOutput Output;
+		FShaderCompilerResult Output;
 		Slang::ComPtr<slang::ISession> Session;
 		if (auto Result = FSlangSessionEnvironment::CreateSession(*GlobalSession, Options, Session); !Result)
 		{
@@ -608,7 +608,7 @@ namespace Durin
 		return Output;
 	}
 
-	FShaderCompilerOutput FSlangShaderCompiler::CompileSource(
+	FShaderCompilerResult FSlangShaderCompiler::CompileSource(
 		std::string_view ModuleName, std::string_view SourcePathHint,
 		std::string_view Source, const FShaderCompileOptions& Options,
 		FSlangModuleCache* ModuleCache)
@@ -621,11 +621,11 @@ namespace Durin
 		const auto CompileWith = [&](const FShaderCompileOptions& SessionOptions) {
 			Slang::ComPtr<slang::ISession> Session;
 			if (auto Result = FSlangSessionEnvironment::CreateSession(*GlobalSession, SessionOptions, Session, SearchPath); !Result)
-				return FShaderCompilerOutput::Failure(Result.error());
+				return FShaderCompilerResult::Failure(Result.error());
 			Slang::ComPtr<slang::IBlob> Diagnostics;
 			auto* Module = Session->loadModuleFromSourceString(Name.c_str(), Path.c_str(), Text.c_str(), Diagnostics.writeRef());
 			if (!Module)
-				return FShaderCompilerOutput::Failure(FormatSlangDiagnostic("Module", Diagnostics ? static_cast<const char*>(Diagnostics->getBufferPointer()) : ""));
+				return FShaderCompilerResult::Failure(FormatSlangDiagnostic("Module", Diagnostics ? static_cast<const char*>(Diagnostics->getBufferPointer()) : ""));
 			auto Output = CompileModule(Module, Options);
 			if (Diagnostics) Output.AddDiagnostics(static_cast<const char*>(Diagnostics->getBufferPointer()));
 			if (ModuleKey && Output && Output.Errors.empty() && !Diagnostics)

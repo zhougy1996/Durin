@@ -25,8 +25,8 @@ namespace Durin
 		// Accepts a job group prepared by this manager; repeated submission is inert.
 		auto SubmitJobs(const FShaderBuildHandle& Jobs) -> void;
 		// Explicit blocking startup/tool operations; rendering-thread calls fail.
-		auto CompileGeneratedSync(const FGeneratedShaderCompileRequest& Job) -> FShaderCompilerOutput;
-		auto CompileMountedSync(std::string_view Path, const FShaderCompileOptions& Options) -> FShaderCompilerOutput;
+		auto CompileGeneratedSync(const FGeneratedShaderCompileRequest& Job) -> FShaderCompilerResult;
+		auto CompileMountedSync(std::string_view Path, const FShaderCompileOptions& Options) -> FShaderCompilerResult;
 		auto FinishCompilation(const FShaderBuildHandle& Handle) -> EShaderBuildWaitResult;
 		auto CancelAllCompilation() -> void;
 

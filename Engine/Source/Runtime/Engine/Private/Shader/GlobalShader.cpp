@@ -87,7 +87,7 @@ namespace Durin
 			std::string Name;
 			std::vector<const FShaderType*> Types;
 			FShaderCompileOptions Options{GetRuntimeShaderTarget()};
-			std::shared_ptr<FShaderCompilerOutput> Output;
+			std::shared_ptr<FShaderCompilerResult> Output;
 			std::shared_ptr<FShaderMapBase> Map = std::make_shared<FShaderMapBase>();
 			FShaderBuildHandle Job;
 		};
@@ -120,12 +120,12 @@ namespace Durin
 					Type->ModifyCompilationEnvironment({Type, Type->GetVirtualShaderPath(), Type->GetEntryPoint(),
 						Type->GetFrequency(), Options.Target}, Options);
 				auto& Manager = FShaderCompilingManager::Get();
-				Section.Output = std::make_shared<FShaderCompilerOutput>();
+				Section.Output = std::make_shared<FShaderCompilerResult>();
 				Section.Job = Manager.PrepareJobs(Options.VirtualShaderPath, Options, {.Priority = EShaderBuildPriority::High},
-					[Dest = Section.Output](FShaderCompilerOutput Output) { *Dest = std::move(Output); });
+					[Dest = Section.Output](FShaderCompilerResult Output) { *Dest = std::move(Output); });
 				Manager.SubmitJobs(Section.Job);
 			}
-			if (!Result) Section.Output = std::make_shared<FShaderCompilerOutput>(FShaderCompilerOutput::Failure(std::move(Result.error())));
+			if (!Result) Section.Output = std::make_shared<FShaderCompilerResult>(FShaderCompilerResult::Failure(std::move(Result.error())));
 		}
 		auto Publish = [Batch](FRHICommandListImmediate&) {
 			auto& Map = GetGlobalShaderMap();

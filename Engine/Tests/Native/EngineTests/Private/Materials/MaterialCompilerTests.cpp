@@ -1167,7 +1167,7 @@ TEST(FMaterialTranslationTests, SplitCompilationPreservesArtifactsAndRejectsMism
 		"DURIN_MATERIAL_OPACITY_MASK_THRESHOLD_BITS", &FShaderMacroDefinition::Name);
 	ASSERT_NE(Threshold, Request.ExpectedSourceTree->Macros.end());
 	EXPECT_EQ(Threshold->Value, "1056964608");
-	FShaderCompilerOutput Products{.Status = EShaderBuildStatus::Ok};
+	FShaderCompilerResult Products{.Status = EShaderBuildStatus::Ok};
 	for (auto& Job : *Jobs)
 	{
 		auto Stage = FShaderCompilingManager::Get().CompileGeneratedSync(Job);
@@ -3463,7 +3463,7 @@ TEST(FMaterialProgramOwnershipTests, ShaderDiagnosticsAreCollectedDirectlyByMate
 	using namespace Durin;
 	auto Translation = Testing::TranslateMaterial(MakeSyntheticMaterialCompilerInput());
 	ASSERT_TRUE(Translation);
-	FShaderCompilerOutput Output; Output.Errors.emplace_back("first compiler error");
+	FShaderCompilerResult Output; Output.Errors.emplace_back("first compiler error");
 	FShaderCompilerError Error{"second compiler error"}; Error.ErrorVirtualFilePath = "/Generated/Test.slang"; Error.ErrorLineString = "7";
 	Output.Errors.push_back(std::move(Error));
 	FMaterialShaderMap Map;
@@ -3963,7 +3963,7 @@ TEST(FMaterialBindingContractTests, AdmissionPreservesCompilerAssignedLocations)
 	ASSERT_FALSE(Jobs->empty());
 	const auto Original = GenerateShaderParameterDeclaration("ConstantBuffer<MaterialUniform>", "Material");
 	constexpr std::string_view Relocated = "[[vk::binding(11, 2)]] ConstantBuffer<MaterialUniform> Material;\n";
-	FShaderCompilerOutput Products{.Status = EShaderBuildStatus::Ok};
+	FShaderCompilerResult Products{.Status = EShaderBuildStatus::Ok};
 	for (auto& Job : *Jobs)
 	{
 		auto& Request = Job;

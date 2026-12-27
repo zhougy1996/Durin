@@ -1604,7 +1604,7 @@ namespace Durin
 			ASSERT_TRUE(CullCode) << FormatShaderCompilerErrors(CullCode.Errors);
 			{
 				std::ofstream Output(GSceneCloudEvidenceRoot / "culling-native-code.bin", std::ios::binary);
-				const auto Bytes = CullCode.CompiledShaders[0].GetCode().GetBytes();
+				const auto Bytes = CullCode.CompiledShaders[0].GetShaderCode().GetCode().GetBytes();
 				Output.write(reinterpret_cast<const char*>(Bytes.data()), Bytes.size());
 			}
 			{
@@ -1612,19 +1612,19 @@ namespace Durin
 				const auto Code = FShaderCompilingManager::Get().CompileMountedSync("/Engine/StaticMeshBasePass", Options);
 				ASSERT_TRUE(Code) << FormatShaderCompilerErrors(Code.Errors);
 				std::ofstream Output(GSceneCloudEvidenceRoot / "culling-vertex-native.bin", std::ios::binary);
-				const auto Bytes = Code.CompiledShaders[0].GetCode().GetBytes();
+				const auto Bytes = Code.CompiledShaders[0].GetShaderCode().GetCode().GetBytes();
 				Output.write(reinterpret_cast<const char*>(Bytes.data()), Bytes.size());
 			}
 			const auto DepthCode = FShaderCompilingManager::Get().CompileMountedSync("/Engine/Qualification/DepthObservation", DepthOptions);
 			ASSERT_TRUE(DepthCode) << FormatShaderCompilerErrors(DepthCode.Errors);
             for (size_t Index = 0; Index < 2; ++Index) {
-                const auto& Bindings = DepthCode.CompiledShaders[0]->Reflection.ResourceBindings;
+                const auto& Bindings = DepthCode.CompiledShaders[0].GetShaderCode()->Reflection.ResourceBindings;
                 const auto Found = std::ranges::find(Bindings, Index == 0 ? "Depth" : "Output", &FShaderResourceBinding::Name);
                 ASSERT_NE(Found, Bindings.end());
                 GCullingDepthBindings[Index] = *Found;
             }
 			EnqueueRenderCommand("SceneCloudRender", [&](FRHICommandListImmediate&) {
-				GCullingDepthShader = GDynamicRHI->RHICreateShader(DepthCode.CompiledShaders[0]);
+				GCullingDepthShader = GDynamicRHI->RHICreateShader(DepthCode.CompiledShaders[0].GetShaderCode());
 				ASSERT_NE(GCullingDepthShader, nullptr);
 				FComputePipelineStateInitializer Initializer;
 				Initializer.ComputeShader = GCullingDepthShader;

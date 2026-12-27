@@ -36,7 +36,7 @@ namespace Durin
 		auto MakeShader(
 			std::string EntryPoint,
 			EShaderFrequency Frequency,
-			uint32 Bound) -> FShaderCode
+			uint32 Bound) -> FShaderCompilerOutput
 		{
 			const std::array<uint32, 5> Words = {
 				0x07230203u, 0x00010500u, 0u, Bound, 0u};
@@ -50,12 +50,12 @@ namespace Durin
 			if (Frequency == EShaderFrequency::Fragment)
 				Shader.Reflection.ResourceBindings.push_back({.Name = "View", .StageFlags = EShaderStageFlags::Fragment,
 					.SetIndex = 1, .BindingIndex = 5, .Type = ERHIBindingType::UniformBuffer, .ConstantBufferSize = 64});
-			return ShaderFormat::FinalizeShaderCode(std::move(Shader)).value();
+			return FShaderCompilerOutput::Finalize(std::move(Shader)).value();
 		}
 
-		auto MakeOutput() -> FShaderCompilerOutput
+		auto MakeOutput() -> FShaderCompilerResult
 		{
-			FShaderCompilerOutput Output;
+			FShaderCompilerResult Output;
 			Output.Status = EShaderBuildStatus::Ok;
 			Output.CompiledShaders.push_back(MakeShader(
 				"FragmentMain", EShaderFrequency::Fragment, 1));
@@ -64,14 +64,14 @@ namespace Durin
 			return Output;
 		}
 
-		auto MakeMetalOutput() -> FShaderCompilerOutput
+		auto MakeMetalOutput() -> FShaderCompilerResult
 		{
 			auto Output = MakeOutput();
 			for (auto& Stage : Output.CompiledShaders)
 			{
 				FShaderCodeBuilder Shader;
-				Shader.SourceEntryPoint = Stage->SourceEntryPoint;
-				Shader.Frequency = Stage->Frequency;
+				Shader.SourceEntryPoint = Stage.GetShaderCode()->SourceEntryPoint;
+				Shader.Frequency = Stage.GetShaderCode()->Frequency;
 				Shader.Target = MetalLibraryShaderTarget;
 				Shader.CodeFormat = EShaderCodeFormat::MetalLibrary;
 				Shader.BinaryEntryPoint = "main0";
@@ -82,10 +82,10 @@ namespace Durin
 				Shader.Code = FSharedByteBuffer::Take(std::move(Library));
 
 				auto Map = ShaderFormat::BuildMetalBindingMap(Shader.Frequency, Shader.Reflection.ResourceBindings);
-				if (!Map) return FShaderCompilerOutput::Failure("Metal shader binding remap exceeds or conflicts with native slots");
+				if (!Map) return FShaderCompilerResult::Failure("Metal shader binding remap exceeds or conflicts with native slots");
 				Shader.PlatformData = ShaderFormat::EncodeMetalMetadata(Shader.Frequency,
 					{std::move(Map->Bindings), Map->Identity}).value();
-				Stage = ShaderFormat::FinalizeShaderCode(std::move(Shader)).value();
+				Stage = FShaderCompilerOutput::Finalize(std::move(Shader)).value();
 			}
 			return Output;
 		}
@@ -145,7 +145,7 @@ namespace Durin
 		Durin::FByteBuffer Second;
 		FShaderOperationResult Error;
 		ASSERT_TRUE((Error = EncodeShaderCookedLibrary(EShaderTargetPlatform::Win64, EShaderTargetProfile::Game, std::span(&Record, 1), First))) << std::string(Error.error());
-		const auto& Stage = Record.Output.CompiledShaders.front();
+		const auto& Stage = Record.Output.CompiledShaders.front().GetShaderCode();
 		const FMaterialShaderCodeTable MaterialStages{{Stage.GetCodeHash(), Stage.GetCode()}};
 		ASSERT_TRUE((Error = EncodeShaderCookedLibrary(EShaderTargetPlatform::Win64, EShaderTargetProfile::Game,
 			std::span(&Record, 1), Second, MaterialStages))) << Error.error();
@@ -162,10 +162,10 @@ namespace Durin
 		ASSERT_EQ(Loaded.size(), 2u);
 		EXPECT_EQ(Loaded[0]->SourceEntryPoint, "FragmentMain");
 		EXPECT_EQ(Loaded[0]->Reflection.ResourceBindings,
-			Record.Output.CompiledShaders[0]->Reflection.ResourceBindings);
+			Record.Output.CompiledShaders[0].GetShaderCode()->Reflection.ResourceBindings);
 		EXPECT_EQ(Loaded[1]->SourceEntryPoint, "VertexMain");
 		EXPECT_TRUE(std::ranges::equal(Library.LoadShaderCode(Loaded[0].GetCodeHash()).GetBytes(),
-			Record.Output.CompiledShaders[0].GetCode().GetBytes()));
+			Record.Output.CompiledShaders[0].GetShaderCode().GetCode().GetBytes()));
 	}
 
 
@@ -196,7 +196,7 @@ namespace Durin
 		EXPECT_FALSE((Error = Testing::OpenShaderLibrary(Bytes, EShaderTargetPlatform::Win64, EShaderTargetProfile::EditorValidation, {}, Library)));
 		const FShaderRuntimeRequest Missing = MakeRequest("Tests.Missing");
 		EXPECT_FALSE((Error = Testing::OpenShaderLibrary(Bytes, EShaderTargetPlatform::Win64, EShaderTargetProfile::Game, std::span(&Missing, 1), Library)));
-		const auto& Stage = Record.Output.CompiledShaders.front();
+		const auto& Stage = Record.Output.CompiledShaders.front().GetShaderCode();
 		auto Range = std::ranges::search(Bytes, Stage.GetCode().GetBytes());
 		ASSERT_FALSE(Range.empty());
 		*Range.begin() ^= std::byte{1};
@@ -242,8 +242,8 @@ namespace Durin
 		EXPECT_EQ(Loaded[0].GetCodeFormat(), EShaderCodeFormat::MetalLibrary);
 		EXPECT_EQ(Loaded[0]->BinaryEntryPoint, "main0");
 		EXPECT_EQ(ShaderFormat::DecodeMetalMetadata(Loaded[0]->Frequency, Loaded[0]->PlatformData.GetBytes())->Identity,
-			ShaderFormat::DecodeMetalMetadata(Output.CompiledShaders[0]->Frequency, Output.CompiledShaders[0]->PlatformData.GetBytes())->Identity);
-		EXPECT_TRUE(std::ranges::equal(Library.LoadShaderCode(Loaded[0].GetCodeHash()), Output.CompiledShaders[0].GetCode()));
+			ShaderFormat::DecodeMetalMetadata(Output.CompiledShaders[0].GetShaderCode()->Frequency, Output.CompiledShaders[0].GetShaderCode()->PlatformData.GetBytes())->Identity);
+		EXPECT_TRUE(std::ranges::equal(Library.LoadShaderCode(Loaded[0].GetCodeHash()), Output.CompiledShaders[0].GetShaderCode().GetCode()));
 		EXPECT_FALSE((Error = Testing::OpenShaderLibrary(Bytes, EShaderTargetPlatform::Win64,
 			EShaderTargetProfile::Game, {}, Library)));
 		auto WrongOutput = MakeOutput();

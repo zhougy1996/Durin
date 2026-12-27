@@ -3,6 +3,7 @@
 #include "Shader/ShaderCompiledOutput.h"
 
 #include "Hash/XxHash.h"
+#include "Hash/CanonicalHash.h"
 #include "Serialization/BinaryFormat.h"
 
 namespace Durin::ShaderCompiledOutput
@@ -46,6 +47,89 @@ namespace Durin::ShaderCompiledOutput
 			return true;
 		}
 
+		auto WriteInterface(FBinaryWriter& Writer, const FShaderCode& Shader) -> FShaderOperationResult
+		{
+			Writer.WriteU32(static_cast<uint32>(
+				Shader->Reflection.ResourceBindings.size()));
+			for (const FShaderResourceBinding& Binding
+				: Shader->Reflection.ResourceBindings)
+			{
+				const uint32 Flags = static_cast<uint32>(Binding.StageFlags);
+				const uint32 Type = static_cast<uint32>(Binding.Type);
+				if (Binding.Name.size() > GMaximumStringBytes)
+					return std::unexpected(std::string("Shader payload resource reflection is invalid."));
+				Writer.WriteString(Binding.Name);
+				Writer.WriteU32(Flags);
+				Writer.WriteU32(Binding.SetIndex);
+				Writer.WriteU32(Binding.BindingIndex);
+				Writer.WriteU32(Type);
+				Writer.WriteU32(Binding.ArraySize);
+				Writer.WriteU32(static_cast<uint32>(Binding.ResourceShape)); Writer.WriteU32(Binding.ConstantBufferSize);
+				Writer.WriteU32(uint32(Binding.StaticUniform.Slot)); Writer.WriteU32(Binding.StaticUniform.ResourceIndex);
+				Writer.WriteU32(static_cast<uint32>(Binding.ConstantMembers.size()));
+				for (const auto& M : Binding.ConstantMembers) {
+					Writer.WriteString(M.Name); Writer.WriteU32(M.Offset); Writer.WriteU32(M.Size);
+				}
+			}
+			Writer.WriteU32(Shader->PlatformDataVersion);
+			Writer.WriteU64(Shader->PlatformData.GetSize());
+			Writer.WriteBytes(Shader->PlatformData.GetBytes());
+			Writer.WriteU64(Shader.GetShaderIdentity().HashLow); Writer.WriteU64(Shader.GetShaderIdentity().HashHigh);
+			return {};
+		}
+
+		auto ReadInterface(FBinaryReader& Reader, FShaderCodeBuilder& Shader,
+			auto&& OnBinding) -> std::expected<FXxHash128, std::string>
+		{
+			uint32 BindingCount = 0;
+			if (!Reader.ReadU32(BindingCount)
+				|| BindingCount > GMaximumReflectionEntries)
+				return std::unexpected(std::string("Shader payload binding count is invalid."));
+			Shader.Reflection.ResourceBindings.reserve(BindingCount);
+			for (uint32 BindingIndex = 0; BindingIndex < BindingCount;
+				++BindingIndex)
+			{
+				FShaderResourceBinding Binding;
+				uint32 Flags = 0;
+				uint32 Type = 0;
+				if (!Reader.ReadString(Binding.Name, GMaximumStringBytes)
+					|| !Reader.ReadU32(Flags)
+					|| !Reader.ReadU32(Binding.SetIndex)
+					|| !Reader.ReadU32(Binding.BindingIndex)
+					|| !Reader.ReadU32(Type)
+					|| !Reader.ReadU32(Binding.ArraySize)
+					|| !IsValidStageFlags(Flags)
+					|| !IsValidBindingType(Type))
+					return std::unexpected(std::string("Shader payload resource reflection is invalid."));
+				Binding.StageFlags = static_cast<EShaderStageFlags>(Flags);
+				Binding.Type = static_cast<ERHIBindingType>(Type);
+				uint32 StaticSlot = 0, Shape = 0, Count = 0;
+				if (!Reader.ReadU32(Shape) || !IsValidReflectedShape(Binding.Type, Shape)
+					|| !Reader.ReadU32(Binding.ConstantBufferSize)
+					|| !Reader.ReadU32(StaticSlot) || StaticSlot > uint32(ERHIUniformBufferStaticSlot::Count)
+					|| !Reader.ReadU32(Binding.StaticUniform.ResourceIndex) || Binding.ConstantBufferSize > 16 * 1024 * 1024
+					|| !Reader.ReadU32(Count) || Count > 2048) return std::unexpected("Invalid reflected resource shape or constant layout");
+				Binding.StaticUniform.Slot = ERHIUniformBufferStaticSlot(StaticSlot);
+				Binding.ResourceShape = static_cast<EShaderResourceShape>(Shape);
+				for (uint32 I = 0; I < Count; ++I) {
+					FShaderConstantMember M;
+					if (!Reader.ReadString(M.Name, 256) || !Reader.ReadU32(M.Offset) || !Reader.ReadU32(M.Size)
+						|| M.Offset > Binding.ConstantBufferSize || M.Size > Binding.ConstantBufferSize - M.Offset)
+						return std::unexpected("Invalid reflected constant member");
+					Binding.ConstantMembers.push_back(std::move(M));
+				}
+				if (auto Result = OnBinding(Binding); !Result) return std::unexpected(Result.error());
+				Shader.Reflection.ResourceBindings.push_back(std::move(Binding));
+			}
+
+			uint64 MetadataSize = 0; FByteBuffer Metadata; FXxHash128 ShaderIdentity{};
+			if (!Reader.ReadU32(Shader.PlatformDataVersion) || !Reader.ReadU64(MetadataSize)
+				|| !Reader.ReadBytes(Metadata, MetadataSize, ShaderFormat::MaximumMetadataBytes)
+				|| !Reader.ReadU64(ShaderIdentity.HashLow) || !Reader.ReadU64(ShaderIdentity.HashHigh))
+				return std::unexpected(std::string("Shader payload resource reflection is invalid."));
+			Shader.PlatformData = FSharedByteBuffer::Take(std::move(Metadata));
+			return ShaderIdentity;
+		}
 	}
 
 	auto ReadTarget(FBinaryReader& Reader, FShaderTargetIdentity& Target) -> bool
@@ -61,7 +145,7 @@ namespace Durin::ShaderCompiledOutput
 	}
 	auto Encode(
 		const FShaderCompileOptions& Options,
-		const FShaderCompilerOutput& Output,
+		const FShaderCompilerResult& Output,
 		FByteBuffer& OutBytes, ECodeStorage Storage) -> FShaderOperationResult
 	{
 		OutBytes.clear();
@@ -78,7 +162,7 @@ namespace Durin::ShaderCompiledOutput
 		Writer.WriteU32(static_cast<uint32>(Output.CompiledShaders.size()));
 		for (size_t Index = 0; Index < Output.CompiledShaders.size(); ++Index)
 		{
-			const FShaderCode& Shader = Output.CompiledShaders[Index];
+			const FShaderCode& Shader = Output.CompiledShaders[Index].GetShaderCode();
 			if (!Shader || Shader.GetCode().IsEmpty() || Shader.GetTarget() != Options.Target
 				|| Shader->SourceEntryPoint != Options.EntryPoints[Index]
 				|| Shader->Frequency != Options.Frequencies[Index]
@@ -103,32 +187,11 @@ namespace Durin::ShaderCompiledOutput
 				Writer.WriteU64(static_cast<uint64>(Shader.GetCode().size()));
 				Writer.WriteBytes(Shader.GetCode());
 			}
-			Writer.WriteU32(static_cast<uint32>(
-				Shader->Reflection.ResourceBindings.size()));
-			for (const FShaderResourceBinding& Binding
-				: Shader->Reflection.ResourceBindings)
+			if (Storage == ECodeStorage::Inline)
 			{
-				const uint32 Flags = static_cast<uint32>(Binding.StageFlags);
-				const uint32 Type = static_cast<uint32>(Binding.Type);
-				if (Binding.Name.size() > GMaximumStringBytes)
-					return std::unexpected(std::string("Shader payload resource reflection is invalid."));
-				Writer.WriteString(Binding.Name);
-				Writer.WriteU32(Flags);
-				Writer.WriteU32(Binding.SetIndex);
-				Writer.WriteU32(Binding.BindingIndex);
-				Writer.WriteU32(Type);
-				Writer.WriteU32(Binding.ArraySize);
-                Writer.WriteU32(static_cast<uint32>(Binding.ResourceShape)); Writer.WriteU32(Binding.ConstantBufferSize);
-				Writer.WriteU32(uint32(Binding.StaticUniform.Slot)); Writer.WriteU32(Binding.StaticUniform.ResourceIndex);
-                Writer.WriteU32(static_cast<uint32>(Binding.ConstantMembers.size()));
-                for (const auto& M : Binding.ConstantMembers) {
-                    Writer.WriteString(M.Name); Writer.WriteU32(M.Offset); Writer.WriteU32(M.Size);
-                }
+				if (auto Result = Output.CompiledShaders[Index].WriteDescriptor(Writer); !Result) return Result;
 			}
-			Writer.WriteU32(Shader->PlatformDataVersion);
-			Writer.WriteU64(Shader->PlatformData.GetSize());
-			Writer.WriteBytes(Shader->PlatformData.GetBytes());
-			Writer.WriteU64(Shader.GetShaderIdentity().HashLow); Writer.WriteU64(Shader.GetShaderIdentity().HashHigh);
+			else if (auto Result = WriteInterface(Writer, Shader); !Result) return Result;
 		}
 		if (Writer.GetBytes().size() > MaximumValueBytes)
 			return std::unexpected(std::string("Shader payload exceeds its DDC value limit."));
@@ -136,11 +199,11 @@ namespace Durin::ShaderCompiledOutput
 		return {};
 	}
 
-	template<bool bInlineCode>
+	template<bool bInlineCode, typename TStage>
 	static auto DecodeStages(
 		FByteView Bytes,
 		const FShaderCompileOptions& Options,
-		std::vector<FShaderCode>& OutStages) -> FShaderOperationResult
+		std::vector<TStage>& OutStages) -> FShaderOperationResult
 	{
 		OutStages.clear();
 		if (Bytes.empty() || Bytes.size() > MaximumValueBytes
@@ -163,7 +226,7 @@ namespace Durin::ShaderCompiledOutput
 			|| EntryCount > MaximumEntryPoints)
 			return std::unexpected(std::string("Shader payload header is incompatible or malformed."));
 
-		std::vector<FShaderCode> Candidate;
+		std::vector<TStage> Candidate;
 		Candidate.reserve(EntryCount);
 		for (uint32 Index = 0; Index < EntryCount; ++Index)
 		{
@@ -198,57 +261,20 @@ namespace Durin::ShaderCompiledOutput
 				Shader.Code = FSharedByteBuffer::Take(std::move(Code));
 			}
 
-			uint32 BindingCount = 0;
-			if (!Reader.ReadU32(BindingCount)
-				|| BindingCount > GMaximumReflectionEntries)
-				return std::unexpected(std::string("Shader payload binding count is invalid."));
-			Shader.Reflection.ResourceBindings.reserve(BindingCount);
-			for (uint32 BindingIndex = 0; BindingIndex < BindingCount;
-				++BindingIndex)
+			if constexpr (bInlineCode)
 			{
-				FShaderResourceBinding Binding;
-				uint32 Flags = 0;
-				uint32 Type = 0;
-				if (!Reader.ReadString(Binding.Name, GMaximumStringBytes)
-					|| !Reader.ReadU32(Flags)
-					|| !Reader.ReadU32(Binding.SetIndex)
-					|| !Reader.ReadU32(Binding.BindingIndex)
-					|| !Reader.ReadU32(Type)
-					|| !Reader.ReadU32(Binding.ArraySize)
-					|| !IsValidStageFlags(Flags)
-					|| !IsValidBindingType(Type))
-					return std::unexpected(std::string("Shader payload resource reflection is invalid."));
-				Binding.StageFlags = static_cast<EShaderStageFlags>(Flags);
-				Binding.Type = static_cast<ERHIBindingType>(Type);
-                uint32 StaticSlot = 0, Shape = 0, Count = 0;
-                if (!Reader.ReadU32(Shape) || !IsValidReflectedShape(Binding.Type, Shape)
-                    || !Reader.ReadU32(Binding.ConstantBufferSize)
-					|| !Reader.ReadU32(StaticSlot) || StaticSlot > uint32(ERHIUniformBufferStaticSlot::Count)
-					|| !Reader.ReadU32(Binding.StaticUniform.ResourceIndex) || Binding.ConstantBufferSize > 16 * 1024 * 1024
-                    || !Reader.ReadU32(Count) || Count > 2048) return std::unexpected("Invalid reflected resource shape or constant layout");
-                Binding.StaticUniform.Slot = ERHIUniformBufferStaticSlot(StaticSlot);
-				Binding.ResourceShape = static_cast<EShaderResourceShape>(Shape);
-                for (uint32 I = 0; I < Count; ++I) {
-                    FShaderConstantMember M;
-                    if (!Reader.ReadString(M.Name, 256) || !Reader.ReadU32(M.Offset) || !Reader.ReadU32(M.Size)
-                        || M.Offset > Binding.ConstantBufferSize || M.Size > Binding.ConstantBufferSize - M.Offset)
-                        return std::unexpected("Invalid reflected constant member");
-                    Binding.ConstantMembers.push_back(std::move(M));
-                }
-				Shader.Reflection.ResourceBindings.push_back(std::move(Binding));
+				auto Stage = FShaderCompilerOutput::ReadDescriptor(Reader, std::move(Shader), {HashLow, HashHigh});
+				if (!Stage) return std::unexpected(Stage.error());
+				Candidate.push_back(std::move(*Stage));
 			}
-
-			uint64 MetadataSize = 0; FByteBuffer Metadata; FXxHash128 ShaderIdentity{};
-			if (!Reader.ReadU32(Shader.PlatformDataVersion) || !Reader.ReadU64(MetadataSize)
-				|| !Reader.ReadBytes(Metadata, MetadataSize, ShaderFormat::MaximumMetadataBytes)
-				|| !Reader.ReadU64(ShaderIdentity.HashLow) || !Reader.ReadU64(ShaderIdentity.HashHigh))
-				return std::unexpected(std::string("Shader payload resource reflection is invalid."));
-			Shader.PlatformData = FSharedByteBuffer::Take(std::move(Metadata));
-			auto Stage = bInlineCode
-				? ShaderFormat::DecodeShaderCode(std::move(Shader), {HashLow, HashHigh}, ShaderIdentity)
-				: ShaderFormat::DecodeShaderMetadata(std::move(Shader), {HashLow, HashHigh}, ShaderIdentity);
-			if (!Stage) return std::unexpected(Stage.error());
-			Candidate.push_back(std::move(*Stage));
+			else
+			{
+				auto Identity = ReadInterface(Reader, Shader, [](const auto&) { return FShaderOperationResult{}; });
+				if (!Identity) return std::unexpected(Identity.error());
+				auto Stage = ShaderFormat::DecodeShaderMetadata(std::move(Shader), {HashLow, HashHigh}, *Identity);
+				if (!Stage) return std::unexpected(Stage.error());
+				Candidate.push_back(std::move(*Stage));
+			}
 		}
 		if (!Reader.IsAtEnd())
 			return std::unexpected(std::string("Shader payload contains trailing bytes."));
@@ -256,7 +282,7 @@ namespace Durin::ShaderCompiledOutput
 		return {};
 	}
 
-	auto Decode(FByteView Bytes, const FShaderCompileOptions& Options, FShaderCompilerOutput& OutOutput) -> FShaderOperationResult
+	auto Decode(FByteView Bytes, const FShaderCompileOptions& Options, FShaderCompilerResult& OutOutput) -> FShaderOperationResult
 	{
 		OutOutput = {};
 		auto Result = DecodeStages<true>(Bytes, Options, OutOutput.CompiledShaders);
@@ -267,5 +293,74 @@ namespace Durin::ShaderCompiledOutput
 	auto DecodeMetadata(FByteView Bytes, const FShaderCompileOptions& Options, std::vector<FShaderCode>& OutStages) -> FShaderOperationResult
 	{
 		return DecodeStages<false>(Bytes, Options, OutStages);
+	}
+}
+
+namespace Durin
+{
+	FShaderCompilerOutput::FShaderCompilerOutput(FShaderCode Code, std::shared_ptr<const FShaderParameterMap> Map)
+		: Shader(std::move(Code)), Parameters(std::move(Map))
+	{
+		FXxHash128Builder Hash;
+		UpdateCanonicalHash(Hash, Shader.GetCodeHash());
+		UpdateCanonicalHash(Hash, Shader.GetTarget().OutputFormat);
+		UpdateCanonicalHash(Hash, Shader->Frequency);
+		UpdateCanonicalHashString(Hash, Shader->SourceEntryPoint);
+		UpdateCanonicalHash(Hash, uint32(Parameters->GetParameterAllocations().size()));
+		for (const auto& [Name, Allocation] : Parameters->GetParameterAllocations())
+		{
+			UpdateCanonicalHashString(Hash, Name);
+			UpdateCanonicalHash(Hash, Allocation.SetIndex);
+			UpdateCanonicalHash(Hash, Allocation.BaseIndex);
+			UpdateCanonicalHash(Hash, Allocation.Size);
+			UpdateCanonicalHash(Hash, Allocation.Type);
+		}
+		OutputHash = Hash.Finalize();
+	}
+
+	auto FShaderCompilerOutput::Finalize(FShaderCodeBuilder Input)
+		-> std::expected<FShaderCompilerOutput, std::string>
+	{
+		if (Input.SourceEntryPoint.empty()) return std::unexpected("Missing shader entry point");
+		auto Map = FShaderParameterMap::FromReflection(Input.Reflection);
+		if (!Map) return std::unexpected(Map.error());
+		auto Stage = ShaderFormat::FinalizeShaderCode(std::move(Input));
+		if (!Stage) return std::unexpected(Stage.error());
+		return FShaderCompilerOutput(std::move(*Stage), std::make_shared<const FShaderParameterMap>(std::move(*Map)));
+	}
+
+	auto FShaderCompilerOutput::FinalizeMetalLibrary(FSharedByteBuffer Library) const
+		-> std::expected<FShaderCompilerOutput, std::string>
+	{
+		auto Stage = ShaderFormat::FinalizeMetalLibrary(Shader, std::move(Library));
+		if (!Stage) return std::unexpected(Stage.error());
+		return FShaderCompilerOutput(std::move(*Stage), Parameters);
+	}
+
+	auto FShaderCompilerOutput::WriteDescriptor(FBinaryWriter& Writer) const -> FShaderOperationResult
+	{
+		if (auto Result = ShaderCompiledOutput::WriteInterface(Writer, Shader); !Result) return Result;
+		Writer.WriteU64(OutputHash.HashLow);
+		Writer.WriteU64(OutputHash.HashHigh);
+		if (Writer.HasError()) return std::unexpected("Shader output exceeds the descriptor limit");
+		return {};
+	}
+
+	auto FShaderCompilerOutput::ReadDescriptor(FBinaryReader& Reader, FShaderCodeBuilder Input, FXxHash128 CodeHash)
+		-> std::expected<FShaderCompilerOutput, std::string>
+	{
+		auto Map = std::make_shared<FShaderParameterMap>();
+		auto Identity = ShaderCompiledOutput::ReadInterface(Reader, Input, [&](const auto& Binding) {
+			return Map->AddParameterAllocation(Binding);
+		});
+		if (!Identity) return std::unexpected(Identity.error());
+		FXxHash128 Expected;
+		if (!Reader.ReadU64(Expected.HashLow) || !Reader.ReadU64(Expected.HashHigh))
+			return std::unexpected("Missing shader output hash");
+		auto Stage = ShaderFormat::DecodeShaderCode(std::move(Input), CodeHash, *Identity);
+		if (!Stage) return std::unexpected(Stage.error());
+		FShaderCompilerOutput Output(std::move(*Stage), std::move(Map));
+		if (Output.OutputHash != Expected) return std::unexpected("Shader output hash mismatch");
+		return Output;
 	}
 }

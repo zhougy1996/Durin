@@ -4,14 +4,14 @@
 
 namespace Durin
 {
-	auto FShaderCompilerOutput::GetRetainedSize() const -> uint64
+	auto FShaderCompilerResult::GetRetainedSize() const -> uint64
 	{
-		uint64 Bytes = sizeof(*this) + CompiledShaders.capacity() * sizeof(FShaderCode);
+		uint64 Bytes = sizeof(*this) + CompiledShaders.capacity() * sizeof(FShaderCompilerOutput);
 		Bytes += Errors.capacity() * sizeof(FShaderCompilerError);
 		for (const auto& Error : Errors) Bytes += Error.ErrorVirtualFilePath.capacity() + Error.ErrorLineString.capacity()
 			+ Error.StrippedErrorMessage.capacity() + Error.HighlightedLine.capacity() + Error.HighlightedLineMarker.capacity();
 		for (const auto& Shader : CompiledShaders)
-			if (Shader) Bytes += Shader.GetCode().GetRetainedCapacityBytes() + Shader->GetRetainedSize();
+			Bytes += Shader.GetParameterMap().GetRetainedSize() + Shader.GetShaderCode().GetCode().GetRetainedCapacityBytes() + Shader.GetShaderCode()->GetRetainedSize();
 		return Bytes;
 	}
 
@@ -29,7 +29,7 @@ namespace Durin
 		return true;
 	}
 
-	auto FShaderCompilerOutput::AddDiagnostics(std::string_view Messages) -> void
+	auto FShaderCompilerResult::AddDiagnostics(std::string_view Messages) -> void
 	{
 		while (!Messages.empty() && Errors.size() < ShaderCompilerMaxDiagnostics) {
 			const auto End = Messages.find('\n');

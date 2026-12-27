@@ -50,8 +50,8 @@ namespace Durin::VulkanRHI
 				auto CreateShader = [](const FShaderCode& Shader) {
 					return GDynamicRHI->RHICreateShader(Shader);
 				};
-				auto Vertex = CreateShader(Compiled.CompiledShaders[0]);
-				auto Fragment = CreateShader(Compiled.CompiledShaders[1]);
+				auto Vertex = CreateShader(Compiled.CompiledShaders[0].GetShaderCode());
+				auto Fragment = CreateShader(Compiled.CompiledShaders[1].GetShaderCode());
 				auto Declaration = GDynamicRHI->RHICreateVertexDeclaration({});
 				ASSERT_TRUE(Vertex && Fragment && Declaration);
 				FRHIRenderTargetLayout Layout;
@@ -157,7 +157,7 @@ namespace Durin::VulkanRHI
 				else
 				{
 					// A renders the offset array. B reads A through a view even if B translates first.
-					auto Reader = CreateShader(Sample.CompiledShaders[0]);
+					auto Reader = CreateShader(Sample.CompiledShaders[0].GetShaderCode());
 					Initializer.BoundShaders.FragmentShader = Reader;
 					auto ReadPipeline = GDynamicRHI->RHICreateGraphicsPipelineState("SampleDynamicColors", Initializer);
 					auto View = Commands.CreateShaderResourceView(Target, FRHIViewDesc::CreateTextureSRV());
@@ -239,7 +239,7 @@ namespace Durin::VulkanRHI
 			auto& Commands = FRHICommandListImmediate::Get();
 			{
 				auto CreateShader = [&](uint32 Index) {
-					const auto& Shader = Compiled.CompiledShaders[Index];
+					const auto& Shader = Compiled.CompiledShaders[Index].GetShaderCode();
 
 					return GDynamicRHI->RHICreateShader(Shader);
 				};
@@ -557,7 +557,7 @@ namespace Durin::VulkanRHI
 		CompileOptions.Frequencies = {
 			EShaderFrequency::Vertex, EShaderFrequency::Fragment};
 		FSlangShaderCompiler Compiler;
-		const FShaderCompilerOutput CompileOutput =
+		const FShaderCompilerResult CompileOutput =
 			Compiler.Compile(ShaderPath.string(), CompileOptions);
 		ASSERT_TRUE(CompileOutput) << FormatShaderCompilerErrors(CompileOutput.Errors);
 		ASSERT_EQ(CompileOutput.CompiledShaders.size(), 2u);
@@ -574,9 +574,9 @@ namespace Durin::VulkanRHI
 				FRHICommandListImmediate& Commands = FRHICommandListImmediate::Get();
 
 				FShaderRHIRef VertexShader = GDynamicRHI->RHICreateShader(
-					CompileOutput.CompiledShaders[0]);
+					CompileOutput.CompiledShaders[0].GetShaderCode());
 				FShaderRHIRef FragmentShader = GDynamicRHI->RHICreateShader(
-					CompileOutput.CompiledShaders[1]);
+					CompileOutput.CompiledShaders[1].GetShaderCode());
 				FVertexDeclarationRHIRef VertexDeclaration =
 					GDynamicRHI->RHICreateVertexDeclaration({});
 				ASSERT_TRUE(VertexShader && FragmentShader && VertexDeclaration);

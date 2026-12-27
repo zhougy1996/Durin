@@ -400,9 +400,9 @@ namespace Durin::VulkanRHI
 		ASSERT_EQ(Graphics.CompiledShaders.size(), 2u);
 		ASSERT_EQ(Compute.CompiledShaders.size(), 1u);
 		Testing::RunOnRHIRenderingThreadForTests([&] {
-			auto Vertex = GDynamicRHI->RHICreateShader(Graphics.CompiledShaders[0]);
-			auto Fragment = GDynamicRHI->RHICreateShader(Graphics.CompiledShaders[1]);
-			auto Shader = GDynamicRHI->RHICreateShader(Compute.CompiledShaders[0]);
+			auto Vertex = GDynamicRHI->RHICreateShader(Graphics.CompiledShaders[0].GetShaderCode());
+			auto Fragment = GDynamicRHI->RHICreateShader(Graphics.CompiledShaders[1].GetShaderCode());
+			auto Shader = GDynamicRHI->RHICreateShader(Compute.CompiledShaders[0].GetShaderCode());
 			auto Declaration = GDynamicRHI->RHICreateVertexDeclaration({});
 			ASSERT_TRUE(Vertex && Fragment && Shader && Declaration);
 			FGraphicsPipelineStateInitializer Raster;

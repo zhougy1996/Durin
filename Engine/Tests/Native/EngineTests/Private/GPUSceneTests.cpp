@@ -460,11 +460,12 @@ namespace
 		static const FShaderType Vertex("RecordingVertex", "/Test/Recording", EShaderFrequency::Vertex, "main");
 		static const FShaderType Fragment("RecordingFragment", "/Test/Recording", EShaderFrequency::Fragment, "main");
 		const std::array Types{&Vertex, &Fragment};
-		FShaderCompilerOutput Output{.Status = EShaderBuildStatus::Ok};
+		std::vector<FShaderCode> Stages;
 		for (const auto* Type : Types)
-			Output.CompiledShaders.push_back(Testing::MakeTestShaderCode(Type->GetFrequency(), {uint32(Type->GetFrequency()), 0}));
+			Stages.push_back(Testing::MakeTestShaderCode(Type->GetFrequency(), {uint32(Type->GetFrequency()), 0}));
 		FShaderMapBase Map;
-		require(Map.Initialize(Types, Output, VulkanShaderTarget));
+		const std::array Entries{FShaderMapEntry{{&Vertex}, 0}, FShaderMapEntry{{&Fragment}, 1}};
+		require(Map.InitializeContent(Entries, std::move(Stages), VulkanShaderTarget));
 		return Map.GetResourceRef();
 	}
 

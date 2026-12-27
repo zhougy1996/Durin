@@ -11,7 +11,7 @@
 namespace Durin
 {
 	class FShaderType;
-	inline constexpr uint32 ShaderCookedLibrarySchemaVersion = 17;
+	inline constexpr uint32 ShaderCookedLibrarySchemaVersion = 18;
 	inline constexpr std::string_view ShaderCookedLibraryRelativePath =
 		"Shaders/ShaderLibrary.dslb";
 
@@ -124,7 +124,7 @@ namespace Durin
 	{
 		FShaderRuntimeRequest Request;
 		FXxHash128 ProductionIdentity;
-		FShaderCompilerOutput Output;
+		FShaderCompilerResult Output;
 	};
 
 	using FMaterialShaderCodeTable = std::map<FXxHash128, FSharedByteBuffer>;

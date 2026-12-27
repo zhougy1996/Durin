@@ -89,7 +89,7 @@ namespace Durin
 		auto GetEntryPoint() const -> std::string_view { return EntryPoint; }
 		auto GetDebugName() const -> std::string_view { return DebugName; }
 		RENDERCORE_API auto GetParameterSchema() const -> std::expected<const FShaderParameterSchema*, std::string>;
-		RENDERCORE_API auto BindParameters(const FShaderParameterMap& Map) const
+		RENDERCORE_API auto BindParameters(const FShaderCompilerOutput& Output) const
 			-> std::expected<FShaderBindingContent, std::string>;
 		RENDERCORE_API auto ResolveParameters(const FShaderBindingContent& Content) const
 			-> std::expected<FShaderParameterBindings, std::string>;
@@ -111,8 +111,10 @@ namespace Durin
 
 	private:
 		friend class FShaderMapBase;
+		auto BindParameters(const FShaderParameterMap& Map, const FShaderReflectionData& Facts) const
+			-> std::expected<FShaderBindingContent, std::string>;
 		auto CreateShaderInstance(FShaderMapBase& ShaderMap, uint32 ResourceIndex, uint32 PermutationId,
-			const FVertexFactoryType* FactoryType) const
+			const FVertexFactoryType* FactoryType, const FShaderCompilerOutput* Output) const
 			-> std::expected<std::unique_ptr<FShader>, std::string>;
 		const FVertexFactoryType* BoundFactory = nullptr;
 		std::unique_ptr<const FShaderParameterSchema> ParameterSchema;
@@ -627,7 +629,7 @@ namespace Durin
 
 		RENDERCORE_API auto Initialize(
 			std::span<const FShaderType* const> ShaderTypes,
-			const FShaderCompilerOutput& Output,
+			const FShaderCompilerResult& Output,
 			const FShaderTargetIdentity& Target) -> FShaderOperationResult;
 		// Content can span unrelated passes. Only selected stages share a pipeline layout.
 		RENDERCORE_API auto InitializeContent(std::span<const FShaderMapEntry> Entries,
@@ -645,7 +647,8 @@ namespace Durin
 		RENDERCORE_API auto Reset() -> void;
 
 	private:
-		auto CreateShaders(std::span<const FShaderMapEntry> Entries) -> FShaderOperationResult;
+		auto CreateShaders(std::span<const FShaderMapEntry> Entries,
+			std::span<const FShaderCompilerOutput> Outputs = {}) -> FShaderOperationResult;
 		std::shared_ptr<FShaderMapResource> Resource;
 		FShaderMapContent Content;
 		std::map<const FVertexFactoryType*, FShaderMapContent> MeshShaderMaps;

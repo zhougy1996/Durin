@@ -4,7 +4,7 @@ Summary: Define registration, atomic map publication, typed lookup, reload recov
 
 Modules: Engine, RenderCore, Renderer, ShaderFormat
 
-Last reviewed: 2026-12-27
+Last reviewed: 2026-12-28
 
 ## Category and Ownership
 
@@ -61,8 +61,9 @@ and atomic publication are shared after that data selection.
 
 Registered direct, prepared and Cook requests apply the same
 [parameter allocation policy](ShaderParameters.md#detached-semantic-schemas-and-allocation-candidates).
-Each shader instance admits its own semantic schema against the final reflected
-stage product and caches the resulting binding records. Shared parameter owners
+Each authored shader instance binds its registered fields against the matching
+entry's immutable compiler map. Shape and constant-layout checks use the
+entry's compiler facts. Shared parameter owners
 share names and types, not descriptor coordinates. Editor-only finite programs
 remain excluded from Game inventory; cooked initialization performs the same
 admission and layout construction without source compilation.
@@ -71,7 +72,7 @@ Compiled stages retain immutable code and opaque, versioned target metadata.
 ShaderFormat validates reflected bindings directly and owns the Metal metadata
 codec. ShaderBuild assigns stage spaces during compilation. RenderCore
 allocates no native slots.
-DSHD v14, shared compiler output v15, and DSLB v17 preserve those bytes.
+DSHD v15, shared compiler output v16, and DSLB v18 preserve those bytes.
 ShaderFormat publishes complete identity for the final compiler output and
 verifies it when external data is read. The identity covers target
 settings, format version, stage/group size, binary entry point, code, logical
@@ -109,8 +110,8 @@ Repeated submission, including after cancellation, does not start duplicate work
 
 Fixed aggregate Shader admission thresholds no longer reject requests. Existing
 execution windows and Task scheduling control execution; single-request source and output limits remain
-validated. Failed dispatch and invalid inputs arrive through `FShaderCompilerOutput`;
-submission after shutdown or owner retirement completes as canceled. Callbacks run
+validated. Failed dispatch and invalid inputs arrive through `FShaderCompilerResult`.
+Submission after shutdown or owner retirement completes as canceled. Callbacks run
 outside state locks, may run synchronously during submission or cancellation, and
 finish once. Waits from callbacks return `WouldBlock`. ShaderBuild retains source,
 cache and compiler ownership without depending on Engine.

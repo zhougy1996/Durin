@@ -19,7 +19,7 @@ namespace Durin
 		std::vector<const FShaderType*> Types;
 		FShaderCompileOptions Options;
 		mutable std::mutex Mutex;
-		std::optional<FShaderCompilerOutput> Output;
+		std::optional<FShaderCompilerResult> Output;
 		FShaderBuildHandle Handle;
 		EShaderBuildPriority Priority = EShaderBuildPriority::Low;
 	};
@@ -85,7 +85,7 @@ namespace Durin
 					State->Priority = Priority;
 					State->Types.assign(Types.begin(), Types.end());
 					State->Handle = FShaderCompilingManager::Get().PrepareJobs(State->Options.VirtualShaderPath,
-						State->Options, {.Priority = Priority}, [Weak = std::weak_ptr(State)](FShaderCompilerOutput Output) {
+						State->Options, {.Priority = Priority}, [Weak = std::weak_ptr(State)](FShaderCompilerResult Output) {
 							if (const auto Owner = Weak.lock())
 							{
 								std::lock_guard ResultLock(Owner->Mutex);
@@ -216,10 +216,11 @@ namespace Durin
 			std::lock_guard Lock(Prepared->Mutex);
 			if (Prepared->Output && *Prepared->Output)
 			{
-				FShaderCompilerOutput Output{.Status = EShaderBuildStatus::Ok};
+				FShaderCompilerResult Output{.Status = EShaderBuildStatus::Ok};
 				for (const auto* Type : ShaderTypes)
 				{
-					auto Found = std::ranges::find_if(Prepared->Output->CompiledShaders, [Type](const auto& Code) {
+					auto Found = std::ranges::find_if(Prepared->Output->CompiledShaders, [Type](const auto& Stage) {
+						const auto& Code = Stage.GetShaderCode();
 						return Code->SourceEntryPoint == Type->GetEntryPoint() && Code->Frequency == Type->GetFrequency();
 					});
 					if (Found == Prepared->Output->CompiledShaders.end())
@@ -261,7 +262,7 @@ namespace Durin
 			Map.Reset();
 			return std::unexpected(std::string("ShaderBuild module is unavailable."));
 		}
-		FShaderCompilerOutput Output = FShaderCompilingManager::Get().CompileMountedSync(EffectiveCompileOptions.VirtualShaderPath, EffectiveCompileOptions);
+		FShaderCompilerResult Output = FShaderCompilingManager::Get().CompileMountedSync(EffectiveCompileOptions.VirtualShaderPath, EffectiveCompileOptions);
 		if (!Output)
 		{
 			Map.Reset();

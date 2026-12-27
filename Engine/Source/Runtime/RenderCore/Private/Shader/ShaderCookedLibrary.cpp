@@ -514,7 +514,7 @@ namespace Durin
 				static_cast<uint32>(Record.Request.Members.size());
 			Encoded.push_back(std::move(Item));
 			for (const auto& Stage : Record.Output.CompiledShaders)
-				Stages.try_emplace(Stage.GetCodeHash(), Stage.GetCode());
+				Stages.try_emplace(Stage.GetShaderCode().GetCodeHash(), Stage.GetShaderCode().GetCode());
 		}
 		if (Stages.size() > MaximumLibraryRecords - Records.size())
 			return std::unexpected("Too many shader code records.");

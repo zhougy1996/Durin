@@ -3,7 +3,7 @@
 Summary: Material geometry and Pass usages select an atomic required stage set whose compatible binaries share independently through ShaderBuild.
 Modules: Engine, RenderCore, Renderer, RHI, ShaderBuild
 
-Last reviewed: 2026-12-27
+Last reviewed: 2026-12-28
 
 ## Declared usages
 
@@ -99,6 +99,12 @@ The built-in geometry bits remain valid before Renderer registration. Registered
 contribute additional usage bits.
 
 ## Independent stage products
+
+Each material job contributes one entry to an ordered
+[`FShaderCompilerResult`](../Shaders/ShaderCache.md#results-and-diagnostics).
+The job group retains individual outputs until the group succeeds. Material
+assembly extracts each stage artifact into the corresponding selected variant.
+The map does not retain compiler allocation tables.
 
 The active translation owns the module and selected entry analysis. Published
 maps keep only runtime output, shader products, identities, dependencies and
@@ -419,7 +425,7 @@ inherited records without a stored program. Cooked publication transfers
 stage metadata to the shared map resource and discards the temporary stage
 records. Completeness follows the finalized slots and required variants.
 The runtime program inventory excludes material shader types. Library
-schema 17 requires rebuilding cooked packages together.
+schema 18 requires rebuilding cooked packages together.
 Reload replaces the publication as a unit. Retained selections keep their
 original map content alive through draw recording.
 

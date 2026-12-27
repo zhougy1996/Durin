@@ -82,7 +82,10 @@ reject the factory input. Logical instances may share one resource index.
 Factory draw fields live in the registered frequency's parameter class.
 Their host offsets belong to that class.
 
-`FShaderParameterMap` owns compiler locations. Admission rejects unknown/duplicate
+Each [compiler output](ShaderCache.md#results-and-diagnostics) owns its
+immutable `FShaderParameterMap`. Slang publication and cache decoding reject
+duplicate or empty names. Physical ShaderFormat input may be anonymous.
+Allocations carry no constant member lists and no mutable consumption state. Admission rejects unknown/duplicate
 resources or locations, missing required fields, incompatible kind/shape/array/
 stage, and declared constant-layout mismatches. Optional fields may be optimized
 out. Uniform ranges use the reflected uniform buffer type. Failure clears

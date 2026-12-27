@@ -19,13 +19,13 @@ namespace Durin::Testing
 {
 	static TTestEnvironments<FDerivedDataCacheEnvironment, FGameThreadTaskEnvironment, FAuthoredShaderEnvironment> Environments;
 
-	static auto DrawImGui(const FShaderCompilerOutput& Compiled) -> void
+	static auto DrawImGui(const FShaderCompilerResult& Compiled) -> void
 	{
 		auto& Commands = FRHICommandListImmediate::Get();
 		auto Vertex = GDynamicRHI->RHICreateShader(
-			Compiled.CompiledShaders[0]);
+			Compiled.CompiledShaders[0].GetShaderCode());
 		auto Fragment = GDynamicRHI->RHICreateShader(
-			Compiled.CompiledShaders[1]);
+			Compiled.CompiledShaders[1].GetShaderCode());
 		ASSERT_TRUE(Vertex);
 		ASSERT_TRUE(Fragment);
 		struct FImGuiVertex
@@ -113,7 +113,7 @@ namespace Durin::Testing
 			"AuthoredImGui", Initializer);
 		ASSERT_TRUE(Pipeline);
 		const auto Bind = [&](size_t Stage, std::string_view Name, FRHIResource* Resource) {
-			const auto& Bindings = Compiled.CompiledShaders[Stage]->Reflection.ResourceBindings;
+			const auto& Bindings = Compiled.CompiledShaders[Stage].GetShaderCode()->Reflection.ResourceBindings;
 			const auto Found = std::ranges::find(Bindings, Name, &FShaderResourceBinding::Name);
 			requiref(Found != Bindings.end(), "Missing ImGui resource");
 			return FRHIShaderParameterResource{.Resource = Resource, .SetIndex = Found->SetIndex,
@@ -156,13 +156,13 @@ namespace Durin::Testing
 		}
 	}
 
-	static auto DrawHitProxy(const FShaderCompilerOutput& Compiled) -> void
+	static auto DrawHitProxy(const FShaderCompilerResult& Compiled) -> void
 	{
 		auto& Commands = FRHICommandListImmediate::Get();
 		auto Vertex = GDynamicRHI->RHICreateShader(
-			Compiled.CompiledShaders[0]);
+			Compiled.CompiledShaders[0].GetShaderCode());
 		auto Fragment = GDynamicRHI->RHICreateShader(
-			Compiled.CompiledShaders[1]);
+			Compiled.CompiledShaders[1].GetShaderCode());
 		ASSERT_TRUE(Vertex);
 		ASSERT_TRUE(Fragment);
 		struct FHitVertex { float Position[4]; float Distance; };
@@ -220,10 +220,11 @@ namespace Durin::Testing
 		auto Pipeline = GDynamicRHI->RHICreateGraphicsPipelineState(
 			"AuthoredHitProxy", Initializer);
 		ASSERT_TRUE(Pipeline);
+		const auto& Binding = Compiled.CompiledShaders[1].GetShaderCode()->Reflection.ResourceBindings.front();
 		const std::array Parameters{FRHIShaderParameterResource{
 			.Resource = UniformView.GetReference(),
-			.SetIndex = Compiled.CompiledShaders[1]->Reflection.ResourceBindings.front().SetIndex,
-			.BindingIndex = Compiled.CompiledShaders[1]->Reflection.ResourceBindings.front().BindingIndex,
+			.SetIndex = Binding.SetIndex,
+			.BindingIndex = Binding.BindingIndex,
 			.Type = ERHIBindingType::UniformBuffer}};
 		const auto Signal = Commands.BeginGPUSubmission(
 			{.Queue = GDynamicRHI->RHIGetQueueCapabilities().Graphics});
@@ -260,7 +261,7 @@ namespace Durin::Testing
 	}
 
 	static auto QualifyShaderDraw(const FShaderTargetIdentity& Target, std::string_view Path,
-		void (*Draw)(const FShaderCompilerOutput&)) -> void
+		void (*Draw)(const FShaderCompilerResult&)) -> void
 	{
 		FShaderCompileOptions Options(Target);
 		Options.EntryPoints = {"VertexMain", "FragmentMain"};

@@ -39,7 +39,7 @@ namespace
 		const auto Output = FShaderCompilingManager::Get().CompileMountedSync(Path, Options);
 		ASSERT_TRUE(Output) << FormatShaderCompilerErrors(Output.Errors);
 		ASSERT_EQ(Output.CompiledShaders.size(), 1u);
-		const auto& Code = Output.CompiledShaders.front();
+		const auto& Code = Output.CompiledShaders.front().GetShaderCode();
 		const auto Map = ShaderFormat::DecodeMetalMetadata(Frequency, Code->PlatformData.GetBytes());
 		ASSERT_TRUE(Map);
 		for (const auto& Resource : Code->Reflection.ResourceBindings)

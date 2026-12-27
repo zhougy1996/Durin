@@ -130,8 +130,8 @@ namespace Durin
 		const auto Built = Builder.GetOrCompileGenerated(Request);
 		ASSERT_TRUE(Built) << FormatShaderCompilerErrors(Built.Errors);
 		ASSERT_EQ(Built.CompiledShaders.size(), 1);
-		EXPECT_EQ(Built.CompiledShaders[0].GetTarget(), MetalLibraryShaderTarget);
-		EXPECT_TRUE(ShaderFormat::ValidateMetalLibrary(Built.CompiledShaders[0].GetCode().GetBytes()));
+		EXPECT_EQ(Built.CompiledShaders[0].GetShaderCode().GetTarget(), MetalLibraryShaderTarget);
+		EXPECT_TRUE(ShaderFormat::ValidateMetalLibrary(Built.CompiledShaders[0].GetShaderCode().GetCode().GetBytes()));
 		{
 			const char* CurrentDeveloper = std::getenv("DEVELOPER_DIR");
 			struct FRestoreDeveloper
@@ -144,13 +144,13 @@ namespace Durin
 			const auto Unavailable = Builder.GetOrCompileGenerated(Request);
 			EXPECT_FALSE(Unavailable); EXPECT_TRUE(Unavailable.CompiledShaders.empty());
 			FShaderBuildRequestOptions CacheOptions{.bInlineExecution = true, .NativeProducerIdentity = *Producer, .bNativeCacheOnly = true};
-			std::optional<FShaderCompilerOutput> Replay;
+			std::optional<FShaderCompilerResult> Replay;
 			auto Replayed = Builder.CompileGenerated(Request, CacheOptions, [&](auto Result) { Replay = std::move(Result); });
 
 			EXPECT_EQ(Replayed.Wait(), EShaderBuildWaitResult::Completed);
 			ASSERT_TRUE(Replay); EXPECT_TRUE(*Replay) << FormatShaderCompilerErrors(Replay->Errors);
 			CacheOptions.NativeProducerIdentity += ";not-installed";
-			std::optional<FShaderCompilerOutput> Miss;
+			std::optional<FShaderCompilerResult> Miss;
 			auto Missing = Builder.CompileGenerated(Request, CacheOptions, [&](auto Result) { Miss = std::move(Result); });
 
 			EXPECT_EQ(Missing.Wait(), EShaderBuildWaitResult::Completed);
@@ -175,7 +175,7 @@ namespace Durin
 			First.RequestCancel();
 			auto Second = AsyncBuilder.CompileGenerated(Request, {}, [&](auto Result) {
 				EXPECT_TRUE(Result) << FormatShaderCompilerErrors(Result.Errors);
-				if (Result) EXPECT_EQ(Result.CompiledShaders.front().GetTarget(), MetalLibraryShaderTarget);
+				if (Result) EXPECT_EQ(Result.CompiledShaders.front().GetShaderCode().GetTarget(), MetalLibraryShaderTarget);
 				++Completed;
 			});
 
@@ -211,14 +211,14 @@ namespace Durin
 			FShaderCompileOptions Options(VulkanShaderTarget);
 			Options.EntryPoints = {"VertexMain"};
 			Options.Frequencies = {EShaderFrequency::Vertex};
-			std::array<FShaderCompilerOutput, BatchSize> Cold;
+			std::array<FShaderCompilerResult, BatchSize> Cold;
 			auto Builder = std::make_unique<FShaderBuilder>();
 			for (uint32 Mode = 0; Mode < 3; ++Mode)
 			{
 				// Destroy compiler/LRU state before measuring DDC. Keep that new
 				// builder for the third pass so memory hits are measured separately.
 				if (Mode == 1) Builder = std::make_unique<FShaderBuilder>();
-				std::array<FShaderCompilerOutput, BatchSize> Outputs;
+				std::array<FShaderCompilerResult, BatchSize> Outputs;
 				Testing::FQualificationAllocationSampler Allocations;
 				const auto Start = std::chrono::steady_clock::now();
 				for (uint32 Index = 0; Index < BatchSize; ++Index)
@@ -230,10 +230,10 @@ namespace Durin
 				{
 					ASSERT_TRUE(Outputs[Index]) << FormatShaderCompilerErrors(Outputs[Index].Errors);
 					ASSERT_EQ(Outputs[Index].CompiledShaders.size(), 1u);
-					const auto& Shader = Outputs[Index].CompiledShaders[0];
+					const auto& Shader = Outputs[Index].CompiledShaders[0].GetShaderCode();
 					ASSERT_TRUE(!Shader.GetCode().IsEmpty());
 					Bytes += Shader.GetCode().size();
-					if (Mode) EXPECT_EQ(Shader.GetCodeHash(), Cold[Index].CompiledShaders[0].GetCodeHash());
+					if (Mode) EXPECT_EQ(Shader.GetCodeHash(), Cold[Index].CompiledShaders[0].GetShaderCode().GetCodeHash());
 				}
 				if (!Mode)
 				{

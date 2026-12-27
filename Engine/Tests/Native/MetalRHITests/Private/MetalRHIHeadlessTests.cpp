@@ -113,7 +113,7 @@ TEST(FMetalRHIHeadlessTests, BinaryComputeWritesStorageInBothExecutionModes)
 		::Durin::Testing::RunOnRHIRenderingThreadForTests([&] {
 			auto& Commands = FRHICommandListImmediate::Get();
 			FMetalShaderCreationScope Creations;
-			auto Shader = GDynamicRHI->RHICreateShader(Built.CompiledShaders[0]);
+			auto Shader = GDynamicRHI->RHICreateShader(Built.CompiledShaders[0].GetShaderCode());
 			ASSERT_TRUE(Shader);
 			FComputePipelineStateInitializer Initializer;
 			Initializer.ComputeShader = Shader.GetReference();
@@ -126,7 +126,7 @@ TEST(FMetalRHIHeadlessTests, BinaryComputeWritesStorageInBothExecutionModes)
 			auto First = GDynamicRHI->RHICreateBuffer(Commands, Desc);
 			auto Second = GDynamicRHI->RHICreateBuffer(Commands, Desc);
 			ASSERT_TRUE(First && Second);
-			const auto& Binding = Built.CompiledShaders[0]->Reflection.ResourceBindings.front();
+			const auto& Binding = Built.CompiledShaders[0].GetShaderCode()->Reflection.ResourceBindings.front();
 			const auto Signal = Commands.BeginGPUSubmission({.Queue = GDynamicRHI->RHIGetQueueCapabilities().Graphics});
 			Commands.SwitchPipeline(ERHIPipeline::Graphics);
 			constexpr auto Write = ERHIAccess::ComputeShaderReadWrite;
@@ -293,7 +293,7 @@ TEST(FMetalRHIHeadlessTests, TypedBuffersAndLayeredMipsRoundTripThroughCompiledS
 				Commands.TransitionInternal({Samples.GetReference(), ERHIAccess::GraphicsShaderReadWrite, WriteAccess});
 				Commands.TransitionInternal({Cubes.GetReference(), FaceRange, ERHIAccess::Discard, WriteAccess});
 				Commands.TransitionInternal({Volume.GetReference(), VolumeRange, ERHIAccess::Discard, WriteAccess});
-				Dispatch(Commands, Writer.CompiledShaders.front(), 6, WriteViews);
+				Dispatch(Commands, Writer.CompiledShaders.front().GetShaderCode(), 6, WriteViews);
 				// A replacement binding must not redirect a dispatch already recorded.
 				auto Replacement = GDynamicRHI->RHICreateBuffer(Commands, FRHIBufferCreateDesc::Create("Replacement",
 					sizeof(Words), 4, EBufferUsageFlags::ShaderResource | EBufferUsageFlags::FormattedBuffer));
@@ -302,7 +302,7 @@ TEST(FMetalRHIHeadlessTests, TypedBuffersAndLayeredMipsRoundTripThroughCompiledS
 				OutputView = nullptr;
 				Commands.TransitionInternal({Cubes.GetReference(), FaceRange, WriteAccess, ReadAccess});
 				Commands.TransitionInternal({Volume.GetReference(), VolumeRange, WriteAccess, ReadAccess});
-				Dispatch(Commands, Reader.CompiledShaders.front(), 2, {{"Faces", FaceRead}, {"Cubes", CubeArray},
+				Dispatch(Commands, Reader.CompiledShaders.front().GetShaderCode(), 2, {{"Faces", FaceRead}, {"Cubes", CubeArray},
 					{"PointSampler", Sampler}, {"Volume", VolumeRead}, {"Samples", SampleView}});
 				Commands.EndGPUSubmission();
 				Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread, ERHISubmitFlags::SubmitToGPU);

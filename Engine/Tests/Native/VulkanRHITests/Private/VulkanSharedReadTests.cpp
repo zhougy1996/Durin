@@ -240,9 +240,9 @@ namespace Durin
 			ASSERT_TRUE(Compute) << FormatShaderCompilerErrors(Compute.Errors);
 			ASSERT_EQ(Graphics.CompiledShaders.size(), 2u);
 			ASSERT_EQ(Compute.CompiledShaders.size(), 1u);
-			const auto& VS = Graphics.CompiledShaders[0];
-			const auto& PS = Graphics.CompiledShaders[1];
-			const auto& CS = Compute.CompiledShaders[0];
+			const auto& VS = Graphics.CompiledShaders[0].GetShaderCode();
+			const auto& PS = Graphics.CompiledShaders[1].GetShaderCode();
+			const auto& CS = Compute.CompiledShaders[0].GetShaderCode();
 			Testing::FScopedEnvironmentVariable QueueOverride("DURIN_VULKAN_COMPUTE_QUEUE", Policy);
 			Testing::FScopedEnvironmentVariable SyncOverride("DURIN_VULKAN_SYNCHRONIZATION2", bSync2 ? "" : "off");
 			for (auto Mode : {ERHIExecutionMode::Inline, ERHIExecutionMode::Threaded})

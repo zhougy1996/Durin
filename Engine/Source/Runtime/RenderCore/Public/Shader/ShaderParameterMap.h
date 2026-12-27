@@ -16,9 +16,6 @@ namespace Durin
 		uint32 BaseIndex = 0;
 		uint32 Size = 1;
 		ERHIBindingType Type = ERHIBindingType::UniformBuffer;
-        EShaderResourceShape ResourceShape = EShaderResourceShape::Unknown;
-        uint32 ConstantBufferSize = 0;
-        std::vector<FShaderConstantMember> ConstantMembers;
 		auto operator==(const FParameterAllocation&) const -> bool = default;
 	};
 
@@ -27,15 +24,17 @@ namespace Durin
 	{
 	public:
 		using FAllocationTable = std::map<std::string, FParameterAllocation, std::less<>>;
-		RENDERCORE_API auto AddParameterAllocation(std::string_view Name, const FParameterAllocation& Allocation)
-			-> FShaderOperationResult;
+		RENDERCORE_API auto GetRetainedSize() const -> uint64;
 		RENDERCORE_API auto FindParameterAllocation(std::string_view Name) const -> const FParameterAllocation*;
 		auto ContainsParameterAllocation(std::string_view Name) const -> bool { return FindParameterAllocation(Name) != nullptr; }
 		auto GetParameterAllocations() const -> const FAllocationTable& { return ParameterMap; }
 		auto operator==(const FShaderParameterMap&) const -> bool = default;
-		RENDERCORE_API static auto FromReflection(const FShaderReflectionData& Reflection)
-			-> std::expected<FShaderParameterMap, std::string>;
 	private:
+		friend class FShaderCompilerOutput;
+		friend class FShaderType;
+		static auto FromReflection(const FShaderReflectionData& Reflection)
+			-> std::expected<FShaderParameterMap, std::string>;
+		auto AddParameterAllocation(const FShaderResourceBinding& Resource) -> FShaderOperationResult;
 		FAllocationTable ParameterMap;
 	};
 

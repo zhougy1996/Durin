@@ -8,7 +8,7 @@
 
 namespace Durin::Testing
 {
-	inline auto WriteShaderOutput(const FShaderCompileOptions& Options, const FShaderCompilerOutput& Product,
+	inline auto WriteShaderOutput(const FShaderCompileOptions& Options, const FShaderCompilerResult& Product,
 		DerivedData::IRequestOwner& Owner) -> DerivedData::FBuildOutput
 	{
 		using namespace DerivedData;
@@ -25,7 +25,7 @@ namespace Durin::Testing
 		return Output;
 	}
 
-	inline auto WriteShaderOutput(const FShaderCompileOptions& Options, const FShaderCompilerOutput& Product) -> DerivedData::FBuildOutput
+	inline auto WriteShaderOutput(const FShaderCompileOptions& Options, const FShaderCompilerResult& Product) -> DerivedData::FBuildOutput
 	{
 		DerivedData::FRequestOwner Owner;
 		return WriteShaderOutput(Options, Product, Owner);

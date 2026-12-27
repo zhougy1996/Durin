@@ -238,7 +238,7 @@ namespace Durin
 				}
 				FShaderVariantKey Variant; ShaderCompileUtilities::BuildVariantKey(Options->Value.VirtualShaderPath, Meta.SourceTreeSignature, Options->Value.Macros, Options->Value.CompilerEnvironment, Options->Value.Target, Variant);
 				if (Variant.Value != Input.Identity.Identity || Options->Value.CompilerEnvironment != Compiler->Environment)
-					return ShaderSharedOutput::SaveErrors(Context, FShaderCompilerOutput::Failure("Shader virtual dependency resolves to conflicting content.").Errors);
+					return ShaderSharedOutput::SaveErrors(Context, FShaderCompilerResult::Failure("Shader virtual dependency resolves to conflicting content.").Errors);
 				Options->Value.SourceArtifacts = std::make_shared<const FShaderSourceArtifacts>(std::move(Files), std::move(Options->Roots));
 				if (Context.IsCanceled()) return;
 				ShaderBuildPrivate::FScopedStageTrace::Record(ShaderBuildPrivate::EStageEvent::BackendCompile,

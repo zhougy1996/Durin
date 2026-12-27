@@ -117,16 +117,6 @@ namespace Durin
 		EXPECT_EQ(View->GetDesc().Buffer.Size, 32u);
 	}
 
-	TEST(ShaderParameterMap, RejectsDuplicateNamesLocationsAndZeroArrays)
-	{
-		FShaderParameterMap Map;
-		ASSERT_TRUE(Map.AddParameterAllocation("First", {0, 0, 1, ERHIBindingType::Texture}));
-		EXPECT_FALSE(Map.AddParameterAllocation("First", {0, 1, 1, ERHIBindingType::Texture}));
-		EXPECT_FALSE(Map.AddParameterAllocation("Other", {0, 0, 1, ERHIBindingType::Sampler}));
-		EXPECT_FALSE(Map.AddParameterAllocation("Zero", {0, 2, 0, ERHIBindingType::Texture}));
-		EXPECT_TRUE(Map.ContainsParameterAllocation("First"));
-		EXPECT_FALSE(Map.ContainsParameterAllocation("Other"));
-	}
 	TEST(ShaderParameterBindings, RelocatesCanonicalMembersInTargetOrderWithoutReflection)
 	{
 		using T = EShaderParameterType;
@@ -148,9 +138,16 @@ namespace Durin
 			FShaderReflectionData Reflection;
 			Reflection.ResourceBindings = {
 				{.Name = "Sampler", .SetIndex = 2, .BindingIndex = 9, .Type = ERHIBindingType::Sampler},
-				{.Name = "Images", .SetIndex = 1, .BindingIndex = 7, .Type = ERHIBindingType::Texture, .ArraySize = 2}};
+				{.Name = "Images", .SetIndex = 1, .BindingIndex = 7, .Type = ERHIBindingType::Texture, .ArraySize = 2,
+					.ResourceShape = EShaderResourceShape::Texture2D}};
 			const auto Bind = [&] {
-				return Cook.BindParameters(*FShaderParameterMap::FromReflection(Reflection));
+				FShaderCodeBuilder Input;
+				Input.Frequency = EShaderFrequency::Fragment;
+				Input.SourceEntryPoint = "main";
+				Input.Code = Testing::MakeTestShaderCode(Input.Frequency, {}).GetCode();
+				Input.Reflection = Reflection;
+				for (auto& Binding : Input.Reflection.ResourceBindings) Binding.StageFlags = EShaderStageFlags::Fragment;
+				return Cook.BindParameters(FShaderCompilerOutput::Finalize(std::move(Input)).value());
 			};
 			auto Bound = Bind();
 			ASSERT_TRUE(Bound) << Bound.error();
@@ -462,7 +459,7 @@ namespace Durin
 			uint8 CodeSeed,
 			FShaderReflectionData Reflection = {},
 			std::string BinaryEntryPoint = "main"
-		) -> FShaderCode
+		) -> FShaderCompilerOutput
 		{
 			FShaderCodeBuilder CompiledShader;
 			CompiledShader.Frequency = Frequency;
@@ -472,10 +469,10 @@ namespace Durin
 			CompiledShader.Code = MakeCode(CodeSeed);
 
 			CompiledShader.Reflection = std::move(Reflection);
-			return ShaderFormat::FinalizeShaderCode(std::move(CompiledShader)).value();
+			return FShaderCompilerOutput::Finalize(std::move(CompiledShader)).value();
 		}
 
-		auto MakeMetalFixtureArtifact() -> FShaderCode
+		auto MakeMetalFixtureArtifact() -> FShaderCompilerOutput
 		{
 			FShaderCodeBuilder Shader;
 			Shader.SourceEntryPoint = "vertexMain";
@@ -487,7 +484,7 @@ namespace Durin
 			const auto Map = ShaderFormat::BuildMetalBindingMap(Shader.Frequency, Shader.Reflection.ResourceBindings).value();
 			Shader.PlatformData = ShaderFormat::EncodeMetalMetadata(Shader.Frequency,
 				{Map.Bindings, Map.Identity}).value();
-			return ShaderFormat::FinalizeShaderCode(std::move(Shader)).value();
+			return FShaderCompilerOutput::Finalize(std::move(Shader)).value();
 		}
 
 		auto ExpectShaderEqual(const FShaderCode& Actual, const FShaderCode& Expected) -> void
@@ -588,7 +585,7 @@ namespace Durin
 		FShaderType VertexShaderType("UnitVertexShader", "/Unit/TestShader", EShaderFrequency::Vertex, "vertexMain");
 		FShaderType FragmentShaderType("UnitFragmentShader", "/Unit/TestShader", EShaderFrequency::Fragment, "fragmentMain");
 
-		FShaderCompilerOutput Output;
+		FShaderCompilerResult Output;
 		Output.Status = EShaderBuildStatus::Ok;
 		Output.CompiledShaders = {
 			MakeCompiledShader(EShaderFrequency::Vertex, "vertexMain", "UnitVertexShader", 1),
@@ -696,7 +693,7 @@ namespace Durin
 		FShaderType Type("TargetVertexShader", "/Unit/TargetShader",
 			EShaderFrequency::Vertex, "vertexMain");
 		std::array<const FShaderType*, 1> Types = {&Type};
-		FShaderCompilerOutput VulkanOutput;
+		FShaderCompilerResult VulkanOutput;
 		VulkanOutput.Status = EShaderBuildStatus::Ok;
 		VulkanOutput.CompiledShaders = {
 			MakeCompiledShader(EShaderFrequency::Vertex, "vertexMain", "TargetVertexShader", 5)};
@@ -874,7 +871,7 @@ namespace Durin
 			.ArraySize = 1
 		});
 
-		FShaderCompilerOutput Output;
+		FShaderCompilerResult Output;
 		Output.Status = EShaderBuildStatus::Ok;
 		Output.CompiledShaders = {
 			MakeCompiledShader(EShaderFrequency::Fragment, "fragmentMain", "UnitFragmentShader", 13, Reflection)
@@ -919,7 +916,7 @@ namespace Durin
 			.ArraySize = 1
 		});
 
-		FShaderCompilerOutput Output;
+		FShaderCompilerResult Output;
 		Output.Status = EShaderBuildStatus::Ok;
 		Output.CompiledShaders = {
 			MakeCompiledShader(EShaderFrequency::Vertex, "vertexMain", "StaticVertexShader", 3),
@@ -976,7 +973,7 @@ namespace Durin
 		bool DeferMounted = false;
 		std::vector<std::string> MountedEntryPoints;
 		std::vector<std::function<void()>> Pending;
-		FShaderCompilerOutput Completion{.Status = EShaderBuildStatus::Canceled};
+		FShaderCompilerResult Completion{.Status = EShaderBuildStatus::Canceled};
 		auto GetBuildVersion() const -> uint64 override { return 1; }
 		auto GetCompileAdapterVersion() const -> FShaderCompileAdapterVersion override { return {}; }
 		auto CompileMounted(std::string_view, const FShaderCompileOptions& Input, FShaderBuildRequestOptions Options, FShaderBuildCompletion Callback)
@@ -999,7 +996,7 @@ namespace Durin
 			auto Job = std::make_shared<FCompletedRequest>();
 			++Compiles; auto Output = Completion;
 			for (auto& Shader : Output.CompiledShaders)
-				Shader = MakeCompiledShader(Shader->Frequency, Shader->SourceEntryPoint, Request.VirtualPath, 1);
+				Shader = MakeCompiledShader(Shader.GetShaderCode()->Frequency, Shader.GetShaderCode()->SourceEntryPoint, Request.VirtualPath, 1);
 			auto Deliver = [Callback = std::move(Callback), Output = std::move(Output)]() mutable { Callback(std::move(Output)); };
 			if (Defer) Pending.push_back(std::move(Deliver)); else Deliver();
 			return FShaderBuildHandle(std::move(Job));
@@ -1089,7 +1086,7 @@ namespace Durin
 		ASSERT_TRUE(InitializeGlobalShaderFixture());
 		ClearShaderMapPreparations();
 		FScopedShaderCompletionStub Backend;
-		Backend.Stub->Completion = FShaderCompilerOutput::Failure("explicit sync diagnostic");
+		Backend.Stub->Completion = FShaderCompilerResult::Failure("explicit sync diagnostic");
 		const FShaderType* Types[] = {&FGlobalFixtureVertexShader::StaticType()};
 		FShaderMapBase Map;
 		const auto Sync = InitializeShaderMapFromTypesSync(Map, Types, FShaderCompileOptions(VulkanShaderTarget));
@@ -1322,7 +1319,7 @@ namespace Durin
 			}
 		} Cleanup{*Backend.Stub};
 		Backend.Stub->DeferMounted = true;
-		Backend.Stub->Completion = FShaderCompilerOutput::Failure("Expected asynchronous shader failure.");
+		Backend.Stub->Completion = FShaderCompilerResult::Failure("Expected asynchronous shader failure.");
 		class FRenderInvocation final : public FRunnable
 		{
 		public:
@@ -1398,7 +1395,7 @@ namespace Durin
 	{
 		ASSERT_TRUE(InitializeGlobalShaderFixture());
 		FScopedShaderCompletionStub Scope; Scope.Stub->Defer = true;
-		FShaderCompilerOutput Output; uint32 Calls = 0;
+		FShaderCompilerResult Output; uint32 Calls = 0;
 		auto& Manager = FShaderCompilingManager::Get();
 		Scope.Stub->Completion.AddDiagnostics("warning from stage");
 		auto Group = Manager.PrepareJobs({{.VirtualPath = "A"}, {.VirtualPath = "B"}, {.VirtualPath = "C"}},
@@ -1413,7 +1410,7 @@ namespace Durin
 		ASSERT_EQ(Output.Errors.size(), 3u);
 		for (const auto& Warning : Output.Errors) EXPECT_EQ(Warning.StrippedErrorMessage, "warning from stage");
 		ASSERT_EQ(Output.CompiledShaders.size(), 3u); EXPECT_EQ(Calls, 1u);
-		for (size_t Index = 0; Index < 3; ++Index) EXPECT_EQ(Output.CompiledShaders[Index]->DebugName, std::string(1, char('A' + Index)));
+		for (size_t Index = 0; Index < 3; ++Index) EXPECT_EQ(Output.CompiledShaders[Index].GetShaderCode()->DebugName, std::string(1, char('A' + Index)));
 		auto Mounted = Manager.PrepareJobs("/Mounted", FShaderCompileOptions(VulkanShaderTarget), {.bInlineExecution = true}, [&](auto Result) { EXPECT_TRUE(Result); ++Calls; });
 		FShaderCompilingManager::Get().SubmitJobs(Mounted);
 		Manager.SubmitJobs(Mounted);
@@ -1424,8 +1421,8 @@ namespace Durin
 	TEST_F(FShaderFoundationTests, ShaderJobGroupCollectsAllStartedJobDiagnosticsInRequestOrder)
 	{
 		ASSERT_TRUE(InitializeGlobalShaderFixture()); FScopedShaderCompletionStub Scope;
-		Scope.Stub->Defer = true; Scope.Stub->Completion = FShaderCompilerOutput::Failure("first error\nsecond error");
-		FShaderCompilerOutput Output;
+		Scope.Stub->Defer = true; Scope.Stub->Completion = FShaderCompilerResult::Failure("first error\nsecond error");
+		FShaderCompilerResult Output;
 		auto Group = FShaderCompilingManager::Get().PrepareJobs({{.VirtualPath = "A"}, {.VirtualPath = "B"}, {.VirtualPath = "C"}},
 			1024 * 1024, {.bInlineExecution = true}, [&](auto Result) { Output = std::move(Result); });
 		FShaderCompilingManager::Get().SubmitJobs(Group);
@@ -1441,7 +1438,7 @@ namespace Durin
 	{
 		ASSERT_TRUE(InitializeGlobalShaderFixture());
 		FScopedShaderCompletionStub Scope;
-		FShaderCompilerOutput Output; uint32 Calls = 0;
+		FShaderCompilerResult Output; uint32 Calls = 0;
 		auto Group = FShaderCompilingManager::Get().PrepareJobs({{.VirtualPath = "A"}, {.VirtualPath = "B"}},
 			32, {.bInlineExecution = true}, [&](auto Result) { Output = std::move(Result); ++Calls; });
 		FShaderCompilingManager::Get().SubmitJobs(Group);
@@ -1477,7 +1474,7 @@ namespace Durin
 	{
 		ASSERT_TRUE(InitializeGlobalShaderFixture());
 		FScopedShaderCompletionStub Scope; Scope.Stub->Defer = true;
-		std::array<FShaderCompilerOutput, 2> Outputs; std::array<uint32, 2> Calls{};
+		std::array<FShaderCompilerResult, 2> Outputs; std::array<uint32, 2> Calls{};
 		auto& Manager = FShaderCompilingManager::Get();
 		uint32 PreparedCanceled = 0;
 		auto Prepared = Manager.PrepareJobs({{.VirtualPath = "Prepared"}}, 1024 * 1024, {},
@@ -1548,7 +1545,7 @@ namespace Durin
 			EXPECT_NE(Original.GetShader(), Updated.GetShader());
 			Backend.Stub->DeferMounted = false;
 			const auto GoodOutput = Backend.Stub->Completion;
-			Backend.Stub->Completion = FShaderCompilerOutput::Failure("failed replacement");
+			Backend.Stub->Completion = FShaderCompilerResult::Failure("failed replacement");
 			InvalidateShaderMapPreparations();
 			CompileGlobalShaderMap();
 			EXPECT_EQ(Map.GetShader<FGlobalFixtureVertexShader>().GetShader(), Updated.GetShader());
@@ -1621,7 +1618,7 @@ namespace Durin
 			.ArraySize = 1
 		});
 
-		FShaderCompilerOutput Output;
+		FShaderCompilerResult Output;
 		Output.Status = EShaderBuildStatus::Ok;
 		Output.CompiledShaders = {
 			MakeCompiledShader(EShaderFrequency::Vertex, "baseMain", "FIntermediateShader", 31, BaseReflection),
@@ -1693,7 +1690,7 @@ namespace Durin
 
         auto IncludedReflection = Reflection;
         IncludedReflection.ResourceBindings.pop_back();
-		FShaderCompilerOutput Output;
+		FShaderCompilerResult Output;
 		Output.Status = EShaderBuildStatus::Ok;
 		Output.CompiledShaders = {
 			MakeCompiledShader(EShaderFrequency::Fragment, "includeBaseMain", "FIncludedParametersShader", 41, IncludedReflection),
@@ -1726,7 +1723,7 @@ namespace Durin
 		FShaderType VertexShaderType("UnitVertexShader", "/Unit/TestShader", EShaderFrequency::Vertex, "vertexMain");
 		std::array<const FShaderType*, 1> ShaderTypes = {&VertexShaderType};
 
-		FShaderCompilerOutput Output;
+		FShaderCompilerResult Output;
 		Output.Status = EShaderBuildStatus::Ok;
 		Output.CompiledShaders = {
 			MakeCompiledShader(EShaderFrequency::Vertex, "unexpectedMain", "UnitVertexShader", 12)
@@ -1748,7 +1745,7 @@ namespace Durin
 
 	TEST_F(FShaderFoundationTests, CompilerOutputPreservesMultipleDiagnosticsAndWarningsOnSuccess)
 	{
-		FShaderCompilerOutput Output{.Status = EShaderBuildStatus::Ok};
+		FShaderCompilerResult Output{.Status = EShaderBuildStatus::Ok};
 		FShaderCompilerError Warning{"unused value"}; Warning.ErrorVirtualFilePath = "/Test/Main.slang"; Warning.ErrorLineString = "12";
 		Output.Errors.push_back(Warning); Output.Errors.emplace_back("second warning");
 		EXPECT_TRUE(Output); ASSERT_EQ(Output.Errors.size(), 2u);
@@ -1760,7 +1757,7 @@ namespace Durin
 	{
 		std::string Text(8192, 'x'); FShaderCompilerError Error{Text}; Text.clear();
 		EXPECT_EQ(Error.StrippedErrorMessage.size(), ShaderBuildDiagnosticMaxBytes);
-		FShaderCompilerOutput Output; Output.Errors = {Error, Error};
+		FShaderCompilerResult Output; Output.Errors = {Error, Error};
 		EXPECT_EQ(FormatShaderCompilerErrors(Output.Errors).size(), ShaderBuildDiagnosticMaxBytes);
 	}
 

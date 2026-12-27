@@ -388,10 +388,10 @@ namespace Durin
 			CompileOptions.EntryPoints = {"computeMain"};
 			CompileOptions.Frequencies = {EShaderFrequency::Compute};
 			FSlangShaderCompiler Compiler;
-			const FShaderCompilerOutput CompileOutput = Compiler.Compile(ShaderPath.string(), CompileOptions);
+			const FShaderCompilerResult CompileOutput = Compiler.Compile(ShaderPath.string(), CompileOptions);
 			ASSERT_TRUE(CompileOutput) << FormatShaderCompilerErrors(CompileOutput.Errors);
 			ASSERT_EQ(CompileOutput.CompiledShaders.size(), 1u);
-			const FShaderCode& CompiledShader = CompileOutput.CompiledShaders[0];
+			const FShaderCode& CompiledShader = CompileOutput.CompiledShaders[0].GetShaderCode();
 
 			const VkDeviceSize ResultBytes = sizeof(FFloat4) * ResultCount;
 			FVulkanBufferAllocation Readback = CreateReadbackBuffer(Device, PhysicalDevice, ResultBytes);
@@ -919,7 +919,7 @@ namespace Durin
 		ASSERT_EQ(Compiled.CompiledShaders.size(), 1u);
 		VulkanRHI::RunVulkanTestFrame([&] {
 			auto& Commands = FRHICommandListImmediate::Get();
-			const auto& Source = Compiled.CompiledShaders[0];
+			const auto& Source = Compiled.CompiledShaders[0].GetShaderCode();
 
 			FShaderRHIRef Shader = GDynamicRHI->RHICreateShader(Source);
 			ASSERT_TRUE(Shader);
@@ -975,7 +975,7 @@ namespace Durin
 			std::array<FShaderRHIRef, 3> Shaders;
 			for (uint32 Index = 0; Index < Shaders.size(); ++Index)
 			{
-				const auto& Source = Compiled.CompiledShaders[Index];
+				const auto& Source = Compiled.CompiledShaders[Index].GetShaderCode();
 				Shaders[Index] = GDynamicRHI->RHICreateShader(Source);
 				ASSERT_TRUE(Shaders[Index]);
 			}
@@ -1129,9 +1129,9 @@ namespace Durin
 		}
 	}
 
-	static auto ReflectedSlot(const FShaderCompilerOutput& Compiled, size_t Index, std::string_view Name)
+	static auto ReflectedSlot(const FShaderCompilerResult& Compiled, size_t Index, std::string_view Name)
 	{
-		const auto& Bindings = Compiled.CompiledShaders[Index]->Reflection.ResourceBindings;
+		const auto& Bindings = Compiled.CompiledShaders[Index].GetShaderCode()->Reflection.ResourceBindings;
 		const auto It = std::ranges::find(Bindings, Name, &FShaderResourceBinding::Name);
 		require(It != Bindings.end() && It->SetIndex == 0);
 		return It->BindingIndex;
@@ -1170,7 +1170,7 @@ namespace Durin
 			std::array<FComputePipelineStateRHIRef, 2> Pipelines;
 			for (uint32 I = 0; I < 2; ++I)
 			{
-				const auto& Source = Compiled.CompiledShaders[I];
+				const auto& Source = Compiled.CompiledShaders[I].GetShaderCode();
 
 				Shaders[I] = GDynamicRHI->RHICreateShader(Source);
 				FComputePipelineStateInitializer Init;
@@ -1317,8 +1317,8 @@ namespace Durin
 		VulkanRHI::RunVulkanTestFrame([&] {
 			auto& Cmd = FRHICommandListImmediate::Get();
 			Cmd.SwitchPipeline(ERHIPipeline::Graphics);
-			const auto& VS = Compiled.CompiledShaders[0];
-			const auto& PS = Compiled.CompiledShaders[1];
+			const auto& VS = Compiled.CompiledShaders[0].GetShaderCode();
+			const auto& PS = Compiled.CompiledShaders[1].GetShaderCode();
 			auto MakeShader = [](const auto& Source) {
 
 				return GDynamicRHI->RHICreateShader(Source);
@@ -1689,17 +1689,17 @@ namespace Durin
 		Options.EntryPoints = {"ComputeMain", "ComputeSecondMain"};
 		Options.Frequencies = {
 			EShaderFrequency::Compute, EShaderFrequency::Compute};
-		const FShaderCompilerOutput Compiled = FSlangShaderCompiler().Compile(
+		const FShaderCompilerResult Compiled = FSlangShaderCompiler().Compile(
 			(std::filesystem::path(DURIN_TEST_DATA_DIR)
 				/ "PublicComputePipeline.slang").string(), Options);
 		ASSERT_TRUE(Compiled) << FormatShaderCompilerErrors(Compiled.Errors);
 		ASSERT_EQ(Compiled.CompiledShaders.size(), 2u);
-		const FShaderCode& CompiledShader = Compiled.CompiledShaders[0];
+		const FShaderCode& CompiledShader = Compiled.CompiledShaders[0].GetShaderCode();
 		FShaderCompileOptions InteropOptions(VulkanShaderTarget);
 		InteropOptions.EntryPoints = {"VertexMain", "FragmentMain"};
 		InteropOptions.Frequencies = {
 			EShaderFrequency::Vertex, EShaderFrequency::Fragment};
-		const FShaderCompilerOutput InteropCompiled =
+		const FShaderCompilerResult InteropCompiled =
 			FSlangShaderCompiler().Compile(
 				(std::filesystem::path(DURIN_TEST_DATA_DIR)
 					/ "ComputeGraphicsInterop.slang").string(), InteropOptions);
@@ -1719,12 +1719,12 @@ namespace Durin
 				FRHICommandListImmediate& Commands = FRHICommandListImmediate::Get();
 
 				FShaderRHIRef Shader = GDynamicRHI->RHICreateShader(CompiledShader);
-				const FShaderCode& SecondCompiledShader = Compiled.CompiledShaders[1];
+				const FShaderCode& SecondCompiledShader = Compiled.CompiledShaders[1].GetShaderCode();
 
 				FShaderRHIRef SecondShader =
 					GDynamicRHI->RHICreateShader(SecondCompiledShader);
 				auto MakeInteropShader = [&](uint32 Index) {
-					const FShaderCode& Source = InteropCompiled.CompiledShaders[Index];
+					const FShaderCode& Source = InteropCompiled.CompiledShaders[Index].GetShaderCode();
 
 					return GDynamicRHI->RHICreateShader(Source);
 				};
@@ -2005,7 +2005,7 @@ namespace Durin
 			auto Write = Cmd.CreateUnorderedAccessView(Cubes, FRHIViewDesc::CreateTextureUAV()
 				.SetDimension(ERHITextureViewDimension::Texture2D).SetMipLevel(1).SetArrayRange(10, 1));
 			const auto Dispatch = [&](uint32 Index, const auto& Bindings) {
-				auto Shader = GDynamicRHI->RHICreateShader(Compiled.CompiledShaders[Index]);
+				auto Shader = GDynamicRHI->RHICreateShader(Compiled.CompiledShaders[Index].GetShaderCode());
 				FComputePipelineStateInitializer Init;
 				Init.ComputeShader = Shader;
 				auto Pipeline = GDynamicRHI->RHICreateComputePipelineState("CubeArray", Init);
@@ -2052,12 +2052,12 @@ namespace Durin
 		FShaderCompileOptions Options(VulkanShaderTarget);
 		Options.EntryPoints = {"ComputeMain"};
 		Options.Frequencies = {EShaderFrequency::Compute};
-		const FShaderCompilerOutput Compiled = FSlangShaderCompiler().Compile(
+		const FShaderCompilerResult Compiled = FSlangShaderCompiler().Compile(
 			(std::filesystem::path(DURIN_TEST_DATA_DIR)
 				/ "VolumeTextureCompute.slang").string(), Options);
 		ASSERT_TRUE(Compiled) << FormatShaderCompilerErrors(Compiled.Errors);
 		ASSERT_EQ(Compiled.CompiledShaders.size(), 1u);
-		const FShaderCode& CompiledShader = Compiled.CompiledShaders[0];
+		const FShaderCode& CompiledShader = Compiled.CompiledShaders[0].GetShaderCode();
 
 		VulkanRHI::RunVulkanTestFrame([&] {
 			FRHICommandListImmediate& Commands = FRHICommandListImmediate::Get();
@@ -2158,12 +2158,12 @@ namespace Durin
 		FShaderCompileOptions Options(VulkanShaderTarget);
 		Options.EntryPoints = {"ComputeMain"};
 		Options.Frequencies = {EShaderFrequency::Compute};
-		const FShaderCompilerOutput Compiled = FSlangShaderCompiler().Compile(
+		const FShaderCompilerResult Compiled = FSlangShaderCompiler().Compile(
 			(std::filesystem::path(DURIN_TEST_DATA_DIR)
 				/ "VolumetricCloudFixture.slang").string(), Options);
 		ASSERT_TRUE(Compiled) << FormatShaderCompilerErrors(Compiled.Errors);
 		ASSERT_EQ(Compiled.CompiledShaders.size(), 1u);
-		const FShaderCode& CompiledShader = Compiled.CompiledShaders[0];
+		const FShaderCode& CompiledShader = Compiled.CompiledShaders[0].GetShaderCode();
 
 		VulkanRHI::RunVulkanTestFrame([&] {
 			FRHICommandListImmediate& Commands = FRHICommandListImmediate::Get();
@@ -2308,7 +2308,7 @@ namespace Durin
 		Options.EntryPoints = {"VertexMain", "StorageMain", "SampleMain", "StoreWordMain", "ReadWordMain"};
 		Options.Frequencies = {EShaderFrequency::Vertex,
 			EShaderFrequency::Fragment, EShaderFrequency::Fragment, EShaderFrequency::Fragment, EShaderFrequency::Fragment};
-		const FShaderCompilerOutput Compiled = FSlangShaderCompiler().Compile(
+		const FShaderCompilerResult Compiled = FSlangShaderCompiler().Compile(
 			(std::filesystem::path(DURIN_TEST_DATA_DIR) / "DualUseTexture.slang").string(),
 			Options);
 		ASSERT_TRUE(Compiled) << FormatShaderCompilerErrors(Compiled.Errors);
@@ -2330,7 +2330,7 @@ namespace Durin
 				GTEST_SKIP() << "The physical device does not support fragment storage writes.";
 			FRHICommandListImmediate& Commands = FRHICommandListImmediate::Get();
 			auto MakeShader = [&](uint32 Index) {
-				const FShaderCode& Shader = Compiled.CompiledShaders[Index];
+				const FShaderCode& Shader = Compiled.CompiledShaders[Index].GetShaderCode();
 
 				return GDynamicRHI->RHICreateShader(Shader);
 			};

@@ -72,7 +72,7 @@ namespace Durin
 				return std::unexpected(std::string("Shader request build types do not match canonical members."));
 			Options.Target = TargetProfile == EShaderTargetProfile::Game ? Resolved->GetCookedShaderTarget() : Resolved->GetShaderTarget();
 			Options.SourceArtifacts = Artifacts;
-			FShaderCompilerOutput Output = Builder.GetOrCompile(
+			FShaderCompilerResult Output = Builder.GetOrCompile(
 				Options.VirtualShaderPath, Options);
 			if (!Output)
 			{
@@ -97,8 +97,8 @@ namespace Durin
 			UpdateCanonicalHash(Production, Descriptor.OutputSchema);
 			UpdateCanonicalHash(Production, ShaderCompiledOutput::PayloadSchemaVersion);
 			UpdateCanonicalHash(Production, ShaderCookedLibrarySchemaVersion);
-			for (const FShaderCode& Shader : Output.CompiledShaders)
-				Production.UpdateValue(Shader.GetCodeHash());
+			for (const auto& Shader : Output.CompiledShaders)
+				Production.UpdateValue(Shader.GetOutputHash());
 			Records.push_back({Request, Production.Finalize(), std::move(Output)});
 		}
 		FByteBuffer Candidate;

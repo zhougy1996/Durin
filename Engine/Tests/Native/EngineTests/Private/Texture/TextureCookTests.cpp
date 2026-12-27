@@ -452,7 +452,7 @@ TEST_F(FTextureCookTests, DDSFacesAndDepthSurviveReimportColdReloadCookAndSampli
 	EXPECT_FALSE(Cube->GetSource().IsValid() || Volume->GetSource().IsValid());
 	EnqueueRenderCommand("SampleDDS", [C = Cube->GetResource()->GetTextureRHI_GameThread(),
 		V = Volume->GetResource()->GetTextureRHI_GameThread(), &Compiled](FRHICommandListImmediate& Commands) {
-		CheckSlicedSamples(Commands, C, V, Compiled.CompiledShaders.front());
+		CheckSlicedSamples(Commands, C, V, Compiled.CompiledShaders.front().GetShaderCode());
 		Commands.GetExecutor().SubmitEndFrame();
 	});
 	FlushRenderingCommands();

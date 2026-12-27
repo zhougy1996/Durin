@@ -8,12 +8,12 @@ namespace Durin
 	class FShaderOutputCache
 	{
 	public:
-		auto Find(FXxHash128 Key, uint64 MaximumOutputBytes) -> std::optional<FShaderCompilerOutput>;
-		auto Store(FXxHash128 Key, const FShaderCompilerOutput& Output, const DerivedData::FBuildOutput& Product) -> void;
+		auto Find(FXxHash128 Key, uint64 MaximumOutputBytes) -> std::optional<FShaderCompilerResult>;
+		auto Store(FXxHash128 Key, const FShaderCompilerResult& Output, const DerivedData::FBuildOutput& Product) -> void;
 	private:
 		struct FEntry
 		{
-			FShaderCompilerOutput Output;
+			FShaderCompilerResult Output;
 			DerivedData::FBuildOutput Product;
 			std::list<FXxHash128>::iterator Recency;
 			uint64 Bytes = 0;

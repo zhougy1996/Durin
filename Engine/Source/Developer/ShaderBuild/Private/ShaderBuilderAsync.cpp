@@ -51,7 +51,7 @@ namespace Durin
 	namespace
 	{
 		thread_local std::vector<const IShaderBuildRequest*> ShaderCallbacks;
-		auto CanceledShader() -> FShaderCompilerOutput { return {.Status = EShaderBuildStatus::Canceled}; }
+		auto CanceledShader() -> FShaderCompilerResult { return {.Status = EShaderBuildStatus::Canceled}; }
 	}
 
 	auto ShaderBuildPrivate::GetInitialMetalLibraryBuildPolicy(bool bForceRecompile, bool bCacheOnly) -> DerivedData::FBuildPolicy
@@ -101,21 +101,21 @@ namespace Durin
 			std::string NativeProducer;
 			DerivedData::FBuildPolicy NativePolicy;
 			DerivedData::FRequestOwner RequestOwner;
-			FShaderCompilerOutput NativeOutput;
+			FShaderCompilerResult NativeOutput;
 			size_t NativeIndex = 0;
-			auto Finish(FShaderCompilerOutput Output) -> void
+			auto Finish(FShaderCompilerResult Output) -> void
 			{
 				{ std::lock_guard Lock(Mutex); if (Delivery != EDelivery::Pending) return; }
 				if (BinaryMetal && Output && !NativeStarted.exchange(true))
 				{
 					if (Output.GetRetainedSize() > Request->MaximumOutputBytes)
-						Output = FShaderCompilerOutput::Failure("Metal source result exceeds retained-output budget.");
+						Output = FShaderCompilerResult::Failure("Metal source result exceeds retained-output budget.");
 					else if (auto Owner = State.lock())
 					{
 						NativeOutput = std::move(Output);
 						return Owner->SubmitNative(shared_from_this());
 					}
-					else Output = FShaderCompilerOutput::Failure("Shader build owner was retired.");
+					else Output = FShaderCompilerResult::Failure("Shader build owner was retired.");
 				}
 				FShaderBuildCompletion Callback;
 				{
@@ -124,7 +124,7 @@ namespace Durin
 					Delivery = EDelivery::Delivering;
 					Callback = std::move(Completion);
 				}
-				try { if (Canceled.load() || (Options.IsCancelled && Options.IsCancelled())) Output = CanceledShader(); } catch (...) { Output = FShaderCompilerOutput::Failure("Shader cancellation observer failed."); }
+				try { if (Canceled.load() || (Options.IsCancelled && Options.IsCancelled())) Output = CanceledShader(); } catch (...) { Output = FShaderCompilerResult::Failure("Shader cancellation observer failed."); }
 				ShaderCallbacks.push_back(this);
 				try { if (Callback) Callback(std::move(Output)); } catch (...) { }
 				Callback = {};
@@ -148,7 +148,7 @@ namespace Durin
 		{
 			FFlightKey Key;
 			std::shared_ptr<const FShaderSessionRecipe> Recipe;
-			std::optional<FShaderCompilerOutput> CachedProduct;
+			std::optional<FShaderCompilerResult> CachedProduct;
 			std::vector<std::shared_ptr<FSubscriber>> Subscribers;
 			DerivedData::FRequestOwner Owner;
 		};
@@ -172,7 +172,7 @@ namespace Durin
 			for (const auto& Subscriber : Flight->Subscribers) Priority = std::min(Priority, Subscriber->Options.Priority);
 			Flight->Owner.SetPriority(static_cast<DerivedData::ERequestPriority>(Priority));
 		}
-		auto Complete(const std::shared_ptr<FFlight>& Flight, FShaderCompilerOutput Output) -> void
+		auto Complete(const std::shared_ptr<FFlight>& Flight, FShaderCompilerResult Output) -> void
 		{
 			{
 				std::lock_guard Lock(Mutex);
@@ -192,7 +192,7 @@ namespace Durin
 					Subscriber->Flight.reset();
 				}
 				try { Subscriber->RequestOwner.LaunchTask("ShaderBuildCompletion", [Subscriber, Output]() mutable { Subscriber->Finish(std::move(Output)); }); }
-				catch (...) { Subscriber->Finish(FShaderCompilerOutput::Failure("Shader completion dispatch failed.")); }
+				catch (...) { Subscriber->Finish(FShaderCompilerResult::Failure("Shader completion dispatch failed.")); }
 			}
 		}
 		auto Prepare(const std::shared_ptr<FSubscriber>& Subscriber) -> void
@@ -206,13 +206,13 @@ namespace Durin
 					const auto Owner = Weak.lock(); return !Owner || Owner->Canceled.load()
 					|| (Owner->Options.IsCancelled && Owner->Options.IsCancelled());
 				});
-				if (!Producer) return Subscriber->Finish(FShaderCompilerOutput::Failure(Producer.error()));
+				if (!Producer) return Subscriber->Finish(FShaderCompilerResult::Failure(Producer.error()));
 				Subscriber->NativeProducer = *Producer;
 			}
 			const auto& Input = *Subscriber->Request;
 			ShaderBuildPrivate::FScopedStageTrace::Record(ShaderBuildPrivate::EStageEvent::Request, Input.EntryPoints, Input.Frequencies);
 			auto Prepared = Builder->PrepareBuild(Subscriber->Request, Subscriber->SourceKind);
-			if (!Prepared) return Subscriber->Finish(FShaderCompilerOutput::Failure(Prepared.error()));
+			if (!Prepared) return Subscriber->Finish(FShaderCompilerResult::Failure(Prepared.error()));
 			if (Subscriber->Canceled.load()) return Subscriber->Finish(CanceledShader());
 			if (!Subscriber->Request->bForceRecompile)
 			{
@@ -259,8 +259,8 @@ namespace Durin
 			if (Subscriber->Canceled.load()) return Subscriber->Finish(CanceledShader());
 			if (Subscriber->NativeIndex == Subscriber->NativeOutput.CompiledShaders.size())
 				return Subscriber->Finish(std::move(Subscriber->NativeOutput));
-			auto Request = MakeMetalLibraryBuildRequest(Subscriber->NativeOutput.CompiledShaders[Subscriber->NativeIndex], Subscriber->NativeProducer);
-			if (!Request) return Subscriber->Finish(FShaderCompilerOutput::Failure(Request.error()));
+			auto Request = MakeMetalLibraryBuildRequest(Subscriber->NativeOutput.CompiledShaders[Subscriber->NativeIndex].GetShaderCode(), Subscriber->NativeProducer);
+			if (!Request) return Subscriber->Finish(FShaderCompilerResult::Failure(Request.error()));
 			Request->ValidateOutput = [Limit = Subscriber->Request->MaximumOutputBytes](const auto&, const FBuildOutput& Output, EBuildOutputSource Source) -> std::string {
 				// A request budget failure is terminal and handled by the consumer.
 				if (Source == EBuildOutputSource::Local || !Output.CheckLimits({.MaximumTotalBytes = Limit})) return {};
@@ -274,22 +274,22 @@ namespace Durin
 						if (Completion.Status == EStatus::Canceled || Subscriber->Canceled.load())
 							return Subscriber->Finish(CanceledShader());
 						if (Completion.Status != EStatus::Ok)
-							return Subscriber->Finish(FShaderCompilerOutput::Failure(std::string(Completion.Output.GetLogs().empty() ? std::string_view{} : std::string_view(Completion.Output.GetLogs().front().Text))));
+							return Subscriber->Finish(FShaderCompilerResult::Failure(std::string(Completion.Output.GetLogs().empty() ? std::string_view{} : std::string_view(Completion.Output.GetLogs().front().Text))));
 						if (!Completion.Output.CheckLimits({.MaximumTotalBytes = Subscriber->Request->MaximumOutputBytes}))
-							return Subscriber->Finish(FShaderCompilerOutput::Failure("Metal library exceeds the request output budget."));
+							return Subscriber->Finish(FShaderCompilerResult::Failure("Metal library exceeds the request output budget."));
 						const auto* Value = Completion.Output.FindValue(FValueId::FromName("Library"));
 						if (!Value)
-							return Subscriber->Finish(FShaderCompilerOutput::Failure("Invalid Metal library."));
+							return Subscriber->Finish(FShaderCompilerResult::Failure("Invalid Metal library."));
 						auto& Shader = Subscriber->NativeOutput.CompiledShaders[Subscriber->NativeIndex];
-						auto Library = ShaderFormat::FinalizeMetalLibrary(Shader, Value->GetData());
-						if (!Library) return Subscriber->Finish(FShaderCompilerOutput::Failure(Library.error()));
+						auto Library = Shader.FinalizeMetalLibrary(Value->GetData());
+						if (!Library) return Subscriber->Finish(FShaderCompilerResult::Failure(Library.error()));
 						Shader = std::move(*Library);
 						if (Subscriber->NativeOutput.GetRetainedSize() > Subscriber->Request->MaximumOutputBytes)
-							return Subscriber->Finish(FShaderCompilerOutput::Failure("Metal stage set exceeds output budget."));
+							return Subscriber->Finish(FShaderCompilerResult::Failure("Metal stage set exceeds output budget."));
 						++Subscriber->NativeIndex;
 						Self->SubmitNative(Subscriber);
 					}
-					catch (...) { Subscriber->Finish(FShaderCompilerOutput::Failure("Metal library completion failed.")); }
+					catch (...) { Subscriber->Finish(FShaderCompilerResult::Failure("Metal library completion failed.")); }
 				}, Subscriber->NativePolicy);
 		}
 		auto SubmitFlight(const std::shared_ptr<FFlight>& Flight) -> void
@@ -298,7 +298,7 @@ namespace Durin
 			try
 			{
 				auto Request = MakeShaderSessionRequest(Flight->Recipe);
-				if (!Request) return Complete(Flight, FShaderCompilerOutput::Failure(Request.error()));
+				if (!Request) return Complete(Flight, FShaderCompilerResult::Failure(Request.error()));
 				Request->ValidateOutput = [Flight](const auto&, const FBuildOutput& Output, EBuildOutputSource Source) -> std::string {
 					if (Source == EBuildOutputSource::Local || !Output.CheckLimits({.MaximumTotalBytes = Flight->Key.MaximumOutputBytes})) return {};
 					auto Product = ShaderSharedOutput::Assemble(Flight->Recipe->Options, Output);
@@ -311,17 +311,17 @@ namespace Durin
 					[Self = shared_from_this(), Flight](FBuildCompleteParams Completion) {
 						try
 						{
-							FShaderCompilerOutput Output;
+							FShaderCompilerResult Output;
 							if (Completion.Status == EStatus::Canceled) Output = CanceledShader();
 							else if (Completion.Status == EStatus::Ok)
 							{
 								if (!Completion.Output.CheckLimits({.MaximumTotalBytes = Flight->Key.MaximumOutputBytes}))
-									return Self->Complete(Flight, FShaderCompilerOutput::Failure("Shader output exceeds the request output budget."));
+									return Self->Complete(Flight, FShaderCompilerResult::Failure("Shader output exceeds the request output budget."));
 								if (Flight->CachedProduct)
 									ShaderBuildPrivate::FScopedStageTrace::Record(ShaderBuildPrivate::EStageEvent::DerivedDataHit,
 										Flight->Recipe->Options.EntryPoints, Flight->Recipe->Options.Frequencies);
 								Output = Flight->CachedProduct ? std::move(*Flight->CachedProduct)
-									: ShaderSharedOutput::Assemble(Flight->Recipe->Options, Completion.Output, {}, EBuildOutputSource::Local);
+									: ShaderSharedOutput::Assemble(Flight->Recipe->Options, Completion.Output);
 								if (Output && !Flight->Owner.IsCanceled()) Self->Builder->OutputCache.Store(Flight->Key.OutputKey, Output, Completion.Output);
 							}
 							else
@@ -338,10 +338,10 @@ namespace Durin
 							}
 							Self->Complete(Flight, std::move(Output));
 						}
-						catch (...) { Self->Complete(Flight, FShaderCompilerOutput::Failure("Shader entry-point request is invalid.")); }
+						catch (...) { Self->Complete(Flight, FShaderCompilerResult::Failure("Shader entry-point request is invalid.")); }
 					}, Policy);
 			}
-			catch (...) { Complete(Flight, FShaderCompilerOutput::Failure("Shader entry-point request is invalid.")); }
+			catch (...) { Complete(Flight, FShaderCompilerResult::Failure("Shader entry-point request is invalid.")); }
 		}
 	};
 	auto FShaderBuilder::FAsyncState::FSubscriber::RequestCancel() -> bool
@@ -428,7 +428,7 @@ namespace Durin
 			{ std::lock_guard Lock(Mutex); Published = true; }
 			Condition.notify_all();
 		};
-		const auto Complete = [this, &Publish](FShaderCompilerOutput Output) { Finish(std::move(Output)); Publish(); };
+		const auto Complete = [this, &Publish](FShaderCompilerResult Output) { Finish(std::move(Output)); Publish(); };
 		if (!Owner) { Canceled = true; return Complete(CanceledShader()); }
 		bool Closed;
 		{
@@ -441,13 +441,13 @@ namespace Durin
 			|| Options.NativeProducerIdentity.size() > 512
 			|| std::ranges::any_of(Options.NativeProducerIdentity, [](unsigned char Value) { return Value < 32 || Value > 126; })
 			|| (Options.bNativeCacheOnly && (Options.NativeProducerIdentity.empty() || Request->bForceRecompile)))
-			return Complete(FShaderCompilerOutput::Failure("Shader native producer options are invalid."));
+			return Complete(FShaderCompilerResult::Failure("Shader native producer options are invalid."));
 		if (BinaryMetal && Request->MaximumOutputBytes > ShaderCompiledOutput::MaximumValueBytes)
-			return Complete(FShaderCompilerOutput::Failure("Shader output exceeds the supported byte limit."));
+			return Complete(FShaderCompilerResult::Failure("Shader output exceeds the supported byte limit."));
 		if (Options.bInlineExecution && IsInRenderingThread())
-			return Complete(FShaderCompilerOutput::Failure("Synchronous shader compilation is forbidden on the rendering thread."));
+			return Complete(FShaderCompilerResult::Failure("Synchronous shader compilation is forbidden on the rendering thread."));
 		if (!Options.bInlineExecution && !IsTaskSchedulerRunning())
-			return Complete(FShaderCompilerOutput::Failure("Shader preparation task scheduler is unavailable."));
+			return Complete(FShaderCompilerResult::Failure("Shader preparation task scheduler is unavailable."));
 		std::vector<std::shared_ptr<FSubscriber>> Retired;
 		{ std::lock_guard Lock(Owner->Mutex); Retired = Owner->Operations; }
 		std::erase_if(Retired, [](const auto& Item) { return !Item->IsComplete(); });
@@ -466,7 +466,7 @@ namespace Durin
 		if (Canceled.load()) return Complete(CanceledShader());
 		if (Options.bInlineExecution) {
 			try { Owner->Prepare(Subscriber); }
-			catch (...) { Finish(FShaderCompilerOutput::Failure("Shader entry-point request is invalid.")); }
+			catch (...) { Finish(FShaderCompilerResult::Failure("Shader entry-point request is invalid.")); }
 		}
 		else {
 			EShaderBuildPriority Priority;
@@ -474,7 +474,7 @@ namespace Durin
 			auto Dispatch = Tasks::Launch("ShaderPrepare",
 				[Owner, Subscriber]() {
 					try { if (Subscriber->Canceled.load()) Subscriber->Finish(CanceledShader()); else Owner->Prepare(Subscriber); }
-					catch (...) { Subscriber->Finish(FShaderCompilerOutput::Failure("Shader entry-point request is invalid.")); }
+					catch (...) { Subscriber->Finish(FShaderCompilerResult::Failure("Shader entry-point request is invalid.")); }
 				}, Priority == EShaderBuildPriority::High ? Tasks::ETaskPriority::High
 					: Priority == EShaderBuildPriority::Low ? Tasks::ETaskPriority::BackgroundLow : Tasks::ETaskPriority::Normal);
 			{ std::lock_guard Lock(Mutex); Preparation = Dispatch; }
@@ -484,11 +484,11 @@ namespace Durin
 	auto FShaderBuilder::CompileGenerated(FGeneratedShaderCompileRequest Request, FShaderBuildRequestOptions Options,
 		FShaderBuildCompletion Completion) -> FShaderBuildHandle
 	{ return CompileRequest(std::move(Request), std::move(Options), std::move(Completion), ESourceKind::Generated); }
-	auto FShaderBuilder::GetOrCompileGenerated(const FGeneratedShaderCompileRequest& Request) -> FShaderCompilerOutput
+	auto FShaderBuilder::GetOrCompileGenerated(const FGeneratedShaderCompileRequest& Request) -> FShaderCompilerResult
 	{
 		if (IsInRenderingThread())
-			return FShaderCompilerOutput::Failure("Synchronous shader compilation is forbidden on the rendering thread.");
-		FShaderCompilerOutput Output;
+			return FShaderCompilerResult::Failure("Synchronous shader compilation is forbidden on the rendering thread.");
+		FShaderCompilerResult Output;
 		auto Job = CompileGenerated(Request, {.bInlineExecution = true}, [&](auto Result) { Output = std::move(Result); });
 		require(Job.Wait() == EShaderBuildWaitResult::Completed);
 		return Output;

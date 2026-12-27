@@ -17,11 +17,11 @@ namespace Durin
 		FSlangShaderCompiler();
 		~FSlangShaderCompiler() override;
 
-		auto Compile(std::string_view ShaderSourceFilePath, const FShaderCompileOptions& Options) -> FShaderCompilerOutput override;
+		auto Compile(std::string_view ShaderSourceFilePath, const FShaderCompileOptions& Options) -> FShaderCompilerResult override;
 		auto CompileSource(std::string_view ModuleName,
 			std::string_view SourcePathHint, std::string_view Source,
 			const FShaderCompileOptions& Options,
-			FSlangModuleCache* ModuleCache = nullptr) -> FShaderCompilerOutput;
+			FSlangModuleCache* ModuleCache = nullptr) -> FShaderCompilerResult;
 		auto GetEnvironmentIdentity() const -> std::string;
 
 	private:
@@ -33,7 +33,7 @@ namespace Durin
 			Slang::ComPtr<slang::IBlob>& OutDiagnostics
 		) const -> Slang::Result;
 		auto CompileModule(slang::IModule* Module,
-			const FShaderCompileOptions& Options) -> FShaderCompilerOutput;
+			const FShaderCompileOptions& Options) -> FShaderCompilerResult;
 
 		mutable FSlangGlobalSessionPool GlobalSessions;
 	};

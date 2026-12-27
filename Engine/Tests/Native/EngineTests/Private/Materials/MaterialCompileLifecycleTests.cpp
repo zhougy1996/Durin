@@ -479,15 +479,15 @@ TEST_F(FMaterialAsyncCompileTests, ResourcePropertiesFollowTheInstalledPermutati
 }
 
 static auto CompileResidentStages(const Durin::FMaterialTranslatedProgram& Translation)
-	-> Durin::FShaderCompilerOutput
+	-> Durin::FShaderCompilerResult
 {
 	using namespace Durin;
-	FShaderCompilerOutput Products{.Status = EShaderBuildStatus::Ok};
+	FShaderCompilerResult Products{.Status = EShaderBuildStatus::Ok};
 	for (auto& Job : Testing::InspectStageRequests(Translation))
 	{
 		auto Stage = FShaderCompilingManager::Get().CompileGeneratedSync(Job);
 		if (!Stage) return Stage;
-		if (Stage.CompiledShaders.size() != 1) return FShaderCompilerOutput::Failure("Expected one material stage.");
+		if (Stage.CompiledShaders.size() != 1) return FShaderCompilerResult::Failure("Expected one material stage.");
 		Products.CompiledShaders.push_back(std::move(Stage.CompiledShaders.front()));
 	}
 	return Products;

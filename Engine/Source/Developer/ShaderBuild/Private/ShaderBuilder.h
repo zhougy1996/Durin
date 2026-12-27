@@ -43,13 +43,13 @@ namespace Durin
 			-> std::expected<std::shared_ptr<const FShaderSourceTree>, std::string>;
 		auto ApplySourceChanges(const FShaderSourceChangeBatch& Changes) -> void;
 
-		auto GetOrCompile(std::string_view VirtualShaderPath, const FShaderCompileOptions& Options) -> FShaderCompilerOutput;
+		auto GetOrCompile(std::string_view VirtualShaderPath, const FShaderCompileOptions& Options) -> FShaderCompilerResult;
 		auto CompileMounted(std::string_view VirtualShaderPath, const FShaderCompileOptions& CompileOptions,
 			FShaderBuildRequestOptions Options, FShaderBuildCompletion Completion)
 			-> FShaderBuildHandle;
 
 		auto GetOrCompileGenerated(const FGeneratedShaderCompileRequest& Request)
-			-> FShaderCompilerOutput;
+			-> FShaderCompilerResult;
 		auto CompileGenerated(FGeneratedShaderCompileRequest Request, FShaderBuildRequestOptions Options,
 			FShaderBuildCompletion Completion) -> FShaderBuildHandle;
 		auto Close() -> void;

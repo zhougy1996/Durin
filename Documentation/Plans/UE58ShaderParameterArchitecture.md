@@ -10,8 +10,10 @@ Completed:
 ## Current Status
 
 Planning baseline `9c916f3af`. Stage 0 established the portable member contract
-on `dc67219b1`. Stage 1 owns compiler publication and cache migration. The
-generic library still constructs bindings on load until Stage 3.
+on `dc67219b1` in `7067a65f5`. Stage 1 migrated per-entry publication, batch
+consumers and caches together. Next is Stage 2 registration and structured
+request keys. The generic library still constructs bindings on load until
+Stage 3. Material admission continues to use stage facts until Stage 4.
 Stages 1 through 5 correspond to A through E. Each stage replaces its old
 production path. A dependency that prevents replacement belongs in the owning
 stage. Record its cause, affected consumers and resolution before proceeding.
@@ -159,8 +161,8 @@ identity, fix registration first.
   Native Metal follows the MSL flight with `MetalLibraryBuild` v2 and
   `FinalizeMetalLibrary`. Keep the interface, replace the target and code,
   and recompute identities. ShaderFormat already validates stage visibility,
-  unique locations, extent and constant ranges. The fresh shared reader
-  currently bypasses validation. Cache reads verify metadata and code.
+  unique locations, extent and constant ranges. At baseline the fresh shared
+  reader bypassed validation while cache reads verified metadata and code.
 - Engine supplies generated declarations from the translated uniform set,
   collections, registered shader and frequency-specific VF before dispatch.
   `MaterialShaderCompilation` pairs selected variants with stages.
@@ -191,10 +193,9 @@ identity, fix registration first.
   include registered factory name and frequency. Dynamic material paths use
   texture/sampler slot within the uniform layout or collection GUID. Scene
   fields use the registered owner and path. Never persist RDG offsets.
-- Reserve build function 9, constants 8, output 16 and compiled payload 15
-  for A. Share one entry encoding for named allocations and compiler facts.
-  Keep compiler-only data out of shared library metadata. C owns library 18
-  and runtime request 7. D owns material map 17 and binding schema 10.
+- Stage A [format versions](../Runtime/Rendering/Shaders/ShaderCache.md#compatibility)
+  account for the DSHD header embedded in DSLB. C owns library 19 and runtime
+  request 7. D owns material map 17 and binding schema 10.
   ShaderFormat owns target metadata, static slots, execution, physical
   interface and artifact integrity. Library code hashes reference byte ranges
   independently of content. Bump affected formats again if E changes them.
@@ -222,23 +223,52 @@ Native macOS qualification remains open.
 Depends on Stage 0. Start at `SlangShaderCompiler.cpp`, `ShaderCompilerCore.h`,
 `ShaderSharedOutput.cpp`, `ShaderCompiledOutput.cpp` and `ShaderFormat.cpp`.
 
-- [ ] Migrate batch callers and caches together. Emit lightweight allocations
+- [x] Migrate batch callers and caches together. Emit lightweight allocations
   directly from compiler facts. Validate duplicate or empty names where named
   binding applies. Keep raw physical ShaderFormat interfaces valid without names.
-- [ ] Move address uniqueness, stage, array validity and constant-range checks
+- [x] Move address uniqueness, stage, array validity and constant-range checks
   to artifact publication. Keep declared type, shape, member and required-field
   compatibility at the declaration boundary. Audit the trusted fresh-output
   reader separately from the cache reader.
-- [ ] Preserve MSL to native Metal interface sharing, recomputing target-specific
+- [x] Preserve MSL to native Metal interface sharing, recomputing target-specific
   artifact and output identities. Update retention accounting, cancellation,
   cache-hit reconstruction and shared waiter ownership.
-- [ ] Replace manual allocation mutation tests with compiler output and corruption
+- [x] Replace manual allocation mutation tests with compiler output and corruption
   cases. Verify equal code with different allocations, swapped stages, missing
   entries, malformed cached products and cold/warm equivalence.
 
 Exit when fresh and cached stages supply identical allocations without rebuilding
 them from reflection. Keep existing runtime consumers working until their owning
 cutover. Do not add a new reflection adapter.
+
+#### Stage 1 evidence
+
+Starting revision `7067a65f5`. See [compiler results](../Runtime/Rendering/Shaders/ShaderCache.md#results-and-diagnostics)
+for ownership and [compatibility](../Runtime/Rendering/Shaders/ShaderCache.md#compatibility)
+for format changes. Removed the local reader's unchecked RHI constructor.
+One compiler descriptor codec now serves DDC and inline stages. The shared
+library embeds the versioned DSHD header, so DSLB must reject v17 at open
+even though only inline payloads gain the compiler output hash. The first
+test pass flagged the old v14 golden bytes. The v15 fixture includes the
+new hash and separately checks damage to its last byte.
+
+Win64 Debug Editor all passed. Passed the seven compiler/cache/contract
+targets in final acceptance, all six material/scene Editor targets there
+and `VulkanRHIIntegrationTests` (14 total). The same Editor run generated
+`Build/ShaderStageAVerified` via `DURIN_MATERIAL_GAME_CORPUS_DIR`.
+Win64 Debug Game passed `MaterialCookGameDrawTests`, `MaterialGamePreparationTests`
+and `RenderShaderCookedLibraryTests` with that corpus. The Game `Sandbox`
+target built successfully. Verified
+different allocations for identical bytes, canonical allocation order,
+real Slang relocation through both codecs, shared waiter ownership,
+stage swaps, missing entries and cancellation. Built without running
+`ShaderBuildQualificationTests`, `VulkanQueueQualificationTests`,
+`VulkanAsyncComputeQualificationTests`, `VulkanCreationQualificationTests`
+and `TextureCookIntegrationTests`. The optional plugin fixture is outside
+the declared workspace. Its stale Game load call now uses metadata and
+addressable code reads. That project and the application-hosted cloud
+fixture were not built.
+Native macOS compilation and validation-off coverage remain open.
 
 ### Stage 2: B — Make registered metadata authoritative
 

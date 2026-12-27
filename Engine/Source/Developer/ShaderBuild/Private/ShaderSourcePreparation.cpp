@@ -505,13 +505,13 @@ namespace Durin
 		return Cached;
 	}
 
-	auto FShaderBuilder::GetOrCompile(std::string_view VirtualShaderPath, const FShaderCompileOptions& Options) -> FShaderCompilerOutput
+	auto FShaderBuilder::GetOrCompile(std::string_view VirtualShaderPath, const FShaderCompileOptions& Options) -> FShaderCompilerResult
 	{
 		if (IsInRenderingThread())
-			return FShaderCompilerOutput::Failure("Synchronous shader compilation is forbidden on the rendering thread.");
-		if (VirtualShaderPath.empty()) return FShaderCompilerOutput::Failure(std::string("Shader type virtual shader path must not be empty"));
-		if (!IsActiveCompilerTarget(Options.Target) || !HasValidUniqueEntryPoints(Options)) return FShaderCompilerOutput::Failure(std::string("Shader entry-point request is invalid."));
-		FShaderCompilerOutput Output;
+			return FShaderCompilerResult::Failure("Synchronous shader compilation is forbidden on the rendering thread.");
+		if (VirtualShaderPath.empty()) return FShaderCompilerResult::Failure(std::string("Shader type virtual shader path must not be empty"));
+		if (!IsActiveCompilerTarget(Options.Target) || !HasValidUniqueEntryPoints(Options)) return FShaderCompilerResult::Failure(std::string("Shader entry-point request is invalid."));
+		FShaderCompilerResult Output;
 		auto Handle = CompileMounted(VirtualShaderPath, Options, {.bInlineExecution = true}, [&](auto Value) { Output = std::move(Value); });
 		require(Handle.Wait() == EShaderBuildWaitResult::Completed);
 		return Output;

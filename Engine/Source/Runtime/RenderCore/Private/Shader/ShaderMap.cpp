@@ -86,18 +86,27 @@ namespace Durin
 
 	auto FShaderMapBase::Initialize(
 		std::span<const FShaderType* const> ShaderTypes,
-		const FShaderCompilerOutput& Output,
+		const FShaderCompilerResult& Output,
 		const FShaderTargetIdentity& Target) -> FShaderOperationResult
 	{
-		if (ShaderTypes.size() != Output.CompiledShaders.size())
+		if (!Output || ShaderTypes.empty() || ShaderTypes.size() != Output.CompiledShaders.size())
 		{
 			Reset();
 			return std::unexpected("Shader type and stage counts differ.");
 		}
 		std::vector<FShaderMapEntry> Entries;
 		Entries.reserve(ShaderTypes.size());
-		for (auto* Type : ShaderTypes) Entries.push_back({{Type}, static_cast<uint32>(Entries.size())});
-		return InitializeContent(Entries, Output.CompiledShaders, Target);
+		Reset();
+		std::vector<FShaderCode> Stages;
+		Stages.reserve(ShaderTypes.size());
+		for (const auto& Stage : Output.CompiledShaders)
+		{
+			if (Stage.GetShaderCode().GetTarget() != Target) return std::unexpected("Incorrect shader target");
+			Entries.push_back({{ShaderTypes[Stages.size()]}, static_cast<uint32>(Stages.size())});
+			Stages.push_back(Stage.GetShaderCode());
+		}
+		Resource = std::make_shared<FShaderMapResource_InlineCode>(std::move(Stages));
+		return CreateShaders(Entries, Output.CompiledShaders);
 	}
 
 	auto FShaderMapBase::InitializeContent(std::span<const FShaderMapEntry> Entries,
@@ -127,7 +136,8 @@ namespace Durin
 		return CreateShaders(Entries);
 	}
 
-	auto FShaderMapBase::CreateShaders(std::span<const FShaderMapEntry> Entries) -> FShaderOperationResult
+	auto FShaderMapBase::CreateShaders(std::span<const FShaderMapEntry> Entries,
+		std::span<const FShaderCompilerOutput> Outputs) -> FShaderOperationResult
 	{
 		FShaderOperationResult Result;
 		for (const auto& Entry : Entries)
@@ -166,7 +176,7 @@ namespace Durin
 				return std::unexpected(std::format("Duplicate shader key for '{}'.", ShaderType->GetName()));
 			}
 			auto Shader = ShaderType->CreateShaderInstance(*this, ShaderIndex,
-				Entry.Key.PermutationId, Entry.Key.Factory);
+				Entry.Key.PermutationId, Entry.Key.Factory, Outputs.empty() ? nullptr : &Outputs[ShaderIndex]);
 			if (!Shader)
 			{
 				Reset();

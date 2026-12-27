@@ -2,27 +2,22 @@
 
 namespace Durin
 {
-	auto FShaderParameterMap::AddParameterAllocation(std::string_view Name, const FParameterAllocation& Allocation)
+	auto FShaderParameterMap::AddParameterAllocation(const FShaderResourceBinding& Resource)
 		-> FShaderOperationResult
 	{
-		if (Name.empty() || !Allocation.Size || ParameterMap.contains(Name)
-			|| !IsValidBindingType(Allocation.Type)
-			|| Allocation.ResourceShape > EShaderResourceShape::Last || Allocation.ConstantBufferSize > 16 * 1024 * 1024)
-			return std::unexpected("Invalid or duplicate shader parameter allocation");
-		if (std::ranges::any_of(ParameterMap, [&](const auto& Pair) {
-			return Pair.second.SetIndex == Allocation.SetIndex && Pair.second.BaseIndex == Allocation.BaseIndex;
-		})) return std::unexpected("Overlapping shader parameter resource allocations");
-		if (Allocation.ConstantMembers.size() > 2048) return std::unexpected("Oversized shader constant layout");
-		std::set<std::string_view> Names;
-		uint32 End = 0;
-		for (const auto& M : Allocation.ConstantMembers) {
-			if (M.Name.empty() || M.Name.size() > 256 || !Names.insert(M.Name).second || !M.Size || M.Offset < End
-				|| M.Offset > Allocation.ConstantBufferSize || M.Size > Allocation.ConstantBufferSize - M.Offset)
-				return std::unexpected("Invalid shader constant allocation");
-			End = M.Offset + M.Size;
-		}
-		ParameterMap.emplace(std::string(Name), Allocation);
+		const auto& Name = Resource.Name;
+		if (Name.empty() || Name.contains('\0') || !ParameterMap.emplace(Name, FParameterAllocation{
+			Resource.SetIndex, Resource.BindingIndex, Resource.ArraySize, Resource.Type}).second)
+			return std::unexpected("Empty or duplicate shader parameter name");
 		return {};
+	}
+
+	auto FShaderParameterMap::GetRetainedSize() const -> uint64
+	{
+		uint64 Bytes = sizeof(*this);
+		for (const auto& [Name, Allocation] : ParameterMap)
+			Bytes += sizeof(FAllocationTable::value_type) + 3 * sizeof(void*) + Name.capacity();
+		return Bytes;
 	}
 
 	auto FShaderParameterMap::FindParameterAllocation(std::string_view Name) const -> const FParameterAllocation*
@@ -37,8 +32,7 @@ namespace Durin
 		FShaderParameterMap Map;
 		for (const auto& Resource : Reflection.ResourceBindings)
 		{
-			auto Result = Map.AddParameterAllocation(Resource.Name,
-				{Resource.SetIndex, Resource.BindingIndex, Resource.ArraySize, Resource.Type, Resource.ResourceShape, Resource.ConstantBufferSize, Resource.ConstantMembers});
+			auto Result = Map.AddParameterAllocation(Resource);
 			if (!Result) return std::unexpected(Result.error());
 		}
 		return Map;

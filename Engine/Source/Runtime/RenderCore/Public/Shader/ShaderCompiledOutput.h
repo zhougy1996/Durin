@@ -11,7 +11,7 @@ namespace Durin { class FBinaryReader; }
 namespace Durin::ShaderCompiledOutput
 {
 	inline constexpr uint32 PayloadMagic = 0x44485344;
-	inline constexpr uint32 PayloadSchemaVersion = 14;
+	inline constexpr uint32 PayloadSchemaVersion = 15;
 	inline constexpr uint32 MaximumEntryPoints = 32;
 	inline constexpr uint64 MaximumValueBytes = 256ull * 1024ull * 1024ull;
 
@@ -31,12 +31,12 @@ namespace Durin::ShaderCompiledOutput
 	enum class ECodeStorage : uint32 { Inline, Shared };
 	RENDERCORE_API auto Encode(
 		const FShaderCompileOptions& Options,
-		const FShaderCompilerOutput& Output,
+		const FShaderCompilerResult& Output,
 		FByteBuffer& OutBytes, ECodeStorage Storage = ECodeStorage::Inline) -> FShaderOperationResult;
 	RENDERCORE_API auto Decode(
 		FByteView Bytes,
 		const FShaderCompileOptions& Options,
-		FShaderCompilerOutput& OutOutput) -> FShaderOperationResult;
+		FShaderCompilerResult& OutOutput) -> FShaderOperationResult;
 	RENDERCORE_API auto DecodeMetadata(FByteView Bytes, const FShaderCompileOptions& Options,
 		std::vector<FShaderCode>& OutStages) -> FShaderOperationResult;
 }

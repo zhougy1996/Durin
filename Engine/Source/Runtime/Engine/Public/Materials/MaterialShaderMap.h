@@ -34,7 +34,7 @@ namespace Durin
 	struct FMaterialShaderMapLayout;
 	struct FMaterialTranslatedProgram;
 	struct FMaterialCompilationConfiguration;
-	struct FShaderCompilerOutput;
+	struct FShaderCompilerResult;
 	class FShaderBuildHandle;
 	enum class EMaterialProgramStatus : uint8;
 	namespace DerivedData { class FRequestOwner; }
@@ -266,7 +266,7 @@ namespace Durin
 		ENGINE_API auto SetCollectionLayouts(std::span<const FMaterialParameterCollectionLayout> Collections) -> void;
 #if DURIN_WITH_EDITOR
 		// Commit stage records to an unpublished map only after validation.
-		ENGINE_API auto ProcessCompilationResults(FMaterialTranslatedProgram Translation, FShaderCompilerOutput Output,
+		ENGINE_API auto ProcessCompilationResults(FMaterialTranslatedProgram Translation, FShaderCompilerResult Output,
 			std::vector<FMaterialProgramDiagnostic>& Diagnostics) -> EMaterialProgramStatus;
 
 	private:
