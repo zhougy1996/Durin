@@ -13,6 +13,14 @@ Stages 1 through 8 passed. Stage 9 is in progress. The completed
 [World reuse plan](EditorWorldReuseAndLevelActivation.md) supplies the initial
 Bistro evidence. Preserve its save decision and activation invariants.
 
+The [UE 5.8 package loading plan](UE58PackageLoadingArchitecture.md) owns
+the replacement scheduler, transitional path removal and final evidence
+collection. The present plan retains its Stage 9 acceptance protocol.
+Use the same qualifying runs for both plans. Do not extend the current
+component driver as a parallel migration. The design below records the
+Stages 1–8 implementation boundary. The successor plan replaces Engine
+ownership of generic scheduling as its Stage 3 lands.
+
 The [startup and scene activation plan](RuntimeStartupAndSceneActivation.md)
 owns host pacing, candidate scenes, readiness, commit and recovery. Its Stage 6
 consumes package loading evidence from this plan. Integrate with the current
