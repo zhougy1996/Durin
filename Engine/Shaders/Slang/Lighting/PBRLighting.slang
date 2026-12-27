@@ -65,6 +65,11 @@ public float3 EvaluatePBRDirectLighting(
         + c * Dc * Vc * Fh * lightRadiance * NoL;
 }
 
+public float3 ApplyEnvironmentBrdf(float3 f0, float2 brdf)
+{
+    return f0 * brdf.x + brdf.y;
+}
+
 public float3 EvaluatePBREnvironmentLighting(
     float3 baseColor,
     float metallic,
@@ -83,6 +88,6 @@ public float3 EvaluatePBREnvironmentLighting(
     float3 diffuse = irradiance * baseColor / Pi
         * (1.0 - fresnel) * (1.0 - metallic);
     float3 specular = prefilteredRadiance
-        * (f0 * environmentBrdf.x + environmentBrdf.y);
+        * ApplyEnvironmentBrdf(f0, environmentBrdf);
     return (diffuse + specular) * ambientOcclusion;
 }

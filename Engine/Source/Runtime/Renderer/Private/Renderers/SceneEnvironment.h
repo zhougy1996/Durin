@@ -18,5 +18,5 @@ namespace Durin
 	};
 
 	auto ImportSceneEnvironment(FRDGBuilder& Graph, const FSkyLightingGeneration* Environment,
-		const FRendererResources& Resources) -> FSceneEnvironmentInputs;
+		FRendererResources& Resources, FRHITexture* BrdfLut) -> FSceneEnvironmentInputs;
 }

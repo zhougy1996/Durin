@@ -1,3 +1,4 @@
+#include "SceneTestAccess.h"
 #include "SkyIrradianceTestSupport.h"
 #include "AssetForge/Builtins/PBRSurfaceMaterial.h"
 #include "AssetForgeBuiltinsEnvironment.h"
@@ -1461,6 +1462,19 @@ static void ValidateDynamicSkyLighting(Durin::FRendererModule& Renderer, Durin::
     AddToRoot(World);
     EXPECT_TRUE(World->InitWorld({.Renderer = &Renderer}));
     auto& Scene = static_cast<FScene&>(*World->GetRenderScene());
+    FTextureRHIRef SharedBrdf;
+    EnqueueRenderCommand("CheckBrdfWithoutSky", [&](FRHICommandListImmediate& Cmd) {
+        ASSERT_FALSE(Scene.SkyLighting->Published);
+        SharedBrdf = FSceneInterfaceTestAccess::GetEnvironmentBrdf_RenderThread(Cmd, Scene);
+        ASSERT_TRUE(SharedBrdf);
+        FByteBuffer Pixels;
+        ASSERT_TRUE(GDynamicRHI->RHIReadTexture2D(Cmd, SharedBrdf, 0, 0, Pixels));
+        ASSERT_EQ(Pixels.size(), 128u * 128u * 8u);
+        uint16 Scale;
+        std::memcpy(&Scale, Pixels.data() + 127 * 8, sizeof(Scale));
+        EXPECT_NEAR(glm::unpackHalf2x16(uint32(Scale)).x, 1.f, .01f);
+    });
+    FlushRenderingCommands();
     Durin::Testing::FSkyMeshFixture Sky;
     ASSERT_TRUE(Sky.Initialize(*World));
     auto* Light=World->SpawnActor<ASkyLightActor>("Light")->GetSkyLightComponent();
@@ -1575,7 +1589,8 @@ static void ValidateDynamicSkyLighting(Durin::FRendererModule& Renderer, Durin::
             EXPECT_TRUE(FFileHelper::SaveArrayToFile(std::as_bytes(std::span(Rows)),
                 CaptureDirectory / (bCaptured ? "captured-sh9.f32" : "specified-sh9.f32")));
             Read(Generation.Prefiltered, "prefiltered", 128, 8, 6);
-            Read(Generation.BrdfLut, "brdf", 128, 1, 1);
+            EXPECT_EQ(FSceneInterfaceTestAccess::GetEnvironmentBrdf_RenderThread(Cmd, OtherScene), SharedBrdf.GetReference());
+            Read(SharedBrdf, "brdf", 128, 1, 1);
         });
         FlushRenderingCommands();
     };

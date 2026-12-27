@@ -4,7 +4,7 @@ Summary: Defines deferred lighting ownership, composition, shader inputs, lifecy
 
 Modules: Renderer, RenderCore
 
-Last reviewed: 2026-12-26
+Last reviewed: 2026-12-27
 
 The deferred lighting path evaluates opaque and masked DefaultLit/ClearCoat material records
 over the [minimal GBuffer](../Pipeline/GBuffer.md). Every solid Lit
@@ -63,7 +63,9 @@ descriptor covers the same bytes. Both routes use the common directional and cas
 Composition binds a diffuse SH9 buffer, a prefiltered environment cube and a
 BRDF LUT as independent SRVs. The cube view preserves the imported face and
 mip range. With no complete sky generation, composition uses a zeroed SH9
-buffer, the shared default cube and the default black 2D texture.
+buffer and the shared default cube. The renderer binds its integrated BRDF
+independently when a view needs it, including water without a sky.
+See [Sky lighting](SkyLighting.md).
 
 Each directional draw binds its [D32 shadow atlas](DirectionalShadows.md) as a
 2D depth SRV with a comparison sampler. When the atlas is unavailable, the
@@ -97,8 +99,7 @@ same per-proxy lookup for its cascade array, lighting uniform, contact
 visibility and cloud map. Forward passes use the main entry from that lookup.
 The volume pass binds the shared view and individual light uniforms.
 
-Missing environment resources bind the same black cube/black LUT fallback as
-forward. Missing or disabled shadow input uses a complete fallback binding and
+Missing or disabled shadow input uses a complete fallback binding and
 a disabled shadow record, so the shader does not sample stale data.
 
 Deferred lighting reads material, normals, surface and scene depth as RDG textures.

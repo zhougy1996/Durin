@@ -10,7 +10,7 @@ namespace Durin
 	struct FRendererResources;
 	class FRHICommandListImmediate;
 
-	void SetupSharedBasePassParameters(FRDGBuilder& Graph, FRHICommandListImmediate& Commands, FViewInfo& View,
+	bool SetupSharedBasePassParameters(FRDGBuilder& Graph, FRHICommandListImmediate& Commands, FViewInfo& View,
 		FRendererResources& Resources, bool bDeferredSceneColor);
 
 	struct FBasePassUniformParameters

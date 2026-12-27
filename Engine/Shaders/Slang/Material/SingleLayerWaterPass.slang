@@ -92,10 +92,8 @@ SingleLayerWaterMaterialOutput SingleLayerWaterFragmentMain(VSOutput input, bool
     float shoreline = background.open ? 1.0 : saturate(thicknessMeters / 0.5);
     float3 behind = background.radiance * bedLight * lerp(1.0, colorScale, shoreline);
 
-    float3 rotatedNormal = normal + 2.0 * cross(Lighting.EnvironmentRotation.xyz,
-        cross(Lighting.EnvironmentRotation.xyz, normal) + Lighting.EnvironmentRotation.w * normal);
-    float3 ambient = EvaluateSkyIrradianceSH(SkyIrradianceSH, rotatedNormal)
-        * Lighting.EnvironmentControl.x * surface.ambientOcclusion;
+    float3 ambient = SampleSkyDiffuse(SkyIrradianceSH, normal, Lighting.EnvironmentRotation,
+        Lighting.EnvironmentControl.x) * surface.ambientOcclusion;
     float3 incoming = ambient * 0.079577471546;
     float3 direct = 0.0;
     if (Lighting.HasDirectionalLight > 0u)
@@ -113,7 +111,7 @@ SingleLayerWaterMaterialOutput SingleLayerWaterFragmentMain(VSOutput input, bool
             frame, -lightDirection, radiance, shadow.attenuation, 0.0, 0.1, surface.opacity);
     }
     float f0 = 0.08 * surface.specular;
-    float2 brdf = EnvironmentBrdfLut.SampleLevel(EnvironmentSampler, float2(frame.NoV, roughness), 0).rg;
+    float2 brdf = SampleEnvironmentBrdf(EnvironmentBrdfLut, EnvironmentSampler, frame.NoV, roughness);
     float3 scattered = incoming * scatterWeight * (1.0 - saturate(f0 * brdf.x + brdf.y));
     SingleLayerWaterMaterialOutput result;
     float3 color = surface.emissive + direct + (1.0 - surface.opacity) * (scattered + behind * transmission);

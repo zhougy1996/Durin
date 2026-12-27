@@ -270,7 +270,11 @@ namespace Durin
 				if (!DebugShadowMap) DebugShadowMap = Output.Visibility;
 			}
 		}
-		SetupSharedBasePassParameters(Graph, Commands, View, SharedResources, bDeferredSceneColor);
+		if (!SetupSharedBasePassParameters(Graph, Commands, View, SharedResources, bDeferredSceneColor))
+		{
+			View.SceneResult = ERenderViewResult::RendererResourcesUnavailable;
+			return true;
+		}
 		// A failed view must not leave partial scene color passes in the family graph.
 		if (bDeferredSceneColor)
 		{

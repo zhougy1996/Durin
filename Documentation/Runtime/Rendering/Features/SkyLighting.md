@@ -4,7 +4,7 @@ Summary: Scene-owned Sky Lights consume ordinary HDR cubes or capture visible sk
 
 Modules: Engine, Renderer, RenderCore, VulkanRHI, MetalRHI, TextureCompressor, DurinEd, Launch
 
-Last reviewed: 2026-12-26
+Last reviewed: 2026-12-27
 
 ## Authoring and source selection
 
@@ -53,7 +53,8 @@ their cube data.
 
 Specular is a 128-face RGBA16F cube
 with eight mips and 128 GGX samples, alpha=roughness squared, source LOD from
-sample solid angle, roughness=mip/7; mip zero copies radiance. These are
+sample solid angle and roughness equal to the level divided by the final
+mip index. Mip zero copies radiance. These are
 lighting mips, distinct from ordinary TextureCube mips.
 
 Each cube filter dispatch declares one sampled RDG cube SRV and one writable
@@ -62,13 +63,20 @@ capture cube. Each lower radiance mip reads all six faces of the preceding
 level. SH projection and specular filtering use the radiance mip chain
 for a capture or the authored mip chain for a specified cube.
 
-The shared 128-square RGBA16F split-sum BRDF LUT uses 1024 samples and is
-cached by the filtering shader section’s content key. It does not depend on the
-source cube. Forward and deferred consumers share the same environment
-equations, complete generation, intensity, rotation, and maximum-mip controls. Each
-generation retains its selected BRDF LUT. The shared LUT cache admits only a
-GPU-completed candidate; scenes with pending first-use work keep independent
-candidates so cancellation cannot publish an uninitialized shared LUT.
+The renderer owns a linear clamp sampler and a 128-square RGBA16F split-sum
+BRDF LUT. The first consumer dispatches the 1024-sample `IntegrateBrdf` kernel
+on the graphics queue before its draws. No scene or source cube is required.
+Later views reuse the texture by integration shader identity. Its allocation
+is independent of the per-scene image budget. Shader replacement retires
+the old table behind submitted views. Renderer invalidation also retires
+the sampler. Scene removal leaves both available to other scenes.
+
+Forward, deferred, clear coat and water use the same rotation, prefiltered
+radiance lookup and split-sum functions. The view derives the maximum mip
+index from the published cube. The lookup uses roughness times that index.
+Water scattering consumes the BRDF even without sky radiance. Views without
+any BRDF consumer bind the default black 2D texture. A required lookup that
+cannot be prepared reports renderer resources unavailable.
 
 ## Lifetime and recovery
 
@@ -90,7 +98,7 @@ capture generations. An admitted job is allowed to complete while animation
 coalesces into the latest pending state; animation cannot starve publication.
 
 Each Scene admits at most one GPU job. The job owns its input, candidate
-SH buffer, prefiltered and radiance textures, BRDF LUT and completion point. `Published`
+SH buffer, prefiltered and radiance textures and completion point. `Published`
 is an immutable, successfully completed result; submitting a candidate never
 replaces it. The render thread polls completion without waiting. Success publishes
 the complete output set and updates diagnostics; failure or cancellation leaves
@@ -115,18 +123,13 @@ becomes eligible for retirement. Renderer shutdown drains the active GPU before
 releasing remaining leases, including failed submissions. The host completes
 Renderer shutdown before RHI exit destroys the device.
 An empty collection does not require a GPU wait. Each job and published result tracks
-the content keys of both filtering and SH projection. The shared LUT depends
-only on the filtering key. Logical invalidation
+the content keys of both filtering and SH projection. Logical invalidation
 moves old jobs and results into the same retirement queue and keeps their weak
 image inventory, so resources still count against admission while retained.
 `BeginFrame_RenderThread` collects that renderer-owned queue independently of
 pending scenes, new filtering jobs or viewport submission. Scene removal also
 transfers its outstanding jobs/results to this queue.
-The shared LUT cache adopts only successfully completed job output; every
-published generation retains its own LUT, so another scene cannot change its
-resource set. Rendering captures one counted scene lighting binding, including
-its sampler, and passes it through forward/deferred preparation; there is no
-mutable selected-scene context or sequence of unrelated resource getters.
+Forward and deferred preparation capture one counted scene generation per view.
 Shader/PSO preparation preserves Pending versus Failed outcomes.
 Pending dependencies and image-budget backpressure are checked each frame without
 consuming a capture interval. Only submitted captures throttle automatic sky

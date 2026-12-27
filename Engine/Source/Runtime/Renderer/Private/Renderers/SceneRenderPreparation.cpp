@@ -237,7 +237,11 @@ namespace Durin
 		Lighting.NumGridLights = bBuildGrid ? static_cast<uint32>(ViewInfo.NumVisibleLocalLights) : 0;
 		if (const auto Light = Scene ? Scene->GetSkyLight_RenderThread() : nullptr)
 		{
-			Lighting.EnvironmentControl.x = Light->Intensity;
+			if (const auto& Sky = ResolvedSceneResources.Receiver.Environment)
+			{
+				Lighting.EnvironmentControl.x = Light->Intensity;
+				Lighting.EnvironmentControl.y = float(Sky->Prefiltered->GetNumMips() - 1);
+			}
 			if (Light->SourceMode == ESkyLightSourceMode::SpecifiedCube)
 			{
 				const auto Q = Math::Inverse(Light->Rotation);

@@ -776,8 +776,7 @@ mesh and authored material integration.
 
 ### Environment Lighting
 
-Forward and deferred surface paths consume a compatible irradiance, prefilter,
-and BRDF LUT set. Missing eligible inputs use the black environment fallback.
-Environment changes are scene-owned bindings and do not change authored shader
-identity. [Sky Lighting](../Features/SkyLighting.md) owns capture, filtering,
+Forward and deferred surfaces share the renderer's BRDF LUT and sampler.
+An absent sky contributes zero diffuse and specular radiance. Water can still
+sample the LUT. Scene environment changes preserve authored shader identity. [Sky Lighting](../Features/SkyLighting.md) owns capture, filtering,
 and generation lifetime.

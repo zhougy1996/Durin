@@ -52,8 +52,6 @@ namespace Durin
 		Output.FallbackShadow = Shared.FallbackShadow;
 		Output.FallbackShadow.DirectionalShadowSampler = Resources.FallbackShadowSampler.GetReference();
 		Parameters.Environment = Shared.Environment;
-		if (!Parameters.Environment.EnvironmentSampler)
-			Parameters.Environment.EnvironmentSampler = Resources.FallbackEnvironmentSampler.GetReference();
 		const auto WhiteView = Shared.DefaultWhite ? Graph.CreateSRV(Shared.DefaultWhite, {ERHITextureAspect::Color, 0, 1, 0, 1}) : nullptr;
 		Output.White = WhiteView;
 		Parameters.bAmbientOcclusionEnabled = View.Settings.AmbientOcclusion.bEnabled && AO.Filtered;

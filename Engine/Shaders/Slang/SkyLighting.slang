@@ -2,8 +2,6 @@
 
 // Dispatch.x values supplied by EnvironmentLightingResources.cpp.
 static const uint SkyOperationRadiance = 0u;
-static const uint SkyOperationSpecularPrefilter = 2u;
-static const uint SkyOperationBrdfIntegration = 3u;
 
 struct FSkyLightingUniform
 {
@@ -69,7 +67,7 @@ void ComputeMain(uint3 tid : SV_DispatchThreadID)
         }
         result = center + result / weight;
     }
-    else if (operation == SkyOperationSpecularPrefilter)
+    else
     {
         // GGX importance sampling selects source mips by sample solid angle.
         float roughness = Params.Filter.x;
@@ -100,31 +98,36 @@ void ComputeMain(uint3 tid : SV_DispatchThreadID)
             result = center + result / max(weight, 1.0e-6);
         }
     }
-    else
-    {
-        // SkyOperationBrdfIntegration, preserving the fallback for other values.
-        // NoX denotes normal dot X; h is the GGX half vector, v/l are directions.
-        float NoV = uv.x;
-        float roughness = uv.y;
-        float3 v = float3(sqrt(1.0 - NoV * NoV), 0, NoV);
-        float2 integral = 0;
-        for (uint i = 0; i < samples; ++i)
-        {
-            float3 h = SampleGGX(Hammersley(i, samples), roughness, float3(0, 0, 1));
-            float3 l = normalize(2.0 * dot(v, h) * h - v);
-            float NoL = saturate(l.z);
-            float NoH = saturate(h.z);
-            float VoH = saturate(dot(v, h));
-            if (NoL > 0)
-            {
-                float vis = Geometry(NoV, roughness)
-                    * Geometry(NoL, roughness) * VoH / max(NoH * NoV, 1.0e-6);
-                // Schlick Fresnel weight separates the BRDF scale and bias terms.
-                float fc = pow(1.0 - VoH, 5.0);
-                integral += float2((1.0 - fc) * vis, fc * vis);
-            }
-        }
-        result = float3(integral / float(samples), 0);
-    }
     Output[tid.xy] = float4(result, 1);
+}
+
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void IntegrateBrdf(uint3 tid : SV_DispatchThreadID)
+{
+    uint width, height;
+    Output.GetDimensions(width, height);
+    float2 uv = (float2(tid.xy) + 0.5) / float2(width, height);
+    const uint samples = 1024;
+    float NoV = uv.x;
+    float roughness = uv.y;
+    float3 v = float3(sqrt(1.0 - NoV * NoV), 0, NoV);
+    float2 integral = 0;
+    for (uint i = 0; i < samples; ++i)
+    {
+        float3 h = SampleGGX(Hammersley(i, samples), roughness, float3(0, 0, 1));
+        float3 l = normalize(2.0 * dot(v, h) * h - v);
+        float NoL = saturate(l.z);
+        float NoH = saturate(h.z);
+        float VoH = saturate(dot(v, h));
+        if (NoL > 0)
+        {
+            float vis = Geometry(NoV, roughness)
+                * Geometry(NoL, roughness) * VoH / max(NoH * NoV, 1.0e-6);
+            // Schlick Fresnel weight separates the BRDF scale and bias terms.
+            float fc = pow(1.0 - VoH, 5.0);
+            integral += float2((1.0 - fc) * vis, fc * vis);
+        }
+    }
+    Output[tid.xy] = float4(integral / float(samples), 0, 1);
 }

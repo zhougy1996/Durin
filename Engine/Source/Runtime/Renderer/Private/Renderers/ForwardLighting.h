@@ -65,7 +65,7 @@ namespace Durin
 		FDirectionalLightParameters Directional;
 		FForwardDirectionalShadowUniform DirectionalShadow;
 		FVector4f EnvironmentRotation{0,0,0,1};
-		FVector4f EnvironmentControl{0,7,0,0};
+		FVector4f EnvironmentControl{0};
 	};
 
 	static_assert(sizeof(FForwardLocalLightUniform) == 64);

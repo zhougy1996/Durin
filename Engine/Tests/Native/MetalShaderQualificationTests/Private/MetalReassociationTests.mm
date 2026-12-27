@@ -292,19 +292,18 @@ namespace
 			Desc.mipFilter = MTLSamplerMipFilterLinear;
 			auto Sampler = [Device newSamplerStateWithDescriptor:Desc];
 			ASSERT_NE(Sampler, nil);
-			FStage Compute;
-			ASSERT_NO_FATAL_FAILURE(Compile(Device, "/Engine/SkyLighting", "ComputeMain", EShaderFrequency::Compute, Compute));
-			std::array<id<MTLComputePipelineState>, 2> Pipelines{};
-			for (int I : {0, 1})
+			for (bool Cube : {true, false})
 			{
-				NSError* Error = nil;
-				Pipelines[I] = [Device newComputePipelineStateWithFunction:Compute.Functions[I] error:&Error];
-				ASSERT_NE(Pipelines[I], nil) << Error.localizedDescription.UTF8String;
-			}
-			for (uint32 Operation : {2u, 3u})
-			{
-				// Match the dispatches in EnvironmentLightingResources::AddFilterMip.
-				const bool Cube = Operation == 2;
+				FStage Compute;
+				ASSERT_NO_FATAL_FAILURE(Compile(Device, "/Engine/SkyLighting", Cube ? "ComputeMain" : "IntegrateBrdf",
+					EShaderFrequency::Compute, Compute));
+				std::array<id<MTLComputePipelineState>, 2> Pipelines{};
+				for (int I : {0, 1})
+				{
+					NSError* Error = nil;
+					Pipelines[I] = [Device newComputePipelineStateWithFunction:Compute.Functions[I] error:&Error];
+					ASSERT_NE(Pipelines[I], nil) << Error.localizedDescription.UTF8String;
+				}
 				auto Target = MakeTexture(Device, Size, Size, Cube, MTLTextureUsageShaderWrite);
 				ASSERT_NE(Target, nil);
 				struct FDispatch
@@ -319,19 +318,22 @@ namespace
 					auto View = Cube ? [Target newTextureViewWithPixelFormat:Target.pixelFormat textureType:MTLTextureType2D
 						levels:NSMakeRange(Mip, 1) slices:NSMakeRange(Face, 1)] : Target;
 					ASSERT_NE(View, nil);
-					Passes.push_back({View, {{Operation, Face, uint32(Size >> Mip), Cube ? 128u : 1024u},
-						{float(Mip) / 7.f, Size, float(Source.mipmapLevelCount), 0}}});
+					Passes.push_back({View, {{1u, Face, uint32(Size >> Mip), 128u},
+						{Cube ? float(Mip) / float(Target.mipmapLevelCount - 1) : 0.f, Size, float(Source.mipmapLevelCount), 0}}});
 				}
 				Measure(Queue, Cube ? "SpecularPrefilter" : "BrdfIntegration", Target,
 					[&](id<MTLCommandBuffer> Command, int I) {
 						auto Encoder = [Command computeCommandEncoder];
 						[Encoder setComputePipelineState:Pipelines[I]];
-						[Encoder setTexture:Source atIndex:Compute.Slots.at("Source")];
-						[Encoder setSamplerState:Sampler atIndex:Compute.Slots.at("SourceSampler")];
+						if (Cube)
+						{
+							[Encoder setTexture:Source atIndex:Compute.Slots.at("Source")];
+							[Encoder setSamplerState:Sampler atIndex:Compute.Slots.at("SourceSampler")];
+						}
 						for (const auto& Pass : Passes)
 						{
 							[Encoder setTexture:Pass.Output atIndex:Compute.Slots.at("Output")];
-							[Encoder setBytes:&Pass.Params length:sizeof(Pass.Params) atIndex:Compute.Slots.at("Params")];
+							if (Cube) [Encoder setBytes:&Pass.Params length:sizeof(Pass.Params) atIndex:Compute.Slots.at("Params")];
 							const auto Groups = (Pass.Output.width + 7) / 8;
 							[Encoder dispatchThreadgroups:MTLSizeMake(Groups, Groups, 1) threadsPerThreadgroup:MTLSizeMake(8, 8, 1)];
 						}

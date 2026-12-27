@@ -3428,8 +3428,10 @@ TEST_F(FMaterialRenderingVulkanTests, DefaultLitSpecularMatchesForwardDeferredDi
             }
             FByteBuffer Lut,Prefiltered; uint32 LutWidth=0,LutHeight=0;
             if(Environment) { EnqueueRenderCommand("SpecularEnvironmentReference",[&](FRHICommandListImmediate& C) {
-                const auto& G=*Scene->SkyLighting->Published; LutWidth=G.BrdfLut->GetSizeX(); LutHeight=G.BrdfLut->GetSizeY();
-                ASSERT_TRUE(GDynamicRHI->RHIReadTexture2D(C,G.BrdfLut,0,0,Lut));
+                auto* Brdf = FSceneInterfaceTestAccess::GetEnvironmentBrdf_RenderThread(C, *Scene);
+                ASSERT_TRUE(Brdf);
+                const auto& G=*Scene->SkyLighting->Published; LutWidth=Brdf->GetSizeX(); LutHeight=Brdf->GetSizeY();
+                ASSERT_TRUE(GDynamicRHI->RHIReadTexture2D(C,Brdf,0,0,Lut));
                 ASSERT_TRUE(GDynamicRHI->RHIReadTexture2D(C,G.Prefiltered,0,4,Prefiltered));
             }); FlushRenderingCommands(); }
             for(const float Metal:{0.f,1.f}) for(const float Spec:{-1.f,0.f,.25f,.5f,1.f,2.f})
@@ -4053,9 +4055,11 @@ TEST_F(FMaterialRenderingVulkanTests, ClearCoatMatchesForwardDeferredDirectAndEn
 			{
 				EnqueueRenderCommand("SpecularEnvironmentReference", [&](FRHICommandListImmediate& C) {
 					const auto& G = *Scene->SkyLighting->Published;
-					LutWidth = G.BrdfLut->GetSizeX();
-					LutHeight = G.BrdfLut->GetSizeY();
-					ASSERT_TRUE(GDynamicRHI->RHIReadTexture2D(C, G.BrdfLut, 0, 0, Lut));
+					auto* Brdf = FSceneInterfaceTestAccess::GetEnvironmentBrdf_RenderThread(C, *Scene);
+					ASSERT_TRUE(Brdf);
+					LutWidth = Brdf->GetSizeX();
+					LutHeight = Brdf->GetSizeY();
+					ASSERT_TRUE(GDynamicRHI->RHIReadTexture2D(C, Brdf, 0, 0, Lut));
 					ASSERT_TRUE(GDynamicRHI->RHIReadTexture2D(C, G.Prefiltered, 0, 4, Prefiltered));
 				});
 				FlushRenderingCommands();

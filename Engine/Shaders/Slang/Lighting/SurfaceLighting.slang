@@ -126,6 +126,27 @@ public float3 EvaluateSkyIrradianceSH(ByteAddressBuffer sh, float3 n)
     return max(result, 0.0);
 }
 
+public float3 RotateSkyDirection(float3 direction, float4 rotation)
+{
+    return direction + 2.0 * cross(rotation.xyz, cross(rotation.xyz, direction) + rotation.w * direction);
+}
+
+public float3 SampleSkyDiffuse(ByteAddressBuffer sh, float3 normal, float4 rotation, float intensity)
+{
+    return EvaluateSkyIrradianceSH(sh, RotateSkyDirection(normal, rotation)) * intensity;
+}
+
+public float2 SampleEnvironmentBrdf(Texture2D<float4> lut, SamplerState state, float NoV, float roughness)
+{
+    return lut.SampleLevel(state, float2(NoV, roughness), 0).rg;
+}
+
+public float3 SampleSkyReflection(TextureCube<float4> radiance, SamplerState state,
+    float3 skyDirection, float roughness, float4 control)
+{
+    return radiance.SampleLevel(state, skyDirection, roughness * control.y).rgb * control.x;
+}
+
 public float3 EvaluateSurfaceEnvironmentLighting(
     float3 baseColor,
     float metallic,
@@ -139,29 +160,22 @@ public float3 EvaluateSurfaceEnvironmentLighting(
     SamplerState environmentSampler,
     float4 environmentRotation, float4 environmentControl, float clearCoat = 0.0, float clearCoatRoughness = 0.1)
 {
-    float3 normal = frame.normal + 2.0 * cross(environmentRotation.xyz,
-        cross(environmentRotation.xyz, frame.normal) + environmentRotation.w * frame.normal);
-    float3 reflection = frame.reflectionDirection + 2.0 * cross(environmentRotation.xyz,
-        cross(environmentRotation.xyz, frame.reflectionDirection) + environmentRotation.w * frame.reflectionDirection);
-    float3 irradiance = EvaluateSkyIrradianceSH(irradianceSH, normal) * environmentControl.x;
-    float3 prefiltered = prefilteredTexture.SampleLevel(
-        environmentSampler, reflection,
-        roughness * environmentControl.y).rgb * environmentControl.x;
-    float2 environmentBrdf = brdfLutTexture.Sample(
-        environmentSampler, float2(frame.NoV, roughness)).rg;
+    float3 reflection = RotateSkyDirection(frame.reflectionDirection, environmentRotation);
+    float3 irradiance = SampleSkyDiffuse(irradianceSH, frame.normal, environmentRotation, environmentControl.x);
+    float3 prefiltered = SampleSkyReflection(prefilteredTexture, environmentSampler, reflection, roughness, environmentControl);
+    float2 environmentBrdf = SampleEnvironmentBrdf(brdfLutTexture, environmentSampler, frame.NoV, roughness);
     float3 base = EvaluatePBREnvironmentLighting(
         baseColor, metallic, specular, roughness, ambientOcclusion,
         frame.NoV, irradiance, prefiltered, environmentBrdf);
     float c = saturate(clearCoat);
     if (c == 0.0) return base;
     float rc = clearCoatRoughness;
-    float3 coatPrefiltered = prefilteredTexture.SampleLevel(environmentSampler, reflection,
-        rc * environmentControl.y).rgb * environmentControl.x;
-    float2 coatBrdf = brdfLutTexture.Sample(environmentSampler, float2(frame.NoV, rc)).rg;
+    float3 coatPrefiltered = SampleSkyReflection(prefilteredTexture, environmentSampler, reflection, rc, environmentControl);
+    float2 coatBrdf = SampleEnvironmentBrdf(brdfLutTexture, environmentSampler, frame.NoV, rc);
     float Fc = 0.04 + 0.96 * pow(1.0 - frame.NoV, 5.0);
     float attenuation = 1.0 - c * Fc;
     return attenuation * attenuation * base
-        + c * coatPrefiltered * (0.04 * coatBrdf.x + coatBrdf.y) * ambientOcclusion;
+        + c * coatPrefiltered * ApplyEnvironmentBrdf(float3(0.04), coatBrdf) * ambientOcclusion;
 }
 
 public float4 ComposeSurfaceLighting(

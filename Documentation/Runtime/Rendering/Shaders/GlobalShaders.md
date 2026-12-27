@@ -4,7 +4,7 @@ Summary: Define registration, atomic map publication, typed lookup, reload recov
 
 Modules: Engine, RenderCore, Renderer, ShaderFormat
 
-Last reviewed: 2026-12-23
+Last reviewed: 2026-12-27
 
 ## Category and Ownership
 
@@ -80,8 +80,8 @@ constant layouts), and execution metadata. `FShaderCode::GetCodeHash()` remains 
 checked code-only hash. Obsolete cache values miss; incompatible cooked libraries
 require recooking. Material cooked payload/family schema v28 uses the same opaque
 metadata and shader validation rather than serializing Metal fields itself.
-Sky lighting compares the selected compute stages' identities for LUT and
-irradiance invalidation in both Authored and Cooked domains.
+In both Authored and Cooked domains the integration stage identifies the
+renderer BRDF LUT. Sky generations track filtering and SH projection separately.
 Backends prepare descriptor sets or native binding operations from compiled
 stages at pipeline creation. Identity-only
 cache and serialization paths do not construct code owners or layouts.

@@ -15,8 +15,6 @@ namespace Durin
 				.SrcAlphaFactor = ERHIBlendFactor::Zero, .DstAlphaFactor = ERHIBlendFactor::One};
 			AdditiveBlend = RHICreateBlendState(Blend);
 		}
-		if (!FallbackEnvironmentSampler)
-			FallbackEnvironmentSampler = RHICreateSampler(FRHISamplerDesc::LinearClamp());
 		if (!FallbackShadowSampler)
 		{
 			FRHISamplerDesc ShadowDesc = FRHISamplerDesc::LinearClamp();
@@ -28,7 +26,7 @@ namespace Durin
 			ShadowDesc.CompareOp = ESamplerCompareOp::LessOrEqual;
 			FallbackShadowSampler = RHICreateSampler(ShadowDesc);
 		}
-		return AdditiveBlend && FallbackEnvironmentSampler && FallbackShadowSampler;
+		return AdditiveBlend && FallbackShadowSampler;
 	}
 
 	auto FDeferredLightingResources::EnsureVolumeMesh(FRHICommandListImmediate& Commands) -> bool

@@ -12,7 +12,6 @@
 #include "Renderers/StaticMeshRenderer.h"
 #include "Renderers/SceneVisibility.h"
 #include "Renderers/MeshDrawCommandPassSet.h"
-#include "Renderers/SceneVisibility.h"
 #include "Renderers/SceneRendererProfiling.h"
 #include "Renderers/InstanceCullingDrawParams.h"
 #include "RDG/RDGParameterStruct.h"
@@ -32,24 +31,22 @@
 namespace Durin
 {
 	auto ImportSceneEnvironment(FRDGBuilder& Graph, const FSkyLightingGeneration* Environment,
-		const FRendererResources& Resources) -> FSceneEnvironmentInputs
+		FRendererResources& Resources, FRHITexture* BrdfLut) -> FSceneEnvironmentInputs
 	{
 		const auto& Defaults = Resources.DefaultTextures;
-		const bool bUseSky = Environment && Environment->IrradianceSH && Environment->Prefiltered
-			&& Environment->BrdfLut && Environment->Sampler;
 		const auto Import = [&](std::string_view Name, FRHITexture* Texture) -> FRDGTextureParameter {
 			const auto Handle = Graph.RegisterExternalTexture(FTextureRHIRef(Texture), Name,
 				ERHIAccess::GraphicsShaderRead, ERHIAccess::GraphicsShaderRead);
 			if (!Texture) return {};
 			return FRDGTextureParameter{Handle, GetFullTextureSubresourceRange(*Texture)};
 		};
-		const auto& SH = bUseSky ? Environment->IrradianceSH : Resources.BlackSkyIrradianceSH;
+		const auto& SH = Environment ? Environment->IrradianceSH : Resources.BlackSkyIrradianceSH;
 		return {
 			.IrradianceSH = Graph.CreateSRV(Graph.RegisterExternalBuffer(SH, "Scene.Environment.SkyIrradianceSH",
 				ERHIAccess::GraphicsShaderRead, ERHIAccess::GraphicsShaderRead)),
-			.Prefiltered = Import("Scene.Environment.Prefiltered", bUseSky ? Environment->Prefiltered.GetReference() : Defaults.GetCube_RenderThread()),
-			.BrdfLut = Import("Scene.Environment.BrdfLut", bUseSky ? Environment->BrdfLut.GetReference() : Defaults.Get_RenderThread(EDefaultTexture::Black)),
-			.Sampler = bUseSky ? Environment->Sampler.GetReference() : nullptr
+			.Prefiltered = Import("Scene.Environment.Prefiltered", Environment ? Environment->Prefiltered.GetReference() : Defaults.GetCube_RenderThread()),
+			.BrdfLut = Import("Scene.Environment.BrdfLut", BrdfLut ? BrdfLut : Defaults.Get_RenderThread(EDefaultTexture::Black)),
+			.Sampler = Resources.EnvironmentLighting.GetSampler_RenderThread()
 		};
 	}
 
@@ -67,6 +64,16 @@ namespace Durin
             DURIN_DECLARE_GLOBAL_SHADER(FSkyLightingShader, FGlobalShader, "/Engine/SkyLighting", EShaderFrequency::Compute, "ComputeMain");
         };
         DURIN_IMPLEMENT_GLOBAL_SHADER(FSkyLightingShader);
+        class FIntegrateEnvironmentBrdf final : public FGlobalShader
+        {
+        public:
+            BEGIN_RDG_SHADER_PARAMETER_STRUCT(FIntegrateEnvironmentBrdf, "Environment.IntegrateBrdf", ERDGPassType::Compute)
+                RDG_SHADER_TEXTURE_UAV(Output, "RWTexture2D", ERDGUse::Write, true)
+            END_RDG_SHADER_PARAMETER_STRUCT()
+            DURIN_DECLARE_GLOBAL_SHADER(FIntegrateEnvironmentBrdf, FGlobalShader, "/Engine/SkyLighting", EShaderFrequency::Compute, "IntegrateBrdf");
+        };
+        DURIN_IMPLEMENT_GLOBAL_SHADER(FIntegrateEnvironmentBrdf);
+
         class FProjectSkySH final : public FGlobalShader
         {
         public:
@@ -79,7 +86,7 @@ namespace Durin
         };
         DURIN_IMPLEMENT_GLOBAL_SHADER(FProjectSkySH);
 
-        auto GetSkyLightingShaderIdentity(const auto& Shader) -> FXxHash128
+        auto GetEnvironmentShaderIdentity(const auto& Shader) -> FXxHash128
         {
             if (!Shader) return {};
             return Shader.GetShaderMap()->GetResource()->GetStage(Shader.GetShader()->GetResourceIndex()).GetShaderIdentity();
@@ -88,12 +95,12 @@ namespace Durin
         auto GetSkyLightingShaderIdentities()
         {
             const auto& Map = GetGlobalShaderMap();
-            return std::array{GetSkyLightingShaderIdentity(Map.GetShader<FSkyLightingShader>()),
-                GetSkyLightingShaderIdentity(Map.GetShader<FProjectSkySH>())};
+            return std::array{GetEnvironmentShaderIdentity(Map.GetShader<FSkyLightingShader>()),
+                GetEnvironmentShaderIdentity(Map.GetShader<FProjectSkySH>())};
         }
 
         const FGlobalShaderSetRegistration GSkyLightingShaderSet("Renderer", "SkyLighting.Compute",
-            EShaderRequestEligibility::GameAndEditor, {&FSkyLightingShader::StaticType()});
+            EShaderRequestEligibility::GameAndEditor, {&FSkyLightingShader::StaticType(), &FIntegrateEnvironmentBrdf::StaticType()});
         const FGlobalShaderSetRegistration GSkySHShaderSet("Renderer", "SkyLighting.ProjectSH",
             EShaderRequestEligibility::GameAndEditor, {&FProjectSkySH::StaticType()});
 
@@ -114,13 +121,47 @@ namespace Durin
         END_RDG_PARAMETERS();
         DEFINE_RDG_PARAMETERS(FSkyMeshCaptureParameters)
 
+        enum class ECubeFilter : uint32 { Radiance, Specular };
+
+        void AddCubeFilterPasses(FRDGBuilder& Graph, FRHICommandListImmediate& Commands,
+            const TShaderMapRef<FSkyLightingShader>& Shader, FRHISampler* Sampler,
+            FRDGTextureSRVRef Source, FRDGTextureRef Output, ECubeFilter Filter)
+        {
+            const bool bSpecular = Filter == ECubeFilter::Specular;
+            const uint32 Levels = Output->Desc.NumMips;
+            for (uint32 Mip = 0; Mip < Levels; ++Mip)
+            {
+                // Radiance integrates the previous level. GGX always samples the full source chain.
+                const auto SourceView = !bSpecular && Mip > 0
+                    ? Graph.CreateSRV(Output, {ERHITextureAspect::Color, Mip - 1, 1, 0, 6}) : Source;
+                const uint32 Dimension = Output->Desc.Extent.x >> Mip;
+                const uint32 Samples = bSpecular ? 128u : (Mip == 0 ? 1u : 2u);
+                const float Roughness = bSpecular ? float(Mip) / (Levels - 1) : 0.f;
+                const uint32 Groups = (Dimension + 7) / 8;
+                for (uint32 Face = 0; Face < 6; ++Face)
+                {
+                    const FSkyLightingUniform Uniform{
+                        .Dispatch = {uint32(Filter), Face, Dimension, Samples},
+                        .Filter = {Roughness, float(SourceView->Texture->Desc.Extent.x), float(SourceView->Range.NumMips), 0}};
+                    auto Parameters = Graph.AllocParameters<FSkyLightingShader::FParameters>();
+                    Parameters->Source = SourceView;
+                    Parameters->SourceSampler = Sampler;
+                    Parameters->Params = Commands.CreateUniformBufferRange(&Uniform, sizeof(Uniform));
+                    Parameters->Output = Graph.CreateUAV(Output, {ERHITextureAspect::Color, Mip, 1, Face, 1});
+                    RendererPrivate::AddComputePass(Graph, std::format("Environment.{}.Mip{}.Face{}",
+                        bSpecular ? "Specular" : "Radiance", Mip, Face), Parameters, Shader, {Groups, Groups, 1});
+                }
+            }
+        }
+
         constexpr uint32 SkySize = 128;
+        constexpr uint32 SkyMipCount = std::bit_width(SkySize);
         constexpr auto SkyFilterFlags = ETextureCreateFlags::ShaderResource | ETextureCreateFlags::Storage
             | ETextureCreateFlags::SourceCopy | ETextureCreateFlags::CPUReadback;
 
         auto DescribeSkyCube(const char* Name) -> FRHITextureCreateDesc
         {
-            return FRHITextureCreateDesc::CreateCube(Name).SetExtent(SkySize).SetNumMips(8)
+            return FRHITextureCreateDesc::CreateCube(Name).SetExtent(SkySize).SetNumMips(SkyMipCount)
                 .SetFormat(EPixelFormat::RGBA16_FLOAT).SetFlags(SkyFilterFlags);
         }
 
@@ -249,15 +290,8 @@ namespace Durin
             return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
         }
     }
-    struct FEnvironmentLightingResources::FState
-    {
-        TShaderMapRef<FSkyLightingShader> Shader;
-        FComputePipelineStateInitializer PipelineInitializer;
-        FSamplerRHIRef Sampler;
-        FTextureRHIRef Lut;
-    };
     FEnvironmentLightingResources::FEnvironmentLightingResources(FRendererResourceRetirementQueue& InRetirement)
-        : Retirement(InRetirement), State(std::make_unique<FState>()) {}
+        : Retirement(InRetirement) {}
     FEnvironmentLightingResources::~FEnvironmentLightingResources() = default;
 
     auto FSkyLightingCaptureSchedule::CanAttempt(const FSkyLightingRequestKey& Request, double Time,
@@ -306,29 +340,46 @@ namespace Durin
         return std::exchange(Job, std::nullopt);
     }
 
-    auto FEnvironmentLightingResources::PrepareResources_RenderThread() -> bool
+    auto FEnvironmentLightingResources::GetSampler_RenderThread() -> FRHISampler*
     {
         CheckRenderingThread();
-        const auto Shader = GetGlobalShaderMap().GetShader<FSkyLightingShader>();
-        auto* ComputeShader = Shader.GetRHIShader(false);
-        if (!ComputeShader || !GetGlobalShaderMap().GetShader<FProjectSkySH>().GetRHIShader(false)) return false;
-        if (GetSkyLightingShaderIdentity(State->Shader) != GetSkyLightingShaderIdentity(Shader))
-            State->Lut = nullptr;
-        State->Shader = Shader;
-        FComputePipelineStateInitializer Initializer;
-        Initializer.ComputeShader = ComputeShader;
-        State->PipelineInitializer = Initializer;
-        if (!State->Sampler) State->Sampler = RHICreateSampler(FRHISamplerDesc::LinearClamp());
-        return bool(State->Sampler);
-	}
+        if (!Sampler) Sampler = RHICreateSampler(FRHISamplerDesc::LinearClamp());
+        return Sampler.GetReference();
+    }
 
-	auto FEnvironmentLightingResources::RetirePublished_RenderThread(FRHICommandListImmediate& Commands, std::shared_ptr<const FSkyLightingGeneration> Generation) -> void
-	{
-        if (!Generation) return;
-        // Cover every prior consumer, including views recorded after the filter job.
+    auto FEnvironmentLightingResources::GetBrdfLut_RenderThread(FRHICommandListImmediate& Commands,
+        FRendererRDGAllocator& Allocator) -> FRHITexture*
+    {
+        CheckRenderingThread();
+        const auto Shader = GetGlobalShaderMap().GetShader<FIntegrateEnvironmentBrdf>();
+        const auto Identity = GetEnvironmentShaderIdentity(Shader);
+        if (BrdfLut && BrdfShaderIdentity == Identity) return BrdfLut.GetReference();
+        constexpr uint32 Size = 128;
+        const auto Desc = FRHITextureCreateDesc::Create2D("Environment.BrdfLut", Size, Size, EPixelFormat::RGBA16_FLOAT)
+            .SetFlags(SkyFilterFlags);
+        if (!Shader.GetRHIShader(false) || !GDynamicRHI->RHIIsTextureSupported(Desc)) return nullptr;
+
+        if (BrdfLut) RetirePublished_RenderThread(Commands, std::make_shared<FTextureRHIRef>(std::move(BrdfLut)));
+        // The graphics queue orders integration before all readers, independently of scene jobs.
+        FRDGBuilder Graph;
+        auto Output = Graph.CreateTexture({.Texture = Desc}, "Environment.BrdfLut");
+        auto Parameters = Graph.AllocParameters<FIntegrateEnvironmentBrdf::FParameters>();
+        Parameters->Output = Graph.CreateUAV(Output, {ERHITextureAspect::Color, 0, 1, 0, 1});
+        RendererPrivate::AddComputePass(Graph, "Environment.IntegrateBrdf", Parameters, Shader, {Size / 8, Size / 8, 1});
+        Graph.QueueTextureExtraction(Output, &BrdfLut, ERHIAccess::GraphicsShaderRead);
+        Graph.Execute(Commands, &Allocator);
+        BrdfShaderIdentity = Identity;
+        return BrdfLut.GetReference();
+    }
+
+    auto FEnvironmentLightingResources::RetirePublished_RenderThread(FRHICommandListImmediate& Commands,
+        std::shared_ptr<const void> Owner) -> void
+    {
+        if (!Owner) return;
+        // Producer completion alone does not cover later view submissions.
         auto Completion = Commands.BeginGPUSubmission({.Queue = GDynamicRHI->RHIGetQueueCapabilities().Graphics});
         Commands.EndGPUSubmission();
-        Retirement.Retire(std::move(Generation), std::move(Completion));
+        Retirement.Retire(std::move(Owner), std::move(Completion));
         Commands.ImmediateFlush(EImmediateFlushType::DispatchToRHIThread, ERHISubmitFlags::SubmitToGPU);
     }
 
@@ -371,8 +422,6 @@ namespace Durin
                         Finished->Output->Request},
                         Now(), Light->RefreshInterval);
                 if (S.Published != Previous) RetirePublished_RenderThread(Commands, std::move(Previous));
-                if (Finished->Completion.IsComplete() && Finished->Output->ShaderIdentities == ShaderIdentities)
-                    State->Lut = Finished->Output->BrdfLut;
                 Retirement.Retire(Finished->Output, Finished->Completion);
             }
             if (S.Job) { S.bUpdatePending = true; return; }
@@ -384,10 +433,9 @@ namespace Durin
             const auto Add=[&](FRHITexture* Texture,uint64& Bytes) {
                 if (Texture && Images.insert(Texture).second) Bytes+=Texture->GetBackendAllocationBytes();
             };
-            Add(State->Lut,LightingBytes);
             for (const auto& Entry:S.Generations) if (const auto G=Entry.lock())
             {
-                Add(G->Radiance,LightingBytes); Add(G->Prefiltered,LightingBytes); Add(G->BrdfLut,LightingBytes);
+                Add(G->Radiance,LightingBytes); Add(G->Prefiltered,LightingBytes);
                 Add(G->Source,SourceBytes);
             }
             if (Light) Light->UpdateStatus->RetainedImageBytes.store(LightingBytes);
@@ -417,11 +465,8 @@ namespace Durin
             return;
         }
         const auto* Caps=GDynamicRHI ? GDynamicRHI->RHIGetCapabilities() : nullptr;
-        const auto LutDesc = FRHITextureCreateDesc::Create2D("Sky.BrdfLut", SkySize, SkySize, EPixelFormat::RGBA16_FLOAT)
-            .SetFlags(SkyFilterFlags);
         if (!Caps || !Caps->bSupportsSkyLighting
             || !GDynamicRHI->RHIIsTextureSupported(DescribeSkyCube("Sky.Prefiltered"))
-            || (!State->Lut && !GDynamicRHI->RHIIsTextureSupported(LutDesc))
             || (Captured && (!GDynamicRHI->RHIIsTextureSupported(DescribeSkyCapture())
                 || !GDynamicRHI->RHIIsTextureSupported(DescribeSkyDepth()))))
         {
@@ -429,7 +474,9 @@ namespace Durin
             S.bUpdatePending = false;
             return;
         }
-        if (!PrepareResources_RenderThread())
+        const auto FilterShader = GetGlobalShaderMap().GetShader<FSkyLightingShader>();
+        const auto ProjectShader = GetGlobalShaderMap().GetShader<FProjectSkySH>();
+        if (!FilterShader.GetRHIShader(false) || !ProjectShader.GetRHIShader(false) || !GetSampler_RenderThread())
         {
             PreparationLight->UpdateStatus->State = ESkyLightUpdateState::Failed;
             S.Schedule.Fail(Request, Time, PreparationLight->RefreshInterval);
@@ -452,7 +499,6 @@ namespace Durin
         Light->UpdateStatus->State.store(ESkyLightUpdateState::Pending);
         auto Candidate=std::make_shared<FSkyLightingGeneration>();
         Candidate->ShaderIdentities=ShaderIdentities; Candidate->Owner=Light->InstanceId;
-        Candidate->Sampler=State->Sampler;
         Candidate->SourceEpoch=Light->SourceEpoch;
         Candidate->Revision = Captured ? Light->UpdateStatus->CompletedUpdates.load() + 1 : 0;
         Candidate->Request = Light->RequestSerial;
@@ -474,61 +520,26 @@ namespace Durin
         const auto CreateCube = [&](const char* Name) {
             return Graph.CreateTexture({.Texture = DescribeSkyCube(Name)}, Name);
         };
-        const auto AddFilterMip = [&](FRDGTextureSRVRef SourceView, FRDGTextureRef Output, uint32 Op,
-            uint32 Mip, uint32 Dimension, uint32 Samples, float Roughness, uint32 Faces) {
-            const uint32 Groups = (Dimension + 7) / 8;
-            for (uint32 Face = 0; Face < Faces; ++Face)
-            {
-                const FSkyLightingUniform Uniform{
-                    .Dispatch = {Op, Face, Dimension, Samples},
-                    .Filter = {Roughness, float(SourceView->Texture->Desc.Extent.x), float(SourceView->Range.NumMips), 0}};
-                auto Parameters = Graph.AllocParameters<FSkyLightingShader::FParameters>();
-                Parameters->Source = SourceView;
-                Parameters->SourceSampler = State->Sampler.GetReference();
-                Parameters->Params = Commands.CreateUniformBufferRange(&Uniform, sizeof(Uniform));
-                Parameters->Output = Graph.CreateUAV(Output, {ERHITextureAspect::Color, Mip, 1, Face, 1});
-                ClearUnusedGraphResources(Parameters, State->Shader);
-                Graph.AddPass(std::format("Sky.{}.Mip{}.Face{}", Op, Mip, Face), ERDGPassType::Compute, Parameters,
-                    [this, Groups](FRHICommandListImmediate& Cmd, const FSkyLightingShader::FParameters& P) {
-                        RendererPrivate::DispatchComputeShader(Cmd, State->PipelineInitializer, State->Shader, P, {Groups, Groups, 1});
-                    });
-            }
-        };
-        FTextureRHIRef Lut;
-        if (!State->Lut)
-        {
-            const auto Output = Graph.CreateTexture({.Texture = LutDesc}, "Sky.BrdfLut");
-            AddFilterMip(LightingSource,Output,3,0,128,1024,0,1);
-            Graph.QueueTextureExtraction(Output,&Lut,ERHIAccess::GraphicsShaderRead);
-        }
         if (Captured)
         {
             const auto Radiance=CreateCube("Sky.Radiance");
-            for (uint32 Mip=0;Mip<8;++Mip)
-            {
-                // Mip zero copies the capture. Each subsequent pass integrates its
-                // four children through a sampled view of the preceding mip.
-                const auto Previous = Mip == 0 ? LightingSource
-                    : Graph.CreateSRV(Radiance, {ERHITextureAspect::Color, Mip - 1, 1, 0, 6});
-                AddFilterMip(Previous, Radiance, 0, Mip, 128u >> Mip, Mip == 0 ? 1u : 2u, 0, 6);
-            }
+            AddCubeFilterPasses(Graph, Commands, FilterShader, Sampler.GetReference(), LightingSource, Radiance, ECubeFilter::Radiance);
             Graph.QueueTextureExtraction(Radiance,&Candidate->Radiance,ERHIAccess::GraphicsShaderRead);
-            LightingSource = Graph.CreateSRV(Radiance, {ERHITextureAspect::Color, 0, 8, 0, 6});
+            LightingSource = Graph.CreateSRV(Radiance, {ERHITextureAspect::Color, 0, SkyMipCount, 0, 6});
         }
         const auto IrradianceSH = Graph.CreateBuffer({.Buffer = FRHIBufferDesc(sizeof(FSkyIrradianceSH), sizeof(FVector4f),
             EBufferUsageFlags::StructuredBuffer | EBufferUsageFlags::UnorderedAccess | EBufferUsageFlags::SourceCopy)},
             "Sky.IrradianceSH");
         auto Projection = Graph.AllocParameters<FProjectSkySH::FParameters>();
         Projection->Source = LightingSource;
-        Projection->SourceSampler = State->Sampler.GetReference();
+        Projection->SourceSampler = Sampler.GetReference();
         Projection->OutSkySH = Graph.CreateUAV(IrradianceSH);
         RendererPrivate::AddComputePass(Graph, "Sky.ProjectSH", Projection,
-            GetGlobalShaderMap().GetShader<FProjectSkySH>(), {1, 1, 1});
+            ProjectShader, {1, 1, 1});
         Graph.QueueBufferExtraction(IrradianceSH, &Candidate->IrradianceSH, ERHIAccess::GraphicsShaderRead);
 
         const auto Prefiltered=CreateCube("Sky.Prefiltered");
-        for(uint32 Mip=0;Mip<8;++Mip)
-            AddFilterMip(LightingSource,Prefiltered,2,Mip,std::max(128u>>Mip,1u),128,float(Mip)/7,6);
+        AddCubeFilterPasses(Graph, Commands, FilterShader, Sampler.GetReference(), LightingSource, Prefiltered, ECubeFilter::Specular);
         Graph.QueueTextureExtraction(Prefiltered,&Candidate->Prefiltered,ERHIAccess::GraphicsShaderRead);
 
         Graph.Execute(Commands, &Resources.RDGAllocator);
@@ -536,7 +547,6 @@ namespace Durin
         Commands.SwitchPipeline(ERHIPipeline::Graphics);
         auto Completion = Commands.BeginGPUSubmission({.Queue = GDynamicRHI->RHIGetQueueCapabilities().Graphics});
         Commands.EndGPUSubmission();
-        Candidate->BrdfLut = Lut ? std::move(Lut) : State->Lut;
         S.Job = FSkyLightingJob{Candidate, std::move(Completion), std::move(Query)};
         S.Schedule.Submit(Time);
         S.Generations.push_back(Candidate);
@@ -553,7 +563,11 @@ namespace Durin
     auto FEnvironmentLightingResources::ReleaseScene_RenderThread(FRHICommandListImmediate& Commands, FScene& Scene) -> void
     {
         CheckRenderingThread();
-        auto& S = *Scene.SkyLighting;
+        ReleaseSky_RenderThread(Commands, *Scene.SkyLighting);
+    }
+
+    auto FEnvironmentLightingResources::ReleaseSky_RenderThread(FRHICommandListImmediate& Commands, FSkyLightingSceneState& S) -> void
+    {
         RetirePublished_RenderThread(Commands, std::move(S.Published));
         if (S.Job)
         {
@@ -568,17 +582,9 @@ namespace Durin
     {
         CheckRenderingThread();
         for (auto& Entry : Scenes)
-            if (auto State = Entry.lock())
-            {
-                RetirePublished_RenderThread(Commands, std::move(State->Published));
-                if (State->Job)
-                {
-                    Retirement.Retire(State->Job->Output, State->Job->Completion);
-                    State->Job.reset();
-                }
-                State->Schedule = {};
-                State->bUpdatePending = false;
-            }
-        State=std::make_unique<FState>();
+            if (auto Sky = Entry.lock()) ReleaseSky_RenderThread(Commands, *Sky);
+        if (Sampler || BrdfLut)
+            RetirePublished_RenderThread(Commands,
+                std::make_shared<std::pair<FSamplerRHIRef, FTextureRHIRef>>(std::move(Sampler), std::move(BrdfLut)));
     }
 }

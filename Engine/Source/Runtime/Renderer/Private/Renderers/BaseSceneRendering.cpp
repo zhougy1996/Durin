@@ -71,12 +71,12 @@ namespace Durin
 			.SkyIrradianceSH = Sky.SkyIrradianceSH,
 			.EnvironmentPrefiltered = Sky.EnvironmentPrefiltered,
 			.EnvironmentBrdfLut = Sky.EnvironmentBrdfLut,
-			.EnvironmentSampler = Sky.EnvironmentSampler ? Sky.EnvironmentSampler : FallbackSampler,
+			.EnvironmentSampler = Sky.EnvironmentSampler,
 			.DirectionalShadowTexture = Shadow.DirectionalShadowTexture,
 			.DirectionalShadowSampler = Shadow.DirectionalShadowSampler ? Shadow.DirectionalShadowSampler : FallbackSampler});
 	}
 
-	void SetupSharedBasePassParameters(FRDGBuilder& Graph, FRHICommandListImmediate& Commands, FViewInfo& View,
+	bool SetupSharedBasePassParameters(FRDGBuilder& Graph, FRHICommandListImmediate& Commands, FViewInfo& View,
 		FRendererResources& Resources, bool bDeferredSceneColor)
 	{
 		using RendererPrivate::EMeshPipelinePass;
@@ -88,17 +88,23 @@ namespace Durin
 		const bool bMeshLighting = HasDraws(EMeshPipelinePass::Forward) || HasDraws(EMeshPipelinePass::SortedTranslucency)
 			|| HasDraws(EMeshPipelinePass::SingleLayerWater) || HasDraws(EMeshPipelinePass::Sky) || HasDraws(EMeshPipelinePass::HybridSky);
 		const bool bFullscreenLighting = bDeferredSceneColor || Scene.WaterReflection;
-		if (!bMeshLighting && !bFullscreenLighting) return;
+		if (!bMeshLighting && !bFullscreenLighting) return true;
 
 		auto& Shared = View.GraphResources;
+		// Water also uses the integrated BRDF to attenuate scattering without a sky.
+		const bool bNeedsBrdf = Meshes.Environment || HasDraws(EMeshPipelinePass::SingleLayerWater);
+		auto* BrdfLut = bNeedsBrdf ? Resources.EnvironmentLighting.GetBrdfLut_RenderThread(Commands, Resources.RDGAllocator) : nullptr;
+		if (bNeedsBrdf && !BrdfLut) return false;
 		Shared.Environment = CreateDeferredEnvironmentParameters(Graph,
-			ImportSceneEnvironment(Graph, Meshes.Environment.get(), Resources));
+			ImportSceneEnvironment(Graph, Meshes.Environment.get(), Resources, BrdfLut));
 		// Mesh and fullscreen shaders use different fallback samplers for the same shadow SRV.
 		Shared.FallbackShadow = CreateDeferredShadowParameters(Graph, Shared.DefaultShadowDepth, nullptr);
+		if (!Shared.Environment.EnvironmentSampler) return false;
 		if (bMeshLighting)
 			Shared.BasePassUniformBuffer = CreateBasePassUniformBuffer(Graph, View, Resources.SurfaceMaterials.GetFallbackSampler_RenderThread());
 		if (bFullscreenLighting)
 			Shared.FullscreenLighting = Commands.CreateUniformBufferRange(&Scene.Lighting, sizeof(Scene.Lighting));
+		return true;
 	}
 
 	auto AddBaseScenePass(FRDGBuilder& Graph, const FBaseSceneFeatureInputs& Inputs) -> std::expected<FSceneColorGraphOutput, ERenderViewResult>

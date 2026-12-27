@@ -9,7 +9,6 @@ namespace Durin
 
 	struct FDeferredLightingResources
 	{
-		FSamplerRHIRef FallbackEnvironmentSampler;
 		FSamplerRHIRef FallbackShadowSampler;
 		FBlendStateRHIRef AdditiveBlend;
 

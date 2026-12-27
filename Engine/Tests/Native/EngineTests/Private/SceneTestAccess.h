@@ -23,6 +23,12 @@ namespace Durin
 			return It == Scene.MaterialParameterCollections.end() ? nullptr : It->second.Snapshot;
 		}
 
+		static auto GetEnvironmentBrdf_RenderThread(FRHICommandListImmediate& Commands, const FScene& Scene) -> FRHITexture*
+		{
+			auto& Resources = Scene.GetRendererResources();
+			return Resources.EnvironmentLighting.GetBrdfLut_RenderThread(Commands, Resources.RDGAllocator);
+		}
+
 		static auto ResolveViewState_RenderThread(FScene& Scene, FSceneViewStateInterface* Borrow) -> FSceneViewState*
 		{
 			check(IsInRenderingThread());

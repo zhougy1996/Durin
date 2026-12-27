@@ -9,9 +9,9 @@ Completed:
 
 ## Current Status
 
-Source audit at `2c13e67f3` against the local UE 5.8 tree is complete. P0 is next.
-No child plan is active. The audit establishes code paths and missing capabilities.
-GPU cost, visual deltas and backend support still need measurement.
+Source audit at `2c13e67f3` against the local UE 5.8 tree is complete.
+[Shared environment sampling](../Plans/SharedEnvironmentSampling.md) completed P0.
+P1 is next. Vulkan cube array storage remains the first backend gate.
 
 ## Outcome
 
@@ -25,7 +25,7 @@ Scene replacement and concurrent views cannot expose partial or recycled capture
 Each milestone names a proposed child plan. Activate it when its dependencies
 hold and implementation starts. P0 through P5 are required.
 
-- [ ] P0: **Shared environment sampling**. Start from the current sky renderer.
+- [x] P0: **Shared environment sampling**. Start from the current sky renderer.
   Record a sky-only baseline, decouple the BRDF LUT and unify filtering and
   sampling conventions. Exit when deferred, forward and water preserve their
   sky response, a missing sky leaves a usable BRDF path, and refresh and
@@ -64,9 +64,9 @@ and sky-only mesh capture feed 128² RGBA16F faces, ordinary source mips, diffus
 SH9 and eight GGX reflection levels. Level zero copies radiance. Higher levels
 use 128 samples and roughness `mip / 7`. Ordinary mip generation cannot replace
 this convolution. Keep SH and sky source rotation and intensity specific to sky.
-Share the radiance filter with local captures. Derive both directions of the
-roughness mapping from the actual level count, removing the second constant in
-`ForwardLighting.h`. Preserve smooth material roughness through the
+P0 extracted a cube filter shared by radiance mip generation and specular
+prefiltering. Producer and consumer derive the roughness mapping from their
+cube descriptors. Preserve smooth material roughness through the
 [GBuffer](../Runtime/Rendering/Pipeline/GBuffer.md) and keep direct-light
 numerical limits local to direct shading.
 
@@ -79,11 +79,9 @@ same-source refresh, discard stale completions and invalidate removed sources.
 completion. Weak generation tracking accounts for retained resources.
 Keep scene release, external snapshots and GPU completion distinct.
 
-The renderer already caches the completed 128² split-sum BRDF LUT by shader
-identity. `ImportSceneEnvironment` gates it and the sampler on a complete sky,
-including diffuse SH. Move acquisition and lifetime to renderer resources shared
-by all specular consumers. Bind only when needed, independently of sky validity.
-Remove generation-owned LUT readiness from the sky contract once migrated.
+P0 moved BRDF integration and the sampler to renderer ownership. The
+[sky lighting contract](../Runtime/Rendering/Features/SkyLighting.md) describes
+invalidation and retirement. Local probes can request the same lookup.
 
 ### Local storage and scene ownership
 
@@ -121,9 +119,7 @@ adding scheduling. Avoid a private mesh submission pipeline.
 
 `Lighting/SurfaceLighting.slang` shares environment evaluation between
 `DeferredProductionLighting.slang` and forward material passes. Deferred currently
-adds both sky terms in fullscreen lighting before light volumes. Water repeats
-rotation, mip selection and BRDF evaluation in `PostProcess.slang`.
-Consolidate parameter mapping in `BaseSceneRendering.cpp` and sampling math.
+adds both sky terms in fullscreen lighting before light volumes. P0 consolidated sky rotation, sampling and split-sum evaluation with water.
 Keep diffuse SH separate and retain water's normal, depth and absorption model.
 
 Combine linear incident radiance in priority order. SSR confidence consumes

@@ -11,6 +11,7 @@
 namespace Durin
 {
     class FRHICommandListImmediate;
+    class FRendererRDGAllocator;
     struct FRendererResources;
     class FScene;
     class FRendererResourceRetirementQueue;
@@ -20,10 +21,9 @@ namespace Durin
 
     struct FSkyLightingGeneration
     {
-        FTextureRHIRef Radiance, Prefiltered, BrdfLut;
+        FTextureRHIRef Radiance, Prefiltered;
         FBufferRHIRef IrradianceSH;
         std::array<FXxHash128, 2> ShaderIdentities{};
-        FSamplerRHIRef Sampler;
         uint64 Owner = 0, SourceEpoch = 0, Revision = 0, Request = 0;
         FTextureRHIRef Source;
         double CaptureTime = 0;
@@ -73,24 +73,26 @@ namespace Durin
             -> std::optional<FSkyLightingJob>;
     };
 
-    // Shares the compute pipeline and LUT. Scenes own all environment generations.
+    // Scene generations own only source-dependent results.
     class FEnvironmentLightingResources
     {
     public:
         explicit FEnvironmentLightingResources(FRendererResourceRetirementQueue& InRetirement);
         ~FEnvironmentLightingResources();
+        RENDERER_API auto GetBrdfLut_RenderThread(FRHICommandListImmediate& Commands, FRendererRDGAllocator& Allocator) -> FRHITexture*;
+        auto GetSampler_RenderThread() -> FRHISampler*;
         auto UpdateScene_RenderThread(FRHICommandListImmediate& Commands, FScene& Scene,
             FRendererResources& Resources) -> void;
         auto GetSceneBinding_RenderThread(const FScene* Scene) const -> std::shared_ptr<const FSkyLightingGeneration>;
         auto ReleaseScene_RenderThread(FRHICommandListImmediate& Commands, FScene& Scene) -> void;
         auto ReleaseResources_RenderThread(FRHICommandListImmediate& Commands) -> void;
     private:
-        auto PrepareResources_RenderThread() -> bool;
-        auto RetirePublished_RenderThread(FRHICommandListImmediate& Commands,
-            std::shared_ptr<const FSkyLightingGeneration> Generation) -> void;
+        auto RetirePublished_RenderThread(FRHICommandListImmediate& Commands, std::shared_ptr<const void> Owner) -> void;
+        auto ReleaseSky_RenderThread(FRHICommandListImmediate& Commands, FSkyLightingSceneState& Sky) -> void;
         FRendererResourceRetirementQueue& Retirement;
-        struct FState;
-        std::unique_ptr<FState> State;
+        FSamplerRHIRef Sampler;
+        FTextureRHIRef BrdfLut;
+        FXxHash128 BrdfShaderIdentity{};
         std::vector<std::weak_ptr<FSkyLightingSceneState>> Scenes;
     };
 }

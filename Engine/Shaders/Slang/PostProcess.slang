@@ -5,6 +5,8 @@ import Material.GBufferDecode;
 import Material.SingleLayerWaterLighting;
 import Lighting.DirectionalShadow;
 import Lighting.ViewLightingUniform;
+import Lighting.SurfaceLighting;
+import Lighting.PBRLighting;
 
 struct VSInput
 {
@@ -194,15 +196,13 @@ float4 WaterReflectionFragmentMain(VSOutput input) : SV_Target0
     float3 toView = normalize(mul((float3x3)WaterReflectionView.ViewToWorld, -incident));
     float3 normal = DecodeOctahedralNormal(record.xy);
     float roughness = record.z;
-    float3 reflection = reflect(-toView, normal);
-    float4 rotation = WaterReflectionLighting.EnvironmentRotation;
-    reflection += 2.0 * cross(rotation.xyz, cross(rotation.xyz, reflection) + rotation.w * reflection);
-    float2 brdf = WaterReflectionBrdfLut.SampleLevel(WaterReflectionSampler,
-        float2(saturate(dot(normal, toView)), roughness), 0).rg;
-    float3 sky = WaterReflectionEnvironment.SampleLevel(WaterReflectionSampler,
-        reflection, roughness * WaterReflectionLighting.EnvironmentControl.y).rgb;
+    float3 reflection = RotateSkyDirection(reflect(-toView, normal), WaterReflectionLighting.EnvironmentRotation);
+    float2 brdf = SampleEnvironmentBrdf(WaterReflectionBrdfLut, WaterReflectionSampler,
+        saturate(dot(normal, toView)), roughness);
+    float3 sky = SampleSkyReflection(WaterReflectionEnvironment, WaterReflectionSampler,
+        reflection, roughness, WaterReflectionLighting.EnvironmentControl);
     float3 f0 = WaterReflectionSpecularF0.Load(pixel).rgb;
-    return float4(sky * WaterReflectionLighting.EnvironmentControl.x * (f0 * brdf.x + brdf.y), 0.0);
+    return float4(sky * ApplyEnvironmentBrdf(f0, brdf), 0.0);
 }
 
 [shader("fragment")]
