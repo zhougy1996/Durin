@@ -4,7 +4,7 @@ Summary: Define native per-World service registration, ownership, lifecycle, Tic
 
 Modules: Engine, Core, DurinEd
 
-Last reviewed: 2026-12-20
+Last reviewed: 2026-12-27
 
 ## Registration And Ownership
 
@@ -63,6 +63,10 @@ scene-free. With one, initialization creates a scene and sets both
 `DWorld::GetRenderScene()` and the game-thread `FSceneInterface::GetWorld()`
 before initializing subsystems. The binding lasts through deinitialization.
 Standalone renderer scenes have no World.
+
+`HasEverBeenInitialized()` becomes true after host admission and before scene
+creation or subsystem callbacks. It stays true across partial failure and
+cleanup. A loaded World can still be awaiting its first initialization.
 
 Package-owned Worlds pass the host explicitly. Otherwise initialization uses
 the existing association or the direct Engine Outer. Hostless Worlds are valid.

@@ -364,14 +364,15 @@ namespace Durin
 			.Assets = {*OpenTarget}, .ActivationMethod = EAssetActivationMethod::Opened};
 		Args.Assets = Definition->PrepareToActivateAssets(Args);
 		if (Args.Assets.empty()) return true;
-		FAssetOpenArgs OpenArgs{.AssetEditors = Editors, .Assets = Args.Assets};
-		for (const auto& Target : Args.Assets)
+		if (!Definition->DefersActivationToOpen())
 		{
-			auto* Asset = OpenArgs.LoadAsset(Target);
-			if (!Asset) return false;
+			FAssetOpenArgs OpenArgs{.AssetEditors = Editors, .Assets = Args.Assets};
+			for (const auto& Target : Args.Assets)
+				if (!OpenArgs.LoadAsset(Target)) return false;
+			if (!IsActive()) return false;
+			if (Definition->ActivateAssets(Args) == EAssetCommandResult::Handled) return true;
 		}
 		if (!IsActive()) return false;
-		if (Definition->ActivateAssets(Args) == EAssetCommandResult::Handled) return true;
 		bool Opened = true;
 		for (const auto& Target : Args.Assets)
 			Opened = P->Host->OpenAsset(Target.AssetPath.ToString(), Target.AssetClassName) && Opened;

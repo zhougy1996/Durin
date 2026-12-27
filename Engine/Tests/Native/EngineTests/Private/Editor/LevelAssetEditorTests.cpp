@@ -75,6 +75,8 @@
 #include "Widgets/MControls.h"
 #include "Widgets/MonaWidgetRoot.h"
 #include "Asset/PackageSerialization.h"
+#include "Asset/PackageCollection.h"
+#include "Asset/Load.h"
 #include "Asset/Redirector.h"
 #include "DObject/Package.h"
 #include "Misc/MountPathTestSupport.h"
@@ -293,6 +295,33 @@ namespace
 		DWorld* World = nullptr;
 		DAssetEditorSubsystem* Editors = nullptr;
 		std::shared_ptr<FAssetEditorToolkit> Toolkit;
+		auto OpenBrowserItem(const FAssetOpenTarget& ItemTarget) -> bool
+		{
+			struct FItemSink : ContentBrowser::IContentBrowserItemDataSink
+			{
+				auto QueueItemDataUpdate(ContentBrowser::FContentBrowserItemDataUpdate&&) -> void override {}
+				auto NotifyItemDataRefreshed() -> void override {}
+			} Sink;
+			TStrongObjectPtr<DContentBrowserAssetDataSource> Source(NewObject<DContentBrowserAssetDataSource>(Host.Get(), {}));
+			Source->Initialize();
+			Source->SetDataSink(&Sink);
+			struct FShutdownSource { DContentBrowserAssetDataSource& Source; ~FShutdownSource() { Source.Shutdown(); } } Shutdown{*Source};
+			auto Payload = std::make_shared<ContentBrowser::AssetDataSource::Private::FContentBrowserAssetFileItemDataPayload>();
+			Payload->AssetClassName = ItemTarget.AssetClassName;
+			Payload->PackagePath = ItemTarget.AssetPath.GetPackagePath();
+			auto Operations = std::make_shared<ContentBrowser::FContentBrowserOperationContext>();
+			Operations->OpenAsset = [this](const std::string& Path, const std::string& ClassName) {
+				FSoftObjectPath ObjectPath;
+				return FSoftObjectPath::TryCreate(Path, ObjectPath) && Editors->OpenAssets({
+					.AssetEditors = Editors, .Assets = {{ObjectPath, ClassName}}});
+			};
+			Payload->Host = Operations;
+			const ContentBrowser::FContentBrowserItemData Item(*Source,
+				ContentBrowser::EContentBrowserItemFlags::Type_File | ContentBrowser::EContentBrowserItemFlags::Category_Asset,
+				ItemTarget.AssetPath.ToString(), "Target", "", Payload);
+			return Source->EditItem(Item);
+		}
+
 		auto CurrentResource() const -> std::string
 		{
 			const auto Assets = Toolkit->GetEditingObjects();
@@ -606,6 +635,7 @@ namespace
 		auto* ActiveScene = Host->GetMainScene();
 		FMapLifecycleSubsystem::OnInitialize = [&](DWorld* Starting) {
 			ASSERT_EQ(Starting, Candidate.Get());
+			EXPECT_TRUE(Starting->HasEverBeenInitialized());
 			ASSERT_NE(Starting->GetRenderScene(), nullptr);
 			EXPECT_EQ(Starting->GetRenderScene()->GetWorld(), Starting);
 			Starting->BeginTearingDown();
@@ -613,6 +643,7 @@ namespace
 		};
 		EXPECT_FALSE(Candidate->InitWorld({.Type = EWorldType::Editor, .Host = Host.Get(), .Renderer = &Renderer}));
 		FMapLifecycleSubsystem::OnInitialize = {};
+		EXPECT_TRUE(Candidate->HasEverBeenInitialized());
 		EXPECT_EQ(Candidate->GetRenderScene(), nullptr);
 		EXPECT_EQ(Renderer.Releases, Releases + 1);
 		EXPECT_EQ(Host->GetMainScene(), ActiveScene);
@@ -1362,6 +1393,42 @@ namespace
 		Host->Tick(0.0f, false);
 	}
 
+	TEST_F(FLevelMapLifecycleTests, DiscardRejectsDirtyDestinationEvenBeforeFirstInitialization)
+	{
+		FPackagePath Path;
+		ASSERT_TRUE(FPackagePath::TryCreate("/LevelDiskReload/Dirty", Path));
+		DWorld* Destination = nullptr;
+		ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Destination));
+		ASSERT_TRUE(SavePackage(Destination->GetPackage()));
+		const TWeakObjectPtr<DWorld> Before(Destination);
+		ASSERT_NE(Destination->GetPersistentLevel()->SpawnActor<AActor>("Unsaved"), nullptr);
+		Destination->GetPackage()->MarkDirty();
+		ASSERT_FALSE(Destination->HasEverBeenInitialized());
+		ASSERT_TRUE(FEditorFileUtils::LoadMap(Destination->GetObjectPath()));
+		EXPECT_FALSE(Before.IsValid());
+		EXPECT_EQ(Host->GetEditorWorld()->GetPersistentLevel()->FindActorByName("Unsaved"), nullptr);
+	}
+
+	TEST_F(FLevelMapLifecycleTests, ChangedDiskImageInvalidatesCleanResidentMap)
+	{
+		FPackagePath Path;
+		ASSERT_TRUE(FPackagePath::TryCreate("/LevelDiskReload/Changed", Path));
+		DWorld* Destination = nullptr;
+		ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Destination));
+		ASSERT_TRUE(SavePackage(Destination->GetPackage()));
+		const auto File = Root / "Changed.dmap";
+		const auto Backup = Root / "original.tmp";
+		std::filesystem::copy_file(File, Backup);
+		ASSERT_NE(Destination->GetPersistentLevel()->SpawnActor<AActor>("Later"), nullptr);
+		Destination->GetPackage()->MarkDirty();
+		ASSERT_TRUE(SavePackage(Destination->GetPackage()));
+		std::filesystem::copy_file(Backup, File, std::filesystem::copy_options::overwrite_existing);
+		const TWeakObjectPtr<DWorld> Before(Destination);
+		ASSERT_TRUE(FEditorFileUtils::LoadMap(Destination->GetObjectPath()));
+		EXPECT_FALSE(Before.IsValid());
+		EXPECT_EQ(Host->GetEditorWorld()->GetPersistentLevel()->FindActorByName("Later"), nullptr);
+	}
+
 	TEST_F(FLevelMapLifecycleTests, SwitchingMapsSavesOrDiscardsAfterConfirmation)
 	{
 		// Switching away also discards the old map's resident graph, so returning reads disk.
@@ -1377,6 +1444,8 @@ namespace
 		ASSERT_TRUE(Departing.Get()->FindActorByName("SavedActor")->SetActorLabel("Discard on switch"));
 		Departing.Get()->GetPackage()->MarkDirty();
 		const FAssetOpenTarget OtherTarget{OtherPath, Target.AssetClassName};
+		const TWeakObjectPtr<DWorld> Prepared(Other);
+		ASSERT_FALSE(Other->HasEverBeenInitialized());
 		const auto OtherTargets = Definition->PrepareToActivateAssets({.AssetEditors = Editors, .Assets = {OtherTarget}});
 		auto& LevelToolkit = static_cast<LevelEditor::FLevelEditorToolkit&>(*Toolkit);
 		using Decision = LevelEditor::EUnsavedLevelDialogDecision;
@@ -1403,6 +1472,8 @@ namespace
 		EXPECT_EQ(NewViewport->GetOutputReceipt()->GetPresentation().first, 0u);
 		EXPECT_TRUE(Diagnostic.empty()) << Diagnostic;
 		EXPECT_FALSE(Departing.IsValid());
+		ASSERT_EQ(Prepared.Get(), Host->GetEditorWorld());
+		EXPECT_TRUE(Prepared.Get()->HasEverBeenInitialized());
 		EXPECT_NE(Host->GetEditorWorld()->GetCurrentLevel()->FindActorByName("OtherActor"), nullptr);
 		ASSERT_TRUE(Editors->OpenAssets({.AssetEditors = Editors, .Assets = Targets}));
 		EXPECT_TRUE(Diagnostic.empty()) << Diagnostic;
@@ -2094,31 +2165,48 @@ namespace
 		EXPECT_EQ(Prompts, 0);
 	}
 
+	TEST_F(FLevelMapLifecycleTests, BrowserWaitsForConfirmationBeforeLoadingDestination)
+	{
+		FPackagePath Path;
+		ASSERT_TRUE(FPackagePath::TryCreate("/LevelDiskReload/Browser", Path));
+		DWorld* Destination = nullptr;
+		ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Destination));
+		ASSERT_TRUE(SavePackage(Destination->GetPackage()));
+		FAssetOpenTarget Item{.AssetClassName = Target.AssetClassName};
+		ASSERT_TRUE(FSoftObjectPath::TryCreate(Destination->GetObjectPath(), Item.AssetPath));
+		const std::array Packages{TWeakObjectPtr<DPackage>(Destination->GetPackage())};
+		ASSERT_EQ(CollectPackageExports(Packages).CollectedCount, 1u);
+
+		auto& Controller = static_cast<LevelEditor::FLevelEditorToolkit&>(*Toolkit);
+		using Decision = LevelEditor::EUnsavedLevelDialogDecision;
+		ASSERT_TRUE(OpenBrowserItem(Item));
+		EXPECT_FALSE(OpenBrowserItem(Item));
+		EXPECT_EQ(FindResidentPackage(Path), nullptr);
+		ASSERT_TRUE(Controller.ResolveUnsavedLevel(Decision::Cancel));
+		EXPECT_EQ(FindResidentPackage(Path), nullptr);
+		EXPECT_EQ(Host->GetEditorWorld(), World);
+		EXPECT_EQ(Actor->GetActorLabel(), "Unsaved edit");
+
+		ASSERT_TRUE(OpenBrowserItem(Item));
+		const auto File = Root / "Browser.dmap";
+		const auto Backup = Root / "Browser.tmp";
+		std::filesystem::rename(File, Backup);
+		EXPECT_FALSE(Controller.ResolveUnsavedLevel(Decision::Discard));
+		EXPECT_EQ(Host->GetEditorWorld(), World);
+		ASSERT_TRUE(PreviousActor.IsValid());
+		EXPECT_EQ(Actor->GetActorLabel(), "Unsaved edit");
+		std::filesystem::rename(Backup, File);
+		ASSERT_TRUE(OpenBrowserItem(Item));
+		const auto Generation = Host->GetSceneGeneration();
+		ASSERT_TRUE(Controller.ResolveUnsavedLevel(Decision::Discard));
+		EXPECT_EQ(Host->GetSceneGeneration(), Generation + 1);
+		EXPECT_EQ(CurrentResource(), Item.AssetPath.ToString());
+		EXPECT_FALSE(OriginalWorld.IsValid());
+	}
+
 	TEST_F(FLevelMapLifecycleTests, ContentBrowserOpeningCurrentLevelKeepsEdits)
 	{
-		struct FItemSink : ContentBrowser::IContentBrowserItemDataSink
-		{
-			auto QueueItemDataUpdate(ContentBrowser::FContentBrowserItemDataUpdate&&) -> void override {}
-			auto NotifyItemDataRefreshed() -> void override {}
-		} Sink;
-		TStrongObjectPtr<DContentBrowserAssetDataSource> Source(NewObject<DContentBrowserAssetDataSource>(Host.Get(), {}));
-		Source->Initialize();
-		Source->SetDataSink(&Sink);
-		struct FShutdownSource { DContentBrowserAssetDataSource& Source; ~FShutdownSource() { Source.Shutdown(); } } Shutdown{*Source};
-		auto Payload = std::make_shared<ContentBrowser::AssetDataSource::Private::FContentBrowserAssetFileItemDataPayload>();
-		Payload->AssetClassName = Target.AssetClassName;
-		Payload->PackagePath = Target.AssetPath.GetPackagePath();
-		auto Operations = std::make_shared<ContentBrowser::FContentBrowserOperationContext>();
-		Operations->OpenAsset = [this](const std::string& Path, const std::string& ClassName) {
-			FSoftObjectPath ObjectPath;
-			return FSoftObjectPath::TryCreate(Path, ObjectPath) && Editors->OpenAssets({
-				.AssetEditors = Editors, .Assets = {{ObjectPath, ClassName}}});
-		};
-		Payload->Host = Operations;
-		const ContentBrowser::FContentBrowserItemData Item(*Source,
-			ContentBrowser::EContentBrowserItemFlags::Type_File | ContentBrowser::EContentBrowserItemFlags::Category_Asset,
-			Target.AssetPath.ToString(), "Target", "", Payload);
-		ASSERT_TRUE(Source->EditItem(Item));
+		ASSERT_TRUE(OpenBrowserItem(Target));
 		EXPECT_EQ(Host->GetEditorWorld(), World);
 		EXPECT_TRUE(PreviousLevel.IsValid());
 		EXPECT_TRUE(Toolkit->PrepareForExit());

@@ -119,6 +119,7 @@ namespace Durin
 		// Release resources after the owner has ended play.
 		ENGINE_API auto CleanupWorld() -> void;
 		// Dependencies can be found during population, before the World is ready to tick or attach levels.
+		auto HasEverBeenInitialized() const -> bool { return bHasEverBeenInitialized; }
 		auto AreSubsystemsInitialized() const -> bool { return Subsystems.IsInitialized() && !Subsystems.IsPopulating(); }
 		template<typename T> requires std::is_base_of_v<DWorldSubsystem, T>
 		auto GetSubsystem() const -> T* { return static_cast<T*>(Subsystems.Find(T::StaticClass())); }
@@ -293,6 +294,7 @@ namespace Durin
 		auto CanRun() const -> bool { return !Levels.empty() && IsLive() && IsIdle(); }
 		auto HasEnteredBeginPlay() const -> bool { return PlayState != EWorldPlayState::Stopped && PlayState != EWorldPlayState::Starting; }
 		enum class ETeardown : uint8 { Live, Closing, Cleaned };
+		bool bHasEverBeenInitialized = false;
 		ETeardown Teardown = ETeardown::Live;
 		auto SetGameMode(DClass* GameModeClass) -> std::expected<void, std::string>;
 		auto SpawnPlayActor() -> std::expected<void, std::string>;

@@ -105,6 +105,7 @@ namespace Durin::LevelEditor
 			std::string TargetPath;
 			std::vector<TWeakObjectPtr<DPackage>> OtherDirtyMaps;
 			std::shared_ptr<FLevelSaveDialog> Dialog;
+			bool bCurrentDirty = false;
 		};
 
 		auto InitializeContext() -> void;
@@ -132,6 +133,7 @@ namespace Durin::LevelEditor
 		auto GetOtherDirtyMaps(ELevelOperation Operation) const -> std::vector<TWeakObjectPtr<DPackage>>;
 		auto RefreshMapConfirmation() -> bool;
 		auto CancelStaleRequest() -> void;
+		auto PrepareLevelOpen() -> bool;
 		auto CompletePendingTransition() -> bool;
 		enum class EChoice { Level, GameMode, EditMode };
 		auto ShowChoices(EChoice Choice) -> void;

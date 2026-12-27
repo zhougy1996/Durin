@@ -10,6 +10,8 @@
 #include "FileHelpers.h"
 #include "Panels/SceneViewportPanel.h"
 #include "Panels/MonaDetails.h"
+#include "Project/Project.h"
+#include "Profiling/Profiling.h"
 #include "Settings/LevelEditorWorkspaceSettings.h"
 #include "Transactions/Transactor.h"
 #include "Viewport/CombinedTransformGizmo.h"
@@ -57,7 +59,8 @@ namespace Durin::LevelEditor
 		auto& Request = PendingLevelRequest.emplace(FPendingLevelRequest{
 			.Operation = Operation, .SourceLevel = FObjectKey(GetEditorLevel()), .TargetPath = std::move(Path)});
 		Request.OtherDirtyMaps = GetOtherDirtyMaps(Operation);
-		if (!IsCurrentLevelDirty() && Request.OtherDirtyMaps.empty())
+		Request.bCurrentDirty = IsCurrentLevelDirty();
+		if (!Request.bCurrentDirty && Request.OtherDirtyMaps.empty())
 		{
 			CompletePendingTransition();
 			return;
@@ -99,9 +102,11 @@ namespace Durin::LevelEditor
 		if (!Editor || Request.Operation == ELevelOperation::SaveAs) return false;
 
 		auto DirtyMaps = GetOtherDirtyMaps(Request.Operation);
-		const bool bNeedsConfirmation = std::ranges::any_of(DirtyMaps, [&](const auto& Map) {
+		const bool bCurrentDirty = IsCurrentLevelDirty();
+		const bool bNeedsConfirmation = (bCurrentDirty && !Request.bCurrentDirty) || std::ranges::any_of(DirtyMaps, [&](const auto& Map) {
 			return !std::ranges::contains(Request.OtherDirtyMaps, Map.GetKey(), &TWeakObjectPtr<DPackage>::GetKey);
 		});
+		Request.bCurrentDirty = bCurrentDirty;
 		Request.OtherDirtyMaps = std::move(DirtyMaps);
 		if (bNeedsConfirmation)
 		{
@@ -217,6 +222,8 @@ namespace Durin::LevelEditor
 			PendingLevelRequest->Dialog->SetError(Error.empty() ? "The current level could not be saved." : std::move(Error));
 			return false;
 		}
+		// Save As publishes a new source World. Resume against its level identity.
+		PendingLevelRequest->SourceLevel = FObjectKey(GetEditorLevel());
 		if (RefreshMapConfirmation()) return true;
 		return CompletePendingTransition();
 	}
@@ -227,8 +234,46 @@ namespace Durin::LevelEditor
 		SetError("The current level changed while the request was pending.");
 	}
 
+	auto FLevelEditorToolkit::PrepareLevelOpen() -> bool
+	{
+		auto Fail = [this](std::string Error) {
+			PendingLevelRequest.reset();
+			SetError(std::move(Error));
+			return false;
+		};
+		const auto Source = PendingLevelRequest->SourceLevel;
+		auto CanContinue = [&] {
+			const auto* Editor = EditorOwner.Get();
+			return Editor && !Editor->IsPlaying() && Source == FObjectKey(GetEditorLevel())
+				&& (!GetEditorLevel() || CanEditCurrentLevel());
+		};
+		if (!CanContinue()) return Fail("The current level is no longer available for switching.");
+		PendingLevelRequest->Dialog.reset();
+		FSoftObjectPath Path;
+		FSoftObjectPath Resolved;
+		if (!FSoftObjectPath::TryCreate(PendingLevelRequest->TargetPath, Path)
+			|| !ResolveLevelPackage(Path.GetPackagePath(), Resolved) || Resolved != Path)
+			return Fail("The requested level changed while opening it.");
+
+		// Prepare a fresh destination before retiring the current scene. Resident
+		// Worlds (including dirty maps to discard) stay under Map_Load policy.
+		auto* Package = FindResidentPackage(Path.GetPackagePath());
+		if (Package && Package->IsNewlyCreated()) return Fail("Save the target level before opening it.");
+		if (!Package || !Package->IsFullyLoaded())
+		{
+			std::optional<UnifiedError::FError> Error;
+			TStrongObjectPtr<DWorld> Target(LoadObject<DWorld>(Path, &Error));
+			if (!Target || !Target->GetPersistentLevel())
+				return Fail(Error ? Error->ToString() : "The destination map has no persistent level.");
+		}
+		if (!PendingLevelRequest || !CanContinue()) return Fail("The current level changed during loading.");
+		return !RefreshMapConfirmation();
+	}
+
 	auto FLevelEditorToolkit::CompletePendingTransition() -> bool
 	{
+		DURIN_PROFILE_CPU_ZONE_NAMED("LevelEditor.CompleteTransition");
+		if (PendingLevelRequest->Operation == ELevelOperation::OpenLevel && !PrepareLevelOpen()) return false;
 		const auto Request = std::exchange(PendingLevelRequest, std::nullopt);
 		switch (Request->Operation)
 		{

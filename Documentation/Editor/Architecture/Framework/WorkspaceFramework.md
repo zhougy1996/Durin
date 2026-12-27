@@ -348,8 +348,14 @@ Interactive activation of the current level focuses its Toolkit and preserves
 the world and undo history. When switching or closing levels, the Toolkit
 presents Save, Discard and Cancel for unsaved changes. Switching also
 includes dirty disk-backed map packages eligible for collection. The Toolkit
-keeps one pending request while awaiting a decision. Cancellation and save
-failure preserve the current level. An untitled level uses Save Level As.
+keeps one pending request while awaiting a decision. The Content Browser and
+Recent Assets pass the resolved path to the same toolkit. Canceling at the
+initial prompt or failing to save leaves the target unloaded. An untitled
+level uses Save Level As. After approval the toolkit checks the source and
+destination again and loads a fresh target before retiring the old scene.
+A failed preparation leaves the original scene and history intact. Newly
+dirty maps require confirmation before replacement. Direct reload of the
+current package still requires retiring its old objects first.
 
 The pending request owns the Mona form exposed through
 `IRetainedWorkspace::GetDialog`. MainFrame presents it over the workspace,
@@ -382,7 +388,11 @@ resets transaction history, notifies views to release selection and viewport
 bindings, and destroys the old world, including its timers, subsystems,
 components and scene. `MapChanged` carries teardown and publication
 notifications. The engine logs observer exceptions and continues the operation.
-Map packages are collected before reading the target from disk. Remaining
+The editor retains a clean, fully loaded destination with a matching on-disk
+image and a detached persistent level if it has never begun initialization.
+It protects that World through GC and rechecks identity before initialization.
+The current map, edited children and discarded dirty maps remain collection
+candidates. Explicit reload reads the saved image. Remaining
 external references reject loading with a diagnostic. After a destructive load
 failure the engine creates a fresh editor world with an editable transient
 level. The Toolkit displays a transient level as `Untitled` and lists a

@@ -2,6 +2,8 @@
 #include "TickableEditorObject.h"
 #include "Templates/GuardValue.h"
 #include "Asset/Load.h"
+#include "AssetRegistry/Catalog.h"
+#include "Misc/FileHelper.h"
 #include "Asset/PackageCollection.h"
 #include "Asset/PackageSerialization.h"
 #include "Import/AssetDestinationValidation.h"
@@ -70,6 +72,20 @@ namespace Durin
 				if (World) { World->CleanupWorld(); MarkObjectHierarchyAsGarbage(World); }
 			}
 		};
+
+		auto FindReusableMap(const FSoftObjectPath& Path) -> DWorld*
+		{
+			auto* Package = FindResidentPackage(Path.GetPackagePath());
+			if (!Package || Package->IsNewlyCreated() || Package->IsDirty() || !Package->IsFullyLoaded()) return nullptr;
+			auto* World = Cast<DWorld>(Package->FindTopLevelAsset(FName(Path.GetAssetPath().GetAssetName())));
+			if (!IsValid(World) || World->HasEverBeenInitialized() || World->IsShutdownRequested()) return nullptr;
+			auto* Level = World->GetPersistentLevel();
+			if (!IsValid(Level) || Level->GetOuter() != World || Level->GetWorld()) return nullptr;
+			const auto Entry = FindPackageExact(Path.GetPackagePath());
+			if (!Entry) return nullptr;
+			const auto Digest = FFileHelper::HashFileXx128(Entry->PhysicalPath);
+			return Digest && *Digest == Package->GetDiskImageDigest() ? World : nullptr;
+		}
 
 		auto CollectMapPackagesForLoad(const DPackage* CurrentLevelPackage) -> std::vector<TWeakObjectPtr<DPackage>>
 		{
@@ -437,6 +453,7 @@ namespace Durin
 				: "Finish the current transaction or recovery before opening a level.";
 			return false;
 		}
+		TStrongObjectPtr<DWorld> World;
 		if (OutReplacementStarted) *OutReplacementStarted = true;
 		if (Trans) Trans->Reset("Loading map");
 		if (!bStartupMap)
@@ -452,6 +469,13 @@ namespace Durin
 					DepartingChildren.push_back(Package->GetPackagePathIdentity());
 					if (!std::ranges::contains(Packages, Child.GetKey(), &TWeakObjectPtr<DPackage>::GetKey)) Packages.push_back(Child);
 				}
+			if (PreviousPackage != Resolved.GetPackagePath() && !std::ranges::contains(DepartingChildren, Resolved.GetPackagePath()))
+			{
+				World.Reset(FindReusableMap(Resolved));
+				if (World)
+					std::erase_if(Packages, [&](const auto& Entry) { return Entry.Get() == World->GetPackage(); });
+			}
+			const TWeakObjectPtr<DLevel> DestinationLevel(World ? World->GetPersistentLevel() : nullptr);
 			EditorDestroyWorld();
 			const auto Collection = CollectPackageExports(Packages);
 			if (!Collection.Admission) { Error = Collection.Admission.error().ToString(); return false; }
@@ -459,13 +483,18 @@ namespace Durin
 				if (Referenced == Resolved.GetPackagePath() || Referenced == PreviousPackage || std::ranges::contains(DepartingChildren, Referenced))
 					Error += Referenced.ToString() + " remains referenced.\n";
 			if (!Error.empty()) return false;
+			if (World && (FindReusableMap(Resolved) != World.Get() || DestinationLevel.Get() != World->GetPersistentLevel()))
+			{ Error = "The destination map changed during world teardown."; return false; }
 		}
 		std::optional<UnifiedError::FError> LoadError;
-		TStrongObjectPtr<DWorld> World(LoadObject<DWorld>(Resolved, &LoadError));
+		if (!World) World.Reset(LoadObject<DWorld>(Resolved, &LoadError));
 		if (!World || !World->GetPersistentLevel()) { Error = LoadError ? LoadError->ToString() : "Map package contains no level."; return false; }
 		FUnpublishedEditorWorld Unpublished{World.Get()};
-		if (!World->InitWorld({.Type = EWorldType::Editor, .Host = this, .Renderer = RendererModule}))
-		{ Error = "Map world initialization failed."; return false; }
+		{
+			DURIN_PROFILE_CPU_ZONE_NAMED("Editor.InitializeMapWorld");
+			if (!World->InitWorld({.Type = EWorldType::Editor, .Host = this, .Renderer = RendererModule}))
+			{ Error = "Map world initialization failed."; return false; }
+		}
 		PublishWorld(World.Get(), GetSceneGeneration() + 1);
 		Unpublished.World = nullptr;
 		BroadcastMapChange(World.Get(), EMapChangeType::LoadMap);
@@ -600,6 +629,7 @@ namespace Durin
 
 	auto DEditorEngine::PublishWorld(DWorld* World, uint64 Generation) -> void
 	{
+		DURIN_PROFILE_CPU_ZONE_NAMED("Editor.PublishWorld");
 		check(!IsPlaying());
 		Super::PublishWorld(World, Generation);
 		EditorWorld = World;

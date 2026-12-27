@@ -29,6 +29,8 @@ namespace Durin
 		// Dynamic-only definitions opt out; registration never creates a toolkit.
 		virtual auto CanRegisterStatically() const -> bool { return true; }
 		virtual auto PrepareToActivateAssets(const FAssetActivateArgs& Args) const -> std::vector<FAssetOpenTarget> { return Args.Assets; }
+		// Editors with a pending admission step load only after the user accepts.
+		virtual auto DefersActivationToOpen() const -> bool { return false; }
 		virtual auto ActivateAssets(const FAssetActivateArgs&) const -> EAssetCommandResult { return EAssetCommandResult::Unhandled; }
 		DURINED_API virtual auto OpenAssets(const FAssetOpenArgs& Args) const -> EAssetCommandResult;
 	};

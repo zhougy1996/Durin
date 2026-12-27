@@ -153,7 +153,7 @@ namespace Durin
 	auto DWorld::InitWorld(const FWorldInitializationValues& Values) -> bool
 	{
 		require(!GIsGameThreadIdInitialized || IsInGameThread());
-		requiref(Teardown != ETeardown::Cleaned && !Subsystems.IsInitialized(), "World initialization is one-shot.");
+		requiref(Teardown != ETeardown::Cleaned && !HasEverBeenInitialized(), "World initialization is one-shot.");
 		if (!IsLive()) return false;
 
 		TStrongObjectPtr<DWorld> InitializationGuard(this);
@@ -165,6 +165,8 @@ namespace Durin
 		}
 		else WorldType = Values.Type;
 
+		// Scene creation and subsystem callbacks can reenter before registration completes.
+		bHasEverBeenInitialized = true;
 		try
 		{
 			if (Values.Renderer)

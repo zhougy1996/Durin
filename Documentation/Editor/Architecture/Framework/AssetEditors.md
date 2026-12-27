@@ -26,8 +26,12 @@ existing `EditItem` operation, without a separate public activation executor.
 `FAssetActivateArgs` carries the activation method (DoubleClicked, Opened or
 Previewed) and the editor-host context. Asset definitions return a filtered
 selection from `PrepareToActivateAssets`; an empty selection stops the command.
-Admitted assets are loaded before their `ActivateAssets` override is called;
-Unhandled falls through to the ordinary host open callback. Recent Assets
+By default the browser loads admitted assets before calling `ActivateAssets`.
+Unhandled falls through to the host open callback. A definition that declares
+`DefersActivationToOpen()` routes the admitted paths directly to that callback.
+Its editor owns confirmation and loading. This lets the Level Toolkit wait
+for a decision without blocking the UI or retaining activation arguments.
+Recent Assets
 performs preflight directly in its menu handler. The current browser editing API
 is single-item and introduces no bulk or preview API. The subsystem's `OpenAssets`
 does not perform activation preflight. Scripts, startup and material-reference
