@@ -1,145 +1,184 @@
 #include "PluginManagementWindow.h"
+#include "Misc/Clipboard.h"
 #include "Misc/StringHelper.h"
-#include "Style/MonaImGuiStyle.h"
-#include "ThirdParty/ImGui/imgui.h"
+#include "Project/Project.h"
+#include "Widgets/MControls.h"
 
 namespace Durin::MainFrame
 {
+    auto FPluginManagementWindow::Open() -> std::shared_ptr<MWidget>
+    {
+        const auto Weak = weak_from_this();
+        auto Root = std::make_shared<MVerticalBox>();
+        auto Header = std::make_shared<MHorizontalBox>();
+        Header->AddChild(std::make_shared<MLabel>("Plugins for next start", &FMonaStyles::Heading), FMonaBoxSize::Fill());
+        Summary = std::make_shared<MLabel>("", &FMonaStyles::Status);
+        Header->AddChild(Summary);
+        Root->AddChild(Header, {}, {.Padding = {12, 8, 12, 4}});
+
+        auto Tools = std::make_shared<MHorizontalBox>();
+        Tools->AddChild(std::make_shared<MLabel>("Search"), {}, {.Vertical = EMonaAlign::Center});
+        Search = std::make_shared<MEditableText>("", MEditableText::FCommit{});
+        Search->SetToolTipText("Filter by plugin name or ID");
+        Tools->AddChild(Search, FMonaBoxSize::Fill(), {.Padding = {8, 0, 8, 0}});
+        auto Refresh = MButton::Create("Refresh", [Weak] {
+            if (auto View = Weak.lock()) View->Reload();
+        });
+        Refresh->SetToolTipText("Rescan plugins and discard unsaved changes.");
+        Tools->AddChild(Refresh);
+        Root->AddChild(Tools, {}, {.Padding = {12, 0, 12, 6}});
+        List = std::make_shared<MSizeBox>();
+        Root->AddChild(List, FMonaBoxSize::Fill(), {.Padding = {12, 0, 12, 0}});
+
+        auto Message = std::make_shared<MHorizontalBox>();
+        Notice = std::make_shared<MEllipsisLabel>("", &FMonaStyles::Alert);
+        Message->AddChild(Notice, FMonaBoxSize::Fill(), {.Vertical = EMonaAlign::Center});
+        Copy = MButton::Create("Copy diagnostic", [Weak] {
+            if (auto View = Weak.lock()) Clipboard::Copy(View->Diagnostic);
+        });
+        Message->AddChild(Copy);
+        Root->AddChild(Message, {}, {.Padding = {12, 4, 12, 0}});
+
+        auto Actions = std::make_shared<MHorizontalBox>();
+        Status = std::make_shared<MEllipsisLabel>("", &FMonaStyles::Status);
+        Actions->AddChild(Status, FMonaBoxSize::Fill(), {.Vertical = EMonaAlign::Center});
+        Save = MButton::Create("Save", [Weak] {
+            if (auto View = Weak.lock(); View && View->Session)
+            {
+                View->Session->Save(View->Error);
+                View->Update();
+            }
+        });
+        Save->SetStyleRole(&FMonaStyles::Primary);
+        Cancel = MButton::Create("Cancel", [Weak] {
+            if (auto View = Weak.lock(); View && View->Session)
+            {
+                View->Session->Revert(View->Error);
+                View->Update();
+            }
+        });
+        Restart = MButton::Create("Restart editor...", [Weak] {
+            if (auto View = Weak.lock()) View->bRestartRequested = true;
+        });
+        Actions->AddChild(Save);
+        Actions->AddChild(Cancel, {}, {.Padding = {6, 0, 6, 0}});
+        Actions->AddChild(Restart);
+        Root->AddChild(Actions, {}, {.Padding = {12, 6, 12, 10}});
+        Reload();
+        return Root;
+    }
+
     auto FPluginManagementWindow::Reload() -> void
     {
         FPluginManagementContext Context;
         FPluginEditSession Candidate;
-        if (!MakePluginManagementContext(Context, Error) || !Candidate.Open(std::move(Context), Error))
-        { return; }
-        Session = std::move(Candidate); Error.clear();
-    }
-    auto FPluginManagementWindow::CheckRestartReady(std::string& Reason) -> bool
-    {
-        if (!Session) { Reason = "Open plugin management before restarting"; return false; }
-        return Session->CheckRestartReady(Reason);
-    }
-    auto FPluginManagementWindow::Draw(bool& bOpen, const std::function<void()>& RequestRestart) -> void
-    {
-        if (!bOpen) { bWasOpen = false; return; }
-        if (!bWasOpen) { Reload(); bWasOpen = true; }
-        ImGui::SetNextWindowSize(ImVec2(MonaImGui::ScaleUI(620), MonaImGui::ScaleUI(460)), ImGuiCond_FirstUseEver);
-        ImGui::SetNextWindowSizeConstraints(ImVec2(MonaImGui::ScaleUI(420), MonaImGui::ScaleUI(320)),
-            ImVec2(std::numeric_limits<float>::max(), std::numeric_limits<float>::max()));
-        if (!ImGui::Begin("Plugins###Durin.Plugins", &bOpen)) { ImGui::End(); return; }
-        const auto& Style = ImGui::GetStyle();
-        const auto Warning = MonaImGui::GetThemeColor(MonaImGui::EUIThemeColor::Warning);
-        const auto Info = MonaImGui::GetThemeColor(MonaImGui::EUIThemeColor::Info);
-        const auto ErrorColor = MonaImGui::GetThemeColor(MonaImGui::EUIThemeColor::Error);
-        const auto Tooltip = [](std::string_view Text) {
-            if (!ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) return;
-            ImGui::BeginTooltip();
-            ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + MonaImGui::ScaleUI(460.0f));
-            ImGui::TextUnformatted(Text.data(), Text.data() + Text.size());
-            ImGui::PopTextWrapPos(); ImGui::EndTooltip();
-        };
-        const auto ButtonWidth = [&](const char* Label) { return ImGui::CalcTextSize(Label).x + Style.FramePadding.x * 2; };
-        ImGui::TextDisabled("Choose plugins for the next editor start.");
-        ImGui::Spacing();
-        const float RefreshWidth = ButtonWidth("Refresh");
-        ImGui::SetNextItemWidth(std::max(1.0f, ImGui::GetContentRegionAvail().x - RefreshWidth - Style.ItemSpacing.x));
-        ImGui::BeginDisabled(!Session);
-        ImGui::InputTextWithHint("##PluginSearch", "Search plugins...", Filter.data(), Filter.size());
-        ImGui::EndDisabled(); ImGui::SameLine();
-        if (ImGui::Button("Refresh", ImVec2(RefreshWidth, 0))) Reload();
-        Tooltip("Rescan plugins and reload saved settings. Unsaved checkbox edits will be discarded.");
-        if (!Session)
+        if (GetContext(Context, Error) && Candidate.Open(std::move(Context), Error))
         {
-            ImGui::Spacing(); ImGui::PushStyleColor(ImGuiCol_Text, ErrorColor);
-            ImGui::TextWrapped("%s", Error.c_str()); ImGui::PopStyleColor();
-            ImGui::End(); return;
-        }
-        const auto& Rows = Session->GetRows();
-        const auto Selected = std::ranges::count_if(Rows, [](const auto& Row) { return Row.bRequested; });
-        ImGui::TextDisabled("%zu plugins  |  %zu selected", Rows.size(), static_cast<size_t>(Selected));
-        const auto Search = StringUtils::FoldAscii(std::string(Filter.data()));
-        // Reserve two status lines and the action row, independently of list length.
-        const float FooterHeight = ImGui::GetFrameHeight() + ImGui::GetTextLineHeightWithSpacing() * 2 + Style.ItemSpacing.y * 3 + 1;
-        const float ListHeight = std::max(ImGui::GetFrameHeight() * 2, ImGui::GetContentRegionAvail().y - FooterHeight);
-        std::optional<std::pair<std::string, bool>> Change;
-        if (ImGui::BeginChild("PluginList", ImVec2(0, ListHeight), ImGuiChildFlags_Borders))
-        {
-            size_t Visible = 0;
-            for (const auto& Row : Rows)
+            Session = std::move(Candidate);
+            Error.clear();
+            Rows.clear();
+            auto Scroll = std::make_shared<MScrollBox>();
+            for (const auto& Row : Session->GetRows())
             {
-                if (!Search.empty() && StringUtils::FoldAscii(Row.Info.DisplayName + " " + Row.Info.Id).find(Search) == std::string::npos) continue;
-                if (Visible++) ImGui::Separator();
-                ImGui::Spacing(); ImGui::PushID(Row.Info.Id.c_str()); ImGui::BeginGroup();
-                bool Enabled = Row.bRequested;
-                ImGui::BeginDisabled(Row.bRequired);
-                if (ImGui::Checkbox("##Enabled", &Enabled)) Change = {{Row.Info.Id, Enabled}};
-                ImGui::EndDisabled();
-                ImGui::SameLine(); ImGui::BeginGroup();
-                ImGui::TextWrapped("%s", Row.Info.DisplayName.c_str());
-                if (!Row.bRequired && ImGui::IsItemClicked()) Change = {{Row.Info.Id, !Row.bRequested}};
-                if (Row.bRequired) ImGui::TextDisabled("Required by project");
-                if (Row.bRequested && !Row.bNextStart)
-                {
-                    ImGui::PushStyleColor(ImGuiCol_Text, Warning);
-                    ImGui::TextWrapped("%s", Row.Reason.c_str()); ImGui::PopStyleColor();
-                }
-                else if (Row.bNextStart && !Row.bBuildAvailable)
-                {
-                    ImGui::TextColored(Warning, "Will be skipped on restart");
-                    Tooltip(Row.Availability);
-                }
-                else if (Row.bActive != Row.bNextStart)
-                    ImGui::TextDisabled("%s after restart", Row.bNextStart ? "Enabled" : "Disabled");
-                ImGui::EndGroup(); ImGui::EndGroup();
-                if (ImGui::IsItemHovered())
-                    Tooltip(Row.Info.Id + "  " + Row.Info.Version + "\nRunning: " + (Row.bActive ? "Enabled" : "Disabled")
-                        + (Row.Availability.empty() ? "" : "\n" + Row.Availability));
-                ImGui::PopID(); ImGui::Spacing();
+                auto Text = std::make_shared<MVerticalBox>();
+                Text->AddChild(std::make_shared<MWrappedLabel>(Row.Info.DisplayName, &FMonaStyles::Heading));
+                auto State = std::make_shared<MWrappedLabel>("");
+                Text->AddChild(State);
+                auto Check = MCheckBox::Create(Text, Row.bRequested,
+                    [Weak = weak_from_this(), Source = std::weak_ptr(Scroll), Id = Row.Info.Id](bool Enabled) {
+                        auto View = Weak.lock();
+                        if (!View || Source.expired()) return;
+                        View->Session->SetEnabled(Id, Enabled, View->Error);
+                        View->Update();
+                    });
+                Check->SetEnabled(!Row.bRequired);
+                Scroll->AddChild(Check);
+                Rows.push_back({Check, State, StringUtils::FoldAscii(Row.Info.DisplayName + " " + Row.Info.Id)});
             }
-            if (!Visible)
-            {
-                ImGui::Spacing();
-                ImGui::TextUnformatted(Rows.empty() ? "No plugins found." : "No matching plugins.");
-                ImGui::TextDisabled(Rows.empty() ? "Use Refresh to scan again." : "Try a different name or plugin ID.");
-            }
+            Empty = std::make_shared<MLabel>("", &FMonaStyles::Status);
+            Scroll->AddChild(Empty);
+            List->SetContent(Scroll);
         }
-        ImGui::EndChild();
-        // Apply edits after iteration; changing a checkbox rebuilds row state in memory.
-        if (Change) (void)Session->SetEnabled(Change->first, Change->second, Error);
-        ImGui::Separator();
-        if (Session->IsDirty()) ImGui::TextColored(Warning, "Unsaved changes");
-        else if (Session->RequiresRestart()) ImGui::TextColored(Info, "Restart required to apply saved changes");
-        else ImGui::TextDisabled("No restart needed");
-        if (!Error.empty())
+        Update();
+    }
+
+    auto FPluginManagementWindow::Tick() -> void
+    {
+        const auto Text = Search->IsEditingText() ? Search->GetDraft() : std::string_view(Search->GetText());
+        if (Filter == Text) return;
+        Filter = Text;
+        ApplyFilter();
+    }
+
+    auto FPluginManagementWindow::ApplyFilter() -> void
+    {
+        if (!Session) return;
+        const auto Key = StringUtils::FoldAscii(Filter);
+        size_t Visible = 0;
+        for (auto& Row : Rows)
         {
-            ImGui::TextColored(ErrorColor, "Action failed. Hover for details."); Tooltip(Error);
-            ImGui::SameLine();
-            if (ImGui::SmallButton("Copy diagnostic")) ImGui::SetClipboardText(Error.c_str());
+            const bool Match = Row.Keywords.find(Key) != std::string::npos;
+            Row.Check->SetCollapsed(!Match);
+            if (Match) ++Visible;
         }
-        else if (!Session->IsSelectionValid()) { ImGui::TextColored(ErrorColor, "Plugin selection needs attention."); Tooltip(Session->GetValidationError()); }
-        else if (!Session->GetBuildError().empty())
+        Empty->SetCollapsed(Visible != 0);
+        Empty->SetText(Rows.empty() ? "No plugins found. Use Refresh to scan again." : "No matching plugins.");
+    }
+
+    auto FPluginManagementWindow::Update() -> void
+    {
+        const bool Dirty = Session && Session->IsDirty();
+        const bool Valid = Session && Session->IsSelectionValid();
+        Search->SetReadOnly(!Session);
+        Save->SetEnabled(Dirty && Valid);
+        Cancel->SetEnabled(Session && (Dirty || !Error.empty()));
+        Restart->SetEnabled(Valid && !Dirty && Session->RequiresRestart());
+        Diagnostic = Error;
+        if (Diagnostic.empty() && Session)
+            Diagnostic = Valid ? Session->GetBuildError() : Session->GetValidationError();
+        Notice->SetText(Diagnostic);
+        Notice->SetCollapsed(Diagnostic.empty());
+        Copy->SetCollapsed(Diagnostic.empty());
+        if (!Session) return;
+        Status->SetText(Dirty ? "Unsaved changes" : Session->RequiresRestart() ? "Restart required" : "No restart needed");
+        size_t Selected = 0;
+        for (size_t I = 0; I < Rows.size(); ++I)
         {
-            ImGui::TextColored(Warning, "Unavailable plugins will be skipped on restart."); Tooltip(Session->GetBuildError());
-            ImGui::SameLine();
-            if (ImGui::SmallButton("Copy diagnostic")) ImGui::SetClipboardText(Session->GetBuildError().c_str());
+            const auto& Row = Session->GetRows()[I];
+            auto& Widgets = Rows[I];
+            Widgets.Check->SetChecked(Row.bRequested);
+            if (Row.bRequested) ++Selected;
+            const bool Missing = Row.bNextStart && !Row.bBuildAvailable;
+            std::string State = Row.bRequired ? "Required by project  ·  " : "";
+            State += Row.bActive ? "Running" : "Not running";
+            if (Row.bRequested && !Row.bNextStart) State += "  ·  " + Row.Reason;
+            else if (Missing) State += "  ·  Will be skipped on restart";
+            else if (Row.bNextStart != Row.bActive)
+                State += Row.bNextStart ? "  ·  Enabled after restart" : "  ·  Disabled after restart";
+            Widgets.State->SetText(State);
+            Widgets.State->SetStyleRole(Missing || !Row.Reason.empty() ? &FMonaStyles::Alert : &FMonaStyles::Status);
+            Widgets.Check->SetToolTipText(Row.Info.Id + "  " + Row.Info.Version + "\n" + State
+                + (Row.Availability.empty() ? "" : "\n" + Row.Availability));
         }
-        else ImGui::Dummy(ImVec2(0, ImGui::GetTextLineHeight()));
-        const float SaveWidth = ButtonWidth("Save");
-        const float CancelWidth = ButtonWidth("Cancel");
-        const float RestartWidth = ButtonWidth("Restart editor...");
-        const float ActionsWidth = SaveWidth + CancelWidth + RestartWidth + Style.ItemSpacing.x * 2;
-        ImGui::SetCursorPosX(ImGui::GetCursorPosX() + std::max(0.0f, ImGui::GetContentRegionAvail().x - ActionsWidth));
-        ImGui::BeginDisabled(!Session->IsDirty() || !Session->IsSelectionValid());
-        if (ImGui::Button("Save", ImVec2(SaveWidth, 0))) (void)Session->Save(Error);
-        ImGui::EndDisabled(); ImGui::SameLine();
-        ImGui::BeginDisabled(!Session->IsDirty() && Error.empty());
-        if (ImGui::Button("Cancel", ImVec2(CancelWidth, 0))) (void)Session->Revert(Error);
-        ImGui::EndDisabled(); ImGui::SameLine();
-        ImGui::BeginDisabled(Session->IsDirty() || !Session->RequiresRestart()
-            || !Session->IsSelectionValid());
-        if (ImGui::Button("Restart editor...", ImVec2(RestartWidth, 0)))
-        {
-            if (Session->CheckRestartReady(Error)) RequestRestart();
-        }
-        ImGui::EndDisabled(); ImGui::End();
+        Summary->SetText(std::format("{} {}  ·  {} selected", Rows.size(), Rows.size() == 1 ? "plugin" : "plugins", Selected));
+        ApplyFilter();
+    }
+
+    auto FPluginManagementWindow::TakeRestartRequest() -> std::optional<std::string>
+    {
+        if (!std::exchange(bRestartRequested, false)) return {};
+        return CheckRestartReady();
+    }
+
+    auto FPluginManagementWindow::CheckRestartReady() -> std::optional<std::string>
+    {
+        std::optional<std::string> Target;
+        const auto* Project = GetCurrentProject();
+        if (!Session || !Project || Session->GetProjectFile() != std::filesystem::path(Project->ProjectFile))
+            Error = "The active project changed. Refresh before restarting.";
+        else if (Session->IsSelectionValid() && Session->RequiresRestart() && Session->CheckRestartReady(Error))
+            Target = Project->ProjectFile;
+        Update();
+        return Target;
     }
 }

@@ -45,7 +45,6 @@ namespace Durin::VulkanRHI
 		VULKANRHI_API auto GetLastAssignedSyncPoint() const -> FRHIGPUSyncPointRef;
 		bool Owns(const FRHIGPUSyncPointRef& Signal) const { return Timeline.Owns(Signal); }
 		bool HasFailed() const { return bFailed; }
-		void CancelUnsubmitted(const FRHIGPUSyncPointRef& Signal);
 		VULKANRHI_API auto WaitForSyncPoint(const FRHIGPUSyncPointRef& Signal, uint64 TimeoutNanoseconds)
 			-> ERHIGPUWaitResult;
 		VULKANRHI_API void WaitForSubmission();
@@ -61,6 +60,7 @@ namespace Durin::VulkanRHI
 		std::deque<std::unique_ptr<FVulkanPayload>> PendingSubmission;
 		size_t NextWait = 0;
 		size_t ReportedDepth = 0;
+		void CancelUnsubmitted(const FVulkanPayload& Payload);
 		void CollectReady(std::vector<std::unique_ptr<FVulkanPayload>>& Batch);
 		auto SubmitPayloads(std::span<std::unique_ptr<FVulkanPayload>> Payloads) -> bool;
 		void ReportDepth(size_t Depth, bool Abandon = false);

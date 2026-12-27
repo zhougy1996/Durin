@@ -4,7 +4,7 @@
 #include "Misc/Paths.h"
 #include "Misc/MountPaths.h"
 #include "Project/Project.h"
-#include "MonaImGui.h"
+#include "Import/EditorReimportHandler.h"
 
 namespace Durin
 {
@@ -76,19 +76,6 @@ namespace Durin
 		return InspectAssetDestination(PathBuffer.data(), OccupancyQuery);
 	}
 
-	auto FImportDialogPathModel::DrawRow(const char* Label,
-		const char* InputId, const char* Hint, const char* BrowseLabel,
-		float BrowseButtonWidth) -> bool
-	{
-		ImGui::TextUnformatted(Label);
-		ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x
-			- BrowseButtonWidth - ImGui::GetStyle().ItemSpacing.x);
-		ImGui::InputTextWithHint(InputId, Hint, PathBuffer.data(),
-			PathBuffer.size());
-		ImGui::SameLine();
-		return ImGui::Button(BrowseLabel, ImVec2(BrowseButtonWidth, 0.0f));
-	}
-
 	auto FImportDialogDestinationModel::Browse(std::string_view Title,
 		std::string_view DefaultFileName, std::string_view TooLongMessage,
 		std::string_view OutsideMountMessage,
@@ -139,10 +126,10 @@ namespace Durin
 
 	auto FImportDialogDirectoryModel::Browse(std::string_view Title,
 		std::string_view TooLongMessage, std::string_view OutsideMountMessage,
-		const FImportDialogCallbacks& Callbacks) -> bool
+		const FImportDialogCallbacks& Callbacks, void* ParentWindowHandle) -> bool
 	{
 		FFileDialogRequest Request;
-		Request.ParentWindowHandle = ImGui::GetMainViewport()->PlatformHandleRaw;
+		Request.ParentWindowHandle = ParentWindowHandle;
 		Request.Title = Title;
 		const FContentDirectoryValidation Current = Inspect();
 		if (Current && std::filesystem::is_directory(Current.PhysicalPath))
@@ -178,20 +165,27 @@ namespace Durin
 		return true;
 	}
 
-	auto FImportDialogModalState::OpenPopupIfRequested(
-		const char* PopupName) -> void
+	auto SelectReimportFiles(const DObject& Object, void* ParentWindowHandle,
+		std::vector<std::string>& Files, std::string& Error) -> bool
 	{
-		if (!bOpenRequested) return;
-		ImGui::OpenPopup(PopupName);
-		bOpenRequested = false;
+		const auto Dialogs = FReimportManager::GetSourceFileDialogs(Object, Error);
+		if (Dialogs.empty()) return false;
+		std::vector<std::string> Selected;
+		for (const auto& Dialog : Dialogs)
+		{
+			FFileDialogRequest Request;
+			Request.ParentWindowHandle = ParentWindowHandle;
+			Request.Title = Dialog.Title;
+			Request.Filters = {{Dialog.FilterName, Dialog.Pattern}};
+			const auto Selection = OpenFileDialog(Request);
+			if (Selection.Status != EFileDialogStatus::Selected)
+			{
+				if (Selection.Status == EFileDialogStatus::Error) Error = Selection.ErrorMessage;
+				return false;
+			}
+			Selected.push_back(Selection.FilePath);
+		}
+		Files = std::move(Selected);
+		return true;
 	}
-
-	auto DrawImportDialogWarning(std::string_view Message) -> void
-	{
-		if (Message.empty()) return;
-		ImGui::PushStyleColor(ImGuiCol_Text,
-			MonaImGui::GetThemeColor(MonaImGui::EUIThemeColor::Warning));
-		ImGui::TextWrapped("%s", std::string(Message).c_str());
-		ImGui::PopStyleColor();
-	}
-} // namespace Durin
+}

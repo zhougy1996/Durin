@@ -31,6 +31,9 @@ namespace Durin
 		return EMacOSCustomTitleBarMouseDownAction::PassThrough;
 	}
 
+	// Read the dispatched AppKit event before the physical cursor moves again.
+	auto GetMacOSMouseButtonPosition(void* NativeWindow, int Button, bool Pressed) -> std::optional<FVector2d>;
+
 	// Installs AppKit custom-title-bar composition without replacing GLFW's window delegate.
 	auto CreateMacOSCustomTitleBarBridge(void* NativeWindow) -> FMacOSCustomTitleBarBridge*;
 

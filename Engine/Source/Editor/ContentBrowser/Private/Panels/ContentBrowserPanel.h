@@ -52,7 +52,7 @@ namespace Durin::ContentBrowser::Private
 			FBrowserClipboard InClipboard = {});
 		~FContentBrowserPanel() override;
 
-		auto CanChangePresenter() const -> bool override;
+		auto CanChangePresenter() const -> bool;
 		auto CreateRetainedBrowser() -> std::shared_ptr<IRetainedBrowser> override;
 		auto TickWhenHidden() -> void override;
 		auto DrawContents(bool bAllowAssetMutation) -> void override;
@@ -96,7 +96,8 @@ namespace Durin::ContentBrowser::Private
 		auto CanWriteDirectory(std::string_view Physical, std::string_view Virtual) const -> bool;
 		auto ActionGuard() -> std::function<bool()>;
 		auto CanManageFolder(std::string_view Physical, std::string_view Virtual) const -> bool;
-		auto MoveSelection() -> void;
+		auto ChooseDestination(bool Duplicate) -> void;
+		auto ShowDestinationPicker(bool Duplicate, std::function<void(std::string, std::string)> Submit) -> void;
 		auto CanMutateContent() const -> bool;
 		auto CanDeleteSelection() const -> bool;
 		auto ResolveOperationItems(std::span<const FContentBrowserItem>, const FContentBrowserOperationContext&) const -> std::vector<FContentBrowserItem>;
@@ -154,7 +155,6 @@ namespace Durin::ContentBrowser::Private
 			bool bDelete = false;
 		};
 		std::optional<FPendingItemAction> PendingItemAction;
-		auto RequestDeleteSelection() -> void;
 		auto DeleteSelection() -> void;
 		auto ShowInExplorer(std::string_view PhysicalPath) const -> void;
 		auto CopyToClipboard(std::string_view Text) -> bool;
@@ -163,7 +163,7 @@ namespace Durin::ContentBrowser::Private
 		auto SetWarning(std::string Message) -> void;
 		auto RepairSelection() -> void;
 
-		auto DrawPreferences(std::string& OutError) -> void;
+		auto DescribePreferences(ISettingsForm& Form) -> void;
 		auto ResetPreferences() -> bool;
 		FEditorSettingsPageRegistration SettingsPage;
 		FPresentationSettings PresentationSettings;

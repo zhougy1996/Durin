@@ -13,6 +13,7 @@
 #include "Panels/ContentBrowserExtensionPresentation.h"
 #include "Panels/ContentBrowserItemView.h"
 #include "Panels/AssetCreationDialog.h"
+#include "Editor/ModalTestHost.h"
 #include "Asset/Asset.h"
 #include "Asset/Load.h"
 #include "Asset/PackageSerialization.h"
@@ -59,12 +60,12 @@ namespace Durin::ContentBrowser
 		EXPECT_EQ(2, Stops);
 	}
 
-	TEST(FContentBrowserExtensionRegistryTests, StopOnlyContributionsWithdrawAndCreationCannotOutliveItsHost)
+	TEST(FContentBrowserExtensionRegistryTests, StopOnlyContributionsWithdraw)
 	{
 		auto Owner = std::make_shared<uint8>(0);
 		auto Other = std::make_shared<uint8>(0);
 		const std::weak_ptr<void> Lifetime = Owner;
-		int Stops = 0, Creations = 0;
+		int Stops = 0;
 		std::string Error;
 		auto Registration = RegisterExtension({.Id = "test.stop-only", .Label = "Stop-only tool",
 			.Mutation = EContentMutation::ReadOnly, .IsApplicable = [](const auto&) { return true; }, .Invoke = [](const auto&) {},
@@ -77,15 +78,6 @@ namespace Durin::ContentBrowser
 		Registration.Reset();
 		StopHostPresentations(Lifetime);
 		EXPECT_EQ(1, Stops);
-		Private::FAssetCreationDialog Dialog({.Id = "test.host-creation", .Label = "Host asset", .DefaultName = "Asset",
-			.Create = [&](const auto&, auto&) { ++Creations; return true; }});
-		Dialog.Open({.Host = {.Lifetime = Lifetime, .bHasLifetime = true}});
-		Dialog.StopForHost(Other);
-		EXPECT_TRUE(Dialog.IsPending());
-		Owner.reset();
-		EXPECT_FALSE(Dialog.Confirm(true));
-		EXPECT_FALSE(Dialog.IsPending());
-		EXPECT_EQ(0, Creations);
 	}
 
 	TEST(FContentBrowserExtensionRegistryTests, ImportCallbacksAndQueuedActionsStopWithTheirRequestingHost)
@@ -244,28 +236,51 @@ namespace Durin::ContentBrowser
 		EXPECT_EQ(Presentations, 3);
 	}
 
-	TEST(FContentBrowserExtensionRegistryTests, RegisteredAssetCreationOnlyRequestsNamingOnInvoke)
+	struct FCreationHost : Testing::FModalTestHost
 	{
-		int Creations = 0;
-		std::string Error;
-		auto Registration = RegisterAssetCreation({
-			.Id = "test.registered-creation", .Label = "Asset", .DefaultName = "NewAsset",
-			.Create = [&](const auto&, auto&) { ++Creations; return true; }}, Error);
-		ASSERT_TRUE(Registration.IsValid()) << Error;
-		const auto Entries = CaptureExtensions(EExtensionCategory::Create);
-		const auto Entry = std::ranges::find(Entries, "test.registered-creation", &FExtensionDescriptor::Id);
-		ASSERT_NE(Entry, Entries.end());
-		ASSERT_TRUE(Entry->PresentHost);
-		EXPECT_FALSE(InvokeExtension(*Entry, {
-			.Context = {.VirtualDirectory = "/Project"}, .bAllowAssetMutation = false}));
-		EXPECT_TRUE(InvokeExtension(*Entry, {.Context = {.VirtualDirectory = "/Project"}}));
-		EXPECT_EQ(Creations, 0);
-		Registration.Reset();
-		const auto Presenters = CaptureHostPresenters();
-		EXPECT_EQ(std::ranges::find(*Presenters, "test.registered-creation", &FExtensionDescriptor::Id),
-			Presenters->end());
-		EXPECT_EQ(Creations, 0);
-	}
+		FScopedExtensionRegistration Registration;
+		FExtensionDescriptor Entry;
+
+		explicit FCreationHost(FAssetCreationDescriptor Descriptor)
+		{
+			const auto Id = Descriptor.Id;
+			std::string Error;
+			Registration = Private::RegisterAssetCreationWithMount(std::move(Descriptor), Error,
+				[this](const auto& Window, const auto& Content) { return Mount(Window, Content); });
+			EXPECT_TRUE(Registration.IsValid()) << Error;
+			const auto Entries = CaptureExtensions(EExtensionCategory::Create);
+			auto Found = std::ranges::find(Entries, Id, &FExtensionDescriptor::Id);
+			if (Found != Entries.end()) Entry = *Found;
+			EXPECT_FALSE(Entry.PresentHost);
+		}
+
+		auto Type(std::string_view Text) -> void
+		{
+			for (char C : Text) App.GetMessageHandler()->OnKeyChar(App.GetActiveModalWindow()->GetNativeWindow(), C);
+		}
+		auto Press(EKey Code) -> void { Key(App.GetActiveModalWindow()->GetNativeWindow(), Code); }
+
+		auto Run(const FExtensionInvocation& Invocation, std::initializer_list<std::function<void()>> Steps) -> void
+		{
+			auto Next = Steps.begin();
+			Native->Pump = [&] {
+				auto Window = App.GetActiveModalWindow();
+				ASSERT_TRUE(Window);
+				EXPECT_EQ(Window->GetParentWindow(), Owner);
+				if (Next == Steps.end())
+				{
+					ADD_FAILURE() << "Creation dialog did not close";
+					return Window->RequestDestroyWindow();
+				}
+				(*Next++)();
+			};
+			EXPECT_TRUE(InvokeExtension(Entry, Invocation));
+			Native->Pump = {};
+			EXPECT_EQ(Next, Steps.end());
+			EXPECT_FALSE(App.GetActiveModalWindow());
+			EXPECT_EQ(App.GetFocusedWindow(), Native);
+		}
+	};
 
 	TEST(FContentBrowserExtensionRegistryTests, AssetCreationDefersPersistenceUntilFinalNameConfirmed)
 	{
@@ -286,7 +301,7 @@ namespace Durin::ContentBrowser
 			DPackage*& Package;
 			~FPackageCleanup() { if (Package) ([&] { std::string Error; return Durin::DPackageTools::UnloadPackages(std::array{Package}, Error, true) && Error.empty(); }()); }
 		} Cleanup{CreatedPackage};
-		Private::FAssetCreationDialog Dialog({
+		FCreationHost Dialog({
 			.Id = "test.deferred-creation", .Label = "Level", .DefaultName = "NewLevel",
 			.Create = [&](const FTopLevelAssetPath& Path, std::string& Error) {
 				++Creations;
@@ -304,7 +319,7 @@ namespace Durin::ContentBrowser
 			.AssetClassNameToOpen = DWorld::StaticClass()->GetQualifiedName().ToString()});
 		const FExtensionInvocation Invocation{
 			.Context = {.VirtualDirectory = "/DeferredCreation"},
-			.RevealAsset = [&](std::string_view Path) { Revealed = Path; return true; },
+			.RevealAsset = [&](std::string_view Path) { EXPECT_FALSE(Dialog.App.GetActiveModalWindow()); Revealed = Path; return true; },
 			.OpenAsset = [&](std::string_view Path, std::string_view ClassName) {
 				std::optional<Durin::UnifiedError::FError> ResultError;
 				Opened = Path;
@@ -317,21 +332,13 @@ namespace Durin::ContentBrowser
 				return (Result != nullptr);
 			},
 			.ReportError = [&](std::string Message) { ADD_FAILURE() << Message; }};
-		Dialog.Open(Invocation);
-		EXPECT_EQ(Creations, 0);
-		EXPECT_TRUE(std::filesystem::is_empty(Root));
-		Dialog.Cancel();
-		EXPECT_FALSE(Dialog.Confirm(true));
+		Dialog.Run(Invocation, {[&] { Dialog.Type("Discard"); Dialog.Press(EKey::Escape); }});
+		Dialog.Run(Invocation, {[&] { Dialog.App.OnWindowCloseRequested(Dialog.App.GetActiveModalWindow()->GetNativeWindow()); }});
+		Dialog.Run(Invocation, {[&] { Dialog.Press(EKey::Tab); Dialog.Press(EKey::Tab); Dialog.Press(EKey::Enter); }});
 		EXPECT_EQ(Creations, 0);
 		EXPECT_TRUE(std::filesystem::is_empty(Root));
 
-		Dialog.Open(Invocation);
-		Dialog.SetName("FinalLevel");
-		EXPECT_FALSE(Dialog.Confirm(false));
-		EXPECT_EQ(Creations, 0);
-		ASSERT_TRUE(Dialog.Confirm(true)) << Dialog.GetError();
-		EXPECT_FALSE(Dialog.IsPending());
-		EXPECT_FALSE(Dialog.Confirm(true));
+		Dialog.Run(Invocation, {[&] { Dialog.Type("FinalLevel"); Dialog.Press(EKey::Enter); Dialog.Press(EKey::Enter); }});
 		EXPECT_EQ(Creations, 1);
 		EXPECT_EQ(Revealed, "/DeferredCreation/FinalLevel.FinalLevel");
 		EXPECT_EQ(Opened, Revealed);
@@ -345,16 +352,13 @@ namespace Durin::ContentBrowser
 		EXPECT_FALSE(FindPackageExact(DefaultPath));
 		EXPECT_EQ(FindResidentPackage(DefaultPath), nullptr);
 
-		Dialog.Open(Invocation);
-		Dialog.SetName("FinalLevel");
-		EXPECT_FALSE(Dialog.Confirm(true));
-		EXPECT_TRUE(Dialog.IsPending());
-		EXPECT_FALSE(Dialog.GetError().empty());
+		Dialog.Run(Invocation, {
+			[&] { Dialog.Type("FinalLevel"); Dialog.Press(EKey::Enter); },
+			[&] { Dialog.Press(EKey::Escape); }});
 		EXPECT_EQ(Creations, 1);
-		Dialog.Cancel();
 	}
 
-	TEST(FContentBrowserExtensionRegistryTests, AssetCreationRejectsInvalidNamesAndAcceptsValidName)
+	TEST(FContentBrowserExtensionRegistryTests, CreationRechecksNamePermissionHostAndRegistrationAtSubmit)
 	{
 		const auto Root = Testing::CreateTestFixtureDirectory("AssetCreationRetry");
 		const std::array Definitions{FMountPoint{
@@ -363,27 +367,32 @@ namespace Durin::ContentBrowser
 		Testing::FScopedMountRegistryFixture Registry(Definitions);
 		ASSERT_TRUE(Registry.IsValid());
 		int Attempts = 0;
-		std::string LastPath;
-		Private::FAssetCreationDialog Dialog({
+		bool Allowed = true;
+		auto Lifetime = std::make_shared<int>();
+		FCreationHost Dialog({
 			.Id = "test.creation-retry", .Label = "Asset", .DefaultName = "NewAsset",
-			.Create = [&](const FTopLevelAssetPath& Path, std::string&) {
-				++Attempts;
-				LastPath = Path.ToString();
-				return true;
+			.Create = [&](const FTopLevelAssetPath& Path, std::string& Error) {
+				EXPECT_EQ(Path.ToString(), "/CreationRetry/NewAsset.NewAsset");
+				Error = "Provider refused";
+				return ++Attempts == 2;
 			}});
-		Dialog.Open({.Context = {.VirtualDirectory = "/CreationRetry"}});
+		FExtensionInvocation Invocation{.Context = {.VirtualDirectory = "/CreationRetry/"},
+			.Host = {.Lifetime = Lifetime, .bHasLifetime = true, .CanMutateContent = [&] { return Allowed; }}};
+		EXPECT_FALSE(InvokeExtension(Dialog.Entry, {.Context = Invocation.Context, .bAllowAssetMutation = false}));
 		for (const auto* Name : {"", "../Escape", "Folder/Asset", "Asset.dasset"})
-		{
-			Dialog.SetName(Name);
-			EXPECT_FALSE(Dialog.Confirm(true));
-			EXPECT_FALSE(Dialog.GetError().empty());
-		}
-		EXPECT_EQ(Attempts, 0);
-		Dialog.SetName("ChosenName");
-		EXPECT_TRUE(Dialog.Confirm(true));
-		EXPECT_EQ(LastPath, "/CreationRetry/ChosenName.ChosenName");
-		EXPECT_EQ(Attempts, 1);
-		EXPECT_FALSE(Dialog.IsPending());
+			Dialog.Run(Invocation, {
+				[&] { Dialog.Press(EKey::Backspace); Dialog.Type(Name); Dialog.Press(EKey::Enter); },
+				[&] { Dialog.Press(EKey::Escape); }});
+		Dialog.Run(Invocation, {
+			[&] { Allowed = false; Dialog.Press(EKey::Enter); },
+			[&] { EXPECT_EQ(Attempts, 0); Allowed = true; Dialog.Press(EKey::Enter); },
+			[&] { EXPECT_EQ(Attempts, 1); Dialog.Press(EKey::Tab); Dialog.Press(EKey::Enter); }});
+		EXPECT_EQ(Attempts, 2);
+		Dialog.Run(Invocation, {[&] { Lifetime.reset(); Dialog.Press(EKey::Enter); }});
+		Invocation.Host = {};
+		Dialog.Run(Invocation, {[&] { Dialog.Registration.Reset(); Dialog.Press(EKey::Enter); }});
+		EXPECT_FALSE(InvokeExtension(Dialog.Entry, Invocation));
+		EXPECT_EQ(Attempts, 2);
 		EXPECT_TRUE(std::filesystem::is_empty(Root));
 	}
 

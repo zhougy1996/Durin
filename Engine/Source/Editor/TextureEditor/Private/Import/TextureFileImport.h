@@ -18,8 +18,6 @@ namespace Durin::TextureEditor
 		explicit FTextureFileImport(FImportDialogCallbacks InCallbacks = {})
 			: Callbacks(std::move(InCallbacks)) {}
 		~FTextureFileImport();
-		auto SetCallbacks(FImportDialogCallbacks Next) -> bool
-		{ if (IsRunning()) return false; Callbacks = std::move(Next); return true; }
 		// One bounded batch at a time. Tick is called by the editor host, including
 		// when the browser is hidden. Only detached capture/decode runs on our worker.
 		auto Begin(std::vector<std::string> Files, std::string Directory) -> bool;
@@ -62,6 +60,6 @@ namespace Durin::TextureEditor
 		double PreparationMilliseconds = 0;
 		std::chrono::steady_clock::time_point CompilationStart;
 		size_t Next = 0, SavedCount = 0;
-		bool bRunning = false, bCancelRequested = false, bMutationAllowed = true;
+		bool bRunning = false, bCancelRequested = false;
 	};
 }

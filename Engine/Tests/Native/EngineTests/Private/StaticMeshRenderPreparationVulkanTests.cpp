@@ -7,7 +7,7 @@
 #include "EngineTestEnvironment.h"
 #include "NativeDerivedDataCacheEnvironment.h"
 #include "NativeRenderingEnvironment.h"
-#include "VulkanRenderingTest.h"
+#include "RenderingTest.h"
 #include "RenderTracing.h"
 #include <iomanip>
 #include "NativeTaskEnvironment.h"
@@ -312,7 +312,7 @@ TEST(FStaticMeshStartupVulkanTests,
 	ASSERT_TRUE(Durin::PublishStaticMeshRenderData(*StaticMesh, MakeRenderData()));
 	ASSERT_EQ(Durin::GDynamicRHI, nullptr);
 	Durin::FModuleManager::Get().LoadModule("RenderCore");
-	Durin::Testing::FScopedRenderingEnvironment Rendering(Durin::ERHIBackend::Vulkan);
+	Durin::Testing::FScopedRenderingEnvironment Rendering;
 	auto CheckCpuOnlyAndGpuInitialization = [](auto* Mesh) {
 		const auto Before = Mesh->GetRenderResourceStatus();
 		const auto Loaded = Mesh->EnsureRenderDataLoadedBlocking();
@@ -439,7 +439,7 @@ TEST(FStaticMeshStartupVulkanTests,
 
 	ASSERT_EQ(Durin::GDynamicRHI, nullptr);
 	Durin::FModuleManager::Get().LoadModule("RenderCore");
-	std::optional<Durin::Testing::FScopedRenderingEnvironment> Rendering(std::in_place, Durin::ERHIBackend::Vulkan);
+	std::optional<Durin::Testing::FScopedRenderingEnvironment> Rendering(std::in_place);
 	for (bool bUseManager : {true, false})
 	{
 		if (!bUseManager) Durin::ShutdownCookedMeshLoadManager();
@@ -549,7 +549,7 @@ TEST(FStaticMeshStartupVulkanTests,
 	ASSERT_TRUE(Durin::InitializeAssetRuntime());
 }
 
-using FStaticMeshRenderPreparationVulkanTests = Durin::Testing::FVulkanRenderingTest;
+using FStaticMeshRenderPreparationVulkanTests = Durin::Testing::FRenderingTest;
 
 TEST_F(FStaticMeshRenderPreparationVulkanTests,
 	PreparesMixedGeometryAcrossRepeatedViews)
@@ -3229,7 +3229,7 @@ TEST(FInstancedLevelTests, ReopensSandboxInstancesAndDrawsFromAuthoredCameras)
 	FModuleManager::Get().LoadModuleChecked("MeshBuilder");
 	if (!FAssetCompilingManager::Get().IsAcceptingRequests()) InitializeAssetCompilingManager();
 	FModuleManager::Get().LoadModuleChecked("RenderCore");
-	Durin::Testing::FScopedRenderingEnvironment Rendering(Durin::ERHIBackend::Vulkan);
+	Durin::Testing::FScopedRenderingEnvironment Rendering;
 	auto& Renderer = Rendering.GetRenderer();
 	Durin::Testing::FEngineTestEnvironment EngineEnv;
 	ASSERT_TRUE(EngineEnv.InitForRendering(Renderer));

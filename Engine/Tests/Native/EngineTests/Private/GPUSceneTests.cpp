@@ -78,7 +78,6 @@ namespace
             auto RHIEndGPUSubmission(const FRHIGPUSyncPointRef& Signal) -> void override
             {
                 ASSERT_TRUE(Timeline.RegisterSyncPoint(Signal));
-                ASSERT_TRUE(Timeline.AssignTimelineValue(Signal));
                 ASSERT_TRUE(Timeline.MarkSubmitted(Signal));
                 Signals.push_back(Signal);
                 if (bCompleteImmediately) EXPECT_TRUE(Timeline.ObserveCompleted(Signal));

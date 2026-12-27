@@ -16,7 +16,10 @@
 #include "ThirdParty/ImGui/imgui_internal.h"
 #include "Runtime/MonaImGui/Private/Backend/ImGuiMonaImpl.h"
 #include "Runtime/MonaImGui/Private/Backend/ImGuiModifierRecovery.h"
-#include "Viewport/ViewportPresentation.h"
+#include "Viewport/ViewportStatistics.h"
+#include "Viewport/ViewportRenderOptions.h"
+#include "Widgets/MControls.h"
+#include "Widgets/MonaWidgetRoot.h"
 #include "Window/GenericWindow.h"
 
 #if defined(_WIN32)
@@ -26,53 +29,57 @@
 #undef IsMinimized
 #endif
 
-TEST(FLevelSaveDialogsTests, FollowsTheRequestPhaseAcrossFrames)
+TEST(FLevelSaveDialogsTests, QueuesOneChoiceAndKeepsThePathAcrossFocusTransfers)
 {
+	using namespace Durin;
 	using namespace Durin::LevelEditor;
-	const std::unique_ptr<ImGuiContext, decltype(&ImGui::DestroyContext)> ImContext(ImGui::CreateContext(), ImGui::DestroyContext);
-	auto& IO = ImGui::GetIO();
-	IO.DisplaySize = {640, 480};
-	IO.DeltaTime = 1.f / 60;
-	IO.IniFilename = nullptr;
-	IO.Fonts->Build();
-
-	FLevelSaveDialogs Dialogs;
-	auto DrawFrame = [&](bool bAwaitingDecision, bool bAwaitingPath, bool bInterrupt = false, bool bFocusRoot = false)
-	{
-		ImGui::NewFrame();
-		ImGui::Begin("Level Editor");
-		if (bInterrupt) ImGui::OpenPopup("Exit Editor");
-		Dialogs.DrawUnsaved(bAwaitingDecision, [](EUnsavedLevelDialogDecision) { return false; });
-		Dialogs.DrawSaveAs(bAwaitingPath, [](const Durin::FPackagePath&) { return false; }, [] {});
-		EXPECT_EQ(ImGui::IsPopupOpen("Unsaved Level"), bAwaitingDecision && !bInterrupt);
-		EXPECT_EQ(ImGui::IsPopupOpen("Save Level As"), bAwaitingPath && !bInterrupt);
-		if (ImGui::BeginPopupModal("Exit Editor"))
-		{
-			ImGui::CloseCurrentPopup();
-			ImGui::EndPopup();
-		}
-		ImGui::End();
-		if (bFocusRoot)
-		{
-			// Opening a level through the asset browser queues focus for its workspace root.
-			ImGui::SetNextWindowFocus();
-			ImGui::Begin("Workspace Root");
-			ImGui::End();
-			EXPECT_FALSE(ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId));
-		}
-		ImGui::EndFrame();
+	using EDecision = EUnsavedLevelDialogDecision;
+	FMonaWidgetRoot Root;
+	ASSERT_TRUE(Root.SetSurface({640, 480}, 1));
+	auto Present = [&](const auto& Dialog) {
+		ASSERT_TRUE(Root.SetContent(Dialog->Content));
+		Root.Update();
+		ASSERT_TRUE(Root.SetFocus(Dialog->InitialFocus));
+	};
+	auto Enter = [&] {
+		Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Enter});
+		Root.Dispatch({EMonaInput::KeyUp, {}, EKey::Enter});
 	};
 
-	Dialogs.PrepareUnsavedPrompt("Save changes before closing the current level?");
-	DrawFrame(true, false, false, true);
-	DrawFrame(true, false);
-	DrawFrame(true, false, true);
-	DrawFrame(true, false);
-	Dialogs.ResetSaveAsForm();
-	DrawFrame(false, true);
-	DrawFrame(false, true, true);
-	DrawFrame(false, true);
-	DrawFrame(false, false);
+	auto Prompt = FLevelSaveDialog::Create("Save changes before closing the current level?");
+	ASSERT_NO_FATAL_FAILURE(Present(Prompt));
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Tab, 0, EKeyModFlags::Shift}));
+	Enter();
+	EXPECT_EQ(Prompt->TakeDecision(), EDecision::Discard);
+	EXPECT_EQ(Prompt->TakeDecision(), EDecision::None);
+
+	auto Form = FLevelSaveDialog::Create();
+	ASSERT_NO_FATAL_FAILURE(Present(Form));
+	for (char C : std::string_view("/Game/Maps/Test"))
+		ASSERT_TRUE(Root.Dispatch({.Type = EMonaInput::Character, .Codepoint = uint32(C)}));
+	Root.SetFocus({});
+	EXPECT_EQ(Form->TakeDecision(), EDecision::None);
+	auto Field = std::dynamic_pointer_cast<MEditableText>(Form->InitialFocus);
+	ASSERT_TRUE(Field);
+	EXPECT_EQ(Field->GetText(), "/Game/Maps/Test");
+	Form->SetError("Path already exists.");
+	Root.Update();
+	auto FindError = [&]() -> std::shared_ptr<MLabel> {
+		for (float Y = 4; Y < 480; Y += 8)
+			for (float X = 8; X < 640; X += 16)
+				if (auto Label = std::dynamic_pointer_cast<MLabel>(Root.Pick({X, Y})); Label && Label->GetText() == "Path already exists.")
+					return Label;
+		return {};
+	};
+	auto Error = FindError();
+	ASSERT_TRUE(Error);
+	EXPECT_EQ(Root.GetFocus(), Field);
+	ASSERT_TRUE(Root.Dispatch({.Type = EMonaInput::Character, .Codepoint = '2'}));
+	EXPECT_EQ(Form->TakeDecision(), EDecision::None);
+	EXPECT_TRUE(Error->GetText().empty());
+	Enter();
+	EXPECT_EQ(Form->TakeDecision(), EDecision::Save);
+	EXPECT_EQ(Form->TakeDecision(), EDecision::None);
 }
 
 namespace
@@ -536,56 +543,6 @@ TEST(FViewportToolbarCapabilityTests, SeparatesRenderInspectionFromEditorMutatio
 	EXPECT_TRUE(NewWindowPlay.bCanEditRenderSettings);
 	EXPECT_TRUE(NewWindowPlay.bCanToggleCollision);
 	EXPECT_TRUE(NewWindowPlay.bTargetsPlayWindow);
-}
-
-TEST(FViewportOrientationOverlayTests, HidesEditorOrientationOverEmbeddedPlay)
-{
-	using Durin::LevelEditor::ShouldDrawViewportOrientationOverlay;
-	EXPECT_TRUE(ShouldDrawViewportOrientationOverlay(false, false));
-	EXPECT_TRUE(ShouldDrawViewportOrientationOverlay(false, true));
-	EXPECT_FALSE(ShouldDrawViewportOrientationOverlay(true, false));
-	EXPECT_TRUE(ShouldDrawViewportOrientationOverlay(true, true));
-}
-
-TEST(FViewportStatisticsOverlayTests, AlignsWithHudSurfaceAndSuppressesUnreadablePanel)
-{
-	ImGuiContext* Context = ImGui::CreateContext();
-	ASSERT_NE(Context, nullptr);
-	ImGuiIO& IO = ImGui::GetIO();
-	IO.IniFilename = nullptr;
-	IO.DisplaySize = ImVec2(1000.0f, 700.0f);
-	IO.DeltaTime = 1.0f / 60.0f;
-	IO.Fonts->Build();
-	ImGui::NewFrame();
-
-	const auto Layout =
-		Durin::LevelEditor::CalculateViewportStatisticsOverlayLayout(
-			ImVec2(100.0f, 50.0f), ImVec2(900.0f, 650.0f), true);
-	EXPECT_TRUE(Layout.bPanelVisible);
-	EXPECT_FLOAT_EQ(
-		Layout.PanelMax.x,
-		900.0f - Durin::MonaImGui::ScaleUI(7.0f));
-	EXPECT_FLOAT_EQ(
-		Layout.PanelMax.x - Layout.BadgeMax.x,
-		Durin::LevelEditor::GetViewportHudSurfaceOutset());
-	EXPECT_GT(Layout.PanelMin.y, Layout.BadgeMax.y);
-	EXPECT_TRUE(Layout.Contains(ImVec2(
-		(Layout.BadgeMin.x + Layout.BadgeMax.x) * 0.5f,
-		(Layout.BadgeMin.y + Layout.BadgeMax.y) * 0.5f)));
-	EXPECT_TRUE(Layout.Contains(ImVec2(
-		(Layout.PanelMin.x + Layout.PanelMax.x) * 0.5f,
-		(Layout.PanelMin.y + Layout.PanelMax.y) * 0.5f)));
-
-	const auto Narrow =
-		Durin::LevelEditor::CalculateViewportStatisticsOverlayLayout(
-			ImVec2(0.0f, 0.0f), ImVec2(180.0f, 500.0f), true);
-	EXPECT_FALSE(Narrow.bPanelVisible);
-	EXPECT_TRUE(Narrow.Contains(ImVec2(
-		(Narrow.BadgeMin.x + Narrow.BadgeMax.x) * 0.5f,
-		(Narrow.BadgeMin.y + Narrow.BadgeMax.y) * 0.5f)));
-
-	ImGui::EndFrame();
-	ImGui::DestroyContext(Context);
 }
 
 TEST(FEditorTransactionManagerTests, UndoAndRedoPreserveStableHistoryIds)

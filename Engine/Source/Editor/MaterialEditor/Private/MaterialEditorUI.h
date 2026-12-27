@@ -4,6 +4,7 @@
 
 namespace Durin
 {
+	class ISettingsForm;
 	class DMaterial;
 	class DMaterialInterface;
 	class FAssetEditorToolkit;
@@ -24,7 +25,8 @@ namespace Durin::MaterialEditor
 
 	auto AddParameterToGroupTree(FMaterialParameterGroup& Root, const FMaterialParameterPanelEntry& Entry,
 		size_t EntryIndex) -> void;
-	auto DrawMaterialEditorPreferences(FMaterialEditorProfileSettings& Settings, std::string& OutError) -> bool;
+	auto DescribeMaterialEditorPreferences(FMaterialEditorProfileSettings& Settings, ISettingsForm& Form,
+		std::function<void(bool)> OnCompileChanged = {}) -> void;
 	auto ResetMaterialEditorPreferences(FMaterialEditorProfileSettings& Settings) -> bool;
 	using FMaterialDiagnosticNavigation = std::function<void(const FMaterialProgramDiagnostic&)>;
 	auto DrawMaterialCompileStatus(DMaterialInterface* Material, const DMaterial* Source,

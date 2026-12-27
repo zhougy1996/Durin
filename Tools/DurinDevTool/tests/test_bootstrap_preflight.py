@@ -21,7 +21,7 @@ class TestSetupPreflight:
         script = tmp_path / 'VsDevCmd.bat'
         cmake = str(tmp_path / 'cmake.exe')
         config.write_text(json.dumps({'version': 1, 'cmake': {'command': cmake}, 'toolchain': {'environmentScript': str(script)}}), encoding='utf-8')
-        with mock.patch.object(setup.sys, 'platform', 'win32'), mock.patch.object(setup, 'load_local_config', wraps=setup.load_local_config) as load, mock.patch.object(toolchain_selection, 'load_local_config', side_effect=AssertionError('configuration was read again')), mock.patch.object(toolchain_setup, 'capture_windows_environment', return_value={}) as capture, mock.patch.object(toolchain_setup, 'resolve_cmake_executable', return_value=cmake), mock.patch.object(toolchain_setup, 'check_cmake', return_value=None) as check_cmake, mock.patch.object(preflight, 'check_cmake', side_effect=AssertionError('CMake was checked again')), mock.patch.object(preflight, 'check_msvc_version', return_value=None) as check_msvc, mock.patch.object(preflight, 'find_ninja', return_value='ninja') as ninja, mock.patch.object(preflight, 'find_command', return_value='git'), mock.patch.object(preflight, 'check_windows_long_paths', return_value=None), mock.patch.object(preflight, 'check_vulkan_sdk', return_value=None):
+        with mock.patch.object(setup.sys, 'platform', 'win32'), mock.patch.object(setup, 'load_local_config', wraps=setup.load_local_config) as load, mock.patch.object(toolchain_selection, 'load_local_config', side_effect=AssertionError('configuration was read again')), mock.patch.object(toolchain_setup, 'capture_windows_environment', return_value={}) as capture, mock.patch.object(toolchain_setup, 'resolve_cmake_executable', return_value=cmake), mock.patch.object(toolchain_setup, 'check_cmake', return_value=None) as check_cmake, mock.patch.object(preflight, 'check_cmake', side_effect=AssertionError('CMake was checked again')), mock.patch.object(preflight, 'check_msvc_version', return_value=None) as check_msvc, mock.patch.object(preflight, 'find_ninja', return_value='ninja') as ninja, mock.patch.object(preflight, 'find_command', return_value='git'), mock.patch.object(preflight, 'check_windows_long_paths', return_value=None), mock.patch.object(preflight, 'check_windows_vulkan_sdk', return_value=None):
             selected = setup.prepare_setup(REPOSITORY.at_root(tmp_path), CommandIO.system(), interactive=False)
         assert selected.cmake_command == cmake
         for probe in (load, capture, check_cmake, check_msvc, ninja):
@@ -29,7 +29,7 @@ class TestSetupPreflight:
 
     def test_independent_preflight_still_checks_the_complete_toolchain(self) -> None:
         selection = toolchain_selection.ToolchainSelection('cmake', None, (), {})
-        with mock.patch.object(preflight, 'find_command', return_value='git'), mock.patch.object(preflight, 'check_windows_long_paths', return_value=None), mock.patch.object(preflight, 'check_cmake', return_value='bad CMake') as cmake, mock.patch.object(preflight, 'find_ninja', return_value=None), mock.patch.object(preflight, 'check_msvc_version', return_value='bad MSVC'), mock.patch.object(preflight, 'check_vulkan_sdk', return_value=None):
+        with mock.patch.object(preflight, 'find_command', return_value='git'), mock.patch.object(preflight, 'check_windows_long_paths', return_value=None), mock.patch.object(preflight, 'check_cmake', return_value='bad CMake') as cmake, mock.patch.object(preflight, 'find_ninja', return_value=None), mock.patch.object(preflight, 'check_msvc_version', return_value='bad MSVC'), mock.patch.object(preflight, 'check_windows_vulkan_sdk', return_value=None):
             errors = preflight.collect_errors(REPOSITORY_ROOT, selection=selection, current_platform='win32')
         cmake.assert_called_once()
         assert 'bad CMake' in errors and 'bad MSVC' in errors
@@ -152,40 +152,21 @@ class TestSetupPreflight:
 
     def test_vulkan_sdk_check_reports_every_required_file(self, tmp_path_factory: pytest.TempPathFactory) -> None:
         directory = tmp_path_factory.mktemp('case')
-        error = preflight.check_vulkan_sdk(
-            {'VULKAN_SDK': directory}, current_platform='win32'
+        error = preflight.check_windows_vulkan_sdk(
+            {'VULKAN_SDK': directory}
         )
         assert 'vulkan.h' in (error or '')
         assert 'vk_mem_alloc.h' in (error or '')
         assert 'vulkan-1.lib' in (error or '')
 
-    def test_macos_vulkan_sdk_requires_headers_loader_and_moltenvk(self, tmp_path_factory: pytest.TempPathFactory) -> None:
-        root = Path(tmp_path_factory.mktemp('case'))
-        error = preflight.check_vulkan_sdk(
-            {'VULKAN_SDK': str(root)}, current_platform='darwin'
-        )
-        assert 'include/vulkan/vulkan.h' in (error or '')
-        assert 'include/vma/vk_mem_alloc.h' in (error or '')
-        assert 'lib/libvulkan.dylib' in (error or '')
-        assert 'lib/libMoltenVK.dylib' in (error or '')
-        assert 'share/vulkan/icd.d/MoltenVK_icd.json' in (error or '')
-
-        for relative in (
-            'include/vulkan/vulkan.h',
-            'include/vma/vk_mem_alloc.h',
-            'lib/libvulkan.dylib',
-            'lib/libMoltenVK.dylib',
-            'share/vulkan/icd.d/MoltenVK_icd.json',
-        ):
-            path = root / relative
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.touch()
-        assert preflight.check_vulkan_sdk(
-            {'VULKAN_SDK': str(root)}, current_platform='darwin'
-        ) is None
-
-    def test_macos_toolchain_inherits_environment_without_setup_script(self) -> None:
-        environment = {'PATH': '/toolchain/bin', 'VULKAN_SDK': '/sdk'}
+    @pytest.mark.parametrize("legacy_sdk", [False, True])
+    def test_macos_setup_uses_only_the_host_toolchain(self, tmp_path, legacy_sdk) -> None:
+        environment = {"PATH": "/toolchain/bin"}
+        if legacy_sdk:
+            sdk = tmp_path / "macOS"
+            sdk.mkdir()
+            (tmp_path / "setup-env.sh").write_text("exit 1", encoding="utf-8")
+            environment["VULKAN_SDK"] = str(sdk)
         with mock.patch.object(toolchain_selection.sys, 'platform', 'darwin'), mock.patch.dict(
             toolchain_selection.os.environ, environment, clear=True
         ), mock.patch.object(
@@ -199,16 +180,13 @@ class TestSetupPreflight:
         assert selection.environment_script is None
         assert selection.environment_arguments == ()
         assert selection.environment == environment
-
-    def test_macos_toolchain_detects_vulkan_setup_script(self, tmp_path_factory: pytest.TempPathFactory) -> None:
-        root = Path(tmp_path_factory.mktemp('case'))
-        sdk = root / 'macOS'
-        sdk.mkdir()
-        script = root / 'setup-env.sh'
-        script.touch()
-        assert toolchain_selection.find_macos_vulkan_environment_script(
-            {'VULKAN_SDK': str(sdk)}
-        ) == script
+        with mock.patch.object(preflight, "find_command", return_value="git"), mock.patch.object(
+            preflight, "check_macos_xcode", return_value=None
+        ), mock.patch.object(preflight, "check_apple_clang", return_value=None):
+            assert preflight.collect_errors(
+                REPOSITORY_ROOT, selection=selection, current_platform="darwin",
+                machine="arm64", toolchain_checked=True,
+            ) == []
 
     def test_macos_architecture_rejects_non_arm64(self) -> None:
         assert preflight.check_macos_architecture('arm64') is None

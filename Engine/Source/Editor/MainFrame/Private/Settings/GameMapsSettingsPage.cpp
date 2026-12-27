@@ -1,60 +1,26 @@
 #include "Settings/GameMapsSettingsPage.h"
 
-#include "Asset/AssetPicker.h"
 #include "DObject/DObjectGlobals.h"
 #include "DObject/Package.h"
 #include "Editor/EditorEngine.h"
 #include "Engine/GameMapsSettings.h"
 #include "Engine/World.h"
-#include "MonaImGui.h"
 #include "Project/Project.h"
 #include "Engine/ProjectConfig.h"
 
 namespace Durin::MainFrame
 {
-	namespace
-	{
-		auto DrawMapPicker(const char* Label, TSoftObjectPtr<DWorld>& Map, std::span<char> Search,
-			std::string_view Mount, std::string& OutError) -> void
-		{
-			ImGui::PushID(Label);
-			ImGui::TextUnformatted(Label);
-			ImGui::SetNextItemWidth(-1.0f);
-			const auto Selection = Map.ToSoftObjectPath().ToString();
-			const auto Result = AssetPicker::Draw({
-				.SearchHint = "Search maps...",
-				.RequiredClass = DWorld::StaticClass(),
-				.ClassPolicy = EAssetClassPolicy::Exact,
-				.AssignmentMode = EAssetAssignmentMode::AssetPath,
-				.CurrentSelectionPath = Selection,
-				.SearchText = Search,
-				.AssignPathSelection = [&](std::string_view Selected, std::string& Error) {
-					FSoftObjectPath Path;
-					if (!Selected.empty() && (!FSoftObjectPath::TryCreate(Selected, Path) || !Path.IsTopLevelAsset()))
-					{
-						Error = "Select the top-level World asset for this map package.";
-						return false;
-					}
-					Map = std::move(Path);
-					return true;
-				},
-				.PathPrefixFilter = Mount,
-			});
-			ImGui::PopID();
-			if (!Result.Error.empty()) OutError = Result.Error;
-		}
-	}
-
 	FGameMapsSettingsPage::FGameMapsSettingsPage(DEditorEngine& InEditor)
 		: Editor(&InEditor)
 		, Registration({
 			.Id = PageId,
 			.Label = "Maps",
 			.Keywords = "project settings level startup game default",
-			.Description = "Choose the maps opened at editor and game startup.",
+			.Description = "Select a map path to change it.",
 			.bProject = true,
-			.Draw = [this](std::string& Error) { Draw(Error); },
+			.Describe = [this](ISettingsForm& Form) { Describe(Form); },
 			.OnOpen = [this] { Reload(); },
+			.CanEdit = [this] { return CanEdit(); },
 		})
 	{}
 
@@ -81,41 +47,45 @@ namespace Durin::MainFrame
 		Draft->GameDefaultMap = SavedDefaultMap;
 	}
 
-	auto FGameMapsSettingsPage::Draw(std::string& OutError) -> void
+	auto FGameMapsSettingsPage::CanEdit() const -> bool
+	{
+		const auto* Host = Editor.Get();
+		const auto* Project = GetCurrentProject();
+		return Host && !Host->IsPlaying() && Project && ProjectFile == Project->ProjectFile;
+	}
+
+	auto FGameMapsSettingsPage::Describe(ISettingsForm& Form) -> void
 	{
 		const auto* Project = GetCurrentProject();
-		if (!Project)
-		{
-			ImGui::TextDisabled("No project is currently open.");
-			return;
-		}
-		if (!Draft || ProjectFile != Project->ProjectFile) Reload();
-		ImGui::TextUnformatted(Project->Name.c_str());
-		ImGui::TextWrapped("%s", Project->ProjectFile.c_str());
-		const auto* Host = Editor.Get();
-		const bool bCanEdit = Host && !Host->IsPlaying();
-		if (!bCanEdit) ImGui::TextDisabled("Stop Play before changing project settings.");
-		if (!LoadError.empty()) ImGui::TextWrapped("%s", LoadError.c_str());
-		ImGui::BeginDisabled(!bCanEdit);
-		DrawMapPicker("Editor startup map", Draft->EditorStartupMap, StartupSearch, Project->MountRoot, OutError);
-		DrawMapPicker("Game default map", Draft->GameDefaultMap, DefaultSearch, {}, OutError);
-		const auto StartupMap = Draft->EditorStartupMap.ToSoftObjectPath();
-		const auto DefaultMap = Draft->GameDefaultMap.ToSoftObjectPath();
-		const bool bStartupChanged = StartupMap != SavedStartupMap;
-		const bool bDefaultChanged = DefaultMap != SavedDefaultMap;
+		if (!Project) return Form.Note("No project is currently open.");
+		Form.Note("Project  ·  " + Project->Name, Project->ProjectFile);
+		if (!LoadError.empty()) Form.Note(LoadError);
+		if (!CanEdit()) return Form.Note("Stop Play before changing project settings.");
+		auto Map = [&](const char* Label, auto Member, std::string Mount) {
+			Form.Asset(Label, DWorld::StaticClass(), std::move(Mount), (Draft.Get()->*Member).ToSoftObjectPath(),
+				[this, Member](const FSoftObjectPath& Path) {
+					if (!CanEdit()) return false;
+					Draft.Get()->*Member = Path;
+					return true;
+				});
+		};
+		Map("Editor startup map", &DGameMapsSettings::EditorStartupMap, Project->MountRoot);
+		Map("Game default map", &DGameMapsSettings::GameDefaultMap, {});
+		Form.Action("Revert", true, [this](std::string&) { Reload(); return true; });
+		Form.Action("Apply", Draft->EditorStartupMap.ToSoftObjectPath() != SavedStartupMap
+			|| Draft->GameDefaultMap.ToSoftObjectPath() != SavedDefaultMap,
+			[this](std::string& Error) { return Apply(Error); });
+	}
 
-		if (ImGui::Button("Revert"))
-		{
-			Reload();
-			OutError.clear();
-		}
-		ImGui::SameLine();
-		ImGui::BeginDisabled(!bStartupChanged && !bDefaultChanged);
-		if (ImGui::Button("Apply") && DGameMapsSettings::SaveMaps(*Project,
-			bStartupChanged ? std::optional(StartupMap) : std::nullopt,
-			bDefaultChanged ? std::optional(DefaultMap) : std::nullopt, OutError))
-			Reload(false);
-		ImGui::EndDisabled();
-		ImGui::EndDisabled();
+	auto FGameMapsSettingsPage::Apply(std::string& Error) -> bool
+	{
+		if (!CanEdit()) return false;
+		const auto Startup = Draft->EditorStartupMap.ToSoftObjectPath();
+		const auto Default = Draft->GameDefaultMap.ToSoftObjectPath();
+		if (!DGameMapsSettings::SaveMaps(*GetCurrentProject(),
+			Startup != SavedStartupMap ? std::optional(Startup) : std::nullopt,
+			Default != SavedDefaultMap ? std::optional(Default) : std::nullopt, Error)) return false;
+		Reload(false);
+		return true;
 	}
 }

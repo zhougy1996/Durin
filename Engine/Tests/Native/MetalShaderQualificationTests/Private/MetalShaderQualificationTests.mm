@@ -103,10 +103,13 @@ namespace
 		return std::string((const char*)Code->getBufferPointer(), Code->getBufferSize());
 	}
 
-	auto TranslateSpirvToMetal(const std::string& Spirv,
-		SpvExecutionModel Stage = SpvExecutionModelGLCompute,
-		bool bResourceArray = false, unsigned ComputeBufferCount = 4, bool bAuthoredCulling = false) -> std::string
+	enum class EFixture { Compute, Culling, ResourceArray, ImGuiVertex, ImGuiFragment };
+
+	auto TranslateSpirvToMetal(const std::string& Spirv, EFixture Fixture) -> std::string
 	{
+		const auto Stage = Fixture == EFixture::ImGuiVertex ? SpvExecutionModelVertex
+			: Fixture == EFixture::ImGuiFragment ? SpvExecutionModelFragment : SpvExecutionModelGLCompute;
+		const bool bAuthoredCulling = Fixture == EFixture::Culling;
 		if (Spirv.empty() || Spirv.size() % sizeof(SpvId) != 0)
 		{
 			ADD_FAILURE() << "SPIR-V output has an invalid size";
@@ -182,7 +185,8 @@ namespace
 		if (BindingResult == SPVC_SUCCESS && Stage == SpvExecutionModelGLCompute && !bAuthoredCulling)
 		{
             // Explicit compute fixture ABIs are independent of authored graphics allocation.
-			const unsigned BindingCount = bResourceArray ? 3 : ComputeBufferCount;
+			const bool bResourceArray = Fixture == EFixture::ResourceArray;
+			const unsigned BindingCount = bResourceArray ? 3 : 4;
 			for (unsigned Index = 0; Index < BindingCount; ++Index)
 			{
 				spvc_msl_resource_binding_2 Binding;
@@ -877,7 +881,7 @@ namespace
 			const std::string Spirv = CompileShaderCode(
 				"InstanceCulling.slang", "CullMain", SLANG_SPIRV);
 			ASSERT_FALSE(Spirv.empty());
-			const std::string MetalCode = TranslateSpirvToMetal(Spirv, SpvExecutionModelGLCompute, false, 7, true);
+			const std::string MetalCode = TranslateSpirvToMetal(Spirv, EFixture::Culling);
 			ASSERT_FALSE(MetalCode.empty());
 			NSString* MetalSource = [[NSString alloc] initWithBytes:MetalCode.data()
 				length:MetalCode.size() encoding:NSUTF8StringEncoding];
@@ -912,17 +916,6 @@ namespace
 				.WorldOriginAndRelativeTolerance = {0, 0, 0, 1e-9f}, .ViewOriginLow = {0, 0, 0, float(NumBatches * 64)}, .FirstBatch = 0, .PlaneCount = 6};
 			uint32_t Visible[NumBatches + 3]{};
 			uint32_t Indirect[5] = {3, 0, 0, 0, 2};
-			id<MTLBuffer> ItemBuffer = [Device newBufferWithBytes:Items length:sizeof(Items) options:MTLResourceStorageModeShared];
-			id<MTLBuffer> VisibleBuffer = [Device newBufferWithBytes:Visible length:sizeof(Visible) options:MTLResourceStorageModeShared];
-			id<MTLBuffer> IndirectBuffer = [Device newBufferWithBytes:Indirect length:sizeof(Indirect) options:MTLResourceStorageModeShared];
-			id<MTLBuffer> UniformBuffer = [Device newBufferWithBytes:&Uniform length:sizeof(Uniform) options:MTLResourceStorageModeShared];
-			id<MTLBuffer> InstanceBuffer = [Device newBufferWithBytes:InstanceData length:sizeof(InstanceData) options:MTLResourceStorageModeShared];
-			ASSERT_NE(InstanceBuffer, nil);
-			ASSERT_NE(ItemBuffer, nil);
-			ASSERT_NE(VisibleBuffer, nil);
-			ASSERT_NE(IndirectBuffer, nil);
-			ASSERT_NE(UniformBuffer, nil);
-
 			id<MTLCommandQueue> Queue = [Device newCommandQueue];
 			ASSERT_NE(Queue, nil);
 			id<MTLCommandBuffer> Command = [Queue commandBuffer];
@@ -930,13 +923,21 @@ namespace
 			id<MTLComputeCommandEncoder> Encoder = [Command computeCommandEncoder];
 			ASSERT_NE(Encoder, nil);
 			[Encoder setComputePipelineState:Pipeline];
-			[Encoder setBuffer:ItemBuffer offset:0 atIndex:0];
-			[Encoder setBuffer:VisibleBuffer offset:0 atIndex:1];
-			[Encoder setBuffer:IndirectBuffer offset:0 atIndex:2];
-			[Encoder setBuffer:UniformBuffer offset:0 atIndex:3];
-			[Encoder setBuffer:InstanceBuffer offset:0 atIndex:4];
-			[Encoder setBytes:Batches length:sizeof(Batches) atIndex:5];
-			[Encoder setBytes:Dispatch length:sizeof(Dispatch) atIndex:6];
+			// Storage parameters may be writable in MSL even for read-only Slang inputs.
+			const auto Bind = [&](NSUInteger Slot, const auto& Data) {
+				auto Buffer = [Device newBufferWithBytes:&Data length:sizeof(Data) options:MTLResourceStorageModeShared];
+				EXPECT_NE(Buffer, nil);
+				[Encoder setBuffer:Buffer offset:0 atIndex:Slot];
+				return Buffer;
+			};
+			Bind(0, Items);
+			auto VisibleBuffer = Bind(1, Visible);
+			auto IndirectBuffer = Bind(2, Indirect);
+			Bind(3, Uniform);
+			Bind(4, InstanceData);
+			Bind(5, Batches);
+			Bind(6, Dispatch);
+			ASSERT_FALSE(HasFailure());
 			[Encoder dispatchThreadgroups:MTLSizeMake(128, 2, 1) threadsPerThreadgroup:MTLSizeMake(64, 1, 1)];
 			[Encoder endEncoding];
 			[Command commit];
@@ -1019,7 +1020,7 @@ namespace
 			const std::string Spirv = CompileShaderCode(
 				"PublicComputePipeline.slang", "ComputeMain", SLANG_SPIRV);
 			ASSERT_FALSE(Spirv.empty());
-			const std::string MetalCode = TranslateSpirvToMetal(Spirv);
+			const std::string MetalCode = TranslateSpirvToMetal(Spirv, EFixture::Compute);
 			ASSERT_FALSE(MetalCode.empty());
 			NSString* MetalSource = [[NSString alloc] initWithBytes:MetalCode.data()
 				length:MetalCode.size() encoding:NSUTF8StringEncoding];
@@ -1108,8 +1109,8 @@ namespace
 				"ImGui.slang", "FragmentMain", SLANG_SPIRV);
 			ASSERT_FALSE(VertexSpirv.empty());
 			ASSERT_FALSE(FragmentSpirv.empty());
-			const std::string VertexMetal = TranslateSpirvToMetal(VertexSpirv, SpvExecutionModelVertex);
-			const std::string FragmentMetal = TranslateSpirvToMetal(FragmentSpirv, SpvExecutionModelFragment);
+			const std::string VertexMetal = TranslateSpirvToMetal(VertexSpirv, EFixture::ImGuiVertex);
+			const std::string FragmentMetal = TranslateSpirvToMetal(FragmentSpirv, EFixture::ImGuiFragment);
 			ASSERT_FALSE(VertexMetal.empty());
 			ASSERT_FALSE(FragmentMetal.empty());
 			NSString* VertexSource = [[NSString alloc] initWithBytes:VertexMetal.data()
@@ -1221,7 +1222,7 @@ namespace
 				"ResourceArray.slang", "ComputeMain", SLANG_SPIRV);
 			ASSERT_FALSE(Spirv.empty());
 			const std::string MetalCode = TranslateSpirvToMetal(
-				Spirv, SpvExecutionModelGLCompute, true);
+				Spirv, EFixture::ResourceArray);
 			ASSERT_FALSE(MetalCode.empty());
 			NSString* MetalSource = [[NSString alloc] initWithBytes:MetalCode.data()
 				length:MetalCode.size() encoding:NSUTF8StringEncoding];

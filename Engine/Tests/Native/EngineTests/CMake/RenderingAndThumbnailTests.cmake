@@ -8,18 +8,17 @@ durin_add_native_test(RendererSceneContractTests
 	INCLUDE_DIRECTORIES ${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Renderer/Private
 )
 
-durin_add_native_test(RendererSceneVulkanTests
-	${_durin_vulkan_test_options}
+durin_add_native_test(RendererSceneTests
 	DOMAINS renderer volumetric-cloud
-	MODULES engine renderer vulkan-rhi
-	BACKENDS vulkan
+	MODULES engine renderer ${_native_backend}-rhi
+	BACKENDS ${_native_backend}
 	TIMEOUT 600
 	SOURCES
-		Private/RendererSceneVulkanTests.cpp
-		Private/MeshPassSceneVulkanTests.cpp
-		Private/CloudSceneVulkanTests.cpp
+		Private/RendererSceneTests.cpp
+		Private/MeshPassSceneTests.cpp
+		Private/CloudSceneTests.cpp
 	LIBRARIES NativeShaderTestDependencies Core CoreDObject Engine ApplicationCore RenderCore Renderer
-	RUNTIME_ONLY_TARGETS VulkanRHI
+	RUNTIME_ONLY_TARGETS ${_native_rhi}
 	INCLUDE_DIRECTORIES ${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Renderer/Private
 	RESOURCE_LOCKS durin-gpu durin-rhi-lifecycle
 )
@@ -32,13 +31,12 @@ durin_add_native_test(RendererRDGAllocatorTests
 	INCLUDE_DIRECTORIES ${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Renderer/Private
 )
 
-durin_add_native_test(SceneImportVulkanTests
-	${_durin_vulkan_test_options}
+durin_add_native_test(SceneImportRenderingTests
 	DOMAINS asset-import
-	MODULES asset-tools engine renderer asset-forge-builtins vulkan-rhi
-	BACKENDS vulkan
+	MODULES asset-tools engine renderer asset-forge-builtins ${_native_backend}-rhi
+	BACKENDS ${_native_backend}
 	TIMEOUT 900
-	SOURCES Private/Texture/SceneImportVulkanTests.cpp
+	SOURCES Private/Texture/SceneImportRenderingTests.cpp
 	LIBRARIES
 		NativeShaderTestDependencies
 		Core
@@ -52,9 +50,8 @@ durin_add_native_test(SceneImportVulkanTests
 		Renderer
 		DurinEd
 		TextureEditor
-		VulkanRHI
-		Vulkan::Vulkan
 		bc7enc_rdo::bc7enc_rdo
+	RUNTIME_ONLY_TARGETS ${_native_rhi}
 	INCLUDE_DIRECTORIES
 		${CMAKE_CURRENT_SOURCE_DIR}/Private
 		${DURIN_PROJECT_SOURCE_DIR}
@@ -62,7 +59,6 @@ durin_add_native_test(SceneImportVulkanTests
 		${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Engine/Private
 		${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Renderer/Private
 		${DURIN_PROJECT_ROOT_DIR}/Source/Editor/AssetForgeBuiltins/Private
-		${DURIN_PROJECT_SOURCE_DIR}/Runtime/VulkanRHI/Private
 
 	DATA_DIRECTORIES ${DURIN_PROJECT_ROOT_DIR}/Tests/Data/AssetImport ${CMAKE_CURRENT_SOURCE_DIR}/Data
 	EDITOR_ONLY
@@ -220,7 +216,6 @@ endif()
 
 durin_add_native_test(ThumbnailVulkanTests
 	${_water_fixture}
-	${_durin_vulkan_test_options}
 	DOMAINS material thumbnail
 	MODULES
 		durin-ed
@@ -233,6 +228,7 @@ durin_add_native_test(ThumbnailVulkanTests
 		texture-compressor
 		texture-editor
 		vulkan-rhi
+	WIN64_ONLY
 	BACKENDS vulkan
 	TIMEOUT 900
 	SOURCES Private/ThumbnailVulkanTests.cpp

@@ -65,8 +65,6 @@ namespace Durin
 		APPLICATIONCORE_API auto GetViewportSize() const -> FIntPoint override;
 		APPLICATIONCORE_API auto GetPresentationTarget() const -> std::shared_ptr<const FNativePresentationTarget> override;
 
-		APPLICATIONCORE_API auto CreateVulkanSurface(void* InVulkanInstance) const -> void* override;
-
 		APPLICATIONCORE_API auto IsMinimized() const -> bool override;
 
 		APPLICATIONCORE_API auto IsMaximized() const -> bool override;
@@ -132,7 +130,6 @@ namespace Durin
 		auto InstallWindowsMessageBridge() -> bool;
 		auto RemoveWindowsMessageBridge() -> void;
 		auto ApplyWindowsCustomFrame() -> bool;
-		auto PreparePresentationLayer() -> bool;
 
 		GLFWwindow* GlfwWindow = nullptr;
 		FWindowTitleBarLayout TitleBarLayout;
@@ -148,10 +145,11 @@ namespace Durin
 		bool bLoggedInvalidTitleBarLayout = false;
 		bool bLoggedStaleTitleBarLayout = false;
 #if defined(__APPLE__)
+		auto PreparePresentationLayer() -> bool;
 		FMacOSCustomTitleBarBridge* MacOSCustomTitleBarBridge = nullptr;
 
 		// Non-owning. The Cocoa content view retains the layer for the lifetime of
-		// the native window; Vulkan surface creation only consumes the pointer.
+		// the native window.
 		CA::MetalLayer* PresentationLayer = nullptr;
 #endif
 	};

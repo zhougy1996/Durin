@@ -1,5 +1,7 @@
 #include "Panels/PythonScriptPanel.h"
 #include "Misc/FilePath.h"
+#include "Widgets/MControls.h"
+#include "Widgets/MonaWidgetRoot.h"
 #include "DurinPythonModule.h"
 #include "PythonEditorSubsystem.h"
 #include "ContentBrowserDataSubsystem.h"
@@ -164,6 +166,7 @@ namespace
         const auto& Result = FPythonScriptPanelTestAccess::Result(*Panel); ASSERT_TRUE(Result);
         EXPECT_EQ(Result->State, EPythonJobState::Succeeded) << Result->Error;
         EXPECT_NE(Result->Output.find("browser-run"), std::string::npos);
+        EXPECT_TRUE(FPythonScriptPanelTestAccess::Message(*Panel).empty());
     }
 
     TEST_F(PythonScriptPanelTests, AdmissionAndScriptErrorsRemainVisibleAndRetiredActionsCannotRun)
@@ -183,11 +186,64 @@ namespace
         EXPECT_FALSE(Browser::InvokeExtension(Entry, {.Context = Context("retired.py")}));
     }
 
+    TEST_F(PythonScriptPanelTests, KeyboardRunSurvivesWindowCloseAndReopen)
+    {
+        FMonaWidgetRoot Root;
+        ASSERT_TRUE(Root.SetSurface({840, 460}, 1));
+        ASSERT_TRUE(Root.SetContent(Panel->GetContent()));
+        Root.Update();
+        ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Tab}));
+        ASSERT_TRUE(std::dynamic_pointer_cast<MEditableText>(Root.GetFocus()));
+        const auto File = Script("for i in range(1000): print(i)");
+        for (const auto C : File.u32string())
+            ASSERT_TRUE(Root.Dispatch({.Type = EMonaInput::Character, .Codepoint = static_cast<uint32>(C)}));
+        Panel->Tick();
+        Root.Update();
+        ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Tab}));
+        const auto Run = std::dynamic_pointer_cast<MButton>(Root.GetFocus());
+        ASSERT_TRUE(Run);
+        EXPECT_EQ(Run->GetCaption(), "Run");
+        ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Enter}));
+        Root.Dispatch({EMonaInput::KeyUp, {}, EKey::Enter});
+        const auto Job = FPythonScriptPanelTestAccess::Job(*Panel);
+        ASSERT_NE(Job, 0u) << FPythonScriptPanelTestAccess::Message(*Panel);
+        Root.SetContent({});
+        Panel->ReleaseContent();
+        Pump();
+        const auto& Result = FPythonScriptPanelTestAccess::Result(*Panel);
+        ASSERT_TRUE(Result);
+        EXPECT_EQ(Result->State, EPythonJobState::Succeeded) << Result->Error;
+        EXPECT_NE(Result->Output.find("999"), std::string::npos);
+        ASSERT_TRUE(Root.SetContent(Panel->GetContent()));
+        Root.Update();
+        EXPECT_EQ(FPythonScriptPanelTestAccess::Job(*Panel), Job);
+        EXPECT_FALSE(Panel->TakeOpenRequest());
+
+        // A queued event targeting the old widget tree must not submit another job.
+        ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Tab}));
+        ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Tab}));
+        const auto OldRun = std::dynamic_pointer_cast<MButton>(Root.GetFocus());
+        ASSERT_TRUE(OldRun);
+        ASSERT_EQ(OldRun->GetCaption(), "Run");
+        Panel->ReleaseContent();
+        ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Enter}));
+        Root.Dispatch({EMonaInput::KeyUp, {}, EKey::Enter});
+        EXPECT_EQ(FPythonScriptPanelTestAccess::Job(*Panel), Job);
+    }
+
     TEST_F(PythonScriptPanelTests, CancelledPanelJobAllowsTheNextFileToRun)
     {
         ASSERT_TRUE(Panel->RunFile(Script("raise AssertionError('cancelled script ran')")));
-        const auto Job = FPythonScriptPanelTestAccess::Job(*Panel);
-        ASSERT_TRUE(Python->GetRuntime().CancelJob(Job));
+        FMonaWidgetRoot Root;
+        ASSERT_TRUE(Root.SetSurface({840, 460}, 1));
+        ASSERT_TRUE(Root.SetContent(Panel->GetContent()));
+        Root.Update();
+        ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Tab}));
+        const auto Cancel = std::dynamic_pointer_cast<MButton>(Root.GetFocus());
+        ASSERT_TRUE(Cancel);
+        EXPECT_EQ(Cancel->GetCaption(), "Cancel");
+        ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Enter}));
+        Root.Dispatch({EMonaInput::KeyUp, {}, EKey::Enter});
         Pump();
         ASSERT_TRUE(FPythonScriptPanelTestAccess::Result(*Panel));
         EXPECT_EQ(FPythonScriptPanelTestAccess::Result(*Panel)->State, EPythonJobState::Cancelled);
@@ -290,12 +346,15 @@ TEST_F(PythonScriptPanelTests, SessionStartupPreservesTheRuntimeFailure)
 
 TEST_F(PythonScriptPanelTests, ProviderShutdownStateStillClosesTheEditorSession)
 {
-    ASSERT_TRUE(Python->RunFileForEditor(*Host, Script("pass", "provider_shutdown.py")));
+    ASSERT_TRUE(Panel->RunFile(Script("pass", "provider_shutdown.py")));
     ASSERT_NE(0u, Python->GetSession());
     const auto Info = FModuleManager::Get().FindModule("DurinPython");
     // Teardown must use the cached provider after module lookup stops working.
     ASSERT_TRUE(Info->bIsReady);
     Info->bIsReady = false;
+    Panel->Tick();
+    EXPECT_EQ(0u, FPythonScriptPanelTestAccess::Job(*Panel));
+    EXPECT_NE(FPythonScriptPanelTestAccess::Message(*Panel).find("unavailable"), std::string::npos);
     Host->PreExit();
     Info->bIsReady = true;
     EXPECT_EQ(0u, Python->GetSession());

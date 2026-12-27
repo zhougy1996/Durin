@@ -178,6 +178,10 @@ only when explicitly requested in an already authorized context. A restricted
 sandbox may stall before the first tick, where `--exit-after-ticks` cannot help.
 A successful smoke run is evidenced by DurinDevTool's zero exit receipt.
 
+macOS launches use Metal. Leave `DURIN_RHI_BACKEND` unset. An explicit
+`vulkan` request fails before backend module loading. See the
+[startup contract](../../Runtime/Rendering/RHI/RHICapabilitiesAndVulkanStartup.md#startup-presentation-ownership).
+
 The current native baseline qualifies setup, dependency preparation, fresh
 configuration, and the complete Debug Editor link closure. The generated
 executables and dylibs are arm64, and shared libraries retain `@rpath` install
@@ -186,8 +190,7 @@ startup, rendering, and clean-shutdown smoke tests (historically run with
 window display suppressed).
 
 This does not yet declare complete macOS product support. Visible Editor-window
-input and close behavior, multi-monitor and multi-viewport interaction, the
-full MoltenVK rendering and asset compatibility matrices, `.app` bundles,
+input and close behavior, multi-monitor and multi-viewport interaction, `.app` bundles,
 signing, notarization, and distribution remain under qualification. Track the
 current boundary in the [macOS Platform Enablement Roadmap](../../Roadmaps/Archive/2026-08/MacOSPlatformEnablement.md).
 

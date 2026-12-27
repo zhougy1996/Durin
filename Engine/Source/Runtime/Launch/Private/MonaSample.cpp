@@ -1,12 +1,15 @@
 #include "MonaSample.h"
 
 #include "Client/SceneViewport.h"
+#include "CoreGlobals.h"
 #include "Client/ViewportClient.h"
 #include "Components/CameraComponent.h"
 #include "Engine/Engine.h"
 #include "Engine/EngineGlobals.h"
 #include "EngineFrame.h"
 #include "Mona.h"
+#include "Misc/Time.h"
+#include "Widgets/MControls.h"
 #include "Modules/ModuleManager.h"
 #include "MonaSettings.h"
 #include "RenderingThread.h"
@@ -188,8 +191,25 @@ namespace Durin::MonaSample
 		Window->RequestDestroyWindow();
 		App.FlushPendingWindowDestroys();
 		Shutdown();
-		if (bPresented) DURIN_INFO(STR("Mona native-only presentation verified"));
-		return bPresented;
+		if (!bPresented) return false;
+		DURIN_INFO(STR("Mona native-only presentation verified"));
+
+		// Verify a standalone retained present with no engine frame or immediate backend.
+		auto Modal = std::make_shared<MWindow>();
+		Modal->SetTitle("Mona Modal Surface");
+		Modal->ReshapeWindow({120, 120}, {360, 160});
+		Modal->SetContent(std::make_shared<MLabel>("Checking modal presentation"));
+		const auto Deadline = FTime::Seconds() + 5.;
+		const auto Before = GFrameCounter;
+		const auto RenderBefore = GRenderFrameCounter;
+		bool Presented = false;
+		const bool Opened = App.AddModalWindow(Modal, {.Parent = Owner, .OnTick = [&] {
+			Presented = App.GetRenderer()->IsWindowPresented(*Modal);
+			if (Presented || FTime::Seconds() >= Deadline) Modal->RequestDestroyWindow();
+		}});
+		if (!Opened || !Presented || Before != GFrameCounter || RenderBefore != GRenderFrameCounter || App.GetActiveModalWindow()) return false;
+		DURIN_INFO(STR("Mona modal presentation verified"));
+		return true;
 	}
 
 	auto Tick() -> void

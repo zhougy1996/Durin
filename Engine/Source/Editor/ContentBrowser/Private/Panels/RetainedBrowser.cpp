@@ -1,3 +1,4 @@
+#include "Panels/BrowserName.h"
 #include "Panels/ContentBrowserPanel.h"
 #include "Panels/RetainedBrowserGrid.h"
 #include "Panels/ContentBrowserDrag.h"
@@ -42,31 +43,6 @@ namespace Durin::ContentBrowser::Private
 			auto OnDragOver(const FMonaDragDropEvent& Event) -> bool override { return Receive(Event, false); }
 			auto OnDrop(const FMonaDragDropEvent& Event) -> bool override { return Receive(Event, true); }
 			auto OnInput(const FMonaInput& Event) -> FMonaReply override { return {Handle(Event)}; }
-		};
-
-		class MBrowserName final : public MTextEntry
-		{
-		public:
-			explicit MBrowserName(std::string Initial) : MTextEntry(Initial, {}), Value(std::move(Initial)) {}
-			std::string Value;
-			std::function<void()> Submit;
-			auto OnInput(const FMonaInput& Event) -> FMonaReply override
-			{
-				if (Event.IsCancel()) return {};
-				if (Event.Type == EMonaInput::FocusReceived) BeginText(Value, true);
-				if (Event.IsSubmit())
-				{
-					Submit();
-					return {true};
-				}
-				return MTextEntry::OnInput(Event);
-			}
-			auto AcceptText(const std::string& Text, EMonaTextCommit) -> bool override
-			{
-				Value = Text;
-				SetText(Text);
-				return true;
-			}
 		};
 
 		class MBrowserRow final : public MTableRow
@@ -312,6 +288,8 @@ namespace Durin::ContentBrowser::Private
 			if (!Live()) return;
 			if (auto Run = std::exchange(Pending, {})) Run();
 			if (!Live()) return;
+			UpdateDestination();
+			if (!Live()) return;
 			UpdateName();
 			if (!Live()) return;
 			auto& Model = Browser.Model;
@@ -382,12 +360,134 @@ namespace Durin::ContentBrowser::Private
 			}
 		}
 
+		auto ShowDestination(bool Duplicate, std::function<void(std::string, std::string)> Submit) -> void
+		{
+			if (!Live() || !Modal->IsCollapsed() || !Browser.CanMutateContent()) return;
+			Picker = std::make_shared<FDestinationPicker>();
+			Picker->Submit = std::move(Submit);
+			const auto Weak = std::weak_ptr(Picker);
+			auto Box = std::make_shared<MVerticalBox>();
+			Box->AddChild(std::make_shared<MLabel>(Duplicate ? "Duplicate Asset To" : "Move Selection To", &FMonaStyles::Heading),
+				{}, {.Padding = {12, 8, 12, 6}});
+			auto Header = std::make_shared<MHorizontalBox>();
+			Picker->Up = MButton::Create("Up", [Weak] {
+				if (auto P = Weak.lock()) P->Next = P->Parent;
+			});
+			Header->AddChild(Picker->Up);
+			Header->AddChild(Picker->Path, FMonaBoxSize::Fill(), {.Padding = {8, 0, 0, 0}, .Vertical = EMonaAlign::Center});
+			Box->AddChild(Header, {}, {.Padding = {12, 0, 12, 6}});
+			Box->AddChild(Picker->Body, FMonaBoxSize::Fill(), {.Padding = {12, 0, 12, 6}});
+			auto Buttons = std::make_shared<MHorizontalBox>();
+			Picker->Cancel = MButton::Create("Cancel", [Weak] {
+				if (auto P = Weak.lock()) P->Cancelled = true;
+			});
+			Buttons->AddChild(Picker->Cancel);
+			Picker->Accept = MButton::Create(Duplicate ? "Duplicate" : "Move", [Weak] {
+				if (auto P = Weak.lock(); P && !P->Next) P->Accepted = true;
+			});
+			Picker->Accept->SetStyleRole(&FMonaStyles::Primary);
+			Buttons->AddChild(Picker->Accept, {}, {.Padding = {8, 0, 0, 0}});
+			Box->AddChild(Buttons, {}, {.Padding = {12, 0, 12, 8}, .Horizontal = EMonaAlign::End});
+			auto Card = std::make_shared<MSizeBox>();
+			Card->SetConstraints({.Override = 420.f}, {.Override = 300.f});
+			Card->SetContent(Box);
+			Picker->Next = Browser.Model.GetCurrentPhysicalPath();
+			Modal->Open(Card, Picker->Cancel, Root, Results());
+		}
+
 		~FRetainedBrowser() override { Dismiss(); ReleaseGrid(); }
 
 	private:
+		struct FDestinationPicker
+		{
+			std::function<void(std::string, std::string)> Submit;
+			std::shared_ptr<MButton> Up, Cancel, Accept;
+			std::shared_ptr<MEllipsisLabel> Path = std::make_shared<MEllipsisLabel>("");
+			std::shared_ptr<MSizeBox> Body = std::make_shared<MSizeBox>();
+			std::optional<std::string> Next;
+			std::string Physical, Virtual, Parent;
+			std::shared_ptr<const FContentBrowserDirectorySnapshot> Children;
+			bool Accepted = false, Cancelled = false;
+		};
+		std::shared_ptr<FDestinationPicker> Picker;
+
+		auto UpdateDestination() -> void
+		{
+			if (!Picker) return;
+			if (Modal->IsCollapsed() || Picker->Cancelled || !Browser.CanMutateContent()) return Dismiss();
+			auto& P = *Picker;
+			auto& Model = Browser.Model;
+			if (P.Accepted)
+			{
+				auto Choice = Picker;
+				Dismiss();
+				Choice->Submit(Choice->Physical, Choice->Virtual);
+				return;
+			}
+			if (P.Next)
+			{
+				const auto Resolved = Model.ResolveMountPath(*P.Next);
+				P.Next.reset();
+				P.Physical.clear();
+				P.Virtual.clear();
+				P.Parent.clear();
+				P.Children.reset();
+				if (Resolved && Resolved.Mount->bContentWritable)
+				{
+					P.Physical = Resolved.NormalizedPhysicalPath;
+					P.Virtual = Browser.PhysicalToVirtualDirectory(P.Physical);
+					if (Browser.CanManageFolder(P.Physical, P.Virtual))
+						P.Parent = std::filesystem::path(P.Physical).parent_path().generic_string();
+				}
+				P.Path->SetText(P.Virtual.empty() ? "Writable content roots" : P.Virtual);
+				// Keep keyboard input in the modal when navigation removes the focused row.
+				P.Cancel->RequestFocus();
+				P.Up->SetEnabled(!P.Virtual.empty());
+				P.Accept->SetEnabled(!P.Virtual.empty() && Browser.CanWriteDirectory(P.Physical, P.Virtual));
+				P.Body->SetContent(std::make_shared<MLabel>("Loading folders..."));
+			}
+			else if (P.Virtual.empty()) return;
+
+			if (!P.Virtual.empty())
+			{
+				auto Snapshot = Model.GetDirectorySnapshot(P.Physical);
+				if (!Snapshot) return Model.RequestDirectoryChildrenSnapshot(P.Physical);
+				if (Snapshot == P.Children) return;
+				P.Children = std::move(Snapshot);
+			}
+			auto Rows = std::make_shared<MVerticalBox>();
+			bool Empty = true;
+			auto Add = [&](std::string Label, std::string Path) {
+				Empty = false;
+				auto Button = MButton::Create(std::move(Label), [Weak = std::weak_ptr(Picker), Path = std::move(Path)] {
+					if (auto State = Weak.lock()) State->Next = Path;
+				});
+				Button->SetStyleRole(&FMonaStyles::Tool);
+				Rows->AddChild(Button);
+			};
+			if (P.Children)
+			{
+				for (const auto& Child : P.Children->Children)
+				{
+					auto Label = Child.filename().generic_string();
+					if (!Model.IsShowingHiddenFiles() && Label.starts_with('.')) continue;
+					Add(std::move(Label), Child.generic_string());
+				}
+			}
+			else for (const auto& Mount : Model.GetMounts())
+				if (Mount.bContentWritable) Add(Mount.VirtualRoot, Mount.PhysicalRoot);
+			if (Empty) Rows->AddChild(std::make_shared<MLabel>(
+				P.Children ? "No subfolders" : "No writable content roots"));
+			auto Scroll = std::make_shared<MScrollBox>();
+			Scroll->AddChild(Rows);
+			if (P.Body->HasFocusWithin()) P.Cancel->RequestFocus();
+			P.Body->SetContent(Scroll);
+		}
+
 		auto Dismiss() -> void
 		{
 			Pending = {};
+			Picker.reset();
 			Submitted = false;
 			if (Name && !Lifetime.expired()) Browser.CancelRename();
 			Name.reset();
@@ -618,7 +718,7 @@ namespace Durin::ContentBrowser::Private
 				Modal->Open(Size, Name, Root, Results());
 			}
 			if (!Name || !std::exchange(Submitted, false)) return;
-			const std::string Text = Name->IsEditingText() ? std::string(Name->GetDraft()) : Name->Value;
+			const auto Text = Name->CurrentName();
 			const auto* Item = Browser.SelectedItem();
 			if (!Browser.CanMutateContent()) Issue->SetText("Editing is currently disabled.");
 			else if (Text.size() >= Browser.RenameBuffer.size()) Issue->SetText("Name is too long.");
@@ -911,6 +1011,11 @@ namespace Durin::ContentBrowser::Private
 		std::unordered_map<FContentBrowserItemKey, FId, FContentBrowserItemKeyHash> Indices;
 		FId Cursor;
 	};
+
+	auto FContentBrowserPanel::ShowDestinationPicker(bool Duplicate, std::function<void(std::string, std::string)> Submit) -> void
+	{
+		if (auto View = Retained.lock()) View->ShowDestination(Duplicate, std::move(Submit));
+	}
 
 	auto FContentBrowserPanel::CanChangePresenter() const -> bool
 	{

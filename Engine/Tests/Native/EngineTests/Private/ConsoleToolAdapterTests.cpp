@@ -53,6 +53,16 @@ namespace Durin::MainFrame
 			if (auto Parsed = Document.Parse(Result.Message); !Parsed) { ADD_FAILURE() << Result.Message; return {}; }
 			return Document.GetRootView().GetView(Name).GetString();
 		}
+		auto InvokeActivity(FMonaWidgetRoot& Root) -> void
+		{
+			for (int I = 0; I < 6 && (!Root.GetFocus() || Root.GetFocus()->GetName() != FName("ActivityAction")); ++I)
+				ASSERT_TRUE(Root.Navigate(EMonaNavigation::Next));
+			ASSERT_TRUE(Root.GetFocus());
+			ASSERT_EQ(FName("ActivityAction"), Root.GetFocus()->GetName());
+			ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Enter}));
+			Root.Dispatch({EMonaInput::KeyUp, {}, EKey::Enter});
+		}
+
 		class FConsoleToolTests : public testing::Test
 		{
 		protected:
@@ -191,6 +201,110 @@ namespace Durin::MainFrame
 		EXPECT_EQ(Anchor, List->GetItemsSource()->GetItems()[static_cast<size_t>(Offset / List->GetLineHeight())]);
 	}
 
+	TEST_F(FConsoleToolTests, CompletingProgressDuringCancelPressCannotInvokeReplacementAction)
+	{
+		auto& Manager = Host->GetNotificationManager();
+		const auto Id = Manager.BeginProgress({.Message = "Building",
+			.Action = FNotificationAction{"Open", {}, [&] { ++Calls; }}, .Cancel = [&] { ++Calls; }});
+		Host->Tick(0.f, false);
+		auto Toasts = std::make_shared<MActivityToasts>(*Host);
+		FMonaWidgetRoot Root;
+		ASSERT_TRUE(Root.SetSurface({420, 240}, 1) && Root.SetContent(Toasts));
+		Toasts->Refresh();
+		Root.Update();
+		ASSERT_TRUE(Root.Navigate(EMonaNavigation::Next));
+		ASSERT_TRUE(Root.GetFocus());
+		ASSERT_EQ(FName("ActivityAction"), Root.GetFocus()->GetName());
+		const auto Bounds = Root.GetFocus()->GetArrangedGeometry().Bounds;
+		const auto Point = (Bounds.Min + Bounds.Max) * .5f;
+		ASSERT_TRUE(Root.Dispatch({EMonaInput::Down, Point}));
+		ASSERT_TRUE(Root.GetCapture());
+		Manager.CompleteProgress(Id);
+		Host->Tick(0.f, false);
+		Toasts->Refresh();
+		Root.Update();
+		Root.Dispatch({EMonaInput::Up, Point});
+		EXPECT_FALSE(Root.GetCapture());
+		EXPECT_EQ(0, Calls);
+		InvokeActivity(Root);
+		EXPECT_EQ(1, Calls);
+	}
+
+	TEST_F(FConsoleToolTests, ToastLimitPrefersProgressAndIgnoresHistoryOnlyRecords)
+	{
+		auto& Manager = Host->GetNotificationManager();
+		const auto Progress = Manager.BeginProgress({.Message = "Working"});
+		for (int I = 0; I < 6; ++I) Manager.Post({.Message = std::to_string(I)});
+		Manager.Post({.Message = "Hidden", .Presentation = ENotificationPresentation::HistoryOnly});
+		Host->Tick(0.f, false);
+		const auto Visible = FEditorNotificationOverlay::VisibleToasts(Manager);
+		ASSERT_EQ(5u, Visible.size());
+		EXPECT_EQ(Progress, Visible.front().Id);
+		EXPECT_EQ("5", Visible[1].Message);
+		EXPECT_EQ("2", Visible.back().Message);
+		Manager.Dismiss(Progress);
+		Host->Tick(0.f, false);
+		EXPECT_EQ("5", FEditorNotificationOverlay::VisibleToasts(Manager).front().Message);
+		EXPECT_EQ(8u, Manager.GetHistory().size());
+	}
+
+	TEST_F(FConsoleToolTests, ToastAndHistoryShareProgressAndActionLifetimeWithoutTools)
+	{
+		auto& Manager = Host->GetNotificationManager();
+		int Cancels = 0;
+		bool Enabled = true;
+		const auto Id = Manager.BeginProgress({.Message = "Building", .Progress = .25f,
+			.Action = FNotificationAction{"Open", [&] { return Enabled; }, [&] { ++Calls; }},
+			.Cancel = [&] { ++Cancels; }});
+		auto Toasts = std::make_shared<MActivityToasts>(*Host);
+		auto History = MActivityHistory::Create(*Host);
+		FMonaWidgetRoot Primary, Window;
+		ASSERT_TRUE(Primary.SetSurface({420, 240}, 2) && Primary.SetContent(Toasts));
+		ASSERT_TRUE(Window.SetSurface({900, 400}, 1) && Window.SetContent(History));
+		auto Refresh = [&] {
+			Host->Tick(0.f, false);
+			Toasts->Refresh();
+			History->Refresh();
+			Primary.Update();
+			Window.Update();
+		};
+		Refresh();
+		ASSERT_FALSE(Toasts->IsCollapsed());
+		ASSERT_TRUE(Window.SetContent({}));
+		Manager.UpdateProgress(Id, .75f, "Finishing");
+		Refresh();
+		ASSERT_TRUE(Window.SetContent(History));
+		Refresh();
+		ASSERT_EQ(1u, Manager.GetHistory().size());
+		EXPECT_EQ(Id, Manager.GetHistory().front().Id);
+		EXPECT_EQ(.75f, Manager.GetHistory().front().Progress);
+		InvokeActivity(Primary);
+		InvokeActivity(Window);
+		EXPECT_EQ(1, Cancels);
+		EXPECT_EQ(0, Calls);
+		Manager.CompleteProgress(Id, "Ready");
+		Refresh();
+		InvokeActivity(Window);
+		EXPECT_EQ(1, Calls);
+		InvokeActivity(Primary);
+		EXPECT_EQ(2, Calls);
+		Enabled = false;
+		InvokeActivity(Primary);
+		EXPECT_EQ(2, Calls);
+		Host->Tick(60.f, false);
+		Refresh();
+		EXPECT_TRUE(Toasts->IsCollapsed());
+		ASSERT_EQ(1u, Manager.GetHistory().size());
+		EXPECT_EQ(Id, Manager.GetHistory().front().Id);
+		Enabled = true;
+		Refresh();
+		InvokeActivity(Window);
+		EXPECT_EQ(3, Calls);
+		Manager.ClearHistory();
+		InvokeActivity(Window);
+		EXPECT_EQ(3, Calls);
+	}
+
 	TEST_F(FConsoleToolTests, ActivityRechecksActionsAfterExpiryAndCancel)
 	{
 		auto& Manager = Host->GetNotificationManager();
@@ -201,33 +315,25 @@ namespace Durin::MainFrame
 		auto View = MActivityHistory::Create(*Host);
 		FMonaWidgetRoot Root;
 		ASSERT_TRUE(Root.SetSurface({900, 400}, 1) && Root.SetContent(View));
-		auto Activate = [&] {
-			for (int I = 0; I < 6 && (!Root.GetFocus() || Root.GetFocus()->GetName() != FName("ActivityAction")); ++I)
-				ASSERT_TRUE(Root.Navigate(EMonaNavigation::Next));
-			ASSERT_TRUE(Root.GetFocus());
-			ASSERT_EQ(FName("ActivityAction"), Root.GetFocus()->GetName());
-			ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Enter}));
-			Root.Dispatch({EMonaInput::KeyUp, {}, EKey::Enter});
-		};
 		View->Refresh();
 		Root.Update();
 		Host->Tick(.2f, false);
 		EXPECT_TRUE(Manager.GetNotifications().empty());
 		ASSERT_FALSE(Manager.GetHistory().empty());
 		Enabled = false;
-		Activate();
+		InvokeActivity(Root);
 		EXPECT_EQ(0, Calls);
 		Enabled = true;
-		Activate();
+		InvokeActivity(Root);
 		EXPECT_EQ(1, Calls);
 		Manager.ClearHistory();
-		Activate();
+		InvokeActivity(Root);
 		EXPECT_EQ(1, Calls);
 		auto Id = Manager.BeginProgress({.Message = "Working", .Cancel = [&] { ++Calls; }});
 		Host->Tick(0.f, false);
 		View->Refresh();
 		Root.Update();
-		Activate();
+		InvokeActivity(Root);
 		EXPECT_FALSE(Manager.RequestCancel(Id));
 		EXPECT_EQ(2, Calls);
 		Manager.CancelProgress(Id);

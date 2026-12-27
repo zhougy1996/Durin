@@ -11,6 +11,6 @@ namespace Durin
 {
 	TEST(FShaderCookIntegrationTests, ProducesDeterministicCompleteGameLibraryThroughModule)
 	{
-		QualifyCompleteGameLibrary(false);
+		QualifyCompleteGameLibrary(EShaderTargetPlatform::Win64);
 	}
 }

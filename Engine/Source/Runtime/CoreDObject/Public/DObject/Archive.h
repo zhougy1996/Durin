@@ -243,6 +243,8 @@ namespace Durin
 		COREDOBJECT_API auto PrepareOverriddenPropertyRestoration(DObject& Object) -> void;
 		COREDOBJECT_API auto ObserveOverriddenProperty() -> void;
 		COREDOBJECT_API auto TakeOverriddenPropertyRestoration() -> std::unique_ptr<FOverriddenPropertyRestoreContext>;
+		// Call from OnEnterObject when replay verifies every field against an already checked schema.
+		auto ReplayValidatedFieldSchema() -> void { ObjectScopes.back().bCheckFields = false; }
 		virtual COREDOBJECT_API auto OnEnterObject(DObject& Object) -> void;
 		virtual COREDOBJECT_API auto OnLeaveObject() -> void;
 		virtual COREDOBJECT_API auto OnEnterField(const FArchiveFieldView& Field) -> void;
@@ -265,34 +267,31 @@ namespace Durin
 			FArchivePropertySaveValue& OutValue) -> EArchivePropertySaveDisposition;
 
 	private:
-		struct FScopeKey
-		{
-			size_t Parent;
-			EPropertyVisitorSegmentKind Kind;
-			uint64 Index;
-			FName DeclaringType;
-			FName Name;
-			bool operator==(const FScopeKey&) const = default;
-		};
-
-		struct FScopeKeyHash
-		{
-			auto operator()(const FScopeKey& Key) const noexcept -> size_t;
-		};
-
 		struct FObjectScopeState
 		{
 			size_t PreviousChainBase = 0;
-			bool bBaseMarked = false;
-			uint32 ActiveFieldDepth = 0;
+			size_t PreviousOpenFields = 0;
 			const DObject* Object = nullptr;
-			std::unordered_map<FScopeKey, size_t, FScopeKeyHash> NodeIds;
-			std::vector<size_t> ActiveNodes;
+			bool bBaseMarked = false;
+			bool bCheckFields = true;
+
+			// Only siblings of records still on the stack are live. Links are one-based.
+			struct FField
+			{
+				FName DeclaringType;
+				FName Name;
+				size_t Depth;
+				size_t Previous;
+				auto Bucket(size_t Count) const -> size_t;
+			};
+			std::vector<FField> Fields;
+			std::vector<size_t> Buckets;
+			auto AddField(const FArchiveFieldView& Field, size_t Depth) -> bool;
+			auto LeaveRecord(size_t Depth) -> void;
 		};
 
 		COREDOBJECT_API auto GetPathString() const -> std::string override;
 		auto EnterFieldView(const FArchiveFieldView& Field) -> FArchiveFieldScope;
-		auto RegisterField(const FArchiveFieldView& Field) -> bool;
 		auto PopPropertySegment() -> void;
 		COREDOBJECT_API auto CloseObjectScope() -> void;
 		COREDOBJECT_API auto CloseFieldScope() -> void;

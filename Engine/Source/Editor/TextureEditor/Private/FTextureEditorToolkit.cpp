@@ -6,7 +6,7 @@
 #include "Asset/Asset.h"
 #include "DObject/Class.h"
 #include "DObject/Package.h"
-#include "Dialogs/FileDialog.h"
+#include "Import/ImportDialogSupport.h"
 #include "Editor/EditorEngine.h"
 #include "Toolkits/AssetEditor.h"
 #include "Subsystems/AssetEditorSubsystem.h"
@@ -237,22 +237,17 @@ namespace Durin::TextureEditor
 	auto FTextureEditorToolkit::ReimportFromFile(DTexture2D* Texture) -> void
 	{
 		if (!Texture || !Texture->GetPackage() || IsReadOnly()) return;
-		FFileDialogRequest Request;
-		Request.ParentWindowHandle = GetNativeHandle();
-		Request.Title = "Reimport Texture From File";
-		Request.Filters = {
-			{"All Supported Images", "*.png;*.jpg;*.jpeg;*.bmp;*.tga"},
-			{"PNG", "*.png"}, {"JPEG", "*.jpg;*.jpeg"}, {"Bitmap", "*.bmp"},
-			{"Targa", "*.tga"}};
-		const FFileDialogResult Result = OpenFileDialog(Request);
-		if (Result.Status == EFileDialogStatus::Cancelled || !IsEditorOpen() || GetActiveTexture() != Texture) return;
-		if (Result.Status == EFileDialogStatus::Error)
+		const TWeakObjectPtr<DTexture2D> Target(Texture);
+		std::vector<std::string> Files;
+		std::string Error;
+		const bool Selected = SelectReimportFiles(*Texture, GetNativeHandle(), Files, Error);
+		if (!IsEditorOpen() || Target.Get() != Texture || GetActiveTexture() != Texture) return;
+		if (!Selected)
 		{
-			SetError(Result.ErrorMessage);
+			if (!Error.empty()) SetError(std::move(Error));
 			return;
 		}
 		if (IsReadOnly() || !Texture->IsAsyncCacheComplete()) return;
-		const std::array Files{Result.FilePath};
 		FReimportManager::ReimportFromFiles(*Texture, Files, {}, ReimportCompletion(*Texture));
 	}
 

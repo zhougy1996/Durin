@@ -12,7 +12,7 @@ namespace Durin
 	class FOrbitAssetPreviewController final
 	{
 	public:
-		DURINED_API auto FrameBounds(const FBox& Bounds) -> void;
+		DURINED_API auto FrameBounds(const FBox& Bounds) -> bool;
 		DURINED_API auto Orbit(float DeltaX, float DeltaY) -> void;
 		DURINED_API auto Pan(float DeltaX, float DeltaY) -> void;
 		DURINED_API auto Zoom(float WheelDelta) -> void;

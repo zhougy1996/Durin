@@ -63,7 +63,10 @@ namespace Durin::ContentBrowser::Private
 					return !Lifetime.expired() && HostContext.OpenAsset && HostContext.OpenAsset(std::string(Path), std::string(Class));
 				},
 				.ReportError = [this, Lifetime](std::string Message) { if (!Lifetime.expired()) SetError(std::move(Message)); },
-				.Host = {.Lifetime = Lifetime, .bHasLifetime = true, .AssetEditors = HostContext.AssetEditors},
+				.Host = {.Lifetime = Lifetime, .bHasLifetime = true, .AssetEditors = HostContext.AssetEditors,
+					.CanMutateContent = [this, Lifetime, Destination, Physical = Context.PhysicalDirectory, Virtual = Context.VirtualDirectory] {
+						return !Lifetime.expired() && (Destination ? CanWriteDirectory(Physical, Virtual) : CanMutateContent());
+					}},
 			});
 			if (Invoked && NeedsTools && !Lifetime.expired() && HostContext.RevealTools) HostContext.RevealTools();
 		};
@@ -277,7 +280,7 @@ namespace Durin::ContentBrowser::Private
 			.Id = "editor.content-browser", .Label = "Content Browser",
 			.Keywords = "grid details view thumbnail icon size lock hidden files folders paste save assets",
 			.Description = "Configure the browser view and asset operations.",
-			.Draw = [this](std::string& Error) { DrawPreferences(Error); },
+			.Describe = [this](ISettingsForm& Form) { DescribePreferences(Form); },
 			.Reset = [this] { return ResetPreferences(); },
 		});
 	}
@@ -800,18 +803,16 @@ namespace Durin::ContentBrowser::Private
 		ClearSelection();
 		SelectionState.Selected.insert(It->GetItemKey());
 		SelectionState.Anchor = It->GetItemKey();
-		if (Action.bDelete) RequestDeleteSelection();
+		if (Action.bDelete) DeleteSelection();
 		else Execute(EBrowserCommand::Rename, &*It);
 	}
-
-	auto FContentBrowserPanel::RequestDeleteSelection() -> void { DeleteSelection(); }
 
 	auto FContentBrowserPanel::DeleteSelection() -> void
 	{
 		if (!CanMutateContent() || !CanDeleteSelection()) return;
 		const auto Items = CollectItemData(ContentBrowserQuery::CopySelection(Model.GetItems(), SelectionState.Selected));
-		auto* Data = GetDataSubsystem();
-		if (!Data || !Data->BulkDeleteItems(Items)) SetError("Content was not deleted. See Console for details.");
+		// A cancelled prompt also returns false. Providers report specific failures.
+		if (auto* Data = GetDataSubsystem()) Data->BulkDeleteItems(Items);
 	}
 
 	auto FContentBrowserPanel::GetSelectedAssets() const -> std::vector<FTopLevelAssetPath>

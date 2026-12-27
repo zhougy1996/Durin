@@ -4,7 +4,7 @@ Summary: Define application startup, frame execution, project admission, and shu
 
 Modules: Launch, Projects, ApplicationCore, Engine, MonaCore, Mona, MonaImGui
 
-Last reviewed: 2026-12-26
+Last reviewed: 2026-12-28
 
 This document defines Durin's process startup, frame entry, lifecycle
 integration boundaries, and explicit process-exit ordering.
@@ -241,14 +241,13 @@ runner checks presentation. For Editor it calls `DEditorEngine::QueryAutomationS
 It verifies that the actual editor World contains the configured Level. Load
 failure or replacing the initial map cannot be masked by a previously successful
 request receipt; closing a toolkit does not unload the World.
-Windows project startup defaults to the Mona Level primary. The standalone project browser, other platforms and `DURIN_FORCE_IMGUI=1` use the single ImGui host. Launch resolves the [window policy](../../Editor/Architecture/Framework/WorkspaceFramework.md#startup-initialization) before applying decorations. MainFrame uses the same choice when binding the immediate viewport.
+The [editor primary](../../Editor/Architecture/Framework/WorkspaceFramework.md#startup-initialization) hosts the Mona Level workspace or standalone Project Browser. MainFrame binds the immediate viewport to a separate Editor Tools window.
 
 Editor automation always checks that the primary shell has presented.
 With a World it also requires the current scene output on the window
 composing it. MainFrame clears the previous composition window before drawing.
-LevelEditor reports the actual ImGui viewport window when drawing the scene
-image. That window can differ from the primary in the
-[two-window host](../../Editor/Architecture/Framework/WorkspaceFramework.md#startup-initialization).
+LevelEditor reports the Mona window containing the mounted scene image.
+Floating the viewport changes the composition window.
 `FSceneViewport::QueryPresentation()` validates scene generation and render
 outcome, then delegates receipt matching to Mona. An auxiliary output, old
 generation or replaced or removed window mapping cannot satisfy it. Service-only fixtures
@@ -302,7 +301,9 @@ exit request takes precedence when the process runner selects a startup result.
 `DEditorEngine::Start()` initializes project services and workspaces synchronously
 and publishes Ready or Failed. Recoverable project or workspace errors leave
 the shell available, so `Start()` returns true even when the workspace reports
-Failed. Editor loads
+Failed. On these failed editor frames, Launch allows MainFrame to service
+Project Browser and exit requests. Normal World, tool and script ticks stay
+disabled. Modal continuations do not dispatch browser requests. Editor loads
 `AssetForgeBuiltins` and project roots before the atomic catalog scan, then
 reconciles subsystems before creating workspace consumers. Project Browser skips
 project and workspace loading. Once Ready, Editor submits the ordinary optional
@@ -468,10 +469,7 @@ Both steps precede scene submission. Retained packets are submitted after
 the immediate backend renders. A host without an immediate backend still
 prepares and submits its retained surfaces.
 
-For the [live Level workspace switch](../../Editor/Architecture/Framework/WorkspaceFramework.md#live-level-workspace-switch),
-MainFrame chooses which host submits the scene before immediate drawing.
-It checks the new presentation on subsequent frames. Launch keeps the same
-window bindings and tick order across the switch.
+The [Level workspace](../../Editor/Architecture/Framework/WorkspaceFramework.md#level-workspace-startup) submits the scene on the native window containing the active Mona viewport.
 
 MonaCore owns the [retained widget tree](MonaWidgets.md), event, backend, and display-source
 contracts. Mona owns the concrete application, native windows, window renderer,
@@ -557,9 +555,10 @@ This document owns only the module pass's placement in startup and process exit.
 
 ## Rendering And UI Integration
 
-RHI, VulkanRHI, RenderCore, Renderer, ApplicationCore, Mona, and an optional UI
-backend participate in the startup and exit order defined here. Launch, rather
-than Mona, owns concrete backend selection. Standalone runtime
+Launch starts ApplicationCore and Mona before RHI initialization.
+RHI loads the platform backend, MetalRHI on macOS or VulkanRHI on Win64.
+ShaderBuild and the Game loader select the host shader target independently
+of device creation. Standalone runtime
 window ownership belongs to `DGameEngine`; editor host and workspace ownership
 belongs to editor systems. Viewport composition is defined by
 [Viewport Rendering](../Rendering/Pipeline/ViewportRendering.md), and render/RHI command

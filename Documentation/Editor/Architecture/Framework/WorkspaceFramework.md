@@ -64,7 +64,7 @@ Level Editor browser keys.
 
 ## Retained dock profiles
 
-In two-window project mode, MainFrame opens [dock settings](../../../../Engine/Source/Editor/MainFrame/Private/Settings/DockSettings.cpp) under the launch configuration directory. The immediate-only path skips these files. Each file carries a schema version, scope and profile version. The [host policy](../../../../Engine/Source/Editor/MainFrame/Public/Workspace/DockSettings.h) pairs the workspace roots with the selected browser. `MonaWorkspace/Level.dock` contains the [Level profile](../../../../Engine/Source/Editor/LevelEditor/Private/Workspace/LevelDockProfile.cpp). Its viewport occupies the left side. Outliner takes the top 35% of the 24% right column, above Details.
+For each project MainFrame opens [dock settings](../../../../Engine/Source/Editor/MainFrame/Private/Settings/DockSettings.cpp) under the launch configuration directory. Each file carries a schema version, scope and profile version. The [host policy](../../../../Engine/Source/Editor/MainFrame/Public/Workspace/DockSettings.h) pairs the workspace roots with the selected browser. `MonaWorkspace/Level.dock` contains the [Level profile](../../../../Engine/Source/Editor/LevelEditor/Private/Workspace/LevelDockProfile.cpp). Its viewport occupies the left side. Outliner takes the top 35% of the 24% right column, above Details.
 
 The [dock model](../../../Runtime/Application/MonaWidgets.md#dock-layout-values) uses scope, panel and optional document instance keys. Declare available panels before restore. Bind live factories separately through [FDockSpawners](../../../../Engine/Source/Editor/DurinEd/Public/Framework/DockSpawners.h). Keep the registration token for the provider lifetime. The projection holds live widgets. Releasing a token invalidates that factory and its weak instance cache, even during creation.
 
@@ -74,55 +74,66 @@ Reads are bounded to 512 KiB, 32 areas, 256 keys and 16 tree levels. Loading nev
 
 The [workspace shell](../../../../Engine/Source/Editor/MainFrame/Private/Workspace/WorkspaceShell.cpp) replaces the startup content once a Level session is available. MainFrame owns one projection per area, the command menus, toolbar and the route back to Editor Tools. The primary keeps its native caption. **Window** reveals a panel or resets the Level layout. **Float** moves a panel to a chosen display. Closing a floating window returns its panels to the primary.
 
-[Workspace bars](../../../../Engine/Source/Editor/MainFrame/Private/Workspace/WorkspaceBars.cpp) use the same command handles in every native area. **File**, **Edit**, **Play**, **Tools**, **Window**, **Float** and **Help** query their entries when opened. Below 620 logical units the toolbar uses named icons for history and play. Below 480 units **Commands** combines the menus into one scrollable list. Below 330 units the toolbar collapses. The combined menu still includes the Level layout, monitor destinations and workspace switch. Use the wheel or Up and Down to reach offscreen commands. Escape returns to the anchor.
+[Workspace bars](../../../../Engine/Source/Editor/MainFrame/Private/Workspace/WorkspaceBars.cpp) use the same command handles in every native area. **File**, **Edit**, **Play**, **Tools**, **Window**, **Float** and **Help** query their entries when opened. Below 620 logical units the toolbar uses named icons for history and play. Below 480 units **Commands** combines the menus into one scrollable list. Below 330 units the toolbar collapses. The combined menu still includes the Level layout, monitor destinations and Editor Tools. Use the wheel or Up and Down to reach offscreen commands. Escape returns to the anchor.
+
+The optional [Rendering Diagnostics](../LevelEditing/ViewportRenderingDiagnostics.md#statistics-and-inspection)
+panel reuses its existing tab when open. On first open, LevelEditor chooses a
+stack separate from the scene using the layout fitted to the current window.
+When the stacks collapse into a single viewport group, MainFrame opens a
+floating area on the primary window’s display. Dock settings preview the open
+and float together so a failed reservation cannot persist an intermediate tab.
 
 The Level toolkit mounts [MLevelViewportPane](../../../../Engine/Source/Editor/LevelEditor/Private/Viewport/MLevelViewportPane.h) in the active stack. The scene panel keeps both image sources alive across transfers. The toolbar holds weak command lists for the viewport client's gizmo and the workspace's framing action. Each click restores image focus and dispatches the registered command directly, including after chord reassignment or removal. Read-only presentation disables the tools. The checked mode follows the gizmo.
 
 [MLevelViewport](../../../../Engine/Source/Editor/LevelEditor/Private/Viewport/MLevelViewport.h) maps the arranged scene rectangle to pixel input for picking and gizmos. The toolbar occupies its own row. The camera header and image occupy a higher overlay slot, so clicks there never reach the scene. Play outlines paint inside the scene without changing its geometry or adding a hit target. Only the active host presents the scene. Embedded play input follows the hosting window.
 
-The Level toolkit implements [IRetainedWorkspace](../../../../Engine/Source/Editor/DurinEd/Public/Framework/RetainedWorkspace.h). Each panel creates its content once per session and reuses it across tab changes. With no shell, the same factories supply companion windows. In the shell, **Window** and the pilot menu entries request docked content. Focus goes to the Outliner tree or Details search when available. Hiding a panel detaches its body. Closing the session releases the history and property subscriptions.
+The Level toolkit implements [IRetainedWorkspace](../../../../Engine/Source/Editor/DurinEd/Public/Framework/RetainedWorkspace.h). Each panel creates its content once per session and reuses it across tab changes. **Window** requests docked content. Focus goes to the Outliner tree or Details search when available. Hiding a panel detaches its body. Closing the session releases the history and property subscriptions.
 
 On the editor tick, MainFrame applies queued edits and reserves any new native surfaces hidden. It transfers panel bodies before showing new windows and retiring obsolete ones. The same tick refreshes mounted panels, command availability and the retained browser before rendering. Immediate input following that tick can queue work for the next tick. A compact presentation temporarily combines stacks when the available Level area cannot fit the panel controls. Expanding restores the stored splits. Only explicit layout edits publish settings.
 
-### Live Level workspace switch
+### Level workspace startup
 
-In the Windows two-window host, choose **Window > Use ImGui Workspace** from Mona or Editor Tools. Choose **Window > Use Mona Workspace** in Editor Tools to return. The primary retains the **Editor Tools** entry and owns exit throughout. A live change lasts for the session. Set `DURIN_FORCE_IMGUI=1` before launch for the original single window without reading Mona dock files. It overrides even an explicit `DURIN_MONA_WORKSPACE=1`.
+MainFrame mounts the Mona shell during workspace initialization. The primary owns the Level scene, Outliner, Details and optional Rendering Diagnostics. A failed shell or required browser mount reports a startup error through the Project Browser. Editor Tools has no Level layout or alternate scene presenter.
 
-MainFrame queues the application command and checks the Level session at the next frame boundary. Play, capture, drag, modal prompts, unfinished transactions and rejected deactivation prevent transfer. [FWorkspaceTransition](../../../../Engine/Source/Editor/MainFrame/Public/Workspace/WorkspaceTransition.h) retains the committed choice while LevelEditor prepares the other presentation. The old retained tree survives an ImGui trial with its scene collapsed. Returning to Mona mounts a candidate shell and focuses its viewport. The editor keeps the same toolkits, selection, history, world and scene source.
+**File** offers **Edit Level**, **Root Map Game Mode** and **Enable World Partition**. The Level toolkit owns the current world, validates edits and settles pending Details edits. **Play** controls start location, destination, simulation physics and applying selected or all runtime changes.
 
-With a world open, LevelEditor waits for a fresh receipt from the destination composition window. Failure, a generation change, lost admission or three seconds without presentation restores the previous host. An empty Level workspace has no scene receipt to await. The switch never resets saved profiles. After an initial mount failure, Editor Tools remains available for retry.
-
-The default Windows Mona workspace uses `MonaWorkspace/HostBrowser.dock`
+The default Mona workspace uses `MonaWorkspace/HostBrowser.dock`
 independently of `Host.dock`. A corrupt browser profile stays protected until explicit reset,
 which saves the rejected file as `HostBrowser.dock.rejected`. Set
 `DURIN_MONA_CONTENT_BROWSER=0` before launch to use the fallback profile and
-ImGui browser. MainFrame checks browser handoff readiness before switching
-workspaces and ticks the immediate controller when Tools is hidden.
+ImGui browser. MainFrame ticks the immediate controller when Tools is hidden.
 
-**Tools > Content Drawer** opens the [default browser](../Assets/ContentBrowser.md#panel-and-presenter-lifetime) on the primary surface. The ImGui browser opens in Editor Tools. If the required retained view cannot mount, startup falls back to Editor Tools and a live switch keeps the existing workspace. Console and Activity History stay in Editor Tools. Only immediate browser dialogs require Editor Tools. Native dialogs follow the [browser host phases](../Assets/ContentBrowser.md#panel-and-presenter-lifetime). The application owns drawer commands across both families. Reveal the host before consuming a pending request and allow reappearing tabs to acquire focus first. The drawer defers automatic focus-loss dismissal during its own drag. Explicit dismissal still detaches the source. A Content Browser drag carries asset identities across windows. The Level image validates the source and records the drop in image pixels. At refresh the panel checks the scene generation, editability and catalog entries before calling the same placement service used by ImGui. A pending placement is consumed once.
+**Tools > Content Drawer** opens the [default browser](../Assets/ContentBrowser.md#panel-and-presenter-lifetime) on the primary surface. The ImGui browser opens in Editor Tools. Only immediate browser dialogs require Editor Tools. Native dialogs follow the [browser host phases](../Assets/ContentBrowser.md#panel-and-presenter-lifetime). The application owns drawer commands across both families. Reveal the host before consuming a pending request and allow reappearing tabs to acquire focus first. The drawer defers automatic focus-loss dismissal during its own drag. Explicit dismissal still detaches the source. A Content Browser drag carries asset identities across windows. The Level image validates the source and records the drop in image pixels. At refresh the panel checks the scene generation, editability and catalog entries before calling the placement service. A pending placement is consumed once.
 
 ## Settings Window
 
-`MainFrame::FEditorSettingsWindow` presents editor preferences and project
-settings in one resizable window with a category sidebar and a content pane.
-`Edit > Editor Preferences` selects Appearance; the Level Editor's
-`Project Settings` command selects General and Startup. Search filters pages
-by category, setting keywords, description, and scope, including comma-separated
-alternatives and exclusions prefixed with `-`.
+[MainFrame](../../../../Engine/Source/Editor/MainFrame/Private/Settings/EditorSettingsWindow.cpp)
+presents local and project settings in one native Mona tool window. The workspace
+tick consumes each open request once, even when Editor Tools is hidden. Edit →
+Editor Preferences opens Appearance. Edit → Project Settings opens Maps.
+Direct requests clear the filter and focus the existing window. Search matches
+category, setting keywords, description and scope. Exclusions prefixed with
+`-` take precedence over comma-separated alternatives.
 
-`DurinEd` owns the game-thread-only `FEditorSettingsRegistry` and scoped
-`FEditorSettingsPageRegistration`. Feature widgets register stable page IDs,
-labels, descriptions, drawing callbacks, and optional reset/open callbacks.
-Registrations retire before their widgets' settings dependencies are destroyed;
-MainFrame does not own feature configuration or persist feature state.
+[DurinEd](../../../../Engine/Source/Editor/DurinEd/Public/Settings/EditorSettings.h)
+owns the game-thread registry and scoped page registrations. A contributor
+describes its current fields and operations through `ISettingsForm` and owns
+validation and persistence. MainFrame supplies the controls and rejects callbacks
+from an old form or registry revision. A replacement registration with the same
+page ID initializes a new session. Changing unrelated registrations preserves
+the current Maps draft.
 
-The built-in pages expose Appearance, Display (VSync), Viewport and Controls,
-Content Browser, Material Editor, and project General and Startup. Preferences
-apply and save immediately through their existing stores, with visible save
-errors. The Content Browser save callback returns success so failed writes from
-the preferences page do not change its active presentation. Project default-level
-edits use Apply and Revert and are disabled during Play. Selecting or reopening
-the project page initializes its draft from the saved default level.
+Appearance publishes the saved theme and scale to the shared Mona style source
+and updates the immediate host. Display applies VSync and frame limits after a
+successful write. Viewport and Controls, Content Browser, Material Editor and
+Material Instance Editor use their respective workspace or profile stores.
+Failed changes show an error and restore accepted values.
+
+Maps uses the retained object reference control with exact World matching.
+The editor startup map is restricted to the project mount. Both fields support
+clear and Browse to Target. Assignment changes the draft only. Revert reloads
+disk state and Apply submits the changed paths together. Play disables edits.
+Selecting or reopening the page initializes its draft from saved settings.
 
 Restore page defaults resets only the preferences on that page. It preserves
 window geometry, per-level cameras, browser navigation and pane widths, material
@@ -132,8 +143,7 @@ automatic reset action.
 Low-frequency preference editing is centralized in this window. The browser's
 view-options popup links to Content Browser preferences; the material Window
 menu links to Material Editor preferences; rendering diagnostics reports VSync
-read-only and links to Display. Right-clicking the viewport snap button or using
-its overflow menu opens Viewport and Controls instead of a separate snap editor.
+read-only and links to Display. Set snap increments in **Viewport and Controls**. Use **Edit > Viewport Editing Mode** to choose an available mode for the current level.
 High-frequency contextual controls remain local: view switching, panel visibility,
 camera speed, grid/statistics visibility, snap enablement, and Ctrl-wheel thumbnail
 resizing. These controls continue to share the same state as their settings pages.
@@ -144,27 +154,25 @@ resizing. These controls continue to share the same state as their settings page
 `IMainFrameModule::CreateDefaultMainFrame()`. Launch then calls
 `DEditorEngine::Start()` to initialize project services and workspaces synchronously.
 [MainFrame window ownership](../../../../Engine/Source/Editor/MainFrame/Private/EditorHostWindows.cpp)
-uses Mona by default for Windows projects. Launch and MainFrame share the
-[process startup decision](../../../../Engine/Source/Editor/DurinEd/Private/Editor/EditorWindowPresentation.cpp).
-An unset `DURIN_MONA_WORKSPACE` or the value `1` selects Mona. An explicit
-`0` or any other non-enabled value preserves the single-window path.
-The standalone project browser and other platforms keep a single ImGui window.
+uses a Mona primary and a separate Editor Tools window. The primary hosts the
+Mona Project Browser when no project is active or startup fails. Editor Tools
+stays hidden in this mode.
 
 Both windows start with the configured dimensions and maximized state.
 The primary owns the persisted maximized state. It uses a system frame and
 presents the Level workspace. Editor Tools hosts the ImGui viewport, loading
-UI, legacy tools and their close prompts. After a successful Level mount with
-Level or a native toolkit active, MainFrame requests that the loading window hide through the
-normal close checks. **Editor Tools** reveals it again. Mount failure keeps
-the immediate host available. A fresh installation needs no dock files.
+UI and legacy tools. Mounting the shell hides the loading window before
+asset editors are restored. **Editor Tools** and immediate asset editors
+can reveal it again. A fresh installation needs no dock files.
 
 `TickMainFrame` consumes queued workspace and visibility requests before
 rendering. A separate Tools window can hide unless PIE, exit, pending close,
 a modal, a drag or deactivation veto prevents it. The immediate presenter
 reports modal and drag state after drawing. Hiding detaches its draw callback.
 Explicit reveal and immediate destinations restore it before showing Tools.
-The native primary owns application exit confirmation while the retained shell
-is mounted. Legacy exit and plugin restart keep their immediate prompts.
+MainFrame presents pending asset close and exit decisions on its tick through
+Mona's `AddModalWindow`. Cancel has initial focus. The exit policy owns Save All,
+discard and cancellation, including exit for a plugin restart.
 After approval, MainFrame requests engine exit even when independent asset
 windows remain open. Cancellation leaves the session intact. The engine loop
 lets the current callback return before PreExit closes toolkits and releases
@@ -224,6 +232,15 @@ Edit, Tools, Window, and Help as the compact top-level surface, including
 application-owned commands such as About. The Help → About Durin window
 shows the engine version and the active backend reported by RHI.
 
+**File → Open Project** asks MainFrame to open the same Project Browser
+in a separate Mona window. Enter or double-click opens a recent project.
+**Open Other Project** uses the system file picker. Removing a recent entry
+updates project history only. Escape, closing the window or choosing the
+current project returns to the workspace. MainFrame checks the selected
+descriptor before requesting a switch, waits for the normal document and
+package exit decision, then checks the descriptor again before relaunch.
+A pending asset close blocks a new switch. Cancellation preserves the session.
+
 Registered workspaces may contribute File, Edit, and Window subcommands but
 cannot add or replace top-level menus. Activating a document changes only the
 target of Save, Undo, and Redo. Workspace-local actions belong in that editor's
@@ -242,9 +259,13 @@ left side, while World Outliner and Details form the right column. It contains
 no Content Browser, Console, Activity History, status bar, or bottom drawer.
 Reset Active Editor Layout affects only that workspace's internal panels.
 
-The retained primary reserves the bottom row outside the host dock and its drawer overlay. [FStatusBar](../../../../Engine/Source/Editor/DurinEd/Private/Widgets/StatusBar.cpp) uses the owning toolkit's command list and a weak reference to MainFrame's status state. Content Drawer stays visible. Below 500 logical units, More groups Console and Activity and the unread count remains on the strip. The Tools menu uses the same commands. Console and Activity still open in Editor Tools pending [M4 Stage 1](../../../Plans/MonaSharedToolsAndAssetEditors.md#stage-1-move-console-and-activity-history).
+The retained primary reserves the bottom row outside the host dock and its drawer overlay. [FStatusBar](../../../../Engine/Source/Editor/DurinEd/Private/Widgets/StatusBar.cpp) uses the owning toolkit's command list and a weak reference to MainFrame's status state. Content Drawer stays visible. Below 500 logical units, More groups Console and Activity and the unread count remains on the strip. The Tools menu uses the same commands. In a Mona workspace the [Console](../../../../Engine/Source/Editor/MainFrame/Private/Panels/MConsole.cpp) shares the retained Content Drawer slot. **Window > Console** moves the same body to a separate window. The shared session retains the command draft and consumes results even while hidden. Opting out of the retained browser also routes Console to Editor Tools.
 
-MainFrame samples the existing console count, visible slow task and notification manager once for the retained status model. A visible slow task takes priority, followed by the most recent active status task and then transient feedback. Parallel progress entries retain their identities even without history. Completion or dismissal exposes the remaining task. Action dispatch rechecks the source, operation and current ID, so changing tasks cannot retarget a cancel press. Status views do not tick producers or drain logs.
+Both the Level footer and Editor Tools route [Activity History](../../../../Engine/Source/Editor/MainFrame/Private/Panels/MActivityHistory.cpp) to one Mona window owned by MainFrame for the editor session. Switching Level presentation leaves this window independent of the dock tree. A failed mount reports a warning without adding it to history. The next Activity command opens the same session history. A focused utility window returns focus to its previous visible window on close.
+
+The primary presents up to five notifications while Editor Tools is hidden or minimized. Visible Editor Tools draws the immediate overlay. Both presenters prioritize active progress and use the [notification manager](EditorSubsystems.md#notifications) for dismissal, action eligibility, cancellation and expiry. Dismissal leaves the session history intact.
+
+Set `DURIN_MONA_CONSOLE=0` before launch to route Console to Editor Tools. An unset variable or `1` selects the retained Console when the retained browser is available. A failed Console mount hands the pending request to Editor Tools.
 
 MainFrame owns the singleton Content Browser and Console surfaces, Activity
 History, notification toasts, the global status bar, and the selected bottom
@@ -274,7 +295,8 @@ hosts and closes toolkits after exit/save policy settles, before feature service
 and rendering stop.
 
 Level uses a specialized reflected editor and level controller. Startup,
-scene activation, PIE, and project switching remain with Engine/Level services.
+scene activation and PIE remain with Engine/Level services. MainFrame owns
+project switching through the application exit flow.
 Feature modules register their own contributions and drain work before unloading;
 weak browser contexts reject callbacks after their host stops.
 
@@ -320,8 +342,7 @@ editor world. It owns interactive level transitions, viewport state, and the
 workspace context. The context tracks the displayed world and level. Changing
 either clears the selection. Synchronizing the same world and level prunes
 invalid selections.
-Closing the Level Editor window preserves the current world. Close Level runs
-the map-close workflow.
+Closing the primary window requests editor exit. **Close Level** closes the map within the existing workspace.
 
 Interactive activation of the current level focuses its Toolkit and preserves
 the world and undo history. When switching or closing levels, the Toolkit
@@ -329,6 +350,14 @@ presents Save, Discard and Cancel for unsaved changes. Switching also
 includes dirty disk-backed map packages eligible for collection. The Toolkit
 keeps one pending request while awaiting a decision. Cancellation and save
 failure preserve the current level. An untitled level uses Save Level As.
+
+The pending request owns the Mona form exposed through
+`IRetainedWorkspace::GetDialog`. MainFrame presents it over the workspace,
+blocks background commands and restores focus on dismissal. Input queues a choice for
+the next Toolkit update, even when Editor Tools is hidden. Save Level As
+validates the source level, edit access and destination before resuming
+a pending close or switch. A rejected path stays editable in the form.
+
 Editor startup uses the same map publication path once the startup map loads.
 Scripting `DLevelEditorSubsystem::LoadLevel` calls
 `DEditorLoadingAndSavingUtils::LoadMap`; true means the requested map is active.
@@ -373,7 +402,9 @@ while the current map remains active. The Editor continues to include dirty
 map packages in its application save workflow after the window closes.
 
 MainFrame startup presents inline bootstrap/presentation progress and observes
-the default thread-local feedback context for generic slow tasks. Editor map
+the default thread-local feedback context for
+[modal slow tasks](../../../Runtime/Core/SlowTasks.md#editor-presentation-and-execution)
+on editor ticks independently of the Tools window. Editor map
 loading is synchronous and has no cancelable modal or synthetic phase queue.
 Save confirmation precedes interactive loading. Preflight rejection preserves the
 previous document; an admitted load failure attempts a fresh untitled map, even
@@ -410,8 +441,10 @@ available on demand. Upgrade plans preserve revision, fingerprint, dirty-package
 and writable-mount checks in the Developer `AssetMaintenance` service shared
 with offline `DurinAssetTool` commands.
 
-Host document-operation updates reconcile and advance work outside ImGui draw.
-Closing defers the flow and requests cancellation before another package; a
+Both Tools menus open one native Mona window. MainFrame settles close requests
+before advancing the next package. The presenter retains the audit and outcomes
+independently of the widget tree and checks write permission and catalog revision
+again at confirmation. Closing defers the flow and requests cancellation before another package; a
 project identity change drains the old audit and clears old plans. Each package
 is atomically published, so already completed writes survive cancellation or
 later failure. Results remain available on reopening, and a new check is explicit.

@@ -19,8 +19,5 @@ namespace Durin
 	DURINED_API auto MountEditorWindow(const std::shared_ptr<MWindow>& Panel,
 		const std::shared_ptr<MWidget>& Content, FVector2f Desired, FVector2f Minimum) -> bool;
 	class FShaderType;
-
-	// Fixed before the startup window is created, shared by Launch and MainFrame.
-	DURINED_API auto UseRetainedEditorRoot() -> bool;
 	DURINED_API auto PrepareEditorSurfaceShaders(FShaderMapBase& Map, std::span<const FShaderType* const> Types) -> bool;
 }

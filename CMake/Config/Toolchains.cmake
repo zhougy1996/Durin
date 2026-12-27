@@ -18,8 +18,10 @@ set(DURIN_ARCH "${DURIN_TARGET_PLATFORM}")
 message(STATUS "Platform: ${DURIN_TARGET_PLATFORM}")
 message(STATUS "Generator: ${CMAKE_GENERATOR}")
 
-find_package(Vulkan REQUIRED)
-message(STATUS "Vulkan: ${Vulkan_VERSION} (${Vulkan_LIBRARY})")
+if(WIN32)
+	find_package(Vulkan REQUIRED)
+	message(STATUS "Vulkan: ${Vulkan_VERSION} (${Vulkan_LIBRARY})")
+endif()
 
 set(Python_ROOT_DIR "${DURIN_WORKSPACE_DIR}/.venv")
 find_package(Python REQUIRED COMPONENTS Interpreter Development)

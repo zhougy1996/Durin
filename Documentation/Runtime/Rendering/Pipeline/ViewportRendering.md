@@ -157,8 +157,7 @@ idle, or that a particular scene generation was included in the composed frame.
 On Vulkan, `EViewportPresentationPolicy::FramePaced` selects FIFO; `BestEffort` prefers
 Mailbox, then Immediate, then FIFO and bounds acquisition waits. `Unsynchronized`
 uses Mailbox with FIFO fallback on Windows, avoiding Immediate for the editor's
-VSync-off path. Other Vulkan platforms prefer Immediate, then Mailbox, then FIFO.
-Blocking acquisition is retained in either case. Mailbox requests three swapchain
+VSync-off path. Acquisition remains blocking. Mailbox requests three swapchain
 images, subject to surface limits; it does not add an engine FPS cap.
 `FRHIViewport::RequestPresentationPolicy()` accepts a thread-safe request which
 Vulkan applies at the next window drawing boundary using normal swapchain
@@ -345,10 +344,10 @@ single viewport completion. Empty, retired or size-mismatched overlays leave
 the scene eligible for presentation. Pending or failed scenes skip the overlay.
 
 Mona passes a platform target to `RHICreateViewport` for every window.
-On macOS ApplicationCore installs the shared `CAMetalLayer` on the AppKit
-main thread. Vulkan creates a surface on the RHI execution thread and
-checks the provisioned graphics queue against that surface. Metal validates
-the native target and retains the layer for the lifetime of the viewport.
+On macOS ApplicationCore installs the `CAMetalLayer` on the AppKit main
+thread. Metal validates the target and retains the layer for the lifetime
+of the viewport. On Windows VulkanRHI creates a Win32 surface from the
+registered HWND and checks the provisioned graphics queue against it.
 
 Mona registers a viewport only after successful creation. Permanent failure
 of the main viewport fails game or editor initialization. Failure to open

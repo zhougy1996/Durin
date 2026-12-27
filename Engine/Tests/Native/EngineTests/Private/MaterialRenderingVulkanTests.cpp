@@ -12,7 +12,7 @@
 #include "Actors/PostProcessVolume.h"
 #include "Engine/World.h"
 #include "NativeDerivedDataCacheEnvironment.h"
-#include "VulkanRenderingTest.h"
+#include "RenderingTest.h"
 #include "Threading/QueuedThreadPool.h"
 #include "RenderTracing.h"
 #include <iomanip>
@@ -193,10 +193,10 @@ namespace
 
 }
 
-using FMaterialAnimationVulkanTests = Durin::Testing::FVulkanRenderingTest;
-using FMaterialCustomDataVulkanTests = Durin::Testing::FVulkanRenderingTest;
-using FMaterialParameterCollectionVulkanTests = Durin::Testing::FVulkanRenderingTest;
-using FMaterialRenderingVulkanTests = Durin::Testing::FVulkanRenderingTest;
+using FMaterialAnimationVulkanTests = Durin::Testing::FRenderingTest;
+using FMaterialCustomDataVulkanTests = Durin::Testing::FRenderingTest;
+using FMaterialParameterCollectionVulkanTests = Durin::Testing::FRenderingTest;
+using FMaterialRenderingVulkanTests = Durin::Testing::FRenderingTest;
 
 TEST_F(FMaterialAnimationVulkanTests, DynamicBatchesReflectResourceAndNumericUpdates)
 {

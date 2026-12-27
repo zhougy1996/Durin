@@ -446,7 +446,7 @@ TEST(FGBufferQualificationTests, StaticAndSplinePassValidatesRenderingAndMemoryA
 {
 	ASSERT_EQ(Durin::GDynamicRHI, nullptr);
 	Durin::FModuleManager::Get().LoadModule("RenderCore");
-	Durin::Testing::FScopedRenderingEnvironment Rendering(Durin::ERHIBackend::Vulkan);
+	Durin::Testing::FScopedRenderingEnvironment Rendering;
 	auto* Vulkan = Durin::GetDynamicRHI<Durin::VulkanRHI::IVulkanDynamicRHI>();
 	vk::PhysicalDeviceProperties DeviceProperties{};
 	Durin::EnqueueRenderCommand("GBufferDeviceProperties", [Vulkan, &DeviceProperties](Durin::FRHICommandListImmediate&) {
@@ -2104,7 +2104,7 @@ TEST(FGBufferQualificationTests, ProfilesBloomAlongSubpixelCameraTrack)
 	GGameThreadId = FPlatformLTS::GetCurrentThreadId();
 	GIsGameThreadIdInitialized = true;
 	FModuleManager::Get().LoadModule("RenderCore");
-	Durin::Testing::FScopedRenderingEnvironment Rendering(Durin::ERHIBackend::Vulkan);
+	Durin::Testing::FScopedRenderingEnvironment Rendering;
 	auto& Renderer = Rendering.GetRenderer();
 
 	auto Quad = MakeStaticQuad();

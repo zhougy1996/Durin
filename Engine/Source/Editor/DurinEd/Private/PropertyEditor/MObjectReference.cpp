@@ -8,10 +8,12 @@ namespace Durin::PropertyEditor
 {
 	auto MObjectReference::Create(std::string Label, const DClass* Required, const FReferenceDisplay& Initial,
 		FAssign Assign, std::function<void()> OnLoad, std::function<void(std::string)> Error,
-		TObjectKey<AActor> ContextActor, std::function<bool()> IsCurrent, FReferenceActions Actions) -> std::shared_ptr<MObjectReference>
+		TObjectKey<AActor> ContextActor, std::function<bool()> IsCurrent, FReferenceActions Actions,
+		FReferenceAssetFilter Filter) -> std::shared_ptr<MObjectReference>
 	{
 		auto Row = std::make_shared<MObjectReference>();
 		Row->Required = Required;
+		Row->Filter = std::move(Filter);
 		Row->ContextActor = ContextActor;
 		Row->IsCurrent = std::move(IsCurrent);
 		if (!Actions.Copy) Actions.Copy = Clipboard::Copy;
@@ -22,10 +24,9 @@ namespace Durin::PropertyEditor
 		if (!Label.empty()) Row->AddChild(std::make_shared<MEllipsisLabel>(std::move(Label)));
 		auto Line = std::make_shared<MHorizontalBox>();
 		const auto Weak = std::weak_ptr(Row);
-		Row->Value = std::make_shared<MButton>([Weak] {
+		Row->Value = MButton::Create(Initial.Label, [Weak] {
 			if (auto Self = Weak.lock()) Self->Toggle();
 		});
-		Row->Value->SetContent(std::make_shared<MEllipsisLabel>(""));
 		Row->AddChild(Row->Value);
 		if (OnLoad && std::holds_alternative<FSoftObjectPath>(Initial.Value))
 		{
@@ -44,7 +45,7 @@ namespace Durin::PropertyEditor
 				if (Self->IsCurrent && !Self->IsCurrent()) return;
 				if (Self->Clear->HasFocus()) Self->Value->RequestFocus();
 				FReferenceAssignment Request{Self->Assign};
-				FReferencePicker Picker(Self->Required, Self->Empty, Self->ContextActor);
+				FReferencePicker Picker(Self->Required, Self->Empty, Self->ContextActor, Self->Filter);
 				if (Picker.Clear(Request) && Self->Search) Self->Toggle();
 				if (!Request.Error.empty()) Self->Error(std::move(Request.Error));
 			}
@@ -67,6 +68,7 @@ namespace Durin::PropertyEditor
 	{
 		Current = State.Value;
 		Value->SetText(State.Label);
+		Value->SetToolTipText(State.Label);
 		if (Load) Load->SetEnabled(State.bCanLoad);
 		Clear->SetEnabled(State.bCanClear);
 	}
@@ -107,20 +109,20 @@ namespace Durin::PropertyEditor
 			return;
 		}
 		FReferenceAssignment Request{Assign};
-		FReferencePicker Picker(Required, Empty, ContextActor);
+		FReferencePicker Picker(Required, Empty, ContextActor, Filter);
 		if (!Picker.Execute(Action, Actions, Current, Request) && !Request.Error.empty()) Error(std::move(Request.Error));
 	}
 
 	auto MObjectReference::OnDragOver(const FMonaDragDropEvent& Event) -> bool
 	{
-		return (!IsCurrent || IsCurrent()) && FReferencePicker(Required, Empty, ContextActor).Drop(Event, nullptr);
+		return (!IsCurrent || IsCurrent()) && FReferencePicker(Required, Empty, ContextActor, Filter).Drop(Event, nullptr);
 	}
 
 	auto MObjectReference::OnDrop(const FMonaDragDropEvent& Event) -> bool
 	{
 		if (IsCurrent && !IsCurrent()) return false;
 		FReferenceAssignment Request{Assign};
-		const bool Applied = FReferencePicker(Required, Empty, ContextActor).Drop(Event, &Request);
+		const bool Applied = FReferencePicker(Required, Empty, ContextActor, Filter).Drop(Event, &Request);
 		if (Applied && Search) Toggle();
 		if (!Request.Error.empty()) Error(std::move(Request.Error));
 		return Applied;
@@ -152,7 +154,7 @@ namespace Durin::PropertyEditor
 			Value->RequestFocus();
 			return;
 		}
-		Search = std::make_shared<FReferencePicker>(Required, Empty, ContextActor);
+		Search = std::make_shared<FReferencePicker>(Required, Empty, ContextActor, Filter);
 		Menu->SetCollapsed(true);
 		Input = std::make_shared<MEditableText>("", MEditableText::FCommit{});
 		AddChild(Input);

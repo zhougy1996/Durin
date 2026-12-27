@@ -25,6 +25,39 @@ namespace Durin
 		return Shadow;
 	}
 
+	auto FEditorTheme::ForPreferences(bool Light, float Scale) -> FEditorTheme
+	{
+		FEditorTheme Theme;
+		if (Light)
+		{
+			Theme.Panel = 0xffdedbd8;
+			Theme.Raised = 0xfff4f2f0;
+			Theme.Popup = 0xffefedeb;
+			Theme.Input = 0xffffffff;
+			Theme.Separator = 0xff96918d;
+			Theme.Foreground = 0xff0b0908;
+			Theme.Muted = 0xff282320;
+			Theme.Disabled = 0xff635d59;
+			Theme.Hover = 0xffe2c9ae;
+			Theme.Pressed = 0xffcb9660;
+			Theme.InactiveSelection = 0xffc3b9ae;
+			Theme.Selection = 0xffe59950;
+			Theme.Focus = 0xff8c3203;
+			Theme.Warning = 0xff06258a;
+			Theme.Running = 0xff124606;
+		}
+		for (auto* Face : {&Theme.Body, &Theme.Heading, &Theme.Caption, &Theme.Numeric, &Theme.Shortcut})
+		{
+			Face->Size *= Scale;
+			Face->LineHeight *= Scale;
+			Face->Baseline *= Scale;
+		}
+		Theme.Spacing *= Scale;
+		Theme.ControlHeight *= Scale;
+		Theme.RowHeight *= Scale;
+		return Theme;
+	}
+
 	auto FEditorStyle::Get() -> FEditorStyle&
 	{
 		static FEditorStyle Application;

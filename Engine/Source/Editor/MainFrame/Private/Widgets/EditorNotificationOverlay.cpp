@@ -1,9 +1,9 @@
 #include "Widgets/EditorNotificationOverlay.h"
 
-#include "Editor/EditorEngine.h"
 #include "DObject/DObjectGlobals.h"
 #include "Notifications/Notification.h"
 #include "Transactions/Transaction.h"
+#include "Transactions/Transactor.h"
 #include "Icons/FontAwesomeIcons.h"
 #include "MonaImGui.h"
 #include "Profiling/Profiling.h"
@@ -98,14 +98,6 @@ namespace Durin::MainFrame
 			ImGui::PopStyleColor(4);
 		}
 
-	}
-
-	auto FEditorNotificationOverlay::DrawHistoryWindow() -> void
-	{
-		if (!bHistoryOpen || !GEditor) return;
-		if (bFocusHistoryRequested) ImGui::SetNextWindowFocus();
-		DrawHistory(GEditor->GetNotificationManager(), &bHistoryOpen);
-		bFocusHistoryRequested = false;
 	}
 
 	FEditorNotificationOverlay::~FEditorNotificationOverlay()
@@ -311,26 +303,26 @@ namespace Durin::MainFrame
 		return Result;
 	}
 
-	auto FEditorNotificationOverlay::OpenHistory() -> void
+	auto FEditorNotificationOverlay::VisibleToasts(const FNotificationManager& Notifications) -> std::vector<FNotification>
 	{
-		bHistoryOpen = true;
-		bFocusHistoryRequested = true;
+		const std::vector<FNotification>& Active = Notifications.GetNotifications();
+		// An action or eligibility callback can retire the live collection during presentation.
+		std::vector<FNotification> Visible;
+		Visible.reserve(std::min(MaxVisibleNotifications, Active.size()));
+		for (auto Iterator = Active.rbegin(); Iterator != Active.rend() && Visible.size() < MaxVisibleNotifications; ++Iterator)
+		{
+			if (Iterator->Type == ENotificationType::Progress) Visible.push_back(*Iterator);
+		}
+		for (auto Iterator = Active.rbegin(); Iterator != Active.rend() && Visible.size() < MaxVisibleNotifications; ++Iterator)
+		{
+			if (Iterator->Type != ENotificationType::Progress) Visible.push_back(*Iterator);
+		}
+		return Visible;
 	}
 
 	auto FEditorNotificationOverlay::DrawToasts(FNotificationManager& Notifications) -> void
 	{
-
-		const std::vector<FNotification>& Active = Notifications.GetNotifications();
-		std::vector<const FNotification*> Visible;
-		Visible.reserve(std::min(MaxVisibleNotifications, Active.size()));
-		for (auto Iterator = Active.rbegin(); Iterator != Active.rend() && Visible.size() < MaxVisibleNotifications; ++Iterator)
-		{
-			if (Iterator->Type == ENotificationType::Progress) Visible.push_back(&*Iterator);
-		}
-		for (auto Iterator = Active.rbegin(); Iterator != Active.rend() && Visible.size() < MaxVisibleNotifications; ++Iterator)
-		{
-			if (Iterator->Type != ENotificationType::Progress) Visible.push_back(&*Iterator);
-		}
+		const auto Visible = VisibleToasts(Notifications);
 
 		const ImGuiViewport* Viewport = ImGui::GetMainViewport();
 		const MonaImGui::FUIStyleMetrics Metrics = MonaImGui::GetUIStyleMetrics();
@@ -343,9 +335,9 @@ namespace Durin::MainFrame
 		const float Width = std::min(DesiredWidth, AvailableWidth);
 		float BottomOffset = Margin;
 
-		for (const FNotification* Notification : Visible)
+		for (const auto& Notification : Visible)
 		{
-			ImGui::PushID(static_cast<int>(Notification->Id));
+			ImGui::PushID(static_cast<int>(Notification.Id));
 			ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(MonaImGui::ScaleUI(Metrics.SpacingL), MonaImGui::ScaleUI(Metrics.SpacingL)));
 			ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, MonaImGui::ScaleUI(8.0f));
 			ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, MonaImGui::ScaleUI(1.0f));
@@ -355,15 +347,15 @@ namespace Durin::MainFrame
 			const ImGuiWindowFlags Flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize |
 				ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoNavFocus |
 				ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoMove;
-			const std::string WindowName = std::format("##EditorNotification{}", Notification->Id);
+			const std::string WindowName = std::format("##EditorNotification{}", Notification.Id);
 			if (ImGui::Begin(WindowName.c_str(), nullptr, Flags))
 			{
-				const ImVec4 Accent = MonaImGui::GetThemeColor(ThemeColor(Notification->Type));
-				const ImU32 AccentColor = MonaImGui::GetThemeColorU32(ThemeColor(Notification->Type));
+				const ImVec4 Accent = MonaImGui::GetThemeColor(ThemeColor(Notification.Type));
+				const ImU32 AccentColor = MonaImGui::GetThemeColorU32(ThemeColor(Notification.Type));
 				const float CloseSize = ImGui::GetFrameHeight();
 
 				ImGui::PushStyleColor(ImGuiCol_Text, Accent);
-				ImGui::Text("%s  %s", TypeIcon(Notification->Type), TypeLabel(Notification->Type));
+				ImGui::Text("%s  %s", TypeIcon(Notification.Type), TypeLabel(Notification.Type));
 				ImGui::PopStyleColor();
 
 				// A bare glyph keeps dismissal visually secondary while retaining a generous hit target.
@@ -376,19 +368,19 @@ namespace Durin::MainFrame
 				const ImVec2 CloseTextPos = ClosePos + (ImVec2(CloseSize, CloseSize) - CloseTextSize) * 0.5f;
 				const ImU32 CloseColor = ImGui::GetColorU32(bCloseHovered ? ImGuiCol_Text : ImGuiCol_TextDisabled);
 				ImGui::GetWindowDrawList()->AddText(CloseTextPos, CloseColor, Icons::Close);
-				if (ImGui::IsItemClicked()) Notifications.Dismiss(Notification->Id);
+				if (ImGui::IsItemClicked()) Notifications.Dismiss(Notification.Id);
 				ImGui::SetCursorPos(CursorAfterHeader);
 
 				ImGui::PushTextWrapPos(ImGui::GetWindowContentRegionMax().x);
-				ImGui::TextUnformatted(Notification->Message.c_str());
+				ImGui::TextUnformatted(Notification.Message.c_str());
 				ImGui::PopTextWrapPos();
 
 				ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, MonaImGui::ScaleUI(3.0f));
-				DrawNotificationProgress(*Notification, Accent);
+				DrawNotificationProgress(Notification, Accent);
 				ImGui::PopStyleVar();
-				DrawActionButton(Notifications, *Notification, true);
+				DrawActionButton(Notifications, Notification, true);
 
-				Notifications.SetHovered(Notification->Id, ImGui::IsWindowHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem));
+				Notifications.SetHovered(Notification.Id, ImGui::IsWindowHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem));
 				const ImVec2 WindowPos = ImGui::GetWindowPos();
 				const ImVec2 WindowSize = ImGui::GetWindowSize();
 				const float RenderedHeight = std::max(WindowSize.y, ImGui::GetCursorPosY() + ImGui::GetStyle().WindowPadding.y);
@@ -399,65 +391,6 @@ namespace Durin::MainFrame
 			ImGui::PopStyleVar(3);
 			ImGui::PopID();
 		}
-	}
-
-	auto FEditorNotificationOverlay::DrawHistory(FNotificationManager& Notifications, bool* bOpen) -> void
-	{
-		ImGui::SetNextWindowSize(ImVec2(MonaImGui::ScaleUI(520.0f), MonaImGui::ScaleUI(420.0f)), ImGuiCond_FirstUseEver);
-		if (ImGui::Begin(
-			"Activity History###Durin.EditorHost.ActivityHistory", bOpen))
-		{
-			const std::vector<FNotification>& History = Notifications.GetHistory();
-			ImGui::TextDisabled("Editor activity from this session");
-			ImGui::SameLine();
-			const char* ClearLabel = "Clear history";
-			const float ClearWidth = ImGui::CalcTextSize(ClearLabel).x + ImGui::GetStyle().FramePadding.x * 2.0f;
-			ImGui::SetCursorPosX(std::max(ImGui::GetCursorPosX(), ImGui::GetWindowContentRegionMax().x - ClearWidth));
-			ImGui::BeginDisabled(History.empty());
-			if (ImGui::Button(ClearLabel)) Notifications.ClearHistory();
-			ImGui::EndDisabled();
-			ImGui::Separator();
-
-			if (History.empty())
-			{
-				ImGui::Spacing();
-				ImGui::TextDisabled("Actions, warnings, errors, and background progress will appear here.");
-			}
-			else
-			{
-				const bool bDrawEntries = ImGui::BeginChild("##ActivityEntries", ImVec2(0.0f, 0.0f), false);
-				if (bDrawEntries)
-				{
-					for (auto Iterator = History.rbegin(); Iterator != History.rend(); ++Iterator)
-					{
-						const FNotification& Notification = *Iterator;
-						ImGui::PushID(static_cast<int>(Notification.Id));
-						const ImVec4 Accent = MonaImGui::GetThemeColor(ThemeColor(Notification.Type));
-						ImGui::PushStyleColor(ImGuiCol_Text, Accent);
-						ImGui::Text("%s  %s", TypeIcon(Notification.Type), TypeLabel(Notification.Type));
-						ImGui::PopStyleColor();
-						ImGui::PushTextWrapPos(ImGui::GetWindowContentRegionMax().x);
-						ImGui::TextUnformatted(Notification.Message.c_str());
-						ImGui::PopTextWrapPos();
-						if (!Notification.Details.empty())
-						{
-							ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
-							ImGui::PushTextWrapPos(ImGui::GetWindowContentRegionMax().x);
-							ImGui::TextUnformatted(Notification.Details.c_str());
-							ImGui::PopTextWrapPos();
-							ImGui::PopStyleColor();
-						}
-
-						DrawNotificationProgress(Notification, Accent);
-						DrawActionButton(Notifications, Notification);
-						ImGui::Separator();
-						ImGui::PopID();
-					}
-				}
-				ImGui::EndChild();
-			}
-		}
-		ImGui::End();
 	}
 
 	auto FEditorNotificationOverlay::PublishTransaction(FNotificationManager& Notifications,

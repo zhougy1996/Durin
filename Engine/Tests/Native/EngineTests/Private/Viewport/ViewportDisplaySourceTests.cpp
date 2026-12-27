@@ -32,6 +32,27 @@
 #include "Widgets/MWindow.h"
 #include "Widgets/MonaWidgetRoot.h"
 
+#if defined(_WIN32) || defined(__APPLE__)
+TEST(FMonaControls, WrappedDiagnosticsKeepOriginalTextAndReflowAtClusterBoundaries)
+{
+	using namespace Durin;
+	FMonaWidgetRoot Root;
+	const std::string Full = "Import error\n目录目录目录目录目录目录目录目录目录目录.dasset";
+	auto Label = std::make_shared<MWrappedLabel>(Full);
+	ASSERT_TRUE(Root.SetSurface({480, 320}, 1));
+	ASSERT_TRUE(Root.SetContent(Label));
+	Root.Update();
+	const float Height = Label->GetCachedDesiredSize().y;
+	ASSERT_TRUE(Root.SetSurface({90, 320}, 1));
+	Root.Update();
+	EXPECT_GT(Label->GetCachedDesiredSize().y, Height);
+	EXPECT_EQ(Label->GetText(), Full);
+	ASSERT_TRUE(Root.SetSurface({480, 320}, 1));
+	Root.Update();
+	EXPECT_EQ(Label->GetCachedDesiredSize().y, Height);
+}
+#endif
+
 #if defined(_WIN32)
 #include <Windows.h>
 #include <objbase.h>
@@ -74,6 +95,17 @@ TEST(FMonaApplicationLifetimeTests, FontResourcesFollowApplicationAndMasksRemain
 		EXPECT_EQ(First->Pixels, Reference->Pixels);
 		EXPECT_EQ(Second->Pixels, Reference->Pixels);
 	}
+}
+
+TEST(FMonaApplicationLifetimeTests, FeatureMayReleaseWindowAfterApplicationShutdown)
+{
+	using namespace Durin;
+	ASSERT_FALSE(Mona::FMonaApplication::IsInitialized());
+	Mona::FMonaApplication::Create();
+	auto Window = std::make_shared<MWindow>();
+	Mona::FMonaApplication::Shutdown();
+	Window->RequestDestroyWindow();
+	EXPECT_FALSE(Mona::FMonaApplication::IsInitialized());
 }
 
 TEST(FMonaApplicationLifetimeTests, ChangingLabelsMatchStandaloneMasksAfterTargetReuse)
@@ -356,25 +388,6 @@ TEST(FMonaControls, ToolTipContentIsLazyAndRecycledRowsCannotKeepItOpen)
 	Label->SetText("A");
 	Root.Update();
 	EXPECT_FALSE(Label->GetToolTip());
-}
-
-TEST(FMonaControls, WrappedDiagnosticsKeepOriginalTextAndReflowAtClusterBoundaries)
-{
-	using namespace Durin;
-	FMonaWidgetRoot Root;
-	const std::string Full = "Import error\n目录目录目录目录目录目录目录目录目录目录.dasset";
-	auto Label = std::make_shared<MWrappedLabel>(Full);
-	ASSERT_TRUE(Root.SetSurface({480, 320}, 1));
-	ASSERT_TRUE(Root.SetContent(Label));
-	Root.Update();
-	const float Height = Label->GetCachedDesiredSize().y;
-	ASSERT_TRUE(Root.SetSurface({90, 320}, 1));
-	Root.Update();
-	EXPECT_GT(Label->GetCachedDesiredSize().y, Height);
-	EXPECT_EQ(Label->GetText(), Full);
-	ASSERT_TRUE(Root.SetSurface({480, 320}, 1));
-	Root.Update();
-	EXPECT_EQ(Label->GetCachedDesiredSize().y, Height);
 }
 
 TEST(FMonaControls, EllipsisReusesMeasuredClustersWhenWidthChanges)
@@ -4754,6 +4767,208 @@ TEST(FMonaSurfaceTests, MenuEntryWithoutMotionAndArrowKeysUseTheFocusedOwner)
 	EXPECT_EQ(App.GetFocusedWindow(), Native);
 }
 
+namespace
+{
+	using namespace Durin;
+	class FMonaModalTests : public testing::Test
+	{
+	protected:
+		struct FWindow final : FTestClientAreaWindow
+		{
+			bool Visible = false;
+			int FocusCount = 0;
+			std::function<void()> Pump;
+			auto IsVisible() const -> bool override { return Visible; }
+			auto Show() -> void override { Visible = true; }
+			auto Hide() -> void override { Visible = false; }
+			auto IsFocused() const -> bool override { return Visible; }
+			auto Focus() -> void override { ++FocusCount; }
+			auto PollEvents() const -> void override { if (Pump) Pump(); }
+			auto WaitEventsTimeout(double) const -> void override { PollEvents(); }
+		};
+
+		struct FRenderer final : Mona::FMonaNullRenderer
+		{
+			std::vector<MWindow*> Drawn;
+			bool Fail = false;
+			auto CreateSurfaceViewport(const std::shared_ptr<MWindow>&, Mona::FPrepareSurfaceShaders) -> bool override
+			{ return !Fail; }
+			auto DrawWindows(std::span<Mona::FMonaWindowDraw> Draws) -> void override
+			{ for (auto& Draw : Draws) Drawn.push_back(Draw.Window.get()); }
+		};
+		bool PreviousExit = GIsRequestingExit;
+		std::shared_ptr<FWindow> OwnerNative = std::make_shared<FWindow>();
+		std::shared_ptr<MWindow> Owner = std::make_shared<MWindow>();
+		std::shared_ptr<MButton> Original;
+		FRenderer* Renderer = nullptr;
+		int Activated = 0;
+		auto SetUp() -> void override
+		{
+			if (!GIsGameThreadIdInitialized)
+			{
+				GGameThreadId = FPlatformLTS::GetCurrentThreadId();
+				GIsGameThreadIdInitialized = true;
+			}
+			GIsRequestingExit = false;
+			Mona::FMonaApplication::Create();
+			auto& App = Mona::FMonaApplication::Get();
+			auto Driver = std::make_unique<FRenderer>();
+			Renderer = Driver.get();
+			App.InitializeRenderer(std::move(Driver));
+			Owner->SetNativeWindow(OwnerNative);
+			Original = MButton::Create("Owner", [this] { ++Activated; });
+			ASSERT_TRUE(Owner->SetContent(Original));
+			ASSERT_TRUE(App.AddNativeWindow(Owner, nullptr));
+			App.OnWindowFocus(OwnerNative, true);
+			Original->RequestFocus();
+			App.PrepareSurfaces();
+		}
+		auto TearDown() -> void override
+		{
+			Mona::FMonaApplication::Shutdown();
+			GIsRequestingExit = PreviousExit;
+		}
+	};
+
+	TEST_F(FMonaModalTests, NestedWindowsIsolateDispatchAndPreserveSuspendedSubmissions)
+	{
+		auto& App = Mona::FMonaApplication::Get();
+		auto Outer = std::make_shared<MWindow>();
+		auto Native = std::make_shared<FWindow>();
+		Outer->SetNativeWindow(Native);
+		int Closed = 0;
+		auto Button = MButton::Create("Close", [&] { ++Closed; Outer->RequestDestroyWindow(); });
+		ASSERT_TRUE(Outer->SetContent(Button));
+		ASSERT_TRUE(App.AddNativeWindow(Outer, nullptr, false));
+		auto Inner = std::make_shared<MWindow>();
+		Inner->SetNativeWindow(std::make_shared<FWindow>());
+		ASSERT_TRUE(Inner->SetContent(std::make_shared<MLabel>("Inner")));
+		int Pumps = 0;
+		auto* Input = App.GetMessageHandler();
+		OwnerNative->Pump = [&] {
+			++Pumps;
+			EXPECT_FALSE(App.CanAddModalWindow());
+			EXPECT_FALSE(App.AddModalWindow(std::make_shared<MWindow>()));
+			Input->OnWindowCloseRequested(OwnerNative);
+			Input->OnWindowFocus(OwnerNative, true);
+			Input->OnKeyDown(OwnerNative, EKey::Enter, {}, false);
+			Input->OnKeyUp(OwnerNative, EKey::Enter, {});
+			EXPECT_EQ(Activated, 0);
+			if (App.GetActiveModalWindow() == Inner)
+			{
+				EXPECT_EQ(App.GetFocusedWindow(), Inner->GetNativeWindow());
+				Input->OnWindowCloseRequested(Inner->GetNativeWindow());
+			}
+			else
+			{
+				EXPECT_EQ(App.GetActiveModalWindow(), Outer);
+				EXPECT_EQ(App.GetFocusedWindow(), Native);
+				Input->OnKeyDown(Native, EKey::Enter, {}, false);
+				Input->OnKeyUp(Native, EKey::Enter, {});
+			}
+			if (Pumps > 3) RequestEngineExit();
+		};
+		int Ticks = 0;
+		EXPECT_TRUE(App.AddModalWindow(Outer, {.Parent = Owner, .InitialFocus = Button, .OnTick = [&] {
+			if (++Ticks != 1) return;
+			EXPECT_TRUE(Button->HasFocus());
+			EXPECT_FALSE(App.AddModalWindow(Outer));
+			EXPECT_FALSE(App.AddModalWindow(Inner, {.Parent = Owner}));
+			EXPECT_TRUE(App.AddModalWindow(Inner));
+			EXPECT_EQ(App.GetActiveModalWindow(), Outer);
+			EXPECT_TRUE(Button->HasFocus());
+		}}));
+		EXPECT_EQ(Pumps, 2);
+		EXPECT_EQ(Closed, 1);
+		EXPECT_FALSE(App.GetActiveModalWindow());
+		EXPECT_TRUE(Original->HasFocus());
+		EXPECT_EQ(App.GetFocusedWindow(), OwnerNative);
+		EXPECT_FALSE(Native->Visible);
+		EXPECT_GT(OwnerNative->FocusCount, 0);
+		EXPECT_EQ(App.GetWindows().size(), 1u);
+		EXPECT_TRUE(Owner->GetChildWindows().empty());
+		App.SubmitSurfaces();
+		EXPECT_EQ(Renderer->Drawn, (std::vector<MWindow*>{Inner.get(), Outer.get(), Owner.get()}));
+	}
+
+	TEST_F(FMonaModalTests, SlowTaskReturnsToItsOwnerAndOnlyTheTopWindowCanPump)
+	{
+		auto& App = Mona::FMonaApplication::Get();
+		auto Task = std::make_shared<MWindow>();
+		Task->SetNativeWindow(std::make_shared<FWindow>());
+		ASSERT_TRUE(Task->SetContent(std::make_shared<MLabel>("Working")));
+		int Pumps = 0;
+		OwnerNative->Pump = [&] {
+			++Pumps;
+			App.TickModalWindow(Task);
+			App.GetMessageHandler()->OnKeyDown(OwnerNative, EKey::Enter, {}, false);
+			App.OnWindowCloseRequested(OwnerNative);
+		};
+		ASSERT_TRUE(App.AddModalWindow(Task, {.Parent = Owner, .bSlowTaskWindow = true}));
+		EXPECT_EQ(Pumps, 0);
+		EXPECT_EQ(App.GetActiveModalWindow(), Task);
+		App.TickModalWindow(Task);
+		EXPECT_EQ(Pumps, 1);
+		EXPECT_EQ(Activated, 0);
+		EXPECT_EQ(Renderer->Drawn, (std::vector<MWindow*>{Task.get()}));
+
+		auto Nested = std::make_shared<MWindow>();
+		Nested->SetNativeWindow(std::make_shared<FWindow>());
+		ASSERT_TRUE(Nested->SetContent(std::make_shared<MLabel>("Confirm")));
+		EXPECT_TRUE(App.AddModalWindow(Nested, {.OnTick = [&] {
+			App.TickModalWindow(Task);
+			EXPECT_EQ(Pumps, 1);
+			Nested->RequestDestroyWindow();
+		}}));
+		EXPECT_EQ(App.GetActiveModalWindow(), Task);
+		Task->RequestDestroyWindow();
+		App.FlushPendingWindowDestroys();
+		EXPECT_FALSE(App.GetActiveModalWindow());
+		EXPECT_TRUE(Original->HasFocus());
+		App.TickModalWindow(Task);
+		EXPECT_EQ(Pumps, 1);
+	}
+
+	TEST_F(FMonaModalTests, FailureVetoOwnerRetirementAndExitReleaseTheStack)
+	{
+		auto& App = Mona::FMonaApplication::Get();
+		auto Make = [] {
+			auto Window = std::make_shared<MWindow>();
+			Window->SetNativeWindow(std::make_shared<FWindow>());
+			Window->SetContent(std::make_shared<MLabel>("Modal"));
+			return Window;
+		};
+		Renderer->Fail = true;
+		EXPECT_FALSE(App.AddModalWindow(Make()));
+		EXPECT_EQ(App.GetWindows().size(), 1u);
+		EXPECT_TRUE(Original->HasFocus());
+		Renderer->Fail = false;
+		auto Failed = Make();
+		EXPECT_THROW(App.AddModalWindow(Failed, {.Parent = Owner, .OnTick = [] { throw 1; }}), int);
+		EXPECT_FALSE(App.GetActiveModalWindow());
+		EXPECT_TRUE(Original->HasFocus());
+		EXPECT_EQ(App.GetWindows().size(), 1u);
+		auto Dialog = Make();
+		int Ticks = 0;
+		int Attempts = 0;
+		Dialog->SetCloseRequestHandler([&] { ++Attempts; });
+		EXPECT_TRUE(App.AddModalWindow(Dialog, {.Parent = Owner, .OnTick = [&] {
+			App.OnWindowCloseRequested(Dialog->GetNativeWindow());
+			if (++Ticks >= 2) RequestEngineExit();
+		}}));
+		EXPECT_EQ(Attempts, 2);
+		EXPECT_FALSE(App.GetActiveModalWindow());
+		EXPECT_FALSE(App.CanAddModalWindow());
+		EXPECT_FALSE(Dialog->IsMounted());
+		GIsRequestingExit = false;
+		auto Last = Make();
+		EXPECT_TRUE(App.AddModalWindow(Last, {.Parent = Owner, .OnTick = [&] { Owner->RequestDestroyWindow(); }}));
+		EXPECT_TRUE(App.GetWindows().empty());
+		EXPECT_FALSE(App.GetActiveModalWindow());
+		EXPECT_FALSE(Last->IsMounted());
+	}
+}
+
 TEST(FMonaSurfaceTests, DesktopHitsAndCapturedDeliveryUseIndependentWindowGeometry)
 {
 	using namespace Durin;
@@ -4765,6 +4980,7 @@ TEST(FMonaSurfaceTests, DesktopHitsAndCapturedDeliveryUseIndependentWindowGeomet
 		float Scale = 1;
 		auto GetWindowPosition() const -> FIntPoint override { return Origin; }
 		auto GetWindowSize() const -> FIntPoint override { return {200, 120}; }
+		auto GetViewportSize() const -> FIntPoint override { return {400, 240}; }
 		auto GetDpiScale() const -> float override { return Scale; }
 		auto GetCursorPosition() const -> FVector2d override { return Cursor; }
 		auto IsVisible() const -> bool override { return Visible; }
@@ -4773,6 +4989,7 @@ TEST(FMonaSurfaceTests, DesktopHitsAndCapturedDeliveryUseIndependentWindowGeomet
 	struct FProbe final : MBox
 	{
 		FProbe() : MBox({200, 120}, 1) {}
+		auto SupportsKeyboardFocus() const -> bool override { return true; }
 		FMonaInput Last;
 		auto OnInput(const FMonaInput& Event) -> FMonaReply override
 		{
@@ -4833,10 +5050,18 @@ TEST(FMonaSurfaceTests, DesktopHitsAndCapturedDeliveryUseIndependentWindowGeomet
 	Input->OnWindowFocus(A, true);
 	Input->OnMouseMove(A, {10, 10});
 	EXPECT_TRUE(Left->IsHovered());
+#if defined(__APPLE__)
+	Left->RequestFocus();
+	Input->OnKeyDown(A, EKey::Z, EKeyModFlags::Super | EKeyModFlags::Shift, false);
+	EXPECT_EQ(Left->Last.Mods, EKeyModFlags::Control | EKeyModFlags::Shift);
+	Input->OnKeyUp(A, EKey::Z, EKeyModFlags::Super);
+	EXPECT_EQ(Left->Last.Mods, EKeyModFlags::Control);
+#endif
 	Input->OnMouseMove(A, {120, 20});
 	EXPECT_FALSE(Left->IsHovered());
 	EXPECT_TRUE(Right->IsHovered());
 	EXPECT_EQ(Right->Last.DesktopPosition, Overlap);
+	EXPECT_EQ(Right->Last.Geometry.SurfaceToPixels(Right->Last.Position), FVector2f(40, 40));
 #if defined(_WIN32)
 	EXPECT_EQ(Right->Last.GetLocalPosition(), FVector2f(10, 10));
 #else
@@ -5468,6 +5693,8 @@ TEST(FMonaControls, NumericDragUpdatesItsRangeEvenWhenTheLabelKeepsItsSize)
 {
 	using namespace Durin;
 	FMonaNumericStyle Style;
+	// Keep 22 and 23 the same width even when the system font uses proportional digits.
+	Style.Field.Label.Text.Family = "Courier New";
 	Style.Range = FMonaBrush::Solid(0xff345678, {0, 2});
 	auto Field = MNumericDrag::Create(22, 0, 100, {}, Style);
 	auto RangeWidth = [&](const auto& Paint) {
@@ -5536,6 +5763,21 @@ TEST(FMonaControls, ScrollingRepairsChangedRowCountsWithoutRecompilingStaticSibl
 	{
 		EXPECT_EQ(Next.BatchData.GetQuads()[I].Position, Full.BatchData.GetQuads()[I].Position);
 		EXPECT_EQ(Next.BatchData.GetQuads()[I].Color, Full.BatchData.GetQuads()[I].Color);
+	}
+}
+
+TEST(FMonaControls, TextSelectionConsumesClipboardShortcutsWithoutPlatformServices)
+{
+	using namespace Durin;
+	ASSERT_FALSE(IsApplicationCoreInitialized());
+	FMonaWidgetRoot Root;
+	auto Field = std::make_shared<MEditableText>("文本", MEditableText::FCommit{});
+	ASSERT_TRUE(Root.SetSurface({200, 40}, 1) && Root.SetContent(Field));
+	ASSERT_TRUE(Root.SetFocus(Field));
+	for (auto Key : {EKey::A, EKey::C, EKey::X, EKey::V})
+	{
+		ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, Key, 0, EKeyModFlags::Super}));
+		EXPECT_EQ(Field->GetDraft(), "文本");
 	}
 }
 

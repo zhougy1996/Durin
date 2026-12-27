@@ -1,30 +1,11 @@
 #include <gtest/gtest.h>
 
-#include "Workspace/LevelEditorUILayout.h"
-#include "Workspace/LevelEditorPresentationPolicy.h"
 #include "MonaImGui.h"
 #include "Runtime/MonaImGui/Private/Backend/ImGuiRHIDrawState.h"
 #include "Runtime/MonaImGui/Private/Backend/ImGuiRHIBufferCapacity.h"
 
 namespace Durin::LevelEditor
 {
-	TEST(FEditorUILayoutTests, SelectsResponsiveModeAtBoundaries)
-	{
-		EXPECT_EQ(ResolveEditorUILayout(-1.0f, 520.0f, 780.0f), EEditorUILayoutMode::Narrow);
-		EXPECT_EQ(ResolveEditorUILayout(519.0f, 520.0f, 780.0f), EEditorUILayoutMode::Narrow);
-		EXPECT_EQ(ResolveEditorUILayout(520.0f, 520.0f, 780.0f), EEditorUILayoutMode::Compact);
-		EXPECT_EQ(ResolveEditorUILayout(779.0f, 520.0f, 780.0f), EEditorUILayoutMode::Compact);
-		EXPECT_EQ(ResolveEditorUILayout(780.0f, 520.0f, 780.0f), EEditorUILayoutMode::Full);
-	}
-
-	TEST(FEditorUILayoutTests, AppliesViewportFirstPanelPolicy)
-	{
-		EXPECT_TRUE(IsLevelEditorPanelOpenByDefault(
-			ELevelEditorPanelRole::Persistent));
-		EXPECT_FALSE(IsLevelEditorPanelOpenByDefault(
-			ELevelEditorPanelRole::Optional));
-	}
-
 	TEST(FMonaImGuiStyleTests, ClampsScaleAndReturnsScaledMetrics)
 	{
 		ImGuiContext* Context = ImGui::CreateContext();

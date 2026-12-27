@@ -289,7 +289,6 @@ namespace Durin
 		auto Retain(TRefCountPtr<T>& Reference) -> T*;
 		template<typename T>
 		auto Retain(const std::shared_ptr<T>& Owner) -> void;
-		auto RetainBindings(FRHIShader* Shader, std::span<const FRHIShaderParameterResource> Parameters) -> void;
 		auto SelectQueue(FRHIQueueId Queue) -> IRHICommandContext&;
 		auto ExecuteBeginGPUSubmission(const FRHIGPUSubmissionDesc& Desc, ERHIPipeline Pipeline, ERHIPipeline Required) -> void;
 		auto ExecuteEndGPUSubmission(const FRHIGPUSyncPointRef& Signal, ERHIPipeline Pipeline) -> void;
@@ -299,9 +298,9 @@ namespace Durin
 		auto GetComputeContext() const -> IRHIComputeContext&;
 		auto GetQueueContext() -> IRHICommandContext&;
 		auto ResolveContext(ERHIPipeline Pipeline) -> IRHICommandContext&;
-		auto AttachStorage(IRHIComputeContext& Context) -> void;
+		auto AttachReplayResources(IRHIComputeContext& Context) -> void;
 
-		std::shared_ptr<FRHIReplayResources> StorageOwner;
+		std::shared_ptr<FRHIReplayResources> ReplayResources;
 		size_t* OpenTransitions = nullptr; // Bound only during serial replay.
 		IRHICommandContext* SubmissionContext = nullptr;
 		IRHICommandContext* GraphicsContextOverride = nullptr;
@@ -323,7 +322,8 @@ namespace Durin
 		std::shared_ptr<FPipelineState> ActiveComputePipeline;
 		FRHIParallelRenderPassRef ActiveRenderPass;
 		bool bRenderPassChild = false;
-		std::shared_ptr<void> ActiveGPUSubmissionLease;
+		struct FGPUSubmissionRecording;
+		std::unique_ptr<FGPUSubmissionRecording> ActiveGPUSubmission;
 		uint32 DiagnosticRegionDepth = 0;
 		std::vector<FRHIGPUTimingQuery*> ActiveGPUTimingQueries;
 		std::vector<std::shared_ptr<void>> ActiveGPUTimingReservations;

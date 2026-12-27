@@ -142,25 +142,50 @@ namespace Durin::ContentBrowser::Private
 		};
 	}
 
-	auto FContentBrowserPanel::MoveSelection() -> void
+	auto FContentBrowserPanel::ChooseDestination(bool Duplicate) -> void
 	{
-		if (!CanMutateContent() || !HostContext.ChooseMoveDirectory) return;
-		const auto Items = ContentBrowserQuery::CopySelection(Model.GetItems(), SelectionState.Selected);
-		if (Items.empty() || Items.size() != SelectionState.Selected.size()) return;
-		const auto Revision = Model.GetNavigationRevision();
-		const auto Lifetime = std::weak_ptr<void>(ExtensionLifetime);
-		const auto Chosen = HostContext.ChooseMoveDirectory(Model.GetCurrentPhysicalPath());
-		if (!Chosen || Lifetime.expired()) return;
-		const auto Destination = PhysicalToVirtualDirectory(*Chosen);
-		if (!CanWriteDirectory(*Chosen, Destination) || Model.GetNavigationRevision() != Revision
-			|| SelectionState.Selected.size() != Items.size() || std::ranges::any_of(Items, [&](const auto& Item) {
-				return !SelectionState.Selected.contains(Item.GetItemKey()) || !Item.CanMove(Destination);
-			}))
+		if (!CanMutateContent()) return;
+		auto Items = ContentBrowserQuery::CopySelection(Model.GetItems(), SelectionState.Selected);
+		if (Items.empty() || Items.size() != SelectionState.Selected.size() || (Duplicate && Items.size() != 1)) return;
+		auto Submit = [this, Current = ActionGuard(), Items = std::move(Items), Duplicate](
+			std::string Physical, std::string Destination) mutable {
+			if (!Current()) return;
+			if (!CanWriteDirectory(Physical, Destination))
+			{
+				SetError("The chosen folder is no longer available for writing.");
+				return;
+			}
+			if (!Duplicate)
+			{
+				if (!std::ranges::all_of(Items, [&](const auto& Item) { return Item.CanMove(Destination); }))
+					SetError("Cannot move this selection to the chosen directory.");
+				else MoveItems(std::move(Items), std::move(Destination));
+				return;
+			}
+			auto Sources = ResolveOperationItems(Items, HostContext);
+			if (Sources.size() != 1 || !Sources.front().CanDuplicate() || !CanMutateContent())
+			{
+				SetError("The selected asset is no longer available for duplication.");
+				return;
+			}
+			const auto& Source = Sources.front();
+			if (std::filesystem::path(Source.GetVirtualPath()).parent_path().generic_string() == WithoutSlash(Destination))
+			{
+				DuplicateItem(Source);
+				return;
+			}
+			std::string Error;
+			if (!Source.CanCopy(Destination, &Error) || !Source.Copy(Destination))
+				SetError(Error.empty() ? "Cannot duplicate this asset in the chosen folder." : Error);
+			else if (Current()) NavigateToPhysical(Physical);
+		};
+		if (!Retained.expired()) ShowDestinationPicker(Duplicate, std::move(Submit));
+		else if (HostContext.ChooseMoveDirectory)
 		{
-			SetError("Cannot move this selection to the chosen directory.");
-			return;
+			const auto Lifetime = std::weak_ptr<void>(ExtensionLifetime);
+			auto Chosen = HostContext.ChooseMoveDirectory(Model.GetCurrentPhysicalPath());
+			if (Chosen && !Lifetime.expired()) Submit(*Chosen, PhysicalToVirtualDirectory(*Chosen));
 		}
-		if (!MoveItems(Items, Destination)) SetError("Move failed. Check the destination and provider diagnostics.");
 	}
 
 	auto FContentBrowserPanel::BuildMenu(const FContentBrowserItem* Primary, std::string TreePath, EBrowserMenu Menu)
@@ -263,10 +288,12 @@ namespace Durin::ContentBrowser::Private
 					Edit, [this, Item] { FixUpRedirector(Item); });
 			}
 			Command(EBrowserCommand::Duplicate, "Duplicate", "Ctrl+D");
+			if (!Retained.expired() && Item.IsAsset() && !Item.IsRedirector())
+				Add("Duplicate To...", Edit && CanExecute(EBrowserCommand::Duplicate, &Item), [this] { ChooseDestination(true); });
 			Command(EBrowserCommand::Copy, "Copy", "Ctrl+C");
 			Command(EBrowserCommand::Paste, Folder ? "Paste Into Folder" : "Paste", "Ctrl+V");
 			Command(EBrowserCommand::Rename, "Rename", "F2");
-			Add("Move To...", Edit && HostContext.ChooseMoveDirectory && !SelectionState.Selected.empty(), [this] { MoveSelection(); });
+			Add("Move To...", Edit && (!Retained.expired() || HostContext.ChooseMoveDirectory) && !SelectionState.Selected.empty(), [this] { ChooseDestination(false); });
 			Command(EBrowserCommand::Delete, "Delete", "Delete");
 			Add("Name", true, [this, Item] { CopyToClipboard(Item.GetItemName()); }, {}, "Copy Details");
 			if (Path.IsValid()) Add("Object Path", true, [this, Item] { CopyToClipboard(Item.GetVirtualPath()); }, {}, "Copy Details");

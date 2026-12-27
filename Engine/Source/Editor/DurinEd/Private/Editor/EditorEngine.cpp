@@ -608,6 +608,11 @@ namespace Durin
 	auto DEditorEngine::Tick(float DeltaSeconds, bool bIdleMode) -> void
 	{
 		if (bShutdownRequested || !std::isfinite(DeltaSeconds) || DeltaSeconds < 0.0f) return;
+		if (GetStartupState() == EHostStartupState::Failed)
+		{
+			if (MainFrameModule) MainFrameModule->TickMainFrame(DeltaSeconds);
+			return;
+		}
 		if (!GetCapabilities().bTick) return;
 
 		FTickableEditorObject::TickObjects(*this, DeltaSeconds);

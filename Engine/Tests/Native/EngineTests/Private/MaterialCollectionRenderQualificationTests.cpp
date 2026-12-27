@@ -37,7 +37,7 @@ TEST(FMaterialCollectionRenderQualificationTests, RecordsStableWorldRenderViewBa
 	ASSERT_TRUE(FMountPaths::InitDefaultMountPoints());
 	ASSERT_TRUE(RefreshAssetRegistry());
 	FModuleManager::Get().LoadModule("RenderCore");
-	Durin::Testing::FScopedRenderingEnvironment Rendering(Durin::ERHIBackend::Vulkan);
+	Durin::Testing::FScopedRenderingEnvironment Rendering;
 	auto& Renderer = Rendering.GetRenderer();
 	{
 		FCollectionRenderMaterial Inputs;

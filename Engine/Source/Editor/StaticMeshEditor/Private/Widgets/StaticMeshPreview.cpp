@@ -76,20 +76,24 @@ namespace Durin::StaticMeshEditor
 			if (!Error.empty()) return Error;
 			(void)Mesh.RequestRenderDataAndResources();
 			const auto Status = Mesh.GetRenderResourceStatus();
-			const auto Bounds = Mesh.GetLOD0LocalBounds();
-			if (!Status.IsReady() || !Bounds)
-			{
+			auto Unavailable = [this](const char* Reason) {
 				if (CurrentMesh) PreviewMesh->SetStaticMesh(nullptr);
 				CurrentMesh = nullptr;
 				SetVisible(false);
-				if (Status.Readiness == EStaticMeshRenderResourceReadiness::Queued) return "Loading render resources...";
-				if (Status.Readiness == EStaticMeshRenderResourceReadiness::InvalidData) return "Invalid CPU geometry";
-				return "Render data unavailable";
+				return Reason;
+			};
+			if (!Status.IsReady())
+			{
+				if (Status.Readiness == EStaticMeshRenderResourceReadiness::Queued) return Unavailable("Loading render resources...");
+				if (Status.Readiness == EStaticMeshRenderResourceReadiness::InvalidData) return Unavailable("Invalid CPU geometry");
+				return Unavailable("Render data unavailable");
 			}
 			if (CurrentMesh != &Mesh || CurrentRevision != Status.Revision)
 			{
+				const auto Bounds = Mesh.GetLOD0LocalBounds();
+				if (!Bounds || !ViewportClient->GetController().FrameBounds(*Bounds))
+					return Unavailable("Invalid mesh bounds");
 				PreviewMesh->SetStaticMesh(&Mesh);
-				ViewportClient->GetController().FrameBounds(*Bounds);
 				CurrentMesh = &Mesh;
 				CurrentRevision = Status.Revision;
 			}

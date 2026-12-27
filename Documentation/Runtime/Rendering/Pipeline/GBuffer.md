@@ -253,9 +253,12 @@ Canceled, validate immutable argument fields and per-group capacity, then cache
 visible/culled counts for repeated readers. Pending or failed observation never
 reports a fabricated zero. A real zero-visible result is Ready with visible=0.
 
-`MetalSceneQualificationTests.GPUCullingPreservesAttachmentsCountsAndFallback`
-executes the headless scene fixture on Metal and Vulkan with inline/threaded
-replay. It compares final color, the three GBuffer attachments, SceneColor seed and sampled D32
+`SceneRenderQualificationTests` runs inline and threaded on macOS Metal
+and Windows Vulkan. `GraphStagesPreserveOutputAndDirectFallback` checks
+direct draws and, on unsupported devices, matching output with one
+unsupported view and zero indirect commands.
+`IndirectDrawsPreserveAttachmentsAndVisibilityCounts` requires indirect
+support and checks submitted draws and visibility counts. It compares final color, the three GBuffer attachments, SceneColor seed and sampled D32
 bits against direct rendering, including zero/partial/full visibility, two
 groups, boundary bounds, large origins, resize, pool reuse and failure recovery.
 Qualification reads depth through a compute-to-buffer byte copy because generic

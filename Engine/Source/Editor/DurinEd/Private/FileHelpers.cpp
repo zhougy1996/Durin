@@ -153,7 +153,8 @@ namespace Durin
 		const auto Packages = GetDirtyPackages(true, true);
 		if (Packages.empty()) return {};
 		std::unique_ptr<FAssetSaveBatch> Batch;
-		if (StartEditorSave(Packages, {.bCheckDirty = true, .bPromptToSave = true}, Batch) != PR_Success) return {};
+		if (StartEditorSave(Packages, {.bCheckDirty = true, .bPromptToSave = true, .bCanBeDeclined = false,
+			.Title = "Save All Packages", .Message = "Save changes to these packages?"}, Batch) != PR_Success) return {};
 		return Batch;
 	}
 

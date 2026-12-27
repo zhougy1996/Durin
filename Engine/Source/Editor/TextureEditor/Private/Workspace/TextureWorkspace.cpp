@@ -20,7 +20,7 @@ namespace Durin::TextureEditor
 		auto Command = [Weak = Owner](auto Execute) {
 			return [Weak, Execute] {
 				auto Self = Weak.lock();
-				if (!Self || !Self->IsEditorOpen() || Self->IsReadOnly() || !Self->FinishActivePropertyEdit(true)) return;
+				if (!Self || !Self->IsActiveEditor() || Self->IsReadOnly() || !Self->FinishActivePropertyEdit(true)) return;
 				if (auto* Texture = Self->GetActiveTexture())
 				{
 					Self->ErrorMessage.clear();

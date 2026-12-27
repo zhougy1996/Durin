@@ -348,7 +348,8 @@ editor's tool subsystem. Initialization stays lazy unless `DURIN_PYTHON_SCRIPT`
 selects a trusted startup file. The subsystem submits that file once without a
 MainFrame or panel, and the ordinary script pump executes it after editor
 startup. The module retains its job identifier, selected path and admission
-error for presentation. Window > Python Scripts can also request a lazy
+error for presentation. Tools → Python Scripts and the Editor Tools Window menu
+share one MainFrame command and native Mona tool window. Run requests a lazy
 runtime/session for its explicitly selected editor.
 MainFrame's Python presenter owns a scoped Content Browser context action for
 one ordinary `.py` file (case-insensitive extension). It declares content mutation
@@ -360,13 +361,15 @@ the displayed/cancellable job. Scoped unregistration rejects retained action
 identities after presenter retirement. A newly created presenter observes the module's startup submission, including
 its admission failure, rather than submitting the file again. Recreating or
 closing the panel does not restart the job or stop its session.
-MainFrame polls panel job snapshots from `TickMainFrame` after the script pump,
-independently of panel visibility or rendering; terminal output and errors also
-reach the Console log. Long scripts block panel interaction;
+MainFrame polls active jobs from `TickMainFrame` after the script pump even
+while the window is closed. The presenter keeps the path and terminal snapshot,
+logs completion once and releases the widget bindings on close. Detached controls
+cannot submit or cancel jobs. The window virtualizes output rows and copies
+the captured output and exception details from the snapshot. Long scripts block panel interaction;
 external detached cancellation remains available. Editor subsystem deinitialization closes the Python session and stops its
 runtime before tool-service retirement; module shutdown unregisters and
-reconciles the subsystem and repeats the idempotent Stop. The MainFrame only
-owns the presenter and its browser action.
+reconciles the subsystem and repeats the idempotent Stop. MainFrame owns the window, presenter
+and scoped browser action.
 
 EnsureRuntime registers the ordinary `editor.python` submit/status/cancel
 Toolset. Submission remains an ordinary GameThread provider operation. During the

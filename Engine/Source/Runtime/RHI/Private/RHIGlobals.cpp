@@ -56,13 +56,21 @@ namespace Durin
 
 		auto CreateDynamicRHI() -> FDynamicRHI*
 		{
-			const auto Backend = ResolveRHIBackend(std::getenv("DURIN_RHI_BACKEND"));
-			if (!Backend) ExitOnStartupFailure("RHI", "Invalid DURIN_RHI_BACKEND.");
-#if !defined(__APPLE__)
-			if (*Backend == ERHIBackend::Metal)
-				ExitOnStartupFailure("RHI", "MetalRHI requires macOS on Apple Silicon.");
+#if defined(__APPLE__)
+			constexpr auto Backend = ERHIBackend::Metal;
+			constexpr auto Name = "metal";
+			constexpr auto ModuleName = "MetalRHI";
+#elif defined(_WIN64)
+			constexpr auto Backend = ERHIBackend::Vulkan;
+			constexpr auto Name = "vulkan";
+			constexpr auto ModuleName = "VulkanRHI";
 #endif
-			const char* ModuleName = *Backend == ERHIBackend::Metal ? "MetalRHI" : "VulkanRHI";
+			if (const char* Requested = std::getenv("DURIN_RHI_BACKEND");
+				Requested && std::string_view(Requested) != Name)
+			{
+				ExitOnStartupFailure("RHI", std::format(
+					"Unsupported DURIN_RHI_BACKEND '{}'. This platform requires '{}'.", Requested, Name).c_str());
+			}
 			auto* Module = FModuleManager::LoadModule<IDynamicRHIModule>(ModuleName);
 			if (!Module)
 				ExitOnStartupFailure("RHI", std::format("Failed to load {}.", ModuleName).c_str());
@@ -135,26 +143,6 @@ namespace Durin
 				Mode);
 		}
 		return ERHIExecutionMode::Threaded;
-	}
-
-	auto ResolveRHIBackend(const char* ConfiguredBackend)
-		-> std::optional<ERHIBackend>
-	{
-		if (!ConfiguredBackend)
-		{
-#if defined(__APPLE__)
-			return ERHIBackend::Metal;
-#else
-			return ERHIBackend::Vulkan;
-#endif
-		}
-		const std::string_view Name(ConfiguredBackend);
-		if (Name == "vulkan") return ERHIBackend::Vulkan;
-		if (Name == "metal") return ERHIBackend::Metal;
-		DURIN_ERROR(
-			"Invalid DURIN_RHI_BACKEND value '{}'; expected 'vulkan' or 'metal'.",
-			Name);
-		return std::nullopt;
 	}
 
 	auto GetActiveRHIBackend() -> std::optional<ERHIBackend>

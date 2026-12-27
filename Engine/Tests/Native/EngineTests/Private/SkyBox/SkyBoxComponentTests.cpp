@@ -1,5 +1,5 @@
 #include "EngineTestEnvironment.h"
-#include "AssetSceneVulkanTest.h"
+#include "AssetSceneTest.h"
 #include "DObject/Package.h"
 #include "Texture/TextureCube.h"
 #include "Asset/Load.h"
@@ -13,7 +13,7 @@
 #include "Engine/Level.h"
 #include "Components/SkyLightComponent.h"
 
-using FSkyBoxSceneVulkanTests = Durin::Testing::FAssetSceneVulkanTest;
+using FSkyBoxSceneTests = Durin::Testing::FAssetSceneTest;
 
 TEST(FSkyLightTests, DuplicatePreservesSourceIdentityAndIntensityRejectsNonfiniteInput)
 {
@@ -40,7 +40,7 @@ TEST(FSkyLightTests, DuplicatePreservesSourceIdentityAndIntensityRejectsNonfinit
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 }
 
-TEST_F(FSkyBoxSceneVulkanTests, SelectsDeterministicallyAndRetiresExactSnapshots)
+TEST_F(FSkyBoxSceneTests, SelectsDeterministicallyAndRetiresExactSnapshots)
 {
 	FSkyBoxTestEngine Engine;
 	Durin::Testing::FEngineTestEnvironment EngineEnv(&Engine);

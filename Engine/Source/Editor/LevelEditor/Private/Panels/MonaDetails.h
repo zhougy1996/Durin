@@ -15,19 +15,19 @@ namespace Durin
 namespace Durin::LevelEditor
 {
 	class ILevelEditor;
+	struct FLevelEditorContext;
 
 	// Lives with the level toolkit. Widget callbacks only borrow the current binding.
 	class FMonaDetails final : public std::enable_shared_from_this<FMonaDetails>
 	{
 	public:
-		FMonaDetails(ILevelEditor& InEditor, FDetailsProjection InLayout, std::function<bool()> InPrepare, const FEditorHistoryCommands& InCommands,
+		FMonaDetails(ILevelEditor& InEditor, FLevelEditorContext& InContext, FDetailsProjection InLayout, std::function<bool()> InPrepare, const FEditorHistoryCommands& InCommands,
 			PropertyEditor::FReferenceActions InActions = {})
-			: Editor(InEditor), Layout(InLayout), Prepare(std::move(InPrepare)), Commands(InCommands), Actions(std::move(InActions)) {}
+			: Editor(InEditor), Context(InContext), Layout(InLayout), Prepare(std::move(InPrepare)), Commands(InCommands), Actions(std::move(InActions)) {}
 		~FMonaDetails();
 		auto IsOpen() const -> bool { return View != nullptr; }
 		auto Content(DTransactor& History) -> std::shared_ptr<MWidget>;
 		auto Focus() -> void;
-		auto Open(DTransactor& History, std::function<bool()> Activate) -> void;
 		auto Attach(const std::shared_ptr<MWindow>& Panel, DTransactor& History) -> void;
 		auto Refresh() -> void;
 		auto Settle(bool bCommit) -> bool;
@@ -40,6 +40,7 @@ namespace Durin::LevelEditor
 		auto IsHeaderCurrent() -> bool;
 		auto BuildHeader(const std::shared_ptr<MVerticalBox>& Header) -> FDetailsViewHeader;
 		ILevelEditor& Editor;
+		FLevelEditorContext& Context;
 		FDetailsProjection Layout;
 		std::shared_ptr<IMonaDetailsView> View;
 		std::weak_ptr<MVerticalBox> CurrentHeader;
@@ -55,6 +56,7 @@ namespace Durin::LevelEditor
 			FName Name;
 		};
 		std::vector<FComponentOption> Components;
+		TObjectKey<DActorComponent> Renaming;
 		DetailsPanelTargeting::FComponentRevision ComponentRevision;
 		std::string ActorLabel;
 	};

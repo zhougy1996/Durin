@@ -17,7 +17,6 @@
 
 #include "DObject/Class.h"
 #include "DObject/Archive.h"
-#include "DObject/CanonicalMapKey.h"
 #include "DObject/DObjectArray.h"
 #include "DObject/DObjectGlobals.h"
 #include "DObject/Object.h"
@@ -45,161 +44,6 @@ namespace Durin::AssetPrivate
 			for (auto* Object : GDObjectArray.GetObjectsWithOuter(Outer, Scope))
 				if (Object->GetName() == Name) return Object;
 			return nullptr;
-		}
-
-		// Scan validated tags without constructing paths or resolving names for ordinary values.
-		auto HasNestedReplacement(const ObjectPackage::FSerializedValue& Value) -> bool
-		{
-			return std::ranges::any_of(Value.Properties, [](const auto& Tag)
-			{
-				return Tag.Provenance == ObjectPackage::EPropertyProvenance::Forced || HasNestedReplacement(Tag.Value);
-			})
-				|| std::ranges::any_of(Value.Elements, HasNestedReplacement);
-		}
-
-		auto RestoreNestedReplacements(FPackageLoadContext& Load, ObjectPackage::FPropertyTypeName Type,
-			const ObjectPackage::FSerializedValue& Value,
-			FAuthoredOverridePath& Path,
-			std::vector<FAuthoredOverrideEntry>& Entries) -> void
-		{
-			if (Load.IsError()) return;
-			using K = ObjectPackage::EValueKind;
-			if (!HasNestedReplacement(Value)) return;
-			if (Type.GetKind() == K::Struct)
-			{
-				for (const auto& Tag : Value.Properties)
-				{
-					const auto Route = LinkerSchema::ResolveTag(Tag).Route;
-					if (Route != EPropertyLoadRoute::Current) continue;
-					Path.push_back(FAuthoredOverridePathToken::Field(FName(Tag.DeclaringType), FName(Tag.FieldName)));
-					if (Tag.Provenance == ObjectPackage::EPropertyProvenance::Forced)
-						Entries.push_back({Path, EAuthoredOverrideProvenance::Forced});
-					else RestoreNestedReplacements(Load, Tag.Type, Tag.Value, Path,
-						Entries);
-					Path.pop_back();
-					if (Load.IsError()) return;
-				}
-			}
-			else if (Type.GetKind() == K::FixedArray || Type.GetKind() == K::Array)
-			{
-				for (size_t Index = 0; Index < Value.Elements.size(); ++Index)
-				{
-					Path.push_back(Type.GetKind() == K::FixedArray
-						? FAuthoredOverridePathToken::FixedArrayElement(Index)
-						: FAuthoredOverridePathToken::ArrayElement(Index));
-					RestoreNestedReplacements(Load, Type.GetParameter(0), Value.Elements[Index], Path,
-						Entries);
-					Path.pop_back();
-					if (Load.IsError()) return;
-				}
-			}
-			else if (Type.GetKind() == K::Map)
-			{
-				if (Value.Elements.size() % 2 != 0)
-					return Load.Fail(UnifiedError::FError{PackageReadErrors::CorruptFile, "Map ledger has an incomplete entry."});
-				for (size_t Index = 0; Index < Value.Elements.size(); Index += 2)
-				{
-					FByteBuffer Token;
-					if (const auto Result = ObjectPackage::BuildCanonicalMapKeyToken(
-						Type.GetParameter(0), Value.Elements[Index], Token); !Result)
-						return Load.Fail(UnifiedError::FError{PackageReadErrors::CorruptFile, ObjectPackage::ToString(Result.error())});
-					Path.push_back(FAuthoredOverridePathToken::MapValue(std::move(Token)));
-					RestoreNestedReplacements(Load, Type.GetParameter(1), Value.Elements[Index + 1], Path,
-						Entries);
-					Path.pop_back();
-					if (Load.IsError()) return;
-				}
-			}
-			return;
-		}
-
-		auto GatherLiveValueDependencies(FPackageLoadContext& Load, ObjectPackage::FPropertyTypeName Type,
-			const ObjectPackage::FSerializedValue& Value, const ObjectPackage::FLinkerTables& Linker,
-			std::vector<FPackagePath>& Dependencies, uint64& DiscardedFields) -> void
-		{
-			if (Load.IsError()) return;
-			using K = ObjectPackage::EValueKind;
-			if (Type.GetKind() == K::Struct)
-			{
-				if (!FindStructByQualifiedName(FName(Type.GetQualifiedName())))
-					return Load.Fail(UnifiedError::FError{Durin::AssetLoadErrors::UnsupportedProperty, "Serialized struct is unavailable or has an invalid schema."});
-				for (const auto& Tag : Value.Properties)
-				{
-					const auto Route = LinkerSchema::ResolveTag(Tag).Route;
-					if (Route == EPropertyLoadRoute::Removed) { ++DiscardedFields; continue; }
-					if (Route == EPropertyLoadRoute::Incompatible)
-						return Load.Fail(UnifiedError::FError{Durin::AssetLoadErrors::UnsupportedProperty, std::format("Serialized struct field {}::{} is incompatible with the live schema.",
-								Tag.DeclaringType, Tag.FieldName)});
-					GatherLiveValueDependencies(Load, Tag.Type, Tag.Value, Linker,
-						Dependencies, DiscardedFields);
-					if (Load.IsError()) return;
-				}
-			}
-			else if (Type.GetKind() == K::Array || Type.GetKind() == K::FixedArray)
-			{
-				for (const auto& Element : Value.Elements)
-				{
-					GatherLiveValueDependencies(Load, Type.GetParameter(0), Element, Linker,
-						Dependencies, DiscardedFields);
-					if (Load.IsError()) return;
-				}
-			}
-			else if (Type.GetKind() == K::Map)
-			{
-				for (size_t Index = 0; Index < Value.Elements.size(); ++Index)
-				{
-					GatherLiveValueDependencies(Load, Type.GetParameters()[Index % 2], Value.Elements[Index], Linker,
-						Dependencies, DiscardedFields);
-					if (Load.IsError()) return;
-				}
-			}
-			else if (Type.GetKind() == K::HardReference && Value.Reference.IsImport())
-			{
-				const ObjectPackage::FPackageImport* Import = nullptr;
-				if (!Linker.TryGetImport(Value.Reference, Import) || !Import)
-					return Load.Fail(UnifiedError::FError{Durin::PackageReadErrors::CorruptFile, "Hard-reference import is invalid."});
-				Dependencies.push_back(Import->ObjectPath.GetPackagePath());
-			}
-			return;
-		}
-
-		auto GatherNestedDeprecatedRouteEvidence(
-			ObjectPackage::FPropertyTypeName Type,
-			const ObjectPackage::FSerializedValue& Value,
-			const FPackagePath& PackagePath,
-			std::string_view ObjectPath, uint64& Count, std::vector<FAssetDeprecatedRouteEvidence>* Out) -> void
-		{
-			using K = ObjectPackage::EValueKind;
-			if (Type.GetKind() == K::Struct)
-			{
-				for (const auto& Tag : Value.Properties)
-				{
-					const auto Binding = LinkerSchema::ResolveTag(Tag);
-					if (Binding.Route == EPropertyLoadRoute::Removed) continue;
-					if (Binding.Route == EPropertyLoadRoute::Deprecated)
-					{
-						++Count;
-						if (Out) Out->push_back({
-							.PackagePath = PackagePath, .ObjectPath = std::string(ObjectPath),
-							.DeclaringType = Tag.DeclaringType, .StoredFieldName = Tag.FieldName,
-							.DeprecatedPropertyName = Binding.Property->NamePrivate.ToString()});
-					}
-					else GatherNestedDeprecatedRouteEvidence(Tag.Type, Tag.Value,
-						PackagePath, ObjectPath, Count, Out);
-				}
-			}
-			else if (Type.GetKind() == K::FixedArray || Type.GetKind() == K::Array)
-			{
-				for (const auto& Element : Value.Elements)
-					GatherNestedDeprecatedRouteEvidence(Type.GetParameter(0), Element,
-						PackagePath, ObjectPath, Count, Out);
-			}
-			else if (Type.GetKind() == K::Map)
-			{
-				for (size_t Index = 1; Index < Value.Elements.size(); Index += 2)
-					GatherNestedDeprecatedRouteEvidence(Type.GetParameter(1), Value.Elements[Index],
-						PackagePath, ObjectPath, Count, Out);
-			}
 		}
 
 		struct FExportView
@@ -247,6 +91,16 @@ namespace Durin::AssetPrivate
 			{
 				if (GetActiveAssetLoadAudit()) Details.emplace();
 			}
+			auto RecordDeprecated(const FPackagePath& Package, const std::string& ObjectPath,
+				const ObjectPackage::FPropertyTag& Tag, FName Property) -> void
+			{
+				++DeprecatedFieldRouteCount;
+				if (Details) Details->DeprecatedRouteEvidence.push_back({
+					.PackagePath = Package, .ObjectPath = ObjectPath,
+					.DeclaringType = Tag.DeclaringType, .StoredFieldName = Tag.FieldName,
+					.DeprecatedPropertyName = Property.ToString()});
+			}
+
 			auto TransferAudit() -> void
 			{
 				if (auto* Audit = GetActiveAssetLoadAudit(); Audit && Details)
@@ -281,6 +135,8 @@ namespace Durin::AssetPrivate
 			auto operator=(const FPackageLinkerLoader&) -> FPackageLinkerLoader& = delete;
 			~FPackageLinkerLoader() { DetachExports(); }
 
+			auto InspectValue(ObjectPackage::FPropertyTypeName Type, const ObjectPackage::FSerializedValue& Value,
+				const std::string* EvidencePath) -> void;
 			auto InitializePreload(const FLinkerLoadOptions& Options, FPackageLoadBindings InBindings) -> void;
 			auto DetachExports() -> void;
 			auto Preload(DObject* Object) -> void { PreloadPackageObject(Load, Object); }
@@ -303,6 +159,71 @@ namespace Durin::AssetPrivate
 			FArchiveState Context;
 			std::function<bool()> IsCancelled;
 		};
+
+		// Authored dependencies must be admitted before construction. Migration evidence
+		// follows the same walk, stopping at a deprecated field or a Map key.
+		auto FPackageLinkerLoader::InspectValue(ObjectPackage::FPropertyTypeName Type,
+			const ObjectPackage::FSerializedValue& Value, const std::string* EvidencePath) -> void
+		{
+			using K = ObjectPackage::EValueKind;
+			switch (Type.GetKind())
+			{
+			case K::Struct:
+				if (!Context.bCooking && !FindStructByQualifiedName(FName(Type.GetQualifiedName())))
+					return Load.Fail(UnifiedError::FError{AssetLoadErrors::UnsupportedProperty, "Serialized struct is unavailable or has an invalid schema."});
+				for (const auto& Tag : Value.Properties)
+				{
+					const auto Binding = Load.Schema.Resolve(Tag);
+					if (Binding.Route == EPropertyLoadRoute::Removed)
+					{
+						if (!Context.bCooking) ++Load.DiscardedFieldCount;
+						continue;
+					}
+					if (!Context.bCooking && Binding.Route == EPropertyLoadRoute::Incompatible)
+						return Load.Fail(UnifiedError::FError{AssetLoadErrors::UnsupportedProperty,
+							std::format("Serialized struct field {}::{} is incompatible with the live schema.", Tag.DeclaringType, Tag.FieldName)});
+					const bool bDeprecated = Binding.Route == EPropertyLoadRoute::Deprecated;
+					if (bDeprecated && EvidencePath)
+						Compatibility.RecordDeprecated(Linker.Metadata.PackagePath, *EvidencePath, Tag, Binding.Property->NamePrivate);
+					if (!Context.bCooking || !bDeprecated)
+						InspectValue(Tag.Type, Tag.Value, bDeprecated ? nullptr : EvidencePath);
+					if (Load.IsError()) return;
+				}
+				break;
+			case K::Array:
+			case K::FixedArray:
+			case K::Map:
+			{
+				const auto Parameters = Type.GetParameters();
+				const size_t Arity = Parameters.size();
+				for (size_t Side = 0; Side < Arity; ++Side)
+				{
+					const auto Child = Parameters[Side];
+					const auto Kind = Child.GetKind();
+					const auto* Path = Arity == 2 && Side == 0 ? nullptr : EvidencePath;
+					if (Context.bCooking && !Path) continue;
+					if (Kind != K::Struct && Kind != K::Array && Kind != K::FixedArray && Kind != K::Map
+						&& (Context.bCooking || Kind != K::HardReference)) continue;
+					for (size_t Index = Side; Index < Value.Elements.size(); Index += Arity)
+					{
+						InspectValue(Child, Value.Elements[Index], Path);
+						if (Load.IsError()) return;
+					}
+				}
+				break;
+			}
+			case K::HardReference:
+				if (!Context.bCooking && Value.Reference.IsImport())
+				{
+					const ObjectPackage::FPackageImport* Import = nullptr;
+					if (!Linker.TryGetImport(Value.Reference, Import) || !Import)
+						return Load.Fail(UnifiedError::FError{PackageReadErrors::CorruptFile, "Hard-reference import is invalid."});
+					LiveDependencies.push_back(Import->ObjectPath.GetPackagePath());
+				}
+				break;
+			default: break;
+			}
+		}
 
 		auto ValidateLinker(FPackageLinkerLoader& Application, const FLinkerLoadOptions& Options) -> void
 		{
@@ -349,7 +270,9 @@ namespace Durin::AssetPrivate
 					if (auto* RequiredClass = FindClassByQualifiedName(FName(Name)))
 						MissingVersions.emplace_back(RequiredClass, Definition);
 			}
-			uint64 DiscardedFields = 0;
+			Application.Context.bCooking = Options.bCooked;
+			Application.Context.bFilterEditorOnly = Options.bCooked;
+			Application.Context.Target = Options.Target;
 			auto& LiveDependencies = Application.LiveDependencies;
 			bool bHasWorld = false;
 			for (FExportView& Object : Exports)
@@ -372,7 +295,7 @@ namespace Durin::AssetPrivate
 								Object.Export->ClassName, Version.Name, Version.Guid.ToString(), Version.CurrentVersion)}, Object.Path);
 				for (const ObjectPackage::FPropertyTag& Property : Object.Export->Properties)
 				{
-					DClass* DeclaringClass = FindClassByQualifiedName(FName(Property.DeclaringType));
+					auto* DeclaringClass = Load.Schema.FindOwner(FName(Property.DeclaringType));
 					bool bDeclaringClassMatches = false;
 					for (DClass* Ancestor = Class; Ancestor; Ancestor = Ancestor->GetSuperClass())
 						if (Ancestor == DeclaringClass)
@@ -380,7 +303,7 @@ namespace Durin::AssetPrivate
 							bDeclaringClassMatches = true;
 							break;
 						}
-					const auto Binding = LinkerSchema::ResolveTag(Property);
+					const auto Binding = Load.Schema.Resolve(Property);
 					if (!Options.bCooked && bDeclaringClassMatches && Binding.Route == EPropertyLoadRoute::Removed)
 					{
 						// A custom serializer can still consume the field during preload.
@@ -396,11 +319,10 @@ namespace Durin::AssetPrivate
 						return Load.Fail(UnifiedError::FError{Durin::AssetLoadErrors::UnsupportedProperty, std::format("Serialized field {}::{} is incompatible with the live schema.",
 								Property.DeclaringType, Property.FieldName)}, Object.Path);
 					}
-					if (!Options.bCooked)
-					{
-						GatherLiveValueDependencies(Load, Property.Type, Property.Value, Linker, LiveDependencies, DiscardedFields);
-						if (Load.IsError()) return;
-					}
+					if (!Options.bCooked && Binding.Route == EPropertyLoadRoute::Deprecated)
+						Application.Compatibility.RecordDeprecated(Linker.Metadata.PackagePath, Object.Path, Property, Binding.Property->NamePrivate);
+					Application.InspectValue(Property.Type, Property.Value, &Object.Path);
+					if (Load.IsError()) return;
 				}
 			}
 			if (bHasWorld != EnumHasAnyFlags(Linker.Metadata.Summary.PackageFlags, EPackageFlags::ContainsMap))
@@ -411,9 +333,6 @@ namespace Durin::AssetPrivate
 			{
 				return Load.Fail(UnifiedError::FError{Durin::AssetLoadErrors::InvalidObjectGraph, "Package has no object exports."});
 			}
-
-			Load.DiscardedFieldCount = DiscardedFields;
-			return;
 		}
 
 		auto CreateLinkerSkeleton(FPackageLinkerLoader& Application, std::vector<TStrongObjectPtr<DObject>>& Pins) -> void
@@ -480,8 +399,6 @@ namespace Durin::AssetPrivate
 			if (GIsGameThreadIdInitialized) CheckGameThread();
 			if (Load.IsError()) return;
 			const auto& PackagePath = Linker.Metadata.PackagePath;
-			uint64 PropertyCount = 0;
-			for (const auto& Export : Exports) PropertyCount += Export.Export->Properties.size();
 			if (!Options.bCooked)
 			{
 				FScopedObjectLoadPhase DefaultsTiming(PackagePath, EObjectLoadPhase::InitDefaults, Objects.size());
@@ -527,8 +444,6 @@ namespace Durin::AssetPrivate
 				}
 			}
 			{
-				FScopedObjectLoadPhase MetadataTiming(PackagePath, EObjectLoadPhase::RestoreEditorState);
-				{
 				FScopedObjectLoadPhase VersionsTiming(PackagePath, EObjectLoadPhase::RestoreCustomVersions, Objects.size());
 				std::vector<std::pair<FGuid, int32>> LoadedCustomVersions;
 				for (const ObjectPackage::FCustomVersion& Version : Linker.Metadata.CustomVersions)
@@ -537,22 +452,8 @@ namespace Durin::AssetPrivate
 				}
 				for (DObject* Object : Objects)
 					if (!IsExisting(Object)) Object->SetLoadedCustomVersions(LoadedCustomVersions);
-				}
-				FScopedObjectLoadPhase CompatibilityTiming(PackagePath, EObjectLoadPhase::CollectCompatibilityEvidence, Objects.size(), PropertyCount);
-				for (size_t ObjectIndex = 0; ObjectIndex < Exports.size(); ++ObjectIndex)
-					for (const auto& Property : Exports[ObjectIndex].Export->Properties)
-					{
-						if (!Options.bCooked && LinkerSchema::ResolveTag(Property).Route == EPropertyLoadRoute::Removed) continue;
-						GatherNestedDeprecatedRouteEvidence(Property.Type, Property.Value,
-							PackagePath, Exports[ObjectIndex].Path,
-							Compatibility.DeprecatedFieldRouteCount,
-							Compatibility.Details ? &Compatibility.Details->DeprecatedRouteEvidence : nullptr);
-					}
 			}
 			Bindings = std::move(InBindings);
-			Context.bCooking = Options.bCooked;
-			Context.bFilterEditorOnly = Options.bCooked;
-			Context.Target = Options.Target;
 			for (size_t Index = 0; Index < Objects.size(); ++Index)
 			{
 				Exports[Index].bNeedsLoad = !IsExisting(Objects[Index]);
@@ -592,60 +493,17 @@ namespace Durin::AssetPrivate
 		auto FPackageLinkerLoader::RestoreOverrides(size_t ObjectIndex, std::unique_ptr<FOverriddenPropertyRestoreContext> Restoration) -> void
 		{
 			const auto& PackagePath = Linker.Metadata.PackagePath;
-			const bool bFastRestoration = Restoration && Restoration->IsEligible();
-			FScopedObjectLoadPhase EditorTiming(PackagePath, EObjectLoadPhase::RestoreEditorState, 1, Exports[ObjectIndex].Export->Properties.size());
-			std::optional<FScopedObjectLoadPhase> LedgerTiming(std::in_place, PackagePath, EObjectLoadPhase::BuildOverrideLedger, 1, Exports[ObjectIndex].Export->Properties.size());
-			std::vector<FAuthoredOverrideEntry> LedgerEntries;
-			std::vector<FName> LoadedDeprecatedProperties;
-			for (const auto& Property : Exports[ObjectIndex].Export->Properties)
-			{
-				const auto Binding = LinkerSchema::ResolveTag(Property);
-				if (Binding.Route == EPropertyLoadRoute::Removed) continue;
-				if (IsCancelled && IsCancelled())
-					return Load.Fail(UnifiedError::FError{AssetLoadErrors::Cancelled, "Package graph preparation cancelled."});
-				if (Binding.Route == EPropertyLoadRoute::Deprecated)
-				{
-					LoadedDeprecatedProperties.push_back(Binding.Property->NamePrivate);
-					++Compatibility.DeprecatedFieldRouteCount;
-					if (Compatibility.Details) Compatibility.Details->DeprecatedRouteEvidence.push_back({
-						.PackagePath = PackagePath,
-						.ObjectPath = Exports[ObjectIndex].Path,
-						.DeclaringType = Property.DeclaringType,
-						.StoredFieldName = Property.FieldName,
-						.DeprecatedPropertyName = Binding.Property->NamePrivate.ToString()});
-					continue;
-				}
-				// Native tags carry complete values, even when older writers
-				// marked them Forced. Only reflected bindings own override state.
-				if (bFastRestoration || Binding.Route != EPropertyLoadRoute::Current) continue;
-				if (Property.Provenance != ObjectPackage::EPropertyProvenance::Forced
-					&& !HasNestedReplacement(Property.Value)) continue;
-				FAuthoredOverridePath Path{FAuthoredOverridePathToken::Field(
-					FName(Property.DeclaringType), FName(Property.FieldName))};
-				if (Property.Provenance == ObjectPackage::EPropertyProvenance::Forced)
-					LedgerEntries.push_back({Path, EAuthoredOverrideProvenance::Forced});
-				else RestoreNestedReplacements(Load, Property.Type, Property.Value, Path, LedgerEntries);
-				if (Load.IsError()) return;
-			}
-			LedgerTiming.reset();
-			FScopedObjectLoadPhase ApplyLedgerTiming(PackagePath, EObjectLoadPhase::ApplyOverrideLedger, 1, bFastRestoration ? Restoration->GetCandidateCount() : LedgerEntries.size());
-			Objects[ObjectIndex]->SetLoadedDeprecatedProperties(LoadedDeprecatedProperties);
+			const auto& Export = Exports[ObjectIndex];
+			if (IsCancelled && IsCancelled())
+				return Load.Fail(UnifiedError::FError{AssetLoadErrors::Cancelled, "Package graph preparation cancelled."}, Export.Path);
+			FScopedObjectLoadPhase EditorTiming(PackagePath, EObjectLoadPhase::RestoreEditorState, 1, Export.Export->Properties.size());
+			FScopedObjectLoadPhase ApplyLedgerTiming(PackagePath, EObjectLoadPhase::ApplyOverrideLedger, 1,
+				Restoration ? Restoration->GetCandidateCount() : 0);
 			FAuthoredOverrideDiagnostic LedgerDiagnostic;
-			uint64 PathVisits = 0;
 			const auto Reason = Restoration ? Restoration->GetFallbackReason() : EOverrideRestoreFallbackReason::ArchiveFailure;
-			bool bRestored = false;
-			if (bFastRestoration)
-			{
-				if (FObjectLoadTimingSession::IsActive()) PathVisits = Restoration->GetPathVisits();
-				bRestored = FOverridableManager::RestoreOverriddenPropertyOperation(std::move(Restoration), &LedgerDiagnostic);
-			}
-			else
-			{
-				if (FObjectLoadTimingSession::IsActive())
-					for (const auto& Entry : LedgerEntries) PathVisits += Entry.Path.size();
-				bRestored = FOverridableManager::RestoreOverriddenPropertyOperation(*Objects[ObjectIndex], LedgerEntries, &LedgerDiagnostic);
-			}
-			FObjectLoadTimingSession::RecordOverrideRestoration(PackagePath, bFastRestoration, Reason, PathVisits);
+			const auto PathVisits = Restoration && FObjectLoadTimingSession::IsActive() ? Restoration->GetPathVisits() : 0;
+			const bool bRestored = FOverridableManager::RestoreOverriddenPropertyOperation(std::move(Restoration), &LedgerDiagnostic);
+			FObjectLoadTimingSession::RecordOverrideRestoration(PackagePath, Reason == EOverrideRestoreFallbackReason::None, Reason, PathVisits);
 			if (!bRestored)
 			{
 				return Load.Fail(UnifiedError::FError{Durin::PackageReadErrors::CorruptFile, "Could not restore authored intent."}, LedgerDiagnostic.LogicalPath);
@@ -656,7 +514,8 @@ namespace Durin::AssetPrivate
 		auto PreloadLinkerExports(FPackageLinkerLoader& Loader) -> void
 		{
 			uint64 PropertyCount = 0;
-			for (const auto& Export : Loader.Exports) PropertyCount += Export.Export->Properties.size();
+			if (FObjectLoadTimingSession::IsActive())
+				for (const auto& Export : Loader.Exports) PropertyCount += Export.Export->Properties.size();
 			FScopedObjectLoadPhase Phase(Loader.Linker.Metadata.PackagePath, EObjectLoadPhase::Preload, Loader.Objects.size(), PropertyCount);
 			for (DObject* Object : Loader.Objects)
 			{

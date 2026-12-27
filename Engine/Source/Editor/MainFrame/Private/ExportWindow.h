@@ -1,20 +1,43 @@
 #pragma once
+
 #include "CoreMinimal.h"
-namespace Durin { class DAssetEditorSubsystem; }
-namespace Durin::MainFrame {
-    class FExportWindow {
-    public:
-        ~FExportWindow();
-        void Stop();
-        void Draw(bool& Open, DAssetEditorSubsystem* Editors);
-    private:
-        void Start(bool Preview);
-        std::jthread Worker;
-        std::atomic<bool> Running=false, Cancel=false;
-        std::mutex Mutex;
-        std::string Message;
-        char Output[2048]{};
-        int Configuration=1;
-        bool Verify=false, Archive=false, ConfirmSave=false;
-    };
+#include "GameExport.h"
+
+namespace Durin { class MWidget; }
+
+namespace Durin::MainFrame
+{
+	class FExportWindow final
+	{
+	public:
+		using FWorker = std::function<decltype(RunGameExportWorker)>;
+		explicit FExportWindow(FWorker InWorker = RunGameExportWorker) : RunWorker(std::move(InWorker)) {}
+		~FExportWindow();
+		auto Open() -> std::shared_ptr<MWidget>;
+		auto Close() -> void;
+		auto Tick(std::string_view ProjectFile, const std::function<bool()>& SaveAll) -> void;
+		auto Stop() -> void;
+
+	private:
+		struct FView;
+		std::shared_ptr<FView> View;
+		struct FOptions
+		{
+			std::string Project;
+			std::string Output;
+			size_t Configuration = 1;
+			bool Verify = false;
+			bool Archive = false;
+		} Options;
+
+		auto Start(bool Preview) -> void;
+		auto Run(const FOptions& Job, bool Preview, std::stop_token StopToken) -> void;
+		FWorker RunWorker;
+		std::jthread Worker;
+		std::mutex Mutex;
+		std::string Progress;
+		std::optional<std::string> Result;
+		std::string Status = "Ready";
+		std::string Message;
+	};
 }

@@ -83,7 +83,8 @@ namespace Durin
 		const FMetalAutoreleasePool Pool;
 		auto Next = std::make_shared<FMetalUniformAllocation>();
 		Next->Handle = Buffers->Allocate(ERHIMemoryAllocationClass::DynamicUpload, Data.size(), Data.data());
-		for (auto* Reference : References) Next->References.emplace_back(Reference);
+		// Replay owns resolved typed members. Only opaque sidecars have no binding of their own.
+		if (GetLayout().Resources.empty()) Next->Sidecars.assign(References.begin(), References.end());
 		Allocation = std::move(Next);
 	}
 
@@ -163,26 +164,24 @@ namespace Durin
 				const FMetalAutoreleasePool Pool;
 				CommandContext.reset();
 				State.reset();
-				Queue.reset();
 				PrivateHeaps.reset();
 				Device.reset();
 			}
-			auto GetSubmissionQueue() const -> MTL::CommandQueue* { return Queue.get(); }
+			auto GetSubmissionQueue() const -> MTL::CommandQueue* { return State ? State->GetQueue() : nullptr; }
 			auto Init(ERHIInitializationMode) -> void override
 			{
 				CheckRHIExecutionThread();
 				const FMetalAutoreleasePool Pool;
 				auto Native = CreateMetalCppDeviceAndQueue();
 				Device = std::move(Native.Device);
-				Queue = std::move(Native.Queue);
-				State = std::make_shared<FMetalSubmissionState>(Queue);
+				State = std::make_shared<FMetalSubmissionState>(std::move(Native.Queue));
 				QueueCapabilities.Queues = {{.Id = {0}, .OwnershipDomain = 0,
 					.bGraphics = true, .bCompute = true, .bCopy = true}};
 				QueueCapabilities.Graphics = {0};
 				QueueCapabilities.Compute = {0};
 				// Both roles use the same queue and serial encoders.
 				QueueCapabilities.bExecutionTransitions = true;
-				CommandContext->Configure(State);
+				CommandContext = CreateMetalCommandContext(State);
 				Profile = FMetalDeviceProfile::Probe(*Device.get());
 #if !DURIN_BUILD_SHIPPING
 				const char* Mode = std::getenv("DURIN_METAL_HEAPS");
@@ -342,12 +341,11 @@ namespace Durin
 			{
 				CheckRHIExecutionThread();
 				const FMetalAutoreleasePool Pool;
-				CommandContext->CancelPending();
 				if (State)
 				{
-					std::unique_lock Lock(State->Mutex);
-					State->Completion.wait(Lock,
-						[this] { return State->PendingCallbacks == 0; });
+					State->WaitForIdle();
+					CommandContext.reset();
+					std::lock_guard Lock(State->Mutex);
 					State->Timeline->Fail();
 				}
 				Graphics.Clear();
@@ -654,11 +652,9 @@ namespace Durin
 
 			auto ResetDeviceState() -> void
 			{
-				CommandContext->Configure({});
 				State.reset();
 				ClearCapabilities();
 				QueueCapabilities = {};
-				Queue.reset();
 				PrivateHeaps.reset();
 				Device.reset();
 			}
@@ -668,12 +664,11 @@ namespace Durin
 			FMetalDeviceProfile Profile;
 			FRHIShaderCache ShaderCache;
 			NS::SharedPtr<MTL::Device> Device;
-			NS::SharedPtr<MTL::CommandQueue> Queue;
 			std::shared_ptr<FMetalSubmissionState> State;
 			TMetalPipelineCache<FGraphicsPipelineStateKey, FGraphicsPipelineStateKeyHasher, FGraphicsPipelineStateRHIRef> Graphics{512};
 			TMetalPipelineCache<FComputePipelineStateKey, FComputePipelineStateKeyHasher, FComputePipelineStateRHIRef> Compute{128};
 			FRHIQueueCapabilities QueueCapabilities;
-			std::unique_ptr<FMetalCommandContext> CommandContext = CreateMetalCommandContext();
+			std::unique_ptr<IRHICommandContext> CommandContext;
 		};
 
 		class FMetalDynamicRHIModule final : public IDynamicRHIModule

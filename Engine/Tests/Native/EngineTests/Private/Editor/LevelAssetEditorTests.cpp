@@ -1,5 +1,7 @@
 #include "NativeTaskEnvironment.h"
 #include "CoreMinimal.h"
+#include "CoreGlobals.h"
+#include "Templates/GuardValue.h"
 #include "Tasks/TaskScheduler.h"
 #include "AssetEditorTestQueries.h"
 #include "LevelEditorModule.h"
@@ -17,6 +19,9 @@
 #include "Misc/FeedbackContext.h"
 #include "Notifications/Notification.h"
 #include "Project/Project.h"
+#include "MainFrameExit.h"
+#include "Asset/PackageSaveBatch.h"
+#include "Misc/PackageWriter.h"
 #include "ContentBrowserAssetDataSource.h"
 #include "ContentBrowserAssetDataPayload.h"
 
@@ -28,6 +33,7 @@
 #include "Toolkits/AssetEditorToolkit.h"
 #include "Toolkits/ToolkitManager.h"
 #include "FLevelEditorToolkit.h"
+#include "Workspace/LevelEditorWorkspace.h"
 #include "Lifecycle/LevelSaveDialogs.h"
 #include "AssetDefinition/AssetDefinitionRegistry.h"
 #include "AssetDefinition/AssetDefinition.h"
@@ -61,6 +67,13 @@
 #include "Engine/Level.h"
 #include "Engine/MapChange.h"
 #include "Engine/ProjectConfig.h"
+#include "Engine/GameMapsSettings.h"
+#include "Settings/EditorSettingsWindow.h"
+#include "Settings/GameMapsSettingsPage.h"
+#include "Settings/MainFrameSettings.h"
+#include "PropertyEditor/MObjectReference.h"
+#include "Widgets/MControls.h"
+#include "Widgets/MonaWidgetRoot.h"
 #include "Asset/PackageSerialization.h"
 #include "Asset/Redirector.h"
 #include "DObject/Package.h"
@@ -371,6 +384,54 @@ namespace
 			Mounts.reset();
 		}
 	};
+
+	TEST_F(FLevelMapLifecycleTests, ProjectSwitchPreservesPendingAssetCloseUntilCancelled)
+	{
+		class FInspector final : public FAssetEditorToolkit
+		{
+		public:
+			auto GetToolkitId() const -> const FAssetEditorToolkitId& override { return Id; }
+			auto ResetLayout() -> void override {}
+			auto UsesNativeWindow() const -> bool override { return true; }
+			auto NeedsCloseConfirmation(const DObject&) const -> bool override { return true; }
+			FAssetEditorToolkitId Id{"ProjectSwitchInspector"};
+		};
+		TGuardValue ExitGuard(GIsRequestingExit, false);
+		Level->GetPackage()->ClearDirty();
+		auto Inspector = std::make_shared<FInspector>();
+		const std::array Objects{NewObject<DObject>()};
+		ASSERT_TRUE(Editors->InitializeDirectToolkit(Inspector, {.AssetEditors = Editors, .OpenMethod = EAssetOpenMethod::View}, Objects));
+		Inspector->RequestCloseWindow(EAssetEditorCloseReason::AssetEditorHostClosed);
+		const auto Prompt = Inspector->GetPendingClosePrompt();
+		ASSERT_TRUE(Prompt);
+		const auto Project = (Root / "Other.dproject").generic_string();
+		MainFrame::FMainFrameExit Exit;
+		std::ofstream(Project) << R"({"ProjectName":"Other"})";
+		EXPECT_FALSE(Exit.RequestProjectSwitch(*Editors, Project));
+		EXPECT_FALSE(Exit.IsPending());
+		EXPECT_FALSE(IsEngineExitRequested());
+		EXPECT_FALSE(TakePendingEditorRelaunchArguments());
+		EXPECT_EQ(Editors->GetNextCloseToolkit(), Inspector);
+		ASSERT_TRUE(Inspector->ResolvePendingClose(Prompt->RequestId, EAssetEditorCloseResponse::Cancel));
+		ASSERT_TRUE(Exit.RequestProjectSwitch(*Editors, Project));
+		Exit.Cancel();
+		EXPECT_FALSE(Exit.IsPending());
+		EXPECT_FALSE(TakePendingEditorRelaunchArguments());
+		ASSERT_TRUE(Exit.RequestProjectSwitch(*Editors, Project));
+		std::ofstream(Project) << "{}";
+		EXPECT_FALSE(Exit.Approve().empty());
+		EXPECT_FALSE(Exit.IsPending());
+		EXPECT_FALSE(IsEngineExitRequested());
+		EXPECT_FALSE(TakePendingEditorRelaunchArguments());
+		std::ofstream(Project) << R"({"ProjectName":"Other"})";
+		ASSERT_TRUE(Exit.RequestProjectSwitch(*Editors, Project));
+		ASSERT_TRUE(Exit.Approve().empty());
+		EXPECT_TRUE(IsEngineExitRequested());
+		const auto Args = TakePendingEditorRelaunchArguments();
+		ASSERT_TRUE(Args);
+		EXPECT_EQ(*Args, std::vector<std::string>{"--project=" + NormalizeProjectFile(Project)});
+		EXPECT_FALSE(TakePendingEditorRelaunchArguments());
+	}
 
 	TEST_F(FLevelMapLifecycleTests, OpeningCurrentLevelPreservesDirtyWorld)
 	{
@@ -1744,6 +1805,205 @@ namespace
 		EXPECT_TRUE(Toolkit->GetUnsavedChanges().empty());
 	}
 
+	TEST_F(FLevelMapLifecycleTests, SaveAllRetriesTheFailedMapAndRejectsNestedPrompts)
+	{
+		using Files = FEditorFileUtils;
+		FPackagePath Path;
+		ASSERT_TRUE(FPackagePath::TryCreate("/LevelDiskReload/NextMap", Path));
+		DWorld* Next = nullptr;
+		ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Next));
+		auto* First = Level->GetPackage();
+		auto* Second = Next->GetPackage();
+		Second->MarkDirty();
+		const std::array Packages{First, Second, First};
+		auto Lock = FPackageFileAccess::TryReadPackage(Root / "NextMap.dmap");
+		ASSERT_TRUE(Lock);
+		int Retries = 0;
+		Files::SetSavePrompt([&](auto Selection, const auto&) {
+			EXPECT_EQ(Selection.size(), 2u);
+			EXPECT_EQ(Files::PromptForCheckoutAndSave(Packages, {.bPromptToSave = true}), Files::PR_Cancelled);
+			return Files::PR_Success;
+		}, [&](std::string_view Message) {
+			EXPECT_NE(Message.find("NextMap"), std::string_view::npos);
+			++Retries;
+			Lock.reset();
+			return Files::ESaveFailureAction::Retry;
+		});
+		EXPECT_EQ(Files::PromptForCheckoutAndSave(Packages, {.bPromptToSave = true}), Files::PR_Success);
+		EXPECT_EQ(Retries, 1);
+		EXPECT_FALSE(First->IsDirty());
+		EXPECT_FALSE(Second->IsDirty());
+		EXPECT_TRUE(std::filesystem::exists(Root / "NextMap.dmap"));
+		EXPECT_EQ(ErrorReports, 0);
+	}
+
+	TEST_F(FLevelMapLifecycleTests, SaveAllCancelsOnDismissalOrLostEditAccess)
+	{
+		using Files = FEditorFileUtils;
+		auto* Package = Level->GetPackage();
+		Files::SetSavePrompt([](auto, const auto&) { return Files::PR_Cancelled; });
+		EXPECT_FALSE(Files::BeginSaveAll());
+		Files::SetSavePrompt([](auto, const auto& Params) {
+			EXPECT_FALSE(Params.bCanBeDeclined);
+			return Files::PR_Success;
+		});
+		auto Batch = Files::BeginSaveAll();
+		ASSERT_TRUE(Batch);
+		Batch->CanContinue = [] { return false; };
+		Batch->Finish();
+		EXPECT_TRUE(Batch->IsCanceled());
+		EXPECT_TRUE(Package->IsDirty());
+	}
+
+	TEST_F(FLevelMapLifecycleTests, LevelWorkspaceCommandsUseTheCurrentSession)
+	{
+		auto& LevelToolkit = static_cast<LevelEditor::FLevelEditorToolkit&>(*Toolkit);
+		IRetainedWorkspace& Session = LevelToolkit;
+		const auto Actions = Toolkit->GetHistoryCommands().Actions;
+		ASSERT_TRUE(Actions);
+		for (const auto* Id : {"StartAtCamera", "PlayDetached", "SimulatePhysics"})
+		{
+			const auto Action = Actions->FindCommand("LevelEditor", Id);
+			ASSERT_TRUE(Action);
+			const bool Initial = Actions->IsActionChecked(Action);
+			ASSERT_TRUE(Actions->TryExecuteAction(Action));
+			EXPECT_NE(Initial, Actions->IsActionChecked(Action));
+			ASSERT_TRUE(Actions->TryExecuteAction(Action));
+			EXPECT_EQ(Initial, Actions->IsActionChecked(Action));
+		}
+		const auto EditMode = Actions->FindCommand("LevelEditor", "EditMode");
+		ASSERT_TRUE(EditMode);
+		ASSERT_TRUE(Actions->TryExecuteAction(EditMode));
+		ASSERT_TRUE(Session.GetDialog());
+		EXPECT_EQ(Session.GetDialog()->Title, "Viewport Editing Mode");
+		Session.GetDialog()->bCancelled = true;
+		Session.UpdatePanels();
+		const auto GameMode = Actions->FindCommand("LevelEditor", "RootGameMode");
+		ASSERT_TRUE(GameMode);
+		ASSERT_TRUE(Actions->TryExecuteAction(GameMode));
+		auto Dialog = Session.GetDialog();
+		ASSERT_TRUE(Dialog);
+		EXPECT_EQ(Dialog->Title, "Root Map Game Mode");
+		EXPECT_FALSE(Actions->CanExecuteAction(GameMode));
+		EXPECT_EQ(LevelToolkit.RequestCloseLevel(), EAssetCommandResult::Unhandled);
+		Dialog->bCancelled = true;
+		Session.UpdatePanels();
+		EXPECT_FALSE(Session.GetDialog());
+		EXPECT_TRUE(Actions->CanExecuteAction(GameMode));
+		EXPECT_EQ(Host->GetEditorWorld(), World);
+	}
+
+	TEST_F(FLevelMapLifecycleTests, RenameBlocksLevelTransitionsUntilTheWorkspaceDismissesIt)
+	{
+		auto* Selection = Module->FindLevelEditor(*Editors)->GetMutableSelectionSet();
+		ASSERT_TRUE(Selection);
+		Selection->SelectActor(Actor);
+		Selection->SelectComponent(Component);
+		auto& LevelToolkit = static_cast<LevelEditor::FLevelEditorToolkit&>(*Toolkit);
+		IRetainedWorkspace& Session = LevelToolkit;
+		FMonaWidgetRoot Surface;
+		ASSERT_TRUE(Surface.SetSurface({480, 520}, 1));
+		ASSERT_TRUE(Surface.SetContent(Session.PanelContent({LevelEditor::Workspace::RootKey, "Details"})));
+		Session.UpdatePanels();
+		Surface.Update();
+		ASSERT_TRUE(Surface.Dispatch({EMonaInput::KeyDown, {}, EKey::Tab}));
+		ASSERT_TRUE(Surface.Dispatch({EMonaInput::KeyDown, {}, EKey::F2}));
+		Session.UpdatePanels();
+		auto Dialog = Session.GetDialog();
+		ASSERT_TRUE(Dialog);
+		EXPECT_EQ(Dialog->Title, "Rename Component");
+		EXPECT_EQ(LevelToolkit.RequestSaveAs(), EAssetCommandResult::Unhandled);
+		EXPECT_EQ(LevelToolkit.RequestCloseLevel(), EAssetCommandResult::Unhandled);
+		EXPECT_FALSE(Toolkit->PrepareForExit());
+		EXPECT_EQ(Session.GetDialog(), Dialog);
+		Dialog->bCancelled = true;
+		Session.UpdatePanels();
+		EXPECT_FALSE(Session.GetDialog());
+		EXPECT_TRUE(Toolkit->PrepareForExit());
+		EXPECT_EQ(Host->GetEditorWorld(), World);
+	}
+
+	TEST_F(FLevelMapLifecycleTests, RetainedClosePromptsRetrySaveAsAndResumeExactlyOnce)
+	{
+		Level->GetPackage()->ClearDirty();
+		auto* Draft = Host->NewMap();
+		ASSERT_TRUE(Draft && Draft->GetCurrentLevel()->SpawnActor<AActor>("DraftActor"));
+		auto& LevelToolkit = static_cast<LevelEditor::FLevelEditorToolkit&>(*Toolkit);
+		IRetainedWorkspace& Session = LevelToolkit;
+		FMonaWidgetRoot Surface;
+		ASSERT_TRUE(Surface.SetSurface({680, 360}, 2));
+		auto Background = MButton::Create("Workspace", [] {});
+		auto Layer = std::make_shared<MModalLayer>();
+		auto Overlay = std::make_shared<MOverlay>();
+		Overlay->AddChild(Background);
+		Overlay->AddChild(Layer, 1);
+		ASSERT_TRUE(Surface.SetContent(Overlay));
+		Surface.Update();
+		auto Present = [&] {
+			auto Dialog = Session.GetDialog();
+			ASSERT_TRUE(Dialog);
+			Layer->Open(Dialog->Content, Dialog->InitialFocus, Background, Background);
+			Surface.Update();
+			EXPECT_FALSE(Background->IsEnabled());
+			EXPECT_EQ(Surface.GetFocus(), Dialog->InitialFocus);
+		};
+		auto Key = [&](EKey Code) {
+			Surface.Dispatch({EMonaInput::KeyDown, {}, Code});
+			Surface.Dispatch({EMonaInput::KeyUp, {}, Code});
+		};
+		ASSERT_EQ(LevelToolkit.RequestCloseLevel(), EAssetCommandResult::Handled);
+		ASSERT_NO_FATAL_FAILURE(Present());
+		auto Cancel = std::dynamic_pointer_cast<MButton>(Surface.GetFocus());
+		ASSERT_TRUE(Cancel);
+		EXPECT_EQ(Cancel->GetCaption(), "Cancel");
+		Key(EKey::Escape);
+		Session.UpdatePanels();
+		EXPECT_FALSE(Session.GetDialog());
+		EXPECT_EQ(Host->GetEditorWorld(), Draft);
+		Layer->Close();
+		Surface.Update();
+		EXPECT_TRUE(Background->IsEnabled());
+
+		ASSERT_EQ(LevelToolkit.RequestCloseLevel(), EAssetCommandResult::Handled);
+		ASSERT_NO_FATAL_FAILURE(Present());
+		Key(EKey::Tab);
+		auto Save = std::dynamic_pointer_cast<MButton>(Surface.GetFocus());
+		ASSERT_TRUE(Save);
+		ASSERT_EQ(Save->GetCaption(), "Save");
+		Key(EKey::Enter);
+		Session.UpdatePanels();
+		Layer->Close();
+		ASSERT_NO_FATAL_FAILURE(Present());
+		auto Field = std::dynamic_pointer_cast<MEditableText>(Surface.GetFocus());
+		ASSERT_TRUE(Field);
+		auto Submit = [&](std::string_view Path) {
+			Field->SetText("");
+			Field->RequestFocus();
+			for (char C : Path)
+				ASSERT_TRUE(Surface.Dispatch({.Type = EMonaInput::Character, .Codepoint = uint32(C)}));
+			Key(EKey::Enter);
+			Session.UpdatePanels();
+			Surface.Update();
+		};
+		for (const auto& Path : {std::string("bad path"), Target.AssetPath.GetPackagePath().ToString()})
+		{
+			ASSERT_NO_FATAL_FAILURE(Submit(Path));
+			EXPECT_EQ(Host->GetEditorWorld(), Draft);
+			ASSERT_TRUE(Session.GetDialog());
+			EXPECT_EQ(Session.GetDialog()->InitialFocus, Field);
+			EXPECT_EQ(Field->GetText(), Path);
+		}
+		ASSERT_NO_FATAL_FAILURE(Submit("/LevelDiskReload/NativeSaved"));
+		EXPECT_FALSE(Session.GetDialog());
+		ASSERT_TRUE(std::filesystem::exists(Root / "NativeSaved.dmap"));
+		EXPECT_EQ(nullptr, Host->GetEditorWorld());
+		Layer->Close();
+		ASSERT_TRUE(FEditorFileUtils::LoadMap("/LevelDiskReload/NativeSaved"));
+		Session.UpdatePanels();
+		ASSERT_TRUE(Host->GetEditorWorld()->GetCurrentLevel());
+		EXPECT_NE(nullptr, Host->GetEditorWorld()->GetCurrentLevel()->FindActorByName("DraftActor"));
+	}
+
 	TEST_F(FLevelMapLifecycleTests, UntitledSaveAsRetriesThenResumesMapOpen)
 	{
 		Level->GetPackage()->ClearDirty();
@@ -1905,6 +2165,104 @@ namespace
 		EXPECT_EQ(Modes.GetActiveModeId(), "Select");
 		EXPECT_EQ(Actor->GetActorLabel(), "Unsaved edit");
 		EXPECT_TRUE(Level->GetPackage()->IsDirty());
+	}
+
+	TEST_F(FLevelMapLifecycleTests, MapsPageValidatesDraftAndAppliesBothWorldsTogether)
+	{
+		using namespace MainFrame;
+		FWorkspaceProjectTestScope Project;
+		const auto& Info = *GetCurrentProject();
+		Testing::RegisterMountPointForTests("/Game/", Info.ContentDir);
+		FPackagePath Package;
+		ASSERT_TRUE(FPackagePath::TryCreate("/Game/SettingsTest", Package));
+		DWorld* Map = nullptr;
+		ASSERT_TRUE(CreatePackageLeafAssetForTesting(Package, Map));
+		ASSERT_TRUE(SavePackage(Map->GetPackage()));
+
+		FGameMapsSettingsPage Page(*Host);
+		FMainFrameSettings Settings;
+		std::string Clipboard, Revealed;
+		auto Window = std::make_shared<FEditorSettingsWindow>(Settings, PropertyEditor::FReferenceActions{
+			.RevealAsset = [&](std::string_view Path) { Revealed = Path; return true; },
+			.Paste = [&] { return std::optional{Clipboard}; }});
+		FMonaWidgetRoot Surface;
+		ASSERT_TRUE(Surface.SetSurface({900, 600}, 1));
+		ASSERT_TRUE(Surface.SetContent(Window->Open(FGameMapsSettingsPage::PageId, [] {})));
+		auto Focus = [&](int Picker, std::string_view Caption) {
+			Window->Refresh();
+			Surface.Update();
+			Surface.SetFocus({});
+			for (int Step = 0; Step < 32; ++Step)
+			{
+				ASSERT_TRUE(Surface.Dispatch({EMonaInput::KeyDown, {}, EKey::Tab}));
+				const auto Button = std::dynamic_pointer_cast<MButton>(Surface.GetFocus());
+				if (!Button) continue;
+				if (std::dynamic_pointer_cast<PropertyEditor::MObjectReference>(Button->GetParent()))
+				{
+					if (--Picker == 0)
+					{
+						EXPECT_FALSE(Button->GetCaption().empty());
+						EXPECT_GE(Button->GetArrangedGeometry().GetLocalSize().y, 20);
+						return;
+					}
+				}
+				else if (!Caption.empty() && Button->GetCaption() == Caption) return;
+			}
+			FAIL() << "Settings control unavailable: " << Caption;
+		};
+		auto Paste = [&](int Picker, std::string Path) {
+			Clipboard = std::move(Path);
+			ASSERT_NO_FATAL_FAILURE(Focus(Picker, {}));
+			ASSERT_TRUE(Surface.Dispatch({EMonaInput::KeyDown, {}, EKey::V, 0, EKeyModFlags::Control}));
+		};
+		auto Click = [&](std::string_view Caption) {
+			ASSERT_NO_FATAL_FAILURE(Focus(0, Caption));
+			ASSERT_TRUE(Surface.Dispatch({EMonaInput::KeyDown, {}, EKey::Enter}));
+			Surface.Dispatch({EMonaInput::KeyUp, {}, EKey::Enter});
+		};
+		auto Verify = [&](std::string Startup, std::string Default) {
+			std::string Error;
+			ASSERT_TRUE(ReloadProjectConfig(Error)) << Error;
+			FSoftObjectPath First, Second;
+			ASSERT_TRUE(DGameMapsSettings::LoadEditorStartupMap(Info, First, Error)) << Error;
+			ASSERT_TRUE(DGameMapsSettings::LoadGameDefaultMap(Info, Second, Error)) << Error;
+			EXPECT_EQ(First.IsValid() ? First.ToString() : "", Startup);
+			EXPECT_EQ(Second.IsValid() ? Second.ToString() : "", Default);
+		};
+		Paste(1, World->GetObjectPath());
+		Paste(2, Map->GetObjectPath());
+		Click("Apply");
+		Verify("", Map->GetObjectPath());
+		Paste(1, Map->GetObjectPath());
+		Click("Revert");
+		Verify("", Map->GetObjectPath());
+		Paste(1, Map->GetObjectPath());
+		{
+			FEditorSettingsPageRegistration Other({.Id = "test.other", .Label = "Other", .Describe = [](ISettingsForm&) {}});
+			Window->Refresh();
+		}
+		Paste(2, "None");
+		Verify("", Map->GetObjectPath());
+		Click("Apply");
+		Window->Open(FGameMapsSettingsPage::PageId, [] {});
+		Verify(Map->GetObjectPath(), "");
+		ASSERT_NO_FATAL_FAILURE(Focus(1, {}));
+		EXPECT_EQ(std::dynamic_pointer_cast<MButton>(Surface.GetFocus())->GetCaption(), Map->GetObjectPath());
+		auto Key = [&](EKey Code) { return Surface.Dispatch({EMonaInput::KeyDown, {}, Code}); };
+		ASSERT_TRUE(Key(EKey::Tab) && Key(EKey::Tab));
+		ASSERT_EQ(Surface.GetFocus()->GetName(), FName("ReferenceActions"));
+		ASSERT_TRUE(Key(EKey::Enter) && Key(EKey::Down) && Key(EKey::Enter));
+		EXPECT_EQ(Revealed, Map->GetObjectPath());
+
+		ASSERT_TRUE(Host->StartPlaySession({.SourceLevel = Level, .GameMode = nullptr}));
+		Window->Refresh();
+		const auto Pages = FEditorSettingsRegistry::Get().GetPages();
+		const auto Maps = std::ranges::find(Pages, FGameMapsSettingsPage::PageId, &FEditorSettingsPage::Id);
+		ASSERT_NE(Maps, Pages.end());
+		EXPECT_FALSE(Maps->CanEdit());
+		Host->RequestStopPlaySession();
+		Host->Tick(0.0f, false);
+		EXPECT_TRUE(Maps->CanEdit());
 	}
 
 	TEST_F(FLevelMapLifecycleTests, StartupMapFailurePostsWarningAndPreservesWorld)

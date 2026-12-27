@@ -44,23 +44,25 @@ namespace Durin
 			return Action == ERHIRenderTargetStoreAction::Store ? MTL::StoreActionStore : MTL::StoreActionDontCare;
 		}
 
-		class FMetalCommandContextImpl final : public FMetalCommandContext
+		class FMetalCommandContext final : public IRHICommandContext
 		{
 		public:
-			auto Configure(std::shared_ptr<FMetalSubmissionState> InState) -> void override
+			explicit FMetalCommandContext(std::shared_ptr<FMetalSubmissionState> InState)
+				: State(std::move(InState)), Labels(*State->Diagnostics) {}
+
+			~FMetalCommandContext() override
 			{
-				CheckRHIExecutionThread();
-				require(!Active && !Pending);
-				Labels.Reset();
-				State = std::move(InState);
-				if (State) Labels.Configure(*State->Diagnostics);
+				const FMetalAutoreleasePool Pool;
+				if (CurrentEncoder.IsActive()) CurrentEncoder.EndEncoding();
+				for (const auto& Sample : OpenTimingQueries) Sample.Query->Complete(false);
 			}
+
 			auto RHISetReplayStorageOwner(std::shared_ptr<void> Owner) -> void override
 			{
 				CheckRHIExecutionThread();
-				StorageOwner = std::move(Owner);
-				if (Active && StorageOwner)
-					Active->GetOwners().StorageOwners.push_back(StorageOwner);
+				ReplayOwner = std::move(Owner);
+				if (Active && ReplayOwner)
+					Active->GetOwners().RetainReplay(ReplayOwner);
 			}
 			auto RHIBeginGPUSubmission(const FRHIGPUSubmissionDesc& Desc) -> void override
 			{
@@ -80,7 +82,7 @@ namespace Durin
 			auto RHIBeginFrame(const FRHIBeginFrameArgs&) -> void override
 			{
 				CheckRHIExecutionThread();
-				requiref(State && !bFrameOpen && !Active,
+				requiref(!bFrameOpen && !Active,
 					"Metal frame begin requires an idle command context.");
 				bFrameOpen = true;
 			}
@@ -89,7 +91,7 @@ namespace Durin
 				CheckRHIExecutionThread();
 				DURIN_PROFILE_CPU_ZONE_NAMED("Metal.FinalizePendingCommands");
 				const FMetalAutoreleasePool Pool;
-				requiref(State && !Active,
+				requiref(!Active,
 					"Metal submission requires closed logical GPU recordings.");
 				return std::move(Pending);
 			}
@@ -111,21 +113,19 @@ namespace Durin
 			{
 				CheckRHIExecutionThread();
 				auto* Timing = dynamic_cast<FMetalGPUTimingQuery*>(Query);
-				requiref(Timing && State && State->TimingPool
+				requiref(Timing && State->TimingPool
 					&& Timing->Pool->Diagnostics == State->Diagnostics,
 					"Metal timing requires a live device query outside a render pass.");
-				OpenTimingQueries.push_back(std::make_shared<FMetalTimingInterval>(Timing));
 				RecordTimingSample(*Timing, false);
 			}
 			auto RHIEndGPUTimingQuery(FRHIGPUTimingQuery* Query) -> void override
 			{
 				CheckRHIExecutionThread();
 				auto* Timing = dynamic_cast<FMetalGPUTimingQuery*>(Query);
-				requiref(Timing && !OpenTimingQueries.empty() && OpenTimingQueries.back()->Query == Timing,
+				requiref(Timing && !OpenTimingQueries.empty() && OpenTimingQueries.back().Query == Timing,
 					"Metal timing intervals must end in nesting order.");
 				require(Timing->CommitRecording());
 				RecordTimingSample(*Timing, true);
-				OpenTimingQueries.pop_back();
 			}
 			auto RHIBeginDiagnosticRegion(std::string_view Name) -> void override { CheckRHIExecutionThread(); Labels.Push(Name); }
 			auto RHIEndDiagnosticRegion() -> void override { CheckRHIExecutionThread(); Labels.Pop(); }
@@ -211,7 +211,7 @@ namespace Durin
 			{
 				CheckRHIExecutionThread();
 				auto* MetalViewport = dynamic_cast<FMetalViewport*>(Viewport);
-				requiref(State && MetalViewport && !Active && !CurrentEncoder.IsActive(),
+				requiref(MetalViewport && !Active && !CurrentEncoder.IsActive(),
 					"Metal viewport drawing requires an idle context and viewport.");
 				MetalViewport->ApplyRequestedPresentationPolicy();
 			}
@@ -221,7 +221,7 @@ namespace Durin
 				CheckRHIExecutionThread();
 				const FMetalAutoreleasePool Pool;
 				auto* MetalViewport = dynamic_cast<FMetalViewport*>(Viewport);
-				requiref(State && MetalViewport && !Active && !CurrentEncoder.IsActive(),
+				requiref(MetalViewport && !Active && !CurrentEncoder.IsActive(),
 					"Metal viewport presentation requires a closed GPU submission.");
 				if (!bPresent) return;
 				auto BackBuffer = MetalViewport->SnapshotBackBuffer();
@@ -455,7 +455,7 @@ namespace Durin
 			{
 				CheckRHIExecutionThread();
 				const FMetalAutoreleasePool Pool;
-				requiref(State && Buffer
+				requiref(Buffer
 					&& Offset <= Buffer->GetSize()
 					&& Data.GetSize() <= Buffer->GetSize() - Offset,
 					"Metal buffer upload exceeds its target range.");
@@ -486,7 +486,7 @@ namespace Durin
 			{
 				CheckRHIExecutionThread();
 				const FMetalAutoreleasePool Pool;
-				require(State && ToMetalPixelFormat(Texture.GetFormat()) != MTL::PixelFormatInvalid);
+				require(ToMetalPixelFormat(Texture.GetFormat()) != MTL::PixelFormatInvalid);
 				require(!Upload.IsVolume() || EnumHasAnyFlags(Texture.GetFlags(), ETextureCreateFlags::DestinationCopy));
 				const auto& Region = Upload.GetRegion();
 				const auto& Layout = Upload.GetLayout();
@@ -515,7 +515,7 @@ namespace Durin
 				CheckRHIExecutionThread();
 				const FMetalAutoreleasePool Pool;
 				OutData.clear();
-				if (!State || Active) return false;
+				if (Active) return false;
 				auto Copy = FMetalTextureReadback::Prepare(State->ReadbackPool, Texture, MipIndex, ArraySlice);
 				if (!Copy) return false;
 				RHISubmitCommands();
@@ -536,7 +536,7 @@ namespace Durin
 				const FMetalAutoreleasePool Pool;
 				if (!Request) return;
 				if (Request->GetState() != ERHIGPUReadbackState::Pending) { Request->Abandon(); return; }
-				if (!State || !Active || !Source || !NumBytes
+				if (!Active || !Source || !NumBytes
 					|| Offset > Source->GetSize() || NumBytes > Source->GetSize() - Offset) { Request->Fail(); return; }
 				auto Lease = State->ReadbackPool.TryAcquireBuffer(NumBytes);
 				if (!Lease) { Request->Fail(); return; }
@@ -549,7 +549,7 @@ namespace Durin
 			auto RHIWaitForBufferReadback(RHIPrivate::FReadbackState& Request) -> void override
 			{
 				CheckRHIExecutionThread();
-				if (!State || Active) return;
+				if (Active) return;
 				RHISubmitCommands();
 				std::unique_lock Lock(State->Mutex);
 				if (Request.GetState() != ERHIGPUReadbackState::Pending) return;
@@ -564,7 +564,6 @@ namespace Durin
 				const FMetalAutoreleasePool Pool;
 				if (!Request) return;
 				if (Request->GetState() != ERHITextureReadbackState::Pending) { Request->Abandon(); return; }
-				if (!State) { Request->Fail(); return; }
 				auto Copy = FMetalTextureReadback::Prepare(State->ReadbackPool, Texture, MipIndex, ArraySlice);
 				if (!Copy) { Request->Fail(); return; }
 				EncodeTextureTransfer([&](FMetalPendingSubmission& Work) {
@@ -577,11 +576,7 @@ namespace Durin
 			{
 				CheckRHIExecutionThread();
 				RHISubmitCommands();
-				std::unique_lock Lock(State->Mutex);
-				if (!State->PendingCallbacks) return;
-				const FMetalDiagnostics::FWait Wait(*State->Diagnostics);
-				State->Completion.wait(Lock,
-					[this] { return State->PendingCallbacks == 0; });
+				State->WaitForIdle();
 			}
 			auto RHISetShaderParameters(FRHIShader* Shader,
 				const std::span<const FRHIShaderParameterResource>& Parameters) -> void override
@@ -703,22 +698,20 @@ namespace Durin
 
 			void BeginRecording()
 			{
-				requiref(State && !Active, "Metal GPU submissions cannot nest.");
-				Active.emplace(*State, StorageOwner);
+				requiref(!Active, "Metal GPU submissions cannot nest.");
+				Active.emplace(*State, ReplayOwner);
 			}
 
 			void SealRecording(const FRHIGPUSyncPointRef& Signal = FRHIGPUSyncPoint::Create())
 			{
 				require(Active);
 				EndNonRenderEncoding();
-				for (const auto& Interval : OpenTimingQueries)
+				// An interval still open at seal spans this buffer and keeps its end reservation.
+				for (auto& Sample : OpenTimingQueries)
 				{
-					// A marker inside this buffer already defines a partial boundary.
-					if (std::ranges::any_of(Active->GetOwners().TimingSamples, [&](const auto& Sample) {
-						return Sample.Interval == Interval;
-					})) continue;
-					Interval->AddSubmission();
-					Active->GetOwners().TimingSamples.push_back({Interval, true});
+					Sample.Query->AddSubmission();
+					Active->GetOwners().TimingSamples.push_back(Sample);
+					Sample.bWholeBuffer = true;
 				}
 				StateCache.ResetCompute();
 				if (!Pending) Pending = std::make_unique<FMetalPlatformCommandBatch>(State);
@@ -733,30 +726,24 @@ namespace Durin
 				const bool bStandalone = !Active;
 				if (bStandalone) BeginRecording();
 				CurrentEncoder.EncodeTimestamp(*Active->Command.get(), Query, bEnd);
-				if (!bEnd) OpenTimingQueries.back()->AddSubmission();
-				Active->GetOwners().TimingSamples.push_back({OpenTimingQueries.back(), bStandalone});
+				if (bEnd)
+				{
+					Active->GetOwners().TimingSamples.push_back({std::move(OpenTimingQueries.back().Query), bStandalone});
+					OpenTimingQueries.pop_back();
+				}
+				else
+				{
+					Query.BeginInterval();
+					OpenTimingQueries.push_back({&Query, bStandalone});
+				}
 				if (bStandalone) SealRecording();
 			}
-		public:
-			auto CancelPending() -> void override
-			{
-				CheckRHIExecutionThread();
-				const FMetalAutoreleasePool Pool;
-				if (!State) return;
-				if (CurrentEncoder.IsActive()) CurrentEncoder.EndEncoding();
-				Pending.reset();
-				for (const auto& Interval : OpenTimingQueries) Interval->Complete(false);
-				OpenTimingQueries.clear();
-				StateCache.ResetGraphics();
-				StateCache.ResetCompute();
-				Active.reset();
-				bImplicitRenderSubmission = false;
-				StorageOwner.reset();
-				bFrameOpen = false;
-			}
 		private:
-			std::shared_ptr<FMetalSubmissionState> State;
-			std::shared_ptr<void> StorageOwner;
+			const std::shared_ptr<FMetalSubmissionState> State;
+			// Destroy the batch after all context pins, but before its queue. A sealed
+			// recording may share its replay segment with the next active recording.
+			std::unique_ptr<FMetalPlatformCommandBatch> Pending;
+			std::shared_ptr<void> ReplayOwner;
 			std::optional<FMetalPendingSubmission> Active;
 			bool bImplicitRenderSubmission = false;
 			FMetalEncoderLabels Labels;
@@ -767,12 +754,11 @@ namespace Durin
 			uint32 RenderWidth = 0;
 			uint32 RenderHeight = 0;
 			FMetalStateCache StateCache{CurrentEncoder};
-			std::unique_ptr<FMetalPlatformCommandBatch> Pending;
-			std::vector<std::shared_ptr<FMetalTimingInterval>> OpenTimingQueries;
+			std::vector<FMetalTimingSample> OpenTimingQueries;
 		};
 
 	}
 
-	auto CreateMetalCommandContext() -> std::unique_ptr<FMetalCommandContext>
-	{ return std::make_unique<FMetalCommandContextImpl>(); }
+	auto CreateMetalCommandContext(std::shared_ptr<FMetalSubmissionState> State) -> std::unique_ptr<IRHICommandContext>
+	{ return std::make_unique<FMetalCommandContext>(std::move(State)); }
 }

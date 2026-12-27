@@ -35,8 +35,8 @@ namespace Durin::TextureEditor
 			? (bSourceAvailable ? 1u : 0u)
 			: (bPlatformAvailable ? static_cast<uint32>(Platform->Mips.size()) : 0u);
 		PreviewState.SelectedMipIndex = std::min(PreviewState.SelectedMipIndex, MipCount ? MipCount - 1 : 0);
-		UpdateRange(Mip, MipValue, MipLimit, MipCount, PreviewState.SelectedMipIndex, [Weak = Owner, Key = Target](uint32 Value) {
-			if (auto Self = Weak.lock(); Self && Self->GetActiveTexture() && Key.ResolveObjectPtr() == Self->GetActiveTexture())
+		UpdateRange(Mip, MipValue, MipLimit, MipCount, PreviewState.SelectedMipIndex, [Active = CapturePreviewTarget()](uint32 Value) {
+			if (auto Self = Active())
 				Self->PreviewStates.at(Self->GetActiveTexture()->GetObjectPath()).SelectedMipIndex = Value;
 		});
 		if (!MipCount)

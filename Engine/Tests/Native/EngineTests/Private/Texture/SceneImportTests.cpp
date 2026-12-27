@@ -745,8 +745,8 @@ TEST(FSceneImportTests, CombinedPreviewChecksOccupancyInSelectedDirectory)
 	EXPECT_TRUE(std::ranges::any_of(Conflict.Outputs, [&](const auto& Output) {
 		return Output.AssetPath == Mesh->AssetPath && Output.Disposition == EImportOutputDisposition::Conflict;
 	}));
-	EXPECT_TRUE(std::ranges::any_of(Conflict.Diagnostics, [](const auto& Diagnostic) {
-		return Diagnostic.Category == EImportDiagnosticCategory::Collision;
+	EXPECT_TRUE(std::ranges::any_of(Conflict.Diagnostics, [&](const auto& Diagnostic) {
+		return Diagnostic.Category == EImportDiagnosticCategory::Collision && Diagnostic.Message.contains(Mesh->AssetPath.ToString());
 	}));
 	EXPECT_FALSE(Session.BeginImport(Fixture.DestinationDirectory, {}));
 	const auto Rebased = Session.PreviewOutputs(MakeAssetPath("/SceneImportTests/UnoccupiedCombinedPreview"));

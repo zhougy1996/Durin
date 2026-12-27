@@ -8,9 +8,16 @@
 #include "DObject/Package.h"
 #include "MaterialTestSupport.h"
 #include "DynamicRHI.h"
-#include "VulkanRenderingTest.h"
+#include "RenderingTest.h"
 #include "StaticMesh/StaticMeshTestEnvironment.h"
 #include "Widgets/StaticMeshPreview.h"
+#include "Engine/World.h"
+#include "Engine/Actor.h"
+#include "Components/StaticMeshComponent.h"
+#include "StaticMeshTestAccess.h"
+#include "StaticMesh/StaticMesh.h"
+#include "StaticMesh/StaticMeshResources.h"
+#include "RenderingThread.h"
 #include "Components/SplineMeshComponent.h"
 #include "Materials/ObjectCacheContext.h"
 #include "Materials/MaterialRenderProxy.h"
@@ -19,7 +26,7 @@
 #include "Asset/AssetCompilingManager.h"
 
 static Durin::Testing::FStaticMeshAssetTestEnvironments Environments;
-using FStaticMeshSceneVulkanTests = Durin::Testing::FVulkanRenderingTest;
+using FStaticMeshSceneTests = Durin::Testing::FRenderingTest;
 
 namespace
 {
@@ -74,7 +81,7 @@ namespace
 	}
 }
 
-TEST_F(FStaticMeshSceneVulkanTests, FindsMeshComponentsAndDeduplicatesEffectiveMaterialUsers)
+TEST_F(FStaticMeshSceneTests, FindsMeshComponentsAndDeduplicatesEffectiveMaterialUsers)
 {
 	using namespace Durin;
 	FRenderSceneHarness Harness;
@@ -131,7 +138,7 @@ TEST_F(FStaticMeshSceneVulkanTests, FindsMeshComponentsAndDeduplicatesEffectiveM
 	MarkAsGarbage(Other);
 }
 
-TEST_F(FStaticMeshSceneVulkanTests, UsesRetainedWorldSceneWithoutGlobalEngine)
+TEST_F(FStaticMeshSceneTests, UsesRetainedWorldSceneWithoutGlobalEngine)
 {
 	FRenderSceneHarness Harness;
 	auto* Mesh = Durin::DStaticMesh::CreateDebugTriangle();
@@ -161,7 +168,7 @@ TEST_F(FStaticMeshSceneVulkanTests, UsesRetainedWorldSceneWithoutGlobalEngine)
 	Durin::MarkAsGarbage(Mesh);
 }
 
-TEST_F(FStaticMeshSceneVulkanTests, SkipsUnregisteredReassignedAndGarbageComponents)
+TEST_F(FStaticMeshSceneTests, SkipsUnregisteredReassignedAndGarbageComponents)
 {
 	FRenderSceneHarness Harness;
 	auto* FirstMesh = Durin::DStaticMesh::CreateDebugTriangle();
@@ -189,7 +196,7 @@ TEST_F(FStaticMeshSceneVulkanTests, SkipsUnregisteredReassignedAndGarbageCompone
 	Durin::MarkAsGarbage(FirstMesh);
 }
 
-TEST_F(FStaticMeshSceneVulkanTests, RejectsReusedObjectSlotGeneration)
+TEST_F(FStaticMeshSceneTests, RejectsReusedObjectSlotGeneration)
 {
 	FRenderSceneHarness Harness;
 	auto* Owner = Harness.World->SpawnActor<Durin::AActor>("ReplacementOwner");
@@ -221,7 +228,7 @@ TEST_F(FStaticMeshSceneVulkanTests, RejectsReusedObjectSlotGeneration)
 	Durin::MarkAsGarbage(Mesh);
 }
 
-TEST_F(FStaticMeshSceneVulkanTests, CollectionDetachesDeferredAndEliminatedBindingsBeforeMaterialRelease)
+TEST_F(FStaticMeshSceneTests, CollectionDetachesDeferredAndEliminatedBindingsBeforeMaterialRelease)
 {
 	using namespace Durin;
 	FRenderSceneHarness Harness;
@@ -258,7 +265,7 @@ TEST_F(FStaticMeshSceneVulkanTests, CollectionDetachesDeferredAndEliminatedBindi
 	Component->UnregisterComponent();
 }
 
-TEST_F(FStaticMeshSceneVulkanTests, UnhostedWorldAndBoundMaterialCanRetireInOneSweep)
+TEST_F(FStaticMeshSceneTests, UnhostedWorldAndBoundMaterialCanRetireInOneSweep)
 {
 	using namespace Durin;
 	FRenderSceneHarness Harness;
@@ -281,7 +288,7 @@ TEST_F(FStaticMeshSceneVulkanTests, UnhostedWorldAndBoundMaterialCanRetireInOneS
 	EXPECT_FALSE(MaterialKey.ResolveObjectPtr());
 }
 
-TEST_F(FStaticMeshSceneVulkanTests, NamedMaterialReconstructionDetachesBeforeReusingItsAddress)
+TEST_F(FStaticMeshSceneTests, NamedMaterialReconstructionDetachesBeforeReusingItsAddress)
 {
 	using namespace Durin;
 	FRenderSceneHarness Harness;
@@ -310,7 +317,7 @@ TEST_F(FStaticMeshSceneVulkanTests, NamedMaterialReconstructionDetachesBeforeReu
 	Inherited->UnregisterComponent();
 }
 
-TEST_F(FStaticMeshSceneVulkanTests, MeshDestructionWaitsForQueuedPrimitiveRemoval)
+TEST_F(FStaticMeshSceneTests, MeshDestructionWaitsForQueuedPrimitiveRemoval)
 {
 	using namespace Durin;
 	FRenderSceneHarness Harness;
@@ -340,7 +347,7 @@ TEST_F(FStaticMeshSceneVulkanTests, MeshDestructionWaitsForQueuedPrimitiveRemova
 	Component->UnregisterComponent();
 }
 
-TEST_F(FStaticMeshSceneVulkanTests, NamedMeshReconstructionDetachesItsUsersBeforeReleasingGeometry)
+TEST_F(FStaticMeshSceneTests, NamedMeshReconstructionDetachesItsUsersBeforeReleasingGeometry)
 {
 	using namespace Durin;
 	FRenderSceneHarness Harness;
@@ -356,7 +363,7 @@ TEST_F(FStaticMeshSceneVulkanTests, NamedMeshReconstructionDetachesItsUsersBefor
 	Component->UnregisterComponent();
 }
 
-TEST_F(FStaticMeshSceneVulkanTests, CurrentAssignmentsAndDefaultsDriveLoadedComponentScans)
+TEST_F(FStaticMeshSceneTests, CurrentAssignmentsAndDefaultsDriveLoadedComponentScans)
 {
 	FRenderSceneHarness Harness;
 	auto* First = MakeExpandedMaterial("StaticMeshScanFirst");
@@ -408,7 +415,7 @@ TEST_F(FStaticMeshSceneVulkanTests, CurrentAssignmentsAndDefaultsDriveLoadedComp
 	Durin::MarkAsGarbage(First);
 }
 
-TEST_F(FStaticMeshSceneVulkanTests, DefaultMaterialChangesPreserveSplineGeometryAndPendingEdits)
+TEST_F(FStaticMeshSceneTests, DefaultMaterialChangesPreserveSplineGeometryAndPendingEdits)
 {
 	FRenderSceneHarness Harness;
 	auto* Material = MakeExpandedMaterial("SplineSlotDefault");
@@ -466,7 +473,7 @@ TEST_F(FStaticMeshSceneVulkanTests, DefaultMaterialChangesPreserveSplineGeometry
 	Durin::MarkAsGarbage(Material);
 }
 
-TEST_F(FStaticMeshSceneVulkanTests, LoadedComponentScanSkipsGarbageObjects)
+TEST_F(FStaticMeshSceneTests, LoadedComponentScanSkipsGarbageObjects)
 {
 	FRenderSceneHarness Harness;
 	auto* Mesh = Durin::DStaticMesh::CreateDebugTriangle();
@@ -484,7 +491,7 @@ TEST_F(FStaticMeshSceneVulkanTests, LoadedComponentScanSkipsGarbageObjects)
 	Durin::MarkAsGarbage(Mesh);
 }
 
-TEST_F(FStaticMeshSceneVulkanTests, LaterScansResolveReusedObjectSlotsByGenerationAndCurrentMesh)
+TEST_F(FStaticMeshSceneTests, LaterScansResolveReusedObjectSlotsByGenerationAndCurrentMesh)
 {
 	FRenderSceneHarness Harness;
 	auto* FirstMesh = Durin::DStaticMesh::CreateDebugTriangle();
@@ -525,17 +532,56 @@ TEST_F(FStaticMeshSceneVulkanTests, LaterScansResolveReusedObjectSlotsByGenerati
 	Durin::MarkAsGarbage(FirstMesh);
 }
 
-TEST_F(FStaticMeshSceneVulkanTests, PreviewTogglesWireframeAndReleasesItsWorld)
+TEST_F(FStaticMeshSceneTests, PreviewRejectsMissingAndDegenerateGeometryAndRecovers)
+{
+	using namespace Durin;
+	FMaterialPreviewHarness Harness;
+	auto* Mesh = DStaticMesh::CreateDebugTriangle();
+	auto* Point = DStaticMesh::CreateDebugTriangle();
+	auto* Missing = NewObject<DStaticMesh>();
+	ASSERT_TRUE(Mesh && Point && Missing);
+	StaticMeshEditor::FStaticMeshPreview Preview(2);
+	(void)Preview.Update(*Mesh);
+	(void)Preview.Update(*Point);
+	FlushRenderingCommands();
+	ASSERT_TRUE(Mesh->GetRenderResourceStatus().IsReady());
+	ASSERT_TRUE(Point->GetRenderResourceStatus().IsReady());
+	auto& Bounds = FStaticMeshTestAccess::GetMutableRenderData(Point)->LODResources.front().LocalBounds;
+	const auto Original = Bounds;
+	Bounds = FBox(FVector3(0.0), FVector3(0.0));
+
+	const auto Worlds = Harness.GetPreviewWorlds();
+	ASSERT_EQ(Worlds.size(), 1u);
+	DStaticMeshComponent* Component = nullptr;
+	for (const auto& Actor : Worlds.front()->GetActors())
+		if (Actor && (Component = Actor->FindComponentByClass<DStaticMeshComponent>())) break;
+	ASSERT_TRUE(Component);
+	ASSERT_TRUE(Preview.Update(*Mesh).empty());
+	EXPECT_EQ(Component->GetStaticMesh(), Mesh);
+	Preview.SetWireframe(true);
+	EXPECT_EQ(Preview.Update(*Missing), "Render data unavailable");
+	EXPECT_FALSE(Component->GetStaticMesh());
+	ASSERT_TRUE(Preview.Update(*Mesh).empty());
+	EXPECT_EQ(Preview.Update(*Point), "Invalid mesh bounds");
+	EXPECT_FALSE(Component->GetStaticMesh());
+	Bounds = Original;
+	EXPECT_TRUE(Preview.Update(*Point).empty());
+	EXPECT_EQ(Component->GetStaticMesh(), Point);
+	EXPECT_TRUE(Preview.IsWireframe());
+	EXPECT_EQ(Harness.GetPreviewWorlds().size(), 1u);
+}
+
+TEST_F(FStaticMeshSceneTests, PreviewTogglesWireframeAndReleasesItsWorld)
 {
 	FMaterialPreviewHarness Harness;
 	Durin::FObjectKey World;
+	Durin::FMonaWidgetRoot Root;
 	{
 		Durin::StaticMeshEditor::FStaticMeshPreview Preview(1);
 		const auto Worlds = Harness.GetPreviewWorlds();
 		ASSERT_EQ(Worlds.size(), 1u);
 		World = Durin::FObjectKey(Worlds.front());
 		using namespace Durin;
-		FMonaWidgetRoot Root;
 		ASSERT_TRUE(Root.SetSurface({640, 480}, 1));
 		const auto Viewport = Preview.GetViewportWidget();
 		ASSERT_TRUE(Viewport);
@@ -557,7 +603,9 @@ TEST_F(FStaticMeshSceneVulkanTests, PreviewTogglesWireframeAndReleasesItsWorld)
 		EXPECT_TRUE(Preview.IsWireframe());
 		Preview.SetVisible(false);
 		Preview.ResetView();
+		// Leave the surface mounted across teardown, as for deferred window destruction.
 	}
+	EXPECT_FALSE(Root.Dispatch({.Type = Durin::EMonaInput::Wheel, .Position = {20, 30}, .WheelDelta = 1}));
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 	EXPECT_EQ(World.ResolveObjectPtr(), nullptr);
 }

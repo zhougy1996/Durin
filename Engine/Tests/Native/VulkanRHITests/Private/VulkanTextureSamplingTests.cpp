@@ -582,7 +582,7 @@ namespace Durin
 	TEST(FVulkanUniformOverflowTests, ThreadedUniformOverflowAllocatesWithoutSynchronousReplay)
 	{
 		// The allocation counts below require empty upload and readback arenas.
-		Testing::FScopedRHIEnvironment Environment(ERHIBackend::Vulkan, ERHIExecutionMode::Threaded);
+		Testing::FScopedRHIEnvironment Environment(ERHIExecutionMode::Threaded);
 		VulkanRHI::ResetVulkanMemoryBaselineStatistics();
 		ASSERT_NE(GRHIThread, nullptr);
 		if (!GIsGameThreadIdInitialized)
@@ -1118,7 +1118,7 @@ namespace Durin
 		for (const char* Mode : {"inline", "threaded"})
 		{
 			SCOPED_TRACE(Mode);
-			Testing::FScopedRHIEnvironment Environment(ERHIBackend::Vulkan, ResolveRHIExecutionMode(Mode));
+			Testing::FScopedRHIEnvironment Environment(ResolveRHIExecutionMode(Mode));
 			for (const bool bCompute : {false, true})
 			for (const bool bIndirect : {false, true})
 			{
@@ -1714,7 +1714,7 @@ namespace Durin
 			SCOPED_TRACE(Mode);
 			SCOPED_TRACE(QueuePolicy);
 			Testing::FScopedEnvironmentVariable QueueOverride("DURIN_VULKAN_COMPUTE_QUEUE", QueuePolicy);
-			Testing::FScopedRHIEnvironment Environment(ERHIBackend::Vulkan, ResolveRHIExecutionMode(Mode));
+			Testing::FScopedRHIEnvironment Environment(ResolveRHIExecutionMode(Mode));
 			::Durin::Testing::RunOnRHIRenderingThreadForTests([&] {
 				FRHICommandListImmediate& Commands = FRHICommandListImmediate::Get();
 

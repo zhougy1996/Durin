@@ -8,21 +8,11 @@ namespace Durin::VulkanRHI
 {
 	namespace
 	{
-#ifdef _WIN32
-		constexpr std::string_view PlatformSurfaceExtension =
-			VK_KHR_WIN32_SURFACE_EXTENSION_NAME;
-#else
-		constexpr std::string_view PlatformSurfaceExtension =
-			VK_EXT_METAL_SURFACE_EXTENSION_NAME;
-#endif
-
 		auto MakeInstanceNegotiationInput() -> FVulkanInstanceNegotiationInput
 		{
 			FVulkanInstanceNegotiationInput Input;
 			Input.LoaderApiVersion = VK_API_VERSION_1_3;
-			Input.PlatformRequiredExtensions = {
-				VK_KHR_SURFACE_EXTENSION_NAME,
-				std::string(PlatformSurfaceExtension)};
+			Input.PlatformRequiredExtensions = GetRequiredInstanceExtensions(true);
 			Input.AvailableExtensions = Input.PlatformRequiredExtensions;
 			return Input;
 		}
@@ -69,27 +59,12 @@ namespace Durin::VulkanRHI
 		}
 	}
 
-	TEST(FVulkanInstanceNegotiationTests,
-		BuildsDeterministicSurfaceAndPortabilityRequirements)
+	TEST(FVulkanInstanceNegotiationTests, OnlyWindowedDevicesRequireWin32Surfaces)
 	{
-		FVulkanInstanceExtensionRequestInput Input;
-		const auto Headless = BuildVulkanInstanceExtensionRequest(Input);
-		EXPECT_EQ(Headless.RequiredExtensions,
+		EXPECT_EQ(GetRequiredInstanceExtensions(false),
 			(std::vector<std::string>{VK_KHR_SURFACE_EXTENSION_NAME}));
-
-		Input.SurfaceProviderRequiredExtensions = {
-			VK_KHR_SURFACE_EXTENSION_NAME,
-			VK_KHR_SURFACE_EXTENSION_NAME,
-			"VK_EXT_provider_surface"};
-		Input.bRequirePortabilityEnumeration = true;
-		const FVulkanInstanceExtensionRequest Result =
-			BuildVulkanInstanceExtensionRequest(Input);
-		EXPECT_EQ(Result.RequiredExtensions,
-			(std::vector<std::string>{
-				VK_KHR_SURFACE_EXTENSION_NAME,
-				"VK_EXT_provider_surface",
-				VK_KHR_PORTABILITY_ENUMERATION_EXTENSION_NAME}));
-		EXPECT_TRUE(Result.bEnablePortabilityEnumeration);
+		EXPECT_EQ(GetRequiredInstanceExtensions(true),
+			(std::vector<std::string>{VK_KHR_SURFACE_EXTENSION_NAME, VK_KHR_WIN32_SURFACE_EXTENSION_NAME}));
 	}
 
 	TEST(FVulkanInstanceNegotiationTests, RejectsLoaderFloorAndMissingPlatformRequirement)

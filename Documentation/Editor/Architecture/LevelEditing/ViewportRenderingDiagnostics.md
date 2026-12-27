@@ -4,7 +4,7 @@ Summary: Define Level Editor render controls, the viewport statistics summary, a
 
 Modules: LevelEditor, Engine, RenderCore, Renderer
 
-Last reviewed: 2026-12-26
+Last reviewed: 2026-12-28
 
 ## Ownership
 
@@ -60,12 +60,27 @@ Grid, gizmos and other renderer assistance stay out of the selected output.
 
 ## Render Controls
 
-The Level Editor View menu groups controls by feature ownership. Features with
-subordinate quality or route policy own one submenu containing their boolean `Enabled`
-checkbox and mutually exclusive radio choices. Independent visibility toggles
-such as grid and collision remain checkboxes. Instantaneous commands use plain
-actions. Checkbox and radio controls do not close their popup hierarchy,
-allowing repeated A/B changes without reopening the menu.
+The leftmost Mona toolbar button displays the current shading or buffer
+and, when space permits, rasterization. It opens a scrollable
+[Render Options panel](../../../../Engine/Source/Editor/LevelEditor/Private/Viewport/MViewportRenderOptions.cpp)
+over the image. Changes apply immediately. Closing the panel returns focus
+to the scene. Expanding Buffer Visualization loads the material catalog
+on demand. See the [viewport guide](../../Guides/BufferVisualization.md).
+
+During editing, **Editor Camera** exposes position, fly speed and presets,
+clip planes, fade start and render distance. Camera fields apply on commit.
+**Restore View Defaults** resets clip and distance settings. **Transform**
+selects World, Local or Parent space and toggles snapping. Scale always uses
+Local space.
+
+The panel applies the [choices and permissions](../../../../Engine/Source/Editor/LevelEditor/Private/Viewport/ViewportRenderOptions.h).
+Mona resolves the live settings client again before dispatch. Embedded play
+uses the main viewport. Detached play targets the play window. A target or
+permission change dismisses the previous panel. Buffer selection and GPU
+instance culling require an editable editor scene. Collision can be toggled
+during play. World Partition overlays require the corresponding partition.
+The Level viewport client owns capture and pixel inspection. The Mona overlay
+uses the renderer's tile boundaries and leaves pointer input with the scene.
 
 Select a directional light and use `Shadows` in Details to author its cascade
 count, shadow distance, bias and contact shadow length. A length of zero
@@ -91,23 +106,26 @@ It is mutually exclusive with shadow map diagnostics and leaves the light
 and quality settings unchanged. `Reset Debug Views` clears diagnostics and
 restores the automatic route.
 
-`Post Processing > GTAO` contains an `Enabled` checkbox and mutually exclusive
-half/full-resolution quality choices.
+Under `Post Processing`, use `GTAO` and `GTAO Quality` for ambient
+occlusion. Bloom resolution is available while Bloom is enabled. FXAA
+has its own toggle. Cloud quality and cloud diagnostics are independent.
 
 ## Statistics and Inspection
 
-The Mona Level viewport shows FPS at the right end of the toolbar during editing, play and pause. This readout is independent of the resolution or status label. Both workspaces count engine frames over the latest completed sampling interval of about half a second. Each update starts a new interval. Before the first full interval the readout uses the engine estimate, or a placeholder while unavailable. The rate measures editor frames across the host, independent of the number of windows or simulation ticks.
+The Mona Level viewport shows FPS at the right end of the toolbar during editing, play and pause. This readout is independent of the resolution or status label. The viewport counts engine frames over the latest completed sampling interval of about half a second. Each update starts a new interval. Before the first full interval the readout uses the engine estimate, or a placeholder while unavailable. The rate measures editor frames across the host, independent of the number of windows or simulation ticks.
 
-The ImGui Level viewport FPS badge opens statistics. Activating the badge
-toggles a compact frame summary right-aligned directly below it. The summary is
-limited to frame interval, visibility, triangles, and draw calls; its `Details...`
-action opens the independently dockable Rendering Diagnostics panel. The full
-badge/panel rectangle is excluded from drag/drop, selection, gizmo editing,
-camera navigation, wheel input, and embedded-PIE capture before those paths
-evaluate the viewport. The summary is suppressed when its minimum readable
-size cannot fit inside the viewport, while the FPS badge remains available.
-Expansion is an editor session preference under `SceneViewport.ShowStatistics`;
-it defaults to collapsed and never dirties level or asset packages.
+Click the FPS button to toggle **Frame Summary**. The card shows [summary rows](../../../../Engine/Source/Editor/LevelEditor/Private/Viewport/ViewportStatistics.h)
+for frame interval, visibility, triangles and draw calls. The Mona toolbar
+reserves a fixed width for FPS so digit changes can repaint the label alone.
+The card overlays the top right of the scene without resizing the render
+target. Pointer input over the card stays outside scene navigation, selection,
+placement and embedded play. A small viewport suppresses the card until it
+fits again. The expansion preference `SceneViewport.ShowStatistics` starts
+off and never dirties a level or asset.
+
+Choose **Details...** on the card or **Window > Rendering Diagnostics** in
+Mona. The [optional Level panel](../Framework/WorkspaceFramework.md#level-surface-and-panel-lifetime)
+can dock or float. It uses the [capture state and metrics](../../../../Engine/Source/Editor/LevelEditor/Private/Panels/RenderingDiagnostics.cpp).
 
 Rendering Diagnostics separates Overview, Scene, and Render Graph inspection.
 Overview's Display and Frame Rate section reports vertical synchronization and
@@ -157,10 +175,14 @@ lifetimes, and transition counts. Pass filtering compacts the graph to matches
 plus their direct dependency context. Hovering or selecting a pass focuses its
 incoming and outgoing edges by default, with an opt-out for whole-graph
 inspection. Dependency tooltips show the originating resource name or identify
-an explicit pass dependency. The panel is optional in the workspace and
-is also available from the Level Editor Panels menu.
+an explicit pass dependency. In the [Mona inspector](../../../../Engine/Source/Editor/LevelEditor/Private/Panels/MRenderingDiagnostics.cpp),
+wide diagrams separate graphics, compute and copy passes into lanes. Narrow
+diagrams label each pass in one column. Select a pass to inspect bindings
+and ranges below the splitter. Toggle **Resources** to see preparation and
+lifetimes. GPU visibility readback is polled only on the graph page.
 
-Opening the panel without a capture requests the next frame once. Later captures
+Opening the panel without a capture requests the next frame once. If the
+viewport is hidden, show it to let the request complete. Later captures
 occur only through `Capture next frame`; ordinary panel drawing does not request
 a fresh graph every frame. Failed requested renders show unavailable capture
 state rather than presenting an older capture as the requested frame.

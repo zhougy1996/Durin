@@ -2,33 +2,40 @@
 
 #include "Components/SceneComponent.h"
 #include "Engine/Actor.h"
+#include "Engine/Level.h"
+#include "Widgets/EditorRenameDialog.h"
 #include "LevelEditorSelectionSet.h"
 #include "ILevelEditor.h"
 #include "Panels/DetailsPanelTargeting.h"
 #include "Mona.h"
-#include "Panels/MonaPanelWindow.h"
 
 namespace Durin::LevelEditor
 {
-	FMonaDetails::~FMonaDetails() { Close(); }
-
-	auto FMonaDetails::Open(DTransactor& History, std::function<bool()> Activate) -> void
+	namespace
 	{
-		if (auto Existing = Window.lock(); Existing && Existing->IsRetainedSurface())
+		class MComponentPicker final : public MHorizontalBox
 		{
-			if (Existing->IsMinimized()) Existing->RestoreWindow();
-			Existing->GetNativeWindow()->Focus();
-			return;
-		}
-		Close();
-		auto Panel = CreateMonaPanelWindow("Mona Details", {380, 480}, std::move(Activate));
-		if (!Panel)
-		{
-			Editor.ReportEditError("Could not create the Mona Details surface.");
-			return;
-		}
-		Attach(Panel, History);
+		public:
+			std::function<void()> Rename;
+			std::weak_ptr<MComboBox> PendingFocus;
+
+			auto HasDynamicChildren() const -> bool override { return true; }
+			auto UpdateChildrenAfterLayout() -> void override
+			{
+				if (auto Picker = PendingFocus.lock()) Picker->RequestFocus();
+				PendingFocus.reset();
+			}
+
+			auto OnInput(const FMonaInput& Event) -> FMonaReply override
+			{
+				if (!Rename || Event.Type != EMonaInput::KeyDown || Event.Key != EKey::F2 || Event.Mods != EKeyModFlags::None) return {};
+				Rename();
+				return {true};
+			}
+		};
 	}
+
+	FMonaDetails::~FMonaDetails() { Close(); }
 
 	auto FMonaDetails::Attach(const std::shared_ptr<MWindow>& Panel, DTransactor& History) -> void
 	{
@@ -95,6 +102,7 @@ namespace Durin::LevelEditor
 			Current->SetObjects(Objects, true);
 		}
 		Current->Tick();
+		if (!Context.RenameDialog) Renaming = {};
 	}
 
 	auto FMonaDetails::Settle(bool bCommit) -> bool
@@ -115,6 +123,7 @@ namespace Durin::LevelEditor
 		Window.reset();
 		CurrentHeader.reset();
 		Selection = {};
+		Renaming = {};
 		Locked.reset();
 		Components.clear();
 	}
@@ -205,7 +214,22 @@ namespace Durin::LevelEditor
 				if (auto Self = Weak.lock(); Self && Self->View && Parent.lock() == Self->CurrentHeader.lock()) Self->ChooseComponent(Index);
 			});
 			Picker->SetSelection(SelectedIndex);
-			Header->AddChild(Picker, {}, {.Padding = {6, 0, 6, 4}});
+			auto Row = std::make_shared<MComponentPicker>();
+			Row->AddChild(Picker, FMonaBoxSize::Fill());
+			const FLevelRenameTarget Target{TObjectKey(Context.GetLevel()), Selection.Actor, Selection.Component};
+			if (SelectedIndex && !Selection.bReadOnly && Target.CurrentName(Context))
+			{
+				// A successful rename replaces the header before the modal can restore its old focus.
+				if (!Context.RenameDialog && Renaming == Target.Component) Row->PendingFocus = Picker;
+				Row->Rename = [Weak, Parent = CurrentHeader, Target] {
+					auto Self = Weak.lock();
+					if (!Self || !Self->View || Parent.lock() != Self->CurrentHeader.lock()
+						|| !Self->IsSelectionCurrent() || !Self->IsHeaderCurrent() || !Self->Settle(false)) return;
+					if (FEditorRenameDialog::Open(Self->Context, Target)) Self->Renaming = Target.Component;
+				};
+				Row->AddChild(MButton::Create("Rename", Row->Rename), {}, {.Padding = {4, 0, 0, 0}});
+			}
+			Header->AddChild(Row, {}, {.Padding = {6, 0, 6, 4}});
 		}
 		FDetailsViewHeader Result{Selection.Actor, Actions};
 		Result.ReferenceActions.SelectedActor = [Weak]() -> AActor* {

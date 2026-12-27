@@ -322,16 +322,18 @@ namespace Durin::VulkanRHI
 		if (!TimingQueries.empty())
 			Queue.GetDevice().GetGPUTimingManager().Discard(TimingQueries);
 		if (State == ERHIGPUSubmissionState::Pending)
-		{
-			Queue.CancelUnsubmitted(SyncPoint);
-			for (const auto& Point : SyncPoints) Queue.CancelUnsubmitted(Point);
 			for (auto* CommandBuffer : CommandBuffers) CommandBuffer->Retire();
-		}
 		// Accepted payloads are destroyed by the consumer after native completion,
 		// before publishing the queue value. Failed work stays quarantined.
 		if (State != ERHIGPUSubmissionState::Failed && State != ERHIGPUSubmissionState::DeviceLost)
 			for (auto* Container : DescriptorPoolSetContainers)
 				Queue.GetDevice().GetDescriptorPoolsManager().ReleasePoolSet(*Container);
+		if (State == ERHIGPUSubmissionState::Pending)
+		{
+			// Release replay and allocation owners before observers can retire the work.
+			Owners.clear();
+			Queue.CancelUnsubmitted(*this);
+		}
 	}
 
 	auto FVulkanPayload::AddSyncPoint(const FRHIGPUSyncPointRef& Signal) -> bool

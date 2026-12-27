@@ -20,6 +20,7 @@ namespace Durin
 
 namespace Durin::LevelEditor
 {
+	class FEditorRenameDialog;
 	enum class EActorSelectionEdit { Copy, Paste, Duplicate, Delete };
 
 	auto EditActorSelection(EActorSelectionEdit Edit, DEditorActorSubsystem* Editor, DLevel& Level, FLevelEditorSelectionSet& Selection) -> bool;
@@ -28,6 +29,7 @@ namespace Durin::LevelEditor
 	struct FLevelEditorContext
 	{
 		DEditorEngine* EditorHost = nullptr;
+		std::shared_ptr<FEditorRenameDialog> RenameDialog;
 		auto GetActorEditor() const -> DEditorActorSubsystem*;
 		// Native input can precede this frame's workspace synchronization.
 		auto IsCurrentLevel(const DLevel* Expected) const -> bool;

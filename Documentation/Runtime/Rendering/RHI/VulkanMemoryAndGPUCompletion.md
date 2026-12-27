@@ -20,8 +20,8 @@ presentation and readback use that entry. Contexts
 never submit one another directly. Each payload holds a recording sync point,
 the additional sync points supplied at replay, recorded storage and timing
 queries. All its points receive the same accepted value. Discarding an
-unsubmitted payload cancels all of them and returns its command buffers
-for reuse. Ambiguous native
+unsubmitted payload returns command buffers and descriptor pools, drops
+allocation owners, then cancels its signals under one submission lock. Ambiguous native
 submission failure transfers ownership to quarantine instead of this path.
 
 One context owns one open payload. Within an explicit GPU submission,
@@ -57,7 +57,7 @@ preceded by the serial prefix. Queue changes may seal the outgoing encoder.
 Explicit submission, presentation and readback hand off the participating
 tails through the same device coordinator. Platform batches remain internal
 to translation and submission. A caller cannot keep a finalized prefix
-across a deletion boundary. Canceled recordings release their reservations
+across a deletion boundary. Discarded recordings release their owners
 while their context command pools still exist.
 
 Like UE 5.8's ProcessSubmissionQueue and SubmitQueuedPayloads, the
@@ -114,8 +114,8 @@ callbacks run outside the FIFO lock.
 The worker builds native submit infos, calls the driver, publishes
 accepted points and hands the payloads to interrupt processing.
 The [executor boundary](RHICommandExecution.md#submission-and-completion)
-covers CPU handoff. A pending point may still have no timeline value
-when the CPU fence completes. A later request can supply a missing
+covers CPU handoff. A point that remains pending at CPU fence
+completion has no published timeline value. A later request can supply a missing
 cross-queue producer while the RHI owner can still enqueue work.
 
 Only the RHI owner enqueues. It records the last point handed off to each
@@ -315,10 +315,10 @@ or leaves a positive count for the next peek. A drained node serves as
 the sentinel until the consumer advances its tail again. Only the producer
 recycles nodes. Teardown requires exclusive access.
 
-Submission and publication have separate locks. Submission protects
-recording admission and acceptance. Publication serializes completion
+Submission and publication have separate locks. Submission serializes
+acceptance and discard. Publication serializes completion
 against failure and the blocking waiter. Only terminal failure needs both.
-The consumer never edits the recording map. Upload reuse depends on lease expiration.
+Upload reuse depends on lease expiration.
 The completion token advances after release. The RHI executor is the only blocking waiter. Exact backend
 waits observe publication through a condition variable and synchronize with
 payload release. The same completion value serves sync point queries,

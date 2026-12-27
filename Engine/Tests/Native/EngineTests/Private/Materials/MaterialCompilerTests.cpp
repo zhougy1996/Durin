@@ -623,7 +623,6 @@ TEST(FMaterialShaderStageTests, GeometryPassSelectionProducesExactStageRequests)
 TEST(FMaterialShaderStageTests, PixelEditsHitWarmVertexCacheAndRequiredSetsAdmitAtomically)
 {
 	using namespace Durin;
-	Testing::FScopedEnvironmentVariable Backend("DURIN_RHI_BACKEND", "vulkan");
 	struct FCacheScope
 	{
 		std::string Previous = FPaths::DerivedDataCacheDir();
@@ -826,11 +825,9 @@ TEST(FMaterialProgramCompilerTests, ExplicitTargetDoesNotFollowHostBackend)
 	using namespace Durin;
 	FMaterialCompilerEnvironment First, Second;
 	{
-		Testing::FScopedEnvironmentVariable Backend("DURIN_RHI_BACKEND", "vulkan");
 		ASSERT_TRUE(BuildDefaultMaterialCompilerEnvironment(First, VulkanShaderTarget));
 	}
 	{
-		Testing::FScopedEnvironmentVariable Backend("DURIN_RHI_BACKEND", "metal");
 		ASSERT_TRUE(BuildDefaultMaterialCompilerEnvironment(Second, VulkanShaderTarget));
 	}
 	EXPECT_EQ(First.Target, Second.Target);

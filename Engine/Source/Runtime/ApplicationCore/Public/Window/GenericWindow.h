@@ -152,8 +152,6 @@ namespace Durin
 
 		APPLICATIONCORE_API virtual auto GetViewportSize() const -> FIntPoint;
 
-		APPLICATIONCORE_API virtual auto CreateVulkanSurface(void* InVulkanInstance) const -> void*;
-
 		APPLICATIONCORE_API virtual auto IsMinimized() const -> bool;
 
 		APPLICATIONCORE_API virtual auto IsMaximized() const -> bool;

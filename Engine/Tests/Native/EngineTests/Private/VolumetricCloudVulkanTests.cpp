@@ -126,7 +126,7 @@ namespace Durin
 		{
 			~FShaderExit() { FModuleManager::Get().UnloadModule("ShaderBuild", true); }
 		} ShaderExit;
-		Durin::Testing::FScopedRenderingEnvironment Rendering(Durin::ERHIBackend::Vulkan);
+		Durin::Testing::FScopedRenderingEnvironment Rendering;
 		FModuleManager::Get().LoadModuleChecked("Engine");
 		FModuleManager::Get().LoadModuleChecked("ShaderBuild");
 		CompileGlobalShaderMap();

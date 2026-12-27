@@ -1,10 +1,6 @@
 include(${CMAKE_CURRENT_SOURCE_DIR}/CMake/EngineSetup.cmake)
 add_durin_project(Engine)
 
-if(APPLE AND DURIN_RUNTIME_VARIANT STREQUAL "DurinGame")
-    include(CMake/ThirdParty/vulkan/MacOSGame.cmake)
-endif()
-
 if(DURIN_RUNTIME_VARIANT STREQUAL "DurinEditor")
 	add_subdirectory(Source/Programs/DurinExportTool)
 	add_subdirectory(Source/Programs/DurinAssetTool)

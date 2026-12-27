@@ -13,7 +13,7 @@ namespace Durin
 			uint32 Index;
 			FRHIResource* Resource;
 			FMetalShaderResource Value;
-			std::shared_ptr<FMetalUniformAllocation> Uniform;
+			FMetalUniformBuffer* Uniform;
 		};
 
 		auto Resolve(const FRHIShaderParameterResource& Parameter, FUpdate& Update) -> bool
@@ -50,10 +50,10 @@ namespace Durin
 				}
 				else if (auto* Uniform = dynamic_cast<FMetalUniformBuffer*>(Resource))
 				{
-					Update.Uniform = Uniform->GetAllocation();
-					if (!Update.Uniform || !Update.Uniform->Handle || Parameter.Offset >= Uniform->GetSize()
-						|| Parameter.Size > Uniform->GetSize() - Parameter.Offset) return false;
-					Update.Value = FMetalBufferBinding{Update.Uniform->Handle.get(), Parameter.Offset};
+					if (Parameter.Offset >= Uniform->GetSize() || Parameter.Size > Uniform->GetSize() - Parameter.Offset)
+						return false;
+					Update.Uniform = Uniform;
+					Update.Value = FMetalBufferBinding{Uniform->GetAllocation()->Handle.get(), Parameter.Offset};
 					return true;
 				}
 				else if (!IsBufferResource(Resource) && Resource->GetResourceType() != ERHIResourceType::UniformBufferView)
@@ -80,7 +80,7 @@ namespace Durin
 	}
 
 	auto FMetalStateCache::TrySetShaderParameters(FRHIShader& Shader, std::span<const FRHIShaderParameterResource> Parameters,
-		std::vector<std::shared_ptr<FMetalUniformAllocation>>& Uniforms) -> bool
+		FMetalUniformAllocations& Uniforms) -> bool
 	{
 		const bool bGraphics = Encoder.GetRender() != nullptr;
 		const auto Frequency = Shader.GetFrequency();
@@ -100,13 +100,13 @@ namespace Durin
 			if (!Resolve(Parameter, Update)) return false;
 			Updates.Push(std::move(Update));
 		}
-		for (auto& Update : Updates.View())
+		for (const auto& Update : Updates.View())
 		{
 			auto& Slot = Bindings.Slots[Update.Index];
 			if (!Slot.Owner) --Bindings.Missing;
 			Slot.Owner = Update.Resource;
 			Slot.Value = Update.Value;
-			if (Update.Uniform) Uniforms.push_back(std::move(Update.Uniform));
+			if (Update.Uniform) Update.Uniform->RetainAllocation(Uniforms);
 		}
 		return true;
 	}

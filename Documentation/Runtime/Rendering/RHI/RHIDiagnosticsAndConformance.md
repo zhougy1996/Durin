@@ -207,8 +207,11 @@ standalone markers. Convert command buffer seconds to nanoseconds once.
 Keep marker boundaries for a buffer containing work outside the interval.
 The span includes gaps and counts overlapping work once.
 
-Completion handlers contribute to the recording before retiring their
-submission. Publish the result only after all contributions arrive.
+Each participating Metal command buffer retains the query once, even
+when it contains both markers. The open scope reserves the end contribution
+so early completions cannot publish. Closing the scope transfers that
+reference to the final buffer. The query aggregates the span and failure
+state and publishes only after every contribution arrives.
 Cancellation or native failure invalidates the interval. The query keeps
 no command buffer alive and inserts no GPU wait. Pending queries cannot be
 reused. Timing results do not replace completion markers for renderer

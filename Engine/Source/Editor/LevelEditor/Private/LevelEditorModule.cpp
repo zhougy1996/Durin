@@ -1,3 +1,4 @@
+#include "AssetForge/Builtins/SceneImportDialogState.h"
 #include "FileHelpers.h"
 #include "Engine/World.h"
 #include "PackageTools.h"
@@ -36,6 +37,8 @@
 #include "Actors/SplineMeshActor.h"
 #include "Workspace/LevelEditorWorkspace.h"
 #include "FLevelEditorToolkit.h"
+#include "Workspace/LevelEditorCommands.h"
+#include "Workspace/LevelEditorContext.h"
 #include "Customizations/CameraEditorCustomizations.h"
 #include "Components/CameraComponent.h"
 #include "Components/ActorComponent.h"
@@ -90,6 +93,9 @@ namespace Durin
 
 	struct FLevelEditorModule::FIntegrationState
 	{
+		std::weak_ptr<FLevelEditorToolkit> SceneOwner;
+		std::shared_ptr<AssetForge::Builtins::ISceneImportWindow> SceneDialog;
+		ContentBrowser::FScopedHostPresentation SceneHost;
 		FName Provider;
 		FConsoleCommandHandle ApplyPlayChanges;
 		std::unique_ptr<FEditorSubsystemRegistration> Levels;
@@ -169,6 +175,7 @@ namespace Durin
 			GEditor->GetTransactor()->Reset("LevelEditor shutdown");
 		FConsoleCommandRegistry::Get().UnregisterCommand(Integration->ApplyPlayChanges);
 		Integration->ContentBrowserExtensions.clear();
+		Integration->SceneDialog.reset();
 		Integration->StaticMeshPlacement.Reset();
 		Integration->PIERegistration.Reset();
 		Integration->PIE.reset();
@@ -224,22 +231,48 @@ namespace Durin
 			.Category = ContentBrowser::EExtensionCategory::Import,
 			.Order = 300,
 			.Mutation = ContentBrowser::EContentMutation::MutatesContent,
-			.IsApplicable = [](const auto& Context) {
-				return !Context.VirtualDirectory.empty();
+			.IsApplicable = [this](const auto& Context) {
+				return !Integration->SceneDialog && !Context.VirtualDirectory.empty();
 			},
-			.Invoke = [](const auto& Invocation) {
-				auto* AssetEditorSubsystem = Invocation.Host.AssetEditors.Get();
-				if (!AssetEditorSubsystem) return;
-				for (const auto& Entry : FToolkitManager::Get().GetToolkits(AssetEditorSubsystem))
-				if (auto Toolkit = std::dynamic_pointer_cast<FLevelEditorToolkit>(Entry))
-					Toolkit->RequestSceneImport(Invocation.Context.VirtualDirectory);
+			.Invoke = [this](const auto& Invocation) {
+				auto* Editors = Invocation.Host.AssetEditors.Get();
+				if (!Editors) return;
+				for (const auto& Entry : FToolkitManager::Get().GetToolkits(Editors))
+				{
+					auto Toolkit = std::dynamic_pointer_cast<FLevelEditorToolkit>(Entry);
+					if (!Toolkit || !Toolkit->IsEditorOpen()) continue;
+					Integration->SceneOwner = Toolkit;
+					Integration->SceneHost.Bind(Invocation.Host);
+					using Window = AssetForge::Builtins::ISceneImportWindow;
+					auto Capture = [Weak = Integration->SceneOwner]() -> Window::FPlace {
+						auto Owner = Weak.lock();
+						if (!Owner || !Owner->IsEditorOpen() || !Owner->Context) return {};
+						auto* Level = Owner->Context->GetLevel();
+						if (!FLevelEditorCommands::CanEditLevel(*Owner->Context, Level)) return {};
+						return [Weak, Target = TObjectKey<DLevel>(Level)](auto Instances, const auto& Report) {
+							if (auto Live = Weak.lock(); Live && Live->IsEditorOpen() && Live->Context)
+								FLevelEditorCommands::PlaceSceneInstances(*Live->Context, Target, Instances, Report);
+						};
+					};
+					Integration->SceneDialog = Window::Open(AssetForge::Builtins::ESceneSource::Fbx,
+						Invocation.Context.VirtualDirectory, ContentBrowser::MakeImportDialogCallbacks(Invocation, {}), Capture);
+					break;
+				}
 			},
-			.PresentHost = [](const ContentBrowser::FExtensionHost& Host, bool bAllowed) {
-				auto* AssetEditorSubsystem = Host.AssetEditors.Get();
-				if (!AssetEditorSubsystem) return;
-				for (const auto& Entry : FToolkitManager::Get().GetToolkits(AssetEditorSubsystem))
-				if (auto Toolkit = std::dynamic_pointer_cast<FLevelEditorToolkit>(Entry))
-					Toolkit->DrawSceneImport(bAllowed);
+			.HostPhase = ContentBrowser::EHostPhase::Tick,
+			.PresentHost = [this](const ContentBrowser::FExtensionHost& Host, bool Allowed) {
+				Integration->SceneHost.Draw(Host, [&] {
+					auto Owner = Integration->SceneOwner.lock();
+					auto Dialog = Integration->SceneDialog;
+					if (!Dialog) return;
+					if (!Owner || !Owner->IsEditorOpen() || !Dialog->Tick([&] {
+						return Allowed && !Host.IsExpired() && Dialog == Integration->SceneDialog && Owner->IsEditorOpen()
+							&& Host.CanMutateContent && Host.CanMutateContent();
+					})) Integration->SceneDialog.reset();
+				}, [&] { Integration->SceneDialog.reset(); });
+			},
+			.StopHostPresentation = [this](const auto& Lifetime) {
+				Integration->SceneHost.Stop(Lifetime, [&] { Integration->SceneDialog.reset(); });
 			},
 			}, Error);
 		if (!Handle.IsValid())
@@ -280,15 +313,6 @@ namespace Durin
 		for (const auto& Toolkit : FToolkitManager::Get().GetToolkits(&AssetEditors))
 			if (Cast<DLevelAssetEditor>(Toolkit->GetOwningAssetEditor())) FToolkitManager::Get().CloseToolkit(*Toolkit);
 		if (auto* Levels = AssetEditors.GetEditor()->GetEditorSubsystem<DLevelEditorSubsystem>()) Levels->SetHostContext({});
-	}
-
-	LEVELEDITOR_API auto FLevelEditorModule::RequestOpenProject(
-		DAssetEditorSubsystem& AssetEditors, std::string ProjectFile) -> bool
-	{
-		for (const auto& Toolkit : FToolkitManager::Get().GetToolkits(&AssetEditors))
-			if (const auto Workspace = std::dynamic_pointer_cast<FLevelEditorToolkit>(Toolkit))
-			{ Workspace->RequestOpenProject(std::move(ProjectFile)); return true; }
-		return false;
 	}
 
 }

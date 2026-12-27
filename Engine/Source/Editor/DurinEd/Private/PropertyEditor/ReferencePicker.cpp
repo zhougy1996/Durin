@@ -21,10 +21,13 @@ namespace Durin::PropertyEditor
 		}
 	}
 
-	FReferencePicker::FReferencePicker(const DClass* Required, const FReferenceValue& Empty, TObjectKey<AActor> InContext)
-		: Context(InContext), bWeak(std::holds_alternative<FWeakObjectPtr>(Empty))
+	FReferencePicker::FReferencePicker(const DClass* Required, const FReferenceValue& Empty, TObjectKey<AActor> InContext,
+		FReferenceAssetFilter Filter)
+		: PathPrefix(std::move(Filter.PathPrefix)), Context(InContext), bWeak(std::holds_alternative<FWeakObjectPtr>(Empty))
 	{
 		Config.RequiredClass = Required;
+		Config.ClassPolicy = Filter.bExactClass ? EAssetClassPolicy::Exact : EAssetClassPolicy::Derived;
+		Config.PathPrefixFilter = PathPrefix;
 		Config.MaxSearchResults = 64;
 		if (std::holds_alternative<FSoftObjectPath>(Empty)) Config.AssignmentMode = EAssetAssignmentMode::AssetPath;
 		bActors = AssetPicker::MatchesClass(Required, AActor::StaticClass(), EAssetClassPolicy::Derived);

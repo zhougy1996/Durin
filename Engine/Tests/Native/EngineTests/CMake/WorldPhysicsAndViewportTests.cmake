@@ -130,9 +130,8 @@ set(_durin_viewport_private_sources
 	${_durin_level_editor_private}/Operations/ActorFactoryStaticMesh.cpp
 	${_durin_level_editor_private}/Panels/DetailsPanelTargeting.cpp
 	${_durin_level_editor_private}/Panels/MonaDetails.cpp
-	${_durin_level_editor_private}/Panels/MonaPanelWindow.cpp
 	${_durin_level_editor_private}/Panels/MonaWorldOutliner.cpp
-	${_durin_level_editor_private}/Panels/WorldOutlinerPanel.cpp
+	Private/Viewport/WorldOutlinerPanel.cpp
 	${_durin_level_editor_private}/Panels/WorldOutlinerPresentation.cpp
 	${_durin_level_editor_private}/Panels/WorldOutlinerHierarchy.cpp
 	${_durin_level_editor_private}/Panels/WorldOutlinerHierarchyModel.cpp
@@ -140,6 +139,9 @@ set(_durin_viewport_private_sources
 	${_durin_level_editor_private}/Viewport/ViewportCameraTransform.cpp
 	${_durin_level_editor_private}/Viewport/CameraPreviewViewportClient.cpp
 	${_durin_level_editor_private}/Viewport/LevelEditorViewportClient.cpp
+	${_durin_level_editor_private}/Viewport/MViewportRenderOptions.cpp
+	${_durin_level_editor_private}/Panels/RenderingDiagnostics.cpp
+	${_durin_level_editor_private}/Panels/MRenderingDiagnostics.cpp
 	${_durin_level_editor_private}/Viewport/ViewportPickingService.cpp
 	${_durin_level_editor_private}/Viewport/LevelEditorViewportEditing.cpp
 	${_durin_level_editor_private}/Customizations/CameraEditorCustomizations.cpp

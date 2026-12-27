@@ -1,6 +1,10 @@
 #include "Application/MonaApplication.h"
+#include <exception>
 #include "Application/MonaPopupWindows.h"
 #include "Misc/Time.h"
+#include "RenderingThread.h"
+#include "Templates/GuardValue.h"
+#include "Threading/RunnableThread.h"
 #include "Rendering/MonaElementBatcher.h"
 #include "Application/MonaUICommandList.h"
 
@@ -141,8 +145,8 @@ namespace Durin::Mona
 			const auto Origin = Window.GetScreenPosition();
 			FIntPoint Min, Max;
 			if (!Window.GetNativeWindow()->IsVisible()
-				|| !GetPopupWorkArea(FIntPoint(Origin + Point * Scale), Min, Max)) return {};
-			return FMonaRect{(FVector2f(Min) - Origin) / Scale, (FVector2f(Max) - Origin) / Scale};
+				|| !GetPopupWorkArea(FIntPoint(Origin + Point * DesktopScale), Min, Max)) return {};
+			return FMonaRect{(FVector2f(Min) - Origin) / DesktopScale, (FVector2f(Max) - Origin) / DesktopScale};
 		}
 
 		std::weak_ptr<MWidget> DefaultFocus;
@@ -154,7 +158,14 @@ namespace Durin::Mona
 		}
 
 		FVector2f Logical{};
-		float Scale = 1;
+		// Desktop units place windows. The root consumes framebuffer pixels.
+		float DesktopScale = 1;
+		float PixelsPerClientUnit = 1;
+
+		auto DesktopToPixels(FVector2d Desktop) const -> FVector2f
+		{
+			return FVector2f(Window.GetWindowGeometryInScreen().DesktopToClient(Desktop)) * PixelsPerClientUnit;
+		}
 		FMonaElementBatcher Batcher;
 		std::optional<FMonaSurfaceSubmission> Submission;
 
@@ -163,17 +174,27 @@ namespace Durin::Mona
 			const auto Geometry = Window.GetWindowGeometryInScreen();
 			const float NewScale = Geometry.Scale;
 			const auto Size = Geometry.GetLogicalSize();
-			if (Scale == NewScale && Logical == Size) return;
+			const auto Pixels = Window.GetViewportSize();
+			const float Ratio = Geometry.ClientSize.x > 0 && Pixels.x > 0 ? Pixels.x / Geometry.ClientSize.x : 1.f;
+			const bool ScaleChanged = DesktopScale != NewScale || PixelsPerClientUnit != Ratio;
+			if (!ScaleChanged && Logical == Size) return;
 			Submission.reset();
-			if (Scale != NewScale && (Root.GetCapture() || Root.IsDragDropping())) Root.CancelInteraction();
-			Scale = NewScale;
+			if (ScaleChanged && (Root.GetCapture() || Root.IsDragDropping())) Root.CancelInteraction();
+			DesktopScale = NewScale;
 			Logical = Size;
-			Root.SetSurface(Logical, Scale);
+			PixelsPerClientUnit = Ratio;
+			Root.SetSurface(Logical, DesktopScale * Ratio);
 		}
 
 		auto Dispatch(FMonaInput Event) -> void
 		{
 			SyncGeometry();
+			if (Event.DesktopPosition) Event.Position = DesktopToPixels(*Event.DesktopPosition);
+#if defined(__APPLE__)
+			// Use the workspace shortcut modifier only inside retained UI. Game input stays physical.
+			if (Event.Has(EKeyModFlags::Super) && !Event.Has(EKeyModFlags::Control))
+				Event.Mods = (Event.Mods & ~EKeyModFlags::Super) | EKeyModFlags::Control;
+#endif
 			if (Event.Type == EMonaInput::Down)
 			{
 				const auto Settings = GetDoubleClickSettings();
@@ -182,6 +203,138 @@ namespace Durin::Mona
 			Root.Dispatch(Event);
 		}
 	};
+
+	auto FMonaApplication::CanAddModalWindow() const -> bool
+	{
+		return GIsGameThreadIdInitialized && IsInGameThread() && CurrentApplication.get() == this && Renderer && !IsEngineExitRequested()
+			&& !bModalEntryBlocked
+			&& (Modals.empty() || Surfaces.contains(Modals.back().Window.get()));
+	}
+
+	auto FMonaApplication::IsBlockedByModal(const std::shared_ptr<FGenericWindow>& Window) const -> bool
+	{
+		if (Modals.empty()) return false;
+		const auto& ActiveModal = Modals.back().Window;
+		if (ActiveModal->GetNativeWindow() == Window) return false;
+		for (auto Host = FindWindowByPlatformWindow(Window); Host; Host = Host->GetParentWindow())
+			if (Host == ActiveModal) return false;
+		return true;
+	}
+
+	auto FMonaApplication::AddModalWindow(std::shared_ptr<MWindow> Window, FMonaModalWindowArgs Args) -> bool
+	{
+		if (!CanAddModalWindow() || (Args.bSlowTaskWindow && Args.OnTick)
+			|| !Window || Window->IsPopupWindow() || Window->GetParentWindow()
+			|| Window == GetActiveModalWindow() || (Args.InitialFocus && !Window->ContainsWidget(Args.InitialFocus))) return false;
+		auto Parent = Args.Parent ? Args.Parent : GetActiveModalWindow();
+		if (Parent && (Parent == Window || Parent->IsPopupWindow() || !std::ranges::contains(Windows, Parent)
+			|| RetiredWindows.contains(Parent->GetNativeWindow()) || IsBlockedByModal(Parent->GetNativeWindow()))) return false;
+
+		// The host may already have mounted a hidden surface to configure its style and placement.
+		auto KeepAlive = CurrentApplication;
+		const TGuardValue ChangingModal(bModalEntryBlocked, true);
+		if (Surfaces.contains(Window.get()))
+		{
+			if (Window->GetNativeWindow()->IsVisible() || FindGameInput(Window->GetNativeWindow())) return false;
+		}
+		else if (!AddNativeWindow(Window, Args.Prepare, false))
+		{
+			FlushPendingWindowDestroys();
+			return false;
+		}
+		const auto Native = Window->GetNativeWindow();
+		auto Previous = GetFocusedWindow();
+		std::weak_ptr<MWidget> Restore;
+		if (auto Surface = FindSurface(Previous)) Restore = Surface->Root.GetFocus();
+		if (Parent) Parent->AddChildWindow(Window);
+		Modals.push_back({Window, Previous, Restore, Args.bSlowTaskWindow});
+		std::exception_ptr Failure;
+		try
+		{
+			CancelDragDrop();
+			User.CloseToolTip();
+			if (Previous) OnWindowFocus(Previous, false);
+			if (Args.InitialFocus) SetSurfaceDefaultFocus(Window, Args.InitialFocus);
+			if (Surfaces.contains(Window.get()))
+			{
+				Window->ShowWindow();
+				Native->Focus();
+				if (Native->IsFocused()) OnWindowFocus(Native, true);
+				if (!Args.bSlowTaskWindow) RunModalLoop(Window, Args.OnTick);
+				else if (Native->IsVisible() && Surfaces.contains(Window.get()) && !IsEngineExitRequested()) return true;
+			}
+		}
+		catch (...)
+		{
+			Failure = std::current_exception();
+		}
+		if (Surfaces.contains(Window.get())) RequestDestroyWindow(Window);
+		FlushPendingWindowDestroys();
+		if (Failure) std::rethrow_exception(Failure);
+		return !Args.bSlowTaskWindow;
+	}
+
+	auto FMonaApplication::RetireModalWindows() -> void
+	{
+		const TGuardValue ChangingModal(bModalEntryBlocked, true);
+		while (!Modals.empty() && !Surfaces.contains(Modals.back().Window.get()))
+		{
+			auto Modal = std::move(Modals.back());
+			Modals.pop_back();
+			Modal.Window->HideWindow();
+			auto Previous = Modal.Previous.lock();
+			if (!Previous || IsEngineExitRequested() || RetiredWindows.contains(Previous)
+				|| IsBlockedByModal(Previous) || !Previous->IsVisible() || Previous->IsMinimized()) continue;
+			Previous->Focus();
+			if (Previous->IsFocused()) OnWindowFocus(Previous, true);
+			if (auto Surface = FindSurface(Previous); Surface && User.HasFocus(Previous))
+				if (auto Target = Modal.Restore.lock()) Surface->Root.SetFocus(Target);
+		}
+	}
+
+	auto FMonaApplication::TickModalWindow(std::shared_ptr<MWindow> Window) -> void
+	{
+		if (!CanAddModalWindow() || Modals.empty() || !Modals.back().bSlowTaskWindow || Modals.back().Window != Window) return;
+		const TGuardValue Updating(bModalEntryBlocked, true);
+		PumpPlatformEvents();
+		if (!IsEngineExitRequested() && GetActiveModalWindow() == Window) PresentModalWindow(Window);
+	}
+
+	auto FMonaApplication::PresentModalWindow(const std::shared_ptr<MWindow>& Window) -> void
+	{
+		PrepareSurfaces();
+		if (IsEngineExitRequested() || !Surfaces.contains(Window.get())) return;
+		SubmitSurfaces();
+		if (IsRenderingThreadRunning())
+		{
+			FRenderCommandFence Fence;
+			Fence.BeginFence(ERenderCommandFenceMode::RHIThread);
+			Fence.Wait();
+		}
+	}
+
+	auto FMonaApplication::RunModalLoop(const std::shared_ptr<MWindow>& Window, const std::function<void()>& OnTick) -> void
+	{
+		// Present independently, including when an immediate UI frame is already open.
+		// A submission fence does not start another RHI frame or pump engine tasks.
+		auto Live = [&] {
+			return !IsEngineExitRequested() && Surfaces.contains(Window.get()) && Window->GetNativeWindow()->IsVisible();
+		};
+		while (Live())
+		{
+			const double Start = FTime::Seconds();
+			if (OnTick)
+			{
+				const TGuardValue AllowNested(bModalEntryBlocked, false);
+				OnTick();
+			}
+			if (!Live()) break;
+			PresentModalWindow(Window);
+			if (!Live()) break;
+			const double Interval = Window->IsMinimized() ? 0.1 : 1.0 / 60.0;
+			PumpPlatformEvents(std::max(0.0, Interval - (FTime::Seconds() - Start)));
+		}
+	}
 
 	auto FMonaApplication::AddNativeWindow(const std::shared_ptr<MWindow>& Window, FPrepareSurfaceShaders Prepare, bool bShow) -> bool
 	{
@@ -269,9 +422,9 @@ namespace Durin::Mona
 		auto& Popups = Surface.Popups;
 		if (!Layer.Elements) return false;
 		const auto Logical = Layer.Bounds.Max - Layer.Bounds.Min;
-		const auto Size = Logical * Surface.Scale;
+		const auto Size = Logical * Surface.DesktopScale;
 		const FVector2f Pixels{std::ceil(Size.x), std::ceil(Size.y)};
-		const auto Start = Owner->GetScreenPosition() + Layer.Bounds.Min * Surface.Scale;
+		const auto Start = Owner->GetScreenPosition() + Layer.Bounds.Min * Surface.DesktopScale;
 		const FVector2f Position{std::round(Start.x), std::round(Start.y)};
 		const bool IsToolTip = !Layer.MenuId;
 		auto Popup = Popups.Acquire(Owner, Layer.MenuId, Depth, [&](const std::shared_ptr<MWindow>& Parent) -> std::shared_ptr<FPopupWindow> {
@@ -313,13 +466,14 @@ namespace Durin::Mona
 
 	auto FMonaApplication::PrepareSurfaces() -> void
 	{
+		const TGuardValue Updating(bModalEntryBlocked, true);
 		FlushPendingWindowDestroys();
 		if (Surfaces.empty()) return;
 		// Preserve drawing order across callbacks without pinning detached popup windows.
 		std::vector<std::shared_ptr<MWindow>> Snapshot;
 		Snapshot.reserve(Surfaces.size());
 		for (const auto& Window : Windows)
-			if (Surfaces.contains(Window.get())) Snapshot.push_back(Window);
+			if (Surfaces.contains(Window.get()) && !IsBlockedByModal(Window->GetNativeWindow())) Snapshot.push_back(Window);
 		for (const auto& Window : Snapshot)
 		{
 			auto It = Surfaces.find(Window.get());
@@ -401,10 +555,12 @@ namespace Durin::Mona
 	auto FMonaApplication::SubmitSurfaces() -> void
 	{
 		if (Surfaces.empty()) return;
+		const TGuardValue Updating(bModalEntryBlocked, true);
 		std::vector<FMonaWindowDraw> Draws;
 		Draws.reserve(Windows.size());
 		for (auto Snapshot = Windows; const auto& Window : Snapshot)
 		{
+			if (IsBlockedByModal(Window->GetNativeWindow())) continue;
 			auto It = Surfaces.find(Window.get());
 			if (It == Surfaces.end()) continue;
 			auto Surface = It->second;
@@ -478,7 +634,7 @@ namespace Durin::Mona
 	auto FMonaApplication::CaptureGameInput(const std::shared_ptr<FGenericWindow>& Window) -> bool
 	{
 		auto* Route = FindGameInput(Window);
-		if (!Route || !User.HasFocus(Window) || Route->Commands.expired() || !Window->IsFocused()) return false;
+		if (!Modals.empty() || !Route || !User.HasFocus(Window) || Route->Commands.expired() || !Window->IsFocused()) return false;
 		if (auto Surface = FindSurface(Window)) Surface->Root.LoseCapture();
 		if (!User.HasFocus(Window)) return false;
 		User.bGameCapture = true;
@@ -566,7 +722,7 @@ namespace Durin::Mona
 		}
 		if (bRestoreFocus && !GetFocusedWindow() && !std::ranges::contains(WindowDestroyQueue, Parent))
 		{
-			if (auto Native = Parent->GetNativeWindow(); Native && Native->IsVisible() && !Native->IsMinimized())
+			if (auto Native = Parent->GetNativeWindow(); Native && !IsBlockedByModal(Native) && Native->IsVisible() && !Native->IsMinimized())
 				Native->Focus();
 		}
 	}
@@ -597,6 +753,7 @@ namespace Durin::Mona
 			}
 		}
 
+		RetireModalWindows();
 		if (Windows.empty())
 		{
 			RequestEngineExit();
@@ -605,8 +762,10 @@ namespace Durin::Mona
 
 	auto FMonaApplication::OnWindowCloseRequested(const std::shared_ptr<FGenericWindow>& PlatformWindow) -> void
 	{
+		const TGuardValue Dispatching(bModalEntryBlocked, true);
 		// Native intent is not authorization: the window owner may defer or cancel it.
 		PlatformWindow->SetShouldClose(false);
+		if (IsBlockedByModal(PlatformWindow)) return;
 		if (auto Child = FindWindowByPlatformWindow(PlatformWindow); Child && Child->IsPopupWindow())
 		{
 			if (auto Owner = FindSurface(PlatformWindow))
@@ -622,7 +781,7 @@ namespace Durin::Mona
 		// A deferred close must not allow a drop on that surface later in the same event pump.
 		if (auto Target = User.PointerSurface.lock(); Target && Target->Window.GetNativeWindow() == PlatformWindow)
 			CancelDragDrop();
-		const bool bGameHandled = GameEventHandler && GameEventHandler->OnWindowCloseRequested(PlatformWindow);
+		const bool bGameHandled = Modals.empty() && GameEventHandler && GameEventHandler->OnWindowCloseRequested(PlatformWindow);
 		const auto* Route = FindGameInput(PlatformWindow);
 		auto* UI = Route && !Route->bEmbedded ? nullptr : MonaEventHandler.get();
 		if ((!FindSurface(PlatformWindow) && UI && UI->OnWindowCloseRequested(PlatformWindow)) || bGameHandled)
@@ -652,6 +811,7 @@ namespace Durin::Mona
 		// GLFW event pumping is process-global, so one poll dispatches callbacks for all Mona windows.
 		if (const std::shared_ptr<MWindow>& EventWindow = Windows.front())
 		{
+			const TGuardValue Pumping(bModalEntryBlocked, true);
 			EventWindow->PollEvents();
 		}
 
@@ -663,6 +823,7 @@ namespace Durin::Mona
 		if (!Windows.empty())
 		{
 			// GLFW event waiting is process-global, just like polling.
+			const TGuardValue Pumping(bModalEntryBlocked, true);
 			Windows.front()->GetNativeWindow()->WaitEventsTimeout(TimeoutSeconds);
 		}
 	}
@@ -818,7 +979,7 @@ namespace Durin::Mona
 		if (!bFocused)
 		{
 			if (auto* Route = FindGameInput(Window)) Route->CancelPresses();
-			if (GameEventHandler) GameEventHandler->OnWindowFocused(Window, false);
+			if (GameEventHandler && (Modals.empty() || IsBlockedByModal(Window))) GameEventHandler->OnWindowFocused(Window, false);
 			if (Version != User.FocusVersion) return;
 		}
 		if (auto Surface = FindSurface(Window))
@@ -833,14 +994,22 @@ namespace Durin::Mona
 		}
 		else if (auto* Route = FindGameInput(Window); (!Route || Route->bEmbedded) && MonaEventHandler)
 			MonaEventHandler->OnWindowFocused(Window, bFocused);
-		if (bFocused && Version == User.FocusVersion && GameEventHandler)
+		if (Modals.empty() && bFocused && Version == User.FocusVersion && GameEventHandler)
 			GameEventHandler->OnWindowFocused(Window, true);
 	}
 
 	void FMonaApplication::OnWindowFocus(const std::shared_ptr<FGenericWindow>& Window, bool bFocused)
 	{
+		const TGuardValue Dispatching(bModalEntryBlocked, true);
 		if (!Window) return;
 		if (auto Host = FindWindowByPlatformWindow(Window); Host && Host->IsPopupWindow()) return;
+		if (bFocused && IsBlockedByModal(Window))
+		{
+			const auto ActiveModal = GetActiveModalWindow();
+			if (Surfaces.contains(ActiveModal.get()) && ActiveModal->GetNativeWindow()->IsVisible())
+				ActiveModal->GetNativeWindow()->Focus();
+			return;
+		}
 		auto Previous = GetFocusedWindow();
 		if (bFocused)
 		{
@@ -919,6 +1088,7 @@ namespace Durin::Mona
 
 	auto FMonaApplication::OnWindowResize(const std::shared_ptr<FGenericWindow>& InPlatformWindow, int32 InWidth, int32 InHeight, bool bInWasMinimized) -> void
 	{
+		const TGuardValue Dispatching(bModalEntryBlocked, true);
 		if (bInWasMinimized) OnWindowFocus(InPlatformWindow, false);
 		if (const std::shared_ptr<MWindow> Window = FMonaWindowHelper::FindWindowByPlatformWindow(Windows, InPlatformWindow))
 		{
@@ -938,6 +1108,7 @@ namespace Durin::Mona
 
 	auto FMonaApplication::OnWindowViewportResize(const std::shared_ptr<FGenericWindow>& InPlatformWindow, int32 InWidth, int32 InHeight, bool bInWasMinimized) -> void
 	{
+		const TGuardValue Dispatching(bModalEntryBlocked, true);
 		if (bInWasMinimized) OnWindowFocus(InPlatformWindow, false);
 		if (const std::shared_ptr<MWindow> Window = FMonaWindowHelper::FindWindowByPlatformWindow(Windows, InPlatformWindow))
 		{
@@ -990,7 +1161,7 @@ namespace Durin::Mona
 
 	auto FMonaApplication::InputOwner(const std::shared_ptr<FGenericWindow>& Window) const -> EInputOwner
 	{
-		if (RetiredWindows.contains(Window)) return EInputOwner::Blocked;
+		if (RetiredWindows.contains(Window) || IsBlockedByModal(Window)) return EInputOwner::Blocked;
 		const auto It = GameWindows.find(Window);
 		if (It == GameWindows.end()) return EInputOwner::Shared;
 		const auto& Route = It->second;
@@ -1005,12 +1176,13 @@ namespace Durin::Mona
 		if (Owner == EInputOwner::Game) return GameEventHandler && Deliver(*GameEventHandler);
 		const bool bUIHandled = MonaEventHandler && Deliver(*MonaEventHandler);
 		if (Owner == EInputOwner::Editor) return bUIHandled;
-		const bool bGameHandled = GameEventHandler && Deliver(*GameEventHandler);
+		const bool bGameHandled = Modals.empty() && GameEventHandler && Deliver(*GameEventHandler);
 		return bUIHandled || bGameHandled;
 	}
 
 	auto FMonaApplication::OnKeyDown(const std::shared_ptr<FGenericWindow>& InPlatformWindow, EKey Key, EKeyModFlags Mods, bool IsRepeat) -> bool
 	{
+		if (IsBlockedByModal(InPlatformWindow)) return true;
 		if (!User.HasFocus(InPlatformWindow)) return true;
 		if (IsDragDropping())
 		{
@@ -1053,11 +1225,12 @@ namespace Durin::Mona
 
 	auto FMonaApplication::OnKeyUp(const std::shared_ptr<FGenericWindow>& InPlatformWindow, EKey Key, EKeyModFlags Mods) -> bool
 	{
+		if (IsBlockedByModal(InPlatformWindow)) return true;
 		if (auto Surface = FindSurface(InPlatformWindow); Surface && InputOwner(InPlatformWindow) != EInputOwner::Game)
 		{
 			if (auto* Route = FindGameInput(InPlatformWindow); Route && Route->Keys.erase(Key)) return true;
 			if (!IsDragDropping() && User.HasFocus(InPlatformWindow)) Surface->Dispatch({EMonaInput::KeyUp, {}, Key, 0, Mods});
-			if (GameEventHandler) GameEventHandler->OnKeyUp(InPlatformWindow, Key, Mods);
+			if (Modals.empty() && GameEventHandler) GameEventHandler->OnKeyUp(InPlatformWindow, Key, Mods);
 			return true;
 		}
 		const auto Owner = InputOwner(InPlatformWindow);
@@ -1078,6 +1251,7 @@ namespace Durin::Mona
 
 	auto FMonaApplication::OnKeyChar(const std::shared_ptr<FGenericWindow>& InPlatformWindow, uint32 Codepoint) -> bool
 	{
+		if (IsBlockedByModal(InPlatformWindow)) return true;
 		if (!User.HasFocus(InPlatformWindow)) return true;
 		if (auto Surface = FindSurface(InPlatformWindow); Surface && InputOwner(InPlatformWindow) != EInputOwner::Game)
 		{
@@ -1106,7 +1280,7 @@ namespace Durin::Mona
 		for (auto It = Windows.rbegin(); It != Windows.rend(); ++It)
 		{
 			const auto& Window = *It;
-			if (Window->IsInputTransparent() || !IsVisible(Window)) continue;
+			if (Window->IsInputTransparent() || IsBlockedByModal(Window->GetNativeWindow()) || !IsVisible(Window)) continue;
 			const auto Geometry = Window->GetWindowGeometryInScreen();
 			if (!Geometry.Contains(Desktop)) continue;
 			if (!Fallback) Fallback = Window;
@@ -1131,8 +1305,7 @@ namespace Durin::Mona
 		if (auto Surface = FindSurface(Native))
 		{
 			Surface->SyncGeometry();
-			const auto OwnerPoint = Surface->Window.GetWindowGeometryInScreen().DesktopToClient(DesktopPosition);
-			Hit.Path = Surface->Root.GetBubblePath(FVector2f(OwnerPoint));
+			Hit.Path = Surface->Root.GetBubblePath(Surface->DesktopToPixels(DesktopPosition));
 			if (RetiredWindows.contains(Native)) return {};
 		}
 		return Hit;
@@ -1142,6 +1315,7 @@ namespace Durin::Mona
 		FVector2d Client, FMonaInput Event) -> bool
 	{
 		if (!Source || RetiredWindows.contains(Source) || InputOwner(Source) == EInputOwner::Game) return false;
+		if (IsBlockedByModal(Source)) return true;
 		if (Surfaces.empty()) return false;
 		auto Origin = FindWindowByPlatformWindow(Source);
 		if (!Origin) return false;
@@ -1201,7 +1375,6 @@ namespace Durin::Mona
 		if (Press && User.Focus.expired() && Source == Native) OnWindowFocus(Native, true);
 		if ((Press || Event.Type == EMonaInput::Up) && !User.HasFocus(Native)) return true;
 		Event.bPointerOccluded = Under && FindSurface(Under->GetNativeWindow()) != Target;
-		Event.Position = FVector2f(Target->Window.GetWindowGeometryInScreen().DesktopToClient(Desktop));
 		Target->Dispatch(Event);
 		// Drag detection can recycle the source or change window order.
 		if (IsDragDropping()) RouteDesktopDrag(Desktop, Event);
@@ -1221,14 +1394,14 @@ namespace Durin::Mona
 		if (Previous != Destination)
 		{
 			Event.bPointerOccluded = true;
-			Event.Position = FVector2f(Previous->Window.GetWindowGeometryInScreen().DesktopToClient(Desktop));
+			Event.Position = Previous->DesktopToPixels(Desktop);
 			if (!Previous->Root.TransferDragTo(Destination->Root, Event)) return;
 			User.PointerSurface = Destination;
 		}
 		if (!Destination->Root.IsDragDropping()) return;
 		if (RetiredWindows.contains(Destination->Window.GetNativeWindow())) return CancelDragDrop();
 		Event.bPointerOccluded = !Hit;
-		Event.Position = FVector2f(Destination->Window.GetWindowGeometryInScreen().DesktopToClient(Desktop));
+		Event.Position = Destination->DesktopToPixels(Desktop);
 		Destination->Root.Dispatch(Event);
 	}
 
@@ -1255,12 +1428,13 @@ namespace Durin::Mona
 		else
 		{
 			if (User.HasFocus(Window)) CancelDragDrop();
-			if (GameEventHandler) GameEventHandler->OnMouseCaptureLost(Window);
+			if (Modals.empty() && GameEventHandler) GameEventHandler->OnMouseCaptureLost(Window);
 		}
 	}
 
 	auto FMonaApplication::OnMouseEnter(const std::shared_ptr<FGenericWindow>& InPlatformWindow) -> void
 	{
+		if (IsBlockedByModal(InPlatformWindow)) return;
 		// GLFW can deliver an enter without a subsequent move at the same pixel.
 		if (auto Surface = FindSurface(InPlatformWindow); Surface && Surface->Root.GetMenuCount()
 			&& !IsDragDropping() && !GetPointerCaptureWindow() && InPlatformWindow->IsHovered())
@@ -1269,11 +1443,12 @@ namespace Durin::Mona
 		{
 			UI->OnMouseEnter(InPlatformWindow);
 		}
-		if (GameEventHandler) GameEventHandler->OnMouseEnter(InPlatformWindow);
+		if (Modals.empty() && GameEventHandler) GameEventHandler->OnMouseEnter(InPlatformWindow);
 	}
 
 	auto FMonaApplication::OnMouseLeave(const std::shared_ptr<FGenericWindow>& InPlatformWindow) -> void
 	{
+		if (IsBlockedByModal(InPlatformWindow)) return;
 		if (auto Surface = FindSurface(InPlatformWindow))
 		{
 			// A late leave from the owner must not cancel a child's first hover.
@@ -1289,11 +1464,12 @@ namespace Durin::Mona
 		{
 			UI->OnMouseLeave(InPlatformWindow);
 		}
-		if (GameEventHandler) GameEventHandler->OnMouseLeave(InPlatformWindow);
+		if (Modals.empty() && GameEventHandler) GameEventHandler->OnMouseLeave(InPlatformWindow);
 	}
 
 	auto FMonaApplication::OnMouseDown(const std::shared_ptr<FGenericWindow>& InPlatformWindow, EMouseButton Button, FVector2d CursorPos, EKeyModFlags Mods) -> bool
 	{
+		if (IsBlockedByModal(InPlatformWindow)) return true;
 		if (FindSurface(InPlatformWindow) && InputOwner(InPlatformWindow) != EInputOwner::Game)
 		{
 			if (Button == EMouseButton::Middle) RouteSurfacePointer(InPlatformWindow, CursorPos, {EMonaInput::MiddleDown, {}, EKey::None, 0, Mods});
@@ -1312,6 +1488,7 @@ namespace Durin::Mona
 
 	auto FMonaApplication::OnMouseUp(const std::shared_ptr<FGenericWindow>& InPlatformWindow, EMouseButton Button, FVector2d CursorPos) -> bool
 	{
+		if (IsBlockedByModal(InPlatformWindow)) return true;
 		if (Button == EMouseButton::Left && User.ExternalDrag && Surfaces.empty()) CancelDragDrop();
 		if (Button == EMouseButton::Left ? RouteSurfacePointer(InPlatformWindow, CursorPos, {EMonaInput::Up})
 			: FindSurface(InPlatformWindow) && InputOwner(InPlatformWindow) != EInputOwner::Game)
@@ -1319,7 +1496,7 @@ namespace Durin::Mona
 			if (Button == EMouseButton::Middle || Button == EMouseButton::Right)
 				RouteSurfacePointer(InPlatformWindow, CursorPos, {Button == EMouseButton::Middle ? EMonaInput::MiddleUp : EMonaInput::RightUp});
 			if (auto* Route = FindGameInput(InPlatformWindow); Route && Route->Buttons.erase(Button)) return true;
-			if (GameEventHandler) GameEventHandler->OnMouseUp(InPlatformWindow, Button, CursorPos);
+			if (Modals.empty() && GameEventHandler) GameEventHandler->OnMouseUp(InPlatformWindow, Button, CursorPos);
 			return true;
 		}
 		const auto Owner = InputOwner(InPlatformWindow);
@@ -1336,6 +1513,7 @@ namespace Durin::Mona
 
 	bool FMonaApplication::OnMouseWheel(const std::shared_ptr<FGenericWindow>& InPlatformWindow, double DeltaX, double DeltaY)
 	{
+		if (IsBlockedByModal(InPlatformWindow)) return true;
 		if (FindSurface(InPlatformWindow) && InputOwner(InPlatformWindow) != EInputOwner::Game)
 		{
 			RouteSurfacePointer(InPlatformWindow, InPlatformWindow->GetCursorPosition(),

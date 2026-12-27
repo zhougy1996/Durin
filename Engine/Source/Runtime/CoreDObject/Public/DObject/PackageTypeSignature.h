@@ -104,44 +104,4 @@ namespace Durin::PackagePrivate
 		}
 		return DurinCodeGen::EPropertyGenFlags::None;
 	}
-
-	inline auto GetNativeTypeSignature(const FArchiveLogicalTypeDescriptor& Input) -> std::string
-	{
-		const auto& Type = UnwrapFixed(Input);
-		using EKind = FArchiveLogicalTypeDescriptor::EKind;
-		if (Type.NativeFieldVersion != 0)
-		{
-			FArchiveLogicalTypeDescriptor Unversioned = Type;
-			Unversioned.NativeFieldVersion = 0;
-			return std::format("Native<{}>:v{}",
-				GetNativeTypeSignature(Unversioned), Type.NativeFieldVersion);
-		}
-		switch (Type.Kind)
-		{
-		case EKind::Array:
-			return std::format("Array<{}>", Type.ElementType
-				? GetNativeTypeSignature(*Type.ElementType) : "Invalid");
-		case EKind::Map:
-			return std::format("Map<{},{}>", Type.KeyType
-				? GetNativeTypeSignature(*Type.KeyType) : "Invalid", Type.ValueType
-				? GetNativeTypeSignature(*Type.ValueType) : "Invalid");
-		case EKind::Object:
-		case EKind::WeakObject:
-			return std::format("Object:{}:true", Type.QualifiedType.IsNone()
-				? "DObject" : Type.QualifiedType.ToString());
-		case EKind::SoftObject:
-			return std::format("SoftObject:{}:v1", Type.QualifiedType.IsNone()
-				? "DObject" : Type.QualifiedType.ToString());
-		case EKind::Enum:
-			return std::format("Enum:{}:{}", Type.QualifiedType.ToString(), Type.BitWidth / 8);
-		case EKind::Struct: return std::format("Struct<{}>", Type.QualifiedType.ToString());
-		case EKind::String: return std::format("{}:v1", uint32(DurinCodeGen::EPropertyGenFlags::String));
-		case EKind::Name: return std::format("{}:v1", uint32(DurinCodeGen::EPropertyGenFlags::Name));
-		case EKind::Guid: return std::format("{}:v1", uint32(DurinCodeGen::EPropertyGenFlags::Guid));
-		case EKind::Bytes: return std::format("{}:v1", uint32(DurinCodeGen::EPropertyGenFlags::Blob));
-		case EKind::BulkData: return std::format("{}:v1", uint32(DurinCodeGen::EPropertyGenFlags::BulkData));
-		default:
-			return std::format("{}:{}", uint32(GetNativeKind(Type)), std::max<uint8>(1, Type.BitWidth / 8));
-		}
-	}
 }

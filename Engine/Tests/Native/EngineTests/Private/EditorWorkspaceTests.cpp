@@ -6,6 +6,8 @@
 #include "Thumbnail/ThumbnailRenderer.h"
 #include "Asset/Asset.h"
 #include "Feedback/SlowTaskWidget.h"
+#include "Editor/ModalTestHost.h"
+#include "Misc/ScopedSlowTask.h"
 #include "Misc/SlowTask.h"
 #include "Asset/PackageRemoval.h"
 #include "Editor/EditorTransactionTestSupport.h"
@@ -698,117 +700,159 @@ TEST(FAssetPickerTests, FiltersCandidatesByPathPrefix)
 	EXPECT_FALSE(Durin::AssetPicker::MatchesPathPrefix("/Gameplay/Levels/Default", "/Game/"));
 }
 
-// Exercise real ImGui modal lifetime across host frames, including cancellation.
-TEST(FSlowTaskDialogTests, ShowsProgressBlocksInputAndClosesBeforeTheNextLoad)
+namespace
 {
 	using namespace Durin;
-	ImGuiContext* Context = ImGui::CreateContext();
-	struct FCleanup { ImGuiContext* Context; ~FCleanup() { ImGui::DestroyContext(Context); } } Cleanup{Context};
-	ImGuiIO& IO = ImGui::GetIO();
-	IO.IniFilename = nullptr;
-	IO.DisplaySize = ImVec2(1000.0f, 700.0f);
-	IO.DeltaTime = 1.0f / 60.0f;
-	IO.Fonts->Build();
-	FFeedbackContext Feedback;
-	FSlowTaskDialogPresenter Presenter;
-	auto Task = std::make_unique<FSlowTask>(0, "Opening Target...", Feedback);
-	Task->MakeDialog(true);
-	ImVec2 CancelPosition;
-	auto Frame = [&]() {
-		ImGui::NewFrame();
-		ImGui::Begin("LoadingDialogHost");
-		const bool bCancel = Presenter.Draw(Feedback);
-		if (Task)
+	struct FSlowTaskModalTests : testing::Test, Testing::FModalTestHost
+	{
+		double Now = 0;
+		FFeedbackContext Feedback{[this] { return Now; }};
+		FSlowTaskDialogPresenter Presenter{[this](const auto& Window, const auto& Content) { return Mount(Window, Content); }};
+	};
+
+	TEST_F(FSlowTaskModalTests, DelayedTasksReturnFocusAndIgnoreLateCancelForTheNextTask)
+	{
+		EXPECT_FALSE(Presenter.Tick(Feedback));
+		EXPECT_FALSE(App.GetActiveModalWindow());
+		FSlowTask Task(100, "Preparing workspace", Feedback);
+		Task.MakeDialogDelayed(.25, true);
+		Now = .24;
+		EXPECT_FALSE(Presenter.Tick(Feedback));
+		EXPECT_FALSE(App.GetActiveModalWindow());
+		Now = .25;
+		Task.SetProgress(.5, "Loading settings");
+		Task.SetDetails("Project settings and plugins");
+		EXPECT_FALSE(Presenter.Tick(Feedback));
+		auto First = App.GetActiveModalWindow();
+		ASSERT_TRUE(First);
+		EXPECT_EQ(First->GetParentWindow(), Owner);
+		App.PrepareSurfaces();
+		App.OnWindowCloseRequested(Native);
+		EXPECT_EQ(App.GetWindows().size(), 2u);
+		Key(First->GetNativeWindow(), EKey::Enter);
+		Task.Complete();
+		FSlowTask Next(0, "Opening level", Feedback);
+		Next.MakeDialog(true);
+		EXPECT_FALSE(Presenter.Tick(Feedback));
+		EXPECT_FALSE(Next.ShouldCancel());
+		ASSERT_TRUE(App.GetActiveModalWindow());
+		EXPECT_NE(First, App.GetActiveModalWindow());
+		EXPECT_FALSE(First->GetNativeWindow()->IsVisible());
+		Next.Fail("Stopped");
+		EXPECT_FALSE(Presenter.Tick(Feedback));
+		EXPECT_FALSE(App.GetActiveModalWindow());
+		EXPECT_EQ(App.GetFocusedWindow(), Native);
+		EXPECT_EQ(App.GetWindows().size(), 1u);
+	}
+
+	TEST_F(FSlowTaskModalTests, BlockingCheckpointDeliversCancellationWithoutAnEngineFrame)
+	{
+		FScopedSlowTask Task(0, "Verifying Delete", Feedback);
+		Task.MakeDialog(true);
+		const auto Logic = GFrameCounter;
+		const auto Render = GRenderFrameCounter;
+		int Pumps = 0;
+		Native->Pump = [&] {
+			++Pumps;
+			ASSERT_TRUE(App.GetActiveModalWindow());
+			Key(App.GetActiveModalWindow()->GetNativeWindow(), EKey::Enter);
+		};
+		Presenter.TickBlocking(Feedback);
+		EXPECT_EQ(Pumps, 1);
+		EXPECT_TRUE(Task.ShouldCancel());
+		EXPECT_EQ(Logic, GFrameCounter);
+		EXPECT_EQ(Render, GRenderFrameCounter);
+		EXPECT_FALSE(Presenter.Tick(Feedback));
+		EXPECT_TRUE(App.GetActiveModalWindow());
+		Task.Cancel();
+		Presenter.TickBlocking(Feedback);
+		EXPECT_FALSE(App.GetActiveModalWindow());
+	}
+
+	TEST_F(FSlowTaskModalTests, CancelCannotCrossFeedbackContextsWithMatchingLocalIds)
+	{
+		FSlowTask First(0, "First", Feedback);
+		First.MakeDialog(true);
+		Presenter.Tick(Feedback);
+		ASSERT_TRUE(App.GetActiveModalWindow());
+		App.OnWindowCloseRequested(App.GetActiveModalWindow()->GetNativeWindow());
+		FFeedbackContext Other;
+		FSlowTask Second(0, "Second", Other);
+		Second.MakeDialog(true);
+		ASSERT_EQ(First.GetSnapshot()->Id, Second.GetSnapshot()->Id);
+		EXPECT_FALSE(Presenter.Tick(Other));
+		EXPECT_FALSE(Second.ShouldCancel());
+		Other.Retire();
+		Presenter.Tick(Other);
+		EXPECT_FALSE(App.GetActiveModalWindow());
+	}
+
+	TEST_F(FSlowTaskModalTests, ScopeExitAndOwnerRetirementReleaseModality)
+	{
+		FSlowTask Task(1, "Checking packages", Feedback);
+		Task.MakeDialog();
 		{
-			EXPECT_NE(ImGui::GetTopMostPopupModal(), nullptr);
-			const ImGuiWindow* Modal = ImGui::GetTopMostPopupModal();
-			const ImVec2 ButtonSize(ImGui::CalcTextSize("Cancel").x + ImGui::GetStyle().FramePadding.x * 2.0f,
-				ImGui::GetFrameHeight());
-			CancelPosition = ImVec2(Modal->DC.CursorPosPrevLine.x - ButtonSize.x * 0.5f,
-				Modal->DC.CursorPosPrevLine.y + ButtonSize.y * 0.5f);
+			FSlowTaskDialogPresenter Scoped([this](const auto& Window, const auto& Body) { return Mount(Window, Body); });
+			Scoped.TickBlocking(Feedback);
+			ASSERT_TRUE(App.GetActiveModalWindow());
 		}
-		else
-			EXPECT_EQ(ImGui::GetTopMostPopupModal(), nullptr);
-		ImGui::End();
-		ImGui::Render();
-		return bCancel;
-	};
-	EXPECT_FALSE(Frame());
-	Task->SetMessage("Preparing geometry and materials");
-	EXPECT_FALSE(Frame());
-	EXPECT_FALSE(Frame());
-	EXPECT_TRUE(IO.WantCaptureMouse);
-	IO.AddMousePosEvent(CancelPosition.x, CancelPosition.y);
-	EXPECT_FALSE(Frame());
-	IO.AddMouseButtonEvent(ImGuiMouseButton_Left, true);
-	EXPECT_FALSE(Frame());
-	IO.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
-	EXPECT_TRUE(Frame());
-	Task.reset();
-	EXPECT_FALSE(Frame());
-	Task = std::make_unique<FSlowTask>(1, "Second load", Feedback);
-	Task->MakeDialog(true);
-	Task->SetProgress(0.5);
-	EXPECT_FALSE(Frame());
-	Task.reset();
-	EXPECT_FALSE(Frame());
-}
+		EXPECT_FALSE(App.GetActiveModalWindow());
+		EXPECT_EQ(App.GetFocusedWindow(), Native);
+		Presenter.Tick(Feedback);
+		ASSERT_TRUE(App.GetActiveModalWindow());
+		Owner->RequestDestroyWindow();
+		App.FlushPendingWindowDestroys();
+		EXPECT_FALSE(App.GetActiveModalWindow());
+		Presenter.Close();
+		EXPECT_TRUE(App.GetWindows().empty());
+		EXPECT_FALSE(Task.ShouldCancel());
+	}
 
-TEST(FSlowTaskDialogTests, IdlePresenterDoesNotOpenAModal)
-{
-	ImGuiContext* Context = ImGui::CreateContext();
-	struct FCleanup { ImGuiContext* Context; ~FCleanup() { ImGui::DestroyContext(Context); } } Cleanup{Context};
-	auto& IO = ImGui::GetIO();
-	IO.IniFilename = nullptr;
-	IO.DisplaySize = ImVec2(1000.0f, 700.0f);
-	IO.DeltaTime = 1.0f / 60.0f;
-	IO.Fonts->Build();
-	ImGui::NewFrame();
-	ImGui::Begin("LoadingDialogHost");
-	Durin::FFeedbackContext Feedback;
-	Durin::FSlowTaskDialogPresenter Presenter;
-	EXPECT_FALSE(Presenter.Draw(Feedback));
-	EXPECT_EQ(ImGui::GetTopMostPopupModal(), nullptr);
-	ImGui::End();
-	ImGui::Render();
-}
+	TEST_F(FSlowTaskModalTests, NativeCloseRequestsCancelOnlyForTheEligibleTask)
+	{
+		FScopedSlowTask Parent(2, "Outer", Feedback);
+		Parent.MakeDialog(false);
+		Presenter.Tick(Feedback);
+		ASSERT_TRUE(App.GetActiveModalWindow());
+		auto NativeTask = App.GetActiveModalWindow()->GetNativeWindow();
+		App.OnWindowCloseRequested(NativeTask);
+		EXPECT_FALSE(Presenter.Tick(Feedback));
+		EXPECT_FALSE(Parent.ShouldCancel());
+		ASSERT_TRUE(App.GetActiveModalWindow());
+		EXPECT_EQ(App.GetActiveModalWindow()->GetNativeWindow(), NativeTask);
+		{
+			FScopedSlowTask Child(1, "Inner", Feedback);
+			Child.MakeDialog(true);
+			Presenter.Tick(Feedback);
+			ASSERT_TRUE(App.GetActiveModalWindow());
+			App.OnWindowCloseRequested(App.GetActiveModalWindow()->GetNativeWindow());
+			EXPECT_TRUE(Presenter.Tick(Feedback));
+			EXPECT_TRUE(Child.ShouldCancel());
+			EXPECT_FALSE(Presenter.Tick(Feedback));
+		}
+		EXPECT_TRUE(Parent.ShouldCancel());
+		Presenter.Tick(Feedback);
+		ASSERT_TRUE(App.GetActiveModalWindow());
+		Parent.Cancel();
+		Presenter.Tick(Feedback);
+		EXPECT_FALSE(App.GetActiveModalWindow());
+	}
 
-TEST(FSlowTaskDialogTests, DelaysPresentationAndClosesOnCompletionWithALiveTask)
-{
-	ImGuiContext* Context = ImGui::CreateContext();
-	struct FCleanup { ImGuiContext* Context; ~FCleanup() { ImGui::DestroyContext(Context); } } Cleanup{Context};
-	auto& IO = ImGui::GetIO();
-	IO.IniFilename = nullptr;
-	IO.DisplaySize = ImVec2(1000.0f, 700.0f);
-	IO.DeltaTime = 1.0f / 60.0f;
-	IO.Fonts->Build();
-	double Now = 0;
-	Durin::FFeedbackContext Feedback([&] { return Now; });
-	Durin::FSlowTask Task(100, "Preparing workspace", Feedback);
-	Durin::FSlowTaskDialogPresenter Presenter;
-	Task.MakeDialogDelayed(0.25);
-	auto Frame = [&](bool bExpectedModal) {
-		ImGui::NewFrame();
-		ImGui::Begin("SlowTaskHost");
-		EXPECT_FALSE(Presenter.Draw(Feedback));
-		EXPECT_EQ(ImGui::GetTopMostPopupModal() != nullptr, bExpectedModal);
-		ImGui::End();
-		ImGui::Render();
-	};
-	Frame(false);
-	Now = 0.25;
-	Task.SetProgress(0.5, "Loading settings");
-	Frame(true);
-	Task.Complete();
-	Frame(false);
-	EXPECT_EQ(Task.GetSnapshot()->Status, Durin::ESlowTaskStatus::Completed);
-	// Startup presentation uses the same snapshot without opening a modal.
-	ImGui::NewFrame();
-	ImGui::Begin("StartupHost");
-	EXPECT_FALSE(Durin::DrawSlowTaskProgress(*Task.GetSnapshot()));
-	EXPECT_EQ(ImGui::GetTopMostPopupModal(), nullptr);
-	ImGui::End();
-	ImGui::Render();
+	TEST_F(FSlowTaskModalTests, ProjectedProgressReturnsCancelWithoutMutatingTheSnapshot)
+	{
+		FSlowTaskSnapshot Task{.Title = "Importing", .Message = "Loading assets", .bCanCancel = true};
+		EXPECT_FALSE(Presenter.Tick(Task));
+		ASSERT_TRUE(App.GetActiveModalWindow());
+		App.PrepareSurfaces();
+		Key(App.GetActiveModalWindow()->GetNativeWindow(), EKey::Escape);
+		EXPECT_TRUE(Presenter.Tick(Task));
+		EXPECT_FALSE(Task.bCancelRequested);
+		App.OnWindowCloseRequested(App.GetActiveModalWindow()->GetNativeWindow());
+		EXPECT_FALSE(Presenter.Tick(Task));
+		Task.Status = ESlowTaskStatus::Completed;
+		EXPECT_FALSE(Presenter.Tick(Task));
+		EXPECT_FALSE(App.GetActiveModalWindow());
+	}
 }
 
 TEST(FSlowTaskDialogTests, InlineSnapshotRoutesCancelAndCanHideUnavailableTiming)
@@ -862,51 +906,4 @@ TEST(FSlowTaskDialogTests, StartupProgressWithoutFooterDoesNotExtendWindowWithAn
 	EXPECT_FALSE(ImGui::GetCurrentWindow()->DC.IsSetPos);
 	ImGui::End();
 	ImGui::Render();
-}
-
-TEST(FSlowTaskDialogTests, ProjectedModalReturnsCancelAndClosesWithoutTaskState)
-{
-	using namespace Durin;
-	ImGuiContext* Context = ImGui::CreateContext();
-	struct FCleanup { ImGuiContext* Context; ~FCleanup() { ImGui::DestroyContext(Context); } } Cleanup{Context};
-	auto& IO = ImGui::GetIO();
-	IO.IniFilename = nullptr;
-	IO.DisplaySize = ImVec2(1000.0f, 700.0f);
-	IO.DeltaTime = 1.0f / 60.0f;
-	IO.Fonts->Build();
-	FSlowTaskDialogPresenter Presenter;
-	std::optional<FSlowTaskSnapshot> Feedback = FSlowTaskSnapshot{
-		.Title = "Opening Target...", .Message = "Loading assets", .ElapsedSeconds = 1.25, .bCanCancel = true};
-	ImVec2 CancelPosition;
-	auto Frame = [&]() {
-		ImGui::NewFrame();
-		ImGui::Begin("ProjectedLoadingHost");
-		const bool bCancel = Presenter.Draw(Feedback);
-		const bool bExpectedModal = Feedback && Feedback->Status == ESlowTaskStatus::Running;
-		const ImGuiWindow* Modal = ImGui::GetTopMostPopupModal();
-		EXPECT_EQ(Modal != nullptr, bExpectedModal);
-		if (Modal)
-			CancelPosition = ImVec2(Modal->DC.CursorPosPrevLine.x - MonaImGui::ScaleUI(35.0f),
-				Modal->DC.CursorPosPrevLine.y + ImGui::GetFrameHeight() * 0.5f);
-		ImGui::End();
-		ImGui::Render();
-		return bCancel;
-	};
-	EXPECT_FALSE(Frame());
-	EXPECT_FALSE(Frame());
-	IO.AddMousePosEvent(CancelPosition.x, CancelPosition.y);
-	EXPECT_FALSE(Frame());
-	IO.AddMouseButtonEvent(ImGuiMouseButton_Left, true);
-	EXPECT_FALSE(Frame());
-	IO.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
-	EXPECT_TRUE(Frame());
-	EXPECT_FALSE(Feedback->bCancelRequested);
-	Feedback.reset();
-	EXPECT_FALSE(Frame());
-	Feedback = FSlowTaskSnapshot{.Status = ESlowTaskStatus::Failed};
-	EXPECT_FALSE(Frame());
-	Feedback = FSlowTaskSnapshot{.Title = "Next level", .Message = "Preparing initial view"};
-	EXPECT_FALSE(Frame());
-	Feedback->Status = ESlowTaskStatus::Completed;
-	EXPECT_FALSE(Frame());
 }

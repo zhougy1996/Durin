@@ -156,10 +156,10 @@ validating table indices and Outer topology.
 type tags, sortable signed and unsigned integers, zero-normalized IEEE floating
 values, strings, names, GUIDs, enum storage, and Struct field framing. Both the
 live reflected-property entry and construct-free decoded values use this
-writer. Property comparison and canonical archive traversal collect borrowed
-entries in one pass. Each traversal owns one contiguous token buffer. Entries
-store offsets and lengths while the buffer grows, then sort by unsigned byte
-order. A failed token build leaves the caller's prior output unchanged. The live reflected APIs return
+writer. Canonical traversal borrows key and value addresses for one pass.
+The ordered key set owns a contiguous token buffer and records each token's
+offset, length and original visitation index. Sorting compares unsigned bytes.
+A failed token build leaves the caller's prior output unchanged. The live reflected APIs return
 `std::expected<void, FReflectedMapKeyError>`, with typed failure reasons, owned property identities,
 array bounds, and an outer-to-inner property/index route. The detached package
 API returns `std::expected<void, FCanonicalMapKeyError>`. Neither API accepts diagnostic string
@@ -183,8 +183,12 @@ A derived override calls its superclass implementation exactly once and may add
 native state only through explicitly named `FArchiveFieldDescriptor` scopes and
 semantic value operations. Missing or duplicate base calls, nested object entry
 and unbalanced scopes fail deterministically. Except for Duplicate, structured
-archives also reject repeated field identities within an object. Duplicate
-keeps the active property chain for diagnostics and replays values in order.
+archives reject a repeated declaring type and field name within the same
+open record, even if the logical type changes. Closing the record releases
+its sibling identities. Reopening a container selector starts a new record
+where the archive permits it. Package capture and loading both require
+ascending container indices and each Map key before its value. Duplicate keeps
+the active property chain for diagnostics and replays values in order.
 Matching order and meaning are the serializer's responsibility. Exact byte
 consumption cannot detect a same-size substitution.
 
@@ -236,6 +240,25 @@ residency. Cooked native fields absent from reflection are admitted only as
 provisional compatibility candidates; the exact cooked Archive manifest and
 complete field consumption validate them before publication. Cooked loads do
 not restore authored-override intent.
+
+Package loading accepts named fields in serializer order. Export and nested
+Struct tags are unique and sorted by declaring type and field name. After
+resolving legacy names, the loader restores that order only where needed
+and rejects collisions before creating objects. The archive checks the first
+unread tag, then uses binary search for a later key. Only a successful
+out-of-order read needs a bitmap. Missing fields leave the cursor unchanged.
+Unread tags must resolve to removed fields in authored packages. Cooked
+packages require every tag to be consumed.
+
+Each package load shares reflected bindings across schema validation,
+dependency traversal, object serialization and override restoration. A binding
+uses the normalized declaring type, stored field name and interned property
+type. The same name can select a current property in one array element and
+a historical conversion in another. The loader compares type parameters
+directly, including nested Array and Map types. Native fields still supply
+their descriptors on each call. Native Array and Map parameters must match
+stored Struct versions even for empty containers. Text signatures serve
+schema inspection and catalog output only.
 
 `FArchiveLogicalTypeDescriptor` describes fixed-width scalars, enums, String,
 Name, Guid, bytes, hard and soft objects, structs, Array, Map, and fixed arrays
@@ -310,8 +333,12 @@ The archive reads the object's immutable override set and compares eligible
 values directly against the current default container. Whole fixed arrays
 share one omission decision. Persistent identity uses the property comparison
 implementation with exact name spelling, serialized soft paths, bitwise
-numeric identity and canonical Map key tokens. Editor identity keeps its own
-name and lookup semantics.
+numeric identity and canonical Map key equality. For equal-size Maps,
+direct integer and string keys can use native lookup when the adapter
+advertises `EMapOpsFlags::CanonicalLookup`. The default Map then serves as
+the index. Other keys use canonical tokens, including zero normalization for
+floating-point keys. Editor identity keeps its own name and lookup semantics
+and reports canonical key paths.
 
 Ordinary Structs pass the corresponding default address to their children.
 An empty parent patch is discarded unless required. A registered `Identical`
@@ -413,9 +440,24 @@ container counts and canonical Map tokens. Scalar array elements have no
 individual harvest records. A save shares one declaration and lazily interned
 linker type across occurrences of the same reflected property. Native fields
 retain per-occurrence descriptors because the live serializer defines their
-schema. Each Map token records the key scope and an end offset in the shared
-byte buffer. The writer verifies container counts before reserving output
-storage and checks key ordinals and bytes before writing entries.
+schema. Harvest retains the ordered key set for each reflected Map. The writer
+verifies container counts before reserving output, borrows fresh entries and
+checks each key against its harvested token using one scratch buffer. If
+visitation order changed, the writer sorts the new keys and accepts only
+the same canonical set. Neither pass shares live entry addresses with the
+other. Native serializers that submit individual key tokens retain per-key
+scope and byte checks.
+
+Reflected Map overrides replace the entire container. Package capture
+therefore keeps canonical tokens in the ordered key set and omits per-entry
+key notifications. On little-endian hosts direct integer and floating-point
+keys paired with direct numeric values use the packed row layout. Harvest
+checks token uniqueness once. Export copies each verified key and value
+in canonical order. Both passes account for the logical key and value slots
+and check the depth limit without entering individual property scopes.
+Other Map shapes retain scoped traversal for nested fields, references and
+diagnostics. Snapshots and transactions retain the ordinary visitor path.
+
 Harvest propagates required, reference and bulk
 flags to enclosing fields. Identical reflected values can advance past their
 schema without serializing again. Omitted fields containing hard or weak
@@ -423,7 +465,10 @@ references or bulk still verify dependency and storage evidence without
 writing payloads.
 
 `WriteExports` builds canonical indices before invoking the same live serializer.
-Each field writes straight into the detached linker. The archive checks scope
+Harvest checks sibling field uniqueness once per record. Export reuses the
+ordered harvest declarations and parent scopes to detect unexpected or
+repeated fields without building a second name index. Each field writes
+straight into the detached linker. The archive checks scope
 order, descriptors, positional elements, Map tokens, references and bulk
 metadata against harvest. Malformed shapes, unsupported reflected custom
 Structs, limit violations and drift fail before publication. Complete Struct

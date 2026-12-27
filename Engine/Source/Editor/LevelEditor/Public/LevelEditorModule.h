@@ -46,7 +46,6 @@ namespace Durin
 		LEVELEDITOR_API auto ReleaseLevelEditor(DAssetEditorSubsystem& AssetEditors) -> void;
 		LEVELEDITOR_API auto FindLevelEditor(DAssetEditorSubsystem& AssetEditors) const -> std::shared_ptr<LevelEditor::ILevelEditor>;
 		LEVELEDITOR_API auto GetOrCreateLevelEditor(DAssetEditorSubsystem& AssetEditors) -> DAssetEditor*;
-		LEVELEDITOR_API auto RequestOpenProject(DAssetEditorSubsystem& AssetEditors, std::string ProjectFile) -> bool;
 	private:
 		auto RegisterContentBrowserExtensions() -> bool;
 		std::vector<LevelEditor::FLevelEditorCustomizationHandle> CustomizationHandles;

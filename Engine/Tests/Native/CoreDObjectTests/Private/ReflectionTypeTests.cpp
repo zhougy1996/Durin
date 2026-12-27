@@ -1011,6 +1011,12 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 							STRUCT_OFFSET_UINT16(DOverrideContainerOwnerForTest, Values),
 							&ValuesInner, &GVectorPropertyHelper<int32>},
 						ValuesLegacyNames, std::size(ValuesLegacyNames));
+				static const Durin::DurinCodeGen::FDoublePropertyParams SamplesInner = {
+					"Samples_Inner", Durin::EPropertyFlags::None, 1, 0};
+				static const Durin::DurinCodeGen::FArrayPropertyParams SamplesProperty = {
+					"Samples", Durin::EPropertyFlags::None, 1,
+					STRUCT_OFFSET_UINT16(DOverrideContainerOwnerForTest, Samples),
+					&SamplesInner, &GVectorPropertyHelper<double>};
 				static const Durin::DurinCodeGen::FStringPropertyParams LookupKey = {
 					"Lookup_Key", Durin::EPropertyFlags::None, 1, 0};
 				static const Durin::DurinCodeGen::FInt32PropertyParams LookupValue = {
@@ -1020,8 +1026,16 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 					STRUCT_OFFSET_UINT16(DOverrideContainerOwnerForTest, Lookup),
 					&LookupKey, &LookupValue,
 					&GMapPropertyHelper<std::string, int32>};
+				static const Durin::DurinCodeGen::FDoublePropertyParams WeightKey = {
+					"Weights_Key", Durin::EPropertyFlags::None, 1, 0};
+				static const Durin::DurinCodeGen::FInt32PropertyParams WeightValue = {
+					"Weights_Value", Durin::EPropertyFlags::None, 1, 0};
+				static const Durin::DurinCodeGen::FMapPropertyParams WeightsProperty = {
+					"Weights", Durin::EPropertyFlags::None, 1,
+					STRUCT_OFFSET_UINT16(DOverrideContainerOwnerForTest, Weights),
+					&WeightKey, &WeightValue, &GMapPropertyHelper<double, int32>};
 				static const Durin::DurinCodeGen::FPropertyParamsBase* const Properties[] = {
-					&ValuesProperty, &LookupProperty};
+					&ValuesProperty, &SamplesProperty, &LookupProperty, &WeightsProperty};
 				static const Durin::DurinCodeGen::FClassParams Params = {
 					&DOverrideContainerOwnerForTest::StaticClassNoRegister,
 					"DOverrideContainerOwnerForTest", "DOverrideContainerOwnerForTest",
@@ -1032,7 +1046,16 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 		}
 
 		std::vector<int32> Values;
+		std::vector<double> Samples{0.0, std::bit_cast<double>(uint64{0x7ff8000000000042ull})};
 		TTestMap<std::string, int32> Lookup;
+		TTestMap<double, int32> Weights{{0.0, 5}};
+		std::function<void()> BeforeExport;
+
+		auto Serialize(Durin::FArchive& Ar) -> void override
+		{
+			if (BeforeExport && Ar.GetPurpose() == Durin::EArchivePurpose::AuthoredPackage) BeforeExport();
+			DObject::Serialize(Ar);
+		}
 	};
 
 	class DLifecycleReferenceOwnerForTest : public Durin::DObject
@@ -2516,6 +2539,120 @@ namespace
 		MarkObjectHierarchyAsGarbage(Package);
 	}
 
+	TEST(FCoreDObjectReflectionTests, ReflectedMapCaptureRebindsReorderedEntriesAndRejectsKeyDrift)
+	{
+		using namespace Durin;
+		EnsurePackageTestMount();
+		FPackagePath Path;
+		ASSERT_TRUE(FPackagePath::TryCreate("/CoreTests/MapOrder", Path));
+		auto* Package = CreatePackage(Path);
+		auto* Owner = NewObject<DOverrideContainerOwnerForTest>(Package, "Asset", EObjectFlags::Public);
+		for (auto Mode : {EPackageSaveMode::Delta, EPackageSaveMode::Complete})
+		{
+			FSavePackageContext Save;
+			Save.Options.Mode = Mode;
+			ObjectPackage::FLinkerTables Linker;
+			Owner->Lookup = {{"a", 1}, {"b", 2}, {"c", 3}};
+			Owner->BeforeExport = [Owner] {
+				TTestMap<std::string, int32> Replacement{{"c", 30}, {"b", 20}, {"a", 10}};
+				Replacement.rehash(97);
+				Owner->Lookup.swap(Replacement);
+			};
+			const auto Result = Save.Capture(Package, Linker);
+			ASSERT_TRUE(Result) << ToString(Result.error());
+			ASSERT_EQ(Linker.Exports.size(), 1u);
+			const auto& Tags = Linker.Exports.front().Properties;
+			const auto Map = std::ranges::find(Tags, "Lookup", &ObjectPackage::FPropertyTag::FieldName);
+			ASSERT_NE(Map, Tags.end());
+			const auto& Items = Map->Value.Elements;
+			ASSERT_EQ(Items.size(), 6u);
+			EXPECT_EQ(Items[0].Text, "a");
+			EXPECT_EQ(Items[1].Signed, 10);
+			EXPECT_EQ(Items[4].Text, "c");
+			EXPECT_EQ(Items[5].Signed, 30);
+
+			const auto Original = Linker;
+			Owner->BeforeExport = [Owner] {
+				Owner->Lookup.erase("b");
+				Owner->Lookup.emplace("d", 20);
+			};
+			const auto Drift = Save.Capture(Package, Linker);
+			ASSERT_FALSE(Drift);
+			EXPECT_EQ(Drift.error().Reason, EPackageCaptureReason::EmissionMutation);
+			EXPECT_EQ(Linker, Original);
+		}
+		MarkObjectHierarchyAsGarbage(Package);
+	}
+
+	TEST(FCoreDObjectReflectionTests, MapDeltaDistinguishesKeysAndValuesAndSkipsUnchangedMaps)
+	{
+		using namespace Durin;
+		EnsurePackageTestMount();
+		FPackagePath Path;
+		ASSERT_TRUE(FPackagePath::TryCreate("/CoreTests/MapDelta", Path));
+		auto* Package = CreatePackage(Path);
+		auto* Owner = NewObject<DOverrideContainerOwnerForTest>(Package, "Asset", EObjectFlags::Public);
+		auto Check = [&](std::string_view Changed) {
+			ObjectPackage::FLinkerTables Linker;
+			const auto Result = FSavePackageContext{}.Capture(Package, Linker);
+			ASSERT_TRUE(Result) << ToString(Result.error());
+			ASSERT_EQ(Linker.Exports.size(), 1u);
+			const auto& Tags = Linker.Exports.front().Properties;
+			ASSERT_EQ(Tags.size(), Changed.empty() ? 0u : 1u);
+			if (!Changed.empty()) EXPECT_EQ(Tags.front().FieldName, Changed);
+		};
+		// Canonical floating-point keys collapse signed zero, unlike scalar values.
+		Owner->Weights.clear();
+		Owner->Weights.emplace(-0.0, 5);
+		Check("");
+		Owner->Lookup = {{"stable", 0}};
+		Check("Lookup");
+		Owner->Lookup = {{"Stable", 1}};
+		Check("Lookup");
+		Owner->Lookup = {{"Stable", 0}};
+		Owner->Weights = {{1.0, 5}};
+		Check("Weights");
+		MarkObjectHierarchyAsGarbage(Package);
+	}
+
+	TEST(FCoreDObjectReflectionTests, NumericMapCapturePreservesWholeMapOverrideAndOrderedMixedWidths)
+	{
+		using namespace Durin;
+		EnsurePackageTestMount();
+		FPackagePath Path;
+		ASSERT_TRUE(FPackagePath::TryCreate("/CoreTests/ForcedNumericMap", Path));
+		auto* Package = CreatePackage(Path);
+		auto* Owner = NewObject<DOverrideContainerOwnerForTest>(Package, "Asset", EObjectFlags::Public);
+		auto* Property = static_cast<FMapProperty*>(Owner->GetClass()->FindPropertyByName("Weights"));
+		ASSERT_NE(Property, nullptr);
+		double Key = 0.0;
+		FByteBuffer Token;
+		ASSERT_TRUE(BuildCanonicalMapKeyToken(Property->GetKeyProp(), &Key, 0, Token));
+		ASSERT_TRUE(FOverridableManager::OverrideProperty(*Owner, {
+			FAuthoredOverridePathToken::Field(Owner->GetClass()->GetQualifiedName(), FName("Weights")),
+			FAuthoredOverridePathToken::MapValue(Token)}));
+
+		ObjectPackage::FLinkerTables Linker;
+		auto Check = [&](const FByteBuffer& Expected) {
+			const auto Result = FSavePackageContext{}.Capture(Package, Linker);
+			ASSERT_TRUE(Result) << ToString(Result.error());
+			ASSERT_EQ(Linker.Exports.size(), 1u);
+			const auto& Tags = Linker.Exports.front().Properties;
+			ASSERT_EQ(Tags.size(), 1u);
+			EXPECT_EQ(Tags.front().FieldName, "Weights");
+			EXPECT_EQ(Tags.front().Provenance, ObjectPackage::EPropertyProvenance::Forced);
+			EXPECT_EQ(Tags.front().Value.Bytes, Expected);
+		};
+		FByteBuffer Expected(12);
+		Expected[8] = std::byte{5};
+		Check(Expected);
+		Owner->Weights.emplace(-1.0, -2);
+		Expected.insert(Expected.begin(), {std::byte{}, {}, {}, {}, {}, {}, std::byte{0xf0}, std::byte{0xbf},
+			std::byte{0xfe}, std::byte{0xff}, std::byte{0xff}, std::byte{0xff}});
+		Check(Expected);
+		MarkObjectHierarchyAsGarbage(Package);
+	}
+
 	TEST(FCoreDObjectReflectionTests, NumericArrayCapturePreservesSignedValuesAndFollowingMap)
 	{
 		using namespace Durin;
@@ -2557,6 +2694,38 @@ namespace
 			if (Mode == EPackageSaveMode::Delta) Check({0}, std::nullopt);
 			else Check({0}, FByteBuffer(sizeof(int32)));
 		}
+		MarkObjectHierarchyAsGarbage(Package);
+	}
+
+	TEST(FCoreDObjectReflectionTests, NumericArrayDeltaPreservesSignedZeroAndNaNPayloadIdentity)
+	{
+		using namespace Durin;
+		EnsurePackageTestMount();
+		FPackagePath Path;
+		ASSERT_TRUE(FPackagePath::TryCreate("/CoreTests/NumericIdentity", Path));
+		auto* Package = CreatePackage(Path);
+		auto* Owner = NewObject<DOverrideContainerOwnerForTest>(Package, "Asset", EObjectFlags::Public);
+		auto CheckDelta = [&](bool Changed) {
+			ObjectPackage::FLinkerTables Linker;
+			const auto Result = FSavePackageContext{}.Capture(Package, Linker);
+			ASSERT_TRUE(Result) << ToString(Result.error());
+			ASSERT_EQ(Linker.Exports.size(), 1u);
+			const auto& Tags = Linker.Exports.front().Properties;
+			ASSERT_EQ(Tags.size(), Changed ? 1u : 0u);
+			if (Changed) EXPECT_EQ(Tags.front().FieldName, "Samples");
+		};
+		CheckDelta(false);
+		Owner->Samples.front() = -0.0;
+		CheckDelta(true);
+		Owner->Samples.front() = 0.0;
+		Owner->Samples.back() = std::bit_cast<double>(uint64{0x7ff8000000000043ull});
+		CheckDelta(true);
+
+		FPropertyIdentityDiagnostic Diagnostic;
+		const auto* Samples = Owner->GetClass()->FindPropertyByName("Samples");
+		ASSERT_EQ(ComparePropertyValues(Samples, Owner, 0, Owner->GetClass()->GetDefaultObject(), 0, &Diagnostic),
+			EPropertyIdentityResult::Different);
+		EXPECT_EQ(Diagnostic.PropertyPath, "Samples[1]");
 		MarkObjectHierarchyAsGarbage(Package);
 	}
 
@@ -2940,6 +3109,37 @@ namespace
 		ASSERT_EQ(Tags.front().Value.Properties.size(), 1u);
 		EXPECT_EQ(Tags.front().Value.Properties.front().Value.Text, "different");
 		MarkObjectHierarchyAsGarbage(Package);
+	}
+
+	TEST(FCoreDObjectReflectionTests, NestedMapPathsKeepIndependentKeysAndDoNotReuseMissingTokens)
+	{
+		using namespace Durin;
+		FByteBuffer Bytes;
+		FObjectMemoryWriter Archive(Bytes);
+		const auto& Chain = Archive.GetSerializedPropertyChain();
+		auto Field = Archive.EnterField({.DeclaringType = FName("Tests::Native"), .Name = FName("Nested")});
+		const FByteBuffer OuterKey{std::byte{1}};
+		const FByteBuffer InnerKey{std::byte{2}};
+		Archive.NotifyCanonicalMapKey(0, OuterKey);
+		{
+			auto Outer = Archive.EnterMapValue(0);
+			Archive.NotifyCanonicalMapKey(0, InnerKey);
+			{
+				auto Inner = Archive.EnterMapValue(0);
+				const auto Path = Chain.GetVisitorPath().ToDurablePath();
+				ASSERT_TRUE(Path);
+				ASSERT_EQ(Path->size(), 3u);
+				EXPECT_EQ((*Path)[1].MapKeyToken, OuterKey);
+				EXPECT_EQ((*Path)[2].MapKeyToken, InnerKey);
+			}
+			const auto Path = Chain.GetVisitorPath().ToDurablePath();
+			ASSERT_TRUE(Path);
+			EXPECT_EQ(Path->back().MapKeyToken, OuterKey);
+		}
+		auto Missing = Archive.EnterMapValue(1);
+		const auto Path = Chain.GetVisitorPath().ToDurablePath();
+		ASSERT_FALSE(Path);
+		EXPECT_EQ(Path.error(), EAuthoredOverrideFailureReason::MapKeyUnavailable);
 	}
 
 	TEST(FCoreDObjectReflectionTests, SerializedPropertyChainBalancesNativeContainersAndInvalidatesViews)
@@ -7584,14 +7784,24 @@ namespace
 				auto Element = DuplicateWriter.EnterArrayElement(0);
 				auto Child = DuplicateWriter.EnterField(Field);
 			}
+			// A new record can reuse a selector. Only siblings in the open record collide.
+			auto Revisited = DuplicateWriter.EnterArrayElement(0);
 			{
-				auto Element = DuplicateWriter.EnterArrayElement(0);
+				auto Child = DuplicateWriter.EnterField(Field);
+				for (uint32 Index = 0; Index < 128; ++Index)
+				{
+					auto Nested = Field;
+					Nested.Name = Durin::FName(std::format("Child_{}", Index));
+					auto Member = DuplicateWriter.EnterField(Nested);
+				}
+			}
+			{
 				auto OtherType = Field;
 				OtherType.DeclaringType = Durin::FName("Tests::Other");
 				auto Child = DuplicateWriter.EnterField(OtherType);
 			}
 			ASSERT_FALSE(DuplicateWriter.IsError());
-			auto Revisited = DuplicateWriter.EnterArrayElement(0);
+			Field.LogicalType = Durin::FArchiveLogicalTypeDescriptor::Scalar(false, 64);
 			auto DuplicateChild = DuplicateWriter.EnterField(Field);
 		}
 		ASSERT_NE(DuplicateWriter.GetFailure(), nullptr);

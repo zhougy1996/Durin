@@ -2,15 +2,27 @@
 
 #include "DObject/Archive.h"
 
+namespace Durin
+{
+	class FMapProperty;
+}
+
 namespace Durin::Private
 {
-	// Opt in only when the archive can consume a whole numeric payload after the count
-	// without observing element paths. The borrowed bytes are valid for this call only.
-	struct INumericArrayWriter
+	struct FCanonicalMapEntries;
+	struct FCanonicalMapKeys;
+
+	auto BuildUniqueMapKeys(FArchive& Ar, FCanonicalMapEntries& Map) -> const FCanonicalMapKeys*;
+
+	// Reflected package containers can consume the payload after its count.
+	// Entry addresses and array bytes are borrowed for the duration of each call.
+	struct IContainerCapture
 	{
 		virtual auto WriteNumericArray(FByteView Bytes) -> void = 0;
+		// Return ordered keys only if individual key and value scopes are needed.
+		virtual auto PrepareMap(const FMapProperty& Property, FCanonicalMapEntries& Map) -> const FCanonicalMapKeys* = 0;
 	protected:
-		~INumericArrayWriter() = default;
+		~IContainerCapture() = default;
 	};
 
 	// Persisted field keys use display spelling and lexical numeric suffixes.

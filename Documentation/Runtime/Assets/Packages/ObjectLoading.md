@@ -7,14 +7,18 @@ Last reviewed: 2026-12-27
 
 ## Binding ownership
 
-Engine normalizes serialized property tags before construction. Admission,
-property application, compatibility evidence and override restoration resolve
-a tag against current owner-thread reflection. Resolution uses the declaring
-owner, field name, kind and type signature to select a current, deprecated,
-removed or incompatible route. The load archive tracks consumed fields,
-container positions and values locally. No descriptor cache or binding
-lifetime crosses an archive traversal. Cooking and filtering policy stays
-with each consumer.
+Engine normalizes serialized names before construction. Admission and preload
+share a package-local schema binding for each declaring owner, field name and
+stored type. A binding selects a current, deprecated, removed or incompatible
+route. Instance cursors own field consumption and container positions.
+
+During admission the loader collects live authored hard dependencies and
+deprecated routes in one traversal. Removed subtrees contribute neither.
+Map keys and descendants of nested deprecated fields can still contribute
+dependencies without generating nested migration evidence. Cooked packages
+use their import table for dependencies. Audit evidence describes the package,
+including reused exports. PostLoad sees the deprecated fields actually consumed
+by the object's archive.
 
 Ordinary loose-package loading decodes and validates detached tables once. When
 external bulk storage is present, the codec collects resource entries directly
@@ -131,14 +135,11 @@ remaps references within the exported graph and leaves override state untouched.
 Import/reference bindings are selected for the package before value application.
 Each export loads through `FPackageLoadArchive`, preserving per-instance field
 consumption and container validation. Struct PostDeserialize finishes within
-value traversal. After successful consumption, a synchronous callback records
-deprecated-field metadata and restores authored intent before returning from the
-load archive. No external callback runs between eligible observations and their
-publication.
-
-Eligible reflected traversal uses the restricted one-shot restoration protocol;
-unproven object/Struct serializers and filtered authored contexts validate
-live reflected paths. Both routes restore intent only for current reflected
+value traversal. During field consumption the archive stages Forced boundaries
+for both reflected and custom serializers. After successful consumption it
+records deprecated-field metadata and invokes the synchronous restore callback.
+Unproven serializers require live path validation before publication. Filtered
+contexts cannot publish observations. Both routes use only current reflected
 bindings. A native-only field consumed by a serializer retains its value even
 if an older package marked it Forced. Engine owns Forced-tag interpretation,
 aliases, deprecated routing and version policy. CoreDObject owns pointer-free
@@ -168,10 +169,9 @@ Tracy zones are described in [CPU profiling](../../../Development/Build/Profilin
 
 `ObjectLoadPhase` retains loading landmarks including `CreateExports`, `Preload`,
 `SerializeExports`, `ResolveImports`, `ResolveReferences` and `PostLoad`, plus
-schema, initialization and the historical `BuildOverrideLedger`/
-`ApplyOverrideLedger` phase names. These phase names preserve diagnostic continuity
-after the implementation moves behind the manager. The synchronous restore callback
-is a child of serialization; additive exclusive work remains comparable.
+schema, initialization and `ApplyOverrideLedger`. Migration evidence collection
+is part of `ValidateSchema`. Candidate collection runs during serialization.
+The synchronous restore callback is a child of serialization.
 
 `inclusive_ms` includes children; `dependency_ms` includes nested other-package
 work; `self_ms` excludes dependency work. `exclusive_ms` excludes same-package

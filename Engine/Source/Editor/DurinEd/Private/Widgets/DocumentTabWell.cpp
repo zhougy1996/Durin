@@ -36,7 +36,7 @@ namespace Durin
 		ReadOnly = Locked;
 		const auto Weak = Owner.weak_from_this();
 		auto Select = [Weak](FObjectKey Target) {
-			if (auto Editor = Weak.lock())
+			if (auto Editor = Weak.lock(); Editor && Editor->IsActiveEditor())
 				if (auto* Object = Target.ResolveObjectPtr()) Editor->ActivateAsset(*Object);
 		};
 		auto Tabs = std::make_shared<MHorizontalBox>();
@@ -56,7 +56,7 @@ namespace Durin
 			Tabs->AddChild(Tab, FMonaBoxSize::Fill());
 			if (Current) Foreground = Tab;
 			auto Close = std::make_shared<MTabCloseButton>([Weak, Target = Item.Key] {
-				if (auto Editor = Weak.lock())
+				if (auto Editor = Weak.lock(); Editor && Editor->IsActiveEditor())
 					if (auto* Object = Target.ResolveObjectPtr()) Editor->RequestCloseAsset(*Object);
 			});
 			Close->SetName("CloseDocument");

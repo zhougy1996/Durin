@@ -185,7 +185,7 @@ namespace Durin::VulkanRHI
 		{
 			SCOPED_TRACE(Policy);
 			ASSERT_TRUE(ValidationConfig.Set(Policy));
-			Testing::FScopedRHIEnvironment Environment(ERHIBackend::Vulkan, ERHIExecutionMode::Threaded);
+			Testing::FScopedRHIEnvironment Environment(ERHIExecutionMode::Threaded);
 			::Durin::Testing::RunOnRHIRenderingThreadForTests([&] {
 				const auto& Availability = Durin::GetDynamicRHI<FVulkanDynamicRHI>()->GetDiagnosticAvailability();
 				const bool Requested = Policy == "on" && !DURIN_BUILD_SHIPPING;
@@ -281,7 +281,7 @@ namespace Durin::VulkanRHI
 	TEST_F(FVulkanDiagnosticsIntegrationTests, OpenRegionsStillRejectPhysicalQueueChanges)
 	{
 		Testing::FScopedEnvironmentVariable QueueOverride{"DURIN_VULKAN_COMPUTE_QUEUE", "same-family"};
-		Testing::FScopedRHIEnvironment Environment(ERHIBackend::Vulkan, ERHIExecutionMode::Threaded);
+		Testing::FScopedRHIEnvironment Environment(ERHIExecutionMode::Threaded);
 		const auto& Queues = GDynamicRHI->RHIGetQueueCapabilities();
 		if (Queues.Compute == Queues.Graphics) GTEST_SKIP() << "Independent physical compute queue unavailable.";
 		EXPECT_DEATH(GCommandListExecutor.ExecuteSynchronousOperation(false, [&] {
@@ -303,7 +303,7 @@ namespace Durin::VulkanRHI
 		for (const char* Mode : {"inline", "threaded"})
 		{
 			SCOPED_TRACE(Mode);
-			Testing::FScopedRHIEnvironment Environment(ERHIBackend::Vulkan, ResolveRHIExecutionMode(Mode));
+			Testing::FScopedRHIEnvironment Environment(ResolveRHIExecutionMode(Mode));
 			EXPECT_TRUE(GDynamicRHI->RHIGetCapabilities()->bSupportsGPUTimestamps);
 			EXPECT_FALSE(ShouldSampleRHIGPUTiming());
 			SetRHIGPUTimingSamplingEnabled(true);
@@ -443,7 +443,7 @@ namespace Durin::VulkanRHI
 
 	TEST_F(FVulkanDiagnosticsIntegrationTests, TimingQueryPoolGrowsOnDemandAndReusesReleasedSlots)
 	{
-		Testing::FScopedRHIEnvironment Environment(ERHIBackend::Vulkan, ERHIExecutionMode::Threaded);
+		Testing::FScopedRHIEnvironment Environment(ERHIExecutionMode::Threaded);
 		::Durin::Testing::RunOnRHIRenderingThreadForTests([&] {
 			std::vector<FGPUTimingQueryRHIRef> Queries;
 			Queries.push_back(GDynamicRHI->RHICreateGPUTimingQuery());
@@ -565,7 +565,7 @@ namespace Durin::VulkanRHI
 		for (size_t Index = 0; Index < Modes.size(); ++Index)
 		{
 			SCOPED_TRACE(Modes[Index]);
-			Testing::FScopedRHIEnvironment Environment(ERHIBackend::Vulkan, ResolveRHIExecutionMode(Modes[Index]));
+			Testing::FScopedRHIEnvironment Environment(ResolveRHIExecutionMode(Modes[Index]));
 			::Durin::Testing::RunOnRHIRenderingThreadForTests([&] {
 				FGPUTimingQueryRHIRef Query = GDynamicRHI->RHICreateGPUTimingQuery();
 				ASSERT_TRUE(Query);

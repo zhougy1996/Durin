@@ -4,7 +4,7 @@
 #include "Engine/World.h"
 #include "Materials/MaterialRenderProxy.h"
 #include "PostProcessFadeTestSupport.h"
-#include "AssetSceneVulkanTest.h"
+#include "AssetSceneTest.h"
 #include <gtest/gtest.h>
 #include "RenderingThread.h"
 #include "Asset/AssetCompilingManager.h"
@@ -32,7 +32,7 @@
 #include "Components/DirectionalLightComponent.h"
 #include "Components/StaticMeshComponent.h"
 
-using FMaterialSceneVulkanTests = Durin::Testing::FAssetSceneVulkanTest;
+using FMaterialSceneTests = Durin::Testing::FAssetSceneTest;
 
 namespace
 {
@@ -56,7 +56,7 @@ namespace
 	}
 }
 
-TEST_F(FMaterialSceneVulkanTests, ClosingRetainedToolkitReleasesMaterialAndFunctionPreviewsBeforeDestruction)
+TEST_F(FMaterialSceneTests, ClosingRetainedToolkitReleasesMaterialAndFunctionPreviewsBeforeDestruction)
 {
 	Durin::Testing::FScopedMountRegistryFixture MountRegistry;
 	FMaterialPreviewHarness Harness;
@@ -111,7 +111,7 @@ TEST_F(FMaterialSceneVulkanTests, ClosingRetainedToolkitReleasesMaterialAndFunct
 	EXPECT_EQ(Durin::FAssetRetentionService::NumRetained(), 0u);
 }
 
-TEST_F(FMaterialSceneVulkanTests, MaterialPreviewDocumentsShareAssetsAcrossGarbageCollectionAndTeardown)
+TEST_F(FMaterialSceneTests, MaterialPreviewDocumentsShareAssetsAcrossGarbageCollectionAndTeardown)
 {
 	FMaterialPreviewHarness Harness;
 	Durin::Testing::FScopedMountRegistryFixture MountRegistry;
@@ -139,7 +139,7 @@ TEST_F(FMaterialSceneVulkanTests, MaterialPreviewDocumentsShareAssetsAcrossGarba
 	EXPECT_EQ(Durin::FAssetRetentionService::NumRetained(), 0u);
 }
 
-TEST_F(FMaterialSceneVulkanTests, DomainAndShadingChangesUpdatePreviewMeshMaterials)
+TEST_F(FMaterialSceneTests, DomainAndShadingChangesUpdatePreviewMeshMaterials)
 {
 	using namespace Durin;
 	Testing::FScopedMountRegistryFixture MountRegistry;
@@ -192,7 +192,7 @@ TEST_F(FMaterialSceneVulkanTests, DomainAndShadingChangesUpdatePreviewMeshMateri
 	ExpectBindings(Material.Get());
 }
 
-TEST_F(FMaterialSceneVulkanTests, PostProcessFadeSourcesPreserveCameraOrder)
+TEST_F(FMaterialSceneTests, PostProcessFadeSourcesPreserveCameraOrder)
 {
 	using namespace Durin;
 	FMaterialPreviewHarness Harness;
@@ -341,7 +341,7 @@ TEST_F(FMaterialSceneVulkanTests, PostProcessFadeSourcesPreserveCameraOrder)
 	EXPECT_FLOAT_EQ(Amount, 1.f);
 }
 
-TEST_F(FMaterialSceneVulkanTests, SameBasePostProcessInstancesKeepDistinctStaticPrograms)
+TEST_F(FMaterialSceneTests, SameBasePostProcessInstancesKeepDistinctStaticPrograms)
 {
 	using namespace Durin;
 	FMaterialPreviewHarness Harness;
@@ -373,7 +373,7 @@ TEST_F(FMaterialSceneVulkanTests, SameBasePostProcessInstancesKeepDistinctStatic
 	EXPECT_EQ(Draws[1].GetMaterial_GameThread()->GetGameThreadShaderMap(), Variant->GetGameThreadShaderMap());
 }
 
-TEST_F(FMaterialSceneVulkanTests, RejectedVolumeBlendPreservesLaterSources)
+TEST_F(FMaterialSceneTests, RejectedVolumeBlendPreservesLaterSources)
 {
 	using namespace Durin;
 	FMaterialPreviewHarness Harness;
@@ -434,7 +434,7 @@ TEST_F(FMaterialSceneVulkanTests, RejectedVolumeBlendPreservesLaterSources)
 	EXPECT_EQ(Draws[2].GetMaterial_GameThread(), Second.Get());
 }
 
-TEST_F(FMaterialSceneVulkanTests, RestartPlayRetiresQueuedVolumeInstances)
+TEST_F(FMaterialSceneTests, RestartPlayRetiresQueuedVolumeInstances)
 {
 	using namespace Durin;
 	FMaterialPreviewHarness Harness;
@@ -491,7 +491,7 @@ TEST_F(FMaterialSceneVulkanTests, RestartPlayRetiresQueuedVolumeInstances)
 	Harness.Engine.UnregisterAuxiliarySceneViewport(Viewport.get());
 }
 
-TEST_F(FMaterialSceneVulkanTests, PostProcessViewSkipsExpiredMaterialWhenSubmittedAgain)
+TEST_F(FMaterialSceneTests, PostProcessViewSkipsExpiredMaterialWhenSubmittedAgain)
 {
 	using namespace Durin;
 	FMaterialPreviewHarness Harness;
@@ -520,7 +520,7 @@ TEST_F(FMaterialSceneVulkanTests, PostProcessViewSkipsExpiredMaterialWhenSubmitt
 	EXPECT_TRUE(Snapshot.GetPostProcessMaterials().empty());
 }
 
-TEST_F(FMaterialSceneVulkanTests, CameraUpdatesBlendablesByIdentityAndSkipsZeroWeight)
+TEST_F(FMaterialSceneTests, CameraUpdatesBlendablesByIdentityAndSkipsZeroWeight)
 {
 	using namespace Durin;
 	FMaterialPreviewHarness Harness;

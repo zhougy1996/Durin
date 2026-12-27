@@ -2,13 +2,15 @@
 
 Summary: Compare scene channels, inspect source pixels and export full-resolution images in the Level viewport.
 
-Last reviewed: 2026-12-22
+Last reviewed: 2026-12-27
 
 ## Select a channel
 
-Open the half-shaded circle at the top left of the Scene Viewport.
-Under **Render Options** open **Buffer Visualization** and choose a
-channel or **Overview**. The selection belongs to this viewport.
+At the top left of the Mona Level viewport, click the current view mode
+(usually **Lit / Solid**, or **Lit** in a narrow viewport). In the ImGui
+viewport, click the half-shaded circle. In **Render Options**, open
+**Buffer Visualization** and choose a channel or **Overview**.
+In Mona, press **Esc** or click **Close** to return focus to the scene. The selection belongs to this viewport.
 Use **Lit** and **Solid** for deferred channels. A magenta result
 indicates a missing scene input. The label explains availability.
 

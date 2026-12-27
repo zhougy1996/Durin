@@ -50,7 +50,6 @@ namespace Durin::ContentBrowser
 	{
 	public:
 		// A presenter change must not discard an edit or a deferred user command.
-		virtual auto CanChangePresenter() const -> bool = 0;
 		virtual auto CreateRetainedBrowser() -> std::shared_ptr<IRetainedBrowser> = 0;
 		virtual auto TickWhenHidden() -> void = 0;
 		virtual auto DrawContents(bool bAllowAssetMutation) -> void = 0;

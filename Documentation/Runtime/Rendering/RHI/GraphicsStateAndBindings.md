@@ -128,6 +128,9 @@ parameter slots. One slot can feed multiple stages at different native indices.
 `FMetalStateCache` resolves a whole graphics or compute update before replacing
 any slot. Each slot retains its logical resource. The submission keeps the
 uniform allocation selected at bind time alive through GPU completion.
+Only an accepted batch captures versions. Multiple slots or stages using
+the same version share its submission reference. Each in-flight submission
+retains its own reference, even when the logical uniform is unchanged.
 Updating a uniform buffer requires a rebind to select its new allocation.
 Changing PSOs clears parameter coverage for that bind point. Reselecting the
 same PSO keeps it. Vertex and index streams survive graphics PSO changes.

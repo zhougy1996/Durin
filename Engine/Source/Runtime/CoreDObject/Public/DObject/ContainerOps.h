@@ -60,7 +60,9 @@ namespace Durin
 		DetachedStorage = 1 << 10,
 		TransactionalCommit = 1 << 11,
 		CopyConstruct = 1 << 12,
-		CopyAssign = 1 << 13
+		CopyAssign = 1 << 13,
+		// Native lookup distinguishes exactly the keys distinguished by canonical tokens.
+		CanonicalLookup = 1 << 14
 	};
 	ENUM_CLASS_FLAGS(EMapOpsFlags)
 
@@ -559,6 +561,8 @@ namespace Durin
 				Result.Flags = EMapOpsFlags::Count | EMapOpsFlags::ConstTraversal | EMapOpsFlags::MutableMappedTraversal
 					| EMapOpsFlags::Clear | EMapOpsFlags::Reserve | EMapOpsFlags::Lookup | EMapOpsFlags::MutableLookup
 					| EMapOpsFlags::Remove | EMapOpsFlags::DetachedStorage;
+				if constexpr (std::is_integral_v<K> || std::is_same_v<K, std::string>)
+					Result.Flags |= EMapOpsFlags::CanonicalLookup;
 				if constexpr (Private::TContainerCopySupported<K>::value && Private::TContainerCopySupported<V>::value)
 					Result.Flags |= EMapOpsFlags::Insert | EMapOpsFlags::RenameKey;
 				if constexpr (noexcept(std::declval<Container&>().swap(std::declval<Container&>())))

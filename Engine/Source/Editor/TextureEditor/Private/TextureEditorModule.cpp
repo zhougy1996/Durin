@@ -34,7 +34,16 @@ namespace Durin
 		std::string LastSourceDirectory;
 		FNotificationId ImportProgress = 0;
 		TWeakObjectPtr<DEditorEngine> ImportEditor;
-		ContentBrowser::FScopedHostPresentation Presentation;
+		std::optional<ContentBrowser::FExtensionHost> ImportHost;
+
+		auto StopImport() -> void
+		{
+			ImportHost.reset();
+			if (auto* Owner = ImportEditor.Get(); Owner && ImportProgress)
+				Owner->GetNotificationManager().CancelProgress(ImportProgress, "Texture import stopped.");
+			ImportProgress = 0;
+			FileImport.reset();
+		}
 	};
 
 	FTextureEditorModule::FTextureEditorModule()
@@ -64,7 +73,6 @@ namespace Durin
 	auto FTextureEditorModule::RegisterContributions(DThumbnailManager& ThumbnailManager) -> bool
 	{
 		check(!Texture2DThumbnailRegistration && !TextureCubeThumbnailRegistration);
-		Integration->FileImport = std::make_shared<TextureEditor::FTextureFileImport>();
 
 		auto Texture2DHandle = ThumbnailManager.RegisterCustomRenderer(DTexture2D::StaticClass(), DTextureThumbnailRenderer::StaticClass());
 		if (!Texture2DHandle)
@@ -92,12 +100,12 @@ namespace Durin
 			.Order = 100,
 			.Mutation = ContentBrowser::EContentMutation::MutatesContent,
 			.IsApplicable = [this](const auto& Context) {
-				return !Context.VirtualDirectory.empty() && Integration->FileImport && !Integration->FileImport->IsRunning();
+				return !Context.VirtualDirectory.empty() && !Integration->ImportHost;
 			},
 			.Invoke = [this](const auto& Invocation) {
 				const auto ImportCallbacks = ContentBrowser::MakeImportDialogCallbacks(Invocation, {});
-				if (!Integration->FileImport->SetCallbacks(ImportCallbacks)) return;
-				Integration->Presentation.Bind(Invocation.Host);
+				if (Integration->ImportHost) return;
+				Integration->ImportHost = Invocation.Host;
 				Integration->ImportEditor = GetTransactionEditor();
 				FFileDialogRequest Request;
 				if (Mona::FMonaApplication::IsInitialized())
@@ -111,40 +119,40 @@ namespace Durin
 				if (!Integration->LastSourceDirectory.empty())
 					Request.InitialDirectory = Integration->LastSourceDirectory;
 				const auto Selected = OpenFileDialog(Request);
-				if (Selected.Status == EFileDialogStatus::Error)
-					ImportCallbacks.Report(Selected.ErrorMessage);
-				else if (Selected.Status == EFileDialogStatus::Selected)
+				if (!Integration->ImportHost || !Integration->ImportHost->Matches(Invocation.Host.Lifetime)) return;
+				if (Invocation.Host.IsExpired()) return Integration->StopImport();
+				if (Selected.Status != EFileDialogStatus::Selected || Selected.FilePaths.empty()
+					|| (Invocation.Host.CanMutateContent && !Invocation.Host.CanMutateContent()))
 				{
-					Integration->LastSourceDirectory =
-						std::filesystem::path(Selected.FilePath).parent_path().generic_string();
-					if (!Integration->FileImport->Begin(Selected.FilePaths, Invocation.Context.VirtualDirectory)) return;
-					if (auto* Owner = Integration->ImportEditor.Get())
-						Integration->ImportProgress = Owner->GetNotificationManager().BeginProgress({
-							.Message = "Importing textures...", .Progress = 0.0f,
-							.Cancel = [Weak = std::weak_ptr(Integration->FileImport)] {
-								if (auto Importer = Weak.lock()) Importer->Cancel();
-							},
-							.Presentation = ENotificationPresentation::StatusBar, .bRecordInHistory = false});
-				}
-			},
-			.PresentHost = [this](const ContentBrowser::FExtensionHost& Host, bool bAllowMutation) {
-				if (!Integration->Presentation.Matches(Host) && !Integration->Presentation.IsExpired()) return;
-				auto& Importer = *Integration->FileImport;
-				if (Integration->Presentation.IsExpired())
-				{
-					Importer.Cancel(); Importer.Tick(false);
-					if (auto* Owner = Integration->ImportEditor.Get(); Owner && Integration->ImportProgress)
-						Owner->GetNotificationManager().CancelProgress(Integration->ImportProgress, "Texture import host stopped.");
-					Integration->ImportProgress = 0;
-					if (!Importer.IsRunning())
-					{ Integration->FileImport = std::make_shared<FTextureFileImport>(); Integration->Presentation.Reset(); }
+					Integration->StopImport();
+					if (Selected.Status == EFileDialogStatus::Error) ImportCallbacks.Report(Selected.ErrorMessage);
 					return;
 				}
-				const bool bWasRunning = Importer.IsRunning();
+				Integration->LastSourceDirectory = std::filesystem::path(Selected.FilePaths.front()).parent_path().generic_string();
+				Integration->FileImport = std::make_shared<FTextureFileImport>(ImportCallbacks);
+				if (!Integration->FileImport->Begin(Selected.FilePaths, Invocation.Context.VirtualDirectory))
+					return Integration->StopImport();
+				if (auto* Owner = Integration->ImportEditor.Get())
+					Integration->ImportProgress = Owner->GetNotificationManager().BeginProgress({
+						.Message = "Importing textures...", .Progress = 0.0f,
+						.Cancel = [Weak = std::weak_ptr(Integration->FileImport)] {
+							if (auto Importer = Weak.lock()) Importer->Cancel();
+						},
+						.Presentation = ENotificationPresentation::StatusBar, .bRecordInHistory = false});
+			},
+			.HostPhase = ContentBrowser::EHostPhase::Tick,
+			.PresentHost = [this](const ContentBrowser::FExtensionHost& Host, bool bAllowMutation) {
+				if (!Integration->ImportHost) return;
+				if (Integration->ImportHost->IsExpired() || !Integration->ImportEditor.IsValid()) return Integration->StopImport();
+				if (!Integration->ImportHost->Matches(Host.Lifetime) || !Integration->FileImport) return;
+				auto Batch = Integration->FileImport;
+				auto& Importer = *Batch;
+				const auto& Allow = Integration->ImportHost->CanMutateContent;
+				bAllowMutation = bAllowMutation && (!Allow || Allow());
 				Importer.Tick(bAllowMutation);
-				if (!bWasRunning) return;
+				if (Integration->FileImport != Batch) return;
 				auto* Owner = Integration->ImportEditor.Get();
-				if (!Owner) return;
+				if (!Owner) return Integration->StopImport();
 				auto& Notifications = Owner->GetNotificationManager();
 				if (Importer.IsRunning())
 				{
@@ -166,16 +174,11 @@ namespace Durin
 					.Type = Importer.GetFailedCount() ? ENotificationType::Warning
 						: Importer.GetCanceledCount() ? ENotificationType::Info : ENotificationType::Success,
 					.Message = Summary, .Details = std::move(Details)};
+				Integration->StopImport();
 				Notifications.Post(std::move(Result));
 			},
 			.StopHostPresentation = [this](const std::weak_ptr<void>& Lifetime) {
-				if (!Integration->Presentation.IsOwnedBy(Lifetime)) return;
-				if (auto* Owner = Integration->ImportEditor.Get(); Owner && Integration->ImportProgress)
-					Owner->GetNotificationManager().CancelProgress(Integration->ImportProgress, "Texture import host stopped.");
-				Integration->ImportProgress = 0;
-				Integration->FileImport->Cancel();
-				Integration->FileImport = std::make_shared<FTextureFileImport>();
-				Integration->Presentation.Reset();
+				if (Integration->ImportHost && Integration->ImportHost->Matches(Lifetime)) Integration->StopImport();
 			},
 			}, Error);
 		if (!ImportExtension.IsValid())
@@ -208,11 +211,7 @@ namespace Durin
 	auto FTextureEditorModule::StopFileImport() -> void
 	{
 		Integration->ImportExtension.Reset();
-		if (auto* Owner = Integration->ImportEditor.Get(); Owner && Integration->ImportProgress)
-			Owner->GetNotificationManager().CancelProgress(Integration->ImportProgress, "Texture import stopped.");
-		Integration->ImportProgress = 0;
-		Integration->Presentation.Reset();
-		Integration->FileImport.reset();
+		Integration->StopImport();
 	}
 
 	auto FTextureEditorModule::UnregisterContributions() -> void

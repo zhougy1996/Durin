@@ -16,7 +16,7 @@ namespace Durin::AssetPrivate
 		Preload, InitDefaults, CreateClassDefaults, MatchDefaultSubobjects,
 		CopyDefaultProperties, SerializeExports, RestoreEditorState,
 		ResolveReferences, ValidateLoadedGraph, PostLoad, RestoreCustomVersions,
-		CollectCompatibilityEvidence, BuildOverrideLedger, ApplyOverrideLedger, Count
+		ApplyOverrideLedger, Count
 	};
 	struct FObjectLoadPhaseTiming
 	{
@@ -61,7 +61,7 @@ namespace Durin::AssetPrivate
 				"Preload", "InitDefaults", "CreateClassDefaults", "MatchDefaultSubobjects",
 				"CopyDefaultProperties", "SerializeExports", "RestoreEditorState",
 				"ResolveReferences", "ValidateLoadedGraph", "PostLoad", "RestoreCustomVersions",
-				"CollectCompatibilityEvidence", "BuildOverrideLedger", "ApplyOverrideLedger"};
+				"ApplyOverrideLedger"};
 			DURIN_DEBUG_CATEGORY("AssetLoad", "ObjectLoadTiming root={} total_ms={:.3f} packages={}",
 				Root.ToString(), Milliseconds(Elapsed), Packages.size());
 			for (const auto& Package : Packages)

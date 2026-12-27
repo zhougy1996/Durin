@@ -19,6 +19,10 @@
 #include "AssetDefinition/AssetDefinition.h"
 #include "AssetDefinition/AssetDefinitionRegistry.h"
 #include "MaterialEditorModule.h"
+#include "FMaterialEditor.h"
+#include "Editor/ContentConfirmationTestHost.h"
+#include "Widgets/MControls.h"
+#include "Settings/EditorSettings.h"
 #include "StaticMeshEditorModule.h"
 #include "Toolkits/MonaAssetEditorToolkit.h"
 #include "TextureEditorModule.h"
@@ -105,6 +109,19 @@ namespace Durin::TextureEditor
 				return;
 			}
 			FAIL() << "Missing sRGB setting";
+		}
+		static auto ZoomCallback(FAssetEditorToolkit& Base)
+		{
+			return static_cast<FTextureEditorToolkit&>(Base).WorkspaceView->Viewport->OnZoom;
+		}
+		static auto CheckVolumeControls(FAssetEditorToolkit& Base, EVolumeTexturePreviewAxis Axis, int32 Slice,
+			ETexturePreviewChannel Channel) -> void
+		{
+			auto& Workspace = *static_cast<FTextureEditorToolkit&>(Base).WorkspaceView;
+			EXPECT_EQ(Workspace.Axis->GetSelection(), size_t(Axis));
+			EXPECT_EQ(Workspace.Channel->GetSelection(), size_t(Channel));
+			ASSERT_TRUE(Workspace.SliceValue);
+			EXPECT_EQ(Workspace.SliceValue->GetValue(), Slice);
 		}
 		static auto SelectVolume(FAssetEditorToolkit& Toolkit, const std::string& Resource) -> void
 		{
@@ -257,6 +274,58 @@ namespace
 			EXPECT_FALSE(Definition->GetAssetCategories().empty());
 		}
 		EXPECT_TRUE(Durin::Testing::GetReflectedEditors(AssetEditorSubsystem).empty());
+	}
+
+	TEST_F(FAssetEditorFamilyTests, MaterialPreferencesFollowTheOwningSession)
+	{
+		struct FPreferences final : ISettingsForm
+		{
+			std::vector<std::string> Labels;
+			std::function<bool(bool)> Diagnostics;
+			bool Visible = false;
+			auto Toggle(std::string Label, bool Value, std::function<bool(bool)> Save) -> void override
+			{
+				Labels.push_back(Label);
+				if (Label == "Show diagnostics")
+				{
+					Visible = Value;
+					Diagnostics = std::move(Save);
+				}
+			}
+			auto Note(std::string, std::string_view) -> void override {}
+			auto Choice(std::string, std::vector<std::string>, size_t, std::function<bool(size_t)>) -> void override {}
+			auto Number(std::string, double, double, double, std::function<bool(double)>, bool) -> void override {}
+			auto Asset(std::string, const DClass*, std::string, const FSoftObjectPath&,
+				std::function<bool(const FSoftObjectPath&)>) -> void override {}
+			auto Action(std::string, bool, std::function<bool(std::string&)>) -> void override {}
+		};
+		auto Pages = [] {
+			auto Result = FEditorSettingsRegistry::Get().GetPages();
+			std::erase_if(Result, [](const auto& Page) { return !Page.Id.starts_with("editor.material."); });
+			return Result;
+		};
+		for (auto* Source : {static_cast<DObject*>(Fixtures.Material), static_cast<DObject*>(Fixtures.MaterialInstance)})
+		{
+			auto* Asset = Duplicate(*Source);
+			ASSERT_TRUE(Asset && Open(*Asset));
+			auto Registered = Pages();
+			ASSERT_EQ(Registered.size(), 1u);
+			FPreferences Before;
+			Registered.front().Describe(Before);
+			ASSERT_EQ(Before.Labels.size(), 5u);
+			ASSERT_TRUE(Before.Diagnostics);
+			ASSERT_TRUE(Before.Diagnostics(!Before.Visible));
+			ASSERT_TRUE(AssetEditorSubsystem->CloseAllAssetEditors());
+			EXPECT_TRUE(Pages().empty());
+			ASSERT_TRUE(Open(*Asset));
+			Registered = Pages();
+			ASSERT_EQ(Registered.size(), 1u);
+			FPreferences After;
+			Registered.front().Describe(After);
+			EXPECT_NE(After.Visible, Before.Visible);
+			ASSERT_TRUE(Registered.front().Reset());
+			ASSERT_TRUE(AssetEditorSubsystem->CloseAllAssetEditors());
+		}
 	}
 
 	TEST_F(FAssetEditorFamilyTests, MaterialAndInstanceOwnSeparateToolkitsAndSaveThroughTheirEditors)
@@ -424,7 +493,8 @@ namespace
 
 	TEST_F(FAssetEditorFamilyTests, RepeatedOpensReleaseNativeDocumentHostsAndAssociations)
 	{
-		for (DObject* Asset : std::array<DObject*, 2>{Fixtures.ParentTexture, Fixtures.StaticMesh})
+		auto* Volume = Create<DVolumeTexture>("RepeatedVolume");
+		for (DObject* Asset : std::array<DObject*, 3>{Fixtures.ParentTexture, Volume, Fixtures.StaticMesh})
 		{
 			ASSERT_TRUE(Asset);
 			SCOPED_TRACE(Asset->GetObjectPath());
@@ -579,6 +649,13 @@ namespace
 		Activate(First);
 		EXPECT_FALSE(Stats->IsChecked());
 		EXPECT_TRUE(Toggle->IsChecked());
+		ASSERT_TRUE(Root.SetSurface({720, 420}, 1.5f));
+		Toolkit->ResetLayout();
+		Toolkit->RefreshWorkspace();
+		Root.Update();
+		EXPECT_TRUE(Stats->IsChecked());
+		EXPECT_TRUE(Toggle->IsChecked());
+		EXPECT_FALSE(Toolkit->CanSaveCurrent());
 		ASSERT_TRUE(Toolkit->RequestCloseAsset(*First));
 		Activate(Second);
 		EXPECT_FALSE(Toggle->IsChecked());
@@ -679,17 +756,28 @@ namespace
 			Access::Check(*Toolkit, Root, *Asset);
 		}
 		Access::CancelSourceMenu(*Toolkit, Root);
+		const auto FirstZoom = Access::ZoomCallback(*Toolkit);
+		FirstZoom(2.f);
 		const bool Original = Second->IsSRGB();
 		ASSERT_TRUE(Toolkit->ActivateAsset(*Second));
 		Access::Check(*Toolkit, Root, *Second);
+		FirstZoom(4.f);
+		EXPECT_EQ(Access::Selection2D(*Toolkit, First->GetObjectPath()).second, 2.f);
+		EXPECT_EQ(Access::Selection2D(*Toolkit, Second->GetObjectPath()).second, 0.f);
 		Access::ToggleSRGB(*Toolkit, Root);
 		ASSERT_NE(Second->IsSRGB(), Original) << Toolkit->GetLastOperationError();
 		EXPECT_EQ(First->IsSRGB(), Original);
 		ASSERT_TRUE(Toolkit->Undo());
 		EXPECT_EQ(Second->IsSRGB(), Original);
+		ASSERT_TRUE(Toolkit->Redo());
+		EXPECT_NE(Second->IsSRGB(), Original);
+		ASSERT_TRUE(Second->FinishCachePlatformData());
+		ASSERT_TRUE(Toolkit->SaveCurrent()) << Toolkit->GetLastOperationError();
+		EXPECT_FALSE(Second->GetPackage()->IsDirty());
 		ASSERT_TRUE(Toolkit->RequestCloseAsset(*First));
 		Access::Check(*Toolkit, Root, *Second);
 
+		const auto SecondZoom = Access::ZoomCallback(*Toolkit);
 		auto* Volume = Create<DVolumeTexture>("ReadonlyVolume");
 		ASSERT_TRUE(Volume && Open(*Volume, EAssetOpenMethod::View));
 		const auto ReadOnly = AssetEditorSubsystem->GetActiveAssetToolkit();
@@ -697,6 +785,24 @@ namespace
 		FMonaWidgetRoot Other;
 		Access::Mount(*ReadOnly, Other);
 		Access::Check(*ReadOnly, Other, *Volume);
+		SecondZoom(3.f);
+		EXPECT_EQ(Access::Selection2D(*Toolkit, Second->GetObjectPath()).second, 0.f);
+		ASSERT_TRUE(Toolkit->CloseWindow(EAssetEditorCloseReason::AssetEditorHostClosed));
+		SecondZoom(4.f);
+		ASSERT_TRUE(Open(*Second));
+		auto Reopened = AssetEditorSubsystem->GetActiveAssetToolkit();
+		ASSERT_TRUE(Reopened && Reopened != Toolkit);
+		ASSERT_EQ(Reopened->GetActiveAsset(), Second);
+		FMonaWidgetRoot ReopenedSurface;
+		Access::Mount(*Reopened, ReopenedSurface);
+		Access::Check(*Reopened, ReopenedSurface, *Second);
+		Access::ToggleSRGB(*Reopened, ReopenedSurface);
+		ASSERT_EQ(Second->IsSRGB(), Original);
+		ASSERT_TRUE(Reopened->DiscardAsset(*Second)) << Reopened->GetLastOperationError();
+		auto* Reloaded = Cast<DTexture2D>(Reopened->GetActiveAsset());
+		ASSERT_TRUE(Reloaded && Reloaded != Second);
+		EXPECT_NE(Reloaded->IsSRGB(), Original);
+		Access::Check(*Reopened, ReopenedSurface, *Reloaded);
 	}
 
 	TEST_F(FAssetEditorFamilyTests, SharedTextureControllerKeepsVolumeAnd2DFamiliesIndependent)
@@ -730,7 +836,19 @@ namespace
 		FPreviewAccess::Select2D(*TextureToolkit, TextureResource);
 		FPreviewAccess::SelectVolume(*VolumeToolkit, VolumeResource);
 		const auto TextureSelection = FPreviewAccess::Selection2D(*TextureToolkit, TextureResource);
+		FMonaWidgetRoot Surface;
+		FPreviewAccess::Mount(*VolumeToolkit, Surface);
+		for (auto Size : {FVector2f(1280, 820), FVector2f(720, 420), FVector2f(1440, 900)})
+		{
+			ASSERT_TRUE(Surface.SetSurface(Size, 1.5f));
+			FPreviewAccess::Check(*VolumeToolkit, Surface, *Volume);
+			FPreviewAccess::CheckVolumeControls(*VolumeToolkit, TextureEditor::EVolumeTexturePreviewAxis::XZ, 1,
+				ETexturePreviewChannel::Red);
+		}
 		VolumeToolkit->ResetLayout();
+		FPreviewAccess::Check(*VolumeToolkit, Surface, *Volume);
+		FPreviewAccess::CheckVolumeControls(*VolumeToolkit, TextureEditor::EVolumeTexturePreviewAxis::XY, 0,
+			ETexturePreviewChannel::RGBA);
 		EXPECT_EQ(TextureSelection, FPreviewAccess::Selection2D(*TextureToolkit, TextureResource));
 		EXPECT_EQ((std::tuple{TextureEditor::EVolumeTexturePreviewAxis::XY, 0u, 0u,
 			ETexturePreviewChannel::RGBA, 0.0f}), FPreviewAccess::VolumeSelection(*VolumeToolkit, VolumeResource));
@@ -767,6 +885,14 @@ namespace
 		ASSERT_TRUE(Open(*Collection));
 		auto* EditorInstance = Durin::Testing::FindReflectedEditor(AssetEditorSubsystem, Collection, EAssetOpenMethod::Edit);
 		ASSERT_NE(nullptr, EditorInstance);
+		auto Toolkit = std::dynamic_pointer_cast<FMonaAssetEditorToolkit>(AssetEditorSubsystem->GetActiveAssetToolkit());
+		ASSERT_TRUE(Toolkit);
+		FMonaWidgetRoot Root;
+		ASSERT_TRUE(Root.SetSurface({840, 620}, 1));
+		ASSERT_TRUE(Root.SetContent(Toolkit->GetWorkspaceContent()));
+		Toolkit->RefreshWorkspace();
+		Root.Update();
+		ASSERT_TRUE(Toolkit->GetDetailsView()->AsWidget()->IsMounted());
 		ASSERT_TRUE(Collection->SetDefaultValue(Declaration.Id, FVector4(3)));
 		EXPECT_TRUE(EditorInstance->GetToolkit()->IsAssetDirty(*Collection));
 		EXPECT_TRUE(WorldState->SetValue(*Collection, Declaration.Name, FVector4(8)));
@@ -776,6 +902,9 @@ namespace
 		EXPECT_NE(Collection, Objects.front());
 		EXPECT_EQ(EditorInstance, AssetEditorSubsystem->FindEditorForAsset(Objects.front(), false));
 		EXPECT_TRUE(AssetEditorSubsystem->FindEditorsForAsset(Collection).empty());
+		Toolkit->RefreshWorkspace();
+		Root.Update();
+		EXPECT_EQ(Toolkit->GetActiveAsset(), Objects.front());
 		auto* Replacement = Cast<DMaterialParameterCollection>(Objects.front());
 		ASSERT_NE(nullptr, Replacement);
 		FVector4 Override;
@@ -894,6 +1023,74 @@ namespace
 		ASSERT_NE(nullptr, Restored);
 		EXPECT_EQ(Profile, Restored->GetToolkit()->GetLayoutProfileKey());
 		EXPECT_NE(Window, Restored->GetToolkit()->GetPresentationRootKey("MaterialEditor"));
+	}
+
+	TEST_F(FAssetEditorFamilyTests, CleanMaterialSkipsConfirmationAndDirtyMaterialReloadsOnlyAfterAcceptance)
+	{
+		const FScopedEditorTransactionContext Context(Host.Get());
+		auto* Original = Create<DMaterial>("ConfirmReloadMaterial");
+		ASSERT_NE(nullptr, Original);
+		ASSERT_TRUE(SavePackage(Original->GetPackage()));
+		ASSERT_TRUE(Open(*Original));
+		auto Toolkit = std::static_pointer_cast<MaterialEditor::FMaterialEditor>(AssetEditorSubsystem->GetActiveAssetToolkit());
+		ASSERT_TRUE(Toolkit);
+		Testing::FContentConfirmationTestHost Modal("Reload Packages");
+		Toolkit->RequestReload();
+		EXPECT_EQ(Modal.Prompts, 0);
+		auto* Current = Toolkit->GetActiveAsset();
+		ASSERT_NE(nullptr, Current);
+		ASSERT_NE(Original, Current) << Toolkit->GetLastOperationError();
+		Current->GetPackage()->MarkDirty();
+		Toolkit->RequestReload();
+		ASSERT_EQ(Toolkit->GetActiveAsset(), Current);
+		EXPECT_TRUE(Current->GetPackage()->IsDirty());
+		Modal.Choice = Testing::FContentConfirmationTestHost::EChoice::Accept;
+		Toolkit->RequestReload();
+		EXPECT_EQ(Modal.Prompts, 2);
+		ASSERT_NE(nullptr, Toolkit->GetActiveAsset());
+		ASSERT_NE(Current, Toolkit->GetActiveAsset()) << Toolkit->GetLastOperationError();
+		EXPECT_FALSE(Toolkit->GetActiveAsset()->GetPackage()->IsDirty());
+	}
+
+	TEST_F(FAssetEditorFamilyTests, DirtyFunctionReloadRequiresAnExplicitMonaDecision)
+	{
+		const FScopedEditorTransactionContext Context(Host.Get());
+		auto* Original = Create<DMaterialFunction>("ConfirmReloadFunction");
+		ASSERT_NE(nullptr, Original);
+		ASSERT_TRUE(SavePackage(Original->GetPackage()));
+		ASSERT_TRUE(Open(*Original));
+		auto Toolkit = std::static_pointer_cast<MaterialEditor::FMaterialEditor>(AssetEditorSubsystem->GetActiveAssetToolkit());
+		ASSERT_TRUE(Toolkit);
+		Original->GetPackage()->MarkDirty();
+		Toolkit->RequestReload();
+		ASSERT_EQ(Toolkit->GetActiveAsset(), Original);
+		ASSERT_TRUE(Original->GetPackage()->IsDirty());
+
+		Testing::FContentConfirmationTestHost Modal("Reload Packages");
+		using EChoice = Testing::FContentConfirmationTestHost::EChoice;
+		Modal.AfterDecision = [&] { EXPECT_EQ(Toolkit->GetActiveAsset(), Original); };
+		for (auto Choice : {EChoice::Cancel, EChoice::Escape, EChoice::Close})
+		{
+			Modal.Choice = Choice;
+			Toolkit->RequestReload();
+			ASSERT_EQ(Toolkit->GetActiveAsset(), Original);
+			EXPECT_TRUE(Original->GetPackage()->IsDirty());
+		}
+		EXPECT_EQ(Modal.Prompts, 3);
+		Modal.Choice = EChoice::Accept;
+		Modal.AfterDecision = [&] { EXPECT_TRUE(Toolkit->OnDiscardAsset(*Original)); };
+		Toolkit->RequestReload();
+		ASSERT_EQ(Toolkit->GetActiveAsset(), Original);
+		EXPECT_TRUE(Original->GetPackage()->IsDirty());
+		EXPECT_NE(Toolkit->GetLastOperationError().find("session changed"), std::string::npos);
+
+		Modal.AfterDecision = [&] { EXPECT_EQ(Toolkit->GetActiveAsset(), Original); };
+		Toolkit->RequestReload();
+		EXPECT_EQ(Modal.Prompts, 5);
+		EXPECT_TRUE(Toolkit->GetLastOperationError().empty());
+		ASSERT_NE(nullptr, Toolkit->GetActiveAsset());
+		ASSERT_NE(Toolkit->GetActiveAsset(), Original) << Toolkit->GetLastOperationError();
+		EXPECT_FALSE(Toolkit->GetActiveAsset()->GetPackage()->IsDirty());
 	}
 
 	TEST_F(FAssetEditorFamilyTests, ExplicitReloadPublishesTheNewAssociationBeforeFunctionObservers)

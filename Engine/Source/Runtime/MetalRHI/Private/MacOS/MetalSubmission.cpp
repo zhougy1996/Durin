@@ -23,6 +23,14 @@ namespace Durin
 		return Command;
 	}
 
+	void FMetalSubmissionOwners::RetainReplay(const std::shared_ptr<void>& Owner)
+	{
+		// Serial translation can reattach the same lease across slices of one recording.
+		for (const auto& Held : ReplayOwners.View())
+			if (!Held.owner_before(Owner) && !Owner.owner_before(Held)) return;
+		ReplayOwners.Push(Owner);
+	}
+
 	void FMetalSubmissionOwners::Retire(FMetalUploadPool& UploadPool, MTL::CommandBufferStatus Status, MTL::CommandBuffer* Completed)
 	{
 		for (auto& Readback : Readbacks)
@@ -35,7 +43,7 @@ namespace Durin
 		}
 		for (const auto& Sample : TimingSamples)
 		{
-			Sample.Interval->Complete(Status == MTL::CommandBufferStatusCompleted,
+			Sample.Query->Complete(Status == MTL::CommandBufferStatusCompleted,
 				Sample.bWholeBuffer ? Completed : nullptr);
 		}
 		if (Status == MTL::CommandBufferStatusCompleted) UploadPool.Recycle(Uploads);
@@ -46,7 +54,7 @@ namespace Durin
 	void FMetalSubmissionOwners::Abandon()
 	{
 		for (const auto& Readback : Readbacks) Readback.Request->Abandon();
-		for (const auto& Sample : TimingSamples) Sample.Interval->Complete(false);
+		for (const auto& Sample : TimingSamples) Sample.Query->Complete(false);
 	}
 
 	FMetalPendingSubmission::~FMetalPendingSubmission()
@@ -54,7 +62,6 @@ namespace Durin
 		if (!Command) return;
 		const FMetalAutoreleasePool Pool;
 		Abandon();
-		Command.reset();
 	}
 
 	auto FMetalPendingSubmission::GetOwners() -> FMetalSubmissionOwners&
@@ -65,6 +72,7 @@ namespace Durin
 
 	void FMetalPendingSubmission::Abandon()
 	{
+		Command.reset();
 		if (!Owners) return;
 		Owners->Abandon();
 		Owners.reset();
@@ -100,7 +108,6 @@ namespace Durin
 		if (Stats.bEnabled)
 		{
 			std::lock_guard Lock(Stats.Mutex);
-			if (Producer) Stats.Completion.LastSubmittedToken = FRHIGPUSyncPointBackend::GetPoint(Producer).Value;
 			Stats.Memory.RetirementHighWater = std::max<uint64>(Stats.Memory.RetirementHighWater, State->PendingCallbacks);
 			Payload.CommitTime = FMetalDiagnostics::FClock::now();
 		}
@@ -127,6 +134,14 @@ namespace Durin
 		Command->commit();
 	}
 
+	void FMetalSubmissionState::WaitForIdle()
+	{
+		std::unique_lock Lock(Mutex);
+		if (!PendingCallbacks) return;
+		const FMetalDiagnostics::FWait Wait(*Diagnostics);
+		Completion.wait(Lock, [this] { return PendingCallbacks == 0; });
+	}
+
 	void FMetalSubmissionState::Submit(FBatches Batches)
 	{
 		CheckRHIExecutionThread();
@@ -135,23 +150,24 @@ namespace Durin
 		const FMetalAutoreleasePool Pool;
 		auto& Sealed = static_cast<FMetalPlatformCommandBatch&>(*Batches.front());
 		require(Sealed.State.get() == this);
-		std::vector<FRHIGPUSyncPointRef> Signals;
-		Signals.reserve(Sealed.Submissions.size());
-		for (const auto& Submission : Sealed.Submissions)
-			Signals.push_back(Submission.Producer);
 		{
+			// Append bound each signal once. Exclude completion and failure until
+			// every committed command has published its queue position.
 			std::lock_guard Lock(Mutex);
-			for (const auto& Signal : Signals)
-				require(Timeline->AssignTimelineValue(Signal));
-			requiref(Timeline->CanSubmitBatch(Signals),
-				"Metal queue submissions must form an ordered pending prefix.");
+			if (Sealed.Submissions.empty()) return;
+			require(Sealed.Submissions.front().Producer.GetState() == ERHIGPUSubmissionState::Pending);
 			for (auto& Submission : Sealed.Submissions)
 			{
 				const auto& Producer = Submission.Producer;
 				Submission.Track(Sealed.State);
 				Submission.Commit();
-				requiref(Timeline->MarkSubmitted(Producer),
-					"Metal queue lost an accepted GPU reservation.");
+				require(Timeline->MarkSubmitted(Producer));
+			}
+			if (Diagnostics->bEnabled)
+			{
+				std::lock_guard StatsLock(Diagnostics->Mutex);
+				Diagnostics->Completion.LastSubmittedToken =
+					FRHIGPUSyncPointBackend::GetPoint(Sealed.Submissions.back().Producer).Value;
 			}
 		}
 		Sealed.Submissions.clear();

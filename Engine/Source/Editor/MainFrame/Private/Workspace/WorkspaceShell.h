@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "EditorHostWindows.h"
 #include "Framework/DockSpawners.h"
 #include "Framework/RetainedWorkspace.h"
 #include "Workspace/DockSettings.h"
@@ -15,16 +16,16 @@ namespace Durin
 	class FAssetEditorToolkit;
 	class FDockProjection;
 	class MButton;
+	class MModalLayer;
 	class MSizeBox;
 	class MWindow;
 }
 
 namespace Durin::MainFrame
 {
-	class FEditorHostWindows;
 	class FConsoleSession;
 	class MConsole;
-	class MActivityHistory;
+	class MActivityToasts;
 
 	// Bound to one Level session. Window callbacks never own the session or the shell.
 	class FWorkspaceShell final : public std::enable_shared_from_this<FWorkspaceShell>
@@ -35,22 +36,22 @@ namespace Durin::MainFrame
 		~FWorkspaceShell();
 		enum class EBrowserRequest { None, ToggleConsole, ToggleDrawer, ToggleDock, Reveal, Dismiss, SwitchTool };
 		auto InitializeTools(const std::shared_ptr<FConsoleSession>& Session, DEditorEngine& Editor) -> void;
-		auto HasActivity() const -> bool { return Activity != nullptr; }
 		auto HasConsole() const -> bool { return Console != nullptr; }
 		auto ShowsConsoleDrawer() const -> bool { return bConsoleDrawer; }
-		auto ShowsConsoleWindow() const -> bool { return ConsoleWindow != nullptr; }
-		auto UpdateTools(bool& OpenConsole, bool& OpenActivity) -> void;
+		auto ShowsConsoleWindow() const -> bool { return ConsoleWindow.IsOpen(); }
+		auto UpdateTools(bool& OpenConsole) -> void;
 		auto UpdateBrowser(EBrowserRequest Request, const std::function<Dock::FEnvironment()>& Environment) -> void;
 		auto ResetHost() -> void { HostEdit = Dock::FEdit{Dock::EAction::Reset}; }
 		auto HasBrowser() const -> bool { return Browser != nullptr; }
 		auto IsDocked() const -> bool;
 		auto IsBrowsing() const -> bool { return DrawerView || IsDocked(); }
 		auto Mount(FDockSettings& Host, std::shared_ptr<ContentBrowser::IRetainedBrowser> InBrowser, const std::shared_ptr<FAssetEditorToolkit>& Owner, const Dock::FEnvironment& Env) -> bool;
-		auto Owns(const std::shared_ptr<FAssetEditorToolkit>& Owner) const -> bool { return Toolkit.lock() == Owner; }
+		auto GetWorkspace() const -> std::shared_ptr<IRetainedWorkspace> { return Workspace.lock(); }
 		auto Request(Dock::FEdit Edit) -> void;
 		auto BeginFrame(const std::function<Dock::FEnvironment()>& Environment) -> void;
-		auto Refresh() -> void;
-		auto FocusViewport() -> void { Focus({"LevelEditor", "Viewport"}); }
+		auto PollDialog() -> void;
+		auto Refresh(std::shared_ptr<FWorkspaceDialog> Next) -> void;
+		auto HasDialog() const -> bool { return Dialog != nullptr; }
 
 	private:
 		auto Activate() const -> bool;
@@ -96,20 +97,20 @@ namespace Durin::MainFrame
 		std::weak_ptr<FGenericWindow> PreviousWindow;
 		std::shared_ptr<FStatusBar> StatusBar;
 		std::shared_ptr<MWidget> LevelBody;
+		std::shared_ptr<MWidget> Frame;
+		std::shared_ptr<MModalLayer> Modal;
+		std::shared_ptr<FWorkspaceDialog> Dialog;
 		std::shared_ptr<MConsole> Console;
-		std::shared_ptr<MActivityHistory> Activity;
+		std::shared_ptr<MActivityToasts> Toasts;
 		std::shared_ptr<MWidgetDrawer> ConsoleBody, BrowserBody;
-		std::shared_ptr<MWindow> ConsoleWindow, ActivityWindow;
+		FEditorToolWindow ConsoleWindow;
 		bool bConsoleDrawer = false;
-		bool bCloseConsole = false;
-		bool bCloseActivity = false;
 		std::shared_ptr<MButton> DockButton;
 		std::shared_ptr<MSizeBox> HostSlot, DrawerSlot;
 		std::shared_ptr<FDockProjection> HostView, DrawerView;
 		std::optional<Dock::FEdit> HostEdit;
 		EBrowserRequest PendingBrowser = EBrowserRequest::None;
 		std::shared_ptr<MSizeBox> LevelSlot;
-		std::shared_ptr<MWidget> PreviousContent;
 		std::shared_ptr<MButton> Tools;
 		std::optional<Dock::FEdit> Pending;
 	};

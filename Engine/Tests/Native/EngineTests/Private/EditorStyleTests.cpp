@@ -17,6 +17,24 @@
 
 namespace Durin
 {
+	TEST(FEditorStyleTests, AppearancePresetsPublishAllRolesAtEverySettingsScale)
+	{
+		FEditorStyle Styles;
+		for (bool Light : {false, true})
+		{
+			for (float Scale : {0.75f, 1.f, 1.25f, 1.5f, 2.f})
+			{
+				const auto Theme = FEditorTheme::ForPreferences(Light, Scale);
+				EXPECT_FLOAT_EQ(Theme.Body.Size, 14 * Scale);
+				EXPECT_EQ(Theme.Panel == FEditorTheme{}.Panel, !Light);
+				ASSERT_TRUE(Styles.Publish(Theme));
+				const auto Published = Styles.GetSource()->Current;
+				ASSERT_TRUE(Styles.Publish(Theme));
+				EXPECT_EQ(Styles.GetSource()->Current, Published);
+			}
+		}
+	}
+
 	TEST(FEditorStyleTests, WindowPlacementUsesDesktopOriginAndLogicalWorkArea)
 	{
 		for (float Scale : {1.f, 1.25f, 1.5f, 2.f})
@@ -182,7 +200,7 @@ namespace Durin
 		}
 	}
 
-#if defined(_WIN32)
+#if defined(_WIN32) || defined(__APPLE__)
 	class FNativeMenuTests : public testing::Test
 	{
 	protected:
@@ -233,6 +251,13 @@ namespace Durin
 		const auto Native = Window->GetNativeWindow();
 		Input->OnWindowFocus(Native, true);
 		App.PrepareSurfaces();
+		const auto Geometry = Window->GetWindowGeometryInScreen();
+		const auto Arranged = Menu->GetArrangedGeometry();
+		EXPECT_EQ(Arranged.SurfaceToPixels(Geometry.GetLogicalSize()), Window->GetViewportSize());
+		const auto Center = (Arranged.Bounds.Min + Arranged.Bounds.Max) * .5f * Geometry.Scale;
+		const auto Hit = App.LocateWindowUnderMouse(Geometry.ClientToDesktop(FVector2d(Center)));
+		EXPECT_EQ(Hit.Window, Window);
+		EXPECT_FALSE(Hit.Path.empty());
 		Menu->RequestFocus();
 		auto Key = [&](EKey Code) {
 			Input->OnKeyDown(Native, Code, EKeyModFlags::None, false);
@@ -309,7 +334,7 @@ namespace Durin
 			Last = {};
 			App.PrepareSurfaces();
 			App.SubmitSurfaces();
-			EXPECT_FLOAT_EQ(Window->GetWindowGeometryInScreen().Scale, Scale);
+			EXPECT_FLOAT_EQ(Icon->GetArrangedGeometry().PixelScale, Scale);
 			EXPECT_EQ(Icon->GetCachedDesiredSize(), FVector2f(16.f));
 			ASSERT_EQ(Last.BatchData.Batches.size(), 1u);
 			EXPECT_EQ(Last.ResourceFor(Last.BatchData.Batches.front().Image).Artwork, Brush.IconSource->Resolve(Scale));

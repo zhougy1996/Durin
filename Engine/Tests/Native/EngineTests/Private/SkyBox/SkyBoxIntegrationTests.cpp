@@ -1,0 +1,1871 @@
+#include "SceneTestAccess.h"
+#include "SkyIrradianceTestSupport.h"
+#include "AssetForge/Builtins/PBRSurfaceMaterial.h"
+#include "AssetForgeBuiltinsEnvironment.h"
+#include "EngineTestEnvironment.h"
+#include "NativeDerivedDataCacheEnvironment.h"
+#include "NativeTestEnvironments.h"
+#include "NativeAssetEnvironment.h"
+#include "NativeAuthoredShaderEnvironment.h"
+#include "NativeRenderingEnvironment.h"
+#include "NativeTaskEnvironment.h"
+#include "Materials/Material.h"
+#include "NativeAssetBuildTestSupport.h"
+#include "Modules/ModuleManager.h"
+#include "Texture/TextureCube.h"
+#include "Tasks/TaskScheduler.h"
+#include "SceneViewProjection.h"
+#include "SceneViewExtension.h"
+#include "RDG/RDGTextureTransfer.h"
+#include "../PreDisplayReadbackTestSupport.h"
+#include "NativeTestSupport.h"
+#include "NativePackageUnloadTestSupport.h"
+#include "RenderResource.h"
+#include "AssetForge/Builtins/PBRMaterialParameters.h"
+#include "SkyMeshTestSupport.h"
+#include "Rendering/StaticMeshSceneProxy.h"
+#include "Resources/RendererResourceCoordinator.h"
+#include "Actors/SkyLightActor.h"
+#include "Components/SkyLightComponent.h"
+#include "Components/InstancedStaticMeshComponent.h"
+#include <glm/gtc/packing.hpp>
+#include "../../../SceneViewWarmup.h"
+#include "NativeAssetTestSupport.h"
+#include "Misc/MountPathTestSupport.h"
+#include "SkyBoxTestSupport.h"
+#include "../LightSceneTestSupport.h"
+#include "Asset/AssetCompilingManager.h"
+#include "Asset/Load.h"
+#include "Materials/MaterialInstance.h"
+#include "Materials/MaterialExpressionTextureCoordinates.h"
+#include "Materials/MaterialExpressionConstant.h"
+#include "Materials/MaterialExpressionVector.h"
+#include "Client/SceneViewport.h"
+#include "Modules/ModuleTestSupport.h"
+#include "Misc/FileHelper.h"
+#include "Rendering/PrimitiveSceneProxy.h"
+#include "Rendering/PrimitiveDrawInterface.h"
+#include "RHIGlobals.h"
+#include "Renderers/SceneVisibility.h"
+#include "Renderers/SceneViewState.h"
+#include "AssetForge/Builtins/TextureCubeImport.h"
+#include "Texture/TextureCubeFactoryTestSupport.h"
+#include "Texture/TextureCubeBuilder.h"
+
+namespace Durin::Testing
+{
+	static TTestEnvironments<FDerivedDataCacheEnvironment, FAssetEnvironment, FAuthoredShaderEnvironment, FAssetForgeBuiltinsEnvironment> Environments;
+}
+
+namespace Durin::Tests
+{
+	struct FCaptureExtension final : ISceneViewExtension
+	{
+		std::shared_ptr<FRHITextureReadback> Readback;
+		std::vector<int> Stages;
+		void SetupViewFamily(FSceneViewRenderOptions&) override { Stages.push_back(1); }
+		void SetupView(const FSceneViewFamily&, FSceneView&) override { Stages.push_back(2); }
+		void PreRenderViewFamily_RenderThread(FRDGBuilder&, const FSceneViewFamily&) override { Stages.push_back(3); }
+		void PreRenderView_RenderThread(FRDGBuilder&, const FSceneView&) override { Stages.push_back(4); }
+		auto PrePostProcessPass_RenderThread(FRDGBuilder& Graph, const FSceneView&,
+			FRDGTextureRef Color, FRDGTextureRef Depth) -> FRDGTextureRef override
+		{
+			Stages.push_back(5);
+			EXPECT_NE(Depth, nullptr);
+			return Color;
+		}
+		auto PreDisplay_RenderThread(FRDGBuilder& Graph, const FPreDisplayInputs& Inputs) -> FRDGPassHandle override
+		{
+			Stages.push_back(6);
+			return AddEnqueueCopyPass(Graph, RDG_EVENT_NAME("Test.ExtensionCapture"),
+				{Inputs.DisplayInput, {ERHITextureAspect::Color, 0, 1, 0, 1}},
+				[this](FRHICommandListImmediate& Commands, FRHITexture* Source, FRHITextureSubresourceRange Range) {
+					EnqueueAttachmentReadback(Commands, Source, Range, Readback);
+				});
+		}
+		void PostRenderView_RenderThread(FRDGBuilder&, const FSceneView&, FRDGTextureRef) override { Stages.push_back(7); }
+		void PostRenderViewFamily_RenderThread(FRDGBuilder&, const FSceneViewFamily&, FRDGTextureRef) override { Stages.push_back(8); }
+	};
+}
+
+namespace
+{
+	// A visible dynamic proxy sees each main-view collection, including preparation retries.
+	struct FCollectionProbe final : Durin::FPrimitiveSceneProxy
+	{
+		mutable size_t Collections = 0;
+		auto GetLocalBounds() const -> Durin::FBox override { return Durin::FBox(Durin::FVector3(-10), Durin::FVector3(10)); }
+		auto CollectMeshBatches(const Durin::FMeshCollectionContext&, Durin::FMeshBatchCollector&) const -> void override { ++Collections; }
+	};
+
+	class FSkyValidationFrame final
+	{
+	public:
+		explicit FSkyValidationFrame(Durin::FRHICommandListImmediate& InCommands) : Commands(InCommands)
+		{
+			++Durin::GRenderFrameCounterRenderThread;
+			Commands.SwitchPipeline(Durin::ERHIPipeline::Graphics);
+			Commands.GetExecutor().SubmitBeginFrame();
+		}
+		~FSkyValidationFrame()
+		{
+			Commands.GetExecutor().SubmitEndFrame();
+		}
+	private:
+		Durin::FRHICommandListImmediate& Commands;
+	};
+
+	// The host pumps loading frames; render commands never wait for shader compilation.
+	auto RenderPreparedSkyView(Durin::FRendererModule& Renderer, Durin::FScene& Scene,
+		const Durin::FSceneViewInitOptions& View, const Durin::FTextureRHIRef& Color,
+		const Durin::FSceneViewRenderOptions& Options, Durin::FSceneViewStatistics* Statistics,
+		const std::function<void(Durin::FRHICommandListImmediate&)>& AfterDraw,
+		std::shared_ptr<const Durin::FRDGCapture>* OutGraph = nullptr) -> Durin::ERenderViewResult
+	{
+		using namespace Durin;
+		auto Result = ERenderViewResult::RendererResourcesPending;
+		const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);
+		do
+		{
+			ProcessThreadUntilIdle();
+			EnqueueRenderCommand("PrepareSkyValidationView", [&](FRHICommandListImmediate& Commands) {
+				FSkyValidationFrame Frame(Commands);
+				FSceneViewFamily Family(&Scene, View, Options);
+				Family.StatisticsScope = Statistics ? EViewStatisticsScope::PrimaryView : EViewStatisticsScope::None;
+				const auto State = Durin::Tests::WarmupView(Renderer, Commands, Family, Color);
+				if (State == ERenderViewResult::RendererResourcesPending) return;
+				if (State != ERenderViewResult::Success)
+				{ Result = ERenderViewResult::RendererResourcesUnavailable; return; }
+				Family.bCaptureGraph = OutGraph != nullptr;
+				const auto Outcome = Renderer.RenderViewFamily_RenderThread(Commands, Family, Color);
+				Result = Outcome.Result;
+				if (OutGraph) *OutGraph = Outcome.GraphCapture;
+				if (Statistics) *Statistics = Outcome.PerViewStatistics.empty() ? FSceneViewStatistics{} : Outcome.PerViewStatistics.front();
+				if (Result == ERenderViewResult::Success) AfterDraw(Commands);
+			});
+			FlushRenderingCommands();
+			if (Result != ERenderViewResult::RendererResourcesPending || testing::Test::HasFatalFailure()) break;
+			std::this_thread::sleep_for(std::chrono::milliseconds(1));
+		} while (std::chrono::steady_clock::now() < Deadline);
+		return Result;
+	}
+
+	void CreateOcclusionTriangle(Durin::DStaticMesh*& OcclusionMesh, Durin::DMaterial*& OcclusionMaterial,
+		Durin::DStaticMeshComponent*& OcclusionComponent)
+	{
+		OcclusionMesh = Durin::DStaticMesh::CreateDebugTriangle();
+		OcclusionMaterial = Durin::NewObject<Durin::DMaterial>();
+		const auto OcclusionMaterialValidation = Durin::AssetForge::Builtins::MakePBRSurfaceMaterialMRExpressions().Apply(*OcclusionMaterial);
+		ASSERT_TRUE(OcclusionMaterialValidation);
+		Durin::FMaterialStaticProperties OcclusionProperties;
+		OcclusionProperties.bTwoSided = true;
+		ASSERT_TRUE(OcclusionMaterial->SetStaticProperties(OcclusionProperties));
+		ASSERT_TRUE(OcclusionMaterial->SetVectorParameterValue(Durin::AssetForge::Builtins::MaterialParameters::BaseColorName(), {1.0, 0.0, 0.0}));
+		Durin::DObject* OcclusionMaterialCompilationObject = OcclusionMaterial;
+		Durin::FAssetCompilingManager::Get().FinishCompilationForObjects(
+			std::span<Durin::DObject* const>(&OcclusionMaterialCompilationObject, 1));
+		ASSERT_TRUE(OcclusionMaterial->GetMaterialCompileStatus().IsCurrent());
+		OcclusionComponent = Durin::NewObject<Durin::DStaticMeshComponent>();
+		OcclusionComponent->SetStaticMesh(OcclusionMesh);
+		OcclusionComponent->SetMaterial(OcclusionMaterial);
+	}
+
+	auto ProjectPanoramaFixture(
+		const std::filesystem::path& Path,
+		const Durin::AssetForge::Builtins::FTextureCubePanoramaImportSettings& Settings,
+		Durin::FTextureCubeFaceImages& OutSource,
+		std::string& OutError
+	) -> bool
+	{
+		auto EncodedBytes = Durin::FFileHelper::LoadFileToArray(Path);
+		if (!EncodedBytes)
+		{
+			OutError = "Failed to read the panorama fixture.";
+			return false;
+		}
+		auto Panorama = Durin::AssetForge::Builtins::TranslateTextureCubePanoramaSource(
+			*EncodedBytes, Path.extension().generic_string(), Settings);
+		if (!Panorama)
+		{
+			OutError = std::move(Panorama.error());
+			return false;
+		}
+		auto Projected = Durin::TextureCubeBuilder::ProjectPanoramaToLDR(Panorama->Image, Settings);
+		if (!Projected)
+		{
+			OutError = std::move(Projected.error().Diagnostic);
+			return false;
+		}
+		OutSource = std::move(*Projected);
+		return true;
+	}
+} // namespace
+
+static void ValidateDynamicSkyLighting(Durin::FRendererModule& Renderer, Durin::DTextureCube& SpecifiedCube,
+    const std::filesystem::path& CaptureDirectory);
+
+class FSkyBoxIntegrationTests : public Durin::Testing::TTaskTest<2, true>
+{
+protected:
+	inline static std::optional<Durin::Testing::FScopedRenderingEnvironment> Rendering;
+	static void SetUpTestSuite()
+	{
+		ASSERT_NO_FATAL_FAILURE(TTaskTest::SetUpTestSuite());
+		Durin::Testing::LoadAssetBuildModulesForTests();
+		using namespace Durin;
+		InitializeAssetCompilingManager();
+		FModuleManager::Get().LoadModuleChecked("RenderCore");
+		Rendering.emplace();
+	}
+
+	static void TearDownTestSuite()
+	{
+		using namespace Durin;
+		ShutdownAssetCompilingManager();
+		Rendering.reset();
+		TTaskTest::TearDownTestSuite();
+	}
+};
+
+TEST_F(FSkyBoxIntegrationTests, SamplesPanoramaFacesMipsBoundariesAndHdrOnSkyMesh)
+{
+	ASSERT_TRUE(Durin::FMountPaths::InitDefaultMountPoints());
+	ASSERT_TRUE(Durin::RefreshAssetRegistry());
+	std::vector<Durin::FMountPoint> MountDefinitions(
+		Durin::FMountPaths::GetRegisteredMountPoints().begin(),
+		Durin::FMountPaths::GetRegisteredMountPoints().end()
+	);
+	const std::filesystem::path AssetRoot =
+		Durin::Testing::GetTestWorkDirectory() / "SkyBoxAssets";
+	Durin::Testing::RemoveTestWorkDirectory(AssetRoot);
+	std::filesystem::create_directories(AssetRoot);
+	MountDefinitions.push_back({.VirtualRoot = "/SkyBoxAssetTests/", .Owner = Durin::EMountOwner::Test, .Root = AssetRoot, .bAutoScan = true, .bContentWritable = true});
+	Durin::Testing::FScopedMountRegistryFixture Mounts(MountDefinitions);
+	ASSERT_TRUE(Mounts.IsValid()) << Mounts.GetError();
+
+	Durin::FRendererModule Renderer;
+	Durin::FScenePtr SceneOwner = Renderer.CreateScene();
+	auto& Scene = static_cast<Durin::FScene&>(*SceneOwner);
+	Durin::EnqueueRenderCommand("BeginSkyBoxValidationFrame", [](Durin::FRHICommandListImmediate& CommandList) {
+		CommandList.SwitchPipeline(Durin::ERHIPipeline::Graphics);
+		CommandList.GetExecutor().SubmitBeginFrame();
+	});
+	Durin::FModuleTestHarness RendererLifecycle("SkyBoxRendererTest");
+	RendererLifecycle.Start(Renderer);
+	Durin::Testing::FEngineTestEnvironment EngineEnv;
+	ASSERT_TRUE(EngineEnv.InitForRendering(Renderer));
+	Durin::FPackagePath CubeMaterialPath, ProceduralMaterialPath;
+	ASSERT_TRUE(Durin::FPackagePath::TryCreate("/Engine/Materials/DefaultCubeSky", CubeMaterialPath));
+	ASSERT_TRUE(Durin::FPackagePath::TryCreate("/Engine/Materials/DefaultProceduralSky", ProceduralMaterialPath));
+	EXPECT_EQ(Durin::FindResidentPackage(CubeMaterialPath), nullptr);
+	EXPECT_EQ(Durin::FindResidentPackage(ProceduralMaterialPath), nullptr);
+	Durin::FSceneViewStateReference ViewStateOwner = Renderer.AllocateViewState();
+	ASSERT_TRUE(ViewStateOwner.GetReference());
+	auto* ViewBorrow = ViewStateOwner.GetReference();
+	auto BackloggedViewport = Durin::FSceneViewport::CreateOffscreen(nullptr);
+	BackloggedViewport->InitializeViewState(&Renderer);
+	std::weak_ptr<Durin::FSceneViewport> BackloggedViewportWeak =
+		BackloggedViewport;
+	Durin::FSceneViewInitOptions Cancelled;
+	Cancelled.State = BackloggedViewport->GetViewState();
+	bool FinishedWithoutOutput = false;
+	Renderer.BeginRenderingViewFamily(Durin::FSceneViewFamily(nullptr, Cancelled),
+		[BackloggedViewport, Borrow = Cancelled.State, &FinishedWithoutOutput](Durin::FSceneViewFamilyResult Result) {
+			EXPECT_NE(Result.Result, Durin::ERenderViewResult::Success);
+			EXPECT_FALSE(Borrow->GetConcreteViewState()->IsSubmissionActive());
+			FinishedWithoutOutput = true;
+		});
+	BackloggedViewport->ReleaseViewState();
+	BackloggedViewport.reset();
+	Durin::FlushRenderingCommands();
+	EXPECT_TRUE(FinishedWithoutOutput);
+
+	Durin::Testing::TFactoryImportResult<Durin::DTextureCube> CubeResult = Durin::AssetForge::Builtins::ImportTextureCubePanoramaForTest(
+		GetSkyBoxPanoramaFixture("AnalyticalLDR.tga").generic_string(),
+		"/SkyBoxAssetTests/PanoramaLdr",
+		{.FaceDimension = 64}
+	);
+	ASSERT_TRUE(CubeResult) << CubeResult.Message;
+	auto CubeReference = CubeResult.Asset->GetTextureReferenceRHI();
+	ASSERT_NE(CubeReference, nullptr);
+	auto PlatformData = std::make_shared<Durin::FTextureCubePlatformData>(*CubeResult.Asset->GetPlatformData());
+	Durin::Testing::TFactoryImportResult<Durin::DTextureCube> HdrCubeResult = Durin::AssetForge::Builtins::ImportTextureCubePanoramaForTest(
+		GetSkyBoxPanoramaFixture("AnalyticalHDR.hdr").generic_string(),
+		"/SkyBoxAssetTests/PanoramaHdr",
+		{.FaceDimension = 64, .ExposureEV = 1.0f, .Output = Durin::ETextureCubeOutput::HDR}
+	);
+	ASSERT_TRUE(HdrCubeResult) << HdrCubeResult.Message;
+	ASSERT_EQ(HdrCubeResult.Asset->GetPixelFormat(), Durin::EPixelFormat::RGBA32_FLOAT);
+	auto HdrCubeReference = HdrCubeResult.Asset->GetTextureReferenceRHI();
+	ASSERT_NE(HdrCubeReference, nullptr);
+	auto HdrPlatformData = std::make_shared<Durin::FTextureCubePlatformData>(*HdrCubeResult.Asset->GetPlatformData());
+	Durin::FTextureCubeFaceImages SourceData;
+	std::string ProjectionError;
+	ASSERT_TRUE(ProjectPanoramaFixture(
+		GetSkyBoxPanoramaFixture("AnalyticalLDR.tga"),
+		{.FaceDimension = 64}, SourceData, ProjectionError)) << ProjectionError;
+	std::array<std::array<uint8, 4>, Durin::TextureCubeFaceCount> SourceColors;
+	std::array<std::array<uint8, 4>, Durin::TextureCubeFaceCount> HdrSourceColors;
+	const Durin::FVector3f HdrTint{0.5f, 0.25f, 1.0f};
+	constexpr float HdrIntensity = 2.0f;
+	const auto CaptureDirectory = Durin::Testing::CreateTestFixtureDirectory("SkyParity");
+	for (size_t FaceIndex = 0; FaceIndex < Durin::TextureCubeFaceCount; ++FaceIndex)
+	{
+		SourceColors[FaceIndex] = GetSourceColor(
+			SourceData, static_cast<Durin::ETextureCubeFace>(FaceIndex), 32, 32
+		);
+		std::array<float, 4> Linear;
+		std::memcpy(Linear.data(), HdrPlatformData->Faces[FaceIndex].Mips[0].Pixels.data()
+			+ (32 * 64 + 32) * 16, 16);
+		const auto Mapped = Durin::DisplayMapping::MapSceneLinearToDisplayLinear(
+			Durin::FVector3f(Linear[0], Linear[1], Linear[2]) * HdrTint * HdrIntensity, 0.0f);
+		for (uint32 Channel = 0; Channel < 3; ++Channel)
+		{
+			const float Value = Mapped[Channel];
+			const float Encoded = Value <= 0.0031308f ? Value * 12.92f
+				: 1.055f * std::pow(Value, 1.0f / 2.4f) - 0.055f;
+			HdrSourceColors[FaceIndex][Channel] = static_cast<uint8>(std::lround(std::clamp(Encoded, 0.0f, 1.0f) * 255.0f));
+		}
+		HdrSourceColors[FaceIndex][3] = 255;
+		SourceColors[FaceIndex] =
+			MapSrgbReferenceThroughDisplay(SourceColors[FaceIndex]);
+	}
+	Durin::DStaticMesh* OcclusionMesh = nullptr;
+	Durin::DMaterial* OcclusionMaterial = nullptr;
+	Durin::DStaticMeshComponent* OcclusionComponent = nullptr;
+	ASSERT_NO_FATAL_FAILURE(CreateOcclusionTriangle(OcclusionMesh, OcclusionMaterial, OcclusionComponent));
+	auto OcclusionProxy = std::make_shared<std::unique_ptr<Durin::FPrimitiveSceneProxy>>(
+		OcclusionComponent->CreateSceneProxy()
+	);
+	ASSERT_NE(*OcclusionProxy, nullptr);
+
+
+	Durin::EnqueueRenderCommand("EndSkyBoxValidationSetupFrame", [](Durin::FRHICommandListImmediate& CommandList) {
+		CommandList.GetExecutor().SubmitEndFrame();
+	});
+	Durin::FlushRenderingCommands();
+	EXPECT_TRUE(BackloggedViewportWeak.expired());
+
+	auto ObservedCubeTarget =
+		std::make_shared<std::atomic<Durin::FRHITexture*>>(nullptr);
+	Durin::EnqueueRenderCommand("ObserveInitialCubeTarget",
+		[CubeReference, ObservedCubeTarget](
+			Durin::FRHICommandListImmediate&
+		) {
+			ObservedCubeTarget->store(
+				CubeReference->GetReferencedTexture_RenderThread(),
+				std::memory_order_release
+			);
+		}
+	);
+	Durin::FlushRenderingCommands();
+	Durin::FRHITexture* InitialCubeTarget =
+		ObservedCubeTarget->load(std::memory_order_acquire);
+	ASSERT_NE(InitialCubeTarget, nullptr);
+	Durin::ProcessThreadUntilIdle();
+	ASSERT_FALSE(CubeResult.Asset->HasPendingRenderResourceInitialization());
+
+	CubeResult.Asset->PostEditChange();
+	ASSERT_TRUE(CubeResult.Asset->FinishCachePlatformData());
+	EXPECT_EQ(CubeResult.Asset->GetTextureReferenceRHI(), CubeReference);
+	Durin::FlushRenderingCommands();
+	Durin::ProcessThreadUntilIdle();
+	ASSERT_NE(CubeResult.Asset->GetResource(), nullptr);
+	EXPECT_TRUE(CubeResult.Asset->GetResource()->GetTextureRHI_GameThread());
+	EXPECT_FALSE(CubeResult.Asset->HasPendingRenderResourceInitialization());
+	Durin::EnqueueRenderCommand("ObserveReplacementCubeTarget",
+		[CubeReference, ObservedCubeTarget](
+			Durin::FRHICommandListImmediate&
+		) {
+			ObservedCubeTarget->store(
+				CubeReference->GetReferencedTexture_RenderThread(),
+				std::memory_order_release
+			);
+		}
+	);
+	Durin::FlushRenderingCommands();
+	Durin::FRHITexture* ReplacementCubeTarget =
+		ObservedCubeTarget->load(std::memory_order_acquire);
+	ASSERT_NE(ReplacementCubeTarget, nullptr);
+	EXPECT_NE(ReplacementCubeTarget, InitialCubeTarget);
+
+	struct FValidationResult
+	{
+		bool bSucceeded = true;
+		std::string Error;
+		std::array<Durin::FByteBuffer, Durin::TextureCubeFaceCount> PrincipalAxes;
+		std::array<Durin::FByteBuffer, Durin::TextureCubeFaceCount> HdrPrincipalAxes;
+		std::array<Durin::FByteBuffer, 2> LongitudeSeam;
+		std::array<Durin::FByteBuffer, 2> FaceBoundary;
+		Durin::FByteBuffer MeshPrototype;
+		Durin::FByteBuffer Transparent;
+		Durin::FByteBuffer StatefulNoConsumer;
+		Durin::FByteBuffer StatelessNoConsumer;
+		Durin::FByteBuffer StatefulLitNoConsumer;
+		Durin::FByteBuffer StatefulLetterboxedNoConsumer;
+		Durin::FByteBuffer Letterboxed;
+		Durin::FByteBuffer Occluded;
+		Durin::FByteBuffer ForwardLitSky;
+		Durin::FByteBuffer HybridLitSky;
+		std::shared_ptr<const Durin::FRDGCapture> HybridSkyGraph;
+		Durin::ERenderViewResult InvalidOutputResult =
+			Durin::ERenderViewResult::Success;
+		Durin::FSceneViewStatistics FirstViewStatistics;
+		bool bCapturedFirstViewStatistics = false;
+		bool bTypedHistoryCandidateCommitted = false;
+		bool bTypedHistoryAbortRetainedCommitted = false;
+		bool bTypedHistoryResetReleased = false;
+	};
+	auto Result = std::make_shared<FValidationResult>();
+	Durin::FTextureRHIRef Color;
+
+	Durin::EnqueueRenderCommand("RenderSkyBoxValidationFrame",
+		[&Color, CubeReference, PlatformData, HdrCubeReference, HdrPlatformData, Result](Durin::FRHICommandListImmediate& CommandList) mutable {
+			FSkyValidationFrame Frame(CommandList);
+
+			Durin::FRHITexture* CubeTexture =
+				CubeReference->GetReferencedTexture_RenderThread();
+			if (CubeTexture == nullptr)
+			{
+				Result->bSucceeded = false;
+				Result->Error = "Cube render resource was not ready.";
+				return;
+			}
+			for (uint32 FaceIndex = 0; FaceIndex < Durin::TextureCubeFaceCount; ++FaceIndex)
+			{
+				for (uint32 MipIndex = 0; MipIndex < PlatformData->Faces[FaceIndex].Mips.size(); ++MipIndex)
+				{
+					Durin::FByteBuffer MipPixels;
+					if (!Durin::GDynamicRHI->RHIReadTexture2D(
+							CommandList, CubeTexture, MipIndex, FaceIndex, MipPixels
+						)
+						|| !std::ranges::equal(MipPixels, PlatformData->Faces[FaceIndex].Mips[MipIndex].Pixels))
+					{
+						Result->bSucceeded = false;
+						Result->Error = std::format(
+							"Cube readback mismatch for face {} mip {}.", FaceIndex, MipIndex
+						);
+						return;
+					}
+				}
+			}
+			Durin::FRHITexture* HdrCubeTexture =
+				HdrCubeReference->GetReferencedTexture_RenderThread();
+			if (HdrCubeTexture == nullptr)
+			{
+				Result->bSucceeded = false;
+				Result->Error = "HDR cube render resource was not ready.";
+				return;
+			}
+			for (uint32 FaceIndex = 0; FaceIndex < Durin::TextureCubeFaceCount; ++FaceIndex)
+			{
+				for (uint32 MipIndex = 0; MipIndex < HdrPlatformData->Faces[FaceIndex].Mips.size(); ++MipIndex)
+				{
+					Durin::FByteBuffer MipPixels;
+					if (!Durin::GDynamicRHI->RHIReadTexture2D(
+							CommandList, HdrCubeTexture, MipIndex, FaceIndex, MipPixels
+						)
+						|| !std::ranges::equal(MipPixels, HdrPlatformData->Faces[FaceIndex].Mips[MipIndex].Pixels))
+					{
+						Result->bSucceeded = false;
+						Result->Error = std::format(
+							"HDR-derived cube readback mismatch for face {} mip {}.", FaceIndex, MipIndex
+						);
+						return;
+					}
+				}
+			}
+
+			Durin::FRHITextureCreateDesc ColorDesc = Durin::FRHITextureCreateDesc::Create2D(
+														 "SkyBoxValidationColor", 17, 17, Durin::EPixelFormat::SRGBA8_UNORM
+			)
+														 .SetFlags(Durin::ETextureCreateFlags::RenderTargetable | Durin::ETextureCreateFlags::ShaderResource | Durin::ETextureCreateFlags::CPUReadback);
+			Color = Durin::GDynamicRHI->RHICreateTexture(CommandList, ColorDesc);
+			if (Color == nullptr)
+			{
+				Result->bSucceeded = false;
+				Result->Error = "Failed to create the validation output target.";
+				return;
+			}
+			Durin::FVolumetricCloudViewHistory History;
+			(void)History.Begin({}, 1, false);
+			History.Publish(Color, 1, 1);
+			Result->bTypedHistoryCandidateCommitted =
+				History.CommittedPolicyKey == 1
+				&& History.CommittedTexture == Color;
+			(void)History.Begin({}, 2, false);
+			History.Abort();
+			Result->bTypedHistoryAbortRetainedCommitted =
+				History.CommittedPolicyKey == 1
+				&& History.CommittedTexture == Color
+				&& !History.IsSubmissionActive() && History.GetSuccessfulSequence() == 1;
+			History.Reset();
+			Result->bTypedHistoryResetReleased =
+				History.CommittedPolicyKey == 0
+				&& History.CommittedTexture == nullptr;
+
+		});
+	Durin::FlushRenderingCommands();
+	auto ValidateViews = [&]() {
+		if (!Result->bSucceeded) return;
+		auto MakePerspectiveCamera = [](const Durin::FVector3& Direction, const Durin::FVector3& Location) {
+			Durin::FSceneViewInitOptions Camera;
+			Camera.ViewLocation = Location;
+			Camera.ViewMatrix = MakePrincipalAxisViewMatrix(Direction, Location);
+			Camera.ProjectionMatrix = glm::perspectiveLH_ZO(glm::half_pi<double>(), 1.0, 1000.0, 0.1);
+			return Camera;
+		};
+		auto RenderWithOptions = [&](const Durin::FSceneViewInitOptions& View, Durin::FByteBuffer& OutPixels,
+			const Durin::FSceneViewRenderOptions& Options,
+			Durin::ERenderMode RenderMode = Durin::ERenderMode::Unlit, Durin::FSceneViewStatistics* OutStatistics = nullptr,
+			std::shared_ptr<const Durin::FRDGCapture>* OutGraph = nullptr) {
+			Durin::FSceneViewInitOptions RenderView = View;
+			// Standalone reference images use the entire validation texture.
+			RenderView.UnconstrainedViewRect = {};
+			RenderView.Settings.Mode.RenderMode = RenderMode;
+
+			Durin::FSceneViewStatistics Statistics;
+			bool bReadback = false;
+			const auto Outcome = RenderPreparedSkyView(Renderer, Scene, RenderView, Color, Options, &Statistics,
+				[&](Durin::FRHICommandListImmediate& Commands) {
+					bReadback = Durin::GDynamicRHI->RHIReadTexture2D(Commands, Color, 0, 0, OutPixels);
+				}, OutGraph);
+			if (Outcome != Durin::ERenderViewResult::Success || !bReadback)
+			{
+				Result->bSucceeded = false;
+				Result->Error = std::format("Validation view failed: result={}, readback={}", uint8(Outcome), bReadback);
+				return false;
+			}
+			if (OutStatistics) *OutStatistics = Statistics;
+			if (!Result->bCapturedFirstViewStatistics)
+			{
+				Result->FirstViewStatistics = Statistics;
+				Result->bCapturedFirstViewStatistics = true;
+			}
+			return true;
+		};
+		auto Render = [&](const Durin::FSceneViewInitOptions& View,
+						  Durin::FByteBuffer& OutPixels) {
+			return RenderWithOptions(View, OutPixels, {});
+		};
+
+		constexpr std::array<Durin::FVector3, Durin::TextureCubeFaceCount> Directions = {
+			Durin::FVector3(1.0, 0.0, 0.0),
+			Durin::FVector3(-1.0, 0.0, 0.0),
+			Durin::FVector3(0.0, 1.0, 0.0),
+			Durin::FVector3(0.0, -1.0, 0.0),
+			Durin::FVector3(0.0, 0.0, 1.0),
+			Durin::FVector3(0.0, 0.0, -1.0)
+		};
+		// Use the same sky mesh and material path as an authored scene.
+		Durin::FSoftObjectPath SpherePath, MaterialPath;
+		ASSERT_TRUE(Durin::FSoftObjectPath::TryCreate("/Engine/Models/Sphere.Sphere", SpherePath));
+		ASSERT_TRUE(Durin::FSoftObjectPath::TryCreate("/Engine/Materials/DefaultCubeSky.DefaultCubeSky", MaterialPath));
+		auto* Sphere = Durin::LoadObject<Durin::DStaticMesh>(SpherePath);
+		auto* CubeParent = Durin::LoadObject<Durin::DMaterial>(MaterialPath);
+		ASSERT_NE(Sphere, nullptr);
+		ASSERT_NE(CubeParent, nullptr);
+		ASSERT_TRUE(CubeParent->GetStaticProperties().bIsSky);
+		CubeParent->CacheResourceShadersForRendering(Durin::EMaterialShaderPrecompileMode::Synchronous);
+		Durin::FAssetCompilingManager::Get().FinishCompilationForObject(*Sphere);
+		auto* SkyMaterial = Durin::NewObject<Durin::DMaterialInstanceConstant>();
+		ASSERT_TRUE(SkyMaterial->SetParentEditorOnly(CubeParent));
+		ASSERT_TRUE(SkyMaterial->SetTextureParameterValue("SkyTexture", CubeResult.Asset));
+		ASSERT_TRUE(SkyMaterial->SetVectorParameterValue("SkyTint", Durin::FVector3(1.0)));
+		ASSERT_TRUE(SkyMaterial->SetScalarParameterValue("SkyIntensity", 1.0f));
+		Durin::FAssetCompilingManager::Get().FinishCompilationForObject(*SkyMaterial);
+		ASSERT_TRUE(SkyMaterial->GetMaterialCompileStatus().IsCurrent());
+		auto* SkyComponent = Durin::NewObject<Durin::DStaticMeshComponent>();
+		SkyComponent->SetStaticMesh(Sphere);
+		ASSERT_TRUE(SkyComponent->SetMaterial(SkyMaterial));
+		const Durin::FPrimitiveComponentId SkyId(6);
+		auto AddSky = [&] {
+			auto Proxy = SkyComponent->CreateSceneProxy();
+			ASSERT_TRUE(Proxy);
+			Durin::FSceneInterfaceTestAccess::AddPrimitiveProxy(Scene, SkyId, std::move(Proxy),
+				glm::scale(Durin::FMatrix(1), Durin::FVector3(-4)));
+		};
+		auto RemoveSky = [&] {
+			Durin::FSceneInterfaceTestAccess::RemovePrimitiveProxy(Scene, SkyId);
+			Durin::FlushRenderingCommands();
+		};
+		ASSERT_NO_FATAL_FAILURE(AddSky());
+		const auto Perspective = MakePerspectiveCamera(Directions[0], {});
+		for (size_t FaceIndex = 0; FaceIndex < Directions.size(); ++FaceIndex)
+		{
+			if (!Render(MakePerspectiveCamera(Directions[FaceIndex], {}), Result->PrincipalAxes[FaceIndex])) return;
+		}
+		{
+			using namespace Durin;
+			// Compare every texel, including both sides of the seam, with independent camera renders.
+			auto OtherState = Renderer.AllocateViewState();
+			FSceneViewFamily Family;
+			Family.Scene = &Scene;
+			Family.StatisticsScope = EViewStatisticsScope::AllViews;
+			Family.bCaptureGraph = true;
+			auto Single = Family;
+			FSceneViewInitOptions SingleOptions(Single);
+			SingleOptions.State = ViewBorrow;
+			SingleOptions.ViewMatrix = MakePrincipalAxisViewMatrix(Directions[0], {});
+			SingleOptions.ProjectionMatrix = Perspective.ProjectionMatrix;
+			SingleOptions.Settings.Mode.RenderMode = ERenderMode::Unlit;
+			AddSceneView(std::move(SingleOptions));
+			for (uint32 Eye = 0; Eye < 2; ++Eye)
+			{
+				FSceneViewInitOptions Options(Family);
+				Options.ViewMatrix = MakePrincipalAxisViewMatrix(Directions[Eye], {});
+				Options.ProjectionMatrix = Perspective.ProjectionMatrix;
+				Options.State = Eye == 0 ? ViewBorrow : OtherState.GetReference();
+				Options.UnconstrainedViewRect = {17 * Eye, 0, 17, 17};
+				Options.Settings.Mode.RenderMode = ERenderMode::Unlit;
+				if (Eye == 1) Options.ClearColor = {0.125f, 0.25f, 0.375f, 1.f};
+				AddSceneView(std::move(Options));
+			}
+			// A queued singleton resolves its implicit rectangle and matches synchronous RenderView.
+			size_t Finishes = 0;
+			Single.RenderTarget = Color;
+			ENQUEUE_RENDER_COMMAND(BeginSingleViewTestFrame)([](FRHICommandListImmediate& Commands) {
+				++GRenderFrameCounterRenderThread;
+				Commands.GetExecutor().SubmitBeginFrame();
+			});
+			auto Extension = FSceneViewExtensions::NewExtension<Tests::FCaptureExtension>();
+			auto Local = std::make_shared<Tests::FCaptureExtension>();
+			Single.AddViewExtension(Local);
+			Renderer.BeginRenderingViewFamily(std::move(Single), [&](FSceneViewFamilyResult Outcome) {
+				++Finishes;
+				EXPECT_EQ(Outcome.Result, ERenderViewResult::Success);
+				EXPECT_EQ(Outcome.PerViewStatistics.size(), 1u);
+				ASSERT_TRUE(Outcome.GraphCapture);
+				const auto& Capture = *Outcome.GraphCapture;
+				const auto Display = std::ranges::find(Capture.Passes, "Scene.PostProcess", &FRDGPassCapture::Name);
+				ASSERT_NE(Display, Capture.Passes.end());
+				size_t Captures = 0;
+				for (const auto& Pass : Capture.Passes)
+				{
+					if (Pass.Name != "Test.ExtensionCapture") continue;
+					++Captures;
+					EXPECT_TRUE(std::ranges::any_of(Capture.Dependencies, [&](const auto& Edge) {
+						return Edge.BeforePass == Pass.DeclarationIndex && Edge.AfterPass == Display->DeclarationIndex;
+					}));
+				}
+				EXPECT_EQ(Captures, 2u);
+			});
+			FSceneViewExtensions::UnregisterExtension(Extension);
+			ENQUEUE_RENDER_COMMAND(ReadSingleViewOutput)([&](FRHICommandListImmediate& Commands) {
+				FByteBuffer Pixels;
+				EXPECT_TRUE(GDynamicRHI->RHIReadTexture2D(Commands, Color, 0, 0, Pixels));
+				EXPECT_EQ(Pixels, Result->PrincipalAxes.front());
+				Commands.GetExecutor().SubmitEndFrame();
+			});
+			FlushRenderingCommands();
+			EXPECT_EQ(Finishes, 1u);
+			EXPECT_EQ(Extension->Stages, (std::vector<int>{1, 2, 3, 4, 5, 6, 7, 8}));
+			EXPECT_EQ(Local->Stages, Extension->Stages);
+			FByteBuffer GlobalPixels, LocalPixels;
+			EXPECT_TRUE(Extension->Readback && Extension->Readback->TakePixels(GlobalPixels));
+			EXPECT_TRUE(Local->Readback && Local->Readback->TakePixels(LocalPixels));
+			EXPECT_FALSE(GlobalPixels.empty());
+			EXPECT_EQ(LocalPixels, GlobalPixels);
+
+			// Reject a bad second slot before preparing the valid first view.
+			auto Invalid = Family;
+			Invalid.GetViews()[0].UnconstrainedViewRect = {0, 0, 8, 17};
+			FViewFamilyOutput InvalidOutput;
+			InvalidOutput.AcquireOutput = [&](FRHICommandListImmediate&) { return Color; };
+			uint32 InvalidFinishes = 0;
+			InvalidOutput.FinishOutput = [&](FRHICommandListImmediate&, FRHITexture*, FSceneViewFamilyResult Outcome) {
+				++InvalidFinishes;
+				EXPECT_EQ(Outcome.Result, ERenderViewResult::InvalidOutput);
+			};
+			for (const auto BadRect : {FSceneViewRect{7, 0, 9, 17}, FSceneViewRect{16, 0, 2, 17}, FSceneViewRect{}})
+			{
+				Invalid.GetViews()[1].UnconstrainedViewRect = BadRect;
+				Renderer.BeginRenderingViewFamily(Invalid, InvalidOutput);
+			}
+			FlushRenderingCommands();
+			EXPECT_EQ(InvalidFinishes, 3u);
+
+			size_t Completions = 0;
+			FByteBuffer SplitPixels;
+			FTextureRHIRef SplitTarget;
+			size_t ExpectedStatistics = 2;
+			FViewFamilyOutput Output;
+			Output.AcquireOutput = [&](FRHICommandListImmediate& Commands) {
+				++GRenderFrameCounterRenderThread;
+				Commands.GetExecutor().SubmitBeginFrame();
+				if (SplitTarget) return SplitTarget;
+				SplitTarget = GDynamicRHI->RHICreateTexture(Commands, FRHITextureCreateDesc::Create2D(
+					"SplitScreenValidation", 34, 17, EPixelFormat::SRGBA8_UNORM)
+					.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource | ETextureCreateFlags::CPUReadback));
+				return SplitTarget;
+			};
+			for (const uint32 Count : {4u, 5u})
+			{
+				FSceneViewFamily Batched;
+				Batched.Scene = Family.Scene;
+				Batched.Options = Family.Options;
+				Batched.bCaptureGraph = true;
+				for (uint32 Index = 0; Index < Count; ++Index)
+				{
+					FSceneViewInitOptions View(Batched);
+					const uint32 Start = Index * 34 / Count;
+					View.UnconstrainedViewRect = {Start, 0, (Index + 1) * 34 / Count - Start, 17};
+					View.Settings.Mode.RenderMode = ERenderMode::Unlit;
+					View.Settings.PostProcess.bEnableBloom = true;
+					View.ViewMatrix = MakePrincipalAxisViewMatrix(Directions[Index], {});
+					View.ProjectionMatrix = Perspective.ProjectionMatrix;
+					AddSceneView(std::move(View));
+				}
+				Output.FinishOutput = [Count](FRHICommandListImmediate& Commands, FRHITexture*, FSceneViewFamilyResult Outcome) {
+					Commands.GetExecutor().SubmitEndFrame();
+					EXPECT_EQ(Outcome.Result, ERenderViewResult::Success);
+					ASSERT_TRUE(Outcome.GraphCapture);
+					EXPECT_EQ(std::ranges::count_if(Outcome.GraphCapture->Passes, [](const auto& Pass) {
+						return Pass.Name.ends_with("/ViewFamily.CheckSceneColor");
+					}), 0);
+					const auto& Capture = *Outcome.GraphCapture;
+					for (uint32 Index = 0; Index < Count; ++Index)
+					{
+						const auto Scope = std::format("View[{}]/", Index);
+						for (const auto Stage : {"Scene.PostProcess", "Scene.Bloom.Extract"})
+						{
+							const auto Pass = std::ranges::find(Capture.Passes, Scope + Stage, &FRDGPassCapture::Name);
+							ASSERT_NE(Pass, Capture.Passes.end());
+							EXPECT_TRUE(std::ranges::any_of(Capture.Parameters, [&](const FRDGParameterCapture& P) {
+								return P.PassDeclarationIndex == Pass->DeclarationIndex && P.bPresent
+									&& P.Kind == ERDGParameterMemberKind::TextureSRV
+									&& P.ShaderBindingName == (std::string_view(Stage) == "Scene.PostProcess" ? "SceneColor" : "BloomSource");
+							}));
+						}
+					}
+				};
+				Renderer.BeginRenderingViewFamily(std::move(Batched), Output);
+				FlushRenderingCommands();
+			}
+			Output.FinishOutput = [&](FRHICommandListImmediate& Commands, FRHITexture* Target, FSceneViewFamilyResult Outcome) {
+				++Completions;
+				EXPECT_EQ(Outcome.Result, ERenderViewResult::Success);
+				EXPECT_EQ(Outcome.PerViewStatistics.size(), ExpectedStatistics);
+				for (const auto& Stats : Outcome.PerViewStatistics) EXPECT_GT(Stats.Summary.DrawCalls, 0u);
+				if (Outcome.GraphCapture)
+				{
+					const auto& Capture = *Outcome.GraphCapture;
+					auto ExpectUse = [&](std::string_view PassName, std::string_view TextureName, ERHIAccess Access, std::optional<bool> Discard = {}) {
+						const auto Pass = std::ranges::find(Capture.Passes, PassName, &FRDGPassCapture::Name);
+						const auto Texture = std::ranges::find(Capture.Resources, TextureName, &FRDGResourceCapture::Name);
+						ASSERT_NE(Pass, Capture.Passes.end()) << PassName;
+						ASSERT_NE(Texture, Capture.Resources.end()) << TextureName;
+						EXPECT_EQ(Texture->TextureExtent, FIntPoint(34, 17));
+						EXPECT_TRUE(std::ranges::any_of(Capture.Parameters, [&](const FRDGParameterCapture& Use) {
+							return Use.PassDeclarationIndex == Pass->DeclarationIndex && Use.ResourceId == Texture->ResourceId && Use.Access == Access
+								&& (!Discard || Use.bDiscard == *Discard);
+						})) << PassName << " / " << TextureName;
+					};
+					if (std::ranges::all_of(Family.GetViews(), [](const auto& Entry) { return Entry.Settings.Mode.RenderMode == ERenderMode::Lit; }))
+					{
+						// Capture.Passes lists the live passes in compiled execution order.
+						auto Next = Capture.Passes.begin();
+						for (const auto Stage : {"Scene.GBuffer", "Scene.ProductionDeferred", "Scene.PostProcess"})
+							for (size_t Index = 0; Index < Family.GetViews().size(); ++Index)
+							{
+								const auto Name = std::format("View[{}]/{}", Index, Stage);
+								Next = std::ranges::find(Next, Capture.Passes.end(), Name, &FRDGPassCapture::Name);
+								EXPECT_NE(Next, Capture.Passes.end()) << "Missing or out-of-order pass: " << Name;
+								if (Next != Capture.Passes.end()) ++Next;
+							}
+					}
+					bool bFirstDeferredView = true;
+					for (size_t Index = 0; Index < 2; ++Index)
+					{
+						const auto Scope = std::format("View[{}]/", Index);
+						const auto GeometryPass = Scope + (Family.GetViews()[Index].Settings.Mode.RenderMode == ERenderMode::Lit ? "Scene.GBuffer" : "Scene.Forward");
+						if (Family.GetViews()[Index].Settings.Mode.RenderMode == ERenderMode::Lit)
+						{
+							const auto LightingPass = Scope + "Scene.ProductionDeferred";
+							for (const auto Name : {"Scene.GBuffer.Material", "Scene.GBuffer.Normals", "Scene.GBuffer.Surface"})
+							{
+								ExpectUse(GeometryPass, Name, ERHIAccess::ColorAttachmentReadWrite, bFirstDeferredView);
+								ExpectUse(LightingPass, Name, ERHIAccess::GraphicsShaderRead);
+							}
+							ExpectUse(LightingPass, "Scene.Color", ERHIAccess::ColorAttachmentReadWrite);
+							bFirstDeferredView = false;
+						}
+						ExpectUse(GeometryPass, "Scene.Color", ERHIAccess::ColorAttachmentReadWrite);
+						ExpectUse(GeometryPass, "Scene.Depth", ERHIAccess::DepthStencilReadWrite);
+						ExpectUse(Scope + "Scene.PostProcess", "Scene.Color", ERHIAccess::GraphicsShaderRead);
+						ExpectUse(Scope + "Scene.PostProcess", "Scene.Output", ERHIAccess::ColorAttachmentReadWrite, Index == 0);
+					}
+					EXPECT_TRUE(std::ranges::none_of(Capture.Passes, [](const auto& P) { return P.Name.ends_with("EditorAssistance.CopyDepth"); }));
+					if (Family.GetViews()[1].EditorGrid.bVisible)
+					{
+						ExpectUse("View[1]/Scene.EditorAssistance", "Scene.Depth", ERHIAccess::DepthStencilRead, false);
+						ExpectUse("View[1]/Scene.EditorAssistance", "Scene.Output", ERHIAccess::ColorAttachmentReadWrite, false);
+						const auto Overlay = std::ranges::find(Capture.Passes, "View[1]/Scene.EditorAssistance", &FRDGPassCapture::Name);
+						const auto Output = std::ranges::find(Capture.Passes, "View[1]/Scene.PostProcess", &FRDGPassCapture::Name);
+						ASSERT_NE(Overlay, Capture.Passes.end());
+						EXPECT_TRUE(Overlay->bRaster);
+						ASSERT_NE(Output, Capture.Passes.end());
+						EXPECT_LT(Output, Overlay);
+						const auto& Decisions = Capture.CullingDecisions;
+						auto ExpectOutputRoot = [&](std::string_view Name) {
+							const auto Decision = std::ranges::find(Decisions, Name, &FRDGCullingDecision::Name);
+							ASSERT_NE(Decision, Decisions.end()) << Name;
+							EXPECT_FALSE(Decision->bCulled) << Name;
+							EXPECT_EQ(Decision->Reason, "external write") << Name;
+						};
+						ExpectOutputRoot("View[0]/Scene.PostProcess");
+						ExpectOutputRoot("View[1]/Scene.PostProcess");
+						ExpectOutputRoot("View[1]/Scene.EditorAssistance");
+						EXPECT_FALSE(std::ranges::any_of(Capture.Resources, [](const auto& Resource) {
+							return Resource.Name.ends_with("Scene.PostProcessValue");
+						}));
+					}
+				}
+				else ADD_FAILURE() << "Expected one shared family graph capture";
+				if (Outcome.Result == ERenderViewResult::Success)
+					EXPECT_TRUE(GDynamicRHI->RHIReadTexture2D(Commands, Target, 0, 0, SplitPixels));
+				Commands.GetExecutor().SubmitEndFrame();
+			};
+			Renderer.BeginRenderingViewFamily(Family, Output);
+			FlushRenderingCommands();
+			EXPECT_EQ(Completions, 1u);
+			ASSERT_EQ(SplitPixels.size(), 34u * 17u * 4u);
+			EXPECT_NE(Result->PrincipalAxes[0], Result->PrincipalAxes[1]);
+			// Match the split viewport's pixel origin so implicit cube-map derivatives
+			// use the same 2x2 fragment quads in the independent render.
+			auto RenderEye = [&](const FSceneViewInitOptions& Camera, FByteBuffer& Pixels, FSceneViewStatistics* Stats = nullptr) {
+				FByteBuffer TargetPixels;
+				const auto Outcome = RenderPreparedSkyView(Renderer, Scene, Camera, SplitTarget, Family.Options, Stats,
+					[&](FRHICommandListImmediate& Commands) {
+						EXPECT_TRUE(GDynamicRHI->RHIReadTexture2D(Commands, SplitTarget, 0, 0, TargetPixels));
+					});
+				if (Outcome != ERenderViewResult::Success || TargetPixels.size() != 34 * 17 * 4) return false;
+				Pixels.clear();
+				for (size_t Row = 0; Row < 17; ++Row)
+				{
+					const auto Start = TargetPixels.begin() + (Row * 34 + Camera.UnconstrainedViewRect.X) * 4;
+					Pixels.insert(Pixels.end(), Start, Start + 17 * 4);
+				}
+				return true;
+			};
+			auto RightCamera = MakePerspectiveCamera(Directions[1], {});
+			RightCamera.UnconstrainedViewRect = {17, 0, 17, 17};
+			RightCamera.Settings.Mode.RenderMode = ERenderMode::Unlit;
+			FByteBuffer RightPixels;
+			ASSERT_TRUE(RenderEye(RightCamera, RightPixels));
+			for (size_t Row = 0; Row < 17; ++Row)
+				for (size_t Eye = 0; Eye < 2; ++Eye)
+					EXPECT_TRUE(std::ranges::equal(std::span(SplitPixels).subspan((Row * 34 + Eye * 17) * 4, 17 * 4),
+						std::span(Eye ? RightPixels : Result->PrincipalAxes[0]).subspan(Row * 17 * 4, 17 * 4))) << Row << ", " << Eye;
+
+			// A depth-tested overlay in the right rectangle must match its standalone render.
+			auto GridView = MakePerspectiveCamera({-1.0, 0.0, -0.5}, {-5.0, -5.0, 3.0});
+			GridView.UnconstrainedViewRect = {17, 0, 17, 17};
+			GridView.State = OtherState.GetReference();
+			GridView.Settings.Mode.RenderMode = ERenderMode::Unlit;
+
+			FByteBuffer Plain, WithGrid;
+			ASSERT_TRUE(Render(GridView, Plain));
+			GridView.EditorGrid.bVisible = true;
+			ASSERT_TRUE(Render(GridView, WithGrid));
+			EXPECT_NE(WithGrid, Plain);
+			// A single partial view also uses a shared-sized output. Compare both halves
+			// with the grid disabled and enabled to catch an attachment clear or spill.
+			FByteBuffer PartialPlain;
+			for (const bool bGrid : {false, true})
+			{
+				auto PartialView = GridView;
+				PartialView.EditorGrid.bVisible = bGrid;
+				FSceneViewFamily Partial(&Scene, PartialView, Family.Options);
+				Partial.bCaptureGraph = true;
+				auto PartialOutput = Output;
+				PartialOutput.FinishOutput = [&](FRHICommandListImmediate& Commands, FRHITexture* Target, FSceneViewFamilyResult Outcome) {
+					EXPECT_EQ(Outcome.Result, ERenderViewResult::Success);
+					FByteBuffer Pixels;
+					const bool bRead = GDynamicRHI->RHIReadTexture2D(Commands, Target, 0, 0, Pixels);
+					Commands.GetExecutor().SubmitEndFrame();
+					ASSERT_TRUE(bRead);
+					ASSERT_EQ(Pixels.size(), 34u * 17u * 4u);
+					const auto& Reference = bGrid ? WithGrid : Plain;
+					for (size_t Row = 0; Row < 17; ++Row)
+					{
+						EXPECT_TRUE(std::ranges::equal(std::span(Pixels).subspan((Row * 34 + 17) * 4, 17 * 4),
+							std::span(Reference).subspan(Row * 17 * 4, 17 * 4)));
+						if (bGrid)
+							EXPECT_TRUE(std::ranges::equal(std::span(Pixels).subspan(Row * 34 * 4, 17 * 4),
+								std::span(PartialPlain).subspan(Row * 34 * 4, 17 * 4)));
+					}
+					if (!bGrid) PartialPlain = std::move(Pixels);
+					else
+					{
+						ASSERT_TRUE(Outcome.GraphCapture);
+						const auto& Capture = *Outcome.GraphCapture;
+						const auto Texture = std::ranges::find(Capture.Resources, "Scene.Output", &FRDGResourceCapture::Name);
+						ASSERT_NE(Texture, Capture.Resources.end());
+						EXPECT_EQ(std::ranges::count_if(Capture.Transitions, [&](const auto& Transition) {
+							return Transition.ResourceId == Texture->ResourceId && Transition.bFinal
+								&& Transition.Before == ERHIAccess::ColorAttachmentReadWrite
+								&& Transition.After == ERHIAccess::GraphicsShaderRead;
+						}), 1);
+					}
+				};
+				Renderer.BeginRenderingViewFamily(std::move(Partial), std::move(PartialOutput));
+				FlushRenderingCommands();
+				ASSERT_EQ(PartialPlain.size(), 34u * 17u * 4u);
+			}
+			Family.StatisticsScope = EViewStatisticsScope::PrimaryView;
+			ExpectedStatistics = 1;
+			Family.GetViews()[1] = FSceneView(GridView);
+			Renderer.BeginRenderingViewFamily(Family, Output);
+			FlushRenderingCommands();
+			EXPECT_EQ(Completions, 2u);
+			ASSERT_EQ(SplitPixels.size(), 34u * 17u * 4u);
+			for (size_t Row = 0; Row < 17; ++Row)
+			{
+				EXPECT_TRUE(std::ranges::equal(std::span(SplitPixels).subspan(Row * 34 * 4, 17 * 4),
+					std::span(Result->PrincipalAxes[0]).subspan(Row * 17 * 4, 17 * 4)));
+				EXPECT_TRUE(std::ranges::equal(std::span(SplitPixels).subspan((Row * 34 + 17) * 4, 17 * 4),
+					std::span(WithGrid).subspan(Row * 17 * 4, 17 * 4)));
+			}
+
+			{
+				auto MixedFamily = Family;
+				MixedFamily.GetViews()[1].Settings.Mode.RenderMode = ERenderMode::Lit;
+				EnqueueRenderCommand("RejectMixedSceneColorRoutes", [&](FRHICommandListImmediate& Commands) {
+					FSkyValidationFrame Frame(Commands);
+					const auto DrawsBefore = Commands.WaitAndGetNumRecordedDrawCommands();
+					const auto Outcome = Renderer.RenderViewFamily_RenderThread(Commands, MixedFamily, SplitTarget);
+					EXPECT_EQ(Outcome.Result, ERenderViewResult::InvalidOutput);
+					EXPECT_FALSE(Outcome.GraphCapture);
+					EXPECT_EQ(Commands.WaitAndGetNumRecordedDrawCommands(), DrawsBefore);
+				});
+				FlushRenderingCommands();
+			}
+
+			// The constrained right view has its own clear color.
+			GridView.EditorGrid.bVisible = false;
+			GridView.AspectRatioConstraint = 0.5f;
+			GridView.ClearColor = {0.0625f, 0.25f, 0.5f, 1.f};
+			ASSERT_TRUE(SceneViewProjection::BuildPerspectiveProjection(90.0, 0.5, GridView.NearClipDistance,
+				GridView.FarClipDistance, GridView.ProjectionMatrix));
+
+			FByteBuffer Constrained;
+			ASSERT_TRUE(Render(GridView, Constrained));
+			Family.StatisticsScope = EViewStatisticsScope::None;
+			ExpectedStatistics = 0;
+			Family.GetViews()[1] = FSceneView(GridView);
+			Renderer.BeginRenderingViewFamily(Family, Output);
+			FlushRenderingCommands();
+			ASSERT_EQ(Completions, 3u);
+			ASSERT_EQ(SplitPixels.size(), 34u * 17u * 4u);
+			for (size_t Row = 0; Row < 17; ++Row)
+			{
+				EXPECT_TRUE(std::ranges::equal(std::span(SplitPixels).subspan(Row * 34 * 4, 17 * 4),
+					std::span(Result->PrincipalAxes[0]).subspan(Row * 17 * 4, 17 * 4)));
+				EXPECT_TRUE(std::ranges::equal(std::span(SplitPixels).subspan((Row * 34 + 17) * 4, 17 * 4),
+					std::span(Constrained).subspan(Row * 17 * 4, 17 * 4)));
+			}
+
+			// Both cameras see the same opaque triangle at different positions in their rectangles.
+			const FPrimitiveComponentId SplitTriangle(4);
+			FSceneInterfaceTestAccess::AddPrimitiveProxy(Scene, SplitTriangle, OcclusionComponent->CreateSceneProxy(),
+				glm::rotate(glm::translate(FMatrix(1.0), FVector3(0, 0, 1.5)), glm::pi<double>(), FVectorConstants::Right));
+			FDirectionalLightSceneData Sun;
+			Sun.Direction = {0, 0, -1};
+			Sun.Intensity = 1;
+			Sun.bCastShadows = false;
+			auto* SplitLight = PublishLightForTest<FDirectionalLightSceneProxy>(Scene, FLightComponentId(4), Sun);
+			ASSERT_NE(SplitLight, nullptr);
+			std::array<FByteBuffer, 2> References;
+			std::array<FSceneViewInitOptions, 2> Cameras;
+			for (size_t Eye = 0; Eye < 2; ++Eye)
+			{
+				const auto State = Family.GetViews()[Eye].State;
+				auto& Camera = Cameras[Eye];
+				Camera = MakePerspectiveCamera(Directions[4], FVector3(Eye * 0.25, 0, 0));
+				Camera.UnconstrainedViewRect = {17u * uint32(Eye), 0, 17, 17};
+
+				Camera.State = State;
+				Camera.Settings.PostProcess.bEnableBloom = true;
+				Camera.Settings.Mode.RenderMode = ERenderMode::Lit;
+				Family.GetViews()[Eye] = FSceneView(Camera);
+				FSceneViewStatistics Stats;
+				ASSERT_TRUE(RenderEye(Camera, References[Eye], &Stats));
+				EXPECT_GT(Stats.StaticMesh.DrawCalls, 0u);
+			}
+			EnqueueRenderCommand("CheckSkyUpdateAfterDraw", [&](FRHICommandListImmediate&) {
+				EXPECT_FALSE(Scene.EnvironmentLighting->Sky.bUpdatePending);
+			});
+			FlushRenderingCommands();
+			EXPECT_NE(References[0], References[1]);
+			auto Probe = std::make_unique<FCollectionProbe>();
+			auto* CollectionProbe = Probe.get();
+			const FPrimitiveComponentId ProbeId(5);
+			FSceneInterfaceTestAccess::AddPrimitiveProxy(Scene, ProbeId, std::move(Probe), FMatrix(1));
+			const auto Before = Completions;
+				Renderer.BeginRenderingViewFamily(Family, Output);
+			FlushRenderingCommands();
+			ASSERT_EQ(Completions, Before + 1);
+			EXPECT_EQ(CollectionProbe->Collections, Family.GetViews().size());
+			ASSERT_EQ(SplitPixels.size(), 34u * 17u * 4u);
+			for (size_t Row = 0; Row < 17; ++Row)
+				for (size_t Eye = 0; Eye < 2; ++Eye)
+					EXPECT_TRUE(std::ranges::equal(std::span(SplitPixels).subspan((Row * 34 + Eye * 17) * 4, 17 * 4),
+						std::span(References[Eye]).subspan(Row * 17 * 4, 17 * 4))) << Row << ", " << Eye;
+			ASSERT_TRUE(FSceneInterfaceTestAccess::TryRemoveLightProxy(Scene, SplitLight));
+			EXPECT_TRUE(FFileHelper::SaveArrayToFile(SplitPixels, Testing::GetTestWorkDirectory() / "hybrid-bloom.rgba"));
+			FByteBuffer WithoutLight;
+			ASSERT_TRUE(RenderEye(Cameras[1], WithoutLight));
+			EXPECT_NE(WithoutLight, References[1]);
+			FSceneInterfaceTestAccess::RemovePrimitiveProxy(Scene, SplitTriangle);
+			EnqueueRenderCommand("ReleaseSplitTarget", [&](FRHICommandListImmediate&) { SplitTarget = {}; });
+			FlushRenderingCommands();
+			FSceneInterfaceTestAccess::RemovePrimitiveProxy(Scene, ProbeId);
+		}
+		Durin::FSceneViewInitOptions StatefulView =
+			MakePerspectiveCamera(Directions[0], {});
+		StatefulView.State = ViewBorrow;
+		if (!Render(StatefulView, Result->StatefulNoConsumer)) return;
+		Durin::FSceneViewInitOptions StatelessView =
+			MakePerspectiveCamera(Directions[0], {});
+		if (!Render(StatelessView, Result->StatelessNoConsumer)) return;
+		constexpr double EdgeOffset = 0.02;
+		if (!Render(MakePerspectiveCamera({-1.0, EdgeOffset, 0.0}, {}), Result->LongitudeSeam[0])) return;
+		if (!Render(MakePerspectiveCamera({-1.0, -EdgeOffset, 0.0}, {}), Result->LongitudeSeam[1])) return;
+		if (!Render(MakePerspectiveCamera({1.0, 1.0 - EdgeOffset, 0.0}, {}), Result->FaceBoundary[0])) return;
+		if (!Render(MakePerspectiveCamera({1.0 - EdgeOffset, 1.0, 0.0}, {}), Result->FaceBoundary[1])) return;
+		Durin::EnqueueRenderCommand("ValidateRejectedSkyViews", [&](Durin::FRHICommandListImmediate& CommandList) {
+			FSkyValidationFrame Frame(CommandList);
+			Durin::FSceneViewFamily InvalidFamily(&Scene, MakePerspectiveCamera(Directions[0], {}));
+			InvalidFamily.StatisticsScope = Durin::EViewStatisticsScope::PrimaryView;
+			const auto Invalid = Renderer.RenderViewFamily_RenderThread(CommandList, InvalidFamily, nullptr);
+			Result->InvalidOutputResult = Invalid.Result;
+			EXPECT_TRUE(Invalid.PerViewStatistics.empty());
+		});
+		Durin::FlushRenderingCommands();
+		RemoveSky();
+		auto EmptyView = MakePerspectiveCamera(Directions[0], {});
+		EmptyView.ClearColor = Durin::FVector4f(0.0f);
+		if (!Render(EmptyView, Result->Transparent)) return;
+		ASSERT_NO_FATAL_FAILURE(AddSky());
+		Durin::FSceneViewInitOptions LetterboxView = MakePerspectiveCamera(Directions[0], {});
+		LetterboxView.AspectRatioConstraint = 0.5f;
+		if (!Render(LetterboxView, Result->Letterboxed)) return;
+		LetterboxView.State = ViewBorrow;
+		if (!Render(
+				LetterboxView,
+				Result->StatefulLetterboxedNoConsumer)) return;
+
+		const Durin::FSceneViewInitOptions HybridSkyView =
+			MakePerspectiveCamera(Directions[4], {});
+		if (!RenderWithOptions(HybridSkyView, Result->ForwardLitSky, {}, Durin::ERenderMode::Lit)) return;
+		Durin::FSceneViewInitOptions StatefulHybridSkyView = HybridSkyView;
+		StatefulHybridSkyView.State = ViewBorrow;
+		if (!RenderWithOptions(
+				StatefulHybridSkyView, Result->StatefulLitNoConsumer,
+				{}, Durin::ERenderMode::Lit)) return;
+		Durin::FSceneViewRenderOptions HybridSkyOptions;
+		const bool bRenderedHybridSky = RenderWithOptions(HybridSkyView, Result->HybridLitSky, HybridSkyOptions, Durin::ERenderMode::Lit, nullptr, &Result->HybridSkyGraph);
+		if (!bRenderedHybridSky) return;
+		RemoveSky();
+		// Exercise ordinary component geometry with an authored sky material.
+		auto PrototypeDome = [&]() {
+			using namespace Durin;
+			auto* Material = NewObject<DMaterial>();
+			FMaterialRootInputs Outputs;
+			Outputs.Get(EMaterialProperty::MP_EmissiveColor).SetConstant({0.f, 4.f, 0.f});
+			ASSERT_TRUE(Material->SetMaterialExpressions({}, Outputs));
+			ASSERT_TRUE(Material->SetStaticProperties({.ShadingModel = EMaterialShadingModel::Unlit, .bTwoSided = true}));
+			FAssetCompilingManager::Get().FinishCompilationForObject(*Material);
+			ASSERT_TRUE(Material->GetMaterialCompileStatus().IsCurrent());
+			auto SkyProperties = Material->GetStaticProperties();
+			SkyProperties.bIsSky = true;
+			ASSERT_TRUE(Material->SetStaticProperties(SkyProperties));
+			auto* Triangle = NewObject<DStaticMeshComponent>();
+			Triangle->SetStaticMesh(OcclusionMesh);
+			Triangle->SetMaterial(Material);
+			const FPrimitiveComponentId TriangleId(3);
+			auto TriangleProxy = Triangle->CreateSceneProxy();
+			ASSERT_TRUE(TriangleProxy);
+			FSceneInterfaceTestAccess::AddPrimitiveProxy(Scene, TriangleId, std::move(TriangleProxy),
+				glm::translate(FMatrix(1), FVector3(0, 0, 0.5)));
+			for (const auto Mode : {ERenderMode::Unlit, ERenderMode::Lit})
+			{
+				FByteBuffer Pixels;
+				FSceneViewStatistics Statistics;
+				ASSERT_TRUE(RenderWithOptions(HybridSkyView, Pixels, {}, Mode, &Statistics));
+				EXPECT_EQ(Statistics.StaticMesh.DrawCalls, 1u);
+				EXPECT_GT(int(Pixels[(8 * 17 + 8) * 4 + 1]), 200);
+				EXPECT_LT(int(Pixels[1]), 8);
+			}
+			FSceneInterfaceTestAccess::RemovePrimitiveProxy(Scene, TriangleId);
+			FlushRenderingCommands();
+			auto* Dome = NewObject<DStaticMeshComponent>();
+			Dome->SetStaticMesh(Sphere);
+			Dome->SetMaterial(Material);
+			auto Proxy = Dome->CreateSceneProxy();
+			ASSERT_TRUE(Proxy);
+			const FPrimitiveComponentId Id(2);
+			FSceneInterfaceTestAccess::AddPrimitiveProxy(Scene, Id, std::move(Proxy), glm::scale(FMatrix(1), FVector3(-4)));
+			const bool Drawn = Render(Perspective, Result->MeshPrototype);
+			FSceneInterfaceTestAccess::RemovePrimitiveProxy(Scene, Id);
+			FlushRenderingCommands();
+			ASSERT_TRUE(Drawn);
+			EXPECT_TRUE(FFileHelper::SaveArrayToFile(Result->MeshPrototype, CaptureDirectory / "mesh-interior.rgba8"));
+			const auto Center = (8 * 17 + 8) * 4;
+			EXPECT_GT(int(Result->MeshPrototype[Center + 1]), 200);
+			EXPECT_LT(int(Result->MeshPrototype[Center]), 8);
+			auto* CubeMaterial = NewObject<DMaterialInstanceConstant>();
+			ASSERT_NE(CubeMaterial, nullptr);
+			ASSERT_TRUE(CubeMaterial->SetParentEditorOnly(CubeParent));
+			ASSERT_TRUE(CubeMaterial->SetTextureParameterValue("SkyTexture", HdrCubeResult.Asset));
+			ASSERT_TRUE(CubeMaterial->SetVectorParameterValue("SkyTint", FVector3(HdrTint)));
+			ASSERT_TRUE(CubeMaterial->SetScalarParameterValue("SkyIntensity", HdrIntensity));
+			EXPECT_TRUE(CubeMaterial->GetStaticProperties().bIsSky);
+			FAssetCompilingManager::Get().FinishCompilationForObject(*CubeMaterial);
+			ASSERT_TRUE(CubeMaterial->GetMaterialCompileStatus().IsCurrent());
+			ASSERT_TRUE(Dome->SetMaterial(CubeMaterial));
+			auto MaterialProxy = Dome->CreateSceneProxy();
+			ASSERT_TRUE(MaterialProxy);
+			FSceneInterfaceTestAccess::AddPrimitiveProxy(Scene, Id, std::move(MaterialProxy), glm::scale(FMatrix(1), FVector3(-4)));
+			// The editor uses a reversed-Z perspective view for the lit sky pass.
+			auto EditorView = Perspective;
+			ASSERT_TRUE(SceneViewProjection::BuildPerspectiveProjection(90.0, 1.0,
+				EditorView.NearClipDistance, EditorView.FarClipDistance, EditorView.ProjectionMatrix));
+			FByteBuffer MaterialPixels, EditorPixels;
+			const bool MaterialDrawn = Render(Perspective, MaterialPixels)
+				&& RenderWithOptions(EditorView, EditorPixels, {}, ERenderMode::Lit);
+			for (size_t FaceIndex = 0; FaceIndex < Directions.size(); ++FaceIndex)
+			{
+				ASSERT_TRUE(Render(MakePerspectiveCamera(Directions[FaceIndex], {}), Result->HdrPrincipalAxes[FaceIndex]));
+			}
+			FSceneInterfaceTestAccess::RemovePrimitiveProxy(Scene, Id);
+			FlushRenderingCommands();
+			ASSERT_TRUE(MaterialDrawn);
+			ExpectRgbNear(MaterialPixels, 17, 8, 8, HdrSourceColors[0], 12);
+			ExpectRgbNear(EditorPixels, 17, 8, 8, HdrSourceColors[0], 12);
+			auto* UVMaterial = NewObject<DMaterial>();
+			auto* UV = NewObject<DMaterialExpressionTextureCoordinates>(UVMaterial, "DomeUV");
+			auto* RGB = NewObject<DMaterialExpressionAppendVector>(UVMaterial, "UVColor");
+			UV->Id = FGuid::NewGuid();
+			UV->Channel.SetConstant({0.f});
+			RGB->Id = FGuid::NewGuid();
+			RGB->A = {UV};
+			auto* Blue = NewObject<DMaterialExpressionScalarConstant>(UVMaterial, "Blue");
+			Blue->Id = FGuid::NewGuid();
+			RGB->B = {Blue};
+			FMaterialRootInputs UVOutputs;
+			UVOutputs.Get(EMaterialProperty::MP_EmissiveColor) = {RGB};
+			const std::array<DMaterialExpression*, 3> UVExpressions{UV, Blue, RGB};
+			ASSERT_TRUE(UVMaterial->SetMaterialExpressions(UVExpressions, UVOutputs));
+			ASSERT_TRUE(UVMaterial->SetStaticProperties({.ShadingModel = EMaterialShadingModel::Unlit, .bTwoSided = true, .bIsSky = true}));
+			FAssetCompilingManager::Get().FinishCompilationForObject(*UVMaterial);
+			ASSERT_TRUE(UVMaterial->GetMaterialCompileStatus().IsCurrent());
+			Dome->SetMaterial(UVMaterial);
+			auto UVProxy = Dome->CreateSceneProxy();
+			ASSERT_TRUE(UVProxy);
+			FSceneInterfaceTestAccess::AddPrimitiveProxy(Scene, Id, std::move(UVProxy), glm::scale(FMatrix(1), FVector3(4)));
+			FByteBuffer East, West;
+			auto EastView = Perspective;
+			auto WestView = Perspective;
+			EastView.ViewMatrix = MakePrincipalAxisViewMatrix(Directions[2], {});
+			WestView.ViewMatrix = MakePrincipalAxisViewMatrix(Directions[3], {});
+			const bool DrewUV = Render(EastView, East) && Render(WestView, West);
+			FSceneInterfaceTestAccess::RemovePrimitiveProxy(Scene, Id);
+			FlushRenderingCommands();
+			ASSERT_TRUE(DrewUV);
+			EXPECT_GT(std::abs(int(West[Center]) - int(East[Center])), 20);
+			EXPECT_NEAR(int(East[Center + 1]), int(West[Center + 1]), 2);
+		};
+		ASSERT_NO_FATAL_FAILURE(PrototypeDome());
+		ASSERT_NO_FATAL_FAILURE(AddSky());
+		Durin::FMatrix OccluderTransform = glm::translate(
+			Durin::FMatrix(1.0), Durin::FVector3(0.0, 0.0, 0.5)
+		);
+		OccluderTransform = glm::rotate(
+			OccluderTransform, glm::pi<double>(), Durin::FVectorConstants::Right
+		);
+		Durin::FSceneInterfaceTestAccess::ReplacePrimitiveProxy(Scene, Durin::FPrimitiveComponentId(1), std::move(*OcclusionProxy), OccluderTransform);
+		Render(MakePerspectiveCamera(Directions[4], {}), Result->Occluded);
+		RemoveSky();
+		Sphere->ReleaseResources();
+		Durin::MarkAsGarbage(SkyComponent);
+		Durin::MarkAsGarbage(SkyMaterial);
+	};
+	ValidateViews();
+	Durin::EnqueueRenderCommand("ReleaseSkyValidationColor", [&Color](Durin::FRHICommandListImmediate&) { Color = {}; });
+	Durin::FlushRenderingCommands();
+	ViewStateOwner.Destroy();
+	Durin::FlushRenderingCommands();
+
+	EXPECT_TRUE(Result->bSucceeded) << Result->Error;
+	if (Result->bSucceeded)
+	{
+		EXPECT_EQ(
+			Result->InvalidOutputResult,
+			Durin::ERenderViewResult::InvalidOutput
+		);
+		EXPECT_TRUE(Result->bCapturedFirstViewStatistics);
+		EXPECT_TRUE(Result->bTypedHistoryCandidateCommitted);
+		EXPECT_TRUE(Result->bTypedHistoryAbortRetainedCommitted);
+		EXPECT_TRUE(Result->bTypedHistoryResetReleased);
+		EXPECT_GT(Result->FirstViewStatistics.StaticMesh.DrawCalls, 0u);
+		EXPECT_GT(Result->FirstViewStatistics.Summary.DrawCalls, 0u);
+		EXPECT_EQ(Result->StatefulNoConsumer, Result->PrincipalAxes[0]);
+		EXPECT_EQ(Result->StatelessNoConsumer, Result->PrincipalAxes[0]);
+		EXPECT_EQ(Result->StatefulLitNoConsumer, Result->ForwardLitSky);
+		EXPECT_EQ(
+			Result->StatefulLetterboxedNoConsumer,
+			Result->Letterboxed);
+		EXPECT_EQ(Result->HybridLitSky, Result->ForwardLitSky);
+		ASSERT_TRUE(Result->HybridSkyGraph);
+		const auto& Decisions = Result->HybridSkyGraph->CullingDecisions;
+		const auto Deferred = std::ranges::find(Decisions, "Scene.ProductionDeferred", &Durin::FRDGCullingDecision::Name);
+		ASSERT_NE(Deferred, Decisions.end()) << "Missing Scene.ProductionDeferred";
+		EXPECT_FALSE(Deferred->bCulled) << Deferred->Reason;
+		for (size_t FaceIndex = 0; FaceIndex < Durin::TextureCubeFaceCount; ++FaceIndex)
+		{
+			SCOPED_TRACE(std::format("principal face {}", FaceIndex));
+			EXPECT_TRUE(Durin::FFileHelper::SaveArrayToFile(Result->PrincipalAxes[FaceIndex],
+				CaptureDirectory / std::format("cube-{}.rgba8", FaceIndex)));
+			EXPECT_TRUE(Durin::FFileHelper::SaveArrayToFile(Result->HdrPrincipalAxes[FaceIndex],
+				CaptureDirectory / std::format("hdr-tinted-{}.rgba8", FaceIndex)));
+			ExpectRgbNear(
+				Result->PrincipalAxes[FaceIndex],
+				17,
+				8,
+				8,
+				SourceColors[FaceIndex],
+				12
+			);
+			ExpectRgbNear(
+				Result->HdrPrincipalAxes[FaceIndex],
+				17,
+				8,
+				8,
+				HdrSourceColors[FaceIndex],
+				12
+			);
+		}
+		ExpectRgbMatch(Result->LongitudeSeam[0], Result->LongitudeSeam[1], 17, 8, 8, 12);
+		ExpectRgbMatch(Result->FaceBoundary[0], Result->FaceBoundary[1], 17, 8, 8, 16);
+		EXPECT_EQ(Result->Transparent, Durin::FByteBuffer(17 * 17 * 4));
+		EXPECT_TRUE(Durin::FFileHelper::SaveArrayToFile(Result->Transparent, CaptureDirectory / "empty.rgba8"));
+		ExpectRgbNear(Result->Letterboxed, 17, 1, 8, {0, 0, 0, 255}, 2);
+		EXPECT_EQ(FindClosestCenterRgb(Result->Letterboxed, Result->PrincipalAxes, 17), 0u);
+		ExpectRgbNear(Result->Occluded, 17, 8, 8, MapSrgbReferenceThroughDisplay({255, 0, 0, 255}), 8);
+	}
+
+	Durin::FSceneInterfaceTestAccess::ReleaseScene(SceneOwner);
+	Durin::FlushRenderingCommands();
+	Durin::MarkAsGarbage(OcclusionComponent);
+	Durin::MarkAsGarbage(OcclusionMesh);
+	Durin::MarkAsGarbage(OcclusionMaterial);
+	EXPECT_EQ(Durin::FindResidentPackage(ProceduralMaterialPath), nullptr);
+	ValidateDynamicSkyLighting(Renderer, *HdrCubeResult.Asset, CaptureDirectory);
+	Durin::FPackagePath CubePath;
+	if (Durin::FPackagePath::TryCreate("/SkyBoxAssetTests/PanoramaLdr", CubePath))
+	{
+		EXPECT_TRUE(Durin::UnloadPackage(
+			CubePath, Durin::EAssetPackageUnloadPolicy::DiscardUnsaved));
+		const auto DeleteResult = Durin::Testing::RemoveAssetPackageForTests(CubePath);
+		EXPECT_TRUE(DeleteResult) << (DeleteResult.error().ToString());
+	}
+	else
+	{
+		ADD_FAILURE() << "Failed to create the cube cleanup path.";
+	}
+	Durin::FPackagePath HdrCubePath;
+	if (Durin::FPackagePath::TryCreate("/SkyBoxAssetTests/PanoramaHdr", HdrCubePath))
+	{
+		EXPECT_TRUE(Durin::UnloadPackage(
+			HdrCubePath, Durin::EAssetPackageUnloadPolicy::DiscardUnsaved));
+		const auto DeleteResult = Durin::Testing::RemoveAssetPackageForTests(HdrCubePath);
+		EXPECT_TRUE(DeleteResult) << (DeleteResult.error().ToString());
+	}
+	else
+	{
+		ADD_FAILURE() << "Failed to create the HDR cube cleanup path.";
+	}
+	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
+	Durin::EnqueueRenderCommand("RetireSkyBoxValidationResource",
+		[Reference = std::move(CubeReference),
+		 HdrReference = std::move(HdrCubeReference)](
+			Durin::FRHICommandListImmediate&
+		) {}
+	);
+	Durin::FlushRenderingCommands();
+	EXPECT_EQ(Durin::FindResidentPackage(ProceduralMaterialPath), nullptr);
+	EngineEnv.Reset();
+	Durin::CollectGarbage(Durin::EObjectFlags::NoFlags);
+	RendererLifecycle.Shutdown();
+	Durin::FlushRenderingCommands();
+}
+
+TEST_F(FSkyBoxIntegrationTests, PreservesSplitViewDepthOcclusionAcrossBufferGrowth)
+{
+	using namespace Durin;
+	ASSERT_TRUE(FMountPaths::InitDefaultMountPoints());
+	ASSERT_TRUE(RefreshAssetRegistry());
+	FRendererModule Renderer;
+	FModuleTestHarness Lifecycle("SplitViewOverlayRendererTest");
+	Lifecycle.Start(Renderer);
+	auto SceneOwner = Renderer.CreateScene();
+	auto& Scene = static_cast<FScene&>(*SceneOwner);
+	DStaticMesh* Mesh = nullptr;
+	DMaterial* Material = nullptr;
+	DStaticMeshComponent* Component = nullptr;
+
+	Testing::FEngineTestEnvironment EngineEnv;
+	const auto CheckPixels = [&] {
+		ASSERT_TRUE(EngineEnv.InitForRendering(Renderer));
+		ASSERT_NO_FATAL_FAILURE(CreateOcclusionTriangle(Mesh, Material, Component));
+		FSceneInterfaceTestAccess::AddPrimitiveProxy(Scene, FPrimitiveComponentId(1), Component->CreateSceneProxy(),
+			glm::rotate(glm::translate(FMatrix(1.0), FVector3(0, 0, 1.5)), glm::pi<double>(), FVectorConstants::Right));
+		FDirectionalLightSceneData Sun;
+		Sun.Direction = {0, 0, -1};
+		Sun.Intensity = 1;
+		Sun.bCastShadows = false;
+		ASSERT_NE(PublishLightForTest<FDirectionalLightSceneProxy>(Scene, FLightComponentId(1), Sun), nullptr);
+
+		FTextureRHIRef ReferenceTarget, SplitTarget;
+		EnqueueRenderCommand("CreateOverlayValidationTargets", [&](FRHICommandListImmediate& Commands) {
+			FSkyValidationFrame Frame(Commands);
+			auto MakeTarget = [&](const char* Name, uint32 Width) {
+				return GDynamicRHI->RHICreateTexture(Commands, FRHITextureCreateDesc::Create2D(
+					Name, Width, 17, EPixelFormat::SRGBA8_UNORM).SetFlags(ETextureCreateFlags::RenderTargetable |
+						ETextureCreateFlags::ShaderResource | ETextureCreateFlags::CPUReadback));
+			};
+			ReferenceTarget = MakeTarget("OverlayReference", 17);
+			SplitTarget = MakeTarget("SplitViewOverlay", 34);
+		});
+		FlushRenderingCommands();
+		ASSERT_TRUE(ReferenceTarget && SplitTarget);
+		auto RenderReference = [&](FSceneViewInitOptions View, FByteBuffer& Pixels) {
+			View.UnconstrainedViewRect = {};
+			bool bRead = false;
+			const auto Result = RenderPreparedSkyView(Renderer, Scene, View, ReferenceTarget, {}, nullptr,
+				[&](FRHICommandListImmediate& Commands) {
+					bRead = GDynamicRHI->RHIReadTexture2D(Commands, ReferenceTarget, 0, 0, Pixels);
+				});
+			return Result == ERenderViewResult::Success && bRead;
+		};
+		FSceneViewFamily Family;
+		Family.Scene = &Scene;
+		std::array<FByteBuffer, 2> References;
+		std::array<FSceneViewInitOptions, 2> Cameras;
+		for (size_t Eye = 0; Eye < Cameras.size(); ++Eye)
+		{
+			auto& Camera = Cameras[Eye];
+			Camera.ViewLocation = FVector3(Eye * 0.25, 0, 0);
+			Camera.ViewMatrix = MakePrincipalAxisViewMatrix({0, 0, 1}, Camera.ViewLocation);
+			Camera.ProjectionMatrix = glm::perspectiveLH_ZO(glm::half_pi<double>(), 1.0, 1000.0, 0.1);
+			Camera.Settings.Mode.RenderMode = ERenderMode::Lit;
+			Camera.UnconstrainedViewRect = {17u * uint32(Eye), 0, 17, 17};
+			Camera.ViewFamily = &Family;
+			AddSceneView(Camera);
+			ASSERT_TRUE(RenderReference(Camera, References[Eye]));
+		}
+		ASSERT_NE(References[0], References[1]);
+		FByteBuffer SplitPixels;
+		FViewFamilyOutput Output;
+		Output.AcquireOutput = [&](FRHICommandListImmediate& Commands) {
+			++GRenderFrameCounterRenderThread;
+			Commands.GetExecutor().SubmitBeginFrame();
+			return SplitTarget;
+		};
+		Output.FinishOutput = [&](FRHICommandListImmediate& Commands, FRHITexture* Target, FSceneViewFamilyResult Outcome) {
+			EXPECT_EQ(Outcome.Result, ERenderViewResult::Success);
+			if (Outcome.Result == ERenderViewResult::Success)
+				EXPECT_TRUE(GDynamicRHI->RHIReadTexture2D(Commands, Target, 0, 0, SplitPixels));
+			Commands.GetExecutor().SubmitEndFrame();
+		};
+		// The first overlay ends a render pass covering the full shared depth attachment.
+		// Both halves must still reject the part of the point behind the opaque triangle.
+		std::array<FByteBuffer, 2> OverlayReferences;
+		for (size_t Eye = 0; Eye < Cameras.size(); ++Eye)
+		{
+			FByteBuffer Foreground;
+			for (const auto Group : {ESceneDepthPriorityGroup::Foreground, ESceneDepthPriorityGroup::World})
+			{
+				auto Camera = Cameras[Eye];
+				FViewPrimitiveDrawInterface PDI(Camera);
+				const double PointX = Eye == 0 ? -0.5 : 0.5;
+				PDI.DrawPoint(Camera.ViewLocation + FVector3(PointX, 0, 3), {0, 1, 0, 1}, 15.f, Group);
+				auto& Pixels = Group == ESceneDepthPriorityGroup::World ? OverlayReferences[Eye] : Foreground;
+				ASSERT_TRUE(RenderReference(Camera, Pixels));
+				if (Group == ESceneDepthPriorityGroup::World) Family.GetViews()[Eye] = FSceneView(Camera);
+			}
+			ASSERT_NE(OverlayReferences[Eye], References[Eye]) << Eye;
+			ASSERT_NE(OverlayReferences[Eye], Foreground) << Eye;
+		}
+		Renderer.BeginRenderingViewFamily(Family, Output);
+		FlushRenderingCommands();
+		auto ExpectSplitMatches = [&](const std::array<FByteBuffer, 2>& Expected)
+		{
+			ASSERT_EQ(SplitPixels.size(), 34u * 17u * 4u);
+			for (size_t Eye = 0; Eye < Expected.size(); ++Eye)
+			{
+				ASSERT_EQ(Expected[Eye].size(), 17u * 17u * 4u);
+				for (size_t Row = 0; Row < 17; ++Row)
+					EXPECT_TRUE(std::ranges::equal(std::span(SplitPixels).subspan((Row * 34 + Eye * 17) * 4, 17 * 4),
+						std::span(Expected[Eye]).subspan(Row * 17 * 4, 17 * 4))) << Eye << ", " << Row;
+			}
+		};
+		ExpectSplitMatches(OverlayReferences);
+
+		// Both upload pairs were sized for one point (4 vertices, 6 indices).
+		// Grow the right pair to 256 vertices and 384 indices while the left draw is pending.
+		auto DenseRight = Cameras[1];
+		{
+			FViewPrimitiveDrawInterface PDI(DenseRight);
+			for (int Y = 0; Y < 8; ++Y)
+				for (int X = 0; X < 8; ++X)
+					PDI.DrawPoint(DenseRight.ViewLocation + FVector3((X - 3.5) * 0.65, (Y - 3.5) * 0.65, 3),
+						{1, 0, 1, 1}, 1.5f, ESceneDepthPriorityGroup::Foreground);
+		}
+		Family.GetViews()[1] = FSceneView(DenseRight);
+		SplitPixels.clear();
+		Renderer.BeginRenderingViewFamily(Family, Output);
+		FlushRenderingCommands();
+
+		// Render the large standalone reference afterwards so it cannot pre-grow the pool.
+		ASSERT_TRUE(RenderReference(DenseRight, OverlayReferences[1]));
+		ASSERT_EQ(OverlayReferences[1].size(), References[1].size());
+		size_t ChangedPixels = 0;
+		for (size_t Byte = 0; Byte < References[1].size(); Byte += 4)
+			if (!std::ranges::equal(std::span(OverlayReferences[1]).subspan(Byte, 4), std::span(References[1]).subspan(Byte, 4)))
+				++ChangedPixels;
+		EXPECT_GE(ChangedPixels, 64u);
+		ExpectSplitMatches(OverlayReferences);
+	};
+	CheckPixels();
+	FSceneInterfaceTestAccess::ReleaseScene(SceneOwner);
+	FlushRenderingCommands();
+	if (Component) MarkAsGarbage(Component);
+	if (Mesh) MarkAsGarbage(Mesh);
+	if (Material) MarkAsGarbage(Material);
+	EngineEnv.Reset();
+	CollectGarbage(EObjectFlags::NoFlags);
+	Lifecycle.Shutdown();
+	FlushRenderingCommands();
+}
+
+static void ValidateDynamicSkyLighting(Durin::FRendererModule& Renderer, Durin::DTextureCube& SpecifiedCube,
+    const std::filesystem::path& CaptureDirectory)
+{
+    using namespace Durin;
+    struct FRestoreSampling
+    {
+        bool Previous = IsRHIGPUTimingSamplingEnabled();
+        ~FRestoreSampling() { SetRHIGPUTimingSamplingEnabled(Previous); }
+    } RestoreSampling;
+    EnqueueRenderCommand("BeginSkySetup",[](FRHICommandListImmediate& Cmd) { Cmd.GetExecutor().SubmitBeginFrame(); });
+    auto* World=NewObject<DWorld>();
+    AddToRoot(World);
+    EXPECT_TRUE(World->InitWorld({.Renderer = &Renderer}));
+    auto& Scene = static_cast<FScene&>(*World->GetRenderScene());
+    FTextureRHIRef SharedBrdf;
+    EnqueueRenderCommand("CheckBrdfWithoutSky", [&](FRHICommandListImmediate& Cmd) {
+        ASSERT_FALSE(Scene.EnvironmentLighting->Sky.Published);
+        SharedBrdf = FSceneInterfaceTestAccess::GetEnvironmentBrdf_RenderThread(Cmd, Scene);
+        ASSERT_TRUE(SharedBrdf);
+        FByteBuffer Pixels;
+        ASSERT_TRUE(GDynamicRHI->RHIReadTexture2D(Cmd, SharedBrdf, 0, 0, Pixels));
+        ASSERT_EQ(Pixels.size(), 128u * 128u * 8u);
+        uint16 Scale;
+        std::memcpy(&Scale, Pixels.data() + 127 * 8, sizeof(Scale));
+        EXPECT_NEAR(glm::unpackHalf2x16(uint32(Scale)).x, 1.f, .01f);
+    });
+    FlushRenderingCommands();
+    Durin::Testing::FSkyMeshFixture Sky;
+    ASSERT_TRUE(Sky.Initialize(*World));
+    auto* Light=World->SpawnActor<ASkyLightActor>("Light")->GetSkyLightComponent();
+    auto* OtherWorld=NewObject<DWorld>();
+    AddToRoot(OtherWorld); EXPECT_TRUE(OtherWorld->InitWorld({.Renderer = &Renderer}));
+    auto& OtherScene = static_cast<FScene&>(*OtherWorld->GetRenderScene());
+    Testing::FSkyMeshFixture OtherSky;
+    ASSERT_TRUE(OtherSky.Initialize(*OtherWorld));
+    // The second capture must consume both rows of one native range. Only the second surrounds the camera.
+    auto* LocalDome = OtherSky.Actor->GetStaticMeshComponent();
+    LocalDome->SetVisible(false);
+    auto* Domes = Cast<DInstancedStaticMeshComponent>(
+        OtherSky.Actor->AddInstanceComponent(DInstancedStaticMeshComponent::StaticClass(), "CaptureDomes"));
+    ASSERT_TRUE(Domes);
+    Domes->SetStaticMesh(LocalDome->GetStaticMesh());
+    ASSERT_TRUE(Domes->SetMaterial(OtherSky.Material));
+    const std::array<FStaticMeshRenderInstance, 2> Instances{{
+        {11, glm::translate(FMatrix(1), FVector3(10000, 0, 0)), {}}, {22, FMatrix(1), {}}}};
+    ASSERT_TRUE(Domes->SetRenderInstances(Instances));
+    Domes->RegisterComponent();
+    OtherSky.SetRadianceColors({1,3,5},{1,3,5},{1,3,5},{0,0,0});
+    auto* OtherLight=OtherWorld->SpawnActor<ASkyLightActor>("OtherLight")->GetSkyLightComponent();
+    OtherLight->SetSource(ESkyLightSourceMode::CapturedSky,nullptr);
+    OtherLight->SetRefreshPolicy(true,0.25f);
+    ASSERT_TRUE(Sky.Material->SetScalarParameterValue("ExposureEV", 4));
+    Light->SetSource(ESkyLightSourceMode::CapturedSky,nullptr);
+    Light->SetRefreshPolicy(true,60.0f);
+    EnqueueRenderCommand("EndSkySetup",[](FRHICommandListImmediate& Cmd) { Cmd.GetExecutor().SubmitEndFrame(); });
+    FlushRenderingCommands();
+    bool Ready=false;
+    uint64 Revision=0;
+    uint64 PublishedRequest=0;
+    FByteBuffer Before,After;
+    const auto Pump=[&](bool Read, bool TickWorlds = true) {
+        EnqueueRenderCommand("BeginSkyTick",[](FRHICommandListImmediate& Cmd) { ++GRenderFrameCounterRenderThread; Cmd.GetExecutor().SubmitBeginFrame(); });
+        if (TickWorlds)
+        {
+            World->Tick({.DeltaSeconds=0.02f});
+            OtherWorld->Tick({.DeltaSeconds=0.02f});
+        }
+        World->SendAllEndOfFrameUpdates();
+        OtherWorld->SendAllEndOfFrameUpdates();
+        EnqueueRenderCommand("EndSkyTick",[&](FRHICommandListImmediate& Cmd) {
+            Renderer.BeginFrame_RenderThread(Cmd);
+            Ready=bool(Scene.EnvironmentLighting->Sky.Published);
+            if (Ready)
+            {
+                const auto& G=*Scene.EnvironmentLighting->Sky.Published;
+                Revision=G.Revision;
+                PublishedRequest=G.Request;
+                if (G.Radiance) EXPECT_EQ(G.Radiance->GetNumMips(),8u);
+                EXPECT_EQ(G.Prefiltered->GetNumMips(),8u);
+                EXPECT_EQ(G.IrradianceSH->GetSize(), sizeof(FSkyIrradianceSH));
+                if (Read && G.Radiance) EXPECT_TRUE(GDynamicRHI->RHIReadTexture2D(Cmd,G.Radiance,0,4,After));
+            }
+            Cmd.GetExecutor().SubmitEndFrame();
+        });
+        FlushRenderingCommands();
+    };
+    const auto WaitForSelectedSkyCapture = [&] {
+        Light->Recapture();
+        uint64 ExpectedRequest = 0;
+        EnqueueRenderCommand("ObserveRequestedCapture", [&](FRHICommandListImmediate&) {
+            if (const auto Selected = Scene.GetSkyLight_RenderThread()) ExpectedRequest = Selected->RequestSerial;
+        });
+        FlushRenderingCommands();
+        if (!ExpectedRequest) return false;
+        for (int Poll = 0; Poll < 100; ++Poll)
+        {
+            Pump(false);
+            if (Ready && PublishedRequest == ExpectedRequest) return true;
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        }
+        return false;
+    };
+    const auto ReadFilterOutputs = [&](bool bCaptured) {
+        EnqueueRenderCommand("ReadSkyFilterSubresources", [&](FRHICommandListImmediate& Cmd) {
+            FSkyValidationFrame Frame(Cmd);
+            ASSERT_TRUE(Scene.EnvironmentLighting->Sky.Published);
+            const auto& Generation = *Scene.EnvironmentLighting->Sky.Published;
+            const auto Read = [&](const FTextureRHIRef& Texture, const char* Product, uint32 Size, uint32 Mips, uint32 Faces) {
+                ASSERT_TRUE(Texture) << Product;
+                ASSERT_EQ(Texture->GetFormat(), EPixelFormat::RGBA16_FLOAT);
+                ASSERT_EQ(Texture->GetNumMips(), Mips);
+                ASSERT_EQ(Texture->GetSizeX(), Size);
+                ASSERT_EQ(Texture->GetSizeY(), Size);
+                for (uint32 Mip = 0; Mip < Mips; ++Mip)
+                {
+                    const uint32 Extent = std::max(Size >> Mip, 1u);
+                    for (uint32 Face = 0; Face < Faces; ++Face)
+                    {
+                        const auto Name = std::format("{}-{}-mip{}-face{}.rgba16f",
+                            bCaptured ? "captured" : "specified", Product, Mip, Face);
+                        SCOPED_TRACE(Name);
+                        FByteBuffer Pixels;
+                        ASSERT_TRUE(GDynamicRHI->RHIReadTexture2D(Cmd, Texture, Mip, Face, Pixels));
+                        ASSERT_EQ(Pixels.size(), size_t(Extent) * Extent * 8);
+                        EXPECT_TRUE(FFileHelper::SaveArrayToFile(Pixels, CaptureDirectory / Name));
+                    }
+                }
+            };
+            if (bCaptured) Read(Generation.Radiance, "radiance", 128, 8, 6);
+            else
+            {
+                EXPECT_FALSE(Generation.Radiance);
+                EXPECT_EQ(Generation.Source.GetReference(), SpecifiedCube.GetTextureReferenceRHI()->GetReferencedTexture_RenderThread());
+                ASSERT_TRUE(Generation.Source);
+                EXPECT_GT(Generation.Source->GetNumMips(), 1u);
+            }
+            FSkyIrradianceSH Rows{};
+            Testing::ReadSkySH(Cmd, Generation, Rows);
+            EXPECT_TRUE(FFileHelper::SaveArrayToFile(std::as_bytes(std::span(Rows)),
+                CaptureDirectory / (bCaptured ? "captured-sh9.f32" : "specified-sh9.f32")));
+            Read(Generation.Prefiltered, "prefiltered", 128, 8, 6);
+            EXPECT_EQ(FSceneInterfaceTestAccess::GetEnvironmentBrdf_RenderThread(Cmd, OtherScene), SharedBrdf.GetReference());
+            Read(SharedBrdf, "brdf", 128, 1, 1);
+        });
+        FlushRenderingCommands();
+    };
+    for(int i=0;i<150 && !Ready;++i) { Pump(false, false); std::this_thread::sleep_for(std::chrono::milliseconds(20)); }
+    EXPECT_TRUE(Ready) << "Registration must drive first lighting without World Tick, views, or refresh-interval waits";
+    EXPECT_LT(Light->GetUpdateStatus()->UpdateMilliseconds.load(), 0.0);
+    Light->SetGPUTimeMeasurementEnabled(true);
+    SetRHIGPUTimingSamplingEnabled(true);
+    Light->SetRefreshPolicy(true,0.25f);
+    if(Ready)
+    {
+        Pump(true);
+        Before=After;
+        const uint64 FirstRevision=Revision;
+        const auto Half=[&](const FByteBuffer& Bytes,size_t Index) {
+            if (Bytes.size() < Index*2+2) return 0.0f;
+            uint16 Bits; std::memcpy(&Bits,Bytes.data()+Index*2,2);
+            return glm::unpackHalf2x16(uint32(Bits)).x;
+        };
+        EXPECT_GT(Half(Before,(64*128+64)*4),1.0f);
+        Sky.SetColor("ToSun", FVector3f(0,0,1));
+        for (int Poll = 0; Poll < 100 && After == Before; ++Poll)
+        {
+            Pump(true);
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        }
+        EXPECT_GT(Revision,FirstRevision);
+        EXPECT_GE(Light->GetUpdateStatus()->UpdateMilliseconds.load(), 0.0);
+        std::cout << "Measured sky capture update: " << Light->GetUpdateStatus()->UpdateMilliseconds.load() << " ms\n";
+        Pump(true);
+        EXPECT_TRUE(FFileHelper::SaveArrayToFile(After, CaptureDirectory / "capture-positive-z.rgba16f"));
+        EXPECT_NE(Before,After);
+        ASSERT_TRUE(Sky.Material->SetScalarParameterValue("ExposureEV", 0));
+        Sky.SetRadianceColors({0,0,0},{0,0,0},{0,0,0},{16,8,4});
+        ASSERT_TRUE(WaitForSelectedSkyCapture());
+        EnqueueRenderCommand("ValidateSkyHotspot",[&](FRHICommandListImmediate& Cmd) {
+            Cmd.GetExecutor().SubmitBeginFrame();
+            const auto& G=*Scene.EnvironmentLighting->Sky.Published;
+            FByteBuffer Pixels;
+            FSkyIrradianceSH Rows{};
+            Testing::ReadSkySH(Cmd, G, Rows);
+            // Integrate the truncated cosine kernel against 16 * max(z, 0)^16.
+            const float Expected = 8.f * glm::pi<float>() * (0.375f/17.f + 2.f/18.f + 1.875f/19.f);
+            EXPECT_NEAR(Testing::EvaluateSkySH(Rows, {0, 0, 1}).x, Expected, 0.20f);
+            std::array<float,8> Peaks{};
+            for(uint32 Mip=0;Mip<8;++Mip)
+            {
+                EXPECT_TRUE(GDynamicRHI->RHIReadTexture2D(Cmd,G.Prefiltered,Mip,4,Pixels));
+                for(size_t Pixel=0;Pixel<Pixels.size()/8;++Pixel) Peaks[Mip]=std::max(Peaks[Mip],Half(Pixels,Pixel*4));
+            }
+            EXPECT_GT(Peaks[0],15.f);
+            EXPECT_GT(Peaks[0],Peaks[2]);
+            EXPECT_GT(Peaks[2],Peaks[4]);
+            EXPECT_GT(Peaks[4],Peaks[7]);
+            EXPECT_LT(Peaks[7],3.f);
+            Cmd.GetExecutor().SubmitEndFrame();
+        });
+        FlushRenderingCommands();
+        // Visible sky uses the same radiance, then display mapping. Prepare on the host
+        // before reading a target, since a Pending draw has not initialized it.
+        FTextureRHIRef VisibleColor;
+        EnqueueRenderCommand("CreateVisibleSkyTarget", [&](FRHICommandListImmediate& Cmd) {
+            FSkyValidationFrame Frame(Cmd);
+            VisibleColor=GDynamicRHI->RHICreateTexture(Cmd,FRHITextureCreateDesc::Create2D("VisibleAnalyticSky",17,17,EPixelFormat::SRGBA8_UNORM)
+                .SetFlags(ETextureCreateFlags::RenderTargetable|ETextureCreateFlags::ShaderResource|ETextureCreateFlags::CPUReadback));
+        });
+        FlushRenderingCommands();
+        EXPECT_TRUE(VisibleColor);
+        const auto SkyView = [](const FVector3& Direction) {
+            FSceneViewInitOptions View;
+            View.UnconstrainedViewRect = {0, 0, 17, 17};
+            View.ViewMatrix = MakePrincipalAxisViewMatrix(Direction, {});
+            View.ProjectionMatrix = glm::perspectiveLH_ZO(glm::half_pi<double>(), 1.0, 1000.0, 0.1);
+            return View;
+        };
+        if (VisibleColor)
+        {
+            const auto Outcome=RenderPreparedSkyView(Renderer,Scene,SkyView({0,0,1}),VisibleColor,{},nullptr,
+                [&](FRHICommandListImmediate& Cmd) {
+                    FByteBuffer Pixels;
+                    if (!GDynamicRHI->RHIReadTexture2D(Cmd,VisibleColor,0,0,Pixels))
+                    { ADD_FAILURE() << "Failed to read the prepared dynamic sky view."; return; }
+                    EXPECT_TRUE(FFileHelper::SaveArrayToFile(Pixels, CaptureDirectory / "procedural-sun.rgba8"));
+                    const auto Mapped=DisplayMapping::MapSceneLinearToDisplayLinear({16,8,4},0);
+                    std::array<uint8,4> Expected{0,0,0,255};
+                    for(uint32 C=0;C<3;++C) Expected[C]=uint8(std::lround((1.055f*std::pow(Mapped[C],1.f/2.4f)-0.055f)*255));
+                    ExpectRgbNear(Pixels,17,8,8,Expected,4);
+                });
+            EXPECT_EQ(Outcome,ERenderViewResult::Success);
+            Sky.SetRadianceColors({0,0,0},{0.5f,1.f,2.f},{0,0,0},{16,8,4});
+            const auto Horizon = RenderPreparedSkyView(Renderer, Scene, SkyView({1,0,0}),
+                VisibleColor, {}, nullptr, [&](FRHICommandListImmediate& Cmd) {
+                    FByteBuffer Pixels;
+                    ASSERT_TRUE(GDynamicRHI->RHIReadTexture2D(Cmd, VisibleColor, 0, 0, Pixels));
+                    EXPECT_TRUE(FFileHelper::SaveArrayToFile(Pixels, CaptureDirectory / "procedural-horizon.rgba8"));
+                    const auto Mapped = DisplayMapping::MapSceneLinearToDisplayLinear({0.5f,1.f,2.f},0);
+                    std::array<uint8,4> Expected{0,0,0,255};
+                    for (uint32 C=0; C<3; ++C)
+                        Expected[C]=uint8(std::lround((1.055f*std::pow(Mapped[C],1.f/2.4f)-0.055f)*255));
+                    ExpectRgbNear(Pixels,17,8,8,Expected,4);
+                });
+            EXPECT_EQ(Horizon, ERenderViewResult::Success);
+        }
+        EnqueueRenderCommand("ReleaseVisibleSkyTarget", [&](FRHICommandListImmediate&) { VisibleColor={}; });
+        FlushRenderingCommands();
+        Sky.SetRadianceColors({2,4,8},{2,4,8},{2,4,8},{0,0,0});
+        ASSERT_TRUE(WaitForSelectedSkyCapture());
+        EnqueueRenderCommand("ValidateSkyEnergy",[&](FRHICommandListImmediate& Cmd) {
+            Cmd.GetExecutor().SubmitBeginFrame();
+            EXPECT_TRUE(OtherScene.EnvironmentLighting->Sky.Published);
+            if (OtherScene.EnvironmentLighting->Sky.Published)
+            {
+                FSkyIrradianceSH OtherRows{};
+                Testing::ReadSkySH(Cmd, *OtherScene.EnvironmentLighting->Sky.Published, OtherRows);
+                EXPECT_NEAR(Testing::EvaluateSkySH(OtherRows, {0, 0, 1}).x, 3.14159265f, 0.01f);
+                EXPECT_NE(OtherScene.EnvironmentLighting->Sky.Published->Owner,Scene.EnvironmentLighting->Sky.Published->Owner);
+            }
+            const auto& G=*Scene.EnvironmentLighting->Sky.Published;
+            FSkyIrradianceSH Rows{};
+            Testing::ReadSkySH(Cmd, G, Rows);
+            for(uint32 Face=0;Face<6;++Face)
+            {
+                FByteBuffer Pixels;
+                FVector3f Normal(0.f);
+                Normal[Face / 2] = Face % 2 ? -1.f : 1.f;
+                const auto E = Testing::EvaluateSkySH(Rows, Normal);
+                for(uint32 Channel=0;Channel<3;++Channel)
+                    EXPECT_NEAR(E[Channel],3.14159265f*float(2u<<Channel),0.025f);
+                for(uint32 Mip=0;Mip<8;++Mip)
+                {
+                    EXPECT_TRUE(GDynamicRHI->RHIReadTexture2D(Cmd,G.Prefiltered,Mip,Face,Pixels));
+                    for(uint32 Channel=0;Channel<3;++Channel)
+                        EXPECT_NEAR(Half(Pixels,Channel),float(2u<<Channel),0.01f);
+                }
+            }
+            Cmd.GetExecutor().SubmitEndFrame();
+        });
+        FlushRenderingCommands();
+        Sky.SetColor("ToSun", glm::normalize(FVector3f(1, 2, 3)));
+        Sky.SetRadianceColors({1, 4, 8}, {2, 1, 3}, {4, 2, 1}, {16, 8, 4});
+        ASSERT_TRUE(WaitForSelectedSkyCapture());
+        ReadFilterOutputs(true);
+        Light->SetSource(ESkyLightSourceMode::SpecifiedCube, &SpecifiedCube);
+        ASSERT_TRUE(WaitForSelectedSkyCapture());
+        ReadFilterOutputs(false);
+        Light->SetSource(ESkyLightSourceMode::CapturedSky, nullptr);
+        Sky.SetRadianceColors({2,4,8},{2,4,8},{2,4,8},{0,0,0});
+        // A slow completion tick can publish a manual capture and immediately try
+        // another automatic refresh. Isolate the request that hits backpressure.
+        Light->SetRefreshPolicy(false,0.25f);
+        ASSERT_TRUE(WaitForSelectedSkyCapture());
+        // Retain old generations deliberately until allocation admission fails.
+        // Failure must leave the last complete active set available, then recover
+        // when the outstanding consumers release their references.
+        std::vector<std::shared_ptr<const FSkyLightingGeneration>> Retained;
+        bool Backpressured=false;
+        for(int Attempt=0;Attempt<8 && !Backpressured;++Attempt)
+        {
+            const uint64 BeforeRecapture=PublishedRequest;
+            EnqueueRenderCommand("RetainSkyConsumer",[&](FRHICommandListImmediate&) { Retained.push_back(Scene.EnvironmentLighting->Sky.Published); });
+            FlushRenderingCommands();
+            Light->Recapture();
+            std::this_thread::sleep_for(std::chrono::milliseconds(270));
+            // Frame dispatch is asynchronous. Wait for this generation's
+            // observable result before retaining the next distinct generation.
+            for(int Poll=0;Poll<100 && PublishedRequest==BeforeRecapture && !Backpressured;++Poll)
+            {
+                Pump(false);
+                Backpressured=Light->GetUpdateStatus()->State.load()==ESkyLightUpdateState::Backpressure;
+                if(PublishedRequest==BeforeRecapture && !Backpressured)
+                    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+            }
+        }
+        EXPECT_TRUE(Backpressured);
+        EnqueueRenderCommand("CheckLastGoodSky",[&](FRHICommandListImmediate&) {
+            EXPECT_EQ(Scene.EnvironmentLighting->Sky.Published,Retained.back());
+            Retained.clear();
+        });
+        FlushRenderingCommands();
+        for(int i=0;i<100 && Light->GetUpdateStatus()->State.load()!=ESkyLightUpdateState::Ready;++i)
+        { Pump(false); std::this_thread::sleep_for(std::chrono::milliseconds(20)); }
+        EXPECT_EQ(Light->GetUpdateStatus()->State.load(),ESkyLightUpdateState::Ready);
+        // Manual refresh is independent of the automatic policy. Continuous
+        // animation must not cancel a generation already admitted to the GPU.
+        SetRHIGPUTimingSamplingEnabled(false);
+        const uint64 StableRevision=Revision;
+        Sky.SetColor("ToSun", {1,0,0});
+        Pump(false);
+        EXPECT_EQ(Revision,StableRevision);
+        Light->Recapture();
+        for(int i=0;i<100 && Revision==StableRevision;++i) { Pump(false); std::this_thread::sleep_for(std::chrono::milliseconds(20)); }
+        EXPECT_GT(Revision,StableRevision);
+        EXPECT_LT(Light->GetUpdateStatus()->UpdateMilliseconds.load(), 0.0);
+        Pump(false);
+        // Rapid replacement cannot reuse a previous authority's generation.
+        for(int i=0;i<12;++i)
+        {
+            Light->SetSource(ESkyLightSourceMode::SpecifiedCube,nullptr);
+            Pump(false); EXPECT_FALSE(Ready);
+            Light->SetSource(ESkyLightSourceMode::CapturedSky,nullptr);
+            Pump(false);
+        }
+        Sky.Actor->SetActorHiddenInGame(true);
+        EXPECT_TRUE(WaitForSelectedSkyCapture());
+        Pump(true);
+        EXPECT_EQ(Half(After,(64*128+64)*4), 0.f);
+        // A dynamic-only dome must publish a new capture even without a cached sky command.
+        struct FDynamicDome final : FStaticMeshSceneProxy
+        {
+            using FStaticMeshSceneProxy::FStaticMeshSceneProxy;
+            auto GetViewRelevance(const FSceneView& View) const -> FPrimitiveViewRelevance override
+            {
+                return FPrimitiveSceneProxy::GetViewRelevance(View);
+            }
+        };
+        auto* Dome = Sky.Actor->GetStaticMeshComponent();
+        const FPrimitiveComponentId DynamicId(0x7fff0001);
+        FSceneInterfaceTestAccess::AddPrimitiveProxy(Scene, DynamicId,
+            std::make_unique<FDynamicDome>(Dome->GetStaticMesh()->GetRenderData(),
+                std::vector<FMaterialRenderProxy*>{Sky.Material->GetRenderProxy()}), FMatrix(1));
+        EXPECT_TRUE(WaitForSelectedSkyCapture());
+        Pump(true);
+        EXPECT_NEAR(Half(After,(64*128+64)*4), 2.f, 0.01f);
+        Sky.Actor->SetActorHiddenInGame(false);
+        EXPECT_TRUE(WaitForSelectedSkyCapture());
+        FSceneInterfaceTestAccess::RemovePrimitiveProxy(Scene, DynamicId);
+        const auto Bounds = Dome->GetStaticMesh()->GetLOD0LocalBounds();
+        ASSERT_TRUE(Bounds);
+        // Only the projected mesh should cover the +Z face.
+        Sky.Actor->SetActorLocation({0, 0, 4.0 * Bounds->GetExtent().z});
+        ASSERT_TRUE(WaitForSelectedSkyCapture());
+        Pump(true);
+        EXPECT_NEAR(Half(After,(64*128+64)*4), 2.f, 0.01f);
+        EXPECT_EQ(Half(After,0), 0.f);
+        auto* Ordinary = NewObject<DMaterial>();
+        FMaterialRootInputs Outputs;
+        Outputs.Get(EMaterialProperty::MP_EmissiveColor).SetConstant({8.f, 2.f, 1.f});
+        ASSERT_TRUE(Ordinary->SetMaterialExpressions({}, Outputs));
+        ASSERT_TRUE(Ordinary->SetStaticProperties({.ShadingModel = EMaterialShadingModel::Unlit, .bTwoSided = true}));
+        FAssetCompilingManager::Get().FinishCompilationForObject(*Ordinary);
+        ASSERT_TRUE(Dome->SetMaterial(Ordinary));
+        ASSERT_TRUE(WaitForSelectedSkyCapture());
+        Pump(true);
+        EXPECT_EQ(Half(After,(64*128+64)*4), 0.f);
+        Light->SetEnabled(false);
+        Pump(false);
+        EXPECT_FALSE(Ready);
+    }
+    std::weak_ptr<const FSkyLightingGeneration> LastSceneLease;
+    EnqueueRenderCommand("ObserveLastSkyLease", [&](FRHICommandListImmediate&) {
+        LastSceneLease = OtherScene.EnvironmentLighting->Sky.Job ? OtherScene.EnvironmentLighting->Sky.Job->Output : OtherScene.EnvironmentLighting->Sky.Published;
+    });
+    FlushRenderingCommands();
+    EXPECT_FALSE(LastSceneLease.expired());
+    // Detach the second world directly after admitting a manual refresh.
+    OtherLight->Recapture(); Pump(false);
+    OtherWorld->CleanupWorld(); RemoveFromRoot(OtherWorld); MarkObjectHierarchyAsGarbage(OtherWorld);
+    World->CleanupWorld();
+    RemoveFromRoot(World);
+    MarkObjectHierarchyAsGarbage(World);
+    CollectGarbage(Durin::EObjectFlags::Standalone);
+    for (int Poll=0; Poll<150 && !LastSceneLease.expired(); ++Poll)
+    {
+        EnqueueRenderCommand("RetireWithoutScenes", [&](FRHICommandListImmediate& Cmd) {
+            ++GRenderFrameCounterRenderThread;
+            Cmd.GetExecutor().SubmitBeginFrame();
+            Renderer.BeginFrame_RenderThread(Cmd);
+            Cmd.GetExecutor().SubmitEndFrame();
+        });
+        FlushRenderingCommands();
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    EXPECT_TRUE(LastSceneLease.expired());
+    FlushRenderingCommands();
+}

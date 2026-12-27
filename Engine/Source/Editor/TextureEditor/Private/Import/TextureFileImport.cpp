@@ -86,7 +86,7 @@ namespace Durin::TextureEditor
 
 	auto FTextureFileImport::Begin(std::vector<std::string> InFiles, std::string InDirectory) -> bool
 	{
-		if (!bMutationAllowed || bRunning || InFiles.empty() || InDirectory.empty()) return false;
+		if (bRunning || InFiles.empty() || InDirectory.empty()) return false;
 		Files.clear();
 		for (auto& File : InFiles)
 			if (!std::ranges::contains(Files, File)) Files.push_back(std::move(File));
@@ -115,8 +115,9 @@ namespace Durin::TextureEditor
 
 	auto FTextureFileImport::Tick(bool bAllowMutation) -> void
 	{
-		bMutationAllowed = bAllowMutation;
-		if (!bRunning || !bAllowMutation) return;
+		if (!bRunning) return;
+		if (bCancelRequested && !Active && !Preparation.valid()) return FinishBatch();
+		if (!bAllowMutation && !(bCancelRequested && Preparation.valid())) return;
 		auto Fail = [this](std::string Message) {
 			Errors.push_back(std::format("{}: {}", Files[Next], Message));
 			++Next;

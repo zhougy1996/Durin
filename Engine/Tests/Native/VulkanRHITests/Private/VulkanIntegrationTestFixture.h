@@ -30,7 +30,7 @@ namespace Durin::VulkanRHI
 		auto SetUp() -> void override
 		{
 			ASSERT_TRUE(ValidationConfig.Set(Validation ? "on" : "off"));
-			RHI.emplace(ERHIBackend::Vulkan, Mode);
+			RHI.emplace(Mode);
 		}
 	};
 

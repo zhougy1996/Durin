@@ -1,6 +1,5 @@
 #include "Panels/ContentBrowserPanel.h"
 
-#include "MonaImGui.h"
 
 namespace Durin::ContentBrowser::Private
 {
@@ -49,21 +48,22 @@ namespace Durin::ContentBrowser::Private
 		return true;
 	}
 
-	auto FContentBrowserPanel::DrawPreferences(std::string& OutError) -> void
+	auto FContentBrowserPanel::DescribePreferences(ISettingsForm& Form) -> void
 	{
-		auto Next = CurrentSettings();
-		int Mode = Next.ViewMode;
-		ImGui::SeparatorText("Presentation");
-		ImGui::SetNextItemWidth(MonaImGui::ScaleUI(220.0f));
-		bool bChanged = ImGui::Combo("View mode", &Mode, "Grid\0Details\0");
-		Next.ViewMode = static_cast<uint8>(Mode);
-		ImGui::SetNextItemWidth(MonaImGui::ScaleUI(220.0f));
-		bChanged |= ImGui::SliderFloat("Thumbnail size", &Next.IconSize, FPresentationSettings::MinimumIconSize, FPresentationSettings::MaximumIconSize, "%.0f px", ImGuiSliderFlags_AlwaysClamp);
-		bChanged |= ImGui::Checkbox("Lock Ctrl + wheel resizing", &Next.bIconSizeLocked);
-		bChanged |= ImGui::Checkbox("Show hidden files and folders", &Next.bShowHiddenFiles);
-		ImGui::SeparatorText("Asset operations");
-		bChanged |= ImGui::Checkbox("Automatically save pasted assets", &Next.bSaveAssetsOnPaste);
-		if (bChanged) OutError = ApplyPreferences(Next) ? std::string{} : "Could not save Content Browser preferences.";
+		const auto Current = CurrentSettings();
+		auto Edit = [this](auto Member) {
+			return [this, Member](auto Value) {
+				auto Next = CurrentSettings();
+				Next.*Member = Value;
+				return ApplyPreferences(Next);
+			};
+		};
+		Form.Choice("View mode", {"Grid", "Details"}, Current.ViewMode, Edit(&FPresentationSettings::ViewMode));
+		Form.Number("Thumbnail size (px)", Current.IconSize, FPresentationSettings::MinimumIconSize,
+			FPresentationSettings::MaximumIconSize, Edit(&FPresentationSettings::IconSize));
+		Form.Toggle("Lock Ctrl + wheel resizing", Current.bIconSizeLocked, Edit(&FPresentationSettings::bIconSizeLocked));
+		Form.Toggle("Show hidden files and folders", Current.bShowHiddenFiles, Edit(&FPresentationSettings::bShowHiddenFiles));
+		Form.Toggle("Automatically save pasted assets", Current.bSaveAssetsOnPaste, Edit(&FPresentationSettings::bSaveAssetsOnPaste));
 	}
 
 	auto FContentBrowserPanel::ResetPreferences() -> bool

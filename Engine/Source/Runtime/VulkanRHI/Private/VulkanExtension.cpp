@@ -1,4 +1,5 @@
 #include "VulkanExtensions.h"
+#include "VulkanPlatform.h"
 #include "Yaml/Yaml.h"
 
 namespace Durin::VulkanRHI
@@ -30,24 +31,12 @@ namespace Durin::VulkanRHI
 		return Result;
 	}
 
-	auto BuildVulkanInstanceExtensionRequest(
-		const FVulkanInstanceExtensionRequestInput& Input)
-		-> FVulkanInstanceExtensionRequest
+	auto GetRequiredInstanceExtensions(bool bWindowed) -> std::vector<std::string>
 	{
-		FVulkanInstanceExtensionRequest Result;
-		// The renderer prebuilds presentation-compatible pipelines even for a
-		// headless device. VK_KHR_swapchain therefore requires this base instance
-		// extension; native surface extensions still come only from the provider.
-		AddUnique(Result.RequiredExtensions, VK_KHR_SURFACE_EXTENSION_NAME);
-		for (const std::string& Extension : Input.SurfaceProviderRequiredExtensions)
-		{
-			if (!Extension.empty()) AddUnique(Result.RequiredExtensions, Extension);
-		}
-		Result.bEnablePortabilityEnumeration = Input.bRequirePortabilityEnumeration;
-		if (Input.bRequirePortabilityEnumeration)
-			AddUnique(Result.RequiredExtensions,
-				VK_KHR_PORTABILITY_ENUMERATION_EXTENSION_NAME);
-		return Result;
+		// Headless devices still enable VK_KHR_swapchain for presentation-compatible pipelines.
+		std::vector<std::string> Extensions{VK_KHR_SURFACE_EXTENSION_NAME};
+		if (bWindowed) Extensions.emplace_back(VK_KHR_WIN32_SURFACE_EXTENSION_NAME);
+		return Extensions;
 	}
 
 	auto NegotiateVulkanInstance(const FVulkanInstanceNegotiationInput& Input)

@@ -71,7 +71,7 @@ function(durin_generate_export_component)
         if(_type STREQUAL "EXECUTABLE" OR _type STREQUAL "SHARED_LIBRARY" OR _type STREQUAL "MODULE_LIBRARY")
             list(APPEND _targets "${_target}")
         elseif(APPLE AND _type STREQUAL "UNKNOWN_LIBRARY")
-            # Find modules such as FindVulkan expose imported dylibs as UNKNOWN.
+            # Imported dylibs may have no declared library type.
             get_target_property(_location "${_target}" IMPORTED_LOCATION)
             if(_location MATCHES "[.]dylib$")
                 list(APPEND _targets "${_target}")

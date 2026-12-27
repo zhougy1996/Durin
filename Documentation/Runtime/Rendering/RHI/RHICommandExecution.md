@@ -231,6 +231,15 @@ detach. Command boundaries reset the span. Validation forwards both
 arguments. The default implementation delegates to
 `RHISetReplayStorageOwner` for contexts that consume an opaque lease.
 
+A shader parameter command holds a shader reference and one reference
+per non-null resolved slot, including repeated bindings. Execution moves
+the shader and adopts the slot references into `FRHIReplayResources`
+before calling the backend. The binding span still describes every slot.
+If transfer stops partway, the command destructor releases only the
+remaining suffix. A backend exception after transfer leaves the adopted
+references with the replay owner. Discard before execution releases the
+entire command.
+
 The recording owner keeps buffers, textures, views, shaders, pipeline
 wrappers, attachments, transitions, transfers, viewports and timing
 reservations alive during translation. Command nodes, parameter arrays,
@@ -763,36 +772,31 @@ result processing. `GetState()` distinguishes Pending, Submitted, Complete,
 Canceled, Failed and DeviceLost; an empty reference reports Invalid. Observers
 survive backend teardown without holding a native fence or backend pointer.
 
-The recording lease has one writer. Replay registers the original signal
-once with its physical queue. Final discard can cancel an unregistered
-signal only after replay is no longer possible. Registration publishes
-the immutable queue timeline before readers can observe the binding.
-Every signal holds its own value. A single queue watermark and failure
-state determine the outcome of submitted signals, including after device
-shutdown. An already completed prefix remains successful on later failure.
-The payload can own many distinct signals. Pending dependencies use signal
-identity because their values are still zero. Queue roles can share one
-physical queue. Foreign or replacement devices reject queries even if
-retained metadata reports completion.
+Replay binds the original logical signal once to its physical queue.
+The payload owns that pending signal. The queue keeps no recording registry.
+Dependencies use logical identity while the physical value is zero.
+Queue roles can share one physical queue. Foreign or replacement devices
+reject queries even if retained metadata reports completion.
 
-The general timeline supports assigned reservations and out-of-order
-observations. Only the submission owner calls `AssignTimelineValue` in
-physical queue order. `FRHIGPUQueueTimeline::CanSubmitBatch` checks the
-assigned prefix without mutating it. Native acceptance precedes
-`MarkSubmitted`.
+The submission owner publishes an immutable value with Submitted only after
+native acceptance. The queue watermark and failure state survive shutdown
+in shared metadata. Failure preserves a previously completed prefix.
 
-Vulkan uses the FIFO pair exclusively. Native submission uses private
-consecutive values. On success `MarkSubmittedInOrder` binds each value
-to every sync point on that payload. No assigned reservation deque is
-needed. One consumer calls `ObserveCompletedInOrder` in accepted order.
-Failure excludes both writers. Retained submitted signals observe
-failure through the shared timeline even after leaving the recording map.
+Metal calls `MarkSubmitted` in commit order under the same lock that
+publishes completion. Only accepted signals enter the queue. A callback
+can arrive out of order. `ObserveCompleted` advances through the contiguous
+observed prefix after each callback releases its GPU owners.
+
+Vulkan prepares private consecutive values for native submission. On success
+`MarkSubmittedInOrder` publishes one value for every logical signal in a
+submit info. One consumer calls `ObserveCompletedInOrder` in accepted order.
+Failure excludes both writers.
 
 `FRHIRetirementPrerequisites` retains exact deduplicated logical uses, including
 unassociated recordings. Adding a use may prune already retireable entries.
-Cancellation remains distinct from successful content production. An assigned
-canceled signal waits for its earlier queue prefix to retire. A recording
-canceled before assignment has no earlier physical prefix to wait for.
+A discarded recording has no queue position. Cancellation releases only its
+own retirement prerequisite and never certifies output or advances the
+watermark. Record each separate GPU use that can keep a resource live.
 Failure and device loss never authorize ordinary retirement. Success dependencies
 retain every producer and never replace failed/canceled output with a later value.
 
@@ -1037,16 +1041,14 @@ repeatedly for completion or retirement.
 `EndGPUSubmission` closes the scope; scopes cannot nest or cross a render-pass
 boundary. A regular recorder must close the scope before `FinishRecording`.
 The immediate recorder may replay or submit a CPU segment inside a scope.
-Both recorded boundary commands and the open scope share its cancellation
-lease, so retiring an early native payload cannot cancel the later signal.
-Discarding all executable owners cancels an unassociated signal.
+The open recorder owns the right to discard the signal and transfers it to
+the End command. Begin captures only the descriptor and pipeline state.
+Retiring an early replay segment cannot cancel a later signal.
 
-Backend replay binds each signal once to backend reservation metadata and the
-payload retains that same object. Callers never resolve a second handle. The
-recording lease's final detach cannot cancel a bound signal; its native owner
-now decides completion or failure. Canceling an unassociated recording never
-cancels already-submitted native work. Sync points certify covered GPU work,
-not the success of a graph callback.
+Discarding the recorder or End before queue association cancels the
+logical signal. Once replay binds the signal, only the backend can
+discard the unsubmitted payload. Accepted work must complete or fail.
+Sync points certify covered GPU work independently of graph callback success.
 
 Both direct callers and [RDG](../Pipeline/RenderGraphExecution.md#execution-plan-and-queue-policy)
 use [transitions](RHIResourceTransitions.md#split-transition-contract) to
@@ -1055,6 +1057,9 @@ End before dependent work. Include resource ranges for an ownership
 handoff. An empty edge orders execution alone. A completion point cannot
 retroactively add a dependency to a closed producer.
 
+Metal creates its default context with the device submission state. That
+state owns the native queue and both staging pools. The context keeps
+the same state and diagnostic configuration throughout its lifetime.
 Metal uses one recording path for explicit scopes and implicit render passes.
 The context selects the encoder when a command needs it. Within a command
 buffer, consecutive dispatches reuse the compute encoder and consecutive
@@ -1068,11 +1073,14 @@ blit encoder. A timing sample uses a dedicated blit encoder. Presentation
 ends its own copy before scheduling the drawable. Diagnostic groups follow
 encoder changes without forcing a split.
 
-A recording backed by replay storage uses a Metal command buffer with
-unretained references. Each replay segment keeps its attachments, pipelines,
-views, samplers and buffers alive. The submission owns upload staging,
+A recording backed by a replay resource owner uses a Metal command
+buffer with unretained references. The payload keeps one strong reference
+per distinct replay owner, even when translation reattaches that owner
+across slices. Each in-flight command buffer keeps its own references.
+The replay owners preserve attachments, pipelines, views, samplers and
+buffers after CPU command blocks retire. The submission owns upload staging,
 uniform allocation versions, readback leases and timing samples. Standalone
-commands and direct contexts without replay storage use Metal's retained
+commands and direct contexts without a replay owner use Metal's retained
 references, including the presentation copy across a viewport resize.
 
 Sealing moves the command buffer and its dependencies into the pending
@@ -1086,10 +1094,15 @@ and skip callback registration when diagnostics are disabled.
 Before taking the timeline lock, the handler resolves readbacks and timing,
 returns successful uploads in one batch and clears the payload, including
 replay references. Metal may still hold the handler after this point.
-Only then can the queue publish completion and notify waiters. Cancellation
-ends the encoder, abandons requests and releases the unsubmitted batch's
-dependencies before canceling its signals. Neither path holds the timeline
-lock while returning staging. Failed and abandoned uploads bypass reuse.
+Only then can the queue publish completion and notify waiters.
+
+Normal RHI exit flushes replay to the GPU. Metal drains submitted work
+before destroying its context. If a context still owns unsubmitted work,
+its destruction closes the encoder and releases active bindings and replay
+pins before the sealed batch is destroyed. A discarded batch abandons
+requests and releases its commands and dependencies before changing its
+pending signals to `Canceled`. This applies only to unsubmitted work.
+Neither path holds the timeline lock while returning staging. Failed and abandoned uploads bypass reuse.
 Deferred RHI deletion can release the wrappers. See [binding lifetime](GraphicsStateAndBindings.md)
 and [readback limits](RHIResourceViewsAndTransfers.md).
 

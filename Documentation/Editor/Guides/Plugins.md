@@ -3,9 +3,10 @@
 Summary: Select the next-start plugin set, save it, and restart the editor safely.
 Modules: MainFrame, Projects
 
-Last reviewed: 2026-11-13
+Last reviewed: 2026-12-27
 
-Open a project and choose **Edit > Plugins...**. Search by name or plugin ID,
+Choose **Edit → Plugins...** in the workspace or Editor Tools. Both menus open
+the same native window for the current project. Search by name or plugin ID,
 then use the independent checkboxes to select the next-start requests. Hover a
 row to inspect its running state and build availability. A selected plugin with
 missing or incompatible build artifacts shows **Will be skipped on restart**; hover
@@ -22,9 +23,10 @@ Project-required plugins and their dependencies are marked **Required by project
 and cannot be unchecked. Choose **Save** to persist optional requests to the
 project's `Configs/Plugins.json`; `.dproject` and the build graph are unchanged. **Cancel** restores the saved choices
 without accessing disk. **Refresh** rescans descriptors and reloads saved choices
-and build availability, discarding unsaved checkbox changes. Failed saves retain
-your choices and show a diagnostic; a read-only or occupied project cannot be
-partially overwritten.
+and build availability, discarding unsaved checkbox changes. Closing the window
+also discards unsaved changes. A failed refresh keeps the current draft visible.
+Failed saves retain your choices and show a diagnostic. A read-only or occupied
+project cannot be partially overwritten.
 
 After saving, choose **Restart editor...** when available. The normal unsaved-work
 prompt still applies. Cancelling that prompt keeps the current editor running;

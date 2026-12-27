@@ -6,6 +6,7 @@
 #include "DObject/OverridableManager.h"
 #include "DObject/DurinPropertyTypes.h"
 #include "ArchiveFields.h"
+#include "NumericArray.h"
 #include "DObject/PackageBulkStorage.h"
 #include "DObject/Class.h"
 #include "DObject/DObjectArray.h"
@@ -146,7 +147,8 @@ namespace Durin::PackagePrivate
 			size_t Fields = 0;
 			size_t Scopes = 0;
 			size_t Counts = 0;
-			size_t Keys = 0;
+			size_t NativeKeys = 0;
+			size_t Maps = 0;
 		};
 
 		struct FSubtree
@@ -187,7 +189,7 @@ namespace Durin::PackagePrivate
 			FSubtree Subtree;
 		};
 
-		struct FHarvestedKey
+		struct FNativeMapKey
 		{
 			size_t KeyScope;
 			size_t End;
@@ -209,8 +211,9 @@ namespace Durin::PackagePrivate
 			std::deque<FHarvestedField> Fields;
 			std::vector<FSchemaPosition> CompositeEnds;
 			std::vector<uint32> Counts;
-			std::vector<FHarvestedKey> MapKeys;
-			FByteBuffer Keys;
+			std::vector<FNativeMapKey> NativeMapKeys;
+			std::deque<Private::FCanonicalMapKeys> MapOrders;
+			FByteBuffer NativeTokens;
 
 			auto Declare(const FArchiveFieldView& Field) -> FFieldDeclaration&
 			{
@@ -307,7 +310,7 @@ namespace Durin::PackagePrivate
 
 		// Shared serializer protocol. The harvest owns the schema, the writer
 		// targets detached linker values directly, including nested containers.
-		class FPackageArchive final : public FObjectArchive, public Private::INumericArrayWriter
+		class FPackageArchive final : public FObjectArchive, public Private::IContainerCapture
 		{
 			enum class EEmission : uint8 { Explicit, Forced, IfNonempty, VerifyOnly };
 
@@ -372,7 +375,8 @@ namespace Durin::PackagePrivate
 				std::ranges::sort(Versions);
 				if (Writer)
 					return Position.Fields == Harvest.Fields.size() && Position.Counts == Harvest.Counts.size()
-						&& Position.Keys == Harvest.MapKeys.size() && ReferenceIndex == Harvest.InternalReferences.size()
+						&& Position.Maps == Harvest.MapOrders.size()
+						&& Position.NativeKeys == Harvest.NativeMapKeys.size() && ReferenceIndex == Harvest.InternalReferences.size()
 						&& BulkIndex == Harvest.BulkFields.size() && Versions == Harvest.CustomVersions
 						&& std::ranges::find(SeenImports, uint8(0)) == SeenImports.end();
 
@@ -386,6 +390,54 @@ namespace Durin::PackagePrivate
 				return true;
 			}
 
+			auto PrepareMap(const FMapProperty& Property, Private::FCanonicalMapEntries& Map)
+				-> const Private::FCanonicalMapKeys* override
+			{
+				if (SuppressedDepth || !Assign(K::Map)) return nullptr;
+				const size_t Index = Position.Maps++;
+				const Private::FCanonicalMapKeys* Keys = nullptr;
+				if (!Writer)
+				{
+					if (!Private::BuildUniqueMapKeys(*this, Map)) return nullptr;
+					Keys = &Harvest.MapOrders.emplace_back(std::move(Map.Keys));
+				}
+				else
+				{
+					if (Index < Harvest.MapOrders.size()) Keys = Map.MatchKeys(Harvest.MapOrders[Index]);
+					if (!Keys && !Map.Error) Mutation();
+				}
+				const auto& Key = *Property.GetKeyProp();
+				const auto& Value = *Property.GetValueProp();
+				if (!Keys || Keys->Order.empty() || std::endian::native != std::endian::little
+					|| !Private::HasDirectNumericLayout(Key) || !Private::HasDirectNumericLayout(Value))
+					return Keys;
+
+				auto& Scope = Stack.back();
+				const auto* KeyType = Scope.Type.KeyType.get();
+				const auto* ValueType = Scope.Type.ValueType.get();
+				const size_t KeySize = Key.GetElementSize();
+				const size_t ValueSize = Value.GetElementSize();
+				if (!KeyType || !ValueType || KeyType->Kind != K::Scalar || ValueType->Kind != K::Scalar
+					|| KeyType->BitWidth != KeySize * 8 || ValueType->BitWidth != ValueSize * 8
+					|| Scope.Expected != Keys->Order.size() * 2)
+				{
+					InvalidValue();
+					return nullptr;
+				}
+
+				if (auto* Out = BeginNumericPayload(Scope, Keys->Order.size() * (KeySize + ValueSize)))
+				{
+					for (const auto& Row : Keys->Order)
+					{
+						const auto& Entry = Map.Entries[Row.Index];
+						std::memcpy(Out, Entry.Key, KeySize);
+						std::memcpy(Out + KeySize, Entry.Value, ValueSize);
+						Out += KeySize + ValueSize;
+					}
+				}
+				return nullptr;
+			}
+
 			auto WriteNumericArray(FByteView Bytes) -> void override
 			{
 				if (SuppressedDepth) return;
@@ -393,19 +445,9 @@ namespace Durin::PackagePrivate
 				auto& Scope = Stack.back();
 				const auto* Inner = Scope.Type.ElementType.get();
 				if (Scope.Type.Kind != K::Array || !Inner || Inner->Kind != K::Scalar || !Scope.Expected
-					|| Scope.Cursor || Bytes.size() * 8 != *Scope.Expected * Inner->BitWidth)
+					|| Bytes.size() * 8 != *Scope.Expected * Inner->BitWidth)
 					return InvalidValue();
-
-				// Preserve the depth limit and scope positions used by Delta skips and Map keys.
-				if (Stack.size() >= ArchiveMaxDepth) return Limit(Stack.size() + 1, ArchiveMaxDepth);
-				if (Scope.Output)
-				{
-					auto& Target = Scope.Output->Bytes;
-					if (Target.size() != Bytes.size()) return InvalidValue();
-					std::memcpy(Target.data(), Bytes.data(), Bytes.size());
-				}
-				Scope.Cursor = *Scope.Expected;
-				Position.Scopes += Scope.Cursor;
+				if (auto* Out = BeginNumericPayload(Scope, Bytes.size())) std::memcpy(Out, Bytes.data(), Bytes.size());
 			}
 
 			auto SerializeRawBytes(FMutableByteView Bytes) -> void override
@@ -743,6 +785,7 @@ namespace Durin::PackagePrivate
 				}
 				ObjectFields = 0;
 				if (!Writer) return;
+				ReplayValidatedFieldSchema();
 				const size_t Index = Record.Id - 1;
 				Export = &Writer->Linker.Exports[Writer->ExportIds[Index] - 1];
 				if (Harvest.bDelta)
@@ -825,18 +868,18 @@ namespace Durin::PackagePrivate
 				// map and every preceding element, including nested containers.
 				if (!Writer)
 				{
-					Harvest.Keys.insert(Harvest.Keys.end(), Token.begin(), Token.end());
-					Harvest.MapKeys.push_back({Position.Scopes + 1, Harvest.Keys.size()});
+					Harvest.NativeTokens.insert(Harvest.NativeTokens.end(), Token.begin(), Token.end());
+					Harvest.NativeMapKeys.push_back({Position.Scopes + 1, Harvest.NativeTokens.size()});
 				}
 				else
 				{
-					if (Position.Keys >= Harvest.MapKeys.size()) return Mutation();
-					const auto& Key = Harvest.MapKeys[Position.Keys];
-					const size_t Begin = Position.Keys ? Harvest.MapKeys[Position.Keys - 1].End : 0;
+					if (Position.NativeKeys >= Harvest.NativeMapKeys.size()) return Mutation();
+					const auto& Key = Harvest.NativeMapKeys[Position.NativeKeys];
+					const size_t Begin = Position.NativeKeys ? Harvest.NativeMapKeys[Position.NativeKeys - 1].End : 0;
 					if (Key.KeyScope != Position.Scopes + 1 ||
-						!std::ranges::equal(Token, FByteView(Harvest.Keys).subspan(Begin, Key.End - Begin))) return Mutation();
+						!std::ranges::equal(Token, FByteView(Harvest.NativeTokens).subspan(Begin, Key.End - Begin))) return Mutation();
 				}
-				++Position.Keys;
+				++Position.NativeKeys;
 			}
 
 		private:
@@ -1001,6 +1044,24 @@ namespace Durin::PackagePrivate
 				Scope.Output = &Tag.Value;
 			}
 
+			// Both passes advance the same logical slots. Only export needs the packed bytes.
+			auto BeginNumericPayload(FScope& Scope, size_t Size) -> std::byte*
+			{
+				if (Stack.size() >= ArchiveMaxDepth)
+				{
+					Limit(Stack.size() + 1, ArchiveMaxDepth);
+					return nullptr;
+				}
+				if (Scope.Cursor || (Scope.Output && Scope.Output->Bytes.size() != Size))
+				{
+					InvalidValue();
+					return nullptr;
+				}
+				Scope.Cursor = *Scope.Expected;
+				Position.Scopes += Scope.Cursor;
+				return Scope.Output ? Scope.Output->Bytes.data() : nullptr;
+			}
+
 			static auto ReserveElements(FScope& Scope) -> void
 			{
 				if (!Scope.Output) return;
@@ -1043,8 +1104,8 @@ namespace Durin::PackagePrivate
 					|| Index != Parent.Cursor / (Map ? 2 : 1) || (Map && MapValue != bool(Parent.Cursor % 2)))
 					return InvalidValue();
 				// Reject a missing token before a later omitted subtree can skip over it.
-				if (Map && !MapValue && Writer && Position.Keys < Harvest.MapKeys.size()
-					&& Harvest.MapKeys[Position.Keys].KeyScope == Position.Scopes + 1) return Mutation();
+				if (Map && !MapValue && Writer && Position.NativeKeys < Harvest.NativeMapKeys.size()
+					&& Harvest.NativeMapKeys[Position.NativeKeys].KeyScope == Position.Scopes + 1) return Mutation();
 				++Parent.Cursor;
 				const auto* Type = !Map ? Parent.Type.ElementType.get()
 					: MapValue ? Parent.Type.ValueType.get() : Parent.Type.KeyType.get();

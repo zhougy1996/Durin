@@ -626,7 +626,7 @@ and finish dispatch before unloading their code; MainFrame has no import-family
 enum, descriptor table, or feature switch.
 
 The glTF and FBX forms declare one-time import and direct later imports to a new
-destination. FBX defaults to a combined mesh. With **Import Into Level** enabled,
+destination. The shared Mona window starts FBX in Durin coordinates with a combined mesh. With **Import Into Level** enabled,
 LevelEditor captures the editable level and the split mesh layout before submission.
 AssetForge reports each reachable mesh occurrence by stable output identity and
 world transform with sparse slot overrides. LevelEditor resolves referenced
@@ -671,8 +671,8 @@ resolved destinations/dispositions and source warnings. Selection changes use
 source geometry is not decoded again. Coordinate changes create another session.
 The host presentation polls progress, keeps cancellation ticking to completion,
 reports every imported/preserved/failed/unexecuted output, and offers Show asset after
-publication. Forms configure a managed task from the preview, submit it through
-`ImportAssetTasks`, and observe that same task. Ordinary file pickers do not offer
+publication. `FSceneImportPreview::ConfigureTask` prepares a task for
+`IAssetTools::ImportAssetAsync`. New packages remain unsaved for Save All. Ordinary file pickers do not offer
 glTF as a second user workflow.
 
 FBX and glTF dialogs share the pure `MakeAssetImportFeedback` projection from
@@ -694,7 +694,11 @@ inside that workflow. Reimport continues to query loaded-object capabilities.
 Create and Import invocation share Content Browser's asset-mutation admission
 policy.
 
-TextureEditor uses a native multi-select file picker for Texture2D. Its private
+TextureEditor uses a native multi-select file picker parented to the focused window
+for Texture2D. MainFrame and the Texture Editor share DurinEd's `SelectReimportFiles`.
+It presents the ordered requests from `FReimportManager::GetSourceFileDialogs`
+and returns only a complete selection. Callers recheck the target after picking.
+TextureEditor's private
 `FTextureFileImport` service owns a bounded batch queue, factory
 invocation and initial persistence independently from UI. One detached source
 is captured, decoded, and classified on a worker at a time. A prepared-source
@@ -720,8 +724,8 @@ CoreDObject package-only saves do not publish catalog metadata or editor notific
 After compilation: preparation and
 final publication run on the GameThread, while package/bulk staging and byte
 verification run on the shared file I/O pool. The presenter reports
-`Saving` and polls without waiting. Mutation pauses defer final publication;
-teardown drains and abandons the staged save before discarding the candidate.
+`Saving` and polls without waiting. Mutation pauses defer new submissions.
+Engine retains responsibility for saves already submitted.
 Failed writes leave dirty assets available to the
 [editor save commands](AssetTools.md#saving-and-feedback). The importer
 releases each asset after its initial save attempt.
@@ -752,9 +756,8 @@ set timing acceptance thresholds.
 The host presenter advances the queue even when the browser is hidden, subject
 to mutation admission. Cancellation skips queued files after the current item;
 failures continue to the next item. Batch completion coalesces browser presentation
-and reports counts and diagnostics through notifications. Teardown joins decoding,
-cancels/drains active compilation, and discards the unfinished package before
-releasing feature code. Ordinary package lifetime rules apply after a failed save.
+and reports counts and diagnostics through notifications. Teardown drops queued files, joins decoding and finishes compilation
+of committed textures without starting new saves. Ordinary package lifetime rules apply after a failed save.
 
 StaticMeshEditor owns one non-modal native import window. The
 [browser tick phase](ContentBrowser.md#panel-and-presenter-lifetime) processes
@@ -762,13 +765,12 @@ picker requests, cancellation and completion even with Editor Tools hidden.
 The scrollable form keeps the actions outside the scroll area. The window owns system pickers.
 Escape bubbles from nested controls to cancel an idle form. Closing a focused child returns focus through Mona's parent window policy. Compilation blocks dismissal and duplicate submissions. Copy message retains the full diagnostic. A failed save keeps the imported package, shows the error and allows Close. Recovery uses package saving to avoid importing again. Recheck the project and live mutation permission
 after picker return and before saving. Permission loss pauses publication while
-host retirement drains the operation without submitting a new save. The Scene dialog
-is owned by the Level Editor workspace and also draws through its registered host
-presenter, independently of the active workspace.
-Standalone dialogs
-configure a concrete factory and call `IAssetTools`; Scene calls its private
-multi-output transaction. Terminal diagnostics and post-save Content Browser
-refresh/reveal remain host presentation concerns.
+host retirement drains the operation without submitting a new save. FBX requires a live Level Editor
+toolkit. glTF can run independently. Both use the same
+[Mona form](../../../../Engine/Source/Editor/AssetForgeBuiltins/Private/SceneImportWindow.cpp)
+in AssetForgeBuiltins. The browser ticks the windows so preview, cancellation
+and publication can advance while Editor Tools is hidden. The host owns
+terminal diagnostics and browser refresh and reveal actions.
 
 `DurinEd` supplies shared path text state and input-row presentation through
 `FImportDialogPathModel`. Asset and directory models retain their separate

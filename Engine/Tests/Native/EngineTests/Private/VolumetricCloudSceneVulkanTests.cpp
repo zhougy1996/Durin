@@ -11,13 +11,8 @@ namespace Durin::Testing
 
 namespace Durin
 {
-	TEST(FVolumetricCloudSceneVulkanTests, GPUCullingMatchesDirectAttachmentsOffscreen)
-	{
-		QualifySceneRenderRoutes(false, true);
-	}
-
 	TEST(FVolumetricCloudSceneVulkanTests, EnabledCloudTraversesOffscreenAndPresentRoutes)
 	{
-		QualifySceneRenderRoutes(true, true);
+		QualifySceneRenderRoutes(ESceneRoute::Presentation);
 	}
 }

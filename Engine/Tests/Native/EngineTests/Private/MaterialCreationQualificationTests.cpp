@@ -83,7 +83,7 @@ namespace Durin
 				});
 				FlushRenderingCommands();
 			}
-			Testing::FScopedRenderingEnvironment Rendering{ERHIBackend::Vulkan};
+			Testing::FScopedRenderingEnvironment Rendering;
 			FRendererModule& Renderer = Rendering.GetRenderer();
 			std::unique_ptr<FSceneTestOwner> Scene;
 			std::unique_ptr<FStaticMeshRenderData> Mesh;

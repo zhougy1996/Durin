@@ -22,7 +22,7 @@ namespace Durin::VulkanRHI
 	class TVulkanRHITest : public testing::Test
 	{
 	protected:
-		static void SetUpTestSuite() { Environment.emplace(ERHIBackend::Vulkan, Mode); }
+		static void SetUpTestSuite() { Environment.emplace(Mode); }
 		static void TearDownTestSuite() { Environment.reset(); }
 
 	private:

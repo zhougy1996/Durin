@@ -24,7 +24,7 @@ namespace Durin::PropertyEditor
 		DURINED_API static auto Create(std::string Label, const DClass* Required, const FReferenceDisplay& Initial,
 			FAssign Assign, std::function<void()> Load, std::function<void(std::string)> Error,
 			TObjectKey<AActor> ContextActor = {}, std::function<bool()> IsCurrent = {},
-			FReferenceActions Actions = {}) -> std::shared_ptr<MObjectReference>;
+			FReferenceActions Actions = {}, FReferenceAssetFilter Filter = {}) -> std::shared_ptr<MObjectReference>;
 		DURINED_API auto Display(const FReferenceDisplay& State) -> void;
 		DURINED_API auto Refresh() -> void;
 
@@ -35,6 +35,7 @@ namespace Durin::PropertyEditor
 		auto OnDrop(const FMonaDragDropEvent& Event) -> bool override;
 		auto Execute(EReferenceAction Action) -> void;
 		FReferenceActions Actions;
+		FReferenceAssetFilter Filter;
 		FReferenceValue Current;
 		std::shared_ptr<MComboBox> Menu;
 		const DClass* Required = nullptr;

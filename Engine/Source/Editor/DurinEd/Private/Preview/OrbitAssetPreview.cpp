@@ -16,18 +16,20 @@ namespace Durin
 		constexpr double ZoomScale = 0.85;
 	}
 
-	auto FOrbitAssetPreviewController::FrameBounds(const FBox& Bounds) -> void
+	auto FOrbitAssetPreviewController::FrameBounds(const FBox& Bounds) -> bool
 	{
 		const FVector3 Extent = Bounds.GetExtent();
 		const double Radius = std::hypot(Extent.x, Extent.y, Extent.z);
-		if (!Bounds.bIsValid || !std::isfinite(Radius) || Radius <= 0.0) return;
+		const auto Center = Bounds.GetCenter();
+		if (!Bounds.bIsValid || !Math::IsFinite(Center) || !std::isfinite(Radius) || Radius <= 0.0) return false;
 		FramedBounds = Bounds;
-		Target = Bounds.GetCenter();
+		Target = Center;
 		Distance = std::clamp(Radius * 1.08
 			/ std::sin(Math::DegreesToRadians(FieldOfViewDegrees * 0.5)),
 			MinimumDistance, MaximumDistance);
 		YawDegrees = -45.0;
 		PitchDegrees = 25.0;
+		return true;
 	}
 
 	auto FOrbitAssetPreviewController::Orbit(float DeltaX, float DeltaY) -> void

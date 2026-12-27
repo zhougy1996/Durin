@@ -1,7 +1,9 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Containers/InlineAllocator.h"
 #include "MetalAutoreleasePool.h"
+#include "MetalBuffer.h"
 #include "MetalGPUTiming.h"
 #include "MetalDiagnostics.h"
 #include "MetalReadback.h"
@@ -16,13 +18,13 @@
 namespace Durin
 {
 	class FDynamicRHI;
-	class FMetalSharedBuffers;
-	struct FMetalUniformAllocation;
 	struct FMetalSubmissionOwners;
 	struct FMetalSubmissionState final : IRHICommandSubmission
 	{
 		explicit FMetalSubmissionState(NS::SharedPtr<MTL::CommandQueue> InQueue);
 		auto CreateCommandBuffer(const std::shared_ptr<void>& ReplayOwner = {}) const -> NS::SharedPtr<MTL::CommandBuffer>;
+		auto GetQueue() const -> MTL::CommandQueue* { return Queue.get(); }
+		void WaitForIdle();
 		void Submit(FBatches Batches) override;
 		void Complete(const FRHIGPUSyncPointRef& Producer, FMetalSubmissionOwners& Owners,
 			MTL::CommandBufferStatus Status, MTL::CommandBuffer* Completed = nullptr);
@@ -50,11 +52,6 @@ namespace Durin
 	struct FMetalSubmissionOwners
 	{
 		FMetalDiagnostics::FClock::time_point CommitTime;
-		struct FTimingSample
-		{
-			std::shared_ptr<FMetalTimingInterval> Interval;
-			bool bWholeBuffer = false;
-		};
 		struct FReadback
 		{
 			FMetalReadbackLease Staging;
@@ -65,33 +62,39 @@ namespace Durin
 		auto operator=(FMetalSubmissionOwners&&) -> FMetalSubmissionOwners& = default;
 		void Abandon();
 		void Retire(FMetalUploadPool& UploadPool, MTL::CommandBufferStatus Status, MTL::CommandBuffer* Completed);
-		std::vector<std::shared_ptr<void>> StorageOwners;
+		void RetainReplay(const std::shared_ptr<void>& Owner);
+
+	private:
+		TInlineArray<std::shared_ptr<void>, 1> ReplayOwners;
+
+	public:
 		// Replay owns stable handles. Staging and replaceable uniform versions
 		// have no stable owner in the recorded command list.
 		FMetalUploadPool::FBatch Uploads;
-		std::vector<std::shared_ptr<FMetalUniformAllocation>> Uniforms;
+		FMetalUniformAllocations Uniforms;
 		std::vector<FReadback> Readbacks;
-		std::vector<FTimingSample> TimingSamples;
+		std::vector<FMetalTimingSample> TimingSamples;
 		NS::SharedPtr<CA::MetalDrawable> Drawable;
 	};
 
 	struct FMetalPendingSubmission final
 	{
-		explicit FMetalPendingSubmission(const FMetalSubmissionState& State, std::shared_ptr<void> ReplayOwner = {})
+		explicit FMetalPendingSubmission(const FMetalSubmissionState& State, const std::shared_ptr<void>& ReplayOwner = {})
 			: Command(State.CreateCommandBuffer(ReplayOwner))
 		{
-			if (ReplayOwner) GetOwners().StorageOwners.push_back(std::move(ReplayOwner));
+			if (ReplayOwner) GetOwners().RetainReplay(ReplayOwner);
 		}
 		FMetalPendingSubmission(FMetalPendingSubmission&&) = default;
 		~FMetalPendingSubmission();
 		auto GetOwners() -> FMetalSubmissionOwners&;
-		void Abandon();
 		void CommitStandalone(const std::shared_ptr<FMetalSubmissionState>& State);
 		NS::SharedPtr<MTL::CommandBuffer> Command;
 		FRHIGPUSyncPointRef Producer;
 
 	private:
 		friend struct FMetalSubmissionState;
+		friend class FMetalPlatformCommandBatch;
+		void Abandon();
 		void Track(const std::shared_ptr<FMetalSubmissionState>& State);
 		void Commit();
 		std::shared_ptr<FMetalSubmissionOwners> Owners;

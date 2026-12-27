@@ -22,6 +22,9 @@
 #include "RDG/RDGParameterStruct.h"
 #include "VulkanAliasImageAllocator.h"
 #include "VulkanDevice.h"
+#include "VulkanContext.h"
+#include "VulkanQueue.h"
+#include "VulkanSubmission.h"
 #include "VulkanBuffer.h"
 #include "VulkanTexture.h"
 #include "VulkanTransition.h"
@@ -43,12 +46,11 @@ namespace Durin::VulkanRHI
 			auto SetUp() -> void override
 			{
 				ASSERT_TRUE(ValidationConfig.Set("on"));
-				Device.emplace(ResolveRHIExecutionMode(GetParam()), [] { RHIInit(ERHIInitializationMode::Headless); });
+				Device.emplace(ResolveRHIExecutionMode(GetParam()));
 				ASSERT_EQ(GetActiveRHIBackend(), ERHIBackend::Vulkan);
 			}
 
 		private:
-			Testing::FScopedEnvironmentVariable Backend{"DURIN_RHI_BACKEND", "vulkan"};
 			Testing::FScopedEnvironmentVariable Split{"DURIN_VULKAN_SPLIT_BARRIERS", "1"};
 			FScopedVulkanValidationTestConfig ValidationConfig;
 			std::optional<Testing::FScopedRHIEnvironment> Device;
@@ -117,6 +119,34 @@ namespace Durin::VulkanRHI
 		});
 	}
 
+	TEST_P(FVulkanQueueQualificationTests, DiscardReleasesOwnersBeforeCancelingAllPayloadSignals)
+	{
+		Testing::RunOnRHIRenderingThreadForTests([] {
+			GCommandListExecutor.ExecuteSynchronousOperation(false, [] {
+				auto& Context = FVulkanCommandListContext::FromContext(*GDynamicRHI->RHIGetDefaultContext());
+				auto& Queue = *Context.GetQueue();
+				const auto Primary = Queue.CreateSyncPoint();
+				const auto Logical = FRHIGPUSyncPoint::Create();
+				{
+					FVulkanPayload Payload(Queue, Primary);
+					ASSERT_TRUE(Payload.AddSyncPoint(Logical));
+					struct FOwner
+					{
+						FRHIGPUSyncPointRef Primary, Logical;
+						~FOwner()
+						{
+							EXPECT_EQ(Primary.GetState(), ERHIGPUSubmissionState::Pending);
+							EXPECT_EQ(Logical.GetState(), ERHIGPUSubmissionState::Pending);
+						}
+					};
+					Payload.RetainAllocation(std::make_shared<FOwner>(Primary, Logical));
+				}
+				EXPECT_EQ(Primary.GetState(), ERHIGPUSubmissionState::Canceled);
+				EXPECT_EQ(Logical.GetState(), ERHIGPUSubmissionState::Canceled);
+			});
+		});
+	}
+
 	TEST_P(FVulkanQueueQualificationTests, PackedVolumeUploadPreservesPitchedSlices)
 	{
 		Testing::RunOnRHIRenderingThreadForTests([] {
@@ -155,7 +185,7 @@ namespace Durin::VulkanRHI
 	TEST(FVulkanQueueCompletionTests, FenceOnlyReadbackWaitsForPublishedCompletion)
 	{
 		Testing::FScopedEnvironmentVariable Timeline("DURIN_VULKAN_TIMELINE_SEMAPHORES", "off");
-		Testing::FScopedRHIEnvironment Device(ERHIBackend::Vulkan, ERHIExecutionMode::Inline);
+		Testing::FScopedRHIEnvironment Device(ERHIExecutionMode::Inline);
 		CheckReadbackPublication();
 	}
 

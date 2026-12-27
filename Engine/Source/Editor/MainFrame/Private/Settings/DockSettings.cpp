@@ -159,7 +159,8 @@ namespace Durin::MainFrame
 	auto FDockSettings::Preview(const FEnvironment& Env, const FEdit& Edit) const -> std::optional<FLayout>
 	{
 		if (bProtected && Edit.Action != EAction::Reset) return {};
-		if (Profile.Scope == "Host" && Edit.Action == EAction::Split && !std::ranges::any_of(Layout.Areas,
+		const bool OpenFirst = Edit.Action == EAction::Float || (Profile.Scope == "Host" && Edit.Action == EAction::Split);
+		if (OpenFirst && std::ranges::none_of(Layout.Areas,
 			[&](const FArea& Area) { return Contains(Area.Root, Edit.Key); }))
 		{
 			auto Opened = Propose(Profile, Env, Layout, {EAction::Open, Edit.Key, Edit.Target});

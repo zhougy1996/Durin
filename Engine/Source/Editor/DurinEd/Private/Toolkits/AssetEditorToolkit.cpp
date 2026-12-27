@@ -11,7 +11,6 @@
 #include "DObject/ObjectLifecycle.h"
 #include "Editor/EditorEngine.h"
 #include "Misc/Time.h"
-#include "MonaImGui.h"
 #include "Transactions/Transactor.h"
 
 namespace Durin
@@ -28,8 +27,8 @@ namespace Durin
 		return [Weak = weak_from_this(), Version, Focus, Document = ActiveAsset] {
 			auto Self = Weak.lock();
 			auto* Owner = Self ? Self->GetAssetEditorSubsystem() : nullptr;
-			return Owner && Owner->GetActivationVersion() == Version && Owner->GetActiveAssetToolkit() == Self
-				&& Self->ActiveAsset == Document && Self->IsEditorOpen()
+			return Owner && Owner->GetActivationVersion() == Version && Self->IsActiveEditor()
+				&& Self->ActiveAsset == Document
 				&& (!FMonaApplication::IsInitialized() || FMonaApplication::Get().GetFocusVersion() == Focus);
 		};
 	}
@@ -142,8 +141,7 @@ namespace Durin
 			FToolkitManager::Get().CloseToolkit(*this);
 			return bClosed;
 		}
-		if (!AssetEditorSubsystem || !IsEditorOpen() || ActiveCloseReason
-			|| PendingClose) return false;
+		if (!AssetEditorSubsystem || !IsEditorOpen() || IsClosing()) return false;
 		const auto Lease = shared_from_this();
 		const TStrongObjectPtr<DObject> KeepAlive(OwningAssetEditor.Get());
 		bool Closed = false;
@@ -388,45 +386,6 @@ namespace Durin
 		if (!CloseWindowInternal(Reason, false) && !HasPendingWindowClose()) NotifyHostCloseAborted();
 	}
 
-	auto FAssetEditorToolkit::DrawClosePrompt(const FAssetEditorClosePrompt& Prompt) -> std::optional<EAssetEditorCloseResponse>
-	{
-		ImGui::TextWrapped("Save changes to \"%s\" before closing?", Prompt.Label.c_str());
-		if (!Prompt.Error.empty()) ImGui::TextWrapped("%s", Prompt.Error.c_str());
-		ImGui::Spacing();
-		const bool bSave = ImGui::Button("Save", ImVec2(100, 0));
-		ImGui::SameLine();
-		const bool bDiscard = ImGui::Button("Discard", ImVec2(100, 0));
-		if (bSave) return EAssetEditorCloseResponse::Save;
-		if (bDiscard) return EAssetEditorCloseResponse::Discard;
-		return std::nullopt;
-	}
-
-	auto FAssetEditorToolkit::DrawCloseConfirmation(std::shared_ptr<FAssetEditorToolkit> Toolkit,
-		const std::function<void()>& OnCancelled) -> void
-	{
-		constexpr auto Id = "Confirm Close Asset Editor###Durin.Editor.AssetCloseConfirmation";
-		const auto Request = Toolkit && Toolkit->PendingClose
-			&& Toolkit->PendingClose->Phase == EClosePhase::WaitingForResponse ? Toolkit->PendingClose : nullptr;
-		if (Request) ImGui::OpenPopup(Id);
-		else if (!ImGui::IsPopupOpen(Id)) return;
-		if (!ImGui::BeginPopupModal(Id, nullptr,
-			ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoSavedSettings))
-			return;
-
-		std::optional<EAssetEditorCloseResponse> Response;
-		if (Request)
-		{
-			Response = Toolkit->DrawClosePrompt(Request->Prompt);
-			ImGui::SameLine();
-			if (ImGui::Button("Cancel", ImVec2(100, 0))) Response = EAssetEditorCloseResponse::Cancel;
-		}
-		const bool bResolved = Response && Toolkit->ResolvePendingClose(Request->Prompt.RequestId, *Response);
-		if (!Request || (Response && (bResolved || !Toolkit->IsWaitingForCloseResponse(Request->Prompt.RequestId))))
-			ImGui::CloseCurrentPopup();
-		ImGui::EndPopup();
-		if (bResolved && Response == EAssetEditorCloseResponse::Cancel) OnCancelled();
-	}
-
 	auto FAssetEditorToolkit::ResolveAssetClose(FObjectKey& Key, EAssetEditorCloseResponse Response) -> ECloseResolution
 	{
 		auto* Existing = Key.ResolveObjectPtr();
@@ -546,6 +505,11 @@ namespace Durin
 	{
 		const auto* AssetEditorSubsystem = AssetEditors.Get();
 		return bInitialized && !bClosed && AssetEditorSubsystem && AssetEditorSubsystem->OwnsToolkit(*this);
+	}
+
+	auto FAssetEditorToolkit::IsActiveEditor() const -> bool
+	{
+		return IsEditorOpen() && GetAssetEditorSubsystem()->GetActiveAssetToolkit().get() == this;
 	}
 
 	auto FAssetEditorToolkit::GetLayoutProfileKey() const -> std::string

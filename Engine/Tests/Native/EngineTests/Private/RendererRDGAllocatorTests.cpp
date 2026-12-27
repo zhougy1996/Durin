@@ -29,7 +29,6 @@ namespace Durin::Tests
 			void RHIEndGPUSubmission(const FRHIGPUSyncPointRef& Signal) override
 			{
 				ASSERT_TRUE(Timeline.RegisterSyncPoint(Signal));
-				ASSERT_TRUE(Timeline.AssignTimelineValue(Signal));
 				ASSERT_TRUE(Timeline.MarkSubmitted(Signal));
 				Submitted.push_back(Signal);
 			}
@@ -350,7 +349,7 @@ namespace Durin::Tests
 
 			auto FailedRetirement = std::make_shared<FRDGAllocationRetirement>();
 			FRHIGPUQueueTimeline FailedQueue(FRHIQueueId{0});
-			const auto FailedSignal = FailedQueue.Reserve();
+			const auto FailedSignal = FailedQueue.CreateSyncPoint();
 			ASSERT_TRUE(FailedQueue.MarkSubmitted(FailedSignal));
 			FailedQueue.Fail();
 			ASSERT_EQ(FailedSignal.GetState(), ERHIGPUSubmissionState::Failed);
@@ -363,7 +362,7 @@ namespace Durin::Tests
 
 			auto CompleteRetirement = std::make_shared<FRDGAllocationRetirement>();
 			FRHIGPUQueueTimeline CompleteQueue(FRHIQueueId{1});
-			const auto CompleteSignal = CompleteQueue.Reserve();
+			const auto CompleteSignal = CompleteQueue.CreateSyncPoint();
 			ASSERT_TRUE(CompleteQueue.MarkSubmitted(CompleteSignal));
 			ASSERT_TRUE(CompleteQueue.ObserveCompleted(CompleteSignal));
 			FRDGBuilderTestAccessor::SetAllocationRetirementCompletion(

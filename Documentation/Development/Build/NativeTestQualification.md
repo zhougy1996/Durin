@@ -2,7 +2,7 @@
 
 Summary: Define GPU environment admission, quiet timing lanes, and Vulkan creation memory measurement policy for explicit native-test qualification.
 
-Last reviewed: 2026-12-17
+Last reviewed: 2026-12-27
 
 Use this document only for hardware, performance, scale, or memory qualification.
 Routine selection follows [Agent Testing Workflow](../../Agents/Testing.md);
@@ -12,9 +12,9 @@ owned by [Rendering Performance Baseline](RenderingPerformanceBaseline.md).
 
 ## GPU Qualification Environments
 
-On macOS, MoltenVK cannot access Metal services from the default Codex sandbox
-and reports `Metal is not available on this device`. Do not run a GPU test or a
-Metal probe in the sandbox merely to reproduce that expected failure. For
+On macOS, GPU qualification uses the native Metal device. The default Codex
+sandbox restricts Metal services. Do not run a GPU test or Metal probe in
+the sandbox merely to reproduce that restriction. For
 optional coverage, report GPU execution as unavailable under the
 [agent testing rules](../../Agents/Testing.md). When an
 explicit user request or acceptance gate requires GPU execution, request the
@@ -25,13 +25,15 @@ failure into a pass.
 
 ### Native Vulkan Event and Aliasing Qualification
 
-`VulkanQueueQualificationTests` is a headless, authored-shader qualification
-target. Run `./DevTool test VulkanQueueQualificationTests
---report`. The fixture enables `VulkanRHI.Validation`. Native-event cases require
+On Windows run `.\DevTool.bat test VulkanQueueQualificationTests --report`
+for headless Vulkan qualification with authored shaders. The fixture
+enables `VulkanRHI.Validation`. Native-event cases require
 synchronization2 and native events and fail on unsupported devices rather than
-counting full-barrier fallback as a pass. On MoltenVK, select
-`'*NativeAliasing*'` to run only the native aliasing cases; use
-`MetalSceneQualificationTests` for production-scene and full-barrier fallback.
+counting full-barrier fallback as a pass. For scene output and aliasing,
+run `SceneRenderQualificationTests` on the native device of each host.
+`ShaderDrawQualificationTests` checks exact hit-proxy IDs and distances,
+ImGui color and clipping, and Metal binary shader creation. Both targets
+run inline and threaded without a second device.
 
 To select an alternate ICD, supply a task-local `--environment-setup` script
 that sources the host SDK setup first and then sets `VK_DRIVER_FILES` and

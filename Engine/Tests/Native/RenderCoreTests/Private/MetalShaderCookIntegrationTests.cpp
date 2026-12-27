@@ -11,6 +11,6 @@ namespace Durin
 {
 	TEST(FMetalShaderCookIntegrationTests, ProducesAndLoadsCompleteGameLibraryWithoutProducer)
 	{
-		QualifyCompleteGameLibrary(true);
+		QualifyCompleteGameLibrary(EShaderTargetPlatform::MacOS);
 	}
 }

@@ -248,6 +248,9 @@ TEST_F(FEditorToolTests, StartKeepsTheShellAvailableOnProjectAdmissionFailure)
 	EXPECT_TRUE(Editor->Start());
 	EXPECT_EQ(EHostStartupState::Failed, Editor->GetStartupState());
 	EXPECT_EQ("project admission failed", Editor->GetStartupError());
+	Editor->Tick(0.125f, false);
+	EXPECT_EQ((std::vector<std::string>{"mainframe"}), Events);
+	EXPECT_FALSE(Editor->GetCapabilities().bRunTools);
 	EXPECT_EQ(0, MainFrame.WorkspaceCalls);
 }
 

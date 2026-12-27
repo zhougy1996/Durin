@@ -6,7 +6,7 @@ structural candidate rules.
 
 Modules: RHI, VulkanRHI, MetalRHI, ApplicationCore
 
-Last reviewed: 2026-12-27
+Last reviewed: 2026-12-28
 
 ## Public Capability Contract
 
@@ -114,12 +114,10 @@ layers into candidate-owned storage. Vulkan 1.1 is the required loader floor and
 activation, and one of these classes: required runtime, platform required,
 optional feature, optional diagnostic, or promoted core.
 
-The surface provider's required extension names and the backend portability
-policy are combined and deduplicated in stable input order before negotiation.
-Windowed startup requires a nonempty provider result. On Win64,
-`VK_KHR_surface` and `VK_KHR_win32_surface` are platform requirements. A
-portability-enumeration policy additionally requires
-`VK_KHR_portability_enumeration` and enables the matching instance-create flag.
+VulkanRHI requires `VK_KHR_surface` even for headless Win64 devices
+because it enables `VK_KHR_swapchain`. Windowed initialization additionally
+requires `VK_KHR_win32_surface`. VulkanRHI owns both requirements and
+checks them against the loader's advertised extensions.
 Properties2 is satisfied by the Vulkan 1.1 core and its extension name is not
 requested. Surface maintenance activates only with its complete optional
 dependency. Required absence fails before `vkCreateInstance`; optional absence
@@ -128,17 +126,6 @@ is logged once and startup continues.
 Vulkan diagnostics are off by default. Use the
 [application YAML setting](RHIDiagnosticsAndConformance.md#diagnostic-configuration-and-lifetime)
 to request them before instance creation.
-
-On macOS, the MoltenVK layer-settings extension and its instance feature chain
-are attached only when advertised. A non-portability ICD can therefore run the
-headless path without MoltenVK-specific settings. Durin selects discrete
-resource bindings and disables Fast Math in the MoltenVK instance settings.
-The on-demand mode still changes the order of the high and low origin
-subtractions during translation, changing WaterBodiesDemo coverage at large
-coordinates. This policy applies to all shaders compiled by that instance.
-The native Metal compiler has its own reassociation policy. Devices advertising
-`VK_KHR_portability_subset` must enable it; native non-portability devices do not
-inherit that device requirement from the host operating system.
 
 ## Device and Queue Publication
 
@@ -159,8 +146,7 @@ positive storage-buffer alignment/range and direct-dispatch group-count limits,
 and a nonempty queue family supporting graphics and compute. Windowed
 startup also requires platform presentation support. Windows checks
 [`vkGetPhysicalDeviceWin32PresentationSupportKHR`](https://docs.vulkan.org/refpages/latest/refpages/source/vkGetPhysicalDeviceWin32PresentationSupportKHR.html)
-before surface creation. On macOS the [Vulkan WSI Metal platform guarantee](https://docs.vulkan.org/spec/latest/chapters/VK_KHR_surface/wsi.html)
-covers every queue family, including the MoltenVK path. Headless startup
+before surface creation. Headless startup
 skips the platform query and makes no presentation claim. Both paths select
 the lowest eligible family. Rejected devices do not participate in ranking.
 
@@ -217,13 +203,15 @@ never published in the immutable `FRHICapabilities` snapshot.
 
 ## Startup Presentation Ownership
 
-`DURIN_RHI_BACKEND` selects `vulkan` or `metal` explicitly. The default is
-Metal on macOS and Vulkan elsewhere. Editor and Game attempt only the selected
-backend. To use Vulkan on macOS, set `DURIN_RHI_BACKEND=vulkan` before launch.
-An invalid value fails selection with a diagnostic. `GetActiveRHIBackend`
-reports the initialized production backend. Authored shader and material
-targets follow that identity. Cooked runtimes use the selected platform's
-shader library.
+RHI loads only MetalRHI on macOS and VulkanRHI on Win64. Leave
+`DURIN_RHI_BACKEND` unset for ordinary launches. An explicit request
+must match the host exactly (`metal` or `vulkan`, respectively). RHI
+rejects any other value before loading a backend module. Device startup
+failure is terminal. `GetActiveRHIBackend` reports the initialized device.
+
+ShaderBuild and Game startup use the host target identity for authored
+shaders and cooked libraries. Offline Cook requests carry their own target
+and do not select an RHI device.
 
 MetalRHI creates a native device and one physical queue on macOS 27+
 with Apple GPU Family 9+ without inspecting a window or layer.
@@ -307,9 +295,9 @@ native callbacks and flushes resulting RHI deferred deletions before releasing t
 queue/device. Pool drainage and CPU replay completion do not indicate GPU completion.
 
 `FGenericWindow::GetPresentationTarget` returns an immutable platform target.
-Both RHI initialization and viewport creation consume the same
-`FRHIPresentationTarget`; Launch and Mona forward it without extracting backend
-handles. The generic target exposes only native window identity. Its shared
+RHI initialization needs no window. Mona forwards the platform target to
+viewport creation without extracting backend handles. The generic target exposes
+only native window identity. Its shared
 ownership retains metadata, not the window; the platform must keep the native
 window alive through viewport use and RHI teardown.
 
@@ -320,8 +308,6 @@ header. ApplicationCore constructs it from its known `CAMetalLayer` allocation;
 untyped layer pointers cannot be passed directly to its constructor. MetalRHI
 checks the platform target type and acquires its own `NS::RetainPtr` reference.
 A missing or incompatible platform target is rejected before layer access.
-Native boundary casts remain the producer's responsibility. Vulkan uses the same
-presentation target's window identity to create its native surface.
 The platform owns the window. An invalid Metal target fails viewport creation
 without changing the active device or selecting another backend. MetalRHI has no Objective-C++ adapter or runtime
 Cocoa class check.
@@ -330,12 +316,12 @@ C++ wrappers. A missing drawable returns without committing presentation work;
 the next present attempt can recover. The MetalRHI module compiles entirely as C++.
 
 
-`RHIInit()` defaults to `ERHIInitializationMode::Windowed`. Vulkan obtains
-the provider extension list from ApplicationCore before creating its
-instance. It selects a device without a window. Explicit `Headless` startup
-skips provider discovery. Neither mode creates or retains a surface.
+`RHIInit()` defaults to `ERHIInitializationMode::Windowed`. On Windows
+this requires an active ApplicationCore lifecycle. Headless startup has
+no such requirement. Neither mode creates or retains a surface.
 
-Each Vulkan viewport creates its own surface. `ValidatePresentSupport` validates
+Each Vulkan viewport checks the registered HWND and creates its own
+Win32 surface on the RHI execution thread. `ValidatePresentSupport` validates
 the provisioned queue against the concrete surface before creating a
 swapchain. A rejected target fails that viewport without device reselection.
 The first viewport follows the same path as later windows.

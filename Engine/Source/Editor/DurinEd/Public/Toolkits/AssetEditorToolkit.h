@@ -76,8 +76,7 @@ namespace Durin
 		DURINED_API auto GetPendingClosePrompt() const -> std::optional<FAssetEditorClosePrompt>;
 		// Returns true when the response closes the asset or cancels its request.
 		DURINED_API auto ResolvePendingClose(uint64 RequestId, EAssetEditorCloseResponse Response) -> bool;
-		DURINED_API static auto DrawCloseConfirmation(std::shared_ptr<FAssetEditorToolkit> Toolkit,
-			const std::function<void()>& OnCancelled) -> void;
+		virtual auto GetClosePrimaryAction() const -> EAssetEditorCloseResponse { return EAssetEditorCloseResponse::Save; }
 		DURINED_API auto IsAssetDirty(const DObject& Asset) const -> bool;
 		DURINED_API auto CanSaveAsset(const DObject& Asset) const -> bool;
 		DURINED_API auto SaveAsset(DObject& Asset) -> bool;
@@ -86,6 +85,7 @@ namespace Durin
 		virtual auto GetLastOperationError() const -> std::string { return {}; }
 		auto IsReadOnly() const -> bool { return OpenMethod == EAssetOpenMethod::View || !CanEditAssets(); }
 		DURINED_API auto IsEditorOpen() const -> bool;
+		DURINED_API auto IsActiveEditor() const -> bool;
 		virtual auto GetNativeHandle() const -> void* { return nullptr; }
 		virtual auto UsesNativeWindow() const -> bool { return false; }
 		DURINED_API auto DrawToolkit(bool bActive) -> bool;
@@ -103,6 +103,7 @@ namespace Durin
 		auto Undo() -> bool { return ExecuteEditorCommand([&] { return OnUndo(); }); }
 		auto Redo() -> bool { return ExecuteEditorCommand([&] { return OnRedo(); }); }
 	protected:
+		auto IsClosing() const -> bool { return ActiveCloseReason.has_value() || PendingClose; }
 		// CloseWindow asks permission before ToolkitManager releases ownership.
 		DURINED_API virtual auto OnRequestClose(EAssetEditorCloseReason Reason) -> bool;
 		// Called once before the Toolkit releases its presentation attachment.
@@ -118,8 +119,6 @@ namespace Durin
 		// Check close admission and settle active edits before querying confirmation policy.
 		DURINED_API virtual auto OnRequestCloseAsset(DObject& Asset) -> bool;
 		virtual auto NeedsCloseConfirmation(const DObject&) const -> bool { return false; }
-		virtual auto GetClosePrimaryAction() const -> EAssetEditorCloseResponse { return EAssetEditorCloseResponse::Save; }
-		DURINED_API virtual auto DrawClosePrompt(const FAssetEditorClosePrompt& Prompt) -> std::optional<EAssetEditorCloseResponse>;
 		virtual auto ApplyBeforeClose(DObject&) -> bool { return false; }
 		// An Apply prompt discards the working copy through the normal close callback.
 		virtual auto PrepareToDiscardDraft(DObject&) -> bool { return false; }

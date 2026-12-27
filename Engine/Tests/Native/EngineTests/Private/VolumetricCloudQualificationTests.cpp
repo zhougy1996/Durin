@@ -277,7 +277,7 @@ namespace Durin
 	{
 		ASSERT_EQ(GDynamicRHI, nullptr);
 		FModuleManager::Get().LoadModule("RenderCore");
-		Durin::Testing::FScopedRenderingEnvironment Rendering(Durin::ERHIBackend::Vulkan);
+		Durin::Testing::FScopedRenderingEnvironment Rendering;
 		auto* Vulkan = Durin::GetDynamicRHI<VulkanRHI::IVulkanDynamicRHI>();
 		vk::PhysicalDeviceProperties DeviceProperties{};
 		EnqueueRenderCommand("QueryCloudQualificationDevice", [&](FRHICommandListImmediate&) {

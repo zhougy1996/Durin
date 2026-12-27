@@ -1,322 +1,203 @@
 #include "ProjectBrowser.h"
 
-#include "Dialogs/FileDialog.h"
-#include "EditorBranding.h"
-#include "Icons/FontAwesomeIcons.h"
 #include "Misc/Paths.h"
 #include "Project/Project.h"
-#include "MonaImGui.h"
+#include "ProjectDescriptor.h"
+#include "Widgets/MControls.h"
+#include "Widgets/MTableView.h"
 
 namespace Durin::MainFrame
 {
 	namespace
 	{
-		constexpr float ResponsiveWidth = 900.0f;
-		constexpr float BrandPanelMinimumWidth = 260.0f;
-		constexpr float BrandPanelMaximumWidth = 360.0f;
-		constexpr float CompactBrandHeight = 142.0f;
-		constexpr float ProjectRowHeight = 74.0f;
-		auto StatusLabel(ERecentProjectStatus Status) -> const char*
+		class MProjectList final : public MListView
 		{
-			switch (Status)
+		public:
+			using MListView::MListView;
+			std::function<void()> Activate;
+
+			auto OnInput(const FMonaInput& Event) -> FMonaReply override
 			{
-			case ERecentProjectStatus::Missing: return "Missing";
-			case ERecentProjectStatus::Invalid: return "Invalid";
-			default: return "";
+				if (Event.Key == EKey::Space || Event.GetAction() != EMonaAction::Accept) return MListView::OnInput(Event);
+				if (!Event.bRepeat) Activate();
+				return {true};
 			}
-		}
+		};
 
-		auto StatusIcon(ERecentProjectStatus Status) -> const char*
+		auto ProjectRow(const FRecentProjectInfo& Entry) -> std::shared_ptr<MWidget>
 		{
-			return Status == ERecentProjectStatus::Missing ? Icons::Warning : Icons::Error;
+			auto Row = std::make_shared<MTableRow>();
+			auto Text = std::make_shared<MVerticalBox>();
+			auto Title = std::make_shared<MHorizontalBox>();
+			Title->AddChild(std::make_shared<MEllipsisLabel>(Entry.Name), FMonaBoxSize::Fill());
+			if (Entry.Status != ERecentProjectStatus::Available)
+				Title->AddChild(std::make_shared<MLabel>(Entry.Status == ERecentProjectStatus::Missing ? "Missing" : "Invalid",
+					&FMonaStyles::Alert));
+			Text->AddChild(Title);
+			Text->AddChild(std::make_shared<MEllipsisLabel>(Entry.ProjectFile, &FMonaStyles::Status));
+			Row->SetToolTipText(Entry.Error.empty() ? Entry.ProjectFile : Entry.ProjectFile + "\n" + Entry.Error);
+			Row->SetContent(Text, {.Padding = {10, 4, 10, 4}, .Vertical = EMonaAlign::Center});
+			return Row;
 		}
-
-		auto StatusColor(ERecentProjectStatus Status) -> ImU32
-		{
-			return MonaImGui::GetThemeColorU32(Status == ERecentProjectStatus::Missing ? MonaImGui::EUIThemeColor::Warning : MonaImGui::EUIThemeColor::Error);
-		}
-	}
-
-	FProjectBrowser::FProjectBrowser()
-		: History(MakeDefaultProjectHistory())
-	{
-		const auto LoadResult = History.Load();
-		Error = LoadResult ? std::string{} : LoadResult.error().ToString();
-
 	}
 
 	auto FProjectBrowser::RecordCurrentProject() -> void
 	{
-		const FProjectInfo* Project = GetCurrentProject();
-		if (!Project) return;
-		std::string SaveError;
-		const auto RecordResult = History.Record(Project->Name, Project->ProjectFile);
-		SaveError = RecordResult ? std::string{} : RecordResult.error().ToString();
-		if (!RecordResult.has_value())
-		{
-			Error = std::move(SaveError);
-			DURIN_WARN("{}", Error);
-		}
-		SelectedProject = 0;
+		const auto* Project = GetCurrentProject();
+		if (!Project || !Project->bRecordInteractiveHistory) return;
+		auto History = MakeDefaultProjectHistory();
+		if (auto Loaded = History.Load(); !Loaded) DURIN_WARN("{}", Loaded.error().ToString());
+		else if (auto Saved = History.Record(Project->Name, Project->ProjectFile); !Saved)
+			DURIN_WARN("{}", Saved.error().ToString());
 	}
 
-	auto FProjectBrowser::Draw(
-		const FRHITexture* BrandTexture, bool bCanClose, const std::string& StartupError) -> void
+	auto FProjectBrowser::Create(bool CanReturn, std::string StartupError, FProjectHistory History)
+		-> std::shared_ptr<FProjectBrowser>
 	{
-		ImGuiViewport* Viewport = ImGui::GetMainViewport();
-		ImGui::SetNextWindowPos(Viewport->WorkPos);
-		ImGui::SetNextWindowSize(Viewport->WorkSize);
-		ImGui::SetNextWindowViewport(Viewport->ID);
-		ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.0f);
-		ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
-		ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
-		const ImGuiWindowFlags Flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoDocking |
-			ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoBringToFrontOnFocus;
-		if (!ImGui::Begin("###Durin.ProjectBrowser", nullptr, Flags))
-		{
-			ImGui::PopStyleVar(3);
-			ImGui::End();
-			return;
-		}
-		ImGui::PopStyleVar(3);
+		auto View = std::make_shared<FProjectBrowser>(std::move(History));
+		View->AllowClose = CanReturn;
+		const std::weak_ptr<FProjectBrowser> Weak = View;
+		auto Header = std::make_shared<MHorizontalBox>();
+		Header->AddChild(std::make_shared<MLabel>("Recent Projects", &FMonaStyles::Heading), FMonaBoxSize::Fill(),
+			{.Vertical = EMonaAlign::Center});
+		Header->AddChild(MButton::Create("Open Other Project...", [Weak] {
+			if (auto V = Weak.lock()) V->Queue(EAction::Browse);
+		}));
+		View->AddChild(Header, {}, {.Padding = {16, 16, 16, 8}});
+		if (!StartupError.empty())
+			View->AddChild(std::make_shared<MWrappedLabel>(StartupError, &FMonaStyles::Alert), {}, {.Padding = {16, 0, 16, 8}});
 
-		const ImVec2 Available = ImGui::GetContentRegionAvail();
-		const bool bCompact = Available.x < MonaImGui::ScaleUI(ResponsiveWidth);
-		const ImVec4 BrandBackground = ImGui::GetStyleColorVec4(ImGuiCol_MenuBarBg);
-		ImGui::PushStyleColor(ImGuiCol_ChildBg, BrandBackground);
-		if (bCompact)
-		{
-			if (ImGui::BeginChild("ProjectBrowserBrand", ImVec2(Available.x, MonaImGui::ScaleUI(CompactBrandHeight)))) DrawBrandPanel(true, BrandTexture);
-			ImGui::EndChild();
-			ImGui::PopStyleColor();
-			if (ImGui::BeginChild("ProjectBrowserContent", ImVec2(Available.x, 0.0f))) DrawProjectContent(bCanClose, StartupError);
-			ImGui::EndChild();
-		}
-		else
-		{
-			const float BrandWidth = std::clamp(Available.x * 0.30f, MonaImGui::ScaleUI(BrandPanelMinimumWidth), MonaImGui::ScaleUI(BrandPanelMaximumWidth));
-			if (ImGui::BeginChild("ProjectBrowserBrand", ImVec2(BrandWidth, Available.y))) DrawBrandPanel(false, BrandTexture);
-			ImGui::EndChild();
-			ImGui::PopStyleColor();
-			ImGui::SameLine(0.0f, 0.0f);
-			if (ImGui::BeginChild("ProjectBrowserContent", ImVec2(0.0f, Available.y))) DrawProjectContent(bCanClose, StartupError);
-			ImGui::EndChild();
-		}
-
-		ImGui::End();
-	}
-
-	auto FProjectBrowser::DrawBrandPanel(bool bCompact, const FRHITexture* BrandTexture) -> void
-	{
-		const float Padding = MonaImGui::ScaleUI(bCompact ? 24.0f : 36.0f);
-		const ImVec2 Origin = ImGui::GetWindowPos();
-		const ImVec2 Size = ImGui::GetWindowSize();
-		ImDrawList* DrawList = ImGui::GetWindowDrawList();
-		const float MarkSize = MonaImGui::ScaleUI(bCompact ? 34.0f : 46.0f);
-		const ImVec2 MarkMin = Origin + ImVec2(Padding, Padding);
-		DrawEditorBrandMark(DrawList, BrandTexture, MarkMin, MarkSize);
-
-		ImGui::SetCursorPos(ImVec2(Padding + MarkSize + MonaImGui::ScaleUI(14.0f), Padding + MonaImGui::ScaleUI(2.0f)));
-		ImGui::PushFont(nullptr, bCompact ? 22.0f : 26.0f);
-		ImGui::TextUnformatted("DURIN");
-		ImGui::PopFont();
-		ImGui::SetCursorPosX(Padding + MarkSize + MonaImGui::ScaleUI(14.0f));
-		ImGui::TextDisabled("ENGINE");
-
-		if (bCompact)
-		{
-			ImGui::SetCursorPos(ImVec2(Padding, Padding + MarkSize + MonaImGui::ScaleUI(16.0f)));
-			ImGui::TextDisabled("Build worlds. Shape experiences.");
-			return;
-		}
-
-		ImGui::SetCursorPos(ImVec2(Padding, Padding + MarkSize + MonaImGui::ScaleUI(76.0f)));
-		ImGui::PushFont(nullptr, 22.0f);
-		ImGui::TextUnformatted("Build worlds.");
-		ImGui::SetCursorPosX(Padding);
-		ImGui::TextUnformatted("Shape experiences.");
-		ImGui::PopFont();
-		ImGui::SetCursorPos(ImVec2(Padding, Size.y - Padding - MonaImGui::ScaleUI(34.0f)));
-		ImGui::TextDisabled("DURIN PROJECT BROWSER");
-	}
-
-	auto FProjectBrowser::DrawProjectContent(bool bCanClose, const std::string& StartupError) -> void
-	{
-		const float Padding = MonaImGui::ScaleUI(32.0f);
-		const float ButtonWidth = MonaImGui::ScaleUI(168.0f);
-		ImGui::SetCursorPos(ImVec2(Padding, Padding));
-		ImGui::PushFont(nullptr, 26.0f);
-		ImGui::TextUnformatted("Recent Projects");
-		ImGui::PopFont();
-
-		ImGui::SetCursorPosX(Padding);
-		ImGui::TextDisabled("Select a Durin project to continue.");
-		ImGui::SetCursorPosX(Padding);
-		if (ImGui::Button("Open Other Project...", ImVec2(ButtonWidth, 0.0f))) BrowseForProject();
-		if (bCanClose && Close)
-		{
-			ImGui::SameLine();
-			if (ImGui::Button("Back to Current Project", ImVec2(ButtonWidth, 0.0f))) Close();
-		}
-		ImGui::SetCursorPosX(Padding);
-		ImGui::Dummy(ImVec2(0.0f, MonaImGui::ScaleUI(12.0f)));
-		ImGui::SetCursorPosX(Padding);
-		ImGui::Separator();
-		ImGui::SetCursorPosX(Padding);
-		ImGui::Dummy(ImVec2(0.0f, MonaImGui::ScaleUI(10.0f)));
-		ImGui::SetCursorPosX(Padding);
-		ImGui::TextDisabled("Double-click a project or press Enter to open it.");
-		ImGui::SetCursorPosX(Padding);
-		ImGui::Dummy(ImVec2(0.0f, MonaImGui::ScaleUI(6.0f)));
-
-		const bool bHasError = !Error.empty() || !StartupError.empty();
-		const bool bHasDistinctErrors = !Error.empty() && !StartupError.empty() && Error != StartupError;
-		const float ErrorHeight = !bHasError ? 0.0f : MonaImGui::ScaleUI(bHasDistinctErrors ? 100.0f : 60.0f);
-		ImGui::SetCursorPosX(Padding);
-		DrawRecentProjects(std::max(0.0f, ImGui::GetContentRegionAvail().y - ErrorHeight));
-		if (bHasError)
-		{
-			ImGui::SetCursorPosX(Padding);
-			ImGui::PushStyleColor(ImGuiCol_ChildBg, ImGui::GetStyleColorVec4(ImGuiCol_FrameBg));
-			if (ImGui::BeginChild("ProjectBrowserError", ImVec2(-Padding, ErrorHeight), ImGuiChildFlags_Borders))
+		auto List = std::make_shared<MProjectList>(56.f, FMonaListItemsSource::Create({}),
+			[Weak](FMonaListItemId Id, std::shared_ptr<MWidget>) -> std::shared_ptr<MWidget> {
+				auto V = Weak.lock();
+				if (!V || !Id.Value || Id.Value > V->History.GetEntries().size()) return {};
+				return ProjectRow(V->History.GetEntries()[Id.Value - 1]);
+			});
+		View->List = List;
+		List->SetSelectionMode(EMonaSelectionMode::Single);
+		List->SetOnSelectionChanged([Weak](const FMonaListSelectionModel& Selection, EMonaSelectInfo) {
+			if (auto V = Weak.lock()) V->Select(Selection.GetSelectorItem().value_or(FMonaListItemId{}));
+		});
+		List->Activate = [Weak] {
+			if (auto V = Weak.lock(); V && V->Open->IsEnabled()) V->Queue(EAction::Open);
+		};
+		List->SetOnMouseButtonDoubleClick([Weak](FMonaListItemId Item) {
+			if (auto V = Weak.lock())
 			{
-				ImGui::PushStyleColor(ImGuiCol_Text, MonaImGui::GetThemeColor(MonaImGui::EUIThemeColor::Error));
-				if (!StartupError.empty()) ImGui::TextWrapped("%s  %s", Icons::Error, StartupError.c_str());
-				if (!Error.empty() && Error != StartupError) ImGui::TextWrapped("%s  %s", Icons::Error, Error.c_str());
-				ImGui::PopStyleColor();
+				V->Select(Item);
+				if (V->Open->IsEnabled()) V->Queue(EAction::Open);
 			}
-			ImGui::EndChild();
-			ImGui::PopStyleColor();
-		}
+		});
+		View->Empty = std::make_shared<MLabel>("No recent projects. Open a .dproject file to get started.");
+		View->AddChild(View->Empty, {}, {.Padding = {16, 12, 16, 0}});
+		View->AddChild(MTableView::Create(List), FMonaBoxSize::Fill(), {.Padding = {16, 0, 16, 0}});
+		View->Message = std::make_shared<MEllipsisLabel>("");
+		View->AddChild(View->Message, {}, {.Padding = {16, 6, 16, 6}});
+		auto Actions = std::make_shared<MHorizontalBox>();
+		View->Remove = MButton::Create("Remove from Recent", [Weak] {
+			if (auto V = Weak.lock()) V->Queue(EAction::Remove);
+		});
+		View->Remove->SetToolTipText("Remove only the history entry. Keep the project files.");
+		Actions->AddChild(View->Remove);
+		Actions->AddChild(std::make_shared<MLabel>(""), FMonaBoxSize::Fill());
+		if (CanReturn)
+			Actions->AddChild(MButton::Create("Back to Current Project", [Weak] {
+				if (auto V = Weak.lock()) V->Closing = true;
+			}), {}, {.Padding = {0, 0, 8, 0}});
+		View->Open = MButton::Create("Open", List->Activate);
+		View->Open->SetStyleRole(&FMonaStyles::Primary);
+		Actions->AddChild(View->Open);
+		View->AddChild(Actions, {}, {.Padding = {16, 0, 16, 16}});
+		View->Load();
+		return View;
 	}
 
-	auto FProjectBrowser::DrawRecentProjects(float Height) -> void
+	auto FProjectBrowser::OnInput(const FMonaInput& Event) -> FMonaReply
 	{
-		const float RightPadding = MonaImGui::ScaleUI(32.0f);
-		if (!ImGui::BeginChild("RecentProjectList", ImVec2(-RightPadding, Height), ImGuiChildFlags_None))
-		{
-			ImGui::EndChild();
-			return;
-		}
+		if (!AllowClose || Event.GetAction() != EMonaAction::Back) return {};
+		Closing = true;
+		return {true};
+	}
 
+	auto FProjectBrowser::SetError(std::string Text) -> void
+	{
+		Message->SetToolTipText(Text);
+		Message->SetText(std::move(Text));
+	}
+
+	auto FProjectBrowser::Select(FMonaListItemId Item) -> void
+	{
 		const auto& Entries = History.GetEntries();
-		if (Entries.empty())
-		{
-			const float EmptyWidth = MonaImGui::ScaleUI(260.0f);
-			ImGui::SetCursorPos(ImVec2(std::max(0.0f, (ImGui::GetWindowWidth() - EmptyWidth) * 0.5f), std::max(0.0f, Height * 0.30f)));
-			ImGui::BeginGroup();
-			ImGui::PushFont(nullptr, 20.0f);
-			ImGui::TextUnformatted("No recent projects");
-			ImGui::PopFont();
-			ImGui::TextDisabled("Open a .dproject file to get started.");
-			if (ImGui::Button("Open Project...", ImVec2(EmptyWidth, 0.0f))) BrowseForProject();
-			ImGui::EndGroup();
-			ImGui::EndChild();
-			return;
-		}
+		const auto* Entry = Item.Value && Item.Value <= Entries.size() ? &Entries[Item.Value - 1] : nullptr;
+		Selection = Entry ? Entry->ProjectFile : "";
+		Remove->SetEnabled(Entry != nullptr);
+		Open->SetEnabled(Entry && Entry->Status == ERecentProjectStatus::Available);
+		SetError(Entry && !Entry->Error.empty() ? Entry->Error : "Double-click a project or press Enter to open it.");
+	}
 
-		std::optional<std::string> ProjectToRemove;
-		std::optional<std::string> ProjectToOpen;
-		for (size_t Index = 0; Index < Entries.size(); ++Index)
+	auto FProjectBrowser::Load(std::string Selected) -> void
+	{
+		auto Loaded = History.Load();
+		const auto& Entries = History.GetEntries();
+		std::vector<FMonaListItemId> Items;
+		FMonaListItemId Target;
+		for (const auto& Entry : Entries)
 		{
-			if (DrawProjectRow(Index, Entries[Index])) ProjectToRemove = Entries[Index].ProjectFile;
-			if (SelectedProject == static_cast<int32>(Index) && Entries[Index].Status == ERecentProjectStatus::Available &&
-				ImGui::IsWindowFocused(ImGuiFocusedFlags_ChildWindows) && ImGui::IsKeyPressed(ImGuiKey_Enter))
-				ProjectToOpen = Entries[Index].ProjectFile;
-			ImGui::Dummy(ImVec2(0.0f, MonaImGui::ScaleUI(5.0f)));
+			Items.push_back({Items.size() + 1});
+			if (Entry.ProjectFile == Selected) Target = Items.back();
 		}
+		Empty->SetCollapsed(!Entries.empty());
+		List->ClearSelection();
+		List->RefreshItems(FMonaListItemsSource::Create(Items));
+		List->RebuildList();
+		if (!Target.Value && !Items.empty()) Target = Items.front();
+		if (Target.Value) List->SetSelection(Target);
+		Select(Target);
+		if (!Loaded) SetError(Loaded.error().ToString());
+	}
 
-		if (ProjectToRemove)
+	auto FProjectBrowser::Queue(EAction Action) -> void
+	{
+		Pending = Action;
+		PendingPath = Selection;
+	}
+
+	auto FProjectBrowser::Tick(void* Parent, const std::function<decltype(OpenFileDialog)>& Picker) -> std::optional<std::string>
+	{
+		if (Closing || Pending == EAction::None) return {};
+		const auto Action = std::exchange(Pending, EAction::None);
+		auto Path = std::exchange(PendingPath, {});
+		if (Action == EAction::Remove)
 		{
-			std::string RemoveError;
-			const auto RemoveResult = History.Remove(*ProjectToRemove);
-			RemoveError = RemoveResult ? std::string{} : RemoveResult.error().ToString();
-			if (!RemoveResult.has_value()) Error = std::move(RemoveError);
-			else
+			// Another editor may have updated the shared history since this window opened.
+			auto Current = History;
+			if (auto Loaded = Current.Load(); !Loaded)
 			{
-				Error.clear();
-				SelectedProject = std::min<int32>(SelectedProject, static_cast<int32>(History.GetEntries().size()) - 1);
+				SetError(Loaded.error().ToString());
+				return {};
 			}
+			const auto Removed = Current.Remove(Path);
+			Load();
+			if (!Removed) SetError(Removed.error().ToString());
+			return {};
 		}
-		else if (ProjectToOpen) OpenProjectFile(*ProjectToOpen);
-		ImGui::EndChild();
-	}
-
-	auto FProjectBrowser::DrawProjectRow(size_t Index, const FRecentProjectInfo& Project) -> bool
-	{
-		ImGui::PushID(static_cast<int>(Index));
-		const float RowHeight = MonaImGui::ScaleUI(ProjectRowHeight);
-		const bool bSelected = SelectedProject == static_cast<int32>(Index);
-		const ImVec2 RowStart = ImGui::GetCursorScreenPos();
-		const bool bPressed = ImGui::Selectable("##Project", bSelected, ImGuiSelectableFlags_AllowDoubleClick, ImVec2(0.0f, RowHeight));
-		const bool bHovered = ImGui::IsItemHovered();
-		const ImVec2 RowEnd = ImGui::GetItemRectMax();
-		if (bPressed)
+		if (Action == EAction::Browse)
 		{
-			SelectedProject = static_cast<int32>(Index);
-			if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && Project.Status == ERecentProjectStatus::Available)
-				OpenProjectFile(Project.ProjectFile);
+			FFileDialogRequest Request;
+			Request.ParentWindowHandle = Parent;
+			Request.Title = "Open a Durin Project";
+			Request.Filters = {{"Durin Project", "*.dproject"}};
+			Request.InitialDirectory = FPaths::RootDir();
+			const auto Result = Picker(Request);
+			if (Result.Status == EFileDialogStatus::Error) SetError(Result.ErrorMessage);
+			if (Result.Status != EFileDialogStatus::Selected) return {};
+			Path = Result.FilePath;
 		}
-
-		ImDrawList* DrawList = ImGui::GetWindowDrawList();
-		const float Left = MonaImGui::ScaleUI(18.0f);
-		const float IconWidth = MonaImGui::ScaleUI(34.0f);
-		const ImU32 TextColor = ImGui::GetColorU32(ImGuiCol_Text);
-		const ImU32 DisabledColor = ImGui::GetColorU32(ImGuiCol_TextDisabled);
-		const ImVec4 ClipRect(RowStart.x, RowStart.y, RowEnd.x - MonaImGui::ScaleUI(42.0f), RowEnd.y);
-		DrawList->AddText(ImGui::GetFont(), ImGui::GetFontSize(), RowStart + ImVec2(Left, MonaImGui::ScaleUI(17.0f)),
-			MonaImGui::GetThemeColorU32(MonaImGui::EUIThemeColor::SelectionPrimary), Icons::FolderOpen);
-		DrawList->AddText(ImGui::GetFont(), ImGui::GetFontSize(), RowStart + ImVec2(Left + IconWidth, MonaImGui::ScaleUI(12.0f)),
-			TextColor, Project.Name.c_str(), nullptr, 0.0f, &ClipRect);
-		DrawList->AddText(ImGui::GetFont(), ImGui::GetFontSize(), RowStart + ImVec2(Left + IconWidth, MonaImGui::ScaleUI(40.0f)),
-			DisabledColor, Project.ProjectFile.c_str(), nullptr, 0.0f, &ClipRect);
-
-		if (Project.Status != ERecentProjectStatus::Available)
-		{
-			const std::string Label = std::format("{}  {}", StatusIcon(Project.Status), StatusLabel(Project.Status));
-			const ImVec2 LabelSize = ImGui::CalcTextSize(Label.c_str());
-			DrawList->AddText(RowStart + ImVec2(std::max(Left, RowEnd.x - RowStart.x - LabelSize.x - MonaImGui::ScaleUI(52.0f)), MonaImGui::ScaleUI(12.0f)),
-				StatusColor(Project.Status), Label.c_str());
-			if (bHovered && !Project.Error.empty()) ImGui::SetTooltip("%s", Project.Error.c_str());
-		}
-		else if (bHovered && ImGui::CalcTextSize(Project.ProjectFile.c_str()).x > ClipRect.z - RowStart.x - Left - IconWidth)
-			ImGui::SetTooltip("%s", Project.ProjectFile.c_str());
-
-		bool bRemove = false;
-		const ImVec2 NextCursor = ImGui::GetCursorScreenPos();
-		if (bHovered || bSelected)
-		{
-			const float Extent = MonaImGui::ScaleUI(28.0f);
-			ImGui::SetCursorScreenPos(ImVec2(RowEnd.x - Extent - MonaImGui::ScaleUI(8.0f), RowStart.y + (RowHeight - Extent) * 0.5f));
-			if (ImGui::Button(Icons::Close, ImVec2(Extent, Extent))) bRemove = true;
-			if (ImGui::IsItemHovered()) ImGui::SetTooltip("Remove from recent projects");
-			ImGui::SetCursorScreenPos(NextCursor);
-		}
-		ImGui::PopID();
-		return bRemove;
-	}
-
-	auto FProjectBrowser::OpenProjectFile(std::string_view ProjectFile) -> void
-	{
-		if (!OpenProject) return;
-		std::string OpenError;
-		if (!OpenProject(ProjectFile, OpenError))
-		{
-			Error = std::move(OpenError);
-			return;
-		}
-		Error.clear();
-	}
-
-	auto FProjectBrowser::BrowseForProject() -> void
-	{
-		FFileDialogRequest Request;
-		Request.ParentWindowHandle = ImGui::GetMainViewport()->PlatformHandleRaw;
-		Request.Title = "Open a Durin Project";
-		Request.Filters = {{"Durin Project", "*.dproject"}};
-		Request.InitialDirectory = FPaths::RootDir();
-		const FFileDialogResult Result = OpenFileDialog(Request);
-		if (Result.Status == EFileDialogStatus::Selected) OpenProjectFile(Result.FilePath);
-		else if (Result.Status == EFileDialogStatus::Error) Error = Result.ErrorMessage;
+		if (Path.empty()) return {};
+		std::string Error;
+		if (FProjectDescriptor{}.Load(Path, Error)) return NormalizeProjectFile(Path);
+		Load(Path);
+		SetError(std::move(Error));
+		return {};
 	}
 }

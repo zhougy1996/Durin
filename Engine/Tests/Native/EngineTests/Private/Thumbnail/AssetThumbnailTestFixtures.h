@@ -38,6 +38,7 @@
 #include "NativeTestSupport.h"
 #include "StaticMesh/StaticMesh.h"
 #include "StaticMesh/StaticMeshBuild.h"
+#include "Thumbnail/ThumbnailDrawContext.h"
 #include "Thumbnail/ThumbnailPreviewScene.h"
 #include "Thumbnail/ThumbnailRenderTarget.h"
 #include "RenderingThread.h"
@@ -243,9 +244,10 @@ namespace Durin::Tests
 
 		auto PollCapture() -> std::expected<std::optional<FByteBuffer>, std::string>
 		{
-			if (bWaitingForPrimitive)
+			if (bWaitingForScene)
 			{
 				if (auto Submitted = SubmitViewFamily(); !Submitted) return std::unexpected(Submitted.error());
+				if (bWaitingForScene) return std::nullopt;
 			}
 			return Result.PollCapture();
 		}
@@ -258,7 +260,7 @@ namespace Durin::Tests
 
 		auto Reset() -> void
 		{
-			bWaitingForPrimitive = false;
+			bWaitingForScene = false;
 			ResetActor();
 			Result = {};
 			View = MakeView(Contract);
@@ -290,14 +292,16 @@ namespace Durin::Tests
 				.ClearAlpha = Contract.bOutputOpaque ? 1.0f : Contract.BackgroundAlpha};
 		}
 
-		bool bWaitingForPrimitive = false;
+		bool bWaitingForScene = false;
 		auto SubmitViewFamily() -> std::expected<void, std::string>
 		{
 			if (auto* Primitive = Actor ? Actor->FindComponentByClass<DStaticMeshComponent>() : nullptr)
 			{
-				Scene.GetWorld()->SendAllEndOfFrameUpdates();
-				bWaitingForPrimitive = !Primitive->HasSceneProxy();
-				if (bWaitingForPrimitive) return {};
+				FThumbnailDrawContext Context(Primitive);
+				auto Ready = Scene.PreparePrimitive(*Primitive, Context);
+				if (!Ready) return std::unexpected(Ready.error());
+				bWaitingForScene = !*Ready;
+				if (bWaitingForScene) return {};
 			}
 			auto Submitted = Pool.SubmitViewFamily(Scene, View);
 			if (!Submitted) return std::unexpected(Submitted.error());

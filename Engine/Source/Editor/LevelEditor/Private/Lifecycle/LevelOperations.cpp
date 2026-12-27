@@ -10,7 +10,6 @@
 #include "FileHelpers.h"
 #include "Panels/SceneViewportPanel.h"
 #include "Panels/MonaDetails.h"
-#include "Project/Project.h"
 #include "Settings/LevelEditorWorkspaceSettings.h"
 #include "Transactions/Transactor.h"
 #include "Viewport/CombinedTransformGizmo.h"
@@ -18,25 +17,13 @@
 
 namespace Durin::LevelEditor
 {
-	auto FLevelEditorToolkit::RequestOpenProject(std::string ProjectFile) -> void
-	{
-		if (!Context) return;
-		const auto* Editor = EditorOwner.Get();
-		if (!Editor || !Editor->GetCapabilities().bRunTools || PendingLevelRequest)
-		{
-			SetError("A level transition is already in progress.");
-			return;
-		}
-		BeginTransition(ELevelOperation::OpenProject, std::move(ProjectFile));
-	}
-
 	auto FLevelEditorToolkit::RequestOpenLevel(const FSoftObjectPath& Path) -> EAssetCommandResult
 	{
 		if (!IsEditorOpen() || !Context) return EAssetCommandResult::Unhandled;
 		if (const auto* Current = GetCurrentLevelAsset(); Current && Current->GetObjectPath() == Path.ToString())
 			return EAssetCommandResult::Handled;
 		const auto* Editor = EditorOwner.Get();
-		if (!Editor || !Editor->GetCapabilities().bRunTools || PendingLevelRequest) return EAssetCommandResult::Unhandled;
+		if (!Editor || !Editor->GetCapabilities().bRunTools || HasPendingOperation()) return EAssetCommandResult::Unhandled;
 		if (Editor->IsPlaying())
 		{
 			SetError("Stop Play in Editor before opening a level.");
@@ -59,7 +46,7 @@ namespace Durin::LevelEditor
 
 	auto FLevelEditorToolkit::RequestCloseLevel() -> EAssetCommandResult
 	{
-		if (!IsEditorOpen() || PendingLevelRequest || !RequestDeactivate() || !CanEditCurrentLevel())
+		if (!IsEditorOpen() || HasPendingOperation() || !RequestDeactivate() || !CanEditCurrentLevel())
 			return EAssetCommandResult::Unhandled;
 		BeginTransition(ELevelOperation::CloseLevel);
 		return EAssetCommandResult::Handled;
@@ -83,22 +70,19 @@ namespace Durin::LevelEditor
 		auto& Request = *PendingLevelRequest;
 		std::string Message;
 		if (Request.Operation == ELevelOperation::OpenLevel) Message = "Save changes before opening " + Request.TargetPath + "?";
-		else if (Request.Operation == ELevelOperation::CloseLevel) Message = "Save changes before closing the current level?";
-		else Message = "Save changes before opening the project?";
+		else Message = "Save changes before closing the current level?";
 		if (IsCurrentLevelDirty())
 		{
 			const auto* Current = GetCurrentLevelAsset();
 			Message += Current ? "\n" + Current->GetPackage()->GetPackagePath() : "\nUntitled";
 		}
 		for (const auto& Map : Request.OtherDirtyMaps) Message += "\n" + Map.Get()->GetPackagePath();
-		SaveDialogs.PrepareUnsavedPrompt(std::move(Message));
-		Request.Phase = ELevelRequestPhase::ConfirmUnsaved;
+		Request.Dialog = FLevelSaveDialog::Create(std::move(Message));
 	}
 
 	auto FLevelEditorToolkit::EnterSaveAs() -> void
 	{
-		SaveDialogs.ResetSaveAsForm();
-		PendingLevelRequest->Phase = ELevelRequestPhase::EnterSavePath;
+		PendingLevelRequest->Dialog = FLevelSaveDialog::Create();
 	}
 
 	auto FLevelEditorToolkit::GetOtherDirtyMaps(ELevelOperation Operation) const -> std::vector<TWeakObjectPtr<DPackage>>
@@ -127,11 +111,6 @@ namespace Durin::LevelEditor
 		return bNeedsConfirmation;
 	}
 
-	auto FLevelEditorToolkit::IsAwaiting(ELevelRequestPhase Phase) const -> bool
-	{
-		return PendingLevelRequest && PendingLevelRequest->Phase == Phase;
-	}
-
 	auto FLevelEditorToolkit::CloseCurrentLevel() -> bool
 	{
 		auto* Editor = EditorOwner.Get();
@@ -143,41 +122,50 @@ namespace Durin::LevelEditor
 
 	auto FLevelEditorToolkit::RequestSaveAs() -> EAssetCommandResult
 	{
-		if (!IsEditorOpen() || PendingLevelRequest || !CanEditCurrentLevel()) return EAssetCommandResult::Unhandled;
+		if (!IsEditorOpen() || HasPendingOperation() || !RequestDeactivate() || !CanEditCurrentLevel()) return EAssetCommandResult::Unhandled;
 		PendingLevelRequest = FPendingLevelRequest{.Operation = ELevelOperation::SaveAs,
 			.SourceLevel = FObjectKey(GetEditorLevel())};
 		EnterSaveAs();
 		return EAssetCommandResult::Handled;
 	}
 
-	auto FLevelEditorToolkit::DrawSaveDialogs() -> void
+	auto FLevelEditorToolkit::UpdateSaveDialog() -> void
 	{
-		SaveDialogs.DrawUnsaved(IsAwaiting(ELevelRequestPhase::ConfirmUnsaved),
-			[this](EUnsavedLevelDialogDecision Decision) {
-				ResolveUnsavedLevel(Decision);
-				return !IsAwaiting(ELevelRequestPhase::ConfirmUnsaved);
-			});
-
-		SaveDialogs.DrawSaveAs(IsAwaiting(ELevelRequestPhase::EnterSavePath),
-			[this](const FPackagePath& Path) {
-				SubmitSavePath(Path);
-				return !IsAwaiting(ELevelRequestPhase::EnterSavePath);
-			},
-			[this] { PendingLevelRequest.reset(); });
+		if (!PendingLevelRequest) return;
+		auto Dialog = PendingLevelRequest->Dialog;
+		if (!Dialog) return;
+		const auto Choice = Dialog->TakeDecision();
+		if (Choice == EUnsavedLevelDialogDecision::Cancel) PendingLevelRequest.reset();
+		else if (FObjectKey(GetEditorLevel()) != PendingLevelRequest->SourceLevel) CancelStaleRequest();
+		else if (Choice != EUnsavedLevelDialogDecision::None)
+		{
+			if (!Dialog->IsSaveAs()) ResolveUnsavedLevel(Choice);
+			else
+			{
+				FPackagePath Path;
+				if (Dialog->ReadPath(Path)) SubmitSavePath(Path);
+			}
+		}
 	}
 
 	auto FLevelEditorToolkit::ResolveUnsavedLevel(EUnsavedLevelDialogDecision Decision) -> bool
 	{
-		if (Decision == EUnsavedLevelDialogDecision::None || !IsAwaiting(ELevelRequestPhase::ConfirmUnsaved)) return false;
+		if (Decision == EUnsavedLevelDialogDecision::None || !PendingLevelRequest) return false;
+		auto& Request = *PendingLevelRequest;
+		if (!Request.Dialog || Request.Dialog->IsSaveAs()) return false;
 		if (Decision == EUnsavedLevelDialogDecision::Cancel)
 		{
 			PendingLevelRequest.reset();
 			return true;
 		}
-		auto& Request = *PendingLevelRequest;
 		if (FObjectKey(GetEditorLevel()) != Request.SourceLevel)
 		{
 			CancelStaleRequest();
+			return false;
+		}
+		if (GetEditorLevel() && !CanEditCurrentLevel())
+		{
+			Request.Dialog->SetError("Finish the current edit or recovery before continuing.");
 			return false;
 		}
 		if (RefreshMapConfirmation()) return false;
@@ -188,7 +176,7 @@ namespace Durin::LevelEditor
 				auto* Package = Map.Get();
 				if (Package && !DEditorLoadingAndSavingUtils::SavePackages(std::array{Package}, true))
 				{
-					SaveDialogs.SetError("Could not save " + Package->GetPackagePath() + ". Retry or cancel.");
+					PendingLevelRequest->Dialog->SetError("Could not save " + Package->GetPackagePath() + ". Retry or cancel.");
 					return false;
 				}
 			}
@@ -201,7 +189,7 @@ namespace Durin::LevelEditor
 				}
 				if (!SaveCurrentLevel())
 				{
-					SaveDialogs.SetError("The current level could not be saved. Retry or cancel.");
+					PendingLevelRequest->Dialog->SetError("The current level could not be saved. Retry or cancel.");
 					return false;
 				}
 			}
@@ -211,7 +199,8 @@ namespace Durin::LevelEditor
 
 	auto FLevelEditorToolkit::SubmitSavePath(const FPackagePath& Path) -> bool
 	{
-		if (!IsEditorOpen() || !Context || !IsAwaiting(ELevelRequestPhase::EnterSavePath)) return false;
+		if (!IsEditorOpen() || !Context || !PendingLevelRequest) return false;
+		if (!PendingLevelRequest->Dialog || !PendingLevelRequest->Dialog->IsSaveAs()) return false;
 		if (FObjectKey(GetEditorLevel()) != PendingLevelRequest->SourceLevel)
 		{
 			CancelStaleRequest();
@@ -219,13 +208,13 @@ namespace Durin::LevelEditor
 		}
 		if (!CanEditCurrentLevel())
 		{
-			SaveDialogs.SetError("Saving the level requires an idle editor with no unfinished edit or recovery.");
+			PendingLevelRequest->Dialog->SetError("Saving the level requires an idle editor with no unfinished edit or recovery.");
 			return false;
 		}
 		std::string Error;
 		if (!EditorOwner.Get()->SaveMapAs(Path, Error))
 		{
-			SaveDialogs.SetError(Error.empty() ? "The current level could not be saved." : std::move(Error));
+			PendingLevelRequest->Dialog->SetError(Error.empty() ? "The current level could not be saved." : std::move(Error));
 			return false;
 		}
 		if (RefreshMapConfirmation()) return true;
@@ -245,7 +234,6 @@ namespace Durin::LevelEditor
 		{
 		case ELevelOperation::OpenLevel: return FEditorFileUtils::LoadMap(Request->TargetPath);
 		case ELevelOperation::CloseLevel: return CloseCurrentLevel();
-		case ELevelOperation::OpenProject: RelaunchEditorForProject(Request->TargetPath); break;
 		case ELevelOperation::SaveAs: break;
 		}
 		return true;
@@ -294,7 +282,7 @@ namespace Durin::LevelEditor
 		}
 		const TStrongObjectPtr<DPackage> Package(World->GetPackage());
 		WorkspaceSettings.CaptureViewportState(*Context, *SceneViewportPanel);
-		WorkspaceSettings.Save(SceneViewportPanel);
+		WorkspaceSettings.Save(SceneViewportPanel.get());
 		const auto DirtyChildren = EditorOwner.Get()->GetEditedSublevelPackages(true);
 		for (const auto& Child : DirtyChildren)
 			if (auto* ChildPackage = Child.Get(); ChildPackage && !DEditorLoadingAndSavingUtils::SavePackages(std::array{ChildPackage}, true))

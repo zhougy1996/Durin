@@ -666,6 +666,18 @@ TEST_F(FTextureImportQueueTests, BatchContinuesAfterFailureAndPresentsOnce)
 	EXPECT_TRUE(std::filesystem::exists(Root / "Content" / "other_normal.dasset"));
 }
 
+TEST_F(FTextureImportQueueTests, CancelPausedBatchDoesNotNeedWritePermission)
+{
+	TextureEditor::FTextureFileImport Importer;
+	ASSERT_TRUE(Importer.Begin({Source.generic_string()}, Destination));
+	Importer.Tick(false);
+	Importer.Cancel();
+	Importer.Tick(false);
+	EXPECT_FALSE(Importer.IsRunning());
+	EXPECT_EQ(Importer.GetCanceledCount(), 1u);
+	EXPECT_EQ(Importer.GetSavedCount(), 0u);
+}
+
 TEST_F(FTextureImportQueueTests, CancelBeforeCommitDiscardsPreparedSource)
 {
 	TextureEditor::FTextureFileImport Importer;

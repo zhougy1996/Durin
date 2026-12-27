@@ -18,6 +18,8 @@ namespace Durin
 	// Mona tints are packed linear AABBGGRR. Dimensions are logical units.
 	struct FEditorTheme
 	{
+		EDITORSTYLE_API static auto ForPreferences(bool Light, float Scale) -> FEditorTheme;
+
 		uint32 Panel = 0xff0b0908;
 		uint32 Raised = 0xff151210;
 		uint32 Popup = 0xff100e0c;

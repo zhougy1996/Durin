@@ -102,7 +102,7 @@ static void VerifyCookedInstanceDraws(const char* Snapshot, ECookedInstanceVaria
 	const std::shared_ptr<void> ShaderScope(nullptr, [](void*) { ShutdownShaderData(); });
 	FModuleManager::Get().LoadModuleChecked("RenderCore");
 	FModuleManager::Get().LoadModuleChecked("Engine");
-	Durin::Testing::FScopedRenderingEnvironment Rendering(Durin::ERHIBackend::Vulkan);
+	Durin::Testing::FScopedRenderingEnvironment Rendering;
 	auto& Renderer = Rendering.GetRenderer();
 	Testing::FScopedAssetRuntimeForTests Runtime;
 	ASSERT_TRUE(Runtime.RestartCooked(Output));

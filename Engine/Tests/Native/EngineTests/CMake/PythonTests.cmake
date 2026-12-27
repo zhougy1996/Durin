@@ -1,11 +1,18 @@
-if(TARGET DurinPython AND NOT TARGET DurinCPython)
-    durin_add_native_test(PythonRuntimeUnavailableTests
-        DOMAINS python
-        MODULES durin-python
-        SOURCES Private/PythonRuntimeUnavailableTests.cpp
-        LIBRARIES Core CoreDObject Engine DurinEd DurinPython
+function(durin_add_python_panel_test target)
+    durin_add_native_test(${target}
+        DOMAINS python editor-shell
+        MODULES main-frame durin-python content-browser
+        PRIVATE_SOURCE_OWNER MainFrame
+        SOURCES Private/${target}.cpp
+        PRIVATE_SOURCES ${CMAKE_SOURCE_DIR}/Engine/Source/Editor/MainFrame/Private/Panels/PythonScriptPanel.cpp
+        INCLUDE_DIRECTORIES ${CMAKE_SOURCE_DIR}/Engine/Source/Editor/MainFrame/Private
+        LIBRARIES Core CoreDObject Engine DurinEd DurinPython ContentBrowser ApplicationCore MonaCore Mona
         EDITOR_ONLY
     )
+endfunction()
+
+if(TARGET DurinPython AND NOT TARGET DurinCPython)
+    durin_add_python_panel_test(PythonRuntimeUnavailableTests)
 else()
     durin_exclude_native_test_sources(Private/PythonRuntimeUnavailableTests.cpp)
 endif()
@@ -18,16 +25,7 @@ if(NOT TARGET DurinCPython OR NOT TARGET DurinPython)
     )
     return()
 endif()
-durin_add_native_test(PythonScriptPanelTests
-    DOMAINS python editor-shell
-    MODULES main-frame durin-python content-browser
-    PRIVATE_SOURCE_OWNER MainFrame
-    SOURCES Private/PythonScriptPanelTests.cpp
-    PRIVATE_SOURCES ${CMAKE_SOURCE_DIR}/Engine/Source/Editor/MainFrame/Private/Panels/PythonScriptPanel.cpp
-    INCLUDE_DIRECTORIES ${CMAKE_SOURCE_DIR}/Engine/Source/Editor/MainFrame/Private
-    LIBRARIES Core CoreDObject Engine DurinEd DurinPython ContentBrowser MonaImGui
-    EDITOR_ONLY
-)
+durin_add_python_panel_test(PythonScriptPanelTests)
 target_compile_definitions(PythonScriptPanelTests PRIVATE
     DURIN_PYTHON_EXAMPLE_PATH="${CMAKE_SOURCE_DIR}/Engine/Content/Scripts/Examples/CreateTestScene.py")
 

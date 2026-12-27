@@ -7,7 +7,7 @@
 #include "DObject/DObjectArray.h"
 #include "DObject/DObjectGlobals.h"
 #include "DObject/DurinPropertyTypes.h"
-#include "DObject/PropertyKindTraits.h"
+#include "NumericArray.h"
 #include "DObject/Object.h"
 #include "DObject/ObjectKey.h"
 #include "DObject/OverridableManager.h"
@@ -37,6 +37,21 @@ namespace Durin
 			&& ChildEqual(Left.ValueType, Right.ValueType);
 	}
 
+	auto Private::BuildUniqueMapKeys(FArchive& Ar, FCanonicalMapEntries& Map) -> const FCanonicalMapKeys*
+	{
+		const auto* Keys = Map.BuildKeys();
+		if (!Keys) return nullptr;
+		const auto* Data = Keys->Tokens.data();
+		if (std::ranges::adjacent_find(Keys->Order, [Data](const auto& A, const auto& B) {
+			return A.Size == B.Size && std::memcmp(Data + A.Offset, Data + B.Offset, A.Size) == 0;
+		}) != Keys->Order.end())
+		{
+			Ar.SetError("CanonicalMapKeyCollision: distinct entries produced the same canonical token.");
+			return nullptr;
+		}
+		return Keys;
+	}
+
 	auto FArchiveSerializedPropertyChain::GetVisitorPath() const -> FPropertyVisitorPath
 	{
 		FPropertyVisitorPath Path;
@@ -60,7 +75,9 @@ namespace Durin
 	{
 		if (!IsValid()) return std::unexpected(EAuthoredOverrideFailureReason::StaleTraversal);
 		FAuthoredOverridePath Result;
-		for (const auto& Segment : GetSegments())
+		const auto Segments = GetSegments();
+		Result.reserve(Segments.size());
+		for (const auto& Segment : Segments)
 		{
 			switch (Segment.Kind)
 			{
@@ -84,18 +101,22 @@ namespace Durin
 	{
 		if (State->Depth == State->Segments.size()) State->Segments.emplace_back();
 		auto& Segment = State->Segments[State->Depth];
+		// A saving Map uses the same depth for its key and its value. Keep the
+		// notified token in that slot until the corresponding value consumes it.
+		using enum EPropertyVisitorSegmentKind;
+		if (Segment.Kind != MapKey || Segment.Index != Index || (Kind != MapKey && Kind != MapValue))
+			Segment.CanonicalMapKey.clear();
 		Segment.Kind = Kind;
 		Segment.Index = Index;
-		Segment.CanonicalMapKey.clear();
 		Segment.DeclaringType = DeclaringType;
 		Segment.Name = Name;
-		if (Kind == EPropertyVisitorSegmentKind::MapValue && State->Depth > State->Base)
-			Segment.CanonicalMapKey = State->Segments[State->Depth - 1].CanonicalMapKey;
 		++State->Depth;
 		++State->Revision;
 	}
 	auto FArchiveSerializedPropertyChain::Pop() -> void
 	{
+		// Discard an unconsumed child key when its owning scope closes.
+		if (State->Depth < State->Segments.size()) State->Segments[State->Depth].CanonicalMapKey.clear();
 		if (State->Depth > State->Base) --State->Depth;
 		++State->Revision;
 	}
@@ -378,14 +399,6 @@ namespace Durin
 					SerializePropertyValue(Ar, Field, const_cast<void*>(Value.Container), Value.ArrayIndex, bIncludeRawObjectReferences);
 				}
 			}, Scope);
-		}
-
-		auto CanBulkSerialize(const FArrayProperty& Array) -> bool
-		{
-			const auto& Inner = *Array.GetInner();
-			return std::endian::native == std::endian::little && DurinCodeGen::IsNumericKind(Inner.GetKind())
-				&& !Inner.HasValueAccessors() && Inner.GetOffset() == 0 && Inner.GetArrayDim() == 1
-				&& Array.HasCapability(EArrayOpsFlags::Contiguous | EArrayOpsFlags::RandomAccess);
 		}
 
 		struct FArchiveArrayVisitContext
@@ -712,17 +725,13 @@ namespace Durin
 							"ArrayOperationUnavailable: ConstTraversal is required for save.");
 						break;
 					}
-					if (Num && CanBulkSerialize(*ArrayProperty))
+					if (Num && std::endian::native == std::endian::little && Private::HasContiguousNumericLayout(*ArrayProperty))
 					{
-						if (auto* Writer = dynamic_cast<Private::INumericArrayWriter*>(&Ar))
+						if (auto* Writer = dynamic_cast<Private::IContainerCapture*>(&Ar))
 						{
-							const void* Data = nullptr;
-							if (ArrayProperty->GetElement(Container, 0, &Data, ArrayIndex) != EContainerOpResult::Success || !Data)
-							{
-								Ar.SetError("ArrayOperationFailed: contiguous array data unavailable.");
-								break;
-							}
-							Writer->WriteNumericArray({static_cast<const std::byte*>(Data), Num * Inner->GetElementSize()});
+							const auto Bytes = Private::GetNumericArrayBytes(*ArrayProperty, Container, ArrayIndex, Num);
+							if (Bytes.empty()) Ar.SetError("ArrayOperationFailed: contiguous array data unavailable.");
+							else Writer->WriteNumericArray(Bytes);
 							break;
 						}
 					}
@@ -815,27 +824,30 @@ namespace Durin
 							Ar.SetError("MapOperationFailed: ConstTraversal failed.");
 						break;
 					}
-					Private::FCanonicalMapEntries Sorted;
-					if (!Sorted.Collect(*MapProperty, Container, ArrayIndex, Num))
+					Private::FCanonicalMapEntries Map;
+					if (!Map.Collect(*MapProperty, Container, ArrayIndex, Num))
 					{
-						if (!Sorted.Error) Ar.SetError("MapOperationFailed: ConstTraversal failed.");
-						else if (auto* ObjectArchive = dynamic_cast<FObjectArchive*>(&Ar))
-							ObjectArchive->FailMapKey(*Sorted.Error);
-						else Ar.SetError(ToString(*Sorted.Error));
+						Ar.SetError("MapOperationFailed: ConstTraversal failed.");
 						break;
 					}
-					FByteView Previous;
-					for (const auto& Entry : Sorted.Entries)
+					auto* Capture = dynamic_cast<Private::IContainerCapture*>(&Ar);
+					const auto* Keys = Capture ? Capture->PrepareMap(*MapProperty, Map) : Private::BuildUniqueMapKeys(Ar, Map);
+					if (!Keys)
 					{
-						const auto Token = Sorted.Token(Entry);
-						if (std::ranges::equal(Previous, Token))
+						if (Map.Error)
 						{
-							Ar.SetError("CanonicalMapKeyCollision: distinct entries produced the same canonical token.");
-							break;
+							if (auto* ObjectArchive = dynamic_cast<FObjectArchive*>(&Ar)) ObjectArchive->FailMapKey(*Map.Error);
+							else Ar.SetError(ToString(*Map.Error));
 						}
-						NotifyArchiveCanonicalMapKey(Ar, Context.NextIndex, Token);
+						break;
+					}
+					for (const auto& Key : Keys->Order)
+					{
+						const auto& Entry = Map.Entries[Key.Index];
+						// Authored overrides stop at the container. Other archives may expose
+						// the complete key to visitors while serializing the mapped value.
+						if (!Capture) NotifyArchiveCanonicalMapKey(Ar, Context.NextIndex, Keys->Token(Key));
 						if (!SerializeMapEntry(&Context, Entry.Key, Entry.Value)) break;
-						Previous = Token;
 					}
 				}
 				else
@@ -1087,18 +1099,15 @@ namespace Durin
 	{
 		if (!OverrideRestoration) return;
 		auto& Context = *OverrideRestoration;
-		if (Context.Reason != EOverrideRestoreFallbackReason::None) return;
+		if (IsError() || Context.Reason == EOverrideRestoreFallbackReason::FilteredContext) return;
 		auto Path = PropertyChain.GetVisitorPath().ToDurablePath();
-		if (IsError() || ObjectScopes.empty() || !Path || Path->empty()
+		if (ObjectScopes.empty() || !Path || Path->empty()
 			|| Path->size() > ArchiveMaxDepth || Context.Candidates.size() >= ArchiveMaxFields
 			|| Path->back().Kind != EAuthoredOverridePathTokenKind::Field)
 		{
-			Context.Reason = EOverrideRestoreFallbackReason::UnsupportedPath;
-			Context.Candidates.clear();
+			Fail(EArchiveFailureCode::InvalidData, "Cannot record the overridden property path.");
 			return;
 		}
-		for (const auto& Candidate : Context.Candidates)
-			if (IsAuthoredOverridePathPrefix(Candidate.Path, *Path)) return;
 		Context.PathVisits += Path->size();
 		Context.Candidates.push_back({std::move(*Path), EAuthoredOverrideProvenance::Forced});
 	}
@@ -1116,46 +1125,54 @@ namespace Durin
 	auto FOverriddenPropertyRestoreContext::IsEligible() const -> bool
 	{
 		const auto Current = Traversal.lock();
-		return bComplete && Reason == EOverrideRestoreFallbackReason::None
+		return bComplete && Reason != EOverrideRestoreFallbackReason::FilteredContext
+			&& Reason != EOverrideRestoreFallbackReason::ArchiveFailure
 			&& Current && Current->Revision == TraversalRevision;
 	}
 
-	auto FObjectArchive::FScopeKeyHash::operator()(const FScopeKey& Key) const noexcept -> size_t
+	auto FObjectArchive::FObjectScopeState::FField::Bucket(size_t Count) const -> size_t
 	{
-		size_t Hash = Key.Parent;
-		auto Combine = [&](size_t Part) { Hash ^= Part + 0x9e3779b9 + (Hash << 6) + (Hash >> 2); };
-		Combine(static_cast<size_t>(Key.Kind));
-		Combine(std::hash<uint64>{}(Key.Index));
-		Combine(std::hash<FName>{}(Key.DeclaringType));
-		Combine(std::hash<FName>{}(Key.Name));
-		return Hash;
+		return (GetTypeHash(Name) ^ (GetTypeHash(DeclaringType) * 31) ^ Depth) % Count;
 	}
 
-	auto FObjectArchive::RegisterField(const FArchiveFieldView& Field) -> bool
+	auto FObjectArchive::FObjectScopeState::AddField(const FArchiveFieldView& Field, size_t Depth) -> bool
 	{
-		auto& Scope = ObjectScopes.back();
-		auto Intern = [&](EPropertyVisitorSegmentKind Kind, uint64 Index, FName Type, FName Name)
+		if (Fields.size() == Buckets.size())
 		{
-			const size_t Parent = Scope.ActiveNodes.empty() ? 0 : Scope.ActiveNodes.back();
-			const auto [It, Inserted] = Scope.NodeIds.try_emplace(
-				FScopeKey{Parent, Kind, Index, Type, Name}, Scope.NodeIds.size() + 1);
-			Scope.ActiveNodes.push_back(It->second);
-			return Inserted;
-		};
-		// Only containers with field descendants need identities for duplicate checking.
-		for (const auto& Segment : PropertyChain.GetSegments().subspan(Scope.ActiveNodes.size()))
-			Intern(Segment.Kind, Segment.Index, {}, {});
-		return Intern(EPropertyVisitorSegmentKind::Field, 0, Field.DeclaringType, Field.Name);
+			Buckets.assign(Buckets.empty() ? 16 : Buckets.size() * 2, 0);
+			size_t Index = 0;
+			for (auto& Entry : Fields)
+				Entry.Previous = std::exchange(Buckets[Entry.Bucket(Buckets.size())], ++Index);
+		}
+		FField Entry{Field.DeclaringType, Field.Name, Depth, 0};
+		auto& Head = Buckets[Entry.Bucket(Buckets.size())];
+		for (size_t Link = Head; Link; Link = Fields[Link - 1].Previous)
+		{
+			const auto& Other = Fields[Link - 1];
+			if (Other.Depth == Depth && Other.Name == Field.Name && Other.DeclaringType == Field.DeclaringType)
+				return false;
+		}
+		Entry.Previous = Head;
+		Fields.push_back(Entry);
+		Head = Fields.size();
+		return true;
+	}
+
+	auto FObjectArchive::FObjectScopeState::LeaveRecord(size_t Depth) -> void
+	{
+		while (!Fields.empty() && Fields.back().Depth == Depth)
+		{
+			const auto& Entry = Fields.back();
+			Buckets[Entry.Bucket(Buckets.size())] = Entry.Previous;
+			Fields.pop_back();
+		}
 	}
 
 	auto FObjectArchive::PopPropertySegment() -> void
 	{
+		if (!ObjectScopes.empty() && ObjectScopes.back().bCheckFields)
+			ObjectScopes.back().LeaveRecord(PropertyChain.State->Depth);
 		PropertyChain.Pop();
-		if (!ObjectScopes.empty())
-		{
-			auto& Nodes = ObjectScopes.back().ActiveNodes;
-			if (!Nodes.empty() && Nodes.size() > PropertyChain.GetSegments().size()) Nodes.pop_back();
-		}
 	}
 
 	auto FObjectArchive::GetPathString() const -> std::string
@@ -1199,8 +1216,10 @@ namespace Durin
 			Fail(EArchiveFailureCode::UnsupportedCapability, "Object scopes require StructuredFields.");
 			return {};
 		}
-		ObjectScopes.emplace_back();
-		ObjectScopes.back().Object = &Object;
+		auto& Scope = ObjectScopes.emplace_back();
+		Scope.Object = &Object;
+		Scope.PreviousOpenFields = OpenFieldScopes;
+		Scope.bCheckFields = GetPurpose() != EArchivePurpose::Duplicate;
 		if (OverrideRestoration)
 		{
 			auto& Context = *OverrideRestoration;
@@ -1247,11 +1266,10 @@ namespace Durin
 		}
 		if (!ObjectScopes.empty())
 		{
-			// Duplicate replays a bounded positional stream. Only the active path is needed for diagnostics.
-			if (GetPurpose() != EArchivePurpose::Duplicate && !RegisterField(Field))
+			auto& Scope = ObjectScopes.back();
+			if (Scope.bCheckFields && !Scope.AddField(Field, PropertyChain.State->Depth))
 				Fail(EArchiveFailureCode::DuplicateField, std::format("Field '{}::{}' was serialized more than once.",
 					Field.DeclaringType.ToString(), Field.Name.ToString()));
-			++ObjectScopes.back().ActiveFieldDepth;
 		}
 		++OpenFieldScopes;
 		PropertyChain.Push(EPropertyVisitorSegmentKind::Field, 0, Field.DeclaringType, Field.Name);
@@ -1293,7 +1311,19 @@ namespace Durin
 		if (IsError()) return;
 		auto& Chain = *PropertyChain.State;
 		if (Chain.Depth > Chain.Base)
-			Chain.Segments[Chain.Depth - 1].CanonicalMapKey.assign(Token.begin(), Token.end());
+		{
+			// Loading discovers the token inside the active value scope. Saving
+			// announces it before the key, possibly inside an outer Map value.
+			if (IsSaving())
+			{
+				if (Chain.Depth == Chain.Segments.size()) Chain.Segments.emplace_back();
+				auto& Next = Chain.Segments[Chain.Depth];
+				Next.Kind = EPropertyVisitorSegmentKind::MapKey;
+				Next.Index = Index;
+				Next.CanonicalMapKey.assign(Token.begin(), Token.end());
+			}
+			else Chain.Segments[Chain.Depth - 1].CanonicalMapKey.assign(Token.begin(), Token.end());
+		}
 		++Chain.Revision;
 		OnCanonicalMapKey(Index, Token);
 	}
@@ -1320,7 +1350,6 @@ namespace Durin
 		OnLeaveField();
 		PopPropertySegment();
 		--OpenFieldScopes;
-		if (!ObjectScopes.empty() && ObjectScopes.back().ActiveFieldDepth > 0) --ObjectScopes.back().ActiveFieldDepth;
 	}
 	auto FObjectArchive::ClosePathScope() -> void { OnLeavePath(); PopPropertySegment(); }
 
@@ -1332,7 +1361,7 @@ namespace Durin
 			return;
 		}
 		const FObjectScopeState& Scope = ObjectScopes.back();
-		if (Scope.ActiveFieldDepth != 0)
+		if (OpenFieldScopes != Scope.PreviousOpenFields)
 			Fail(EArchiveFailureCode::UnbalancedScope, "An object scope closed while a field scope remained active.");
 		else if (!Scope.bBaseMarked)
 			Fail(EArchiveFailureCode::MissingBaseReflectedFields, "The base reflected field walk was not serialized.");

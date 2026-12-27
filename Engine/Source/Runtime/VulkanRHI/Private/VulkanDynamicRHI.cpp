@@ -51,18 +51,9 @@ namespace Durin::VulkanRHI
 	{
 		CheckRHIExecutionThread();
 		const bool bWindowed = Mode == ERHIInitializationMode::Windowed;
-		FVulkanSurfaceRequirementsResult SurfaceRequirements;
-		if (bWindowed)
-		{
-			SurfaceRequirements = GetVulkanSurfaceRequirements();
-			if (!SurfaceRequirements.Succeeded())
-			{
-				throw std::runtime_error(std::format(
-					"Vulkan initialization failed to obtain native surface requirements: {}",
-					SurfaceRequirements.Diagnostic));
-			}
-		}
-		CreateInstance(SurfaceRequirements.RequiredInstanceExtensions);
+		if (bWindowed && !IsApplicationCoreInitialized())
+			throw std::runtime_error("Windowed Vulkan initialization requires ApplicationCore.");
+		CreateInstance(bWindowed);
 		VULKAN_HPP_DEFAULT_DISPATCHER.init(Instance);
 		CreateDebugMessenger();
 		DebugUtils.SetExtensionActive(
@@ -410,8 +401,7 @@ namespace Durin::VulkanRHI
 			});
 	}
 
-	auto FVulkanDynamicRHI::CreateInstance(
-		std::span<const std::string> SurfaceProviderRequiredExtensions) -> void
+	auto FVulkanDynamicRHI::CreateInstance(bool bWindowed) -> void
 	{
 		CheckRHIExecutionThread();
 		std::string EngineName = "Durin";
@@ -423,22 +413,7 @@ namespace Durin::VulkanRHI
 			NegotiationInput.AvailableExtensions.emplace_back(Extension.extensionName.data());
 		for (const vk::LayerProperties& Layer : vk::enumerateInstanceLayerProperties())
 			NegotiationInput.AvailableLayers.emplace_back(Layer.layerName.data());
-		FVulkanInstanceExtensionRequestInput ExtensionRequestInput;
-		for (const std::string& RequiredExtension :
-			SurfaceProviderRequiredExtensions)
-			ExtensionRequestInput.SurfaceProviderRequiredExtensions.emplace_back(
-				RequiredExtension);
-#ifdef __APPLE__
-		ExtensionRequestInput.bRequirePortabilityEnumeration = true;
-		// This is a MoltenVK configuration interface, not a platform-wide
-		// requirement: headless non-portability ICDs may omit it.
-		if (std::ranges::contains(NegotiationInput.AvailableExtensions, VK_EXT_LAYER_SETTINGS_EXTENSION_NAME))
-			ExtensionRequestInput.SurfaceProviderRequiredExtensions.emplace_back(
-				VK_EXT_LAYER_SETTINGS_EXTENSION_NAME);
-#endif
-		const FVulkanInstanceExtensionRequest ExtensionRequest =
-			BuildVulkanInstanceExtensionRequest(ExtensionRequestInput);
-		NegotiationInput.PlatformRequiredExtensions = ExtensionRequest.RequiredExtensions;
+		NegotiationInput.PlatformRequiredExtensions = GetRequiredInstanceExtensions(bWindowed);
 		const FVulkanValidationPolicy ValidationPolicy = ResolveVulkanValidationPolicy(
 			GetModuleConfig("VulkanRHI").GetView("Validation"), DURIN_BUILD_SHIPPING != 0);
 		if (ValidationPolicy.bInvalidSetting)
@@ -485,27 +460,6 @@ namespace Durin::VulkanRHI
 		InstanceInfo.setPEnabledExtensionNames(ExtensionNames)
 			.setPEnabledLayerNames(LayerNames);
 
-#ifdef __APPLE__
-		// Metal argument buffers currently produce unstable descriptor reads for
-		// Durin's per-frame suballocated uniform buffers. Select MoltenVK's
-		// discrete resource-index path at instance creation so every descriptor
-		// set follows the same qualified binding model.
-		const VkBool32 bUseMetalArgumentBuffers = VK_FALSE;
-		// On-demand fast math still reassociates the high/low origin subtraction
-		// in translated vertex shaders, changing coverage at large coordinates.
-		const int32 FastMathNever = 0; // MVK_CONFIG_FAST_MATH_NEVER
-		const std::array Settings{
-			vk::LayerSettingEXT("MoltenVK", "MVK_CONFIG_USE_METAL_ARGUMENT_BUFFERS",
-				vk::LayerSettingTypeEXT::eBool32, 1, &bUseMetalArgumentBuffers),
-			vk::LayerSettingEXT("MoltenVK", "MVK_CONFIG_FAST_MATH_ENABLED",
-				vk::LayerSettingTypeEXT::eInt32, 1, &FastMathNever)};
-		const vk::LayerSettingsCreateInfoEXT MoltenVKLayerSettings(Settings);
-		if (std::ranges::contains(Negotiation.EnabledExtensions, VK_EXT_LAYER_SETTINGS_EXTENSION_NAME))
-			InstanceInfo.setPNext(&MoltenVKLayerSettings);
-#endif
-
-		if (ExtensionRequest.bEnablePortabilityEnumeration)
-			InstanceInfo.flags |= vk::InstanceCreateFlagBits::eEnumeratePortabilityKHR;
 		FVulkanDiagnosticAvailability AvailabilityCandidate;
 		AvailabilityCandidate.bRequested = ValidationPolicy.bRequestDiagnostics;
 		AvailabilityCandidate.bDebugUtilsSupported = std::ranges::contains(

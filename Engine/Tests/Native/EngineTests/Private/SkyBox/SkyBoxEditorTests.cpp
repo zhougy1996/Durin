@@ -1,5 +1,5 @@
 #include "EngineTestEnvironment.h"
-#include "AssetSceneVulkanTest.h"
+#include "AssetSceneTest.h"
 #include "NativeAssetRuntimeTestSupport.h"
 #include "Asset/Load.h"
 #include "AssetRegistry/Catalog.h"
@@ -30,9 +30,9 @@ namespace
 	}
 }
 
-using FSkyBoxSceneVulkanTests = Durin::Testing::FAssetSceneVulkanTest;
+using FSkyBoxSceneTests = Durin::Testing::FAssetSceneTest;
 
-TEST_F(FSkyBoxSceneVulkanTests, ImportsCreatesAssignsAndPersistsAcrossReload)
+TEST_F(FSkyBoxSceneTests, ImportsCreatesAssignsAndPersistsAcrossReload)
 {
 	InitializeSkyBoxAssetMount();
 	Durin::Testing::RegisterMountPointForTests("/Engine/", Durin::FPaths::EngineContentDir());
@@ -158,7 +158,7 @@ TEST_F(FSkyBoxSceneVulkanTests, ImportsCreatesAssignsAndPersistsAcrossReload)
 	ASSERT_TRUE(Durin::Testing::RemoveAssetPackageForTests(CubePath));
 }
 
-TEST_F(FSkyBoxSceneVulkanTests, ImportsPanoramaAssignsSkyAndPersistsSettingsAcrossLevelReload)
+TEST_F(FSkyBoxSceneTests, ImportsPanoramaAssignsSkyAndPersistsSettingsAcrossLevelReload)
 {
 	InitializeSkyBoxAssetMount();
 	Durin::Testing::RegisterMountPointForTests("/Engine/", Durin::FPaths::EngineContentDir());

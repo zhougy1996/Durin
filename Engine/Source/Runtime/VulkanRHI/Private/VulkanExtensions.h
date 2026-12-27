@@ -36,18 +36,6 @@ namespace Durin::VulkanRHI
 		bool bRequestDiagnostics = false;
 	};
 
-	struct FVulkanInstanceExtensionRequestInput
-	{
-		std::vector<std::string> SurfaceProviderRequiredExtensions;
-		bool bRequirePortabilityEnumeration = false;
-	};
-
-	struct FVulkanInstanceExtensionRequest
-	{
-		std::vector<std::string> RequiredExtensions;
-		bool bEnablePortabilityEnumeration = false;
-	};
-
 	struct FVulkanInstanceNegotiationResult
 	{
 		uint32 ApiVersion = 0;
@@ -69,9 +57,7 @@ namespace Durin::VulkanRHI
 	VULKANRHI_API auto ResolveVulkanValidationPolicy(
 		FYamlNodeView ConfiguredMode,
 		bool bShippingBuild) -> FVulkanValidationPolicy;
-	VULKANRHI_API auto BuildVulkanInstanceExtensionRequest(
-		const FVulkanInstanceExtensionRequestInput& Input)
-		-> FVulkanInstanceExtensionRequest;
+	VULKANRHI_API auto GetRequiredInstanceExtensions(bool bWindowed) -> std::vector<std::string>;
 	VULKANRHI_API auto NegotiateVulkanInstance(const FVulkanInstanceNegotiationInput& Input)
 		-> FVulkanInstanceNegotiationResult;
 
