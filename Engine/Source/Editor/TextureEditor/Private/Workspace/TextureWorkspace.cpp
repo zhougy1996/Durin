@@ -64,7 +64,7 @@ namespace Durin::TextureEditor
 		});
 		Status = std::make_shared<MEllipsisLabel>("", &FMonaStyles::Status);
 		Root->AddChild(Tools);
-		Root->AddChild(Error = std::make_shared<MLabel>("", &FMonaStyles::Alert));
+		Root->AddChild(Error = std::make_shared<MLabel>("", &FMonaStyles::ErrorText));
 		Controls = std::make_shared<MBorder>();
 		Viewport = std::make_shared<MTextureEditorViewport>();
 		auto Preview = Editor.MakeViewportPanel(Controls, Viewport, Caption);

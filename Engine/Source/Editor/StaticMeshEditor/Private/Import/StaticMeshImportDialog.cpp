@@ -227,7 +227,7 @@ namespace Durin::StaticMeshEditor
 		Cancel->SetText(bImported ? "Close" : "Cancel");
 		Cancel->SetEnabled(!Operation);
 		const bool Failed = !LastError.empty() && (bAllowAssetMutation || bImported);
-		Status->SetStyleRole(Failed || !Warning.empty() ? &FMonaStyles::Alert : &FMonaStyles::Status);
+		Status->SetStyleRole(Failed ? &FMonaStyles::ErrorText : Warning.empty() ? &FMonaStyles::Status : &FMonaStyles::Alert);
 		if (Failed) Status->SetText("Error: " + LastError);
 		else Status->SetText(Warning.empty() ? "Asset: " + Validation.AssetPath.ToString() : Warning);
 		return true;

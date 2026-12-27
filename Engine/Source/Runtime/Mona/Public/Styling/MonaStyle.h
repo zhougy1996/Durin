@@ -224,15 +224,17 @@ namespace Durin
 	{
 		std::optional<uint32> WindowBackground;
 		FMonaLabelStyle Label;
-		FMonaLabelStyle Heading, Caption, Shortcut, Status, Alert, OverlayText;
+		FMonaLabelStyle Heading, Caption, Shortcut, Status, Alert, ErrorText, OverlayText;
 		FMonaFrameStyle Border;
 		FMonaButtonStyle Button;
 		FMonaButtonStyle Primary;
 		FMonaButtonStyle Tool, CheckedTool;
 		FMonaComboStyle Menu;
 		FMonaBrush MenuBar, ToolBar, Separator;
-		FMonaBrush PendingMark = FMonaBrush::Solid(0xffedc36a);
-		FMonaBrush ErrorMark = FMonaBrush::Solid(0xff527be6);
+		FMonaBrush SuccessMark = FMonaBrush::Solid(0xff58b73a);
+		FMonaBrush InfoMark = FMonaBrush::Solid(0xffe48c23);
+		FMonaBrush WarningMark = FMonaBrush::Solid(0xff218aff);
+		FMonaBrush ErrorMark = FMonaBrush::Solid(0xff3842ea);
 		FMonaBrush RunningOutline, PausedOutline;
 		FMonaDockStyle Dock;
 		FMonaCheckBoxStyle CheckBox;

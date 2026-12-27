@@ -1,9 +1,25 @@
 #include "Widgets/StatusBar.h"
 #include "EditorToolbar.h"
 #include "Misc/FeedbackContext.h"
+#include "Styling/MonaBrush.h"
+#include "Styling/MonaStyle.h"
 
 namespace Durin
 {
+	class MStatusIndicator final : public TMonaStyled<MImage, &FMonaStyles::SuccessMark>
+	{
+	public:
+		MStatusIndicator() { InitializeStyle({}); }
+
+	private:
+		auto ApplyStyle(const FMonaBrush& Style) -> void override
+		{
+			auto Dot = FMonaBrush::Rounded(Style.Tint, 3);
+			Dot.Size = {6, 6};
+			SetBrush(Dot);
+		}
+	};
+
 	auto FStatusBarAction::Execute(FNotificationManager& Notifications, FFeedbackContext& Feedback) const -> bool
 	{
 		const auto Task = Feedback.GetVisibleTask();
@@ -120,7 +136,7 @@ namespace Durin
 		Row->AddChild(std::make_shared<MSeparator>(), {}, {.Padding = {4, 0, 8, 0}, .Vertical = EMonaAlign::Center});
 		if (!Document)
 		{
-			Indicator = std::make_shared<MImage>();
+			Indicator = std::make_shared<MStatusIndicator>();
 			Row->AddChild(Indicator, {}, {.Padding = {3, 0, 0, 0}, .Vertical = EMonaAlign::Center});
 			Document = Message = std::make_shared<MEllipsisLabel>("Ready", &FMonaStyles::Caption);
 		}
@@ -185,14 +201,12 @@ namespace Durin
 		if (!Message) return;
 		Message->SetText(State->Message);
 		Message->SetStyleRole(State->StatusType ? &FMonaStyles::Status : &FMonaStyles::Caption);
-		uint32 Color = 0xff58b73a;
-		if (State->StatusType == ENotificationType::Error) Color = 0xff3842ea;
-		else if (State->StatusType == ENotificationType::Warning) Color = 0xff1684e0;
+		auto Role = &FMonaStyles::SuccessMark;
+		if (State->StatusType == ENotificationType::Error) Role = &FMonaStyles::ErrorMark;
+		else if (State->StatusType == ENotificationType::Warning) Role = &FMonaStyles::WarningMark;
 		else if (State->StatusType == ENotificationType::Progress || State->StatusType == ENotificationType::Info)
-			Color = 0xffe48c23;
-		auto Dot = FMonaBrush::Rounded(Color, 3);
-		Dot.Size = {6, 6};
-		Indicator->SetBrush(Dot);
+			Role = &FMonaStyles::InfoMark;
+		Indicator->SetStyleRole(Role);
 		// A press must never transfer to a replacement task before release.
 		if (Task->HasCapture() && Displayed != State->Target) return;
 		Displayed = State->Target;

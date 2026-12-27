@@ -52,7 +52,10 @@ namespace Durin
 			Theme.InactiveSelection = 0xffc3b9ae;
 			Theme.Selection = 0xffe59950;
 			Theme.Focus = 0xff8c3203;
-			Theme.Warning = 0xff06258a;
+			Theme.Success = 0xff124606;
+			Theme.Info = 0xff8c3203;
+			Theme.Warning = 0xff031860;
+			Theme.Error = 0xff090989;
 			Theme.Running = 0xff124606;
 		}
 		FYamlDocument Config;
@@ -78,7 +81,10 @@ namespace Durin
 			Widget("Handle", Theme.Handle);
 			Widget("Selection", Theme.Selection);
 			Widget("Focus", Theme.Focus);
+			Widget("Success", Theme.Success);
+			Widget("Info", Theme.Info);
 			Widget("Warning", Theme.Warning);
+			Widget("Error", Theme.Error);
 			Widget("Running", Theme.Running);
 
 			const auto Colors = Config.GetRootView().GetView("Visuals");
@@ -147,6 +153,7 @@ namespace Durin
 		Styles.Shortcut = Label(Theme.Shortcut, Theme.Spacing, Theme.Muted);
 		Styles.Status = Label(Theme.Caption, Theme.Spacing, Theme.Foreground);
 		Styles.Alert = Label(Theme.Body, Theme.Spacing, Theme.Warning);
+		Styles.ErrorText = Label(Theme.Body, Theme.Spacing, Theme.Error);
 		Styles.OverlayText = Label(Theme.Body, Theme.Spacing, Theme.Foreground);
 		Styles.Border = Frame(Theme.Panel, Theme.CornerRadius);
 		Styles.Button = {Styles.Label, Frame(Theme.Raised, Theme.CornerRadius)};
@@ -178,8 +185,10 @@ namespace Durin
 		Styles.Menu.Button = Styles.Tool;
 		Styles.Menu.Option.Frame.Disabled = Styles.Menu.Option.Frame.Background;
 		Styles.MenuBar = FMonaBrush::Solid(Theme.Input);
-		Styles.PendingMark = FMonaBrush::Solid(Theme.Focus);
-		Styles.ErrorMark = FMonaBrush::Solid(Theme.Warning);
+		Styles.SuccessMark = FMonaBrush::Solid(Theme.Success);
+		Styles.InfoMark = FMonaBrush::Solid(Theme.Info);
+		Styles.WarningMark = FMonaBrush::Solid(Theme.Warning);
+		Styles.ErrorMark = FMonaBrush::Solid(Theme.Error);
 		Styles.ToolBar = FMonaBrush::Solid(Theme.Popup);
 		Styles.Separator = FMonaBrush::Solid(Theme.Handle, {1, 16});
 		Styles.RunningOutline = FMonaBrush::Rounded(0, 0, 2, Theme.Running);
@@ -194,13 +203,13 @@ namespace Durin
 		Dock.Insertion = FMonaBrush::Solid(Theme.Focus, {3, 0});
 		Dock.Preview = FMonaBrush::Rounded((Theme.Focus & 0xffffff) | 0x44000000, Theme.CornerRadius,
 			Theme.FocusWidth, Theme.Focus);
-		Dock.Invalid = FMonaBrush::Rounded(0, Theme.CornerRadius, Theme.FocusWidth, Theme.Warning);
+		Dock.Invalid = FMonaBrush::Rounded(0, Theme.CornerRadius, Theme.FocusWidth, Theme.Error);
 		Styles.Editable.Label = Styles.Button.Label;
 		Styles.Editable.Frame = Frame(Theme.Input, Theme.CornerRadius);
 		Styles.Editable.Frame.Background = FMonaBrush::Rounded(Theme.Input, Theme.CornerRadius, 1, Theme.Separator);
 		Styles.Editable.Frame.Hovered = FMonaBrush::Rounded(Theme.Input, Theme.CornerRadius, 1, Theme.Handle);
 		Styles.Editable.ReadOnly = FMonaBrush::Solid(Theme.Muted, {2, 0});
-		Styles.Editable.Error = FMonaBrush::Solid(Theme.Warning, {0, 2});
+		Styles.Editable.Error = FMonaBrush::Solid(Theme.Error, {0, 2});
 		Styles.Editable.Selection = FMonaBrush::Solid(Theme.Selection);
 		Styles.Editable.Caret = FMonaBrush::Solid(Theme.Foreground, {1, 0});
 		Styles.Numeric.Field = Styles.Editable;

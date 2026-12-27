@@ -11,7 +11,7 @@ namespace Durin
 	class MWidget;
 	class MButton;
 	class MEditorTool;
-	class MImage;
+	class MStatusIndicator;
 	class MMenuAnchor;
 	class MLabel;
 
@@ -56,7 +56,7 @@ namespace Durin
 		std::shared_ptr<MMenuAnchor> Overflow;
 		std::shared_ptr<MEditorTool> Content, Console, Activity;
 		std::shared_ptr<MButton> Task;
-		std::shared_ptr<MImage> Indicator;
+		std::shared_ptr<MStatusIndicator> Indicator;
 		std::shared_ptr<MLabel> Message, Badge;
 		FStatusBarAction Displayed;
 	};

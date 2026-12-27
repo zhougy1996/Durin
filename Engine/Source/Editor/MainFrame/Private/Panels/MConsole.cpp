@@ -121,9 +121,14 @@ namespace Durin::MainFrame
 				const auto S = Weak.lock();
 				const auto* Record = S ? FindRecord(*S, Id.Value) : nullptr;
 				if (!Record) return std::make_shared<MLabel>("");
-				const bool Warning = Record->Type == EConsoleRecordType::Error || Record->Type == EConsoleRecordType::HistoryGap ||
-					(Record->Type == EConsoleRecordType::Log && Record->Log.Level >= ELogLevel::Warn);
-				return std::make_shared<MEllipsisLabel>(FormatConsoleRecord(*Record), Warning ? &FMonaStyles::Alert : &FMonaStyles::Label);
+				auto Role = &FMonaStyles::Label;
+				if (Record->Type == EConsoleRecordType::Error ||
+					(Record->Type == EConsoleRecordType::Log && Record->Log.Level >= ELogLevel::Error))
+					Role = &FMonaStyles::ErrorText;
+				else if (Record->Type == EConsoleRecordType::HistoryGap ||
+					(Record->Type == EConsoleRecordType::Log && Record->Log.Level == ELogLevel::Warn))
+					Role = &FMonaStyles::Alert;
+				return std::make_shared<MEllipsisLabel>(FormatConsoleRecord(*Record), Role);
 			});
 		List->SetControlSpaceSelectionEnabled(false);
 		List->SetSelectionMode(EMonaSelectionMode::Single);

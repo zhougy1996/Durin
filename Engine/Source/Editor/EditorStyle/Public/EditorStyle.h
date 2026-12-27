@@ -53,7 +53,10 @@ namespace Durin
 		uint32 Handle = 0xff3a332e;
 		uint32 Selection = 0xff693009;
 		uint32 Focus = 0xffff810e;
+		uint32 Success = 0xff58b73a;
+		uint32 Info = 0xffe48c23;
 		uint32 Warning = 0xff218aff;
+		uint32 Error = 0xff565eff;
 		uint32 Running = 0xff80bf51;
 		float Spacing = 3;
 		float ControlHeight = 26;

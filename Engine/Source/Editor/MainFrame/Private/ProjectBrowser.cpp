@@ -65,7 +65,7 @@ namespace Durin::MainFrame
 		}));
 		View->AddChild(Header, {}, {.Padding = {16, 16, 16, 8}});
 		if (!StartupError.empty())
-			View->AddChild(std::make_shared<MWrappedLabel>(StartupError, &FMonaStyles::Alert), {}, {.Padding = {16, 0, 16, 8}});
+			View->AddChild(std::make_shared<MWrappedLabel>(StartupError, &FMonaStyles::ErrorText), {}, {.Padding = {16, 0, 16, 8}});
 
 		auto List = std::make_shared<MProjectList>(56.f, FMonaListItemsSource::Create({}),
 			[Weak](FMonaListItemId Id, std::shared_ptr<MWidget>) -> std::shared_ptr<MWidget> {

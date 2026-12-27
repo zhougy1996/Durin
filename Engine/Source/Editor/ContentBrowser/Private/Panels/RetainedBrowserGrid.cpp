@@ -178,7 +178,7 @@ namespace Durin::ContentBrowser::Private
 			Mark(Palette.ErrorMark, 0, 0, 1);
 		}
 		else if (State == EAssetThumbnailState::Pending)
-			for (float X : {0.f, 2.f, 4.f}) Mark(Palette.PendingMark, X, 0, 1);
+			for (float X : {0.f, 2.f, 4.f}) Mark(Palette.InfoMark, X, 0, 1);
 	}
 
 	MBrowserGrid::MBrowserGrid(FBrowserTileLayout Layout, FSelectionIntent Intent, std::function<void(float)> Zoom)

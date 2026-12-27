@@ -14,7 +14,10 @@ Widgets:
   Handle: "2E333A"
   Selection: "5099E5"
   Focus: "03328C"
-  Warning: "8A2506"
+  Success: "064612"
+  Info: "03328C"
+  Warning: "601803"
+  Error: "890909"
   Running: "064612"
 Visuals:
   AxisX: "D92929"

@@ -7,6 +7,7 @@
 #include "ContentBrowser/ContentBrowserTool.h"
 #include "EditorStyle.h"
 #include "EditorIcons.h"
+#include "EditorToolbar.h"
 #include "Styling/MonaBrush.h"
 #include "Styling/MonaStyle.h"
 #include "Editor/EditorEngine.h"
@@ -87,8 +88,8 @@ namespace Durin::MainFrame
 		if (!BrowserBody->AddChild(Browser->Content(), FMonaBoxSize::Fill())) return false;
 		DrawerSlot = std::make_shared<MSizeBox>();
 		DrawerSlot->SetCollapsed(true);
-		auto Background = std::make_shared<MBorder>(FMonaFrameStyle{});
-		Background->SetContent(DrawerSlot);
+		auto Background = std::make_shared<MEditorStrip>(&FMonaStyles::MenuBar);
+		Background->AddChild(DrawerSlot, FMonaBoxSize::Fill());
 		Overlay->AddChild(Background, 1, {.Vertical = EMonaAlign::End});
 		DockButton->SetCollapsed(true);
 		if (Toasts)

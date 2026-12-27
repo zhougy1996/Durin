@@ -161,7 +161,7 @@ namespace Durin::MainFrame
             const auto I = static_cast<size_t>(Index);
             if (!Current || I >= Current->Lines.size()) return std::make_shared<MLabel>("");
             return std::make_shared<MEllipsisLabel>(Current->Lines[I],
-                I >= Current->ErrorStart ? &FMonaStyles::Alert : &FMonaStyles::Label);
+                I >= Current->ErrorStart ? &FMonaStyles::ErrorText : &FMonaStyles::Label);
         });
         Root->AddChild(MTableView::Create(View->List), FMonaBoxSize::Fill(), {.Padding = {10, 0, 10, 10}});
         View->Refresh();

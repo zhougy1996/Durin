@@ -121,7 +121,7 @@ namespace Durin::MainFrame
 			Panes->AddChild(Categories, {.Limits = {210, 260}});
 			Panes->AddChild(Content, FMonaBoxSize::Fill(), {.Padding = {8, 0, 0, 0}});
 			Root->AddChild(Panes, FMonaBoxSize::Fill(), {.Padding = {8, 0, 8, 0}});
-			Error = std::make_shared<MWrappedLabel>("", &FMonaStyles::Alert);
+			Error = std::make_shared<MWrappedLabel>("", &FMonaStyles::ErrorText);
 			Root->AddChild(Error);
 			auto Footer = std::make_shared<MHorizontalBox>();
 			Footer->AddChild(std::make_shared<MWrappedLabel>("Preferences save automatically. Use Apply for Maps."), FMonaBoxSize::Fill());

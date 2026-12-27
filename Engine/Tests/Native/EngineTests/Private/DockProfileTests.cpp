@@ -173,9 +173,9 @@ namespace Durin::MainFrame
 			};
 			Begin();
 			A.Dispatch({.Type = EMonaInput::Move, .Position = {200, 160}, .DesktopPosition = FVector2d{200, 160}});
-			EXPECT_EQ(A.Update()->back().Shape.OutlineColor, Theme.Warning);
+			EXPECT_EQ(A.Update()->back().Shape.OutlineColor, Theme.Error);
 			A.CancelDragDrop();
-			EXPECT_NE(A.Update()->back().Shape.OutlineColor, Theme.Warning);
+			EXPECT_NE(A.Update()->back().Shape.OutlineColor, Theme.Error);
 			EXPECT_FALSE(Edit);
 			Begin();
 			A.Dispatch({.Type = EMonaInput::Up, .Position = {500, 120}, .DesktopPosition = FVector2d{500, 120}});

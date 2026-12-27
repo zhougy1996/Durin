@@ -43,9 +43,17 @@ namespace Durin
 				ASSERT_TRUE(Styles.Publish(Theme));
 				EXPECT_FLOAT_EQ(Styles.GetVisuals().Pixels(40.f), 40.f * Scale);
 				const auto Published = Styles.GetSource()->Current;
-				const auto& SelectedTab = Published->Values.Dock.Foreground.Background;
-				EXPECT_EQ(SelectedTab, Published->Values.ToolBar);
-				EXPECT_NE(SelectedTab.Tint, Published->Values.Dock.Well.Tint);
+				const auto& Roles = Published->Values;
+				EXPECT_EQ(Roles.SuccessMark.Tint, Theme.Success);
+				EXPECT_EQ(Roles.InfoMark.Tint, Theme.Info);
+				EXPECT_EQ(Roles.WarningMark.Tint, Theme.Warning);
+				EXPECT_EQ(Roles.ErrorMark.Tint, Theme.Error);
+				EXPECT_EQ(Roles.ErrorText.Text.Foreground, Theme.Error);
+				EXPECT_EQ(Roles.Editable.Error.Tint, Theme.Error);
+				EXPECT_NE(Roles.ErrorMark.Tint, Roles.WarningMark.Tint);
+				const auto& SelectedTab = Roles.Dock.Foreground.Background;
+				EXPECT_EQ(SelectedTab, Roles.ToolBar);
+				EXPECT_NE(SelectedTab.Tint, Roles.Dock.Well.Tint);
 				ASSERT_TRUE(Styles.Publish(Theme));
 				EXPECT_EQ(Styles.GetSource()->Current, Published);
 			}

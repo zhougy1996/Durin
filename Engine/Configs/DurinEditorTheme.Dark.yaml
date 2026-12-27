@@ -14,7 +14,10 @@ Widgets:
   Handle: "2E333A"
   Selection: "093069"
   Focus: "0E81FF"
+  Success: "3AB758"
+  Info: "238CE4"
   Warning: "FF8A21"
+  Error: "FF5E56"
   Running: "51BF80"
 Visuals:
   AxisX: "FF4848"

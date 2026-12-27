@@ -32,9 +32,13 @@ independently. Their ImGui color names do not map directly to widget roles.
 
 [FEditorTheme](../../../Engine/Source/Editor/EditorStyle/Public/EditorStyle.h) stores packed linear AABBGGRR tints and logical dimensions. Panel supplies the opaque window clear and tree background. Raised marks controls, Input marks editable areas and Popup separates options from the underlying panel. Selection fills an active row. Its selector and keyboard focus use Focus. Preserve a visible mark when foreground colors are similar.
 
+The Widgets palette defines Success, Info, Warning and Error independently of
+the Visuals palette. Each supplies a matching mark brush. Alert text uses
+Warning. ErrorText, invalid docking outlines and field validation use Error.
+
 The content browser paints folder and document artwork directly over the
 TableRow background so hover and selection remain visible around the silhouette.
-PendingMark uses Focus and ErrorMark uses Warning. Cards inherit Label and
+Pending previews use InfoMark and failed previews use ErrorMark. Cards inherit Label and
 Caption typography. Regular cards center each fitted line beneath the preview
 with one unit of label padding. All items share a square preview and the same name
 baseline. Leave six units between the preview and the name slot. Folder and
@@ -118,8 +122,10 @@ The footer uses the menu surface and a one-unit top rule. Browser, Console
 and Activity use 16-unit catalog icons with Status text and a five-unit gap.
 The command frame supplies hover, focus, pressed and checked states. A vertical
 divider separates drawer commands from the center message. Ready uses muted
-Caption text and a green dot. Task and notification messages use Status text
-and a colored dot. Keep progress, warning and error information in the message
+Caption text and SuccessMark. Task and notification messages use Status text.
+Progress and informational messages share InfoMark. Success, warning and error
+notifications use SuccessMark, WarningMark and ErrorMark respectively.
+Keep progress, warning and error information in the message
 so the indicator is supplementary. See [host presentation](../Architecture/Framework/WorkspaceFramework.md#editor-host-presentation)
 for command routing and compact behavior.
 
