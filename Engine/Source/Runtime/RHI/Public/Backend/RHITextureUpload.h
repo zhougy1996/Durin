@@ -28,9 +28,6 @@ namespace Durin
 		const FUpdateTextureRegion3D& Region, uint32 SourceRowPitch,
 		uint32 SourceDepthPitch, size_t SourceSize)
 		-> std::expected<FRHITextureUploadLayout, ERHITextureUploadDataError>;
-	RHI_API auto CopyTextureUploadData(const FRHITextureUploadLayout& Layout,
-		FByteView Source, FMutableByteView Destination) -> void;
-
 	class FRHIBufferUploadAccounting;
 	// Immutable packed CPU bytes shared by graph declarations and recorded commands.
 	class FRHITextureUploadData final
@@ -44,9 +41,8 @@ namespace Durin
 			-> std::expected<std::shared_ptr<const FRHITextureUploadData>, ERHITextureUploadDataError>;
 		auto GetData() const -> FByteView { return {Bytes.get(), Layout.Size}; }
 		auto GetLayout() const -> const FRHITextureUploadLayout& { return Layout; }
-		auto GetRegion3D() const -> const FUpdateTextureRegion3D& { return Region; }
-		auto GetRegion2D() const -> FUpdateTextureRegion2D
-		{ return {Region.DestX, Region.DestY, 0, 0, Region.Width, Region.Height}; }
+		auto GetRegion() const -> const FUpdateTextureRegion3D& { return Region; }
+		RHI_API auto MatchesDestination(const FRHITexture& Texture) const -> bool;
 		auto GetFormat() const -> EPixelFormat { return Format; }
 		auto GetMip() const -> uint32 { return Mip; }
 		auto GetLayer() const -> uint32 { return Layer; }

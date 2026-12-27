@@ -619,8 +619,7 @@ namespace Durin
 		return AddPass("TextureUpload_" + std::to_string(State->Passes.size()),
 			ERDGPassType::Copy, Parameters,
 			[Data = std::move(Data)](FRHICommandList& Commands, const FTextureUploadParameters& Params) {
-				if (Data->IsVolume()) Commands.UpdateTexture3D(Params.Texture.Texture->GetRHI(), Data);
-				else Commands.UpdateTexture2D(Params.Texture.Texture->GetRHI(), Data);
+				Commands.UpdateTexture(*Params.Texture.Texture->GetRHI(), Data);
 			});
 	}
 

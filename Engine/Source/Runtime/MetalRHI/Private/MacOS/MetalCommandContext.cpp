@@ -13,6 +13,7 @@
 #include "MetalBuffer.h"
 #include "MetalPipeline.h"
 #include "MetalSubmission.h"
+#include "MetalReadback.h"
 #include <QuartzCore/QuartzCore.hpp>
 #include "MetalSampler.h"
 #include "MetalTexture.h"
@@ -666,103 +667,34 @@ namespace Durin
 					"Metal texture initialization requires a supported texture.");
 				// Private Metal textures require no explicit creation-layout transition.
 			}
-			auto RHIUpdateTexture2D(FRHITexture* Texture, uint32 MipIndex,
-			uint32 ArraySlice, const FUpdateTextureRegion2D& Region,
-			uint32 SourcePitch, FByteView SourceData) -> void override
+			auto RHIUpdateTexture(FRHITexture& Texture, const FRHITextureUploadData& Upload) -> void override
 			{
 				CheckRHIExecutionThread();
 				const FMetalAutoreleasePool Pool;
-				requiref(State && Texture
-					&& (Texture->GetDimension() == ETextureDimension::Texture2D
-						|| Texture->GetDimension() == ETextureDimension::Texture2DArray
-						|| Texture->GetDimension() == ETextureDimension::TextureCube
-						|| Texture->GetDimension() == ETextureDimension::TextureCubeArray)
-					&& ToMetalPixelFormat(Texture->GetFormat()) != MTL::PixelFormatInvalid,
-					"Metal texture upload requires a supported destination texture.");
-				const FRHITextureDesc Desc = GetTextureUploadDesc(*Texture);
-				requiref(ValidateTexture2DUpdate(Desc, MipIndex, ArraySlice,
-					Region, SourcePitch).has_value(), "Invalid Metal texture upload region.");
-				const FUpdateTextureRegion3D SourceRegion3D{Region.DestX, Region.DestY, 0,
-					Region.SrcX, Region.SrcY, 0, Region.Width, Region.Height, 1};
-				const auto Layout = ComputeTextureUploadLayout(Texture->GetFormat(),
-					SourceRegion3D, SourcePitch, 0, SourceData.size());
-				requiref(Layout, "Invalid Metal upload source: {}", ToString(Layout.error()));
-				const NS::UInteger RowPitch = Layout->RowPitch;
-				const NS::UInteger ByteCount = Layout->Size;
+				require(State && ToMetalPixelFormat(Texture.GetFormat()) != MTL::PixelFormatInvalid);
+				require(!Upload.IsVolume() || EnumHasAnyFlags(Texture.GetFlags(), ETextureCreateFlags::DestinationCopy));
+				const auto& Region = Upload.GetRegion();
+				const auto& Layout = Upload.GetLayout();
+				const NS::UInteger ByteCount = Layout.Size;
 				auto StagingOwner = State->SharedBuffers->Allocate(ERHIMemoryAllocationClass::TransferUpload, ByteCount);
 				auto* Staging = StagingOwner.get();
 				if (!Staging) RHITerminateOnFailure("Metal native allocation", "Metal texture upload staging allocation failed.");
-				auto* TargetBytes = static_cast<std::byte*>(Staging->contents());
-				CopyTextureUploadData(*Layout, SourceData, {TargetBytes, Layout->Size});
+				std::memcpy(Staging->contents(), Upload.GetData().data(), ByteCount);
 				if (!Active) RHISubmitCommands();
 				auto Command = Active ? Active->Command : NS::RetainPtr(State->Queue->commandBuffer());
 				requiref(static_cast<bool>(Command), "Metal texture upload command allocation failed.");
 				auto Encoder = BeginBlit(Command, "UploadTexture");
 				requiref(static_cast<bool>(Encoder), "Metal texture upload encoder creation failed.");
-				auto* Native = static_cast<FMetalTexture*>(Texture)->GetHandle();
+				auto* Native = static_cast<FMetalTexture&>(Texture).GetHandle();
 				Encoder->copyFromBuffer(
 					Staging,
 					0,
-					RowPitch,
-					ByteCount,
-					MTL::Size::Make(Region.Width, Region.Height, 1),
-					Native,
-					ArraySlice,
-					MipIndex,
-					MTL::Origin::Make(Region.DestX, Region.DestY, 0));
-				Labels.End(*Encoder.get());
-				State->Diagnostics->RecordTransfer(true, ByteCount);
-				if (Active)
-				{
-					Active->NativeResources.push_back(NS::RetainPtr(Staging));
-					Active->NativeResources.push_back(NS::RetainPtr(Native));
-					return;
-				}
-				auto Owners = std::make_shared<FMetalSubmissionOwners>();
-				Owners->NativeResources.push_back(NS::RetainPtr(Native));
-				Owners->NativeResources.push_back(StagingOwner);
-				CommitStandalone(Command, Owners);
-			}
-			auto RHIUpdateTexture3D(FRHITexture* Texture, uint32 MipIndex,
-			const FUpdateTextureRegion3D& Region, uint32 SourceRowPitch,
-			uint32 SourceDepthPitch, FByteView SourceData) -> void override
-			{
-				CheckRHIExecutionThread();
-				const FMetalAutoreleasePool Pool;
-				requiref(State && Texture && Texture->GetDimension() == ETextureDimension::Texture3D
-					&& ToMetalPixelFormat(Texture->GetFormat()) != MTL::PixelFormatInvalid
-					&& EnumHasAnyFlags(Texture->GetFlags(), ETextureCreateFlags::DestinationCopy),
-					"Metal volume upload requires a supported destination texture.");
-				const FRHITextureDesc Desc = GetTextureUploadDesc(*Texture);
-				requiref(ValidateTexture3DUpdate(Desc, MipIndex, Region,
-					SourceRowPitch, SourceDepthPitch).has_value(),
-					"Invalid Metal volume upload region.");
-				const auto Layout = ComputeTextureUploadLayout(Texture->GetFormat(),
-					Region, SourceRowPitch, SourceDepthPitch, SourceData.size());
-				requiref(Layout, "Invalid Metal volume upload source: {}", ToString(Layout.error()));
-				const NS::UInteger RowPitch = Layout->RowPitch;
-				const NS::UInteger ImagePitch = Layout->DepthPitch;
-				const NS::UInteger ByteCount = Layout->Size;
-				auto StagingOwner = State->SharedBuffers->Allocate(ERHIMemoryAllocationClass::TransferUpload, ByteCount);
-				auto* Staging = StagingOwner.get();
-				if (!Staging) RHITerminateOnFailure("Metal native allocation", "Metal volume upload staging allocation failed.");
-				auto* TargetBytes = static_cast<std::byte*>(Staging->contents());
-				CopyTextureUploadData(*Layout, SourceData, {TargetBytes, Layout->Size});
-				if (!Active) RHISubmitCommands();
-				auto Command = Active ? Active->Command : NS::RetainPtr(State->Queue->commandBuffer());
-				requiref(static_cast<bool>(Command), "Metal volume upload command allocation failed.");
-				auto Encoder = BeginBlit(Command, "UploadVolume");
-				requiref(static_cast<bool>(Encoder), "Metal volume upload encoder creation failed.");
-				auto* Native = static_cast<FMetalTexture*>(Texture)->GetHandle();
-				Encoder->copyFromBuffer(
-					Staging,
-					0,
-					RowPitch,
-					ImagePitch,
+					Layout.RowPitch,
+					Layout.DepthPitch,
 					MTL::Size::Make(Region.Width, Region.Height, Region.Depth),
 					Native,
-					0,
-					MipIndex,
+					Upload.GetLayer(),
+					Upload.GetMip(),
 					MTL::Origin::Make(Region.DestX, Region.DestY, Region.DestZ));
 				Labels.End(*Encoder.get());
 				State->Diagnostics->RecordTransfer(true, ByteCount);
@@ -778,54 +710,24 @@ namespace Durin
 				CommitStandalone(Command, Owners);
 			}
 			auto RHIReadTexture2D(FRHITexture* Texture, uint32 MipIndex,
-			uint32 ArraySlice, FByteBuffer& OutData) -> bool override
+				uint32 ArraySlice, FByteBuffer& OutData) -> bool override
 			{
 				CheckRHIExecutionThread();
 				const FMetalAutoreleasePool Pool;
 				OutData.clear();
-				if (!State || Active || !Texture || MipIndex >= Texture->GetNumMips()
-					|| ArraySlice >= Texture->GetArraySize()
-					|| (Texture->GetDimension() != ETextureDimension::Texture2D
-						&& Texture->GetDimension() != ETextureDimension::Texture2DArray
-						&& Texture->GetDimension() != ETextureDimension::TextureCube
-						&& Texture->GetDimension() != ETextureDimension::TextureCubeArray)
-					|| ToMetalPixelFormat(Texture->GetFormat()) == MTL::PixelFormatInvalid
-					|| !EnumHasAnyFlags(Texture->GetFlags(), ETextureCreateFlags::CPUReadback))
-					return false;
+				if (!State || Active) return false;
+				auto Copy = FMetalTextureReadback::Prepare(*State->SharedBuffers, Texture, MipIndex, ArraySlice);
+				if (!Copy) return false;
 				RHISubmitCommands();
-				const NS::UInteger Width = std::max(1u, Texture->GetSizeX() >> MipIndex);
-				const NS::UInteger Height = std::max(1u, Texture->GetSizeY() >> MipIndex);
-				const auto Layout = GetPixelFormatLayout(Texture->GetFormat(), Width, Height);
-				const NS::UInteger RowPitch = Layout.RowPitch;
-				const NS::UInteger ByteCount = Layout.DataSize;
-				auto ReadbackOwner = State->SharedBuffers->Allocate(ERHIMemoryAllocationClass::TransferReadback, ByteCount);
-				auto* Readback = ReadbackOwner.get();
 				auto Command = NS::RetainPtr(State->Queue->commandBuffer());
-				if (!Readback || !Command) RHITerminateOnFailure("Metal readback allocation", "native buffer/command allocation failed");
-				auto Encoder = BeginBlit(Command, "ReadTexture");
-				if (!Encoder) return false;
-				Encoder->copyFromTexture(
-					static_cast<FMetalTexture*>(Texture)->GetHandle(),
-					ArraySlice,
-					MipIndex,
-					MTL::Origin::Make(0, 0, 0),
-					MTL::Size::Make(Width, Height, 1),
-					Readback,
-					0,
-					RowPitch,
-					ByteCount);
-				Labels.End(*Encoder.get());
-				State->Diagnostics->RecordTransfer(false, ByteCount);
+				if (!Command) RHITerminateOnFailure("Metal readback", "command allocation failed");
+				if (!EncodeTextureReadback(Command, *Copy)) return false;
 				CommitStandalone(Command, State->Diagnostics->bEnabled ? std::make_shared<FMetalSubmissionOwners>() : nullptr);
 				{
 					const FMetalDiagnostics::FWait Wait(*State->Diagnostics);
 					Command->waitUntilCompleted();
 				}
-				if (Command->status() != MTL::CommandBufferStatusCompleted) return false;
-				const auto* Bytes = static_cast<const std::byte*>(Readback->contents());
-				if (!Bytes) return false;
-				OutData.assign(Bytes, Bytes + ByteCount);
-				return true;
+				return Command->status() == MTL::CommandBufferStatusCompleted && Copy->Staging.CopyTo(OutData);
 			}
 			auto RHIEnqueueBufferReadback(FRHIBuffer* Source, uint32 Offset, uint32 NumBytes, std::shared_ptr<RHIPrivate::FReadbackState> Request) -> void override
 			{
@@ -833,27 +735,18 @@ namespace Durin
 				const FMetalAutoreleasePool Pool;
 				if (!Request) return;
 				if (Request->GetState() != ERHIGPUReadbackState::Pending) { Request->Abandon(); return; }
-				if (!State || !Active || !Source || !NumBytes || NumBytes > 64u * 1024 * 1024
+				if (!State || !Active || !Source || !NumBytes
 					|| Offset > Source->GetSize() || NumBytes > Source->GetSize() - Offset) { Request->Fail(); return; }
-				NS::SharedPtr<MTL::Buffer> Owner;
-				{
-					std::lock_guard Lock(State->Mutex);
-					if (State->PendingBufferReadbacks >= 8 || NumBytes > 64ull * 1024 * 1024 - State->PendingReadbackBytes) { Request->Fail(); return; }
-					const auto Reusable = std::ranges::find_if(State->FreeReadbackBuffers, [&](const auto& Buffer) { return Buffer->length() >= NumBytes && Buffer->length() <= 64ull * 1024 * 1024 - State->PendingReadbackBytes; });
-					if (Reusable != State->FreeReadbackBuffers.end()) { Owner = std::move(*Reusable); State->FreeReadbackBuffers.erase(Reusable); State->CachedReadbackBytes -= Owner->length(); }
-					else Owner = State->SharedBuffers->Allocate(ERHIMemoryAllocationClass::TransferReadback, NumBytes);
-					if (!Owner) RHITerminateOnFailure("Metal buffer readback", "native allocation failed");
-					++State->PendingBufferReadbacks; State->PendingReadbackBytes += Owner->length();
-				}
+				auto Lease = State->ReadbackPool->TryAcquire(NumBytes);
+				if (!Lease) { Request->Fail(); return; }
 				auto Encoder = BeginBlit(Active->Command, "ReadBuffer");
-				if (!Owner || !Encoder) RHITerminateOnFailure("Metal buffer readback", "native allocation failed");
+				if (!Encoder) RHITerminateOnFailure("Metal buffer readback", "encoder allocation failed");
 				auto* Native = static_cast<FMetalBuffer*>(Source)->GetHandle();
-				Encoder->copyFromBuffer(Native, Offset, Owner.get(), 0, NumBytes);
+				Encoder->copyFromBuffer(Native, Offset, Lease->GetHandle(), 0, NumBytes);
 				Labels.End(*Encoder.get());
 				State->Diagnostics->RecordTransfer(false, NumBytes);
 				Active->NativeResources.push_back(NS::RetainPtr(Native));
-				Active->NativeResources.push_back(NS::RetainPtr(Owner.get()));
-				Active->Readbacks.push_back({std::move(Owner), NumBytes, std::move(Request), State});
+				Active->Readbacks.push_back({std::move(*Lease), std::move(Request)});
 			}
 			auto RHIWaitForBufferReadback(RHIPrivate::FReadbackState& Request) -> void override
 			{
@@ -873,54 +766,19 @@ namespace Durin
 				const FMetalAutoreleasePool Pool;
 				if (!Request) return;
 				if (Request->GetState() != ERHITextureReadbackState::Pending) { Request->Abandon(); return; }
-				if (!State || !Texture || MipIndex >= Texture->GetNumMips()
-					|| ArraySlice >= Texture->GetArraySize()
-					|| (Texture->GetDimension() != ETextureDimension::Texture2D
-						&& Texture->GetDimension() != ETextureDimension::Texture2DArray
-						&& Texture->GetDimension() != ETextureDimension::TextureCube
-						&& Texture->GetDimension() != ETextureDimension::TextureCubeArray)
-					|| ToMetalPixelFormat(Texture->GetFormat()) == MTL::PixelFormatInvalid
-					|| !EnumHasAnyFlags(Texture->GetFlags(), ETextureCreateFlags::CPUReadback))
-				{
-					Request->Fail();
-					return;
-				}
+				if (!State) { Request->Fail(); return; }
+				auto Copy = FMetalTextureReadback::Prepare(*State->SharedBuffers, Texture, MipIndex, ArraySlice);
+				if (!Copy) { Request->Fail(); return; }
 				if (!Active) RHISubmitCommands();
-				const NS::UInteger Width = std::max(1u, Texture->GetSizeX() >> MipIndex);
-				const NS::UInteger Height = std::max(1u, Texture->GetSizeY() >> MipIndex);
-				const auto Layout = GetPixelFormatLayout(Texture->GetFormat(), Width, Height);
-				const NS::UInteger RowPitch = Layout.RowPitch;
-				const NS::UInteger ByteCount = Layout.DataSize;
-				auto ReadbackOwner = State->SharedBuffers->Allocate(ERHIMemoryAllocationClass::TransferReadback, ByteCount);
-				auto* Readback = ReadbackOwner.get();
 				auto Command = Active ? Active->Command : NS::RetainPtr(State->Queue->commandBuffer());
-				auto Encoder = BeginBlit(Command, "ReadTexture");
-				if (!Readback || !Encoder)
-					RHITerminateOnFailure("Metal readback allocation", "native buffer/encoder allocation failed");
-				auto* Native = static_cast<FMetalTexture*>(Texture)->GetHandle();
-				Encoder->copyFromTexture(
-					Native,
-					ArraySlice,
-					MipIndex,
-					MTL::Origin::Make(0, 0, 0),
-					MTL::Size::Make(Width, Height, 1),
-					Readback,
-					0,
-					RowPitch,
-					ByteCount);
-				Labels.End(*Encoder.get());
-				State->Diagnostics->RecordTransfer(false, ByteCount);
-				if (Active)
-				{
-					Active->NativeResources.push_back(NS::RetainPtr(Native));
-					Active->NativeResources.push_back(NS::RetainPtr(Readback));
-					Active->Readbacks.push_back({ReadbackOwner, ByteCount, std::move(Request)});
-					return;
-				}
-				auto Owners = std::make_shared<FMetalSubmissionOwners>();
-				Owners->NativeResources.push_back(NS::RetainPtr(Native));
-				Owners->Readbacks.push_back({ReadbackOwner, ByteCount, Request});
-				CommitStandalone(Command, Owners);
+				if (!EncodeTextureReadback(Command, *Copy))
+					RHITerminateOnFailure("Metal readback", "command or encoder allocation failed");
+
+				auto Standalone = Active ? nullptr : std::make_shared<FMetalSubmissionOwners>();
+				FMetalSubmissionOwners& Owners = Active ? *Active : *Standalone;
+				Owners.NativeResources.push_back(NS::RetainPtr(Copy->Source));
+				Owners.Readbacks.push_back({std::move(Copy->Staging), std::move(Request)});
+				if (Standalone) CommitStandalone(Command, Standalone);
 			}
 
 			auto RHIBlockUntilGPUIdle() -> void override
@@ -1140,6 +998,16 @@ namespace Durin
 				auto Encoder = NS::RetainPtr(Command ? Command->blitCommandEncoder() : nullptr);
 				if (Encoder) Labels.Begin(*Command.get(), *Encoder.get(), Name);
 				return Encoder;
+			}
+
+			auto EncodeTextureReadback(const NS::SharedPtr<MTL::CommandBuffer>& Command, const FMetalTextureReadback& Copy) -> bool
+			{
+				auto Encoder = BeginBlit(Command, "ReadTexture");
+				if (!Encoder) return false;
+				Copy.Encode(*Encoder.get());
+				Labels.End(*Encoder.get());
+				State->Diagnostics->RecordTransfer(false, Copy.Staging.GetSize());
+				return true;
 			}
 
 			void CommitStandalone(const NS::SharedPtr<MTL::CommandBuffer>& Command,

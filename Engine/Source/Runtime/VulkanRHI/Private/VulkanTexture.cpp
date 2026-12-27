@@ -478,113 +478,36 @@ namespace Durin::VulkanRHI
 		return Handle;
 	}
 
-	auto FVulkanDynamicRHI::UpdateTexture2D(
-		FVulkanCommandListContext& Context,
-		FRHITexture* Texture,
-		uint32 MipIndex,
-		uint32 ArraySlice,
-		const FUpdateTextureRegion2D& UpdateRegion,
-		uint32 SourcePitch,
-		FByteView SourceData) -> void
+	auto FVulkanCommandListContext::RHIUpdateTexture(FRHITexture& Texture, const FRHITextureUploadData& Upload) -> void
 	{
 		CheckRHIExecutionThread();
-		checkf(Texture != nullptr, "RHIUpdateTexture2D requires a texture.");
-		checkf(!SourceData.empty(), "RHIUpdateTexture2D requires source data.");
-		const FRHITextureDesc TextureDesc = GetTextureUploadDesc(*Texture);
-#if DO_CHECK
-		const auto ValidationResult = ValidateTexture2DUpdate(TextureDesc, MipIndex, ArraySlice, UpdateRegion, SourcePitch);
-		checkf(ValidationResult,
-			"Invalid RHI texture upload: {}",
-			ToString(ValidationResult.error()));
-#endif
-
-		auto* VulkanTexture = static_cast<FVulkanTexture*>(Texture);
-		const auto& FormatInfo = GetPixelFormatInfo(VulkanTexture->GetFormat());
-		const uint32 BytesPerBlock = FormatInfo.BytesPerBlock;
-		const FUpdateTextureRegion3D SourceRegion3D{UpdateRegion.DestX, UpdateRegion.DestY, 0,
-			UpdateRegion.SrcX, UpdateRegion.SrcY, 0, UpdateRegion.Width, UpdateRegion.Height, 1};
-		const auto Layout = ComputeTextureUploadLayout(VulkanTexture->GetFormat(),
-			SourceRegion3D, SourcePitch, 0, SourceData.size());
-		requiref(Layout, "Invalid Vulkan upload source: {}", ToString(Layout.error()));
-		const uint32 DataSize = Layout->Size;
-		const uint64 Alignment = std::max<uint64>({16, BytesPerBlock,
-			Device->GetGpuProperties().limits.nonCoherentAtomSize,
-			Device->GetGpuProperties().limits.optimalBufferCopyOffsetAlignment});
-		FVulkanTransferRange Staging = Context.AcquireUploadRange(DataSize, Alignment);
-		FVulkanBuffer* StagingBuffer = Staging.GetBuffer();
-		GVulkanMemoryBaselineTracker.RecordUpload(DataSize);
-		auto* Mapped = Staging.GetMappedPointer();
-		CopyTextureUploadData(*Layout, SourceData, {Mapped, DataSize});
-		Staging.Flush();
-		Context.RecordValidationAccess({StagingBuffer}, ERHIAccess::HostWrite);
-		const std::array StagingTransition{FRHITransitionInfo{
-			StagingBuffer, ERHIAccess::HostWrite, ERHIAccess::TransferRead}};
-		Context.GetHighestLevelContext().RHITransition(StagingTransition);
-
-		const std::array CopyRegions{FRHIBufferTextureCopyRegion{
-			.BufferOffset = Staging.GetOffset(),
-			.TextureAspect = ERHITextureAspect::Color,
-			.TextureMip = MipIndex,
-			.TextureFirstArrayLayer = ArraySlice,
-			.TextureNumArrayLayers = 1,
-			.TextureOffset = {static_cast<int32>(UpdateRegion.DestX),
-				static_cast<int32>(UpdateRegion.DestY), 0},
-			.TextureExtent = {UpdateRegion.Width, UpdateRegion.Height, 1}}};
-		Context.GetHighestLevelContext().RHICopyBufferToTexture(StagingBuffer, VulkanTexture, CopyRegions);
-
-		Staging.Retire();
-	}
-
-	auto FVulkanDynamicRHI::UpdateTexture3D(
-		FVulkanCommandListContext& Context,
-		FRHITexture* Texture,
-		uint32 MipIndex,
-		const FUpdateTextureRegion3D& UpdateRegion,
-		uint32 SourceRowPitch,
-		uint32 SourceDepthPitch,
-		FByteView SourceData) -> void
-	{
-		CheckRHIExecutionThread();
-		checkf(Texture != nullptr, "RHIUpdateTexture3D requires a texture.");
-		checkf(!SourceData.empty(), "RHIUpdateTexture3D requires source data.");
-		const FRHITextureDesc TextureDesc = GetTextureUploadDesc(*Texture);
-#if DO_CHECK
-		const auto ValidationResult = ValidateTexture3DUpdate(TextureDesc, MipIndex, UpdateRegion,
-			SourceRowPitch, SourceDepthPitch);
-		checkf(ValidationResult,
-			"Invalid RHI volume texture upload: {}", ToString(ValidationResult.error()));
-#endif
-
-		auto* VulkanTexture = static_cast<FVulkanTexture*>(Texture);
-		const auto& FormatInfo = GetPixelFormatInfo(VulkanTexture->GetFormat());
-		const auto Layout = ComputeTextureUploadLayout(VulkanTexture->GetFormat(),
-			UpdateRegion, SourceRowPitch, SourceDepthPitch, SourceData.size());
-		requiref(Layout, "Invalid Vulkan volume upload source: {}", ToString(Layout.error()));
-		const uint32 DataSize = Layout->Size;
+		const auto& FormatInfo = GetPixelFormatInfo(Texture.GetFormat());
+		const auto& UpdateRegion = Upload.GetRegion();
+		const uint32 DataSize = Upload.GetLayout().Size;
 		const uint64 Alignment = std::max<uint64>({16, FormatInfo.BytesPerBlock,
-			Device->GetGpuProperties().limits.nonCoherentAtomSize,
-			Device->GetGpuProperties().limits.optimalBufferCopyOffsetAlignment});
-		FVulkanTransferRange Staging = Context.AcquireUploadRange(DataSize, Alignment);
+			Device.GetGpuProperties().limits.nonCoherentAtomSize,
+			Device.GetGpuProperties().limits.optimalBufferCopyOffsetAlignment});
+		FVulkanTransferRange Staging = AcquireUploadRange(DataSize, Alignment);
 		FVulkanBuffer* StagingBuffer = Staging.GetBuffer();
 		GVulkanMemoryBaselineTracker.RecordUpload(DataSize);
 		auto* Mapped = Staging.GetMappedPointer();
-		CopyTextureUploadData(*Layout, SourceData, {Mapped, DataSize});
+		std::memcpy(Mapped, Upload.GetData().data(), DataSize);
 		Staging.Flush();
-		Context.RecordValidationAccess({StagingBuffer}, ERHIAccess::HostWrite);
+		RecordValidationAccess({StagingBuffer}, ERHIAccess::HostWrite);
 		const std::array StagingTransition{FRHITransitionInfo{
 			StagingBuffer, ERHIAccess::HostWrite, ERHIAccess::TransferRead}};
-		Context.GetHighestLevelContext().RHITransition(StagingTransition);
+		GetHighestLevelContext().RHITransition(StagingTransition);
 
 		const std::array CopyRegions{FRHIBufferTextureCopyRegion{
 			.BufferOffset = Staging.GetOffset(),
 			.TextureAspect = ERHITextureAspect::Color,
-			.TextureMip = MipIndex,
-			.TextureFirstArrayLayer = 0,
+			.TextureMip = Upload.GetMip(),
+			.TextureFirstArrayLayer = Upload.GetLayer(),
 			.TextureNumArrayLayers = 1,
 			.TextureOffset = {static_cast<int32>(UpdateRegion.DestX),
 				static_cast<int32>(UpdateRegion.DestY), static_cast<int32>(UpdateRegion.DestZ)},
 			.TextureExtent = {UpdateRegion.Width, UpdateRegion.Height, UpdateRegion.Depth}}};
-		Context.GetHighestLevelContext().RHICopyBufferToTexture(StagingBuffer, VulkanTexture, CopyRegions);
+		GetHighestLevelContext().RHICopyBufferToTexture(StagingBuffer, &Texture, CopyRegions);
 		Staging.Retire();
 	}
 

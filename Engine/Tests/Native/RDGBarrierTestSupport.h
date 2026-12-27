@@ -103,10 +103,7 @@ namespace Durin
 		{ ADD_FAILURE() << "Unexpected backend operation: RHIWriteBuffer"; }
 		auto RHIInitializeTexture(FRHITexture* Texture) -> void override
 		{ ADD_FAILURE() << "Unexpected backend operation: RHIInitializeTexture"; }
-		auto RHIUpdateTexture2D(FRHITexture* Texture, uint32 MipIndex, uint32 ArraySlice, const FUpdateTextureRegion2D& UpdateRegion, uint32 SourcePitch, FByteView SourceData) -> void override
-		{ ADD_FAILURE() << "Unexpected backend operation: RHIUpdateTexture2D"; }
-		auto RHIUpdateTexture3D(FRHITexture* Texture, uint32 MipIndex, const FUpdateTextureRegion3D& UpdateRegion, uint32 SourceRowPitch, uint32 SourceDepthPitch, FByteView SourceData) -> void override
-		{ ADD_FAILURE() << "Unexpected backend operation: RHIUpdateTexture3D"; }
+		auto RHIUpdateTexture(FRHITexture&, const Durin::FRHITextureUploadData&) -> void override { ADD_FAILURE() << "Unexpected backend operation: RHIUpdateTexture"; }
 		auto RHIReadTexture2D(FRHITexture* Texture, uint32 MipIndex, uint32 ArraySlice, FByteBuffer& OutData) -> bool override
 		{ ADD_FAILURE() << "Unexpected backend operation: RHIReadTexture2D"; return {}; }
 

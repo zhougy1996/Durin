@@ -971,33 +971,6 @@ namespace Durin::VulkanRHI
 		RHI->InitializeTexture(*this, Texture);
 	}
 
-	auto FVulkanCommandListContext::RHIUpdateTexture2D(
-		FRHITexture* Texture,
-		uint32 MipIndex,
-		uint32 ArraySlice,
-		const FUpdateTextureRegion2D& UpdateRegion,
-		uint32 SourcePitch,
-		FByteView SourceData) -> void
-	{
-		CheckRHIExecutionThread();
-		RHI->UpdateTexture2D(
-			*this, Texture, MipIndex, ArraySlice,
-			UpdateRegion, SourcePitch, SourceData);
-	}
-
-	auto FVulkanCommandListContext::RHIUpdateTexture3D(
-		FRHITexture* Texture,
-		uint32 MipIndex,
-		const FUpdateTextureRegion3D& UpdateRegion,
-		uint32 SourceRowPitch,
-		uint32 SourceDepthPitch,
-		FByteView SourceData) -> void
-	{
-		CheckRHIExecutionThread();
-		RHI->UpdateTexture3D(*this, Texture, MipIndex, UpdateRegion,
-			SourceRowPitch, SourceDepthPitch, SourceData);
-	}
-
 	auto FVulkanCommandListContext::RHIReadTexture2D(
 		FRHITexture* Texture,
 		uint32 MipIndex,

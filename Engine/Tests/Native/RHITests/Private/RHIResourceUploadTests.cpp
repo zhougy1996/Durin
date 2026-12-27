@@ -487,13 +487,49 @@ namespace Durin::RHICommandListTest
 			EXPECT_EQ(Data->GetLayout().SourceOffset, 0u);
 			EXPECT_EQ(Data->GetLayout().RequiredSourceBytes, Data->GetData().size());
 			const auto Address = reinterpret_cast<uintptr_t>(Data->GetData().data());
-			if (bVolume) Executor.GetImmediateCommandList().UpdateTexture3D(Texture, std::move(Data));
-			else Executor.GetImmediateCommandList().UpdateTexture2D(Texture, std::move(Data));
+			Executor.GetImmediateCommandList().UpdateTexture(*Texture, std::move(Data));
 			std::fill(Source.begin(), Source.end(), std::byte{0});
 			Executor.Submit(ERHISubmitFlags::None);
 			EXPECT_EQ(Context.ObservedTextureDataAddress, Address);
 			EXPECT_EQ(Context.ObservedTextureData, FByteBuffer(Source.size(), std::byte{7}));
 		}
+	}
+
+	TEST(FRHICommandListTests, PackingRejectsTruncatedRowsAndDepthSlicesBeforeRecording)
+	{
+		const auto Image = MakeUploadTexture2D();
+		const auto Volume = MakeUploadVolume();
+		const FUpdateTextureRegion2D Rect{0, 0, 0, 0, 2, 2};
+		const FUpdateTextureRegion3D Box{0, 0, 0, 0, 0, 0, 2, 2, 2};
+		const auto Short = FRHITextureUploadData::Pack2D(Image, 0, 0, Rect, 8, FByteBuffer(15));
+		ASSERT_FALSE(Short);
+		EXPECT_EQ(Short.error(), ERHITextureUploadDataError::SourceTooSmall);
+		const auto Packed = FRHITextureUploadData::Pack2D(Image, 0, 0, Rect, 8, FByteBuffer(16));
+		ASSERT_TRUE(Packed);
+		// Last slice starts at 12, its last row at 16 and ends at 18.
+		const auto ShortVolume = FRHITextureUploadData::Pack3D(Volume, 0, Box, 4, 12, FByteBuffer(17));
+		ASSERT_FALSE(ShortVolume);
+		EXPECT_EQ(ShortVolume.error(), ERHITextureUploadDataError::SourceTooSmall);
+		const auto PackedVolume = FRHITextureUploadData::Pack3D(Volume, 0, Box, 4, 12, FByteBuffer(18));
+		ASSERT_TRUE(PackedVolume);
+		auto Multisampled = Image;
+		Multisampled.NumSamples = 4;
+		EXPECT_FALSE(FRHITextureUploadData::Pack2D(Multisampled, 0, 0, Rect, 8, FByteBuffer(16)));
+	}
+
+	TEST(FRHICommandListTests, PackedUploadsRejectIncompatibleGraphDestinations)
+	{
+		const auto Image = MakeUploadTexture2D();
+		const auto Packed = FRHITextureUploadData::Pack2D(Image, 0, 0, {0, 0, 0, 0, 2, 2}, 8, FByteBuffer(16));
+		ASSERT_TRUE(Packed);
+		auto Volume = MakeRefCount<FRHITexture>(MakeUploadVolume().SetFormat(Image.Format));
+		auto WrongFormat = MakeRefCount<FRHITexture>(MakeUploadTexture2D(EPixelFormat::R8_UNORM));
+		auto Small = MakeRefCount<FRHITexture>(FRHITextureCreateDesc::Create2D("Small", 1, 1, Image.Format)
+			.SetFlags(ETextureCreateFlags::DestinationCopy));
+		FRHICommandList Commands;
+		EXPECT_DEATH(Commands.UpdateTexture(*Volume, *Packed), "Packed upload");
+		EXPECT_DEATH(Commands.UpdateTexture(*WrongFormat, *Packed), "Packed upload");
+		EXPECT_DEATH(Commands.UpdateTexture(*Small, *Packed), "Packed upload");
 	}
 
 	TEST(FRHICommandListTests, TextureUploadLayoutsRejectIncompleteAndOverflowingSources)

@@ -6541,21 +6541,6 @@ namespace Durin::RHICommandListTest
 #endif
 	}
 
-	TEST(FRHICommandListTests, UploadChecksSourceFootprintBeforeForwarding)
-	{
-		FRecordingCommandContext Native;
-		RHIValidation::FContextScope Scope;
-		auto* Context = Scope.Get(&Native);
-		auto Image = MakeRefCount<FRHITexture>(FRHITextureCreateDesc::Create2D("Upload", 2, 2,
-			EPixelFormat::RGBA8_UNORM).SetFlags(ETextureCreateFlags::DestinationCopy));
-		auto Upload = [&](uint32 Size) {
-			Context->RHIUpdateTexture2D(Image, 0, 0, {0, 0, 0, 0, 2, 2}, 8, FByteBuffer(Size));
-		};
-		if (RHIValidation::IsEnabled()) EXPECT_DEATH(Upload(15), "ComputeTextureUploadLayout");
-		Upload(16);
-		EXPECT_EQ(Native.ObservedTextureData.size(), 16u);
-	}
-
 	TEST(FRHICommandListTests, AttachmentValidationRejectsOverlapsAndIncompatibleInheritedPipeline)
 	{
 #if ENABLE_RHI_VALIDATION

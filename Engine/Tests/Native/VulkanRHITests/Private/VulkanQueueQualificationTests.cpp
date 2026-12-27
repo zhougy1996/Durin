@@ -117,6 +117,36 @@ namespace Durin::VulkanRHI
 		});
 	}
 
+	TEST_P(FVulkanQueueQualificationTests, PackedVolumeUploadPreservesPitchedSlices)
+	{
+		Testing::RunOnRHIRenderingThreadForTests([] {
+			auto& Commands = FRHICommandListImmediate::Get();
+			Commands.SwitchPipeline(ERHIPipeline::Graphics);
+			auto Volume = GDynamicRHI->RHICreateTexture(Commands, FRHITextureCreateDesc::Create3D("PackedVolume")
+				.SetExtent(4, 4).SetDepth(4).SetFormat(EPixelFormat::R8_UNORM)
+				.SetFlags(ETextureCreateFlags::ShaderResource | ETextureCreateFlags::SourceCopy | ETextureCreateFlags::DestinationCopy));
+			auto Slice = GDynamicRHI->RHICreateTexture(Commands, FRHITextureCreateDesc::Create2D("Slice", 2, 2, EPixelFormat::R8_UNORM)
+				.SetFlags(ETextureCreateFlags::ShaderResource | ETextureCreateFlags::DestinationCopy | ETextureCreateFlags::CPUReadback));
+			ASSERT_TRUE(Volume && Slice);
+			FByteBuffer Source(64);
+			for (size_t i = 0; i < Source.size(); ++i) Source[i] = std::byte(i);
+			Commands.UpdateTexture3D(Volume, 0, {1, 1, 1, 1, 1, 1, 2, 2, 2}, 4, 16, Source);
+			std::ranges::fill(Source, std::byte{0});
+			Commands.Transition(FRHITransitionInfo::Whole(Volume, ERHIAccess::TransferWrite, ERHIAccess::TransferRead));
+			for (int32 Z : {1, 2})
+			{
+				Commands.Transition(FRHITransitionInfo::Whole(Slice, ERHIAccess::Discard, ERHIAccess::TransferWrite));
+				Commands.CopyTexture(Volume, Slice, std::array{FRHITextureCopyRegion{
+					.SourceOffset = {1, 1, Z}, .Extent = {2, 2, 1}}});
+				FByteBuffer Actual;
+				ASSERT_TRUE(GDynamicRHI->RHIReadTexture2D(Commands, Slice, 0, 0, Actual));
+				const int32 Base = 16 * Z + 5;
+				const FByteBuffer Expected{std::byte(Base), std::byte(Base + 1), std::byte(Base + 4), std::byte(Base + 5)};
+				EXPECT_EQ(Actual, Expected);
+			}
+		});
+	}
+
 	TEST_P(FVulkanQueueQualificationTests, SynchronousReadbackWaitsForPublishedCompletion)
 	{
 		CheckReadbackPublication();

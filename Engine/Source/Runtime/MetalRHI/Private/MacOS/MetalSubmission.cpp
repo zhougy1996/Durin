@@ -1,7 +1,15 @@
 #include "MetalSubmission.h"
+#include "MetalBuffer.h"
 
 namespace Durin
 {
+	FMetalSubmissionState::FMetalSubmissionState(NS::SharedPtr<MTL::CommandQueue> InQueue)
+		: SharedBuffers(std::make_shared<FMetalSharedBuffers>(InQueue->device(), Diagnostics))
+		, Queue(std::move(InQueue))
+		, Timeline(std::make_unique<FRHIGPUQueueTimeline>(FRHIQueueId{0}))
+		, ReadbackPool(std::make_shared<FMetalReadbackPool>(SharedBuffers))
+	{}
+
 	void TrackMetalSubmission(const std::shared_ptr<FMetalSubmissionState>& State,
 		MTL::CommandBuffer& Command, const FRHIGPUSyncPointRef& Producer,
 		const std::shared_ptr<FMetalSubmissionOwners>& Owners)
@@ -26,15 +34,14 @@ namespace Durin
 		const FMetalAutoreleasePool Pool;
 		for (auto& Readback : Owners.Readbacks)
 		{
-			if (Status != MTL::CommandBufferStatusCompleted)
+			FByteBuffer Bytes;
+			if (Status == MTL::CommandBufferStatusCompleted && Readback.Staging.CopyTo(Bytes))
+				Readback.Request->Complete(std::move(Bytes));
+			else
 			{
-				Readback.bReusable = false;
+				Readback.Staging.Discard();
 				Readback.Request->Fail();
-				continue;
 			}
-			const auto* Bytes = static_cast<const std::byte*>(Readback.Buffer->contents());
-			if (!Bytes) Readback.Request->Fail();
-			else Readback.Request->Complete(FByteBuffer(Bytes, Bytes + Readback.ByteCount));
 		}
 		for (const auto& Sample : Owners.TimingSamples)
 		{

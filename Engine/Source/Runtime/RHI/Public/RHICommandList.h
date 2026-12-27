@@ -196,10 +196,7 @@ namespace Durin
 			const FUpdateTextureRegion3D& UpdateRegion, uint32 SourceRowPitch,
 			uint32 SourceDepthPitch, FByteView SourceData) -> void;
 		// Packed uploads consume a caller-provided TransferWrite barrier (RDG).
-		RHI_API auto UpdateTexture2D(FRHITexture* Texture,
-			std::shared_ptr<const FRHITextureUploadData> Data) -> void;
-		RHI_API auto UpdateTexture3D(FRHITexture* Texture,
-			std::shared_ptr<const FRHITextureUploadData> Data) -> void;
+		RHI_API auto UpdateTexture(FRHITexture& Texture, std::shared_ptr<const FRHITextureUploadData> Data) -> void;
 
 	protected:
 		RHI_API FRHICommandListBase();

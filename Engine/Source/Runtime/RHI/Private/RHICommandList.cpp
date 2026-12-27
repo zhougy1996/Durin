@@ -1446,12 +1446,7 @@ namespace Durin
 					if (Before != Write)
 						Context.RHISetTrackedAccess(std::array{FRHITrackedAccessInfo{Target, Write, Context.GetPipeline()}});
 				}
-				if (Data->IsVolume())
-					Context.RHIUpdateTexture3D(Target, Data->GetMip(), Data->GetRegion3D(),
-						Data->GetLayout().RowPitch, Data->GetLayout().DepthPitch, Data->GetData());
-				else
-					Context.RHIUpdateTexture2D(Target, Data->GetMip(), Data->GetLayer(),
-						Data->GetRegion2D(), Data->GetLayout().RowPitch, Data->GetData());
+				Context.RHIUpdateTexture(*Target, *Data);
 			}
 			auto GetOwnedPayloadBytes() const -> size_t { return Data->GetData().size(); }
 		};
@@ -3455,23 +3450,11 @@ namespace Durin
 		DURIN_RENDER_TRACE(RHITranslation, Storage->LastEffect = EMutation::Upload);
 	}
 
-	auto FRHICommandListBase::UpdateTexture2D(FRHITexture* Texture,
+	auto FRHICommandListBase::UpdateTexture(FRHITexture& Texture,
 		std::shared_ptr<const FRHITextureUploadData> Data) -> void
 	{
-		require(Texture && Data && !Data->IsVolume() && Texture->GetFormat() == Data->GetFormat());
-		require(ValidateTexture2DUpdate(GetTextureUploadDesc(*Texture), Data->GetMip(),
-			Data->GetLayer(), Data->GetRegion2D(), Data->GetLayout().RowPitch).has_value());
-		RecordMutation<FCommands::FUpdateTextureCommand>(TRefCountPtr<FRHITexture>(Texture), std::move(Data), false);
-		DURIN_RENDER_TRACE(RHITranslation, Storage->LastEffect = EMutation::Upload);
-	}
-
-	auto FRHICommandListBase::UpdateTexture3D(FRHITexture* Texture,
-		std::shared_ptr<const FRHITextureUploadData> Data) -> void
-	{
-		require(Texture && Data && Data->IsVolume() && Texture->GetFormat() == Data->GetFormat());
-		require(ValidateTexture3DUpdate(GetTextureUploadDesc(*Texture), Data->GetMip(),
-			Data->GetRegion3D(), Data->GetLayout().RowPitch, Data->GetLayout().DepthPitch).has_value());
-		RecordMutation<FCommands::FUpdateTextureCommand>(TRefCountPtr<FRHITexture>(Texture), std::move(Data), false);
+		requiref(Data && Data->MatchesDestination(Texture), "Packed upload does not match the destination texture.");
+		RecordMutation<FCommands::FUpdateTextureCommand>(TRefCountPtr<FRHITexture>(&Texture), std::move(Data), false);
 		DURIN_RENDER_TRACE(RHITranslation, Storage->LastEffect = EMutation::Upload);
 	}
 

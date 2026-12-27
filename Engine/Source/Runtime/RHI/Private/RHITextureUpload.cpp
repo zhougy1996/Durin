@@ -65,7 +65,7 @@ namespace Durin
 			uint32(Slice.TotalBytes)};
 	}
 
-	auto CopyTextureUploadData(const FRHITextureUploadLayout& Layout,
+	static auto CopyTextureUploadData(const FRHITextureUploadLayout& Layout,
 		FByteView Source, FMutableByteView Destination) -> void
 	{
 		require(Source.size() >= Layout.RequiredSourceBytes && Destination.size() == Layout.Size);
@@ -80,6 +80,18 @@ namespace Durin
 			for (uint32 Row = 0; Row < Layout.NumRows; ++Row)
 				std::memcpy(Destination.data() + uint64(Z) * Layout.DepthPitch + uint64(Row) * Layout.RowPitch,
 					Start + uint64(Z) * Layout.SourceDepthPitch + uint64(Row) * Layout.SourceRowPitch, Layout.RowPitch);
+	}
+
+	// A graph may pair the packed bytes with a physical texture allocated later.
+	auto FRHITextureUploadData::MatchesDestination(const FRHITexture& Texture) const -> bool
+	{
+		if (Format != Texture.GetFormat() || bVolume != (Texture.GetDimension() == ETextureDimension::Texture3D)
+			|| Texture.GetNumSamples() != 1) return false;
+		const auto Desc = GetTextureUploadDesc(Texture);
+		if (bVolume)
+			return ValidateTexture3DUpdate(Desc, Mip, Region, Layout.RowPitch, Layout.DepthPitch).has_value();
+		return ValidateTexture2DUpdate(Desc, Mip, Layer,
+			{Region.DestX, Region.DestY, 0, 0, Region.Width, Region.Height}, Layout.RowPitch).has_value();
 	}
 
 	auto FRHITextureUploadData::Pack(EPixelFormat Format, uint32 Mip, uint32 Layer,
@@ -112,7 +124,7 @@ namespace Durin
 		const FUpdateTextureRegion2D& Region, uint32 SourcePitch, FByteView Source)
 		-> std::expected<std::shared_ptr<const FRHITextureUploadData>, ERHITextureUploadDataError>
 	{
-		if (Desc.Dimension == ETextureDimension::Texture3D
+		if (Desc.NumSamples != 1 || Desc.Dimension == ETextureDimension::Texture3D
 			|| Desc.Format >= EPixelFormat::Count || Mip >= 32 || !ValidateTexture2DUpdate(Desc, Mip, Layer, Region, SourcePitch))
 			return std::unexpected(ERHITextureUploadDataError::InvalidRegion);
 		const bool bFull = Region.DestX == 0 && Region.DestY == 0
@@ -127,7 +139,7 @@ namespace Durin
 		const FUpdateTextureRegion3D& Region, uint32 RowPitch, uint32 DepthPitch, FByteView Source)
 		-> std::expected<std::shared_ptr<const FRHITextureUploadData>, ERHITextureUploadDataError>
 	{
-		if (Desc.Format >= EPixelFormat::Count || Mip >= 32 || !ValidateTexture3DUpdate(Desc, Mip, Region, RowPitch, DepthPitch))
+		if (Desc.NumSamples != 1 || Desc.Format >= EPixelFormat::Count || Mip >= 32 || !ValidateTexture3DUpdate(Desc, Mip, Region, RowPitch, DepthPitch))
 			return std::unexpected(ERHITextureUploadDataError::InvalidRegion);
 		const bool bFull = Region.DestX == 0 && Region.DestY == 0 && Region.DestZ == 0
 			&& Region.Width == std::max(1u, uint32(Desc.Extent.x) >> Mip)

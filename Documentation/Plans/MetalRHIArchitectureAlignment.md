@@ -9,12 +9,11 @@ Completed:
 
 ## Current Status
 
-Stages 0 and 1 passed on Apple M4. Stage 2 is next.
-The mixed-request reproducer
-failed in both execution modes, so the redundant mixed-list quota was removed
-with the regression test in Stage 0. The locked buffer-only counter already
-enforces the limit. Pool extraction and byte-pressure testing remain in Stage 3.
-See [baseline evidence](#stage-0-evidence).
+Stages 0–3 passed their local Metal gates on Apple M4. Stage 4 is next.
+[Stage 3 evidence](#stage-3-evidence) covers buffer capacity, retirement and
+texture ordering, including the [Stage 0 mixed requests](#stage-0-evidence).
+The [Stage 2 MoltenVK limitation](#stage-2-evidence) and native Windows
+Vulkan qualification remain open.
 
 ## Goal
 
@@ -192,19 +191,19 @@ RHIResourceTransitionValidationTests. `s1-off.xml` passed all five targets.
 
 ### Stage 2: Pass one validated upload payload through replay
 
-- [ ] Keep public 2D and 3D recording calls. Replace the two six-argument
+- [x] Keep public 2D and 3D recording calls. Replace the two six-argument
   context methods with `RHIUpdateTexture(FRHITexture&, const FRHITextureUploadData&)`.
   The command owns the payload through replay. A backend that defers access
   must retain the data or finish copying before returning.
-- [ ] Make `Pack2D` and `Pack3D` responsible for source footprint, pitch,
+- [x] Make `Pack2D` and `Pack3D` responsible for source footprint, pitch,
   bounds, normalization and packing. Move `UploadChecksSourceFootprintBeforeForwarding`
   to this boundary. Reject truncated and overflowing inputs before recording.
   Check target compatibility, access and native limits where they become known.
-- [ ] Migrate command replay, validation, Metal, Vulkan and every context double
+- [x] Migrate command replay, validation, Metal, Vulkan and every context double
   together. Search all workspace source and test roots, including RDG, RenderCore,
   GPUScene, mesh readback and viewport fixtures. Remove old overrides and
   forwarding adapters. Preserve standalone transitions and upload accounting.
-- [ ] Consume packed layout directly on Metal and Vulkan. Keep required staging
+- [x] Consume packed layout directly on Metal and Vulkan. Keep required staging
   copies and backend alignment conversions. Share Metal 2D and volume encoding
   through the existing normalized region, mip, layer and layout.
 
@@ -213,17 +212,52 @@ pass for pitched sources, partial updates, array and cube layers, nonzero
 mips, supported block formats and 3D depth slices. Check source mutation after
 recording and invalid destination pairing. Record platform gaps explicitly.
 
+#### Stage 2 evidence
+
+Tested `2a3aab2f8` with the upload migration in the Stage 0 environment.
+The separate fixture repair `9455389fe` restores stale material references
+to the shared scene frame and does not change runtime inputs. Reports below
+are under `Build/MetalArch/`. Engine and Sandbox searches found no remaining
+old context overrides or raw forwarding calls. The public raw recording
+entries remain. RDG uses one packed recording entry. Vulkan now stages
+directly in its command context. See the [transfer contract](../Runtime/Rendering/RHI/RHIResourceViewsAndTransfers.md).
+
+- `s2-build.log` passed the full non-test build after the virtual interface
+  change. `s2-consumers-fixed.log` built MaterialRenderingVulkanTests,
+  StaticMeshRenderPreparationVulkanTests and both directional shadow Vulkan
+  targets after the fixture repair. These four targets were compile checks.
+- With validation on, eight of nine targets in `s2-on.xml` passed, covering
+  RHI initialization, command lists, transfer validation, RenderContractTests,
+  RendererRDGAllocatorTests, RendererSceneContractTests, ViewportTests and
+  MetalRHIHeadlessTests. Metal covered pitched rectangles, volume boxes,
+  compressed blocks, cube faces, layers and mip tails. `s2-rhi-final-on.xml`
+  passed the final RHICommandListTests, MetalCookedScenePreparationTests and
+  MetalSceneQualificationTests. Cases cover short 2D/3D sources, overflow,
+  source mutation, incompatible targets, ownership and retained-byte accounting.
+- `s2-off.xml` passed RHICommandListTests, RHITransferValidationTests,
+  RenderContractTests and the three Metal targets above with validation off.
+- VulkanQueueQualificationTests ran on MoltenVK, API 1.3.334, driver 0x28a1.
+  The full run failed six split-barrier cases at the unsupported
+  `bSplitBarriers` precondition. No fallback counted as native events.
+  `s2-vulkan-on.xml` and `s2-vulkan-off.xml` passed the targeted
+  `*PackedVolumeUpload*:*ReadbackWaitsForPublishedCompletion*:*NativeAliasing*`
+  selection including inline/threaded pitched 3D updates with nonzero source
+  and destination offsets, both slices read back after source mutation, and
+  repeated 2D transfers. This covers the upload change on macOS. The separate
+  native-event gate requires a supporting ICD. Application-hosted integration
+  and native Windows results are not claimed.
+
 ### Stage 3: Isolate readback budgets and texture transfer encoding
 
-- [ ] Give `FMetalReadbackPool` sole ownership of buffer admission, cached
+- [x] Give `FMetalReadbackPool` sole ownership of buffer admission, cached
   capacity and return. Preserve the Stage 0 mixed-order fix.
   Transfer a move-only lease to completion. Return it once outside the
   cancellation lock and prevent failed submitted copies from entering cache.
-- [ ] Preserve the [transfer contract](../Runtime/Rendering/RHI/RHIResourceViewsAndTransfers.md)
+- [x] Preserve the [transfer contract](../Runtime/Rendering/RHI/RHIResourceViewsAndTransfers.md)
   of eight buffer requests and 64 MiB in flight, with at most eight buffers
   and 16 MiB cached. Test byte and count pressure independently, reuse of a
   larger allocation, cancellation, GPU failure and recovery without idle waits.
-- [ ] Share texture subresource validation, layout, staging and blit encoding
+- [x] Share texture subresource validation, layout, staging and blit encoding
   between synchronous and asynchronous reads. Keep blocking, request state,
   active recording and standalone ordering decisions at their respective
   entry points. Avoid a helper with boolean modes for each caller.
@@ -231,6 +265,30 @@ recording and invalid destination pairing. Record platform gaps explicitly.
 Exit when the Stage 0 mixed-order cases pass, excess buffer work fails promptly,
 and synchronous and asynchronous results match after earlier queued writes.
 Verify no leaked lease or pending request after cancellation and shutdown.
+
+#### Stage 3 evidence
+
+On `186a1b004` plus this change, macOS 27.0.1, Apple M4,
+MacOS-arm64-Debug-DurinEditor, reports under `Build/MetalArch/`:
+
+- With RHI validation on, `s3-on.xml` passed MetalCookedScenePreparationTests,
+  MetalSceneQualificationTests and MetalSkyLightingTests. The new headless
+  cancellation fixture initially registered a signal twice. After passing an
+  unregistered signal to the recording owner, `s3-headless-on.xml` passed
+  the full MetalRHIHeadlessTests target.
+- With RHI validation off, `s3-off.xml` passed all four targets.
+- In inline and threaded replay, mixed texture and buffer copies preserved
+  both orders and the ninth buffer failed. Pitched 5x3 RGBA8 writes inside
+  and outside a submission preceded standalone asynchronous and synchronous
+  reads without an intervening wait. Both returned the expected packed rows.
+- In inline replay a four-byte request reused 16 MiB. A further 48 MiB filled
+  the byte budget and the next request failed during recording. Canceling
+  the pending submission retired the request and made the same allocation
+  available again. Injecting Metal command-buffer error status at completion
+  retired the failed request, excluded its allocation from reuse and restored
+  the full budget. Shutdown drained both buffer and texture requests.
+  No device fault was induced. These are correctness checks with the RHI
+  decorator toggled, with no native Metal validation or timing claim.
 
 ### Stage 4: Unify recording and GPU retirement ownership
 

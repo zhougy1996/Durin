@@ -138,10 +138,7 @@ namespace Durin
 			auto RHICopyTexture(FRHITexture*, FRHITexture*, std::span<const FRHITextureCopyRegion>) -> void override {}
 			auto RHIWriteBuffer(FRHIBuffer*, uint32, const Durin::FRHIBufferUploadData&) -> void override { ++UploadCount; }
 			auto RHIInitializeTexture(FRHITexture*) -> void override {}
-			auto RHIUpdateTexture2D(FRHITexture*, uint32, uint32, const FUpdateTextureRegion2D&,
-				uint32, Durin::FByteView) -> void override {}
-			auto RHIUpdateTexture3D(FRHITexture*, uint32, const FUpdateTextureRegion3D&,
-				uint32, uint32, Durin::FByteView) -> void override {}
+			auto RHIUpdateTexture(FRHITexture&, const Durin::FRHITextureUploadData&) -> void override {}
 			auto RHIReadTexture2D(FRHITexture*, uint32, uint32, FByteBuffer&) -> bool override { return false; }
 
 			auto RHIBlockUntilGPUIdle() -> void override { ++GPUIdleCount; }

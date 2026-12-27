@@ -377,7 +377,7 @@ maps portable regions directly to `vk::BufferCopy`, `vk::BufferImageCopy`, or
 `vk::ImageCopy`. Rejection cannot mutate tracker state. The four context copy
 methods are the only backend-private native copy-recording authority.
 
-Static device-local buffer writes, `RHIUpdateTexture2D`, and
+Static device-local buffer writes, `RHIUpdateTexture`, and
 `RHIReadTexture2D` use bounded persistently mapped upload/readback arena ranges,
 selected transitions, and the same public copy semantics. Buffer writes leave
 the written bytes in `TransferWrite`. Standalone texture updates use the
@@ -387,15 +387,23 @@ order writes on the affected subresource. ImGui transitions once to the
 consumer after the batch. Packed graph uploads use the graph prologue
 and leave publication to the epilogue. Upload and readback APIs take no
 source access argument.
-CPU uploads use the shared checked footprint and packer in
-`Backend/RHITextureUpload.h`, including source offsets, compressed blocks,
-row/depth pitches, complete source bounds, and packed-size limits. Ordinary
-Texture updates pack once when recorded; RDG packs at declaration and shares
-that immutable payload with recording. Backends use the same layout/copy helper
-for the required staging copy. Calls record through
-`FRHICommandListBase::UpdateTexture2D/3D`; DynamicRHI has no upload forwarding
-methods. Complete mip/face initialization and ImGui dirty-region batches
-transition to the consumer state after the complete batch.
+
+`FRHICommandListBase::UpdateTexture2D/3D` accepts raw source bytes for
+single-sample textures. `FRHITextureUploadData::Pack2D/Pack3D` validates
+regions, compressed block alignment, row and depth pitches, source bounds
+and packed size before copying the requested bytes. RDG packs at declaration
+and calls `UpdateTexture` with the immutable payload and physical destination.
+Recording checks that pairing and retains the payload through replay.
+
+Both paths call `RHIUpdateTexture(FRHITexture&, const FRHITextureUploadData&)`.
+The validation context checks the destination and exact subresource access.
+Metal and Vulkan copy the contiguous bytes to owned staging before returning.
+The normalized region supplies destination offsets and extent, with depth one
+for 2D and layer zero for volumes. Metal uses the packed row and slice pitches.
+Vulkan respects the device's staging alignment and records the copy through
+the decorated context. Complete mip/face initialization and ImGui dirty-region
+batches transition to the consumer state after the complete batch.
+
 Vulkan readback records the copy and host transition, then calls
 `RHISubmitCommands()` through the producing context and its validation
 decorator. Hit proxy output already has transfer-read access. Thumbnail

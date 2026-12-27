@@ -517,7 +517,7 @@ namespace Durin
 		uint32 DestX = 0;
 		uint32 DestY = 0;
 
-		/** texel offset from the beginning of SourceData passed to RHIUpdateTexture2D */
+		/** texel offset from the beginning of SourceData passed to UpdateTexture2D */
 		int32 SrcX = 0;
 		int32 SrcY = 0;
 

@@ -8,6 +8,7 @@
 #include "RHICommandList.h"
 #include "RHICompletion.h"
 #include "RHIContext.h"
+#include "Backend/RHITextureUpload.h"
 #include "RHIDefinitions.h"
 #include "RHIGPUReadback.h"
 #include "RHIResources.h"
@@ -270,21 +271,10 @@ namespace Durin::RHICommandListTest
 		{
 			Operations.emplace_back("InitializeTexture");
 		}
-		auto RHIUpdateTexture2D(
-			FRHITexture*, uint32, uint32,
-			const FUpdateTextureRegion2D&, uint32,
-			FByteView SourceData) -> void override
+		auto RHIUpdateTexture(FRHITexture&, const FRHITextureUploadData& Upload) -> void override
 		{
-			Operations.emplace_back("UpdateTexture2D");
-			ObservedTextureDataAddress = reinterpret_cast<uintptr_t>(SourceData.data());
-			ObservedTextureData.assign(SourceData.begin(), SourceData.end());
-		}
-		auto RHIUpdateTexture3D(
-			FRHITexture*, uint32,
-			const FUpdateTextureRegion3D&, uint32, uint32,
-			FByteView SourceData) -> void override
-		{
-			Operations.emplace_back("UpdateTexture3D");
+			Operations.emplace_back(Upload.IsVolume() ? "UpdateTexture3D" : "UpdateTexture2D");
+			const auto SourceData = Upload.GetData();
 			ObservedTextureDataAddress = reinterpret_cast<uintptr_t>(SourceData.data());
 			ObservedTextureData.assign(SourceData.begin(), SourceData.end());
 		}

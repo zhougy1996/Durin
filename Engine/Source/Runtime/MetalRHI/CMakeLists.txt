@@ -18,6 +18,7 @@ if(APPLE)
 		Private/MacOS/MetalResourceState.cpp
 		Private/MacOS/MetalPrivateHeap.cpp
 		Private/MacOS/MetalPipeline.cpp
+		Private/MacOS/MetalReadback.cpp
 		Private/MacOS/MetalSubmission.cpp
 		Private/MacOS/MetalCommandContext.cpp
 		Private/MacOS/MetalDynamicRHI.cpp)

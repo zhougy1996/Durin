@@ -1,5 +1,6 @@
 #include "../../TestShaderCode.h"
 #include "RHIBufferUploadData.h"
+#include "Backend/RHITextureUpload.h"
 #include "RHIGlobals.h"
 #include "../../StubDynamicRHI.h"
 #include "NativeTaskEnvironment.h"
@@ -343,12 +344,11 @@ namespace Durin
 				FByteBuffer Data;
 			};
 			std::vector<FUpload> Uploads;
-			auto RHIUpdateTexture2D(FRHITexture*, uint32 Mip, uint32 Layer,
-				const FUpdateTextureRegion2D&, uint32, FByteView Data) -> void override
-			{ Uploads.push_back({Mip, Layer, FByteBuffer(Data.begin(), Data.end())}); }
-			auto RHIUpdateTexture3D(FRHITexture*, uint32 Mip,
-				const FUpdateTextureRegion3D&, uint32, uint32, FByteView Data) -> void override
-			{ Uploads.push_back({Mip, 0, FByteBuffer(Data.begin(), Data.end())}); }
+			auto RHIUpdateTexture(FRHITexture&, const FRHITextureUploadData& Upload) -> void override
+			{
+				const auto Data = Upload.GetData();
+				Uploads.push_back({Upload.GetMip(), Upload.GetLayer(), FByteBuffer(Data.begin(), Data.end())});
+			}
 		};
 
 		class FIndirectRecordingContext final : public FBarrierRecordingContext

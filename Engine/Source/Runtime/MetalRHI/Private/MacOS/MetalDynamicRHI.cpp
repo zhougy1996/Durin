@@ -175,10 +175,7 @@ namespace Durin
 				auto Native = CreateMetalCppDeviceAndQueue();
 				Device = std::move(Native.Device);
 				Queue = std::move(Native.Queue);
-				State = std::make_shared<FMetalSubmissionState>();
-				State->Queue = Queue;
-				State->SharedBuffers = std::make_shared<FMetalSharedBuffers>(Device.get(), State->Diagnostics);
-				State->Timeline = std::make_unique<FRHIGPUQueueTimeline>(FRHIQueueId{0});
+				State = std::make_shared<FMetalSubmissionState>(Queue);
 				QueueCapabilities.Queues = {{.Id = {0}, .OwnershipDomain = 0,
 					.bGraphics = true, .bCompute = true, .bCopy = true}};
 				QueueCapabilities.Graphics = {0};

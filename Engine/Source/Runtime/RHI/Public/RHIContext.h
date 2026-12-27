@@ -25,6 +25,7 @@ namespace Durin
 	class FRHIComputePipelineState;
 	class FRHIViewport;
 	class FRHITexture;
+	class FRHITextureUploadData;
 	class FRHIGPUTimingQuery;
 
 	namespace RHIValidation
@@ -125,10 +126,8 @@ namespace Durin
 		virtual auto RHIWriteBuffer(FRHIBuffer* Buffer, uint32 Offset, const FRHIBufferUploadData& Data) -> void = 0;
 		virtual auto RHIInitializeTexture(FRHITexture* Texture) -> void = 0;
 		// Uploads leave the affected mip/slice in TransferWrite; callers transition to its next use.
-		virtual auto RHIUpdateTexture2D(FRHITexture* Texture, uint32 MipIndex, uint32 ArraySlice, const FUpdateTextureRegion2D& UpdateRegion, uint32 SourcePitch, FByteView SourceData) -> void = 0;
-		virtual auto RHIUpdateTexture3D(FRHITexture* Texture, uint32 MipIndex,
-			const FUpdateTextureRegion3D& UpdateRegion, uint32 SourceRowPitch,
-			uint32 SourceDepthPitch, FByteView SourceData) -> void = 0;
+		// Upload is borrowed for this call. Copy into backend-owned staging before returning.
+		virtual auto RHIUpdateTexture(FRHITexture& Texture, const FRHITextureUploadData& Upload) -> void = 0;
 		virtual auto RHIReadTexture2D(FRHITexture* Texture, uint32 MipIndex, uint32 ArraySlice, FByteBuffer& OutData) -> bool = 0;
 		// Never wait for GPU completion. Unsupported backends publish failure.
 		virtual auto RHIEnqueueTextureReadback(FRHITexture* Texture, uint32 MipIndex,

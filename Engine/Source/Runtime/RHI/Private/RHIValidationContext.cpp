@@ -609,30 +609,12 @@ namespace Durin
 			WrappedContext->RHIInitializeTexture(Texture);
 		}
 
-		auto RHIUpdateTexture2D(FRHITexture* Texture,
-			uint32 MipIndex,
-			uint32 ArraySlice,
-			const FUpdateTextureRegion2D& UpdateRegion,
-			uint32 SourcePitch,
-			FByteView SourceData) -> void override
+		auto RHIUpdateTexture(FRHITexture& Texture, const FRHITextureUploadData& Upload) -> void override
 		{
-			RHI_VALIDATION_CHECK(Texture && ValidateTexture2DUpdate(GetTextureUploadDesc(*Texture), MipIndex, ArraySlice, UpdateRegion, SourcePitch));
-			const FUpdateTextureRegion3D Region{UpdateRegion.DestX, UpdateRegion.DestY, 0,
-				UpdateRegion.SrcX, UpdateRegion.SrcY, 0, UpdateRegion.Width, UpdateRegion.Height, 1};
-			RHI_VALIDATION_CHECK(ComputeTextureUploadLayout(Texture->GetFormat(), Region, SourcePitch, 0, SourceData.size()));
-			WrappedContext->RHIUpdateTexture2D(Texture, MipIndex, ArraySlice, UpdateRegion, SourcePitch, SourceData);
-		}
-
-		auto RHIUpdateTexture3D(FRHITexture* Texture,
-			uint32 MipIndex,
-			const FUpdateTextureRegion3D& UpdateRegion,
-			uint32 SourceRowPitch,
-			uint32 SourceDepthPitch,
-			FByteView SourceData) -> void override
-		{
-			RHI_VALIDATION_CHECK(Texture && ValidateTexture3DUpdate(GetTextureUploadDesc(*Texture), MipIndex, UpdateRegion, SourceRowPitch, SourceDepthPitch));
-			RHI_VALIDATION_CHECK(ComputeTextureUploadLayout(Texture->GetFormat(), UpdateRegion, SourceRowPitch, SourceDepthPitch, SourceData.size()));
-			WrappedContext->RHIUpdateTexture3D(Texture, MipIndex, UpdateRegion, SourceRowPitch, SourceDepthPitch, SourceData);
+			RHI_VALIDATION_CHECK(Upload.MatchesDestination(Texture));
+			AssertAccess({&Texture, {ERHITextureAspect::Color, Upload.GetMip(), 1, Upload.GetLayer(), 1}},
+				ERHIAccess::TransferWrite, RHIValidation::EAccessCheck::Exact);
+			WrappedContext->RHIUpdateTexture(Texture, Upload);
 		}
 
 		auto RHIReadTexture2D(FRHITexture* Texture, uint32 MipIndex, uint32 ArraySlice, FByteBuffer& OutData) -> bool override

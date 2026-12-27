@@ -23,6 +23,8 @@
 #include "MetalAutoreleasePool.h"
 #include "MetalGPUTiming.h"
 #include "MetalSubmission.h"
+#include "MetalCommandContext.h"
+#include "MetalReadback.h"
 #include "CoreGlobals.h"
 #include "HAL/PlatformLTS.h"
 #include "MetalSampler.h"
@@ -412,17 +414,29 @@ TEST(FMetalRHISubmissionTests, NativeLabelsReopenAcrossEncoderChanges)
 TEST(FMetalRHISubmissionTests, NativeFailureReleasesOwnersAndClosesTimeline)
 {
 	using namespace Durin;
-	FMetalSubmissionState State;
-	State.Timeline = std::make_unique<FRHIGPUQueueTimeline>(FRHIQueueId{0});
+	const FMetalAutoreleasePool Pool;
+	FMetalSubmissionState State(CreateMetalCppDeviceAndQueue().Queue);
 	auto Signal = State.Timeline->Reserve();
 	ASSERT_TRUE(State.Timeline->MarkSubmitted(Signal));
 	auto Later = State.Timeline->Reserve();
 	FMetalSubmissionOwners Owners;
 	Owners.StorageOwners.push_back(std::make_shared<int>(1));
 	std::weak_ptr<void> Payload = Owners.StorageOwners.front();
+	auto Request = std::make_shared<RHIPrivate::FReadbackState>();
+	Request->BeginCopy();
+	auto Lease = State.ReadbackPool->TryAcquire(4);
+	ASSERT_TRUE(Lease);
+	auto FailedBuffer = NS::RetainPtr(Lease->GetHandle());
+	Owners.Readbacks.push_back({std::move(*Lease), Request});
 	State.PendingCallbacks = 1;
 	CompleteMetalSubmission(State, Signal, Owners, MTL::CommandBufferStatusError);
 	EXPECT_TRUE(Payload.expired());
+	EXPECT_EQ(Request->GetState(), ERHIGPUReadbackState::Failed);
+	EXPECT_FALSE(Request->IsInFlight());
+	auto Replacement = State.ReadbackPool->TryAcquire(4);
+	ASSERT_TRUE(Replacement);
+	EXPECT_NE(Replacement->GetHandle(), FailedBuffer.get());
+	EXPECT_TRUE(State.ReadbackPool->TryAcquire(64 * 1024 * 1024 - 4));
 	EXPECT_EQ(State.PendingCallbacks, 0u);
 	EXPECT_EQ(State.Diagnostics->Completion.FailedCommandBuffers, IsRHICommandDiagnosticsEnabled() ? 1u : 0u);
 	EXPECT_EQ(Signal.GetState(), ERHIGPUSubmissionState::Failed);
@@ -2484,10 +2498,12 @@ TEST(FMetalRHITextureTests, DepthArrayLayersDrawIndependently)
 
 TEST(FMetalRHITextureTests, PitchedUploadWorksInsideAndOutsideSubmission)
 {
-	@autoreleasepool
+	for (const char* Mode : {"inline", "threaded"})
 	{
+		SCOPED_TRACE(Mode);
+		const Durin::FMetalAutoreleasePool Pool;
 		FScopedEnvironmentVariable Backend("DURIN_RHI_BACKEND", "metal");
-		FScopedEnvironmentVariable Execution("DURIN_RHI_EXECUTION", "threaded");
+		FScopedEnvironmentVariable Execution("DURIN_RHI_EXECUTION", Mode);
 		Durin::Testing::FScopedRHIEnvironment DeviceScope(Durin::ERHIInitializationMode::Headless);
 		::Durin::Testing::RunOnRHIRenderingThreadForTests([&] {
 			auto& Commands = Durin::FRHICommandListImmediate::Get();
@@ -2516,20 +2532,21 @@ TEST(FMetalRHITextureTests, PitchedUploadWorksInsideAndOutsideSubmission)
 						{.Queue = Durin::GDynamicRHI->RHIGetQueueCapabilities().Graphics});
 				Commands.UpdateTexture2D(Texture.GetReference(),
 					0, 0, Region, SourcePitch, std::as_bytes(std::span{Source}));
-				if (bExplicitSubmission)
-				{
-					Commands.EndGPUSubmission();
-					Commands.ImmediateFlush(Durin::EImmediateFlushType::FlushRHIThread,
-						Durin::ERHISubmitFlags::SubmitToGPU);
-					ASSERT_EQ(Durin::GDynamicRHI->RHIWaitForCompletion(Signal, 1'000'000'000),
-						Durin::ERHIGPUWaitResult::Complete);
-				}
+				if (bExplicitSubmission) Commands.EndGPUSubmission();
+				auto AsyncReadback = Commands.EnqueueTextureReadback(Texture.GetReference());
 				Durin::FByteBuffer Actual;
 				ASSERT_TRUE(Durin::GDynamicRHI->RHIReadTexture2D(
 					Commands, Texture.GetReference(), 0, 0, Actual));
 				EXPECT_EQ(Actual, Expected);
-				auto AsyncReadback = Commands.EnqueueTextureReadback(Texture.GetReference());
-				Commands.BlockUntilGPUIdle();
+				// A later synchronous copy need not have delivered earlier completion callbacks yet.
+				if (bExplicitSubmission)
+				{
+					ASSERT_EQ(Durin::GDynamicRHI->RHIWaitForCompletion(Signal, 1'000'000'000),
+						Durin::ERHIGPUWaitResult::Complete);
+				}
+				const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+				while (AsyncReadback->IsInFlight() && std::chrono::steady_clock::now() < Deadline)
+					std::this_thread::yield();
 				ASSERT_EQ(AsyncReadback->GetState(), Durin::ERHITextureReadbackState::Ready);
 				Durin::FByteBuffer AsyncPixels;
 				ASSERT_TRUE(AsyncReadback->TakePixels(AsyncPixels));
@@ -2547,6 +2564,7 @@ TEST(FMetalRHITextureTests, ShutdownDrainsReplayedReadback)
 		FScopedEnvironmentVariable Backend("DURIN_RHI_BACKEND", "metal");
 		std::optional<Durin::Testing::FScopedRHIEnvironment> DeviceScope(std::in_place, Durin::ERHIInitializationMode::Headless);
 		Durin::FRHIGPUSyncPointRef Signal;
+		Durin::FRHIGPUBufferReadback BufferRequest;
 		std::shared_ptr<Durin::FRHITextureReadback> Request;
 		::Durin::Testing::RunOnRHIRenderingThreadForTests([&] {
 			auto& Commands = Durin::FRHICommandListImmediate::Get();
@@ -2557,15 +2575,22 @@ TEST(FMetalRHITextureTests, ShutdownDrainsReplayedReadback)
 			auto TextureResult = Durin::GDynamicRHI->RHICreateTexture(Commands, Desc);
 			ASSERT_TRUE(TextureResult);
 			auto Texture = std::move(TextureResult);
+			auto Buffer = Durin::GDynamicRHI->RHICreateBuffer(Commands, Durin::FRHIBufferCreateDesc::Create(
+				"Shutdown buffer", 4, 4, Durin::EBufferUsageFlags::SourceCopy));
+			ASSERT_TRUE(Buffer);
 			Signal = Commands.BeginGPUSubmission(
 				{.Queue = Durin::GDynamicRHI->RHIGetQueueCapabilities().Graphics});
 			Request = Commands.EnqueueTextureReadback(Texture.GetReference());
+			BufferRequest.EnqueueCopy(Commands, Buffer);
 			Commands.EndGPUSubmission();
 			Texture = nullptr;
 			Commands.GetExecutor().Submit(Durin::ERHISubmitFlags::FlushRHIThread);
+			EXPECT_TRUE(BufferRequest.IsInFlight());
 			EXPECT_EQ(Request->GetState(), Durin::ERHITextureReadbackState::Pending);
 		});
 		DeviceScope.reset();
+		EXPECT_FALSE(BufferRequest.IsInFlight());
+		EXPECT_EQ(BufferRequest.GetState(), Durin::ERHIGPUReadbackState::Ready);
 		EXPECT_EQ(Signal.GetState(), Durin::ERHIGPUSubmissionState::Complete);
 		EXPECT_EQ(Request->GetState(), Durin::ERHITextureReadbackState::Ready);
 	}
@@ -3691,4 +3716,51 @@ TEST(FMetalRHIBufferTests, TextureReadsDoNotConsumeBufferReadbackBudget)
 			}
 		});
 	}
+}
+
+TEST(FMetalRHIBufferTests, ReadbackBudgetChargesReusedCapacityAndRecoversAfterBatchCancellation)
+{
+	using namespace Durin;
+	FScopedEnvironmentVariable Backend("DURIN_RHI_BACKEND", "metal");
+	FScopedEnvironmentVariable Execution("DURIN_RHI_EXECUTION", "inline");
+	Testing::FScopedRHIEnvironment DeviceScope(ERHIInitializationMode::Headless);
+	Testing::RunOnRHIRenderingThreadForTests([] {
+		const FMetalAutoreleasePool Pool;
+		auto State = std::make_shared<FMetalSubmissionState>(NS::RetainPtr(GetMetalSubmissionQueue(*GDynamicRHI)));
+		auto Context = CreateMetalCommandContext();
+		Context->Configure(State);
+		auto Buffer = GDynamicRHI->RHICreateBuffer(FRHICommandListImmediate::Get(),
+			FRHIBufferCreateDesc::Create("Cancellation", 4, 4, EBufferUsageFlags::SourceCopy));
+		ASSERT_TRUE(Buffer);
+		constexpr uint64 MiB = 1024 * 1024;
+		auto& Budget = *State->ReadbackPool;
+		auto Large = Budget.TryAcquire(16 * MiB);
+		ASSERT_TRUE(Large);
+		auto Original = NS::RetainPtr(Large->GetHandle());
+		Large.reset();
+
+		auto Signal = FRHIGPUSyncPoint::Create();
+		Context->RHIBeginGPUSubmission({.Queue = FRHIQueueId{0}});
+		auto Request = std::make_shared<RHIPrivate::FReadbackState>();
+		Request->BeginCopy();
+		Context->RHIEnqueueBufferReadback(Buffer, 0, 4, Request);
+		auto Remaining = Budget.TryAcquire(48 * MiB);
+		ASSERT_TRUE(Remaining);
+		auto Excess = std::make_shared<RHIPrivate::FReadbackState>();
+		Excess->BeginCopy();
+		Context->RHIEnqueueBufferReadback(Buffer, 0, 4, Excess);
+		EXPECT_EQ(Excess->GetState(), ERHIGPUReadbackState::Failed);
+		EXPECT_FALSE(Excess->IsInFlight());
+		Context->RHIEndGPUSubmission(Signal);
+		EXPECT_TRUE(Request->IsInFlight());
+		Context->CancelPending();
+		EXPECT_EQ(Signal.GetState(), ERHIGPUSubmissionState::Canceled);
+		EXPECT_EQ(Request->GetState(), ERHIGPUReadbackState::Canceled);
+		EXPECT_FALSE(Request->IsInFlight());
+		auto Recovered = Budget.TryAcquire(4);
+		ASSERT_TRUE(Recovered);
+		EXPECT_EQ(Recovered->GetHandle(), Original.get());
+		EXPECT_EQ(Recovered->GetSize(), 4u);
+		EXPECT_FALSE(Budget.TryAcquire(4));
+	});
 }
