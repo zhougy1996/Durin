@@ -628,20 +628,33 @@ copying or assigning an `FObjectPtr` or `TObjectPtr` marks and queues the target
 The collector traces its outgoing edges before sweep, even if the owner has
 already been visited. New allocations, Outer changes, manual roots, retention
 flags and first native pins also participate. Dropping a reference can leave
-the old target alive until the next cycle. Overwriting an allocation removes
-the old address from suspended work before registering the replacement.
+the old target alive until the next cycle. Suspended work identifies a slot and its
+current binding version. Detachment advances that version even when named
+overwrite preserves the address and public key. Queues skip stale entries on
+consumption, so replacement does not search pending work or inherit a prior
+owner's elimination notification.
 
 For native storage, call `MarkAsReachable()` on each newly published target
 when a write bypasses the pointer wrapper. This includes moving or swapping
 whole containers without element assignments. Mutable native owners such as
 the transaction buffer can call `Collector.RequestFinalReferenceScan()` in
-`AddReferencedObjects` to have the collector revisit them at closure. Live
-function parameter frames are checked again as well. Worker copies of borrowed
+`AddReferencedObjects` to have the collector revisit them at closure. A
+revisited owner remembers whether it has already queued an elimination
+notification. Multiple clears across slices produce one notification per
+binding. Live function parameter frames are checked again as well. Worker copies of borrowed
 pointers cannot publish graph changes or extend lifetime.
 
-The budget is checked between objects. Root seeding, individual callbacks,
-and final native scans can exceed it. Gather and destruction have their own
-budget. When marking closes, `FGarbageCollectionStats` advances
+Each slice consumes at least one queued entry or parallel batch when work
+is available, even if root seeding used the budget. Once the queues drain,
+a resumed slice rechecks live parameter frames and only those native owners
+registered before the slice began. Newly discovered targets use the same
+queues and remaining budget. If the slice yields, the collector reviews
+native writes again when the queues next drain. Synchronous finalization follows the
+same steps without a time limit.
+
+Root seeding, individual callbacks, parallel batches and final native scans
+can exceed the budget. Gather and destruction have their own budget.
+When marking closes, `FGarbageCollectionStats` advances
 `CollectionSerial` and records `CollectionFrame`. After any immediate purge work,
 Core records `CollectionTime` and `ObjectCountAfterCollection`. Later purge
 steps leave these four fields unchanged.
@@ -726,7 +739,9 @@ the borrowed storage. Clearing several slots reports their owner once and
 requires no second traversal. The temporary storage scales with the number
 of slots cleared in a dispatch. Only unvisited owners requiring game-thread
 traversal and newly discovered targets can remain queued across slices.
-Overwrite removes an address from both queues.
+Each block compacts unvisited handles into its own input range. After the
+join, the game thread collects these handles into one serial queue and drains
+it before dispatching more parallel work.
 
 #### Parallel gather and storage release
 

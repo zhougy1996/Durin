@@ -13,9 +13,6 @@ namespace Durin::Private
 	// Only flags retained by the current snapshot can create late roots.
 	auto MarkNewKeepFlags(DObject* Object, EObjectFlags Added) -> void;
 
-	// A native overwrite can destroy a queued allocation between slices.
-	auto ForgetObjectForReachability(DObject* Object) -> void;
-
 	// Request intent only; Engine chooses retention policy at its safe point.
 	COREDOBJECT_API auto IsFullPurgeRequested() -> bool;
 }

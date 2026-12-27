@@ -4638,6 +4638,76 @@ namespace
 			EXPECT_EQ(GDObjectArray.Resolve(Key), nullptr);
 	}
 
+	TEST(FCoreDObjectReflectionTests, NativeReviewResumesDependenciesAndObservesLaterWrites)
+	{
+		using namespace Durin;
+		FScopedGCOptions Scope({.ReachabilityTimeLimit = 1.e-12, .bAllowParallelGC = false});
+		auto* Garbage = NewObject<DObject>();
+		MarkAsGarbage(Garbage);
+		auto* First = NewObject<DLifecycleReferenceOwnerForTest>();
+		First->NativeReference = NewObject<DObject>();
+		auto* Second = NewObject<DLifecycleReferenceOwnerForTest>();
+		Second->NativeReference = NewObject<DObject>();
+		const FObjectKey FirstDependency(First->NativeReference), SecondDependency(Second->NativeReference);
+		CollectGarbage(EObjectFlags::Standalone, false);
+		ASSERT_TRUE(IsIncrementalReachabilityAnalysisPending());
+
+		TStrongObjectPtr<DLifecycleReferenceOwnerForTest> Owner(NewObject<DLifecycleReferenceOwnerForTest>());
+		Owner->bRescanNative = true;
+		Owner->NativeReference = Garbage;
+		while (IsIncrementalReachabilityAnalysisPending() && Owner->NativeReference)
+			PerformIncrementalReachabilityAnalysis();
+		ASSERT_TRUE(IsIncrementalReachabilityAnalysisPending());
+		Owner->NativeReference = First;
+		while (IsIncrementalReachabilityAnalysisPending() && !First->HasAnyInternalFlags(EObjectInternalFlags::Reachable))
+			PerformIncrementalReachabilityAnalysis();
+
+		// Review published the first graph. A later write must survive synchronous closure too.
+		ASSERT_TRUE(IsIncrementalReachabilityAnalysisPending());
+		Owner->NativeReference = Second;
+		FinalizeIncrementalReachabilityAnalysis();
+		EXPECT_FALSE(IsIncrementalReachabilityAnalysisPending());
+		EXPECT_NE(FirstDependency.ResolveObjectPtr(), nullptr);
+		EXPECT_NE(SecondDependency.ResolveObjectPtr(), nullptr);
+	}
+
+	TEST(FCoreDObjectReflectionTests, IncrementalEliminationReportsOnlyTheChangedBindingOnce)
+	{
+		using namespace Durin;
+		FScopedGCOptions Scope({.ReachabilityTimeLimit = 1.e-12, .bAllowParallelGC = false});
+		TStrongObjectPtr<DObject> Outer(NewObject<DObject>());
+		auto* Garbage = NewObject<DObject>();
+		MarkAsGarbage(Garbage);
+		CollectGarbage(EObjectFlags::Standalone, false);
+		ASSERT_TRUE(IsIncrementalReachabilityAnalysisPending());
+
+		auto ScanOwner = [&](const char* Name) {
+			auto* Owner = NewObject<DLifecycleReferenceOwnerForTest>(Outer.Get(), Name);
+			Owner->bRescanNative = true;
+			Owner->NativeReference = Garbage;
+			while (IsIncrementalReachabilityAnalysisPending() && Owner->NativeReference)
+				PerformIncrementalReachabilityAnalysis();
+			return Owner;
+		};
+		auto* Old = ScanOwner("ReplacedOwner");
+		ASSERT_TRUE(IsIncrementalReachabilityAnalysisPending());
+		const FObjectKey Key(Old);
+		auto* Replacement = NewObject<DLifecycleReferenceOwnerForTest>(Outer.Get(), "ReplacedOwner");
+		ASSERT_EQ(Key.ResolveObjectPtr(), Replacement);
+		auto* Retained = ScanOwner("RetainedOwner");
+		ASSERT_TRUE(IsIncrementalReachabilityAnalysisPending());
+		Retained->NativeReference = Garbage;
+		std::vector<DObject*> Changes;
+		const auto Handle = OnObjectReferencesEliminated().AddLambda([&](std::span<DObject* const> Batch) {
+			Changes.append_range(Batch);
+		});
+		FinalizeIncrementalReachabilityAnalysis();
+		OnObjectReferencesEliminated().Remove(Handle);
+		EXPECT_EQ(Retained->NativeReference, nullptr);
+		EXPECT_EQ(std::ranges::count(Changes, Retained), 1);
+		EXPECT_FALSE(std::ranges::contains(Changes, Replacement));
+	}
+
 	TEST(FCoreDObjectReflectionTests, IncrementalRootsOuterAndOverwriteSurviveUntilClosure)
 	{
 		using namespace Durin;

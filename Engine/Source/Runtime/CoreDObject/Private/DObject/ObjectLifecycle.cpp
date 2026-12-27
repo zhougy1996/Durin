@@ -73,6 +73,11 @@ namespace Durin
 			FPhaseTiming Mark{};
 			FPhaseTiming Purge{};
 
+			auto CanRunParallel() const -> bool
+			{
+				return Options.bAllowParallelGC && !FDObjectArray::IsExitPurge() && GetTaskSchedulerWorkerCount();
+			}
+
 			auto CanDeferGather() const -> bool
 			{
 				return Options.bAllowIncrementalGather && Options.bIncrementalBeginDestroyEnabled;
@@ -147,14 +152,15 @@ namespace Durin
 
 		struct FMarkCollector : FReferenceCollector
 		{
-			std::vector<DObject*> Pending;
-			std::vector<DObject*> ChangedOwners;
+			using FMarkHandle = FDObjectArray::FMarkHandle;
+			std::vector<FMarkHandle> Pending;
+			std::vector<FMarkHandle> ChangedOwners;
 			bool bAllowElimination = true;
 			bool bEliminated = false;
 
 			auto Mark(DObject* Object) -> void
 			{
-				if (Object && GDObjectArray.TryMarkReachable(Object)) Pending.push_back(Object);
+				if (auto Handle = GDObjectArray.TryMarkReachable(Object)) Pending.push_back(*Handle);
 			}
 
 			auto MarkLive(DObject* Object) -> void
@@ -172,30 +178,42 @@ namespace Durin
 				}
 				else Mark(Object);
 			}
-
-			auto FinishTrace(DObject* Object, bool bFinalScan = false) -> void
-			{
-				if (bEliminated && (!bFinalScan || !std::ranges::contains(ChangedOwners, Object)))
-					ChangedOwners.push_back(Object);
-			}
 		};
 
 		struct FMarkBlock final : FMarkCollector
 		{
-			std::vector<DObject*> Deferred;
+			size_t NumDeferred = 0;
 			Private::FDeferredReferenceClears Clears;
 
-			auto Trace(DObject* Object) -> void
+			auto Trace(std::span<FMarkHandle> Input) -> void
 			{
-				bEliminated = false;
-				if (!Private::FGCReferenceSchemaRegistry::TryVisitInParallel(*Object, *this, Clears))
+				// Each worker owns a disjoint range. Compact serial work into its consumed prefix.
+				NumDeferred = 0;
+				for (const auto Handle : Input)
 				{
-					Deferred.push_back(Object);
-					return;
+					auto* Object = GDObjectArray.ResolveMark(Handle);
+					if (!Object) continue;
+					bEliminated = false;
+					if (!Private::FGCReferenceSchemaRegistry::TryVisitInParallel(*Object, *this, Clears))
+					{
+						Input[NumDeferred++] = Handle;
+						continue;
+					}
+					MarkLive(Object->GetOuter());
+					if (bEliminated) ChangedOwners.push_back(Handle);
 				}
-				MarkLive(Object->GetOuter());
-				FinishTrace(Object);
 			}
+		};
+
+		struct FMarkSlice
+		{
+			double Start;
+			double Limit;
+			bool Resuming = IsIncrementalReachabilityAnalysisPending();
+			bool AllowParallel = GCycle.CanRunParallel();
+
+			auto IsIncremental() const -> bool { return Limit > 0.0; }
+			auto Expired() const -> bool { return IsIncremental() && FTime::Seconds() - Start >= Limit; }
 		};
 
 		class FReachabilityAnalysis final : public FMarkCollector
@@ -212,60 +230,74 @@ namespace Durin
 				for (DObject* Object : Roots.Pinned) Mark(Object);
 				// Only native pins retain marked Outers.
 				for (size_t Index = 0; Index < Pending.size(); ++Index)
-					Mark(Pending[Index]->GetOuter());
+					Mark(GDObjectArray.ResolveMark(Pending[Index])->GetOuter());
 
 				Private::AddFunctionParameterReferences(*this);
 				for (DObject* Object : Roots.Ordinary) MarkLive(Object);
 			}
 
-			auto Forget(DObject* Object) -> void
+			auto NotifyChanges() const -> void
 			{
-				std::erase(Pending, Object);
-				std::erase(Deferred, Object);
-				std::erase(ChangedOwners, Object);
-				std::erase(FinalOwners, Object);
+				std::vector<DObject*> Owners;
+				Owners.reserve(ChangedOwners.size());
+				for (auto Handle : ChangedOwners)
+					if (auto* Object = GDObjectArray.ResolveMark(Handle)) Owners.push_back(Object);
+				if (!Owners.empty()) OnObjectReferencesEliminated().Broadcast(Owners);
 			}
 
-			auto Drain(double Start, double Limit) -> bool
+			auto Drain(const FMarkSlice& Slice) -> bool
 			{
 				TGuardValue TraceScope(ActiveMarker, this);
 				// Only owners visited before this slice could have changed between slices.
 				const size_t PreviousOwners = FinalOwners.size();
-				bool ReviewNativeReferences = IsIncrementalReachabilityAnalysisPending();
-				if (Limit > 0.0) Private::GIsIncrementalReachabilityPending.store(true, std::memory_order_relaxed);
-				for (;;)
-				{
-					while (!Pending.empty() || !Deferred.empty())
-					{
-						if (Deferred.empty() && GCycle.Options.bAllowParallelGC && Pending.size() >= 128 && bAllowElimination
-							&& !FDObjectArray::IsExitPurge() && GetTaskSchedulerWorkerCount())
-						{
-							TraceParallel(Limit > 0.0);
-						}
-						else
-						{
-							auto& Queue = Deferred.empty() ? Pending : Deferred;
-							DObject* Object = Queue.back();
-							Queue.pop_back();
-							MarkLive(Object->GetOuter());
-							Visit(Object);
-							if (bRescan && Limit > 0.0) FinalOwners.push_back(Object);
-						}
-						if ((!Pending.empty() || !Deferred.empty()) && Limit > 0.0 && FTime::Seconds() - Start >= Limit)
-							return false;
-					}
+				if (!DrainWork(Slice)) return false;
+				if (!Slice.Resuming) return true;
 
-					if (!ReviewNativeReferences) return true;
-					ReviewNativeReferences = false;
-					Private::AddFunctionParameterReferences(*this);
-					for (size_t Index = 0; Index < PreviousOwners; ++Index)
-						Visit(FinalOwners[Index], true);
-					if (Pending.empty()) return true;
-					if (Limit > 0.0 && FTime::Seconds() - Start >= Limit) return false;
-				}
+				ReviewNativeReferences(PreviousOwners);
+				// Review itself may exhaust the budget or publish more work.
+				if (!HasWork()) return true;
+				return !Slice.Expired() && DrainWork(Slice);
 			}
 
 		private:
+			auto HasWork() const -> bool { return !Deferred.empty() || !Pending.empty(); }
+
+			auto DrainWork(const FMarkSlice& Slice) -> bool
+			{
+				// Even a slice spent seeding roots must make progress before yielding.
+				const bool Incremental = Slice.IsIncremental();
+				do
+				{
+					if (!Deferred.empty()) TraceSerial(Deferred, Incremental);
+					else if (Pending.empty()) return true;
+					else if (Slice.AllowParallel && bAllowElimination && Pending.size() >= 128)
+						TraceParallel(Incremental);
+					else TraceSerial(Pending, Incremental);
+				} while (!Slice.Expired());
+				return !HasWork();
+			}
+
+			auto TraceSerial(std::vector<FMarkHandle>& Queue, bool Incremental) -> void
+			{
+				const auto Handle = Queue.back();
+				Queue.pop_back();
+				if (auto* Object = GDObjectArray.ResolveMark(Handle))
+				{
+					MarkLive(Object->GetOuter());
+					FOwner Owner{Handle};
+					Visit(Object, Owner);
+					if (bRescan && Incremental) FinalOwners.push_back(Owner);
+				}
+			}
+
+			auto ReviewNativeReferences(size_t PreviousOwners) -> void
+			{
+				Private::AddFunctionParameterReferences(*this);
+				for (auto& Owner : std::span(FinalOwners).first(PreviousOwners))
+					if (auto* Object = GDObjectArray.ResolveMark(Owner.Handle))
+						Visit(Object, Owner);
+			}
+
 			auto TraceParallel(bool Incremental) -> void
 			{
 				constexpr size_t BlockSize = 32;
@@ -274,13 +306,13 @@ namespace Durin
 				const size_t NumBlocks = (Count + BlockSize - 1) / BlockSize;
 				if (Blocks.size() < NumBlocks) Blocks.resize(NumBlocks);
 
-				// Freeze the input until all tasks join. No worker-owned state survives a slice.
+				auto Input = std::span(Pending).subspan(Begin);
 				Tasks::ParallelFor("GC.Reachability", NumBlocks, [&](size_t Index) {
-					auto& Block = Blocks[Index];
-					const size_t End = std::min(Count, (Index + 1) * BlockSize);
-					for (size_t I = Index * BlockSize; I < End; ++I)
-						Block.Trace(Pending[Begin + I]);
+					const size_t Offset = Index * BlockSize;
+					Blocks[Index].Trace(Input.subspan(Offset, std::min(BlockSize, Count - Offset)));
 				});
+				for (size_t I = 0; I < NumBlocks; ++I)
+					Deferred.append_range(Input.subspan(I * BlockSize, Blocks[I].NumDeferred));
 				Pending.resize(Begin);
 				auto Merge = [](auto& Destination, auto& Source) {
 					Destination.append_range(Source);
@@ -293,22 +325,31 @@ namespace Durin
 					Block.Clears.Apply();
 					Merge(ChangedOwners, Block.ChangedOwners);
 					Merge(Pending, Block.Pending);
-					Merge(Deferred, Block.Deferred);
 				}
 			}
 
-			auto Visit(DObject* Object, bool bFinalScan = false) -> void
+			struct FOwner
+			{
+				FMarkHandle Handle;
+				bool Reported = false;
+			};
+
+			auto Visit(DObject* Object, FOwner& Owner) -> void
 			{
 				bEliminated = false;
 				bRescan = false;
 				Object->AddReferencedObjects(*this);
-				FinishTrace(Object, bFinalScan);
+				if (bEliminated && !Owner.Reported)
+				{
+					ChangedOwners.push_back(Owner.Handle);
+					Owner.Reported = true;
+				}
 			}
 
 			bool bRescan = false;
 			std::vector<FMarkBlock> Blocks;
-			std::vector<DObject*> Deferred;
-			std::vector<DObject*> FinalOwners;
+			std::vector<FMarkHandle> Deferred;
+			std::vector<FOwner> FinalOwners;
 		};
 
 		std::optional<FReachabilityAnalysis> GMarker;
@@ -331,11 +372,6 @@ namespace Durin
 	auto Private::MarkNewKeepFlags(DObject* Object, EObjectFlags Added) -> void
 	{
 		if (EnumHasAnyFlags(Added, GMarker->RetentionFlags)) GMarker->MarkLive(Object);
-	}
-
-	auto Private::ForgetObjectForReachability(DObject* Object) -> void
-	{
-		if (IsIncrementalReachabilityAnalysisPending()) GMarker->Forget(Object);
 	}
 
 	auto FDObjectArray::BeginReachability(EObjectFlags KeepFlags) -> FRootSnapshot
@@ -652,7 +688,7 @@ namespace Durin
 				}
 				Words[Block] = Result;
 			};
-			if (GCycle.Options.bAllowParallelGC && Count >= 32 && !FDObjectArray::IsExitPurge() && GetTaskSchedulerWorkerCount())
+			if (Count >= 32 && GCycle.CanRunParallel())
 			{
 				Tasks::ParallelFor("GC.GatherUnreachable", Count, 4, Scan);
 			}
@@ -938,8 +974,12 @@ namespace Durin
 		const std::function<void()>& PostReachability) -> void
 	{
 		const double Limit = Mode == ECollectionMode::Configured ? GCycle.Options.ReachabilityTimeLimit : 0.0;
+		const FMarkSlice Slice{Start, Limit};
+		if (!Slice.Resuming && Slice.IsIncremental())
+			Private::GIsIncrementalReachabilityPending.store(true, std::memory_order_relaxed);
+
 		auto& Marker = *GMarker;
-		const bool Complete = Marker.Drain(Start, Limit);
+		const bool Complete = Marker.Drain(Slice);
 		GCycle.Mark.Record(Start);
 		if (!Complete) return;
 
@@ -947,7 +987,7 @@ namespace Durin
 		GLastGarbageCollectionStats = {
 			.CollectionSerial = GLastGarbageCollectionStats.CollectionSerial + 1,
 			.CollectionFrame = GFrameCounter};
-		if (!Marker.ChangedOwners.empty()) OnObjectReferencesEliminated().Broadcast(Marker.ChangedOwners);
+		Marker.NotifyChanges();
 		GMarker.reset();
 		if (PostReachability) PostReachability();
 		GPurge.Start();

@@ -39,7 +39,17 @@ namespace Durin
 			std::vector<DObject*> Pinned;
 			std::vector<DObject*> Ordinary;
 		};
-		auto TryMarkReachable(DObject* Object) -> bool;
+		struct FMarkHandle
+		{
+			uint32 Index;
+			uint32 BindingVersion;
+		};
+		auto TryMarkReachable(DObject* Object) -> std::optional<FMarkHandle>;
+		auto ResolveMark(FMarkHandle Handle) const -> DObject*
+		{
+			const auto& Slot = Slots[Handle.Index];
+			return Slot.BindingVersion == Handle.BindingVersion ? Slot.Object : nullptr;
+		}
 		auto BeginReachability(EObjectFlags KeepFlags) -> FRootSnapshot;
 		auto BeginExitPurge() -> void;
 		COREDOBJECT_API static auto IsExitPurge() -> bool;

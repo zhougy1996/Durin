@@ -84,10 +84,13 @@ namespace Durin
 			GDObjectArray.MarkRootAsDirty(InternalIndex);
 	}
 
-	auto FDObjectArray::TryMarkReachable(DObject* Object) -> bool
+	auto FDObjectArray::TryMarkReachable(DObject* Object) -> std::optional<FMarkHandle>
 	{
-		return Contains(Object) && Slots[Object->InternalIndex].SetFlags(
-			EObjectInternalFlags::Reachable, AlternateReachable.load(std::memory_order_relaxed));
+		if (!Contains(Object)) return std::nullopt;
+		auto& Slot = Slots[Object->InternalIndex];
+		if (!Slot.SetFlags(EObjectInternalFlags::Reachable, AlternateReachable.load(std::memory_order_relaxed)))
+			return std::nullopt;
+		return FMarkHandle{Object->InternalIndex, Slot.BindingVersion};
 	}
 
 	auto DObject::GetInternalFlags() const -> EObjectInternalFlags
@@ -231,7 +234,6 @@ namespace Durin
 
 	auto FDObjectArray::DetachForOverwrite(DObject* Object) -> uint32
 	{
-		Private::ForgetObjectForReachability(Object);
 		const uint32 Index = DetachFromSlot(Object);
 		Object->OuterIndexOrAlignment = DObject::InvalidInternalIndex;
 		// Repeated replacement by a base class must retain the first allocation's alignment.

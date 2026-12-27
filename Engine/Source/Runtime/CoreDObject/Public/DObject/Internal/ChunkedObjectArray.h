@@ -29,7 +29,9 @@ namespace Durin
 		// Back-pointers for swap removal, not stable object IDs.
 		uint32 ClassIndex = std::numeric_limits<uint32>::max();
 		uint32 OuterIndex = std::numeric_limits<uint32>::max();
-		size_t OriginalAllocationAlignment = 0;
+		uint32 OriginalAllocationAlignment = 0;
+		// Unlike the public serial, suspended mark work must not follow a named overwrite.
+		uint32 BindingVersion = 0;
 
 		// Queue links belong to the stable slot, even across detachment and reuse.
 		std::atomic_bool RootDirty{false};
@@ -103,7 +105,11 @@ namespace Durin
 			return (Previous & (RefCountMask | FlagBits(EObjectInternalFlags::RootSet))) == 1;
 		}
 
-		auto ResetForDetach() -> void { FlagsAndRefCount.store(0, std::memory_order_relaxed); }
+		auto ResetForDetach() -> void
+		{
+			++BindingVersion;
+			FlagsAndRefCount.store(0, std::memory_order_relaxed);
+		}
 		auto RetireExitPins() -> void { FlagsAndRefCount.fetch_and(~RefCountMask, std::memory_order_relaxed); }
 	};
 
