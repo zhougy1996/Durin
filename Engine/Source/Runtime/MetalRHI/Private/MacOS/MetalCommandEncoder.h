@@ -18,7 +18,7 @@ namespace Durin
 	};
 	using FMetalShaderResource = std::variant<FMetalBufferBinding, MTL::Texture*, MTL::SamplerState*>;
 
-	// Context chooses the boundaries. Only a render pass spans RHI calls.
+	// Context chooses the boundaries. Typed pointers borrow the single retained encoder.
 	class FMetalCommandEncoder final
 	{
 	public:
@@ -28,6 +28,8 @@ namespace Durin
 
 		auto IsActive() const -> bool { return Current.get() != nullptr; }
 		auto GetRender() const -> MTL::RenderCommandEncoder* { return Render; }
+		auto GetCompute() const -> MTL::ComputeCommandEncoder* { return Compute; }
+		auto GetBlit() const -> MTL::BlitCommandEncoder* { return Blit; }
 
 		void BeginRender(MTL::CommandBuffer& Command, MTL::RenderPassDescriptor& Pass, FName Name);
 		auto BeginCompute(MTL::CommandBuffer& Command) -> MTL::ComputeCommandEncoder*;
@@ -47,5 +49,6 @@ namespace Durin
 		NS::SharedPtr<MTL::CommandEncoder> Current;
 		MTL::RenderCommandEncoder* Render = nullptr;
 		MTL::ComputeCommandEncoder* Compute = nullptr;
+		MTL::BlitCommandEncoder* Blit = nullptr;
 	};
 }

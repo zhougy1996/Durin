@@ -321,6 +321,10 @@ TEST(FMetalRHIHeadlessTests, BinaryComputeWritesStorageInBothExecutionModes)
 			const auto& Binding = Built.CompiledShaders[0]->Reflection.ResourceBindings.front();
 			const auto Signal = Commands.BeginGPUSubmission({.Queue = GDynamicRHI->RHIGetQueueCapabilities().Graphics});
 			Commands.SwitchPipeline(ERHIPipeline::Graphics);
+			constexpr auto Write = ERHIAccess::ComputeShaderReadWrite;
+			for (auto* Buffer : {First.GetReference(), Second.GetReference()})
+				Commands.TransitionInternal({Buffer, ERHIAccess::GraphicsShaderReadWrite, Write});
+			// Adjacent writes to different UAVs can share an encoder. Each accumulation needs a barrier.
 			Commands.SetComputePipelineState(*Pipeline);
 			for (auto* Buffer : {First.GetReference(), Second.GetReference()})
 			{
@@ -328,8 +332,6 @@ TEST(FMetalRHIHeadlessTests, BinaryComputeWritesStorageInBothExecutionModes)
 				ASSERT_TRUE(View);
 				const FRHIShaderParameterResource Parameter{.Resource = View.GetReference(), .SetIndex = Binding.SetIndex,
 					.BindingIndex = Binding.BindingIndex, .Type = Binding.Type};
-				constexpr auto Write = ERHIAccess::ComputeShaderReadWrite;
-				Commands.TransitionInternal({Buffer, ERHIAccess::GraphicsShaderReadWrite, Write});
 				Commands.SetShaderParameters(Shader.GetReference(), std::span(&Parameter, 1));
 				Commands.Dispatch(1, 1, 1);
 				Commands.TransitionInternal({Buffer, Write, Write});
@@ -1796,11 +1798,19 @@ TEST(FMetalRHIHeadlessTests, GPUTimingAcrossSubmissionsIsReusableAndDrainsAtShut
 			ASSERT_TRUE(Query); ASSERT_TRUE(Nested);
 			auto& Commands = FRHICommandListImmediate::Get();
 			const auto Queue = GDynamicRHI->RHIGetQueueCapabilities().Graphics;
+			auto Output = GDynamicRHI->RHICreateBuffer(Commands, FRHIBufferCreateDesc::Create(
+				"Timed uploads", 2 * sizeof(uint32), sizeof(uint32),
+				EBufferUsageFlags::DestinationCopy | EBufferUsageFlags::KeepCPUAccessible));
+			ASSERT_TRUE(Output);
 			for (uint32 Iteration = 0; Iteration < 3; ++Iteration)
 			{
 				Commands.BeginGPUTimingQuery(Query);
 				Commands.BeginGPUSubmission({.Queue=Queue});
+				// Both query boundaries must close an active transfer before sampling.
+				const std::array<uint32, 2> Values{Iteration + 1, Iteration + 10};
+				Commands.WriteBuffer(Output.GetReference(), &Values[0], sizeof(uint32), 0);
 				Commands.BeginGPUTimingQuery(Nested);
+				Commands.WriteBuffer(Output.GetReference(), &Values[1], sizeof(uint32), sizeof(uint32));
 				Commands.EndGPUTimingQuery(Nested);
 				Commands.EndGPUSubmission();
 				Commands.EndGPUTimingQuery(Query);
@@ -1811,6 +1821,9 @@ TEST(FMetalRHIHeadlessTests, GPUTimingAcrossSubmissionsIsReusableAndDrainsAtShut
 				EXPECT_FALSE(Query->TryReserveRecording());
 				Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread, ERHISubmitFlags::SubmitToGPU);
 				ASSERT_EQ(GDynamicRHI->RHIWaitForCompletion(Signal, 1'000'000'000), ERHIGPUWaitResult::Complete);
+				const auto* Bytes = static_cast<FMetalBuffer*>(Output.GetReference())->GetHandle()->contents();
+				ASSERT_NE(Bytes, nullptr);
+				EXPECT_EQ(std::memcmp(Bytes, Values.data(), sizeof(Values)), 0);
 				const auto Result = GDynamicRHI->RHIGetGPUTimingResult(Query);
 				EXPECT_EQ(Result.State, ERHIGPUTimingResultState::Ready);
 				EXPECT_GT(Result.DurationNanoseconds, 0u);

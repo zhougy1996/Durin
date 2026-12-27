@@ -1056,11 +1056,17 @@ handoff. An empty edge orders execution alone. A completion point cannot
 retroactively add a dependency to a closed producer.
 
 Metal uses one recording path for explicit scopes and implicit render passes.
-The context chooses encoder boundaries. A render encoder spans the pass.
-Each dispatch and transfer closes its encoder before the next operation.
-Transitions, alias handoffs, timing samples and presentation therefore start
-with no open encoder. Diagnostic groups follow encoder changes without
-forcing a split. A timing sample uses a dedicated blit encoder.
+The context selects the encoder when a command needs it. Within a command
+buffer, consecutive dispatches reuse the compute encoder and consecutive
+transfers reuse the blit encoder. Switching kinds closes the previous
+encoder. Selecting a compute PSO or changing parameters emits no commands
+until dispatch. A render encoder spans exactly one render pass.
+
+Transitions (including same-access UAV barriers), alias handoffs, render
+pass entry, timing samples and submission sealing end any open compute or
+blit encoder. A timing sample uses a dedicated blit encoder. Presentation
+ends its own copy before scheduling the drawable. Diagnostic groups follow
+encoder changes without forcing a split.
 
 Sealing moves the command buffer and its completion owners into the pending
 batch. Cancellation ends any open encoder and abandons unsubmitted requests.

@@ -1465,7 +1465,10 @@ tuned for production. Receipts and detail logs are under `Build/MetalS6/`.
   completion. The full budget denied another root until completion and
   deferred release. Ordered copies preserved 17 and 29. This measures a
   single chain. See the [map comparison](#standalone-map-memory-comparison)
-  for whole-device allocation peaks.
+  for whole-device allocation peaks. The [Stage 7A Release follow-up](MetalRHIArchitectureAlignment.md#stage-7a-release-comparison)
+  on `b3d97fe20` reproduced intermittent late placement expiry after the
+  resource flush with blit reuse both enabled and disabled. Ordered output
+  remained correct. Keep the retirement check open.
 - `RendererRDGAllocatorTests` covers a refused root with no alias factory
   calls, serial borrowing before and after terminal completion, failed and
   unpublished work. `RenderContractTests` checks queue frontiers, excluded
@@ -1768,10 +1771,12 @@ placement and the ordinary fallback. Local receipts and probes are in
 
 Requires Stages 4–6. Outcome is a justified shipping policy per device class.
 
-The [Metal architecture comparison](MetalRHIArchitectureAlignment.md#stage-7-evidence)
-kept per-operation compute and blit encoders and full binding submission.
-It measured work inside command buffers. Queue scheduling and device-class
-qualification remain open here.
+[Metal architecture Stage 7A](MetalRHIArchitectureAlignment.md#stage-7a-evidence)
+shares compute and blit encoders within a command buffer and retains full
+binding submission. [Paired Release measurements](MetalRHIArchitectureAlignment.md#stage-7a-release-comparison)
+confirmed lower CPU encoding cost for independent compute writes and mixed
+readbacks. Neither policy showed a repeatable cooked scene benefit. Queue
+scheduling and device-class qualification remain open here.
 
 - [ ] Compare direct-queue batching and parallel recording first. Prototype a
   second queue only for measured independent work. Require GPU overlap traces,

@@ -31,9 +31,9 @@ namespace Durin
 	auto FMetalCommandEncoder::TryBeginBlit(MTL::CommandBuffer& Command, const char* Name) -> MTL::BlitCommandEncoder*
 	{
 		require(!IsActive());
-		auto* Encoder = Command.blitCommandEncoder();
-		if (Encoder) Attach(Command, Encoder, Name);
-		return Encoder;
+		Blit = Command.blitCommandEncoder();
+		if (Blit) Attach(Command, Blit, Name);
+		return Blit;
 	}
 
 	auto FMetalCommandEncoder::BeginBlit(MTL::CommandBuffer& Command, const char* Name) -> MTL::BlitCommandEncoder*
@@ -65,6 +65,7 @@ namespace Durin
 		Current->endEncoding();
 		Render = nullptr;
 		Compute = nullptr;
+		Blit = nullptr;
 		Current.reset();
 	}
 

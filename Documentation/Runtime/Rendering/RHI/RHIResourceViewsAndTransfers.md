@@ -482,9 +482,12 @@ An offscreen loop can explicitly record `PollReadbacks`. Ordinary reads
 preserve their position in the command stream and reject excess work.
 
 Metal uses the same texture layout and blit encoding for blocking reads
-and asynchronous requests. An asynchronous request joins an active recording
-or commits a standalone copy. A blocking read requires a closed recording
-and submits pending work before waiting for its own copy.
+and asynchronous requests. Adjacent copies, uploads and queued reads within a
+recording share the [blit encoder](RHICommandExecution.md#recorded-gpu-submissions).
+Each read retains its own staging lease until completion or cancellation.
+Outside a recording, a texture upload or asynchronous read submits pending
+work before committing its standalone copy. A blocking read requires a
+closed recording and waits for its own copy.
 
 Only buffer requests consume the Metal readback pool budget. The pool
 admits up to eight requests and 64 MiB in flight, charging the actual

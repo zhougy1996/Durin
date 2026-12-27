@@ -9,11 +9,14 @@ Completed:
 
 ## Current Status
 
-Stages 0–6 passed their local Metal gates on Apple M4. The
-[Stage 7 comparison](#stage-7-evidence) retained the Stage 6 implementation.
-No candidate met all acceptance conditions. The local measurements are
-diagnostic because the GPU lane was shared. Final acceptance remains open
-for an exclusive Release repeat and the platform checks below.
+Stages 0–6 and [Stage 7A](#stage-7a-evidence) passed their local Debug
+functional gates on Apple M4. Stage 7A supersedes the per-operation encoder decision
+from [Stage 7](#stage-7-evidence). The context reuses compute and blit
+encoders within a recording. Full binding submission remains in place.
+The [Stage 7A Release comparison](#stage-7a-release-comparison) confirmed
+repeatable CPU gains for independent compute writes and mixed readbacks.
+Scene-level benefit remains unproven. Final acceptance still requires
+placement retirement follow-up and the platform checks below.
 [Stage 6 evidence](#stage-6-evidence) covers binding changes, allocation
 versions and atomic rejection in the native state cache.
 [Stage 5 evidence](#stage-5-evidence) covers encoder boundaries and native
@@ -384,10 +387,10 @@ no submission, queue, binding-cache or scheduling policy.
 | Boundary | Context decision and resulting state |
 | --- | --- |
 | Render pass | Open with the resolved attachments. Keep the render encoder across draws. End before clearing graphics bindings and sealing an implicit recording. |
-| Compute and blit | Open and end per dispatch or transfer. Replay compute bindings on each dispatch. Finish the present blit before scheduling the drawable. |
-| Transition and alias handoff | RHI records barriers outside render passes. Compute and blit have already ended. The single queue tracks hazards. Transition preserves logical bindings. Handoff checks the shared heap placement and clears tracked access before reuse. |
-| Timing | Require a closed encoder. Emit one dedicated sampled blit with a marker fill. Keep interval membership and standalone sealing in the context. |
-| Seal and cancel | Seal only when closed, then discard compute bindings. Cancellation closes any open encoder, clears both binding sets and drops the unsubmitted recording. |
+| Compute and blit | As of Stage 7A, continue on the same kind until a boundary or switch. Replay all compute bindings per dispatch. End the present blit before scheduling the drawable. |
+| Transition and alias handoff | End compute or blit before the barrier. The single queue tracks hazards. Transition preserves logical bindings. Handoff checks the shared heap placement and clears tracked access before reuse. |
+| Timing | End pending encoding. Emit one dedicated sampled blit with a marker fill. Keep interval membership and standalone sealing in the context. |
+| Seal and cancel | Close compute or blit before sealing, then discard compute bindings. Cancellation closes any open encoder, clears both binding sets and drops the unsubmitted recording. |
 | Diagnostics | Logical groups survive native encoder changes. Detach pops native groups before ending. Attach reopens them on the next encoder. Diagnostics never end encoding. |
 
 #### Stage 5 evidence
@@ -470,8 +473,10 @@ evaluated skipping unchanged setters.
   [command execution](../Runtime/Rendering/RHI/RHICommandExecution.md),
   [binding](../Runtime/Rendering/RHI/GraphicsStateAndBindings.md) and transfer
   documents for implemented behavior. Remove superseded contracts and tests.
-- [ ] Close final acceptance with quiet Release evidence and the outstanding
-  [Vulkan platform and consumer checks](#stage-2-evidence).
+- [x] Repeat the Release comparison on the final Stage 7A implementation
+  with separate controls for compute and blit reuse.
+- [ ] Resolve the intermittent Release placement retirement check and the
+  [Vulkan platform and consumer checks](#stage-2-evidence) before final acceptance.
 
 Exit when all required platform and consumer results cover the final inputs,
 the mixed-request regression is closed and every retained optimization has
@@ -479,8 +484,9 @@ reproducible evidence. Record remaining work in Current Status until then.
 
 #### Stage 7 evidence
 
-**Decision.** Keep one encoder per dispatch or transfer and emit all mapped
-bindings. The experiments used the [Stage 0 workloads](#stage-0-evidence)
+**Stage 7 decision.** The comparison kept one encoder per dispatch or
+transfer and emitted all mapped bindings. [Stage 7A](#stage-7a-evidence)
+later changed the encoder policy. The experiments used the [Stage 0 workloads](#stage-0-evidence)
 on `018e06793`. Stage 0 recorded functional output only, so each comparison
 used the current unoptimized path as its paired control. No historical
 timing comparison or scheduling change is implied.
@@ -552,11 +558,171 @@ in order. `s7-raw.csv` has 54,000 command records including warm-ups.
 comparison. The temporary probe patch and header are local artifacts only.
 
 Before instrumentation and after probe removal, `s7-release.xml` and `s7-final.xml`
-passed the six Stage 6 targets, 91 cases each. The Engine tree matches
-`018e06793`, so [Stage 6](#stage-6-evidence) still covers inline and
-threaded replay with validation on and off. No portable API or view rule
+passed the six Stage 6 targets, 91 cases each. The Stage 7 Engine tree
+matched `018e06793`, so [Stage 6](#stage-6-evidence) covered inline and
+threaded replay with validation on and off for that decision. No portable API or view rule
 changed. The [Stage 2 platform gap](#stage-2-evidence) still requires a
 native event-capable Vulkan implementation and Windows consumer results.
+
+### Stage 7A: Unify compute and blit encoder lifetimes
+
+Stage 7 measured three optional optimizations. This follow-up adopts the
+UE 5.8.4 context boundary as an architectural decision. Compatible commands
+share an encoder until a required boundary. Dirty binding submission stays deferred.
+The earlier observations remain diagnostic. Performance qualification and
+the outstanding platform gates stay separate from this functional change.
+
+- [x] Let the context decide when to switch or end encoding. Keep one native
+  owner in the encoder. Remove per-dispatch and per-transfer closure.
+- [x] Reuse across direct and indirect dispatches, PSO changes, copies,
+  uploads and queued reads. Close for transitions, alias handoff, render,
+  timing, presentation, sealing and cancellation. Preserve standalone ordering.
+- [x] Check real GPU results and native encoder reuse, including full rebinding
+  after restart, balanced labels and independent readback budgets. Run inline
+  and threaded replay with validation on and off. Leave no experiment controls.
+
+#### Stage 7A evidence
+
+On `9118c1950` plus this change, Apple M4, macOS 27.0.1,
+MacOS-arm64-Debug-DurinEditor, `MTL_DEBUG_LAYER=1`. Reports and native
+logs are under `Build/MetalArch/`.
+
+- `s7a-trace.xml` exercised both execution modes with validation and
+  diagnostics on. A temporary trace of encoder creation and command replay
+  showed four dispatches using three compute encoders. Two same-access
+  UAV barriers forced restarts. The middle pair wrote independent buffers.
+  Each order of eight texture reads and one buffer read used one blit
+  encoder. Eight admitted buffer reads shared one encoder and the ninth
+  failed without recording a copy. The trace was removed before suite runs.
+- `s7a-on.xml` and `s7a-off.xml` passed 91 cases each across
+  MetalBindingPlanTests, MetalRHIHeadlessTests, MetalTypedGraphicsTests,
+  MetalCookedScenePreparationTests, MetalSceneQualificationTests and
+  MetalSkyLightingTests. RHI validation and diagnostics were both on and
+  both off respectively. Native logs confirmed Metal API validation on all
+  five GPU targets and showed no encoder validation errors.
+- Inline and threaded replay accumulated `0x2468acf0` on both UAVs.
+  Adjacent indirect and direct dispatches switched PSOs between independent
+  targets, producing 29 and 45 on the first and 64 and 32 on the second.
+  The nested timing test verified both uploads around the opening marker
+  and checked interval ordering. The suites also covered alias handoff,
+  cancellation, balanced labels, presentation and readback ordering.
+- The [execution contract](../Runtime/Rendering/RHI/RHICommandExecution.md#recorded-gpu-submissions)
+  owns the final switch policy. Render passes close explicitly. Changing
+  compute pipelines resets logical coverage without forcing an encoder
+  switch. No dirty submission path or runtime switch was added.
+
+#### Stage 7A Release comparison
+
+**Decision.** Keep the Stage 7A lifecycle. Both runs met all measured
+criteria for four independent compute writes and the two mixed readback
+orders. Median CPU encoding fell by 19.7% and 14.4% for compute, 6.3% and
+5.2% for textures first, and 6.0% and 8.4% for buffer first. The gains
+depend on consecutive eligible operations. Neither policy consistently
+improved the cooked scene. Keep synchronization boundaries intact and
+continue full binding submission. No frame-rate or general GPU speedup
+is established.
+
+**Scope.** Compared the final `b3d97fe20` implementation against two
+single-variable controls. For compute, force a fresh encoder on consecutive
+dispatches and keep blit reuse. For blit, force a fresh encoder on consecutive
+transfers and keep compute reuse. Each control closes at the next acquisition
+or normal boundary. The comparison isolates reuse within the final context,
+including its normal synchronization policy. It does not compare revisions.
+The same executable always committed all shader bindings.
+
+Apple M4, macOS 27.0.1 (26A434), Apple Clang 21.0.0,
+`MacOS-arm64-Release-DurinEditor`, Tracy off (all five instrumented translation
+units verified), warm resources, threaded Metal, one CTest job, RHI validation,
+diagnostics and Metal API validation off. The runner waited for competing
+builds and GPU clients to exit. It checked processes and Metal clients at
+one-second intervals and discarded whole invocations with detected contention.
+The selection was independent of the measured times.
+
+Each series started with three A/A pairs per control and then three A/B
+pairs per policy, in AB, BA, AB order. Each side used 30 warm-ups and 120
+measured iterations. The first A/A series included a 307% CPU p95 excursion
+in the PSO workload. The complete repeat is reported separately. CPU encoding
+time covers RHI replay from just after command buffer acquisition through encoder
+closure and compute state reset. GPU time sums Metal start/end spans, with
+11 command buffers per 96×64 cooked scene iteration. Neither includes a
+full frame's latency. Apply the [Stage 0 criteria](#stage-0-evidence)
+per workload and series. Use maximum absolute paired A/A p95 variation
+for CPU and GPU separately. Inspect peak device allocation, process heap
+and per-command uniform plus readback capacity at seal.
+
+Times are the median of three run medians in µs, control → final. CPU wins
+count pairs with a lower median, out of three. Calls count the targeted
+native encoders per iteration. CPU means a median miss. Pass requires all sampled Stage 0 checks.
+
+**Series 1**
+
+| Policy | Workload | Calls | CPU µs | GPU µs | CPU wins | Missed checks |
+| --- | --- | ---: | ---: | ---: | ---: | --- |
+| Compute | Cooked scene | 5 → 5 | 150.25 → 149.54 | 895.56 → 880.23 | 2 | calls, CPU, GPU p95, memory |
+| Compute | PSO switch | 4 → 3 | 6.42 → 6.38 | 7.88 → 7.75 | 2 | CPU |
+| Compute | Layered source | 2 → 2 | 14.17 → 14.25 | 10.48 → 11.87 | 1 | calls, CPU, GPU p95, memory |
+| Compute | Layered library | 2 → 2 | 14.27 → 14.21 | 10.60 → 10.71 | 2 | calls, CPU, memory |
+| Compute | Independent UAVs | 4 → 1 | 5.92 → 4.75 | 7.00 → 4.38 | 3 | Pass |
+| Blit | Textures first | 9 → 1 | 29.42 → 27.56 | 2.25 → 2.25 | 3 | Pass |
+| Blit | Cooked scene | 15 → 14 | 150.12 → 149.23 | 879.33 → 894.54 | 2 | CPU, CPU p95, GPU p95 |
+| Blit | 16×16 round trip | 4 → 3 | 12.08 → 11.88 | 9.25 → 6.19 | 2 | CPU |
+| Blit | Buffer limit | 8 → 1 | 8.46 → 7.08 | 2.17 → 2.17 | 2 | CPU |
+| Blit | Buffer first | 9 → 1 | 29.25 → 27.50 | 3.13 → 2.25 | 3 | Pass |
+
+**Series 2**
+
+| Policy | Workload | Calls | CPU µs | GPU µs | CPU wins | Missed checks |
+| --- | --- | ---: | ---: | ---: | ---: | --- |
+| Compute | Cooked scene | 5 → 5 | 148.71 → 148.44 | 901.87 → 895.48 | 2 | calls, CPU, CPU p95, memory |
+| Compute | PSO switch | 4 → 3 | 6.29 → 6.42 | 7.88 → 7.88 | 1 | CPU |
+| Compute | Layered source | 2 → 2 | 14.54 → 14.46 | 10.42 → 11.75 | 2 | calls, CPU, memory |
+| Compute | Layered library | 2 → 2 | 14.50 → 14.33 | 11.12 → 10.50 | 2 | calls, CPU, CPU p95, memory |
+| Compute | Independent UAVs | 4 → 1 | 5.79 → 4.96 | 4.00 → 4.38 | 3 | Pass |
+| Blit | Textures first | 9 → 1 | 24.75 → 23.46 | 2.38 → 2.33 | 3 | Pass |
+| Blit | Cooked scene | 15 → 14 | 162.50 → 158.77 | 886.81 → 890.17 | 2 | CPU |
+| Blit | 16×16 round trip | 4 → 3 | 12.08 → 11.52 | 8.46 → 8.38 | 3 | CPU p95, GPU p95 |
+| Blit | Buffer limit | 8 → 1 | 8.58 → 7.25 | 2.21 → 2.17 | 3 | Pass |
+| Blit | Buffer first | 9 → 1 | 25.33 → 23.21 | 3.62 → 3.71 | 3 | Pass |
+
+The four independent dispatches used separate UAVs. The PSO case mixed
+direct and indirect dispatches with two UAV barriers. Layered source and
+library used a six-group writer and two-group reader separated by transitions.
+Mixed orders copied eight textures and one buffer. At the buffer limit the
+ninth request failed as expected. All measured outputs passed, including
+prepared versus demand pixels for the warm lit scene. The number of shader
+setters held steady within comparisons.
+
+The scene saved no compute encoders. Blit saved one, but only two of three
+CPU pairs improved in each series. In the first series the worst blit scene
+CPU/GPU p95 increases were 15.7%/26.7% against A/A ranges of 14.9%/21.7%.
+In the repeat, round-trip blit p95 rose by up to 49.3%/62.2% against
+15.9%/33.5%. The large A/A ranges limit conclusions about individual tails.
+Device allocation and retained uniform/readback bytes were unchanged at
+sampled peaks. Memory misses were process heap increases, including about
+408 KiB in the layered tests, where encoder counts stayed equal. These
+samples cannot isolate a retention cause or exclude between-sample peaks.
+
+**Artifacts.** `Build/MetalArch/7A/` and its `repeat/` directory each
+contain `s7-raw.csv` (54,000 command buffers including warm-ups),
+`s7-pairs.csv` (60 paired summaries), `summary.csv` and `series.log`.
+`s7-{x,y,c,b}-{head,scene}` identifies compute A/A, blit A/A, compute
+A/B and blit A/B for MetalRHIHeadlessTests and MetalCookedScenePreparationTests.
+Each has XML, DevTool and native logs and a process check log. The temporary
+probe patch and analysis scripts remain local. The Engine tree was restored
+to `b3d97fe20` before the final regression run.
+
+**Release correctness follow-up.** The initial uninstrumented run
+(`clean-before.xml`) passed 90/91 cases. The placement handoff case failed
+its `Owner.expired()` check after the resource flush, with correct output
+17 and 29. It failed 6/10 isolated repetitions (`placement-repeat.xml`).
+With the temporary probe, the same assertion failed 1/10 with blit reuse
+disabled and 2/10 with it enabled (`heap-b.xml`, `heap-f.xml`). In both
+modes all 20 inline/threaded recordings used four blit encoders. Barriers
+already separate every copy and upload. Investigate native placement
+retirement and completion publication independently of encoder reuse.
+The restored six-target Release suite passed all 91 cases
+(`clean-after.xml`). That pass does not resolve the intermittent failure.
+Tracy was restored to AUTO.
 
 ## Validation and handoff
 

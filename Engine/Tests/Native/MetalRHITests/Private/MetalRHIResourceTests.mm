@@ -1110,16 +1110,18 @@ TEST(FMetalRHIComputeTests, SparseDynamicArraysSurviveEncoderRestartAndPipelineR
 				Durin::EBufferUsageFlags::StructuredBuffer | Durin::EBufferUsageFlags::UnorderedAccess
 					| Durin::EBufferUsageFlags::KeepCPUAccessible);
 			OutputDesc.InitialData = {.Data = Zeros.data(), .Size = sizeof(Zeros)};
-			auto Output = Durin::GDynamicRHI->RHICreateBuffer(Commands, OutputDesc);
-			ASSERT_TRUE(Output);
-			auto OutputView = Commands.CreateUnorderedAccessView(Output.GetReference(), Durin::FRHIViewDesc::CreateBufferUAV());
-			ASSERT_TRUE(OutputView);
+			auto FirstOutput = Durin::GDynamicRHI->RHICreateBuffer(Commands, OutputDesc);
+			auto SecondOutput = Durin::GDynamicRHI->RHICreateBuffer(Commands, OutputDesc);
+			ASSERT_TRUE(FirstOutput && SecondOutput);
+			auto FirstView = Commands.CreateUnorderedAccessView(FirstOutput.GetReference(), Durin::FRHIViewDesc::CreateBufferUAV());
+			auto SecondView = Commands.CreateUnorderedAccessView(SecondOutput.GetReference(), Durin::FRHIViewDesc::CreateBufferUAV());
+			ASSERT_TRUE(FirstView && SecondView);
 			std::array<Durin::FRHIShaderParameterResource, 3> Parameters{{
 				{.Resource = UniformView.GetReference(), .SetIndex = 7, .BindingIndex = 65000,
 					.ArrayElement = 0, .Type = Durin::ERHIBindingType::UniformBuffer, .Offset = 256, .Size = 16},
 				{.Resource = UniformView.GetReference(), .SetIndex = 7, .BindingIndex = 65000,
 					.ArrayElement = 1, .Type = Durin::ERHIBindingType::UniformBuffer, .Offset = 512, .Size = 16},
-				{.Resource = OutputView.GetReference(), .SetIndex = 7, .BindingIndex = 65535,
+				{.Resource = FirstView.GetReference(), .SetIndex = 7, .BindingIndex = 65535,
 					.Type = Durin::ERHIBindingType::BufferUAV}}};
 			const Durin::FRHIDispatchIndirectArguments Args{1, 1, 1};
 			auto ArgsDesc = Durin::FRHIBufferCreateDesc::Create("Sparse indirect args", sizeof(Args), 4,
@@ -1132,27 +1134,28 @@ TEST(FMetalRHIComputeTests, SparseDynamicArraysSurviveEncoderRestartAndPipelineR
 			Commands.SwitchPipeline(Durin::ERHIPipeline::Graphics);
 			Commands.TransitionInternal({Uniform.GetReference(),
 				Durin::ERHIAccess::GraphicsUniformRead, Durin::ERHIAccess::ComputeUniformRead});
-			Commands.TransitionInternal({Output.GetReference(),
-				Durin::ERHIAccess::GraphicsShaderReadWrite, Durin::ERHIAccess::ComputeShaderReadWrite});
+			for (auto* Target : {FirstOutput.GetReference(), SecondOutput.GetReference()})
+				Commands.TransitionInternal({Target,
+					Durin::ERHIAccess::GraphicsShaderReadWrite, Durin::ERHIAccess::ComputeShaderReadWrite});
 			Commands.SetComputePipelineState(*FirstPipeline);
 			Commands.SetShaderParameters(First.GetReference(), Parameters);
-			const Durin::FRHITransitionInfo WriteBarrier{Output.GetReference(),
-				Durin::ERHIAccess::ComputeShaderReadWrite, Durin::ERHIAccess::ComputeShaderReadWrite};
+			constexpr auto Write = Durin::ERHIAccess::ComputeShaderReadWrite;
 			BindComputeValue(Commands, First.GetReference(), 8, 0);
 			Commands.Dispatch(1, 1, 1);
 			// The indirect dispatch inherits every binding except the patched element and index.
-			Commands.TransitionInternal(WriteBarrier);
+			Commands.TransitionInternal({FirstOutput.GetReference(), Write, Write});
 			Parameters[1].Offset = 768;
 			Commands.SetShaderParameters(First.GetReference(), std::span(Parameters).subspan(1, 1));
 			BindComputeValue(Commands, First.GetReference(), 8, 1);
 			Commands.DispatchIndirect(Arguments.GetReference(), 0);
-			Commands.TransitionInternal(WriteBarrier);
+			// Independent output lets the indirect and direct dispatches switch PSOs without a barrier.
+			Parameters[2].Resource = SecondView.GetReference();
 			Commands.SetComputePipelineState(*SecondPipeline);
 			Commands.SetShaderParameters(Second.GetReference(), Parameters);
 			BindComputeValue(Commands, Second.GetReference(), 8, 2);
 			Commands.Dispatch(1, 1, 1);
+			Commands.TransitionInternal({SecondOutput.GetReference(), Write, Write});
 			// Reselecting the same PSO preserves the output view.
-			Commands.TransitionInternal(WriteBarrier);
 			Commands.SetComputePipelineState(*SecondPipeline);
 			Parameters[0].Offset = 512;
 			Parameters[1].Offset = 256;
@@ -1163,12 +1166,15 @@ TEST(FMetalRHIComputeTests, SparseDynamicArraysSurviveEncoderRestartAndPipelineR
 			Commands.ImmediateFlush(Durin::EImmediateFlushType::FlushRHIThread, Durin::ERHISubmitFlags::SubmitToGPU);
 			ASSERT_EQ(Durin::GDynamicRHI->RHIWaitForCompletion(Signal, 1'000'000'000),
 				Durin::ERHIGPUWaitResult::Complete);
-			const auto* Values = static_cast<const uint32_t*>(
-				static_cast<Durin::FMetalBuffer*>(Output.GetReference())->GetHandle()->contents());
-			ASSERT_NE(Values, nullptr);
-			const std::array<uint32_t, 4> Expected{29, 45, 64, 32};
-			for (size_t Element = 0; Element < Expected.size(); ++Element)
-				EXPECT_EQ(Values[Element], Expected[Element]) << Element;
+			const auto* FirstValues = static_cast<const uint32_t*>(
+				static_cast<Durin::FMetalBuffer*>(FirstOutput.GetReference())->GetHandle()->contents());
+			const auto* SecondValues = static_cast<const uint32_t*>(
+				static_cast<Durin::FMetalBuffer*>(SecondOutput.GetReference())->GetHandle()->contents());
+			ASSERT_TRUE(FirstValues && SecondValues);
+			EXPECT_EQ(FirstValues[0], 29u);
+			EXPECT_EQ(FirstValues[1], 45u);
+			EXPECT_EQ(SecondValues[2], 64u);
+			EXPECT_EQ(SecondValues[3], 32u);
 
 			// Exercise rejection at the cache boundary. RHI replay treats invalid updates as fatal.
 			using namespace Durin;
@@ -1194,7 +1200,7 @@ TEST(FMetalRHIComputeTests, SparseDynamicArraysSurviveEncoderRestartAndPipelineR
 			Command->commit();
 			Command->waitUntilCompleted();
 			ASSERT_EQ(Command->status(), MTL::CommandBufferStatusCompleted);
-			EXPECT_EQ(Values[0], 25u); // 11 + 2 * 7. A partial write would yield 33.
+			EXPECT_EQ(SecondValues[0], 25u); // 11 + 2 * 7. A partial write would yield 33.
 		});
 	}
 }
