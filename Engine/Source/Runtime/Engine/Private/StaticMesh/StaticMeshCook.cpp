@@ -361,10 +361,14 @@ namespace Durin
 	}
 	auto DStaticMesh::IsReadyForAsyncPostLoad() const -> bool
 	{
+#if DURIN_WITH_EDITORONLY_DATA
 		// Validation only compares the collision proxy identity. The import
 		// record is the sole referenced object whose contents it can inspect.
 		const auto* Import = GetAssetImportData();
 		return !Import || (IsValid(Import) && Import->GetOuter() == this);
+#else
+		return true;
+#endif
 	}
 
 	auto DStaticMesh::ValidateLoadedObjectGraph(const FObjectGraphLoadContext& Context) const -> std::expected<void, FObjectValidationError>
