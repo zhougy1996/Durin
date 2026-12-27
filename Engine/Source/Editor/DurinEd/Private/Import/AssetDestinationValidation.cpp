@@ -52,6 +52,16 @@ namespace Durin
 		return {};
 	}
 
+	auto FAssetDestinationValidation::CheckNewPackage() const -> std::expected<void, std::string>
+	{
+		if (!*this) return std::unexpected(FormatAssetDestinationValidation(*this));
+		std::error_code Error;
+		if (bPackageFileExists || std::filesystem::exists(PackageFiles::Bulk(PhysicalPath), Error))
+			return std::unexpected("The destination already has package files.");
+		if (Error) return std::unexpected("Cannot inspect the destination companion: " + Error.message());
+		return {};
+	}
+
 	auto InspectAssetDestination(
 		std::string_view VirtualPath,
 		FAssetDestinationOccupancyQuery OccupancyQuery
@@ -79,14 +89,15 @@ namespace Durin
 
 		Result.bMountedDestination = true;
 		Result.bContentWritable = Result.Mount->bContentWritable;
-		const auto File = PackageFiles::ExistingOrDestination(Resolved->PhysicalPath, EPackageExtension::Asset);
-		if (!File)
+		const auto File = PackageFiles::FindExisting(Resolved->PhysicalPath);
+		if (!File && File.error() != std::errc::no_such_file_or_directory)
 		{
 			Result.Error = File.error() == std::errc::file_exists
 				? EAssetDestinationError::FileConflict : EAssetDestinationError::FileAccess;
 			return Result;
 		}
-		Result.PhysicalPath = *File;
+		Result.bPackageFileExists = File.has_value();
+		Result.PhysicalPath = File ? *File : PackageFiles::Destination(Resolved->PhysicalPath);
 		if (!Result.bContentWritable)
 		{
 			Result.Error = EAssetDestinationError::ReadOnly;

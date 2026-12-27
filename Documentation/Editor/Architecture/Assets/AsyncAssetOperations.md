@@ -44,7 +44,7 @@ current serials alone may publish an upload.
 
 AssetForgeBuiltins owns the glTF form; LevelEditor owns the FBX form. Both use
 `FSceneImportPreview` to configure `DAssetImportTask` and submit through
-`IAssetTools::ImportAssetAsync`, which returns the accepted run's `FImportResult` or the admission error. This entry point requires an asynchronous adapter. Batch callers use `ImportAssetTasks`, which also supports synchronous factories. DurinEd advances accepted imports on each AssetTools tick. Each submission owns its active background task. The owner thread polls for completion on each tick, resolves output destinations after source preparation, and consumes the build result before creating candidates. A submission with a decoded scene starts by planning outputs on a worker.
+`IAssetTools::ImportAssetAsync`, which returns the accepted run's `FImportResult` or the admission error. This entry point requires an asynchronous adapter. Batch callers use `ImportAssetTasks`, which also supports synchronous factories. DurinEd advances accepted imports on each AssetTools tick. Each submission owns its detached product tasks and the game thread applies ready results. A submission with a decoded scene starts by planning outputs on a worker.
 The worker reuses the decoded document. Combined output expands instances into
 the mesh description during product construction. The owner
 thread then applies material mappings and checks destination occupancy. The FBX form explicitly selects
@@ -55,9 +55,10 @@ and collision diagnostics using the decoded scene. At Ready, `GetReport()`
 exposes source diagnostics and leaves `Outputs` empty. The preview retains
 its unconfigured plan for subsequent requests.
 Both forms use this result; destination and material changes do not decode
-geometry again. Coordinate changes create a new session. The worker builds products serially,
-reading external images as needed. It reuses decoded geometry and embedded
-images. A preview does not retain a copy of the entire source directory or
+geometry again. Coordinate changes create a new session. Before publication,
+a worker rechecks the preview's root and geometry buffers. Each texture worker
+checks the external bytes it decodes against the preview hash. An image failure
+blocks only consumers of that image. A preview does not retain a copy of the entire source directory or
 guarantee import after source files disappear.
 
 Workers construct only detached mesh and texture products. Material policy, asset
@@ -66,24 +67,29 @@ GameThread. The session yields between candidate operations and observes materia
 completion with `HasPendingMaterialCompilation`, including canceled requests awaiting
 owner-side reap. It does not finish pending compilation from normal UI ticks.
 
-Candidate preparation visits one output per tick in dependency order. Each tick creates or reuses the asset and completes its bindings before the next output. Progress reports the current path and a zero-based index that advances once per output. Publication, task objects and saving follow this order, excluding preserved materials. Preview and report rows retain plan order. The last preparation tick starts material compilation. The next tick checks completion before publication.
+Scene import resolves selected material slots and texture bindings to plan rows.
+DurinEd tracks new paths for the lifetime of each active submission.
+Each successful registration makes one
+output visible and releases its consumers when their final prerequisite is
+ready. A blocked shader map delays its own consumers. A failed row blocks
+only descendants. The current output types have no hard reference cycles.
 
-Cancellation before publication waits for any source or build worker to return
-its report and products. Cleanup collects private candidates once, requests
-compilation cancellation and waits for pending material work before releasing
-those candidates. A committed transaction must retire before saving or cleanup.
+Detached products use the [shared build scheduler](../../../Runtime/Assets/Build/AssetCompilation.md).
+Each submission tracks up to four product tasks awaiting application and
+eight outstanding material compilations. Existing material bindings
+can proceed even when all compilation slots are occupied. Combined mesh
+estimates count each selected instance. A soft 2 ms production slice checks
+the deadline between game-thread operations. Preparing and Compiling report
+one count of terminal outputs across both phases. The engine loop delivers
+compile results once per frame. Explicit waits drive delivery in DurinEd.
 
-Independent scene tasks may prepare private candidates concurrently. After compilation,
-the game thread rechecks target occupancy and mapped material identity,
-then admits and commits the complete graph without yielding. If another graph
-transaction is active, an editor-driven task waits for retirement or cancellation
-and rechecks destinations and mapped materials before retrying. An explicit blocking
-task wait reports a busy publication if its owner still needs the game thread.
-Committed packages are marked Dirty. Optional persistence
-then advances an ordinary `FAssetSaveBatch`. Graph preparation ends before disk
-I/O. Save failure or cancellation preserves all imported live assets. The import
-report separates `ImportedPackages` from optional `SaveResult`; ordinary package
-saving provides retry. Reference refresh and render fences settle before retirement.
+Cancellation stops admission. The session withdraws queued products, drains running builds and
+cancels unpublished compilation before discarding private packages and
+releasing unused names. [Partial results](AssetImportFramework.md#scene-import)
+retain published objects and per-output status. Each new submission runs
+destination checks independently.
+A successful import can submit an ordinary `FAssetSaveBatch`. Save failure
+or cancellation preserves the live packages for ordinary saving.
 
 Progress reports the active phase, activity and available work counts. Cancellation
 keeps ticking through worker completion and unpublished candidate cleanup. The explicit cancel action targets the observed operation. Closing the progress
@@ -98,7 +104,7 @@ concrete format modules.
 
 Configuration attaches the decoded scene and selected settings to task options. Selection changes
 create a new plan from the shared decoded document. Preview destruction joins only
-its own pending preparation. Each accepted adapter submission exposes progress, cancellation, completion notification and its final report through `DAssetImportTask::GetImportResult()`. The `FImportResult` handle identifies one run. Its `WaitUntilDone()` drives the pending submission in DurinEd and returns immediately once complete, including after task reuse. `GetReport()` exposes the `FAssetImportReport` for that run. DurinEd publishes the final report and imported objects before invoking the completion callback. `GetImportedObjects()` is nonblocking and returns an empty list until publication. Retaining the handle keeps these objects alive across task reuse and retirement. Shared options retain the captured inputs for each submission. After the initial step, execution advances on editor ticks or explicit waits.
+its own pending preparation. Each accepted adapter submission exposes progress, cancellation, completion notification and its final report through `DAssetImportTask::GetImportResult()`. The `FImportResult` handle identifies one run. Its `WaitUntilDone()` drives the pending submission in DurinEd and returns immediately once complete, including after task reuse. `GetReport()` exposes the `FAssetImportReport` for that run. DurinEd publishes the final report and imported objects before invoking the completion callback. `GetImportedObjects()` is nonblocking and returns an empty list until task completion, even if individual packages are already visible. Retaining the handle keeps these objects alive across task reuse and retirement. Shared options retain the captured inputs for each submission. After the initial step, execution advances on editor ticks or explicit waits.
 `FImportResult::OnDone` accepts one owner-thread observer per run, including failed
 and canceled runs. A new registration replaces the pending observer, and an empty
 callback detaches it. Registering after completion invokes the callback immediately
@@ -108,7 +114,7 @@ perform popup rendering on their next draw.
 
 Source decoding, product construction and staged writes are nonblocking in the
 interactive path. Texture mutation may wait for a canceled predecessor to retire. Material policy checks, individual package
-capture and atomic graph commit remain owner-thread operations; the session does
+capture and individual registrations remain owner-thread operations; the session does
 not claim a hard frame-time bound for a single large package.
 
 Duplication returns the new live object and performs no saving. The caller saves

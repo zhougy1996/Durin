@@ -192,10 +192,7 @@ namespace Durin::AssetToolsPrivate
 		if (!FTopLevelAssetPath::TryCreate(PackagePath, AssetName, Path))
 			return Reject("The destination identity is invalid.");
 		if (!Destination && !Destination.AssetExists()) return Reject(FormatAssetDestinationValidation(Destination));
-		std::error_code Error;
-		const bool Exists = std::filesystem::exists(Destination.PhysicalPath, Error);
-		if (Error == std::errc::not_a_directory) Error.clear(); // The live asset may outlast a temporarily invalid save directory.
-		if (Error) return Reject("The destination file could not be inspected: " + Error.message());
+		const bool Exists = Destination.bPackageFileExists;
 		DPackage* Current = FindPackage(PackagePath.GetView());
 		if ((Current || Destination.AssetExists() || Exists) && !Overwrite) return Reject("The destination is already occupied.");
 		if (Overwrite && !Current && (Destination.AssetExists() || Exists))
@@ -245,12 +242,14 @@ namespace Durin::AssetToolsPrivate
 			return Abandon("The factory did not produce the requested registered asset.");
 		if (FindPackage(PackagePath.GetView()) != Current || (Current && Current->IsDirty() != bWasDirty))
 			return Abandon("The destination changed while the factory was executing.");
-		if (!Overwrite)
+		if (!Current)
 		{
-			Error.clear();
-			const bool Occupied = std::filesystem::exists(Destination.PhysicalPath, Error);
-			if (Error == std::errc::not_a_directory) Error.clear();
-			if (Occupied || Error) return Abandon("The destination file changed while the factory was executing.");
+			const auto Final = InspectAssetDestination(PackagePath.ToString());
+			if (auto Ready = Final.CheckNewPackage(); !Ready) return Abandon(Ready.error());
+			if (Final.PhysicalPath != Destination.PhysicalPath) return Abandon("The destination mount changed during creation.");
+			if (auto Published = PublishNewPackages(std::span{&Package, 1}); !Published)
+				return Abandon(Published.error().ToString());
+			return Asset;
 		}
 
 		PreviousOwner.Reset();
@@ -265,7 +264,7 @@ namespace Durin::AssetToolsPrivate
 			return Reject(ToString(Applied.error()));
 		}
 		Package->MarkDirty();
-		if (!Current || Current->IsNewlyCreated()) Package->MarkAsNewlyCreated();
+		if (Current->IsNewlyCreated()) Package->MarkAsNewlyCreated();
 		require(Publication.Retire());
 		return Asset;
 	}

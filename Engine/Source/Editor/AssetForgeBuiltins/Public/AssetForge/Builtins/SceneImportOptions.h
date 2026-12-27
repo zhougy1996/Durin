@@ -2,7 +2,6 @@
 #include "CoreMinimal.h"
 #include "DObject/Object.h"
 #include "AssetForge/Builtins/AssetImport.h"
-#include "AssetForgeBuiltinsAPI.h"
 #include "SceneImportOptions.gen.h"
 namespace Durin::AssetForge::Builtins
 {

@@ -96,6 +96,7 @@ namespace Durin::AssetForge::Builtins
 		std::string SuggestedName;
 		EImportedImageEncoding Encoding = EImportedImageEncoding::Png;
 		uint64 EncodedByteCount = 0;
+		uint64 PixelCount = 0;
 		std::optional<uint32> ExternalDependencyIndex;
 		FByteBuffer EmbeddedEncodedBytes;
 	};

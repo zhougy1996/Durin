@@ -19,6 +19,7 @@
 #include "DerivedDataCache/DerivedDataCache.h"
 #include "Threading/ThreadEvent.h"
 #include "Runtime/Engine/Private/Physics/PhysicsCookDerivedDataKey.h"
+#include "Asset/AssetBuildTask.h"
 #include "Runtime/Engine/Private/Asset/AssetBuildScheduler.h"
 #include "../../../../Source/Developer/DerivedDataCache/Private/DerivedDataCacheStorage.h"
 #include "Physics/PhysicsDerivedData.h"
@@ -3575,6 +3576,29 @@ TEST(FPhysicsMeshLifecycleTests, WaitingDDCFreesCpuSlotsAndPhysicsWaitResumesRen
 	EXPECT_EQ(StaticMeshBuildTestSupport::GetMeshBuildDiagnosticsForTests().EstimatedWorkingSetBytes, 0u);
 	for (auto* Mesh : Meshes) MarkObjectHierarchyAsGarbage(Mesh);
 	MarkObjectHierarchyAsGarbage(Body);
+}
+
+TEST(FAssetBuildSchedulerTests, PendingProductWaitsItsTurnAndCanBeWithdrawn)
+{
+	using namespace Durin;
+	using namespace Durin::AssetPrivate;
+	auto Scheduler = GetAssetBuildScheduler();
+	std::shared_ptr<FAssetBuildExecutionSlot> Running;
+	Scheduler->Enqueue(false, 1, [&](auto Slot) { Running = std::move(Slot); return true; });
+	ASSERT_TRUE(Running);
+	bool Dispatched = false;
+	Scheduler->Enqueue(false, 2ull << 30, [&](auto) { Dispatched = true; return true; });
+	std::atomic<bool> Ran = false;
+	{
+		FAssetBuildTask Product(1, [&] { Ran = true; });
+		EXPECT_FALSE(Product.IsRunning());
+		EXPECT_FALSE(Product.IsCompleted());
+		EXPECT_FALSE(Dispatched);
+	}
+	Running.reset();
+	Scheduler->Pump();
+	EXPECT_TRUE(Dispatched);
+	EXPECT_FALSE(Ran.load());
 }
 
 TEST(FAssetBuildSchedulerTests, MemoryPressureQueuesAndOversizedWorkRunsAlone)

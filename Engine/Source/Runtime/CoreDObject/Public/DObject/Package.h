@@ -8,6 +8,7 @@
 #include "DObject/Object.h"
 #include "DObject/ObjectKey.h"
 #include "Hash/XxHash.h"
+#include "Misc/UnifiedError.h"
 #include "DObject/ObjectPtr.h"
 #include "DObject/PackagePersistence.h"
 #include "DObject/PackageFlags.h"
@@ -132,8 +133,7 @@ namespace Durin
 		bool bFullyLoaded = true;
 		std::vector<FObjectKey> DiskExports;
 		FXxHash128 DiskImageDigest{};
-		auto ReservePreparedPackageRegistration() -> bool;
-		auto ReleasePreparedPackageRegistration() noexcept -> void;
+		friend COREDOBJECT_API auto PublishNewPackages(std::span<DPackage* const> Packages) -> std::expected<void, UnifiedError::FError>;
 		auto CommitPreparedPackageRegistration(DPackage* Previous) noexcept -> void;
 		friend class FObjectGraphReplacement;
 		// Mounted package identity; invalid only for compiled-in metadata packages.
@@ -165,6 +165,14 @@ namespace Durin
 	};
 
 	COREDOBJECT_API auto CreatePreparedPackage(const FPackagePath& Path) -> DPackage*;
+	namespace PackagePublicationErrors
+	{
+		inline constexpr UnifiedError::FErrorId InvalidCandidate{"PackagePublication", "InvalidCandidate"};
+		inline constexpr UnifiedError::FErrorId Occupied{"PackagePublication", "Occupied"};
+	}
+	// Publish caller-owned prepared packages together, dirty and newly created.
+	// A rejected set remains private and owned by the caller.
+	[[nodiscard]] COREDOBJECT_API auto PublishNewPackages(std::span<DPackage* const> Packages) -> std::expected<void, UnifiedError::FError>;
 	// Returns the live asset package or creates it if its name is available.
 	COREDOBJECT_API auto CreatePackage(const FPackagePath& Path, EPackageFlags Flags = EPackageFlags::None) -> DPackage*;
 	COREDOBJECT_API auto FindPackage(std::string_view PackagePath) -> DPackage*;

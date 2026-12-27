@@ -103,7 +103,7 @@ namespace Durin::AssetForge::Builtins::Private
 				TexturePath, "Material image encoding is unsupported.");
 		}
 		std::string ImageError;
-		if (!ValidateImageBytes(Imported.Encoding, EncodedBytes, ImageError))
+		if (!ValidateImageBytes(Imported.Encoding, EncodedBytes, Imported.PixelCount, ImageError))
 		{
 			return FailImport(Context, ESceneImportDiagnosticCategory::InvalidValue,
 				TexturePath, ImageError);

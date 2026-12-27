@@ -72,6 +72,7 @@ namespace Durin::AssetForge::Builtins::Private
 	auto ValidateImageBytes(
 		EImportedImageEncoding Encoding,
 		FByteView Bytes,
+		uint64& PixelCount,
 		std::string& OutError) -> bool;
 	auto MakeUniqueName(
 		std::string Name,

@@ -18,6 +18,7 @@ namespace Durin
 		DURINED_API auto CancelAndDrain(uint64 Adapter = 0) -> void;
 	private:
 		friend class FImportResult;
+		friend class IAssetImportOperation;
 		struct FActiveImport
 		{
 			uint64 Adapter;

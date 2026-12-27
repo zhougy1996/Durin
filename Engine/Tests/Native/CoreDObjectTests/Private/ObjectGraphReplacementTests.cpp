@@ -290,63 +290,62 @@ TEST_F(FObjectGraphReplacementTests, DiffChecksReferenceLayoutAndLoadChecksTheIn
 	EXPECT_THROW(LoadSerializedObject(*Old, Corrupt), std::runtime_error);
 }
 
-TEST_F(FObjectGraphReplacementTests, NewAndReplacementGraphsBecomeLiveTogether)
+TEST_F(FObjectGraphReplacementTests, FreshPublicationDoesNotWaitForUnrelatedRetirement)
+{
+	ASSERT_TRUE(Prepare());
+	ASSERT_TRUE(Operation->TryCommit());
+	FPackagePath A, B;
+	ASSERT_TRUE(FPackagePath::TryCreate("/ReplacementTests/First", A));
+	ASSERT_TRUE(FPackagePath::TryCreate("/ReplacementTests/Second", B));
+	auto* First = CreatePreparedPackage(A);
+	auto* Second = CreatePreparedPackage(B);
+	ASSERT_TRUE(First && Second);
+	const auto PrivateName = First->GetFName();
+	auto* Asset = NewObject<DReplacementOwner>(First, "Asset", EObjectFlags::Public);
+	Asset->Reference = NewObject<DReplacementOwner>(Second, "Asset", EObjectFlags::Public);
+	std::vector<DPackage*> Selection{First, Second};
+	std::vector<FPackagePath> Paths;
+	const auto Handle = OnAssetPackagesChanged().AddLambda([&](const FPackagePath* Changed) {
+		ASSERT_NE(Changed, nullptr);
+		Selection.clear();
+		Paths.push_back(*Changed);
+		EXPECT_EQ(FindPackage(A.GetView()), First);
+		EXPECT_EQ(FindPackage(B.GetView()), Second);
+		EXPECT_TRUE(First->IsNewlyCreated() && First->IsDirty());
+		EXPECT_TRUE(Second->IsNewlyCreated() && Second->IsDirty());
+	});
+	const auto Published = PublishNewPackages(Selection);
+	OnAssetPackagesChanged().Remove(Handle);
+	EXPECT_TRUE(Published);
+	EXPECT_EQ(Paths, (std::vector{A, B}));
+	EXPECT_EQ(GDObjectArray.FindObjectWithOuter(nullptr, PrivateName, EObjectQueryScope::IncludeUnpublished), nullptr);
+	EXPECT_EQ(GDObjectArray.FindObjectWithOuter(nullptr, FName(A.GetView())), First);
+	EXPECT_EQ(Owner->Reference.Get(), New);
+	EXPECT_TRUE(Operation->Retire());
+	MarkObjectHierarchyAsGarbage(First);
+	MarkObjectHierarchyAsGarbage(Second);
+}
+
+TEST_F(FObjectGraphReplacementTests, RejectedFreshBatchReleasesEarlierPaths)
 {
 	FPackagePath AddedPath;
 	ASSERT_TRUE(FPackagePath::TryCreate("/ReplacementTests/Added", AddedPath));
 	auto* Added = CreatePreparedPackage(AddedPath);
 	ASSERT_TRUE(Added);
-	auto* AddedAsset = NewObject<DReplacementOwner>(Added, "Asset", EObjectFlags::Public);
-	AddedAsset->Reference = New;
-	const auto HasAsset = [](EObjectQueryScope Scope, DObject* Asset) {
-		return std::ranges::contains(GDObjectArray.GetObjectsOfClass(DReplacementOwner::StaticClass(), Scope), Asset);
-	};
-	EXPECT_FALSE(HasAsset(EObjectQueryScope::LiveOnly, AddedAsset));
-	EXPECT_TRUE(HasAsset(EObjectQueryScope::IncludeUnpublished, AddedAsset));
-	const FObjectReplacementPackagePair Pairs[]{Pair, {nullptr, Added}};
-	const FName PublicName = Current->GetFName();
-	const FName PreparedName = Prepared->GetFName();
-	const FName AddedName = Added->GetFName();
-	EXPECT_EQ(GDObjectArray.FindObjectWithOuter(nullptr, PublicName), Current);
-	EXPECT_EQ(GDObjectArray.FindObjectWithOuter(nullptr, PreparedName), nullptr);
-	EXPECT_EQ(GDObjectArray.FindObjectWithOuter(nullptr, PreparedName, EObjectQueryScope::IncludeUnpublished), Prepared);
-	const auto PreparedResult = Operation->Prepare(Pairs);
-	ASSERT_TRUE(PreparedResult) << ToString(PreparedResult.error());
-	EXPECT_EQ(FindPackage(AddedPath.GetView()), nullptr);
-	EXPECT_EQ(CreatePackage(AddedPath), nullptr);
-	EXPECT_EQ(FindPackage(Path.GetView()), Current);
-	EXPECT_EQ(FindPackage(AddedPath.GetView()), nullptr);
-	EXPECT_EQ(Owner->Reference.Get(), Old);
-	ASSERT_TRUE(Operation->TryCommit());
-	EXPECT_EQ(GDObjectArray.FindObjectWithOuter(nullptr, PublicName), Prepared);
-	EXPECT_EQ(GDObjectArray.FindObjectWithOuter(nullptr, PreparedName), nullptr);
-	EXPECT_EQ(GDObjectArray.FindObjectWithOuter(nullptr, AddedName, EObjectQueryScope::IncludeUnpublished), nullptr);
-	EXPECT_EQ(GDObjectArray.FindObjectWithOuter(nullptr, FName(AddedPath.GetView())), Added);
-	EXPECT_EQ(FindPackage(Path.GetView()), Prepared);
-	EXPECT_EQ(FindPackage(AddedPath.GetView()), Added);
-	EXPECT_EQ(Owner->Reference.Get(), New);
-	EXPECT_FALSE(Added->IsGraphPrivate());
-	EXPECT_TRUE(HasAsset(EObjectQueryScope::LiveOnly, AddedAsset));
-	EXPECT_FALSE(HasAsset(EObjectQueryScope::IncludeTemplates, Old));
-	EXPECT_TRUE(HasAsset(EObjectQueryScope::LiveOnly, New));
-	ASSERT_TRUE(Operation->Retire());
-	MarkObjectHierarchyAsGarbage(Added);
-}
-
-TEST_F(FObjectGraphReplacementTests, AbortingNewPackageReleasesInvisiblePathReservation)
-{
-	FPackagePath AddedPath;
-	ASSERT_TRUE(FPackagePath::TryCreate("/ReplacementTests/AbortAdded", AddedPath));
-	auto* Added = CreatePreparedPackage(AddedPath);
-	ASSERT_TRUE(Added);
 	NewObject<DReplacementOwner>(Added, "Asset", EObjectFlags::Public);
-	const FObjectReplacementPackagePair AddedPair{nullptr, Added};
-	ASSERT_TRUE(Operation->Prepare(std::span(&AddedPair, 1)));
-	EXPECT_EQ(CreatePackage(AddedPath), nullptr);
-	Operation->Abort();
-	auto* Retry = CreatePackage(AddedPath);
-	ASSERT_NE(Retry, nullptr);
-	MarkObjectHierarchyAsGarbage(Retry);
+	const auto Result = PublishNewPackages(std::array{Added, Prepared});
+	ASSERT_FALSE(Result);
+	EXPECT_TRUE(Result.error().Is(PackagePublicationErrors::Occupied));
+	EXPECT_EQ(FindPackage(AddedPath.GetView()), nullptr);
+	EXPECT_EQ(FindPackage(Path.GetView()), Current);
+	EXPECT_FALSE(PublishNewPackages(std::array{Added, Added}));
+	EXPECT_FALSE(PublishNewPackages(std::array{Added, Current}));
+	const FObjectReplacementPackagePair Invalid{nullptr, Added};
+	EXPECT_FALSE(Operation->Prepare(std::span{&Invalid, 1}));
+	EXPECT_TRUE(Added->IsGraphPrivate());
+	EXPECT_TRUE(PublishNewPackages(std::array{Added}));
+	EXPECT_EQ(FindPackage(AddedPath.GetView()), Added);
+	MarkObjectHierarchyAsGarbage(Added);
 }
 
 TEST_F(FObjectGraphReplacementTests, IsolatesCandidateAndAtomicallyRebindsReferences)

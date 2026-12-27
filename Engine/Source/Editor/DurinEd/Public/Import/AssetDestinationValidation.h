@@ -37,6 +37,7 @@ namespace Durin
 		FPackagePath AssetPath;
 		const FMountPoint* Mount = nullptr;
 		std::filesystem::path PhysicalPath;
+		bool bPackageFileExists = false;
 		bool bAssetPathValid = false;
 		bool bMountedDestination = false;
 		bool bContentWritable = false;
@@ -51,6 +52,8 @@ namespace Durin
 		EMountPathError MountCause = EMountPathError::None;
 		std::optional<FObjectPathError> PathCause;
 
+		// Fresh creation must also reject files not yet indexed by the catalog.
+		DURINED_API auto CheckNewPackage() const -> std::expected<void, std::string>;
 		auto AssetExists() const -> bool
 		{
 			return bRegistryAssetExists || bResidentPackageExists;

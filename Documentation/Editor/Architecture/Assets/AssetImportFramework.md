@@ -416,10 +416,10 @@ Refresh the preview to pick up source edits. Publication rechecks destination oc
 `UseExisting` accepts edits to the selected material while its mapped path still resolves to the same object. Existing standalone ownership,
 compilation and ordinary package save boundaries remain in force.
 
-Output summaries report `Unexecuted`, `Imported`, `Preserved` or `Failed` state in
-addition to disposition. `ImportedPackages` identifies newly applied live packages;
-preserved/material-mapped assets are excluded. Import applies the complete validated
-peer graph before optional saving. Saving does not change output import states.
+Preview rows start `Unexecuted`. A finished run distinguishes `Imported`,
+`Preserved`, `Failed`, `Blocked` by a failed prerequisite and `Skipped` work.
+Preview and final rows keep plan order. A failed run can have usable imported
+packages. Save outcomes are separate from import states.
 
 Both preview configuration and task scene dispatch default to split outputs.
 Combined imports explicitly pass `FAssetImportOptions` with
@@ -431,12 +431,26 @@ output identity. Scene configuration lives in `AssetImport.h`. DurinEd owns the 
 Sources with skins or animation channels fail before staging outputs.
 The scene importer follows these steps.
 
-- decodes FBX or glTF/GLB directly from the source location and resolves its dependencies;
-- preflights every destination collision;
-- resolves texture bindings and mesh slots to plan rows after unused textures are removed;
-- creates, binds and validates each candidate in one pass through textures, materials and instances, then static meshes;
-- publishes the validated graph and marks imported packages Dirty;
-- optionally submits ordinary packages in dependency order through `FAssetSaveBatch`, retaining all imported objects on save failure.
+- Decode FBX or glTF/GLB directly from the source location and resolve dependencies.
+- Preflight every destination and resolve texture bindings and mesh slots to
+  plan rows after unused textures are removed.
+- Claim new paths among active DurinEd imports and enqueue ready builds
+  under the shared asset execution budget.
+- Register each validated output when its own dependencies are usable.
+- After successful production, optionally submit dirty packages through
+  `FAssetSaveBatch`. The batch saves current package contents.
+  Save failures leave live objects available for ordinary retry.
+
+**Partial scene results.** Failure or cancellation leaves published assets
+available through `FImportResult::GetImportedObjects` and their paths in
+`ImportedPackages`. A failed dependency blocks its consumers. Independent
+branches can finish unless canceled. Production failure skips the automatic
+save batch and level placement. Users can save published packages normally.
+
+Preparing again starts a fresh import. The importer checks every new output
+path for collisions, including paths occupied by earlier successes. Explicit
+existing-material mappings remain available. No result authorizes continuing
+a previous import or replacing its assets.
 
 Scene material policy is explicit. `FSceneMaterialImportOptions` defaults to
 CreateMaterials: the importer publishes editable `DMaterial` graphs under the
@@ -497,19 +511,10 @@ checks determine availability. Imported materials and material instances own a
 field. The subobject stores the source and output identities. Saved assets remain
 editable without the original source files.
 
-Base-material parameter schemas contain native texture references in addition
-to reflected graph defaults. Scene publication and package reload include
-`MakeMaterialReferenceReplacementParticipant` to prepare, validate, and commit
-those references together. Failed publication does not modify existing assets;
-package reload refreshes affected material render bindings before retirement.
-
-Scene constructs private candidate packages from CoreDObject package/object
-primitives. It does not call single-object `IAssetTools`: doing so would assign
-independent acceptance semantics before the complete dependency-ordered peer
-set is bound, validated, and ready for graph application. Static-mesh and
-texture preparation still reuse their family build adapters below that
-publication boundary. Engine exposes no generic `CreateAsset` materialization
-seam.
+Package reload uses `MakeMaterialReferenceReplacementParticipant` for native
+texture references and refreshes affected render bindings before retirement.
+Scene creation uses private CoreDObject candidates and `PublishNewPackages`
+with no replacement participant. Texture and mesh builds reuse family adapters.
 
 The completed `FAssetImportReport` exposes diagnostics and output summaries.
 `ImportedPackages` follows publication and save submission order. Independent writes may finish out of order. Output summaries alone

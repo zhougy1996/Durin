@@ -320,11 +320,10 @@ through package notifications. A listener can save a different package.
 After finalization Engine publishes the captured metadata with the verified
 file stamp, including when backup cleanup fails.
 
-Scene import applies its validated peer graph to live memory and marks the new
-packages Dirty before optional persistence. It submits ordinary protected tasks
+Scene import registers each validated package once its dependencies are usable and marks them Dirty before optional persistence. It submits ordinary protected tasks
 for asynchronous saves, or ordinary synchronous saves. Cancellation stops submission before the next package. The current save finishes.
 Cancellation or save failure leaves imported objects resident; the import report carries the independent
-`FAssetBatchSaveResult`. No persistence callback participates in graph application.
+`FAssetBatchSaveResult`. Registration has no persistence callback.
 
 Ordinary saves serialize hard and soft references during capture. Commit checks that
 the captured package is still live at its original identity and that the

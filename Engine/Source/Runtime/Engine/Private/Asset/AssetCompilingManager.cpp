@@ -4,6 +4,7 @@
 #include "Asset/AssetCompilationNotifications.h"
 #include "Shader/ShaderCompilingManager.h"
 #include "Asset/AssetBuildScheduler.h"
+#include "Asset/AssetBuildTask.h"
 
 #include "CoreGlobals.h"
 #include "DObject/Class.h"
@@ -49,11 +50,28 @@ namespace Durin
 			: State(std::make_shared<FAssetBuildExecutionState>()), MaximumConcurrency(InMaximumConcurrency), MemoryBudget(InMemoryBudget)
 		{ require(MaximumConcurrency > 0); }
 		auto FAssetBuildScheduler::Enqueue(bool Interactive, uint64 RequiredMemory,
-			std::function<bool(std::shared_ptr<FAssetBuildExecutionSlot>)> Launch, Tasks::FTask Prerequisite, std::function<bool()> IsReady) -> void
+			std::function<bool(std::shared_ptr<FAssetBuildExecutionSlot>)> Launch, Tasks::FTask Prerequisite, std::function<bool()> IsReady,
+			const FAssetBuildTask* Owner) -> void
 		{
 			if (GIsGameThreadIdInitialized) CheckGameThread();
-			Queue.push_back({Interactive, RequiredMemory, std::move(Launch), std::move(Prerequisite), std::move(IsReady)});
+			Queue.push_back({Interactive, RequiredMemory, std::move(Launch), std::move(Prerequisite), std::move(IsReady), Owner});
 			Pump();
+		}
+		auto FAssetBuildScheduler::CancelQueued(const FAssetBuildTask& Owner) -> void
+		{
+			std::erase_if(Queue, [&](const auto& Item) { return Item.Owner == &Owner; });
+		}
+		auto FAssetBuildScheduler::TryAcquire(uint64 RequiredMemory) -> std::shared_ptr<FAssetBuildExecutionSlot>
+		{
+			if (GIsGameThreadIdInitialized) CheckGameThread();
+			{
+				std::lock_guard Lock(State->Mutex);
+				if (State->ActiveCount >= MaximumConcurrency) return {};
+				// One oversized job can run alone.
+				if (State->ActiveCount && (State->ScheduledMemory >= MemoryBudget
+					|| RequiredMemory > MemoryBudget - State->ScheduledMemory)) return {};
+			}
+			return std::shared_ptr<FAssetBuildExecutionSlot>(new FAssetBuildExecutionSlot(State, RequiredMemory));
 		}
 		auto FAssetBuildScheduler::Pump() -> void
 		{
@@ -75,18 +93,11 @@ namespace Durin
 				auto Interactive = std::ranges::find_if(Queue, [&](const auto& Item) { return Item.Interactive && Ready(Item); });
 				if (Background == Queue.end() && Interactive == Queue.end()) break;
 				auto Selected = Interactive != Queue.end() && (Background == Queue.end() || InteractiveBurst < 4) ? Interactive : Background;
-				{
-					std::lock_guard Lock(State->Mutex);
-					if (State->ActiveCount >= MaximumConcurrency) break;
-					// Like UE, run one oversized request alone to avoid starvation.
-					if (State->ActiveCount && (State->ScheduledMemory >= MemoryBudget
-						|| Selected->RequiredMemory > MemoryBudget - State->ScheduledMemory)) break;
-				}
-				const uint64 RequiredMemory = Selected->RequiredMemory;
+				auto Slot = TryAcquire(Selected->RequiredMemory);
+				if (!Slot) break;
 				const bool bInteractive = Selected->Interactive;
 				auto Launch = std::move(Selected->Launch);
 				Queue.erase(Selected); // Dispatch hooks may reenter the scheduler.
-				auto Slot = std::shared_ptr<FAssetBuildExecutionSlot>(new FAssetBuildExecutionSlot(State, RequiredMemory));
 				// Core destroys accepted callables on body exit or pre-entry cancellation,
 				// before publishing terminal state. The callable's capture owns the slot;
 				// retaining its task handle or nested DDC dependency does not retain CPU capacity.
@@ -387,6 +398,21 @@ namespace Durin
 		Removed.Manager->Shutdown();
 	}
 
+	FAssetBuildTask::FAssetBuildTask(uint64 RequiredMemory, std::function<void()> Work)
+	{
+		AssetPrivate::GetAssetBuildScheduler()->Enqueue(false, RequiredMemory,
+			[this, Work = std::move(Work)](auto Slot) mutable {
+				Task = Tasks::Launch("Asset.Build", [Slot = std::move(Slot), Work = std::move(Work)] { Work(); });
+				return true;
+			}, {}, {}, this);
+	}
+
+	FAssetBuildTask::~FAssetBuildTask()
+	{
+		if (Task.IsValid()) Task.Wait();
+		else AssetPrivate::GetAssetBuildScheduler()->CancelQueued(*this);
+	}
+
 	auto FAssetCompilingManager::ProcessAsyncTasks(bool bLimitExecutionTime) -> void
 	{
 		FAssetCompileProcessParams Params;
@@ -397,6 +423,7 @@ namespace Durin
 	auto FAssetCompilingManager::ProcessAsyncTasks(const FAssetCompileProcessParams& Params) -> void
 	{
 		if (!IsSupportedThread()) return;
+		AssetPrivate::GetAssetBuildScheduler()->Pump();
 		auto Entries = MakeSnapshot();
 		if (Entries.empty()) return;
 		// Rotate the first compiler so a shared soft deadline cannot starve peers.

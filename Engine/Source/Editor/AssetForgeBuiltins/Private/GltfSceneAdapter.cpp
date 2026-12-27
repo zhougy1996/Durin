@@ -540,7 +540,7 @@ namespace Durin::AssetForge::Builtins::Private
 				OwnedBytes.assign(EncodedBytes.begin(), EncodedBytes.end());
 			}
 			std::string ImageError;
-			if (!ValidateImageBytes(Imported.Encoding, EncodedBytes, ImageError))
+			if (!ValidateImageBytes(Imported.Encoding, EncodedBytes, Imported.PixelCount, ImageError))
 			{
 				return FailImport(Context, ESceneImportDiagnosticCategory::InvalidValue,
 					Imported.StableIdentity, ImageError);

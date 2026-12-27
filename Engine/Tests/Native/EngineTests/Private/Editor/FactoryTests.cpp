@@ -2420,7 +2420,7 @@ TEST(DAssetImportTaskTests, EditorTickSkipsAPeerTaskRetiredByAnImportCallback)
 		~FOperation() override { --Live; }
 		int& Live;
 		std::function<void()> Callback;
-		auto Advance(FAssetImportProgress& Progress, const std::atomic<bool>& bCanceled, bool) -> std::optional<FCompletion> override
+		auto Advance(FAssetImportProgress& Progress, const std::atomic<bool>& bCanceled) -> std::optional<FCompletion> override
 		{
 			++Progress.Completed;
 			if (Progress.Completed == 2 && Callback) Callback();
@@ -2496,7 +2496,7 @@ namespace
 	class FTwoTickImportOperation final : public IAssetImportOperation
 	{
 	public:
-		auto Advance(FAssetImportProgress& Progress, const std::atomic<bool>& bCanceled, bool) -> std::optional<FCompletion> override
+		auto Advance(FAssetImportProgress& Progress, const std::atomic<bool>& bCanceled) -> std::optional<FCompletion> override
 		{
 			if (++Progress.Completed < 2 && !bCanceled) return std::nullopt;
 			return FCompletion{{.bSucceeded = !bCanceled}, {}};

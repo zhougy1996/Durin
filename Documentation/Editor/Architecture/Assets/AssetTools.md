@@ -42,7 +42,8 @@ bOverwriteExisting)` takes an asset name and logical destination directory.
 New assets and standalone file imports share the import manager's
 `CreateWithFactory` path. It checks the destination, constructs Public,
 Standalone, Transactional assets in a prepared package, validates the factory
-product and publishes the graph before returning it Dirty. An explicit
+product and returns a Dirty asset. With no existing package, it rechecks the
+mount and package files and calls `PublishNewPackages` even if overwrite is allowed. An explicit
 factory can supply the asset class. `FactoryCreateNew` receives the caller's
 `FName` calling context.
 

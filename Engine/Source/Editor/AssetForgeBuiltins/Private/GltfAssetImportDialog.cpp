@@ -51,7 +51,7 @@ namespace Durin
 			ImGui::SeparatorText(Result ? "Import completed" : "Import stopped");
 			ImGui::TextWrapped("%s", Result.Message.c_str());
 			for (const auto& Diagnostic : Result.Diagnostics) ImGui::TextWrapped("%s", Diagnostic.Message.c_str());
-			constexpr const char* States[] = {"Unexecuted", "Imported", "Preserved", "Failed"};
+			constexpr const char* States[] = {"Unexecuted", "Imported", "Preserved", "Failed", "Blocked", "Skipped"};
 			for (const auto& Output : Result.Outputs)
 			{
 				ImGui::TextWrapped("%s: %s", States[static_cast<size_t>(Output.State)], Output.AssetPath.ToString().c_str());

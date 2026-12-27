@@ -8,7 +8,6 @@
 #include "DObject/ObjectLifecycle.h"
 #include "DObject/StrongObjectPtr.h"
 #include "DObject/Class.h"
-#include "DObject/ObjectGraphReplacement.h"
 #include "AssetRegistry/PackageHeader.h"
 #include "AssetRegistry/PackageTypes.h"
 #include "AssetRegistry/Publication.h"
@@ -495,7 +494,7 @@ namespace
 		EXPECT_TRUE(FindAssetExact(Export));
 	}
 
-	TEST(FAssetMetadataQueryTests, PrivateCandidatesAppearOnlyAfterGraphApplication)
+	TEST(FAssetMetadataQueryTests, PrivateCandidatesAppearOnlyAfterRegistration)
 	{
 		Testing::FScopedMountRegistryFixture Mounts;
 		Testing::RegisterMountPointForTests("/QueryPrivate/", "QueryPrivate/");
@@ -508,14 +507,9 @@ namespace
 		ASSERT_TRUE(FTopLevelAssetPath::TryCreate(Path, "Asset", AssetPath));
 		FQueryEvents Events;
 		EXPECT_FALSE(FindAssetExact(AssetPath));
-		FObjectGraphReplacement Replacement;
-		const FObjectReplacementPackagePair Pair{nullptr, Package.Get()};
-		ASSERT_TRUE(Replacement.Prepare(std::span(&Pair, 1)));
-		EXPECT_FALSE(FindAssetExact(AssetPath));
-		ASSERT_TRUE(Replacement.TryCommit());
+		ASSERT_TRUE(PublishNewPackages(std::array{Package.Get()}));
 		EXPECT_TRUE(FindAssetExact(AssetPath));
 		EXPECT_FALSE(Events.Take().Changes.empty());
-		ASSERT_TRUE(Replacement.Retire());
 		MarkObjectHierarchyAsGarbage(Package.Get());
 	}
 }

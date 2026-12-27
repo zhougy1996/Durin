@@ -44,7 +44,6 @@ namespace Durin::LevelEditor
 			const auto& Result = Status->GetReport();
 			if (Import.Execution && bIntoLevel && Result && !Status->IsCanceled())
 				FLevelEditorCommands::PlaceSceneInstances(Context, TargetLevel, Instances, Result);
-			Instances.clear();
 			if (!Result.ImportedPackages.empty()) Callbacks.NotifyImportedDirectory(DestinationDirectory.GetPath());
 			if (!Result && (!bCloseWhenFinished || !Result.ImportedPackages.empty()))
 				Callbacks.Report(Result.ImportedPackages.empty() ? Result.Message
@@ -55,7 +54,6 @@ namespace Durin::LevelEditor
 				ImGui::EndPopup();
 				return;
 			}
-
 		}
 		if (Status && !bCompleted && Status->GetProgress().Phase != EAssetImportPhase::Ready)
 		{
@@ -169,7 +167,7 @@ namespace Durin::LevelEditor
 		Import.DrawMaterials(DestinationValidation.DirectoryPath,
 			bAllowAssetMutation && DestinationValidation && bSupportedSource && bImportSettingsValid && bScaleValid,
 			/*bAllowExisting=*/false, Callbacks);
-		if ((Import.Execution || (Import.Session && Import.Session->IsDone())) && ImGui::Button("Retry preparation"))
+		if ((Import.Execution || (Import.Session && Import.Session->IsDone())) && ImGui::Button("Prepare again"))
 			Import.ResetSession();
 		if (DestinationValidation.bDirectoryPathValid
 			&& DestinationValidation.bMountedDestination && bSupportedSource)

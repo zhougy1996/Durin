@@ -46,7 +46,7 @@ namespace Durin
 	};
 
 	enum class EImportOutputDisposition : uint8 { Create, Update, Preserve, Conflict };
-	enum class EImportOutputState : uint8 { Unexecuted, Imported, Preserved, Failed };
+	enum class EImportOutputState : uint8 { Unexecuted, Imported, Preserved, Failed, Blocked, Skipped };
 
 	// Describes one planned asset produced by asset import.
 	struct FImportOutputSummary

@@ -1,4 +1,6 @@
 #include "AssetImportTask.h"
+#include "Asset/AssetCompilingManager.h"
+#include "Tasks/TaskScheduler.h"
 #include "Factories/Factory.h"
 #include "DObject/ObjectLifecycle.h"
 #include "Misc/FeedbackContext.h"
@@ -92,6 +94,19 @@ namespace Durin
 		Task.bRunning = true;
 		return &Task.ActiveInputs;
 	}
+	auto IAssetImportOperation::ClaimDestinations(std::unordered_set<FPackagePath> Paths) -> std::optional<FPackagePath>
+	{
+		for (const auto& [Id, Active] : Driver->ActiveImports)
+		{
+			const auto& Other = Active.Operation->Destinations;
+			if (Other.empty()) continue;
+			for (const auto& Path : Paths)
+				if (Other.contains(Path)) return Path;
+		}
+		Destinations = std::move(Paths);
+		return {};
+	}
+
 	auto FAssetImportTaskAccess::Attach(const TStrongObjectPtr<DAssetImportTask>& Owner,
 		std::unique_ptr<IAssetImportOperation> Operation, uint64 Adapter) -> std::shared_ptr<FImportResult>
 	{
@@ -100,6 +115,7 @@ namespace Durin
 		const auto Run = std::make_shared<FImportResult>();
 		Task.ImportResult = Run;
 		Run->Driver = this;
+		Operation->Driver = this;
 		Run->Submission = ++NextSubmission;
 		const auto Active = ActiveImports.emplace(Run->Submission, FActiveImport{Adapter, Owner, std::move(Operation)}).first;
 		const bool Wait = !Task.ActiveInputs.bAsync;
@@ -138,9 +154,15 @@ namespace Durin
 		checkf(!bBlockingWait || !Task->bAdvancing, "Cannot wait for an import from its own execution callback.");
 		if (Task->bAdvancing) return;
 		TGuardValue Advancing(Task->bAdvancing, true);
+		// The editor loop already delivers these completions once per frame.
+		if (bBlockingWait)
+		{
+			ProcessThreadUntilIdle();
+			FAssetCompilingManager::Get().ProcessAsyncTasks(true);
+		}
 		auto& Run = *Task->ImportResult;
 		if (!IsValid(Task.Get())) Run.Cancel();
-		auto Completion = Active.Operation->Advance(Run.Progress, Run.bCanceled, bBlockingWait);
+		auto Completion = Active.Operation->Advance(Run.Progress, Run.bCanceled);
 		if (!Completion) return;
 		Run.Result = std::move(Completion->Report);
 		Run.ImportedObjects = std::move(Completion->Objects);

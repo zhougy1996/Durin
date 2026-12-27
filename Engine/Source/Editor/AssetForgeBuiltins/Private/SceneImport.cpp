@@ -188,6 +188,17 @@ namespace Durin::AssetForge::Builtins
 			}
 		if (SelectedMeshes.empty() && Options.bIncludeUnusedResources)
 			for (uint32 Index = 0; Index < Document->Meshes.size(); ++Index) SelectedMeshes.push_back(Index);
+		// Estimate temporary geometry copies, including every expanded instance.
+		const auto MeshBytes = [](const auto& Resource) {
+			uint64 Bytes = 0;
+			for (const auto& Part : Resource.Primitives)
+				Bytes += Part.GetVertexInstanceCount() * 256ull + Part.Indices.size() * 16ull;
+			return Bytes;
+		};
+		const auto TextureBytes = [](const FImportedImage& Image) {
+			return Image.EncodedByteCount + Image.PixelCount * 16;
+		};
+		uint64 CombinedBytes = 0;
 		const bool bCombined = Options.MeshMode == EAssetImportMeshMode::Combined;
 		std::unordered_set<uint32> CombinedMaterials;
 		if (SelectedMeshes.empty() || bCombined)
@@ -195,18 +206,21 @@ namespace Durin::AssetForge::Builtins
 			auto Nodes = Private::CollectSceneNodes(*Document, Scenes);
 			if (CheckCanceled()) return false;
 			if (!Nodes) { OutError = std::move(Nodes.error()); return false; }
-			std::vector<bool> Reachable(Document->Meshes.size());
+			std::vector<uint32> InstanceCounts(Document->Meshes.size());
 			for (const auto Index : *Nodes)
-				for (const auto Mesh : Document->Nodes[Index].MeshIndices) Reachable[Mesh] = true;
+				for (const auto Mesh : Document->Nodes[Index].MeshIndices) ++InstanceCounts[Mesh];
 			if (SelectedMeshes.empty())
-				for (uint32 Mesh = 0; Mesh < Reachable.size(); ++Mesh)
-					if (Reachable[Mesh]) SelectedMeshes.push_back(Mesh);
+				for (uint32 Mesh = 0; Mesh < InstanceCounts.size(); ++Mesh)
+					if (InstanceCounts[Mesh]) SelectedMeshes.push_back(Mesh);
 			if (bCombined)
 			{
 				for (const auto Mesh : SelectedMeshes)
-					if (Reachable[Mesh])
-						for (const auto& Primitive : Document->Meshes[Mesh].Primitives)
-							CombinedMaterials.insert(Primitive.SourceMaterialIndex);
+				{
+					if (!InstanceCounts[Mesh]) continue;
+					CombinedBytes += MeshBytes(Document->Meshes[Mesh]) * InstanceCounts[Mesh];
+					for (const auto& Primitive : Document->Meshes[Mesh].Primitives)
+						CombinedMaterials.insert(Primitive.SourceMaterialIndex);
+				}
 				if (CombinedMaterials.empty()) { OutError = "Selected scenes contain no selected mesh instances."; return false; }
 			}
 		}
@@ -227,12 +241,12 @@ namespace Durin::AssetForge::Builtins
 		{
 			const auto MeshIndex = SelectedMeshes[Index];
 			const auto& Resource = Document->Meshes[MeshIndex];
+			std::unordered_set<uint32> LocalMaterials;
+			const auto& Used = bCombined ? CombinedMaterials : LocalMaterials;
 			if (Options.bCreateMaterials)
 			{
-				std::unordered_set<uint32> LocalMaterials;
 				if (!bCombined)
 					for (const auto& Primitive : Resource.Primitives) LocalMaterials.insert(Primitive.SourceMaterialIndex);
-				const auto& Used = bCombined ? CombinedMaterials : LocalMaterials;
 				for (uint32 I = 0; I < Document->Materials.size(); ++I)
 					if (Used.contains(Document->Materials[I].SourceMaterialIndex) && UsedMaterialIndices.insert(I).second)
 						MaterialIndices.push_back(I);
@@ -248,7 +262,8 @@ namespace Durin::AssetForge::Builtins
 				.Summary = {.StableIdentity = Identity, .Role = "StaticMesh", .AssetPath = std::move(MeshPath),
 					.AssetClassName = "Durin::DStaticMesh"},
 				.Kind = ESceneOutputKind::StaticMesh,
-				.SourceIndex = MeshIndex});
+				.SourceIndex = MeshIndex, .BuildBytes = bCombined ? CombinedBytes : MeshBytes(Resource)});
+			if (Options.bCreateMaterials) OutPlan.Outputs.back().MaterialIndices.assign(Used.begin(), Used.end());
 		}
 
 		if (!Options.bCreateMaterials)
@@ -344,7 +359,7 @@ namespace Durin::AssetForge::Builtins
 						.Summary = {.StableIdentity = TextureIdentity, .Role = "Texture2D." + Role,
 							.AssetPath = std::move(TexturePath), .AssetClassName = "Durin::DTexture2D"},
 						.Kind = ESceneOutputKind::Texture2D,
-						.SourceIndex = Binding.ImageIndex,
+						.SourceIndex = Binding.ImageIndex, .BuildBytes = TextureBytes(Image),
 						.TextureUsage = Usage,
 						.Filter = Filter, .AddressX = X, .AddressY = Y,
 						.TextureDerivation = Derivation,
@@ -420,7 +435,7 @@ namespace Durin::AssetForge::Builtins
 					.Summary = {.StableIdentity = Identity, .Role = "Texture2D.Color", .AssetPath = std::move(Path),
 						.AssetClassName = "Durin::DTexture2D"},
 					.Kind = ESceneOutputKind::Texture2D,
-					.SourceIndex = Index, .TextureUsage = ETextureUsage::Color});
+					.SourceIndex = Index, .BuildBytes = TextureBytes(Image), .TextureUsage = ETextureUsage::Color});
 			}
 
 		for (const auto& Warning : Warnings)

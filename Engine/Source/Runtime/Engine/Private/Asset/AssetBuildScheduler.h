@@ -4,6 +4,8 @@
 #include "Tasks/Task.h"
 #include "EngineAPI.h"
 
+namespace Durin { class FAssetBuildTask; }
+
 namespace Durin::AssetPrivate
 {
 	struct FAssetBuildExecutionState;
@@ -29,11 +31,13 @@ namespace Durin::AssetPrivate
 		explicit FAssetBuildScheduler(uint32 MaximumConcurrency = 2, uint64 MemoryBudget = 1024ull * 1024 * 1024);
 		// Optional readiness only observes external retirement; it must not mutate this queue.
 		auto Enqueue(bool Interactive, uint64 RequiredMemory, std::function<bool(std::shared_ptr<FAssetBuildExecutionSlot>)> Launch,
-			Tasks::FTask Prerequisite = {}, std::function<bool()> IsReady = {}) -> void;
+			Tasks::FTask Prerequisite = {}, std::function<bool()> IsReady = {}, const FAssetBuildTask* Owner = nullptr) -> void;
 		auto Pump() -> void;
+		auto CancelQueued(const FAssetBuildTask& Owner) -> void;
 		auto WaitForProgress() -> void;
 		auto GetScheduledMemory() const -> uint64;
 	private:
+		auto TryAcquire(uint64 RequiredMemory) -> std::shared_ptr<FAssetBuildExecutionSlot>;
 		struct FQueuedLaunch
 		{
 			bool Interactive;
@@ -41,6 +45,7 @@ namespace Durin::AssetPrivate
 			std::function<bool(std::shared_ptr<FAssetBuildExecutionSlot>)> Launch;
 			Tasks::FTask Prerequisite;
 			std::function<bool()> IsReady;
+			const FAssetBuildTask* Owner;
 		};
 		std::shared_ptr<FAssetBuildExecutionState> State;
 		std::deque<FQueuedLaunch> Queue;

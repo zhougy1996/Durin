@@ -232,8 +232,11 @@ from charged slots and bytes awaiting host retirement. These are accounting
 values, not heap residency. Historical P0 and P1 traces nest
 `Thumbnail.Save.Generate` inside `Thumbnail.Save.Prepare`. P2 retires both
 zones. Check draw and readback counters around saves and measure the pool
-pass separately. `Scene.Import.Publish` includes graph preparation
-and commit. `ObjectGraph.Scan` counts reference scans, excluding separate
+pass separately. P4 emits one `Scene.Import.BuildProduct` per detached product.
+Compilation and building can overlap. Compiling-phase tick totals measure host
+work observed with outstanding materials. `Scene.Import.Publish` now covers a
+single output and includes destination checks and
+`Package.PublishNew` registration. Fresh import should show zero reference scans. `ObjectGraph.Scan` counts reference scans, excluding separate
 pinning and retirement walks. Never add nested intervals to their parents.
 
 ## RenderTracing

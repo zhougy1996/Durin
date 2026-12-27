@@ -7,6 +7,8 @@
 #include "DObject/ObjectLifecycle.h"
 #include "Misc/StringHelper.h"
 #include "Misc/ITransaction.h"
+#include "Profiling/Profiling.h"
+#include "Threading/RunnableThread.h"
 
 namespace Durin
 {
@@ -177,17 +179,51 @@ namespace Durin
 		return GDObjectArray.IsObjectNameAvailable(nullptr, PreparedPublicName, Previous);
 	}
 
-	auto DPackage::ReservePreparedPackageRegistration() -> bool
+	auto PublishNewPackages(std::span<DPackage* const> Packages) -> std::expected<void, UnifiedError::FError>
 	{
-		require(bPrepared && bGraphPrivate);
-		return CanPublishRootName(nullptr) && GetPackageRegistry().emplace(RegisteredPath, this).second;
-	}
+		DURIN_PROFILE_CPU_ZONE_NAMED("Package.PublishNew");
+		if (GIsGameThreadIdInitialized) CheckGameThread();
+		if (Packages.empty()) return {};
 
-	auto DPackage::ReleasePreparedPackageRegistration() noexcept -> void
-	{
-		if (!bPrepared || !bGraphPrivate) return;
-		auto It = GetPackageRegistry().find(RegisteredPath);
-		if (It != GetPackageRegistry().end() && It->second == this) GetPackageRegistry().erase(It);
+		// The registry itself detects duplicate and case-equivalent paths.
+		// FindPackage hides private entries. No callbacks run until the whole
+		// set owns its names and all roots have switched to their public names.
+		struct FReservations
+		{
+			std::span<DPackage* const> Input;
+			size_t Count = 0;
+			~FReservations()
+			{
+				for (auto* Package : Input.first(Count))
+					GetPackageRegistry().erase(Package->GetPackagePath());
+			}
+		} Reserved{Packages};
+		for (auto* Package : Packages)
+		{
+			if (!IsValid(Package) || !Package->IsPreparedAssetPackage() || !Package->IsGraphPrivate() || !Package->IsAssetPackage())
+				return std::unexpected(UnifiedError::FError{PackagePublicationErrors::InvalidCandidate, "Expected a private prepared asset package."});
+			if (!Package->CanPublishRootName(nullptr) || !GetPackageRegistry().emplace(Package->RegisteredPath, Package).second)
+				return std::unexpected(UnifiedError::FError{PackagePublicationErrors::Occupied, "Package path occupied: " + Package->RegisteredPath});
+			++Reserved.Count;
+			for (auto* Object : GDObjectArray.GetObjectHierarchy(Package, EObjectQueryScope::IncludeUnpublished, true))
+				if (!IsValid(Object) || Object->IsTemplateObject())
+					return std::unexpected(UnifiedError::FError{PackagePublicationErrors::InvalidCandidate, "Invalid object in " + Package->RegisteredPath});
+		}
+
+		// Notifications may reenter the caller and change its selection.
+		std::vector<FPackagePath> Changed;
+		Changed.reserve(Packages.size());
+		for (auto* Package : Packages) Changed.push_back(Package->GetPackagePathIdentity());
+		for (auto* Package : Packages)
+		{
+			Package->MarkAsNewlyCreated();
+			Package->MarkDirty();
+			Package->CommitPreparedPackageRegistration(nullptr);
+		}
+		Reserved.Count = 0;
+		Private::InvalidateSoftObjectCaches();
+		for (const auto& Path : Changed) OnAssetPackagesChanged().Broadcast(&Path);
+		return {};
 	}
 
 	auto DPackage::CommitPreparedPackageRegistration(DPackage* Previous) noexcept -> void

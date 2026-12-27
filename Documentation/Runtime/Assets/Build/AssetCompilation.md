@@ -511,7 +511,11 @@ they do not fail admission due to temporary memory pressure. With no executing
 stage, one oversized estimate may run alone to prevent starvation. The constructor
 accepts concurrency and memory-policy limits. This is a scheduling heuristic, not
 a hard allocator limit or a cap on retained sources, DDC outputs or notifications.
-There is no separate mesh reservation, record quota or per-manager accounting ledger.
+Scene products enter the same background queue through `FAssetBuildTask`.
+The scheduler dispatches them in priority order as capacity becomes available.
+An owner destroying the handle withdraws queued work or joins a dispatched
+worker. The worker holds the execution slot until its callable is released.
+The import session separately bounds products awaiting application.
 
 Each request still has a checked 512 MiB construction envelope. Render estimates
 use `1 MiB + 64 * canonical bytes + 1024 * mesh count + 32768 * slot count`.

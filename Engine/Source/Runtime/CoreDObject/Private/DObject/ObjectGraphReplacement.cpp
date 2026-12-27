@@ -302,16 +302,15 @@ namespace Durin
 		for (const auto& Pair : Packages)
 		{
 			if (!IsValid(Pair.Prepared) || Pair.Current == Pair.Prepared
-				|| (Pair.Current && (!IsValid(Pair.Current) || !Pair.Current->IsAssetPackage() || Pair.Current->IsGraphPrivate()))
+				|| !IsValid(Pair.Current) || !Pair.Current->IsAssetPackage() || Pair.Current->IsGraphPrivate()
 				|| !Pair.Prepared->IsPreparedAssetPackage()
 				|| FindPackage(Pair.Prepared->GetPackagePath()) != Pair.Current
-				|| (Pair.Current && !Seen.insert(Pair.Current).second) || !Seen.insert(Pair.Prepared).second
+				|| !Seen.insert(Pair.Current).second || !Seen.insert(Pair.Prepared).second
 				|| !Paths.insert(Pair.Prepared->GetPackagePath()).second)
 				return Failure(E::InvalidGraph, R::InvalidPackagePair);
 			std::unordered_map<std::vector<FName>, DObject*, FRelativeNamesHash> Old, New;
 			for (auto* Package : {Pair.Current, Pair.Prepared})
 			{
-				if (!Package) continue;
 				const bool bCurrent = Package == Pair.Current;
 				auto& Graph = bCurrent ? Old : New;
 				for (auto* Object : GDObjectArray.GetObjectHierarchy(Package, EObjectQueryScope::IncludeUnpublished, true))
@@ -451,7 +450,6 @@ namespace Durin
 		case EObjectReplacementReason::ContainerComparison: return "Reference container cannot be compared for stale validation.";
 		case EObjectReplacementReason::NativeOwnerParticipant: return "An enumerated native owner has no replacement participant.";
 		case EObjectReplacementReason::AlreadyActive: return "A replacement is already active.";
-		case EObjectReplacementReason::PackageReservation: return "New package path is already reserved.";
 		case EObjectReplacementReason::InvalidParticipant: return "Duplicate/null participant.";
 		case EObjectReplacementReason::RootedObject: return "An explicitly rooted old object cannot be retired.";
 		case EObjectReplacementReason::StrongOwnerClaim: return "An external strong owner has no exact replacement claim.";
@@ -701,12 +699,6 @@ namespace Durin
 		Abort();
 	}
 
-	auto FObjectGraphReplacement::IsActive() -> bool
-	{
-		CheckThread();
-		return GReplacementActive;
-	}
-
 	auto FObjectGraphReplacement::GetMap() const -> const FObjectReplacementMap& { return Impl->Map; }
 	auto FObjectGraphReplacement::Prepare(std::span<const FObjectReplacementPackagePair> Packages,
 		std::span<const std::shared_ptr<IObjectReplacementParticipant>> Participants,
@@ -719,7 +711,6 @@ namespace Durin
 		GReplacementActive = true;
 		size_t PreparedParticipants = 0;
 		auto Reject = [&](std::expected<void, FObjectReplacementError> Result) {
-			for (const auto& Pair : Impl->Packages) if (!Pair.Current) Pair.Prepared->ReleasePreparedPackageRegistration();
 			while (PreparedParticipants) Impl->Participants[--PreparedParticipants]->Abort();
 			Impl->Pins.clear();
 			Impl->Participants.clear();
@@ -735,9 +726,6 @@ namespace Durin
 			std::expected<void, FObjectReplacementError> Result;
 			Impl->Budget = Budget;
 			Impl->Packages.assign(Packages.begin(), Packages.end());
-			for (const auto& Pair : Packages)
-				if (!Pair.Current && !Pair.Prepared->ReservePreparedPackageRegistration())
-					return Reject(std::unexpected(FObjectReplacementError{.Code = E::InvalidGraph, .Reason = R::PackageReservation, .ObjectPath = Pair.Prepared->GetPackagePath()}));
 			Impl->Participants.assign(Participants.begin(), Participants.end());
 			std::unordered_set<const IObjectReplacementParticipant*> Unique;
 			for (const auto& P : Impl->Participants)
@@ -756,7 +744,7 @@ namespace Durin
 			}
 			for (const auto& Pair : Packages)
 			{
-				Impl->PackageDirtyFlags.push_back(Pair.Current && Pair.Current->IsDirty());
+				Impl->PackageDirtyFlags.push_back(Pair.Current->IsDirty());
 				Impl->PackageDirtyFlags.push_back(Pair.Prepared->IsDirty());
 			}
 			for (const auto& P : Impl->Participants)
@@ -804,7 +792,7 @@ namespace Durin
 				const auto& Pair = Impl->Packages[I];
 				if (FindPackage(Pair.Prepared->GetPackagePath()) != Pair.Current
 					|| !Pair.Prepared->IsPreparedAssetPackage()
-					|| (Pair.Current && Pair.Current->IsDirty() != Impl->PackageDirtyFlags[I * 2])
+					|| Pair.Current->IsDirty() != Impl->PackageDirtyFlags[I * 2]
 					|| Pair.Prepared->IsDirty() != Impl->PackageDirtyFlags[I * 2 + 1])
 					return std::unexpected(FObjectReplacementError{.Code = E::Stale, .Reason = R::PackageChanged, .ObjectPath = Pair.Prepared->GetPackagePath()});
 			}
@@ -850,9 +838,7 @@ namespace Durin
 		Durin::Private::InvalidateSoftObjectCaches();
 		Impl->State = FImpl::EState::Committed;
 		for (const auto& Participant : Impl->Participants) Participant->PostCommit();
-		if (Impl->Packages.size() == 1 && !Impl->Packages.front().Current && Impl->Participants.empty())
-			OnAssetPackagesChanged().Broadcast(&Impl->Packages.front().Prepared->GetPackagePathIdentity());
-		else if (!Impl->Packages.empty())
+		if (!Impl->Packages.empty())
 			Private::NotifyAssetPackageChanged();
 	}
 
@@ -862,7 +848,6 @@ namespace Durin
 		if (GReplacementExecuting || Impl->State != FImpl::EState::Prepared) return;
 		FExecutionScope Execution;
 		for (auto It = Impl->Participants.rbegin(); It != Impl->Participants.rend(); ++It) (*It)->Abort();
-		for (const auto& Pair : Impl->Packages) if (!Pair.Current) Pair.Prepared->ReleasePreparedPackageRegistration();
 		for (DObject* Object : Impl->Map.GetPreparedObjects()) if (IsValid(Object)) MarkAsGarbage(Object);
 		Impl->Pins.clear();
 		Impl->State = FImpl::EState::Finished;

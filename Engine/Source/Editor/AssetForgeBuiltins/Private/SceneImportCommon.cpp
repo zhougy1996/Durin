@@ -240,6 +240,7 @@ namespace Durin::AssetForge::Builtins::Private
 	auto ValidateImageBytes(
 		EImportedImageEncoding Encoding,
 		FByteView Bytes,
+		uint64& PixelCount,
 		std::string& OutError) -> bool
 	{
 		if (Bytes.size() > MaxImportedImageEncodedBytes)
@@ -365,6 +366,7 @@ namespace Durin::AssetForge::Builtins::Private
 			OutError = "Image dimensions exceed the imported texture limits.";
 			return false;
 		}
+		PixelCount = Width * Height;
 		return true;
 	}
 

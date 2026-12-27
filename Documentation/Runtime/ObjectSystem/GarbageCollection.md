@@ -140,17 +140,22 @@ quiesce editing and resource work; these primitives do not implement an editor
 lease or asset-family admission.
 
 `GetLiveAssetPackages` enumerates the existing package registry without retaining
-packages, excluding private and garbage graphs. `GetAssetPackageRevision` changes
-when live membership, identity or eligibility changes, including garbage marking
-before physical destruction. AssetRegistry consumes this owner-thread revision to
+packages, excluding private and garbage graphs. AssetRegistry consumes owner-thread
+change notifications to
 publish value-only discovery metadata and lifecycle changes; CoreDObject has no
 AssetRegistry dependency or second package owner.
 
-A pair with null `Current` adds a new package. Prepare reserves its path without
-making it visible through `FindPackage`; ordinary creation cannot claim that
-reservation. Abort releases it. The nonthrowing commit publishes new and replaced
-packages together. Graph application has no persistence callback; higher-level
-owners request ordinary saving after the live graph is applied.
+The registry contains packages only. Active import operations coordinate
+their destinations in DurinEd. Package dirtiness records unsaved work.
+
+Every replacement pair requires a live `Current`. For new paths the caller
+retains private candidates and calls `PublishNewPackages` on the game thread.
+It validates candidate hierarchies and reserves names in the package registry.
+Rejection releases the entire prefix and leaves cleanup to the caller. Success
+marks the batch Dirty and NewlyCreated, publishes all roots and invalidates soft
+caches before notifying listeners by path. There is no old identity to remap,
+global reference scan or retirement step. Callers own dependency validation,
+destination file checks and subsequent persistence.
 
 `TryCommit` rechecks identities, package dirty flags, object membership,
 reference slots, container contents, and native participants before consuming

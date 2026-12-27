@@ -49,6 +49,7 @@ namespace Durin::AssetForge::Builtins
 		FImportOutputSummary Summary;
 		ESceneOutputKind Kind = ESceneOutputKind::StaticMesh;
 		uint32 SourceIndex = 0;
+		uint64 BuildBytes = 0;
 		FSceneMeshTransform MeshTransform;
 		ETextureUsage TextureUsage = ETextureUsage::Color;
 		ETextureFilter Filter = ETextureFilter::Default;
@@ -57,6 +58,7 @@ namespace Durin::AssetForge::Builtins
 		ESceneTextureDerivation TextureDerivation = ESceneTextureDerivation::None;
 		float TextureDerivationScale = 1.0f;
 		FVector3f TextureDerivationColorScale{1.0f};
+		std::vector<uint32> MaterialIndices;
 		std::vector<FSceneMaterialTextureBinding> TextureBindings;
 		TStrongObjectPtr<DMaterial> Parent;
 		std::string MappedName;

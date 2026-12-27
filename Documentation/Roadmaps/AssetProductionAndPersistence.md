@@ -14,7 +14,9 @@ Completed:
 The three scheduled runs missed P0 first-write throughput during variable
 host load. The [five-run comparison](../Plans/BoundedPackageSaving.md#stage-1-measurements)
 retains the slow samples. [P2 Editor Preview Scheduling](../Plans/EditorPreviewScheduling.md)
-is complete. P3 can address fresh publication.
+is complete. [P3 New Package Publication](../Plans/NewPackagePublication.md) is complete.
+Fresh registration recorded zero global reference scans. [P4 Dependency-Driven Asset Production](../Plans/DependencyDrivenAssetProduction.md)
+is complete. Partial results retain published assets. Each import starts a new request.
 The [import](../Editor/Architecture/Assets/AssetImportFramework.md),
 [editor save](../Editor/Architecture/Assets/AssetTools.md#saving-and-feedback)
 and [package persistence](../Runtime/ObjectSystem/PackagePersistence.md)
@@ -33,7 +35,7 @@ workloads independently of Bistro.
 
 One import session can report a coherent result without holding every product
 private until the slowest material finishes. A user can save a large selection,
-keep editing, cancel pending work and retry failures without reimporting assets.
+keep editing, cancel pending work and retry failed writes from live packages.
 An asset becomes visible only when its required references are usable. A
 successful import, a committed file and a completed level placement are
 separate facts.
@@ -80,16 +82,16 @@ and translation can proceed independently after their stated prerequisites.
   readiness from durable asset data. Exit when cold bulk saves can finish without
   waiting for individual GPU readbacks, custom thumbnails survive reload, and
   missing or stale previews regenerate without dirtying authored content.
-- [ ] P3: **New Package Publication**. Requires P0. Separate fresh registration
+- [x] P3: **New Package Publication**. Requires P0. Separate fresh registration
   from replacement. Exit when disjoint creations avoid whole-object scans,
   competing destinations cannot overwrite each other, and failed admission
   leaves no leaked identities or private references. Verify reload and real
   replacement independently. Keep session-wide acceptance until P4.
-- [ ] P4: **Dependency-Driven Asset Production**. Requires P1 and P3. Replace
+- [x] P4: **Dependency-Driven Asset Production**. Requires P1 and P3. Replace
   scene-wide build and compile barriers with dependency-ready work under memory
   and game-thread budgets. Exit when an unrelated branch can complete during
-  a stalled compile, failed dependencies block their consumers, and interrupted
-  sessions can safely resume or report conflicts under the recovery rules below.
+  a stalled compile, failed dependencies block their consumers, and partial
+  results expose published objects even after failure or cancellation.
 - [ ] P5: **Scene Geometry Identity**. Requires P0. Preserve geometry, sections,
   instances, transforms and authored material slots through translation. Exit
   when a shared multi-material mesh round-trips as one resource with multiple
@@ -103,16 +105,16 @@ and translation can proceed independently after their stated prerequisites.
   and shader behavior in the [Material System roadmap](MaterialSystem.md).
 - [ ] P7: **Asset Workflow Qualification**. Requires P2, P4, P5 and P6.
   Compare against P0 on the same workloads and exercise import, save, reopen,
-  cancellation and recovery together. Exit when the correctness gates hold,
+  cancellation and save retry together. Exit when the correctness gates hold,
   measured results meet the budgets selected from P0, superseded paths are
   gone and the owning reference documents describe the shipped behavior.
 
-## Publication and recovery rules
+## Publication and partial results
 
 Separate destination ownership, live visibility, disk commit and session
-completion. Validate shared inputs and reserve conflicting output identities
-before exposing the first group. Reservations protect names without pinning
-the object universe. Revalidate mapped assets and destinations when consumed.
+completion. Validate shared inputs and coordinate new paths across active
+imports before exposing the first group. Check actual occupancy again at
+publication. Revalidate mapped assets when consumed.
 An overlapping import must never silently adopt another session's products.
 
 Publish the smallest group that must become visible together, including hard
@@ -127,13 +129,11 @@ blocked or skipped output. Keep successful independent groups. Place actors
 only for an accepted placement set in one editor undo operation. Undo must
 leave independently published assets intact.
 
-**P4 entry gate for partial publication.** First demonstrate recovery after
-failure between two groups. Retain enough session identity to distinguish
-owned successes, changed inputs, user edits and foreign occupants. Retry
-missing work only when identity and dependencies still match. Otherwise
-report the conflict and preserve edits. After restart, fail closed if ownership
-cannot be proved. A failed save retries from the live package while available.
-No automatic overwrite, destructive cleanup or general reimport is implied.
+**Partial results are final.** Keep published objects and report their paths
+even if production fails or stops. The user can save those packages normally.
+A subsequent import checks all requested destinations as a new submission.
+A previous result grants no right to adopt or overwrite an occupied path.
+Retry failed writes from the current live packages through ordinary saving.
 
 ## Contracts and tests to retire
 
@@ -143,9 +143,9 @@ Avoid compatibility switches that reproduce old scheduling for tests.
 
 | Existing evidence | Decision and replacement coverage |
 | --- | --- |
-| `PreparationVisitsEachOutputOnceInPublicationOrder` | Remove one-output-per-tick and traversal order assertions. Check stable preview identities, monotonic progress, dependency readiness and exactly one terminal outcome per output. |
-| `ScenePublishesMoreThanDefaultReplacementPackageBudget`, `WaitingImportCanCancelOrResumeAfterPeerRetires` | Keep large-output coverage. Drop the replacement threshold and artificial global retirement wait from fresh creation. Test bounded work, disjoint progress and cancellation under real contention. |
-| `ConcurrentImportsOfTheSameOutputsCommitOneWholeGraph` | Retain exclusive destination ownership and collision diagnostics. Remove the prescribed winner and the requirement to commit unrelated assets in one graph. Preserve zero publication for invalid shared input. |
+| Scene progress | P4 checks preview identity and monotonic counts in `PreparedOutputsKeepPreviewIdentitiesAndReportProgress`. `IndependentMeshPublishesWhileMaterialDeliveryIsStalled` checks local readiness and blocked consumers. |
+| Fresh publication and cancellation | P3 folded the large-output check into `BatchCancellationDrainsSubmittedSavesAndPreservesUnsubmittedPackages`. P4 tests cancellation before and after registration. A separate test holds an actual unrelated replacement open. |
+| `CompetingImportsHaveOneDestinationOwner` | Either import may win. P4 claims all new paths before exposing any output and diagnoses conflicting paths. |
 | `BatchCancellationFinishesSubmittedPackageAndSkipsRemainingPackages` | Remove the exact one-saved-package assertion. Control admission in the fixture, cancel with multiple writes in flight and reconcile each outcome with files, registry and dirty state. |
 | `SequentialPackageSavesPublishEarlierPackagesBeforeLaterFailure`, `BatchSaveFreezesInputOrderAcrossSaveCallbacks` | Preserve frozen membership, stable result ordering and truthful commits. Drop execution-order and saved-prefix assumptions. Exercise a failure between two independent successes and a blocked dependent. |
 | `EditorSaveGeneratesMissingAndDirtyPackageThumbnails`, `MaterialSavePublishesStudioLightingWithoutAdvancingTheEditorFrame` | Retired in P2. Pool tests cover rendering and cache invalidation. Save tests check stalled renderers and preservation of custom images. |
@@ -189,8 +189,7 @@ record reproducible summaries in child plans. Follow the repository
   another parser. Never merge meshes solely by node or display name.
 - Move encoding off-thread only if capture and encoding measurements justify
   a detached representation. Prove byte equivalence and bounded memory first.
-- Add durable import manifests only if cross-session recovery is selected.
-  Keep general reimport and source relocation separate from P4.
+- Keep general reimport, incremental import and source relocation separate from P4.
 - Run Bistro only after synthetic qualification and explicit selection. Its
   source convention maps Specular RGB to occlusion, roughness and metallic,
   BaseColor alpha to opacity and normals to DirectX orientation. Exercise this
