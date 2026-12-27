@@ -1112,8 +1112,8 @@ TEST(FMaterialExpressionTests, BinaryArithmeticDerivesWidthFromInputsAndPadsOnly
 		const auto& Padded = Mixed.IR.GetValues()[Mixed.IR.GetValues()[Mixed.Roots.front()].GetUses()[0]];
 		ASSERT_EQ(Padded.GetUses().size(), 3u);
 		for (uint8 Lane = 0; Lane < 2; ++Lane)
-			EXPECT_EQ(Mixed.IR.GetValues()[Padded.GetUses()[Lane]].Get<Durin::MIR::FSwizzle>().Components[0], Lane);
-		EXPECT_FLOAT_EQ(Mixed.IR.GetValues()[Padded.GetUses()[2]].Get<Durin::MIR::FConstant>().Literal.X, 0.f);
+			EXPECT_EQ(Mixed.IR.GetValues()[Padded.GetUses()[Lane]].template Get<Durin::MIR::FSwizzle>().Components[0], Lane);
+		EXPECT_FLOAT_EQ(Mixed.IR.GetValues()[Padded.GetUses()[2]].template Get<Durin::MIR::FConstant>().Literal.X, 0.f);
 		Expression->B = {};
 		const auto RightBroadcast = Check(Type::Float2);
 		ASSERT_TRUE(RightBroadcast);
@@ -2153,10 +2153,10 @@ TEST(FMaterialExpressionTests, TrigonometricPeriodsScaleTheAngleAndScalarNormali
 			if (Period > 0.f)
 			{
 				ASSERT_TRUE(MIR::Matches(Angle.GetOperation(), MIR::FOperator{MIR::EOperator::Multiply}));
-				EXPECT_FLOAT_EQ(Result.IR.GetValues()[Angle.GetUses()[0]].Get<Durin::MIR::FConstant>().Literal.X, Source->Value);
-				EXPECT_FLOAT_EQ(Result.IR.GetValues()[Angle.GetUses()[1]].Get<Durin::MIR::FConstant>().Literal.X, 6.28318530718f / Period);
+				EXPECT_FLOAT_EQ(Result.IR.GetValues()[Angle.GetUses()[0]].template Get<Durin::MIR::FConstant>().Literal.X, Source->Value);
+				EXPECT_FLOAT_EQ(Result.IR.GetValues()[Angle.GetUses()[1]].template Get<Durin::MIR::FConstant>().Literal.X, 6.28318530718f / Period);
 			}
-			else EXPECT_FLOAT_EQ(Angle.Get<Durin::MIR::FConstant>().Literal.X, Source->Value);
+			else EXPECT_FLOAT_EQ(Angle.template Get<Durin::MIR::FConstant>().Literal.X, Source->Value);
 		}
 	};
 	Check.operator()<DMaterialExpressionSine>(MIR::FOperator{MIR::EOperator::Sine});
