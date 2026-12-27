@@ -865,10 +865,9 @@ namespace Durin
 		{
 			// The failed most-derived object no longer has a lifetime. Detach
 			// completed children through the raw index without querying that Outer.
-			const auto It = GDObjectArray.OuterToObjects.find(Obj);
-			if (It != GDObjectArray.OuterToObjects.end())
+			if (const auto Bucket = GDObjectArray.ChildrenOf(Obj); !Bucket.empty())
 			{
-				const auto Children = It->second;
+				const std::vector<DObject*> Children(Bucket.begin(), Bucket.end());
 				for (DObject* Child : Children) GDObjectArray.UpdateObjectIdentity(Child, nullptr, Child->GetFName());
 				for (DObject* Child : Children) MarkFailedConstructionHierarchy(Child);
 			}

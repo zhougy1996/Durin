@@ -3665,6 +3665,36 @@ namespace
 		CheckIndex(Base, EObjectQueryScope::IncludeUnpublished, true);
 	}
 
+	TEST(FCoreDObjectReflectionTests, NameLookupDistinguishesOuterAndSuffixAcrossGrowthAndReparenting)
+	{
+		using namespace Durin;
+		TStrongObjectPtr<DObject> First(NewObject<DObject>());
+		TStrongObjectPtr<DObject> Second(NewObject<DObject>());
+		std::vector<DObject*> Children;
+		for (int32 Number = 1; Number <= 4096; ++Number)
+		{
+			const FName Name("IndexedChild", Number);
+			Children.push_back(NewObject<DObject>(First.Get(), Name));
+			(void)NewObject<DObject>(Second.Get(), Name);
+		}
+		int32 Suffix = 0;
+		for (auto* Child : Children)
+		{
+			const FName Name("IndexedChild", ++Suffix);
+			ASSERT_EQ(GDObjectArray.FindObjectWithOuter(First.Get(), Name), Child);
+			auto* Peer = GDObjectArray.FindObjectWithOuter(Second.Get(), Name);
+			ASSERT_NE(Peer, nullptr);
+			ASSERT_NE(Peer, Child);
+			ASSERT_TRUE(Child->Rename(FName("MovedChild", Suffix), Second.Get()));
+			EXPECT_EQ(GDObjectArray.FindObjectWithOuter(First.Get(), Name), nullptr);
+			EXPECT_EQ(GDObjectArray.FindObjectWithOuter(Second.Get(), Name), Peer);
+			EXPECT_EQ(GDObjectArray.FindObjectWithOuter(Second.Get(), Child->GetFName()), Child);
+		}
+		EXPECT_TRUE(GDObjectArray.GetObjectsWithOuter(First.Get(), EObjectQueryScope::LiveOnly).empty());
+		CollectGarbage(EObjectFlags::Standalone);
+		EXPECT_TRUE(GDObjectArray.GetObjectsWithOuter(Second.Get(), EObjectQueryScope::IncludeUnpublished, true).empty());
+	}
+
 	TEST(FCoreDObjectReflectionTests, OuterIndexTracksRegistrationRenameReparentGarbageAndRemoval)
 	{
 
@@ -4530,6 +4560,8 @@ namespace
 		auto* Fresh = NewObject<DObject>(Package.Get(), "DuringGather");
 		ASSERT_NE(Fresh, nullptr);
 		ASSERT_NE(Fresh, Old);
+		EXPECT_EQ(GDObjectArray.FindObjectWithOuter(Package.Get(), "DuringGather"), Fresh);
+		EXPECT_EQ(GDObjectArray.FindObjectWithOuter(Package.Get(), "DuringGather", Fresh), nullptr);
 		EXPECT_EQ(Package->FindTopLevelAsset("DuringGather"), Fresh);
 		EXPECT_EQ(Package->GetTopLevelAssets().size(), 1u);
 		const FObjectKey FreshKey(Fresh);
@@ -4537,6 +4569,7 @@ namespace
 		EXPECT_EQ(GDObjectArray.Resolve(OldKey), nullptr);
 		EXPECT_EQ(GDObjectArray.Resolve(OtherKey), nullptr);
 		EXPECT_EQ(FreshKey.ResolveObjectPtr(), Fresh);
+		EXPECT_EQ(GDObjectArray.FindObjectWithOuter(Package.Get(), "DuringGather", EObjectQueryScope::LiveOnly), Fresh);
 		EXPECT_EQ(Package->FindTopLevelAsset("DuringGather"), Fresh);
 		EXPECT_FALSE(Package->IsFullyLoaded());
 		EXPECT_EQ(GetLastGarbageCollectionStats().CandidateObjectCount, 2u);
@@ -5078,6 +5111,11 @@ namespace
 		constexpr uint32 Boundary = FChunkedFixedDObjectArray::NumElementsPerChunk;
 		for (uint32 Index = 0; Index < Boundary; ++Index) Slots->AddSingle();
 		auto& Last = (*Slots)[Boundary - 1];
+		auto& LastIndex = Slots->IndexData(Boundary - 1);
+		auto& LastLink = Slots->DirtyRoot(Boundary - 1);
+		LastIndex.NextName = 7;
+		LastLink.Next = 12;
+		LastLink.Queued.store(true);
 		Last.SetFlags(EObjectInternalFlags::RootSet);
 		ASSERT_EQ(Last.AddRef(), 1u);
 
@@ -5094,8 +5132,10 @@ namespace
 					Started.notify_one();
 				}
 			} while (Slots->Num() == Boundary);
-			EXPECT_EQ((*Slots)[Boundary].GetFlags(), EObjectInternalFlags::None);
-			EXPECT_EQ((*Slots)[Boundary].GetRefCount(), 0u);
+			const auto Published = Slots->ItemsInChunk(Boundary, 1);
+			EXPECT_EQ(Published.front().GetFlags(), EObjectInternalFlags::None);
+			EXPECT_EQ(Published.front().GetRefCount(), 0u);
+			EXPECT_FALSE(Slots->DirtyRoot(Boundary).Queued.load());
 		});
 		Started.wait(false);
 		for (int Pass = 0; Pass < 1024; ++Pass)
@@ -5106,7 +5146,11 @@ namespace
 		}
 		EXPECT_EQ(Slots->AddSingle(), Boundary);
 		Reader.join();
-		EXPECT_EQ(&Last, &(*Slots)[Boundary - 1]);
+		EXPECT_EQ(&Last, &Slots->ItemsInChunk(0, Boundary).back());
+		EXPECT_EQ(Slots->IndexData(Boundary - 1).NextName, 7u);
+		EXPECT_EQ(Slots->IndexData(Boundary).NextName, std::numeric_limits<uint32>::max());
+		EXPECT_TRUE(Slots->DirtyRoot(Boundary - 1).Queued.load());
+		EXPECT_EQ(Slots->DirtyRoot(Boundary - 1).Next, 12u);
 		EXPECT_EQ(Last.GetRefCount(), 1u);
 		Last.ReleaseRef();
 		EXPECT_EQ(Last.GetRefCount(), 0u);

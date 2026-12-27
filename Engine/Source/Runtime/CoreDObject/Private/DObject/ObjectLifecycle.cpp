@@ -378,10 +378,11 @@ namespace Durin
 		while (Index != NoDirtyRoot)
 		{
 			auto& Item = Slots[Index];
-			const uint32 Next = Item.NextDirtyRoot;
+			auto& Link = Slots.DirtyRoot(Index);
+			const uint32 Next = Link.Next;
 			// Reopen admission before sampling. A racing change is either
 			// observed here or enqueued for the next snapshot.
-			Item.RootDirty.exchange(false, std::memory_order_acq_rel);
+			Link.Queued.exchange(false, std::memory_order_acq_rel);
 			const auto State = Item.GetRootState();
 			auto* Object = Item.Object;
 			if (Object && (State.Pinned || State.Rooted || Object->HasAnyObjectFlags(EObjectFlags::Standalone)
@@ -406,7 +407,7 @@ namespace Durin
 		const auto OtherFlags = KeepFlags & ~(EObjectFlags::Standalone | EObjectFlags::Intrinsic);
 		if (OtherFlags != EObjectFlags::NoFlags)
 		{
-			for (DObject* Object : Objects)
+			for (DObject* Object : Objects.View())
 				if (Object->HasAnyObjectFlags(OtherFlags)) Result.Ordinary.push_back(Object);
 		}
 		return Result;
@@ -495,17 +496,17 @@ namespace Durin
 		for (;;)
 		{
 			MarkGarbageInternal(Current);
-			const auto Children = GDObjectArray.OuterToObjects.find(Current);
-			if (Children != GDObjectArray.OuterToObjects.end() && !Children->second.empty())
+			const auto Children = GDObjectArray.ChildrenOf(Current);
+			if (!Children.empty())
 			{
-				Current = Children->second.front();
+				Current = Children.front();
 				continue;
 			}
 			while (Current != RootObject)
 			{
-				const auto NextIndex = static_cast<size_t>(GDObjectArray.GetSlotChecked(Current).OuterIndex) + 1;
+				const auto NextIndex = static_cast<size_t>(GDObjectArray.Indexed(Current).Data.OuterIndex) + 1;
 				Current = Current->GetOuter();
-				const auto& Siblings = GDObjectArray.OuterToObjects.find(Current)->second;
+				const auto Siblings = GDObjectArray.ChildrenOf(Current);
 				if (NextIndex < Siblings.size())
 				{
 					Current = Siblings[NextIndex];
@@ -679,14 +680,16 @@ namespace Durin
 			const uint32 Size = std::min(End - MaskBase, WindowSize);
 			WindowEnd = MaskBase + Size;
 			const uint32 Count = (Size + SlotsPerMask - 1) / SlotsPerMask;
+			static_assert(FChunkedFixedDObjectArray::NumElementsPerChunk % WindowSize == 0);
+			const auto Window = GDObjectArray.Slots.ItemsInChunk(MaskBase, Size);
 			std::array<uint8, MasksPerWindow> Retained;
-			auto Scan = [this, Size, &Retained](uint64 Block) {
+			auto Scan = [this, Window, &Retained](uint64 Block) {
 				uint64 Candidates = 0;
 				uint8 Kept = 0;
 				const uint32 Offset = static_cast<uint32>(Block) * SlotsPerMask;
-				for (uint32 Bit = 0; Bit < std::min(SlotsPerMask, Size - Offset); ++Bit)
+				for (uint32 Bit = 0; Bit < std::min<size_t>(SlotsPerMask, Window.size() - Offset); ++Bit)
 				{
-					const auto& Item = GDObjectArray.Slots[MaskBase + Offset + Bit];
+					const auto& Item = Window[Offset + Bit];
 					if (!Item.Object) continue;
 					const auto Flags = Item.GetFlags(Alternate);
 					if (!EnumHasAnyFlags(Flags, Classified))

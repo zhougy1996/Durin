@@ -65,8 +65,8 @@ namespace Durin
 	{
 		// Multiple producers, one GC consumer. Repeated transitions only need
 		// one entry because the consumer reads the current packed state.
-		auto& Item = Slots[Index];
-		if (Item.RootDirty.exchange(true, std::memory_order_acq_rel))
+		auto& Link = Slots.DirtyRoot(Index);
+		if (Link.Queued.exchange(true, std::memory_order_acq_rel))
 		{
 			// A worker dropping the previous occupant's last pin may have claimed
 			// the link but not published it yet. Only the game thread can add a
@@ -74,8 +74,8 @@ namespace Durin
 			if (GIsGameThreadIdInitialized && IsInGameThread()) RootIndices.insert(Index);
 			return;
 		}
-		Item.NextDirtyRoot = DirtyRootHead.load(std::memory_order_relaxed);
-		while (!DirtyRootHead.compare_exchange_weak(Item.NextDirtyRoot, Index, std::memory_order_release,
+		Link.Next = DirtyRootHead.load(std::memory_order_relaxed);
+		while (!DirtyRootHead.compare_exchange_weak(Link.Next, Index, std::memory_order_release,
 			std::memory_order_relaxed)) {}
 	}
 
@@ -146,7 +146,7 @@ namespace Durin
 		GExitPurge.store(true, std::memory_order_release);
 		// No future release may touch an allocation. Retire all pins together,
 		// keeping the normal destruction and slot-reuse checks intact.
-		for (const DObject* Object : Objects)
+		for (const DObject* Object : Objects.View())
 		{
 			auto& Item = GetSlotChecked(Object);
 			if (!Item.GetRefCount()) continue;
@@ -177,6 +177,13 @@ namespace Durin
 	{
 		require(ObjToAdd && ObjToAdd->InternalIndex == DObject::InvalidInternalIndex);
 
+		// Grow only at registration. Renaming and package publication relink in place.
+		if (Objects.View().size() == HashOuter.size())
+		{
+			HashOuter.assign(std::max<size_t>(64, HashOuter.size() * 2), DObject::InvalidInternalIndex);
+			for (auto* Object : Objects.View()) LinkName(Indexed(Object));
+		}
+
 		uint32 SlotIndex;
 		if (ExistingSlot)
 		{
@@ -201,15 +208,12 @@ namespace Durin
 			Slot.SetFlags(EObjectInternalFlags::Reachable, AlternateReachable.load(std::memory_order_relaxed));
 		ObjToAdd->InternalIndex = SlotIndex;
 		// Constructors can register default subobjects before their Outer is bound.
-		if (const auto Children = OuterToObjects.find(ObjToAdd); Children != OuterToObjects.end())
-			for (auto* Child : Children->second) Child->OuterIndexOrAlignment = SlotIndex;
-		Slot.DenseIndex = static_cast<uint32>(Objects.size());
-		Objects.push_back(ObjToAdd);
-		AddToOuterIndex(ObjToAdd, Slot);
-		HashOuter.emplace(FOuterName{ObjToAdd->GetOuter(), ObjToAdd->GetFName()}, ObjToAdd);
-		auto& Instances = ClassToObjects[ObjToAdd->GetClass()];
-		Slot.ClassIndex = static_cast<uint32>(Instances.size());
-		Instances.push_back(ObjToAdd);
+		for (auto* Child : ChildrenOf(ObjToAdd)) Child->OuterIndexOrAlignment = SlotIndex;
+		const auto Entry = Indexed(ObjToAdd);
+		AddToBucket(Objects, Entry, &FDObjectIndexData::DenseIndex);
+		AddToOuterIndex(Entry);
+		AddToBucket(ClassToObjects[ObjToAdd->GetClass()], Entry, &FDObjectIndexData::ClassIndex);
+		LinkName(Entry);
 		if (IsIncrementalReachabilityAnalysisPending()) ObjToAdd->MarkAsReachable();
 		// During bootstrap the reflected class hierarchy may still be incomplete.
 		// Otherwise ordinary allocations need no root work until ownership changes.
@@ -225,13 +229,14 @@ namespace Durin
 		require(Slot.GetRefCount() == 0);
 		const auto Flags = Slot.GetFlags();
 		check(EnumHasAllFlags(Flags, EObjectInternalFlags::BeginDestroyed | EObjectInternalFlags::FinishDestroyed));
-		ExtractNameEntry(ObjToRemove);
-		RemoveFromOuterIndex(Slot);
+		const auto Entry = Indexed(ObjToRemove);
+		UnlinkName(Entry);
+		RemoveFromOuterIndex(Entry);
 		auto ClassIt = ClassToObjects.find(ObjToRemove->GetClass());
 		check(ClassIt != ClassToObjects.end());
-		RemoveFromBucket(ClassIt->second, Slot, &FDObjectItem::ClassIndex);
-		if (ClassIt->second.empty()) ClassToObjects.erase(ClassIt);
-		RemoveFromBucket(Objects, Slot, &FDObjectItem::DenseIndex);
+		RemoveFromBucket(ClassIt->second, Entry, &FDObjectIndexData::ClassIndex);
+		if (ClassIt->second.View().empty()) ClassToObjects.erase(ClassIt);
+		RemoveFromBucket(Objects, Entry, &FDObjectIndexData::DenseIndex);
 
 		if (EnumHasAnyFlags(Flags, EObjectInternalFlags::Garbage))
 		{
@@ -251,7 +256,7 @@ namespace Durin
 		const uint32 Index = DetachFromSlot(Object);
 		Object->OuterIndexOrAlignment = DObject::InvalidInternalIndex;
 		// Repeated replacement by a base class must retain the first allocation's alignment.
-		auto& Alignment = Slots[Index].OriginalAllocationAlignment;
+		auto& Alignment = Slots.IndexData(Index).OriginalAllocationAlignment;
 		if (!Alignment) Alignment = Object->GetClass()->GetMinAlignment();
 		return Index;
 	}
@@ -263,7 +268,7 @@ namespace Durin
 		++Slot.ObjectSerialNumber;
 		if (Slot.ObjectSerialNumber == 0) Slot.ObjectSerialNumber = 1;
 		FreeSlots.push_back(SlotIndex);
-		return std::exchange(Slot.OriginalAllocationAlignment, 0);
+		return std::exchange(Slots.IndexData(SlotIndex).OriginalAllocationAlignment, 0);
 	}
 
 	auto FDObjectArray::TryDetachForPurge(DObject* Object) -> bool
@@ -271,9 +276,9 @@ namespace Durin
 		// Dead children have already detached. A forcibly garbage Outer can still
 		// have live children. Pop from the tail through normal rename so no sibling
 		// needs reindexing and no bucket reference survives package callbacks.
-		if (const auto It = OuterToObjects.find(Object); It != OuterToObjects.end())
+		if (const auto Children = ChildrenOf(Object); !Children.empty())
 		{
-			auto* Child = It->second.back();
+			auto* Child = Children.back();
 			auto* Destination = GetTransientPackage();
 			const FName Name = IsObjectNameAvailable(Destination, Child->GetFName(), Child)
 				? Child->GetFName() : MakeUniqueObjectName(Destination, Child->GetClass());
@@ -311,7 +316,7 @@ namespace Durin
 	{
 		std::vector<DObject*> Result;
 		if (!Class) return Result;
-		const auto Append = [&](const std::vector<DObject*>& Instances) {
+		const auto Append = [&](std::span<DObject* const> Instances) {
 			for (auto* Object : Instances)
 				if ((Scope == EObjectQueryScope::IncludeUnpublished || !Object->IsPendingKill()) && MatchesScope(Object, Scope))
 					Result.push_back(Object);
@@ -319,23 +324,23 @@ namespace Durin
 		if (bIncludeDerivedClasses)
 		{
 			for (const auto& [Type, Instances] : ClassToObjects)
-				if (Type && Type->IsChildOf(Class)) Append(Instances);
+				if (Type && Type->IsChildOf(Class)) Append(Instances.View());
 		}
 		else if (const auto It = ClassToObjects.find(Class); It != ClassToObjects.end())
 		{
-			Result.reserve(It->second.size());
-			Append(It->second);
+			Result.reserve(It->second.View().size());
+			Append(It->second.View());
 		}
 		return Result;
 	}
 
 	auto FDObjectArray::GetAll(EObjectQueryScope Scope) const -> std::vector<DObject*>
 	{
-		if (Scope == EObjectQueryScope::IncludeUnpublished) return Objects;
+		if (Scope == EObjectQueryScope::IncludeUnpublished) return {Objects.View().begin(), Objects.View().end()};
 
 		std::vector<DObject*> Result;
-		Result.reserve(Objects.size());
-		for (DObject* Object : Objects)
+		Result.reserve(Objects.View().size());
+		for (DObject* Object : Objects.View())
 			if (MatchesScope(Object, Scope)) Result.push_back(Object);
 		return Result;
 	}
@@ -346,12 +351,10 @@ namespace Durin
 		bool bIncludeGarbage
 	) const -> std::vector<DObject*>
 	{
-		const auto It = OuterToObjects.find(Outer);
-		if (It == OuterToObjects.end()) return {};
-
+		const auto Children = ChildrenOf(Outer);
 		std::vector<DObject*> Result;
-		Result.reserve(It->second.size());
-		for (DObject* Object : It->second)
+		Result.reserve(Children.size());
+		for (DObject* Object : Children)
 			if ((bIncludeGarbage || !Object->IsGarbage()) && MatchesScope(Object, Scope))
 				Result.push_back(Object);
 		return Result;
@@ -367,8 +370,7 @@ namespace Durin
 		// The Outer tree is acyclic. Use the snapshot as a queue without copying each child bucket.
 		std::vector<DObject*> Result{Root};
 		for (size_t Index = 0; Index < Result.size(); ++Index)
-			if (const auto It = OuterToObjects.find(Result[Index]); It != OuterToObjects.end())
-				Result.append_range(It->second);
+			Result.append_range(ChildrenOf(Result[Index]));
 
 		if (!bIncludeGarbage || Scope == EObjectQueryScope::LiveOnly)
 			std::erase_if(Result, [&](const DObject* Object) {
@@ -378,32 +380,72 @@ namespace Durin
 		return Result;
 	}
 
-	auto FDObjectArray::FindObjectWithOuter(const DObject* Outer, FName Name, EObjectQueryScope Scope) const -> DObject*
+	auto FDObjectArray::NameBucket(const DObject* Outer, FName Name) const -> size_t
 	{
-		for (auto [It, End] = HashOuter.equal_range({Outer, Name}); It != End; ++It)
+		// Mix aligned addresses before combining them with consecutive name suffixes.
+		const uint64 OuterHash = reinterpret_cast<uintptr_t>(Outer) * 0x9e3779b97f4a7c15ULL;
+		return (GetTypeHash(Name) ^ (OuterHash >> 32)) & (HashOuter.size() - 1);
+	}
+
+	auto FDObjectArray::LinkName(FIndexedObject Entry) -> void
+	{
+		auto [Object, Links] = Entry;
+		auto& Head = HashOuter[NameBucket(Object->GetOuter(), Object->GetFName())];
+		Links.PreviousName = DObject::InvalidInternalIndex;
+		Links.NextName = Head;
+		if (Head != DObject::InvalidInternalIndex) Slots.IndexData(Head).PreviousName = Object->InternalIndex;
+		Head = Object->InternalIndex;
+	}
+
+	auto FDObjectArray::UnlinkName(FIndexedObject Entry) -> void
+	{
+		// Equal identities can coexist during publication and retirement.
+		auto [Object, Links] = Entry;
+		auto& Link = Links.PreviousName == DObject::InvalidInternalIndex
+			? HashOuter[NameBucket(Object->GetOuter(), Object->GetFName())]
+			: Slots.IndexData(Links.PreviousName).NextName;
+		check(Link == Object->InternalIndex);
+		Link = Links.NextName;
+		if (Links.NextName != DObject::InvalidInternalIndex)
+			Slots.IndexData(Links.NextName).PreviousName = Links.PreviousName;
+	}
+
+	auto FDObjectArray::FindByName(const DObject* Outer, FName Name, auto Accept) const -> DObject*
+	{
+		if (HashOuter.empty()) return nullptr;
+		uint32 Index = HashOuter[NameBucket(Outer, Name)];
+		while (Index != DObject::InvalidInternalIndex)
 		{
-			auto* Object = It->second;
-			if (!Object->IsGarbage() && MatchesScope(Object, Scope)) return Object;
+			const auto& Slot = Slots[Index];
+			auto* Object = Slot.Object;
+			if (Object->GetOuter() == Outer && Object->GetFName() == Name && Accept(Object)) return Object;
+			Index = Slots.IndexData(Index).NextName;
 		}
 		return nullptr;
 	}
 
+	auto FDObjectArray::FindObjectWithOuter(const DObject* Outer, FName Name, EObjectQueryScope Scope) const -> DObject*
+	{
+		return FindByName(Outer, Name, [Scope](DObject* Object) {
+			return !Object->IsGarbage() && MatchesScope(Object, Scope);
+		});
+	}
+
 	auto FDObjectArray::FindObjectWithOuter(const DObject* Outer, FName Name, const DObject* Ignore) const -> DObject*
 	{
-		for (auto [It, End] = HashOuter.equal_range({Outer, Name}); It != End; ++It)
-		{
-			auto* Object = It->second;
-			if (Object == Ignore || Object->HasAnyInternalFlags(EObjectInternalFlags::Unreachable | EObjectInternalFlags::BeginDestroyed)) continue;
-			if (Object->IsGarbage() && (!Outer || Name.IsNone() || Object->IsTemplateObject()))
+		return FindByName(Outer, Name, [=](DObject* Object) {
+			if (Object == Ignore) return false;
+			const auto Flags = Object->GetInternalFlags();
+			if (EnumHasAnyFlags(Flags, EObjectInternalFlags::Unreachable | EObjectInternalFlags::BeginDestroyed)) return false;
+			if (EnumHasAnyFlags(Flags, EObjectInternalFlags::Garbage) && (!Outer || Name.IsNone() || Object->IsTemplateObject()))
 			{
 				const auto* Package = Outer ? Outer->GetPackage() : nullptr;
-				if (!Package || !Package->IsAssetPackage()) continue;
+				if (!Package || !Package->IsAssetPackage()) return false;
 			}
 			// Prepared package roots have their own unpublished namespace.
 			const auto* Package = Outer ? nullptr : Object->GetPackage();
-			if (!Package || !Package->IsGraphPrivate()) return Object;
-		}
-		return nullptr;
+			return !Package || !Package->IsGraphPrivate();
+		});
 	}
 
 	auto FDObjectArray::IsObjectNameAvailable(const DObject* Outer, FName Name, const DObject* Ignore) const -> bool
@@ -413,62 +455,74 @@ namespace Durin
 		});
 	}
 
-	auto FDObjectArray::ExtractNameEntry(DObject* Object) -> FNameIndex::node_type
+	auto FDObjectArray::ChildrenOf(const DObject* Outer) const -> std::span<DObject* const>
 	{
-		auto [It, End] = HashOuter.equal_range({Object->GetOuter(), Object->GetFName()});
-		while (It != End && It->second != Object) ++It;
-		require(It != End);
-		return HashOuter.extract(It);
+		const auto It = OuterToObjects.find(Outer);
+		if (It == OuterToObjects.end()) return {};
+		return It->second.View();
 	}
 
 	auto FDObjectArray::UpdateObjectIdentity(DObject* Object, DObject* NewOuter, FName NewName) -> void
 	{
-		// Reuse the node so committing prepared package names needs no allocation.
-		auto Entry = ExtractNameEntry(Object);
+		if (Object->OuterPrivate == NewOuter && Object->NamePrivate == NewName)
+		{
+			Object->NamePrivate = NewName;
+			return;
+		}
+		const auto Entry = Indexed(Object);
+		UnlinkName(Entry);
 		if (Object->OuterPrivate != NewOuter)
 		{
-			auto& Slot = GetSlotChecked(Object);
-			RemoveFromOuterIndex(Slot);
+			RemoveFromOuterIndex(Entry);
 			Object->OuterPrivate = NewOuter;
 			if (NewOuter && IsIncrementalReachabilityAnalysisPending()) NewOuter->MarkAsReachable();
-			AddToOuterIndex(Object, Slot);
+			AddToOuterIndex(Entry);
 			++Revision;
 		}
 		if (Object->NamePrivate != NewName) ++NameRevision;
 		Object->NamePrivate = NewName;
-		Entry.key() = {NewOuter, NewName};
-		HashOuter.insert(std::move(Entry));
+		LinkName(Entry);
 	}
 
-	auto FDObjectArray::AddToOuterIndex(DObject* Object, FDObjectItem& Slot) -> void
+	auto FDObjectArray::AddToOuterIndex(FIndexedObject Entry) -> void
 	{
-		auto* Outer = Object->GetOuter();
-		Object->OuterIndexOrAlignment = Outer ? Outer->InternalIndex : DObject::InvalidInternalIndex;
-		auto& ObjectsWithOuter = OuterToObjects[Outer];
-		check(Slot.OuterIndex == std::numeric_limits<uint32>::max());
-		Slot.OuterIndex = static_cast<uint32>(ObjectsWithOuter.size());
-		ObjectsWithOuter.push_back(Object);
+		auto* Outer = Entry.Object->GetOuter();
+		Entry.Object->OuterIndexOrAlignment = Outer ? Outer->InternalIndex : DObject::InvalidInternalIndex;
+		AddToBucket(OuterToObjects[Outer], Entry, &FDObjectIndexData::OuterIndex);
 	}
 
-	auto FDObjectArray::RemoveFromOuterIndex(FDObjectItem& Slot) -> void
+	auto FDObjectArray::RemoveFromOuterIndex(FIndexedObject Entry) -> void
 	{
-		auto It = OuterToObjects.find(Slot.Object->GetOuter());
+		auto It = OuterToObjects.find(Entry.Object->GetOuter());
 		check(It != OuterToObjects.end());
-		RemoveFromBucket(It->second, Slot, &FDObjectItem::OuterIndex);
-		if (It->second.empty()) OuterToObjects.erase(It);
+		RemoveFromBucket(It->second, Entry, &FDObjectIndexData::OuterIndex);
+		if (It->second.View().empty()) OuterToObjects.erase(It);
 	}
 
-	auto FDObjectArray::RemoveFromBucket(std::vector<DObject*>& Bucket, FDObjectItem& Slot, uint32 FDObjectItem::* Index) -> void
+	auto FDObjectArray::Indexed(DObject* Object) -> FIndexedObject
 	{
-		const uint32 Position = std::exchange(Slot.*Index, std::numeric_limits<uint32>::max());
-		check(Position < Bucket.size() && Bucket[Position] == Slot.Object);
-		if (Position != Bucket.size() - 1)
+		check(Contains(Object));
+		return {Object, Slots.IndexData(Object->InternalIndex)};
+	}
+
+	auto FDObjectArray::AddToBucket(FObjectBucket& Bucket, FIndexedObject Entry, uint32 FDObjectIndexData::* Index) -> void
+	{
+		Entry.Data.*Index = static_cast<uint32>(Bucket.View().size());
+		Bucket.Push(Entry.Object);
+	}
+
+	auto FDObjectArray::RemoveFromBucket(FObjectBucket& Bucket, FIndexedObject Entry, uint32 FDObjectIndexData::* Index) -> void
+	{
+		auto Members = Bucket.View();
+		const uint32 Position = std::exchange(Entry.Data.*Index, std::numeric_limits<uint32>::max());
+		check(Position < Members.size() && Members[Position] == Entry.Object);
+		if (Position != Members.size() - 1)
 		{
-			auto* Moved = Bucket.back();
-			Bucket[Position] = Moved;
-			GetSlotChecked(Moved).*Index = Position;
+			auto* Moved = Members.back();
+			Members[Position] = Moved;
+			Indexed(Moved).Data.*Index = Position;
 		}
-		Bucket.pop_back();
+		Bucket.Pop();
 	}
 
 	auto FDObjectArray::NotifyObjectMarkedGarbage() -> void

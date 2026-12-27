@@ -25,17 +25,8 @@ namespace Durin
 
 	public:
 		uint32 ObjectSerialNumber = 1;
-		uint32 DenseIndex = 0;
-		// Back-pointers for swap removal, not stable object IDs.
-		uint32 ClassIndex = std::numeric_limits<uint32>::max();
-		uint32 OuterIndex = std::numeric_limits<uint32>::max();
-		uint32 OriginalAllocationAlignment = 0;
 		// Unlike the public serial, suspended mark work must not follow a named overwrite.
 		uint32 BindingVersion = 0;
-
-		// Queue links belong to the stable slot, even across detachment and reuse.
-		std::atomic_bool RootDirty{false};
-		uint32 NextDirtyRoot = std::numeric_limits<uint32>::max();
 
 		struct FRootState
 		{
@@ -113,6 +104,28 @@ namespace Durin
 		auto RetireExitPins() -> void { FlagsAndRefCount.fetch_and(~RefCountMask, std::memory_order_relaxed); }
 	};
 
+	// Registration, rename and detachment are game-thread operations. Neither
+	// reachability nor a slot scan needs these reverse positions and name links.
+	struct FDObjectIndexData
+	{
+		uint32 DenseIndex = 0;
+		// Back-pointers for swap removal, not stable object IDs.
+		uint32 ClassIndex = std::numeric_limits<uint32>::max();
+		uint32 OuterIndex = std::numeric_limits<uint32>::max();
+		// Links in the (Outer, Name) hash chain, valid only while registered.
+		uint32 PreviousName = std::numeric_limits<uint32>::max();
+		uint32 NextName = std::numeric_limits<uint32>::max();
+		uint32 OriginalAllocationAlignment = 0;
+	};
+
+	// Root transitions can race with slot reuse. Keep this link independent of
+	// both the current binding and the game-thread indexes.
+	struct FDirtyRootLink
+	{
+		std::atomic_bool Queued{false};
+		uint32 Next = std::numeric_limits<uint32>::max();
+	};
+
 	// One writer appends. Directory entries are assigned once and never relocated.
 	// Publishing the high-water mark makes initialized chunks visible to readers.
 	class FChunkedFixedDObjectArray
@@ -127,25 +140,61 @@ namespace Durin
 			const uint32 Index = NumElements.load(std::memory_order_relaxed);
 			require(Index != std::numeric_limits<uint32>::max());
 			if (Index % NumElementsPerChunk == 0)
-				Chunks[Index / NumElementsPerChunk] = std::make_unique<FDObjectItem[]>(NumElementsPerChunk);
+				Chunks[Index / NumElementsPerChunk] = std::make_unique<FChunk>();
 			NumElements.store(Index + 1, std::memory_order_release);
 			return Index;
 		}
 
 		auto operator[](uint32 Index) const -> const FDObjectItem&
 		{
-			check(Index < Num());
-			return Chunks[Index / NumElementsPerChunk][Index % NumElementsPerChunk];
+			return ChunkFor(Index).Items[Index % NumElementsPerChunk];
 		}
 
 		auto operator[](uint32 Index) -> FDObjectItem&
 		{
-			return const_cast<FDObjectItem&>(std::as_const(*this)[Index]);
+			return ChunkFor(Index).Items[Index % NumElementsPerChunk];
+		}
+
+		auto IndexData(uint32 Index) const -> const FDObjectIndexData&
+		{
+			return ChunkFor(Index).Indexes[Index % NumElementsPerChunk];
+		}
+
+		auto IndexData(uint32 Index) -> FDObjectIndexData&
+		{
+			return ChunkFor(Index).Indexes[Index % NumElementsPerChunk];
+		}
+
+		auto DirtyRoot(uint32 Index) -> FDirtyRootLink&
+		{
+			return ChunkFor(Index).DirtyRoots[Index % NumElementsPerChunk];
+		}
+
+		// A gather window is wholly contained in one published chunk.
+		auto ItemsInChunk(uint32 First, uint32 Count) const -> std::span<const FDObjectItem>
+		{
+			const uint32 Offset = First % NumElementsPerChunk;
+			check(Count <= NumElementsPerChunk - Offset && uint64{First} + Count <= Num());
+			return {ChunkFor(First).Items.data() + Offset, Count};
 		}
 
 	private:
+		// One allocation and one publication point for all three arrays.
+		struct FChunk
+		{
+			std::array<FDObjectItem, NumElementsPerChunk> Items;
+			std::array<FDObjectIndexData, NumElementsPerChunk> Indexes;
+			std::array<FDirtyRootLink, NumElementsPerChunk> DirtyRoots;
+		};
+
+		auto ChunkFor(uint32 Index) const -> FChunk&
+		{
+			check(Index < Num());
+			return *Chunks[Index / NumElementsPerChunk];
+		}
+
 		static constexpr size_t MaxChunks = std::numeric_limits<uint32>::max() / NumElementsPerChunk + 1;
-		std::array<std::unique_ptr<FDObjectItem[]>, MaxChunks> Chunks;
+		std::array<std::unique_ptr<FChunk>, MaxChunks> Chunks;
 		std::atomic<uint32> NumElements{0};
 	};
 }

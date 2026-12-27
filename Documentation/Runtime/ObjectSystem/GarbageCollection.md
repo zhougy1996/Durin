@@ -12,7 +12,7 @@ Durin uses a non-moving mark-sweep collector with optional incremental reachabil
 
 `GDObjectArray` is the runtime object registry. It contains:
 
-- index-and-generation identities for weak pointers and keys. Slot addresses may move on growth
+- index-and-generation identities for weak pointers and keys
 - a dense array of live objects used for traversal
 - a non-owning `Outer -> Direct Children` query index
 - a non-owning hash index of objects by exact `(Outer, FName)`
@@ -21,21 +21,36 @@ Durin uses a non-moving mark-sweep collector with optional incremental reachabil
 
 Each `DObject` starts with an invalid private `InternalIndex`. Registration
 binds it to a slot. Membership and key capture check the index bounds and
-verify that the slot points back to the object. Each `FDObjectItem` owns
-its serial number and one lock-free atomic `uint64`. Internal flags occupy the
-high 32 bits and the native strong-reference count occupies the low 32 bits.
-A single load samples both manual root ownership and native pins. Flag
-updates preserve concurrent increments and releases.
+verify that the slot points back to the object.
 
-`FChunkedFixedDObjectArray` allocates 65,536 items per chunk on demand.
+`FChunkedFixedDObjectArray` allocates 65,536 slots per chunk on demand. One
+allocation contains three contiguous arrays addressed by the same slot index.
+On 64-bit hosts the layout uses 56 bytes per slot in total.
+
+| Record | Bytes | Contents and access |
+| --- | ---: | --- |
+| `FDObjectItem` | 24 | Object pointer, atomic flags and pin count, public serial and mark binding version. Marking, weak resolution and gather use this array. |
+| `FDObjectIndexData` | 24 | Dense, Outer and class positions, two name links and original allocation alignment. The game thread maintains these during registry mutations. |
+| `FDirtyRootLink` | 8 | Atomic queue admission and next index. The link survives detachment and slot reuse while a worker publishes a root change. |
+
+The lock-free atomic `uint64` stores internal flags in the high 32 bits and
+the native strong-reference count in the low 32 bits. A single load samples
+both manual root ownership and native pins. Flag updates preserve concurrent
+increments and releases.
+
 The fixed directory spans the 32-bit index space, with the maximum index
 reserved for unregistered objects. The game thread initializes each chunk
 before publishing the new element count with release ordering. Readers
 acquire that count before indexing. Existing chunks remain at fixed addresses.
 The published count covers slot storage, including free slots. Object
 registration, key resolution and reuse remain game-thread operations.
-Swapping entries in dense, class or Outer buckets changes only their bucket
-positions. Keys and counts stay with the original slots.
+
+The dense list, direct-child buckets and exact-class buckets share the same
+contiguous pointer storage. Each bucket holds its first pointer inline and
+grows on demand. Swap removal repairs the moved object's position in that
+bucket. Keys and counts stay with their original slots. Internal child views
+borrow this storage only until the next membership change. Public queries
+return snapshots.
 
 A strong owner stores one `const DObject*`. The allocation stays at a fixed address
 while pinned, even when the slot array grows. Acquisition, copy and release
@@ -76,12 +91,17 @@ for overwritten storage.
 
 Ordinary objects with a non-null Outer and an explicit name occupy that name under their Outer until they become unreachable, including transient objects and objects explicitly marked as garbage. A rename, reparent or retirement by GC releases the old name. Construction, rename and reparent use the same occupancy lookup for these objects. A native strong owner blocks overwrite before any destruction notification. An unpinned compatible occupant, including retained garbage, completes native destruction and is reconstructed at its original address and object-array slot. The slot keeps its serial number. Incompatible classes cause a construction fault. An asset package’s top-level asset list tracks visible exports, so unregistering an export alone does not free its name. Prepared packages use their own Outer for their children.
 
-`FindObjectWithOuter(Outer, Name, Scope)` probes the name index and returns
-the first matching object visible in that scope. Lookups compare the full
-`FName`, including its numeric suffix, without converting to strings. Rename,
-reparent and package publication rekey the existing index entry. Detaching
-an object for overwrite or destruction removes only that object's entry.
-Scoped lookup applies the same
+The name index stores a power-of-two array of 32-bit bucket heads. Each
+registered slot carries two 32-bit links. Registration grows the array and
+rebuilds the chains when the number of objects would exceed the bucket
+count. No name-index node is allocated per object. Rename, reparenting and
+package publication relink the slot without growing the name index. Unlinking
+uses the slot's neighbors even when several objects share the same identity
+during retirement or publication.
+
+`FindObjectWithOuter(Outer, Name, Scope)` walks one chain and checks both
+the Outer pointer and the full `FName`, including its numeric suffix, before
+applying the visibility filter. Scoped lookup applies the same
 visibility and garbage filters as `GetObjectsWithOuter(Outer, Scope)`.
 Even `IncludeUnpublished` excludes garbage here. Construction and rename use
 the overload without a scope to check name occupancy, which can include
@@ -763,7 +783,10 @@ it before dispatching more parallel work.
 #### Parallel gather and storage release
 
 `CoreDObject.GC.AllowParallelGC` defaults to true. It controls both marking and
-gather. Gather processes windows of up to 8,192 slots. With a running scheduler
+gather. Each scan window covers up to 8,192 slots and fits within one chunk.
+Gather resolves the chunk once and shares a read-only span of `FDObjectItem`
+records with the workers. A full window spans 192 KiB on 64-bit hosts and
+does not read the index or dirty-root arrays. With a running scheduler
 and at least 32 words, `Tasks::ParallelFor` reads the slots and writes one
 disjoint mask and retained count per 64 slots. The game thread joins the
 window before returning to the host. Smaller windows, terminal exit and

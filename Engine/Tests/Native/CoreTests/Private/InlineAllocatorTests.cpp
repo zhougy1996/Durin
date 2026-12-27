@@ -3,6 +3,22 @@
 
 namespace Durin
 {
+	TEST(FInlineAllocatorTests, PopReleasesInlineAndSpilledElements)
+	{
+		TInlineArray<std::shared_ptr<int>, 1> Values;
+		auto Value = std::make_shared<int>(7);
+		Values.Push(Value);
+		Values.Pop();
+		EXPECT_TRUE(Values.View().empty());
+		EXPECT_EQ(Value.use_count(), 1);
+		Values.Push(Value);
+		Values.Push(Value);
+		Values.Pop();
+		ASSERT_EQ(Values.View().size(), 1u);
+		EXPECT_EQ(Values.View().front(), Value);
+		EXPECT_EQ(Value.use_count(), 2);
+	}
+
 	TEST(FInlineAllocatorTests, OverAlignedMoveOnlyElementsSpillAfterInlineCapacity)
 	{
 		struct alignas(64) FValue
