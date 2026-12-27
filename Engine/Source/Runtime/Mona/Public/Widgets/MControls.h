@@ -31,7 +31,7 @@ namespace Durin
 		auto GetTextLayout() const -> const std::shared_ptr<const FMonaTextLayout>& { return Layout; }
 
 	private:
-		// Only labels that fit a prefix need cluster boundaries alongside the layout.
+		// Only labels that shorten text need cluster boundaries alongside the layout.
 		virtual auto ClusterStops() const -> std::vector<Mona::FCaretStop>* { return nullptr; }
 		std::string Text;
 		FMonaLabelStyle Style;
@@ -70,9 +70,28 @@ namespace Durin
 	{
 	public:
 		using MLabel::MLabel;
+		MEllipsisLabel(std::string Text, FMonaLabelStyle FMonaStyles::* Role, EMonaAlign Align, float Padding)
+			: MLabel(std::move(Text), Role), Alignment(Align), PaddingOverride(Padding)
+		{
+			ApplyStyle(GetStyle());
+		}
+		// An optional ASCII separator gives the final segment priority over the prefix.
+		MONA_API auto SetMiddleEllipsis(bool Enabled, char Separator = 0) -> void;
 		MONA_API auto GetToolTip() const -> std::shared_ptr<const FMonaToolTip> override;
 
 	private:
+		auto ApplyStyle(const FMonaLabelStyle& Value) -> void override
+		{
+			if (!PaddingOverride) return ApplyLabel(Value);
+			auto Style = Value;
+			Style.Padding = *PaddingOverride;
+			Style.HorizontalPadding.reset();
+			ApplyLabel(Style);
+		}
+		EMonaAlign Alignment = EMonaAlign::Start;
+		std::optional<float> PaddingOverride;
+		bool bMiddleEllipsis = false;
+		char TailSeparator = 0;
 		mutable std::shared_ptr<const FMonaToolTip> OverflowTip;
 		auto ClusterStops() const -> std::vector<Mona::FCaretStop>* override { return &Stops; }
 		auto FitText(float Available) const -> void;
@@ -263,6 +282,7 @@ namespace Durin
 
 	protected:
 		MMenuAnchor() = default;
+		auto GetComboStyle() const -> const FMonaComboStyle& { return Style; }
 		using MBorder::SetContent;
 		using MWidget::DismissPopup;
 		std::vector<FMonaMenuEntry> Options;
@@ -298,10 +318,19 @@ namespace Durin
 		MONA_API static auto Create(std::string Caption, std::vector<std::string> Options,
 			FSelect Select, std::optional<FMonaComboStyle> Style = {}) -> std::shared_ptr<MComboBox>;
 		MONA_API auto SetSelection(std::optional<size_t> Index, std::string_view Unknown = {}) -> void;
+		// Opt in for short, fixed option sets in auto-sized toolbars.
+		MONA_API auto SetFitOptions(bool Enabled) -> void;
 		auto GetSelection() const -> std::optional<size_t> { return Selected; }
 
 	private:
 		MComboBox() = default;
+		MONA_API auto ComputeDesiredSize() const -> FVector2f override;
+		struct FOptionMeasure
+		{
+			FMonaTextStyle Text;
+			float Scale = 0, Width = 0;
+		};
+		std::unique_ptr<FOptionMeasure> OptionMeasure;
 		std::string Unknown;
 	};
 

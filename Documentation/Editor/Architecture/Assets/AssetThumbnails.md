@@ -94,7 +94,7 @@ and GPU budget entry. `RefreshThumbnail` targets one size and
 
 Persistent keys use a canonical little-endian encoding of canonical asset path,
 exact asset class, reflected renderer class name, requested output settings and
-sorted package metadata for the root and dependencies. Private cache version 4
+sorted package metadata for the root and dependencies. The private `ThumbnailCacheVersion`
 covers both key encoding and preview implementation changes; bump it when fixture,
 shader or rendering behavior changes. This deliberately invalidates the shared
 thumbnail cache rather than exposing separate per-renderer version contracts.
@@ -188,6 +188,8 @@ job keeps its exact snapshots through submission and readback. Validation runs
 when publishing the rendered texture and again when accepting readback pixels.
 
 Material draws validate the material before requesting the shared sphere.
+The camera fits the scaled sphere to 90% of the shorter output dimension using
+the perspective silhouette, leaving a margin around the full outline.
 Scene previews submit an ordinary view family once the preview assets are ready.
 The selected mesh passes resolve their shader maps through the scene renderer.
 On each draw, the image pass checks the published shader section and rebuilds

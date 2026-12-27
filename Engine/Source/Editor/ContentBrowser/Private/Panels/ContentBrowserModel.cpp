@@ -632,6 +632,14 @@ namespace Durin::ContentBrowser::Private
 		Items = std::move(Projection);
 	}
 
+	auto FContentBrowserModel::ClearFilters() -> void
+	{
+		Session.Query.TypeFilter = EContentBrowserTypeFilter::All;
+		Session.Query.CategoryPath.clear();
+		// SetSearch switches off recursive discovery only when the scope changes.
+		SetSearch("");
+	}
+
 	auto FContentBrowserModel::SetSearch(std::string_view InSearch) -> void
 	{
 		const bool bScopeChanged = Session.Query.Search.empty() != InSearch.empty();
@@ -668,6 +676,7 @@ namespace Durin::ContentBrowser::Private
 
 	auto FContentBrowserModel::SetShowHiddenFiles(bool bShow) -> void
 	{
+		if (Session.Query.bShowHiddenFiles == bShow) return;
 		Session.Query.bShowHiddenFiles = bShow;
 		RebuildItems();
 	}

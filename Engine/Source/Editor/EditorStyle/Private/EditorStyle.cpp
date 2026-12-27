@@ -178,6 +178,8 @@ namespace Durin
 		Styles.Menu.Button = Styles.Tool;
 		Styles.Menu.Option.Frame.Disabled = Styles.Menu.Option.Frame.Background;
 		Styles.MenuBar = FMonaBrush::Solid(Theme.Input);
+		Styles.PendingMark = FMonaBrush::Solid(Theme.Focus);
+		Styles.ErrorMark = FMonaBrush::Solid(Theme.Warning);
 		Styles.ToolBar = FMonaBrush::Solid(Theme.Popup);
 		Styles.Separator = FMonaBrush::Solid(Theme.Handle, {1, 16});
 		Styles.RunningOutline = FMonaBrush::Rounded(0, 0, 2, Theme.Running);

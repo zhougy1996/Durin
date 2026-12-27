@@ -18,7 +18,7 @@ namespace Durin::ContentBrowser::Private
 				for (size_t I = 0; I < Count; ++I)
 				{
 					auto Card = std::make_shared<MBrowserCard>(Grid, Tile);
-					Line->AddChild(Card, FMonaBoxSize::Fill(), {.Padding = {3, 3, 3, 3}});
+					Line->AddChild(Card, FMonaBoxSize::Fill(), {.Padding = Tile.CardPadding()});
 					Cards.push_back(std::move(Card));
 				}
 				SetContent(Line);
@@ -32,30 +32,75 @@ namespace Durin::ContentBrowser::Private
 		};
 	}
 
+	auto FBrowserTileLayout::Fit(float Preferred, float Height, const FMonaStyles& Styles) -> FBrowserTileLayout
+	{
+		const auto Line = [](const FMonaLabelStyle& Style) {
+			const auto& Text = Style.Text;
+			return std::ceil(Text.LineHeight > 0 ? Text.LineHeight : Text.FontSize * 1.25f);
+		};
+		const float Name = Line(Styles.Label), Type = Line(Styles.Caption);
+		FBrowserTileLayout Regular{Preferred, false, true, 0};
+		Regular.Height = Gap + Regular.TextStart() + Name + Type + 4 * LabelPadding;
+		if (Height <= 0 || Height >= Regular.Height) return Regular;
+		Regular.ShowType = false;
+		Regular.Height -= Type + 2 * LabelPadding;
+		if (Height >= Regular.Height) return Regular;
+
+		// Discrete compact sizes keep the grid stable while dragging the dock splitter.
+		const float Border = 2 * PreviewInset;
+		const float CompactHeight = Gap + std::max(40 + Border, Name + Type + 2 * (Styles.Label.Padding + Styles.Caption.Padding));
+		if (Height >= CompactHeight) return {40, true, true, CompactHeight};
+		const float Size = Height >= Gap + 40 + Border ? 40.f : 24.f;
+		return {Size, true, false, Gap + std::max(Size + Border, Name + 2 * Styles.Label.Padding)};
+	}
+
+	auto FBrowserTileLayout::TextSlot() const -> FMonaSlot
+	{
+		if (Compact) return {.Padding = {TextStart(), 0, TextInset, 0}, .Vertical = EMonaAlign::Center};
+		return {.Padding = {TextInset, TextStart(), TextInset, 0}, .Vertical = EMonaAlign::Start};
+	}
+
+	auto FBrowserTileLayout::Preview(FMonaRect Card) const -> FMonaRect
+	{
+		const auto Space = Card.Max - Card.Min;
+		const float Side = std::clamp(std::min(Space.x, Space.y) - 2 * PreviewInset, 0.f, IconSize);
+		const float Left = Compact ? PreviewInset : (Space.x - Side) * .5f;
+		const float Top = Compact ? (Space.y - Side) * .5f : PreviewInset;
+		const auto Min = Card.Min + FVector2f{Left, Top};
+		return {Min, Min + FVector2f{Side, Side}};
+	}
+
 	auto MBrowserCard::Bind(const FContentBrowserItem* Item) -> void
 	{
 		Present({}, false, false);
 		if (!Label)
 		{
-			Label = std::make_shared<MEllipsisLabel>("");
-			if (Tile.Compact)
+			auto MakeLabel = [&](FMonaLabelStyle FMonaStyles::* Role) {
+				if (Tile.Compact) return std::make_shared<MEllipsisLabel>("", Role);
+				return std::make_shared<MEllipsisLabel>("", Role, EMonaAlign::Center, Tile.LabelPadding);
+			};
+			Label = MakeLabel(&FMonaStyles::Label);
+			if (Tile.ShowType)
 			{
 				auto Text = std::make_shared<MVerticalBox>();
 				Text->AddChild(Label);
-				if (Tile.IconSize >= 40)
-				{
-					Type = std::make_shared<MEllipsisLabel>("", &FMonaStyles::Caption);
-					Text->AddChild(Type);
-				}
-				ReplaceContent(Text, {.Padding = {Tile.IconSize + 12, 0, 5, 0}, .Vertical = EMonaAlign::Center});
+				Type = MakeLabel(&FMonaStyles::Caption);
+				Text->AddChild(Type);
+				ReplaceContent(Text, Tile.TextSlot());
 			}
-			else ReplaceContent(Label, {.Padding = {5, 0, 5, 5}, .Vertical = EMonaAlign::End});
+			else ReplaceContent(Label, Tile.TextSlot());
 		}
 		bBound = Item != nullptr;
 		bFolder = Item && Item->IsFolder();
 		bAsset = Item && Item->IsAsset();
+		Label->SetMiddleEllipsis(Item && !bFolder && Item->GetItemName().find('_') != std::string::npos, '_');
 		Label->SetText(Item ? Item->GetItemName() : "");
-		if (Type) Type->SetText(Item ? ContentBrowserQuery::TypeLabel(*Item) : "");
+		SetToolTipText(Label->GetText());
+		if (Type)
+		{
+			Type->SetText(Item && !bFolder ? ContentBrowserQuery::TypeLabel(*Item) : "");
+			Type->SetCollapsed(Type->GetText().empty() || Type->GetText() == Label->GetText());
+		}
 		Invalidate(EMonaInvalidateWidgetReason::Paint);
 	}
 
@@ -67,6 +112,8 @@ namespace Durin::ContentBrowser::Private
 		if (!ImageChanged && Size == Dimensions && State == View.State && Selected == bSelected && Active == bActive) return;
 		State = View.State;
 		Dimensions = Size;
+		if (Type && Selected != bSelected)
+			Type->SetStyleRole(Selected ? &FMonaStyles::Status : &FMonaStyles::Caption);
 		bSelected = Selected;
 		bActive = Active;
 		Invalidate(EMonaInvalidateWidgetReason::Paint);
@@ -78,41 +125,60 @@ namespace Durin::ContentBrowser::Private
 		const auto Owner = bSelected || bActive ? Grid.lock() : nullptr;
 		Style.Background(bSelected, Owner && Owner->HasFocusWithin(), IsHovered() && IsEffectivelyEnabled()).Paint(Out, Bounds, Clip);
 		if (bActive && Owner && Owner->HasFocus()) Style.Selector.PaintLeft(Out, Bounds, Clip);
-		const auto Space = Bounds.Max - Bounds.Min;
-		const float Side = std::min(Space.x - 10, Space.y - (Tile.Compact ? 10 : 32));
+		const auto Preview = Tile.Preview(Bounds);
+		const float Side = Preview.Max.y - Preview.Min.y;
 		if (Side <= 0) return;
-		const auto Center = Bounds.Min + FVector2f{Tile.Compact ? Side * .5f + 5 : Space.x * .5f, Side * .5f + 5};
-		auto Box = [&](float X, float Y, float W, float H, uint32 Color, float Radius = 0) {
-			const auto Min = Center + FVector2f{X, Y} * Side;
-			FMonaBrush::Rounded(Color, Radius * Side).Paint(Out, {Min, Min + FVector2f{W, H} * Side}, Clip);
-		};
-		const auto Preview = FMonaRect{Bounds.Min + FVector2f{3, 3},
-			{Tile.Compact ? Center.x + Side * .5f + 2 : Bounds.Max.x - 3, Center.y + Side * .5f + 2}};
-		const auto& Palette = FMonaStyleSet::Resolve(GetStyleSet());
-		const auto Well = Palette.MenuBar.Draw == EMonaBrushDraw::Solid ? Palette.MenuBar.Tint : 0xff211e1b;
-		FMonaBrush::Rounded(Well, 3).Paint(Out, Preview, Clip);
+		const auto Center = (Preview.Min + Preview.Max) * .5f;
 		if (Image)
 		{
 			const auto Half = Dimensions.x > 0 && Dimensions.y > 0
 				? Dimensions * (.5f * Side / std::max(Dimensions.x, Dimensions.y)) : FVector2f{Side * .5f, Side * .5f};
 			Out.push_back({{Center - Half, Center + Half}, Clip, 0xffffffff, Image});
+			return;
 		}
-		else if (bFolder)
+
+		// Both glyphs span one unit on their long axis, centered in the same square.
+		const float ArtSize = Side * .90f;
+		auto Box = [&](float X, float Y, float W, float H, uint32 Color, float Radius) {
+			const auto Min = Center + FVector2f{X, Y} * ArtSize;
+			FMonaBrush::Rounded(Color, Radius * ArtSize).Paint(Out, {Min, Min + FVector2f{W, H} * ArtSize}, Clip);
+		};
+		if (bFolder)
 		{
-			// Tile art is drawn at the destination size. The tree glyph is only 16 logical units.
-			Box(-.38f, -.30f, .32f, .19f, 0xff4086cc, .045f);
-			Box(-.38f, -.22f, .76f, .50f, 0xff4086cc, .045f);
-			Box(-.33f, -.16f, .66f, .30f, 0xffd6efff, .025f);
-			Box(-.39f, -.10f, .78f, .40f, 0xff75c6f7, .045f);
+			// Raised tab, inset sheets and the rolled edge of the front pocket.
+			Box(-.47f, -.41f, .41f, .24f, 0xff3185db, .055f);
+			Box(-.47f, -.30f, .94f, .64f, 0xff3185db, .055f);
+			if (Side >= 40) Box(-.39f, -.24f, .78f, .31f, 0xffa3c7e7, .032f);
+			Box(-.43f, -.19f, .86f, .31f, 0xffe4f5ff, .032f);
+			Box(-.50f, -.10f, 1.f, .51f, 0xff3e9ce9, .065f);
+			Box(-.50f, -.12f, 1.f, .49f, 0xff86d5ff, .065f);
+			Box(-.50f, -.09f, 1.f, .46f, 0xff52affb, .065f);
+			return;
 		}
-		else
+
+		// A colored header distinguishes packaged assets from loose files.
+		const uint32 Accent = bAsset ? 0xffd57a35 : 0xff847567;
+		Box(-.36f, -.46f, .72f, .96f, 0xff887666, .06f);
+		Box(-.36f, -.50f, .72f, .96f, 0xfff5e7db, .06f);
+		Box(-.24f, -.36f, .28f, .08f, Accent, .025f);
+		Box(-.24f, -.105f, .48f, .045f, 0xff887260, .022f);
+		Box(-.24f, .025f, .48f, .045f, 0xff887260, .022f);
+		if (Side >= 40) Box(-.24f, .155f, .30f, .045f, 0xff887260, .022f);
+
+		const auto& Palette = FMonaStyleSet::Resolve(GetStyleSet());
+		// Marks occupy the empty corner of fallback artwork, never a live image.
+		const float Unit = std::clamp(Side / 24.f, 1.f, 3.f);
+		auto Mark = [&](const FMonaBrush& Brush, float X, float Y, float Height) {
+			const auto End = Preview.Max - FVector2f{X, Y} * Unit;
+			Brush.Paint(Out, {End - FVector2f{Unit, Height * Unit}, End}, Clip);
+		};
+		if (State == EAssetThumbnailState::Failed)
 		{
-			Box(-.23f, -.3f, .46f, .6f, bAsset ? 0xffd59671 : 0xffa39a91, .04f);
-			Box(-.14f, -.14f, .28f, .04f, 0xff423629);
-			Box(-.14f, -.03f, .21f, .04f, 0xff423629);
-			if (State == EAssetThumbnailState::Failed) Box(-.23f, .23f, .46f, .07f, 0xff527be6);
-			if (State == EAssetThumbnailState::Pending) Box(-.23f, .23f, .46f, .07f, 0xffedc36a);
+			Mark(Palette.ErrorMark, 0, 2, 3);
+			Mark(Palette.ErrorMark, 0, 0, 1);
 		}
+		else if (State == EAssetThumbnailState::Pending)
+			for (float X : {0.f, 2.f, 4.f}) Mark(Palette.PendingMark, X, 0, 1);
 	}
 
 	MBrowserGrid::MBrowserGrid(FBrowserTileLayout Layout, FSelectionIntent Intent, std::function<void(float)> Zoom)
@@ -120,11 +186,22 @@ namespace Durin::ContentBrowser::Private
 			return GenerateCards(Id, std::move(Row));
 		}), Tile(Layout), Select(std::move(Intent)), Resize(std::move(Zoom)) {}
 
-	auto MBrowserGrid::Reflow(const FContentBrowserItemRange& Range, float Width) -> bool
+	auto MBrowserGrid::FirstVisibleKey() const -> FContentBrowserItemKey
 	{
-		// Remount can precede arrangement. Keep the existing rows until a width is known.
-		const auto Count = Width > 0 ? std::max<size_t>(1, static_cast<size_t>(Width / Tile.ColumnWidth())) : Columns;
-		if (Count == Columns && Items.begin() == Range.begin()) return false;
+		const size_t Index = size_t(GetOffset() / GetLineHeight()) * Columns;
+		return Index < Items.size() ? Items[Index].GetItemKey() : FContentBrowserItemKey{};
+	}
+
+	auto MBrowserGrid::IsCursorVisible() const -> bool
+	{
+		if (!Active.Value) return false;
+		const auto Row = LineBounds(int32((Active.Value - 1) / Columns));
+		const auto Clip = GetArrangedGeometry().Clip;
+		return Row.Max.y > Clip.Min.y && Row.Min.y < Clip.Max.y;
+	}
+
+	auto MBrowserGrid::Reflow(const FContentBrowserItemRange& Range, size_t Count) -> void
+	{
 		ReleaseImages();
 		Columns = Count;
 		Items = Range;
@@ -132,7 +209,6 @@ namespace Durin::ContentBrowser::Private
 		for (size_t I = 0; I < Rows.size(); ++I) Rows[I] = {I + 1};
 		RefreshItems(FMonaListItemsSource::Create(Rows));
 		RebuildList();
-		return true;
 	}
 
 	auto MBrowserGrid::GenerateCards(FId Row, std::shared_ptr<MWidget> Recycled) -> std::shared_ptr<MWidget>

@@ -142,6 +142,8 @@ namespace Durin
 		Validate(&FMonaStyles::MenuBar, "MenuBar");
 		Validate(&FMonaStyles::ToolBar, "ToolBar");
 		Validate(&FMonaStyles::Separator, "Separator");
+		Validate(&FMonaStyles::ErrorMark, "ErrorMark");
+		Validate(&FMonaStyles::PendingMark, "PendingMark");
 		Validate(&FMonaStyles::RunningOutline, "RunningOutline");
 		Validate(&FMonaStyles::PausedOutline, "PausedOutline");
 		Validate(&FMonaStyles::Dock, "Dock");
@@ -190,6 +192,8 @@ namespace Durin
 		Add(Values.MenuBar);
 		Add(Values.ToolBar);
 		Add(Values.Separator);
+		Add(Values.ErrorMark);
+		Add(Values.PendingMark);
 		Add(Values.RunningOutline);
 		Add(Values.PausedOutline);
 		for (const auto* Brush : Values.Dock.Brushes()) Add(*Brush);

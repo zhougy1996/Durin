@@ -1,5 +1,6 @@
 #include "Widgets/MControls.h"
 #include "Widgets/MMultiBoxWidget.h"
+#include "Fonts/MonaFontServices.h"
 
 namespace Durin
 {
@@ -292,6 +293,33 @@ namespace Durin
 		Combo->Row->AddChild(Combo->Arrow);
 		Combo->InitializeStyle(std::move(Style));
 		return Combo;
+	}
+
+	auto MComboBox::SetFitOptions(bool Enabled) -> void
+	{
+		if (!CanChange() || Enabled == bool(OptionMeasure)) return;
+		if (Enabled) OptionMeasure = std::make_unique<FOptionMeasure>();
+		else OptionMeasure.reset();
+		Invalidate(EMonaInvalidateWidgetReason::Layout);
+	}
+
+	auto MComboBox::ComputeDesiredSize() const -> FVector2f
+	{
+		auto Desired = MWidget::ComputeDesiredSize();
+		if (!OptionMeasure) return Desired;
+		auto& Measure = *OptionMeasure;
+		const auto& Text = GetComboStyle().Button.Label.Text;
+		const float Scale = GetSurfaceScale();
+		if (Measure.Scale != Scale || !Measure.Text.SameMetrics(Text))
+		{
+			Measure = {Text, Scale};
+			for (const auto& Option : Options)
+				if (auto Layout = Mona::FMonaFontServices::Shape(Option.Label, Text, Scale))
+					Measure.Width = std::max(Measure.Width, Layout->Size.x);
+		}
+		// The row already measured its arrow, caption and style insets.
+		Desired.x += std::max(0.f, Measure.Width - ValueLabel->GetCachedDesiredSize().x);
+		return Desired;
 	}
 
 	auto MComboBox::SetSelection(std::optional<size_t> Index, std::string_view InUnknown) -> void

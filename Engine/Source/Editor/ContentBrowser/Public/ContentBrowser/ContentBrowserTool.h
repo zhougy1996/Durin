@@ -22,7 +22,8 @@ namespace Durin::ContentBrowser
 		uint8 ViewMode = 0;
 		float IconSize = DefaultIconSize;
 		bool bIconSizeLocked = false;
-		float TreeWidth = DefaultTreeRatio;
+		// Unset until a user commits a splitter drag. Never persist arranged widths.
+		std::optional<float> TreeWidth;
 		bool bShowHiddenFiles = false;
 		std::string LastDirectory;
 		bool bSaveAssetsOnPaste = true;

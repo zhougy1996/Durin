@@ -80,6 +80,7 @@ namespace Durin::ContentBrowser::Private
 		auto NavigateHistory(int32 Delta) -> void;
 		auto SelectItem(size_t Index, bool Extend, bool Toggle) -> void;
 		auto ClearSelection() -> void;
+		auto ClearFilters() -> void;
 		auto SetSearch(std::string_view Text) -> void;
 		auto SetFilter(EContentBrowserTypeFilter Filter, std::vector<std::string> Category = {}) -> void;
 		auto SetShowRedirectors(bool Show) -> void;
@@ -179,7 +180,7 @@ namespace Durin::ContentBrowser::Private
 		bool bShowSelectionDetails = false;
 		bool bIconSizeLocked = false;
 		float IconSize;
-		float DirectoryTreeWidth;
+		std::optional<float> ManualTreeRatio;
 		struct FPendingFolder
 		{
 			FContentBrowserItemDataTemporaryContext Context;

@@ -11,7 +11,7 @@ namespace Durin::ContentBrowser::Private::ItemAttributes
 			if (const auto* Text = Value.GetValue<std::string>()) return *Text;
 		return {};
 	}
-	inline auto Unsigned(const FContentBrowserItem& Item, std::string_view Key) -> uint64
+	inline auto TryUnsigned(const FContentBrowserItem& Item, std::string_view Key) -> std::optional<uint64>
 	{
 		FContentBrowserItemDataAttributeValue Value;
 		if (Item.GetItemAttribute(Key, Value))
@@ -19,7 +19,11 @@ namespace Durin::ContentBrowser::Private::ItemAttributes
 			if (const auto* Number = Value.GetValue<uint64>()) return *Number;
 			if (const auto* Number = Value.GetValue<int64>(); Number && *Number >= 0) return static_cast<uint64>(*Number);
 		}
-		return 0;
+		return {};
+	}
+	inline auto Unsigned(const FContentBrowserItem& Item, std::string_view Key) -> uint64
+	{
+		return TryUnsigned(Item, Key).value_or(0);
 	}
 	inline auto Signed(const FContentBrowserItem& Item, std::string_view Key) -> int64
 	{

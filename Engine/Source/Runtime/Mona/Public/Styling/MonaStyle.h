@@ -231,6 +231,8 @@ namespace Durin
 		FMonaButtonStyle Tool, CheckedTool;
 		FMonaComboStyle Menu;
 		FMonaBrush MenuBar, ToolBar, Separator;
+		FMonaBrush PendingMark = FMonaBrush::Solid(0xffedc36a);
+		FMonaBrush ErrorMark = FMonaBrush::Solid(0xff527be6);
 		FMonaBrush RunningOutline, PausedOutline;
 		FMonaDockStyle Dock;
 		FMonaCheckBoxStyle CheckBox;

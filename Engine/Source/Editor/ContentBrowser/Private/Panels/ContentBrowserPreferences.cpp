@@ -9,7 +9,7 @@ namespace Durin::ContentBrowser::Private
 		NextSettings.ViewMode = static_cast<uint8>(ViewMode);
 		NextSettings.IconSize = IconSize;
 		NextSettings.bIconSizeLocked = bIconSizeLocked;
-		NextSettings.TreeWidth = DirectoryTreeWidth;
+		NextSettings.TreeWidth = ManualTreeRatio;
 		NextSettings.bShowHiddenFiles = Model.IsShowingHiddenFiles();
 		NextSettings.LastDirectory = Model.GetCurrentPhysicalPath().empty() ? Model.GetCurrentVirtualPath() : Model.GetCurrentPhysicalPath();
 		return NextSettings;
@@ -32,7 +32,7 @@ namespace Durin::ContentBrowser::Private
 
 	auto FContentBrowserPanel::RestoreViewSettings(const FPresentationSettings& Next) -> void
 	{
-		DirectoryTreeWidth = Next.TreeWidth;
+		ManualTreeRatio = Next.TreeWidth;
 		ViewMode = static_cast<EContentBrowserViewMode>(Next.ViewMode);
 		IconSize = Next.IconSize;
 		bIconSizeLocked = Next.bIconSizeLocked;
@@ -69,7 +69,6 @@ namespace Durin::ContentBrowser::Private
 	auto FContentBrowserPanel::ResetPreferences() -> bool
 	{
 		FPresentationSettings Next;
-		Next.TreeWidth = DirectoryTreeWidth;
 		Next.LastDirectory = Model.GetCurrentPhysicalPath().empty() ? Model.GetCurrentVirtualPath() : Model.GetCurrentPhysicalPath();
 		return ApplyPreferences(Next);
 	}

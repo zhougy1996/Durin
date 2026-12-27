@@ -32,6 +32,26 @@ independently. Their ImGui color names do not map directly to widget roles.
 
 [FEditorTheme](../../../Engine/Source/Editor/EditorStyle/Public/EditorStyle.h) stores packed linear AABBGGRR tints and logical dimensions. Panel supplies the opaque window clear and tree background. Raised marks controls, Input marks editable areas and Popup separates options from the underlying panel. Selection fills an active row. Its selector and keyboard focus use Focus. Preserve a visible mark when foreground colors are similar.
 
+The content browser paints folder and document artwork directly over the
+TableRow background so hover and selection remain visible around the silhouette.
+PendingMark uses Focus and ErrorMark uses Warning. Cards inherit Label and
+Caption typography. Regular cards center each fitted line beneath the preview
+with one unit of label padding. All items share a square preview and the same name
+baseline. Leave six units between the preview and the name slot. Folder and
+document artwork fills 90% of the longer axis. Folder
+and redundant type captions stay empty without changing row height. Compact cards
+keep left-aligned text beside the preview. Selected cards use Status for the
+type line to increase contrast while retaining Caption metrics.
+
+Tree, breadcrumb, search and list icons inherit the Label foreground on
+each style publication. The editor supplies the icon identity. Mona retains
+the same logical image extent when only the tint changes.
+
+Content browser list rows pair the name with a catalog icon and align
+binary sizes at the trailing edge. Header labels use the same horizontal
+alignment as their cells. The active direction follows the label. Idle
+column dividers use the normal splitter brush and expand on hover or drag.
+
 Buttons and fields share CornerRadius. FocusWidth controls the inset ring. Editable fields have a one-unit separator outline. Popup options meet at square edges. A shared 17 × 17 alpha mask stretches across the popup with eight-unit margins. The mask is built during theme construction and retained by the style set and any outstanding snapshots.
 
 ControlHeight (26) and RowHeight (24) include the body line and symmetric padding for controls and popup rows respectively. Spacing applies to standalone labels. Use [typed role inheritance](../../Runtime/Application/MonaWidgets.md) for changing presentation. A local override pins the entire selected role until cleared.

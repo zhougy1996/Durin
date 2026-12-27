@@ -24,6 +24,7 @@ namespace Durin
 			bool bVisible = true;
 			EMonaColumnSort InitialSort = EMonaColumnSort::None;
 			FMonaSlot CellSlot;
+			float MinWidth = 0; // Reserved space for fill columns and lower bound for manual grips.
 			auto operator==(const FColumn&) const -> bool = default;
 		};
 		using FColumns = std::vector<FColumn>;

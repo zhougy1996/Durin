@@ -41,13 +41,19 @@ namespace Durin::MaterialEditor
 				Component.SetMaterial(Slot, Material);
 		}
 
-		auto MakeMaterialPreviewView() -> FThumbnailPreviewView
+		auto MakeMaterialPreviewView(double Radius, const FAssetThumbnailOutputSettings& Output) -> FThumbnailPreviewView
 		{
 			const auto& Contract = MaterialStudio;
+			// Fit the tangent silhouette of the centered sphere along the shorter image axis.
+			constexpr double DiameterFraction = 0.90;
+			const double Aspect = static_cast<double>(Output.Width) / Output.Height;
+			const double HalfFov = Math::DegreesToRadians(Contract.VerticalFieldOfViewDegrees * 0.5);
+			const double HalfAngle = std::atan(std::tan(HalfFov) * std::min(1.0, Aspect) * DiameterFraction);
+			const double Distance = Radius / std::sin(HalfAngle);
 			const FVector3 Eye = Math::Normalize(FVector3(
 				Contract.CameraDirectionX,
 				Contract.CameraDirectionY,
-				Contract.CameraDirectionZ)) * static_cast<double>(Contract.CameraDistance);
+				Contract.CameraDirectionZ)) * Distance;
 			const FVector3 Forward = Math::Normalize(-Eye);
 			const FVector3 Right = Math::Normalize(
 				Math::Cross(FVectorConstants::Up, Forward));
@@ -153,9 +159,14 @@ namespace Durin::MaterialEditor
 	{
 		auto* Actor = GetPreviewActor();
 		auto* Component = Actor ? Actor->FindComponentByExactClass<DStaticMeshComponent>() : nullptr;
-		if (!Component) return Context.Fail("The rendered-thumbnail material preview is unavailable.");
+		if (!Component || !Component->GetStaticMesh()) return Context.Fail("The rendered-thumbnail material preview is unavailable.");
+		const auto Bounds = Component->GetStaticMesh()->GetLOD0LocalBounds();
+		if (!Bounds) return Context.Fail("The thumbnail sphere bounds are unavailable.");
+		const auto Extent = Bounds->GetExtent();
+		const double Radius = std::max({Extent.x, Extent.y, Extent.z}) * MaterialStudio.SphereUniformScale;
+		if (!std::isfinite(Radius) || Radius <= 0) return Context.Fail("The thumbnail sphere radius is invalid.");
 		BindPreviewMaterial(*Component, &Material);
-		Context.SubmitViewFamily(*this, MakeMaterialPreviewView());
+		Context.SubmitViewFamily(*this, MakeMaterialPreviewView(Radius, Context.GetOutputSettings()));
 		Component->ClearMaterialOverrides();
 	}
 

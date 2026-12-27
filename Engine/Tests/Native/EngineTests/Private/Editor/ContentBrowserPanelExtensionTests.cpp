@@ -4,6 +4,7 @@
 #include "ObjectTools.h"
 #include "Widgets/MonaWidgetRoot.h"
 #include "Widgets/MSplitter.h"
+#include "Widgets/MTableView.h"
 #include "Editor/ContentBrowserQualification.h"
 #include "Panels/RetainedBrowserGrid.h"
 #include "EditorToolbar.h"
@@ -658,6 +659,12 @@ namespace Durin::ContentBrowser::Private
 			ASSERT_NO_FATAL_FAILURE(Resize(40));
 			ASSERT_GT(Saved.TreeWidth, .32f);
 			const auto Accepted = Saved.TreeWidth;
+			Root.SetSurface({1920, 600}, 1.f);
+			Frame();
+			Frame();
+			EXPECT_EQ(Split->GetShare(0), Accepted);
+			Root.SetSurface({900, 600}, 1.f);
+			Frame();
 			Writable = false;
 			ASSERT_NO_FATAL_FAILURE(Resize(-50));
 			EXPECT_EQ(Split->GetShare(0), Accepted);
@@ -1057,8 +1064,9 @@ namespace Durin::ContentBrowser::Private
 		for (float Scale : {1.f, 1.25f, 1.5f, 2.f})
 		{
 			FMonaWidgetRoot Preview;
-			Preview.SetSurface({176, 198}, Scale);
-			auto Card = std::make_shared<MBrowserCard>(std::weak_ptr<MWidget>{}, FBrowserTileLayout::Fit(160, 198));
+			const auto Tile = FBrowserTileLayout::Fit(160, 0, FMonaStyleSet::Resolve(nullptr));
+			Preview.SetSurface({Tile.ColumnWidth(), Tile.RowHeight()}, Scale);
+			auto Card = std::make_shared<MBrowserCard>(std::weak_ptr<MWidget>{}, Tile);
 			Card->Bind(&Panel.GetModel().GetItems()[0]);
 			ASSERT_TRUE(Preview.SetContent(Card));
 			auto Paint = Preview.Update();
@@ -1128,7 +1136,9 @@ namespace Durin::ContentBrowser::Private
 	TEST_F(FContentBrowserPanelExtensionTests, RetainedGridReflowsScrollsAndReleasesDemand)
 	{
 		const auto Directory = Testing::CreateTestFixtureDirectory("BrowserGrid");
-		for (int I = 0; I < 128; ++I) std::ofstream(Directory / std::format("Tile{:03}.png", I)) << "invalid";
+		// Leave a partial last row so Down from the preceding row must clamp.
+		constexpr size_t Count = 127;
+		for (size_t I = 0; I < Count; ++I) std::ofstream(Directory / std::format("Tile{:03}.png", I)) << "invalid";
 		const std::array Mounts{FMountPoint{.VirtualRoot = "/Grid/", .Owner = EMountOwner::Test,
 			.Root = Directory, .bAutoScan = true, .bContentWritable = true}};
 		Testing::FScopedMountRegistryFixture Registry(Mounts);
@@ -1144,7 +1154,7 @@ namespace Durin::ContentBrowser::Private
 		using Access = FContentBrowserPanelTestAccess;
 		Access::FinishCapture(Panel);
 		const auto Items = Panel.GetModel().GetItems();
-		ASSERT_EQ(Items.size(), 128u);
+		ASSERT_EQ(Items.size(), Count);
 		auto Demand = [&] {
 			return std::ranges::count_if(Items, [&](const auto& Item) {
 				return Access::References(Panel).Find(Item.GetItemKey()).State != EAssetThumbnailState::None;
@@ -1163,10 +1173,13 @@ namespace Durin::ContentBrowser::Private
 		EXPECT_EQ(Panel.GetSelection().Selected.size(), 2u);
 		EXPECT_FALSE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Space, 0, EKeyModFlags::Control}));
 		ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::End}));
+		ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Up}));
+		ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Right}));
+		ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Down}));
 		Frame();
 		Frame();
-		ASSERT_TRUE(Panel.GetSelection().Selected.contains(Items[127].GetItemKey()));
-		EXPECT_TRUE(Grid->GetVisibleRow(int32(127 / Columns)));
+		ASSERT_TRUE(Panel.GetSelection().Selected.contains(Items[Count - 1].GetItemKey()));
+		EXPECT_TRUE(Grid->GetVisibleRow(int32((Count - 1) / Columns)));
 		EXPECT_EQ(Access::References(Panel).Find(Items[0].GetItemKey()).State, EAssetThumbnailState::None);
 		Access::References(Panel).ApplyContentChanges({.bFullRefresh = true});
 		EXPECT_EQ(Demand(), 0);
@@ -1180,22 +1193,31 @@ namespace Durin::ContentBrowser::Private
 			EXPECT_LE(Grid->GetRealizedRows().size(), 4u);
 			EXPECT_LE(Demand(), (Grid->GetRealizedRows().size() + 4) * Columns);
 		}
+		const auto Anchor = size_t(Grid->GetOffset() / Grid->GetLineHeight()) * Columns;
 		Root.SetSurface({440, 320}, 1.5f);
 		Frame();
 		Frame();
 		EXPECT_LT(Grid->GetColumns(), Columns);
-		EXPECT_TRUE(Grid->GetVisibleRow(int32(127 / Grid->GetColumns())));
+		EXPECT_EQ(size_t(Grid->GetOffset() / Grid->GetLineHeight()), Anchor / Grid->GetColumns());
+		EXPECT_TRUE(Panel.GetSelection().Selected.contains(Items[Count - 1].GetItemKey()));
+		const auto BeforeZoom = Grid->FirstVisibleKey();
 		auto Settings = Panel.CurrentSettings();
 		Settings.IconSize = 151;
 		ASSERT_TRUE(Panel.ApplyPreferences(Settings));
 		Frame();
 		Frame();
 		ASSERT_FALSE(Grid->IsMounted());
+		Grid = std::dynamic_pointer_cast<MBrowserGrid>(FindBrowserResults(Root));
+		ASSERT_TRUE(Grid);
+		EXPECT_EQ(Grid->FirstVisibleKey(), BeforeZoom);
+		ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Left}));
+		EXPECT_TRUE(Panel.GetSelection().Selected.contains(Items[Count - 2].GetItemKey()));
+		ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Right}));
 		Settings.ViewMode = 1;
 		ASSERT_TRUE(Panel.ApplyPreferences(Settings));
 		Frame();
 		EXPECT_EQ(Demand(), 0);
-		EXPECT_TRUE(Panel.GetSelection().Selected.contains(Items[127].GetItemKey()));
+		EXPECT_TRUE(Panel.GetSelection().Selected.contains(Items[Count - 1].GetItemKey()));
 		Settings.ViewMode = 0;
 		ASSERT_TRUE(Panel.ApplyPreferences(Settings));
 		Frame();
@@ -1230,10 +1252,13 @@ namespace Durin::ContentBrowser::Private
 		FContentBrowserPanelTestAccess::FinishCapture(Panel);
 		const auto Items = Panel.GetModel().GetItems();
 		ASSERT_EQ(Items.size(), 1u);
-		auto Card = std::make_shared<MBrowserCard>(std::weak_ptr<MWidget>{}, FBrowserTileLayout::Fit(88, 160));
+		const auto Tile = FBrowserTileLayout::Fit(88, 0, FMonaStyleSet::Resolve(nullptr));
+		auto Card = std::make_shared<MBrowserCard>(std::weak_ptr<MWidget>{}, Tile);
 		Card->Bind(&Items[0]);
+		ASSERT_TRUE(Card->GetToolTip());
+		EXPECT_EQ(Card->GetToolTip()->Text, Items[0].GetItemName());
 		FMonaWidgetRoot Root;
-		Root.SetSurface({160, 160}, 1.f);
+		Root.SetSurface({160, Tile.RowHeight()}, 1.f);
 		ASSERT_TRUE(Root.SetContent(Card));
 		class FTestTexture final : public FRHITexture { public: ~FTestTexture() override = default; };
 		FTextureRHIRef A = new FTestTexture();
@@ -1254,6 +1279,7 @@ namespace Durin::ContentBrowser::Private
 		ASSERT_NE(Replacement, Updated->end());
 		EXPECT_EQ(Replacement->Image->lock()->GetDisplayTexture(), B);
 		Card->Bind(nullptr);
+		EXPECT_FALSE(Card->GetToolTip());
 		EXPECT_TRUE(Replacement->Image->expired());
 		EXPECT_TRUE(std::ranges::none_of(*Root.Update(), [](const auto& Box) { return Box.Image.has_value(); }));
 	}
@@ -1358,7 +1384,15 @@ namespace Durin::ContentBrowser::Private
 			ASSERT_EQ(Panel.GetModel().GetItems().size(), 2u);
 			auto List = FindBrowserResults(Root);
 			ASSERT_TRUE(List && List->GetVisibleRow(0));
-			const auto Point = List->GetVisibleRow(0)->GetArrangedGeometry().Clip.Min + FVector2f(20, 12);
+			// Exercise the type caption as part of the same clickable card.
+			const auto Point = List->GetVisibleRow(0)->GetArrangedGeometry().Clip.Min
+				+ FVector2f(20, Mode == 0 ? List->GetLineHeight() - 16 : 12);
+			if (Mode == 0)
+			{
+				const auto Caption = std::dynamic_pointer_cast<MEllipsisLabel>(Root.Pick(Point));
+				ASSERT_TRUE(Caption);
+				EXPECT_EQ(Caption->GetText(), ContentBrowserQuery::TypeLabel(Panel.GetModel().GetItems()[0]));
+			}
 			auto Click = [&](double Time, EKeyModFlags Mods = EKeyModFlags::None) {
 				EXPECT_TRUE(Root.Dispatch({.Type = EMonaInput::Down, .Position = Point, .Mods = Mods}, Time));
 				Update();
@@ -1416,9 +1450,9 @@ namespace Durin::ContentBrowser::Private
 		Frame();
 		auto Grid = std::dynamic_pointer_cast<MBrowserGrid>(FindBrowserResults(Root));
 		ASSERT_TRUE(Grid);
-		auto FindTool = [&](std::string_view Label) -> std::shared_ptr<MEditorTool> {
+		auto FindTool = [&](std::string_view Label, float Y = 10) -> std::shared_ptr<MEditorTool> {
 			for (float X = 4; X < 800; X += 6)
-				for (auto Widget = Root.Pick({X, 10}); Widget; Widget = Widget->GetParent())
+				for (auto Widget = Root.Pick({X, Y}); Widget; Widget = Widget->GetParent())
 					if (auto Button = std::dynamic_pointer_cast<MEditorTool>(Widget); Button && Button->GetName() == FName(Label))
 						return Button;
 			return {};
@@ -1436,7 +1470,7 @@ namespace Durin::ContentBrowser::Private
 		ASSERT_TRUE(GridButton->GetToolTip());
 		EXPECT_EQ(GridButton->GetToolTip()->Text, "Grid");
 		EXPECT_TRUE(FindTool("List"));
-		EXPECT_FALSE(FindTool("Larger thumbnails"));
+		EXPECT_FALSE(FindTool("Larger thumbnails", 150));
 		ASSERT_TRUE(Grid->Tile.Compact);
 		ASSERT_TRUE(Grid->GetVisibleRow(0));
 		EXPECT_LE(Grid->GetLineHeight(), Grid->GetArrangedGeometry().GetLocalSize().y);
@@ -1452,7 +1486,7 @@ namespace Durin::ContentBrowser::Private
 		Grid = std::dynamic_pointer_cast<MBrowserGrid>(FindBrowserResults(Root));
 		ASSERT_TRUE(Grid);
 		EXPECT_FALSE(Grid->Tile.Compact);
-		EXPECT_TRUE(FindTool("Larger thumbnails"));
+		EXPECT_TRUE(FindTool("Larger thumbnails", 410));
 		EXPECT_TRUE(HasIcon(EEditorIcon::ZoomIn));
 		EXPECT_TRUE(HasIcon(EEditorIcon::ZoomOut));
 		EXPECT_EQ(Grid->Tile.IconSize, 120.f);
@@ -1472,7 +1506,34 @@ namespace Durin::ContentBrowser::Private
 		SwitchTo("List");
 		EXPECT_FALSE(Grid->IsMounted());
 		EXPECT_TRUE(HasIcon(EEditorIcon::File));
-		EXPECT_TRUE(HasIcon(EEditorIcon::SortAscending));
+		auto List = FindBrowserResults(Root);
+		ASSERT_TRUE(List);
+		auto Table = std::dynamic_pointer_cast<MTableView>(List->GetParent());
+		ASSERT_TRUE(Table && Table->GetHeaderRow());
+		auto Header = Table->GetHeaderRow();
+		EXPECT_EQ(Header->GetSortedColumn(), FName("Name"));
+		EXPECT_EQ(Header->GetSortMode(), EMonaColumnSort::Ascending);
+		auto Row = std::dynamic_pointer_cast<MMultiColumnTableRow>(List->GetVisibleRow(0));
+		ASSERT_TRUE(Row);
+		auto Size = std::dynamic_pointer_cast<MEllipsisLabel>(Row->GetWidgetForColumn("Size"));
+		ASSERT_TRUE(Size);
+		EXPECT_EQ(Size->GetText(), "—");
+		ASSERT_TRUE(Header->SetColumnWidth("Type", 180));
+		Panel.SetSort(EContentBrowserSortColumn::Size, false);
+		Root.SetSurface({360, 320}, 1.f);
+		Frame();
+		Frame();
+		EXPECT_FALSE(Header->GetColumns()[1].bVisible);
+		EXPECT_FALSE(Header->GetColumns()[2].bVisible);
+		EXPECT_EQ(Header->GetSortedColumn(), FName("Size"));
+		EXPECT_EQ(Header->GetSortMode(), EMonaColumnSort::Descending);
+		Root.SetSurface({800, 420}, 1.f);
+		Frame();
+		Frame();
+		EXPECT_TRUE(Header->GetColumns()[2].bVisible);
+		SwitchTo("Grid");
+		SwitchTo("List");
+		EXPECT_EQ(Table->GetHeaderRow()->GetColumns()[1].Width, 180);
 		SwitchTo("Grid");
 		EXPECT_TRUE(std::dynamic_pointer_cast<MBrowserGrid>(FindBrowserResults(Root)));
 		EXPECT_EQ(Panel.GetSelection().Selected.size(), 1u);
@@ -1520,6 +1581,24 @@ namespace Durin::ContentBrowser::Private
 		EXPECT_TRUE(std::dynamic_pointer_cast<MEditableText>(Root.GetFocus()));
 		EXPECT_GT(List->GetArrangedGeometry().GetLocalSize().y, 0.f);
 		EXPECT_TRUE(List->GetRealizedRows().empty());
+
+		Panel.SetFilter(EContentBrowserTypeFilter::Levels);
+		View->Update(false);
+		Root.Update();
+		std::shared_ptr<MWidget> Clear;
+		for (float X = 4; X < 360 && !Clear; X += 6)
+			for (auto Node = Root.Pick({X, 54}); Node; Node = Node->GetParent())
+				if (Node->GetName() == FName("Clear search and filters")) Clear = Node;
+		ASSERT_TRUE(Clear);
+		ASSERT_TRUE(Root.SetFocus(Clear));
+		ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Enter}));
+		FContentBrowserPanelTestAccess::FinishCapture(Panel);
+		View->Update(false);
+		Root.Update();
+		EXPECT_TRUE(Panel.GetModel().GetSearch().empty());
+		EXPECT_EQ(Panel.GetModel().GetTypeFilter(), EContentBrowserTypeFilter::All);
+		EXPECT_EQ(Panel.GetModel().GetItems().size(), 1u);
+		EXPECT_TRUE(std::dynamic_pointer_cast<MEditableText>(Root.GetFocus()));
 	}
 
 	TEST_F(FContentBrowserPanelExtensionTests, HeldEnterOpensOnceAfterHiddenTick)

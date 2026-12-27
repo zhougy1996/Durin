@@ -127,11 +127,25 @@ body to a split below Level. **Window > Content Browser** toggles the split.
 Close the docked tab and reopen the drawer to return. The retained host stores the
 split in `MonaWorkspace/HostBrowser.dock`. The fallback `Host.dock` and Level
 layout are independent. Use the left and right arrows for history. Choose
-the grid or list icon beside **Import**. The list header marks
-the sort direction. Use Ctrl+wheel or the size buttons to resize unlocked
+the grid or list icon beside **Import**. Use Ctrl+wheel or the size buttons to resize unlocked
 tiles. When the result pane cannot fit a full tile row, it places names beside
-small previews and keeps the preferred size for taller panes. Size buttons
-appear in the regular grid when the browser is at least 480 logical units wide.
+small previews and keeps the preferred size for taller panes. The browser footer shows size buttons
+in the regular grid at widths of at least 480 logical units. Below that width,
+Import keeps its icon, and Actions provides selection details and applicable
+open commands. The current folder remains visible beside the parent menu when
+the full path cannot fit.
+
+The retained browser sizes the tree automatically until the user commits a
+splitter change. Only a manual ratio survives resizing and host transfer as
+a preference. Reset restores automatic sizing. Settings with no explicit
+`ManualTreeWidth` flag interpret the legacy 0.24 as automatic and preserve
+other valid ratios as manual. The immediate presenter keeps its proportional
+default until a manual split is saved.
+
+Search includes descendants. **Clear search and filters** clears the search
+text, type and category in one projection, preserving the directory and sort.
+An empty filtered result reports no matches. Loading and enumeration errors
+take precedence over this message.
 
 The drawer uses the same browser projection above the footer. An active drag,
 a pending command or a modal edit delays automatic focus-loss dismissal.
@@ -157,8 +171,8 @@ grid or list to a folder, a retained reference field or the Level image.
 See [reference controls](../PropertyEditing/PropertyDetailsViews.md#reference-controls)
 for picker assignment and undo.
 
-The controller admits one presenter at a time. Both paths save the same tree
-width ratio. A failed save restores the last accepted split. Pending commands,
+The controller admits one presenter at a time. Both paths share the optional
+manual tree ratio. A failed save restores the last accepted split. Pending commands,
 rename, folder creation, active drag and retained modals prevent creation of a second presenter.
 Temporary detach keeps the grid rows for the same published order, withdraws
 thumbnail requests and releases card images. Remount reuses the column count
@@ -427,16 +441,55 @@ asset definitions. `MaterialEditor`, `TextureEditor`, and `StaticMeshEditor` reg
 their asset routes. Each StaticMesh asset opens in the **StaticMesh Inspector**
 workspace, which also supports grouped inspection. The static mesh importer runs on the browser host tick. Only a successful save triggers the browser reveal callback. A failed write leaves the [import form](AssetImportFramework.md) available for reading and copying the error.
 
+## Retained List
+
+The retained list uses a pinned [Mona table header](../../../Runtime/Application/MonaWidgets.md#header-and-multi-column-rows)
+above virtual rows. Name fills the space left by Type and Size, initially
+160 and 96 logical units. Drag their left edges to resize. The same header
+retains these widths through grid switches and temporary column hiding.
+As available width shrinks, the list hides Size and then Type to reserve
+160 units for Name. The footer sort menu takes over the indicator for a
+hidden key and offers both directions for every column. Header activation
+and the menu request a sort from the browser model. Only its accepted sort
+is displayed.
+
+Type labels such as Static Mesh are presentation text. Search and sorting
+keep the original provider values. Size sorts by raw bytes and uses binary
+units for display. Folders have blank size cells, unavailable sizes show
+an em dash and known empty files show `0 B`.
+
 ## Thumbnail Requests And Refresh
 
 The [retained grid](../../../../Engine/Source/Editor/ContentBrowser/Private/Panels/RetainedBrowserGrid.cpp)
 uses fixed-height virtual rows. The available logical width determines the
 column count. Preview size snaps to physical pixels at the current scale.
-A view switch or reflow resolves the active item in the new order before
-requesting its row. The [request service](../../../../Engine/Source/Editor/ContentBrowser/Private/Assets/ContentBrowserThumbnailReferences.cpp)
+On reflow, the grid maps the first visible item key to its new row. A cursor
+that was visible stays in view. Scrolling away from the selection keeps the
+cursor available for keyboard navigation without pulling the viewport back.
+Explicit reveals and directory scroll resets take priority.
+
+The [request service](../../../../Engine/Source/Editor/ContentBrowser/Private/Assets/ContentBrowserThumbnailReferences.cpp)
 assigns visible priority to realized rows and prefetch priority to at most
 two rows on each side for both presenters. MainFrame advances the shared
 pool once per retained frame even when Editor Tools is hidden.
+
+The tile layout reserves six units between cards and six from the square
+preview to the name slot. Folder, file and asset cards share the same row
+height at a given viewport and zoom. The directory contents do not affect
+the height. See [editor style](../../Design/MonaEditorStyle.md#roles) for
+artwork and caption alignment. The regular grid retains the preferred 56–160 unit
+preview (88 by default) and drops the type line first when height is limited.
+Shallower hosts use a 40-unit side preview with a type line when it fits,
+then a 24-unit name-only layout. Folders and items whose type matches the name omit the type caption.
+Hit testing uses the arranged card including both text lines and excludes inter-card gaps. Pending
+previews show three dots and failures show an exclamation mark on the fallback
+artwork. Ready images preserve their aspect ratio.
+
+Regular and compact grids prioritize the segment after the final underscore
+for non-folder names with a separator. Folder names, unsegmented names,
+type captions and list columns use end ellipsis. Each card binds the full
+name as its tooltip and clears it on release. The single-item
+selection summary uses the original name even when the card is narrow.
 
 Cards publish weak display sources. Each source retains one texture and never
 changes identity. Rebinding or closing releases the card's reference, so an

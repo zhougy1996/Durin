@@ -11,20 +11,19 @@ namespace Durin::ContentBrowser::Private
 
 	struct FBrowserTileLayout
 	{
+		static constexpr float Gap = 6, PreviewInset = 5, TextInset = 2, TextGap = 6, LabelPadding = 1;
 		float IconSize;
-		bool Compact;
+		bool Compact, ShowType;
+		float Height;
 
-		static auto Fit(float Preferred, float Height) -> FBrowserTileLayout
-		{
-			const FBrowserTileLayout Regular{Preferred, false};
-			if (Height <= 0 || Height >= Regular.RowHeight()) return Regular;
-			// Keep the filename beside the preview in shallow docks. Use stable
-			// sizes so splitter motion need not rebuild the list at every pixel.
-			const FBrowserTileLayout CompactWithType{40, true};
-			return Height >= CompactWithType.RowHeight() ? CompactWithType : FBrowserTileLayout{24, true};
-		}
-		auto RowHeight() const -> float { return IconSize + (Compact ? 16 : 38); }
-		auto ColumnWidth() const -> float { return IconSize + (Compact ? 132 : 16); }
+		static auto Fit(float Preferred, float Height, const FMonaStyles& Styles) -> FBrowserTileLayout;
+		auto RowHeight() const -> float { return Height; }
+		auto TextStart() const -> float { return PreviewInset + IconSize + TextGap; }
+		auto ColumnWidth() const -> float { return IconSize + Gap + 2 * PreviewInset + (Compact ? 116 : 0); }
+		auto Columns(float Width) const -> size_t { return std::max<size_t>(1, size_t(Width / ColumnWidth())); }
+		auto CardPadding() const -> FMonaMargin { return {Gap / 2, Gap / 2, Gap / 2, Gap / 2}; }
+		auto TextSlot() const -> FMonaSlot;
+		auto Preview(FMonaRect Card) const -> FMonaRect;
 		auto operator==(const FBrowserTileLayout&) const -> bool = default;
 	};
 
@@ -64,7 +63,9 @@ namespace Durin::ContentBrowser::Private
 	public:
 		using FId = FMonaListItemId;
 		MBrowserGrid(FBrowserTileLayout Layout, FSelectionIntent Intent, std::function<void(float)> Zoom);
-		auto Reflow(const FContentBrowserItemRange& Range, float Width) -> bool;
+		auto Reflow(const FContentBrowserItemRange& Range, size_t Count) -> void;
+		auto FirstVisibleKey() const -> FContentBrowserItemKey;
+		auto IsCursorVisible() const -> bool;
 		auto ReleaseImages() -> void;
 		std::function<std::shared_ptr<FMonaDragDropOperation>(FId)> BeginDrag;
 		auto Hit(FVector2f Point) const -> FId;

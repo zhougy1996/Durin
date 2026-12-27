@@ -439,6 +439,10 @@ TEST(FMonaControls, EllipsisUsesAllocatedWidthAndReplacesEqualWidthText)
 		ASSERT_TRUE(Reference.SetSurface({256, 32}, Scale));
 		ASSERT_TRUE(Reference.SetContent(std::make_shared<MLabel>("置位…", Style)));
 		EXPECT_EQ(LineMask(*Reference.Update())->Pixels, LineMask(*Next)->Pixels);
+		Label->SetMiddleEllipsis(true);
+		ASSERT_TRUE(Reference.SetContent(std::make_shared<MLabel>("置…位", Style)));
+		EXPECT_EQ(LineMask(*Reference.Update())->Pixels, LineMask(*Root.Update())->Pixels);
+		EXPECT_EQ(Label->GetCachedDesiredSize(), Full);
 		ASSERT_TRUE(Root.SetSurface({256, 32}, Scale));
 		EXPECT_EQ(Root.Update()->front().Text->Size, Full);
 		ASSERT_TRUE(Root.SetSurface({2, 32}, Scale));
@@ -1202,6 +1206,18 @@ TEST(FMonaControls, HeaderSortIsOwnerControlledAndManualWidthTracksThePointer)
 	ASSERT_TRUE(Root.Dispatch({EMonaInput::Up, {129, 10}}));
 	EXPECT_EQ(Header->GetColumns()[0].Width, 130);
 	EXPECT_EQ(Requests.size(), 2u);
+	// A trailing manual column grows to the left and preserves the fill minimum.
+	ASSERT_TRUE(Header->SetColumns({{"Detail", "Detail", ESize::Fill, 1, true, ESort::None, {}, 120},
+		{"Name", "Name", ESize::Manual, 90, true, ESort::Ascending, {}, 60}}));
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::Down, {162, 10}}));
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::Move, {142, 10}}));
+	EXPECT_EQ(Header->GetColumns()[1].Width, 110);
+	Root.LoseCapture();
+	EXPECT_EQ(Header->GetColumns()[1].Width, 90);
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::Down, {162, 10}}));
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::Up, {20, 10}}));
+	EXPECT_EQ(Header->GetColumns()[1].Width, 130);
+	EXPECT_FALSE(Header->SetColumnWidth("Name", 59));
 	ASSERT_TRUE(Header->SetColumns({{"Detail", "Detail"}}));
 	EXPECT_EQ(Header->GetSortMode(), ESort::None);
 	EXPECT_TRUE(Header->GetSortedColumn().IsNone());
@@ -2785,6 +2801,29 @@ TEST(FMonaControls, InteractionDisablingCancelsNumericDragAndDraft)
 	EXPECT_FALSE(Root.GetFocus());
 	EXPECT_EQ(Number->GetValue(), 3);
 	EXPECT_EQ(Events.size(), 3u);
+}
+
+TEST(FMonaControls, ComboCanReserveItsWidestOptionAcrossSelectionChanges)
+{
+	using namespace Durin;
+	FMonaWidgetRoot Root;
+	auto Combo = MComboBox::Create("Type", {"All", "Very long category"}, {});
+	Combo->SetSelection(0);
+	Root.SetSurface({480, 60}, 1);
+	ASSERT_TRUE(Root.SetContent(Combo));
+	Root.Update();
+	const float Short = Combo->GetCachedDesiredSize().x;
+	Combo->SetFitOptions(true);
+	Root.Update();
+	const float Reserved = Combo->GetCachedDesiredSize().x;
+	EXPECT_GT(Reserved, Short);
+	Combo->SetSelection(1);
+	Root.Update();
+	EXPECT_EQ(Combo->GetCachedDesiredSize().x, Reserved);
+	Combo->SetFitOptions(false);
+	Combo->SetSelection(0);
+	Root.Update();
+	EXPECT_EQ(Combo->GetCachedDesiredSize().x, Short);
 }
 
 TEST(FMonaControls, CheckBoxAndComboBoxSeparateNavigationFromPublication)

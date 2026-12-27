@@ -105,6 +105,15 @@ namespace Durin
 		return OverflowTip;
 	}
 
+	auto MEllipsisLabel::SetMiddleEllipsis(bool Enabled, char Separator) -> void
+	{
+		if (!CanChange() || (bMiddleEllipsis == Enabled && TailSeparator == Separator)) return;
+		bMiddleEllipsis = Enabled;
+		TailSeparator = Separator;
+		Source.reset();
+		Invalidate(EMonaInvalidateWidgetReason::Paint);
+	}
+
 	auto MEllipsisLabel::FitText(float Available) const -> void
 	{
 		const auto& Full = GetTextLayout();
@@ -121,22 +130,51 @@ namespace Durin
 			Display.reset();
 			return;
 		}
-		// Keep combining sequences intact. Recheck ink bounds after shaping the new ending.
-		for (auto It = Stops.rbegin(); It != Stops.rend(); ++It)
+		if (Stops.size() < 2 || Stops.back().Byte != GetText().size()) return;
+
+		const float Budget = Width - Display->Size.x;
+		size_t Head = 0, Tail = Stops.size() - 1;
+		if (bMiddleEllipsis)
 		{
-			if (!It->Byte || It->X + Display->Size.x > Width) continue;
-			auto Short = Mona::FMonaFontServices::Shape(GetText().substr(0, It->Byte) + "…", Style, Full->Scale);
+			const auto& Text = GetText();
+			const auto Split = TailSeparator ? Text.rfind(TailSeparator) : std::string::npos;
+			const bool Segment = Split != std::string::npos && Split + 1 < Text.size();
+			// For unsegmented text reserve about a fifth for the prefix, but
+			// never at the expense of the last cluster.
+			const float Last = Stops.back().X - Stops[Tail - 1].X;
+			const float Limit = Segment ? Budget : std::min(Budget, std::max(Last, Budget * .8f));
+			while (Tail > 1 && (!Segment || Stops[Tail].Byte > Split + 1)
+				&& Stops.back().X - Stops[Tail - 1].X <= Limit)
+				--Tail;
+		}
+		const float Remaining = Budget - (Stops.back().X - Stops[Tail].X);
+		while (Head + 1 < Tail && Stops[Head + 1].X <= Remaining) ++Head;
+
+		// Joining the runs changes kerning and ink bounds. Trim the prefix first.
+		while (Head || Tail + 1 < Stops.size())
+		{
+			auto Text = GetText().substr(0, Stops[Head].Byte);
+			Text += "…";
+			Text.append(GetText(), Stops[Tail].Byte);
+			auto Short = Mona::FMonaFontServices::Shape(Text, Style, Full->Scale);
 			if (Short && Short->Size.x <= Width)
 			{
 				Display = std::move(Short);
-				break;
+				return;
 			}
+			if (Head) --Head;
+			else ++Tail;
 		}
 	}
 
 	auto MEllipsisLabel::OnPaint(FMonaWindowElementList& Out, FMonaRect Bounds, FMonaRect Clip) const -> void
 	{
 		FitText(std::floor(Bounds.Max.x - Bounds.Min.x - 2 * GetStyle().Insets().x));
+		if (!Display) return;
+		// Align the fitted run, keeping the full label available for hit testing.
+		const float Spare = Bounds.Max.x - Bounds.Min.x - 2 * GetStyle().Insets().x - Display->Size.x;
+		if (Alignment == EMonaAlign::Center) Bounds.Min.x += Spare * .5f;
+		else if (Alignment == EMonaAlign::End) Bounds.Min.x += Spare;
 		PaintText(Out, Bounds, Clip, Display);
 	}
 }

@@ -140,15 +140,16 @@ namespace Durin::ContentBrowser::Private
 		const float SplitterWidth = Metrics.SplitterThickness;
 		const float ScaledMinimumTreeWidth = MonaImGui::ScaleUI(MinimumTreeWidth);
 		const float ScaledMinimumContentWidth = MonaImGui::ScaleUI(MinimumContentWidth);
-		const float TreeWidth = std::clamp(AvailableWidth * Browser.DirectoryTreeWidth, ScaledMinimumTreeWidth, std::max(ScaledMinimumTreeWidth, AvailableWidth - ScaledMinimumContentWidth));
+		float Ratio = Browser.ManualTreeRatio.value_or(FPresentationSettings::DefaultTreeRatio);
+		const float TreeWidth = std::clamp(AvailableWidth * Ratio, ScaledMinimumTreeWidth, std::max(ScaledMinimumTreeWidth, AvailableWidth - ScaledMinimumContentWidth));
 		const float ContentHeight = std::max(MonaImGui::ScaleUI(MinimumContentHeight), ImGui::GetContentRegionAvail().y);
 		if (ImGui::BeginChild("ContentBrowserTree", ImVec2(TreeWidth, ContentHeight), ImGuiChildFlags_Borders)) DrawDirectoryTree();
 		ImGui::EndChild();
 		ExecuteTreeAction();
 		ImGui::SameLine();
-		MonaImGui::DrawSplitter("ContentBrowserSplitter", MonaImGui::EUISplitterAxis::X, ContentHeight, AvailableWidth, ScaledMinimumTreeWidth, ScaledMinimumContentWidth, Browser.DirectoryTreeWidth);
-		Browser.DirectoryTreeWidth = std::clamp(Browser.DirectoryTreeWidth,
-			FPresentationSettings::MinimumTreeRatio, FPresentationSettings::MaximumTreeRatio);
+		if (MonaImGui::DrawSplitter("ContentBrowserSplitter", MonaImGui::EUISplitterAxis::X, ContentHeight,
+			AvailableWidth, ScaledMinimumTreeWidth, ScaledMinimumContentWidth, Ratio))
+			Browser.ManualTreeRatio = std::clamp(Ratio, FPresentationSettings::MinimumTreeRatio, FPresentationSettings::MaximumTreeRatio);
 		ImGui::SameLine();
 		if (ImGui::BeginChild("ContentBrowserItems", ImVec2(0.0f, ContentHeight), ImGuiChildFlags_Borders)) DrawContentArea();
 		ImGui::EndChild();

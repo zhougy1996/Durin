@@ -474,6 +474,14 @@ namespace Durin::ContentBrowser::Private
 		RepairSelection();
 	}
 
+	auto FContentBrowserPanel::ClearFilters() -> void
+	{
+		if (AdmissionState != EAdmissionState::Accepting) return;
+		Model.ClearFilters();
+		RepairSelection();
+		bFocusSearch = true;
+	}
+
 	auto FContentBrowserPanel::SetSearch(std::string_view Text) -> void
 	{
 		if (AdmissionState != EAdmissionState::Accepting) return;
@@ -617,8 +625,7 @@ namespace Durin::ContentBrowser::Private
 			Path.pop_back();
 		const auto Parent = std::filesystem::path(Path).parent_path().generic_string();
 		if (!NavigateToPhysical(Parent)) return false;
-		Model.SetSearch("");
-		Model.SetTypeFilter(EContentBrowserTypeFilter::All);
+		Model.ClearFilters();
 		ClearSelection();
 		SelectionState.Selected.insert(Item.GetItemKey());
 		return true;
