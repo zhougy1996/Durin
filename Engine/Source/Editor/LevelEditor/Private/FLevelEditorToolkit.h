@@ -11,7 +11,6 @@
 #include "ILevelEditor.h"
 #include "LevelEditorContentBrowserCallbacks.h"
 #include "Toolkits/AssetEditorToolkit.h"
-#include "Framework/TabManager.h"
 #include "Framework/RetainedWorkspace.h"
 #include "Lifecycle/LevelSaveDialogs.h"
 #include "Settings/EditorSettings.h"
@@ -30,12 +29,10 @@ namespace Durin
 namespace Durin::LevelEditor
 {
 	struct FLevelEditorCommands;
-	class ILevelEditorPanel;
 	class FLevelEditorWorkspaceSettings;
 	class FEditorAssetMoveCoordinator;
 	class FSceneViewportPanel;
 	class FRenderingDiagnosticsPanel;
-	class FDetailsPanel;
 	class FMonaDetails;
 	class FMonaWorldOutliner;
 	struct FLevelEditorContext;
@@ -91,9 +88,6 @@ namespace Durin::LevelEditor
 		LEVELEDITOR_API auto GetRedoDescription() const -> std::string override;
 		LEVELEDITOR_API auto OnUndo() -> bool override;
 		LEVELEDITOR_API auto OnRedo() -> bool override;
-		LEVELEDITOR_API auto DrawFileMenu() -> void override;
-		LEVELEDITOR_API auto DrawWindowMenu() -> void override;
-		LEVELEDITOR_API auto OnDrawToolkit(bool bActive) -> bool override;
 		LEVELEDITOR_API auto ResetLayout() -> void override;
 
 	protected:
@@ -139,21 +133,16 @@ namespace Durin::LevelEditor
 		auto RefreshMapConfirmation() -> bool;
 		auto CancelStaleRequest() -> void;
 		auto CompletePendingTransition() -> bool;
-		auto OpenMonaOutliner() -> void;
+		enum class EChoice { Level, GameMode, EditMode };
+		auto ShowChoices(EChoice Choice) -> void;
+		auto ApplyPlayChanges(bool SelectedOnly) -> void;
 		auto EnsureOutliner() -> FMonaWorldOutliner&;
 		auto EnsureDetails() -> FMonaDetails&;
-		auto PrepareHostChange() -> bool override;
-		auto PresentRetained(bool Enabled) -> void override;
-		auto QueryHostPresentation() const -> EScenePresentationState override;
 		auto SetPanelOpener(FOpenPanel Open) -> void override { OpenPanel = std::move(Open); }
 		auto PanelContent(const Dock::FKey& Key) -> std::shared_ptr<MWidget> override;
 		auto FocusPanel(std::string_view Panel) -> void override;
 		auto UpdatePanels() -> void override;
-		auto OpenMonaDetails() -> void;
-		auto CommandItem(const char* Id) const -> void;
-		auto PanelActivation() -> std::function<bool()>;
 		auto SetError(std::string Message) -> void;
-		auto BuildDefaultLayout(uint32 DockSpaceId, float DockSpaceWidth, float DockSpaceHeight) -> void;
 
 		TWeakObjectPtr<DEditorEngine> EditorOwner;
 		std::unique_ptr<FLevelEditorContext> Context;
@@ -167,19 +156,13 @@ namespace Durin::LevelEditor
 		std::optional<FPendingLevelRequest> PendingLevelRequest;
 		std::unique_ptr<FEditorAssetMoveCoordinator> AssetMoveCoordinator;
 		std::shared_ptr<FLevelEditorCommands> Commands;
-		std::vector<std::unique_ptr<ILevelEditorPanel>> Panels;
-		// Panel pointers are non-owning aliases into the Panels collection.
-		FSceneViewportPanel* SceneViewportPanel = nullptr;
-		FRenderingDiagnosticsPanel* RenderingDiagnosticsPanel = nullptr;
-		FDetailsPanel* DetailsPanel = nullptr;
+		std::unique_ptr<FSceneViewportPanel> SceneViewportPanel;
+		std::unique_ptr<FRenderingDiagnosticsPanel> RenderingDiagnosticsPanel;
+		std::shared_ptr<FWorkspaceDialog> ChoiceDialog;
 		std::shared_ptr<FMonaDetails> MonaDetails;
 		std::shared_ptr<FMonaWorldOutliner> MonaOutliner;
-		bool bOpenMonaOutliner = false;
 		bool bEmbeddedPlay = false;
-		bool bRetainedScene = false;
 		FOpenPanel OpenPanel;
-		FEditorTabWindow RootWindow;
-		bool bResetLayoutRequested = false;
 		FEditorSettingsPageRegistration ViewportSettingsPage;
 		std::string EditorError;
 		bool bViewportPreparedForClose = false;

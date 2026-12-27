@@ -16,7 +16,8 @@
 #include "ThirdParty/ImGui/imgui_internal.h"
 #include "Runtime/MonaImGui/Private/Backend/ImGuiMonaImpl.h"
 #include "Runtime/MonaImGui/Private/Backend/ImGuiModifierRecovery.h"
-#include "Viewport/ViewportPresentation.h"
+#include "Viewport/ViewportStatistics.h"
+#include "Viewport/ViewportRenderOptions.h"
 #include "Widgets/MControls.h"
 #include "Widgets/MonaWidgetRoot.h"
 #include "Window/GenericWindow.h"
@@ -542,56 +543,6 @@ TEST(FViewportToolbarCapabilityTests, SeparatesRenderInspectionFromEditorMutatio
 	EXPECT_TRUE(NewWindowPlay.bCanEditRenderSettings);
 	EXPECT_TRUE(NewWindowPlay.bCanToggleCollision);
 	EXPECT_TRUE(NewWindowPlay.bTargetsPlayWindow);
-}
-
-TEST(FViewportOrientationOverlayTests, HidesEditorOrientationOverEmbeddedPlay)
-{
-	using Durin::LevelEditor::ShouldDrawViewportOrientationOverlay;
-	EXPECT_TRUE(ShouldDrawViewportOrientationOverlay(false, false));
-	EXPECT_TRUE(ShouldDrawViewportOrientationOverlay(false, true));
-	EXPECT_FALSE(ShouldDrawViewportOrientationOverlay(true, false));
-	EXPECT_TRUE(ShouldDrawViewportOrientationOverlay(true, true));
-}
-
-TEST(FViewportStatisticsOverlayTests, AlignsWithHudSurfaceAndSuppressesUnreadablePanel)
-{
-	ImGuiContext* Context = ImGui::CreateContext();
-	ASSERT_NE(Context, nullptr);
-	ImGuiIO& IO = ImGui::GetIO();
-	IO.IniFilename = nullptr;
-	IO.DisplaySize = ImVec2(1000.0f, 700.0f);
-	IO.DeltaTime = 1.0f / 60.0f;
-	IO.Fonts->Build();
-	ImGui::NewFrame();
-
-	const auto Layout =
-		Durin::LevelEditor::CalculateViewportStatisticsOverlayLayout(
-			ImVec2(100.0f, 50.0f), ImVec2(900.0f, 650.0f), true);
-	EXPECT_TRUE(Layout.bPanelVisible);
-	EXPECT_FLOAT_EQ(
-		Layout.PanelMax.x,
-		900.0f - Durin::MonaImGui::ScaleUI(7.0f));
-	EXPECT_FLOAT_EQ(
-		Layout.PanelMax.x - Layout.BadgeMax.x,
-		Durin::LevelEditor::GetViewportHudSurfaceOutset());
-	EXPECT_GT(Layout.PanelMin.y, Layout.BadgeMax.y);
-	EXPECT_TRUE(Layout.Contains(ImVec2(
-		(Layout.BadgeMin.x + Layout.BadgeMax.x) * 0.5f,
-		(Layout.BadgeMin.y + Layout.BadgeMax.y) * 0.5f)));
-	EXPECT_TRUE(Layout.Contains(ImVec2(
-		(Layout.PanelMin.x + Layout.PanelMax.x) * 0.5f,
-		(Layout.PanelMin.y + Layout.PanelMax.y) * 0.5f)));
-
-	const auto Narrow =
-		Durin::LevelEditor::CalculateViewportStatisticsOverlayLayout(
-			ImVec2(0.0f, 0.0f), ImVec2(180.0f, 500.0f), true);
-	EXPECT_FALSE(Narrow.bPanelVisible);
-	EXPECT_TRUE(Narrow.Contains(ImVec2(
-		(Narrow.BadgeMin.x + Narrow.BadgeMax.x) * 0.5f,
-		(Narrow.BadgeMin.y + Narrow.BadgeMax.y) * 0.5f)));
-
-	ImGui::EndFrame();
-	ImGui::DestroyContext(Context);
 }
 
 TEST(FEditorTransactionManagerTests, UndoAndRedoPreserveStableHistoryIds)

@@ -52,7 +52,7 @@ namespace Durin::ContentBrowser::Private
 			FBrowserClipboard InClipboard = {});
 		~FContentBrowserPanel() override;
 
-		auto CanChangePresenter() const -> bool override;
+		auto CanChangePresenter() const -> bool;
 		auto CreateRetainedBrowser() -> std::shared_ptr<IRetainedBrowser> override;
 		auto TickWhenHidden() -> void override;
 		auto DrawContents(bool bAllowAssetMutation) -> void override;

@@ -241,14 +241,13 @@ runner checks presentation. For Editor it calls `DEditorEngine::QueryAutomationS
 It verifies that the actual editor World contains the configured Level. Load
 failure or replacing the initial map cannot be masked by a previously successful
 request receipt; closing a toolkit does not unload the World.
-Windows and macOS use a Mona primary for both Level and the standalone Project Browser. Other platforms keep the single ImGui workspace host. Launch resolves the [window policy](../../Editor/Architecture/Framework/WorkspaceFramework.md#startup-initialization) before applying decorations. MainFrame uses the same choice when binding the immediate viewport.
+The [editor primary](../../Editor/Architecture/Framework/WorkspaceFramework.md#startup-initialization) hosts the Mona Level workspace or standalone Project Browser. MainFrame binds the immediate viewport to a separate Editor Tools window.
 
 Editor automation always checks that the primary shell has presented.
 With a World it also requires the current scene output on the window
 composing it. MainFrame clears the previous composition window before drawing.
-LevelEditor reports the actual ImGui viewport window when drawing the scene
-image. That window can differ from the primary in the
-[two-window host](../../Editor/Architecture/Framework/WorkspaceFramework.md#startup-initialization).
+LevelEditor reports the Mona window containing the mounted scene image.
+Floating the viewport changes the composition window.
 `FSceneViewport::QueryPresentation()` validates scene generation and render
 outcome, then delegates receipt matching to Mona. An auxiliary output, old
 generation or replaced or removed window mapping cannot satisfy it. Service-only fixtures
@@ -470,10 +469,7 @@ Both steps precede scene submission. Retained packets are submitted after
 the immediate backend renders. A host without an immediate backend still
 prepares and submits its retained surfaces.
 
-For the [live Level workspace switch](../../Editor/Architecture/Framework/WorkspaceFramework.md#live-level-workspace-switch),
-MainFrame chooses which host submits the scene before immediate drawing.
-It checks the new presentation on subsequent frames. Launch keeps the same
-window bindings and tick order across the switch.
+The [Level workspace](../../Editor/Architecture/Framework/WorkspaceFramework.md#level-workspace-startup) submits the scene on the native window containing the active Mona viewport.
 
 MonaCore owns the [retained widget tree](MonaWidgets.md), event, backend, and display-source
 contracts. Mona owns the concrete application, native windows, window renderer,

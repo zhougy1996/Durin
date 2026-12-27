@@ -57,7 +57,6 @@
 
 #if DURIN_WITH_EDITOR
 	#include "Editor/EditorEngine.h"
-	#include "Editor/EditorWindowPresentation.h"
 	#include "MonaImGui.h"
 	#include "Thumbnail/ThumbnailManager.h"
 #else
@@ -215,7 +214,6 @@ namespace Durin
 
 		const auto StartupWindow = std::make_shared<MWindow>();
 #if DURIN_WITH_EDITOR
-		if (!UseRetainedEditorRoot()) StartupWindow->SetWindowDecorationMode(EWindowDecorationMode::CustomTitleBar);
 		StartupWindow->SetTitle(GetCurrentProject()
 			? std::format("Durin Editor - {}", GetCurrentProject()->Name)
 			: "Durin Editor - Project Browser");

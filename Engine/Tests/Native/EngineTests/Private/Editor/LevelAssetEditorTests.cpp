@@ -1853,6 +1853,44 @@ namespace
 		EXPECT_TRUE(Package->IsDirty());
 	}
 
+	TEST_F(FLevelMapLifecycleTests, LevelWorkspaceCommandsUseTheCurrentSession)
+	{
+		auto& LevelToolkit = static_cast<LevelEditor::FLevelEditorToolkit&>(*Toolkit);
+		IRetainedWorkspace& Session = LevelToolkit;
+		const auto Actions = Toolkit->GetHistoryCommands().Actions;
+		ASSERT_TRUE(Actions);
+		for (const auto* Id : {"StartAtCamera", "PlayDetached", "SimulatePhysics"})
+		{
+			const auto Action = Actions->FindCommand("LevelEditor", Id);
+			ASSERT_TRUE(Action);
+			const bool Initial = Actions->IsActionChecked(Action);
+			ASSERT_TRUE(Actions->TryExecuteAction(Action));
+			EXPECT_NE(Initial, Actions->IsActionChecked(Action));
+			ASSERT_TRUE(Actions->TryExecuteAction(Action));
+			EXPECT_EQ(Initial, Actions->IsActionChecked(Action));
+		}
+		const auto EditMode = Actions->FindCommand("LevelEditor", "EditMode");
+		ASSERT_TRUE(EditMode);
+		ASSERT_TRUE(Actions->TryExecuteAction(EditMode));
+		ASSERT_TRUE(Session.GetDialog());
+		EXPECT_EQ(Session.GetDialog()->Title, "Viewport Editing Mode");
+		Session.GetDialog()->bCancelled = true;
+		Session.UpdatePanels();
+		const auto GameMode = Actions->FindCommand("LevelEditor", "RootGameMode");
+		ASSERT_TRUE(GameMode);
+		ASSERT_TRUE(Actions->TryExecuteAction(GameMode));
+		auto Dialog = Session.GetDialog();
+		ASSERT_TRUE(Dialog);
+		EXPECT_EQ(Dialog->Title, "Root Map Game Mode");
+		EXPECT_FALSE(Actions->CanExecuteAction(GameMode));
+		EXPECT_EQ(LevelToolkit.RequestCloseLevel(), EAssetCommandResult::Unhandled);
+		Dialog->bCancelled = true;
+		Session.UpdatePanels();
+		EXPECT_FALSE(Session.GetDialog());
+		EXPECT_TRUE(Actions->CanExecuteAction(GameMode));
+		EXPECT_EQ(Host->GetEditorWorld(), World);
+	}
+
 	TEST_F(FLevelMapLifecycleTests, RenameBlocksLevelTransitionsUntilTheWorkspaceDismissesIt)
 	{
 		auto* Selection = Module->FindLevelEditor(*Editors)->GetMutableSelectionSet();
@@ -1874,7 +1912,6 @@ namespace
 		EXPECT_EQ(Dialog->Title, "Rename Component");
 		EXPECT_EQ(LevelToolkit.RequestSaveAs(), EAssetCommandResult::Unhandled);
 		EXPECT_EQ(LevelToolkit.RequestCloseLevel(), EAssetCommandResult::Unhandled);
-		EXPECT_FALSE(Session.PrepareHostChange());
 		EXPECT_FALSE(Toolkit->PrepareForExit());
 		EXPECT_EQ(Session.GetDialog(), Dialog);
 		Dialog->bCancelled = true;

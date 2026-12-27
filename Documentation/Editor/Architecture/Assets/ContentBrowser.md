@@ -117,11 +117,11 @@ releases the presenter once the active drag ends. Reopening preserves history
 and query state. A reveal is consumed once after the target projection settles.
 Removing the active mount clears both published ranges and the selection.
 
-Windows project sessions in the two-window Mona workspace use the
+Windows and macOS project sessions use the
 [retained view](../../../../Engine/Source/Editor/ContentBrowser/Private/Panels/RetainedBrowser.cpp)
 by default. Leave `DURIN_MONA_CONTENT_BROWSER` unset or set it to `1`. Set it to
 `0` before launch for the ImGui browser in Editor Tools while keeping Mona Level.
-Other explicit values also select ImGui. The immediate workspace always uses ImGui.
+Other explicit values also select ImGui.
 Use the bottom **Content Drawer** button, Ctrl+Space or **Tools > Content Drawer**. **Dock in Layout** moves the same
 body to a split below Level. **Window > Content Browser** toggles the split.
 Close the docked tab and reopen the drawer to return. The retained host stores the
@@ -159,7 +159,7 @@ for picker assignment and undo.
 
 The controller admits one presenter at a time. Both paths save the same tree
 width ratio. A failed save restores the last accepted split. Pending commands,
-rename, folder creation, active drag and retained modals delay handoff.
+rename, folder creation, active drag and retained modals prevent creation of a second presenter.
 Temporary detach keeps the grid rows for the same published order, withdraws
 thumbnail requests and releases card images. Remount reuses the column count
 until arrangement supplies a width. Retiring the view releases the grid.

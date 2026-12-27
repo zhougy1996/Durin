@@ -50,7 +50,7 @@ namespace Durin::LevelEditor
 					Next.*Member = Value;
 				else Next.Snap.*Member = Value;
 				Apply(*SceneViewportPanel, Next);
-				if (WorkspaceSettings.Save(SceneViewportPanel)) return true;
+				if (WorkspaceSettings.Save(SceneViewportPanel.get())) return true;
 				Apply(*SceneViewportPanel, Previous);
 				return false;
 			};
@@ -71,7 +71,7 @@ namespace Durin::LevelEditor
 		if (!SceneViewportPanel) return false;
 		const auto Previous = Capture(*SceneViewportPanel);
 		Apply(*SceneViewportPanel, FViewportPreferences{});
-		if (WorkspaceSettings.Save(SceneViewportPanel)) return true;
+		if (WorkspaceSettings.Save(SceneViewportPanel.get())) return true;
 		Apply(*SceneViewportPanel, Previous);
 		return false;
 	}

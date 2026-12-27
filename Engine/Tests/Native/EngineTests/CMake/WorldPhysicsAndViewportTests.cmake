@@ -130,9 +130,8 @@ set(_durin_viewport_private_sources
 	${_durin_level_editor_private}/Operations/ActorFactoryStaticMesh.cpp
 	${_durin_level_editor_private}/Panels/DetailsPanelTargeting.cpp
 	${_durin_level_editor_private}/Panels/MonaDetails.cpp
-	${_durin_level_editor_private}/Panels/MonaPanelWindow.cpp
 	${_durin_level_editor_private}/Panels/MonaWorldOutliner.cpp
-	${_durin_level_editor_private}/Panels/WorldOutlinerPanel.cpp
+	Private/Viewport/WorldOutlinerPanel.cpp
 	${_durin_level_editor_private}/Panels/WorldOutlinerPresentation.cpp
 	${_durin_level_editor_private}/Panels/WorldOutlinerHierarchy.cpp
 	${_durin_level_editor_private}/Panels/WorldOutlinerHierarchyModel.cpp

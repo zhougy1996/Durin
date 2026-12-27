@@ -1,5 +1,5 @@
 #include "Panels/MonaWorldOutliner.h"
-#include "Panels/WorldOutlinerPanel.h"
+#include "WorldOutlinerPanel.h"
 #include "Panels/WorldOutlinerPresentation.h"
 #include "Actors/CameraActor.h"
 #include "Components/SceneComponent.h"

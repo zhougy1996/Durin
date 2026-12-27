@@ -55,15 +55,6 @@ namespace Durin
 		return false;
 	}
 
-	auto UseRetainedEditorRoot() -> bool
-	{
-#if defined(_WIN32) || defined(__APPLE__)
-		return true;
-#else
-		return false;
-#endif
-	}
-
 	auto PrepareEditorSurfaceShaders(FShaderMapBase& Map, std::span<const FShaderType* const> Types) -> bool
 	{
 		return static_cast<bool>(InitializeShaderMapFromTypesSync(Map, Types, FShaderCompileOptions(GetRuntimeShaderTarget())));

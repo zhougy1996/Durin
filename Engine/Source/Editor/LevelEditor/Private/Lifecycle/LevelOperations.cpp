@@ -282,7 +282,7 @@ namespace Durin::LevelEditor
 		}
 		const TStrongObjectPtr<DPackage> Package(World->GetPackage());
 		WorkspaceSettings.CaptureViewportState(*Context, *SceneViewportPanel);
-		WorkspaceSettings.Save(SceneViewportPanel);
+		WorkspaceSettings.Save(SceneViewportPanel.get());
 		const auto DirtyChildren = EditorOwner.Get()->GetEditedSublevelPackages(true);
 		for (const auto& Child : DirtyChildren)
 			if (auto* ChildPackage = Child.Get(); ChildPackage && !DEditorLoadingAndSavingUtils::SavePackages(std::array{ChildPackage}, true))

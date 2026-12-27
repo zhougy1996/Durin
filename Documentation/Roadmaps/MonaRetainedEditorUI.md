@@ -9,7 +9,7 @@ Completed:
 
 ## Current Status
 
-[M2 Editor Workspace](../Plans/Archive/2026-12/MonaEditorWorkspace.md) closed its functional scope on 2026-12-26. Mona is the Windows project default. ImGui remains available for rollback and legacy tools. The owner deferred [integrated Release qualification](#p2-window-acceptance) to a suitable host.
+[M2 Editor Workspace](../Plans/Archive/2026-12/MonaEditorWorkspace.md) closed its functional scope on 2026-12-26. Mona now owns the Level workspace. Editor Tools still hosts the immediate material editors. The owner deferred [integrated Release qualification](#p2-window-acceptance) to a suitable host.
 
 [M3 Content Browser](../Plans/Archive/2026-12/MonaContentBrowser.md) closed on 2026-12-26 with owner approval for the Windows Mona default. Keep ImGui available until [deferred M3 qualification](#deferred-m3-qualification) and retirement checks pass. [Mona Slate Invalidation](../Plans/MonaSlateInvalidation.md) passed [Stage 6](../Plans/MonaSlateInvalidation.md#stage-6-evidence) on 2026-12-27. The rendering prerequisite for M4 is satisfied. [M4.1](../Plans/MonaSharedToolsAndAssetEditors.md#stage-1-evidence) delivered opt-in Console and Activity History in `273116fa5`.
 
@@ -71,7 +71,7 @@ This follow-up does not block subsequent functional migrations. Resolve it befor
 
 The owner deferred these checks on 2026-12-26. They do not block M4. Record the revision, environment, results and artifacts here before browser retirement or roadmap closure. Follow the [M3 comparison protocol](../Plans/Archive/2026-12/MonaContentBrowser.md#comparison-and-exit-criteria).
 
-- [ ] On Windows compare the unset default with `DURIN_MONA_CONTENT_BROWSER=0` and full ImGui. Exercise startup, Ctrl+Space in both windows and text fields, menu and status routes, search focus and dismissal, Details reveal, picker assignment and undo. Dock, restart, recover a corrupt disposable profile, switch live in both directions and check hidden dialogs and shutdown. Check native picker cancellation, feature dialog stacking and live PIE policy. Confirm one body, preserved state and independent layouts.
+- [ ] On Windows compare the unset default with `DURIN_MONA_CONTENT_BROWSER=0` and use the pre-retirement revision for full ImGui comparisons. Exercise startup, Ctrl+Space in both windows and text fields, menu and status routes, search focus and dismissal, Details reveal, picker assignment and undo. Dock, restart, recover a corrupt disposable profile, switch live in both directions and check hidden dialogs and shutdown. Check native picker cancellation, feature dialog stacking and live PIE policy. Confirm one body, preserved state and independent layouts.
 - [ ] Drag across mixed-DPI displays from drawer and dock to Details and the Level image. Check capture, hover, image coordinates, Escape, explicit close, delayed dismissal and one placement undo without a file move. Inspect rendered asset and image previews, transparency, reimport during scroll and GPU release after close.
 - [ ] Repeat matched closed, ImGui and retained runs on a stable rendering host. Capture cold open, first correct present and first thumbnail, scrolling, selection, search, refresh during navigation and repeated close. Publish CPU, latency, memory, residency and request counts against the [P2 allowances](../Plans/Archive/2026-12/MonaEditorPanelAcceptance.md#measurement-contract). Investigate regressions before removing fallback.
 
@@ -79,13 +79,12 @@ The owner deferred these checks on 2026-12-26. They do not block M4. Record the 
 
 [Activity History](../Plans/MonaMacOSWorkspace.md#stage-3-evidence) retired at M4.3. The last working fallback revision was `04860e93e`. MainFrame still draws immediate status and toasts in visible Editor Tools. Preserve those surfaces until their callers migrate.
 
+The ImGui Level shell, viewport, Rendering Diagnostics, World Outliner and Details retired together. Last working revision: `b625215f1`. Mona owns [Level startup](../Editor/Architecture/Framework/WorkspaceFramework.md#level-workspace-startup). The old Outliner survives only as a [test baseline](../../Engine/Tests/Native/EngineTests/Private/Viewport/WorldOutlinerPanel.cpp). Keep the outstanding [M2 checks](#p2-window-acceptance) and shared property editors for other tools.
+
 | Panel | Owner and remaining caller | Before retirement |
 | --- | --- | --- |
-| Console | MainFrame, immediate drawer, browser opt-out and mount failure | Keep the shared Console panel and verify cross-display transfer. Compare burst, filter, manual scroll and follow against idle and hidden operation using the [matched budget](../Plans/MonaSharedToolsAndAssetEditors.md#stage-0-replay-set). |
-| Level shell | MainFrame and LevelEditor, live switch and failed Level mount | Replace both recovery routes and finish [M2 qualification](#p2-window-acceptance). |
-| World Outliner | LevelEditor, immediate Level host | Retire with its host after M2 range selection and scroll checks. |
-| Details | LevelEditor, immediate Level host | Finish M2 drag and edit qualification. Preserve property editors shared with other tools. |
-| Content Browser | ContentBrowser and MainFrame, browser opt-out and immediate Level | Complete [M3 qualification](#deferred-m3-qualification), migrate layout and picker callers and verify mixed-scale drag. |
+| Console | MainFrame, immediate drawer, browser opt-out and Console window failure | Keep the shared Console panel and verify cross-display transfer. Compare burst, filter, manual scroll and follow against idle and hidden operation using the [matched budget](../Plans/MonaSharedToolsAndAssetEditors.md#stage-0-replay-set). |
+| Content Browser | ContentBrowser and MainFrame, browser opt-out and pickers | Complete [M3 qualification](#deferred-m3-qualification), migrate layout and picker callers and verify mixed-scale drag. |
 
 ## Panel adoption and retirement
 

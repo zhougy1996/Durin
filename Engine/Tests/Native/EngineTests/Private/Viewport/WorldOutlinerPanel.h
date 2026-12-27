@@ -5,7 +5,6 @@
 #include "Components/SceneComponent.h"
 #include "Delegates/Delegate.h"
 #include "DObject/ObjectPtr.h"
-#include "Panels/LevelEditorPanel.h"
 #include "Panels/WorldOutlinerHierarchy.h"
 #include "Panels/WorldOutlinerRangeSelection.h"
 #include "Panels/WorldOutlinerRowSelection.h"
@@ -20,14 +19,15 @@ namespace Durin
 namespace Durin::LevelEditor
 {
 	// Builds and draws the searchable actor hierarchy for the active level.
-	class FWorldOutlinerPanel final : public ILevelEditorPanel
+	struct FLevelEditorContext;
+
+	// Frozen ImGui baseline for the cross-presenter replay suite only.
+	class FWorldOutlinerPanel final
 	{
 	public:
 		FWorldOutlinerPanel(FLevelEditorContext& Context,
 			std::shared_ptr<const FLevelEditorCommands> InCommands, std::function<void(const AActor*)> InFocusActor);
-		auto GetWindowName() const -> const char* override { return "World Outliner"; }
-		auto TickWhenHidden() -> void override { RangeSelection.PruneAnchor(); }
-		auto Draw(FLevelEditorContext& Context) -> void override;
+		auto Draw(FLevelEditorContext& Context) -> void;
 
 	private:
 		friend struct FOutlinerComparison;

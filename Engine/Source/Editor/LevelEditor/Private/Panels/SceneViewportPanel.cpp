@@ -3,33 +3,28 @@
 #include "BufferVisualizationData.h"
 #include "BufferVisualizationLayout.h"
 #include "Profiling/Profiling.h"
-#include "ThirdParty/ImGui/imgui_internal.h"
 
 #include "Components/CameraComponent.h"
 #include "Asset/AssetDragDrop.h"
 #include "AssetRegistry/Catalog.h"
 #include "Editor/EditorEngine.h"
 #include "Transactions/Transaction.h"
-#include "Framework/TabLayout.h"
 #include "Engine/Engine.h"
 #include "Engine/Actor.h"
 #include "Engine/Level.h"
 #include "Engine/World.h"
 #include "Workspace/LevelEditorContext.h"
 #include "Workspace/LevelEditorCommands.h"
-#include "MonaImGuiCommands.h"
-#include "Workspace/LevelEditorWorkspace.h"
 #include "Math/Operations.h"
 #include "Math/Vector.h"
 #include "Client/SceneViewport.h"
 #include "Application/MonaApplication.h"
-#include "MonaImGui.h"
-#include "Viewport/ViewportClosePolicy.h"
 #include "SceneViewProjection.h"
 #include "Viewport/LevelEditorViewportClient.h"
 #include "Viewport/CameraPreviewViewportClient.h"
 #include "Viewport/ViewportCameraTransform.h"
 #include "Viewport/ViewportPresentation.h"
+#include "Viewport/ViewportRenderOptions.h"
 #include "Widgets/MViewport.h"
 #include "Widgets/MControls.h"
 #include "Viewport/MLevelViewport.h"
@@ -42,8 +37,6 @@ namespace Durin::LevelEditor
 {
 	namespace
 	{
-		auto Add(const ImVec2& A, const ImVec2& B) -> ImVec2 { return ImVec2(A.x + B.x, A.y + B.y); }
-
 		auto ShouldRouteCancelToEditor(FLevelEditorViewportClient& Client) -> bool
 		{
 			if (Client.GetTransformGizmo().IsDragging() || !Client.IsCapturingBuffers()) return true;
@@ -76,7 +69,6 @@ namespace Durin::LevelEditor
 			return FViewportRenderTarget::Resolve(Context, *ViewportClient);
 		});
 		ViewportClient->SetEditorOwner(Context.EditorHost);
-		ViewportToolbar = std::make_unique<FViewportToolbar>();
 		ViewportWidget = std::make_shared<MLevelViewport>();
 		SceneViewport = FSceneViewport::CreateOffscreen(ViewportClient.get());
 		ViewportWidget->SetDisplaySource(SceneViewport);
@@ -282,7 +274,7 @@ namespace Durin::LevelEditor
 
 	auto FSceneViewportPanel::FinalizeViewportFrame(FLevelEditorContext& Context) -> void
 	{
-		if (!ViewportWidget || (!IsOpen() && !ViewportWidget->IsMounted()) || ViewportClient == nullptr || SceneViewport == nullptr || Context.GetLevel() == nullptr || Context.IsReadOnly()) return;
+		if (!ViewportWidget || !ViewportWidget->IsMounted() || ViewportClient == nullptr || SceneViewport == nullptr || Context.GetLevel() == nullptr || Context.IsReadOnly()) return;
 		if (ViewportClient->GetCurrentLevel() != Context.GetLevel())
 		{
 			SceneViewport->RequestHistoryReset();
@@ -348,14 +340,14 @@ namespace Durin::LevelEditor
 			SceneViewport->RequestHistoryReset();
 	}
 
-	auto FSceneViewportPanel::RetainedContent() -> std::shared_ptr<MWidget>
+	auto FSceneViewportPanel::Content() -> std::shared_ptr<MWidget>
 	{
-		if (!Retained)
+		if (!Pane)
 		{
-			Retained = std::make_shared<MLevelViewportPane>();
-			Retained->Build(ViewportWidget, CameraPreviewViewportWidget, ViewportClient->GetCommands(), ViewportClient->GetGizmoActions(), RenderOptionsView);
+			Pane = std::make_shared<MLevelViewportPane>();
+			Pane->Build(ViewportWidget, CameraPreviewViewportWidget, ViewportClient->GetCommands(), ViewportClient->GetGizmoActions(), RenderOptionsView);
 		}
-		return Retained;
+		return Pane;
 	}
 
 	auto FSceneViewportPanel::PlaceAssets(FLevelEditorContext& Context, std::vector<FAssetData> Assets,
@@ -382,38 +374,18 @@ namespace Durin::LevelEditor
 		if (!Error.empty()) Context.SetError(std::move(Error));
 	}
 
-	auto FSceneViewportPanel::ChangeHost(bool Retain) -> void
-	{
-		ViewportWidget->TakePlacement(0);
-		if (Retained) Retained->SetCollapsed(!Retain);
-		ViewportWidget->Reset();
-		ViewportClient->ResetNavigation();
-		DisplayWindow.reset();
-		if (!Retain)
-		{
-			InvalidatePresentation();
-			RequestInitialPresentation();
-		}
-	}
-
 	auto FSceneViewportPanel::InvalidatePresentation() -> void
 	{
 		for (const auto& View : {SceneViewport, CameraPreviewSceneViewport})
 			View->SetSceneGeneration(View->GetSceneGeneration());
 	}
 
-	auto FSceneViewportPanel::QueryHostPresentation(uint64 Generation) const -> EScenePresentationState
-	{
-		const auto Window = DisplayWindow.lock();
-		return Window ? SceneViewport->QueryPresentation(Generation, Window.get()) : EScenePresentationState::Pending;
-	}
-
-	auto FSceneViewportPanel::FocusRetained() -> void
+	auto FSceneViewportPanel::Focus() -> void
 	{
 		if (ViewportWidget->IsMounted()) ViewportWidget->RequestFocus();
 	}
 
-	auto FSceneViewportPanel::UpdateRetained(FLevelEditorContext& Context) -> void
+	auto FSceneViewportPanel::Refresh(FLevelEditorContext& Context) -> void
 	{
 		auto* Editor = Context.EditorHost;
 		if (!Editor) return;
@@ -438,35 +410,33 @@ namespace Durin::LevelEditor
 			}
 			PlaceAssets(Context, std::move(Assets), Drop->Size, Drop->Position);
 		}
-		if (Retained)
+		if (Pane)
 		{
-			if (Retained->TakeStatisticsToggle() && Visible) bShowStatistics = !bShowStatistics;
-			if (Retained->TakeDetailsRequest() && Visible && OpenRenderingDiagnostics) OpenRenderingDiagnostics();
-			if (Retained->ShowStatistics(Visible && bShowStatistics))
+			if (Pane->TakeStatisticsToggle() && Visible) bShowStatistics = !bShowStatistics;
+			if (Pane->TakeDetailsRequest() && Visible && OpenRenderingDiagnostics) OpenRenderingDiagnostics();
+			if (Pane->ShowStatistics(Visible && bShowStatistics))
 			{
 				const auto Snapshot = RequestRenderStatisticsSnapshot();
-				Retained->UpdateStatistics(Snapshot.bAvailable ? &Snapshot.Statistics : nullptr, GetStableEditorFrameTimeMilliseconds());
+				Pane->UpdateStatistics(Snapshot.bAvailable ? &Snapshot.Statistics : nullptr, GetStableEditorFrameTimeMilliseconds());
 			}
 		}
 		if (!Visible)
 		{
-			if (Retained)
+			if (Pane)
 			{
-				Retained->Refresh(false, Context.GetLevel() ? "" : "Open a level to start editing", 0, false);
-				Retained->SetCamera({}, 0);
-				Retained->GetBuffers().SetCollapsed(true);
+				Pane->Refresh(false, Context.GetLevel() ? "" : "Open a level to start editing", 0, false);
+				Pane->SetCamera({}, 0);
+				Pane->GetBuffers().SetCollapsed(true);
 			}
 			ViewportWidget->SetPlayState(MLevelViewport::EPlayState::Editing);
 			if (!DisplayWindow.expired()) CancelTransform();
 			DisplayWindow.reset();
-			bViewportFocused = bViewportHovered = false;
 			ViewportWidget->Reset();
 			ViewportClient->ResetNavigation();
 			CameraPreviewViewportClient->SetCamera(nullptr);
 			if (!Editor->IsPlayingInNewWindow()) Editor->UpdateEmbeddedPlayMouseTarget(nullptr, false, false);
 			return;
 		}
-		bInitialPresentationRequested = false;
 		if (DisplayWindow.lock() != Window)
 		{
 			// A late present from the previous host must not admit this placement,
@@ -480,18 +450,16 @@ namespace Durin::LevelEditor
 		if (!Editor->IsPlayingInNewWindow()) Editor->SetSceneCompositionWindow(Window);
 		FinalizeViewportFrame(Context);
 		auto Input = ViewportWidget->Sample();
-		bViewportFocused = Input.bFocused && Window->GetNativeWindow()->IsFocused();
-		bViewportHovered = Input.bHovered;
-		Input.bFocused = bViewportFocused;
+		Input.bFocused &= Window->GetNativeWindow()->IsFocused();
 		const auto Size = ViewportWidget->GetArrangedGeometry().GetLocalSize();
 		UpdateCameraPreview(Context);
 		auto* Camera = CameraPreviewViewportClient->GetCamera();
 		const float Aspect = Camera && Size.y > 0 ? Camera->ResolveAspectRatio(Size.x / Size.y) : 0;
-		Retained->SetCamera(Camera && Camera->GetOwner() ? Camera->GetOwner()->GetActorLabel() : "Camera Preview", Aspect);
+		Pane->SetCamera(Camera && Camera->GetOwner() ? Camera->GetOwner()->GetActorLabel() : "Camera Preview", Aspect);
 		using EPlayState = MLevelViewport::EPlayState;
 		ViewportWidget->SetPlayState(!Editor->IsPlaying() ? EPlayState::Editing :
 			Editor->IsPlaySessionPaused() ? EPlayState::Paused : EPlayState::Running);
-		Retained->Refresh(!Context.IsReadOnly(), Editor->IsPlaying() ? (Editor->IsPlaySessionPaused() ? "Paused" :
+		Pane->Refresh(!Context.IsReadOnly(), Editor->IsPlaying() ? (Editor->IsPlaySessionPaused() ? "Paused" :
 			Editor->IsPlayingInNewWindow() ? "Playing in new window" : "Playing") :
 			ViewportClient->IsFlyNavigating() ? std::format("Fly speed  {:.2f} units/s", ViewportClient->GetMovementSpeed()) :
 			!ViewportClient->GetPartitionLabel().empty() ? ViewportClient->GetPartitionLabel() :
@@ -499,10 +467,10 @@ namespace Durin::LevelEditor
 			GetStableEditorFramesPerSecond());
 		if (Context.IsReadOnly())
 		{
-			Retained->GetBuffers().SetCollapsed(true);
+			Pane->GetBuffers().SetCollapsed(true);
 			if (!Editor->IsPlayingInNewWindow())
-				Editor->UpdateEmbeddedPlayMouseTarget(Window->GetNativeWindow(), bViewportFocused,
-					bViewportHovered && Input.bLeftMousePressed);
+				Editor->UpdateEmbeddedPlayMouseTarget(Window->GetNativeWindow(), Input.bFocused,
+					Input.bHovered && Input.bLeftMousePressed);
 			ViewportClient->ResetNavigation();
 			ViewportClient->SetSelectedActors({}, nullptr);
 			return;
@@ -520,193 +488,7 @@ namespace Durin::LevelEditor
 				Input.bFocusSelection = Pressed(Commands->FocusSelection);
 			else Input.PressedKeys.clear();
 		}
-		ApplyInput(Context, std::move(Input), false, false, {});
-	}
-
-	auto FSceneViewportPanel::Draw(FLevelEditorContext& Context) -> void
-	{
-		DURIN_PROFILE_CPU_ZONE_NAMED("LevelEditor.SceneViewport");
-		if (std::exchange(bInitialPresentationRequested, false))
-		{
-			ImGui::SetNextWindowFocus();
-			ImGui::SetNextWindowCollapsed(false, ImGuiCond_Always);
-			ImGui::SetNextWindowViewport(ImGui::GetMainViewport()->ID);
-		}
-		const bool bPlayingInNewWindow = Context.EditorHost && Context.EditorHost->IsPlayingInNewWindow();
-		ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
-		const bool bPanelVisible = TabLayout::BeginDockablePanel(
-			Workspace::Type,
-			"Scene Viewport",
-			"SceneViewport",
-			GetOpenPtr(),
-			ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse
-		);
-		ImGui::PopStyleVar();
-		if (!bPanelVisible)
-		{
-			if (Context.EditorHost && !bPlayingInNewWindow) Context.EditorHost->UpdateEmbeddedPlayMouseTarget(nullptr, false, false);
-			if (ViewportClient != nullptr) ViewportClient->ResetNavigation();
-			if (CameraPreviewViewportClient != nullptr) CameraPreviewViewportClient->SetCamera(nullptr);
-			bViewportHovered = false;
-			bViewportFocused = false;
-			ImGui::End();
-			return;
-		}
-
-		if (Context.GetLevel() == nullptr)
-		{
-			if (Context.EditorHost && !bPlayingInNewWindow) Context.EditorHost->UpdateEmbeddedPlayMouseTarget(nullptr, false, false);
-			if (ViewportClient != nullptr) ViewportClient->ResetNavigation();
-			if (CameraPreviewViewportClient != nullptr) CameraPreviewViewportClient->SetCamera(nullptr);
-			bViewportHovered = false;
-			bViewportFocused = false;
-			ImGui::TextDisabled("No level is open. Open a Level asset from Content Browser.");
-			ImGui::End();
-			return;
-		}
-		UpdateViewportSize();
-		if (ViewportClient != nullptr) ViewportClient->SetSelectedActors(Context.GetSelectedActors(), Context.GetPrimarySelectedActor());
-		UpdateCameraPreview(Context);
-		if (ViewportWidget != nullptr)
-		{
-			ViewportWidget->DrawImmediate();
-			if (ViewportWidget->WasTextureDrawn())
-			{
-				if (Context.EditorHost && !bPlayingInNewWindow)
-				{
-					const auto Window = MonaImGui::GetWindowForViewport(ImGui::GetWindowViewport()->ID);
-					DisplayWindow = Window;
-					Context.EditorHost->SetSceneCompositionWindow(Window);
-				}
-				const ImVec2 VpMin = ImGui::GetItemRectMin();
-				const ImVec2 VpMax = ImGui::GetItemRectMax();
-				const bool bViewportImageHovered = ImGui::IsItemHovered();
-				const bool bViewportImageHoveredAllowBlocked =
-					ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenBlockedByPopup);
-				const FViewportStatisticsOverlayLayout InitialStatisticsLayout =
-					CalculateViewportStatisticsOverlayLayout(
-						VpMin, VpMax, bShowStatistics);
-				const bool bStatisticsInitiallyHovered =
-					InitialStatisticsLayout.Contains(ImGui::GetMousePos());
-				if (!Context.IsReadOnly() && !bStatisticsInitiallyHovered
-					&& ImGui::BeginDragDropTarget())
-				{
-					std::vector<FAssetData> Assets;
-					if (const auto* Payload = ImGui::AcceptDragDropPayload(ContentBrowser::ContentItemsDragPayloadType);
-						Payload && Payload->IsDelivery() && Payload->DataSize == sizeof(uint64))
-						Assets = ContentBrowser::GetDraggedAssets(*static_cast<const uint64*>(Payload->Data));
-					else if (const auto* Single = ImGui::AcceptDragDropPayload(AssetDragDropPayloadType);
-						Single && Single->IsDelivery() && Single->DataSize == sizeof(FAssetDragDropPayload))
-					{
-						const auto& Asset = *static_cast<const FAssetDragDropPayload*>(Single->Data);
-						if (auto Data = GetDraggedAssetData(Asset.AssetPath.data(), Asset.AssetClassName.data()))
-							Assets.push_back(std::move(*Data));
-						else Context.SetError("Dropped asset path is invalid.");
-					}
-					const auto Mouse = ImGui::GetMousePos();
-					PlaceAssets(Context, std::move(Assets), {VpMax.x - VpMin.x, VpMax.y - VpMin.y}, {Mouse.x - VpMin.x, Mouse.y - VpMin.y});
-					ImGui::EndDragDropTarget();
-				}
-				EditModeManager.Synchronize(LevelEditor);
-				FViewportClient* RenderSettingsClient = bPlayingInNewWindow && Context.EditorHost
-					? Context.EditorHost->GetPlayViewportRenderSettingsClient()
-					: ViewportClient.get();
-				const FViewportToolbarLayout ToolbarLayout = ViewportToolbar->CalculateLayout(
-					RenderSettingsClient, bPlayingInNewWindow,
-					&EditModeManager, VpMin, VpMax);
-				const FViewportStatisticsOverlayLayout StatisticsLayout =
-					CalculateViewportStatisticsOverlayLayout(
-						VpMin, VpMax, bShowStatistics);
-				const bool bStatisticsHovered =
-					StatisticsLayout.Contains(ImGui::GetMousePos());
-				bViewportHovered = bViewportImageHovered && !bStatisticsHovered;
-				const bool bToolbarHovered = ImGui::IsMouseHoveringRect(ToolbarLayout.BackgroundMin, ToolbarLayout.BackgroundMax)
-					|| ImGui::IsMouseHoveringRect(ToolbarLayout.PlayBackgroundMin, ToolbarLayout.PlayBackgroundMax)
-					|| bStatisticsHovered;
-				const bool bPopupOpen = ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId);
-				const bool bRightMousePressed = ImGui::IsMouseClicked(ImGuiMouseButton_Right);
-				const bool bNavigationMousePressed = bRightMousePressed || ImGui::IsMouseClicked(ImGuiMouseButton_Middle) || (ImGui::GetIO().KeyAlt && ImGui::IsMouseClicked(ImGuiMouseButton_Left));
-				const bool bPopupDismissRightPressHovered = bRightMousePressed
-					&& ImGui::GetTopMostPopupModal() == nullptr
-					&& bViewportImageHoveredAllowBlocked
-					&& !bStatisticsHovered;
-				if ((bViewportHovered && bNavigationMousePressed) || bPopupDismissRightPressHovered)
-				{
-					ImGui::SetWindowFocus();
-					bViewportHovered = true;
-				}
-				bViewportFocused = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
-				if (Context.EditorHost && Context.IsReadOnly() && !bPlayingInNewWindow)
-				{
-					std::shared_ptr<FGenericWindow> HostWindow;
-					FGenericWindow* HostWindowRaw = static_cast<FGenericWindow*>(ImGui::GetWindowViewport()->PlatformHandle);
-					for (const std::shared_ptr<MWindow>& Window : Mona::FMonaApplication::Get().GetWindows())
-					{
-						if (Window && Window->GetNativeWindow().get() == HostWindowRaw)
-						{
-							HostWindow = Window->GetNativeWindow();
-							break;
-						}
-					}
-					const bool bCaptureClicked = bViewportHovered && !bToolbarHovered && !bPopupOpen
-						&& ImGui::IsMouseClicked(ImGuiMouseButton_Left);
-					Context.EditorHost->UpdateEmbeddedPlayMouseTarget(HostWindow, bViewportFocused, bCaptureClicked);
-				}
-				if (Context.IsReadOnly())
-				{
-					if (ViewportClient) ViewportClient->ResetNavigation();
-					ViewportClient->SetSelectedActors({}, nullptr);
-				}
-				else UpdateViewportInput(Context, ToolbarLayout);
-				if (Context.EditorHost && Context.EditorHost->IsPlaying())
-				{
-					DrawViewportPlayStateBorder(VpMin, VpMax, Context.EditorHost->IsPlaySessionPaused());
-				}
-				ViewportToolbar->Draw(
-					Context, LevelEditor, ViewportClient.get(), RenderSettingsClient, &EditModeManager,
-					PlayCommands, ToolbarLayout);
-				DrawCameraPreview(VpMin, VpMax);
-				if (ShouldDrawViewportOrientationOverlay(
-					Context.EditorHost && Context.EditorHost->IsPlaying(), bPlayingInNewWindow))
-				{
-					DrawViewportOrientationOverlay(ViewportClient.get(), VpMin, VpMax);
-				}
-				DrawViewportStatusOverlay(ViewportClient.get(), VpMin, VpMax);
-				bool bOpenDetails = false;
-				DrawViewportStatisticsOverlay(
-					VpMin, VpMax, SceneViewport.get(), bShowStatistics,
-					&bOpenDetails);
-				if (bOpenDetails && OpenRenderingDiagnostics)
-					OpenRenderingDiagnostics();
-				if (Context.IsReadOnly())
-				{
-					ImDrawList* DrawList = ImGui::GetWindowDrawList();
-					const char* Status = bPlayingInNewWindow ? "PLAYING IN NEW WINDOW"
-						: Context.EditorHost && Context.EditorHost->IsPlaySessionPaused() ? "PLAY PAUSED"
-						: Context.EditorHost && !Context.EditorHost->IsPlayMouseCaptured() ? "CLICK TO CAPTURE MOUSE"
-						: "PLAYING";
-					const ImVec2 TextSize = ImGui::CalcTextSize(Status);
-					const ImVec2 Padding(MonaImGui::ScaleUI(8.0f), MonaImGui::ScaleUI(4.0f));
-					const ImVec2 BadgeSize(TextSize.x + Padding.x * 2.0f, TextSize.y + Padding.y * 2.0f);
-					const ImVec2 BadgeMin((VpMin.x + VpMax.x - BadgeSize.x) * 0.5f, VpMax.y - BadgeSize.y - MonaImGui::ScaleUI(10.0f));
-					const ImVec2 BadgeMax = Add(BadgeMin, BadgeSize);
-					ImVec4 BadgeColor = ImGui::GetStyleColorVec4(ImGuiCol_PopupBg);
-					BadgeColor.w = 0.88f;
-					DrawList->AddRectFilled(BadgeMin, BadgeMax, ImGui::GetColorU32(BadgeColor), BadgeMax.y - BadgeMin.y);
-					DrawList->AddRect(BadgeMin, BadgeMax, ImGui::GetColorU32(ImGuiCol_CheckMark), BadgeMax.y - BadgeMin.y);
-					DrawList->AddText(Add(BadgeMin, Padding), ImGui::GetColorU32(ImGuiCol_CheckMark), Status);
-				}
-			}
-		}
-		if (ViewportWidget == nullptr || !ViewportWidget->WasTextureDrawn())
-		{
-			if (Context.EditorHost && !bPlayingInNewWindow) Context.EditorHost->UpdateEmbeddedPlayMouseTarget(nullptr, false, false);
-			if (ViewportClient != nullptr) ViewportClient->ResetNavigation();
-			bViewportHovered = false;
-			bViewportFocused = false;
-			ImGui::TextDisabled("Viewport initializing...");
-		}
-		ImGui::End();
+		ApplyInput(Context, std::move(Input));
 	}
 
 	auto FSceneViewportPanel::UpdateCameraPreview(FLevelEditorContext& Context) -> void
@@ -728,135 +510,7 @@ namespace Durin::LevelEditor
 		}
 	}
 
-	auto FSceneViewportPanel::DrawCameraPreview(const ImVec2& ViewportMin, const ImVec2& ViewportMax) -> void
-	{
-		if (CameraPreviewViewportClient == nullptr || CameraPreviewViewportClient->GetCamera() == nullptr || CameraPreviewViewportWidget == nullptr) return;
-
-		const float ViewportWidth = ViewportMax.x - ViewportMin.x;
-		const float ViewportHeight = ViewportMax.y - ViewportMin.y;
-		const float Padding = MonaImGui::ScaleUI(12.0f);
-		const float HeaderHeight = MonaImGui::ScaleUI(24.0f);
-		const DCameraComponent* Camera = CameraPreviewViewportClient->GetCamera();
-		const float MainViewportAspectRatio = ViewportHeight > 0.0f ? ViewportWidth / ViewportHeight : 16.0f / 9.0f;
-		const float PreviewAspectRatio = Camera->ResolveAspectRatio(MainViewportAspectRatio);
-		const float PreviewWidth = FMath::Clamp(ViewportWidth * 0.28f, MonaImGui::ScaleUI(220.0f), MonaImGui::ScaleUI(360.0f));
-		const float PreviewHeight = PreviewWidth / PreviewAspectRatio;
-		if (PreviewWidth + Padding * 2.0f > ViewportWidth || PreviewHeight + HeaderHeight + Padding * 2.0f > ViewportHeight) return;
-
-		const ImVec2 ImageMin(ViewportMax.x - Padding - PreviewWidth, ViewportMax.y - Padding - PreviewHeight);
-		const ImVec2 ImageMax(ImageMin.x + PreviewWidth, ImageMin.y + PreviewHeight);
-		const ImVec2 HeaderMin(ImageMin.x, ImageMin.y - HeaderHeight);
-		const ImVec2 HeaderMax(ImageMax.x, ImageMin.y);
-		const ImVec2 SavedCursor = ImGui::GetCursorScreenPos();
-		CameraPreviewViewportWidget->SetDesiredSize({PreviewWidth, PreviewHeight});
-		ImGui::SetCursorScreenPos(ImageMin);
-		ImGui::PushClipRect(ViewportMin, ViewportMax, true);
-		CameraPreviewViewportWidget->DrawImmediate();
-		ImGui::PopClipRect();
-		ImGui::SetCursorScreenPos(SavedCursor);
-
-		ImDrawList* DrawList = ImGui::GetWindowDrawList();
-		ImVec4 HeaderColor = ImGui::GetStyleColorVec4(ImGuiCol_PopupBg);
-		HeaderColor.w = 0.94f;
-		DrawList->AddRectFilled(HeaderMin, HeaderMax, ImGui::GetColorU32(HeaderColor), MonaImGui::ScaleUI(5.0f), ImDrawFlags_RoundCornersTop);
-		DrawList->AddRect(HeaderMin, ImageMax, ImGui::GetColorU32(ImGuiCol_Border), MonaImGui::ScaleUI(5.0f));
-		const char* Label = "Camera Preview";
-		const ImVec2 LabelSize = ImGui::CalcTextSize(Label);
-		DrawList->AddText(ImVec2(HeaderMin.x + MonaImGui::ScaleUI(8.0f), HeaderMin.y + (HeaderHeight - LabelSize.y) * 0.5f), ImGui::GetColorU32(ImGuiCol_Text), Label);
-	}
-
-	static auto DrawBufferOverview(const FLevelEditorViewportClient& Client, FSceneViewRect Rect,
-		ImVec2 Origin, ImVec2 Size, bool bHovered) -> FName
-	{
-		auto& Data = GetBufferVisualizationData();
-		const auto Slots = Data.GetOverviewMaterials();
-		auto* List = ImGui::GetWindowDrawList();
-		const auto Point = [&](uint32 X, uint32 Y) {
-			return ImVec2(Origin.x + Size.x * X / Rect.Width, Origin.y + Size.y * Y / Rect.Height);
-		};
-		FName Hovered;
-		auto Settings = Client.GetViewSettings();
-		for (size_t I = 0; I < Slots.size(); ++I)
-		{
-			if (Slots[I].IsNone()) continue;
-			const auto Tile = GetBufferVisualizationTileRect(Rect, I);
-			if (!Tile.Width || !Tile.Height) continue;
-			const auto Min = Point(Tile.X, Tile.Y);
-			const auto Max = Point(Tile.X + Tile.Width, Tile.Y + Tile.Height);
-			const bool bSelected = bHovered && ImGui::IsMouseHoveringRect(Min, Max);
-			Settings.CurrentBufferVisualizationMode = Slots[I];
-			const auto Reason = Data.GetUnavailableReason(Settings);
-			if (bSelected)
-			{
-				Hovered = Slots[I];
-				List->AddRect(Min, Max, IM_COL32(255, 220, 0, 255), 0.f, 0, 2.f);
-				if (!Reason.empty()) ImGui::SetTooltip("%s", Reason.data());
-			}
-			if (Max.y - Min.y < ImGui::GetFontSize() + 6.f) continue;
-			const auto Label = Data.GetMaterialDisplayName(Slots[I]);
-			const ImVec2 Pos(Min.x + 5.f, Max.y - ImGui::GetFontSize() - 4.f);
-			List->PushClipRect(Min, Max, true);
-			List->AddText(ImVec2(Pos.x + 1, Pos.y + 1), IM_COL32_BLACK, Label.data(), Label.data() + Label.size());
-			List->AddText(Pos, Reason.empty() ? IM_COL32_WHITE : IM_COL32(255, 180, 0, 255),
-				Label.data(), Label.data() + Label.size());
-			List->PopClipRect();
-		}
-		return Hovered;
-	}
-
-	auto FSceneViewportPanel::UpdateViewportInput(FLevelEditorContext& Context, const FViewportToolbarLayout& ToolbarLayout) -> void
-	{
-		if (ViewportClient == nullptr) return;
-		const ImGuiIO& IO = ImGui::GetIO();
-		FLevelEditorViewportInput Input;
-		Input.DeltaSeconds = IO.DeltaTime;
-		Input.MouseDelta = {IO.MouseDelta.x, IO.MouseDelta.y};
-		Input.MouseWheel = IO.MouseWheel;
-		Input.bHovered = bViewportHovered;
-		Input.bFocused = bViewportFocused;
-		Input.bWantTextInput = IO.WantTextInput;
-		Input.bAlt = IO.KeyAlt;
-		Input.bShift = IO.KeyShift;
-		Input.bCtrl = IO.KeyCtrl;
-		Input.bSuper = IO.KeySuper;
-		Input.bLeftMouseDown = ImGui::IsMouseDown(ImGuiMouseButton_Left);
-		Input.bMiddleMouseDown = ImGui::IsMouseDown(ImGuiMouseButton_Middle);
-		Input.bRightMouseDown = ImGui::IsMouseDown(ImGuiMouseButton_Right);
-		Input.bLeftMousePressed = ImGui::IsMouseClicked(ImGuiMouseButton_Left);
-		Input.bLeftMouseDoubleClicked = ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left);
-		Input.bMiddleMousePressed = ImGui::IsMouseClicked(ImGuiMouseButton_Middle);
-		Input.bRightMousePressed = ImGui::IsMouseClicked(ImGuiMouseButton_Right);
-		Input.bMoveForward = ImGui::IsKeyDown(ImGuiKey_W);
-		Input.bMoveBackward = ImGui::IsKeyDown(ImGuiKey_S);
-		Input.bMoveLeft = ImGui::IsKeyDown(ImGuiKey_A);
-		Input.bMoveRight = ImGui::IsKeyDown(ImGuiKey_D);
-		Input.bMoveDown = ImGui::IsKeyDown(ImGuiKey_Q);
-		Input.bMoveUp = ImGui::IsKeyDown(ImGuiKey_E);
-		const bool bPopupOpen = ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel);
-		const bool bDragging = ViewportClient->GetTransformGizmo().IsDragging();
-		if (auto Commands = ViewportClient->GetCommands(); Commands && !Input.bWantTextInput && !bPopupOpen)
-		{
-			Input.bCancel = (Input.bFocused || bDragging) && MonaImGui::IsCommandPressed(Commands->Cancel)
-				&& ShouldRouteCancelToEditor(*ViewportClient);
-			if (Input.bFocused && !bDragging && !GUndo && !Input.bRightMouseDown && !Input.bMiddleMouseDown && !Input.bAlt)
-			{
-				Input.bFocusSelection = MonaImGui::IsCommandPressed(Commands->FocusSelection);
-				if (Input.bHovered) Input.PressedKeys = MonaImGui::GetPressedKeys();
-			}
-		}
-		const ImVec2 ViewportMin = ImGui::GetItemRectMin();
-		const ImVec2 ViewportMax = ImGui::GetItemRectMax();
-		const ImVec2 MousePosition = ImGui::GetMousePos();
-		Input.MousePosition = {MousePosition.x - ViewportMin.x, MousePosition.y - ViewportMin.y};
-		Input.ViewportSize = {ViewportMax.x - ViewportMin.x, ViewportMax.y - ViewportMin.y};
-		const bool bToolbarHovered = ImGui::IsMouseHoveringRect(ToolbarLayout.BackgroundMin, ToolbarLayout.BackgroundMax)
-			|| ImGui::IsMouseHoveringRect(ToolbarLayout.PlayBackgroundMin, ToolbarLayout.PlayBackgroundMax);
-		if (bToolbarHovered || bPopupOpen) Input.bLeftMousePressed = false;
-		ApplyInput(Context, std::move(Input), true, bToolbarHovered || bPopupOpen, {ViewportMin.x, ViewportMin.y});
-	}
-
-	auto FSceneViewportPanel::ApplyInput(FLevelEditorContext& Context, FLevelEditorViewportInput Input,
-		bool bImmediate, bool bBlocked, FVector2f Origin) -> void
+	auto FSceneViewportPanel::ApplyInput(FLevelEditorContext& Context, FLevelEditorViewportInput Input) -> void
 	{
 		DTransactor* Transactions = Context.EditorHost != nullptr ? Context.EditorHost->GetTransactor() : nullptr;
 		// Let the handle claim an Alt press before camera navigation starts orbiting.
@@ -880,8 +534,7 @@ namespace Durin::LevelEditor
 		const FSceneViewRect Display{0, 0, ViewWidth, ViewHeight};
 		const FVector2f Position{Input.MousePosition.x * ViewWidth / Input.ViewportSize.x,
 			Input.MousePosition.y * ViewHeight / Input.ViewportSize.y};
-		FName Hovered;
-		if (!bImmediate) Hovered = Retained->GetBuffers().Update(*ViewportClient, Display, Position, Input.bHovered && !bBlocked);
+		const auto Hovered = Pane->GetBuffers().Update(*ViewportClient, Display, Position, Input.bHovered);
 		if (bInspect)
 		{
 			const auto& Settings = ViewportClient->GetViewSettings();
@@ -893,8 +546,7 @@ namespace Durin::LevelEditor
 				{
 					if (Slots[I].IsNone()) continue;
 					const auto Tile = GetBufferVisualizationTileRect({0, 0, ViewWidth, ViewHeight}, I);
-					const auto Label = bImmediate ? uint32(std::ceil((ImGui::GetFontSize() + 6.f) * ViewHeight / Input.ViewportSize.y))
-						: Retained->GetBuffers().LabelHeight(I);
+					const auto Label = Pane->GetBuffers().LabelHeight(I);
 					if (auto Pixel = GetBufferVisualizationPixel(Tile, SceneView.ViewRect, Mouse, 2, Label <= Tile.Height ? Label : 0))
 						ViewportClient->InspectBuffer(Slots[I], *Pixel);
 				}
@@ -904,8 +556,6 @@ namespace Durin::LevelEditor
 		}
 		if (bOverview)
 		{
-			if (bImmediate) Hovered = DrawBufferOverview(*ViewportClient, Display,
-				{Origin.x, Origin.y}, {Input.ViewportSize.x, Input.ViewportSize.y}, Input.bHovered && !bBlocked);
 			if (!Hovered.IsNone() && Input.bLeftMouseDoubleClicked && !Input.bAlt && !Input.bWantTextInput)
 				ViewportClient->ChangeBufferVisualizationMode(Hovered);
 			return;
@@ -914,8 +564,7 @@ namespace Durin::LevelEditor
 			ViewportClient->UpdateHoveredVisualizationWithView(Context.GetLevel(), SceneView, Input.MousePosition);
 		else if (!Input.bHovered)
 			ViewportClient->UpdateHoveredVisualization(nullptr, {}, {});
-		Input.bRequestSelection = Input.bHovered && Input.bLeftMousePressed && !Input.bAlt && !Input.bWantTextInput && !bBlocked;
-		if (Input.bRequestSelection && bImmediate) ImGui::SetWindowFocus();
+		Input.bRequestSelection = Input.bHovered && Input.bLeftMousePressed && !Input.bAlt && !Input.bWantTextInput;
 		EditModeManager.Tick(LevelEditor, *ViewportClient, SceneView, Input, Transactions);
 		if (bRouteAltPress) ViewportClient->Update(Context.GetLevel(), nullptr, Input);
 		if (ViewportClient->GetTransformGizmo().IsDragging())
@@ -929,16 +578,5 @@ namespace Durin::LevelEditor
 		}
 		ViewportClient->SetSelectedActors(Context.GetSelectedActors(), Context.GetPrimarySelectedActor());
 		ViewportClient->SetSelectedComponent(Context.GetSelectedComponent(), Context.ElementSelection.GetElements());
-	}
-
-	auto FSceneViewportPanel::UpdateViewportSize() -> void
-	{
-		ImVec2 AvailableSize = ImGui::GetContentRegionAvail();
-		AvailableSize.x = FMath::Max(8.0f, AvailableSize.x);
-		AvailableSize.y = FMath::Max(8.0f, AvailableSize.y);
-		if (ViewportWidget != nullptr)
-		{
-			ViewportWidget->SetDesiredSize({AvailableSize.x, AvailableSize.y});
-		}
 	}
 } // namespace Durin::LevelEditor

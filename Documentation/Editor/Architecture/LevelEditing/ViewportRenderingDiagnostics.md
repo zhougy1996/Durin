@@ -67,7 +67,13 @@ over the image. Changes apply immediately. Closing the panel returns focus
 to the scene. Expanding Buffer Visualization loads the material catalog
 on demand. See the [viewport guide](../../Guides/BufferVisualization.md).
 
-Both presentations share the [choices and permissions](../../../../Engine/Source/Editor/LevelEditor/Private/Viewport/ViewportRenderOptions.h).
+During editing, **Editor Camera** exposes position, fly speed and presets,
+clip planes, fade start and render distance. Camera fields apply on commit.
+**Restore View Defaults** resets clip and distance settings. **Transform**
+selects World, Local or Parent space and toggles snapping. Scale always uses
+Local space.
+
+The panel applies the [choices and permissions](../../../../Engine/Source/Editor/LevelEditor/Private/Viewport/ViewportRenderOptions.h).
 Mona resolves the live settings client again before dispatch. Embedded play
 uses the main viewport. Detached play targets the play window. A target or
 permission change dismisses the previous panel. Buffer selection and GPU
@@ -106,10 +112,9 @@ has its own toggle. Cloud quality and cloud diagnostics are independent.
 
 ## Statistics and Inspection
 
-The Mona Level viewport shows FPS at the right end of the toolbar during editing, play and pause. This readout is independent of the resolution or status label. Both workspaces count engine frames over the latest completed sampling interval of about half a second. Each update starts a new interval. Before the first full interval the readout uses the engine estimate, or a placeholder while unavailable. The rate measures editor frames across the host, independent of the number of windows or simulation ticks.
+The Mona Level viewport shows FPS at the right end of the toolbar during editing, play and pause. This readout is independent of the resolution or status label. The viewport counts engine frames over the latest completed sampling interval of about half a second. Each update starts a new interval. Before the first full interval the readout uses the engine estimate, or a placeholder while unavailable. The rate measures editor frames across the host, independent of the number of windows or simulation ticks.
 
-Click the FPS button to toggle **Frame Summary**. The Mona and ImGui
-workspaces share [the summary rows](../../../../Engine/Source/Editor/LevelEditor/Private/Viewport/ViewportStatistics.h)
+Click the FPS button to toggle **Frame Summary**. The card shows [summary rows](../../../../Engine/Source/Editor/LevelEditor/Private/Viewport/ViewportStatistics.h)
 for frame interval, visibility, triangles and draw calls. The Mona toolbar
 reserves a fixed width for FPS so digit changes can repaint the label alone.
 The card overlays the top right of the scene without resizing the render
@@ -120,8 +125,7 @@ off and never dirties a level or asset.
 
 Choose **Details...** on the card or **Window > Rendering Diagnostics** in
 Mona. The [optional Level panel](../Framework/WorkspaceFramework.md#level-surface-and-panel-lifetime)
-can dock or float. ImGui exposes the same inspector through its Panels menu.
-Both use the [same capture state and metrics](../../../../Engine/Source/Editor/LevelEditor/Private/Panels/RenderingDiagnostics.cpp).
+can dock or float. It uses the [capture state and metrics](../../../../Engine/Source/Editor/LevelEditor/Private/Panels/RenderingDiagnostics.cpp).
 
 Rendering Diagnostics separates Overview, Scene, and Render Graph inspection.
 Overview's Display and Frame Rate section reports vertical synchronization and

@@ -1,17 +1,14 @@
-#include "Asset/RegistryOperations.h"
-#include "Misc/UnifiedError.h"
-#include "Asset/LoadErrors.h"
-#include "ThirdParty/ImGui/imgui_internal.h"
+#include "Framework/WorkspaceDialogForm.h"
+#include "Widgets/MControls.h"
+#include "KeepSimulationChanges.h"
 #include "FLevelEditorToolkit.h"
 #include "Workspace/LevelEditorCommands.h"
-#include "Workspace/LevelDockProfile.h"
 
 #include "DObject/Package.h"
 #include "Editor/EditorEngine.h"
 #include "Notifications/Notification.h"
 #include "Transactions/Transaction.h"
 #include "Subsystems/AssetEditorSubsystem.h"
-#include "Framework/TabLayout.h"
 #include "Settings/LevelEditorWorkspaceSettings.h"
 #include "Assets/EditorAssetMoveCoordinator.h"
 #include "Engine/Engine.h"
@@ -26,25 +23,15 @@
 #include "Workspace/LevelEditorContext.h"
 #include "Workspace/LevelEditorWorkspace.h"
 #include "Workspace/LevelDockProfile.h"
-#include "Workspace/LevelEditorPresentationPolicy.h"
-#include "Project/Project.h"
-#include "MonaImGui.h"
-#include "MonaImGuiCommands.h"
-#include "Widgets/MonaImGuiWidgets.h"
-#include "Icons/FontAwesomeIcons.h"
-#include "Panels/DetailsPanel.h"
 #include "Panels/MonaDetails.h"
 #include "Widgets/EditorRenameDialog.h"
 #include "Widgets/MTreeView.h"
 #include "Panels/MonaWorldOutliner.h"
 #include "Rendering/MonaReview.h"
 #include "PropertyEditor/RetainedPropertyLayout.h"
-#include "Panels/LevelEditorPanel.h"
 #include "Panels/SceneViewportPanel.h"
 #include "Client/SceneViewport.h"
 #include "Panels/RenderingDiagnosticsPanel.h"
-#include "Panels/WorldOutlinerPanel.h"
-#include "Profiling/Profiling.h"
 
 namespace Durin::LevelEditor
 {
@@ -66,6 +53,7 @@ namespace Durin::LevelEditor
 		if (bReleased) return;
 		bReleased = true;
 		OpenPanel = {};
+		ChoiceDialog.reset();
 		if (MonaOutliner) MonaOutliner->Close();
 		MonaOutliner.reset();
 		if (MonaDetails) MonaDetails->Close();
@@ -88,9 +76,9 @@ namespace Durin::LevelEditor
 		}
 		PendingLevelRequest.reset();
 		AssetMoveCoordinator.reset();
-		Panels.clear();
+		RenderingDiagnosticsPanel.reset();
+		SceneViewportPanel.reset();
 		Commands.reset();
-		SceneViewportPanel = nullptr; RenderingDiagnosticsPanel = nullptr; DetailsPanel = nullptr;
 		ActiveLevelPackage.Reset();
 		Context.reset();
 		ContentBrowserCallbacks = {};
@@ -140,9 +128,6 @@ namespace Durin::LevelEditor
 	auto FLevelEditorToolkit::Construct() -> void
 	{
 		InitializeContext();
-#if defined(_WIN32)
-		if (const auto* Value = std::getenv("DURIN_MONA_OUTLINER")) bOpenMonaOutliner = std::string_view(Value) == "1";
-#endif
 		PruneAndSaveWorkspaceSettings();
 		CreatePanels();
 		AssetMoveCoordinator = std::make_unique<FEditorAssetMoveCoordinator>(*Context, WorkspaceSettings, *SceneViewportPanel);
@@ -176,43 +161,12 @@ namespace Durin::LevelEditor
 		auto FocusActor = [this](const AActor* Actor) { SceneViewportPanel->FocusActor(Actor); };
 		Commands = std::make_shared<FLevelEditorCommands>(*Context, FocusActor, [this] { return RequestDeactivate(); },
 			[this](std::string_view NewName) { return RenameCurrentLevel(NewName); });
-		auto SceneViewport = std::make_unique<FSceneViewportPanel>(*this, *Context, Commands, [this] { return RequestDeactivate(); });
-		SceneViewportPanel = SceneViewport.get();
+		SceneViewportPanel = std::make_unique<FSceneViewportPanel>(*this, *Context, Commands, [this] { return RequestDeactivate(); });
 		WorkspaceSettings.ApplyTo(*SceneViewportPanel);
-		Panels.emplace_back(std::move(SceneViewport));
-		auto RenderingDiagnostics =
-			std::make_unique<FRenderingDiagnosticsPanel>(*SceneViewportPanel);
-		RenderingDiagnosticsPanel = RenderingDiagnostics.get();
+		RenderingDiagnosticsPanel = std::make_unique<FRenderingDiagnosticsPanel>(*SceneViewportPanel);
 		SceneViewportPanel->SetOpenRenderingDiagnostics([this] {
-			if (OpenPanel) return OpenPanel(DiagnosticsPanel);
-			if (RenderingDiagnosticsPanel) RenderingDiagnosticsPanel->SetOpen(true);
+			if (OpenPanel) OpenPanel(DiagnosticsPanel);
 		});
-		Panels.emplace_back(std::move(RenderingDiagnostics));
-		Panels.emplace_back(std::make_unique<FWorldOutlinerPanel>(*Context, Commands, std::move(FocusActor)));
-		FDetailsAssetActions AssetActions;
-		AssetActions.RevealAsset = [this](const FTopLevelAssetPath& Path, std::string& Error) {
-			if (ContentBrowserCallbacks.RevealAsset
-				&& ContentBrowserCallbacks.RevealAsset(Path.ToString()))
-				return true;
-			Error = "The asset could not be revealed in the Content Browser.";
-			return false;
-		};
-		AssetActions.OpenAsset = [this](const FPackagePath& Path, std::string& Error) {
-			const FPackagePathResolveResult Resolution =
-				ResolvePackagePathForOperation(Path);
-			if (auto* Editors = GetAssetEditorSubsystem(); Editors && Resolution && Resolution.FinalPackageData
-				&& Resolution.FinalPackageData->TopLevelAssets.size() == 1)
-			{
-				const auto& Asset = Resolution.FinalPackageData->TopLevelAssets.front();
-				if (Editors->OpenAssets({.AssetEditors = Editors, .Assets = {{FSoftObjectPath(Asset.AssetPath), Asset.AssetClassName}}})) return true;
-			}
-			Error = "The loaded asset could not be opened.";
-			return false;
-		};
-		auto Details = std::make_unique<FDetailsPanel>(*this, WorkspaceSettings, std::move(AssetActions),
-			[this] { return RequestDeactivate(); });
-		DetailsPanel = Details.get();
-		Panels.emplace_back(std::move(Details));
 	}
 
 	auto FLevelEditorToolkit::BindMapEvents() -> void
@@ -247,14 +201,13 @@ namespace Durin::LevelEditor
 		Context->SynchronizeWorld(World);
 		WorkspaceSettings.RestoreViewportState(Level, *SceneViewportPanel);
 		ActiveLevelPackage = Package;
-		SceneViewportPanel->RequestInitialPresentation();
 		NotifyEditingObjectsChanged();
 	}
 
 	auto FLevelEditorToolkit::ReleaseLevelView() -> void
 	{
 		WorkspaceSettings.CaptureViewportState(*Context, *SceneViewportPanel);
-		WorkspaceSettings.Save(SceneViewportPanel);
+		WorkspaceSettings.Save(SceneViewportPanel.get());
 		Context->SynchronizeWorld(nullptr);
 		SceneViewportPanel->RestoreCameraState(nullptr, nullptr);
 	}
@@ -282,28 +235,45 @@ namespace Durin::LevelEditor
 			const auto Handle = Commands->Bindings.RegisterCommand("LevelEditor", Id, {}, Label);
 			GetHistoryCommands().Actions->MapAction(Handle, std::move(Action));
 		};
-		Map("ShowViewport", "Scene Viewport", {[this] {
-			if (OpenPanel) return OpenPanel("Viewport");
-			SceneViewportPanel->SetOpen(true);
-			FocusEditorView();
-		}});
 		Map("OpenProject", "Open Project...", {[this] { OpenProjectBrowser(); },
 			[this] { return OpenProjectBrowser && !Context->EditorHost->IsPlaying(); }});
 		Map("SaveLevelAs", "Save Level As...", {[this] { RequestSaveAs(); },
 			[this] { return CanEditCurrentLevel() && !HasPendingOperation(); }});
 		Map("CloseLevel", "Close Level", {[this] { RequestCloseLevel(); },
 			[this] { return !HasPendingOperation() && CanEditCurrentLevel(); }});
+		auto CanChoose = [this] { return CanEditCurrentLevel() && !HasPendingOperation() && !Context->EditorHost->IsPlaying(); };
 		Map("EnableWorldPartition", "Enable World Partition", {[this] {
 			if (!EnableWorldPartition()) SetError("Could not enable World Partition on the root map.");
-		}, [this] {
+		}, [this, CanChoose] {
 			auto* World = GetCurrentLevelAsset();
-			return World && !World->GetWorldPartition() && CanEditCurrentLevel() && !HasPendingOperation();
+			return CanChoose() && World && !World->GetWorldPartition();
 		}});
-#if defined(_WIN32)
-		Map("MonaOutliner", "Mona World Outliner", {[this] { OpenMonaOutliner(); }});
-		Map("MonaDetails", "Mona Details", {[this] { OpenMonaDetails(); }});
-#endif
-		SceneViewportPanel->GetPlayCommands().Bind(GetHistoryCommands().Actions, [this] {
+		Map("EditMode", "Viewport Editing Mode...", {[this] { ShowChoices(EChoice::EditMode); }, CanChoose});
+		Map("EditLevel", "Edit Level...", {[this] { ShowChoices(EChoice::Level); }, [this, CanChoose] {
+			const auto* World = Context->EditorHost->GetEditorWorld();
+			return CanChoose() && World && !World->GetStreamingLevels().empty();
+		}});
+		Map("RootGameMode", "Root Map Game Mode...", {[this] { ShowChoices(EChoice::GameMode); },
+			[this, CanChoose] { return CanChoose() && GetCurrentLevelAsset(); }});
+		auto& Play = SceneViewportPanel->GetPlayCommands();
+		auto Playing = [this] { return Context->EditorHost->IsPlaying(); };
+		auto Stopped = [Playing] { return !Playing(); };
+		Map("StartAtCamera", "Start at Editor Camera", {[&Play] {
+			auto& Start = Play.GetOptions().StartLocation;
+			Start = Start == EPlayStartLocation::EditorCamera ? EPlayStartLocation::LevelStart : EPlayStartLocation::EditorCamera;
+		}, Stopped, false, [&Play] { return Play.GetOptions().StartLocation == EPlayStartLocation::EditorCamera; }});
+		Map("PlayDetached", "Play in New Window", {[&Play] {
+			auto& Target = Play.GetOptions().Destination;
+			Target = Target == EPlayDestination::NewWindow ? EPlayDestination::EmbeddedViewport : EPlayDestination::NewWindow;
+		}, Stopped, false, [&Play] { return Play.GetOptions().Destination == EPlayDestination::NewWindow; }});
+		Map("SimulatePhysics", "Simulate Physics", {[&Play, Playing] {
+			if (Playing()) Play.SetRuntimePhysicsEnabled(!Play.IsRuntimePhysicsEnabled());
+			else Play.GetOptions().bSimulatePhysics = !Play.GetOptions().bSimulatePhysics;
+		}, {}, false, [&Play, Playing] { return Playing() ? Play.IsRuntimePhysicsEnabled() : Play.GetOptions().bSimulatePhysics; }});
+		Map("ApplySelected", "Apply Selected Runtime Changes", {[this] { ApplyPlayChanges(true); },
+			[this, Playing] { return Playing() && !Context->GetSelectedActors().empty(); }});
+		Map("ApplyAll", "Apply All Runtime Changes", {[this] { ApplyPlayChanges(false); }, Playing});
+		Play.Bind(GetHistoryCommands().Actions, [this] {
 			const auto* Gizmo = SceneViewportPanel->GetTransformGizmo();
 			return !Gizmo || !Gizmo->IsDragging();
 		});
@@ -312,7 +282,7 @@ namespace Durin::LevelEditor
 
 	auto FLevelEditorToolkit::FocusEditorView() -> void
 	{
-		RootWindow.RequestFocus();
+		if (SceneViewportPanel) SceneViewportPanel->Focus();
 	}
 
 	auto FLevelEditorToolkit::ActivateViewportEditMode(std::string_view Id) -> bool
@@ -332,8 +302,7 @@ namespace Durin::LevelEditor
 
 	auto FLevelEditorToolkit::RequestDeactivate() -> bool
 	{
-		return (!MonaDetails || MonaDetails->Settle(false))
-			&& (!Context || !DetailsPanel || DetailsPanel->RequestDeactivate());
+		return !MonaDetails || MonaDetails->Settle(false);
 	}
 
 	auto FLevelEditorToolkit::OnRequestClose(EAssetEditorCloseReason) -> bool
@@ -397,79 +366,7 @@ namespace Durin::LevelEditor
 
 	auto FLevelEditorToolkit::ResetLayout() -> void
 	{
-		bResetLayoutRequested = true;
-		for (const std::unique_ptr<ILevelEditorPanel>& Panel : Panels)
-		{
-			const ELevelEditorPanelRole Role = Panel.get() == RenderingDiagnosticsPanel
-					? ELevelEditorPanelRole::Optional
-					: ELevelEditorPanelRole::Persistent;
-			const bool bDefaultOpen = IsLevelEditorPanelOpenByDefault(Role);
-			Panel->SetOpen(bDefaultOpen);
-		}
-	}
-
-	auto FLevelEditorToolkit::OnDrawToolkit(bool bActive) -> bool
-	{
-		DURIN_PROFILE_CPU_ZONE_NAMED("LevelEditor.DrawToolkit");
-		if (!IsEditorOpen() || !Context) return false;
-		const ImGuiID DockSpaceId = TabLayout::MakeDockSpaceId(Workspace::Type, Workspace::LayoutVersion);
-		const bool bLevelDirty = !GetUnsavedChanges().empty();
-		const FEditorTabWindowState RootWindowState = RootWindow.Begin({
-			.DisplayName = GetEditorDisplayName(),
-			.RootKey = Workspace::RootKey,
-			.bDirty = bLevelDirty,
-			.bZeroPadding = true,
-			.OpenLocation = GetOpenLocation(),
-			.InternalDockSpace = FToolkitInternalDockSpace{
-				.ToolkitId = Workspace::Type,
-				.LayoutVersion = Workspace::LayoutVersion,
-			},
-		});
-		if (!RootWindowState.bVisible)
-		{
-			RootWindow.End();
-			if (!IsEditorOpen() || !Context) return false;
-			if (RootWindowState.bCloseRequested)
-				RequestCloseWindow(EAssetEditorCloseReason::AssetEditorHostClosed);
-			return RootWindowState.bActivated;
-		}
-
-		Context->SynchronizeActiveWorld();
-		ImVec2 DockSpaceSize = ImGui::GetContentRegionAvail();
-		const bool bNeedsDefaultLayout = ImGui::DockBuilderGetNode(DockSpaceId) == nullptr;
-		const bool bCanBuildDefaultLayout = DockSpaceSize.x >= MonaImGui::ScaleUI(900.0f)
-			&& DockSpaceSize.y >= MonaImGui::ScaleUI(500.0f);
-		if ((bNeedsDefaultLayout || bResetLayoutRequested) && bCanBuildDefaultLayout)
-		{
-			// DockBuilder must finish before DockSpace submission so the new tree retains this frame's host window.
-			BuildDefaultLayout(DockSpaceId, DockSpaceSize.x, DockSpaceSize.y);
-			bResetLayoutRequested = false;
-		}
-		const ImVec2 ItemSpacing = ImGui::GetStyle().ItemSpacing;
-		ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(ItemSpacing.x, 0.0f));
-		TabLayout::SubmitDockSpace(Workspace::Type, Workspace::LayoutVersion, DockSpaceSize);
-		ImGui::PopStyleVar();
-		RootWindow.End();
-		if (RootWindowState.bCloseRequested)
-		{
-			RequestCloseWindow(EAssetEditorCloseReason::AssetEditorHostClosed);
-			if (!IsEditorOpen()) return false;
-		}
-
-
-		MonaImGui::ErrorDialog("Editor Error", EditorError);
-		for (const std::unique_ptr<ILevelEditorPanel>& Panel : Panels)
-		{
-			if (bRetainedScene && (Panel.get() == SceneViewportPanel || Panel.get() == RenderingDiagnosticsPanel)) continue;
-			if (!Panel->IsOpen())
-			{
-				Panel->TickWhenHidden();
-				continue;
-			}
-			Panel->Draw(*Context);
-		}
-		if (!bRetainedScene && SceneViewportPanel) SceneViewportPanel->FinalizeViewportFrame(*Context);
-		return RootWindowState.bFocused || RootWindowState.bActivated;
+		// Dock layout belongs to the MainFrame workspace shell.
 	}
 
 	auto FLevelEditorToolkit::OnCanSaveAsset(const DObject& Object) const -> bool
@@ -549,76 +446,96 @@ namespace Durin::LevelEditor
 		return true;
 	}
 
-	auto FLevelEditorToolkit::CommandItem(const char* Id) const -> void
+	auto FLevelEditorToolkit::ApplyPlayChanges(bool SelectedOnly) -> void
 	{
-		auto& List = *GetHistoryCommands().Actions;
-		if (const auto Command = List.FindCommand("LevelEditor", Id))
-			MonaImGui::CommandMenuItem(Command->GetLabel().c_str(), List, Command);
-	}
-
-	auto FLevelEditorToolkit::DrawFileMenu() -> void
-	{
-		const bool bPlaying = Context->EditorHost && Context->EditorHost->IsPlaying();
-		if (bPlaying) ImGui::BeginDisabled();
-		CommandItem("OpenProject");
 		auto* Editor = EditorOwner.Get();
-		auto* World = Editor ? Editor->GetEditorWorld() : nullptr;
-		if (World && !World->GetStreamingLevels().empty() && ImGui::BeginMenu("Edit Level", CanEditCurrentLevel() && !HasPendingOperation()))
-		{
-			auto Select = [&](DLevelStreaming* Placement) {
-				std::string Error;
-				if (!RequestDeactivate()) return;
-				if (Editor->MakeLevelCurrent(Placement, Error)) ActivateCurrentLevel();
-				else SetError(std::move(Error));
-			};
-			if (ImGui::MenuItem("Persistent Level", nullptr, World->GetCurrentLevel() == World->GetPersistentLevel())) Select(nullptr);
-			for (const auto& Entry : World->GetStreamingLevels())
-			{
-				if (!Entry || Cast<DWorldPartitionCell>(Entry.Get())) continue;
-				const auto Label = std::format("{} ({})", Entry->GetName(), Entry->GetWorldAsset().ToSoftObjectPath().ToString());
-				if (ImGui::MenuItem(Label.c_str(), nullptr, Entry->GetLoadedLevel() == World->GetCurrentLevel())) Select(Entry.Get());
-			}
-			ImGui::EndMenu();
-		}
-		if (World && !World->GetWorldPartition()) CommandItem("EnableWorldPartition");
-		if (GetCurrentLevelAsset() && ImGui::BeginMenu("Root Map Game Mode", CanEditCurrentLevel() && !HasPendingOperation()))
-		{
-			auto Select = [&](DClass* Mode) {
-				if (!SetRootGameMode(Mode)) SetError("Could not change the root map's Game Mode.");
-			};
-			if (ImGui::MenuItem("Inherit Project Default", nullptr, World->DefaultGameMode.IsNone())) Select(nullptr);
-			ImGui::Separator();
-			bool bFound = World->DefaultGameMode.IsNone();
-			for (DClass* Mode : GetDerivedClasses(AGameMode::StaticClass(), true))
-			{
-				if (!CanConstructObjectOfClass(Mode, AGameMode::StaticClass())) continue;
-				const FName Name = Mode->GetQualifiedName();
-				const bool bSelected = World->DefaultGameMode == Name;
-				bFound |= bSelected;
-				if (ImGui::MenuItem(Name.ToString().c_str(), nullptr, bSelected)) Select(Mode);
-			}
-			if (!bFound) ImGui::TextDisabled("Unavailable: %s", World->DefaultGameMode.ToString().c_str());
-			ImGui::EndMenu();
-		}
-		CommandItem("SaveLevelAs");
-		CommandItem("CloseLevel");
-		if (bPlaying) ImGui::EndDisabled();
+		if (!Editor || !Editor->GetCapabilities().bRunTools || !Editor->IsPlaying()) return;
+		std::vector<AActor*> Actors;
+		if (SelectedOnly)
+			for (const auto& Actor : Context->GetSelectedActors()) if (Actor) Actors.push_back(Actor.Get());
+		const auto Result = KeepSimulationChanges(*Editor,
+			SelectedOnly ? EKeepSimulationScope::SelectedActors : EKeepSimulationScope::AllActors, Actors);
+		if (!Result) SetError(Result.error());
 	}
 
-	auto FLevelEditorToolkit::PanelActivation() -> std::function<bool()>
+	auto FLevelEditorToolkit::ShowChoices(EChoice Choice) -> void
 	{
-		return [Weak = weak_from_this()] {
-			auto Toolkit = Weak.lock();
-			auto* Owner = Toolkit ? Toolkit->GetAssetEditorSubsystem() : nullptr;
-			return Owner && Owner->ActivateAssetToolkit(*Toolkit);
+		if (!RequestDeactivate() || HasPendingOperation()) return;
+		auto* World = Context->EditorHost->GetEditorWorld();
+		if (!World) return;
+		ChoiceDialog = std::make_shared<FWorkspaceDialog>();
+		switch (Choice)
+		{
+		case EChoice::Level: ChoiceDialog->Title = "Edit Level"; break;
+		case EChoice::GameMode: ChoiceDialog->Title = "Root Map Game Mode"; break;
+		case EChoice::EditMode: ChoiceDialog->Title = "Viewport Editing Mode"; break;
+		}
+		auto Form = MWorkspaceDialogForm::Create(ChoiceDialog, 480.f, 320.f);
+		auto Scroll = std::make_shared<MScrollBox>();
+		auto Rows = std::make_shared<MVerticalBox>();
+		auto Add = [&](std::string Label, bool Current, std::function<void()> Select) {
+			auto Row = MButton::Create(std::move(Label), [this, Weak = weak_from_this(), Dialog = std::weak_ptr(ChoiceDialog),
+				Target = TWeakObjectPtr<DWorld>(World), Select = std::move(Select)] {
+				auto Owner = Weak.lock();
+				if (!Owner || !ChoiceDialog || ChoiceDialog->bCancelled || Dialog.lock() != ChoiceDialog) return;
+				ChoiceDialog.reset();
+				if (Target.Get() && Target.Get() == Context->EditorHost->GetEditorWorld()
+					&& CanEditCurrentLevel() && !HasPendingOperation()) Select();
+			});
+			if (Current) Row->SetStyleRole(&FMonaStyles::Primary);
+			Rows->AddChild(Row, {}, {.Padding = {0, 0, 0, 4}});
 		};
-	}
-
-	auto FLevelEditorToolkit::OpenMonaOutliner() -> void
-	{
-		if (OpenPanel) return OpenPanel("Outliner");
-		if (!Context || !RequestDeactivate()) return;
-		EnsureOutliner().Open(PanelActivation());
+		if (Choice == EChoice::EditMode)
+		{
+			const auto Active = SceneViewportPanel->GetEditModeManager().GetActiveModeId();
+			for (const auto* Mode : GetAssetEditorSubsystem()->GetAvailableModes(*this))
+			{
+				const auto& Info = Mode->GetModeInfo();
+				Add(Info.DisplayName, Active == Info.Id, [this, Id = Info.Id] {
+					if (!ActivateViewportEditMode(Id)) SetError("The editing mode is no longer available.");
+				});
+			}
+		}
+		else if (Choice == EChoice::GameMode)
+		{
+			auto Mode = [&](std::string Label, DClass* Class, bool Current) {
+				Add(std::move(Label), Current, [this, Class] {
+					if (!SetRootGameMode(Class)) SetError("Could not change the root map's Game Mode.");
+				});
+			};
+			bool Found = World->DefaultGameMode.IsNone();
+			Mode("Inherit Project Default", nullptr, Found);
+			for (auto* Class : GetDerivedClasses(AGameMode::StaticClass(), true))
+			{
+				if (!CanConstructObjectOfClass(Class, AGameMode::StaticClass())) continue;
+				const auto Name = Class->GetQualifiedName();
+				Found |= Name == World->DefaultGameMode;
+				Mode(Name.ToString(), Class, Name == World->DefaultGameMode);
+			}
+			if (!Found) Rows->AddChild(std::make_shared<MLabel>("Unavailable: " + World->DefaultGameMode.ToString()));
+		}
+		else
+		{
+			auto Level = [&](std::string Label, DLevelStreaming* Entry, bool Current) {
+				Add(std::move(Label), Current, [this, Target = TWeakObjectPtr<DLevelStreaming>(Entry), Persistent = !Entry] {
+					if (!Persistent && !Target.Get()) return;
+					std::string Error;
+					if (Context->EditorHost->MakeLevelCurrent(Target.Get(), Error)) ActivateCurrentLevel();
+					else SetError(std::move(Error));
+				});
+			};
+			Level("Persistent Level", nullptr, World->GetCurrentLevel() == World->GetPersistentLevel());
+			for (const auto& Entry : World->GetStreamingLevels())
+				if (Entry && !Cast<DWorldPartitionCell>(Entry.Get()))
+					Level(std::format("{} ({})", Entry->GetName(), Entry->GetWorldAsset().ToSoftObjectPath().ToString()),
+						Entry.Get(), Entry->GetLoadedLevel() == World->GetCurrentLevel());
+		}
+		Scroll->AddChild(Rows);
+		Form->AddChild(Scroll, FMonaBoxSize::Fill(), {.Padding = {12, 0, 12, 8}});
+		ChoiceDialog->InitialFocus = MButton::Create("Cancel", [Weak = std::weak_ptr(ChoiceDialog)] {
+			if (auto Dialog = Weak.lock()) Dialog->bCancelled = true;
+		});
+		Form->AddChild(ChoiceDialog->InitialFocus, {}, {.Padding = {12, 0, 12, 8}, .Horizontal = EMonaAlign::End});
 	}
 
 	auto FLevelEditorToolkit::EnsureOutliner() -> FMonaWorldOutliner&
@@ -628,51 +545,12 @@ namespace Durin::LevelEditor
 		return *MonaOutliner;
 	}
 
-	auto FLevelEditorToolkit::DrawWindowMenu() -> void
-	{
-		if (ImGui::BeginMenu("Panels###Durin.LevelEditor.Windows"))
-		{
-			for (const std::unique_ptr<ILevelEditorPanel>& Panel : Panels)
-			{
-				if (OpenPanel && Panel.get() == RenderingDiagnosticsPanel)
-				{
-					if (ImGui::MenuItem(Panel->GetWindowName())) OpenPanel(DiagnosticsPanel);
-					continue;
-				}
-				if (OpenPanel && Panel.get() == SceneViewportPanel)
-				{
-					CommandItem("ShowViewport");
-					continue;
-				}
-				bool bPanelOpen = Panel->IsOpen();
-				if (ImGui::MenuItem(Panel->GetWindowName(), nullptr, &bPanelOpen))
-				{
-					if (!bPanelOpen && Panel.get() == DetailsPanel && !RequestDeactivate())
-						continue;
-					Panel->SetOpen(bPanelOpen);
-				}
-			}
-#if defined(_WIN32)
-			CommandItem("MonaOutliner");
-			CommandItem("MonaDetails");
-#endif
-			ImGui::EndMenu();
-		}
-	}
-
-	auto FLevelEditorToolkit::OpenMonaDetails() -> void
-	{
-		if (OpenPanel) return OpenPanel("Details");
-		if (!Context || !Context->EditorHost || !RequestDeactivate()) return;
-		if (auto* History = Context->EditorHost->GetTransactor()) EnsureDetails().Open(*History, PanelActivation());
-	}
-
 	auto FLevelEditorToolkit::EnsureDetails() -> FMonaDetails&
 	{
 		if (!MonaDetails)
 		{
 			MonaDetails = std::make_shared<FMonaDetails>(*this, *Context, PropertyEditor::BuildVisibleDetailRows,
-				[this] { return !DetailsPanel || DetailsPanel->RequestDeactivate(); },
+				[] { return true; },
 				GetHistoryCommands(), PropertyEditor::FReferenceActions{
 					.SelectedAssets = ContentBrowserCallbacks.GetSelectedAssets,
 					.RevealAsset = ContentBrowserCallbacks.RevealAsset,
@@ -684,7 +562,7 @@ namespace Durin::LevelEditor
 	auto FLevelEditorToolkit::PanelContent(const Dock::FKey& Key) -> std::shared_ptr<MWidget>
 	{
 		if (bReleased || !Context || Key.Scope != Workspace::RootKey || !Key.Instance.empty()) return {};
-		if (Key.Panel == "Viewport") return SceneViewportPanel->RetainedContent();
+		if (Key.Panel == "Viewport") return SceneViewportPanel->Content();
 		if (Key.Panel == DiagnosticsPanel) return RenderingDiagnosticsPanel->Content();
 		if (Key.Panel == "Outliner") return EnsureOutliner().Content();
 		if (Key.Panel == "Details" && Context->EditorHost)
@@ -694,40 +572,20 @@ namespace Durin::LevelEditor
 
 	auto FLevelEditorToolkit::FocusPanel(std::string_view Panel) -> void
 	{
-		if (Panel == "Viewport") SceneViewportPanel->FocusRetained();
+		if (Panel == "Viewport") SceneViewportPanel->Focus();
 		if (Panel == "Outliner" && MonaOutliner)
 			if (auto Tree = MonaOutliner->GetTree()) Tree->RequestFocus();
 		if (Panel == "Details" && MonaDetails) MonaDetails->Focus();
 	}
 
-	auto FLevelEditorToolkit::PrepareHostChange() -> bool
-	{
-		if (!Context || bReleased || HasPendingOperation() || !SceneViewportPanel) return false;
-		const auto* Gizmo = SceneViewportPanel->GetTransformGizmo();
-		if (Gizmo && Gizmo->IsDragging()) return false;
-		return RequestDeactivate() && !HasPendingOperation() && !bReleased;
-	}
-
-	auto FLevelEditorToolkit::PresentRetained(bool Enabled) -> void
-	{
-		if (!SceneViewportPanel || bReleased || std::exchange(bRetainedScene, Enabled) == Enabled) return;
-		SceneViewportPanel->ChangeHost(Enabled);
-		if (!Enabled) FocusEditorView();
-	}
-
-	auto FLevelEditorToolkit::QueryHostPresentation() const -> EScenePresentationState
-	{
-		if (bReleased || !Context || !SceneViewportPanel) return EScenePresentationState::Failed;
-		return SceneViewportPanel->QueryHostPresentation(Context->EditorHost->GetSceneGeneration());
-	}
-
 	auto FLevelEditorToolkit::HasPendingOperation() const -> bool
 	{
-		return PendingLevelRequest || (Context && Context->RenameDialog);
+		return ChoiceDialog || PendingLevelRequest || (Context && Context->RenameDialog);
 	}
 
 	auto FLevelEditorToolkit::GetDialog() const -> std::shared_ptr<FWorkspaceDialog>
 	{
+		if (ChoiceDialog) return ChoiceDialog;
 		if (PendingLevelRequest) return PendingLevelRequest->Dialog;
 		return Context ? Context->RenameDialog : nullptr;
 	}
@@ -735,6 +593,7 @@ namespace Durin::LevelEditor
 	auto FLevelEditorToolkit::UpdatePanels() -> void
 	{
 		if (bReleased || !Context) return;
+		if (ChoiceDialog && ChoiceDialog->bCancelled) ChoiceDialog.reset();
 		if (PendingLevelRequest)
 		{
 			Context->RenameDialog.reset();
@@ -742,17 +601,16 @@ namespace Durin::LevelEditor
 		}
 		else if (Commands) FEditorRenameDialog::Update(*Context, *Commands);
 		if (bReleased || !Context) return;
-		if (std::exchange(bOpenMonaOutliner, false)) OpenMonaOutliner();
 		if (!OpenPanel && !MonaDetails && !MonaOutliner) return;
 		const double Start = Mona::Review::Now();
 		Context->SynchronizeActiveWorld();
-		if (bRetainedScene)
+		if (OpenPanel)
 		{
 			const auto* Editor = Context->EditorHost;
 			const bool Playing = Editor && Editor->IsPlaying() && !Editor->IsPlayingInNewWindow();
 			if (std::exchange(bEmbeddedPlay, Playing) != Playing) OpenPanel("Viewport");
-			SceneViewportPanel->UpdateRetained(*Context);
-			RenderingDiagnosticsPanel->UpdateRetained();
+			SceneViewportPanel->Refresh(*Context);
+			RenderingDiagnosticsPanel->Refresh();
 		}
 		if (MonaOutliner) MonaOutliner->Refresh();
 		const double DetailsStart = Mona::Review::Now();
@@ -768,28 +626,8 @@ namespace Durin::LevelEditor
 	{
 		EditorError = std::move(Message);
 		DURIN_ERROR("Level editor: {}", EditorError);
+		if (auto* Editor = EditorOwner.Get())
+			Editor->GetNotificationManager().Post({.Type = ENotificationType::Error, .Message = EditorError});
 	}
 
-	auto FLevelEditorToolkit::BuildDefaultLayout(uint32 DockSpaceId, float DockSpaceWidth, float DockSpaceHeight) -> void
-	{
-		ImGui::DockBuilderRemoveNode(DockSpaceId);
-		ImGui::DockBuilderAddNode(DockSpaceId, ImGuiDockNodeFlags_DockSpace);
-		ImGui::DockBuilderSetNodeSize(DockSpaceId, ImVec2(DockSpaceWidth, DockSpaceHeight));
-		if (ImGuiDockNode* DockSpaceNode = ImGui::DockBuilderGetNode(DockSpaceId))
-			DockSpaceNode->WindowClass = TabLayout::MakeWindowClass(Workspace::Type);
-
-		ImGuiID MainDockId = DockSpaceId;
-		ImGuiID DetailsDockId = ImGui::DockBuilderSplitNode(
-			MainDockId, ImGuiDir_Right, static_cast<float>(LevelEditor::RightColumnShare), nullptr, &MainDockId);
-		const ImGuiID WorldOutlinerDockId = ImGui::DockBuilderSplitNode(
-			DetailsDockId, ImGuiDir_Up, static_cast<float>(LevelEditor::OutlinerShare), nullptr, &DetailsDockId);
-
-		const std::string WorldOutlinerName = TabLayout::MakePanelWindowName("World Outliner", Workspace::Type, "WorldOutliner");
-		const std::string DetailsName = TabLayout::MakePanelWindowName("Details", Workspace::Type, "Details");
-		const std::string SceneViewportName = TabLayout::MakePanelWindowName("Scene Viewport", Workspace::Type, "SceneViewport");
-		ImGui::DockBuilderDockWindow(WorldOutlinerName.c_str(), WorldOutlinerDockId);
-		ImGui::DockBuilderDockWindow(DetailsName.c_str(), DetailsDockId);
-		ImGui::DockBuilderDockWindow(SceneViewportName.c_str(), MainDockId);
-		ImGui::DockBuilderFinish(DockSpaceId);
-	}
 } // namespace Durin::LevelEditor

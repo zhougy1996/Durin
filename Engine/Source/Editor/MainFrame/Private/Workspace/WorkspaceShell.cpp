@@ -20,18 +20,13 @@ namespace Durin::MainFrame
 {
 	FWorkspaceShell::~FWorkspaceShell()
 	{
-		if (PreviousContent)
-			if (auto Session = Workspace.lock())
-			{
-				Session->SetPanelOpener({});
-				Session->PresentRetained(false);
-			}
+		if (auto Session = Workspace.lock()) Session->SetPanelOpener({});
 		ConsoleWindow.Close();
 		for (const auto& Area : Areas) Retire(Area.Window);
-		if (PreviousContent)
+		if (Frame && Frame->IsMounted())
 		{
 			Windows.Primary->SetActivationHandler({});
-			Windows.Primary->SetContent(PreviousContent);
+			Windows.Primary->SetContent({});
 			if (Windows.Primary->IsRetainedSurface())
 				Mona::FMonaApplication::Get().SetSurfaceDefaultFocus(Windows.Primary, {});
 		}
@@ -100,11 +95,9 @@ namespace Durin::MainFrame
 			Stack->SetContent(Toasts);
 			Overlay->AddChild(Stack, 2, {.Padding = {12, 12, 12, 12}, .Horizontal = EMonaAlign::End, .Vertical = EMonaAlign::End});
 		}
-		// A busy legacy operation can defer pilot admission. Leave its saved split untouched.
-		HostView = ProjectHost(Browser ? Host.GetLayout().Areas.front().Root : Host.GetProfile().DefaultRoot);
+		HostView = ProjectHost(Host.GetLayout().Areas.front().Root);
 		if (!HostView || !HostView->Mount(*HostSlot)) return false;
 		auto Primary = Windows.Primary;
-		auto Previous = Windows.StartupContent;
 		auto Body = std::make_shared<MVerticalBox>();
 		Body->AddChild(Overlay, FMonaBoxSize::Fill());
 		auto ToolkitHost = Owner->GetToolkitHost();
@@ -117,12 +110,10 @@ namespace Durin::MainFrame
 		Root->AddChild(Frame);
 		Root->AddChild(Modal, 1);
 		if (!Primary->SetContent(Root)) return false;
-		PreviousContent = std::move(Previous);
 		Primary->SetActivationHandler([Weak] {
 			auto Self = Weak.lock();
 			return Self && Self->Activate();
 		});
-		Session->PresentRetained(true);
 		Session->SetPanelOpener([Weak](std::string_view Panel) {
 			if (auto Self = Weak.lock()) Self->Open(Panel);
 		});

@@ -15,7 +15,7 @@ Modules: ApplicationCore, MonaCore, MonaImGui, MainFrame
 Requested and effective modes are distinct. Unsupported custom mode becomes
 effective `System`; callers branch layout from the effective mode so fallback
 never produces two title bars or no title bar. Runtime transitions are supported
-only between `System` and `None`. On Windows and macOS the single ImGui host and Editor Tools request custom mode. The Mona primary uses a system frame. Detached ImGui viewports retain their prior policy.
+only between `System` and `None`. On Windows and macOS Editor Tools requests custom mode. The Mona primary uses a system frame. Detached ImGui viewports retain their prior policy.
 
 ## Windows Message Bridge
 

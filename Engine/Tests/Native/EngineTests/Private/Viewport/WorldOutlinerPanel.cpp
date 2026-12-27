@@ -1,4 +1,4 @@
-#include "Panels/WorldOutlinerPanel.h"
+#include "WorldOutlinerPanel.h"
 #include "Widgets/EditorRenameDialog.h"
 #include "Workspace/ActorHierarchyDropTarget.h"
 
@@ -409,7 +409,7 @@ namespace Durin::LevelEditor
 	{
 		DURIN_PROFILE_CPU_ZONE_NAMED("LevelEditor.WorldOutliner");
 		RangeSelection.PruneAnchor();
-		if (!TabLayout::BeginDockablePanel(Workspace::Type, "World Outliner", "WorldOutliner", GetOpenPtr()))
+		if (!TabLayout::BeginDockablePanel(Workspace::Type, "World Outliner", "WorldOutliner", nullptr))
 		{
 			ImGui::End();
 			return;

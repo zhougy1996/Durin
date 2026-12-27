@@ -28,7 +28,6 @@ namespace Durin::LevelEditor
 		auto IsOpen() const -> bool { return View != nullptr; }
 		auto Content(DTransactor& History) -> std::shared_ptr<MWidget>;
 		auto Focus() -> void;
-		auto Open(DTransactor& History, std::function<bool()> Activate) -> void;
 		auto Attach(const std::shared_ptr<MWindow>& Panel, DTransactor& History) -> void;
 		auto Refresh() -> void;
 		auto Settle(bool bCommit) -> bool;

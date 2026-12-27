@@ -6,7 +6,7 @@ Modules: EditorStyle, MainFrame, LevelEditor, Mona, MonaCore
 
 ## Ownership
 
-[MainFrame](../../../Engine/Source/Editor/MainFrame/Private/EditorHostWindows.cpp) selects the theme during initialization, including when the primary uses ImGui. Retained companion panels can open in that mode. The primary, floating Level windows and [companions](../../../Engine/Source/Editor/LevelEditor/Private/Panels/MonaPanelWindow.cpp) bind to the same source. The immediate host uses its [own styling](UIStyle.md).
+[MainFrame](../../../Engine/Source/Editor/MainFrame/Private/EditorHostWindows.cpp) selects the theme during initialization. The primary and floating Level windows bind to the same source. The immediate host uses its [own styling](UIStyle.md).
 
 [EditorStyle](../../../Engine/Source/Editor/EditorStyle/Private/EditorStyle.cpp) builds a complete typed set on the UI thread. Publish only at a UI boundary. An invalid metric or any fallback role rejects the candidate. Equal themes retain the same revision. Shutdown drops the publisher's source. An existing surface can finish with its last revision without joining a subsequent host session.
 

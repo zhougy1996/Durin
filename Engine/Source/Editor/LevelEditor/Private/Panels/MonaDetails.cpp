@@ -8,7 +8,6 @@
 #include "ILevelEditor.h"
 #include "Panels/DetailsPanelTargeting.h"
 #include "Mona.h"
-#include "Panels/MonaPanelWindow.h"
 
 namespace Durin::LevelEditor
 {
@@ -37,24 +36,6 @@ namespace Durin::LevelEditor
 	}
 
 	FMonaDetails::~FMonaDetails() { Close(); }
-
-	auto FMonaDetails::Open(DTransactor& History, std::function<bool()> Activate) -> void
-	{
-		if (auto Existing = Window.lock(); Existing && Existing->IsRetainedSurface())
-		{
-			if (Existing->IsMinimized()) Existing->RestoreWindow();
-			Existing->GetNativeWindow()->Focus();
-			return;
-		}
-		Close();
-		auto Panel = CreateMonaPanelWindow("Mona Details", {380, 480}, std::move(Activate));
-		if (!Panel)
-		{
-			Editor.ReportEditError("Could not create the Mona Details surface.");
-			return;
-		}
-		Attach(Panel, History);
-	}
 
 	auto FMonaDetails::Attach(const std::shared_ptr<MWindow>& Panel, DTransactor& History) -> void
 	{

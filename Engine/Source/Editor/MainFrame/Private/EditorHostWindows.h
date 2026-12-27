@@ -44,7 +44,6 @@ namespace Durin::MainFrame
 		auto RevealTools() const -> void;
 		auto ResetHandlers() const -> void;
 
-		std::shared_ptr<MWidget> StartupContent;
 		std::shared_ptr<MWindow> Primary;
 		std::shared_ptr<MWindow> Tools;
 

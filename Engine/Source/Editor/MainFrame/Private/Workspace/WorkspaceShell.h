@@ -46,13 +46,12 @@ namespace Durin::MainFrame
 		auto IsDocked() const -> bool;
 		auto IsBrowsing() const -> bool { return DrawerView || IsDocked(); }
 		auto Mount(FDockSettings& Host, std::shared_ptr<ContentBrowser::IRetainedBrowser> InBrowser, const std::shared_ptr<FAssetEditorToolkit>& Owner, const Dock::FEnvironment& Env) -> bool;
-		auto Owns(const std::shared_ptr<FAssetEditorToolkit>& Owner) const -> bool { return Toolkit.lock() == Owner; }
+		auto GetWorkspace() const -> std::shared_ptr<IRetainedWorkspace> { return Workspace.lock(); }
 		auto Request(Dock::FEdit Edit) -> void;
 		auto BeginFrame(const std::function<Dock::FEnvironment()>& Environment) -> void;
 		auto PollDialog() -> void;
 		auto Refresh(std::shared_ptr<FWorkspaceDialog> Next) -> void;
 		auto HasDialog() const -> bool { return Dialog != nullptr; }
-		auto FocusViewport() -> void { Focus({"LevelEditor", "Viewport"}); }
 
 	private:
 		auto Activate() const -> bool;
@@ -112,7 +111,6 @@ namespace Durin::MainFrame
 		std::optional<Dock::FEdit> HostEdit;
 		EBrowserRequest PendingBrowser = EBrowserRequest::None;
 		std::shared_ptr<MSizeBox> LevelSlot;
-		std::shared_ptr<MWidget> PreviousContent;
 		std::shared_ptr<MButton> Tools;
 		std::optional<Dock::FEdit> Pending;
 	};

@@ -138,6 +138,61 @@ namespace Durin::LevelEditor
 				Bindings.emplace_back([Box, Read](const Target& T) { Box->SetNumber(Read(T.Client->GetViewSettings())); });
 			}
 
+			auto CameraNumber(const char* Name, FMonaNumber Format,
+				std::function<double(const FLevelEditorViewportClient&)> Read,
+				std::function<void(FLevelEditorViewportClient&, double)> Write) -> void
+			{
+				Format.Caption = Name;
+				auto Box = MNumericDrag::Create(0., Format, [Get = Current, Read, Write](EMonaEdit Phase, FNumericValue Value)
+					-> std::optional<FNumericValue> {
+					auto T = Get();
+					if (!T.Editor || !T.Access.bCanEditCamera || !std::isfinite(Value.AsDouble())) return {};
+					// Clip and distance changes can clamp other fields. Commit the whole change once.
+					if (Phase != EMonaEdit::Commit) return Value;
+					Write(*T.Editor, Value.AsDouble());
+					return FNumericValue(Read(*T.Editor));
+				});
+				Add(Box, Name);
+				Bindings.emplace_back([Box, Read](const Target& T) { Box->SetNumber(Read(*T.Editor)); });
+			}
+
+			auto Camera() -> void
+			{
+				Heading("Editor Camera");
+				auto Axis = [&](const char* Name, auto Member) {
+					CameraNumber(Name, {.Step = .25, .Precision = 2},
+						[Member](auto& C) { return C.GetCameraTransform().GetLocation().*Member; },
+						[Member](auto& C, double Value) {
+							auto Location = C.GetCameraTransform().GetLocation();
+							Location.*Member = Value;
+							C.SetCameraLocation(Location);
+						});
+				};
+				Axis("Position X", &FVector3::x);
+				Axis("Position Y", &FVector3::y);
+				Axis("Position Z", &FVector3::z);
+				CameraNumber("Fly Speed", {.Minimum = .05, .Maximum = 10000., .Step = .25, .Precision = 2},
+					&FLevelEditorViewportClient::GetMovementSpeed, &FLevelEditorViewportClient::SetMovementSpeed);
+				auto Presets = std::make_shared<MHorizontalBox>();
+				for (float Speed : {1.f, 5.f, 25.f, 100.f})
+				{
+					auto Button = MButton::Create(std::format("{:g}", Speed), [Get = Current, Speed] {
+						if (auto T = Get(); T.Editor && T.Access.bCanEditCamera) T.Editor->SetMovementSpeed(Speed);
+					});
+					Presets->AddChild(Button, FMonaBoxSize::Fill());
+				}
+				Add(Presets, "Speed Presets");
+				CameraNumber("Near Clip", {.Minimum = .001, .Step = .01, .Precision = 3},
+					&FLevelEditorViewportClient::GetNearClip, [](auto& C, float V) { C.SetClipDistances(V, C.GetFarClip()); });
+				CameraNumber("Far Clip", {.Minimum = 1., .Maximum = 10000000., .Step = 100., .Precision = 1},
+					&FLevelEditorViewportClient::GetFarClip, [](auto& C, float V) { C.SetClipDistances(C.GetNearClip(), V); });
+				CameraNumber("Fade Start", {.Minimum = 0., .Step = 100., .Precision = 1},
+					&FLevelEditorViewportClient::GetViewFadeStart, [](auto& C, float V) { C.SetViewDistance(V, C.GetViewRenderDistance()); });
+				CameraNumber("Render Distance", {.Minimum = 1., .Step = 100., .Precision = 1},
+					&FLevelEditorViewportClient::GetViewRenderDistance, [](auto& C, float V) { C.SetViewDistance(C.GetViewFadeStart(), V); });
+				Action("Restore View Defaults", [](auto& T) { T.Editor->ResetViewDistances(); });
+			}
+
 			auto Buffers() -> std::shared_ptr<MComboBox>
 			{
 				struct FChannels
@@ -285,6 +340,21 @@ namespace Durin::LevelEditor
 		Form.Setting("Allow Contact Shadows", [](auto& S) -> auto& { return S.DirectionalShadow.bAllowContactShadows; });
 		Form.Heading("Volumetric Clouds");
 		Form.Choice("Quality", [](auto& S) -> auto& { return S.VolumetricCloud.Quality; }, VolumetricCloudQualityOptions);
+		if (T.Access.bCanEditCamera) Form.Camera();
+		if (T.Access.bCanEditScene)
+		{
+			Form.Heading("Transform");
+			auto Space = MComboBox::Create("Space", {"World", "Local", "Parent"}, [Get = Form.Current](size_t Index) {
+				if (auto T = Get(); T.Editor && T.Access.bCanEditScene)
+					T.Editor->GetTransformGizmo().SetSpace(static_cast<ETransformGizmoSpace>(Index));
+			});
+			Form.Add(Space, "Transform Space");
+			Bindings.emplace_back([Space](const Target& T) {
+				Space->SetSelection(static_cast<size_t>(T.Editor->GetTransformGizmo().GetSpace()));
+			});
+			Form.Toggle("Snapping", [](auto& T) { return T.Editor->GetTransformGizmo().GetSnapSettings().bEnabled; },
+				[](auto& T, bool V) { T.Editor->GetTransformGizmo().GetSnapSettings().bEnabled = V; });
+		}
 		Form.Heading("Overlays");
 		Form.Toggle("World Grid", [](auto& T) { return T.Editor->IsGridVisible(); },
 			[](auto& T, bool V) { T.Editor->SetGridVisible(V); }, T.Access.bCanEditScene);

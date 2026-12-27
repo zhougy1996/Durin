@@ -1,5 +1,4 @@
 #include "Workspace/DockSettings.h"
-#include "Workspace/WorkspaceTransition.h"
 #include "Workspace/LevelDockProfile.h"
 #include "Framework/DockSpawners.h"
 #include "Misc/FileHelper.h"
@@ -211,7 +210,7 @@ namespace Durin::MainFrame
 			EXPECT_FLOAT_EQ(Image->GetArrangedGeometry().PixelScale, 1.5f);
 		}
 
-		TEST(WorkspaceTransition, RetainedWindowRoutesOneDrawerRequestToTheApplication)
+		TEST(WorkspaceCommands, RetainedWindowRoutesOneDrawerRequestToTheApplication)
 		{
 			FMonaInputBindingManager Registry;
 			Registry.RegisterContext({"MainFrame"});
@@ -240,32 +239,6 @@ namespace Durin::MainFrame
 			List->SetControlSpaceSelectionEnabled(false);
 			ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Space, 0, EKeyModFlags::Control}));
 			EXPECT_EQ(Requests, 2);
-		}
-
-		TEST(WorkspaceTransition, OnlyCurrentPresentationCanCommitEitherDirection)
-		{
-			using enum FWorkspaceTransition::EResult;
-			using enum EScenePresentationState;
-			FWorkspaceTransition Switch;
-			const auto Start = std::chrono::steady_clock::now();
-			for (bool Source : {true, false})
-			{
-				Switch.Begin(8, Start);
-				EXPECT_EQ(Switch.Resolve(true, 8, Pending, Start), Wait);
-				EXPECT_EQ(Switch.Resolve(true, 8, Pending, Start + std::chrono::seconds(4)), Restore);
-				EXPECT_EQ(Switch.Resolve(true, 8, Presented), Wait);
-				Switch.Begin(8);
-				EXPECT_EQ(Switch.Resolve(true, 8, Failed), Restore);
-				Switch.Begin(8);
-				EXPECT_EQ(Switch.Resolve(false, 8, Presented), Restore);
-				Switch.Begin(8);
-				EXPECT_EQ(Switch.Resolve(true, 9, Presented), Restore);
-				EXPECT_EQ(Switch.IsRetained(), Source);
-				Switch.Begin(8);
-				EXPECT_EQ(Switch.Resolve(true, 8, Presented), Commit);
-				EXPECT_NE(Switch.IsRetained(), Source);
-				EXPECT_FALSE(Switch.IsPending());
-			}
 		}
 
 		TEST_F(FDockProfileTests, NativeTabDragCancelsOnEscapeAndTargetRetirement)

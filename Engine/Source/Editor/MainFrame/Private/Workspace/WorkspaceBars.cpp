@@ -20,7 +20,7 @@ namespace Durin::MainFrame
 		Menus->AddChild(Commands, FMonaBoxSize::Fill());
 		auto Toolbar = std::make_shared<MEditorStrip>(&FMonaStyles::ToolBar);
 		auto Actions = Toolkit.lock()->GetHistoryCommands().Actions;
-		auto Command = [&](const char* Context, const char* Id, bool Reveal = false) -> FEditorToolAction {
+		auto Command = [&](const char* Context, const char* Id) -> FEditorToolAction {
 			auto Handle = Actions->FindCommand(Context, Id);
 			return {
 				[Actions, Handle] {
@@ -29,10 +29,10 @@ namespace Durin::MainFrame
 					return FMonaMenuEntry{Handle->GetLabel(Checked), Handle->ActiveChord.ToString(),
 						Actions->CanExecuteAction(Handle), Checked};
 				},
-				[Weak, Actions, Handle, Reveal] {
+				[Weak, Actions, Handle] {
 					auto Self = Weak.lock();
 					if (!Self || !Self->Activate()) return;
-					if (Actions->TryExecuteAction(Handle) && Reveal) Self->Windows.RevealTools();
+					Actions->TryExecuteAction(Handle);
 				}};
 		};
 
@@ -52,16 +52,19 @@ namespace Durin::MainFrame
 			All.push_back({[Title, Branch] { return FMonaMenuEntry{.Label = Title, .SubMenu = Branch}; }, {}});
 			Commands->AddMenu(Menu(std::move(Title), Branch));
 		};
-		const auto Save = Command("EditorHistory", "SaveCurrent", true);
+		const auto Save = Command("EditorHistory", "SaveCurrent");
 		const auto Undo = Command("EditorHistory", "Undo"), Redo = Command("EditorHistory", "Redo");
 		const auto Play = Command("PlayWorld", "Toggle"), Pause = Command("PlayWorld", "Pause");
 		const auto Step = Command("PlayWorld", "Step"), Drawer = Command("MainFrame", "ContentDrawer");
 		Group("File", {Save, Command("LevelEditor", "SaveLevelAs"), Command("MainFrame", "SaveAll"),
-			Command("LevelEditor", "CloseLevel"),
+			Command("LevelEditor", "CloseLevel"), Command("LevelEditor", "EditLevel"),
+			Command("LevelEditor", "RootGameMode"), Command("LevelEditor", "EnableWorldPartition"),
 			Command("LevelEditor", "OpenProject"), Command("MainFrame", "Export")});
-		Group("Edit", {Undo, Redo, Command("MainFrame", "Preferences"), Command("MainFrame", "ProjectSettings"),
+		Group("Edit", {Undo, Redo, Command("LevelEditor", "EditMode"), Command("MainFrame", "Preferences"), Command("MainFrame", "ProjectSettings"),
 			Command("MainFrame", "Plugins")});
-		Group("Play", {Play, Pause, Step});
+		Group("Play", {Play, Pause, Step, Command("LevelEditor", "StartAtCamera"),
+			Command("LevelEditor", "PlayDetached"), Command("LevelEditor", "SimulatePhysics"),
+			Command("LevelEditor", "ApplySelected"), Command("LevelEditor", "ApplyAll")});
 		Group("Tools", {Drawer, Command("MainFrame", "ConsoleDrawer"), Command("MainFrame", "Activity"),
 			Command("MainFrame", "Upgrade"), Command("MainFrame", "Python")});
 
@@ -97,7 +100,6 @@ namespace Durin::MainFrame
 		Panels.push_back({[] { return FMonaMenuEntry{"Editor Tools"}; }, Reveal});
 		if (Console) Panels.push_back(Command("MainFrame", "Console"));
 		if (Browser) Panels.push_back(Command("MainFrame", "Browser"));
-		Panels.push_back(Command("MainFrame", "SwitchWorkspace"));
 		Group("Window", std::move(Panels));
 		if (!Floats.empty()) Group("Float", std::move(Floats));
 		Group("Help", {Command("MainFrame", "About")});

@@ -7,7 +7,6 @@
 #include "Engine/Level.h"
 #include "Logging/LogMacros.h"
 #include "Misc/StringHelper.h"
-#include "Panels/MonaPanelWindow.h"
 #include "Panels/WorldOutlinerPresentation.h"
 #include "Panels/WorldOutlinerTreeDragDrop.h"
 #include "Panels/WorldOutlinerTreeSelection.h"
@@ -602,25 +601,6 @@ namespace Durin::LevelEditor
 	};
 
 	FMonaWorldOutliner::~FMonaWorldOutliner() { Close(); }
-
-	auto FMonaWorldOutliner::Open(std::function<bool()> Activate) -> void
-	{
-		if (auto Panel = Window.lock(); Panel && Panel->IsRetainedSurface())
-		{
-			if (Panel->IsMinimized()) Panel->RestoreWindow();
-			if (auto Native = Panel->GetNativeWindow()) Native->Focus();
-			return;
-		}
-		Close();
-		auto Panel = CreateMonaPanelWindow("Mona World Outliner", {480, 720}, std::move(Activate));
-		if (!Panel || !Attach(Panel))
-		{
-			if (Panel) Panel->RequestDestroyWindow();
-			Context.SetError("Could not open the Mona World Outliner.");
-			return;
-		}
-		DURIN_INFO("Mona World Outliner opened with {} actors", Context.GetLevel() ? Context.GetLevel()->GetActors().size() : 0);
-	}
 
 	auto FMonaWorldOutliner::Content() -> std::shared_ptr<MWidget>
 	{
