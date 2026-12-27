@@ -37,7 +37,9 @@ remain unconfirmed. [Stage 7H](#stage-7h-evidence) removes typed table
 copies from Metal allocation versions. Replay keeps the selected members
 alive. The [Stage 7H Release comparison](#stage-7h-release-comparison)
 confirmed lower table costs. Whole-version destruction and completion
-gains remain unconfirmed. Quiet timing qualification and the
+gains remain unconfirmed. [Stage 7I](#stage-7i-evidence) ties the context
+to the device lifetime, orders discarded work before cancellation and
+consolidates per-buffer timing ownership. Quiet timing qualification and the
 platform checks below remain open.
 [Stage 6 evidence](#stage-6-evidence) covers binding changes, allocation
 versions and atomic rejection in the native state cache.
@@ -1745,6 +1747,82 @@ opaque sidecar retention. The unchanged Placement gate passed 200/200
 iterations (`placement-native.log`). All 400 handoffs blocked premature
 reuse, preserved 17 and 29 and recovered 32 MiB on the first resource
 flush after completion. Restored Release Tracy to AUTO.
+
+### Stage 7I: Consolidate submission cancellation and timing ownership
+
+- [x] Audit replay, binding, staging, timing, presentation and Placement
+  ownership against UE 5.8.4.
+- [x] Drop context and unsubmitted dependencies before publishing batch
+  cancellation. Preserve completion and failure ordering.
+- [x] Give each timing query one contribution per command buffer. Remove
+  redundant interval ownership and marker scans without adding GPU waits.
+- [x] Verify nesting, reuse, out-of-order retirement, cancellation and
+  Placement. Defer uniform tuning and dirty commits.
+
+#### Stage 7I evidence
+
+**Review.** Starting at `c4b92a48f`, compare the single Metal queue with
+UE 5.8.4. UE `MetalRHIRenderQuery.cpp` attaches the timestamp query to
+the current command buffer. `MetalSubmission.cpp` resolves batched
+queries and releases their references before signaling CPU events in
+`ProcessInterruptQueue`. `MetalViewport.cpp` releases committed drawables
+in a completion handler. Durin measures paired markers across command
+buffers and must also handle cancellation before native submission.
+
+| Boundary | Decision |
+| --- | --- |
+| Recording and replay | Keep the current replay segment available to later recordings. Each payload needs independent pins across slices. Cache slots support direct recording and delayed binding, including compute encoder restarts. |
+| Sealed work | The queue owns the timeline and staging pools. A batch protects their lifetime until submission or cancellation. The callback takes the payload. Keep ordered batch preflight before the first commit. |
+| Transfer and presentation | Uploads return only on success. Readback leases own reservations and results. Blocking copies borrow their stack lease. The drawable survives presentation while the viewport tracks the last command for teardown. |
+| Native resources | Replay keeps wrappers and views live for unretained command buffers. Alias occupants independently pin their shared placement. Keep native handle release before placement release and payload retirement before timeline publication. |
+| Timing | Keep interval aggregation on the reusable query. Each participating command buffer carries the query once. Remove the per-recording shared interval and the scan for duplicate markers. |
+
+**Device boundary.** In UE, `RHIFinalizeContexts` finalizes and resets
+contexts before reuse. `FMetalDynamicRHI::~FMetalDynamicRHI` in
+`MetalRHI.cpp` waits for GPU idle and shuts down the submission pipe.
+There is no corresponding Metal context `CancelPending` entry point in
+the reviewed path. Durin's `RHIExit` already flushes to the GPU.
+The queue now owns the native command queue and the common callback
+drain. Construct the serial context with its submission state at device
+initialization and destroy it after the drain. Remove the intermediate
+context interface, reconfiguration, label reset and explicit cancellation
+call. A pool of contexts would add no value to this single-context backend.
+
+**Cancellation.** Durin exposes pending signals before native submission.
+A discarded batch must terminate them without committing unwanted work.
+The previous test detached replay before canceling.
+Extend it to keep the same segment attached across a sealed batch and a
+new open recording. On the original backend the replay deleter saw
+`Canceled` instead of `Pending` (`control-native.log`). Destroying the
+context now closes encoding, fails open timing scopes and drops cache,
+active and attached references before destroying the sealed batch.
+Abandonment releases each pending native command and its dependencies
+before the batch takes the timeline lock. Independent owners in other
+batches or submitted work retain their usual lifetimes.
+
+**Timing.** RHI excludes query reuse while results are pending. Reset its
+aggregation state at begin and reserve one outstanding result for the
+end. Each seal adds a contribution for each still-open query. Ending
+moves the open reference to the closing buffer, consuming the reservation.
+A marker pair in one buffer therefore needs one result. Only fully covered
+buffers extend the marker span. This preserves late GPU work without a
+wait. The final contribution resolves the timestamps or invalidates the
+result if any contribution failed. The mutex and span now live with the
+query, including while idle. No separate interval allocation or lookup
+is needed. Uniform policy and full binding submission stay unchanged.
+
+**Verification.** The six Metal targets from Stage 7G passed 95/95
+on Apple M4 in both DurinEditor presets. Debug enabled RHI validation,
+diagnostics and Metal API validation. Release disabled all three and
+Tracy. Cases cover normal shutdown draining replayed work, cancellation
+during context destruction, readback capacity recovery, nested markers in
+one and two buffers, out-of-order completion, failed query reuse and
+native submission failure. The unchanged Release Placement gate passed
+200/200 iterations. All 400 inline/threaded handoffs rejected early
+reuse, preserved 17 and 29 and reclaimed 32 MiB on the first resource
+flush after completion. Restored Release Tracy to AUTO. Local reports
+and logs are under `Build/MetalArch/7I/` (`final-debug.xml`, `release.xml`
+and `placement-native.log`). No performance claim.
 
 ## Validation and handoff
 

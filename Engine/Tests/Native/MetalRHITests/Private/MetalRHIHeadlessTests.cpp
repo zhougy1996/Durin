@@ -1810,6 +1810,12 @@ TEST(FMetalRHIHeadlessTests, GPUTimingAcrossSubmissionsIsReusableAndDrainsAtShut
 				const std::array<uint32, 2> Values{Iteration + 1, Iteration + 10};
 				Commands.WriteBuffer(Output.GetReference(), &Values[0], sizeof(uint32), 0);
 				Commands.BeginGPUTimingQuery(Nested);
+				// Exercise both a marker pair in one buffer and two partial buffers.
+				if (Iteration == 1)
+				{
+					Commands.EndGPUSubmission();
+					Commands.BeginGPUSubmission({.Queue=Queue});
+				}
 				Commands.WriteBuffer(Output.GetReference(), &Values[1], sizeof(uint32), sizeof(uint32));
 				Commands.EndGPUTimingQuery(Nested);
 				Commands.EndGPUSubmission();

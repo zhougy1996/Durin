@@ -43,7 +43,7 @@ namespace Durin
 		}
 		for (const auto& Sample : TimingSamples)
 		{
-			Sample.Interval->Complete(Status == MTL::CommandBufferStatusCompleted,
+			Sample.Query->Complete(Status == MTL::CommandBufferStatusCompleted,
 				Sample.bWholeBuffer ? Completed : nullptr);
 		}
 		if (Status == MTL::CommandBufferStatusCompleted) UploadPool.Recycle(Uploads);
@@ -54,7 +54,7 @@ namespace Durin
 	void FMetalSubmissionOwners::Abandon()
 	{
 		for (const auto& Readback : Readbacks) Readback.Request->Abandon();
-		for (const auto& Sample : TimingSamples) Sample.Interval->Complete(false);
+		for (const auto& Sample : TimingSamples) Sample.Query->Complete(false);
 	}
 
 	FMetalPendingSubmission::~FMetalPendingSubmission()
@@ -62,7 +62,6 @@ namespace Durin
 		if (!Command) return;
 		const FMetalAutoreleasePool Pool;
 		Abandon();
-		Command.reset();
 	}
 
 	auto FMetalPendingSubmission::GetOwners() -> FMetalSubmissionOwners&
@@ -73,6 +72,7 @@ namespace Durin
 
 	void FMetalPendingSubmission::Abandon()
 	{
+		Command.reset();
 		if (!Owners) return;
 		Owners->Abandon();
 		Owners.reset();
@@ -133,6 +133,14 @@ namespace Durin
 	{
 		DURIN_PROFILE_CPU_ZONE_NAMED("Metal.CommandBuffer.Commit");
 		Command->commit();
+	}
+
+	void FMetalSubmissionState::WaitForIdle()
+	{
+		std::unique_lock Lock(Mutex);
+		if (!PendingCallbacks) return;
+		const FMetalDiagnostics::FWait Wait(*Diagnostics);
+		Completion.wait(Lock, [this] { return PendingCallbacks == 0; });
 	}
 
 	void FMetalSubmissionState::Submit(FBatches Batches)

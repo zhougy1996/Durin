@@ -52,13 +52,61 @@ namespace Durin
 			--Stats.Timing.LiveIntervals;
 			RemoveInterval(Stats.Timing);
 		}
-		void BeginInterval() { Track(ERHIGPUTimingResultState::Pending); }
+		// RHI reserves a query for one recording until the last contribution retires.
+		void BeginInterval()
+		{
+			std::lock_guard Lock(Mutex);
+			require(Pending == 0);
+			Pending = 1; // The open scope transfers this reservation to its end marker.
+			FirstStart = std::numeric_limits<uint64>::max();
+			LastEnd = 0;
+			bFailed = false;
+			Track(ERHIGPUTimingResultState::Pending);
+		}
+
+		auto AddSubmission() -> void
+		{
+			std::lock_guard Lock(Mutex);
+			require(Pending);
+			++Pending;
+		}
+
+		auto Complete(bool bSuccess, MTL::CommandBuffer* WholeBuffer = nullptr) -> void
+		{
+			std::lock_guard Lock(Mutex);
+			require(Pending);
+			bFailed |= !bSuccess;
+			if (bSuccess && WholeBuffer)
+			{
+				const double Start = WholeBuffer->GPUStartTime();
+				const double End = WholeBuffer->GPUEndTime();
+				if (Start > 0 && End >= Start && End < double(std::numeric_limits<int64>::max()) / 1.e9)
+				{
+					FirstStart = std::min(FirstStart, uint64(std::llround(Start * 1.e9)));
+					LastEnd = std::max(LastEnd, uint64(std::llround(End * 1.e9)));
+				}
+			}
+			if (--Pending != 0) return;
+			if (bFailed) Invalidate();
+			else Resolve();
+		}
+
+		std::shared_ptr<FMetalGPUTimingPool> Pool;
+		uint32 Slot;
+
+	private:
+		std::mutex Mutex;
+		uint32 Pending = 0;
+		uint64 FirstStart = 0;
+		uint64 LastEnd = 0;
+		bool bFailed = false;
+
 		void Invalidate()
 		{
 			Track(ERHIGPUTimingResultState::Invalid);
 			PublishInvalid();
 		}
-		auto Resolve(uint64 FirstStart, uint64 LastEnd) -> void
+		auto Resolve() -> void
 		{
 			const FMetalAutoreleasePool AutoreleasePool;
 			if (GetResult().State != ERHIGPUTimingResultState::Pending) return;
@@ -77,10 +125,6 @@ namespace Durin
 			Track(ERHIGPUTimingResultState::Ready);
 			PublishReady(End - Start);
 		}
-		std::shared_ptr<FMetalGPUTimingPool> Pool;
-		uint32 Slot;
-
-	private:
 		ERHIGPUTimingResultState Tracked = ERHIGPUTimingResultState::Invalid;
 		void RemoveInterval(FRHIGPUTimingStatistics& Timing)
 		{
@@ -100,44 +144,10 @@ namespace Durin
 		}
 	};
 
-	// A trailing blit can execute before earlier graphics work finishes. Include
-	// the span of every fully enclosed command buffer without inserting a GPU wait.
-	struct FMetalTimingInterval
+	// Only fully enclosed command buffers may extend the marker span.
+	struct FMetalTimingSample
 	{
-		explicit FMetalTimingInterval(FMetalGPUTimingQuery* InQuery) : Query(InQuery) { Query->BeginInterval(); }
-
-		auto AddSubmission() -> void
-		{
-			std::lock_guard Lock(Mutex);
-			++Pending;
-		}
-
-		auto Complete(bool bSuccess, MTL::CommandBuffer* WholeBuffer = nullptr) -> void
-		{
-			std::lock_guard Lock(Mutex);
-			bFailed |= !bSuccess;
-			if (bSuccess && WholeBuffer)
-			{
-				const double Start = WholeBuffer->GPUStartTime();
-				const double End = WholeBuffer->GPUEndTime();
-				if (Start > 0 && End >= Start && End < double(std::numeric_limits<int64>::max()) / 1.e9)
-				{
-					FirstStart = std::min(FirstStart, uint64(std::llround(Start * 1.e9)));
-					LastEnd = std::max(LastEnd, uint64(std::llround(End * 1.e9)));
-				}
-			}
-			if (--Pending != 0) return;
-			if (bFailed) Query->Invalidate();
-			else Query->Resolve(FirstStart, LastEnd);
-		}
-
 		TRefCountPtr<FMetalGPUTimingQuery> Query;
-	private:
-		// Reserve the end marker up front so an early completion cannot publish.
-		uint32 Pending = 1;
-		std::mutex Mutex;
-		uint64 FirstStart = std::numeric_limits<uint64>::max();
-		uint64 LastEnd = 0;
-		bool bFailed = false;
+		bool bWholeBuffer;
 	};
 }

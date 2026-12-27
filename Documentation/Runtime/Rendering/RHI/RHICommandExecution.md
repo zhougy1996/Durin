@@ -1064,6 +1064,9 @@ End before dependent work. Include resource ranges for an ownership
 handoff. An empty edge orders execution alone. A completion point cannot
 retroactively add a dependency to a closed producer.
 
+Metal creates its default context with the device submission state. That
+state owns the native queue and both staging pools. The context keeps
+the same state and diagnostic configuration throughout its lifetime.
 Metal uses one recording path for explicit scopes and implicit render passes.
 The context selects the encoder when a command needs it. Within a command
 buffer, consecutive dispatches reuse the compute encoder and consecutive
@@ -1098,10 +1101,15 @@ and skip callback registration when diagnostics are disabled.
 Before taking the timeline lock, the handler resolves readbacks and timing,
 returns successful uploads in one batch and clears the payload, including
 replay references. Metal may still hold the handler after this point.
-Only then can the queue publish completion and notify waiters. Cancellation
-ends the encoder, abandons requests and releases the unsubmitted batch's
-dependencies before canceling its signals. Neither path holds the timeline
-lock while returning staging. Failed and abandoned uploads bypass reuse.
+Only then can the queue publish completion and notify waiters.
+
+Normal RHI exit flushes replay to the GPU. Metal drains submitted work
+before destroying its context. If a context still owns unsubmitted work,
+its destruction closes the encoder and releases active bindings and replay
+pins before the sealed batch is destroyed. A discarded batch abandons
+requests and releases its commands and dependencies before changing its
+pending signals to `Canceled`. This applies only to unsubmitted work.
+Neither path holds the timeline lock while returning staging. Failed and abandoned uploads bypass reuse.
 Deferred RHI deletion can release the wrappers. See [binding lifetime](GraphicsStateAndBindings.md)
 and [readback limits](RHIResourceViewsAndTransfers.md).
 

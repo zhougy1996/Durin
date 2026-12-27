@@ -74,11 +74,4 @@ namespace Durin
 		for (size_t Index = Groups.size(); Index; --Index) PopNative();
 		Current = nullptr;
 	}
-
-	void FMetalEncoderLabels::Reset()
-	{
-		require(!Current);
-		Groups.clear();
-		Diagnostics = nullptr;
-	}
 }

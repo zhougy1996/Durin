@@ -384,8 +384,7 @@ TEST(FMetalRHISubmissionTests, NativeLabelsReopenAcrossEncoderChanges)
 		const FMetalAutoreleasePool Pool;
 		auto Command = NS::RetainPtr(GetMetalSubmissionQueue(*GDynamicRHI)->commandBuffer());
 		FMetalDiagnostics Stats;
-		FMetalEncoderLabels Labels;
-		Labels.Configure(Stats);
+		FMetalEncoderLabels Labels(Stats);
 		FMetalCommandEncoder Encoder(Labels);
 		Labels.Push("Graph");
 		Labels.Push("VisibleInstances");
@@ -541,8 +540,8 @@ TEST(FMetalRHITimingTests, ResolvedMarkersAndEnclosedBuffersUseHostNanoseconds)
 		// Use one encoder for both samples so no other work can extend its span.
 		ASSERT_TRUE(Query->TryReserveRecording());
 		ASSERT_TRUE(Query->CommitRecording());
-		FMetalTimingInterval Single(Query);
-		Single.Complete(true);
+		Query->BeginInterval();
+		Query->Complete(true);
 		const auto Result = Query->GetResult();
 		ASSERT_EQ(Result.State, ERHIGPUTimingResultState::Ready);
 		const double Native = (Marked->GPUEndTime() - Marked->GPUStartTime()) * 1.e9;
@@ -560,27 +559,35 @@ TEST(FMetalRHITimingTests, ResolvedMarkersAndEnclosedBuffersUseHostNanoseconds)
 		ASSERT_EQ(Later->status(), MTL::CommandBufferStatusCompleted);
 		ASSERT_TRUE(Query->TryReserveRecording());
 		ASSERT_TRUE(Query->CommitRecording());
-		FMetalTimingInterval Spanning(Query);
-		Spanning.AddSubmission();
-		Spanning.Complete(true);
+		Query->BeginInterval();
+		Query->AddSubmission();
+		Query->Complete(true);
 		EXPECT_EQ(Query->GetResult().State, ERHIGPUTimingResultState::Pending);
-		Spanning.Complete(true, Later.get());
+		Query->Complete(true, Later.get());
 		ASSERT_EQ(Query->GetResult().State, ERHIGPUTimingResultState::Ready);
 		EXPECT_NEAR(double(Query->GetResult().DurationNanoseconds),
 			(Later->GPUEndTime() - Marked->GPUStartTime()) * 1.e9, 1000.);
 
 		ASSERT_TRUE(Query->TryReserveRecording());
 		ASSERT_TRUE(Query->CommitRecording());
-		FMetalTimingInterval Failed(Query);
-		Failed.AddSubmission();
-		Failed.Complete(false);
+		Query->BeginInterval();
+		Query->AddSubmission();
+		Query->Complete(false);
 		EXPECT_EQ(Query->GetResult().State, ERHIGPUTimingResultState::Pending);
-		Failed.Complete(true, Later.get());
+		Query->Complete(true, Later.get());
 		EXPECT_EQ(Query->GetResult().State, ERHIGPUTimingResultState::Invalid);
 		const auto Stats = GDynamicRHI->RHIGetDiagnosticSnapshot().Timing;
 		EXPECT_EQ(Stats.PendingIntervals, 0u);
 		EXPECT_EQ(Stats.ReadyIntervals, 0u);
 		EXPECT_EQ(Stats.InvalidResultCount, IsRHICommandDiagnosticsEnabled() ? 1u : 0u);
+
+		// Reusing the slot must forget the failed contribution and the earlier extended span.
+		ASSERT_TRUE(Query->TryReserveRecording());
+		ASSERT_TRUE(Query->CommitRecording());
+		Query->BeginInterval();
+		Query->Complete(true);
+		ASSERT_EQ(Query->GetResult().State, ERHIGPUTimingResultState::Ready);
+		EXPECT_EQ(Query->GetResult().DurationNanoseconds, Result.DurationNanoseconds);
 	});
 }
 
@@ -1275,7 +1282,8 @@ TEST(FMetalRHIComputeTests, SparseDynamicArraysSurviveEncoderRestartAndPipelineR
 			// Exercise rejection at the cache boundary. RHI replay treats invalid updates as fatal.
 			using namespace Durin;
 			const FMetalAutoreleasePool NativePool;
-			FMetalEncoderLabels Labels;
+			FMetalDiagnostics Diagnostics;
+			FMetalEncoderLabels Labels(Diagnostics);
 			FMetalCommandEncoder Encoder(Labels);
 			FMetalStateCache Cache(Encoder);
 			FMetalUniformAllocations Uniforms;
@@ -3886,8 +3894,7 @@ TEST(FMetalRHIBufferTests, ReadbackBudgetChargesReusedCapacityAndRecoversAfterBa
 	Testing::RunOnRHIRenderingThreadForTests([] {
 		const FMetalAutoreleasePool Pool;
 		auto State = std::make_shared<FMetalSubmissionState>(NS::RetainPtr(GetMetalSubmissionQueue(*GDynamicRHI)));
-		auto Context = CreateMetalCommandContext();
-		Context->Configure(State);
+		auto Context = CreateMetalCommandContext(State);
 		auto Buffer = GDynamicRHI->RHICreateBuffer(FRHICommandListImmediate::Get(),
 			FRHIBufferCreateDesc::Create("Cancellation", 4, 4, EBufferUsageFlags::SourceCopy));
 		ASSERT_TRUE(Buffer);
@@ -3915,10 +3922,11 @@ TEST(FMetalRHIBufferTests, ReadbackBudgetChargesReusedCapacityAndRecoversAfterBa
 		EXPECT_EQ(Excess->GetState(), ERHIGPUReadbackState::Failed);
 		EXPECT_FALSE(Excess->IsInFlight());
 		Context->RHIEndGPUSubmission(Signal);
-		Context->RHISetReplayStorageOwner({});
+		// The same replay segment can still be attached to the next open recording.
+		Context->RHIBeginGPUSubmission({.Queue = FRHIQueueId{0}});
 		EXPECT_FALSE(StateAtRelease->has_value());
 		EXPECT_TRUE(Request->IsInFlight());
-		Context->CancelPending();
+		Context.reset();
 		EXPECT_EQ(*StateAtRelease, ERHIGPUSubmissionState::Pending);
 		EXPECT_EQ(Signal.GetState(), ERHIGPUSubmissionState::Canceled);
 		EXPECT_EQ(Request->GetState(), ERHIGPUReadbackState::Canceled);

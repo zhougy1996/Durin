@@ -59,22 +59,20 @@ namespace Durin
 		};
 	};
 
-	// A logical region may span several short-lived encoders. Only the render
-	// encoder can remain open across RHI calls.
+	// Logical regions span encoder switches within one context.
 	class FMetalEncoderLabels
 	{
 	public:
-		void Configure(FMetalDiagnostics& Stats) { Diagnostics = Stats.bEnabled ? &Stats : nullptr; }
+		explicit FMetalEncoderLabels(FMetalDiagnostics& Stats) : Diagnostics(Stats.bEnabled ? &Stats : nullptr) {}
 		void Push(std::string_view Name);
 		void Pop();
 		void Attach(MTL::CommandBuffer& Command, MTL::CommandEncoder& Encoder, const char* Kind, FName Pass = {});
 		void Detach();
-		void Reset();
 
 	private:
 		void PushNative(NS::String* Name);
 		void PopNative();
-		FMetalDiagnostics* Diagnostics = nullptr;
+		FMetalDiagnostics* const Diagnostics;
 		MTL::CommandEncoder* Current = nullptr;
 		std::vector<NS::SharedPtr<NS::String>> Groups;
 	};
