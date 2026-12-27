@@ -43,6 +43,7 @@ namespace Durin::AssetForge::Builtins
 		bool bCreateMaterials = true;
 		bool bCreateTextures = true;
 		FSceneGeometryOptions Geometry;
+		bool bBistroSurface = false;
 		auto operator==(const FAssetImportOptions&) const -> bool = default;
 	};
 
@@ -51,6 +52,12 @@ namespace Durin::AssetForge::Builtins
 	{
 		std::string MeshIdentity;
 		FTransform WorldTransform;
+		struct FMaterialOverride
+		{
+			uint32 Slot;
+			std::string MaterialIdentity;
+		};
+		std::vector<FMaterialOverride> MaterialOverrides;
 	};
 
 	struct FAssetImportSourceMesh
@@ -67,7 +74,7 @@ namespace Durin::AssetForge::Builtins
 		bool bDefault = false;
 	};
 
-	enum class ESceneMaterialImportMode : uint8 { CreateMaterials, CreateInstances, UseExisting };
+	enum class ESceneMaterialImportMode : uint8 { CreateMaterials, CreateInstances, CreateSharedInstances, UseExisting };
 	struct FSceneMaterialSelection
 	{
 		ESceneMaterialImportMode Mode = ESceneMaterialImportMode::CreateMaterials;

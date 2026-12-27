@@ -68,10 +68,10 @@ namespace Durin::AssetForge::Builtins::Private
 		}
 
 		auto Texture(const FSurfaceProperty& Entry, int32 X, int32 Y, DTexture2D* Asset, ETextureUsage Usage,
-			FMaterialExpressionInput UV) -> DMaterialExpressionTextureSampleParameter2D*
+			FMaterialExpressionInput UV, uint8 OutputIndex) -> DMaterialExpressionTextureSampleParameter2D*
 		{
 			auto* N = Add<DMaterialExpressionTextureSampleParameter2D>(X, Y);
-			N->Metadata = Metadata(Entry, "Texture", std::string(Entry.DisplayName) + " Texture", 1, UI::AssetPicker);
+			N->Metadata = Metadata(Entry, Entry.TextureSuffix(OutputIndex), std::string(Entry.DisplayName) + " Texture", 1, UI::AssetPicker);
 			N->DefaultValue = FMaterialParameterValue::MakeTexture(Asset, {}, Entry.Fallback).GetTexture();
 			N->TextureUsage = Usage;
 			N->UV = UV;

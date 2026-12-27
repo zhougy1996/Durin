@@ -7,6 +7,9 @@
 
 namespace Durin::AssetForge::Builtins::Private
 {
+	inline constexpr uint8 RedChannel = 2;
+	inline constexpr uint8 AlphaChannel = 5;
+
 	struct FSurfaceProperty
 	{
 		EMaterialProperty Property;
@@ -16,6 +19,16 @@ namespace Durin::AssetForge::Builtins::Private
 		uint8 Channel;
 		int32 SortOrder;
 		EMaterialTextureFallback Fallback = EMaterialTextureFallback::White;
+
+		auto UsesBaseAlpha() const -> bool
+		{
+			return Property == EMaterialProperty::MP_Opacity || Property == EMaterialProperty::MP_OpacityMask;
+		}
+
+		auto TextureSuffix(uint8 OutputIndex) const -> const char*
+		{
+			return OutputIndex == RedChannel && Channel != RedChannel ? "RedTexture" : "Texture";
+		}
 
 		auto Factor(const FMaterialProgramLiteral& Value) const -> FMaterialParameterValue
 		{
@@ -30,9 +43,9 @@ namespace Durin::AssetForge::Builtins::Private
 		{EMaterialProperty::MP_Normal, "Normal", "Normal", ETextureUsage::Normal, 1, 7, EMaterialTextureFallback::FlatRGNormal},
 		{EMaterialProperty::MP_Metallic, "Metallic", "Metallic", ETextureUsage::DataMask, 4, 14},
 		{EMaterialProperty::MP_Roughness, "Roughness", "Roughness", ETextureUsage::DataMask, 3, 21},
-		{EMaterialProperty::MP_AmbientOcclusion, "AmbientOcclusion", "Ambient Occlusion", ETextureUsage::DataMask, 2, 28},
-		{EMaterialProperty::MP_EmissiveColor, "Emissive", "Emissive", ETextureUsage::Color, 1, 35, EMaterialTextureFallback::Black},
-		{EMaterialProperty::MP_Opacity, "Opacity", "Opacity", ETextureUsage::DataMask, 5, 42},
-		{EMaterialProperty::MP_OpacityMask, "OpacityMask", "Opacity Mask", ETextureUsage::DataMask, 2, 49},
+		{EMaterialProperty::MP_AmbientOcclusion, "AmbientOcclusion", "Ambient Occlusion", ETextureUsage::DataMask, RedChannel, 28},
+		{EMaterialProperty::MP_EmissiveColor, "Emissive", "Emissive", ETextureUsage::Color, 1, 35},
+		{EMaterialProperty::MP_Opacity, "Opacity", "Opacity", ETextureUsage::Color, AlphaChannel, 42},
+		{EMaterialProperty::MP_OpacityMask, "OpacityMask", "Opacity Mask", ETextureUsage::Color, AlphaChannel, 49},
 	});
 }

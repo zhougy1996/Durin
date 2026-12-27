@@ -1,0 +1,22 @@
+{
+  "name": "ufbx",
+  "order": 71,
+  "kind": "direct_source",
+  "source_dir": "Engine/External/Source/ufbx",
+  "source": {
+    "type": "git",
+    "url": "https://github.com/ufbx/ufbx.git",
+    "commit": "6ecd6177af59c82ec363356ac36c3a4245b85321",
+    "marker": "ufbx.h",
+    "required_files": [
+      "ufbx.h",
+      "ufbx.c",
+      "LICENSE"
+    ]
+  },
+  "required_files": [
+    "ufbx.h",
+    "ufbx.c",
+    "LICENSE"
+  ]
+}

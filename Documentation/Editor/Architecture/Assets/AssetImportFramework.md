@@ -358,7 +358,10 @@ Mesh resources store local primitives as `FMeshDescriptionSection` values.
 `SelectImportedMeshResource` copies the selected sections into an independent
 `FMeshDescription`. `ExpandImportedDocument` writes one section per instanced
 primitive and applies the node transform in place. Both return an expected
-mesh description with polygon groups in source material order, or an error.
+mesh description with polygon groups ordered by used slot number, or an error.
+A mesh's index in the decoded document identifies the resource throughout
+planning and placement. The name only suggests an output path. Node and
+material indices likewise refer directly to their document tables.
 The build moves the result into static mesh source storage.
 
 Standalone static mesh import decodes the supplied bytes in memory and uses the
@@ -456,8 +459,14 @@ Scene material policy is explicit. `FSceneMaterialImportOptions` defaults to
 CreateMaterials: the importer publishes editable `DMaterial` graphs under the
 selected destination's `Materials/M_<source name>`. CreateInstances publishes
 `Materials/MI_<source name>` against an explicitly selected existing `DMaterial`.
-An import-wide selection can be overridden by stable source-material identity.
-No new shared `Materials/ImportedParents` assets are generated.
+CreateSharedInstances builds one parent per required sampling layout.
+`Materials/M_ScenePBR` samples packed metallic and roughness from B and G.
+`Materials/M_ScenePBR_Red` uses the separate MetallicRedTexture and
+RoughnessRedTexture inputs. Each parent is an ordinary output. Each instance
+waits for its planned parent and its own textures. UseExisting binds an
+existing material or instance by object path
+and discards its unused texture dependencies. Both dialogs support the same
+modes and overrides keyed by stable source-material identity.
 
 `FAssetImportPreview.Materials` lists resolved material paths, modes and parents,
 and reports compatibility per material. Both import forms consume `PreviewOutputs`;
@@ -483,13 +492,21 @@ another graph from the same inputs creates distinct nodes.
 
 CreateInstances writes factor, texture and UV overrides by name when the
 selected parent exposes a reachable parameter with the matching type and
-texture dimension. Partial and empty matches are valid.
-The parent controls sampling, channel selection and UV wiring. Instance inputs
-follow the full PBR convention: opacity uses base-color alpha and textured
-emissive uses a baked image with a zero additive factor. Selected parents are
-never edited or saved.
-Instances override source blend mode, cutoff and two-sided properties; shading
-and depth policy remain inherited. Every parameter application is checked.
+texture dimension. Preview identifies missing active inputs by parameter
+name. Partial mapping retains the selected parent. An explicit parent with
+zero matching surface inputs fails preflight. Application uses the same
+matching rules against the current graph. A matching inherited value counts
+as a match and needs no override. UV inputs apply only to a matched texture
+and cannot qualify a parent alone. Selected parents remain unmodified.
+
+Both graph recipes share the base-color sample and its UVs with opacity and
+mask. They multiply alpha by the active opacity factor and multiply emissive
+RGB by the emission factor. A white fallback preserves untextured emission.
+These inputs require no image conversion. Old graphs retain their authored
+connections. For affected inputs, preflight rejects separate opacity parameters
+or an additive emissive root. Custom graph authors own their channel wiring.
+Instances override blend mode, cutoff and two-sided properties and inherit
+shading and depth policy.
 Prepared material candidates must finish compilation before publication.
 
 The glTF/GLB and FBX workflows are one-time import tools. They require unoccupied
@@ -543,13 +560,34 @@ Scene asset, primary output, generated-output ownership record, reconciliation
 tombstone, or repair action. Model outputs reject destination reuse. Unrelated
 collisions fail, including outputs carrying matching legacy source receipts.
 
-FBX remains static-only. Assimp discovers the selected base-color or diffuse
-reference while decoding the document. External images must resolve inside the
-source directory and pass the per-image budget before reading. Compressed
+FBX uses the private ufbx translator for static geometry. It reads the mesh
+table once. Each nonempty material part becomes a section with its authored
+slot number. A slot maps to a scene material independently of file declaration
+order. All mesh attributes of a node reference the corresponding resources,
+including multiple geometries with identical names. Geometry transforms use
+helper nodes so they cannot affect the children of an instance. Split output
+keeps the local slots. Combined expansion maps sections into the scene material
+table using each occurrence's assignments. Split import binds resource defaults
+to the mesh and retains differing node assignments by compact component slot
+and source material identity. Both paths use the sorted unique nonempty
+source slots, including sparse authoring indices. A material used only by a node is an independent
+output. Its failure leaves the mesh available.
+
+FBX translates base color, opacity, emission, normals and available PBR
+metalness, roughness and occlusion inputs. Named UV sets use the common
+channel on bound meshes. Missing or conflicting channels warn and use UV0.
+Unsupported texture inputs are reported by property. Ordinary Phong specular
+maps have no implicit packing. The explicit Bistro preset takes occlusion,
+roughness and metallic from Specular RGB, keeps DirectX normal orientation
+and enables masking when the built base texture reports transparency or its
+alpha factor is below one. Explicit glTF alpha modes remain authoritative.
+Disabled FBX maps do not create texture dependencies. Only scaled normal
+and occlusion inputs still require derived images.
+External images must resolve inside the source directory and pass the per-image budget before reading. Compressed
 embedded images use their encoded bytes. Both accept single 2D DDS files
 through the [Texture2D source contract](../../../Runtime/Assets/Families/TextureSystem.md#source-capability-matrix).
 Scene roles select usage. DDS color honors typed transfer, and data is linear.
-Repeated bindings share an output only when source, role, sampler and derivation
+Repeated bindings share an output only when source, usage, sampler and derivation
 agree. Unsupported DDS derivations fail during planning. Scene imports keep
 decoded source and remain one-time operations.
 
@@ -589,7 +627,9 @@ The glTF and FBX forms declare one-time import and direct later imports to a new
 destination. FBX defaults to a combined mesh. With **Import Into Level** enabled,
 LevelEditor captures the editable level and the split mesh layout before submission.
 AssetForge reports each reachable mesh occurrence by stable output identity and
-world transform. Unrepresentable transforms block placement during preview.
+world transform with sparse slot overrides. LevelEditor resolves referenced
+materials from published or preserved outputs before submitting the batch.
+Unrepresentable transforms block placement during preview.
 After publication, LevelEditor checks the target again and submits one placement
 batch. Actors share mesh assets and retain world transforms without parent links.
 Undo affects placement only. Save the level and imported packages separately.

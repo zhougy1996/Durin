@@ -60,18 +60,19 @@ namespace Durin::AssetForge::Builtins
 	}
 
 	auto FSceneImportDialogState::DrawMaterials(const FPackagePath& Directory, bool bCanPreview,
-		bool bAllowExisting, const FImportDialogCallbacks& Callbacks) -> void
+		const FImportDialogCallbacks& Callbacks) -> void
 	{
 		ImGui::SeparatorText("Materials");
-		constexpr const char* Modes[] = {"Create Materials", "Create Material Instances", "Use Existing Material"};
+		constexpr const char* Modes[] = {"Create Materials", "Use Existing Parent", "Create Shared PBR Parent", "Use Existing Material"};
 		const auto DrawSelection = [&](FSceneMaterialSelection& Selection) {
 			int Mode = static_cast<int>(Selection.Mode);
-			if (ImGui::Combo("Mode", &Mode, Modes, bAllowExisting ? 3 : 2))
+			if (ImGui::Combo("Mode", &Mode, Modes, static_cast<int>(std::size(Modes))))
 			{
 				Selection.Mode = static_cast<ESceneMaterialImportMode>(Mode);
 				bPreviewDirty = true;
 			}
-			if (Selection.Mode == ESceneMaterialImportMode::CreateMaterials) return;
+			if (Selection.Mode == ESceneMaterialImportMode::CreateMaterials ||
+				Selection.Mode == ESceneMaterialImportMode::CreateSharedInstances) return;
 
 			const bool bParent = Selection.Mode == ESceneMaterialImportMode::CreateInstances;
 			auto& MaterialPath = bParent ? Selection.ParentMaterialPath : Selection.ExistingMaterialPath;

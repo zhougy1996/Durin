@@ -49,6 +49,7 @@ namespace Durin::AssetForge::Builtins
 				"root", Options.RootSourcePath, RootBytes)) return false;
 
 			const auto Extension = StringUtils::FoldAscii(Path.extension().string());
+			if (Extension == ".fbx") return Private::ImportFbxFormat(Context, RootBytes, true);
 			const bool bGltf = Extension == ".gltf" || Extension == ".glb";
 			Assimp::Importer Importer;
 			const aiScene* Scene;
@@ -58,8 +59,6 @@ namespace Durin::AssetForge::Builtins
 				if (!Private::ImportGltfFormat(Context, RootBytes, Extension == ".glb", Projection)) return false;
 				Scene = Importer.ReadFileFromMemory(Projection.data(), Projection.size(), MeshFlags, "gltf");
 			}
-			else if (Extension == ".fbx")
-				Scene = Importer.ReadFileFromMemory(RootBytes.data(), RootBytes.size(), MeshFlags, "fbx");
 			else Scene = Importer.ReadFile(Path.generic_string(), MeshFlags);
 			if (!Scene || (Scene->mFlags & AI_SCENE_FLAGS_INCOMPLETE) || !Scene->mRootNode)
 				return Private::FailImport(Context, ESceneImportDiagnosticCategory::InvalidValue, "root",
@@ -68,18 +67,7 @@ namespace Durin::AssetForge::Builtins
 			if (!bGltf && !Private::ImportAssimpFormat(*Scene, Context)) return false;
 			auto& Document = Context.Document;
 			if (bGltf) Document.MetersPerUnit = 1.0;
-			else if (Extension == ".fbx" && Scene->mMetaData)
-			{
-				// FBX UnitScaleFactor is centimeters per current file unit. OriginalUnitScaleFactor
-				// describes the pre-export document and must not contribute a second conversion.
-				double Centimeters;
-				float Single;
-				if (Scene->mMetaData->Get("UnitScaleFactor", Centimeters))
-					Document.MetersPerUnit = Centimeters / 100.0;
-				else if (Scene->mMetaData->Get("UnitScaleFactor", Single))
-					Document.MetersPerUnit = static_cast<double>(Single) / 100.0;
-			}
-			if (Document.Materials.empty()) Document.Materials.push_back({.SourceMaterialIndex = 0});
+			if (Document.Materials.empty()) Document.Materials.emplace_back();
 			if (!Private::ImportAssimpDocumentGeometry(*Scene, Options, bGltf, Document, Error))
 				return Private::FailImport(Context, ESceneImportDiagnosticCategory::InvalidReference,
 					"meshes", std::move(Error));
@@ -109,6 +97,14 @@ namespace Durin::AssetForge::Builtins
 			return std::unexpected("Invalid static mesh source size.");
 		auto Hint = StringUtils::FoldAscii(ExtensionHint);
 		if (!Hint.empty() && Hint.front() == '.') Hint.erase(Hint.begin());
+		if (Hint == "fbx")
+		{
+			const std::filesystem::path Path;
+			FImportedSceneContext Context{Path, Options};
+			if (!ImportFbxFormat(Context, EncodedBytes, false))
+				return std::unexpected(Context.Document.Diagnostics.back().Message);
+			return ExpandImportedDocument(Context.Document);
+		}
 		Assimp::Importer Importer;
 		const auto* Scene = Importer.ReadFileFromMemory(EncodedBytes.data(), EncodedBytes.size(), MeshFlags, Hint.c_str());
 		if (!Scene || (Scene->mFlags & AI_SCENE_FLAGS_INCOMPLETE) || !Scene->mRootNode)
@@ -119,9 +115,9 @@ namespace Durin::AssetForge::Builtins
 		{
 			aiString Name;
 			if (Scene->mMaterials[Index]) Scene->mMaterials[Index]->Get(AI_MATKEY_NAME, Name);
-			Document.Materials.push_back({.SourceMaterialIndex = Index, .SourceName = Name.C_Str()});
+			Document.Materials.push_back({.SourceName = Name.C_Str()});
 		}
-		if (Document.Materials.empty()) Document.Materials.push_back({.SourceMaterialIndex = 0});
+		if (Document.Materials.empty()) Document.Materials.emplace_back();
 		std::string Error;
 		if (!ImportAssimpDocumentGeometry(*Scene, Options, false, Document, Error))
 			return std::unexpected(std::move(Error));

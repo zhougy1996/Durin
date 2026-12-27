@@ -18,7 +18,7 @@ namespace Durin::AssetForge::Builtins
 		ASSETFORGEBUILTINS_API auto ResetSession() -> void;
 		ASSETFORGEBUILTINS_API auto Tick() -> FAssetImportStatus*;
 		ASSETFORGEBUILTINS_API auto DrawMaterials(const FPackagePath& Directory, bool bCanPreview,
-			bool bAllowExisting, const FImportDialogCallbacks& Callbacks) -> void;
+			const FImportDialogCallbacks& Callbacks) -> void;
 		ASSETFORGEBUILTINS_API auto Submit(const FPackagePath& Directory, const FImportDialogCallbacks& Callbacks) -> void;
 
 		FSceneMaterialImportOptions MaterialOptions;

@@ -445,6 +445,9 @@ uses the captured drag order and the same cursor location for each asset.
 Native callers can supply a different transform per request.
 
 `DPlacementSubsystem::PlaceAsset` forwards one request to `PlaceAssets`.
+The subsystem resolves each successfully loaded asset path once per batch.
+Scene placement resolves referenced override materials once per output.
+The StaticMesh factory validates overrides against the loaded mesh before spawning.
 The subsystem dispatches each request to the first factory that accepts its
 `FAssetData`. Each factory returns zero or more weak actor handles. The viewport
 selects the live results and one Undo reverses the batch. Unsupported assets are
@@ -461,8 +464,9 @@ The Level Editor supplies the StaticMesh factory.
 DurinEd's `DEditorActorSubsystem` owns editor Actor addition, batch deletion,
 duplication, copy/paste, renaming and attachment/detachment. Outliner commands and Select-mode
 shortcuts resolve this boundary through their document's editor host;
-StaticMesh asset placement prepares its mesh and final transform before first
-registration. Actor structural edits use one application history entry per
+StaticMesh asset placement assigns the mesh, any per-instance material
+overrides and the final transform before registration and history capture.
+The component owns overrides. Redo restores them without changing the mesh. Actor structural edits use one application history entry per
 command. The transactor records package dirty state.
 
 Pass a borrowed [hierarchy command](../../../../Engine/Source/Editor/DurinEd/Public/Actors/ActorHierarchyCommand.h) to `ValidateHierarchyCommand` for preview and `ExecuteHierarchyCommand` for delivery. Both call the [same structural checks](../../../../Engine/Source/Editor/DurinEd/Private/Actors/EditorActorSubsystem.cpp) after edit admission. Delivery repeats the checks inside the edit guard before opening a transaction. Use `FActorHierarchyResult::Issue` for branching and `GetText()` for user feedback. Actor spans and resolved destinations are valid only for the synchronous call.

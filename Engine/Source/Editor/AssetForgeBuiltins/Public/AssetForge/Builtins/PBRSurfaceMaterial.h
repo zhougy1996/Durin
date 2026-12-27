@@ -7,7 +7,8 @@
 
 namespace Durin::AssetForge::Builtins
 {
-	// Explicit Metallic/Roughness template with independent map, factor, and UV
-	// parameters. Construction retains transient expressions; callers choose where and when to save it.
-	ASSETFORGEBUILTINS_API auto MakePBRSurfaceMaterialMRExpressions() -> FMaterialExpressionRecipe;
+	enum class EPBRMapLayout : uint8 { Packed, SeparateRed };
+	// Base color supplies both alpha outputs. Independent scalar maps use red.
+	ASSETFORGEBUILTINS_API auto MakePBRSurfaceMaterialMRExpressions(
+		EPBRMapLayout Layout = EPBRMapLayout::Packed) -> FMaterialExpressionRecipe;
 }

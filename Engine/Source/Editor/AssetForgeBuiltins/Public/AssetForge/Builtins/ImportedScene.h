@@ -9,7 +9,6 @@
 
 namespace Durin::AssetForge::Builtins
 {
-	inline constexpr uint32 ImportedSceneParserVersion = 3;
 	inline constexpr uint32 MaxImportedSourceMaterials = 4096;
 	inline constexpr uint32 MaxImportedImages = 4096;
 	inline constexpr uint32 MaxImportedTextureBindingsPerMaterial = 16;
@@ -27,7 +26,7 @@ namespace Durin::AssetForge::Builtins
 	enum class EImportedImageEncoding : uint8 { Png, Jpeg, Bmp, Tga, DDS };
 	enum class EImportedTextureSemantic : uint8
 	{
-		BaseColor, MetallicRoughness, Normal, Occlusion, Emissive
+		BaseColor, MetallicRoughness, Normal, Occlusion, Emissive, Metallic, Roughness, OcclusionRoughnessMetallic
 	};
 	enum class EImportedSamplerFilter : uint8
 	{
@@ -35,7 +34,7 @@ namespace Durin::AssetForge::Builtins
 		NearestMipmapLinear, LinearMipmapLinear
 	};
 	enum class EImportedSamplerWrap : uint8 { Repeat, MirroredRepeat, ClampToEdge };
-	enum class EImportedAlphaMode : uint8 { Opaque, Mask, Blend };
+	enum class EImportedAlphaMode : uint8 { Opaque, Mask, Blend, MaskIfTransparent };
 	enum class EImportedDependencyRole : uint8 { RootScene, GeometryBuffer, Image };
 	enum class ESceneImportDiagnosticCategory : uint8
 	{
@@ -78,7 +77,6 @@ namespace Durin::AssetForge::Builtins
 
 	struct FImportedMaterial
 	{
-		uint32 SourceMaterialIndex = 0;
 		std::string SourceName;
 		FVector4f BaseColorFactor{1.0f};
 		float MetallicFactor = 1.0f;
@@ -123,6 +121,7 @@ namespace Durin::AssetForge::Builtins
 	{
 		FMatrix4f SourceToEngine{1.0f};
 		std::string RootSourcePath;
+		bool bBistroSurface = false;
 	};
 
 	ASSETFORGEBUILTINS_API auto IsSceneSurfaceImageEncodingSupported(

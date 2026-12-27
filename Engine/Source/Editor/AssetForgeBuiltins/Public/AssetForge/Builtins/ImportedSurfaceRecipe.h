@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 
 #include "AssetForgeBuiltinsAPI.h"
+#include "Materials/MaterialTypes.h"
 #include "AssetForge/Builtins/MaterialExpressionRecipe.h"
 
 namespace Durin { class DTexture2D; }
@@ -21,6 +22,7 @@ namespace Durin::AssetForge::Builtins
 	};
 	struct FImportedSurface
 	{
+		FMaterialStaticProperties Properties;
 		FMaterialAttributeValues Values;
 		std::unordered_map<EMaterialProperty, FImportedSurfaceSample> Samples;
 	};

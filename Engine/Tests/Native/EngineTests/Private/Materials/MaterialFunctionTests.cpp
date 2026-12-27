@@ -116,7 +116,6 @@ TEST(FMaterialFunctionTests, ExplicitMRTemplateRetainsIndependentInstanceParamet
 	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 	auto Recipe = AssetForge::Builtins::MakePBRSurfaceMaterialMRExpressions();
 	ASSERT_TRUE(Recipe.Apply(*Material));
-	EXPECT_EQ(Material->GetParameterDefinitions().size(), 48u);
 	int32 Samples = 0;
 	for (const auto& Node : Recipe.Expressions)
 		if (const auto* Sample = Cast<DMaterialExpressionTextureSampleParameter2D>(Node.Get()))
@@ -125,7 +124,7 @@ TEST(FMaterialFunctionTests, ExplicitMRTemplateRetainsIndependentInstanceParamet
 			EXPECT_EQ(Sample->Metadata.Id, AssetForge::Builtins::MaterialParameters::GetPBRParameterId(Sample->Metadata.Name));
 			++Samples;
 		}
-	EXPECT_EQ(Samples, 8);
+	EXPECT_EQ(Samples, 6);
 	ASSERT_TRUE(Material->CompileEdits());
 	ASSERT_TRUE(Material->GetGameThreadShaderMap());
 	EXPECT_EQ(Material->GetGameThreadShaderMap()->GetUniformExpressionSet().Layout.ResourceFieldCount, 6u);

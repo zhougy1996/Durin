@@ -16,6 +16,7 @@
 #include "Misc/MountPathTestSupport.h"
 #include "Operations/ActorFactoryStaticMesh.h"
 #include "StaticMesh/StaticMesh.h"
+#include "../StaticMeshTestAccess.h"
 #include "Subsystems/PlacementSubsystem.h"
 #include <gtest/gtest.h>
 
@@ -55,7 +56,7 @@ TEST(FAssetPlacementTests, ModuleFactoryIsUsedOnlyWhileRegistered)
 			return Data.PrimaryAssetId.PrimaryAssetName == FName("PlacementTest")
 				&& FActorFactory::CanPlaceElementsFromAssetData(Data);
 		}
-		auto ConfigureActor(DObject&, AActor&) const -> void override {}
+		auto ConfigureActor(DObject&, AActor&, const FAssetPlacementInfo&) const -> void override {}
 	};
 
 	Tests::FActorEditorFixture Editor;
@@ -146,6 +147,11 @@ TEST(FAssetPlacementTests, SceneInstancesShareMeshAndUndoAsOneLevelEdit)
 	ASSERT_TRUE(FPackagePath::TryCreate("/ScenePlacement/Chair", Path));
 	DStaticMesh* Mesh = nullptr;
 	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Mesh));
+	FStaticMeshTestAccess::SetMaterialSlots(Mesh, {{.Name = FName("Seat")}});
+	FPackagePath MaterialPath;
+	ASSERT_TRUE(FPackagePath::TryCreate("/ScenePlacement/Green", MaterialPath));
+	DMaterial* Green = nullptr;
+	ASSERT_TRUE(CreatePackageLeafAssetForTesting(MaterialPath, Green));
 	const auto Registration = RegisterStaticMeshActorFactory();
 	FLevelEditorContext Context;
 	Context.EditorHost = Editor.GetEditor();
@@ -167,6 +173,13 @@ TEST(FAssetPlacementTests, SceneInstancesShareMeshAndUndoAsOneLevelEdit)
 	EXPECT_FALSE(Error.empty());
 	EXPECT_EQ(Level->GetActors().size(), Before);
 	Instances[1].MeshIdentity = "mesh:0";
+	Instances[1].MaterialOverrides.push_back({0, "green"});
+	Error.clear();
+	FLevelEditorCommands::PlaceSceneInstances(Context, Target, Instances, Report);
+	EXPECT_FALSE(Error.empty());
+	EXPECT_EQ(Level->GetActors().size(), Before);
+	Report.Outputs.push_back({.StableIdentity = "green", .Role = "Material", .AssetPath = MaterialPath,
+		.AssetClassName = Green->GetClass()->GetQualifiedName().ToString()});
 	Error.clear();
 	FLevelEditorCommands::PlaceSceneInstances(Context, {}, Instances, Report);
 	EXPECT_FALSE(Error.empty());
@@ -180,12 +193,16 @@ TEST(FAssetPlacementTests, SceneInstancesShareMeshAndUndoAsOneLevelEdit)
 		auto* Actor = Cast<AStaticMeshActor>(Level->GetActors()[Before + Index].Get());
 		ASSERT_NE(Actor, nullptr);
 		EXPECT_EQ(Actor->GetStaticMeshComponent()->GetStaticMesh(), Mesh);
+		EXPECT_EQ(Actor->GetStaticMeshComponent()->GetMaterialOverride(0), Index == 1 ? Green : nullptr);
 		EXPECT_EQ(Actor->GetActorTransform().Translation, Instances[Index].WorldTransform.Translation);
 	}
 	ASSERT_TRUE(Editor.GetTransactions()->Undo());
 	EXPECT_EQ(Level->GetActors().size(), Before);
 	ASSERT_TRUE(Editor.GetTransactions()->Redo());
-	EXPECT_EQ(Level->GetActors().size(), Before + 2);
+	ASSERT_EQ(Level->GetActors().size(), Before + 2);
+	auto* Copy = Cast<AStaticMeshActor>(Level->GetActors()[Before + 1].Get());
+	ASSERT_NE(Copy, nullptr);
+	EXPECT_EQ(Copy->GetStaticMeshComponent()->GetMaterialOverride(0), Green);
 }
 
 TEST(FAssetPlacementTests, BatchRequiresInitialRecordingAndFinishesAfterFirstPlacementCancelsIt)
@@ -265,7 +282,7 @@ TEST(FAssetPlacementTests, RedirectorDispatchesWithDestinationMetadata)
 	{
 	public:
 		FRedirectTargetFactory() : FActorFactory(DMaterial::StaticClass(), AActor::StaticClass()) {}
-		auto ConfigureActor(DObject&, AActor&) const -> void override {}
+		auto ConfigureActor(DObject&, AActor&, const FAssetPlacementInfo&) const -> void override {}
 	};
 
 	Tests::FActorEditorFixture Editor;
@@ -307,7 +324,7 @@ TEST(FAssetPlacementTests, BatchCollectsMultipleActorsPerAssetAndUndoesAsOneEdit
 	{
 	public:
 		FPairFactory() : FActorFactory(DMaterial::StaticClass(), AStaticMeshActor::StaticClass()) {}
-		auto ConfigureActor(DObject&, AActor&) const -> void override {}
+		auto ConfigureActor(DObject&, AActor&, const FAssetPlacementInfo&) const -> void override {}
 		auto PlaceAsset(DEditorActorSubsystem& Editor, const FAssetPlacementInfo& Info, DObject& Asset,
 			std::string* OutError) const -> std::vector<TWeakObjectPtr<AActor>> override
 		{

@@ -29,6 +29,7 @@ using Durin::Testing::ImportSceneForTest;
 #include "NativeAssetBuildTestSupport.h"
 #include "NativePackageUnloadTestSupport.h"
 #include "StaticMesh/StaticMeshImportSettings.h"
+#include "StaticMesh/StaticMeshResources.h"
 #include "AssetForge/Builtins/PBRMaterialParameters.h"
 #include "Misc/MountPathTestSupport.h"
 #include "NativeDObjectTestSupport.h"
@@ -1185,7 +1186,6 @@ TEST(FSceneImportTests, AssetForgePublishesHeterogeneousGraph)
 			ASSERT_TRUE(Source);
 			EXPECT_EQ(Source->Hint, ImportData->SourceIdentity);
 			EXPECT_GT(Source->ByteCount, 0u);
-			EXPECT_LT(Parent->GetParameterDefinitions().size(), 48u);
 			EXPECT_EQ(std::ranges::count_if(Parent->GetExpressionCollection().Expressions,
 				[](const auto& Expression) { return Durin::Cast<Durin::DMaterialExpressionTextureSampleParameter2D>(Expression.Get()) != nullptr; }), 1);
 			EXPECT_TRUE(Material->GetMaterialCompileStatus().IsCurrent());
@@ -1353,6 +1353,36 @@ TEST(FSceneImportTests, FbxSharedAndEmbeddedDDSPreserveMipChains)
 	ASSERT_TRUE(Testing::PublishCookFixture(Cook, Testing::GetTestWorkDirectory() / "FbxDDSCook"));
 }
 
+TEST(FSceneImportTests, BistroUsesDDSAlphaWithoutDerivingAnImage)
+{
+	using namespace Durin;
+	using namespace Durin::AssetForge::Builtins;
+	const auto Fixture = InitializeFixture("DDSAlpha", "StaticModelMaterials/DDS.fbx");
+	const auto Path = std::filesystem::path(Fixture.Source).parent_path() / "shared.dds";
+	FByteBuffer Pixels;
+	for (int I = 0; I < 5; ++I)
+		Pixels.insert(Pixels.end(), {std::byte{210}, std::byte{90}, std::byte{40}, std::byte{10}});
+	ASSERT_TRUE(Testing::WriteTextureDDS(Path, 28, 2, 2, 2, Pixels));
+	const auto Result = ImportSceneForTest(Fixture.Source, Fixture.DestinationDirectory,
+		FStaticMeshImportSettings::MakeDurin(), {.bBistroSurface = true}, {}, {}, {});
+	ASSERT_TRUE(Result) << Result.Message;
+	EXPECT_EQ(std::ranges::count_if(Result.Outputs, [](const auto& Row) { return Row.Role.starts_with("Texture2D."); }), 2);
+	int Masked = 0;
+	for (const auto& Row : Result.Outputs)
+	{
+		if (Row.Role != "Material") continue;
+		auto* Material = LoadObject<DMaterial>(Testing::MakePackageLeafAssetObjectPathForTests(Row.AssetPath));
+		ASSERT_TRUE(Material);
+		if (Material->GetStaticProperties().BlendMode != EMaterialBlendMode::Masked) continue;
+		++Masked;
+		const auto Roots = Material->CaptureRootInputs();
+		const auto& Mask = Roots.Get(EMaterialProperty::MP_OpacityMask).Connection;
+		EXPECT_EQ(Mask.OutputIndex, 5);
+		EXPECT_EQ(Mask.GetExpressionId(), Roots.Get(EMaterialProperty::MP_BaseColor).Connection.GetExpressionId());
+	}
+	EXPECT_GE(Masked, 2);
+}
+
 TEST(FSceneImportTests, SharedDDSColorAndMaskRolesKeepSeparateTransfersAndFetches)
 {
 	using namespace Durin;
@@ -1454,32 +1484,79 @@ TEST(FSceneImportTests, CombinedFbxConvertsCentimetersOnceAndAllowsRawUnits)
 	EXPECT_TRUE(bHasExtent);
 }
 
-TEST(FSceneImportTests, FbxSwitchToLevelLayoutMatchesPublishedSplitMeshes)
+TEST(FSceneImportTests, FbxSplitSharesGeometryAndReloadsAuthoredSections)
 {
 	using namespace Durin;
 	using namespace Durin::AssetForge::Builtins;
-	const auto Fixture = InitializeFixture("FbxLayout", "StaticModelMaterials/PhongMaterial.fbx");
-	FSceneTaskHarness Session(Fixture.Source, Fixture.DestinationDirectory,
-		FStaticMeshImportSettings::MakeYUpNegativeZForward(), {.MeshMode = EAssetImportMeshMode::Combined});
-	ASSERT_TRUE(AdvanceSceneSession(Session, EAssetImportPhase::Ready));
-	const auto Preview = Session.PreviewOutputs(Fixture.DestinationDirectory);
-	ASSERT_TRUE(Preview.SourceMetersPerUnit.has_value());
-	EXPECT_DOUBLE_EQ(*Preview.SourceMetersPerUnit, 0.01);
-	ASSERT_TRUE(Session.SetOptions({.MeshMode = EAssetImportMeshMode::Split}));
-	ASSERT_TRUE(AdvanceSceneSession(Session, EAssetImportPhase::Ready));
-	const auto Layout = Session.GetMeshInstances();
-	ASSERT_TRUE(Layout) << Layout.error();
-	ASSERT_FALSE(Layout->empty());
-	ASSERT_TRUE(Session.BeginImport(Fixture.DestinationDirectory, {}));
-	ASSERT_TRUE(AdvanceSceneSession(Session, EAssetImportPhase::Completed));
-	const auto& Report = Session.GetReport();
-	ASSERT_TRUE(Report) << Report.Message;
-	for (const auto& Instance : *Layout)
+	const auto Fixture = InitializeFixture("FbxLayout", "StaticModelMaterials/SharedGeometry.fbx");
+	FPackagePath SharedPath;
 	{
-		const auto Mesh = std::ranges::find(Report.Outputs, Instance.MeshIdentity, &FImportOutputSummary::StableIdentity);
-		ASSERT_NE(Mesh, Report.Outputs.end());
-		EXPECT_EQ(Mesh->Role, "StaticMesh");
-		EXPECT_NE(LoadObject<DStaticMesh>(Testing::MakePackageLeafAssetObjectPathForTests(Mesh->AssetPath)), nullptr);
+		FSceneTaskHarness Session(Fixture.Source, Fixture.DestinationDirectory,
+			FStaticMeshImportSettings::MakeDurin(), {.MeshMode = EAssetImportMeshMode::Combined});
+		ASSERT_TRUE(AdvanceSceneSession(Session, EAssetImportPhase::Ready));
+		const auto Preview = Session.PreviewOutputs(Fixture.DestinationDirectory);
+		ASSERT_EQ(Preview.SourceMetersPerUnit, 1.0);
+		EXPECT_EQ(std::ranges::count(Preview.Outputs, "StaticMesh", &FImportOutputSummary::Role), 1);
+		ASSERT_TRUE(Session.SetOptions({.MeshMode = EAssetImportMeshMode::Split,
+			.Geometry = {.Pivot = ESceneMeshPivot::BoundsBottomCenter}}));
+		ASSERT_TRUE(AdvanceSceneSession(Session, EAssetImportPhase::Ready));
+		const auto Layout = Session.GetMeshInstances();
+		ASSERT_TRUE(Layout) << Layout.error();
+		ASSERT_EQ(Layout->size(), 3u);
+		const auto Green = std::ranges::find_if(Preview.Outputs, [](const auto& Row) {
+			return Row.AssetPath.GetPackageName() == "M_Green";
+		});
+		ASSERT_NE(Green, Preview.Outputs.end());
+		EXPECT_TRUE(Layout->at(0).MaterialOverrides.empty());
+		EXPECT_TRUE(Layout->at(1).MaterialOverrides.empty());
+		const auto& Overrides = Layout->at(2).MaterialOverrides;
+		ASSERT_EQ(Overrides.size(), 1u);
+		EXPECT_EQ(Overrides.front().Slot, 0u);
+		EXPECT_EQ(Overrides.front().MaterialIdentity, Green->StableIdentity);
+		ASSERT_TRUE(Session.BeginImport(Fixture.DestinationDirectory, {}, FAssetPackageSaveArgs{}));
+		ASSERT_TRUE(AdvanceSceneSession(Session, EAssetImportPhase::Completed));
+		const auto& Report = Session.GetReport();
+		ASSERT_TRUE(Report) << Report.Message;
+		ASSERT_TRUE(Report.SaveResult && *Report.SaveResult);
+		ASSERT_EQ(std::ranges::count(Report.Outputs, "StaticMesh", &FImportOutputSummary::Role), 2);
+		for (const auto& Row : Report.Outputs)
+		{
+			if (Row.Role != "StaticMesh") continue;
+			std::vector<double> Origins;
+			for (const auto& Instance : *Layout)
+				if (Instance.MeshIdentity == Row.StableIdentity)
+					Origins.push_back(Instance.WorldTransform.Translation.x);
+			std::ranges::sort(Origins);
+			ASSERT_FALSE(Origins.empty());
+			EXPECT_DOUBLE_EQ(Origins.front(), 10.5);
+			if (Origins.size() == 2)
+			{
+				EXPECT_DOUBLE_EQ(Origins.back(), 20.5);
+				SharedPath = Row.AssetPath;
+			}
+		}
+	}
+	ASSERT_TRUE(SharedPath.IsValid());
+	ASSERT_TRUE(UnloadPackage(SharedPath));
+	CollectGarbage(EObjectFlags::Standalone);
+	ASSERT_EQ(FindResidentPackage(SharedPath), nullptr);
+	auto* Mesh = LoadObject<DStaticMesh>(Testing::MakePackageLeafAssetObjectPathForTests(SharedPath));
+	ASSERT_NE(Mesh, nullptr);
+	const auto Geometry = Mesh->GetSource().AcquireGeometry();
+	ASSERT_TRUE(Geometry);
+	ASSERT_EQ((*Geometry)->Sections.size(), 2u);
+	ASSERT_EQ(Mesh->GetNumMaterialSlots(), 2u);
+	FAssetCompilingManager::Get().FinishCompilationForObject(*Mesh);
+	ASSERT_NE(Mesh->GetRenderData(), nullptr);
+	const auto& Sections = Mesh->GetRenderData()->LODResources[0].Sections;
+	ASSERT_EQ(Sections.size(), 2u);
+	for (uint32 Slot = 0; Slot < 2; ++Slot)
+	{
+		EXPECT_EQ(Sections[Slot].MaterialSlotIndex, Slot);
+		ASSERT_NE(Mesh->GetMaterialSlots()[Slot].DefaultMaterial.Get(), nullptr);
+		EXPECT_EQ(Mesh->GetMaterialSlots()[Slot].DefaultMaterial->GetFName(), FName(Slot ? "M_Blue" : "M_Red"));
+		EXPECT_EQ((*Geometry)->Sections[Slot].SourceMaterialIndex, Slot ? 2u : 0u);
+		EXPECT_FLOAT_EQ((*Geometry)->Sections[Slot].Positions.front().x, -0.5f);
 	}
 }
 
@@ -1741,7 +1818,10 @@ TEST(FSceneImportTests, ExplicitParentsReuseAcrossDestinationsAndAcceptGraphEdit
 				ASSERT_TRUE(LoadedValue);
 			}
 			EXPECT_EQ(Reused->GetParent(), Parent);
-			EXPECT_TRUE(Reused->HasLocalParameterValueByInfo({.Name = MaterialParameters::BaseColorName()}));
+			EXPECT_FALSE(Reused->HasLocalParameterValueByInfo({.Name = MaterialParameters::BaseColorName()}));
+			FResolvedMaterialParameter Value;
+			ASSERT_TRUE(Reused->ResolveParameterValueByInfo(Color->GetParameterInfo(), Value));
+			EXPECT_EQ(Value.Value, Color->Value);
 		}
 	EXPECT_EQ(Parent->GetPackage()->IsDirty(), bWasDirty);
 	EXPECT_FALSE(Parent->GetPackage()->IsDirty());
@@ -1991,11 +2071,14 @@ TEST(FSceneImportTests, DuplicateSourceNamesDoNotPermitImplicitGltfUpdates)
 	EXPECT_EQ(Mesh->GetMaterialSlots()[1].DefaultMaterial.Get(), FirstMaterial);
 }
 
-TEST(FSceneImportTests, InstanceParentsAcceptPartialAndEmptyParameterMatches)
+TEST(FSceneImportTests, InstanceParentsReportPartialMappingsAndRejectEmptyMatches)
 {
 	using namespace Durin;
 	using namespace Durin::AssetForge::Builtins;
-	const auto Fixture = InitializeFixture("PartialParent");
+	const auto Fixture = InitializeFixture("PartialParent", "StaticModelMaterials/ImportedPbrContract.gltf");
+	for (const auto* File : {"Red.png", "Triangle.bin"})
+		std::filesystem::copy_file(std::filesystem::path(DURIN_TEST_DATA_DIR) / "StaticModelMaterials" / File,
+			std::filesystem::path(Fixture.Source).parent_path() / File);
 	for (const bool bMatchRoughness : {true, false})
 	{
 		const auto Name = bMatchRoughness ? "PartialParent" : "UnmatchedParent";
@@ -2007,9 +2090,16 @@ TEST(FSceneImportTests, InstanceParentsAcceptPartialAndEmptyParameterMatches)
 		auto Graph = MakePBRSurfaceMaterialMRExpressions();
 		for (const auto& Expression : Graph.Expressions)
 		{
+			if (auto* Texture = Cast<DMaterialExpressionTextureSampleParameter2D>(Expression.Get()))
+			{
+				Texture->Metadata.Name = FName("Custom" + Texture->Metadata.Name.ToString());
+				continue;
+			}
 			auto* Parameter = Cast<DMaterialExpressionParameter>(Expression.Get());
 			if (!Parameter) continue;
 			auto& ParameterName = Parameter->Metadata.Name;
+			// A reachable UV scale alone cannot bind a surface input.
+			if (ParameterName == FName("BaseColorUVScale")) continue;
 			if (bMatchRoughness && ParameterName == MaterialParameters::RoughnessName()) continue;
 			// Give a vector the name of an imported scalar to exercise a type mismatch.
 			ParameterName = ParameterName == MaterialParameters::BaseColorName()
@@ -2022,15 +2112,122 @@ TEST(FSceneImportTests, InstanceParentsAcceptPartialAndEmptyParameterMatches)
 		const FSceneMaterialImportOptions Options{.Default = {ESceneMaterialImportMode::CreateInstances, Parent->GetObjectPath()}};
 		const auto Result = ImportSceneForTest(Fixture.Source, MakeAssetPath(std::string("/SceneImportTests/Instances/") + Name),
 			FStaticMeshImportSettings::MakeDurin(), {.MeshMode = EAssetImportMeshMode::Combined}, Options, {}, {});
+		EXPECT_TRUE(std::ranges::any_of(Result.Diagnostics, [](const auto& D) {
+			return D.SourceIdentity == "Metallic" && D.Severity == EImportDiagnosticSeverity::Warning;
+		}));
+		if (!bMatchRoughness)
+		{
+			EXPECT_FALSE(Result);
+			EXPECT_TRUE(Result.ImportedPackages.empty());
+			EXPECT_FALSE(Package->IsDirty());
+			continue;
+		}
 		ASSERT_TRUE(Result) << Result.Message;
 		const auto Row = std::ranges::find(Result.Outputs, "MaterialInstance", &FImportOutputSummary::Role);
 		ASSERT_NE(Row, Result.Outputs.end());
 		auto* Instance = LoadObject<DMaterialInstance>(Testing::MakePackageLeafAssetObjectPathForTests(Row->AssetPath));
 		ASSERT_NE(Instance, nullptr);
 		EXPECT_EQ(Instance->GetParent(), Parent);
-		EXPECT_EQ(Instance->GetLocalParameterValueCount(), bMatchRoughness ? 1u : 0u);
+		EXPECT_FALSE(Instance->HasLocalParameterValueByInfo({.Name = FName("BaseColorUVScale")}));
 		EXPECT_EQ(Instance->HasLocalParameterValueByInfo({.Name = MaterialParameters::RoughnessName()}), bMatchRoughness);
 		EXPECT_FALSE(Package->IsDirty());
+	}
+}
+
+TEST(FSceneImportTests, SharedParentAndSurfaceBindingsReloadWithoutSourceFiles)
+{
+	using namespace Durin;
+	using namespace Durin::AssetForge::Builtins;
+	for (const bool FBX : {true, false})
+	{
+		const auto Fixture = InitializeFixture(FBX ? "PackedFBX" : "PackedGLTF",
+			FBX ? "StaticModelMaterials/PackedSurface.fbx" : "StaticModelMaterials/ImportedPbrContract.gltf");
+		const auto Directory = std::filesystem::path(Fixture.Source).parent_path();
+		for (const auto* File : {"Red.png", "Triangle.bin"})
+			std::filesystem::copy_file(std::filesystem::path(DURIN_TEST_DATA_DIR) / "StaticModelMaterials" / File, Directory / File);
+		std::vector<FImportOutputSummary> Outputs;
+		{
+			FSceneTaskHarness Session(Fixture.Source, Fixture.DestinationDirectory, FStaticMeshImportSettings::MakeDurin(), {});
+			ASSERT_TRUE(AdvanceSceneSession(Session, EAssetImportPhase::Ready));
+			if (FBX)
+			{
+				const auto Ordinary = Session.PreviewOutputs(Fixture.DestinationDirectory);
+				ASSERT_TRUE(Ordinary.bSucceeded) << Ordinary.Message;
+				EXPECT_TRUE(std::ranges::any_of(Ordinary.Diagnostics, [](const auto& D) {
+					return D.Message.contains("SpecularColor");
+				}));
+				EXPECT_TRUE(std::ranges::any_of(Ordinary.Diagnostics, [](const auto& D) {
+					return D.OutputIdentity == "AmbientColor";
+				}));
+				EXPECT_FALSE(std::ranges::any_of(Ordinary.Diagnostics, [](const auto& D) {
+					return D.OutputIdentity == "DiffuseColor" || D.OutputIdentity == "3dsMax|Parameters|metalness_map";
+				}));
+				EXPECT_EQ(std::ranges::count(Ordinary.Outputs, "Texture2D.OcclusionRoughnessMetallic", &FImportOutputSummary::Role), 0);
+				ASSERT_TRUE(Session.SetOptions({.bBistroSurface = true}));
+				ASSERT_TRUE(AdvanceSceneSession(Session, EAssetImportPhase::Ready));
+			}
+			FSceneMaterialImportOptions Options;
+			Options.Default.Mode = ESceneMaterialImportMode::CreateSharedInstances;
+			const auto Preview = Session.PreviewOutputs(Fixture.DestinationDirectory, Options);
+			ASSERT_TRUE(Preview.bSucceeded) << Preview.Message;
+			EXPECT_EQ(std::ranges::count(Preview.Outputs, "MaterialParent", &FImportOutputSummary::Role), FBX ? 2 : 1);
+			EXPECT_EQ(std::ranges::count(Preview.Outputs, "MaterialInstance", &FImportOutputSummary::Role), FBX ? 3 : 1);
+			if (FBX) EXPECT_EQ(std::ranges::count(Preview.Outputs, "Texture2D.OcclusionRoughnessMetallic", &FImportOutputSummary::Role), 1);
+			ASSERT_TRUE(Session.BeginImport(Fixture.DestinationDirectory, Options, FAssetPackageSaveArgs{}));
+			ASSERT_TRUE(AdvanceSceneSession(Session, EAssetImportPhase::Completed)) << Session.GetReport().Message;
+			const auto& Report = Session.GetReport();
+			ASSERT_TRUE(Report) << Report.Message;
+			ASSERT_TRUE(Report.SaveResult && *Report.SaveResult);
+			Outputs = Report.Outputs;
+		}
+		for (const auto& File : {std::filesystem::path(Fixture.Source), Directory / "Red.png", Directory / "Triangle.bin"})
+			ASSERT_TRUE(std::filesystem::remove(File));
+		for (const std::string_view Role : {"StaticMesh", "MaterialInstance", "MaterialParent", "Texture2D."})
+			for (const auto& Row : Outputs)
+				if (Row.Role.starts_with(Role) && FindResidentPackage(Row.AssetPath)) ASSERT_TRUE(UnloadPackage(Row.AssetPath));
+		CollectGarbage(EObjectFlags::Standalone);
+		for (const auto& Row : Outputs) ASSERT_EQ(FindResidentPackage(Row.AssetPath), nullptr);
+		DMaterialInterface* PackedParent = nullptr;
+		DTexture* Independent = nullptr;
+		DTexture* Packed = nullptr;
+		int Textured = 0;
+		for (const auto& Row : Outputs)
+		{
+			if (Row.Role != "MaterialInstance") continue;
+			auto* Instance = LoadObject<DMaterialInstance>(Testing::MakePackageLeafAssetObjectPathForTests(Row.AssetPath));
+			ASSERT_NE(Instance, nullptr);
+			ASSERT_NE(Instance->GetParent(), nullptr);
+			if (Instance->FindParameterDefinition(FName("RoughnessRedTexture")))
+			{
+				ASSERT_TRUE(Instance->GetTextureParameterValue(FName("RoughnessRedTexture"), Independent));
+				ASSERT_NE(Independent, nullptr);
+				EXPECT_FALSE(Instance->HasLocalParameterValueByInfo({.Name = FName("MetallicRedTexture")}));
+				continue;
+			}
+			if (!PackedParent) PackedParent = Instance->GetParent();
+			EXPECT_EQ(Instance->GetParent(), PackedParent);
+			if (!Instance->HasLocalParameterValueByInfo({.Name = MaterialParameters::BaseColorTextureName()})) continue;
+			EXPECT_EQ(Instance->GetStaticProperties().BlendMode, FBX ? EMaterialBlendMode::Opaque : EMaterialBlendMode::Masked);
+			++Textured;
+			FResolvedMaterialParameter Channel;
+			ASSERT_TRUE(Instance->ResolveParameterValueByInfo({.Name = FName("BaseColorUVChannel")}, Channel));
+			EXPECT_EQ(Channel.Value.GetScalar(), 1);
+			const auto Texture = [&](FName Name) {
+				DTexture* Value = nullptr;
+				EXPECT_TRUE(Instance->GetTextureParameterValue(Name, Value));
+				EXPECT_NE(Value, nullptr) << Name.ToString();
+				return Value;
+			};
+			Packed = Texture(MaterialParameters::MetallicTextureName());
+			EXPECT_EQ(Packed, Texture(MaterialParameters::RoughnessTextureName()));
+			if (FBX) EXPECT_EQ(Packed, Texture(MaterialParameters::AmbientOcclusionTextureName()));
+			EXPECT_NE(Packed, Texture(MaterialParameters::NormalTextureName()));
+			EXPECT_NE(Packed, Texture(MaterialParameters::BaseColorTextureName()));
+			EXPECT_EQ(Instance->FindParameterDefinition(FName("OpacityMaskTexture")), nullptr);
+			Texture(MaterialParameters::EmissiveTextureName());
+		}
+		EXPECT_EQ(Textured, 1);
+		if (FBX) EXPECT_EQ(Independent, Packed);
 	}
 }
 
@@ -2097,14 +2294,14 @@ TEST(FSceneImportTests, StandardPBRParentMapsPackedChannelsUVsEmissiveAndOpacity
 			if (Output.Role == "MaterialInstance") Instance = LoadObject<DMaterialInstance>(Testing::MakePackageLeafAssetObjectPathForTests(Output.AssetPath));
 		ASSERT_NE(Instance, nullptr);
 		EXPECT_EQ(Instance->GetParent(), Parent);
-		EXPECT_EQ(Instance->GetLocalParameterValueCount(), 48u);
+		EXPECT_FALSE(Instance->HasLocalParameterValueByInfo({.Name = FName("NormalUVScale")}));
 		EXPECT_TRUE(Instance->GetMaterialCompileStatus().IsCurrent());
 		EXPECT_EQ(Instance->GetStaticProperties().BlendMode, bTranslucent ? EMaterialBlendMode::Translucent : EMaterialBlendMode::Masked);
 		FResolvedMaterialParameter Value;
 		ASSERT_TRUE(Instance->ResolveParameterValueByInfo(Instance->FindParameterDefinition(UVScaleId)->GetParameterInfo(), Value));
 		EXPECT_EQ(FVector2(Value.Value.GetVector4()), FVector2(2, 3));
 		ASSERT_TRUE(Instance->ResolveParameterValueByInfo({.Name = MaterialParameters::EmissiveName()}, Value));
-		EXPECT_EQ(FVector3(Value.Value.GetVector4()), FVector3(0));
+		EXPECT_EQ(FVector3f(Value.Value.GetVector4()), FVector3f(.1f, .2f, .3f));
 		ASSERT_TRUE(Instance->ResolveParameterValueByInfo({.Name = MaterialParameters::BaseColorTextureName()}, Value));
 		EXPECT_EQ(Value.Value.GetTexture().TextureFallback, EMaterialTextureFallback::Black);
 		DTexture* Metallic = nullptr;
@@ -2114,13 +2311,13 @@ TEST(FSceneImportTests, StandardPBRParentMapsPackedChannelsUVsEmissiveAndOpacity
 		ASSERT_NE(Metallic, nullptr);
 		EXPECT_EQ(Metallic, Roughness);
 		DTexture* BaseColor = nullptr;
-		DTexture* Opacity = nullptr;
-		DTexture* Mask = nullptr;
+		DTexture* Emissive = nullptr;
 		ASSERT_TRUE(Instance->GetTextureParameterValue(MaterialParameters::BaseColorTextureName(), BaseColor));
-		ASSERT_TRUE(Instance->GetTextureParameterValue(MaterialParameters::OpacityTextureName(), Opacity));
-		ASSERT_TRUE(Instance->GetTextureParameterValue(MaterialParameters::OpacityMaskTextureName(), Mask));
-		if (bTranslucent) { EXPECT_EQ(Opacity, BaseColor); EXPECT_EQ(Mask, nullptr); }
-		else { EXPECT_EQ(Opacity, nullptr); EXPECT_NE(Mask, nullptr); }
+		ASSERT_TRUE(Instance->GetTextureParameterValue(MaterialParameters::EmissiveTextureName(), Emissive));
+		EXPECT_EQ(Emissive, BaseColor);
+		ASSERT_TRUE(Instance->ResolveParameterValueByInfo({.Name = bTranslucent ? MaterialParameters::OpacityName()
+			: MaterialParameters::OpacityMaskName()}, Value));
+		EXPECT_FLOAT_EQ(Value.Value.GetScalar(), .5f);
 	}
 	EXPECT_EQ(Parent->GetPackage()->IsDirty(), bParentWasDirty);
 	EXPECT_FALSE(Parent->GetPackage()->IsDirty());

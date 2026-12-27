@@ -94,11 +94,15 @@ not part of Durin's dependency contract.
 
 ### Direct Source
 
-Current examples: `glm`, `bc7enc_rdo`, `bcdec`, `googletest`, `tracy`
+Current examples: `glm`, `bc7enc_rdo`, `bcdec`, `ufbx`, `googletest`, `tracy`
 
 - Source location: `Engine/External/Source/<Library>`
 - Build or install behavior: bootstrap clones source for the main project to consume directly
 - Runtime implications: no shared install tree is produced
+
+`ufbx` 0.21.2 is a private FBX decoder for AssetForgeBuiltins. Existing
+checkouts can run `DevTool dependency prepare ufbx`. The manifest pins the
+upstream commit. The editor builds the source as C++ and links it statically.
 
 `bcdec` is a private Core dependency. Existing checkouts can prepare it with
 `DevTool dependency prepare bcdec`. Only the DDS decoder includes its header.

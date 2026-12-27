@@ -34,6 +34,7 @@ namespace Durin::LevelEditor
 		FMeshCoordinateImportModel Coordinates;
 		AssetForge::Builtins::FSceneImportDialogState Import;
 		bool bIntoLevel = false;
+		bool bBistroSurface = false;
 		AssetForge::Builtins::FSceneGeometryOptions Geometry;
 		TObjectKey<DLevel> TargetLevel;
 		std::vector<AssetForge::Builtins::FSceneMeshInstance> Instances;

@@ -382,9 +382,9 @@ color factors `SrcAlpha`/`OneMinusSrcAlpha`, alpha factors
 `One`/`OneMinusSrcAlpha`, and automatic depth writes disabled. Explicit Enabled
 or Disabled depth-write policy overrides the blend-mode default.
 
-Masked coverage is `saturate(OpacityMask constant * OpacityMask texture red)`.
-The statically identified threshold discards only a strictly lower value, so
-equality is covered; Opacity and BaseColor alpha do not enter the mask.
+Masked coverage uses the material graph's Opacity Mask output. The threshold
+discards strictly lower values, so equality is covered. The graph selects the
+sample and channel, including base-color alpha when wired by the import recipe.
 One-sided materials cull back faces, two-sided materials cull none, and negative
 local-to-world determinant parity changes the effective front face from
 clockwise to counter-clockwise. Solid/Wireframe and Lit/Unlit remain orthogonal
@@ -426,10 +426,8 @@ default, then the shared Engine `DefaultMaterial` proxy; no slot GUID or source
 metadata crosses the render boundary. An empty slot is normal and emits no
 warning. A missing proxy records a diagnostic and selects the default. The
 snapshot carries an Engine-owned `FMaterialRenderRepresentation` and a
-separate static shader/pipeline identity. `FStaticMeshRenderer` accepts the
-exact v3 layout identified by `MaterialRenderLayoutV3Id`; it decodes the compact PBR constants, eight UV
-transforms, per-role sampler states, and eight texture roles through the
-version-matched binding decoder.
+separate static shader/pipeline identity. The compiled material determines
+the required uniform values, texture bindings and samplers.
 
 Changing a slot's default material schedules [proxy recreation](SceneRepresentation.md#deferred-primitive-recreation)
 only for registered mesh components that inherit the slot. The new proxy

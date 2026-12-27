@@ -8,7 +8,7 @@
 #include "SceneImportTaskTestSupport.h"
 #include "Tasks/TaskScheduler.h"
 #include "Materials/MaterialExpressionFunctionCall.h"
-#include "Materials/MaterialExpressionTextureSample.h"
+#include "Materials/MaterialExpressionArithmetic.h"
 
 namespace Durin::Testing
 {
@@ -713,8 +713,15 @@ TEST_F(FSceneImportVulkanTests, RendersReloadedSrgbTextureAndBaseColorFactor)
 		auto* PbrParent = PbrMaterial;
 		ASSERT_NE(PbrParent, nullptr);
 		const auto& PbrGraph = PbrParent->GetExpressionCollection();
-		EXPECT_EQ(std::ranges::count_if(PbrGraph.Expressions,
-			[](const auto& Expression) { return Durin::Cast<Durin::DMaterialExpressionTextureSampleParameter2D>(Expression.Get()) != nullptr; }), 6);
+		const auto Roots = PbrParent->CaptureRootInputs();
+		const auto* Base = Durin::Cast<Durin::DMaterialExpressionMultiply>(
+			Roots.Get(Durin::EMaterialProperty::MP_BaseColor).Connection.Expression.Get());
+		const auto* Mask = Durin::Cast<Durin::DMaterialExpressionMultiply>(
+			Roots.Get(Durin::EMaterialProperty::MP_OpacityMask).Connection.Expression.Get());
+		ASSERT_NE(Base, nullptr);
+		ASSERT_NE(Mask, nullptr);
+		EXPECT_EQ(Base->A.GetExpressionId(), Mask->A.GetExpressionId());
+		EXPECT_EQ(Mask->A.OutputIndex, 5);
 		EXPECT_TRUE(std::ranges::none_of(PbrGraph.Expressions,
 			[](const auto& Expression) { return Durin::Cast<Durin::DMaterialExpressionFunctionCall>(Expression.Get()) != nullptr; }));
 		std::cout << "[SurfaceAcceptance] complex_nodes=" << PbrGraph.Expressions.size()

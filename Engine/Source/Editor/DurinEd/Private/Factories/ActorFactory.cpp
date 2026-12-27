@@ -22,7 +22,7 @@ namespace Durin
 		if (OutError) OutError->clear();
 		auto* Actor = Editor.RunActorEdit(Info.EditContext, Level, nullptr, [&] {
 			return Editor.SpawnConfiguredActor(*Level, ActorClass, FName(Info.AssetToPlace.AssetPath.GetAssetName()),
-				Info.FinalizedTransform, Info.EditContext, [&](AActor& Created) { ConfigureActor(Asset, Created); },
+				Info.FinalizedTransform, Info.EditContext, [&](AActor& Created) { ConfigureActor(Asset, Created, Info); },
 				ESpawnActorNameMode::Requested, {}, OutError);
 		}, OutError);
 		if (!Actor) return {};

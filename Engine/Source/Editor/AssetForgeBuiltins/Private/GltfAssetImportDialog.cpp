@@ -130,7 +130,7 @@ namespace Durin
 		DrawOutputs();
 		Import.DrawMaterials(DestinationValidation.DirectoryPath,
 			bAllowAssetMutation && DestinationValidation && bSupportedSource && bImportSettingsValid,
-			/*bAllowExisting=*/true, Callbacks);
+			Callbacks);
 		if (Import.Session && Import.Session->IsDone() && ImGui::Button("Retry preparation"))
 			Import.ResetSession();
 		if (!Import.bPreviewDirty && !Import.OutputPreview.Outputs.empty())

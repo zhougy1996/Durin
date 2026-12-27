@@ -18,7 +18,7 @@ namespace Durin
 			DObject& Asset, std::string* OutError) const -> std::vector<TWeakObjectPtr<AActor>> override;
 	protected:
 		// Runs before the actor's components are registered and its history is captured.
-		virtual auto ConfigureActor(DObject& Asset, AActor& Actor) const -> void = 0;
+		virtual auto ConfigureActor(DObject& Asset, AActor& Actor, const FAssetPlacementInfo& Info) const -> void = 0;
 	private:
 		DClass* AssetClass;
 		DClass* ActorClass;

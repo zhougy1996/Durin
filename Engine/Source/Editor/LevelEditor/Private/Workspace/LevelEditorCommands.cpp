@@ -1,6 +1,9 @@
 #include "Workspace/LevelEditorCommands.h"
 
 #include "AssetForge/Builtins/AssetImport.h"
+#include "Asset/Load.h"
+#include "Materials/MaterialInterface.h"
+#include "DObject/StrongObjectPtr.h"
 #include "Subsystems/PlacementSubsystem.h"
 #include "Actors/ActorHierarchyQuery.h"
 #include "Actors/EditorActorSubsystem.h"
@@ -33,13 +36,24 @@ namespace Durin::LevelEditor
 		if (!Placement) return Context.SetError("Assets imported. The placement subsystem is unavailable.");
 
 		std::unordered_map<std::string_view, FAssetData> Meshes;
+		std::unordered_map<std::string_view, TStrongObjectPtr<DMaterialInterface>> Materials;
+		for (const auto& Instance : Instances)
+			for (const auto& Override : Instance.MaterialOverrides)
+				Materials.try_emplace(Override.MaterialIdentity);
 		for (const auto& Output : Report.Outputs)
 		{
-			if (Output.Role != "StaticMesh") continue;
-			auto& Asset = Meshes[Output.StableIdentity];
-			if (!FTopLevelAssetPath::TryCreate(Output.AssetPath, Output.AssetPath.GetPackageName(), Asset.AssetPath))
-				return Context.SetError("Assets imported. Invalid mesh path. No Actors placed.");
-			Asset.AssetClassName = Output.AssetClassName;
+			const auto Material = Materials.find(Output.StableIdentity);
+			if (Output.Role != "StaticMesh" && Material == Materials.end()) continue;
+			FTopLevelAssetPath Path;
+			if (!FTopLevelAssetPath::TryCreate(Output.AssetPath, Output.GetAssetName(), Path))
+				return Context.SetError("Assets imported. Invalid asset path. No Actors placed.");
+			if (Output.Role == "StaticMesh")
+			{
+				auto& Asset = Meshes[Output.StableIdentity];
+				Asset.AssetPath = std::move(Path);
+				Asset.AssetClassName = Output.AssetClassName;
+			}
+			else Material->second.Reset(LoadObject<DMaterialInterface>(FSoftObjectPath(Path)));
 		}
 		std::vector<FAssetPlacementInfo> Requests;
 		Requests.reserve(Instances.size());
@@ -48,7 +62,14 @@ namespace Durin::LevelEditor
 			const auto Mesh = Meshes.find(Instance.MeshIdentity);
 			if (Mesh == Meshes.end())
 				return Context.SetError("Assets imported. A referenced mesh was missing. No Actors placed.");
-			Requests.push_back({Mesh->second, Level, {Context.IsReadOnly()}, Instance.WorldTransform});
+			auto& Request = Requests.emplace_back(FAssetPlacementInfo{Mesh->second, Level, {Context.IsReadOnly()}, Instance.WorldTransform});
+			for (const auto& Override : Instance.MaterialOverrides)
+			{
+				auto* Material = Materials.at(Override.MaterialIdentity).Get();
+				if (!Material)
+					return Context.SetError("Assets imported. A mesh material binding is unavailable. No Actors placed.");
+				Request.MaterialOverrides.push_back({Override.Slot, Material});
+			}
 		}
 		std::string Error;
 		const auto Placed = Placement->PlaceAssets(Requests, &Error);

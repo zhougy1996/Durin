@@ -451,9 +451,17 @@ namespace Durin::AssetForge::Builtins
 				for (size_t Vertex = 0; Vertex < Actual.Positions.size(); ++Vertex)
 				{
 					ExpectVec3Eq(Basis * Expected.Positions[Vertex], Actual.Positions[Vertex]);
+				}
+				ASSERT_EQ(Actual.Tangents.size(), Expected.Tangents.size());
+				ASSERT_EQ(Actual.GetVertexInstanceCount(), Expected.GetVertexInstanceCount());
+				for (size_t Vertex = 0; Vertex < Expected.GetVertexInstanceCount(); ++Vertex)
+				{
 					ExpectVec3Eq(Basis * Expected.Normals[Vertex], Actual.Normals[Vertex]);
-					const auto& Tangent = Expected.Tangents[Vertex];
-					ExpectVec4Eq(FVector4f(Basis * FVector3f(Tangent), -Tangent.w), Actual.Tangents[Vertex]);
+					if (!Expected.Tangents.empty())
+					{
+						const auto& Tangent = Expected.Tangents[Vertex];
+						ExpectVec4Eq(FVector4f(Basis * FVector3f(Tangent), -Tangent.w), Actual.Tangents[Vertex]);
+					}
 					ExpectVec2Eq(Expected.UVChannels[0][Vertex], Actual.UVChannels[0][Vertex]);
 				}
 			}
@@ -479,15 +487,35 @@ namespace Durin::AssetForge::Builtins
 		EXPECT_FALSE(SelectImportedMeshResource(Document, 99));
 	}
 
-	TEST(FAssetImportTests, FbxDocumentContainsGeometryAndRootDependency)
+	TEST(FAssetImportTests, FbxMaterialPartsBelongToSourceGeometryAcrossInstances)
 	{
 		FImportedDocument Document;
-		ASSERT_TRUE(ImportDocumentFromFile(TestDataPath("StaticModelMaterials/PhongMaterial.fbx"), Document));
-		ASSERT_EQ(Document.Meshes.size(), 1u);
-		ASSERT_EQ(Document.Meshes[0].Primitives.size(), 1u);
-		ASSERT_FALSE(Document.Nodes.empty());
-		ASSERT_EQ(Document.Dependencies.size(), 1u);
-		EXPECT_EQ(Document.Dependencies.front().Role, EImportedDependencyRole::RootScene);
+		ASSERT_TRUE(ImportDocumentFromFile(TestDataPath("StaticModelMaterials/SharedGeometry.fbx"), Document))
+			<< Document.Diagnostics.back().Message;
+		ASSERT_EQ(Document.Meshes.size(), 2u);
+		const auto Pair = std::ranges::find(Document.Nodes, "Pair", &FImportedTransformNode::SourceName);
+		const auto Copy = std::ranges::find(Document.Nodes, "Copy", &FImportedTransformNode::SourceName);
+		ASSERT_NE(Pair, Document.Nodes.end());
+		ASSERT_NE(Copy, Document.Nodes.end());
+		ASSERT_EQ(Pair->MeshIndices.size(), 2u);
+		ASSERT_EQ(Copy->MeshIndices.size(), 1u);
+		const auto Shared = Copy->MeshIndices.front();
+		EXPECT_TRUE(std::ranges::contains(Pair->MeshIndices, Shared));
+		EXPECT_NE(Pair->MeshIndices.front(), Pair->MeshIndices.back());
+		EXPECT_EQ(Document.Meshes.front().SourceName, Document.Meshes.back().SourceName);
+		const auto Geometry = SelectImportedMeshResource(Document, Shared);
+		ASSERT_TRUE(Geometry);
+		ASSERT_EQ(Geometry->Sections.size(), 2u);
+		ASSERT_EQ(Geometry->PolygonGroups.size(), 2u);
+		EXPECT_EQ(Geometry->PolygonGroups[0].SourceName, "Red");
+		EXPECT_EQ(Geometry->PolygonGroups[1].SourceName, "Blue");
+		const auto Combined = ExpandImportedDocument(Document);
+		ASSERT_TRUE(Combined);
+		EXPECT_EQ(Combined->Sections.size(), 5u);
+		EXPECT_EQ(Combined->PolygonGroups.size(), 3u);
+		EXPECT_EQ(Document.Materials[Combined->Sections[3].SourceMaterialIndex].SourceName, "Green");
+		ExpectVec3Eq({10, 0, 0}, FVector3f(Pair->GlobalTransform[3]));
+		ExpectVec3Eq({20, 0, 0}, FVector3f(Copy->GlobalTransform[3]));
 	}
 
 	TEST(FAssetImportTests, CombinedGeometryRetainsInstanceTransformsAndOrigin)
@@ -531,7 +559,6 @@ namespace Durin::AssetForge::Builtins
 
 	TEST(FAssetImportTests, SceneGoldenSnapshotFreezesRequiredAndOptionalCases)
 	{
-		EXPECT_EQ(ImportedSceneParserVersion, 3u);
 		for (const std::string_view FileName : {
 			"StaticModelMaterials/RequiredExtension.gltf",
 			"StaticModelMaterials/OptionalExtension.gltf"})
@@ -603,7 +630,6 @@ namespace Durin::AssetForge::Builtins
 
 		ASSERT_EQ(Scene.Materials.size(), 4u);
 		const FImportedMaterial& Shared = Scene.Materials[0];
-		EXPECT_EQ(Shared.SourceMaterialIndex, 0u);
 		EXPECT_EQ(Shared.SourceName, "Shared");
 		ExpectVec4Eq({0.8f, 0.6f, 0.4f, 0.5f}, Shared.BaseColorFactor);
 		EXPECT_FLOAT_EQ(Shared.MetallicFactor, 0.25f);
@@ -697,7 +723,7 @@ namespace Durin::AssetForge::Builtins
 			Scene,
 			EImportDiagnosticSeverity::Warning,
 			ESceneImportDiagnosticCategory::UnsupportedMaterialProperty,
-			"unmapped-material-properties"));
+			"3dsMax|main|specular_map"));
 		EXPECT_TRUE(HasDiagnostic(
 			Scene,
 			EImportDiagnosticSeverity::Error,
@@ -705,7 +731,7 @@ namespace Durin::AssetForge::Builtins
 			"Textures/albedo.png"));
 	}
 
-	TEST(FAssetImportTests, MapsFrozenFbxDiffuseOpacitySubset)
+	TEST(FAssetImportTests, MapsFbxDiffuseAndOpacity)
 	{
 		FImportedDocument Scene;
 		ASSERT_TRUE(ImportDocumentFromFile(TestDataPath("StaticModelMaterials/PhongMaterial.fbx"), Scene));

@@ -10,20 +10,26 @@ namespace Durin::AssetForge::Builtins
 	// A mesh resource owns its primitives once, independently of node instances.
 	struct FImportedMeshResource
 	{
-		uint32 SourceMeshIndex = 0;
 		std::string SourceName;
 		std::vector<FMeshDescriptionSection> Primitives;
+		// FBX binds local slot numbers to scene materials. Other formats use scene indices directly.
+		std::vector<uint32> SlotMaterials;
+		auto MaterialIndex(uint32 Slot, std::span<const uint32> InstanceMaterials = {}) const -> uint32
+		{
+			if (Slot < InstanceMaterials.size()) return InstanceMaterials[Slot];
+			return SlotMaterials.empty() ? Slot : SlotMaterials[Slot];
+		}
 	};
 
 	struct FImportedTransformNode
 	{
-		uint32 SourceNodeIndex = 0;
 		int32 ParentNodeIndex = -1;
 		std::string SourceName;
 		FMatrix4f LocalTransform{1.0f};
 		FMatrix4f GlobalTransform{1.0f};
 		// FBX nodes may reference several resources; glTF nodes reference at most one.
 		std::vector<uint32> MeshIndices;
+		std::vector<uint32> SlotMaterials;
 	};
 
 	struct FImportedSourceScene

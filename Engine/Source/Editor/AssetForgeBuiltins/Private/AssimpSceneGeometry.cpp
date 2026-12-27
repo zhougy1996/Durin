@@ -198,7 +198,6 @@ namespace Durin::AssetForge::Builtins::Private
 			else
 			{
 				auto& Resource = Document.Meshes[Index];
-				Resource.SourceMeshIndex = Index;
 				Resource.SourceName = Primitive.Name;
 				Resource.Primitives.push_back(std::move(Primitive));
 			}
@@ -210,9 +209,7 @@ namespace Durin::AssetForge::Builtins::Private
 		}
 		for (const auto& Resource : Document.Meshes)
 			for (const auto& Primitive : Resource.Primitives)
-				if (std::ranges::none_of(Document.Materials, [&](const auto& Material) {
-					return Material.SourceMaterialIndex == Primitive.SourceMaterialIndex;
-				}))
+				if (Primitive.SourceMaterialIndex >= Document.Materials.size())
 				{
 					OutError = "Source primitive references a missing material.";
 					return false;
@@ -237,7 +234,6 @@ namespace Durin::AssetForge::Builtins::Private
 			const auto [Source, Parent] = Pending.back(); Pending.pop_back();
 			const auto Index = static_cast<uint32>(Document.Nodes.size());
 			auto& Node = Document.Nodes.emplace_back();
-			Node.SourceNodeIndex = Index;
 			Node.ParentNodeIndex = Parent;
 			Node.SourceName = Source->mName.C_Str();
 			Node.LocalTransform = Options.SourceToEngine * ToMatrix(Source->mTransformation) * InverseBasis;

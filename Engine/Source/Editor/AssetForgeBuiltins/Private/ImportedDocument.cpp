@@ -4,21 +4,34 @@
 
 namespace Durin::AssetForge::Builtins
 {
+	auto Private::CollectMaterialSlots(std::span<const FMeshDescriptionSection> Sections) -> std::vector<uint32>
+	{
+		std::vector<uint32> Slots;
+		for (const auto& Section : Sections) Slots.push_back(Section.SourceMaterialIndex);
+		std::ranges::sort(Slots);
+		Slots.erase(std::ranges::unique(Slots).begin(), Slots.end());
+		return Slots;
+	}
+
 	namespace
 	{
-		auto MakeMeshDescription(const FImportedDocument& Document, std::vector<FMeshDescriptionSection> Sections)
+		auto MakeMeshDescription(const FImportedDocument& Document, std::vector<FMeshDescriptionSection> Sections,
+			std::span<const uint32> SlotMaterials = {})
 			-> std::expected<FMeshDescription, std::string>
 		{
 			FMeshDescription Geometry{.Sections = std::move(Sections)};
-			std::unordered_set<uint32> Used;
-			for (const auto& Mesh : Geometry.Sections) Used.insert(Mesh.SourceMaterialIndex);
 			std::unordered_map<std::string, uint32> Names;
-			for (const auto& Material : Document.Materials)
-				if (Used.erase(Material.SourceMaterialIndex))
-					Geometry.PolygonGroups.push_back({
-						Private::MakeUniqueName(Material.SourceName, Material.SourceMaterialIndex, Names),
-						Material.SourceMaterialIndex, Material.SourceName});
-			if (!Used.empty()) return std::unexpected("Mesh resource references a missing source material.");
+			for (const auto Slot : Private::CollectMaterialSlots(Geometry.Sections))
+			{
+				if (!SlotMaterials.empty() && Slot >= SlotMaterials.size())
+					return std::unexpected("Mesh section references a missing material slot.");
+				const auto Index = SlotMaterials.empty() ? Slot : SlotMaterials[Slot];
+				if (Index >= Document.Materials.size())
+					return std::unexpected("Mesh resource references a missing source material.");
+				const auto& Material = Document.Materials[Index];
+				Geometry.PolygonGroups.push_back({
+					Private::MakeUniqueName(Material.SourceName, Slot, Names), Slot, Material.SourceName});
+			}
 			return Geometry;
 		}
 
@@ -28,47 +41,47 @@ namespace Durin::AssetForge::Builtins
 			return LengthSquared > 0 && std::isfinite(LengthSquared)
 				? Value / std::sqrt(LengthSquared) : FVector3f(0);
 		}
+	}
 
-		auto TransformPrimitive(FMeshDescriptionSection& Mesh, const FMatrix4f& Transform,
-			std::string& Error) -> bool
+	auto Private::TransformPrimitive(FMeshDescriptionSection& Mesh, const FMatrix4f& Transform,
+		std::string& Error) -> bool
+	{
+		const glm::mat3 Linear(Transform);
+		const float Determinant = glm::determinant(Linear);
+		if (!std::isfinite(Determinant) || std::abs(Determinant) <= 1.0e-8f)
 		{
-			const glm::mat3 Linear(Transform);
-			const float Determinant = glm::determinant(Linear);
-			if (!std::isfinite(Determinant) || std::abs(Determinant) <= 1.0e-8f)
-			{
-				Error = "Cannot expand a mesh under a singular or nonfinite transform.";
-				return false;
-			}
-			const auto NormalMatrix = glm::transpose(glm::inverse(Linear));
-			for (auto& Position : Mesh.Positions)
-			{
-				Position = FVector3f(Transform * FVector4f(Position, 1));
-				if (!std::isfinite(Position.x) || !std::isfinite(Position.y) || !std::isfinite(Position.z))
-				{
-					Error = "Combined mesh expansion produced a nonfinite position.";
-					return false;
-				}
-			}
-			for (auto& Normal : Mesh.Normals) Normal = NormalizeSafe(NormalMatrix * Normal);
-			for (size_t Index = 0; Index < Mesh.Tangents.size(); ++Index)
-			{
-				auto& Tangent = Mesh.Tangents[Index];
-				auto Direction = Linear * FVector3f(Tangent);
-				if (Index < Mesh.Normals.size())
-					Direction -= Mesh.Normals[Index] * glm::dot(Mesh.Normals[Index], Direction);
-				Direction = NormalizeSafe(Direction);
-				Tangent = FVector4f(Direction, Tangent.w * (Determinant < 0 ? -1.0f : 1.0f));
-			}
-			if (Mesh.Indices.size() % 3 != 0)
-			{
-				Error = "Source primitive does not contain triangle indices.";
-				return false;
-			}
-			if (Determinant < 0)
-				for (size_t Index = 0; Index < Mesh.Indices.size(); Index += 3)
-					std::swap(Mesh.Indices[Index + 1], Mesh.Indices[Index + 2]);
-			return true;
+			Error = "Cannot expand a mesh under a singular or nonfinite transform.";
+			return false;
 		}
+		const auto NormalMatrix = glm::transpose(glm::inverse(Linear));
+		for (auto& Position : Mesh.Positions)
+		{
+			Position = FVector3f(Transform * FVector4f(Position, 1));
+			if (!std::isfinite(Position.x) || !std::isfinite(Position.y) || !std::isfinite(Position.z))
+			{
+				Error = "Combined mesh expansion produced a nonfinite position.";
+				return false;
+			}
+		}
+		for (auto& Normal : Mesh.Normals) Normal = NormalizeSafe(NormalMatrix * Normal);
+		for (size_t Index = 0; Index < Mesh.Tangents.size(); ++Index)
+		{
+			auto& Tangent = Mesh.Tangents[Index];
+			auto Direction = Linear * FVector3f(Tangent);
+			if (Index < Mesh.Normals.size())
+				Direction -= Mesh.Normals[Index] * glm::dot(Mesh.Normals[Index], Direction);
+			Direction = NormalizeSafe(Direction);
+			Tangent = FVector4f(Direction, Tangent.w * (Determinant < 0 ? -1.0f : 1.0f));
+		}
+		if (Mesh.Indices.size() % 3 != 0)
+		{
+			Error = "Source primitive does not contain triangle indices.";
+			return false;
+		}
+		if (Determinant < 0)
+			for (size_t Index = 0; Index < Mesh.Indices.size(); Index += 3)
+				std::swap(Mesh.Indices[Index + 1], Mesh.Indices[Index + 2]);
+		return true;
 	}
 
 	auto SelectImportedMeshResource(const FImportedDocument& Document, uint32 MeshIndex)
@@ -76,7 +89,8 @@ namespace Durin::AssetForge::Builtins
 	{
 		if (MeshIndex >= Document.Meshes.size())
 			return std::unexpected("Requested mesh resource is outside the source table.");
-		return MakeMeshDescription(Document, Document.Meshes[MeshIndex].Primitives);
+		const auto& Mesh = Document.Meshes[MeshIndex];
+		return MakeMeshDescription(Document, Mesh.Primitives, Mesh.SlotMaterials);
 	}
 
 	auto Private::CollectSceneNodes(const FImportedDocument& Document, std::span<const uint32> SceneIndices)
@@ -137,7 +151,9 @@ namespace Durin::AssetForge::Builtins
 				for (const auto& Primitive : Document.Meshes[MeshIndex].Primitives)
 				{
 					std::string Error;
-					if (!TransformPrimitive(Sections.emplace_back(Primitive), Node.GlobalTransform, Error))
+					auto& Section = Sections.emplace_back(Primitive);
+					Section.SourceMaterialIndex = Document.Meshes[MeshIndex].MaterialIndex(Primitive.SourceMaterialIndex, Node.SlotMaterials);
+					if (!Private::TransformPrimitive(Section, Node.GlobalTransform, Error))
 						return std::unexpected(std::move(Error));
 				}
 			}

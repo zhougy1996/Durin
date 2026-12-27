@@ -9,6 +9,9 @@ struct aiScene;
 
 namespace Durin::AssetForge::Builtins::Private
 {
+	// Component slot order for all nonempty material partitions.
+	auto CollectMaterialSlots(std::span<const FMeshDescriptionSection> Sections) -> std::vector<uint32>;
+
 	// Synchronous decoder calls borrow the current worker's flag, including nested imports.
 	inline thread_local const std::atomic<bool>* GSceneImportCancellation = nullptr;
 	inline auto IsSceneImportCancellationRequested() -> bool
@@ -81,6 +84,11 @@ namespace Durin::AssetForge::Builtins::Private
 
 	auto ImportGltfFormat(FImportedSceneContext& Context, FByteView RootBytes,
 		bool bGlb, FByteBuffer& OutAssimpProjection) -> bool;
+	auto ImportFbxFormat(FImportedSceneContext& Context, FByteView Bytes, bool bImportSurface) -> bool;
+	auto ImportSceneImage(FImportedSceneContext& Context, std::string TexturePath, FByteView Embedded,
+		std::string EncodingHint, std::unordered_map<std::string, uint32>& ImageIndices,
+		uint64& EmbeddedByteCount, uint32& OutImageIndex) -> bool;
+	auto TransformPrimitive(FMeshDescriptionSection& Mesh, const FMatrix4f& Transform, std::string& Error) -> bool;
 	auto ImportAssimpFormat(const aiScene& Scene, FImportedSceneContext& Context) -> bool;
 	auto ImportAssimpDocumentGeometry(const aiScene& Scene,
 		const FMeshImportOptions& Options, bool bGltf,

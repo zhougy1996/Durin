@@ -124,6 +124,7 @@ auto CreateCandidate(FSceneOutputData &Output, std::string &OutError) -> bool
 	{
 	case ESceneOutputKind::StaticMesh:
 		return ConstructSceneCandidate<DStaticMesh>(AssetPath, Output.Asset, OutError);
+	case ESceneOutputKind::MaterialParent:
 	case ESceneOutputKind::Material:
 		return ConstructSceneCandidate<DMaterial>(AssetPath, Output.Asset, OutError);
 	case ESceneOutputKind::MaterialInstance:
@@ -268,17 +269,7 @@ static auto ResolveOutputs(FAssetImportPlan& Data, FAssetImportReport& Result,
 	}
 	const auto Directory = InspectContentDirectory(DestinationDirectory.ToString());
 	if (!Directory) { Result.Message = FormatContentDirectoryValidation(Directory); return false; }
-	if (!ConfigureSceneMaterials(Data, Result, DestinationDirectory, MaterialOptions)) return false;
-	if (!bIncludeUnusedResources)
-	{
-		std::unordered_set<std::string> RequiredTextures;
-		for (const auto& Output : Data.Outputs)
-			for (const auto& Binding : Output.TextureBindings)
-				RequiredTextures.insert(Binding.TextureIdentity);
-		std::erase_if(Data.Outputs, [&](const auto& Output) {
-			return Output.Kind == ESceneOutputKind::Texture2D && !RequiredTextures.contains(Output.Summary.StableIdentity);
-		});
-	}
+	if (!ConfigureSceneMaterials(Data, Result, DestinationDirectory, MaterialOptions, bIncludeUnusedResources)) return false;
 	if (Data.Outputs.empty()) { Result.Message = "No asset outputs are selected."; return false; }
 	bool bValid = true;
 	for (auto& Output : Data.Outputs)
@@ -319,12 +310,12 @@ auto FSceneImportState::StartProduction(FAssetImportProgress& Progress) -> void
 		const auto& Summary = Output.Summary;
 		if (Output.Kind == ESceneOutputKind::Texture2D)
 			TextureRows.emplace(Summary.StableIdentity, Row);
-		if (IsSceneMaterial(Output.Kind))
-			MaterialRows.emplace(Data.Document->Materials[Output.SourceIndex].SourceMaterialIndex, Row);
+		else if (IsSceneMaterial(Output.Kind) && Output.Kind != ESceneOutputKind::MaterialParent)
+			MaterialRows.emplace(Output.SourceIndex, Row);
 	}
 
-	// Meshes depend only on their selected material slots. Materials depend
-	// only on retained texture bindings. Filtering is complete at this point.
+	// Meshes depend only on their selected material slots. Instances also depend on
+	// their generated parent. Filtering is complete at this point.
 	for (size_t Row = 0; Row < Nodes.size(); ++Row)
 	{
 		auto& Output = Data.Outputs[Row];
@@ -334,6 +325,7 @@ auto FSceneImportState::StartProduction(FAssetImportProgress& Progress) -> void
 			Binding.TextureOutput = TextureRows.at(Binding.TextureIdentity);
 			Node.Dependencies.push_back(Binding.TextureOutput);
 		}
+		if (Output.ParentOutput) Node.Dependencies.push_back(*Output.ParentOutput);
 		for (auto Index : Output.MaterialIndices) Node.Dependencies.push_back(MaterialRows.at(Index));
 		for (auto Dependency : Node.Dependencies) Nodes[Dependency].Consumers.push_back(Row);
 		Node.Pending = Node.Dependencies.size();
@@ -374,7 +366,11 @@ auto FSceneImportState::BuildProduct(size_t Row, const std::atomic<bool>& bCance
 	Product.MaterialSlots = ReconcileStaticMeshMaterialSlots({}, Geometry->PolygonGroups);
 	if (Input.ImportOptions.bCreateMaterials)
 		for (const auto& Slot : Product.MaterialSlots)
-			Product.MaterialOutputs.push_back(MaterialRows.at(Slot.SourceMaterialIndex));
+		{
+			const auto Index = Input.ImportOptions.MeshMode == EAssetImportMeshMode::Combined
+				? Slot.SourceMaterialIndex : Data.Document->Meshes[Output.SourceIndex].MaterialIndex(Slot.SourceMaterialIndex);
+			Product.MaterialOutputs.push_back(MaterialRows.at(Index));
+		}
 	if (auto Initialized = Product.Source.Initialize(std::move(*Geometry)); !Initialized)
 		return std::unexpected(FormatStaticMeshSourceError(Initialized.error()));
 	if (bCanceled) return std::unexpected("Scene mesh build cancelled.");
@@ -416,8 +412,7 @@ auto FSceneImportState::CheckBindings(size_t Row) -> bool
 		const auto& Summary = Dependency.Summary;
 		auto* Package = FindResidentPackage(Summary.AssetPath);
 		if (!IsValid(Asset) || !Package || Package->FindTopLevelAsset(Asset->GetFName()) != Asset) return false;
-		if (Summary.Disposition == EImportOutputDisposition::Preserve) return Asset->GetFName() == FName(Dependency.MappedName);
-		return Asset->GetFName() == FName(Summary.AssetPath.GetPackageName());
+		return Asset->GetFName() == FName(Summary.GetAssetName());
 	};
 	if (Output.Parent && (!IsValid(Output.Parent.Get()) || Output.Parent->GetPackage()->IsGraphPrivate()
 		|| Output.Parent->GetPackage()->FindTopLevelAsset(Output.Parent->GetFName()) != Output.Parent.Get()))
@@ -830,7 +825,7 @@ auto FSceneImportPreview::GetSourceMeshes() const -> std::vector<FAssetImportSou
 		{
 			const auto& Mesh = Impl->Data.Document->Meshes[Index];
 			Result.push_back({Index, Mesh.SourceName, static_cast<uint32>(Mesh.Primitives.size()),
-				std::ranges::contains(Impl->Data.SelectedMeshes, Index)});
+				std::ranges::binary_search(Impl->Data.SelectedMeshes, Index)});
 		}
 	return Result;
 }
@@ -846,9 +841,13 @@ auto FSceneImportPreview::GetMeshInstances() const
 	auto Nodes = Private::CollectSceneNodes(Document, Options.SelectedScenes);
 	if (!Nodes) return std::unexpected(std::move(Nodes.error()));
 	std::vector<const FSceneOutputData*> MeshOutputs(Document.Meshes.size());
+	std::vector<std::string_view> Materials(Document.Materials.size());
+	std::vector<std::vector<uint32>> Slots(Document.Meshes.size());
 	for (const auto& Output : Impl->Data.Outputs)
-		if (Output.Kind == ESceneOutputKind::StaticMesh)
-			MeshOutputs[Output.SourceIndex] = &Output;
+	{
+		if (Output.Kind == ESceneOutputKind::StaticMesh) MeshOutputs[Output.SourceIndex] = &Output;
+		else if (IsSceneMaterial(Output.Kind)) Materials[Output.SourceIndex] = Output.Summary.StableIdentity;
+	}
 
 	std::vector<FSceneMeshInstance> Instances;
 	for (const auto Index : *Nodes)
@@ -868,7 +867,18 @@ auto FSceneImportPreview::GetMeshInstances() const
 				for (int Row = 0; Row < 4; ++Row)
 					if (std::abs(Rebuilt[Column][Row] - Matrix[Column][Row]) > 1.e-5 * std::max(1.0, std::abs(Matrix[Column][Row])))
 						return std::unexpected(std::format("Node '{}' requires shear. Use Combined import.", Node.SourceName));
-			Instances.push_back({Output->Summary.StableIdentity, Transform});
+			auto& Instance = Instances.emplace_back(FSceneMeshInstance{Output->Summary.StableIdentity, Transform});
+			if (!Options.bCreateMaterials || Node.SlotMaterials.empty()) continue;
+			const auto& Resource = Document.Meshes[Mesh];
+			auto& SourceSlots = Slots[Mesh];
+			if (SourceSlots.empty()) SourceSlots = Private::CollectMaterialSlots(Resource.Primitives);
+			for (uint32 Slot = 0; Slot < SourceSlots.size(); ++Slot)
+			{
+				const auto SourceSlot = SourceSlots[Slot];
+				const auto Index = Resource.MaterialIndex(SourceSlot, Node.SlotMaterials);
+				if (Index != Resource.MaterialIndex(SourceSlot))
+					Instance.MaterialOverrides.push_back({Slot, std::string(Materials[Index])});
+			}
 		}
 	}
 	return Instances;
@@ -891,6 +901,7 @@ auto FSceneImportPreview::IsReady() const -> bool
 auto FSceneImportPreview::SetOptions(FAssetImportOptions Options) -> bool
 {
 	if (!IsReady()) return false;
+	if (Impl->Input.ImportOptions.bBistroSurface != Options.bBistroSurface) Impl->Input.Document.reset();
 	Impl->Input.ImportOptions = std::move(Options);
 	Progress = {EAssetImportPhase::Reading, "Resolving selected resources"};
 	return true;

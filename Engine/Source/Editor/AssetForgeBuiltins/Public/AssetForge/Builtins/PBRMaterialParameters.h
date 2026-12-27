@@ -27,8 +27,6 @@ namespace Durin::AssetForge::Builtins
 		ASSETFORGEBUILTINS_API auto AmbientOcclusionTextureName() -> const FName&;
 		ASSETFORGEBUILTINS_API auto EmissiveName() -> const FName&;
 		ASSETFORGEBUILTINS_API auto EmissiveTextureName() -> const FName&;
-		ASSETFORGEBUILTINS_API auto OpacityTextureName() -> const FName&;
 		ASSETFORGEBUILTINS_API auto OpacityMaskName() -> const FName&;
-		ASSETFORGEBUILTINS_API auto OpacityMaskTextureName() -> const FName&;
 	}
 }

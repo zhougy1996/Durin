@@ -135,7 +135,9 @@ namespace Durin::AssetForge::Builtins
 		{
 			const auto RootFilename = std::filesystem::absolute(SourceFile).lexically_normal().generic_string();
 			auto Decoded = std::make_shared<FImportedDocument>();
-			bDecoded = ImportDocumentFromFile(RootFilename, *Decoded, MakeMeshImportOptions(Settings, RootFilename));
+			auto DecodeOptions = MakeMeshImportOptions(Settings, RootFilename);
+			DecodeOptions.bBistroSurface = ImportOptions.bBistroSurface;
+			bDecoded = ImportDocumentFromFile(RootFilename, *Decoded, DecodeOptions);
 			Document = std::move(Decoded);
 		}
 		if (CheckCanceled()) return false;
@@ -201,14 +203,30 @@ namespace Durin::AssetForge::Builtins
 		uint64 CombinedBytes = 0;
 		const bool bCombined = Options.MeshMode == EAssetImportMeshMode::Combined;
 		std::unordered_set<uint32> CombinedMaterials;
-		if (SelectedMeshes.empty() || bCombined)
+		std::vector<bool> UsedMaterialIndices(Document->Materials.size(), Options.bIncludeUnusedResources);
+		if (SelectedMeshes.empty() || bCombined || Options.bCreateMaterials)
 		{
 			auto Nodes = Private::CollectSceneNodes(*Document, Scenes);
 			if (CheckCanceled()) return false;
 			if (!Nodes) { OutError = std::move(Nodes.error()); return false; }
 			std::vector<uint32> InstanceCounts(Document->Meshes.size());
 			for (const auto Index : *Nodes)
-				for (const auto Mesh : Document->Nodes[Index].MeshIndices) ++InstanceCounts[Mesh];
+			{
+				const auto& Node = Document->Nodes[Index];
+				for (const auto Mesh : Node.MeshIndices)
+				{
+					if (!SeenMeshes.empty() && !SeenMeshes.contains(Mesh)) continue;
+					++InstanceCounts[Mesh];
+					if (!bCombined && (!Options.bCreateMaterials || Node.SlotMaterials.empty())) continue;
+					const auto& Resource = Document->Meshes[Mesh];
+					for (const auto& Part : Resource.Primitives)
+					{
+						const auto Material = Resource.MaterialIndex(Part.SourceMaterialIndex, Node.SlotMaterials);
+						if (bCombined) CombinedMaterials.insert(Material);
+						else UsedMaterialIndices[Material] = true;
+					}
+				}
+			}
 			if (SelectedMeshes.empty())
 				for (uint32 Mesh = 0; Mesh < InstanceCounts.size(); ++Mesh)
 					if (InstanceCounts[Mesh]) SelectedMeshes.push_back(Mesh);
@@ -218,8 +236,6 @@ namespace Durin::AssetForge::Builtins
 				{
 					if (!InstanceCounts[Mesh]) continue;
 					CombinedBytes += MeshBytes(Document->Meshes[Mesh]) * InstanceCounts[Mesh];
-					for (const auto& Primitive : Document->Meshes[Mesh].Primitives)
-						CombinedMaterials.insert(Primitive.SourceMaterialIndex);
 				}
 				if (CombinedMaterials.empty()) { OutError = "Selected scenes contain no selected mesh instances."; return false; }
 			}
@@ -230,11 +246,7 @@ namespace Durin::AssetForge::Builtins
 		if (!Options.bCreateTextures)
 			for (const auto& Material : Document->Materials)
 				if (!Material.TextureBindings.empty()) Warnings.push_back("Texture outputs disabled; material factors use untextured fallbacks: " + Material.SourceName);
-		std::unordered_map<std::string, uint32> MeshNameCounts;
-		for (const auto& Mesh : Document->Meshes) ++MeshNameCounts[Mesh.SourceName];
 		std::unordered_set<std::string> MeshNames;
-		std::unordered_set<uint32> UsedMaterialIndices;
-		std::vector<uint32> MaterialIndices;
 		if (bCombined && Options.bIncludeUnusedResources)
 			Warnings.push_back("Combined geometry expands source scene instances; uninstanced mesh resources require split outputs.");
 		for (size_t Index = 0; Index < (bCombined ? size_t(1) : SelectedMeshes.size()); ++Index)
@@ -246,15 +258,12 @@ namespace Durin::AssetForge::Builtins
 			if (Options.bCreateMaterials)
 			{
 				if (!bCombined)
-					for (const auto& Primitive : Resource.Primitives) LocalMaterials.insert(Primitive.SourceMaterialIndex);
-				for (uint32 I = 0; I < Document->Materials.size(); ++I)
-					if (Used.contains(Document->Materials[I].SourceMaterialIndex) && UsedMaterialIndices.insert(I).second)
-						MaterialIndices.push_back(I);
+					for (const auto& Primitive : Resource.Primitives) LocalMaterials.insert(Resource.MaterialIndex(Primitive.SourceMaterialIndex));
+				for (auto Material : Used) UsedMaterialIndices[Material] = true;
 			}
 			if (!Options.bCreateMeshes) continue;
 			const auto Identity = bCombined ? std::string("scene:mesh:combined")
-				: "asset:mesh:" + StableSuffix(!Resource.SourceName.empty() && MeshNameCounts[Resource.SourceName] == 1
-					? "name:" + Resource.SourceName : std::format("index:{}", MeshIndex));
+				: std::format("asset:mesh:{}", MeshIndex);
 			FPackagePath MeshPath;
 			if (!MakeSceneOutputPath(DestinationDirectory, "Meshes", bCombined ? SceneName
 				: MakeUniqueName(Resource.SourceName, std::format("Mesh_{}", MeshIndex), MeshNames), MeshPath, Error)) return false;
@@ -268,9 +277,6 @@ namespace Durin::AssetForge::Builtins
 
 		if (!Options.bCreateMaterials)
 			Warnings.push_back("Material outputs disabled; mesh material slots use the unassigned default fallback.");
-		else if (Options.bIncludeUnusedResources)
-			for (uint32 I = 0; I < Document->Materials.size(); ++I)
-				if (!UsedMaterialIndices.contains(I)) MaterialIndices.push_back(I);
 
 		std::unordered_map<std::string, uint32> MaterialNameCounts;
 		for (const FImportedMaterial& Material : Document->Materials)
@@ -278,14 +284,20 @@ namespace Durin::AssetForge::Builtins
 		std::unordered_set<std::string> MaterialNames;
 		std::unordered_set<std::string> TextureNames;
 		std::unordered_map<std::string, std::string> TextureByKey;
-		for (const uint32 MaterialIndex : MaterialIndices)
+		const auto MakeTextureKey = [](const FImportedImage& Image, ETextureUsage Usage,
+			ESceneTextureDerivation Derivation, float Scale) {
+			return std::format("{}:{}:{}:{}", Image.StableIdentity, static_cast<uint32>(Usage),
+				static_cast<uint32>(Derivation), std::bit_cast<uint32>(Scale));
+		};
+		for (uint32 MaterialIndex = 0; Options.bCreateMaterials && MaterialIndex < Document->Materials.size(); ++MaterialIndex)
 		{
+			if (!UsedMaterialIndices[MaterialIndex]) continue;
 			if (CheckCanceled()) return false;
 			const auto& Material = Document->Materials[MaterialIndex];
 			const std::string MaterialKey = !Material.SourceName.empty()
 				&& MaterialNameCounts[StringUtils::FoldAscii(Material.SourceName)] == 1
 				? std::string("name:") + StringUtils::FoldAscii(Material.SourceName)
-				: std::format("index:{}", Material.SourceMaterialIndex);
+				: std::format("index:{}", MaterialIndex);
 			const std::string MaterialIdentity =
 				std::string("scene:material:") + StableSuffix(MaterialKey);
 			FPackagePath MaterialPath;
@@ -301,14 +313,14 @@ namespace Durin::AssetForge::Builtins
 			auto AddTexture = [&](const FImportedTextureBinding& Binding,
 				EMaterialProperty Property,
 				ESceneTextureDerivation Derivation = ESceneTextureDerivation::None,
-				float DerivationScale = 1.0f,
-				const FVector3f& DerivationColorScale = FVector3f(1.0f)) -> bool {
+				float DerivationScale = 1.0f) -> bool {
 				if (Binding.ImageIndex >= Document->Images.size()) return false;
 				const auto Entry = std::ranges::find(Private::SurfaceProperties, Property,
 					&Private::FSurfaceProperty::Property);
 				require(Entry != Private::SurfaceProperties.end());
 				const auto Usage = Entry->Usage;
-				const std::string Role = Binding.Semantic == EImportedTextureSemantic::MetallicRoughness
+				const std::string Role = Binding.Semantic == EImportedTextureSemantic::OcclusionRoughnessMetallic
+					? "OcclusionRoughnessMetallic" : Binding.Semantic == EImportedTextureSemantic::MetallicRoughness
 					? "MetallicRoughness" : Entry->Name;
 				const FImportedImage& Image = Document->Images[Binding.ImageIndex];
 				if (Image.Encoding == EImportedImageEncoding::DDS && Derivation != ESceneTextureDerivation::None)
@@ -337,13 +349,7 @@ namespace Durin::AssetForge::Builtins
 				}
 				const auto X = TextureAddress(Sampler.WrapU);
 				const auto Y = TextureAddress(Sampler.WrapV);
-				std::string TextureKey = std::format("{}:{}:{}:{}:{}:{}:{}",
-					Image.StableIdentity, static_cast<uint32>(Usage), static_cast<uint32>(Derivation),
-					std::bit_cast<uint32>(DerivationScale),
-					std::bit_cast<uint32>(DerivationColorScale.x),
-					std::bit_cast<uint32>(DerivationColorScale.y),
-					std::bit_cast<uint32>(DerivationColorScale.z));
-				// Keep the existing identity for default imports.
+				auto TextureKey = MakeTextureKey(Image, Usage, Derivation, DerivationScale);
 				if (Filter != ETextureFilter::Trilinear || X != ETextureAddress::Wrap || Y != ETextureAddress::Wrap)
 					TextureKey += std::format(":{}:{}:{}", static_cast<uint8>(Filter), static_cast<uint8>(X), static_cast<uint8>(Y));
 				auto Texture = TextureByKey.find(TextureKey);
@@ -363,8 +369,7 @@ namespace Durin::AssetForge::Builtins
 						.TextureUsage = Usage,
 						.Filter = Filter, .AddressX = X, .AddressY = Y,
 						.TextureDerivation = Derivation,
-						.TextureDerivationScale = DerivationScale,
-						.TextureDerivationColorScale = DerivationColorScale});
+						.TextureDerivationScale = DerivationScale});
 					Texture = TextureByKey.emplace(TextureKey, TextureIdentity).first;
 				}
 				MaterialOutput.TextureBindings.push_back({
@@ -375,7 +380,8 @@ namespace Durin::AssetForge::Builtins
 						.UVScale = {Binding.Scale.x, Binding.Scale.y},
 						.UVOffset = {Binding.Offset.x, Binding.Offset.y},
 						.UVRotation = {Binding.RotationRadians},
-						.OutputIndex = Derivation == ESceneTextureDerivation::Alpha ? uint8{2} : Entry->Channel}});
+						.OutputIndex = Binding.Semantic == EImportedTextureSemantic::Metallic ||
+							Binding.Semantic == EImportedTextureSemantic::Roughness ? Private::RedChannel : Entry->Channel}});
 				return true;
 			};
 			if (Options.bCreateTextures)
@@ -386,12 +392,15 @@ namespace Durin::AssetForge::Builtins
 					{
 					case EImportedTextureSemantic::BaseColor:
 						if (!AddTexture(Binding, P::MP_BaseColor)) return false;
-						if (Material.AlphaMode == EImportedAlphaMode::Mask
-							|| Material.AlphaMode == EImportedAlphaMode::Blend)
-							if (!AddTexture(Binding,
-								Material.AlphaMode == EImportedAlphaMode::Mask ? P::MP_OpacityMask : P::MP_Opacity,
-								ESceneTextureDerivation::Alpha)) return false;
 						break;
+					case EImportedTextureSemantic::Metallic:
+					case EImportedTextureSemantic::Roughness:
+						if (!AddTexture(Binding, Binding.Semantic == EImportedTextureSemantic::Metallic
+							? P::MP_Metallic : P::MP_Roughness)) return false;
+						break;
+					case EImportedTextureSemantic::OcclusionRoughnessMetallic:
+						if (!AddTexture(Binding, P::MP_AmbientOcclusion)) return false;
+						[[fallthrough]];
 					case EImportedTextureSemantic::MetallicRoughness:
 						if (!AddTexture(Binding, P::MP_Metallic)
 							|| !AddTexture(Binding, P::MP_Roughness)) return false;
@@ -408,9 +417,7 @@ namespace Durin::AssetForge::Builtins
 							Binding.Strength)) return false;
 						break;
 					case EImportedTextureSemantic::Emissive:
-						if (!AddTexture(Binding, P::MP_EmissiveColor,
-							ESceneTextureDerivation::ScaledColor, 1.0f,
-							Material.EmissiveFactor)) return false;
+						if (!AddTexture(Binding, P::MP_EmissiveColor)) return false;
 						break;
 					}
 				}
@@ -424,9 +431,7 @@ namespace Durin::AssetForge::Builtins
 				if (std::ranges::any_of(OutPlan.Outputs, [&](const auto& Output) {
 					return Output.Kind == ESceneOutputKind::Texture2D && Output.SourceIndex == Index; })) continue;
 				const auto& Image = Document->Images[Index];
-				const auto Key = std::format("{}:{}:{}:{}:{}:{}:{}", Image.StableIdentity,
-					static_cast<uint32>(ETextureUsage::Color), static_cast<uint32>(ESceneTextureDerivation::None),
-					std::bit_cast<uint32>(1.0f), std::bit_cast<uint32>(1.0f), std::bit_cast<uint32>(1.0f), std::bit_cast<uint32>(1.0f));
+				const auto Key = MakeTextureKey(Image, ETextureUsage::Color, ESceneTextureDerivation::None, 1.f);
 				const auto Identity = "scene:texture:" + StableSuffix(Key);
 				FPackagePath Path;
 				if (!MakeSceneOutputPath(DestinationDirectory, "Textures", MakeUniqueName(Image.SuggestedName,
@@ -474,7 +479,6 @@ namespace Durin::AssetForge::Builtins
 			FByteView EncodedBytes,
 			ESceneTextureDerivation Derivation,
 			float Scale,
-			const FVector3f& ColorScale,
 			FByteBuffer& OutBytes,
 			std::string& OutError) -> bool
 		{
@@ -494,17 +498,7 @@ namespace Durin::AssetForge::Builtins
 				uint8 Red = std::to_integer<uint8>(Image.Pixels[Offset + 0]);
 				uint8 Green = std::to_integer<uint8>(Image.Pixels[Offset + 1]);
 				uint8 Blue = std::to_integer<uint8>(Image.Pixels[Offset + 2]);
-				if (Derivation == ESceneTextureDerivation::Red
-					|| Derivation == ESceneTextureDerivation::Green
-					|| Derivation == ESceneTextureDerivation::Blue
-					|| Derivation == ESceneTextureDerivation::Alpha)
-				{
-					const size_t Channel = Derivation == ESceneTextureDerivation::Red ? 0
-						: Derivation == ESceneTextureDerivation::Green ? 1
-						: Derivation == ESceneTextureDerivation::Blue ? 2 : 3;
-					Red = Green = Blue = std::to_integer<uint8>(Image.Pixels[Offset + Channel]);
-				}
-				else if (Derivation == ESceneTextureDerivation::ScaledOcclusion)
+				if (Derivation == ESceneTextureDerivation::ScaledOcclusion)
 				{
 					Red = Green = Blue = static_cast<uint8>(std::lround(std::clamp(
 						1.0f + Scale * (static_cast<float>(Red) / 255.0f - 1.0f), 0.0f, 1.0f) * 255.0f));
@@ -523,21 +517,6 @@ namespace Durin::AssetForge::Builtins
 					Red = static_cast<uint8>(std::lround((X * 0.5f + 0.5f) * 255.0f));
 					Green = static_cast<uint8>(std::lround((Y * 0.5f + 0.5f) * 255.0f));
 					Blue = 255;
-				}
-				else if (Derivation == ESceneTextureDerivation::ScaledColor)
-				{
-					auto ScaleSrgb = [](uint8 Value, float Factor) -> uint8 {
-						const float Srgb = static_cast<float>(Value) / 255.0f;
-						const float Linear = Srgb <= 0.04045f ? Srgb / 12.92f
-							: std::pow((Srgb + 0.055f) / 1.055f, 2.4f);
-						const float Scaled = std::clamp(Linear * Factor, 0.0f, 1.0f);
-						const float Encoded = Scaled <= 0.0031308f ? Scaled * 12.92f
-							: 1.055f * std::pow(Scaled, 1.0f / 2.4f) - 0.055f;
-						return static_cast<uint8>(std::lround(Encoded * 255.0f));
-					};
-					Red = ScaleSrgb(Red, ColorScale.x);
-					Green = ScaleSrgb(Green, ColorScale.y);
-					Blue = ScaleSrgb(Blue, ColorScale.z);
 				}
 				Pixels[Offset + 0] = static_cast<std::byte>(Blue);
 				Pixels[Offset + 1] = static_cast<std::byte>(Green);
@@ -601,7 +580,7 @@ namespace Durin::AssetForge::Builtins
 			FByteBuffer Generated;
 			std::string Error;
 			if (!BuildDerivedTextureBytes(Captured.GetBytes(), Descriptor.TextureDerivation,
-				Descriptor.TextureDerivationScale, Descriptor.TextureDerivationColorScale,
+				Descriptor.TextureDerivationScale,
 				Generated, Error)) return Failed(std::move(Error));
 			Captured.Bytes = std::make_shared<const FByteBuffer>(std::move(Generated));
 		}

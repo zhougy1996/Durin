@@ -17,6 +17,9 @@ retains the slow samples. [P2 Editor Preview Scheduling](../Plans/EditorPreviewS
 is complete. [P3 New Package Publication](../Plans/NewPackagePublication.md) is complete.
 Fresh registration recorded zero global reference scans. [P4 Dependency-Driven Asset Production](../Plans/DependencyDrivenAssetProduction.md)
 is complete. Partial results retain published assets. Each import starts a new request.
+[P5 Scene Geometry Identity](../Plans/SceneGeometryIdentity.md) and
+[P6 Surface Translation and Material Reuse](../Plans/SurfaceTranslationAndMaterialReuse.md)
+are complete. P7 is the next qualification gate.
 The [import](../Editor/Architecture/Assets/AssetImportFramework.md),
 [editor save](../Editor/Architecture/Assets/AssetTools.md#saving-and-feedback)
 and [package persistence](../Runtime/ObjectSystem/PackagePersistence.md)
@@ -92,12 +95,12 @@ and translation can proceed independently after their stated prerequisites.
   and game-thread budgets. Exit when an unrelated branch can complete during
   a stalled compile, failed dependencies block their consumers, and partial
   results expose published objects even after failure or cancellation.
-- [ ] P5: **Scene Geometry Identity**. Requires P0. Preserve geometry, sections,
+- [x] P5: **Scene Geometry Identity**. Requires P0. Preserve geometry, sections,
   instances, transforms and authored material slots through translation. Exit
   when a shared multi-material mesh round-trips as one resource with multiple
   sections, while distinct geometries under one node remain distinct. Preserve
   explicit combined import and world-space pivot compensation.
-- [ ] P6: **Surface Translation and Material Reuse**. Requires P0 and a stable
+- [x] P6: **Surface Translation and Material Reuse**. Requires P0 and a stable
   source binding identity from P5. Exit when FBX and glTF fixtures retain
   supported surface inputs through preview, build and source-free reload,
   diagnose losses by input and reuse compatible material parents. Keep texture
@@ -149,7 +152,7 @@ Avoid compatibility switches that reproduce old scheduling for tests.
 | `BatchCancellationFinishesSubmittedPackageAndSkipsRemainingPackages` | Remove the exact one-saved-package assertion. Control admission in the fixture, cancel with multiple writes in flight and reconcile each outcome with files, registry and dirty state. |
 | `SequentialPackageSavesPublishEarlierPackagesBeforeLaterFailure`, `BatchSaveFreezesInputOrderAcrossSaveCallbacks` | Preserve frozen membership, stable result ordering and truthful commits. Drop execution-order and saved-prefix assumptions. Exercise a failure between two independent successes and a blocked dependent. |
 | `EditorSaveGeneratesMissingAndDirtyPackageThumbnails`, `MaterialSavePublishesStudioLightingWithoutAdvancingTheEditorFrame` | Retired in P2. Pool tests cover rendering and cache invalidation. Save tests check stalled renderers and preservation of custom images. |
-| `InstanceParentsAcceptPartialAndEmptyParameterMatches` | Preserve explicit parent selection. Report unmapped inputs. An empty match cannot count as successful automatic material translation. |
+| `InstanceParentsReportPartialMappingsAndRejectEmptyMatches` | Keep explicit parent selection. Report missing active inputs and reject empty mappings before publication. |
 
 The relevant suites are [scene import](../../Engine/Tests/Native/EngineTests/Private/Texture/SceneImportTests.cpp),
 [package assets](../../Engine/Tests/Native/AssetTests/Private/PackageTests.cpp)
@@ -184,9 +187,15 @@ record reproducible summaries in child plans. Follow the repository
 
 ## Conditional work
 
-- Evaluate a dedicated FBX translator only if source-level fixtures demonstrate
-  lost identity or bindings in Assimp. Compare the same fixtures before adopting
-  another parser. Never merge meshes solely by node or display name.
+- P5 selected ufbx after Assimp exposed three meshes for the two source
+  geometries in `SharedGeometry.fbx`. Keep mesh identity independent of
+  display names, material partitions and node membership.
+- P6 keeps mesh defaults shared. Split placement applies per-node differences
+  to components. Combined import resolves the same slot table during expansion.
+- P6 samples base alpha directly, including supported DDS sources. Independent
+  metallic and roughness textures use red. Scaled normal and occlusion maps
+  still require derived pixels and remain unsupported for DDS.
+  Named UV sets with inconsistent channel indices currently warn and use UV0.
 - Move encoding off-thread only if capture and encoding measurements justify
   a detached representation. Prove byte equivalence and bounded memory first.
 - Keep general reimport, incremental import and source relocation separate from P4.

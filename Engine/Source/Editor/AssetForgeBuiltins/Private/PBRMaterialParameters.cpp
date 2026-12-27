@@ -34,9 +34,7 @@ namespace Durin::AssetForge::Builtins
 		DURIN_DEFINE_MATERIAL_PARAMETER_NAME(AmbientOcclusionTextureName, "AmbientOcclusionTexture")
 		DURIN_DEFINE_MATERIAL_PARAMETER_NAME(EmissiveName, "Emissive")
 		DURIN_DEFINE_MATERIAL_PARAMETER_NAME(EmissiveTextureName, "EmissiveTexture")
-		DURIN_DEFINE_MATERIAL_PARAMETER_NAME(OpacityTextureName, "OpacityTexture")
 		DURIN_DEFINE_MATERIAL_PARAMETER_NAME(OpacityMaskName, "OpacityMask")
-		DURIN_DEFINE_MATERIAL_PARAMETER_NAME(OpacityMaskTextureName, "OpacityMaskTexture")
 #undef DURIN_DEFINE_MATERIAL_PARAMETER_NAME
 
 		auto GetPBRParameterId(FName Name) -> FGuid
@@ -56,6 +54,8 @@ namespace Durin::AssetForge::Builtins
 				{"NormalUVOffset", {0xd8f1ff6d,0x0da845d3,0xb263bf33,0x6b268992}},
 				{"NormalUVRotation", {0xef2664e3,0xf45b4f20,0xaad6baa4,0x6486f63f}},
 				{"Metallic", {0x86355aae,0x5820462d,0xbc3690b8,0x402a06d4}},
+				{"MetallicRedTexture", {0x1dbba726,0xa86f411b,0x9134dec8,0x423f249e}},
+				{"RoughnessRedTexture", {0x88e63ee3,0x22e14d41,0xaaed9c43,0xab901bef}},
 				{"MetallicTexture", {0xef53c105,0x25e141e2,0x97cc521f,0xffaa7c62}},
 				{"MetallicUVChannel", {0x4555094e,0x5e2146f8,0x8fa5461c,0x2855e779}},
 				{"MetallicUVScale", {0xd24b6330,0xa6b94232,0xb929e02e,0xee5eb8cb}},
@@ -80,17 +80,7 @@ namespace Durin::AssetForge::Builtins
 				{"EmissiveUVOffset", {0x165e8be8,0x46a44106,0xb22d3a0f,0x25bd23cb}},
 				{"EmissiveUVRotation", {0x76c5afe3,0xd08148cb,0x86c9125d,0x8accbce1}},
 				{"Opacity", {0x76c3ab5f,0x5de94104,0xaa6d0fb6,0xb44ab8a1}},
-				{"OpacityTexture", {0xd6e3072e,0xc97146de,0xb699855e,0x6f96c767}},
-				{"OpacityUVChannel", {0x9390003c,0x799e47e6,0x8aa7085f,0x02682928}},
-				{"OpacityUVScale", {0x15e6d53d,0x890241ca,0x915eb4d1,0x32b0caa0}},
-				{"OpacityUVOffset", {0xad888dbb,0x10934047,0x82901991,0x3f0ea763}},
-				{"OpacityUVRotation", {0x5751ef57,0xf71d45e4,0x906ce613,0x9d22b2c4}},
 				{"OpacityMask", {0x6cd33852,0x373a4803,0xb2847fd3,0x319add4d}},
-				{"OpacityMaskTexture", {0xc4b39494,0xac194da8,0xb9b9beef,0x69c94797}},
-				{"OpacityMaskUVChannel", {0xfe9b13ed,0x48be4534,0xae1d9f02,0x4e56aed0}},
-				{"OpacityMaskUVScale", {0x89485eda,0xbf1d448a,0x8142d9b3,0xcc7705d1}},
-				{"OpacityMaskUVOffset", {0xefb2320e,0x8b514460,0xb3e92d3a,0x973d358a}},
-				{"OpacityMaskUVRotation", {0x4a40ca6b,0xa7fe48ae,0xb2af647a,0x7027f949}},
 			};
 			const auto It = Ids.find(Name);
 			return It == Ids.end() ? FGuid{} : It->second;

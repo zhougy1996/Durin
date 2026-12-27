@@ -751,7 +751,6 @@ namespace Durin::AssetForge::Builtins::Private
 					std::format("material:{}", Index), "glTF material must be an object.");
 			}
 			FImportedMaterial Material;
-			Material.SourceMaterialIndex = static_cast<uint32>(Index);
 			Material.SourceName = MaterialNode.GetView("name").GetString();
 			const FJsonNodeView Pbr = MaterialNode.GetView("pbrMetallicRoughness");
 			if (Pbr.IsValid() && !Pbr.IsObject())
@@ -848,7 +847,6 @@ namespace Durin::AssetForge::Builtins::Private
 		{
 			if (CheckSceneDecodeCancellation(Context, "mesh-resources")) return false;
 			auto& Resource = Document.Meshes[MeshIndex];
-			Resource.SourceMeshIndex = MeshIndex;
 			Resource.SourceName = Meshes.GetView(MeshIndex).GetView("name").GetString();
 			const auto Primitives = Meshes.GetView(MeshIndex).GetView("primitives");
 			if (!Primitives.IsArray() || Primitives.Num() == 0 || Primitives.Num() > MaxImportedPrimitivesPerMesh)
@@ -873,7 +871,7 @@ namespace Durin::AssetForge::Builtins::Private
 					if (MaterialCount >= MaxImportedSourceMaterials)
 						return FailImport(Context, ESceneImportDiagnosticCategory::ResourceLimitExceeded,
 							"materials", "The implicit glTF default material exceeds the material limit.");
-					Document.Materials.push_back({.SourceMaterialIndex = MaterialCount, .SourceName = "Default"});
+					Document.Materials.push_back({.SourceName = "Default"});
 				}
 				if (ProjectionIndex >= MaxImportedSourceMeshes)
 					return FailImport(Context, ESceneImportDiagnosticCategory::ResourceLimitExceeded,
@@ -902,7 +900,6 @@ namespace Durin::AssetForge::Builtins::Private
 			if (CheckSceneDecodeCancellation(Context, "transform-nodes")) return false;
 			const auto SourceNode = Nodes.GetView(Index);
 			auto& Node = Document.Nodes[Index];
-			Node.SourceNodeIndex = Index;
 			Node.SourceName = SourceNode.GetView("name").GetString();
 			FMatrix4f Local(1.0f);
 			const auto Matrix = SourceNode.GetView("matrix");

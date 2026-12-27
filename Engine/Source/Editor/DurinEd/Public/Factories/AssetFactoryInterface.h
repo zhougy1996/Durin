@@ -12,6 +12,7 @@ namespace Durin
 	class AActor;
 	class DEditorActorSubsystem;
 	class DLevel;
+	class DMaterialInterface;
 	class DObject;
 
 	// The caller resolves the placement transform from its viewport or other input.
@@ -21,6 +22,12 @@ namespace Durin
 		TWeakObjectPtr<DLevel> PreferredLevel;
 		FActorEditContext EditContext;
 		FTransform FinalizedTransform{};
+		struct FMaterialOverride
+		{
+			uint32 Slot;
+			TWeakObjectPtr<DMaterialInterface> Material;
+		};
+		std::vector<FMaterialOverride> MaterialOverrides;
 	};
 
 	// Module-owned factories register with RegisterModularFeature for their lifetime.

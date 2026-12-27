@@ -6,6 +6,7 @@
 #include "AssetForge/Builtins/AssetImport.h"
 #include "AssetForge/Builtins/ImportedSurfaceRecipe.h"
 #include "AssetForge/Builtins/ImportedScene.h"
+#include "AssetForge/Builtins/PBRSurfaceMaterial.h"
 #include "ImportedSceneInternal.h"
 #include "AssetForge/Builtins/Texture2DImport.h"
 #include "Texture/Texture2DBuild.h"
@@ -14,15 +15,15 @@ namespace Durin::AssetForge::Builtins
 {
 	enum class ESceneOutputKind : uint8
 	{
-		StaticMesh, Material, MaterialInstance, Texture2D
+		StaticMesh, Material, MaterialInstance, MaterialParent, Texture2D
 	};
 	inline auto IsSceneMaterial(ESceneOutputKind Kind) -> bool
 	{
-		return Kind == ESceneOutputKind::Material || Kind == ESceneOutputKind::MaterialInstance;
+		return Kind == ESceneOutputKind::Material || Kind == ESceneOutputKind::MaterialInstance || Kind == ESceneOutputKind::MaterialParent;
 	}
 	enum class ESceneTextureDerivation : uint8
 	{
-		None, Red, Green, Blue, Alpha, ScaledNormal, ScaledColor, ScaledOcclusion
+		None, ScaledNormal, ScaledOcclusion
 	};
 	struct FSceneMaterialTextureBinding
 	{
@@ -57,11 +58,11 @@ namespace Durin::AssetForge::Builtins
 		ETextureAddress AddressY = ETextureAddress::Wrap;
 		ESceneTextureDerivation TextureDerivation = ESceneTextureDerivation::None;
 		float TextureDerivationScale = 1.0f;
-		FVector3f TextureDerivationColorScale{1.0f};
 		std::vector<uint32> MaterialIndices;
 		std::vector<FSceneMaterialTextureBinding> TextureBindings;
 		TStrongObjectPtr<DMaterial> Parent;
-		std::string MappedName;
+		std::optional<size_t> ParentOutput;
+		std::optional<EPBRMapLayout> ParentLayout;
 		TStrongObjectPtr<DObject> Asset;
 		// Preview copies only the plan. The worker allocates the relevant product during execution.
 		std::shared_ptr<FSceneMeshBuildProduct> Mesh;
@@ -115,7 +116,7 @@ namespace Durin::AssetForge::Builtins
 	}
 
 	auto ConfigureSceneMaterials(FAssetImportPlan& Plan, FAssetImportReport& Report,
-		const FPackagePath& Destination, const FSceneMaterialImportOptions& Options) -> bool;
+		const FPackagePath& Destination, const FSceneMaterialImportOptions& Options, bool bIncludeUnusedResources) -> bool;
 	auto MakeSceneMaterialPreview(const FAssetImportPlan& Plan,
 		std::span<const FImportDiagnostic> PlanningDiagnostics,
 		const FSceneMaterialImportOptions& Options) -> std::vector<FSceneMaterialPreview>;

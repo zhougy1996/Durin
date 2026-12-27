@@ -54,7 +54,7 @@ namespace Durin::AssetForge::Builtins
 				const auto Rotation = Sample.UVRotation != Defaults.UVRotation ? Builder.UVRotation(Entry, PositionX(), Y, Sample.UVRotation.X) : Link{};
 				if (Channel.IsConnected() || Scale.IsConnected() || Offset.IsConnected() || Rotation.IsConnected())
 					UV = Builder.TransformUV(PositionX() - 2240, Y * 3, Channel, Scale, Offset, Rotation);
-				Output = {Builder.Texture(Entry, PositionX(), Y, Sample.Texture, Sample.Usage, UV)};
+				Output = {Builder.Texture(Entry, PositionX(), Y, Sample.Texture, Sample.Usage, UV, Sample.OutputIndex)};
 				Fetches.emplace_back(&Sample, Output);
 			}
 			Output.OutputIndex = Sample.OutputIndex;

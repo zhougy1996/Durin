@@ -57,6 +57,12 @@ namespace Durin
 		std::string AssetClassName;
 		EImportOutputDisposition Disposition = EImportOutputDisposition::Create;
 		EImportOutputState State = EImportOutputState::Unexecuted;
+		// Preserved assets may have an object name different from the package leaf.
+		std::string MappedName;
+		auto GetAssetName() const -> std::string_view
+		{
+			return MappedName.empty() ? AssetPath.GetPackageName() : std::string_view(MappedName);
+		}
 		auto operator==(const FImportOutputSummary&) const -> bool = default;
 	};
 }

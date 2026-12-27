@@ -20,8 +20,10 @@ namespace Durin
 			return nullptr;
 		}
 
+		using FPlacementAssets = std::unordered_map<FTopLevelAssetPath, TStrongObjectPtr<DObject>>;
+
 		auto PlaceOne(const DPlacementSubsystem& Placement, DEditorEngine& Host, FAssetPlacementInfo Info,
-			std::optional<FScopedTransaction>& Transaction, std::string* OutError) -> std::vector<TWeakObjectPtr<AActor>>
+			FPlacementAssets& Assets, std::optional<FScopedTransaction>& Transaction, std::string* OutError) -> std::vector<TWeakObjectPtr<AActor>>
 		{
 			auto Reject = [&](const char* Message) -> std::vector<TWeakObjectPtr<AActor>> {
 				if (OutError) *OutError = Message;
@@ -48,7 +50,8 @@ namespace Durin
 			}
 
 			std::optional<UnifiedError::FError> Error;
-			TStrongObjectPtr<DObject> Asset(LoadObject<DObject>(Data.AssetPath, OutError ? &Error : nullptr));
+			auto& Asset = Assets[Data.AssetPath];
+			if (!Asset) Asset.Reset(LoadObject<DObject>(Data.AssetPath, OutError ? &Error : nullptr));
 			if (!Asset)
 			{
 				if (OutError && Error) *OutError = Error->ToString();
@@ -101,11 +104,12 @@ namespace Durin
 			return {};
 		}
 		std::vector<TWeakObjectPtr<AActor>> Placed;
+		FPlacementAssets Assets;
 		std::optional<FScopedTransaction> Transaction;
 		for (const auto& Info : Infos)
 		{
 			std::string Error;
-			Placed.append_range(PlaceOne(*this, *Host, Info, Transaction, OutError ? &Error : nullptr));
+			Placed.append_range(PlaceOne(*this, *Host, Info, Assets, Transaction, OutError ? &Error : nullptr));
 			if (OutError && !Error.empty())
 			{
 				if (!OutError->empty()) OutError->append("\n");

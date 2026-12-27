@@ -1,9 +1,6 @@
 #include "ImportedSceneInternal.h"
 #include "MeshDescription/MeshDescription.h"
 
-#include "TextureDDSImport.h"
-#include "Misc/StringHelper.h"
-
 #include <assimp/material.h>
 #include <assimp/scene.h>
 
@@ -25,96 +22,17 @@ namespace Durin::AssetForge::Builtins::Private
 		uint64& EmbeddedByteCount,
 		uint32& OutImageIndex) -> bool
 	{
-		if (CheckSceneDecodeCancellation(Context, TexturePath)) return false;
-		std::ranges::replace(TexturePath, '\\', '/');
-		if (const auto Existing = ImageIndices.find(TexturePath); Existing != ImageIndices.end())
+		FByteView Bytes;
+		std::string Hint;
+		if (const auto* Image = Scene.GetEmbeddedTexture(TexturePath.c_str()))
 		{
-			OutImageIndex = Existing->second;
-			return true;
-		}
-		if (Context.Document.Images.size() >= MaxImportedImages)
-		{
-			return FailImport(Context, ESceneImportDiagnosticCategory::ResourceLimitExceeded,
-				"images", "Imported image count exceeds the limit.");
-		}
-
-		FImportedImage Imported;
-		FByteView EncodedBytes;
-		FByteBuffer OwnedBytes;
-		std::string EncodingHint;
-		if (const aiTexture* Embedded = Scene.GetEmbeddedTexture(TexturePath.c_str()))
-		{
-			if (Embedded->mHeight != 0)
-			{
+			if (Image->mHeight != 0)
 				return FailImport(Context, ESceneImportDiagnosticCategory::UnsupportedEncoding,
-					TexturePath, "Uncompressed Assimp embedded textures are not accepted as encoded image sources.");
-			}
-			if (Embedded->mWidth > MaxImportedImageEncodedBytes)
-			{
-				return FailImport(Context, ESceneImportDiagnosticCategory::ResourceLimitExceeded,
-					TexturePath, "Embedded image exceeds the per-image byte limit.");
-			}
-			OwnedBytes.assign(
-				reinterpret_cast<const std::byte*>(Embedded->pcData),
-				reinterpret_cast<const std::byte*>(Embedded->pcData) + Embedded->mWidth);
-			EncodedBytes = OwnedBytes;
-			EmbeddedByteCount += OwnedBytes.size();
-			if (EmbeddedByteCount > MaxImportedEmbeddedImageBytes)
-			{
-				return FailImport(Context, ESceneImportDiagnosticCategory::ResourceLimitExceeded,
-					TexturePath, "Embedded image bytes exceed the aggregate limit.");
-			}
-			EncodingHint = Embedded->achFormatHint;
-			if (!EncodingHint.empty() && EncodingHint.front() != '.')
-				EncodingHint.insert(EncodingHint.begin(), '.');
-			Imported.StableIdentity = std::format("assimp-embedded:{}", TexturePath);
-			Imported.SuggestedName = std::format("Embedded_{}", Context.Document.Images.size());
+					TexturePath, "Uncompressed embedded textures are unsupported.");
+			Bytes = {reinterpret_cast<const std::byte*>(Image->pcData), Image->mWidth};
+			Hint = "." + std::string(Image->achFormatHint);
 		}
-		else
-		{
-			std::filesystem::path DependencyPath;
-			std::string NormalizedUri;
-			if (!ResolveDependencyPath(Context.RootPath, TexturePath, DependencyPath, NormalizedUri))
-			{
-				return FailImport(Context, ESceneImportDiagnosticCategory::UnsafeDependencyPath,
-					TexturePath, std::format("Material texture path '{}' escapes the source directory.", TexturePath));
-			}
-			std::string Error;
-			if (!ReadFileBytes(DependencyPath, MaxImportedImageEncodedBytes, OwnedBytes, Error))
-			{
-				return FailImport(Context, ESceneImportDiagnosticCategory::MissingDependency,
-					NormalizedUri, Error);
-			}
-			uint32 DependencyIndex = 0;
-			if (!AppendDependency(Context, EImportedDependencyRole::Image,
-				std::format("image:{}", NormalizedUri),
-				MakeDependencySourcePath(Context.Options.RootSourcePath, NormalizedUri), OwnedBytes, &DependencyIndex)) return false;
-			Imported.StableIdentity = std::format("external:{}", NormalizedUri);
-			Imported.SuggestedName = DependencyPath.stem().string();
-			Imported.ExternalDependencyIndex = DependencyIndex;
-			EncodingHint = NormalizedUri;
-			EncodedBytes = OwnedBytes;
-		}
-		if (StringUtils::FoldAscii(EncodingHint) == ".dds" || IsDDSFile(EncodingHint))
-			Imported.Encoding = EImportedImageEncoding::DDS;
-		else if (!EncodingFromMimeOrPath({}, EncodingHint, Imported.Encoding))
-		{
-			return FailImport(Context, ESceneImportDiagnosticCategory::UnsupportedEncoding,
-				TexturePath, "Material image encoding is unsupported.");
-		}
-		std::string ImageError;
-		if (!ValidateImageBytes(Imported.Encoding, EncodedBytes, Imported.PixelCount, ImageError))
-		{
-			return FailImport(Context, ESceneImportDiagnosticCategory::InvalidValue,
-				TexturePath, ImageError);
-		}
-		Imported.EncodedByteCount = EncodedBytes.size();
-		if (!Imported.ExternalDependencyIndex.has_value())
-			Imported.EmbeddedEncodedBytes = std::move(OwnedBytes);
-		OutImageIndex = static_cast<uint32>(Context.Document.Images.size());
-		ImageIndices.emplace(TexturePath, OutImageIndex);
-		Context.Document.Images.push_back(std::move(Imported));
-		return true;
+		return ImportSceneImage(Context, std::move(TexturePath), Bytes, std::move(Hint), ImageIndices, EmbeddedByteCount, OutImageIndex);
 	}
 
 	auto AddAssimpShadingDiagnostic(
@@ -199,7 +117,6 @@ namespace Durin::AssetForge::Builtins::Private
 					std::format("material:{}", MaterialIndex), "Assimp returned a null material.");
 			}
 			FImportedMaterial Material;
-			Material.SourceMaterialIndex = MaterialIndex;
 			aiString Name;
 			SourceMaterial->Get(AI_MATKEY_NAME, Name);
 			Material.SourceName = Name.C_Str();
