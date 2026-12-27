@@ -496,7 +496,18 @@ indexes and destroys the old object while reserving its slot, serial and
 storage. Children keep their Outer address across successful reconstruction.
 Incremental GC retains its [bounded retry policy](#pending-destruction).
 
-Gather walks the Outer chain iteratively to put parents before their independently selected children. BeginDestroy follows this order. Physical deletion reverses the order so children leave the index before their Outer. If a forcibly garbage Outer has a reachable child, GC chooses an available name in the transient package and calls `LowLevelRename` while the old Outer is still indexed. The child retains its key and the move leaves package dirty state intact. This preserves the rule that hierarchy is not ownership.
+Gather walks the Outer chain iteratively to put parents before their
+independently selected children. BeginDestroy follows this order. Physical
+deletion reverses it so children leave the index before their Outer.
+
+A forcibly garbage Outer can still have reachable children. Each purge step
+moves the last remaining child in the Outer index or releases the empty
+Outer's slot. The collector chooses an available name in the transient
+package and calls `LowLevelRename` while the old Outer is still indexed.
+The child retains its key and the move leaves package dirty state intact.
+The next step reads current membership from the index. No child snapshot
+or iterator survives a rename callback or a slice boundary, so a child
+reparented elsewhere between steps stays with its new Outer.
 
 ## Pointer And Handle Semantics
 
@@ -682,9 +693,14 @@ flag on every candidate. Allocations made during gather receive the current
 mark, including reuse of a slot below the high-water mark. They remain
 eligible for the next cycle. Gather also suspends while ordering deep Outer
 chains. All candidates are retired before the pending-destruction broadcast.
-All BeginDestroy callbacks precede readiness polling. Unready objects rotate
-to the back of the queue. Finished objects retain their storage until the last
-FinishDestroy completes. No callback runs twice except readiness polling.
+All pending-destruction notifications complete before GC routes BeginDestroy.
+Objects that already began destruction during shutdown skip that callback.
+Readiness polling starts only after the entire batch has begun destruction.
+Unready objects rotate to the back of the queue. A limited slice retries
+only entries that were waiting when it started, at most once each. Synchronous
+purge yields between retry passes until all objects are ready. The collector
+retains every allocation until the last FinishDestroy completes and detaches
+all slots before running the first destructor.
 
 `IsIncrementalUnhashPending()` covers gather through BeginDestroy.
 After marking closes, `UnhashUnreachableObjects(false)` completes those phases
@@ -695,9 +711,10 @@ the gate. The time-limited variant returns true while unhash work remains.
 native destruction and storage release.
 Engine advances at most one scheduled GC step per frame across hosts, including
 when automatic triggers are disabled. `IncrementalPurgeGarbage(true, TimeLimit)`
-shares a 0.002 second default budget across the phases. A positive gather limit
-can further cap discovery and retirement. A zero purge budget still permits
-progress. Individual callbacks and the pending-destruction broadcast can
+shares a 0.002 second default budget across the phases. Discovery and
+retirement share the smaller of the slice budget and any positive gather
+limit. Later phases use the remaining slice time. A zero purge budget still
+permits progress. Individual callbacks and the pending-destruction broadcast can
 exceed a slice budget.
 
 During gather, `CandidateObjectCount` and `RetainedGarbageCount` accumulate
@@ -753,12 +770,18 @@ window before returning to the host. Smaller windows, terminal exit and
 hosts without workers use the serial path. The budget can be exceeded by a
 single window or its join.
 
-The game thread consumes masks and marks each visited slot. It follows the
-validated Outer slot links and reverses each chain in the output array,
-yielding between swaps. The same array drives notification, BeginDestroy,
-the first readiness pass, detachment and destruction. Only unready objects
-enter the retry queue. Temporary scan storage is fixed at 128 words with
-their counters. There is no per-candidate hash set or separate chain stack.
+The game thread sums retained counts at the join. Only the 128 candidate
+masks (1 KiB) persist across slices. The slot cursor selects the current
+mask and stays on it until the last candidate's Outer chain is ordered.
+The first visit sets the slot's unreachable flag. A shared ancestor can
+therefore enter the output only once, even across scan windows.
+
+Ordering follows validated Outer links and reverses each chain in place.
+The collector checks the budget between batches of up to 64 ordering steps.
+Long reversals swap up to 64 pairs at a time and resume from both ends of
+the unfinished range. No separate chain stack is needed. The same array
+drives notification, BeginDestroy, the first readiness pass, detachment and
+destruction. Only unready objects enter the retry queue.
 
 As in UE 5.8's `FObjectPurge::DestroyObjects`, the game thread releases every
 index in the batch before invoking the first destructor. Each deletion step

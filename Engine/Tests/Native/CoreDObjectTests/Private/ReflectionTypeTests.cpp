@@ -4545,6 +4545,97 @@ namespace
 		EXPECT_EQ(GDObjectArray.Resolve(FreshKey), nullptr);
 	}
 
+	TEST(FCoreDObjectReflectionTests, IncrementalDetachHonorsChildReparentingBetweenSlices)
+	{
+		using namespace Durin;
+		CollectGarbage(EObjectFlags::Standalone);
+		FScopedGCOptions Scope({.bAllowIncrementalGather = true});
+		TStrongObjectPtr<DObject> Destination(NewObject<DObject>());
+		auto* Outer = NewObject<DObject>();
+		const FObjectKey OuterKey(Outer);
+		std::array<DObject*, 8> Children;
+		for (auto& Child : Children)
+		{
+			Child = NewObject<DObject>(Outer);
+			AddToRoot(Child);
+		}
+		const FObjectKey DeadChild(NewObject<DObject>(Outer));
+		MarkAsGarbage(Outer);
+		CollectGarbage(EObjectFlags::Standalone, false);
+		UnhashUnreachableObjects(false);
+		while (IsIncrementalPurgePending() && std::ranges::all_of(Children,
+			[Outer](DObject* Child) { return Child->GetOuter() == Outer; }))
+			IncrementalPurgeGarbage(true, 0.0);
+
+		EXPECT_EQ(GDObjectArray.Resolve(DeadChild), nullptr);
+		ASSERT_EQ(GDObjectArray.Resolve(OuterKey), Outer);
+		const auto Remaining = GDObjectArray.GetObjectsWithOuter(Outer, EObjectQueryScope::IncludeUnpublished);
+		ASSERT_FALSE(Remaining.empty());
+		auto* Moved = Remaining.front();
+		ASSERT_TRUE(Moved->Rename(Moved->GetFName(), Destination.Get()));
+		IncrementalPurgeGarbage(false);
+		EXPECT_EQ(GDObjectArray.Resolve(OuterKey), nullptr);
+		for (auto* Child : Children)
+		{
+			EXPECT_EQ(Child->GetOuter(), Child == Moved ? Destination.Get() : GetTransientPackage());
+			RemoveFromRoot(Child);
+		}
+		CollectGarbage(EObjectFlags::Standalone);
+	}
+
+	TEST(FCoreDObjectReflectionTests, IncrementalUnhashRespectsEarlyBeginDestroyAndStopsBeforeFinish)
+	{
+		using namespace Durin;
+		CollectGarbage(EObjectFlags::Standalone);
+		FScopedGCOptions Scope({.bAllowIncrementalGather = true});
+		DLifecycleTestObject::ResetLifecycleCounts();
+		auto* Early = NewObject<DLifecycleTestObject>();
+		// Editor shutdown can start destruction before the collector takes ownership.
+		Early->SetInternalFlags(EObjectInternalFlags::BeginDestroyed);
+		Early->BeginDestroy();
+		auto* Ordinary = NewObject<DLifecycleTestObject>();
+		CollectGarbage(EObjectFlags::Standalone, false);
+		while (UnhashUnreachableObjects(true, 0.0))
+			EXPECT_EQ(DLifecycleTestObject::FinishDestroyCount, 0u);
+
+		EXPECT_TRUE(Ordinary->HasAnyInternalFlags(EObjectInternalFlags::BeginDestroyed));
+		EXPECT_EQ(DLifecycleTestObject::BeginDestroyCount, 2u);
+		EXPECT_EQ(DLifecycleTestObject::FinishDestroyCount, 0u);
+		EXPECT_TRUE(IsIncrementalPurgePending());
+		IncrementalPurgeGarbage(false);
+		EXPECT_EQ(DLifecycleTestObject::FinishDestroyCount, 2u);
+		EXPECT_EQ(DLifecycleTestObject::DestructorCount, 2u);
+	}
+
+	TEST(FCoreDObjectReflectionTests, IncrementalGatherOrdersChildFirstSlotsWithSharedAncestors)
+	{
+		using namespace Durin;
+		CollectGarbage(EObjectFlags::Standalone);
+		FScopedGCOptions Scope({.bAllowIncrementalGather = true});
+		constexpr size_t BranchLength = 257;
+		std::vector<DLifecycleTestObject*> Objects;
+		for (size_t I = 0; I < 2 * BranchLength + 1; ++I) Objects.push_back(NewObject<DLifecycleTestObject>());
+		// Place two long branches before their common parent in slot order.
+		std::ranges::sort(Objects, {}, [](DObject* Object) { return FObjectKey(Object); });
+		using EPhase = DLifecycleTestObject::EPhase;
+		for (size_t I = 0; I + 1 < Objects.size(); ++I)
+		{
+			auto* Parent = I + 1 == BranchLength ? Objects.back() : Objects[I + 1];
+			Objects[I]->SetOuterPrivate(Parent);
+			Objects[I]->OnPhase = [Parent](EPhase Phase) {
+				if (Phase == EPhase::Begin)
+					EXPECT_TRUE(Parent->HasAnyInternalFlags(EObjectInternalFlags::BeginDestroyed));
+				if (Phase == EPhase::Finish)
+					EXPECT_FALSE(Parent->HasAnyInternalFlags(EObjectInternalFlags::FinishDestroyed));
+			};
+		}
+		const FObjectKey Root(Objects.back());
+		CollectGarbage(EObjectFlags::Standalone, false);
+		while (IsIncrementalPurgePending()) IncrementalPurgeGarbage(true, 0.0);
+		EXPECT_EQ(GetLastGarbageCollectionStats().CandidateObjectCount, Objects.size());
+		EXPECT_EQ(GDObjectArray.Resolve(Root), nullptr);
+	}
+
 	TEST(FCoreDObjectReflectionTests, IncrementalUnhashPreservesOuterOrderAndFinishesBatchBeforeDeleting)
 	{
 		using namespace Durin;
@@ -4958,9 +5049,11 @@ namespace
 		ASSERT_EQ(GDObjectArray.Resolve(Key), Object);
 		EXPECT_EQ(Moved.Get(), Object);
 		EXPECT_EQ(Private::GetStrongObjectReferenceCount(Key), 1u);
+		EXPECT_EQ(GetLastGarbageCollectionStats().RetainedGarbageCount, 1u);
 		EXPECT_FALSE(Object->HasAnyInternalFlags(EObjectInternalFlags::BeginDestroyed));
 		Moved.Reset();
 		CollectGarbage(EObjectFlags::Standalone);
+		EXPECT_EQ(GetLastGarbageCollectionStats().RetainedGarbageCount, 0u);
 		EXPECT_EQ(GDObjectArray.Resolve(Key), nullptr);
 		TStrongObjectPtr<DObject> Next(NewObject<DObject>());
 		const FObjectKey NextKey(Next.Get());

@@ -25,7 +25,8 @@ namespace Durin
 	class FDObjectArray
 	{
 	public:
-		auto DetachForPurge(DObject* Object) -> void;
+		// One purge step moves a surviving child or releases the slot. True means detached.
+		auto TryDetachForPurge(DObject* Object) -> bool;
 		static auto DestroyDetachedObject(DObject* Object) -> void;
 		// Non-null raw inputs require readable storage. Capture a key before collection.
 		COREDOBJECT_API auto Contains(const DObject* Object) const -> bool;
@@ -104,13 +105,14 @@ namespace Durin
 			DObject* Object;
 		};
 		std::vector<FReconstruction> Reconstructing;
+		auto FindSlot(const DObject* Object) const -> const FDObjectItem*;
+		auto FindSlot(const DObject* Object) -> FDObjectItem*;
 		auto GetSlotChecked(const DObject* Object) -> FDObjectItem&;
 		auto Add(DObject* Object, std::optional<uint32> ExistingSlot) -> void;
 		auto DetachFromSlot(DObject* Object) -> uint32;
 		auto DetachForOverwrite(DObject* Object) -> uint32;
-		auto ReleaseSlot(uint32 Index) -> size_t;
-		auto RemoveFromBucket(std::vector<DObject*>& Bucket, DObject* Object,
-			uint32 FDObjectItem::* Index, FDObjectItem& Slot) -> void;
+		auto ReleaseSlot(uint32 Index) -> uint32;
+		auto RemoveFromBucket(std::vector<DObject*>& Bucket, FDObjectItem& Slot, uint32 FDObjectItem::* Index) -> void;
 		FChunkedFixedDObjectArray Slots;
 		// Until gather materializes Unreachable on each slot, the closed mark defines it.
 		bool bGatheringUnreachable = false;
@@ -149,7 +151,7 @@ namespace Durin
 		auto ExtractNameEntry(DObject* Object) -> FNameIndex::node_type;
 		auto UpdateObjectIdentity(DObject* Object, DObject* NewOuter, FName NewName) -> void;
 		auto AddToOuterIndex(DObject* Object, FDObjectItem& Slot) -> void;
-		auto RemoveFromOuterIndex(DObject* Object, FDObjectItem& Slot) -> void;
+		auto RemoveFromOuterIndex(FDObjectItem& Slot) -> void;
 
 		friend class DObject;
 		friend class DPackage;

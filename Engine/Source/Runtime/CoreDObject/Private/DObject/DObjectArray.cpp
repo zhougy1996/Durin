@@ -32,15 +32,28 @@ namespace Durin
 		return Object && !Object->IsPendingKill() ? Object : nullptr;
 	}
 
+	auto FDObjectArray::FindSlot(const DObject* Object) const -> const FDObjectItem*
+	{
+		if (!Object || Object->InternalIndex >= Slots.Num()) return nullptr;
+		const auto& Slot = Slots[Object->InternalIndex];
+		return Slot.Object == Object ? &Slot : nullptr;
+	}
+
+	auto FDObjectArray::FindSlot(const DObject* Object) -> FDObjectItem*
+	{
+		return const_cast<FDObjectItem*>(std::as_const(*this).FindSlot(Object));
+	}
+
 	auto FDObjectArray::Contains(const DObject* Object) const -> bool
 	{
-		return Object && Object->InternalIndex < Slots.Num() && Slots[Object->InternalIndex].Object == Object;
+		return FindSlot(Object) != nullptr;
 	}
 
 	auto FDObjectArray::GetSlotChecked(const DObject* Object) -> FDObjectItem&
 	{
-		require(Contains(Object));
-		return Slots[Object->InternalIndex];
+		auto* Slot = FindSlot(Object);
+		require(Slot);
+		return *Slot;
 	}
 
 	auto FDObjectArray::GetStrongReferenceCount(const DObject* Object) -> uint32
@@ -86,11 +99,10 @@ namespace Durin
 
 	auto FDObjectArray::TryMarkReachable(DObject* Object) -> std::optional<FMarkHandle>
 	{
-		if (!Contains(Object)) return std::nullopt;
-		auto& Slot = Slots[Object->InternalIndex];
-		if (!Slot.SetFlags(EObjectInternalFlags::Reachable, AlternateReachable.load(std::memory_order_relaxed)))
+		auto* Slot = FindSlot(Object);
+		if (!Slot || !Slot->SetFlags(EObjectInternalFlags::Reachable, AlternateReachable.load(std::memory_order_relaxed)))
 			return std::nullopt;
-		return FMarkHandle{Object->InternalIndex, Slot.BindingVersion};
+		return FMarkHandle{Object->InternalIndex, Slot->BindingVersion};
 	}
 
 	auto DObject::GetInternalFlags() const -> EObjectInternalFlags
@@ -146,10 +158,10 @@ namespace Durin
 	auto FDObjectArray::MakeKey(const DObject* Object) const -> FObjectKey
 	{
 		FObjectKey Key;
-		if (Contains(Object))
+		if (const auto* Slot = FindSlot(Object))
 		{
 			Key.ObjectIndex = Object->InternalIndex;
-			Key.ObjectSerialNumber = Slots[Key.ObjectIndex].ObjectSerialNumber;
+			Key.ObjectSerialNumber = Slot->ObjectSerialNumber;
 		}
 		return Key;
 	}
@@ -211,15 +223,17 @@ namespace Durin
 	{
 		FDObjectItem& Slot = GetSlotChecked(ObjToRemove);
 		require(Slot.GetRefCount() == 0);
+		const auto Flags = Slot.GetFlags();
+		check(EnumHasAllFlags(Flags, EObjectInternalFlags::BeginDestroyed | EObjectInternalFlags::FinishDestroyed));
 		ExtractNameEntry(ObjToRemove);
-		RemoveFromOuterIndex(ObjToRemove, Slot);
+		RemoveFromOuterIndex(Slot);
 		auto ClassIt = ClassToObjects.find(ObjToRemove->GetClass());
 		check(ClassIt != ClassToObjects.end());
-		RemoveFromBucket(ClassIt->second, ObjToRemove, &FDObjectItem::ClassIndex, Slot);
+		RemoveFromBucket(ClassIt->second, Slot, &FDObjectItem::ClassIndex);
 		if (ClassIt->second.empty()) ClassToObjects.erase(ClassIt);
-		RemoveFromBucket(Objects, ObjToRemove, &FDObjectItem::DenseIndex, Slot);
+		RemoveFromBucket(Objects, Slot, &FDObjectItem::DenseIndex);
 
-		if (ObjToRemove->HasAnyInternalFlags(EObjectInternalFlags::Garbage))
+		if (EnumHasAnyFlags(Flags, EObjectInternalFlags::Garbage))
 		{
 			check(GarbageObjectCount > 0);
 			--GarbageObjectCount;
@@ -242,7 +256,7 @@ namespace Durin
 		return Index;
 	}
 
-	auto FDObjectArray::ReleaseSlot(uint32 SlotIndex) -> size_t
+	auto FDObjectArray::ReleaseSlot(uint32 SlotIndex) -> uint32
 	{
 		auto& Slot = Slots[SlotIndex];
 		check(!Slot.Object);
@@ -252,10 +266,22 @@ namespace Durin
 		return std::exchange(Slot.OriginalAllocationAlignment, 0);
 	}
 
-	auto FDObjectArray::DetachForPurge(DObject* Object) -> void
+	auto FDObjectArray::TryDetachForPurge(DObject* Object) -> bool
 	{
-		check(!OuterToObjects.contains(Object));
-		Object->OuterIndexOrAlignment = static_cast<uint32>(ReleaseSlot(DetachFromSlot(Object)));
+		// Dead children have already detached. A forcibly garbage Outer can still
+		// have live children. Pop from the tail through normal rename so no sibling
+		// needs reindexing and no bucket reference survives package callbacks.
+		if (const auto It = OuterToObjects.find(Object); It != OuterToObjects.end())
+		{
+			auto* Child = It->second.back();
+			auto* Destination = GetTransientPackage();
+			const FName Name = IsObjectNameAvailable(Destination, Child->GetFName(), Child)
+				? Child->GetFName() : MakeUniqueObjectName(Destination, Child->GetClass());
+			require(Child->LowLevelRename(Name, Destination));
+			return false;
+		}
+		Object->OuterIndexOrAlignment = ReleaseSlot(DetachFromSlot(Object));
+		return true;
 	}
 
 	auto FDObjectArray::DestroyDetachedObject(DObject* Object) -> void
@@ -402,7 +428,7 @@ namespace Durin
 		if (Object->OuterPrivate != NewOuter)
 		{
 			auto& Slot = GetSlotChecked(Object);
-			RemoveFromOuterIndex(Object, Slot);
+			RemoveFromOuterIndex(Slot);
 			Object->OuterPrivate = NewOuter;
 			if (NewOuter && IsIncrementalReachabilityAnalysisPending()) NewOuter->MarkAsReachable();
 			AddToOuterIndex(Object, Slot);
@@ -424,25 +450,25 @@ namespace Durin
 		ObjectsWithOuter.push_back(Object);
 	}
 
-	auto FDObjectArray::RemoveFromOuterIndex(DObject* Object, FDObjectItem& Slot) -> void
+	auto FDObjectArray::RemoveFromOuterIndex(FDObjectItem& Slot) -> void
 	{
-		auto It = OuterToObjects.find(Object->GetOuter());
+		auto It = OuterToObjects.find(Slot.Object->GetOuter());
 		check(It != OuterToObjects.end());
-		RemoveFromBucket(It->second, Object, &FDObjectItem::OuterIndex, Slot);
+		RemoveFromBucket(It->second, Slot, &FDObjectItem::OuterIndex);
 		if (It->second.empty()) OuterToObjects.erase(It);
 	}
 
-	auto FDObjectArray::RemoveFromBucket(std::vector<DObject*>& Bucket, DObject* Object,
-		uint32 FDObjectItem::* Index, FDObjectItem& Slot) -> void
+	auto FDObjectArray::RemoveFromBucket(std::vector<DObject*>& Bucket, FDObjectItem& Slot, uint32 FDObjectItem::* Index) -> void
 	{
-		const uint32 Position = Slot.*Index;
-		check(Position < Bucket.size() && Bucket[Position] == Object);
-		auto* Moved = Bucket.back();
-		Bucket[Position] = Moved;
-		Bucket.pop_back();
-		Slot.*Index = std::numeric_limits<uint32>::max();
-		if (Moved != Object)
+		const uint32 Position = std::exchange(Slot.*Index, std::numeric_limits<uint32>::max());
+		check(Position < Bucket.size() && Bucket[Position] == Slot.Object);
+		if (Position != Bucket.size() - 1)
+		{
+			auto* Moved = Bucket.back();
+			Bucket[Position] = Moved;
 			GetSlotChecked(Moved).*Index = Position;
+		}
+		Bucket.pop_back();
 	}
 
 	auto FDObjectArray::NotifyObjectMarkedGarbage() -> void
