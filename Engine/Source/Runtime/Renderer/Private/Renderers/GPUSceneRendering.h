@@ -4,10 +4,7 @@
 #include "RendererAPI.h"
 #include "GPUScene.h"
 #include "Rendering/MeshBatch.h"
-#include "Rendering/PrimitiveCustomData.h"
-#include "PrimitiveSceneShaderData.h"
-#include "InstanceUniformShaderParameters.h"
-#include "RDG/RDG.h"
+#include "RDG/RDGParameters.h"
 
 namespace Durin
 {

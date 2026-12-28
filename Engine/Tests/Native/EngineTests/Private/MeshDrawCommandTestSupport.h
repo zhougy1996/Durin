@@ -3,7 +3,7 @@
 #include "CoreMinimal.h"
 #include "Renderers/MeshPassProcessor.h"
 #include "Rendering/MeshBatch.h"
-#include "Renderers/InstanceCulling.h"
+#include "Renderers/GPUSceneRendering.h"
 
 namespace Durin::RendererPrivate
 {

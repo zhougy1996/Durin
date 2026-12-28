@@ -16,6 +16,7 @@
 #include "Renderers/EditorAssistanceRendering.h"
 #include "Renderers/ForwardLighting.h"
 #include "Renderers/GBufferRendering.h"
+#include "Renderers/InstanceCulling.h"
 #include "Renderers/GPUSceneRendering.h"
 #include "Renderers/PostProcessRendering.h"
 #include "Renderers/PostProcessPasses.h"

@@ -1,4 +1,5 @@
 #include "Renderers/InstanceCullingLoadBalancer.h"
+#include "RDG/RDG.h"
 #include "RHIBufferUploadData.h"
 #include "RenderingThreadTest.h"
 #include "MeshDrawCommandTestSupport.h"
@@ -10,7 +11,6 @@
 #include "PSOPrecacheMaterial.h"
 #include "Renderers/MeshPassProcessor.h"
 #include "Renderers/ViewRenderTelemetry.h"
-#include "Renderers/GBufferRendering.h"
 #include "Renderers/MeshRendererShared.h"
 #include "Materials/MaterialRenderProxy.h"
 #include "Rendering/StaticMeshBatchBinding.h"

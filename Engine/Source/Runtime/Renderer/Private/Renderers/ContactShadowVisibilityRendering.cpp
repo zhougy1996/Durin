@@ -7,7 +7,7 @@
 #include "RDG/RDGShaderParameters.h"
 #include "RDG/RDGShaderParameterStruct.h"
 #include "RDG/RDGParameterStruct.h"
-#include "Renderers/GBufferRendering.h"
+#include "GBufferGraphOutput.h"
 #include "Renderers/SceneRenderPlan.h"
 #include "Renderers/SceneRendererProfiling.h"
 #include "Renderers/RendererRDGAllocator.h"

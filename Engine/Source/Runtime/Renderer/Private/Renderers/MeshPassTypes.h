@@ -9,6 +9,13 @@ namespace Durin
 
 namespace Durin::RendererPrivate
 {
+	// Contiguous range in the final visible command list.
+	struct FMeshDrawCommandRun
+	{
+		uint32 FirstCommand = 0;
+		uint32 NumCommands = 0;
+	};
+
 	enum class EMeshPipelinePass : uint8
 	{
 		Forward,

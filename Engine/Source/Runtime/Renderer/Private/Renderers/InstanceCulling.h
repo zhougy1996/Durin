@@ -1,11 +1,19 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "Renderers/InstanceCullingContext.h"
-#include "Renderers/ViewPreparationMath.h"
+#include "RendererAPI.h"
+#include "Renderers/MeshPassTypes.h"
+#include "Tasks/Task.h"
 
 namespace Durin
 {
+	class FRDGBuilder;
+	class FSceneUniformBuffer;
+	class FInstanceCullingContext;
+	struct FInstanceCullingDrawParams;
+	struct FInstanceCullingMergedContext;
+	struct FInstanceCullingTelemetry;
+
 	// One lazy kernel pair shared by the graph's views and cascades.
 	class FInstanceCullingResources
 	{

@@ -1,4 +1,8 @@
 #include "Renderers/GBufferRendering.h"
+#include "Renderers/InstanceCullingContext.h"
+#include "Renderers/MeshDrawCommandStats.h"
+#include "Renderers/MeshDrawCommandSubmission.h"
+#include "Renderers/SceneRenderGraphTypes.h"
 #include "Renderers/ViewInfo.h"
 #include "GBufferContract.h"
 #include "Renderers/SceneViewPreparation.h"

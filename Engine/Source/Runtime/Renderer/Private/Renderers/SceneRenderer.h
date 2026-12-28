@@ -4,7 +4,6 @@
 #include "Renderers/ForwardLighting.h"
 #include "Renderers/GBufferRendering.h"
 #include "Renderers/GPUSceneRendering.h"
-#include "Renderers/InstanceCulling.h"
 #include "Renderers/SceneTextures.h"
 #include "Renderers/SceneRenderGraphTypes.h"
 
@@ -12,10 +11,10 @@
 #include "Renderers/SceneVisibility.h"
 #include "IRendererModule.h"
 #include "RDG/RDGDefinitions.h"
-#include "GPUScene.h"
 
 namespace Durin
 {
+	class FInstanceCullingManager;
 	class FScene;
 	struct FRendererResources;
 

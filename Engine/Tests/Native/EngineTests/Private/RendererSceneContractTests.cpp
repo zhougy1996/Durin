@@ -51,6 +51,7 @@
 #include "Renderers/DirectionalShadowRendering.h"
 #include "Renderers/EditorAssistanceRendering.h"
 #include "Renderers/GBufferRendering.h"
+#include "Renderers/InstanceCulling.h"
 #include "GBufferContract.h"
 #include "Renderers/PostProcessRendering.h"
 #include "Renderers/SceneColorRendering.h"

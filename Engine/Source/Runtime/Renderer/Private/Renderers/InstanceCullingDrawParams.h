@@ -1,12 +1,13 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "GPUScene.h"
 #include "RendererAPI.h"
 #include "RDG/RDGParameters.h"
 
 namespace Durin
 {
+	struct FGPUSceneResourceParameters;
+
 	struct FInstanceCullingDrawParams
 	{
 		TRDGUniformBufferRef<FGPUSceneResourceParameters> Scene;

@@ -4,7 +4,6 @@
 #include "Materials/MaterialShaderMap.h"
 #include "RDG/RDGParameters.h"
 #include "Renderers/MaterialShaderInputs.h"
-#include "Renderers/InstanceCullingDrawParams.h"
 
 #include "Materials/MaterialRenderProxy.h"
 #include "DefaultTextures.h"

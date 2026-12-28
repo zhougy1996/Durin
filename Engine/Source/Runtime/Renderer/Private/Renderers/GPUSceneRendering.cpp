@@ -1,7 +1,7 @@
 #include "SceneInfo.h"
 #include "Scene.h"
 #include "Renderers/GPUSceneRendering.h"
-#include "Renderers/InstanceCullingDrawParams.h"
+#include "RDG/RDG.h"
 #include "GPUScene.h"
 #include "PrimitiveSceneShaderData.h"
 #include "DynamicRHI.h"

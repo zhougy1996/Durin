@@ -52,7 +52,7 @@
 #include "Renderers/MeshPassProcessor.h"
 #include "Rendering/StaticMeshBatchBinding.h"
 #include "Renderers/AmbientOcclusionRendering.h"
-#include "Renderers/GBufferRendering.h"
+#include "GBufferGraphOutput.h"
 #include "Renderers/MeshDrawCommandPassSet.h"
 #include "Renderers/SceneRenderTelemetry.h"
 #include "Resources/DeferredLightingResources.h"

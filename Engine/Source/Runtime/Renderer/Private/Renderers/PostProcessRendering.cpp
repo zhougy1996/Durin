@@ -1,6 +1,6 @@
 #include "Renderers/PostProcessRendering.h"
 #include "SceneViewExtension.h"
-#include "Renderers/GBufferRendering.h"
+#include "GBufferGraphOutput.h"
 #include "RDG/RDG.h"
 #include "Renderers/PostProcessPasses.h"
 #include "Renderers/PostProcessMaterial.h"

@@ -10,7 +10,7 @@
 #include "Renderers/BasePassRendering.h"
 #include "Renderers/DeferredDirectionalLightingRendering.h"
 #include "Renderers/DeferredLighting.h"
-#include "Renderers/GBufferRendering.h"
+#include "GBufferGraphOutput.h"
 #include "Renderers/PostProcessRendering.h"
 #include "Renderers/MeshDrawCommandStats.h"
 

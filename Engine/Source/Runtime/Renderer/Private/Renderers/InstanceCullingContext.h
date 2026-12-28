@@ -2,11 +2,10 @@
 
 #include "CoreMinimal.h"
 #include "Renderers/InstanceCullingLoadBalancer.h"
-#include "Renderers/MeshDrawCommandSubmission.h"
+#include "RHIResources.h"
 #include "RendererAPI.h"
 #include "Tasks/Task.h"
-#include "Renderers/InstanceCullingDrawParams.h"
-#include "Renderers/GPUSceneRendering.h"
+#include "RDG/RDGDefinitions.h"
 #include "Renderers/MeshPassTypes.h"
 
 namespace Durin
@@ -20,9 +19,12 @@ namespace Durin
 		struct FMeshDrawCommandPassStats;
 		using FMeshCommandOneFrameArray = std::vector<FVisibleMeshDrawCommand>;
 	}
+	class FGPUSceneDynamicContext;
+	struct FGPUSceneResourceParameters;
+	struct FInstanceCullingDrawParams;
 	class FInstanceCullingManager;
 	struct FInstanceCullingMergedContext;
-	class FRHICommandListImmediate;
+	class FRHICommandList;
 	struct FInstanceCullingTelemetry;
 	struct FMeshDrawCommandStateCache;
 	struct FViewFrustum;

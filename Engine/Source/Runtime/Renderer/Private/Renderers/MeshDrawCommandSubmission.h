@@ -47,10 +47,4 @@ namespace Durin::RendererPrivate
 		std::vector<FRecording> Recordings;
 		bool bDispatched = false;
 	};
-	// Contiguous range in the final visible command list.
-	struct FMeshDrawCommandRun
-	{
-		uint32 FirstCommand = 0;
-		uint32 NumCommands = 0;
-	};
 }

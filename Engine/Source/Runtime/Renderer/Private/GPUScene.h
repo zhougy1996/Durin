@@ -4,11 +4,12 @@
 #include "RendererAPI.h"
 #include "InstanceUniformShaderParameters.h"
 #include "RenderResource.h"
-#include "RDG/RDG.h"
+#include "RDG/RDGDefinitions.h"
 
 namespace Durin
 {
 	class FPrimitiveSceneInfo;
+	struct FRDGParametersMetadata;
 
 	enum class EGPUSceneDirtyState : uint8
 	{

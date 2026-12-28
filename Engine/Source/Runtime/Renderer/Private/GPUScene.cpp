@@ -1,4 +1,5 @@
 #include "GPUScene.h"
+#include "RDG/RDG.h"
 #include "Rendering/InstanceSceneDataBuffers.h"
 #include "Renderers/GPUSceneRendering.h"
 #include "SceneInfo.h"

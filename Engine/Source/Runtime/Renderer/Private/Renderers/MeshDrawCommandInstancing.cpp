@@ -4,7 +4,7 @@
 #include "Tasks/TaskScheduler.h"
 #include "RHICommandList.h"
 #include "RDG/RDG.h"
-#include "Renderers/InstanceCulling.h"
+#include "Renderers/InstanceCullingContext.h"
 #include "InstanceUniformShaderParameters.h"
 #include "SceneView.h"
 #include "Profiling/Profiling.h"

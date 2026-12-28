@@ -2,6 +2,7 @@
 #include "NativeTaskEnvironment.h"
 #include "RHIGlobals.h"
 #include "GPUScene.h"
+#include "RDG/RDG.h"
 #include "RDG/RDGBufferTransfer.h"
 #include "RDG/RDGParameterStruct.h"
 #include "SceneInfo.h"

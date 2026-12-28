@@ -4,12 +4,13 @@
 #include "RendererAPI.h"
 #include "RHIGPUReadback.h"
 #include "SceneView.h"
-#include "GPUScene.h"
 #include "Rendering/PrimitiveComponentId.h"
 
 namespace Durin
 {
+	class FGPUScene;
 	class FRDGBuilder;
+	class FRHICommandListImmediate;
 	class FPrimitiveSceneInfo;
 	struct FGBufferGraphOutput;
 	struct FPrimitiveFlagsCompact;

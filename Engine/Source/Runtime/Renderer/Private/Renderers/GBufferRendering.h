@@ -1,17 +1,17 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "GBufferGraphOutput.h"
+#include "RendererAPI.h"
 #include "Renderers/ViewUniformBuffer.h"
 #include "Renderers/SceneTextures.h"
-#include "Renderers/InstanceCulling.h"
-#include "Renderers/MeshDrawCommandStats.h"
-
-#include "Renderers/SceneRenderGraphTypes.h"
-#include "Renderers/MeshRendererShared.h"
+#include "Renderers/InstanceCullingDrawParams.h"
 #include "RDG/RDGParameterStruct.h"
 
 namespace Durin
 {
+	namespace RendererPrivate { class FMeshDrawCommandStatsManager; }
+	struct FResolvedSceneResources;
 	struct FViewInfo;
 	struct FSceneRenderTelemetry;
 

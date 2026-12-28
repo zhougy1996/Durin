@@ -2,7 +2,6 @@
 
 #include "CoreMinimal.h"
 
-#include "GPUScene.h"
 #include "Resources/EnvironmentLightingResources.h"
 #include "RDG/RDGParameters.h"
 #include "Renderers/AmbientOcclusionRendering.h"
@@ -19,6 +18,8 @@
 
 namespace Durin
 {
+	struct FGPUSceneResourceParameters;
+
 	enum class ESceneColorRoute : uint8 { Forward, Deferred };
 
 	constexpr auto GetSceneColorRoute(const FSceneViewModeSettings& Mode) -> ESceneColorRoute
