@@ -137,6 +137,22 @@ file(WRITE "${{CMAKE_BINARY_DIR}}/projects" "${{files}}")
     stamp = output.stat().st_mtime_ns
     subprocess.run(command, check=True)
     assert output.stat().st_mtime_ns == stamp
+    shared = workspace / "Engine/Source/Programs/DurinBuild"
+    # No DHT ProjectSetup in this fixture. Only the workspace reader owns these inputs.
+    (shared / "durin_build/module_config.py").touch()
+    subprocess.run(command, check=True)
+    assert output.stat().st_mtime_ns == stamp
+    for relative in (
+        "schemas/durin-workspace.schema.json", "schemas/durin-project.schema.json",
+        "durin_build/__init__.py", "durin_build/workspace.py", "durin_build/project_config.py",
+        "durin_build/plugin_config.py", "durin_build/json_contract.py",
+    ):
+        (shared / relative).touch()
+        subprocess.run(command, check=True)
+        assert output.stat().st_mtime_ns != stamp, relative
+        stamp = output.stat().st_mtime_ns
+    subprocess.run(command, check=True)
+    assert output.stat().st_mtime_ns == stamp
     (workspace / "Durin.dworkspace").write_text(json.dumps({"Projects": files[:1]}), encoding="utf-8")
     subprocess.run(command, check=True)
     assert output.read_text(encoding="utf-8") == (workspace / files[0]).resolve().as_posix()

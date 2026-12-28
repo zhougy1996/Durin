@@ -2,6 +2,8 @@ include_guard(GLOBAL)
 include("${CMAKE_CURRENT_LIST_DIR}/../DurinBuildTool.cmake")
 
 function(durin_register_plugin_catalog project catalog_file)
+	# Plugin inventories, Game receipts and export components read membership at configure time.
+	set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${catalog_file}")
 	set_property(GLOBAL APPEND PROPERTY DURIN_PLUGIN_PROJECTS "${project}")
 	set_property(GLOBAL PROPERTY "DURIN_PLUGIN_CATALOG_${project}" "${catalog_file}")
 endfunction()

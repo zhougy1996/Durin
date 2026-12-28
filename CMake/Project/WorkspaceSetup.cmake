@@ -7,11 +7,8 @@ function(durin_load_workspace_projects out_project_files)
 		ENCODING UTF-8
 		COMMAND_ERROR_IS_FATAL ANY
 	)
-	# ProjectSetup already tracks the shared descriptor parsers and schemas.
 	set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
-		"${CMAKE_SOURCE_DIR}/Durin.dworkspace"
-		"${DURIN_WORKSPACE_DIR}/Engine/Source/Programs/DurinBuild/durin_build/workspace.py"
-		${DURIN_DBT_ENTRY_INPUTS} ${_projects})
+		"${CMAKE_SOURCE_DIR}/Durin.dworkspace" ${DURIN_DBT_WORKSPACE_INPUTS} ${_projects})
 	set(${out_project_files} "${_projects}" PARENT_SCOPE)
 endfunction()
 

@@ -116,7 +116,7 @@ def test_plugin_inventory_incremental_publication(tmp_path):
                "Modules": [{"Name": "Surface", "Owner": "Water"}]}
     (tmp_path / "catalog.json").write_text(json.dumps(catalog))
     (tmp_path / "content.json").write_text(json.dumps(dict(catalog, Modules=[])))
-    for binary in ("Core", "Surface", "Helper"):
+    for binary in ("Core", "Surface", "Helper", "Ripple"):
         (tmp_path / binary).write_bytes(binary.encode())
     (tmp_path / "CMakeLists.txt").write_text(f"""
 cmake_minimum_required(VERSION 3.24)
@@ -129,7 +129,7 @@ set(DURIN_TARGET_PLATFORM Win64)
 set(DURIN_RUNTIME_VARIANT DurinEditor)
 include("{ROOT.as_posix()}/CMake/Project/TargetDependencyClosure.cmake")
 include("{ROOT.as_posix()}/CMake/Deployment/PluginBuild.cmake")
-foreach(name IN ITEMS Core Surface Helper)
+foreach(name IN ITEMS Core Surface Helper Ripple)
     add_library(${{name}} SHARED IMPORTED)
     set_property(TARGET ${{name}} PROPERTY IMPORTED_LOCATION "${{CMAKE_SOURCE_DIR}}/${{name}}")
 endforeach()
@@ -188,6 +188,24 @@ durin_generate_plugin_builds()
         stamp = manifest.stat().st_mtime_ns
         run()
         assert manifest.stat().st_mtime_ns == stamp
+
+    # A catalog-only edit must replace the planned closure in the same build.
+    catalog["Inputs"][0]["Hash"] = "fedcba9876543210"
+    catalog["Modules"][0]["Name"] = "Ripple"
+    (tmp_path / "catalog.json").write_text(json.dumps(catalog))
+    run()
+    updated = json.loads(manifest.read_text())
+    assert updated["Inputs"] == catalog["Inputs"]
+    assert updated["Binaries"] == [
+        dict(Module="Ripple", Owner="Water", Path="Runtime/Ripple", RuntimeDependencies=[])]
+    assert (output / "Runtime/Ripple").read_bytes() == b"Ripple"
+    stamp = manifest.stat().st_mtime_ns
+    (tmp_path / "Helper").touch()
+    run()
+    assert manifest.stat().st_mtime_ns == stamp
+    (tmp_path / "Ripple").write_bytes(b"new binary")
+    run()
+    assert (output / "Runtime/Ripple").read_bytes() == b"new binary"
 
 
 def test_startup_changes_do_not_change_build_catalog(workspace):
