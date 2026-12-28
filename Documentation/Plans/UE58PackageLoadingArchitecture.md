@@ -18,7 +18,8 @@ without a performance baseline. The
 [unified loader](UnifiedPackageLoadingArchitecture.md#current-status) retains
 its separate [Bistro gate](UnifiedPackageLoadingArchitecture.md#bistro-acceptance-protocol).
 No timing claim or acceptance result follows from this change. The
-[scene plan](RuntimeStartupAndSceneActivation.md) owns World activation.
+[scene plan](RuntimeStartupAndSceneActivation.md) checks host behavior through
+first presentation. Stage 5 here owns package work that can stall that path.
 
 ### Stage 0 findings
 
@@ -362,6 +363,12 @@ Requires Stage 2 and Stage 1 final acceptance on v19.
 
 ### Stage 5: Budget owner work and isolate publication effects
 
+- [ ] Separate detached immutable decode and validation from live linker
+  application in startup traces. Use worker lanes where safe and beneficial.
+  Preserve affinity for reflection registration, construction, serializers
+  and publication. Split long publication steps only while unpublished and
+  pinned, preserving cyclic group completion, rollback and same-path retry
+  with GC deferred. Report owner time separately from World registration.
 - [ ] Trace owner stalls before changing scheduling. Pass the host deadline
   through dispatch and check it between safe operations, including cyclic
   and partial loads. Remove fixed export slicing. Preserve forward progress

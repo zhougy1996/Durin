@@ -21,11 +21,10 @@ component driver as a parallel migration. The design below records the
 Stages 1–8 implementation boundary. The successor plan replaces Engine
 ownership of generic scheduling as its Stage 3 lands.
 
-The [startup and scene activation plan](RuntimeStartupAndSceneActivation.md)
-owns host pacing, candidate scenes, readiness, commit and recovery. Its Stage 6
-consumes package loading evidence from this plan. Integrate with the current
-scene operation in Stage 8. Report missing prerequisites before changing
-either plan's ownership or introducing a second activation path.
+Share Stage 9 traces with the [startup and scene activation plan](RuntimeStartupAndSceneActivation.md)
+when the workload and revision match. Report package completion separately
+from World registration and first presentation. Keep the existing map change
+path for both measurements.
 
 ### Stage 1 evidence
 
