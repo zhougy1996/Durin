@@ -3560,6 +3560,7 @@ TEST(FAssetBuildSchedulerTests, PendingProductWaitsItsTurnAndCanBeWithdrawn)
 {
 	using namespace Durin;
 	using namespace Durin::AssetPrivate;
+	FAssetCompilingManager::Get().FinishAllCompilation();
 	auto Scheduler = GetAssetBuildScheduler();
 	std::shared_ptr<FAssetBuildExecutionSlot> Running;
 	Scheduler->Enqueue(false, 1, [&](auto Slot) { Running = std::move(Slot); return true; });

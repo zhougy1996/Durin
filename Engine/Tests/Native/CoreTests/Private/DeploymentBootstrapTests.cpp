@@ -52,7 +52,8 @@ namespace Durin
         RootNode.GetRef("UserData").SetChildValue("Policy","ApplicationSupport");
         const auto Context=Read();
         ASSERT_TRUE(Context) << Context.error();
-        EXPECT_TRUE(Context->Bindings.at("Saved").starts_with((Root.parent_path()/"Users/Durin").string()));
+        const auto User = Root.parent_path() / "Users/Durin" / std::string(RootNode.GetView("ApplicationId").GetString());
+        EXPECT_EQ(Context->Bindings.at("Saved"), std::filesystem::weakly_canonical(User / "Saved").generic_string() + "/");
         Identity.SetChildValue("Architecture","x64");
         EXPECT_FALSE(Read());
     }

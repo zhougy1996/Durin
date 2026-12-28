@@ -3109,7 +3109,9 @@ TEST(FMonaControls, OpenMenuFollowsCommandAvailabilityAndVisibility)
 	});
 	auto Menu = MMenuAnchor::CreateMenu("Commands", {Toggle, {"Fallback", {[&] { Calls += 10; }}}},
 		[&] { return [&, Opened = Target] { return Target == Opened; }; });
-	ASSERT_TRUE(Root.SetContent(Menu));
+	auto Bar = std::make_shared<MVerticalBox>();
+	Bar->AddChild(Menu);
+	ASSERT_TRUE(Root.SetContent(Bar));
 	ASSERT_TRUE(Root.SetFocus(Menu));
 	auto Key = [&](EKey Code) { return Root.Dispatch({EMonaInput::KeyDown, {}, Code}); };
 	ASSERT_TRUE(Key(EKey::Enter));

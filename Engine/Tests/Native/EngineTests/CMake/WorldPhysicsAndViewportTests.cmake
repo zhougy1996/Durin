@@ -105,6 +105,10 @@ durin_add_native_test(MonaViewportTests
 	LIBRARIES Core RHI MonaCore Mona
 )
 
+if(MSVC)
+	set_property(SOURCE Private/Viewport/ViewportDisplaySourceTests.cpp APPEND PROPERTY COMPILE_OPTIONS /bigobj)
+endif()
+
 durin_add_native_test(EngineViewportHeaderTests
 	DOMAINS viewport
 	MODULES engine

@@ -404,6 +404,8 @@ namespace Durin
 			Pane->Refresh(true, "Ready", 59.9f);
 			Pane->SetCamera("Camera", 16.f / 9);
 			Root.Update();
+			// The dock width determines the compact toolbar attributes on the next frame.
+			Root.Update();
 			const auto SceneBounds = Scene->GetArrangedGeometry().Bounds;
 			auto Rate = std::dynamic_pointer_cast<MLabel>(Root.Pick(
 				FVector2f{SceneBounds.Max.x - 20, SceneBounds.Min.y - 14} * Scale));

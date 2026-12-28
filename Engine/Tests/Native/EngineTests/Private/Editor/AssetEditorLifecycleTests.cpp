@@ -325,19 +325,19 @@ namespace
 		const auto Original = Camera->GetRelativeLocation();
 		auto Handle = PropertyEditor::MakePropertyHandle(*Camera.Get(), "RelativeLocation");
 		ASSERT_TRUE(Handle);
-		auto Session = Handle;
-		ASSERT_TRUE(Session);
-		ASSERT_TRUE(Session->SetValue(Original + FVector3(1, 0, 0), Durin::PropertyEditor::EPropertyValueSetFlags::InteractiveChange) == Durin::PropertyEditor::FPropertyAccess::Success);
+		ASSERT_TRUE(Handle->SetValue(Original + FVector3(1, 0, 0), Durin::PropertyEditor::EPropertyValueSetFlags::InteractiveChange) == Durin::PropertyEditor::FPropertyAccess::Success);
 		ASSERT_TRUE(Host->GetTransactor()->IsActive());
 		Toolkit->Deactivate = [&] {
-			if (Session)
+			if (Handle)
 			{
 				EXPECT_FALSE(Host->IsShutdownRequested());
-				EXPECT_TRUE(Session->CancelInteractiveChange());
+				EXPECT_TRUE(Handle->CancelInteractiveChange());
+				Handle.reset();
 			}
 			return true;
 		};
 		Host->PreExit();
+		EXPECT_FALSE(Handle);
 		EXPECT_TRUE(Toolkit->IsClosed());
 		EXPECT_EQ(Camera->GetRelativeLocation(), Original);
 		EXPECT_FALSE(Host->GetTransactor()->IsActive());
