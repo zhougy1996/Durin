@@ -76,6 +76,7 @@
 #include "Renderers/DirectionalShadowView.h"
 #include "Renderers/DirectionalShadowRenderer.h"
 #include "SceneView.h"
+#include "SceneViewProjection.h"
 #include "Asset/PackageSerialization.h"
 #include "Asset/Load.h"
 #include "Components/StaticMeshComponent.h"
@@ -1961,6 +1962,18 @@ TEST_F(FMaterialRenderingVulkanTests, BufferVisualizationPreservesDataAcrossDisp
 	}
 	EXPECT_GT(Receivers, 0u);
 	EXPECT_LT(Receivers, 64u * 64u);
+
+	// Sample the right triangle at x = 0.45, forward distance 0.5, across the horizon.
+	const auto OriginalView = View;
+	View.ViewMatrix = FMatrix({0, 1, 0, 0}, {0, 0, -1, 0}, {1, 0, 0, 0}, {0, 0, 0, 1});
+	View.NearClipDistance = .1;
+	View.FarClipDistance = 100;
+	ASSERT_TRUE(SceneViewProjection::BuildPerspectiveProjection(90., 1., .1, 100., View.ProjectionMatrix));
+	FByteBuffer Perspective;
+	ASSERT_NO_FATAL_FAILURE(Capture("SceneDepthWorldUnits", Perspective));
+	for (int Y : {16, 31, 32, 47})
+		ASSERT_NEAR(std::to_integer<int>(Perspective[(Y * 64 + 60) * 4]), 188, 1);
+	View = OriginalView;
 
 	FByteBuffer Specular, Model, Normal;
 	ASSERT_NO_FATAL_FAILURE(Capture("Specular", Specular));

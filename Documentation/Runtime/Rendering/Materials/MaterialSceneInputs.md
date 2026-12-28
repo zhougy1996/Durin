@@ -14,7 +14,7 @@ are viewport UV; an absent connection/default uses ScreenPosition. Input0
 supports Point and Linear, with Linear as the expression default. SceneDepth
 requires Point; a filtered depth declaration rejects before shader compilation.
 SceneTexture returns RGBA for Input0, raw depth for DeviceDepth (legacy ID 1)
-and replicated positive view Z in world units for SceneDepth.
+and replicated positive forward depth in world units for SceneDepth.
 `DMaterialExpressionSceneDepth` returns Float3 `(device depth, positive view
 depth, validity)`, using the shared analytic projection reconstruction helper.
 
@@ -75,7 +75,9 @@ Depth reconstruction uses the actual point-sampled texel center in the depth
 viewport, rather than an unclamped/interpolated ray. Projection rows support
 reversed-Z, including oblique projections. The clear value is zero. Clear depth within `1e-7`, nonfinite depth or failed reconstruction
 produces view depth 0 and validity 0. Positive view depth is the magnitude of
-the reconstructed view Z. Projection rows must be finite and nonsingular.
+the reconstructed position along the camera forward axis (X in Durin).
+Perspective views use the clip W row and orthographic views use the normal
+to the two screen axes. Projection rows must be finite and nonsingular.
 
 ## RDG Inputs and Binding
 
@@ -355,14 +357,14 @@ when available. Ordinary display queues no readback.
 | `/Engine/BufferVisualization/M_PP_Specular` | Decoded Specular including the exact 0.5 default |
 | `/Engine/BufferVisualization/M_PP_GeometricNormal` | Geometric normal × 0.5 + 0.5 |
 | `/Engine/BufferVisualization/M_PP_ShadingModel` | Masked model ID. Black for no receiver, green for Standard Lit and white for ClearCoat |
-| `/Engine/BufferVisualization/M_PP_SceneDepthWorldUnits` | Positive linear view Z, zero for invalid samples |
+| `/Engine/BufferVisualization/M_PP_SceneDepthWorldUnits` | Positive linear forward depth, zero for invalid samples |
 | `/Engine/BufferVisualization/M_PP_DeviceDepth` | Raw reversed device depth |
 | `/Engine/BufferVisualization/M_PP_SceneColor` | Input0 before the pre-bloom chain |
 | `/Engine/BufferVisualization/M_PP_PreTonemapHDRColor` | Fixed Input2 before tone mapping |
 | `/Engine/BufferVisualization/M_PP_PostTonemapHDRColor` | Fixed Input3 after tone mapping and before FXAA |
 
 Keep `InspectionRange` positive. Its default is 100 world units. The generic
-SceneDepth node still returns linear view Z in world units. Only this graph
+SceneDepth node still returns linear forward depth in world units. Only this graph
 normalizes the result. Scalar outputs replicate across RGB. All graphs preserve
 input alpha. The two fixed tone-map inputs use `BL_SceneColorAfterTonemapping`.
 The rest use `BL_SceneColorBeforeBloom`. The display target clamps world-unit

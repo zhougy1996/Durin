@@ -108,7 +108,14 @@ float3 ReadMaterialSceneDepth(float2 uv)
     bool valid = ReconstructViewPositionAnalytic(MaterialSceneTextures.ProjectionRow0,
         MaterialSceneTextures.ProjectionRow1, MaterialSceneTextures.ProjectionRow2,
         MaterialSceneTextures.ProjectionRow3, sampleUV * 2.0 - 1.0, deviceDepth, viewPosition);
-    float depth = valid ? abs(viewPosition.z) : 0;
+    // Perspective clip W is forward depth. For orthographic views the
+    // screen rows define the forward axis even with an oblique depth row.
+    float4 wRow = MaterialSceneTextures.ProjectionRow3;
+    float3 forward = wRow.xyz;
+    if (wRow.w != 0.0)
+        forward = normalize(cross(MaterialSceneTextures.ProjectionRow0.xyz,
+                                  MaterialSceneTextures.ProjectionRow1.xyz));
+    float depth = abs(dot(forward, viewPosition));
     valid = valid && isfinite(depth) && depth > 0;
     return float3(deviceDepth, valid ? depth : 0, valid ? 1 : 0);
 }

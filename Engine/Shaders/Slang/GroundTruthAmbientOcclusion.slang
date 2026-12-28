@@ -161,8 +161,9 @@ float EvaluateVisibility(int2 domainPixel, bool halfResolution,
 
     float projectedScale = length(View.ProjectionRow1.xyz)
         * (halfResolution ? View.HalfViewport.w : View.Viewport.w) * 0.5;
+    float clipW = dot(View.ProjectionRow3, float4(centerPosition, 1.0));
     float screenRadius = min(View.Controls.z,
-        View.Controls.x * projectedScale / max(abs(centerPosition.z), 1.0e-4));
+        View.Controls.x * projectedScale / max(abs(clipW), 1.0e-4));
     if (!isfinite(screenRadius) || screenRadius < 1.3)
         return 1.0;
 
