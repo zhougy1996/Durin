@@ -4,18 +4,37 @@
 
 namespace Durin
 {
+	struct FMonaUIActionState
+	{
+		bool bEnabled = false;
+		bool bChecked = false;
+		bool bVisible = true;
+		auto operator==(const FMonaUIActionState&) const -> bool = default;
+	};
+
 	struct FMonaUIAction
 	{
 		std::function<void()> Execute;
 		std::function<bool()> CanExecute;
 		bool bRepeat = false;
 		std::function<bool()> IsChecked;
-	};
+		std::function<bool()> IsVisible;
 
-	struct FMonaUIActionState
-	{
-		bool bEnabled = false;
-		bool bChecked = false;
+		auto QueryState(const auto& Current) const -> FMonaUIActionState
+		{
+			if (IsVisible)
+			{
+				const bool Show = IsVisible();
+				if (!Current()) return {};
+				if (!Show) return {.bVisible = false};
+			}
+			const bool Enabled = !CanExecute || CanExecute();
+			if (!Current()) return {};
+			if (!IsChecked) return {Enabled, false};
+			const bool Checked = IsChecked();
+			if (!Current()) return {};
+			return {Enabled, Checked};
+		}
 	};
 
 	enum class EMonaCommandResult { Absent, Blocked, Executed };
@@ -60,20 +79,14 @@ namespace Durin
 			return Resolve(Command, false, Current).has_value();
 		}
 
-		// Read both properties from the same binding, even when execution is disabled.
+		// Read presentation from one binding. Each delegate can retire its target.
 		auto QueryActionState(const FMonaUICommand& Command) const -> FMonaUIActionState
 		{
 			const auto Guard = CaptureTarget();
 			if (Guard && !Guard()) return {};
 			auto Binding = Find(Command);
 			if (!Binding) return {};
-			const bool Enabled = Binding->CanExecute();
-			if (!Binding->IsCurrent(Guard)) return {};
-			const auto& Checked = Binding->Action.IsChecked;
-			if (!Checked) return {Enabled, false};
-			const bool Selected = Checked();
-			if (!Binding->IsCurrent(Guard)) return {};
-			return {Enabled, Selected};
+			return Binding->Action.QueryState([&] { return Binding->IsCurrent(Guard); });
 		}
 
 		auto CaptureTarget() const -> FGuard

@@ -140,9 +140,9 @@ namespace Durin::LevelEditor
 		GraphBody->AddChild(Counts);
 		auto Find = std::make_shared<MHorizontalBox>();
 		Find->AddChild(std::make_shared<MLabel>("Filter passes"));
-		Search = std::make_shared<MEditableText>("", [Weak](const std::string& Value, EMonaTextCommit) {
-			if (auto Self = Weak.lock()) Self->Filter = Value;
-			return true;
+		Search = std::make_shared<MEditableText>("", MEditableText::FCommit{});
+		Search->SetOnTextChanged([Weak](std::string_view) {
+			if (auto Self = Weak.lock()) Self->DisplayedRevision.reset();
 		});
 		Search->SetName("PassFilter");
 		Find->AddChild(Search, FMonaBoxSize::Fill());
@@ -220,11 +220,9 @@ namespace Durin::LevelEditor
 		const auto& Data = *Graph.Capture;
 		Counts->SetText(std::format("{} passes  |  {} resources  |  {} dependencies\n{}",
 			Data.Passes.size(), Data.Resources.size(), Data.Dependencies.size(), InstanceCounts(Graph)));
-		const std::string_view Query = Search->IsEditingText() ? Search->GetDraft() : std::string_view(Filter);
-		if (DisplayedRevision != Graph.Revision || AppliedFilter != Query)
+		if (DisplayedRevision != Graph.Revision)
 		{
 			DisplayedRevision = Graph.Revision;
-			AppliedFilter = Query;
 			Selected.reset();
 			Inspected.reset();
 			RebuildPasses(Data);
@@ -236,7 +234,7 @@ namespace Durin::LevelEditor
 
 	auto FMonaRenderingDiagnostics::RebuildPasses(const FRDGCapture& Graph) -> void
 	{
-		const FPassFilter Projection(Graph, AppliedFilter);
+		const FPassFilter Projection(Graph, Search->GetCurrentText());
 		Diagram = std::make_shared<MPassDiagram>();
 		std::vector<std::string> Tips(Projection.Passes.size());
 		for (const auto& Edge : Graph.Dependencies)

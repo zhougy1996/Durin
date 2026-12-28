@@ -53,7 +53,6 @@ namespace Durin::LevelEditor
 	class MComponentMenu final : public MTreeMenu
 	{
 	public:
-		std::shared_ptr<MSearchBox> Search;
 		auto EntryCount() const -> size_t { return Entries.size(); }
 		struct FCategory
 		{
@@ -63,10 +62,8 @@ namespace Durin::LevelEditor
 		std::vector<FCategory> Categories;
 		std::shared_ptr<MLabel> Empty = std::make_shared<MLabel>("No matching components", &FMonaStyles::Caption);
 
-		auto Refresh() -> void
+		auto SetFilter(std::string_view Query) -> void
 		{
-			if (!Search) return;
-			auto Query = Search->Refresh();
 			bool Any = false;
 			for (size_t I = 0; I < Categories.size(); ++I)
 			{
@@ -86,11 +83,6 @@ namespace Durin::LevelEditor
 			Empty->SetCollapsed(Any);
 		}
 	};
-
-	auto FMonaDetails::UpdateComponentMenu() -> void
-	{
-		if (auto Menu = ActiveMenu.lock()) Menu->Refresh();
-	}
 
 	auto FMonaDetails::CanEditComponents() -> bool
 	{
@@ -304,9 +296,15 @@ namespace Durin::LevelEditor
 		}
 		else if (Add)
 		{
-			Menu->Search = MSearchBox::Create("", EditorIcon(EEditorIcon::Search), EditorIcon(EEditorIcon::Close), "Search Components");
-			Menu->AddChild(Menu->Search, {}, {.Padding = {0, 0, 0, 5}});
-			Menu->Initial = Menu->Search->GetInput();
+			auto Search = MSearchBox::Create(MSearchBox::FArguments{}
+				.SearchIcon(EditorIcon(EEditorIcon::Search))
+				.ClearIcon(EditorIcon(EEditorIcon::Close))
+				.HintText("Search Components")
+				.OnTextChanged([WeakMenu = std::weak_ptr(Menu)](std::string_view Text) {
+					if (auto Pinned = WeakMenu.lock()) Pinned->SetFilter(Text);
+				}));
+			Menu->AddChild(Search, {}, {.Padding = {0, 0, 0, 5}});
+			Menu->Initial = Search->GetInput();
 			auto* Scene = Cast<DSceneComponent>(Component);
 			const FPart Parent(Scene ? Scene : Actor->GetRootComponent());
 			auto Types = GetDerivedClasses(DActorComponent::StaticClass());
@@ -327,7 +325,7 @@ namespace Durin::LevelEditor
 				}
 			}
 			List->AddChild(Menu->Empty);
-			Menu->Refresh();
+			Menu->Empty->SetCollapsed(Menu->EntryCount() != 0);
 		}
 		else
 		{
@@ -361,7 +359,6 @@ namespace Durin::LevelEditor
 			}
 		}
 		Menu->AddChild(List, FMonaBoxSize::Fill());
-		ActiveMenu = Menu;
 		Menu->Open(ComponentLayer, View->AsWidget(), Restore, Point, Add ? 260.f : 250.f);
 	}
 

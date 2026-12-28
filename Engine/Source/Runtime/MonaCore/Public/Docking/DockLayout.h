@@ -79,7 +79,10 @@ namespace Durin::Dock
 	{
 		FNode Root;
 		FBounds Bounds;
-		auto operator==(const FArea&) const -> bool = default;
+		// Window identity within a live layout. Restore assigns fresh ids. The
+		// serialized layout describes placement and contents only.
+		uint64 Id = 0;
+		auto operator==(const FArea& Other) const -> bool { return Root == Other.Root && Bounds == Other.Bounds; }
 	};
 
 	struct FLayout
@@ -90,7 +93,7 @@ namespace Durin::Dock
 		auto operator==(const FLayout&) const -> bool = default;
 	};
 
-	enum class EAction { Open, Focus, Hide, Close, Move, Split, Float, Reset, Resize, Place, Redock };
+	enum class EAction { Open, Focus, Hide, Close, Move, Split, Float, Reset, Resize, Redock };
 
 	struct FEdit
 	{
@@ -112,8 +115,4 @@ namespace Durin::Dock
 	// Collapse a validated subtree for presentation without changing its persisted split ratios.
 	MONACORE_API auto FitRoot(const FProfile& Profile, const FNode& Root, double Width, double Height,
 		const FKey& Preferred = {}) -> FNode;
-	MONACORE_API auto Restore(const FProfile& Profile, const FEnvironment& Env, FLayout Saved)
-		-> std::optional<FLayout>;
-	MONACORE_API auto Propose(const FProfile& Profile, const FEnvironment& Env,
-		const FLayout& Current, const FEdit& Edit) -> std::optional<FLayout>;
 }

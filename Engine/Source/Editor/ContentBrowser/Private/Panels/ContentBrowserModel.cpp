@@ -299,12 +299,16 @@ namespace Durin::ContentBrowser::Private
 		RefreshItemsSnapshot(false); return true;
 	}
 
+	auto FContentBrowserModel::CanNavigateHistory(int32 Delta) const -> bool
+	{
+		const auto Target = int64(Session.HistoryIndex) + Delta;
+		return Session.HistoryIndex >= 0 && Target >= 0 && static_cast<size_t>(Target) < Session.NavigationHistory.size();
+	}
+
 	auto FContentBrowserModel::NavigateHistory(int32 Delta) -> bool
 	{
-		const int32 Target = Session.HistoryIndex + Delta;
-		if (Target < 0 || static_cast<size_t>(Target) >= Session.NavigationHistory.size())
-			return false;
-		Session.HistoryIndex = Target;
+		if (!CanNavigateHistory(Delta)) return false;
+		Session.HistoryIndex += Delta;
 		if (NavigateToPhysical(Session.NavigationHistory[static_cast<size_t>(Session.HistoryIndex)], false)
 			|| NavigateToVirtual(Session.NavigationHistory[static_cast<size_t>(Session.HistoryIndex)], false))
 			return true;

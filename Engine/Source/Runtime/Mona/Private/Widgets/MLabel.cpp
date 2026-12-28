@@ -11,12 +11,12 @@ namespace Durin
 		return Mona::FMonaFontServices::Shape(Text, Style, Scale);
 	}
 
-	auto MTextBlock::SetText(std::string Value) -> void
+	auto MTextBlock::SetText(TAttribute<std::string> Value) -> void
 	{
-		if (!CanChange() || Text == Value) return;
-		Text = std::move(Value);
-		Layout.reset();
-		Invalidate(EMonaInvalidateWidgetReason::MeasureLeaf);
+		Text.Assign(*this, std::move(Value), [this](const auto&) {
+			Layout.reset();
+			OnTextUpdated();
+		});
 	}
 
 	auto MTextBlock::ApplyLabel(const FMonaLabelStyle& Value) -> void
@@ -32,8 +32,8 @@ namespace Durin
 	auto MTextBlock::ComputeDesiredSize() const -> FVector2f
 	{
 		const float Scale = GetSurfaceScale();
-		if (!Text.empty() && (!Layout || Layout->Scale != Scale))
-			Layout = Mona::FMonaFontServices::Shape(Text, Style.Text, Scale, ClusterStops());
+		if (!GetText().empty() && (!Layout || Layout->Scale != Scale))
+			Layout = Mona::FMonaFontServices::Shape(GetText(), Style.Text, Scale, ClusterStops());
 		return Style.Insets() * 2.f + (Layout ? Layout->Size : FVector2f{});
 	}
 

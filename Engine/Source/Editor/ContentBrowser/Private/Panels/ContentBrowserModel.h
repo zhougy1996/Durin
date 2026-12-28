@@ -44,6 +44,7 @@ namespace Durin::ContentBrowser::Private
 		auto IsAffectedBy(const FContentChangeBatch& Changes, bool bInferMissingParents = true) const -> bool;
 		auto NavigateToPhysical(std::string_view PhysicalPath, bool bAddHistory = true) -> bool;
 		auto NavigateToVirtual(std::string_view VirtualPath, bool bAddHistory = true) -> bool;
+		auto CanNavigateHistory(int32 Delta) const -> bool;
 		auto NavigateHistory(int32 Delta) -> bool;
 
 		auto ClearFilters() -> void;
@@ -68,9 +69,11 @@ namespace Durin::ContentBrowser::Private
 		// Copy the range to retain its snapshot and ordering across a refresh.
 		auto GetItems() const -> const FContentBrowserItemRange& { return Items; }
 		auto GetItemsSnapshot() const -> const FContentBrowserItemRange& { return AllItems; }
-		auto GetHistory() const -> const std::vector<std::string>& { return Session.NavigationHistory; }
-		auto GetHistoryIndex() const -> int32 { return Session.HistoryIndex; }
 		auto GetSearch() const -> const std::string& { return Session.Query.Search; }
+		auto HasFilters() const -> bool
+		{
+			return !GetSearch().empty() || GetTypeFilter() != EContentBrowserTypeFilter::All || !GetCategoryPath().empty();
+		}
 		auto GetSortColumn() const -> EContentBrowserSortColumn { return Session.Query.SortColumn; }
 		auto IsSortAscending() const -> bool { return Session.Query.bSortAscending; }
 		auto GetTypeFilter() const -> EContentBrowserTypeFilter { return Session.Query.TypeFilter; }

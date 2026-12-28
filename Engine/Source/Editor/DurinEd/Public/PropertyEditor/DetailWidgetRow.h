@@ -23,9 +23,7 @@ namespace Durin
 		std::vector<TWeakObjectPtr<DObject>> Objects;
 		std::string ChildFilter;
 
-		// Invalidate bound attributes after object edits, including dependencies on other owners.
-		std::function<void(const std::shared_ptr<MWidget>&)> WatchObjectChanges;
-		std::function<void(const std::shared_ptr<MWidget>&)> WatchCommandChanges;
+		// Reformat diagnostics when the property edit epoch changes, including edits to other objects.
 		DURINED_API auto ObjectText(std::function<std::string(DObject&)> Read) const -> std::shared_ptr<MWidget>;
 		DURINED_API auto Button(std::string Label, std::function<void()> Execute) const -> std::shared_ptr<MWidget>;
 	};

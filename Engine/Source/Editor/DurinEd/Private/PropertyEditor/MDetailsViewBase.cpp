@@ -11,8 +11,6 @@
 #include "EditorIcons.h"
 #include "Editor/EditorHistoryCommands.h"
 #include "DObject/TransactionObjectEvent.h"
-#include "Transactions/Transactor.h"
-#include "Editor/EditorEngine.h"
 #include "Mona.h"
 #include "Widgets/MSearchBox.h"
 
@@ -191,12 +189,6 @@ namespace Durin
 		std::shared_ptr<MModalLayer> Menu = std::make_shared<MModalLayer>();
 
 	private:
-		auto OnInput(const FMonaInput& Event) -> FMonaReply override
-		{
-			if (!Event.IsCancel() || !Search || !Search->GetInput()->HasFocus() || Search->GetInput()->GetText().empty()) return {};
-			Search->GetInput()->SetText("");
-			return {.bHandled = true};
-		}
 		auto GetCommandList() const -> std::shared_ptr<const FMonaUICommandList> override
 		{
 			return Results && Results->HasCapturedRow() ? nullptr : History.lock();
@@ -249,17 +241,6 @@ namespace Durin
 			if (Event.Type == ETransactionObjectEventType::UndoRedo)
 				if (auto Self = Weak.lock()) Self->Rows.Invalidate(Object);
 		});
-		auto* Editor = GetTransactionEditor();
-		auto* Transactor = Editor ? Editor->GetTransactor() : nullptr;
-		if (!Transactor) return;
-		CommandHistory = Transactor;
-		auto Changed = [Weak] {
-			if (auto Self = Weak.lock())
-				for (const auto& Entry : Self->CommandAttributes)
-					if (auto Widget = Entry.lock()) Widget->InvalidateAttributes();
-		};
-		TransactionChanged = Transactor->OnTransactionStateChanged().AddLambda([Changed](const auto&, auto) { Changed(); });
-		UndoBufferChanged = Transactor->OnUndoBufferChanged().AddLambda(Changed);
 	}
 
 	auto MDetailsViewBase::Close() -> void
@@ -271,16 +252,9 @@ namespace Durin
 		PropertyChanged.Reset();
 		if (Transacted.IsValid()) OnObjectTransacted().Remove(Transacted);
 		Transacted.Reset();
-		if (auto* Transactor = CommandHistory.Get())
-		{
-			Transactor->OnTransactionStateChanged().Remove(TransactionChanged);
-			Transactor->OnUndoBufferChanged().Remove(UndoBufferChanged);
-		}
-		CommandHistory.Reset();
 		++RowGeneration;
 		if (IsMounted()) ReplaceContent(nullptr);
 		Rows.Clear();
-		CommandAttributes.clear();
 		Form.reset();
 		DetailLayouts.clear();
 		SelectedObjects.clear();
@@ -338,14 +312,12 @@ namespace Durin
 			return;
 		}
 		if (EditingKey || !Form || !Form->Search) return;
-		const auto Query = Form->Search->Refresh();
-		const bool Project = Validation != EValidation::DataValid || Query != Filter || !Rows.Update()
+		const bool Project = Validation != EValidation::DataValid || !Rows.Update()
 			|| (!Active && Filters.NeedsRefresh())
-			|| (!Query.empty() && std::ranges::any_of(DetailLayouts, [](const auto& Layout) { return Layout->RefreshSearchData(); }));
+			|| (!Filter.empty() && std::ranges::any_of(DetailLayouts, [](const auto& Layout) { return Layout->RefreshSearchData(); }));
 		if (Project)
 		{
 			if (!FinishActiveEdit(false) || bClosed) return;
-			Filter = Query;
 			ShowRows();
 		}
 	}
@@ -408,13 +380,9 @@ namespace Durin
 	auto MDetailsViewBase::WidgetContext(DObject& Owner) -> FDetailWidgetContext
 	{
 		const auto Weak = WeakView();
-		auto RowCurrent = [Weak, Version = RowGeneration, Target = TWeakObjectPtr<DObject>(&Owner)] {
+		auto Current = [Weak, Version = RowGeneration, Target = TWeakObjectPtr<DObject>(&Owner)] {
 			auto Self = Weak.lock();
-			return Self && Self->RowGeneration == Version && Target.Get();
-		};
-		auto Current = [Weak, RowCurrent] {
-			auto Self = Weak.lock();
-			return Self && RowCurrent() && Self->IsCurrent();
+			return Self && Self->RowGeneration == Version && Target.Get() && Self->IsCurrent();
 		};
 		return {
 			.bReadOnly = bReadOnly,
@@ -429,12 +397,6 @@ namespace Durin
 				if (auto Self = Weak.lock()) Self->ReportError(std::move(Error));
 			},
 			.ReferenceActions = Actions,
-			.WatchObjectChanges = [Weak, RowCurrent](const auto& Widget) {
-				if (auto Self = Weak.lock(); Self && RowCurrent()) Self->Rows.WatchObjectChanges(Widget);
-			},
-			.WatchCommandChanges = [Weak, RowCurrent](const auto& Widget) {
-				if (auto Self = Weak.lock(); Self && RowCurrent()) Self->CommandAttributes.emplace_back(Widget);
-			}
 		};
 	}
 
@@ -643,7 +605,6 @@ namespace Durin
 	{
 		++RowGeneration;
 		Rows.Clear();
-		CommandAttributes.clear();
 		DetailLayouts.clear();
 		Form = std::make_shared<MDetailsForm>(Args.Commands);
 		bReadOnly = Args.IsReadOnly && Args.IsReadOnly();
@@ -661,8 +622,17 @@ namespace Durin
 				Form->DisableHistory();
 				Form->AddChild(std::make_shared<MLabel>("Read only", &FMonaStyles::Caption));
 			}
-			Form->Search = MSearchBox::Create(Filter, EditorIcon(EEditorIcon::Search), EditorIcon(EEditorIcon::Close));
-			Form->Search->GetInput()->SetBubbleUnchangedEscape(true);
+			Form->Search = MSearchBox::Create(MSearchBox::FArguments{}
+				.SearchIcon(EditorIcon(EEditorIcon::Search))
+				.ClearIcon(EditorIcon(EEditorIcon::Close))
+				.InitialText(Filter)
+				.OnTextChanged([Weak = WeakView(), Host = std::weak_ptr(Form)](std::string_view Text) {
+					if (auto Self = Weak.lock(); Self && Self->Form == Host.lock())
+					{
+						Self->Filter = Text;
+						Self->Filters.Dirty = true;
+					}
+				}));
 			Form->Search->GetInput()->SetName("Search Details");
 			Form->Search->GetInput()->SetToolTipText("Search properties and categories");
 			// Put results first in keyboard traversal while placing the switches above them.
@@ -730,7 +700,6 @@ namespace Durin
 	auto MDetailsViewBase::ShowRows() -> void
 	{
 		Rows.Clear();
-		CommandAttributes.clear();
 		Filters.BeginProjection();
 		for (const auto& [Button, Flag] : Form->Toggles)
 			Button->SetStyleRole(Filters.*Flag ? &FMonaStyles::CheckedTool : &FMonaStyles::Button);
@@ -901,11 +870,10 @@ namespace Durin
 					if (auto Self = Weak.lock(); Self && Version == Self->RowGeneration && Self->IsCurrent())
 						Self->Args.Commands->Actions->TryExecuteAction(Command);
 				});
-				Button->BindCollapsed(TAttribute<bool>::CreateLambda([Actions = std::weak_ptr(Args.Commands->Actions), Command] {
+				Button->SetCollapsed(TAttribute<bool>::CreateLambda([Actions = std::weak_ptr(Args.Commands->Actions), Command] {
 					const auto List = Actions.lock();
 					return !List || !List->CanExecuteAction(Command);
 				}));
-				CommandAttributes.emplace_back(Button);
 				Button->SetStyleRole(&FMonaStyles::Tool);
 				History->AddChild(Button);
 			}

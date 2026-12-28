@@ -14,31 +14,24 @@ namespace Durin::LevelEditor
 		auto AddActorPicker(std::function<void(TObjectKey<DClass>)> Create) -> void
 		{
 			AddChild(std::make_shared<MLabel>("Add Actor", &FMonaStyles::Heading));
-			Filter = std::make_shared<MEditableText>("", MEditableText::FCommit{});
+			auto Filter = std::make_shared<MEditableText>("", MEditableText::FCommit{});
 			Filter->SetBubbleUnchangedEscape(true);
 			Initial = Filter;
 			AddChild(Filter);
 			auto List = std::make_shared<MScrollBox>();
+			std::vector<std::shared_ptr<MButton>> Buttons;
 			for (const auto& Type : FLevelEditorCommands::ActorTypes({}))
 			{
 				auto Button = MakeEntry(Type.Label, [Create, Class = Type.Class] { Create(Class); });
-				Types.emplace_back(Type.Label, Button);
+				Buttons.push_back(Button);
 				List->AddChild(Button);
 			}
+			Filter->SetOnTextChanged([Buttons = std::move(Buttons)](std::string_view Query) {
+				for (const auto& Button : Buttons)
+					Button->SetCollapsed(!StringUtils::ContainsInsensitive(Button->GetCaption(), Query));
+			});
 			AddChild(List, FMonaBoxSize::Fill());
 		}
-
-	private:
-		auto HasDynamicChildren() const -> bool override { return Filter != nullptr; }
-		auto UpdateChildrenAfterLayout() -> void override
-		{
-			const auto Query = Filter->IsEditingText() ? Filter->GetDraft() : std::string_view(Filter->GetText());
-			for (const auto& [Name, Button] : Types)
-				Button->SetCollapsed(!StringUtils::ContainsInsensitive(Name, Query));
-		}
-
-		std::shared_ptr<MEditableText> Filter;
-		std::vector<std::pair<std::string, std::shared_ptr<MButton>>> Types;
 	};
 
 	inline auto AskDeleteActors(const std::shared_ptr<MModalLayer>& Layer, const std::shared_ptr<MWidget>& Background,

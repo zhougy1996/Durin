@@ -12,7 +12,7 @@ namespace Durin
 	auto FMonaInvalidationWidgetList::Arrange(MWidget& Widget, FMonaInvalidationContext Context) -> void
 	{
 		auto& [Geometry, Parent] = Context;
-		if (Widget.bCollapsed) return;
+		if (Widget.IsCollapsed()) return;
 		const auto Policy = Widget.GetClipping();
 		const auto Size = Geometry.GetLocalSize();
 		const bool Overflow = Policy == EMonaClipping::OnDemand
@@ -91,6 +91,7 @@ namespace Durin
 		using enum EMonaInvalidateWidgetReason;
 		switch (Reason)
 		{
+		case None: return;
 		case ChildOrder:
 		case Visibility:
 		case Scale:

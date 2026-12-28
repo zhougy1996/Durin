@@ -388,17 +388,17 @@ namespace
 
 	TEST_F(FSlowTaskModalTests, DelayedTasksReturnFocusAndIgnoreLateCancelForTheNextTask)
 	{
-		EXPECT_FALSE(Presenter.Tick(Feedback));
+		Presenter.Tick(Feedback);
 		EXPECT_FALSE(App.GetActiveModalWindow());
 		FSlowTask Task(100, "Preparing workspace", Feedback);
 		Task.MakeDialogDelayed(.25, true);
 		Now = .24;
-		EXPECT_FALSE(Presenter.Tick(Feedback));
+		Presenter.Tick(Feedback);
 		EXPECT_FALSE(App.GetActiveModalWindow());
 		Now = .25;
 		Task.SetProgress(.5, "Loading settings");
 		Task.SetDetails("Project settings and plugins");
-		EXPECT_FALSE(Presenter.Tick(Feedback));
+		Presenter.Tick(Feedback);
 		auto First = App.GetActiveModalWindow();
 		ASSERT_TRUE(First);
 		EXPECT_EQ(First->GetParentWindow(), Owner);
@@ -409,13 +409,13 @@ namespace
 		Task.Complete();
 		FSlowTask Next(0, "Opening level", Feedback);
 		Next.MakeDialog(true);
-		EXPECT_FALSE(Presenter.Tick(Feedback));
+		Presenter.Tick(Feedback);
 		EXPECT_FALSE(Next.ShouldCancel());
 		ASSERT_TRUE(App.GetActiveModalWindow());
 		EXPECT_NE(First, App.GetActiveModalWindow());
 		EXPECT_FALSE(First->GetNativeWindow()->IsVisible());
 		Next.Fail("Stopped");
-		EXPECT_FALSE(Presenter.Tick(Feedback));
+		Presenter.Tick(Feedback);
 		EXPECT_FALSE(App.GetActiveModalWindow());
 		EXPECT_EQ(App.GetFocusedWindow(), Native);
 		EXPECT_EQ(App.GetWindows().size(), 1u);
@@ -438,7 +438,7 @@ namespace
 		EXPECT_TRUE(Task.ShouldCancel());
 		EXPECT_EQ(Logic, GFrameCounter);
 		EXPECT_EQ(Render, GRenderFrameCounter);
-		EXPECT_FALSE(Presenter.Tick(Feedback));
+		Presenter.Tick(Feedback);
 		EXPECT_TRUE(App.GetActiveModalWindow());
 		Task.Cancel();
 		Presenter.TickBlocking(Feedback);
@@ -456,7 +456,7 @@ namespace
 		FSlowTask Second(0, "Second", Other);
 		Second.MakeDialog(true);
 		ASSERT_EQ(First.GetSnapshot()->Id, Second.GetSnapshot()->Id);
-		EXPECT_FALSE(Presenter.Tick(Other));
+		Presenter.Tick(Other);
 		EXPECT_FALSE(Second.ShouldCancel());
 		Other.Retire();
 		Presenter.Tick(Other);
@@ -492,7 +492,7 @@ namespace
 		ASSERT_TRUE(App.GetActiveModalWindow());
 		auto NativeTask = App.GetActiveModalWindow()->GetNativeWindow();
 		App.OnWindowCloseRequested(NativeTask);
-		EXPECT_FALSE(Presenter.Tick(Feedback));
+		Presenter.Tick(Feedback);
 		EXPECT_FALSE(Parent.ShouldCancel());
 		ASSERT_TRUE(App.GetActiveModalWindow());
 		EXPECT_EQ(App.GetActiveModalWindow()->GetNativeWindow(), NativeTask);
@@ -502,9 +502,10 @@ namespace
 			Presenter.Tick(Feedback);
 			ASSERT_TRUE(App.GetActiveModalWindow());
 			App.OnWindowCloseRequested(App.GetActiveModalWindow()->GetNativeWindow());
-			EXPECT_TRUE(Presenter.Tick(Feedback));
+			const auto Visible = Presenter.Tick(Feedback);
+			ASSERT_TRUE(Visible);
+			EXPECT_TRUE(Visible->bCancelRequested);
 			EXPECT_TRUE(Child.ShouldCancel());
-			EXPECT_FALSE(Presenter.Tick(Feedback));
 		}
 		EXPECT_TRUE(Parent.ShouldCancel());
 		Presenter.Tick(Feedback);

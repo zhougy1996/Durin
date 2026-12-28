@@ -38,13 +38,13 @@ namespace Durin
 					Source->Update();
 					return Source->Revision;
 				};
-				RegisterAttribute("Fields", Source->HasChanged ? TAttribute<uint64>::CreateLive(Read)
-					: TAttribute<uint64>::CreateLambda(Read), [this, Source](uint64 Revision) {
-						ApplyFields(*Source, Revision);
-					});
+				Fields.Assign(*this, TAttribute<uint64>::CreateLambda(Read), [this, Source](uint64 Revision) {
+					ApplyFields(*Source, Revision);
+				});
 			}
 
 		private:
+			TMonaAttribute<uint64, EMonaInvalidateWidgetReason::None> Fields;
 			auto ApplyFields(const FDetailTextSource& Source, uint64 Revision) -> void
 			{
 				if (!Grid->GetParent())

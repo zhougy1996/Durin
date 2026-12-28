@@ -147,7 +147,6 @@ namespace Durin::LevelEditor
 		std::shared_ptr<MSearchBox> Search;
 		std::shared_ptr<MLabel> Status = std::make_shared<MEllipsisLabel>("", &FMonaStyles::Caption);
 		std::shared_ptr<MButton> ToggleVisibility;
-		std::shared_ptr<MMenuAnchor> Options;
 		bool RulesEditable = false;
 		std::optional<FLevelRenameTarget> PendingRename;
 		std::weak_ptr<MOutlinerRow> EditingRow;
@@ -214,14 +213,13 @@ namespace Durin::LevelEditor
 			-> std::shared_ptr<FMonaMenu>
 		{
 			auto Rules = std::make_shared<FMonaMenu>();
-			Rules->Count = N;
-			Rules->Query = [Binding = DragDrop, Field, Names](size_t I) {
-				return FMonaMenuEntry{Names[I], {}, true, static_cast<size_t>((*Binding).*Field) == I};
-			};
-			Rules->Select = [Weak = weak_from_this(), Field](size_t I) {
-				if (auto View = Weak.lock(); View && View->RulesEditable)
-					(*View->DragDrop).*Field = static_cast<TRule>(I);
-			};
+			for (size_t I = 0; I < N; ++I)
+				Rules->push_back({Names[I], {
+					.Execute = [Weak = weak_from_this(), Field, I] {
+						if (auto View = Weak.lock(); View && View->RulesEditable)
+							(*View->DragDrop).*Field = static_cast<TRule>(I);
+					},
+					.IsChecked = [Binding = DragDrop, Field, I] { return static_cast<size_t>((*Binding).*Field) == I; }}});
 			return Rules;
 		}
 
@@ -230,16 +228,16 @@ namespace Durin::LevelEditor
 			using FDrop = FWorldOutlinerTreeDragDrop;
 			auto Attach = RuleMenu(&FDrop::AttachmentRule, FDrop::AttachNames);
 			auto Detach = RuleMenu(&FDrop::DetachmentRule, FDrop::DetachNames);
-			const std::array Actions{Commands.ExpandAll, Commands.CollapseAll, Commands.ShowAll};
-			static constexpr std::array Labels{"Expand all", "Collapse all", "Show all", "Attach", "Detach"};
-			auto List = Root->TreeCommands;
-			return MMenuAnchor::CreateMenu("Options", Labels.size(), [Weak = weak_from_this(), List, Actions, Attach, Detach](size_t I) {
-				if (I < Actions.size()) return FMonaMenuEntry{Labels[I], {}, List->CanExecuteAction(Actions[I])};
+			FMonaMenu Items;
+			for (const auto& Command : {Commands.ExpandAll, Commands.CollapseAll, Commands.ShowAll})
+				Items.push_back(FMonaMenuEntry::FromCommand(Root->TreeCommands, Command));
+			auto Editable = [Weak = weak_from_this()] {
 				auto View = Weak.lock();
-				return FMonaMenuEntry{Labels[I], {}, View && View->RulesEditable, false, I == Actions.size() ? Attach : Detach};
-			}, [List, Actions](size_t I) {
-				if (I < Actions.size()) List->TryExecuteAction(Actions[I]);
-			});
+				return View && View->RulesEditable;
+			};
+			Items.push_back({"Attach", {.CanExecute = Editable}, Attach});
+			Items.push_back({"Detach", {.CanExecute = Editable}, Detach});
+			return MMenuAnchor::CreateMenu("Options", std::move(Items));
 		}
 
 		auto OpenMenu(FMonaWorldOutliner& Owner, FMonaListItemId Item, FVector2f Point) -> void
@@ -370,7 +368,7 @@ namespace Durin::LevelEditor
 				if (auto Self = Weak.lock()) Self->Search->GetInput()->RequestFocus();
 			}});
 			Root->PanelCommands->MapAction(Commands.ClearFilter, {[Weak] {
-				if (auto Self = Weak.lock()) Self->Search->GetInput()->SetText("");
+				if (auto Self = Weak.lock()) Self->Search->GetInput()->ResetText("");
 			}});
 			// Import only tree commands. Text editing retains its own shortcuts.
 			Root->TreeCommands->MapAction(Commands.FocusSelection, {
@@ -433,14 +431,20 @@ namespace Durin::LevelEditor
 				}});
 			}
 			auto Filter = std::make_shared<MHorizontalBox>();
-			Search = MSearchBox::Create("", EditorIcon(EEditorIcon::Search), EditorIcon(EEditorIcon::Close),
-				"Search", [Weak, Command = Commands.ClearFilter] {
-					if (auto Self = Weak.lock()) Self->Root->PanelCommands->TryExecuteAction(Command);
-				});
+			Search = MSearchBox::Create(MSearchBox::FArguments{}
+				.SearchIcon(EditorIcon(EEditorIcon::Search))
+				.ClearIcon(EditorIcon(EEditorIcon::Close))
+				.OnTextChanged([Weak](std::string_view Text) {
+					if (auto Self = Weak.lock()) Self->Hierarchy.SetFilter(Text);
+				})
+				.OnEditFinished([Weak] {
+					if (auto Self = Weak.lock()) Self->Tree->RequestFocus();
+				}));
+			Search->GetInput()->SetBubbleUnchangedEscape(false);
 			Search->GetInput()->SetName("Search Outliner");
 			Search->GetInput()->SetToolTipText("Search actors and folders");
 			Filter->AddChild(Search, FMonaBoxSize::Fill());
-			Options = BuildOptions(Commands);
+			auto Options = BuildOptions(Commands);
 			Options->SetToolTipText("Expansion, visibility and drag rules");
 			Filter->AddChild(Options, {}, {.Padding = {4, 0, 0, 0}});
 			Root->AddChild(Filter, {}, {.Padding = {6, 3, 6, 3}});
@@ -480,15 +484,14 @@ namespace Durin::LevelEditor
 		{
 			if (Menu->IsCollapsed()) Targets = {};
 			else if (!Targets.Matches(Context)) Menu->Close();
-			// Enter and Escape finish a draft. Pointer transfers and native focus loss already chose a destination.
-			if (Search->GetInput()->HasFocus() && !Search->GetInput()->IsEditingText()) Tree->RequestFocus();
 			auto* Level = Context.GetLevel();
 			const auto Change = Hierarchy.Refresh(Level);
-			const bool FilterChanged = Hierarchy.SetFilter(Search->Refresh());
-			auto Name = LevelDisplayName(Level);
-			const bool Rebind = FilterChanged || Change != FWorldOutlinerHierarchy::ERefresh::None || Name != LevelName;
-			LevelName = std::move(Name);
 			Hierarchy.RequestTreeRefresh(*Tree);
+			const auto Source = Hierarchy.GetTreeSource();
+			auto Name = LevelDisplayName(Level);
+			const bool SourceChanged = Previous.lock() != Source;
+			const bool Rebind = SourceChanged || Change != FWorldOutlinerHierarchy::ERefresh::None || Name != LevelName;
+			LevelName = std::move(Name);
 			Selection->PreserveScroll(*Tree);
 			Selection->SynchronizeIfNeeded(*Tree);
 			// A search, label or visibility edit can leave both the order and all mounted row IDs intact.
@@ -501,8 +504,7 @@ namespace Durin::LevelEditor
 					else Row.UpdateVisibility(Hierarchy.Resolve(Id->Value));
 				}
 			}
-			const auto Source = Hierarchy.GetTreeSource();
-			if (Previous.lock() != Source)
+			if (SourceChanged)
 			{
 				Previous = Source;
 				const auto Info = Level ? Source->GetInfo(Source->GetRoots().front()) : std::nullopt;
@@ -513,7 +515,6 @@ namespace Durin::LevelEditor
 			const bool Editable = Commands.CanEditLevel(Context, Level);
 			RefreshRename(Context);
 			RulesEditable = Editable;
-			Options->RefreshMenu();
 			ToggleVisibility->SetCollapsed(Context.GetSelectedActors().empty() || Entry->IsMounted());
 			if (!ToggleVisibility->IsCollapsed())
 			{

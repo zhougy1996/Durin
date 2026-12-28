@@ -33,10 +33,9 @@ namespace Durin::PropertyEditor
 		if (std::holds_alternative<FSoftObjectPath>(Empty)) Config.AssignmentMode = EAssetAssignmentMode::AssetPath;
 		bActors = AssetPicker::MatchesClass(Required, AActor::StaticClass(), EAssetClassPolicy::Derived);
 		if (!OnChanged) return;
-		auto Changed = [this, Notify = std::move(OnChanged)] { ++Revision; Notify(); };
 		if (bActors)
-			ActorChanged = FEditorSupportDelegates::ActorHierarchyChanged.AddLambda([Changed](DLevel&, FActorHierarchyChange) { Changed(); });
-		else Assets = AssetPicker::CreateSearch(std::move(Changed));
+			ActorChanged = FEditorSupportDelegates::ActorHierarchyChanged.AddLambda([OnChanged](DLevel&, FActorHierarchyChange) { OnChanged(); });
+		else Assets = AssetPicker::CreateSearch(std::move(OnChanged));
 	}
 
 	FReferencePicker::~FReferencePicker()

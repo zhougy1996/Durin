@@ -23,6 +23,9 @@ namespace Durin::LevelEditor
 				if (auto V = Weak.lock(); V && Reason != EMonaTextCommit::FocusTransfer) V->Decision = EDecision::Save;
 				return true;
 			});
+			View->Field->SetOnTextChanged([Weak](std::string_view) {
+				if (auto V = Weak.lock()) V->Error->SetText("");
+			});
 			View->Field->SetBubbleUnchangedEscape(true);
 			Form->AddChild(View->Field, {}, {.Padding = {12, 0, 12, 8}});
 		}
@@ -52,20 +55,11 @@ namespace Durin::LevelEditor
 	auto FLevelSaveDialog::SetError(std::string Message) -> void
 	{
 		Error->SetText(std::move(Message));
-		if (Field)
-		{
-			RejectedPath = Field->GetText();
-			Field->RequestFocus();
-		}
+		if (Field) Field->RequestFocus();
 	}
 
 	auto FLevelSaveDialog::TakeDecision() -> EUnsavedLevelDialogDecision
 	{
-		if (Field && !Error->GetText().empty())
-		{
-			const auto Path = Field->IsEditingText() ? Field->GetDraft() : std::string_view(Field->GetText());
-			if (Path != RejectedPath) Error->SetText("");
-		}
 		return bCancelled ? EUnsavedLevelDialogDecision::Cancel
 			: std::exchange(Decision, EUnsavedLevelDialogDecision::None);
 	}

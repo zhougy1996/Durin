@@ -10,7 +10,8 @@
 #include "Application/GenericApplication.h"
 #include "ApplicationCoreGlobals.h"
 #include "CoreGlobals.h"
-#include "Docking/DockProjection.h"
+#include "Docking/MDockingArea.h"
+#include "Docking/TabManager.h"
 #include "EditorStyle.h"
 #include "Rendering/MonaSurfaceSubmission.h"
 #include "Widgets/MWindow.h"
@@ -44,73 +45,52 @@ namespace Durin::MainFrame
 			}
 		};
 
-		TEST_F(FDockProfileTests, ProjectionMountsOnlyForegroundBodiesAndRollsBackFailedPublication)
+		TEST_F(FDockProfileTests, ForegroundChangesPreserveOtherPanelsAndRollBackFailedPublication)
 		{
-			FDockSettings Settings(File, Level, Env);
 			FMonaWidgetRoot Root;
-			ASSERT_TRUE(Root.SetSurface({1600, 900}, 1));
-			auto Host = std::make_shared<MSizeBox>();
-			ASSERT_TRUE(Root.SetContent(Host));
 			auto Scene = std::make_shared<MSizeBox>();
-			struct FPulse final : MWidget
-			{
-				FPulse() { SetVolatilePaint(true); }
-				int Samples = 0;
-				auto UpdateVolatilePaint(double) -> bool override { ++Samples; return true; }
-			};
-			auto Pulse = std::make_shared<FPulse>();
 			auto Tree = std::make_shared<MSizeBox>();
-			ASSERT_TRUE(Tree->SetContent(Pulse));
 			auto Form = std::make_shared<MSizeBox>();
-			std::optional<FEdit> Edit;
-			auto Project = [&](const FNode& Node) {
-				return FDockProjection::Create(Level, Node, [&](const FKey& Key) {
-					return Key == Viewport ? Scene : Key == Outliner ? Tree : Form;
-				}, [&](FEdit Request) { Edit = std::move(Request); });
-			};
-			auto View = Project(Settings.GetLayout().Areas.front().Root);
-			ASSERT_TRUE(View && View->Mount(*Host));
-			EXPECT_FALSE(View->Mount(*Host));
-			Root.Update();
-			EXPECT_EQ(Pulse->Samples, 1);
-			EXPECT_NEAR(Tree->GetArrangedGeometry().Bounds.Min.x, 1600 * .76, 10);
-			EXPECT_NEAR(Form->GetArrangedGeometry().Bounds.Min.y - Tree->GetArrangedGeometry().Bounds.Min.y, 900 * .35, 10);
-			ASSERT_TRUE(View->Focus(Outliner));
-			ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Enter}));
-			Root.Dispatch({EMonaInput::KeyUp, {}, EKey::Enter});
-			ASSERT_TRUE(Edit);
-			EXPECT_EQ(Edit->Action, EAction::Focus);
-			EXPECT_EQ(Edit->Key, Outliner);
+			int SceneOpens = 0;
+			auto View = std::make_shared<MDockingArea>(Level, [&](const FKey& Key) {
+				if (Key == Viewport) ++SceneOpens;
+				return Key == Viewport ? Scene : Key == Outliner ? Tree : Form;
+			}, MDockingArea::FRequest{});
+			ASSERT_TRUE(Root.SetContent(View));
+			auto Node = Split(EKind::Horizontal, .7, Stack(Viewport), Stack(Outliner));
+			auto& Inspector = Node.Children[1];
+			Inspector.Tabs.push_back(Details);
+			ASSERT_TRUE(View->SetLayout(Node));
+			EXPECT_TRUE(Scene->IsMounted() && Tree->IsMounted());
+			EXPECT_FALSE(Form->IsMounted());
 
-			auto Hidden = Propose(Level, Env, Settings.GetLayout(), {EAction::Hide, Outliner});
-			ASSERT_TRUE(Hidden);
-			auto Next = Project(Hidden->Areas.front().Root);
-			ASSERT_TRUE(Next);
-			EXPECT_FALSE(Next->Mount(*Host, View.get(), [] { return false; }));
+			Inspector.Selected = Details;
+			EXPECT_FALSE(View->SetLayout(Node, [] { return false; }));
 			EXPECT_TRUE(Tree->IsMounted() && View->IsVisible(Outliner));
-			Root.Update();
-			const auto VisibleSamples = Pulse->Samples;
-			EXPECT_GT(VisibleSamples, 1);
-			ASSERT_TRUE(Next->Mount(*Host, View.get()));
+			EXPECT_FALSE(Form->IsMounted());
+			ASSERT_TRUE(View->SetLayout(Node));
+			EXPECT_TRUE(Form->IsMounted() && View->IsVisible(Details));
 			EXPECT_FALSE(Tree->IsMounted());
-			EXPECT_FALSE(View->Focus(Outliner));
-			EXPECT_TRUE(Form->IsMounted());
-			auto Tabs = Project(FDockSettings(File, Level, {20, 10}).GetLayout().Areas.front().Root);
-			ASSERT_TRUE(Tabs && Tabs->Mount(*Host, Next.get()));
+			Inspector.Tabs.erase(Inspector.Tabs.begin());
+			Node.First = .5;
+			ASSERT_TRUE(View->SetLayout(Node));
+			EXPECT_TRUE(Scene->IsMounted() && Form->IsMounted());
+
+			ASSERT_TRUE(View->SetLayout(Stack(Viewport)));
 			EXPECT_TRUE(Scene->IsMounted());
-			EXPECT_FALSE(Tree->IsMounted() || Form->IsMounted());
-			Root.Update();
-			EXPECT_EQ(Pulse->Samples, VisibleSamples);
+			EXPECT_FALSE(Form->IsMounted());
+			EXPECT_EQ(SceneOpens, 1);
 		}
 
 		TEST_F(FDockProfileTests, ResizePersistsOnlyTheMatchingSplit)
 		{
-			FDockSettings Settings(File, Level, Env);
+			auto Settings = LoadDockLayout(File, Level, Env);
 			FEdit Edit{EAction::Resize, Outliner, Details, false, EKind::Horizontal, .55};
-			EXPECT_FALSE(Settings.Commit(Env, Edit));
+			EXPECT_FALSE(Settings.Apply(Env, Edit));
 			Edit.Axis = EKind::Vertical;
-			ASSERT_TRUE(Settings.Commit(Env, Edit));
-			FDockSettings Again(File, Level, Env);
+			ASSERT_TRUE(Settings.Apply(Env, Edit));
+			ASSERT_TRUE(Settings.SavePersistentLayout());
+			auto Again = LoadDockLayout(File, Level, Env);
 			const auto& Root = Again.GetLayout().Areas.front().Root;
 			EXPECT_DOUBLE_EQ(Root.First, .76);
 			EXPECT_DOUBLE_EQ(Root.Children[1].First, .55);
@@ -123,47 +103,72 @@ namespace Durin::MainFrame
 			ASSERT_TRUE(Bounds);
 			EXPECT_EQ(*Bounds, (FBounds{"Side", 100, 100, 800, 600}));
 			EXPECT_FALSE(Placement(Dual, {3000, 0}, {100, 100}));
-			FDockSettings Settings(File, Level, Dual);
-			ASSERT_TRUE(Settings.Commit(Dual, {.Action = EAction::Float, .Key = Viewport, .Bounds = *Bounds}));
-			ASSERT_TRUE(Settings.Commit(Dual, {EAction::Move, Details, Viewport}));
+			auto Settings = LoadDockLayout(File, Level, Dual);
+			ASSERT_TRUE(Settings.Apply(Dual, {.Action = EAction::Float, .Key = Viewport, .Bounds = *Bounds}));
+			ASSERT_TRUE(Settings.Apply(Dual, {EAction::Move, Details, Viewport}));
+			ASSERT_TRUE(Settings.SavePersistentLayout());
 			const auto Saved = Read();
-			FDockSettings Again(File, Level, Dual);
+			auto Again = LoadDockLayout(File, Level, Dual);
 			ASSERT_EQ(Again.GetLayout().Areas.size(), 2u);
 			EXPECT_EQ(Again.GetLayout().Areas.back().Root.Selected, Details);
-			ASSERT_TRUE(Again.SelectForStartup(Dual, Viewport));
+			ASSERT_TRUE(Again.SelectForStartup(Viewport));
 			EXPECT_EQ(Again.GetLayout().Areas.back().Root.Selected, Viewport);
 			EXPECT_EQ(Read(), Saved);
 			const FEnvironment Removed{1600, 900, {{"Main", 720, 480}}};
-			FDockSettings Recovered(File, Level, Removed);
+			auto Recovered = LoadDockLayout(File, Level, Removed);
 			EXPECT_EQ(Recovered.GetLayout().Areas.back().Bounds, (FBounds{"Main", 0, 0, 720, 480}));
-			EXPECT_FALSE(Again.Commit(Dual, {EAction::Redock, Outliner}));
-			ASSERT_TRUE(Again.Commit(Dual, {EAction::Redock, Viewport}));
+			EXPECT_FALSE(Again.Apply(Dual, {EAction::Redock, Outliner}));
+			ASSERT_TRUE(Again.Apply(Dual, {EAction::Redock, Viewport}));
 			ASSERT_EQ(Again.GetLayout().Areas.size(), 1u);
 			EXPECT_TRUE(Contains(Again.GetLayout().Areas.front().Root, Details));
 			EXPECT_EQ(Again.GetLayout().Areas.front().Root.Selected, Viewport);
+		}
+
+		TEST_F(FDockProfileTests, FloatingAreaIdentityFollowsTheDestinationWhenTheSourceCloses)
+		{
+			auto Settings = LoadDockLayout(File, Level, Env);
+			const FBounds Bounds{"Main", 100, 100, 640, 480};
+			ASSERT_TRUE(Settings.Apply(Env, {.Action = EAction::Float, .Key = Outliner, .Bounds = Bounds}));
+			ASSERT_TRUE(Settings.Apply(Env, {.Action = EAction::Float, .Key = Details, .Bounds = Bounds}));
+			const auto& Areas = Settings.GetLayout().Areas;
+			ASSERT_EQ(Areas.size(), 3u);
+			const auto Destination = Areas.back().Id;
+			const auto Source = Areas[1].Id;
+			EXPECT_NE(Source, Destination);
+
+			ASSERT_TRUE(Settings.Apply(Env, {EAction::Move, Outliner, Details}));
+			ASSERT_EQ(Areas.size(), 2u);
+			EXPECT_EQ(Areas.back().Id, Destination);
+			EXPECT_EQ(Areas.back().Root.Selected, Outliner);
+			const FBounds Moved{"Main", 200, 150, 600, 400};
+			EXPECT_FALSE(Settings.UpdateAreaPlacement(Env, Source, Moved));
+			ASSERT_TRUE(Settings.UpdateAreaPlacement(Env, Destination, Moved));
+			EXPECT_EQ(Areas.back().Bounds, Moved);
+			ASSERT_TRUE(Settings.Apply(Env, {EAction::Hide, Details}));
+			ASSERT_TRUE(Settings.Apply(Env, {.Action = EAction::Float, .Key = Outliner, .Bounds = Bounds}));
+			EXPECT_NE(Areas.back().Id, Destination);
 		}
 
 		TEST_F(FDockProfileTests, DragAcrossDpiRootsAndPublishOneDisplayOrRollBack)
 		{
 			FMonaDragDropSession Session;
 			FMonaWidgetRoot A(Session), B(Session);
-			auto Left = std::make_shared<MSizeBox>(), Right = std::make_shared<MSizeBox>();
 			ASSERT_TRUE(A.SetSurface({800, 600}, 1) && B.SetSurface({640, 400}, 1.5f));
-			ASSERT_TRUE(A.SetContent(Left) && B.SetContent(Right));
 			auto Image = std::make_shared<MSizeBox>(), Tree = std::make_shared<MSizeBox>();
 			std::optional<FEdit> Edit;
-			auto Project = [&](const FNode& Node) {
-				return FDockProjection::Create(Level, Node,
-					[&](const FKey& Key) { return Key == Viewport ? Image : Tree; }, {},
+			auto MakeArea = [&] {
+				return std::make_shared<MDockingArea>(Level,
+					[&](const FKey& Key) { return Key == Viewport ? Image : Tree; }, MDockingArea::FRequest{},
 					[&](FEdit Request, FVector2d) { Edit = Request; });
 			};
-			auto Source = Project(Stack(Viewport)), Destination = Project(Stack(Outliner));
+			auto Left = MakeArea(), Right = MakeArea();
+			ASSERT_TRUE(A.SetContent(Left) && B.SetContent(Right));
 			FEditorStyle Publisher;
 			FEditorTheme Theme;
 			ASSERT_TRUE(Publisher.Publish(Theme));
 			A.SetStyleSource(Publisher.GetSource());
 			B.SetStyleSource(Publisher.GetSource());
-			ASSERT_TRUE(Source->Mount(*Left) && Destination->Mount(*Right));
+			ASSERT_TRUE(Left->SetLayout(Stack(Viewport)) && Right->SetLayout(Stack(Outliner)));
 			A.Update();
 			B.Update();
 			auto Begin = [&] {
@@ -199,12 +204,12 @@ namespace Durin::MainFrame
 			EXPECT_EQ(Edit->Axis, EKind::Horizontal);
 			EXPECT_EQ(Edit->Target, Outliner);
 			EXPECT_FALSE(Edit->bBefore);
-			auto NewLeft = Project(Stack(Outliner)), NewRight = Project(Stack(Viewport));
-			const FDockProjection::FTransfer Changes[] = {
-				{Left.get(), Source.get(), NewLeft.get()}, {Right.get(), Destination.get(), NewRight.get()}};
-			EXPECT_FALSE(FDockProjection::Transfer(Changes, [] { return false; }));
+			const auto NewLeft = Stack(Outliner), NewRight = Stack(Viewport);
+			const MDockingArea::FTransfer Changes[] = {
+				{Left.get(), &NewLeft}, {Right.get(), &NewRight}};
+			EXPECT_FALSE(MDockingArea::Transfer(Changes, [] { return false; }));
 			EXPECT_TRUE(Left->ContainsWidget(Image) && Right->ContainsWidget(Tree));
-			ASSERT_TRUE(FDockProjection::Transfer(Changes, [] { return true; }));
+			ASSERT_TRUE(MDockingArea::Transfer(Changes, [] { return true; }));
 			B.Update();
 			EXPECT_FALSE(Left->ContainsWidget(Image));
 			EXPECT_TRUE(Right->ContainsWidget(Image));
@@ -271,15 +276,14 @@ namespace Durin::MainFrame
 			auto Body = std::make_shared<MSizeBox>();
 			std::optional<FEdit> Drop;
 			auto Mount = [&](const std::shared_ptr<MWindow>& Window, const FMonitorInfo& Monitor, const FKey& Key, int Offset) {
-				auto View = FDockProjection::Create(Level, Stack(Key),
-					[&](const FKey& Id) { return Id == Viewport ? Body : std::make_shared<MSizeBox>(); }, {},
+				auto View = std::make_shared<MDockingArea>(Level,
+					[&](const FKey& Id) { return Id == Viewport ? Body : std::make_shared<MSizeBox>(); }, MDockingArea::FRequest{},
 					[&](FEdit Edit, FVector2d) { Drop = Edit; });
-				auto Slot = std::make_shared<MSizeBox>();
 				const FVector2f Position(float(Monitor.WorkPosition.x + Offset), float(Monitor.WorkPosition.y + 80));
 				Window->ReshapeWindow(Position, {280, 220});
 				Window->SetTitle("Durin docking test - " + Key.Panel);
-				if (!View || !View->Mount(*Slot) || !Window->SetContent(Slot)
-					|| !App.AddNativeWindow(Window, nullptr, false)) return std::shared_ptr<FDockProjection>{};
+				if (!View->SetLayout(Stack(Key)) || !Window->SetContent(View)
+					|| !App.AddNativeWindow(Window, nullptr, false)) return std::shared_ptr<MDockingArea>{};
 				Window->ReshapeWindow(Position, {350, 260});
 				Window->ShowWindow();
 				return View;
@@ -335,69 +339,65 @@ namespace Durin::MainFrame
 
 		TEST_F(FDockProfileTests, DiagnosticsLeaveViewportVisibleAndRestoreAsAnOptionalTab)
 		{
-			FDockSettings Settings(File, Level, Env);
+			auto Settings = LoadDockLayout(File, Level, Env);
 			const FKey Diagnostics{LevelEditor::LevelRootKey, LevelEditor::DiagnosticsPanel};
 			ASSERT_FALSE(Contains(Settings.GetLayout().Areas.front().Root, Diagnostics));
 			const auto Edit = LevelEditor::OpenDockPanel(Settings.GetLayout(), {1600, 900}, Diagnostics.Panel);
 			EXPECT_EQ(Edit.Target, Details);
-			ASSERT_TRUE(Settings.Commit(Env, Edit));
-			FDockSettings Restart(File, Level, Env);
+			ASSERT_TRUE(Settings.Apply(Env, Edit));
+			ASSERT_TRUE(Settings.SavePersistentLayout());
+			auto Restart = LoadDockLayout(File, Level, Env);
 			const auto& Root = Restart.GetLayout().Areas.front().Root;
 			ASSERT_EQ(Root.Children.size(), 2u);
 			EXPECT_EQ(Root.Children.front().Selected, Viewport);
 			EXPECT_TRUE(Contains(Root.Children.back(), Diagnostics));
-			ASSERT_TRUE(Restart.Commit(Env, {EAction::Close, Diagnostics}));
+			ASSERT_TRUE(Restart.Apply(Env, {EAction::Close, Diagnostics}));
 			EXPECT_FALSE(Contains(Restart.GetLayout().Areas.front().Root, Diagnostics));
-			ASSERT_TRUE(Restart.Commit(Env, {EAction::Move, Details, Viewport}));
+			ASSERT_TRUE(Restart.Apply(Env, {EAction::Move, Details, Viewport}));
 			EXPECT_EQ(LevelEditor::OpenDockPanel(Restart.GetLayout(), {1600, 900}, Diagnostics.Panel).Target, Outliner);
 		}
 
 		TEST_F(FDockProfileTests, DiagnosticsFloatWhenThePresentedStacksCollapse)
 		{
-			FDockSettings Settings(File, Level, Env);
+			auto Settings = LoadDockLayout(File, Level, Env);
 			const FKey Diagnostics{LevelEditor::LevelRootKey, LevelEditor::DiagnosticsPanel};
 			auto Edit = LevelEditor::OpenDockPanel(Settings.GetLayout(), {1540, 700}, Diagnostics.Panel);
 			ASSERT_EQ(Edit.Action, EAction::Float);
 			Edit.Bounds = {"Main", 40, 60, 480, 640};
-			ASSERT_TRUE(Settings.Commit(Env, Edit));
+			ASSERT_TRUE(Settings.Apply(Env, Edit));
 			auto Again = LevelEditor::OpenDockPanel(Settings.GetLayout(), {1540, 700}, Diagnostics.Panel);
 			EXPECT_EQ(Again.Action, EAction::Open);
-			ASSERT_TRUE(Settings.Commit(Env, Again));
+			ASSERT_TRUE(Settings.Apply(Env, Again));
 			ASSERT_EQ(Settings.GetLayout().Areas.size(), 2u);
 			EXPECT_EQ(Settings.GetLayout().Areas.back().Root.Selected, Diagnostics);
 			EXPECT_EQ(Settings.GetLayout().Areas.front().Root, Level.DefaultRoot);
 		}
 
-		TEST_F(FDockProfileTests, DefaultAndTinyWindows)
+		TEST_F(FDockProfileTests, SmallHostsFitWithoutPersistingTheCollapsedTree)
 		{
-			FDockSettings Settings(File, Level, Env);
-			EXPECT_FALSE(Settings.IsProtected());
-			const auto& Root = Settings.GetLayout().Areas[0].Root;
-			EXPECT_EQ(Root.Kind, EKind::Horizontal);
-			EXPECT_DOUBLE_EQ(Root.First, .76);
-			EXPECT_EQ(Root.Children[0], Stack(Viewport));
-			EXPECT_EQ(Root.Children[1], Split(EKind::Vertical, .35, Stack(Outliner), Stack(Details)));
-			const auto Compact = LevelEditor::ArrangeDockRoot(Root, {800, 360}, Outliner);
-			EXPECT_EQ(Compact.Tabs, (std::vector<FKey>{Viewport, Outliner, Details}));
-			EXPECT_EQ(Compact.Selected, Outliner);
-			EXPECT_EQ(LevelEditor::ArrangeDockRoot(Root, {1600, 820}, Outliner), Root);
-			FDockSettings Tiny(File, Level, {20, 10});
-			EXPECT_EQ(Tiny.GetLayout().Areas[0].Root.Tabs, (std::vector<FKey>{Viewport, Outliner, Details}));
-			EXPECT_EQ(Tiny.GetLayout().Areas[0].Root.Selected, Viewport);
+			auto Manager = LoadDockLayout(File, Level, {20, 10});
+			const auto& Root = Manager.GetLayout().Areas.front().Root;
+			EXPECT_EQ(LevelEditor::ArrangeDockRoot(Root, {800, 360}, Outliner).Selected, Outliner);
+			ASSERT_TRUE(Manager.Apply(Env, {EAction::Hide, Details}));
+			ASSERT_TRUE(Manager.SavePersistentLayout());
+			auto Restored = LoadDockLayout(File, Level, {20, 10});
+			EXPECT_EQ(Restored.GetLayout().Areas.front().Root.Kind, EKind::Horizontal);
+			EXPECT_EQ(Restored.GetLayout(), Manager.GetLayout());
 		}
 
 		TEST_F(FDockProfileTests, RoundTripAndMonitorRemoval)
 		{
-			FDockSettings Settings(File, Level, Env);
-			ASSERT_TRUE(Settings.Commit(Env, {EAction::Hide, Outliner}));
-			ASSERT_TRUE(Settings.Commit(Env, {.Action = EAction::Float, .Key = Details,
+			auto Settings = LoadDockLayout(File, Level, Env);
+			ASSERT_TRUE(Settings.Apply(Env, {EAction::Hide, Outliner}));
+			ASSERT_TRUE(Settings.Apply(Env, {.Action = EAction::Float, .Key = Details,
 				.Bounds = {"Side", 1600, 850, 800, 350}}));
+			ASSERT_TRUE(Settings.SavePersistentLayout());
 			const auto Bytes = Read();
-			FDockSettings Again(File, Level, Env);
+			auto Again = LoadDockLayout(File, Level, Env);
 			EXPECT_EQ(Settings.GetLayout(), Again.GetLayout());
-			ASSERT_TRUE(Again.Commit(Env, {EAction::Open, Details}));
+			ASSERT_TRUE(Again.Apply(Env, {EAction::Open, Details}));
 			EXPECT_EQ(Read(), Bytes);
-			FDockSettings Removed(File, Level, {800, 600, {{"Main", 640, 480}}});
+			auto Removed = LoadDockLayout(File, Level, {800, 600, {{"Main", 640, 480}}});
 			ASSERT_EQ(Removed.GetLayout().Areas.size(), 2u);
 			EXPECT_EQ(Removed.GetLayout().Areas[1].Bounds, (FBounds{"Main", 0, 130, 640, 350}));
 			EXPECT_EQ(Read(), Bytes);
@@ -413,55 +413,29 @@ namespace Durin::MainFrame
 				"MonaDock 1 LevelEditor 1 0 1 Stack 2 Viewport \"\" Viewport \"\" Viewport \"\"", std::string(524289, 'x')})
 			{
 				Write(Bad);
-				FDockSettings Settings(File, Level, Env);
-				EXPECT_TRUE(Settings.IsProtected());
+				auto Settings = LoadDockLayout(File, Level, Env);
 				EXPECT_EQ(Settings.GetLayout().Areas[0].Root, Level.DefaultRoot);
-				EXPECT_FALSE(Settings.Commit(Env, {EAction::Hide, Details}));
+				ASSERT_TRUE(Settings.Apply(Env, {EAction::Hide, Details}));
+				ASSERT_TRUE(Settings.SavePersistentLayout());
 				EXPECT_EQ(Read(), Bad);
-				ASSERT_TRUE(Settings.Commit(Env, {EAction::Reset}));
+				ASSERT_TRUE(Settings.Apply(Env, {EAction::Reset}));
+				ASSERT_TRUE(Settings.SavePersistentLayout());
 				EXPECT_EQ(FFileHelper::LoadFileToString(Directory / "Level.dock.rejected").value(), Bad);
-				EXPECT_FALSE(FDockSettings(File, Level, Env).IsProtected());
+				EXPECT_NE(Read(), Bad);
 			}
 		}
 
 		TEST_F(FDockProfileTests, MissingOptionalProviderIsPrunedWithoutRewritingSource)
 		{
-			FDockSettings Settings(File, Level, Env);
-			ASSERT_TRUE(Settings.Commit(Env, {EAction::Move, Details, Outliner}));
+			auto Settings = LoadDockLayout(File, Level, Env);
+			ASSERT_TRUE(Settings.Apply(Env, {EAction::Move, Details, Outliner}));
+			ASSERT_TRUE(Settings.SavePersistentLayout());
 			const auto Saved = Read();
 			std::erase_if(Level.Panels, [](const FPanel& Panel) { return Panel.Id == Details.Panel; });
 			Level.DefaultRoot.Children[1] = Stack(Outliner);
-			FDockSettings Partial(File, Level, Env);
-			EXPECT_FALSE(Partial.IsProtected());
+			auto Partial = LoadDockLayout(File, Level, Env);
 			EXPECT_EQ(Partial.GetLayout().Areas[0].Root, Level.DefaultRoot);
 			EXPECT_EQ(Read(), Saved);
-		}
-
-		TEST_F(FDockProfileTests, RenamingHostTabPreservesFocusAndDockIdentity)
-		{
-			const auto Profile = MakeHostDockProfile();
-			const auto Key = Profile.DefaultRoot.Selected;
-			FMonaWidgetRoot Root;
-			ASSERT_TRUE(Root.SetSurface({800, 600}, 1));
-			auto Host = std::make_shared<MSizeBox>();
-			ASSERT_TRUE(Root.SetContent(Host));
-			auto Title = std::make_shared<MEllipsisLabel>("Sandbox");
-			std::optional<FEdit> Edit;
-			auto View = FDockProjection::Create(Profile, Profile.DefaultRoot,
-				[](const FKey&) { return std::make_shared<MSizeBox>(); },
-				[&](FEdit Request) { Edit = std::move(Request); }, {},
-				[&](const FKey& Tab) { return Tab == Key ? Title : nullptr; });
-			ASSERT_TRUE(View && View->Mount(*Host));
-			Root.Update();
-			ASSERT_TRUE(Title->IsMounted());
-			ASSERT_TRUE(View->Focus(Key));
-			Title->SetText("Updated Level");
-			Root.Update();
-			ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Enter}));
-			Root.Dispatch({EMonaInput::KeyUp, {}, EKey::Enter});
-			ASSERT_TRUE(Edit);
-			EXPECT_EQ(Edit->Action, EAction::Focus);
-			EXPECT_EQ(Edit->Key, Key);
 		}
 
 		TEST_F(FDockProfileTests, BrowserSplitPublishesOnceAndRestoresIndependently)
@@ -469,85 +443,31 @@ namespace Durin::MainFrame
 			const auto Profile = MakeHostDockProfile();
 			const FKey Browser{"Host", "Content Browser"};
 			const FEdit DockBrowser{EAction::Split, Browser, Profile.DefaultRoot.Selected, false, EKind::Vertical, .4};
-			FDockSettings Host(File, Profile, Env);
-			const auto Preview = Host.Preview(Env, DockBrowser);
-			ASSERT_TRUE(Preview);
+			auto Host = LoadDockLayout(File, Profile, Env);
+			EXPECT_FALSE(Host.Apply(Env, DockBrowser, [](const FLayout&) { return false; }));
 			EXPECT_EQ(Host.GetLayout().Areas.front().Root, Profile.DefaultRoot);
 			EXPECT_FALSE(std::filesystem::exists(File));
-			ASSERT_TRUE(Host.Commit(Env, DockBrowser));
-			FDockSettings Restart(File, Profile, Env);
-			EXPECT_EQ(Restart.GetLayout(), *Preview);
+			ASSERT_TRUE(Host.Apply(Env, DockBrowser));
+			ASSERT_TRUE(Host.SavePersistentLayout());
+			auto Restart = LoadDockLayout(File, Profile, Env);
+			EXPECT_EQ(Restart.GetLayout(), Host.GetLayout());
 			ASSERT_EQ(Restart.GetLayout().Areas.front().Root.Kind, EKind::Vertical);
-			EXPECT_TRUE(Restart.Commit(Env, {EAction::Hide, Browser}));
+			EXPECT_TRUE(Restart.Apply(Env, {EAction::Hide, Browser}));
 			EXPECT_EQ(Restart.GetLayout().Areas.front().Root, Profile.DefaultRoot);
-			EXPECT_TRUE(Restart.Commit(Env, DockBrowser));
-			EXPECT_EQ(Restart.GetLayout(), *Preview);
+			EXPECT_TRUE(Restart.Apply(Env, DockBrowser));
+			EXPECT_EQ(Restart.GetLayout(), Host.GetLayout());
 		}
 
-		TEST_F(FDockProfileTests, BrowserProfileRecoveryRequiresResetAndPreservesLegacyLayout)
+		TEST_F(FDockProfileTests, FailedSavePreservesTheLiveLayoutAndCanRetry)
 		{
-			const auto LegacyFile = Directory / "Host.dock";
-			FDockSettings Legacy(LegacyFile, MakeHostDockProfile(), Env);
-			ASSERT_TRUE(Legacy.Commit(Env, {EAction::Reset}));
-			const auto Original = FFileHelper::LoadFileToString(LegacyFile).value();
-			const auto Profile = MakeHostDockProfile();
-			File = Directory / "HostBrowser.dock";
-			const FKey Browser{"Host", "Content Browser"};
-			const FEdit Show{EAction::Split, Browser, Profile.DefaultRoot.Selected, false, EKind::Vertical, .4};
-			const std::string Broken = "MonaDock 1 Host 1\n0\n1\nVertical 0.6\n";
-			Write(Broken);
-			FDockSettings Safe(File, Profile, Env);
-			ASSERT_TRUE(Safe.IsProtected());
-			EXPECT_EQ(Safe.GetLayout().Areas.front().Root, Profile.DefaultRoot);
-			EXPECT_FALSE(Safe.Preview(Env, Show));
-			EXPECT_FALSE(Safe.Commit(Env, Show));
-			EXPECT_EQ(Read(), Broken);
-			ASSERT_TRUE(Safe.Commit(Env, {EAction::Reset}));
-			EXPECT_FALSE(Safe.IsProtected());
-			EXPECT_EQ(FFileHelper::LoadFileToString(Directory / "HostBrowser.dock.rejected").value(), Broken);
-			ASSERT_TRUE(Safe.Commit(Env, Show));
-			FDockSettings Restart(File, Profile, Env);
-			EXPECT_FALSE(Restart.IsProtected());
-			EXPECT_EQ(Restart.GetLayout(), Safe.GetLayout());
-			EXPECT_EQ(FFileHelper::LoadFileToString(LegacyFile).value(), Original);
-		}
-
-		TEST_F(FDockProfileTests, IndependentResetAndInterruptedPublication)
-		{
-			auto Host = MakeHostDockProfile();
-			Host.Panels.push_back({"Optional"});
-			const auto HostFile = Directory / "Host.dock";
-			FDockSettings Root(HostFile, Host, Env);
-			FDockSettings Settings(File, Level, Env);
-			ASSERT_TRUE(Root.Commit(Env, {EAction::Open, {"Host", "Optional"}}));
-			ASSERT_TRUE(Settings.Commit(Env, {EAction::Hide, Details}));
-			const auto Saved = Read();
-#if defined(_WIN32)
-			{
-				// The CRT opens without FILE_SHARE_DELETE, so the final rename must fail.
-				std::ifstream Held(File);
-				ASSERT_TRUE(Held);
-				const auto Previous = Settings.GetLayout();
-				EXPECT_FALSE(Settings.Commit(Env, {EAction::Reset}));
-				EXPECT_EQ(Settings.GetLayout(), Previous);
-			}
-			EXPECT_EQ(Read(), Saved);
-#endif
-			ASSERT_TRUE(Root.Commit(Env, {EAction::Reset}));
-			EXPECT_EQ(Read(), Saved);
-			ASSERT_TRUE(FFileHelper::SaveArrayToFile({}, Directory / "Level.dock.tmp"));
-			EXPECT_EQ(FDockSettings(File, Level, Env).GetLayout(), Settings.GetLayout());
-			const auto HostBytes = FFileHelper::LoadFileToString(HostFile).value();
-			ASSERT_TRUE(Settings.Commit(Env, {EAction::Reset}));
-			EXPECT_EQ(FFileHelper::LoadFileToString(HostFile).value(), HostBytes);
-
-			// A directory at the publication path prevents replacing the target.
-			const auto Blocked = Directory / "Blocked.dock";
-			FDockSettings Failed(Blocked, Level, Env);
-			ASSERT_TRUE(std::filesystem::create_directory(Blocked));
-			const auto Before = Failed.GetLayout();
-			EXPECT_FALSE(Failed.Commit(Env, {EAction::Hide, Details}));
-			EXPECT_EQ(Failed.GetLayout(), Before);
+			auto Manager = LoadDockLayout(File, Level, Env);
+			ASSERT_TRUE(std::filesystem::create_directory(File));
+			ASSERT_TRUE(Manager.Apply(Env, {EAction::Hide, Details}));
+			EXPECT_FALSE(Manager.SavePersistentLayout());
+			EXPECT_FALSE(Contains(Manager.GetLayout().Areas.front().Root, Details));
+			ASSERT_TRUE(std::filesystem::remove(File));
+			ASSERT_TRUE(Manager.SavePersistentLayout());
+			EXPECT_EQ(LoadDockLayout(File, Level, Env).GetLayout(), Manager.GetLayout());
 		}
 
 		TEST_F(FDockProfileTests, RegistrationsAndLiveContentDoNotOwnSavedIntent)

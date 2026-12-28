@@ -560,23 +560,28 @@ namespace Durin
 		return Update(DeltaSeconds);
 	}
 
+	auto FMonaWidgetRoot::EditAttributeWidgets() -> FAttributeWidgets&
+	{
+		// Copy only when a binding changes membership during evaluation.
+		if (AttributeWidgets.use_count() > 1) AttributeWidgets = std::make_shared<FAttributeWidgets>(*AttributeWidgets);
+		return *AttributeWidgets;
+	}
+
 	auto FMonaWidgetRoot::Update(float DeltaSeconds, std::optional<double> TimeSeconds) -> std::shared_ptr<const FMonaWindowElementList>
 	{
 		const auto& Snapshot = CachedElements.Snapshot;
 		if (bTraversing || bDispatch || bUpdatingAttributes) return Snapshot;
-		// Setters run outside traversal, before the retained paint fast path.
-		// Invalidations raised during this pass are consumed on the next update.
-		if (!DirtyAttributes.empty() || !LiveAttributes.empty())
+		// Resolve visibility before evaluating content or reusing the paint snapshot.
+		// Hold a stable list because change handlers can replace entire subtrees.
+		if (!AttributeWidgets->empty())
 		{
 			const TGuardValue Updating(bUpdatingAttributes, true);
-			const auto Live = LiveAttributes;
-			for (const auto& Widget : std::exchange(DirtyAttributes, {}))
-				if (Widget->Root == this) Widget->UpdateAttributes(false);
-			for (const auto& Widget : Live)
+			const auto Widgets = AttributeWidgets;
+			for (const auto& Widget : *Widgets)
 			{
 				if (Widget->Root != this) continue;
 				const auto Parent = Widget->GetParent();
-				if (!Parent || !Parent->IsEffectivelyCollapsed()) Widget->UpdateAttributes(true);
+				if (!Parent || !Parent->IsEffectivelyCollapsed()) Widget->UpdateAttributes();
 			}
 		}
 		LastPaint = {};

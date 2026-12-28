@@ -21,7 +21,6 @@ namespace Durin::MainFrame
         explicit FPluginManagementWindow(FContext InContext = MakePluginManagementContext)
             : GetContext(std::move(InContext)) {}
         auto Open() -> std::shared_ptr<MWidget>;
-        auto Tick() -> void;
         auto TakeRestartRequest() -> std::optional<std::string>;
         auto CheckRestartReady() -> std::optional<std::string>;
 
@@ -39,7 +38,7 @@ namespace Durin::MainFrame
         std::vector<FRow> Rows;
         std::shared_ptr<MLabel> Summary, Empty, Status, Notice;
         std::shared_ptr<MButton> Save, Cancel, Restart, Copy;
-        std::string Filter, Error, Diagnostic;
+        std::string Error, Diagnostic;
         bool bRestartRequested = false;
         auto Reload() -> void;
         auto Update() -> void;

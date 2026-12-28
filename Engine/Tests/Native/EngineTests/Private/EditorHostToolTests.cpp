@@ -267,7 +267,6 @@ namespace Durin::MainFrame
 		const auto Activate = [&] {
 			EXPECT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Enter}));
 			Root.Dispatch({EMonaInput::KeyUp, {}, EKey::Enter});
-			View->Tick();
 			Root.Update();
 		};
 		const auto Button = [&](std::string_view Caption) {
@@ -284,12 +283,10 @@ namespace Durin::MainFrame
 		ASSERT_TRUE(TestWater);
 		EXPECT_TRUE(TestWater->IsChecked());
 		Search->SetText("missing");
-		View->Tick();
 		EXPECT_TRUE(TestWater->IsCollapsed());
 		for (auto Text : {"testwAtEr", "ocean", ""})
 		{
 			Search->SetText(Text);
-			View->Tick();
 			EXPECT_FALSE(TestWater->IsCollapsed());
 		}
 		Root.Update();

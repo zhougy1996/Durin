@@ -30,7 +30,6 @@ namespace Durin::LevelEditor
 	private:
 		std::shared_ptr<MEditableText> Field;
 		std::shared_ptr<MLabel> Error;
-		std::string RejectedPath;
 		EUnsavedLevelDialogDecision Decision = EUnsavedLevelDialogDecision::None;
 	};
 }

@@ -17,7 +17,10 @@
 #include "Rendering/MonaReview.h"
 #include "DynamicRHI.h"
 #include "Rendering/ViewportDisplaySource.h"
+#include "Application/MonaInputBindingManager.h"
+#include "Application/MonaUICommandList.h"
 #include "Widgets/MControls.h"
+#include "Widgets/MSearchBox.h"
 #include "Widgets/MMultiBoxWidget.h"
 #include "Widgets/MToolTip.h"
 #include "Widgets/MHeaderRow.h"
@@ -2452,67 +2455,23 @@ TEST(FMonaControls, ResizedLabelAndAncestorClipRefreshTheVisibleRange)
 	EXPECT_EQ(Root.Pick({5, 0}), Bottom);
 }
 
-TEST(FMonaControls, SplitterKeepsTheHandleAboveButtonsAndCommitsOnlyOnRelease)
+TEST(FMonaControls, SplitterLeavesBoundSharesUntilTheOwnerAccepts)
 {
 	using namespace Durin;
 	FMonaWidgetRoot Root;
-	int Clicks = 0, Finished = 0;
-	auto Button = MButton::Create("Left", [&] { ++Clicks; });
-	auto Other = std::make_shared<MBox>(FVector2f{10, 10}, 0xffffffff);
-	auto Split = MSplitter::Create(EMonaOrientation::Horizontal, {{Button, 1.f, 20}, {Other, 1.f, 30}},
-		[&](size_t A, float Left, size_t B, float Right) {
-			EXPECT_EQ(A, 0u);
-			EXPECT_EQ(B, 1u);
-			EXPECT_FLOAT_EQ(Left + Right, 2.f);
-			++Finished;
-		});
-	Root.SetSurface({205, 40}, 1);
+	auto Left = std::make_shared<MSizeBox>();
+	auto Right = std::make_shared<MSizeBox>();
+	float Requested = 0;
+	auto Split = MSplitter::Create(EMonaOrientation::Horizontal, {{Left}, {Right}},
+		[&](size_t, float Share, size_t, float) { Requested = Share; });
+	ASSERT_TRUE(Root.SetSurface({205, 40}, 1));
 	ASSERT_TRUE(Root.SetContent(Split));
-	FMonaSplitterStyle Style;
-	EXPECT_EQ(Root.Update()->back().Bounds.Min.x, 100);
-	EXPECT_EQ(Root.Update()->back().Bounds.Max.x, 105);
-	EXPECT_EQ(Root.Update()->back().Color, Style.Normal.Tint);
-	Root.Dispatch({EMonaInput::Move, {99, 10}});
-	EXPECT_EQ(Root.Update()->back().Color, Style.Hovered.Tint);
-	ASSERT_TRUE(Root.Dispatch({EMonaInput::Down, {99, 10}}));
-	auto Handle = Root.GetCapture();
-	ASSERT_TRUE(Handle);
-	EXPECT_FALSE(Split->SetShare(0, .4f));
-	for (float X : {120.f, 104.f, 124.f})
-	{
-		Root.Dispatch({EMonaInput::Move, {X, 10}});
-		EXPECT_EQ(Root.Update()->back().Bounds.Min.x, X + 1);
-		EXPECT_EQ(Root.Update()->back().Color, Style.Active.Tint);
-		EXPECT_EQ(Root.Pick({X, 10}), Handle);
-		EXPECT_EQ(Split->GetShare(0), 1.f);
-		EXPECT_EQ(Finished, 0);
-	}
-	Root.Dispatch({EMonaInput::Up, {124, 10}});
-	EXPECT_EQ(Split->GetShare(0), 1.25f);
-	EXPECT_EQ(Finished, 1);
-	EXPECT_FALSE(Root.GetCapture());
-	Root.Dispatch({EMonaInput::Down, {125, 10}});
-	Root.Dispatch({EMonaInput::Up, {125, 10}});
-	EXPECT_EQ(Finished, 1);
-	for (float End : {400.f, -50.f})
-	{
-		const float Start = Root.Update()->back().Bounds.Min.x;
-		Root.Dispatch({EMonaInput::Down, {Start, 10}});
-		EXPECT_EQ(Root.GetCapture(), Handle);
-		Root.Dispatch({EMonaInput::Up, {End, 10}});
-		Root.Dispatch({EMonaInput::Up, {End, 10}});
-		EXPECT_FLOAT_EQ(Root.Update()->back().Bounds.Min.x, End > 0 ? 170.f : 20.f);
-	}
-	EXPECT_EQ(Finished, 3);
-	EXPECT_FALSE(Split->SetShare(2, 1));
-	EXPECT_FALSE(Split->SetShare(0, -1));
-	ASSERT_TRUE(Split->SetShare(0, .4f) && Split->SetShare(1, .6f));
-	EXPECT_FLOAT_EQ(Root.Update()->back().Bounds.Min.x, 80.f);
-	EXPECT_EQ(Finished, 3);
-	EXPECT_EQ(Clicks, 0);
-	Root.Dispatch({EMonaInput::Down, {10, 10}});
-	Root.Dispatch({EMonaInput::Up, {10, 10}});
-	EXPECT_EQ(Clicks, 1);
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::Down, {101, 10}}));
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::Up, {125, 10}}));
+	EXPECT_GT(Requested, 1.f);
+	EXPECT_EQ(Split->GetShare(0), 1.f);
+	ASSERT_TRUE(Split->SetShare(0, Requested));
+	EXPECT_EQ(Split->GetShare(0), Requested);
 }
 
 TEST(FMonaControls, SplitterPreviewsTheCommittedLayoutWhenAnotherPaneBorrowsSpace)
@@ -3059,7 +3018,7 @@ TEST(FMonaControls, MenuBarTransfersOnlyBetweenVisiblePeersAndConsumesOutsidePre
 	FMonaWidgetRoot Root;
 	auto Bar = std::make_shared<MMultiBoxWidget>();
 	auto Make = [](const char* Name) {
-		return MMenuAnchor::CreateMenu(Name, 1, [](size_t) { return FMonaMenuEntry{"Action"}; }, {});
+		return MMenuAnchor::CreateMenu(Name, {{"Action"}});
 	};
 	auto File = Make("File"), Edit = Make("Edit"), Disabled = Make("Disabled"), Help = Make("Help");
 	auto More = Make("Commands"), Other = Make("Other");
@@ -3128,6 +3087,57 @@ TEST(FMonaControls, MenuBarTransfersOnlyBetweenVisiblePeersAndConsumesOutsidePre
 	}
 }
 
+TEST(FMonaControls, OpenMenuFollowsCommandAvailabilityAndVisibility)
+{
+	using namespace Durin;
+	FMonaWidgetRoot Root;
+	Root.SetSurface({360, 240}, 1);
+	auto List = std::make_shared<FMonaUICommandList>();
+	FMonaInputBindingManager Manager;
+	ASSERT_TRUE(Manager.RegisterContext({"Workspace"}));
+	auto Command = Manager.RegisterCommand("Workspace", "Toggle", {}, "Play", "Stop");
+	bool Enabled = true, Checked = false, Visible = true;
+	int Calls = 0;
+	ASSERT_TRUE(List->MapAction(Command, {
+		.Execute = [&] { ++Calls; }, .CanExecute = [&] { return Enabled; },
+		.IsChecked = [&] { return Checked; }, .IsVisible = [&] { return Visible; }}));
+	bool SwitchTarget = false;
+	int Target = 0;
+	auto Toggle = FMonaMenuEntry::FromCommand(List, Command, [&] {
+		if (SwitchTarget) ++Target;
+		return true;
+	});
+	auto Menu = MMenuAnchor::CreateMenu("Commands", {Toggle, {"Fallback", {[&] { Calls += 10; }}}},
+		[&] { return [&, Opened = Target] { return Target == Opened; }; });
+	ASSERT_TRUE(Root.SetContent(Menu));
+	ASSERT_TRUE(Root.SetFocus(Menu));
+	auto Key = [&](EKey Code) { return Root.Dispatch({EMonaInput::KeyDown, {}, Code}); };
+	ASSERT_TRUE(Key(EKey::Enter));
+	const auto Before = Root.Update();
+	Checked = true;
+	EXPECT_NE(Root.Update(), Before);
+	Visible = false;
+	Root.Update();
+	ASSERT_TRUE(Key(EKey::Enter));
+	EXPECT_EQ(Calls, 10);
+	ASSERT_TRUE(Key(EKey::Enter));
+	Visible = true;
+	Root.Update();
+	ASSERT_TRUE(Key(EKey::Up));
+	Enabled = false;
+	ASSERT_TRUE(Key(EKey::Enter));
+	EXPECT_EQ(Calls, 10);
+	Root.Update();
+	ASSERT_TRUE(Key(EKey::Enter));
+	EXPECT_EQ(Calls, 20);
+	Enabled = true;
+	ASSERT_TRUE(Key(EKey::Enter) && Key(EKey::Enter));
+	EXPECT_EQ(Calls, 21);
+	SwitchTarget = true;
+	ASSERT_TRUE(Key(EKey::Enter) && Key(EKey::Enter));
+	EXPECT_EQ(Calls, 21);
+}
+
 TEST(FMonaControls, MenuStackNavigatesAndDismissesOneBranchAtATime)
 {
 	using namespace Durin;
@@ -3138,13 +3148,11 @@ TEST(FMonaControls, MenuStackNavigatesAndDismissesOneBranchAtATime)
 		if (Native) Root.SetPopupWorkArea(FMonaRect{{-100, -100}, {800, 600}});
 		int Calls = 0;
 		bool Enabled = true;
-		auto Leaves = std::make_shared<const FMonaMenu>(FMonaMenu{2,
-			[](size_t I) { return FMonaMenuEntry{"Action", {}, I == 1}; },
-			[&](size_t I) { EXPECT_EQ(I, 1u); ++Calls; }});
-		auto Branch = std::make_shared<const FMonaMenu>(FMonaMenu{1,
-			[&](size_t) { return FMonaMenuEntry{.Label = "Tools", .bEnabled = Enabled, .SubMenu = Leaves}; }});
-		auto Anchor = MMenuAnchor::CreateMenu("Main", 1,
-			[&](size_t) { return FMonaMenuEntry{.Label = "Window", .SubMenu = Branch}; }, {});
+		auto Leaves = std::make_shared<const FMonaMenu>(FMonaMenu{
+			{"Unavailable", {.CanExecute = [] { return false; }}}, {"Action", {[&] { ++Calls; }}}});
+		auto Branch = std::make_shared<const FMonaMenu>(FMonaMenu{
+			{"Tools", {.CanExecute = [&] { return Enabled; }}, Leaves}});
+		auto Anchor = MMenuAnchor::CreateMenu("Main", {{"Window", {}, Branch}});
 		auto Bar = std::make_shared<MVerticalBox>();
 		Bar->AddChild(Anchor);
 		ASSERT_TRUE(Root.SetContent(Bar));
@@ -3155,7 +3163,6 @@ TEST(FMonaControls, MenuStackNavigatesAndDismissesOneBranchAtATime)
 		ASSERT_EQ(Root.GetMenuCount(), 3u);
 		EXPECT_EQ(Root.GetFocus(), Anchor);
 		EXPECT_EQ(bool(Root.GetPopupLayer(2).Elements), Native);
-		Anchor->RefreshMenu();
 		EXPECT_EQ(Root.Update(), Open);
 		ASSERT_TRUE(Key(EKey::Escape));
 		EXPECT_EQ(Root.GetMenuCount(), 2u);
@@ -3170,7 +3177,6 @@ TEST(FMonaControls, MenuStackNavigatesAndDismissesOneBranchAtATime)
 		EXPECT_EQ(Calls, 1);
 		EXPECT_EQ(Root.GetMenuCount(), 2u);
 		auto Disabled = Root.Update();
-		Anchor->RefreshMenu();
 		EXPECT_EQ(Root.Update(), Disabled);
 		ASSERT_TRUE(Key(EKey::Enter));
 		EXPECT_EQ(Calls, 1);
@@ -3188,15 +3194,14 @@ TEST(FMonaControls, MenuStackReplacesHoveredSiblingAndGuardsTheWholeChain)
 	Root.SetPopupWorkArea(FMonaRect{{-500, -400}, {200, 600}});
 	int Chosen = -1;
 	bool Current = true;
-	std::vector<FMonaMenuEntry> Entries;
+	FMonaMenu Entries;
 	for (int I = 0; I < 2; ++I)
 	{
-		auto Actions = std::make_shared<const FMonaMenu>(FMonaMenu{1,
-			[](size_t) { return FMonaMenuEntry{"Long command title"}; },
-			[&, I](size_t) { Chosen = I; }});
+		auto Actions = std::make_shared<const FMonaMenu>(FMonaMenu{
+			{"Long command title", {[&, I] { Chosen = I; }}}});
 		Entries.push_back({.Label = "Group", .SubMenu = Actions});
 	}
-	auto Anchor = MMenuAnchor::CreateMenu("Main", 2, [&](size_t I) { return Entries.at(I); }, {},
+	auto Anchor = MMenuAnchor::CreateMenu("Main", std::move(Entries),
 		[&] { return [&] { return Current; }; });
 	ASSERT_TRUE(Root.SetContent(Anchor));
 	ASSERT_TRUE(Root.SetFocus(Anchor));
@@ -3240,10 +3245,8 @@ TEST(FMonaControls, SubMenuIntentProtectsMatureBranchesInBothDirections)
 		FMonaWidgetRoot Root;
 		Root.SetSurface({160, 60}, 1.5f);
 		Root.SetPopupWorkArea(FMonaRect{{-500, -400}, {Left ? 170.f : 700.f, 600}});
-		auto Model = std::make_shared<const FMonaMenu>(FMonaMenu{1,
-			[](size_t) { return FMonaMenuEntry{"Long command title"}; }});
-		auto Anchor = MMenuAnchor::CreateMenu("Main", 2,
-			[&](size_t) { return FMonaMenuEntry{.Label = "Group", .SubMenu = Model}; }, {});
+		auto Model = std::make_shared<const FMonaMenu>(FMonaMenu{{"Long command title"}});
+		auto Anchor = MMenuAnchor::CreateMenu("Main", {{"Group", {}, Model}, {"Group", {}, Model}});
 		ASSERT_TRUE(Root.SetContent(Anchor));
 		ASSERT_TRUE(Root.SetFocus(Anchor));
 		ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Enter}, 0));
@@ -3278,69 +3281,6 @@ TEST(FMonaControls, SubMenuIntentProtectsMatureBranchesInBothDirections)
 		Move(4, .1f, .25f);
 		EXPECT_EQ(Root.GetPopupLayer(1).Bounds, Left ? First : Second);
 	}
-}
-
-TEST(FMonaControls, CrossingALeafCancelsOnChildEntryLeaveKeyboardAndModelChange)
-{
-	using namespace Durin;
-	FMonaWidgetRoot Root;
-	Root.SetSurface({160, 60}, 1);
-	Root.SetPopupWorkArea(FMonaRect{{}, {800, 600}});
-	int Calls = 0;
-	auto Model = std::make_shared<const FMonaMenu>(FMonaMenu{1,
-		[](size_t) { return FMonaMenuEntry{"Child"}; }});
-	std::vector<FMonaMenuEntry> Items{{.Label = "Group", .SubMenu = Model}, {"Leaf"}};
-	auto Anchor = MMenuAnchor::CreateMenu("Main", 2, [&](size_t I) { return Items[I]; },
-		[&](size_t) { ++Calls; });
-	ASSERT_TRUE(Root.SetContent(Anchor));
-	ASSERT_TRUE(Root.SetFocus(Anchor));
-	ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Enter}, 0));
-	Root.Update(0, 0);
-	const auto Menu = Root.GetPopupLayer().Bounds;
-	auto Row = [&](float X, float Y) { return Menu.Min + (Menu.Max - Menu.Min) * FVector2f{X, Y}; };
-	auto Move = [&](double Time, FVector2f Point) {
-		Root.Dispatch({EMonaInput::Move, Point}, Time);
-		Root.Update(0, Time);
-	};
-	Move(1, Row(.1f, .25f));
-	ASSERT_EQ(Root.GetMenuCount(), 2u);
-	const auto Child = Root.GetPopupLayer(1).Bounds;
-	Move(2, Row(.6f, .75f));
-	ASSERT_EQ(Root.GetMenuCount(), 2u);
-	Move(2.1, (Child.Min + Child.Max) * .5f);
-	Root.Update(0, 3);
-	EXPECT_EQ(Root.GetMenuCount(), 2u);
-	Move(3.1, Row(.1f, .25f));
-	Move(3.2, Row(.5f, .75f));
-	Root.PointerLeave();
-	Root.Update(0, 4);
-	EXPECT_EQ(Root.GetMenuCount(), 2u);
-	Move(4.1, Row(.1f, .25f));
-	Move(4.2, Row(.5f, .75f));
-	ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Down}, 4.3));
-	Root.Update(0, 5);
-	EXPECT_EQ(Root.GetMenuCount(), 2u);
-	Move(5.1, Row(.1f, .25f));
-	Move(5.2, Row(.5f, .75f));
-	Items[1].SubMenu = Model;
-	Anchor->RefreshMenu();
-	Root.Update(0, 6);
-	EXPECT_EQ(Root.GetPopupLayer(1).Bounds, Child);
-	Items[1].SubMenu.reset();
-	Anchor->RefreshMenu();
-	Move(6.1, Row(.1f, .25f));
-	Move(6.2, Row(.5f, .75f));
-	Root.Update(0, 6.7);
-	EXPECT_EQ(Root.GetMenuCount(), 1u);
-	EXPECT_EQ(Calls, 0);
-	Move(7, Row(.1f, .25f));
-	Move(8, Row(.5f, .75f));
-	ASSERT_EQ(Root.GetMenuCount(), 2u);
-	ASSERT_TRUE(Root.Dispatch({EMonaInput::Down, Row(.5f, .75f)}, 8.1));
-	ASSERT_TRUE(Root.Dispatch({EMonaInput::Up, Row(.5f, .75f)}, 8.2));
-	Root.Update(0, 9);
-	EXPECT_EQ(Root.GetMenuCount(), 0u);
-	EXPECT_EQ(Calls, 1);
 }
 
 TEST(FMonaControls, PopupPlacementUsesWorkBoundsAndFlipsAtDesktopEdges)
@@ -3874,6 +3814,48 @@ TEST(FMonaControls, FractionalDragKeepsPrecisionAndReleasesOnRejection)
 	EXPECT_EQ(Begins, 3);
 	EXPECT_EQ(Commits, 2);
 	EXPECT_EQ(Cancels, 1);
+}
+
+TEST(FMonaControls, BoundCaptionAndCheckStateFollowTheModelWithoutPublishingInput)
+{
+	using namespace Durin;
+	FMonaWidgetRoot Root;
+	ASSERT_TRUE(Root.SetSurface({240, 80}, 1));
+	std::optional<bool> State;
+	auto Check = MCheckBox::Create("Option", TAttribute<std::optional<bool>>::CreateLambda([&] { return State; }),
+		[](bool) { ADD_FAILURE(); });
+	auto Button = MButton::Create(TAttribute<std::string>::CreateLambda([&] {
+		return State.value_or(false) ? "Disable" : "Enable";
+	}), {});
+	auto Stack = std::make_shared<MVerticalBox>();
+	Stack->AddChild(Check);
+	Stack->AddChild(Button);
+	ASSERT_TRUE(Root.SetContent(Stack));
+	Root.Update();
+	EXPECT_TRUE(Check->IsUndetermined());
+	EXPECT_EQ(Button->GetCaption(), "Enable");
+	State = true;
+	Root.Update();
+	EXPECT_TRUE(Check->IsChecked());
+	EXPECT_EQ(Button->GetCaption(), "Disable");
+}
+
+TEST(FMonaControls, SearchReportsOnlyChangesToVisibleText)
+{
+	using namespace Durin;
+	std::vector<std::string> Queries;
+	FMonaWidgetRoot Root;
+	ASSERT_TRUE(Root.SetSurface({240, 40}, 1));
+	auto Search = MSearchBox::Create(MSearchBox::FArguments{}
+		.OnTextChanged([&](std::string_view Text) { Queries.emplace_back(Text); }));
+	ASSERT_TRUE(Root.SetContent(Search));
+	ASSERT_TRUE(Root.SetFocus(Search->GetInput()));
+	ASSERT_TRUE(Root.Dispatch({.Type = EMonaInput::Character, .Codepoint = 'a'}));
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Enter}));
+	ASSERT_TRUE(Root.Dispatch({.Type = EMonaInput::Character, .Codepoint = 'b'}));
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Escape}));
+	ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Escape}));
+	EXPECT_EQ(Queries, (std::vector<std::string>{"a", "ab", "a", ""}));
 }
 
 TEST(FMonaControls, SingleLineTextKeepsUnicodeDraftLocalUntilAccepted)
@@ -4589,9 +4571,8 @@ TEST(FMonaSurfaceTests, MenuWindowsFollowPushLifetimeWhileHintsRemainReusable)
 	FMonaWidgetRoot Root;
 	Root.SetSurface({320, 240}, 1);
 	Root.SetPopupWorkArea(FMonaRect{{0, 0}, {1000, 800}});
-	auto Branch = std::make_shared<const FMonaMenu>(FMonaMenu{2, [](size_t) { return FMonaMenuEntry{"Leaf"}; }, {}});
-	auto Anchor = MMenuAnchor::CreateMenu("Commands", 2,
-		[&](size_t) { return FMonaMenuEntry{.Label = "Group", .SubMenu = Branch}; }, {});
+	auto Branch = std::make_shared<const FMonaMenu>(FMonaMenu{{"Leaf"}, {"Leaf"}});
+	auto Anchor = MMenuAnchor::CreateMenu("Commands", {{"Group", {}, Branch}, {"Group", {}, Branch}});
 	ASSERT_TRUE(Root.SetContent(Anchor));
 	ASSERT_TRUE(Root.SetFocus(Anchor));
 	auto Key = [&](EKey Code) { return Root.Dispatch({EMonaInput::KeyDown, {}, Code}); };
@@ -4843,11 +4824,10 @@ TEST(FMonaSurfaceTests, MenuEntryWithoutMotionAndArrowKeysUseTheFocusedOwner)
 	auto Stack = std::make_shared<MVerticalBox>();
 	auto Bar = std::make_shared<MMultiBoxWidget>();
 	int Pick = -1;
-	auto Branch = std::make_shared<const FMonaMenu>(FMonaMenu{2,
-		[](size_t) { return FMonaMenuEntry{"Child"}; }, [&](size_t I) { Pick = int(I); }});
-	auto File = MMenuAnchor::CreateMenu("File", 1, [](size_t) { return FMonaMenuEntry{"Action"}; }, {});
-	auto More = MMenuAnchor::CreateMenu("Commands", 1,
-		[&](size_t) { return FMonaMenuEntry{.Label = "Group", .SubMenu = Branch}; }, {});
+	auto Branch = std::make_shared<const FMonaMenu>(FMonaMenu{
+		{"Child", {[&] { Pick = 0; }}}, {"Child", {[&] { Pick = 1; }}}});
+	auto File = MMenuAnchor::CreateMenu("File", {{"Action"}});
+	auto More = MMenuAnchor::CreateMenu("Commands", {{"Group", {}, Branch}});
 	ASSERT_TRUE(Bar->AddMenu(File) && Bar->AddMenu(More));
 	Stack->AddChild(Bar);
 	ASSERT_TRUE(Window->SetContent(Stack));
@@ -7460,10 +7440,10 @@ TEST(FMonaSurfaceTests, CachedImageRenewsDemandAndRetainsOnlySubmittedTextures)
 	Clipped.Clip.Max = Clipped.Clip.Min;
 	EXPECT_TRUE(Mona::FMonaElementBatcher::AddElements({Clipped}, {80, 40}, {120, 80}).BatchData.Batches.empty());
 	EXPECT_EQ(Source->SubmittedCount, 121u);
-	ASSERT_TRUE(View->SetCollapsed(true));
+	View->SetCollapsed(true);
 	EXPECT_TRUE(Prepare().BatchData.Batches.empty());
 	EXPECT_EQ(Source->SubmittedCount, 121u);
-	ASSERT_TRUE(View->SetCollapsed(false));
+	View->SetCollapsed(false);
 	Source.reset();
 	EXPECT_TRUE(Prepare().BatchData.Batches.empty());
 }

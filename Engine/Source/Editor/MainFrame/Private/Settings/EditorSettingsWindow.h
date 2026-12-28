@@ -50,7 +50,6 @@ namespace Durin::MainFrame
 		std::shared_ptr<MEditableText> Search;
 		std::shared_ptr<MLabel> Error;
 		std::string SelectedPage = "editor.appearance";
-		std::string Filter;
 		std::function<bool()> CanEdit;
 		uint64 Revision = 0, Generation = 0, ActiveRegistration = 0;
 		bool Editable = true;

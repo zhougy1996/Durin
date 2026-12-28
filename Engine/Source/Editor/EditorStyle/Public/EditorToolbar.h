@@ -1,9 +1,10 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "Application/MonaUICommandList.h"
+#include "Widgets/MControls.h"
 #include "EditorIcons.h"
 #include "Widgets/MIconButton.h"
+#include "Widgets/MonaDeclarativeSyntax.h"
 
 namespace Durin
 {
@@ -27,7 +28,7 @@ namespace Durin
 		auto IsSelfHitTestVisible() const -> bool override { return false; }
 	};
 
-	class MEditorStrip final : public TMonaStyled<MHorizontalBox, &FMonaStyles::MenuBar>
+	class MEditorStrip : public TMonaStyled<MHorizontalBox, &FMonaStyles::MenuBar>
 	{
 	public:
 		explicit MEditorStrip(FMonaBrush FMonaStyles::* Role) { SetStyleRole(Role); }
@@ -45,43 +46,85 @@ namespace Durin
 		}
 	};
 
-	struct FEditorToolAction
-	{
-		std::function<FMonaMenuEntry()> Query;
-		std::function<void()> Execute;
-
-		static auto QueryCommand(const FMonaUICommandList* List, const FMonaUICommand& Command) -> FMonaMenuEntry
-		{
-			if (!Command) return {"Unavailable", {}, false};
-			const auto State = List ? List->QueryActionState(Command) : FMonaUIActionState{};
-			return {Command->GetLabel(State.bChecked), Command->ActiveChord.ToString(), State.bEnabled, State.bChecked};
-		}
-	};
-
 	class MEditorTool final : public MIconButton
 	{
 	public:
-		MEditorTool(FEditorToolAction Entry, EEditorIcon InIcon, EEditorIcon InChecked)
-			: MIconButton(std::move(Entry.Execute)), Query(std::move(Entry.Query)), Icon(InIcon), CheckedIcon(InChecked) {}
-		using MIconButton::Initialize;
-		auto Refresh(bool Compact, bool AllowExecution = true, std::string_view Hint = {}) -> void
+		struct FArguments
 		{
-			auto State = Query();
-			SetToolTipText(Hint.empty() ? std::string_view(State.Label) : Hint, State.Shortcut);
-			const auto Next = State.bChecked ? CheckedIcon : Icon;
-			const bool Enabled = AllowExecution && State.bEnabled;
-			if (Artwork != Next || IsEnabled() != Enabled)
-			{
-				Artwork = Next;
-				SetEnabled(Enabled);
-				SetIcon(Next == EEditorIcon::Count ? FMonaBrush{} : EditorIcon(Next));
-			}
-			if (GetCaption() != State.Label) SetName(FName(State.Label));
-			SetCaption(std::move(State.Label), Compact);
-			SetChecked(State.bChecked);
+			MONA_ARGUMENT(EEditorIcon, CheckedIcon, EEditorIcon::Count)
+			MONA_ARGUMENT(std::string, Hint)
+			MONA_ARGUMENT(std::string, CheckedHint)
+			MONA_ATTRIBUTE(bool, Compact)
+			MONA_ATTRIBUTE(bool, IsEnabled, true)
+			MONA_ATTRIBUTE(bool, IsVisible, true)
+			MONA_ARGUMENT(FMonaLabelStyle FMonaStyles::*, LabelStyle)
+			MONA_ARGUMENT(float, Gap, 4)
+		};
+
+		static auto Create(FMonaMenuEntry Entry, EEditorIcon Icon, const FArguments& Args) -> std::shared_ptr<MEditorTool>
+		{
+			auto Tool = std::shared_ptr<MEditorTool>(new MEditorTool(std::move(Entry), Icon, Args));
+			Tool->Initialize(Args._LabelStyle, Args._Gap);
+			Tool->Bind(Args);
+			return Tool;
 		}
+
 	private:
-		std::function<FMonaMenuEntry()> Query;
-		EEditorIcon Icon, CheckedIcon, Artwork = EEditorIcon::Count;
+		MEditorTool(FMonaMenuEntry InEntry, EEditorIcon InIcon, const FArguments& Args)
+			: MIconButton([this] { Entry.Execute(); }), Entry(std::move(InEntry)), Icon(InIcon),
+			  CheckedIcon(Args._CheckedIcon == EEditorIcon::Count ? Icon : Args._CheckedIcon),
+			  Hint(Args._Hint), CheckedHint(Args._CheckedHint) {}
+
+		auto Bind(const FArguments& Args) -> void
+		{
+			auto Read = [this, Enabled = Args._IsEnabled, Visible = Args._IsVisible] {
+				if (!Visible.Get()) return FMonaUIActionState{.bVisible = false};
+				auto Value = Entry.GetState();
+				Value.bEnabled = Value.bEnabled && Enabled.Get();
+				return Value;
+			};
+			auto Apply = [this](const FMonaUIActionState& Value) {
+				SetCollapsed(!Value.bVisible);
+				SetEnabled(Value.bEnabled);
+				SetChecked(Value.bChecked);
+				const auto Id = Value.bChecked ? CheckedIcon : Icon;
+				SetIcon(Id == EEditorIcon::Count ? FMonaBrush{} : EditorIcon(Id));
+				UpdateText();
+			};
+			if (Entry.HasDynamicState() || Args._IsEnabled.IsBound() || Args._IsVisible.IsBound())
+				State.Assign(*this, TAttribute<FMonaUIActionState>::CreateLambda(std::move(Read)), Apply);
+			else State.Assign(*this, Read());
+			Apply(State.Get());
+			Compact.Assign(*this, Args._Compact, [this](bool Value) { SetCompact(Value); });
+			if (Entry.Label.IsBound())
+				Label.Assign(*this, Entry.Label, [this](const std::string&) { UpdateText(); });
+			if (Entry.Command)
+				Chord.Assign(*this, TAttribute<FMonaInputChord>::CreateLambda([this] { return Entry.Command->ActiveChord; }),
+					[this](FMonaInputChord) { UpdateHint(); });
+			else Shortcut.Assign(*this, Entry.Shortcut, [this](const std::string&) { UpdateHint(); });
+		}
+
+		auto UpdateText() -> void
+		{
+			const bool Checked = State.Get().bChecked;
+			auto Text = Entry.Label.IsBound() ? Label.Get() : Entry.GetLabel(Checked);
+			if (GetCaption() != Text) SetName(FName(Text));
+			SetCaption(std::move(Text), Compact.Get());
+			UpdateHint();
+		}
+
+		auto UpdateHint() -> void
+		{
+			const auto& Tip = State.Get().bChecked && !CheckedHint.empty() ? CheckedHint : Hint;
+			SetToolTipText(Tip.empty() ? GetCaption() : Tip, Entry.Command ? Chord.Get().ToString() : Shortcut.Get());
+		}
+
+		FMonaMenuEntry Entry;
+		EEditorIcon Icon, CheckedIcon;
+		std::string Hint, CheckedHint;
+		TMonaAttribute<FMonaUIActionState, EMonaInvalidateWidgetReason::None, true> State;
+		TMonaAttribute<bool, EMonaInvalidateWidgetReason::None> Compact;
+		TMonaAttribute<std::string, EMonaInvalidateWidgetReason::None> Label, Shortcut;
+		TMonaAttribute<FMonaInputChord, EMonaInvalidateWidgetReason::None> Chord;
 	};
 }

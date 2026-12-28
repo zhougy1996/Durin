@@ -96,11 +96,11 @@ namespace Durin
 		size_t Boundary;
 	};
 
-	auto MSplitter::Create(EMonaOrientation Orientation, std::vector<FPane> Panes, FFinished Finished)
+	auto MSplitter::Create(EMonaOrientation Orientation, std::vector<FPane> Panes, FOnResizeRequested OnResizeRequested)
 		-> std::shared_ptr<MSplitter>
 	{
 		auto Result = std::shared_ptr<MSplitter>(new MSplitter(Orientation));
-		Result->Finished = std::move(Finished);
+		Result->OnResizeRequested = std::move(OnResizeRequested);
 		for (const auto& Pane : Panes)
 		{
 			if (Pane.Share && (!std::isfinite(*Pane.Share) || *Pane.Share < 0)) return {};
@@ -260,9 +260,12 @@ namespace Durin
 		if (Changed)
 		{
 			const size_t Before = Layout.Visible[Boundary], After = Layout.Visible[Boundary + 1];
-			Sizes[Before].Share = Left;
-			Sizes[After].Share = Right;
-			if (Finished) Finished(Before, Left, After, Right);
+			if (OnResizeRequested) OnResizeRequested(Before, Left, After, Right);
+			else
+			{
+				Sizes[Before].Share = Left;
+				Sizes[After].Share = Right;
+			}
 		}
 		return {.bHandled = true, .bRelease = true};
 	}

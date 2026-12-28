@@ -17,18 +17,13 @@ namespace Durin
 			return Anchor && Anchor->IsOpen() ? Anchor : nullptr;
 		}
 
-		auto RefreshMenus() -> void
-		{
-			if (auto Menu = GetOpenMenu()) Menu->RefreshMenu();
-		}
-
 		MONA_API auto SwitchAdjacent(const MMenuAnchor& From, int Direction) -> bool;
 
 	private:
 		using MClippingHorizontalBox::AddCommand;
 		auto Register(const std::shared_ptr<MMenuAnchor>& Menu, bool IsOverflow) -> bool
 		{
-			if (!Menu || !Menu->Query || Menu->Options.empty()) return false;
+			if (!Menu || !Menu->bCommandMenu || !Menu->HasMenuContent()) return false;
 			if (!(IsOverflow ? MClippingHorizontalBox::SetOverflow(Menu) : AddCommand(Menu))) return false;
 			Menu->MenuOwner = std::static_pointer_cast<MMultiBoxWidget>(shared_from_this());
 			return true;

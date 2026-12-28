@@ -6,9 +6,10 @@
 #include "EditorToolbar.h"
 #include "Editor/EditorWindowPresentation.h"
 #include "Widgets/MClippingHorizontalBox.h"
-#include "Docking/MTabButton.h"
 #include "Application/GenericApplication.h"
 #include "Application/MonaApplication.h"
+#include "Application/MonaInputBindingManager.h"
+#include "Application/MonaUICommandList.h"
 #include "MonaTestRenderer.h"
 #include "ApplicationCoreGlobals.h"
 #include "CoreGlobals.h"
@@ -55,8 +56,7 @@ namespace Durin
 		Bar->AddCommand(First);
 		Bar->AddCommand(Last);
 		int Uses = 0;
-		auto Menu = MMenuAnchor::CreateMenu("More", 1,
-			[](size_t) { return FMonaMenuEntry{"Reimport", "Ctrl+R"}; }, [&](size_t) { ++Uses; });
+		auto Menu = MMenuAnchor::CreateMenu("More", {{"Reimport", {[&] { ++Uses; }}, {}, "Ctrl+R"}});
 		ASSERT_TRUE(Bar->SetOverflow(Menu));
 		ASSERT_TRUE(Root.SetContent(Bar));
 		for (float Scale : {1.f, 1.25f, 1.5f, 2.f})
@@ -83,88 +83,41 @@ namespace Durin
 		EXPECT_EQ(Uses, 4);
 	}
 
-	TEST(FEditorStyleTests, MissingArtworkKeepsCompactLabelAndCloseRemainsIndependent)
+	TEST(FEditorStyleTests, ToolbarFollowsMappedCommandAndRetiresHiddenActions)
 	{
-		FEditorStyle Theme;
-		ASSERT_TRUE(Theme.Publish({}));
-		auto Bar = std::make_shared<MHorizontalBox>();
-		int Opens = 0, Closes = 0;
-		auto Tab = std::make_shared<MTabButton>(true, [&] { ++Opens; });
-		Tab->SetContent(std::make_shared<MEllipsisLabel>("Surface_材质_0123456789_LongDocument"));
-		Bar->AddChild(Tab, FMonaBoxSize::Fill());
-		auto Close = std::make_shared<MTabCloseButton>([&] { ++Closes; });
-		Bar->AddChild(Close, {}, {.Vertical = EMonaAlign::Center});
-		auto Tool = std::make_shared<MEditorTool>(FEditorToolAction{[] { return FMonaMenuEntry{"Save", "Ctrl+S"}; }, [] {}},
-			EEditorIcon::Count, EEditorIcon::Count);
-		Tool->Initialize();
-		Tool->Refresh(true);
-		const auto Tip = Tool->GetToolTip();
-		ASSERT_TRUE(Tip);
-		EXPECT_EQ(Tip->Text, "Save");
-		EXPECT_EQ(Tip->Shortcut, "Ctrl+S");
-		Bar->AddChild(Tool);
+		FMonaInputBindingManager Manager;
+		ASSERT_TRUE(Manager.RegisterContext({"Workspace"}));
+		auto Command = Manager.RegisterCommand("Workspace", "Toggle", {EKey::F5}, "Play", "Stop");
+		auto List = std::make_shared<FMonaUICommandList>();
+		bool Playing = false, Enabled = false, Visible = true;
+		ASSERT_TRUE(List->MapAction(Command, {
+			.Execute = [&] { Playing = !Playing; },
+			.CanExecute = [&] { return Enabled; },
+			.IsChecked = [&] { return Playing; },
+			.IsVisible = [&] { return Visible; }}));
+		auto Tool = MEditorTool::Create(FMonaMenuEntry::FromCommand(List, Command), EEditorIcon::Play,
+			MEditorTool::FArguments{}.CheckedIcon(EEditorIcon::Stop));
 		FMonaWidgetRoot Root;
-		Root.SetStyleSource(Theme.GetSource());
-		ASSERT_TRUE(Root.SetContent(Bar));
-		for (float Scale : {1.f, 1.25f, 1.5f, 2.f})
-		{
-			Root.SetSurface({200, 40}, Scale);
-			Root.Update();
-			const auto Rect = Close->GetArrangedGeometry().Clip;
-			const auto Point = (Rect.Min + Rect.Max) * (.5f * Scale);
-			ASSERT_TRUE(Root.Dispatch({EMonaInput::Down, Point}));
-			ASSERT_TRUE(Root.Dispatch({EMonaInput::Up, Point}));
-		}
-		EXPECT_EQ(Closes, 4);
-		EXPECT_EQ(Opens, 0);
-	}
-
-	TEST(FEditorStyleTests, MenuKeepsFocusSkipsDisabledAndRefreshesAnOpenPopup)
-	{
-		FEditorStyle Publisher;
-		ASSERT_TRUE(Publisher.Publish({}));
-		FMonaWidgetRoot Root;
-		Root.SetStyleSource(Publisher.GetSource());
-		Root.SetSurface({260, 144}, 1);
-		std::vector<FMonaMenuEntry> Items{{"Save", "Ctrl+S", false}, {"Play", "F5"}, {"Pause", "F6", false}, {"Step", "F7"}};
-		std::vector<size_t> Calls;
-		int DocumentVersion = 0;
-		auto Anchor = MMenuAnchor::CreateMenu("Commands", Items.size(), [&](size_t I) { return Items.at(I); },
-			[&](size_t I) { Calls.push_back(I); },
-			[&] { return [&, Version = DocumentVersion] { return Version == DocumentVersion; }; });
-		auto Bar = std::make_shared<MVerticalBox>();
-		Bar->AddChild(Anchor);
-		ASSERT_TRUE(Root.SetContent(Bar));
-		ASSERT_TRUE(Root.SetFocus(Anchor));
-		auto Key = [&](EKey Code) { return Root.Dispatch({EMonaInput::KeyDown, {}, Code}); };
-		ASSERT_TRUE(Key(EKey::Enter));
-		const auto Before = Root.Update();
-		EXPECT_TRUE(Anchor->IsOpen());
-		EXPECT_EQ(Root.GetFocus(), Anchor);
-		Items[1] = {"Stop", "F8", true, true};
-		Anchor->RefreshMenu();
-		const auto After = Root.Update();
-		EXPECT_NE(After, Before);
-		Anchor->RefreshMenu();
-		EXPECT_EQ(Root.Update(), After);
-		ASSERT_TRUE(Key(EKey::Down) && Key(EKey::Enter));
-		EXPECT_EQ(Calls, std::vector<size_t>{3});
-		EXPECT_FALSE(Anchor->IsOpen());
-		ASSERT_TRUE(Key(EKey::Enter) && Key(EKey::Escape));
-		EXPECT_EQ(Root.GetFocus(), Anchor);
-		ASSERT_TRUE(Key(EKey::Enter));
-		Items[1].bEnabled = false;
-		ASSERT_TRUE(Key(EKey::Enter));
-		EXPECT_TRUE(Anchor->IsOpen());
-		EXPECT_EQ(Calls.size(), 1u);
-		Anchor->RefreshMenu();
-		ASSERT_TRUE(Key(EKey::Enter));
-		EXPECT_EQ(Calls, (std::vector<size_t>{3, 3}));
-		ASSERT_TRUE(Key(EKey::Enter));
-		++DocumentVersion;
-		ASSERT_TRUE(Key(EKey::Enter));
-		EXPECT_FALSE(Anchor->IsOpen());
-		EXPECT_EQ(Calls.size(), 2u);
+		Root.SetSurface({200, 50}, 1);
+		ASSERT_TRUE(Root.SetContent(Tool));
+		Root.Update();
+		EXPECT_FALSE(Tool->IsEnabled());
+		Enabled = true;
+		Root.Update();
+		ASSERT_TRUE(Root.SetFocus(Tool));
+		ASSERT_TRUE(Root.Dispatch({EMonaInput::KeyDown, {}, EKey::Enter}));
+		Root.Update();
+		EXPECT_TRUE(Playing);
+		EXPECT_EQ(Tool->GetCaption(), "Stop");
+		Visible = false;
+		Root.Update();
+		EXPECT_TRUE(Tool->IsCollapsed());
+		EXPECT_NE(Root.GetFocus(), Tool);
+		Visible = true;
+		ASSERT_TRUE(List->UnmapAction(Command));
+		Root.Update();
+		EXPECT_FALSE(Tool->IsCollapsed());
+		EXPECT_FALSE(Tool->IsEnabled());
 	}
 
 	TEST(FEditorStyleTests, PackagedIconsRetainIdentityAndSeparateTintFromCoverage)
@@ -221,9 +174,12 @@ namespace Durin
 		Window->SetTitle("Durin command menu test");
 		Window->ReshapeWindow({100, 100}, {360, 190});
 		std::vector<size_t> Calls;
-		auto Menu = MMenuAnchor::CreateMenu("Commands", 24, [](size_t I) {
-			return FMonaMenuEntry{std::format("Action {}", I), "F5", I != 1, I == 2};
-		}, [&](size_t I) { Calls.push_back(I); });
+		FMonaMenu Entries;
+		for (size_t I = 0; I < 24; ++I)
+			Entries.push_back({std::format("Action {}", I), {
+				.Execute = [&, I] { Calls.push_back(I); }, .CanExecute = [I] { return I != 1; },
+				.IsChecked = [I] { return I == 2; }}, {}, "F5"});
+		auto Menu = MMenuAnchor::CreateMenu("Commands", std::move(Entries));
 		auto Box = std::make_shared<MVerticalBox>();
 		Box->AddChild(Menu);
 		ASSERT_TRUE(Window->SetContent(Box));

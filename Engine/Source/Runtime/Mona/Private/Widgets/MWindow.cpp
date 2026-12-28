@@ -110,16 +110,17 @@ namespace Durin
 
 	auto MWindow::GetTitle() const -> std::string
 	{
-		return Title;
+		return Title.Get();
 	}
 
-	auto MWindow::SetTitle(const std::string& InTitle) -> void
+	auto MWindow::SetTitle(TAttribute<std::string> InTitle) -> void
 	{
-		Title = InTitle;
-		if (NativeWindow != nullptr)
-		{
-			NativeWindow->SetTitle(InTitle);
-		}
+		auto Apply = [this](const std::string& Text) {
+			if (NativeWindow) NativeWindow->SetTitle(Text);
+		};
+		// Native creation reads the initial caption before the first attribute pass.
+		if (InTitle.IsBound()) Title.Assign(*this, InTitle.Get(), Apply);
+		Title.Assign(*this, std::move(InTitle), Apply);
 	}
 
 	auto MWindow::SetWindowDecorationMode(EWindowDecorationMode Mode) -> void

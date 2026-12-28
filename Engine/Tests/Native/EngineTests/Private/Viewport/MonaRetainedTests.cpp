@@ -24,34 +24,27 @@ namespace
 	};
 }
 
-TEST_F(FMonaRetainedTests, BoundValuesCoalesceInvalidationsAndStopAfterReplacement)
+TEST_F(FMonaRetainedTests, BoundStateReusesUnchangedPaintAndLiteralAssignmentReplacesTheGetter)
 {
 	using namespace Durin;
 	bool Enabled = true;
-	int Reads = 0;
 	FMonaWidgetRoot Root;
 	ASSERT_TRUE(Root.SetSurface({200, 100}, 1));
 	auto Widget = std::make_shared<MBox>(FVector2f{32, 20}, 1);
-	Widget->BindEnabled(TAttribute<bool>::CreateLambda([&] { ++Reads; return Enabled; }));
+	Widget->SetEnabled(TAttribute<bool>::CreateLambda([&] { return Enabled; }));
 	ASSERT_TRUE(Root.SetContent(Widget));
 	const auto Initial = Root.Update();
-	EXPECT_TRUE(Widget->IsEnabled());
 	EXPECT_EQ(Root.Update(), Initial);
-	EXPECT_EQ(Reads, 1);
 	Enabled = false;
-	Widget->InvalidateAttributes();
-	Widget->InvalidateAttributes();
 	Root.Update();
 	EXPECT_FALSE(Widget->IsEnabled());
-	EXPECT_EQ(Reads, 2);
-	Widget->BindEnabled(TAttribute<bool>(true));
-	Widget->InvalidateAttributes();
+	Widget->SetEnabled(false);
+	Enabled = true;
 	Root.Update();
-	EXPECT_TRUE(Widget->IsEnabled());
-	EXPECT_EQ(Reads, 2);
+	EXPECT_FALSE(Widget->IsEnabled());
 }
 
-TEST_F(FMonaRetainedTests, LiveBindingsFollowVisibleParentsAndCanRestoreTheirOwnVisibility)
+TEST_F(FMonaRetainedTests, BindingsFollowVisibleParentsAndCanRestoreTheirOwnVisibility)
 {
 	using namespace Durin;
 	bool Hidden = true;
@@ -59,7 +52,7 @@ TEST_F(FMonaRetainedTests, LiveBindingsFollowVisibleParentsAndCanRestoreTheirOwn
 	ASSERT_TRUE(Root.SetSurface({200, 100}, 1));
 	auto Parent = std::make_shared<MSizeBox>();
 	auto Child = std::make_shared<MBox>(FVector2f{32, 20}, 1);
-	Child->BindCollapsed(TAttribute<bool>::CreateLive([&] { return Hidden; }));
+	Child->SetCollapsed(TAttribute<bool>::CreateLambda([&] { return Hidden; }));
 	ASSERT_TRUE(Parent->SetContent(Child));
 	ASSERT_TRUE(Root.SetContent(Parent));
 	Root.Update();
@@ -78,6 +71,46 @@ TEST_F(FMonaRetainedTests, LiveBindingsFollowVisibleParentsAndCanRestoreTheirOwn
 	ASSERT_TRUE(Parent->SetContent(Child));
 	Root.Update();
 	EXPECT_TRUE(Child->IsCollapsed());
+}
+
+TEST_F(FMonaRetainedTests, LateParentBindingControlsChildEvaluationInTheSameUpdate)
+{
+	using namespace Durin;
+	FMonaWidgetRoot Root;
+	ASSERT_TRUE(Root.SetSurface({200, 100}, 1));
+	auto Parent = std::make_shared<MSizeBox>();
+	auto Child = std::make_shared<MBox>(FVector2f{32, 20}, 1);
+	bool Hidden = true;
+	Child->SetEnabled(TAttribute<bool>::CreateLambda([] { return false; }));
+	ASSERT_TRUE(Parent->SetContent(Child));
+	ASSERT_TRUE(Root.SetContent(Parent));
+	Parent->SetCollapsed(TAttribute<bool>::CreateLambda([&] { return Hidden; }));
+	Root.Update();
+	EXPECT_TRUE(Child->IsEnabled());
+	Hidden = false;
+	Root.Update();
+	EXPECT_FALSE(Child->IsEnabled());
+}
+
+TEST_F(FMonaRetainedTests, AttributeChangesCanRetireBoundChildrenDuringEvaluation)
+{
+	using namespace Durin;
+	struct MHost final : MSizeBox
+	{
+		TMonaAttribute<bool, EMonaInvalidateWidgetReason::None> Remove;
+	};
+	FMonaWidgetRoot Root;
+	ASSERT_TRUE(Root.SetSurface({200, 100}, 1));
+	auto Host = std::make_shared<MHost>();
+	auto Child = std::make_shared<MBox>(FVector2f{32, 20}, 1);
+	Child->SetEnabled(TAttribute<bool>::CreateLambda([] { return false; }));
+	ASSERT_TRUE(Host->SetContent(Child));
+	Host->Remove.Assign(*Host, TAttribute<bool>::CreateLambda([] { return true; }),
+		[Box = Host.get()](bool) { Box->SetContent(nullptr); });
+	ASSERT_TRUE(Root.SetContent(Host));
+	Root.Update();
+	EXPECT_FALSE(Child->IsMounted());
+	EXPECT_TRUE(Child->IsEnabled());
 }
 
 TEST_F(FMonaRetainedTests, ToolTipTargetsFollowPhysicalHitsWithoutEnablingDisabledInput)
@@ -316,12 +349,12 @@ TEST_F(FMonaRetainedTests, HitGridPreservesClipStackingAndEligiblePathsAcrossRea
 	EXPECT_EQ(Root.Pick({256, 256}), Boxes[18]);
 	EXPECT_EQ(Root.Pick({999, 739}), Boxes[47]);
 	EXPECT_FALSE(Root.Pick({1000, 739}));
-	ASSERT_TRUE(Boxes[18]->SetEnabled(false));
+	Boxes[18]->SetEnabled(false);
 	auto Path = Root.GetBubblePath({256, 256});
 	ASSERT_EQ(Path.size(), 1u);
 	EXPECT_EQ(Path.front().Widget, Grid);
 	EXPECT_EQ(Root.Pick({256, 256}), Boxes[18]);
-	ASSERT_TRUE(Boxes[18]->SetCollapsed(true));
+	Boxes[18]->SetCollapsed(true);
 	EXPECT_EQ(Root.Pick({256, 256}), Boxes[17]);
 	ASSERT_TRUE(Root.SetSurface({100, 100}, 1));
 	EXPECT_FALSE(Root.Pick({128, 128}));
@@ -379,7 +412,7 @@ TEST_F(FMonaRetainedTests, GeometryFollowsClippedPathsAndSurvivesInvalidationDur
 	EXPECT_EQ(Leaf->Local, FVector2f(56, 26));
 	EXPECT_EQ(Host->Local, FVector2f(48, 30));
 	Root.LoseCapture();
-	ASSERT_TRUE(Leaf->SetCollapsed(true));
+	Leaf->SetCollapsed(true);
 	EXPECT_EQ(Root.Pick({64, 8}), Sibling);
 	EXPECT_FALSE(Leaf->GetArrangedGeometry().IsArranged());
 	EXPECT_TRUE(Sibling->GetArrangedGeometry().IsArranged());
@@ -406,12 +439,12 @@ TEST_F(FMonaRetainedTests, WidgetTickFollowsMountedBranchAndDoesNotRunDuringLayo
 	EXPECT_EQ(First->front().Color, 1u);
 	Root.RequestFullRebuild();
 	Root.Update();
-	ASSERT_TRUE(Branch->SetCollapsed(true));
+	Branch->SetCollapsed(true);
 	Root.TickWidgets();
 	EXPECT_EQ(Counter->Frames, 1);
 	ASSERT_TRUE(Root.SetContent(nullptr));
 	ASSERT_TRUE(Other.SetContent(Branch));
-	ASSERT_TRUE(Branch->SetCollapsed(false));
+	Branch->SetCollapsed(false);
 	Root.TickWidgets();
 	EXPECT_EQ(Counter->Frames, 1);
 	Other.TickWidgets();
@@ -598,11 +631,11 @@ TEST_F(FMonaRetainedTests, DragTransfersCaptureAndBubblesAcrossTheLiveHitPath)
 	EXPECT_FLOAT_EQ(Outer->LocalOver->x, 8.f);
 	ASSERT_TRUE(Root.SetSurface({100, 20}, 2.f));
 	Root.Update(0.f);
-	ASSERT_TRUE(Child->SetEnabled(false));
+	Child->SetEnabled(false);
 	Root.Update();
 	EXPECT_EQ(Child->Leaves, 1);
 	EXPECT_EQ(Outer->Leaves, 0);
-	ASSERT_TRUE(Child->SetEnabled(true));
+	Child->SetEnabled(true);
 	Root.Update();
 	EXPECT_EQ(Child->Enters, 2);
 	Outer->DropAction = [&] {
@@ -1557,7 +1590,7 @@ TEST_F(FMonaRetainedTests, BoxSlotsShareMeasurementAlignmentAndClipping)
 	ASSERT_TRUE(Row->SetSlot(B, FMonaBoxSize::Fill(), {.Horizontal = EMonaAlign::End}));
 	EXPECT_EQ(Root.Update()->at(1).Bounds.Min.x, 30);
 	EXPECT_EQ(B->Measures, 1);
-	ASSERT_TRUE(A->SetCollapsed(true));
+	A->SetCollapsed(true);
 	EXPECT_EQ(Root.Update()->back().Bounds.Min.x, 25);
 	EXPECT_EQ(Row->GetCachedDesiredSize(), FVector2f(16, 10));
 	A->SetCollapsed(false);
@@ -1948,7 +1981,7 @@ TEST_F(FMonaRetainedTests, NestedClipAndPickingShareLogicalEdges)
 	EXPECT_EQ(Root.Pick({0, 50}), Second);
 	EXPECT_FALSE(Root.Pick({0, 80}));
 	EXPECT_FALSE(Root.Pick({200, 1}));
-	ASSERT_TRUE(First->SetCollapsed(true));
+	First->SetCollapsed(true);
 	EXPECT_EQ(Root.Pick({0, 0}), Second);
 	EXPECT_EQ(Stack->GetCachedDesiredSize(), FVector2f(40, 25));
 	EXPECT_EQ(Root.Update()->size(), 1u);
@@ -1991,14 +2024,14 @@ TEST_F(FMonaRetainedTests, CollapsedBranchPublishesLatestLeafStateWhenShown)
 	auto Branch = std::make_shared<MVerticalBox>();
 	auto Leaf = std::make_shared<FCountingBox>(FVector2f{30, 20}, 1);
 	ASSERT_TRUE(Branch->AddChild(Leaf));
-	ASSERT_TRUE(Branch->SetCollapsed(true));
+	Branch->SetCollapsed(true);
 	ASSERT_TRUE(Root.SetSurface({40, 40}, 1));
 	ASSERT_TRUE(Root.SetContent(Branch));
 	const auto Hidden = Root.Update();
 	Leaf->SetColor(2);
 	Leaf->Remeasure();
 	EXPECT_EQ(Root.Update(), Hidden);
-	ASSERT_TRUE(Branch->SetCollapsed(false));
+	Branch->SetCollapsed(false);
 	const auto Shown = Root.Update();
 	ASSERT_EQ(Shown->size(), 1u);
 	EXPECT_EQ(Shown->front().Color, 2u);
@@ -2103,7 +2136,7 @@ TEST_F(FMonaRetainedTests, OrderedLayoutMatchesFullTraversalAcrossReuseScaleAndV
 	ASSERT_TRUE(Stack->SetChildOrder({B, A}));
 	Compare();
 	EXPECT_EQ(Root.GetFocus(), A);
-	ASSERT_TRUE(A->SetCollapsed(true));
+	A->SetCollapsed(true);
 	Compare();
 	EXPECT_FALSE(Root.GetFocus());
 	EXPECT_FALSE(A->GetArrangedGeometry().IsArranged());
@@ -2470,7 +2503,7 @@ TEST_F(FMonaRetainedTests, CancellationIsTerminalEvenDuringRemovalAndShutdown)
 		case EStop::Escape: EXPECT_TRUE(Root->Dispatch({EMonaInput::KeyDown, {}, EKey::Escape})); break;
 		case EStop::Lost: Root->CancelInteraction(); break;
 		case EStop::Remove: EXPECT_FALSE(Parent->GetParent()); break;
-		case EStop::Collapse: EXPECT_TRUE(Parent->SetCollapsed(true)); break;
+		case EStop::Collapse: Parent->SetCollapsed(true); break;
 		case EStop::Shutdown: Root.reset(); break;
 		case EStop::Replace: EXPECT_TRUE(Root->SetContent(nullptr)); break;
 		}
@@ -2722,7 +2755,7 @@ TEST_F(FMonaRetainedTests, FocusRoutesCharactersIndependentlyAndRevalidatesTrans
 	EXPECT_FALSE(Root.GetFocus());
 	EXPECT_EQ(B->Events.back().FocusCause, EMonaFocusCause::Cancel);
 	EXPECT_FALSE(Root.SetFocus(B));
-	ASSERT_TRUE(Stack->SetCollapsed(true));
+	Stack->SetCollapsed(true);
 	EXPECT_FALSE(Root.SetFocus(A));
 }
 

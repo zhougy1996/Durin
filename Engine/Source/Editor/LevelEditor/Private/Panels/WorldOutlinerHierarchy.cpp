@@ -127,7 +127,7 @@ namespace Durin::LevelEditor
 			FolderIds.clear();
 			LevelId = Level ? NextId++ : 0;
 			RevokeSource();
-			Model.Reset();
+			Model.ResetForLevel();
 			bFullRefresh = Level != nullptr;
 			if (!Level) return ERefresh::Full;
 		}
@@ -215,12 +215,11 @@ namespace Durin::LevelEditor
 		return ERefresh::Full;
 	}
 
-	auto FWorldOutlinerHierarchy::SetFilter(std::string_view Filter) -> bool
+	auto FWorldOutlinerHierarchy::SetFilter(std::string_view Filter) -> void
 	{
-		if (Model.GetFilter() == Filter) return false;
+		if (Model.GetFilter() == Filter) return;
 		Model.SetFilter(Filter);
 		RevokeSource();
-		return true;
 	}
 
 	auto FWorldOutlinerHierarchy::RequestTreeRefresh(MTreeView& Tree) -> bool

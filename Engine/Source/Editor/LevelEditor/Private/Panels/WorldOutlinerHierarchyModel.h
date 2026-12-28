@@ -32,7 +32,7 @@ namespace Durin::LevelEditor
 			uint32 Parent = InvalidNodeIndex;
 		};
 
-		auto Reset() -> void;
+		auto ResetForLevel() -> void;
 		auto Rebuild(std::span<const FInput> Inputs) -> void;
 		// Supply one operation per actor or folder key. False requires a full rebuild before the next read.
 		auto ApplyChanges(std::span<const FKey> Removed, std::span<const FInput> Changed) -> bool;

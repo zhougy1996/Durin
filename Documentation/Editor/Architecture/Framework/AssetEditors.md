@@ -206,7 +206,18 @@ editor's toolkits after resolving the map request. An outstanding asset close
 or a draft that cannot settle blocks the switch. The user can resolve the
 operation and request the switch again.
 
-[MDocumentTabWell](../../../../Engine/Source/Editor/DurinEd/Private/Widgets/DocumentTabWell.cpp) projects the toolkit's editing objects in order. The visible range includes the active document and reserves an independent close target. The Documents menu resolves object paths on demand. Its command guard expires when the active host or document changes. Selection and close resolve an object key and pass through `ActivateAsset` and `RequestCloseAsset`. A tab rebuild restores focus only if focus was in the well. Package edits and private working copies retain their respective close policies.
+[MDocumentTabWell](../../../../Engine/Source/Editor/DurinEd/Private/Widgets/DocumentTabWell.cpp)
+retains tabs by object key. Editing-object notifications reconcile membership
+and order, including package replacement. The bound active key changes the
+foreground tab. Arrangement uses the allotted width to show the page containing
+that tab and reserve space for the Documents menu. Only visible tabs bind their
+name, dirty marker and read-only state. The window title binds independently.
+
+The Documents menu builds entries on open. Its command guard expires when the
+active host or document changes. Selection and close resolve an object key and
+call `ActivateAsset` and `RequestCloseAsset`. Each tab has a separate close
+target. Package edits and private working copies retain their respective close
+policies.
 
 `MountEditorWindow` centers the initial client on the focused window's display or the first available display. It fits the desired size and logical minimum to the work area before showing the window. This applies to standalone toolkits and the static mesh importer. It does not rewrite the Level dock profile or floating placements.
 
@@ -233,11 +244,11 @@ world overrides.
 
 A native toolkit may supply `FAssetEditorPanels::DocumentStatus` below the
 preview and Details splitter. Texture build state and mesh preview failures
-belong to their document. `IToolkitHost::GetStatusBarState` supplies a weak
+belong to their document. `IToolkitHost::GetStatusBarSource` supplies a weak
 binding for global actions and unread counts. A non-window host can omit it
 and keep the document message. Each window uses its own guarded command list
 to reach the [shared tools](WorkspaceFramework.md#editor-host-presentation).
-Closing the window drops the presenter without closing the shared tools.
+Closing the window releases its status bar without closing the shared tools.
 
 Toolkit ticks and command boundaries establish the requesting editor's transaction
 context and retain active callback inputs. Nested contexts restore their caller

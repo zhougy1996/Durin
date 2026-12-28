@@ -1,9 +1,10 @@
 #include "Notifications/Notification.h"
 #include "Widgets/MWidgetDrawer.h"
 #include "Widgets/StatusBar.h"
-#include "Misc/SlowTask.h"
+#include "Application/MonaUICommandList.h"
 #include "Widgets/MControls.h"
 #include "Widgets/MonaWidgetRoot.h"
+#include "Widgets/MonaAttribute.h"
 
 #include <gtest/gtest.h>
 
@@ -336,35 +337,53 @@ TEST(FNotificationManagerTests, StatusTasksSurviveFeedbackAndResumeByIdentityWit
 	EXPECT_EQ(Manager.GetHistory().size(), 1u);
 }
 
-TEST(FEditorStatusBarTests, VisibleSlowTaskTemporarilyOwnsCancellation)
+TEST(FNotificationManagerTests, ActiveCountExcludesHistoryAndTracksLiveProgress)
+{
+	using namespace Durin;
+	FNotificationManager Manager;
+	const auto Toast = Manager.BeginProgress({.Message = "Toast"});
+	const auto Status = Manager.BeginProgress({.Message = "Status", .Presentation = ENotificationPresentation::StatusBar});
+	Manager.BeginProgress({.Message = "History", .Presentation = ENotificationPresentation::HistoryOnly});
+	EXPECT_EQ(Manager.GetActiveProgressCount(), 0u);
+	Manager.Tick(0);
+	EXPECT_EQ(Manager.GetActiveProgressCount(), 2u);
+	Manager.CompleteProgress(Toast);
+	Manager.Tick(0);
+	EXPECT_EQ(Manager.GetActiveProgressCount(), 1u);
+	Manager.Dismiss(Status);
+	Manager.Tick(0);
+	EXPECT_EQ(Manager.GetActiveProgressCount(), 0u);
+}
+
+TEST(FEditorStatusBarTests, MountedBarTracksNotificationsAndUnreadRecordsWithoutHostRefresh)
 {
 	using namespace Durin;
 	FNotificationManager Notifications;
-	FFeedbackContext Feedback;
-	FStatusBarState State;
-	int Cancelled = 0;
-	Notifications.BeginProgress({.Message = "Import", .Cancel = [&] { ++Cancelled; },
+	auto Source = std::make_shared<FStatusBarSource>();
+	uint32 Unread = 0;
+	Source->Unread = TAttribute<uint32>::CreateLambda([&] { return Unread; });
+	Source->Notifications = &Notifications;
+	auto Actions = std::make_shared<FMonaUICommandList>();
+	FMonaWidgetRoot Root;
+	ASSERT_TRUE(Root.SetSurface({420, 40}, 1));
+	ASSERT_TRUE(Root.SetContent(MStatusBar::Create(Source, Actions)));
+	const auto Ready = Root.Update();
+	Unread = 2;
+	const auto Badge = Root.Update();
+	EXPECT_NE(Badge, Ready);
+	const auto Id = Notifications.BeginProgress({.Message = "Import", .Cancel = [] {},
 		.Presentation = ENotificationPresentation::StatusBar});
 	Notifications.Tick(0);
-	State.Update(Notifications, Feedback, 0);
-	const auto Original = State.Target;
-	{
-		FSlowTask Task(1, "Loading", Feedback);
-		Task.MakeDialog(true);
-		Task.SetProgress(0.25);
-		State.Update(Notifications, Feedback, 0);
-		EXPECT_TRUE(State.Message.starts_with("25%"));
-		EXPECT_EQ(State.ActiveTasks, 2u);
-		EXPECT_FALSE(Original.Execute(Notifications, Feedback));
-		EXPECT_TRUE(State.Target.Execute(Notifications, Feedback));
-		EXPECT_EQ(Cancelled, 0);
-	}
-	EXPECT_FALSE(State.Target.Execute(Notifications, Feedback));
-	State.Update(Notifications, Feedback, 0);
-	EXPECT_EQ(State.Target, Original);
-	EXPECT_EQ(State.ActiveTasks, 1u);
-	EXPECT_TRUE(State.Target.Execute(Notifications, Feedback));
-	EXPECT_EQ(Cancelled, 1);
+	const auto Import = Root.Update();
+	EXPECT_NE(Import, Badge);
+	Notifications.Tick(0.1f);
+	EXPECT_EQ(Root.Update(), Import);
+	Notifications.UpdateProgress(Id, 0.5f, "Building assets");
+	Notifications.Tick(0);
+	const auto Building = Root.Update();
+	EXPECT_NE(Building, Import);
+	ASSERT_TRUE(Notifications.RequestCancel(Id));
+	EXPECT_NE(Root.Update(), Building);
 }
 
 TEST(FEditorStatusBarTests, DrawerLetsSearchAndPopupHandleEscapeBeforeRestoringLiveFocus)
@@ -380,7 +399,7 @@ TEST(FEditorStatusBarTests, DrawerLetsSearchAndPopupHandleEscapeBeforeRestoringL
 	auto Drawer = std::make_shared<MWidgetDrawer>([&] { ++Closes; return true; });
 	auto Search = std::make_shared<MEditableText>("", MEditableText::FCommit{});
 	Search->SetBubbleUnchangedEscape(true);
-	auto Popup = MMenuAnchor::CreateMenu("Options", 1, [](size_t) { return FMonaMenuEntry{"Option"}; }, [](size_t) {});
+	auto Popup = MMenuAnchor::CreateMenu("Options", {{"Option"}});
 	Drawer->AddChild(Search);
 	Drawer->AddChild(Popup);
 	Frame->AddChild(Drawer);

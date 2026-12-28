@@ -7,6 +7,7 @@
 #include "PropertyEditor/StructPropertyChildren.h"
 #include "PropertyEditor/PropertyLabel.h"
 #include "DObject/Class.h"
+#include "DObject/ObjectDelegates.h"
 
 #include "DObject/Property.h"
 #include "DObject/DurinPropertyTypes.h"
@@ -93,24 +94,30 @@ namespace Durin
 
 	auto FDetailWidgetContext::ObjectText(std::function<std::string(DObject&)> Read) const -> std::shared_ptr<MWidget>
 	{
-		auto Label = std::make_shared<MLabel>("");
-		Label->BindText(TAttribute<std::string>::CreateLambda([Objects = Objects, Read = std::move(Read)] {
-			std::string Output;
-			for (const auto& Weak : Objects)
-			{
-				auto* Object = Weak.Get();
-				if (!Object) continue;
-				if (!Output.empty()) Output += '\n';
-				if (Objects.size() > 1)
+		// Formatting may walk several objects. Only sample the edit epoch on idle frames.
+		struct MObjectLabel final : MLabel
+		{
+			MObjectLabel() : MLabel("") {}
+			TMonaAttribute<uint64, EMonaInvalidateWidgetReason::None> Epoch{UINT64_MAX};
+		};
+		auto Label = std::make_shared<MObjectLabel>();
+		Label->Epoch.Assign(*Label, TAttribute<uint64>::CreateLambda([] { return GetPropertyEditStateEpoch(); }),
+			[Self = Label.get(), Objects = Objects, Read = std::move(Read)](uint64) {
+				std::string Output;
+				for (const auto& Weak : Objects)
 				{
-					if (auto* Outer = Object->GetOuter()) Output += Outer->GetName() + ".";
-					Output += Object->GetName() + "  ";
+					auto* Object = Weak.Get();
+					if (!Object) continue;
+					if (!Output.empty()) Output += '\n';
+					if (Objects.size() > 1)
+					{
+						if (auto* Outer = Object->GetOuter()) Output += Outer->GetName() + ".";
+						Output += Object->GetName() + "  ";
+					}
+					Output += Read(*Object);
 				}
-				Output += Read(*Object);
-			}
-			return Output;
-		}));
-		if (WatchObjectChanges) WatchObjectChanges(Label);
+				Self->SetText(std::move(Output));
+			});
 		return Label;
 	}
 

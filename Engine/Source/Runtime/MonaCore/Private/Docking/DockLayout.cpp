@@ -1,4 +1,6 @@
-#include "Docking/DockLayout.h"
+#include "Docking/TabManager.h"
+
+#include "Misc/AssertionMacros.h"
 
 namespace Durin::Dock
 {
@@ -181,19 +183,16 @@ namespace Durin::Dock
 			for (const auto& Panel : Profile.Panels)
 				if (Panel.bRequired && !FindStack(Layout, {Profile.Scope, Panel.Id})) return false;
 
-			for (auto& Area : Layout.Areas)
+			// Only floating areas own their size. Fitting the primary area is temporary.
+			for (auto& Area : Layout.Areas | std::views::drop(1))
 			{
-				const bool bPrimary = &Area == &Layout.Areas.front();
-				const double Width = bPrimary ? Env.Width : Area.Bounds.Width;
-				const double Height = bPrimary ? Env.Height : Area.Bounds.Height;
+				const double Width = Area.Bounds.Width, Height = Area.Bounds.Height;
 				if (Fits(Profile, Area.Root, Width, Height)) continue;
-				// A single primary well remains usable even below the panel minimum.
-				if (bPrimary && Area.Root.Kind == EKind::Stack) continue;
 				if (!bRestore) return false;
 				FNode Flat;
 				Collect(Area.Root, Flat);
 				Area.Root = std::move(Flat);
-				if (!bPrimary && !Fits(Profile, Area.Root, Width, Height)) return false;
+				if (!Fits(Profile, Area.Root, Width, Height)) return false;
 			}
 			return true;
 		}
@@ -238,96 +237,162 @@ namespace Durin::Dock
 		return Flat;
 	}
 
-	auto Restore(const FProfile& Profile, const FEnvironment& Env, FLayout Saved) -> std::optional<FLayout>
+	FTabManager::FTabManager(FProfile InProfile, const FEnvironment& Env)
+		: Profile(std::move(InProfile))
 	{
-		if (!Validate(Profile, Env, Saved, true)) return std::nullopt;
-		return Saved;
+		verify(RestoreFrom(Env, {.Areas = {{Profile.DefaultRoot}}}));
 	}
 
-	auto Propose(const FProfile& Profile, const FEnvironment& Env,
-		const FLayout& Current, const FEdit& Edit) -> std::optional<FLayout>
+	auto FTabManager::RestoreFrom(const FEnvironment& Env, FLayout Saved) -> bool
 	{
-		if (Edit.Action == EAction::Reset)
-			return Restore(Profile, Env, {.Areas = {{Profile.DefaultRoot}}});
+		if (!Validate(Profile, Env, Saved, true)) return false;
+		for (size_t I = 0; I < Saved.Areas.size(); ++I) Saved.Areas[I].Id = I;
+		Layout = std::move(Saved);
+		SaveAfter.reset();
+		ResetPending = false;
+		return true;
+	}
 
-		FLayout Next = Current;
-		if (!Validate(Profile, Env, Next, false)) return std::nullopt;
-		auto* Source = FindStack(Next, Edit.Key);
-		if (Edit.Action == EAction::Place || Edit.Action == EAction::Redock)
+	auto FTabManager::SelectForStartup(const FKey& Key) -> bool
+	{
+		auto* StackNode = FindStack(Layout, Key);
+		if (!StackNode) return false;
+		StackNode->Selected = Key;
+		return true;
+	}
+
+	auto FTabManager::Apply(const FEnvironment& Env, const FEdit& Edit, const FPresent& Present) -> bool
+	{
+		// In a fitted area several logical foreground tabs share one well.
+		// Present the requested tab even when the logical selection is unchanged.
+		if (Edit.Action == EAction::Focus || Edit.Action == EAction::Open)
+			if (auto* Existing = FindStack(Layout, Edit.Key); Existing && Existing->Selected == Edit.Key)
+				return !Present || Present(Layout);
+
+		const bool Reset = Edit.Action == EAction::Reset;
+		FLayout Next = Reset ? FLayout{.Areas = {{Profile.DefaultRoot}}} : Layout;
+		if (!Reset && !EditLayout(Next, Edit)) return false;
+		if (!Validate(Profile, Env, Next, false)) return false;
+		const auto& Primary = Next.Areas.front().Root;
+		if ((Edit.Action == EAction::Resize || Edit.Action == EAction::Split)
+			&& Contains(Primary, Edit.Key) && !Fits(Profile, Primary, Env.Width, Env.Height)) return false;
+		if (Present && !Present(Next)) return false;
+
+		const bool Changed = Reset || Next != Layout;
+		Layout = std::move(Next);
+		if (Changed) RequestSavePersistentLayout(Reset);
+		return true;
+	}
+
+	auto FTabManager::UpdateAreaPlacement(const FEnvironment& Env, uint64 AreaId, FBounds Bounds) -> bool
+	{
+		auto Area = std::ranges::find(Layout.Areas, AreaId, &FArea::Id);
+		if (Area == Layout.Areas.end() || Area == Layout.Areas.begin() || !Clamp(Bounds, Env)) return false;
+		if (Area->Bounds == Bounds) return true;
+		if (!Fits(Profile, Area->Root, Bounds.Width, Bounds.Height)) return false;
+		Area->Bounds = std::move(Bounds);
+		RequestSavePersistentLayout();
+		return true;
+	}
+
+	auto FTabManager::RequestSavePersistentLayout(bool Reset) -> void
+	{
+		if (!Persist) return;
+		ResetPending |= Reset;
+		SaveAfter = std::chrono::steady_clock::now() + std::chrono::milliseconds(500);
+	}
+
+	auto FTabManager::SavePersistentLayout() -> bool
+	{
+		if (!SaveAfter) return true;
+		if (Persist && !Persist(Profile, Layout, ResetPending))
+		{
+			SaveAfter = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+			return false;
+		}
+		SaveAfter.reset();
+		ResetPending = false;
+		return true;
+	}
+
+	auto FTabManager::EditLayout(FLayout& Next, const FEdit& Edit) const -> bool
+	{
+		if (Next.Areas.empty()) return false;
+		if (Edit.Action == EAction::Redock)
 		{
 			auto Area = std::ranges::find_if(Next.Areas, [&](const FArea& Item) { return Contains(Item.Root, Edit.Key); });
-			if (Area == Next.Areas.end() || Area == Next.Areas.begin()) return {};
-			if (Edit.Action == EAction::Place) Area->Bounds = Edit.Bounds;
-			else
-			{
-				auto* Target = &Next.Areas.front().Root;
-				while (!Target->Children.empty()) Target = &Target->Children.front();
-				Collect(Area->Root, *Target);
-				Target->Selected = Edit.Key;
-				Next.Areas.erase(Area);
-			}
+			if (Area == Next.Areas.end() || Area == Next.Areas.begin()) return false;
+			auto* Target = &Next.Areas.front().Root;
+			while (!Target->Children.empty()) Target = &Target->Children.front();
+			Collect(Area->Root, *Target);
+			Target->Selected = Edit.Key;
+			Next.Areas.erase(Area);
+			return true;
 		}
-		else if (Edit.Action == EAction::Resize)
-		{
-			if (!std::ranges::any_of(Next.Areas, [&](auto& Area) { return Resize(Area.Root, Edit); }))
-				return std::nullopt;
-		}
-		else if (Edit.Action == EAction::Open || Edit.Action == EAction::Focus)
+		if (Edit.Action == EAction::Resize)
+			return std::ranges::any_of(Next.Areas, [&](auto& Area) { return Resize(Area.Root, Edit); });
+
+		auto* Source = FindStack(Next, Edit.Key);
+		if (Edit.Action == EAction::Open || Edit.Action == EAction::Focus)
 		{
 			if (!Source)
 			{
-				if (Edit.Action == EAction::Focus) return std::nullopt;
+				if (Edit.Action == EAction::Focus) return false;
 				std::erase(Next.Hidden, Edit.Key);
 				Source = Edit.Target == FKey{} ? &Next.Areas.front().Root : FindStack(Next, Edit.Target);
-				if (!Source) return std::nullopt;
+				if (!Source) return false;
 				while (!Source->Children.empty()) Source = &Source->Children.front();
 				Source->Tabs.push_back(Edit.Key);
 			}
 			Source->Selected = Edit.Key;
+			return true;
 		}
-		else if (!Source)
-		{
-			if (Edit.Action != EAction::Close || !std::erase(Next.Hidden, Edit.Key)) return std::nullopt;
-		}
-		else
+
+		// Split and float may open a registered panel directly at its destination.
+		if (Source)
 		{
 			std::erase(Source->Tabs, Edit.Key);
 			Compact(Next);
-			switch (Edit.Action)
-			{
-			case EAction::Hide:
-				Next.Hidden.push_back(Edit.Key);
-				break;
-			case EAction::Close:
-				break;
-			case EAction::Float:
-				Next.Areas.push_back({Stack(Edit.Key), Edit.Bounds});
-				break;
-			case EAction::Move:
-			case EAction::Split:
-			{
-				auto* Target = FindStack(Next, Edit.Target);
-				if (!Target) return std::nullopt;
-				if (Edit.Action == EAction::Move)
-				{
-					const auto At = std::ranges::find(Target->Tabs, Edit.Target);
-					Target->Tabs.insert(Edit.bBefore ? At : At + 1, Edit.Key);
-					Target->Selected = Edit.Key;
-				}
-				else
-				{
-					FNode Original = std::move(*Target);
-					*Target = Edit.bBefore
-						? Split(Edit.Axis, Edit.Share, Stack(Edit.Key), std::move(Original))
-						: Split(Edit.Axis, 1 - Edit.Share, std::move(Original), Stack(Edit.Key));
-				}
-				break;
-			}
-			default:
-				return std::nullopt;
-			}
 		}
-		if (!Validate(Profile, Env, Next, false)) return std::nullopt;
-		return Next;
+		else
+		{
+			if (Edit.Action == EAction::Close) return std::erase(Next.Hidden, Edit.Key) != 0;
+			if (Edit.Action != EAction::Float && Edit.Action != EAction::Split) return false;
+			std::erase(Next.Hidden, Edit.Key);
+		}
+		switch (Edit.Action)
+		{
+		case EAction::Hide:
+			Next.Hidden.push_back(Edit.Key);
+			return true;
+		case EAction::Close:
+			return true;
+		case EAction::Float:
+			Next.Areas.push_back({Stack(Edit.Key), Edit.Bounds,
+				std::ranges::max_element(Layout.Areas, {}, &FArea::Id)->Id + 1});
+			return true;
+		case EAction::Move:
+		case EAction::Split:
+		{
+			auto* Target = FindStack(Next, Edit.Target);
+			if (!Target) return false;
+			if (Edit.Action == EAction::Move)
+			{
+				const auto At = std::ranges::find(Target->Tabs, Edit.Target);
+				Target->Tabs.insert(Edit.bBefore ? At : At + 1, Edit.Key);
+				Target->Selected = Edit.Key;
+			}
+			else
+			{
+				FNode Original = std::move(*Target);
+				*Target = Edit.bBefore
+					? Split(Edit.Axis, Edit.Share, Stack(Edit.Key), std::move(Original))
+					: Split(Edit.Axis, 1 - Edit.Share, std::move(Original), Stack(Edit.Key));
+			}
+			return true;
+		}
+		default:
+			return false;
+		}
 	}
 }

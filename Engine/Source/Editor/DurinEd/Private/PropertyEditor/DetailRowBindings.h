@@ -48,7 +48,6 @@ namespace Durin::PropertyEditor
 		auto Invalidate(DObject& Owner, const FProperty* Member = nullptr) -> void;
 		auto Update() -> bool;
 		auto Clear() -> void;
-		auto WatchObjectChanges(const std::shared_ptr<MWidget>& Widget) -> void { ObjectAttributes.emplace_back(Widget); }
 
 		// A hidden row only depends on permissions. A filtered row may also need
 		// to re-evaluate its predicate even though it has no display widget.
@@ -63,7 +62,6 @@ namespace Durin::PropertyEditor
 			std::function<bool(bool)> Publish;
 			bool Dirty = false;
 		};
-		std::vector<std::weak_ptr<MWidget>> ObjectAttributes;
 		std::deque<FRow> Rows;
 		std::unordered_multimap<FObjectKey, FRow*, FObjectKeyHash> ByOwner;
 		std::vector<FRow*> Pending;

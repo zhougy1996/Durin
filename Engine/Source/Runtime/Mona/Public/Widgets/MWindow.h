@@ -6,6 +6,7 @@
 #include "RHIPresentation.h"
 #include "Window/GenericWindow.h"
 #include "Widgets/MWidget.h"
+#include "Widgets/MonaAttribute.h"
 
 namespace Durin::Mona { class FMonaApplication; }
 
@@ -79,7 +80,7 @@ namespace Durin
 
 		MONA_API auto GetTitle() const -> std::string;
 
-		MONA_API auto SetTitle(const std::string& InTitle) -> void;
+		MONA_API auto SetTitle(TAttribute<std::string> InTitle) -> void;
 
 		MONA_API auto SetWindowDecorationMode(EWindowDecorationMode Mode) -> void;
 
@@ -150,7 +151,7 @@ namespace Durin
 		std::function<bool()> ActivationHandler;
 		std::function<void()> CloseRequestHandler;
 
-		std::string Title;
+		TMonaAttribute<std::string, EMonaInvalidateWidgetReason::None> Title;
 
 		EWindowDecorationMode WindowDecorationMode = EWindowDecorationMode::System;
 

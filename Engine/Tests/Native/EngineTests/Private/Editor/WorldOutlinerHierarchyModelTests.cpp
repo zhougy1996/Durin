@@ -347,7 +347,10 @@ TEST(WorldOutlinerHierarchyModelTests, ClearingSearchRestoresExpansionEvenAfterR
 	EXPECT_FALSE(Model.IsExpanded(LevelRoot));
 	EXPECT_FALSE(Model.IsExpanded(Folder));
 	EXPECT_TRUE(Model.IsExpanded(Actor));
-	Model.Reset();
+	Model.SetFilter("lamp");
+	Model.ResetForLevel();
+	EXPECT_EQ(Model.GetFilter(), "lamp");
+	Model.SetFilter({});
 	EXPECT_TRUE(Model.IsExpanded(LevelRoot));
 	EXPECT_TRUE(Model.IsExpanded(Folder));
 	EXPECT_FALSE(Model.IsExpanded(Actor));

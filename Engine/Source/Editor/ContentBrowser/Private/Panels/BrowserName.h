@@ -8,7 +8,6 @@ namespace Durin::ContentBrowser::Private
 	{
 	public:
 		explicit MBrowserName(std::string Initial) : MTextEntry(std::move(Initial), {}) {}
-		auto CurrentName() const -> std::string_view { return IsEditingText() ? GetDraft() : std::string_view(GetText()); }
 		std::function<void()> Submit;
 		auto OnInput(const FMonaInput& Event) -> FMonaReply override
 		{

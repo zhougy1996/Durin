@@ -39,20 +39,24 @@ namespace Durin::TextureEditor
 		Save = Add("Save", [](auto& Self, auto& Texture) { Self.SaveAsset(Texture); });
 		if (Editor.Mode == ETextureEditorMode::Texture2D)
 		{
-			SourceMenu = MMenuAnchor::CreateMenu("Source", 2, [Weak = Owner](size_t Index) {
-				auto Self = Weak.lock();
-				auto* Image = Self ? Cast<DTexture2D>(Self->GetActiveTexture()) : nullptr;
-				const auto* Import = Image ? Image->GetAssetImportData() : nullptr;
-				const auto* File = Import ? Import->GetSourceData().FindByRole("source") : nullptr;
-				return FMonaMenuEntry{Index ? "Reimport From File..." : "Reimport", {},
-					Image && !Self->IsReadOnly() && Image->IsAsyncCacheComplete() && (Index || (File && !File->Hint.empty()))};
-			}, [Command](size_t Index) {
-				Command([Index](auto& Self, auto& Texture) {
-					if (!Texture.IsAsyncCacheComplete()) return;
-					if (Index) Self.ReimportFromFile(Cast<DTexture2D>(&Texture));
-					else Self.ReimportSource(Cast<DTexture2D>(&Texture));
-				})();
-			}, [Weak = Owner] {
+			FMonaMenu Entries;
+			for (bool ChooseFile : {false, true})
+				Entries.push_back({ChooseFile ? "Reimport From File..." : "Reimport", {
+					.Execute = Command([ChooseFile](auto& Self, auto& Texture) {
+						if (!Texture.IsAsyncCacheComplete()) return;
+						if (ChooseFile) Self.ReimportFromFile(Cast<DTexture2D>(&Texture));
+						else Self.ReimportSource(Cast<DTexture2D>(&Texture));
+					}),
+					.CanExecute = [Weak = Owner, ChooseFile] {
+						auto Self = Weak.lock();
+						auto* Image = Self ? Cast<DTexture2D>(Self->GetActiveTexture()) : nullptr;
+						if (!Image || Self->IsReadOnly() || !Image->IsAsyncCacheComplete()) return false;
+						if (ChooseFile) return true;
+						const auto* Import = Image->GetAssetImportData();
+						const auto* File = Import ? Import->GetSourceData().FindByRole("source") : nullptr;
+						return File && !File->Hint.empty();
+					}}});
+			SourceMenu = MMenuAnchor::CreateMenu("Source", std::move(Entries), [Weak = Owner] {
 				if (auto Self = Weak.lock()) return Self->CaptureCommandTarget();
 				return FMonaUICommandList::FGuard([] { return false; });
 			});
@@ -92,7 +96,6 @@ namespace Durin::TextureEditor
 			const char* Text = Pending ? "Building..." : Built ? "Built" : "Not built";
 			Status->SetText(Editable ? Text : std::format("Read only   {}", Text));
 		}
-		if (SourceMenu && SourceMenu->IsOpen()) SourceMenu->RefreshMenu();
 		const bool Failed = Editor.ErrorTarget.Get() == &Texture && !Editor.ErrorMessage.empty();
 		if (Failed) Error->SetText("Error: " + Editor.ErrorMessage);
 		Error->SetCollapsed(!Failed);

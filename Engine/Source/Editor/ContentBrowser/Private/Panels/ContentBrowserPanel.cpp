@@ -474,6 +474,7 @@ namespace Durin::ContentBrowser::Private
 	{
 		if (AdmissionState != EAdmissionState::Accepting) return;
 		Model.ClearFilters();
+		SyncSearchText();
 		RepairSelection();
 		bFocusSearch = true;
 	}
@@ -482,6 +483,7 @@ namespace Durin::ContentBrowser::Private
 	{
 		if (AdmissionState != EAdmissionState::Accepting) return;
 		Model.SetSearch(Text);
+		SyncSearchText();
 		RepairSelection();
 	}
 
@@ -618,6 +620,7 @@ namespace Durin::ContentBrowser::Private
 		const auto Parent = std::filesystem::path(Path).parent_path().generic_string();
 		if (!NavigateToPhysical(Parent)) return false;
 		Model.ClearFilters();
+		SyncSearchText();
 		ClearSelection();
 		SelectionState.Selected.insert(Item.GetItemKey());
 		return true;
@@ -768,6 +771,7 @@ namespace Durin::ContentBrowser::Private
 		std::string_view PhysicalDirectory, bool bDelete) -> void
 	{
 		const auto Key = Model.RevealPhysicalItem(PhysicalDirectory);
+		SyncSearchText();
 		if (!Key.IsValid())
 		{
 			SetError("The folder could not be shown in its mounted parent directory.");

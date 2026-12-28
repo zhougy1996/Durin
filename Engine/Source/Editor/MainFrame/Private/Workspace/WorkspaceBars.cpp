@@ -2,16 +2,34 @@
 
 #include "Application/MonaUICommandList.h"
 #include "Workspace/WorkspaceMenus.h"
-#include "Docking/DockProjection.h"
+#include "Docking/MDockingArea.h"
 #include "EditorHostWindows.h"
 #include "EditorToolbar.h"
 #include "Toolkits/AssetEditorToolkit.h"
 #include "Widgets/MControls.h"
 #include "Widgets/MMultiBoxWidget.h"
-#include "Widgets/MWindow.h"
 
 namespace Durin::MainFrame
 {
+	class MWorkspaceToolbar final : public MEditorStrip
+	{
+	public:
+		MWorkspaceToolbar() : MEditorStrip(&FMonaStyles::ToolBar)
+		{
+			Mode.Assign(*this, TAttribute<EMode>::CreateLambda([this] {
+				const auto Width = GetSurfaceSize().x;
+				if (Width < 330) return EMode::Hidden;
+				return Width < 620 ? EMode::Icons : EMode::Labels;
+			}), [this](EMode Value) { SetCollapsed(Value == EMode::Hidden); });
+		}
+
+		auto IsCompact() const -> bool { return Mode.Get() == EMode::Icons; }
+
+	private:
+		enum class EMode { Labels, Icons, Hidden };
+		TMonaAttribute<EMode, EMonaInvalidateWidgetReason::None, true> Mode;
+	};
+
 	auto FWorkspaceShell::BuildAreaContent(const Dock::FEnvironment& Env, FAreaHost& Area) -> FAreaContent
 	{
 		const auto Weak = weak_from_this();
@@ -19,39 +37,32 @@ namespace Durin::MainFrame
 		auto Menus = std::make_shared<MEditorStrip>(&FMonaStyles::MenuBar);
 		auto Commands = std::make_shared<MMultiBoxWidget>();
 		Menus->AddChild(Commands, FMonaBoxSize::Fill());
-		auto Toolbar = std::make_shared<MEditorStrip>(&FMonaStyles::ToolBar);
+		auto Toolbar = std::make_shared<MWorkspaceToolbar>();
 		auto Actions = Toolkit.lock()->GetHistoryCommands().Actions;
-		auto Command = [&](const char* Context, const char* Id) -> FEditorToolAction {
-			auto Handle = Actions->FindCommand(Context, Id);
-			return {
-				[Actions, Handle] { return FEditorToolAction::QueryCommand(Actions.get(), Handle); },
-				[Weak, Actions, Handle] {
-					auto Self = Weak.lock();
-					if (!Self || !Self->Activate()) return;
-					Actions->TryExecuteAction(Handle);
-				}};
+		auto Command = [&](const char* Context, const char* Id) {
+			return FMonaMenuEntry::FromCommand(Actions, Actions->FindCommand(Context, Id), [Weak] {
+				auto Self = Weak.lock();
+				return Self && Self->Activate();
+			});
 		};
 
-		std::vector<FEditorToolAction> All;
+		FMonaMenu All;
 		auto Assets = std::make_shared<FWorkspaceAssetMenus>();
-		auto Menu = [&](std::string Title, const std::shared_ptr<const FMonaMenu>& Items) {
-			return MMenuAnchor::CreateMenu(std::move(Title), Items->Count, Items->Query, Items->Select,
+		auto Menu = [&](std::string Title, FMonaMenu Items) {
+			return MMenuAnchor::CreateMenu(std::move(Title), std::move(Items),
 				[Actions, Assets, Owner = Toolkit] {
 					if (auto Session = Owner.lock())
 						if (auto* Host = Session->GetAssetEditorSubsystem()) Assets->Capture(*Host);
 					return Actions->CaptureTarget();
 				});
 		};
-		auto SubMenu = [Assets](const char* Label, auto Member) -> FEditorToolAction {
-			return {[Assets, Label, Member] {
-				auto Branch = Assets.get()->*Member;
-				return FMonaMenuEntry{Label, {}, Branch && Branch->Count, false, Branch};
-			}, {}};
+		auto SubMenu = [Assets](const char* Label, auto Member) -> FMonaMenuEntry {
+			return {.Label = Label, .SubMenu = TAttribute<std::shared_ptr<const FMonaMenu>>::CreateLambda(
+				[Assets, Member] { return Assets.get()->*Member; })};
 		};
-		auto Group = [&](std::string Title, std::vector<FEditorToolAction> Entries) {
-			auto Branch = MakeWorkspaceMenu(std::move(Entries));
-			All.push_back({[Title, Branch] { return FMonaMenuEntry{.Label = Title, .SubMenu = Branch}; }, {}});
-			auto Anchor = Menu(std::move(Title), Branch);
+		auto Group = [&](std::string Title, FMonaMenu Entries) {
+			All.push_back({.Label = Title, .SubMenu = std::make_shared<const FMonaMenu>(Entries)});
+			auto Anchor = Menu(std::move(Title), std::move(Entries));
 			Commands->AddMenu(Anchor);
 			return Anchor;
 		};
@@ -72,34 +83,37 @@ namespace Durin::MainFrame
 		Group("Tools", {Drawer, Command("MainFrame", "ConsoleDrawer"), Command("MainFrame", "Activity"),
 			Command("MainFrame", "Upgrade"), Command("MainFrame", "Python")});
 
-		std::vector<FEditorToolAction> Panels, Floats;
+		FMonaMenu Panels, Floats;
 		for (const auto& Panel : Level.GetProfile().Panels)
 		{
-			Dock::FKey Key{Level.GetScope(), Panel.Id};
-			Panels.push_back({[Weak, Key] {
-				auto Self = Weak.lock();
-				const bool Visible = Self && std::ranges::any_of(Self->Areas,
-					[&](const auto& Host) { return Host.View->IsVisible(Key); });
-				return FMonaMenuEntry{Key.Panel, {}, bool(Self), Visible};
-			}, [Weak, Key] { if (auto Self = Weak.lock()) Self->Open(Key.Panel); }});
+			Dock::FKey Key{Level.GetProfile().Scope, Panel.Id};
+			Panels.push_back({Key.Panel, {
+				.Execute = [Weak, Key] { if (auto Self = Weak.lock()) Self->Open(Key.Panel); },
+				.CanExecute = [Weak] { return !Weak.expired(); },
+				.IsChecked = [Weak, Key] {
+					auto Self = Weak.lock();
+					return Self && std::ranges::any_of(Self->Areas,
+						[&](const auto& Host) { return Host.DockArea->IsVisible(Key); });
+				}}});
 		}
 		for (size_t I = 0; I < Env.Displays.size(); ++I)
 		{
 			const auto& Display = Env.Displays[I];
 			for (const auto& Panel : Level.GetProfile().Panels)
 			{
-				Dock::FEdit Edit{.Action = Dock::EAction::Float, .Key = {Level.GetScope(), Panel.Id},
+				Dock::FEdit Edit{.Action = Dock::EAction::Float, .Key = {Level.GetProfile().Scope, Panel.Id},
 					.Bounds = {Display.Id, 64, 64}};
 				auto Text = std::format("{} on display {} ({:.0f}%)", Panel.Id, I + 1, Display.Scale * 100);
-				Floats.push_back({[Weak, Key = Edit.Key, Text] {
-					auto Self = Weak.lock();
-					return FMonaMenuEntry{Text, {}, Self && std::ranges::any_of(Self->Areas,
-						[&](const auto& Host) { return Contains(Host.Presented, Key); })};
-				}, [Weak, Edit] { if (auto Self = Weak.lock()) Self->Request(Edit); }});
+				Floats.push_back({std::move(Text), {
+					.Execute = [Weak, Edit] { if (auto Self = Weak.lock()) Self->Request(Edit); },
+					.CanExecute = [Weak, Key = Edit.Key] {
+						auto Self = Weak.lock();
+						return Self && std::ranges::any_of(Self->Areas,
+							[&](const auto& Host) { return Host.DockArea->ContainsTab(Key); });
+					}}});
 			}
 		}
-		Panels.push_back({[] { return FMonaMenuEntry{"Reset Level Layout"}; },
-			[Weak] { if (auto Self = Weak.lock()) Self->Request({Dock::EAction::Reset}); }});
+		Panels.push_back({"Reset Level Layout", {[Weak] { if (auto Self = Weak.lock()) Self->Request({Dock::EAction::Reset}); }}});
 		Panels.push_back(Command("MainFrame", "ResetHost"));
 		Panels.push_back(SubMenu("Editors", &FWorkspaceAssetMenus::Editors));
 		Panels.push_back(SubMenu("Reset Asset Editor Layout", &FWorkspaceAssetMenus::Reset));
@@ -108,14 +122,15 @@ namespace Durin::MainFrame
 		Group("Window", std::move(Panels));
 		if (!Floats.empty()) Group("Float", std::move(Floats));
 		Group("Help", {Command("MainFrame", "About")});
-		auto Overflow = Menu("Commands", MakeWorkspaceMenu(std::move(All)));
+		auto Overflow = Menu("Commands", std::move(All));
 		Commands->SetOverflow(Overflow);
 
-		std::vector<std::shared_ptr<MEditorTool>> Buttons;
-		auto Tool = [&](FEditorToolAction Entry, EEditorIcon Icon, EEditorIcon Checked = EEditorIcon::Count) {
-			auto Button = std::make_shared<MEditorTool>(std::move(Entry), Icon, Checked == EEditorIcon::Count ? Icon : Checked);
-			Button->Initialize();
-			Buttons.push_back(Button);
+		auto Compact = TAttribute<bool>::CreateLambda([WeakBar = std::weak_ptr(Toolbar)] {
+			auto Bar = WeakBar.lock();
+			return Bar && Bar->IsCompact();
+		});
+		auto Tool = [&](FMonaMenuEntry Entry, EEditorIcon Icon, EEditorIcon Checked = EEditorIcon::Count) {
+			auto Button = MEditorTool::Create(std::move(Entry), Icon, MEditorTool::FArguments{}.CheckedIcon(Checked).Compact(Compact));
 			Toolbar->AddChild(Button, {}, {.Padding = {2, 3, 0, 3}});
 		};
 		auto Divider = [&] {
@@ -129,18 +144,8 @@ namespace Durin::MainFrame
 		Tool(Pause, EEditorIcon::Pause, EEditorIcon::Play);
 		Tool(Step, EEditorIcon::Step);
 		Root->AddChild(Toolbar);
-		Root->AddChild(Area.Slot, FMonaBoxSize::Fill());
+		Root->AddChild(Area.DockArea, FMonaBoxSize::Fill());
 
-		Area.RefreshBars = [Window = std::weak_ptr(Area.Window), Commands, Buttons, Toolbar] {
-			auto Host = Window.lock();
-			if (!Host) return;
-			const auto Width = Host->GetWindowGeometryInScreen().GetLogicalSize().x;
-			Commands->RefreshMenus();
-			Toolbar->SetCollapsed(Width < 330);
-			if (Toolbar->IsCollapsed()) return;
-			for (auto& Button : Buttons) Button->Refresh(Width < 620);
-		};
-		Area.RefreshBars();
 		return {Menus, Root};
 	}
 }

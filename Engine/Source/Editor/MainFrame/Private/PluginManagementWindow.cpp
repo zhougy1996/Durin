@@ -20,6 +20,9 @@ namespace Durin::MainFrame
         Tools->AddChild(std::make_shared<MLabel>("Search"), {}, {.Vertical = EMonaAlign::Center});
         Search = std::make_shared<MEditableText>("", MEditableText::FCommit{});
         Search->SetToolTipText("Filter by plugin name or ID");
+        Search->SetOnTextChanged([Weak](std::string_view) {
+            if (auto View = Weak.lock()) View->ApplyFilter();
+        });
         Tools->AddChild(Search, FMonaBoxSize::Fill(), {.Padding = {8, 0, 8, 0}});
         auto Refresh = MButton::Create("Refresh", [Weak] {
             if (auto View = Weak.lock()) View->Reload();
@@ -102,18 +105,10 @@ namespace Durin::MainFrame
         Update();
     }
 
-    auto FPluginManagementWindow::Tick() -> void
-    {
-        const auto Text = Search->IsEditingText() ? Search->GetDraft() : std::string_view(Search->GetText());
-        if (Filter == Text) return;
-        Filter = Text;
-        ApplyFilter();
-    }
-
     auto FPluginManagementWindow::ApplyFilter() -> void
     {
         if (!Session) return;
-        const auto Key = StringUtils::FoldAscii(Filter);
+        const auto Key = StringUtils::FoldAscii(Search->GetCurrentText());
         size_t Visible = 0;
         for (auto& Row : Rows)
         {

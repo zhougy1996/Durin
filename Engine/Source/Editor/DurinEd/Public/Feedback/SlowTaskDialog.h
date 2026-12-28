@@ -20,7 +20,8 @@ namespace Durin
 		FSlowTaskDialogPresenter(const FSlowTaskDialogPresenter&) = delete;
 		auto operator=(const FSlowTaskDialogPresenter&) -> FSlowTaskDialogPresenter& = delete;
 
-		DURINED_API auto Tick(FFeedbackContext& Context) -> bool;
+		// Share the sampled task with other host presentations, including accepted cancellation.
+		DURINED_API auto Tick(FFeedbackContext& Context) -> std::optional<FSlowTaskSnapshot>;
 		// A projected task has no context. Its owner consumes the returned cancel request.
 		DURINED_API auto Tick(const std::optional<FSlowTaskSnapshot>& Task) -> bool;
 		// Call between bounded steps of synchronous editor work, outside native dispatch.

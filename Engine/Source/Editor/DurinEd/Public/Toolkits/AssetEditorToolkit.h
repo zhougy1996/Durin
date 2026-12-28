@@ -104,6 +104,7 @@ namespace Durin
 		virtual auto OnClose() -> void {}
 		virtual auto CanEditAssets() const -> bool { return true; }
 		DURINED_API auto NotifyEditingObjectsChanged() -> void;
+		virtual auto OnEditingObjectsChanged(std::span<DObject* const>) -> void {}
 		virtual auto FocusEditorView() -> void {}
 		virtual auto PostInitAssetEditor() -> void {}
 		virtual auto OnOpenAsset(DObject&) -> bool { return true; }

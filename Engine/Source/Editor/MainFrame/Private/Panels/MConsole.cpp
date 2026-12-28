@@ -183,10 +183,15 @@ namespace Durin::MainFrame
 		Owner = Session;
 		const auto Weak = Owner;
 		auto Tools = std::make_shared<MEditorStrip>(&FMonaStyles::ToolBar);
-		Search = MSearchBox::Create(std::string(Session->GetFilter()), EditorIcon(EEditorIcon::Search),
-			EditorIcon(EEditorIcon::Close), "Search logs");
+		auto Search = MSearchBox::Create(MSearchBox::FArguments{}
+			.SearchIcon(EditorIcon(EEditorIcon::Search))
+			.ClearIcon(EditorIcon(EEditorIcon::Close))
+			.InitialText(std::string(Session->GetFilter()))
+			.HintText("Search logs")
+			.OnTextChanged([Weak](std::string_view Text) {
+				if (auto S = Weak.lock()) S->SetFilter(Text, S->GetMinimum());
+			}));
 		Search->GetInput()->SetName("Search logs");
-		Search->GetInput()->SetBubbleUnchangedEscape(true);
 		auto SearchSlot = std::make_shared<MSizeBox>();
 		SearchSlot->SetConstraints({.Override = 420.f}, {});
 		SearchSlot->SetContent(Search);
@@ -264,30 +269,31 @@ namespace Durin::MainFrame
 			{"Show source", &FConsoleSession::bShowSource},
 			{"Wrap lines", &FConsoleSession::bWrapLines}
 		};
-		Actions = MMenuAnchor::CreateMenu("⋯", 2 + std::size(Options), [Weak, Rows](size_t Index) {
-			const auto S = Weak.lock();
-			const auto View = Rows.lock();
-			if (Index == 0) return FMonaMenuEntry{"Copy row", {}, View && !View->GetSelectedItems().empty()};
-			if (Index == 1) return FMonaMenuEntry{"Copy visible", {}, S && !S->GetVisible().empty()};
-			const auto& Option = Options[Index - 2];
-			return FMonaMenuEntry{Option.Label, {}, true, S && (*S).*Option.Flag};
-		}, [Weak, Rows](size_t Index) {
-			const auto S = Weak.lock();
-			const auto View = Rows.lock();
-			if (!S || !View) return;
-			if (Index == 0)
-			{
+		FMonaMenu Entries;
+		Entries.push_back({"Copy row", {
+			.Execute = [Weak, Rows] {
+				auto S = Weak.lock();
+				auto View = Rows.lock();
+				if (!S || !View) return;
 				for (auto Item : View->GetSelectedItems())
 					if (auto* Record = FindRecord(*S, Item.Value)) Clipboard::Copy(FormatConsoleRecord(*Record));
-			}
-			else if (Index == 1) Clipboard::Copy(S->CopyText());
-			else
-			{
-				auto& Flag = (*S).*Options[Index - 2].Flag;
-				Flag = !Flag;
-				View->RebuildList();
-			}
-		});
+			},
+			.CanExecute = [Rows] { auto View = Rows.lock(); return View && !View->GetSelectedItems().empty(); }}});
+		Entries.push_back({"Copy visible", {
+			.Execute = [Weak] { if (auto S = Weak.lock()) Clipboard::Copy(S->CopyText()); },
+			.CanExecute = [Weak] { auto S = Weak.lock(); return S && !S->GetVisible().empty(); }}});
+		for (auto [Label, Field] : Options)
+			Entries.push_back({Label, {
+				.Execute = [Weak, Rows, Field] {
+					auto S = Weak.lock();
+					auto View = Rows.lock();
+					if (!S || !View) return;
+					auto& Flag = (*S).*Field;
+					Flag = !Flag;
+					View->RebuildList();
+				},
+				.IsChecked = [Weak, Field] { auto S = Weak.lock(); return S && (*S).*Field; }}});
+		auto Actions = MMenuAnchor::CreateMenu("⋯", std::move(Entries));
 		Actions->SetName("Console actions");
 		Actions->SetToolTipText("Copy and display options");
 		Tools->AddChild(Actions, {.Limits = {.Min = 28.f}}, {.Padding = {4, 4, 8, 4}});
@@ -300,7 +306,10 @@ namespace Durin::MainFrame
 		Command->SetToolTipText("Enter to run, Tab to complete, Up and Down for history");
 		auto Prompt = std::make_shared<MOverlay>();
 		Prompt->AddChild(Command);
-		CommandHint = std::make_shared<MEditorFieldHint>("Enter command…");
+		auto CommandHint = std::make_shared<MEditorFieldHint>("Enter command…");
+		CommandHint->SetCollapsed(TAttribute<bool>::CreateLambda([Field = Command] {
+			return !Field->GetCurrentText().empty();
+		}));
 		Prompt->AddChild(CommandHint, 1, {.Padding = {.Left = 8}, .Vertical = EMonaAlign::Center});
 		Input->AddChild(Prompt, FMonaBoxSize::Fill(), {.Padding = {0, 4, 8, 4}});
 		Count = std::make_shared<MLabel>("", &FMonaStyles::Caption);
@@ -317,9 +326,6 @@ namespace Durin::MainFrame
 	{
 		const auto S = Owner.lock();
 		if (!S || !IsMounted()) return;
-		S->SetFilter(Search->Refresh(), S->GetMinimum());
-		CommandHint->SetCollapsed(Command->IsEditingText() ? !Command->GetDraft().empty() : !Command->GetText().empty());
-		Actions->RefreshMenu();
 		const bool Jump = S->ReadVisible();
 		const bool Changed = Revision != S->GetRevision();
 		const auto Before = List->GetScrollMetrics();

@@ -44,6 +44,7 @@
 #include "Profiling/Profiling.h"
 #include "Settings/MainFrameSettings.h"
 #include "Application/GenericApplication.h"
+#include "Docking/TabManager.h"
 #include "Workspace/DockSettings.h"
 #include "Workspace/WorkspaceShell.h"
 #include "Application/MonaApplication.h"
@@ -56,6 +57,7 @@
 #include "Panels/MActivityHistory.h"
 #include "TransactionFeedback.h"
 #include "Widgets/StatusBar.h"
+#include "Widgets/MonaAttribute.h"
 #include "Asset/Asset.h"
 #include "Asset/Load.h"
 #include "AssetTools/IAssetTools.h"
@@ -130,8 +132,20 @@ namespace Durin::MainFrame
 				return Directory.empty() ? std::nullopt : std::optional(Directory);
 			});
 		}
+		auto SaveDockLayouts(bool Flush) -> void
+		{
+			auto Save = [Flush](std::optional<Dock::FTabManager>& Manager) {
+				if (!Manager || (!Flush && !Manager->IsSaveDue())) return;
+				if (!Manager->SavePersistentLayout())
+					DURIN_WARN("Could not save {} dock layout.", Manager->GetProfile().Scope);
+			};
+			Save(HostDock);
+			Save(LevelDock);
+		}
+
 		~FMainFrameContext()
 		{
+			SaveDockLayouts(true);
 			SlowTaskDialogs.Close();
 			SetAssetImportBrowserSync({});
 			FEditorFileUtils::SetSavePrompt({});
@@ -235,9 +249,9 @@ namespace Durin::MainFrame
 		std::unique_ptr<FGameMapsSettingsPage> GameMapsSettings;
 		FEditorHostWindows Windows;
 		std::shared_ptr<FMainFrameViewState> View;
-		std::shared_ptr<FStatusBarState> StatusBar = std::make_shared<FStatusBarState>();
-		std::optional<FDockSettings> HostDock;
-		std::optional<FDockSettings> LevelDock;
+		std::shared_ptr<FStatusBarSource> StatusBar = std::make_shared<FStatusBarSource>();
+		std::optional<Dock::FTabManager> HostDock;
+		std::optional<Dock::FTabManager> LevelDock;
 		std::shared_ptr<FWorkspaceShell> Shell;
 		TWeakObjectPtr<DAssetEditorSubsystem> AssetEditors;
 		std::shared_ptr<IToolkitHost> WorldHost;
@@ -285,7 +299,7 @@ namespace Durin::MainFrame
 				return Owner && Owner->Windows.Primary && !Owner->Exit.IsPending() && FNonWindowToolkitHost::IsAvailable()
 					&& (GetToolkitMode() != EToolkitMode::WorldCentric || Owner->LevelEditorModule);
 			}
-			auto GetStatusBarState() const -> std::weak_ptr<const FStatusBarState> override
+			auto GetStatusBarSource() const -> std::weak_ptr<const FStatusBarSource> override
 			{
 				if (auto Owner = Context.lock()) return Owner->StatusBar;
 				return {};
@@ -427,12 +441,16 @@ namespace Durin::MainFrame
 				Status.ContentDrawer = Command("ContentDrawer");
 				Status.Console = Command("ConsoleDrawer");
 				Status.Activity = Command("Activity");
-				Status.Invoke = [Weak = Host](FStatusBarAction Action) {
+				Status.Notifications = TAttribute<FNotificationManager*>::CreateLambda([Weak = Host] {
 					auto Owner = Weak.lock();
 					auto* Editors = Owner ? Owner->AssetEditors.Get() : nullptr;
-					if (auto* Editor = Editors ? Editors->GetEditor() : nullptr)
-						Action.Execute(Editor->GetNotificationManager(), FFeedbackContext::Get());
-				};
+					auto* Editor = Editors ? Editors->GetEditor() : nullptr;
+					return Editor ? &Editor->GetNotificationManager() : nullptr;
+				});
+				Status.Unread = TAttribute<uint32>::CreateLambda([Weak = std::weak_ptr(Context->Console)] {
+					auto Console = Weak.lock();
+					return Console ? Console->GetUnreadImportantRecordCount() : 0u;
+				});
 				Add("ResetHost", "Reset Editor Layout", [this] { bResetHostDock = true; });
 				Add("About", "About Durin...", [this] { bAboutRequested = true; });
 			}
@@ -520,7 +538,7 @@ namespace Durin::MainFrame
 			if (std::exchange(ViewState.bResetHostDock, false) && Context.HostDock)
 			{
 				if (Context.Shell) Context.Shell->ResetHost();
-				else if (!Context.HostDock->Commit(DockEnvironment(*Context.Windows.Primary), {Dock::EAction::Reset}))
+				else if (!Context.HostDock->Apply(DockEnvironment(*Context.Windows.Primary), {Dock::EAction::Reset}))
 					DURIN_WARN("Could not reset the host dock layout.");
 			}
 			if (Context.Shell)
@@ -556,7 +574,6 @@ namespace Durin::MainFrame
 			if (!Context.PluginWindow.IsOpen()) Context.PluginView.reset();
 			if (auto& Plugins = Context.PluginView)
 			{
-				Plugins->Tick();
 				if (auto Project = Plugins->TakeRestartRequest()) Context.Exit.Request(std::move(*Project));
 			}
 
@@ -621,11 +638,8 @@ namespace Durin::MainFrame
 				{
 					const auto Env = DockEnvironment(*Context.Windows.Primary);
 					const FFilePath Directory = FPaths::LaunchConfigsDir() + "MonaWorkspace";
-					Context.HostDock.emplace(Directory / "HostBrowser.dock", MakeHostDockProfile(), Env);
-					Context.LevelDock.emplace(Directory / "Level.dock", LevelEditor::MakeDockProfile(), Env);
-					for (auto* Settings : {&*Context.HostDock, &*Context.LevelDock})
-						if (Settings->IsProtected())
-							DURIN_WARN("Using default {} layout. Original dock file preserved.", Settings->GetScope());
+					Context.HostDock.emplace(LoadDockLayout(Directory / "HostBrowser.dock", MakeHostDockProfile(), Env));
+					Context.LevelDock.emplace(LoadDockLayout(Directory / "Level.dock", LevelEditor::MakeDockProfile(), Env));
 				}
 				ContentBrowser::FContentBrowserHostContext Services{
 					.OpenAsset = [AssetEditorSubsystem = Context.AssetEditors](const std::string& Path,
@@ -1004,6 +1018,7 @@ namespace Durin
 		if (!Context->bHasProject || Editor->GetStartupState() == EHostStartupState::Failed)
 		{
 			Context->SlowTaskDialogs.Close();
+			if (Context->StatusBar) Context->StatusBar->SlowTask.reset();
 			if (auto* Editors = Context->AssetEditors.Get()) TickProjectBrowser(*Context, *Editor, *Editors);
 			ProcessExit(*Context);
 			return;
@@ -1014,7 +1029,8 @@ namespace Durin
 			if (!Context->AssetEditors.Get()->LoadEditorState()) Editor->GetNotificationManager().Post({
 				.Type = ENotificationType::Warning, .Message = "Some asset editors could not be restored."});
 		}
-		Context->SlowTaskDialogs.Tick(FFeedbackContext::Get());
+		auto VisibleTask = Context->SlowTaskDialogs.Tick(FFeedbackContext::Get());
+		if (Context->StatusBar) Context->StatusBar->SlowTask = std::move(VisibleTask);
 		ObserveMainWindowState(*Context->MainFrameSettings, *Context->Windows.Primary);
 		Context->Console->Tick();
 		auto& Export = Context->ExportWindow;
@@ -1060,9 +1076,9 @@ namespace Durin
 		}
 		if (auto* Editors = Context->AssetEditors.Get(); Editors && Context->View)
 		{
-			Context->StatusBar->Update(Editor->GetNotificationManager(), FFeedbackContext::Get(), Context->Console->GetUnreadImportantRecordCount());
 			TickProjectBrowser(*Context, *Editor, *Editors);
 			TickWorkspace(*Context, *Context->View, *Editor, *Editors, DeltaSeconds);
+			Context->SaveDockLayouts(false);
 			if (Context->ContentBrowserTool && !Editor->IsShutdownRequested())
 				Context->ContentBrowserTool->DispatchHostPresenters(CanEditContent());
 			if (Editor->IsShutdownRequested()) return;

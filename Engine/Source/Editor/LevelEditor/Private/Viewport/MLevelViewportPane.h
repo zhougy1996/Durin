@@ -42,19 +42,18 @@ namespace Durin::LevelEditor
 			Options->Attach(Bar, Stack, Scene);
 			if (Commands)
 			{
+				auto Owner = std::weak_ptr(std::static_pointer_cast<MLevelViewportPane>(shared_from_this()));
+				auto Args = MEditorTool::FArguments{}
+					.Compact_Lambda([Owner] { auto Pane = Owner.lock(); return Pane && Pane->Compact; })
+					.IsEnabled_Lambda([Owner] { auto Pane = Owner.lock(); return Pane && Pane->AllowExecution; });
 				auto Add = [&](FMonaUICommand Command, EEditorIcon Icon, std::weak_ptr<const FMonaUICommandList> List) {
-					const auto Weak = std::weak_ptr(Scene);
-					auto Tool = std::make_shared<MEditorTool>(FEditorToolAction{
-						[List, Command] { return FEditorToolAction::QueryCommand(List.lock().get(), Command); },
-						[List, Command, Weak] {
-							auto View = Weak.lock();
-							auto Actions = List.lock();
-							if (!Actions || !View || !View->IsMounted()) return;
-							View->RequestFocus();
-							Actions->TryExecuteAction(Command);
-						}}, Icon, Icon);
-					Tool->Initialize();
-					Tools.push_back(Tool);
+					auto Entry = FMonaMenuEntry::FromCommand(List, Command, [Owner] {
+						auto Pane = Owner.lock();
+						if (!Pane || !Pane->AllowExecution || !Pane->Scene->IsMounted()) return false;
+						Pane->Scene->RequestFocus();
+						return true;
+					});
+					auto Tool = MEditorTool::Create(std::move(Entry), Icon, Args);
 					Bar->AddChild(Tool, {}, {.Padding = {2, 2, 0, 2}});
 				};
 				Add(Commands->Translate, EEditorIcon::Move, Gizmo);
@@ -127,7 +126,6 @@ namespace Durin::LevelEditor
 			const int Fps = static_cast<int>(std::round(FramesPerSecond));
 			if (std::exchange(DisplayedFps, Fps) != Fps)
 				Rate->SetText(Fps > 0 ? std::format("{} FPS", Fps) : "-- FPS");
-			for (auto& Tool : Tools) Tool->Refresh(Compact, AllowExecution);
 		}
 
 		auto TakeStatisticsToggle() -> bool { return std::exchange(Statistics->Toggle, false); }
@@ -209,7 +207,6 @@ namespace Durin::LevelEditor
 			if (Compact == Next) return;
 			Compact = Next;
 			if (auto Options = RenderOptions.lock()) Options->Refresh(true, Compact);
-			for (auto& Tool : Tools) Tool->Refresh(Compact, AllowExecution);
 		}
 		static constexpr float Margin = 12, HeaderHeight = 24;
 		float CameraAspect = 0;
@@ -247,7 +244,6 @@ namespace Durin::LevelEditor
 		std::weak_ptr<FViewportRenderOptions> RenderOptions;
 		std::shared_ptr<MLevelViewport> Scene;
 		std::shared_ptr<MCameraPreview> Preview;
-		std::vector<std::shared_ptr<MEditorTool>> Tools;
 		std::shared_ptr<MEllipsisLabel> Status = std::make_shared<MEllipsisLabel>("", &FMonaStyles::Caption);
 		std::shared_ptr<MEllipsisLabel> CameraName = std::make_shared<MEllipsisLabel>("Camera Preview", &FMonaStyles::Caption);
 		std::shared_ptr<MSizeBox> CameraBox = std::make_shared<MSizeBox>();

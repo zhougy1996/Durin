@@ -49,5 +49,6 @@ namespace Durin::PropertyEditor
 		std::shared_ptr<MEditableText> Input;
 		std::shared_ptr<MComboBox> Choices;
 		std::shared_ptr<FReferencePicker> Search;
+		TMonaAttribute<uint64, EMonaInvalidateWidgetReason::None> SearchRevision;
 	};
 }

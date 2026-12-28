@@ -3,7 +3,7 @@
 #include "Application/MonaApplication.h"
 #include "Panels/MConsole.h"
 #include "Panels/MActivityHistory.h"
-#include "Docking/DockProjection.h"
+#include "Docking/MDockingArea.h"
 #include "ContentBrowser/ContentBrowserTool.h"
 #include "EditorStyle.h"
 #include "EditorIcons.h"
@@ -17,6 +17,7 @@
 #include "Subsystems/AssetEditorSubsystem.h"
 #include "Toolkits/AssetEditorToolkit.h"
 #include "Widgets/MControls.h"
+#include "Widgets/MonaAttribute.h"
 #include "Widgets/MWindow.h"
 #include "Widgets/MWidgetDrawer.h"
 #include "Widgets/StatusBar.h"
@@ -45,10 +46,10 @@ namespace Durin::MainFrame
 		return Editors && Editors->ActivateAssetToolkit(*Owner);
 	}
 
-	auto FWorkspaceShell::Mount(FDockSettings& Host, std::shared_ptr<ContentBrowser::IRetainedBrowser> InBrowser, const std::shared_ptr<FAssetEditorToolkit>& Owner, const Dock::FEnvironment& Env) -> bool
+	auto FWorkspaceShell::Mount(Dock::FTabManager& Host, std::shared_ptr<ContentBrowser::IRetainedBrowser> InBrowser, const std::shared_ptr<FAssetEditorToolkit>& Owner, const Dock::FEnvironment& Env) -> bool
 	{
 		auto Session = std::dynamic_pointer_cast<IRetainedWorkspace>(Owner);
-		if (!Session || !InBrowser || !Owner->IsEditorOpen() || HostDock.View) return false;
+		if (!Session || !InBrowser || !Owner->IsEditorOpen() || HostDock) return false;
 		for (const auto& Display : Env.Displays)
 			DURIN_INFO("Workspace display {} logical {} x {} scale {}.", Display.Id, Display.Width, Display.Height, Display.Scale);
 		Toolkit = Owner;
@@ -65,19 +66,19 @@ namespace Durin::MainFrame
 			}));
 		}
 
-		LevelSlot = std::make_shared<MSizeBox>();
-		if (!Level.SelectForStartup(Env, Preferred) || !Reconcile(Windows.Primary->GetWindowGeometryInScreen().GetLogicalSize(), nullptr, Env))
+		LastExtent = Windows.Primary->GetWindowGeometryInScreen().GetLogicalSize();
+		if (!Level.SelectForStartup(Preferred) || !PresentAreas(Level.GetLayout(), Env, LastExtent, Preferred, {}))
 			return false;
-		HostSettings = &Host;
+		HostTabs = &Host;
 		Browser = std::move(InBrowser);
 		auto Content = BuildAreaContent(Env, Areas.front());
 		LevelBody = Content.Level;
-		HostSlot = std::make_shared<MSizeBox>();
+		HostDock = CreateHostArea();
 		auto Overlay = std::make_shared<MOverlay>();
-		Overlay->AddChild(HostSlot);
+		Overlay->AddChild(HostDock);
 		BrowserBody = std::make_shared<MWidgetDrawer>([Weak] {
 			auto Self = Weak.lock();
-			if (!Self || !Self->DrawerView || Self->Browser->HasActiveDrag()) return false;
+			if (!Self || !Self->DrawerArea || Self->Browser->HasActiveDrag()) return false;
 			Self->PendingDrawer = EDrawerRequest::Dismiss;
 			return true;
 		});
@@ -99,16 +100,15 @@ namespace Durin::MainFrame
 			Stack->SetContent(Toasts);
 			Overlay->AddChild(Stack, 2, {.Padding = {12, 12, 12, 12}, .Horizontal = EMonaAlign::End, .Vertical = EMonaAlign::End});
 		}
-		HostDock = ProjectHost(Host.GetLayout().Areas.front().Root);
-		if (!HostDock.View || !HostDock.View->Mount(*HostSlot)) return false;
+		if (!HostDock->SetLayout(Host.GetLayout().Areas.front().Root)) return false;
 		auto Primary = Windows.Primary;
 		auto Body = std::make_shared<MVerticalBox>();
 		Body->AddChild(Content.MenuBar);
 		Body->AddChild(Overlay, FMonaBoxSize::Fill());
 		auto ToolkitHost = Owner->GetToolkitHost();
 		if (!ToolkitHost) return false;
-		StatusBar = FStatusBar::Create(ToolkitHost->GetStatusBarState(), Owner->GetHistoryCommands().Actions);
-		Body->AddChild(StatusBar->AsWidget());
+		StatusBar = MStatusBar::Create(ToolkitHost->GetStatusBarSource(), Owner->GetHistoryCommands().Actions);
+		Body->AddChild(StatusBar);
 		Frame = Body;
 		Modal = std::make_shared<MModalLayer>();
 		auto Root = std::make_shared<MOverlay>();
@@ -150,15 +150,12 @@ namespace Durin::MainFrame
 
 	auto FWorkspaceShell::IsBrowserDocked() const -> bool
 	{
-		return HostDock.View && HostDock.View->IsVisible(BrowserKey);
+		return HostDock && HostDock->IsVisible(BrowserKey);
 	}
 
-	auto FWorkspaceShell::ProjectHost(const Dock::FNode& Root, bool Drawer) -> FHostProjection
+	auto FWorkspaceShell::CreateHostArea(bool Drawer) -> std::shared_ptr<MDockingArea>
 	{
-		auto Owner = Toolkit.lock();
-		if (!Owner) return {};
-		FHostProjection Result;
-		Result.View = FDockProjection::Create(HostSettings->GetProfile(), Root,
+		return std::make_shared<MDockingArea>(HostTabs->GetProfile(),
 			[this](const Dock::FKey& Key) { return Key == BrowserKey ? BrowserBody : LevelBody; },
 			[Weak = weak_from_this(), Drawer](Dock::FEdit Edit) {
 				auto Self = Weak.lock();
@@ -170,34 +167,33 @@ namespace Durin::MainFrame
 				}
 				else if (Drawer) Self->PendingDrawer = EDrawerRequest::Dismiss;
 				else Self->HostEdit = std::move(Edit);
-			}, {}, [&](const Dock::FKey& Key) -> std::shared_ptr<MWidget> {
+			}, MDockingArea::FDrop{}, [Weak = Toolkit](const Dock::FKey& Key) -> std::shared_ptr<MWidget> {
 				if (Key != LevelKey) return {};
 				auto Row = std::make_shared<MHorizontalBox>();
 				Row->AddChild(std::make_shared<MLevelTabIcon>(), {},
 					{.Padding = {2, 0, 2, 0}, .Vertical = EMonaAlign::Center});
-				Result.LevelTitle = std::make_shared<MEllipsisLabel>(Owner->GetEditorDisplayName());
-				Row->AddChild(Result.LevelTitle, FMonaBoxSize::Fill(), {.Vertical = EMonaAlign::Center});
+				auto Label = std::make_shared<MEllipsisLabel>(TAttribute<std::string>::CreateLambda([Weak] {
+					auto Owner = Weak.lock();
+					return Owner ? Owner->GetEditorDisplayName() : std::string{};
+				}));
+				Row->AddChild(Label, FMonaBoxSize::Fill(), {.Vertical = EMonaAlign::Center});
 				auto Title = std::make_shared<MSizeBox>();
 				Title->SetConstraints({.Limits = {.Max = 240.f}}, {});
 				Title->SetContent(Row);
 				return Title;
 			});
-		return Result;
 	}
 
 	auto FWorkspaceShell::EditHost(const Dock::FEnvironment& Env, const Dock::FEdit& Edit) -> bool
 	{
-		auto Candidate = HostSettings->Preview(Env, Edit);
-		if (!Candidate) return false;
-		auto Next = ProjectHost(Candidate->Areas.front().Root);
-		if (!Next.View) return false;
-		const FDockProjection::FTransfer Changes[] = {
-			{HostSlot.get(), HostDock.View.get(), Next.View.get()}, {DrawerSlot.get(), DrawerView.get(), nullptr}
-		};
-		if (!FDockProjection::Transfer({Changes, DrawerView ? 2u : 1u},
-			[&] { return HostSettings->Commit(Env, Edit); })) return false;
-		HostDock = std::move(Next);
-		DrawerView.reset();
+		if (!HostTabs->Apply(Env, Edit, [&](const Dock::FLayout& Layout) {
+			const MDockingArea::FTransfer Changes[] = {
+				{HostDock.get(), &Layout.Areas.front().Root}, {DrawerArea.get(), nullptr}
+			};
+			return MDockingArea::Transfer({Changes, DrawerArea ? 2u : 1u}, {});
+		})) return false;
+		if (DrawerArea) DrawerSlot->SetContent(nullptr);
+		DrawerArea.reset();
 		PreviousWindow.reset();
 		BrowserBody->ClearReturnFocus();
 		DrawerSlot->SetCollapsed(true);
@@ -244,16 +240,16 @@ namespace Durin::MainFrame
 		const auto Native = Windows.Primary->GetNativeWindow();
 		bool FocusSearch = false;
 		const bool ConsoleWasOpen = ShowsConsoleDrawer();
-		if (!DrawerView && !ConsoleWasOpen) BrowserBody->RememberFocus(*HostSlot);
+		if (!DrawerArea && !ConsoleWasOpen) BrowserBody->RememberFocus(*HostDock);
 		const bool OpenConsole = Request == ToggleConsole && !ConsoleWasOpen;
-		if (OpenConsole && DrawerView && !Browser->CanYield()) Request = None;
+		if (OpenConsole && DrawerArea && !Browser->CanYield()) Request = None;
 		else if (Request == ToggleConsole) Request = ConsoleWasOpen ? Dismiss : SwitchTool;
 		auto FinishDrawer = [&] {
 			if (Request == ToggleBrowser || Request == Dismiss)
 			{
 				auto Previous = PreviousWindow.lock();
 				if (Previous && Previous != Native && Previous->IsVisible()) Previous->Focus();
-				else if (!BrowserBody->RestoreFocus(*HostSlot)) Focus(Preferred);
+				else if (!BrowserBody->RestoreFocus(*HostDock)) Focus(Preferred);
 			}
 			PreviousWindow.reset();
 			BrowserBody->ClearReturnFocus();
@@ -277,18 +273,19 @@ namespace Durin::MainFrame
 			if (!EditHost(Environment(), *Edit))
 			{
 				DURIN_WARN("Could not publish browser layout. Keeping previous presentation.");
-				FocusSearch = DrawerView != nullptr;
+				FocusSearch = DrawerArea != nullptr;
 			}
 			else if (!IsBrowserDocked()) Focus(Preferred);
 			else FocusSearch = Edit->Action != Dock::EAction::Resize;
 		}
-		else if (DrawerView && (Request == ToggleBrowser || Request == Dismiss || Request == SwitchTool ||
+		else if (DrawerArea && (Request == ToggleBrowser || Request == Dismiss || Request == SwitchTool ||
 			(Request == None && Browser->CanYield() && LostFocus)))
 		{
-			const FDockProjection::FTransfer Close{DrawerSlot.get(), DrawerView.get(), nullptr};
-			if (FDockProjection::Transfer({&Close, 1}, {}))
+			const MDockingArea::FTransfer Close{DrawerArea.get(), nullptr};
+			if (MDockingArea::Transfer({&Close, 1}, {}))
 			{
-				DrawerView.reset();
+				DrawerSlot->SetContent(nullptr);
+				DrawerArea.reset();
 				DrawerSlot->SetCollapsed(true);
 				if (!OpenConsole) FinishDrawer();
 			}
@@ -297,18 +294,18 @@ namespace Durin::MainFrame
 		{
 			if (!IsBrowsing())
 			{
-				auto Next = ProjectHost(Dock::Stack(BrowserKey), true).View;
-				if (Next && Next->Mount(*DrawerSlot))
+				auto Next = CreateHostArea(true);
+				if (Next->SetLayout(Dock::Stack(BrowserKey)) && DrawerSlot->SetContent(Next))
 				{
 					if (!SwitchingToBrowser) PreviousWindow = Mona::FMonaApplication::Get().GetFocusedWindow();
-					DrawerView = std::move(Next);
+					DrawerArea = std::move(Next);
 					DockButton->SetCollapsed(false);
 					DrawerSlot->SetCollapsed(false);
 				}
 			}
 			FocusSearch = IsBrowsing();
 		}
-		if (OpenConsole && !DrawerView && !Edit && DrawerSlot->SetContent(ConsoleBody))
+		if (OpenConsole && !DrawerArea && !Edit && DrawerSlot->SetContent(ConsoleBody))
 		{
 			if (PreviousWindow.expired()) PreviousWindow = Mona::FMonaApplication::Get().GetFocusedWindow();
 			DrawerSlot->SetCollapsed(false);
@@ -316,16 +313,16 @@ namespace Durin::MainFrame
 			if (!Native->IsFocused()) Native->Focus();
 			Console->FocusInput();
 		}
-		if (DrawerView || ShowsConsoleDrawer()) DrawerSlot->SetConstraints({}, {.Override = std::min(Windows.Primary->GetWindowGeometryInScreen().GetLogicalSize().y * .55f, 440.f)});
+		if (DrawerArea || ShowsConsoleDrawer()) DrawerSlot->SetConstraints({}, {.Override = std::min(Windows.Primary->GetWindowGeometryInScreen().GetLogicalSize().y * .55f, 440.f)});
 		if (FocusSearch && Windows.Primary->IsMinimized()) Windows.Primary->RestoreWindow();
 		if (FocusSearch && !Native->IsFocused()) Native->Focus();
 		// Detached updates release cached preview bindings before the hidden controller tick.
 		Browser->Update(FocusSearch);
 	}
 
-	auto FWorkspaceShell::Project(const Dock::FNode& Root) -> std::shared_ptr<FDockProjection>
+	auto FWorkspaceShell::CreateLevelArea() -> std::shared_ptr<MDockingArea>
 	{
-		return FDockProjection::Create(Level.GetProfile(), Root,
+		return std::make_shared<MDockingArea>(Level.GetProfile(),
 			[this](const Dock::FKey& Key) { return Spawners.GetOrSpawn(Key); },
 			[Weak = weak_from_this()](Dock::FEdit Edit) {
 				if (auto Self = Weak.lock()) Self->Request(std::move(Edit));
@@ -346,7 +343,8 @@ namespace Durin::MainFrame
 		Request(LevelEditor::OpenDockPanel(Level.GetLayout(), LastExtent, Panel));
 	}
 
-	auto FWorkspaceShell::Reserve(const Dock::FBounds& Bounds, const Dock::FEnvironment& Env) -> std::shared_ptr<MWindow>
+	auto FWorkspaceShell::Reserve(const Dock::FBounds& Bounds, const Dock::FEnvironment& Env,
+		const std::shared_ptr<MDockingArea>& Area) -> std::shared_ptr<MWindow>
 	{
 		auto Monitor = std::ranges::find(Env.Displays, Bounds.Display, &Dock::FDisplay::Id);
 		if (Monitor == Env.Displays.end()) return {};
@@ -369,17 +367,11 @@ namespace Durin::MainFrame
 			auto Self = Weak.lock();
 			return Self ? Self->Windows.Primary->GetCommandList() : nullptr;
 		});
-		Window->SetCloseRequestHandler([Weak, Host = std::weak_ptr(Window)] {
+		Window->SetCloseRequestHandler([Weak, View = std::weak_ptr(Area)] {
 			auto Self = Weak.lock();
-			if (!Self) return;
-			for (const auto& Area : Self->Areas)
-			{
-				if (Area.Window != Host.lock()) continue;
-				const auto* Node = &Area.Presented;
-				while (!Node->Children.empty()) Node = &Node->Children.front();
-				Self->Request({Dock::EAction::Redock, Node->Selected});
-				break;
-			}
+			auto LiveArea = View.lock();
+			if (Self && LiveArea)
+				if (const auto* Key = LiveArea->GetFirstForegroundTab()) Self->Request({Dock::EAction::Redock, *Key});
 		});
 		return Window;
 	}
@@ -404,7 +396,7 @@ namespace Durin::MainFrame
 			if (Target) return;
 		}
 		else if (!Target || !std::ranges::any_of(Areas, [&](const FAreaHost& Area) {
-			return Area.Window == Target && Contains(Area.Presented, Edit.Target);
+			return Area.Window == Target && Area.DockArea->ContainsTab(Edit.Target);
 		})) return;
 		Request(std::move(Edit));
 		DropPoint = Point;
@@ -420,7 +412,7 @@ namespace Durin::MainFrame
 
 	auto FWorkspaceShell::TrackPlacement(const std::function<Dock::FEnvironment()>& Environment) -> void
 	{
-		if (Areas.size() < 2 || Level.IsProtected()) return;
+		if (Areas.size() < 2) return;
 		const auto Now = std::chrono::steady_clock::now();
 		if (Now - LastPlacementCheck < std::chrono::milliseconds(250)) return;
 		LastPlacementCheck = Now;
@@ -433,16 +425,11 @@ namespace Durin::MainFrame
 			auto Env = Environment();
 			auto Bounds = Dock::Placement(Env, Screen.Origin, Screen.ClientSize);
 			if (!Bounds) continue;
-			const auto* Node = &Area.Presented;
-			while (!Node->Children.empty()) Node = &Node->Children.front();
-			if (*Bounds != Level.GetLayout().Areas[I].Bounds && !Level.Commit(Env,
-				{.Action = Dock::EAction::Place, .Key = Node->Selected, .Bounds = *Bounds}))
-				DURIN_WARN("Could not save floating Level window placement.");
+			if (!Level.UpdateAreaPlacement(Env, Area.Id, *Bounds))
+				DURIN_WARN("Rejected floating Level window placement.");
 			Area.Origin = Screen.Origin;
 			Area.Size = Screen.ClientSize;
 			Area.Scale = Screen.Scale;
-			DURIN_INFO("Floating {} on {} at scale {} ({} x {} logical).", Node->Selected.Panel, Bounds->Display,
-				Screen.Scale, Bounds->Width, Bounds->Height);
 		}
 	}
 
@@ -450,105 +437,91 @@ namespace Durin::MainFrame
 	{
 		for (const auto& Area : Areas)
 		{
-			if (!Area.View->IsVisible(Key)) continue;
+			if (!Area.DockArea->IsVisible(Key)) continue;
 			auto Window = Area.Window;
 			if (Window->IsMinimized()) Window->RestoreWindow();
 			if (!Window->GetNativeWindow()->IsFocused()) Window->GetNativeWindow()->Focus();
-			if (auto Session = Workspace.lock(); Session && Area.View->Focus(Key)) Session->FocusPanel(Key.Panel);
+			if (auto Session = Workspace.lock(); Session && Area.DockArea->Focus(Key)) Session->FocusPanel(Key.Panel);
 			return;
 		}
 	}
 
-	auto FWorkspaceShell::Reconcile(FVector2f Extent, const Dock::FEdit* Edit, const Dock::FEnvironment& Env) -> bool
+	auto FWorkspaceShell::ApplyEdit(const Dock::FEdit& Edit, const Dock::FEnvironment& Env, FVector2f Extent) -> bool
 	{
 		using namespace Dock;
 		auto Owner = Toolkit.lock();
-		if (!Owner || (Edit && !Activate()) || (ValidateDrop && !ValidateDrop())) return false;
+		if (!Owner || !Activate() || (ValidateDrop && !ValidateDrop())) return false;
 		auto Selection = Preferred;
-		std::optional<FLayout> Candidate;
-		if (Edit)
-		{
-			Candidate = Level.Preview(Env, *Edit);
-			if (!Candidate) return false;
-			if (Edit->Action == EAction::Reset) Selection = {Level.GetScope(), "Viewport"};
-			else if (Edit->Action != EAction::Hide && Edit->Action != EAction::Resize) Selection = Edit->Key;
-		}
-		const auto& Layout = Candidate ? *Candidate : Level.GetLayout();
+		if (Edit.Action == EAction::Reset) Selection = {Level.GetProfile().Scope, "Viewport"};
+		else if (Edit.Action != EAction::Hide && Edit.Action != EAction::Resize) Selection = Edit.Key;
 		const auto Current = Owner->CaptureCommandTarget();
-		const auto Publish = [&] {
-			if (!Edit) return true;
-			if (!Current() || (ValidateDrop && !ValidateDrop())) return false;
-			return (Edit->Action != EAction::Reset && Layout == Level.GetLayout()) || Level.Commit(Env, *Edit);
-		};
+		if (!Level.Apply(Env, Edit, [&](const FLayout& Layout) {
+			return PresentAreas(Layout, Env, Extent, Selection, [&] {
+				return Current() && (!ValidateDrop || ValidateDrop());
+			});
+		})) return false;
+		Preferred = std::move(Selection);
+		LastExtent = Extent;
+		return true;
+	}
 
+	auto FWorkspaceShell::PresentAreas(const Dock::FLayout& Layout, const Dock::FEnvironment& Env, FVector2f Extent,
+		const Dock::FKey& Selection, const std::function<bool()>& CanCommit) -> bool
+	{
+		auto Owner = Toolkit.lock();
+		if (!Owner) return false;
+		const auto Primary = LevelEditor::ArrangeDockRoot(Layout.Areas.front().Root, Extent, Selection);
 		std::vector<FAreaHost> Next;
-		std::vector<FDockProjection::FTransfer> Changes;
+		std::vector<MDockingArea::FTransfer> Changes;
 		std::vector<std::shared_ptr<MWindow>> Reserved;
 		auto Abort = [&] {
 			for (auto& Window : Reserved) Retire(Window);
 			return false;
 		};
-		// Preserve the native host of each surviving floating area. Removing an
-		// earlier area shifts indices, so match by surviving content instead.
 		auto Retiring = Areas;
-		for (size_t I = 0; I < Layout.Areas.size(); ++I)
+		for (const auto& Area : Layout.Areas)
 		{
-			const auto& Area = Layout.Areas[I];
-			auto Prior = std::ranges::find_if(Retiring, [&](const FAreaHost& Old) {
-				if (I == 0 || Old.Window == Windows.Primary) return I == 0 && Old.Window == Windows.Primary;
-				if (Edit && Edit->Action == EAction::Float && I + 1 == Layout.Areas.size()) return false;
-				for (const auto& Panel : Level.GetProfile().Panels)
-				{
-					FKey Key{Level.GetScope(), Panel.Id};
-					if (Edit && Key == Edit->Key && (Edit->Action == EAction::Move || Edit->Action == EAction::Split)) continue;
-					if (Contains(Old.Presented, Key) && Contains(Area.Root, Key)) return true;
-				}
-				return false;
-			});
 			auto& Host = Next.emplace_back();
+			auto Prior = std::ranges::find(Retiring, Area.Id, &FAreaHost::Id);
 			if (Prior != Retiring.end())
 			{
-				Host = *Prior;
+				Host = std::move(*Prior);
 				Retiring.erase(Prior);
-			}
-			else if (I == 0)
-			{
-				Host.Window = Windows.Primary;
-				Host.Slot = LevelSlot;
+				// Only the primary area can differ from its saved tree due to fitting.
+				if (Host.Window != Windows.Primary)
+				{
+					const auto& Saved = Level.GetLayout().Areas;
+					auto Previous = std::ranges::find(Saved, Host.Id, &Dock::FArea::Id);
+					if (Previous != Saved.end() && Previous->Root == Area.Root) continue;
+				}
 			}
 			else
 			{
-				Host.Window = Reserve(Area.Bounds, Env);
-				if (!Host.Window) return Abort();
-				Reserved.push_back(Host.Window);
-				Host.Slot = std::make_shared<MSizeBox>();
-				auto Body = std::make_shared<MVerticalBox>();
-				auto Content = BuildAreaContent(Env, Host);
-				Body->AddChild(Content.MenuBar);
-				Body->AddChild(Content.Level, FMonaBoxSize::Fill());
-				if (!Host.Window->SetContent(Body)) return Abort();
+				Host.Id = Area.Id;
+				Host.DockArea = CreateLevelArea();
+				if (&Area == &Layout.Areas.front()) Host.Window = Windows.Primary;
+				else
+				{
+					Host.Window = Reserve(Area.Bounds, Env, Host.DockArea);
+					if (!Host.Window) return Abort();
+					Reserved.push_back(Host.Window);
+					auto Body = std::make_shared<MVerticalBox>();
+					auto Content = BuildAreaContent(Env, Host);
+					Body->AddChild(Content.MenuBar);
+					Body->AddChild(Content.Level, FMonaBoxSize::Fill());
+					if (!Host.Window->SetContent(Body)) return Abort();
+				}
 			}
-			auto Node = I == 0 ? LevelEditor::ArrangeDockRoot(Area.Root, Extent, Selection) : Area.Root;
-			if (!bRepairPreview && Host.View && Host.Presented == Node) continue;
-			auto View = Project(Node);
-			if (!View) return Abort();
-			Changes.push_back({Host.Slot.get(), Host.View.get(), View.get()});
-			Host.View = std::move(View);
-			Host.Presented = std::move(Node);
+			Changes.push_back({Host.DockArea.get(), Host.Window == Windows.Primary ? &Primary : &Area.Root});
 		}
-		for (const auto& Old : Retiring) Changes.push_back({Old.Slot.get(), Old.View.get(), nullptr});
-		if (!Changes.empty() && !Areas.empty() && !Owner->RequestDeactivate()) return Abort();
-		if (!FDockProjection::Transfer(Changes, Publish)) return Abort();
-		if (Edit && !Changes.empty())
-			DURIN_INFO("Level dock updated for '{}' with {} area(s).", Edit->Key.Panel, Next.size());
+		for (const auto& Old : Retiring) Changes.push_back({Old.DockArea.get(), nullptr});
+		if (!MDockingArea::Transfer(Changes, CanCommit, [&] { return Owner->RequestDeactivate(); })) return Abort();
 		Areas = std::move(Next);
-		Preferred = std::move(Selection);
-		LastExtent = Extent;
-		bRepairPreview = false;
-		for (size_t I = 1; I < Areas.size(); ++I)
+		for (const auto& Host : Areas)
 		{
-			const auto& Root = Areas[I].Presented;
-			Areas[I].Window->SetTitle(Root.Kind == EKind::Stack ? "Durin - " + Root.Selected.Panel : "Durin - Level");
+			if (Host.Window == Windows.Primary) continue;
+			const auto& Area = *Host.DockArea;
+			Host.Window->SetTitle(Area.GetStackCount() == 1 ? "Durin - " + Area.GetFirstForegroundTab()->Panel : "Durin - Level");
 		}
 		for (auto& Window : Reserved)
 		{
@@ -563,14 +536,14 @@ namespace Durin::MainFrame
 	{
 		using namespace Dock;
 		auto Session = Workspace.lock();
-		if (!Session) return;
+		if (!Session || Areas.empty()) return;
 		auto Edit = std::exchange(Pending, {});
-		auto Extent = LevelSlot->GetArrangedGeometry().GetLocalSize();
+		auto Extent = Areas.front().DockArea->GetArrangedGeometry().GetLocalSize();
 		if (Extent.x <= 0 || Extent.y <= 0) Extent = LastExtent;
-		if (Edit || Extent != LastExtent || bRepairPreview)
+		if (Edit)
 		{
 			const auto Env = Environment();
-			if (Edit && Edit->Action == EAction::Float)
+			if (Edit->Action == EAction::Float)
 			{
 				if (DropPoint)
 				{
@@ -600,14 +573,21 @@ namespace Durin::MainFrame
 					if (std::ranges::find(Env.Displays, Edit->Bounds.Display, &FDisplay::Id) == Env.Displays.end()) Edit.reset();
 				}
 			}
-			if (!Reconcile(Extent, Edit ? &*Edit : nullptr, Env) && Edit)
+			if (Edit && !ApplyEdit(*Edit, Env, Extent))
 			{
 				DURIN_WARN("Rejected Level dock operation for '{}'.", Edit->Key.Panel);
-				bRepairPreview = Edit->Action == EAction::Resize;
 				Edit.reset();
 			}
 			ValidateDrop = {};
 			DropPoint.reset();
+		}
+		if (Extent != LastExtent)
+		{
+			auto Owner = Toolkit.lock();
+			const auto Primary = LevelEditor::ArrangeDockRoot(Level.GetLayout().Areas.front().Root, Extent, Preferred);
+			const MDockingArea::FTransfer Fit{Areas.front().DockArea.get(), &Primary};
+			if (Owner && MDockingArea::Transfer({&Fit, 1}, {}, [&] { return Owner->RequestDeactivate(); }))
+				LastExtent = Extent;
 		}
 		TrackPlacement(Environment);
 		bFocusAfterRefresh = Edit && Edit->Action != EAction::Resize && Edit->Action != EAction::Hide;
@@ -633,10 +613,6 @@ namespace Durin::MainFrame
 			Mona::FMonaApplication::Get().SetSurfaceDefaultFocus(Windows.Primary, Dialog ? Dialog->InitialFocus : FileMenu);
 			if (Dialog) Windows.Primary->GetNativeWindow()->Focus();
 		}
-		if (Owner && HostDock.LevelTitle)
-			HostDock.LevelTitle->SetText(Owner->GetEditorDisplayName());
-		for (auto& Area : Areas) Area.RefreshBars();
-		StatusBar->Refresh(Windows.Primary->GetWindowGeometryInScreen().GetLogicalSize().x);
 		if (std::exchange(bFocusAfterRefresh, false) && !Dialog) Focus(Preferred);
 	}
 }

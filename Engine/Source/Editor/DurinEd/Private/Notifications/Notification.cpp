@@ -27,6 +27,7 @@ namespace Durin
 			Discarded.swap(PendingCommands);
 		}
 		Notifications.clear();
+		ActiveProgressCount.reset();
 		StatusTasks.clear();
 		StatusNotification.reset();
 		History.clear();
@@ -84,7 +85,9 @@ namespace Durin
 
 	auto FNotificationManager::GetActiveProgressCount() const -> size_t
 	{
-		return StatusTasks.size() + std::ranges::count(Notifications, ENotificationType::Progress, &FNotification::Type);
+		if (!ActiveProgressCount)
+			ActiveProgressCount = StatusTasks.size() + std::ranges::count(Notifications, ENotificationType::Progress, &FNotification::Type);
+		return *ActiveProgressCount;
 	}
 
 	auto FNotificationManager::BeginProgress(FProgressNotificationDesc Desc) -> FNotificationId
@@ -178,9 +181,10 @@ namespace Durin
 			}
 			Notification.bHovered = false;
 		}
-		std::erase_if(Notifications, [](const FNotification& Notification) {
+		const auto Expired = std::erase_if(Notifications, [](const FNotification& Notification) {
 			return Notification.RemainingSeconds && *Notification.RemainingSeconds <= 0.0f;
 		});
+		if (!Commands.empty() || Expired) ActiveProgressCount.reset();
 		if (StatusNotification)
 		{
 			if (StatusNotification->RemainingSeconds && !StatusNotification->bHovered)
@@ -259,9 +263,12 @@ namespace Durin
 
 	auto FNotificationManager::UpdateAll(FNotificationId Id, const std::function<void(FNotification&)>& Update) -> void
 	{
-		if (FNotification* Notification = Find(Id)) Update(*Notification);
-		if (FNotification* Notification = FindStatus(Id)) Update(*Notification);
-		if (FNotification* Notification = FindHistory(Id)) Update(*Notification);
+		for (auto* Item : {Find(Id), FindStatus(Id), FindHistory(Id)})
+		{
+			if (!Item) continue;
+			Update(*Item);
+			++Item->Revision;
+		}
 	}
 
 	auto FNotificationManager::ResolveDuration(ENotificationType Type, float RequestedSeconds) -> std::optional<float>

@@ -28,8 +28,8 @@ namespace Durin
 		auto GetCaption() const -> const std::string& { return Label->GetText(); }
 		auto SetCaption(std::string Text, bool Compact = false) -> void
 		{
-			Label->SetCollapsed((Compact || Text.empty()) && Icon.Draw != EMonaBrushDraw::None);
 			Label->SetText(std::move(Text));
+			SetCompact(Compact);
 		}
 		auto SetChecked(bool Value) -> void
 		{
@@ -41,6 +41,10 @@ namespace Durin
 			SetChecked(Checked);
 		}
 	protected:
+		auto SetCompact(bool Compact) -> void
+		{
+			Label->SetCollapsed((Compact || GetCaption().empty()) && Icon.Draw != EMonaBrushDraw::None);
+		}
 		auto Initialize(FMonaLabelStyle FMonaStyles::* TextRole = nullptr, float Gap = 4) -> void
 		{
 			LabelRole = TextRole;

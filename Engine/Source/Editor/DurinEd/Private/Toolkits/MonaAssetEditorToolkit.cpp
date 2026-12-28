@@ -9,6 +9,7 @@
 #include "EditorToolbar.h"
 #include "Widgets/MSplitter.h"
 #include "Widgets/MWindow.h"
+#include "Widgets/MonaAttribute.h"
 #include "Window/GenericWindow.h"
 
 namespace Durin
@@ -32,6 +33,11 @@ namespace Durin
 			.Commands = &GetHistoryCommands()
 		});
 		DetailsView->SetObject(GetActiveAsset());
+	}
+
+	auto FMonaAssetEditorToolkit::OnEditingObjectsChanged(std::span<DObject* const> Objects) -> void
+	{
+		if (Tabs) Tabs->SetDocuments(Objects);
 	}
 
 	auto FMonaAssetEditorToolkit::OnActivateAsset(DObject& Object) -> void
@@ -69,7 +75,10 @@ namespace Durin
 	{
 		if (Window || bOpenFailed || !IsEditorOpen() || IsClosing()) return false;
 		auto Panel = std::make_shared<MWindow>();
-		Panel->SetTitle(GetEditorDisplayName());
+		Panel->SetTitle(TAttribute<std::string>::CreateLambda([Weak = weak_from_this()] {
+			auto Owner = Weak.lock();
+			return Owner ? Owner->GetEditorDisplayName() : std::string{};
+		}));
 		if (!Mount(Panel, GetWorkspaceContent()))
 		{
 			bOpenFailed = true;
@@ -109,13 +118,7 @@ namespace Durin
 				return MountEditorWindow(Panel, Content, {1280, 820}, {720, 420});
 			})) return;
 		}
-		auto* Asset = GetPresentedAsset();
-		if (!Asset) return;
-		const auto Width = Window ? Window->GetWindowGeometryInScreen().GetLogicalSize().x
-			: Root->GetArrangedGeometry().GetLocalSize().x;
-		if (Tabs->Refresh(*this, *Asset, Width) && Window) Window->SetTitle(GetEditorDisplayName());
-		if (StatusBar) StatusBar->Refresh(Width);
-		if (auto View = DetailsView) View->Tick();
+		if (auto View = DetailsView; View && GetPresentedAsset()) View->Tick();
 	}
 
 	auto FMonaAssetEditorToolkit::GetPresentedAsset() const -> DObject*
@@ -129,7 +132,6 @@ namespace Durin
 	{
 		if (DetailsView) DetailsView->Close();
 		CloseWindowSurface();
-		StatusBar.reset();
 		Root.reset();
 		Tabs.reset();
 		Splitter.reset();
@@ -203,7 +205,7 @@ namespace Durin
 			Inspector = DetailsView->AsWidget();
 		}
 		Root = std::make_shared<MVerticalBox>();
-		Root->AddChild(Tabs = std::make_shared<MDocumentTabWell>());
+		Root->AddChild(Tabs = MDocumentTabWell::Create(*this));
 		if (Panels.Toolbar)
 		{
 			auto Toolbar = std::make_shared<MEditorStrip>(&FMonaStyles::ToolBar);
@@ -220,9 +222,8 @@ namespace Durin
 		if (Panels.DocumentStatus)
 		{
 			auto Host = GetToolkitHost();
-			StatusBar = FStatusBar::Create(Host ? Host->GetStatusBarState() : std::weak_ptr<const FStatusBarState>{},
-				GetHistoryCommands().Actions, std::move(Panels.DocumentStatus));
-			Root->AddChild(StatusBar->AsWidget());
+			auto Source = Host ? Host->GetStatusBarSource() : std::weak_ptr<const FStatusBarSource>{};
+			Root->AddChild(MStatusBar::Create(Source, GetHistoryCommands().Actions, std::move(Panels.DocumentStatus)));
 		}
 		return Root;
 	}

@@ -68,8 +68,9 @@ records the terminal result once cancellation has been handled.
 
 ## Editor Presentation and Execution
 
-MainFrame samples the owner-thread feedback context on the normal editor
-tick, including when the immediate Tools window is hidden. DurinEd's
+MainFrame shares one owner-thread feedback sample between the modal dialog
+and the status bar. The context overload of `Tick` returns the visible task
+after processing cancellation. DurinEd's
 [FSlowTaskDialogPresenter](../../../Engine/Source/Editor/DurinEd/Private/Feedback/SlowTaskDialog.cpp)
 opens a [Mona slow task window](../Application/MonaWidgets.md#slow-task-windows)
 only for an eligible task. Its scrollable body shows the title, status and

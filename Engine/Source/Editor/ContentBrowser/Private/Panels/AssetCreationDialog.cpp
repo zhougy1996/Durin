@@ -23,6 +23,7 @@ namespace Durin::ContentBrowser::Private
 		struct FCreationPrompt : FWorkspaceDialog
 		{
 			bool bSubmit = false;
+			bool bNameChanged = true;
 		};
 
 		auto ShowCreationDialog(const FExtensionInvocation& Invocation, const std::weak_ptr<FAssetCreationDescriptor>& Provider,
@@ -38,6 +39,9 @@ namespace Durin::ContentBrowser::Private
 			Prompt->Title = "Create " + Descriptor->Label;
 			auto Name = std::make_shared<MBrowserName>(Descriptor->DefaultName);
 			Descriptor.reset();
+			Name->SetOnTextChanged([Weak = std::weak_ptr(Prompt)](std::string_view) {
+				if (auto P = Weak.lock()) P->bNameChanged = true;
+			});
 			Name->Submit = [Weak = std::weak_ptr(Prompt)] { if (auto P = Weak.lock()) P->bSubmit = true; };
 			std::string Directory = Invocation.Context.VirtualDirectory;
 			if (!Directory.ends_with('/')) Directory += '/';
@@ -63,16 +67,16 @@ namespace Durin::ContentBrowser::Private
 			auto Window = std::make_shared<MWindow>();
 			Window->SetTitle(Prompt->Title);
 			const bool Mounted = Mount(Window, Prompt->Content);
-			std::string CreatedPath, ClassName, LastName;
+			std::string CreatedPath, ClassName;
 			bool WasAllowed = false;
 			const auto& Host = Invocation.Host;
 			const bool Opened = Mounted && App.AddModalWindow(Window, {.Parent = Parent, .InitialFocus = Name, .OnTick = [&] {
 				if (Prompt->bCancelled || Host.IsExpired() || Provider.expired()) return Window->RequestDestroyWindow();
-				const auto Draft = Name->CurrentName();
+				const bool Changed = std::exchange(Prompt->bNameChanged, false);
 				const bool Submit = std::exchange(Prompt->bSubmit, false);
 				const bool Allowed = Invocation.bAllowAssetMutation && (!Host.CanMutateContent || Host.CanMutateContent());
-				if (!Submit && Draft == LastName && Allowed == WasAllowed) return;
-				LastName = Draft;
+				if (!Submit && !Changed && Allowed == WasAllowed) return;
+				const auto Draft = Name->GetCurrentText();
 				WasAllowed = Allowed;
 				FTopLevelAssetPath Path;
 				auto Error = Allowed ? Validate(Directory, Draft, Path) : "Asset creation is currently disabled.";

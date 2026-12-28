@@ -79,8 +79,7 @@ namespace Durin::MainFrame
             const bool Busy = Owner.IsBusy();
             const bool Playing = Owner.Editor.IsPlaying();
             Input->SetReadOnly(Busy);
-            const auto Text = Input->IsEditingText() ? Input->GetDraft() : std::string_view(Input->GetText());
-            Run->SetEnabled(!Busy && !Playing && !Text.empty());
+            Run->SetEnabled(!Busy && !Playing && !Input->GetCurrentText().empty());
             Cancel->SetEnabled(Busy && !Owner.CancelRequested);
             Notice->SetText(Playing ? "Stop Play before running a script." : Owner.Message);
             Notice->SetCollapsed(Notice->GetText().empty());

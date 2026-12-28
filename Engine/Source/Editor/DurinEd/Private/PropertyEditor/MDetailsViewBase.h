@@ -10,8 +10,6 @@
 
 namespace Durin
 {
-	class DTransactor;
-
 	class MDetailsViewBase : public MCompoundWidget, public IDetailsViewPrivate
 	{
 	public:
@@ -58,9 +56,7 @@ namespace Durin
 		PropertyEditor::FDetailFilters Filters;
 		std::string Filter;
 		std::map<std::vector<std::string>, bool> Expansion;
-		FDelegateHandle PropertyChanged, Transacted, TransactionChanged, UndoBufferChanged;
-		TWeakObjectPtr<DTransactor> CommandHistory;
-		std::vector<std::weak_ptr<MWidget>> CommandAttributes;
+		FDelegateHandle PropertyChanged, Transacted;
 		PropertyEditor::FDetailRowBindings Rows;
 		std::shared_ptr<FBinding> Active;
 		uint64 RowGeneration = 0;

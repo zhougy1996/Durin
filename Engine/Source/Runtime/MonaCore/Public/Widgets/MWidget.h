@@ -262,12 +262,6 @@ namespace Durin
 		std::shared_ptr<FMonaDragDropOperation> DragDrop; // Handled DragDetected only.
 	};
 
-	// MeasureLeaf is for content changes that affect layout only through the leaf's desired size.
-	enum class EMonaInvalidateWidgetReason
-	{
-		Paint, Layout, Arrange, MeasureLeaf, ChildOrder, Visibility, Clipping, Scale, Volatility, Scroll
-	};
-
 	// Local to one arrangement. Validate widget identity before following a saved index.
 	struct FMonaInvalidationWidgetIndex
 	{
@@ -284,37 +278,6 @@ namespace Durin
 		MONACORE_API virtual auto AsWidget() -> std::shared_ptr<MWidget>;
 		virtual auto IsWindow() -> bool { return false; }
 
-		// Registration is keyed per widget. Rebinding replaces the previous getter.
-		// Apply uses the normal setter so each widget owns its invalidation reason.
-		template<typename T, typename F>
-		auto RegisterAttribute(FName Key, TAttribute<T> Value, F Apply) -> void
-		{
-			if (!CanChange()) return;
-			if (!Value.IsBound())
-			{
-				UnregisterAttribute(Key);
-				Apply(Value.Get());
-				return;
-			}
-			const bool Live = Value.IsLive();
-			BindAttribute(Key, Live, [Value = std::move(Value), Apply = std::move(Apply), Last = std::optional<T>{}]() mutable {
-				auto Next = Value.Get();
-				if (Last && *Last == Next) return;
-				Last.emplace(std::move(Next));
-				Apply(*Last);
-			});
-		}
-		MONACORE_API auto UnregisterAttribute(FName Key) -> void;
-		MONACORE_API auto InvalidateAttributes() -> void;
-		auto BindEnabled(TAttribute<bool> Value) -> void
-		{
-			RegisterAttribute("Enabled", std::move(Value), [this](bool Next) { SetEnabled(Next); });
-		}
-		auto BindCollapsed(TAttribute<bool> Value) -> void
-		{
-			RegisterAttribute("Collapsed", std::move(Value), [this](bool Next) { SetCollapsed(Next); });
-		}
-
 		auto GetParent() const -> std::shared_ptr<MWidget> { return ParentWidget.lock(); }
 		auto SetName(FName InName) -> MWidget* { Name = InName; return this; }
 		auto GetName() const -> FName { return Name; }
@@ -322,8 +285,8 @@ namespace Durin
 		MONACORE_API auto SetToolTip(std::shared_ptr<const FMonaToolTip> Value) -> void;
 		virtual auto GetToolTip() const -> std::shared_ptr<const FMonaToolTip> { return ToolTip; }
 		auto GetCachedDesiredSize() const -> FVector2f { return Desired; }
-		MONACORE_API auto SetEnabled(bool Value) -> bool;
-		auto IsEnabled() const -> bool { return bEnabled; }
+		MONACORE_API auto SetEnabled(TAttribute<bool> Value) -> void;
+		auto IsEnabled() const -> bool { return EnabledAttribute.Get(); }
 		MONACORE_API auto IsEffectivelyEnabled() const -> bool;
 		auto IsHovered() const -> bool { return bHovered; }
 		// Requests widget focus within this root, without activating a native window.
@@ -337,9 +300,9 @@ namespace Durin
 		// Empty when detached or absent from the current arrangement.
 		MONACORE_API auto GetArrangedGeometry() const -> FMonaGeometry;
 		auto IsMounted() const -> bool { return Root != nullptr; }
-		auto IsCollapsed() const -> bool { return bCollapsed; }
+		auto IsCollapsed() const -> bool { return CollapsedAttribute.Get(); }
 		MONACORE_API auto IsEffectivelyCollapsed() const -> bool;
-		MONACORE_API auto SetCollapsed(bool Value) -> bool;
+		MONACORE_API auto SetCollapsed(TAttribute<bool> Value) -> void;
 
 	protected:
 		// A query projects one measured child without publishing layout or changing interaction state.
@@ -388,6 +351,7 @@ namespace Durin
 		virtual auto OnSubMenuToggle() -> void {}
 		virtual auto OnPopupDismissed() -> void {}
 		MONACORE_API auto GetSurfaceScale() const -> float;
+		MONACORE_API auto GetSurfaceSize() const -> FVector2f;
 		MONACORE_API auto ReleaseFocus() -> void;
 		auto GetArrangedClip() const -> FMonaRect { return GetArrangedGeometry().Clip; }
 		auto GetArrangedBounds() const -> FMonaRect { return GetArrangedGeometry().Bounds; }
@@ -447,29 +411,47 @@ namespace Durin
 		FMonaSlot ParentSlot;
 		FPlacementData PlacementData;
 		std::vector<std::shared_ptr<MWidget>> Children;
+		template<typename, EMonaInvalidateWidgetReason, bool> friend class TMonaAttribute;
 		struct FAttributeBinding
 		{
-			FName Key;
-			bool Live;
+			const void* Member;
+			bool AffectsVisibility;
 			std::function<void()> Evaluate;
 		};
-		struct FAttributes
-		{
-			std::vector<std::shared_ptr<FAttributeBinding>> Bindings;
-			bool Queued = false;
-			bool Live = false;
-		};
-		std::unique_ptr<FAttributes> Attributes;
-		MONACORE_API auto BindAttribute(FName Key, bool Live, std::function<void()> Evaluate) -> void;
-		auto UpdateAttributes(bool Live) -> void;
+		using FBindings = std::vector<std::shared_ptr<FAttributeBinding>>;
+		std::shared_ptr<FBindings> Attributes;
+		MONACORE_API auto BindAttribute(const void* Member, bool AffectsVisibility, std::function<void()> Evaluate) -> void;
+		auto UpdateAttributes() -> void;
 		FMonaWidgetRoot* Root = nullptr;
 		FMonaInvalidationWidgetIndex ArrangementIndex;
 		FVector2f Desired{};
-		bool bCollapsed = false;
-		bool bEnabled = true;
+		TMonaAttribute<bool, EMonaInvalidateWidgetReason::Visibility> CollapsedAttribute;
+		TMonaAttribute<bool, EMonaInvalidateWidgetReason::Paint> EnabledAttribute{true};
 		bool bHovered = false;
 		bool bVolatilePaint = false;
 	};
+
+	template<typename T, EMonaInvalidateWidgetReason Reason, bool AffectsVisibility>
+	template<typename F>
+	auto TMonaAttribute<T, Reason, AffectsVisibility>::Assign(MWidget& Owner, TAttribute<T> Source, F Changed) -> void
+	{
+		if (!Owner.CanChange()) return;
+		auto Apply = [this, &Owner, Changed = std::move(Changed)](T Next) mutable {
+			if (Value == Next) return;
+			Value = std::move(Next);
+			if constexpr (Reason != EMonaInvalidateWidgetReason::None) Owner.Invalidate(Reason);
+			Changed(Value);
+		};
+		if (!Source.IsBound())
+		{
+			if (Owner.Attributes) Owner.BindAttribute(this, AffectsVisibility, {});
+			Apply(std::move(Source).Get());
+			return;
+		}
+		Owner.BindAttribute(this, AffectsVisibility, [Source = std::move(Source), Apply = std::move(Apply)]() mutable {
+			Apply(Source.Get());
+		});
+	}
 
 	class MCompoundWidget : public MWidget
 	{
@@ -493,7 +475,7 @@ namespace Durin
 		auto RemoveChild(const std::shared_ptr<MWidget>& Child) -> bool { return EditChild(EEdit::Remove, Child); }
 	};
 
-	class MSizeBox final : public MCompoundWidget
+	class MSizeBox : public MCompoundWidget
 	{
 		auto GetClipping() const -> EMonaClipping override { return EMonaClipping::OnDemand; }
 

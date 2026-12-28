@@ -16,15 +16,42 @@ An application-thread [FMonaWidgetRoot](../../../Engine/Source/Runtime/MonaCore/
 
 [DockLayout](../../../Engine/Source/Runtime/MonaCore/Public/Docking/DockLayout.h) represents intent without widget pointers, platform handles or file access. Area zero uses the host's client size. Other areas store logical rectangles relative to a display work origin. A binary split stores the first child's share and derives the remainder. A stack holds ordered open keys and one selection. Hidden keys remain in the profile outside the visible tree. Closing forgets the key.
 
-Use `Dock::Propose` with a committed layout. A move names a surviving destination tab and an insertion side, including within one stack. Opening an existing key selects it. New tabs use the target stack or the first primary stack. Removing a tab collapses empty branches and retires empty floating areas. A resize identifies the split by one surviving key on each side and the split axis. Discarding a proposal leaves the source intact. The caller owns live content transfer and publication.
+[Dock::FTabManager](../../../Engine/Source/Runtime/MonaCore/Public/Docking/TabManager.h)
+owns the logical tree for one profile. `Apply` validates an edit and asks the
+host to present it. A rejected transfer leaves the previous layout active.
+Opening a key selects its tab. Split and float can open a registered panel
+directly at its destination. Moves use a surviving destination key and an
+insertion side. Removing the last tab collapses empty branches.
 
-[FDockProjection](../../../Engine/Source/Runtime/Mona/Public/Docking/DockProjection.h) builds splitters and tab strips from a validated node. It resolves only selected bodies and queues requests through the host. Mount outside widget traversal. Use `FDockProjection::Transfer` across areas. Release all old slots before attaching shared bodies to their destinations. A failed publication restores the previous trees. Retired tab callbacks cannot enqueue more edits. Use `Dock::FitRoot` with presentation minima to temporarily combine stacks without saving a window resize.
+Accepted changes request a deferred save through `SetOnPersistLayout`.
+The host calls `SavePersistentLayout` when due and on shutdown. A failed
+write leaves the live tree intact and schedules a retry.
+
+Mount [MDockingArea](../../../Engine/Source/Runtime/Mona/Public/Docking/MDockingArea.h)
+directly in the host. Call `SetLayout` outside widget traversal with a validated
+node. Query the area for live tab membership and foreground state. Area ids
+survive edits and compaction within a session. Restore assigns fresh ids.
+The [tab well](../../../Engine/Source/Runtime/Mona/Public/Docking/MTabWell.h)
+retains ordered tab widgets and switches foreground independently. A stack
+mounts only its selected body. Splitters read their resize targets from the
+current branches. Use `Dock::FitRoot` to fit the presentation without saving a
+window resize.
+
+Use `MDockingArea::Transfer` to publish changes across areas together.
+Only changed slots release their contents. A failed publication restores
+those slots and leaves tab order and selection intact. Retiring an area
+removes its callback targets.
 
 Tab drags keep capture on the source while the root under the pointer resolves insertion or an edge split. Only a desktop release can request a new floating area. Escape, a close request on the receiving surface or its destruction cancels the drag before a later release can publish a drop. Hosts recheck the destination window and geometry before committing.
 
-`Dock::Placement` converts desktop pixels to logical bounds relative to a display work area. `Place` updates floating bounds without rebuilding the panel tree. `Redock` returns a floating area's panels to the primary.
+`Dock::Placement` converts desktop pixels to monitor-relative logical bounds.
+`UpdateAreaPlacement` updates the floating area by id without reapplying the
+tab tree. `Redock` returns a floating area's panels to the primary.
 
-`Dock::Restore` validates the saved shape and keys before pruning unavailable optional panels. It repairs selection, maps absent displays to the first work area and clamps placement. When a split cannot fit, restore combines its area's tabs in traversal order. A single primary stack may shrink below the normal panel minimum. An edit that creates an undersized split or floating stack fails. The editor chooses the profile default when restore fails.
+`RestoreFrom` checks structure and keys before pruning unavailable providers.
+It repairs selection and clamps floating windows to a connected display.
+An undersized floating area can collapse to one stack. Primary splits survive
+temporary fitting and reappear when the host grows. A new split must fit.
 
 ## Layout and publication
 
@@ -50,15 +77,17 @@ Use `MSplitterHandle` for a single boundary in a custom layout. The owner suppli
 
 [MSplitter](../../../Engine/Source/Runtime/Mona/Public/Widgets/MSplitter.h) creates a fixed sequence of panes and retained handles. A missing share reserves the pane's desired length subject to its minimum. Fractional panes divide the remaining space after visible handle thicknesses. When minima fit, a short pane borrows from earlier fractional panes first, then later ones. Otherwise the splitter keeps proportional lengths and disables dragging. Collapsed panes keep their original indices and consume no space.
 
-Only two adjacent visible fractional panes can resize together. Splitter.HitWidth centers the hit region on the painted strip. The handle captures the pointer and previews from the press geometry. GetShare returns committed values. An accepted release, including one outside the surface, reports both pane indices and new shares once. The host owns persistence. Loss of capture or a change to the visible tracks, bounds, scale or handle metrics discards the preview. Palette changes preserve capture.
+Only two adjacent visible fractional panes can resize together. Splitter.HitWidth centers the hit region on the painted strip. The handle captures the pointer and previews from the press geometry. GetShare returns committed values. On release a bound `FOnResizeRequested` receives both indices and proposed shares. The owner applies accepted shares with `SetShare`. Unbound splitters commit on release. Loss of capture or a change to the visible tracks, bounds, scale or handle metrics discards the preview. Palette changes preserve capture.
 
 Native surface preparation calls `FMonaWidgetRoot::TickWidgets` before layout and paint. A widget opts in by overriding `CanTick` with a constant result and implementing `Tick`. The callback receives the previous arrangement (empty before first layout), monotonic time and the elapsed seconds since the previous tick pass. It may edit the tree. The root skips detached and collapsed branches. Clipping alone does not suppress updates. Layout, input and repeated `Update` calls never advance a widget. Headless hosts call `TickWidgets` explicitly when advancing a frame.
 
 ### Bound attributes
 
-[Typed attributes](../../../Engine/Source/Runtime/MonaCore/Public/Widgets/MonaAttribute.h) supply a constant or a getter. Register a value with a widget-local key and an apply callback through `MWidget::RegisterAttribute`. `BindEnabled`, `BindCollapsed` and `BindText` use this path. Registering the same key replaces the binding. A constant applies immediately and clears the getter. `UnregisterAttribute` keeps the last applied value.
+[Declarative arguments](../../../Engine/Source/Runtime/MonaCore/Public/Widgets/MonaDeclarativeSyntax.h) live in a widget's `FArguments`. Use `MONA_ARGUMENT` for construction data, `MONA_EVENT` for a callback, and `MONA_ATTRIBUTE` for a value or getter. The generated `Name_Lambda` setter accepts a getter directly. [MFilterButton](../../../Engine/Source/Runtime/Mona/Public/Widgets/MControls.h) binds selection, compact presentation and reset availability independently.
 
-`CreateLambda` evaluates on mount and after `InvalidateAttributes()`. The root coalesces notifications and applies changed values before the layout and paint fast path in `Update`. Use existing widget setters in the apply callback to select the invalidation reason. Getters must be read-only and callbacks should avoid owning their widget. Detached widgets leave the schedule. `CreateLive` samples explicitly opted-in sources each update under expanded ancestors, including a widget controlling its own visibility. Prefer a cheap revision or identity when a source has no change notification.
+[TAttribute](../../../Engine/Source/Runtime/MonaCore/Public/Widgets/MonaAttribute.h) carries a constant or a getter created by `CreateLambda`. A widget stores its current value in a nonmovable `TMonaAttribute<T, Reason>` member. `Assign` uses the member's address to replace its registration. Passing a literal to `SetEnabled`, `SetCollapsed` or `SetText` removes any previous binding even when the value compares equal. Reading the widget returns its cached value.
+
+`FMonaWidgetRoot::Update` evaluates mounted bindings before layout and paint reuse. Parents precede children. Visibility runs first so a collapsed widget can restore itself. Other bindings and descendants wait until the branch is visible. A value change invalidates the declared reason and runs the change handler. Use `None` for dependencies whose handler updates child widgets through their own setters. A getter should sample a cheap value or revision. Keep expensive formatting and tree edits in the change handler. Avoid owning the widget from its binding.
 
 Use change-aware setters outside traversal. Desired-size inputs, tree edits, collapse and pixel scale changes invalidate measurement, arrangement and paint. A logical resize at unchanged scale, alignment, weight or Z changes require arrangement and paint only. Color changes invalidate paint alone. `Pick` and input dispatch refresh stale geometry without publishing paint. `Update` returns the same immutable snapshot while clean. `GetSnapshot` only reads the last publication. Snapshot reuse says nothing about GPU uploads or presentation.
 
@@ -457,6 +486,10 @@ Use MScrollBox as a constrained vertical stack with direct rows. Wheel events bu
 
 [MTextEntry](../../../Engine/Source/Runtime/Mona/Private/Widgets/MEditableText.cpp) provides the single-line draft for MEditableText and the numeric field's editor. The draft owns UTF-8 selection, local undo and redo, horizontal scroll and validation. Cut removes the selection only after a successful clipboard copy. Paste strips CR and LF and ignores empty results. DirectWrite supplies cluster positions before raster scaling, including whitespace. The fallback navigates scalar boundaries with estimated advances. FMonaStyle supplies focus, selection, error and disabled colors. Enter accepts once or leaves the rejected draft editable. Ordinary focus transfer accepts valid input and discards invalid input. Escape and forced cancellation discard the draft. An editable field may opt into `SetBubbleUnchangedEscape` to let its owner handle Escape when the draft matches the committed text and the field has no capture. Read-only text ignores edits.
 
+Use `GetCurrentText()` to read the visible draft or committed value. `SetOnTextChanged` receives that value when typing, undo, cancellation or an external update changes it. Accepting the same visible draft does not publish it again. `SetOnEditFinished` handles explicit submit or cancel after editing ends. Focus transfers keep their own destination.
+
+[MSearchBox](../../../Engine/Source/Runtime/Mona/Private/Widgets/MSearchBox.cpp) forwards text changes to the host. The hint and clear button bind their visibility to the current input. Focus cues read the input's focus during paint. By default Escape first reverts a changed draft, then clears a committed query, then bubbles to the host.
+
 For short fixed option lists, `MComboBox::SetFitOptions(true)` reserves the widest option in the desired width alongside the caption, padding and arrow. The control caches that width until font metrics or surface scale change. A parent may still constrain the allocation. The default measures the displayed value only.
 
 MComboBox keeps focus while its temporary MScrollBox is open. The root hosts one popup separately from content measurement, arranges it after the anchor and tests it first. Mona chooses the side with room and limits the menu to the surface. Opening creates one row per option. Scrolling arranges the visible range. Moving the highlight never publishes a choice. Escape, an outside press, loss of focus, clipping out the anchor or removing it dismisses the menu. The outside press is consumed.
@@ -590,13 +623,14 @@ before their parents. Deferred dismissals target the original popup instance.
 Submenus prefer the right edge of the row and flip left when space is limited.
 An outside press dismisses the chain and consumes the press.
 
-Set `FMonaMenuEntry::SubMenu` to a shared immutable `FMonaMenu` with a count,
-query and selection callback. Keep its identity stable across queries. Replacing
-the model or disabling a parent closes the affected branch on refresh. Hover,
-Right and Enter open a child. Left and Escape return one level. Leaf selection
-checks the captured command target and the current path before invoking the
-leaf callback and dismissing the chain. The main frame groups overflow commands
-with the same models as the visible menu bar.
+Pass an `FMonaMenu` of entries to `MMenuAnchor::CreateMenu` or supply
+`FOnGetMenuContent` to build the entries each time the menu opens. Use
+`FMonaMenuEntry::FromCommand` for a mapped command or supply an `FMonaUIAction`
+for a direct action. Each row resolves its `SubMenu` once when its level opens.
+The main frame shares these definitions with the overflow menu. Open rows bind
+their action state through Mona attributes. Hiding or disabling a parent closes
+its branch. Hover, Right and Enter open a child. Left and Escape return one level.
+Leaf activation checks the current path and captured target before dispatch.
 
 Register headings with [MMultiBoxWidget](../../../Engine/Source/Runtime/Mona/Public/Widgets/MMultiBoxWidget.h)
 using `AddMenu` and `SetOverflow`. The bar derives its open menu from focus and
@@ -655,9 +689,15 @@ The hint remains non-interactive in both modes.
 
 ### Command lists
 
-Command registrations supply optional normal and checked labels. `GetLabel` falls back to the registered name. Display `ActiveChord.ToString()` for a current keyboard hint. An unbound chord produces an empty hint. For display, `QueryActionState` reads enablement and check state from one binding and one captured target. A disabled toggle can still show its value. Execution rechecks availability. Both callbacks must be side-effect free.
+Command registrations supply optional normal and checked labels. `GetLabel` falls back to the registered name. Display `ActiveChord.ToString()` for a current keyboard hint. An unbound chord produces an empty hint. For display, `QueryActionState` reads visibility, enablement and check state from one binding and one captured target. A hidden entry skips the remaining queries. A disabled toggle can still show its value. Keep presentation callbacks side-effect free. Visibility controls presentation. Command dispatch rechecks execution permission.
 
-[MMenuAnchor](../../../Engine/Source/Runtime/Mona/Public/Widgets/MControls.h) retains keyboard focus for command menus and value combos. Each level owns its scrolling and highlight. Up and Down skip unavailable entries in the deepest open menu. A command menu queries each entry on open. Call `RefreshMenu` at the UI boundary for live changes. Supply a capture callback for document-scoped menus. Changing targets invalidates the open menu even if the earlier document becomes active again. Combo selection remains owner-controlled.
+[MEditorTool](../../../Engine/Source/Editor/EditorStyle/Public/EditorToolbar.h) accepts the same command or direct action as a menu row.
+Use its `FArguments` to constrain visibility and enablement for the host.
+The button binds the action state once and tracks the active chord separately.
+The toolbar owns the compact layout decision. Bind `Compact` to that decision
+so a width change can hide captions while keeping the actions available.
+
+[MMenuAnchor](../../../Engine/Source/Runtime/Mona/Public/Widgets/MControls.h) retains keyboard focus for command menus and value combos. Each level owns its scrolling and highlight. Up and Down skip unavailable entries in the deepest open menu. Supply a capture callback for document-scoped menus. Changing targets invalidates the open menu even if the earlier document becomes active again. Combo selection remains owner-controlled.
 
 Register command definitions once per workspace with [FMonaInputBindingManager](../../../Engine/Source/Runtime/MonaCore/Public/Application/MonaInputBindingManager.h). Register parent contexts first. Names are unique within each context. A default chord cannot collide with defaults or active chords in the same context or its ancestors and descendants. Unrelated scopes can reuse chords. `FindCommand` searches one named context. `ResolveChord` starts with the active context and follows its parents without visiting siblings. A registration identifies a command. The receiving action list decides whether it can run. Set up separate command lists for those scopes.
 

@@ -23,12 +23,11 @@ namespace Durin
 					ExecuteEditorFunctions(Policy, Requests, Prepare);
 				});
 				Control->SetName(Entry.Request.FunctionName);
-				Control->BindEnabled(TAttribute<bool>::CreateLambda([Requests = std::move(Requests), Policy] {
+				Control->SetEnabled(TAttribute<bool>::CreateLambda([Requests = std::move(Requests), Policy] {
 					return std::ranges::all_of(Requests, [&](const auto& Request) {
 						return CanExecuteEditorFunction(Policy, Request) == EEditorFunctionError::None;
 					});
 				}));
-				if (Context.WatchCommandChanges) Context.WatchCommandChanges(Control);
 				Box->AddChild(Control);
 			}
 			return Box;

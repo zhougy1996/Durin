@@ -14,9 +14,11 @@ namespace Durin::LevelEditor
 		return std::get<uint64>(Left.Key) < std::get<uint64>(Right.Key);
 	}
 
-	auto FWorldOutlinerHierarchyModel::Reset() -> void
+	auto FWorldOutlinerHierarchyModel::ResetForLevel() -> void
 	{
-		*this = {};
+		// The query belongs to the outliner, expansion overrides belong to the level.
+		RowExpansion.clear();
+		Rebuild({});
 	}
 
 	auto FWorldOutlinerHierarchyModel::Rebuild(std::span<const FInput> Inputs) -> void

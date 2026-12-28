@@ -49,7 +49,6 @@ namespace Durin::LevelEditor
 			static constexpr float RowHeight = MTreeRow::CompactHeight;
 			std::shared_ptr<MSizeBox> Box = std::make_shared<MSizeBox>();
 			std::shared_ptr<MTreeView> Tree;
-			std::shared_ptr<MSearchBox> Search;
 			bool RestoreFocus = false;
 			float Share = 0;
 			float Extent = 0;
@@ -67,13 +66,6 @@ namespace Durin::LevelEditor
 				const float Desired = Share > 0 ? Extent * Share : Rows * RowHeight;
 				Box->SetConstraints({}, {.Override = std::clamp(Desired, RowHeight, Maximum)});
 				if (std::exchange(RestoreFocus, false)) Tree->RequestFocus();
-			}
-
-			auto OnInput(const FMonaInput& Event) -> FMonaReply override
-			{
-				if (!Event.IsCancel() || !Search->GetInput()->HasFocus() || Search->GetInput()->GetText().empty()) return {};
-				Search->GetInput()->SetText("");
-				return {.bHandled = true};
 			}
 
 			auto GetCommandList() const -> std::shared_ptr<const FMonaUICommandList> override
@@ -259,8 +251,6 @@ namespace Durin::LevelEditor
 			Current->SetObjects(Objects, true);
 		}
 		Current->Tick();
-		UpdateComponentFilter();
-		UpdateComponentMenu();
 		RefreshComponentRename();
 		FocusTree = false;
 	}
@@ -281,7 +271,6 @@ namespace Durin::LevelEditor
 		Transactions.Reset();
 		PartEdits.clear();
 		TreeStates.clear();
-		ComponentSearch.reset();
 		ComponentFilter.clear();
 		Ids.clear();
 		TreeActor = {};
@@ -501,13 +490,10 @@ namespace Durin::LevelEditor
 		Tree.RestoreScrollAnchor({Top == Ids.end() ? FMonaListItemId{} : Top->second, Scroll.Offset});
 	}
 
-	auto FMonaDetails::UpdateComponentFilter() -> void
+	auto FMonaDetails::SetComponentFilter(std::string_view Query) -> void
 	{
-		auto Search = ComponentSearch.lock();
 		auto Tree = ComponentTree.lock();
-		if (!Search || !Tree) return;
-		const auto Query = Search->Refresh();
-		if (Query == ComponentFilter) return;
+		if (!Tree || Query == ComponentFilter) return;
 		auto& State = TreeStates[TreeActor];
 		if (ComponentFilter.empty()) State.Scroll = CaptureScroll();
 		ComponentFilter = Query;
@@ -609,11 +595,16 @@ namespace Durin::LevelEditor
 		}
 		// An empty editable Actor still needs a Self row for the first paste.
 		if (Components.empty() && !CanEditComponents()) return;
-		auto Search = MSearchBox::Create(ComponentFilter, EditorIcon(EEditorIcon::Search), EditorIcon(EEditorIcon::Close), "Search Components");
+		auto Search = MSearchBox::Create(MSearchBox::FArguments{}
+			.SearchIcon(EditorIcon(EEditorIcon::Search))
+			.ClearIcon(EditorIcon(EEditorIcon::Close))
+			.InitialText(ComponentFilter)
+			.HintText("Search Components")
+			.OnTextChanged([Weak = weak_from_this(), Parent = CurrentHeader](std::string_view Text) {
+				if (auto Self = Weak.lock(); Self && Self->CurrentHeader.lock() == Parent.lock()) Self->SetComponentFilter(Text);
+			}));
 		Search->GetInput()->SetName("Search Components");
 		Search->GetInput()->SetToolTipText("Filter components by name or type");
-		ComponentSearch = Search;
-		Search->GetInput()->SetBubbleUnchangedEscape(true);
 		auto Empty = std::make_shared<MLabel>("No matching components", &FMonaStyles::Caption);
 		NoMatches = Empty;
 		const auto Weak = weak_from_this();
@@ -659,7 +650,6 @@ namespace Durin::LevelEditor
 		Body->AddChild(MTableView::Create(Tree));
 		Body->AddChild(Empty, 1, {.Padding = {.Left = 6}, .Vertical = EMonaAlign::Center});
 		Row->Box->SetContent(Body);
-		Row->Search = Search;
 		if (SelectedParts.size() > 1)
 			Search->AddChild(std::make_shared<MLabel>(std::format("{} selected", SelectedParts.size()), &FMonaStyles::Caption),
 				{}, {.Padding = {5, 0, 0, 0}, .Vertical = EMonaAlign::Center});
@@ -678,7 +668,6 @@ namespace Durin::LevelEditor
 			if (ComponentFilter.empty()) TreeStates[TreeActor].Scroll = CaptureScroll();
 			else FilterScroll = CaptureScroll();
 		}
-		ComponentSearch.reset();
 		Ids.clear();
 		if (TreeActor != Selection.Actor || Selection.bMultiple || PendingRename.Creation) ComponentFilter.clear();
 		if (TreeActor != Selection.Actor)

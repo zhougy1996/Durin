@@ -19,56 +19,56 @@ namespace Durin
 
 	auto MWidget::AsWidget() -> std::shared_ptr<MWidget> { return shared_from_this(); }
 
-	auto MWidget::BindAttribute(FName Key, bool Live, std::function<void()> Evaluate) -> void
+	auto MWidget::BindAttribute(const void* Member, bool AffectsVisibility, std::function<void()> Evaluate) -> void
 	{
-		UnregisterAttribute(Key);
-		if (!Attributes) Attributes = std::make_unique<FAttributes>();
-		Attributes->Bindings.push_back(std::make_shared<FAttributeBinding>(Key, Live, std::move(Evaluate)));
-		if (Live)
+		if (!Attributes)
 		{
-			if (!std::exchange(Attributes->Live, true) && Root) Root->LiveAttributes.push_back(shared_from_this());
+			if (!Evaluate) return;
+			Attributes = std::make_shared<FBindings>();
+			if (Root)
+			{
+				// A parent may acquire its first binding after its children were mounted.
+				auto& Widgets = Root->EditAttributeWidgets();
+				auto Before = std::ranges::find_if(Widgets, [this](const auto& Child) { return ContainsWidget(Child); });
+				Widgets.insert(Before, shared_from_this());
+			}
 		}
-		else InvalidateAttributes();
+		else if (Attributes.use_count() > 1)
+		{
+			if (!Evaluate && !std::ranges::contains(*Attributes, Member, &FAttributeBinding::Member)) return;
+			// A change handler is editing this widget's active evaluation snapshot.
+			Attributes = std::make_shared<FBindings>(*Attributes);
+		}
+		auto& Bindings = *Attributes;
+		const auto It = std::ranges::find(Bindings, Member, &FAttributeBinding::Member);
+		if (Evaluate)
+		{
+			auto Binding = std::make_shared<FAttributeBinding>(Member, AffectsVisibility, std::move(Evaluate));
+			if (It != Bindings.end()) *It = std::move(Binding);
+			else if (AffectsVisibility) Bindings.insert(Bindings.begin(), std::move(Binding));
+			else Bindings.push_back(std::move(Binding));
+		}
+		else if (It != Bindings.end())
+		{
+			Bindings.erase(It);
+			if (Bindings.empty())
+			{
+				if (Root) std::erase(Root->EditAttributeWidgets(), shared_from_this());
+				Attributes.reset();
+			}
+		}
 	}
 
-	auto MWidget::UnregisterAttribute(FName Key) -> void
+	auto MWidget::UpdateAttributes() -> void
 	{
-		if (!Attributes || !CanChange()) return;
-		std::erase_if(Attributes->Bindings, [Key](const auto& Entry) { return Entry->Key == Key; });
-		if (Attributes->Live && std::ranges::none_of(Attributes->Bindings, &FAttributeBinding::Live))
+		const auto* Owner = Root;
+		const auto Snapshot = Attributes;
+		if (!Snapshot) return;
+		for (const auto& Entry : *Snapshot)
 		{
-			Attributes->Live = false;
-			if (Root) std::erase(Root->LiveAttributes, shared_from_this());
-		}
-		if (Attributes->Bindings.empty())
-		{
-			if (Root && Attributes->Queued) std::erase(Root->DirtyAttributes, shared_from_this());
-			Attributes.reset();
-		}
-	}
-
-	auto MWidget::InvalidateAttributes() -> void
-	{
-		if (Root && Attributes && !std::exchange(Attributes->Queued, true))
-			Root->DirtyAttributes.push_back(shared_from_this());
-	}
-
-	auto MWidget::UpdateAttributes(bool Live) -> void
-	{
-		if (!Attributes) return;
-		if (!Live) Attributes->Queued = false;
-		// Applying one attribute can detach the widget or replace another binding.
-		if (Attributes->Bindings.size() == 1)
-		{
-			const auto Entry = Attributes->Bindings.front();
-			if (Entry->Live == Live) Entry->Evaluate();
-			return;
-		}
-		const auto Bindings = Attributes->Bindings;
-		for (const auto& Entry : Bindings)
-		{
-			if (!Root || !Attributes) return;
-			if (Entry->Live == Live && std::ranges::contains(Attributes->Bindings, Entry)) Entry->Evaluate();
+			if (Root != Owner || !Attributes) return;
+			if (IsCollapsed() && !Entry->AffectsVisibility) return;
+			if (Snapshot == Attributes || std::ranges::contains(*Attributes, Entry)) Entry->Evaluate();
 		}
 	}
 
@@ -82,16 +82,14 @@ namespace Durin
 		if (CanTick()) Transfer(&FMonaWidgetRoot::TickableWidgets);
 		if (Attributes)
 		{
-			if (Attributes->Live) Transfer(&FMonaWidgetRoot::LiveAttributes);
-			if (Root && std::exchange(Attributes->Queued, false)) std::erase(Root->DirtyAttributes, shared_from_this());
+			if (Root) std::erase(Root->EditAttributeWidgets(), shared_from_this());
+			if (Owner) Owner->EditAttributeWidgets().push_back(shared_from_this());
 		}
 		const auto* Previous = GetStyleSet();
 		if (Root && !Root->DeferredInvalidations.empty())
 			std::erase_if(Root->DeferredInvalidations, [this](const auto& Request) { return Request.Widget.lock().get() == this; });
 		ArrangementIndex = {};
 		Root = Owner;
-		if (Attributes && std::ranges::any_of(Attributes->Bindings, [](const auto& Entry) { return !Entry->Live; }))
-			InvalidateAttributes();
 		for (const auto& Child : Children) Child->SetRoot(Owner);
 		if (Previous != GetStyleSet()) OnStyleChanged();
 	}
@@ -195,28 +193,26 @@ namespace Durin
 		return true;
 	}
 
-	auto MWidget::SetEnabled(bool Value) -> bool
+	auto MWidget::SetEnabled(TAttribute<bool> Value) -> void
 	{
 		if (Root && (Root->bDispatch || Root->bTraversing))
 		{
-			Root->Pending.emplace_back([Self = shared_from_this(), Value] { Self->SetEnabled(Value); });
-			return true;
+			Root->Pending.emplace_back([Self = shared_from_this(), Value = std::move(Value)]() mutable {
+				Self->SetEnabled(std::move(Value));
+			});
+			return;
 		}
-		if (bEnabled == Value) return true;
-		bEnabled = Value;
-		if (Root)
-		{
+		EnabledAttribute.Assign(*this, std::move(Value), [this](bool Current) {
+			if (!Root) return;
 			Root->bRefreshHover = true;
-			Invalidate(EMonaInvalidateWidgetReason::Paint);
-			if (!Value) Root->LoseOwnership(this);
+			if (!Current) Root->LoseOwnership(this);
 			Root->FlushEdits();
-		}
-		return true;
+		});
 	}
 
 	auto MWidget::IsEffectivelyEnabled() const -> bool
 	{
-		if (!bEnabled) return false;
+		if (!IsEnabled()) return false;
 		for (auto Node = GetParent(); Node; Node = Node->GetParent())
 			if (!Node->IsEnabled()) return false;
 		return true;
@@ -224,7 +220,7 @@ namespace Durin
 
 	auto MWidget::IsEffectivelyCollapsed() const -> bool
 	{
-		if (bCollapsed) return true;
+		if (IsCollapsed()) return true;
 		for (auto Node = GetParent(); Node; Node = Node->GetParent())
 			if (Node->IsCollapsed()) return true;
 		return false;
@@ -248,19 +244,20 @@ namespace Durin
 	}
 	auto MWidget::HasCapture() const -> bool { return Root && Root->GetCapture().get() == this; }
 
-	auto MWidget::SetCollapsed(bool Value) -> bool
+	auto MWidget::SetCollapsed(TAttribute<bool> Value) -> void
 	{
 		if (Root && (Root->bDispatch || Root->bTraversing))
 		{
-			Root->Pending.emplace_back([Self = shared_from_this(), Value] { Self->SetCollapsed(Value); });
-			return true;
+			Root->Pending.emplace_back([Self = shared_from_this(), Value = std::move(Value)]() mutable {
+				Self->SetCollapsed(std::move(Value));
+			});
+			return;
 		}
-		if (Value == bCollapsed) return true;
-		bCollapsed = Value;
-		if (Value && Root) Root->LoseOwnership(this);
-		Invalidate(EMonaInvalidateWidgetReason::Visibility);
-		if (Root) Root->FlushEdits();
-		return true;
+		CollapsedAttribute.Assign(*this, std::move(Value), [this](bool Current) {
+			if (!Root) return;
+			if (Current) Root->LoseOwnership(this);
+			Root->FlushEdits();
+		});
 	}
 
 	auto MWidget::CanChange() const -> bool { return !Root || !Root->bTraversing; }
@@ -289,6 +286,11 @@ namespace Durin
 		return Proxy ? Proxy->Geometry : FMonaGeometry{};
 	}
 
+	auto MWidget::GetSurfaceSize() const -> FVector2f
+	{
+		return Root ? Root->Surface.GetLocalSize() : FVector2f{};
+	}
+
 	auto MWidget::GetSurfaceScale() const -> float
 	{
 		return Root ? Root->Surface.PixelScale : 1.f;
@@ -301,7 +303,7 @@ namespace Durin
 
 	auto MWidget::Measure() -> void
 	{
-		if (bCollapsed)
+		if (IsCollapsed())
 		{
 			Desired = {};
 			return;

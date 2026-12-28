@@ -140,12 +140,15 @@ namespace Durin
 		return Update(Task, nullptr);
 	}
 
-	auto FSlowTaskDialogPresenter::Tick(FFeedbackContext& Context) -> bool
+	auto FSlowTaskDialogPresenter::Tick(FFeedbackContext& Context) -> std::optional<FSlowTaskSnapshot>
 	{
-		const auto Task = Context.GetVisibleTask();
-		if (!Update(Task, &Context) || !Context.RequestCancel(Task->Id)) return false;
-		Update(Context.GetVisibleTask(), &Context);
-		return true;
+		auto Task = Context.GetVisibleTask();
+		if (Update(Task, &Context) && Context.RequestCancel(Task->Id))
+		{
+			Task = Context.GetVisibleTask();
+			Update(Task, &Context);
+		}
+		return Task;
 	}
 
 	auto FSlowTaskDialogPresenter::TickBlocking(FFeedbackContext& Context) -> void

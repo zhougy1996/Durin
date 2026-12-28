@@ -9,12 +9,19 @@ namespace Durin
 	class MTabButton : public MPressable
 	{
 	public:
-		explicit MTabButton(bool Foreground, std::function<void()> InSelect)
-			: bForeground(Foreground), Select(std::move(InSelect)) { OnStyleChanged(); }
+		explicit MTabButton(std::function<void()> InSelect)
+			: Select(std::move(InSelect)) { OnStyleChanged(); }
 		std::weak_ptr<MWidget> Stack;
-		const bool bForeground;
+		auto SetForeground(bool Value) -> void
+		{
+			if (bForeground == Value) return;
+			bForeground = Value;
+			OnStyleChanged();
+			Invalidate(EMonaInvalidateWidgetReason::Paint);
+		}
 
 	private:
+		bool bForeground = false;
 		std::function<void()> Select;
 		auto Activate(EMonaInputSource) -> void override { Select(); }
 		FMonaBrush Active;

@@ -52,9 +52,11 @@ namespace Durin
 			std::optional<float> Share = 1.f;
 			float Minimum = 0;
 		};
-		using FFinished = std::function<void(size_t Before, float BeforeShare, size_t After, float AfterShare)>;
+		// When bound, the owner accepts a request by setting the shares. An
+		// unbound splitter commits the drag itself.
+		using FOnResizeRequested = std::function<void(size_t Before, float BeforeShare, size_t After, float AfterShare)>;
 
-		MONA_API static auto Create(EMonaOrientation Orientation, std::vector<FPane> Panes, FFinished Finished = {})
+		MONA_API static auto Create(EMonaOrientation Orientation, std::vector<FPane> Panes, FOnResizeRequested OnResizeRequested = {})
 			-> std::shared_ptr<MSplitter>;
 		// Restore owner state without committing a user gesture or replacing pane content.
 		MONA_API auto SetShare(size_t Index, float Share) -> bool;
@@ -101,7 +103,7 @@ namespace Durin
 		bool Horizontal;
 		FMonaSplitterStyle Style;
 		std::vector<FMonaSplitTrack> Sizes;
-		FFinished Finished;
+		FOnResizeRequested OnResizeRequested;
 		mutable FLayout Layout{};
 		std::optional<FDrag> Drag;
 	};

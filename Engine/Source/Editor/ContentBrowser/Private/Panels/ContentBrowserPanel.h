@@ -95,6 +95,7 @@ namespace Durin::ContentBrowser::Private
 		auto ActionGuard() -> std::function<bool()>;
 		auto CanManageFolder(std::string_view Physical, std::string_view Virtual) const -> bool;
 		auto ChooseDestination(bool Duplicate) -> void;
+		auto SyncSearchText() -> void;
 		auto ShowDestinationPicker(bool Duplicate, std::function<void(std::string, std::string)> Submit) -> void;
 		auto CanMutateContent() const -> bool;
 		auto CanDeleteSelection() const -> bool;

@@ -1,5 +1,6 @@
 #include "Workspace/DockSettings.h"
 
+#include "Logging/LogMacros.h"
 #include "Misc/FileHelper.h"
 #include "Workspace/LevelDockProfile.h"
 #include <iomanip>
@@ -126,65 +127,37 @@ namespace Durin::MainFrame
 		return Profile;
 	}
 
-	FDockSettings::FDockSettings(FFilePath InFile, Dock::FProfile InProfile, const Dock::FEnvironment& Env)
-		: File(std::move(InFile)), Profile(std::move(InProfile))
+	auto LoadDockLayout(FFilePath File, FProfile Profile, const FEnvironment& Env) -> FTabManager
 	{
+		FTabManager Manager(std::move(Profile), Env);
 		const auto Bytes = FFileHelper::LoadFileToArray(File, {.MaximumBytes = MaxBytes});
+		bool Protected = false;
 		if (Bytes)
 		{
 			std::istringstream Input(std::string(reinterpret_cast<const char*>(Bytes->data()), Bytes->size()));
 			Input.imbue(std::locale::classic());
 			FLayout Saved;
-			if (FReader{Input, Profile}.Read(Saved))
+			Protected = !FReader{Input, Manager.GetProfile()}.Read(Saved) || !Manager.RestoreFrom(Env, std::move(Saved));
+		}
+		else Protected = Bytes.error().NativeError != std::errc::no_such_file_or_directory;
+
+		if (Protected)
+			DURIN_WARN("Using default {} layout. Original dock file preserved until reset.", Manager.GetProfile().Scope);
+		Manager.SetOnPersistLayout([File = std::move(File), Protected](const FProfile& SchemaProfile,
+			const FLayout& Layout, bool Reset) mutable {
+			if (Protected && !Reset) return true;
+			const auto Text = Encode(SchemaProfile, Layout);
+			if (Text.empty() || Text.size() > MaxBytes) return false;
+			if (Protected)
 			{
-				if (auto Loaded = Restore(Profile, Env, std::move(Saved)))
-				{
-					Layout = std::move(*Loaded);
-					return;
-				}
+				auto Backup = File;
+				Backup += ".rejected";
+				if (!FFileHelper::CopyFileAtomically(File, Backup)) return false;
 			}
-		}
-		bProtected = Bytes || Bytes.error().NativeError != std::errc::no_such_file_or_directory;
-		Layout = Propose(Profile, Env, {}, {EAction::Reset}).value();
-	}
-
-	auto FDockSettings::SelectForStartup(const Dock::FEnvironment& Env, const Dock::FKey& Key) -> bool
-	{
-		auto Selected = Propose(Profile, Env, Layout, {EAction::Open, Key});
-		if (!Selected) return false;
-		Layout = std::move(*Selected);
-		return true;
-	}
-
-	auto FDockSettings::Preview(const FEnvironment& Env, const FEdit& Edit) const -> std::optional<FLayout>
-	{
-		if (bProtected && Edit.Action != EAction::Reset) return {};
-		const bool OpenFirst = Edit.Action == EAction::Float || (Profile.Scope == "Host" && Edit.Action == EAction::Split);
-		if (OpenFirst && std::ranges::none_of(Layout.Areas,
-			[&](const FArea& Area) { return Contains(Area.Root, Edit.Key); }))
-		{
-			auto Opened = Propose(Profile, Env, Layout, {EAction::Open, Edit.Key, Edit.Target});
-			if (!Opened) return {};
-			return Propose(Profile, Env, *Opened, Edit);
-		}
-		return Propose(Profile, Env, Layout, Edit);
-	}
-
-	auto FDockSettings::Commit(const Dock::FEnvironment& Env, const Dock::FEdit& Edit) -> bool
-	{
-		auto Candidate = Preview(Env, Edit);
-		if (!Candidate) return false;
-		const auto Text = Encode(Profile, *Candidate);
-		if (Text.empty() || Text.size() > MaxBytes) return false;
-		if (bProtected)
-		{
-			auto Backup = File;
-			Backup += ".rejected";
-			if (!FFileHelper::CopyFileAtomically(File, Backup)) return false;
-		}
-		if (!FFileHelper::SaveArrayToFileAtomically(std::as_bytes(std::span(Text)), File)) return false;
-		Layout = std::move(*Candidate);
-		bProtected = false;
-		return true;
+			if (!FFileHelper::SaveArrayToFileAtomically(std::as_bytes(std::span(Text)), File)) return false;
+			Protected = false;
+			return true;
+		});
+		return Manager;
 	}
 }

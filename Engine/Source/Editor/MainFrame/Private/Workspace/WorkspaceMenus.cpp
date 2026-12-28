@@ -10,14 +10,6 @@
 
 namespace Durin::MainFrame
 {
-	auto MakeWorkspaceMenu(std::vector<FEditorToolAction> Entries) -> std::shared_ptr<const FMonaMenu>
-	{
-		auto Items = std::make_shared<const std::vector<FEditorToolAction>>(std::move(Entries));
-		return std::make_shared<const FMonaMenu>(FMonaMenu{Items->size(),
-			[Items](size_t Index) { return Items->at(Index).Query(); },
-			[Items](size_t Index) { if (auto& Execute = Items->at(Index).Execute) Execute(); }});
-	}
-
 	namespace
 	{
 		auto OpenRecent(DAssetEditorSubsystem& Editors, const FAssetOpenTarget& Target) -> void
@@ -36,33 +28,42 @@ namespace Durin::MainFrame
 
 	auto FWorkspaceAssetMenus::Capture(DAssetEditorSubsystem& Subsystem) -> void
 	{
-		std::vector<FEditorToolAction> Assets, Open, Layouts;
+		FMonaMenu Assets, Open, Layouts;
 		for (const auto& Target : Subsystem.GetRecentAssets())
-			Assets.push_back({[Label = Target.AssetPath.ToString()] { return FMonaMenuEntry{Label}; },
+			Assets.push_back({Target.AssetPath.ToString(), {
 				[Weak = TWeakObjectPtr<DAssetEditorSubsystem>(&Subsystem), Target] {
 					if (auto* Host = Weak.Get()) OpenRecent(*Host, Target);
-				}});
+				}}});
 		for (const auto& Owner : FToolkitManager::Get().GetToolkits(&Subsystem))
 		{
 			const auto Label = Owner->GetEditorName().ToString() + " - " + Owner->GetEditorDisplayName()
 				+ (Owner->GetOpenMethod() == EAssetOpenMethod::View ? " (View)" : "")
 				+ (Owner->GetInstanceKey().empty() ? "" : " [" + std::string(Owner->GetInstanceKey()) + "]");
 			const auto Weak = std::weak_ptr(Owner);
-			auto Entry = [Weak, Label] {
-				auto Current = Weak.lock();
-				auto* Host = Current && Current->IsEditorOpen() ? Current->GetAssetEditorSubsystem() : nullptr;
-				return FMonaMenuEntry{Label, {}, Host != nullptr, Host && Host->GetActiveAssetToolkit() == Current};
-			};
-			Open.push_back({Entry, [Weak] {
+			FMonaMenuEntry Entry{Label, {
+				.CanExecute = [Weak] {
+					auto Current = Weak.lock();
+					return Current && Current->IsEditorOpen() && Current->GetAssetEditorSubsystem();
+				},
+				.IsChecked = [Weak] {
+					auto Current = Weak.lock();
+					auto* Host = Current && Current->IsEditorOpen() ? Current->GetAssetEditorSubsystem() : nullptr;
+					return Host && Host->GetActiveAssetToolkit() == Current;
+				}}};
+			Entry.Action.Execute = [Weak] {
 				if (auto Current = Weak.lock(); Current && Current->IsEditorOpen()) Current->FocusWindow();
-			}});
+			};
+			Open.push_back(Entry);
 			if (Owner->GetToolkitMode() != EToolkitMode::WorldCentric)
-				Layouts.push_back({Entry, [Weak] {
+			{
+				Entry.Action.Execute = [Weak] {
 					if (auto Current = Weak.lock(); Current && Current->IsEditorOpen()) Current->ResetLayout();
-				}});
+				};
+				Layouts.push_back(std::move(Entry));
+			}
 		}
-		Recent = MakeWorkspaceMenu(std::move(Assets));
-		Editors = MakeWorkspaceMenu(std::move(Open));
-		Reset = MakeWorkspaceMenu(std::move(Layouts));
+		Recent = std::make_shared<const FMonaMenu>(std::move(Assets));
+		Editors = std::make_shared<const FMonaMenu>(std::move(Open));
+		Reset = std::make_shared<const FMonaMenu>(std::move(Layouts));
 	}
 }

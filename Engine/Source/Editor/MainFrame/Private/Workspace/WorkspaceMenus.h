@@ -1,14 +1,12 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "EditorToolbar.h"
+#include "Widgets/MControls.h"
 
 namespace Durin { class DAssetEditorSubsystem; }
 
 namespace Durin::MainFrame
 {
-	auto MakeWorkspaceMenu(std::vector<FEditorToolAction> Entries) -> std::shared_ptr<const FMonaMenu>;
-
 	// Keep submenu identities and selection targets stable until the next menu opens.
 	struct FWorkspaceAssetMenus
 	{

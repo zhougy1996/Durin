@@ -388,7 +388,6 @@ namespace Durin::PropertyEditor
 	{
 		Pending.clear();
 		LiveRows.clear();
-		ObjectAttributes.clear();
 		ByOwner.clear();
 		Rows.clear();
 		EditStateEpoch = GetPropertyEditStateEpoch();
@@ -435,8 +434,6 @@ namespace Durin::PropertyEditor
 		{
 			for (const auto& Row : Rows)
 				if (Row.State != Row.Handle->GetEditState()) return false;
-			for (const auto& Weak : ObjectAttributes)
-				if (auto Widget = Weak.lock()) Widget->InvalidateAttributes();
 		}
 
 		for (auto* Row : LiveRows)

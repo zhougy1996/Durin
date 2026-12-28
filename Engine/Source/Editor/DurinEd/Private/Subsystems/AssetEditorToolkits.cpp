@@ -94,6 +94,7 @@ namespace Durin
 		auto* Instance = Toolkit.GetEditorInstance();
 		if (!Instance) return;
 		const auto Objects = Toolkit.GetEditingObjects();
+		Toolkit.OnEditingObjectsChanged(Objects);
 		const auto Found = OpenedEditors.find(Instance);
 		const auto Previous = Found == OpenedEditors.end() ? std::vector<FObjectKey>{} : Found->second;
 		for (const auto& Key : Previous)

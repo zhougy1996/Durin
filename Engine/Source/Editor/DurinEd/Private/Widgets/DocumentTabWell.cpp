@@ -1,105 +1,214 @@
 #include "Widgets/DocumentTabWell.h"
 
-#include "Docking/MTabButton.h"
-#include "EditorToolbar.h"
 #include "Misc/Clipboard.h"
 #include "Toolkits/AssetEditorToolkit.h"
 
 namespace Durin
 {
-	auto MDocumentTabWell::Refresh(FAssetEditorToolkit& Owner, DObject& Active, float Width) -> bool
+	namespace
 	{
-		const auto Assets = Owner.GetEditingObjects();
-		const auto It = std::ranges::find(Assets, &Active);
-		if (It == Assets.end()) return false;
-		const auto Index = size_t(It - Assets.begin());
-		const FObjectKey Key(&Active);
-		const auto Document = [](DObject* Asset) {
-			return FDocument{FObjectKey(Asset), Asset->GetFName()};
-		};
-		constexpr float MinTab = 164.f, MaxTab = 228.f;
-		const float MenuWidth = Overflow ? Overflow->GetCachedDesiredSize().x : 116.f;
-		const auto Available = std::max(1.f, Width - MenuWidth);
-		const auto Count = std::clamp(size_t(Available / MinTab), size_t(1), Assets.size());
-		const auto First = std::min(Index / Count * Count, Assets.size() - Count);
-		const bool Locked = Owner.IsReadOnly();
-		if (!Track) Track = std::make_shared<MSizeBox>();
-		Track->SetConstraints({.Override = std::min(Available, MaxTab * Count)}, {});
-		if (Documents && Selected == Key && DirtyMarkers.size() == Count && Locked == ReadOnly
-			&& std::ranges::equal(Assets, *Documents, {}, Document))
-		{
-			for (size_t I = 0; I < Count; ++I)
-				DirtyMarkers[I]->SetCollapsed(!Owner.IsAssetDirty(*Assets[First + I]));
-			if (Menu->IsOpen()) Menu->RefreshMenu();
-			return false;
-		}
+		constexpr float MinTabWidth = 164.f;
+		constexpr float MaxTabWidth = 228.f;
 
-		const bool Restore = HasFocusWithin();
-		Selected = Key;
-		auto Next = std::make_shared<std::vector<FDocument>>();
-		Next->reserve(Assets.size());
-		for (auto* Asset : Assets) Next->push_back(Document(Asset));
-		Documents = std::move(Next);
-		DirtyMarkers.clear();
-		ReadOnly = Locked;
-		const auto Weak = Owner.weak_from_this();
-		auto Select = [Weak](FObjectKey Target) {
-			if (auto Editor = Weak.lock(); Editor && Editor->IsActiveEditor())
-				if (auto* Object = Target.ResolveObjectPtr()) Editor->ActivateAsset(*Object);
-		};
-		auto Tabs = std::make_shared<MHorizontalBox>();
-		std::shared_ptr<MTabButton> Foreground;
-		for (size_t I = First; I < First + Count; ++I)
+		auto Activate(std::weak_ptr<FAssetEditorToolkit> Editor, FObjectKey Key) -> void
 		{
-			const auto& Item = Documents->at(I);
-			const bool Current = I == Index;
-			auto Tab = std::make_shared<MTabButton>(Current, [Select, Target = Item.Key] { Select(Target); });
-			Tab->SetName(Current ? "ActiveDocument" : "Document");
+			if (auto Owner = Editor.lock(); Owner && Owner->IsActiveEditor())
+				if (auto* Asset = Key.ResolveObjectPtr()) Owner->ActivateAsset(*Asset);
+		}
+	}
+
+	class MDocumentTab final : public MTab
+	{
+	public:
+		static auto Create(std::weak_ptr<FAssetEditorToolkit> Editor, DObject& Asset) -> std::shared_ptr<MDocumentTab>
+		{
+			const FObjectKey Key(&Asset);
+			auto Row = std::make_shared<MDocumentTab>();
+			auto Button = std::make_shared<MTabButton>([Editor, Key] { Activate(Editor, Key); });
+			Row->Key = Key;
+			Button->SetName("Document");
 			auto Label = std::make_shared<MHorizontalBox>();
-			auto Marker = std::make_shared<MLabel>("*", &FMonaStyles::Alert);
-			Marker->SetCollapsed(!Owner.IsAssetDirty(*Assets[I]));
-			Label->AddChild(Marker);
-			DirtyMarkers.push_back(std::move(Marker));
-			if (Current && Locked) Label->AddChild(std::make_shared<MLabel>("Read-only", &FMonaStyles::Caption));
-			Label->AddChild(std::make_shared<MEllipsisLabel>(Item.Name.ToString()), FMonaBoxSize::Fill());
-			Tab->SetContent(Label, {.Padding = {6, 2, 4, 2}, .Vertical = EMonaAlign::Center});
-			Tabs->AddChild(Tab, FMonaBoxSize::Fill());
-			if (Current) Foreground = Tab;
-			auto Close = std::make_shared<MTabCloseButton>([Weak, Target = Item.Key] {
-				if (auto Editor = Weak.lock(); Editor && Editor->IsActiveEditor())
-					if (auto* Object = Target.ResolveObjectPtr()) Editor->RequestCloseAsset(*Object);
+			Row->Editor = Editor;
+			Row->Dirty = std::make_shared<MLabel>("*", &FMonaStyles::Alert);
+			Row->Dirty->SetCollapsed(true);
+			Label->AddChild(Row->Dirty);
+			Row->Locked = std::make_shared<MLabel>("Read-only", &FMonaStyles::Caption);
+			Row->Locked->SetCollapsed(true);
+			Label->AddChild(Row->Locked);
+			Row->Title = std::make_shared<MEllipsisLabel>(Asset.GetName());
+			Label->AddChild(Row->Title, FMonaBoxSize::Fill());
+			Button->SetContent(Label, {.Padding = {6, 2, 4, 2}, .Vertical = EMonaAlign::Center});
+			auto Close = std::make_shared<MTabCloseButton>([Editor, Key] {
+				if (auto Owner = Editor.lock(); Owner && Owner->IsActiveEditor())
+					if (auto* Object = Key.ResolveObjectPtr()) Owner->RequestCloseAsset(*Object);
 			});
 			Close->SetName("CloseDocument");
-			Tabs->AddChild(Close, {}, {.Padding = {0, 0, 4, 0}, .Vertical = EMonaAlign::Center});
+			Row->SetButtons(Button, Close, FMonaBoxSize::Fill());
+			Row->SetEnabled(false);
+			return Row;
 		}
-		Track->SetContent(Tabs);
-		// Resolve paths only while disclosing the complete document list.
-		const auto Snapshot = Documents;
-		Menu = MMenuAnchor::CreateMenu("Documents", Snapshot->size() + 1,
-			[Snapshot, Key, Weak](size_t I) {
-				if (I == Snapshot->size()) return FMonaMenuEntry{"Copy active path", {}, Key.ResolveObjectPtr() != nullptr};
-				const auto& Entry = Snapshot->at(I);
-				auto* Object = Entry.Key.ResolveObjectPtr();
-				auto Editor = Weak.lock();
-				return FMonaMenuEntry{(Editor && Object && Editor->IsAssetDirty(*Object) ? "* " : "") + Entry.Name.ToString(),
-					Object ? Object->GetObjectPath() : "", Object != nullptr, Entry.Key == Key};
-			}, [Snapshot, Select, Key](size_t I) {
-				if (I < Snapshot->size()) Select(Snapshot->at(I).Key);
-				else if (auto* Object = Key.ResolveObjectPtr()) Clipboard::Copy(Object->GetObjectPath());
-			}, [Weak] {
-				if (auto Editor = Weak.lock()) return Editor->CaptureCommandTarget();
-				return FMonaUICommandList::FGuard([] { return false; });
-			});
-		Menu->SetName("Documents");
-		if (!Track->GetParent())
+
+		using FKeyHash = FObjectKeyHash;
+		FObjectKey Key;
+
+		auto SetPresented(bool Visible) -> void
 		{
-			auto Row = std::make_shared<MEditorStrip>(&FMonaStyles::MenuBar);
-			Row->AddChild(Track);
-			Row->AddChild(Overflow = std::make_shared<MBorder>(), {}, {.Vertical = EMonaAlign::Center});
-			SetContent(Row);
+			SetEnabled(Visible);
+			if (!Visible)
+			{
+				Presentation.Assign(*this, Presentation.Get());
+				return;
+			}
+
+			auto Source = TAttribute<FPresentation>::CreateLambda([this] {
+				auto Owner = Editor.lock();
+				auto* Object = Key.ResolveObjectPtr();
+				if (!Owner || !Object) return FPresentation{};
+				return FPresentation{Object->GetFName(), Owner->IsAssetDirty(*Object),
+					Owner->GetActiveAsset() == Object && Owner->IsReadOnly()};
+			});
+			auto Apply = [this](const FPresentation& Value) {
+				Title->SetText(Value.Name.ToString());
+				Dirty->SetCollapsed(!Value.Dirty);
+				Locked->SetCollapsed(!Value.ReadOnly);
+			};
+			// A newly exposed page must paint correctly before the next attribute pass.
+			Presentation.Assign(*this, Source.Get(), Apply);
+			Presentation.Assign(*this, std::move(Source), Apply);
 		}
-		Overflow->SetContent(Menu);
-		if (Restore && Foreground) Foreground->RequestFocus();
-		return true;
+
+	private:
+		struct FPresentation
+		{
+			FName Name;
+			bool Dirty = false, ReadOnly = false;
+			auto operator==(const FPresentation&) const -> bool = default;
+		};
+		std::weak_ptr<FAssetEditorToolkit> Editor;
+		std::shared_ptr<MLabel> Dirty, Locked;
+		std::shared_ptr<MEllipsisLabel> Title;
+		TMonaAttribute<FPresentation, EMonaInvalidateWidgetReason::None> Presentation;
+	};
+
+	MDocumentTabWell::MDocumentTabWell(FAssetEditorToolkit& Owner)
+		: TTabWell(&FMonaStyles::MenuBar), Editor(Owner.weak_from_this())
+	{
+		Active.Assign(*this, TAttribute<FObjectKey>::CreateLambda([Weak = Editor] {
+			auto Owner = Weak.lock();
+			auto* Asset = Owner ? Owner->GetActiveAsset() : nullptr;
+			return Asset ? FObjectKey(Asset) : FObjectKey{};
+		}), [this](FObjectKey Key) {
+			RestoreFocus |= HasFocusWithin() && !Menu->HasFocusWithin();
+			BringTabToFront(FindTab(Key));
+		});
+	}
+
+	auto MDocumentTabWell::Create(FAssetEditorToolkit& Owner) -> std::shared_ptr<MDocumentTabWell>
+	{
+		auto Well = std::shared_ptr<MDocumentTabWell>(new MDocumentTabWell(Owner));
+		Well->Menu = MMenuAnchor::CreateMenu("Documents", [Weak = std::weak_ptr(Well)] {
+			auto Self = Weak.lock();
+			return Self ? Self->MakeMenu() : FMonaMenu{};
+		}, [Weak = Well->Editor] {
+			if (auto Owner = Weak.lock()) return Owner->CaptureCommandTarget();
+			return FMonaUICommandList::FGuard([] { return false; });
+		});
+		Well->Menu->SetName("Documents");
+		Well->AddChild(Well->Menu, {}, {.Vertical = EMonaAlign::Center});
+		Well->SetDocuments(Owner.GetEditingObjects());
+		return Well;
+	}
+
+	auto MDocumentTabWell::SetDocuments(std::span<DObject* const> Objects) -> void
+	{
+		// The subsystem publishes the ordered set after close and package replacement.
+		auto Next = PrepareTabs(Objects, [this](DObject* Object) {
+			return MDocumentTab::Create(Editor, *Object);
+		}, [](DObject* Object) { return FObjectKey(Object); });
+		RestoreFocus |= SetTabs(std::move(Next), Menu);
+		BringTabToFront(FindTab(Active.Get()));
+	}
+
+	auto MDocumentTabWell::ComputeDesiredSize() const -> FVector2f
+	{
+		auto Size = Menu->GetCachedDesiredSize();
+		for (const auto& Tab : Tabs)
+		{
+			const auto Desired = Tab->GetCachedDesiredSize();
+			Size.x += std::clamp(Desired.x, MinTabWidth, MaxTabWidth);
+			Size.y = std::max(Size.y, Desired.y);
+		}
+		return Size;
+	}
+
+	auto MDocumentTabWell::OnArrangeChildren(FMonaRect Bounds, const FArrangeChild& Arrange) const -> void
+	{
+		const float Width = std::max(0.f, Bounds.Max.x - Bounds.Min.x);
+		const float MenuWidth = std::min(Width, Menu->GetCachedDesiredSize().x);
+		const float Available = Width - MenuWidth;
+		if (!Tabs.empty() && Available > 0.f)
+		{
+			const auto Count = std::clamp(size_t(Available / MinTabWidth), size_t(1), Tabs.size());
+			const auto Index = Foreground ? Foreground->Index : 0;
+			const auto First = std::min(Index / Count * Count, Tabs.size() - Count);
+			const float TabWidth = std::min(MaxTabWidth, Available / float(Count));
+			for (size_t I = First; I < First + Count; ++I)
+			{
+				Bounds.Max.x = Bounds.Min.x + TabWidth;
+				Arrange(*Tabs[I], Bounds);
+				Bounds.Min.x = Bounds.Max.x;
+			}
+		}
+		Bounds.Max.x = Bounds.Min.x + MenuWidth;
+		Arrange(*Menu, Align(*Menu, Bounds));
+	}
+
+	auto MDocumentTabWell::UpdateChildrenAfterLayout() -> void
+	{
+		// Sequential navigation also visits children omitted from arrangement.
+		for (const auto& Tab : Tabs)
+		{
+			const bool Visible = Tab->GetArrangedGeometry().IsArranged();
+			if (Tab->IsEnabled() == Visible) continue;
+			RestoreFocus |= !Visible && Tab->HasFocusWithin();
+			Tab->SetPresented(Visible);
+		}
+		if (!std::exchange(RestoreFocus, false) || !GetArrangedGeometry().IsArranged()) return;
+		if (Foreground && Foreground->IsEnabled()) Foreground->Button->RequestFocus();
+		else Menu->RequestFocus();
+	}
+
+	auto MDocumentTabWell::MakeMenu() const -> FMonaMenu
+	{
+		auto Owner = Editor.lock();
+		if (!Owner || !Owner->IsActiveEditor()) return {};
+		FMonaMenu Entries;
+		for (const auto& Tab : Tabs)
+		{
+			const auto Key = Tab->Key;
+			Entries.push_back({
+				.Label = TAttribute<std::string>::CreateLambda([Weak = Editor, Key] {
+					auto Self = Weak.lock();
+					auto* Asset = Key.ResolveObjectPtr();
+					if (!Self || !Asset) return std::string{};
+					return (Self->IsAssetDirty(*Asset) ? "* " : "") + Asset->GetName();
+				}),
+				.Action = {
+					.Execute = [Weak = Editor, Key] { Activate(Weak, Key); },
+					.CanExecute = [Weak = std::weak_ptr(Tab), Key] { return !Weak.expired() && Key.ResolveObjectPtr(); },
+					.IsChecked = [Weak = Editor, Key] {
+						auto Self = Weak.lock();
+						return Self && Self->GetActiveAsset() == Key.ResolveObjectPtr();
+					}},
+				.Shortcut = TAttribute<std::string>::CreateLambda([Key] {
+					auto* Asset = Key.ResolveObjectPtr();
+					return Asset ? Asset->GetObjectPath() : "";
+				})});
+		}
+		if (auto* Asset = Owner->GetActiveAsset())
+			Entries.push_back({"Copy active path", {[Key = FObjectKey(Asset)] {
+				if (auto* Object = Key.ResolveObjectPtr()) Clipboard::Copy(Object->GetObjectPath());
+			}}});
+		return Entries;
 	}
 }

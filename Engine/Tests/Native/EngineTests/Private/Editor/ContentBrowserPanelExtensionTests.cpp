@@ -383,7 +383,7 @@ namespace Durin::ContentBrowser::Private
 		Settings.ViewMode = 1;
 		ASSERT_TRUE(Panel.ApplyPreferences(Settings));
 		Access::Remount(Panel);
-		EXPECT_EQ(Panel.GetModel().GetHistoryIndex(), 0);
+		EXPECT_TRUE(Panel.GetModel().CanNavigateHistory(1));
 		EXPECT_EQ(Panel.GetModel().GetSearch(), ".note");
 		EXPECT_EQ(Panel.CurrentSettings(), Settings);
 		Panel.SelectItem(1, true, false);
@@ -1261,14 +1261,13 @@ namespace Durin::ContentBrowser::Private
 			auto List = FindBrowserResults(Root);
 			ASSERT_TRUE(List && List->GetVisibleRow(0));
 			const auto Point = List->GetVisibleRow(0)->GetArrangedGeometry().Clip.Min + FVector2f(20, 12);
-			const auto Before = Panel.GetModel().GetHistoryIndex();
 			for (double Time : {1., 1.1})
 			{
 				ASSERT_TRUE(Root.Dispatch({EMonaInput::Down, Point}, Time));
 				ASSERT_TRUE(Root.Dispatch({EMonaInput::Up, Point}, Time));
 			}
 			EXPECT_EQ(Panel.GetModel().GetCurrentVirtualPath(), "/FolderActivation/Child/");
-			EXPECT_EQ(Panel.GetModel().GetHistoryIndex(), Before + 1);
+			EXPECT_TRUE(Panel.GetModel().CanNavigateHistory(-1));
 		}
 	}
 

@@ -179,10 +179,14 @@ namespace Durin::LevelEditor
 				Builder.HideProperty(Builder.GetProperty("SplineCurve"));
 				Builder.EditCategory("Spline").AddCustomRow("Spline Edit Points Segments Length Position Rotation Scale Input Key Loop Key Tangents Interpolation Automatic Clamped Aligned Broken Add Duplicate Delete Loop Reorder")
 					.WholeRowContent([&Editor, Spline](const FDetailWidgetContext& Context) {
-						auto Host = std::make_shared<MSizeBox>();
 						using FInputs = std::pair<std::shared_ptr<const FSplineEvaluationData>, uint64>;
+						struct MSplineHost final : MSizeBox
+						{
+							TMonaAttribute<FInputs, EMonaInvalidateWidgetReason::None> Inputs;
+						};
+						auto Host = std::make_shared<MSplineHost>();
 						const TWeakObjectPtr<DSplineComponent> Weak(Spline);
-						Host->RegisterAttribute("SplineInputs", TAttribute<FInputs>::CreateLive([Weak, &Editor] {
+						Host->Inputs.Assign(*Host, TAttribute<FInputs>::CreateLambda([Weak, &Editor] {
 							const auto* Live = Weak.Get();
 							const auto* Selection = Editor.GetElementSelection();
 							return FInputs{Live ? Live->GetEvaluationData() : nullptr, Selection ? Selection->GetRevision() : 0};

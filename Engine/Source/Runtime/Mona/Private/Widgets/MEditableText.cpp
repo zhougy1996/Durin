@@ -183,7 +183,7 @@ namespace Durin
 		Draft.reset();
 		SetVolatilePaint(false);
 		if (CanChange()) Invalidate(EMonaInvalidateWidgetReason::MeasureLeaf);
-		if (Changed && OnTextChanged) OnTextChanged();
+		if (Changed && OnTextChanged) OnTextChanged(GetCurrentText());
 	}
 
 	auto MTextEntry::ComputeDesiredSize() const -> FVector2f
@@ -252,7 +252,7 @@ namespace Durin
 			Draft->Invalid = false;
 			Draft->MeasuredScale = 0;
 			Invalidate(EMonaInvalidateWidgetReason::MeasureLeaf);
-			if (OnTextChanged) OnTextChanged();
+			if (OnTextChanged) OnTextChanged(GetCurrentText());
 		}
 		else Invalidate(EMonaInvalidateWidgetReason::Paint);
 		return {.bHandled = true};
@@ -302,13 +302,23 @@ namespace Durin
 	MEditableText::MEditableText(std::string Initial, FCommit OnCommit, std::optional<FMonaEditableStyle> Style)
 		: MTextEntry(SingleLine(std::move(Initial)), std::move(Style)), Commit(std::move(OnCommit)) {}
 
-	auto MEditableText::SetText(std::string Value) -> void
+	auto MEditableText::SetText(TAttribute<std::string> Value) -> void
 	{
-		Value = SingleLine(std::move(Value));
-		if (!CanChange() || Value == GetText()) return;
+		MTextBlock::SetText(std::move(Value).Transform(SingleLine));
+	}
+
+	auto MEditableText::OnTextUpdated() -> void
+	{
+		// Compare the draft against the new committed value, never the old baseline.
 		if (IsEditingText()) CancelText();
-		MTextBlock::SetText(std::move(Value));
-		if (OnTextChanged) OnTextChanged();
+		else if (OnTextChanged) OnTextChanged(GetCurrentText());
+	}
+
+	auto MEditableText::ResetText(std::string Value) -> void
+	{
+		if (!CanChange()) return;
+		SetText(std::move(Value));
+		if (IsEditingText()) CancelText();
 	}
 
 	auto MEditableText::SetReadOnly(bool ReadOnly) -> void
@@ -322,12 +332,15 @@ namespace Durin
 	auto MEditableText::OnInput(const FMonaInput& Event) -> FMonaReply
 	{
 		if (bReadOnly) return {};
-		if (bBubbleUnchangedEscape && Event.IsCancel() && !HasCapture() && GetDraft() == GetText()) return {};
+		if (bBubbleUnchangedEscape && Event.IsCancel() && !HasCapture() && GetCurrentText() == GetText()) return {};
 		if (Event.Type == EMonaInput::Down || Event.Type == EMonaInput::FocusReceived
 			|| Event.Type == EMonaInput::Character || (Event.Type == EMonaInput::KeyDown && !Event.IsCancel())
 			|| (Event.Type == EMonaInput::Action && Event.IsSubmit()))
 			BeginText(GetText(), false);
-		return MTextEntry::OnInput(Event);
+		auto Reply = MTextEntry::OnInput(Event);
+		if (Reply.bHandled && (Event.IsSubmit() || Event.IsCancel()) && !IsEditingText() && OnEditFinished)
+			OnEditFinished();
+		return Reply;
 	}
 
 	auto MEditableText::AcceptText(const std::string& Text, EMonaTextCommit Reason) -> bool

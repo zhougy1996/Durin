@@ -85,12 +85,17 @@ namespace Durin::LevelEditor
 					return std::exchange(Last, Now) == Now;
 				});
 				Row.WholeRowContent([Weak](const FDetailWidgetContext& Context) {
-					auto Host = std::make_shared<MSizeBox>();
-					Host->RegisterAttribute("Materials", TAttribute<FMaterialInputs>::CreateLive([Weak] {
+					struct MSlotHost final : MSizeBox
+					{
+						TMonaAttribute<std::optional<FMaterialInputs>, EMonaInvalidateWidgetReason::None> Materials;
+						FSlotRows Rows;
+					};
+					auto Host = std::make_shared<MSlotHost>();
+					Host->Materials.Assign(*Host, TAttribute<std::optional<FMaterialInputs>>::CreateLambda([Weak] {
 						return MaterialInputs(Weak.Get());
-					}), [Weak, Context, Box = Host.get(), Rows = FSlotRows{}](const FMaterialInputs& Inputs) mutable {
+					}), [Weak, Context, Box = Host.get()](const auto& Inputs) {
 						if (auto* Live = Weak.Get(); Live && Context.IsCurrent())
-							Rows.Apply(*Box, *Live, Inputs, Context);
+							Box->Rows.Apply(*Box, *Live, *Inputs, Context);
 					});
 					return Host;
 				}).MultiObjectContent("StaticMesh.Materials", *Component, BuildCommonMaterials);
@@ -106,14 +111,18 @@ namespace Durin::LevelEditor
 				auto Handle = PropertyEditor::MakePropertyHandle(Components, "OverrideMaterials");
 				auto Array = Handle ? Handle->AsArray() : nullptr;
 				if (!Array) return {};
-				auto Host = std::make_shared<MSizeBox>();
-				Host->RegisterAttribute("Overrides", TAttribute<bool>::CreateLive([Objects = Context.Objects] {
+				struct MOverrideHost final : MSizeBox
+				{
+					TMonaAttribute<std::optional<bool>, EMonaInvalidateWidgetReason::None> HasOverrides;
+				};
+				auto Host = std::make_shared<MOverrideHost>();
+				Host->HasOverrides.Assign(*Host, TAttribute<std::optional<bool>>::CreateLambda([Objects = Context.Objects] {
 					return std::ranges::any_of(Objects, [](const auto& Weak) {
 						auto* Component = Cast<DStaticMeshComponent>(Weak.Get());
 						return Component && !Component->GetOverrideMaterials().empty();
 					});
-				}), [Box = Host.get(), Array, Handle, Context](bool Any) {
-					if (!Any)
+				}), [Box = Host.get(), Array, Handle, Context](std::optional<bool> Any) {
+					if (!*Any)
 					{
 						Box->SetContent(std::make_shared<MLabel>("No material overrides"));
 						return;

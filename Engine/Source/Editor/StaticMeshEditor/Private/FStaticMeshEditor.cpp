@@ -77,10 +77,10 @@ namespace Durin::StaticMeshEditor
 		ShowStats->SetName("MeshStats");
 		Tools->AddChild(ShowStats, {}, {.Vertical = EMonaAlign::Center});
 		Tools->AddChild(LODPicker = std::make_shared<MBorder>(), FMonaBoxSize::Fill());
-		auto Help = MMenuAnchor::CreateMenu("?", 3, [](size_t Index) {
-			constexpr const char* Tips[]{"Left-drag to orbit", "Middle-drag to pan", "Wheel to zoom"};
-			return FMonaMenuEntry{Tips[Index], {}, false};
-		}, [](size_t) {});
+		FMonaMenu Tips;
+		for (auto Text : {"Left-drag to orbit", "Middle-drag to pan", "Wheel to zoom"})
+			Tips.push_back({Text, {.CanExecute = [] { return false; }}});
+		auto Help = MMenuAnchor::CreateMenu("?", std::move(Tips));
 		Tools->AddChild(Help);
 		Canvas = std::make_shared<MBorder>();
 		Message = std::make_shared<MEllipsisLabel>("", &FMonaStyles::Status);

@@ -4,23 +4,65 @@
 
 namespace Durin
 {
-	// A bound value is read on mount and explicit invalidation. Only opt into live
-	// evaluation for sources which cannot notify the widget (e.g. external revisions).
+	// MeasureLeaf is for content changes that affect layout only through the leaf's desired size.
+	enum class EMonaInvalidateWidgetReason
+	{
+		Paint, Layout, Arrange, MeasureLeaf, ChildOrder, Visibility, Clipping, Scale, Volatility, Scroll, None
+	};
+
+	class MWidget;
+
+	// Public argument. A constant has no registration or update cost.
 	template<typename T>
 	class TAttribute
 	{
 	public:
 		using FGetter = std::function<T()>;
-		explicit TAttribute(T Value) : Source(std::move(Value)) {}
-		static auto CreateLambda(FGetter Read) -> TAttribute { return TAttribute(std::move(Read), false); }
-		static auto CreateLive(FGetter Read) -> TAttribute { return TAttribute(std::move(Read), true); }
+		TAttribute() = default;
+		template<typename U> requires std::convertible_to<U, T>
+		TAttribute(U&& Value) : Source(std::in_place_index<0>, std::forward<U>(Value)) {}
+		static auto CreateLambda(FGetter Read) -> TAttribute { return TAttribute(std::move(Read)); }
 		auto IsBound() const -> bool { return Source.index() == 1; }
-		auto IsLive() const -> bool { return Live; }
-		auto Get() const -> T { return IsBound() ? std::get<1>(Source)() : std::get<0>(Source); }
+		auto Get() const & -> T { return IsBound() ? std::get<1>(Source)() : std::get<0>(Source); }
+		auto Get() && -> T { return IsBound() ? std::get<1>(Source)() : std::move(std::get<0>(Source)); }
+
+		// Preserve constant arguments when adapting an input to widget storage.
+		template<typename F>
+		auto Transform(F Convert) const & { return TAttribute(*this).Transform(std::move(Convert)); }
+		template<typename F>
+		auto Transform(F Convert) &&
+		{
+			using U = std::decay_t<std::invoke_result_t<F, T>>;
+			if (!IsBound()) return TAttribute<U>(Convert(std::move(*this).Get()));
+			return TAttribute<U>::CreateLambda([Read = std::move(std::get<1>(Source)), Convert = std::move(Convert)] {
+				return Convert(Read());
+			});
+		}
 
 	private:
-		TAttribute(FGetter Read, bool InLive) : Source(std::move(Read)), Live(InLive) {}
+		explicit TAttribute(FGetter Read) : Source(std::in_place_index<1>, std::move(Read)) {}
 		std::variant<T, FGetter> Source;
-		bool Live = false;
+	};
+
+	// Stored on the widget. Only a bound member allocates a getter. Its address
+	// identifies the registration, so a literal assignment also removes the binding.
+	// A composite attribute can control visibility without invalidating layout for every change.
+	template<typename T, EMonaInvalidateWidgetReason Reason, bool AffectsVisibility = Reason == EMonaInvalidateWidgetReason::Visibility>
+	class TMonaAttribute
+	{
+	public:
+		explicit TMonaAttribute(T Initial = {}) : Value(std::move(Initial)) {}
+		DURIN_NONCOPYABLE(TMonaAttribute)
+		auto Get() const -> const T& { return Value; }
+
+		template<typename F>
+		auto Assign(MWidget& Owner, TAttribute<T> Source, F Changed) -> void;
+		auto Assign(MWidget& Owner, TAttribute<T> Source) -> void
+		{
+			Assign(Owner, std::move(Source), [](const T&) {});
+		}
+
+	private:
+		T Value;
 	};
 }

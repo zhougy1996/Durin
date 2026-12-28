@@ -171,10 +171,11 @@ TEST_F(FContentBrowserModelTests, MaintainsHistoryAndTruncatesForwardBranch)
 	FContentBrowserModelFixtureAccess::Wait(Model);
 	ASSERT_TRUE(Model.NavigateToPhysical((Root / "Content/B").generic_string()));
 	FContentBrowserModelFixtureAccess::Wait(Model);
-	ASSERT_EQ(Model.GetHistory().size(), 2);
+	EXPECT_TRUE(Model.CanNavigateHistory(-1));
 	ASSERT_TRUE(Model.NavigateHistory(-1));
 	FContentBrowserModelFixtureAccess::Wait(Model);
-	EXPECT_EQ(Model.GetHistoryIndex(), 0);
+	EXPECT_FALSE(Model.CanNavigateHistory(-1));
+	EXPECT_TRUE(Model.CanNavigateHistory(1));
 	EXPECT_EQ(
 		Model.GetCurrentPhysicalPath(),
 		std::filesystem::absolute(Root / "Content/A")
@@ -183,8 +184,7 @@ TEST_F(FContentBrowserModelTests, MaintainsHistoryAndTruncatesForwardBranch)
 
 	ASSERT_TRUE(Model.NavigateToPhysical((Root / "Content").generic_string()));
 	FContentBrowserModelFixtureAccess::Wait(Model);
-	EXPECT_EQ(Model.GetHistory().size(), 2);
-	EXPECT_EQ(Model.GetHistoryIndex(), 1);
+	EXPECT_FALSE(Model.CanNavigateHistory(1));
 	EXPECT_FALSE(Model.NavigateHistory(1));
 	FContentBrowserModelFixtureAccess::Wait(Model);
 }
@@ -292,7 +292,7 @@ TEST_F(FContentBrowserModelTests, RepeatedNavigationToCurrentDirectoryKeepsPubli
 	FContentBrowserModelFixtureAccess::Wait(Model);
 	ASSERT_EQ(Model.GetItems().size(), 1);
 	EXPECT_EQ(Model.GetItems().front().GetItemName(), "Stable.txt");
-	EXPECT_EQ(Model.GetHistory().size(), 1);
+	EXPECT_FALSE(Model.CanNavigateHistory(-1));
 }
 
 TEST_F(FContentBrowserModelTests, DirectoryNavigationPreservesTreeChildrenSnapshots)
@@ -1408,8 +1408,6 @@ TEST_F(FContentBrowserModelTests, CurrentDirectoryMoveMigratesHistoryWithoutAddi
 	FContentBrowserModel Model(Query);
 	ASSERT_TRUE(Model.NavigateToPhysical((Before / "Nested").generic_string()));
 	FContentBrowserModelFixtureAccess::Wait(Model);
-	const auto HistorySize = Model.GetHistory().size();
-	const auto HistoryIndex = Model.GetHistoryIndex();
 	std::filesystem::rename(Before, After);
 	Source->Rows = ItemDescriptions({{.Name = "Leaf", .VirtualPath = "/ContentBrowserTests/After/Nested/Leaf"}});
 	Source->QueueItemDataUpdate(ContentBrowser::FContentBrowserItemDataUpdate::MakeItemMovedUpdate(
@@ -1418,9 +1416,8 @@ TEST_F(FContentBrowserModelTests, CurrentDirectoryMoveMigratesHistoryWithoutAddi
 	Data->Tick(0.0f);
 	FContentBrowserModelFixtureAccess::Wait(Model);
 	EXPECT_EQ(Model.GetCurrentPhysicalPath(), (After / "Nested").generic_string());
-	EXPECT_EQ(Model.GetHistory().size(), HistorySize);
-	EXPECT_EQ(Model.GetHistoryIndex(), HistoryIndex);
-	EXPECT_EQ(Model.GetHistory()[HistoryIndex], (After / "Nested").generic_string());
+	EXPECT_FALSE(Model.CanNavigateHistory(-1));
+	EXPECT_FALSE(Model.CanNavigateHistory(1));
 	ASSERT_EQ(Model.GetItems().size(), 1u);
 	EXPECT_EQ(Model.GetItems().front().GetVirtualPath(), "/ContentBrowserTests/After/Nested/Leaf");
 }
@@ -1521,7 +1518,11 @@ TEST_F(FContentBrowserModelTests, DirectoryRenameMigratesNavigationAndDeletionFa
 		A.generic_string(), B.generic_string(), {}, {}, true}}}));
 	FContentBrowserModelFixtureAccess::Wait(Model);
 	EXPECT_EQ(Model.GetCurrentPhysicalPath(), (B / "Nested").generic_string());
-	EXPECT_EQ(Model.GetHistory().front(), B.generic_string());
+	ASSERT_TRUE(Model.NavigateHistory(-1));
+	FContentBrowserModelFixtureAccess::Wait(Model);
+	EXPECT_EQ(Model.GetCurrentPhysicalPath(), B.generic_string());
+	ASSERT_TRUE(Model.NavigateHistory(1));
+	FContentBrowserModelFixtureAccess::Wait(Model);
 	std::filesystem::remove(B / "Nested");
 	std::filesystem::remove(B);
 	EXPECT_TRUE(Model.ApplyContentChanges({.Changes = {{EContentChangeKind::Removed,

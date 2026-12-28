@@ -111,6 +111,9 @@ namespace Durin::MainFrame
 		{
 			Root = std::make_shared<MVerticalBox>();
 			Search = std::make_shared<MEditableText>("", MEditableText::FCommit{});
+			Search->SetOnTextChanged([Weak = weak_from_this()](std::string_view) {
+				if (auto Self = Weak.lock()) Self->Dirty = true;
+			});
 			auto SearchLabel = std::make_shared<MLabel>("Search settings", &FMonaStyles::Heading);
 			SearchLabel->SetToolTipText("Separate alternatives with commas. Prefix exclusions with a minus sign.");
 			Root->AddChild(SearchLabel, {}, {.Padding = {8, 4, 8, 0}});
@@ -128,8 +131,7 @@ namespace Durin::MainFrame
 			Footer->AddChild(MButton::Create("Close", std::move(Close)));
 			Root->AddChild(Footer, {}, {.Padding = {8, 4, 8, 8}});
 		}
-		Search->SetText("");
-		Filter.clear();
+		Search->ResetText("");
 		if (!Page.empty()) SelectedPage = std::move(Page);
 		Rebuild(true);
 		return Root;
@@ -137,11 +139,9 @@ namespace Durin::MainFrame
 
 	auto FEditorSettingsWindow::Refresh() -> void
 	{
-		const auto Text = Search->IsEditingText() ? Search->GetDraft() : std::string_view(Search->GetText());
 		const bool Changed = Revision != FEditorSettingsRegistry::Get().GetRevision();
-		if (Changed || Text != Filter || Dirty || Editable != (!CanEdit || CanEdit()))
+		if (Changed || Dirty || Editable != (!CanEdit || CanEdit()))
 		{
-			Filter = Text;
 			Rebuild(false);
 		}
 	}
@@ -155,7 +155,7 @@ namespace Durin::MainFrame
 		CanEdit = {};
 		auto Pages = Registry.GetPages();
 		Pages.insert(Pages.begin(), {Appearance(Host), Display(Host)});
-		std::erase_if(Pages, [&](const auto& Page) { return !Matches(Page, Filter); });
+		std::erase_if(Pages, [&](const auto& Page) { return !Matches(Page, Search->GetCurrentText()); });
 		auto Active = std::ranges::find(Pages, SelectedPage, &FEditorSettingsPage::Id);
 		if (Active == Pages.end() && !Pages.empty())
 		{

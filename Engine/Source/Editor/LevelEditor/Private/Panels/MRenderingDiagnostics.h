@@ -32,7 +32,6 @@ namespace Durin::LevelEditor
 		std::shared_ptr<MVerticalBox> GraphBody;
 		std::vector<std::shared_ptr<MLabel>> Labels, Values;
 		std::shared_ptr<MEditableText> Search;
-		std::string Filter, AppliedFilter;
 		std::shared_ptr<MPassDiagram> Diagram;
 		std::optional<size_t> Selected, Inspected;
 		std::optional<uint64> DisplayedRevision;

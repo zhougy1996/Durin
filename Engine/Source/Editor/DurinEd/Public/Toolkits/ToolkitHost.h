@@ -7,7 +7,7 @@
 namespace Durin
 {
 	class FAssetEditorToolkit;
-	struct FStatusBarState;
+	struct FStatusBarSource;
 
 	// Presentation attachment never becomes another persistent toolkit owner.
 	class IToolkitHost
@@ -22,7 +22,7 @@ namespace Durin
 		virtual auto FocusToolkit(FAssetEditorToolkit& Toolkit) -> void = 0;
 		virtual auto RequestClose() -> bool = 0;
 		virtual auto IsAvailable() const -> bool = 0;
-		virtual auto GetStatusBarState() const -> std::weak_ptr<const FStatusBarState> { return {}; }
+		virtual auto GetStatusBarSource() const -> std::weak_ptr<const FStatusBarSource> { return {}; }
 	};
 
 	// Semantic host for direct tests and non-window editing; dirty close can veto host closure.

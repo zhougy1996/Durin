@@ -137,8 +137,9 @@ whose lifetime covers the cached layout.
 A matching factory returns its widget directly. Bind display values through
 [Mona attributes](../../../Runtime/Application/MonaWidgets.md#bound-attributes).
 Use `Context.ObjectText` for object diagnostics and `Context.Button` for a discrete action.
-Register notification-driven controls with `WatchObjectChanges` or `WatchCommandChanges`.
-The control setter owns invalidation. Dynamic groups can replace their local
+Command controls bind their enabled or collapsed state to the action. Object
+diagnostics bind the property edit epoch and format values only when it changes.
+The widget member declares invalidation. Dynamic groups can replace their local
 content when the source structure changes. Check `bReadOnly` and `PrepareWrite`
 before editing. Recheck domain identities such as slot indices after handoff.
 

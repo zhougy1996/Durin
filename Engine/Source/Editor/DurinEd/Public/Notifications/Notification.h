@@ -72,6 +72,8 @@ namespace Durin
 		std::function<void()> Cancel;
 		bool bCancelRequested = false;
 		bool bHovered = false;
+		// Content updates preserve identity. Hover and lifetime changes do not affect presentation data.
+		uint64 Revision = 0;
 
 		auto CanCancel() const -> bool { return Type == ENotificationType::Progress && bool(Cancel); }
 		auto ActionLabel() const -> const char*
@@ -132,6 +134,7 @@ namespace Durin
 		std::mutex PendingMutex;
 		std::vector<std::function<void()>> PendingCommands;
 		std::vector<FNotification> Notifications;
+		mutable std::optional<size_t> ActiveProgressCount;
 		std::optional<FNotification> StatusNotification;
 		// Active tasks outlive replaceable feedback, even when excluded from history.
 		std::vector<FNotification> StatusTasks;

@@ -6,7 +6,6 @@
 namespace Durin
 {
 	class MWindow;
-	class FStatusBar;
 	class MDocumentTabWell;
 	class MSplitter;
 
@@ -46,13 +45,13 @@ namespace Durin
 		virtual auto SetError(std::string Message) -> void;
 
 	private:
+		auto OnEditingObjectsChanged(std::span<DObject* const> Objects) -> void final;
 		auto CreateInspector() -> void;
 		auto CloseWindowSurface() -> void;
 		std::shared_ptr<IMonaDetailsView> DetailsView;
 		std::shared_ptr<MWindow> Window;
 		std::shared_ptr<MVerticalBox> Root;
 		std::shared_ptr<MSplitter> Splitter;
-		std::shared_ptr<FStatusBar> StatusBar;
 		std::shared_ptr<MDocumentTabWell> Tabs;
 		bool bOpenFailed = false;
 	};

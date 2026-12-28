@@ -145,7 +145,7 @@ namespace Durin
 		PaintControl(Out, Bounds, Clip, Frame, *this, IsPressed() && IsHovered());
 	}
 
-	auto MButton::Create(std::string Caption, std::function<void()> OnClick, std::optional<FMonaButtonStyle> Style)
+	auto MButton::Create(TAttribute<std::string> Caption, std::function<void()> OnClick, std::optional<FMonaButtonStyle> Style)
 		-> std::shared_ptr<MButton>
 	{
 		auto Button = std::make_shared<MButton>(std::move(OnClick));
@@ -167,7 +167,7 @@ namespace Durin
 		SetContent(Label, {.Padding = Pad, .Horizontal = Style.CaptionAlignment, .Vertical = Style.CaptionAlignment});
 	}
 
-	auto MButton::SetText(std::string Caption) -> void
+	auto MButton::SetText(TAttribute<std::string> Caption) -> void
 	{
 		if (auto Label = CaptionLabel.lock()) Label->SetText(std::move(Caption));
 	}
@@ -244,11 +244,11 @@ namespace Durin
 		std::optional<bool> Alternate = false;
 	};
 
-	auto MCheckBox::Create(std::string Caption, std::optional<bool> Initial, FChange Change, std::optional<FMonaCheckBoxStyle> Style)
+	auto MCheckBox::Create(TAttribute<std::string> Caption, TAttribute<std::optional<bool>> Initial, FChange Change, std::optional<FMonaCheckBoxStyle> Style)
 		-> std::shared_ptr<MCheckBox>
 	{
 		auto Label = std::make_shared<MLabel>(std::move(Caption));
-		auto Check = Create(Label, Initial, std::move(Change), std::move(Style));
+		auto Check = Create(Label, std::move(Initial), std::move(Change), std::move(Style));
 		if (Check)
 		{
 			Check->CaptionLabel = Label;
@@ -257,14 +257,14 @@ namespace Durin
 		return Check;
 	}
 
-	auto MCheckBox::Create(std::shared_ptr<MWidget> Content, std::optional<bool> Initial, FChange Change, std::optional<FMonaCheckBoxStyle> Style)
+	auto MCheckBox::Create(std::shared_ptr<MWidget> Content, TAttribute<std::optional<bool>> Initial, FChange Change, std::optional<FMonaCheckBoxStyle> Style)
 		-> std::shared_ptr<MCheckBox>
 	{
 		if (!Content) return {};
-		auto Check = std::shared_ptr<MCheckBox>(new MCheckBox(Initial, std::move(Change)));
+		auto Check = std::shared_ptr<MCheckBox>(new MCheckBox(std::move(Change)));
 		Check->Row = std::make_shared<MHorizontalBox>();
 		Check->Indicator = std::make_shared<MStateImage>();
-		Check->Indicator->SetAlternate(Initial);
+		Check->SetChecked(std::move(Initial));
 		Check->Row->AddChild(Check->Indicator);
 		if (!Check->Row->AddChild(Content, FMonaBoxSize::Fill(), {.Vertical = EMonaAlign::Center})) return {};
 		Check->InitializeStyle(std::move(Style));
@@ -282,23 +282,23 @@ namespace Durin
 		SetContent(Row, {.Padding = Pad});
 	}
 
-	auto MCheckBox::SetChecked(std::optional<bool> Value) -> void
+	auto MCheckBox::SetChecked(TAttribute<std::optional<bool>> Value) -> void
 	{
-		if (!CanChange() || Checked == Value) return;
-		Checked = Value;
-		Indicator->SetAlternate(Value);
+		Checked.Assign(*this, std::move(Value), [this](std::optional<bool> Current) {
+			Indicator->SetAlternate(Current);
+		});
 	}
 
-	auto MFilterButton::Create(FMonaBrush Icon, std::vector<std::string> Labels, FFilter Select,
-		std::string ResetLabel) -> std::shared_ptr<MFilterButton>
+	auto MFilterButton::Create(const FArguments& Args) -> std::shared_ptr<MFilterButton>
 	{
-		if (Labels.empty()) return {};
+		if (Args._Labels.empty()) return {};
 		auto Button = std::make_shared<MFilterButton>();
-		Button->Artwork = std::move(Icon);
-		Button->FilterCount = Labels.size();
-		for (auto& Label : Labels) Button->Options.push_back({std::move(Label)});
-		if (!ResetLabel.empty()) Button->Options.push_back({std::move(ResetLabel)});
-		Button->Select = [Count = Button->FilterCount, Choose = std::move(Select)](size_t Index) {
+		Button->Artwork = Args._Icon;
+		Button->FilterCount = Args._Labels.size();
+		for (const auto& Label : Args._Labels) Button->Options.push_back({Label});
+		if (!Args._ResetLabel.empty())
+			Button->Options.push_back({Args._ResetLabel, {.CanExecute = [CanReset = Args._CanReset] { return CanReset.Get(); }}});
+		Button->Select = [Count = Button->FilterCount, Choose = Args._OnSelect](size_t Index) {
 			if (Choose) Choose(Index == Count ? std::nullopt : std::optional(Index));
 		};
 		Button->Row = std::make_shared<MHorizontalBox>();
@@ -308,31 +308,29 @@ namespace Durin
 		Button->Row->AddChild(Button->Image, {}, {.Vertical = EMonaAlign::Center});
 		Button->Row->AddChild(Button->ValueLabel, FMonaBoxSize::Fill(), {.Padding = {.Left = 4}, .Vertical = EMonaAlign::Center});
 		Button->Row->AddChild(Button->Arrow);
-		Button->Refresh(0, false, false);
+		auto* Self = Button.get();
+		auto UpdateLabel = [Self] {
+			Self->ValueLabel->SetCollapsed(Self->Compact.Get() || !Self->Selected.Get().value_or(0));
+		};
+		auto Selection = Args._Selection.Transform([Count = Button->FilterCount](size_t Index) {
+			return std::optional<size_t>{Index < Count ? Index : 0};
+		});
+		Button->Selected.Assign(*Button, std::move(Selection), [Self, UpdateLabel](std::optional<size_t> Index) {
+			Self->DismissPopup();
+			const auto& Label = Self->Options[*Index].Label.Get();
+			Self->ValueLabel->SetText(Label);
+			Self->SetToolTipText(Label);
+			UpdateLabel();
+			Self->OnStyleChanged();
+		});
+		Button->Compact.Assign(*Button, Args._Compact, [UpdateLabel](bool) { UpdateLabel(); });
 		return Button;
-	}
-
-	auto MFilterButton::Refresh(size_t Index, bool Compact, bool CanReset) -> void
-	{
-		if (Index >= FilterCount) return;
-		if (Options.size() > FilterCount && Options.back().bEnabled != CanReset)
-		{
-			Options.back().bEnabled = CanReset;
-			DismissPopup();
-		}
-		ValueLabel->SetCollapsed(Compact || Index == 0);
-		if (Selected == Index) return;
-		DismissPopup();
-		Selected = Index;
-		ValueLabel->SetText(Options[Index].Label);
-		SetToolTipText(Options[Index].Label);
-		OnStyleChanged();
 	}
 
 	auto MFilterButton::ApplyStyle(const FMonaComboStyle& Value) -> void
 	{
 		auto Style = Value;
-		if (Selected.value_or(0)) Style.Button = FMonaStyleSet::Resolve(GetStyleSet()).CheckedTool;
+		if (Selected.Get().value_or(0)) Style.Button = FMonaStyleSet::Resolve(GetStyleSet()).CheckedTool;
 		MMenuAnchor::ApplyStyle(Style);
 		auto Brush = Artwork;
 		Brush.Tint = Style.Button.Label.Text.Foreground;
@@ -376,7 +374,7 @@ namespace Durin
 		{
 			Measure = {Text, Scale};
 			for (const auto& Option : Options)
-				if (auto Layout = Mona::FMonaFontServices::Shape(Option.Label, Text, Scale))
+				if (auto Layout = Mona::FMonaFontServices::Shape(Option.Label.Get(), Text, Scale))
 					Measure.Width = std::max(Measure.Width, Layout->Size.x);
 		}
 		// The row already measured its arrow, caption and style insets.
@@ -387,22 +385,66 @@ namespace Durin
 	auto MComboBox::SetSelection(std::optional<size_t> Index, std::string_view InUnknown) -> void
 	{
 		if (!CanChange() || (Index && *Index >= Options.size())) return;
-		if (Index == Selected && InUnknown == Unknown) return;
-		Selected = Index;
+		if (Index == Selected.Get() && InUnknown == Unknown) return;
+		Selected.Assign(*this, Index);
 		Unknown = InUnknown;
 		DismissPopup();
-		ValueLabel->SetText(Selected ? Options[*Selected].Label : Unknown);
+		ValueLabel->SetText(Index ? Options[*Index].Label.Get() : Unknown);
 	}
 
-	auto MMenuAnchor::CreateMenu(std::string Text, size_t Count, FQuery Get, FSelect Invoke, FCapture Capture)
+	auto FMonaMenuEntry::FromCommand(std::weak_ptr<const FMonaUICommandList> List, FMonaUICommand Command,
+		std::function<bool()> Prepare) -> FMonaMenuEntry
+	{
+		if (!Command) return {"Unavailable", {.CanExecute = [] { return false; }}};
+		FMonaMenuEntry Entry;
+		Entry.Command = std::move(Command);
+		Entry.CommandList = std::move(List);
+		Entry.Prepare = std::move(Prepare);
+		return Entry;
+	}
+
+	auto FMonaMenuEntry::GetState() const -> FMonaUIActionState
+	{
+		if (Command)
+		{
+			if (auto List = CommandList.lock()) return List->QueryActionState(Command);
+			return {};
+		}
+		return Action.QueryState([] { return true; });
+	}
+
+	auto FMonaMenuEntry::Execute(const FMonaUICommandList::FGuard& Current) const -> void
+	{
+		if (Current && !Current()) return;
+		if (Command)
+		{
+			if (auto Actions = CommandList.lock(); Actions && (!Prepare || Prepare()))
+				Actions->Dispatch(Command, Current);
+		}
+		else if (Action.Execute) Action.Execute();
+	}
+
+	auto FMonaMenuEntry::GetLabel(bool Checked) const -> std::string
+	{
+		return Command && !Label.IsBound() ? Command->GetLabel(Checked) : Label.Get();
+	}
+
+	auto MMenuAnchor::CreateMenu(std::string Text, FOnGetMenuContent Generate, FCapture Capture)
+		-> std::shared_ptr<MMenuAnchor>
+	{
+		auto Anchor = CreateMenu(std::move(Text), FMonaMenu{}, std::move(Capture));
+		Anchor->OnGetMenuContent = std::move(Generate);
+		return Anchor;
+	}
+
+	auto MMenuAnchor::CreateMenu(std::string Text, FMonaMenu Entries, FCapture Capture)
 		-> std::shared_ptr<MMenuAnchor>
 	{
 		auto Anchor = std::shared_ptr<MMenuAnchor>(new MMenuAnchor);
-		Anchor->Options.resize(Count);
+		Anchor->Options = std::move(Entries);
+		Anchor->bCommandMenu = true;
 		Anchor->Caption = std::make_shared<MLabel>(std::move(Text));
-		Anchor->Query = std::move(Get);
 		Anchor->Capture = std::move(Capture);
-		Anchor->Select = std::move(Invoke);
 		Anchor->SetStyleRole(&FMonaStyles::Menu);
 		return Anchor;
 	}
@@ -412,16 +454,14 @@ namespace Durin
 	public:
 		std::weak_ptr<MMenuAnchor> Host;
 		std::weak_ptr<MOption> ParentOption;
-		std::vector<FMonaMenuEntry> Options;
-		FQuery Query;
+		TMonaAttribute<bool, EMonaInvalidateWidgetReason::None> TargetCurrent{true};
 		FSelect Select;
 		std::optional<size_t> Selected;
 		size_t Highlight = 0;
 		FMonaComboStyle Style;
 
-		auto Initialize(const std::shared_ptr<MMenuAnchor>& Anchor) -> void;
+		auto Initialize(const std::shared_ptr<MMenuAnchor>& Anchor, const FMonaMenu& Entries, bool Commands = true) -> void;
 		auto ApplyStyle(const FMonaComboStyle& Value) -> void;
-		auto Refresh() -> void;
 		auto Advance(int Direction) -> void;
 		auto Choose(size_t Index, bool Hover = false) -> void;
 		auto Option(size_t Index) const -> std::shared_ptr<MOption>;
@@ -446,48 +486,70 @@ namespace Durin
 		using MWidget::ShowPopup;
 		auto Child() const -> std::shared_ptr<MMenu> { return std::static_pointer_cast<MMenu>(GetOpenPopup()); }
 
-		auto IsCurrent() const -> bool
+		FMonaMenuEntry Entry;
+		std::shared_ptr<const FMonaMenu> Branch;
+		auto Available() const -> bool { return State.Get().bEnabled && State.Get().bVisible; }
+
+		auto IsCurrent() -> bool
 		{
 			auto List = Owner.lock();
-			if (!List || !List->Options[Index].bEnabled) return false;
+			if (!List || !Available()) return false;
 			if (auto Parent = List->ParentOption.lock(); Parent && !Parent->IsCurrent()) return false;
-			if (!List->Query) return true;
-			const auto Live = List->Query(Index);
-			return Live.bEnabled && Live.SubMenu == List->Options[Index].SubMenu;
+			const auto Live = Entry.GetState();
+			if (Live.bEnabled && Live.bVisible) return true;
+			DismissPopup();
+			return false;
 		}
 
-		auto Initialize(const std::shared_ptr<MMenu>& Anchor, size_t InIndex) -> void
+		auto Initialize(const std::shared_ptr<MMenu>& Anchor, size_t InIndex, const FMonaMenuEntry& InEntry, bool Commands) -> void
 		{
 			Owner = Anchor;
 			Index = InIndex;
+			Entry = InEntry;
+			Branch = Entry.SubMenu.Get();
 			Label = std::make_shared<MEllipsisLabel>("", Anchor->Style.Option.Label);
 			AddChild(Label, {.Rule = EMonaSizeRule::StretchContent});
-			if (Anchor->Query)
+			if (Commands)
 			{
 				Hint = std::make_shared<MEllipsisLabel>("", &FMonaStyles::Shortcut);
 				BranchIcon = std::make_shared<MStateImage>();
 				AddChild(BranchIcon, {}, {.Padding = {.Left = 12, .Right = 6}, .Vertical = EMonaAlign::Center});
 				AddChild(Hint, {.Rule = EMonaSizeRule::StretchContent, .Grow = 0}, {.Padding = {.Left = 20, .Right = 6}, .Vertical = EMonaAlign::Center});
+				BranchIcon->SetCollapsed(!Branch);
+				Hint->SetCollapsed(true);
+				auto SetHint = [this](const std::string& Text) {
+					Hint->SetText(Text);
+					Hint->SetCollapsed(Text.empty());
+				};
+				if (Entry.Command)
+					Chord.Assign(*this, TAttribute<FMonaInputChord>::CreateLambda([this] { return Entry.Command->ActiveChord; }),
+						[SetHint](FMonaInputChord Value) { SetHint(Value.ToString()); });
+				else if (!Branch) Shortcut.Assign(*this, Entry.Shortcut, SetHint);
 			}
-			Refresh(Anchor->Options[Index]);
+			const bool Empty = (Branch && Branch->empty()) || (!Branch && Entry.SubMenu.IsBound());
+			const auto Initial = Empty ? FMonaUIActionState{} : Entry.GetState();
+			if (Entry.Command && !Entry.Label.IsBound()) Label->SetText(Entry.GetLabel(Initial.bChecked));
+			else Label->SetText(Entry.Label);
+			auto Apply = [this](const FMonaUIActionState& Next) {
+				SetEnabled(Next.bEnabled);
+				SetCollapsed(!Next.bVisible);
+				if (Entry.Command && !Entry.Label.IsBound()) Label->SetText(Entry.GetLabel(Next.bChecked));
+				Invalidate(EMonaInvalidateWidgetReason::Paint);
+				if (!Available()) CancelPendingSubMenu();
+				if (auto List = Owner.lock(); IsMounted() && List && !List->Option(List->Highlight)->Available())
+					List->Advance(1);
+			};
+			State.Assign(*this, Initial, Apply);
+			if (!Empty && Entry.HasDynamicState())
+				State.Assign(*this, TAttribute<FMonaUIActionState>::CreateLambda([this] { return Entry.GetState(); }), Apply);
 			OnStyleChanged();
-		}
-		auto Refresh(const FMonaMenuEntry& Entry) -> void
-		{
-			CancelPendingSubMenu();
-			Label->SetText(Entry.Label);
-			if (Hint)
-			{
-				BranchIcon->SetCollapsed(!Entry.SubMenu);
-				Hint->SetText(Entry.Shortcut);
-				Hint->SetCollapsed(Entry.SubMenu || Entry.Shortcut.empty());
-			}
-			SetEnabled(Entry.bEnabled);
-			Invalidate(EMonaInvalidateWidgetReason::Paint);
 		}
 		std::shared_ptr<MLabel> Label;
 
 	private:
+		TMonaAttribute<FMonaUIActionState, EMonaInvalidateWidgetReason::None, true> State{FMonaUIActionState{true}};
+		TMonaAttribute<FMonaInputChord, EMonaInvalidateWidgetReason::None> Chord;
+		TMonaAttribute<std::string, EMonaInvalidateWidgetReason::None> Shortcut;
 		std::shared_ptr<MLabel> Hint;
 		std::shared_ptr<MStateImage> BranchIcon;
 		FMonaBrush Mark;
@@ -522,7 +584,7 @@ namespace Durin
 					? Option.Highlight : Option.Frame.Resolve(*this, Active);
 				Brush.Paint(Out, Bounds, Clip);
 				if (Combo->Selected == Index) Option.Selected.PaintLeft(Out, Bounds, Clip);
-				if (Combo->Options[Index].bChecked)
+				if (State.Get().bChecked)
 				{
 					const FVector2f Min{Bounds.Min.x + 4, (Bounds.Min.y + Bounds.Max.y - Mark.Size.y) * .5f};
 					Mark.Paint(Out, {Min, Min + Mark.Size}, Clip, GetSurfaceScale());
@@ -537,7 +599,7 @@ namespace Durin
 			const bool Inside = Event.Geometry.Clip.Contains(Event.Position);
 			if (Inside && Event.Type == EMonaInput::Move && !Pressed)
 			{
-				if (Combo->Options[Index].SubMenu || Combo->Option(Combo->Highlight)->Child())
+				if (Branch || Combo->Option(Combo->Highlight)->Child())
 					RequestSubMenuToggle();
 				else Combo->Choose(Index, true);
 			}
@@ -605,62 +667,40 @@ namespace Durin
 	auto MMenuAnchor::MMenu::ApplyStyle(const FMonaComboStyle& Value) -> void
 	{
 		Style = Value;
-		for (size_t I = 0; I < Options.size(); ++I) Option(I)->Label->SetStyle(Style.Option.Label);
+		for (size_t I = 0; I < GetChildren().size(); ++I) Option(I)->Label->SetStyle(Style.Option.Label);
 		if (auto Child = Option(Highlight)->Child()) Child->ApplyStyle(Value);
 		Invalidate(EMonaInvalidateWidgetReason::Paint);
 	}
 
-	auto MMenuAnchor::MMenu::Initialize(const std::shared_ptr<MMenuAnchor>& Anchor) -> void
+	auto MMenuAnchor::MMenu::Initialize(const std::shared_ptr<MMenuAnchor>& Anchor, const FMonaMenu& Entries, bool Commands) -> void
 	{
 		Host = Anchor;
+		if (ParentOption.expired() && Anchor->Current)
+			TargetCurrent.Assign(*this, TAttribute<bool>::CreateLambda(Anchor->Current), [this](bool Valid) {
+				if (auto Menu = Host.lock(); !Valid && Menu) Menu->DismissPopup();
+			});
 		Style = Anchor->Style;
 		auto Self = std::static_pointer_cast<MMenu>(shared_from_this());
-		for (size_t I = 0; I < Options.size(); ++I)
+		for (size_t I = 0; I < Entries.size(); ++I)
 		{
-			if (Query) Options[I] = Query(I);
 			auto Item = std::make_shared<MOption>();
-			Item->Initialize(Self, I);
+			Item->Initialize(Self, I, Entries[I], Commands);
 			AddChild(Item);
 		}
 		Highlight = Selected.value_or(0);
-		if (!Options[Highlight].bEnabled) Advance(1);
+		if (!Option(Highlight)->Available()) Advance(1);
 		else RevealRow(Highlight);
-	}
-
-	auto MMenuAnchor::MMenu::Refresh() -> void
-	{
-		if (!Query) return;
-		bool Changed = false;
-		for (size_t I = 0; I < Options.size(); ++I)
-		{
-			auto Entry = Query(I);
-			if (Options[I] == Entry) continue;
-			Changed = true;
-			if (!Entry.bEnabled || Entry.SubMenu != Options[I].SubMenu) Option(I)->DismissPopup();
-			Options[I] = std::move(Entry);
-			Option(I)->Refresh(Options[I]);
-		}
-		if (Changed && !Options[Highlight].bEnabled) Advance(1);
-		if (auto Child = Option(Highlight)->Child()) Child->Refresh();
-	}
-
-	auto MMenuAnchor::RefreshMenu() -> void
-	{
-		auto List = GetMenu();
-		if (!List) return;
-		if (Current && !Current()) return DismissPopup();
-		List->Refresh();
 	}
 
 	auto MMenuAnchor::MMenu::Advance(int Direction) -> void
 	{
 		Option(Highlight)->DismissPopup();
-		for (size_t I = 0; I < Options.size(); ++I)
+		for (size_t I = 0; I < GetChildren().size(); ++I)
 		{
-			Highlight = (Highlight + (Direction > 0 ? 1 : Options.size() - 1)) % Options.size();
-			if (Options[Highlight].bEnabled) break;
+			Highlight = (Highlight + (Direction > 0 ? 1 : GetChildren().size() - 1)) % GetChildren().size();
+			if (Option(Highlight)->Available()) break;
 		}
-		RevealRow(Highlight);
+		if (Option(Highlight)->Available()) RevealRow(Highlight);
 		Invalidate(EMonaInvalidateWidgetReason::Paint);
 	}
 
@@ -669,33 +709,29 @@ namespace Durin
 		auto Anchor = Host.lock();
 		if (!Anchor) return;
 		if (Anchor->Current && !Anchor->Current()) return Anchor->DismissPopup();
-		const auto& Entry = Options[Index];
-		if (!Entry.bEnabled) return;
-		if (Hover && Highlight == Index && (!Entry.SubMenu || Option(Index)->Child())) return;
-		// A parent may have become unavailable since the last frame's live refresh.
-		if (!Option(Index)->IsCurrent()) return Anchor->RefreshMenu();
+		auto Row = Option(Index);
+		if (Hover && Highlight == Index && (!Row->Branch || Row->Child())) return;
+		if (!Row->IsCurrent()) return;
 		if (Highlight != Index)
 		{
 			Option(Highlight)->DismissPopup();
 			Highlight = Index;
 			Invalidate(EMonaInvalidateWidgetReason::Paint);
 		}
-		if (auto Model = Entry.SubMenu)
+		if (auto Model = Row->Branch)
 		{
-			auto Row = Option(Index);
-			if (Row->Child() || !Model->Count || !Model->Query) return;
+			if (Row->Child() || Model->empty()) return;
 			auto Child = std::make_shared<MMenu>();
 			Child->ParentOption = Row;
-			Child->Options.resize(Model->Count);
-			Child->Query = Model->Query;
-			Child->Select = Model->Select;
-			Child->Initialize(Anchor);
+			Child->Initialize(Anchor, *Model);
 			Row->ShowPopup(Child);
 		}
 		else if (!Hover)
 		{
+			auto Current = Anchor->Current;
 			Anchor->DismissPopup();
-			if (Index != Selected && Select) Select(Index);
+			if (!Select) Row->Entry.Execute(Current);
+			else if (Index != Selected) Select(Index);
 		}
 	}
 
@@ -727,11 +763,16 @@ namespace Durin
 		if (Capture) Current = Capture();
 		if (Current && !Current()) return;
 		auto List = std::make_shared<MMenu>();
-		List->Options = Options;
-		List->Selected = Selected;
-		List->Query = Query;
+		List->Selected = Selected.Get();
 		List->Select = Select;
-		List->Initialize(std::static_pointer_cast<MMenuAnchor>(shared_from_this()));
+		auto Self = std::static_pointer_cast<MMenuAnchor>(shared_from_this());
+		if (OnGetMenuContent)
+		{
+			auto Entries = OnGetMenuContent();
+			if (Entries.empty() || (Current && !Current())) return;
+			List->Initialize(Self, Entries);
+		}
+		else List->Initialize(Self, Options, bCommandMenu);
 		if (ShowPopup(List) && Arrow) Arrow->SetAlternate(true);
 	}
 
@@ -758,7 +799,7 @@ namespace Durin
 
 	auto MMenuAnchor::OnInput(const FMonaInput& Event) -> FMonaReply
 	{
-		if (Options.empty()) return {};
+		if (!HasMenuContent()) return {};
 		auto List = GetMenu();
 		const auto Direction = Event.GetNavigation();
 		if (!List && Event.Type == EMonaInput::Move && IsHovered() && !IsPressed())
@@ -787,7 +828,7 @@ namespace Durin
 		if (List && Direction == EMonaNavigation::Right)
 		{
 			auto Active = List->Deepest();
-			if (Active->Options[Active->Highlight].SubMenu) Active->Choose(Active->Highlight);
+			if (Active->Option(Active->Highlight)->Branch) Active->Choose(Active->Highlight);
 			else if (auto Bar = MenuOwner.lock()) Bar->SwitchAdjacent(*this, 1);
 			return {.bHandled = true};
 		}

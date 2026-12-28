@@ -1746,6 +1746,27 @@ namespace
 		EXPECT_TRUE(Legacy->GetToolkit()->IsEditorOpen());
 	}
 
+	TEST_F(FAssetEditorLifecycleTests, RetainedWindowFollowsActivationAndCloseWithoutToolkitTick)
+	{
+		auto Toolkit = std::make_shared<FRetainedTestToolkit>();
+		FLifecycleTestEditor::Factory = [Toolkit] { return Toolkit; };
+		auto* First = Asset("FirstDocument");
+		auto* Second = Asset("SecondDocument");
+		ASSERT_TRUE(Open({First, Second}));
+		FMonaWidgetRoot Surface;
+		ASSERT_TRUE(Surface.SetSurface({420, 300}, 1));
+		ASSERT_TRUE(Toolkit->Attach(Surface));
+		ASSERT_TRUE(Toolkit->ActivateAsset(*First));
+		Surface.Update();
+		EXPECT_EQ(Toolkit->Panel->GetTitle(), First->GetName());
+		ASSERT_TRUE(Toolkit->ActivateAsset(*Second));
+		Surface.Update();
+		EXPECT_EQ(Toolkit->Panel->GetTitle(), Second->GetName());
+		ASSERT_TRUE(Toolkit->RequestCloseAsset(*Second));
+		Surface.Update();
+		EXPECT_EQ(Toolkit->Panel->GetTitle(), First->GetName());
+	}
+
 	TEST_F(FAssetEditorLifecycleTests, RetainedMountRollsBackWhenCloseStartsDuringAttachment)
 	{
 		auto Toolkit = std::make_shared<FRetainedTestToolkit>();
