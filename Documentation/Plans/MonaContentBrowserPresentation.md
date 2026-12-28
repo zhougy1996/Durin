@@ -4,12 +4,20 @@ Summary: Improve asset identification and space use in the retained drawer and d
 
 Last reviewed: 2026-12-28
 
-Status: Active
-Completed:
+Status: Completed
+Completed: 2026-12-28
 
 ## Current Status
 
-Stage 0 recorded at `9179a0e74` (code `0d7cac84a`), macOS arm64 Debug. Stages 1–4 implemented and checked on macOS. Stage 5 has macOS evidence below. Windows acceptance is still open. DirectWrite replay remains open. Use the local BrowserStageReview bundle under ignored `Build/MonaContentBrowserPresentation/Debug/Tests` for desktop identification. It uses the DevTool executable and linked checkout libraries with isolated settings. A separate DurinReview window belongs to another checkout. Exclude that window from measured geometry.
+Browser presentation accepted on 2026-12-28. The agreed final gate covers retained browser behavior and platform text fitting. The remaining real-window checks moved to [Mona Editor UX Polish Stage 4](MonaEditorUXPolish.md#stage-4-unify-editor-appearance-and-window-behavior) to keep native input and window lifecycle verification with MainFrame and avoid additional editor launches. These checks are still open there. Windows startup reached the Level workspace and exited normally. No Windows drawer or dock capture is claimed.
+
+Stage 5 on Windows x64 MSVC Debug (base `085966766`, preset `Win64-Debug-DurinEditor`, plus the tests in this change)
+
+- Ran `.\DevTool.bat test MonaViewportTests ContentBrowserWorkflowTests EditorShellTests`. EditorShellTests passed. The existing middle-fit assertion failed at all four scales with a fixed 48-unit allocation. It now allocates the measured width of the reference run and still compares pixels. Reran `.\DevTool.bat test MonaViewportTests` successfully. [MiddleEllipsisFitsWholeClustersAndDistinguishesAssetTails](../../Engine/Tests/Native/EngineTests/Private/Viewport/MonaEllipsisTests.cpp) compares DirectWrite masks against independently enumerated whole-cluster cuts for mixed CJK and combining marks at widths 1–130, surface scales 1/1.25/1.5/2 and font sizes 14/17.5. All four Metal names produced distinct masks at 88 units.
+- Reran `.\DevTool.bat test ContentBrowserWorkflowTests` after adding the appearance matrix and converting logical hit probes to pixels. All 80 grid combinations passed across the five sizes, four surface scales, Dark/Light and 100%/125% UI. The test checks a visible row, restored preview size and selection through live changes and remounts. Two retained roots handled Ctrl+wheel once when unlocked and preserved size when locked. The suite also exercises activation, list transfers, drag, search, import and permission withdrawal in fixtures. No project assets were edited.
+- CTest receipts under `Build/.agent-state/logs/` are `20261228-112255-565993-5636-ctest.log` (EditorShellTests only for acceptance), `20261228-112552-024755-29760-ctest.log` (MonaViewportTests) and `20261228-113010-932259-9008-ctest.log` (ContentBrowserWorkflowTests). Later test-only changes did not affect EditorShellTests. The macOS measurements below describe their recorded revisions. No new timing claim or macOS run is made.
+
+Historical macOS arm64 Debug evidence follows. Stage 0 was recorded at `9179a0e74` (code `0d7cac84a`).
 
 - Desktop captures in the review session show a 3840 × 1920 backing image for a 1920 × 960 Level workspace, Dark at 100%, Name ascending, saved tree ratio 0.24, unlocked 88-unit previews. The browser body below its chrome was about 1920 × 328 docked and 1920 × 386 in the drawer. Window > Content Browser and Tools > Content Drawer focused search. Game showed six folders, Models showed GrayboxPawn, StaticMesh and 1949 bytes, and four distinct maps in Materials / Metal showed the same `Metal053C...` prefix. Moving focus from M_MetalRust to search left both the inactive selection and Metal directory visible.
 - MainFrame follow-up: bottom-button activation and drawer persistence during automated focus transfers were intermittent. One input sequence also lost the dock before Escape could be verified. MainFrame owns native activation follow-up. The shared retained harness checks editable focus, unchanged Escape bubbling, remount, selection and locked preference. Native locked-wheel replay in both hosts remains a verification item. Do not change global shortcuts or Level docking here.
@@ -53,7 +61,7 @@ Stage 5 on macOS arm64 Debug (base `a6f62003f`, Engine source diff SHA-256 prefi
 - At `a6f62003f`, matched desktop views showed six Game folders, Models with GrayboxPawn at 1.90 KiB and four distinguishable Metal tails. History returned to Metal. Escape from the NormalDX context menu followed by Right moved to Roughness. Clearing a no-match search restored the results. NormalDX and its directory survived dock close, drawer reopen and docking with search focus. `native.csv` captured 23,184 rows with `DURIN_MONA_REVIEW_PASSES=1`, with zero live surface buffers at shutdown. Light revealed pale fixed tints in the tree, breadcrumb and search glyphs. The final change binds these and list icons to the Label foreground. Earlier navigation evidence applies to unchanged input and selection code.
 - Removed temporary test includes and ran `./DevTool test ContentBrowserWorkflowTests EditorShellTests MonaCoreBoundaryTests MonaViewportTests ViewportTests MaterialThumbnailTests StaticMeshThumbnailTests` and `./DevTool build DurinEditor` (`verified.xml`, `verified.log`, `rebuild.log`). Seven targets passed, none skipped. Workflow fixtures cover activation count, group drag, keyboard search, remount, import routing and permission withdrawal in disposable mounts. No project assets were written.
 - Matched desktop captures in the review session (`desktop.log`, 1920 × 960 Sandbox, automatic tree, 88-unit grid) cover Light and Dark at 100% and 125% in both drawer and dock. Search, tree folders and breadcrumb arrows stayed visible. NormalDX survived live theme and scale changes and grid/list transfers. The 125% grid elided more of the prefixes but retained distinct map endings. The 100% list showed all four full names. Keyboard selection of Redirectors showed No matching items. Clear restored five items with search focus. Returned to Dark 100% docked at Metal.
-- Open: Windows desktop and DirectWrite matrix and native modified-wheel input in both hosts. One automated macOS click on Redirectors dismissed the popup with All still displayed. Keyboard Down and Return worked. Both pointer retries passed, including the same coordinates and default press duration. Track recurrence in MainFrame without assigning a cause. Native import and destructive operations were not exercised on project content. Keep Stage 5 active.
+- Open at the macOS review: Windows desktop and DirectWrite matrix and native modified-wheel input in both hosts. One automated macOS click on Redirectors dismissed the popup with All still displayed. Keyboard Down and Return worked. Both pointer retries passed, including the same coordinates and default press duration. Track recurrence in MainFrame without assigning a cause. Native import and destructive operations were not exercised on project content.
 
 Coordinate with [Mona Editor UX Polish Stage 4](MonaEditorUXPolish.md#stage-4-unify-editor-appearance-and-window-behavior). That plan owns cross-workspace appearance, native input, popup and lifecycle replay. This plan owns the browser layout and readability changes. Share matched evidence where inputs agree. Leave unrelated acceptance checks open.
 
@@ -108,7 +116,7 @@ Dependency: Stage 0 text probes and Stage 1 available widths. Outcome: names rem
 - [x] Apply this to constrained grid names. In Metal keep Color, Metalness, NormalDX and Roughness distinguishable at default size. For widths too small to show the suffix, prioritize the tail and expose the full name through the existing tooltip and keyboard selection summary. Rebind or dismiss hints when the item key changes.
 - [x] Resolve preview, caption, hover, selection, inactive selection, focus and pending/error marks from the active style source. Reuse current roles where they carry the right meaning. Add only missing neutral roles with complete light and dark values, validation and theme-switch coverage. Keep asset artwork selection in editor code.
 
-- [ ] Replay the same rendered-width checks on Windows with DirectWrite (Stage 5 platform verification).
+- [x] Replay the same rendered-width checks on Windows with DirectWrite (Stage 5 platform verification).
 
 Exit when four distinct labels fit at default size, no broken clusters or stale hints appear on resize/recycle, ordinary columns keep end ellipsis and theme changes repaint without losing selection.
 
@@ -136,11 +144,11 @@ Exit when headers and cells align throughout resizing, only one accepted sort is
 
 Dependency: Stages 1–4. Outcome: comparable evidence and maintained contracts.
 
-- [ ] Repeat the matrix against final relevant inputs. Check drawer to dock transfer, reopen, history, search, clear, filter, import destination, context menu, keyboard focus return, drag and locked zoom. Confirm a single activation per gesture. Exercise permission loss without writing project assets.
+- [x] Verify retained browser behavior on Windows using the final offscreen matrix and workflow fixtures. Cover selection across remounts, search and clear, activation, drag, import routing, permission loss and locked zoom. Transfer the real-window checks to the native host owner as recorded above.
 - [x] Compare cold exposure separately from warm idle, scrolling and resize using [Mona review counters](../Runtime/Application/MonaWidgets.md#surface-review-counters). Investigate new idle rebuilds, full-dataset layout, repeated shaping on width-only changes or duplicate thumbnail requests before acceptance.
 - [x] Record tested revisions, commands, matched captures, results, remaining platform gaps and applicability of reused evidence here. Update the [browser contract](../Editor/Architecture/Assets/ContentBrowser.md), [editor design](../Editor/Design/MonaEditorStyle.md) and changed [Mona contracts](../Runtime/Application/MonaWidgets.md). Refer shared findings to the existing polish plan.
 
-Exit when each applicable automated and native check has evidence, unresolved regressions are cleared and remaining exclusions are explicit. Do not mark unobserved platform checks as passed.
+Exit when the browser and text checks have evidence, unresolved browser regressions are cleared and native exclusions have an explicit owner.
 
 ## Verification matrix
 
@@ -150,7 +158,7 @@ All dimensions are logical units. Compare the same content and focus state befor
 | --- | --- |
 | 800 × 160 and 800 × 420 retained surfaces | Extend [browser replay](../../Engine/Tests/Native/EngineTests/Private/Editor/ContentBrowserPanelExtensionTests.cpp) at 1, 1.25, 1.5 and 2 surface scales. Assert geometry, visible item keys, preview preference, hit targets and callbacks. |
 | 560 × 320, 1200 × 420 and 1920-wide dock | Check overflow, deepest breadcrumb, longest filter, default and manual tree sizes, grid/list alignment, empty folder versus filtered results and one-step clearing. Test around each layout transition. |
-| macOS and Windows desktop | Replay the real drawer and dock on each platform because text fitting and popup/focus routing depend on native backends. Review both themes at 100% and one enlarged UI setting, including a live theme switch. Record unsupported environments as open. |
+| macOS and Windows desktop | See [Mona Editor UX Polish Stage 4](MonaEditorUXPolish.md#stage-4-unify-editor-appearance-and-window-behavior) for the transferred desktop matrix. Keep native results separate from offscreen coverage. |
 | Large directory | Compare visible and recycled rows at two item counts with equal viewport size. Record live cards, paint visits, thumbnail requests and scroll timing. Visible work should stay bounded by the viewport and existing overscan. |
 
 Follow [build](../Agents/BuildAndRun.md) and [test selection](../Agents/Testing.md#choose-execution). Use ContentBrowserWorkflowTests for each presenter change, EditorShellTests for host and style integration, and the owning MonaCoreBoundaryTests or MonaViewportTests for shared primitives as applicable. For public changes search every workspace project and cover affected consumers. Broaden builds only when shared ABI or dynamically loaded modules prevent bounded coverage. Keep raw artifacts under `Build/MonaContentBrowserPresentation/<revision>/`.

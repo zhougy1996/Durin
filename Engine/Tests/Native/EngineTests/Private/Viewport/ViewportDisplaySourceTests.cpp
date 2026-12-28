@@ -439,7 +439,10 @@ TEST(FMonaControls, EllipsisUsesAllocatedWidthAndReplacesEqualWidthText)
 		EXPECT_EQ(LineMask(*Reference.Update())->Pixels, LineMask(*Next)->Pixels);
 		Label->SetMiddleEllipsis(true);
 		ASSERT_TRUE(Reference.SetContent(std::make_shared<MLabel>("置…位", Style)));
-		EXPECT_EQ(LineMask(*Reference.Update())->Pixels, LineMask(*Root.Update())->Pixels);
+		// At 48 units a narrower ellipsis can leave room for two trailing clusters.
+		const auto Middle = Reference.Update();
+		ASSERT_TRUE(Root.SetSurface({Middle->front().Text->Size.x, 32}, Scale));
+		EXPECT_EQ(LineMask(*Middle)->Pixels, LineMask(*Root.Update())->Pixels);
 		EXPECT_EQ(Label->GetCachedDesiredSize(), Full);
 		ASSERT_TRUE(Root.SetSurface({256, 32}, Scale));
 		EXPECT_EQ(Root.Update()->front().Text->Size, Full);

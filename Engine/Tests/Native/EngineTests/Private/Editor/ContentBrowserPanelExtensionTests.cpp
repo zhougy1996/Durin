@@ -8,6 +8,7 @@
 #include "Editor/ContentBrowserQualification.h"
 #include "Panels/RetainedBrowserGrid.h"
 #include "EditorToolbar.h"
+#include "EditorStyle.h"
 #include "Assets/ContentBrowserThumbnailReferences.h"
 #include "Rendering/ViewportDisplaySource.h"
 #include "Widgets/MControls.h"
@@ -479,10 +480,10 @@ namespace Durin::ContentBrowser::Private
 		EXPECT_EQ(Probe->Opens, 1);
 	}
 
-	static auto FindBrowserResults(FMonaWidgetRoot& Root) -> std::shared_ptr<MListView>
+	static auto FindBrowserResults(FMonaWidgetRoot& Root, float Scale = 1.f) -> std::shared_ptr<MListView>
 	{
 		for (float Y = 4; Y < 320; Y += 8)
-			for (auto Widget = Root.Pick({360, Y}); Widget; Widget = Widget->GetParent())
+			for (auto Widget = Root.Pick(FVector2f(360, Y) * Scale); Widget; Widget = Widget->GetParent())
 				if (auto List = std::dynamic_pointer_cast<MListView>(Widget)) return List;
 		return {};
 	}
@@ -1346,6 +1347,86 @@ namespace Durin::ContentBrowser::Private
 			Click(6.1);
 			EXPECT_EQ(Probe->Opens, 2);
 			EXPECT_EQ(Probe->OpenedPath, Probe->Paths[1]);
+		}
+	}
+
+	TEST_F(FContentBrowserPanelExtensionTests, GridRetainsSelectionAcrossAppearanceAndSurfaceChanges)
+	{
+		auto* Probe = AddProbe("/BrowserPilot/");
+		ASSERT_TRUE(Probe);
+		Probe->Paths = {"/BrowserPilot/Metal053C_1K-JPG_NormalDX.note", "/BrowserPilot/Metal053C_1K-JPG_Roughness.note"};
+		FContentBrowserPanel Panel({.IconSize = 88}, {}, {.DataSubsystem = BrowserData});
+		ASSERT_TRUE(Panel.NavigateToPhysical("/BrowserPilot/"));
+		auto View = Panel.CreateRetainedBrowser();
+		FContentBrowserPanelTestAccess::FinishCapture(Panel);
+		ASSERT_EQ(Panel.GetModel().GetItems().size(), 2u);
+		const auto Key = Panel.GetModel().GetItems()[0].GetItemKey();
+		FEditorStyle Styles;
+		bool SelectFirst = true;
+		ASSERT_TRUE(Styles.Publish({}));
+		for (float Scale : {1.f, 1.25f, 1.5f, 2.f})
+		{
+			SCOPED_TRACE(Scale);
+			FMonaWidgetRoot Root;
+			Root.SetStyleSource(Styles.GetSource());
+			ASSERT_TRUE(Root.SetContent(View->Content()));
+			for (float Size : {1.f, 1.25f})
+			for (bool Light : {false, true})
+			{
+				SCOPED_TRACE(Size);
+				SCOPED_TRACE(Light);
+				ASSERT_TRUE(Styles.Publish(FEditorTheme::ForPreferences(Light, Size)));
+				for (FVector2f Extent : {FVector2f(800, 160), FVector2f(800, 420), FVector2f(560, 320),
+					FVector2f(1200, 420), FVector2f(1920, 328)})
+				{
+					SCOPED_TRACE(Extent.x);
+					ASSERT_TRUE(Root.SetSurface(Extent, Scale));
+					auto Frame = [&] { View->Update(false); Root.Update(); };
+					Frame();
+					Frame();
+					auto Grid = std::dynamic_pointer_cast<MBrowserGrid>(FindBrowserResults(Root, Scale));
+					ASSERT_TRUE(Grid && Grid->GetVisibleRow(0));
+					EXPECT_LE(Grid->GetLineHeight(), Grid->GetArrangedGeometry().GetLocalSize().y);
+					if (Extent.y > 160) EXPECT_EQ(Grid->Tile.IconSize, 88.f);
+					if (SelectFirst)
+					{
+						ASSERT_TRUE(Root.SetFocus(Grid));
+						ASSERT_TRUE(Root.Dispatch({.Type = EMonaInput::KeyDown, .Key = EKey::Down}));
+						SelectFirst = false;
+					}
+					EXPECT_TRUE(Panel.GetSelection().Selected.contains(Key));
+				}
+			}
+			ASSERT_TRUE(Root.SetContent(nullptr));
+		}
+	}
+
+	TEST_F(FContentBrowserPanelExtensionTests, GridHonorsZoomLockAcrossHostTransfers)
+	{
+		ASSERT_TRUE(AddProbe("/BrowserPilot/"));
+		FContentBrowserPanel Panel({.IconSize = 88}, [](const auto&) { return true; }, {.DataSubsystem = BrowserData});
+		ASSERT_TRUE(Panel.NavigateToPhysical("/BrowserPilot/"));
+		auto View = Panel.CreateRetainedBrowser();
+		FContentBrowserPanelTestAccess::FinishCapture(Panel);
+		for (float Height : {320.f, 420.f})
+		{
+			FMonaWidgetRoot Root;
+			ASSERT_TRUE(Root.SetSurface({800, Height}, 1));
+			ASSERT_TRUE(Root.SetContent(View->Content()));
+			for (bool Locked : {false, true})
+			{
+				auto Settings = Panel.CurrentSettings();
+				Settings.bIconSizeLocked = Locked;
+				ASSERT_TRUE(Panel.ApplyPreferences(Settings));
+				View->Update(false);
+				Root.Update();
+				auto Grid = std::dynamic_pointer_cast<MBrowserGrid>(FindBrowserResults(Root));
+				ASSERT_TRUE(Grid);
+				const auto Point = Grid->GetArrangedGeometry().Clip.Min + FVector2f(20, 20);
+				ASSERT_TRUE(Root.Dispatch({EMonaInput::Wheel, Point, EKey::None, 1, EKeyModFlags::Control}));
+				EXPECT_EQ(Panel.CurrentSettings().IconSize, Settings.IconSize + (Locked ? 0.f : 8.f));
+			}
+			ASSERT_TRUE(Root.SetContent(nullptr));
 		}
 	}
 

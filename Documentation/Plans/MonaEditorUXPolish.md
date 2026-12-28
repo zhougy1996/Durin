@@ -92,7 +92,7 @@ Win64 Debug logs under `Build/MonaEditorUXPolish/`. The all build passed (`toolt
 
 ### Stage 4 Content Browser follow-up
 
-See [browser Stage 5](MonaContentBrowserPresentation.md#current-status) for macOS drawer and dock replay, live theme changes and surface counters. Browser-owned catalog icons now inherit foreground tint. Recheck modified-wheel routing, popup pointer selection and Windows appearance in the native host. Browser-only measurements do not qualify whole-workspace timing.
+See [browser Stage 5](MonaContentBrowserPresentation.md#current-status) for macOS desktop replay and Windows offscreen coverage. Browser-owned catalog icons now inherit foreground tint. Stage 4 owns the remaining native checks below. Browser-only measurements do not qualify whole-workspace timing.
 
 Icon follow-up based on `2b5ea5fc2`. The grid enlarged a 16-unit folder glyph to approximately 63 logical units at default zoom. Folder tiles now use size-relative shapes. Navigation, view, zoom and action controls use shared editor tools. List rows, breadcrumb separators and sort directions use catalog artwork. Import keeps its caption.
 
@@ -312,6 +312,8 @@ Exit when the footer stays visible without covering content, each action targets
 ### Stage 4: Unify editor appearance and window behavior
 
 Depends on the Stage 3 host slots. Apply shared changes to one representative surface first, then migrate affected callers.
+
+- [ ] Complete the native Content Browser replay transferred from [browser Stage 5](MonaContentBrowserPresentation.md#current-status). On Windows capture the same Metal grid and list in drawer and dock, Dark and Light at 100% and 125%. Switch appearance live with a selection, dock, close and reopen. Check history, search and clear, filter clicks, menu Escape, keyboard focus return, drag and single activation. On Windows and macOS verify Ctrl+wheel with zoom locked and unlocked in both hosts, bottom-button activation and popup pointer selection including Redirectors. Use disposable content for import destination and permission loss. Record platform-specific results separately from retained input tests.
 
 - [x] Inventory existing EditorStyle tokens and icons. Define only missing roles for document tabs, tool groups, separators, compact actions, status text, alerts, section headings and viewport overlays. Give hover, pressed, focus, active, dirty, disabled, read-only and error states distinct visual treatment and non-color cues.
 - [x] Replace ad hoc tab markers with a shared document strip. Keep the active item visible, disambiguate equal names on demand and provide overflow and reachable close controls. Preserve subsystem keys, close veto and editable text focus. Reuse compatible dock behavior where lifetimes agree.

@@ -95,6 +95,7 @@ durin_add_native_test(MonaViewportTests
 	MODULES mona
 	PRIVATE_SOURCE_OWNER Launch
 	SOURCES
+		Private/Viewport/MonaEllipsisTests.cpp
 		Private/Viewport/ViewportDisplaySourceTests.cpp
 		${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Launch/Private/MonaSettings.cpp
 	INCLUDE_DIRECTORIES
