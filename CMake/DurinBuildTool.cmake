@@ -9,48 +9,50 @@ set(DURIN_DBT_ENTRY_INPUTS
     "${_dbt_package}/__init__.py"
     "${_dbt_package}/__main__.py"
     "${_dbt_package}/cli.py")
-set(DURIN_DBT_WORKSPACE_INPUTS
-    ${DURIN_DBT_ENTRY_INPUTS}
-    "${_dbt_shared}/durin_build/__init__.py"
-    "${_dbt_shared}/durin_build/workspace.py"
-    "${_dbt_shared}/durin_build/project_config.py"
-    "${_dbt_shared}/durin_build/plugin_config.py"
-    "${_dbt_shared}/durin_build/json_contract.py"
-    "${_dbt_shared}/schemas/durin-workspace.schema.json"
-    "${_dbt_shared}/schemas/durin-project.schema.json")
-set(DURIN_DBT_NATIVE_TEST_REGISTRY_INPUTS
-    ${DURIN_DBT_ENTRY_INPUTS}
-    "${_dbt_package}/native_test_registry.py")
 set(DURIN_BUILD_DEPFILE_INPUTS
     "${_dbt_shared}/durin_build/__init__.py"
     "${_dbt_shared}/durin_build/build_depfile.py")
-set(DURIN_DBT_GAME_RECEIPT_PLAN_INPUTS
-    ${DURIN_DBT_ENTRY_INPUTS}
-    "${_dbt_package}/game_receipt_inputs.py")
-set(DURIN_DBT_GAME_RECEIPT_INPUTS
-    ${DURIN_DBT_GAME_RECEIPT_PLAN_INPUTS}
-    "${_dbt_package}/target_receipt.py"
-    ${DURIN_BUILD_DEPFILE_INPUTS})
-set(DURIN_DBT_EXPORT_COMPONENT_INPUTS
-    ${DURIN_DBT_ENTRY_INPUTS}
-    "${_dbt_package}/export_component.py")
-set(DURIN_DBT_EXPORT_BACKEND_INPUTS
-    ${DURIN_DBT_EXPORT_COMPONENT_INPUTS}
-    "${_dbt_shared}/durin_build/__init__.py"
-    "${_dbt_shared}/durin_build/cmake_presets.py")
-set(DURIN_DBT_EXPORT_PLAN_INPUTS
-    ${DURIN_DBT_ENTRY_INPUTS}
-    "${_dbt_package}/export_component_inputs.py")
-set(DURIN_DBT_PLUGIN_PLAN_INPUTS
-    ${DURIN_DBT_ENTRY_INPUTS}
-    "${_dbt_package}/plugin_inventory_inputs.py")
-set(DURIN_DBT_PLUGIN_INVENTORY_INPUTS
-    ${DURIN_DBT_ENTRY_INPUTS}
-    "${_dbt_package}/plugin_inventory.py"
-    ${DURIN_BUILD_DEPFILE_INPUTS})
-set(DURIN_DBT_COOK_COMPATIBILITY_INPUTS
-    ${DURIN_DBT_ENTRY_INPUTS}
-    "${_dbt_package}/cook_compatibility.py"
-    ${DURIN_BUILD_DEPFILE_INPUTS})
+
+# Declare implementation files only. Each caller chooses configure or build dependencies.
+function(_durin_declare_dbt_inputs name)
+    cmake_parse_arguments(PARSE_ARGV 1 arg "DEPFILE" "" "MODULES;SHARED;SCHEMAS")
+    if(arg_UNPARSED_ARGUMENTS OR arg_KEYWORDS_MISSING_VALUES)
+        message(FATAL_ERROR "Invalid DBT input declaration for ${name}: ${arg_UNPARSED_ARGUMENTS} ${arg_KEYWORDS_MISSING_VALUES}")
+    endif()
+
+    set(inputs ${DURIN_DBT_ENTRY_INPUTS})
+    foreach(module IN LISTS arg_MODULES)
+        list(APPEND inputs "${_dbt_package}/${module}.py")
+    endforeach()
+    if(arg_SHARED)
+        list(APPEND inputs "${_dbt_shared}/durin_build/__init__.py")
+        foreach(module IN LISTS arg_SHARED)
+            list(APPEND inputs "${_dbt_shared}/durin_build/${module}.py")
+        endforeach()
+    endif()
+    foreach(schema IN LISTS arg_SCHEMAS)
+        list(APPEND inputs "${_dbt_shared}/schemas/${schema}")
+    endforeach()
+    if(arg_DEPFILE)
+        list(APPEND inputs ${DURIN_BUILD_DEPFILE_INPUTS})
+    endif()
+    list(REMOVE_DUPLICATES inputs)
+    set(DURIN_DBT_${name}_INPUTS "${inputs}" PARENT_SCOPE)
+endfunction()
+
+_durin_declare_dbt_inputs(WORKSPACE
+    SHARED workspace project_config plugin_config json_contract
+    SCHEMAS durin-workspace.schema.json durin-project.schema.json)
+_durin_declare_dbt_inputs(NATIVE_TEST_REGISTRY MODULES native_test_registry)
+_durin_declare_dbt_inputs(GAME_RECEIPT_PLAN MODULES game_receipt_inputs)
+# The completed receipt also fingerprints its planner.
+_durin_declare_dbt_inputs(GAME_RECEIPT MODULES game_receipt_inputs target_receipt DEPFILE)
+_durin_declare_dbt_inputs(EXPORT_COMPONENT MODULES export_component)
+_durin_declare_dbt_inputs(EXPORT_BACKEND MODULES export_component SHARED cmake_presets)
+_durin_declare_dbt_inputs(EXPORT_PLAN MODULES export_component_inputs)
+_durin_declare_dbt_inputs(PLUGIN_PLAN MODULES plugin_inventory_inputs)
+_durin_declare_dbt_inputs(PLUGIN_INVENTORY MODULES plugin_inventory DEPFILE)
+_durin_declare_dbt_inputs(COOK_COMPATIBILITY MODULES cook_compatibility DEPFILE)
+
 unset(_dbt_package)
 unset(_dbt_shared)

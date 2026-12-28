@@ -48,9 +48,14 @@ The CLI writes command results to stdout and diagnostics to stderr.
 
 [DurinBuildTool.cmake](../../../CMake/DurinBuildTool.cmake) defines
 `DURIN_DBT_COMMAND` after Python discovery. Use `COMMAND ${DURIN_DBT_COMMAND} info`
-in either `execute_process` or `add_custom_command`. Track
-`${DURIN_DBT_ENTRY_INPUTS}` and the command's own inputs with
-`CMAKE_CONFIGURE_DEPENDS` for configure-time consumers or `DEPENDS` for build rules.
+in either `execute_process` or `add_custom_command`. In that file,
+`_durin_declare_dbt_inputs` combines the common entry files with DBT modules
+(`MODULES`), DurinBuild modules (`SHARED`) and schema filenames (`SCHEMAS`).
+Use module names without `.py`. The `DEPFILE` option adds the shared writer.
+Consumers track the resulting `DURIN_DBT_<name>_INPUTS` with
+`CMAKE_CONFIGURE_DEPENDS` for configure-time commands or `DEPENDS` for build rules.
+Build rules still declare their generated depfile with CMake's `DEPFILE` argument.
+
 At configure time, CMake runs `workspace-projects --root <workspace>` to get
 the ordered absolute project paths as a UTF-8 CMake list. DurinBuild validates
 the complete membership before DBT writes any paths. CMake watches the manifest,
